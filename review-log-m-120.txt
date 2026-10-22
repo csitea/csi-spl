@@ -1,0 +1,1221 @@
+=== spl-spawn-share.tst.sh on sha 966123282fa65e9290e765ccbbbdec8e7503342b ===
+PASS: 1 a 330000 s old live row is left out
+PASS: 2 hub ok: a local row with no age is left out
+PASS: 3 hub unreachable: a row with no age stays
+PASS: 3 no .hub, no age_s (the old stubs): both rows stay
+PASS: 4 live role seats stay, a done row and a stale c-004 go
+PASS: 5 default cut 7200 s: 0 and 7199 stay, 7200 goes
+PASS: 5 LANE_RECENT_S=100: only the 0 s row stays
+0 failure(s)
+
+=== spl-spawn-queue.tst.sh on sha 966123282fa65e9290e765ccbbbdec8e7503342b ===
+PASS: enqueue: queued with its placement; the sender is told 'position 1 of 1' on dispatch-<topic8>, never the owner topic
+PASS: enqueue: a placed brief with no spec and no epic is not queued, one FATAL line says what to add (control: hub-pg-split's brief names both and queued above)
+PASS: enqueue: the second request is position 2 of 2, told on its own task, another box's sender as <ID>@<box>
+PASS: enqueue: the journal mirrors the queued row
+PASS: enqueue: a placement that is not <vendor>:<slug> is refused
+PASS: a queued ask 6 h old (past ASKS_OWNER_MIN and the re-raise time): 0 raises, 0 owner reminders, still queued
+PASS: control: the same tick raised or escalated the open ask (raised_n 2)
+PASS: ceiling full (40 windows): the head stays queued, nothing launched, the hold says why
+PASS: the fleet load target says hold: the head stays queued
+PASS: a machine that does not hold the orch role places nothing
+[... truncated for brevity; full output in the file ...]
+PASS: all
+
+=== spl-spawn-fill.tst.sh on sha 966123282fa65e9290e765ccbbbdec8e7503342b ===
+PASS: switch: unset (no cnf key) + DRY_RUN=0 -> off, nothing queued
+PASS: dry run (the default) plans with the switch off and queues nothing: SPL-3 SPL-2 
+PASS: bug OVER its band (3 of 5 live lanes) is never queued; feature (UNDER) is
+PASS: data rule: an issue naming an api key asks the mix sensitive; an agy pick is skipped
+PASS: skips: needs-owner, a live lane's assignee, HUM-*, epic, no bug/feature label, a key an ask names, a live lane's key, blocker
+PASS: data rule: the same issue goes when the sensitive pick is mistral
+PASS: count: default max 1; 8 - 4.43 cores = 4 lanes at 1 core, 1 at 4 cores, 1 at load5 7.5
+PASS: gate: a box in band (below high, not low) -> nothing
+PASS: gate: pick=hold -> nothing
+PASS: gate: a live run off the orch holder's machine queues nothing
+PASS: bug UNDER its band (0 of 2) comes first: SPL-1
+PASS: live: SPL-1 is one queued ask (class bug, placement claude:fill-spl-1, from the dispatch holder)
+PASS: live: the brief carries Issue: SPL-1 (the spawn links it) and Class: bug (the share reads it)
+PASS: live: the next tick sees 1 queued and fills nothing
+PASS: live: the closed ask still holds SPL-1; the next is SPL-5 (its assignee c-200 is no longer live)
+PASS: live: the ask id is a UUID derived from the key (a replay is the same ask)
+PASS: knobs: a bad switch, max, cores, status or DRY_RUN is refused
+PASS: cron: one line every 10 min, DRY_RUN=0, PATH has /usr/local/bin, flock -n, other lines kept
+PASS: cron: a second install is a no-op
+PASS: cron: check says installed
+PASS: cron: remove takes only its line
+PASS: cron: SPAWN_FILL_CRON_MIN past 59 is refused
+PASS: allPASS: 1. two healthy ticks: 0 spawns
+PASS: 1. two healthy ticks: 0 stops
+PASS: 1. two healthy ticks: 0 notes
+PASS: 1. no ERR trap
+PASS: 2. mid-push: 0 spawns
+PASS: 2. mid-push: DEFER names the push
+PASS: 2. the warning asks for no reply
+PASS: 2. the warning, once, exact text
+PASS: 2. control (no push): rotated
+PASS: 3. same id, same worktree, reuse, own kind
+PASS: 3. seed: brief, handoff, ack, Files
+PASS: 3. acked as a result in the outbox
+PASS: 3. old session got /exit and is gone
+PASS: 3. old window closed, new one live
+PASS: 3. map on the new pid, one process
+PASS: 3. handoff written
+PASS: 3. no ERR trap
+PASS: 4. second tick: still 1 rotation
+PASS: 4. rotated < 60 min ago, old pid: never stopped again
+PASS: 5. cap 3: 3 workers of 5
+PASS: 5. next tick while 3 run: 0 more
+PASS: 6. dead login: 0 rotations
+PASS: 6. dead login: 1 alert to the orch lease holder
+PASS: 6. a holder on another box is told as <id>@<box>
+PASS: 7. busy at 58 min: rotated anyway
+PASS: 7. the handoff names what was in flight
+PASS: 8. role seats over 60 min (holder and standby): never touched
+PASS: 8. control: the plain lane of the same age is rotated
+PASS: 8. an ACCEPTED lane: left to the orchestrator
+PASS: 8. dry run: nothing touched
+PASS: 9. mistral: spawned as mistral, acked, DONE
+PASS: 9. mistral: no login probe needed
+PASS: 10. forged ack (wrong pid): exit 3
+PASS: 10. forged ack (unknown rid): exit 3
+PASS: 11. a 70-min session: exit 1 and its line
+PASS: 11. none old: exit 0
+PASS: 11. inside the grace: no report (normal ticks send nothing)
+PASS: 11. past the grace: ONE note to the orch lease holder, not one a minute
+PASS: 13. first rotation: brief unchanged
+PASS: 13. the seed is its own file and points at the brief
+PASS: 13. a result already sent: listed in the handoff, the seed says never again
+PASS: 13. second rotation: brief still byte for byte
+PASS: 13. red control: a brief that is a rotation seed is refused
+PASS: 14. background-work picker: 'Exit and stop tasks' confirmed
+PASS: 14. old session gone without a signal
+PASS: 15. first prompt: ACK-COMMAND line, run it before anything else
+PASS: 15. first prompt: the same ack as the seed, which keeps it
+PASS: 15. acked from the first prompt alone: DONE
+PASS: 16. standing seat with ACCEPTED: rotated
+PASS: 16. control: non-standing seat with ACCEPTED: skipped
+PASS: 17. ROTATE_CMD=one DRY_RUN=1: 0 spawns
+PASS: 17. ROTATE_CMD=one DRY_RUN=1: 0 stops
+PASS: 17. ROTATE_CMD=one DRY_RUN=1: 0 notes
+PASS: 17. ROTATE_CMD=one DRY_RUN=1: log says DRY_RUN
+PASS: 17. control: ROTATE_CMD=one DRY_RUN=0: rotated
+PASS: 18. future hold, past its deadline: 0 spawns, 0 stops, 0 keys
+PASS: 18. future hold: one SKIP line naming the hold
+PASS: 18. future hold: the worker (ROTATE_CMD=one) stops nothing either
+PASS: 18. the hold file is left as it was
+PASS: 18. expired hold: rotated as today
+PASS: 18. garbage hold: rotated as today
+PASS: 18. control: no hold, rotated
+PASS: 15. spawn-core: the truth rule, then SPAWN_PROMPT_HEAD_FILE, lead prompt.txt, the seed follows
+PASS: 15. spawn-window forwards SPAWN_PROMPT_HEAD_FILE into the pane
+PASS: 12. manifest row lane-rotate, every minute
+PASS: 12. the cron script is executable
+lane-rotate: 0 failure(s)
+PASS: 1. two healthy ticks: 0 spawns
+PASS: 1. two healthy ticks: 0 stops
+PASS: 1. two healthy ticks: 0 notes
+PASS: 1. no ERR trap
+PASS: 2. mid-push: 0 spawns
+PASS: 2. mid-push: DEFER names the push
+PASS: 2. the warning asks for no reply
+PASS: 2. the warning, once, exact text
+PASS: 2. control (no push): rotated
+PASS: 3. same id, same worktree, reuse, own kind
+PASS: 3. seed: brief, handoff, ack, Files
+PASS: 3. acked as a result in the outbox
+PASS: 3. old session got /exit and is gone
+PASS: 3. old window closed, new one live
+PASS: 3. map on the new pid, one process
+PASS: 3. handoff written
+PASS: 3. no ERR trap
+PASS: 4. second tick: still 1 rotation
+PASS: 4. rotated < 60 min ago, old pid: never stopped again
+PASS: 5. cap 3: 3 workers of 5
+PASS: 5. next tick while 3 run: 0 more
+PASS: 6. dead login: 0 rotations
+PASS: 6. dead login: 1 alert to the orch lease holder
+PASS: 6. a holder on another box is told as <id>@<box>
+PASS: 7. busy at 58 min: rotated anyway
+PASS: 7. the handoff names what was in flight
+PASS: 8. role seats over 60 min (holder and standby): never touched
+PASS: 8. control: the plain lane of the same age is rotated
+PASS: 8. an ACCEPTED lane: left to the orchestrator
+PASS: 8. dry run: nothing touched
+PASS: 9. mistral: spawned as mistral, acked, DONE
+PASS: 9. mistral: no login probe needed
+PASS: 10. forged ack (wrong pid): exit 3
+PASS: 10. forged ack (unknown rid): exit 3
+PASS: 11. a 70-min session: exit 1 and its line
+PASS: 11. none old: exit 0
+PASS: 11. inside the grace: no report (normal ticks send nothing)
+PASS: 11. past the grace: ONE note to the orch lease holder, not one a minute
+PASS: 13. first rotation: brief unchanged
+PASS: 13. the seed is its own file and points at the brief
+PASS: 13. a result already sent: listed in the handoff, the seed says never again
+PASS: 13. second rotation: brief still byte for byte
+PASS: 13. red control: a brief that is a rotation seed is refused
+PASS: 14. background-work picker: 'Exit and stop tasks' confirmed
+PASS: 14. old session gone without a signal
+PASS: 15. first prompt: ACK-COMMAND line, run it before anything else
+PASS: 15. first prompt: the same ack as the seed, which keeps it
+PASS: 15. acked from the first prompt alone: DONE
+PASS: 16. standing seat with ACCEPTED: rotated
+PASS: 16. control: non-standing seat with ACCEPTED: skipped
+PASS: 17. ROTATE_CMD=one DRY_RUN=1: 0 spawns
+PASS: 17. ROTATE_CMD=one DRY_RUN=1: 0 stops
+PASS: 17. ROTATE_CMD=one DRY_RUN=1: 0 notes
+PASS: 17. ROTATE_CMD=one DRY_RUN=1: log says DRY_RUN
+PASS: 17. control: ROTATE_CMD=one DRY_RUN=0: rotated
+PASS: 18. future hold, past its deadline: 0 spawns, 0 stops, 0 keys
+PASS: 18. future hold: one SKIP line naming the hold
+PASS: 18. future hold: the worker (ROTATE_CMD=one) stops nothing either
+PASS: 18. the hold file is left as it was
+PASS: 18. expired hold: rotated as today
+PASS: 18. garbage hold: rotated as today
+PASS: 18. control: no hold, rotated
+PASS: 15. spawn-core: the truth rule, then SPAWN_PROMPT_HEAD_FILE, lead prompt.txt, the seed follows
+PASS: 15. spawn-window forwards SPAWN_PROMPT_HEAD_FILE into the pane
+PASS: 19. multi-line busy child: 1 line
+PASS: 19. multi-line busy child: at most 120 characters, no CR
+PASS: 19. multi-line busy child: the command is still named
+PASS: 12. manifest row lane-rotate, every minute
+PASS: 12. the cron script is executable
+lane-rotate: 0 failure(s)
+PRE_PUSH_PLAN mode=fast tier=fast parts=hygiene stale-tree lint-mdlinks lint-trufflehog lint-gitleaks lint-semgrep lint-tmp-path orc api iac-cross
+INFO pre-push: mode=fast tier=fast base=origin/master parts: hygiene stale-tree lint-mdlinks lint-trufflehog lint-gitleaks lint-semgrep lint-tmp-path orc api iac-cross
+INFO pre-push: fast tier -- go test -race, hub-pg, hub-gcs, build-stripped and the slow iac tests (terraform validate, tpl-gen renders) run in CI workflow 10/20, not here
+INFO pre-push: ==> distribution-hygiene
+ok - non-Csitea org or bank reference
+allowed - personal name: 9 line(s) = the owner-approved gcp_account_owner_email key in csi-spl-cnf
+ok - personal name
+allowed - literal OS user / box / AD id: 4 line(s) = the owner-approved box_owner_user / box_agent_user keys in csi-spl-cnf
+ok - literal OS user / box / AD id
+ok - personal home directory
+allowed - owner mail address or domain: 6 line(s) = the owner-approved gcp_account_owner_email key in csi-spl-cnf
+ok - owner mail address or domain
+ok - hidden workspace or private literal (SPL-1874)
+ok - retired relay estate (SPL-1910)
+ok - no tracked .vibe/ dir
+INFO distribution-hygiene: clean over the tracked tree of /opt/csi/csi-spl-wt/m-120
+OK id-letters: 10 copies = [acgmq]
+OK ceiling-count: 6 copies agree
+OK ceiling-number: 40
+OK data-rule: 2 pins = 'claude grok mistral', lane_mix picks claude
+OK language-rule: 2 pins = 'agy', lane_mix picks agy
+OK per-kind-main: 14 per-kind main vendors match the spec
+OK commit-address: CLAUDE.md = the recent commits by that author (1 distinct identities read)
+OK repo-refs: 58 references in CLAUDE.md AGENTS.md are on the tree (1 git-ignored, skipped)
+OK fleet rules: no drift over 8 pinned facts in /opt/csi/csi-spl-wt/m-120
+WARN csi-spl-doc/doc/help/reporting.md: mapped to qto doc 8f7e21a4-9c12-4e89-b541-0e31db4e6721, but it has no generated-from line: its export never landed (known drift: indexed in qto-docs.tsv (SPL-2612) before its export; the help page has no generated-from line; fix: export qto doc 8f7e21a4-9c12-4e89-b541-0e31db4e6721 (do_spl_doctree_export_md QTO_DOC=8f7e21a4-9c12-4e89-b541-0e31db4e6721))
+WARN csi-spl-doc/doc/md/refactor-round-12/seat-mistral.md: mapped to qto doc e6b82c3e-5c93-47f4-968b-a90ef13fc53e, but it has no generated-from line: its export never landed (known drift: mapped by a8caabbc1 (SPL-1884), which landed only its final newline, no generated-from line; fix: export qto doc e6b82c3e-5c93-47f4-968b-a90ef13fc53e (do_spl_doctree_export_md QTO_DOC=...))
+OK qto doc map: 290 rows, 288 exported md files, each stamp names its row (2 known drift)
+INFO pre-push: PASS distribution-hygiene (3s)
+INFO pre-push: ==> stale-tree (outgoing commits that set paths back)
+stale-tree: PASS 1 outgoing commit(s), none undoes 3 or more paths or another lane's last 24 h
+INFO pre-push: PASS stale-tree (outgoing commits that set paths back) (0s)
+INFO pre-push: ==> lint-mdlinks (touched files, CI's version + baseline)
+INFO pre-push: PASS lint-mdlinks (touched files, CI's version + baseline) (0s)
+INFO pre-push: ==> lint-trufflehog (touched files, CI's version + baseline)
+INFO trufflehog 3.90.8 control (want a detection, --no-verification)
+INFO trufflehog filesystem --only-verified on 8 target(s) under /opt/csi/csi-spl-wt/m-120
+INFO trufflehog: no verified (live) secrets
+INFO pre-push: PASS lint-trufflehog (touched files, CI's version + baseline) (4s)
+INFO pre-push: ==> lint-gitleaks (touched files, CI's version + baseline)
+INFO gitleaks 8.30.1 control (want leaks found, exit 1)
+INFO gitleaks --log-opts=ac9479545681fbd3d44ce78c0ce0ee87a42c0f0a..HEAD on /opt/csi/csi-spl-wt/m-120
+INFO gitleaks: no leaks outside the triaged allowlist
+INFO pre-push: PASS lint-gitleaks (touched files, CI's version + baseline) (1s)
+INFO pre-push: ==> lint-semgrep (touched files, CI's version + baseline)
+INFO semgrep 1.178.0 control (want a finding on a planted eval)
+INFO semgrep scan (--config p/golang --config p/javascript --config p/owasp-top-ten) on: csi-spl-api/src/go/spool-hub-api/internal/store/channels_thread_unread_test.go csi-spl-api/src/go/spool-hub-api/internal/store/flow_fold.go csi-spl-api/src/go/spool-hub-api/internal/store/flow.go csi-spl-api/src/go/spool-hub-api/internal/store/flow_postgres.go csi-spl-api/src/go/spool-hub-api/internal/store/flow_tail_test.go
+INFO semgrep: no new findings (baseline holds)
+INFO pre-push: PASS lint-semgrep (touched files, CI's version + baseline) (5s)
+INFO pre-push: ==> lint-tmp-path (touched files, CI's version + baseline)
+INFO pre-push: PASS lint-tmp-path (touched files, CI's version + baseline) (0s)
+INFO pre-push: ==> csi-spl-iac tests that read the touched files of other parts
+iac-cross: runs comment-refs-exist.tst.sh gcp-sm-secrets-dead.tst.sh gcp-owner-login-bootstrap-only.tst.sh gcloud-account-pinned.tst.sh satellite-ansible.tst.sh owner-acceptance-register.tst.sh hub-env-typed-values.tst.sh domain-single-source.tst.sh no-key-material-in-tree.tst.sh
+=== comment-refs-exist.tst.sh
+PASS: CONTROL: a path yields its basename, a glob yields nothing, a missing name is kept
+PASS: CONTROL: a hyphen wrap joined across a repeated @tag is one basename
+PASS: scanning 972 production shell files
+PASS: scan finished (RESULT files=972 miss=0 pins=24 external=5 pattern=10 notes=0)
+PASS: every comment .sh basename is tracked, external, a shape token, or a pinned out-of-scope cite
+PASS: site 1 names define-all-run-vars.func.sh
+PASS: site 1 says set -u -o pipefail changes the caller shell options
+PASS: site 1 dropped the extension-less name
+PASS: site 2 names tenant-host.tst.sh
+PASS: site 2 dropped spl-tenant-host.tst.sh
+PASS: site 3 dropped tf-120-import
+PASS: site 3 names the 030 importer and tf-import-table.sh
+PASS: site 3 has an @output line
+PASS: site 4 dropped zip-jira-ticket
+PASS: site 4 example is a real action
+PASS: site 5 dead action file is gone
+PASS: site 5 backend_api directory is absent
+PASS: site 5 no production shell names backend_api/djangorest
+PASS: site 5 no production shell names bck_srvs.json
+PASS: site 5 no production shell names do_gcp_sm_secrets_to_env_file
+PASS: all comment-refs-exist.tst.sh assertions
+--- comment-refs-exist.tst.sh took 0s
+=== domain-single-source.tst.sh
+PASS: the domain appears only under csi-spl-cnf/ and csi-spl-doc/
+PASS: control: planted escaped + split literals in csi-spl-iac are caught; a <label>/ path segment, allowed dirs, an ignored build and an untracked file are not
+PASS: control: an empty BASE_DOMAIN is an error, not a vacuous pass
+PASS: control: a root that is not a git work tree is an error, not a vacuous pass
+PASS: all domain-single-source.tst.sh assertions
+--- domain-single-source.tst.sh took 0s
+=== gcloud-account-pinned.tst.sh
+PASS: bash -n gcp-account-pin.func.sh
+PASS: all.env.yaml sets env.gcp.gcp_account_owner_email and gcp_org_id
+PASS: no override: the account is the per-env SA from key-csi-spl-dev.json
+PASS: the key is activated in the PRIVATE config
+PASS: GCP_ACCOUNT (e.g. CI's deploy SA) beats the key
+PASS: ACCOUNT beats GCP_ACCOUNT
+PASS: GCP_SA_KEY_FILE names the key explicitly
+PASS: the project comes from a cnf FILE's env.gcp.gcp_project (orc's $SPL_CNF)
+PASS: do_gcp_pin_account pins the SA and exports a private CLOUDSDK_CONFIG
+PASS: the private config (it holds the SA credential) is removed on EXIT
+PASS: a caller's EXIT trap still runs (chained, not replaced)
+PASS: no gcloud call touched the shared config
+PASS: CONTROL: key absent in a non-bootstrap action -> refused (rc=1)
+PASS: CONTROL: GCP_ACCOUNT_OWNER_EMAIL is no fallback outside the bootstrap
+PASS: CONTROL: the refusal never asked gcloud for the active account
+PASS: CONTROL: do_gcp_pin_account refuses too (rc=1)
+PASS: CONTROL: a key with the SHARED config (inside $( )) is refused, nothing activated
+PASS: do_gcp_pin_account logs the pinned identity
+PASS: bootstrap, no key: the cnf env.gcp.gcp_account_owner_email
+PASS: bootstrap, key present: the SA, not the owner
+PASS: bootstrap: an exported GCP_ACCOUNT_OWNER_EMAIL beats reading the yaml
+PASS: bootstrap: an <env>.env.yaml value overrides all.env.yaml; absent, all.env.yaml applies
+PASS: bootstrap: a merged cnf FILE is read as is
+PASS: CONTROL: bootstrap with no key and no cnf owner -> refused
+PASS: STATIC: only gcp-000..004 can reach the owner account
+PASS: STATIC: gcp-001..004 pin through the bootstrap resolver (4)
+INFO resolver scan: 119 file(s) call gcloud
+PASS: STATIC: the resolver scan sees 119 gcloud-calling files (0 would prove nothing)
+PASS: STATIC: every gcloud-calling file resolves its identity (resolver, the key directly, or a pinned $GCP_ACCOUNT)
+PASS: no env: the org is cnf env.gcp.gcp_org_id
+PASS: GCP_ORG_ID overrides the conf
+PASS: the iac and orc gcp-account-pin.func.sh are byte-identical
+INFO scan saw 333 gcloud/gsutil invocation(s): 281 pinned, 52 allow-listed (auth/config), 0 unpinned
+PASS: the scan sees the calls (333 >= 25; 0 would prove nothing)
+PASS: every gcloud/gsutil invocation carries --account
+PASS: CONTROL: planted unpinned calls (joined continuation, gcloud storage, gsutil) are caught; mentions are not calls
+PASS: a cnf env.gcp value appears nowhere outside the cnf yaml/json
+PASS: a cnf env.gcp value appears nowhere outside the cnf yaml/json
+PASS: CONTROL: the same grep finds the org in the cnf (3 file(s))
+PASS: all gcloud-account-pinned.tst.sh assertions
+--- gcloud-account-pinned.tst.sh took 1s
+=== gcp-owner-login-bootstrap-only.tst.sh
+PASS: scanning 690 run actions
+PASS: no action outside gcp-000..004 reaches the owner account
+PASS: the gcp-000..004 bootstrap is the place that resolves the owner
+PASS: CONTROL: a planted login and a planted bootstrap resolver are caught
+PASS: CONTROL: a comment and the gcp-00x allow-list are not flagged
+PASS: do_gcp_account refuses (no key, no ACCOUNT) instead of falling back to the owner
+PASS: CONTROL: the bootstrap resolver does read that owner address (the refusal above is real)
+PASS: all gcp-owner-login-bootstrap-only.tst.sh assertions
+--- gcp-owner-login-bootstrap-only.tst.sh took 2s
+=== gcp-sm-secrets-dead.tst.sh
+PASS: dead action file is gone
+PASS: csi-spl-api/backend_api is absent
+PASS: no production shell names the dead path, key or function
+PASS: loader does not register do_gcp_sm_secrets_to_env_file
+PASS: loader still registers do_print_help and do_check_dist_hygiene
+PASS: loader registered 157 actions
+PASS: all gcp-sm-secrets-dead.tst.sh assertions
+--- gcp-sm-secrets-dead.tst.sh took 0s
+=== hub-env-typed-values.tst.sh
+PASS: dev every typed hub env value parses (ok 69 of 108 typed)
+PASS: prd every typed hub env value parses (ok 69 of 108 typed)
+PASS: control: a placeholder in the int SMTP port is caught
+PASS: all hub-env-typed-values.tst.sh assertions
+--- hub-env-typed-values.tst.sh took 0s
+=== no-key-material-in-tree.tst.sh
+PASS: scanning 7773 tracked files
+PASS: no PEM private key and no SA-key private_key field in the tree
+PASS: control: both planted shapes found, a field-name mention is not
+PASS: all no-key-material-in-tree.tst.sh assertions
+--- no-key-material-in-tree.tst.sh took 0s
+=== owner-acceptance-register.tst.sh
+PASS: the register exists at csi-spl-doc/specs/031-spool-owner-acceptance/cases.tsv
+PASS: the spec page exists at csi-spl-doc/specs/031-spool-owner-acceptance/spec.md
+PASS: every register row is well formed and names a test that is in the tree
+PASS: the register holds 40 cases
+PASS: every case in the register is named in spec.md
+PASS: every OA-NN in spec.md is a register row
+PASS: OA-37 (manual) has a procedure in spec.md
+PASS: CONTROL a row naming a test that is not in the tree is rejected
+PASS: CONTROL a duplicate case id is rejected
+PASS: CONTROL an unknown runner is rejected
+PASS: CONTROL a pending row with no owner is rejected
+PASS: CONTROL a well formed pending row is ACCEPTED
+=== owner-acceptance-register.tst.sh: 0 failure(s)
+--- owner-acceptance-register.tst.sh took 0s
+=== satellite-ansible.tst.sh
+PASS: 060 writes the inventory and the run-ansible script (local_file)
+PASS: the inventory reaches the VM through the IAP proxy
+PASS: the script name is the one do_tf_apply runs after the apply
+PASS: the script syntax-checks before it runs
+PASS: terraform reads no secret for the ansible files
+PASS: the generated inventory + script are git-ignored
+PASS: the playbook runs roles 01..11
+PASS: the roles run in their numbered order
+PASS: every role has tasks/main.yml
+PASS: no orphaned role dir
+PASS: the playbook, its roles and tasks/ parse as YAML
+PASS: every shell body has balanced quotes (ansible's splitter)
+PASS: 06_secrets: the key, assert and token tasks are no_log (3)
+PASS: git-sync: the token goes through a helper, no_log, never in a URL
+PASS: no role copies an AI CLI login (.credentials.json)
+PASS: 05 reads the users from the csi-spl cnf, not a box.env
+PASS: the prd cnf names two different satellite users (box_owner_user, box_agent_user)
+PASS: sudoers is visudo-validated
+PASS: homes live on the data disk
+PASS: the sshd drop-in is validated
+PASS: 01 formats only a blank disk
+PASS: cloud-sql-proxy is sha256-pinned
+PASS: no role uses get_url/uri (ansible 2.14 vs Python 3.13)
+PASS: 08 proves claude/spool/spool-agent exist after install.sh
+PASS: 08 runs install.sh with no controlling tty, bounded
+PASS: 08 writes SPOOL_DESK_BOX=<box_tag> (sat) with box-config.sh
+PASS: 08 writes SPOOL_BOX_TAG=<box_tag> into box.env (cron + @reboot name agents <ID>@<box>)
+PASS: 08 names the fleet desk (SPOOL_FLEET_ENV/TENANT) for cross-machine sends
+PASS: 02 installs Go 1.26.10, sha256-pinned, >= go.mod 1.26.10 (CI's go-version-file)
+PASS: 09 runs the lint tools with Go on PATH (loop run 3)
+PASS: 060 sets the OS hostname from cnf vm_hostname
+PASS: do_satellite_playbook refuses without a running tf-runner
+PASS: do_satellite_playbook runs the generated script inside the container
+PASS: verify reads the users the playbook recorded
+PASS: verify runs the replica checks as the agent, from its home (run 4)
+PASS: verify passes the user names through sudo (env, run 4)
+PASS: git-sync: with git_branch, fetch + merge --ff-only, a non-ff FAILS
+PASS: role 08 syncs the repo on master
+PASS: role 08 installs the agent with --fleet (spec 072 A49: our boxes get the fleet config)
+PASS: role 08 installs spool + spool-agent for the owner (box user), no AI CLI, no hooks/skills
+PASS: verify has the owner-harness and repo rows
+PASS: 7. repo row: master, clean, at the tip -> 3 PASS
+PASS: 7. repo row: 4 behind with a lag of 2 is a FAIL
+PASS: 7. repo row: within the default lag is a PASS
+PASS: 7. repo row: another branch, local changes and a HEAD off trunk are 3 FAILs
+PASS: role 02 installs yq system-wide, sha256-pinned
+PASS: role 02 installs psql (postgresql-client), pandoc, zstd and rsync
+PASS: every do_require_bin tool of the orc actions is in verify's owner list or the base system
+PASS: verify checks the actions' tools on the box user's login PATH
+PASS: role 01 binds /var/csi onto the data disk
+PASS: role 05 gives /var/csi/csi-spl to the owner, 2775
+PASS: verify checks /var/csi is mounted and writable by both users
+PASS: every state dir the actions write (9 paths, desk-reconcile included) is under /var/<org>/<org>-<app>
+PASS: 10. the first-run seed sets onboarding + version, keeps every other key (the login too), 0600, idempotent
+PASS: 10. role 08 keeps the owner's tmux main as an enabled systemd user unit: adopts an existing main, agents survive a unit restart
+PASS: 10. verify: claude --print, the interactive no-menu smoke (pre-trusted dir), tmux main + its unit
+PASS: 11. role 08 makes ~/.config/systemd/user before it copies tmux-main.service
+PASS: 12. claude --print + the no-menu smoke both run, with a claude that reads stdin
+PASS: 13. tmux task: unit active, main visible -> OK
+PASS: 13. tmux task: a has-session miss with the unit active is a WARN carrying tmux's error, not a failed run
+PASS: 13. tmux task: no server socket at all is a FAIL
+PASS: 14. LINT_TOOLS_SYSTEM=1 copies terraform to /usr/local/bin too (the box user runs the iac suite, gap 10)
+PASS: 14. role 02 installs Google Chrome at /usr/bin/google-chrome, and the manifest checks it (gap 14)
+PASS: 14. role 09 puts pnpm on the box user's AND the agent's PATH and warms each pnpm store (gap 13)
+PASS: 14. role 09 pre-pulls the api gates' images through do_pull_test_images (gap 12)
+PASS: 14. do_pull_test_images reads hub-pg's and hub-gcs's image defaults from the tests (fsouza/fake-gcs-server:1.52.2 postgres:16-alpine )
+PASS: 14. the manifest's img-* rows are exactly the images the tests use
+PASS: 14. verify checks terraform on the box user's login PATH
+PASS: 14. verify checks pnpm on the box user's login PATH
+PASS: 14. verify checks google-chrome on the box user's login PATH
+PASS: 15. role 10 installs the orch AND dispatch rotation crons as the box user
+PASS: 15. role 10 goes through the named install actions and their check
+PASS: 15. the actions role 10 calls exist and tag their lines <org>-<app>:{orch,dispatch}-rotate
+PASS: 15. role 10 against a stub: :05 orch + :15 dispatch, one line each, the desk line kept, a re-run is OK (no change)
+PASS: 16. role 11 runs both its tasks as the box user (the tmux owner)
+PASS: 16. role 11 goes through the named actions (identity map, @reboot line + its check)
+PASS: 16. role 11 refuses a box.env that does not name the agent user
+PASS: 16. the actions role 11 calls exist and tag the line <org>-<app>:agent-boot-restore
+PASS: 16. role 11 refuses a box.env that does not name the box tag
+PASS: 16. role 11 against a stub: one @reboot line, the rotation line kept, the plan shown, a re-run is OK
+PASS: 16. role 11 fails when box.env names another agent user
+PASS: 16. role 11 fails when box.env names another box tag
+PASS: 17. role 10 installs the PC's dev desk reconcile (*/3, CLE-00 muted) + weekly scan as the box user, the scratch sweep as the agent user
+PASS: 17. role 10 goes through the named install actions (and the desk check)
+PASS: 17. the actions exist and tag their lines csi-spl:{desk-reconcile,weekly-full-scan,tmp-scratch-sweep}
+PASS: 17. role 10 against a stub: the PC's three lines, one each, the prd desk + rotation lines kept, a re-run is OK (no change)
+PASS: 17. role 10 fails when an install action fails
+PASS: 18. the playbook clones, reads and runs no ysg-box engine or overlay
+PASS: 18. role 07_ysg_box is gone
+PASS: 18. render-yield.sh (the engine-render workaround) is gone
+PASS: 18. CONTROL: a planted engine clone is caught (2 rows)
+PASS: all satellite-ansible.tst.sh assertions
+--- satellite-ansible.tst.sh took 1s
+=== 9/9 test files passed (tier=fast, 0 left to CI)
+INFO pre-push: PASS csi-spl-iac tests that read the touched files of other parts (3s)
+INFO pre-push: ==> csi-spl-orc suite (tests naming a touched file) + bash-cleancode
+=== changed-only: ignored csi-spl-api/src/go/spool-hub-api/internal/store/channels_thread_unread_test.go (outside csi-spl-orc, no orc test names it)
+=== changed-only: ignored csi-spl-api/src/go/spool-hub-api/internal/store/flow_fold.go (outside csi-spl-orc, no orc test names it)
+=== changed-only: ignored csi-spl-api/src/go/spool-hub-api/internal/store/flow.go (outside csi-spl-orc, no orc test names it)
+=== changed-only: ignored csi-spl-api/src/go/spool-hub-api/internal/store/flow_postgres.go (outside csi-spl-orc, no orc test names it)
+=== changed-only: ignored csi-spl-api/src/go/spool-hub-api/internal/store/flow_tail_test.go (outside csi-spl-orc, no orc test names it)
+=== changed-only: ignored csi-spl-doc/specs/062-flow-per-user-counts/contracts/flow-v1.md (doc)
+=== changed-only: ignored review-log-m-120.txt (outside csi-spl-orc, no orc test names it)
+=== changed-only: run require-cloud-env.tst.sh (always-run)
+=== changed-only: run spl-db-hot-measure.tst.sh (names csi-spl-orc/src/bash/run/spl-db-hot-measure.stmt.sql)
+=== changed-only: skipped 510 of 512 files, no changed file or function is named in them: adhoc-harvest-actions.tst.sh agent-handoff.tst.sh agent-id-lock.tst.sh agent-id-map.tst.sh agent-id-reap.tst.sh agent-id-retire.tst.sh agent-mcp.tst.sh agent-restart.tst.sh agent-settings-check.tst.sh agent-split-reset.tst.sh agent-split-show.tst.sh apply-gh-runner-cpu-budget.tst.sh asks.tst.sh auth-idp-secret-seed.tst.sh auth-secrets-seed.tst.sh backfill-probe.tst.sh blog-check.tst.sh blog-image.tst.sh blog-media-put.tst.sh boot-cron-gate.tst.sh box-copy-gcp-key.tst.sh box-disk-sweep.tst.sh box-operator.tst.sh box-presence-watch.tst.sh box-purge.tst.sh box-restart-schedule.tst.sh box-restart.tst.sh box-sessions.tst.sh box-sleep-policy.tst.sh box-stats-cron.tst.sh box-sysstat.tst.sh box-workspace-isolation.tst.sh calendar-purge-trash.tst.sh canary-hub-deploy.tst.sh channel-agent-add-op.tst.sh channel-agent-add.tst.sh channel-agent-remove-op.tst.sh channel-member-add.tst.sh channel-privacy-probe.tst.sh channel-restore.tst.sh chat-latency-budget.tst.sh check-box-wui-pins.tst.sh check-container-dns-wait.tst.sh check-deploy-lag.tst.sh check-disk-headroom.tst.sh check-env-order.tst.sh check-fleet-rules-drift.tst.sh check-gh-runner.tst.sh check-hub-deploy.tst.sh check-hub-image-regress.tst.sh check-lane-served.tst.sh checkout-fake-buy.tst.sh checkout-stripe-test-buy.tst.sh check-qto-doc-drift.tst.sh check-ysg-box-deps.tst.sh ci-rerun-setup-flake.tst.sh cloud-actions.tst.sh cloud-dispatch.tst.sh cloud-provider.tst.sh consumer-lag.tst.sh copy-blog-media.tst.sh cred-tmp-trap.tst.sh cron-tagged-line.tst.sh curl-time-bounded.tst.sh curl-token-off-argv.tst.sh db-actions-none.tst.sh db-dsn-none.tst.sh db-owner-split.tst.sh delivery-probe.tst.sh demo-audit-purge.tst.sh demo-wipe.tst.sh demo-workspace-create.tst.sh deploy-hosted-site.tst.sh deploy-local.tst.sh deploy-wui-pinned-node.tst.sh desk-actions.tst.sh desk-agent-caps.tst.sh desk-agent-ids.tst.sh desk-cron-trunk.tst.sh desk-cron-write-guard.tst.sh desk-doctree.tst.sh desk-install-service-envs.tst.sh desk-live-proof.tst.sh desk-mirror-actions.tst.sh desk-notice-pane.tst.sh desk-od-never-muted.tst.sh desk-owners.tst.sh desk-pin.tst.sh desk-rebox-pg.tst.sh desk-rebox.tst.sh desk-reconcile-boot.tst.sh desk-reply-human-guard.tst.sh desk-reply-permalink.tst.sh desk-reply-release-link.tst.sh desk-reply-welcome-dm.tst.sh desk-retire-caps.tst.sh desk-unseat.tst.sh desk-up-all.tst.sh desk-up-caller.tst.sh desk-wait-roster.tst.sh desk-welcome.tst.sh desk-wsdoc.tst.sh dev-guide-ack.tst.sh dev-password-reset.tst.sh directive.tst.sh dispatch-check-skip-probe.tst.sh dispatch-inbound-pg.tst.sh dispatch-lease.tst.sh dispatch-rotate.tst.sh dispatch-seed-alias.tst.sh dispatch-setup-check.tst.sh dispatch-subscribe.tst.sh dispatch-tick.tst.sh dns-ops.tst.sh docker-init-scripts.tst.sh docker-pull-mirror.tst.sh doctree-export-md.tst.sh doctree-move-node-verb.tst.sh domain-verify.tst.sh enc-cache-writers.tst.sh enc-dirs-untouched.tst.sh example-ws-caps.tst.sh fallback-probe.tst.sh file-door-probe.tst.sh file-probe.tst.sh fleet-lease.tst.sh fleet-lease-vendor-failover.tst.sh force-push-guard.tst.sh func-name-unique.tst.sh gandi-livedns.tst.sh gc-agent.tst.sh gh-runner-add.tst.sh gh-runner-remove.tst.sh gh-runner-retire-offline.tst.sh git-fetch-fresh.tst.sh git-prune-round-branches.tst.sh goals-backfill-db.tst.sh graft.tst.sh harness-parity.tst.sh heal-hub-deploy.tst.sh heredoc-collision-guard.tst.sh host-spool-master-only.tst.sh host-spool-no-rebuild-git-dir.tst.sh host-spool-no-rebuild.tst.sh hub-agent-kinds.tst.sh hub-box-band.tst.sh hub-deploy-guard.tst.sh hub-image-key-wf20.tst.sh hub-invite-email-send.tst.sh hub-member-access-until.tst.sh hub-member-list.tst.sh hub-runner-cpu.tst.sh human-behaviour.tst.sh human-locale.tst.sh human-pseudonym.tst.sh human-theme.tst.sh install-agy-cli.tst.sh install-box-crons.tst.sh install-mistral-vibe.tst.sh invite-e2e.tst.sh issue-archive.tst.sh issue-list-paging.tst.sh join-check.tst.sh journal-sweep.tst.sh kill-target-guard.tst.sh lane-map.tst.sh lane-restart.tst.sh lane-rotate.tst.sh lane-wip-push.tst.sh latency-probe.tst.sh lb-absent-check.tst.sh lde-stack.tst.sh lde-up.tst.sh lease-clock-skew.tst.sh lease-conf-write.tst.sh lease-local-clock-skew.tst.sh local-hub-agent-join.tst.sh local-hub-compose.tst.sh local-hub-e2e.tst.sh m3-e2e-none.tst.sh m3-e2e-prd.tst.sh mail-send.tst.sh mail-verify-token.tst.sh member-seat-all.tst.sh move-notice-probe.tst.sh msg-dedup.tst.sh msg-purge.tst.sh msg-readdress.tst.sh msg-to-db.tst.sh msg-unreadable.tst.sh msg-wipe.tst.sh naming-migrate.tst.sh native-email-verify.tst.sh net-beat-continuity.tst.sh net-connectivity-check.tst.sh net-dns-fast-failover.tst.sh net-dns-pin-and-mask.tst.sh net-powersave-off.tst.sh net-usb-tether-profiles.tst.sh net-wired-priority.tst.sh net-wlan-ladder.tst.sh newest-tenant-key.tst.sh no-legacy-id-default.tst.sh od-pool-replace.tst.sh od-pool-spof.tst.sh od-pool-vendor.tst.sh orch-load-report.tst.sh orch-rotate.tst.sh orc-jobs-derivation.tst.sh oss-export-gate.tst.sh oss-public-settings.tst.sh oss-runners-move.tst.sh owner-acceptance.tst.sh paid-owner-probe.tst.sh parse-metadata-nofork.tst.sh payment-secret-seed.tst.sh peer-poll.tst.sh peer-restart.tst.sh perf-budget.tst.sh period-count-check.tst.sh pg-throwaway-port.tst.sh pin-compose-images.tst.sh probe-hub-host.tst.sh probe-member-seat.tst.sh probe-preamble.tst.sh prune-docker-images.tst.sh prune-go-build-cache.tst.sh public-dataset-allow-list.tst.sh public-dataset-load.tst.sh public-export-grants-gen.tst.sh public-export-role.tst.sh publish-docs-none.tst.sh publish-docs.tst.sh rbac-probe.tst.sh release-cli-assets.tst.sh release-note-bans-check.tst.sh release-note-bans-seed.tst.sh release-note-ingest.tst.sh release-note-link.tst.sh release-stable-forward-only.tst.sh release-stable.tst.sh release-version.tst.sh repair-spool-keys.tst.sh repair-worktree-acl.tst.sh replay-unsigned.tst.sh reply-count-probe.tst.sh reply-probe.tst.sh report-box-stats.tst.sh report-unheard.tst.sh responder-cross-box.tst.sh responder-reboot-test.tst.sh responder-run.tst.sh responder-sweep.tst.sh reverse-tunnel.tst.sh role-failover.tst.sh role-fallback-up.tst.sh role-id-switch.tst.sh rollback.tst.sh roster-show.tst.sh rotate-workdir.tst.sh route-ci-overflow.tst.sh run-action-stdin.tst.sh run-all-tests-changed.tst.sh run-all-tests-parallel.tst.sh run-ci-tests-stale-spool.tst.sh run-ci-tests-term.tst.sh run-loader-convention.tst.sh run-log-sweep.tst.sh run-log.tst.sh runner-sweep.tst.sh search-speed-probe.tst.sh secrets-check-seed-all.tst.sh secrets-none.tst.sh self-host-up.tst.sh session-upload-stamp.tst.sh set-mistral-key.tst.sh set-nano-banana-key.tst.sh setup-app-inf-demands.tst.sh setup-gh-runner-cpu-budget-cron.tst.sh setup-ghrunner-go-cache.tst.sh setup-tpl-gen-no-token.tst.sh spawn-mutex.tst.sh spawn-remote-cron.tst.sh spawn-window-journal.tst.sh spec-import-issues.tst.sh spec-tasks-reconcile.tst.sh spl-agent-login-check.tst.sh spl-agent-login-proof.tst.sh spl-api-smoke.tst.sh spl-attach-name-repair-revoked.tst.sh spl-attach-name-repair.tst.sh spl-box-cordon.tst.sh spl-box-deploy.tst.sh spl-box-health.tst.sh spl-box-leave.tst.sh spl-box-pick.tst.sh spl-box-ports-loopback.tst.sh spl-box-state-backup.tst.sh spl-box-state-mount.tst.sh spl-box-state-restore.tst.sh spl-box-update-install-cron.tst.sh spl-box-update.tst.sh spl-calendar-event-add.tst.sh spl-channel-create.tst.sh spl-cmd-time-report.tst.sh spl-cost-agent-hours-read.tst.sh spl-cost-rollup-daily.tst.sh spl-cost-rollup-install-cron.tst.sh spl-cost-tokens-read.tst.sh spl-db-backup.tst.sh spl-db-compact.tst.sh spl-db-connect.tst.sh spl-db-cost-reinsert.tst.sh spl-db-export-audit.tst.sh spl-db-health.tst.sh spl-db-insights.tst.sh spl-db-maint.tst.sh spl-db-pitr-clone.tst.sh spl-db-restore-drill.tst.sh spl-db-restore.tst.sh spl-db-rls-check.tst.sh spl-deploy-failure-poll.tst.sh spl-deploy-failure-post.tst.sh spl-deploy-lag-alarm.tst.sh spl-deploy-record.tst.sh spl-desk-cron-checkout.tst.sh spl-desk-msg-delete.tst.sh spl-desk-post.tst.sh spl-desk-reply-ref.tst.sh spl-docker-swarm-leave.tst.sh spl-docs-box.tst.sh spl-doc-tree-check.tst.sh spl-doc-tree-repair.tst.sh spl-doc-tree-timing.tst.sh spl-done-claim-check.tst.sh spl-dormant-user-revoke.tst.sh spl-epic-stall-check.tst.sh spl-file-erase.tst.sh spl-fx-rates-fetch.tst.sh spl-gcp-secret-perms.tst.sh spl-goals-backfill-git.tst.sh spl-goals-sync.tst.sh spl-grok-context-growth.tst.sh spl-hook-ping.tst.sh spl-hub-fleet-paid.tst.sh spl-hub-load-test.tst.sh spl-hub-request-minutes.tst.sh spl-hub-route-latency.tst.sh spl-human-email-add.tst.sh spl-i18n-mask.tst.sh spl-issue-close-landed.tst.sh spl-issue-discard-stale.tst.sh spl-issue-epic-autoclose-backfill.tst.sh spl-issue-epic-backfill.tst.sh spl-issue-epic-close-probe.tst.sh spl-issue-key-rate.tst.sh spl-issue-link.tst.sh spl-issue-owner-question-diss.tst.sh spl-issue-status.tst.sh spl-lane-handover-agy.tst.sh spl-lane-handover-mistral.tst.sh spl-lane-handover.tst.sh spl-lane-handover-wip.tst.sh spl-lane-issue.tst.sh spl-lane-lifecycle-actions.tst.sh spl-lane-mix.tst.sh spl-lease-rank.tst.sh spl-local-hub-backup.tst.sh spl-local-hub-harden.tst.sh spl-local-hub-install.tst.sh spl-local-hub-owner-reset.tst.sh spl-local-hub-owner.tst.sh spl-local-hub.tst.sh spl-local-hub-unlock.tst.sh spl-marketing-publish.tst.sh spl-model-prices-sync.tst.sh spl-msg-move.tst.sh spl-offsite.tst.sh spl-owner-digest.tst.sh spl-pool-ctl.tst.sh spl-private-overlay-pull.tst.sh spl-private-overlay-sync.tst.sh spl-probe-actions.tst.sh spl-probe-client-ip.tst.sh spl-push-master.tst.sh spl-push-orphan-check.tst.sh spl-qas-ci-accept.tst.sh spl-registry-dead-sweep.tst.sh spl-review-line-check.tst.sh spl-role-failover-drill.tst.sh spl-role-move.tst.sh spl-search-index-probe.tst.sh spl-search-seed.tst.sh spl-search-sig-check.tst.sh spl-secret-perms-world.tst.sh spl-security-round-queue.tst.sh spl-session-prune.tst.sh spl-shadow-feed.tst.sh spl-skills-refresh.tst.sh spl-spawn-fill.tst.sh spl-spawn-group.tst.sh spl-spawn-queue.tst.sh spl-spawn-share.tst.sh spl-spec-progress.tst.sh spl-spool-refresh-shared.tst.sh spl-spool-refresh.tst.sh spl-sshd-harden.tst.sh spl-standby-bench.tst.sh spl-take.tst.sh spl-token-burn-by-kind.tst.sh spl-token-burn-collect.tst.sh spl-token-burn-grok-backfill.tst.sh spl-token-burn-parse.tst.sh spl-token-burn-push-env.tst.sh spl-token-burn-reprice.tst.sh spl-token-reread.tst.sh spl-token-start-size.tst.sh spl-topic-copy-cross.tst.sh spl-topic-list.tst.sh spl-topic-move.tst.sh spl-uplink-probe.tst.sh spl-vendor-ui-retest.tst.sh spl-wine-box-tester-tf.tst.sh spl-workspace-docs-purge.tst.sh spl-wui-perf-first-load-net.tst.sh spl-wui-perf-first-load.tst.sh spl-wui-perf-flow-events.tst.sh spl-wui-perf-report.tst.sh spool-install-claude-config.tst.sh spool-install.tst.sh spool-install-vibe-agents.tst.sh spool-install-y10-run-completion.tst.sh spool-install-y11-kill-guard.tst.sh spool-install-y12-vibe-push-guard.tst.sh spool-install-y13-force-push-guard.tst.sh spool-install-y14-agy-exit-rule.tst.sh spool-install-y15-vibe-output-cap.tst.sh spool-install-y16-git-pager-off.tst.sh spool-install-y17-rm-guard.tst.sh spool-install-y18-grok-memory.tst.sh spool-install-y5-adopt.tst.sh spool-install-y7.tst.sh spool-permissions.tst.sh sql-proxy-none.tst.sh sql-proxy-port.tst.sh stripe-endpoints-provision.tst.sh stripe-webhook-probe.tst.sh tenant-create-pin-wui.tst.sh tenant-create.tst.sh tenant-host.tst.sh tenant-member-add.tst.sh tenant-member-remove.tst.sh tenant-member-role-add.tst.sh tenant-test-purge.tst.sh tests-hermetic.tst.sh tf-030-import-existing-cloud-run.tst.sh tf-destroy-make-dry-run.tst.sh tf-import-existing.tst.sh tf-plan-ref.tst.sh tf-runner-make-path.tst.sh tmp-scratch-sweep.tst.sh tmux-close-window.tst.sh topic-delete.tst.sh topic-head-backfill.tst.sh topic-head-pg.tst.sh topic-head-shadow-report.tst.sh topic-head-shape-probe.tst.sh topic-head-triggers.tst.sh topic-head-verify.tst.sh topic-reply-probe.tst.sh topic-status-card.tst.sh unanswered-sweep-delta-pg.tst.sh unanswered-sweep-measure.tst.sh unanswered-sweep-narrow-pg.tst.sh unanswered-sweep-pg.tst.sh unanswered-sweep-skip-probe.tst.sh unanswered-sweep.tst.sh verify-hub-endpoints.tst.sh vibe-heartbeat.tst.sh wait-for-hub-version.tst.sh wait-for-mapping-cert.tst.sh wd-boot-queue.tst.sh wd-ensure.tst.sh wd-fence.tst.sh wd-heldout-hand-restore.tst.sh wd-human-window.tst.sh wd-multi-daemon.tst.sh wd-orch-outcome.tst.sh wd-peer-restart.tst.sh wd-preflight-timeout.tst.sh wd-reboot.tst.sh wd-reload-leak.tst.sh wd-self-update.tst.sh wd-situations.tst.sh wd-snapshot-cnf.tst.sh wd-takeover.tst.sh workdir-sweep.tst.sh workspace-delivery-probe.tst.sh workspace-doc-node.tst.sh workspace-docs-migration.tst.sh workspace-docs-probe.tst.sh wt-dead-sweep-stale-dirs.tst.sh wt-dirty-salvage.tst.sh wui-actions.tst.sh wui-deploy-guard.tst.sh wui-deploy-newest.tst.sh wui-deploy-stale-mint.tst.sh wui-e2e-mock-serve.tst.sh wui-key-mail-seed.tst.sh wui-live-proof.tst.sh
+=== require-cloud-env.tst.sh
+PASS: ENV=dev passes silently
+PASS: ENV=prd passes silently
+PASS: ENV='' is refused
+PASS: ENV='prod' is refused
+PASS: ENV='lde' is refused
+PASS: ENV='tst' is refused
+PASS: ENV='dev ' is refused
+PASS: unset ENV is refused
+PASS: an explicit value wins over ENV
+PASS: an explicit good value passes
+PASS: no action re-pastes the cloud-env guard (use spl_require_cloud_env)
+PASS: all require-cloud-env.tst.sh assertions
+=== spl-db-hot-measure.tst.sh
+PASS: TENANT_ID=T1;drop: refused
+PASS: TENANT_ID=T1;drop: the refusal is FATAL
+PASS: TENANT_ID=T1;drop: no gcloud/psql call
+PASS: READER=x'y: refused
+PASS: READER=x'y: the refusal is FATAL
+PASS: READER=x'y: no gcloud/psql call
+PASS: MEASURE_N=2: refused
+PASS: MEASURE_N=2: the refusal is FATAL
+PASS: MEASURE_N=2: no gcloud/psql call
+PASS: MEASURE_N=51: refused
+PASS: MEASURE_N=51: the refusal is FATAL
+PASS: MEASURE_N=51: no gcloud/psql call
+PASS: MEASURE_JIT=maybe: refused
+PASS: MEASURE_JIT=maybe: the refusal is FATAL
+PASS: MEASURE_JIT=maybe: no gcloud/psql call
+PASS: MEASURE_ONLY=nonesuch: refused
+PASS: MEASURE_ONLY=nonesuch: the refusal is FATAL
+PASS: MEASURE_ONLY=nonesuch: no gcloud/psql call
+PASS: MEASURE_PLAN_CACHE=sometimes: refused
+PASS: MEASURE_PLAN_CACHE=sometimes: the refusal is FATAL
+PASS: MEASURE_PLAN_CACHE=sometimes: no gcloud/psql call
+PASS: MEASURE_PLAN_CACHE=both: refused
+PASS: MEASURE_PLAN_CACHE=both: the refusal is FATAL
+PASS: MEASURE_PLAN_CACHE=both: no gcloud/psql call
+PASS: MEASURE_TIMEOUT_MS=50: refused
+PASS: MEASURE_TIMEOUT_MS=50: the refusal is FATAL
+PASS: MEASURE_TIMEOUT_MS=50: no gcloud/psql call
+PASS: MEASURE_BITMAPSCAN=maybe: refused
+PASS: MEASURE_BITMAPSCAN=maybe: the refusal is FATAL
+PASS: MEASURE_BITMAPSCAN=maybe: no gcloud/psql call
+PASS: MEASURE_SORT=maybe: refused
+PASS: MEASURE_SORT=maybe: the refusal is FATAL
+PASS: MEASURE_SORT=maybe: no gcloud/psql call
+PASS: MEASURE_LOBBY=x';drop: refused
+PASS: MEASURE_LOBBY=x';drop: the refusal is FATAL
+PASS: MEASURE_LOBBY=x';drop: no gcloud/psql call
+PASS: MEASURE_ONLY=walk_all_pre: refused
+PASS: MEASURE_ONLY=walk_all_pre: the refusal is FATAL
+PASS: MEASURE_ONLY=walk_all_pre: no gcloud/psql call
+PASS: CONTROL: the stub log records a call
+PASS: a script is produced
+PASS: no statement starts with a write verb
+PASS: every EXPLAIN runs a PREPAREd statement (96)
+PASS: the session takes the tenant scope
+PASS: never the operator scope
+PASS: the session is default_transaction_read_only=on
+PASS: every statement is measured by default, tagged .hub
+PASS: walk_all runs under the walk scope (pgScopeTenantNoJIT)
+PASS: walk_dm runs under the walk scope (pgScopeTenantNoJIT)
+PASS: thread runs under the plain tenant scope (the server's defaults)
+PASS: flow_counts runs under the plain tenant scope (the server's defaults)
+PASS: ch_counts runs under the plain tenant scope (the server's defaults)
+PASS: ch_marked runs under the plain tenant scope (the server's defaults)
+PASS: ch_thread runs under the plain tenant scope (the server's defaults)
+PASS: ch_hidden runs under the plain tenant scope (the server's defaults)
+PASS: walk_all_head runs under the head scope (pgScopeTenantHeads)
+PASS: walk_dm_head runs under the head scope (pgScopeTenantHeads)
+PASS: walk_dm_head_worst runs under the head scope (pgScopeTenantHeads)
+PASS: walk_parent_head runs under the head scope (pgScopeTenantHeads)
+PASS: no session-wide plan cache mode
+PASS: MEASURE_JIT=both measures every statement under jit on and off
+PASS: an override changes only its own setting
+PASS: MEASURE_N=3 gives 3 samples
+PASS: MEASURE_PLANS=1: one plan per statement per jit
+PASS: MEASURE_ONLY=walk_dm MEASURE_JIT=off narrows to one, and prepares only it
+PASS: MEASURE_PLAN_CACHE / MEASURE_BITMAPSCAN=both / MEASURE_SORT override and tag
+PASS: the lobby task is bound where the builder binds it
+PASS: the copy holds the 11 hot statements
+PASS: every text has the sha256 its builder printed
+PASS: each PREPARE is the copy's text
+PASS: untyped PREPAREs, as pgx's Parse
+PASS: walk_dm carries the archived-topic probe (the SPL-984 copy had none)
+PASS: the public channels come from the copy
+PASS: CONTROL: a one-byte hand edit is refused
+PASS: the builders print the copy byte for byte
+PASS: walk_dm_head_worst is walk_dm_head's own text
+PASS: walk_dm_head_worst binds the worst reader and its channels
+PASS: walk_parent_head binds the parent
+PASS: walk_dm_head reads the heads
+PASS: the full run reads the worst reader and the parent
+PASS: a run without the head reads never reads their arguments
+PASS: MEASURE_ONLY=walk_dm_head_worst reads the worst reader only
+OK spl-db-hot-measure: all checks passed
+=== 2/2 test files passed
+--- slowest 10 test files (wall s, cpu s)
+    31.9     52.4  spl-db-hot-measure.tst.sh
+     0.0      0.0  require-cloud-env.tst.sh
+--- sum over 2 files: wall 32 s, cpu 52 s
+PASS: the walk measured 4956 functions in 972 files
+PASS: no function over 80 lines outside LONG or over its ceiling (6 listed)
+PASS: CONTROL: a 4-line function measures 4
+PASS: CONTROL: a one-liner measures 1 and the 100-line function after it measures 100
+PASS: CONTROL: a body closed inline measures 3 and the 100-line function after it measures 100
+PASS: CONTROL: a subshell body measures 3 and the 100-line function after it measures 100
+PASS: CONTROL: a listed function grown 1 line past its ceiling fails
+PASS: CONTROL: a listed function at its ceiling passes
+PASS: CONTROL: a listed function under its ceiling prints the NOTE
+PASS: all bash-cleancode.tst.sh assertions
+INFO pre-push: PASS csi-spl-orc suite (tests naming a touched file) + bash-cleancode (37s)
+INFO pre-push: ==> csi-spl-api suite
+== go toolchain selector ==
+PASS: a newer sibling toolchain wins
+PASS: with no sibling, the default tree wins
+PASS: a newer go already on PATH beats an older tree under the root
+PASS: no toolchain under the root: the go on PATH is kept
+PASS: CONTROL: a root with no go and no go on PATH is refused
+PASS: CONTROL: an empty cache does not resolve offline
+PASS: CONTROL: GOPROXY=off on a cold cache refuses and names the cause
+PASS: cold cache: downloaded once
+PASS: after the warm-up every package and test dependency resolves offline
+PASS: warm cache: no second download
+ALL warm-go-mod-cache checks passed
+SKIP-TIER (fast tier; CI workflow 10/20 runs it): build-stripped.tst.sh
+SKIP-TIER (fast tier; CI workflow 10/20 runs it): build-warm-mod-cache.tst.sh
+SKIP-TIER (fast tier; CI workflow 10/20 runs it): cli-cross-build.tst.sh
+== gofmt ==
+ok   - gofmt clean
+== go vet ==
+ok   - go vet clean
+== go test (no -race: fast tier) ==
+ok  	github.com/csitea/csi-spl/spool-hub-api/cmd/spool	3.113s	coverage: 76.4% of statements
+ok  	github.com/csitea/csi-spl/spool-hub-api/internal/action	0.466s	coverage: 80.3% of statements
+ok  	github.com/csitea/csi-spl/spool-hub-api/internal/agentid	0.012s	coverage: 97.2% of statements
+ok  	github.com/csitea/csi-spl/spool-hub-api/internal/auth	4.545s	coverage: 80.6% of statements
+ok  	github.com/csitea/csi-spl/spool-hub-api/internal/auth/cmd/auth-demo	0.178s	coverage: 71.8% of statements
+ok  	github.com/csitea/csi-spl/spool-hub-api/internal/auth/fakeidp	0.012s	coverage: 3.5% of statements
+ok  	github.com/csitea/csi-spl/spool-hub-api/internal/billing	0.007s	coverage: 80.8% of statements
+ok  	github.com/csitea/csi-spl/spool-hub-api/internal/blob	1.695s	coverage: 71.9% of statements
+ok  	github.com/csitea/csi-spl/spool-hub-api/internal/calquick	0.009s	coverage: 97.6% of statements
+ok  	github.com/csitea/csi-spl/spool-hub-api/internal/calrecur	0.048s	coverage: 98.8% of statements
+ok  	github.com/csitea/csi-spl/spool-hub-api/internal/cicdlogs	0.033s	coverage: 89.0% of statements
+ok  	github.com/csitea/csi-spl/spool-hub-api/internal/cleancode	0.372s	coverage: [no statements]
+ok  	github.com/csitea/csi-spl/spool-hub-api/internal/cloud	0.038s	coverage: 95.9% of statements
+ok  	github.com/csitea/csi-spl/spool-hub-api/internal/config	0.201s	coverage: 89.7% of statements
+ok  	github.com/csitea/csi-spl/spool-hub-api/internal/edge	0.011s	coverage: 98.9% of statements
+ok  	github.com/csitea/csi-spl/spool-hub-api/internal/enc	0.032s	coverage: 83.6% of statements
+ok  	github.com/csitea/csi-spl/spool-hub-api/internal/files	0.010s	coverage: 83.5% of statements
+ok  	github.com/csitea/csi-spl/spool-hub-api/internal/github	1.309s	coverage: 82.9% of statements
+ok  	github.com/csitea/csi-spl/spool-hub-api/internal/github/githubtest	0.066s	coverage: 21.1% of statements
+ok  	github.com/csitea/csi-spl/spool-hub-api/internal/hours	0.037s	coverage: 97.7% of statements
+ok  	github.com/csitea/csi-spl/spool-hub-api/internal/hub	105.626s	coverage: 74.5% of statements
+ok  	github.com/csitea/csi-spl/spool-hub-api/internal/hub/embedassets	1.232s	coverage: [no statements]
+ok  	github.com/csitea/csi-spl/spool-hub-api/internal/hubclient	7.514s	coverage: 83.1% of statements
+ok  	github.com/csitea/csi-spl/spool-hub-api/internal/hygiene	0.168s	coverage: 90.0% of statements
+ok  	github.com/csitea/csi-spl/spool-hub-api/internal/i18n	0.005s	coverage: 97.2% of statements
+ok  	github.com/csitea/csi-spl/spool-hub-api/internal/invitemail	0.036s	coverage: 87.8% of statements
+ok  	github.com/csitea/csi-spl/spool-hub-api/internal/keyd	2.061s	coverage: 71.1% of statements
+ok  	github.com/csitea/csi-spl/spool-hub-api/internal/logging	0.005s	coverage: 100.0% of statements
+ok  	github.com/csitea/csi-spl/spool-hub-api/internal/mail	0.047s	coverage: 85.4% of statements
+ok  	github.com/csitea/csi-spl/spool-hub-api/internal/marketing	0.040s	coverage: 80.1% of statements
+ok  	github.com/csitea/csi-spl/spool-hub-api/internal/mcp	8.554s	coverage: 88.4% of statements
+ok  	github.com/csitea/csi-spl/spool-hub-api/internal/msg	0.010s	coverage: 89.2% of statements
+ok  	github.com/csitea/csi-spl/spool-hub-api/internal/notify	4.259s	coverage: 96.6% of statements
+ok  	github.com/csitea/csi-spl/spool-hub-api/internal/payments	0.267s	coverage: 80.9% of statements
+ok  	github.com/csitea/csi-spl/spool-hub-api/internal/rbac	0.005s	coverage: 91.1% of statements
+ok  	github.com/csitea/csi-spl/spool-hub-api/internal/repodocs	0.169s	coverage: 55.8% of statements
+ok  	github.com/csitea/csi-spl/spool-hub-api/internal/search	0.012s	coverage: 95.5% of statements
+ok  	github.com/csitea/csi-spl/spool-hub-api/internal/secretfile	0.006s	coverage: 100.0% of statements
+ok  	github.com/csitea/csi-spl/spool-hub-api/internal/sign	0.009s	coverage: 82.9% of statements
+ok  	github.com/csitea/csi-spl/spool-hub-api/internal/spool	0.133s	coverage: 90.0% of statements
+ok  	github.com/csitea/csi-spl/spool-hub-api/internal/store	0.491s	coverage: 45.2% of statements
+ok  	github.com/csitea/csi-spl/spool-hub-api/internal/testkit	0.008s	coverage: 78.6% of statements
+ok  	github.com/csitea/csi-spl/spool-hub-api/internal/testkit/fakehub	0.012s	coverage: 84.5% of statements
+ok  	github.com/csitea/csi-spl/spool-hub-api/internal/trace	0.005s	coverage: 95.0% of statements
+ok  	github.com/csitea/csi-spl/spool-hub-api/internal/uid	0.008s	coverage: 100.0% of statements
+ok  	github.com/csitea/csi-spl/spool-hub-api/internal/wire	0.059s	coverage: 84.2% of statements
+ok  	github.com/csitea/csi-spl/spool-hub-api/internal/xlsx	0.013s	coverage: 91.2% of statements
+SKIP-TIER (fast tier; CI workflow 10/20 runs it): go test -race
+== go coverage, cross-package floors (r02-04: -coverpkg for floors tagged coverpkg=) ==
+-coverpkg=./internal/auth/fakeidp: ./internal/auth/fakeidp ./internal/auth
+ok  	github.com/csitea/csi-spl/spool-hub-api/internal/auth/fakeidp	0.005s	coverage: 3.5% of statements in ./internal/auth/fakeidp
+ok  	github.com/csitea/csi-spl/spool-hub-api/internal/auth	4.683s	coverage: 89.1% of statements in ./internal/auth/fakeidp
+== go coverage floor (r5-10, /opt/csi/csi-spl-wt/m-120/csi-spl-api/src/bash/tests/go-coverage-floor.txt) ==
+ok   - cmd/spool 76.4% (floor 76.4)
+ok   - internal/action 80.3% (floor 80.8)
+ok   - internal/agentid 97.2% (floor 97.0)
+SKIP-PG - internal/auth 80.6% (floor 82.9: the hub Postgres gate checks it)
+ok   - internal/auth/cmd/auth-demo 71.8% (floor 70.0)
+ok   - internal/auth/fakeidp 89.6% (floor 80.0)
+ok   - internal/billing 80.8% (floor 80.8)
+ok   - internal/blob 71.9% (floor 71.9)
+ok   - internal/calquick 97.6% (floor 97.6)
+ok   - internal/calrecur 98.8% (floor 98.8)
+ok   - internal/cicdlogs 89.0% (floor 89.0)
+ok   - internal/cloud 95.9% (floor 95.8)
+ok   - internal/config 89.7% (floor 89.7)
+ok   - internal/edge 98.9% (floor 98.9)
+NEW  - internal/enc 83.6% (no floor line)
+ok   - internal/files 83.5% (floor 82.9)
+ok   - internal/github 82.9% (floor 82.9)
+ok   - internal/github/githubtest 21.1% (floor 20.0)
+ok   - internal/hours 97.7% (floor 98.0)
+SKIP-PG - internal/hub 74.5% (floor 82.2: the hub Postgres gate checks it)
+ok   - internal/hubclient 83.1% (floor 83.0)
+NEW  - internal/hygiene 90.0% (no floor line)
+ok   - internal/i18n 97.2% (floor 97.2)
+ok   - internal/invitemail 87.8% (floor 85.3)
+NEW  - internal/keyd 71.1% (no floor line)
+ok   - internal/logging 100.0% (floor 99.0)
+ok   - internal/mail 85.4% (floor 85.0)
+ok   - internal/marketing 80.1% (floor 63.6)
+ok   - internal/mcp 88.4% (floor 88.7)
+ok   - internal/msg 89.2% (floor 84.9)
+ok   - internal/notify 96.6% (floor 94.8)
+ok   - internal/payments 80.9% (floor 80.9)
+ok   - internal/rbac 91.1% (floor 89.3)
+SKIP-PG - internal/repodocs 55.8% (floor 90.7: the hub Postgres gate checks it)
+ok   - internal/search 95.5% (floor 95.6)
+NEW  - internal/secretfile 100.0% (no floor line)
+ok   - internal/sign 82.9% (floor 82.9)
+ok   - internal/spool 90.0% (floor 86.4)
+SKIP-PG - internal/store 45.2% (floor 80.4: the hub Postgres gate checks it)
+ok   - internal/testkit 78.6% (floor 77.0)
+ok   - internal/testkit/fakehub 84.5% (floor 83.5)
+ok   - internal/trace 95.0% (floor 95.0)
+ok   - internal/uid 100.0% (floor 100.0)
+ok   - internal/wire 84.2% (floor 81.7)
+ok   - internal/xlsx 91.2% (floor 91.2)
+ok   - every package within 1.0 point of its floor (pg floors: after the hub Postgres gate)
+== standalone hub-init rules (047 W9, W18) ==
+ok   - 1. http://localhost:8080 bind=default -> local
+ok   - 1. http://localhost:8080 bind=127.0.0.1 -> local
+ok   - 1. http://127.0.0.1:18478 bind=default -> local
+ok   - 1. http://app.localhost:8080 bind=default -> local
+ok   - 1. http://[::1]:8080 bind=::1 -> local
+ok   - 1. https://chat.example.org bind=0.0.0.0 -> public
+ok   - 1. https://chat.example.org bind=127.0.0.1 -> public
+ok   - 1. http://localhost:8080 bind=0.0.0.0 -> public
+ok   - 1. http://localhost.example.org bind=default -> public
+ok   - 1. http://127.example.org bind=default -> public
+ok   - 1. no URL, no bind (the compose defaults) -> local
+ok   - 2. public + the three defaults: refused, each named
+ok   - 2. public + only SPOOL_OWNER_PASSWORD=spool-local-owner default: refused
+ok   - 2. public + only SPOOL_RUNTIME_PASSWORD=spool-local-runtime default: refused
+ok   - 2. public + only SPOOL_SUPERUSER_PASSWORD=spool-local-superuser default: refused
+ok   - 2. public + own passwords: accepted
+ok   - 2. a refusal never echoes a password
+ok   - 2. CONTROL: localhost keeps the defaults (the quick start)
+ok   - 3. no member yet: a one-time biz_owner invite for SPOOL_OWNER_EMAIL, the sign-in link printed
+ok   - 3. no member and no SPOOL_OWNER_EMAIL: refused, nothing written
+ok   - 3. CONTROL: a seated tenant gets no new invite (a re-run never re-opens one)
+ok   - 4. auto on localhost -> true
+ok   - 4. auto on a public host -> false
+ok   - 4. an explicit false stays false
+ok   - 4. an explicit true is honoured (with a WARN)
+ok   - 5. Cloud Run: plain spool serve, no session key needed, no auto owner, the bucket wins
+ok   - 5. lde: plain spool serve, its own env as given
+ok   - 5. CONTROL: compose (no K_SERVICE) still needs the state-dir session key
+ok   - 5. compose without a bucket keeps the image's files dir
+ok   - 6. a passing init writes init.ready last
+ok   - 6. CONTROL: a re-run whose migrate fails leaves no init.ready (the old one is removed first)
+ok   - 7. public: the default in the secret file is refused although the env var is own (the file wins)
+ok   - 7. public: an own password in the secret file passes over a default env var
+ok   - 7. init never echoes the secret file's value
+ok   - 7. no _FILE: the env var still decides (lde)
+ok   - 7. CONTROL: neither set behaves as before (only the public default is refused)
+ok   - 7. an unreadable secret file is FATAL, naming the variable, not the path
+ALL hub-entrypoint CHECKS PASSED
+== reference-hygiene gate ==
+ok   - no ysg-box reference in spool Go source
+ok   - no spool-hub.ai (or split/escaped form) in spool Go source
+ok   - no payment vendor name in spool Go source outside internal/payments
+ok   - control: a vendor name planted outside internal/payments fails the gate
+== payment-vendor WUI gate ==
+ok   - no payment vendor name in csi-spl-wui outside the card step (controls ok)
+== no-baked-hostname gate (spec 007 T017) ==
+PASS: Go tree has 1435 .go file(s)
+PASS: Go source does not bake env.dns.BASE_DOMAIN
+PASS: control: planted literal + escaped + split in .go are caught; .hub.test / .invalid / <domain> placeholder are not
+PASS: control: an empty BASE_DOMAIN is an error, not a vacuous pass
+PASS: all no-baked-hostname.tst.sh assertions
+== cookie Secure cnf gate (SPL-1285: dev+prd must run Secure cookies) ==
+ok   - dev: SPOOL_HUB_AUTH_COOKIE_SECURE=true
+ok   - prd: SPOOL_HUB_AUTH_COOKIE_SECURE=true
+ok   - control: lde SPOOL_HUB_AUTH_COOKIE_SECURE=false is parsed (the gate can detect a false)
+ok   - compose: SPOOL_HUB_AUTH_COOKIE_SECURE defaults to auto
+ALL cookie-secure cnf CHECKS PASSED
+== end-to-end smoke ==
+ok   - unknown local recipient: exit 3, no orphan inbox
+ok   - sent unsigned message with blob + path attachments
+ok   - send result carries delivery=local
+ok   - local v:1 omits sig
+ok   - no key and no pin were needed
+ok   - recv --ack returned 1 message
+ok   - second recv is empty (at-most-once ack)
+ok   - message archived on ack
+ok   - get-file bytes verified
+ok   - keygen without $SPOOL_BOX_ID fails fast
+ok   - keygen refuses a keys dir inside $SPOOL_ROOT (FR-009)
+ok   - box private key is box-<id>.key 0600
+ok   - box pin created
+ok   - a box key does not sign local mail
+ok   - hash mismatch refused (exit 78), nothing written
+ok   - legacy .md transparently bridged and archived
+ok   - legacy .md moved to archive on ack
+ok   - spool mcp over stdio: 5 canonical tools + spool_issue + spool_flow + spool_read_link + spool_reply, unsigned send, hash mismatch is a tool error (exit 78)
+ALL SMOKE CHECKS PASSED
+== store Postgres groups: every store test in exactly one process (both tiers, no Postgres) ==
+ok   - all 622 store tests run in exactly one process (wsdoc + groups a b c d)
+ok   - group a (-run ^Test[A-M] -skip ^TestWorkspaceDoc): 343 tests
+ok   - CONTROL: group a dropped -> red, '0 TestMemberAccessUntil' runs in 0 processes
+ok   - group b (-run ^Test[N-S] -skip ^TestWorkspaceDoc): 170 tests
+ok   - CONTROL: group b dropped -> red, '0 TestSetRosterColdProbeOneConnPool' runs in 0 processes
+ok   - group c (-run ^TestTopicHead(Cases|RandomSequences)$ -skip ^TestWorkspaceDoc): 2 tests
+ok   - CONTROL: group c dropped -> red, '0 TestTopicHeadCases' runs in 0 processes
+ok   - group d (-run ^Test($|[^A-S]) -skip ^TestWorkspaceDoc|^TestTopicHead(Cases|RandomSequences)$): 88 tests
+ok   - CONTROL: group d dropped -> red, '0 TestVendorCapGate' runs in 0 processes
+ok   - CONTROL: group a listed twice -> red, '2 TestMemberAccessUntil' runs in 2 processes
+ok   - hub-pg.tst.sh carries: for g in "${STORE_PG_GROUPS[@]}"
+ok   - hub-pg.tst.sh carries: -run "$(store_pg_group_run "$g")" -skip "$(store_pg_group_skip "$g")"
+ok   - hub-pg.tst.sh carries: -run "$STORE_PG_WSDOC"
+ALL store-pg-groups CHECKS PASSED
+== hub Postgres groups: every internal/hub test in exactly one process (both tiers, no Postgres) ==
+ok   - all 831 hub tests run in exactly one process (groups a b c d)
+ok   - group a (-run ^Test[A-C]): 180 tests
+ok   - CONTROL: group a dropped -> red, '0 TestActAsCeiling' runs in 0 processes
+ok   - group b (-run ^Test[D-L]): 235 tests
+ok   - CONTROL: group b dropped -> red, '0 TestLocateAgent' runs in 0 processes
+ok   - group c (-run ^Test[M-S]): 239 tests
+ok   - CONTROL: group c dropped -> red, '0 TestMentionNonMemberBody' runs in 0 processes
+ok   - group d (-run ^(Test($|[^A-S])|Fuzz|Example)): 177 tests
+ok   - CONTROL: group d dropped -> red, '0 TestValidEmoji' runs in 0 processes
+ok   - CONTROL: group a listed twice -> red, '2 TestActAsCeiling' runs in 2 processes
+ok   - hub-pg.tst.sh carries: for g in "${HUB_PG_GROUPS[@]}"
+ok   - hub-pg.tst.sh carries: pg_go_test spool_hub_hub hub "hub-$g" -run "$(hub_pg_group_run "$g")"
+ok   - hub-pg.tst.sh carries: hub) hub_groups & ;;
+ALL hub-pg-groups CHECKS PASSED
+== throwaway live hub stack: no hub is a failure, never a skip (SPL-2167; the full stack is wf 10 hub-live) ==
+ok   - hub-live-stack: no command is usage (exit 64)
+ok   - hub-live-stack: no Postgres is exit 70 and the command never runs
+== hub Postgres gate: migrate, store/hub suites on Postgres, binary e2e (skips without Postgres) ==
+SKIP-TIER (fast tier; CI workflow 10/20 runs it): hub-pg.tst.sh
+== hub GCS gate: internal/blob against fake-gcs (skips without cached emulator image) ==
+SKIP-TIER (fast tier; CI workflow 10/20 runs it): hub-gcs.tst.sh
+ALL csi-spl-api TESTS PASSED (tier=fast)
+INFO pre-push: PASS csi-spl-api suite (162s)
+RELEASE_NOTE_CHECK mode=warn base=8bd808cbf head=d4f4edefd commits=1 ok=1 doc=0 skip=0 revert=0 merge=0 warn=0
+
+============ pre-push summary (mode=fast tier=fast) ============
+  PASS     3s  distribution-hygiene
+  PASS     0s  stale-tree (outgoing commits that set paths back)
+  PASS     0s  lint-mdlinks (touched files, CI's version + baseline)
+  PASS     4s  lint-trufflehog (touched files, CI's version + baseline)
+  PASS     1s  lint-gitleaks (touched files, CI's version + baseline)
+  PASS     5s  lint-semgrep (touched files, CI's version + baseline)
+  PASS     0s  lint-tmp-path (touched files, CI's version + baseline)
+  PASS     3s  csi-spl-iac tests that read the touched files of other parts
+  PASS    37s  csi-spl-orc suite (tests naming a touched file) + bash-cleancode
+  PASS   162s  csi-spl-api suite
+  PASS     0s  typos (added lines, WARN only: 0)
+  PASS     0s  release-note (1 commits)
+======================================================================
+INFO pre-push: all parts PASSED -- safe to push
+ok  	github.com/csitea/csi-spl/spool-hub-api/internal/store	0.020s
+# github.com/csitea/csi-spl/spool-hub-api/internal/store [github.com/csitea/csi-spl/spool-hub-api/internal/store.test]
+internal/store/flow.go:441:2: syntax error: non-declaration statement outside function body
+FAIL	github.com/csitea/csi-spl/spool-hub-api/internal/store [build failed]
+FAIL
+ok  	github.com/csitea/csi-spl/spool-hub-api/internal/store	0.029s
+ok  	github.com/csitea/csi-spl/spool-hub-api/internal/store	0.029s
+--- FAIL: TestFlowArchivedTopicLeavesUnread (0.00s)
+    --- FAIL: TestFlowArchivedTopicLeavesUnread/memory (0.00s)
+        flow_archive_test.go:51: before: unread {Mention:3 Reply:0 DM:0 Total:3 Channels:3 DMs:0 Release:0} keys map[]
+--- FAIL: TestFlowHeadlessTopicLeavesUnread (0.00s)
+    --- FAIL: TestFlowHeadlessTopicLeavesUnread/memory (0.00s)
+        flow_headless_test.go:64: keys map[]: want ch:sec 3 (the live topic's lines), t:<live> 2, t:<sub> 1, no t:<gone>
+--- FAIL: TestFlowKeysSumToTotals (0.00s)
+    --- FAIL: TestFlowKeysSumToTotals/memory (0.00s)
+        flow_keys_test.go:73: rows ch=0 dm=0 t=0, totals {Mention:1 Reply:1 DM:3 Total:5 Channels:2 DMs:3 Release:0} (keys map[])
+FAIL
+FAIL	github.com/csitea/csi-spl/spool-hub-api/internal/store	0.034s
+FAIL
+--- FAIL: TestFlowArchivedTopicLeavesUnread (0.00s)
+    --- FAIL: TestFlowArchivedTopicLeavesUnread/memory (0.00s)
+        flow_archive_test.go:51: before: unread {Mention:3 Reply:0 DM:0 Total:3 Channels:3 DMs:0 Release:0} keys map[]
+--- FAIL: TestFlowHeadlessTopicLeavesUnread (0.00s)
+    --- FAIL: TestFlowHeadlessTopicLeavesUnread/memory (0.00s)
+        flow_headless_test.go:64: keys map[]: want ch:sec 3 (the live topic's lines), t:<live> 2, t:<sub> 1, no t:<gone>
+--- FAIL: TestFlowKeysSumToTotals (0.00s)
+    --- FAIL: TestFlowKeysSumToTotals/memory (0.00s)
+        flow_keys_test.go:73: rows ch=0 dm=0 t=0, totals {Mention:1 Reply:1 DM:3 Total:5 Channels:2 DMs:3 Release:0} (keys map[])
+FAIL
+FAIL	github.com/csitea/csi-spl/spool-hub-api/internal/store	0.039s
+FAIL
+ok  	github.com/csitea/csi-spl/spool-hub-api/internal/store	0.039s
+ok  	github.com/csitea/csi-spl/spool-hub-api/internal/store	0.018s
+=== RUN   TestFlowCountsTailEqualsOracle
+    flow_tail_test.go:54: SPOOL_TEST_PG_DSN unset
+--- SKIP: TestFlowCountsTailEqualsOracle (0.00s)
+=== RUN   TestFlowCountsLateralEqualsTail
+    flow_tail_test.go:213: SPOOL_TEST_PG_DSN unset
+--- SKIP: TestFlowCountsLateralEqualsTail (0.00s)
+PASS
+ok  	github.com/csitea/csi-spl/spool-hub-api/internal/store	(cached)
+=== RUN   TestFlowCountsTailEqualsOracle
+    flow_tail_test.go:52: postgres: ping postgres: failed to connect to `user=spool_test database=spool_test`: 127.0.0.1:5432 (localhost): failed SASL auth: FATAL: password authentication failed for user "spool_test" (SQLSTATE 28P01)
+--- FAIL: TestFlowCountsTailEqualsOracle (0.02s)
+=== RUN   TestFlowCountsLateralEqualsTail
+    flow_tail_test.go:211: postgres: ping postgres: failed to connect to `user=spool_test database=spool_test`: 127.0.0.1:5432 (localhost): failed SASL auth: FATAL: password authentication failed for user "spool_test" (SQLSTATE 28P01)
+--- FAIL: TestFlowCountsLateralEqualsTail (0.00s)
+FAIL
+FAIL	github.com/csitea/csi-spl/spool-hub-api/internal/store	0.057s
+FAIL
+# github.com/csitea/csi-spl/spool-hub-api/internal/store [github.com/csitea/csi-spl/spool-hub-api/internal/store.test]
+internal/store/flow.go:458:1: syntax error: non-declaration statement outside function body
+FAIL	github.com/csitea/csi-spl/spool-hub-api/internal/store [build failed]
+FAIL
+# github.com/csitea/csi-spl/spool-hub-api/internal/store [github.com/csitea/csi-spl/spool-hub-api/internal/store.test]
+internal/store/flow.go:459:1: syntax error: non-declaration statement outside function body
+FAIL	github.com/csitea/csi-spl/spool-hub-api/internal/store [build failed]
+FAIL
+# github.com/csitea/csi-spl/spool-hub-api/internal/store [github.com/csitea/csi-spl/spool-hub-api/internal/store.test]
+internal/store/flow.go:458:1: syntax error: non-declaration statement outside function body
+FAIL	github.com/csitea/csi-spl/spool-hub-api/internal/store [build failed]
+FAIL
+# github.com/csitea/csi-spl/spool-hub-api/internal/store [github.com/csitea/csi-spl/spool-hub-api/internal/store.test]
+internal/store/flow.go:459:1: syntax error: non-declaration statement outside function body
+FAIL	github.com/csitea/csi-spl/spool-hub-api/internal/store [build failed]
+FAIL
+# github.com/csitea/csi-spl/spool-hub-api/internal/store [github.com/csitea/csi-spl/spool-hub-api/internal/store.test]
+internal/store/flow.go:458:1: syntax error: non-declaration statement outside function body
+FAIL	github.com/csitea/csi-spl/spool-hub-api/internal/store [build failed]
+FAIL
+=== RUN   TestFlowKeysSumToTotals
+=== RUN   TestFlowKeysSumToTotals/memory
+--- PASS: TestFlowKeysSumToTotals (0.01s)
+    --- PASS: TestFlowKeysSumToTotals/memory (0.01s)
+PASS
+ok  	github.com/csitea/csi-spl/spool-hub-api/internal/store	0.039s
+# github.com/csitea/csi-spl/spool-hub-api/internal/store [github.com/csitea/csi-spl/spool-hub-api/internal/store.test]
+internal/store/flow_fold.go:234:70: too many arguments in call to s.flowCountsLocked
+	have (string, string, []FlowEvent, "time".Time, string)
+	want (string, string, []FlowEvent)
+FAIL	github.com/csitea/csi-spl/spool-hub-api/internal/store [build failed]
+FAIL
+lane-rotate: 3 failure(s)
+lane-rotate: 0 failure(s)
+ ERR_PNPM_NO_SCRIPT  Missing script: sfc-script-size
+
+Command "sfc-script-size" not found.
+ ERR_PNPM_NO_SCRIPT  Missing script: test:sfc-script-size
+
+Command "test:sfc-script-size" not found.
+sfc-script-size: 309 SFCs, 0 listed over 500 script lines, none past its ceiling
+cleancode: 11403 functions, 0 listed long, none deeper than 4 or wider than 6
+unused-exports: 2731 exports in 453 files, 35 unused, all listed in ALLOW (35 <= cap 35)
+Lockfile is up to date, resolution step is skipped
+Already up to date
+
+
+> csi-spl-wui@1.1.3 postinstall /opt/csi/csi-spl-wt/m-120/csi-spl-wui
+> nuxt prepare
+
+[info] public calendar: 26 events
+[warn] Duplicated imports "WINDOW", the one from "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/stores/channel.ts" has been ignored and "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/stores/live.ts" is used
+[warn] Duplicated imports "VimPanel", the one from "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/vim-panels.ts" has been ignored and "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/stores/vim-nav.ts" is used
+[warn] Duplicated imports "isTenantHostOf", the one from "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/tenant-host-core.mjs" has been ignored and "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/tenant-host.mjs" is used
+[warn] Duplicated imports "pageTenant", the one from "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/tenant-host-core.mjs" has been ignored and "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/tenant-host.mjs" is used
+[warn] Duplicated imports "siteHostOf", the one from "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/tenant-host-core.mjs" has been ignored and "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/tenant-host.mjs" is used
+[warn] Duplicated imports "fixedTenantOption", the one from "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/tenant-fixed.mjs" has been ignored and "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/tenant-switcher.mjs" is used
+[warn] Duplicated imports "dropIndex", the one from "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/rail-order.ts" has been ignored and "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/sidebar-row-menu.mjs" is used
+[warn] Duplicated imports "mayHavePoll", the one from "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/poll-fence.mjs" has been ignored and "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/poll.mjs" is used
+[warn] Duplicated imports "PERF_VIEWS", the one from "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/perf-rum.mjs" has been ignored and "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/perf-summary.mjs" is used
+[warn] Duplicated imports "PERF_METRICS", the one from "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/perf-rum.mjs" has been ignored and "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/perf-summary.mjs" is used
+[warn] Duplicated imports "perfMark", the one from "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/perf-mark.mjs" has been ignored and "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/perf-rum.mjs" is used
+[warn] Duplicated imports "applyEdit", the one from "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/msg-apply.mjs" has been ignored and "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/msg-edit.mjs" is used
+[warn] Duplicated imports "linkifyMarkdown", the one from "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/id-link-gate.mjs" has been ignored and "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/id-links.mjs" is used
+[warn] Duplicated imports "linkifyBlocks", the one from "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/id-link-gate.mjs" has been ignored and "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/id-links.mjs" is used
+[warn] Duplicated imports "activeIdIndex", the one from "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/id-link-gate.mjs" has been ignored and "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/id-links.mjs" is used
+[warn] Duplicated imports "statusLabel", the one from "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/human-status.mjs" has been ignored and "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/issues-view.mjs" is used
+[warn] Duplicated imports "utcDay", the one from "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/flow-fold.mjs" has been ignored and "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/reporting-releases.ts" is used
+[warn] Duplicated imports "WINDOW", the one from "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/feed-window.mjs" has been ignored and "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/stores/live.ts" is used
+[warn] Duplicated imports "displayVersion", the one from "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/display-version.mjs" has been ignored and "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/reporting-releases.ts" is used
+[warn] Duplicated imports "stripBidiControls", the one from "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/bidi.mjs" has been ignored and "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/code-blocks.mjs" is used
+[warn] Duplicated imports "shortHashLabel", the one from "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/app-link-label.mjs" has been ignored and "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/hash-label.mjs" is used
+[warn] Duplicated imports "withShortTimes", the one from "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/app-link-label.mjs" has been ignored and "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/body-times-short.mjs" is used
+[warn] Duplicated imports "isAgentId", the one from "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/agent-kind.mjs" has been ignored and "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/mention-autocomplete.mjs" is used
+[warn] Duplicated imports "isAgentId", the one from "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/agent-id.mjs" has been ignored and "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/mention-autocomplete.mjs" is used
+[warn] Duplicated imports "subscribeErrors", the one from "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/composables/errorJournal.mjs" has been ignored and "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/error-journal-store.mjs" is used
+[warn] Duplicated imports "resetErrorJournal", the one from "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/composables/errorJournal.mjs" has been ignored and "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/error-journal-store.mjs" is used
+[warn] Duplicated imports "getErrors", the one from "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/composables/errorJournal.mjs" has been ignored and "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/error-journal-store.mjs" is used
+[warn] Duplicated imports "clearErrors", the one from "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/composables/errorJournal.mjs" has been ignored and "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/error-journal-store.mjs" is used
+[warn] Duplicated imports "ERROR_JOURNAL_LIMIT", the one from "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/composables/errorJournal.mjs" has been ignored and "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/error-journal-store.mjs" is used
+[warn] Duplicated imports "summariseRecord", the one from "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/composables/errorJournal.mjs" has been ignored and "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/error-journal-format.mjs" is used
+[warn] Duplicated imports "shouldCollapseOnRouteChange", the one from "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/composables/errorJournal.mjs" has been ignored and "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/error-journal-format.mjs" is used
+[warn] Duplicated imports "redactUrl", the one from "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/composables/errorJournal.mjs" has been ignored and "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/error-journal-format.mjs" is used
+[warn] Duplicated imports "redactText", the one from "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/composables/errorJournal.mjs" has been ignored and "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/error-journal-format.mjs" is used
+[warn] Duplicated imports "redactPath", the one from "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/composables/errorJournal.mjs" has been ignored and "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/error-journal-format.mjs" is used
+[warn] Duplicated imports "groupByOrigin", the one from "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/composables/errorJournal.mjs" has been ignored and "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/error-journal-format.mjs" is used
+[warn] Duplicated imports "formatRecords", the one from "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/composables/errorJournal.mjs" has been ignored and "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/error-journal-format.mjs" is used
+[warn] Duplicated imports "ageParts", the one from "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/composables/errorJournal.mjs" has been ignored and "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/error-journal-format.mjs" is used
+│
+◆  Types generated in .nuxt.
+Done in 3.5s
+
+> csi-spl-wui@1.1.3 typecheck /opt/csi/csi-spl-wt/m-120/csi-spl-wui
+> nuxt typecheck
+
+[info] public calendar: 26 events
+[warn] Duplicated imports "WINDOW", the one from "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/stores/channel.ts" has been ignored and "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/stores/live.ts" is used
+[warn] Duplicated imports "VimPanel", the one from "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/vim-panels.ts" has been ignored and "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/stores/vim-nav.ts" is used
+[warn] Duplicated imports "isTenantHostOf", the one from "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/tenant-host-core.mjs" has been ignored and "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/tenant-host.mjs" is used
+[warn] Duplicated imports "pageTenant", the one from "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/tenant-host-core.mjs" has been ignored and "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/tenant-host.mjs" is used
+[warn] Duplicated imports "siteHostOf", the one from "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/tenant-host-core.mjs" has been ignored and "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/tenant-host.mjs" is used
+[warn] Duplicated imports "fixedTenantOption", the one from "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/tenant-fixed.mjs" has been ignored and "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/tenant-switcher.mjs" is used
+[warn] Duplicated imports "dropIndex", the one from "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/rail-order.ts" has been ignored and "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/sidebar-row-menu.mjs" is used
+[warn] Duplicated imports "mayHavePoll", the one from "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/poll-fence.mjs" has been ignored and "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/poll.mjs" is used
+[warn] Duplicated imports "PERF_VIEWS", the one from "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/perf-rum.mjs" has been ignored and "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/perf-summary.mjs" is used
+[warn] Duplicated imports "PERF_METRICS", the one from "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/perf-rum.mjs" has been ignored and "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/perf-summary.mjs" is used
+[warn] Duplicated imports "perfMark", the one from "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/perf-mark.mjs" has been ignored and "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/perf-rum.mjs" is used
+[warn] Duplicated imports "applyEdit", the one from "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/msg-apply.mjs" has been ignored and "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/msg-edit.mjs" is used
+[warn] Duplicated imports "linkifyMarkdown", the one from "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/id-link-gate.mjs" has been ignored and "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/id-links.mjs" is used
+[warn] Duplicated imports "linkifyBlocks", the one from "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/id-link-gate.mjs" has been ignored and "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/id-links.mjs" is used
+[warn] Duplicated imports "activeIdIndex", the one from "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/id-link-gate.mjs" has been ignored and "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/id-links.mjs" is used
+[warn] Duplicated imports "statusLabel", the one from "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/human-status.mjs" has been ignored and "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/issues-view.mjs" is used
+[warn] Duplicated imports "utcDay", the one from "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/flow-fold.mjs" has been ignored and "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/reporting-releases.ts" is used
+[warn] Duplicated imports "WINDOW", the one from "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/feed-window.mjs" has been ignored and "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/stores/live.ts" is used
+[warn] Duplicated imports "displayVersion", the one from "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/display-version.mjs" has been ignored and "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/reporting-releases.ts" is used
+[warn] Duplicated imports "stripBidiControls", the one from "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/bidi.mjs" has been ignored and "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/code-blocks.mjs" is used
+[warn] Duplicated imports "shortHashLabel", the one from "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/app-link-label.mjs" has been ignored and "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/hash-label.mjs" is used
+[warn] Duplicated imports "withShortTimes", the one from "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/app-link-label.mjs" has been ignored and "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/body-times-short.mjs" is used
+[warn] Duplicated imports "isAgentId", the one from "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/agent-kind.mjs" has been ignored and "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/mention-autocomplete.mjs" is used
+[warn] Duplicated imports "isAgentId", the one from "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/agent-id.mjs" has been ignored and "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/mention-autocomplete.mjs" is used
+[warn] Duplicated imports "subscribeErrors", the one from "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/composables/errorJournal.mjs" has been ignored and "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/error-journal-store.mjs" is used
+[warn] Duplicated imports "resetErrorJournal", the one from "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/composables/errorJournal.mjs" has been ignored and "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/error-journal-store.mjs" is used
+[warn] Duplicated imports "getErrors", the one from "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/composables/errorJournal.mjs" has been ignored and "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/error-journal-store.mjs" is used
+[warn] Duplicated imports "clearErrors", the one from "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/composables/errorJournal.mjs" has been ignored and "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/error-journal-store.mjs" is used
+[warn] Duplicated imports "ERROR_JOURNAL_LIMIT", the one from "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/composables/errorJournal.mjs" has been ignored and "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/error-journal-store.mjs" is used
+[warn] Duplicated imports "summariseRecord", the one from "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/composables/errorJournal.mjs" has been ignored and "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/error-journal-format.mjs" is used
+[warn] Duplicated imports "shouldCollapseOnRouteChange", the one from "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/composables/errorJournal.mjs" has been ignored and "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/error-journal-format.mjs" is used
+[warn] Duplicated imports "redactUrl", the one from "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/composables/errorJournal.mjs" has been ignored and "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/error-journal-format.mjs" is used
+[warn] Duplicated imports "redactText", the one from "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/composables/errorJournal.mjs" has been ignored and "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/error-journal-format.mjs" is used
+[warn] Duplicated imports "redactPath", the one from "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/composables/errorJournal.mjs" has been ignored and "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/error-journal-format.mjs" is used
+[warn] Duplicated imports "groupByOrigin", the one from "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/composables/errorJournal.mjs" has been ignored and "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/error-journal-format.mjs" is used
+[warn] Duplicated imports "formatRecords", the one from "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/composables/errorJournal.mjs" has been ignored and "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/error-journal-format.mjs" is used
+[warn] Duplicated imports "ageParts", the one from "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/composables/errorJournal.mjs" has been ignored and "/opt/csi/csi-spl-wt/m-120/csi-spl-wui/src/utils/error-journal-format.mjs" is used
+
+> csi-spl-wui@1.1.3 test:e2e /opt/csi/csi-spl-wt/m-120/csi-spl-wui
+> node src/node/test/run-e2e-tests.mjs "--" "--spec" "release-notes.spec.ts"
+
+e2e runner: filter [release-notes.spec.ts] matched none of 287 files
+ ELIFECYCLE  Command failed with exit code 1.
+
+> csi-spl-wui@1.1.3 test:e2e /opt/csi/csi-spl-wt/m-120/csi-spl-wui
+> node src/node/test/run-e2e-tests.mjs "--" "--spec" "release-notes.test.mjs"
+
+e2e runner: holding local e2e slot /var/tmp/csi-spl-e2e-slots/slot-1 (of 2)
+e2e runner: 1 file(s)
+
+──[1/1] tests/e2e/release-notes.test.mjs
+-- 1280x800
+  OK   1280 0a the card shows "Powered by Csitea" left of Release notes, one row {"text":"Powered by Csitea","href":"https://csitea.net","target":"_blank","rel":"noopener noreferrer","left":true,"oneRow":true}
+  OK   1280 0b Csitea links https://csitea.net in a new tab {"href":"https://csitea.net","target":"_blank"}
+  OK   1280 0c control: the line removed -> 0a fails null
+  OK   1280 1a the version card has a "Release notes" button
+  OK   1280 1b it opens the release notes modal {"title":"Release notes"}
+  OK   1280 1c the xl size on desktop {"l":64,"t":40,"w":1152,"h":720}
+  OK   1280 2a one table: #, Version, Commit, Committed, Change ["#","Version","Commit","Committed","Change"]
+  OK   1280 2b 30 rows under 15 version rows, nothing to expand or filter {"rows":30,"versions":15,"expanders":0,"more":false,"filter":false}
+  OK   1280 2c the running version is first and marked "you are here" {"here":"you are here"}
+  OK   1280 2d a row shows #, version, 7-char sha and title {"seq":"140","cells":["140","v1.1.3","0000000","2026-10-03 12:14","mock change 1: the wui does a thing better"],"sha":"0000000","href":"/releases/0000000100000001000000010000000100000001","title":"mock change 1: the wui does a thing better","time":{"text":"2026-10-03 12:14","at":"2026-10-03T10:14:00Z","hover":"2026-10-03 12:14:00 Europe/Amsterdam","local":"2026-10-03 12:14","cell":3}}
+  OK   1280 2e every row shows its time (YYYY-MM-DD HH:MM, viewer's zone, seconds on hover) in the Committed column [{"text":"2026-10-03 12:14","at":"2026-10-03T10:14:00Z","hover":"2026-10-03 12:14:00 Europe/Amsterdam","local":"2026-10-03 12:14","cell":3},{"text":"2026-10-03 11:27","at":"2026-10-03T09:27:00Z","hover":"2026-10-03 11:27:00 Europe/Amsterdam","local":"2026-10-03 11:27","cell":3}]
+  OK   1280 3a # runs 140, 139 ... 111 (1 = the oldest change) [140,139,138,137,136,135,134,133,132,131,130,129,128,127,126,125,124,123,122,121,120,119,118,117,116,115,114,113,112,111]
+  OK   1280 3b newest first: row i is the mock's change i ["0000000","0000000","0000000"]
+  OK   1280 3c a version row is a level-2 heading carrying only the version ["v1.1.3you are here","v0.1.69","v0.1.68"]
+  OK   1280 3d no horizontal overflow in the modal 0
+  OK   1280 6a every column's cells line up under its header, # aligned to the end {"worst":0,"bandGap":0,"fill":0,"seqAlign":"end"}
+  OK   1280 6b the dialog shows its X
+  OK   1280 5a a state=backfill row reads "written after the fact" {"state":"backfill","badge":"Written after the fact"}
+  OK   1280 5c a state=missing row says it has no note {"state":"missing","badge":"no note"}
+  OK   1280 4a the title links to /releases/<sha> "/releases/0000000100000001000000010000000100000001"
+  OK   1280 4b a click on the title shows that change's note {"sha":"0000000100000001000000010000000100000001","state":"ok"}
+  OK   1280 4c plain words first (What / How / Why), technical below {"lay":"In plain wordsWhatChange number 1 makes something easier to use.HowThe app now does the step for you.WhyYou had to do it by hand before.","tech":"TechnicalWhatMock module 1 handles the case.HowOne function call replaces three.WhyThe old path skipped the check."}
+  OK   1280 4d the full 40-char sha "0000000100000001000000010000000100000001"
+  OK   1280 4e the note shows its time {"note":"Committed 2026-10-03 12:14","row":"2026-10-03 12:14"}
+  OK   1280 6c the note's halves sit side by side {"sameTop":true,"below":false}
+  OK   1280 6d Back to the list returns to the clicked row (scroll + focus) {"before":1473,"top":1473,"focus":"0000001900000019000000190000001900000019"}
+  OK   1280 5b the backfill note says "written after the fact" {"state":"backfill","text":"Written after the fact"}
+  OK   1280 7 Escape closes the modal
+  OK   1280 8a /releases/<8-char prefix> opens that note in the modal "0000000a0000000a0000000a0000000a0000000a"
+  OK   1280 8b /releases/v<X.Y.Z> opens that version with its changes
+  OK   1280 8e control: one version (not paged) shows no "first entry" line and no "Load older"
+  OK   1280 8c a ref that is neither says so
+  OK   1280 8d closing the linked modal leaves /releases/ "/"
+  OK   1280 9a an in-app /releases/<sha> link opens that note in the modal
+  OK   1280 9b closing it returns to the page it was clicked on "/lobby"
+  OK   1280 10a the list ends in "Load older versions", no "first entry" line yet {"rows":30,"shas":30,"lastSeq":"111","older":true,"first":"","xOverflow":0}
+  OK   1280 10b one click reads the next page: 120 rows, still no end line {"rows":120,"shas":120,"lastSeq":"21","older":true,"first":"","xOverflow":0}
+  OK   1280 10c the second click reaches the end: 140 rows down to # 1, "This is the first entry", no button {"rows":140,"shas":140,"lastSeq":"1","older":false,"first":"This is the first entry","xOverflow":0}
+  OK   1280 10d no horizontal overflow at the end 0
+  OK   1280 11a j / k move the focus between the version rows {"focus":"v0.1.69","cursor":"v0.1.69"}
+  OK   1280 11b Enter opens that version alone, h the older one, l back to the newer {"k2":["v0.1.69"],"k3":["v0.1.68"],"k4":["v0.1.69"]}
+  OK   1280 11c Escape in a version goes back to the list, on that version {"open":true,"versions":70,"focus":"v0.1.69"}
+  OK   1280 11c Escape again closes the dialog
+  OK   1280 no page error []
+-- 390x844
+  FAIL 390 0a the card shows "Powered by Csitea" left of Release notes, one row null
+  FAIL 390 0b Csitea links https://csitea.net in a new tab null
+  OK   390 0c control: the line removed -> 0a fails null
+  FAIL 390 1a the version card has a "Release notes" button
+  FAIL 390 1b it opens the release notes modal {"title":""}
+  FAIL 390 1c full screen on a phone null
+  FAIL 390 2a one table: no header row []
+  FAIL 390 2b 30 rows under 15 version rows, nothing to expand or filter {"rows":0,"versions":0,"expanders":0,"more":false,"filter":false}
+  FAIL 390 2c the running version is first and marked "you are here" {"here":""}
+  FAIL 390 2d a row shows #, 7-char sha and title in one cell {}
+file:///opt/csi/csi-spl-wt/m-120/csi-spl-wui/tests/e2e/release-notes.test.mjs:340
+      times[0].at === '2026-10-03T10:14:00Z' && times[1].at === '2026-10-03T09:27:00Z', times.slice(0, 2))
+               ^
+
+TypeError: Cannot read properties of undefined (reading 'at')
+    at file:///opt/csi/csi-spl-wt/m-120/csi-spl-wui/tests/e2e/release-notes.test.mjs:340:16
+
+Node.js v20.20.2
+tests/e2e/release-notes.test.mjs 56
+──[1/1] RETRY tests/e2e/release-notes.test.mjs (first run exit 1, 56s) — one retry, alone
+-- 1280x800
+  OK   1280 0a the card shows "Powered by Csitea" left of Release notes, one row {"text":"Powered by Csitea","href":"https://csitea.net","target":"_blank","rel":"noopener noreferrer","left":true,"oneRow":true}
+  OK   1280 0b Csitea links https://csitea.net in a new tab {"href":"https://csitea.net","target":"_blank"}
+  OK   1280 0c control: the line removed -> 0a fails null
+  OK   1280 1a the version card has a "Release notes" button
+  OK   1280 1b it opens the release notes modal {"title":"Release notes"}
+  OK   1280 1c the xl size on desktop {"l":64,"t":40,"w":1152,"h":720}
+  OK   1280 2a one table: #, Version, Commit, Committed, Change ["#","Version","Commit","Committed","Change"]
+  OK   1280 2b 30 rows under 15 version rows, nothing to expand or filter {"rows":30,"versions":15,"expanders":0,"more":false,"filter":false}
+  OK   1280 2c the running version is first and marked "you are here" {"here":"you are here"}
+  OK   1280 2d a row shows #, version, 7-char sha and title {"seq":"140","cells":["140","v1.1.3","0000000","2026-10-03 12:14","mock change 1: the wui does a thing better"],"sha":"0000000","href":"/releases/0000000100000001000000010000000100000001","title":"mock change 1: the wui does a thing better","time":{"text":"2026-10-03 12:14","at":"2026-10-03T10:14:00Z","hover":"2026-10-03 12:14:00 Europe/Amsterdam","local":"2026-10-03 12:14","cell":3}}
+  OK   1280 2e every row shows its time (YYYY-MM-DD HH:MM, viewer's zone, seconds on hover) in the Committed column [{"text":"2026-10-03 12:14","at":"2026-10-03T10:14:00Z","hover":"2026-10-03 12:14:00 Europe/Amsterdam","local":"2026-10-03 12:14","cell":3},{"text":"2026-10-03 11:27","at":"2026-10-03T09:27:00Z","hover":"2026-10-03 11:27:00 Europe/Amsterdam","local":"2026-10-03 11:27","cell":3}]
+  OK   1280 3a # runs 140, 139 ... 111 (1 = the oldest change) [140,139,138,137,136,135,134,133,132,131,130,129,128,127,126,125,124,123,122,121,120,119,118,117,116,115,114,113,112,111]
+  OK   1280 3b newest first: row i is the mock's change i ["0000000","0000000","0000000"]
+  OK   1280 3c a version row is a level-2 heading carrying only the version ["v1.1.3you are here","v0.1.69","v0.1.68"]
+  OK   1280 3d no horizontal overflow in the modal 0
+  OK   1280 6a every column's cells line up under its header, # aligned to the end {"worst":0,"bandGap":0,"fill":0,"seqAlign":"end"}
+  OK   1280 6b the dialog shows its X
+  OK   1280 5a a state=backfill row reads "written after the fact" {"state":"backfill","badge":"Written after the fact"}
+  OK   1280 5c a state=missing row says it has no note {"state":"missing","badge":"no note"}
+  OK   1280 4a the title links to /releases/<sha> "/releases/0000000100000001000000010000000100000001"
+  OK   1280 4b a click on the title shows that change's note {"sha":"0000000100000001000000010000000100000001","state":"ok"}
+  OK   1280 4c plain words first (What / How / Why), technical below {"lay":"In plain wordsWhatChange number 1 makes something easier to use.HowThe app now does the step for you.WhyYou had to do it by hand before.","tech":"TechnicalWhatMock module 1 handles the case.HowOne function call replaces three.WhyThe old path skipped the check."}
+  OK   1280 4d the full 40-char sha "0000000100000001000000010000000100000001"
+  OK   1280 4e the note shows its time {"note":"Committed 2026-10-03 12:14","row":"2026-10-03 12:14"}
+  OK   1280 6c the note's halves sit side by side {"sameTop":true,"below":false}
+  OK   1280 6d Back to the list returns to the clicked row (scroll + focus) {"before":1473,"top":1473,"focus":"0000001900000019000000190000001900000019"}
+  OK   1280 5b the backfill note says "written after the fact" {"state":"backfill","text":"Written after the fact"}
+  OK   1280 7 Escape closes the modal
+  OK   1280 8a /releases/<8-char prefix> opens that note in the modal "0000000a0000000a0000000a0000000a0000000a"
+  OK   1280 8b /releases/v<X.Y.Z> opens that version with its changes
+  OK   1280 8e control: one version (not paged) shows no "first entry" line and no "Load older"
+  OK   1280 8c a ref that is neither says so
+  OK   1280 8d closing the linked modal leaves /releases/ "/"
+  OK   1280 9a an in-app /releases/<sha> link opens that note in the modal
+  OK   1280 9b closing it returns to the page it was clicked on "/lobby"
+  OK   1280 10a the list ends in "Load older versions", no "first entry" line yet {"rows":30,"shas":30,"lastSeq":"111","older":true,"first":"","xOverflow":0}
+  OK   1280 10b one click reads the next page: 120 rows, still no end line {"rows":120,"shas":120,"lastSeq":"21","older":true,"first":"","xOverflow":0}
+  OK   1280 10c the second click reaches the end: 140 rows down to # 1, "This is the first entry", no button {"rows":140,"shas":140,"lastSeq":"1","older":false,"first":"This is the first entry","xOverflow":0}
+  OK   1280 10d no horizontal overflow at the end 0
+  OK   1280 11a j / k move the focus between the version rows {"focus":"v0.1.69","cursor":"v0.1.69"}
+  OK   1280 11b Enter opens that version alone, h the older one, l back to the newer {"k2":["v0.1.69"],"k3":["v0.1.68"],"k4":["v0.1.69"]}
+  OK   1280 11c Escape in a version goes back to the list, on that version {"open":true,"versions":70,"focus":"v0.1.69"}
+  OK   1280 11c Escape again closes the dialog
+  OK   1280 no page error []
+-- 390x844
+  FAIL 390 0a the card shows "Powered by Csitea" left of Release notes, one row null
+  FAIL 390 0b Csitea links https://csitea.net in a new tab null
+  OK   390 0c control: the line removed -> 0a fails null
+  FAIL 390 1a the version card has a "Release notes" button
+  FAIL 390 1b it opens the release notes modal {"title":""}
+  FAIL 390 1c full screen on a phone null
+  FAIL 390 2a one table: no header row []
+  FAIL 390 2b 30 rows under 15 version rows, nothing to expand or filter {"rows":0,"versions":0,"expanders":0,"more":false,"filter":false}
+  FAIL 390 2c the running version is first and marked "you are here" {"here":""}
+  FAIL 390 2d a row shows #, 7-char sha and title in one cell {}
+file:///opt/csi/csi-spl-wt/m-120/csi-spl-wui/tests/e2e/release-notes.test.mjs:340
+      times[0].at === '2026-10-03T10:14:00Z' && times[1].at === '2026-10-03T09:27:00Z', times.slice(0, 2))
+               ^
+
+TypeError: Cannot read properties of undefined (reading 'at')
+    at file:///opt/csi/csi-spl-wt/m-120/csi-spl-wui/tests/e2e/release-notes.test.mjs:340:16
+
+Node.js v20.20.2
+──[1/1] FAIL tests/e2e/release-notes.test.mjs (exit 1, then exit 1 on retry)
+
+
+e2e runner: 1 of 1 file(s) FAILED (twice: first run and retry)
+  FAIL tests/e2e/release-notes.test.mjs (exit 1, then exit 1)
+ ELIFECYCLE  Command failed with exit code 1.
+TAP version 13
+# Subtest: release notes paging: older pages back to the first entry
+    # Subtest: pages through every version once, then stops at the end
+    ok 1 - pages through every version once, then stops at the end
+      ---
+      duration_ms: 3.960288
+      ...
+    # Subtest: a page read twice adds nothing
+    ok 2 - a page read twice adds nothing
+      ---
+      duration_ms: 0.344139
+      ...
+    # Subtest: a version split across two pages stays one group, without duplicates
+    ok 3 - a version split across two pages stays one group, without duplicates
+      ---
+      duration_ms: 0.173667
+      ...
+    # Subtest: the cursor ends on an empty page, a missing cursor or the same cursor again
+    ok 4 - the cursor ends on an empty page, a missing cursor or the same cursor again
+      ---
+      duration_ms: 0.097604
+      ...
+    1..4
+ok 1 - release notes paging: older pages back to the first entry
+  ---
+  duration_ms: 5.503522
+  type: 'suite'
+  ...
+# Subtest: release notes keys: j / k, Enter, h / l, Escape one level at a time
+    # Subtest: the list: j / k step, Enter opens only on a version row, Escape stays the dialog's
+    ok 1 - the list: j / k step, Enter opens only on a version row, Escape stays the dialog's
+      ---
+      duration_ms: 0.219437
+      ...
+    # Subtest: an opened version: h / l older / newer, Escape back to the list
+    ok 2 - an opened version: h / l older / newer, Escape back to the list
+      ---
+      duration_ms: 0.110809
+      ...
+    # Subtest: off: the switch, a phone (enabled=false), a note, a modifier, typing, IME
+    ok 3 - off: the switch, a phone (enabled=false), a note, a modifier, typing, IME
+      ---
+      duration_ms: 0.242978
+      ...
+    1..3
+ok 2 - release notes keys: j / k, Enter, h / l, Escape one level at a time
+  ---
+  duration_ms: 0.719446
+  type: 'suite'
+  ...
+1..2
+# tests 7
+# suites 2
+# pass 7
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 14.761981

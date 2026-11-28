@@ -13,8 +13,9 @@
 # @description growing=<n>` (10.8 M1: open = seen in 7 days, issue not done;
 # @description unissued_7d = no issue, first seen over 7 days ago). The done
 # @description rule reads each linked issue through the lease's seated desk
-# @description (`spool issue get`); with no desk it warns and skips that rule
-# @description only. A read: it writes nothing, so there is no DRY_RUN.
+# @description (`spool issue get`) on the lease's hub and tenant (LEASE_ENV,
+# @description LEASE_TENANT), whatever ENV the groups come from: the issues
+# @description live there; with no desk it warns and skips that rule only. A read: it writes nothing, so there is no DRY_RUN.
 # @param ENV (required) - dev or prd, the hub read
 # @param EVLOG_KIND (optional) - the kind prefix, default error. (M4: error.cloudrun_)
 # @param EVLOG_SINCE (optional) - only groups first seen at or after this UTC time, e.g. 2026-11-28T10:00:00Z (M3)
@@ -46,7 +47,7 @@ do_spl_evlog_groups() {
     | [$g[] | select($since == "" or (.first_at | t) >= ($since | t))] as $all
     | [$all[] | if .issue_key == "" then . + {state: "new"} elif growing($d) then . + {state: "growing"} else empty end] as $out
     | ($out[] | ["evlog-group", .state, .fingerprint, .kind, .n, .first_at, .at, .issue_key, .message] | @tsv),
-      "evlog-groups env=\($env) open=\([$all[] | select((.at | t) >= $wk and ($d[.issue_key] // "") == "")] | length)"
+      "evlog-groups env=\($env) open=\([$all[] | select((.at | t) >= $wk and (($d[.issue_key] // "") == "" or growing($d)))] | length)"
       + " unissued_7d=\([$all[] | select(.issue_key == "" and (.first_at | t) < $wk)] | length)"
       + " new=\([$out[] | select(.state == "new")] | length) growing=\([$out[] | select(.state == "growing")] | length)"'
 }
@@ -70,12 +71,15 @@ _spl_evlog_groups_fetch() {
 
 # _spl_evlog_groups_done_at <groups json> <check 0|1>: {"SPL-n": "<completed_at>"}
 # for each linked issue that is done; {} when the check is off or no desk.
+# Run in a subshell ($(...)): it re-points ENV, TENANT_ID and the desk state at
+# the lease, so ENV=dev groups still read their issues on the lease's hub.
 _spl_evlog_groups_done_at() {
   local out='{}' key raw st at
   local -a keys
   [[ "$2" == 1 ]] || { printf '{}\n'; return 0; }
   mapfile -t keys < <(jq -r '[.[].issue_key | select(. != "")] | unique[]' <<<"$1")
   (( ${#keys[@]} )) || { printf '{}\n'; return 0; }
+  export ENV="" TENANT_ID="" SPL_STATE_DIR="" SPL_DESK_ISSUE_READY=""
   if ! spl_lane_issue_desk "${SPOOL_ROOT:-/var/spool-hub}" 0 >&2; then
     do_log "WARN no seated desk to read the ${#keys[@]} linked issue(s): the done-issue rule is skipped (EVLOG_ISSUE_CHECK=0 silences this)" >&2
     printf '{}\n'; return 0

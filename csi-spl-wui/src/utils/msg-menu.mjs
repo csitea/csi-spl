@@ -99,6 +99,11 @@ import { queryWithTopic, topicTargetFor } from './topic-open.mjs'
 /** HUM-10 (topic c15b557e): the parent item's words per place */
 const PARENT_LABEL = { dm: 'feed.msg_menu.open_in_dm', channel: 'feed.msg_menu.open_in_channels' }
 
+/** The parent item's label key for a place kind (parent-section.mjs parentKindOf); a Flow line's menu names it the same (SPL-6781). */
+export function parentLabelKey(kind) {
+  return PARENT_LABEL[kind] || 'feed.msg_menu.open_parent'
+}
+
 export function msgMenuItems(opts = {}) {
   const o = opts && typeof opts === 'object' ? opts : {}
   const editable = Boolean(o.editable)
@@ -117,7 +122,7 @@ export function msgMenuItems(opts = {}) {
     items.push({ id: 'react', icon: 'smile', labelKey: 'feed.emoji.add' })
   }
   items.push({ id: 'open', icon: 'open', labelKey: 'feed.msg_menu.open' })
-  if (o.parent) items.push({ id: 'parent', icon: 'parent', labelKey: PARENT_LABEL[o.parentKind] || 'feed.msg_menu.open_parent' })
+  if (o.parent) items.push({ id: 'parent', icon: 'parent', labelKey: parentLabelKey(o.parentKind) })
   if (touch) items.push({ id: 'copy-text', icon: 'copy', labelKey: 'feed.msg_menu.copy_text' })
   items.push(copy)
   if (o.hide) items.push({ id: 'hide-flow', icon: 'eye-off', labelKey: 'feed.msg_menu.hide_flow' })

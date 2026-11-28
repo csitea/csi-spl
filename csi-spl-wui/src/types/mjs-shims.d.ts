@@ -456,6 +456,7 @@ declare module '~/utils/flow-fold.mjs' {
   export function flowLineTarget(line: FlowLine | null | undefined): { to: 'release' | 'issue' | 'message', path: string }
   export function flowLineMark(line: FlowLine | null | undefined): Record<string, { ts: string, id?: string }>
   export function flowLineOffered(line: FlowLine | null | undefined): string[]
+  export function flowLinePlace(line: FlowLine | null | undefined): 'channel' | 'dm' | 'issue' | ''
 }
 
 declare module '~/utils/flow-badge.mjs' {
@@ -889,6 +890,7 @@ declare module '~/utils/msg-ai-actions.mjs' {
 
 declare module '~/utils/msg-menu.mjs' {
   export function msgMenuItems(opts?: { editable?: boolean, mergePrev?: boolean, mergeNext?: boolean, parent?: boolean, parentKind?: 'dm' | 'channel' | 'issue' | '', topic?: boolean, topicArchive?: boolean, topicDelete?: boolean, touch?: boolean, kind?: boolean, moveChannel?: boolean, moveTopic?: boolean, mergeTopic?: boolean, promoteTopic?: boolean, makeIssue?: boolean, toTask?: boolean, paneArchive?: boolean, hide?: boolean, note?: boolean, pdf?: boolean, topicPdf?: boolean, loops?: boolean, locks?: Partial<import('~/utils/topic-menu.mjs').TopicMenuLocks> }): { id: 'reply' | 'react' | 'open' | 'parent' | 'edit' | 'copy' | 'copy-text' | 'kind' | 'merge-prev' | 'merge-next' | 'move-channel' | 'move-topic' | 'merge-topic' | 'promote-topic' | 'make-task' | 'make-issue' | 'hide-flow' | 'add-to-note' | 'export-pdf' | 'export-topic-pdf' | 'topic-loops' | 'delete' | 'archive' | 'delete-topic', icon: 'reply' | 'smile' | 'open' | 'parent' | 'pencil' | 'copy' | 'tag' | 'issues' | 'merge' | 'move' | 'trash' | 'archive' | 'delete' | 'eye-off' | 'notes' | 'file-text' | 'refresh', labelKey: string, disabled?: boolean, hintKey?: string }[]
+  export function parentLabelKey(kind: string | null | undefined): string
   export function messageLink(msg: unknown, pathFor: (path: string) => string): string
   export function topicPaneLink(msg: unknown, where?: { path?: string, query?: Record<string, unknown>, currentTaskId?: string }): string
   export function threadLineLink(msg: unknown, where?: { path?: string, query?: Record<string, unknown>, pathFor?: (path: string) => string }): string
@@ -1451,7 +1453,7 @@ declare module '~/utils/open-message.mjs' {
   export function placeOf(topicRow: unknown, info: unknown): Record<string, unknown>
   export function markOpened(msgId: string, opts?: { tries?: number, every?: number, hold?: number, doc?: Document }): void
   export function resolveTopic(taskId: string, api: unknown): Promise<{ row: Record<string, unknown> } | { reason: OpenMessageReason }>
-  export function openMessage(ref: string | Record<string, unknown>, deps: { self: string, api: unknown, router: unknown, localePath: (p: string) => string, replace?: boolean, showPlace?: boolean, openSection?: (msg: Record<string, unknown>, deps: { self: string, api: unknown, router: unknown, localePath: (p: string) => string }) => Promise<boolean> }): Promise<OpenMessageResult>
+  export function openMessage(ref: string | Record<string, unknown>, deps: { self: string, api: unknown, router: unknown, localePath: (p: string) => string, replace?: boolean, showPlace?: boolean, topicLevel?: boolean, newestLast?: boolean, openSection?: (msg: Record<string, unknown>, deps: { self: string, api: unknown, router: unknown, localePath: (p: string) => string }) => Promise<boolean> }): Promise<OpenMessageResult>
 }
 
 declare module '~/utils/slash-focus.mjs' {

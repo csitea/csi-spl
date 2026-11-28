@@ -45,9 +45,11 @@ export function useOpenMessage() {
    * failure raises the shell notice. showPlace: the left panel switches to the
    * place's own list (Channels or Direct messages), as a followed link does.
    * inPlace: the open lands on the current history entry (phone), so one Back
-   * returns to where the link was; implied by keepList.
+   * returns to where the link was; implied by keepList. topicLevel and
+   * newestLast: the card menu's own flags for openParentSection, so a Flow
+   * line's Open in channels view lands as the card's does (SPL-6781).
    */
-  async function openMessage(ref: MessageRef, opts: { keepList?: boolean, notify?: boolean, replace?: boolean, showPlace?: boolean, inPlace?: boolean } = {}): Promise<OpenMessageResult> {
+  async function openMessage(ref: MessageRef, opts: { keepList?: boolean, notify?: boolean, replace?: boolean, showPlace?: boolean, inPlace?: boolean, topicLevel?: boolean, newestLast?: boolean } = {}): Promise<OpenMessageResult> {
     const m = await import('~/utils/open-message.mjs')
     const self = String(access.me?.humanId || live.identity.value || roster.me?.id || '')
     const release = opts.keepList === false ? () => {} : sidePane.holdList()
@@ -55,7 +57,7 @@ export function useOpenMessage() {
     if (opts.keepList !== false || opts.inPlace) stack.landInPlace()
     let out: OpenMessageResult
     try {
-      out = await m.openMessage(ref, { self, api, router, localePath, replace: opts.replace, showPlace: opts.showPlace })
+      out = await m.openMessage(ref, { self, api, router, localePath, replace: opts.replace, showPlace: opts.showPlace, topicLevel: opts.topicLevel, newestLast: opts.newestLast })
     } finally {
       await nextTick()
       release()

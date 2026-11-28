@@ -40,7 +40,7 @@
     <p v-if="flow.viewing" class="muted flow-member-note" data-testid="flow-member-note">{{ t('flow.member.viewing') }}</p>
     <p v-if="flow.memberRefused" class="msg-edit-error flow-member-note" role="alert" data-testid="flow-member-refused">{{ t('flow.member.refused') }}</p>
   </div>
-  <div ref="scrollEl" class="sidebar-scroll flow-scroll" @scroll.passive="onScroll">
+  <div ref="scrollEl" class="sidebar-scroll flow-scroll" @scroll.passive="onScroll" @keydown.capture="onEnter">
     <p v-if="!items.length" class="muted topic-empty" data-testid="flow-empty">{{ loadingNow ? t('flow.loading') : flow.viewing ? t('flow.member.empty') : flow.mineOn ? t('flow.empty_mine') : t('feed.empty') }}</p>
     <LazySideHitList
       v-else
@@ -99,6 +99,7 @@ import type { FlowLine } from '~/utils/flow-fold.mjs'
 import { useFlowLineMenu } from '~/composables/useFlowLineMenu'
 import { useFlowListItems } from '~/composables/useFlowListItems'
 import { useFlowMemberRequest } from '~/composables/useFlowMemberRoute'
+import { useViewPrefs } from '~/composables/useViewPrefs'
 import { useRosterStore } from '~/stores/roster'
 import { flowMemberOptions, flowMemberQuery } from '~/utils/flow-member.mjs'
 
@@ -110,6 +111,7 @@ const flow = useFlowStore()
 const people = useHumanNames()
 const stack = useMobileStack()
 const now = useNowTick(() => props.active)
+const { newestLast } = useViewPrefs()
 const scrollEl = ref<HTMLElement | null>(null)
 const listEl = ref<{ focus: () => void, rowEl: (key: string) => HTMLElement | null | undefined } | null>(null)
 
@@ -166,6 +168,19 @@ async function openLine(line: FlowLine, to: 'message' | 'issue' | 'release') {
   if (keyboard && !stack.isMobile.value) listEl.value?.focus()
 }
 
+/**
+ * SPL-6781 (owner t1 4e4dc104 msg 74ab7b3a): a topic line's Open in channels
+ * view, its Shift+O and its Enter - the card menu's jump
+ * (parent-section-open.mjs openParentSection with the card's flags): the
+ * left panel switches from the Flow to the place's own list. The id alone
+ * is passed, so the message is read whole (a DM line names no peer).
+ */
+async function openPlace(line: FlowLine) {
+  flow.select(line.key)
+  flow.markOpened(line.key)
+  await openMessage(String(line.msg_id || ''), { keepList: false, showPlace: true, topicLevel: true, newestLast: newestLast.value })
+}
+
 /* spec 130 section 3.1: the member picker; ?flow= (useFlowMemberRoute) and a pick set it */
 const roster = useRosterStore()
 const route = useRoute()
@@ -189,8 +204,8 @@ function pickMember(id: string) {
    line's Shift keys: composables/useFlowLineMenu.ts */
 const router = useRouter()
 const localePath = useLocalePath()
-const { menu, menuLine, menuItems, menuAi, aiError, entryOf, longPress, onMenu, onPress, onKey, onMenuChoose } =
-  useFlowLineMenu({ flow, listEl, stack, isLine, lineSummary, openLine, openKey })
+const { menu, menuLine, menuItems, menuAi, aiError, entryOf, longPress, onMenu, onPress, onKey, onEnter, onMenuChoose } =
+  useFlowLineMenu({ flow, listEl, stack, isLine, lineSummary, openLine, openPlace, openKey })
 
 /* the scroll survives the panel being hidden (another tab, a phone at level
    2): it is kept per tab and put back when the list shows again */

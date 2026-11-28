@@ -165,8 +165,9 @@ async function foldedLines(p, size, tag) {
     await rightClick(p, TOPIC_LINE)
     await p.waitForSelector('[data-testid=flow-menu]', { visible: true, timeout: 5000 }).catch(() => {})
     const topicMenu = Object.fromEntries(await menuIds(p).catch(() => []))
-    ok(`${tag}: a topic line's menu: Open discussion (Shift+O), Copy link (Shift+C), Copy text (no key, SPL-6590), Mark read; no release log`,
-      topicMenu.open === 'Shift+O' && topicMenu.copy === 'Shift+C' && topicMenu['copy-text'] === '' && 'read' in topicMenu && !('release' in topicMenu), topicMenu)
+    /* SPL-6781: Shift+O is the line's Open in channels view (place); Open discussion has no key */
+    ok(`${tag}: a topic line's menu: Open in direct msg view (Shift+O), Open discussion, Copy link (Shift+C), Copy text (no key, SPL-6590), Mark read; no release log`,
+      topicMenu.place === 'Shift+O' && topicMenu.open === '' && topicMenu.copy === 'Shift+C' && topicMenu['copy-text'] === '' && 'read' in topicMenu && !('release' in topicMenu), topicMenu)
     await closeMenu(p)
     await rightClick(p, REL_LINE)
     await p.waitForSelector('[data-testid=flow-menu]', { visible: true, timeout: 5000 }).catch(() => {})

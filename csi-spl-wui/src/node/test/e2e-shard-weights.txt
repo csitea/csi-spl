@@ -17,6 +17,8 @@
 # from 44274958796 (n=1; the held-out run also took 8 s).
 # agent-models (spec 184 row W1, SPL-6725) is new: 16 s, its one runner line on a
 # generated mock bundle (n=1, 2026-11-28), until a refresh measures CI.
+# flow-line-open-in-place (SPL-6781) is new: 50 s, its one runner line on a
+# generated mock bundle (n=1, 2026-11-28), until a refresh measures CI.
 # hours-week-strip (spec 107 T083, SPL-6647) is new: 19 s, its one runner line on a
 # generated mock bundle (n=1, 2026-11-27), until a refresh measures CI.
 # composer-multi-file-drop (SPL-6595) is new: 28 s, its one runner line on a generated
@@ -171,6 +173,7 @@ tests/e2e/feed-virtual-rows.test.mjs 6
 tests/e2e/first-run.test.mjs 8
 tests/e2e/fleet-load.test.mjs 59
 tests/e2e/flow-left.test.mjs 7
+tests/e2e/flow-line-open-in-place.test.mjs 50
 tests/e2e/flow-member.test.mjs 14
 tests/e2e/flow-mine.test.mjs 8
 tests/e2e/flow-search-acceptance.test.mjs 19

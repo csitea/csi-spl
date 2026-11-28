@@ -411,7 +411,11 @@ export function issueShortcutsSection(label) {
  * card's). Copy text has no key (SPL-6590).
  */
 export const FLOW_LINE_ACTIONS = Object.freeze([
-  { id: 'open', key: 'O', icon: 'messages', labelKey: 'flow.menu.open_discussion' },
+  /* SPL-6781 (owner t1 4e4dc104 msgs 74ab7b3a, 22c8a872): Shift+O opens a topic
+     line in its place, as the card menu's Open in channels view does (a DM
+     line's menu names it Open in direct msg view, flow-fold.mjs flowLinePlace) */
+  { id: 'place', key: 'O', icon: 'parent', labelKey: 'feed.msg_menu.open_in_channels' },
+  { id: 'open', key: '', icon: 'messages', labelKey: 'flow.menu.open_discussion' },
   { id: 'issue', key: '', icon: 'issues', labelKey: 'flow.menu.open_issue' },
   { id: 'release', key: 'O', icon: 'tag', labelKey: 'flow.menu.open_release' },
   { id: 'copy', key: 'C', icon: 'copy', labelKey: 'feed.msg_menu.copy_link' },
@@ -479,7 +483,7 @@ export function flowShortcutsSection(label) {
   return [
     '## 11. Flow line shortcuts',
     '',
-    'In the **Flow** list these keys act on the **selected line**, the same keys the messages use for the same actions. A line folds one topic\'s day (or one day of releases), so the keys that change one message (edit, archive, move, delete, the thread jumps) do nothing there. **Shift + O** opens the discussion, or the release log on a release line. Right-click a line (a long press on a phone) for its menu: Open discussion, Open issue when the topic has one, Open release log, Copy link, Copy text and Mark read. They follow **Settings → Behaviour → Keyboard shortcuts**.',
+    'In the **Flow** list these keys act on the **selected line**, the same keys the messages use for the same actions. A line folds one topic\'s day (or one day of releases), so the keys that change one message (edit, archive, move, delete, the thread jumps) do nothing there. **Shift + O** and **Enter** open a topic line in its place, as a message card\'s **Open in channels view** does: the left panel switches to Channels (or Direct messages) with the channel selected, the topic and the message selected; on a release line Shift + O opens the release log. Right-click a line (a long press on a phone) for its menu: Open in channels view (Open in direct msg view on a direct message line), Open discussion, Open issue when the topic has one, Open release log, Copy link, Copy text and Mark read. They follow **Settings → Behaviour → Keyboard shortcuts**.',
     '',
     '| Shortcut | Context | Action |',
     '|---|---|---|',

@@ -401,7 +401,8 @@ describe('Flow lines take the message keys (spec 130, owner t1 1cde1dd4 f9300a98
 
   it('every Flow key is a message key of the same meaning', () => {
     const msg = new Map(MSG_SHORTCUTS.map((s) => [s.key, s.items]))
-    const same = { open: 'open', release: 'open', copy: 'copy', 'copy-text': 'copy-text' }
+    /* SPL-6781: Shift + O opens the line in its place, the message's Open */
+    const same = { place: 'open', open: 'open', release: 'open', copy: 'copy', 'copy-text': 'copy-text' }
     for (const a of FLOW_LINE_ACTIONS.filter((x) => x.key)) {
       assert.ok(msg.has(a.key), `Shift + ${a.key} is a message key too`)
       assert.ok(msg.get(a.key).includes(same[a.id]), `Shift + ${a.key}: ${a.id}`)
@@ -410,7 +411,9 @@ describe('Flow lines take the message keys (spec 130, owner t1 1cde1dd4 f9300a98
   })
 
   it('Shift + O opens what the line points to; a key runs only an offered action', () => {
-    assert.equal(flowShortcutItem('O', ['open', 'issue', 'copy']), 'open')
+    /* SPL-6781 (owner t1 4e4dc104 msg 22c8a872): on a topic line it is Open in channels view */
+    assert.equal(flowShortcutItem('O', ['place', 'open', 'issue', 'copy']), 'place')
+    assert.equal(flowShortcutItem('O', ['open', 'issue', 'copy']), '', 'CONTROL: Open discussion has no key now')
     assert.equal(flowShortcutItem('O', ['release', 'copy']), 'release')
     assert.equal(flowShortcutItem('C', ['open', 'copy']), 'copy')
     assert.equal(flowShortcutItem('C', ['open']), '')
@@ -439,6 +442,8 @@ describe('Flow lines take the message keys (spec 130, owner t1 1cde1dd4 f9300a98
     assert.equal(flowShortcutHint('copy'), '⇧C')
     assert.equal(flowShortcutHint('copy-text'), '')
     assert.equal(flowShortcutHint('issue'), '')
+    assert.equal(flowShortcutHint('place'), '⇧O')
+    assert.equal(flowShortcutHint('open'), '')
     for (const a of FLOW_LINE_ACTIONS) assert.equal(typeof label(a.labelKey), 'string', a.labelKey)
     for (const s of FLOW_SHORTCUTS) assert.equal(typeof label(s.labelKey), 'string', s.labelKey)
   })

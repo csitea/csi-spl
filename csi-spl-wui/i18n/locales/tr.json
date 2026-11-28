@@ -1546,7 +1546,75 @@
     "delete_confirm_body": "Bu işlem geri alınamaz.",
     "delete_failed": "Seçili kayıtlar silinemedi.",
     "network": "Ağ",
-    "network_hint": "Bağlantı koptu veya sekme uyku modundaydı. Ekran hata vermedi."
+    "network_hint": "Bağlantı koptu veya sekme uyku modundaydı. Ekran hata vermedi.",
+    "scope_label": "Hangi günlük",
+    "scope": {
+      "mine": "Günlüğüm",
+      "workspace": "Çalışma Alanı",
+      "system": "Sistem"
+    },
+    "col_kind": "Etkinlik türü",
+    "col_level": "Seviye",
+    "col_actor": "Başlatan",
+    "col_origin": "Köken",
+    "log_forbidden": "Bu günlük dosyasına erişiminiz yok.",
+    "level": {
+      "info": "Bilgi",
+      "warn": "Uyarı",
+      "error": "Hata"
+    },
+    "origin_kind": {
+      "msg": "Mesaj",
+      "topic": "Konu",
+      "issue": "İş",
+      "component": "Bileşen"
+    },
+    "kind": {
+      "log": {
+        "deleted": "Silinen kayıtlar"
+      },
+      "lease": {
+        "claim": "İddia edilen rol",
+        "rotation": "Rol değişimi",
+        "seat_move": "Görev başka bir koltuğa devredildi",
+        "failover": "Rol devralma",
+        "handback": "Rol geri verildi",
+        "vendor": "Görev başka bir tedarikçiye devredildi",
+        "limit": "Rol, kullanım sınırına ulaşıldığında değiştirildi"
+      },
+      "hub": {
+        "started": "Merkez başladı"
+      },
+      "member": {
+        "invited": "Üye davet edildi",
+        "invite_revoked": "Davet iptal edildi",
+        "role_changed": "Üye rolü değişti",
+        "removed": "Üye kaldırıldı"
+      },
+      "channel": {
+        "deleted": "Kanal silindi"
+      },
+      "box": {
+        "join_token_minted": "Katılım belirteci oluşturuldu",
+        "join_token_revoked": "Katılım belirteci iptal edildi",
+        "pin_revoked": "Kutuya erişim iptal edildi"
+      },
+      "error": {
+        "http_server": "Sunucu hatası",
+        "panic": "İstek başarısız oldu",
+        "loop_panic": "Arka plan görevi çöktü",
+        "log": "Kaydedilen hata",
+        "go_fatal": "Ölümcül çalışma zamanı hatası",
+        "cloudrun_oom": "Hafıza yetersiz",
+        "cloudrun_crash": "Konteyner çöktü",
+        "cloudrun_start": "Konteyner başlatılamadı",
+        "cloudrun_request": "Platformda istek başarısız oldu",
+        "cloudlog_other": "Diğer platform hatası"
+      },
+      "evlog": {
+        "overflow": "Hata günlüğü taşması"
+      }
+    }
   },
   "snackbar": {
     "dismiss": "Kapat",

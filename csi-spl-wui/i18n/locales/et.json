@@ -1546,7 +1546,75 @@
     "delete_confirm_body": "Seda ei saa tagasi võtta.",
     "delete_failed": "Valitud kirjeid ei õnnestunud kustutada.",
     "network": "Võrk",
-    "network_hint": "Ühendus katkes või vaheleht oli unerežiimis. Ekraan ei andnud viga."
+    "network_hint": "Ühendus katkes või vaheleht oli unerežiimis. Ekraan ei andnud viga.",
+    "scope_label": "Milline logi",
+    "scope": {
+      "mine": "Minu logi",
+      "workspace": "Tööruum",
+      "system": "Süsteem"
+    },
+    "col_kind": "Sündmuse tüüp",
+    "col_level": "Tase",
+    "col_actor": "Algataja",
+    "col_origin": "Päritolu",
+    "log_forbidden": "Teil pole sellele logile juurdepääsu.",
+    "level": {
+      "info": "Teave",
+      "warn": "Hoiatus",
+      "error": "Viga"
+    },
+    "origin_kind": {
+      "msg": "Sõnum",
+      "topic": "Teema",
+      "issue": "Ülesanne",
+      "component": "Komponent"
+    },
+    "kind": {
+      "log": {
+        "deleted": "Kirjed kustutatud"
+      },
+      "lease": {
+        "claim": "Rolli nõuti",
+        "rotation": "Rollide vahetus",
+        "seat_move": "Roll viidi teisele kohale",
+        "failover": "Rolli tõrkesiire",
+        "handback": "Roll tagastatud",
+        "vendor": "Roll viidi üle teisele tarnijale",
+        "limit": "Rolli teisaldamine toimus kasutuslimiidi saavutamisel"
+      },
+      "hub": {
+        "started": "Keskus käivitati"
+      },
+      "member": {
+        "invited": "Liikme kutsumine",
+        "invite_revoked": "Kutse tühistatud",
+        "role_changed": "Liikme roll on muutunud",
+        "removed": "Liikme eemaldati"
+      },
+      "channel": {
+        "deleted": "Kanal kustutatud"
+      },
+      "box": {
+        "join_token_minted": "Liitumisluba loodud",
+        "join_token_revoked": "Liitumisluba tühistatud",
+        "pin_revoked": "Juurdepääs kastile tühistatud"
+      },
+      "error": {
+        "http_server": "Serveri viga",
+        "panic": "Päring kukkus kokku",
+        "loop_panic": "Taustaülesanne kukkus kokku",
+        "log": "Logitud viga",
+        "go_fatal": "Saatuslik käitusaja viga",
+        "cloudrun_oom": "Mälu on otsas",
+        "cloudrun_crash": "Konteiner kukkus kokku",
+        "cloudrun_start": "Konteineri käivitamine ebaõnnestus",
+        "cloudrun_request": "Platvormil ebaõnnestus päring",
+        "cloudlog_other": "Muu platvormi viga"
+      },
+      "evlog": {
+        "overflow": "Vea logi ületäitumine"
+      }
+    }
   },
   "snackbar": {
     "dismiss": "Sulge",

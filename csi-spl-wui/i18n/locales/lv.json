@@ -1546,7 +1546,75 @@
     "delete_confirm_body": "To nevar atsaukt.",
     "delete_failed": "Atlasītos ierakstus neizdevās izdzēst.",
     "network": "Tīkls",
-    "network_hint": "Savienojums pārtrūka vai cilne bija miega režīmā. Ekrānā kļūdas nebija."
+    "network_hint": "Savienojums pārtrūka vai cilne bija miega režīmā. Ekrānā kļūdas nebija.",
+    "scope_label": "Kurš žurnāls",
+    "scope": {
+      "mine": "Mans žurnāls",
+      "workspace": "Darba vieta",
+      "system": "Sistēma"
+    },
+    "col_kind": "Notikuma veids",
+    "col_level": "Līmenis",
+    "col_actor": "Uzsāka",
+    "col_origin": "Izcelsme",
+    "log_forbidden": "Jums nav piekļuves šim žurnālam.",
+    "level": {
+      "info": "Informācija",
+      "warn": "Brīdinājums",
+      "error": "Kļūda"
+    },
+    "origin_kind": {
+      "msg": "Ziņojums",
+      "topic": "Tēma",
+      "issue": "Uzdevums",
+      "component": "Komponents"
+    },
+    "kind": {
+      "log": {
+        "deleted": "Ieraksti dzēsti"
+      },
+      "lease": {
+        "claim": "Loma pieprasīta",
+        "rotation": "Loma mainīta",
+        "seat_move": "Loma pārcelta uz citu vietu",
+        "failover": "Lomas pārsūtīšana",
+        "handback": "Loma atdota atpakaļ",
+        "vendor": "Loma pārcelta uz citu piegādātāju",
+        "limit": "Loma pārvietota, sasniedzot lietošanas ierobežojumu"
+      },
+      "hub": {
+        "started": "Centrs tika palaists"
+      },
+      "member": {
+        "invited": "Dalībnieks uzaicināts",
+        "invite_revoked": "Ielūgums atsaukts",
+        "role_changed": "Dalībnieka loma mainīta",
+        "removed": "Dalībnieks noņemts"
+      },
+      "channel": {
+        "deleted": "Kanāls ir dzēsts"
+      },
+      "box": {
+        "join_token_minted": "Pievienošanās žetons ir izveidots",
+        "join_token_revoked": "Pievienošanās pilnvara ir atsaukta",
+        "pin_revoked": "Piekļuve kastei atņemta"
+      },
+      "error": {
+        "http_server": "Servera kļūda",
+        "panic": "Pieprasījums avarēja",
+        "loop_panic": "Fona uzdevums avarēja",
+        "log": "Reģistrēta kļūda",
+        "go_fatal": "Fatāla izpildlaika kļūda",
+        "cloudrun_oom": "Pietrūkst atmiņas",
+        "cloudrun_crash": "Konteiners avarēja",
+        "cloudrun_start": "Konteineru neizdevās palaist",
+        "cloudrun_request": "Pieprasījums platformā neizdevās",
+        "cloudlog_other": "Cita platformas kļūda"
+      },
+      "evlog": {
+        "overflow": "Kļūdu žurnāla pārpilde"
+      }
+    }
   },
   "snackbar": {
     "dismiss": "Aizvērt",

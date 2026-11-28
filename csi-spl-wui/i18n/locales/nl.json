@@ -1546,7 +1546,75 @@
     "delete_confirm_body": "Dit kan niet ongedaan worden gemaakt.",
     "delete_failed": "De geselecteerde items konden niet worden verwijderd.",
     "network": "Netwerk",
-    "network_hint": "De verbinding viel weg of het tabblad stond in slaapstand. Het scherm gaf geen fout."
+    "network_hint": "De verbinding viel weg of het tabblad stond in slaapstand. Het scherm gaf geen fout.",
+    "scope_label": "Welk logboek",
+    "scope": {
+      "mine": "Mijn logboek",
+      "workspace": "Werkruimte",
+      "system": "Systeem"
+    },
+    "col_kind": "Gebeurtenistype",
+    "col_level": "Niveau",
+    "col_actor": "Geïnitieerd door",
+    "col_origin": "Oorsprong",
+    "log_forbidden": "U hebt geen toegang tot dit logboek.",
+    "level": {
+      "info": "Informatie",
+      "warn": "Waarschuwing",
+      "error": "Fout"
+    },
+    "origin_kind": {
+      "msg": "Bericht",
+      "topic": "Onderwerp",
+      "issue": "Taak",
+      "component": "Onderdeel"
+    },
+    "kind": {
+      "log": {
+        "deleted": "Verwijderde items"
+      },
+      "lease": {
+        "claim": "Rol opgeëist",
+        "rotation": "Rolwisseling",
+        "seat_move": "De functie is verplaatst naar een andere stoel",
+        "failover": "Rol failover",
+        "handback": "Rol teruggegeven",
+        "vendor": "Functie overgedragen aan een andere leverancier",
+        "limit": "Rol verplaatst bij het bereiken van de gebruikslimiet"
+      },
+      "hub": {
+        "started": "Hub is gestart"
+      },
+      "member": {
+        "invited": "Lid uitgenodigd",
+        "invite_revoked": "Uitnodiging ingetrokken",
+        "role_changed": "De rol van het lid is gewijzigd",
+        "removed": "Lid verwijderd"
+      },
+      "channel": {
+        "deleted": "Kanaal verwijderd"
+      },
+      "box": {
+        "join_token_minted": "Deelnametoken aangemaakt",
+        "join_token_revoked": "Deelnametoken ingetrokken",
+        "pin_revoked": "Toegang tot de box ingetrokken"
+      },
+      "error": {
+        "http_server": "Serverfout",
+        "panic": "Verzoek mislukt",
+        "loop_panic": "Achtergrondtaak is vastgelopen",
+        "log": "Fout geregistreerd",
+        "go_fatal": "Fatale runtimefout",
+        "cloudrun_oom": "Geheugen niet meer beschikbaar",
+        "cloudrun_crash": "Container is vastgelopen",
+        "cloudrun_start": "Het opstarten van de container is mislukt",
+        "cloudrun_request": "Verzoek mislukt op het platform",
+        "cloudlog_other": "Andere platformfout"
+      },
+      "evlog": {
+        "overflow": "Foutlogboek overloop"
+      }
+    }
   },
   "snackbar": {
     "dismiss": "Sluiten",

@@ -1546,7 +1546,75 @@
     "delete_confirm_body": "Tätä ei voi perua.",
     "delete_failed": "Valittuja merkintöjä ei voitu poistaa.",
     "network": "Verkko",
-    "network_hint": "Yhteys katkesi tai välilehti oli lepotilassa. Näkymä ei kaatunut."
+    "network_hint": "Yhteys katkesi tai välilehti oli lepotilassa. Näkymä ei kaatunut.",
+    "scope_label": "Mikä loki",
+    "scope": {
+      "mine": "Lokini",
+      "workspace": "Työtila",
+      "system": "Järjestelmä"
+    },
+    "col_kind": "Tapahtuman tyyppi",
+    "col_level": "Taso",
+    "col_actor": "Aloittaja",
+    "col_origin": "Alkuperä",
+    "log_forbidden": "Sinulla ei ole pääsyä tähän lokiin.",
+    "level": {
+      "info": "Tiedot",
+      "warn": "Varoitus",
+      "error": "Virhe"
+    },
+    "origin_kind": {
+      "msg": "Viesti",
+      "topic": "Aihe",
+      "issue": "Tiketti",
+      "component": "Komponentti"
+    },
+    "kind": {
+      "log": {
+        "deleted": "Merkinnät poistettu"
+      },
+      "lease": {
+        "claim": "Rooli vaadittu",
+        "rotation": "Rooli vaihtui",
+        "seat_move": "Rooli siirretty toiselle paikalle",
+        "failover": "Roolin vikasietoisuus",
+        "handback": "Rooli palautettu",
+        "vendor": "Rooli siirretty toiselle toimittajalle",
+        "limit": "Rooli siirretty käyttöraja saavutettu"
+      },
+      "hub": {
+        "started": "Hub aloitettiin"
+      },
+      "member": {
+        "invited": "Jäsen kutsuttu",
+        "invite_revoked": "Kutsu peruttu",
+        "role_changed": "Jäsenen rooli muuttui",
+        "removed": "Jäsen poistettu"
+      },
+      "channel": {
+        "deleted": "Kanava poistettu"
+      },
+      "box": {
+        "join_token_minted": "Liittymistunnus luotu",
+        "join_token_revoked": "Liittymistunnus peruutettu",
+        "pin_revoked": "Laatikon käyttöoikeus peruutettu"
+      },
+      "error": {
+        "http_server": "Palvelinvirhe",
+        "panic": "Pyyntö kaatui",
+        "loop_panic": "Taustatehtävä kaatui",
+        "log": "Kirjattu virhe",
+        "go_fatal": "Vakava suorituksenaikainen virhe",
+        "cloudrun_oom": "Muisti loppu",
+        "cloudrun_crash": "Kontti kaatui",
+        "cloudrun_start": "Säiliön käynnistys epäonnistui",
+        "cloudrun_request": "Pyyntö epäonnistui alustalla",
+        "cloudlog_other": "Muu alustavirhe"
+      },
+      "evlog": {
+        "overflow": "Virhelokin ylivuoto"
+      }
+    }
   },
   "snackbar": {
     "dismiss": "Sulje",

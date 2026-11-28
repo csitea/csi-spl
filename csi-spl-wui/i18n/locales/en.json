@@ -1546,7 +1546,75 @@
     "delete_confirm_body": "This cannot be undone.",
     "delete_failed": "The selected entries could not be deleted.",
     "network": "Network",
-    "network_hint": "The connection dropped or the tab was asleep. The screen did not fail."
+    "network_hint": "The connection dropped or the tab was asleep. The screen did not fail.",
+    "scope_label": "Which log",
+    "scope": {
+      "mine": "My log",
+      "workspace": "Workspace",
+      "system": "System"
+    },
+    "col_kind": "Event type",
+    "col_level": "Level",
+    "col_actor": "Initiated by",
+    "col_origin": "Origin",
+    "log_forbidden": "You do not have access to this log.",
+    "level": {
+      "info": "Information",
+      "warn": "Warning",
+      "error": "Error"
+    },
+    "origin_kind": {
+      "msg": "Message",
+      "topic": "Topic",
+      "issue": "Issue",
+      "component": "Component"
+    },
+    "kind": {
+      "log": {
+        "deleted": "Entries deleted"
+      },
+      "lease": {
+        "claim": "Role claimed",
+        "rotation": "Role rotated",
+        "seat_move": "Role moved to another seat",
+        "failover": "Role failover",
+        "handback": "Role handed back",
+        "vendor": "Role moved to another vendor",
+        "limit": "Role moved at the usage limit"
+      },
+      "hub": {
+        "started": "Hub started"
+      },
+      "member": {
+        "invited": "Member invited",
+        "invite_revoked": "Invitation revoked",
+        "role_changed": "Member role changed",
+        "removed": "Member removed"
+      },
+      "channel": {
+        "deleted": "Channel deleted"
+      },
+      "box": {
+        "join_token_minted": "Join token created",
+        "join_token_revoked": "Join token revoked",
+        "pin_revoked": "Box access revoked"
+      },
+      "error": {
+        "http_server": "Server error",
+        "panic": "Request crashed",
+        "loop_panic": "Background task crashed",
+        "log": "Logged error",
+        "go_fatal": "Fatal runtime error",
+        "cloudrun_oom": "Out of memory",
+        "cloudrun_crash": "Container crashed",
+        "cloudrun_start": "Container failed to start",
+        "cloudrun_request": "Request failed on the platform",
+        "cloudlog_other": "Other platform error"
+      },
+      "evlog": {
+        "overflow": "Error log overflow"
+      }
+    }
   },
   "snackbar": {
     "dismiss": "Dismiss",

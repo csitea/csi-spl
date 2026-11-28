@@ -1546,7 +1546,75 @@
     "delete_confirm_body": "Acțiunea nu poate fi anulată.",
     "delete_failed": "Intrările selectate nu au putut fi șterse.",
     "network": "Rețea",
-    "network_hint": "Conexiunea s-a întrerupt sau fila era inactivă. Ecranul nu a dat eroare."
+    "network_hint": "Conexiunea s-a întrerupt sau fila era inactivă. Ecranul nu a dat eroare.",
+    "scope_label": "Care jurnal",
+    "scope": {
+      "mine": "Jurnalul meu",
+      "workspace": "Spațiu de lucru",
+      "system": "Sistem"
+    },
+    "col_kind": "Tipul evenimentului",
+    "col_level": "Nivel",
+    "col_actor": "Inițiat de",
+    "col_origin": "Origine",
+    "log_forbidden": "Nu aveți acces la acest jurnal.",
+    "level": {
+      "info": "Informaţii",
+      "warn": "Avertizare",
+      "error": "Eroare"
+    },
+    "origin_kind": {
+      "msg": "Mesaj",
+      "topic": "Temă",
+      "issue": "Problemă",
+      "component": "Componentă"
+    },
+    "kind": {
+      "log": {
+        "deleted": "Intrări șterse"
+      },
+      "lease": {
+        "claim": "Rol revendicat",
+        "rotation": "Rolul a fost rotit",
+        "seat_move": "Rolul a fost mutat pe un alt loc",
+        "failover": "Failover pentru rol",
+        "handback": "Rolul a fost returnat",
+        "vendor": "Rolul a fost mutat la un alt furnizor",
+        "limit": "Rolul a fost mutat la limita de utilizare"
+      },
+      "hub": {
+        "started": "Hub-ul a pornit"
+      },
+      "member": {
+        "invited": "Membru invitat",
+        "invite_revoked": "Invitația a fost revocată",
+        "role_changed": "Rolul membrului s-a schimbat",
+        "removed": "Membru eliminat"
+      },
+      "channel": {
+        "deleted": "Canalul a fost șters"
+      },
+      "box": {
+        "join_token_minted": "Jetonul de alăturare a fost creat",
+        "join_token_revoked": "Jetonul de alăturare a fost revocat",
+        "pin_revoked": "Accesul la cutie revocat"
+      },
+      "error": {
+        "http_server": "Eroare server",
+        "panic": "Cererea s-a blocat",
+        "loop_panic": "Sarcina în fundal s-a blocat",
+        "log": "Eroare înregistrată",
+        "go_fatal": "Eroare fatală de execuție",
+        "cloudrun_oom": "Nu am memorie",
+        "cloudrun_crash": "Containerul s-a prăbușit",
+        "cloudrun_start": "Containerul nu a putut porni",
+        "cloudrun_request": "Cererea a eșuat pe platformă",
+        "cloudlog_other": "Altă eroare de platformă"
+      },
+      "evlog": {
+        "overflow": "Depășire jurnal de erori"
+      }
+    }
   },
   "snackbar": {
     "dismiss": "Închide",

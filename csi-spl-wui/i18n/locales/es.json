@@ -1546,7 +1546,75 @@
     "delete_confirm_body": "Esto no se puede deshacer.",
     "delete_failed": "No se pudieron eliminar las entradas seleccionadas.",
     "network": "Red",
-    "network_hint": "La conexión se cortó o la pestaña estaba inactiva. La pantalla no falló."
+    "network_hint": "La conexión se cortó o la pestaña estaba inactiva. La pantalla no falló.",
+    "scope_label": "¿Qué registro?",
+    "scope": {
+      "mine": "Mi registro",
+      "workspace": "Espacio de trabajo",
+      "system": "Sistema"
+    },
+    "col_kind": "Tipo de evento",
+    "col_level": "Nivel",
+    "col_actor": "Iniciado por",
+    "col_origin": "Origen",
+    "log_forbidden": "No tienes acceso a este registro.",
+    "level": {
+      "info": "Información",
+      "warn": "Advertencia",
+      "error": "Fallo"
+    },
+    "origin_kind": {
+      "msg": "Mensaje",
+      "topic": "Tema",
+      "issue": "Incidencia",
+      "component": "Componente"
+    },
+    "kind": {
+      "log": {
+        "deleted": "Entradas eliminadas"
+      },
+      "lease": {
+        "claim": "Rol reclamado",
+        "rotation": "El rol rotaba",
+        "seat_move": "El rol se trasladó a otro asiento",
+        "failover": "Conmutación por error de rol",
+        "handback": "Papel devuelto",
+        "vendor": "El puesto fue transferido a otro proveedor",
+        "limit": "El rol se movió al alcanzar el límite de uso"
+      },
+      "hub": {
+        "started": "Hub iniciado"
+      },
+      "member": {
+        "invited": "Miembro invitado",
+        "invite_revoked": "Invitación revocada",
+        "role_changed": "Se cambió el rol del miembro",
+        "removed": "Miembro eliminado"
+      },
+      "channel": {
+        "deleted": "Canal eliminado"
+      },
+      "box": {
+        "join_token_minted": "Token de unión creado",
+        "join_token_revoked": "Token de acceso revocado",
+        "pin_revoked": "Acceso al palco revocado"
+      },
+      "error": {
+        "http_server": "Error del servidor",
+        "panic": "La solicitud falló",
+        "loop_panic": "La tarea en segundo plano falló",
+        "log": "Error registrado",
+        "go_fatal": "Error fatal en tiempo de ejecución",
+        "cloudrun_oom": "Fuera de memoria",
+        "cloudrun_crash": "El contenedor falló",
+        "cloudrun_start": "El contenedor no se pudo iniciar",
+        "cloudrun_request": "La solicitud falló en la plataforma",
+        "cloudlog_other": "Otro error de la plataforma"
+      },
+      "evlog": {
+        "overflow": "Desbordamiento del registro de errores"
+      }
+    }
   },
   "snackbar": {
     "dismiss": "Cerrar",

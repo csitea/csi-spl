@@ -351,6 +351,10 @@ type tenantChannelRow struct {
 	// BoxPins is the boxes the channel is pinned to (spec 164 4.2.3); []
 	// = unpinned, any box of the workspace.
 	BoxPins []string `json:"box_pins"`
+	// DefaultPriority is a new topic's priority (spec 150 v1.8 B18): 1..5,
+	// null = unset; EffectiveDefaultPriority reads an unset one as 3.
+	DefaultPriority          *int `json:"default_priority"`
+	EffectiveDefaultPriority int  `json:"effective_default_priority"`
 }
 
 // GET /v1/tenant/channels: every channel, the private ones the caller is
@@ -379,7 +383,9 @@ func (s *Server) handleTenantChannels(w http.ResponseWriter, r *http.Request) {
 	for _, c := range rows {
 		v := tenantChannelRow{Channel: c.ChannelID, Name: c.Name, Description: c.Description, Visibility: "members",
 			Agents: c.Agents, Messages: c.Count, CreatedBy: c.CreatedBy, Archivable: !store.ChannelPublic(c.ChannelID),
-			Members: set[c.ChannelID].Humans, NoFallback: set[c.ChannelID].NoFallback, BoxPins: pins[c.ChannelID]}
+			Members: set[c.ChannelID].Humans, NoFallback: set[c.ChannelID].NoFallback, BoxPins: pins[c.ChannelID],
+			DefaultPriority: set[c.ChannelID].DefaultPriority}
+		v.EffectiveDefaultPriority = store.ChannelDefaultPrio{Priority: v.DefaultPriority}.Effective()
 		if v.BoxPins == nil {
 			v.BoxPins = []string{}
 		}
@@ -424,6 +430,11 @@ func (s *Server) channelSettings(ctx context.Context, tenant string, rows []stor
 		}
 		if off, err := fb.ChannelNoFallback(ctx, tenant, ch); err == nil {
 			v.NoFallback = off
+		}
+		if dp, ok := s.o.Store.(store.ChannelDefaultPriority); ok { // spec 150 v1.8 B18
+			if got, err := dp.ChannelDefaultPriority(ctx, tenant, ch); err == nil {
+				v.DefaultPriority = got.Priority
+			}
 		}
 		set[ch] = v
 	}

@@ -3429,6 +3429,112 @@
         ]
       }
     },
+    "/v1/channels/{channel}/default-priority": {
+      "put": {
+        "operationId": "putChannelsByChannelDefaultPriority",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantHeader"
+          },
+          {
+            "in": "path",
+            "name": "channel",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "description": "Contract: csi-spl-doc/specs/150-topic-list-priority/spec.md section 3.3.2 (v1.8, row B18). null = back to unset (a new topic starts at 3).",
+                "properties": {
+                  "default_priority": {
+                    "description": "the priority a new topic of this channel starts at, 1 (most urgent) .. 5; existing topics never change",
+                    "maximum": 5,
+                    "minimum": 1,
+                    "nullable": true,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "default_priority"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "channel": {
+                      "type": "string"
+                    },
+                    "default_priority": {
+                      "description": "the stored value; null = unset",
+                      "maximum": 5,
+                      "minimum": 1,
+                      "nullable": true,
+                      "type": "integer"
+                    },
+                    "effective_priority": {
+                      "description": "what a new topic starts at: default_priority, else 3",
+                      "maximum": 5,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "set_at": {
+                      "format": "date-time",
+                      "type": "string"
+                    },
+                    "set_by": {
+                      "description": "the workspace owner who set it (HUM-n)",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "channel",
+                    "default_priority",
+                    "effective_priority",
+                    "set_by",
+                    "set_at"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "the default as stored and the priority in force"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "402": {
+            "description": "billing does not allow writes"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "summary": "Set a channel's default priority for new topics (workspace owner only, 403 tenant.owner otherwise)",
+        "tags": [
+          "channels"
+        ]
+      }
+    },
     "/v1/channels/{channel}/members": {
       "get": {
         "operationId": "getChannelsByChannelMembers",
@@ -3486,6 +3592,19 @@
                     },
                     "default": {
                       "type": "boolean"
+                    },
+                    "default_priority": {
+                      "description": "spec 150 v1.8: the channel's default priority for new topics; null = unset",
+                      "maximum": 5,
+                      "minimum": 1,
+                      "nullable": true,
+                      "type": "integer"
+                    },
+                    "effective_default_priority": {
+                      "description": "what a new topic starts at: default_priority, else 3",
+                      "maximum": 5,
+                      "minimum": 1,
+                      "type": "integer"
                     },
                     "fallback": {
                       "description": "present when the fallback responder is configured",
@@ -3546,7 +3665,9 @@
                     "created_by",
                     "default",
                     "members",
-                    "members_open_invite"
+                    "members_open_invite",
+                    "default_priority",
+                    "effective_default_priority"
                   ],
                   "type": "object"
                 }
@@ -20736,7 +20857,7 @@
         ],
         "responses": {
           "200": {
-            "description": "OK (body schema to be filled from the contract, spec 104 T004)"
+            "description": "OK (body schema to be filled from the contract, spec 104 T004); each channels[] row carries default_priority (1..5, null = unset) and effective_default_priority (1..5), spec 150 v1.8"
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"

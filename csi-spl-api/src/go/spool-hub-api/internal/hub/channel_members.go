@@ -203,6 +203,7 @@ func (s *Server) handleListChannelMembers(w http.ResponseWriter, r *http.Request
 	if !s.channelAgentsOn(r.Context(), t.ID, ch) { // SPL-1684: absent = on, the wire as before
 		out["ai_agents_off"] = true
 	}
+	s.channelDefaultFields(r.Context(), t.ID, ch, out) // spec 150 v1.8 B18
 	humansOnly := s.channelHumansOnly(r.Context(), t.ID, ch)
 	if humansOnly { // SPL-2423: no agent reads it, so no fallback responder either
 		out["humans_only"] = true

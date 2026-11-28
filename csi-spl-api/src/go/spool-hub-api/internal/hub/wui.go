@@ -631,8 +631,8 @@ func (s *Server) wuiSend(ctx context.Context, c *wuiConn, f wuiIn) {
 		s.wuiRefuse(ctx, c, f, &frameRefusal{tok, status, detail})
 		return
 	}
-	s.topicLoopBeforeAgent(ctx, c.tenant, rt, m) // spec 182 4.2 step 3: after the last refusal, before the store
-	ref := s.wuiDMRef(ctx, c, f.RefTaskID)       // spec 067 3.3, dm_ref.go
+	s.topicLoopBeforeAgent(ctx, c.tenant, rt, m)            // spec 182 4.2 step 3: after the last refusal, before the store
+	ref := withBrowserSend(s.wuiDMRef(ctx, c, f.RefTaskID)) // spec 067 3.3, dm_ref.go; spec 150 B18: browser mark
 	s.shareMembersMemo(ctx, ref)
 	ctx = withMcID(withNoteToSelf(ref, rt.noteToSelf), f.McID) // spec 186 7.1.3: the copy stores mc_id
 	r, err := s.commitRow(ctx, c.tenant, env, m, isParent)
@@ -668,6 +668,9 @@ func (s *Server) wuiAfterStore(ctx context.Context, c *wuiConn, rt wuiRouted, en
 	s.createPrioSet(ctx, c, m, rt.createPrio)                       // SPL-6145; the prio word is retired (SPL-6622)
 	s.ownerPauseWord(ctx, c, rt, m)                                 // spec 179 3.2 layer B1, owner_pause_word.go
 	s.topicLoopHuman(ctx, c.tenant, rt, m)                          // spec 182 4.2 step 1, topic_loop_fire.go
+	if rt.createPrio == 0 && !rt.noteToSelf {
+		s.channelDefaultNewTopic(ctx, c.tenant, rt.channel, m.TaskID, m.MsgID) // spec 150 v1.8 B18: the token wins over the channel default
+	}
 }
 
 // wuiRefuse logs one line for a browser send the hub did not store and

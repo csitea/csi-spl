@@ -1091,6 +1091,9 @@ func (s *Server) commitRowTyped(ctx context.Context, tenant string, env *wire.En
 	if inserted { // after routing: a channel post's deliveries rows now exist
 		s.notifyTail(ctx, tenant, m.TaskID, m.MsgID, env.FromBox, env.ToBox, canon)
 	}
+	if inserted && !browserSendOf(ctx) { // spec 150 v1.8 B18: a box, agent or embed topic opens; a browser one waits for wuiAfterStore
+		s.channelDefaultNewTopic(ctx, tenant, row.Channel, m.TaskID, m.MsgID)
+	}
 	if env.ToBox == WUIBox {
 		if !sentInOne {
 			if _, err := s.o.Store.ClaimSent(ctx, tenant, m.MsgID, WUIBox, now); err != nil {

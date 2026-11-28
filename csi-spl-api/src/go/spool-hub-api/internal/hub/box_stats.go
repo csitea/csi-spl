@@ -1,7 +1,6 @@
 package hub
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -31,6 +30,10 @@ import (
 //
 // hours is one row per (box, UTC hour): load1 and used memory as avg and
 // peak. at is the hub's clock; a box's own clock is never trusted.
+//
+// A sample may carry its snapshot (spec 071 8.6.1, row T13, box_snapshot.go);
+// the HTTP read answers each box's newest one as snapshots: {<box>: ...},
+// the box-owner lock and the top_dirs gate applied.
 
 const boxStatsSinceDefault = 24 * time.Hour
 
@@ -100,6 +103,13 @@ func (s *Server) readBoxStats(ctx context.Context, bs store.BoxStats, tenant, bo
 	return boxStatsBody{Box: box, Since: since.UTC().Format(time.RFC3339), Rows: rows, Hours: store.BoxStatHours(rows)}, nil
 }
 
+// boxStatsHTTPBody is the HTTP read: the rows, the hours and each box's
+// newest snapshot ({} when none).
+type boxStatsHTTPBody struct {
+	boxStatsBody
+	Snapshots map[string]store.BoxSnapshot `json:"snapshots"`
+}
+
 // GET /v1/tenant/box-stats?box=&since=
 func (s *Server) handleBoxStats(w http.ResponseWriter, r *http.Request) {
 	t, a, _, _, ok := s.membersActor(w, r, rbac.AuditRead)
@@ -133,7 +143,14 @@ func (s *Server) handleBoxStats(w http.ResponseWriter, r *http.Request) {
 		}
 		out.Rows, out.Hours = kept, store.BoxStatHours(kept)
 	}
-	writeJSON(w, http.StatusOK, out)
+	snaps := map[string]store.BoxSnapshot{}
+	gate := s.boxDetailGateFor(r.Context(), t.ID, a)
+	for b, snap := range s.boxSnapshots(r.Context(), t.ID, q.Get("box")) {
+		if !lv.hides(b) {
+			snaps[b] = gate.keep(b, snap)
+		}
+	}
+	writeJSON(w, http.StatusOK, boxStatsHTTPBody{boxStatsBody: out, Snapshots: snaps})
 }
 
 // isBoxStatsLaneOp routes a lane frame to onBoxStatsLane.
@@ -167,17 +184,19 @@ func (s *Server) boxStatsFrame(ctx context.Context, x *session, f wire.Frame) (a
 	}
 	switch f.LaneOp {
 	case "box_stats_put":
-		var b store.BoxStat
-		dec := json.NewDecoder(bytes.NewReader(f.Lane))
-		dec.DisallowUnknownFields()
-		if err := dec.Decode(&b); err != nil {
+		b, snap, err := decodeBoxStatIn(f.Lane)
+		if err != nil {
 			return nil, &issueErr{http.StatusBadRequest, "bad_frame", "lane must be one box stat object"}
 		}
 		b.At, b.WriterBox = s.o.Now(), x.box
-		if why := store.CheckBoxStat(b); why != "" {
+		why := store.CheckBoxStat(b)
+		if why == "" {
+			why = checkSnapshot(snap, b.At)
+		}
+		if why != "" {
 			return nil, &issueErr{http.StatusBadRequest, "bad_frame", why}
 		}
-		if err := bs.AppendBoxStat(ctx, x.tenant, b); err != nil {
+		if err := s.appendBoxSample(ctx, x.tenant, b, snap); err != nil {
 			s.o.Log.Error().Err(err).Str("tenant", x.tenant).Str("box", x.box).Msg("box stat append")
 			return nil, &issueErr{http.StatusInternalServerError, "internal", "box stat not stored"}
 		}

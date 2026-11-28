@@ -1,7 +1,6 @@
 package hub
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -141,10 +140,9 @@ func (s *Server) sendBoxSample(ctx context.Context, x *session) {
 // onBoxSamplePut stores a box's answer (spec 071 7.3 step 6): only for a
 // request this instance holds for the session's (tenant, box), inside its
 // deadline. Box and WriterBox are the session's box, At the hub's clock
-// (7.6.1). Fire and forget: a refused sample is logged, never answered.
+// (7.6.1); a snapshot is stored with it (8.4.2, box_snapshot.go). Fire and forget: a refused sample is logged, never answered.
 func (s *Server) onBoxSamplePut(ctx context.Context, x *session, f wire.Frame) {
-	bs, ok := s.o.Store.(store.BoxStats)
-	if x.role != wire.RoleBox || !ok {
+	if _, ok := s.o.Store.(store.BoxStats); x.role != wire.RoleBox || !ok {
 		s.refuseBoxSample(x, f.MsgID, "not a role=box socket, or no box stats store")
 		return
 	}
@@ -152,19 +150,21 @@ func (s *Server) onBoxSamplePut(ctx context.Context, x *session, f wire.Frame) {
 		s.refuseBoxSample(x, f.MsgID, "unknown request id or past its deadline")
 		return
 	}
-	var b store.BoxStat
-	dec := json.NewDecoder(bytes.NewReader(f.Lane))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&b); err != nil {
+	b, snap, err := decodeBoxStatIn(f.Lane)
+	if err != nil {
 		s.refuseBoxSample(x, f.MsgID, "lane must be one box stat object")
 		return
 	}
 	b.At, b.Box, b.WriterBox = s.o.Now(), x.box, x.box
-	if why := store.CheckBoxStat(b); why != "" {
+	why := store.CheckBoxStat(b)
+	if why == "" {
+		why = checkSnapshot(snap, b.At)
+	}
+	if why != "" {
 		s.refuseBoxSample(x, f.MsgID, why)
 		return
 	}
-	if err := bs.AppendBoxStat(ctx, x.tenant, b); err != nil {
+	if err := s.appendBoxSample(ctx, x.tenant, b, snap); err != nil {
 		s.o.Log.Error().Err(err).Str("tenant", x.tenant).Str("box", x.box).Msg("box sample append")
 		return
 	}
@@ -185,7 +185,9 @@ func (s *Server) refuseBoxSample(x *session, req, why string) {
 // of the workspace (Store.ViewBoxes, so a pin whose box announced no agents
 // is asked too, W1/W3) minus a revoked pin, box-wui and the boxes the
 // box-owner lock hides from the caller; a box whose newest sample is younger
-// than MinAge is not asked and reads recent. One request per asked box,
+// than MinAge (and, for a box that sends snapshots, whose du is too: v2,
+// boxIsRecent) is not asked and reads recent. Each box carries its newest
+// snapshot, behind the caller's top_dirs gate (spec 071 8.7.2). One request per asked box,
 // announced through askBoxSample (row T5); a box that already has a pending
 // request on this instance (any instance's announce reaches every one) is
 // not asked again but waited on. The hub then reads box_stats every 250 ms,
@@ -232,9 +234,10 @@ func (s *Server) boxRefreshLimits() BoxRefreshLimits {
 
 // boxRefreshRow is one box of the answer; row is nil for never.
 type boxRefreshRow struct {
-	Box   string         `json:"box"`
-	State string         `json:"state"`
-	Row   *store.BoxStat `json:"row"`
+	Box      string             `json:"box"`
+	State    string             `json:"state"`
+	Row      *store.BoxStat     `json:"row"`
+	Snapshot *store.BoxSnapshot `json:"snapshot,omitempty"` // the box's newest (8.6.1)
 }
 
 // boxRefreshAnswer is the route's answer (7.6.2).
@@ -293,6 +296,14 @@ func (g *boxRefreshes) end(tenant string, run *boxRefreshRun, out boxRefreshAnsw
 	g.mu.Unlock()
 	run.out = out
 	close(run.done)
+}
+
+// snapOf is box's snapshot in snaps, nil = none.
+func snapOf(snaps map[string]store.BoxSnapshot, box string) *store.BoxSnapshot {
+	if v, ok := snaps[box]; ok {
+		return &v
+	}
+	return nil
 }
 
 // pendingFor reports whether this instance holds a request for (tenant,
@@ -384,10 +395,16 @@ func (s *Server) handleBoxRefresh(w http.ResponseWriter, r *http.Request) {
 	}
 	out := run.out
 	out.Boxes = make([]boxRefreshRow, 0, len(run.out.Boxes))
+	gate := s.boxDetailGateFor(r.Context(), t.ID, a)
 	for _, b := range run.out.Boxes {
-		if !lv.hides(b.Box) && (body.Box == "" || b.Box == body.Box) {
-			out.Boxes = append(out.Boxes, b)
+		if lv.hides(b.Box) || (body.Box != "" && b.Box != body.Box) {
+			continue
 		}
+		if b.Snapshot != nil { // the run's answer is shared: gate a copy
+			snap := gate.keep(b.Box, *b.Snapshot)
+			b.Snapshot = &snap
+		}
+		out.Boxes = append(out.Boxes, b)
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -422,9 +439,10 @@ func (s *Server) boxRefreshSet(ctx context.Context, tenant, box string, lv lockV
 func (s *Server) runBoxRefresh(ctx context.Context, bs store.BoxStats, tenant string, boxes []string, l BoxRefreshLimits) boxRefreshAnswer {
 	start, askedAt := time.Now(), s.o.Now()
 	newest := s.newestBoxStats(ctx, bs, tenant, boxes, askedAt)
+	snaps := s.boxSnapshots(ctx, tenant, "")
 	asked := map[string]bool{}
 	for _, b := range boxes {
-		if row := newest[b]; row != nil && askedAt.Sub(row.At) < l.MinAge {
+		if boxIsRecent(newest[b], snapOf(snaps, b), askedAt, l.MinAge) {
 			continue // recent: no box is sampled twice inside MinAge
 		}
 		asked[b] = true
@@ -436,9 +454,12 @@ func (s *Server) runBoxRefresh(ctx context.Context, bs store.BoxStats, tenant st
 		}
 	}
 	fresh := s.waitBoxSamples(ctx, bs, tenant, asked, askedAt, l.Wait)
+	if len(asked) > 0 {
+		snaps = s.boxSnapshots(ctx, tenant, "")
+	}
 	out := boxRefreshAnswer{AskedAt: askedAt.UTC(), Boxes: make([]boxRefreshRow, 0, len(boxes))}
 	for _, b := range boxes {
-		row := boxRefreshRow{Box: b, State: boxRecent, Row: newest[b]}
+		row := boxRefreshRow{Box: b, State: boxRecent, Row: newest[b], Snapshot: snapOf(snaps, b)}
 		switch {
 		case !asked[b]:
 		case fresh[b] != nil:

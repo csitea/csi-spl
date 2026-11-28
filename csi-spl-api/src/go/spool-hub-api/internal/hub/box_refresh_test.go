@@ -408,11 +408,22 @@ type refreshAnswer struct {
 	AskedAt time.Time `json:"asked_at"`
 	WaitMS  int64     `json:"wait_ms"`
 	Boxes   []struct {
-		Box   string         `json:"box"`
-		State string         `json:"state"`
-		Row   *store.BoxStat `json:"row"`
+		Box      string             `json:"box"`
+		State    string             `json:"state"`
+		Row      *store.BoxStat     `json:"row"`
+		Snapshot *store.BoxSnapshot `json:"snapshot"`
 	} `json:"boxes"`
 	Permission string `json:"permission"`
+}
+
+// snap is box's snapshot in the answer, nil = none.
+func (a refreshAnswer) snap(id string) *store.BoxSnapshot {
+	for _, b := range a.Boxes {
+		if b.Box == id {
+			return b.Snapshot
+		}
+	}
+	return nil
 }
 
 // state is box's state in the answer, "" = not in it; and its row.
@@ -641,5 +652,87 @@ func TestBoxRefreshOneRequestPerBox(t *testing.T) {
 	}
 	if f, ok := gotSample(fm, 300*time.Millisecond); ok {
 		t.Errorf("box-mute got a second frame %s while A's request was pending", f.MsgID)
+	}
+}
+
+// ---- row T13: the snapshot on the Refresh (spec 071 8.7.1 v2 recent,
+// 8.7.2 privacy, 8.8.1 "hub snapshot + v2 recent + privacy gate") ----
+
+// seedSnap stores one row of box at at with a snapshot whose du was taken
+// at topAt (the store side, as a 5-minute tick would).
+func (r *refreshRig) seedSnap(t *testing.T, id string, at, topAt time.Time) {
+	t.Helper()
+	b := store.BoxStat{Box: id, WriterBox: id, At: at, Load1: 0.1, CPUs: 4, MemTotalKB: 1000, MemAvailKB: 500, Disks: []store.BoxDisk{}}
+	snap := &store.BoxSnapshot{TopDirs: []store.BoxDir{{Path: "/var/cache", Mount: "/", SizeKB: 4096}}, TopDirsAt: &topAt}
+	if err := r.e.st.(store.BoxSnapshots).AppendBoxStatSnapshot(context.Background(), r.tid, b, snap); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// putSampleSnap writes a box_sample_put answering req with a snapshot
+// whose du was taken at topAt.
+func putSampleSnap(t *testing.T, c *websocket.Conn, req, box string, topAt time.Time) {
+	t.Helper()
+	f := wire.Frame{Type: wire.TBoxSamplePut, MsgID: req, Lane: json.RawMessage(boxSnapJSON(box, topAt))}
+	if err := wsjson.Write(context.Background(), c, f); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestBoxRefreshSnapshotV2Recent (spec 071 8.7.1): a box whose newest row
+// is 10 s old but whose du (top_dirs_at) is 10 min old is asked; its
+// box_sample_put with a snapshot is stored with the row and the answer
+// carries boxes[].snapshot under the row's at with the fresh du. A second
+// click, row and du both under 60 s old, asks nothing and reads recent.
+// RED CONTROL: check row.At alone for recent: the first click reads recent,
+// t13r-new is not asked and the test fails.
+func TestBoxRefreshSnapshotV2Recent(t *testing.T) {
+	r := newRefreshRig(t, "t13r-new")
+	now := time.Now()
+	r.seedSnap(t, "t13r-new", now.Add(-10*time.Second), now.Add(-10*time.Minute))
+	cn, fn := r.bareDial(t, "t13r-new", true)
+
+	ch := refresh(r.e, r.tid, r.admin, `{}`)
+	f, ok := gotSample(fn, 5*time.Second)
+	if !ok {
+		t.Fatal("t13r-new (row 10 s old, du 10 min old) was not asked: v2 recent must check top_dirs_at too")
+	}
+	putSampleSnap(t, cn, f.MsgID, "t13r-new", time.Now())
+	a := answered(t, ch)
+	st, row := a.state("t13r-new")
+	snap := a.snap("t13r-new")
+	if st != "fresh" || row == nil || snap == nil || !snap.At.Equal(row.At) || len(snap.TopDirs) != 1 || snap.TopDirsAt == nil || snap.TopDirsAt.Before(a.AskedAt.Add(-time.Second)) {
+		t.Fatalf("click 1: state %q row %+v snapshot %+v, want fresh with the snapshot sent, under the row's at, its du after the click", st, row, snap)
+	}
+	b := answered(t, refresh(r.e, r.tid, r.admin, `{}`))
+	if st, _ := b.state("t13r-new"); st != "recent" || b.snap("t13r-new") == nil {
+		t.Errorf("click 2 (row and du under 60 s): state %q snapshot %+v, want recent with its snapshot", st, b.snap("t13r-new"))
+	}
+}
+
+// TestBoxRefreshSnapshotPrivacy (spec 071 8.7.2): on the Refresh answer a
+// box locked to someone else is left out, a shared box's snapshot comes
+// to a workspace admin without top_dirs (details_redacted) and a dedicated
+// box's with them.
+// RED CONTROL: gate nothing (boxDetailGate.shows always true): t13r-sh's
+// top_dirs reach the admin and the test fails.
+func TestBoxRefreshSnapshotPrivacy(t *testing.T) {
+	r := newRefreshRig(t, "t13r-sh", "t13r-ded", "t13r-lck")
+	oid, _ := r.e.tenant()
+	r.e.pin(oid, r.e.box(oid, "t13r-sh"))
+	lockTo(t, r.e, r.tid, r.boxes["t13r-lck"], seat(t, r.e, r.tid, rbac.Admin))
+	now := time.Now()
+	for _, id := range []string{"t13r-sh", "t13r-ded", "t13r-lck"} {
+		r.seedSnap(t, id, now, now) // recent: nothing is asked
+	}
+	a := answered(t, refresh(r.e, r.tid, r.admin, `{}`))
+	if sh := a.snap("t13r-sh"); sh == nil || len(sh.TopDirs) != 0 || sh.TopDirsAt != nil || !sh.DetailsRedacted {
+		t.Errorf("t13r-sh (shared): snapshot %+v, want it without top_dirs and top_dirs_at, details_redacted", sh)
+	}
+	if d := a.snap("t13r-ded"); d == nil || len(d.TopDirs) != 1 || d.DetailsRedacted {
+		t.Errorf("t13r-ded (dedicated): snapshot %+v, want its top_dirs", d)
+	}
+	if st, _ := a.state("t13r-lck"); st != "" || a.snap("t13r-lck") != nil {
+		t.Errorf("t13r-lck (locked to another admin): state %q, want left out", st)
 	}
 }

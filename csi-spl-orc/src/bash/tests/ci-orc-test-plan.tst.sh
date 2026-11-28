@@ -21,7 +21,8 @@
 #      push or a dispatch with a 40-hex express_base; orc-suite takes its
 #      matrix, name, ORC_TEST_SHARD and ORC_TEST_ONLY from it, 4 shards by
 #      default.
-#   Controls: the plan without its dependents step or its outside-dir step,
+#   Controls: the plan without its dependents step, its lib rule or its
+#   outside-dir step,
 #   and a wf 10 with a literal matrix, each fail the check that names them.
 #------------------------------------------------------------------------------
 set -uo pipefail
@@ -64,12 +65,16 @@ mk helper.tst.sh 'bash "$ORC/src/bash/scripts/helper-thing.sh"'
 mk img-pin.tst.sh 'tf="$TOP/csi-spl-iac/src/terraform/030-x"; grep -h image "$tf"/*.tf'
 mk heavy.tst.sh './run -a do_heavy_one'
 mk medium.tst.sh './run -a do_medium_one'
+# a test names each lib function, so changed-tests.sh alone would map a lib
+# change: only the plan's lib rule (own_full) makes case 2 run all 4 shards
+mk feat.tst.sh 'source "$ORC/src/bash/features/x/lib/feat.inc.sh"; feat_fn'
+mk shared.tst.sh 'source "$ORC/lib/bash/shared.func.sh"; lib_fn'
 mk require-cloud-env.tst.sh 'true'
 mk run-eager-files.tst.sh 'true'
 for i in 1 2 3; do mk "filler-$i.tst.sh" 'true'; done
 # total 10 x 10 + 400 + 150 - 20 = 630 s; one full-run shard = 158 s
 printf '* 10\nheavy.tst.sh 400\nmedium.tst.sh 150\n' >"$R/$o/tests/orc-shard-weights.txt"
-git -C "$R" init -q -b master && printf 'nodeps.sh\nnodir.sh\n' >>"$R/.git/info/exclude"
+git -C "$R" init -q -b master && printf 'nodeps.sh\nnodir.sh\nnolib.sh\n' >>"$R/.git/info/exclude"
 git -C "$R" add -A && git -C "$R" commit -qm base
 B=$(git -C "$R" rev-parse HEAD)
 
@@ -132,6 +137,12 @@ for p in csi-spl-orc/lib/bash/shared.func.sh "$o/features/x/lib/feat.inc.sh" "$o
   [[ -z "$got" ]] && pass "2. a change to $p runs all 4 shards ($(sed -n '1s/^ci-orc-test-plan: //p' "$T/why"))" \
     || fail "2. $p ran a mapped plan" "got '$got'"
 done
+
+sed '/is a shared lib"/d' "$R/$o/scripts/ci-orc-test-plan.sh" >"$R/$o/scripts/nolib.sh"
+h=$(change "$o/features/x/lib/feat.inc.sh" '# a comment')
+got=$(files_of "$(plan "$R/$o/scripts/nolib.sh" "$B" "$h")")
+[[ " $got " == *" feat.tst.sh "* ]] && pass "CONTROL: a plan without its lib rule maps a feature lib to feat.tst.sh (caught above)" \
+  || fail "CONTROL: the lib-rule control did not bite" "got '$got' ($(cat "$T/why"))"
 
 # --- 3. the C4 shape ------------------------------------------------------------
 h=$(change csi-spl-iac/src/terraform/030-x/main.tf 'image = "reg/x:2"')

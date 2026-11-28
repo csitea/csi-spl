@@ -40,6 +40,10 @@ const (
 	// ChangePriority: the topic's priority was set (topic_priorities.set_at,
 	// spec 150 3.3). It names the topic by its oldest live row.
 	ChangePriority ChangeKind = "priority"
+	// ChangeTags: a tag was added to or removed from the topic
+	// (topic_tag_stamps.updated_at, spec 196 2.6). It names the topic by its
+	// oldest live row.
+	ChangeTags ChangeKind = "tags"
 )
 
 // ChangeQuery asks for every change in a tenant after Since.
@@ -92,6 +96,7 @@ func (s *Memory) ViewChanges(_ context.Context, tenant string, q ChangeQuery) ([
 		if !first[m.TaskID] {
 			first[m.TaskID] = true
 			ks = append(ks, s.priorityKindLocked(tenant, m.TaskID, q)...)
+			ks = append(ks, s.tagsKindLocked(tenant, m.TaskID, q)...)
 		}
 		for _, k := range ks {
 			out = append(out, TopicChange{Kind: k, MsgID: m.MsgID, TaskID: m.TaskID, Channel: m.Channel,
@@ -106,13 +111,22 @@ func (s *Memory) ViewChanges(_ context.Context, tenant string, q ChangeQuery) ([
 	return out, nil
 }
 
-var changeOrder = map[ChangeKind]int{ChangeNew: 1, ChangeEdit: 2, ChangeKindSet: 3, ChangeMove: 4, ChangeArchive: 5, ChangeReact: 6, ChangePriority: 7}
+var changeOrder = map[ChangeKind]int{ChangeNew: 1, ChangeEdit: 2, ChangeKindSet: 3, ChangeMove: 4, ChangeArchive: 5, ChangeReact: 6, ChangePriority: 7, ChangeTags: 8}
 
 // priorityKindLocked is ChangePriority when the topic's priority was set
 // after q.Since; it is asked once per topic, on its oldest live row.
 func (s *Memory) priorityKindLocked(tenant, taskID string, q ChangeQuery) []ChangeKind {
 	if p, ok := s.topicPrio[[2]string{tenant, strings.ToLower(taskID)}]; ok && p.SetAt.After(q.Since) {
 		return []ChangeKind{ChangePriority}
+	}
+	return nil
+}
+
+// tagsKindLocked is ChangeTags when the topic's tags changed after q.Since;
+// it is asked once per topic, on its oldest live row.
+func (s *Memory) tagsKindLocked(tenant, taskID string, q ChangeQuery) []ChangeKind {
+	if at, ok := s.topicTagsLocked().stamps[[2]string{tenant, strings.ToLower(taskID)}]; ok && at.After(q.Since) {
+		return []ChangeKind{ChangeTags}
 	}
 	return nil
 }

@@ -334,10 +334,12 @@ func (b *topicsSQL) headArchived(sh headShape, lobby string) string {
 
 // headDoor is the read door over the topic's parts (spec 2: a part is all
 // visible or all hidden, so the door per part is the door per line), and
-// aggDoor the same rule per line for summary(), as readerDoor's.
+// aggDoor the same rule per line for summary(), as readerDoor's. A tag
+// filter (spec 196 #1A) passes channel parts only, as msgs() passes channel
+// lines only.
 func (b *topicsSQL) headDoor(sh headShape) (walk, aggDoor string) {
 	if b.q.Reader == "" {
-		return "", ""
+		return b.headChannelPart(sh), ""
 	}
 	rd, pub, mine := b.c.arg(b.q.Reader), b.c.arg(PublicChannels), b.c.arg(b.q.ReaderChannels)
 	aggDoor = " AND (m.channel = ANY(" + pub + "::text[]) OR m.channel = ANY(" + mine + "::text[]) OR " +
@@ -346,12 +348,26 @@ func (b *topicsSQL) headDoor(sh headShape) (walk, aggDoor string) {
 		return " AND (l.channel = ANY(" + pub + "::text[]) OR l.channel = ANY(" + mine + "::text[]))", aggDoor
 	}
 	dm := "(d.channel IS NULL AND (d.dm_a = " + rd + " OR d.dm_b = " + rd + "))"
-	door := "d.channel = ANY(" + pub + "::text[]) OR d.channel = ANY(" + mine + "::text[]) OR " + dm
-	if b.q.DM {
+	chans := "d.channel = ANY(" + pub + "::text[]) OR d.channel = ANY(" + mine + "::text[])"
+	door := chans + " OR " + dm
+	switch {
+	case b.q.DM:
 		door = dm
+	case len(b.q.Tags) > 0:
+		door = chans
 	}
 	return " AND EXISTS (SELECT 1 FROM topic_head_parts d WHERE d.tenant_id = " + b.tn +
 		" AND d.task_id = l.task_id AND (" + door + "))", aggDoor
+}
+
+// headChannelPart is a door-off tag filter's rule over every head: the
+// topic has a channel part. The channel walk's parts are channel parts.
+func (b *topicsSQL) headChannelPart(sh headShape) string {
+	if len(b.q.Tags) == 0 || sh.from == "topic_head_parts" {
+		return ""
+	}
+	return " AND EXISTS (SELECT 1 FROM topic_head_parts d WHERE d.tenant_id = " + b.tn +
+		" AND d.task_id = l.task_id AND d.channel IS NOT NULL)"
 }
 
 // headViewer answers dm=true + Viewer from the DM parts' ends (spec 2: some
@@ -386,9 +402,10 @@ func (b *topicsSQL) headViewer() string {
 // and probed each (prd t1 2026-10-11: 872 issues and roots probes for a page
 // of 51, 18 ms p50). Sorted first in their own subquery (OFFSET 0 keeps it
 // apart), the candidates are probed in key order and LIMIT stops after about
-// one page. parent= keeps the one statement: its IN drives the walk.
+// one page. parent= keeps the one statement: its IN drives the walk, and so
+// does tag= (walkTags, spec 196 2.4).
 func viewTopicsHeadSQL(tenant string, q TopicQuery) (string, []any) {
-	return headWalkSQL(tenant, q, q.Parent == "")
+	return headWalkSQL(tenant, q, q.Parent == "" && len(q.Tags) == 0)
 }
 
 // headWalkSQL is viewTopicsHeadSQL with the probes after the sort (late) or

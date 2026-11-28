@@ -71,7 +71,9 @@ const refTopicsSQL = `WITH d AS (
 			COALESCE((SELECT tp.priority FROM topic_priorities tp WHERE tp.tenant_id = $1 AND tp.task_id = s.task_id), 3),
 			COALESCE((SELECT z.paused_by FROM topic_pauses z WHERE z.tenant_id = $1 AND z.task_id = s.task_id), ''),
 			(SELECT z.paused_at FROM topic_pauses z WHERE z.tenant_id = $1 AND z.task_id = s.task_id),
-			COALESCE((SELECT z.reason FROM topic_pauses z WHERE z.tenant_id = $1 AND z.task_id = s.task_id), '')
+			COALESCE((SELECT z.reason FROM topic_pauses z WHERE z.tenant_id = $1 AND z.task_id = s.task_id), ''),
+			ARRAY(SELECT tt.slug FROM topic_tag_links ttl JOIN topic_tags tt ON tt.tenant_id = ttl.tenant_id AND tt.tag_id = ttl.tag_id
+				WHERE ttl.tenant_id = $1 AND ttl.task_id = s.task_id ORDER BY tt.slug COLLATE "C")
 		FROM s JOIN d ON d.task_id = s.task_id AND d.door
 		GROUP BY s.task_id, s.last_at
 		ORDER BY s.last_at DESC, s.task_id::text DESC`

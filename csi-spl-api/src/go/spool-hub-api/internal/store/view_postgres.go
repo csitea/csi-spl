@@ -148,7 +148,7 @@ func scanTopicRows(out *[]TopicRow) func(pgx.Rows) error {
 		var r TopicRow
 		var pausedAt *time.Time
 		if err := rows.Scan(&r.TaskID, &r.Channel, &r.Parent, &r.FirstAt, &r.LastAt, &r.Count,
-			&r.Kinds, &r.Parties, &r.FirstMsg, &r.Priority, &r.Pause.PausedBy, &pausedAt, &r.Pause.Reason); err != nil {
+			&r.Kinds, &r.Parties, &r.FirstMsg, &r.Priority, &r.Pause.PausedBy, &pausedAt, &r.Pause.Reason, &r.Tags); err != nil {
 			return err
 		}
 		r.Pause = topicPauseOf(r.TaskID, r.Pause, pausedAt)
@@ -243,7 +243,8 @@ type topicsSQL struct {
 }
 
 // msgs is the message filters on alias a (each call binds the channel anew).
-// A loop prompt message (rdb 0301, spec 182 5.2) is no line of any topic.
+// A loop prompt message (rdb 0301, spec 182 5.2) is no line of any topic,
+// and a tag filter reads channel topics only (spec 196 #1A): no DM line.
 func (b *topicsSQL) msgs(a string) string {
 	w := a + ".tenant_id = " + b.tn + " AND " + a + ".expires_at > " + b.now + " AND " + a + ".loop_id IS NULL"
 	if b.q.Channel != "" {
@@ -251,6 +252,9 @@ func (b *topicsSQL) msgs(a string) string {
 	}
 	if b.q.DM {
 		w += " AND " + a + ".channel IS NULL"
+	}
+	if len(b.q.Tags) > 0 {
+		w += " AND " + a + ".channel IS NOT NULL"
 	}
 	return w
 }
@@ -340,7 +344,35 @@ func (b *topicsSQL) walkTree() string {
 		walk += " AND l.task_id IN (SELECT p.task_id FROM messages p WHERE p.tenant_id = " + b.tn +
 			" AND p.parent_task_id = " + p + "::uuid)" + b.first("IS NOT DISTINCT FROM "+p+"::uuid")
 	}
-	return walk
+	return walk + b.walkTags()
+}
+
+// walkTags is the multi-tag AND filter (spec 196 2.4, #4B): the topic is one
+// of those linked to every asked slug. A slug is one tag (UNIQUE (tenant_id,
+// slug)) and a link is one per topic and tag (the primary key), so a topic
+// with all n slugs has exactly n of the asked links. Like parent=, the IN
+// drives the walk from topic_tag_links_by_tag. A DM list has no channel
+// topic to give.
+func (b *topicsSQL) walkTags() string {
+	if len(b.q.Tags) == 0 {
+		return ""
+	}
+	if b.q.DM {
+		return " AND false"
+	}
+	tags := topicTagSet(b.q.Tags)
+	return " AND l.task_id IN (SELECT ttl.task_id FROM topic_tag_links ttl JOIN topic_tags tt" +
+		" ON tt.tenant_id = ttl.tenant_id AND tt.tag_id = ttl.tag_id WHERE ttl.tenant_id = " + b.tn +
+		" AND tt.slug = ANY(" + b.c.arg(tags) + "::text[]) GROUP BY ttl.task_id HAVING count(*) = " + b.c.arg(len(tags)) + ")"
+}
+
+// topicTagsColSQL is the sorted slugs of the topic task (a uuid expression)
+// as one array column (spec 196 2.4): a probe of topic_tag_links' primary
+// key in the read's own statement, no round trip. "C" order, Go's byte order,
+// so Postgres and Memory list them alike.
+func topicTagsColSQL(tn, task string) string {
+	return `ARRAY(SELECT tt.slug FROM topic_tag_links ttl JOIN topic_tags tt ON tt.tenant_id = ttl.tenant_id AND tt.tag_id = ttl.tag_id
+				WHERE ttl.tenant_id = ` + tn + ` AND ttl.task_id = ` + task + ` ORDER BY tt.slug COLLATE "C")`
 }
 
 // statement is the recursive walk over topics newest first, lim of them,
@@ -381,15 +413,17 @@ func (b *topicsSQL) listed(walk string) string {
 }
 
 // summary is each walked topic's row: count, kinds, parties, its first
-// message, its priority and its pause, newest topic first. The priority is one primary
+// message, its priority, its pause and its tags, newest topic first. The priority is one primary
 // key probe of topic_priorities per row (spec 150 3.3, TopicPriorityDefault when unset), in the
 // list's own statement, so it costs no round trip of its own; so is the
-// pause, a LEFT JOIN of topic_pauses (spec 179 6.1, rdb 0297).
+// pause, a LEFT JOIN of topic_pauses (spec 179 6.1, rdb 0297), and so are
+// the tags (topicTagsColSQL, spec 196 2.4).
 func (b *topicsSQL) summary(aggDoor string) string {
 	return `
 		SELECT w.task_id::text, f.channel, f.parent, f.first_at, w.received_at, a.n, a.kinds, a.parties, f.first_msg,
 			COALESCE((SELECT tp.priority FROM topic_priorities tp WHERE tp.tenant_id = ` + b.tn + ` AND tp.task_id = w.task_id), ` + topicPriorityDefaultSQL + `),
-			` + topicPauseColsSQL + `
+			` + topicPauseColsSQL + `,
+			` + topicTagsColSQL(b.tn, "w.task_id") + `
 		FROM w LEFT JOIN topic_pauses tpz ON tpz.tenant_id = ` + b.tn + ` AND tpz.task_id = w.task_id CROSS JOIN LATERAL (
 			SELECT count(*)::int AS n,
 				array_agg(m.kind ORDER BY m.received_at, m.msg_id::text) AS kinds,
@@ -441,6 +475,35 @@ const subjectSQL = `(SELECT CASE WHEN jsonb_typeof(m.msg -> 'body') = 'string' T
 			ELSE left(substr(s.a, 141), char_length(substr(s.a, 141)) - char_length(ltrim(substr(s.a, 141), ` + goSpaceSQL + `)) + 1) END)
 		ELSE '{}'::jsonb END
 		FROM (SELECT ltrim(split_part(m.msg ->> 'body', E'\n', 1), ` + goSpaceSQL + `) AS a) s)`
+
+// ViewTopicTags implements TopicTagViewer in one statement over the
+// workspace's links (spec 196 2.4): a link counts when its topic has a live
+// channel line the reader may read (messages_task_received), is no issue
+// discussion and is not archived (archivedTopicHideSQL). Each link is one
+// (topic, tag), so count(*) counts topics.
+func (s *Postgres) ViewTopicTags(ctx context.Context, tenant string, q TopicTagListQuery) ([]TopicTagCount, error) {
+	door, args := "", []any{tenant, q.Now, q.Lobby}
+	if q.Reader != "" {
+		door, args = " AND (d.channel = ANY($4::text[]) OR d.channel = ANY($5::text[]))", append(args, PublicChannels, q.ReaderChannels)
+	}
+	out := []TopicTagCount{}
+	err := s.queryTenant(ctx, tenant, `SELECT tt.slug, count(*)::int FROM topic_tag_links ttl
+		JOIN topic_tags tt ON tt.tenant_id = ttl.tenant_id AND tt.tag_id = ttl.tag_id
+		WHERE ttl.tenant_id = $1
+			AND EXISTS (SELECT 1 FROM messages d WHERE d.tenant_id = $1 AND d.task_id = ttl.task_id
+				AND d.expires_at > $2 AND d.loop_id IS NULL AND d.channel IS NOT NULL`+door+`)
+			AND NOT EXISTS (SELECT 1 FROM issues i WHERE i.tenant_id = $1 AND i.task_id = ttl.task_id)`+
+		archivedTopicHideSQL("ttl", "$1", "$3")+`
+		GROUP BY tt.slug ORDER BY 2 DESC, tt.slug COLLATE "C"`, args, func(rows pgx.Rows) error {
+		var c TopicTagCount
+		if err := rows.Scan(&c.Slug, &c.Count); err != nil {
+			return err
+		}
+		out = append(out, c)
+		return nil
+	})
+	return out, err
+}
 
 // ViewTopic reads one topic by task_id = $2::uuid (027 T030: the pre-027
 // task_id::text = $2 could not use an index and scanned every message of the

@@ -59,7 +59,8 @@ type EditableMessage struct {
 	EditedBy string
 	// TypedBy is messages.typed_by (rdb 0040), as ViewMsg.TypedBy: the member
 	// who typed the line at an agent's terminal, "" = the agent wrote it. The
-	// topic export read (TopicExportRows) fills it; the edit read leaves it "".
+	// topic export read (TopicExportRows) and the edit read (GetEditable) fill
+	// it: a topic's tagging author is its typed_by (spec 196 #6A).
 	TypedBy string
 	// Revision is the highest revision in the register; 0 = never edited.
 	Revision   int
@@ -130,6 +131,7 @@ func (s *Memory) GetEditable(_ context.Context, tenant, msgID string, now time.T
 		Body: m.Body, Msg: m.Msg, Env: m.Env, EnvSig: m.EnvSig, TS: m.TS, ReceivedAt: m.ReceivedAt,
 		EditedAt: m.EditedAt, EditedBy: m.EditedBy, Deliveries: []ViewDelivery{},
 		KindSetAt: m.KindSetAt, KindSetBy: m.KindSetBy, Move: viewMove(m), CopiedFrom: m.CopiedFrom,
+		TypedBy: m.TypedBy,
 	}
 	if revs := s.revisions[[2]string{tenant, msgID}]; len(revs) > 0 {
 		out.Revision = revs[len(revs)-1].Revision

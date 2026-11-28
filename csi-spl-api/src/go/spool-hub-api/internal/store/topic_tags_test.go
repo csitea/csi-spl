@@ -522,3 +522,294 @@ func TestTopicTagChannelCopyRemap(t *testing.T) {
 		t.Errorf("<SRC> topic A after the copy: %v", got)
 	}
 }
+
+// ---- row T2: the reads (spec 196 2.4, 2.6) ----------------------------------
+
+// tagReadFixture is one workspace of tagged topics, each named for what the
+// reads must do with it. The reader is HUM-1, a member of "ops" only;
+// "secret" is a created channel it is not in.
+type tagReadFixture struct {
+	tid, reader            string
+	chans                  []string
+	a, b, c, d, e, f, g, h string // the topics
+	openerC                string // c's first line
+	at                     time.Time
+}
+
+// tagReadTopics: every topic's tags. a, b, c are visible channel topics with
+// one, two and three tags; d is in the private channel, e a DM, f archived,
+// g expired and h an issue discussion: each carries "billing" and a tag of
+// its own that no reader-visible list may show.
+func tagReadTopics(x *tagReadFixture) map[string][]string {
+	return map[string][]string{
+		x.a: {"billing"}, x.b: {"billing", "q4"}, x.c: {"billing", "q4", "urgent"},
+		x.d: {"billing", "secretive"}, x.e: {"billing", "dmtag"}, x.f: {"billing", "archtag"},
+		x.g: {"billing", "gone"}, x.h: {"billing", "isstag"},
+	}
+}
+
+func newTagReadFixture(t *testing.T, s Store) *tagReadFixture {
+	t.Helper()
+	ctx := context.Background()
+	x := &tagReadFixture{tid: newTenant(t, s), reader: "HUM-1", chans: []string{"ops"},
+		a: uuid4(), b: uuid4(), c: uuid4(), d: uuid4(), e: uuid4(), f: uuid4(), g: uuid4(), h: uuid4(),
+		at: time.Now().UTC().Truncate(time.Microsecond)}
+	put := func(task, channel string, i int, expired bool) string {
+		at := x.at.Add(time.Duration(i-20) * time.Second)
+		m := msgFor(x.tid, task, "box-b", at, at, `{"n":"`+uuid4()+`"}`)
+		m.Channel = channel
+		if channel == "" {
+			m.FromID, m.ToID = x.reader, "CLE-07"
+		}
+		if expired {
+			m.ExpiresAt = x.at.Add(-time.Minute)
+		}
+		if _, err := s.InsertMessage(ctx, m); err != nil {
+			t.Fatal(err)
+		}
+		return m.MsgID
+	}
+	put(x.a, ChannelLobby, 1, false)
+	put(x.b, "ops", 2, false)
+	x.openerC = put(x.c, ChannelLobby, 3, false)
+	put(x.c, "ops", 4, false) // a second line, so c is newest
+	put(x.d, "secret", 5, false)
+	put(x.e, "", 6, false)
+	arch := put(x.f, ChannelLobby, 7, false)
+	put(x.g, ChannelLobby, 8, true)
+	put(x.h, ChannelLobby, 9, false)
+	if _, err := s.SetArchived(ctx, x.tid, arch, "HUM-1", x.at.Add(-time.Minute), true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.(Issues).CreateIssue(ctx, Issue{TenantID: x.tid, Title: "i", TaskID: x.h, CreatedBy: "HUM-1",
+		Discussions: []string{uuid4()}}, x.at); err != nil {
+		t.Fatal(err)
+	}
+	for task, tags := range tagReadTopics(x) {
+		for _, tag := range tags {
+			if _, err := s.(TopicTagStore).AddTopicTag(ctx, x.tid, task, tag, "HUM-1", x.at); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	return x
+}
+
+// tagged lists the task ids of a ViewTopics(Tags) page, in page order.
+func (x *tagReadFixture) tagged(t *testing.T, s Store, reader string, dm bool, tags ...string) []string {
+	t.Helper()
+	q := TopicQuery{Tags: tags, DM: dm, NoIssues: true, Limit: 50, Now: x.at}
+	if reader != "" {
+		q.Reader, q.ReaderChannels = reader, x.chans
+	}
+	rows, err := s.ViewTopics(context.Background(), x.tid, q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := []string{}
+	for _, r := range rows {
+		if want := tagReadTopics(x)[r.TaskID]; !reflect.DeepEqual(r.Tags, sortedCopy(want)) {
+			t.Errorf("%s: row tags %v, want %v", r.TaskID, r.Tags, sortedCopy(want))
+		}
+		if r.Channel == "" {
+			t.Errorf("%s: a tag list gave a row with no channel", r.TaskID)
+		}
+		out = append(out, r.TaskID)
+	}
+	return out
+}
+
+// topicTagDrivers is drivers(t) plus, with Postgres, the head read
+// (spec 099, SPOOL_HUB_TOPIC_HEADS=on): the walk and the head walk both
+// carry the tag filter.
+func topicTagDrivers(t *testing.T) map[string]func(t *testing.T) Store {
+	out := map[string]func(t *testing.T) Store{}
+	for name, s := range drivers(t) {
+		out[name] = func(t *testing.T) Store { setHeads(t, false); return s }
+		if _, ok := s.(*Postgres); ok {
+			out[name+"-heads"] = func(t *testing.T) Store { setHeads(t, true); return s }
+		}
+	}
+	return out
+}
+
+// setHeads sets TopicHeadsTestAll for one test and puts it back after.
+func setHeads(t *testing.T, on bool) {
+	was := TopicHeadsTestAll
+	TopicHeadsTestAll = on
+	t.Cleanup(func() { TopicHeadsTestAll = was })
+}
+
+// TestViewTopicsTagsAnd: the multi-tag AND list (#4B) across channels: one,
+// two and three tags, a subset of a topic's tags lists it, a superset does
+// not; never the private channel, the DM, the archived, the expired or the
+// issue topic; a DM list with tags is empty.
+// RED CONTROL: walkTags' HAVING count(*) = n -> >= 1 (OR): [billing q4]
+// lists a.
+func TestViewTopicsTagsAnd(t *testing.T) {
+	for name, open := range topicTagDrivers(t) {
+		t.Run(name, func(t *testing.T) {
+			s := open(t)
+			x := newTagReadFixture(t, s)
+			cases := []struct {
+				tags []string
+				want []string
+			}{
+				{[]string{"billing"}, []string{x.c, x.b, x.a}},
+				{[]string{"billing", "q4"}, []string{x.c, x.b}},
+				{[]string{"q4", "billing", "q4"}, []string{x.c, x.b}}, // order and a repeat do not matter
+				{[]string{"billing", "q4", "urgent"}, []string{x.c}},
+				{[]string{"q4", "urgent", "nope"}, []string{}}, // a superset of c's tags
+				{[]string{"secretive"}, []string{}},
+				{[]string{"dmtag"}, []string{}},
+				{[]string{"archtag"}, []string{}},
+				{[]string{"gone"}, []string{}},
+				{[]string{"isstag"}, []string{}},
+			}
+			for _, c := range cases {
+				if got := x.tagged(t, s, x.reader, false, c.tags...); !reflect.DeepEqual(got, c.want) {
+					t.Errorf("tags %v: %v, want %v", c.tags, got, c.want)
+				}
+			}
+			if got := x.tagged(t, s, x.reader, true, "dmtag"); len(got) != 0 {
+				t.Errorf("dm=true + tags: %v, want none (channel topics only)", got)
+			}
+			if got := x.tagged(t, s, "", false, "secretive"); !reflect.DeepEqual(got, []string{x.d}) {
+				t.Errorf("CONTROL door off: secretive %v, want [d] (the door is what hides it)", got)
+			}
+			if got := x.tagged(t, s, "", false, "dmtag"); len(got) != 0 {
+				t.Errorf("door off: dmtag %v, want none (a DM is no channel topic)", got)
+			}
+		})
+	}
+}
+
+// TestViewTopicTagsVisible: the tag list counts only the topics the reader
+// may see (D2): the private channel's, the DM's, the archived, expired and
+// issue topics' own tags are not listed, and "billing" counts a, b, c only.
+// RED CONTROL: drop the reader door from Postgres.ViewTopicTags ->
+// "secretive" is listed to the non-member and billing counts 4.
+func TestViewTopicTagsVisible(t *testing.T) {
+	for name, s := range drivers(t) {
+		t.Run(name, func(t *testing.T) {
+			x := newTagReadFixture(t, s)
+			ctx := context.Background()
+			got, err := s.(TopicTagViewer).ViewTopicTags(ctx, x.tid, TopicTagListQuery{Reader: x.reader, ReaderChannels: x.chans, Now: x.at})
+			want := []TopicTagCount{{"billing", 3}, {"q4", 2}, {"urgent", 1}}
+			if err != nil || !reflect.DeepEqual(got, want) {
+				t.Fatalf("reader: %+v %v, want %+v", got, err, want)
+			}
+			got, err = s.(TopicTagViewer).ViewTopicTags(ctx, x.tid, TopicTagListQuery{Now: x.at})
+			want = []TopicTagCount{{"billing", 4}, {"q4", 2}, {"secretive", 1}, {"urgent", 1}}
+			if err != nil || !reflect.DeepEqual(got, want) {
+				t.Fatalf("CONTROL door off: %+v %v, want %+v", got, err, want)
+			}
+			member, err := s.(TopicTagViewer).ViewTopicTags(ctx, x.tid, TopicTagListQuery{Reader: "HUM-2",
+				ReaderChannels: []string{"ops", "secret"}, Now: x.at})
+			if err != nil || len(member) != 4 || member[0] != (TopicTagCount{"billing", 4}) {
+				t.Fatalf("a member of secret: %+v %v, want billing 4 and secretive listed", member, err)
+			}
+			other := newTenant(t, s)
+			if got, err := s.(TopicTagViewer).ViewTopicTags(ctx, other, TopicTagListQuery{Now: x.at}); err != nil || len(got) != 0 {
+				t.Fatalf("another workspace: %+v %v, want none", got, err)
+			}
+		})
+	}
+}
+
+// TestTopicAccessTags: the topic door (TopicAccess, and on Postgres the
+// fused ViewTopicDoor) carries the topic's sorted tags.
+func TestTopicAccessTags(t *testing.T) {
+	for name, s := range drivers(t) {
+		t.Run(name, func(t *testing.T) {
+			x := newTagReadFixture(t, s)
+			ctx := context.Background()
+			a, err := s.TopicAccess(ctx, x.tid, x.c, x.at)
+			if err != nil || !reflect.DeepEqual(a.Tags, []string{"billing", "q4", "urgent"}) {
+				t.Fatalf("TopicAccess tags %v %v", a.Tags, err)
+			}
+			pg, ok := s.(*Postgres)
+			if !ok {
+				return
+			}
+			a, ok, _, err = pg.ViewTopicDoor(ctx, x.tid, TopicMsgQuery{TaskID: x.c, Limit: 5, Now: x.at},
+				func(TopicAccess) (bool, error) { return true, nil })
+			if err != nil || !ok || !reflect.DeepEqual(a.Tags, []string{"billing", "q4", "urgent"}) {
+				t.Fatalf("ViewTopicDoor tags %v ok=%v %v", a.Tags, ok, err)
+			}
+		})
+	}
+}
+
+// TestViewChangesTags: a tag added or removed after since names the topic
+// (ChangeTags, by its oldest live row); before since it does not.
+// RED CONTROL: drop the topic_tag_stamps branch from viewChangesSQL -> the
+// remove is not listed.
+func TestViewChangesTags(t *testing.T) {
+	for name, s := range drivers(t) {
+		t.Run(name, func(t *testing.T) {
+			x := newTagReadFixture(t, s)
+			ctx := context.Background()
+			ts, since := s.(TopicTagStore), x.at.Add(time.Minute)
+			tagChanges := func() []TopicChange {
+				t.Helper()
+				cs, err := s.(ViewChanger).ViewChanges(ctx, x.tid, ChangeQuery{Since: since, Max: 100, Now: x.at})
+				if err != nil {
+					t.Fatal(err)
+				}
+				var out []TopicChange
+				for _, c := range cs {
+					if c.Kind == ChangeTags {
+						out = append(out, c)
+					}
+				}
+				return out
+			}
+			if cs := tagChanges(); len(cs) != 0 {
+				t.Fatalf("no change after since yet: %+v", cs)
+			}
+			if _, err := ts.AddTopicTag(ctx, x.tid, x.a, "later", "HUM-1", since.Add(time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			if cs := tagChanges(); len(cs) != 1 || cs[0].TaskID != x.a {
+				t.Fatalf("add: %+v, want one tags change of a", cs)
+			}
+			since = since.Add(2 * time.Second)
+			if _, err := ts.RemoveTopicTag(ctx, x.tid, x.c, "urgent", "HUM-1", since.Add(time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			cs := tagChanges()
+			if len(cs) != 1 || cs[0].TaskID != x.c || cs[0].MsgID != x.openerC {
+				t.Fatalf("remove: %+v, want one tags change of c named by its opener %s", cs, x.openerC)
+			}
+		})
+	}
+}
+
+// TestGetEditableTypedBy: the edit read returns typed_by (form 115fd5b2 #6A:
+// a topic typed at an agent's terminal is the typing member's), "" for an
+// agent's own line.
+// RED CONTROL: leave typed_by out of GetEditable -> TypedBy "".
+func TestGetEditableTypedBy(t *testing.T) {
+	for name, s := range drivers(t) {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			tid, now := newTenant(t, s), time.Now().UTC().Truncate(time.Microsecond)
+			typed := msgFor(tid, uuid4(), "box-b", now, now, `{"n":"`+uuid4()+`"}`)
+			typed.Channel, typed.TypedBy = ChannelLobby, "HUM-7"
+			own := msgFor(tid, uuid4(), "box-b", now, now, `{"n":"`+uuid4()+`"}`)
+			own.Channel = ChannelLobby
+			for _, m := range []Message{typed, own} {
+				if _, err := s.InsertMessage(ctx, m); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if e, err := s.GetEditable(ctx, tid, typed.MsgID, now); err != nil || e.TypedBy != "HUM-7" {
+				t.Fatalf("typed line: TypedBy %q %v, want HUM-7", e.TypedBy, err)
+			}
+			if e, err := s.GetEditable(ctx, tid, own.MsgID, now); err != nil || e.TypedBy != "" {
+				t.Fatalf("agent line: TypedBy %q %v, want \"\"", e.TypedBy, err)
+			}
+		})
+	}
+}

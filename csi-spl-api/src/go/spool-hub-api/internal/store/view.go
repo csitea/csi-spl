@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"crypto/ed25519"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -62,8 +63,14 @@ type TopicQuery struct {
 	// applies. Postgres reads each one by its own index range instead of
 	// walking the tenant newest first.
 	TaskIDs []string
-	Limit   int
-	Now     time.Time
+	// Tags, when set, lists only CHANNEL topics carrying every one of these
+	// slugs (spec 196 2.4, form 115fd5b2 #4B multi-tag AND, #1A channel
+	// topics only): their DM lines are left out as DM=true leaves out the
+	// channel lines. The hub normalises them (NormalizeTopicTag), dedups and
+	// caps them at TopicTagsMax; the store dedups again.
+	Tags  []string
+	Limit int
+	Now   time.Time
 }
 
 // TopicRow is one task_id's aggregate. Times are hub receive times.
@@ -81,6 +88,54 @@ type TopicRow struct {
 	// Pause is the topic's topic_pauses row (spec 179 6.1, rdb 0297), read
 	// in the list's own statement; zero (Paused() false) when not paused.
 	Pause TopicPause
+	// Tags are the topic's tag slugs, sorted (spec 196 2.4, rdb 0328), read
+	// in the list's own statement; empty when untagged.
+	Tags []string
+}
+
+// TopicTagCount is one tag of GET /v1/view/topic-tags: its slug and how many
+// topics the reader can see carry it (spec 196 2.4).
+type TopicTagCount struct {
+	Slug  string
+	Count int
+}
+
+// TopicTagListQuery asks for the workspace's tags as Reader sees them: only
+// live, unarchived channel topics that are no issue discussion and hold a
+// line in a channel Reader may read count (spec 196 D2, #1A). "" = no door.
+type TopicTagListQuery struct {
+	Reader         string
+	ReaderChannels []string
+	Lobby          string // the shared lobby task, as TopicQuery.Lobby
+	Now            time.Time
+}
+
+// TopicTagViewer lists the tags a reader can see, most used first, then by
+// slug; a tag no visible topic carries is not listed.
+type TopicTagViewer interface {
+	ViewTopicTags(ctx context.Context, tenant string, q TopicTagListQuery) ([]TopicTagCount, error)
+}
+
+var (
+	_ TopicTagViewer = (*Memory)(nil)
+	_ TopicTagViewer = (*Postgres)(nil)
+)
+
+// topicTagSet is tags deduplicated and sorted: the AND filter's slugs.
+func topicTagSet(tags []string) []string {
+	out := append([]string{}, tags...)
+	sort.Strings(out)
+	return slices.Compact(out)
+}
+
+// sortTopicTagCounts is the list order: most used first, then by slug.
+func sortTopicTagCounts(out []TopicTagCount) {
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Count != out[j].Count {
+			return out[i].Count > out[j].Count
+		}
+		return out[i].Slug < out[j].Slug
+	})
 }
 
 // TopicMsgQuery pages GET /v1/view/topics/{task_id}: oldest first, strictly
@@ -209,7 +264,7 @@ func (s *Memory) ViewTopics(_ context.Context, tenant string, q TopicQuery) ([]T
 		if m.LoopID != "" || (q.Channel != "" && m.Channel != q.Channel) { // spec 182 5.2: no line of any topic
 			continue
 		}
-		if q.DM && m.Channel != "" {
+		if (q.DM && m.Channel != "") || (len(q.Tags) > 0 && m.Channel == "") { // spec 196 #1A
 			continue
 		}
 		if q.Agent == "" || (m.FromID == q.Agent && (q.AgentBox == "" || m.FromBox == q.AgentBox)) ||
@@ -250,7 +305,7 @@ func (s *Memory) ViewTopics(_ context.Context, tenant string, q TopicQuery) ([]T
 		if q.NoIssues && s.iss.isTask(tenant, id) {
 			continue
 		}
-		if s.topicArchivedLocked(tenant, id, q.Lobby) {
+		if s.topicArchivedLocked(tenant, id, q.Lobby) || !s.topicTaggedLocked(tenant, id, q.Tags) {
 			continue
 		}
 		if !q.BeforeAt.IsZero() && !newer(q.BeforeAt, q.BeforeTask, r.LastAt, r.TaskID) {
@@ -258,12 +313,57 @@ func (s *Memory) ViewTopics(_ context.Context, tenant string, q TopicQuery) ([]T
 		}
 		r.Priority = s.topicPriorityLocked(tenant, id)
 		r.Pause = s.topicPauseLocked(tenant, id)
+		r.Tags = s.topicTagsLocked().slugs(tenant, strings.ToLower(id))
 		out = append(out, *r)
 	}
 	sort.Slice(out, func(i, j int) bool { return newer(out[i].LastAt, out[i].TaskID, out[j].LastAt, out[j].TaskID) })
 	if q.Limit > 0 && len(out) > q.Limit {
 		out = out[:q.Limit]
 	}
+	return out, nil
+}
+
+// topicTaggedLocked: task carries every one of tags (none: any topic). s.mu
+// is held.
+func (s *Memory) topicTaggedLocked(tenant, task string, tags []string) bool {
+	have := s.topicTagsLocked().links[[2]string{tenant, strings.ToLower(task)}]
+	for _, slug := range tags {
+		if _, ok := have[slug]; !ok {
+			return false
+		}
+	}
+	return true
+}
+
+// ViewTopicTags implements TopicTagViewer: each tagged topic counts once per
+// tag when it passes the list's rules (a live channel line through the
+// door, not archived, no issue discussion).
+func (s *Memory) ViewTopicTags(_ context.Context, tenant string, q TopicTagListQuery) ([]TopicTagCount, error) {
+	if err := checkTenant(tenant); err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	seen := map[string]bool{}
+	for _, m := range s.liveLocked(tenant, q.Now) {
+		if m.LoopID == "" && m.Channel != "" && (q.Reader == "" || readableBy(m.Channel, m.FromID, m.ToID, q.Reader, q.ReaderChannels)) {
+			seen[strings.ToLower(m.TaskID)] = true
+		}
+	}
+	counts := map[string]int{}
+	for k, links := range s.topicTagsLocked().links {
+		if k[0] != tenant || !seen[k[1]] || s.iss.isTask(tenant, k[1]) || s.topicArchivedLocked(tenant, k[1], q.Lobby) {
+			continue
+		}
+		for slug := range links {
+			counts[slug]++
+		}
+	}
+	out := []TopicTagCount{}
+	for slug, n := range counts {
+		out = append(out, TopicTagCount{Slug: slug, Count: n})
+	}
+	sortTopicTagCounts(out)
 	return out, nil
 }
 

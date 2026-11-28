@@ -22,6 +22,9 @@ import (
 //     the topic's oldest live row on messages_task_received. It reads the
 //     tenant's topic_priorities rows (one per topic someone set, the
 //     primary key's tenant prefix), a small table: no set_at index.
+//   - tags: topic_tag_stamps touched after since (spec 196 2.6, rdb 0328),
+//     on an add AND on a remove (the link itself leaves no row behind),
+//     named the same way; one row per topic whose tags ever changed.
 //
 // The join keeps rows inside retention and reads where each row is now; a
 // loop prompt message (rdb 0301, spec 182 5.2) is no change of any topic.
@@ -44,6 +47,10 @@ const viewChangesSQL = `SELECT c.kind, m.msg_id::text, m.task_id::text, COALESCE
 			WHERE x.tenant_id = $1 AND x.task_id = p.task_id AND x.expires_at > $5 AND x.loop_id IS NULL
 			ORDER BY x.received_at, x.msg_id LIMIT 1)
 			FROM topic_priorities p WHERE p.tenant_id = $1 AND p.set_at > $2
+		UNION ALL SELECT 8, 'tags', (SELECT x.msg_id FROM messages x
+			WHERE x.tenant_id = $1 AND x.task_id = g.task_id AND x.expires_at > $5 AND x.loop_id IS NULL
+			ORDER BY x.received_at, x.msg_id LIMIT 1)
+			FROM topic_tag_stamps g WHERE g.tenant_id = $1 AND g.updated_at > $2
 	) c
 	JOIN messages m ON m.tenant_id = $1 AND m.msg_id = c.msg_id AND m.expires_at > $5 AND m.loop_id IS NULL
 	ORDER BY c.o, m.received_at, m.msg_id

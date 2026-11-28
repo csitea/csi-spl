@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -57,6 +58,9 @@ type TopicAccess struct {
 	// in the same door aggregate (Postgres) or under the same lock
 	// (Memory); zero (Paused() false) when not paused.
 	Pause TopicPause
+	// Tags are the topic's tag slugs, sorted (spec 196 2.4, rdb 0328), read
+	// in the same door aggregate (Postgres) or under the same lock (Memory).
+	Tags []string
 }
 
 // HasDM reports whether the topic holds an untagged (DM) message.
@@ -217,6 +221,9 @@ func (s *Memory) TopicAccess(_ context.Context, tenant, task string, now time.Ti
 	slices.Sort(a.Boxes)
 	if a.Found {
 		a.Pause = s.topicPauseLocked(tenant, task)
+	}
+	if a.Found {
+		a.Tags = s.topicTagsLocked().slugs(tenant, strings.ToLower(task))
 	}
 	return a, nil
 }

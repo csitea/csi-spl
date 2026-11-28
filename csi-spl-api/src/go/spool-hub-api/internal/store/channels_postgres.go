@@ -722,18 +722,20 @@ func topicAccessRead(tenant, task string, now time.Time, a *TopicAccess) tenantR
 			COALESCE(array_agg(DISTINCT from_box) FILTER (WHERE from_box <> ''), '{}')
 				|| COALESCE(array_agg(DISTINCT to_box) FILTER (WHERE to_box <> ''), '{}'),
 			COALESCE((SELECT tp.priority FROM topic_priorities tp WHERE tp.tenant_id = $1 AND tp.task_id = $2::uuid), ` + topicPriorityDefaultSQL + `),
-			min(tpz.paused_by), min(tpz.paused_at), min(tpz.reason)
+			min(tpz.paused_by), min(tpz.paused_at), min(tpz.reason),
+			` + topicTagsColSQL("$1", "$2::uuid") + `
 		FROM messages LEFT JOIN topic_pauses tpz ON tpz.tenant_id = $1 AND tpz.task_id = $2::uuid
 		WHERE messages.tenant_id = $1 AND messages.task_id = $2::uuid AND messages.expires_at > $3`,
 		args: []any{tenant, task, now}, each: func(rows pgx.Rows) error {
-			var chans, ends, boxes []string
+			var chans, ends, boxes, tags []string
 			var n, prio int
 			var by, reason *string
 			var pausedAt *time.Time
-			if err := rows.Scan(&n, &chans, &ends, &boxes, &prio, &by, &pausedAt, &reason); err != nil || n == 0 {
+			if err := rows.Scan(&n, &chans, &ends, &boxes, &prio, &by, &pausedAt, &reason, &tags); err != nil || n == 0 {
 				return err
 			}
-			a.Found, a.Channels, a.Priority = true, chans, prio
+			// spec 196 2.4: the tags ride the door's row
+			a.Found, a.Channels, a.Priority, a.Tags = true, chans, prio, tags
 			if pausedAt != nil { // spec 179 6.1: the pause rides the door's one row
 				a.Pause = topicPauseOf(task, TopicPause{TenantID: tenant, PausedBy: *by, Reason: *reason}, pausedAt)
 			}

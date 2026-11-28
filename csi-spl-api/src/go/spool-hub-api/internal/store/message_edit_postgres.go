@@ -22,7 +22,7 @@ func (s *Postgres) GetEditable(ctx context.Context, tenant, msgID string, now ti
 	// One batch, not BEGIN / scope / row / deliveries / COMMIT: both reads
 	// run in the tenant scope, and the deliveries read of a missing row
 	// simply finds none.
-	var channel, parent, editedBy, kindSetBy, mvBy, mvCh, mvTask, mCh, mTask, mParent *string
+	var channel, parent, editedBy, kindSetBy, typedBy, mvBy, mvCh, mvTask, mCh, mTask, mParent *string
 	var editedAt, kindSetAt, mvAt *time.Time
 	found := false
 	m.Deliveries = []ViewDelivery{}
@@ -31,7 +31,8 @@ func (s *Postgres) GetEditable(ctx context.Context, tenant, msgID string, now ti
 				from_box, from_id, to_box, to_id, kind, body, msg, env_sig, env, ts, received_at,
 				edited_at, edited_by, kind_set_at, kind_set_by,
 				COALESCE((SELECT MAX(revision) FROM message_revisions r
-					WHERE r.tenant_id = m.tenant_id AND r.msg_id = m.msg_id), 0), ` + moveCols("m") + `, COALESCE(m.copied_from::text, '')
+					WHERE r.tenant_id = m.tenant_id AND r.msg_id = m.msg_id), 0), ` + moveCols("m") + `, COALESCE(m.copied_from::text, ''),
+				m.typed_by
 			FROM messages m
 			WHERE m.tenant_id = $1 AND m.msg_id = $2 AND m.expires_at > $3`,
 			args: []any{tenant, msgID, now},
@@ -40,7 +41,7 @@ func (s *Postgres) GetEditable(ctx context.Context, tenant, msgID string, now ti
 				return rows.Scan(&m.MsgID, &m.TaskID, &channel, &parent,
 					&m.FromBox, &m.FromID, &m.ToBox, &m.ToID, &m.Kind, &m.Body, &m.Msg, &m.EnvSig, &m.Env,
 					&m.TS, &m.ReceivedAt, &editedAt, &editedBy, &kindSetAt, &kindSetBy, &m.Revision,
-					&mvAt, &mvBy, &mvCh, &mvTask, &mCh, &mTask, &mParent, &m.CopiedFrom)
+					&mvAt, &mvBy, &mvCh, &mvTask, &mCh, &mTask, &mParent, &m.CopiedFrom, &typedBy)
 			}},
 		tenantRead{sql: `SELECT to_box, state FROM deliveries
 			WHERE tenant_id = $1 AND msg_id = $2 ORDER BY to_box`,
@@ -61,7 +62,7 @@ func (s *Postgres) GetEditable(ctx context.Context, tenant, msgID string, now ti
 	}
 	m.Channel, m.ParentTaskID = deref(channel), deref(parent)
 	scanMove(&m.Move, moveScan{At: mvAt, By: mvBy, FromChannel: mvCh, FromTask: mvTask, Channel: mCh, Task: mTask, Parent: mParent})
-	m.EditedBy, m.KindSetBy = deref(editedBy), deref(kindSetBy)
+	m.EditedBy, m.KindSetBy, m.TypedBy = deref(editedBy), deref(kindSetBy), deref(typedBy)
 	if kindSetAt != nil {
 		m.KindSetAt = *kindSetAt
 	}

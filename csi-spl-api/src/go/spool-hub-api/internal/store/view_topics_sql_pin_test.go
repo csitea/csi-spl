@@ -42,6 +42,11 @@ func TestViewTopicsSQLGolden(t *testing.T) {
 		{"taskids", with(func(q *TopicQuery) {
 			q.Channel, q.TaskIDs = "ops", []string{"11111111-2222-4333-8444-555555555555", "33333333-2222-4333-8444-555555555555"}
 		})},
+		{"tags", with(func(q *TopicQuery) { q.Tags = []string{"q4-plan", "billing", "billing"} })}, // spec 196 2.4
+		{"tags+reader", with(func(q *TopicQuery) {
+			q.Reader, q.ReaderChannels, q.Tags = "HUM-1", []string{"ops"}, []string{"billing"}
+		})},
+		{"tags+dm", with(func(q *TopicQuery) { q.DM, q.Tags = true, []string{"billing"} })},
 		{"everything", with(func(q *TopicQuery) {
 			q.Channel, q.DM, q.BeforeAt, q.BeforeTask = "ops", true, now.Add(-time.Hour), "11111111-2222-4333-8444-555555555555"
 			q.Agent, q.AgentBox, q.Viewer, q.Reader, q.ReaderChannels = "CLE-07", "box-a", "HUM-2", "HUM-1", []string{"ops", "dev"}

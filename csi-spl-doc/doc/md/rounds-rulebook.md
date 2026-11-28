@@ -196,6 +196,7 @@ Every round plan document (`refactor-round-<N>-plan.md` or `bug-round-<N>-plan.m
 - **Action table:** At most 10 rows, detailing practice, rationale, file:line sites (at most 5), measurement command, test/red control, target box, vendor, agent kind, and batch.
 - **Batch ordering:** Disjoint file sets in Batch 1; dependent actions in Batch 2 or 3.
 - **Consensus table:** Record of panel signatures across vendors on the plan sha before row execution commences.
+- **Bug sources (bug rounds):** Section 2 reads source 6, backend error groups (spec 162 section 10.7), with `cd csi-spl-orc && ENV=prd ./run -a do_spl_evlog_groups` and `ENV=dev ...` on the plan's sha: one bug issue per `new` or `growing` group (body line `evlog-fp: <fingerprint>`, reused when one exists), linked back with `do_spl_evlog_link`.
 
 <a id="ws-doc-71fc4dca-f04b-47c6-a390-7d6591d16398"></a>
 ### 3.2 Panel review and signing

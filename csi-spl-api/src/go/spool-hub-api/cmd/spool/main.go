@@ -218,6 +218,8 @@ a box and its hub ($SPOOL_HUB_URL):
   hub-rsp             how many RSP-* messages a topic holds on the hub, any box
   hub-get-file        fetch a file by id from the hub into the local blob store
   topic-pdf           a topic this box's operator reads, as a PDF file on this machine (--task <uuid|link> [--out] [--typed-by HUM-<n>] [--desks [--desk-box]])
+  fleet-workspaces    list the workspaces marked for fleet seating, and whether this box is pinned in each
+  fleet-enrol         enrol this box in one workspace: --tenant <ws> --new-key <file>
 
 running a hub:
   serve               run the hub (configured by SPOOL_HUB_* env vars)
@@ -378,6 +380,7 @@ func runBoxCmd(cfg *config.Config, cmd string, rest []string) int {
 	case "lane": // CLE-77920
 		return cmdLane(cfg, rest)
 	case "box-stats", "caps", "box-beat", "fleet-load", "fleet-tokens", "file-streams", "box-presence", "channel-pins",
+		"fleet-workspaces", "fleet-enrol", // spec 158 4.3.1, row T8
 		"agent-models":
 		return runFleetCmd(cfg, cmd, rest)
 	case "lifecycle": // spec 063 sections 11 + 12
@@ -420,6 +423,10 @@ func runFleetCmd(cfg *config.Config, cmd string, rest []string) int {
 		return cmdFileStreams(cfg, rest)
 	case "agent-models": // spec 184 row H2, rdb 0309
 		return cmdAgentModels(cfg, rest)
+	case "fleet-workspaces": // spec 158 4.3.1, row T8
+		return cmdFleetWorkspaces(cfg, rest)
+	case "fleet-enrol": // spec 158 4.3.1, row T8
+		return cmdFleetEnrol(cfg, rest)
 	default: // fleet-tokens: spec 140 3.4, rdb 0199
 		return cmdFleetTokens(cfg, rest)
 	}

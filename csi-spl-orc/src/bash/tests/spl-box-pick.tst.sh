@@ -1268,6 +1268,13 @@ r="$(gread <"$GL")"
 [[ -z "$(gl 600 27 86400 USAGE_PERIOD_TYPE_MONTHLY | gread)" ]] && pass "21. a period that is not weekly -> no reading" || fail "21. monthly"
 [[ "$(gl 600 130 86400 | gread)" == 100@* ]] && pass "21. over 100 reads 100" || fail "21. 130"
 [[ -z "$(echo '{"msg":"nothing here"}' | gread)" ]] && pass "21. no billing entry -> no reading" || fail "21. none"
+# grok 1.0.92 leaves the zero out: a fresh week logs no creditUsagePercent
+r="$(gl 600 0 86400 | jq -c 'del(.ctx.config.creditUsagePercent)' | gread)"
+[[ "$r" =~ ^0@[0-9]+~billing~[0-9]+$ ]] && pass "21. a fresh week with no creditUsagePercent -> 0 % ($r)" || fail "21. no pct: '$r'"
+r="$(gl 600 0 86400 | jq -c 'del(.ctx.config.creditUsagePercent) | del(.ctx.config.currentPeriod.start)' | gread)"
+[[ -z "$r" ]] && pass "21. RED CONTROL no creditUsagePercent and no period start -> no reading" || fail "21. no pct no start: '$r'"
+r="$(gl 600 0 86400 | jq -c '.ctx.config.creditUsagePercent = "x"' | gread)"
+[[ -z "$r" ]] && pass "21. RED CONTROL a creditUsagePercent that is no number -> no reading" || fail "21. pct x: '$r'"
 # this box's live reading: the log read through spl_box_quota_read -> wk=, the pick
 gq() { run LANES="$T/lanes.json" LANE_BOX=box-a SPOOL_VENDOR_CLIS_CMD="echo $ALL" LANE_QUOTA_CMD= LANE_PANES_CMD=true \
   LANE_QUOTA_LOG_DIR="$T/none" LANE_QUOTA_STATE="$T/kept21.tsv" LANE_QUOTA_GROK_LOG="$GL" BOX_PICK_CNF="$T/cnf21.yaml" BOX_PICK_KIND=grok; }

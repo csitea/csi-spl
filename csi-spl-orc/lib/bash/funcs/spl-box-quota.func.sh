@@ -419,16 +419,24 @@ spl_box_quota_usage() {
 # from its newest such entry, or nothing when there is none, its period is not
 # USAGE_PERIOD_TYPE_WEEKLY, its end has passed, or it is LANE_QUOTA_GROK_LOG_MAX_S
 # old or older (default spl_box_quota_lapse_s: the age a kept reading lapses at).
+# A week with nothing used yet logs NO creditUsagePercent (grok 1.0.92, sat
+# 2026-11-28 22:18Z, period start 11-28 06:30Z: the zero is left out), so an
+# entry without it but with currentPeriod.start reads 0; with neither it reads
+# nothing, as before.
 spl_box_quota_grok_read() {
   local now="${1:-$(date +%s)}" max="${LANE_QUOTA_GROK_LOG_MAX_S:-$(spl_box_quota_lapse_s)}"
   [[ "$max" =~ ^[0-9]+$ ]] || max="$(spl_box_quota_lapse_s)"
   { grep -F '"billing: fetched credits config"' || true; } | tail -n 1 | jq -r --argjson now "$now" --argjson max "$max" '
     def ep: sub("\\.[0-9]+"; "") | sub("\\+00:00$"; "Z") | fromdateiso8601;
     (.ctx.config // {}) as $c
-    | select(($c.creditUsagePercent | type) == "number" and ($c.currentPeriod.type // "") == "USAGE_PERIOD_TYPE_WEEKLY")
+    | (if ($c.creditUsagePercent | type) == "number" then $c.creditUsagePercent
+       elif $c.creditUsagePercent == null and (($c.currentPeriod.start // "") | type) == "string"
+            and ($c.currentPeriod.start // "") != "" then 0
+       else null end) as $pct
+    | select(($pct | type) == "number" and ($c.currentPeriod.type // "") == "USAGE_PERIOD_TYPE_WEEKLY")
     | (.ts | ep) as $t | ($c.currentPeriod.end | ep) as $at
     | select($at > $now and ($now - $t) < $max)
-    | "\([[$c.creditUsagePercent | floor, 100] | min, 0] | max)@\($at)~billing~\($t)"' 2>/dev/null
+    | "\([[$pct | floor, 100] | min, 0] | max)@\($at)~billing~\($t)"' 2>/dev/null
   return 0
 }
 

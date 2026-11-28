@@ -25,8 +25,13 @@
 //   9  spec 182 v0.12 (SPL-6744, msg 122b69a5): a time trigger shows "only
 //      on working days" and "only between HH:MM and HH:MM"; an overnight
 //      window is refused; a saved one is named on its row
+//  10  spec 182 v0.13 (SPL-6764, msg b577ea7c): every trigger is a button
+//      of one radio group, at least 1.8x the row's icon-btn high, its text
+//      twice the icon's size; one pressed; the arrows, Home, End, Space and
+//      Enter pick; a field is enabled only with its trigger; the pressed one
+//      is marked in dark and light
 //   6  a 390 px window: no break (desktop only, msg 5c03fa45): full width,
-//      no page x-scroll, the radios are there
+//      no page x-scroll, the trigger buttons are there and wrap
 //
 // Run:
 //   node tests/e2e/topic-loops-dialog.test.mjs
@@ -158,8 +163,11 @@ try {
   /* ---- 2. one radio group; the pick is the title ------------------------- */
   await p.click('[data-testid=topic-loops-add]')
   await p.waitForSelector('[data-testid=topic-loops-form]')
-  const radios = await p.evaluate(() => [...document.querySelectorAll('[data-testid^=topic-loops-trigger-]')].map((e) => ({ id: e.dataset.testid, type: e.type, name: e.name, on: e.checked })))
-  ok('2 twelve triggers, each a radio of one group, none picked', radios.length === 12 && radios.every((r) => r.type === 'radio' && r.name === radios[0].name && !r.on), radios.length)
+  const radios = await p.evaluate(() => [...document.querySelectorAll('[data-testid^=topic-loops-trigger-]:not([data-testid=topic-loops-trigger-group])')].map((e) => ({
+    id: e.dataset.testid, tag: e.tagName, type: e.type, role: e.getAttribute('role'), on: e.getAttribute('aria-checked'), group: e.closest('[role=radiogroup]')?.dataset.testid,
+  })))
+  ok('2 twelve triggers, each a button (role radio) of one group, none picked',
+    radios.length === 12 && radios.every((r) => r.tag === 'BUTTON' && r.type === 'button' && r.role === 'radio' && r.on === 'false' && r.group === 'topic-loops-trigger-group'), radios)
   const fileIds = radios.map((r) => r.id).filter((id) => id.includes('post_has_file'))
   ok('2c the file trigger is two: an agent post and a human post with files (change 9)',
     fileIds.join() === 'topic-loops-trigger-post_has_file_agent,topic-loops-trigger-post_has_file_human', fileIds)
@@ -174,7 +182,7 @@ try {
   await p.type('[data-testid=topic-loops-keyword]', 'deploy')
   await sleep(100)
   ok('2 a post that contains names its word', (await text(p, '[data-testid=topic-loops-form-title]')) === 'A post that contains “deploy”')
-  const checked = await p.evaluate(() => [...document.querySelectorAll('[data-testid^=topic-loops-trigger-]')].filter((e) => e.checked).map((e) => e.value))
+  const checked = await p.evaluate(() => [...document.querySelectorAll('[role=radio][data-testid^=topic-loops-trigger-]')].filter((e) => e.getAttribute('aria-checked') === 'true').map((e) => e.value))
   ok('2 only the last pick stays checked', checked.length === 1 && checked[0] === 'post_has_keyword', checked)
 
   /* ---- 2b. "Every day at" is a 24-hour HH:MM field (SPL-6589) ------------ */
@@ -318,6 +326,84 @@ try {
   ok('9 the saved row names its window', rowWin === `working days, 08:00–17:00 (${zone})`, rowWin)
   await shot(p, '1440-window-list')
 
+  /* ---- 10. the triggers are buttons, twice the row's icon-btn (SPL-6764) - */
+  const iconBtn = await p.evaluate(() => {
+    const b = document.querySelector('[data-testid=topic-loops-edit]')
+    const r = b.getBoundingClientRect()
+    return { h: r.height, w: r.width, fs: parseFloat(getComputedStyle(b).fontSize), icon: b.querySelector('svg').getBoundingClientRect().height }
+  })
+  await p.click('[data-testid=topic-loops-add]')
+  await p.waitForSelector('[data-testid=topic-loops-form]')
+  const tbs = () => p.evaluate(() => [...document.querySelectorAll('[role=radio][data-testid^=topic-loops-trigger-]')].map((b) => {
+    const r = b.getBoundingClientRect()
+    const cs = getComputedStyle(b)
+    return { k: b.value, h: r.height, top: r.top, left: r.left, right: r.right, fs: parseFloat(cs.fontSize), bg: cs.backgroundColor, bc: cs.borderTopColor, on: b.getAttribute('aria-checked'), tab: b.tabIndex }
+  }))
+  const t0 = await tbs()
+  console.log('  measured 1440 px', JSON.stringify({ iconBtn, trigger: { minH: Math.min(...t0.map((b) => b.h)), fs: t0[0]?.fs } }))
+  ok('10 every trigger button is at least 1.8x the row icon-btn high', t0.length === 12 && t0.every((b) => b.h >= 1.8 * iconBtn.h), { icon: iconBtn.h, min: Math.min(...t0.map((b) => b.h)) })
+  ok('10 the button text is about twice the row icon\'s size', t0.every((b) => b.fs >= 1.8 * iconBtn.icon), { icon: iconBtn.icon, fs: t0[0]?.fs })
+  ok('10 one Tab stop before a pick, the first button', t0.filter((b) => b.tab === 0).map((b) => b.k).join() === t0[0].k, t0.map((b) => b.tab))
+  const fieldOff = () => p.evaluate(() => Object.fromEntries(['interval', 'idle', 'keyword', 'daily-at', 'daily-tz'].map((k) => [k, document.querySelector(`[data-testid=topic-loops-${k}]`)?.disabled])))
+  const off0 = await fieldOff()
+  ok('10 no field is enabled before a pick', Object.values(off0).every((v) => v === true), off0)
+  await clickTrigger(p, 'post_has_keyword')
+  await sleep(100)
+  const off1 = await fieldOff()
+  ok('10 a pick enables its own field only', off1.keyword === false && off1.interval && off1.idle && off1['daily-at'] && off1['daily-tz'], off1)
+  const pressed = async () => (await tbs()).filter((b) => b.on === 'true').map((b) => b.k)
+  const focusedK = () => p.evaluate(() => document.activeElement?.value)
+  await p.focus('[data-testid=topic-loops-trigger-post_has_keyword]')
+  await p.keyboard.press('ArrowRight')
+  await sleep(150)
+  const nextK = (await pressed())[0]
+  const tOrder = t0.map((b) => b.k)
+  ok('10 Arrow Right picks and focuses the next trigger', nextK === tOrder[tOrder.indexOf('post_has_keyword') + 1] && (await focusedK()) === nextK, { nextK, f: await focusedK() })
+  await p.keyboard.press('ArrowLeft')
+  await sleep(150)
+  ok('10 Arrow Left goes back', (await pressed()).join() === 'post_has_keyword' && (await focusedK()) === 'post_has_keyword')
+  await p.keyboard.press('End')
+  await sleep(150)
+  ok('10 End picks the last trigger', (await pressed()).join() === tOrder[11] && (await text(p, '[data-testid=topic-loops-form-title]')) !== null, await pressed())
+  await p.keyboard.press('ArrowRight')
+  await sleep(150)
+  ok('10 Arrow Right on the last wraps to the first', (await pressed()).join() === tOrder[0], await pressed())
+  await p.focus('[data-testid=topic-loops-trigger-blocker_posted]')
+  await p.keyboard.press('Space')
+  await sleep(150)
+  ok('10 Space picks the focused button and sets the title', (await pressed()).join() === 'blocker_posted' && (await text(p, '[data-testid=topic-loops-form-title]')) === 'A blocker posted in the topic',
+    await text(p, '[data-testid=topic-loops-form-title]'))
+  await p.focus('[data-testid=topic-loops-trigger-every_hour]')
+  await p.keyboard.press('Enter')
+  await sleep(200)
+  ok('10 Enter picks it and does not submit the form', (await pressed()).join() === 'every_hour' && (await shown('[data-testid=topic-loops-form]')), await pressed())
+  ok('10 the Tab stop follows the pick', (await tbs()).filter((b) => b.tab === 0).map((b) => b.k).join() === 'every_hour')
+  /* the pressed button is marked in the WUI's style, in dark and in light */
+  const mark = async () => {
+    const all = await tbs()
+    const on = all.find((b) => b.on === 'true')
+    const off = all.find((b) => b.on === 'false')
+    const accent = await p.evaluate(() => {
+      const e = document.createElement('i')
+      e.style.color = 'var(--color-accent)'
+      document.body.append(e)
+      const c = getComputedStyle(e).color
+      e.remove()
+      return c
+    })
+    return { on: on.bg, off: off.bg, onBorder: on.bc, accent }
+  }
+  const dark = await mark()
+  ok('10 dark: the pressed button has its own fill and the accent border', dark.on !== dark.off && dark.onBorder === dark.accent, dark)
+  await shot(p, '1440-trigger-buttons-dark')
+  await p.evaluate(() => document.documentElement.setAttribute('data-theme', 'light'))
+  await sleep(200)
+  const light = await mark()
+  ok('10 light: the pressed button has its own fill and the accent border', light.on !== light.off && light.onBorder === light.accent && light.on !== dark.on, light)
+  await shot(p, '1440-trigger-buttons-light')
+  await p.evaluate(() => document.documentElement.removeAttribute('data-theme'))
+  await sleep(100)
+
   /* ---- 6. 390 px: no break ----------------------------------------------- */
   /* the open dialog in a window narrowed to 390 px: the phone layout's card
      sheet has no Discussion loops entry (msg-menu.mjs, `if (!touch)`), so
@@ -327,11 +413,17 @@ try {
   const pbox = await rect(p, DLG)
   const xs = await p.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)
   ok('6 390 px: the dialog is the full width, no page x-scroll', pbox && near(pbox.width, 390) && near(pbox.left, 0) && !xs, { pbox, xs })
-  await p.evaluate(() => document.querySelector('[data-testid=topic-loops-add]')?.click())
-  await sleep(300)
-  const n = await p.evaluate(() => document.querySelectorAll('input[type=radio][data-testid^=topic-loops-trigger-]').length)
+  const n = await p.evaluate(() => document.querySelectorAll('button[role=radio][data-testid^=topic-loops-trigger-]').length)
   const cols = await p.evaluate(() => getComputedStyle(document.querySelector('[data-testid=topic-loops-cols]')).gridTemplateColumns.split(' ').length)
-  ok('6 390 px: the radios are there, in one column under the prompt', n === 12 && cols === 1, { n, cols })
+  ok('6 390 px: the trigger buttons are there, in one column under the prompt', n === 12 && cols === 1, { n, cols })
+  const g = await rect(p, '[data-testid=topic-loops-trigger-group]')
+  const pb = await tbs()
+  const xs2 = await p.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)
+  ok('6 390 px: the buttons wrap inside the group, no page x-scroll',
+    new Set(pb.map((b) => Math.round(b.top))).size > 1 && pb.every((b) => b.left >= g.left - 1 && b.right <= g.right + 1 && b.right <= 390) && !xs2, { g, xs2, rows: new Set(pb.map((b) => Math.round(b.top))).size })
+  await clickTrigger(p, 'daily_at')
+  await sleep(100)
+  ok('6 390 px: a button still picks', (await pressed()).join() === 'daily_at' && /^every day at/i.test((await text(p, '[data-testid=topic-loops-form-title]')) ?? ''))
   await shot(p, '390-form')
   const benign = (e) => /Failed to fetch dynamically imported module/.test(e)
   ok('no unexpected page errors', errors.filter((e) => !benign(e)).length === 0, errors)

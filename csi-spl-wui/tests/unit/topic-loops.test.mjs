@@ -196,7 +196,10 @@ describe('the trigger names the loop (v0.11, change 1)', () => {
     const dialog = readFileSync(join(root, 'src/components/TopicLoopsDialog.vue'), 'utf8')
     assert.match(dialog, /data-testid="topic-loops-row-title">\{\{ loopTitle\(l, t, locale\) \}\}/)
     assert.match(dialog, /data-testid="topic-loops-row-prompt">\{\{ loopFirstLine\(l\.prompt\) \}\}/)
-    assert.match(dialog, /v-model="form\.trigger" type="radio" name="topic-loops-trigger"/)
+    /* v0.13 (SPL-6764): the triggers are buttons of one radio group, no native radio */
+    assert.match(dialog, /role="radiogroup"[^>]*data-testid="topic-loops-trigger-group"/)
+    assert.match(dialog, /type="button"\s+role="radio"\s+class="topic-loops__trigger-btn"\s+:aria-checked="form\.trigger === k \? 'true' : 'false'"/)
+    assert.doesNotMatch(dialog, /type="radio"/)
     /* v0.12's two work-window checkboxes are not triggers */
     const boxes = [...dialog.matchAll(/<input[^>]*type="checkbox"[^>]*>/g)].map((m) => m[0])
     assert.deepEqual(boxes.map((b) => b.match(/v-model="([^"]+)"/)?.[1]), ['form.workdays', 'form.windowOn'], 'no trigger checkbox is left')

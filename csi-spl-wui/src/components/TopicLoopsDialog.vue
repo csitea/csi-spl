@@ -42,11 +42,21 @@
         <fieldset class="topic-loops__triggers" :disabled="busy">
           <legend>{{ t('feed.topic_loops.triggers') }}</legend>
           <p v-if="form.others.length" class="topic-loops__note" data-testid="topic-loops-multi-note">{{ t('feed.topic_loops.multi_note', { triggers: othersText }) }}</p>
+          <!-- spec 182 v0.13 (HUM-10, t1 1b5f403a msg b577ea7c, SPL-6764): the triggers are one group of
+               buttons, about twice the row's icon-btn; still one pick (role=radio), the arrows move it -->
+          <div class="topic-loops__trigger-group" role="radiogroup" :aria-label="t('feed.topic_loops.triggers')" data-testid="topic-loops-trigger-group">
           <div v-for="k in LOOP_TRIGGERS" :key="k" class="topic-loops__trigger">
-            <label>
-              <input v-model="form.trigger" type="radio" name="topic-loops-trigger" :value="k" :data-testid="'topic-loops-trigger-' + k">
-              <span>{{ t('feed.topic_loops.trigger.' + k) }}</span>
-            </label>
+            <button
+              type="button"
+              role="radio"
+              class="topic-loops__trigger-btn"
+              :aria-checked="form.trigger === k ? 'true' : 'false'"
+              :tabindex="triggerTabStop === k ? 0 : -1"
+              :value="k"
+              :data-testid="'topic-loops-trigger-' + k"
+              @click="pickTrigger(k)"
+              @keydown="onTriggerKey($event, k)"
+            >{{ t('feed.topic_loops.trigger.' + k) }}</button>
             <input
               v-if="k === LOOP_EVERY_N || k === LOOP_IDLE"
               v-model.number="form[k === LOOP_IDLE ? 'idle' : 'interval']"
@@ -54,6 +64,7 @@
               type="number"
               :min="LOOP_INTERVAL_MIN"
               :max="LOOP_INTERVAL_MAX"
+              :disabled="form.trigger !== k"
               :aria-label="t('feed.topic_loops.interval', { min: LOOP_INTERVAL_MIN, max: LOOP_INTERVAL_MAX })"
               :data-testid="k === LOOP_IDLE ? 'topic-loops-idle' : 'topic-loops-interval'"
             >
@@ -63,6 +74,7 @@
               class="topic-loops__keyword"
               type="text"
               :maxlength="LOOP_KEYWORD_MAX"
+              :disabled="form.trigger !== k"
               :aria-label="t('feed.topic_loops.keyword')"
               :placeholder="t('feed.topic_loops.keyword')"
               data-testid="topic-loops-keyword"
@@ -77,6 +89,7 @@
                 maxlength="5"
                 pattern="([01][0-9]|2[0-3]):[0-5][0-9]"
                 placeholder="HH:MM"
+                :disabled="form.trigger !== k"
                 :aria-label="t('feed.topic_loops.daily_time')"
                 data-testid="topic-loops-daily-at"
               >
@@ -85,6 +98,7 @@
                 class="topic-loops__zone"
                 type="text"
                 list="topic-loops-zones"
+                :disabled="form.trigger !== k"
                 :aria-label="t('feed.topic_loops.daily_tz')"
                 :title="t('feed.topic_loops.daily_tz')"
                 data-testid="topic-loops-daily-tz"
@@ -93,8 +107,9 @@
                 <option v-for="z in zones" :key="z" :value="z" />
               </datalist>
             </template>
-            <small v-if="k === 'after_agent_reply'" class="topic-loops__note">{{ t('feed.topic_loops.self_fire_note') }}</small>
           </div>
+          </div>
+          <small v-if="form.trigger === 'after_agent_reply'" class="topic-loops__note" data-testid="topic-loops-self-fire-note">{{ t('feed.topic_loops.self_fire_note') }}</small>
           <!-- spec 182 v0.12 (HUM-10, t1 0cf1d4cf msg 122b69a5, SPL-6744): a time trigger may be limited to
                working days and a 24-hour HH:MM window in the loop's zone; off on a new loop -->
           <div v-if="LOOP_TIMED.includes(form.trigger)" class="topic-loops__window" data-testid="topic-loops-window">
@@ -258,6 +273,24 @@ const zones = computed(() => (form.value ? knownTimeZones() : []))
 const formTitle = computed(() => (form.value ? loopTitle(formLoop(form.value), t, locale.value) : ''))
 const othersText = computed(() => (form.value ? loopTitle(formOthersLoop(form.value), t, locale.value) : ''))
 
+/* v0.13 (SPL-6764): one Tab stop in the trigger buttons, the picked one (the
+   first before a pick); the arrows, Home and End move and pick, as radios do */
+const triggerTabStop = computed(() => form.value?.trigger || LOOP_TRIGGERS[0])
+function pickTrigger(k: string) {
+  if (form.value) form.value.trigger = k
+}
+const TRIGGER_STEP: Record<string, number> = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }
+function onTriggerKey(e: KeyboardEvent, k: string) {
+  const n = LOOP_TRIGGERS.length
+  const at = LOOP_TRIGGERS.indexOf(k)
+  const to = e.key === 'Home' ? 0 : e.key === 'End' ? n - 1 : e.key in TRIGGER_STEP ? (at + TRIGGER_STEP[e.key] + n) % n : -1
+  if (to < 0) return
+  e.preventDefault()
+  const next = LOOP_TRIGGERS[to]
+  pickTrigger(next)
+  void nextTick(() => (e.currentTarget as HTMLElement | null)?.closest('[role=radiogroup]')?.querySelector<HTMLButtonElement>(`[data-testid="topic-loops-trigger-${next}"]`)?.focus())
+}
+
 /* v0.12: the row names the work window, e.g. "Working days, 08:00–17:00 (Europe/Helsinki)" */
 function windowText(l: TopicLoop): string {
   const w = loopWindowLabel(l)
@@ -405,6 +438,21 @@ onUnmounted(() => offFrame())
 }
 .topic-loops__triggers { border: 1px solid var(--color-border); border-radius: var(--radius-sm); padding: 8px 12px; display: flex; flex-direction: column; gap: 6px; }
 .topic-loops__trigger { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+/* v0.13 (SPL-6764): each trigger a button about twice the row's .icon-btn
+   (32 px high, a 16 px glyph): 64 px high, 1.75rem text (31.5 px at the
+   default root); they wrap, and its field sits next to it */
+.topic-loops__trigger-group { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }
+.topic-loops__trigger-group > .topic-loops__trigger { flex: 0 1 auto; min-width: 0; }
+.topic-loops__trigger-btn {
+  min-height: 64px; max-width: 100%; padding: 6px 16px; box-sizing: border-box;
+  font: inherit; font-size: 1.75rem; line-height: 1.2; text-align: start; overflow-wrap: anywhere;
+  color: var(--color-fg); background: transparent; border: 1px solid var(--color-border); border-radius: var(--radius-sm); cursor: pointer;
+}
+.topic-loops__trigger-btn:not(:disabled):hover { background: var(--color-surface-hover); }
+.topic-loops__trigger-btn[aria-checked="true"] { background: var(--color-selected); border-color: var(--color-accent); box-shadow: inset 0 0 0 1px var(--color-accent); font-weight: 600; }
+.topic-loops__trigger-btn:focus-visible { outline: var(--focus-ring-w) solid var(--focus-ring); outline-offset: 2px; }
+.topic-loops__trigger-btn:disabled { opacity: 0.6; cursor: default; }
+.topic-loops__trigger :is(input):disabled { opacity: 0.5; }
 .topic-loops__trigger label { display: inline-flex; align-items: center; gap: 6px; }
 .topic-loops__interval { width: 6em; }
 .topic-loops__keyword { flex: 1 1 10em; min-width: 0; }

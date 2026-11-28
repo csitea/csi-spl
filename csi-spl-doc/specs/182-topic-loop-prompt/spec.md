@@ -1,6 +1,6 @@
 # Spec 182: Topic Loop Prompt (Discussion Loops)
 
-Status: **v0.12 (a work window on the time triggers, building)** (2026-11-28); v0.11 (the owner's dialog changes, building) (2026-11-26); v0.10 (ready for build planning) (2026-11-25). Lane `c-301` (`claude`, backup for
+Status: **v0.13 (the triggers are a group of buttons, building)** (2026-11-28); v0.12 (a work window on the time triggers, building) (2026-11-28); v0.11 (the owner's dialog changes, building) (2026-11-26); v0.10 (ready for build planning) (2026-11-25). Lane `c-301` (`claude`, backup for
 `specs_and_docs`: no agy cli on this box). v0.1 `bc0353485`; v0.2 folds the
 owner's answers to form `2c1c3f5d` (msg `a198ae53`) and the two requirements
 in msgs `eae9e64f` and `19acb8f9`; v0.2 `d17f582cb`; v0.3 folds Q9 (msg
@@ -39,7 +39,11 @@ trigger names the loop, and the dialog's size, drag, buttons, prompt box,
 card order, file triggers, clock, columns and font (8.8); v0.12 (lane
 `c-006`, `claude`, issue **SPL-6744**, topic
 `0cf1d4cf-bfdb-4586-8527-420d5cdaf34e`) adds a working-days and
-time-of-day limit to the two time triggers (HUM-10, msg `122b69a5`; 8.9).
+time-of-day limit to the two time triggers (HUM-10, msg `122b69a5`; 8.9);
+v0.13 (lane `c-514`, `claude`, issue **SPL-6764**, topic
+`1b5f403a-4597-4c27-8939-0b179e7ab756`) makes the form's "Run it" triggers
+one group of buttons, twice the size of a loop row's icon buttons (HUM-10,
+msg `b577ea7c`; 8.10).
 Epic: **SPL-2398**. Issue: **SPL-6022** (v0.1-v0.8); **SPL-6440** (v0.9); **SPL-6474** (v0.10). Class: `feature`. Kind: `specs_and_docs`.
 Discussion: `topic:f08c0c58-9228-4e2a-af00-dbbdbd328083` (`t1`, v0.1-v0.8); `topic:cbb1897b-4d35-44df-93c3-a2bbd2b6defa` (`t1`, v0.9-v0.10).
 Builds on: [179 pause the agents of a discussion](../179-pause-agents-of-a-discussion/spec.md)
@@ -309,7 +313,8 @@ Paths under `internal/` are in `csi-spl-api/src/go/spool-hub-api/`.
    - **Add loop**.
    Add and Edit open the same form: the prompt (a textarea, at most 4000
    characters) and the twelve triggers of 1.2 as one radio group (v0.11,
-   8.8 changes 3 and 9; v0.10 had checkboxes, answer 3 B), with a number
+   8.8 changes 3 and 9; v0.10 had checkboxes, answer 3 B; v0.13: a group
+   of buttons, 8.10), with a number
    field for n (5..1440) next to "each n minutes", a text field (1..200
    characters) next to "a post that contains", a number field for n
    (5..1440) next to "no reply for n minutes", and a time (hh:mm) plus a
@@ -1313,6 +1318,29 @@ err_window}` in every locale file.
 | `csi-spl-wui/tests/unit/topic-loops-window.test.mjs` | form, body, clear on edit, row label, the mock's twin rules |
 | `csi-spl-wui/tests/e2e/topic-loops-dialog.test.mjs` part 9 | in Chrome: the limits under "Every hour" only, an overnight window refused, the saved row names its window |
 | red control | `topicLoopDue` with the window ignored (`return from.Add(p)`): `TestTopicLoopWindowDue` red on 9 of 12 cases and `TestTopicLoopWindowStore` red on the first due; green restored. The late claim: `topicLoopInWindow` as `return true` reds `TestTopicLoopWindowLateClaim` and `TestTopicLoopWindowStore/memory`; the Postgres strip in `topicLoopWindowClaim` removed reds `TestTopicLoopWindowStore/postgres` only; green restored |
+
+### 8.10 Changes from v0.12 (the triggers as buttons, v0.13, SPL-6764)
+
+**Source.** HUM-10, t1 topic `1b5f403a`, msg `b577ea7c`, 2026-11-26 18:13Z,
+on a screenshot of the Add form with "Run it" as a list of radios: *"turn
+those into buttons as well , but twice as big as the buttons on the actual
+loop level"*. The reading is the dispatch holder's (c-002): "those" are the
+"Run it" triggers, "the buttons on the actual loop level" the row's Edit /
+Pause / Delete `icon-btn` (8.8 change 6).
+
+| # | rule |
+|---|---|
+| B1 | Each trigger of the Add / Edit form is a `<button type="button">` in one `role="radiogroup"` (`role="radio"`, `aria-checked`): exactly one picked, none on a new loop, as v0.11's radios (8.8 change 3). |
+| B2 | Size, measured in Chrome at 1440 px on the default font level: a row's `icon-btn` is 32 x 32 px with a 16 px glyph; a trigger button is at least 64 px high (`min-height: 64px`) and its text `1.75rem` (31.5 px), about twice both. They wrap inside the Run it column, and at 390 px inside the full-width dialog, with no page x-scroll. |
+| B3 | The picked button is marked with the WUI's selected fill (`--color-selected`) and an accent border (`--color-accent`), so it reads in every theme, dark and light; the focus ring is the one focus token. |
+| B4 | Keyboard: one Tab stop in the group (the picked button, the first before a pick); Arrow Right / Down and Left / Up move and pick, wrapping at the ends; Home and End pick the first and last; Space and Enter pick the focused button and never submit the form. |
+| B5 | A trigger's field (n minutes, the word, the time and zone) stays next to its button and is enabled only while that trigger is picked. The "after each agent reply" note shows under the group while that trigger is picked. Picking still sets the form's title at once (8.8 change 1), unchanged; the store, the hub and the body sent are unchanged. |
+
+**Tests.** `csi-spl-wui/tests/e2e/topic-loops-dialog.test.mjs` parts 2, 6
+and 10 (buttons of one group, the measured sizes against the row's
+`icon-btn`, the keyboard, the fields, dark and light, wrapping at 390 px);
+`csi-spl-wui/tests/unit/topic-loops.test.mjs` (no native radio is left).
+Red control: the same e2e on the v0.12 tree fails parts 2, 6 and 10.
 
 ## 9. Channel loops (v0.9 SPL-6440; v0.10 SPL-6474)
 

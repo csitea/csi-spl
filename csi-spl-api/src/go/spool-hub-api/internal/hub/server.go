@@ -766,6 +766,7 @@ func (s *Server) RunSweeper(ctx context.Context, interval time.Duration) {
 	go s.runTopicLoopTimer(ctx)   // spec 182 4.2 step 5: the time loops, its own ticker
 	go s.runInvoiceReminders(ctx) // spec 181 B12: the day-15 invoice reminder, its own ticker
 	go s.runWorkspacePurge(ctx)   // spec 181 B9: a cancelled workspace's hub data, 30 days on
+	go s.runScheduledTasks(ctx)   // spec 187 8.2: the scheduled task runner, its own ticker
 	for {
 		select {
 		case <-ctx.Done():
@@ -809,6 +810,7 @@ func (s *Server) RunSweeper(ctx context.Context, interval time.Duration) {
 			s.PostPublicNotices(ctx)   // rdb 0173: a tenant made outside the hub gets its notice
 			s.SweepWUIPins(ctx)        // spec 158 P2: a workspace with no box-wui pin row is pinned
 			s.PostIssueBacklogs(ctx)   // rdb 0194: a relink to a tenant's backlog topic
+			s.SweepScheduledTasks(ctx) // spec 187 4.4: deleted tasks and their runs, 30 days on
 		}
 	}
 }

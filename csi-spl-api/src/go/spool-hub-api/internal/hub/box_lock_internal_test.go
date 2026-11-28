@@ -83,6 +83,7 @@ func TestBoxLockQueueWriteInventory(t *testing.T) {
 	want := map[string]int{
 		"channels.go": 1, "fallback.go": 1, "ws.go": 1, // to an agent's box, covered (ws.go: path 12 is batch 3)
 		"blocker_issue.go": 1, "dm_ref.go": 1, "fleet_tokens.go": 1, "issue_backlog.go": 1, "public_notice.go": 1, // box-wui only
+		"scheduled_task_run.go": 1, // box-wui only: spec 187 6.1, a task's result post
 	}
 	files, err := filepath.Glob("*.go")
 	if err != nil {

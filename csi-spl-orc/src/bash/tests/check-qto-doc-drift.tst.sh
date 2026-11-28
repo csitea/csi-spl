@@ -12,7 +12,9 @@
 #   5. do_spl_doctree_export_md QTO_CHECK=1 (the hub stubbed, the real
 #      composer): an equal file is OK and untouched; CONTROL: a hand edit is
 #      a FAIL naming the file, with its diff, and the file is NOT rewritten;
-#      every row is still read; without QTO_CHECK the same run rewrites it
+#      every row is still read; without QTO_CHECK the same run rewrites it;
+#      CONTROL (SPL-6758): a section the doc lacks is named on its own FAIL
+#      line, though an earlier hunk fills the diff head
 #   6. the live check (QTO_DRIFT_LIVE=1) runs that compare over the map,
 #      QTO_DRIFT_FS=repo only the repo rows
 #   7. a git tree (SPL-2307): a GIT-IGNORED stamped md with no map row (a
@@ -149,6 +151,27 @@ rc=0; out="$(run_export)" || rc=$?
 if (( rc == 0 )) && [[ "$out" == *"OK a.md written from qto doc $A"* ]] && ! cmp -s "$E/a.md" "$T/a.hand"; then
   pass "5c without QTO_CHECK the same run rewrites the file"
 else fail "5c export without QTO_CHECK: rc=$rc $out"; fi
+
+# 5d. SPL-6758: the doc has no item for a whole section of the page, and an
+# earlier one-line edit fills the diff head. The FAIL must name the missing
+# section itself, not only the first hunk.
+H="$T/h"; mkdir -p "$H"
+printf '{"title":"Doc A","root":"r1"}\n' >"$H/full.head"
+long="$(for i in $(seq 1 20); do printf 'multicast line %s\\n' "$i"; done)"
+printf '{"items":[{"id":"r1","body":""},{"id":"i1","parent":"r1","title":"Topic list","outline":"1","body":"sort new\\n\\nmore\\nmore\\nmore\\nmore\\nmore\\nmore\\n"},{"id":"i2","parent":"r1","title":"Multicast","outline":"1.1","body":"%s"}]}\n' "$long" >"$H/full.read"
+printf '# 1 Topic list\n\nsort new\n\nmore\nmore\nmore\nmore\nmore\nmore\n\n## 1.1 Multicast\n\n%b\n' "$long" >"$H/full.export"
+mk_export_tree
+python3 "$PROJ_ROOT/src/bash/run/spl-doctree-md.py" compose "$H/full.head" "$H/full.read" "$H/full.export" "$A" system >"$E/a.md"
+cp "$HUB/$A.read" "$HUB/$A.read.keep"; cp "$HUB/$A.export" "$HUB/$A.export.keep"
+printf '{"items":[{"id":"r1","body":""},{"id":"i1","parent":"r1","title":"Topic list","outline":"1","body":"sort old\\n\\nmore\\nmore\\nmore\\nmore\\nmore\\nmore\\n"}]}\n' >"$HUB/$A.read"
+printf '# 1 Topic list\n\nsort old\n\nmore\nmore\nmore\nmore\nmore\nmore\n' >"$HUB/$A.export"
+rc=0; out="$(run_export QTO_CHECK=1 QTO_DOC="$A")" || rc=$?
+if (( rc == 1 )) && [[ "$out" == *"FAIL a.md differs from qto doc $A"* && "$out" == *"-sort new"* \
+      && "$out" == *"FAIL a.md: section '### 1.1 Multicast' (line "*") is in the md, not in qto doc $A"* \
+      && "$out" == *"a.md: 2 hunk(s)"* ]]; then
+  pass "5d CONTROL QTO_CHECK=1: a section the qto doc lacks is named, though the diff head shows only an earlier hunk"
+else fail "5d CONTROL QTO_CHECK=1 missing section: rc=$rc $out"; fi
+mv "$HUB/$A.read.keep" "$HUB/$A.read"; mv "$HUB/$A.export.keep" "$HUB/$A.export"
 
 # 6. the live check over the map
 mk_export_tree

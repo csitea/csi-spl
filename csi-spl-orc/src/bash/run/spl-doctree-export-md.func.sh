@@ -49,8 +49,9 @@
 # @param QTO_CHECK (optional) - 1: compare only, write nothing: each file
 # @param   whose bytes differ from its doc's export is a FAIL naming it (a diff
 # @param   head below it), every row is still read, and the run fails at the
-# @param   end (do_check_qto_doc_drift QTO_DRIFT_LIVE=1, SPL-2164). Pictures
-# @param   are not compared.
+# @param   end (do_check_qto_doc_drift QTO_DRIFT_LIVE=1, SPL-2164). Below the
+# @param   diff head: its hunk and line counts, and a FAIL line per heading
+# @param   only the md or only the doc has (SPL-6758). Pictures are not compared.
 # @example ENV=prd TENANT_ID=t1 DESK_AGENT=c-914 ./run -a do_spl_doctree_export_md
 # @example ENV=prd TENANT_ID=csitea DESK_AGENT=c-914 QTO_PRIVATE_REPO_DIR=<org dir>/csitea-ws-docs QTO_MAP_SEED=1 ./run -a do_spl_doctree_export_md
 #------------------------------------------------------------------------------
@@ -109,6 +110,7 @@ _spl_doctree_export_one() {
     do_log "FAIL $rel differs from qto doc $doc: a hand edit, or a Qto edit not exported yet"
     diff -u --label "$rel" --label "qto doc $doc" "$QTO_ROOT/$rel" "$tmp/out.md" >"$tmp/drift.diff" 2>&1
     sed -n 1,12p "$tmp/drift.diff"
+    _spl_doctree_drift_sections "$doc" "$rel" "$tmp"
     rm -rf "$tmp"
     return 3
   else
@@ -117,6 +119,24 @@ _spl_doctree_export_one() {
   (( rc )) || [[ "${QTO_CHECK:-0}" == 1 ]] || _spl_doctree_export_assets "$doc" "$rel" "$tmp" || rc=1
   rm -rf "$tmp"
   return "$rc"
+}
+
+# _spl_doctree_drift_sections <doc id> <md path> <tmp dir>: QTO_CHECK=1, after
+# the diff head: how much it cut (hunks, lines), and one FAIL per heading only
+# one side has (spl-doctree-md.py sections). The head alone showed only the
+# first hunk, and a whole section the doc had no item for read as a one-line
+# drift (SPL-6758).
+_spl_doctree_drift_sections() {
+  local doc="$1" rel="$2" tmp="$3" side n line
+  do_log "INFO $rel: $(grep -c '^@@' "$tmp/drift.diff") hunk(s), -$(grep -c '^-[^-]' "$tmp/drift.diff") +$(grep -c '^+[^+]' "$tmp/drift.diff") line(s); the diff head above shows its first 12 lines"
+  while IFS=$'\t' read -r side n line; do
+    [[ -n "$side" ]] || continue
+    if [[ "$side" == md ]]; then
+      do_log "FAIL $rel: section '$line' (line $n) is in the md, not in qto doc $doc"
+    else
+      do_log "FAIL $rel: section '$line' (line $n of the export) is in qto doc $doc, not in the md"
+    fi
+  done < <(python3 "$PROJ_PATH/src/bash/run/spl-doctree-md.py" sections "$QTO_ROOT/$rel" "$tmp/out.md")
 }
 
 # _spl_doctree_export_assets <doc id> <md path> <tmp dir>: each picture the

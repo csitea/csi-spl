@@ -2,7 +2,7 @@
 """The Markdown side of the qto doc <-> md file round trip.
 
 Helper of do_spl_doctree_import_md and do_spl_doctree_export_md; run by them,
-never by hand. Four verbs:
+never by hand. Five verbs:
 
   split <md> <out dir>
       An md page (an optional YAML front matter, one '# ' title, a preamble,
@@ -64,6 +64,14 @@ never by hand. Four verbs:
       written to dest, byte for byte; dest is left as it is when it holds
       those bytes. Prints "written" or "unchanged". Refused: a sha256 that
       does not match the bytes.
+
+  sections <md> <export md>
+      The compare's section check (QTO_CHECK=1, SPL-6758): every heading
+      line outside code fences that one file has and the other lacks (a
+      heading the page has twice and the export once counts once), one TSV
+      line each: "md" or "doc", its line number, the heading line. The diff
+      head the compare prints shows only the first hunks; this names a whole
+      section the qto doc has no item for, wherever it is on the page.
 
 Code fences are tracked by their opening run (CommonMark): a fence opened by
 '````' closes only on a '````' or longer line of the same character, so a
@@ -408,6 +416,28 @@ def page_end(items):
     return "\n" * (len(body) + 1)
 
 
+def headings(path):
+    """[(line number, heading line)] of a file's headings outside fences."""
+    fences, out = Fences(), []
+    for n, line in enumerate(open(path, encoding="utf-8").read().split("\n"), 1):
+        if not fences.inside(line) and HEAD.match(line):
+            out.append((n, line))
+    return out
+
+
+def sections(md_path, export_path):
+    md, doc = headings(md_path), headings(export_path)
+    for side, mine, theirs in (("md", md, doc), ("doc", doc, md)):
+        left = {}
+        for _, line in theirs:
+            left[line] = left.get(line, 0) + 1
+        for n, line in mine:
+            if left.get(line, 0):
+                left[line] -= 1
+            else:
+                print(f"{side}\t{n}\t{line}")
+
+
 def assets(root_path):
     items = json.load(open(root_path, encoding="utf-8")).get("items") or []
     root = items[0] if items and not items[0].get("parent") else {}
@@ -441,6 +471,8 @@ if __name__ == "__main__":
         split(sys.argv[2], sys.argv[3])
     elif len(sys.argv) == 7 and sys.argv[1] == "compose" and sys.argv[6]:
         compose(*sys.argv[2:])
+    elif len(sys.argv) == 4 and sys.argv[1] == "sections":
+        sections(sys.argv[2], sys.argv[3])
     elif len(sys.argv) == 3 and sys.argv[1] == "assets":
         assets(sys.argv[2])
     elif len(sys.argv) == 4 and sys.argv[1] == "asset-write":

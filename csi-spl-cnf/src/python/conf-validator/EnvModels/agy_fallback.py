@@ -3,8 +3,9 @@
 # agy's own alternative models. The rules here keep a bad block from ever
 # reaching a launch line: the model ids follow the syntax of spec 184 7.1.2,
 # no alternative is a Gemini model (they share the pool that is low), the
-# kinds are doc and coding kinds only (never a review, never secret-class),
-# and the switch on needs at least one alternative.
+# kinds are doc and coding kinds only (never secret-class; a review seat
+# falls back by its brief whatever its kind, owner HUM-10 msg d3d760e2, not
+# by this list), and the switch on needs at least one alternative.
 from typing import List
 
 from pydantic import (
@@ -26,7 +27,7 @@ Fraction = confloat(ge=0, le=1)
 
 
 class AgyFallback(BaseModel, extra=Extra.forbid):
-    """The agy alternative-model switch; ships off."""
+    """The agy alternative-model switch; on by the owner's go (msg 511002e0)."""
 
     enabled: bool = False
     weekly_min: Fraction = 0.05

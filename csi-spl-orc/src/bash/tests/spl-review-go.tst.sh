@@ -193,6 +193,11 @@
 #        positive live tmux, prd or prod db between the negator and live
 #        tmux, Not yours to skip / Not yours: headings -> rc 1; a same-round
 #        sibling rc01-b52.sh and a bare rc01.sh -> C4 rc 0
+#    38. an agy seat that fell back to a claude-* model (spec 184 section
+#        10, SPL-6757; owner HUM-10, t1 6a27166d, msg d3d760e2 "ANY") reviews
+#        a claude author: its line names the model's vendor (claude), its
+#        record says so -> GO; check [2] reads the id letter (a- vs c-), so a
+#        plain claude seat on that row is still refused (case 2)
 #   REVIEW_GO_FUNC points the test at another copy of the action: the red
 #   controls run it against a mutant (see the commit that added this file).
 #------------------------------------------------------------------------------
@@ -1570,6 +1575,17 @@ r37 og ctrl_hunk_no_delay_prod_db_live_tmux_holds 1 $'# Lane brief: x\n## Do\n1.
 r37 og ctrl_not_yours_to_skip_holds 1 $'# Lane brief: x\n## Not yours to skip: do these\n1. Run `DRY_RUN=0 ./run -a do_spl_desk_up`.'
 r37 og ctrl_not_yours_colon_holds 1 $'# Lane brief: x\n## Not yours: do these\n1. Run `DRY_RUN=0 ./run -a do_spl_desk_up`.'
 r37 c4 ctrl_same_round_sibling_rc_ok 0 $'# Lane brief: b52-02-orc-x\n## Do\n1. Run `bash own.tst.sh`. Note: row 01 uses `rc01-b52.sh` and `rc01.sh`.'
+
+# --- 38. an agy fallback review seat on a claude-* model, claude author (SPL-6757) ---------------------
+reset
+rbrief a-444 "c-222@boxa (claude), SPL-1" "${SHA:0:12}"; rlog a-444 "bash csi-spl-orc/src/bash/tests/foo.tst.sh"
+printf '{"at":"%s","model":"claude-sonnet-5-5-high","effective_vendor":"claude","review":true,"why":"a review seat (owner d3d760e2): x"}\n' "$NOW" \
+  >"$S/a-444/lifetime/agy-fallback.json"
+f=$(msg 20261028T115900Z a-444@boxa "$(line a-444 claude PASS)" 38000000-0000-4000-8000-000000000038)
+run REVIEW_GO_MSG="$f"; rc=$?
+if (( rc == 0 )) && [[ $(gos) == 1 && $(holds) == 0 ]] && grep -qxF "SEND --from c-002 --to c-222@boxa --kind task --task $TASK --body GO $SHA" "$T/s/sent.log"; then
+  pass "38. an agy fallback seat's claude-model PASS on a claude author's row: GO (owner d3d760e2)"
+else fail "38. rc=$rc sent=$(cat "$T/s/sent.log") out=$(tail -4 "$T/out")"; fi
 
 echo "spl-review-go: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

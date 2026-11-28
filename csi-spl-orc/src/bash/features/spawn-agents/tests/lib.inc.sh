@@ -58,6 +58,10 @@ t_sandbox() {
   # claude spawn was refused with exit 13 (spec 133 r21: 2 reds on one box
   # only, green on the others and in CI). A test of the measurement sets its own.
   export SPOOL_VENDOR_CLIS_CMD="echo claude,grok,agy,qwen,mistral"
+  # SPL-6757: the agy model fallback is on in the cnf; an agy spawn or restore
+  # under test would read the REAL agy quota and print its decision first.
+  # An absent cnf keeps it off; test-agy-fallback.sh sets its own.
+  export SPOOL_AGY_FALLBACK_CNF="$T_TMP/no-agy-fallback.yaml"
   mkdir -p "$SPOOL_ROOT"
   trap 't_cleanup' EXIT
 }

@@ -11,11 +11,14 @@
 # apart from the Gemini pool (gemini-weekly, gemini-5h).
 #
 # The switch happens only where a seat starts (spawn-agy.sh, restore-agy.sh),
-# never inside a session. It ships off: cnf
-# env.box.agent_split.agy_fallback.enabled. Doc and coding lanes only (its
-# `kinds`); NEVER a review seat (c-001 847c41a2, rounds rulebook 2.7.3: an
-# agy seat on a claude-* model is a claude review, and a claude author's
-# review would become same-vendor): a review seat waits, as before.
+# never inside a session. The switch is cnf
+# env.box.agent_split.agy_fallback.enabled, on by the owner's go (HUM-10, t1
+# 6a27166d, msg 511002e0, SPL-6757). Doc and coding lanes by their `kinds`,
+# and every review seat whatever its Kind: (owner msg d3d760e2 "ANY — Yes,
+# always, and accept a same-vendor review"). An agy seat on a claude-* model
+# counts as a claude review (rounds rulebook 2.7.2); on a claude author's
+# row that same-vendor review is accepted for a fallback seat only. The
+# record (spool_agy_fallback_record) names the model that ran and "review".
 #
 # Env (tests and overrides):
 #   SPOOL_AGY_FALLBACK_CNF  the cnf file (default this checkout's all.env.yaml)
@@ -33,8 +36,9 @@
 # SPAWN_DRY_RUN=1 writes nothing and starts no agy: a fresh cached reading
 # decides, else the reading counts as unread (spawn-core.inc.sh "DRY RUN").
 #
-# Out: spool_agy_fallback_decide sets AGY_FB_MODEL (empty = agy's own default)
-# and AGY_FB_WHY (one line), always rc 0: a failed read never stops a start.
+# Out: spool_agy_fallback_decide sets AGY_FB_MODEL (empty = agy's own default),
+# AGY_FB_WHY (one line) and AGY_FB_REVIEW (1 = a review seat, else 0), always
+# rc 0: a failed read never stops a start.
 
 _AGY_FB_LIB_DIR="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
 
@@ -126,7 +130,8 @@ _AGY_FB_AUTHOR_RE='^[[:space:]]*([-*+>|][[:space:]]*)*[*_]*Author[*_]*[[:space:]
 # heading, so every heading is read, not the first): Kind: review; "review",
 # "reviewer", "R7" or "panel" in a file name or any heading; or any Author:
 # line (a seat that names an author reviews that author's work). Errs toward
-# review: a doc lane barred by mistake only keeps waiting, as before.
+# review: a review seat may fall back on any Kind:, so a doc lane read as
+# one only loses its kinds check.
 _spool_agy_fb_is_review() {  # BRIEF...
   local f
   for f in "$@"; do
@@ -141,19 +146,13 @@ _spool_agy_fb_is_review() {  # BRIEF...
 }
 
 # Why a seat of the BRIEF files may not leave agy's default, else nothing:
-# not on, a review seat (with its claude author named), or a kind not in the
-# list. The kind is the first Kind: line of the files, in order.
+# not on, or a kind not in the list. A review seat is never barred by its
+# kind (owner HUM-10, t1 6a27166d, msg d3d760e2: "ANY"). The kind is the
+# first Kind: line of the files, in order.
 spool_agy_fallback_barred() {  # BRIEF...
-  local kind="" au="" id kinds f
+  local kind="" kinds f
   [ "$(spool_agy_fallback_cnf enabled)" = true ] || { echo "the switch is off (cnf env.box.agent_split.agy_fallback.enabled)"; return 0; }
-  if _spool_agy_fb_is_review "$@"; then
-    while read -r id; do
-      [ -n "$id" ] && [ "$(spl_kind_of_agent_id "$id" 2>/dev/null)" = claude ] && au+=" $id"
-    done < <(for f in "$@"; do [ -r "$f" ] && grep -iE "$_AGY_FB_AUTHOR_RE" "$f"; done 2>/dev/null | grep -oE '\b[acgmoq]-[0-9]{3}\b|\bCLE-[0-9]+\b' | sort -u)
-    if [ -n "$au" ]; then echo "a review seat of a claude author (${au# }) stays on Gemini: a claude-* model would make it a claude review (rounds rulebook 2.7.3)"
-    else echo "a review seat: no fallback until the owner rules (c-001 847c41a2)"; fi
-    return 0
-  fi
+  ! _spool_agy_fb_is_review "$@" || return 0
   for f in "$@"; do
     [ -n "$kind" ] || kind="$(grep -m1 -oE 'Kind:[*_ ]*[A-Za-z0-9_]+' "$f" 2>/dev/null | sed -E 's/^Kind:[*_ ]*//' | tr '[:upper:]' '[:lower:]')"
   done
@@ -167,9 +166,10 @@ spool_agy_fallback_barred() {  # BRIEF...
 # `models` entry that `agy models` lists and whose pool holds alt_min of both
 # windows wins (claude-* and gpt-* read the 3p pool); none: Gemini stays.
 spool_agy_fallback_decide() {  # BRIEF...
-  local q ids m wk fh wmin fmin amin aw a5
-  AGY_FB_MODEL="" AGY_FB_WHY="$(spool_agy_fallback_barred "$@")"
+  local q ids m wk fh wmin fmin amin aw a5 rv=""
+  AGY_FB_MODEL="" AGY_FB_REVIEW=0 AGY_FB_WHY="$(spool_agy_fallback_barred "$@")"
   [ -z "$AGY_FB_WHY" ] || return 0
+  ! _spool_agy_fb_is_review "$@" || { AGY_FB_REVIEW=1; rv="a review seat (owner d3d760e2): "; }
   local _AGY_FB_DEADLINE=$(( $(date +%s) + $(_spool_agy_fb_budget) ))
   q="$(spool_agy_quota)" || { AGY_FB_WHY="agy quota unread: stays on its default"; return 0; }
   wk="$(_spool_agy_fb_frac "$q" gemini-weekly)" fh="$(_spool_agy_fb_frac "$q" gemini-5h)"
@@ -188,21 +188,22 @@ spool_agy_fallback_decide() {  # BRIEF...
       continue
     fi
     AGY_FB_MODEL="$m"
-    AGY_FB_WHY="Gemini weekly $wk, 5h $fh is below its mark (${wmin:-0.05}, ${fmin:-0.05}): $m (3p weekly $aw, 5h $a5)"
+    AGY_FB_WHY="${rv}Gemini weekly $wk, 5h $fh is below its mark (${wmin:-0.05}, ${fmin:-0.05}): $m (3p weekly $aw, 5h $a5)"
     return 0
   done < <(spool_agy_fallback_cnf models)
   AGY_FB_WHY="Gemini weekly $wk, 5h $fh is low and no alternative is listed with room (3p weekly ${aw:-?}, 5h ${a5:-?}): stays on its default"
 }
 
 # The vendor a seat on MODEL counts as for reviews and the lane map: claude
-# for claude-* (rounds rulebook 2.7.3), else agy (gpt-oss is an open-weight
+# for claude-* (rounds rulebook 2.7.2), else agy (gpt-oss is an open-weight
 # model agy hosts; no fleet vendor runs it).
 spool_agy_effective_vendor() {  # MODEL
   case "${1:-}" in claude-*) echo claude ;; *) echo agy ;; esac
 }
 
 # Record the decision for SEAT: <spool>/<seat>/lifetime/agy-fallback.json
-# {"at","model","effective_vendor","why"}, and one line to stderr. Best effort.
+# {"at","model","effective_vendor","review","why"}, and one line to stderr.
+# Best effort.
 spool_agy_fallback_record() {  # SEAT
   local d="${SPOOL_ROOT:-/nonexistent}/$1/lifetime" v
   v="$(spool_agy_effective_vendor "$AGY_FB_MODEL")"
@@ -210,7 +211,8 @@ spool_agy_fallback_record() {  # SEAT
   [ "${SPAWN_DRY_RUN:-0}" != 1 ] || return 0
   mkdir -p "$d" 2>/dev/null || return 0
   jq -nc --arg at "$(date -u +%FT%TZ)" --arg m "$AGY_FB_MODEL" --arg v "$v" --arg w "$AGY_FB_WHY" \
-    '{at: $at, model: $m, effective_vendor: $v, why: $w}' >"$d/agy-fallback.json" 2>/dev/null || true
+    --argjson r "$([ "${AGY_FB_REVIEW:-0}" = 1 ] && echo true || echo false)" \
+    '{at: $at, model: $m, effective_vendor: $v, review: $r, why: $w}' >"$d/agy-fallback.json" 2>/dev/null || true
 }
 
 # The words to add to an agy launch line for SEAT of BRIEF: "--model '<id>'"

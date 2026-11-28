@@ -1,7 +1,8 @@
 # spec 184 section 10 (SPL-6661): env.box.agent_split.agy_fallback, the
-# conf-validator model EnvModels/agy_fallback.py. The real all.env.yaml ships
-# it off; each refusal has its case, and the red control is case 1 (the
-# shipped block must read enabled: false).
+# conf-validator model EnvModels/agy_fallback.py. The real all.env.yaml has
+# it on (owner HUM-10, t1 6a27166d, msg 511002e0, SPL-6757); each refusal has
+# its case, and the red control is case 1 (the shipped block must read
+# enabled: true).
 #   cd csi-spl-cnf/src/python/conf-validator && python3 -m unittest tests.test_agy_fallback
 import copy
 import unittest
@@ -44,10 +45,10 @@ class AgyFallbackTest(unittest.TestCase):
             AllEnv.parse_obj(_all_env(block))
         self.assertIn(needle, str(cm.exception))
 
-    def test_1_shipped_block_is_off(self):
+    def test_1_shipped_block_is_on(self):
         doc = yaml.safe_load(ALL_ENV.read_text())
         block = doc["env"]["box"]["agent_split"]["agy_fallback"]
-        self.assertIs(block["enabled"], False)
+        self.assertIs(block["enabled"], True)
         AllEnv.parse_obj(_all_env(block))
         self.assertTrue(all(not m.startswith("gemini") for m in block["models"]))
 

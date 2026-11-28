@@ -9,14 +9,15 @@
 #   4  5h below its mark -> switches too
 #   5  an alternative agy does not list is skipped (agy does not refuse one)
 #   6  the alternative pool short of alt_min -> stays
-#   7  HARD RULE: a review seat of a claude author (a review by its heading,
-#      its Kind a coding kind) never falls back (and its
-#      quota is not even read); 7b any review seat; 7c a kind not in the list
+#   7  a review seat of a claude author (a review by its heading, its Kind
+#      a coding kind) falls back too, recorded as a claude review seat
+#      (owner HUM-10, t1 6a27166d, msg d3d760e2 "ANY"); 7b a review seat
+#      whose Kind: review is not in the list; 7c a kind not in the list stays
 #   8  quota unread -> stays; 9 a reading is reused for cache_s
 #   10 spawn-agy.sh plan line carries the flag; off -> byte-identical extra
 #   11 restore-agy.sh decides again from the seat's own brief
-#   12 HARD RULE on a watchdog-restart seed (the review brief nested under
-#      section A, a doc Kind:) and on an Author:-only brief (R7 a-766 W1)
+#   12 a watchdog-restart seed (the review brief nested under section A, a
+#      doc Kind:) and an Author:-only brief are review seats, and fall back
 #   13 a rotation seed with no Kind: decides by lifetime/brief.md; a seed
 #      naming lifetime/brief.md resolves it (W3)
 #   14 a stalled `agy acp` ends at --timeout, rc 4; an absent agy leaves no
@@ -24,20 +25,24 @@
 #   16 a restart seed with NO Author: line whose review heading is not the
 #      first is still a review seat: the all-headings scan (R7 c-795 N2)
 #   17 Author: as a list item (- **Author:**) and a table row marks a review
-#      seat and names its claude author (N3)
+#      seat (N3); 17c an Authority: line does not
 #   18 both agy reads share one budget below WD_START_WAIT: the second read
 #      gets what is left, none under 10 s (N4)
-# Red control: drop the review branch of spool_agy_fallback_barred (a copy)
-# -> case 7 fails (run with AGY_FB_RED=1).
+#   19 the switch is on in the cnf source and both rendered env files
+#      (owner msg 511002e0, SPL-6757)
+# Red controls: AGY_FB_RED=1 plants the old review-seat exclusion back into
+# spool_agy_fallback_barred (a copy) -> cases 7, 7b, 12, 16, 17 fail;
+# AGY_FB_RED=cnf reads a copy of the cnf with the switch off -> case 19 fails.
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.inc.sh"
 t_sandbox
 LIB="$T_SCRIPTS/../lib/agy-fallback.inc.sh"
 if [ "${AGY_FB_RED:-0}" = 1 ]; then
-  sed 's/^  if _spool_agy_fb_is_review "\$@"; then$/  if false; then/' "$LIB" >"$T_TMP/red.inc.sh"
-  grep -q '^  if false; then$' "$T_TMP/red.inc.sh" || { echo "red control: the review branch was not found" >&2; exit 2; }
+  sed 's/^  ! _spool_agy_fb_is_review "\$@" || return 0$/  ! _spool_agy_fb_is_review "$@" || { echo "a review seat: no fallback"; return 0; }/' "$LIB" >"$T_TMP/red.inc.sh"
+  grep -q 'echo "a review seat: no fallback"; return 0; }$' "$T_TMP/red.inc.sh" || { echo "red control: the review line was not found" >&2; exit 2; }
   LIB="$T_TMP/red.inc.sh"
 fi
+REPO_CNF="$T_SCRIPTS/../../../../../../csi-spl-cnf/csi-spl"
 export SPOOL_AGY_PROBE_DIR="$T_TMP/probe" SPOOL_AGY_FALLBACK_CNF="$T_TMP/cnf.yaml"
 export SPOOL_AGY_QUOTA_CMD="echo q >>'$T_TMP/qcalls'; cat '$T_TMP/quota.tsv'"
 export SPOOL_AGY_MODELS_CMD="echo m >>'$T_TMP/mcalls'; cat '$T_TMP/models.tsv'"
@@ -57,6 +62,7 @@ fb() {  # SEAT BRIEF -> the words, and AGY_FB_* in files
   # shellcheck source=/dev/null
   ( . "$T_SCRIPTS/../lib/spool-env.inc.sh"; . "$LIB"; w="$(spool_agy_fallback_flags "$1" "$2" 2>"$T_TMP/fb.err")"; printf '%s' "$w" )
 }
+rec() { jq -r ".$2" "$SPOOL_ROOT/$1/lifetime/agy-fallback.json" 2>/dev/null; }  # SEAT FIELD
 calls() { wc -l <"$T_TMP/$1" 2>/dev/null | tr -d ' ' || echo 0; }
 reset() { rm -rf "$T_TMP/probe" "$T_TMP/qcalls" "$T_TMP/mcalls"; }
 mkdir -p "$SPOOL_ROOT/a-501/lifetime"
@@ -89,11 +95,13 @@ eq "6. the 3p pool short of alt_min: no words" "" "$(fb a-501 "$T_TMP/briefs/doc
 has "6. ... and says so" "no alternative is listed with room" "$(cat "$T_TMP/fb.err")"
 # 7
 quota 0.0 0.0 1 1; reset
-eq "7. HARD RULE: a claude author's review seat never falls back" "" "$(fb a-501 "$T_TMP/briefs/r7.md")"
-has "7. ... names the claude author" "claude author (c-123)" "$(cat "$T_TMP/fb.err")"
-check "7. ... and its quota was not read" test ! -e "$T_TMP/qcalls"
-eq "7b. any review seat waits (until the owner rules)" "" "$(fb a-501 "$T_TMP/briefs/r7a.md")"
-has "7b. ... says so" "a review seat: no fallback" "$(cat "$T_TMP/fb.err")"
+eq "7. a claude author's review seat falls back (owner d3d760e2)" "--model 'claude-sonnet-5-5-high'" "$(fb a-501 "$T_TMP/briefs/r7.md")"
+has "7. ... says it is a review seat, by the owner's rule" "a review seat (owner d3d760e2)" "$(cat "$T_TMP/fb.err")"
+eq "7. ... the record names the model that runs" claude-sonnet-5-5-high "$(rec a-501 model)"
+eq "7. ... counts the seat as claude" claude "$(rec a-501 effective_vendor)"
+eq "7. ... and marks it a review seat" true "$(rec a-501 review)"
+eq "7b. a Kind: review seat (not in kinds) falls back too" "--model 'claude-sonnet-5-5-high'" "$(fb a-501 "$T_TMP/briefs/r7a.md")"
+eq "7b. ... marked a review seat" true "$(rec a-501 review)"
 eq "7c. a kind not in the list stays" "" "$(fb a-501 "$T_TMP/briefs/i18n.md")"
 eq "7d. no brief: stays" "" "$(fb a-501 "")"
 # 8
@@ -131,16 +139,16 @@ hasnt "11. ... and resumes on Gemini once the quota is back" "--model" "$(RESTOR
 cnf true; quota 0.0 0.0 1 1; reset
 { printf '# Brief: you are a-504@box, restarted by the watchdog (r-1)\n\nSame id.\n\n## A. Your brief (/x/briefs/hand-x.md)\n\n'
   printf '# Lane brief: the cross-vendor R7 reader of a claude lane\n\nKind: specs_and_docs\nAuthor: c-738@box (claude)\n\n## B. The handoff\n'; } >"$T_TMP/restart.seed.md"
-eq "12. HARD RULE: a restart seed of a claude author's review seat stays" "" "$(fb a-501 "$T_TMP/restart.seed.md")"
-has "12. ... names the claude author" "claude author (c-738)" "$(cat "$T_TMP/fb.err")"
-check "12. ... and its quota was not read" test ! -e "$T_TMP/qcalls"
+eq "12. a restart seed of a claude author's review seat falls back" "--model 'claude-sonnet-5-5-high'" "$(fb a-501 "$T_TMP/restart.seed.md")"
+eq "12. ... marked a review seat" true "$(rec a-501 review)"
 printf '# Lane brief: check the change\n\nKind: complex_coding\nAuthor: a-321\n' >"$T_TMP/briefs/check.md"
-eq "12b. an Author: line alone marks a review seat" "" "$(fb a-501 "$T_TMP/briefs/check.md")"
-has "12b. ... says so" "a review seat" "$(cat "$T_TMP/fb.err")"
+eq "12b. an Author: line alone marks a review seat" "--model 'claude-sonnet-5-5-high'" "$(fb a-501 "$T_TMP/briefs/check.md")"
+has "12b. ... says so" "a review seat (owner d3d760e2)" "$(cat "$T_TMP/fb.err")"
 mkdir -p "$SPOOL_ROOT/a-505/lifetime"
 printf '# Lane brief: the R7 code review\n\nKind: complex_coding\nAuthor: c-123\n' >"$SPOOL_ROOT/a-505/lifetime/brief.md"
 printf '# Brief: you are a-505 again (hourly rotation)\n\nYour task brief, unchanged.\n' >"$T_TMP/rot.seed.md"
-eq "12c. a rotation seed of a review seat stays (by lifetime/brief.md)" "" "$(fb a-505 "$T_TMP/rot.seed.md")"
+eq "12c. a rotation seed of a review seat falls back (by lifetime/brief.md)" "--model 'claude-sonnet-5-5-high'" "$(fb a-505 "$T_TMP/rot.seed.md")"
+eq "12c. ... marked a review seat" true "$(rec a-505 review)"
 # 13
 quota 0.01 0.9 1 1; reset
 mkdir -p "$SPOOL_ROOT/a-506/lifetime"; cp "$T_TMP/briefs/doc.md" "$SPOOL_ROOT/a-506/lifetime/brief.md"
@@ -169,19 +177,17 @@ check "15. ... no record written" test ! -e "$SPOOL_ROOT/a-501/lifetime/agy-fall
 cnf true; quota 0.0 0.0 1 1; reset
 { printf '# Brief: you are a-508@box, restarted by the watchdog (r-2)\n\nSame id.\n\n## A. Your brief (/x/briefs/hand-y.md)\n\n'
   printf '# Lane brief: the R7 reader of an agy lane\n\nKind: specs_and_docs\n\n## B. The handoff\n'; } >"$T_TMP/restart2.seed.md"
-eq "16. a restart seed, no Author:, review heading not first: stays" "" "$(fb a-501 "$T_TMP/restart2.seed.md")"
-has "16. ... as a review seat" "a review seat: no fallback" "$(cat "$T_TMP/fb.err")"
-check "16. ... and its quota was not read" test ! -e "$T_TMP/qcalls"
+eq "16. a restart seed, no Author:, review heading not first: falls back" "--model 'claude-sonnet-5-5-high'" "$(fb a-501 "$T_TMP/restart2.seed.md")"
+eq "16. ... as a review seat" true "$(rec a-501 review)"
 # 17
 printf '# Lane brief: check the change\n\nKind: specs_and_docs\n\n- **Author:** c-124@box (claude)\n' >"$T_TMP/briefs/bullet.md"
-eq "17. a - **Author:** bullet marks a review seat" "" "$(fb a-501 "$T_TMP/briefs/bullet.md")"
-has "17. ... names its claude author" "claude author (c-124)" "$(cat "$T_TMP/fb.err")"
+eq "17. a - **Author:** bullet marks a review seat" true "$(fb a-501 "$T_TMP/briefs/bullet.md" >/dev/null; rec a-501 review)"
 printf '# Lane brief: check the change\n\nKind: specs_and_docs\n\n| field | value |\n|---|---|\n| Author | c-125 |\n' >"$T_TMP/briefs/table.md"
-eq "17b. an Author table row marks a review seat" "" "$(fb a-501 "$T_TMP/briefs/table.md")"
-has "17b. ... names its claude author" "claude author (c-125)" "$(cat "$T_TMP/fb.err")"
+eq "17b. an Author table row marks a review seat" true "$(fb a-501 "$T_TMP/briefs/table.md" >/dev/null; rec a-501 review)"
 printf '# Lane brief: write the doc\n\nKind: specs_and_docs\n\nAuthority: the spec owner\n' >"$T_TMP/briefs/authority.md"
 quota 0.02 0.9 1 1; reset
 eq "17c. control: an Authority: line is no Author: line" "--model 'claude-sonnet-5-5-high'" "$(fb a-501 "$T_TMP/briefs/authority.md")"
+eq "17c. ... not a review seat" false "$(rec a-501 review)"
 # 18
 # (a deadline LEFT seconds from now; a clock tick between the two date
 # calls may take 1 s, so the cut values are checked as a range)
@@ -207,5 +213,16 @@ out="$( unset SPOOL_AGY_QUOTA_CMD SPOOL_AGY_MODELS_CMD; . "$LIB"; reset
 check "18. the quota read is cut to the budget left" grep -qE 'timeout -k 5 3[45] python3' <<<"$out"
 check "18. ... and its reader's own --timeout too" grep -qE -- '--timeout (29|30)\b' <<<"$out"
 hasnt "18. the models read is not started with 7 s left" "models" "$out"
+
+# 19
+c19="$REPO_CNF/all.env.yaml"
+if [ "${AGY_FB_RED:-0}" = cnf ]; then
+  sed 's/^        enabled: true$/        enabled: false/' "$c19" >"$T_TMP/off.yaml"; c19="$T_TMP/off.yaml"
+fi
+# shellcheck source=/dev/null
+eq "19. the switch is on in the cnf source" true "$( . "$LIB"; SPOOL_AGY_FALLBACK_CNF="$c19" spool_agy_fallback_cnf enabled)"
+for e in dev prd; do
+  eq "19. ... and in the rendered $e.env.json" true "$(jq -r .env.box.agent_split.agy_fallback.enabled "$REPO_CNF/$e.env.json")"
+done
 
 t_done

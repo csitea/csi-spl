@@ -326,7 +326,9 @@ _spl_review_line_syntax() {
 # _spl_review_line_reviewer <line> - the header reviewer is an agent id
 # <[acgmoqu]-NNN>, with or without @<box>, the same as the log: owner (in the
 # same form), and the vendor is the id's (spl_kind_of_agent_id: o codex too)
-# and any registry row of it here.
+# and any registry row of it here. One exception (owner HUM-10, t1 6a27166d,
+# msg d3d760e2, SPL-6757): an agy seat that started on a claude-* model
+# (spec 184 section 10) names claude, when its record on this box says so.
 _spl_review_line_reviewer() {
   local id vendor reg want who owner
   local rx='^review: ([^[:space:]@]+)(@[^[:space:]]+)? ([a-z]+) (PASS|FAIL) .* \| log: ([^[:space:]@:]+)(@[^[:space:]:]+)?:'
@@ -338,10 +340,21 @@ _spl_review_line_reviewer() {
   [[ "$id" =~ ^${ids}-[0-9]{3,}$ ]] || { echo "SYNTAX FAIL reviewer '$who' is not an agent id <${ids}-NNN>[@<box>]"; return 1; }
   [[ "$who" == "$owner" ]] || { echo "SYNTAX FAIL reviewer $who is not the log: owner $owner"; return 1; }
   want="$(spl_kind_of_agent_id "$id")"
-  [[ "$vendor" == "$want" ]] || { echo "SYNTAX FAIL vendor '$vendor' is not $id's ($want)"; return 1; }
   reg="$(awk -F'\t' -v i="$id" '{k = $1; sub(/@.*/, "", k)} k == i {v = $2} END {print v}' \
     "${SPOOL_ROOT:-/var/spool-hub}"/registry{,.retired}.tsv 2>/dev/null)"
+  if [[ "$want" == agy && "$vendor" == claude && "$(_spl_review_line_fallback_vendor "$id")" == claude ]]; then
+    want=claude; [[ "$reg" != agy ]] || reg=claude
+  fi
+  [[ "$vendor" == "$want" ]] || { echo "SYNTAX FAIL vendor '$vendor' is not $id's ($want)"; return 1; }
   [[ -z "$reg" || "$reg" == "$vendor" ]] || { echo "SYNTAX FAIL $id is registered here as $reg, not $vendor"; return 1; }
+}
+
+# _spl_review_line_fallback_vendor <id> - the effective_vendor of the agy
+# fallback record of seat <id> on this box (<spool root>/<id>/lifetime/
+# agy-fallback.json, spec 184 section 10) when it names a model, else nothing.
+_spl_review_line_fallback_vendor() {
+  jq -r 'select((.model // "") != "") | .effective_vendor // empty' \
+    "${SPOOL_ROOT:-/var/spool-hub}/$1/lifetime/agy-fallback.json" 2>/dev/null
 }
 
 # _spl_review_line_box - this box's tag.

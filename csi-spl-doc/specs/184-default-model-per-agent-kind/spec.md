@@ -5,7 +5,8 @@ I1, H1, H2 (with its follow-up H3) and W1 are on master; how to set and
 refresh it: [agent-model-per-kind.md](../../doc/md/agent-model-per-kind.md)
 (row D1). Open: the hub's workspace rows and the box readings are not yet
 wired into a launch or a report (that page, sections 1.3 and 2.1), and
-rows F3, F4, F5 of section 10. Was: Draft v0.6 (2026-11-27). Lane `c-358` (`claude`, the backup for
+row F3 of section 10 (F4 and F5 done 2026-11-28, SPL-6757: the switch is
+on, owner msg `511002e0`; review seats fall back, owner msg `d3d760e2`). Was: Draft v0.6 (2026-11-27). Lane `c-358` (`claude`, the backup for
 `specs_and_docs`: no agy CLI on this box, agy at quota on the other).
 v0.1 `3c8f2f7fd`; v0.2 folds the owner's answers to the form (poll
 `ccb3a406`, HUM-10 msg `0d33aa83`): Q1 `bo`, Q2 `bo`, Q3 `liv`, Q4 `rot`,
@@ -628,16 +629,17 @@ No prompt was sent and no model was called in any of these.
 
 - **Switch**: cnf `env.box.agent_split.agy_fallback` (`all.env.yaml`),
   validated by `csi-spl-cnf/src/python/conf-validator/EnvModels/agy_fallback.py`.
-  `enabled` ships `false`; only an owner go flips it.
+  `enabled` is `true` since 2026-11-28 (owner HUM-10, t1 `6a27166d`, poll
+  `83ec0fe4`, msg `511002e0`: "GO", SPL-6757); it shipped `false`.
 
   | key | shipped | meaning |
   |---|---|---|
-  | `enabled` | `false` | off: nothing read, written or added; every agy launch line as before |
+  | `enabled` | `true` (shipped `false`) | `false` = off: nothing read, written or added; every agy launch line as before |
   | `weekly_min` | `0.05` | gemini-weekly below it switches |
   | `five_hour_min` | `0.05` | gemini-5h below it switches |
   | `alt_min` | `0.10` | an alternative is taken only while its pool's weekly and 5h both hold this much |
   | `models` | `claude-sonnet-5-5-high`, `claude-opus-5-5-high`, `gpt-oss-120b-medium` | tried in order; each must be listed by `agy models` (10.1 item 2); no Gemini id (the validator refuses one) |
-  | `kinds` | `specs_and_docs`, `tests`, `simple_coding`, `complex_coding` | the brief's `Kind:`; the validator refuses any other (i18n, secret, orchestration, review) |
+  | `kinds` | `specs_and_docs`, `tests`, `simple_coding`, `complex_coding` | the brief's `Kind:`; the validator refuses any other (i18n, secret, orchestration, review). A review seat is not held to it (below) |
   | `cache_s` | `300` | a quota or model reading is reused this long |
 
 - **Where it switches**: only where a seat starts, never inside a session:
@@ -670,28 +672,45 @@ No prompt was sent and no model was called in any of these.
   not). `SPAWN_DRY_RUN=1` starts no agy
   and writes nothing: only a fresh cached reading decides, else the
   reading counts as unread.
-- **The rule** (c-001 `847c41a2`, rounds rulebook 2.7.3, cross-vendor
-  only): an agy seat running a `claude-*` model is a claude review for R7.
-  Until the owner rules, the fallback is for doc and coding lanes only: a
-  review seat never falls back. Any one of these, in any of the seat's
-  briefs (above), marks one: `Kind: review`; `review`, `reviewer`, `R7`
-  or `panel` in a file name or in ANY heading (a watchdog-restart seed
-  nests the task brief, with its own heading, under its section A); any
-  `Author:` line, plain, bold, a list item (`- **Author:**`) or a table
-  row (`| Author | c-123 |`) (a seat that names an author reviews that
-  author's work; c-795 N3). It errs toward review: a doc lane barred by mistake only waits,
-  as today. A review seat whose `Author:` is a claude lane says so in its
-  reason. (R7 a-766 W1: the first-heading-only test let a restart seed of
-  a claude author's review seat start on `claude-sonnet-5-5-high`.)
+- **Review seats** (owner HUM-10, t1 `6a27166d`, poll `ae919276`, msg
+  `d3d760e2`: "ANY — Yes, always, and accept a same-vendor review";
+  SPL-6757): a review seat falls back like a doc or coding seat, on every
+  row and whatever its `Kind:` (a `Kind: review` brief is not held to
+  `kinds`). An agy seat running a `claude-*` model still counts as a
+  claude review (rounds rulebook 2.7.2); on a claude author's row that
+  same-vendor review is accepted, for a fallback seat only. Any one of
+  these, in any of the seat's briefs (above), marks a review seat: `Kind:
+  review`; `review`, `reviewer`, `R7` or `panel` in a file name or in ANY
+  heading (a watchdog-restart seed nests the task brief, with its own
+  heading, under its section A); any `Author:` line, plain, bold, a list
+  item (`- **Author:**`) or a table row (`| Author | c-123 |`) (c-795 N3).
+  Its reason line starts `a review seat (owner d3d760e2):`. Until
+  2026-11-28 a review seat never fell back (c-001 `847c41a2`).
+- **Review-go, measured** (`csi-spl-orc/src/bash/run/spl-review-go.func.sh`
+  check [2], `grep -n 'shares the vendor'` -> line 883): the cross-vendor
+  check compares the id letters of reviewer and author, so a fallback seat
+  `a-<n>` reviewing a `c-<n>` author passes it unchanged. The review line
+  check did not: `_spl_review_line_reviewer`
+  (`csi-spl-orc/src/bash/run/spl-review-line-check.func.sh`) refused
+  `review: a-<n> claude ...` with `SYNTAX FAIL vendor 'claude' is not
+  a-<n>'s (agy)` (measured: case 38 of `spl-review-go.tst.sh` red, rc 8,
+  before the fix). It now accepts `claude` on an agy id only when that
+  seat's record on this box (below) names a model and says
+  `effective_vendor` `claude`; its own `agy` stays valid. So the line names
+  the model's vendor, review-go GOs it (case 38), and a plain claude seat on
+  a claude author's row is still refused (case 2). Tests: line check case
+  8b (red controls: no record, agy's default, a gpt alternative, grok).
 - **The record**: each decision with the switch on writes
   `<spool root>/<seat>/lifetime/agy-fallback.json`
-  `{"at", "model", "effective_vendor", "why"}` (`model` empty = agy's
-  default; `effective_vendor` `claude` for a `claude-*` model, else `agy`)
+  `{"at", "model", "effective_vendor", "review", "why"}` (`model` empty =
+  agy's default; `effective_vendor` `claude` for a `claude-*` model, else
+  `agy`; `review` true for a review seat)
   and one `agy fallback: <model|default>: <why>` line on the launcher's
   stderr. The identity map already records `--model` from the process's
   argv (3.5), so `<spool root>/agents/<seat>.json` names the model too.
-  A later review-seat fallback (an owner ruling) reads
-  `effective_vendor` for the cross-vendor check; nothing reads it yet.
+  The review line check reads `effective_vendor` (above). The lane
+  map has no model column: the record and the identity map are where the
+  model that ran is seen.
 - **Not here**: the placer still holds an agy row while agy is out on
   every box (`spl_spawn_place_agy_hold`); with the switch on, a row placed
   while Gemini is low but not out falls back at its start. Letting the
@@ -703,8 +722,8 @@ No prompt was sent and no model was called in any of these.
 | row | what | files | state |
 |---|---|---|---|
 | F0 | measure (10.1) | this spec | done |
-| F1 | cnf block + validator, shipped off | `csi-spl-cnf/csi-spl/all.env.yaml`, `EnvModels/agy_fallback.py`, `EnvModels/agent_split.py`, `tests/test_agy_fallback.py`; the `{dev,prd}.env.json` render | done; red control: the shipped block set `enabled: true` -> case 1 fails |
-| F2 | reader, decision, adapters | `scripts/agy-quota-read.py`, `lib/agy-fallback.inc.sh`, `scripts/spawn-agy.sh`, `scripts/restore-agy.sh`, `tests/test-agy-fallback.sh` (stubbed agy, no quota spent) | done; red control `AGY_FB_RED=1` (the review test dropped) -> cases 7 and 12 fail; R7 a-766 W1-W3 fixed: cases 12-15 |
+| F1 | cnf block + validator, shipped off | `csi-spl-cnf/csi-spl/all.env.yaml`, `EnvModels/agy_fallback.py`, `EnvModels/agent_split.py`, `tests/test_agy_fallback.py`; the `{dev,prd}.env.json` render | done; since F5 case 1 asserts the block is on; red control: the block set `enabled: false` -> case 1 fails |
+| F2 | reader, decision, adapters | `scripts/agy-quota-read.py`, `lib/agy-fallback.inc.sh`, `scripts/spawn-agy.sh`, `scripts/restore-agy.sh`, `tests/test-agy-fallback.sh` (stubbed agy, no quota spent) | done; R7 a-766 W1-W3 fixed: cases 12-15 |
 | F3 | the placer launches a doc or coding row placed as agy while Gemini is out, when F2 would pick an alternative | `csi-spl-orc/src/bash/run/spl-spawn-place.func.sh` and its test | proposed |
-| F4 | the owner's ruling on review seats (a form to the holder); if yes, the R7 line check reads `effective_vendor` | rounds rulebook, review-line check | open |
-| F5 | switch it on | cnf `enabled: true` | the owner's go only |
+| F4 | the owner's ruling on review seats: ANY (msg `d3d760e2`); review seats fall back, the fallback seat's same-vendor review is accepted | `lib/agy-fallback.inc.sh`, `tests/test-agy-fallback.sh` (cases 7, 7b, 12, 16, 17), `spl-review-line-check.func.sh`, `spl-review-line-check.tst.sh` case 8b, `csi-spl-orc/src/bash/tests/spl-review-go.tst.sh` case 38, rounds rulebook 2.7.2 | done (SPL-6757); red control `AGY_FB_RED=1` (the old review exclusion planted back) -> 17 checks of cases 7-17 fail |
+| F5 | switch it on | cnf `enabled: true`, the `{dev,prd}.env.json` render | done (owner msg `511002e0`, SPL-6757); case 19; red control `AGY_FB_RED=cnf` (a copy set `false`) -> case 19 fails |

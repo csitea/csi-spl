@@ -17,6 +17,11 @@
 #      gone journal file both read the store -> OK; control: chunks holding the
 #      test only in tool output -> MISSING; a gone file outside a vibe store
 #      is still refused
+#   8b. an agy fallback seat (spec 184 section 10, SPL-6757; owner msg
+#      d3d760e2): a-218, registered agy, names claude while its
+#      lifetime/agy-fallback.json says effective_vendor claude -> SYNTAX OK;
+#      RED CONTROLS no record, a record with no model, a record that says
+#      agy, and grok on that seat -> SYNTAX FAIL; control: agy stays valid
 #   7. agy transcripts: `args.CommandLine` of a `run_command` tool call, JSON-
 #      quoted in transcript.jsonl, plain in transcript_full.jsonl -> OK;
 #      control: the test only in tool output, or another tool -> MISSING
@@ -233,6 +238,26 @@ done
 [[ $bad -eq 0 ]] && pass "8. malformed (short sha, ids differ, vendor not the id's, a retired registry row of another vendor, no test, no read:) -> SYNTAX FAIL, rc 1" || fail "8. malformed"
 out="$(syn "$(line "bash $TST" "$J")")"; rc=$?
 [[ $rc -eq 0 && "$out" == *"OK 1 of 1"* ]] && pass "8. a log on this box is still read with REVIEW_LINE_SYNTAX=1" || fail "8. local (rc $rc: $out)"
+# 8b. an agy fallback seat names claude
+L8B="review: a-218@box-b claude PASS $SHA $R | log: a-218@box-b:/r/transcript.jsonl"
+out="$(syn "$L8B")"; rc=$?
+[[ $rc -eq 1 && "$out" == *"vendor 'claude' is not a-218's (agy)"* ]] \
+  && pass "8b. RED CONTROL: no fallback record, a-218 claude -> SYNTAX FAIL" || fail "8b. no record (rc $rc: $out)"
+mkdir -p "$T/a-218/lifetime"
+printf '{"model":"","effective_vendor":"agy","review":true}\n' >"$T/a-218/lifetime/agy-fallback.json"
+out="$(syn "$L8B")"; rc=$?
+[[ $rc -eq 1 && "$out" == "SYNTAX FAIL"* ]] && pass "8b. RED CONTROL: a record on agy's default -> SYNTAX FAIL" || fail "8b. default record (rc $rc: $out)"
+printf '{"model":"gpt-oss-120b-medium","effective_vendor":"agy","review":true}\n' >"$T/a-218/lifetime/agy-fallback.json"
+out="$(syn "$L8B")"; rc=$?
+[[ $rc -eq 1 && "$out" == "SYNTAX FAIL"* ]] && pass "8b. RED CONTROL: a record on a non-claude alternative -> SYNTAX FAIL" || fail "8b. gpt record (rc $rc: $out)"
+printf '{"model":"claude-sonnet-5-5-high","effective_vendor":"claude","review":true}\n' >"$T/a-218/lifetime/agy-fallback.json"
+out="$(syn "$L8B")"; rc=$?
+[[ $rc -eq 0 && "$out" == *"SYNTAX OK"* ]] && pass "8b. a-218 on claude-sonnet-5-5-high (its record) names claude -> SYNTAX OK (owner d3d760e2)" || fail "8b. fallback (rc $rc: $out)"
+out="$(syn "review: a-218@box-b grok PASS $SHA $R | log: a-218@box-b:/r/transcript.jsonl")"; rc=$?
+[[ $rc -eq 1 && "$out" == "SYNTAX FAIL"* ]] && pass "8b. RED CONTROL: the same seat naming grok -> SYNTAX FAIL" || fail "8b. grok (rc $rc: $out)"
+out="$(syn "review: a-218@box-b agy PASS $SHA $R | log: a-218@box-b:/r/transcript.jsonl")"; rc=$?
+[[ $rc -eq 0 && "$out" == *"SYNTAX OK"* ]] && pass "8b. control: the seat's own letter (agy) stays valid (a line written before a restart onto claude)" || fail "8b. agy on claude (rc $rc: $out)"
+rm -rf "$T/a-218"
 
 # 9. a log only its owner can read (bug round 5 row 01) -------------------------
 # Stubs: getent names other-user with the locked dir as home; sudo logs its

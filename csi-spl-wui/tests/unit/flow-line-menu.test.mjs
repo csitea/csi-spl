@@ -21,8 +21,16 @@ describe('useFlowLineMenu', () => {
   })
   it('FlowList takes its menu from the composable, its template unchanged', () => {
     const list = src('src/components/FlowList.vue')
-    assert.match(list, /useFlowLineMenu\(\{ flow, listEl, stack, isLine, lineSummary, openLine, openKey \}\)/)
+    assert.match(list, /useFlowLineMenu\(\{ flow, listEl, stack, isLine, lineSummary, openLine, openPlace, openKey \}\)/)
     assert.match(list, /@menu="onMenu"[\s\S]*@press="onPress"[\s\S]*@keydown="onKey"/)
     assert.match(list, /@choose="onMenuChoose"/)
+  })
+  /* SPL-6781: Enter on a topic line opens it in its place, caught before the shared list's own Enter */
+  it('Enter is caught on the list\'s parent and runs the place action; a menu open lets it be', () => {
+    const list = src('src/components/FlowList.vue')
+    assert.match(list, /ref="scrollEl"[^>]*@keydown\.capture="onEnter"/)
+    assert.match(menu, /flowEnterOpen\(\(\) => \(menu\.row \|\| !flow\.activeKey \? null : entryOf\(flow\.activeKey\)\)/)
+    assert.match(menu, /ev\.preventDefault\(\)\s*ev\.stopPropagation\(\)\s*void runLine\(row, 'place'\)/)
+    assert.match(menu, /if \(id === 'place'\) return openPlace\(line\)/)
   })
 })

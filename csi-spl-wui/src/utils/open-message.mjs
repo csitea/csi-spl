@@ -235,6 +235,7 @@ export function markOpened(msgId, {
  *
  * @param {string | Record<string, any>} ref a msg_id, or the row (Flow entry, search hit)
  * @param {{ self: string, api: any, router: any, localePath: (p: string) => string, replace?: boolean,
+ *           showPlace?: boolean, topicLevel?: boolean, newestLast?: boolean (passed to openSection),
  *           openSection?: (msg: any, deps: any) => Promise<boolean>, mark?: (id: string) => void }} deps
  * @returns {Promise<{ ok: true, kind: string, msgId: string } | { ok: false, reason: string, msgId: string }>}
  */

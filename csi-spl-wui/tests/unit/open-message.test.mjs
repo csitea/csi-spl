@@ -193,6 +193,18 @@ test('openMessage with the row: no hub lookup, the place opened, the message mar
   assert.deepEqual(marked, [MSG])
 })
 
+/* SPL-6781: a Flow line's Open in channels view passes the card menu's flags to the section open */
+test('openMessage hands showPlace, topicLevel and newestLast to openSection', async () => {
+  const reply = { msg_id: MSG, task_id: TASK, channel: 'lobby' }
+  const api = fakeApi({ info: { task_id: TASK, channel: 'lobby' }, rows: [reply] })
+  const seen = []
+  await openMessage(MSG, {
+    self: 'HUM-1', api, router: fakeRouter(), localePath: (p) => p, showPlace: true, topicLevel: true, newestLast: true,
+    openSection: async (msg, deps) => { seen.push([deps.showPlace, deps.topicLevel, deps.newestLast]); return true }, mark: () => {},
+  })
+  assert.deepEqual(seen, [[true, true, true]])
+})
+
 test('openMessage with a bare id: resolves first, then opens', async () => {
   const reply = { msg_id: MSG, task_id: TASK, channel: 'lobby' }
   const api = fakeApi({ info: { task_id: TASK, channel: 'lobby' }, rows: [reply] })

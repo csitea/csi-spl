@@ -10,6 +10,7 @@
  */
 
 import { flowText } from './flow-entries.mjs'
+import { mayBeIssueTopic } from './parent-section.mjs'
 
 /** The strongest kind first (contract 2.1): a line shows its strongest event. */
 export const FLOW_LINE_RANK = Object.freeze(['blocked', 'ready', 'mention', 'poke', 'dm', 'reply'])
@@ -230,8 +231,23 @@ export function flowLineMark(line) {
 }
 
 /**
+ * The place a topic line's message lives (SPL-6781, owner t1 4e4dc104 msg
+ * 74ab7b3a): 'channel', 'dm' (a line with no channel), 'issue' (an issue's
+ * discussion, parent-section.mjs mayBeIssueTopic); '' for a release line.
+ * The same kinds as parent-section.mjs parentKindOf, so the item reads as
+ * the card menu's (msg-menu.mjs parentLabelKey).
+ * @returns {'channel' | 'dm' | 'issue' | ''}
+ */
+export function flowLinePlace(line) {
+  if (!line || line.kind === 'release' || !line.task_id) return ''
+  if (!line.channel) return 'dm'
+  return mayBeIssueTopic(line) ? 'issue' : 'channel'
+}
+
+/**
  * The ids of the actions (msg-shortcuts.mjs FLOW_LINE_ACTIONS) a line
- * offers, in that table's order: Open discussion on a topic line, Open issue
+ * offers, in that table's order: Open in channels view (the card menu's
+ * place jump, SPL-6781) and Open discussion on a topic line, Open issue
  * when the topic has one, Open release log on a release line, Copy link and
  * Copy text on every line, Mark read while it is unread.
  */
@@ -240,7 +256,7 @@ export function flowLineOffered(line) {
   const out = []
   if (line.kind === 'release') out.push('release')
   else {
-    out.push('open')
+    out.push('place', 'open')
     if (line.issue > 0) out.push('issue')
   }
   out.push('copy', 'copy-text')

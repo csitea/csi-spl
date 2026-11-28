@@ -7,9 +7,10 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  FLOW_LINE_GLYPH, MOCK_RELEASES, flowByNewest, flowLineKey, flowLineMark, flowLineOffered, flowLineTarget,
+  FLOW_LINE_GLYPH, MOCK_RELEASES, flowByNewest, flowLineKey, flowLineMark, flowLineOffered, flowLinePlace, flowLineTarget,
   foldFlowEvents, foldReleases, mergeFlowLines, parseFlowLine, parseFlowLines, refreshFlowLines, utcDay,
 } from '../../src/utils/flow-fold.mjs'
+import { msgMenuItems, parentLabelKey } from '../../src/utils/msg-menu.mjs'
 
 const T = 'aaaaaaaa-0000-4000-8000-000000000001'
 const T2 = 'aaaaaaaa-0000-4000-8000-000000000002'
@@ -102,9 +103,30 @@ describe('where a line opens and what it marks (spec 130 sections 2.4, 2.5)', ()
   })
 
   it('the menu offers what the line points to', () => {
-    assert.deepEqual(flowLineOffered(topic), ['open', 'issue', 'copy', 'copy-text'])
-    assert.deepEqual(flowLineOffered(blockedNoIssue), ['open', 'copy', 'copy-text'])
+    assert.deepEqual(flowLineOffered(topic), ['place', 'open', 'issue', 'copy', 'copy-text'])
+    assert.deepEqual(flowLineOffered(blockedNoIssue), ['place', 'open', 'copy', 'copy-text'])
     assert.deepEqual(flowLineOffered({ ...rel, unread: true }), ['release', 'copy', 'copy-text', 'read'])
+  })
+
+  /* SPL-6781 (owner t1 4e4dc104 msgs 74ab7b3a): a message line's Open in channels view, worded as the card's */
+  it('a topic line names its place; the menu label is the card menu\'s', () => {
+    const ch = parseFlowLine({ kind: 'reply', at: '2026-10-11T16:40:00Z', task_id: T, msg_id: 'm5', channel: 'lobby' })
+    const dm = parseFlowLine({ kind: 'dm', at: '2026-10-11T16:40:00Z', task_id: T, msg_id: 'm5' })
+    const iss = parseFlowLine({ kind: 'blocked', at: '2026-10-11T16:40:00Z', task_id: T, msg_id: 'm5', channel: '#issues', issue: 7 })
+    assert.equal(flowLinePlace(ch), 'channel')
+    assert.equal(flowLinePlace(dm), 'dm')
+    assert.equal(flowLinePlace(iss), 'issue')
+    assert.equal(flowLinePlace(rel), '')
+    assert.equal(flowLinePlace(null), '')
+    assert.equal(parentLabelKey(flowLinePlace(ch)), 'feed.msg_menu.open_in_channels')
+    assert.equal(parentLabelKey(flowLinePlace(dm)), 'feed.msg_menu.open_in_dm')
+    assert.equal(parentLabelKey(flowLinePlace(iss)), 'feed.msg_menu.open_parent')
+    /* the same words as the card's item for the same place */
+    for (const kind of ['channel', 'dm', 'issue']) {
+      const card = msgMenuItems({ parent: true, parentKind: kind }).find((i) => i.id === 'parent')
+      assert.equal(card.labelKey, parentLabelKey(kind), kind)
+    }
+    assert.ok(!flowLineOffered(rel).includes('place'), 'a release line has no place')
   })
 })
 

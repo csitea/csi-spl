@@ -9,7 +9,8 @@
  */
 import type { Ref } from 'vue'
 import type { FlowEntry } from '~/utils/flow-entries.mjs'
-import { flowLineOffered, flowLineTarget } from '~/utils/flow-fold.mjs'
+import { flowLineOffered, flowLinePlace, flowLineTarget } from '~/utils/flow-fold.mjs'
+import { parentLabelKey } from '~/utils/msg-menu.mjs'
 import type { FlowLine } from '~/utils/flow-fold.mjs'
 import { FLOW_LINE_ACTIONS, flowShortcutFor, flowShortcutHint, flowShortcutItem } from '~/utils/msg-shortcuts.mjs'
 import { useMsgShortcutsHelp, useMsgShortcutsOn } from '~/composables/useMsgShortcuts'
@@ -29,6 +30,8 @@ export type FlowLineMenuOptions = {
   isLine: (r: FlowRow | null | undefined) => r is FlowLine
   lineSummary: (l: FlowLine) => string
   openLine: (line: FlowLine, to: 'message' | 'issue' | 'release') => Promise<void>
+  /** SPL-6781: the line's message in its place, as the card menu's Open in channels view */
+  openPlace: (line: FlowLine) => Promise<void>
   openKey: (key: string) => Promise<void>
 }
 
@@ -44,8 +47,10 @@ function flowMenuView(menu: MenuState, isLine: FlowLineMenuOptions['isLine'], fl
     if (!line) return MENU_ITEMS
     /* another member's line: Mark read would act as them (spec 130 section 3.1) */
     const offered = flowLineOffered(line).filter((id: string) => !(flow.viewing && id === 'read'))
+    /* SPL-6781: the place item reads as the card menu's (Open in channels view / direct msg view) */
+    const place = parentLabelKey(flowLinePlace(line))
     return FLOW_LINE_ACTIONS.filter((a) => offered.includes(a.id))
-      .map((a) => ({ id: a.id, icon: a.icon, labelKey: a.labelKey, keyHint: flowShortcutHint(a.id) }))
+      .map((a) => ({ id: a.id, icon: a.icon, labelKey: a.id === 'place' ? place : a.labelKey, keyHint: flowShortcutHint(a.id) }))
   })
   /* the AI actions act on a topic line's topic (aiSubject 'topic'); a release line has none */
   const menuAi = computed(() => {
@@ -84,9 +89,10 @@ function useRowLongPress(entryOf: (key: string) => FlowRow | null, openMenuAt: (
 
 /** Run one action of a folded line (its menu entry or its Shift key). */
 function flowLineRunner(o: FlowLineMenuOptions, aiList: ReturnType<typeof useAiListRun>, aiError: Ref<string>) {
-  const { flow, lineSummary, openLine } = o
+  const { flow, lineSummary, openLine, openPlace } = o
   const localePath = useLocalePath()
   return async function runLine(line: FlowLine, id: string) {
+    if (id === 'place') return openPlace(line)
     if (id === 'open') return openLine(line, 'message')
     if (id === 'issue') return openLine(line, 'issue')
     if (id === 'release') return openLine(line, 'release')
@@ -101,6 +107,24 @@ function flowLineRunner(o: FlowLineMenuOptions, aiList: ReturnType<typeof useAiL
       flow.markOpened(line.key)
       aiError.value = await aiList.runTopic(id, line.task_id)
     }
+  }
+}
+
+/**
+ * SPL-6781 (owner t1 4e4dc104 msgs 22c8a872, ade11b0e): Enter on the
+ * selected topic line opens it in its place, as Shift+O does; the list's own
+ * Enter (SideHitList `open`, a click's open) is stopped before it. Bound on
+ * the list's parent in the capture phase; `selected` is null while a menu is open.
+ */
+function flowEnterOpen(selected: () => FlowRow | null, isLine: FlowLineMenuOptions['isLine'], runLine: (line: FlowLine, id: string) => Promise<unknown>) {
+  return function onEnter(ev: KeyboardEvent) {
+    if (ev.key !== 'Enter' || ev.shiftKey || ev.ctrlKey || ev.metaKey || ev.altKey || ev.isComposing || ev.repeat) return
+    if ((ev.target as HTMLElement | null)?.getAttribute?.('role') !== 'listbox') return
+    const row = selected()
+    if (!row || !isLine(row) || !flowLineOffered(row).includes('place')) return
+    ev.preventDefault()
+    ev.stopPropagation()
+    void runLine(row, 'place')
   }
 }
 
@@ -156,6 +180,8 @@ export function useFlowLineMenu(o: FlowLineMenuOptions) {
     if (id) void runLine(row, id)
   }
 
+  const onEnter = flowEnterOpen(() => (menu.row || !flow.activeKey ? null : entryOf(flow.activeKey)), isLine, runLine)
+
   async function onMenuChoose(id: string) {
     const row = menu.row
     menu.row = null
@@ -168,5 +194,5 @@ export function useFlowLineMenu(o: FlowLineMenuOptions) {
     }
   }
 
-  return { menu, menuLine, menuItems, menuAi, aiError, entryOf, longPress, onMenu, onPress, onKey, onMenuChoose }
+  return { menu, menuLine, menuItems, menuAi, aiError, entryOf, longPress, onMenu, onPress, onKey, onEnter, onMenuChoose }
 }

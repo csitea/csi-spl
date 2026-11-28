@@ -40,4 +40,23 @@ declare module '~/utils/operator-console.mjs' {
   export function mockOperatorCreate(body?: Record<string, unknown>, store?: Storage | null, now?: string): Record<string, unknown>
   export function mockOperatorPatch(id: string, patch?: Record<string, unknown>, store?: Storage | null, now?: string): { workspace: Record<string, unknown> }
   export function mockOperatorArchive(id: string, store?: Storage | null, now?: string): { workspace: Record<string, unknown> }
+
+  export const OPERATOR_MOCK_READINESS_KEY: string
+  export const READINESS_STEPS: readonly ['invite', 'host', 'docs', 'pin', 'seats', 'first_answer']
+  export interface OperatorReadinessStep {
+    step: string
+    u: string
+    state: string
+    detail: string
+    at: string
+    row: string
+  }
+  export interface OperatorReadiness {
+    workspace: string
+    readAt: string
+    steps: OperatorReadinessStep[]
+  }
+  export function normalizeOperatorReadiness(body: unknown): OperatorReadiness
+  export function readinessStuck(step: { step?: string, state?: string } | null | undefined): boolean
+  export function mockOperatorReadiness(id: string, store?: Storage | null): Record<string, unknown>
 }

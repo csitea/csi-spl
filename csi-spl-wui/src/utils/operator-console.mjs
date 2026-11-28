@@ -222,3 +222,122 @@ export function mockOperatorArchive(id, store = browserStore(), now = new Date()
   mockWrite(store, rows.map((w) => (w.id === id ? next : w)))
   return { workspace: next }
 }
+
+/** Spec 158 V2: the six readiness steps, in the hub's order. */
+export const READINESS_STEPS = Object.freeze(['invite', 'host', 'docs', 'pin', 'seats', 'first_answer'])
+
+/** A step is done only in these states. Any other state, and an unknown name, is stuck. */
+const READINESS_DONE = Object.freeze({
+  invite: Object.freeze(['accepted', 'sent']),
+  host: Object.freeze(['ready']),
+  docs: Object.freeze(['ok']),
+  pin: Object.freeze(['ok', 'no_post']),
+  seats: Object.freeze(['seated']),
+  first_answer: Object.freeze(['answered', 'no_post']),
+})
+
+/** True when the step is stuck: unknown name, or a state outside the done set. */
+export function readinessStuck(step) {
+  const name = step && typeof step === 'object' ? str(step.step) : ''
+  const done = READINESS_DONE[name]
+  if (!done) return true
+  return !done.includes(str(step.state))
+}
+
+function readinessBlank(name) {
+  return { step: name, u: '', state: 'unknown', detail: '', at: '', row: '' }
+}
+
+/** Hub GET readiness body → six steps in order. Junk, extras and a repeated name drop out. */
+export function normalizeOperatorReadiness(body) {
+  const b = body && typeof body === 'object' ? body : {}
+  const raw = Array.isArray(b.steps) ? b.steps : []
+  const byName = new Map()
+  for (const s of raw) {
+    if (!s || typeof s !== 'object') continue
+    const name = str(s.step)
+    if (!READINESS_STEPS.includes(name) || byName.has(name)) continue
+    byName.set(name, {
+      step: name,
+      u: str(s.u),
+      state: str(s.state) || 'unknown',
+      detail: str(s.detail),
+      at: str(s.at),
+      row: str(s.row),
+    })
+  }
+  return {
+    workspace: str(b.workspace),
+    readAt: str(b.read_at),
+    steps: READINESS_STEPS.map((name) => byName.get(name) || readinessBlank(name)),
+  }
+}
+
+/** The mock's per-workspace readiness (e2e writes one hub-shaped body under an id). */
+export const OPERATOR_MOCK_READINESS_KEY = 'spool.mock.operator_readiness'
+
+const READINESS_AT = '2026-10-04T12:00:00Z'
+
+function readinessStep(step, u, state, detail, row) {
+  const s = { step, u, state, detail }
+  if (row) s.row = row
+  return s
+}
+
+function readinessDone(id) {
+  return {
+    workspace: id,
+    read_at: READINESS_AT,
+    steps: [
+      readinessStep('invite', 'U2', 'accepted', 'an invited person is a member'),
+      readinessStep('host', 'U3', 'ready', ''),
+      readinessStep('docs', 'U4', 'ok', 'the docs store answers'),
+      readinessStep('pin', 'U5', 'ok', "a member post is signed, box-wui is pinned to this hub's key"),
+      readinessStep('seats', 'U6', 'seated', '1 of 1 listed desk boxes pinned here, 1 agents in the roster'),
+      readinessStep('first_answer', 'U6', 'answered', "an agent answered a member's post"),
+    ],
+  }
+}
+
+function readinessPatch(id, patch) {
+  const body = readinessDone(id)
+  body.steps = body.steps.map((s) => (patch[s.step] ? { ...s, ...patch[s.step], step: s.step } : s))
+  return body
+}
+
+function readinessDefault(id) {
+  if (id === 't1') return readinessDone(id)
+  if (id === 'acme') {
+    return readinessPatch(id, {
+      host: { u: 'U3', state: 'waiting', detail: 'no reason recorded', row: 'H3' },
+      docs: { u: 'U4', state: 'waiting', detail: 'follows the host: its bucket is applied with it' },
+    })
+  }
+  if (id === 'beta') return readinessPatch(id, { invite: { u: 'U1', state: 'not_sent', detail: 'no invite stored' } })
+  if (id === 'gamma') return readinessPatch(id, { pin: { u: 'U5', state: 'revoked', detail: 'box-wui pin is revoked' } })
+  return {
+    workspace: id,
+    read_at: READINESS_AT,
+    steps: [
+      readinessStep('invite', 'U1', 'not_sent', 'no invite stored'),
+      readinessStep('host', 'U3', 'missing', 'no tenant_hosts row'),
+      readinessStep('docs', 'U4', 'waiting', 'follows the host: its bucket is applied with it'),
+      readinessStep('pin', 'U5', 'missing', 'no box-wui pin row'),
+      readinessStep('seats', 'U6', 'unknown', 'no fleet desk box is listed, so nothing seats this workspace', 'S2'),
+      readinessStep('first_answer', 'U6', 'no_post', 'no member post in the newest topics'),
+    ],
+  }
+}
+
+/** The mock's GET /v1/operator/workspaces/{id}/readiness, in the hub's shape. */
+export function mockOperatorReadiness(id, store = browserStore()) {
+  mockGate(store)
+  try {
+    const raw = store && typeof store.getItem === 'function' ? store.getItem(OPERATOR_MOCK_READINESS_KEY) : null
+    if (raw) {
+      const map = JSON.parse(raw)
+      if (map && typeof map === 'object' && map[id] && typeof map[id] === 'object') return map[id]
+    }
+  } catch { /* a bad override falls through to the seed */ }
+  return readinessDefault(String(id || ''))
+}

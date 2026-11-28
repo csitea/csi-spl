@@ -7,7 +7,9 @@
      show only to a holder of hours.read (T015, on T008 / T009:
      CalendarHoursTeam, CalendarHoursDownload). T013: [Approve N
      days] in Mine's banner, Approve week (closed days only) and a returned
-     period's Resubmit. Its own lazy chunk. -->
+     period's Resubmit. Its own lazy chunk.
+     T086 (spec 107 E6, owner Q33 = A): under the title, the workspace the
+     hours go to, the session's active one. -->
 <template>
   <section class="hours-panel" data-test="hours-panel" :data-tab="tab" :data-state="hours.state.value">
     <header class="hours-panel__head">
@@ -22,6 +24,7 @@
         @click="emit('close')"
       ><UiIcon name="x" :size="16" /></button>
     </header>
+    <p v-if="workspace.label" class="hours-panel__ws muted" data-test="hours-panel-workspace" :data-workspace="workspace.id">{{ t('hours_cal.workspace_to', { name: workspace.label }) }}</p>
     <div v-if="tabs.length > 1" class="hours-panel__tabs" role="tablist" :aria-label="t('hours_cal.panel_title')">
       <button
         v-for="id in tabs"
@@ -96,11 +99,17 @@ import { hoursBanner, hoursFreezeText, hoursHhmm, hoursLineState, hoursShowsLine
 import { hoursApproveEntries, hoursOpenCount } from '~/utils/hours-mine.mjs'
 import { useCalendarHours, useHoursWrite } from '~/composables/useCalendarHours'
 import { useAccessStore } from '~/stores/access'
+import { useSessionStore } from '~/stores/session'
+import { fixedTenantOption } from '~/utils/tenant-fixed.mjs'
 
 const props = defineProps<{ focus: string, today: string, closable?: boolean }>()
 const emit = defineEmits<{ 'open-day': [day: string], close: [] }>()
 const { t } = useI18n({ useScope: 'global' })
 const access = useAccessStore()
+const session = useSessionStore()
+const api = useSpoolApi()
+/* T086: the workspace the hours go to, the session's active one */
+const workspace = computed(() => fixedTenantOption(session.claims, api.tenant))
 
 /* the period holding the shown day: one answer */
 const hours = useCalendarHours(() => ({ first: props.focus, last: props.focus }), () => props.today)
@@ -160,6 +169,7 @@ function dayHead(iso: string) {
 .hours-panel { display: flex; flex-direction: column; min-block-size: 0; min-inline-size: 0; gap: 8px; padding: 8px 12px; }
 .hours-panel__head { display: flex; align-items: center; gap: 8px; }
 .hours-panel__title { flex: 1 1 auto; margin: 0; font-size: 1rem; }
+.hours-panel__ws { margin: 0; font-size: 0.8125rem; overflow-wrap: anywhere; }
 .hours-panel__tabs { display: flex; gap: 4px; border-block-end: 1px solid var(--color-border); }
 .hours-panel__tab {
   min-block-size: 44px;

@@ -3405,6 +3405,7 @@
     "why_blocks": "Suskaičiuota pagal jūsų veiklą:",
     "why_added": "Pridėta jūsų, neišmatuota programoje.",
     "no_activity": "Nėra veiklos",
+    "workspace_to": "Valandos registruojamos darbo erdvėje {name}",
     "why_no_activity": "Iš anksto užpildyta jūsų vidutinėmis dienos valandomis: programėlėje veiklos nėra. Įskaitoma tik jums patvirtinus.",
     "why_suggested": "Pasiūlyta: {t}",
     "note_add": "Pridėti pastabą",

@@ -232,3 +232,35 @@ func TestTeamHoursNoLeak(t *testing.T) {
 		t.Fatalf("bad period: %d", code)
 	}
 }
+
+// Spec 107 23.4 item 4, E6 (T086, owner Q33 = A): one person, biz owner in
+// workspace A and developer in workspace B, reads B's team hours with B
+// active -> 403 hours.read: A's role never carries over to B. CONTROL: in A
+// the same person reads 200. RED CONTROL: with hours.read granted to B's
+// developer role (a fresh env, so no role table is cached before the grant)
+// the same read is 200, so the 403 is B's role, not a broken route.
+func TestTeamHoursRoleIsPerWorkspace(t *testing.T) {
+	abEnv := func(grantB bool) (e *env, a, b, hum string) {
+		e, a = hoursEnv(t)
+		b, _ = e.tenant()
+		if grantB {
+			yes := true
+			if err := e.st.(store.RoleGrants).SetRoleCells(context.Background(), b, store.AdmittedOperator,
+				[]store.RoleCell{{Action: rbac.HoursRead, Role: rbac.Developer, Granted: &yes}}, hoursNow); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return e, a, b, seatAs(t, e, a, rbac.BizOwner, b, rbac.Developer)
+	}
+	e, a, b, hum := abEnv(false)
+	if code, out := call(t, e, b, http.MethodGet, "/v1/hours", hum, nil); code != http.StatusForbidden || out["permission"] != rbac.HoursRead {
+		t.Fatalf("A's biz owner as B's developer, B active: %d %v, want 403 hours.read", code, out)
+	}
+	if m := teamMember(teamHours(t, e, a, hum, ""), hum); m == nil {
+		t.Fatalf("CONTROL: in A the biz owner reads no row of their own")
+	}
+	e, _, b, hum = abEnv(true)
+	if code, out := call(t, e, b, http.MethodGet, "/v1/hours", hum, nil); code != http.StatusOK {
+		t.Fatalf("RED CONTROL: hours.read granted to B's developer: %d %v, want 200", code, out)
+	}
+}

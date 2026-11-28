@@ -3405,6 +3405,7 @@
     "why_blocks": "Etkinliğinden şu saatlerde sayıldı:",
     "why_added": "Senin eklediğin, uygulamada ölçülmedi.",
     "no_activity": "Etkinlik yok",
+    "workspace_to": "Saatler {name} çalışma alanına yazılır",
     "why_no_activity": "Günlük ortalama saatlerinle önceden dolduruldu: uygulamada etkinlik yok. Yalnızca onayladıktan sonra sayılır.",
     "why_suggested": "Önerilen: {t}",
     "note_add": "Not ekle",

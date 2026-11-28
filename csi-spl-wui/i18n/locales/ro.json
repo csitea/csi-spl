@@ -3405,6 +3405,7 @@
     "why_blocks": "Calculat din activitatea ta la:",
     "why_added": "Adăugat de tine, nemăsurat în aplicație.",
     "no_activity": "Nicio activitate",
+    "workspace_to": "Orele se înregistrează în {name}",
     "why_no_activity": "Precompletat cu media ta de ore pe zi: nicio activitate în aplicație. Se ia în calcul doar după ce îl aprobi.",
     "why_suggested": "Sugerat: {t}",
     "note_add": "Adaugă o notă",

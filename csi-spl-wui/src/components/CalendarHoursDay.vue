@@ -21,9 +21,12 @@
      warning line; the entry is kept, nothing is refused.
      T082 (spec 107 E2, owner Q31 = A): a row prefilled at the member's
      allocation on a day with no activity is marked "No activity"; it counts
-     once approved, like any suggestion. -->
+     once approved, like any suggestion.
+     T086 (spec 107 E6, owner Q33 = A): the first line names the workspace
+     the hours go to, the session's active one (the hub books there). -->
 <template>
   <div class="hours-day" data-test="hours-day" :data-day="day" :data-state="state" :data-period="periodState" :data-editable="editable ? 'true' : 'false'">
+    <p v-if="workspace.label" class="hours-day__ws muted" data-test="hours-day-workspace" :data-workspace="workspace.id">{{ t('hours_cal.workspace_to', { name: workspace.label }) }}</p>
     <div v-if="banner" class="hours-day__banner" data-test="hours-day-banner" :data-open="banner.openDays.length">
       <span>{{ bannerText }}</span>
       <button
@@ -223,10 +226,12 @@ import {
 } from '~/utils/hours-mine.mjs'
 import { isoDateTimeIn } from '~/utils/date-iso-zone.mjs'
 import { hoursNormOf, hoursOverNorm } from '~/utils/hours-norm.mjs'
+import { fixedTenantOption } from '~/utils/tenant-fixed.mjs'
 import { useHoursWrite } from '~/composables/useCalendarHours'
 import type { HoursBody, HoursDay, HoursRow } from '~/composables/useCalendarHours'
 import { useChannelStore } from '~/stores/channel'
 import { useViewerStore } from '~/stores/viewer'
+import { useSessionStore } from '~/stores/session'
 
 const props = defineProps<{
   day: string
@@ -243,6 +248,10 @@ const { t } = useI18n({ useScope: 'global' })
 const localePath = useLocalePath()
 const viewer = useViewerStore()
 const channel = useChannelStore()
+const session = useSessionStore()
+const api = useSpoolApi()
+/* T086: the workspace the hours go to (GET / PUT /v1/me/hours carry none: the hub takes the active one) */
+const workspace = computed(() => fixedTenantOption(session.claims, api.tenant))
 
 /* the answer of the last write shows at once; the host's re-read (on
    HOURS_CHANGED_EVENT) replaces it */
@@ -394,6 +403,7 @@ async function saveAdd() {
 
 <style scoped>
 .hours-day { display: flex; flex-direction: column; gap: 10px; min-inline-size: 0; }
+.hours-day__ws { margin: 0; font-size: 0.8125rem; overflow-wrap: anywhere; }
 .hours-day__banner,
 .hours-day__note,
 .hours-day__undo {

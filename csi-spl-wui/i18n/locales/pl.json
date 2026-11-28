@@ -3405,6 +3405,7 @@
     "why_blocks": "Policzone z Twojej aktywności w godzinach:",
     "why_added": "Dodane przez Ciebie, niezmierzone w aplikacji.",
     "no_activity": "Brak aktywności",
+    "workspace_to": "Godziny trafiają do {name}",
     "why_no_activity": "Wypełnione z góry Twoją średnią liczbą godzin dziennie: brak aktywności w aplikacji. Liczy się dopiero po Twoim zatwierdzeniu.",
     "why_suggested": "Sugerowane: {t}",
     "note_add": "Dodaj notatkę",

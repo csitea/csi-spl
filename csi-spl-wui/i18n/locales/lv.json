@@ -3405,6 +3405,7 @@
     "why_blocks": "Aprēķināts no jūsu aktivitātes:",
     "why_added": "Pievienojāt jūs, lietotnē nav mērīts.",
     "no_activity": "Nav aktivitātes",
+    "workspace_to": "Stundas tiek reģistrētas darbvietā {name}",
     "why_no_activity": "Iepriekš aizpildīts ar jūsu vidējām stundām dienā: lietotnē nav aktivitātes. Tiek ieskaitīts tikai pēc jūsu apstiprinājuma.",
     "why_suggested": "Ieteikts: {t}",
     "note_add": "Pievienot piezīmi",

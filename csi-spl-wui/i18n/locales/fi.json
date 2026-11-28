@@ -3405,6 +3405,7 @@
     "why_blocks": "Laskettu toiminnastasi aikoina:",
     "why_added": "Itse lisätty, ei mitattu sovelluksessa.",
     "no_activity": "Ei toimintaa",
+    "workspace_to": "Tunnit kirjataan työtilaan {name}",
     "why_no_activity": "Esitäytetty keskimääräisillä päivätunneillasi: sovelluksessa ei toimintaa. Lasketaan vasta, kun hyväksyt sen.",
     "why_suggested": "Ehdotettu: {t}",
     "note_add": "Lisää huomautus",

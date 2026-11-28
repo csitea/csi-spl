@@ -23,7 +23,18 @@
      SPL-5745 (spec 162 F5): a transport drop coded net.offline or
      net.resumed (composables/errorJournal.mjs) is the network going away,
      not the screen failing: its row says Network and reads muted. A drop
-     while online and awake (net.unreachable) stays an error row. -->
+     while online and awake (net.unreachable) stays an error row.
+
+     Spec 162 B8 (E3, E6; SPL-6766): a switch Mine | Workspace | System above
+     the table (utils/event-log-scope.mjs). Workspace for the workspace's
+     owner or an admin (monitoringStaff), System for an admin of the
+     operator workspace (useOperatorPane().visible); with neither, no switch.
+     The choice is ?log=workspace|system; a reader not allowed it reads Mine,
+     and the hub's 403 is the real gate. The two logs show when, kind, level,
+     actor, message and origin; select and Delete selected work there too,
+     Clear log stays Mine's. Origin links a topic, an issue or a message's
+     topic (utils/event-origin.mjs); a Mine row's route links the same way
+     when it names a topic or an issue, a component is plain text. -->
 <template>
   <div class="monitoring-events" data-test="events-page">
     <!-- a desktop's Clear log sits in the Monitoring header row, top right,
@@ -48,7 +59,7 @@
           @click="clearFilters"
         >{{ t('issues.filter_clear') }}</button>
         <button
-          v-if="signedIn && rows.length && !phone && !bulkOn"
+          v-if="signedIn && scope === 'mine' && rows.length && !phone && !bulkOn"
           type="button"
           class="btn"
           data-test="events-clear"
@@ -58,6 +69,18 @@
       </Teleport>
     </ClientOnly>
     <div class="events-body">
+      <div v-if="signedIn && scopes.length > 1" class="events-scopes" role="group" :aria-label="t('events.scope_label')" data-test="events-scopes">
+        <button
+          v-for="s in scopes"
+          :key="s"
+          type="button"
+          class="events-scope"
+          :class="{ 'events-scope--on': scope === s }"
+          :aria-pressed="scope === s ? 'true' : 'false'"
+          :data-test="'events-scope-' + s"
+          @click="pickScope(s)"
+        >{{ t('events.scope.' + s) }}</button>
+      </div>
       <p v-if="session.state === 'loading'" class="muted" data-test="events-loading">{{ t('common.loading') }}</p>
       <p v-else-if="!signedIn" class="muted" data-test="events-signed-out">{{ t('events.signed_out') }}</p>
       <p v-else-if="loadError" class="events-error" role="alert" data-test="events-error">{{ t(loadError) }}</p>
@@ -106,8 +129,8 @@
               <th class="events-check-h" />
             </template>
           </SheetHead>
-          <tbody>
-            <tr v-for="r in view" :id="r.id > 0 ? String(r.id) : undefined" :key="r.id" data-test="events-row" :class="{ 'events-row--focus': route.hash === '#' + r.id, 'events-row--network': isNetworkEventCode(r.code) }">
+          <tbody v-if="scope === 'mine'">
+            <tr v-for="r in mineView" :id="r.id > 0 ? String(r.id) : undefined" :key="r.id" data-test="events-row" :class="{ 'events-row--focus': route.hash === '#' + r.id, 'events-row--network': isNetworkEventCode(r.code) }">
               <td class="events-check" :data-label="t('events.col_select')">
                 <input
                   type="checkbox"
@@ -125,7 +148,27 @@
               <td :data-label="t('events.col_request')" data-test="events-request"><code v-if="eventRequestText(r)" dir="ltr" :title="r.origin || undefined">{{ eventRequestText(r) }}</code></td>
               <td :data-label="t('events.col_code')" data-test="events-code"><span class="events-code"><span v-if="isNetworkEventCode(r.code)" class="events-network" data-test="events-network" :title="t('events.network_hint')">{{ t('events.network') }}</span><code v-if="r.code" dir="ltr">{{ r.code }}</code><code v-if="r.name" dir="ltr" class="events-code__name">{{ r.name }}</code></span></td>
               <td :data-label="t('events.col_message')" data-test="events-message">{{ r.message }}</td>
-              <td :data-label="t('events.col_route')"><code dir="ltr">{{ r.route }}</code></td>
+              <td :data-label="t('events.col_route')" data-test="events-route"><NuxtLink v-if="mineOrigin(r).to" :to="localePath(mineOrigin(r).to)" data-test="events-origin-link"><code dir="ltr">{{ r.route }}</code></NuxtLink><code v-else dir="ltr">{{ r.route }}</code></td>
+            </tr>
+          </tbody>
+          <tbody v-else>
+            <tr v-for="r in logView" :id="String(r.id)" :key="r.id" data-test="events-row" :class="{ 'events-row--focus': route.hash === '#' + r.id, ['events-row--' + r.level]: r.level === 'warn' || r.level === 'error' }">
+              <td class="events-check" :data-label="t('events.col_select')">
+                <input
+                  type="checkbox"
+                  class="events-check__box"
+                  data-test="events-row-check"
+                  :checked="selSet.has(String(r.id))"
+                  :aria-label="t('events.select_row', { id: String(r.id) })"
+                  @click="onCheck(r, $event)"
+                >
+              </td>
+              <td dir="ltr" :data-label="t('events.col_when')"><time :datetime="utcOf(r) || undefined" :title="utcOf(r) || undefined" data-test="events-when">{{ whenOf(r) }}</time></td>
+              <td :data-label="t('events.col_kind')" data-test="events-kind"><span :title="r.kind">{{ kindLabel(r.kind) }}</span></td>
+              <td :data-label="t('events.col_level')" data-test="events-level">{{ levelLabel(r.level) }}</td>
+              <td :data-label="t('events.col_actor')"><code dir="ltr">{{ r.actor }}</code></td>
+              <td :data-label="t('events.col_message')" data-test="events-message">{{ r.message }}</td>
+              <td :data-label="t('events.col_origin')" data-test="events-origin"><template v-if="logOrigin(r).ref"><NuxtLink v-if="logOrigin(r).to" :to="localePath(logOrigin(r).to)" :title="t('events.origin_kind.' + logOrigin(r).kind)" data-test="events-origin-link"><code dir="ltr">{{ logOrigin(r).ref }}</code></NuxtLink><code v-else dir="ltr" :title="t('events.origin_kind.' + logOrigin(r).kind)">{{ logOrigin(r).ref }}</code></template></td>
             </tr>
           </tbody>
         </table>
@@ -142,10 +185,10 @@
       <!-- SPL-2093 (owner, t1 04d9c246): on a phone Clear log sits at the
            bottom centre, just above the dock; this spacer lets the last card
            scroll clear of it -->
-      <div v-if="phone && signedIn && rows.length" class="events-clear-room" aria-hidden="true" />
+      <div v-if="phone && signedIn && scope === 'mine' && rows.length" class="events-clear-room" aria-hidden="true" />
     </div>
     <PhoneDockButton
-      v-if="phone && signedIn && rows.length && !bulkOn"
+      v-if="phone && signedIn && scope === 'mine' && rows.length && !bulkOn"
       data-test="events-clear"
       :disabled="busy"
       @click="onClear"
@@ -191,6 +234,28 @@ import { isoDateTimeOffset } from '~/utils/date-iso-offset.mjs'
 import { formatIsoTs } from '~/utils/channel-feed.mjs'
 import { scrollRowToTop } from '~/utils/pane-scroll.mjs'
 import { eventRowsOf } from '~/utils/event-rows.mjs'
+import { eventOrigin, mineOrigin } from '~/utils/event-origin.mjs'
+import {
+  LOG_COLUMNS,
+  applyLogSheet,
+  emptyLogFilters,
+  emptyLogSort,
+  logFiltersActive,
+  logKindKey,
+  logLevelKey,
+  logNextBefore,
+  logPresentValues,
+  logRowsOf,
+  logScopeOf,
+  logScopeQuery,
+  logScopesFor,
+  logSortLabel,
+  nextLogSort,
+} from '~/utils/event-log-scope.mjs'
+import type { LogScope } from '~/utils/event-log-scope.mjs'
+import type { LocationQueryRaw } from 'vue-router'
+import { monitoringStaff } from '~/utils/monitoring-tabs.mjs'
+import { useSpoolApi } from '~/composables/useSpoolApi'
 import { isNetworkEventCode } from '~/utils/net-event-code.mjs'
 import { usePhone } from '~/composables/useTouchUi'
 import {
@@ -206,18 +271,33 @@ import {
 } from '~/utils/event-sheet.mjs'
 
 type EventRow = ReturnType<typeof eventRowsOf>[number]
+type LogRow = ReturnType<typeof logRowsOf>[number]
+type AnyRow = EventRow | LogRow
 type EventSort = { col: string, dir: string }
+type LogApi = {
+  getLogEvents: (scope: LogScope, q: { limit: number, before: number }) => Promise<unknown>
+  deleteLogEvents: (scope: LogScope, ids: number[]) => Promise<unknown>
+}
+type ScopeResult = { ok: boolean, data: unknown, error: string }
 
 const EVENTS_PAGE = 30
 
 const { t } = useI18n({ useScope: 'global' })
 const route = useRoute()
+const router = useRouter()
+const localePath = useLocalePath()
 const session = useSessionStore()
 const phone = usePhone()
 const client = createEventsClient({ base: useAuthBase() })
 const signedIn = computed(() => session.state === 'in')
 
-const rows = ref<EventRow[]>([])
+/* spec 162 B8: which log, from ?log= and who reads (the hub's 403 is the gate) */
+const access = useAccessStore()
+const operator = useOperatorPane()
+const scopes = computed(() => logScopesFor({ staff: monitoringStaff(access.me), operator: operator.visible }))
+const scope = computed<LogScope>(() => logScopeOf(route.query, scopes.value))
+
+const rows = ref<AnyRow[]>([])
 const nextBefore = ref(0)
 const loading = ref(false)
 const busy = ref(false)
@@ -229,26 +309,25 @@ const filters = ref<Record<string, string>>(emptyEventFilters())
 /* SPL-5276: the head and the phone's bar and sheets are the column sheet's
    (components/SheetHead.vue, SheetPhoneBar.vue), shared with Lanes */
 const phoneBar = ref<{ close: () => void } | null>(null)
-const sheetColumns = computed(() => EVENT_COLUMNS.map((c) => ({
+const sheetColumns = computed(() => (scope.value === 'mine' ? EVENT_COLUMNS : LOG_COLUMNS).map((c) => ({
   col: c.col,
   cls: 'events-col-' + c.col,
   label: t(c.key),
   kind: c.kind as 'text' | 'choice',
-  choices: c.kind === 'choice' ? choicesFor(c.col).map((v) => ({ value: v, label: v })) : undefined,
+  choices: c.kind === 'choice' ? choicesFor(c.col).map((v) => ({ value: v, label: choiceLabel(c.col, v) })) : undefined,
 })))
 
 const pinId = computed(() => {
   const hash = decodeURIComponent(String(route.hash || '').replace(/^#/, ''))
   return /^[1-9][0-9]*$/.test(hash) ? hash : ''
 })
-const view = computed(() => applyEventSheet(rows.value, {
-  sort: sort.value,
-  filters: filters.value,
-  pinId: pinId.value,
-}))
-const filtersOn = computed(() => sheetFiltersActive(filters.value))
+const sheetOpts = computed(() => ({ sort: sort.value, filters: filters.value, pinId: pinId.value }))
+const mineView = computed(() => (scope.value === 'mine' ? applyEventSheet(rows.value as EventRow[], sheetOpts.value) as EventRow[] : []))
+const logView = computed(() => (scope.value === 'mine' ? [] : applyLogSheet(rows.value as LogRow[], sheetOpts.value)))
+const view = computed<AnyRow[]>(() => (scope.value === 'mine' ? mineView.value : logView.value))
+const filtersOn = computed(() => (scope.value === 'mine' ? sheetFiltersActive(filters.value) : logFiltersActive(filters.value)))
 const sortWords = computed(() => {
-  const bits = eventSortLabel(sort.value)
+  const bits = scope.value === 'mine' ? eventSortLabel(sort.value) : logSortLabel(sort.value)
   return t('issues_mobile.sort_now', { col: t(bits.colKey), dir: t(bits.dirKey) })
 })
 
@@ -256,31 +335,52 @@ const sortWords = computed(() => {
    this workspace (Settings -> Appearance, else the browser's); the hover and
    the <time datetime> keep the exact UTC instant, ISO 8601 with Z. Spec 162
    E7: the cell carries seconds and the offset; When sorts by eventInstant. */
-function whenOf(r: EventRow) {
-  const raw = r.at || r.received_at || ''
+function rawAt(r: AnyRow) {
+  return r.at || ('received_at' in r ? r.received_at : '') || ''
+}
+function whenOf(r: AnyRow) {
+  const raw = rawAt(r)
   return isoDateTimeOffset(raw) || raw
 }
-function utcOf(r: EventRow) {
-  const raw = r.at || r.received_at || ''
+function utcOf(r: AnyRow) {
+  const raw = rawAt(r)
   return raw ? formatIsoTs(raw) : ''
 }
 
+/* a kind or a level the WUI does not know shows as written */
+function kindLabel(kind: string) {
+  const key = logKindKey(kind)
+  return key ? t(key) : kind
+}
+function levelLabel(level: string) {
+  const key = logLevelKey(level)
+  return key ? t(key) : level
+}
+function choiceLabel(col: string, v: string) {
+  if (scope.value !== 'mine' && col === 'kind') return kindLabel(v)
+  if (scope.value !== 'mine' && col === 'level') return levelLabel(v)
+  return v
+}
+function logOrigin(r: LogRow) {
+  return eventOrigin(r.origin_kind, r.origin_ref)
+}
+
 function onHeaderSort(col: string) {
-  sort.value = nextEventSort(col, sort.value)
+  sort.value = scope.value === 'mine' ? nextEventSort(col, sort.value) : nextLogSort(col, sort.value)
 }
 function onFilter(col: string, value: string) {
   filters.value = { ...filters.value, [col]: value }
 }
 function clearFilters() {
-  filters.value = emptyEventFilters()
+  filters.value = scope.value === 'mine' ? emptyEventFilters() : emptyLogFilters()
 }
 function resetSheet() {
-  sort.value = emptyEventSort()
+  sort.value = scope.value === 'mine' ? emptyEventSort() : emptyLogSort()
   clearFilters()
   if (phoneBar.value) phoneBar.value.close()
 }
 function choicesFor(field: string): string[] {
-  return presentValues(rows.value, field)
+  return scope.value === 'mine' ? presentValues(rows.value as EventRow[], field) : logPresentValues(rows.value, field)
 }
 
 /* Spec 162 B7 (E5): the selection is row ids as text, in the order checked.
@@ -302,7 +402,7 @@ watch(rows, (list) => {
 
 /* a shift-click checks (or unchecks) the run from the last row clicked, in
    the order shown */
-function onCheck(r: EventRow, ev: MouseEvent) {
+function onCheck(r: AnyRow, ev: MouseEvent) {
   const id = String(r.id)
   const on = !selSet.value.has(id)
   selected.value = ev.shiftKey && checkAnchor
@@ -330,7 +430,7 @@ async function onConfirmDelete() {
   if (!signedIn.value || busy.value || !bulkOn.value) return
   busy.value = true
   deleteError.value = ''
-  const res = await deleteEventIds(client, selected.value)
+  const res = await deleteEventIds(scopeClient(scope.value), selected.value)
   busy.value = false
   if (res.done.length) {
     const gone = new Set(res.done)
@@ -341,6 +441,39 @@ async function onConfirmDelete() {
     return
   }
   deleteOpen.value = false
+  /* spec 162 3.1: a Workspace or System delete leaves its log.deleted row */
+  if (scope.value !== 'mine') void load()
+}
+
+/* spec 162 B8: the Workspace and System logs through the spool client, in
+   the events client's answer shape, so load and Delete selected are one path */
+function scopeErr(e: unknown) {
+  const st = Number((e as { status?: unknown })?.status)
+  if (st === 401) return 'unauthenticated'
+  return st === 403 ? 'forbidden' : 'unavailable'
+}
+async function scopeCall(fn: () => Promise<unknown>): Promise<ScopeResult> {
+  try {
+    return { ok: true, data: await fn(), error: '' }
+  } catch (e) {
+    return { ok: false, data: null, error: scopeErr(e) }
+  }
+}
+function scopeClient(s: LogScope) {
+  if (s === 'mine') return client
+  const api = () => useSpoolApi() as unknown as LogApi
+  return {
+    list: (q: { limit: number, before: number }) => scopeCall(() => api().getLogEvents(s, q)),
+    delete: (ids: number[]) => scopeCall(() => api().deleteLogEvents(s, ids)),
+  }
+}
+function loadErrorKey(error: string) {
+  return error === 'forbidden' ? 'events.log_forbidden' : eventsErrorKey(error)
+}
+
+function pickScope(s: LogScope) {
+  if (s === scope.value) return
+  void router.replace({ query: logScopeQuery(s, route.query) as LocationQueryRaw, hash: route.hash })
 }
 
 async function load(before = 0, append = false) {
@@ -355,15 +488,19 @@ async function load(before = 0, append = false) {
   loadError.value = ''
   /* owner 73c9704c: "use the last 30 entries ... to be quick and nimble" -
      a page of 30, Load more for older (it was 50) */
-  const res = await client.list({ limit: EVENTS_PAGE, before })
+  const s = scope.value
+  const q = { limit: EVENTS_PAGE, before }
+  const res = s === 'mine' ? await client.list(q) : await scopeClient(s).list(q)
+  /* the reader switched logs while this page was on its way */
+  if (s !== scope.value) return
   if (!res.ok) {
-    loadError.value = eventsErrorKey(res.error)
+    loadError.value = loadErrorKey(res.error)
     if (!append) rows.value = []
   } else {
-    const page = eventRowsOf(res.data)
+    const page: AnyRow[] = s === 'mine' ? eventRowsOf(res.data) : logRowsOf(res.data)
     rows.value = append ? [...rows.value, ...page] : page
-    const nb = res.data && typeof res.data === 'object' ? Number((res.data as { next_before?: unknown }).next_before) : 0
-    nextBefore.value = Number.isFinite(nb) && nb > 0 ? nb : 0
+    /* every log pages the same way: the answer's next_before, 0 = no older page */
+    nextBefore.value = logNextBefore(res.data)
   }
   loading.value = false
   busy.value = false
@@ -397,6 +534,17 @@ async function onConfirmClear() {
   nextBefore.value = 0
   resetSheet()
 }
+
+/* another log: its own rows, columns, sort, filter and selection */
+watch(scope, () => {
+  clearSelection()
+  busy.value = false
+  deleteOpen.value = false
+  rows.value = []
+  nextBefore.value = 0
+  resetSheet()
+  if (session.state === 'in') void load()
+})
 
 watch(() => session.state, (st) => {
   if (st === 'in') void load()
@@ -497,6 +645,32 @@ watch(() => route.hash, () => revealEvent())
   cursor: pointer;
 }
 .events-table-wrap .btn { margin-top: 0.75rem; }
+/* spec 162 B8: the scope switch, one segmented control above the table */
+.events-scopes {
+  display: inline-flex;
+  margin: 0 0 0.75rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+.events-scope {
+  min-height: 2rem;
+  padding: 0.25rem 0.9rem;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 0.875rem;
+  cursor: pointer;
+}
+.events-scope + .events-scope { border-inline-start: 1px solid var(--color-border); }
+.events-scope--on {
+  background: var(--color-selected);
+  font-weight: 600;
+}
+.events-scope:focus-visible { outline: var(--focus-ring-w) solid var(--focus-ring); outline-offset: -2px; }
+.events-table tbody tr.events-row--warn td:nth-child(4) { color: var(--color-warn); font-weight: 600; }
+.events-table tbody tr.events-row--error td:nth-child(4) { color: var(--color-danger); font-weight: 600; }
 /* SPL-993: on a phone each event is a card - its label beside each value,
    the column headers (still in the DOM for readers) visually hidden - so six
    columns never squeeze into one letter per line or widen the page. */
@@ -539,5 +713,6 @@ watch(() => route.hash, () => revealEvent())
   /* the card's box row spans the card; a bigger box for a thumb */
   .events-table td.events-check { width: auto; align-items: center; }
   .events-check__box { width: 24px; height: 24px; }
+  .events-scope { min-height: var(--tap, 44px); }
 }
 </style>

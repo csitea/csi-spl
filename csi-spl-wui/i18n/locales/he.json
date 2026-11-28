@@ -1546,7 +1546,75 @@
     "delete_confirm_body": "לא ניתן לבטל פעולה זו.",
     "delete_failed": "לא ניתן היה למחוק את הרשומות שנבחרו.",
     "network": "רשת",
-    "network_hint": "החיבור נותק או שהלשונית הייתה במצב שינה. לא הייתה שגיאה במסך."
+    "network_hint": "החיבור נותק או שהלשונית הייתה במצב שינה. לא הייתה שגיאה במסך.",
+    "scope_label": "איזה יומן",
+    "scope": {
+      "mine": "הלוג שלי",
+      "workspace": "סביבת עבודה",
+      "system": "מערכת"
+    },
+    "col_kind": "סוג האירוע",
+    "col_level": "רמה",
+    "col_actor": "יוזם",
+    "col_origin": "מקור",
+    "log_forbidden": "אין לך גישה ליומן זה.",
+    "level": {
+      "info": "מידע",
+      "warn": "אזהרה",
+      "error": "שגיאה"
+    },
+    "origin_kind": {
+      "msg": "הודעה",
+      "topic": "נושא",
+      "issue": "משימה",
+      "component": "רכיב"
+    },
+    "kind": {
+      "log": {
+        "deleted": "רשומות שנמחקו"
+      },
+      "lease": {
+        "claim": "תפקיד שנתבע",
+        "rotation": "תפקידים מתחלפים",
+        "seat_move": "תפקיד הועבר למושב אחר",
+        "failover": "גיבוי לתפקיד",
+        "handback": "התפקיד הוחזר",
+        "vendor": "תפקיד הועבר לספק אחר",
+        "limit": "תפקיד הועבר כשהגיע למגבלת השימוש"
+      },
+      "hub": {
+        "started": "הרכזת התחילה"
+      },
+      "member": {
+        "invited": "חבר הוזמן",
+        "invite_revoked": "ההזמנה בוטלה",
+        "role_changed": "תפקיד החבר השתנה",
+        "removed": "חבר הוסר"
+      },
+      "channel": {
+        "deleted": "הערוץ נמחק"
+      },
+      "box": {
+        "join_token_minted": "נוצר אסימון הצטרפות",
+        "join_token_revoked": "אסימון ההצטרפות בוטל",
+        "pin_revoked": "הגישה לתיבה בוטלה"
+      },
+      "error": {
+        "http_server": "שגיאת שרת",
+        "panic": "הבקשה קרסה",
+        "loop_panic": "משימת רקע קרסה",
+        "log": "שגיאה רשומה",
+        "go_fatal": "שגיאת זמן ריצה חמורה",
+        "cloudrun_oom": "נגמר הזיכרון",
+        "cloudrun_crash": "המכולה התרסקה",
+        "cloudrun_start": "הפעלת המכולה נכשלה",
+        "cloudrun_request": "הבקשה נכשלה בפלטפורמה",
+        "cloudlog_other": "שגיאת פלטפורמה אחרת"
+      },
+      "evlog": {
+        "overflow": "גלישת יומן שגיאות"
+      }
+    }
   },
   "snackbar": {
     "dismiss": "סגור",

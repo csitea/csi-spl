@@ -15,6 +15,9 @@
 # A file whose test changed inside the window takes the runs whose head
 # contains that change only: invited-inactive-member (8de44d393, 4 -> 8 s)
 # from 44274958796 (n=1; the held-out run also took 8 s).
+# events-log-scope (spec 162 row B8, SPL-6766) is new: 28 s, its one local run (84 s
+# beside events-monitoring-tab's 159 s against its 53, scaled by that ~3x, n=1,
+# 2026-11-28), until a refresh measures CI.
 # agent-models (spec 184 row W1, SPL-6725) is new: 16 s, its one runner line on a
 # generated mock bundle (n=1, 2026-11-28), until a refresh measures CI.
 # hours-workspace (spec 107 T086, SPL-6759) is new: 6 s, its one runner line on a
@@ -168,6 +171,7 @@ tests/e2e/drafts-per-place.test.mjs 27
 tests/e2e/emoji-names.test.mjs 3
 tests/e2e/emoji-picker.test.mjs 7
 tests/e2e/events-clear-log-mobile.test.mjs 6
+tests/e2e/events-log-scope.test.mjs 28
 tests/e2e/events-monitoring-tab.test.mjs 53
 tests/e2e/feed-virtual-rows.test.mjs 6
 tests/e2e/first-run.test.mjs 8

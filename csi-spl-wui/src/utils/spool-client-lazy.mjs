@@ -2208,6 +2208,60 @@ async function fileStreamGlobs(ctx, op, arg) {
 }
 
 /**
+ * Spec 162 3.2 (row B8, SPL-6766): a page of the Workspace log (GET
+ * /v1/view/events, the workspace's owner or an admin, else 403
+ * workspace.events) or the System log (GET /v1/operator/events, an admin of
+ * the operator workspace, else 403 operator.workspaces), newest first;
+ * `before` = the next_before of the page above. The mock answers from
+ * event-log-scope.mjs behind the same gates.
+ * @param {'workspace' | 'system'} scope
+ * @param {{ limit?: number, before?: number }} [q]
+ */
+async function getLogEvents(ctx, scope, q = {}) {
+  const { live, mock } = ctx
+  const path = scope === 'system' ? '/v1/operator/events' : '/v1/view/events'
+  if (mock) {
+    mockLogGate(scope, path)
+    return (await import('./event-log-scope.mjs')).mockLogPage(scope === 'system' ? 'system' : 'workspace', q)
+  }
+  const p = new URLSearchParams()
+  if (Number(q.limit) > 0) p.set('limit', String(Math.trunc(Number(q.limit))))
+  if (Number(q.before) > 0) p.set('before', String(Math.trunc(Number(q.before))))
+  const qs = p.toString()
+  return live(path + (qs ? '?' + qs : ''))
+}
+
+/**
+ * Spec 162 3.2: POST .../events/delete {ids} (1..200) on the Workspace or
+ * System log, the same gate as getLogEvents; answers {deleted: n} and the
+ * hub writes one log.deleted row.
+ * @param {'workspace' | 'system'} scope
+ * @param {number[]} ids
+ */
+async function deleteLogEvents(ctx, scope, ids) {
+  const { live, mock } = ctx
+  const path = (scope === 'system' ? '/v1/operator/events' : '/v1/view/events') + '/delete'
+  const list = (Array.isArray(ids) ? ids : []).map(Number)
+  if (mock) {
+    mockLogGate(scope, path)
+    return (await import('./event-log-scope.mjs')).mockLogDelete(scope === 'system' ? 'system' : 'workspace', list)
+  }
+  return live(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ids: list }) })
+}
+
+/** The mock's gates of spec 162 3.2: an operator admin for System, a mock owner or admin for Workspace. */
+function mockLogGate(scope, path) {
+  if (scope === 'system') {
+    mockOperatorList()
+    return
+  }
+  const me = mockMeGet()
+  if (!me || !['admin', 'biz_owner'].includes(me.role)) {
+    throw mockRefused(path, Object.assign(new Error('only the workspace owner or an admin reads its log'), { status: 403, token: 'forbidden', permission: 'workspace.events' }))
+  }
+}
+
+/**
  * The mock's gate of 3.4: a mock owner or admin (spool.mock.me), else the hub's 403, recorded for `path` (SPL-4453).
  * @param {string} path
  */
@@ -2647,6 +2701,8 @@ export const lazySpoolMethods = {
   laneConsole,
   getFileStreams,
   getFileStreamLines,
+  getLogEvents,
+  deleteLogEvents,
   fileStreamGlobs,
   reportingSql,
   getFxCurrencies,

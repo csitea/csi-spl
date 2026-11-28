@@ -1546,7 +1546,75 @@
     "delete_confirm_body": "To negalima atšaukti.",
     "delete_failed": "Nepavyko ištrinti pasirinktų įrašų.",
     "network": "Tinklas",
-    "network_hint": "Ryšys nutrūko arba skirtukas buvo užmigęs. Ekrano klaidos nebuvo."
+    "network_hint": "Ryšys nutrūko arba skirtukas buvo užmigęs. Ekrano klaidos nebuvo.",
+    "scope_label": "Kuris žurnalas",
+    "scope": {
+      "mine": "Mano žurnalas",
+      "workspace": "Darbo sritis",
+      "system": "Sistema"
+    },
+    "col_kind": "Įvykio tipas",
+    "col_level": "Lygis",
+    "col_actor": "Inicijavo",
+    "col_origin": "Kilmė",
+    "log_forbidden": "Jūs neturite prieigos prie šio žurnalo.",
+    "level": {
+      "info": "Informacija",
+      "warn": "Įspėjimas",
+      "error": "Klaida"
+    },
+    "origin_kind": {
+      "msg": "Žinutė",
+      "topic": "Tema",
+      "issue": "Užduotis",
+      "component": "Komponentas"
+    },
+    "kind": {
+      "log": {
+        "deleted": "Įrašai ištrinti"
+      },
+      "lease": {
+        "claim": "Pareigybė patvirtinta",
+        "rotation": "Rolė pasikeitusi",
+        "seat_move": "Rolė perkelta į kitą vietą",
+        "failover": "Vaidmenų perkėlimas",
+        "handback": "Vaidmuo grąžintas",
+        "vendor": "Pareigos perkeltos pas kitą tiekėją",
+        "limit": "Rolė perkelta pasiekus naudojimo ribą"
+      },
+      "hub": {
+        "started": "Centras paleistas"
+      },
+      "member": {
+        "invited": "Narys pakviestas",
+        "invite_revoked": "Kvietimas atšauktas",
+        "role_changed": "Nario vaidmuo pakeistas",
+        "removed": "Narys pašalintas"
+      },
+      "channel": {
+        "deleted": "Kanalas ištrintas"
+      },
+      "box": {
+        "join_token_minted": "Prisijungimo prieigos raktas sukurtas",
+        "join_token_revoked": "Prisijungimo prieigos raktas atšauktas",
+        "pin_revoked": "Prieiga prie dėžutės atšaukta"
+      },
+      "error": {
+        "http_server": "Serverio klaida",
+        "panic": "Užklausa sugedo",
+        "loop_panic": "Foninė užduotis sugedo",
+        "log": "Užregistruota klaida",
+        "go_fatal": "Lemtinga vykdymo klaida",
+        "cloudrun_oom": "Nepakanka atminties",
+        "cloudrun_crash": "Konteineris sudužo",
+        "cloudrun_start": "Nepavyko paleisti konteinerio",
+        "cloudrun_request": "Užklausa platformoje nepavyko",
+        "cloudlog_other": "Kita platformos klaida"
+      },
+      "evlog": {
+        "overflow": "Klaidų žurnalo perpildymas"
+      }
+    }
   },
   "snackbar": {
     "dismiss": "Atmesti",

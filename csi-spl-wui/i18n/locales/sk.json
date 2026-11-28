@@ -1546,7 +1546,75 @@
     "delete_confirm_body": "Túto akciu nie je možné vrátiť.",
     "delete_failed": "Vybrané záznamy sa nepodarilo odstrániť.",
     "network": "Sieť",
-    "network_hint": "Spojenie sa prerušilo alebo karta bola uspaná. Obrazovka nezlyhala."
+    "network_hint": "Spojenie sa prerušilo alebo karta bola uspaná. Obrazovka nezlyhala.",
+    "scope_label": "Ktorý protokol",
+    "scope": {
+      "mine": "Môj denník",
+      "workspace": "Pracovný priestor",
+      "system": "Systém"
+    },
+    "col_kind": "Typ udalosti",
+    "col_level": "Úroveň",
+    "col_actor": "Iniciované",
+    "col_origin": "Pôvod",
+    "log_forbidden": "Nemáte prístup k tomuto protokolu.",
+    "level": {
+      "info": "Informácie",
+      "warn": "Pozor",
+      "error": "Chyba"
+    },
+    "origin_kind": {
+      "msg": "Správa",
+      "topic": "Téma",
+      "issue": "Úloha",
+      "component": "Komponent"
+    },
+    "kind": {
+      "log": {
+        "deleted": "Záznamy odstránené"
+      },
+      "lease": {
+        "claim": "Nárokovaná rola",
+        "rotation": "Rotačná úloha",
+        "seat_move": "Úloha presunutá na iné miesto",
+        "failover": "Zlyhanie roly",
+        "handback": "Úloha vrátená späť",
+        "vendor": "Pozícia presunutá k inému dodávateľovi",
+        "limit": "Rola presunutá na limit využitia"
+      },
+      "hub": {
+        "started": "Centrum spustené"
+      },
+      "member": {
+        "invited": "Člen pozvaný",
+        "invite_revoked": "Pozvánka zrušená",
+        "role_changed": "Zmenená rola člena",
+        "removed": "Člen odstránený"
+      },
+      "channel": {
+        "deleted": "Kanál bol odstránený"
+      },
+      "box": {
+        "join_token_minted": "Pripájací token vytvorený",
+        "join_token_revoked": "Token pripojenia bol zrušený",
+        "pin_revoked": "Prístup k schránke bol zrušený"
+      },
+      "error": {
+        "http_server": "Chyba servera",
+        "panic": "Žiadosť zlyhala",
+        "loop_panic": "Úloha na pozadí zlyhala",
+        "log": "Zaznamenaná chyba",
+        "go_fatal": "Závažná chyba za behu",
+        "cloudrun_oom": "Nedostatok pamäte",
+        "cloudrun_crash": "Kontajner havaroval",
+        "cloudrun_start": "Spustenie kontajnera zlyhalo",
+        "cloudrun_request": "Žiadosť na platforme zlyhala",
+        "cloudlog_other": "Iná chyba platformy"
+      },
+      "evlog": {
+        "overflow": "Pretečenie protokolu chýb"
+      }
+    }
   },
   "snackbar": {
     "dismiss": "Zavrieť",

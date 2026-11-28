@@ -89,6 +89,8 @@ const LAZY_METHODS = [
   'laneConsole',
   'getFileStreams',
   'getFileStreamLines',
+  'getLogEvents',
+  'deleteLogEvents',
   'fileStreamGlobs',
   'reportingSql',
   'getFxCurrencies',

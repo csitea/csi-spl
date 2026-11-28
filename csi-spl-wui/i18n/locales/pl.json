@@ -1546,7 +1546,75 @@
     "delete_confirm_body": "Tej operacji nie można cofnąć.",
     "delete_failed": "Nie udało się usunąć zaznaczonych wpisów.",
     "network": "Sieć",
-    "network_hint": "Połączenie zostało przerwane lub karta była uśpiona. Ekran nie zgłosił błędu."
+    "network_hint": "Połączenie zostało przerwane lub karta była uśpiona. Ekran nie zgłosił błędu.",
+    "scope_label": "Który dziennik",
+    "scope": {
+      "mine": "Mój dziennik",
+      "workspace": "Przestrzeń robocza",
+      "system": "Dziennik systemowy"
+    },
+    "col_kind": "Typ zdarzenia",
+    "col_level": "Poziom",
+    "col_actor": "Zainicjowane przez",
+    "col_origin": "Pochodzenie",
+    "log_forbidden": "Nie masz dostępu do tego dziennika.",
+    "level": {
+      "info": "Informacja",
+      "warn": "Ostrzeżenie",
+      "error": "Błąd"
+    },
+    "origin_kind": {
+      "msg": "Wiadomość",
+      "topic": "Temat",
+      "issue": "Zadanie",
+      "component": "Część"
+    },
+    "kind": {
+      "log": {
+        "deleted": "Wpisy usunięte"
+      },
+      "lease": {
+        "claim": "Rola zgłoszona",
+        "rotation": "Rola rotacyjna",
+        "seat_move": "Rola przeniesiona na inne stanowisko",
+        "failover": "Przełączanie awaryjne roli",
+        "handback": "Rola przekazana z powrotem",
+        "vendor": "Rola przeniesiona do innego dostawcy",
+        "limit": "Rola przeniesiona przy limicie wykorzystania"
+      },
+      "hub": {
+        "started": "Hub uruchomiony"
+      },
+      "member": {
+        "invited": "Członek zaproszony",
+        "invite_revoked": "Zaproszenie odwołane",
+        "role_changed": "Zmieniono rolę członka",
+        "removed": "Członek usunięty"
+      },
+      "channel": {
+        "deleted": "Kanał usunięty"
+      },
+      "box": {
+        "join_token_minted": "Utworzono token dołączenia",
+        "join_token_revoked": "Token dołączenia został odwołany",
+        "pin_revoked": "Dostęp do skrzynki został cofnięty"
+      },
+      "error": {
+        "http_server": "Błąd serwera",
+        "panic": "Żądanie uległo awarii",
+        "loop_panic": "Zadanie w tle uległo awarii",
+        "log": "Zalogowany błąd",
+        "go_fatal": "Krytyczny błąd czasu wykonania",
+        "cloudrun_oom": "Brak pamięci",
+        "cloudrun_crash": "Kontener rozbił się",
+        "cloudrun_start": "Nie udało się uruchomić kontenera",
+        "cloudrun_request": "Żądanie nie powiodło się na platformie",
+        "cloudlog_other": "Inny błąd platformy"
+      },
+      "evlog": {
+        "overflow": "Przepełnienie dziennika błędów"
+      }
+    }
   },
   "snackbar": {
     "dismiss": "Zamknij",

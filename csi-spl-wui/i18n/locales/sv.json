@@ -1546,7 +1546,75 @@
     "delete_confirm_body": "Det går inte att ångra.",
     "delete_failed": "De markerade posterna kunde inte tas bort.",
     "network": "Nätverk",
-    "network_hint": "Anslutningen bröts eller fliken var i viloläge. Skärmen fungerade."
+    "network_hint": "Anslutningen bröts eller fliken var i viloläge. Skärmen fungerade.",
+    "scope_label": "Vilken logg",
+    "scope": {
+      "mine": "Min logg",
+      "workspace": "Arbetsyta",
+      "system": "Systemlogg"
+    },
+    "col_kind": "Händelsetyp",
+    "col_level": "Nivå",
+    "col_actor": "Initierad av",
+    "col_origin": "Ursprung",
+    "log_forbidden": "Du har inte åtkomst till den här loggen.",
+    "level": {
+      "info": "Notis",
+      "warn": "Varning",
+      "error": "Fel"
+    },
+    "origin_kind": {
+      "msg": "Meddelande",
+      "topic": "Ämne",
+      "issue": "Ärende",
+      "component": "Komponent"
+    },
+    "kind": {
+      "log": {
+        "deleted": "Poster borttagna"
+      },
+      "lease": {
+        "claim": "Rollen som begärts",
+        "rotation": "Rollen roterade",
+        "seat_move": "Rollen flyttad till en annan plats",
+        "failover": "Roll-redundansväxling",
+        "handback": "Rollen återlämnad",
+        "vendor": "Rollen flyttad till en annan leverantör",
+        "limit": "Rollen flyttades vid användningsgränsen"
+      },
+      "hub": {
+        "started": "Hubben startade"
+      },
+      "member": {
+        "invited": "Medlem inbjuden",
+        "invite_revoked": "Inbjudan återkallad",
+        "role_changed": "Medlemsrollen har ändrats",
+        "removed": "Medlem borttagen"
+      },
+      "channel": {
+        "deleted": "Kanalen raderad"
+      },
+      "box": {
+        "join_token_minted": "Anslutningstoken skapad",
+        "join_token_revoked": "Anslutningstoken återkallad",
+        "pin_revoked": "Åtkomst till boxen återkallad"
+      },
+      "error": {
+        "http_server": "Serverfel",
+        "panic": "Begäran kraschade",
+        "loop_panic": "Bakgrundsuppgiften kraschade",
+        "log": "Loggat fel",
+        "go_fatal": "Allvarligt körtidsfel",
+        "cloudrun_oom": "Slut på minne",
+        "cloudrun_crash": "Containern kraschade",
+        "cloudrun_start": "Containern kunde inte startas",
+        "cloudrun_request": "Begäran misslyckades på plattformen",
+        "cloudlog_other": "Annat plattformsfel"
+      },
+      "evlog": {
+        "overflow": "Felloggöversvämning"
+      }
+    }
   },
   "snackbar": {
     "dismiss": "Stäng",

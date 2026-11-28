@@ -17,6 +17,8 @@
 # from 44274958796 (n=1; the held-out run also took 8 s).
 # agent-models (spec 184 row W1, SPL-6725) is new: 16 s, its one runner line on a
 # generated mock bundle (n=1, 2026-11-28), until a refresh measures CI.
+# hours-workspace (spec 107 T086, SPL-6759) is new: 6 s, its one runner line on a
+# generated mock bundle (n=1, 2026-11-28), until a refresh measures CI.
 # hours-week-strip (spec 107 T083, SPL-6647) is new: 19 s, its one runner line on a
 # generated mock bundle (n=1, 2026-11-27), until a refresh measures CI.
 # composer-multi-file-drop (SPL-6595) is new: 28 s, its one runner line on a generated
@@ -183,6 +185,7 @@ tests/e2e/hours-norm.test.mjs 10
 tests/e2e/hours-settings.test.mjs 43
 tests/e2e/hours-timer.test.mjs 7
 tests/e2e/hours-week-strip.test.mjs 19
+tests/e2e/hours-workspace.test.mjs 6
 tests/e2e/human-status.test.mjs 16
 tests/e2e/i18n-split.test.mjs 89
 tests/e2e/id-links-unloaded.test.mjs 3

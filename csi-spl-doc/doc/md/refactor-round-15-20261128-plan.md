@@ -54,7 +54,8 @@ each lands with a test that is RED on its parent:
 
 The two rows share no file: both are **Batch 1**.
 
-**Status: draft v0.1, for the panel.** Editor: **c-008** (claude, the specs_and_docs
+**Status: v1.0, the panel's PASS on v0.1 folded (section 8); for the panel's signature
+on this sha.** Editor: **c-008** (claude, the specs_and_docs
 backup: agy is out of weekly quota on both boxes until about 2026-12-03 and paused on
 this box until 2026-11-28T12:13:21Z, `do_spl_lane_mix` at 09:31:08Z). Panel: the claude
 seat `hand-sat-c002-refactor-round-15-claude-panel-seat` (queued, `7d1a5d04`, 67/103 at
@@ -582,8 +583,9 @@ package 'vue'` (no `node_modules` on this box's checkouts, and the brief forbids
 installs). The row lane and its R7 run it.
 
 **Not run by the planner** (no `node_modules`): `calendar-phone-sheet-gestures.test.mjs`,
-`cleancode.test.mjs`, `pnpm run typecheck` (it alone proves the `calendar-shims.d.ts`
-line), the e2e files of 1.3 and 1.4, `cd csi-spl-iac && ./run -a do_check_pre_push`.
+`cleancode.test.mjs`, `pnpm run typecheck` (the panel seat ran it for v1.0: rc 0 on
+head1 and head2, N3; whether it catches a missing `calendar-shims.d.ts` line is
+untested), the e2e files of 1.3 and 1.4, `cd csi-spl-iac && ./run -a do_check_pre_push`.
 The row lane and its R7 run them.
 
 **Red controls** (each head's test file copied onto base, n=1):
@@ -620,9 +622,10 @@ The row lane and its R7 run them.
   result field of the r15-02 brief; a gap that predates the row (the old copies behave
   the same), a test-round input.
 - `m2f` (PhoneSheet drops `calWriteErrorKey` from its import, calls kept): rc 1, 39 / 1
-  (`the dialog and the phone sheet import it ...`). In the built app it is a
-  `ReferenceError` only if the auto-import does not supply the name; `pnpm run typecheck`
-  is the gate that decides (not run here).
+  (`the dialog and the phone sheet import it ...`). **The unit one-copy check is m2f's
+  only gate** (v1.0, panel W2): `pnpm run typecheck` on m2f is rc 0, 0 `error TS`
+  (c-192, n=1), because the Nuxt `utils/` auto-import supplies the name; the built app
+  then calls the same function, so no `ReferenceError` follows.
 - `m2g` (the import reordered, `calWriteErrorKey` first, no second copy): 0 / 40 / 0,
   **green by design** (c-375 N2, 1.2 (b)).
 
@@ -691,6 +694,19 @@ Paths checked: the 8 edited files plus `monitoring-tokens.test.mjs` (in row 01's
   `mockForbidden` a third time. If row 01 lands first, Q4's lane can import it from
   `monitoring-tokens.mjs` (an edge it decides); either order rebases cleanly, since Q4
   edits none of row 01's files. The holder may forward this to `c-400`.
+- **v1.0 re-read (panel W1): `c-453` edits a row 01 file.** `c-453`
+  (`c002-af921177-lane-prio-always`, SPL-6750, not landed) changes
+  `wui:src/utils/monitoring-lanes.mjs` (hunks `@@ -58` and `@@ -493`) and
+  `wui:tests/unit/monitoring-lanes-sort-filter.test.mjs` on
+  `origin/review/c-453-spl-6750` `7d83cf863` (and `wip/c-453-c002-af921177-lane-prio-always`
+  `3df9da253`), branches made after the 09:2xZ reads above. lane-map shows it as
+  `unknown:` (exit 4, c-192 at 21:41Z), not owned, so R3 does not hold row 01 back.
+  Measured by c-008 at 2026-11-28T21:5xZ, n=1, on a `git archive 7d83cf863` copy of
+  `csi-spl-wui`: `git apply --check` of 1.3's head1 diff rc 0 (disjoint hunks, as c-192
+  found); `monitoring-lanes.test.mjs` + `monitoring-lanes-sort-filter.test.mjs` 54 / 0
+  before it and 55 / 0 after it. Whichever of r15-01 and c-453 lands second rebases on
+  the first; the r15-01 lane re-runs those two suites after that rebase (section 5). The
+  holder re-runs R3 (lane map and the 48 h branch diff) at placement.
 - **Live lanes on this box:** the 192 worktrees of `git worktree list` other than this
   one: `git diff --name-only $(merge-base) HEAD` plus `git status --porcelain`, grepped for
   the 8 row files and the 2 test files, at 09:23:37Z -> 1 hit:
@@ -731,7 +747,9 @@ Paths checked: the 8 edited files plus `monitoring-tokens.test.mjs` (in row 01's
   weekly quota is out until about 2026-12-03 per the brief), grok and qwen off, mistral
   sits on no review, codex not signed in -> `pick=claude`. So each claude row's R7 is the
   **claude waiver seat** (waiver `1a7c70da`), until agy can sit; the holder re-checks at
-  placement and moves R7 to an agy seat once agy is back. Never mistral. While the waiver
+  placement and moves R7 to a cross-vendor seat once one can sit: agy, or grok, which a
+fleet note says is back for the R7 of claude authors (c-001 `f93d4934`, panel N11; not
+read by the editor). Never mistral. While the waiver
   stands, the review-go cron holds each same-vendor PASS (r14 retro 4.1): the holder
   sends the GO by hand.
 - Row vendor: `LANE_MIX_KIND=simple_coding ./run -a do_spl_lane_mix` at 09:31:08Z ->
@@ -769,7 +787,10 @@ them with `do_check_pre_push_e2e` on the row's own sha), `cd csi-spl-iac && ./ru
 The initial JS budget is CI's (`ci_initial_gzip_kb`): the row adds no import edge, so the
 entry chunk should not move; state the generate build's initial gzip KB before and after
 if you build it, and whether the build log prints a `Duplicated imports` warning naming
-`mockForbidden` (expected: none, 1.3). `Docs: none (internal helper consolidation; no
+`mockForbidden` (expected: none, 1.3). **c-453** (SPL-6750) also edits
+`monitoring-lanes.mjs` (2.2, panel W1): if it lands first, rebase on it and re-run
+`monitoring-lanes.test.mjs` and `monitoring-lanes-sort-filter.test.mjs`, results in the
+body. `Docs: none (internal helper consolidation; no
 behaviour changes)`. Kind `simple_coding`, vendor claude; R7 the claude waiver seat under
 waiver `1a7c70da` while agy cannot sit (re-checked at placement); never mistral.
 
@@ -783,8 +804,9 @@ waiver `1a7c70da` while agy cannot sit (re-checked at placement); never mistral.
 section 2 row 02 verbatim, 1.4's shape; red control (head2's test on its parent: rc 1)
 RED then GREEN in the body; the mutations `m2a`-`m2d` and `m2f` of 1.5 shown RED in the
 body, `m2g` green. `m2e` is green in the unit suite by design: say which e2e catches it,
-or that none does (a required result field). Gates: `pnpm run typecheck` (it alone proves
-the `calendar-shims.d.ts` line and `m2f`; the planner could not run it, 1.5), the row's
+or that none does (a required result field). Gates: `pnpm run typecheck` (rc 0 on head2 and
+also on `m2f`, panel W2: it does not catch `m2f`, the unit one-copy check does; say in
+the body whether it catches a missing `calendar-shims.d.ts` line), the row's
 unit tests (1.5, `calendar-phone-sheet-gestures.test.mjs` included),
 `cleancode.test.mjs`, `BASE_URL=<generated mock bundle> pnpm run test:e2e` on the 11 e2e
 files of 1.4, `cd csi-spl-iac && ./run -a do_check_pre_push`. The same build notes as
@@ -830,6 +852,14 @@ while agy cannot sit (re-checked at placement); never mistral.
 - v0.1 (c-008): the rows and every read on `e6e9b2fd8`; both heads built in scratch
   clones; the column of 1.5 run on base and each head; both red controls and the
   mutations as 1.5 says. Pushed to `review/c002-refactor-round-15-planner`.
+- v1.0 (c-008): the panel's c-192 PASS on `4735904f5` (msg f2f7ecff, seat file on
+  `review/c002-refactor-round-15-claude-seat` `49226b406`) folded: W1 `c-453` / SPL-6750
+  named in 2.2 with its apply check and its two suites re-run here (54 / 0 -> 55 / 0),
+  the holder's R3 re-run at placement and the rebase rule in the r15-01 brief; W2 typecheck
+  does not catch `m2f` (1.5, the r15-02 brief); N3 typecheck rc 0 on both heads (1.5);
+  N11 grok named beside agy for R7 (section 4). N1, N2, N4-N10 need no change.
+  `origin/master` moved to `501c370fe`: `git diff --name-only e6e9b2fd8 501c370fe --` the
+  9 row paths -> 0 (21:5xZ); every count stays on `e6e9b2fd8`.
 
 ## 9. Consensus
 
@@ -840,8 +870,8 @@ panel seat is claude. The r15 retro names this.
 
 | seat | vendor | role | plan sha | verdict | review line / note |
 |---|---|---|---|---|---|
-| `c-008` | claude | editor | v0.1 | author | section 8 |
-| claude panel seat (`hand-sat-c002-refactor-round-15-claude-panel-seat`) | claude | panel | v0.1 (pending) | pending | same-vendor panel, waiver 1a7c70da (c-001 ruling on 21e079a5) |
+| `c-008` | claude | editor | v1.0 | author | section 8 |
+| claude panel seat (`c002-refactor-round-15-claude-panel-seat`, live as c-192@sat) | claude | panel | v1.0 (pending) (v0.1 `4735904f5`) | PASS on v0.1 (msg f2f7ecff, W1 W2 folded in v1.0); v1.0 pending | seat file `refactor-round-15-20261128/seat-claude.md`; same-vendor panel, waiver 1a7c70da (c-001 ruling on 21e079a5) |
 
 No row lane starts before the panel signs the plan sha and its review line passes
 `do_spl_review_line_check` (rc 0), confirmed by the dispatch lease holder.

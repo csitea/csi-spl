@@ -98,6 +98,7 @@ const LAZY_METHODS = [
   'createOperatorWorkspace',
   'patchOperatorWorkspace',
   'archiveOperatorWorkspace',
+  'operatorReadiness',
   'agentCaps',
   'vendorKeys',
   'signinRelay',

@@ -6,13 +6,17 @@
 import { readFileSync } from 'node:fs'
 import {
   OPERATOR_MOCK_KEY,
+  OPERATOR_MOCK_READINESS_KEY,
   OPERATOR_MOCK_STORE_KEY,
   filterOperatorWorkspaces,
   mockOperatorArchive,
   mockOperatorCreate,
   mockOperatorList,
   mockOperatorPatch,
+  mockOperatorReadiness,
+  normalizeOperatorReadiness,
   normalizeOperatorWorkspaces,
+  readinessStuck,
   operatorConsoleVisible,
   operatorCreateBody,
   operatorForbidden,
@@ -115,6 +119,74 @@ ok('the layout mounts OperatorPane in the one section chain', /<OperatorPane v-e
 ok('the layout loads OperatorPane lazily', /defineAsyncComponent\(\(\) => import\('@\/components\/OperatorPane\.vue'\)\)/.test(layout))
 const sidebar = readFileSync(new URL('../../src/components/ChannelSidebar.vue', import.meta.url), 'utf8')
 ok('the rail button shows only when the pane store says visible', /v-if="operatorPane\.visible"[\s\S]{0,200}data-testid="operator-console-open"/.test(sidebar))
+
+/* spec 158 V2: the operator row shows each readiness step. These fail until the row exists. */
+const paneSrc = readFileSync(new URL('../../src/components/OperatorPane.vue', import.meta.url), 'utf8')
+ok('the pane shows a readiness line', /data-test="operator-readiness"/.test(paneSrc))
+const opcSrc = readFileSync(new URL('../../src/utils/operator-console.mjs', import.meta.url), 'utf8')
+ok('readiness normalizer is exported', /export function normalizeOperatorReadiness/.test(opcSrc))
+ok('readiness stuck is exported', /export function readinessStuck/.test(opcSrc))
+
+const ordered = normalizeOperatorReadiness({
+  workspace: 't1',
+  read_at: '2026-10-04T12:00:00Z',
+  steps: [
+    { step: 'first_answer', state: 'answered', detail: 'an agent answered a member\'s post', u: 'U6' },
+    { step: 'extra', state: 'ok' },
+    { step: 'invite', state: 'accepted', detail: 'an invited person is a member', u: 'U2' },
+  ],
+})
+ok('normalize: six steps in order, extras dropped, a missing step is unknown',
+  ordered.steps.map((s) => s.step).join() === 'invite,host,docs,pin,seats,first_answer'
+  && ordered.steps[0].state === 'accepted'
+  && ordered.steps[1].state === 'unknown' && ordered.steps[1].detail === '' && ordered.steps[1].row === ''
+  && ordered.workspace === 't1' && ordered.readAt === '2026-10-04T12:00:00Z')
+const junk = normalizeOperatorReadiness(null)
+ok('normalize: junk body is six unknown', junk.steps.length === 6 && junk.steps.every((s) => s.state === 'unknown'))
+ok('normalize: an empty state is unknown',
+  normalizeOperatorReadiness({ steps: [{ step: 'host', state: '' }] }).steps.find((s) => s.step === 'host').state === 'unknown')
+ok('stuck: host waiting', readinessStuck({ step: 'host', state: 'waiting' }))
+ok('not stuck: invite accepted', !readinessStuck({ step: 'invite', state: 'accepted' }))
+ok('not stuck: invite sent', !readinessStuck({ step: 'invite', state: 'sent' }))
+ok('not stuck: pin no_post', !readinessStuck({ step: 'pin', state: 'no_post' }))
+ok('stuck: pin unsigned', readinessStuck({ step: 'pin', state: 'unsigned' }))
+ok('not stuck: first_answer no_post', !readinessStuck({ step: 'first_answer', state: 'no_post' }))
+ok('stuck: an unknown step name', readinessStuck({ step: 'nope', state: 'ok' }))
+
+let readyThrew = null
+try { mockOperatorReadiness('t1', memStore()) } catch (e) { readyThrew = e }
+ok('mock readiness: 403 without the opt-in', operatorForbidden(readyThrew))
+const readyOn = memStore({ [OPERATOR_MOCK_KEY]: '1' })
+const acmeReady = normalizeOperatorReadiness(mockOperatorReadiness('acme', readyOn))
+const acmeHost = acmeReady.steps.find((s) => s.step === 'host')
+const acmeDocs = acmeReady.steps.find((s) => s.step === 'docs')
+ok('mock acme: host waiting with row H3',
+  acmeHost.state === 'waiting' && acmeHost.detail === 'no reason recorded' && acmeHost.row === 'H3' && readinessStuck(acmeHost))
+ok('mock acme: docs waiting behind the host',
+  acmeDocs.state === 'waiting' && acmeDocs.detail === 'follows the host: its bucket is applied with it' && readinessStuck(acmeDocs))
+const t1Ready = normalizeOperatorReadiness(mockOperatorReadiness('t1', readyOn))
+const t1Host = t1Ready.steps.find((s) => s.step === 'host')
+ok('mock t1: host ready and not stuck', t1Host.state === 'ready' && !readinessStuck(t1Host) && t1Ready.steps.every((s) => !readinessStuck(s)))
+const betaInvite = normalizeOperatorReadiness(mockOperatorReadiness('beta', readyOn)).steps.find((s) => s.step === 'invite')
+ok('mock beta: invite not sent', betaInvite.state === 'not_sent' && betaInvite.detail === 'no invite stored' && readinessStuck(betaInvite))
+const gammaPin = normalizeOperatorReadiness(mockOperatorReadiness('gamma', readyOn)).steps.find((s) => s.step === 'pin')
+ok('mock gamma: pin revoked', gammaPin.state === 'revoked' && gammaPin.detail === 'box-wui pin is revoked' && readinessStuck(gammaPin))
+const deltaReady = normalizeOperatorReadiness(mockOperatorReadiness('delta', readyOn))
+const deltaHost = deltaReady.steps.find((s) => s.step === 'host')
+const deltaSeats = deltaReady.steps.find((s) => s.step === 'seats')
+ok('mock unknown id: host missing with no row',
+  deltaHost.state === 'missing' && deltaHost.detail === 'no tenant_hosts row' && deltaHost.row === '' && readinessStuck(deltaHost))
+ok('mock unknown id: seats unknown names row S2', deltaSeats.state === 'unknown' && deltaSeats.row === 'S2' && readinessStuck(deltaSeats))
+ok('mock unknown id: first answer no_post is not stuck', !readinessStuck(deltaReady.steps.find((s) => s.step === 'first_answer')))
+const over = memStore({
+  [OPERATOR_MOCK_KEY]: '1',
+  [OPERATOR_MOCK_READINESS_KEY]: JSON.stringify({
+    t1: { workspace: 't1', read_at: '2026-10-04T12:00:00Z', steps: [{ step: 'pin', u: 'U5', state: 'unsigned', detail: 'a member post is stored with an empty env_sig' }] },
+  }),
+})
+const overPin = normalizeOperatorReadiness(mockOperatorReadiness('t1', over)).steps.find((s) => s.step === 'pin')
+ok('mock override key drives one step',
+  overPin.state === 'unsigned' && readinessStuck(overPin) && overPin.detail === 'a member post is stored with an empty env_sig')
 
 if (failed) {
   console.error(`\n${failed} failure(s)`)

@@ -99,6 +99,26 @@
             <code>{{ w.id }}</code>
             <span>{{ t('operator.billing', { status: w.billingStatus || '-' }) }}</span>
           </div>
+          <div
+            class="op-ready"
+            role="group"
+            :aria-label="t('operator.readiness')"
+            data-test="operator-readiness"
+            :data-ws="w.id"
+          >
+            <p v-if="readyKind(w.id) === 'loading'" class="op-ready__line muted">{{ t('operator.readiness_loading') }}</p>
+            <p v-else-if="readyKind(w.id) === 'failed'" class="op-ready__line">{{ t('operator.readiness_failed') }}</p>
+            <p v-else class="op-ready__line">
+              <span
+                v-for="s in readySteps(w.id)"
+                :key="s.step"
+                class="op-ready__step"
+                :data-step="s.step"
+                :data-state="s.state"
+                :data-stuck="s.stuck"
+              ><span>{{ t('operator.ready_step_' + s.step) }}</span><span>:</span><span>{{ s.label }}</span><template v-if="s.why"><span> — </span><span data-test="operator-readiness-why">{{ s.why }}</span></template></span>
+            </p>
+          </div>
           <div v-if="confirming === w.id" class="op-confirm" data-test="operator-archive-confirm">
             <p>{{ t('operator.archive_confirm', { name: w.displayName || w.id }) }}</p>
             <div class="op-actions">
@@ -180,9 +200,11 @@ import {
   filterOperatorWorkspaces,
   normalizeOperatorWorkspaces,
   operatorCreateBody,
+  normalizeOperatorReadiness,
   operatorForbidden,
   operatorRootKey,
   operatorWorkspaceStatus,
+  readinessStuck,
   replaceOperatorWorkspace,
 } from '~/utils/operator-console.mjs'
 import type { OperatorWorkspace } from '~/utils/operator-console.mjs'
@@ -193,10 +215,11 @@ type OperatorApi = {
   createOperatorWorkspace: (body: Record<string, string>) => Promise<unknown>
   patchOperatorWorkspace: (id: string, patch: Record<string, unknown>) => Promise<unknown>
   archiveOperatorWorkspace: (id: string) => Promise<unknown>
+  operatorReadiness: (id: string) => Promise<unknown>
   agentCaps: (op: 'get' | 'put', id: string, body?: unknown) => Promise<unknown>
 }
 
-const { t } = useI18n({ useScope: 'global' })
+const { t, te } = useI18n({ useScope: 'global' })
 const pane = useOperatorPane()
 const api = useSpoolApi() as unknown as OperatorApi
 
@@ -218,6 +241,60 @@ const shown = computed(() => filterOperatorWorkspaces(pane.rows, { q: q.value, s
 const statusOf = (w: OperatorWorkspace) => operatorWorkspaceStatus(w)
 const nameOf = (w: OperatorWorkspace) => w.displayName || w.id
 
+/* spec 158 V2: one line per workspace. A successful body is not fetched again. */
+const readiness = reactive<Record<string, { pending?: boolean, error?: boolean, body?: ReturnType<typeof normalizeOperatorReadiness> }>>({})
+
+function stateLabel(state: string) {
+  const key = 'operator.ready_state_' + state
+  return te(key) ? t(key) : state
+}
+
+function readyWhy(step: { detail: string, row: string }) {
+  const parts: string[] = []
+  if (step.detail) parts.push(step.detail)
+  if (step.row) parts.push(t('operator.ready_row', { row: step.row }))
+  return parts.join(' ')
+}
+
+function readyKind(id: string) {
+  const bag = readiness[id]
+  if (!bag || bag.pending) return 'loading'
+  if (bag.error || !bag.body) return 'failed'
+  return 'ready'
+}
+
+function readySteps(id: string) {
+  const body = readiness[id] && readiness[id].body
+  if (!body) return []
+  return body.steps.map((s) => {
+    const stuck = readinessStuck(s)
+    return {
+      step: s.step,
+      state: s.state,
+      stuck: stuck ? '1' : '0',
+      label: stateLabel(s.state),
+      why: stuck ? readyWhy(s) : '',
+    }
+  })
+}
+
+async function loadReadiness(id: string) {
+  if (!id) return
+  const bag = readiness[id]
+  if (bag && (bag.pending || bag.error || bag.body)) return
+  readiness[id] = { pending: true }
+  try {
+    readiness[id] = { body: normalizeOperatorReadiness(await api.operatorReadiness(id)) }
+  } catch (e) {
+    if (operatorForbidden(e)) {
+      delete readiness[id]
+      failed(e)
+      return
+    }
+    readiness[id] = { error: true }
+  }
+}
+
 function failed(e: unknown) {
   /* a 403 here means this session is no longer the operator admin: hide the section */
   if (operatorForbidden(e)) {
@@ -234,6 +311,7 @@ async function reload() {
   error.value = ''
   try {
     pane.rows = normalizeOperatorWorkspaces(await api.listOperatorWorkspaces())
+    for (const w of pane.rows) void loadReadiness(w.id)
   } catch (e) {
     failed(e)
   } finally {
@@ -281,6 +359,7 @@ async function create() {
   rootKey.value = operatorRootKey(out)
   Object.assign(draft, { id: '', displayName: '', adminEmail: '', billingStatus: 'manual' })
   creating.value = false
+  if (body.id) void loadReadiness(body.id)
 }
 
 async function toggleCaps(w: OperatorWorkspace) {
@@ -375,4 +454,14 @@ onMounted(() => { void reload() })
 .op-confirm p { margin: 0 0 8px; }
 .op-notice { margin: 0; color: var(--color-ok); }
 .op-error { margin: 0; color: var(--color-danger); overflow-wrap: anywhere; }
+.op-ready__line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.35rem 0.75rem;
+  margin: 0;
+  font-size: 0.75rem;
+  overflow-wrap: anywhere;
+}
+.op-ready__step { min-width: 0; overflow-wrap: anywhere; }
 </style>

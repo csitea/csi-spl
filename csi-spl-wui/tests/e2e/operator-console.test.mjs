@@ -54,6 +54,15 @@ const setField = (p, sel, v) => p.$eval(sel, (el, next) => {
   el.dispatchEvent(new Event('change', { bubbles: true }))
 }, String(v))
 const settle = (p) => p.evaluate(() => new Promise((r) => setTimeout(r, 800)))
+async function readyStep(p, ws, step) {
+  const sel = `[data-test=operator-readiness][data-ws="${ws}"] [data-step=${step}]`
+  await p.waitForSelector(sel, { timeout: NAV_TIMEOUT })
+  return p.$eval(sel, (e) => ({
+    state: e.getAttribute('data-state'),
+    stuck: e.getAttribute('data-stuck'),
+    why: (e.querySelector('[data-test=operator-readiness-why]') || { textContent: '' }).textContent,
+  }))
+}
 
 async function shot(p, name) {
   if (!process.env.SHOT_DIR) return
@@ -104,6 +113,19 @@ try {
   ok('2b the console is the ONE right-pane section', sections.join() === 'operator', sections)
   const listed = await rowIds(p)
   ok('3 the list shows every workspace, the operator one first', listed.join() === 't1,acme,beta,gamma', listed)
+  const acmeHost = await readyStep(p, 'acme', 'host')
+  ok('3r acme host is waiting, stuck, and names the reason and the row',
+    acmeHost.state === 'waiting' && acmeHost.stuck === '1' && /no reason recorded/.test(acmeHost.why) && /H3/.test(acmeHost.why), acmeHost)
+  const acmeDocs = await readyStep(p, 'acme', 'docs')
+  ok('3s acme docs wait behind the host', acmeDocs.state === 'waiting' && acmeDocs.stuck === '1', acmeDocs)
+  const betaInv = await readyStep(p, 'beta', 'invite')
+  ok('3t beta invite is not sent', betaInv.state === 'not_sent' && betaInv.stuck === '1', betaInv)
+  const gammaPin = await readyStep(p, 'gamma', 'pin')
+  ok('3u gamma pin is revoked', gammaPin.state === 'revoked' && gammaPin.stuck === '1' && /revoked/.test(gammaPin.why), gammaPin)
+  const t1Host = await readyStep(p, 't1', 'host')
+  ok('3v t1 host is ready and not stuck', t1Host.state === 'ready' && t1Host.stuck === '0', t1Host)
+  const stepCount = await p.$$eval('[data-test=operator-readiness][data-ws="t1"] [data-step]', (els) => els.length)
+  ok('3w the line has the six steps', stepCount === 6, stepCount)
   await shot(p, 'operator-console-light.png')
 
   await p.select('[data-test=operator-status]', 'suspended')
@@ -135,6 +157,8 @@ try {
   await p.click('[data-test=operator-archive-yes]')
   await p.waitForSelector('[data-test=operator-row][data-ws="acme"][data-status=archived]', { timeout: NAV_TIMEOUT })
   ok('10 confirmed archive marks acme archived', true)
+  const acmeKept = await readyStep(p, 'acme', 'host')
+  ok('10b archive leaves the readiness line', acmeKept.state === 'waiting' && acmeKept.stuck === '1', acmeKept)
 
   await p.click('[data-test=operator-create-open]')
   await p.waitForSelector('[data-test=operator-create-id]', { visible: true, timeout: NAV_TIMEOUT })
@@ -160,6 +184,11 @@ try {
   await p.waitForSelector('[data-section=operator] [data-test=operator-row]', { visible: true, timeout: NAV_TIMEOUT })
   const kept = await rowIds(p)
   ok('13 dark, after a reload: the console lists delta and acme stays archived', kept.includes('delta') && (await rowStatus(p, 'acme')) === 'archived', kept)
+  const darkHost = await readyStep(p, 'acme', 'host')
+  ok('13b dark reload: acme host is still waiting', darkHost.state === 'waiting' && darkHost.stuck === '1', darkHost)
+  const deltaHost = await readyStep(p, 'delta', 'host')
+  ok('13c a new workspace host is missing and names no row',
+    deltaHost.state === 'missing' && deltaHost.stuck === '1' && /no tenant_hosts row/.test(deltaHost.why) && !/\bH1\b/.test(deltaHost.why), deltaHost)
   await shot(p, 'operator-console-dark.png')
 
   await p.click('[data-test=operator-close]')
@@ -168,6 +197,7 @@ try {
 
   await p.setViewport({ width: 390, height: 800 })
   await p.click('[data-testid=operator-console-open]').catch(() => {})
+  await p.waitForSelector('[data-test=operator-readiness] [data-step=host]', { timeout: NAV_TIMEOUT }).catch(() => {})
   const phone = await p.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
   ok('15 phone: no page x-scroll', phone <= 1, phone)
 

@@ -21,7 +21,7 @@ import { mockArchivePolicy, mockMeGet, mockRefused } from './act-as-mock.mjs'
 import { mockLookupIds } from './id-lookup.mjs'
 import { mockFleetRead, mockFleetWrite } from './fleet-load.mjs'
 import { mockPreviews } from './link-preview-lookup.mjs'
-import { mockOperatorArchive, mockOperatorCreate, mockOperatorList, mockOperatorPatch } from './operator-console.mjs'
+import { mockOperatorArchive, mockOperatorCreate, mockOperatorList, mockOperatorPatch, mockOperatorReadiness } from './operator-console.mjs'
 
 const HUMAN_ID_RE = /^HUM-[0-9]+$/
 
@@ -2457,6 +2457,13 @@ async function archiveOperatorWorkspace(ctx, id) {
   return live('/v1/operator/workspaces/' + encodeURIComponent(id), { method: 'DELETE' })
 }
 
+/** Spec 158 V1: GET /v1/operator/workspaces/{id}/readiness. The pane reads it per row. */
+async function operatorReadiness(ctx, id) {
+  const { live, mock } = ctx
+  if (mock) return mockOperatorReadiness(id)
+  return live('/v1/operator/workspaces/' + encodeURIComponent(id) + '/readiness')
+}
+
 /**
  * Spec 147 (SPL-2676): per-workspace agent caps by vendor.
  *   'tenant'         GET /v1/tenant/agent-caps (any member: caps, live, can_edit)
@@ -2658,6 +2665,7 @@ export const lazySpoolMethods = {
   createOperatorWorkspace,
   patchOperatorWorkspace,
   archiveOperatorWorkspace,
+  operatorReadiness,
   editMessage,
   deleteMessage,
   mergeMessage,

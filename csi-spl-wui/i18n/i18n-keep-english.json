@@ -57,6 +57,8 @@
     "reporting.releases.repo_label": "nl and sv use the English loanword Repository (agy a-547, msg ec897a01, SPL-5853)",
     "reporting.taxes.col.kind": "nl and ro spell Document like en, the correct word in both (spec 143 Taxes page, SPL-6438; gct review 20261125T122130Z-51559ecb)",
     "reporting.taxes.col.type": "nl spells Type like en, the correct word (spec 143 Taxes page, SPL-6438; gct review 20261125T122130Z-51559ecb)",
-    "reporting.taxes.col.period": "sv spells Period like en, the correct word (spec 143 Taxes page, SPL-6438; gct review 20261125T122130Z-51559ecb)"
+    "reporting.taxes.col.period": "sv spells Period like en, the correct word (spec 143 Taxes page, SPL-6438; gct review 20261125T122130Z-51559ecb)",
+    "operator.ready_step_host": "et spells the readiness step Host like en, the word Cloud Translation returned (SPL-5028, gct review 20261128T230752Z-466756a4)",
+    "operator.ready_step_pin": "et, nl and tr spell the readiness step Pin like en, the word Cloud Translation returned (SPL-5028, gct review 20261128T230752Z-466756a4)"
   }
 }

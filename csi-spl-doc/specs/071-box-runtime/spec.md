@@ -1149,6 +1149,60 @@ choice is recorded here:
   `fstype`; the hub reads `box_sample_put` only from row T5, which builds on
   a hub that already takes both, so no deploy order is at stake.
 
+Built by row T12a (SPL-6318), `internal/hubclient/box_du.go` (the walk),
+`box_du_cache.go` (the files and the lock) and `cmd/spool/box_stats.go`
+(`sample`, `du-cache`); where 8.3.2, 8.4.1 and 8.7.2 named no value, the
+choice is recorded here:
+
+- A depth-1 directory is a bucket when it has no subdirectory on the
+  mount's device, so a depth-1 directory whose only subdirectory is another
+  filesystem's mount point is one (du -x skips that subtree, so does the walk).
+  Files directly at depth 1 belong to no bucket, as in du's depth-2 listing.
+- The scan order and the cursor use the redacted path (the only form on
+  disk), so no local file holds a login name. `du-cursor.json` is
+  `{mounts: {<mount>: <last bucket walked>}, next: <mount>}`: `next` is the
+  mount after the last one the capped round-robin walked, and the next run's
+  round-robin starts there. Without it, a cap shorter than one bucket per
+  mount would always restart on the first mount and never reach the others.
+  A run that visits every bucket removes the cursor.
+- `top_dirs_partial` is set by either cap: a bucket that hit its 5 s cap
+  (that entry carries `partial: true`) or `top_dirs_unvisited > 0`.
+- A bucket whose path `CheckBoxSnapshot` refuses (not printable ASCII, over
+  256 bytes) is walked but not listed.
+- A mount root that cannot be listed adds 1 to `top_dirs_unreadable` and
+  gives no bucket.
+- Home redaction (8.7.2 layer 1): the `/etc/passwd` homes are those of
+  login accounts only (uid 1000 or more, login.defs' UID_MIN, and not 65534
+  nobody), so system homes such as `/var/www` or `/usr/sbin` keep their
+  names. `/home/<name>` and `<mount>/home/<name>` are redacted whatever the
+  passwd says. The uid is `lstat(<home>).st_uid`, else the passwd uid, else
+  `uid-unknown`. The mount path of a `top_dirs` entry is redacted too.
+- `du-cache` files default to `$SPL_VAR_APP_DIR/box-stats/` (`top-dirs.json`,
+  `du-cursor.json`, `du.lock`); with `$SPL_VAR_APP_DIR` unset, `--out` is
+  required. `--mount <m>` (repeatable) replaces the sample's mounts. It
+  prints one word: `walked`, `fresh` (younger than `--max-age`, no `--force`),
+  `locked` (`--lock-nonblock` on a held `du.lock`) or `reused`.
+- The lock wait counts against `--timeout`: the walk gets what is left, so a
+  `--force` run behind a cron walk still ends inside 30 s. A wait that
+  outlasts `--timeout` fails (exit 1). "Written during the wait" means
+  `top-dirs.json` is a new file, a new inode or a new mtime since the wait
+  began, not an mtime compared with the clock: the kernel stamps mtime from
+  a coarse clock that can read earlier than the caller's `time.Now`.
+- `top-dirs.json` and `du-cursor.json` are replaced by a rename, mode 0644.
+- `spool box-stats sample [--box <b>] [--top-dirs <f>] [--agents-live <n>]`
+  prints the `BoxStat` with `snapshot` (the T11 htop detail plus the cached
+  `top_dirs`, `top_dirs_at`, `top_dirs_partial`, `top_dirs_unvisited`,
+  `top_dirs_unreadable`); a missing or broken cache gives no `top_dirs`.
+  `spool box-stats put` now takes that `snapshot` key and checks it with
+  `CheckBoxSnapshot` before sending; the hub stores it from row T13 (until
+  then the hub refuses it, which row T12b's legacy strip covers).
+- Neither `sample` nor `du-cache` needs hub mode. Neither runs `nice` or
+  `ionice`: the caller does (row T12b's cron, row T14's handler).
+- Tests: `internal/hubclient/box_du_test.go`, `cmd/spool/box_stats_du_test.go`,
+  and the GNU du parity `csi-spl-orc/src/bash/tests/box-du-parity.tst.sh`
+  (a hardlink pair, a symlink out of its bucket, a sparse file, nested dirs,
+  a depth-1 leaf and an empty dir; green on tmpfs and on ext4).
+
 ### 8.7 Limits and privacy
 
 #### 8.7.1 Limits

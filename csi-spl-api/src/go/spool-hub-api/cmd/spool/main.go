@@ -50,7 +50,7 @@
 //	          hub mode: the agent lifecycle config as KEY=VALUE lines, or append one event (spec 063)
 //	memory  add --title <t> --text <t|-> | memory show <title> | memory index
 //	          hub mode: the shared memory of the agents: add or merge a lesson, read one, the index (spec 102 12)
-//	box-stats put --json <file|-> | box-stats list [--box <b>] [--since 20h]
+//	box-stats put --json <file|-> | box-stats list [--box <b>] [--since 20h] | box-stats sample | box-stats du-cache
 //	box-beat put --pid <n> | box-beat list [--box <b>] [--since 10m]
 //	          hub mode: append one box load + memory sample, or read the history (rdb 0117)
 //	caps    [check <agent-id>]
@@ -189,7 +189,7 @@ on a box (an agent's machine):
   lane                list, or write (--agent ...), the fleet-wide lane map (who owns what)
   lifecycle           print the agent lifecycle config (config), or append one event (event --json)
   memory              add or merge a lesson in the shared memory (add), read one (show), the titles (index)
-  box-stats           append one box load + memory sample (put --json), or read the history (list)
+  box-stats           append one box load + memory sample (put --json), read the history (list), or on the box: collect one (sample), run the du walk (du-cache)
   caps                print the workspace's agent caps by vendor, or check one agent against them (check <id>)
   box-beat            beat this box once and print the hub's ack (put --pid), or read the beats (list)
   box-presence        print whether the hub holds this box's socket, and its seated agents

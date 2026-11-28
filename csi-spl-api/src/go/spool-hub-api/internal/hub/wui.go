@@ -666,6 +666,7 @@ func (s *Server) wuiAfterStore(ctx context.Context, c *wuiConn, rt wuiRouted, en
 	s.noteMentionNonMembers(ctx, c.tenant, rt.channel, c.member, m) // SPL-2419
 	s.noteMentionAgentsHumansOnly(ctx, c.tenant, rt.channel, m)     // SPL-2423
 	s.createPrioSet(ctx, c, m, rt.createPrio)                       // SPL-6145; the prio word is retired (SPL-6622)
+	s.ownerPauseWord(ctx, c, rt, m)                                 // spec 179 3.2 layer B1, owner_pause_word.go
 	s.topicLoopHuman(ctx, c.tenant, rt, m)                          // spec 182 4.2 step 1, topic_loop_fire.go
 }
 

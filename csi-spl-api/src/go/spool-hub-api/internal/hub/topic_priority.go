@@ -128,13 +128,19 @@ func (s *Server) operatorOwner(ctx context.Context, op, member string) bool {
 // priorityCaller is who may ask: the member session, billing, then the
 // notes.send permit (cardCaller's rule for a mutation). false has answered.
 func (s *Server) priorityCaller(w http.ResponseWriter, r *http.Request, q *topicPriorityReq) bool {
+	return s.topicCaller(w, r, q, "setting a topic's priority")
+}
+
+// topicCaller is priorityCaller for any topic write; what names the write in
+// the refusal (the pause shares it, topic_pause.go).
+func (s *Server) topicCaller(w http.ResponseWriter, r *http.Request, q *topicPriorityReq, what string) bool {
 	t, hum, ok := s.humanTenant(w, r)
 	if !ok {
 		return false
 	}
 	from, ok := s.editorID(r, t.ID)
 	if !ok || hum == "" {
-		writeForbidden(w, rbac.NotesSend, "setting a topic's priority needs a signed-in member session")
+		writeForbidden(w, rbac.NotesSend, what+" needs a signed-in member session")
 		return false
 	}
 	if !billing.AllowsWrite(t.BillingStatus) {

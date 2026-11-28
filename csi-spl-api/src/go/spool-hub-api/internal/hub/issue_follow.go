@@ -18,8 +18,8 @@ import (
 // its thread is gone from every list.
 
 // afterIssueFollow sends the frames and comments for fs, what actor's
-// archive, unarchive or delete of a discussion did. A failure is logged; the
-// change itself has been stored.
+// archive, unarchive, delete, pause or resume of a discussion did. A failure
+// is logged; the change itself has been stored.
 func (s *Server) afterIssueFollow(ctx context.Context, tenant, actor string, fs []store.IssueFollow) {
 	if len(fs) == 0 {
 		return
@@ -61,9 +61,16 @@ func (s *Server) issueFollowGone(ctx context.Context, tenant string, is store.Is
 		"issue": map[string]any{"key": key, "number": f.Number, "status": f.From}})
 }
 
-// issueFollowNote is the comment on an issue its discussion closed or
-// reopened.
+// issueFollowNote is the comment on an issue its discussion closed,
+// reopened, put on hold or restored.
 func issueFollowNote(f store.IssueFollow, actor, at string) string {
+	switch f.Op {
+	case store.IssueFollowPause: // spec 179 3.3.1
+		return fmt.Sprintf("Put on hold (was %s) because discussion /t/%s was paused by %s at %s. Resuming the discussion restores it.",
+			f.From, f.TaskID, actor, at)
+	case store.IssueFollowResume: // spec 179 4.2 step 1
+		return fmt.Sprintf("Restored to %s because discussion /t/%s was resumed by %s at %s.", f.To, f.TaskID, actor, at)
+	}
 	if f.Op == store.IssueFollowArchive {
 		return fmt.Sprintf("Closed (%s, was %s) because its discussion /t/%s was archived by %s at %s. Unarchiving the discussion reopens it as %s.",
 			f.To, f.From, f.TaskID, actor, at, f.From)

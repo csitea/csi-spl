@@ -21985,6 +21985,164 @@
         ]
       }
     },
+    "/v1/topics/{task_id}/pause": {
+      "delete": {
+        "operationId": "deleteTopicsByTaskIdPause",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantHeader"
+          },
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "The topic's pause after the call: paused, and while paused who, when and why; every open view of the topic gets the live frame topic_paused (on resume with resumed_by and resumed_at). Contract: csi-spl-doc/specs/179-pause-agents-of-a-discussion/spec.md §3.1, §6.1.",
+                  "properties": {
+                    "pause_reason": {
+                      "type": "string"
+                    },
+                    "paused": {
+                      "type": "boolean"
+                    },
+                    "paused_at": {
+                      "format": "date-time",
+                      "type": "string"
+                    },
+                    "paused_by": {
+                      "type": "string"
+                    },
+                    "task_id": {
+                      "format": "uuid",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "paused",
+                    "task_id"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK: resumed (a repeat changes nothing)"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "Conflict: topic_archived (unarchive it first) or lobby_task (pause one of the lobby's topics, not the lobby)"
+          }
+        },
+        "summary": "Resume the agents of a discussion: the same doors as the pause; held issues go back to their status (wip as todo) and one notice is posted in the topic",
+        "tags": [
+          "topics"
+        ]
+      },
+      "put": {
+        "operationId": "putTopicsByTaskIdPause",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantHeader"
+          },
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "description": "Optional: why the agents are paused, shown with the Paused badge and the notice. An empty body is no reason.",
+                "properties": {
+                  "reason": {
+                    "maxLength": 500,
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "The topic's pause after the call: paused, and while paused who, when and why; every open view of the topic gets the live frame topic_paused (on resume with resumed_by and resumed_at). Contract: csi-spl-doc/specs/179-pause-agents-of-a-discussion/spec.md §3.1, §6.1.",
+                  "properties": {
+                    "pause_reason": {
+                      "type": "string"
+                    },
+                    "paused": {
+                      "type": "boolean"
+                    },
+                    "paused_at": {
+                      "format": "date-time",
+                      "type": "string"
+                    },
+                    "paused_by": {
+                      "type": "string"
+                    },
+                    "task_id": {
+                      "format": "uuid",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "paused",
+                    "task_id"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK: paused (a repeat answers the stored pause and changes nothing but a new non-empty reason)"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "Conflict: topic_archived (unarchive it first) or lobby_task (pause one of the lobby's topics, not the lobby)"
+          }
+        },
+        "summary": "Pause the agents of a discussion: the read door (404), then the workspace's \"Who can archive topics\" policy (403 not_allowed); open issues go on hold and one notice is posted in the topic",
+        "tags": [
+          "topics"
+        ]
+      }
+    },
     "/v1/topics/{task_id}/priority": {
       "put": {
         "operationId": "putTopicsByTaskIdPriority",

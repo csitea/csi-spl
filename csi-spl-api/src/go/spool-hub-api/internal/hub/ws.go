@@ -175,8 +175,8 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 			s.onEdit(ctx, x, f)
 		case wire.TDelete:
 			s.onDelete(ctx, x, f)
-		case wire.TArchive: // CLE-77869: a box agent archives a topic
-			s.onArchive(ctx, x, f)
+		case wire.TArchive, wire.TTopicPause: // CLE-77869: a box agent archives a topic; spec 179 3.2 layer B2: relays a person's pause
+			s.onTopicState(ctx, x, f)
 		case wire.TMove: // a box agent moves a topic to another channel
 			s.onMove(ctx, x, f)
 		case wire.TReact: // CLE-77895: a box agent adds / removes an emoji
@@ -705,8 +705,8 @@ func (s *Server) onSend(ctx context.Context, x *session, f wire.Frame) {
 	if rf == nil {
 		level, rf = s.sendMoved(ctx, x.tenant, m.TaskID) // spec 169 C8, channel_move.go
 	}
-	if rf == nil { // spec 164 5.1: after the moved check (it reads the topic first), before anything is claimed, stored or queued
-		rf = s.sendChannelBoxRefusal(ctx, x, env, m)
+	if rf == nil { // spec 164 5.1 and spec 179 5.2 row 1: after the moved check (it reads the topic first), before anything is claimed, stored or queued
+		rf = s.sendTopicRefusal(ctx, x, env, m, f)
 	}
 	if rf == nil && f.RecordOnly { // spec 058 section 7, record_only.go
 		s.onRecord(ctx, x, env, m, level, f.TypedBy)

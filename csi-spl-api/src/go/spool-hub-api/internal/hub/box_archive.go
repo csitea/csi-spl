@@ -96,6 +96,9 @@ func (s *Server) boxArchive(ctx context.Context, x *session, f wire.Frame) (map[
 		return nil, &issueErr{http.StatusForbidden, "not_allowed", "this workspace does not let " + x.box + " archive this topic"}
 	}
 	archive := f.ArchiveOp == "archive"
+	if archive {
+		s.pauseBeforeArchive(ctx, x.tenant, m, f.As) // spec 179 7.2, topic_pause.go
+	}
 	st, err := s.o.Store.SetArchived(ctx, x.tenant, m.MsgID, f.As, now.UTC().Truncate(time.Second), archive)
 	switch {
 	case errors.Is(err, store.ErrNotFound):

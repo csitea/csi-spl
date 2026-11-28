@@ -780,7 +780,12 @@ func TestTopicLoopHeldLoopsAndTopicsDoNotFire(t *testing.T) {
 	if _, err := r.d.SetTopicPaused(ctx, r.tid, r.task, "HUM-1", "hold", time.Now(), true); err != nil {
 		t.Fatal(err)
 	}
-	r.agentSay(t, r.task, "ALL-0", "paused topic")
+	// Spec 179 row B2: an agent's post into a paused topic is refused at
+	// the hub (409 topic_paused), so it fires nothing either.
+	if _, err := action.SendCtx(ctx, r.a.cfg, action.SendArgs{From: "CLE-07", To: "ALL-0", TaskID: r.task, Kind: "note",
+		Body: "paused topic", ToBox: hub.WUIBox, Hub: r.a.c}); err == nil || !strings.Contains(err.Error(), "topic_paused") {
+		t.Fatalf("an agent post into a paused topic: %v, want topic_paused", err)
+	}
 	r.barrier(t)
 	r.wantPrompts(t, "paused topic", 0)
 	if _, err := r.d.SetTopicPaused(ctx, r.tid, r.task, "HUM-1", "", time.Now(), false); err != nil {

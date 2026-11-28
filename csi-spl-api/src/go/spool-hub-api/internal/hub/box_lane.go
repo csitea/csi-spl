@@ -23,6 +23,7 @@ import (
 //	lane_op list - every row of the fleet, live first; a lane {"state": "live"}
 //	               (or "done") lists that state's rows only (SPL-4630)
 //	lane_op archived - the live rows whose topic is archived (box_lane_archived.go)
+//	lane_op paused - the live rows whose topic is paused (box_lane_paused.go)
 //
 // A put's topic given as an 8-hex short id is stored as the one topic of the
 // tenant it starts, or "" when none or several do (spec 153 3.4): a short id
@@ -53,6 +54,12 @@ type LaneRow struct {
 	AgeS        int64  `json:"age_s"`
 	// TopicArchivedAt is set on a lane_op archived answer only (SPL-3983).
 	TopicArchivedAt string `json:"topic_archived_at,omitempty"`
+	// The topic's pause and whether it holds the row's issue, on a lane_op
+	// paused answer only (spec 179 3.3.2 step 1, box_lane_paused.go).
+	TopicPausedAt    string `json:"topic_paused_at,omitempty"`
+	TopicPausedBy    string `json:"topic_paused_by,omitempty"`
+	TopicPauseReason string `json:"topic_pause_reason,omitempty"`
+	IssueHeld        *bool  `json:"issue_held,omitempty"`
 }
 
 // laneAnswer is the reply object.
@@ -63,6 +70,11 @@ type laneAnswer struct {
 	// (SPL-4955): the full id it resolved to, and its stamp when it is archived.
 	Topic           string `json:"topic,omitempty"`
 	TopicArchivedAt string `json:"topic_archived_at,omitempty"`
+	// TopicPausedAt, TopicPausedBy and TopicPauseReason answer a lane_op
+	// paused that names a topic (spec 179 5.2 rows 4-5): its pause, if any.
+	TopicPausedAt    string `json:"topic_paused_at,omitempty"`
+	TopicPausedBy    string `json:"topic_paused_by,omitempty"`
+	TopicPauseReason string `json:"topic_pause_reason,omitempty"`
 }
 
 func laneRow(l store.FleetLane) LaneRow {
@@ -188,8 +200,10 @@ func (s *Server) boxLane(ctx context.Context, x *session, f wire.Frame) (laneAns
 		}
 	case "archived":
 		return s.laneArchived(ctx, x, f, now)
+	case "paused": // spec 179 row B2, box_lane_paused.go
+		return s.lanePaused(ctx, x, f, now)
 	default:
-		return laneAnswer{}, &issueErr{http.StatusBadRequest, "bad_frame", "lane_op must be put, list or archived"}
+		return laneAnswer{}, &issueErr{http.StatusBadRequest, "bad_frame", "lane_op must be put, list, archived or paused"}
 	}
 	return out, nil
 }

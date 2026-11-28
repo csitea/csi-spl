@@ -1,0 +1,185 @@
+package hub
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/csitea/csi-spl/spool-hub-api/internal/store"
+	"github.com/csitea/csi-spl/spool-hub-api/internal/wire"
+)
+
+// lane_op paused (spec 179 3.3.2 step 1, 7.1, row B2): the live lanes of the
+// fleet whose topic is paused, read only. The box action
+// do_spl_paused_seats_free (row B5) stops each one it hosts at a safe point.
+// It is lane_op archived's twin (box_lane_archived.go):
+//   - the frame's lane object may name agent_box: only that box's rows;
+//   - a row's topic is read in the session's tenant first and, for a box of
+//     the operator workspace and a topic that tenant does not hold, in the
+//     other live workspaces (a t1 lane working for a csi-rel discussion);
+//   - each row carries topic_paused_at, topic_paused_by, topic_pause_reason
+//     and issue_held: the row's issue is one the pause put on hold, so the
+//     hub owns its status until Resume and the box writes nothing to it;
+//   - a live, unknown or non-uuid topic answers nothing, so a doubt never
+//     stops a lane.
+// Or the lane object names topic (a full or short id, as the put resolves
+// it, laneTopic): no rows, only that topic's pause, for the enqueue and the
+// placer (spec 179 5.2 rows 4-5); none or two topics answer no pause.
+//
+// issue_held reads the pause's own effect, not its row: the issue is in the
+// paused topic's workspace, links the topic (issue_discussions) and is
+// onhold. One that was onhold before the pause reads held too; for the box
+// that is the same outcome, as the lane end would write the status it
+// already has (spec 179 3.3.2 "belt and braces").
+
+// lanePause is a topic's pause and the workspace that holds it.
+type lanePause struct {
+	tenant string
+	p      store.TopicPause
+}
+
+// lanePaused answers the live lanes whose topic is paused.
+func (s *Server) lanePaused(ctx context.Context, x *session, f wire.Frame, now time.Time) (laneAnswer, *issueErr) {
+	var want struct {
+		AgentBox string `json:"agent_box"`
+		Topic    string `json:"topic"`
+	}
+	if len(f.Lane) > 0 && string(f.Lane) != "null" {
+		if err := json.Unmarshal(f.Lane, &want); err != nil {
+			return laneAnswer{}, &issueErr{http.StatusBadRequest, "bad_frame", "lane must be an object, e.g. {\"agent_box\": \"<box>\"}"}
+		}
+	}
+	if want.Topic != "" {
+		return s.laneOneTopicPaused(ctx, x, f.Fleet, want.Topic)
+	}
+	ls, err := s.o.Store.ListFleetLanes(ctx, x.tenant, f.Fleet, now)
+	if err != nil {
+		s.o.Log.Error().Err(err).Str("fleet", f.Fleet).Msg("fleet lane paused list")
+		return laneAnswer{}, &issueErr{http.StatusInternalServerError, "internal", "lane map unavailable"}
+	}
+	out := laneAnswer{Fleet: f.Fleet, Lanes: []LaneRow{}}
+	seen := map[string]lanePause{}
+	for _, l := range ls {
+		if l.State != "live" || !uuidRe.MatchString(l.Topic) || (want.AgentBox != "" && l.AgentBox != want.AgentBox) {
+			continue
+		}
+		lp, ok := seen[l.Topic]
+		if !ok {
+			if lp, err = s.laneTopicPause(ctx, x.tenant, l.Topic); err != nil {
+				s.o.Log.Error().Err(err).Str("fleet", f.Fleet).Msg("fleet lane topic pause read")
+				return laneAnswer{}, &issueErr{http.StatusInternalServerError, "internal", "lane map unavailable"}
+			}
+			seen[l.Topic] = lp
+		}
+		if !lp.p.Paused() {
+			continue
+		}
+		r := laneRow(l)
+		r.TopicPausedAt, r.TopicPausedBy, r.TopicPauseReason = lp.p.PausedAt.UTC().Format(time.RFC3339), lp.p.PausedBy, lp.p.Reason
+		held := s.laneIssueHeld(ctx, lp, l.Topic, l.IssueKey)
+		r.IssueHeld = &held
+		out.Lanes = append(out.Lanes, r)
+	}
+	return out, nil
+}
+
+// laneOneTopicPaused answers the pause of one topic, none when it is live or
+// names no single topic.
+func (s *Server) laneOneTopicPaused(ctx context.Context, x *session, fleet, topic string) (laneAnswer, *issueErr) {
+	out := laneAnswer{Fleet: fleet, Lanes: []LaneRow{}}
+	full, ae := s.laneTopic(ctx, x.tenant, topic)
+	if ae != nil {
+		return laneAnswer{}, ae
+	}
+	if !uuidRe.MatchString(full) {
+		return out, nil
+	}
+	lp, err := s.laneTopicPause(ctx, x.tenant, full)
+	if err != nil {
+		s.o.Log.Error().Err(err).Str("fleet", fleet).Msg("fleet topic pause read")
+		return laneAnswer{}, &issueErr{http.StatusInternalServerError, "internal", "lane map unavailable"}
+	}
+	out.Topic = full
+	if lp.p.Paused() {
+		out.TopicPausedAt, out.TopicPausedBy, out.TopicPauseReason = lp.p.PausedAt.UTC().Format(time.RFC3339), lp.p.PausedBy, lp.p.Reason
+	}
+	return out, nil
+}
+
+// laneTopicPause is topic's pause, none for a live or unknown topic: in
+// tenant, else (tenant the operator workspace, and the topic not one of its
+// own) in the first other live workspace that paused it
+// (laneTopicArchivedAt's walk).
+func (s *Server) laneTopicPause(ctx context.Context, tenant, topic string) (lanePause, error) {
+	ps, ok := s.o.Store.(store.TopicPauseStore)
+	if !ok {
+		return lanePause{}, nil
+	}
+	p, paused, err := ps.AnyTopicPaused(ctx, tenant, topic)
+	if err != nil || paused {
+		return lanePause{tenant, p}, err
+	}
+	if d, ok := s.issueDiscussionStore(); ok {
+		own, err := d.TopicsByPrefix(ctx, tenant, topic[:8], 2)
+		if err != nil || slices.Contains(own, topic) {
+			return lanePause{}, err
+		}
+	}
+	op, err := s.operatorTenant(ctx)
+	ws, listed := s.o.Store.(store.OperatorWorkspaces)
+	if err != nil || op == "" || op != tenant || !listed {
+		return lanePause{}, err
+	}
+	all, err := ws.ListWorkspaces(ctx)
+	if err != nil {
+		return lanePause{}, err
+	}
+	for _, w := range all {
+		if w.ID == op || !w.ArchivedAt.IsZero() {
+			continue
+		}
+		if p, paused, err = ps.AnyTopicPaused(ctx, w.ID, topic); err != nil || paused {
+			return lanePause{w.ID, p}, err
+		}
+	}
+	return lanePause{}, nil
+}
+
+// laneIssueHeld: key is an issue of the paused topic's workspace that links
+// the topic and is onhold. A read that fails answers false: the box then
+// ends the issue itself, the status the pause would have set.
+func (s *Server) laneIssueHeld(ctx context.Context, lp lanePause, topic, key string) bool {
+	is, ie := s.issueStore()
+	if ie != nil || key == "" {
+		return false
+	}
+	prefix, err := is.IssuePrefix(ctx, lp.tenant)
+	if err != nil {
+		return false
+	}
+	n, ok := issueNumberOfKey(prefix, key)
+	if !ok {
+		return false
+	}
+	nums, err := is.IssueNumbersByDiscussion(ctx, lp.tenant, topic)
+	if err != nil || !slices.Contains(nums, n) {
+		return false
+	}
+	i, err := is.GetIssue(ctx, lp.tenant, n)
+	return err == nil && i.Status == store.IssueOnHold
+}
+
+// issueNumberOfKey is the number of key, an issue key <prefix>-<n> of the
+// workspace whose prefix is prefix (any case).
+func issueNumberOfKey(prefix, key string) (int, bool) {
+	p, num, ok := strings.Cut(key, "-")
+	if !ok || !strings.EqualFold(p, prefix) {
+		return 0, false
+	}
+	n, err := strconv.Atoi(num)
+	return n, err == nil && n > 0
+}

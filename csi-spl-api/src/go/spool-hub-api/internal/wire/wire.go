@@ -54,6 +54,11 @@ const (
 	// PUT/DELETE /v1/messages/{card}/archive. Request and reply pair on
 	// MsgID, a request id the box picks.
 	TArchive = "archive"
+	// TTopicPause is a box relaying a person's pause or resume of the
+	// agents of a discussion, and the hub's answer (spec 179 3.2 Door B
+	// layer B2): the box twin of PUT/DELETE /v1/topics/{task_id}/pause.
+	// Request and reply pair on MsgID, a request id the box picks.
+	TTopicPause = "topic_pause"
 	// TMove is a box agent moving a topic to another channel of its
 	// workspace by its task id, or one message to another topic by its msg
 	// id (SPL-1988), and the hub's answer: the box twin of the browser's
@@ -467,6 +472,14 @@ type Frame struct {
 	// archived_at, archived_by}.
 	ArchiveOp string          `json:"archive_op,omitempty"`
 	Archive   json.RawMessage `json:"archive,omitempty"`
+
+	// topic_pause (spec 179 3.2 layer B2): PauseOp pause | resume on the
+	// request (TaskID the topic, As the acting agent, CauseMsgID the
+	// person's message in the topic that asked for it); TopicPause the
+	// answer object on the reply - the browser route's body.
+	PauseOp    string          `json:"pause_op,omitempty"`
+	CauseMsgID string          `json:"cause_msg_id,omitempty"`
+	TopicPause json.RawMessage `json:"topic_pause,omitempty"`
 
 	// move: MoveTo the target channel on the request (TaskID the topic, As
 	// the acting agent, TypedBy the HUM-* it acts for, if any); Move the

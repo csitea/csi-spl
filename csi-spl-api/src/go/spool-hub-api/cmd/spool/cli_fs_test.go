@@ -131,6 +131,11 @@ func (h *opsCLIHub) answer(f wire.Frame) wire.Frame {
 	case wire.TArchive:
 		return wire.Frame{Type: f.Type, MsgID: f.MsgID, Archive: obj(map[string]any{
 			"task_id": f.TaskID, "archived": f.ArchiveOp == "archive", "archived_by": f.As})}
+	case wire.TTopicPause:
+		return wire.Frame{Type: f.Type, MsgID: f.MsgID, TopicPause: obj(map[string]any{
+			"task_id": f.TaskID, "paused": f.PauseOp == "pause", "cause": f.CauseMsgID})}
+	case wire.TLane:
+		return wire.Frame{Type: f.Type, MsgID: f.MsgID, Lane: obj(map[string]any{"fleet": f.Fleet, "lane_op": f.LaneOp, "lanes": []any{}})}
 	case wire.TMove:
 		return wire.Frame{Type: f.Type, MsgID: f.MsgID, Move: obj(map[string]any{
 			"task_id": f.TaskID, "channel": f.MoveTo, "moved": true, "moved_by": f.As, "typed_by": f.TypedBy})}

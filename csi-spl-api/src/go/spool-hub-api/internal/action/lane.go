@@ -33,6 +33,10 @@ type LaneArgs struct {
 	// (SPL-4955). Nothing is written.
 	Archived bool `json:"-"`
 
+	// Paused is Archived's twin for a paused topic (spec 179 row B2): the
+	// live rows whose topic is paused, or with Topic that topic's pause.
+	Paused bool `json:"-"`
+
 	// ListState lists that state's rows only (live or done), "" every row
 	// (SPL-4630). A list only: a put's state is State.
 	ListState string `json:"-"`
@@ -52,12 +56,16 @@ func Lane(ctx context.Context, cfg *config.Config, in LaneArgs) (json.RawMessage
 	if hc == nil {
 		hc = hubclient.New(cfg)
 	}
-	if in.Archived {
+	if in.Archived || in.Paused {
+		op := "archived"
+		if in.Paused {
+			op = "paused"
+		}
 		row, err := json.Marshal(map[string]string{"agent_box": in.Box, "topic": in.Topic})
 		if err != nil {
 			return nil, err
 		}
-		return hc.Lane(ctx, "archived", in.Fleet, row)
+		return hc.Lane(ctx, op, in.Fleet, row)
 	}
 	if in.Agent == "" {
 		return laneList(ctx, hc, in)

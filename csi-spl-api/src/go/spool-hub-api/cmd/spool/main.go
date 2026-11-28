@@ -33,6 +33,8 @@
 //	attach-rename --msg-id <uuid> [--as <id>] [--dry-run]   hub mode: name the files of a message
 //	          this box sent that are still named by their sha256 (SPL-1808)
 //	archive --task <uuid> --as <id> [--unarchive]   hub mode: archive a topic (CLE-77869)
+//	topic-pause --task <uuid> --as <id> --cause <msg-uuid> [--resume]   hub mode: relay a person's
+//	          pause of a topic's agents (spec 179 3.2 layer B2)
 //	live-ack --as <id> <msg_id>...   hub mode: the sidecar sends the hub a shown ack of
 //	          each message (spec 053 S1, SPL-6517); never dials, no sidecar = dropped
 //	move    --task <uuid> --channel <ch> --as <id> [--acting-for <HUM-n>]   hub mode: move a topic to
@@ -45,7 +47,8 @@
 //	lease   --fleet <f> --role <r> [--holder <id>@<box> --if-gen <n>]   hub mode: read, or
 //	          compare-and-set, one role's fleet-wide lease (CLE-77911)
 //	lane    --fleet <f> [--agent <id> --box <b> [--repo --branch --scope --files --topic --state]]
-//	          hub mode: list, or write one row of, the fleet-wide lane map (CLE-77920)
+//	          hub mode: list, or write one row of, the fleet-wide lane map (CLE-77920);
+//	          --archived / --paused [--box B] [--topic T]: the live rows whose topic is archived / paused
 //	lifecycle config | lifecycle event --json <file|-> [--fleet <f>]
 //	          hub mode: the agent lifecycle config as KEY=VALUE lines, or append one event (spec 063)
 //	memory  add --title <t> --text <t|-> | memory show <title> | memory index
@@ -181,6 +184,7 @@ on a box (an agent's machine):
   edit, delete        edit or delete a message this box sent
   attach-rename       name the files of a message this box sent that are named by their sha
   archive             archive (or --unarchive) a topic by its task id
+  topic-pause         relay a person's pause (or --resume) of a topic's agents (--cause: their post)
   live-ack            tell the hub, through this box's sidecar, that --as was shown these msg ids
   move                move a topic by its task id to another channel, or (--msg) a message to another topic
   react               add (or --remove, or --list) an emoji reaction on a topic's message
@@ -365,8 +369,8 @@ func runBoxCmd(cfg *config.Config, cmd string, rest []string) int {
 		return cmdDelete(cfg, rest)
 	case "attach-rename": // SPL-1808
 		return cmdAttachRename(cfg, rest)
-	case "archive": // CLE-77869
-		return cmdArchive(cfg, rest)
+	case "archive", "topic-pause": // CLE-77869; spec 179 3.2 layer B2
+		return cmdTopicState(cfg, cmd, rest)
 	case "live-ack": // spec 053 S1, SPL-6517
 		return cmdLiveAck(cfg, rest)
 	case "move":

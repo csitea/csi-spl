@@ -96,6 +96,11 @@ func (h *verbHub) answer(f wire.Frame) wire.Frame {
 			return wire.Frame{Type: wire.TError, Error: "not_found", Status: http.StatusNotFound, Detail: "no such topic"}
 		}
 		return wire.Frame{Type: wire.TArchive, MsgID: f.MsgID, Archive: echo(map[string]string{"task_id": f.TaskID, "op": f.ArchiveOp, "as": f.As})}
+	case wire.TTopicPause:
+		if f.TaskID == refuseTask {
+			return wire.Frame{Type: wire.TError, Error: "not_allowed", Status: http.StatusForbidden, Detail: "no"}
+		}
+		return wire.Frame{Type: wire.TTopicPause, MsgID: f.MsgID, TopicPause: echo(map[string]string{"task_id": f.TaskID, "op": f.PauseOp, "as": f.As, "cause": f.CauseMsgID})}
 	case wire.TAsk:
 		if strings.HasPrefix(f.Fleet, pagedFleet) {
 			return pagedAsk(f)
@@ -443,5 +448,44 @@ func TestClaimFlat(t *testing.T) {
 	}
 	if _, err := ClaimFlat(json.RawMessage(`[`)); err == nil || !strings.Contains(err.Error(), "does not decode") {
 		t.Errorf("bad answer: %v", err)
+	}
+}
+
+// Spec 179 row B2 (SPL-6770): TopicPause checks its input before any dial,
+// sends pause or resume with the cause, and returns the hub's refusal.
+func TestTopicPause(t *testing.T) {
+	h := newVerbHub(t)
+	cfg := hubCfg(t, h)
+	ctx := context.Background()
+	cause := strings.Replace(askID, "0", "1", 1)
+	for _, c := range []struct {
+		name string
+		cfg  *config.Config
+		in   TopicPauseArgs
+		want string // error substring; "" = ok
+		op   string
+	}{
+		{"no hub", testkit.NewConfig(t), TopicPauseArgs{TaskID: askID, As: "CLE-1", Cause: cause}, "needs hub mode", ""},
+		{"bad task", cfg, TopicPauseArgs{TaskID: "nope", As: "CLE-1", Cause: cause}, "--task must be the topic's task UUID", ""},
+		{"bad cause", cfg, TopicPauseArgs{TaskID: askID, As: "CLE-1", Cause: "nope"}, "--cause must be the UUID", ""},
+		{"bad as", cfg, TopicPauseArgs{TaskID: askID, As: "bad id", Cause: cause}, "--as (the acting agent id) is required", ""},
+		{"pause, upper-case ids", cfg, TopicPauseArgs{TaskID: strings.ToUpper(askID), As: "CLE-1", Cause: strings.ToUpper(cause)}, "", "pause"},
+		{"resume, injected client", cfg, TopicPauseArgs{TaskID: askID, As: "CLE-1", Cause: cause, Resume: true, Hub: hubclient.New(cfg)}, "", "resume"},
+		{"hub refusal", cfg, TopicPauseArgs{TaskID: refuseTask, As: "CLE-1", Cause: cause}, "hub refused: not_allowed", ""},
+	} {
+		raw, err := TopicPause(ctx, c.cfg, c.in)
+		if c.want != "" {
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Errorf("%s: %v, want %q", c.name, err, c.want)
+			}
+			continue
+		}
+		var got map[string]string
+		if err != nil || json.Unmarshal(raw, &got) != nil {
+			t.Fatalf("%s: %s %v", c.name, raw, err)
+		}
+		if got["task_id"] != askID || got["op"] != c.op || got["as"] != "CLE-1" || got["cause"] != cause {
+			t.Errorf("%s: hub saw %v", c.name, got)
+		}
 	}
 }

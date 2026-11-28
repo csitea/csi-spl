@@ -201,6 +201,9 @@ func (s *Server) handleArchiveTopic(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	archive := r.Method == http.MethodPut
+	if archive && c.ownTask != "" {
+		s.pauseBeforeArchive(r.Context(), c.t.ID, c.m, c.from) // spec 179 7.2, topic_pause.go
+	}
 	now := s.o.Now().UTC().Truncate(time.Second)
 	st, err := s.o.Store.SetArchived(r.Context(), c.t.ID, c.m.MsgID, c.from, now, archive)
 	switch {

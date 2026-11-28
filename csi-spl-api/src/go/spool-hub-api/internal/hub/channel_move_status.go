@@ -20,6 +20,7 @@ import (
 // What a stuck move shows (spec 169 T17, section 8.5.6):
 //
 //	GET /v1/channel-moves/{move_id}   in <DST>'s host, on the member session
+//	GET /v1/channel-moves/{move_id}?dst=<DST>   on any page, a member of <DST> (T17b)
 //
 //   - The stored refusal: a step the operator route refuses (P2 to P7, and the
 //     P2b mark) keeps its reason in its own row in <DST>, detail.refused
@@ -126,7 +127,12 @@ func (s *Server) handleChannelMoveStatus(w http.ResponseWriter, r *http.Request)
 		writeErr(w, http.StatusNotFound, "unknown_move", unknown)
 		return
 	}
-	j, err := cs.ChannelMoveByID(r.Context(), t.ID, id)
+	dst, ok := s.channelMoveStatusTenant(r, t.ID, hum)
+	if !ok {
+		writeErr(w, http.StatusNotFound, "unknown_move", unknown)
+		return
+	}
+	j, err := cs.ChannelMoveByID(r.Context(), dst, id)
 	switch {
 	case err != nil:
 		s.o.Log.Error().Err(err).Str("move_id", id).Msg("browser.channel_move_status")
@@ -134,8 +140,28 @@ func (s *Server) handleChannelMoveStatus(w http.ResponseWriter, r *http.Request)
 	case j == nil:
 		writeErr(w, http.StatusNotFound, "unknown_move", unknown)
 	default:
-		writeJSON(w, http.StatusOK, s.channelMoveStatusOf(t.ID, j))
+		writeJSON(w, http.StatusOK, s.channelMoveStatusOf(dst, j))
 	}
+}
+
+// channelMoveStatusTenant is the workspace whose journal the read opens (T17b):
+// the page's, or ?dst=<DST> when the human is a member of it. The dialog runs
+// on <SRC>'s page and the journal is in <DST>. An unknown dst and a non-member
+// answer false, so the route gives them the 404 of an unknown move.
+func (s *Server) channelMoveStatusTenant(r *http.Request, page, hum string) (string, bool) {
+	if !r.URL.Query().Has("dst") {
+		return page, true
+	}
+	dst := r.URL.Query().Get("dst")
+	h, ok := s.o.Store.(store.Humans)
+	if !ok || !msg.ValidTenantID(dst) || !humanIDRe.MatchString(hum) {
+		return "", false
+	}
+	if _, err := s.o.Store.GetTenant(r.Context(), dst); err != nil {
+		return "", false
+	}
+	role, err := h.MemberRole(r.Context(), hum, dst)
+	return dst, err == nil && role != ""
 }
 
 // channelMoveRefusalOf is a step's stored refusal; nil when it has none or is done.

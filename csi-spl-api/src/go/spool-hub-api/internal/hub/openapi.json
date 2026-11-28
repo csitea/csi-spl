@@ -2760,6 +2760,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "the workspace whose journal is read (spec 169 T17b): the move's <DST>, for a read from another workspace's page such as <SRC>'s; the caller must be a member of it. Absent: this workspace",
+            "in": "query",
+            "name": "dst",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -2773,7 +2782,7 @@
             "description": "forbidden: no member of this workspace (the session door answers first)"
           },
           "404": {
-            "description": "unknown_move: not the biz owner of the operator workspace, or no such move in this workspace"
+            "description": "unknown_move: not the biz owner of the operator workspace, no such move in this workspace (or in dst), or a dst that is unknown or not the caller's workspace"
           },
           "501": {
             "description": "unsupported: this hub's store has no channel move journal"

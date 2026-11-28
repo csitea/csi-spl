@@ -223,3 +223,36 @@ func TestChannelMoveStatusTableC35(t *testing.T) {
 		t.Fatalf("done_at set: %v", st)
 	}
 }
+
+// C35b (spec 169 T17b): the dialog runs on <SRC>'s page and the journal is in
+// <DST>, so the read names it, ?dst=<DST>. The biz owner, a member of <SRC>
+// and of <DST>, reads the move from <SRC>'s host; a <SRC> member who is not a
+// member of <DST>, and an unknown dst, get the same 404 as an unknown move.
+// Without ?dst= the <SRC> host still reads <SRC>'s journal: 404 here.
+// RED CONTROL: skip the <DST> membership check (channelMoveStatusTenant) ->
+// the non-member reads the move and this test fails.
+func TestChannelMoveStatusDstC35b(t *testing.T) {
+	f := moveStatusFixture(t)
+	owner := seatAs(t, f.e, f.op, rbac.BizOwner, f.src, rbac.Developer, f.dst, rbac.Developer)
+	fromSrc := func(as, query string) (int, map[string]any) {
+		return call(t, f.e, f.src, http.MethodGet, "/v1/channel-moves/"+f.moveID+query, as, nil)
+	}
+	code, st := fromSrc(owner, "?dst="+f.dst)
+	if code != http.StatusOK || st["state"] != "waiting" || st["dst"] != f.dst || st["src"] != f.src {
+		t.Fatalf("the owner on <SRC>'s page with ?dst=<DST>: %d %v", code, st)
+	}
+	if p1, _ := st["steps"].(map[string]any)["P1"].(map[string]any); p1["state"] != "done" {
+		t.Fatalf("P1's step: %v", st["steps"])
+	}
+	nonMember := seatAs(t, f.e, f.op, rbac.BizOwner, f.src, rbac.Developer)
+	for name, c := range map[string]struct{ as, query string }{
+		"a non-member of <DST>": {nonMember, "?dst=" + f.dst},
+		"an unknown dst":        {owner, "?dst=" + newTenantID("nodst")},
+		"a dst that is no id":   {owner, "?dst=Not%20An%20Id"},
+		"no dst on <SRC>":       {owner, ""},
+	} {
+		if code, out := fromSrc(c.as, c.query); code != http.StatusNotFound || out["error"] != "unknown_move" {
+			t.Errorf("%s: %d %v, want 404 unknown_move", name, code, out)
+		}
+	}
+}

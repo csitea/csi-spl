@@ -81,7 +81,8 @@ async function upload(s: DocSession, busy: Ref<boolean>, file: File): Promise<st
 const MEDIA_REFUSED: Record<string, string> = { denied_type: 'ws_doctree.err_media_denied', bad_media: 'ws_doctree.err_media_type', too_large: 'ws_doctree.err_media_size' }
 
 /** A paragraph's file: a picture as before (the images route); a video, an audio file or any other file checked
-    here as the hub checks it (type, cap, deny list, an executable's first bytes), then sent to the media route.
+    here as the hub checks it (type, cap, deny list, an executable's first bytes, whatever type it says), then
+    sent to the media route.
     Its hub path ('' = refused: nothing reached the hub, or the hub said no). */
 async function uploadFile(s: DocSession, busy: Ref<boolean>, file: File): Promise<string> {
   const c = docMediaCheck(file)
@@ -90,7 +91,7 @@ async function uploadFile(s: DocSession, busy: Ref<boolean>, file: File): Promis
     return ''
   }
   if (c.kind === 'image') return upload(s, busy, file)
-  if (c.kind === 'file' && docMediaExecutable(new Uint8Array(await file.slice(0, 4).arrayBuffer()))) {
+  if (docMediaExecutable(new Uint8Array(await file.slice(0, 4).arrayBuffer()))) {
     s.error.value = 'ws_doctree.err_media_denied'
     return ''
   }

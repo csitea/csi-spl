@@ -56,7 +56,8 @@ export function docMediaCheck(f: DocMediaFile): DocMediaCheck {
   return { kind: 'file', type: 'application/octet-stream' }
 }
 
-/** an executable's magic number in the file's first bytes (the hub refuses it as kind 'file' whatever its name) */
+/** an executable's magic number in the file's first bytes: the hub refuses it as kind 'file' whatever its name, and
+    as a video or audio file whose bytes are not the type it says (415 bad_media), so the editor refuses it for every kind */
 export function docMediaExecutable(head: Uint8Array): boolean {
   const s = String.fromCharCode(...head.subarray(0, 4))
   return EXECUTABLE.some((m) => s.startsWith(m))

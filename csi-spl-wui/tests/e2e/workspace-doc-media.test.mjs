@@ -8,9 +8,9 @@
 // Done test, on the mock hub (the mock tenant's media route logs every
 // upload that reaches it on window.__wsDocMediaPuts): a pasted mp4 and a
 // dropped pdf are uploaded and both tokens are in the section body. RED
-// CONTROL: a 40 MiB file from the picker, a pasted .exe or an ELF named
-// .pdf reaching the mock hub fails the test (the editor must refuse them
-// before any byte leaves, and say so). On origin/master before W1 the paste
+// CONTROL: a 40 MiB file from the picker, a pasted .exe, an ELF named
+// .pdf or a PE labelled video/mp4 reaching the mock hub fails the test
+// (the editor must refuse them before any byte leaves, and say so). On origin/master before W1 the paste
 // and the drop take pictures only: no media token (FAIL).
 //
 //   BASE_URL=<generated bundle> node tests/e2e/workspace-doc-media.test.mjs
@@ -146,6 +146,10 @@ try {
   await transfer('drop', 'notes.pdf', 'application/pdf', ELF)
   await p.waitForFunction(() => Boolean(document.querySelector('[data-test=ws-docs-error]')), { timeout: STEP }).catch(() => null)
   const elfErr = await errorText()
+  /* N1 of the W1 review: a PE labelled video/mp4 (the type alone would pass) is refused by its first bytes too */
+  await transfer('paste', 'trailer.mp4', 'video/mp4', PE)
+  await p.waitForFunction(() => Boolean(document.querySelector('[data-test=ws-docs-error]')), { timeout: STEP }).catch(() => null)
+  const fakeErr = await errorText()
   /* a pasted mp3 after them is taken: once its token is in, the refusals before it are final */
   await transfer('paste', 'Theme song.mp3', 'audio/mpeg', MP3)
   await tokensAre(3)
@@ -153,6 +157,7 @@ try {
   ok('a pasted .exe is refused with the deny-list message, the paste kept from the text',
     exeTaken && exeErr.includes('not allowed') && !last.some((x) => /\.exe$/i.test(x.name)), { exeErr, last })
   ok('an ELF binary named .pdf is refused by its first bytes', elfErr.includes('not allowed') && !last.some((x) => x.name === 'notes.pdf'), { elfErr, last })
+  ok('an executable labelled video/mp4 is refused by its first bytes', fakeErr.includes('not allowed') && !last.some((x) => x.name === 'trailer.mp4'), { fakeErr, last })
   /* the red control of the row: no file over 32 MiB and no executable ever reached the mock hub */
   ok('RED CONTROL: nothing over 32 MiB and no .exe reached the mock hub; only the mp4, the pdf and the mp3 did',
     last.length === 3 && last.every((x) => x.bytes < 32 * MiB && !/\.exe$/i.test(x.name)) && last[2].name === 'Theme song.mp3' && last[2].type === 'audio/mpeg', last)

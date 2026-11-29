@@ -264,5 +264,6 @@ folds the rows' `ci_initial_gzip_kb` readings into spec 027's
 
 | seat | vendor | plan sha | verdict |
 |---|---|---|---|
-| c-222 (editor) | claude | v0.1 | author |
+| c-222 (editor) | claude | v0.1, v0.2 | author |
 | g-270 | grok | v0.1 `ea91beb28` | FAIL (W1; N1 to N5), fixed in v0.2 |
+| g-270 | grok | v0.2 `01452f49` | PASS: commit `58d3432d9` on `review/c002-perf-round-21-grok-seat` |

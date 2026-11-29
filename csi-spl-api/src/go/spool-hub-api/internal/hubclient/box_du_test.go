@@ -22,6 +22,22 @@ import (
 // boundary, the scan order and cursor, both caps, the unreadable count, the
 // home redaction and the du-cache rules.
 
+// duTempDir is a per-test dir outside /home: the walker rewrites the user
+// segment of every kept path under /home to uid-<n> (spec 8.7.2), and CI's
+// TMPDIR lies in the runner's home, so a t.TempDir there comes back redacted.
+func duTempDir(t *testing.T) string {
+	t.Helper()
+	if !strings.HasPrefix(filepath.Clean(os.TempDir())+"/", duHome) {
+		return t.TempDir()
+	}
+	d, err := os.MkdirTemp("/tmp", "box-du-test-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(d) })
+	return d
+}
+
 // duClock is a test clock the entry hook moves.
 type duClock struct{ t time.Time }
 
@@ -65,7 +81,7 @@ func duShown(res boxDuResult) []string {
 }
 
 func TestBoxDuBucketsHardlinksSymlinksAndBoundary(t *testing.T) {
-	m := t.TempDir()
+	m := duTempDir(t)
 	duTree(t, m, map[string]int{"a/one/f": 64, "a/two/f": 64, "a/three/sub/g": 8, "leaf/f": 16,
 		"top-file": 32, "other/dev/big": 512, "far/away/big": 256})
 	if err := os.Link(filepath.Join(m, "a/two/f"), filepath.Join(m, "a/two/f-link")); err != nil {
@@ -114,7 +130,7 @@ func duIno(t *testing.T, p string) uint64 {
 }
 
 func TestBoxDuTopTenOrdering(t *testing.T) {
-	m := t.TempDir()
+	m := duTempDir(t)
 	files := map[string]int{}
 	for i := 1; i <= 12; i++ {
 		files[filepath.Join("d", "b"+strconv.Itoa(100+i), "f")] = i * 8
@@ -141,7 +157,7 @@ func TestBoxDuTopTenOrdering(t *testing.T) {
 
 // duTwoMounts is two mounts of three buckets each: m1/x/{a,b,c}, m2/y/{a,b,c}.
 func duTwoMounts(t *testing.T) (m1, m2 string) {
-	m1, m2 = t.TempDir(), t.TempDir()
+	m1, m2 = duTempDir(t), duTempDir(t)
 	for _, m := range []string{m1, m2} {
 		duTree(t, m, map[string]int{"x/a/f": 4, "x/b/f": 4, "x/c/f": 4})
 	}
@@ -163,7 +179,7 @@ func TestBoxDuOrderPriorThenRoundRobinFromCursor(t *testing.T) {
 }
 
 func TestBoxDuBucketCapKeepsPartialSize(t *testing.T) {
-	m := t.TempDir()
+	m := duTempDir(t)
 	duTree(t, m, map[string]int{"x/slow/f1": 8, "x/slow/f2": 8, "x/slow/f3": 8, "x/fast/f": 8})
 	clk := &duClock{t: time.Unix(1_800_000_000, 0)}
 	w := BoxDuWalker{Mounts: []string{m}, Passwd: "/nonexistent", Now: clk.now, OnEntry: func(p string) {
@@ -240,7 +256,7 @@ func TestBoxDuCursorCoversEveryBucket(t *testing.T) {
 // stops at half the total cap, so the round-robin still runs and every
 // bucket is reached within a few runs.
 func TestBoxDuPriorPrefixCannotStarveRoundRobin(t *testing.T) {
-	m := t.TempDir()
+	m := duTempDir(t)
 	files := map[string]int{}
 	for i := 0; i < 7; i++ {
 		files["x/b"+strconv.Itoa(i)+"/f"] = 4
@@ -275,7 +291,7 @@ func TestBoxDuUnreadableCountedNotFatal(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root reads every directory")
 	}
-	m := t.TempDir()
+	m := duTempDir(t)
 	duTree(t, m, map[string]int{"x/a/f": 4, "x/a/locked/f": 4, "x/b/f": 4})
 	locked := filepath.Join(m, "x/a/locked")
 	if err := os.Chmod(locked, 0); err != nil {
@@ -291,7 +307,7 @@ func TestBoxDuUnreadableCountedNotFatal(t *testing.T) {
 // TestBoxDuHomeRedaction is 8.8.1 red control (2): no login name in a
 // bucket path, a mount, the cursor or the encoded JSON.
 func TestBoxDuHomeRedaction(t *testing.T) {
-	m := t.TempDir()
+	m := duTempDir(t)
 	duTree(t, m, map[string]int{"home/alice/.cache/f": 8, "home/bob/f": 4, "srv/x/f": 4})
 	uid := strconv.Itoa(os.Getuid())
 	clk := &duClock{t: time.Unix(1_800_000_000, 0)}
@@ -315,7 +331,7 @@ func TestBoxDuHomeRedaction(t *testing.T) {
 const duHome = "/home/"
 
 func TestBoxDuRedactorRules(t *testing.T) {
-	dir := t.TempDir()
+	dir := duTempDir(t)
 	passwd := filepath.Join(dir, "passwd")
 	body := "root:x:0:0:root:/root:/bin/bash\nwww-data:x:33:33:www:/var/www:/usr/sbin/nologin\n" +
 		"carol:x:1500:1500::/srv/people/carol:/bin/bash\nnobody:x:65534:65534::/nonexistent:/usr/sbin/nologin\nbroken\n"
@@ -357,7 +373,7 @@ func TestBoxDuMountsAndAttach(t *testing.T) {
 }
 
 func TestBoxDuSkipsBadPathsAndDeadMounts(t *testing.T) {
-	m := t.TempDir()
+	m := duTempDir(t)
 	duTree(t, m, map[string]int{"x/café/f": 4, "x/ok/f": 4, "plain-file": 1})
 	top, _ := BoxDuWalker{Mounts: []string{m, filepath.Join(m, "plain-file"), filepath.Join(m, "nope")}, Passwd: "/nonexistent"}.Walk(context.Background())
 	if len(top.TopDirs) != 1 || filepath.Base(top.TopDirs[0].Path) != "ok" {
@@ -373,13 +389,13 @@ func TestBoxDuSkipsBadPathsAndDeadMounts(t *testing.T) {
 
 // duCacheFiles is a du-cache on m with its files in a temp box-stats dir.
 func duCacheFiles(t *testing.T, m string) BoxDuCache {
-	d := filepath.Join(t.TempDir(), "box-stats")
+	d := filepath.Join(duTempDir(t), "box-stats")
 	return BoxDuCache{Out: filepath.Join(d, "top-dirs.json"), Cursor: filepath.Join(d, "du-cursor.json"),
 		Lock: filepath.Join(d, "du.lock"), LockPoll: time.Millisecond, Walker: BoxDuWalker{Mounts: []string{m}, Passwd: "/nonexistent"}}
 }
 
 func TestBoxDuCacheWalkFreshForce(t *testing.T) {
-	m := t.TempDir()
+	m := duTempDir(t)
 	duTree(t, m, map[string]int{"x/a/f": 4})
 	c := duCacheFiles(t, m)
 	if err := os.MkdirAll(filepath.Dir(c.Out), 0o755); err != nil {
@@ -453,7 +469,7 @@ func duHold(t *testing.T, path string) *os.File {
 }
 
 func TestBoxDuCacheLockRules(t *testing.T) {
-	m := t.TempDir()
+	m := duTempDir(t)
 	duTree(t, m, map[string]int{"x/a/f": 4})
 	c := duCacheFiles(t, m)
 	held := duHold(t, c.Lock)
@@ -486,7 +502,7 @@ func TestBoxDuCacheLockRules(t *testing.T) {
 }
 
 func TestBoxDuCacheBadFiles(t *testing.T) {
-	m := t.TempDir()
+	m := duTempDir(t)
 	duTree(t, m, map[string]int{"x/a/f": 4})
 	c := duCacheFiles(t, m)
 	if err := os.MkdirAll(filepath.Dir(c.Out), 0o755); err != nil {
@@ -513,7 +529,7 @@ func TestBoxDuCacheBadFiles(t *testing.T) {
 }
 
 func TestBoxDuFileErrorsAndLiveMounts(t *testing.T) {
-	d := t.TempDir()
+	d := duTempDir(t)
 	if err := writeJSONAtomic(filepath.Join(d, "no-dir", "x.json"), 1); err == nil {
 		t.Error("a write into a missing dir succeeded")
 	}

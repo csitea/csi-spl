@@ -17,6 +17,13 @@ import (
 func TestBoxStatsDuCacheVerb(t *testing.T) {
 	cfg := testkit.NewConfig(t) // local mode: no hub
 	m := t.TempDir()
+	if strings.HasPrefix(m, "/home/") { // CI's TMPDIR: the walker would redact the user segment (spec 8.7.2)
+		var err error
+		if m, err = os.MkdirTemp("/tmp", "box-stats-du-"); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.RemoveAll(m) })
+	}
 	if err := os.MkdirAll(filepath.Join(m, "x", "a"), 0o755); err != nil {
 		t.Fatal(err)
 	}

@@ -30,7 +30,7 @@ source "$APP_ROOT/csi-spl-api/src/bash/use-go-toolchain.sh"
 spl_export_go_path || true
 GO="$(command -v go || true)"
 [[ -n "$GO" ]] || { echo "SKIP: no go toolchain (the Go half cannot run)"; exit 0; }
-T=$(mktemp -d)
+T=$(mktemp -d -p /tmp box-du-parity.XXXXXX) # not $TMPDIR: under /home the Go walker redacts the user segment (spec 8.7.2)
 trap 'rm -rf "$T"' EXIT
 R="$T/root"
 

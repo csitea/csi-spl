@@ -1134,15 +1134,17 @@ Cases:
   lane with no issue sends 3 `owner_default`; a lane with a live prio-2
   issue and a done prio-1 one sends 2 `issue` (`hub/lanes_prio_test.go`
   `TestFleetLanesPrioNeverAbsent`, memory and Postgres; red on master
-  ce035a6cc: 5, 0, 0 and 1, no source). **C61b** the workspace route sends the prio of
-  the workspace's own issues on the topic. (`hub/lanes_prio_test.go`,
-  memory and Postgres; red with the prio left out of `laneIssues`: every
-  value 0.) **C61d** (msg `767fa777`) an operator lane on w1's topic, w1's
+  ce035a6cc: 5, 0, 0 and 1, no source). **C61b** the workspace route sends the lane's
+  instance-wide prio (C61d); with only w1's issues on the topic, w1's 2
+  (`hub/lanes_prio_test.go`, memory and Postgres; red with the prio left
+  out of `laneIssues`: every value 0.) **C61d** (msg `767fa777`) an operator lane on w1's topic, w1's
   prio-2 issue linking it and its own operator key at prio 4, sends 2
   `issue` on the operator route and on w1's; the same lane with no own key
-  sends 2 on both (`TestLanesPrioInstanceWide`; red on `7d83cf863`, the
-  prio read in the reader's workspace only: 4 and 3 `owner_default` on the
-  operator route).
+  sends 2 on both; a lane whose own operator key is prio 1 sends 1 on
+  both, its own key beating w1's topic issue (`TestLanesPrioInstanceWide`;
+  red on `7d83cf863`, the prio read in the reader's workspace only: 4 and
+  3 `owner_default` on the operator route; the own-key case red with the
+  own key left out of the read: 2 on both routes).
 - **C62** each GET of either route makes as many `FleetLaneIssues` calls
   for 12 lanes as for 2 (the view's one read, then one per workspace for
   the instance prio; a counting store over memory and Postgres). Red

@@ -207,8 +207,9 @@ func TestFleetLanesPrioNeverAbsent(t *testing.T) {
 	}
 }
 
-// C61b: the workspace route sends the prio of the workspace's own issues on
-// the topic. RED CONTROL (master dd281db78): priority 0.
+// C61b: the workspace route sends the lane's prio from the issues on its
+// topic; here only w1 has issues, so 2 (the prio is instance-wide, C61d).
+// RED CONTROL (master dd281db78): priority 0.
 func TestWorkspaceLanesPrio(t *testing.T) {
 	r := newWSLanesRig(t)
 	k := issueWithPrio(t, r.e, r.w1, r.w1Admin, "two", r.t1, 2)
@@ -225,9 +226,10 @@ func TestWorkspaceLanesPrio(t *testing.T) {
 // cloud instance , not a particular workspace !!!"): an operator lane on
 // w1's topic, w1's prio-2 issue linking it and its own operator key at
 // prio 4, sends 2 on the operator route and on w1's; the same lane with no
-// own key sends 2 on both too. RED CONTROL (7d83cf863, the prio read in
-// the reader's workspace only): c-651 sent 4 on the operator route and 2
-// on w1's, c-652 3 owner_default and 2.
+// own key sends 2 on both too; a lane whose own operator key is prio 1
+// sends 1 on both, its own key beating w1's topic issue. RED CONTROL
+// (7d83cf863, the prio read in the reader's workspace only): c-651 sent 4
+// on the operator route and 2 on w1's, c-652 3 owner_default and 2.
 func TestLanesPrioInstanceWide(t *testing.T) {
 	r := newWSLanesRig(t)
 	now := time.Now()
@@ -235,11 +237,14 @@ func TestLanesPrioInstanceWide(t *testing.T) {
 	ko := issueWithPrio(t, r.e, r.op, r.admin, "op four", store.IssueDiscussionDefault(r.op), 4)
 	laneAt(t, r.fleetTokensRig, "c-651", r.opBox.id, r.t1, ko, now.Add(-time.Minute))
 	laneAt(t, r.fleetTokensRig, "c-652", r.opBox.id, r.t1, "", now.Add(-2*time.Minute))
+	k1 := issueWithPrio(t, r.e, r.op, r.admin, "op one", store.IssueDiscussionDefault(r.op), 1)
+	laneAt(t, r.fleetTokensRig, "c-653", r.opBox.id, r.t1, k1, now.Add(-3*time.Minute))
+	want := map[string]int{"c-651": 2, "c-652": 2, "c-653": 1}
 	for _, g := range []struct{ tid, path, hum string }{{r.op, fleetLanesPath, r.admin}, {r.w1, workspaceLanesPath, r.w1Admin}} {
 		ls := prioLanes(t, r.e, r.ws, g.tid, g.path, g.hum)
-		for _, a := range []string{"c-651", "c-652"} {
-			if p, _ := prioOf(t, ls, a); p != 2 || ls[a].Source != "issue" {
-				t.Errorf("C61d %s %s: prio %d %q, want 2 issue on every route", g.path, a, p, ls[a].Source)
+		for _, a := range []string{"c-651", "c-652", "c-653"} {
+			if p, _ := prioOf(t, ls, a); p != want[a] || ls[a].Source != "issue" {
+				t.Errorf("C61d %s %s: prio %d %q, want %d issue on every route", g.path, a, p, ls[a].Source, want[a])
 			}
 		}
 	}

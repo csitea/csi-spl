@@ -324,6 +324,35 @@ cd csi-spl-orc && ./run -a do_prune_docker_images
 
 Action file: `csi-spl-orc/src/bash/run/prune-docker-images.func.sh`
 
+#### 4.3.8 Clean dead seats' scratch and Go caches under /mnt/data/tmp
+
+```bash
+cd csi-spl-utl && ./run -a do_sweep_seat_scratch
+```
+
+Action file: `csi-spl-utl/src/bash/run/sweep-seat-scratch.func.sh` (SPL-6812).
+
+Lanes put `GOCACHE`, `GOTMPDIR` and review scratch under the scratch root
+(`SEAT_SCRATCH_ROOT`, default `/mnt/data/tmp`) as `<agent-id>-<what>`
+(`g-453-gocache`, `g388-s76-cache-base`). The action removes such a direct
+child only when its name starts with an agent id, it is a directory (never a
+symlink) on the root's filesystem with nothing mounted under it, the id is
+live on no box (`registry.tsv`, this box's tmux windows and the fleet lane
+map with the hub answering; one source silent refuses the run, exit 2),
+nothing under it changed for `SEAT_SCRATCH_AGE_H` hours (default 24) and
+`lsof +D` finds no open file under it (checked again just before the
+`rm -rf --one-file-system`). A child with no agent id, such as
+`node-v22.23.5-linux-x64`, is never touched. A dry run unless `DRY_RUN=0`:
+one `PLAN remove <dir> (<size>, idle <h> h)` or `KEEP <dir>: <reason>` line
+each, then the summary line with the count and the total. Exit 0 nothing
+failed, 1 a removal failed, 2 a bad setting or a refusal.
+
+The box disk sweep (4.3.3) runs it as its `seatscratch` step, OFF by default
+(`SKIP step seatscratch: off`). Turn it on in the cron line with
+`cd csi-spl-orc && BOX_SWEEP_CRON_SEAT_SCRATCH=1 DRY_RUN=0 ./run -a do_box_disk_sweep_install_cron`
+(`=0` turns it off; an install without the variable keeps the line's value).
+Test: `csi-spl-utl/src/bash/tests/seat-scratch-sweep.tst.sh`.
+
 ### 4.4 CI red on trunk
 
 #### 4.4.1 Report failing CI jobs and failure signatures

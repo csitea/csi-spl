@@ -13,6 +13,10 @@
 #                                       listed in $SPOOL_ROOT/workdirs.tsv: older
 #                                       than 24 h (6 h at <= 8% free, oldest first),
 #                                       unheld, a worktree clean (SPL-2110)
+#   seatscratch csi-spl-utl do_sweep_seat_scratch  the <agent-id>-* scratch and Go
+#                                       cache dirs under /mnt/data/tmp of agents live
+#                                       on no box, idle 24 h, unheld (SPL-6812);
+#                                       OFF unless BOX_SWEEP_SEAT_SCRATCH=1
 #   go         do_prune_go_build_cache  Go build-cache entries older than a day, each
 #                                       cache cut to the level's cap, and the idle
 #                                       go-build-<lane> caches of lanes not live
@@ -85,7 +89,8 @@
 # normal run is BOX_SWEEP_EVERY_MIN (240) old; a low / crit tick always runs.
 #
 #   DRY_RUN=1 (default) | 0           passed to every step
-#   BOX_SWEEP_STEPS        default "sessions tmp worktrees workdirs go docker journal runners runlogs vartmp logs"
+#   BOX_SWEEP_STEPS        default "sessions tmp worktrees workdirs seatscratch go docker journal runners runlogs vartmp logs"
+#   BOX_SWEEP_SEAT_SCRATCH default 0: the seatscratch step is skipped; 1 runs it with DRY_RUN
 #   BOX_SWEEP_JOURNAL_MAX  default 500M (journalctl --vacuum-size)
 #   BOX_SWEEP_RUNNER_ROOT  default /srv/gh-runner
 #   BOX_SWEEP_RUNNER_AGE   default 2 (days); idle runners only
@@ -133,7 +138,7 @@ export PATH
 
 self_dir="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 dry="${DRY_RUN:-1}"
-steps="${BOX_SWEEP_STEPS:-sessions tmp worktrees workdirs go docker journal runners runlogs vartmp logs}"
+steps="${BOX_SWEEP_STEPS:-sessions tmp worktrees workdirs seatscratch go docker journal runners runlogs vartmp logs}"
 until="${BOX_SWEEP_DOCKER_UNTIL:-72h}"
 scripts="${BOX_SWEEP_SCRIPTS:-$self_dir}"
 orc="${BOX_SWEEP_ORC:-$(cd "$self_dir/../../.." && pwd)}"
@@ -198,8 +203,10 @@ for v in "$cap_pct" "$low_pct" "$crit_pct" "$every" "$drop_pct" "$drop_win" "$go
 done
 [[ "$journal_max" =~ ^[0-9]+[KMGT]?$ ]] || { say "FAIL BOX_SWEEP_JOURNAL_MAX must be a size like 500M, got '$journal_max'"; exit 2; }
 [[ "$gate" == 0 || "$gate" == 1 ]] || { say "FAIL BOX_SWEEP_GATE must be 0 or 1, got '$gate'"; exit 2; }
+seat_scratch="${BOX_SWEEP_SEAT_SCRATCH:-0}"
+[[ "$seat_scratch" == 0 || "$seat_scratch" == 1 ]] || { say "FAIL BOX_SWEEP_SEAT_SCRATCH must be 0 or 1, got '$seat_scratch'"; exit 2; }
 for s in $steps; do
-  case "$s" in sessions|tmp|worktrees|workdirs|go|docker|journal|runners|runlogs|vartmp|logs) ;; *) say "FAIL unknown step '$s'"; exit 2 ;; esac
+  case "$s" in sessions|tmp|worktrees|workdirs|seatscratch|go|docker|journal|runners|runlogs|vartmp|logs) ;; *) say "FAIL unknown step '$s'"; exit 2 ;; esac
 done
 exec 9>>"$lock" || { say "FAIL cannot open the lock $lock"; exit 2; }
 flock -n 9 || { say "SKIP another box disk sweep holds $lock"; exit 0; }
@@ -260,12 +267,14 @@ rc=0
 for s in $steps; do
   # the root-disk steps are driven by free space, never by age alone
   if [[ "$level" == normal && ( "$s" == vartmp || "$s" == logs ) ]]; then say "SKIP step $s: level normal (low / crit only)"; continue; fi
+  if [[ "$s" == seatscratch && "$seat_scratch" != 1 ]]; then say "SKIP step seatscratch: off (BOX_SWEEP_SEAT_SCRATCH=1 turns it on)"; continue; fi
   say "STEP $s"
   case "$s" in
     sessions)  DRY_RUN="$dry" AGE_DAYS="${AGE_DAYS:-3}" PROJ_PATH="$orc" bash "$scripts/spl-session-prune.sh" ;;
     tmp)       DRY_RUN="$dry" bash "$scripts/tmp-stale-sweep.sh" ;;
     worktrees) DRY_RUN="$dry" bash "$scripts/wt-dead-sweep.sh" ;;
     workdirs)  ( cd "$utl" && DRY_RUN="$dry" WORKDIR_SWEEP_FREE_PCT="$fpct" ./run -a do_sweep_workdirs ) ;;
+    seatscratch) ( cd "$utl" && DRY_RUN="$dry" ./run -a do_sweep_seat_scratch ) ;;
     go)        ( cd "$orc" && DRY_RUN="$dry" GO_CACHE_MAX_AGE_MIN="$go_age" GO_CACHE_CAP_GB="$go_cap" GO_CACHE_LOCK_WAIT="$go_wait" ./run -a do_prune_go_build_cache ) ;;
     docker)    DRY_RUN="$dry" PRUNE_UNTIL="$until" PRUNE_BUILDER_CAP_PCT="$cap_pct" bash "$scripts/prune-docker-images.sh" ;;
     journal)   DRY_RUN="$dry" BOX_SWEEP_JOURNAL_MAX="$journal_max" bash "$scripts/journal-sweep.sh" ;;

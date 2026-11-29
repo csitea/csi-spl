@@ -223,6 +223,16 @@ run-log-sweep DRY_RUN=0 UNTIL="
 [ "$rc" = 1 ] && grep -q 'FAIL step tmp rc=1' <<<"$out" && grep -q 'DONE rc=1' <<<"$out" && pass "3. a failing step is reported and the next still runs" || fail "3. rc $rc ($out)"
 out="$(bsw BOX_SWEEP_STEPS='tmp rm-rf')"; rc=$?
 [ "$rc" = 2 ] && grep -q "unknown step 'rm-rf'" <<<"$out" && pass "3. an unknown step is refused" || fail "3. unknown step (rc $rc: $out)"
+# the seatscratch step (SPL-6812): in the default steps, OFF unless BOX_SWEEP_SEAT_SCRATCH=1
+: >"$L"; out="$(bsw DRY_RUN=0)"
+grep -q 'SKIP step seatscratch: off (BOX_SWEEP_SEAT_SCRATCH=1 turns it on)' <<<"$out" && ! grep -q seat_scratch "$L" && [ "$(cat "$L")" = "$want" ] \
+  && pass "3. seatscratch is OFF by default: a SKIP line, the utl action never runs" || fail "3. seatscratch default ($out / $(cat "$L"))"
+: >"$L"; out="$(bsw DRY_RUN=0 BOX_SWEEP_SEAT_SCRATCH=1 BOX_SWEEP_STEPS='workdirs seatscratch')"; rc=$?
+[ "$rc" = 0 ] && [ "$(cat "$L")" = "workdirs -a do_sweep_workdirs DRY_RUN=0 FREE=50
+workdirs -a do_sweep_seat_scratch DRY_RUN=0 FREE=" ] && grep -q 'STEP-OK seatscratch' <<<"$out" \
+  && pass "3. BOX_SWEEP_SEAT_SCRATCH=1 runs csi-spl-utl do_sweep_seat_scratch with DRY_RUN, after workdirs" || fail "3. seatscratch on (rc $rc: $out / $(cat "$L"))"
+out="$(bsw BOX_SWEEP_SEAT_SCRATCH=yes)"; rc=$?
+[ "$rc" = 2 ] && grep -q 'BOX_SWEEP_SEAT_SCRATCH must be 0 or 1' <<<"$out" && pass "3. a BOX_SWEEP_SEAT_SCRATCH that is not 0 or 1 is refused" || fail "3. seatscratch bad value (rc $rc: $out)"
 : >"$L"
 # the holder IS the sleep (flock on its own fd 9), so the kill below frees it
 ( exec 9>"$T/sweep.lock"; flock 9 && exec sleep 600 ) >/dev/null 2>&1 & lock_pid=$!
@@ -438,6 +448,18 @@ inst DRY_RUN=0 >/dev/null
 printf '%s\n' '11-59/15 * * * * BOX_SWEEP_JOURNAL_MAX=$(id) bash /old/box-disk-sweep.sh # csi-spl:box-disk-sweep' >"$CT"
 inst DRY_RUN=0 >/dev/null
 ! grep -q 'BOX_SWEEP_JOURNAL_MAX' "$CT" && pass "4. CONTROL: a value that is no size is not carried over" || fail "4. bad value carried ($(cat "$CT"))"
+# the seat scratch switch on the tagged line (SPL-6812): set, kept, turned off, refused
+: >"$CT"
+inst DRY_RUN=0 >/dev/null
+! grep -q BOX_SWEEP_SEAT_SCRATCH "$CT" && pass "4. no BOX_SWEEP_CRON_SEAT_SCRATCH: the line has no switch (the step is off)" || fail "4. seat scratch invented ($(cat "$CT"))"
+out="$(inst DRY_RUN=0 BOX_SWEEP_CRON_SEAT_SCRATCH=1)"
+grep -q ' BOX_SWEEP_SEAT_SCRATCH=1 BOX_SWEEP_GATE=1 ' "$CT" && grep -q 'seat scratch=1,' <<<"$out" && pass "4. BOX_SWEEP_CRON_SEAT_SCRATCH=1 puts BOX_SWEEP_SEAT_SCRATCH=1 on the line" || fail "4. seat scratch on ($out / $(cat "$CT"))"
+out="$(inst DRY_RUN=0)"
+grep -q 'OK cron: nothing to change' <<<"$out" && grep -q ' BOX_SWEEP_SEAT_SCRATCH=1 ' "$CT" && pass "4. ...an install without it keeps it" || fail "4. seat scratch kept ($out / $(cat "$CT"))"
+inst DRY_RUN=0 BOX_SWEEP_CRON_SEAT_SCRATCH=0 >/dev/null
+grep -q ' BOX_SWEEP_SEAT_SCRATCH=0 ' "$CT" && ! grep -q 'SEAT_SCRATCH=1' "$CT" && pass "4. ...and =0 turns it off" || fail "4. seat scratch off ($(cat "$CT"))"
+out="$(inst DRY_RUN=0 BOX_SWEEP_CRON_SEAT_SCRATCH=on)"; rc=$?
+[ "$rc" != 0 ] && grep -q 'BOX_SWEEP_CRON_SEAT_SCRATCH must be 0 or 1' <<<"$out" && pass "4. a BOX_SWEEP_CRON_SEAT_SCRATCH that is not 0 or 1 is refused" || fail "4. seat scratch bad (rc $rc: $out)"
 
 # ---- 3g. the fast drop (SPL-5837) ------------------------------------------------
 R="$T/cg" W="$T/writers.state" did=01e76e4ab6e7d87f254ed20df073f74a2e1f18ef62478bbbfba2631adc893ea9

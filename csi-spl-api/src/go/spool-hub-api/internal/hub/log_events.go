@@ -226,9 +226,13 @@ func (s *Server) handleWorkspaceEventsDelete(w http.ResponseWriter, r *http.Requ
 	writeJSON(w, http.StatusOK, map[string]int{"deleted": n})
 }
 
-// GET /v1/operator/events
+// GET /v1/operator/events: the operator workspace's admin (a member
+// session, operatorActor) or the operator service account (a Bearer id
+// token, operatorAuth), the two doors of GET /v1/operator/fleet-load, so
+// wf 20's evlog-new-groups job and do_spl_evlog_groups read it with no
+// member session (SPL-6832). The POSTs below keep the admin only.
 func (s *Server) handleSystemEvents(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.operatorActor(w, r); !ok {
+	if _, _, _, ok := s.fleetLoadCaller(w, r); !ok {
 		return
 	}
 	es, ok := s.logEventsStore(w)

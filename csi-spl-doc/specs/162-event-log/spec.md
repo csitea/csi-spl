@@ -176,7 +176,7 @@ their own tables and are not deletable from this page.
 | `POST /api/v1/auth/events/clear` | Mine | unchanged | unchanged |
 | `GET /v1/view/events?limit=&before=` | Workspace | owner or admin of the session's workspace, else 403 `workspace.events` | `{"events":[..], "next_before": id}`: `id, at, kind, level, actor, message, origin_kind, origin_ref` |
 | `POST /v1/view/events/delete`, body `{"ids":[..]}` | Workspace | the same | `{"deleted": n}`, plus the `log.deleted` row |
-| `GET /v1/operator/events?limit=&before=` | System | `operatorActor`, else 403 `operator.workspaces` | as Workspace |
+| `GET /v1/operator/events?limit=&before=` | System | `operatorActor`, or the operator service account (a Bearer id token on the hub's operator allow-list, `operatorAuth`, as `GET /v1/operator/fleet-load`; SPL-6832), else 403 `operator.workspaces` (401 `no_token` / `bad_token`, 403 `not_operator` for a token) | as Workspace |
 | `POST /v1/operator/events/delete`, body `{"ids":[..]}` | System | `operatorActor` | as Workspace |
 
 No delete-all route for Workspace and System: Clear stays a Mine-only

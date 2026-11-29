@@ -42,6 +42,11 @@
 # @param   scratch file, removed after the pin). Or, instead of it, SPOOL_JOIN_TOKEN: a
 # @param   workspace admin's join token (spec 073 / 108, do_spl_desk_pin join
 # @param   mode); it is used once and unset before the sidecar starts
+# @param DESK_PIN_MODE (optional) - root (default): the first run pins with
+# @param   ROOT_KEY_JSON or SPOOL_JOIN_TOKEN as above. fleet (spec 158 4.3.2): no
+# @param   root key and no token; the desk's own key is enrolled with `spool
+# @param   fleet-enrol`, signed by the operator workspace's pinned desk of the same
+# @param   box id (DESK_FLEET_OP_TENANT names it). do_spl_desk_fleet_seat sets both
 # @param DESK_BOX (optional) - default box-desk. The box this machine's panes answer from
 # @param DESK_NOTIFY_CMD (optional) - the terminal-leg renderer (specs/028),
 # @param   default <org>-<app>-orc/src/bash/features/spawn-agents/scripts/spool-notify.sh.
@@ -91,7 +96,7 @@ do_spl_desk_up() {
 
   local wui="${DESK_WUI_URL:-$SPL_WUI_URL}"
   if (( dry )); then
-    do_log "INFO DRY_RUN would: keygen + $([[ -n "${SPOOL_JOIN_TOKEN:-}" ]] && echo 'spool join (join token)' || echo hub-pin) $box under $tenant at $hub (first run only; state $d)"
+    do_log "INFO DRY_RUN would: keygen + $(spl_desk_pin_how) $box under $tenant at $hub (first run only; state $d)"
     do_log "INFO DRY_RUN would: seat $agent on $box and start a spool hub-run sidecar with SPOOL_NOTIFY_CMD=$notify"
     do_log "INFO DRY_RUN would: print the DM URL $wui/dm/$agent@$box and the reply line"
     do_log "OK DRY_RUN nothing was touched. Re-run with DRY_RUN=0 to seat $agent."
@@ -220,6 +225,10 @@ spl_desk_spool() {
 spl_desk_pin() {
   local d="$1" box="$2" tenant="$3" hub="$4" rkj="$5" pub key out rc=0
   if [[ -s "$d/pinned" ]]; then cat "$d/pinned"; return 0; fi
+  case "${DESK_PIN_MODE:-root}" in
+    root) ;; fleet) spl_desk_fleet_enrol "$d" "$box" "$tenant" "$hub" "$rkj"; return $? ;;
+    *) do_log "FATAL DESK_PIN_MODE must be root or fleet, got: '$DESK_PIN_MODE'" >&2; return 1 ;;
+  esac
   if [[ -z "$rkj" && -n "${SPOOL_JOIN_TOKEN:-}" ]]; then
     pub="$(spl_desk_box_pub "$d" "$box" "$tenant" "$hub")" || return 1
     spl_desk_join_hub "$d" "$box" "$tenant" "$hub" >&2 || return 1

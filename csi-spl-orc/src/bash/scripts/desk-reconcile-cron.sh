@@ -517,6 +517,20 @@ if [ "${DESK_OTHER_USERS_RESEAT:-1}" != 0 ]; then
   say "INFO do_spl_desk_reseat_dead DESK_RESEAT_OTHERS=1 exit $orc_rc"
   [ "$rc" = 0 ] && [ "$orc_rc" != 0 ] && rc=1
 fi
+
+# FLEET SEATING (spec 158 4.3.2, row S2): every workspace marked for fleet
+# seating that has no desk dir on this box gets one, enrolled with this box's
+# operator-workspace desk key (no root key, no token), and the role seats live
+# here are seated in it. Before the dispatch tick, so the tick subscribes them
+# to the new workspace's channels in the same run. A box the operator has not
+# listed (do_spl_fleet_desk_box) seats nothing and exits 0.
+# DESK_FLEET_SEAT=0 turns it off.
+if [ "${DESK_FLEET_SEAT:-1}" != 0 ]; then
+  ( cd "$ORC" && env ENV="$ENV_NAME" TENANT_ID="$TENANT" DRY_RUN=0 ./run -a do_spl_desk_fleet_seat )
+  frc=$?
+  say "INFO do_spl_desk_fleet_seat exit $frc"
+  [ "$rc" = 0 ] && [ "$frc" != 0 ] && rc=1
+fi
 fi
 
 # The dispatchers on every channel of every workspace (2026-10-01: two channels

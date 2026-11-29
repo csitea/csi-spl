@@ -1,0 +1,144 @@
+#!/bin/bash
+#------------------------------------------------------------------------------
+# @description Seat this box's desk in every workspace marked for fleet seating
+# @description that has no desk dir here yet, with no root key and no join
+# @description token (spec 158 sections 4.3.2 and 10.7, row S2 = T9). It lists
+# @description the workspaces with `spool fleet-workspaces`, signed by the
+# @description operator workspace's desk key (TENANT_ID, the cron's main
+# @description tenant), and for each new one runs do_spl_desk_up with
+# @description DESK_PIN_MODE=fleet: the desk mints its own per-workspace key and
+# @description enrols it with `spool fleet-enrol` under the same box id.
+# @description Spec 10.7's three additions:
+# @description   (a) a desk moved to another user (spl_desk_moved_to) is that
+# @description       user's: a moved operator desk re-runs this action as that
+# @description       user (spl_desk_action_hop); a moved workspace desk is skipped
+# @description   (b) a box claimed by one workspace (spl_box_ws_claim, spec 108
+# @description       3.5) seats nothing
+# @description   (c) a new desk dir has no seated agents, so the action names the
+# @description       role seats itself (spl_role_seat 1..3, lease.conf). Only the
+# @description       ones with a live window on this box are seated: the role
+# @description       seats follow the lease holder's box (spec 10.7, first
+# @description       correction). With none live the desk is still enrolled, so
+# @description       every listed box holds a desk dir and a live pin.
+# @description A box the operator has not listed (403 fleet_box_not_listed), or
+# @description one with no pinned operator desk, seats nothing and exits 0.
+# @description A workspace the hub says is pinned for this box but that has no
+# @description desk dir here is skipped with a WARN: a fresh key would replace
+# @description that pin under whoever serves it. Dry run unless DRY_RUN=0 (the
+# @description dry run still reads the list: a signed GET, nothing written).
+# @param ENV (required) - dev or prd
+# @param TENANT_ID (required) - the operator workspace, whose pinned desk on
+# @param   this box signs the list and the enrolments
+# @param DESK_BOX (optional) - default spl_desk_box_default; the box id pinned
+# @param   in the operator workspace, and the id enrolled into each workspace
+# @param DRY_RUN (optional) - 1 (default) or 0
+# @example ENV=dev TENANT_ID=t1 DRY_RUN=0 ./run -a do_spl_desk_fleet_seat
+#------------------------------------------------------------------------------
+do_spl_desk_fleet_seat() {
+  local claim; claim="$(spl_box_ws_claim)"
+  [[ -z "$claim" ]] || { do_log "INFO this box belongs to workspace '$claim' alone (spec 108 3.5): the fleet seat seats nothing"; return 0; }
+  do_spl_desk_cnf || return 1
+  local dry=1
+  if spl_dry_run; then :; else local drc=$?; [[ $drc -eq 1 ]] || return 1; dry=0; fi
+  local op="${TENANT_ID:-}" box="${DESK_BOX:-$(spl_desk_box_default)}" hub="$SPL_HUB_URL" u od out rc=0 n=0 ws flag
+  spl_desk_validate "$op" "$box" none || return 1
+  if u="$(spl_desk_action_hop_to "$op" "$box")"; then
+    spl_desk_action_hop do_spl_desk_fleet_seat "$u" "$op" "$box" none; return $?
+  fi
+  od="$(spl_desk_dir "$op" "$box")" && [[ -s "$od/pinned" && -s "$od/keys/box-$box.key" ]] ||
+    { do_log "INFO no pinned desk $box of the operator workspace $op ($ENV) as $(id -un): nothing signs the fleet list, nothing seated"; return 0; }
+  do_require_bin python3 || return 1
+  spl_host_spool || return 1
+  if ! out="$(spl_desk_spool "$od" "$box" "$op" "$hub" -- fleet-workspaces 2>&1)"; then
+    [[ "$out" == *fleet_box_not_listed* ]] &&
+      { do_log "INFO $box is not a fleet desk box in $ENV (FLEET_DESK_CMD=add do_spl_fleet_desk_box lists it, owner's go): nothing seated"; return 0; }
+    do_log "FAIL spool fleet-workspaces as $box ($ENV): $(printf '%s' "$out" | tail -n 1 | cut -c1-200)"; return 1
+  fi
+  local -a seats=()
+  mapfile -t seats < <(spl_desk_fleet_role_seats)
+  while read -r ws flag; do
+    [[ -n "$ws" ]] || continue
+    spl_desk_fleet_seat_one "$op" "$ws" "$flag" "$box" "$hub" "$dry" "${seats[@]}" && continue
+    case $? in 2) n=$((n + 1)) ;; *) rc=1 ;; esac
+  done <<<"$out"
+  do_log "OK fleet seat on $box ($ENV): $n new workspace desk(s)$( ((dry)) && echo ' (DRY_RUN: none touched)'), role seats live here: ${seats[*]:-none}"
+  return "$rc"
+}
+
+# spl_desk_fleet_seat_one <op> <ws> <flag> <box> <hub> <dry> [seat]...: one
+# listed workspace. 0 nothing to do, 2 seated (or would be, dry), 1 failed.
+spl_desk_fleet_seat_one() {
+  local op="$1" ws="$2" flag="$3" box="$4" hub="$5" dry="$6" d drc=0 mv s rc=2
+  shift 6
+  [[ "$ws" == "$op" ]] && return 0
+  [[ "$ws" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] || { do_log "WARN the fleet list holds '$ws', not a workspace id: skipped"; return 0; }
+  if mv="$(spl_desk_moved_to "$ws" "$box")"; then
+    spl_desk_moved_note "$ws" "$box" "${mv%%$'\t'*}" "${mv#*$'\t'}"; return 0
+  fi
+  d="$(spl_desk_dir "$ws" "$box")" || drc=$?
+  (( drc == 0 )) && return 0
+  (( drc == 1 )) || return 1
+  if [[ "$flag" == pinned ]]; then
+    do_log "WARN $box is pinned in $ws ($ENV) but has no desk dir here as $(id -un): skipped, a new key would replace the pin of whoever serves it"
+    return 0
+  fi
+  if (( dry )); then
+    do_log "INFO DRY_RUN would: make desk $box of $ws, enrol its key with spool fleet-enrol (no root key) and seat: ${*:-none (enrol only)}"
+    return 2
+  fi
+  if (( $# == 0 )); then
+    mkdir -p "$d" && chmod go-rwx "$d" || return 1
+    DESK_FLEET_OP_TENANT="$op" spl_desk_fleet_enrol "$d" "$box" "$ws" "$hub" "" >/dev/null || return 1
+    do_log "INFO desk $box of $ws enrolled, no role seat is live on this box"
+    return 2
+  fi
+  for s in "$@"; do
+    ( unset ROOT_KEY_JSON SPOOL_JOIN_TOKEN
+      TENANT_ID="$ws" DESK_BOX="$box" DESK_AGENT="$s" DESK_PIN_MODE=fleet DESK_FLEET_OP_TENANT="$op" DRY_RUN=0 do_spl_desk_up ) ||
+      { rc=1; do_log "FAIL could not seat $s in $ws on $box"; }
+  done
+  return "$rc"
+}
+
+# spl_desk_fleet_role_seats: the role seat ids (spl_role_seat 1..3) that have a
+# live window on this box, once each, one per line.
+spl_desk_fleet_role_seats() {
+  local n id live=" "
+  live+="$(spl_desk_live_agents | tr '\n' ' ')"
+  for n in 1 2 3; do
+    id="$(spl_role_seat "$n")" || continue
+    [[ "$live" == *" $id "* ]] || continue
+    live="${live/ $id / }"
+    printf '%s\n' "$id"
+  done
+}
+
+# spl_desk_fleet_enrol <state dir> <box> <ws> <hub> <root key json>: the
+# DESK_PIN_MODE=fleet half of spl_desk_pin. Mints (or reuses) the desk's own
+# key and enrols it into <ws> with `spool fleet-enrol`, signed by the operator
+# workspace's desk (DESK_FLEET_OP_TENANT, same box id) on this box. No root key
+# and no join token are read or taken. Prints the box public key; logs to stderr.
+spl_desk_fleet_enrol() {
+  local d="$1" box="$2" ws="$3" hub="$4" op="${DESK_FLEET_OP_TENANT:-}" od pub out
+  [[ -z "$5" && -z "${SPOOL_JOIN_TOKEN:-}" ]] ||
+    { do_log "FATAL DESK_PIN_MODE=fleet takes no ROOT_KEY_JSON or SPOOL_JOIN_TOKEN: the fleet enrolment needs neither" >&2; return 1; }
+  [[ -n "$op" && "$op" != "$ws" ]] ||
+    { do_log "FATAL DESK_PIN_MODE=fleet needs DESK_FLEET_OP_TENANT, the operator workspace (not $ws)" >&2; return 1; }
+  od="$(spl_desk_dir "$op" "$box")" && [[ -s "$od/pinned" && -s "$od/keys/box-$box.key" ]] ||
+    { do_log "FATAL DESK_PIN_MODE=fleet: no pinned desk $box of $op here to sign the enrolment" >&2; return 1; }
+  mkdir -p "$d/keys" && chmod go-rwx "$d" "$d/keys" || { do_log "FATAL cannot create $d/keys" >&2; return 1; }
+  pub="$(spl_desk_box_pub "$d" "$box" "$ws" "$hub")" || { do_log "$pub" >&2; return 1; }
+  out="$(spl_desk_spool "$od" "$box" "$op" "$hub" -- fleet-enrol --tenant "$ws" --new-key "$d/keys/box-$box.key" 2>&1)" ||
+    { do_log "FATAL spool fleet-enrol $box into $ws: $(printf '%s' "$out" | tail -n 1 | cut -c1-200)" >&2; return 1; }
+  printf '%s\n' "$pub" >"$d/pinned"
+  do_log "INFO enrolled $box ($pub) in $ws at $hub (fleet, signed by the $op desk)" >&2
+  cat "$d/pinned"
+}
+
+# spl_desk_pin_how: how a first run of do_spl_desk_up pins its desk, for the
+# dry run line: fleet enrolment, join token or the root key's hub-pin.
+spl_desk_pin_how() {
+  if [[ "${DESK_PIN_MODE:-root}" == fleet ]]; then echo 'spool fleet-enrol (fleet, no root key)'
+  elif [[ -n "${SPOOL_JOIN_TOKEN:-}" ]]; then echo 'spool join (join token)'
+  else echo hub-pin; fi
+}

@@ -34,6 +34,24 @@ export type McDeps = { api: McApi, store: McStore, debounceMs?: number, newId?: 
 /** The dialog's check runs at most once per this many ms while the text changes (4.1). */
 const CHECK_DEBOUNCE_MS = 300
 
+/**
+ * The last copy's sent mark paints before the dialog closes (SPL-6823, review note N5 of SPL-6815):
+ * closing in the turn the last line turns `sent` unmounted the dialog in the same update, so on the
+ * phone the user never saw every row ticked. The close waits two animation frames (the first runs
+ * before the frame that paints the mark, the second after it), or this many ms when the tab is
+ * hidden and the browser holds its frames back. No frames at all (node, SSR): it closes at once.
+ */
+const SENT_MARK_PAINT_MS = 250
+
+function afterSentMarkPaint(run: () => void) {
+  const raf = (globalThis as { requestAnimationFrame?: (cb: () => void) => number }).requestAnimationFrame
+  if (typeof raf !== 'function') return run()
+  let fired = false
+  const once = () => { if (!fired) { fired = true; run() } }
+  setTimeout(once, SENT_MARK_PAINT_MS)
+  raf(() => raf(once))
+}
+
 function uuid(): string {
   const c = globalThis.crypto as Crypto | undefined
   if (c && typeof c.randomUUID === 'function') return c.randomUUID()
@@ -114,12 +132,22 @@ function useMcCheck(s: McState, deps: McDeps, newId: () => string) {
 function useMcSend(s: McState, deps: McDeps, o: { newId: () => string, check: (f?: FileRef[]) => Promise<boolean>, finish: (ok: boolean) => void }) {
   let refs: FileRef[] | null = null
   let mcId = ''
-  const reset = () => { refs = null; mcId = '' }
+  /* bumped by reset: a close waiting for the paint never closes a dialog opened after it */
+  let epoch = 0
+  let closing = false
+  const reset = () => { refs = null; mcId = ''; epoch++; closing = false }
+  /** every copy acked: the dialog closes once the last sent mark has painted */
+  function closeWhenPainted() {
+    if (closing) return
+    closing = true
+    const mine = epoch
+    afterSentMarkPaint(() => { if (mine === epoch && s.open.value) o.finish(true) })
+  }
   /** every copy acked: the dialog closes; none sending and one refused: Retry */
   function settle() {
     if (!s.open.value) return
     const st = s.lines.value.map((l) => l.state)
-    if (st.length && st.every((x) => x === 'sent')) return o.finish(true)
+    if (st.length && st.every((x) => x === 'sent')) return closeWhenPainted()
     if (st.includes('sending') || st.includes('waiting')) return
     if (st.includes('failed')) s.phase.value = 'failed'
   }

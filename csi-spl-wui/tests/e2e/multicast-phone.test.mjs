@@ -244,9 +244,8 @@ async function phone(browser, base) {
   const closed = await until(p, () => !document.querySelector('[data-test=multicast-dialog]'), null, 8000)
   const marks = await p.evaluate(() => [...(window.__mcSent || [])])
   const all = [...as, ...bs].map((x) => x.task_id)
-  /* the sheet closes in the same update as the last ack, so that one row's mark never paints: the
-     marks seen are the targets', and the copies below prove every target got its card */
-  ok('M 390: the sent marks show on the targets as their copies are acked', marks.length >= all.length - 1 && marks.every((id) => all.includes(id)), { marks, all })
+  /* the last copy's sent mark paints before the sheet closes (SPL-6823), so every target's mark was seen */
+  ok('M 390: the sent mark shows on every target as its copy is acked', marks.length === all.length && marks.every((id) => all.includes(id)), { marks, all })
   ok('M 390: the sheet closes and the bar is gone (selection empty)', closed && await until(p, () => !document.querySelector('[data-test=topic-select-bar]'), null, 3000), await bar(p))
   const seen = await copiesIn(p, [...as, ...bs], text)
   ok('M 390: the card is in all 4 topics of both channels', seen.length === 4 && seen.every(Boolean), seen)

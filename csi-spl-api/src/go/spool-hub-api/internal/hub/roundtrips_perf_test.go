@@ -73,6 +73,15 @@ func TestRoundTripsPerRequest(t *testing.T) {
 		strings.NewReader(`{"channel":"perf-room"}`)); code/100 != 2 {
 		t.Fatalf("create channel: %d %s", code, body)
 	}
+	// Spec 196 T3: a #perf-room topic carries two tags, for the tag reads.
+	tagged := uuid4()
+	channelFrame(t, c, uuid4(), tagged, "perf-room", "a tagged topic")
+	for _, tag := range []string{"billing", "q4"} {
+		if code, body := r.req(t, "POST", tenant, "/v1/topics/"+tagged+"/tags", map[string][]string{"Content-Type": {"application/json"}},
+			strings.NewReader(`{"tag":"`+tag+`"}`)); code != 200 {
+			t.Fatalf("tag %s: %d %s", tag, code, body)
+		}
+	}
 	r.e.pin(tenant, r.e.box(tenant, "box-a", "CLE-07"))
 	for i := 0; i < 3; i++ { // a DM topic of 3 lines, for the DM seed
 		wsjson.Write(ctx, c, map[string]any{"type": "send", "task_id": dmTask, "to": "CLE-07", "body": fmt.Sprintf("dm %d", i)}) //nolint:errcheck
@@ -112,10 +121,21 @@ func TestRoundTripsPerRequest(t *testing.T) {
 		// SPL-1111: boxes, avatars and members in one batch (it was 3: 4).
 		{"GET /v1/view/roster", 1, get("/v1/view/roster")},
 		{"GET /v1/view/topics", 1, get("/v1/view/topics")},
+		// Spec 196 T3: the workspace's tag list is one statement behind the
+		// cached door (no box lock, no demo: no recount), and a multi-tag AND
+		// list is the topic list's own walk (measured 1/2 and 1/2, n=5).
+		{"GET /v1/view/topic-tags", 1, get("/v1/view/topic-tags")},
+		{"GET topics?tag=billing,q4", 1, get("/v1/view/topics?tag=billing,q4")},
 		// SPL-1121: reactions ride the deliveries batch. Perf round 4 G7: the
 		// topic door's aggregate rides the page's batch (store ViewTopicDoor;
 		// it was 3, measured 3/6 -> 2/4, n=3x5 interleaved A/B).
 		{"GET /v1/view/topics/{lobby}", 2, get("/v1/view/topics/" + lobby)},
+		// Spec 196 T3: a tagged topic's tags ride the fused door's batch
+		// (TopicAccess.Tags) and cost nothing: an untagged #perf-room topic
+		// read measured the same 4/6 as this one's 4/4 (n=5); the 2 over
+		// {lobby} are a channel topic's own (the archive stamp, the
+		// members-only channel), not the tags'.
+		{"GET /v1/view/topics/{tagged}", 4, get("/v1/view/topics/" + tagged)},
 		// spec 100 T006: the message section's candidate probe is one batch
 		// before its statement (spec 5.1, "the probe costs one extra round
 		// trip"); SPOOL_HUB_SEARCH_INDEX=off is 6 again (it was 6, measured 7/16).

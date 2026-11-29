@@ -1310,6 +1310,13 @@
             "maxLength": 140,
             "type": "string"
           },
+          "tags": {
+            "description": "the topic's tag slugs, sorted; absent when untagged. Contract: csi-spl-doc/specs/196-topic-tags/spec.md §2.4.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "task_id": {
             "format": "uuid",
             "type": "string"
@@ -22236,6 +22243,199 @@
         ]
       }
     },
+    "/v1/topics/{task_id}/tags": {
+      "post": {
+        "operationId": "postTopicsByTaskIdTags",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantHeader"
+          },
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "description": "One tag, typed freely: normalised to its slug (NFC, lower case, '#' stripped, spaces '-'), 1..40 letters, digits, '-', '_' or '.'. Contract: csi-spl-doc/specs/196-topic-tags/spec.md §2.5.",
+                "properties": {
+                  "tag": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "tag"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "The topic's tags after the write; every open view of the topic also gets the live frame topic_tags with these fields (only when the tags changed). Contract: csi-spl-doc/specs/196-topic-tags/spec.md §2.5.",
+                  "properties": {
+                    "added": {
+                      "description": "the normalised slug",
+                      "type": "string"
+                    },
+                    "set_at": {
+                      "format": "date-time",
+                      "type": "string"
+                    },
+                    "set_by": {
+                      "type": "string"
+                    },
+                    "tags": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "task_id": {
+                      "format": "uuid",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "tags",
+                    "added",
+                    "set_at",
+                    "set_by",
+                    "task_id"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK: the topic's tags"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "402": {
+            "description": "Payment required: unpaid"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "Conflict: not_a_topic (a DM or the lobby: channel topics only) or topic_archived"
+          }
+        },
+        "summary": "Add a tag to a channel topic: the read door (404), channel topics only (409 not_a_topic), the topic's author or a workspace admin (403 not_allowed), at most 10 tags (400 too_many_tags)",
+        "tags": [
+          "topics"
+        ]
+      }
+    },
+    "/v1/topics/{task_id}/tags/{slug}": {
+      "delete": {
+        "operationId": "deleteTopicsByTaskIdTagsBySlug",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantHeader"
+          },
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "The topic's tags after the write; every open view of the topic also gets the live frame topic_tags with these fields (only when the tags changed). Contract: csi-spl-doc/specs/196-topic-tags/spec.md §2.5.",
+                  "properties": {
+                    "removed": {
+                      "description": "the normalised slug",
+                      "type": "string"
+                    },
+                    "set_at": {
+                      "format": "date-time",
+                      "type": "string"
+                    },
+                    "set_by": {
+                      "type": "string"
+                    },
+                    "tags": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "task_id": {
+                      "format": "uuid",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "tags",
+                    "removed",
+                    "set_at",
+                    "set_by",
+                    "task_id"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK: the topic's tags"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "402": {
+            "description": "Payment required: unpaid"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "Conflict: not_a_topic (a DM or the lobby: channel topics only) or topic_archived"
+          }
+        },
+        "summary": "Remove a tag from a channel topic: the doors of the add; a tag no topic uses any more leaves the workspace's list",
+        "tags": [
+          "topics"
+        ]
+      }
+    },
     "/v1/vendor-keys": {
       "get": {
         "operationId": "getVendorKeys",
@@ -24922,12 +25122,83 @@
         ]
       }
     },
+    "/v1/view/topic-tags": {
+      "get": {
+        "operationId": "getViewTopicTags",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantHeader"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "The workspace's tags as the reader sees them: only live, unarchived channel topics the reader may read count; most used first, then by slug; a tag no visible topic carries is not listed. Contract: csi-spl-doc/specs/196-topic-tags/spec.md §2.4.",
+                  "properties": {
+                    "tags": {
+                      "items": {
+                        "properties": {
+                          "count": {
+                            "minimum": 1,
+                            "type": "integer"
+                          },
+                          "slug": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "count",
+                          "slug"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "tags"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK: the tags"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        },
+        "summary": "Read the workspace's topic tags with their visible counts",
+        "tags": [
+          "view"
+        ]
+      }
+    },
     "/v1/view/topics": {
       "get": {
         "operationId": "getViewTopics",
         "parameters": [
           {
             "$ref": "#/components/parameters/TenantHeader"
+          },
+          {
+            "description": "channel topics carrying EVERY one of these tags: a comma list and/or repeated tag=, 1..10 distinct tags after normalisation; an empty or bad token is 400 bad_tag, more than 10 400 too_many_tags. With since= the answer is the full page (delta false). Contract: csi-spl-doc/specs/196-topic-tags/spec.md §2.4, §2.6.",
+            "explode": true,
+            "in": "query",
+            "name": "tag",
+            "required": false,
+            "schema": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "style": "form"
           }
         ],
         "responses": {
@@ -24940,6 +25211,9 @@
               }
             },
             "description": "OK: a page of topics. Contract: csi-spl-doc/specs/003-spool-message-bus/contracts/view-v1.md §4.3."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -24999,6 +25273,13 @@
                       "maximum": 5,
                       "minimum": 1,
                       "type": "integer"
+                    },
+                    "tags": {
+                      "description": "on a read without after=; the topic's tag slugs, sorted; absent when untagged. Contract: csi-spl-doc/specs/196-topic-tags/spec.md §2.4.",
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
                     },
                     "task_id": {
                       "format": "uuid",

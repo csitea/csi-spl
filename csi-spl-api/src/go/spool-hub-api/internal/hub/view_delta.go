@@ -97,7 +97,9 @@ func parseTopicsDelta(w http.ResponseWriter, r *http.Request) (*topicsDelta, boo
 // readDelta runs the change read for sq. nil = answer the full page.
 func (s *Server) readDelta(ctx context.Context, tenant string, sq store.TopicQuery, d *topicsDelta) (*deltaAnswer, error) {
 	ch, ok := s.o.Store.(store.ViewChanger)
-	if !ok || sq.Now.Sub(d.at) > deltaMaxAge {
+	// tag= (spec 196 2.6): a topic that lost a filtered tag offline is not
+	// gone in any change, so a tag-filtered list answers the full page.
+	if !ok || sq.Now.Sub(d.at) > deltaMaxAge || len(sq.Tags) > 0 {
 		return nil, nil
 	}
 	cs, err := ch.ViewChanges(ctx, tenant, store.ChangeQuery{Since: d.at.Add(-deltaSkew), Held: d.held,

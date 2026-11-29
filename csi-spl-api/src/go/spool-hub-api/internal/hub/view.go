@@ -66,6 +66,7 @@ func (s *Server) routeView(mux *http.ServeMux) {
 	s.routeTopicPriority(mux)                                               // spec 150 B3, topic_priority.go
 	s.routeTopicPause(mux)                                                  // spec 179 B2, topic_pause.go
 	s.routeTopicLoops(mux)                                                  // spec 182 L2, topic_loop.go
+	s.routeTopicTags(mux)                                                   // spec 196 T3, topic_tags.go
 	s.routeAgentAliases(mux)                                                // spec 061
 	mux.HandleFunc("GET /v1/me/reads", s.handleReadMarks)                   // CLE-77930, rdb 0098
 	mux.HandleFunc("PUT /v1/me/reads", s.handleReadMarks)
@@ -579,6 +580,9 @@ type viewTopic struct {
 	// in the list's own statement (TopicRow.Priority).
 	Priority int `json:"priority,omitempty"`
 	topicPauseFields
+	// Tags are the topic's tag slugs, sorted (spec 196 2.4), read in the
+	// list's own statement (TopicRow.Tags); absent when untagged.
+	Tags []string `json:"tags,omitempty"`
 	// per_topic=N only: the topic's newest N messages, exactly
 	// GET /v1/view/topics/{task_id}?order=desc&limit=N, and that read's next.
 	Messages     *[]viewMsg `json:"messages,omitempty"`
@@ -630,6 +634,9 @@ type topicBody struct {
 	PausedAt    string `json:"paused_at,omitempty"`
 	PausedBy    string `json:"paused_by,omitempty"`
 	PauseReason string `json:"pause_reason,omitempty"`
+	// The topic's tag slugs, sorted (spec 196 2.4), on a read that is not
+	// an after= poll; absent when untagged.
+	Tags []string `json:"tags,omitempty"`
 }
 
 // topicPauseFields are a topic list row's pause (spec 179 6.1): paused
@@ -658,7 +665,8 @@ func (s *Server) handleViewTopics(w http.ResponseWriter, r *http.Request, t stor
 	sq := store.TopicQuery{Channel: store.NormalizeChannel(q.Get("channel")), Agent: q.Get("agent"),
 		Roots: true, NoIssues: true, Limit: viewLimit(r) + 1, Now: s.o.Now()} // specs/039: issue talk stays in its issue
 	// No map[string]*bool literal per request: parse the two tri-state flags directly.
-	if !parseTriBool(w, q.Get("roots"), "roots", &sq.Roots) || !parseTriBool(w, q.Get("dm"), "dm", &sq.DM) {
+	if !parseTriBool(w, q.Get("roots"), "roots", &sq.Roots) || !parseTriBool(w, q.Get("dm"), "dm", &sq.DM) ||
+		!topicTagsQuery(w, q, &sq) { // spec 196 #4B: tag=a,b
 		return
 	}
 	if p := q.Get("peer"); p != "" { // DMs: an agent id or <id>@<box> (view-v1 §4.3)
@@ -1078,7 +1086,7 @@ func (s *Server) inlineMessages(w http.ResponseWriter, r *http.Request, t store.
 
 func topicView(row store.TopicRow) viewTopic {
 	v := viewTopic{TaskID: row.TaskID, FirstTS: rfc(row.FirstAt), LastTS: rfc(row.LastAt),
-		Count: row.Count, Kinds: map[string]int{}, Priority: row.Priority, topicPauseFields: pauseFields(row.Pause)}
+		Count: row.Count, Kinds: map[string]int{}, Priority: row.Priority, topicPauseFields: pauseFields(row.Pause), Tags: row.Tags}
 	if row.Channel != "" {
 		c := row.Channel
 		v.Channel = &c
@@ -1227,7 +1235,8 @@ func (s *Server) handleViewTopic(w http.ResponseWriter, r *http.Request, t store
 	if sq.AfterAt.IsZero() && task != s.o.LobbyTaskID && !s.topicArchiveStamp(w, r, t.ID, &body) {
 		return
 	}
-	if sq.AfterAt.IsZero() && (!s.topicPriorityStamp(w, r, t.ID, a.Priority, &body) || !s.topicPauseStamp(w, r, t.ID, door != nil, a.Pause, &body)) {
+	if sq.AfterAt.IsZero() && (!s.topicPriorityStamp(w, r, t.ID, a.Priority, &body) || !s.topicPauseStamp(w, r, t.ID, door != nil, a.Pause, &body) ||
+		!s.topicTagsStamp(w, r, t.ID, door != nil, a.Tags, &body)) {
 		return
 	}
 	writeJSON(w, http.StatusOK, body)

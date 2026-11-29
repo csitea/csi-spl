@@ -10,6 +10,13 @@ Owner HUM-10, t1 topic `e3ea5f2a`, msgs `8d7bc6e7`, `be086799`,
 3.22.3's tab) and `97314c6b` (one line per row; its done and feature
 stages come in a follow-up lane).
 
+Addendum (2026-11-29, SPL-6827): section 3.32 "Done and feature: a lane
+that ended stays a row" (a lane that ended within the Ended window, 24 h by
+default and kept in the address as `?ended=<hours>`, is a row after the
+queue at `feature`, `done` or `ended`; its landed commit and the release
+that carries it link their release notes), cases C170-C183, row Q15. Owner
+HUM-10, t1 topic `e3ea5f2a`, msg `97314c6b`.
+
 Addendum (2026-11-28, SPL-6750): section 3.14 "Every lane has a prio"
 (no row shows a dash any more: a role seat 1, else its live issues, else
 3; `priority_source` beside `priority`), cases C61, C61c, C61d, C62, C63,
@@ -2806,6 +2813,106 @@ decides; a refused save shows its reason. The service account sets nothing.
 | row | kind | files | after | cases |
 |---|---|---|---|---|
 | Q14 the queue in Lanes | `complex_coding` | `hub/fleet_lanes_view.go`, `hub/lanes_queued.go`, new `hub/lanes_queue_prio.go`, new `hub/lanes_queue_position_test.go`; `wui/utils/monitoring-lanes.mjs`, `wui/utils/monitoring-topics.mjs` (lanes only), `wui/utils/spool-client-lazy.mjs` (the mock's priorities), `wui/pages/monitoring/lanes/index.vue`, `i18n/locales/*.json` (new keys only), new `tests/unit/monitoring-lanes-queue.test.mjs`, new `tests/e2e/monitoring-lanes-queue.test.mjs`, the lanes unit tests the new column touches | c002-af921177-lane-prio-always (3.14 addendum) on master | C156-C169 |
+
+### 3.32 Done and feature: a lane that ended stays a row (SPL-6827)
+
+#### 3.32.1 The owner's words, verbatim
+
+Owner HUM-10, t1 topic `e3ea5f2a`, 2026-11-28:
+
+- msg `97314c6b`: "visually it should be a single line which shows how the ideas and discussoins are assigned to topics and issues and get done and result into features"
+- msg `be086799`: "we must have them in the view in the lanes as a single view and the position must be shown"
+
+3.31 built the stages the hub had (discussion -> issue -> queued n/total ->
+lane). This section adds the last two, **done** and **feature**.
+
+#### 3.32.2 What was measured (origin/master `a9111a9a7`)
+
+- **An ended lane's row is still in the hub.** Exit-clean's `lane-map.sh
+  done` sets the lane row's state to `done`; the row stays readable for
+  `store.LaneDoneTTL` (7 days) before a write prunes it. The Lanes route
+  dropped it (active = state live), so it vanished from the table.
+- **The landed commit and its release are in the hub too.** Workflow 26
+  (called by 16 on every master push) ingests each master commit as a
+  release note: its kind and area (the subject's type and scope), the issue
+  keys its message cites (`issue_keys`, rdb 0261) and, once a deploy tags
+  it, its version, the first v-tag that carries it (spec 065 4.2). On prd,
+  `GET /v1/release-notes/<sha>?scope=platform`, n=3: `45c5d684` feat
+  `api, SPL-6817` keys [SPL-6817] version `v5.0.2-c4`; `a743bb4f` feat
+  `wui, SPL-6817` `v5.0.2-c4`; `a9111a9a` fix `utl, SPL-6812` version null
+  (in no tag yet).
+- **Not picked:** the closer's done comment on the issue (free text, to
+  parse); git tags (the hub has no repo); `do_release_note_link` (a box-side
+  shell action).
+
+So one source per stage, every one already in the hub:
+
+| stage | source |
+|---|---|
+| ended lane | its lane row, state `done`, written within the window |
+| done | the newest release note of the operator workspace that cites the lane's own issue key and closes it by the subject rule of the closer (`issue-close-landed.py`): a `fix`, `feat`, `perf` or `refactor` subject with the key in its scope. A commit that closes only by a `Closes:` trailer is not counted: the note keeps no trailer |
+| feature | that same note's version. A lane whose newest landing is in no tag yet shows done, never an older commit's tag |
+
+#### 3.32.3 The design
+
+**Hub, `GET /v1/operator/fleet-lanes?ended=<hours>`** (`hub/lanes_ended.go`,
+`store/release_note_landed.go`). `ended` is whole hours, 0..168 (the TTL),
+default 24; anything else is a 400; 0 sends no ended row. After the queued
+rows, the operator workspace's own lane rows with state `done` written
+within the window, newest end first, each with its links (topic title,
+issues, origin issue, workspace) as a live lane's, and:
+
+| field | value |
+|---|---|
+| `state` | `feature` (landed, in a release), `done` (landed, in no release yet) or `ended` (no commit closes its issue: dropped, superseded, or not landed) |
+| `landed_sha` | the landed commit, full sha (feature and done) |
+| `release` | the version that carries it, the full tag (feature) |
+
+One release note read per answer (`LandedNotes`: the cited keys, committed
+since the window start minus the TTL). Another workspace's own lanes (3.17)
+and the workspace route `GET /v1/view/lanes` (3.6) stay live only; the lane
+console (3.20) reads live rows only.
+
+**WUI, Monitoring -> Lanes** (`utils/monitoring-lanes.mjs`,
+`pages/monitoring/lanes/index.vue`):
+
+- State shows Feature, Done or Ended in words.
+- Two columns after Origin issue: **Landed** (the sha's first 8, linked to
+  `/releases/<sha>`) and **Release** (the version, linked to
+  `/releases/<version>`), a dash on any other row (a phone: empty). Both
+  sort (an empty cell last both ways) and filter as text, and the URL keeps
+  both, as every column (3.15).
+- An **Ended lanes** select above the table: None, Last 24 h (the default),
+  72 h, 168 h. The address keeps it as `?ended=<hours>`; the default writes
+  no parameter; a value not offered reads as the default. The workspace
+  route sends no ended lane, so a member does not see the select.
+- Monitoring -> Topics and the agent card read the fleet route with
+  `ended=0`: they count and list live lanes only, as before.
+- 8 new keys under `monitoring.lanes.*` in every locale, checked with
+  `do_spl_lang_review_gct`.
+
+#### 3.32.4 Cases
+
+| # | case | expected | red control |
+|---|---|---|---|
+| C170 | Go: an ended lane whose key a `feat(api, KEY)` note in `v5.0.2-c4` cites | state feature, its sha, `v5.0.2-c4` | base `a9111a9a7`: no ended row |
+| C171 | Go: an ended lane whose newest landing (`fix`) is in no tag, an older `feat` of the same key in `v5.0.1-c4` | state done, the newest sha, no release | base: no ended row |
+| C172 | Go: an ended lane whose key only a `test(...)` subject and another key's `feat` cite; one with no key | both state ended | base: no ended row |
+| C173 | Go: the window | default 24 h keeps the 1 h old row, not the 30 h one; `ended=48` both; `ended=0` none; `x`, `-1`, `169`, `1.5` a 400 | base: 200 for each |
+| C11 | Go: the active rule's case, a done row written a minute ago | the last row, state ended; the live rows as before | base: absent |
+| C174 | unit: `fleetLanesOf` keeps `landed_sha` (40 hex only) and `release`; the two release paths | as stated | base: no fields |
+| C175 | unit: Landed and Release follow Origin issue, before Updated | as stated | base: no column |
+| C176 | unit: the mock pipeline at 24 h, 72 h, 0 | feature and done last; then the ended one too; none | base: no mode |
+| C177 | unit: sort and filter by Landed, Release, State done | the released row first both ways; the text keeps one row | base: no column |
+| C178 | unit: `?ended` read and written | default 24, unoffered values read as 24, the default writes nothing, other parameters kept | base: no helper |
+| C179 | unit: `readLanes` passes the window to the fleet route only | as stated | base: no argument |
+| C180-C183 | e2e on the mock bundle, 1440 and 390 px: feature and done rows with their links at 24 h; the select at 72 h shows the ended row and the URL keeps `ended=72`; `?ended=0` shows none; no page error | as stated | base: no ended row on the page |
+
+#### 3.32.5 Row Q15
+
+| row | kind | files | after | cases |
+|---|---|---|---|---|
+| Q15 done and feature | `complex_coding` | new `store/release_note_landed.go` (+ test), new `hub/lanes_ended.go` (+ test), `hub/fleet_lanes_view.go`, `hub/lane_console.go` (live rows only), `hub/openapi.json`; `wui/utils/monitoring-lanes.mjs`, `wui/utils/spool-client-lazy.mjs`, `wui/pages/monitoring/lanes/index.vue`, `wui/pages/monitoring/topics/index.vue` and `wui/pages/monitoring/agents/[id].vue` (ended=0), `i18n/locales/*.json` (new keys only), new `tests/unit/monitoring-lanes-ended.test.mjs`, new `tests/e2e/monitoring-lanes-pipeline.test.mjs`, the lanes unit tests the new columns touch | Q14 on master | C170-C183 |
 
 ## 4. Cases
 

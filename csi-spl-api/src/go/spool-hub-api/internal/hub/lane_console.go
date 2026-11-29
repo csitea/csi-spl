@@ -240,7 +240,7 @@ func (s *Server) laneConsoleResolve(ctx context.Context, ask laneConsoleAsk, wat
 // its box is the operator workspace's when the operator's own lane map
 // holds it, else the row's workspace's (3.17, a workspace's own box).
 func (s *Server) operatorLaneConsoleTarget(ctx context.Context, ask laneConsoleAsk) (laneConsoleTarget, bool, error) {
-	v, err := s.fleetLanesView(ctx, ask.tenant, ask.fleet, ask.hum)
+	v, err := s.fleetLanesView(ctx, ask.tenant, ask.fleet, ask.hum, 0) // live rows only
 	if err != nil {
 		return laneConsoleTarget{}, false, err
 	}

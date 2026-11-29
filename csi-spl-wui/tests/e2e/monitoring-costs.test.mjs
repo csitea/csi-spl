@@ -609,7 +609,7 @@ async function lanesSortFilter(browser, base, size) {
   ok('3887 lanes: three rows in the hub order', await until('c-085,a-277,m-039'), await order())
   /* SPL-5276: the names are the Event log's sort buttons (SheetHead.vue) */
   const names = await p.$$eval('[data-test=lanes-table] thead tr:first-child th', (els) => els.map((th) => (th.querySelector('button.sheet-sort-h') ? 'b' : '-')).join(''))
-  ok('3887 lanes: every column name is the Event log\'s sort button', names === 'bbbbbbbbbbbbb', names) // 13: Position (spec 153 3.31) after Prio
+  ok('3887 lanes: every column name is the Event log\'s sort button', names === 'bbbbbbbbbbbbbbb', names) // 15: Position (spec 153 3.31) after Prio; Landed and Release (3.32) after Origin
   const aria = () => p.$eval('[data-test=lanes-sort-agent]', (b) => b.closest('th').getAttribute('aria-sort') + ':' + b.querySelector('.sheet-sort-mark').textContent)
   await p.click('[data-test=lanes-sort-agent]')
   ok('3887 lanes: a name click sorts ascending, ▲', (await until('a-277,c-085,m-039')) && (await aria()) === 'ascending:▲', [await order(), await aria()])

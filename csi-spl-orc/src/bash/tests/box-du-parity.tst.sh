@@ -24,7 +24,12 @@ fails=0
 pass() { echo "PASS: $1"; }
 fail() { echo "FAIL: $1"; fails=$((fails + 1)); }
 command -v jq >/dev/null || { echo "FAIL: jq is required"; exit 1; }
-grep -q GNU <<<"$(du --version 2>/dev/null)" || { echo "SKIP: no GNU du (the parity reference)"; exit 0; }
+# GNU du: Ubuntu 26.04 links du to uutils and ships GNU as gnudu
+DU=""
+for c in gnudu du; do
+  if command -v "$c" >/dev/null && [[ "$("$c" --version 2>/dev/null)" == *GNU* ]]; then DU="$c"; break; fi
+done
+[[ -n "$DU" ]] || { echo "SKIP: no GNU du (the parity reference)"; exit 0; }
 # shellcheck source=../../../../csi-spl-api/src/bash/use-go-toolchain.sh
 source "$APP_ROOT/csi-spl-api/src/bash/use-go-toolchain.sh"
 spl_export_go_path || true
@@ -39,7 +44,7 @@ kib() { mkdir -p "$(dirname "$1")" && head -c "$(($2 * 1024))" /dev/zero | tr '\
 
 kib "$R/a/one/f" 64
 kib "$R/far/away/big" 256
-ln -s "$R/far/away/big" "$R/a/one/to-big"
+ln -s ../../far/away/big "$R/a/one/to-big" # short: inline on ext4, no block of its own
 kib "$R/a/two/f" 64
 ln "$R/a/two/f" "$R/a/two/f-link"
 kib "$R/a/three/sub/g" 8
@@ -51,7 +56,7 @@ kib "$R/top-file" 32
 mkdir -p "$R/empty"
 
 # du's KiB of each directory 1 or 2 below the root, as {path: kb}
-du -kx --max-depth=2 "$R" 2>/dev/null | awk -F'\t' -v r="$R" '$2 != r {print $2 "\t" $1}' |
+"$DU" -kx --max-depth=2 "$R" 2>/dev/null | awk -F'\t' -v r="$R" '$2 != r {print $2 "\t" $1}' |
   jq -R -s -c 'split("\n") | map(select(length > 0) | split("\t") | {(.[0]): (.[1] | tonumber)}) | add' >"$T/du.json"
 (cd "$API" && env BOX_DU_PARITY_ROOT="$R" BOX_DU_PARITY_OUT="$T/go.json" GOTOOLCHAIN=local GOFLAGS=-mod=mod \
   "$GO" test -count=1 -run '^TestBoxDuParityOut$' ./internal/hubclient/ >"$T/go.log" 2>&1) ||

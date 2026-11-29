@@ -55,6 +55,10 @@
 # @param   next reconcile removes the .no-poke marker and the seat starts taking
 # @param   poke lines again. A mute that a timer quietly reverses is worse than
 # @param   no mute, because nobody is watching at the moment it reverses
+# @param DESK_FLEET_SEAT (optional) - 0 or 1, baked into the cron line (and its
+# @param   @reboot twin) when set: desk-reconcile-cron.sh runs the spec 158 S2
+# @param   fleet-seat step (do_spl_desk_fleet_seat) on every tick when it is 1,
+# @param   none when 0 or unset. Unset: the line carries no DESK_FLEET_SEAT
 # @param DESK_CRON_SRC (optional) - the checkout the cron line points at.
 # @param   Default: the dedicated SELF-UPDATING checkout <shared checkout>-desk-cron
 # @param   (a detached worktree of the shared repo, created on install when
@@ -128,10 +132,12 @@ do_spl_desk_install_service() {
   for a in $mute; do
     spl_is_participant_id "$a" || { do_log "FATAL DESK_MUTE holds '$a', which is not an agent id"; return 1; }
   done
-  line="$(spl_desk_cron_build_line "$every" "$env_name" "$tenant" "$mute" "$src" "$script" "$logdir" "$tag")" || return 1
-  # the @reboot twin: same env, mute and probe, no self-update, --boot
+  local fleet="${DESK_FLEET_SEAT:-}"
+  [[ -z "$fleet" || "$fleet" =~ ^[01]$ ]] || { do_log "FATAL DESK_FLEET_SEAT must be 0 or 1, got: '$fleet'"; return 1; }
+  line="$(spl_desk_cron_build_line "$every" "$env_name" "$tenant" "$mute" "$src" "$script" "$logdir" "$tag" "$fleet")" || return 1
+  # the @reboot twin: same env, mute, fleet seat and probe, no self-update, --boot
   local btag="$tag@boot" bline bcurrent
-  bline="$(SPL_DESK_CRON_BOOT=1 spl_desk_cron_build_line "$every" "$env_name" "$tenant" "$mute" "$src" "$script" "$logdir" "$btag")" || return 1
+  bline="$(SPL_DESK_CRON_BOOT=1 spl_desk_cron_build_line "$every" "$env_name" "$tenant" "$mute" "$src" "$script" "$logdir" "$btag" "$fleet")" || return 1
   bcurrent="$(spl_desk_cron_line "$btag")"
 
   local installed=0 current=""
@@ -272,13 +278,13 @@ spl_desk_cron_tag() {
   printf '%s:desk-reconcile%s' "${SPL_ORG_APP:?SPL_ORG_APP unset}" "$([[ "$e" == dev ]] || printf -- '-%s' "$e")"
 }
 
-# spl_desk_cron_build_line <every> <env> <tenant> <mute> <src> <script> <logdir> <tag>
+# spl_desk_cron_build_line <every> <env> <tenant> <mute> <src> <script> <logdir> <tag> [<fleet seat>]
 # SPL_DESK_CRON_BOOT=1 builds the @reboot twin instead: schedule @reboot, the
 # boot gate (spl_cron_boot_gate) in place of the self-update prefix, DESK_BOOT_HOST (the hub's api_fqdn from the cnf) and
 # DESK_BOOT_WAIT when set, and the script run with --boot.
 spl_desk_cron_build_line() {
-  local every="$1" env_name="$2" tenant="$3" mute="$4" src="$5" script="$6" logdir="$7" tag="$8"
-  local off sched pre="" probe="" mutev="" out="cron.out" trunk="${DESK_CRON_TRUNK:-master}"
+  local every="$1" env_name="$2" tenant="$3" mute="$4" src="$5" script="$6" logdir="$7" tag="$8" fleet="${9:-}"
+  local off sched pre="" probe="" mutev="" fleetv="" out="cron.out" trunk="${DESK_CRON_TRUNK:-master}"
   local boot="${SPL_DESK_CRON_BOOT:-0}" bootv="" arg=""
   [[ "$trunk" =~ ^[A-Za-z0-9._/-]+$ ]] || { do_log "FATAL DESK_CRON_TRUNK is not a branch name: '$trunk'"; return 1; }
   off="${DESK_CRON_OFFSET:-$([[ "$env_name" == dev ]] && echo 0 || echo 1)}"
@@ -297,6 +303,7 @@ spl_desk_cron_build_line() {
   if [[ -n "$mute" ]]; then
     if [[ "$mute" == *" "* ]]; then mutev=" DESK_MUTE='$mute'"; else mutev=" DESK_MUTE=$mute"; fi
   fi
+  [[ -n "$fleet" ]] && fleetv=" DESK_FLEET_SEAT=$fleet"
   if [[ "${DESK_CRON_PROBE:-$([[ "$env_name" == prd ]] && echo 1 || echo 0)}" == 1 ]]; then
     local pt="${DESK_CRON_PROBE_TENANT:-e2e}"
     [[ "$pt" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] || { do_log "FATAL DESK_CRON_PROBE_TENANT is not a tenant slug: '$pt'"; return 1; }
@@ -305,8 +312,8 @@ spl_desk_cron_build_line() {
       { do_log "FATAL DESK_CRON_PROBE_DIR must be an absolute path or \$HOME/<path>, plain characters only, got: '$d'" >&2; return 1; }
     probe=" PROBE_EMAIL=\$(cat $d/human-email) PROBE_PW_FILE=$d/pw-human"
   fi
-  printf '%s %sENV=%s TENANT_ID=%s%s%s%s %s%s >> %s/%s 2>&1 # %s\n' \
-    "$sched" "$pre" "$env_name" "$tenant" "$mutev" "$probe" "$bootv" "$script" "$arg" "$logdir" "$out" "$tag"
+  printf '%s %sENV=%s TENANT_ID=%s%s%s%s%s %s%s >> %s/%s 2>&1 # %s\n' \
+    "$sched" "$pre" "$env_name" "$tenant" "$mutev" "$fleetv" "$probe" "$bootv" "$script" "$arg" "$logdir" "$out" "$tag"
 }
 
 # spl_desk_cron_boot_env: the " DESK_BOOT_HOST=<h>[ DESK_BOOT_WAIT=<s>]" the

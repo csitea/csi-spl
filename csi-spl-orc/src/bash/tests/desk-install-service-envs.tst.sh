@@ -19,6 +19,9 @@
 #      an explicit DESK_CRON_SRC gets no self-update prefix
 #   8. DESK_CRON_LOG_DIR unset: the log dir is spl_var_app_subdir's
 #      <SPL_VAR_APP_DIR>/desk-reconcile (check only: it writes nothing)
+#   9. DESK_FLEET_SEAT (spec 158 S3): set, the line and its @reboot twin carry
+#      it after DESK_MUTE; unset, both are byte-identical to the case 1 lines;
+#      a value other than 0 or 1 is FATAL and writes nothing
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -127,6 +130,20 @@ out="$(svc ENV=dev SPL_VAR_APP_DIR="$T/var" DESK_SERVICE_ACTION=check env -u DES
 [[ "$out" == *"\"log_dir\": \"$T/var/desk-reconcile\""* ]] &&
   pass "8. DESK_CRON_LOG_DIR unset: check reports <SPL_VAR_APP_DIR>/desk-reconcile" || fail "8. log_dir: $out"
 [[ ! -e "$T/var" ]] && pass "8. ...and check creates no dir" || fail "8. check created $T/var"
+
+# --- 9. DESK_FLEET_SEAT is baked like DESK_MUTE ---------------------------------------------
+printf '%s\n%s\n%s\n' "$OTHER" "$DEV3" "$DEVB" >"$CT"
+svc ENV=dev DESK_CRON_EVERY=3 DESK_MUTE=c-010 DESK_FLEET_SEAT=1 DRY_RUN=0 >"$T/o"
+grep -qxF "${DEV3/DESK_MUTE=c-010 /DESK_MUTE=c-010 DESK_FLEET_SEAT=1 }" "$CT" &&
+  grep -qxF "${DEVB/DESK_MUTE=c-010 /DESK_MUTE=c-010 DESK_FLEET_SEAT=1 }" "$CT" && [[ "$(wc -l <"$CT")" == 3 ]] &&
+  pass "9. DESK_FLEET_SEAT=1 is baked into the dev line and its @reboot twin" || fail "9. set: $(cat "$CT") $(cat "$T/o")"
+svc ENV=dev DESK_CRON_EVERY=3 DESK_MUTE=c-010 DRY_RUN=0 env -u DESK_FLEET_SEAT >"$T/o"
+grep -qxF "$DEV3" "$CT" && grep -qxF "$DEVB" "$CT" && ! grep -q DESK_FLEET_SEAT "$CT" &&
+  pass "9. DESK_FLEET_SEAT unset: both lines are byte-identical to the lines without it" || fail "9. unset: $(cat "$CT")"
+cp "$CT" "$T/before"
+out="$(svc ENV=dev DESK_CRON_EVERY=3 DESK_MUTE=c-010 DESK_FLEET_SEAT=yes DRY_RUN=0)"; rc=$?
+[[ $rc -ne 0 && "$out" == *"FATAL DESK_FLEET_SEAT must be 0 or 1, got: 'yes'"* ]] && cmp -s "$CT" "$T/before" &&
+  pass "9. DESK_FLEET_SEAT=yes is FATAL and leaves the crontab alone" || fail "9. bad value: rc=$rc $out"
 
 echo "desk-install-service-envs: $fails failure(s)"
 [[ $fails -eq 0 ]]

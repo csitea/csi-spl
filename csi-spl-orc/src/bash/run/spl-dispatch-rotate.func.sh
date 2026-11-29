@@ -948,11 +948,15 @@ spl_disp_live_workspaces() {
 
 # The brief's workspace list replaced by the live one: the brief is rendered
 # once by do_spl_dispatch_setup, so a desk pinned since then (ws-b,
-# 2026-10-10) was missing from every rotation's seed.
+# 2026-10-10) was missing from every rotation's seed. A brief that names
+# do_spl_dispatch_tenants (spec 158 row S5) carries no list: it passes as is
+# (the sed would cut its command at the first dot and freeze a list again).
 spl_disp_seed_workspaces() {
-  local ws; ws="$(spl_disp_live_workspaces)"
-  if [[ -z "$ws" ]]; then cat; return 0; fi
-  sed -E "s/(in every workspace: )[^.]*\./\1$ws./"
+  local ws brief; brief="$(cat)"
+  if [[ "$brief" == *do_spl_dispatch_tenants* ]]; then printf '%s\n' "$brief"; return 0; fi
+  ws="$(spl_disp_live_workspaces)"
+  if [[ -z "$ws" ]]; then printf '%s\n' "$brief"; return 0; fi
+  printf '%s\n' "$brief" | sed -E "s/(in every workspace: )[^.]*\./\1$ws./"
 }
 
 # The seed (FR-040): the role's brief (do_spl_dispatch_setup renders it) with

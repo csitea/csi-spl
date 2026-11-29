@@ -6,7 +6,8 @@
 #   1. a fresh box: the dry run PLANs every step and writes nothing
 #   2. a complete box: every step is OK, nothing is PLANned (idempotent)
 #   3. a settings file newer than the session -> RELAUNCH, never a kill
-#   4. the rendered brief carries the ids and no unrendered {TOKEN}
+#   4. the rendered brief carries the ids and no unrendered {TOKEN}; it names
+#      do_spl_dispatch_tenants instead of a workspace list (spec 158 S5)
 #   5. setup refuses a bad ENV, a bad id, master == failover
 #   6. check: a complete box reports no gap and exits 0; a rotation restarts
 #      the dispatcher in its setup worktree, so the check stays gap-free
@@ -180,9 +181,10 @@ touch -d '2025-12-31 00:00:00' "$R-wt/c-003/.claude/settings.local.json"
 
 # --- 4. rendered brief -----------------------------------------------------------------
 b="$S/dispatch/briefs/brief-dispatcher-c-002.md"
-grep -q 'You are \*\*c-002\*\*, the \*\*master dispatcher' "$b" && grep -q 'w1, w2' "$b" && grep -q 'sudo -u boxuser env ENV=prd' "$b" &&
+grep -q 'You are \*\*c-002\*\*, the \*\*master dispatcher' "$b" && grep -q 'sudo -u boxuser env ENV=prd ./run -a do_spl_dispatch_tenants --quiet' "$b" &&
+  ! grep -q 'w1, w2' "$b" && grep -q 'sudo -u boxuser env ENV=prd' "$b" &&
   ! grep -qE '\{(ID|ROLE|PEER|ORCH|MASTER|FAILOVER|SPOOL_ROOT|POSTS_DIR|ENV|TENANTS|ORC|BOX_USER|LEASE_RULE|FIRST_STEP)\}' "$b" &&
-  pass "4. the brief is rendered with ids, workspaces and the box user" || fail "4. brief: $(head -5 "$b")"
+  pass "4. the brief is rendered with ids, the box user and the workspace command, no frozen list (spec 158 S5)" || fail "4. brief: $(head -5 "$b")"
 # CLE-77938 (owner 2026-10-02): a new ask never goes to a running lane. Owner
 # 2026-10-03: the OD that takes a post answers it, owns the topic, does the
 # work itself, and spawns a NEW lane only for real lane work; 3-minute answers.

@@ -7,6 +7,7 @@
 # @description   1. the shared post-drop dir (mode 2777)
 # @description   2. <spool root>/dispatch/lease.conf (the lease opt-in)
 # @description   3. both briefs, rendered from features/dispatch/brief-dispatcher.tpl.md
+# @description      ({TENANTS} is the command do_spl_dispatch_tenants, never a list: spec 158 M13)
 # @description   4. each dispatcher's worktree <repo>-wt/<id>, BEFORE its spawn
 # @description   5. its .claude/settings.local.json allowing desk replies, posts and archives (as itself) and the unanswered sweep
 # @description      (any other env vars, any order: spl_dispatch_env_rules; a desk-rule change writes a new file)
@@ -275,17 +276,28 @@ spl_dispatch_cnf() {
   local org_app; org_app="$(basename "$PROJ_PATH")"; org_app="${org_app%-orc}"
   DISPATCH_STATE_DIR="${SPL_STATE_DIR:-$HOME/.local/share/$org_app/cloud/$ENV}"
   DISPATCH_DESK_BOX="${DESK_BOX:-$(spl_desk_box_default)}"
-  if [[ -z "${DISPATCH_TENANTS:-}" ]]; then
-    local d
-    while IFS= read -r -u 9 d; do
-      [[ -e "$d" ]] || continue
-      d="${d%/"$DISPATCH_DESK_BOX"/pinned}"; d="${d##*/}"
-      if [[ " ${DISPATCH_SKIP_TENANTS-} " == *" $d "* ]] || spl_test_workspace "$d"; then continue; fi
-      DISPATCH_TENANTS+="${DISPATCH_TENANTS:+ }$d"
-    done 9< <(SPL_STATE_DIR="$DISPATCH_STATE_DIR" spl_desk_glob "*/$DISPATCH_DESK_BOX/pinned")
-  fi
+  [[ -n "${DISPATCH_TENANTS:-}" ]] || DISPATCH_TENANTS="$(spl_dispatch_desk_tenants "$DISPATCH_STATE_DIR" "$DISPATCH_DESK_BOX")"
   [[ -n "${DISPATCH_TENANTS:-}" ]] || { do_log "FATAL no workspace: set DISPATCH_TENANTS (none pinned under $DISPATCH_STATE_DIR/desk)"; return 1; }
   SPL_DISPATCH_TMP="$(mktemp -d)" || return 1
+}
+
+# spl_dispatch_desk_tenants <state dir> <desk box>: the workspaces with a
+# pinned desk of <desk box> (in any desk root spl_desk_glob walks), minus the
+# test and skipped ones, space-separated. do_spl_dispatch_tenants prints them too.
+spl_dispatch_desk_tenants() {
+  local d out=""
+  while IFS= read -r -u 9 d; do
+    [[ -e "$d" ]] || continue
+    d="${d%/"$2"/pinned}"; d="${d##*/}"
+    spl_dispatch_tenant_skip "$d" && continue
+    out+="${out:+ }$d"
+  done 9< <(SPL_STATE_DIR="$1" spl_desk_glob "*/$2/pinned")
+  printf '%s' "$out"
+}
+
+# 0 when workspace <ws> is left out of the dispatchers' list: DISPATCH_SKIP_TENANTS or a test one.
+spl_dispatch_tenant_skip() {
+  [[ " ${DISPATCH_SKIP_TENANTS-} " == *" $1 "* ]] || spl_test_workspace "$1"
 }
 
 spl_dispatch_lease_ensure() { LEASE_CMD=ensure do_spl_dispatch_lease; }
@@ -313,7 +325,7 @@ spl_dispatch_render() {
   [[ -f "$tpl" ]] || { do_log "FATAL no brief template $tpl"; return 1; }
   ID="$1" ROLE="$2" PEER="$3" LEASE_RULE="$4" FIRST_STEP="$5" ORCH="$DISPATCH_ORCH" MASTER="$DISPATCH_MASTER" \
   FAILOVER="$DISPATCH_FAILOVER" SROOT="${SPOOL_ROOT:-/var/spool-hub}" POSTS="$DISPATCH_POSTS_DIR" ENVN="$ENV" \
-  TENANTS="$(echo "$DISPATCH_TENANTS" | sed 's/ /, /g')" ORC="$PROJ_PATH" BOXU="$DISPATCH_BOX_USER" \
+  TENANTS="$(spl_dispatch_tenants_text "$1")" ORC="$PROJ_PATH" BOXU="$DISPATCH_BOX_USER" \
   REPLY_CMD="$(spl_dispatch_reply_cmd "$1")" TAKE_CMD="$(spl_dispatch_take_cmd "$1")" WT_ORC="$(spl_dispatch_worktree "$1")/csi-spl-orc" \
   python3 - "$tpl" <<'PY'
 import os, sys
@@ -327,6 +339,15 @@ for k, v in {"ID": e["ID"], "ROLE": e["ROLE"], "PEER": e["PEER"], "LEASE_RULE": 
     s = s.replace("{" + k + "}", v)
 sys.stdout.write(s)
 PY
+}
+
+# spl_dispatch_tenants_text <id>: the brief's {TENANTS}, a command the seat
+# runs, never a list (spec 158 4.3 item 3a, M13): a list rendered here was
+# frozen at setup, and a workspace seated later was missing from it (the
+# failover seat missed the owner's posts there, 2026-10-26).
+spl_dispatch_tenants_text() {
+  printf 'the ones `%s` prints, run from `%s` (one per line: the fleet'"'"'s workspaces at the hub plus the pinned desks of this box; run it again whenever you need the list, a workspace created after this brief is in it)' \
+    "$(spl_dispatch_desk_hop)env ENV=$ENV ./run -a do_spl_dispatch_tenants --quiet" "$(spl_dispatch_worktree "$1")/csi-spl-orc"
 }
 
 # spl_dispatch_desk_hop: the prefix a dispatcher's desk command runs under

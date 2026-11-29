@@ -2916,7 +2916,7 @@
     "ready_detail_no_invite": "няма запазена покана",
     "ready_detail_mailed": "изпратено по пощата, все още не е прието",
     "ready_detail_stored_never_mailed": "съхранявано, никога не е изпращано по пощата",
-    "ready_detail_no_tenant_hosts": "няма ред tenant_hosts",
+    "ready_detail_no_tenant_hosts": "няма ред за хост",
     "ready_detail_no_reason": "не е записана причина",
     "ready_detail_follows_host": "следва хоста: кофата му се прилага заедно с него",
     "ready_detail_no_workspace_docs": "Този център не обслужва документи за работното пространство",

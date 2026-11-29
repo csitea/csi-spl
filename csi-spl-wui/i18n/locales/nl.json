@@ -2916,7 +2916,7 @@
     "ready_detail_no_invite": "geen uitnodiging opgeslagen",
     "ready_detail_mailed": "Verzonden, nog niet ontvangen.",
     "ready_detail_stored_never_mailed": "opgeslagen, nooit verzonden",
-    "ready_detail_no_tenant_hosts": "geen tenant_hosts rij",
+    "ready_detail_no_tenant_hosts": "geen hostrij",
     "ready_detail_no_reason": "geen reden geregistreerd",
     "ready_detail_follows_host": "volgt de host: de bucket wordt ermee toegepast.",
     "ready_detail_no_workspace_docs": "Deze hub biedt geen werkruimtedocumentatie.",

@@ -2916,7 +2916,7 @@
     "ready_detail_no_invite": "Приглашение не сохранено",
     "ready_detail_mailed": "отправлено по почте, но еще не принято.",
     "ready_detail_stored_never_mailed": "хранилось, никогда не отправлялось по почте",
-    "ready_detail_no_tenant_hosts": "нет строки tenant_hosts",
+    "ready_detail_no_tenant_hosts": "нет строки хоста",
     "ready_detail_no_reason": "Причина не указана",
     "ready_detail_follows_host": "следует за хостом: к его сегменту применяется его содержимое.",
     "ready_detail_no_workspace_docs": "Этот центр не предоставляет доступ к документам рабочего пространства.",

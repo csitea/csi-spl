@@ -2916,7 +2916,7 @@
     "ready_detail_no_invite": "Davetiye kaydedilmedi.",
     "ready_detail_mailed": "Gönderildi, henüz kabul edilmedi.",
     "ready_detail_stored_never_mailed": "saklandı, asla postalanmadı",
-    "ready_detail_no_tenant_hosts": "tenant_hosts satırı yok",
+    "ready_detail_no_tenant_hosts": "sunucu satırı yok",
     "ready_detail_no_reason": "Kaydedilmiş bir neden yok.",
     "ready_detail_follows_host": "Ana bilgisayarı takip eder: kovası onunla birlikte uygulanır.",
     "ready_detail_no_workspace_docs": "Bu merkezde çalışma alanı dokümanları bulunmamaktadır.",

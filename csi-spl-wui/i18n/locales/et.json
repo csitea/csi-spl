@@ -2916,7 +2916,7 @@
     "ready_detail_no_invite": "kutset pole salvestatud",
     "ready_detail_mailed": "postitatud, pole veel vastu võetud",
     "ready_detail_stored_never_mailed": "salvestatud, mitte kunagi postitatud",
-    "ready_detail_no_tenant_hosts": "tenant_hosts rida puudub",
+    "ready_detail_no_tenant_hosts": "hosti rida pole",
     "ready_detail_no_reason": "põhjust pole registreeritud",
     "ready_detail_follows_host": "järgneb peremehele: selle ämber rakendatakse koos sellega",
     "ready_detail_no_workspace_docs": "see keskus ei paku tööruumi dokumente",

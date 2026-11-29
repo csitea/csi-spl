@@ -2916,7 +2916,7 @@
     "ready_detail_no_invite": "לא שומרה הזמנה",
     "ready_detail_mailed": "נשלח בדואר, עדיין לא התקבל",
     "ready_detail_stored_never_mailed": "מאוחסן, מעולם לא נשלח בדואר",
-    "ready_detail_no_tenant_hosts": "אין שורה tenant_hosts",
+    "ready_detail_no_tenant_hosts": "אין שורה מארח",
     "ready_detail_no_reason": "לא נרשמה סיבה",
     "ready_detail_follows_host": "עוקב אחר המארח: הדלי שלו מוחל איתו",
     "ready_detail_no_workspace_docs": "מרכז זה אינו משרת מסמכי סביבת עבודה",

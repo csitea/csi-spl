@@ -2916,7 +2916,7 @@
     "ready_detail_no_invite": "ingen inbjudan lagrad",
     "ready_detail_mailed": "skickat med posten, inte accepterat än",
     "ready_detail_stored_never_mailed": "lagrad, aldrig skickad",
-    "ready_detail_no_tenant_hosts": "ingen tenant_hosts-rad",
+    "ready_detail_no_tenant_hosts": "ingen värdrad",
     "ready_detail_no_reason": "ingen anledning registrerad",
     "ready_detail_follows_host": "följer värden: dess hink appliceras med den",
     "ready_detail_no_workspace_docs": "den här hubben har inga arbetsytedokument",

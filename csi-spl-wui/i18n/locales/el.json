@@ -2916,7 +2916,7 @@
     "ready_detail_no_invite": "δεν έχει αποθηκευτεί πρόσκληση",
     "ready_detail_mailed": "ταχυδρομήθηκε, δεν έγινε ακόμη δεκτό",
     "ready_detail_stored_never_mailed": "αποθηκευμένο, ποτέ δεν αποστέλλεται ταχυδρομικώς",
-    "ready_detail_no_tenant_hosts": "καμία γραμμή tenant_hosts",
+    "ready_detail_no_tenant_hosts": "καμία σειρά κεντρικού υπολογιστή",
     "ready_detail_no_reason": "δεν έχει καταγραφεί λόγος",
     "ready_detail_follows_host": "ακολουθεί τον οικοδεσπότη: ο κάδος του εφαρμόζεται μαζί του",
     "ready_detail_no_workspace_docs": "Αυτός ο κόμβος δεν εξυπηρετεί έγγραφα χώρου εργασίας",

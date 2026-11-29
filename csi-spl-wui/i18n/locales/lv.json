@@ -2916,7 +2916,7 @@
     "ready_detail_no_invite": "nav saglabāts ielūgums",
     "ready_detail_mailed": "nosūtīts pa pastu, vēl nav pieņemts",
     "ready_detail_stored_never_mailed": "uzglabāts, nekad nosūtīts pa pastu",
-    "ready_detail_no_tenant_hosts": "nav tenant_hosts rindas",
+    "ready_detail_no_tenant_hosts": "nav resursdatora rindas",
     "ready_detail_no_reason": "nav reģistrēts iemesls",
     "ready_detail_follows_host": "seko saimniekam: tā spainis tiek uzklāts kopā ar to",
     "ready_detail_no_workspace_docs": "Šajā centrā nav pieejami nekādi darbvietas dokumenti.",

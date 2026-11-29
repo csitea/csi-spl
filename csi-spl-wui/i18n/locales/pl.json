@@ -2916,7 +2916,7 @@
     "ready_detail_no_invite": "brak zapisanych zaproszeń",
     "ready_detail_mailed": "wysłane, jeszcze nie zaakceptowane",
     "ready_detail_stored_never_mailed": "przechowywane, nigdy nie wysyłane pocztą",
-    "ready_detail_no_tenant_hosts": "brak wiersza tenant_hosts",
+    "ready_detail_no_tenant_hosts": "brak rzędu gospodarza",
     "ready_detail_no_reason": "nie odnotowano powodu",
     "ready_detail_follows_host": "podąża za gospodarzem: jego wiadro jest z nim stosowane",
     "ready_detail_no_workspace_docs": "ten hub nie obsługuje żadnych dokumentów obszaru roboczego",

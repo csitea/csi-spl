@@ -2916,7 +2916,7 @@
     "ready_detail_no_invite": "nėra išsaugotų kvietimų",
     "ready_detail_mailed": "išsiųsta paštu, dar nepriimta",
     "ready_detail_stored_never_mailed": "saugoma, niekada neišsiųsta paštu",
-    "ready_detail_no_tenant_hosts": "nėra tenant_hosts eilutės",
+    "ready_detail_no_tenant_hosts": "nėra pagrindinio kompiuterio eilutės",
     "ready_detail_no_reason": "jokios priežasties neužfiksuota",
     "ready_detail_follows_host": "seka šeimininką: kartu su juo taikomas jo kibiras",
     "ready_detail_no_workspace_docs": "šis centras neteikia jokių darbo srities dokumentų",

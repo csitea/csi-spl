@@ -2916,7 +2916,7 @@
     "ready_detail_no_invite": "није сачуван позив",
     "ready_detail_mailed": "послато поштом, још није прихваћено",
     "ready_detail_stored_never_mailed": "сачувано, никада послато поштом",
-    "ready_detail_no_tenant_hosts": "нема реда tenant_hosts",
+    "ready_detail_no_tenant_hosts": "нема реда хоста",
     "ready_detail_no_reason": "није забележен разлог",
     "ready_detail_follows_host": "прати домаћина: његова канта се примењује заједно са њим",
     "ready_detail_no_workspace_docs": "Овај центар не служи документима за радни простор",

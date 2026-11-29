@@ -2916,7 +2916,7 @@
     "ready_detail_no_invite": "запрошення не збережено",
     "ready_detail_mailed": "надіслано поштою, ще не прийнято",
     "ready_detail_stored_never_mailed": "зберігається, ніколи не надсилається поштою",
-    "ready_detail_no_tenant_hosts": "немає рядка tenant_hosts",
+    "ready_detail_no_tenant_hosts": "немає рядка хоста",
     "ready_detail_no_reason": "причина не зафіксована",
     "ready_detail_follows_host": "слідує за хостом: його відро застосовується разом з ним",
     "ready_detail_no_workspace_docs": "цей хаб не обслуговує документи робочої області",

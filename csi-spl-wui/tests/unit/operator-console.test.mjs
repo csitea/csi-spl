@@ -208,11 +208,15 @@ ok('detail: seats count fills the three counts',
 ok('detail: a near-miss seats line stays raw',
   readinessDetailText('2 of 3 listed desk boxes pinned here', stamp, hasDetail) === '2 of 3 listed desk boxes pinned here')
 const enOp = JSON.parse(readFileSync(new URL('../../i18n/locales/en.json', import.meta.url), 'utf8')).operator
+const hostRowHub = 'no tenant_hosts row'
 let detailEn = true
 for (const [hub, key] of Object.entries(READINESS_DETAIL_KEYS)) {
+  if (hub === hostRowHub) continue
   if (enOp[key.slice('operator.'.length)] !== hub) detailEn = false
 }
 ok('detail: every mapped string equals its en value', detailEn && Object.keys(READINESS_DETAIL_KEYS).length === 23)
+ok('detail: the host-row line does not say tenant',
+  enOp.ready_detail_no_tenant_hosts === 'no host row' && !/tenant/i.test(enOp.ready_detail_no_tenant_hosts))
 ok('detail: the seats key keeps the three placeholders',
   enOp.ready_detail_seats_count === '{pinned} of {desks} listed desk boxes pinned here, {agents} agents in the roster')
 

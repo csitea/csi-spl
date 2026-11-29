@@ -2916,7 +2916,7 @@
     "ready_detail_no_invite": "ei tallennettua kutsua",
     "ready_detail_mailed": "postitettu, ei vielä hyväksytty",
     "ready_detail_stored_never_mailed": "säilytetty, ei koskaan lähetetty",
-    "ready_detail_no_tenant_hosts": "ei tenant_hosts-riviä",
+    "ready_detail_no_tenant_hosts": "ei isäntäriviä",
     "ready_detail_no_reason": "ei kirjattua syytä",
     "ready_detail_follows_host": "seuraa isäntää: sen ämpäri levitetään sen mukana",
     "ready_detail_no_workspace_docs": "Tämä keskus ei tarjoa työtiladokumentteja",

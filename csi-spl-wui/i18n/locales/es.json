@@ -2916,7 +2916,7 @@
     "ready_detail_no_invite": "No hay invitación almacenada",
     "ready_detail_mailed": "Enviado por correo, aún no aceptado.",
     "ready_detail_stored_never_mailed": "Almacenado, nunca enviado",
-    "ready_detail_no_tenant_hosts": "ninguna fila tenant_hosts",
+    "ready_detail_no_tenant_hosts": "ninguna fila de anfitriones",
     "ready_detail_no_reason": "No se registró ningún motivo",
     "ready_detail_follows_host": "sigue al host: su cubo se aplica con él",
     "ready_detail_no_workspace_docs": "Este hub no proporciona documentación del espacio de trabajo.",

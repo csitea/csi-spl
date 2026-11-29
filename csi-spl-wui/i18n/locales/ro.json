@@ -2916,7 +2916,7 @@
     "ready_detail_no_invite": "nicio invitație stocată",
     "ready_detail_mailed": "trimis prin poștă, neacceptat încă",
     "ready_detail_stored_never_mailed": "stocat, niciodată trimis prin poștă",
-    "ready_detail_no_tenant_hosts": "fără rând tenant_hosts",
+    "ready_detail_no_tenant_hosts": "fără rând de gazdă",
     "ready_detail_no_reason": "niciun motiv înregistrat",
     "ready_detail_follows_host": "urmează gazda: găleata sa este aplicată odată cu ea",
     "ready_detail_no_workspace_docs": "Acest hub nu oferă documente despre spațiul de lucru",

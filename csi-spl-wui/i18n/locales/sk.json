@@ -2916,7 +2916,7 @@
     "ready_detail_no_invite": "žiadna uložená pozvánka",
     "ready_detail_mailed": "odoslané poštou, zatiaľ nebolo prijaté",
     "ready_detail_stored_never_mailed": "uskladnené, nikdy neodoslané poštou",
-    "ready_detail_no_tenant_hosts": "žiadny riadok tenant_hosts",
+    "ready_detail_no_tenant_hosts": "žiadny riadok hostiteľa",
     "ready_detail_no_reason": "žiadny zaznamenaný dôvod",
     "ready_detail_follows_host": "nasleduje hostiteľa: jeho vedro sa aplikuje spolu s ním",
     "ready_detail_no_workspace_docs": "toto centrum neobsahuje žiadne dokumenty k pracovnému priestoru",

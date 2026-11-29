@@ -188,7 +188,7 @@ try {
   ok('13b dark reload: acme host is still waiting', darkHost.state === 'waiting' && darkHost.stuck === '1', darkHost)
   const deltaHost = await readyStep(p, 'delta', 'host')
   ok('13c a new workspace host is missing and names no row',
-    deltaHost.state === 'missing' && deltaHost.stuck === '1' && /no tenant_hosts row/.test(deltaHost.why) && !/\bH1\b/.test(deltaHost.why), deltaHost)
+    deltaHost.state === 'missing' && deltaHost.stuck === '1' && /no host row/.test(deltaHost.why) && !/\bH1\b/.test(deltaHost.why), deltaHost)
   await shot(p, 'operator-console-dark.png')
 
   await p.click('[data-test=operator-close]')

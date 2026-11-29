@@ -2916,7 +2916,7 @@
     "ready_detail_no_invite": "no invite stored",
     "ready_detail_mailed": "mailed, not accepted yet",
     "ready_detail_stored_never_mailed": "stored, never mailed",
-    "ready_detail_no_tenant_hosts": "no tenant_hosts row",
+    "ready_detail_no_tenant_hosts": "no host row",
     "ready_detail_no_reason": "no reason recorded",
     "ready_detail_follows_host": "follows the host: its bucket is applied with it",
     "ready_detail_no_workspace_docs": "this hub serves no workspace docs",

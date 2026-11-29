@@ -15,6 +15,7 @@
 #   6. 10.7 (b): a box claimed by one workspace seats nothing, lists nothing
 #   7. a box the operator has not listed (403 fleet_box_not_listed): rc 0, nothing
 #   8. no live role seat: the desk is still enrolled and pinned, no agent dir
+#  8b. a failed enrol (dir, no pin) is resumed by the next tick (R7 W1)
 #   9. DRY_RUN=1 lists but makes no dir; a second real run seats nothing new
 #  10. DESK_PIN_MODE=fleet refuses a ROOT_KEY_JSON; an unknown mode is refused
 #  11. the desk-reconcile cron runs do_spl_desk_fleet_seat (DESK_FLEET_SEAT=0 off)
@@ -44,6 +45,7 @@ case "$1" in
     [[ -n "${FAKE_UNLISTED:-}" ]] && { echo 'spool: GET /v1/fleet/workspaces: 403 fleet_box_not_listed: box box-desk is not a fleet desk box' >&2; exit 1; }
     printf '%b' "${FAKE_LIST:-}" ;;
   fleet-enrol)
+    [[ -n "${FAKE_ENROL_FAIL:-}" ]] && { echo 'spool: POST /v1/fleet/enrol: 503 unavailable' >&2; exit 1; }
     [[ "$2" == --tenant && "$4" == --new-key && -s "$5" ]] || { echo "bad fleet-enrol $*" >&2; exit 1; }
     echo "enrolled $SPOOL_BOX_ID on $3" ;;
   *) echo "fake spool: unexpected $1" >&2; exit 1 ;;
@@ -139,6 +141,18 @@ reset
 out=$(seat FAKE_LIST='ws-new\n' LIVE="c-077"); rc=$?
 [[ $rc -eq 0 && -s "$ND/pinned" && "$(calls)" == *"--tenant ws-new"* && -z "$(ls "$ND/spool" 2>/dev/null)" ]] &&
   pass "no live role seat: the desk is still enrolled and pinned, with no agent dir" || fail "enrol-only (rc=$rc): $out"
+
+# --- 8b. R7 W1: a failed enrol leaves a dir and no pin; the next tick resumes it -
+for live in c-077 c-001; do
+  reset
+  out=$(seat FAKE_LIST='ws-new\n' LIVE="$live" FAKE_ENROL_FAIL=1); rc=$?
+  [[ $rc -eq 1 && -d "$ND" && ! -s "$ND/pinned" && "$out" == *"FAIL fleet seat on box-desk"* ]] &&
+    pass "W1 (live: $live): a failed fleet-enrol leaves a dir with no pin, rc 1 and a FAIL summary" || fail "W1 first tick (live: $live, rc=$rc): $out"
+  : >"$CALLS"
+  out=$(seat FAKE_LIST='ws-new\n' LIVE="$live"); rc=$?
+  [[ $rc -eq 0 && -s "$ND/pinned" && "$(calls)" == *"fleet-enrol --tenant ws-new"* && "$out" == *"has a dir and no pin here"* ]] &&
+    pass "W1 (live: $live): the next tick resumes that desk and pins it" || fail "W1 second tick (live: $live, rc=$rc): $out / $(calls)"
+done
 
 # --- 9b. DRY_RUN=1 ---------------------------------------------------------------
 reset

@@ -61,7 +61,7 @@ do_spl_desk_fleet_seat() {
     spl_desk_fleet_seat_one "$op" "$ws" "$flag" "$box" "$hub" "$dry" "${seats[@]}" && continue
     case $? in 2) n=$((n + 1)) ;; *) rc=1 ;; esac
   done <<<"$out"
-  do_log "OK fleet seat on $box ($ENV): $n new workspace desk(s)$( ((dry)) && echo ' (DRY_RUN: none touched)'), role seats live here: ${seats[*]:-none}"
+  do_log "$( ((rc)) && echo FAIL || echo OK) fleet seat on $box ($ENV): $n new workspace desk(s)$( ((dry)) && echo ' (DRY_RUN: none touched)'), role seats live here: ${seats[*]:-none}"
   return "$rc"
 }
 
@@ -76,12 +76,16 @@ spl_desk_fleet_seat_one() {
     spl_desk_moved_note "$ws" "$box" "${mv%%$'\t'*}" "${mv#*$'\t'}"; return 0
   fi
   d="$(spl_desk_dir "$ws" "$box")" || drc=$?
-  (( drc == 0 )) && return 0
-  (( drc == 1 )) || return 1
+  # a desk dir is done only with its pin: a failed enrol or pin leaves the dir
+  # and no pinned file, and the next tick resumes it (spec 158 10.7: every
+  # listed box holds a desk dir and a live pin; R7 W1 on eb9a971dd)
+  (( drc == 0 )) && [[ -s "$d/pinned" ]] && return 0
+  (( drc == 0 || drc == 1 )) || return 1
   if [[ "$flag" == pinned ]]; then
-    do_log "WARN $box is pinned in $ws ($ENV) but has no desk dir here as $(id -un): skipped, a new key would replace the pin of whoever serves it"
+    do_log "WARN $box is pinned in $ws ($ENV) but has no pinned desk dir here as $(id -un): skipped, a new key would replace the pin of whoever serves it"
     return 0
   fi
+  (( drc == 0 )) && do_log "INFO desk $box of $ws has a dir and no pin here (an earlier enrol failed): resuming it"
   if (( dry )); then
     do_log "INFO DRY_RUN would: make desk $box of $ws, enrol its key with spool fleet-enrol (no root key) and seat: ${*:-none (enrol only)}"
     return 2

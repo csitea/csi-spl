@@ -551,6 +551,20 @@ if [ "${DESK_DISPATCH:-1}" != 0 ] && [ "$peer_cut" = 0 ]; then
   fi
 fi
 
+# WORKSPACE DRIFT (spec 158 R6, rows T15 and T16): every workspace stays on
+# the baseline (spl_workspace_baseline). It repairs this box's own rows (its
+# pin, a role seat live here, its channel memberships) and reports the rest to
+# the orchestrator, one blocker per run, from the lease holder's machine only.
+# After the fleet seat and the dispatch tick, so it judges what they left.
+# Ships OFF: it is switched on with the backfill (spec 158 section 8 item 3),
+# the owner's go. DESK_WORKSPACE_DRIFT=1 turns it on.
+if [ "${DESK_WORKSPACE_DRIFT:-0}" != 0 ]; then
+  ( cd "$ORC" && env ENV="$ENV_NAME" TENANT_ID="$TENANT" DRY_RUN=0 ./run -a do_spl_workspace_drift )
+  wdrc=$?
+  say "INFO do_spl_workspace_drift exit $wdrc"
+  [ "$rc" = 0 ] && [ "$wdrc" != 0 ] && rc=1
+fi
+
 # SPL-961: the tenant's one configured greeter (do_spl_desk_greeter; none =
 # nobody, CLE-77896) welcomes a person admitted since the last tick, in
 # #lobby of EVERY tenant with a desk on this box (not only $TENANT: the other

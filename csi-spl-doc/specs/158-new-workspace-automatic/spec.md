@@ -226,6 +226,19 @@ disagree about what a seated workspace has:
    in its host report equals the newest release. Row T16 first measures
    what that field holds today and which release it should equal; the
    version check is built only on that measurement.
+   Measured by row T16 (2026-11-29, dev, tree `878c5b085`, n = 8 boxes,
+   10 host reports, read-only): the field is `runtimes.spool` of
+   `box_facts`, stamped by `hubclient.HostFacts` from the binary's
+   `main.version`. It holds the `.version` floor the box's spool was built
+   with (`build.sh` takes `SPOOL_BUILD_VERSION`, which no box build sets):
+   `1.1.3` in all 10, while the newest release was `v4.9.7` (tag
+   `v4.9.7-c4`). So the check accepts the `.version` of origin/master and
+   the newest release on origin/master. It catches a box built before a
+   floor raise, not one built from an older commit under the same floor;
+   a box build that stamps the release would close that (not in T16).
+6. box-wui holds a live pin (10.6), `system` exempt.
+7. The web address is not stuck: its `tenant_hosts` row is not `failed`
+   and has not waited past `HOST_WAIT_LIMIT` minutes (10.5).
 
 A row added to the baseline later applies to every workspace on the next
 drift run. That is how "stay up-to-date" holds for config added after

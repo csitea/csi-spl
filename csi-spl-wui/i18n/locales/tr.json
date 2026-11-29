@@ -3983,7 +3983,18 @@
         "forbidden": "Bir hattın konsolunu yalnızca yönetici görür.",
         "gone": "Bu hat artık etkin değil.",
         "error": "Konsol yüklenemedi."
-      }
+      },
+      "col_position": "Konum",
+      "prio_set_label": "Tartışmanın önceliği: {summary}",
+      "prio_source_own": "Talebin kendi önceliği",
+      "prio_source_discussion": "Tartışmasının önceliği",
+      "prio_source_default": "Öncelik ayarlanmadı: varsayılan 3",
+      "prio_lock_no_discussion": "Salt okunur: bu istek bir tartışma belirtmiyor",
+      "prio_lock_other_workspace": "Salt okunur: tartışması başka bir çalışma alanının konusu; önceliği orada ayarlayın",
+      "prio_lock_not_allowed": "Salt okunur: bu çalışma alanı bu konunun önceliğini ayarlamanıza izin vermiyor",
+      "prio_lock_operator_queue": "Salt okunur: kuyruğun sırası operatör çalışma alanının Hatlar sekmesinde ayarlanır",
+      "prio_saved": "Öncelik {n} kaydedildi; kuyruk yeniden okunuyor",
+      "prio_failed": "Öncelik kaydedilmedi ({token})"
     },
     "topics": {
       "loading": "Tartışmalar yükleniyor…",

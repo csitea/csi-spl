@@ -3983,7 +3983,18 @@
         "forbidden": "Only an admin sees a lane's console.",
         "gone": "This lane is no longer live.",
         "error": "Could not load the console."
-      }
+      },
+      "col_position": "Position",
+      "prio_set_label": "Priority of the discussion of: {summary}",
+      "prio_source_own": "The request's own priority",
+      "prio_source_discussion": "The priority of its discussion",
+      "prio_source_default": "No priority set: the default 3",
+      "prio_lock_no_discussion": "Read only: this request names no discussion",
+      "prio_lock_other_workspace": "Read only: its discussion is a topic of another workspace; set it there",
+      "prio_lock_not_allowed": "Read only: this workspace does not let you set this topic's priority",
+      "prio_lock_operator_queue": "Read only: the queue's order is set on the operator workspace's Lanes tab",
+      "prio_saved": "Priority {n} saved; the queue is read again",
+      "prio_failed": "The priority was not saved ({token})"
     },
     "topics": {
       "loading": "Loading the topics…",

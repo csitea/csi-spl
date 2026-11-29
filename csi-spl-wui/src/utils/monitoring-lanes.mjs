@@ -24,7 +24,8 @@ const LANES_STALE_RED_S = 180
 /** e2e opt-in (mock only): '' = three lanes, 'empty' = none active, 'topics' =
  *  the three plus a fourth on c-085's topic (Monitoring -> Topics, SPL-4421),
  *  'links' = the three plus the ids an agent writes (SPL-4798): a
- *  dispatch-<topic8> task, SPL-4791 + DVN-3 keys and lane (c)'s `unknown`. */
+ *  dispatch-<topic8> task, SPL-4791 + DVN-3 keys and lane (c)'s `unknown`,
+ *  'queue' = the three plus three queued asks (3.31, SPL-6817). */
 export const LANES_MOCK_KEY = 'spool.mock.fleet_lanes'
 /** The mock's operator admin is the Tokens tab's (the same key shows both tabs). */
 export const LANES_MOCK_OPERATOR_KEY = TOKENS_MOCK_OPERATOR_KEY
@@ -45,7 +46,9 @@ const prio = (v) => { const n = int(v); return n >= 1 && n <= 5 ? n : 0 }
  */
 export function fleetLanesOf(body) {
   const b = body && typeof body === 'object' ? /** @type {Record<string, any>} */ (body) : {}
-  const lanes = (Array.isArray(b.lanes) ? b.lanes : []).filter((l) => l && typeof l === 'object' && str(l.agent_id)).map((l) => ({
+  /* 3.31 (SPL-6817): a queued row has no agent yet; its ask id names it */
+  const named = (l) => str(l.agent_id) || (str(l.state) === 'queued' && str(l.ask_id))
+  const lanes = (Array.isArray(b.lanes) ? b.lanes : []).filter((l) => l && typeof l === 'object' && named(l)).map((l) => ({
     agentId: str(l.agent_id),
     workspace: str(l.workspace),
     workspaceName: str(l.workspace_name) || str(l.workspace),
@@ -72,13 +75,64 @@ export function fleetLanesOf(body) {
     state: str(l.state) || 'live',
     /* spec 153 3.11: a role seat names no topic and no issue by design */
     roleSeat: l.role_seat === true,
+    /* 3.31 (SPL-6817): a queued row's ask, its place in the placer's line
+       (n of queueLen, the numbers do_spl_spawn_queue prints), its class, its
+       discussion; prioSet = this reader may set that discussion's priority,
+       else prioLock says why not */
+    askId: str(l.ask_id),
+    position: int(l.position),
+    queueLen: int(l.queue_len),
+    class: str(l.class),
+    discussion: str(l.discussion),
+    prioSet: l.prio_set === true,
+    prioLock: QUEUE_PRIO_LOCKS.includes(str(l.prio_lock)) ? str(l.prio_lock) : '',
   }))
   return { asOf: str(b.as_of), fleet: str(b.fleet), lanes }
 }
 
-/** The agent as the row names it: id@box (no box: the id alone). */
+/** The agent as the row names it: id@box (no box: the id alone); a queued row has none yet. */
 export function laneName(lane) {
   return lane.box ? lane.agentId + '@' + lane.box : lane.agentId
+}
+
+/* ---- 3.31 (SPL-6817; owner HUM-10, t1 e3ea5f2a, msgs 8d7bc6e7, be086799,
+   0e6807c8, 3d965dcf "Lanes is the only view"): the queue in the Lanes
+   table. A queued row shows its place in the line and, for whoever may set
+   its discussion's priority, a 1..5 control on it (the call that exists:
+   PUT /v1/topics/{discussion}/priority). */
+
+/** Why a queued row's prio is read only (hub lanes_queue_prio.go). */
+const QUEUE_PRIO_LOCKS = Object.freeze(['no_discussion', 'other_workspace', 'not_allowed', 'operator_queue'])
+/** Where a queued row's prio comes from (store AskPrioOwn, AskPrioDiscussion, AskPrioDefault). */
+const QUEUE_PRIO_SOURCES = Object.freeze(['own', 'discussion', 'default'])
+
+/** A row's key in the table: a queued row's ask, a lane's id@box. */
+export function laneRowKey(lane) {
+  return lane.askId && !lane.agentId ? 'ask:' + lane.askId : lane.agentId + '@' + lane.box
+}
+
+/** The Position cell: `n/total` for a queued row with a place, '' for any other row. */
+export function lanePositionText(lane) {
+  return laneState(lane) === 'queued' && lane.position > 0 ? lane.position + '/' + (lane.queueLen || lane.position) : ''
+}
+
+/** Whether the row's prio is a control for this reader: a queued row the hub opened. */
+export function lanePrioSettable(lane) {
+  return laneState(lane) === 'queued' && lane.prioSet && !!lane.discussion
+}
+
+/**
+ * The key of the Prio cell's title: a queued row's lock reason, else where
+ * its prio comes from; a live row's owner default (3.14); null for none.
+ * @param {{ state?: string, prioSet?: boolean, prioLock?: string, prioritySource?: string }} lane
+ * @returns {string | null}
+ */
+export function lanePrioTitleKey(lane) {
+  if (laneState(lane) === 'queued') {
+    if (!lane.prioSet && lane.prioLock) return 'monitoring.lanes.prio_lock_' + lane.prioLock
+    return QUEUE_PRIO_SOURCES.includes(str(lane.prioritySource)) ? 'monitoring.lanes.prio_source_' + lane.prioritySource : null
+  }
+  return lane.prioritySource === 'owner_default' ? 'monitoring.lanes.prio_owner_default' : null
 }
 
 /** lane (c)'s value for an old row's discussion or issue: stays text (SPL-4798). */
@@ -171,6 +225,7 @@ export const LANE_SHEET_COLUMNS = Object.freeze([
   { col: 'priority', key: 'issues.field_priority', kind: 'choice', words: 'num' },
   { col: 'vendor', key: 'monitoring.tokens.col_vendor', kind: 'choice' },
   { col: 'state', key: 'monitoring.lanes.col_state', kind: 'choice' },
+  { col: 'position', key: 'monitoring.lanes.col_position', kind: 'text', words: 'num' },
   { col: 'scope', key: 'monitoring.lanes.col_scope', kind: 'text' },
   { col: 'topic', key: 'issues.discussion', kind: 'text' },
   { col: 'issues', key: 'issues.title', kind: 'text' },
@@ -212,6 +267,7 @@ function sortValue(lane, col) {
     case 'agent': return laneName(lane)
     case 'state': return laneState(lane)
     case 'priority': return lane.priority || null
+    case 'position': return laneState(lane) === 'queued' && lane.position > 0 ? lane.position : null
     case 'topic': return lane.topicTitle || lane.topicId || null
     case 'issues': return lane.issues.length ? lane.issues[0].key : null
     case 'origin': return lane.originIssue ? lane.originIssue.key : null
@@ -273,6 +329,7 @@ function laneText(lane, col) {
     case 'topic': return [lane.topicTitle, lane.topicId].filter(Boolean).join(' ')
     case 'issues': return lane.issues.map((i) => i.key).join(' ')
     case 'origin': return lane.originIssue ? lane.originIssue.key : ''
+    case 'position': return lanePositionText(lane)
     default: return str(lane[col])
   }
 }
@@ -453,7 +510,7 @@ const LANES_MOCK_WORKSPACE = 'Mock workspace'
  * (no title, its own key only), one with no topic, no issue and no burn.
  * Each row names its workspace (3.8).
  */
-export function mockFleetLanes(store = mockStore(), now = new Date()) {
+export function mockFleetLanes(store = mockStore(), now = new Date(), prios = {}) {
   const get = (k) => { try { return store ? store.getItem(k) : null } catch { return null } }
   if (get(LANES_MOCK_OPERATOR_KEY) !== '1') throw mockRefused('/v1/operator/fleet-lanes', mockForbidden())
   const asOf = new Date(Math.floor(now.getTime() / 1000) * 1000)
@@ -500,5 +557,37 @@ export function mockFleetLanes(store = mockStore(), now = new Date()) {
   if (mode === 'prio') {
     for (const l of out.lanes) Object.assign(l, l.priority ? { priority_source: 'issue' } : { priority: 3, priority_source: 'owner_default' })
   }
+  if (mode === 'queue') out.lanes.push(...mockQueuedRows(ago, prios))
   return out
+}
+
+/** The queue mode's other workspace's topic (a uuid the mock workspace does not hold). */
+const LANES_MOCK_FAR_TOPIC = '0b0c0d0e-1111-4222-8333-444455556666'
+
+/**
+ * 3.31 (SPL-6817): the queue mode's three queued asks as the hub sends them,
+ * numbered as askPositions numbers them (the effective prio, then the
+ * longest wait): one on the mock topic the admin may set (its discussion's
+ * prio from `prios`, the mock's set priorities, else the default 3), one on
+ * another workspace's topic at 2, one with no discussion at its own 1.
+ * @param {(s: number) => string} ago
+ * @param {Record<string, number>} prios
+ */
+function mockQueuedRows(ago, prios) {
+  const set = Number(prios && prios[LANES_MOCK_TOPIC])
+  const mine = set >= 1 && set <= 5 ? { priority: set, priority_source: 'discussion' } : { priority: 3, priority_source: 'default' }
+  const row = (o) => ({ agent_id: '', agent_box: '', state: 'queued', topic_title: '', issues: [], last_active: '', workspace: 'mock', workspace_name: LANES_MOCK_WORKSPACE, ...o })
+  const rows = [
+    row({ ask_id: '6a1e0c55-0000-4000-8000-000000000001', vendor: 'claude', scope: 'Lanes: queued requests with their position', class: 'feature',
+      topic_id: LANES_MOCK_TOPIC, topic_title: LANES_MOCK_TOPIC_TITLE, topic_channel: 'monitoring', discussion: LANES_MOCK_TOPIC,
+      issues: [{ key: 'SPL-6817', status: 'wip', priority: 3 }], ...mine, prio_set: true, updated_at: ago(3000), age_s: 3000 }),
+    row({ ask_id: '6a1e0c55-0000-4000-8000-000000000002', vendor: 'agy', scope: 'Review the locale text of another workspace', class: 'bug',
+      topic_id: LANES_MOCK_FAR_TOPIC, discussion: LANES_MOCK_FAR_TOPIC, priority: 2, priority_source: 'discussion', prio_lock: 'other_workspace',
+      workspace: 'w2', workspace_name: 'Other workspace', updated_at: ago(2400), age_s: 2400 }),
+    row({ ask_id: '6a1e0c55-0000-4000-8000-000000000003', vendor: 'claude', scope: 'CI: the e2e job reads the generated bundle', class: 'ci',
+      topic_id: '', discussion: '', priority: 1, priority_source: 'own', prio_lock: 'no_discussion', updated_at: ago(600), age_s: 600, wait: 'grok weekly limit' }),
+  ]
+  rows.sort((a, b) => a.priority - b.priority || b.age_s - a.age_s)
+  rows.forEach((r, i) => Object.assign(r, { position: i + 1, queue_len: rows.length }))
+  return rows
 }

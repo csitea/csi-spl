@@ -3983,7 +3983,18 @@
         "forbidden": "Vain ylläpitäjä näkee kaistan konsolin.",
         "gone": "Tämä kaista ei ole enää käynnissä.",
         "error": "Konsolin lataus epäonnistui."
-      }
+      },
+      "col_position": "Sijainti",
+      "prio_set_label": "Keskustelun prioriteetti: {summary}",
+      "prio_source_own": "Pyynnön oma prioriteetti",
+      "prio_source_discussion": "Sen keskustelun prioriteetti",
+      "prio_source_default": "Prioriteettia ei ole asetettu: oletus 3",
+      "prio_lock_no_discussion": "Vain luku: tämä pyyntö ei nimeä keskustelua",
+      "prio_lock_other_workspace": "Vain luku: sen keskustelu on toisen työtilan aihe; aseta se siellä",
+      "prio_lock_not_allowed": "Vain luku: tämä työtila ei salli sinun asettaa tämän aiheen prioriteettia",
+      "prio_lock_operator_queue": "Vain luku: jonon järjestys asetetaan operaattorin työtilan Kaistat-välilehdellä",
+      "prio_saved": "Prioriteetti {n} tallennettu; jono luetaan uudelleen",
+      "prio_failed": "Prioriteettia ei tallennettu ({token})"
     },
     "topics": {
       "loading": "Ladataan aiheita…",

@@ -3983,7 +3983,18 @@
         "forbidden": "Raja konsooli näeb ainult administraator.",
         "gone": "See rada pole enam aktiivne.",
         "error": "Konsooli laadimine ebaõnnestus."
-      }
+      },
+      "col_position": "Koht",
+      "prio_set_label": "Arutelu prioriteet: {summary}",
+      "prio_source_own": "Taotluse enda prioriteet",
+      "prio_source_discussion": "Selle arutelu prioriteet",
+      "prio_source_default": "Prioriteeti pole määratud: vaikimisi 3",
+      "prio_lock_no_discussion": "Ainult lugemiseks: see taotlus ei nimeta arutelu",
+      "prio_lock_other_workspace": "Ainult lugemiseks: selle arutelu on teise tööruumi teema; määrake see seal",
+      "prio_lock_not_allowed": "Ainult lugemiseks: see tööruum ei luba teil selle teema prioriteeti määrata",
+      "prio_lock_operator_queue": "Ainult lugemiseks: järjekorra järjestus määratakse operaatori tööruumi vahekaardil Rajad",
+      "prio_saved": "Prioriteet {n} salvestatud; järjekord loetakse uuesti",
+      "prio_failed": "Prioriteeti ei salvestatud ({token})"
     },
     "topics": {
       "loading": "Laadin teemasid…",

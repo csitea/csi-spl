@@ -2098,7 +2098,8 @@ async function fleetPaidInvoices(live, mock, op, workspace, month) {
 async function getFleetLanes(ctx, own = false) {
   const { live, mock } = ctx
   if (mock && own) return mockOwnLanes(await import('./monitoring-lanes.mjs'))
-  if (mock) return (await import('./monitoring-lanes.mjs')).mockFleetLanes()
+  /* 3.31: the queue mode orders its queued rows by the priorities set in this mock */
+  if (mock) return (await import('./monitoring-lanes.mjs')).mockFleetLanes(undefined, undefined, (ctx.state && ctx.state.priorities) || {})
   if (own) return live('/v1/view/lanes')
   return live('/v1/operator/fleet-lanes')
 }

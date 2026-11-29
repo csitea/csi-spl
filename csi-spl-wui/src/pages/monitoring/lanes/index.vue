@@ -61,7 +61,15 @@
      sheet. Clear filters shows while a filter is on, before the last action.
      Refresh takes Clear log's place: the right end of the tabs' row on a
      desktop, the bottom centre above the dock on a phone
-     (components/PhoneDockButton.vue). -->
+     (components/PhoneDockButton.vue).
+     One view of the queue (3.31, SPL-6817; owner HUM-10, t1 e3ea5f2a, msgs
+     8d7bc6e7, be086799, 0e6807c8, 3d965dcf "Lanes is the only view"): a
+     queued request is a row with no agent yet, its Position n/total the
+     placer's (sortable, in the URL as every column); its Prio is a 1..5
+     control for whoever may set its discussion's priority today (the hub's
+     prio_set; the call is PUT /v1/topics/{discussion}/priority, as the
+     topic's own chooser), and after the save the table is read again, so the
+     row shows its new place. A read-only queued prio says why in its title. -->
 <template>
   <div class="monitoring-lanes" data-test="lanes-page">
     <!-- 3.16 (SPL-4730; owner HUM-10, t1 3238db2c, msg 2dd25d62): the age,
@@ -85,6 +93,7 @@
       <span v-if="stale === 'red'" class="ln-stale" role="status" data-test="lanes-stale-red">{{ t('monitoring.lanes.stale_red') }}</span>
       <span v-if="filtered" class="ln-age" role="status" data-test="lanes-shown">{{ t('monitoring.lanes.shown', { n: rows.length, total: view.lanes.length }) }}</span>
     </div>
+    <p v-if="prioNote" class="ln-prio-note" :class="{ 'ln-error': prioFailed }" role="status" data-test="lanes-prio-note">{{ prioNote }}</p>
 
     <p v-if="state === 'loading' && !view" class="muted" data-test="lanes-loading">{{ t('monitoring.lanes.loading') }}</p>
     <p v-else-if="state === 'forbidden'" class="ln-error" data-test="lanes-forbidden">{{ t('monitoring.lanes.forbidden') }}</p>
@@ -116,23 +125,41 @@
             </tr>
             <tr
               v-for="l in rows"
-              :key="l.agentId + '@' + l.box"
+              :key="laneRowKey(l)"
               class="ln-row"
               data-test="lanes-row"
-              :data-agent="l.agentId"
+              :data-agent="l.agentId || undefined"
+              :data-ask="l.askId || undefined"
               :data-lane="laneName(l)"
               :data-selected="laneName(l) === selectedLane ? '1' : undefined"
               :aria-current="laneName(l) === selectedLane ? 'true' : undefined"
             >
               <!-- 3.20 (SPL-4810): the lane opens in a dialog, its console at the end -->
-              <th scope="row" class="ln-id" data-test="lanes-agent"><button type="button" class="ln-open" :title="t('monitoring.lanes.console.open_title')" data-test="lanes-open" @click="openLane(l)">{{ laneName(l) }}</button></th>
+              <th scope="row" class="ln-id" data-test="lanes-agent">
+                <button v-if="l.agentId" type="button" class="ln-open" :title="t('monitoring.lanes.console.open_title')" data-test="lanes-open" @click="openLane(l)">{{ laneName(l) }}</button>
+                <span v-else class="muted">{{ DASH }}</span>
+              </th>
               <td class="ln-box" data-test="lanes-box">{{ l.box || DASH }}</td>
-              <td class="num" data-test="lanes-priority" :data-priority="l.priority || undefined" :data-priority-source="l.prioritySource || undefined" :title="l.prioritySource === 'owner_default' ? t('monitoring.lanes.prio_owner_default') : undefined">
-                <span v-if="l.priority" class="ln-prio" :class="'ln-prio--' + l.priority">{{ l.priority }}</span>
+              <td class="num" data-test="lanes-priority" :data-priority="l.priority || undefined" :data-priority-source="l.prioritySource || undefined" :data-prio-lock="l.prioLock || undefined" :title="prioTitle(l)">
+                <select
+                  v-if="lanePrioSettable(l)"
+                  class="ln-prio-set"
+                  :class="'ln-prio--' + l.priority"
+                  :value="l.priority || 3"
+                  :disabled="!!prioSaving"
+                  :aria-label="t('monitoring.lanes.prio_set_label', { summary: l.scope })"
+                  data-test="lanes-prio-set"
+                  @change="setQueuedPrio(l, $event.target as HTMLSelectElement)"
+                >
+                  <option v-for="n in PRIO_LEVELS" :key="n" :value="n">{{ n }}</option>
+                </select>
+                <span v-else-if="l.priority" class="ln-prio" :class="'ln-prio--' + l.priority">{{ l.priority }}</span>
                 <span v-else class="muted">{{ DASH }}</span>
               </td>
               <td data-test="lanes-vendor">{{ l.vendor || DASH }}</td>
               <td data-test="lanes-state" :data-state="l.state">{{ stateLabel(l.state) }}</td>
+              <!-- a phone's card drops an empty cell: a lane's dash would cost it a line (3.25) -->
+              <td class="num" data-test="lanes-position" :data-position="l.position || undefined">{{ lanePositionText(l) || (phone ? '' : DASH) }}</td>
               <td class="ln-cut" :title="l.scope || undefined" data-test="lanes-scope">{{ l.scope || DASH }}</td>
               <td class="ln-cut" :title="l.topicTitle || l.topicId || undefined" data-test="lanes-topic">
                 <NuxtLink v-if="topicTo(l).href" :to="toOf(topicTo(l))" data-test="lanes-topic-link">{{ l.topicTitle || l.topicId }}</NuxtLink>
@@ -187,14 +214,14 @@ import { useOperatorReader } from '~/composables/useOperatorReader'
 import { useAccessStore } from '~/stores/access'
 import { gateMe, lanesReadPlan } from '~/utils/read-gates.mjs'
 import { lagSeconds } from '~/utils/monitoring-tokens.mjs'
-import { LANE_AGE_COLUMNS, LANE_AGES, LANE_QUERY, LANE_SHEET_COLUMNS, LANES_DEFAULT_SORT, LANES_NO_FILTER, filterLanes, fleetLanesOf, laneFilterChoices, laneIssueRef, laneName, laneTopicRef, lanesFiltered, lanesStaleLevel, minutesAgo, readLanes, sortLanes, startLanesPoll } from '~/utils/monitoring-lanes.mjs'
+import { LANE_AGE_COLUMNS, LANE_AGES, LANE_QUERY, LANE_SHEET_COLUMNS, LANES_DEFAULT_SORT, LANES_NO_FILTER, filterLanes, fleetLanesOf, laneFilterChoices, laneIssueRef, laneName, lanePositionText, lanePrioSettable, lanePrioTitleKey, laneRowKey, laneTopicRef, lanesFiltered, lanesStaleLevel, minutesAgo, readLanes, sortLanes, startLanesPoll } from '~/utils/monitoring-lanes.mjs'
 import { LANES_URL_SPEC } from '~/utils/monitoring-lanes-url.mjs'
 import { useSheetListUrl } from '~/composables/useSheetListUrl'
 import { nextSheetSort, sheetSortLabel } from '~/utils/column-sheet.mjs'
 import { usePhone } from '~/composables/useTouchUi'
 import { useLaneLinks, type LaneLink } from '~/composables/useLaneLinks'
 
-type LanesApi = { getFleetLanes: (own?: boolean) => Promise<unknown> }
+type LanesApi = { getFleetLanes: (own?: boolean) => Promise<unknown>, setTopicPriority: (taskId: string, priority: number) => Promise<unknown> }
 type LanesView = ReturnType<typeof fleetLanesOf>
 
 const DASH = '—'
@@ -224,6 +251,7 @@ const stale = computed(() => lanesStaleLevel(lag.value))
 const COLUMN_EXTRA: Record<string, { cls?: string, test?: string }> = {
   box: { test: 'lanes-col-box' },
   priority: { cls: 'num', test: 'lanes-col-priority' },
+  position: { cls: 'num', test: 'lanes-col-position' },
   origin: { test: 'lanes-col-origin' },
   updated: { cls: 'num' },
   active: { cls: 'num' },
@@ -277,6 +305,34 @@ function stateLabel(s: string) {
   if (s === 'live') return t('monitoring.lanes.state_live')
   if (s === 'queued') return t('monitoring.lanes.state_queued')
   return s
+}
+
+/* 3.31 (SPL-6817): a queued row's prio sets its discussion's priority, then
+   the table is read again so the row shows its new place */
+const PRIO_LEVELS = [1, 2, 3, 4, 5]
+const prioSaving = ref('')
+const prioNote = ref('')
+const prioFailed = ref(false)
+function prioTitle(l: LanesView['lanes'][number]) {
+  const key = lanePrioTitleKey(l)
+  return key ? t(key) : undefined
+}
+async function setQueuedPrio(l: LanesView['lanes'][number], el: HTMLSelectElement) {
+  const n = Number(el.value)
+  if (!lanePrioSettable(l) || n === l.priority || prioSaving.value) return
+  prioSaving.value = l.askId
+  try {
+    await (useSpoolApi() as unknown as LanesApi).setTopicPriority(l.discussion, n)
+    prioFailed.value = false
+    prioNote.value = t('monitoring.lanes.prio_saved', { n })
+    refresh()
+  } catch (e) {
+    prioFailed.value = true
+    prioNote.value = t('monitoring.lanes.prio_failed', { token: String((e as { token?: string })?.token || (e as { status?: number })?.status || '') })
+    el.value = String(l.priority || 3) /* the select shows the row's value again */
+  } finally {
+    prioSaving.value = ''
+  }
 }
 
 /** "N min ago" against the answer's as_of; a dash for none */
@@ -371,6 +427,7 @@ const openedFields = computed(() => {
     { test: 'priority', label: t('issues.field_priority'), value: l.priority ? String(l.priority) : DASH },
     { test: 'vendor', label: t('monitoring.tokens.col_vendor'), value: l.vendor || DASH },
     { test: 'state', label: t('monitoring.lanes.col_state'), value: stateLabel(l.state) },
+    { test: 'position', label: t('monitoring.lanes.col_position'), value: lanePositionText(l) || DASH },
     { test: 'scope', label: t('monitoring.lanes.col_scope'), value: l.scope || DASH },
     { test: 'topic', label: t('issues.discussion'), value: topic },
     { test: 'issues', label: t('issues.title'), value: l.issues.map((i: { key: string }) => i.key).join(', ') || DASH },
@@ -430,6 +487,9 @@ onBeforeUnmount(() => {
 .ln-prio--2 { color: var(--color-warn); }
 .ln-prio--3 { color: var(--color-accent); }
 .ln-prio--4, .ln-prio--5 { color: var(--color-muted); }
+/* 3.31: a queued row's prio control, the cell's size; the note above the table */
+.ln-prio-set { font: inherit; font-weight: 600; font-variant-numeric: tabular-nums; padding: 0 2px; border: 1px solid var(--color-border); border-radius: var(--radius-xs); background: var(--color-bg); }
+.ln-prio-note { margin: 0; font-size: 0.875rem; color: var(--color-muted); }
 /* the workspace, the last column (3.8): it may wrap, never dropped (phone too) */
 .ln-ws { min-width: 6rem; overflow-wrap: anywhere; }
 
@@ -467,6 +527,7 @@ onBeforeUnmount(() => {
   .ln-row > .ln-id { order: 2; }
   .ln-row > [data-test=lanes-vendor] { order: 3; color: var(--color-muted); }
   .ln-row > [data-test=lanes-state] { order: 4; }
+  .ln-row > [data-test=lanes-position] { order: 4; color: var(--color-muted); }
   .ln-row > [data-test=lanes-updated] { order: 5; margin-inline-start: auto; color: var(--color-muted); }
   /* the two cut cells take what the line leaves, down to their basis */
   .ln-row > [data-test=lanes-topic] { order: 11; flex: 1 1 5rem; max-width: none; }

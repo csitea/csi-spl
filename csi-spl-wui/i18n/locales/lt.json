@@ -3983,7 +3983,18 @@
         "forbidden": "Linijos konsolę mato tik administratorius.",
         "gone": "Ši linija nebeaktyvi.",
         "error": "Nepavyko įkelti konsolės."
-      }
+      },
+      "col_position": "Vieta",
+      "prio_set_label": "Diskusijos prioritetas: {summary}",
+      "prio_source_own": "Paties prašymo prioritetas",
+      "prio_source_discussion": "Jo diskusijos prioritetas",
+      "prio_source_default": "Prioritetas nenustatytas: numatytasis 3",
+      "prio_lock_no_discussion": "Tik skaityti: šis prašymas nenurodo diskusijos",
+      "prio_lock_other_workspace": "Tik skaityti: jo diskusija yra kitos darbo srities tema; nustatykite ten",
+      "prio_lock_not_allowed": "Tik skaityti: ši darbo sritis neleidžia jums nustatyti šios temos prioriteto",
+      "prio_lock_operator_queue": "Tik skaityti: eilės tvarka nustatoma operatoriaus darbo srities skirtuke Linijos",
+      "prio_saved": "Prioritetas {n} išsaugotas; eilė skaitoma iš naujo",
+      "prio_failed": "Prioritetas neišsaugotas ({token})"
     },
     "topics": {
       "loading": "Įkeliamos temos…",

@@ -23,6 +23,7 @@ import {
   laneFilterChoices,
   laneState,
   lanesFiltered,
+  lanePrioTitleKey,
   sortLanes,
 } from '../../src/utils/monitoring-lanes.mjs'
 
@@ -38,7 +39,7 @@ const VIEW = fleetLanesOf({ as_of: '2026-10-27T12:00:00Z', fleet: 'main', lanes:
     issues: [], updated_at: '2026-10-27T09:00:00Z', age_s: 10800, last_active: '', workspace: 'w2', workspace_name: 'Acme' },
   { agent_id: 'a-277', agent_box: 'box-a', vendor: 'agy', scope: 'Review the locale text', topic_id: 'x', topic_title: 'Alpha topic',
     issues: [{ key: 'SPL-3', status: '', priority: 1 }], priority: 1, origin_issue: { key: 'OPS-7', status: '' }, updated_at: '2026-10-25T12:00:00Z', age_s: 172800, last_active: '2026-10-26T12:00:00Z', workspace: 'w1', workspace_name: 'Ops' },
-  { agent_id: 'm-039', agent_box: 'box-b', vendor: 'mistral', scope: 'Queued summary', state: 'queued',
+  { agent_id: 'm-039', agent_box: 'box-b', vendor: 'mistral', scope: 'Queued summary', state: 'queued', position: 2, queue_len: 3,
     issues: [], updated_at: '2026-10-27T11:30:00Z', age_s: 1800, last_active: '', workspace: 'w1', workspace_name: 'Ops' },
 ] }).lanes
 
@@ -68,6 +69,8 @@ describe('the lanes sort by every column', () => {
       priority: ['a-277,c-10,c-9,m-039', 'c-10,a-277,c-9,m-039'],
       vendor: ['a-277,c-10,c-9,m-039', 'm-039,c-10,c-9,a-277'],
       state: ['c-10,c-9,a-277,m-039', 'm-039,c-10,c-9,a-277'],
+      /* 3.31: only a queued row has a place; the lanes keep the hub order after it */
+      position: ['m-039,c-10,c-9,a-277', 'm-039,c-10,c-9,a-277'],
       scope: ['c-9,c-10,m-039,a-277', 'a-277,m-039,c-10,c-9'],
       topic: ['a-277,c-10,c-9,m-039', 'c-10,a-277,c-9,m-039'],
       issues: ['a-277,c-10,c-9,m-039', 'c-10,a-277,c-9,m-039'],
@@ -147,7 +150,7 @@ describe('the lanes filter one column at a time, as the Event log', () => {
   })
   it('every column is a text or a choice, as the Event log\'s', () => {
     assert.deepEqual(LANE_SHEET_COLUMNS.map((c) => c.col + ':' + c.kind), ['agent:text', 'box:choice', 'priority:choice', 'vendor:choice', 'state:choice',
-      'scope:text', 'topic:text', 'issues:text', 'origin:text', 'updated:choice', 'active:choice', 'workspace:choice'])
+      'position:text', 'scope:text', 'topic:text', 'issues:text', 'origin:text', 'updated:choice', 'active:choice', 'workspace:choice'])
   })
 })
 
@@ -252,7 +255,9 @@ describe('the Prio column', () => {
     const v = fleetLanesOf({ lanes: [{ agent_id: 'c-1', priority: 2, priority_source: 'issue' }, { agent_id: 'c-002', priority: 1, priority_source: 'role' },
       { agent_id: 'c-3', priority: 3, priority_source: 'owner_default' }, { agent_id: 'c-4' }] }).lanes
     assert.deepEqual(v.map((l) => l.priority + ':' + l.prioritySource), ['2:issue', '1:role', '3:owner_default', '0:'])
-    assert.match(lanes, /:title="l\.prioritySource === 'owner_default' \? t\('monitoring\.lanes\.prio_owner_default'\) : undefined"/)
+    /* 3.31: the cell's title is lanePrioTitleKey's; a live lane's owner default keeps its words */
+    assert.match(lanes, /:title="prioTitle\(l\)"/)
+    assert.deepEqual(v.map((l) => lanePrioTitleKey(l)), [null, null, 'monitoring.lanes.prio_owner_default', null])
   })
   it('sorts prio 1 first; a lane with no prio is last both ways, ties keep the hub order', () => {
     const v = fleetLanesOf({ lanes: [{ agent_id: 'c-1', priority: 3 }, { agent_id: 'c-2' }, { agent_id: 'c-3', priority: 1 },
@@ -263,7 +268,8 @@ describe('the Prio column', () => {
   })
   it('the page renders the prio as the 3rd cell, a dash for none, under the Issues sheet\'s word', () => {
     const row = lanes.slice(lanes.indexOf('data-test="lanes-row"'))
-    assert.match(row, /data-test="lanes-agent"[^\n]*\n\s*<td class="ln-box"[^\n]*\n\s*<td class="num" data-test="lanes-priority"/)
+    /* 3.31: the agent cell holds a dash for a queued row, so it spans lines up to its </th> */
+    assert.match(row, /data-test="lanes-agent"[^<]*(?:<(?!\/th>)[^<]*)*<\/th>\s*<td class="ln-box"[^\n]*\n\s*<td class="num" data-test="lanes-priority"/)
     assert.deepEqual(LANE_SHEET_COLUMNS[2], { col: 'priority', key: 'issues.field_priority', kind: 'choice', words: 'num' })
   })
 })

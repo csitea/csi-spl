@@ -224,7 +224,8 @@ describe('locale keys (C19) and the chunk rules (C20)', () => {
   it('the client call is lazy: the mock and the live route', () => {
     const lazy = read('src/utils/spool-client-lazy.mjs')
     assert.match(lazy, /live\('\/v1\/operator\/fleet-lanes'\)/)
-    assert.match(lazy, /import\('\.\/monitoring-lanes\.mjs'\)\)\.mockFleetLanes\(\)/)
+    /* 3.31: the mock reads the priorities set in it (the queue mode's order) */
+    assert.match(lazy, /import\('\.\/monitoring-lanes\.mjs'\)\)\.mockFleetLanes\(undefined, undefined, /)
     assert.match(read('src/utils/spool-client.mjs'), /'getFleetLanes',/, 'the initial client carries the stub name only')
     /* nothing on the first screen imports the lanes util */
     for (const f of ['src/pages/monitoring.vue', 'src/utils/monitoring-tabs.mjs', 'src/utils/spool-client.mjs']) {

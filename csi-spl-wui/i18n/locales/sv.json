@@ -3983,7 +3983,18 @@
         "forbidden": "Endast en administratör ser en banas konsol.",
         "gone": "Den här banan är inte längre aktiv.",
         "error": "Det gick inte att läsa in konsolen."
-      }
+      },
+      "col_position": "Plats",
+      "prio_set_label": "Prioritet för diskussionen för: {summary}",
+      "prio_source_own": "Begärans egen prioritet",
+      "prio_source_discussion": "Prioriteten för dess diskussion",
+      "prio_source_default": "Ingen prioritet satt: standard 3",
+      "prio_lock_no_discussion": "Skrivskyddad: denna begäran anger ingen diskussion",
+      "prio_lock_other_workspace": "Skrivskyddad: dess diskussion är ett ämne i en annan arbetsyta; ställ in den där",
+      "prio_lock_not_allowed": "Skrivskyddad: denna arbetsyta låter dig inte ställa in prioriteten för detta ämne",
+      "prio_lock_operator_queue": "Skrivskyddad: köns ordning ställs in på fliken Banor i operatörens arbetsyta",
+      "prio_saved": "Prioritet {n} sparad; kön läses igen",
+      "prio_failed": "Prioriteten sparades inte ({token})"
     },
     "topics": {
       "loading": "Läser in ämnena…",

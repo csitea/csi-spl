@@ -110,6 +110,7 @@ function addLane(row, lane) {
 export function topicsOf(view) {
   const byId = new Map()
   for (const lane of view.lanes) {
+    if (!str(lane.agentId)) continue // 3.31: a queued request is no lane yet; Topics counts lanes only, as before it reached the view
     const id = str(lane.topicId)
     if (!byId.has(id)) byId.set(id, topicRow(lane))
     addLane(byId.get(id), lane)

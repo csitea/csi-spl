@@ -3983,7 +3983,18 @@
         "forbidden": "Alleen een beheerder ziet de console van een baan.",
         "gone": "Deze baan is niet meer actief.",
         "error": "De console kon niet worden geladen."
-      }
+      },
+      "col_position": "Positie",
+      "prio_set_label": "Prioriteit van de discussie van: {summary}",
+      "prio_source_own": "De eigen prioriteit van het verzoek",
+      "prio_source_discussion": "De prioriteit van de discussie",
+      "prio_source_default": "Geen prioriteit ingesteld: de standaard 3",
+      "prio_lock_no_discussion": "Alleen lezen: dit verzoek noemt geen discussie",
+      "prio_lock_other_workspace": "Alleen lezen: de discussie is een onderwerp van een andere werkruimte; stel het daar in",
+      "prio_lock_not_allowed": "Alleen lezen: deze werkruimte laat je de prioriteit van dit onderwerp niet instellen",
+      "prio_lock_operator_queue": "Alleen lezen: de volgorde van de wachtrij wordt ingesteld op het tabblad Banen van de werkruimte van de operator",
+      "prio_saved": "Prioriteit {n} opgeslagen; de wachtrij wordt opnieuw gelezen",
+      "prio_failed": "De prioriteit is niet opgeslagen ({token})"
     },
     "topics": {
       "loading": "Onderwerpen laden…",

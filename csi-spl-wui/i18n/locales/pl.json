@@ -3983,7 +3983,18 @@
         "forbidden": "Konsolę linii widzi tylko administrator.",
         "gone": "Ta linia nie jest już aktywna.",
         "error": "Nie udało się wczytać konsoli."
-      }
+      },
+      "col_position": "Pozycja",
+      "prio_set_label": "Priorytet dyskusji dla: {summary}",
+      "prio_source_own": "Własny priorytet zgłoszenia",
+      "prio_source_discussion": "Priorytet jego dyskusji",
+      "prio_source_default": "Nie ustawiono priorytetu: domyślnie 3",
+      "prio_lock_no_discussion": "Tylko do odczytu: to zgłoszenie nie wskazuje dyskusji",
+      "prio_lock_other_workspace": "Tylko do odczytu: jego dyskusja jest tematem innego obszaru roboczego; ustaw go tam",
+      "prio_lock_not_allowed": "Tylko do odczytu: ten obszar roboczy nie pozwala ci ustawić priorytetu tego tematu",
+      "prio_lock_operator_queue": "Tylko do odczytu: kolejność kolejki ustawia się na karcie Linie obszaru roboczego operatora",
+      "prio_saved": "Priorytet {n} zapisany; kolejka jest odczytywana ponownie",
+      "prio_failed": "Priorytet nie został zapisany ({token})"
     },
     "topics": {
       "loading": "Wczytywanie tematów…",

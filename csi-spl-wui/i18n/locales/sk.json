@@ -3983,7 +3983,18 @@
         "forbidden": "Konzolu linky vidí iba správca.",
         "gone": "Táto linka už nie je aktívna.",
         "error": "Konzolu sa nepodarilo načítať."
-      }
+      },
+      "col_position": "Pozícia",
+      "prio_set_label": "Priorita diskusie pre: {summary}",
+      "prio_source_own": "Vlastná priorita požiadavky",
+      "prio_source_discussion": "Priorita jej diskusie",
+      "prio_source_default": "Priorita nie je nastavená: predvolená 3",
+      "prio_lock_no_discussion": "Len na čítanie: táto požiadavka neuvádza diskusiu",
+      "prio_lock_other_workspace": "Len na čítanie: jej diskusia je témou iného pracovného priestoru; nastavte ju tam",
+      "prio_lock_not_allowed": "Len na čítanie: tento pracovný priestor vám nedovoľuje nastaviť prioritu tejto témy",
+      "prio_lock_operator_queue": "Len na čítanie: poradie frontu sa nastavuje na karte Linky pracovného priestoru operátora",
+      "prio_saved": "Priorita {n} uložená; front sa číta znova",
+      "prio_failed": "Priorita nebola uložená ({token})"
     },
     "topics": {
       "loading": "Načítavajú sa témy…",

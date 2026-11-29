@@ -3983,7 +3983,18 @@
         "forbidden": "Doar un administrator vede consola unei linii.",
         "gone": "Această linie nu mai este activă.",
         "error": "Consola nu a putut fi încărcată."
-      }
+      },
+      "col_position": "Poziție",
+      "prio_set_label": "Prioritatea discuției pentru: {summary}",
+      "prio_source_own": "Prioritatea proprie a cererii",
+      "prio_source_discussion": "Prioritatea discuției sale",
+      "prio_source_default": "Nicio prioritate setată: implicit 3",
+      "prio_lock_no_discussion": "Doar citire: această cerere nu indică nicio discuție",
+      "prio_lock_other_workspace": "Doar citire: discuția sa este un subiect al altui spațiu de lucru; setați-o acolo",
+      "prio_lock_not_allowed": "Doar citire: acest spațiu de lucru nu vă permite să setați prioritatea acestui subiect",
+      "prio_lock_operator_queue": "Doar citire: ordinea cozii se setează în fila Linii a spațiului de lucru al operatorului",
+      "prio_saved": "Prioritatea {n} a fost salvată; coada este citită din nou",
+      "prio_failed": "Prioritatea nu a fost salvată ({token})"
     },
     "topics": {
       "loading": "Se încarcă subiectele…",

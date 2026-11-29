@@ -28,8 +28,9 @@ export const DOC_MEDIA_MAX = 32 << 20
 /** the hub's default deny list (DefaultDocMediaDeny): refused by extension, case-folded */
 export const DOC_MEDIA_DENY = ['exe', 'msi', 'bat', 'cmd', 'com', 'scr', 'ps1', 'vbs', 'js', 'jar', 'apk', 'dmg', 'app', 'sh']
 
-/** the first bytes of a Windows PE, an ELF or a Mach-O binary (the hub's sniffExecutable) */
-const EXECUTABLE = ['MZ', '\x7fELF', '\xfe\xed\xfa\xce', '\xfe\xed\xfa\xcf', '\xce\xfa\xed\xfe', '\xcf\xfa\xed\xfe', '\xca\xfe\xba\xbe']
+/** the first bytes of a Windows PE, an ELF or a Mach-O binary (the hub's sniffExecutable), and a script's `#!`
+    (N1 of the W1 N1 review: a script labelled video/mp4 passes the type check, the hub then answers 415 bad_media) */
+const EXECUTABLE = ['#!', 'MZ', '\x7fELF', '\xfe\xed\xfa\xce', '\xfe\xed\xfa\xcf', '\xce\xfa\xed\xfe', '\xcf\xfa\xed\xfe', '\xca\xfe\xba\xbe']
 
 export type DocMediaFile = { name: string, type: string, size: number }
 
@@ -56,8 +57,9 @@ export function docMediaCheck(f: DocMediaFile): DocMediaCheck {
   return { kind: 'file', type: 'application/octet-stream' }
 }
 
-/** an executable's magic number in the file's first bytes: the hub refuses it as kind 'file' whatever its name, and
-    as a video or audio file whose bytes are not the type it says (415 bad_media), so the editor refuses it for every kind */
+/** an executable's magic number in the file's first bytes: the hub refuses it as kind 'file' whatever its name, as a
+    video or audio file whose bytes are not the type it says (415 bad_media) and as a picture (415 bad_image), so the
+    editor refuses it for every kind, a picture too */
 export function docMediaExecutable(head: Uint8Array): boolean {
   const s = String.fromCharCode(...head.subarray(0, 4))
   return EXECUTABLE.some((m) => s.startsWith(m))

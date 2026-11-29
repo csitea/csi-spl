@@ -58,12 +58,24 @@ function withToken(value: string, start: number, end: number, token: string) {
   return { next: before + token + (post && !post.startsWith('\n') ? '\n' : '') + post, at: before.length }
 }
 
-/** one image checked here as the hub checks it, then uploaded: its hub path ('' = refused) */
+/** The file's first bytes are an executable's (whatever type it says), or they cannot be read: refused with the
+    deny-list message, nothing sent (N1..N3 of the W1 N1 review, spec 190 "every kind"). */
+async function refusedHead(s: DocSession, file: File): Promise<boolean> {
+  let exe = true
+  try {
+    exe = docMediaExecutable(new Uint8Array(await file.slice(0, 4).arrayBuffer()))
+  } catch { /* an unreadable file is refused: exe stays true */ }
+  if (exe) s.error.value = 'ws_doctree.err_media_denied'
+  return exe
+}
+
+/** one image checked here as the hub checks it (its first bytes too), then uploaded: its hub path ('' = refused) */
 async function upload(s: DocSession, busy: Ref<boolean>, file: File): Promise<string> {
   if (!DOC_IMAGE_TYPES.includes(file.type) || file.size > DOC_IMAGE_MAX) {
     s.error.value = 'ws_doctree.err_image'
     return ''
   }
+  if (await refusedHead(s, file)) return ''
   busy.value = true
   try {
     const up = await s.run(() => s.client.uploadImage(s.doc, file))
@@ -82,7 +94,7 @@ const MEDIA_REFUSED: Record<string, string> = { denied_type: 'ws_doctree.err_med
 
 /** A paragraph's file: a picture as before (the images route); a video, an audio file or any other file checked
     here as the hub checks it (type, cap, deny list, an executable's first bytes, whatever type it says), then
-    sent to the media route.
+    sent to the media route. A picture's first bytes are checked on its own path (upload).
     Its hub path ('' = refused: nothing reached the hub, or the hub said no). */
 async function uploadFile(s: DocSession, busy: Ref<boolean>, file: File): Promise<string> {
   const c = docMediaCheck(file)
@@ -91,10 +103,7 @@ async function uploadFile(s: DocSession, busy: Ref<boolean>, file: File): Promis
     return ''
   }
   if (c.kind === 'image') return upload(s, busy, file)
-  if (docMediaExecutable(new Uint8Array(await file.slice(0, 4).arrayBuffer()))) {
-    s.error.value = 'ws_doctree.err_media_denied'
-    return ''
-  }
+  if (await refusedHead(s, file)) return ''
   let refused = ''
   busy.value = true
   try {

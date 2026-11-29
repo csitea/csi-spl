@@ -10,7 +10,9 @@
 // dropped pdf are uploaded and both tokens are in the section body. RED
 // CONTROL: a 40 MiB file from the picker, a pasted .exe, an ELF named
 // .pdf or a PE labelled video/mp4 reaching the mock hub fails the test
-// (the editor must refuse them before any byte leaves, and say so). On origin/master before W1 the paste
+// (the editor must refuse them before any byte leaves, and say so). The W1 N1 review's follow-ups (N1..N3):
+// a `#!` script labelled video/mp4, a PE labelled image/png and a file whose
+// first bytes cannot be read are refused too. On origin/master before W1 the paste
 // and the drop take pictures only: no media token (FAIL).
 //
 //   BASE_URL=<generated bundle> node tests/e2e/workspace-doc-media.test.mjs
@@ -163,6 +165,49 @@ try {
     last.length === 3 && last.every((x) => x.bytes < 32 * MiB && !/\.exe$/i.test(x.name)) && last[2].name === 'Theme song.mp3' && last[2].type === 'audio/mpeg', last)
   const after = [...(await bodyOf()).matchAll(TOKEN)].map((m) => m[3])
   ok('the refused files wrote no token: the mp4, the pdf and the mp3 are the three', JSON.stringify(after) === '["mp4","pdf","mp3"]', { after })
+
+  /* 4. the follow-ups of the W1 N1 review (N1..N3): each refusal is read on a fresh banner (a taken paste before it
+     clears the error), and nothing of it reaches the mock hub */
+  const denied = () => p.waitForFunction(() => /not allowed/.test(document.querySelector('[data-test=ws-docs-error]')?.textContent || ''), { timeout: STEP }).catch(() => null)
+  const taken = async (name, n) => { await transfer('paste', name, 'audio/mpeg', MP3); await tokensAre(n) }
+  /* N3: the file's first bytes cannot be read (the read rejects): refused, nothing sent */
+  const before3 = await errorText()
+  await p.evaluate(() => {
+    const slice = Blob.prototype.slice
+    window.__wsDocSlice = slice
+    Blob.prototype.slice = function (...a) {
+      const b = slice.apply(this, a)
+      b.arrayBuffer = () => Promise.reject(new DOMException('read failed', 'NotReadableError'))
+      return b
+    }
+  })
+  await transfer('paste', 'unreadable.mp4', 'video/mp4', MP4)
+  await denied()
+  const readErr = await errorText()
+  await p.evaluate(() => { Blob.prototype.slice = window.__wsDocSlice })
+  await taken('Sentinel one.mp3', 4)
+  /* N1: a `#!` script labelled video/mp4 */
+  const before1 = await errorText()
+  await transfer('paste', 'run.mp4', 'video/mp4', '#!/bin/sh\necho hi\n')
+  await denied()
+  const shErr = await errorText()
+  await taken('Sentinel two.mp3', 5)
+  /* N2: a PE labelled image/png (the picture path, which before checked the type only) */
+  const before2 = await errorText()
+  await transfer('drop', 'photo.png', 'image/png', PE)
+  await denied()
+  const pngErr = await errorText()
+  await taken('Sentinel three.mp3', 6)
+  const sent4 = (await puts()).map((x) => x.name)
+  const body4 = await bodyOf()
+  ok('N3: a file whose first bytes cannot be read is refused with the deny-list message and not sent',
+    before3 === '' && readErr.includes('not allowed') && !sent4.includes('unreadable.mp4'), { before3, readErr, sent4 })
+  ok('N1: a #! script labelled video/mp4 is refused by its first bytes and not sent',
+    before1 === '' && shErr.includes('not allowed') && !sent4.includes('run.mp4'), { before1, shErr, sent4 })
+  ok('N2: a PE labelled image/png is refused by its first bytes before the images route, no picture token',
+    before2 === '' && pngErr.includes('not allowed') && !/\/images\//.test(body4), { before2, pngErr, body4 })
+  ok('RED CONTROL N1..N3: only the mp3 sentinels reached the mock hub after the first three',
+    JSON.stringify(sent4.slice(3)) === '["Sentinel one.mp3","Sentinel two.mp3","Sentinel three.mp3"]', { sent4 })
 } finally {
   await browser.close()
   await server.stop()

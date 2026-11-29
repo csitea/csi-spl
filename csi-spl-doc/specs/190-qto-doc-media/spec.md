@@ -677,7 +677,10 @@ this line.
   - the paragraph's picker opens with no `accept` filter; the section's Add
     image keeps the picture types (`openPicker`, no change to
     `WorkspaceDocView.vue`). The control's label stays "Insert picture".
-  - an executable's first bytes are refused for every kind, not only kind
+  - an executable's first bytes (a PE, an ELF, a Mach-O, a script's `#!`)
+    are refused for every kind, a picture too (before the images route), and
+    a file whose first bytes cannot be read is refused the same way (the W1
+    N1 review's follow-ups N1..N3, SPL-6152; the e2e pastes each); not only kind
     `file`: a program pasted as `video/mp4` or `audio/mpeg` would pass the
     type check, and the hub then answers `415 bad_media` only after the
     upload (N1 of the W1 review, SPL-6152). The e2e pastes a PE labelled

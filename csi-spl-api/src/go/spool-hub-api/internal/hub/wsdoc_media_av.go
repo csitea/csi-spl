@@ -3,6 +3,7 @@ package hub
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -13,6 +14,7 @@ import (
 	"path"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/csitea/csi-spl/spool-hub-api/internal/blob"
@@ -49,10 +51,21 @@ import (
 // exactly 32 MiB is refused in front of the hub; the cap below still holds
 // for lde and for any other front end.
 //
-// H2's seam: POST .../media/{name}/url goes in this file. Its door is
-// docMediaDoor with rbac.DocsRead plus store DocMediaNamed for {name}; its
-// signed response type is docMediaExtType[ext] for a media kind and
-// application/octet-stream + attachment for kind "file" (C5, C10).
+// Row H2, the read (Q2 B, C5, C10):
+//
+//	POST /v1/workspace/doctree/{doc}/media/{name}/url  no body
+//
+// asks the same door with docs.read on every call, then the media index for
+// {name} under that doc (store DocMediaNamed, under the same human_lock
+// mark); any refusal is the one 404 not_found. Only then is one GET of
+// qto-media/<doc>/<name> signed, valid DocMediaURLTTL (fixed, never a
+// parameter), with the response type and disposition pinned in the signed
+// query: a picture, video or audio its own type, inline; kind "file"
+// application/octet-stream, attachment. The answer is {url, expires_at},
+// Cache-Control: no-store. The URL is a bearer link until it expires: it is
+// never logged (the access log writes the path only, never the query).
+// A Dir store (lde, tests) signs a hub path, served by
+// GET /v1/workspace/media-signed/{tenant}/{key...}.
 
 // DocMediaPrefix is where a workspace's doc media sit in its own docs store.
 const DocMediaPrefix = "qto-media/"
@@ -380,4 +393,94 @@ func (s *Server) docMediaKeep(bg context.Context, w http.ResponseWriter, r *http
 	}
 	writeJSON(w, code, map[string]any{"name": m.FileName(), "bytes": m.Bytes, "kind": m.Kind,
 		"http_path": store.DocImagePathPrefix + k.doc + "/media/" + m.FileName()})
+}
+
+// DocMediaURLTTL is how long a signed media URL lives (Q2 B: 5 min).
+const DocMediaURLTTL = 300 * time.Second
+
+// DocMediaSignedPath is where the hub serves a Dir store's signed URLs.
+const DocMediaSignedPath = "/v1/workspace/media-signed/"
+
+// docMediaDirKey is this process's HMAC key for Dir signed URLs (lde and
+// tests: one hub process; a URL does not outlive the process anyway).
+var docMediaDirKey = sync.OnceValue(func() []byte {
+	k := make([]byte, 32)
+	if _, err := rand.Read(k); err != nil {
+		panic(err) // crypto/rand never fails on a supported platform
+	}
+	return k
+})
+
+// docMediaSigner is st's URL signer: a GCS or S3 store signs itself, a Dir
+// signs hub paths under DocMediaSignedPath + tenant. nil: none.
+func (s *Server) docMediaSigner(st blob.Store, tenant string) blob.Signer {
+	switch v := st.(type) {
+	case blob.Signer:
+		return v
+	case blob.Dir:
+		return s.docMediaDirSigner(v, tenant)
+	}
+	return nil
+}
+
+func (s *Server) docMediaDirSigner(d blob.Dir, tenant string) blob.DirSigner {
+	return blob.DirSigner{Dir: d, Secret: docMediaDirKey(), Base: DocMediaSignedPath + tenant, Now: s.o.Now}
+}
+
+// docMediaRespHeaders is the type and disposition a signed GET pins (C5,
+// C10): a media kind its own type, inline; anything else a download.
+func docMediaRespHeaders(m store.DocMedia) (string, string) {
+	if t := docMediaExtType[m.Ext]; t != "" && m.Kind != "file" {
+		return t, "inline"
+	}
+	return "application/octet-stream", `attachment; filename="` + m.FileName() + `"`
+}
+
+func (s *Server) handleDocTreeMediaURL(w http.ResponseWriter, r *http.Request) {
+	c, doc, st, ms, ok := s.docMediaDoor(w, r, rbac.DocsRead)
+	if !ok {
+		return
+	}
+	m, err := ms.DocMediaNamed(r.Context(), c.tenant, doc, r.PathValue("name"))
+	if err != nil {
+		docTreeFail(w, err)
+		return
+	}
+	sg := s.docMediaSigner(st, c.tenant)
+	if sg == nil {
+		writeErr(w, http.StatusNotFound, "media_off", "this store cannot sign a media URL")
+		return
+	}
+	rt, rd := docMediaRespHeaders(m)
+	u, exp, err := sg.SignGet(r.Context(), docMediaKey(doc, m.FileName()), DocMediaURLTTL, rt, rd)
+	if err != nil {
+		s.docsUnavailable(w, c.tenant, "sign media "+m.FileName(), err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, map[string]any{"url": u, "expires_at": exp.UTC().Format(time.RFC3339)})
+}
+
+// handleDocMediaSigned serves a Dir store's signed URL (lde, tests): the
+// signature first, then the tenant's store; 403 for a URL that does not
+// verify or has expired, 404 when there is no such Dir store or object.
+func (s *Server) handleDocMediaSigned(w http.ResponseWriter, r *http.Request) {
+	tenant, key := r.PathValue("tenant"), r.PathValue("key")
+	sg := s.docMediaDirSigner(blob.Dir{}, tenant)
+	if sg.Verify(r, key) != nil {
+		http.Error(w, "signature does not match or has expired", http.StatusForbidden)
+		return
+	}
+	if s.o.WorkspaceDocs == nil {
+		http.NotFound(w, r)
+		return
+	}
+	st, err := s.o.WorkspaceDocs.Store(r.Context(), tenant)
+	d, isDir := st.(blob.Dir)
+	if err != nil || !isDir {
+		http.NotFound(w, r)
+		return
+	}
+	sg.Dir = d
+	sg.ServeSigned(w, r, key)
 }

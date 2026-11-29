@@ -499,7 +499,11 @@ func workspaceDocs(cf cloud.Factory, hc *config.Hub) (*hub.WorkspaceDocs, error)
 	switch {
 	case hc.WorkspaceDocsBucket != "":
 		return hub.NewWorkspaceDocs(hc.WorkspaceDocsBucket, func(ctx context.Context, bucket string) (blob.Store, error) {
-			return cf.BlobStore().Docs(ctx, bucket, "")
+			st, err := cf.BlobStore().Docs(ctx, bucket, "")
+			if g, ok := st.(*blob.GCS); ok && err == nil {
+				g.SignHost(hc.MediaSignedURLHost) // spec 190 B1: the signed media URLs' host
+			}
+			return st, err
 		})
 	case hc.WorkspaceDocsDir != "":
 		return hub.NewWorkspaceDocs(filepath.Join(hc.WorkspaceDocsDir, "{tenant}"), func(ctx context.Context, dir string) (blob.Store, error) {

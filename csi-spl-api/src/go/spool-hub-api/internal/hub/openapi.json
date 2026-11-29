@@ -26716,6 +26716,52 @@
         ]
       }
     },
+    "/v1/workspace/doctree/{doc}/media/{name}/url": {
+      "post": {
+        "operationId": "postWorkspaceDoctreeMediaUrl",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantHeader"
+          },
+          {
+            "description": "the document id",
+            "in": "path",
+            "name": "doc",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "the media file name, <sha256>.<ext>, as the upload answered it",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "{url, expires_at}: one signed GET of the file, valid 300 s (fixed), Cache-Control: no-store; a media kind is pinned inline with its own type, kind file application/octet-stream attachment (spec 190 C5, C10). The url is a bearer link until it expires"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "summary": "Issue a 5-minute signed URL for a Qto document's media file after the document read check (spec 190 H2)",
+        "tags": [
+          "workspace"
+        ]
+      }
+    },
     "/v1/workspace/doctree/{doc}/subtree": {
       "get": {
         "operationId": "getWorkspaceDoctreeSubtree",
@@ -26803,6 +26849,85 @@
           }
         },
         "summary": "Link the document to its discussion topic",
+        "tags": [
+          "workspace"
+        ]
+      }
+    },
+    "/v1/workspace/media-signed/{tenant}/{key}": {
+      "get": {
+        "operationId": "getWorkspaceMediaSigned",
+        "parameters": [
+          {
+            "description": "the workspace whose docs store holds the object",
+            "in": "path",
+            "name": "tenant",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "the object key, qto-media/<doc>/<name>",
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "the expiry, Unix seconds",
+            "in": "query",
+            "name": "X-Spl-Expires",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "HMAC-SHA256 of the path, the expiry and both overrides",
+            "in": "query",
+            "name": "X-Spl-Signature",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "the response Content-Type",
+            "in": "query",
+            "name": "response-content-type",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "the response Content-Disposition",
+            "in": "query",
+            "name": "response-content-disposition",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "the bytes, with the signed type and disposition"
+          },
+          "206": {
+            "description": "a Range of the bytes"
+          },
+          "403": {
+            "description": "the signature does not match or has expired"
+          },
+          "404": {
+            "description": "no Dir docs store for the workspace, or no such object"
+          }
+        },
+        "summary": "Serve a signed media URL of a local (Dir) workspace docs store; lde and tests only, a cloud store is read directly (spec 190 B1)",
         "tags": [
           "workspace"
         ]

@@ -160,22 +160,23 @@ func TestDemoUserCannotUpload(t *testing.T) {
 // read marks and order, and two POST reads. A route missing from both lists
 // fails TestDemoRouteWalk until someone decides it.
 var demoAllowed = map[string]bool{
-	"PATCH /v1/messages/{msg_id}":            true, // own message only (edit.go)
-	"DELETE /v1/messages/{msg_id}":           true,
-	"DELETE /v1/attachments/{file_id}":       true, // own attachment only (SPL-1560, the edit rule)
-	"POST /v1/messages/{msg_id}/merge":       true,
-	"PATCH /v1/messages/{msg_id}/kind":       true,
-	"PUT /v1/messages/{msg_id}/reactions":    true,
-	"DELETE /v1/messages/{msg_id}/reactions": true,
-	"PUT /v1/messages/{msg_id}/archive":      true, // own topic: the demo workspace is starter
-	"DELETE /v1/messages/{msg_id}/archive":   true,
-	"DELETE /v1/messages/{msg_id}/topic":     true, // own topic only
-	"PUT /v1/me/channel-order":               true,
-	"PUT /v1/me/reads":                       true,
-	"POST /v1/issues/{ref}/opened":           true, // per-user read state, like /v1/me/reads (SPL-1559)
-	"POST /v1/view/ids":                      true, // reads
-	"POST /v1/view/previews":                 true,
-	"POST /v1/perf/samples":                  true, // anonymous WUI perf ingest
+	"PATCH /v1/messages/{msg_id}":                       true, // own message only (edit.go)
+	"DELETE /v1/messages/{msg_id}":                      true,
+	"DELETE /v1/attachments/{file_id}":                  true, // own attachment only (SPL-1560, the edit rule)
+	"POST /v1/messages/{msg_id}/merge":                  true,
+	"PATCH /v1/messages/{msg_id}/kind":                  true,
+	"PUT /v1/messages/{msg_id}/reactions":               true,
+	"DELETE /v1/messages/{msg_id}/reactions":            true,
+	"PUT /v1/messages/{msg_id}/archive":                 true, // own topic: the demo workspace is starter
+	"DELETE /v1/messages/{msg_id}/archive":              true,
+	"DELETE /v1/messages/{msg_id}/topic":                true, // own topic only
+	"PUT /v1/me/channel-order":                          true,
+	"PUT /v1/me/reads":                                  true,
+	"POST /v1/issues/{ref}/opened":                      true, // per-user read state, like /v1/me/reads (SPL-1559)
+	"POST /v1/view/ids":                                 true, // reads
+	"POST /v1/view/previews":                            true,
+	"POST /v1/workspace/doctree/{doc}/media/{name}/url": true, // a read: signs a GET under docs.read (spec 190 H2)
+	"POST /v1/perf/samples":                             true, // anonymous WUI perf ingest
 }
 
 // demoOutOfReach is every mutating route a browser session never reaches:

@@ -6,7 +6,7 @@
 // one on another workspace's topic (2, read only), one with no discussion
 // (its own 1, read only).
 //
-//   C165  each queued row shows its place n/total; the lanes show a dash
+//   C165  each queued row shows its place n/total; a lane a dash (a phone: empty)
 //   C166  the settable row's prio is a 1..5 control; set to 1, the table is
 //         read again and the row is 1/3 at prio 1, the note says so
 //   C167  a read-only queued prio has no control and names its reason
@@ -73,7 +73,7 @@ const rows = (p) => p.$$eval('[data-test=lanes-row]', (els) => els.map((e) => {
   const prio = e.querySelector('[data-test=lanes-priority]')?.getAttribute('data-priority') || '-'
   return who + ' ' + (e.querySelector('[data-test=lanes-position]')?.textContent || '').trim() + ' ' + prio
 })).catch(() => [])
-const rowOf = (p, ask) => `[data-test=lanes-row][data-ask="${ask}"]`
+const rowOf = (ask) => `[data-test=lanes-row][data-ask="${ask}"]`
 
 const server = await startServer()
 const browser = await launch()
@@ -81,8 +81,10 @@ try {
   for (const { tag, vp } of VIEWPORTS) {
     const s = await open(browser, vp, PATH)
     const before = await rows(s.p)
-    ok(`C165 ${tag}: the three lanes show a dash, the queue its places`, JSON.stringify(before) === JSON.stringify(
-      ['c-085 — 2', 'a-277 — -', 'm-039 — -', '3 1/3 1', '2 2/3 2', '1 3/3 3']), before)
+    /* a phone's card leaves a lane's Position cell empty (3.25: no extra line) */
+    const dash = vp.width > 820 ? '—' : ''
+    ok(`C165 ${tag}: the three lanes show no place, the queue its places`, JSON.stringify(before) === JSON.stringify(
+      [`c-085 ${dash} 2`, `a-277 ${dash} -`, `m-039 ${dash} -`, '3 1/3 1', '2 2/3 2', '1 3/3 3']), before)
 
     const control = await s.p.$(rowOf(MINE) + ' [data-test=lanes-prio-set]')
     ok(`C166 ${tag}: the settable row's prio is a control at its value`, !!control && (await s.p.$eval(rowOf(MINE) + ' [data-test=lanes-prio-set]', (e) => e.value)) === '3')

@@ -527,6 +527,43 @@ grep -rl root_private_key ~/var/log/csi-spl-orc
 - **Posts, messages, issues, prompts, transcripts.** A spool message is kept in inboxes, outboxes and the hub. An agent's transcript is kept on disk and nobody reviews it for secrets. Give an agent the action to run and the file's path, never the content. Kind secret: only claude, grok or mistral lanes handle key files, never agy or qwen (global CLAUDE.md, "Spawn an agent", the data rule).
 - **Terraform state.** Terraform never creates or reads a root key.
 
+<a id="ws-doc-3f27a139-90c1-4925-9ca9-e78760d922e8"></a>
+### 8.4 Fleet seating
+
+A workspace created after spec 158 needs no root key on any box to get its agent seats. The hub trusts the desk boxes the operator workspace has already pinned: a listed box proves itself with its operator-workspace desk key and enrols a fresh key of its own into every workspace marked for fleet seating (spec 158 section 4, rows T4..T9 and S2). No root key and no join token is read, kept or moved. The manual root-key path of 8.3 stays for everything else.
+
+Three things must hold before a box seats a workspace by itself: the workspace's switch is on, the box is listed, and the box's desk cron runs the fleet seat. Each is below.
+
+**The switch, per workspace.** `tenants.fleet_seating`. Every create writes it true in the insert: the operator route (`fleet_seating` in the request, default true) and `spool hub-tenant --fleet-seating` (default true), which `do_spl_tenant_create` inserts through. The operator turns it off or on with `PATCH /v1/operator/workspaces/{id}` (operator admin, audited); a workspace's own admin cannot write it. Workspaces made before the switch existed keep false until the backfill (spec 158 row T12, not built yet) turns them on, with the owner's go on prd.
+
+**The list of fleet desk boxes, per env.** Read it:
+
+```bash
+cd <CHECKOUT>/csi-spl-orc && ENV=<ENV> ./run -a do_spl_fleet_desk_box
+```
+
+Add one box, dry run first (it prints the call and makes none):
+
+```bash
+cd <CHECKOUT>/csi-spl-orc && ENV=<ENV> FLEET_DESK_CMD=add BOX_ID=<BOX> ./run -a do_spl_fleet_desk_box
+```
+
+The live run adds `DRY_RUN=0`. The hub refuses a box with no live pin in the operator workspace (409 `no_live_pin`) and writes one audit row per change. It runs as the env's project service account. Listing a real box is a decision on trust: the orchestrator runs it with the owner's go, on dev, then on prd. It is once per box, never per workspace. `FLEET_DESK_CMD=remove` stops the box's new enrolments; its pins in other workspaces stay until they are revoked.
+
+**The seat, per box.** `do_spl_desk_fleet_seat` lists the workspaces with `spool fleet-workspaces` (`GET /v1/fleet/workspaces`), signed by this box's pinned desk of the operator workspace. For each one with no desk dir here, it runs `do_spl_desk_up` with `DESK_PIN_MODE=fleet`: the desk mints its own key and enrols it with `spool fleet-enrol` (`POST /v1/fleet/enrol`) under the same box id, then seats the role seats (the orchestrator, the master and the failover dispatcher, as `lease.conf` names them) that have a live window on this box. With none live, the desk is still enrolled, so every listed box holds a desk dir and a live pin, and the role seats follow the lease holder's box. Dry run, which still reads the list:
+
+```bash
+cd <CHECKOUT>/csi-spl-orc && ENV=<ENV> TENANT_ID=<OPERATOR_WORKSPACE> ./run -a do_spl_desk_fleet_seat
+```
+
+The live run adds `DRY_RUN=0`. It seats nothing, and exits 0, when the box is not listed (`fleet_box_not_listed`), when this user holds no pinned operator desk, or when the box is claimed by one workspace (spec 108). It skips a desk moved to another user, and a workspace where the hub says the box is pinned but no desk dir is here (a new key would take that pin from whoever serves it). A desk dir with no `pinned` file, left by a failed enrol, is resumed on the next run. `DESK_PIN_MODE=fleet` refuses a `ROOT_KEY_JSON` or a `SPOOL_JOIN_TOKEN`.
+
+**The cron step.** `desk-reconcile-cron.sh` runs the fleet seat before the dispatch tick, so the tick subscribes the new seats to the workspace's channels in the same run. It ships off: the step runs only when the cron line's environment carries `DESK_FLEET_SEAT=1`, and `do_spl_desk_install_service` does not write it. Switching it on for a box is the owner's go (spec 158 row S3 on dev, S6 on prd).
+
+**Check one workspace on this box.** It is seated when `<state dir>/desk/<WORKSPACE>/<BOX>/pinned` exists and the role seats are in its roster.
+
+Not built yet, so not here: the backfill (row T12), the dispatcher's live workspace list (row T10b) and the drift check (rows T15, T16).
+
 <a id="ws-doc-89dacbf1-0920-48fc-af67-4782f09b1639"></a>
 ## 9 Firebase Hosting
 

@@ -241,19 +241,20 @@ last changed in `c81086c16` (2026-10-16) and `useLiveFeedThreadEnds.ts` in
 
 ## 8. Seat state (for a restart of this seat)
 
-At 14:4xZ, 2026-11-29:
+At the rotation of 15:17Z, 2026-11-29:
 
 - Plan v0.1 `ea91beb289391f5578694574097d7b3a64f3452e` got grok g-270's
-  FAIL (msg `cd060d51`; W1 must fix, N1 to N5); the holder sent it back
-  (msg `0b7042b3`, task `d72ac41d-3726-5587-94c9-4e5a164b3357`).
-- Plan v0.2 fixes W1 and N1 to N5 (plan section 8). Its sha is the head of
-  `review/c002-perf-round-21-planner` once pushed, named to the holder on
-  task `d72ac41d-3726-5587-94c9-4e5a164b3357`; g-270 re-reviews it.
-- Waiting for: g-270's verdict on v0.2, then its review line through
-  `do_spl_review_line_check` (rc 0) and the holder's confirmation before
-  the plan lands on master (`PUSH_BRANCH` unset), then the Qto import
-  (`do_spl_doctree_import_md`, `QTO_FS=repo`, `TENANT_ID=t1`).
-- Row 01 is batch 2: it waits for SPL-5028 V2 (`review/c003-spl5028-s158-v2-operator-readiness-row-grok`) to land or end.
+  FAIL (msg `cd060d51`); plan v0.2
+  `01452f490512e23b099f7749cda4831a74217a81` fixed it and got g-270's PASS
+  (msg `69475e6e`). The holder's GO landed it on master as `92c2f7ace`
+  (rebase only, plan and seat dir unchanged).
+- On the holder's GO (msg `de1a5e29`) the plan was imported as Qto doc
+  `84ed4a9a-94f7-49b6-84bf-8b47712f40d8` (system workspace, 11 sections);
+  the md is its export, on master as `56ecb4548`.
+- Rows, per the holder (msg `de1a5e29`): p21-02 is queued (ask
+  `095e1aa3`); p21-01 (ask `6280d51b`) is held until c-622's lane, which
+  has uncommitted edits to `spool-client-lazy.mjs`, is done. No `(p21-0`
+  commit and no `p21` branch on origin at 15:2xZ.
 - After the rows land, this seat writes the close record (with
   `Closes: SPL-6813` in the last paragraph of its commit message) and
   `perf-round-21-retro.md`, and folds the rows' `ci_initial_gzip_kb` into

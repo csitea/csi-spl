@@ -4,7 +4,9 @@
 # and Go cache dirs under the scratch root of agents live on no box, idle
 # 24 h, unheld, on the root's filesystem, are removed; nothing else.
 # Runs in a mktemp root with a fake live list, a fake lsof and a fake stat;
-# SEAT_SCRATCH_SUDO=0, so nothing outside $T is read as root or touched.
+# SEAT_SCRATCH_SUDO=0 with the test flag SEAT_SCRATCH_OWN_PROCS=1, so nothing
+# outside $T is read as root or touched. Each run sets ./run's "set -u -o
+# pipefail" (run.sh do_set_vars) in its child bash: case 9 is red without it.
 #   1. DRY_RUN=1 (the default) plans the two removable dirs (g-453-gocache,
 #      the dashless g388-s76-cache-base) with size and idle age, the summary
 #      line counts them, nothing is removed, exit 0
@@ -19,12 +21,15 @@
 #      tmux that fails, a lane map whose hub did not answer -> exit 2 and
 #      nothing removed; all answering: the registry, tmux and lane-map ids
 #      are each kept live, the rest removed
-#   6. settings: bad DRY_RUN / age / no root / root a symlink / no lsof -> 2
+#   6. settings: bad DRY_RUN / age / no root / root a symlink / no lsof /
+#      no findmnt / SEAT_SCRATCH_SUDO=0 as non-root without
+#      SEAT_SCRATCH_OWN_PROCS=1 -> 2
 #   7. a failed rm (a 0555 subdir, non-root only) -> WARN, exit 1
 #   8. ./run -a do_sweep_seat_scratch runs it, exit 0, plan only
 #   9. SEAT_SCRATCH_LSOF=proc (no lsof on the box): a real process with its
 #      cwd in one dir and an open fd in another keeps both as open-file; once
-#      it has exited, both are planned
+#      it has exited, both are planned; under pipefail, with find exiting 1
+#      on the /proc dirs it cannot read (the 8531779e fail-open)
 #  10. mounts (fake findmnt): a mount whose target IS the child keeps it as
 #      mount-on, a mount under it (a \x20 escaped space in the target) as
 #      mount-under, a findmnt that fails as mount-unknown, all under
@@ -33,7 +38,8 @@
 # CONTROL: SEAT_SCRATCH_TST_FUNC_SH=<copy without the open-file check> makes
 # case 2 open-file and case 3 fail; a copy without the live check makes
 # case 2 live-id fail; a copy whose mount check matches only "<dir>/" (the
-# 31cee2bd needle) makes case 10 mount-on fail.
+# 31cee2bd needle) makes case 10 mount-on fail; a copy without "|| true" on
+# the /proc find (8531779e) makes case 9 held fail.
 #------------------------------------------------------------------------------
 set -uo pipefail
 
@@ -98,8 +104,8 @@ LIVE='box1: c-168 g-655@box2'
 run_fn() {
   local pre=() lv=(SEAT_SCRATCH_LIVE_IDS="$LIVE")
   [[ "${NOLIVE:-0}" == 1 ]] && pre=(-u SEAT_SCRATCH_LIVE_IDS) lv=()
-  env "${pre[@]}" SEAT_SCRATCH_ROOT="$R" SEAT_SCRATCH_SUDO=0 SEAT_SCRATCH_LSOF="$BIN/lsof" SEAT_SCRATCH_STAT="$BIN/stat" SEAT_SCRATCH_FINDMNT="$BIN/findmnt" \
-    "${lv[@]}" "$@" bash -c '. "$1"; do_sweep_seat_scratch' _ "$FUNC_SH" >"$OUT" 2>&1
+  env "${pre[@]}" SEAT_SCRATCH_ROOT="$R" SEAT_SCRATCH_SUDO=0 SEAT_SCRATCH_OWN_PROCS=1 SEAT_SCRATCH_LSOF="$BIN/lsof" SEAT_SCRATCH_STAT="$BIN/stat" SEAT_SCRATCH_FINDMNT="$BIN/findmnt" \
+    "${lv[@]}" "$@" bash -c 'set -u -o pipefail; . "$1"; do_sweep_seat_scratch' _ "$FUNC_SH" >"$OUT" 2>&1
 }
 has() { grep -qF -- "$1" "$OUT"; }
 kept_all() { local d; for d in c168-r7 c-200-recent g-655-rev-abc a-300-open c-400-otherfs node-v22.23.5-linux-x64 c-112-log; do [[ -e "$R/$d" ]] || return 1; done; [[ -L "$R/c-111-link" && -d "$T/outside/old" ]]; }
@@ -154,7 +160,7 @@ else fail "5. all sources: rc=$r $(cat "$OUT")"; fi
 
 # 6. settings
 setup; ln -s "$R" "$T/rootlink"
-for c in "DRY_RUN=2" "SEAT_SCRATCH_AGE_H=0" "SEAT_SCRATCH_AGE_H=x" "SEAT_SCRATCH_ROOT=$T/none" "SEAT_SCRATCH_ROOT=$T/rootlink" "SEAT_SCRATCH_LSOF=$T/no-lsof" "SEAT_SCRATCH_FINDMNT=$T/no-findmnt"; do
+for c in "DRY_RUN=2" "SEAT_SCRATCH_AGE_H=0" "SEAT_SCRATCH_AGE_H=x" "SEAT_SCRATCH_ROOT=$T/none" "SEAT_SCRATCH_ROOT=$T/rootlink" "SEAT_SCRATCH_LSOF=$T/no-lsof" "SEAT_SCRATCH_FINDMNT=$T/no-findmnt" $([[ "$(id -u)" != 0 ]] && echo SEAT_SCRATCH_OWN_PROCS=0); do
   run_fn "$c"; r=$?
   if [[ "$r" == 2 ]] && has FATAL && [[ -d "$R/g-453-gocache" ]]; then pass "6. $c -> exit 2"; else fail "6. $c rc=$r $(cat "$OUT")"; fi
 done
@@ -170,7 +176,7 @@ else echo "SKIP: 7. running as root, a 0555 dir cannot stop rm"; fi
 # 8. ./run
 if [[ -z "${SEAT_SCRATCH_TST_FUNC_SH:-}" ]]; then
   setup
-  (cd "$UTL_ROOT" && SEAT_SCRATCH_ROOT="$R" SEAT_SCRATCH_SUDO=0 SEAT_SCRATCH_LSOF="$BIN/lsof" SEAT_SCRATCH_STAT="$BIN/stat" SEAT_SCRATCH_FINDMNT="$BIN/findmnt" \
+  (cd "$UTL_ROOT" && SEAT_SCRATCH_ROOT="$R" SEAT_SCRATCH_SUDO=0 SEAT_SCRATCH_OWN_PROCS=1 SEAT_SCRATCH_LSOF="$BIN/lsof" SEAT_SCRATCH_STAT="$BIN/stat" SEAT_SCRATCH_FINDMNT="$BIN/findmnt" \
     SEAT_SCRATCH_LIVE_IDS="$LIVE" ./run -a do_sweep_seat_scratch) >"$OUT" 2>&1; r=$?
   if [[ "$r" == 0 ]] && has "PLAN remove $R/g-453-gocache" && ! has FATAL && [[ -d "$R/g-453-gocache" ]]; then
     pass "8. ./run -a do_sweep_seat_scratch runs it (exit 0, plan only)"

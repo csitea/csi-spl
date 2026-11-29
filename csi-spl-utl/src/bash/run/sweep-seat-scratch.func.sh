@@ -27,14 +27,16 @@
 #
 # Exit: 0 nothing failed, whether or not a dir was (or would be) removed (the
 # summary says how many); 1 a removal failed; 2 a bad setting, no root, no
-# lsof, no findmnt, no sudo, or a live-id source did not answer (nothing
+# lsof, no findmnt, no sudo, SEAT_SCRATCH_SUDO=0 as non-root without the test
+# flag SEAT_SCRATCH_OWN_PROCS=1, or a live-id source did not answer (nothing
 # removed).
 #------------------------------------------------------------------------------
 # @description Remove the per-seat scratch and Go cache dirs (<agent-id>-*) under /mnt/data/tmp of agents live on no box: idle 24 h, unheld, same filesystem.
 # @param DRY_RUN (optional) - 1 (default) plans only; 0 removes
 # @param SEAT_SCRATCH_ROOT (optional) - the scratch root, default /mnt/data/tmp
 # @param SEAT_SCRATCH_AGE_H (optional) - idle hours before removal, default 24
-# @param SEAT_SCRATCH_SUDO (optional) - 1 (default) find, du, lsof and rm as root; 0 as this user (tests)
+# @param SEAT_SCRATCH_SUDO (optional) - 1 (default) find, du, lsof and rm as root; 0 as this user (tests, needs SEAT_SCRATCH_OWN_PROCS=1 unless root)
+# @param SEAT_SCRATCH_OWN_PROCS (optional) - tests: 1 lets SEAT_SCRATCH_SUDO=0 run as non-root, whose open-file check sees only this user's processes
 # @param SEAT_SCRATCH_LIVE_IDS (optional) - tests: the live ids, space separated; unset = registry + tmux + lane map
 # @param SEAT_SCRATCH_LSOF (optional) - the lsof command, or proc for the /proc scan; default lsof when installed, else proc
 # @param SEAT_SCRATCH_TMUX (optional) - the tmux command, default tmux
@@ -112,13 +114,16 @@ _sss_human() {
 
 # _sss_held DIR: true when a process holds a file under DIR: lsof +D, or
 # with SEAT_SCRATCH_LSOF=proc the cwd, root, fd and map_files links in /proc.
+# find exits 1 when a pid ends during the walk (or a /proc dir is unreadable):
+# under ./run's pipefail that status would mask awk's match, so the verdict is
+# awk's alone ("|| true" on find).
 _sss_held() {
   if [[ "${lsof[0]}" != proc ]]; then
     [[ -n "$(_sss_root "${lsof[@]}" -w +D "$1" 2>/dev/null | sed 1d)" ]]
     return
   fi
-  _sss_root find /proc -mindepth 2 -maxdepth 3 \( -path '/proc/[0-9]*/cwd' -o -path '/proc/[0-9]*/root' \
-    -o -path '/proc/[0-9]*/fd/*' -o -path '/proc/[0-9]*/map_files/*' \) -printf '%l\n' 2>/dev/null \
+  { _sss_root find /proc -mindepth 2 -maxdepth 3 \( -path '/proc/[0-9]*/cwd' -o -path '/proc/[0-9]*/root' \
+    -o -path '/proc/[0-9]*/fd/*' -o -path '/proc/[0-9]*/map_files/*' \) -printf '%l\n' 2>/dev/null || true; } \
     | awk -v d="$1" '$0 == d || index($0, d "/") == 1 { f = 1 } END { exit !f }'
 }
 
@@ -200,6 +205,10 @@ _sss_settings() {
   [[ "$root" != / ]] || { do_log "FATAL the scratch root cannot be /"; return 2; }
   [[ "${lsof[0]}" == proc ]] || command -v "${lsof[0]}" >/dev/null || { do_log "FATAL no ${lsof[0]}: cannot prove no open file, nothing removed"; return 2; }
   command -v "${fm_c[0]}" >/dev/null || { do_log "FATAL no ${fm_c[0]}: cannot prove no mount on a dir, nothing removed"; return 2; }
+  if [[ "$sudo_on" == 0 && "$(id -u)" != 0 && "${SEAT_SCRATCH_OWN_PROCS:-0}" != 1 ]]; then
+    do_log "FATAL SEAT_SCRATCH_SUDO=0 as $(id -un): the open-file check would miss other users' processes, nothing removed (tests: SEAT_SCRATCH_OWN_PROCS=1)"
+    return 2
+  fi
   if [[ "$sudo_on" == 1 && "$(id -u)" != 0 ]] && ! sudo -n true 2>/dev/null; then
     do_log "FATAL no sudo -n: cannot read every process's open files, nothing removed"
     return 2
@@ -219,7 +228,7 @@ do_sweep_seat_scratch() {
   local -A live=()
   _sss_live || return 2
   local n_done=0 n_noid=0 n_live=0 n_recent=0 n_open=0 n_other=0 total=0 failed=0
-  do_log "INFO START sweep-seat-scratch root=$root dry_run=$dry age_h=$age_h live_ids=${#live[@]} open_check=${lsof[0]##*/}"
+  do_log "INFO START sweep-seat-scratch root=$root dry_run=$dry age_h=$age_h live_ids=${#live[@]} open_check=${lsof[0]##*/}$([[ "$sudo_on" == 0 && "$(id -u)" != 0 ]] && echo ",own-processes-only")"
   while IFS= read -r -d '' p; do
     _sss_one "$p" "${p##*/}"
   done < <(find "$root" -mindepth 1 -maxdepth 1 -print0 2>/dev/null | sort -z)

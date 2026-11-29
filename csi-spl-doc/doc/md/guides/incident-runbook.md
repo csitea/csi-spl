@@ -344,7 +344,12 @@ hours (default 24) and no process holds a file under it (`lsof +D` when lsof
 is installed, else every process's cwd, root, open fds and mapped files read
 from `/proc`). The directory, filesystem, mount and open-file checks run again
 just before the `rm -rf --one-file-system`; a `findmnt` that fails keeps the
-dir, and no `findmnt` at all refuses the run (exit 2). A child with no agent id, such as
+dir, and no `findmnt` at all refuses the run (exit 2). The `/proc` read runs
+as root (`SEAT_SCRATCH_SUDO=1`, the default and the cron path): another
+user's open fds are unreadable without it, so `SEAT_SCRATCH_SUDO=0` as a
+non-root user refuses the run (exit 2) unless the test flag
+`SEAT_SCRATCH_OWN_PROCS=1` accepts a check of that user's processes only. A
+`/proc` walk where a pid ends mid-walk still counts every match found. A child with no agent id, such as
 `node-v22.23.5-linux-x64`, is never touched. A dry run unless `DRY_RUN=0`:
 one `PLAN remove <dir> (<size>, idle <h> h)` or `KEEP <dir>: <reason>` line
 each, then the summary line with the count and the total. Exit 0 nothing

@@ -25,6 +25,8 @@
 #      SA's key -> refused, no gh call; an unknown kind -> refused
 #  11. RED CONTROL: an action that ignores the kind when it picks the key puts
 #      the project SA key under the reader name, and the check of 9 sees it
+#  12. evlog-reader with no cnf env.gcp.evlog_reader_sa_id (the reader key is
+#      on disk) -> refused before any gh call, the cnf key named
 # gh is a stub. No network, no GitHub, no GCP.
 #------------------------------------------------------------------------------
 set -uo pipefail
@@ -163,6 +165,13 @@ if cmp -s "$ACTION" "$T/kindless.func.sh"; then fail "11. CONTROL could not plan
 else act_file "$T/kindless.func.sh" GCP_SA_KEY_KIND=evlog-reader DRY_RUN=0
   ! reader_put_ok && grep -qx 'secret set GCP_KEY_CSI_SPL_DEV_EVLOG_READER --repo example-org/example-repo' "$T/gh.log" \
     && pass "11. CONTROL: the project key put under the reader name is caught by the check of 9" || fail "11. CONTROL: the check of 9 missed it $(cat "$T/out" "$T/gh.log")"; fi
+
+# --- 12. evlog-reader with no reader SA id in the cnf --------------------------------------------------
+put_reader; yq -i 'del(.env.gcp.evlog_reader_sa_id)' "$T/app/csi-spl-cnf/csi-spl/all.env.yaml"
+if [[ -n "$(yq -r '.env.gcp.evlog_reader_sa_id // ""' "$T/app/csi-spl-cnf/csi-spl/"*.env.yaml)" ]]; then fail "12. could not drop evlog_reader_sa_id from the cnf copy"
+else act GCP_SA_KEY_KIND=evlog-reader DRY_RUN=0; rc=$?
+  [[ $rc -ne 0 && ! -s "$T/gh.log" ]] && grep -q 'cnf env.gcp.evlog_reader_sa_id is not a service account id' "$T/out" \
+    && pass "12. evlog-reader with no evlog_reader_sa_id in the cnf -> refused, no gh call" || fail "12. rc=$rc $(cat "$T/out" "$T/gh.log")"; fi
 
 [[ "$fails" -eq 0 ]] && { echo "PASS: all $(basename "$0") assertions"; exit 0; }
 echo "FAIL: $fails assertion(s) in $(basename "$0")"; exit 1

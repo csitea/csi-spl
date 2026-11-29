@@ -14,8 +14,12 @@ import {
   mockOperatorList,
   mockOperatorPatch,
   mockOperatorReadiness,
+  READINESS_DETAIL_KEYS,
+  READINESS_SEATS_COUNT_KEY,
   normalizeOperatorReadiness,
   normalizeOperatorWorkspaces,
+  readinessBagKind,
+  readinessDetailText,
   readinessStuck,
   operatorConsoleVisible,
   operatorCreateBody,
@@ -187,6 +191,39 @@ const over = memStore({
 const overPin = normalizeOperatorReadiness(mockOperatorReadiness('t1', over)).steps.find((s) => s.step === 'pin')
 ok('mock override key drives one step',
   overPin.state === 'unsigned' && readinessStuck(overPin) && overPin.detail === 'a member post is stored with an empty env_sig')
+
+/* a stuck reason uses its locale key; a string the hub did not fix stays raw */
+const stamp = (key, params) => 'T:' + key + (params ? JSON.stringify(params) : '')
+const hasDetail = (key) => key === READINESS_SEATS_COUNT_KEY || Object.values(READINESS_DETAIL_KEYS).includes(key)
+ok('detail: a known hub string uses its key',
+  readinessDetailText('no invite stored', stamp, hasDetail) === 'T:operator.ready_detail_no_invite')
+ok('detail: an unknown string stays raw',
+  readinessDetailText('host said: disk full', stamp, hasDetail) === 'host said: disk full')
+ok('detail: empty is empty', readinessDetailText('', stamp, hasDetail) === '' && readinessDetailText(1, stamp, hasDetail) === '')
+ok('detail: a known string with no catalogue key stays raw',
+  readinessDetailText('no invite stored', stamp, () => false) === 'no invite stored')
+ok('detail: seats count fills the three counts',
+  readinessDetailText('2 of 3 listed desk boxes pinned here, 4 agents in the roster', stamp, hasDetail)
+  === 'T:operator.ready_detail_seats_count{"pinned":"2","desks":"3","agents":"4"}')
+ok('detail: a near-miss seats line stays raw',
+  readinessDetailText('2 of 3 listed desk boxes pinned here', stamp, hasDetail) === '2 of 3 listed desk boxes pinned here')
+const enOp = JSON.parse(readFileSync(new URL('../../i18n/locales/en.json', import.meta.url), 'utf8')).operator
+let detailEn = true
+for (const [hub, key] of Object.entries(READINESS_DETAIL_KEYS)) {
+  if (enOp[key.slice('operator.'.length)] !== hub) detailEn = false
+}
+ok('detail: every mapped string equals its en value', detailEn && Object.keys(READINESS_DETAIL_KEYS).length === 23)
+ok('detail: the seats key keeps the three placeholders',
+  enOp.ready_detail_seats_count === '{pinned} of {desks} listed desk boxes pinned here, {agents} agents in the roster')
+
+/* the loading and failed lines are the pane's own text */
+ok('the pane names the loading text', /t\('operator\.readiness_loading'\)/.test(paneSrc))
+ok('the pane names the failed text', /t\('operator\.readiness_failed'\)/.test(paneSrc))
+ok('bag: no bag is loading', readinessBagKind(undefined) === 'loading')
+ok('bag: pending is loading', readinessBagKind({ pending: true }) === 'loading')
+ok('bag: an error is failed', readinessBagKind({ error: true }) === 'failed')
+ok('bag: no body is failed', readinessBagKind({}) === 'failed')
+ok('bag: a body is ready', readinessBagKind({ body: { steps: [] } }) === 'ready')
 
 if (failed) {
   console.error(`\n${failed} failure(s)`)

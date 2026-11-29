@@ -273,6 +273,60 @@ export function normalizeOperatorReadiness(body) {
   }
 }
 
+/** Fixed hub readiness details (operator_readiness.go). A string with no key stays as the hub wrote it. */
+export const READINESS_DETAIL_KEYS = Object.freeze({
+  "this hub's store keeps no member directory": 'operator.ready_detail_no_member_directory',
+  'an invited person is a member': 'operator.ready_detail_invited_member',
+  'no invite stored': 'operator.ready_detail_no_invite',
+  'mailed, not accepted yet': 'operator.ready_detail_mailed',
+  'stored, never mailed': 'operator.ready_detail_stored_never_mailed',
+  'no tenant_hosts row': 'operator.ready_detail_no_tenant_hosts',
+  'no reason recorded': 'operator.ready_detail_no_reason',
+  'follows the host: its bucket is applied with it': 'operator.ready_detail_follows_host',
+  'this hub serves no workspace docs': 'operator.ready_detail_no_workspace_docs',
+  'the docs store did not answer a list': 'operator.ready_detail_docs_no_list',
+  'the docs store answers': 'operator.ready_detail_docs_answers',
+  'no box-wui pin row': 'operator.ready_detail_no_pin_row',
+  'box-wui pin is revoked': 'operator.ready_detail_pin_revoked',
+  'this hub has no box-wui key to compare': 'operator.ready_detail_no_wui_key',
+  "box-wui is pinned to a key that is not this hub's": 'operator.ready_detail_pin_other_key',
+  "a member post is signed, box-wui is pinned to this hub's key": 'operator.ready_detail_pin_signed',
+  "box-wui is pinned to this hub's key, no member post in the newest topics": 'operator.ready_detail_pin_no_post',
+  "this hub's store cannot read a post's env_sig": 'operator.ready_detail_no_env_sig',
+  'a member post is stored with an empty env_sig': 'operator.ready_detail_empty_env_sig',
+  'no fleet desk box is listed, so nothing seats this workspace': 'operator.ready_detail_no_desk_box',
+  'no member post in the newest topics': 'operator.ready_detail_no_member_post',
+  "an agent answered a member's post": 'operator.ready_detail_agent_answered',
+  'a member posted, no agent answered yet': 'operator.ready_detail_member_waiting',
+})
+
+/** The seats line is a count, not one fixed string (operator_readiness.go readySeats). */
+export const READINESS_SEATS_COUNT_KEY = 'operator.ready_detail_seats_count'
+
+const READINESS_SEATS_RE = /^(\d+) of (\d+) listed desk boxes pinned here, (\d+) agents in the roster$/
+
+/** The locale text of a hub detail, or the hub's own text when this catalogue has no key for it. */
+export function readinessDetailText(detail, translate, hasKey) {
+  const text = str(detail)
+  if (!text) return ''
+  const key = READINESS_DETAIL_KEYS[text]
+  if (key && hasKey(key)) return translate(key)
+  const found = READINESS_SEATS_RE.exec(text)
+  if (found && hasKey(READINESS_SEATS_COUNT_KEY)) {
+    return translate(READINESS_SEATS_COUNT_KEY, {
+      pinned: found[1], desks: found[2], agents: found[3],
+    })
+  }
+  return text
+}
+
+/** loading while the read is in flight, failed when it erred or returned nothing, else ready. */
+export function readinessBagKind(bag) {
+  if (!bag || bag.pending) return 'loading'
+  if (bag.error || !bag.body) return 'failed'
+  return 'ready'
+}
+
 /** The mock's per-workspace readiness (e2e writes one hub-shaped body under an id). */
 export const OPERATOR_MOCK_READINESS_KEY = 'spool.mock.operator_readiness'
 

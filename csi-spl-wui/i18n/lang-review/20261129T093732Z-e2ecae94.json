@@ -1,0 +1,148 @@
+{
+ "v": 1,
+ "engine": "gct",
+ "run_id": "20261129T093732Z-e2ecae94",
+ "created_at": "2026-11-29T09:37:32Z",
+ "api": "Cloud Translation v3 translateText",
+ "project": "csi-spl-dev",
+ "identity": "project-sa",
+ "base": "HEAD",
+ "base_sha": "3d9cec4846f954839d105c664f22ce1e466ec921",
+ "files": [
+  "csi-spl-wui/i18n/locales/ru.json",
+  "csi-spl-wui/i18n/locales/bg.json",
+  "csi-spl-wui/i18n/locales/uk.json",
+  "csi-spl-wui/i18n/locales/fi.json",
+  "csi-spl-wui/i18n/locales/sv.json"
+ ],
+ "judge": "reference = fresh en -> lang translation; match = equal after NFC, casefold, whitespace collapse, trailing punctuation dropped; placeholder = the {tokens} differ from en (a failure)",
+ "rows": [
+  {
+   "file": "csi-spl-wui/i18n/locales/ru.json",
+   "lang": "ru",
+   "key": "operator.ready_detail_docs_no_list",
+   "why": "changed",
+   "en": "the docs store did not answer a list",
+   "text": "хранилище документов не ответило на запрос списка",
+   "reference": "Магазин медицинских товаров не ответил на список.",
+   "back": "The document repository did not respond to the list request.",
+   "mark": "differs"
+  },
+  {
+   "file": "csi-spl-wui/i18n/locales/ru.json",
+   "lang": "ru",
+   "key": "operator.ready_detail_docs_answers",
+   "why": "changed",
+   "en": "the docs store answers",
+   "text": "хранилище документов отвечает на запрос",
+   "reference": "ответы магазина врачей",
+   "back": "the document repository responds to the request",
+   "mark": "differs"
+  },
+  {
+   "file": "csi-spl-wui/i18n/locales/bg.json",
+   "lang": "bg",
+   "key": "operator.ready_detail_docs_no_list",
+   "why": "changed",
+   "en": "the docs store did not answer a list",
+   "text": "хранилището за документи не отговори на списък",
+   "reference": "магазинът за документи не отговори на списък",
+   "back": "document repository did not respond to list",
+   "mark": "differs"
+  },
+  {
+   "file": "csi-spl-wui/i18n/locales/bg.json",
+   "lang": "bg",
+   "key": "operator.ready_detail_docs_answers",
+   "why": "changed",
+   "en": "the docs store answers",
+   "text": "хранилището за документи отговаря на заявка",
+   "reference": "отговорите на магазина за документи",
+   "back": "the document repository responds to a request",
+   "mark": "differs"
+  },
+  {
+   "file": "csi-spl-wui/i18n/locales/uk.json",
+   "lang": "uk",
+   "key": "operator.ready_detail_docs_no_list",
+   "why": "changed",
+   "en": "the docs store did not answer a list",
+   "text": "сховище документів не відповіло на запит зі списку",
+   "reference": "магазин документів не відповів на запит зі списку",
+   "back": "The document repository did not respond to the request from the list.",
+   "mark": "differs"
+  },
+  {
+   "file": "csi-spl-wui/i18n/locales/uk.json",
+   "lang": "uk",
+   "key": "operator.ready_detail_docs_answers",
+   "why": "changed",
+   "en": "the docs store answers",
+   "text": "сховище документів відповідає на запит",
+   "reference": "відповіді магазину документів",
+   "back": "the document repository responds to the request",
+   "mark": "differs"
+  },
+  {
+   "file": "csi-spl-wui/i18n/locales/fi.json",
+   "lang": "fi",
+   "key": "operator.ready_detail_no_member_directory",
+   "why": "changed",
+   "en": "this hub's store keeps no member directory",
+   "text": "Tämän keskuksen varastossa ei ole jäsenrekisteriä",
+   "reference": "Tämän keskuksen kaupassa ei ole jäsenrekisteriä",
+   "back": "There is no membership register in this center's warehouse.",
+   "mark": "differs"
+  },
+  {
+   "file": "csi-spl-wui/i18n/locales/fi.json",
+   "lang": "fi",
+   "key": "operator.ready_detail_docs_no_list",
+   "why": "changed",
+   "en": "the docs store did not answer a list",
+   "text": "dokumenttivarasto ei vastannut luettelopyyntöön",
+   "reference": "dokumenttikauppa ei vastannut listaan",
+   "back": "The document repository did not respond to the catalog request.",
+   "mark": "differs"
+  },
+  {
+   "file": "csi-spl-wui/i18n/locales/fi.json",
+   "lang": "fi",
+   "key": "operator.ready_detail_docs_answers",
+   "why": "changed",
+   "en": "the docs store answers",
+   "text": "dokumenttivarasto vastaa pyyntöön",
+   "reference": "dokumenttikaupan vastaukset",
+   "back": "the document repository responds to the request",
+   "mark": "differs"
+  },
+  {
+   "file": "csi-spl-wui/i18n/locales/sv.json",
+   "lang": "sv",
+   "key": "operator.ready_detail_docs_no_list",
+   "why": "changed",
+   "en": "the docs store did not answer a list",
+   "text": "dokumentlagret svarade inte på en lista",
+   "reference": "dokumentbutiken svarade inte på en lista",
+   "back": "the document repository did not respond to a list",
+   "mark": "differs"
+  },
+  {
+   "file": "csi-spl-wui/i18n/locales/sv.json",
+   "lang": "sv",
+   "key": "operator.ready_detail_docs_answers",
+   "why": "changed",
+   "en": "the docs store answers",
+   "text": "dokumentlagret svarar",
+   "reference": "svaren i dokumentbutiken",
+   "back": "the document repository responds",
+   "mark": "differs"
+  }
+ ],
+ "summary": {
+  "match": 0,
+  "differs": 11,
+  "placeholder": 0,
+  "rows": 11
+ }
+}

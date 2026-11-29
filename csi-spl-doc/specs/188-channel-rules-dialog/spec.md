@@ -1,7 +1,9 @@
 # Spec 188: Channel rules dialog
 
-Status: **Draft v0.7** (2026-11-20). Lane `c-489` (`claude`, backup for
-`specs_and_docs`: no agy cli on this box). Nothing below is built.
+Status: **Draft v0.8** (2026-11-29). Lane `c-489` (`claude`, backup for
+`specs_and_docs`: no agy cli on this box) wrote v0.1-v0.7; lane `a-219`
+(`agy`, `specs_and_docs`) wrote v0.8. Nothing below is built, and the owner
+chose not to plan the build now (1.1, msg 055c170a).
 Epic: **SPL-2403**. Issue: **SPL-6084**. Class: `feature`. Kind: `specs_and_docs`.
 Discussion: `topic:b1fe7670-8e80-4e67-b4d0-2a5484328981` (`t1`), task
 `dispatch-b1fe7670`.
@@ -28,7 +30,10 @@ History: v0.1 `582b96e85`. v0.2 `ed56ab310` folds the review of v0.1
 N9-N11). v0.4 `af8b34d7b` folds the review of v0.3 (W9, N12). v0.5
 `bd6a8f40c` folds the owner's answers Q1-Q8 and the review notes N13, N14.
 v0.6 `b4a0cfb2a` folds the review of v0.5 (W10, N15-N17). v0.7 folds the
-review of v0.6 (W11, N18). The fold maps are section 9.
+review of v0.6 (W11, N18). v0.8 (2026-11-29) records the owner's three UI
+points of msg 2760203d (1.1, C8; the menu entry is now **Custom rules**,
+C1) and his "B, not now" (msg 055c170a): requirements only, no build round
+and no rows queued. The fold maps are section 9.
 
 ## 0. The owner's ask (verbatim)
 
@@ -136,6 +141,43 @@ holder. The answer column quotes the picked option word for word:
 Every option the owner did not pick is removed below; Q4 B is the one
 answer that changes the design (section 3.6).
 
+**Later, 2026-11-29 (v0.8).** Two more messages of the owner in the same
+topic (HUM-10, t1 b1fe7670). The ids and words below are as the lane brief
+of `a-219` quotes them; I did not re-read them in the hub topic.
+
+- msg 2760203d (2026-11-29 09:02Z), verbatim: "it should have a custom rules
+  set in the menu , which will open a dialog box where those could be set ,
+  similarly for how the loop works , no button names , only icons".
+- msg 055c170a (09:14Z), his answer to poll facd1e54, verbatim: "B — Not
+  now: record the three points in spec 188 only". The option he did not
+  pick, A, was "fold the three points into spec 188, then plan the build
+  round and queue the rows".
+
+So the three points are recorded here as binding UI requirements (C8) and
+nothing more: **no build round is planned, no row of section 6 is queued, no
+code is written.** A later owner go plans the build.
+
+| point | the owner's words (msg 2760203d) | where it binds |
+|---|---|---|
+| P1 | "a custom rules set in the menu" | C1 (the entry), section 3 step 1 |
+| P2 | "a dialog box ... similarly for how the loop works" | C8 rules 1 and 2 |
+| P3 | "no button names , only icons" | C8 rule 3 |
+
+Open points a build round must settle with the owner first. This spec does
+not settle them, and none is a question to him now (B):
+
+1. **One text or rows?** "A custom rules set ... similarly for how the loop
+   works" can be read as a list of rules, one row each with edit, pause and
+   delete, as the loops dialog lists loops. Q1 A and Q5 A (answered
+   2026-11-20, above) make the rules one markdown doc in a textarea, and C8
+   follows those answers, so a row list is **not** reused (C8 rule 2). If the
+   owner wants rows, Q1 and Q5 are reopened.
+2. **Is the menu entry's own text a "button name"?** C1 keeps its label
+   "Custom rules", as every entry of that menu has one; C8 rule 3 applies to
+   the dialog's buttons.
+3. **Is the Preview tab a button?** C8 rule 3 turns it into an icon toggle
+   with `aria-pressed`, keeping Q5 A's function.
+
 ## 2. What exists (measured on `origin/master` `cbbc11996`)
 
 ### 2.1 The channel menu and dialogs
@@ -154,6 +196,25 @@ answer that changes the design (section 3.6).
   `channels.description` read-only (`:23-36`).
 - Properties is shown to every signed-in viewer
   (`wui/composables/useSidebarChannelAdmin.ts:48`).
+- Re-measured for v0.8 on `origin/master` `17b281967` (the lines above were
+  taken at `cbbc11996`; these have moved): the right-click is at
+  `ChannelSidebar.vue:329` (a DM row `:235`), `openChannelMenu` at `:763`,
+  Properties' async import at `:672`, `rowMenuItems` at
+  `sidebar-row-menu.mjs:20` with its Properties line at `:35`. The same menu
+  also opens from a visible menu button on every row
+  (`components/SidebarRowMenu.vue:27-42`, `data-testid="sidebar-row-menu"`,
+  its `aria-label` names the row; the DM row's `<SidebarRowMenu>` is at
+  `ChannelSidebar.vue:256`, the channel row's at `:356`), so right-click is
+  one of two ways in, not the only one. Both set `rowMenu` and open the
+  same menu component, fed by one `rowMenuItems` list.
+- The Discussion loops dialog the owner points at (C8): the component
+  `wui/components/TopicLoopsDialog.vue` (480 lines). `grep -rl TopicLoopsDialog csi-spl-wui/src`
+  -> `utils/msg-menu.mjs`, `utils/topic-loops.mjs`, `components/MessageCard.vue`
+  and the component itself; it is mounted from a topic card's menu entry
+  only (`MessageCard.vue:493`, `<LazyTopicLoopsDialog v-if="loopsOpen">`),
+  with a `taskId` prop. Its row buttons are icon-only already (SPL-6585,
+  `TopicLoopsDialog.vue:210-218`); its Cancel, Save and Add loop buttons
+  and its trigger buttons still carry text (`:168-169`, `:226`, `:59`).
 
 ### 2.2 How the rules doc reaches a seat
 
@@ -235,12 +296,14 @@ answer that changes the design (section 3.6).
 
 ## 3. The flow, end to end
 
-1. **Right-click** a channel row -> the menu shows **Channel rules** right
-   after Properties (7.1 C1).
+1. **Open the channel menu** (right-click on the row, or its menu button,
+   2.1) -> the menu shows **Custom rules** right after Properties
+   (7.1 C1) **[P1]**.
 2. **The dialog** loads the channel's rules: `GET /v1/channels/{channel}/rules`
    (7.1 C2) **[Q1, Q6, Q8]**. A viewer without the right sees it read-only
-   **[Q2]**. Its body is a markdown textarea with a preview tab, and a link
-   to the full doc editor **[Q5]**.
+   **[Q2]**. Its body is a markdown textarea with a preview toggle, and an
+   icon link to the full doc editor **[Q5]**; it is built like the Discussion
+   loops dialog and carries icon-only buttons (7.1 C8) **[P2, P3]**.
 3. **Save** -> `PUT /v1/channels/{channel}/rules {markdown, base_revision}`.
    The hub checks the right **[Q2]**, writes a new revision of the guarded
    rules node (section 3.3) **[Q1]**, bumps `channel_rules.revision`, and
@@ -263,6 +326,7 @@ answer that changes the design (section 3.6).
 - `cr_export`'s retry, the seed line, the rotation and restart paths.
 - `ChannelPropertiesDialog.vue`'s `UiDialog`, the async load, the role
   checks of 2.4.
+- From `TopicLoopsDialog.vue`, what C8 rule 2 lists (v0.8).
 
 ### 3.2 Gaps
 
@@ -509,15 +573,19 @@ win over the default where they differ. Both sit under 3.4's order.
 
 ## 6. Build order (rows a later lane can take in parallel)
 
+**None of these rows is built or queued** (v0.8): the owner chose "B, not
+now" (1.1, msg 055c170a), so the table is the plan a later go would start
+from, and only R3 and R5 changed in v0.8 (the three points, C8).
+
 | row | part | files | depends on | done test | red control |
 |---|---|---|---|---|---|
 | R1 | rdb: `channel_rules` as section 4 (UNIQUE, composite FK), RLS **[Q1, Q6]** | `rdb/<next>_channel_rules.sql` (number from `do_rdb_migration_next`) | none (answered) | `TestRLSCoversEveryTenantTable` green; `PRE_PUSH_TIER=full`; a tenant delete removes both rows and nodes | the table without its policy fails `TestRLSCoversEveryTenantTable`; a second row naming the same doc is refused by the UNIQUE; deleting a named node is refused by the FK; a row naming another tenant's node is refused |
 | R2 | hub: C2 and C7; both channel delete paths remove the row, then the node **[Q1, Q2, Q6, Q8]** | `api/hub/channel_rules.go`, `api/store/channel_rules.go`, the two delete paths `api/store/channels_postgres.go` (`:123`) and `api/store/embed_visitor_messages.go` (`:125`), their tests | R1 for the Postgres test; the mock store lets it start on 7.1 | editor 200, non-editor 403, stale revision 409, unknown channel 404, non-member 404, other tenant 404, box token reads 200 and writes 403; C7 on Postgres adopts a doc and the node's `kind` is still `doc`; each delete path leaves no `channel_rules` row and no rules node | a `PUT` without the editor check passes the non-editor case: red; a delete path without the cleanup: a channel re-made with the same id reads the old rules, red; an adopt written to `UPDATE workspace_doc_node SET kind` is refused by `workspace_doc_node_fixed` (0165 `:94-106`), so the adopt case is red |
 | R2b | hub: the doc-tree guard of 3.3 **[Q1 A, Q8]** | `api/hub/wsdoc_tree.go`, `wsdoc_nodes.go`, `wsdoc_lock.go`, `wsdoc_media.go`; the store's list and search: `api/store/workspace_doc_nodes.go` (`DocNodes` `:268`), `api/store/wsdoc_hub.go` (`DocList` `:70`, `DocSearch` `:102`), `api/store/search_docs_postgres.go` (`searchDocsSQL` `:95`, the global search); their tests | R1 | a `docs.read` member who is not a channel member: the node is not in list, doc search or the global search, and a direct read is 404; a `docs.write` holder's direct write is 404 | the list without the `NOT IN channel_rules` filter shows the node: red |
-| R3 | WUI: menu item + dialog **[Q2, Q5]** | `wui/utils/sidebar-row-menu.mjs`, `wui/components/ChannelRulesDialog.vue` (async), `ChannelSidebar.vue`, `useSidebarChannelAdmin.ts`, the new keys in `csi-spl-wui/i18n/locales/*.json`, unit tests | 7.1 C1-C2 only (mock api) | unit: the item on a channel row, not on a DM row; save sends `base_revision`; `i18n-parity` and `i18n-no-raw-text` green | the item shown on a DM row fails the unit test |
+| R3 | WUI: menu item **Custom rules** + dialog **[Q2, Q5, P1-P3]**; not built | `wui/utils/sidebar-row-menu.mjs`, `wui/components/ChannelRulesDialog.vue` (async), `ChannelSidebar.vue`, `useSidebarChannelAdmin.ts`, the new keys in `csi-spl-wui/i18n/locales/*.json`, unit tests | 7.1 C1-C2 only (mock api) | unit: the item on a channel row, not on a DM row, its label "Custom rules"; save sends `base_revision`; every button of the dialog is icon-only (a `UiIcon` and no text node) with an `aria-label` and a `title` (C8 rule 3); `i18n-parity` and `i18n-no-raw-text` green | the item shown on a DM row fails the unit test; a dialog button with a visible text, or without its `aria-label`, fails the icon-only unit test |
 | R4 | orc: hub-first export, new seed line, map disagreement, adopt, next-seed only **[Q3, Q4, Q7]** | `sa/lib/channel-rules.inc.sh`, `sa/scripts/spawn-core.inc.sh`, `orc/run/spl-lane-restart.func.sh`, `orc/run/spl-channel-rule.func.sh` (check, and `adopt` for C7), `sa/tests/test-seed-channel-rules.sh` | 7.1 C2, C4 (stub hub) | the C4 cases each green; the seed line word for word (3.4); 3.6's next-seed case | 3.4's red control; C4's; 3.6's |
 | R4b | dropped in v0.5 (Q4 B: no sync action, no note) | - | - | - | - |
-| R5 | e2e: right-click -> edit -> save -> reload **[Q5]** | `csi-spl-wui/tests/e2e/channel-rules.spec.ts` | R3 (mock), then R2 deployed for the dev run | Chrome run green on the mock bundle | Save not wired: the reload shows the old text, red |
+| R5 | e2e: open the channel menu (right-click or its button) -> Custom rules -> edit -> save by its icon (found by `aria-label`) -> reload **[Q5, P1, P3]**; not built | `csi-spl-wui/tests/e2e/channel-rules.spec.ts` | R3 (mock), then R2 deployed for the dev run | Chrome run green on the mock bundle | Save not wired: the reload shows the old text, red |
 | R6 | dispatchers and lanes **[Q3 A, Q4 B]** | `sa/lib/channel-rules.inc.sh` (`cr_topic_rules`, the topic pointer), `orc/run/spl-take.func.sh`, `orc/run/spl-desk-reply.func.sh` (the per-session read, W10, W11), `orc/run/spl-spawn-enqueue.func.sh`, their tests | R4 (the same lib: after R4 lands) | take on a channel topic prints the rules line; a second take at the same revision rewrites no cache file; 3.5's tests (a), (b) and (c); a lane placed from a channel topic carries the `Channel:` line | take without the call: the case is red; 3.5's four red controls |
 | R7 | docs, and the drift gate reads the new page (W7) | a `csi-spl-doc/doc/md/channel-rules.md` page, the `channel-rules.inc.sh` header, this spec's status; `orc/run/check-fleet-rules-drift.func.sh` (`_FRD_AGENT_DOCS` `:250` gets the page, so fact 8 repo-refs checks its paths and actions) and a case in `orc/tests/check-fleet-rules-drift.tst.sh` | R2-R6 | `do_check_fleet_rules_drift` green with the page read | a fixture page naming `do_spl_channel_rulez` (not on the tree) gives `FAIL repo-refs`: red; the same fixture with `_FRD_AGENT_DOCS` at today's value stays green, which shows the gate change is what catches it |
 | R8 | i18n review (language rule) | the locale files of R3 | R3's commit, before it lands | agy has reviewed every non-English value; `i18n-untranslated` does not rise | a key missing in one locale fails `i18n-parity` |
@@ -528,20 +596,31 @@ and the other locales drafted by claude and reviewed by agy (R8) before
 the push. R1, R3 and R4 start at once on 7.1; R2 and R2b need R1's table
 for their Postgres tests only. R4 and R6 share `channel-rules.inc.sh`, so
 R6 starts after R4 lands. The answers are in (1.1): no row waits on the
-owner any more.
+owner for an answer; what holds them is his "not now" (1.1) and the open
+points of 1.1, which a build round settles first.
 
 ## 7. Contracts
 
 ### 7.1 Binding contracts
 
 - **C1 the menu item.** `rowMenuItems(unread, {channel: true, rules: true})`
-  adds `{id: 'rules', icon: 'book-open', labelKey: 'sidebar.row_menu.channel_rules'}`
+  adds `{id: 'rules', icon: 'book-open', labelKey: 'sidebar.row_menu.custom_rules'}`
   right after `properties` (`book-open` is in `wui/utils/uiIcons.ts`; it is
-  not Properties' `settings`), emitted as `rules`. Shown to every signed-in
+  not Properties' `settings`), emitted as `rules`. Its English text is
+  **Custom rules**, the owner's words (msg 2760203d, P1); v0.7 called it
+  "Channel rules" under the key `sidebar.row_menu.channel_rules`, renamed
+  here since nothing is built. It sits in the channel menu that both the
+  right-click and the row's menu button open (2.1): **alongside** them,
+  never in place of the right-click, and the right-click does not open the
+  dialog directly. Why: the owner's first ask names the right-click (section
+  0) and his later one names the menu, so one entry in that one menu
+  meets both; a right-click that skipped the menu would also leave out
+  whoever has no right mouse button (my reading of the menu button, not a
+  test on a keyboard or a phone). Shown to every signed-in
   viewer who may read the rules (C2 rule 3), read-only for a non-editor
   **[Q2]**. Never on a DM row. The dialog (**[Q5 A]**): a markdown textarea,
-  a Preview tab, an "Open in the doc editor" link (3.3), and under Save the
-  line of 3.6.
+  a Preview toggle, an "Open in the doc editor" link (3.3), and under Save the
+  line of 3.6; its buttons are icons (C8).
 - **C2 the human and agent route.**
   1. `GET /v1/channels/{channel}/rules` -> 200
      `{"channel_id": "<id>", "markdown": "<text>", "revision": <n>,
@@ -593,6 +672,47 @@ owner any more.
   row, printing the call it would make. The map row stays (columns 6-7).
 - **C5 org-neutral.** No channel or tenant name in git: tests use
   generated ids; the map stays out of git.
+- **C8 the owner's three UI points (v0.8, msg 2760203d; not built).** The
+  dialog of C1 meets all three:
+  1. **P1, the entry**: **Custom rules** in the channel menu, C1 (alongside
+     the right-click, not replacing it).
+  2. **P2, it works like the Discussion loops dialog.** The model is
+     `csi-spl-wui/src/components/TopicLoopsDialog.vue` on `17b281967` (2.1).
+     What `ChannelRulesDialog.vue` takes from it, line numbers of that file:
+     - the shell: `<UiDialog size="wide" draggable>` (`:23`), so the same
+       box: dragged by its header, wide, near the top (its comment `:22`);
+     - the mount: lazy, only once the entry is picked (a `v-if` on a lazy
+       component, as `MessageCard.vue:493` does for the loops dialog);
+     - the write cycle `run(write)` (`:338-352`): one `busy` flag disables the
+       controls, a failed write shows its error key in a `role="alert"`
+       line (`:25`), a good one is followed by a re-read, so the dialog
+       shows what the hub holds. Here the write is C2's `PUT` and the
+       re-read its `GET`; a 409 `stale_revision` shows its error and reloads;
+     - the lock (`:263-264`): `may_edit` from the read disables the controls
+       and the lock reason is their `title`; here `can_edit` of C2 rule 1;
+     - the guard for a dialog re-opened for another target while a read is
+       in flight (`createLatest`, `:308`);
+     - the field look (`:429-434`): fields at the omnibox font size, the
+       textarea resizable, about 17% of the screen high.
+     **Not taken**: the list of rows, the drag grip, the per-row edit /
+     pause / delete and the Add form (rules are one markdown doc, Q1 A and
+     Q5 A: open point 1 of 1.1), and the live frame refresh
+     (`useLive().onTopic`, `:417-421`: no frame exists for rules; a
+     concurrent edit is caught by the 409). The loops dialog's `taskId`
+     prop is a `channelId` here.
+  3. **P3, icon-only buttons.** Every button of the dialog shows an icon
+     (`UiIcon`, as the loops dialog's row buttons do, `:210-218`) and no
+     text. Each keeps an `aria-label` and a `title` (the tooltip), both from
+     an i18n key, so a screen reader and a mouse hover still name it; a
+     disabled one's `title` is the lock reason. The icons are from
+     `wui/utils/uiIcons.ts`: Save `check`, Close and Cancel `x`, Open in the
+     doc editor `open`, the Preview toggle (`aria-pressed`) `file-text`, or a
+     glyph R3 adds there (the file has `eye-off` and no `eye`). The 3.6 line
+     under Save and the dialog's title stay text: they are not buttons.
+     The loops dialog's own Cancel, Save and Add loop buttons and its
+     trigger buttons still carry text (2.1); this spec does not change them,
+     so the rules dialog goes further than the model on this point.
+  Tests: R3's icon-only unit case and R5's e2e, both **not built**.
 
 ### 7.2 Not in this spec
 
@@ -612,7 +732,9 @@ and the form went to the owner. v0.5 folds the owner's answers (1.1) and
 the v0.4 review's notes N13, N14 (section 9.4). The delta review of v0.5
 asked for W10 and N15-N17; v0.6 folds those (section 9.5). The delta
 review of v0.6 asked for W11 and N18; v0.7 folds those (section 9.6) and
-goes to a delta review.
+goes to a delta review. v0.8 adds no review finding: it records the owner's
+three UI points and his "not now" (1.1, C8, section 9.7) and goes to a
+cross-vendor doc review.
 
 ## 9. Fold maps
 
@@ -676,3 +798,12 @@ goes to a delta review.
 |---|---|---|
 | W11 | test (a) pinned the take's revision across a rotation, against Q4 B | folded: the pointer records the session (`heartbeat.json` `session`, `spool-agent-hook.sh:623`); a pointer of an earlier session, or no readable session, is treated like a missing one: one hub read, the pointer rewritten; test (a) flipped (rev 2, 1 call, then 0); red controls: no session check, fetch every time |
 | N18 | the take and the reply may run as different OS users | folded: `channel-rules/` and `topics/` `2770`, files `0660`, group `spool-agents`, written by rename; R6 test (c) and its `0600` red control |
+
+### 9.7 The owner's words of 2026-11-29
+
+| id | point | v0.8 |
+|---|---|---|
+| P1 | "a custom rules set in the menu" (msg 2760203d) | recorded: C1 renamed to **Custom rules**, alongside the right-click, 3 step 1, R3, R5; not built |
+| P2 | "a dialog box ... similarly for how the loop works" | recorded: C8 rule 2 names `TopicLoopsDialog.vue` and what is and is not taken; not built |
+| P3 | "no button names , only icons" | recorded: C8 rule 3 (icon, `aria-label`, `title`), R3's unit case; not built |
+| B | "Not now: record the three points in spec 188 only" (msg 055c170a) | 1.1: no build round, no rows queued; section 6 says so; the open points of 1.1 wait for a later go |

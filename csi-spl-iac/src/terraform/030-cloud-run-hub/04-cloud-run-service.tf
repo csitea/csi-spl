@@ -38,7 +38,11 @@ locals {
   # its own ID token, from cnf hub.pdf.url, and the hub's wait for one render
   # from cnf hub.pdf.timeout; neither while the url is "" (the hub then
   # answers an export 503 render_unavailable).
-  hub_env = merge(var.environment_variables, var.pdf_url == "" ? {} : { SPOOL_PDF_URL = var.pdf_url, SPOOL_PDF_TIMEOUT = var.pdf_timeout }, local.translate_env)
+  # spec 190 C9 (SPL-6152): the host the hub signs Qto media URLs on, from
+  # cnf hub.media.signed_url_host; none while "" (the GCS client's own).
+  media_env = var.media_signed_url_host == "" ? {} : { SPOOL_HUB_MEDIA_SIGNED_URL_HOST = var.media_signed_url_host }
+
+  hub_env = merge(var.environment_variables, var.pdf_url == "" ? {} : { SPOOL_PDF_URL = var.pdf_url, SPOOL_PDF_TIMEOUT = var.pdf_timeout }, local.media_env, local.translate_env)
 
   # SPL-4298: every template input terraform owns (the image is the 20
   # pipeline's), this file included so a changed constant counts too. It rides
@@ -60,6 +64,7 @@ locals {
     tr_url         = var.cost_labels_translate_url
     tr_timeout     = var.cost_labels_translate_timeout
     tr_daily_chars = var.cost_labels_translate_daily_chars
+    media_host     = var.media_signed_url_host
     secret_env     = var.secret_environment_variables
     secret_version = var.secret_versions
     pepper_secret  = var.vendor_keys_pepper_secret_id

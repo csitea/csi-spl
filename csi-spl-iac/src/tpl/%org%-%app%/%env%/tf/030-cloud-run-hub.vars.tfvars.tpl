@@ -34,6 +34,9 @@ pdf_timeout                  = {{ (hub["pdf"]["timeout"] if (hub["pdf"] is defin
 cost_labels_translate_url    = {{ ((tr_base.rstrip("/") ~ "/projects/" ~ gcp["gcp_project"] ~ "/locations/" ~ tr_cost.get("labels_translate_location", "global")) if tr_base else "") | tojson }}
 cost_labels_translate_timeout = {{ ((tr_cost.get("labels_translate_timeout_s", 8) | int | string) ~ "s") | tojson }}
 cost_labels_translate_daily_chars = {{ tr_cost.get("labels_translate_daily_chars", 200000) | int }}
+{#- spec 190 C9 (SPL-6152): the Qto media signing host, cnf
+    hub.media.signed_url_host; "" (no key) passes no SPOOL_HUB_MEDIA_SIGNED_URL_HOST #}
+media_signed_url_host        = {{ ((hub.get("media") or {}).get("signed_url_host") or "") | tojson }}
 {#- spec 010 T020: auth.social.env, auth.native.env and mail.env join hub.env
     (plain values). Secrets are injected only when used, since Cloud Run refuses
     a revision whose secret has no version: the session key when an IdP is

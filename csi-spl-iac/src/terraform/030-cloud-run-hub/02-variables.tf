@@ -151,6 +151,17 @@ variable "pdf_timeout" {
   }
 }
 
+variable "media_signed_url_host" {
+  type        = string
+  description = "The host a Qto media file's GCS V4 signed URL names (cnf hub.media.signed_url_host, spec 190 C9), passed to the hub as SPOOL_HUB_MEDIA_SIGNED_URL_HOST; the WUI CSP reads the same cnf row. \"\" passes none (the hub then signs on the GCS client's own endpoint)."
+  default     = ""
+
+  validation {
+    condition     = var.media_signed_url_host == "" || can(regex("^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$", var.media_signed_url_host))
+    error_message = "media_signed_url_host must be \"\" or a bare lower-case host (no scheme, port, path or wildcard)."
+  }
+}
+
 variable "cost_labels_translate_url" {
   type        = string
   description = "The Cloud Translation v3 parent the hub drafts cost labels with (spec 123 16.6.3, row L3w): cnf env.cost.labels_translate_api_base + /projects/<gcp_project>/locations/<labels_translate_location>, passed as SPOOL_HUB_COST_LABELS_TRANSLATE_URL. \"\" passes none of the three translate vars (the hub answers 503 translate_unavailable)."

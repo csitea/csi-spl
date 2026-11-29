@@ -519,7 +519,9 @@ background themes) touch `WorkspaceDocView.vue`: W2, W3 and W4 check
   until their own expiry, at most t + 300 s, for anyone holding them.
 - **C9 CSP.** `media-src 'self' <bucket host>` and `img-src 'self' data:
   <bucket host>` in `CSP_PROD` and `firebase.json`; the host comes from
-  cnf (e.g. `hub.media.signed_url_host`), never a literal in code. No
+  cnf `env.hub.media.signed_url_host` (`csi-spl-cnf/csi-spl/all.env.yaml`,
+  an env file may override; step 030 passes it to the hub as
+  `SPOOL_HUB_MEDIA_SIGNED_URL_HOST`), never a literal in code. No
   `connect-src` change: the WUI never `fetch()`es the bucket.
 - **C10 download card.** Kind `file` is never rendered inline (no
   `<iframe>`, `<object>`, `<embed>` or preview); its URL forces

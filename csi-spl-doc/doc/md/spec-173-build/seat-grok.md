@@ -115,11 +115,11 @@ Re-shown with `git show <sha>:<file> | nl -ba | sed -n`:
 - `releases-projects.md:126` G1 sentence is the same on both shas. `DRIFT: no`.
 - `releases-projects.md:270` is `### 7.4 Built (B-7, SPL-5853)` on `origin/master`.
 - `releases-projects.md:291` is the B-7 order row, "not landed until B-8 passes", on `origin/master`.
-- `all.env.yaml` lines 1017-1024 match on both shas. Line 1019 is `docs:`. Line 1022 is `private_repos:`. The plan's `cnf:1022` for `docs.private_repos` matches.
+- `all.env.yaml` lines 1017-1024 match on the base and on `286d832e`. Line 1019 is `docs:`. Line 1022 is `private_repos:` on those two shas. On `2fd88c1d` those four cited lines are not the keys (W9).
 - Schema directory tail on both shas: `0335_messages_fwd_of.sql`.
 - `qto-docs.tsv` line count: base `wc -l` printed 306; `origin/master` `wc -l` printed 307. See N3. The check4 file:line compares did not drift.
 
-No cited site line drifted. The plan's reading of line 3 is still false (W8).
+The first compare, against `286d832e`, printed `DRIFT: YES` 0 times and `DRIFT: no` 44 times. A re-run of `bash /tmp/g732-check4.sh` against `origin/master` `2fd88c1d3d960948b8897427a1389823b5bfcfb8` printed `check4_rc=0`, `DRIFT: YES` 4 and `DRIFT: no` 40. The four are `all.env.yaml` lines 1022, 1860, 1903 and 1906 (W9). Every other cited line in that script still printed `DRIFT: no`. The plan's reading of line 3 is still false (W8).
 
 ## Check 5. Red control, tests, vendor, kind, batch, R7
 
@@ -179,13 +179,15 @@ W7. `spec-173-build-plan.md:92`, `:93`, `:155` and `:238`. The brief's check 2 r
 
 W8. `spec-173-build-plan.md:62`. The cell says `releases-projects.md:3` shows B-1..B-7 and B-6b built. Line 3 on the base and on `origin/master` lists B-1..B-6 and B-6b, then "the rest is not". B-7 is not in that sentence (`DRIFT: no`, check 4). Heading line 270 says Built (B-7). Order-table line 291 says not landed until B-8. G9 staying out of this epic is what spec line 318 says. The defect is the false citation, not a missing row.
 
+W9. `spec-173-build-plan.md:85` and `:87`. The plan cites `cnf:1903` (`repo_web_url`), `cnf:1906` (`repo_help_path`), `cnf:1860` (`landed_repos`) and `cnf:1022` (`docs.private_repos`). Those lines match the base and `286d832e`. On `2fd88c1d`, `git grep -n` puts the same keys at lines 1911, 1914, 1868 and 1030. The keys moved by eight lines. The line numbers the plan cites are not those keys on current `origin/master`.
+
 ## Notes
 
 N1. No poll block, so nothing fails to parse, and the 3-character key cap is moot. how-to-post.md line 432 and poll.mjs line 50 allow keys of 1 to 8. Section 6 already records the seven answers. Re-asking them is outside this seat.
 
 N2. The R1 lists do not expand every path the rows name. B01 (plan line 133) names a project filter on the issue list and does not name that handler file; batch 2.1 lists `issues.go` and `openapi.json`. Batch 2.3 lists only `spool-client.mjs`; plan line 139 names 19 locales and plan line 218 names `wui:utils/spool-client*.mjs`. C07 (plan line 238) may touch `api:store/workspace_repo_put.go`, which is not in the batch 3.2 list. Cross-batch shares are allowed. The empty `uniq -d` covers the named lists only.
 
-N3. Plan line 87 says `qto-docs.tsv` is 306 lines and `cnf:1022` is `docs.private_repos`. Base `wc -l` printed 306. `origin/master` `wc -l` printed 307. Line 1022 is `private_repos:` under `docs:` (line 1019) on both shas. Check 4's file:line compares printed `DRIFT: no`. The whole-file count grew by one line.
+N3. Plan line 87 says `qto-docs.tsv` is 306 lines and `cnf:1022` is `docs.private_repos`. Base `wc -l` printed 306. `286d832e` and `2fd88c1d` each printed 307. Line 1022 is `private_repos:` under `docs:` (line 1019) on the base and on `286d832e`. On `2fd88c1d` the key is line 1030 (W9). The whole-file count grew by one line and did not grow again.
 
 N4. A08 (plan line 132) red control is an observation in the pilot repo (seen red, then green), not a command that fails on this tree today.
 
@@ -197,4 +199,4 @@ N7. Consensus lines 343-348 still name seat `c002-spec173-build-claude-panel-sea
 
 N8. Plan lines 313-314 say epic SPL-5152 reads done and should be reopened before the row issues are filed. This seat did not read the hub. The holder checks that. It is not a defect in the plan text.
 
-N9. `lane-map.sh --check` of this new path alone printed status 4. No live lane lists the path. Ten lanes record no files (c-086, c-370, c-375, c-385, c-401, c-413, c-448, c-936, g-270, g-437), so the tool does not call the path free. None of those slugs is this plan. The brief names this path as the one write.
+N9. `lane-map.sh --check` of this path printed status 4 before the first write, and again before this correction (`lane_rc=4`, `grep -c 'owned by'` printed 0). No live lane lists the path. The second run names eleven lanes that record no files (c-086, c-370, c-375, c-385, c-401, c-413, c-448, c-936, g-270, g-415, g-437), so the tool does not call the path free. None of those slugs is this plan. The brief names this path as the one write.

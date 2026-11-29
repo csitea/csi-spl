@@ -34,6 +34,10 @@ export const DOC_IMAGE_MAX = 5 << 20
 /** a media upload's answer (spec 190 C2): http_path is the token's path */
 export type DocMediaUp = { name: string, bytes: number, kind: DocMediaKind, http_path: string }
 
+/** a media file's signed URL (spec 190 C5): it works for anyone holding it until expires_at (RFC 3339 UTC), so it is
+    only ever an element's src, never written into a doc, an export or a log */
+export type DocMediaUrl = { url: string, expires_at: string }
+
 /** A refused call: 412 stale (reload), 404 gone, 422 refused, 413 too large. */
 export class DocTreeError extends Error {
   constructor(readonly status: number, readonly code: string, message: string, readonly body: Record<string, unknown> = {}) {
@@ -108,6 +112,32 @@ function docImages(api: SpoolApi, mock: () => Promise<Mock>) {
   return { imageSrc, uploadImage, uploadMedia }
 }
 
+/** the media read (spec 190 C5, row W2): ask the hub for a signed URL of one of the doc's files. The hub runs the
+    doc read check on every call; a 404 is "not yours or no such file". A Dir store (lde, tests) signs a hub path,
+    which is read from the hub's host. */
+function docMediaUrls(api: SpoolApi, mock: () => Promise<Mock>) {
+  async function mediaUrl(doc: string, name: string): Promise<DocMediaUrl> {
+    let status: number
+    let out: Partial<DocMediaUrl> & { error?: string, message?: string }
+    if (api.mock) {
+      const r = await (await mock()).mockDocTreeMediaUrl(doc, name)
+      status = r.status
+      out = r.body as typeof out
+    } else {
+      const headers: Record<string, string> = api.token ? { authorization: `Bearer ${api.token}` } : {}
+      const r = await fetch(`${api.base}/v1/workspace/doctree/${encodeURIComponent(doc)}/media/${encodeURIComponent(name)}/url`, {
+        method: 'POST', headers, credentials: api.credentials, cache: 'no-store',
+        signal: AbortSignal.timeout(docFetchTimeoutMs('POST')),
+      })
+      status = r.status
+      out = await r.json().catch(() => ({}))
+    }
+    if (status !== 200 || !out.url) throw new DocTreeError(status, out.error || 'error', out.message || `doctree ${status}`)
+    return { url: out.url.startsWith('/') && !api.mock ? `${api.base}${out.url}` : out.url, expires_at: out.expires_at || '' }
+  }
+  return { mediaUrl }
+}
+
 type DocCall = <T>(method: string, path: string, body?: Record<string, unknown>) => Promise<T>
 
 /** one hub call, or the mock tenant's answer: the body as off the wire, a non-2xx thrown as DocTreeError */
@@ -169,12 +199,14 @@ export function useDocTree() {
   const call = docCall(api, mock)
 
   const { imageSrc, uploadImage, uploadMedia } = docImages(api, mock)
+  const { mediaUrl } = docMediaUrls(api, mock)
 
   const enc = encodeURIComponent
   return {
     imageSrc,
     uploadImage,
     uploadMedia,
+    mediaUrl,
     /** rename the document under the doc rev read; '' gives the default title */
     rename: (doc: string, rev: number, title: string) => call<{ rev: number, title: string }>('PATCH', `/${enc(doc)}`, { title, rev }),
     /** delete the whole document under the doc rev read: its items and rev log go with it */

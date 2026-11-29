@@ -90,3 +90,33 @@ describe('paraRuns: a picture the md page brought in', () => {
     }
   })
 })
+
+/* spec 190 row W2: a file of the media route (C6) is a 'media' run; its extension picks the element */
+const media = (c, ext, doc = DOC, h = 'b') => `![${c}](/v1/workspace/doctree/${doc}/media/${h.repeat(64)}.${ext})`
+
+describe('paraRuns: media files of the doc (spec 190 W2)', () => {
+  it('a video, an audio file and a media-route picture each read as a media run, the breaks around them dropped', () => {
+    const body = `Intro\n${media('Clip', 'mp4')}\n${media('Song', 'mp3', DOC, 'c')}\n${media('Shot', 'webp', DOC, 'd')}\nEnd`
+    assert.deepEqual(paraRuns(body, DOC), [
+      { kind: 'text', text: 'Intro' },
+      { kind: 'media', caption: 'Clip', path: `/v1/workspace/doctree/${DOC}/media/${'b'.repeat(64)}.mp4`, name: `${'b'.repeat(64)}.mp4`, shown: 'video' },
+      { kind: 'media', caption: 'Song', path: `/v1/workspace/doctree/${DOC}/media/${'c'.repeat(64)}.mp3`, name: `${'c'.repeat(64)}.mp3`, shown: 'audio' },
+      { kind: 'media', caption: 'Shot', path: `/v1/workspace/doctree/${DOC}/media/${'d'.repeat(64)}.webp`, name: `${'d'.repeat(64)}.webp`, shown: 'image' },
+      { kind: 'text', text: 'End' },
+    ])
+  })
+  it('every extension of the media table picks its element', () => {
+    const want = { png: 'image', jpg: 'image', gif: 'image', webp: 'image', mp4: 'video', webm: 'video', mp3: 'audio', m4a: 'audio', ogg: 'audio', wav: 'audio' }
+    for (const [ext, shown] of Object.entries(want)) assert.equal(paraRuns(media('x', ext), DOC)[0].shown, shown, ext)
+  })
+  it('CONTROL a kind file (its card is row W4), another doc\'s file and a short name stay text: never a player', () => {
+    for (const body of [media('Plan', 'pdf'), media('Page', 'html'), media('Clip', 'mp4', 'other-doc'), '![x](/v1/workspace/doctree/d1/media/abc.mp4)']) {
+      assert.deepEqual(paraRuns(body, DOC), [{ kind: 'text', text: body }], body)
+    }
+  })
+  it('a media file is no numbered figure: the pictures around it keep their numbers', () => {
+    const body = `${pic('One')}\n${media('Clip', 'webm')}\n${pic('Two')}`
+    assert.deepEqual(paraRuns(body, DOC).map((r) => r.kind === 'pic' ? r.n : r.kind), [1, 'media', 2])
+    assert.deepEqual(figureNumbers([{ id: 'x', body, attrs: {} }], DOC).get('x'), { first: 1, image: 0 })
+  })
+})

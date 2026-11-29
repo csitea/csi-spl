@@ -165,8 +165,10 @@ describe('notify escalation', () => {
     assert.match(store, /addEventListener\('storage'[\s\S]{0,80}isSoundPrefKey\(e\.key\)\) hydrate\(\)/)
     /* nothing else in src makes a sound: add it to this list AND gate it on the note */
     const hits = execSync(`grep -rlE "new (Audio|AudioContext|Notification)\\(|showNotification\\(|\\.play\\(\\)" src public || true`, { cwd: WUI }).toString().trim().split('\n').filter(Boolean)
-    /* bug A: the one place that constructs an alert is showAlert in notify.mjs */
-    assert.deepEqual(hits, ['src/utils/notify.mjs'])
+    /* bug A: the one place that constructs an alert is showAlert in notify.mjs. The Qto doc's media
+       player (spec 190 W2) is the one other .play(): it resumes a video or audio file the reader was
+       playing when its signed URL is renewed, never a sound of its own, so the note does not gate it */
+    assert.deepEqual(hits.sort(), ['src/components/workspace-docs/-doc-media-view.ts', 'src/utils/notify.mjs'])
     const lib = readFileSync(join(WUI, 'src/utils/notify.mjs'), 'utf8')
     assert.match(lib, /export async function showAlert\(title, opts, env = \{\}\)/)
   })

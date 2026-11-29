@@ -159,6 +159,8 @@
                 <img v-if="imgUrl[assetRoute(session.doc, r.path)]" loading="lazy" data-test="ws-doc-asset-img" :src="imgUrl[assetRoute(session.doc, r.path)]" :alt="r.caption">
                 <figcaption v-if="r.caption" class="wsdoc__figcap">{{ r.caption }}</figcaption>
               </figure>
+              <!-- a video, audio file or picture of the media route: a signed URL from the hub, renewed while shown (spec 190 W2) -->
+              <DocMediaFigure v-else-if="r.kind === 'media'" :session="session" :name="r.name" :shown="r.shown" :caption="r.caption" :gone="t('ws_doctree.media_gone')" />
               <figure v-else class="wsdoc__pic" data-test="ws-doc-pic">
                 <img v-if="imgUrl[r.path]" loading="lazy" data-test="ws-doc-pic-img" :src="imgUrl[r.path]" :alt="r.caption">
                 <figcaption class="wsdoc__figcap" @click.stop>
@@ -347,6 +349,7 @@ import {
   type DocHead, type DocItem, type DocSession,
 } from './-doctree-api'
 import { assetRoute, figureNumbers, paraRuns, type ParaRun } from './-doc-pics'
+import { DocMediaFigure } from './-doc-media-view'
 import { previewLinks } from './-doc-blocks'
 import { branchOf as branchIn } from './-doc-outline'
 import type { DocBg } from './-doc-background'
@@ -848,6 +851,11 @@ defineExpose({ exportDoc, empty })
 .wsdoc__run--plain { white-space: pre-wrap; }
 .wsdoc__pic { margin: 8px 0 12px; color: var(--color-muted); font-size: 0.8rem; font-weight: 700; line-height: 1.4; }
 .wsdoc__pic img { display: block; max-width: 100%; height: auto; margin-bottom: 4px; }
+/* a media file's player (DocMediaFigure, spec 190 W2): its own elements, so :deep */
+.wsdoc__media :deep(img), .wsdoc__media :deep(video) { display: block; max-width: 100%; height: auto; margin-bottom: 4px; }
+.wsdoc__media :deep(audio) { display: block; width: min(100%, 480px); margin-bottom: 4px; }
+.wsdoc__media :deep(.wsdoc__figcap) { display: flex; align-items: center; gap: 4px; }
+.wsdoc__media :deep(.wsdoc__media-gone) { margin: 0; font-style: italic; }
 .wsdoc__paratools { display: flex; flex-wrap: wrap; gap: 4px; padding: 2px 8px 0; }
 .wsdoc__tool--label { width: auto; gap: 4px; padding-inline: 8px; color: var(--color-muted); font-size: 0.8rem; }
 /* on a phone (coarse pointer) the Insert picture control and a picture's caption are a full 44 px tap (SPL-1186) */

@@ -3433,6 +3433,7 @@
     "err_media_denied": "Ten typ pliku nie jest dozwolony w dokumencie: programy i skrypty (np. .exe, .js lub .sh) są odrzucane.",
     "err_media_type": "Plik został odrzucony: jego zawartość nie jest typu, za który się podaje.",
     "err_media_size": "Plik jest za duży: obraz może mieć najwyżej 5 MB, a plik wideo, audio lub inny musi mieć mniej niż 32 MB.",
+    "media_gone": "Ten plik nie jest już dostępny.",
     "folder_menu": {
       "label": "Działania na folderze",
       "new_doc": "Nowy dokument tutaj",

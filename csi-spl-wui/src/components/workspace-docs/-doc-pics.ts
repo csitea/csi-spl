@@ -34,6 +34,35 @@ export function picRuns(body: string, doc: string): PicRun[] {
 
 export type ParaRun = { kind: 'text', text: string } | { kind: 'pic', caption: string, path: string, k: number, n: number }
   | { kind: 'asset', caption: string, path: string }
+  | { kind: 'media', caption: string, path: string, name: string, shown: DocMediaShown }
+
+/** how a media file of the doc is shown (spec 190 C6): its extension picks the element */
+export type DocMediaShown = 'image' | 'video' | 'audio'
+const MEDIA_SHOWN: Record<string, DocMediaShown> = {
+  png: 'image', jpg: 'image', gif: 'image', webp: 'image',
+  mp4: 'video', webm: 'video',
+  mp3: 'audio', m4a: 'audio', ogg: 'audio', wav: 'audio',
+}
+
+/* a file of the hub's media route (spec 190 C2, C6): ![caption](/v1/workspace/doctree/<doc>/media/<sha256>.<ext>).
+   Only the extensions of the media table; any other one is kind 'file', whose download card is row W4, so it stays text */
+const MEDIA = /!\[([^\]\n]*)\]\((\/v1\/workspace\/doctree\/([^/\s()]+)\/media\/([0-9a-f]{64}\.(png|jpg|gif|webp|mp4|webm|mp3|m4a|ogg|wav)))\)/g
+
+/** a text run split around this doc's media files (row W2): the breaks around a player are not text */
+function mediaRuns(text: string, doc: string): ParaRun[] {
+  const out: ParaRun[] = []
+  let at = 0
+  for (const m of text.matchAll(MEDIA)) {
+    if (m[3] !== doc) continue
+    const before = text.slice(at, m.index).replace(/\n$/, '')
+    if (before) out.push({ kind: 'text', text: before })
+    out.push({ kind: 'media', caption: m[1].trim(), path: m[2], name: m[4], shown: MEDIA_SHOWN[m[5]] })
+    at = m.index + m[0].length
+    if (text[at] === '\n') at += 1
+  }
+  if (at < text.length) out.push({ kind: 'text', text: text.slice(at) })
+  return out
+}
 
 /* a picture of the doc's own asset folder as the md page wrote it (the hub's store.DocAssetPath) */
 const ASSET = /!\[([^\]\n]*)\]\(([A-Za-z0-9][A-Za-z0-9._-]{0,199}\.assets\/[0-9]{2}-[a-z0-9]+(?:-[a-z0-9]+)*\.(?:png|jpg|jpeg|gif|webp))\)/g
@@ -83,7 +112,7 @@ export function paraRuns(body: string, doc: string, first = 1): ParaRun[] | null
     let text = r.text
     if (i > 0) text = text.replace(/^\n/, '')
     if (i < runs.length - 1) text = text.replace(/\n$/, '')
-    return text ? assetRuns(text) : []
+    return text ? assetRuns(text).flatMap((a) => (a.kind === 'text' ? mediaRuns(a.text, doc) : [a])) : []
   })
 }
 

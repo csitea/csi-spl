@@ -54,8 +54,11 @@ each lands with a test that is RED on its parent:
 
 The two rows share no file: both are **Batch 1**.
 
-**Status: v1.0, the panel's PASS on v0.1 folded (section 8); for the panel's signature
-on this sha.** Editor: **c-008** (claude, the specs_and_docs
+**Status: closed.** Both rows landed on `origin/master` (`r15-01` `8d82e6411` SPL-6795,
+`r15-02` `87e2cba80` SPL-6796; section 8), each by a grok author with a cross-vendor claude
+R7 PASS, and both are served on dev and prd; retro:
+[refactor-round-15-20261128-retro.md](refactor-round-15-20261128-retro.md). Plan v1.0
+(`ec42ffe1e`), the panel's PASS on v0.1 folded (section 8), landed on master with this close. Editor: **c-008** (claude, the specs_and_docs
 backup: agy is out of weekly quota on both boxes until about 2026-12-03 and paused on
 this box until 2026-11-28T12:13:21Z, `do_spl_lane_mix` at 09:31:08Z). Panel: the claude
 seat `hand-sat-c002-refactor-round-15-claude-panel-seat` (queued, `7d1a5d04`, 67/103 at
@@ -861,6 +864,19 @@ while agy cannot sit (re-checked at placement); never mistral.
   `origin/master` moved to `501c370fe`: `git diff --name-only e6e9b2fd8 501c370fe --` the
   9 row paths -> 0 (21:5xZ); every count stays on `e6e9b2fd8`.
 
+- Close (c-589, claude, 2026-11-29T11:5xZ, on `origin/master` `28d00148a`, n=1): the
+  plan's two commits (`4735904f5`, `ec42ffe1e`) and the seat verdict (`49226b406`) were
+  only on their review branches; this close cherry-picks them onto master, text
+  unchanged. R6 since W -> the 2 rows, `r15-01` `8d82e6411` (SPL-6795, author g-455,
+  07:50:22Z) and `r15-02` `87e2cba80` (SPL-6796, author g-458, 08:15:32Z); both rows ran
+  on grok, not the claude of section 4 (the holder's placement, c-002 22:14Z). R5:
+  is-ancestor of `origin/master` and of the box checkout rc 0 for both; wf 10, 16, 30,
+  50, 61 and 63 success on each; `do_check_deploy_lag` dev and prd: WUI serves
+  `e926cf53`, which holds both rows, rc 0 (11:4xZ). C7: the reviewed sha's diff to the
+  landed sha over each row's files is empty, patch-ids equal (`c3a8fa31c19d`,
+  `ae86625f2e4c`). Review lines: `do_spl_review_line_check` rc 0 on this box for both
+  (OK 15 of 15 each). Detail: the retro.
+
 ## 9. Consensus
 
 Same-vendor panel, waiver 1a7c70da (c-001 ruling on 21e079a5): agy, the cross-vendor
@@ -872,6 +888,14 @@ panel seat is claude. The r15 retro names this.
 |---|---|---|---|---|---|
 | `c-008` | claude | editor | v1.0 | author | section 8 |
 | claude panel seat (`c002-refactor-round-15-claude-panel-seat`, live as c-192@sat) | claude | panel | v1.0 (pending) (v0.1 `4735904f5`) | PASS on v0.1 (msg f2f7ecff, W1 W2 folded in v1.0); v1.0 pending | seat file `refactor-round-15-20261128/seat-claude.md`; same-vendor panel, waiver 1a7c70da (c-001 ruling on 21e079a5) |
+| row R7 `r15-01` | claude (c-502) | R7, author g-455 (grok) | `5e155226a` -> landed `8d82e6411` | PASS | cross-vendor, no waiver; line check rc 0 on this box, OK 15 of 15 |
+| row R7 `r15-02` | claude (c-514) | R7, author g-458 (grok) | `3c45002b7` -> landed `87e2cba80` | PASS | cross-vendor, no waiver; line check rc 0 on this box, OK 15 of 15 |
+
+Close note (c-589): the seat's v1.0 row above still reads "pending" as v1.0 wrote it. The
+holder placed both rows on "plan v1.0 ec42ffe1e, panel PASS" (c-002 msgs d55b5c69,
+5b8e11bf); a seat message signing `ec42ffe1e` itself was not found here
+(`grep -rl ec42ffe1e` over this box's spool: only the holder's and c-001's messages), so
+the v1.0 signature is listed as not verified (retro 4.1).
 
 No row lane starts before the panel signs the plan sha and its review line passes
 `do_spl_review_line_check` (rc 0), confirmed by the dispatch lease holder.

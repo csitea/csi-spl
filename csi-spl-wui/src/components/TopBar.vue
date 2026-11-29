@@ -134,6 +134,50 @@
   </header>
 </template>
 
+<script lang="ts">
+type McPick = { task_id: string, channel: string, title: string }
+
+type McChunk = {
+  sendNow: (picks: McPick[], text: string, files: File[]) => Promise<boolean>
+}
+
+export type OmniboxMulticastHost = {
+  busy: boolean
+  text: string
+  files: File[]
+  picks: McPick[]
+  setBusy: (on: boolean) => void
+  setOpen: (on: boolean) => void
+  clear: () => void
+  clearError: () => void
+  restore: (text: string, files: File[]) => void
+  showError: (err: unknown) => void
+  load: () => Promise<McChunk>
+}
+
+/* SPL-6756: busy is set before the chunk loads. The chunk is the dynamic
+   import the caller passes as load. A failed load, or a send that throws,
+   puts the typed text back and reports the error. A second call while busy
+   does nothing. sendNow returning false is the dialog still holding the
+   text, not a lost send. */
+export async function runOmniboxMulticast(h: OmniboxMulticastHost): Promise<void> {
+  if (h.busy) return
+  h.setBusy(true)
+  h.clearError()
+  try {
+    const mc = await h.load()
+    h.setOpen(true)
+    if (await mc.sendNow(h.picks, h.text, h.files)) h.clear()
+  } catch (err) {
+    h.showError(err)
+    h.restore(h.text, h.files)
+  } finally {
+    h.setBusy(false)
+    h.setOpen(false)
+  }
+}
+</script>
+
 <script setup lang="ts">
 import MessageComposer from '@/components/MessageComposer.vue'
 import ThemeToggle from '@/components/ThemeToggle.vue'
@@ -238,18 +282,30 @@ const topicSelect = useTopicSelectStore()
 const multicastOn = Boolean((api as { canMulticastCheck?: () => boolean }).canMulticastCheck?.())
 const multicastN = computed(() => (multicastOn && topicSelect.count >= 2 ? topicSelect.count : 0))
 const multicastOpen = ref(false)
+/* SPL-6756: the chunk loads after the busy guard, inside the handler.
+   A failed load used to reject outside the try, after the composer had
+   cleared the box on emit, so the text was gone and a second press
+   passed the guard. The handler puts the text back and shows the
+   send error, as onSend does. */
 async function sendMulticast(text: string, files: File[]) {
-  if (topicSelect.busy) return
-  const { useMulticastSend } = await import('~/composables/useMulticastSend')
-  const mc = useMulticastSend()
-  topicSelect.busy = true
-  multicastOpen.value = true
-  try {
-    if (await mc.sendNow([...topicSelect.picks], text, files)) topicSelect.clear()
-  } finally {
-    topicSelect.busy = false
-    multicastOpen.value = false
-  }
+  await runOmniboxMulticast({
+    busy: topicSelect.busy,
+    text,
+    files,
+    picks: [...topicSelect.picks],
+    setBusy: (on: boolean) => { topicSelect.busy = on },
+    setOpen: (on: boolean) => { multicastOpen.value = on },
+    clear: () => topicSelect.clear(),
+    clearError: () => { sendError.value = null },
+    restore: (body: string, picked: File[]) => { composer.value?.restore(body, picked) },
+    showError: (err: unknown) => {
+      sendError.value = { key: sendFailureKey(err), err, text, files }
+    },
+    load: async () => {
+      const { useMulticastSend } = await import('~/composables/useMulticastSend')
+      return useMulticastSend()
+    },
+  })
 }
 const busy = computed(() => (multicastN.value ? topicSelect.busy : Boolean(omnibox.target && omnibox.target.busy && omnibox.target.busy())))
 

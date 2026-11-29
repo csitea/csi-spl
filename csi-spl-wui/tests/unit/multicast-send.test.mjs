@@ -366,7 +366,7 @@ describe('the client and the dialog', () => {
     const top = read('src/components/TopBar.vue')
     assert.match(top, /topicSelect\.count >= 2 \? topicSelect\.count : 0/)
     assert.match(top, /if \(multicastN\.value && !parent\) return sendMulticast\(text, files \|\| \[\]\)/)
-    assert.match(top, /mc\.sendNow\(\[\.\.\.topicSelect\.picks\], text, files\)\) topicSelect\.clear\(\)/)
+    assert.match(top, /if \(await mc\.sendNow\(h\.picks, h\.text, h\.files\)\) h\.clear\(\)/)
     assert.match(top, /:multicast="multicastN"/)
     assert.doesNotMatch(top, /^import .*useMulticastSend/m, 'the flow loads on the first multicast (027)')
     assert.match(read('src/composables/useComposerTarget.ts'), /mcN\.value \? 'multicast\.send' : composerSendKey/)

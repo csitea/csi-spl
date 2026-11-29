@@ -112,7 +112,9 @@ func TestBoxDuBucketsHardlinksSymlinksAndBoundary(t *testing.T) {
 		t.Errorf("-x: %s lies on another device and was counted: %v", other, got)
 	}
 	one, two := got[filepath.Join(m, "a/one")], got[filepath.Join(m, "a/two")]
-	if one != two || one < 64 {
+	// a symlink's own block counts, as in du (ext4 gives a long target 4 KiB,
+	// tmpfs none): bound each bucket below its double count, not one == two
+	if one < 64 || one >= 64+256 || two < 64 || two >= 2*64 {
 		t.Errorf("hardlink counted twice or symlink followed: a/one %d KiB (a symlink), a/two %d KiB (a hardlink pair)", one, two)
 	}
 	if res.unvisited != 0 || res.unreadable != 0 {

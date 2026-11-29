@@ -2928,7 +2928,7 @@
     "ready_detail_pin_other_key": "box-wui ir piesprausts atslēgai, kas nepieder šim centrmezglam.",
     "ready_detail_pin_signed": "Dalībnieka ieraksts ir parakstīts, box-wui ir piesprausts šī centra atslēgai",
     "ready_detail_pin_no_post": "box-wui ir piesprausts šī centra atslēgai, jaunākajās tēmās nav neviena dalībnieka ieraksta",
-    "ready_detail_no_env_sig": "Šī centra veikals nevar nolasīt ziņas env_sig",
+    "ready_detail_no_env_sig": "Šī centra datu krātuve nevar nolasīt ziņas env_sig",
     "ready_detail_empty_env_sig": "Dalībnieka ieraksts tiek saglabāts ar tukšu env_sig",
     "ready_detail_no_desk_box": "Nav norādīta neviena autoparka galda kaste, tāpēc šajā darba vietā nav sēdvietu.",
     "ready_detail_no_member_post": "jaunākajās tēmās nav neviena dalībnieka ieraksta",

@@ -2928,7 +2928,7 @@
     "ready_detail_pin_other_key": "box-wui är fäst vid en nyckel som inte tillhör den här hubben",
     "ready_detail_pin_signed": "ett medlemsinlägg är signerat, box-wui är fäst vid denna hubbs nyckel",
     "ready_detail_pin_no_post": "box-wui är fäst vid denna hubbs nyckel, inga medlemsinlägg i de senaste ämnena",
-    "ready_detail_no_env_sig": "den här hubbens butik kan inte läsa ett inläggs env_sig",
+    "ready_detail_no_env_sig": "den här hubbens datalagring kan inte läsa ett inläggs env_sig",
     "ready_detail_empty_env_sig": "ett medlemsinlägg lagras med en tom env_sig",
     "ready_detail_no_desk_box": "Ingen Fleet Desk-låda finns listad, så det finns inget som rymmer denna arbetsyta",
     "ready_detail_no_member_post": "inga medlemsinlägg i de senaste ämnena",

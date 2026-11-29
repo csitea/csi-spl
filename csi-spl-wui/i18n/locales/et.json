@@ -2928,7 +2928,7 @@
     "ready_detail_pin_other_key": "box-wui on kinnitatud võtmele, mis ei ole selle keskuse oma.",
     "ready_detail_pin_signed": "Liikme postitus on allkirjastatud, box-wui on selle keskuse võtmega kinnitatud",
     "ready_detail_pin_no_post": "box-wui on selle keskuse võtme külge kinnitatud, uusimates teemades pole liikme postitusi",
-    "ready_detail_no_env_sig": "Selle keskuse pood ei saa lugeda postituse env_sig-i",
+    "ready_detail_no_env_sig": "Selle keskuse andmehoidla ei saa lugeda postituse env_sig-i",
     "ready_detail_empty_env_sig": "liikme postitus salvestatakse tühja env_sig-iga",
     "ready_detail_no_desk_box": "Ühtegi lauaboksi pole loendis, seega pole sellesse tööruumi istekohti",
     "ready_detail_no_member_post": "uusimates teemades pole liikme postitusi",

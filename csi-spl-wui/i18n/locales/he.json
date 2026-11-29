@@ -2928,7 +2928,7 @@
     "ready_detail_pin_other_key": "box-wui מוצמד למפתח שאינו של רכזת זו",
     "ready_detail_pin_signed": "פוסט של חבר חתום, box-wui מוצמד למפתח של רכז זה",
     "ready_detail_pin_no_post": "box-wui מוצמד למפתח של המרכז הזה, אין פוסטים של חברים בנושאים החדשים ביותר",
-    "ready_detail_no_env_sig": "החנות של המרכז הזה לא יכולה לקרוא את env_sig של פוסט",
+    "ready_detail_no_env_sig": "אחסון הנתונים של המרכז הזה לא יכול לקרוא את env_sig של פוסט",
     "ready_detail_empty_env_sig": "פוסט של חבר מאוחסן עם env_sig ריק",
     "ready_detail_no_desk_box": "לא מופיעה קופסת שולחן עבודה של צי, כך שאין מקום לסביבת עבודה זו",
     "ready_detail_no_member_post": "אין פוסט של חבר בנושאים החדשים ביותר",

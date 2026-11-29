@@ -1,0 +1,190 @@
+{
+ "v": 1,
+ "engine": "gct",
+ "run_id": "20261129T120505Z-5aa52b89",
+ "created_at": "2026-11-29T12:05:05Z",
+ "api": "Cloud Translation v3 translateText",
+ "project": "csi-spl-dev",
+ "identity": "project-sa",
+ "base": "8ea07844267f10a90ebeeddc8ccccb62e92b1099",
+ "base_sha": "8ea07844267f10a90ebeeddc8ccccb62e92b1099",
+ "files": [
+  "csi-spl-wui/i18n/locales/bg.json",
+  "csi-spl-wui/i18n/locales/el.json",
+  "csi-spl-wui/i18n/locales/es.json",
+  "csi-spl-wui/i18n/locales/et.json",
+  "csi-spl-wui/i18n/locales/fi.json",
+  "csi-spl-wui/i18n/locales/he.json",
+  "csi-spl-wui/i18n/locales/lv.json",
+  "csi-spl-wui/i18n/locales/mk.json",
+  "csi-spl-wui/i18n/locales/pl.json",
+  "csi-spl-wui/i18n/locales/ro.json",
+  "csi-spl-wui/i18n/locales/sk.json",
+  "csi-spl-wui/i18n/locales/sr.json",
+  "csi-spl-wui/i18n/locales/sv.json",
+  "csi-spl-wui/i18n/locales/uk.json"
+ ],
+ "judge": "reference = fresh en -> lang translation; match = equal after NFC, casefold, whitespace collapse, trailing punctuation dropped; placeholder = the {tokens} differ from en (a failure)",
+ "rows": [
+  {
+   "file": "csi-spl-wui/i18n/locales/bg.json",
+   "lang": "bg",
+   "key": "operator.ready_detail_no_env_sig",
+   "why": "changed",
+   "en": "this hub's store cannot read a post's env_sig",
+   "text": "Хранилището за данни на този хъб не може да прочете env_sig на публикацията",
+   "reference": "Магазинът на този хъб не може да прочете env_sig на публикацията",
+   "back": "This hub's datastore cannot read the publication's env_sig.",
+   "mark": "differs"
+  },
+  {
+   "file": "csi-spl-wui/i18n/locales/el.json",
+   "lang": "el",
+   "key": "operator.ready_detail_no_env_sig",
+   "why": "changed",
+   "en": "this hub's store cannot read a post's env_sig",
+   "text": "Το αποθετήριο δεδομένων αυτού του κόμβου δεν μπορεί να διαβάσει το env_sig μιας ανάρτησης",
+   "reference": "Το κατάστημα αυτού του κόμβου δεν μπορεί να διαβάσει το env_sig μιας ανάρτησης",
+   "back": "This node's data repository cannot read the env_sig of a post.",
+   "mark": "differs"
+  },
+  {
+   "file": "csi-spl-wui/i18n/locales/es.json",
+   "lang": "es",
+   "key": "operator.ready_detail_no_env_sig",
+   "why": "changed",
+   "en": "this hub's store cannot read a post's env_sig",
+   "text": "El repositorio de datos de este hub no puede leer el env_sig de una publicación.",
+   "reference": "La tienda de este hub no puede leer el env_sig de una publicación.",
+   "back": "This hub's data repository cannot read the env_sig of a publication.",
+   "mark": "differs"
+  },
+  {
+   "file": "csi-spl-wui/i18n/locales/et.json",
+   "lang": "et",
+   "key": "operator.ready_detail_no_env_sig",
+   "why": "changed",
+   "en": "this hub's store cannot read a post's env_sig",
+   "text": "Selle keskuse andmehoidla ei saa lugeda postituse env_sig-i",
+   "reference": "Selle keskuse pood ei saa lugeda postituse env_sig-i",
+   "back": "This hub's datastore cannot read the env_sig of the post.",
+   "mark": "differs"
+  },
+  {
+   "file": "csi-spl-wui/i18n/locales/fi.json",
+   "lang": "fi",
+   "key": "operator.ready_detail_no_env_sig",
+   "why": "changed",
+   "en": "this hub's store cannot read a post's env_sig",
+   "text": "Tämän hubin tietovarasto ei voi lukea viestin env_sig-arvoa.",
+   "reference": "Tämän hubin kauppa ei voi lukea viestin env_sig-arvoa.",
+   "back": "The data store for this hub cannot read the env_sig value of the message.",
+   "mark": "differs"
+  },
+  {
+   "file": "csi-spl-wui/i18n/locales/he.json",
+   "lang": "he",
+   "key": "operator.ready_detail_no_env_sig",
+   "why": "changed",
+   "en": "this hub's store cannot read a post's env_sig",
+   "text": "אחסון הנתונים של המרכז הזה לא יכול לקרוא את env_sig של פוסט",
+   "reference": "החנות של המרכז הזה לא יכולה לקרוא את env_sig של פוסט",
+   "back": "This center's data storage cannot read the env_sig of a post.",
+   "mark": "differs"
+  },
+  {
+   "file": "csi-spl-wui/i18n/locales/lv.json",
+   "lang": "lv",
+   "key": "operator.ready_detail_no_env_sig",
+   "why": "changed",
+   "en": "this hub's store cannot read a post's env_sig",
+   "text": "Šī centra datu krātuve nevar nolasīt ziņas env_sig",
+   "reference": "Šī centra veikals nevar nolasīt ziņas env_sig",
+   "back": "This hub datastore cannot read messages env_sig",
+   "mark": "differs"
+  },
+  {
+   "file": "csi-spl-wui/i18n/locales/mk.json",
+   "lang": "mk",
+   "key": "operator.ready_detail_no_env_sig",
+   "why": "changed",
+   "en": "this hub's store cannot read a post's env_sig",
+   "text": "Складиштето на податоци на овој центар не може да го прочита env_sig на објавата",
+   "reference": "Продавницата на овој центар не може да го прочита env_sig на објавата",
+   "back": "This hub's datastore cannot read the env_sig of the post.",
+   "mark": "differs"
+  },
+  {
+   "file": "csi-spl-wui/i18n/locales/pl.json",
+   "lang": "pl",
+   "key": "operator.ready_detail_no_env_sig",
+   "why": "changed",
+   "en": "this hub's store cannot read a post's env_sig",
+   "text": "repozytorium danych tego huba nie może odczytać env_sig posta",
+   "reference": "sklep tego huba nie może odczytać env_sig posta",
+   "back": "This hub's data repository cannot read the post's env_sig",
+   "mark": "differs"
+  },
+  {
+   "file": "csi-spl-wui/i18n/locales/ro.json",
+   "lang": "ro",
+   "key": "operator.ready_detail_no_env_sig",
+   "why": "changed",
+   "en": "this hub's store cannot read a post's env_sig",
+   "text": "depozitul de date al acestui hub nu poate citi env_sig al unei postări",
+   "reference": "magazinul acestui hub nu poate citi semnătura env_sign a unei postări",
+   "back": "this hub's datastore cannot read the env_sig of a post",
+   "mark": "differs"
+  },
+  {
+   "file": "csi-spl-wui/i18n/locales/sk.json",
+   "lang": "sk",
+   "key": "operator.ready_detail_no_env_sig",
+   "why": "changed",
+   "en": "this hub's store cannot read a post's env_sig",
+   "text": "Úložisko údajov tohto centra nedokáže prečítať env_sig príspevku.",
+   "reference": "Obchod tohto centra nedokáže prečítať env_sig príspevku.",
+   "back": "This hub's data store cannot read the env_sig of the post.",
+   "mark": "differs"
+  },
+  {
+   "file": "csi-spl-wui/i18n/locales/sr.json",
+   "lang": "sr",
+   "key": "operator.ready_detail_no_env_sig",
+   "why": "changed",
+   "en": "this hub's store cannot read a post's env_sig",
+   "text": "Складиште података овог чворишта не може да прочита env_sig објаве",
+   "reference": "Продавница овог чворишта не може да прочита env_sig објаве",
+   "back": "This hub's datastore cannot read the env_sig announcements.",
+   "mark": "differs"
+  },
+  {
+   "file": "csi-spl-wui/i18n/locales/sv.json",
+   "lang": "sv",
+   "key": "operator.ready_detail_no_env_sig",
+   "why": "changed",
+   "en": "this hub's store cannot read a post's env_sig",
+   "text": "den här hubbens datalagring kan inte läsa ett inläggs env_sig",
+   "reference": "den här hubbens butik kan inte läsa ett inläggs env_sig",
+   "back": "this hub's data storage cannot read a post's env_sig",
+   "mark": "differs"
+  },
+  {
+   "file": "csi-spl-wui/i18n/locales/uk.json",
+   "lang": "uk",
+   "key": "operator.ready_detail_no_env_sig",
+   "why": "changed",
+   "en": "this hub's store cannot read a post's env_sig",
+   "text": "Сховище даних цього хаба не може прочитати env_sig публікації",
+   "reference": "Магазин цього хабу не може прочитати env_sig публікації",
+   "back": "This hub's datastore cannot read the publication's env_sig",
+   "mark": "differs"
+  }
+ ],
+ "summary": {
+  "match": 0,
+  "differs": 14,
+  "placeholder": 0,
+  "rows": 14
+ }
+}

@@ -2928,7 +2928,7 @@
     "ready_detail_pin_other_key": "box-wui está vinculado a una clave que no es la de este hub.",
     "ready_detail_pin_signed": "Una publicación de miembro está firmada, box-wui está fijado a la clave de este hub",
     "ready_detail_pin_no_post": "box-wui está anclado a la clave de este hub, ningún miembro publica en los temas más recientes.",
-    "ready_detail_no_env_sig": "La tienda de este hub no puede leer el env_sig de una publicación.",
+    "ready_detail_no_env_sig": "El repositorio de datos de este hub no puede leer el env_sig de una publicación.",
     "ready_detail_empty_env_sig": "Una publicación de miembro se almacena con un env_sig vacío.",
     "ready_detail_no_desk_box": "No aparece ninguna caja de escritorio de flota, por lo que no hay nada que ocupe este espacio de trabajo.",
     "ready_detail_no_member_post": "Ningún miembro ha publicado nada en los temas más recientes.",

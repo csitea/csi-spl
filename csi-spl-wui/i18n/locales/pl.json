@@ -2928,7 +2928,7 @@
     "ready_detail_pin_other_key": "box-wui jest przypięty do klucza, który nie jest kluczem tego huba",
     "ready_detail_pin_signed": "post członka jest podpisany, box-wui jest przypięty do klucza tego huba",
     "ready_detail_pin_no_post": "box-wui jest przypięty do klucza tego huba, żaden członek nie opublikował posta w najnowszych tematach",
-    "ready_detail_no_env_sig": "sklep tego huba nie może odczytać env_sig posta",
+    "ready_detail_no_env_sig": "repozytorium danych tego huba nie może odczytać env_sig posta",
     "ready_detail_empty_env_sig": "wpis członka jest przechowywany z pustym env_sig",
     "ready_detail_no_desk_box": "nie ma na liście żadnego stanowiska flotowego, więc nie ma miejsca na tę przestrzeń roboczą",
     "ready_detail_no_member_post": "brak postów członków w najnowszych tematach",

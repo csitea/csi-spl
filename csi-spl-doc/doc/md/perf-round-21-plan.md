@@ -1,5 +1,7 @@
 # Perf round 21 (p21) - first-load bytes - plan (2 rows, v0.2)
 
+> Generated from qto doc `84ed4a9a-94f7-49b6-84bf-8b47712f40d8`; edit it there. Workspace `system`. This file is its export: `cd csi-spl-orc && ./run -a do_spl_doctree_export_md` rewrites it.
+
 Epic: SPL-2402  
 Spec: csi-spl-doc/specs/027-spool-performance  
 Class: refactor  
@@ -42,6 +44,7 @@ commands and outputs: [perf-round-21/editor.md](perf-round-21/editor.md).
 
 <a id="p21-how-to-read"></a>
 
+<a id="ws-doc-5116d459-e5e8-4733-8ff2-1ce28638c731"></a>
 ## 1. How to read this
 
 - A row is one logical change made by one lane, subject
@@ -71,6 +74,7 @@ commands and outputs: [perf-round-21/editor.md](perf-round-21/editor.md).
 
 <a id="p21-inputs"></a>
 
+<a id="ws-doc-47248dd0-b958-45fc-b20d-c6c8dd84a791"></a>
 ## 2. Where the rows come from
 
 | input | finding | here |
@@ -86,6 +90,7 @@ commands and outputs: [perf-round-21/editor.md](perf-round-21/editor.md).
 
 <a id="p21-rows"></a>
 
+<a id="ws-doc-a406f87b-d269-4a36-bded-aaf5da1a514a"></a>
 ## 3. The rows
 
 In priority order: gain per cost, highest first.
@@ -97,6 +102,7 @@ In priority order: gain per cost, highest first.
 
 <a id="p21-batches"></a>
 
+<a id="ws-doc-671a2286-6dae-4feb-ae2d-f64dbe936c94"></a>
 ### 3.1 Batches and disjoint files (R1)
 
 - **Batch 1**: row 02, on its own 7 files: `error-journal-format.mjs`,
@@ -118,6 +124,7 @@ In priority order: gain per cost, highest first.
 
 <a id="p21-r3"></a>
 
+<a id="ws-doc-93f39327-45e8-4e51-b4d6-3b2ee5ddb66f"></a>
 ### 3.2 Off every live lane, every queued row and every open round row (R3)
 
 Read on 2026-11-29, each with its time:
@@ -160,6 +167,7 @@ Read on 2026-11-29, each with its time:
 
 <a id="p21-per-row"></a>
 
+<a id="ws-doc-d140ca30-e175-4e64-8273-11140a42b13f"></a>
 ## 4. Per row: what the lane does
 
 - **Every row**: read editor 2 and 3 first; generate parent and head on the
@@ -182,6 +190,7 @@ Read on 2026-11-29, each with its time:
 
 <a id="p21-panel"></a>
 
+<a id="ws-doc-aeda1daa-ed7e-48c7-82bf-56a0d2f117c5"></a>
 ## 5. Panel and reviewers (R7)
 
 - **Plan panel (rulebook 3.2)**: editor c-222 (claude), and one grok seat
@@ -198,6 +207,7 @@ Read on 2026-11-29, each with its time:
 
 <a id="p21-left-out"></a>
 
+<a id="ws-doc-df6dbacd-ce03-4b1f-8fe8-f1e6f0828d03"></a>
 ## 6. Left out, measured or not measurable here
 
 | candidate | why not a row | measurement |
@@ -215,6 +225,7 @@ Read on 2026-11-29, each with its time:
 
 <a id="p21-counts"></a>
 
+<a id="ws-doc-5b2e2234-f964-4973-976e-2511c7325ffd"></a>
 ## 7. Counts
 
 - Rows: 2 (rulebook 5.1: aim at 2, at most 3).
@@ -225,6 +236,7 @@ Read on 2026-11-29, each with its time:
 
 <a id="p21-changes"></a>
 
+<a id="ws-doc-88ca9b0d-9fdd-4343-bd35-9fb44e28c2d4"></a>
 ## 8. Changes
 
 Qto (rulebook 4.5): this file is imported once into the `system` workspace with
@@ -247,6 +259,7 @@ folds the rows' `ci_initial_gzip_kb` readings into spec 027's
 
 <a id="p21-consensus"></a>
 
+<a id="ws-doc-277ce008-ef81-4c04-a270-ed435045a60d"></a>
 ## 9. Consensus
 
 | seat | vendor | plan sha | verdict |

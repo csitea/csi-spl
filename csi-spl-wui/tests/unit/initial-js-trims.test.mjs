@@ -107,3 +107,72 @@ describe('the phone stack out of the live initial JS (stale-login plugin)', () =
     assert.match(code, /\.useMobileStack\(\)\.guardStaleLogin\(\)/)
   })
 })
+
+describe('send, select and multicast check in the lazy half (p21-01)', () => {
+  // ci_initial_gzip_kb: the three bodies (and parseMention's import, uuid)
+  // left the entry chunk; the first post or select of a tab waits once for
+  // the lazy chunk, as every P3-30 writer does.
+  const MOVED = ['sendMessage', 'topicSelect', 'multicastCheck']
+  const stubs = [...client.match(/const LAZY_METHODS = \[([\s\S]*?)\]/)[1].matchAll(/'(\w+)'/g)].map((m) => m[1])
+  // The eager client's own methods. A new one fails here until it is listed
+  // or made lazy (LAZY_METHODS + lazySpoolMethods).
+  const EAGER = [
+    'bindIssuesMock', 'canMulticastCheck', 'canTopicSelect', 'fileUrl', 'getTopic', 'guessDoor', 'hasToken',
+    'healthz', 'listChannels', 'listMessages', 'listRoster', 'listTopics', 'me', 'mockChannelOrder',
+    'noteTopicPriority', 'onTopicPriority', 'rosterView', 'search', 'searchOperators', 'setDoor',
+    'setRequester', 'setSender', 'setToken', 'setTopicPriority', 'topicPriorityOf',
+  ]
+
+  it('the three are stubs of the lazy half, their bodies are not in spool-client.mjs', () => {
+    for (const name of MOVED) {
+      assert.ok(stubs.includes(name), `${name} in LAZY_METHODS`)
+      assert.equal(typeof lazySpoolMethods[name], 'function', `${name} in lazySpoolMethods`)
+    }
+    for (const frag of ['mockSendMessage', 'mockTopicSelect', 'mockMulticastCheck', "type: 'topic_select'", "type: 'multicast_check'", 'parseMention', 'function uuid']) {
+      assert.ok(!client.includes(frag), `${frag} must not be in spool-client.mjs`)
+    }
+  })
+
+  it('the eager client\'s own methods equal the pinned list', () => {
+    const c = createSpoolClient({ mock: false, base: 'https://hub.invalid' })
+    const own = Object.entries(Object.getOwnPropertyDescriptors(c))
+      .filter(([k, d]) => typeof d.value === 'function' && !stubs.includes(k)).map(([k]) => k).sort()
+    assert.deepEqual(own, EAGER)
+  })
+
+  it('canTopicSelect / canMulticastCheck stay synchronous and follow setRequester', () => {
+    const c = createSpoolClient({ mock: false, base: 'https://hub.invalid' })
+    assert.equal(c.canTopicSelect(), false)
+    assert.equal(c.canMulticastCheck(), false)
+    c.setRequester(async () => ({}))
+    assert.equal(c.canTopicSelect(), true)
+    assert.equal(c.canMulticastCheck(), true)
+    assert.equal(createSpoolClient({ mock: true }).canTopicSelect(), true)
+  })
+
+  it('live: send and the two requests go through the stubs to the socket, frames unchanged', async () => {
+    const sent = []
+    const asked = []
+    const c = createSpoolClient({ mock: false, base: 'https://hub.invalid', sender: async (f) => { sent.push(f); return { msg_id: 'm1', cursor: 7, received_at: '2026-11-29T00:00:00Z' } } })
+    await assert.rejects(c.topicSelect({ req_id: 'r0' }), (e) => e.token === 'no_socket')
+    c.setRequester(async (f) => { asked.push(f); return { type: 'answer', req_id: f.req_id } })
+    const row = await c.sendMessage({ channel: 'general', text: '@c-001 hi', task_id: 't1', mc_id: 'mc' })
+    assert.deepEqual(sent, [{ task_id: 't1', kind: 'note', body: 'hi', files: [], mc_id: 'mc', to: 'c-001', channel: 'general' }])
+    assert.equal(row.msg_id, 'm1')
+    assert.equal(row.cursor, 7)
+    await c.topicSelect({ req_id: 'r1', action: 'move', task_ids: ['t1'], patterns: ['x*'] })
+    await c.multicastCheck({ req_id: 'r2', task_ids: ['t1'], body: 'b' })
+    assert.deepEqual(asked, [
+      { type: 'topic_select', req_id: 'r1', action: 'move', task_ids: ['t1'], patterns: ['x*'] },
+      { type: 'multicast_check', req_id: 'r2', task_ids: ['t1'], files: [], body: 'b' },
+    ])
+  })
+
+  it('two lazy calls in a row keep their order (both await the one loadLazy promise)', async () => {
+    const order = []
+    const c = createSpoolClient({ mock: false, base: 'https://hub.invalid', sender: async (f) => { order.push(`send:${f.task_id}`); return {} } })
+    c.setRequester(async (f) => { order.push(`${f.type}:${f.req_id}`); return {} })
+    await Promise.all([c.topicSelect({ req_id: 'a' }), c.sendMessage({ channel: 'g', text: 'x', task_id: 'b' }), c.multicastCheck({ req_id: 'c' })])
+    assert.deepEqual(order, ['topic_select:a', 'send:b', 'multicast_check:c'])
+  })
+})

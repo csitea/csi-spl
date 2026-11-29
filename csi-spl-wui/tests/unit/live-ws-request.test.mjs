@@ -138,11 +138,16 @@ describe('live-ws request half (spec 186 M12)', () => {
 describe('spool-client live: topic_select and multicast_check reach the hub over the request half (M12)', () => {
   it('a live client with the socket as its requester sends topic_select on the socket and returns the hub answer', async () => {
     const { c, ws, last } = openClient()
-    const api = createSpoolClient({ fetchFn: async () => { throw new Error('no fetch') }, mock: false })
+    const fetched = []
+    const api = createSpoolClient({ fetchFn: async (u) => { fetched.push(String(u)); throw new Error('no fetch') }, mock: false })
     api.setRequester((frame) => c.request(frame))
     assert.equal(api.canTopicSelect(), true)
     const p = api.topicSelect({ req_id: REQ, action: 'multicast', patterns: ['^ops'] })
+    // p21-01: topicSelect is a lazy-half stub, so the frame leaves once that
+    // chunk has loaded; wait for it on the SOCKET, bounded (1 s), no fixed sleep.
+    for (const end = Date.now() + 1000; last().type !== 'topic_select' && Date.now() < end;) await new Promise((r) => setImmediate(r))
     assert.equal(last().type, 'topic_select')
+    assert.deepEqual(fetched, [], 'topic_select never goes over HTTP')
     assert.equal(last().req_id, REQ)
     ws.recv({ type: 'topic_selected', req_id: REQ, ok: true, topics: [{ task_id: 't9' }] })
     assert.deepEqual((await p).topics, [{ task_id: 't9' }])

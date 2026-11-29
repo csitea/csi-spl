@@ -1,6 +1,5 @@
 import { noteError } from '../composables/errorJournal.mjs'
 import { isAbortError } from '../composables/apiHealth.mjs'
-import { parseMention } from './channel-feed-core.mjs'
 import { dmPointerRows } from './dm-pointer.mjs'
 import {
   channelReadQuery,
@@ -162,16 +161,11 @@ const LAZY_METHODS = [
   'channelWorkspaceMovePlan',
   'channelWorkspaceMoveConfirm',
   'channelMoveStatus',
+  /* p21-01: the composer's send and the select / multicast dry runs */
+  'sendMessage',
+  'topicSelect',
+  'multicastCheck',
 ]
-
-function uuid() {
-  if (typeof crypto !== 'undefined' && crypto.randomUUID) return crypto.randomUUID()
-  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
-    const r = (Math.random() * 16) | 0
-    const v = c === 'x' ? r : (r & 0x3) | 0x8
-    return v.toString(16)
-  })
-}
 
 export async function sha256Hex(buf) {
   const d = await globalThis.crypto.subtle.digest('SHA-256', buf)
@@ -359,7 +353,7 @@ export function createSpoolClient({
   const api = sessionMethods({ tenant, mock, root, configError }, conn, live)
   const prio = topicPriorities(mock, mk, live)
   Object.assign(api, topicList(mock, mk, live, prio.note), topicReads(mock, mk, conn, live, prio.note), prio.methods, feedReads(api, mock, mk),
-    shellReads(mock, mk, live), sendMethods(mock, mk, conn), selectMethods(mock, mk, conn), fileMethods(root))
+    shellReads(mock, mk, live), selectMethods(mock, conn), fileMethods(root))
   api.bindIssuesMock = mk.bindIssuesMock
   /* SPL-2115: uploadFile / downloadFile (lazy half) read these */
   Object.assign(mk, { live, root, configError, conn, hubFetch })
@@ -942,97 +936,20 @@ function shellReads(mock, mk, live) {
   }
 }
 
-/** Send over the WUI socket (wui-live-ws §4). */
-function sendMethods(mock, mk, conn) {
-  return {
-    /**
-     * Post into a channel (`channel`), a DM (`peer`, no channel) or an existing
-     * topic (`task_id`); a new post starts a new task. `parent_task_id` links a
-     * CHILD task (channels-v1 §0), it does not topic a reply. Live: one
-     * wui-live-ws §4 `send` frame via the injected sender; resolves with the
-     * flat message plus the ack's cursor / received_at.
-     */
-    async sendMessage({ channel, peer, text, task_id, parent_task_id, is_parent, files, from, msg_id, mc_id } = {}) {
-      const parsed = parseMention(text)
-      const peerId = peer ? String(peer).split('@')[0] : ''
-      const to = peer ? peerId : parsed.to
-      /* specs/058: the DM peer's box, or the one a leading @ID@box named */
-      const toBox = peer ? (String(peer).includes('@') ? String(peer).split('@')[1] : undefined) : parsed.toBox
-      const kind = 'note' /* owner 2026-09-26 (topic 1a9a8a84): a person's post is a note; re-type it from the card's kind badge */
-      const body = peer ? String(text || '') : parsed.body
-      if (mock) return (await mk.answers()).mockSendMessage(mk.state, { channel, task_id, parent_task_id, is_parent, files, msg_id, mc_id, to, toBox, kind, body }, uuid)
-      const { send } = conn
-      if (typeof send !== 'function') {
-        throw Object.assign(new Error('live send needs the WUI socket (setSender)'), { status: 0, token: 'no_socket' })
-      }
-      const frame = { task_id: task_id || uuid(), kind, body, files: files || [] }
-      if (msg_id) frame.msg_id = msg_id
-      /* spec 186 7.1.1: one copy of a multicast; the same mc_id on every copy */
-      if (mc_id) frame.mc_id = String(mc_id)
-      if (to && to !== '@channel') frame.to = to
-      // specs/058: a DM peer is <ID>@<box>; the box pins the route, because the
-      // reserved ids CLE-001..003 run on every box (a bare id would be ambiguous_to_box).
-      if (frame.to && toBox) frame.to_box = toBox
-      if (channel) frame.channel = String(channel)
-      if (parent_task_id) frame.parent_task_id = String(parent_task_id)
-      if (is_parent === 0 || is_parent === 1) frame.is_parent = is_parent
-      const ack = (await send(frame)) || {}
-      return {
-        v: 1,
-        msg_id: ack.msg_id || msg_id || '',
-        task_id: ack.task_id || frame.task_id,
-        ts: ack.received_at || new Date().toISOString(),
-        from: from || '',
-        from_box: 'box-wui',
-        to: frame.to || 'ALL-0',
-        to_box: 'box-wui',
-        kind,
-        body,
-        files: frame.files,
-        channel: frame.channel || null,
-        parent_task_id: frame.parent_task_id || null,
-        ...(frame.is_parent === 0 || frame.is_parent === 1 ? { is_parent: frame.is_parent } : {}),
-        cursor: ack.cursor,
-        received_at: ack.received_at,
-      }
-    },
-  }
-}
-
 /**
- * Spec 186 7.1.2 (row M3): the select phase's resolver. `topic_select`
- * names the ticked task ids and the title patterns exactly as typed; the hub
- * alone trims, compiles (RE2) and matches them and answers `topic_selected`
- * with the explicit topics. The WUI never evaluates a pattern (4.2). The mock
- * resolves the frame in its own code (spool-client-mock.mjs), standing in for
- * the hub; live, the socket's request half answers it (setRequester).
+ * Spec 186 7.1.2 (row M3): can the select phase run? Synchronous, read by
+ * components before they offer it. topicSelect and multicastCheck
+ * themselves are in the lazy half (p21-01).
  */
-function selectMethods(mock, mk, conn) {
+function selectMethods(mock, conn) {
   return {
     /** Select by title can be offered: the mock answers topic_select itself; live needs the socket's request half (setRequester) */
     canTopicSelect() {
       return Boolean(mock) || typeof conn.request === 'function'
     },
-    async topicSelect({ req_id, action, task_ids = [], patterns = [] } = {}) {
-      const frame = { type: 'topic_select', req_id: String(req_id || uuid()), action: String(action || ''), task_ids: [...task_ids], patterns: [...patterns] }
-      if (mock) return (await mk.answers()).mockTopicSelect(mk.state, frame)
-      if (typeof conn.request !== 'function') {
-        throw Object.assign(new Error('topic_select needs the WUI socket (setRequester)'), { status: 0, token: 'no_socket' })
-      }
-      return conn.request(frame)
-    },
     /** spec 186 M11: the Multicast dialog's check can run (the mock answers it; live needs the request half) */
     canMulticastCheck() {
       return Boolean(mock) || typeof conn.request === 'function'
-    },
-    /** spec 186 7.1.2: `multicast_check`, the dry run of one copy per task id; answers `multicast_checked` (never a pattern) */
-    async multicastCheck({ req_id, task_ids = [], files = [], body = '' } = {}) {
-      const frame = { type: 'multicast_check', req_id: String(req_id || uuid()), task_ids: [...task_ids], files: [...files], body: String(body) }
-      if (mock) return (await mk.answers()).mockMulticastCheck(mk.state, frame)
-      if (typeof conn.request !== 'function') {
-        throw Object.assign(new Error('multicast_check needs the WUI socket (setRequester)'), { status: 0, token: 'no_socket' })
-      }
-      return conn.request(frame)
     },
   }
 }

@@ -86,6 +86,15 @@ the sourcemap maps to the named source lines from the built entry chunk and
 gzips the rest (`-9`). It leaves dangling names and adds no lazy stubs, so it
 bounds a cut; it is not a build. Lines are of `e55f43e7e`.
 
+Its control is Python `gzip.compress(level 9)` of the box build's entry
+`BVBDG2y9.js` (286,410 B raw, with its `sourceMappingURL` line): 97,796 B.
+CI's entry `CtTrtbun.js` reads 97,705 B with `gzip -9c`, 97,774 with Python
+level 9 and 97,962 with node's `zlib.gzipSync` (level 6, what
+`perf-budget.py` uses, as KiB = bytes / 1024). Re-run at 14:3xZ on the same
+build, `python3 cut.py BVBDG2y9.js <ranges>`: control 97,796 -> 97,796;
+row 01's three bodies 97,796 -> 97,221 (-575); row 02's half 97,796 -> 97,377
+(-419). Only the differences are used: about -0.56 and -0.41 KB.
+
 | cut from the entry chunk | raw B | gzip B |
 |---|---|---|
 | none (control) | 0 | 0 |
@@ -232,21 +241,17 @@ last changed in `c81086c16` (2026-10-16) and `useLiveFeedThreadEnds.ts` in
 
 ## 8. Seat state (for a restart of this seat)
 
-At the rotation of 14:15Z, 2026-11-29 (unchanged since 13:19Z but for
-the panel seat):
+At 14:4xZ, 2026-11-29:
 
-- Plan v0.1 is commit `ea91beb289391f5578694574097d7b3a64f3452e`, pushed to
-  `review/c002-perf-round-21-planner` (12:57:53Z, `PUSHED`, 1 try). That
-  sha was named to the dispatch holder (c-002, task `dispatch-perf-r21`,
-  msg `62517c19`, 12:58:30Z) for the grok panel seat. Not on master.
-- The holder queued the grok panel seat (ask `34be71a6`), placed as
-  g-270 (holder note `e496879d`); it reports its verdict to this seat and
-  the holder on task `dispatch-perf-r21`. No verdict yet at 14:15Z.
-- This state commit is NOT pushed, so the review branch head stays the
-  named sha. Push it with the next plan version.
-- Waiting for: the grok seat's verdict on `ea91beb28`, then its review line
-  through `do_spl_review_line_check` (rc 0) and the holder's confirmation
-  before the plan lands on master (`PUSH_BRANCH` unset), then the Qto import
+- Plan v0.1 `ea91beb289391f5578694574097d7b3a64f3452e` got grok g-270's
+  FAIL (msg `cd060d51`; W1 must fix, N1 to N5); the holder sent it back
+  (msg `0b7042b3`, task `d72ac41d-3726-5587-94c9-4e5a164b3357`).
+- Plan v0.2 fixes W1 and N1 to N5 (plan section 8). Its sha is the head of
+  `review/c002-perf-round-21-planner` once pushed, named to the holder on
+  task `d72ac41d-3726-5587-94c9-4e5a164b3357`; g-270 re-reviews it.
+- Waiting for: g-270's verdict on v0.2, then its review line through
+  `do_spl_review_line_check` (rc 0) and the holder's confirmation before
+  the plan lands on master (`PUSH_BRANCH` unset), then the Qto import
   (`do_spl_doctree_import_md`, `QTO_FS=repo`, `TENANT_ID=t1`).
 - Row 01 is batch 2: it waits for SPL-5028 V2 (`review/c003-spl5028-s158-v2-operator-readiness-row-grok`) to land or end.
 - After the rows land, this seat writes the close record (with

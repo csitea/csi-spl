@@ -3,14 +3,18 @@
 # @description The drift check (spec 158 R6, section 7.3, rows T15 and T16,
 # @description SPL-5034): every workspace stays on the baseline
 # @description (spl_workspace_baseline, section 7.1 items 1-5, plus the
-# @description box-wui pin of 10.6 and the host of 10.5). One read-only
+# @description box-wui pin of 10.6 and the host of 10.5). That list drives
+# @description the run: an item is checked only while it is on the list, its
+# @description <who acts> column says whether this box repairs its own row,
+# @description and an item on the list with no check here is itself reported
+# @description (item baseline). One read-only
 # @description operator-scope query reads the facts: each workspace that is
 # @description not suspended or archived, the fleet desk boxes and their live
 # @description pins, the role seats' roster rows, their missing channel
 # @description memberships, the open tenant_hosts rows and each fleet desk
 # @description box's host report. Test workspaces (spl_test_workspace, the
-# @description sweep's rule) and `system` (no fleet seats, 10.6 item 4) are
-# @description left out. Each row off the baseline is either
+# @description sweep's rule) are left out; `system` is exempt from the
+# @description box-wui pin only (10.6 item 4). Each row off the baseline is either
 # @description   repaired - this box's own pin (do_spl_desk_fleet_seat, needs
 # @description              TENANT_ID), a role seat live here and missing from
 # @description              a roster (do_spl_desk_up), or this box's missing
@@ -22,12 +26,14 @@
 # @description              WORKSPACE_DRIFT_REALERT seconds while it stays
 # @description              (memory: <spool root>/dispatch/workspace-drift.state)
 # @description The check never flips fleet_seating (the backfill's job, row
-# @description T12) and never touches another box. Item 5 (T16, measured on
+# @description T12) and never restarts or re-seats a desk on another box; the
+# @description channel repair is the dispatch subscribe spec 7.3 names, which
+# @description subscribes the role seats of every fleet box. Item 5 (T16, measured on
 # @description dev 2026-11-29, spec 7.1: each of 10 host reports held the
 # @description .version floor its spool was built with, not the minted
 # @description release) accepts the floor on origin/master and the newest
-# @description release on origin/master. Item 4 is checked only once
-# @description do_spl_dispatch_tenants exists (row S5). In fleet mode only
+# @description release on origin/master. Item 4 is checked only when
+# @description do_spl_dispatch_tenants exists, exits 0 and prints a workspace. In fleet mode only
 # @description the dispatch lease holder's machine sends; every box repairs
 # @description its own rows. Dry run unless DRY_RUN=0: the report and the plan,
 # @description nothing repaired, sent or written. The desk-reconcile cron runs it
@@ -190,30 +196,41 @@ spl_wsd_releases() {
 }
 
 # spl_wsd_dispatch <out>: the workspaces do_spl_dispatch_tenants prints, one
-# per line; rc 1 when that action is not on this tree yet (row S5).
+# per line; rc 1 when that action is absent, fails or prints nothing, so a
+# broken list never reports every workspace as missing (R7 N3).
 spl_wsd_dispatch() {
+  local out
   declare -F do_spl_dispatch_tenants >/dev/null || return 1
-  ( do_spl_dispatch_tenants ) 2>/dev/null | tr -s ' \t,' '\n\n\n' | awk 'NF' >"$1"
+  out="$( (do_spl_dispatch_tenants) 2>/dev/null)" || return 1
+  tr -s ' \t,' '\n\n\n' <<<"$out" | awk 'NF' >"$1"
+  [[ -s "$1" ]]
 }
 
 # spl_wsd_eval <facts> <tmp>: the rows off the baseline, sorted:
 #   <item> <workspace> <box or seat> <detail> <own: 1 this box repairs it>
 spl_wsd_eval() {
-  local facts="$1" tmp="$2" w skip="system" here rel
+  local facts="$1" tmp="$2" w skip="" here rel
   while read -r w; do spl_test_workspace "$w" && skip+=" $w"; done < <(awk -F'\t' '$1 == "ws" { print $2 }' "$facts")
   here="$(spl_desk_fleet_role_seats 2>/dev/null | tr '\n' ' ')"
   rel="$(spl_wsd_releases)"
+  spl_workspace_baseline >"$tmp/baseline" || return 1
   : >"$tmp/dispatch"
-  spl_wsd_dispatch "$tmp/dispatch" || { rm -f "$tmp/dispatch"; do_log "INFO item dispatch (7.1.4) not checked: do_spl_dispatch_tenants is not on this tree (row S5)" >&2; }
+  spl_wsd_dispatch "$tmp/dispatch" || { : >"$tmp/dispatch"; do_log "INFO item dispatch (7.1.4) not checked: do_spl_dispatch_tenants is absent, failed or printed nothing" >&2; }
   [[ -n "${rel// /}" ]] || do_log "WARN item spool_version (7.1.5) not checked: no .version or v-tag on origin/master" >&2
   awk -F'\t' -v OFS='\t' -v box="$WSD_BOX" -v ids="$(spl_wsd_role_seats | tr '\n' ' ')" -v here="$here" \
-    -v rel="$rel" -v skip="$skip" -v lim="${HOST_WAIT_LIMIT:-30}" -v dispf="$tmp/dispatch" -f <(spl_wsd_eval_awk) "$facts" | sort
+    -v rel="$rel" -v skip="$skip" -v lim="${HOST_WAIT_LIMIT:-30}" -v dispf="$tmp/dispatch" -v basef="$tmp/baseline" -f <(spl_wsd_eval_awk) "$facts" | sort
 }
 
 spl_wsd_eval_awk() {
   cat <<'AWK'
-function out(i, w, b, d, o) { print i, w, b, d, o }
-BEGIN { n = split(ids, I, " "); split(rel, R, " "); for (k in R) okv[R[k]] = 1
+# out: one row, only for an item on the list; "box" in its <who acts> column
+# lets this box repair its own row, anything else is reported.
+function out(i, w, b, d, o) { if (i in on) print i, w, b, d, (who[i] == "box" ? o : 0) }
+BEGIN { nk = split("fleet_seating notice pin seat channel dispatch spool_version wui_pin host", K, " ")
+  for (k = 1; k <= nk; k++) chk[K[k]] = 1
+  while ((getline l < basef) > 0) { split(l, a, "\t"); if (a[1] == "") continue; on[a[1]] = 1; who[a[1]] = a[3]
+    if (!(a[1] in chk)) print "baseline", "-", a[1], "item on spl_workspace_baseline with no check in do_spl_workspace_drift", 0 }
+  n = split(ids, I, " "); split(rel, R, " "); for (k in R) okv[R[k]] = 1
   split(skip, S, " "); for (k in S) sk[S[k]] = 1; split(here, H, " "); for (k in H) hr[H[k]] = 1
   while ((getline l < dispf) > 0) { dchk = 1; dp[l] = 1 } }
 $1 == "ws" && !($2 in sk) { W[++nw] = $2; fl[$2] = $3; no[$2] = $4; wp[$2] = $5 }
@@ -227,7 +244,7 @@ END {
   for (i = 1; i <= nw; i++) { w = W[i]
     if (fl[w] != "t") out("fleet_seating", w, "-", "fleet_seating is false", 0)
     if (no[w] != "t") out("notice", w, "-", "no #public notice", 0)
-    if (wp[w] != "t") out("wui_pin", w, "box-wui", "no live box-wui pin", 0)
+    if (wp[w] != "t" && w != "system") out("wui_pin", w, "box-wui", "no live box-wui pin", 0)
     if ((w in HS) && (HS[w] == "failed" || HA[w] >= lim)) out("host", w, "-", "tenant_hosts " HS[w] " since " HA[w] " min", 0)
     if (fl[w] != "t") continue
     if (dchk && !(w in dp)) out("dispatch", w, "-", "not printed by do_spl_dispatch_tenants", 0)

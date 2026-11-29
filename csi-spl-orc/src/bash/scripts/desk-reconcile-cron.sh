@@ -557,8 +557,9 @@ fi
 # the orchestrator, one blocker per run, from the lease holder's machine only.
 # After the fleet seat and the dispatch tick, so it judges what they left.
 # Ships OFF: it is switched on with the backfill (spec 158 section 8 item 3),
-# the owner's go. DESK_WORKSPACE_DRIFT=1 turns it on.
-if [ "${DESK_WORKSPACE_DRIFT:-0}" != 0 ]; then
+# the owner's go. Only DESK_WORKSPACE_DRIFT=1 turns it on; any other value,
+# "false" included, leaves it off.
+if [ "${DESK_WORKSPACE_DRIFT:-0}" = 1 ]; then
   ( cd "$ORC" && env ENV="$ENV_NAME" TENANT_ID="$TENANT" DRY_RUN=0 ./run -a do_spl_workspace_drift )
   wdrc=$?
   say "INFO do_spl_workspace_drift exit $wdrc"

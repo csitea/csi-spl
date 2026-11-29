@@ -21,8 +21,12 @@
 #   8. item 4: checked once do_spl_dispatch_tenants exists, else said so
 #   9. bad input is refused
 #  10. the baseline lists items 1-5 plus the pin and the host (spec 7.1)
-#  11. the desk-reconcile cron's drift step ships off; DESK_WORKSPACE_DRIFT=1
-#      runs it with DRY_RUN=0, after the dispatch tick
+#  11. the desk-reconcile cron's drift step ships off (unset, 0, false);
+#      only DESK_WORKSPACE_DRIFT=1 runs it with DRY_RUN=0, after the tick
+#  12. spl_workspace_baseline drives the run (R7 W1): an item off the list
+#      is not checked, a "report" item is never repaired, an item with no
+#      check is itself reported
+#  13. `system` is exempt from the box-wui pin only (10.6 item 4)
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -48,10 +52,10 @@ chmod +x "$T/send.sh"
 # facts on the baseline: two fleet workspaces, two fleet desk boxes
 tab() { local IFS=$'\t'; echo "$*"; }
 base() {
-  tab ws ws-a t t t; tab ws ws-b t t t; tab ws e2e f f f; tab ws system f f f
+  tab ws ws-a t t t; tab ws ws-b t t t; tab ws e2e f f f; tab ws system t t f
   tab fbox box-a; tab fbox box-b
   local w
-  for w in ws-a ws-b; do
+  for w in ws-a ws-b system; do
     tab pin "$w" box-a; tab pin "$w" box-b
     tab seat "$w" box-a c-001; tab seat "$w" box-a c-002; tab seat "$w" box-b g-003
   done
@@ -77,6 +81,8 @@ drift() {
     do_spl_desk_up() { echo "desk_up $TENANT_ID $DESK_BOX $DESK_AGENT $DESK_PIN_MODE op=$DESK_FLEET_OP_TENANT" >>"$REPAIR_LOG"; }
     do_spl_dispatch_subscribe() { echo "subscribe DRY_RUN=$DRY_RUN" >>"$REPAIR_LOG"; }
     [[ -n "${DT_LIST:-}" ]] && do_spl_dispatch_tenants() { echo "$DT_LIST"; }
+    [[ -n "${DT_FAIL:-}" ]] && do_spl_dispatch_tenants() { return 1; }
+    [[ -n "${BASELINE_FILE:-}" ]] && spl_workspace_baseline() { cat "$BASELINE_FILE"; }
     do_spl_workspace_drift'
 }
 sent() { grep -c '^TO c-001 blocker workspace-drift$' "$T/sent" 2>/dev/null || echo 0; }
@@ -172,11 +178,14 @@ rm -f "$T/sent.fail"
 # --- 8. item 4: do_spl_dispatch_tenants -------------------------------------------------------
 reset
 drift WORKSPACE_DRIFT_ROWS_FILE="$T/green" >"$T/o" 2>&1
-grep -q 'item dispatch (7.1.4) not checked: do_spl_dispatch_tenants is not on this tree' "$T/o" && grep -q '^none$' "$T/o" &&
+grep -q 'item dispatch (7.1.4) not checked: do_spl_dispatch_tenants is absent' "$T/o" && grep -q '^none$' "$T/o" &&
   pass "8. no do_spl_dispatch_tenants yet: item 4 says it is not checked" || fail "8. absent: $(cat "$T/o")"
 drift WORKSPACE_DRIFT_ROWS_FILE="$T/green" DT_LIST="ws-a op" >"$T/o" 2>&1
 grep -qxF '| dispatch | ws-b | - | not printed by do_spl_dispatch_tenants |' "$T/o" && ! grep -q '| dispatch | ws-a ' "$T/o" &&
   pass "8. with do_spl_dispatch_tenants: a workspace it does not print is reported" || fail "8. present: $(cat "$T/o")"
+drift WORKSPACE_DRIFT_ROWS_FILE="$T/green" DT_FAIL=1 >"$T/o" 2>&1
+grep -q 'not checked: do_spl_dispatch_tenants is absent, failed or printed nothing' "$T/o" && grep -q '^none$' "$T/o" &&
+  pass "8. do_spl_dispatch_tenants failing with no output: item 4 not checked, no workspace reported (R7 N3)" || fail "8. failed list: $(cat "$T/o")"
 
 # --- 9. bad input -----------------------------------------------------------------------------
 for bad in ENV=qa WORKSPACE_DRIFT_REALERT=0 HOST_WAIT_LIMIT=x DRY_RUN=2 DESK_BOX=Bad_Box; do
@@ -202,15 +211,40 @@ cron_drift() {
     eval "$block" ) >/dev/null 2>&1
   cat "$T/cron-calls"
 }
-[[ -n "$block" && -z "$(cron_drift unset)" && -z "$(cron_drift 0)" ]] &&
-  pass "11. the cron's drift step ships off: DESK_WORKSPACE_DRIFT unset or 0 runs nothing" ||
-  fail "11. cron drift step ran when off: unset='$(cron_drift unset)' 0='$(cron_drift 0)'"
+[[ -n "$block" && -z "$(cron_drift unset)" && -z "$(cron_drift 0)" && -z "$(cron_drift false)" ]] &&
+  pass "11. the cron's drift step ships off: DESK_WORKSPACE_DRIFT unset, 0 or false runs nothing" ||
+  fail "11. cron drift step ran when off: unset='$(cron_drift unset)' 0='$(cron_drift 0)' false='$(cron_drift false)'"
 [[ "$(cron_drift 1)" == "run -a do_spl_workspace_drift ENV=prd TENANT_ID=t1 DRY_RUN=0" ]] &&
   pass "11. DESK_WORKSPACE_DRIFT=1 runs do_spl_workspace_drift (DRY_RUN=0)" || fail "11. on: '$(cron_drift 1)'"
 drift_ln=$(grep -n 'run -a do_spl_workspace_drift' "$CRON" | sed -n '1s/:.*//p')
 tick_ln=$(grep -n 'run -a do_spl_dispatch_tick' "$CRON" | sed -n '1s/:.*//p')
 [[ -n "$drift_ln" && -n "$tick_ln" && "$drift_ln" -gt "$tick_ln" ]] &&
   pass "11. …after the dispatch tick, so it judges what the tick left" || fail "11. order: drift $drift_ln, tick $tick_ln"
+
+# --- 12. the baseline list drives the run (R7 W1) ---------------------------------------
+BL=$(bash -c "source '$PROJ_ROOT/src/bash/run/spl-workspace-baseline.func.sh'; spl_workspace_baseline")
+reset
+grep -v $'^host\t' <<<"$BL" >"$T/bl-nohost"
+drift DRY_RUN=0 TENANT_ID=op WORKSPACE_DRIFT_ROWS_FILE="$T/red" BASELINE_FILE="$T/bl-nohost" >"$T/o" 2>&1
+[[ "$(sent)" == 1 ]] && ! grep -q '^| host |' "$T/sent" && grep -q '^| pin | ws-b |' "$T/sent" &&
+  pass "12. host taken off the list: the stuck host is no longer checked, the other rows still are" || fail "12. no host: $(cat "$T/sent" 2>/dev/null)"
+reset
+awk -F'\t' -v OFS='\t' '$1 == "pin" { $3 = "report" } 1' <<<"$BL" >"$T/bl-pinreport"
+drift DRY_RUN=0 TENANT_ID=op WORKSPACE_DRIFT_ROWS_FILE="$T/red" BASELINE_FILE="$T/bl-pinreport" >"$T/o" 2>&1
+grep -qxF '| pin | ws-a | box-a | no live pin |' "$T/sent" 2>/dev/null && ! grep -q '^fleet_seat' "$T/repairs" && grep -qxF 'subscribe DRY_RUN=0' "$T/repairs" &&
+  pass "12. pin marked report on the list: this box's own pin is reported, not repaired" || fail "12. pin report: $(cat "$T/repairs" 2>/dev/null) $(cat "$T/o")"
+reset
+{ printf '%s\n' "$BL"; printf 'docs_bucket\t10.1\treport\tthe workspace Docs answers 200\n'; } >"$T/bl-new"
+drift DRY_RUN=0 TENANT_ID=op WORKSPACE_DRIFT_ROWS_FILE="$T/green" BASELINE_FILE="$T/bl-new" >"$T/o" 2>&1
+grep -qxF '| baseline | - | docs_bucket | item on spl_workspace_baseline with no check in do_spl_workspace_drift |' "$T/sent" 2>/dev/null &&
+  pass "12. an item added to the list with no check is reported on the next run" || fail "12. new item: $(cat "$T/o")"
+
+# --- 13. system: exempt from the box-wui pin only -------------------------------------------
+reset
+sed $'s/^ws\tsystem\tt\tt\tf$/ws\tsystem\tf\tt\tf/' "$T/green" >"$T/sys"
+drift WORKSPACE_DRIFT_ROWS_FILE="$T/sys" >"$T/o" 2>&1
+grep -qxF '| fleet_seating | system | - | fleet_seating is false |' "$T/o" && ! grep -q '| wui_pin | system ' "$T/o" &&
+  pass "13. system: no box-wui pin row, its other items checked (R7 N8)" || fail "13. system: $(cat "$T/o")"
 
 echo
 (( fails == 0 )) && { echo "ALL PASS"; exit 0; }

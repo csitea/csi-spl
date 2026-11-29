@@ -28,9 +28,13 @@
      field of the filter (TopicListControl.vue), and row 2's tick selects
      exactly the topics listed: all of them unfiltered, the filtered ones
      under a filter. The title filter lives while this header does.
-     A DM page has neither (Q8 CHN). -->
+     A DM page has neither (Q8 CHN).
+     SPL-6815 (owner HUM-10, t1 691423d1): on a phone the bar takes row 2's
+     place only, as the issues list's bar lies over its sort bar (SPL-3026):
+     both are one 44 px row, so the first tick moves nothing, and Back and
+     the channel name stay. -->
 <template>
-  <LazyTopicSelectBar v-if="selectOn && topicSelect.active" :phone="phone" />
+  <LazyTopicSelectBar v-if="selectOn && topicSelect.active && !phone" />
   <header v-else class="feed-header feed-header--pane" data-test="feed-header" :aria-label="t('pane.msgs')">
     <MobileBack />
     <span
@@ -55,12 +59,13 @@
       <span v-if="topicTitle" class="feed-header__topic-title">{{ topicTitle }}</span>
       <ArchivedBadge :at="archivedAt" :task-id="topicId" @unarchived="emit('unarchived')" />
     </span>
-    <div class="feed-header__row2" data-test="feed-header-row2">
+    <LazyTopicSelectBar v-if="barInRow" phone in-row />
+    <div v-else class="feed-header__row2" data-test="feed-header-row2">
       <span class="topic-list-slot"><LazyTopicListControl /></span>
       <input
         v-if="selectOn && topicSelect.shown.length"
         type="checkbox"
-        class="feed-header__select"
+        class="feed-header__select tap-check"
         data-test="topic-select-listed"
         :checked="false"
         :aria-label="t('topic_select.select_page')"
@@ -106,6 +111,8 @@ const route = useRoute()
 const selectOn = computed(() => /\/(?:channel\/[^/]+|lobby)\/?$/.test(route.path))
 const topicSelect = useTopicSelectStore()
 const phone = useMobileStack().isMobile
+/* SPL-6815: on a phone the selection bar is this header's row 2 */
+const barInRow = computed(() => selectOn.value && topicSelect.active && phone.value)
 /* SPL-6613: the filter's title field narrows the list while this header lives:
    resolved again on a new page (topics opened since), ended when it goes */
 const choice = useTopicListChoice()
@@ -141,11 +148,10 @@ onBeforeUnmount(() => {
   min-height: 18px;
 }
 /* spec 186, SPL-6613: the select tick sits after the filter and sort, as the bar's page box;
-   before the phone rule, which widens it to the tap width (R7 W1) */
+   on a phone it is the issues list's 44x44 box (main.css .tap-check, SPL-6815) */
 .feed-header__select { flex-shrink: 0; width: 18px; height: 18px; margin: 0; accent-color: var(--color-accent); cursor: pointer; }
 @media (max-width: 820px) {
   .feed-header__row2 { min-height: var(--tap); }
-  .feed-header__select { width: var(--tap, 44px); }
   .topic-list-slot {
     min-width: calc(2 * 35px + 2px);
     min-height: 32px;

@@ -198,7 +198,11 @@ once (**Multicast**).
   all N matching**, which adds every matching topic of that list (under a
   title filter, all the topics the title matches; in **Monitoring → Topics**,
   only your current workspace's rows). On a phone, the bar uses icon buttons
-  with tooltips and accessibility labels.
+  with tooltips and accessibility labels, as the issues list's selection bar
+  does: on a channel's topic list it takes the place of the header's second
+  row only, so the channel name and **Back** stay and the topics do not move
+  when you tick the first one; the line under it lies over the list. The
+  header's select tick and the bar's page checkbox are large touch targets.
 - **Multicast**: clicking **Multicast** in the selection bar opens the **Send
   to n topics** dialog (a full-screen sheet on a phone; **Back** closes it and
   keeps the selection). It lists the selected topics grouped by channel, each

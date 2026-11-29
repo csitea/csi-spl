@@ -16,15 +16,19 @@
      title while topics are ticked; a filter change keeps the selection
      (spec 186 4.1 step 1 item 3), and the page box then ticks what is
      listed (SPL-6613, holder GO dc0fa0cb).
-     Loaded lazily: nothing renders it until a topic is ticked. -->
+     Loaded lazily: nothing renders it until a topic is ticked.
+     SPL-6815 (owner HUM-10, t1 691423d1): `inRow` is the phone channel
+     header's row 2 (FeedHeader.vue): one 44 px row in that row's place, as
+     IssuesBulkBar lies over the issues sort bar, its notes hanging below
+     over the list, so neither the first tick nor a note moves the list. -->
 <template>
-  <header class="feed-header topic-select" role="toolbar" :aria-label="t('topic_select.label')" data-test="topic-select-bar" :data-count="store.count" :data-channels="store.channels">
+  <component :is="inRow ? 'div' : 'header'" class="topic-select" :class="inRow ? 'topic-select--row' : 'feed-header'" role="toolbar" :aria-label="t('topic_select.label')" data-test="topic-select-bar" :data-count="store.count" :data-channels="store.channels">
     <span v-if="channelPage" class="topic-select__list"><LazyTopicListControl /></span>
     <input
       v-if="store.shown.length"
       ref="boxEl"
       type="checkbox"
-      class="topic-select__box"
+      class="topic-select__box tap-check"
       data-test="topic-select-page"
       :checked="store.page === 'all'"
       :aria-label="t('topic_select.select_page')"
@@ -65,14 +69,15 @@
       </p>
     </div>
     <LazyMulticastDialog v-if="multicast.open.value && multicast.via.value === 'bar'" />
-  </header>
+  </component>
 </template>
 
 <script setup lang="ts">
 import { useTopicSelect } from '~/composables/useTopicSelect'
 import { useMulticastAction } from '~/composables/useMulticastSend'
 
-defineProps<{ phone?: boolean }>()
+/** inRow: the phone channel header's row 2 (SPL-6815), not a header of its own */
+defineProps<{ phone?: boolean, inRow?: boolean }>()
 const { t } = useI18n({ useScope: 'global' })
 const { store, runAction, canMatchAll, matchTotal, selectAllMatching, onKey } = useTopicSelect()
 /* spec 186 M11: Multicast joins the bar's actions (7.1.6); its dialog opens on the selection */
@@ -114,7 +119,9 @@ onBeforeUnmount(() => {
   .topic-select__n { flex: 1 1 auto; font-size: 0.8125rem; }
   .topic-select__acts { flex-wrap: nowrap; gap: 0; }
   .topic-select__btn { min-width: var(--tap, 44px); min-height: var(--tap, 44px); justify-content: center; padding: 0; }
-  .topic-select__box { width: var(--tap, 44px); height: 18px; }
   .topic-select__notes { padding: 0 10px 6px; }
+  /* SPL-6815: row 2 of the phone header (min-height --tap), as IssuesBulkBar on a phone */
+  .topic-select--row { position: relative; display: flex; align-items: center; flex: 0 0 100%; flex-wrap: nowrap; min-width: 0; height: var(--tap, 44px); }
+  .topic-select--row .topic-select__notes { position: absolute; inset-block-start: 100%; inset-inline: 0; z-index: 1; padding: 6px 12px; background: var(--color-selected); border-bottom: 1px solid var(--color-border); }
 }
 </style>

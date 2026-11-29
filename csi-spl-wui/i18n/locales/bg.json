@@ -1557,6 +1557,9 @@
     "col_level": "Ниво",
     "col_actor": "Инициирано от",
     "col_origin": "Произход",
+    "group_count": "Брой появи",
+    "group_first_seen": "Първа поява",
+    "group_person": "Засегнато лице",
     "log_forbidden": "Нямате достъп до този лог.",
     "level": {
       "info": "Информация",

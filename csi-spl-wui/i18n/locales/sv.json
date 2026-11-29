@@ -1557,6 +1557,9 @@
     "col_level": "Nivå",
     "col_actor": "Initierad av",
     "col_origin": "Ursprung",
+    "group_count": "Antal gånger",
+    "group_first_seen": "Först sedd",
+    "group_person": "Berörd person",
     "log_forbidden": "Du har inte åtkomst till den här loggen.",
     "level": {
       "info": "Notis",

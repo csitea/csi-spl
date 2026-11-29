@@ -1557,6 +1557,9 @@
     "col_level": "Poziom",
     "col_actor": "Zainicjowane przez",
     "col_origin": "Pochodzenie",
+    "group_count": "Liczba wystąpień",
+    "group_first_seen": "Pierwsze wystąpienie",
+    "group_person": "Osoba dotknięta",
     "log_forbidden": "Nie masz dostępu do tego dziennika.",
     "level": {
       "info": "Informacja",

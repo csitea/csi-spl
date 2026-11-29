@@ -1557,6 +1557,9 @@
     "col_level": "Niveau",
     "col_actor": "Geïnitieerd door",
     "col_origin": "Oorsprong",
+    "group_count": "Aantal keer gezien",
+    "group_first_seen": "Voor het eerst gezien",
+    "group_person": "Betrokken persoon",
     "log_forbidden": "U hebt geen toegang tot dit logboek.",
     "level": {
       "info": "Informatie",

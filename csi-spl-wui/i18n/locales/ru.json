@@ -1557,6 +1557,9 @@
     "col_level": "Уровень",
     "col_actor": "Инициатор",
     "col_origin": "Источник",
+    "group_count": "Число повторений",
+    "group_first_seen": "Впервые замечено",
+    "group_person": "Затронутое лицо",
     "log_forbidden": "У вас нет доступа к этому журналу.",
     "level": {
       "info": "Информация",

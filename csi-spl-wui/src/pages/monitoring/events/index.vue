@@ -34,7 +34,13 @@
      actor, message and origin; select and Delete selected work there too,
      Clear log stays Mine's. Origin links a topic, an issue or a message's
      topic (utils/event-origin.mjs); a Mine row's route links the same way
-     when it names a topic or an issue, a component is plain text. -->
+     when it names a topic or an issue, a component is plain text.
+
+     Spec 162 T5 (10.6, C42; SPL-6819): System adds an error group's columns,
+     the count with its fingerprint (8 hex, 16 on hover), first seen, the
+     person (HUM-<n>) and the issue link. A row that is no group
+     (logGroupOf: an error.* kind with a fingerprint) leaves them empty, and a
+     phone's card drops the empty ones. -->
 <template>
   <div class="monitoring-events" data-test="events-page">
     <!-- a desktop's Clear log sits in the Monitoring header row, top right,
@@ -169,6 +175,12 @@
               <td :data-label="t('events.col_actor')"><code dir="ltr">{{ r.actor }}</code></td>
               <td :data-label="t('events.col_message')" data-test="events-message">{{ r.message }}</td>
               <td :data-label="t('events.col_origin')" data-test="events-origin"><template v-if="logOrigin(r).ref"><NuxtLink v-if="logOrigin(r).to" :to="localePath(logOrigin(r).to)" :title="t('events.origin_kind.' + logOrigin(r).kind)" data-test="events-origin-link"><code dir="ltr">{{ logOrigin(r).ref }}</code></NuxtLink><code v-else dir="ltr" :title="t('events.origin_kind.' + logOrigin(r).kind)">{{ logOrigin(r).ref }}</code></template></td>
+              <template v-if="scope === 'system'">
+                <td :class="{ 'events-group--none': !grp(r) }" :data-label="t('events.group_count')" data-test="events-group-n"><span v-if="grp(r)" class="events-group"><span dir="ltr">{{ grp(r)?.n }}</span><code dir="ltr" class="events-group__fp" :title="grp(r)?.fingerprint" data-test="events-group-fp">{{ grp(r)?.fp8 }}</code></span></td>
+                <td :class="{ 'events-group--none': !grp(r) }" dir="ltr" :data-label="t('events.group_first_seen')" data-test="events-group-first"><time v-if="grp(r)?.first_at" :datetime="formatIsoTs(grp(r)?.first_at || '') || undefined" :title="formatIsoTs(grp(r)?.first_at || '') || undefined">{{ isoDateTimeOffset(grp(r)?.first_at || '') || grp(r)?.first_at }}</time></td>
+                <td :class="{ 'events-group--none': !grp(r)?.human_id }" :data-label="t('events.group_person')" data-test="events-group-person"><code v-if="grp(r)?.human_id" dir="ltr">{{ grp(r)?.human_id }}</code></td>
+                <td :class="{ 'events-group--none': !grp(r)?.issue_to }" :data-label="t('events.origin_kind.issue')" data-test="events-group-issue"><NuxtLink v-if="grp(r)?.issue_to" :to="localePath(grp(r)?.issue_to || '')" data-test="events-group-issue-link"><code dir="ltr">{{ grp(r)?.issue_key }}</code></NuxtLink></td>
+              </template>
             </tr>
           </tbody>
         </table>
@@ -236,11 +248,12 @@ import { scrollRowToTop } from '~/utils/pane-scroll.mjs'
 import { eventRowsOf } from '~/utils/event-rows.mjs'
 import { eventOrigin, mineOrigin } from '~/utils/event-origin.mjs'
 import {
-  LOG_COLUMNS,
   applyLogSheet,
   emptyLogFilters,
   emptyLogSort,
+  logColumnsOf,
   logFiltersActive,
+  logGroupOf,
   logKindKey,
   logLevelKey,
   logNextBefore,
@@ -309,7 +322,7 @@ const filters = ref<Record<string, string>>(emptyEventFilters())
 /* SPL-5276: the head and the phone's bar and sheets are the column sheet's
    (components/SheetHead.vue, SheetPhoneBar.vue), shared with Lanes */
 const phoneBar = ref<{ close: () => void } | null>(null)
-const sheetColumns = computed(() => (scope.value === 'mine' ? EVENT_COLUMNS : LOG_COLUMNS).map((c) => ({
+const sheetColumns = computed(() => (scope.value === 'mine' ? EVENT_COLUMNS : logColumnsOf(scope.value)).map((c) => ({
   col: c.col,
   cls: 'events-col-' + c.col,
   label: t(c.key),
@@ -363,6 +376,11 @@ function choiceLabel(col: string, v: string) {
 }
 function logOrigin(r: LogRow) {
   return eventOrigin(r.origin_kind, r.origin_ref)
+}
+/* spec 162 T5: each shown row's error group, read once per page view */
+const groups = computed(() => new Map(logView.value.map((r) => [r.id, logGroupOf(r)])))
+function grp(r: LogRow) {
+  return groups.value.get(r.id) || null
 }
 
 function onHeaderSort(col: string) {
@@ -671,6 +689,12 @@ watch(() => route.hash, () => revealEvent())
 .events-scope:focus-visible { outline: var(--focus-ring-w) solid var(--focus-ring); outline-offset: -2px; }
 .events-table tbody tr.events-row--warn td:nth-child(4) { color: var(--color-warn); font-weight: 600; }
 .events-table tbody tr.events-row--error td:nth-child(4) { color: var(--color-danger); font-weight: 600; }
+/* spec 162 T5: the group's narrow columns; the count over its fingerprint */
+.events-table :deep(th.events-col-n),
+.events-table :deep(th.events-col-person),
+.events-table :deep(th.events-col-issue) { width: 6.5rem; }
+.events-group { display: flex; flex-direction: column; min-width: 0; }
+.events-group__fp { color: var(--color-muted); }
 /* SPL-993: on a phone each event is a card - its label beside each value,
    the column headers (still in the DOM for readers) visually hidden - so six
    columns never squeeze into one letter per line or widen the page. */
@@ -714,5 +738,7 @@ watch(() => route.hash, () => revealEvent())
   .events-table td.events-check { width: auto; align-items: center; }
   .events-check__box { width: 24px; height: 24px; }
   .events-scope { min-height: var(--tap, 44px); }
+  /* a card shows only the group fields its row has */
+  .events-table td.events-group--none { display: none; }
 }
 </style>

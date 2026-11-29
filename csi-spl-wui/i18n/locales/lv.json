@@ -1557,6 +1557,9 @@
     "col_level": "Līmenis",
     "col_actor": "Uzsāka",
     "col_origin": "Izcelsme",
+    "group_count": "Reižu skaits",
+    "group_first_seen": "Pirmo reizi redzēts",
+    "group_person": "Skartā persona",
     "log_forbidden": "Jums nav piekļuves šim žurnālam.",
     "level": {
       "info": "Informācija",

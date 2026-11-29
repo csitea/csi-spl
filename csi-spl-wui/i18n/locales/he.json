@@ -1557,6 +1557,9 @@
     "col_level": "רמה",
     "col_actor": "יוזם",
     "col_origin": "מקור",
+    "group_count": "מספר הופעות",
+    "group_first_seen": "נראה לראשונה",
+    "group_person": "אדם מושפע",
     "log_forbidden": "אין לך גישה ליומן זה.",
     "level": {
       "info": "מידע",

@@ -1557,6 +1557,9 @@
     "col_level": "Lygis",
     "col_actor": "Inicijavo",
     "col_origin": "Kilmė",
+    "group_count": "Kiek kartų matyta",
+    "group_first_seen": "Pirmą kartą matyta",
+    "group_person": "Paveiktas asmuo",
     "log_forbidden": "Jūs neturite prieigos prie šio žurnalo.",
     "level": {
       "info": "Informacija",

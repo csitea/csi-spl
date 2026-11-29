@@ -1557,6 +1557,9 @@
     "col_level": "Ниво",
     "col_actor": "Иницирано од",
     "col_origin": "Потекло",
+    "group_count": "Број на појавувања",
+    "group_first_seen": "Прв пат видено",
+    "group_person": "Засегнато лице",
     "log_forbidden": "Немате пристап до овој дневник.",
     "level": {
       "info": "Информации",

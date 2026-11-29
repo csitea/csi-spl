@@ -1557,6 +1557,9 @@
     "col_level": "Úroveň",
     "col_actor": "Iniciované",
     "col_origin": "Pôvod",
+    "group_count": "Počet výskytov",
+    "group_first_seen": "Prvý výskyt",
+    "group_person": "Dotknutá osoba",
     "log_forbidden": "Nemáte prístup k tomuto protokolu.",
     "level": {
       "info": "Informácie",

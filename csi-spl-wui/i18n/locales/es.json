@@ -1557,6 +1557,9 @@
     "col_level": "Nivel",
     "col_actor": "Iniciado por",
     "col_origin": "Origen",
+    "group_count": "Veces visto",
+    "group_first_seen": "Visto por primera vez",
+    "group_person": "Persona afectada",
     "log_forbidden": "No tienes acceso a este registro.",
     "level": {
       "info": "Información",

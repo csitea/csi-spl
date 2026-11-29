@@ -1557,6 +1557,9 @@
     "col_level": "Nivel",
     "col_actor": "Inițiat de",
     "col_origin": "Origine",
+    "group_count": "Număr de apariții",
+    "group_first_seen": "Prima apariție",
+    "group_person": "Persoană afectată",
     "log_forbidden": "Nu aveți acces la acest jurnal.",
     "level": {
       "info": "Informaţii",

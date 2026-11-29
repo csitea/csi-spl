@@ -1557,6 +1557,9 @@
     "col_level": "Seviye",
     "col_actor": "Başlatan",
     "col_origin": "Köken",
+    "group_count": "Görülme sayısı",
+    "group_first_seen": "İlk görülme",
+    "group_person": "Etkilenen kişi",
     "log_forbidden": "Bu günlük dosyasına erişiminiz yok.",
     "level": {
       "info": "Bilgi",

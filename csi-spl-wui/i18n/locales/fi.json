@@ -1557,6 +1557,9 @@
     "col_level": "Taso",
     "col_actor": "Aloittaja",
     "col_origin": "Alkuperä",
+    "group_count": "Esiintymiskerrat",
+    "group_first_seen": "Ensimmäisen kerran nähty",
+    "group_person": "Vaikutuksen kohteena oleva henkilö",
     "log_forbidden": "Sinulla ei ole pääsyä tähän lokiin.",
     "level": {
       "info": "Tiedot",

@@ -1557,6 +1557,9 @@
     "col_level": "Tase",
     "col_actor": "Algataja",
     "col_origin": "Päritolu",
+    "group_count": "Kordade arv",
+    "group_first_seen": "Esmakordselt nähtud",
+    "group_person": "Mõjutatud isik",
     "log_forbidden": "Teil pole sellele logile juurdepääsu.",
     "level": {
       "info": "Teave",

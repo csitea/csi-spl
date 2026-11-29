@@ -14,6 +14,11 @@
 //     log.deleted row shows (spec 162 3.1)
 //   5 Mine: a /t/<uuid> route links the topic, /settings is plain text (C27)
 //   6 no sideways scroll on any of them
+//   7 spec 162 T5 (C42; SPL-6819): on System the error group row shows its
+//     count, fingerprint (16 hex on hover), first seen, the person and the
+//     issue link; the non-error rows show none of them, the failover row
+//     although the mock gives it group fields (on a phone those cells are
+//     not drawn). Red control: a page that reads the group fields on any row
 // The red controls of C26 and C27 are the unit ones
 // (tests/unit/event-log-scope.test.mjs, event-origin.test.mjs).
 //
@@ -129,6 +134,20 @@ const seen = (p) => p.evaluate(() => {
     clear: vis(document.querySelector('[data-test=events-clear]')),
     error: document.querySelector('[data-test=events-error]')?.textContent.trim() || '',
     sideways: se.scrollWidth - innerWidth,
+    /* spec 162 T5: each row's group cells, by row id */
+    groups: [...document.querySelectorAll('[data-test=events-row]')].map((tr) => {
+      const txt = (sel) => tr.querySelector(sel)?.textContent.trim() || ''
+      const shown = ['n', 'first', 'person', 'issue'].filter((c) => {
+        const td = tr.querySelector('[data-test=events-group-' + c + ']')
+        return td && td.textContent.trim() !== '' && vis(td)
+      })
+      return {
+        id: tr.id, kind: txt('[data-test=events-kind]'), n: txt('[data-test=events-group-n]'),
+        fp: tr.querySelector('[data-test=events-group-fp]')?.getAttribute('title') || '',
+        first: txt('[data-test=events-group-first]'), person: txt('[data-test=events-group-person]'),
+        issue: tr.querySelector('[data-test=events-group-issue-link]')?.getAttribute('href') || '', shown,
+      }
+    }),
   }
 })
 
@@ -186,6 +205,13 @@ async function operator(browser, base, vp, name, phone) {
     ok(`${name} 3: issue and topic origins link, a component one is text`,
       s.links.length === 2 && s.links.some((h) => h.includes('/issues?issue=SPL-12')) && s.links.some((h) => h.endsWith('/t/' + UUID)) && s.origins.includes('lease/main/orchestrator'), s)
     ok(`${name} 6: system, no sideways scroll`, s.sideways <= 0, s.sideways)
+    const g = s.groups.find((r) => r.id === '22') || {}
+    ok(`${name} 7: C42 the group row shows n, its fingerprint, first seen, the person and the issue link`,
+      g.n === '1003f9a0c1d' && g.fp === '3f9a0c1d2e4b5a6f' && g.first.startsWith('2026-11-18') && g.person === 'HUM-3'
+        && g.issue.includes('/issues?issue=SPL-77') && g.shown.length === 4, g)
+    const other = s.groups.filter((r) => r.id !== '22')
+    ok(`${name} 7: C42 a non-error row shows no group field, the failover row with group fields included`,
+      other.length === 2 && other.every((r) => !r.n && !r.fp && !r.first && !r.person && !r.issue && r.shown.length === 0), other)
     await tap(p, '[data-test=events-row-check]', phone)
     await sleep(300)
     await tap(p, '[data-test=events-bulk-delete]', phone)

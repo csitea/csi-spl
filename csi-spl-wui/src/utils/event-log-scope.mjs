@@ -13,6 +13,11 @@
 // (useOperatorPane().visible); with neither, no switch. The choice is the
 // URL's ?log=workspace|system (default Mine); a reader not allowed the one
 // asked falls back to Mine. The hub's 403 is the real gate.
+//
+// Spec 162 T5 (10.6, C42; SPL-6819): the System log adds an error group's
+// columns, count (with its fingerprint), first seen, the person and the
+// issue. Only a row of an error.* kind with a 16-hex fingerprint is a group
+// (logGroupOf); any other row shows none of them, whatever it carries.
 
 import {
   emptySheetFilters,
@@ -27,7 +32,8 @@ import {
 import { eventOrigin, eventOriginText } from './event-origin.mjs'
 
 /** @typedef {'mine' | 'workspace' | 'system'} LogScope */
-/** @typedef {{ id: number, at: string, kind: string, level: string, actor: string, message: string, origin_kind: string, origin_ref: string }} LogRow */
+/** @typedef {{ id: number, at: string, kind: string, level: string, actor: string, message: string, origin_kind: string, origin_ref: string, fingerprint?: unknown, first_at?: unknown, n?: unknown, issue_key?: unknown, human_id?: unknown }} LogRow */
+/** @typedef {{ fingerprint: string, fp8: string, n: number, first_at: string, human_id: string, issue_key: string, issue_to: string }} LogGroup */
 
 /**
  * The scopes this reader may open, in the switch's order. Only Mine = no
@@ -108,10 +114,54 @@ export const LOG_COLUMNS = [
   { col: 'origin', key: 'events.col_origin', kind: 'text' },
 ]
 
+/** An error group's columns, System only (10.6). The issue reuses the origin kind's word. */
+export const GROUP_COLUMNS = [
+  { col: 'n', key: 'events.group_count', kind: 'text', words: 'num' },
+  { col: 'first', key: 'events.group_first_seen', kind: 'text', words: 'date' },
+  { col: 'person', key: 'events.group_person', kind: 'text' },
+  { col: 'issue', key: 'events.origin_kind.issue', kind: 'text' },
+]
+
+/* sort and filter know every column; Workspace never offers the group ones */
+const SHEET_COLUMNS = [...LOG_COLUMNS, ...GROUP_COLUMNS]
+
+/** The columns a log shows: System adds the group's. */
+export function logColumnsOf(scope) {
+  return scope === 'system' ? SHEET_COLUMNS : LOG_COLUMNS
+}
+
+const FP_RE = /^[0-9a-f]{16}$/
+const HUM_RE = /^HUM-[0-9]+$/
+
+/**
+ * The error group of a row, or null. A group is a row of an error.* kind
+ * with a 16-hex fingerprint (spec 162 10.5); a person is shown only as
+ * HUM-<n>, an issue links only when its key is one.
+ * @param {LogRow | null | undefined} row
+ * @returns {LogGroup | null}
+ */
+export function logGroupOf(row) {
+  if (!row || !String(row.kind || '').startsWith('error.')) return null
+  const fp = String(row.fingerprint || '')
+  if (!FP_RE.test(fp)) return null
+  const n = Number(row.n)
+  const human = String(row.human_id || '')
+  const issue = eventOrigin('issue', String(row.issue_key || ''))
+  return {
+    fingerprint: fp,
+    fp8: fp.slice(0, 8),
+    n: Number.isInteger(n) && n >= 1 ? n : 1,
+    first_at: String(row.first_at || ''),
+    human_id: HUM_RE.test(human) ? human : '',
+    issue_key: issue.to ? issue.ref : '',
+    issue_to: issue.to,
+  }
+}
+
 /**
  * The `events` list of a Workspace or System page as rows. Anything not an
  * object, or with no positive id, is skipped; every field is coerced. Fields
- * beyond these (an error group's, spec 162 10.5) are kept for row T5.
+ * beyond these (an error group's, spec 162 10.5) are kept; logGroupOf reads them.
  * @param {unknown} data
  * @returns {LogRow[]}
  */
@@ -146,27 +196,42 @@ export function logNextBefore(data) {
   return Number.isInteger(n) && n > 0 ? n : 0
 }
 
-function instant(row) {
-  const n = Date.parse((row && row.at) || '')
+function msOf(raw) {
+  const n = Date.parse(raw || '')
   return Number.isFinite(n) ? n : 0
+}
+
+function instant(row) {
+  return msOf(row && row.at)
+}
+
+/* a group column's text: count with the fingerprint, so a filter finds either */
+function groupText(row, col) {
+  const g = logGroupOf(row)
+  if (!g) return ''
+  if (col === 'n') return g.n + ' ' + g.fingerprint
+  if (col === 'first') return g.first_at
+  return col === 'person' ? g.human_id : g.issue_key
 }
 
 function textOf(row, col) {
   if (!row) return ''
   if (col === 'origin') return eventOriginText(eventOrigin(row.origin_kind, row.origin_ref))
   if (col === 'when') return String(row.at || '')
+  if (GROUP_COLUMNS.some((c) => c.col === col)) return groupText(row, col)
   return String(row[col] || '')
 }
 
-/* When reads the time or its UTC day; a choice column is the raw value */
+/* When and First seen read the time or its UTC day; a choice column is the raw value */
 const LOG_CELLS = {
   textOf,
   choiceOf: (row, col) => String((row && row[col]) || ''),
   custom: (row, col, q) => {
-    if (col !== 'when') return undefined
-    const n = instant(row)
+    if (col !== 'when' && col !== 'first') return undefined
+    const raw = col === 'when' ? (row && row.at) : groupText(row, 'first')
+    const n = msOf(raw)
     const day = /^\d{4}-\d{2}-\d{2}$/.test(q) ? q : ''
-    return sheetTextHas(row && row.at, q.toLowerCase()) || (day !== '' && n > 0 && new Date(n).toISOString().slice(0, 10) === day)
+    return sheetTextHas(raw, q.toLowerCase()) || (day !== '' && n > 0 && new Date(n).toISOString().slice(0, 10) === day)
   },
 }
 
@@ -177,22 +242,22 @@ export function emptyLogSort() {
 
 /** @returns {Record<string, string>} */
 export function emptyLogFilters() {
-  return emptySheetFilters(LOG_COLUMNS)
+  return emptySheetFilters(SHEET_COLUMNS)
 }
 
 /** A header click: none → asc → desc → none. */
 export function nextLogSort(col, cur) {
-  return nextSheetSort(col, cur, LOG_COLUMNS)
+  return nextSheetSort(col, cur, SHEET_COLUMNS)
 }
 
 /** No column sorted still reads as When, newest first. */
 export function logSortLabel(sort) {
-  return sheetSortLabel(sort, LOG_COLUMNS, { colKey: 'events.col_when', dirKey: 'issues_mobile.dir_date_desc' })
+  return sheetSortLabel(sort, SHEET_COLUMNS, { colKey: 'events.col_when', dirKey: 'issues_mobile.dir_date_desc' })
 }
 
 /** True when any filter of the two logs' columns has text. */
 export function logFiltersActive(filters) {
-  return sheetFiltersActive(filters, LOG_COLUMNS)
+  return sheetFiltersActive(filters, SHEET_COLUMNS)
 }
 
 /** The distinct values of a choice column on the rows held. */
@@ -202,6 +267,8 @@ export function logPresentValues(rows, col) {
 
 function cmpPrimary(a, b, col) {
   if (col === 'when') return instant(a) - instant(b)
+  if (col === 'n') return (logGroupOf(a)?.n || 0) - (logGroupOf(b)?.n || 0)
+  if (col === 'first') return msOf(groupText(a, 'first')) - msOf(groupText(b, 'first'))
   return textOf(a, col).localeCompare(textOf(b, col), undefined, { sensitivity: 'base' })
 }
 
@@ -214,7 +281,7 @@ function cmpPrimary(a, b, col) {
 export function applyLogSheet(rows, opts = {}) {
   const on = logFiltersActive(opts.filters)
   const list = (Array.isArray(rows) ? rows : []).filter((r) => !on || (opts.pinId && String(r.id) === String(opts.pinId))
-    || sheetRowMatches(r, opts.filters, LOG_COLUMNS, LOG_CELLS))
+    || sheetRowMatches(r, opts.filters, SHEET_COLUMNS, LOG_CELLS))
   const col = opts.sort && opts.sort.col
   const dir = opts.sort && opts.sort.dir
   const sign = dir === 'desc' ? -1 : 1
@@ -239,9 +306,12 @@ function mockSeed(scope) {
       row([12, '2026-11-20T09:05:00Z', 'box.join_token_minted', 'info', 'HUM-1', 'join token minted', 'component', 'boxes']),
     ]
   }
+  /* spec 162 T5 (C42): row 22 is an error group; row 23 carries group fields
+     the hub never sends on a non-error row, and the page must show none */
+  const group = { fingerprint: '3f9a0c1d2e4b5a6f', first_at: '2026-11-18T07:45:00Z', n: 100, issue_key: 'SPL-77', issue_n: 40, human_id: 'HUM-3' }
   return [
-    row([23, '2026-11-20T10:00:00Z', 'lease.failover', 'warn', 'c-002@box-b', 'orchestrator: c-001@box-a -> c-002@box-b (failover, silent 300s)', 'component', 'lease/main/orchestrator']),
-    row([22, '2026-11-20T09:30:00Z', 'error.http_server', 'error', 'hub', 'GET /v1/view/x answered 500', 'issue', 'SPL-12']),
+    { ...row([23, '2026-11-20T10:00:00Z', 'lease.failover', 'warn', 'c-002@box-b', 'orchestrator: c-001@box-a -> c-002@box-b (failover, silent 300s)', 'component', 'lease/main/orchestrator']), ...group, fingerprint: '0a1b2c3d4e5f6a7b' },
+    { ...row([22, '2026-11-20T09:30:00Z', 'error.http_server', 'error', 'hub', 'GET /v1/view/x answered 500', 'issue', 'SPL-12']), ...group },
     row([21, '2026-11-20T09:00:00Z', 'hub.started', 'info', 'hub', 'v6.7.0 rev mock instance 0a1b2c3d', 'topic', '0b4e7c1a-2d3f-4a5b-8c6d-7e8f9a0b1c2d']),
   ]
 }

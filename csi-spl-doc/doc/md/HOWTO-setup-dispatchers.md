@@ -44,8 +44,12 @@ Every placeholder below is one of these. Pick your own values.
 export ENV=prd CHECKOUT=/path/to/your/checkout DISPATCH_MASTER=CLE-002 DISPATCH_FAILOVER=CLE-003 DISPATCH_ORCH=CLE-001
 ```
 
-Optional: limit the workspaces (the default is every workspace with a pinned
-desk box on this machine, except the `e2e` probe workspace).
+Optional: limit the workspaces of the desk, subscription and check steps
+(the default is every workspace with a pinned desk box on this machine,
+except the `e2e` probe workspace). It does not limit the list in the
+dispatchers' briefs, which `do_spl_dispatch_tenants` prints (3.2);
+`DISPATCH_SKIP_TENANTS="<workspace>"` leaves a workspace out of that list
+and out of this default.
 
 ```bash
 export DISPATCH_TENANTS="<workspace-1> <workspace-2>"
@@ -93,6 +97,29 @@ The steps, in the order the action runs them:
 | `lease-loops` | starts the renew and watch loops when they are not running |
 | channel subscriptions | `do_spl_dispatch_subscribe`: every OD seat (orchestrator, master, failover) of every fleet box in every channel of every workspace (default channels included; owner 2026-10-03, SPEC-spool-fleet-roles.md 2.1). The hub delivers a web UI post to a channel's SUBSCRIBED agents and uses the fallback list only when none is online. An OD seat the workspace does not seat is reported `UNSEATED` (seat it with `do_spl_desk_up`). It reads the hub DB even in the dry run; `DISPATCH_SUBSCRIBE=0` skips it. Dead subscriptions (no live process) are reported as `DEAD`, never removed |
 | unanswered sweep | `do_spl_unanswered_sweep_install_cron`: one crontab line (`# csi-spl:unanswered-sweep`) running the unanswered-post sweep every 10 min, which sends the lease holder the topics in every workspace whose last message is a human's ([SPEC section 3.2](SPEC-spool-fleet-roles.md)). The dry run prints the crontab diff; `DISPATCH_SWEEP=0` skips it |
+
+The `brief` step renders each dispatcher's `{TENANTS}` as one command, never
+a list: `do_spl_dispatch_tenants --quiet`
+(`csi-spl-orc/src/bash/run/spl-dispatch-tenants.func.sh`), which the seat
+runs from its own worktree as the desk user. It prints the fleet's
+workspaces at the hub plus the workspaces with a pinned desk on this box,
+re-read on every call, so a workspace seated or created after the setup is
+in it with no re-setup. `DISPATCH_SKIP_TENANTS` leaves a workspace out of
+it.
+
+A live brief names the command only after the per-box re-render of steps 3
+(`brief`) and 5 (`settings`) together, so the desk-reply allow rules teach
+the same desk user as the brief: `ENV=<env> DISPATCH_STEPS="3 5" DRY_RUN=0
+./run -a do_spl_dispatch_setup` (without `DRY_RUN=0` it only prints), run as
+the user that owns the seats' `.claude/settings.local.json`, with
+`DISPATCH_DESK_USER=<desk user>`, and `DISPATCH_TENANTS=<the command's
+output>` when that user has no pinned desk. First fast-forward each seat's
+worktree to `origin/master` (clean, nothing ahead): a rotation does not move
+it, and a worktree without commit `2ccc2380a` has no such action ("NOT
+found"). Step 3 alone leaves the allow rules on the old desk user, and
+`do_spl_dispatch_check` reports a desk-reply GAP; after step 5 a session
+started earlier shows `relaunch` (3.3), and its next rotation loads the
+rules.
 
 <a id="ws-doc-ea361a55-e5a6-4f60-86ed-516f0005f2ca"></a>
 ### 3.3 Relaunch a session that started before its settings

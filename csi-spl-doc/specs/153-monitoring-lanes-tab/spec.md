@@ -2841,7 +2841,7 @@ section holds; 3.22.11 stays as the v1.x text.
   Q12 (SPL-6382, `fcbaa79fd`, `fba94269d`).
 - No `csi-spl-wui/src/pages/monitoring/queue/` and no
   `utils/monitoring-queue.mjs` exist; `pages/monitoring/` holds agents,
-  boxes, costs, events, file-streams, lanes and topics.
+  boxes, costs, events, file-streams, invoices, lanes, tokens and topics.
 - The ask routes exist: `PUT /v1/operator/fleet-asks/{ask_id}/priority`
   and `.../position` (`hub/fleet_ask_order.go:47-48`, Q2), and
   `GET /v1/operator/fleet-queue` (`hub/fleet_queue_view.go:73`, Q3).
@@ -2875,7 +2875,10 @@ and request must be setable via the ui" (msg `fdff1189`). What is left:
   admin only, as the route itself is). Its title says it sets this request
   only. A `not_allowed` row stays read only: the own PUT must not get round
   the archive policy that refused the discussion. The workspace route's
-  `operator_queue` rows stay read only (3.31);
+  `operator_queue` rows stay read only (3.31). This replaces, for
+  `no_discussion` and `other_workspace` only, the 3.31.3 line "a read-only
+  queued prio shows the number" and the read-only half of C165; 3.31 stays
+  as written, C184 holds the new behaviour;
 - a live lane's Prio cell becomes the chooser of 3.22.6 "On a lane": a lane
   with a discussion writes that topic's priority, one with only its own
   issue writes the issue's, a role seat or `BOX-n` row has none. New
@@ -2990,7 +2993,7 @@ is placed later lands after the earlier one.
 | Q4 | superseded by Q14, SPL-6740 `diss`, msg `3d965dcf` | - | - | C105-C107 dropped |
 | Q5 chooser on a request and a lane | open | `complex_coding` | Q14 | C114, C184, C185 |
 | Q6 drag | open | `complex_coding` | Q5 | C115 (page), C186 |
-| Q7 Plans as `planned` rows | open | `complex_coding` | Q6 | C108-C110, C187 |
+| Q7 Plans as `planned` rows | open | `complex_coding` | Q6 | C108-C110, C164 (guard on `planned` rows), C187 |
 | Q8b workspace readers | dropped, msg `3d965dcf` | - | - | - |
 | Q10 flow record | open, unchanged | `complex_coding` | Q3 (landed) | C123 |
 | Q11 the Flow block | open | `simple_coding` | Q10, Q7 | C124, C188 |

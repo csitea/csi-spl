@@ -689,9 +689,9 @@ Lane `c-593` (SPL-6152), rows B1 and H2. Where they differ from the text above:
 - **B1**: `SignGet` also returns an error. The GCS library writes
   `X-Goog-Expires` as the truncated whole seconds from its own clock read,
   so the signer asks for ttl + 0.5 s to get exactly 300. The cnf row
-  `hub.media.signed_url_host` and its Cloud Run env are not in this lane
-  (terraform-adjacent); until they land the hub signs on the client's own
-  endpoint, and W2's CSP needs that host.
+  `env.hub.media.signed_url_host` and its Cloud Run env
+  `SPOOL_HUB_MEDIA_SIGNED_URL_HOST` (step 030) landed in a separate lane
+  (SPL-6152, `2fd88c1d3`); W2's CSP reads the same host.
 - **B1, Dir**: the URL is a hub path (relative to the hub, no host), signed
   over the path, the expiry and both overrides with a per-process random key;
   `ServeSigned` adds `nosniff` and serves with `http.ServeContent`.

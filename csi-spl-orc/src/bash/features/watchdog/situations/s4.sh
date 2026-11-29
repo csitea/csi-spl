@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # S4 (spec 093 6.1): one tool call over its limit. The heartbeat is in-tool
 # and the call has run longer than its cap (wd_tool_cap: 15 min, Agent /
-# Monitor / Workflow 60 min, WebFetch / WebSearch 5 min). Not when the
+# Monitor / Workflow / grok's get_command_or_subagent_output 60 min,
+# WebFetch / WebSearch 5 min). Not when the
 # claude transcript shows no open tool_use: a PreToolUse whose PostToolUse
 # never came leaves an idle session in-tool (6.2, c-486 2026-10-07: one
 # with no tool_use, 3 s after a Stop, got an Escape into the idle prompt).

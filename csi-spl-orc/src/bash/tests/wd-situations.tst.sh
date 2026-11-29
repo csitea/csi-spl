@@ -21,7 +21,7 @@
 #      old: c-545 2026-10-08); controls: past the cap, no live harness, the
 #      pid of another session, idle, none
 #   2. the false positives of 6.2, each with its control: a 14 min Bash call,
-#      a 50 min Monitor, an in-tool heartbeat with no open tool_use in the
+#      a 50 min Monitor, a 16 min grok get_command_or_subagent_output, an in-tool heartbeat with no open tool_use in the
 #      transcript (c-486, idle after a Stop) and an interrupted call, an idle agent with an empty inbox, a stale stub on a
 #      seat, a long turn with a moving spinner, a stale login banner after
 #      /login, a lane that finished (its workdir gone)
@@ -418,6 +418,12 @@ ctx s4n; hb in-tool 0 "| .tool = \"Monitor\" | .tool_since = \"$(iso $((T0 - 370
 hit "6.2 control: a Monitor past its 60 min cap" s4
 ctx s4w; hb in-tool 0 "| .tool = \"WebFetch\" | .tool_since = \"$(iso $((T0 - 400)))\""
 hit "S4 a WebFetch over its 5 min cap" s4
+# grok's wait tool waits on a background job like Monitor (g-416 2026-11-29:
+# an 18 min wait on a pre-push was restarted as S4 at 16 min).
+ctx s4g; hb in-tool 0 "| .tool = \"get_command_or_subagent_output\" | .tool_since = \"$(iso $((T0 - 960)))\""
+nohit "6.2 a grok get_command_or_subagent_output 16 min long is a wait, not stuck" s4 g-900
+ctx s4gc; hb in-tool 0 "| .tool = \"get_command_or_subagent_output\" | .tool_since = \"$(iso $((T0 - 3660)))\""
+hit "6.2 control: a grok get_command_or_subagent_output past its 60 min cap" s4 g-900
 # m-801@sat 2026-10-11 (n=2, 10:37Z + 11:17Z): an idle vibe seat in its
 # deliberate self.sleep was restarted as S4 every 16 min; a sleep is idle, S1
 # still catches its unread mail

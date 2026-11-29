@@ -156,14 +156,16 @@ wd_last_turn() {
 
 # The S4 cap of <tool> in seconds: WD_TOOL_MAX ("Tool=sec,Tool=sec") first,
 # then the spec's defaults (Bash and anything else 15 min; Agent, Monitor,
-# Workflow 60 min; WebFetch, WebSearch 5 min).
+# Workflow and grok's get_command_or_subagent_output 60 min; WebFetch,
+# WebSearch 5 min). grok's wait tool is a bounded wait on a background job,
+# like Monitor (g-416 2026-11-29: an 18 min wait on a pre-push hit S4 at 16).
 wd_tool_cap() {
   local t="$1" kv
   for kv in ${WD_TOOL_MAX//,/ }; do
     [[ "${kv%%=*}" == "$t" && "${kv#*=}" =~ ^[0-9]+$ ]] && { echo "${kv#*=}"; return 0; }
   done
   case "$t" in
-    Agent|Task|Monitor|Workflow) echo 3600 ;;
+    Agent|Task|Monitor|Workflow|get_command_or_subagent_output) echo 3600 ;;
     WebFetch|WebSearch) echo 300 ;;
     *) echo 900 ;;
   esac

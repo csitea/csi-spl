@@ -8,7 +8,7 @@
  * uploaded there (C2); a picture keeps the images route, which the view shows.
  */
 import { nextTick, reactive, ref, type ComputedRef, type Ref } from 'vue'
-import { DOC_IMAGE_MAX, DOC_IMAGE_TYPES, DocTreeError, docMediaCheck, docMediaExecutable, type DocItem, type DocSession } from '~/components/workspace-docs/-doctree-api'
+import { DOC_IMAGE_MAX, DOC_IMAGE_TYPES, DocTreeError, docMediaCheck, docMediaExecutable, type DocItem, type DocMediaKind, type DocSession } from '~/components/workspace-docs/-doctree-api'
 import { imagePaths, picToken, setPicCaption } from '~/components/workspace-docs/-doc-pics'
 
 type Editor = { paraEditing: Set<string>, grow: (el: HTMLTextAreaElement) => void, textOf: (id: string) => HTMLTextAreaElement | null }
@@ -58,15 +58,20 @@ function withToken(value: string, start: number, end: number, token: string) {
   return { next: before + token + (post && !post.startsWith('\n') ? '\n' : '') + post, at: before.length }
 }
 
-/** The file's first bytes are an executable's (whatever type it says), or they cannot be read: refused with the
-    deny-list message, nothing sent (N1..N3 of the W1 N1 review, spec 190 "every kind"). */
-async function refusedHead(s: DocSession, file: File): Promise<boolean> {
-  let exe = true
+/** The file's first bytes are an executable's (whatever type it says) or cannot be read: refused with the deny-list
+    message. A script's `#!` in a picture, a video or an audio file is refused as the hub refuses it, a file whose
+    bytes are not the type it says (415 bad_image / bad_media); in a kind 'file' it is sent (spec 190 C3: the hub
+    stores it). Nothing is sent when refused (the W1 N1 review's N1..N3, and its review's W1 and N1, SPL-6152). */
+async function refusedHead(s: DocSession, file: File, kind: DocMediaKind): Promise<boolean> {
+  let key = 'ws_doctree.err_media_denied'
   try {
-    exe = docMediaExecutable(new Uint8Array(await file.slice(0, 4).arrayBuffer()))
-  } catch { /* an unreadable file is refused: exe stays true */ }
-  if (exe) s.error.value = 'ws_doctree.err_media_denied'
-  return exe
+    const head = new Uint8Array(await file.slice(0, 4).arrayBuffer())
+    if (docMediaExecutable(head)) key = 'ws_doctree.err_media_denied'
+    else if (docMediaExecutable(head, kind)) key = kind === 'image' ? 'ws_doctree.err_image' : 'ws_doctree.err_media_type'
+    else key = ''
+  } catch { /* an unreadable file is refused with the deny-list message */ }
+  if (key) s.error.value = key
+  return key !== ''
 }
 
 /** one image checked here as the hub checks it (its first bytes too), then uploaded: its hub path ('' = refused) */
@@ -75,7 +80,7 @@ async function upload(s: DocSession, busy: Ref<boolean>, file: File): Promise<st
     s.error.value = 'ws_doctree.err_image'
     return ''
   }
-  if (await refusedHead(s, file)) return ''
+  if (await refusedHead(s, file, 'image')) return ''
   busy.value = true
   try {
     const up = await s.run(() => s.client.uploadImage(s.doc, file))
@@ -103,7 +108,7 @@ async function uploadFile(s: DocSession, busy: Ref<boolean>, file: File): Promis
     return ''
   }
   if (c.kind === 'image') return upload(s, busy, file)
-  if (await refusedHead(s, file)) return ''
+  if (await refusedHead(s, file, c.kind)) return ''
   let refused = ''
   busy.value = true
   try {

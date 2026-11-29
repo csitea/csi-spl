@@ -28,9 +28,8 @@ export const DOC_MEDIA_MAX = 32 << 20
 /** the hub's default deny list (DefaultDocMediaDeny): refused by extension, case-folded */
 export const DOC_MEDIA_DENY = ['exe', 'msi', 'bat', 'cmd', 'com', 'scr', 'ps1', 'vbs', 'js', 'jar', 'apk', 'dmg', 'app', 'sh']
 
-/** the first bytes of a Windows PE, an ELF or a Mach-O binary (the hub's sniffExecutable), and a script's `#!`
-    (N1 of the W1 N1 review: a script labelled video/mp4 passes the type check, the hub then answers 415 bad_media) */
-const EXECUTABLE = ['#!', 'MZ', '\x7fELF', '\xfe\xed\xfa\xce', '\xfe\xed\xfa\xcf', '\xce\xfa\xed\xfe', '\xcf\xfa\xed\xfe', '\xca\xfe\xba\xbe']
+/** the first bytes of a Windows PE, an ELF or a Mach-O binary (the hub's sniffExecutable) */
+const EXECUTABLE = ['MZ', '\x7fELF', '\xfe\xed\xfa\xce', '\xfe\xed\xfa\xcf', '\xce\xfa\xed\xfe', '\xcf\xfa\xed\xfe', '\xca\xfe\xba\xbe']
 
 export type DocMediaFile = { name: string, type: string, size: number }
 
@@ -59,10 +58,12 @@ export function docMediaCheck(f: DocMediaFile): DocMediaCheck {
 
 /** an executable's magic number in the file's first bytes: the hub refuses it as kind 'file' whatever its name, as a
     video or audio file whose bytes are not the type it says (415 bad_media) and as a picture (415 bad_image), so the
-    editor refuses it for every kind, a picture too */
-export function docMediaExecutable(head: Uint8Array): boolean {
+    editor refuses it for every kind, a picture too. A script's `#!` is refused for a picture, a video or an audio
+    file only (their bytes are not the type they say, the hub answers 415): a kind 'file' is not sniffed for a type
+    and the hub's sniffExecutable has no `#!`, so a .py that starts with `#!` is stored (spec 190 C3, W1 N2 review). */
+export function docMediaExecutable(head: Uint8Array, kind: DocMediaKind = 'file'): boolean {
   const s = String.fromCharCode(...head.subarray(0, 4))
-  return EXECUTABLE.some((m) => s.startsWith(m))
+  return EXECUTABLE.some((m) => s.startsWith(m)) || (kind !== 'file' && s.startsWith('#!'))
 }
 
 /** the upload's query: a kind 'file' sends its name, from which the hub takes its extension */

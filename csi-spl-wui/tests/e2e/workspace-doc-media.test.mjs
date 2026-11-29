@@ -11,8 +11,9 @@
 // CONTROL: a 40 MiB file from the picker, a pasted .exe, an ELF named
 // .pdf or a PE labelled video/mp4 reaching the mock hub fails the test
 // (the editor must refuse them before any byte leaves, and say so). The W1 N1 review's follow-ups (N1..N3):
-// a `#!` script labelled video/mp4, a PE labelled image/png and a file whose
-// first bytes cannot be read are refused too. On origin/master before W1 the paste
+// a `#!` script labelled video/mp4 (the type message, as the hub's bad_media), a PE labelled image/png and a file whose
+// first bytes cannot be read are refused too; a `#!` .py as kind file is
+// sent (the hub stores it: kind file is not sniffed for a type). On origin/master before W1 the paste
 // and the drop take pictures only: no media token (FAIL).
 //
 //   BASE_URL=<generated bundle> node tests/e2e/workspace-doc-media.test.mjs
@@ -189,7 +190,7 @@ try {
   /* N1: a `#!` script labelled video/mp4 */
   const before1 = await errorText()
   await transfer('paste', 'run.mp4', 'video/mp4', '#!/bin/sh\necho hi\n')
-  await denied()
+  await p.waitForFunction(() => /not the type it says/.test(document.querySelector('[data-test=ws-docs-error]')?.textContent || ''), { timeout: STEP }).catch(() => null)
   const shErr = await errorText()
   await taken('Sentinel two.mp3', 5)
   /* N2: a PE labelled image/png (the picture path, which before checked the type only) */
@@ -202,12 +203,21 @@ try {
   const body4 = await bodyOf()
   ok('N3: a file whose first bytes cannot be read is refused with the deny-list message and not sent',
     before3 === '' && readErr.includes('not allowed') && !sent4.includes('unreadable.mp4'), { before3, readErr, sent4 })
-  ok('N1: a #! script labelled video/mp4 is refused by its first bytes and not sent',
-    before1 === '' && shErr.includes('not allowed') && !sent4.includes('run.mp4'), { before1, shErr, sent4 })
+  ok('N1: a #! script labelled video/mp4 is refused by its first bytes as the hub does (bad_media: not the type it says) and not sent',
+    before1 === '' && shErr.includes('not the type it says') && !sent4.includes('run.mp4'), { before1, shErr, sent4 })
   ok('N2: a PE labelled image/png is refused by its first bytes before the images route, no picture token',
     before2 === '' && pngErr.includes('not allowed') && !/\/images\//.test(body4), { before2, pngErr, body4 })
   ok('RED CONTROL N1..N3: only the mp3 sentinels reached the mock hub after the first three',
     JSON.stringify(sent4.slice(3)) === '["Sentinel one.mp3","Sentinel two.mp3","Sentinel three.mp3"]', { sent4 })
+
+  /* 5. W1 of the N2 review (spec 190 C3): a script's `#!` is refused for a picture, a video or an audio file only.
+     A kind 'file' is not sniffed for a type and the hub stores a .py that starts with `#!`, so the editor sends it */
+  await transfer('paste', 'build.py', 'text/x-python', '#!/usr/bin/env python3\nprint(1)\n')
+  await tokensAre(7)
+  const sent5 = await puts()
+  const py = sent5[sent5.length - 1]
+  ok('W1: a .py that starts with #! is kind file, sent as application/octet-stream and written as a token',
+    sent5.length === sent4.length + 1 && py.name === 'build.py' && py.type === 'application/octet-stream', { py, n: sent5.length })
 } finally {
   await browser.close()
   await server.stop()

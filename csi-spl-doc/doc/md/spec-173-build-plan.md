@@ -1,4 +1,4 @@
-# Spec 173 build plan - v0.2 (23 rows, 3 rounds, 14 batches)
+# Spec 173 build plan - v0.3 (23 rows, 3 rounds, 14 batches)
 
 Epic: SPL-5152  
 Spec: csi-spl-doc/specs/173-multi-project-lifecycle (v0.2, `555a7dd4e`)  
@@ -33,8 +33,8 @@ G2), then order 4 (G3, G10, G13); round 3 = order 5 (G7, G8), then order 6
 table, cross-vendor R7 reviewer, batch and dependencies. It writes no code and
 edits no spec: folding the owner's answers into spec 173 is row **A00**.
 
-**Status: v0.2, for the cross-vendor panel seat `g-732` (grok, ask
-`d788a371`; it failed v0.1 with W1-W9, section 8), then the dispatch holder's
+**Status: v0.3, for the cross-vendor panel seat `g-732` (grok, ask
+`d788a371`; it failed v0.1 with W1-W9 and v0.2 with W8, section 8), then the dispatch holder's
 GO. No row starts before the plan reaches the owner (brief).**
 Planner: `c-612` (`claude`; the brief placed it on claude).
 
@@ -67,7 +67,7 @@ by `git show <sha>:<file> | grep -nE '<anchor>'` on both shas.
 
 | gap | spec 173 says (`c9a176a31`) | `e0035eada` shows | effect on the plan |
 |---|---|---|---|
-| G1, G9 | `git grep -l 'repo_slug\|RepoSlug' -- 'csi-spl-api/src/go/*'` -> 2 test files; "the hub does not read it yet" | **33** files. Spec 143 `releases-projects.md:3` (same line on both shas): rows B-1..B-6 and B-6b are **built**, "the rest is not", so B-7, B-8 and B-9 are not | G9 shrinks to 143 B-7, B-8, B-9 (not this epic's; spec 173 line 318). The hub now reads projects and repos |
+| G1, G9 | `git grep -l 'repo_slug\|RepoSlug' -- 'csi-spl-api/src/go/*'` -> 2 test files; "the hub does not read it yet" | **33** files. Spec 143: B-1..B-6 and B-6b are built (`releases-projects.md:3`); **B-7 is built too**: `e8005826a` "feat(wui, SPL-5853): ... (spec 143 B-7)" (`git merge-base --is-ancestor e8005826a origin/master` -> rc 0), its body carries the B-8 agy language review (`B-8 agy review a-547 ec897a01`, `Lang-review: a-547 ec897a01`), and `releases-projects.md:270` is "7.4 Built (B-7, SPL-5853)". Line 3 ("the rest is not") and the order table's B-7 "not landed" (`:291`) are stale. B-9 (register and verify live): `git log origin/master --oneline -E --grep='spec 143 B-(8\|9)'` -> only `5385187c7` "chore(cnf, SPL-5858): dev tenant host +csi-rel, the spec 143 B-9 workspace" | G9 shrinks to 143 **B-9** (not this epic's; spec 173 line 318). The stale spec 143 status lines go to the holder (H5), not to a row here. The hub now reads projects and repos |
 | G1 | `do_workspace_repo_register` -> nothing (`git grep -c` over `csi-spl-orc/src`) | `orc:run/workspace-repo-register.func.sh` (`e9a833b1a`, SPL-5801), test `orc:tests/workspace-repo-register.tst.sh`. It PUTs the project and the repo on the hub and "writes no box file (spec 173 G1 stays out of B-6)" (`releases-projects.md:126`) | G1 can no longer be "built with B-6": B-6 is built without it. G1 becomes its own rows A01-A03 |
 | G1 | `git grep -l project_slug` over rdb, api/src, wui/src, orc/src -> 3 files | **21** files: 11 in `api:` (`hub/operator_repos.go`, `store/workspace_repo_put.go`, `store/release_projects.go` and tests), 1 rdb, 0 wui, 9 orc. Of the 9 orc hits, 2 are `workspace-repo-register` (action + test) and 7 are `spl_claude_project_slug`, the Claude transcript folder name, not a software project (`git grep -n project_slug e0035eada -- csi-spl-orc/src/bash/run/spl-agent-identity-restore.func.sh` -> `:372`, `spl_claude_project_slug`) | Still no box reader and no WUI reader of a project. The box has no way to READ the hub registry: `git grep -hoE 'HandleFunc\("[A-Z]+ /v1/[^"]*repos[^"]*"' e0035eada -- 'csi-spl-api/src/go/spool-hub-api/internal/hub/*.go'` -> only `PUT /v1/operator/workspaces/{id}/repos` and `POST /v1/repos/{owner}/{name}/sync` (plus its `OPTIONS`). Row A01 adds the read |
 | G8 | `do_spl_deploy_record` takes no workspace; `rdb/0267` is ready, "the writer is not" | Writer unchanged (`grep -ciE 'tenant\|workspace'` on `orc:run/spl-deploy-record.func.sh` -> 0). The hub side is ready: `POST /v1/operator/deploys` reads `tenant` and `repo_slug` (`api:hub/operator_deploys.go:46-47`) through `ingestScope` (`:98`) | G8's hub half is built; rows C03-C04 are box-side only |
@@ -147,7 +147,7 @@ only landed. Every other dependency = landed (R5).
 
 | row | gap (order) | what | kind | vendor | R7 | red control | depends on | round / batch |
 |---|---|---|---|---|---|---|---|---|
-| A00 | all | spec 173 v0.3: fold the owner's answers 1-7 (`msg b4765768`) into section 7 and this plan's section 1.1 drift into sections 3-4; G9 = 143 B-7..B-9 | `specs_and_docs` | `agy` (backup `claude`) | `claude` (`agy` if claude authors) | `grep -c 'b4765768' spec.md` -> 0 fails | - | 1 / 1.1 |
+| A00 | all | spec 173 v0.3: fold the owner's answers 1-7 (`msg b4765768`) into section 7 and this plan's section 1.1 drift into sections 3-4; G9 = 143 B-9 (B-1..B-8 built, section 1.1) | `specs_and_docs` | `agy` (backup `claude`) | `claude` (`agy` if claude authors) | `grep -c 'b4765768' spec.md` -> 0 fails | - | 1 / 1.1 |
 | A01 | G1 (1) | api: `GET /v1/operator/workspaces/{id}/repos` (and its projects), operator scope: the box's read of the hub registry; `openapi.json` | `complex_coding` | `claude` | `agy` | a caller outside the operator scope reading a workspace's repos gets rows -> test fails | A00 | 1 / 1.2 |
 | A02 | G1 (1) | orc: box map keyed by repo: `wr_row_repo TENANT REPO`, `wr_rows TENANT`; `wr_row` keeps "first row = primary" for every existing caller | `complex_coding` | `claude` | `agy` | a second row of one workspace unreadable by `wr_row_repo` -> test fails; `wr_row`'s answer for a one-row map changes -> test fails | A00 | 1 / 1.2 |
 | A03 | G1 (1) | orc: `do_workspace_repo_sync`: reads A01 for a workspace, checks every box-map row's repo is registered there, reports drift; the box keeps only clone path and desk seat | `complex_coding` | `claude` | `agy` | a box row whose repo the hub lacks reports OK -> test fails | A01 (and A01 served dev + prd: the route is code, not a migration, but A03 calls it live), A02 | 1 / 1.3 |
@@ -172,8 +172,8 @@ only landed. Every other dependency = landed (R5).
 | C06 | G11 (6) | wui: the per-project status view (open issues, live lanes, last release, deploy lag), the `issues` reporting tab ready for a project; 19 locales + gct; e2e | `complex_coding` | `claude` (never `mistral`) | `agy` | the view of project P lists a lane of project Q -> e2e fails | gate: C05; B04 | 3 / 3.4 |
 
 Rows: **23** (round 1: 9, round 2: 7, round 3: 7; each within rulebook
-1.1's cap of 10). G9 has no row: 143 B-7, B-8 and B-9 are spec 143's
-(section 1.1). Row ids: `A` round 1, `B` round 2, `C` round 3; the number is
+1.1's cap of 10). G9 has no row: 143 B-9, the one row of spec 143 left,
+is spec 143's (section 1.1). Row ids: `A` round 1, `B` round 2, `C` round 3; the number is
 stable, the batch decides the order. Spec 173 section 5 judged 19 to 26
 lanes; 23 is inside it.
 
@@ -370,6 +370,12 @@ C07):
   row on it. If `c-593` is still live at placement, A01 waits and A02 starts
   anyway; A03 (batch 1.3) waits on both, so order 1 ends only when A01 has
   landed and is served.
+- **H5. Spec 143's status is stale** (out of this lane): `releases-projects.md:3`
+  says only B-1..B-6 and B-6b are built and `:291` says B-7 is "not landed",
+  while `e8005826a` (B-7, with the B-8 review in its body) is on master. The
+  holder routes the fix to spec 143's lane (epic SPL-2389, the epic its
+  line 3 names); A00 edits spec 173 only and cites section 1.1 of this plan,
+  not that line.
 - **H4. A08 needs one owner go** at run time: the prd hub write of the
   pilot's registration (`do_workspace_repo_register`, `ENV=prd DRY_RUN=0`).
 
@@ -397,13 +403,15 @@ exist). They would have formed batch 1 had the poll still been open.
 | seat | vendor | sha | verdict |
 |---|---|---|---|
 | `g-732` (`c002-spec173-build-grok-reviewer`, ask `d788a371`) | `grok` | v0.1 `fb50440b6` | **FAIL** (W1-W9, msg `5c1ba056`) |
-| `g-732` | `grok` | v0.2 (this commit) | pending |
+| `g-732` | `grok` | v0.2 `f963fe18e` | **FAIL** (W8 only, msg `2fc2e00e`) |
+| `g-732` | `grok` | v0.3 (this commit) | pending |
 | holder | dispatch holder | v0.1 `fb50440b6` | SEND-BACK (msg `8b5de008`) |
-| holder | dispatch holder | v0.2 (this commit) | pending |
+| holder | dispatch holder | v0.3 (this commit) | pending |
 
 ## 8. Versions
 
 | version | what |
 |---|---|
 | v0.1 | first plan, on `e0035eada`: 23 rows in 3 rounds (A00-A08, B01-B07, C01-C07), 9 batches; spec 173 citations re-measured (section 1); owner answers 1-7 folded per row (section 6); lane map and queue read 2026-11-29T13:20-13:23Z |
-| v0.2 | grok seat `g-732` W1-W9 and N3/N4 fixed: batches follow spec 173 section 5's order strictly (W1-W5; 14 batches, same 23 rows); A00 alone in batch 1.1, every code row depends on it (W6); migration gate: a reader row waits for the writer's sha served on dev and prd (W7, section 1.2, `gate:` in 3.1); 143 B-7 is not built, G9 = B-7..B-9 (W8); cnf lines and `qto-docs.tsv` count given on `e0035eada` and `1dfd685d4` (W9, N3); A08's red control is a hook command with RED before A05 and GREEN after (N4; its old one needed B06, a round 2 row) |
+| v0.2 | grok seat `g-732` W1-W9 and N3/N4 fixed: batches follow spec 173 section 5's order strictly (W1-W5; 14 batches, same 23 rows); A00 alone in batch 1.1, every code row depends on it (W6); migration gate: a reader row waits for the writer's sha served on dev and prd (W7, section 1.2, `gate:` in 3.1); 143 B-7 is not built, G9 = B-7..B-9 (W8; that claim was false, corrected in v0.3); cnf lines and `qto-docs.tsv` count given on `e0035eada` and `1dfd685d4` (W9, N3); A08's red control is a hook command with RED before A05 and GREEN after (N4; its old one needed B06, a round 2 row) |
+| v0.3 | grok seat W8 on v0.2 fixed: spec 143 B-7 is built (`e8005826a`, with the B-8 language review in its body), so G9 = 143 B-9 only; A00 and the row count line follow; `releases-projects.md:3` and `:291` are stale, routed to the holder as H5 |

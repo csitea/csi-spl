@@ -254,8 +254,26 @@ describe('the bar and its actions', () => {
   })
   it('the header gives its place to the bar on a channel or the lobby, never on a DM page', () => {
     const t = template('src/components/FeedHeader.vue')
-    assert.match(t, /<LazyTopicSelectBar v-if="selectOn && topicSelect\.active" :phone="phone" \/>\s*<header v-else class="feed-header feed-header--pane"/)
+    assert.match(t, /<LazyTopicSelectBar v-if="selectOn && topicSelect\.active && !phone" \/>\s*<header v-else class="feed-header feed-header--pane"/)
     assert.match(read('src/components/FeedHeader.vue'), /const selectOn = computed\(\(\) => \/\\\/\(\?:channel\\\/\[\^\/\]\+\|lobby\)\\\/\?\$\/\.test\(route\.path\)\)/)
+  })
+  /* SPL-6815 (owner HUM-10, t1 691423d1): the phone's bar at parity with the issues phone bar */
+  it('on a phone the bar takes row 2\'s place only, so the header (Back, the name) stays and the list does not move', () => {
+    const t = template('src/components/FeedHeader.vue')
+    assert.match(t, /<LazyTopicSelectBar v-if="barInRow" phone in-row \/>\s*<div v-else class="feed-header__row2"/)
+    assert.match(read('src/components/FeedHeader.vue'), /const barInRow = computed\(\(\) => selectOn\.value && topicSelect\.active && phone\.value\)/)
+    const bar = read('src/components/TopicSelectBar.vue')
+    assert.match(bar, /<component :is="inRow \? 'div' : 'header'" class="topic-select" :class="inRow \? 'topic-select--row' : 'feed-header'"/, 'in row 2 it is no header of its own')
+    assert.match(bar, /\.topic-select--row \{[^}]*height: var\(--tap, 44px\);/, 'one 44 px row, row 2\'s height')
+    assert.match(bar, /\.topic-select--row \.topic-select__notes \{ position: absolute; inset-block-start: 100%;/, 'the notes hang below, as IssuesBulkBar\'s')
+  })
+  it('on a phone the header\'s tick and the bar\'s page box are the issues 16 px box in a 44x44 target (.tap-check)', () => {
+    assert.match(template('src/components/FeedHeader.vue'), /class="feed-header__select tap-check"/)
+    assert.match(template('src/components/TopicSelectBar.vue'), /class="topic-select__box tap-check"/)
+    const css = read('src/assets/css/main.css')
+    const m = css.slice(css.indexOf('SPL-6815'))
+    assert.match(m, /@media \(max-width: 820px\) \{\s*input\[type='checkbox'\]\.tap-check \{[^}]*width: var\(--tap, 44px\); height: var\(--tap, 44px\);/)
+    assert.match(m, /input\[type='checkbox'\]\.tap-check::before \{[^}]*width: 16px; height: 16px;/)
   })
 })
 

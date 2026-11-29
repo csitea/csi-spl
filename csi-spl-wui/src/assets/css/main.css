@@ -1789,3 +1789,17 @@ form.composer.omnibox--called .omnibox-field { animation: omnibox-called-field 1
 .costs-header-cur--on { border-color: var(--color-accent); color: var(--color-fg); background: var(--color-bg); }
 .costs-shell h3 { font-size: 1rem; margin: 0 0 6px; }
 .costs-shell p { margin: 0; }
+
+/* SPL-6815 (owner HUM-10, t1 691423d1): a phone select box, the issues
+   list's (IssuesBulkBar.vue, issues.vue .issues-check--page, SPL-3026): the
+   box itself is the 44x44 tap target and a 16 px square is drawn in its
+   middle. The topic list's select tick (FeedHeader) and the selection bar's
+   page box (TopicSelectBar) carry it; a desktop keeps the native box. */
+@media (max-width: 820px) {
+  input[type='checkbox'].tap-check { appearance: none; -webkit-appearance: none; position: relative; flex: 0 0 auto; width: var(--tap, 44px); height: var(--tap, 44px); margin: 0; border: 0; background: transparent; cursor: pointer; }
+  input[type='checkbox'].tap-check::before { content: ''; position: absolute; inset: 0; margin: auto; width: 16px; height: 16px; box-sizing: border-box; border: 2px solid var(--color-muted); border-radius: var(--radius-xs); background: var(--color-bg); }
+  input[type='checkbox'].tap-check:checked::before, input[type='checkbox'].tap-check:indeterminate::before { border-color: var(--color-accent); background: var(--color-accent); }
+  input[type='checkbox'].tap-check:checked::after { content: ''; position: absolute; left: 50%; top: 50%; width: 5px; height: 9px; border: solid var(--color-on-accent); border-width: 0 2px 2px 0; transform: translate(-50%, -60%) rotate(45deg); }
+  input[type='checkbox'].tap-check:indeterminate::after { content: ''; position: absolute; left: 50%; top: 50%; width: 8px; height: 2px; background: var(--color-on-accent); transform: translate(-50%, -50%); }
+  input[type='checkbox'].tap-check:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -8px; }
+}

@@ -1,7 +1,7 @@
 // Spec 186 row M3 (owner HUM-10, t1 032d8010, msgs 5fdfff6c and 4b3833e7):
 // the select phase on a 390 px phone and on a desktop, against the lde mock.
 //   A  390x844 touch: a topic card's menu offers "Select", which ticks the
-//      card and puts the selection bar in the header's place; a tap on
+//      card and puts the selection bar in the header's row 2 (SPL-6815); a tap on
 //      another card then ticks it instead of opening its topic; a long LEFT
 //      swipe does not archive while the selection is not empty; Clear empties
 //      it and the bar goes
@@ -219,7 +219,8 @@ async function phone(browser, base) {
   const item = await boxOf(p, '[data-testid=msg-menu-topic-select]')
   if (item) await p.touchscreen.tap(Math.round(item.x + item.w / 2), Math.round(item.y + item.h / 2))
   ok('A 390: "Select" ticks the card', await until(p, (sel) => document.querySelector(sel)?.classList.contains('msg--ticked'), card(t1), 4000))
-  ok('A 390: the selection bar takes the header\'s place, "1 selected"', (await until(p, () => Boolean(document.querySelector('[data-test=topic-select-bar]')), null, 4000)) && (await barCount(p)) === 1 && !(await shown(p, '[data-test=feed-header]')))
+  /* SPL-6815: on a phone the bar takes the header's row 2 only; the header (Back, the channel name) stays */
+  ok('A 390: the selection bar takes the header\'s row 2, "1 selected"; the header stays', (await until(p, () => Boolean(document.querySelector('[data-test=topic-select-bar]')), null, 4000)) && (await barCount(p)) === 1 && (await shown(p, '[data-test=feed-header]')) && !(await shown(p, '[data-test=feed-header-row2]')))
   ok('A 390: every card now shows its box', await shown(p, `${card(t2)} [data-test=topic-select-box]`))
 
   const path0 = await p.evaluate(() => location.pathname + location.search)
@@ -240,7 +241,7 @@ async function phone(browser, base) {
 
   const clear = await boxOf(p, '[data-test=topic-select-clear]')
   if (clear) await p.touchscreen.tap(Math.round(clear.x + clear.w / 2), Math.round(clear.y + clear.h / 2))
-  ok('A 390: Clear empties it; the header is back', (await until(p, () => !document.querySelector('[data-test=topic-select-bar]'), null, 3000)) && !(await ticked(p, t1)) && (await shown(p, '[data-test=feed-header]')))
+  ok('A 390: Clear empties it; row 2 is back', (await until(p, () => !document.querySelector('[data-test=topic-select-bar]'), null, 3000)) && !(await ticked(p, t1)) && (await shown(p, '[data-test=feed-header-row2]')))
   ok('A 390: no page errors', errors.length === 0, errors)
   await p.close()
 }

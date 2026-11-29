@@ -126,7 +126,7 @@ async function layout(browser, tag, vp) {
     }, page)
     const want = phone
       ? g.sortButtons === 0 && !g.filterRow && g.bar && !g.refreshInRow && g.refreshCentre !== null && g.refreshCentre < 2 && g.rowDisplay === 'flex'
-      : g.sortButtons === 6 + (page === 'lanes' ? 6 : 0) && g.filterRow && !g.bar && g.refreshInRow && g.refreshLast && g.rowDisplay === 'table-row'
+      : g.sortButtons === 6 + (page === 'lanes' ? 7 : 0) && g.filterRow && !g.bar && g.refreshInRow && g.refreshLast && g.rowDisplay === 'table-row'
     ok(`T1/T2 ${tag} ${page}: the Lanes layout (${phone ? 'phone bar, cards, Refresh at the bottom centre' : 'sort names, filter row, Refresh last on the tabs\' row'})`, want, g)
     ok(`T1 ${tag} ${page}: no Clear filters with no filter`, !g.clear, g)
     ok(`T7 ${tag} ${page}: nothing scrolls sideways`, g.xScroll === 0, g.xScroll)

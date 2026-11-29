@@ -75,7 +75,7 @@ needs; `-` needs none beyond the review and landing rules.
 | 18 | T12 | The backfill (section 4) | as T12 | as T12 | **owner's go** | todo |
 | 19 | T13 | The 10-26 workspace's switch, if T12 has not covered it (spec 10.7) | as T13 | as T13 | **owner's go** | todo |
 | 20 | T14 | The guide section | as T14 | - | - | landed (SPL-5033) 9e5cb31b1: DevOps guide section 8.4 "Fleet seating" (Qto 78e51717 item 3f27a139, rev 92; `devops-guide.md` is its export); every name it cites exists on master (20 of 20, red control 3 planted names) |
-| 21 | T15, T16 | Drift, as in section 5; the pin and the host join the baseline's list (spec 7.1) | as T15, T16 | as T15, T16, plus: a missing pin and a stuck host -> reported | - | todo |
+| 21 | T15, T16 | Drift, as in section 5; the pin and the host join the baseline's list (spec 7.1) | as T15, T16 | as T15, T16, plus: a missing pin and a stuck host -> reported | - | landed (SPL-5034) aea94e49d + review fix 1677a8a70; open: R7 N1 (no lease file still sends), N6 (an empty release skips the version check), the cron step ships off (DESK_WORKSPACE_DRIFT=1) |
 
 Status of the earlier rows: T1, T2, T3, T4, T5 (with its fix), T6, T7 landed. T8,
 T9, T10, T10b are S1, S2, S4, S5 above. T11 is replaced by E1. T3b is dropped once

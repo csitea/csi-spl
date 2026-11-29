@@ -15,8 +15,16 @@
 #   6. gh not authenticated -> refused with gh's error, no set; the action
 #      reads no token of its own
 #   7. ENV=prd -> GCP_KEY_CSI_SPL_PRD
-#   8. every secrets.GCP_KEY_CSI_SPL_* the workflows use is the derived name
-#      of dev or prd, and both are used
+#   8. every secrets.GCP_KEY_CSI_SPL_* the workflows use is a derived name
+#      (the project SA's or the evlog reader's, of dev or prd), and both
+#      project names are used
+#   9. GCP_SA_KEY_KIND=evlog-reader (spec 162 row T9): the reader key file
+#      key-<project>-evlog-reader.json goes into GCP_KEY_<PROJECT>_EVLOG_READER
+#      on gh's stdin; dry run names it and sets nothing
+#  10. evlog-reader with no reader key, or a reader file holding the project
+#      SA's key -> refused, no gh call; an unknown kind -> refused
+#  11. RED CONTROL: an action that ignores the kind when it picks the key puts
+#      the project SA key under the reader name, and the check of 9 sees it
 # gh is a stub. No network, no GitHub, no GCP.
 #------------------------------------------------------------------------------
 set -uo pipefail
@@ -114,10 +122,47 @@ act ENV=prd DRY_RUN=0; rc=$?
 # --- 8. the derived names = the workflows' secrets ----------------------------------------------------
 used=$(git -C "$APP_ROOT" grep -ohE 'secrets\.GCP_KEY_CSI_SPL_[A-Z0-9_]+' -- .github 2>/dev/null | sed 's/^secrets\.//' | sort -u)
 # shellcheck source=/dev/null  # the action under test, sourced for its name helper
-derived=$(source "$ACTION"; for e in dev prd; do gh_secret_put_gcp_key_name "csi-spl-$e"; done | sort -u)
+project=$(source "$ACTION"; for e in dev prd; do gh_secret_put_gcp_key_name "csi-spl-$e"; done | sort -u)
+# shellcheck source=/dev/null
+derived=$(source "$ACTION"; for e in dev prd; do for k in project evlog-reader; do gh_secret_put_gcp_key_name "csi-spl-$e" "$k"; done; done | sort -u)
+unknown=$(comm -23 <(printf '%s\n' "$used") <(printf '%s\n' "$derived"))
+unused=$(comm -13 <(printf '%s\n' "$used") <(printf '%s\n' "$project"))
 if [[ -z "$used" ]]; then fail "8. git grep found no secrets.GCP_KEY_CSI_SPL_* under .github"
-elif [[ "$used" == "$derived" ]]; then pass "8. the workflows read exactly the derived names: $(tr '\n' ' ' <<<"$used")"
-else fail "8. workflows use [$(tr '\n' ' ' <<<"$used")], the action derives [$(tr '\n' ' ' <<<"$derived")]"; fi
+elif [[ -z "$unknown" && -z "$unused" ]]; then pass "8. the workflows read only derived names, both project ones: $(tr '\n' ' ' <<<"$used")"
+else fail "8. workflows use [$(tr '\n' ' ' <<<"$used")]: not derived [$(tr '\n' ' ' <<<"$unknown")], project names unused [$(tr '\n' ' ' <<<"$unused")]"; fi
+
+# --- 9. GCP_SA_KEY_KIND=evlog-reader -------------------------------------------------------------------
+READER="$T/home/.gcp/.csi/key-csi-spl-dev-evlog-reader.json"
+SA_ID=$(yq -r '.env.gcp.evlog_reader_sa_id // ""' "$APP_ROOT/csi-spl-cnf/csi-spl/all.env.yaml")
+put_reader() { (umask 077; fake_key reader "${1:-$SA_ID@csi-spl-dev.iam.gserviceaccount.com}" >"$READER"); }
+put_reader
+act GCP_SA_KEY_KIND=evlog-reader; rc=$?
+[[ -n "$SA_ID" && $rc -eq 0 ]] && no_set && no_leak \
+  && grep -q "would run: gh secret set GCP_KEY_CSI_SPL_DEV_EVLOG_READER --repo example-org/example-repo <key file on stdin>" "$T/out" \
+  && pass "9. evlog-reader dry run: names GCP_KEY_CSI_SPL_DEV_EVLOG_READER; no gh secret set" || fail "9. rc=$rc sa_id=$SA_ID $(cat "$T/out" "$T/gh.log")"
+# reader_put_ok - the put of 9: the reader name, the reader key's bytes on stdin, no leak
+reader_put_ok() { grep -qx 'secret set GCP_KEY_CSI_SPL_DEV_EVLOG_READER --repo example-org/example-repo' "$T/gh.log" && cmp -s "$T/stdin" "$READER" && no_leak; }
+act GCP_SA_KEY_KIND=evlog-reader DRY_RUN=0; rc=$?
+[[ $rc -eq 0 ]] && reader_put_ok \
+  && pass "9. evlog-reader DRY_RUN=0: the reader key on gh's stdin into GCP_KEY_CSI_SPL_DEV_EVLOG_READER" || fail "9b. rc=$rc $(cat "$T/out" "$T/gh.log")"
+
+# --- 10. evlog-reader refusals ---------------------------------------------------------------------------
+rm -f "$READER"; act GCP_SA_KEY_KIND=evlog-reader DRY_RUN=0; rc=$?
+[[ $rc -ne 0 && ! -s "$T/gh.log" ]] && grep -q 'no event-log reader key for csi-spl-dev' "$T/out" \
+  && pass "10. evlog-reader with only the project SA key -> refused, no gh call" || fail "10. rc=$rc $(cat "$T/out" "$T/gh.log")"
+put_reader csi-spl-dev@csi-spl-dev.iam.gserviceaccount.com; act GCP_SA_KEY_KIND=evlog-reader DRY_RUN=0; rc=$?
+[[ $rc -ne 0 && ! -s "$T/gh.log" ]] && grep -q 'not the evlog-reader SA of dev' "$T/out" \
+  && pass "10. a reader file holding the project SA's key -> refused, no gh call" || fail "10b. rc=$rc $(cat "$T/out" "$T/gh.log")"
+put_reader
+act GCP_SA_KEY_KIND=owner DRY_RUN=0; rc=$?
+[[ $rc -ne 0 && ! -s "$T/gh.log" ]] && pass "10. GCP_SA_KEY_KIND=owner -> refused before any gh call" || fail "10c. rc=$rc $(cat "$T/out")"
+
+# --- 11. RED CONTROL: the kind ignored when the key is picked -----------------------------------------
+sed 's#\[\[ "\$kind" == evlog-reader \]\]; then#[[ "$kind" == never ]]; then#' "$ACTION" >"$T/kindless.func.sh"
+if cmp -s "$ACTION" "$T/kindless.func.sh"; then fail "11. CONTROL could not plant the kindless key pick: update the sed"
+else act_file "$T/kindless.func.sh" GCP_SA_KEY_KIND=evlog-reader DRY_RUN=0
+  ! reader_put_ok && grep -qx 'secret set GCP_KEY_CSI_SPL_DEV_EVLOG_READER --repo example-org/example-repo' "$T/gh.log" \
+    && pass "11. CONTROL: the project key put under the reader name is caught by the check of 9" || fail "11. CONTROL: the check of 9 missed it $(cat "$T/out" "$T/gh.log")"; fi
 
 [[ "$fails" -eq 0 ]] && { echo "PASS: all $(basename "$0") assertions"; exit 0; }
 echo "FAIL: $fails assertion(s) in $(basename "$0")"; exit 1

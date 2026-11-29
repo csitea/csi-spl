@@ -25,9 +25,15 @@
 #   9. SEAT_SCRATCH_LSOF=proc (no lsof on the box): a real process with its
 #      cwd in one dir and an open fd in another keeps both as open-file; once
 #      it has exited, both are planned
+#  10. mounts (fake findmnt): a mount whose target IS the child keeps it as
+#      mount-on, a mount under it (a \x20 escaped space in the target) as
+#      mount-under, a findmnt that fails as mount-unknown, all under
+#      DRY_RUN=0; a mount that appears after the judge, before the rm, keeps
+#      the dir "(at the rm)"; no findmnt at all -> exit 2
 # CONTROL: SEAT_SCRATCH_TST_FUNC_SH=<copy without the open-file check> makes
 # case 2 open-file and case 3 fail; a copy without the live check makes
-# case 2 live-id fail.
+# case 2 live-id fail; a copy whose mount check matches only "<dir>/" (the
+# 31cee2bd needle) makes case 10 mount-on fail.
 #------------------------------------------------------------------------------
 set -uo pipefail
 
@@ -46,9 +52,11 @@ mkdir -p "$BIN"
 cd "$T" || exit 1
 
 # fake lsof: "-w +D <dir>" prints a header and one row when <dir> is listed in $T/open
+# a dir listed in $T/arm also creates $T/late, so the fake findmnt adds $T/mounts-late from then on
 cat >"$BIN/lsof" <<EOF
 #!/bin/bash
 d="\${3:-}"
+grep -qxF -- "\$d" "$T/arm" 2>/dev/null && touch "$T/late"
 grep -qxF -- "\$d" "$T/open" 2>/dev/null && printf 'COMMAND PID USER FD TYPE DEVICE SIZE/OFF NODE NAME\ngo 4242 u 3r REG 8,1 10 99 %s/x\n' "\$d"
 exit 0
 EOF
@@ -58,7 +66,15 @@ cat >"$BIN/stat" <<EOF
 for a in "\$@"; do grep -qxF -- "\$a" "$T/otherfs" 2>/dev/null && { echo 999; exit 0; }; done
 exec stat "\$@"
 EOF
-chmod +x "$BIN/lsof" "$BIN/stat"
+# fake findmnt: the targets in $T/mounts (+ $T/mounts-late once $T/late exists); fails when $T/fm-fail exists
+cat >"$BIN/findmnt" <<EOF
+#!/bin/bash
+[[ -e "$T/fm-fail" ]] && exit 1
+cat "$T/mounts" 2>/dev/null
+[[ -e "$T/late" ]] && cat "$T/mounts-late" 2>/dev/null
+exit 0
+EOF
+chmod +x "$BIN/lsof" "$BIN/stat" "$BIN/findmnt"
 
 old() { touch -h -d '3 days ago' "$@"; }
 # setup: a fresh root with one child per case, all 3 days idle unless said
@@ -74,6 +90,7 @@ setup() {
   touch "$R/c-200-recent/sub/blob"
   printf '%s\n' "$R/a-300-open" >"$T/open"
   printf '%s\n' "$R/c-400-otherfs" >"$T/otherfs"
+  rm -f "$T/mounts" "$T/mounts-late" "$T/late" "$T/arm" "$T/fm-fail"
 }
 # g-655-rev-abc stays live through every case below except 5: it is kept as live-id too
 LIVE='box1: c-168 g-655@box2'
@@ -81,7 +98,7 @@ LIVE='box1: c-168 g-655@box2'
 run_fn() {
   local pre=() lv=(SEAT_SCRATCH_LIVE_IDS="$LIVE")
   [[ "${NOLIVE:-0}" == 1 ]] && pre=(-u SEAT_SCRATCH_LIVE_IDS) lv=()
-  env "${pre[@]}" SEAT_SCRATCH_ROOT="$R" SEAT_SCRATCH_SUDO=0 SEAT_SCRATCH_LSOF="$BIN/lsof" SEAT_SCRATCH_STAT="$BIN/stat" \
+  env "${pre[@]}" SEAT_SCRATCH_ROOT="$R" SEAT_SCRATCH_SUDO=0 SEAT_SCRATCH_LSOF="$BIN/lsof" SEAT_SCRATCH_STAT="$BIN/stat" SEAT_SCRATCH_FINDMNT="$BIN/findmnt" \
     "${lv[@]}" "$@" bash -c '. "$1"; do_sweep_seat_scratch' _ "$FUNC_SH" >"$OUT" 2>&1
 }
 has() { grep -qF -- "$1" "$OUT"; }
@@ -137,7 +154,7 @@ else fail "5. all sources: rc=$r $(cat "$OUT")"; fi
 
 # 6. settings
 setup; ln -s "$R" "$T/rootlink"
-for c in "DRY_RUN=2" "SEAT_SCRATCH_AGE_H=0" "SEAT_SCRATCH_AGE_H=x" "SEAT_SCRATCH_ROOT=$T/none" "SEAT_SCRATCH_ROOT=$T/rootlink" "SEAT_SCRATCH_LSOF=$T/no-lsof"; do
+for c in "DRY_RUN=2" "SEAT_SCRATCH_AGE_H=0" "SEAT_SCRATCH_AGE_H=x" "SEAT_SCRATCH_ROOT=$T/none" "SEAT_SCRATCH_ROOT=$T/rootlink" "SEAT_SCRATCH_LSOF=$T/no-lsof" "SEAT_SCRATCH_FINDMNT=$T/no-findmnt"; do
   run_fn "$c"; r=$?
   if [[ "$r" == 2 ]] && has FATAL && [[ -d "$R/g-453-gocache" ]]; then pass "6. $c -> exit 2"; else fail "6. $c rc=$r $(cat "$OUT")"; fi
 done
@@ -153,7 +170,7 @@ else echo "SKIP: 7. running as root, a 0555 dir cannot stop rm"; fi
 # 8. ./run
 if [[ -z "${SEAT_SCRATCH_TST_FUNC_SH:-}" ]]; then
   setup
-  (cd "$UTL_ROOT" && SEAT_SCRATCH_ROOT="$R" SEAT_SCRATCH_SUDO=0 SEAT_SCRATCH_LSOF="$BIN/lsof" SEAT_SCRATCH_STAT="$BIN/stat" \
+  (cd "$UTL_ROOT" && SEAT_SCRATCH_ROOT="$R" SEAT_SCRATCH_SUDO=0 SEAT_SCRATCH_LSOF="$BIN/lsof" SEAT_SCRATCH_STAT="$BIN/stat" SEAT_SCRATCH_FINDMNT="$BIN/findmnt" \
     SEAT_SCRATCH_LIVE_IDS="$LIVE" ./run -a do_sweep_seat_scratch) >"$OUT" 2>&1; r=$?
   if [[ "$r" == 0 ]] && has "PLAN remove $R/g-453-gocache" && ! has FATAL && [[ -d "$R/g-453-gocache" ]]; then
     pass "8. ./run -a do_sweep_seat_scratch runs it (exit 0, plan only)"
@@ -174,6 +191,22 @@ run_fn SEAT_SCRATCH_LSOF=proc; r=$?
 if [[ "$r" == 0 ]] && has "PLAN remove $R/c-501-cwd (" && has "PLAN remove $R/c-502-fd ("; then
   pass "9. /proc check: once the process is gone both are planned"
 else fail "9. /proc released rc=$r: $(cat "$OUT")"; fi
+
+# 10. mounts
+setup; mkdir -p "$R/c-600 sp/sub"; find "$R/c-600 sp" -exec touch -d '3 days ago' {} +
+printf '%s\n' /proc "$R/g-453-gocache" "$R/c-600\\x20sp/sub" >"$T/mounts"
+printf '%s\n' "$R/g388-s76-cache-base" >"$T/mounts-late"; printf '%s\n' "$R/g388-s76-cache-base" >"$T/arm"
+run_fn DRY_RUN=0; r=$?
+for want in "g-453-gocache: mount-on" "c-600 sp: mount-under" "g388-s76-cache-base: mount-on (at the rm)"; do
+  if [[ "$r" == 0 ]] && has "KEEP $R/$want"; then pass "10. KEEP $want"; else fail "10. no 'KEEP $R/$want' rc=$r: $(cat "$OUT")"; fi
+done
+if [[ -f "$R/g-453-gocache/sub/blob" && -d "$R/c-600 sp/sub" && -f "$R/g388-s76-cache-base/sub/blob" ]] && has "removed 0 dir(s)"; then
+  pass "10. nothing under a mounted dir is removed"
+else fail "10. mounted dirs touched: $(cat "$OUT")"; fi
+setup; touch "$T/fm-fail"; run_fn DRY_RUN=0; r=$?
+if [[ "$r" == 0 && -d "$R/g-453-gocache" ]] && has "KEEP $R/g-453-gocache: mount-unknown, findmnt failed" && has "removed 0 dir(s)"; then
+  pass "10. a findmnt that fails keeps every dir (mount-unknown)"
+else fail "10. findmnt failed rc=$r: $(cat "$OUT")"; fi
 
 echo "fails=$fails"
 ((fails == 0))

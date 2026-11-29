@@ -12,20 +12,23 @@
 #   1. its name starts with an agent id, [acgmoqu]-?NNN (g388-x is g-388);
 #      a child with no id (node-v22.23.5-linux-x64) is never touched;
 #   2. it is a directory, not a symlink (never followed);
-#   3. it is on the root's filesystem, and nothing is mounted under it;
+#   3. it is on the root's filesystem, and no mount has it, or a path under
+#      it, as its target (findmnt; a findmnt that fails keeps the dir);
 #   4. that id is live on no box: registry.tsv, this box's tmux windows and
 #      the fleet lane map (the hub answering); a source that does not answer
 #      refuses the whole run, nothing removed;
 #   5. nothing under it was modified within SEAT_SCRATCH_AGE_H hours;
-#   6. no process holds a file under it, checked again just before the rm:
-#      lsof +D when lsof is installed, else the same facts read from /proc
-#      (every process's cwd, root, open fds and mapped files).
+#   6. no process holds a file under it: lsof +D when lsof is installed, else
+#      the same facts read from /proc (every process's cwd, root, open fds and
+#      mapped files).
+# Checks 2, 3 and 6 run again just before the rm.
 # DRY_RUN=1 (default) prints a PLAN line per dir with its size and idle age,
 # a KEEP line per kept agent dir with its reason, then one summary line.
 #
 # Exit: 0 nothing failed, whether or not a dir was (or would be) removed (the
 # summary says how many); 1 a removal failed; 2 a bad setting, no root, no
-# lsof, no sudo, or a live-id source did not answer (nothing removed).
+# lsof, no findmnt, no sudo, or a live-id source did not answer (nothing
+# removed).
 #------------------------------------------------------------------------------
 # @description Remove the per-seat scratch and Go cache dirs (<agent-id>-*) under /mnt/data/tmp of agents live on no box: idle 24 h, unheld, same filesystem.
 # @param DRY_RUN (optional) - 1 (default) plans only; 0 removes
@@ -36,6 +39,7 @@
 # @param SEAT_SCRATCH_LSOF (optional) - the lsof command, or proc for the /proc scan; default lsof when installed, else proc
 # @param SEAT_SCRATCH_TMUX (optional) - the tmux command, default tmux
 # @param SEAT_SCRATCH_STAT (optional) - the stat command, default stat (tests: a fake device)
+# @param SEAT_SCRATCH_FINDMNT (optional) - the findmnt command, default findmnt (tests: fake mounts)
 # @param SEAT_SCRATCH_LANE_MAP (optional) - default the orc lane-map.sh
 # @param SPOOL_ROOT (optional) - default /var/spool-hub
 # @example cd csi-spl-utl && ./run -a do_sweep_seat_scratch
@@ -44,7 +48,7 @@
 type do_log &>/dev/null || do_log() { echo "$*"; }
 
 # The steps below read and set the locals of do_sweep_seat_scratch by bash
-# dynamic scope: dry, root, root_dev, age_h, now, sudo_on, lsof, stat_c,
+# dynamic scope: dry, root, root_dev, age_h, now, sudo_on, lsof, stat_c, fm_c,
 # live (map), the n_* counters, total, failed.
 
 # _sss_root CMD...: CMD as root when SEAT_SCRATCH_SUDO=1 and not root.
@@ -123,15 +127,29 @@ _sss_newest() {
   _sss_root find "$1" -xdev -printf '%T@\n' 2>/dev/null | awk '{ t = int($1); if (t > m) m = t } END { print m + 0 }'
 }
 
+# _sss_fs DIR: nothing when DIR is a directory (not a symlink) on the root's
+# filesystem that no mount targets, itself or under it; else the KEEP reason.
+# findmnt -r writes \xHH for a space and the like: decoded before comparing.
+_sss_fs() {
+  local p="$1" m t
+  if [[ -L "$p" ]]; then echo symlink; return; fi
+  if [[ ! -d "$p" ]]; then echo not-a-dir; return; fi
+  if [[ "$("${stat_c[@]}" -c %d -- "$p" 2>/dev/null)" != "$root_dev" ]]; then echo other-fs; return; fi
+  m="$("${fm_c[@]}" -rn -o TARGET 2>/dev/null)" || { echo "mount-unknown, findmnt failed"; return; }
+  while IFS= read -r t; do
+    printf -v t '%b' "$t"
+    if [[ "$t" == "$p" ]]; then echo mount-on; return; fi
+    if [[ "$t" == "$p"/* ]]; then echo mount-under; return; fi
+  done <<<"$m"
+}
+
 # _sss_judge PATH NAME: "KEEP <reason>" or "GO <newest epoch>".
 _sss_judge() {
-  local p="$1" id newest
+  local p="$1" id newest fs
   id="$(_sss_id "$2")"
   if [[ -z "$id" ]]; then echo "KEEP no-agent-id"; return; fi
-  if [[ -L "$p" ]]; then echo "KEEP symlink"; return; fi
-  if [[ ! -d "$p" ]]; then echo "KEEP not-a-dir"; return; fi
-  if [[ "$("${stat_c[@]}" -c %d -- "$p" 2>/dev/null)" != "$root_dev" ]]; then echo "KEEP other-fs"; return; fi
-  if findmnt -rn -o TARGET 2>/dev/null | awk -v p="$p/" 'index($0, p) == 1 { f = 1 } END { exit !f }'; then echo "KEEP mount-under"; return; fi
+  fs="$(_sss_fs "$p")"
+  if [[ -n "$fs" ]]; then echo "KEEP $fs"; return; fi
   if [[ -n "${live[$id]:-}" ]]; then echo "KEEP live-id $id"; return; fi
   newest="$(_sss_newest "$p")"
   if (( newest > now - age_h * 3600 )); then echo "KEEP recent, modified $(( (now - newest) / 60 )) min ago"; return; fi
@@ -141,7 +159,7 @@ _sss_judge() {
 
 # _sss_one PATH NAME: keep, plan or remove one child; counts it.
 _sss_one() {
-  local p="$1" verdict why bytes idle verb=PLAN out
+  local p="$1" verdict why bytes idle verb=PLAN out fs
   verdict="$(_sss_judge "$p" "$2")"
   why="${verdict#* }"
   if [[ "$verdict" == KEEP* ]]; then
@@ -159,6 +177,8 @@ _sss_one() {
   idle=$(( (now - why) / 3600 ))
   if [[ "$dry" == 0 ]]; then
     verb=DO
+    fs="$(_sss_fs "$p")"
+    if [[ -n "$fs" ]]; then do_log "INFO KEEP $p: $fs (at the rm)"; n_other=$((n_other + 1)); return 0; fi
     if _sss_held "$p"; then do_log "INFO KEEP $p: open-file (at the rm)"; n_open=$((n_open + 1)); return 0; fi
     if ! out="$(_sss_root rm -rf --one-file-system -- "$p" 2>&1)" || [[ -e "$p" ]]; then
       do_log "WARN cannot remove $p: ${out:0:200}"
@@ -179,6 +199,7 @@ _sss_settings() {
   root="$(readlink -f "$root")"
   [[ "$root" != / ]] || { do_log "FATAL the scratch root cannot be /"; return 2; }
   [[ "${lsof[0]}" == proc ]] || command -v "${lsof[0]}" >/dev/null || { do_log "FATAL no ${lsof[0]}: cannot prove no open file, nothing removed"; return 2; }
+  command -v "${fm_c[0]}" >/dev/null || { do_log "FATAL no ${fm_c[0]}: cannot prove no mount on a dir, nothing removed"; return 2; }
   if [[ "$sudo_on" == 1 && "$(id -u)" != 0 ]] && ! sudo -n true 2>/dev/null; then
     do_log "FATAL no sudo -n: cannot read every process's open files, nothing removed"
     return 2
@@ -189,9 +210,10 @@ _sss_settings() {
 do_sweep_seat_scratch() {
   local dry="${DRY_RUN:-1}" root="${SEAT_SCRATCH_ROOT:-/mnt/data/tmp}" age_h="${SEAT_SCRATCH_AGE_H:-24}"
   local sudo_on="${SEAT_SCRATCH_SUDO:-1}" now root_dev="" p
-  local -a lsof stat_c
+  local -a lsof stat_c fm_c
   read -ra lsof <<<"${SEAT_SCRATCH_LSOF:-$(command -v lsof >/dev/null && echo lsof || echo proc)}"
   read -ra stat_c <<<"${SEAT_SCRATCH_STAT:-stat}"
+  read -ra fm_c <<<"${SEAT_SCRATCH_FINDMNT:-findmnt}"
   _sss_settings || return 2
   now="$(date +%s)"
   local -A live=()

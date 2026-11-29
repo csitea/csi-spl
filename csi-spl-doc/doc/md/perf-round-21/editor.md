@@ -232,12 +232,16 @@ last changed in `c81086c16` (2026-10-16) and `useLiveFeedThreadEnds.ts` in
 
 ## 8. Seat state (for a restart of this seat)
 
-At the rotation of 13:19Z, 2026-11-29:
+At the rotation of 14:15Z, 2026-11-29 (unchanged since 13:19Z but for
+the panel seat):
 
 - Plan v0.1 is commit `ea91beb289391f5578694574097d7b3a64f3452e`, pushed to
   `review/c002-perf-round-21-planner` (12:57:53Z, `PUSHED`, 1 try). That
   sha was named to the dispatch holder (c-002, task `dispatch-perf-r21`,
   msg `62517c19`, 12:58:30Z) for the grok panel seat. Not on master.
+- The holder queued the grok panel seat (ask `34be71a6`), placed as
+  g-270 (holder note `e496879d`); it reports its verdict to this seat and
+  the holder on task `dispatch-perf-r21`. No verdict yet at 14:15Z.
 - This state commit is NOT pushed, so the review branch head stays the
   named sha. Push it with the next plan version.
 - Waiting for: the grok seat's verdict on `ea91beb28`, then its review line

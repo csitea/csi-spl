@@ -3427,6 +3427,9 @@
     "repo_failed": "Neizdevās ielādēt repozitorija dokumentus.",
     "repo_open_docs": "Atvērt dokumentos",
     "err_image": "Attēls tika noraidīts: izmantojiet PNG, JPEG, GIF vai WebP failu līdz 5 MB.",
+    "err_media_denied": "Šāds faila tips dokumentā nav atļauts: programmas un skripti (piemēram, .exe, .js vai .sh) tiek noraidīti.",
+    "err_media_type": "Fails tika noraidīts: tā saturs nav tāda tipa, kā norādīts.",
+    "err_media_size": "Šis fails ir pārāk liels: attēla maksimālais izmērs ir 5 MB, bet video, audio vai cita faila lielumam jābūt mazākam par 32 MB.",
     "folder_menu": {
       "label": "Mapes darbības",
       "new_doc": "Jauns dokuments šeit",

@@ -3427,6 +3427,9 @@
     "repo_failed": "Nepavyko įkelti saugyklos dokumentų.",
     "repo_open_docs": "Atidaryti dokumentuose",
     "err_image": "Paveikslėlis atmestas: naudokite PNG, JPEG, GIF arba WebP failą, ne didesnį nei 5 MB.",
+    "err_media_denied": "Šio tipo failas dokumente neleidžiamas: programos ir scenarijai (pvz., .exe, .js ar .sh) atmetami.",
+    "err_media_type": "Failas atmestas: jo turinys nėra to tipo, kokiu jis save nurodo.",
+    "err_media_size": "Failas per didelis: paveikslėlis gali būti ne didesnis kaip 5 MB, o vaizdo, garso ar kitas failas turi būti mažesnis nei 32 MB.",
     "folder_menu": {
       "label": "Aplanko veiksmai",
       "new_doc": "Naujas dokumentas čia",

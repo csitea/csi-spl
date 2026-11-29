@@ -8,6 +8,7 @@
    The `-` prefix keeps Nuxt from registering this file as a component. */
 import { readDataUrl } from '~/utils/file-preview'
 import { authorOutline, outlineOf, siblingNumbers } from './-doc-outline'
+import { DOC_MEDIA_DENY, DOC_MEDIA_MAX, DOC_MEDIA_TYPES, docMediaExt } from './-doc-media'
 
 export type MockReply = { status: number, body: unknown }
 
@@ -371,6 +372,23 @@ export function mockDocTreeImage(doc: string, file: Blob): MockReply {
   const path = `/v1/workspace/doctree/${doc}/images/${name}`
   images.set(path, file)
   return { status: 200, body: { name, bytes: file.size, img_http_path: path } }
+}
+
+/** the media route's mock twin (spec 190 C2/C3, the hub's own checks, not the editor's): the sent type's
+    kind and cap, any other type kind 'file' with the deny list by its name. Every upload that reaches it is
+    logged on globalThis.__wsDocMediaPuts (test hook): the e2e reads what the editor let through. */
+export function mockDocTreeMedia(doc: string, file: File, type: string): MockReply {
+  seed()
+  const g = globalThis as unknown as { __wsDocMediaPuts?: { name: string, type: string, bytes: number }[] }
+  ;(g.__wsDocMediaPuts ??= []).push({ name: file.name, type, bytes: file.size })
+  if (!docs.has(doc)) return GONE()
+  const media = DOC_MEDIA_TYPES[type]
+  const ext = media?.ext ?? docMediaExt(file.name)
+  if (!media && DOC_MEDIA_DENY.includes(ext)) return fail(415, 'denied_type', 'this file type is not allowed in a document: .' + ext)
+  if (file.size > (media?.max ?? DOC_MEDIA_MAX)) return fail(413, 'too_large', 'this type is at most ' + (media?.max ?? DOC_MEDIA_MAX) + ' bytes')
+  if (!file.size) return fail(400, 'bad_body', 'the file bytes did not arrive')
+  const name = uuid().replace(/-/g, '').padEnd(64, '0') + '.' + (media || (/^[a-z0-9]{1,16}$/.test(ext) && ![...Object.values(DOC_MEDIA_TYPES).map((m) => m.ext), 'jpeg'].includes(ext)) ? ext : 'bin')
+  return { status: 201, body: { name, bytes: file.size, kind: media?.kind ?? 'file', http_path: `/v1/workspace/doctree/${doc}/media/${name}` } }
 }
 
 /** an uploaded image as a data: URL ('' = none) */

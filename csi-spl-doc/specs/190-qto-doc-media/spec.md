@@ -635,3 +635,41 @@ that carries the line.
   without `qto-media/` in the per-doc walk the gone doc's video stays;
   with no media sweep (origin/master) four files stay. A doc deleted
   before rdb 0306 has no tombstone, reads as hidden, and keeps its files.
+
+Lane `c-217` (SPL-6152), row W1; the landing sha is the commit that carries
+this line.
+
+- **W1 built**: the editor's paste, drop and Insert picture picker take a
+  video, an audio file or any other file (`wui/composables/useDocPictures.ts`
+  `uploadFile`, the client's `uploadMedia` in
+  `wui/components/workspace-docs/-doctree-api.ts`, kind `file` sends
+  `?filename=<name>`), checked first in the browser:
+  `wui/components/workspace-docs/-doc-media.ts` holds the mirror of the hub's
+  `docMediaTypes`, `DocMediaMax` and `DefaultDocMediaDeny` and `docMediaCheck`;
+  `-doctree-api.ts` re-exports it. A refusal sets one of three new keys
+  (`ws_doctree.err_media_denied`, `err_media_type`, `err_media_size`, every
+  locale, GCT checked). The mock tenant's media route (`-doctree-mock.ts`
+  `mockDocTreeMedia`) answers as H1 and logs every upload that reaches it.
+  Tests: `csi-spl-wui/tests/unit/doc-media-types.test.mjs` (reads the Go
+  table and the TS mirror; type, deny and size checks),
+  `csi-spl-wui/tests/e2e/workspace-doc-media.test.mjs` (a pasted mp4, a
+  dropped pdf and a pasted mp3 give their tokens; a 40 MiB video from the
+  picker, a pasted `.exe` and an ELF named `.pdf` are refused before the mock
+  hub). Red runs: on `origin/master` the unit test has no mirror (ENOENT) and
+  the e2e gets no media token; with the browser checks planted out, the 40
+  MiB video and the `.exe` reach the mock hub and the e2e fails. Differs from
+  the text above:
+  - the mirror lives in a new import-free `-doc-media.ts` (re-exported by
+    `-doctree-api.ts`), so the unit test runs it without the Nuxt client;
+  - a video, audio or other file of exactly 32 MiB is refused in the browser
+    (G8: Cloud Run refuses it before the hub); a picture keeps the hub's
+    "at most 5 MiB";
+  - a picture keeps the images route (`POST .../images`): until W2 the view
+    shows only those tokens, so a pasted picture still renders. Only video,
+    audio and other files go to the media route;
+  - the deny list is the hub's default; a cnf change of
+    `SPOOL_HUB_DOC_MEDIA_DENY` is not mirrored in the browser, the hub still
+    refuses with `415 denied_type`, shown as the deny message;
+  - the paragraph's picker opens with no `accept` filter; the section's Add
+    image keeps the picture types (`openPicker`, no change to
+    `WorkspaceDocView.vue`). The control's label stays "Insert picture".

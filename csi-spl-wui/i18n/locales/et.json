@@ -3427,6 +3427,9 @@
     "repo_failed": "Hoidla dokumente ei õnnestunud laadida.",
     "repo_open_docs": "Ava dokumentides",
     "err_image": "Pilt lükati tagasi: kasuta PNG-, JPEG-, GIF- või WebP-faili, mis on kuni 5 MB.",
+    "err_media_denied": "Seda failitüüpi ei saa dokumenti lisada: programmid ja skriptid (näiteks .exe, .js või .sh) lükatakse tagasi.",
+    "err_media_type": "Fail lükati tagasi: selle sisu ei ole seda tüüpi, mida see väidab.",
+    "err_media_size": "Fail on liiga suur: pilt võib olla kuni 5 MB ning video, heli või muu fail peab olema alla 32 MB.",
     "folder_menu": {
       "label": "Kausta toimingud",
       "new_doc": "Uus dokument siia",

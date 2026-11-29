@@ -3427,6 +3427,9 @@
     "repo_failed": "Dokumenty z repozitára sa nepodarilo načítať.",
     "repo_open_docs": "Otvoriť v Dokumentoch",
     "err_image": "Obrázok bol odmietnutý: použite súbor PNG, JPEG, GIF alebo WebP s veľkosťou najviac 5 MB.",
+    "err_media_denied": "Tento typ súboru nie je v dokumente povolený: programy a skripty (napríklad .exe, .js alebo .sh) sa odmietajú.",
+    "err_media_type": "Súbor bol odmietnutý: jeho obsah nie je typu, za ktorý sa vydáva.",
+    "err_media_size": "Súbor je príliš veľký: obrázok má najviac 5 MB a video, zvuk alebo iný súbor musí mať menej ako 32 MB.",
     "folder_menu": {
       "label": "Akcie priečinka",
       "new_doc": "Nový dokument sem",

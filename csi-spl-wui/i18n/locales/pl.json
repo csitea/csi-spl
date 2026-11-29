@@ -3427,6 +3427,9 @@
     "repo_failed": "Nie udało się wczytać dokumentów repozytorium.",
     "repo_open_docs": "Otwórz w Dokumentach",
     "err_image": "Obraz odrzucono: użyj pliku PNG, JPEG, GIF lub WebP o rozmiarze do 5 MB.",
+    "err_media_denied": "Ten typ pliku nie jest dozwolony w dokumencie: programy i skrypty (np. .exe, .js lub .sh) są odrzucane.",
+    "err_media_type": "Plik został odrzucony: jego zawartość nie jest typu, za który się podaje.",
+    "err_media_size": "Plik jest za duży: obraz może mieć najwyżej 5 MB, a plik wideo, audio lub inny musi mieć mniej niż 32 MB.",
     "folder_menu": {
       "label": "Działania na folderze",
       "new_doc": "Nowy dokument tutaj",

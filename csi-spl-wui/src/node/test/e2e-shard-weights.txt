@@ -66,6 +66,8 @@
 # generated mock bundle (n=1, 2026-11-28), until a refresh measures CI.
 # multicast-omnibox (SPL-6741) is new: 17 s, its one runner line on a generated
 # mock bundle (n=1, 2026-11-28), until a refresh measures CI.
+# workspace-doc-media (spec 190 W1, SPL-6152) is new: 3 s, the median of its three runner
+# lines (3, 2, 5 s) on a generated mock bundle (n=3, 2026-11-29), until a refresh measures CI.
 # Refresh: the same lines of >= 5 green runs that hold the same e2e files
 # (perf round 17 row 01, p17-01, 2026-11-18; earlier: L5 spec 133 action 6,
 # rounds 22..47, 2026-10-16).
@@ -471,6 +473,7 @@ tests/e2e/users-admin.test.mjs 17
 tests/e2e/version-pop.test.mjs 11
 tests/e2e/version-v-prefix.test.mjs 2
 tests/e2e/workspace-doc-author-outline.test.mjs 2
+tests/e2e/workspace-doc-media.test.mjs 3
 tests/e2e/workspace-doc-preamble.test.mjs 2
 tests/e2e/workspace-doctree.test.mjs 87
 tests/e2e/workspace-link-names.test.mjs 2

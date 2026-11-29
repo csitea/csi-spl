@@ -30,12 +30,16 @@ const OUTLINE = 'data:text/javascript,' + encodeURIComponent(esm(read('src/compo
 /* utils/file-preview.ts imports nothing, so its transpiled text loads from a data: URL as is */
 const FILE_PREVIEW = 'data:text/javascript,' + encodeURIComponent(esm(read('src/utils/file-preview.ts'))).replace(/'/g, '%27')
 
+/* the media table the mock's media route checks with (spec 190 W1): it imports nothing either */
+const DOC_MEDIA = 'data:text/javascript,' + encodeURIComponent(esm(read('src/components/workspace-docs/-doc-media.ts'))).replace(/'/g, '%27')
+
 let n = 0
 /** the mock module from TS source, a fresh copy each time (its state is module-level) */
 async function loadMock(src) {
   const js = esm(src)
     .replace(/from '~\/utils\/file-preview'/, `from '${FILE_PREVIEW}'`)
     .replace(/from '\.\/-doc-outline'/, `from '${OUTLINE}'`)
+    .replace(/from '\.\/-doc-media'/, `from '${DOC_MEDIA}'`)
   return import('data:text/javascript,' + encodeURIComponent(js + `\n// copy ${++n}`))
 }
 

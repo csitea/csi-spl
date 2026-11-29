@@ -8,6 +8,9 @@ import { useSpoolApi } from '~/composables/useSpoolApi'
 import type { PointMenuItem } from '~/components/UiPointMenu.vue'
 import { docFetchTimeoutMs } from '~/utils/fetch-timeouts.mjs'
 import { readDataUrl } from '~/utils/file-preview'
+import { docMediaQuery, type DocMediaKind } from './-doc-media'
+
+export { DOC_MEDIA_DENY, DOC_MEDIA_MAX, DOC_MEDIA_TYPES, docMediaCheck, docMediaExecutable, type DocMediaKind } from './-doc-media'
 
 export type DocHead = { id: string, title: string, description?: string, rev: number, items: number, root: string, topic_id: string, updated_at: string }
 export type DocItem = { id: string, parent: string, ord: number, outline: string, depth: number, title: string, body: string, attrs: Record<string, unknown>, rev: number }
@@ -27,6 +30,9 @@ export const HUB_IMAGE_PREFIX = '/v1/workspace/doctree/'
 /** the image types the hub stores (no svg) and its size cap */
 export const DOC_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp']
 export const DOC_IMAGE_MAX = 5 << 20
+
+/** a media upload's answer (spec 190 C2): http_path is the token's path */
+export type DocMediaUp = { name: string, bytes: number, kind: DocMediaKind, http_path: string }
 
 /** A refused call: 412 stale (reload), 404 gone, 422 refused, 413 too large. */
 export class DocTreeError extends Error {
@@ -82,7 +88,24 @@ function docImages(api: SpoolApi, mock: () => Promise<Mock>) {
     if (!r.ok) throw new DocTreeError(r.status, out.error || 'error', out.message || `doctree ${r.status}`)
     return { name: out.name || '', img_http_path: out.img_http_path || '' }
   }
-  return { imageSrc, uploadImage }
+  /** POST a checked file's bytes to the media route (spec 190 C2) as `type`; a kind 'file' sends its name */
+  async function uploadMedia(doc: string, file: File, kind: DocMediaKind, type: string): Promise<DocMediaUp> {
+    if (api.mock) {
+      const r = (await mock()).mockDocTreeMedia(doc, file, type)
+      if (r.status !== 200 && r.status !== 201) throw new DocTreeError(r.status, String((r.body as { error?: string }).error || 'error'), 'refused file')
+      return r.body as DocMediaUp
+    }
+    const headers: Record<string, string> = { 'content-type': type }
+    if (api.token) headers.authorization = `Bearer ${api.token}`
+    const r = await fetch(`${api.base}/v1/workspace/doctree/${encodeURIComponent(doc)}/media${docMediaQuery(kind, file.name)}`, {
+      method: 'POST', headers, credentials: api.credentials, body: file,
+      signal: AbortSignal.timeout(docFetchTimeoutMs('POST')),
+    })
+    const out = await r.json().catch(() => ({})) as Partial<DocMediaUp> & { error?: string, message?: string }
+    if (!r.ok) throw new DocTreeError(r.status, out.error || 'error', out.message || `doctree ${r.status}`)
+    return { name: out.name || '', bytes: out.bytes || 0, kind: out.kind || kind, http_path: out.http_path || '' }
+  }
+  return { imageSrc, uploadImage, uploadMedia }
 }
 
 type DocCall = <T>(method: string, path: string, body?: Record<string, unknown>) => Promise<T>
@@ -145,12 +168,13 @@ export function useDocTree() {
   }))
   const call = docCall(api, mock)
 
-  const { imageSrc, uploadImage } = docImages(api, mock)
+  const { imageSrc, uploadImage, uploadMedia } = docImages(api, mock)
 
   const enc = encodeURIComponent
   return {
     imageSrc,
     uploadImage,
+    uploadMedia,
     /** rename the document under the doc rev read; '' gives the default title */
     rename: (doc: string, rev: number, title: string) => call<{ rev: number, title: string }>('PATCH', `/${enc(doc)}`, { title, rev }),
     /** delete the whole document under the doc rev read: its items and rev log go with it */

@@ -3427,6 +3427,9 @@
     "repo_failed": "Dokumenten i kodförrådet kunde inte läsas in.",
     "repo_open_docs": "Öppna i Dokument",
     "err_image": "Bilden avvisades: använd en PNG-, JPEG-, GIF- eller WebP-fil på högst 5 MB.",
+    "err_media_denied": "Den filtypen är inte tillåten i ett dokument: program och skript (till exempel .exe, .js eller .sh) avvisas.",
+    "err_media_type": "Filen avvisades: innehållet är inte av den typ som filen anger.",
+    "err_media_size": "Filen är för stor: en bild får vara högst 5 MB, och en video-, ljud- eller annan fil måste vara under 32 MB.",
     "folder_menu": {
       "label": "Mappåtgärder",
       "new_doc": "Nytt dokument här",

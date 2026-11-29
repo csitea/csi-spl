@@ -2,10 +2,13 @@
  * The doc view's pictures (r14-01, out of WorkspaceDocView; owner HUM-10, t1
  * 46d9c236): each image's src resolved once, an image checked as the hub
  * checks it and uploaded, then put into a paragraph (the file picker, a paste,
- * a drop) or set as the section's image.
+ * a drop) or set as the section's image. Spec 190 row W1 (owner HUM-10, t1
+ * bc3df46d): the paragraph's picker, paste and drop also take a video, an audio
+ * file or any other file, checked as the hub's media route checks it (C3) and
+ * uploaded there (C2); a picture keeps the images route, which the view shows.
  */
 import { nextTick, reactive, ref, type ComputedRef, type Ref } from 'vue'
-import { DOC_IMAGE_MAX, DOC_IMAGE_TYPES, type DocItem, type DocSession } from '~/components/workspace-docs/-doctree-api'
+import { DOC_IMAGE_MAX, DOC_IMAGE_TYPES, DocTreeError, docMediaCheck, docMediaExecutable, type DocItem, type DocSession } from '~/components/workspace-docs/-doctree-api'
 import { imagePaths, picToken, setPicCaption } from '~/components/workspace-docs/-doc-pics'
 
 type Editor = { paraEditing: Set<string>, grow: (el: HTMLTextAreaElement) => void, textOf: (id: string) => HTMLTextAreaElement | null }
@@ -24,10 +27,10 @@ type PicView = {
   editor: Editor
 }
 
-/** a picture's file: an image file of the transfer, else none */
-function imageOf(list: DataTransferItemList | undefined): File | null {
+/** the transfer's first file (a picture, a video, an audio file or any other), else none */
+function fileOf(list: DataTransferItemList | undefined): File | null {
   for (const x of list ?? []) {
-    if (x.kind === 'file' && x.type.startsWith('image/')) return x.getAsFile()
+    if (x.kind === 'file') return x.getAsFile()
   }
   return null
 }
@@ -38,9 +41,9 @@ function dragPic(e: DragEvent) {
 
 type InsertPic = (it: DocItem, file: File, value: string, start: number, end: number) => Promise<void>
 
-/** a pasted or dropped image file goes in at the textarea's cursor */
+/** a pasted or dropped file goes in at the textarea's cursor */
 function fromTransfer(insert: InsertPic, it: DocItem, e: Event, list: DataTransferItemList | undefined) {
-  const file = imageOf(list)
+  const file = fileOf(list)
   if (!file) return
   e.preventDefault()
   const el = e.target as HTMLTextAreaElement
@@ -74,6 +77,37 @@ async function upload(s: DocSession, busy: Ref<boolean>, file: File): Promise<st
   }
 }
 
+/* the media route's refusals (spec 190 C2) -> the key that says them */
+const MEDIA_REFUSED: Record<string, string> = { denied_type: 'ws_doctree.err_media_denied', bad_media: 'ws_doctree.err_media_type', too_large: 'ws_doctree.err_media_size' }
+
+/** A paragraph's file: a picture as before (the images route); a video, an audio file or any other file checked
+    here as the hub checks it (type, cap, deny list, an executable's first bytes), then sent to the media route.
+    Its hub path ('' = refused: nothing reached the hub, or the hub said no). */
+async function uploadFile(s: DocSession, busy: Ref<boolean>, file: File): Promise<string> {
+  const c = docMediaCheck(file)
+  if ('error' in c) {
+    s.error.value = c.error
+    return ''
+  }
+  if (c.kind === 'image') return upload(s, busy, file)
+  if (c.kind === 'file' && docMediaExecutable(new Uint8Array(await file.slice(0, 4).arrayBuffer()))) {
+    s.error.value = 'ws_doctree.err_media_denied'
+    return ''
+  }
+  let refused = ''
+  busy.value = true
+  try {
+    const up = await s.run(() => s.client.uploadMedia(s.doc, file, c.kind, c.type).catch((e) => {
+      if (e instanceof DocTreeError) refused = MEDIA_REFUSED[e.code] || ''
+      throw e
+    }))
+    if (refused) s.error.value = refused
+    return up?.http_path || ''
+  } finally {
+    busy.value = false
+  }
+}
+
 /** resolve each image's src once (the hub path is read with the session's credentials) */
 function resolveInto(imgUrl: Record<string, string>, s: DocSession, docs: DocItem[], attr: PicView['attr']) {
   for (const it of docs) {
@@ -86,7 +120,7 @@ function resolveInto(imgUrl: Record<string, string>, s: DocSession, docs: DocIte
   }
 }
 
-/** a picture's token: the file's stem as its caption, else the default caption */
+/** a file's token: its stem as the caption, else the default caption */
 function picTokenOf(file: File, path: string, fallback: string) {
   const stem = file.name.replace(/\.[^.]+$/, '').trim()
   return picToken(stem && stem !== 'image' ? stem : fallback, path)
@@ -101,6 +135,14 @@ async function selectCaption(editor: Editor, it: DocItem, at: number, token: str
   editor.grow(el)
   el.focus()
   el.setSelectionRange(at + 2, at + token.indexOf(']('))
+}
+
+/** the picker opens offering `accept` ('' = any file): the section's image takes a picture only */
+function openPicker(fileEl: Ref<HTMLInputElement | null>, accept: string) {
+  const el = fileEl.value
+  if (!el) return
+  el.accept = accept
+  el.click()
 }
 
 export function useDocPictures(v: PicView) {
@@ -134,21 +176,21 @@ export function useDocPictures(v: PicView) {
   /** the menu's Add image: the picker sets the section's image */
   function pickImage(it: DocItem) {
     imageFor.value = it
-    v.fileEl.value?.click()
+    openPicker(v.fileEl, DOC_IMAGE_TYPES.join(','))
   }
-  /** the Insert picture control: the picker opens, the paragraph's text and cursor kept for the insert */
+  /** the Insert picture control: the picker opens for any file, the paragraph's text and cursor kept for the insert */
   function pickPic(it: DocItem) {
     const el = v.editor.textOf(it.id)
     if (!el) return
     picFor.value = { it, value: el.value, start: el.selectionStart, end: el.selectionEnd }
-    v.fileEl.value?.click()
+    openPicker(v.fileEl, '')
   }
   const pastePic = (it: DocItem, e: ClipboardEvent) => fromTransfer(insertPic, it, e, e.clipboardData?.items)
   const dropPic = (it: DocItem, e: DragEvent) => fromTransfer(insertPic, it, e, e.dataTransfer?.items)
 
-  /** upload a picture and put its token at the cursor, on its own line; the caption is then selected to type over */
+  /** upload a file and put its token at the cursor, on its own line; the caption is then selected to type over */
   async function insertPic(it: DocItem, file: File, value: string, start: number, end: number) {
-    const path = await upload(v.props.session, v.busy, file)
+    const path = await uploadFile(v.props.session, v.busy, file)
     if (!path) return
     await saving
     const token = picTokenOf(file, path, t('ws_doctree.picture_caption'))

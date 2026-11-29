@@ -127,7 +127,7 @@ import { gateMe, lanesReadPlan } from '~/utils/read-gates.mjs'
 import { AGENT_CARD_TABS, agentCardTab, agentCardTabQuery } from '~/utils/agent-card-tabs.mjs'
 import { agentLanes, fleetLanesOf, laneDeepLink, laneName, readLanes } from '~/utils/monitoring-lanes.mjs'
 
-type LanesApi = { getFleetLanes: (own?: boolean) => Promise<unknown> }
+type LanesApi = { getFleetLanes: (own?: boolean, ended?: string) => Promise<unknown> }
 type Lane = ReturnType<typeof fleetLanesOf>['lanes'][number]
 
 const route = useRoute()
@@ -183,7 +183,7 @@ async function loadLanes() {
       return
     }
     if (plan === 'own') lanesRead.own = true
-    allLanes.value = fleetLanesOf(await readLanes(useSpoolApi() as unknown as LanesApi, lanesRead)).lanes
+    allLanes.value = fleetLanesOf(await readLanes(useSpoolApi() as unknown as LanesApi, lanesRead, '0')).lanes /* 3.32: live lanes only */
     lanesState.value = 'ok'
   } catch (e) {
     lanesState.value = (e as { status?: number })?.status === 403 ? 'forbidden' : 'error'

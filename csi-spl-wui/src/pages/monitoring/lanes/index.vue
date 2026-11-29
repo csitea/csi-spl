@@ -69,7 +69,14 @@
      control for whoever may set its discussion's priority today (the hub's
      prio_set; the call is PUT /v1/topics/{discussion}/priority, as the
      topic's own chooser), and after the save the table is read again, so the
-     row shows its new place. A read-only queued prio says why in its title. -->
+     row shows its new place. A read-only queued prio says why in its title.
+     Done and feature (3.32, SPL-6827; owner HUM-10, t1 e3ea5f2a, msg
+     97314c6b: "... get done and result into features"): a lane that ended
+     within the Ended window (none, 24 h the default, 72 h, 7 days; the
+     address keeps it as ?ended=<hours>) stays a row after the queue, at
+     feature, done or ended. Landed links its commit's release note
+     (/releases/<sha>), Release the version that carries it
+     (/releases/<version>). -->
 <template>
   <div class="monitoring-lanes" data-test="lanes-page">
     <!-- 3.16 (SPL-4730; owner HUM-10, t1 3238db2c, msg 2dd25d62): the age,
@@ -93,6 +100,13 @@
       <span v-if="stale === 'red'" class="ln-stale" role="status" data-test="lanes-stale-red">{{ t('monitoring.lanes.stale_red') }}</span>
       <span v-if="filtered" class="ln-age" role="status" data-test="lanes-shown">{{ t('monitoring.lanes.shown', { n: rows.length, total: view.lanes.length }) }}</span>
     </div>
+    <!-- 3.32: the ended lanes' window; the workspace route sends none -->
+    <label v-if="view && state !== 'forbidden' && !lanesRead.own" class="ln-ended" data-test="lanes-ended">
+      <span>{{ t('monitoring.lanes.ended_label') }}</span>
+      <select :value="ended" data-test="lanes-ended-select" @change="setEnded(($event.target as HTMLSelectElement).value)">
+        <option v-for="h in LANES_ENDED_CHOICES" :key="h" :value="h">{{ h === '0' ? t('monitoring.lanes.ended_none') : t('monitoring.lanes.ended_hours', { n: Number(h) }) }}</option>
+      </select>
+    </label>
     <p v-if="prioNote" class="ln-prio-note" :class="{ 'ln-error': prioFailed }" role="status" data-test="lanes-prio-note">{{ prioNote }}</p>
 
     <p v-if="state === 'loading' && !view" class="muted" data-test="lanes-loading">{{ t('monitoring.lanes.loading') }}</p>
@@ -181,6 +195,15 @@
                   <span v-else class="ln-issue">{{ l.originIssue.key }}</span>
                 </template>
               </td>
+              <!-- 3.32: an ended lane's landed commit and its release, each opening its release notes -->
+              <td class="ln-mono" :title="l.landedSha || undefined" data-test="lanes-landed">
+                <NuxtLink v-if="l.landedSha" :to="laneLandedPath(l)" data-test="lanes-landed-link">{{ l.landedSha.slice(0, 8) }}</NuxtLink>
+                <span v-else-if="!phone" class="muted">{{ DASH }}</span>
+              </td>
+              <td data-test="lanes-release">
+                <NuxtLink v-if="l.release" :to="laneReleasePath(l)" data-test="lanes-release-link">{{ l.release }}</NuxtLink>
+                <span v-else-if="!phone" class="muted">{{ DASH }}</span>
+              </td>
               <td class="num" :title="t('monitoring.lanes.col_updated')" data-test="lanes-updated">{{ ago(l.updatedAt) }}</td>
               <td class="num" :title="t('monitoring.tokens.col_last')" data-test="lanes-active">{{ ago(l.lastActive) }}</td>
               <td class="ln-ws" :title="l.workspace || undefined" data-test="lanes-workspace">{{ l.workspaceName || DASH }}</td>
@@ -214,20 +237,21 @@ import { useOperatorReader } from '~/composables/useOperatorReader'
 import { useAccessStore } from '~/stores/access'
 import { gateMe, lanesReadPlan } from '~/utils/read-gates.mjs'
 import { lagSeconds } from '~/utils/monitoring-tokens.mjs'
-import { LANE_AGE_COLUMNS, LANE_AGES, LANE_QUERY, LANE_SHEET_COLUMNS, LANES_DEFAULT_SORT, LANES_NO_FILTER, filterLanes, fleetLanesOf, laneFilterChoices, laneIssueRef, laneName, lanePositionText, lanePrioSettable, lanePrioTitleKey, laneRowKey, laneTopicRef, lanesFiltered, lanesStaleLevel, minutesAgo, readLanes, sortLanes, startLanesPoll } from '~/utils/monitoring-lanes.mjs'
-import { LANES_URL_SPEC } from '~/utils/monitoring-lanes-url.mjs'
+import { LANE_AGE_COLUMNS, LANE_AGES, LANE_QUERY, LANE_SHEET_COLUMNS, LANES_DEFAULT_SORT, LANES_ENDED_CHOICES, LANES_NO_FILTER, filterLanes, fleetLanesOf, laneFilterChoices, laneIssueRef, laneLandedPath, laneName, lanePositionText, lanePrioSettable, lanePrioTitleKey, laneReleasePath, laneRowKey, laneTopicRef, lanesEndedOf, lanesEndedQuery, lanesFiltered, lanesStaleLevel, minutesAgo, readLanes, sortLanes, startLanesPoll } from '~/utils/monitoring-lanes.mjs'
+import { LANES_URL_SPEC, plainQuery } from '~/utils/monitoring-lanes-url.mjs'
 import { useSheetListUrl } from '~/composables/useSheetListUrl'
 import { nextSheetSort, sheetSortLabel } from '~/utils/column-sheet.mjs'
 import { usePhone } from '~/composables/useTouchUi'
 import { useLaneLinks, type LaneLink } from '~/composables/useLaneLinks'
 
-type LanesApi = { getFleetLanes: (own?: boolean) => Promise<unknown>, setTopicPriority: (taskId: string, priority: number) => Promise<unknown> }
+type LanesApi = { getFleetLanes: (own?: boolean, ended?: string) => Promise<unknown>, setTopicPriority: (taskId: string, priority: number) => Promise<unknown> }
 type LanesView = ReturnType<typeof fleetLanesOf>
 
 const DASH = '—'
 const { t } = useI18n({ useScope: 'global' })
 const operatorReader = useOperatorReader()
 const route = useRoute()
+const router = useRouter()
 const phone = usePhone()
 /* SPL-4798: a row's ids as links, on the host of the workspace they belong to */
 const { pageTenant, linkOf } = useLaneLinks()
@@ -236,7 +260,13 @@ const issueTo = (i: { key: string, status: string }, l: LanesView['lanes'][numbe
 /** this host: the router's path; another workspace's host: the whole address */
 const toOf = (to: LaneLink) => (to.here ? to.path : to.href)
 /* the fleet route refused this reader (403, s.own): read the workspace's own lanes */
-const lanesRead = { own: false, operatorVisible: false }
+const lanesRead = reactive({ own: false, operatorVisible: false })
+/* 3.32: the ended lanes' window in hours, from the address (default 24, no parameter) */
+const ended = computed(() => lanesEndedOf(route.query))
+function setEnded(h: string) {
+  void router.replace({ query: lanesEndedQuery(h, plainQuery(route.query)) })
+}
+watch(ended, () => refresh())
 const view = ref<LanesView | null>(null)
 const state = ref<'loading' | 'ok' | 'forbidden' | 'error'>('loading')
 const busy = ref(false)
@@ -253,6 +283,8 @@ const COLUMN_EXTRA: Record<string, { cls?: string, test?: string }> = {
   priority: { cls: 'num', test: 'lanes-col-priority' },
   position: { cls: 'num', test: 'lanes-col-position' },
   origin: { test: 'lanes-col-origin' },
+  landed: { test: 'lanes-col-landed' },
+  release: { test: 'lanes-col-release' },
   updated: { cls: 'num' },
   active: { cls: 'num' },
   workspace: { test: 'lanes-col-workspace' },
@@ -304,6 +336,9 @@ function ageLabel(a: string) {
 function stateLabel(s: string) {
   if (s === 'live') return t('monitoring.lanes.state_live')
   if (s === 'queued') return t('monitoring.lanes.state_queued')
+  if (s === 'ended') return t('monitoring.lanes.state_ended')
+  if (s === 'done') return t('monitoring.lanes.state_done')
+  if (s === 'feature') return t('monitoring.lanes.state_feature')
   return s
 }
 
@@ -358,7 +393,7 @@ async function load() {
       return
     }
     if (plan === 'own') lanesRead.own = true
-    const body = await readLanes(api, lanesRead)
+    const body = await readLanes(api, lanesRead, ended.value)
     if (mine !== seq) return
     view.value = fleetLanesOf(body)
     fetchedAt.value = Date.now()
@@ -432,6 +467,8 @@ const openedFields = computed(() => {
     { test: 'topic', label: t('issues.discussion'), value: topic },
     { test: 'issues', label: t('issues.title'), value: l.issues.map((i: { key: string }) => i.key).join(', ') || DASH },
     { test: 'origin', label: t('monitoring.lanes.col_origin_issue'), value: l.originIssue ? l.originIssue.key : DASH },
+    { test: 'landed', label: t('monitoring.lanes.col_landed'), value: l.landedSha ? l.landedSha.slice(0, 8) : DASH },
+    { test: 'release', label: t('monitoring.lanes.col_release'), value: l.release || DASH },
     { test: 'updated', label: t('monitoring.lanes.col_updated'), value: ago(l.updatedAt) },
     { test: 'active', label: t('monitoring.tokens.col_last'), value: ago(l.lastActive) },
     { test: 'workspace', label: t('sidebar.tenant'), value: l.workspaceName || DASH },
@@ -455,6 +492,7 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .monitoring-lanes { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.ln-ended { display: flex; align-items: center; gap: 8px; color: var(--color-muted); font-size: 0.875rem; }
 .ln-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
 .ln-age { color: var(--color-muted); font-size: 0.875rem; }
 .ln-age[data-stale="amber"] { color: var(--color-warn); }

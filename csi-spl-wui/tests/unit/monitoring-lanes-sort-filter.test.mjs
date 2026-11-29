@@ -75,6 +75,9 @@ describe('the lanes sort by every column', () => {
       topic: ['a-277,c-10,c-9,m-039', 'c-10,a-277,c-9,m-039'],
       issues: ['a-277,c-10,c-9,m-039', 'c-10,a-277,c-9,m-039'],
       origin: ['a-277,c-10,c-9,m-039', 'c-10,a-277,c-9,m-039'],
+      /* 3.32: no row here landed anything: the hub order both ways */
+      landed: ['c-10,c-9,a-277,m-039', 'c-10,c-9,a-277,m-039'],
+      release: ['c-10,c-9,a-277,m-039', 'c-10,c-9,a-277,m-039'],
       updated: ['a-277,c-9,m-039,c-10', 'c-10,m-039,c-9,a-277'],
       active: ['a-277,c-10,c-9,m-039', 'c-10,a-277,c-9,m-039'],
       workspace: ['c-9,c-10,a-277,m-039', 'c-10,a-277,m-039,c-9'],
@@ -150,7 +153,7 @@ describe('the lanes filter one column at a time, as the Event log', () => {
   })
   it('every column is a text or a choice, as the Event log\'s', () => {
     assert.deepEqual(LANE_SHEET_COLUMNS.map((c) => c.col + ':' + c.kind), ['agent:text', 'box:choice', 'priority:choice', 'vendor:choice', 'state:choice',
-      'position:text', 'scope:text', 'topic:text', 'issues:text', 'origin:text', 'updated:choice', 'active:choice', 'workspace:choice'])
+      'position:text', 'scope:text', 'topic:text', 'issues:text', 'origin:text', 'landed:text', 'release:text', 'updated:choice', 'active:choice', 'workspace:choice'])
   })
 })
 

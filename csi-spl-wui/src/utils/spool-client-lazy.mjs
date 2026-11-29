@@ -2093,15 +2093,17 @@ async function fleetPaidInvoices(live, mock, op, workspace, month) {
  * `own` (3.6, row B6, SPL-3229): GET /v1/view/lanes, the lanes on this
  * workspace's own topics, for its owners and admins (403 for anyone else).
  * The mock answers from monitoring-lanes.mjs, which loads only here and on
- * the Lanes page.
+ * the Lanes page. `ended` (3.32, SPL-6827): the fleet route's window of
+ * ended lanes in hours, '0'..'168'; undefined = the hub's default.
  */
-async function getFleetLanes(ctx, own = false) {
+async function getFleetLanes(ctx, own = false, ended = undefined) {
   const { live, mock } = ctx
   if (mock && own) return mockOwnLanes(await import('./monitoring-lanes.mjs'))
   /* 3.31: the queue mode orders its queued rows by the priorities set in this mock */
-  if (mock) return (await import('./monitoring-lanes.mjs')).mockFleetLanes(undefined, undefined, (ctx.state && ctx.state.priorities) || {})
+  if (mock) return (await import('./monitoring-lanes.mjs')).mockFleetLanes(undefined, undefined, (ctx.state && ctx.state.priorities) || {}, ended)
   if (own) return live('/v1/view/lanes')
-  return live('/v1/operator/fleet-lanes')
+  if (!/^[0-9]{1,3}$/.test(String(ended ?? ''))) return live('/v1/operator/fleet-lanes')
+  return live('/v1/operator/fleet-lanes?ended=' + ended)
 }
 
 /**

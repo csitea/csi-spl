@@ -17,6 +17,8 @@
 # from 44274958796 (n=1; the held-out run also took 8 s).
 # monitoring-lanes-queue (spec 153 3.31, SPL-6817) is new: 13 s, its one runner line on a
 # generated mock bundle (n=1, 2026-11-29), until a refresh measures CI.
+# monitoring-lanes-pipeline (spec 153 3.32, SPL-6827) is new: 6 s, its one runner line on a
+# generated mock bundle (n=1, 2026-11-29), until a refresh measures CI.
 # events-log-scope (spec 162 row B8, SPL-6766) is new: 28 s, its one local run (84 s
 # beside events-monitoring-tab's 159 s against its 53, scaled by that ~3x, n=1,
 # 2026-11-28), until a refresh measures CI.
@@ -287,6 +289,7 @@ tests/e2e/monitoring-lane-console.test.mjs 13
 tests/e2e/monitoring-lane-id-links.test.mjs 5
 tests/e2e/monitoring-lanes-like-events.test.mjs 13
 tests/e2e/monitoring-lanes-phone.test.mjs 12
+tests/e2e/monitoring-lanes-pipeline.test.mjs 6
 tests/e2e/monitoring-lanes-queue.test.mjs 13
 tests/e2e/monitoring-lanes-url.test.mjs 18
 tests/e2e/monitoring-takeover.test.mjs 38

@@ -146,7 +146,7 @@ import { useLaneLinks, type LaneLink } from '~/composables/useLaneLinks'
 import { useTopicSelect } from '~/composables/useTopicSelect'
 import { selectableCard, useTopicSelectStore, type TopicPick } from '~/stores/topicSelect'
 
-type LanesApi = { getFleetLanes: (own?: boolean) => Promise<unknown> }
+type LanesApi = { getFleetLanes: (own?: boolean, ended?: string) => Promise<unknown> }
 type LanesView = ReturnType<typeof fleetLanesOf>
 
 const DASH = '—'
@@ -255,7 +255,7 @@ async function load() {
       return
     }
     if (plan === 'own') lanesRead.own = true
-    const body = await readLanes(useSpoolApi() as unknown as LanesApi, lanesRead)
+    const body = await readLanes(useSpoolApi() as unknown as LanesApi, lanesRead, '0') /* 3.32: live lanes only */
     if (mine !== seq) return
     view.value = fleetLanesOf(body)
     fetchedAt.value = Date.now()

@@ -7,8 +7,8 @@
 # job reads no profile: the PATH is set here.
 #
 # The cnf decides: off unless env.box.evlog_reader.enabled, and only on a box
-# env.box.evlog_reader.boxes lists (the box is SPOOL_BOX_TAG of box.env, else
-# `hostname -s`); either way one SKIP line, exit 0. EVLOG_READER_CNF,
+# env.box.evlog_reader.boxes lists (the box is spl_box_name: box.env, else the
+# hostname); either way one SKIP line, exit 0. EVLOG_READER_CNF,
 # EVLOG_BOX_NAME and EVLOG_CRON_RUN stand in for the cnf, the box and ./run in
 # the test (spl-evlog-read.tst.sh).
 #
@@ -25,8 +25,8 @@ CNF="${EVLOG_READER_CNF:-$ORC/../$OA-cnf/$OA/all.env.yaml}"
 on="$(yq -r '.env.box.evlog_reader.enabled // false' "$CNF")"
 boxes=" $(yq -r '(.env.box.evlog_reader.boxes // []) | join(" ")' "$CNF") "
 envs="$(yq -r '(.env.box.evlog_reader.envs // []) | join(" ")' "$CNF")"
-me="${EVLOG_BOX_NAME:-$(sed -n 's/^SPOOL_BOX_TAG=//p' "${SPOOL_BOX_ENV:-/var/spool-hub/box.env}" 2>/dev/null | tail -n 1)}"
-me="${me:-$(hostname -s)}"
+source "$ORC/lib/bash/funcs/spl-desk-box.func.sh" || exit 2
+me="${EVLOG_BOX_NAME:-$(spl_box_name)}"
 [[ "$on" == true ]] || { echo "SKIP evlog-read is off (cnf env.box.evlog_reader.enabled: $on)"; exit 0; }
 [[ "$boxes" == *" $me "* ]] || { echo "SKIP $me is not a reader box (cnf env.box.evlog_reader.boxes:$boxes)"; exit 0; }
 cd "$ORC" || exit 2

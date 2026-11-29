@@ -78,6 +78,19 @@ type fleetLaneViewJSON struct {
 	// SPL-4421: the topic's channel, set only where the title is (same
 	// door); "" for a DM, another workspace's topic or a withheld title
 	TopicChannel string `json:"topic_channel"`
+	// spec 153 3.31 (SPL-6817): a queued row's ask, its place in the
+	// placer's line (n of queue_len, the orch role's askPositions, the
+	// numbers do_spl_spawn_queue prints), its class and its discussion (the
+	// topic whose priority orders it). prio_set: the reader may set that
+	// discussion's priority here (PUT /v1/topics/{discussion}/priority);
+	// else prio_lock says why not (queuedPrioLock*).
+	AskID      string `json:"ask_id,omitempty"`
+	Position   int    `json:"position,omitempty"`
+	QueueLen   int    `json:"queue_len,omitempty"`
+	Class      string `json:"class,omitempty"`
+	Discussion string `json:"discussion,omitempty"`
+	PrioSet    bool   `json:"prio_set,omitempty"`
+	PrioLock   string `json:"prio_lock,omitempty"`
 	// what lanesInstancePrio reads, never sent: the lane's topic, its own
 	// key and the workspace whose issues that key numbers (its lane row's)
 	prioTopic, prioKey, prioHome string
@@ -113,6 +126,9 @@ func (s *Server) handleFleetLanesView(w http.ResponseWriter, r *http.Request) {
 		reader = a.hum
 	}
 	out, err := s.fleetLanesView(r.Context(), tenant, fleet, reader)
+	if err == nil {
+		err = s.queuedPrioSettable(r, tenant, reader, out.Lanes) // 3.31
+	}
 	if err != nil {
 		s.o.Log.Error().Err(err).Str("tenant", tenant).Str("fleet", fleet).Msg("fleet lanes view")
 		writeErr(w, http.StatusInternalServerError, "internal", "lane map unavailable")
@@ -133,7 +149,7 @@ func (s *Server) fleetLanesView(ctx context.Context, tenant, fleet, reader strin
 	if err != nil {
 		return out, err
 	}
-	titles, byTopic, status, prefix, err := s.fleetLaneLinks(ctx, tenant, reader, laneLinkRows(active, queued))
+	titles, byTopic, status, prefix, err := s.fleetLaneLinks(ctx, tenant, reader, append(laneLinkRows(active, queued), queuedLinkRows(queued)...))
 	if err != nil {
 		return out, err
 	}
@@ -170,9 +186,13 @@ func (s *Server) fleetLanesView(ctx context.Context, tenant, fleet, reader strin
 	out.Lanes = append(out.Lanes, others...) // 3.17: every workspace's own lanes
 	for _, q := range queued {               // the queue's order, after the lanes
 		v := q.row
-		if topic, mine := titles[q.topic]; mine {
+		topic, mine := titles[q.topic]
+		if mine {
 			v.TopicTitle, v.TopicChannel = topic.Title, topic.Channel
-			v.Issues = laneIssues("", prefix, true, byTopic[q.topic], status)
+		}
+		v.Issues = laneIssues(q.issueKey, prefix, mine, byTopic[q.topic], status) // 3.31: the ask's own key too
+		if _, here := titles[v.Discussion]; v.Discussion != "" && !here {
+			v.PrioLock = queuedPrioLockElsewhere
 		}
 		place(&v, q.topic)
 		out.Lanes = append(out.Lanes, v)
@@ -417,6 +437,9 @@ func (s *Server) lanesInstancePrio(ctx context.Context, ls []fleetLaneViewJSON) 
 		}
 	}
 	for i, v := range ls {
+		if v.State == laneStateQueued {
+			continue // 3.31: the ask's own effective prio, the one its position ranks by (queuedLanes)
+		}
 		issues := []store.FleetLaneIssue{}
 		for _, w := range wss {
 			for _, n := range byTopic[w][v.prioTopic] {

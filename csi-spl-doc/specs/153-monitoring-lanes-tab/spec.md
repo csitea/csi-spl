@@ -1,5 +1,15 @@
 # 153 Monitoring: the tab row beside the heading, and a live Lanes tab
 
+Addendum (2026-11-29, SPL-6817): section 3.31 "Lanes is the one view of
+the queue" (each queued request a row with its position `n/total`, the
+placer's own numbers; its prio a 1..5 control, through the existing
+`PUT /v1/topics/{task_id}/priority`, for whoever may set that discussion's
+priority; read only with its reason otherwise), cases C156-C169, row Q14.
+Owner HUM-10, t1 topic `e3ea5f2a`, msgs `8d7bc6e7`, `be086799`,
+`7f43d055`, `0e6807c8`, `3d965dcf` (no separate Queue tab: it supersedes
+3.22.3's tab) and `97314c6b` (one line per row; its done and feature
+stages come in a follow-up lane).
+
 Addendum (2026-11-28, SPL-6750): section 3.14 "Every lane has a prio"
 (no row shows a dash any more: a role seat 1, else its live issues, else
 3; `priority_source` beside `priority`), cases C61, C61c, C61d, C62, C63,
@@ -1772,6 +1782,10 @@ More facts the design rests on:
 
 #### 3.22.3 The tab
 
+> Superseded by 3.31 (owner HUM-10, t1 `e3ea5f2a`, msg `3d965dcf`: "stop
+> the Queue tab, Lanes is the only view"): no separate tab; the queue's rows,
+> positions and prio control are in the Lanes table. The route below stays.
+
 A tab **Queue** right after Lanes: `MONITORING_TABS` gets
 `{ id: 'queue', path: '/monitoring/queue', labelKey: 'monitoring.tab.queue' }`,
 its own chunk (C20's budget rule holds). Who reads it:
@@ -2687,6 +2701,111 @@ The plan's row Q13 named "after M3, M4 and Q5". This design needs no Q5
 part: it reuses the one-topic chooser's look, not Q5's lanes chooser, and
 the PUT it calls is on master today. The holder decides whether to keep
 Q5 in the order for the page's sake.
+
+### 3.31 Lanes is the one view of the queue: position, prio that moves it (SPL-6817)
+
+#### 3.31.1 The owner's words, verbatim
+
+Owner HUM-10, t1 topic `e3ea5f2a`, 2026-11-28:
+
+- msg `8d7bc6e7`: "create me a table which shows these positions - 1 to 97 , with their priorities , their topics and their issues"
+- msg `be086799`: "aka there is disconnect now between the lanes list and this queue , we must have them in the view in the lanes as a single view and the position must be shown"
+- msg `7f43d055`: "I would expect the lanes view in the reporting do show also this info in this table"
+- msg `0e6807c8`: "and I should be able to change the posstions by changing the prio"
+- msg `3d965dcf` (answer to poll `116c8cc1` "Keep the separate Queue tab too?"): "NO — No: stop the Queue tab, Lanes is the only view"
+- msg `97314c6b`: "visually it should be a single line which shows how the ideas and discussoins are assigned to topics and issues and get done and result into features"
+
+**This supersedes 3.22.3's separate Queue tab.** There is no
+`/monitoring/queue` page; SPL-6740's tab (row Q4, branch `review/s153-q4`)
+does not land. Its route, `GET /v1/operator/fleet-queue` (3.22.3, row Q3),
+stays: `do_spl_spawn_queue` and the tests compare against it.
+
+#### 3.31.2 What was measured (origin/master `bcce387c8`)
+
+- **The queued rows never showed.** 3.8 sends a queued ask as a row with
+  `agent_id: ""` (`hub/lanes_queued_test.go`, C40 asserts it), and the
+  WUI's `fleetLanesOf` dropped every row without an agent id. The rows were
+  in the JSON and not on the page.
+- **No position.** The store numbers each role's queued asks
+  (`askPositions`: the effective prio, the dragged rank, the class except
+  inside prio 3, the wait), the numbers `spl_spawn_q_rows` sorts by, but
+  `queuedLanes` dropped them.
+- **The wrong prio.** `lanesInstancePrio` (3.14 addendum) gave a queued row
+  its issues' prio; the queue ranks by the ask's effective prio (own,
+  discussion or default, 3.22.6).
+- **No ask key, no discussion** on the row (`discussion` is the topic whose
+  priority orders the ask; the row's `topic_id` is the resolved
+  `dispatch-<topic8>`, often the same).
+- **The set call exists:** `PUT /v1/topics/{task_id}/priority` (spec 150
+  3.3, `TopicPriorityChooser.vue`), gated by the read door, `notes.send` and
+  the workspace's "Who can archive topics"; it copies the operator owner's
+  set into the operator workspace (SPL-5905).
+
+#### 3.31.3 The design
+
+One line per row, left to right, the stages the hub has: **discussion ->
+issue -> queued n/total -> lane**. A queued row has no agent yet (a dash in
+the agent cell) and its Position; a live lane has its agent and a dash for
+Position. The last two stages of msg `97314c6b`, **done** and **feature**
+(the landed commit, the release), have no source per row today: a lane row
+ends with the lane, and a placed ask closes. They come in the follow-up lane
+(dispatch ask `16bfafc9`, placement `c002-e3ea5f2a-lanes-pipeline-done-feature`);
+this section renders no empty or placeholder cell for them.
+
+**Hub, `GET /v1/operator/fleet-lanes`** (`hub/lanes_queued.go`,
+`hub/lanes_queue_prio.go`). Each queued row adds:
+
+| field | value |
+|---|---|
+| `ask_id` | the ask |
+| `position`, `queue_len` | the store's `Position` and `QueueLen` of the orch role: the same numbers `do_spl_spawn_queue` and `GET /v1/operator/fleet-queue` show at that moment (one ordering, `askPositions`; no second sort). Another role's queued ask sends neither and lists after the orch line |
+| `class` | ci, refactor, bug, feature |
+| `discussion` | the ask's discussion, `""` for none |
+| `priority`, `priority_source` | the ask's effective prio and its source `own`, `discussion` or `default` (never the issues' prio of 3.14: a queued row's prio is the one its place ranks by) |
+| `prio_set` | true when this reader passes the PUT's gates for that discussion today |
+| `prio_lock` | when not: `no_discussion` (no topic priority orders it), `other_workspace` (the discussion is not a topic of the operator workspace this reader opens: a set here would not reach the row the queue reads), `not_allowed` (the role, the billing state, a demo visit or the archive policy refuses), `operator_queue` (on the workspace route, `GET /v1/view/lanes`: the queue's order is set on the operator's Lanes) |
+| `issues` | as a live lane's, plus the ask's own `issue_key` when it has one (an od ask; an orch ask carries none today) |
+
+`prio_set` grants nothing: the control calls the PUT that exists and the PUT
+decides; a refused save shows its reason. The service account sets nothing.
+
+**WUI, Monitoring -> Lanes** (`utils/monitoring-lanes.mjs`,
+`pages/monitoring/lanes/index.vue`):
+
+- `fleetLanesOf` keeps a queued row that has an `ask_id`; its key in the
+  table is the ask. Monitoring -> Topics still counts lanes only.
+- A **Position** column after State: `n/total`, a dash on a lane. It sorts
+  (a dash last both ways) and filters as text, and the URL keeps both, as
+  every column (3.15).
+- **Prio**: on a queued row with `prio_set`, a 1..5 select at its value.
+  A pick calls `setTopicPriority(discussion, n)`, then reads the table again
+  at once, so the row shows its new place; a line above the table says
+  saved, or why not. A read-only queued prio shows the number, its title the
+  lock reason in words; a settable one's title says where the value came
+  from.
+- 11 new keys under `monitoring.lanes.*` in every locale, checked with
+  `do_spl_lang_review_gct`.
+
+#### 3.31.4 Cases
+
+| # | case | expected | red control |
+|---|---|---|---|
+| C156 | Go, four queued orch asks (a bug with no discussion, two features on two operator topics, one on a uuid that is no operator topic): the lanes route and `GET /v1/operator/fleet-queue` | the same four asks in the same order at the same `n/total` | base `bcce387c8`: no `ask_id`, no position on the lanes route |
+| C157 | Go, the same seed: the operator admin PUTs prio 1 on the third row's discussion | that row reads `1/4`, prio 1, source `discussion`, still equal to the queue route | base: no position; the prio is the issues' |
+| C158 | Go: `prio_set` / `prio_lock` per row as the operator admin; a product owner under policy `admins` | admin: set on the two operator topics, `no_discussion`, `other_workspace`; product owner `not_allowed`, and the PUT refuses them too | base: no field |
+| C159 | Go: the queued row's `discussion` and `class` | as queued | base: absent |
+| C160 | unit: `fleetLanesOf` on a queued row with no agent and an ask id | kept, keyed `ask:<id>`, `2/5`, settable, its source in the title | base: the row is dropped |
+| C161 | unit: read-only rows | the lock's words; an unknown lock dropped; a lane has no position | base: no helper |
+| C162 | unit: sort and filter by Position on the mock queue | `1/3, 2/3, 3/3` first ascending, reversed descending, lanes last both ways; the text `2/3` keeps one row | base: no column |
+| C163 | unit: the mock queue after a set of 1 on its topic | that row `1/3` at 1 from its discussion | base: no queue mode |
+| C164 | unit: Topics on the mock queue | counts the lanes only | guard (C): passes on both |
+| C165-C169 | e2e on the mock bundle, 1440 and 390 px: places shown; the control set to 1 moves its row to `1/3` and the note says saved; the read-only rows show no control and name their reason; `?sort=position&dir=asc` puts the queue first and stays in the URL; no page error | as stated | base: no queued row on the page |
+
+#### 3.31.5 Row Q14
+
+| row | kind | files | after | cases |
+|---|---|---|---|---|
+| Q14 the queue in Lanes | `complex_coding` | `hub/fleet_lanes_view.go`, `hub/lanes_queued.go`, new `hub/lanes_queue_prio.go`, new `hub/lanes_queue_position_test.go`; `wui/utils/monitoring-lanes.mjs`, `wui/utils/monitoring-topics.mjs` (lanes only), `wui/utils/spool-client-lazy.mjs` (the mock's priorities), `wui/pages/monitoring/lanes/index.vue`, `i18n/locales/*.json` (new keys only), new `tests/unit/monitoring-lanes-queue.test.mjs`, new `tests/e2e/monitoring-lanes-queue.test.mjs`, the lanes unit tests the new column touches | c002-af921177-lane-prio-always (3.14 addendum) on master | C156-C169 |
 
 ## 4. Cases
 

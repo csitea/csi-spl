@@ -32,36 +32,80 @@ const laneStateQueued = "queued"
 // askDispatchRe is an ask topic that names its hub topic by 8 hex.
 var askDispatchRe = regexp.MustCompile(`^dispatch-([0-9a-f]{8})$`)
 
-// queuedLane is one queued ask: its resolved topic and its row before links.
+// queuedLane is one queued ask: its resolved topic, its own issue key and
+// its row before links.
 type queuedLane struct {
-	topic string
-	row   fleetLaneViewJSON
+	topic    string
+	issueKey string
+	row      fleetLaneViewJSON
 }
 
-// queuedLanes is the operator workspace's queued asks of fleet, queue order.
+// queuedLanes is the operator workspace's queued asks of fleet, queue order:
+// the orch role's line first, by the position the store numbers it
+// (askPositions, the order spl_spawn_q_rows prints), then any other role's.
+// Each row carries its ask, position, class and discussion, and the ask's
+// effective prio with its source (own | discussion | default): the one its
+// position ranks by (spec 153 3.31, SPL-6817). The prio starts read only
+// (queuedPrioLock*); the operator route opens it (queuedPrioSettable).
 func (s *Server) queuedLanes(ctx context.Context, op, fleet string) ([]queuedLane, error) {
 	now := s.o.Now()
 	as, err := s.o.Store.ListFleetAsks(ctx, op, fleet, "", false, now)
 	if err != nil {
 		return nil, err
 	}
-	slices.SortStableFunc(as, func(a, b store.FleetAsk) int { return cmp.Compare(a.Position, b.Position) })
+	as = slices.DeleteFunc(as, func(a store.FleetAsk) bool { return a.State != laneStateQueued })
+	slices.SortStableFunc(as, func(a, b store.FleetAsk) int {
+		if ao, bo := a.Role == fleetQueueRole, b.Role == fleetQueueRole; ao != bo {
+			return cmp.Compare(btoi(bo), btoi(ao))
+		}
+		return cmp.Compare(a.Position, b.Position)
+	})
 	out, seen := []queuedLane{}, map[string]string{}
 	for _, a := range as {
-		if a.State != laneStateQueued {
-			continue
-		}
 		topic, err := s.askTopic(ctx, op, a.Topic, seen)
 		if err != nil {
 			return nil, err
 		}
-		at := cmp.Or(a.EnqueuedAt, a.CreatedAt)
-		vendor, _, _ := strings.Cut(a.Placement, ":")
-		out = append(out, queuedLane{topic: topic, row: fleetLaneViewJSON{Vendor: vendor, Scope: a.Summary,
-			TopicID: topic, prioTopic: topic, Issues: []fleetLaneIssueJSON{}, UpdatedAt: at.UTC().Format(time.RFC3339),
-			AgeS: int64(now.Sub(at).Seconds()), State: laneStateQueued, Wait: a.Reason}})
+		out = append(out, queuedLane{topic: topic, issueKey: a.IssueKey, row: queuedRow(a, topic, now)})
 	}
 	return out, nil
+}
+
+// queuedRow is one queued ask's row before links.
+func queuedRow(a store.FleetAsk, topic string, now time.Time) fleetLaneViewJSON {
+	at := cmp.Or(a.EnqueuedAt, a.CreatedAt)
+	vendor, _, _ := strings.Cut(a.Placement, ":")
+	v := fleetLaneViewJSON{Vendor: vendor, Scope: a.Summary, TopicID: topic, Issues: []fleetLaneIssueJSON{},
+		UpdatedAt: at.UTC().Format(time.RFC3339), AgeS: int64(now.Sub(at).Seconds()), State: laneStateQueued, Wait: a.Reason,
+		AskID: a.AskID, Class: a.Class, Discussion: a.Discussion, Priority: a.Priority, PrioritySource: a.PrioritySource,
+		PrioLock: queuedPrioLockOperator}
+	if a.Role == fleetQueueRole {
+		v.Position, v.QueueLen = a.Position, a.QueueLen
+	}
+	if v.Priority < store.TopicPriorityMin || v.Priority > store.TopicPriorityMax {
+		v.Priority, v.PrioritySource = store.TopicPriorityDefault, store.AskPrioDefault
+	}
+	if a.Discussion == "" {
+		v.PrioLock = queuedPrioLockNoDiscussion
+	}
+	return v
+}
+
+func btoi(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+// queuedLinkRows is what fleetLaneLinks reads for the queued asks on the
+// operator route beyond their topics: each ask's own key and its discussion.
+func queuedLinkRows(queued []queuedLane) []store.FleetLane {
+	out := []store.FleetLane{}
+	for _, q := range queued {
+		out = append(out, store.FleetLane{Topic: q.row.Discussion, IssueKey: q.issueKey})
+	}
+	return out
 }
 
 // askTopic is the hub topic an ask's topic names, "" for none; seen caches

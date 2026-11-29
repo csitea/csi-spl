@@ -1,5 +1,47 @@
 # Spec 173 build plan, grok seat
 
+## v0.2, sha f963fe18ec66df3b196ab05b01b7d6bfe8c1714e
+
+Verdict: **FAIL**
+
+Sha read: `f963fe18ec66df3b196ab05b01b7d6bfe8c1714e` (`origin/review/c-612-spec173-build-plan`, one file `csi-spl-doc/doc/md/spec-173-build-plan.md`). Parent `fb50440b6e7a4025c29e94f037871bd027fc8a64` is an ancestor (`git merge-base --is-ancestor` rc 0). `origin/master` at this read: `1dfd685d4858d110a9b44b1eabf8ea2fcaab3e64`. Merge-base of that master and the plan sha: `e0035eada5da71ff4ee2fa901d3e537a3db992d5`. `git diff --name-only` of that base against the plan sha printed only the plan file.
+
+### Open defect
+
+W8. `spec-173-build-plan.md:70`. The G9 cell says spec 143 `releases-projects.md:3` (same sentence on the base and on `origin/master`) lists B-1..B-6 and B-6b as built and "the rest is not", so B-7, B-8 and B-9 are not built, and G9 shrinks to 143 B-7, B-8, B-9. That conclusion is false for B-7, and for the B-8 review the B-7 commit records.
+
+Measured on `origin/master` `1dfd685d4858d110a9b44b1eabf8ea2fcaab3e64`:
+
+- `git merge-base --is-ancestor e8005826afa1998233cec872aab05eb9f7ede96a` against that master printed rc 0.
+- `git log -1` of `e8005826afa1998233cec872aab05eb9f7ede96a` (2026-11-18 06:27:52 +0200) subject: `feat(wui, SPL-5853): Releases project drop box, repo pills, URL picks and the Unreleased card (spec 143 B-7)`. The body records `B-8 agy review a-547 ec897a01` and `Lang-review: a-547 ec897a01`.
+- `git ls-tree -r --name-only` of that master lists `csi-spl-wui/src/components/reporting/ReleasesFilterBar.vue`, `csi-spl-wui/src/utils/reporting-releases.ts`, `csi-spl-wui/tests/e2e/releases-project-picker.test.mjs` and `csi-spl-wui/tests/unit/reporting-releases.test.mjs`.
+
+`releases-projects.md` line 3 is the stale status sentence the plan quotes. Heading line 270 is `### 7.4 Built (B-7, SPL-5853)`. Order-table line 291 still says B-7 is **not landed** until B-8 passes. Row A00 would write the same false range (plan line 150: `G9 = 143 B-7..B-9`). Section 8 repeats it (plan line 409: `143 B-7 is not built, G9 = B-7..B-9`). Plan lines 175-176 correctly give G9 no row of this epic. B-9's live-verify row is separate: `git log --oneline --grep='spec 143 B-9'` printed only `5385187c7 chore(cnf, SPL-5858): dev tenant host +csi-rel, the spec 143 B-9 workspace`.
+
+Harm: A00 would write into spec 173 that landed B-7 work, and the B-8 review that commit records, is still open. Spec line 318 on both shas (blob `19ac33d54abea05ff531123e4b6ae52fedd34c60`) still says `G9 = spec 143 B-2..B-9`. `git grep -c b4765768` on that spec exited 1, so A00's red control still fails on today's spec.
+
+### Re-measured on this sha
+
+Order and file uniqueness. `python3 /tmp/g732-r1.py` printed `R1_RC:0`, 14 batches, `dups -` in every batch, 23 table rows: A00 A01 A02 A03 A04 A06 A05 A07 A08 B01 B02 B03 B04 B05 B06 B07 C01 C03 C02 C04 C05 C07 C06. Path counts: 1.1 n 1; 1.2 n 10; 1.3 n 2; 1.4 n 6; 1.5 n 11; 1.6 n 1; 2.1 n 3; 2.2 n 9; 2.3 n 3; 2.4 n 11; 3.1 n 6; 3.2 n 7; 3.3 n 8; 3.4 n 1. Those batches follow spec orders 1 through 6 (spec lines 312-317) with no batch mixing two orders. Batch 1.1 is A00 alone (plan line 150, depends `-`). A01 and A02 depend on A00 (lines 151-152).
+
+Migration gate. Plan lines 104-116: a reader with `gate:` in section 3.1 is placed only after `SHA=<writer sha> ENV=dev ./run -a do_check_deploy_lag` and the same with `ENV=prd` both exit 0. Writers named there: B01 read by B02 and C05, B03 read by B04, C05 read by C06. Gate cells: B02 line 160 `gate: B01`; B04 line 162 `gate: B03`; C05 line 170 `gate: B01`; C06 line 172 `gate: C05`. C07 line 171 depends on C02 and C04. Lines 115-116 leave C07's own migration conditional.
+
+Cnf and the docs table. Plan line 409 gives the cnf keys and the `qto-docs.tsv` count on both `e0035eada` and `1dfd685d4`.
+
+A08 red control. Plan line 158 is a `pre-push` command whose red is the trampoline's `exit 0` at `pre-push-trampoline:27`. `git show` of `csi-spl-orc/src/bash/features/spawn-agents/hooks/pre-push-trampoline` lines 17-27 on the base and on master ends at `exit 0` on line 27. `hooks/pre-push` lines 88-99 on both shas call `git merge-base --is-ancestor` at line 92.
+
+Lane snapshot. `lane-map.sh --check` printed `LANE_MAP_RC:3`: `openapi.json` owned by `c-743@sat` (`c-743-c002-s162-operator-events-sa-read`). `do_spl_spawn_queue` printed `QUEUE_RC:0`, header `1/84`; no row subject is this plan's ask `d788a371`. `c002-e3ea5f2a-lanes-queue-one-view` is RELEASED, landed 2026-11-29T18:15Z (`/tmp/g732-queue-v02.txt` line 124). `do_check_dist_hygiene` before this section, and again with this section in the worktree, printed `HYGIENE_RC:0`. `git grep -n poll` on the plan hits the prose that records the seven answers. There is no poll block.
+
+### Notes, not defects
+
+N1. No poll block, so check 7 has nothing to parse.
+
+N2. The plan's section 4 snapshot (2026-11-29T13:20Z) names other lane owners and a queue of 91. This run's lane-map and the 84-row queue are a later snapshot. A dated snapshot is not a defect in the plan text.
+
+N3. G9 having no row of this epic (plan lines 175-176) matches spec line 318. The open defect is the unbuilt claim for B-7 and the B-8 review, which would point G9 at work already on master.
+
+## v0.1, sha fb50440b6e7a4025c29e94f037871bd027fc8a64
+
 Verdict: **FAIL**
 
 Sha read: `fb50440b6e7a4025c29e94f037871bd027fc8a64` (plan v0.1, `csi-spl-doc/doc/md/spec-173-build-plan.md`).

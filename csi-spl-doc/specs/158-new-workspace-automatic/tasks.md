@@ -74,7 +74,7 @@ needs; `-` needs none beyond the review and landing rules.
 | 17 | S6 | List the desk boxes on prd | `do_spl_fleet_desk_box`, no code | a new workspace is seated | **owner's go** | todo |
 | 18 | T12 | The backfill (section 4) | as T12 | as T12 | **owner's go** | todo |
 | 19 | T13 | The 10-26 workspace's switch, if T12 has not covered it (spec 10.7) | as T13 | as T13 | **owner's go** | todo |
-| 20 | T14 | The guide section | as T14 | - | - | todo |
+| 20 | T14 | The guide section | as T14 | - | - | landed (SPL-5033) 9e5cb31b1: DevOps guide section 8.4 "Fleet seating" (Qto 78e51717 item 3f27a139, rev 92; `devops-guide.md` is its export); every name it cites exists on master (20 of 20, red control 3 planted names) |
 | 21 | T15, T16 | Drift, as in section 5; the pin and the host join the baseline's list (spec 7.1) | as T15, T16 | as T15, T16, plus: a missing pin and a stuck host -> reported | - | todo |
 
 Status of the earlier rows: T1, T2, T3, T4, T5 (with its fix), T6, T7 landed. T8,

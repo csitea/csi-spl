@@ -1,5 +1,41 @@
 # Spec 173 build plan, grok seat
 
+## v0.3, sha aa2902c96def6ea0a4366c6eb84d96d9dbcb6b99
+
+Verdict: **PASS**
+
+Sha read: `aa2902c96def6ea0a4366c6eb84d96d9dbcb6b99` (`origin/review/c-612-spec173-build-plan`). Parent `f963fe18ec66df3b196ab05b01b7d6bfe8c1714e` is an ancestor (`git merge-base --is-ancestor` printed `ANC_RC:0`). `git diff --stat` of that parent against this sha printed one file, `csi-spl-doc/doc/md/spec-173-build-plan.md`, 18 insertions, 10 deletions. `origin/master` at this read: `1c16483c6cba27cbf12fcc7c07b87528fd9e861e`. `git-fetch-fresh.sh -C /opt/csi/csi-spl-wt/g-732 --force` printed `FETCH_RC:0`. The one commit on master since `bfb21fdfcaa61103eb0ca2a0c83282c7882b7b72` is `1c16483c6`; `git diff --name-only` of that range does not include spec 173, spec 143, or this plan.
+
+### Checks
+
+1. Coverage. Plan line 70 says spec 143 B-7 is built (`e8005826a`) and G9 shrinks to 143 B-9. `git merge-base --is-ancestor e8005826afa1998233cec872aab05eb9f7ede96a origin/master` printed `B7_RC:0`. Plan lines 174-176: 23 rows (round 1: 9, round 2: 7, round 3: 7), and G9 has no row of this epic. Plan line 150 is A00, batch 1 / 1.1, depends `-`, and it folds the owner's answers into spec 173. `git grep` for a poll fence on this sha printed nothing (`POLL_RC:1`).
+
+2. Order. Plan lines 181-184: 1.1 A00; 1.2-1.3 order 1; 1.4-1.5 order 2; 1.6 the pilot; 2.1-2.3 order 3; 2.4 order 4; 3.1-3.2 order 5; 3.3-3.4 order 6. No batch mixes two orders. Spec 173 on `origin/master`, lines 312-317, names the same six orders. Line 318 still says `G9 = spec 143 B-2..B-9 | Already in build, not this epic's`. Gate cells: B02 line 160 `gate: B01`; B04 line 162 `gate: B03`; C05 line 170 `gate: B01`; C06 line 172 `gate: C05`.
+
+3. R1. `sort | uniq -d` on `/tmp/g732-r1/batch-1.1.txt` through `batch-3.4.txt` printed an empty dup list for all 14. `wc -l` printed 1, 10, 2, 6, 11, 1, 3, 8, 2, 12, 6, 8, 6, 1.
+
+4. Citations on `origin/master` `1c16483c6`. Spec 173 lines 312-318 printed as in check 2. `releases-projects.md` line 3 still says B-1..B-6 and B-6b are built and the rest is not. Line 270 is `### 7.4 Built (B-7, SPL-5853)`. Line 275 says the language review is B-8. Line 291 still says B-7 is not landed until B-8 passes. Line 292 is B-8. Line 293 is B-9. The plan routes those two stale status lines to the holder (H5) and does not make them a row. A00 edits spec 173 only (plan line 150). `git grep -c b4765768` on spec 173 at `origin/master` printed `GREP_RC:1`, so A00's red control still exits 1 today.
+
+5. Each action-table row has a red control, a kind, a vendor, and a batch. A00's red is `grep -c 'b4765768' spec.md` -> 0. C03 (plan line 167) is `simple_coding`, vendor `claude` (backup `agy`), review vendor `agy`. B04 (line 162) and C06 (line 172) say `claude` (never `mistral`). B04 names `do_spl_lang_review_gct`. No row assigns coding or a review to mistral.
+
+6. R3. `lane-map.sh --check` of the existing row paths, `--agent g-732`, `LANE_CHECK_TIMEOUT=180`, printed five owned paths and exit 3: `openapi.json` by `c-743@sat` (`c-743-c002-s162-operator-events-sa-read`); `spl-spawn-place.func.sh` and `spl-spawn-place-argmax.tst.sh` by `c-765@sat` (`c-765-c001-bug-placer-panel-seat-overflow`); `spool-client.mjs` and `spool-client-lazy.mjs` by `c-709@sat` (`c-709-c002-p21-01-wui-entry-spool-client-send-select-lazy`). `do_spl_spawn_queue` printed header `1/84` and `INFO 84 queued, 0 placing (fleet main)`. Grep of that listing hit `c002-948dae2e-ws-lanes-same-as-operator` at 45/84 and `c002-s177-b1-reporting-task-kind-store` at 80/84. No queued subject is this plan. The five live paths meet rows A01, A06, B01, B03, B04, C02 and C05. That overlap is N2, not a defect in the plan text.
+
+7. No poll block (`POLL_RC:1`). Check 7 has nothing to parse. N1.
+
+8. `./run -a do_check_dist_hygiene` before this section printed `HYGIENE_RC:0`. Hygiene with this section in the worktree printed HYGIENE_RC:0.
+
+### Judgment
+
+A00 alone in batch 1.1, with the code rows after it, is the fold of the seven answers into the spec before any building row. This seat does not edit spec 173. The v0.2 defect (B-7 claimed unbuilt) is closed by plan line 70 and plan line 417.
+
+### Notes
+
+N1. No poll fence. The plan's section 6 already records the seven answers.
+
+N2. The plan's section 4 snapshot names other owners and a queue of 91. This run's lane-map names `c-743@sat`, `c-765@sat` and `c-709@sat`, and the queue listing is 84. A dated snapshot is not a defect.
+
+N3. A00's parenthetical says B-1..B-8 and omits B-6b. Plan line 70 names B-6b and points that parenthetical at section 1.1.
+
 ## v0.2, sha f963fe18ec66df3b196ab05b01b7d6bfe8c1714e
 
 Verdict: **FAIL**

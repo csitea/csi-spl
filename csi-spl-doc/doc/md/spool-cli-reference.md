@@ -602,6 +602,10 @@ Record machine hardware telemetry or query historical fleet utilization samples.
 |---|---|---|
 | `put` | `--json <file\|->` | Append one hardware utilization sample object |
 | `list` | `[--box <b>] [--since <dur>]` | Query historical samples as JSON (default window: `24h`) |
+| `sample` | `[--box <b>] [--top-dirs <file>] [--agents-live <n>]` | Collect one sample on this box, with the cached top directories attached, and print it as `put` takes it; no hub call |
+| `du-cache` | `[--out <file>] [--cursor <file>] [--lock <file>] [--max-age <dur>] [--force] [--lock-nonblock] [--timeout <dur>] [--bucket-timeout <dur>] [--mount <dir>]...` | Walk the box's 10 biggest directories (GNU `du -kx` sizes, time-capped: `30s` per run, `5s` per bucket) into `top-dirs.json`; prints walked, fresh, locked or reused; no hub call |
+
+The `sample` and `du-cache` files default to `$SPL_VAR_APP_DIR/box-stats/` (`top-dirs.json`, `du-cursor.json`, `du.lock`); `du-cache` refuses to run when `--out` is empty and `SPL_VAR_APP_DIR` is not set. `--mount` repeats; by default it walks the sample's mounts of 256 MiB or more.
 
 ```bash
 spool box-stats list --since 12h

@@ -2415,6 +2415,40 @@ out="$(tick41 SPAWN_PLACE_SEAT_OVERFLOW=300 WINDOWS=40)"
 [[ ! -s "$T/launch.log" && "$(alarms)" == 1 ]] && grep -q "held by: window ceiling; reviews: no Issue: line \"R7 reviewer, review only\"; seat: claude$" "$AS" &&
   pass "41g. CONTROL the window ceiling still holds a seat; its #alerts line says window ceiling" || fail "41g. $(cat "$T/launch.log") | $(cat "$AS" 2>/dev/null) | $out"
 seat_clear
+# 41p. SPL-6834 (ask d788a371: grok:c002-spec173-build-grok-panel-seat queued
+# 6 h under the fleet-wide CPU overflow while a -reviewer queued later placed in
+# minutes). A panel seat (-panel-seat, -panel-seat-<digits>,
+# -panel-seat-<vendor>[-<suffix>], spl_spawn_place_seat_slug) gets the
+# review-seat GO at enqueue (one bypass.tsv row) and passes the overflow hold
+# like a -reviewer; its heading may say panel. -panel-seat-no-ui-swap, a panel
+# slug of a coding kind and a plain coding slug stay unlogged and held.
+PANEL_H="spec 173 build round plan - the PANEL seat, grok"
+for ps in s173-panel-seat s173-panel-seat-grok-2 s173-panel-seat-3; do
+  seat_clear; seat_q "$K1" "$ps" 31 "$PANEL_H"
+  out="$(tick41 SPAWN_PLACE_SEAT_OVERFLOW=300 LAUNCH_ID=c-566)"
+  grep -q "$K1"$'\t'"$SEAT_GO" "$Q40/bypass.tsv" && [[ "$(jq -r '"\(.class) \(.flag // "")"' <<<"$(hubrow "$K1")")" == "feature bypass" ]] &&
+    grep -q "$ps\$" "$T/launch.log" && grep -q "^$ps BOX_PICK_OVERFLOW=300\$" "$T/launch.log.ovf" &&
+    grep -q "review seat past the CPU overflow hold: ask ${K1:0:8} launches on the review seats' overflow mark 300%" <<<"$out" &&
+    pass "41p. PROOF a panel seat $ps (heading says panel, not review): the review-seat GO is logged at enqueue, placed past the CPU overflow hold on 300%" ||
+    fail "41p. $ps: bypass=$(grep -c "$K1" "$Q40/bypass.tsv") row=$(hubrow "$K1") launch=$(cat "$T/launch.log") ovf=$(cat "$T/launch.log.ovf" 2>/dev/null) | $out"
+done
+for ps in s173-panel-seat-no-ui-swap s173-plain-fix; do
+  seat_clear; seat_q "$K2" "$ps" 31 "$PANEL_H"
+  out="$(tick41 SPAWN_PLACE_SEAT_OVERFLOW=300 LAUNCH_ID=c-567)"
+  ! grep -q "$K2" "$Q40/bypass.tsv" && [[ ! -s "$T/launch.log" && "$(jq -r .state <<<"$(hubrow "$K2")")" == queued ]] &&
+    pass "41p. CONTROL $ps is no seat: no GO logged, held at the overflow mark" ||
+    fail "41p. control $ps: bypass=$(grep -c "$K2" "$Q40/bypass.tsv") launch=$(cat "$T/launch.log") | $out"
+done
+seat_clear; printf '# Lane brief: %s\nKind: simple_coding\nClass: bug\n%s\n' "$PANEL_H" "$ES" >"$T/briefs/s173-code-panel-seat.md"
+put "$K3" c-002@box-desk dispatch-s173-code-panel-seat "SPAWN REQUEST s173-code-panel-seat"
+on pc do_spl_spawn_enqueue ASK_ID="$K3" SPAWN_CLASS=bug SPAWN_PLACE=claude:s173-code-panel-seat >/dev/null 2>&1
+! grep -q "$K3" "$Q40/bypass.tsv" && [[ "$(jq -r .class <<<"$(hubrow "$K3")")" == bug ]] &&
+  pass "41p. CONTROL a -panel-seat slug of Kind: simple_coding is no seat: no GO logged, stays a bug" || fail "41p. coding panel: $(hubrow "$K3")"
+seat_clear; seat_q "$K1" s173-reviewer 31 "$PANEL_H"
+out="$(tick41 SPAWN_PLACE_SEAT_OVERFLOW=300)"
+[[ ! -s "$T/launch.log" ]] && grep -q "$K1"$'\t'"$SEAT_GO" "$Q40/bypass.tsv" &&
+  pass "41p. CONTROL a -reviewer seat whose heading says only panel: logged, but held (panel is a panel seat's word only)" || fail "41p. reviewer panel heading: $(cat "$T/launch.log") | $out"
+seat_clear
 # 41h. SPL-6617 (c-317, SPL-6629): agy R7 seats queued as
 # agy:hand-sat-...-reviewer held on sat past the seats' own mark (270% of a 90%
 # high) on every tick, 278..547%, up to 238 min, while box-b had room and agy;

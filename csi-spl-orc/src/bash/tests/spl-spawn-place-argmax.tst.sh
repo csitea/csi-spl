@@ -15,6 +15,8 @@
 #      that class -> no blocker
 #   3. review-seat pick, a bypass log whose GO ids are over 200 KiB: the
 #      queued reviewer row is picked (red before the fix)
+#   3b. SPL-6834: logged -panel-seat, -panel-seat-grok-2 and -panel-seat-3 rows
+#      are seats, -panel-seat-no-ui-swap and a plain slug are not (red before)
 #   Bands by phase (spec 166 row B2, SPL-4499): the share is computed by the
 #   real spl_spawn_share_jq at RHYTHM_NOW, 20 live lanes: refactor 7 (35%),
 #   bug 5 (25%), feature 8 (40%); the feature row is the queue's head.
@@ -124,6 +126,18 @@ run spl_spawn_place_seat "$seat_rows"
 [[ "$(jq -r .ask_id "$T/out" 2>/dev/null)" == s0000000-0000-4000-8000-000000000001 ]] && ! grep -q "Argument list too long" "$T/err" &&
   pass "3 review-seat pick, a bypass log of 6001 GO rows: the queued reviewer row" ||
   fail "3 seat pick with a big bypass log: out $(head -c 200 "$T/out") | err $(head -c 300 "$T/err")"
+# 3b. SPL-6834: a logged panel seat is a review seat too (-panel-seat, -panel-seat-<vendor>[-<suffix>],
+# -panel-seat-<digits>); a coding slug holding the words and a plain slug are not
+panel_rows="$(jq -n -c '["a-panel-seat", "b-panel-seat-grok-2", "c-panel-seat-3", "d-panel-seat-no-ui-swap", "e-plain-fix"]
+  | to_entries | map({ask_id: "p\(.key)000000-0000-4000-8000-000000000001", state: "queued", class: "bug", position: (.key + 1), placement: ("grok:" + .value)})')"
+jq -r '.[].ask_id' <<<"$panel_rows" | while read -r i; do printf '2026-11-30T00:00:00Z\t%s\t%s\tc-001@sat\tseat\n' "$i" "$GO"; done >>"$T/asks/bypass.tsv"
+run spl_spawn_place_seats "$panel_rows"
+[[ "$(jq -r '[.[].placement] | join(" ")' "$T/out" 2>/dev/null)" == "grok:a-panel-seat grok:b-panel-seat-grok-2 grok:c-panel-seat-3" ]] &&
+  pass "3b the logged seats: -panel-seat, -panel-seat-grok-2, -panel-seat-3 by position; not -panel-seat-no-ui-swap, not a plain slug" ||
+  fail "3b panel seats: out $(head -c 400 "$T/out") | err $(head -c 300 "$T/err")"
+run spl_spawn_place_seat "$panel_rows"
+[[ "$(jq -r .placement "$T/out" 2>/dev/null)" == grok:a-panel-seat ]] && pass "3b the first logged seat is the -panel-seat row" ||
+  fail "3b seat pick: out $(head -c 200 "$T/out") | err $(head -c 300 "$T/err")"
 
 # 4-8. bands by phase ------------------------------------------------------------
 NIGHT=2026-01-15T22:00Z DAY=2026-01-15T12:00Z

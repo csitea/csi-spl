@@ -187,7 +187,9 @@
 # @description         the token rollup by category; a brief without them
 # @description         places as before, a refused path is one WARN line
 # @description   2a. REVIEW SEATS (SPL-4966, spec 146) - a logged review seat
-# @description      (spl_spawn_place_seats) whose brief's first heading says review
+# @description      (spl_spawn_place_seats: a -reviewer slug, or a panel seat since
+# @description      SPL-6834) whose brief's first heading says review (a panel
+# @description      seat's may say panel)
 # @description      (spl_spawn_place_seat_pass) finishes work already written, so its
 # @description      launch carries BOX_PICK_REVIEW_SEAT=1: do_spl_box_pick then
 # @description      holds it at cnf env.box.quota.review_seat_max_pct (95, at most
@@ -540,19 +542,25 @@ spl_spawn_place_seat() {  # ROWS
   jq -c '.[0] // empty' <<<"$(spl_spawn_place_seats "$1")"
 }
 
-# The logged review seats of ROWS by position, a JSON array: queued, placement
-# slug ending in -reviewer, ask in the local bypass log on the review-seat GO.
+# The logged review seats of ROWS by position, a JSON array: queued, a seat
+# placement (spl_spawn_place_seat_slug: -reviewer, or a panel seat since
+# SPL-6834), ask in the local bypass log on the review-seat GO.
 # The hub keeps such a row unflagged (a bypass is a feature flag there, rdb
 # 0195), so the log is its record (spl_spawn_q_enqueue). The ids go to jq as a
-# file: the log only grows (SPL-4156).
+# file: the log only grows (SPL-4156). jq keeps the -reviewer and -panel-seat
+# candidates; only a -panel-seat one is then read by spl_spawn_place_seat_slug.
 spl_spawn_place_seats() {  # ROWS
-  local f
+  local f rows r
   f="$(spool_asks_dir)/bypass.tsv"
   [[ -s "$f" ]] || { echo '[]'; return 0; }
   declare -F spl_spawn_q_review_seat_go >/dev/null || source "$PROJ_PATH/src/bash/run/spl-spawn-enqueue.func.sh"
-  jq -c --slurpfile ids <(awk -F'\t' -v m="$SPL_SPAWN_REVIEW_SEAT_GO" '$3 == m { print $2 }' "$f" | jq -R -s -c 'split("\n") | map(select(length > 0))') \
-    '$ids[0] as $ids | [.[] | select(.state == "queued" and ((.placement // "") | sub("^[^:]*:"; "") | test("-reviewer$"))
-    and (.ask_id as $a | $ids | index($a)))] | sort_by(.position)' <<<"$1"
+  rows="$(jq -c --slurpfile ids <(awk -F'\t' -v m="$SPL_SPAWN_REVIEW_SEAT_GO" '$3 == m { print $2 }' "$f" | jq -R -s -c 'split("\n") | map(select(length > 0))') \
+    '$ids[0] as $ids | [.[] | select(.state == "queued" and ((.placement // "") | sub("^[^:]*:"; "") | test("-reviewer$|-panel-seat"))
+    and (.ask_id as $a | $ids | index($a)))] | sort_by(.position)' <<<"$1")" || return 1
+  [[ "$rows" == *-panel-seat* ]] || { printf '%s\n' "$rows"; return 0; }
+  while IFS= read -r r; do
+    if spl_spawn_place_seat_slug "$(jq -r '.placement // ""' <<<"$r")"; then printf '%s\n' "$r"; fi
+  done < <(jq -c '.[]' <<<"$rows") | jq -s -c '.'
 }
 
 # 2a. May this logged seat pass the weekly hold? Its first "# " heading says review,
@@ -560,8 +568,13 @@ spl_spawn_place_seats() {  # ROWS
 # coding lane named -reviewer would pass. All 984 *-reviewer.md briefs on sat say it
 # (11-07). "Kind:" cannot be the check: 3 of them carry review, 171 complex_coding.
 # This stops a wrong name, not a forged heading: nothing proves a lane only reads.
+# A panel seat's brief (slug with -panel-seat, SPL-6834) may say panel or
+# panelist instead: of 189 such briefs on sat (2026-11-30) 186 say review, 3
+# only panel, e.g. "spec 173 build round plan - the PANEL seat, grok".
 spl_spawn_place_seat_pass() {  # BRIEF
-  grep -qiE '\b(review|reviewer|R7)\b' <<<"$(grep -m1 '^# ' "$1" 2>/dev/null)"
+  local w='review|reviewer|R7'
+  [[ "$(basename "$1" .md)" != *-panel-seat* ]] || w+='|panel|panelist'
+  grep -qiE "\b($w)\b" <<<"$(grep -m1 '^# ' "$1" 2>/dev/null)"
 }
 
 # 2a. The review seats' own overflow mark (SPL-5686), % of a box's high:
@@ -1231,6 +1244,27 @@ spl_spawn_place_review_heir() {  # BRIEF KIND WHY
 spl_spawn_place_review_seat() {  # BRIEF KIND
   [[ "$(basename "$1" .md)" == *-reviewer ]] && return 0
   [[ "$2" == review || "$2" == code_review ]]
+}
+
+# The review-seat GO's seat (spl_spawn_q_review_seat_go), by the PLACEMENT
+# (<vendor>:<slug>) in hand at enqueue and at placement: a slug ending in
+# -reviewer, or a panel seat (SPL-6834): a slug ending -panel-seat,
+# -panel-seat-<digits> or -panel-seat-<vendor>[-<suffix>] that
+# spl_lane_mix_review_target calls a panel seat (its one pattern; so not
+# -panel-seat-no-ui-swap, nor a panel slug of a coding kind). KIND is the
+# lane's kind when the caller has it (SPAWN_KIND), else the queued brief's
+# "Kind:" (spl_spawn_place_brief; a slug with / or .. reads no brief). Before
+# SPL-6834 a panel seat was never logged, so it waited out a fleet-wide
+# overflow behind the bands (ask d788a371, 6 h).
+spl_spawn_place_seat_slug() {  # PLACEMENT [KIND]
+  local s="${1#*:}" brief="" kind="${2:-}"
+  [[ -n "$s" ]] || return 1
+  [[ "$s" == *-reviewer ]] && return 0
+  [[ "$s" == *-panel-seat* ]] || return 1
+  declare -F spl_lane_mix_review_target >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/spl-lane-mix.func.sh"
+  [[ "$s" == */* || "$s" == *..* ]] || brief="$(SPOOL_ROOT="${SPOOL_ROOT:-}" spl_spawn_place_brief "$s")"
+  [[ -n "$kind" ]] || kind="$(spl_lane_mix_brief_kind "$brief")"
+  [[ "$(spl_lane_mix_review_target "${brief:-$s.md}" "$kind")" == "panel seat "* ]]
 }
 
 # The author lanes of a review BRIEF, one "<vendor>\t<id>" line each: the id on

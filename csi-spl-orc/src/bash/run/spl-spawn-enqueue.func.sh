@@ -47,7 +47,7 @@
 # @description the brief as it is, with one WARN line.
 # @param SPAWN_CLASS (required) - ci (a CI-red fix on trunk), refactor, bug or feature; no default, never guessed
 # @param SPAWN_URGENT (optional) - 1: a bug placed even over its band (owner-reported prd breakage; the dispatcher's call)
-# @param SPAWN_BYPASS (optional) - the owner message id (a UUID) that explicitly asked for this feature outside the bands; ONLY on the owner's ask, recorded and listed by do_spl_spawn_share. The owner's review-seat GO (SPL_SPAWN_REVIEW_SEAT_GO) also takes a review seat of class refactor or bug (SPL-3349), queued as a feature + bypass, the hub's one flag ahead of the bands (SPL-5638); unset on a review seat (a SPAWN_PLACE slug ending in -reviewer, no SPAWN_URGENT) it IS that GO (SPL-3762)
+# @param SPAWN_BYPASS (optional) - the owner message id (a UUID) that explicitly asked for this feature outside the bands; ONLY on the owner's ask, recorded and listed by do_spl_spawn_share. The owner's review-seat GO (SPL_SPAWN_REVIEW_SEAT_GO) also takes a review seat of class refactor or bug (SPL-3349), queued as a feature + bypass, the hub's one flag ahead of the bands (SPL-5638); unset on a review seat (a SPAWN_PLACE slug ending in -reviewer, or a -panel-seat panel seat since SPL-6834; no SPAWN_URGENT) it IS that GO (SPL-3762)
 # @param ASK_ID (required) - the ask id, or its first 8 hex digits (do_spl_asks_open prints them)
 # @param SPAWN_PLACE (optional) - <vendor>:<slug>: the placer launches it itself, `spawn-window.sh <vendor> auto <workdir> <brief> <slug>`, with the brief file <slug>.md under SPAWN_PLACE_BRIEF_DIR on the orch box. Unset: the placer hands it to the orchestrator when it is next
 # @param SPAWN_KIND (optional) - the lane's task kind (spec 115); unset reads the "Kind:" of the brief <slug>.md. A mistral placement of any kind but specs_and_docs or i18n is refused (owner HUM-10, t1 b61851fb, msg 91bf8278: mistral does docs and reviews only) while cnf env.box.agent_split.mistral_coding_allowed is not true; a mistral placement of a review seat (Kind: review, reviews or code_review, or a -reviewer, -review or panel-seat slug) is refused while env.box.agent_split.mistral_review_allowed is not true (owner HUM-10, t1 91992830, msgs 65a45673 and 591ca574)
@@ -225,7 +225,7 @@ spl_spawn_q_enqueue() {  # ID BY PLACE CLASS URGENT(0|1) BYPASS_MSG
   declare -F spl_spawn_after_enqueue >/dev/null || source "$PROJ_PATH/src/bash/run/spl-spawn-after.func.sh"
   [[ -n "$place" ]] || spl_spawn_after_enqueue "$id" "" "" || return 1
   [[ "$5" == 1 ]] && flag=urgent
-  if [[ -z "$bymsg" && "$5" != 1 ]] && spl_spawn_q_review_seat_go "$place" "$SPL_SPAWN_REVIEW_SEAT_GO"; then
+  if [[ -z "$bymsg" && "$5" != 1 ]] && spl_spawn_q_review_seat_go "$place" "$SPL_SPAWN_REVIEW_SEAT_GO" "${SPAWN_KIND:-}"; then
     bymsg="$SPL_SPAWN_REVIEW_SEAT_GO"  # SPL-3762: the standing GO, as SPAWN_BYPASS=<GO> would record it
     do_log "INFO ask ${id:0:8} is a review seat ($place) with no SPAWN_BYPASS: the standing review-seat GO ${bymsg:0:8} applies" >&2
   fi
@@ -234,10 +234,10 @@ spl_spawn_q_enqueue() {  # ID BY PLACE CLASS URGENT(0|1) BYPASS_MSG
       { do_log "FATAL SPAWN_BYPASS must be the owner's message id (a full lowercase UUID), got '$bymsg'" >&2; return 1; }
     flag=bypass
   fi
-  [[ "$flag" != bypass || "$class" == feature ]] || ! spl_spawn_q_review_seat_go "$place" "$bymsg" || seat=1
+  [[ "$flag" != bypass || "$class" == feature ]] || ! spl_spawn_q_review_seat_go "$place" "$bymsg" "${SPAWN_KIND:-}" || seat=1
   [[ "$flag" != urgent || "$class" == bug ]] || { do_log "FATAL SPAWN_URGENT goes with SPAWN_CLASS=bug only" >&2; return 1; }
   [[ "$flag" != bypass || "$class" == feature || -n "$seat" ]] ||
-    { do_log "FATAL SPAWN_BYPASS goes with SPAWN_CLASS=feature only (the review-seat GO ${SPL_SPAWN_REVIEW_SEAT_GO:0:8} also takes a review seat: a SPAWN_PLACE slug ending in -reviewer)" >&2; return 1; }
+    { do_log "FATAL SPAWN_BYPASS goes with SPAWN_CLASS=feature only (the review-seat GO ${SPL_SPAWN_REVIEW_SEAT_GO:0:8} also takes a review seat: a SPAWN_PLACE slug ending in -reviewer, or a panel seat -panel-seat[-<n>|-<vendor>[-<suffix>]])" >&2; return 1; }
   [[ -z "$bymsg" || "$5" != 1 ]] || { do_log "FATAL SPAWN_URGENT and SPAWN_BYPASS exclude each other" >&2; return 1; }
   if [[ -n "$seat" ]]; then  # the hub flags bypass on a feature only (rdb 0195): an unflagged seat sat at its class's place (SPL-5638)
     do_log "INFO ask ${id:0:8} is a $class review seat ($place): queued as feature + bypass on the review-seat GO ${bymsg:0:8} (SPL-5638)" >&2
@@ -377,16 +377,21 @@ spl_spawn_q_enqueue_archived() {  # ID
 
 # The owner's review-seat GO (HUM-10, msg 994f2257, 2026-10-16): every review
 # seat is queued ahead of features, whatever its class (SPL-3349). A review
-# seat is a placement whose slug ends in -reviewer: mechanical, the slug is in
-# hand at enqueue and at placement; a brief's Kind:/title is not (Kind:
-# specs_and_docs is every docs lane too). Any other bypass id stays
+# seat is a placement whose slug ends in -reviewer, or a panel seat
+# (SPL-6834: -panel-seat, -panel-seat-<digits>, -panel-seat-<vendor>[-<suffix>],
+# spl_spawn_place_seat_slug): mechanical, the slug is in hand at enqueue and at
+# placement; a brief's Kind:/title is not (Kind: specs_and_docs is every docs
+# lane too). KIND (SPAWN_KIND at enqueue) only rules out a panel slug of a
+# coding kind. Any other bypass id stays
 # feature-only. A refactor or bug seat is queued as a feature + bypass: the hub
 # flags bypass on a feature only (rdb 0195), and an unflagged seat sat at its
 # class's queue place (SPL-5638, n = 4). The placer also takes a logged seat
 # first (spl_spawn_place_band).
 SPL_SPAWN_REVIEW_SEAT_GO=994f2257-8ad1-4010-88c8-4f0a16230937
-spl_spawn_q_review_seat_go() {  # PLACE MSG -> 0: the review-seat GO on a review seat
-  [[ "$2" == "$SPL_SPAWN_REVIEW_SEAT_GO" && -n "$1" && "${1#*:}" =~ -reviewer$ ]]
+spl_spawn_q_review_seat_go() {  # PLACE MSG [KIND] -> 0: the review-seat GO on a review seat
+  [[ "$2" == "$SPL_SPAWN_REVIEW_SEAT_GO" && -n "$1" ]] || return 1
+  declare -F spl_spawn_place_seat_slug >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/spl-spawn-place.func.sh"
+  spl_spawn_place_seat_slug "$1" "${3:-}"
 }
 
 # An epic the SPL-1729 close archived (li_brief_epic_closed's `auto-closed`

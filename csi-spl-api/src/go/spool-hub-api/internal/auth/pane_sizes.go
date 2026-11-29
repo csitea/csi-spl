@@ -40,9 +40,14 @@ func IsPaneSizes(v map[string]float64) bool {
 	return sum < PaneSizeMax
 }
 
-// PaneViews are the views a width set is kept for (spec 078 FR-007): channels
-// and DMs, Issues, Help, Docs, and the default for every other page.
-var PaneViews = []string{"default", "channel", "issues", "help", "docs"}
+// PaneViews are the views a width set is kept for (spec 078 FR-007): since
+// SPL-6821 (owner HUM-10, t1 e4fea77d) one per left rail section, as the WUI
+// names them (csi-spl-wui/src/utils/pane-widths.mjs PANE_VIEWS), and the
+// default for every other page. The first five are the spec 078 set, kept so
+// a value stored before stays valid.
+var PaneViews = []string{"default", "channel", "issues", "help", "docs",
+	"dm", "flow", "archive", "people", "calendar", "monitoring", "reporting",
+	"notes", "expenses", "users", "settings"}
 
 // IsPaneSizesPerView reports whether v holds only PaneViews, each a valid
 // IsPaneSizes set (spec 078 FR-007). An empty map is valid.
@@ -58,7 +63,7 @@ func IsPaneSizesPerView(v map[string]map[string]float64) bool {
 // parsePaneSizes reads PUT preferences' pane_sizes: present = has, a null or an
 // empty object clears (nil). Two shapes are kept, as sent: the flat
 // {sidebar, topic} (SPL-1182) and per view {default: {sidebar, topic},
-// channel?: ..., issues?: ..., help?: ..., docs?: ...} (spec 078 FR-007; the WUI
+// channel?: ..., calendar?: ..., any of PaneViews} (spec 078 FR-007; the WUI
 // reads a flat value as default). The hub validates and stores the object; it
 // does not interpret the views. A refusal is (code, detail).
 func parsePaneSizes(raw json.RawMessage) (v json.RawMessage, has bool, code, detail string) {

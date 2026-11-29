@@ -120,6 +120,32 @@ func TestParsePaneSizesPerView(t *testing.T) {
 	}
 }
 
+// SPL-6821: every left rail section keeps its own set, so the hub admits each
+// section the WUI names, and the spec 078 views stored before still validate.
+// The list is written out here, not read from PaneViews, so a dropped section
+// turns this red.
+func TestParsePaneSizesPerSection(t *testing.T) {
+	sections := []string{"default", "channel", "issues", "help", "docs", // spec 078, stored before
+		"dm", "flow", "archive", "people", "calendar", "monitoring", "reporting",
+		"notes", "expenses", "users", "settings"}
+	body := map[string]map[string]float64{}
+	for i, s := range sections {
+		body[s] = map[string]float64{"sidebar": 0.15 + float64(i)/100}
+	}
+	raw, _ := json.Marshal(body)
+	v, has, code, _ := parsePaneSizes(raw)
+	if code != "" || !has {
+		t.Fatalf("every section in one body: has=%v code=%q", has, code)
+	}
+	var got map[string]map[string]float64
+	if json.Unmarshal(v, &got) != nil || !reflect.DeepEqual(got, body) {
+		t.Fatalf("sections not kept unchanged: %s", v)
+	}
+	if _, _, code, _ := parsePaneSizes(json.RawMessage(`{"calendar":{"sidebar":0.3},"search":{"sidebar":0.3}}`)); code == "" {
+		t.Error("an unknown view next to a section must still be refused")
+	}
+}
+
 // Overlay: a set override field wins over the global; a nil field keeps it.
 func TestOverlay(t *testing.T) {
 	dark, nl := "dark", "newest-last"

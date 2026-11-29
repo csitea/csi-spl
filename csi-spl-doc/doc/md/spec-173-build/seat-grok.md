@@ -1,0 +1,200 @@
+# Spec 173 build plan, grok seat
+
+Verdict: **FAIL**
+
+Sha read: `fb50440b6e7a4025c29e94f037871bd027fc8a64` (plan v0.1, `csi-spl-doc/doc/md/spec-173-build-plan.md`).
+
+`git rev-parse origin/review/c-612-spec173-build-plan` printed that sha. `git cat-file -t` on it printed `commit`. `origin/master` is `286d832e0cee46388bbb646e5d5f87b8e4d2bb10`. Measurement base named by the plan: `e0035eada5da71ff4ee2fa901d3e537a3db992d5`. `git merge-base --is-ancestor` of that base against `origin/master` printed `ancestor_rc=0`. `git merge-base origin/master <plan sha>` printed the same base. `git diff --name-only` of that base against the plan sha printed only `csi-spl-doc/doc/md/spec-173-build-plan.md`.
+
+Spec 173 blob on the base and on `origin/master`: `19ac33d54abea05ff531123e4b6ae52fedd34c60` (both `git rev-parse <sha>:csi-spl-doc/specs/173-multi-project-lifecycle/spec.md`).
+
+Worktree HEAD at review time was `origin/master`. This file is the only write.
+
+## Check 1. Coverage
+
+Command: `git show fb50440b6e7a4025c29e94f037871bd027fc8a64:csi-spl-doc/doc/md/spec-173-build-plan.md | nl -ba | sed -n '124,148p'` and the spec order table `sed -n '308,318p'` on `origin/master`.
+
+Action table lines 124-146, 23 rows (plan line 148: round 1 has 9, round 2 has 7, round 3 has 7). Rulebook line 21 caps a round at 10. Each round is inside that cap.
+
+| gap | rows in the plan | disposition |
+|---|---|---|
+| G1 | A01, A02, A03, and the pilot A08 | rows |
+| G2 | B03, B04 | rows |
+| G3 | B05 | row |
+| G4 | A06, A07, A08 | rows |
+| G5 | B01, B02 | rows |
+| G6 | A04, A05, A08 | rows |
+| G7 | C01, C02 | rows |
+| G8 | C03, C04 | box-side rows; plan line 65 says the hub half is already built |
+| G9 | no row | deferred; spec line 318 says parallel, spec 143 B-2..B-9, not this epic. Plan lines 62 and 148. See W8 for the false line-3 citation |
+| G10 | B06 | row |
+| G11 | C05, C06 | rows |
+| G12 | C07 | row |
+| G13 | B07 | row |
+
+The seven section-7 questions are in section 6, lines 332-338, each with the rows it decides. There is no poll block (check 7). Plan lines 340-341: rows that need none of the answers are A01, A02, A03 (and A00 once the answers exist).
+
+Out of scope (spec lines 51-60, shown with `nl -ba | sed -n '51,60p'`): specs 143, 171, 074, 108 and 113 are not re-specified; 172 is evaluation only; spec line 59 leaves docs-per-project and the export into a project repo as G12, which is row C07. Plan lines 276-277 reuse the spec 143 B-6b sync path for C02. No row re-opens those specs.
+
+Coverage of the gaps is present. The order of those rows is not (check 2), and one citation used for G9 is false (W8).
+
+## Check 2. Order
+
+Command: the same `nl -ba` extracts, spec lines 312-317 and plan lines 124-146, 155, 190, 195, 238, 315-322.
+
+Spec section 5:
+
+| order | spec line | gaps |
+|---|---|---|
+| 1 | 312 | G1 |
+| 2 | 313 | G4 and G6; one pilot can start |
+| 3 | 314 | G5 and G2 |
+| 4 | 315 | G3, G10, G13 |
+| 5 | 316 | G7 and G8 |
+| 6 | 317 | G11 and G12, last |
+
+Plan batches from the action table:
+
+| batch | plan lines | rows | depends |
+|---|---|---|---|
+| 1.1 | 124-127 | A00, A01 (G1), A02 (G1), A04 (G6) | `-` |
+| 1.2 | 128-131 | A03 (G1), A05 (G6), A06 (G4), A07 (G4) | after 1.1 (A03 also A01 and A02) |
+| 1.3 | 132, 190 | A08 | after 1.2 |
+| 2.1 | 133-136, 195 | B01 (G5), B05 (G3), B06 (G10), B07 (G13) | round 1 |
+| 2.2 | 137-138, 209-210 | B02 (G5), B03 (G2) | after 2.1; B02 also B01 and B05 |
+| 2.3 | 139 | B04 (G2) | B03 |
+| 3.1 | 140-142 | C01 (G7), C03 (G8), C05 (G11) | round 2 |
+| 3.2 | 143-145 | C02 (G7), C04 (G8), C07 (G12) | after 3.1 |
+| 3.3 | 146 | C06 (G11) | C05 and B04 |
+
+Round 2 waits until A08 has run (plan line 195). That is stricter than the spec and is not a defect.
+
+Migrations: `git grep -n -i -E 'dev and prd|migration'` on the plan sha printed lines 92-93 (`do_rdb_migration_next`, claim the number at work time) and line 238 (C07's conditional column claims a migration and touches `api:store/workspace_repo_put.go`). No line says the migration is on dev and prd before a reader row. Reader depends-on cells: B02 on B01 (line 137), B04 on B03 (line 139), C06 on C05 and B04 (line 146). Plan line 155: a later batch starts when the earlier one has landed. Rulebook lines 94-97: a WUI change is done after deploy-lag on dev then prd; a unit test passes without a deploy; bash, CI and tooling are done when landed on `origin/master`. The brief's check 2 is stricter than that for schema. See W7.
+
+Order fails. Defects W1-W7.
+
+## Check 3. R1, one batch shares no file
+
+Command, run on the named-path lists: `sort /tmp/g732-r1/<batch>.txt | uniq -d` for batches 1.1, 1.2, 1.3, 2.1, 2.2, 2.3, 3.1, 3.2, 3.3.
+
+Printed:
+
+```
+batch 1.1 n=14 uniq-d=
+batch 1.2 n=14 uniq-d=
+batch 1.3 n=1 uniq-d=
+batch 2.1 n=12 uniq-d=
+batch 2.2 n=6 uniq-d=
+batch 2.3 n=1 uniq-d=
+batch 3.1 n=7 uniq-d=
+batch 3.2 n=8 uniq-d=
+batch 3.3 n=1 uniq-d=
+```
+
+Named paths (new `NNNN_*.sql` files included; they are not on `origin/master`):
+
+- 1.1: `spec.md`, `operator_repos.go`, `operator_repos_test.go`, `workspace_repo_put.go`, `openapi.json`, `openapi_routes_test.go`, `rls_test.go`, `workspace-repo.inc.sh`, `test-workspace-repo-map.sh`, `test-lane-issue.sh`, `spl-lane-issue.tst.sh`, `spl-repo-profile.func.sh`, `spl-repo-profile.tst.sh`, `project-gate-profile.md`
+- 1.2: `workspace-repo-sync.func.sh`, `workspace-repo-sync.tst.sh`, `pre-push-trampoline`, `pre-push`, `pre-push-project.inc.sh`, `test-pre-push-hook.sh`, `test-pre-push-project.sh`, `test-pre-push-non-ff.sh`, `test-pre-push-dev-guide.sh`, `spl-spawn-place.func.sh`, `test-spawn-placement.sh`, `spawn-core.inc.sh`, `test-seed-project-repo.sh`, `test-spawn-seed-size.sh`
+- 1.3: `spec-173-pilot.md`
+- 2.1: `NNNN_issues_project.sql`, `issues.go`, `openapi.json`, `spl-issue-create.func.sh`, `lane-issue.inc.sh`, `spl-lane-issue.tst.sh`, `test-lane-issue.sh`, `pre-push-project.inc.sh`, `spl-commit-links-check.func.sh`, `spl-commit-links-check.tst.sh`, `test-pre-push-project.sh`, `fleet-rules-index.md`
+- 2.2: `spl-issue-create.func.sh`, `lane-issue.inc.sh`, `spl-lane-issue.tst.sh`, `test-lane-issue.sh`, `NNNN_topic_projects.sql`, `openapi.json`
+- 2.3: `spool-client.mjs`
+- 3.1: `project-ci-scaffold.func.sh`, `project-ci-scaffold.tst.sh`, `project-gate-profile.md`, `spl-deploy-record.func.sh`, `spl-deploy-record.tst.sh`, `NNNN_fleet_lanes_project.sql`, `openapi.json`
+- 3.2: `NNNN_repo_ci_runs.sql`, `repo_sync.go`, `openapi.json`, `check-deploy-lag.func.sh`, `check-deploy-lag.tst.sh`, `all.env.yaml`, `spl-doctree-export-md.func.sh`, `doctree-export-private-repo.tst.sh`
+- 3.3: `reporting-tabs.mjs`
+
+`uniq -d` is empty inside each batch. Paths shared across batches (openapi.json, the issue-create pair, the pre-push project hook) are different batches, which R1 allows. Plan lines 209-210 state the 2.1/2.2 share. See N2 for paths the lists do not expand.
+
+## Check 4. Cited file:line on the base and on origin/master
+
+Command: `bash /tmp/g732-check4.sh`. Exit `check4_rc=0`. `grep -c 'DRIFT: yes'` printed 0. `grep -c 'DRIFT: no'` printed 44. Header printed `MASTER=286d832e0cee46388bbb646e5d5f87b8e4d2bb10` and `BASE=e0035eada5da71ff4ee2fa901d3e537a3db992d5`.
+
+Re-shown with `git show <sha>:<file> | nl -ba | sed -n`:
+
+- `releases-projects.md:3` is the same status sentence on the base and on `origin/master`: B-1 through B-6 and B-6b are built, then "the rest is not". B-7 is not in that sentence. `DRIFT: no`.
+- `releases-projects.md:126` G1 sentence is the same on both shas. `DRIFT: no`.
+- `releases-projects.md:270` is `### 7.4 Built (B-7, SPL-5853)` on `origin/master`.
+- `releases-projects.md:291` is the B-7 order row, "not landed until B-8 passes", on `origin/master`.
+- `all.env.yaml` lines 1017-1024 match on both shas. Line 1019 is `docs:`. Line 1022 is `private_repos:`. The plan's `cnf:1022` for `docs.private_repos` matches.
+- Schema directory tail on both shas: `0335_messages_fwd_of.sql`.
+- `qto-docs.tsv` line count: base `wc -l` printed 306; `origin/master` `wc -l` printed 307. See N3. The check4 file:line compares did not drift.
+
+No cited site line drifted. The plan's reading of line 3 is still false (W8).
+
+## Check 5. Red control, tests, vendor, kind, batch, R7
+
+Command: action table `sed -n '124,146p'` and `grep -n mistral` on that range. Printed two lines, both the phrase "never mistral": plan line 139 (B04) and plan line 146 (C06). No row's vendor is mistral. No row's kind is secret.
+
+Kind table on `origin/master`, `20-spawn-an-agent.md` lines 11-19: specs_and_docs agy/claude; tests claude/agy; simple_coding claude/agy; complex_coding claude/agy; i18n agy/claude. Plan lines 103-109 match that table and name `do_spl_lang_review_gct` for kind i18n. B04 and C06 are `complex_coding`, vendor claude, R7 agy, and they name `do_spl_lang_review_gct`. There is no kind-i18n row.
+
+Every row in lines 124-146 has a kind, a vendor, an R7 reviewer, a red-control cell, and a batch. Coding rows are vendor claude and R7 agy. A00 is specs_and_docs, vendor agy, R7 claude. C03 is simple_coding, vendor claude (backup agy), R7 agy. R7 is never mistral.
+
+A00's red control is `grep -c 'b4765768' spec.md` -> 0. `git grep -c b4765768 origin/master -- csi-spl-doc/specs/173-multi-project-lifecycle/spec.md` printed `grep_rc=1` (no match). That control is red today.
+
+The other red controls are prose of the form "-> test fails", the same shape as the spec 192 plan. A08's control is an ops "seen RED, then GREEN" observation (plan line 132), not a command that fails on this tree today (N4).
+
+## Check 6. R3 live lanes and the queue
+
+Command: `LANE_CHECK_TIMEOUT=180 bash /opt/csi/csi-spl-desk-cron/csi-spl-orc/src/bash/features/spawn-agents/scripts/lane-map.sh --check <35 existing row paths, comma-separated> --agent g-732`. The path list is 35 lines (`wc -l` printed 35), including `openapi.json` (line 1), `spool-client.mjs` (line 34) and `en.json` (line 35). New `NNNN_*.sql` files and other paths that are not blobs on `origin/master` were not in that list.
+
+Printed `lane_map_rc=3`. The only owned line:
+
+`csi-spl-wui/src/utils/spool-client.mjs owned by c-709 c-709-c002-p21-01-wui-entry-spool-client-send-select-lazy (changed in its worktree; no files recorded)`
+
+then `WARN 1 path(s) overlap another live lane` and `FATAL Command 'do_spl_lane_map' failed at line 185 with status 3.` `grep -c 'owned by'` on that stdout printed 1. `openapi.json` and `en.json` were in the list and did not print as owned. The tool also printed a warning that the desk-cron spool binary is older than its sources and was not used. It was not rebuilt.
+
+Queue command: `cd csi-spl-orc && ./run -a do_spl_spawn_queue`. Printed `queue_rc=0` and `INFO 85 queued, 0 placing (fleet main)`. `grep -c -E 'openapi|en.json|spool-client|spec-173|spec173'` on that stdout printed 0.
+
+Ask ids named in plan lines 297-309, count of each in that stdout: `5642e559` 0, `b72f6126` 2, `dea62f8d` 3, `f32876de` 3, `95c7ec7d` 3, `722c2645` 3, `8ccf6c03` 1, `7a371df2` 2, `80c6b45c` 0, `b7d5064d` 1, `4a4e4f2d` 1, `68d1b50b` 0.
+
+One live overlap: `spool-client.mjs`, row B04 (plan line 218). No queued subject in that stdout names a spec 173 row. The plan's own R3 (section 4, lines 279-309, read 2026-11-29T13:20-13:23Z, queue 91) is a different snapshot (N5). Raw lane-map and queue stdout name boxes; those tags are omitted here.
+
+## Check 7. Poll
+
+Command: `git grep -n '^\`\`\`poll'` on `origin/master:csi-spl-doc/doc/md/spec-192-build-plan.md` printed `fence_rc=1`. Spec 192 section 6 title, line 940: `Owner decisions (nothing open)`. Plan lines 18-19: section 6 records the answers and the plan carries no poll. Plan line 324 is the same heading.
+
+`how-to-post.md` line 432: a key is 1 to 8 letters or digits. `poll.mjs` line 50: `const KEY = '[A-Za-z0-9]{1,8}'`. The brief's 3-character cap does not apply: there is no poll block to parse. The seven questions and the rows each decides are in the section 6 table. This check is "no poll block", not a parse failure (N1).
+
+## Check 8. Distribution hygiene
+
+Before this file existed: `cd csi-spl-iac && ./run -a do_check_dist_hygiene` printed `hygiene_rc=0` and `INFO distribution-hygiene: clean over the tracked tree of /opt/csi/csi-spl-wt/g-732`.
+
+Index sweep, this file in the index: `cd csi-spl-iac && ./run -a do_check_dist_hygiene` printed `hygiene_rc=0` and `INFO distribution-hygiene: clean over the tracked tree of /opt/csi/csi-spl-wt/g-732`.
+
+## Defects
+
+W1. `spec-173-build-plan.md:127` and `:128`. A04 (G6, spec order 2, spec line 313) is batch 1.1 and depends `-`, in parallel with A01 and A02 (the start of G1, spec order 1, spec line 312). A03, the rest of G1, is batch 1.2 (plan line 128) and shares that batch with A05 (G6), A06 (G4) and A07 (G4). G4 and G6 start before G1's last row lands.
+
+W2. `spec-173-build-plan.md:133` through `:136`. B05 (G3), B06 (G10) and B07 (G13) share batch 2.1 with B01 (G5) and depend only on round 1, before G2 (B03, plan line 138, batch 2.2). Spec line 314 is order 3 (G5 and G2). Spec line 315 is order 4 (G3, G10, G13).
+
+W3. `spec-173-build-plan.md:137`. B02 (G5, spec order 3, spec line 314) depends on B05 (G3, spec order 4, spec line 315).
+
+W4. `spec-173-build-plan.md:142`. C05 (G11, spec order 6, spec line 317) is batch 3.1 with C01 (G7) and C03 (G8) and depends on round 2. Spec line 316 is order 5 (G7 and G8), then order 6 last.
+
+W5. `spec-173-build-plan.md:145`. C07 (G12, spec order 6, spec line 317) is batch 3.2 with C02 (the rest of G7) and C04 (the rest of G8). G12 starts before G7 and G8 finish. C06 (plan line 146, batch 3.3) is after that, so the WUI half of G11 is last and the API half C05 is not.
+
+W6. `spec-173-build-plan.md:315` through `:320`. H2 says row A00, batch 1.1, makes the spec carry the owner's answers before any code row lands. The action table lines 124-127 put A01, A02 and A04 in that same batch with depends `-`. H3 says A00, A02 and A04 start anyway, and A03 is the only row that waits on A01. That does not serve "fold them into the spec first".
+
+W7. `spec-173-build-plan.md:92`, `:93`, `:155` and `:238`. The brief's check 2 requires migrations on dev and prd before the rows that read them. The plan claims a migration number at work time and starts the next batch when the earlier one has landed. Reader rows name the writer row (lines 137, 139, 146) and do not name a dev-and-prd gate. Rulebook lines 94-97 do not add that gate for a unit-tested schema change. The brief does. A08's prd registration (plan lines 321-322) is an owner-go note, not this gate.
+
+W8. `spec-173-build-plan.md:62`. The cell says `releases-projects.md:3` shows B-1..B-7 and B-6b built. Line 3 on the base and on `origin/master` lists B-1..B-6 and B-6b, then "the rest is not". B-7 is not in that sentence (`DRIFT: no`, check 4). Heading line 270 says Built (B-7). Order-table line 291 says not landed until B-8. G9 staying out of this epic is what spec line 318 says. The defect is the false citation, not a missing row.
+
+## Notes
+
+N1. No poll block, so nothing fails to parse, and the 3-character key cap is moot. how-to-post.md line 432 and poll.mjs line 50 allow keys of 1 to 8. Section 6 already records the seven answers. Re-asking them is outside this seat.
+
+N2. The R1 lists do not expand every path the rows name. B01 (plan line 133) names a project filter on the issue list and does not name that handler file; batch 2.1 lists `issues.go` and `openapi.json`. Batch 2.3 lists only `spool-client.mjs`; plan line 139 names 19 locales and plan line 218 names `wui:utils/spool-client*.mjs`. C07 (plan line 238) may touch `api:store/workspace_repo_put.go`, which is not in the batch 3.2 list. Cross-batch shares are allowed. The empty `uniq -d` covers the named lists only.
+
+N3. Plan line 87 says `qto-docs.tsv` is 306 lines and `cnf:1022` is `docs.private_repos`. Base `wc -l` printed 306. `origin/master` `wc -l` printed 307. Line 1022 is `private_repos:` under `docs:` (line 1019) on both shas. Check 4's file:line compares printed `DRIFT: no`. The whole-file count grew by one line.
+
+N4. A08 (plan line 132) red control is an observation in the pilot repo (seen red, then green), not a command that fails on this tree today.
+
+N5. This seat's R3 does not reproduce the plan's section 4 snapshot. Plan lines 285-291 say `openapi.json` is held by c-593 and `en.json` by g-392, and line 297 says the queue had 91 rows at 13:22Z. This run: 35 existing paths, status 3, only `spool-client.mjs` held by c-709 (`c-709-c002-p21-01-wui-entry-spool-client-send-select-lazy`); queue 85, and no subject names spec 173. Three ask ids from lines 297-309 printed 0 times (`5642e559`, `80c6b45c`, `68d1b50b`). A dated snapshot going stale is not a defect in the plan text. Placement still re-checks.
+
+N6. Spec line 344 recommends "operator only until a pilot has run". The recorded answer (plan line 337) is operator and dispatcher only. The plan follows the recorded answer.
+
+N7. Consensus lines 343-348 still name seat `c002-spec173-build-claude-panel-seat`, vendor "per placement", sha v0.1 pending. This seat replaces that slug.
+
+N8. Plan lines 313-314 say epic SPL-5152 reads done and should be reopened before the row issues are filed. This seat did not read the hub. The holder checks that. It is not a defect in the plan text.
+
+N9. `lane-map.sh --check` of this new path alone printed status 4. No live lane lists the path. Ten lanes record no files (c-086, c-370, c-375, c-385, c-401, c-413, c-448, c-936, g-270, g-437), so the tool does not call the path free. None of those slugs is this plan. The brief names this path as the one write.

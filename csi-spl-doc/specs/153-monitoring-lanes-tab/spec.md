@@ -1,5 +1,12 @@
 # 153 Monitoring: the tab row beside the heading, and a live Lanes tab
 
+Addendum (2026-11-30, SPL-6836): section 3.32 re-plans the open rows of
+3.22.11 onto the Lanes tab, owner HUM-10, t1 `e3ea5f2a`, msg `3d965dcf`
+("stop the Queue tab, Lanes is the only view"). Q4 superseded by Q14
+(SPL-6740 `diss`); Q5, Q6, Q7 and Q11 kept with new files on
+`pages/monitoring/lanes/index.vue`; Q8b dropped; Q10 unchanged. Cases
+C170-C174.
+
 Addendum (2026-11-29, SPL-6817): section 3.31 "Lanes is the one view of
 the queue" (each queued request a row with its position `n/total`, the
 placer's own numbers; its prio a 1..5 control, through the existing
@@ -2173,6 +2180,12 @@ named.
 
 #### 3.22.11 Rows Q1-Q12
 
+> Re-planned in 3.32 (owner HUM-10, t1 `e3ea5f2a`, msg `3d965dcf`: "stop
+> the Queue tab, Lanes is the only view"): Q4 superseded by Q14, Q8b
+> dropped, Q5, Q6, Q7 and Q11 on the Lanes page, Q10 unchanged. The table
+> below is the v1.x text; where it names `pages/monitoring/queue/index.vue`
+> or `monitoring-queue.mjs`, 3.32 holds.
+
 > Answered (H6 A, msg `5e11eca7`, addendum 2026-11-24): the language
 > check of these rows is `do_spl_lang_review_gct` on the new keys before
 > the land; agy is optional and no row waits for it. The quoted line below
@@ -2806,6 +2819,181 @@ decides; a refused save shows its reason. The service account sets nothing.
 | row | kind | files | after | cases |
 |---|---|---|---|---|
 | Q14 the queue in Lanes | `complex_coding` | `hub/fleet_lanes_view.go`, `hub/lanes_queued.go`, new `hub/lanes_queue_prio.go`, new `hub/lanes_queue_position_test.go`; `wui/utils/monitoring-lanes.mjs`, `wui/utils/monitoring-topics.mjs` (lanes only), `wui/utils/spool-client-lazy.mjs` (the mock's priorities), `wui/pages/monitoring/lanes/index.vue`, `i18n/locales/*.json` (new keys only), new `tests/unit/monitoring-lanes-queue.test.mjs`, new `tests/e2e/monitoring-lanes-queue.test.mjs`, the lanes unit tests the new column touches | c002-af921177-lane-prio-always (3.14 addendum) on master | C156-C169 |
+
+### 3.32 Rows Q4-Q11 re-planned onto the Lanes tab (SPL-6836)
+
+The owner stopped the Queue tab: HUM-10, t1 `e3ea5f2a`, msg `3d965dcf`
+(2026-11-28 11:09:43Z, answer to poll `116c8cc1` "Keep the separate Queue
+tab too?"): "NO — No: stop the Queue tab, Lanes is the only view". It
+reverses answer 1 of form `cbf26da2` (2026-11-06, "A separate Queue tab
+next to Lanes"); answers 2 (requests and plans together) and 3 (drag a
+request to an exact position) are not reversed by it. Section 3.31 (row
+Q14, SPL-6817) put the queue's rows, their `n/total` and a prio control in
+the Lanes table. This section moves the open rows of 3.22.11 there. It
+re-words nothing in 3.31. Where a row below and 3.22.11 differ, this
+section holds; 3.22.11 stays as the v1.x text.
+
+#### 3.32.1 What was read (origin/master `1dfd685d4`)
+
+- Landed: Q1 (SPL-6736, `92a273e4a`), Q2 (SPL-6396, `208cb3e35`,
+  `d9030330e`), Q3 (SPL-6596, `4609bb49e`), Q8 (SPL-6597, `500501d5d`),
+  Q9 (SPL-6381, `17296f20a`), Q14 (SPL-6817, `45c5d6848`, `a743bb4fb`).
+  Q12 (SPL-6382, `fcbaa79fd`, `fba94269d`).
+- No `csi-spl-wui/src/pages/monitoring/queue/` and no
+  `utils/monitoring-queue.mjs` exist; `pages/monitoring/` holds agents,
+  boxes, costs, events, file-streams, lanes and topics.
+- The ask routes exist: `PUT /v1/operator/fleet-asks/{ask_id}/priority`
+  and `.../position` (`hub/fleet_ask_order.go:47-48`, Q2), and
+  `GET /v1/operator/fleet-queue` (`hub/fleet_queue_view.go:73`, Q3).
+- No lane priority route: `grep -n '"PUT /v1/operator' hub/*.go` lists no
+  `fleet-lanes/.../priority`. No `fleet_queue_plans.go`,
+  `workspace_queue_view.go`, `fleet_flow.go` or `spl-flow-daily.func.sh`.
+- The Lanes Prio cell is a control only on a queued row with `prio_set`
+  and a discussion (`lanePrioSettable`, `utils/monitoring-lanes.mjs:120`);
+  it calls `setTopicPriority` (`pages/monitoring/lanes/index.vue:325`). A
+  live lane's prio is read only.
+- The workspace route `GET /v1/view/lanes` already sends a workspace's
+  queued asks on its own topics (3.8, C40), each with its position and prio
+  and the lock `operator_queue` (`hub/lanes_queue_prio.go:27`, 3.31.3).
+
+#### 3.32.2 Per row
+
+**Q4, the Queue tab: superseded** by Q14 (3.31), owner msg `3d965dcf`.
+SPL-6740 ended `diss` and its branch `review/s153-q4` does not land. Its
+cases C105-C107 are dropped: no `queue` entry in `MONITORING_TABS`, no
+page. What Q4 carried that still matters went to Q14 (the rows, their
+position, the prio) or to a row below (the placer's last tick, Q11).
+
+**Q5, the chooser on a request and on a lane: kept, changed.** Still makes
+sense: Q14 sets the prio only of a queued row whose discussion the reader may
+set; the owner asked that "the priority of the lanes and the future plans
+and request must be setable via the ui" (msg `fdff1189`). What is left:
+
+- a queued row on the operator route locked `no_discussion` or
+  `other_workspace` gets the same 1..5 select, and the pick calls the ask's
+  own `PUT /v1/operator/fleet-asks/{ask_id}/priority` (built, Q2; operator
+  admin only, as the route itself is). Its title says it sets this request
+  only. A `not_allowed` row stays read only: the own PUT must not get round
+  the archive policy that refused the discussion. The workspace route's
+  `operator_queue` rows stay read only (3.31);
+- a live lane's Prio cell becomes the chooser of 3.22.6 "On a lane": a lane
+  with a discussion writes that topic's priority, one with only its own
+  issue writes the issue's, a role seat or `BOX-n` row has none. New
+  `PUT /v1/operator/fleet-lanes/{agent_id}@{agent_box}/priority`, operator
+  admin.
+
+Files: new `hub/fleet_lane_priority.go` + `_test.go`; one line in
+`hub/server.go`; `hub/openapi.json`; `wui/pages/monitoring/lanes/index.vue`
+(the Prio cell only); `wui/utils/monitoring-lanes.mjs` (`lanePrioSettable`
+and which call a row's pick makes); `wui/utils/spool-client-lazy.mjs` (the
+two calls and the mock); `i18n/locales/*.json` (new keys only);
+`tests/unit/monitoring-lanes-queue.test.mjs`,
+`tests/e2e/monitoring-lanes-queue.test.mjs`. After: Q14 on master. Cases:
+C114 kept; C170, C171 new.
+
+**Q6, drag: kept, changed.** Still makes sense: `3d965dcf` stops the tab,
+not answer 3 of `cbf26da2`, and the route is built (Q2). On Lanes the table
+sorts and filters by any column (3.15), so the rows on screen are not always
+the queue's line. The move's two neighbours are therefore taken from the
+orch line by `position`, never from the rows' order on screen:
+
+- Move up, Move down and "Move to position" (a number) on every queued orch
+  row with a position, in any sort and filter, on desktop and in the phone
+  card (3.25);
+- the mouse drag handle only while the table is sorted by Position ascending
+  and no filter hides a queued row; otherwise no handle, and its title says
+  why;
+- a `stale_position` 409 re-reads the table and says so above it, as the
+  Prio note does (3.31.3);
+- the operator route only: no move on the workspace route (3.22.3: a
+  position orders other workspaces' work).
+
+Files: `wui/pages/monitoring/lanes/index.vue`; `wui/utils/monitoring-lanes.mjs`
+(the neighbours from `position`, the handle rule); `wui/utils/spool-client-lazy.mjs`
+(the call and the mock's move); locale keys; the two Q5 test files. After:
+Q5 (one page, one Prio cell). Cases: C115 through the page; C172 new.
+
+**Q7, Plans read: kept, changed.** Still makes sense: the owner's "requests
+and plans together from the start" (answer 2) is not reversed, and msg
+`97314c6b` asks for one line from discussion to issue to lane. A plan is
+that line's issue stage before a request exists. On Lanes it is a row of
+state `planned`: issue, discussion, epic, prio and age; no agent, no
+position, no lane. 276 open issues would bury the lanes, so a **Plans**
+state filter is off by default and the page reads the route only while it
+is on (50 rows by priority then age, then "show more", as 3.22.5). The
+plan's prio is read only here; its issue link opens the issue, whose
+priority door exists (3.22.5). Monitoring -> Topics still counts lanes only.
+
+Files: new `hub/fleet_queue_plans.go` + `_test.go`; one line in
+`hub/server.go`; `hub/openapi.json`; `wui/pages/monitoring/lanes/index.vue`
+(the filter and the read); `wui/utils/monitoring-lanes.mjs` (the `planned`
+rows); `wui/utils/spool-client-lazy.mjs` (the call and the mock); locale
+keys; a new `tests/unit/monitoring-lanes-plans.test.mjs` and the Q5 e2e
+file. After: Q6 (the page). Cases: C108, C109 kept; C110 changed: an issue an
+ask holds is a queued row only, an issue a live lane holds is no planned
+row; C164's guard covers `planned` rows too; C173 new.
+
+**Q8b, workspace readers: dropped** (owner msg `3d965dcf`). Its new route
+`workspace_queue_view.go` and the tab rule served the Queue tab only. A
+workspace's owners and admins already read the requests on their own topics
+in their Lanes tab, with position and prio (3.8 C40, 3.31 `operator_queue`),
+and set their discussion's priority through the topic's own door (spec 150
+3.3). Nothing of Q8b is left to build.
+
+**Q10, the flow record: unchanged.** It touches no tab: the placer, the
+push action, `do_spl_flow_daily`, the rdb table, `hub/fleet_flow.go` (the
+PUT and the GET of H5 A) and the cron manifest. Its "after Q3" is met (Q3
+landed). C123 as written.
+
+**Q11, the flow view: kept, moved.** Still makes sense: msg `469bc55e` "I
+want to be able to see that queue and why things are getting slower" is
+not reversed. A day of flow is not a lane, so it is no row of the Lanes
+table: a **Flow** block under the table, collapsed by default, operator
+route only. Its header is the placer's last tick (`fleet_place_state`,
+3.22.8, the line Q4 would have shown); opened, it reads Q10's GET and shows
+the 30-day table of 3.22.8, numbers only. Its code is loaded when it is
+opened, so the initial download does not grow (C20's rule).
+
+Files: new `wui/components/monitoring/LanesFlow.vue`; new
+`wui/utils/monitoring-flow.mjs` (with its mock, as `monitoring-lanes.mjs`
+holds its own); `wui/pages/monitoring/lanes/index.vue` (one lazy mount);
+`wui/utils/spool-client-lazy.mjs` (the call); locale keys; a new
+`tests/unit/monitoring-flow.test.mjs`; a new
+`tests/e2e/monitoring-lanes-flow.test.mjs` (a new e2e file: run
+`node --test tests/unit/e2e-shard-pack.test.mjs` before the push). After:
+Q10 and Q7 (the page). Cases: C124 kept, on the Lanes tab; C174 new.
+
+Every row with UI text (Q5, Q6, Q7, Q11) checks its new keys with
+`do_spl_lang_review_gct` before the land (H6 A); agy is optional.
+
+#### 3.32.3 New cases
+
+| # | row | case | expected | red control |
+|---|---|---|---|---|
+| C170 | Q5 | unit + e2e, mock queue, operator route: a `no_discussion` and an `other_workspace` row | each a 1..5 select; a pick calls the ask's own priority PUT, the row reads its new place, source `own`; a `not_allowed` row has no control | base `1dfd685d4`: no control on a locked row |
+| C171 | Q5 | Go: the lane PUT as an operator admin on a lane with a discussion, one with only its own issue, a role seat; as a member | the topic's priority; the issue's; the role seat refused with nothing written; a member 403 | base: no route |
+| C172 | Q6 | e2e, 1440 and 390 px: Move up on `2/3` while sorted by Agent; the drag handle sorted by Position ascending, and absent sorted by Agent | the row reads `1/3`; the move PUT carried the orch line's neighbours, not the screen's; no handle out of Position order | base: no move control |
+| C173 | Q7 | e2e, mock: the Plans filter off, then on | off: no `planned` row and no plans read; on: the planned rows after the lanes, issue and discussion links, a dash for agent and position | base: no filter |
+| C174 | Q11 | e2e, mock: the Flow block | collapsed with the last tick's line; opened, 30 day rows, a partial day marked, no sentence of cause; its chunk absent from the initial download | base: no block |
+
+#### 3.32.4 Order
+
+Q5, then Q6, then Q7, then Q11: one page, one Prio cell, the locale files.
+Q10 at any time (no page). Q11 after Q10 and Q7. The follow-up lane of 3.31.3
+(ask `16bfafc9`, done and feature stages) touches the same page: whichever
+is placed later lands after the earlier one.
+
+#### 3.32.5 Rows Q5-Q11, as now planned
+
+| row | state | kind | after | cases |
+|---|---|---|---|---|
+| Q4 | superseded by Q14, SPL-6740 `diss`, msg `3d965dcf` | - | - | C105-C107 dropped |
+| Q5 chooser on a request and a lane | open | `complex_coding` | Q14 | C114, C170, C171 |
+| Q6 drag | open | `complex_coding` | Q5 | C115 (page), C172 |
+| Q7 Plans as `planned` rows | open | `complex_coding` | Q6 | C108-C110, C173 |
+| Q8b workspace readers | dropped, msg `3d965dcf` | - | - | - |
+| Q10 flow record | open, unchanged | `complex_coding` | Q3 (landed) | C123 |
+| Q11 the Flow block | open | `simple_coding` | Q10, Q7 | C124, C174 |
 
 ## 4. Cases
 

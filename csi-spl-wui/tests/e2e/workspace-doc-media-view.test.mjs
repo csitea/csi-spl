@@ -16,18 +16,15 @@
 // asked for exactly twice, and not again once it has failed; an issue 404 reads "no longer available". On
 // origin/master before W2 the view shows the tokens as text: no player (FAIL).
 //
-// The clip is made here with ffmpeg (no binary in the tree).
+// The clip and the tone come from lib/media-clip.mjs (text, no ffmpeg needed).
 //
 //   BASE_URL=<generated bundle> node tests/e2e/workspace-doc-media-view.test.mjs
 import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
 import { createHmac } from 'node:crypto'
-import { spawnSync } from 'node:child_process'
 import { createServer } from 'node:http'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { startServer } from './lib/server.mjs'
+import { CLIP, TONE } from './lib/media-clip.mjs'
 import { CHROME_LAUNCH_ARGS } from './lib/viewport.mjs'
 
 const NAV_TIMEOUT = Number(process.env.NAV_TIMEOUT ?? 60000)
@@ -57,15 +54,6 @@ async function launch() {
   throw new Error('puppeteer-core not resolvable: set PUPPETEER_CORE')
 }
 
-/* an 8 s VP8 clip with a key frame each second, and a 3 s tone */
-const tmp = mkdtempSync(join(tmpdir(), 'wsdoc-media-view-e2e-'))
-function ffmpeg(args, out) {
-  const r = spawnSync(process.env.FFMPEG || 'ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', ...args, join(tmp, out)], { encoding: 'utf8' })
-  if (r.status !== 0) throw new Error(`ffmpeg ${out}: ${r.error?.message || r.stderr}`)
-  return readFileSync(join(tmp, out))
-}
-const CLIP = ffmpeg(['-f', 'lavfi', '-i', 'testsrc=size=160x120:rate=10:duration=8', '-c:v', 'libvpx', '-g', '10', '-b:v', '200k'], 'clip.webm')
-const TONE = ffmpeg(['-f', 'lavfi', '-i', 'sine=frequency=440:duration=3'], 'tone.wav')
 
 /* the media of the test document, by name: its bytes, type, and how the signer treats it */
 const hex = (c) => c.repeat(64)
@@ -238,7 +226,6 @@ try {
   await browser.close()
   await server.stop()
   signer.close()
-  rmSync(tmp, { recursive: true, force: true })
 }
 
 const failed = results.filter((r) => !r.ok).length

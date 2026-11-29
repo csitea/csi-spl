@@ -11,7 +11,10 @@ columns.
 
 The left column holds 36 small months: the previous year, this year and the
 next year, one under the other. It opens on the month you are looking at, and
-scrolling stops at the ends of the three years.
+scrolling stops at the ends of the three years. Drag the bar on its right
+edge (or focus it and use the arrow keys) to make the column wider or
+narrower; Calendar remembers its own width, also after you sign out and in
+(see [Interface overview §6.3](./interface-overview.md#63-widths-are-kept-per-section)).
 
 - A **dot** under a day means the day has events or issue deadlines you can see.
 - A **tinted** day is an official day of your workspace's region. A workspace

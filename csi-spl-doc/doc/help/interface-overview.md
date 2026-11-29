@@ -156,7 +156,7 @@ The Middle Pane is where active conversations take place:
 
 When you click on a message or its **Replies** button in the Middle Pane, the Right Pane opens:
 
-- **Width**: The pane opens at 40 % of the space right of the left pane (about 470 px at 1440 px, 660 px at 1920 px), or at the width you last dragged it to in this view. See [§6](#6-draggable-pane-dividers).
+- **Width**: The pane opens at 40 % of the space right of the left pane (about 470 px at 1440 px, 660 px at 1920 px), or at the width you last dragged it to in this section. See [§6](#6-draggable-pane-dividers).
 - **Header**: Displays the topic's title (derived from the opening message) and a close button (`✕`). On a wide screen a long title wraps onto up to four lines instead of being cut off; the close button and the card controls stay on the first row. On a phone the title keeps one line.
 - **Pinned Root Card**: The Level 1 message that started this topic remains pinned at the top for constant context.
 - **Live Thread Replies**: Displays all Level 2 replies in reverse-prepend order, complete with avatars, relative age timestamps (e.g. `sent 2m ago`), syntax-highlighted code, and attachments.
@@ -191,28 +191,35 @@ The vertical borders separating Pane 1, Pane 2, and Pane 3 are interactive, acce
 - Press `Home` to snap to minimum width, or `End` to snap to maximum width.
 
 <a id="ws-doc-2b48c584-bbd0-4785-b837-595a952a362d"></a>
-### 6.3 Widths Are Kept Per View
+### 6.3 Widths Are Kept Per Section
 
-The widths you drag are remembered **per view**, so a wide thread pane in your
-channels does not force the same width on Issues:
+Each section of the left rail remembers its own left pane width. Drag the
+divider in **Channels** and switch to **Flow** or **Calendar**: each shows the
+width you last gave it, and switching back brings the other one back.
 
-| View | Where |
+| Section | Where |
 |---|---|
-| **Channels** | every channel (`/channel/…`) and every direct message (`/dm/…`) |
-| **Issues** | the issue list and an issue (`/issues…`) |
-| **Help** | these pages (`/help…`) |
-| **Docs** | a repository document (`/docs/…`) |
-| **Everything else** | Flow, People, Monitoring and the other sections share one set |
+| **Channels** | every channel (`/channel/…`), a topic (`/t/…`) and the front page |
+| **Direct messages** | every direct message (`/dm/…`) |
+| **Flow**, **People**, **Issues**, **Archive** | the left list of that section |
+| **Calendar** | the months strip on the left of `/calendar`; it has its own divider |
+| **Help**, **Docs**, **Workspace settings** | these pages |
+| **Everything else** | a page outside the sections (search, the lobby, …) |
 
-Dragging a divider changes only the view you are in. A view you never resized
-uses the defaults above.
+Flow and the other lists switch on the rail without leaving the page you are
+on; their width still follows the section you picked. On pages where the left
+side is the icon rail alone (Monitoring, Reporting, Notes, Expenses), there is
+no left pane to size and no divider. The topic pane on the right is kept per
+section the same way. A section you never resized uses the defaults above.
 
 > [!NOTE]
 > Your pane widths are saved in this browser (`localStorage`, `spool.pane-widths`)
-> and, when you are signed in, with your account, so they follow you to another
-> browser. Widths saved before the per-view change are kept: they become the
-> **Everything else** set. Double-click a divider to put that pane of the
-> current view back to its default.
+> and, when you are signed in, with your account (as a share of the window), so
+> they come back after you sign out and in again and follow you to another
+> browser. Widths saved before each section had its own are kept: the old
+> **Channels** set is where Direct messages start, and the old shared set is
+> where every other section starts. Double-click a divider to put that pane of
+> the current section back to its default.
 
 <a id="ws-doc-e2edfdb5-6f2f-4c55-ac32-17dd89432b03"></a>
 ### 6.4 The Docs (Qto) Explorer

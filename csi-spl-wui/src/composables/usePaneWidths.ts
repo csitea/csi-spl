@@ -1,3 +1,4 @@
+import type { InjectionKey } from 'vue'
 import { useSessionStore } from '~/stores/session'
 import { useAuthClient } from '~/composables/useAuthClient'
 import {
@@ -32,6 +33,29 @@ const FRAC = (px: number, w: number) => (w > 0 ? Math.round((px / w) * 1e4) / 1e
 
 type PaneOpts = { topicOpen: Ref<boolean> }
 
+/* SPL-6821: the left rail tab the sidebar shows, shared with the shell. Channels,
+   DMs and Flow swap the list without a route change, so the widths follow the
+   tab, not the route alone. ChannelSidebar writes it ('' before it mounts). */
+export function usePaneTab() {
+  return useState<string>('pane-tab', () => '')
+}
+
+/* SPL-6821: true while the sidebar is the icon rail alone (useSidebarRailOnly),
+   where the shell's sidebar divider moves nothing; ChannelSidebar writes it. */
+export function usePaneRailOnly() {
+  return useState<boolean>('pane-rail-only', () => false)
+}
+
+/* SPL-6821: the open section's left width for a page that draws its own left
+   panel (Calendar's months strip): the shell provides it, the page drags it. */
+export type SectionPane = {
+  value: Readonly<Ref<number>>
+  bounds: Readonly<Ref<{ min: number, max: number }>>
+  set: (n: number) => void
+  reset: () => void
+}
+export const SECTION_PANE: InjectionKey<SectionPane> = Symbol('section-pane')
+
 /* The widths in force and where they come from: the view, the session, the
    window, and what this browser or the account stored. */
 function paneState(opts: PaneOpts) {
@@ -42,10 +66,11 @@ function paneState(opts: PaneOpts) {
   const storedTopic = ref<number | null>(null)
   const session = useSessionStore()
   const auth = useAuthClient()
-  /* Spec 078 FR-007: the view whose widths are in force (channel, issues,
-     help, docs, else default). */
+  /* Spec 078 FR-007, SPL-6821: the view whose widths are in force, one per
+     left rail section (pane-widths.mjs PANE_VIEWS), else default. */
   const route = useRoute()
-  const view = computed(() => viewOf(route.path))
+  const paneTab = usePaneTab()
+  const view = computed(() => viewOf(route.path, paneTab.value))
   /* The topic width in force: the dragged one, else 40 % of the space right
      of the left pane (spec 078 FR-006). */
   const topicW = computed(() => storedTopic.value ?? topicDefaultFor(mainWidthFor(
@@ -193,6 +218,11 @@ function paneAccount(s: PaneState) {
     if (commitTimer) commit(prev)
     hydrate()
   })
+  /* SPL-6821 (owner msg cdd8c4da: "also after and between logins"): a sign-in
+     after the shell mounted draws the account's widths at once. */
+  watch(() => session.state, (st) => {
+    if (import.meta.client && st === 'in') hydrate()
+  })
 
   function stop() {
     if (commitTimer) clearTimeout(commitTimer)
@@ -238,6 +268,12 @@ export function usePaneWidths(opts: PaneOpts) {
   const layout = paneLayout(s)
   const account = paneAccount(s)
   const setters = paneSetters(s, account.persist)
+  provide(SECTION_PANE, {
+    value: computed(() => layout.displayed.value.sidebar),
+    bounds: layout.sidebarBounds,
+    set: setters.setSidebar,
+    reset: setters.resetSidebar,
+  })
 
   function onResize() {
     if (typeof window === 'undefined') return

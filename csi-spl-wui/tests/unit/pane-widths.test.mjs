@@ -260,16 +260,15 @@ describe('pane-widths persist', () => {
 })
 
 describe('pane-widths per view (spec 078 FR-007, AC7)', () => {
-  it('viewOf maps a route to its view; any other page is default', () => {
-    assert.deepEqual(PANE_VIEWS, ['default', 'channel', 'issues', 'help', 'docs'])
+  it('viewOf maps a route to its section view; a page outside a section is default', () => {
     assert.equal(viewOf('/channel/lobby'), 'channel')
-    assert.equal(viewOf({ path: '/dm/peer-1' }), 'channel')
+    assert.equal(viewOf({ path: '/dm/peer-1' }), 'dm')
     assert.equal(viewOf('/issues'), 'issues')
     assert.equal(viewOf('/issues?id=x'), 'issues')
     assert.equal(viewOf('/help'), 'help')
     assert.equal(viewOf('/help/interface-overview'), 'help')
     assert.equal(viewOf('/docs'), 'docs')
-    for (const p of ['/', '/t/abc', '/search', '/people', '/issuesx', '/documents', '', null]) {
+    for (const p of ['/search', '/issuesx', '/documents', '/lobby', '', null]) {
       assert.equal(viewOf(p), 'default', String(p))
     }
   })
@@ -319,10 +318,85 @@ describe('pane-widths per view (spec 078 FR-007, AC7)', () => {
 
   it('composable: commit writes only the current view; a view change lands the pending drag first', () => {
     const src = read('src/composables/usePaneWidths.ts')
-    assert.equal(src.includes('const view = computed(() => viewOf(route.path))'), true)
+    assert.equal(src.includes('const view = computed(() => viewOf(route.path, paneTab.value))'), true)
     assert.equal(src.includes('{ ...paneViews(session.claims?.pane_sizes), [v]: f }'), true)
     assert.equal(src.includes('if (commitTimer) commit(prev)'), true)
     assert.equal(src.includes('paneSetFor(paneViews(session.claims?.pane_sizes), v)'), true)
+  })
+})
+
+describe('pane-widths per section (SPL-6821, owner t1 e4fea77d)', () => {
+  it('every left rail section has its own view', () => {
+    assert.deepEqual(PANE_VIEWS, ['default', 'channel', 'dm', 'flow', 'issues', 'archive', 'people', 'calendar',
+      'monitoring', 'reporting', 'notes', 'expenses', 'users', 'help', 'docs', 'settings'])
+    const byPath = {
+      '/': 'channel', '/t/abc': 'channel', '/channel/x': 'channel', '/dm/p': 'dm', '/issues': 'issues',
+      '/archive': 'archive', '/people': 'people', '/people/h-1': 'people', '/calendar': 'calendar',
+      '/monitoring/agents': 'monitoring', '/boxes': 'monitoring', '/reporting/releases': 'reporting',
+      '/notes': 'notes', '/expenses/ai': 'expenses', '/users': 'users', '/help/x': 'help',
+      '/workspace/docs': 'docs', '/tenant-settings/members': 'settings',
+    }
+    for (const [p, v] of Object.entries(byPath)) assert.equal(viewOf(p), v, p)
+  })
+
+  it('the rail tab wins over the route: Flow and the lists switch without a route change', () => {
+    assert.equal(viewOf('/channel/x', 'flow'), 'flow')
+    assert.equal(viewOf('/channel/x', 'dm'), 'dm')
+    assert.equal(viewOf('/dm/p', 'channels'), 'channel')
+    assert.equal(viewOf('/lobby', 'people'), 'people')
+    // a rail link (Help, Docs, Workspace settings) is read off the route
+    assert.equal(viewOf('/help', 'flow'), 'help')
+    assert.equal(viewOf('/tenant-settings', 'channels'), 'settings')
+    // an unknown tab is no view
+    assert.equal(viewOf('/lobby', 'nope'), 'default')
+  })
+
+  it('Channels and Calendar keep different widths; switching restores each', () => {
+    const store = memoryStore()
+    savePaneWidths({ sidebar: 300, topic: null }, store, viewOf('/channel/x'))
+    savePaneWidths({ sidebar: 420, topic: null }, store, viewOf('/calendar'))
+    assert.equal(loadPaneWidths(store, viewOf('/channel/x')).sidebar, 300)
+    assert.equal(loadPaneWidths(store, viewOf('/calendar')).sidebar, 420)
+    assert.equal(loadPaneWidths(store, viewOf('/people')).sidebar, SIDEBAR_DEFAULT)
+  })
+
+  it('migration: the old shared sets seed the sections that have none', () => {
+    // before SPL-6821: Flow, People, Calendar... shared default; DMs shared channel
+    const old = memoryStore({ [PANE_WIDTHS_KEY]: JSON.stringify({ views: {
+      default: { sidebar: 310, topic: 450 }, channel: { sidebar: 270, topic: 500 } } }) })
+    for (const v of ['flow', 'people', 'calendar', 'monitoring', 'archive', 'settings']) {
+      assert.deepEqual(loadPaneWidths(old, v), { sidebar: 310, topic: 450 }, v)
+    }
+    assert.deepEqual(loadPaneWidths(old, 'dm'), { sidebar: 270, topic: 500 })
+    assert.deepEqual(loadPaneWidths(old, 'channel'), { sidebar: 270, topic: 500 })
+    // a drag in one section writes that section only; the seeds stay
+    savePaneWidths({ sidebar: 200, topic: 400 }, old, 'calendar')
+    assert.deepEqual(loadPaneWidths(old, 'calendar'), { sidebar: 200, topic: 400 })
+    assert.deepEqual(loadPaneWidths(old, 'flow'), { sidebar: 310, topic: 450 })
+    assert.deepEqual(loadPaneWidths(old, 'dm'), { sidebar: 270, topic: 500 })
+    // the account copy is read the same way (fractions)
+    const acct = paneViews({ default: { sidebar: 0.2 }, channel: { sidebar: 0.18 }, calendar: { sidebar: 0.3 } })
+    assert.deepEqual(paneSetFor(acct, 'calendar'), { sidebar: 0.3 })
+    assert.deepEqual(paneSetFor(acct, 'dm'), { sidebar: 0.18 })
+    assert.deepEqual(paneSetFor(acct, 'flow'), { sidebar: 0.2 })
+  })
+
+  it('composable: the view follows the rail tab; a sign-in re-reads the account', () => {
+    const src = read('src/composables/usePaneWidths.ts')
+    assert.equal(src.includes("useState<string>('pane-tab'"), true)
+    assert.equal(src.includes("if (import.meta.client && st === 'in') hydrate()"), true)
+    const side = read('src/components/ChannelSidebar.vue')
+    assert.equal(side.includes('watch(tab, (open) => { paneTab.value = open }, { immediate: true })'), true)
+    assert.equal(side.includes('watch(railOnly, (on) => { paneRailOnly.value = on }, { immediate: true })'), true)
+  })
+
+  it('Calendar: the months strip takes the section width and has its own divider; the dead shell divider hides', () => {
+    const cal = read('src/pages/calendar.vue')
+    assert.equal(cal.includes('inject(SECTION_PANE, null)'), true)
+    assert.equal(cal.includes('grid-template-columns: var(--sidebar-w, 240px) 6px minmax(0, 1fr);'), true)
+    assert.equal(cal.includes('@input="sectionPane.set"'), true)
+    assert.equal(read('src/composables/usePaneWidths.ts').includes('provide(SECTION_PANE, {'), true)
+    assert.equal(read('src/layouts/default.vue').includes('showSidebarDivider && !paneRailOnly &&'), true)
   })
 })
 

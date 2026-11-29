@@ -1,0 +1,142 @@
+#!/usr/bin/env bash
+#------------------------------------------------------------------------------
+# Purpose: SPL-6833. A make do-tf-* target first checks that a name resolves
+#          inside the tf-runner (do_check_tf_runner_dns, prerequisite
+#          tf-runner-dns of src/make/tf-tasks.func.mk):
+#            1. fails, then resolves -> one restart, the target runs, rc 0
+#            2. fails twice          -> one restart, FATAL, rc != 0, no target
+#            3. fails, terraform runs in it -> no restart, FATAL, rc != 0
+#            4. fails, process table unreadable -> no restart, rc != 0
+#            5. resolves             -> no restart, the target runs, rc 0
+#            6. every tf-tasks target whose recipe enters the tf-runner lists
+#               the prerequisite
+#          The REAL make targets run (make -f tf-tasks.func.mk); docker, ./run
+#          and resolve-oap are stubs: no real container is touched.
+# Red control: on a tree without the guard, case 1 runs the target with no
+#          restart (the plan then fails on the stale resolver): rc != 0 here.
+#------------------------------------------------------------------------------
+set -uo pipefail
+TEST_DIR=$(cd "$(dirname "$0")" && pwd)
+PROJ_ROOT=$(cd "$TEST_DIR/../../.." && pwd)
+MK="$PROJ_ROOT/src/make/tf-tasks.func.mk"
+fails=0
+pass() { echo "PASS: $1"; }
+fail() { echo "FAIL: $1"; fails=$((fails + 1)); }
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+mkdir -p "$work/bin" "$work/orc/lib/bash/funcs"
+
+# docker stub: every call is logged; getent pops RESOLVE_SEQ (ok|fail, the
+# last token repeats); top prints the init (pid 100), its sleep and, with
+# BUSY_COMM set, an exec session; TOP_FAIL=1 makes top fail.
+cat >"$work/bin/docker" <<'STUB'
+#!/usr/bin/env bash
+echo "docker $*" >>"$DOCKER_LOG"
+case "$1" in
+  info) exit 0 ;;
+  inspect)
+    case "${3:-}" in
+      '{{.State.Running}}') echo true ;;
+      '{{.State.Pid}}') echo 100 ;;
+    esac
+    exit 0 ;;
+  restart) echo "RESTART $2" >>"$EVENTS"; exit 0 ;;
+  top)
+    [[ "${TOP_FAIL:-0}" == 1 ]] && exit 1
+    printf 'PID PPID COMMAND\n100 50 bash\n101 100 sleep\n'
+    [[ -n "${BUSY_COMM:-}" ]] && printf '202 77 %s\n' "$BUSY_COMM"
+    exit 0 ;;
+  exec)
+    shift
+    while [[ "$1" == -e ]]; do shift 2; done
+    shift
+    if [[ "$1" == getent ]]; then
+      read -r -a seq <"$RESOLVE_SEQ"
+      tok="${seq[0]}"
+      (( ${#seq[@]} > 1 )) && echo "${seq[*]:1}" >"$RESOLVE_SEQ"
+      echo "RESOLVE $tok" >>"$EVENTS"
+      [[ "$tok" == ok ]]; exit $?
+    fi
+    [[ "$1" == ./run ]] && echo "TARGET $*" >>"$EVENTS"
+    exit 0 ;;
+esac
+exit 0
+STUB
+chmod +x "$work/bin/docker"
+
+# ./run stub: do_check_tf_runner_dns is the real action; any other action is
+# a no-op (do-provision's own host-side checks are not under test here).
+cat >"$work/orc/run" <<STUB
+#!/usr/bin/env bash
+do_log() { echo "\$*" | tee -a "\$EVENTS"; }
+sleep() { :; }
+[[ "\$2" == do_check_tf_runner_dns ]] || exit 0
+source "$PROJ_ROOT/src/bash/run/check-tf-runner-dns.func.sh"
+do_check_tf_runner_dns
+STUB
+chmod +x "$work/orc/run"
+echo 'do_resolve_oap() { printf -v "$1" t; export "$1"; }' \
+  >"$work/orc/lib/bash/funcs/resolve-oap.func.sh"
+printf 'include %s\ninclude %s\n' "$PROJ_ROOT/lib/make/demand-var.func.mk" "$MK" \
+  >"$work/orc/Makefile"
+
+# run_target <target> <resolve seq> [VAR=value ...] -> rc; events in $work/events
+run_target() {
+  local target="$1" seq="$2"; shift 2
+  : >"$work/events"; : >"$work/docker.log"
+  echo "$seq" >"$work/seq"
+  env -u SKIP_CONTAINER_DNS_CHECK -u PLAN_REF \
+    PATH="$work/bin:$PATH" DOCKER_LOG="$work/docker.log" EVENTS="$work/events" \
+    RESOLVE_SEQ="$work/seq" CON_TF_RUNNER=con-t-t-tf-runner DNS_CHECK_FORCE_HOST=1 \
+    "$@" \
+    make -s -C "$work/orc" "$target" ENV=dev STEP=001-x >"$work/out" 2>&1
+}
+count() { grep -c "^$1" "$work/events"; }
+
+run_target do-tf-plan "fail ok"; rc=$?
+[[ $rc == 0 && $(count RESTART) == 1 && $(count TARGET) == 1 ]] \
+  && pass "1 fails then resolves: one restart, the plan runs, rc 0" \
+  || fail "1 fails then resolves: want rc 0 / 1 restart / 1 target, got rc $rc / $(count RESTART) / $(count TARGET): $(cat "$work/out")"
+
+run_target do-tf-plan "fail fail"; rc=$?
+[[ $rc != 0 && $(count RESTART) == 1 && $(count TARGET) == 0 ]] \
+  && pass "2 fails twice: one restart, no plan, rc $rc" \
+  || fail "2 fails twice: want rc!=0 / 1 restart / 0 target, got rc $rc / $(count RESTART) / $(count TARGET)"
+grep -q '^FATAL con-t-t-tf-runner still cannot resolve oauth2.googleapis.com after a restart' "$work/events" \
+  && pass "2 fails twice: one FATAL line" || fail "2 fails twice: FATAL line missing: $(cat "$work/events")"
+
+run_target do-provision "fail ok" BUSY_COMM=terraform; rc=$?
+[[ $rc != 0 && $(count RESTART) == 0 && $(count TARGET) == 0 ]] \
+  && pass "3 terraform runs: no restart, no apply, rc $rc" \
+  || fail "3 terraform runs: want rc!=0 / 0 restart / 0 target, got rc $rc / $(count RESTART) / $(count TARGET)"
+grep -q '^FATAL con-t-t-tf-runner cannot resolve oauth2.googleapis.com and is busy (terraform)' "$work/events" \
+  && pass "3 terraform runs: FATAL names the busy process" || fail "3 terraform runs: FATAL line missing: $(cat "$work/events")"
+
+run_target do-tf-plan "fail ok" TOP_FAIL=1; rc=$?
+[[ $rc != 0 && $(count RESTART) == 0 && $(count TARGET) == 0 ]] \
+  && pass "4 process table unreadable: no restart, rc $rc" \
+  || fail "4 process table unreadable: want rc!=0 / 0 restart, got rc $rc / $(count RESTART)"
+grep -q 'is busy (process table unreadable)' "$work/events" \
+  && pass "4 process table unreadable: FATAL says so" || fail "4 process table unreadable: FATAL line missing: $(cat "$work/events")"
+
+run_target do-tf-state-list "ok"; rc=$?
+[[ $rc == 0 && $(count RESTART) == 0 && $(count TARGET) == 1 ]] \
+  && pass "5 resolves: no restart, the target runs" \
+  || fail "5 resolves: want rc 0 / 0 restart / 1 target, got rc $rc / $(count RESTART) / $(count TARGET)"
+
+# 6: a rule whose recipe enters the tf-runner (docker exec ... tf-runner, or
+# the PLAN_REF path) lists tf-runner-dns among its prerequisites.
+missing=$(awk '
+  function flush() { if (rule != "" && enters && !guarded) print rule }
+  /^do-[a-z0-9-]+:/ { flush(); rule = $1; guarded = ($0 ~ / tf-runner-dns( |$)/); enters = 0; next }
+  /^(\.PHONY|else|endif)/ { flush(); rule = ""; next }
+  /tf-runner|do_tf_plan_ref/ { enters = 1 }
+  END { flush() }' "$MK")
+entering=$(grep -cE '^do-[a-z0-9-]+:.* tf-runner-dns$' "$MK")
+[[ -z "$missing" && $entering -ge 20 ]] \
+  && pass "6 all $entering tf-runner targets take tf-runner-dns" \
+  || fail "6 targets without tf-runner-dns: ${missing:-none} (guarded: $entering)"
+
+[[ "$fails" -eq 0 ]] && { echo "PASS: all $(basename "$0") assertions"; exit 0; }
+echo "FAIL: $fails assertion(s) in $(basename "$0")"; exit 1

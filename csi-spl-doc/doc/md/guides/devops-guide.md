@@ -211,6 +211,8 @@ cd <CHECKOUT>/csi-spl-orc && GITHUB_TOKEN="${GITHUB_TOKEN:?}" make do-setup-app-
 
 `make do-tf-plan` runs `do_tf_plan` inside the tf-runner. `do_tf_init` points `GOOGLE_APPLICATION_CREDENTIALS` at the project key and wipes `csi-spl-iac/bin/<org>/<app>/<env>/<step>` first, so two runs on the same env and step break each other. `grep -c '^do-tf-plan:' csi-spl-orc/src/make/tf-tasks.func.mk` -> 1. `grep -c '^do_tf_plan()' csi-spl-iac/src/bash/run/tf-plan.func.sh` -> 1.
 
+Every make target that enters the tf-runner (`do-tf-plan`, `do-provision`, the `do-tf-state-*` and the others) first runs `do_check_tf_runner_dns` (SPL-6833): it resolves `oauth2.googleapis.com` inside the runner. A runner started on another network keeps that network's resolver upstreams, and every terraform call then fails with `lookup ... on 127.0.0.11:53: server misbehaving`. On a failed lookup it restarts the tf-runner alone, only when nothing but its init runs in it (an apply in flight is never cut), re-checks once, and otherwise stops the target with one FATAL line. `grep -cE '^do-.* tf-runner-dns$' csi-spl-orc/src/make/tf-tasks.func.mk` -> 22.
+
 ```bash
 cd <CHECKOUT>/csi-spl-orc && ENV=dev STEP=000-gcp-remote-bucket make do-tf-plan
 ```

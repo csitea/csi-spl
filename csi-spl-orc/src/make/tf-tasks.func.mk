@@ -6,16 +6,26 @@ tf-new-step: demand_var-STEP
 tf-remove-step: demand_var-STEP
 	cd ../csi-spl-iac && STEP=$(STEP) ./run -a do_tf_remove_step
 
+# SPL-6833: a long-lived tf-runner keeps the resolver upstreams of the network
+# the box was on when it started; after a network change every terraform call
+# fails ("lookup ... on 127.0.0.11:53: server misbehaving"). Every target that
+# enters the tf-runner takes this prerequisite: do_check_tf_runner_dns resolves
+# a name inside it, restarts the runner once only while it is idle, and fails
+# fast otherwise.
+.PHONY: tf-runner-dns
+tf-runner-dns:
+	@./run -a do_check_tf_runner_dns
+
 .PHONY: no-plan-ref
 no-plan-ref:
 	@if [ -n "$(strip $(PLAN_REF))" ]; then echo "REFUSED: PLAN_REF=$(PLAN_REF) is plan-only (SPL-2602); only make do-tf-plan takes it. Unset PLAN_REF to run this target from this tree."; exit 1; fi
 
 .PHONY: do-tf-plan ## @-> 03.01 saves a terraform plan; PLAN_REF=<branch|sha> plans that ref instead (plan only)
 ifneq ($(strip $(PLAN_REF)),)
-do-tf-plan: demand_var-ENV demand_var-STEP
+do-tf-plan: demand_var-ENV demand_var-STEP tf-runner-dns
 	@env ENV='$(ENV)' STEP='$(STEP)' PLAN_REF='$(PLAN_REF)' ./run -a do_tf_plan_ref
 else
-do-tf-plan: demand_var-ENV demand_var-STEP
+do-tf-plan: demand_var-ENV demand_var-STEP tf-runner-dns
 	@bash -c '\
 	  source lib/bash/funcs/resolve-oap.func.sh; \
 	  do_resolve_oap ORG; do_resolve_oap APP; \
@@ -46,7 +56,7 @@ do-tf-plan: demand_var-ENV demand_var-STEP
 endif
 
 .PHONY: do-tf-plan-pending ## @-> 03.01b read-only: does ENV have pending changes for STEP (exit 0 clean, 2 pending, 1 error)
-do-tf-plan-pending: demand_var-ENV demand_var-STEP
+do-tf-plan-pending: demand_var-ENV demand_var-STEP tf-runner-dns
 	@bash -c '\
 	  source lib/bash/funcs/resolve-oap.func.sh; \
 	  do_resolve_oap ORG; do_resolve_oap APP; \
@@ -63,7 +73,7 @@ do-tf-plan-pending: demand_var-ENV demand_var-STEP
 	'
 
 .PHONY: do-import ## @-> 03.02 import terraform resource
-do-import: no-plan-ref demand_var-AWS_PROFILE demand_var-ENV demand_var-TF_PROJ demand_var-RESOURCE_ADDRESS demand_var-RESOURCE_IDENTIFIER demand_var-STEP
+do-import: no-plan-ref demand_var-AWS_PROFILE demand_var-ENV demand_var-TF_PROJ demand_var-RESOURCE_ADDRESS demand_var-RESOURCE_IDENTIFIER demand_var-STEP tf-runner-dns
 	@bash -c '\
 	  source lib/bash/funcs/resolve-oap.func.sh; \
 	  do_resolve_oap ORG; do_resolve_oap APP; \
@@ -82,7 +92,7 @@ do-import: no-plan-ref demand_var-AWS_PROFILE demand_var-ENV demand_var-TF_PROJ 
 	'
 
 .PHONY: do-provision ## @-> 03.03 provision a step
-do-provision: no-plan-ref demand_var-ENV demand_var-STEP
+do-provision: no-plan-ref demand_var-ENV demand_var-STEP tf-runner-dns
 	./run -a do_check_container_dns
 	@case "$(STEP)" in 030-cloud-run-hub) \
 	  ENV=$(ENV) ./run -a do_check_hub_image_regress \
@@ -130,7 +140,7 @@ do-provision-and-update-gh-keys: no-plan-ref demand_var-ENV
 	@ENV=$(ENV) ./run -a do_github_update_gcp_keys
 
 .PHONY: do-tf-apply-target ## @-> 03.04 provision target resource only
-do-tf-apply-target: no-plan-ref demand_var-ENV demand_var-STEP demand_var-TARGET
+do-tf-apply-target: no-plan-ref demand_var-ENV demand_var-STEP demand_var-TARGET tf-runner-dns
 	@bash -c '\
 	  source lib/bash/funcs/resolve-oap.func.sh; \
 	  do_resolve_oap ORG; do_resolve_oap APP; \
@@ -147,7 +157,7 @@ do-tf-apply-target: no-plan-ref demand_var-ENV demand_var-STEP demand_var-TARGET
 	'
 
 .PHONY: do-deprovision ## @-> 03.05 divest a step only
-do-deprovision: no-plan-ref demand_var-ENV demand_var-STEP
+do-deprovision: no-plan-ref demand_var-ENV demand_var-STEP tf-runner-dns
 	@bash -c '\
 	  source lib/bash/funcs/resolve-oap.func.sh; \
 	  do_resolve_oap ORG; do_resolve_oap APP; \
@@ -165,7 +175,7 @@ do-deprovision: no-plan-ref demand_var-ENV demand_var-STEP
 	'
 
 .PHONY: do-tf-plan-destroy ## @-> 03.06 show what a full-step destroy would remove (changes nothing)
-do-tf-plan-destroy: demand_var-ENV demand_var-STEP
+do-tf-plan-destroy: demand_var-ENV demand_var-STEP tf-runner-dns
 	@bash -c '\
 	  source lib/bash/funcs/resolve-oap.func.sh; \
 	  do_resolve_oap ORG; do_resolve_oap APP; \
@@ -183,7 +193,7 @@ do-tf-plan-destroy: demand_var-ENV demand_var-STEP
 	'
 
 .PHONY: do-provision-local ## @-> 03.07 provision a step locally
-do-provision-local: no-plan-ref demand_var-ENV demand_var-STEP
+do-provision-local: no-plan-ref demand_var-ENV demand_var-STEP tf-runner-dns
 	@bash -c '\
 	  source lib/bash/funcs/resolve-oap.func.sh; \
 	  do_resolve_oap ORG; do_resolve_oap APP; \
@@ -198,7 +208,7 @@ do-provision-local: no-plan-ref demand_var-ENV demand_var-STEP
 	'
 
 .PHONY: do-deprovision-local ## @-> 03.08 divest a step locally
-do-deprovision-local: no-plan-ref demand_var-ENV demand_var-STEP
+do-deprovision-local: no-plan-ref demand_var-ENV demand_var-STEP tf-runner-dns
 	@bash -c '\
 	  source lib/bash/funcs/resolve-oap.func.sh; \
 	  do_resolve_oap ORG; do_resolve_oap APP; \
@@ -213,7 +223,7 @@ do-deprovision-local: no-plan-ref demand_var-ENV demand_var-STEP
 	'
 
 .PHONY: do-tf-destroy-target ## @-> 03.09 divest target resource only (dry run unless DRY_RUN=0)
-do-tf-destroy-target: no-plan-ref demand_var-ENV demand_var-STEP demand_var-TARGET
+do-tf-destroy-target: no-plan-ref demand_var-ENV demand_var-STEP demand_var-TARGET tf-runner-dns
 	@bash -c '\
 	  source lib/bash/funcs/resolve-oap.func.sh; \
 	  do_resolve_oap ORG; do_resolve_oap APP; \
@@ -230,7 +240,7 @@ do-tf-destroy-target: no-plan-ref demand_var-ENV demand_var-STEP demand_var-TARG
 	'
 
 .PHONY: do-tf-import ## @-> 03.10 import target resource to state
-do-tf-import: no-plan-ref demand_var-ENV demand_var-STEP demand_var-TARGET demand_var-ID
+do-tf-import: no-plan-ref demand_var-ENV demand_var-STEP demand_var-TARGET demand_var-ID tf-runner-dns
 	@bash -c '\
 	  source lib/bash/funcs/resolve-oap.func.sh; \
 	  do_resolve_oap ORG; do_resolve_oap APP; \
@@ -247,7 +257,7 @@ do-tf-import: no-plan-ref demand_var-ENV demand_var-STEP demand_var-TARGET deman
 	'
 
 .PHONY: do-tf-replace-target ## @-> 03.11 reprovision (destroy/recreates) terraform resource (dry run unless DRY_RUN=0)
-do-tf-replace-target: no-plan-ref demand_var-ENV demand_var-STEP demand_var-TARGET
+do-tf-replace-target: no-plan-ref demand_var-ENV demand_var-STEP demand_var-TARGET tf-runner-dns
 	@bash -c '\
 	  source lib/bash/funcs/resolve-oap.func.sh; \
 	  do_resolve_oap ORG; do_resolve_oap APP; \
@@ -264,7 +274,7 @@ do-tf-replace-target: no-plan-ref demand_var-ENV demand_var-STEP demand_var-TARG
 	'
 
 .PHONY: do-tf-taint-target ## @-> 03.12 taint terraform resource
-do-tf-taint-target: no-plan-ref demand_var-ENV demand_var-STEP demand_var-TARGET
+do-tf-taint-target: no-plan-ref demand_var-ENV demand_var-STEP demand_var-TARGET tf-runner-dns
 	@bash -c '\
 	  source lib/bash/funcs/resolve-oap.func.sh; \
 	  do_resolve_oap ORG; do_resolve_oap APP; \
@@ -280,7 +290,7 @@ do-tf-taint-target: no-plan-ref demand_var-ENV demand_var-STEP demand_var-TARGET
 	'
 
 .PHONY: do-tf-untaint-target ## @-> 03.13 untaint terraform resource
-do-tf-untaint-target: no-plan-ref demand_var-ENV demand_var-STEP demand_var-TARGET
+do-tf-untaint-target: no-plan-ref demand_var-ENV demand_var-STEP demand_var-TARGET tf-runner-dns
 	@bash -c '\
 	  source lib/bash/funcs/resolve-oap.func.sh; \
 	  do_resolve_oap ORG; do_resolve_oap APP; \
@@ -295,7 +305,7 @@ do-tf-untaint-target: no-plan-ref demand_var-ENV demand_var-STEP demand_var-TARG
 	'
 
 .PHONY: do-tf-state-list ## @-> 03.14 list the objects in the terraform state
-do-tf-state-list: demand_var-ENV demand_var-STEP
+do-tf-state-list: demand_var-ENV demand_var-STEP tf-runner-dns
 	@bash -c '\
 	  source lib/bash/funcs/resolve-oap.func.sh; \
 	  do_resolve_oap ORG; do_resolve_oap APP; \
@@ -310,7 +320,7 @@ do-tf-state-list: demand_var-ENV demand_var-STEP
 	'
 
 .PHONY: do-tf-state-pull ## @-> 03.15 pull remote state from s3
-do-tf-state-pull: demand_var-ENV demand_var-STEP
+do-tf-state-pull: demand_var-ENV demand_var-STEP tf-runner-dns
 	@bash -c '\
 	  source lib/bash/funcs/resolve-oap.func.sh; \
 	  do_resolve_oap ORG; do_resolve_oap APP; \
@@ -325,7 +335,7 @@ do-tf-state-pull: demand_var-ENV demand_var-STEP
 	'
 
 .PHONY: do-tf-state-push ## @-> 03.16 push state to s3 (dry run unless DRY_RUN=0)
-do-tf-state-push: no-plan-ref demand_var-ENV demand_var-STEP demand_var-TFSTATE_FILE
+do-tf-state-push: no-plan-ref demand_var-ENV demand_var-STEP demand_var-TFSTATE_FILE tf-runner-dns
 	@bash -c '\
 	  source lib/bash/funcs/resolve-oap.func.sh; \
 	  do_resolve_oap ORG; do_resolve_oap APP; \
@@ -342,7 +352,7 @@ do-tf-state-push: no-plan-ref demand_var-ENV demand_var-STEP demand_var-TFSTATE_
 	'
 
 .PHONY: do-tf-state-remove ## @-> 03.17 remove target resource from state (state backup first; dry run unless DRY_RUN=0; FORCE=1 skips the lock)
-do-tf-state-remove: no-plan-ref demand_var-ENV demand_var-STEP demand_var-TARGET
+do-tf-state-remove: no-plan-ref demand_var-ENV demand_var-STEP demand_var-TARGET tf-runner-dns
 	@bash -c '\
 	  source lib/bash/funcs/resolve-oap.func.sh; \
 	  do_resolve_oap ORG; do_resolve_oap APP; \
@@ -360,7 +370,7 @@ do-tf-state-remove: no-plan-ref demand_var-ENV demand_var-STEP demand_var-TARGET
 	'
 
 .PHONY: do-tf-state-show ## @-> 03.18 show target resource state
-do-tf-state-show: demand_var-ENV demand_var-STEP demand_var-TARGET
+do-tf-state-show: demand_var-ENV demand_var-STEP demand_var-TARGET tf-runner-dns
 	@bash -c '\
 	  source lib/bash/funcs/resolve-oap.func.sh; \
 	  do_resolve_oap ORG; do_resolve_oap APP; \
@@ -376,7 +386,7 @@ do-tf-state-show: demand_var-ENV demand_var-STEP demand_var-TARGET
 	'
 
 .PHONY: do-gcp-sync-secrets ## @-> 03.20 sync secrets from Google Sheet to GCP Secret Manager
-do-gcp-sync-secrets: demand_var-ENV
+do-gcp-sync-secrets: demand_var-ENV tf-runner-dns
 	@bash -c '\
 	  source lib/bash/funcs/resolve-oap.func.sh; \
 	  do_resolve_oap ORG; do_resolve_oap APP; \
@@ -391,7 +401,7 @@ do-gcp-sync-secrets: demand_var-ENV
 	'
 
 .PHONY: do-gcp-update-secrets ## @-> 03.21 read secrets from Google Sheet (display only)
-do-gcp-update-secrets: demand_var-ENV
+do-gcp-update-secrets: demand_var-ENV tf-runner-dns
 	@bash -c '\
 	  source lib/bash/funcs/resolve-oap.func.sh; \
 	  do_resolve_oap ORG; do_resolve_oap APP; \

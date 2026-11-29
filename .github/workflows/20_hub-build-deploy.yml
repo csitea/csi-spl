@@ -1143,3 +1143,126 @@ jobs:
             do_spl_cloud_cnf >/dev/null && echo "$SPL_PROJECT"')"
           if [[ "$HAS_KEY" == true ]]; then sa="$p@$p.iam.gserviceaccount.com"; else sa="$WIF_SA"; fi
           GCP_ACCOUNT="$sa" SPL_STATE_DIR="$RUNNER_TEMP/spl" ./csi-spl-orc/run -a do_spl_invite_e2e
+
+  # Spec 162 10.8 M3, row T9 (SPL-5882): no new error group on dev after a
+  # deploy. After the dev roll it waits 10 min, then names every error group
+  # first seen on dev since that roll; any one turns THIS job red and its
+  # summary names each group. It never holds prd (owner poll 00d28227, Q2 A):
+  # it runs after the deploy matrix and no job `needs` it. Two halves:
+  #   hub    the hub's own groups, do_spl_evlog_groups as the dev project SA
+  #          with EVLOG_SINCE = the roll (the hub writes its 5xx and panics
+  #          itself, and the reader cron's puts land there too)
+  #   cloud  what only Cloud Logging holds (a crash, an OOM kill, a failed
+  #          start, a Cloud Run 5xx, a Go fatal): do_spl_evlog_read DRY_RUN=1
+  #          over [roll, now) as the dev READER SA (Q1 B, never the project
+  #          key), from secret GCP_KEY_CSI_SPL_DEV_EVLOG_READER, put by
+  #          `ENV=dev GCP_SA_KEY_KIND=evlog-reader ./run -a
+  #          do_gh_secret_put_gcp_key`. A dry read sends nothing: CI has no
+  #          desk to put through, so each group it reads in the window counts.
+  #          No reader secret = this half is skipped with a warning.
+  evlog-new-groups:
+    name: New error groups on dev after the deploy (red, never holds prd)
+    needs: [test, prepare-deploy, deploy]
+    if: always() && needs.test.result == 'success' && needs.prepare-deploy.result == 'success' && needs.deploy.result == 'success' && contains(needs.prepare-deploy.outputs.envs, '"dev"') && (vars.SPOOL_ESTATE == 'true' || github.repository == 'csitea/csi-spl')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write   # google-github-actions/auth via WIF
+    env:
+      ENV: dev
+      HAS_KEY: ${{ secrets.GCP_KEY_CSI_SPL_DEV != '' }}
+      HAS_READER_KEY: ${{ secrets.GCP_KEY_CSI_SPL_DEV_EVLOG_READER != '' }}
+      WIF_SA: ${{ vars.GCP_DEPLOY_SA_EMAIL_DEV }}
+      EVLOG_WAIT_S: '600'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Authenticate to Google Cloud (project key)
+        if: env.HAS_KEY == 'true'
+        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2
+        with:
+          credentials_json: ${{ secrets.GCP_KEY_CSI_SPL_DEV }}
+
+      - name: Authenticate to Google Cloud (WIF alternative)
+        if: env.HAS_KEY != 'true'
+        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER_DEV }}
+          service_account: ${{ env.WIF_SA }}
+
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+
+      - name: Set up Go (version from go.mod; the spool binary of the dry read)
+        if: env.HAS_READER_KEY == 'true'
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: csi-spl-api/src/go/spool-hub-api/go.mod
+          cache: false
+
+      - name: The dev roll's time, then wait until 10 min past it
+        id: roll
+        run: |
+          set -euo pipefail
+          eval "$(APP_PATH="$GITHUB_WORKSPACE" PROJ_PATH="$GITHUB_WORKSPACE/csi-spl-orc" SPL_STATE_DIR="$(mktemp -d)" bash -c '
+            do_log() { echo "$*" >&2; }
+            source "$APP_PATH/csi-spl-orc/lib/bash/funcs/spl-cloud-cnf.func.sh"
+            do_spl_cloud_cnf >/dev/null || exit 1
+            printf "p=%q r=%q svc=%q\n" "$SPL_PROJECT" "$SPL_REGION" "$(yq -r ".env.hub.service_name // \"\"" "$SPL_CNF")"')"
+          if [[ "$HAS_KEY" == true ]]; then sa="$p@$p.iam.gserviceaccount.com"; else sa="$WIF_SA"; fi
+          rev="$(gcloud run services describe "$svc" --project="$p" --region="$r" --account="$sa" --format='value(status.latestReadyRevisionName)')"
+          at="$(gcloud run revisions describe "$rev" --project="$p" --region="$r" --account="$sa" --format='value(metadata.creationTimestamp)')"
+          since="$(date -u -d "$at" +%Y-%m-%dT%H:%M:%SZ)"
+          wait_s=$(( $(date -u -d "$since" +%s) + EVLOG_WAIT_S - $(date -u +%s) ))
+          echo "dev roll: revision $rev at $since; waiting ${wait_s}s (until 10 min past it)"
+          (( wait_s <= 0 )) || sleep "$wait_s"
+          { echo "since=$since"; echo "sa=$sa"; echo "project=$p"; } >>"$GITHUB_OUTPUT"
+
+      - name: The hub's groups first seen since the roll (do_spl_evlog_groups)
+        env:
+          SINCE: ${{ steps.roll.outputs.since }}
+          SA: ${{ steps.roll.outputs.sa }}
+        run: |
+          set -euo pipefail
+          ENV=dev EVLOG_SINCE="$SINCE" EVLOG_ISSUE_CHECK=0 GCP_ACCOUNT="$SA" SPL_STATE_DIR="$RUNNER_TEMP/spl" \
+            ./csi-spl-orc/run -a do_spl_evlog_groups | tee "$RUNNER_TEMP/evlog-hub.out"
+          # a line: evlog-group, new, fingerprint, kind, n, first_at, at, issue_key, message
+          grep -oP 'evlog-group\tnew\t.*' "$RUNNER_TEMP/evlog-hub.out" \
+            | awk -F'\t' '{print "hub " $4 " n=" $5 " fp=" $3 " " $9}' >"$RUNNER_TEMP/evlog-new.txt" || true
+
+      - name: Cloud Logging's groups since the roll, as the reader SA (do_spl_evlog_read DRY_RUN=1)
+        env:
+          SINCE: ${{ steps.roll.outputs.since }}
+          PROJECT: ${{ steps.roll.outputs.project }}
+          READER_KEY: ${{ secrets.GCP_KEY_CSI_SPL_DEV_EVLOG_READER }}
+        run: |
+          set -euo pipefail
+          if [[ "$HAS_READER_KEY" != true ]]; then
+            echo "::warning::no secret GCP_KEY_CSI_SPL_DEV_EVLOG_READER: the Cloud Logging half (crash, OOM, failed start, Cloud Run 5xx, Go fatal) was not read; put it with ENV=dev GCP_SA_KEY_KIND=evlog-reader DRY_RUN=0 ./run -a do_gh_secret_put_gcp_key"
+            exit 0
+          fi
+          key="$HOME/.gcp/.${PROJECT%%-*}/key-$PROJECT-evlog-reader.json"
+          ( umask 077 && mkdir -p "${key%/*}" && printf '%s' "$READER_KEY" >"$key" )
+          trap 'rm -f "$key"' EXIT
+          bash csi-spl-api/src/bash/build.sh "$RUNNER_TEMP/spool" >/dev/null
+          # the reader pins its own identity from the key: the project SA's
+          # credential file of the auth step must not stand in for it
+          env -u CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE -u GOOGLE_APPLICATION_CREDENTIALS -u GOOGLE_GHA_CREDS_PATH \
+            ENV=dev DRY_RUN=1 EVLOG_FROM="$SINCE" EVLOG_SPOOL="$RUNNER_TEMP/spool" SPOOL_ROOT="$RUNNER_TEMP/spool-root" \
+            SPL_STATE_DIR="$RUNNER_TEMP/spl" ./csi-spl-orc/run -a do_spl_evlog_read | tee "$RUNNER_TEMP/evlog-cloud.out"
+          grep -E '^GROUP ' "$RUNNER_TEMP/evlog-cloud.out" | sed 's/^GROUP /cloud /' >>"$RUNNER_TEMP/evlog-new.txt" || true
+
+      - name: Red on any new error group (prd is not held)
+        env:
+          SINCE: ${{ steps.roll.outputs.since }}
+        run: |
+          set -euo pipefail
+          n="$(grep -c . "$RUNNER_TEMP/evlog-new.txt" || true)"
+          {
+            echo "### New error groups on dev since the roll at $SINCE: ${n:-0}"
+            sed 's/^/- /' "$RUNNER_TEMP/evlog-new.txt"
+          } >>"$GITHUB_STEP_SUMMARY"
+          (( ${n:-0} == 0 )) && { echo "OK no new error group on dev since $SINCE"; exit 0; }
+          while IFS= read -r g; do echo "::error::new error group on dev since $SINCE: $g"; done <"$RUNNER_TEMP/evlog-new.txt"
+          exit 1

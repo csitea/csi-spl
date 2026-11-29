@@ -518,21 +518,56 @@ _spl_review_go_bare() {
 # agent-id-retire.sh), none is live (agents/<id>.json), and none of those ids
 # sent the holder (inbox/, archive/) a review line for <sha>. A seat not yet
 # spawned (no record), live, or whose PASS or FAIL is in the spool: rc 1.
+# A claude or agy record's title is "" (SPL-6810), so a seat is also the id
+# of a lane branch <id>-<slug> (`[hand-<box>-]`, `-<n>` allowed), which the
+# spawn makes for every vendor and a rotation keeps: from the branch's reflog
+# (its creation), with a retired record of that id spawned no earlier (an
+# older one is an earlier lane; the id is then still spawning) and no live one.
 _spl_review_go_gone() {
-  python3 - "$SPOOL_ROOT" "$1" "$2" "$3" <<'EOF_PY'
-import glob, json, os, re, sys
-root, slug, sha, holder = sys.argv[1:5]
-def ids(pat):
-    out = set()
+  local gd
+  gd="$(git -C "$(_spl_review_go_repo)" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)"
+  python3 - "$SPOOL_ROOT" "$1" "$2" "$3" "$gd" <<'EOF_PY'
+import calendar, glob, json, os, re, sys, time
+root, slug, sha, holder, gd = sys.argv[1:6]
+ID = r"[acgmq]-[0-9]{3,}"
+def recs(pat):
     for f in glob.glob(os.path.join(root, "agents", pat)):
         try:
             r = json.load(open(f))
         except (OSError, ValueError):
             continue
-        if isinstance(r, dict) and r.get("title") == slug and re.fullmatch(r"[acgmq]-[0-9]{3,}", str(r.get("id", ""))):
-            out.add(r["id"])
+        if isinstance(r, dict) and re.fullmatch(ID, str(r.get("id", ""))):
+            yield f, r
+def ids(pat):
+    return {r["id"] for _, r in recs(pat) if r.get("title") == slug}
+def utc(s, fmt):
+    try:
+        return calendar.timegm(time.strptime(s, fmt))
+    except ValueError:
+        return 0
+def spawned(f, r):
+    m = re.match(r"[^.]+\.([0-9]{8}T[0-9]{4}(?:[0-9]{2})?)Z", os.path.basename(f))
+    g = utc(m.group(1), "%Y%m%dT%H%M%S" if len(m.group(1)) == 15 else "%Y%m%dT%H%M") if m else 0
+    return max(g, utc(str(r.get("updated_at") or ""), "%Y-%m-%dT%H:%M:%SZ"))
+def branched():
+    s = re.sub(r"-+", "-", re.sub(r"[^a-z0-9-]", "", re.sub(r"[ _/]", "-", slug.lower()))).strip("-")
+    want = re.compile(r"(%s)-(?:hand-[a-z0-9]+-)?%s(?:-[0-9]+)?" % (ID, re.escape(s)))
+    out = {}
+    for f in glob.glob(os.path.join(gd, "logs", "refs", "heads", "*")) if s and gd else ():
+        m = want.fullmatch(os.path.basename(f))
+        try:
+            with open(f) as fh:
+                ts = int(fh.readline().split("\t")[0].split()[-2])
+        except (OSError, ValueError, IndexError):
+            continue
+        if m:
+            out[m.group(1)] = max(out.get(m.group(1), 0), ts)
     return out
-gone = set() if ids("*.json") else ids(os.path.join("retired", "*.json"))
+live = {r["id"] for _, r in recs("*.json")}
+br = branched()
+if ids("*.json") or live & set(br):
+    sys.exit(1)
+gone = ids(os.path.join("retired", "*.json")) | {r["id"] for f, r in recs(os.path.join("retired", "*.json")) if r["id"] in br and spawned(f, r) >= br[r["id"]]}
 if not gone:
     sys.exit(1)
 line = re.compile(r"review: (?:%s)@\S+ [a-z]+ [A-Z]+ %s" % ("|".join(map(re.escape, sorted(gone))), sha))

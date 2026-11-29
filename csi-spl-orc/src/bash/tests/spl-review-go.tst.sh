@@ -688,6 +688,36 @@ rlog m-874 "bash csi-spl-orc/src/bash/tests/foo.tst.sh"
 run; rc=$?
 (( rc == 0 )) && [[ $(gos) == 1 && $(waits) == 1 && $(count "$LOG" '^PASS ') == 1 ]] && grep -q "^PASS .* 17000000-0000-4000-8000-000000000004 " "$LOG" &&
   pass "17. the retired seat's PASS in the same tick (grok first): one WAIT, one GO" || fail "17. one tick rc=$rc gos=$(gos) log=$(cat "$LOG" 2>/dev/null) out=$(tail -3 "$T/out")"
+# SPL-6810 (c-110@sat, a-916): a claude or agy record's title is "" (the session name is the bare id), so
+# the seat is found by its lane branch <id>-<slug>, made by the spawn for every vendor; a record older than
+# the branch is an earlier lane of the id (this one still spawning)
+# reset17e <id> <kind> <branch slug> [gen]: the sibling seat c002-x-sib-reviewer placed on <id>, retired, title ""
+reset17e() {
+  local br
+  reset16; rm -f "$S/dispatch/briefs/c002-x-agy-strings.md"
+  while read -r br; do "${G[@]}" -C "$T/repo" branch -qD "$br"; done < <("${G[@]}" -C "$T/repo" for-each-ref --format='%(refname:short)' 'refs/heads/[ac]-44*')
+  "${G[@]}" -C "$T/repo" branch -q "$1-$3" master
+  retire "$1" "${4:-$(date -u +%Y%m%dT%H%M%SZ)}" "" && sed -i "s/\"title\"/\"kind\":\"$2\",\"title\"/" "$S/agents/retired/$1".*.json
+  pbrief c002-x-sib-reviewer "Author c-222@boxa (claude). Author brief: $S/dispatch/briefs/c002-x.md; Branch \`review/c002-x\` at \`${SHA:0:12}\`."
+}
+for seat in "c-444 claude c002-x-sib-reviewer" "a-445 agy c002-x-sib-reviewer" "c-446 claude hand-boxa-c002-x-sib-reviewer-2"; do
+  read -r sid skind sbr <<<"$seat"; reset17e "$sid" "$skind" "$sbr"
+  f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" 17000000-0000-4000-8000-000000000020)
+  run REVIEW_GO_MSG="$f"; rc=$?
+  (( rc == 0 && $(gos) == 1 && $(waits) == 0 )) && grep -q "review seat c002-x-sib-reviewer ($sid) retired with no review line" "$T/out" &&
+    pass "17. RED CONTROL (SPL-6810): a retired $skind seat with title \"\", its branch $sid-$sbr -> gone, one GO" ||
+    fail "17. SPL-6810 $skind $sbr rc=$rc gos=$(gos) waits=$(waits) out=$(tail -3 "$T/out")"
+done
+for held in "live (its record title \"\")|printf '{\"id\":\"c-444\",\"kind\":\"claude\",\"title\":\"\",\"v\":1}\n' >$S/agents/c-444.json" \
+            "whose only record is older than its branch (still spawning)|rm -f $S/agents/retired/c-444.*.json && retire c-444 20261028T090000Z ''" \
+            "retired, its PASS in the holder's spool|msg 20261028T115800Z c-444@boxa \"\$(line c-444 claude PASS)\" 17000000-0000-4000-8000-000000000021 result archive" \
+            "with no branch of its slug|${G[*]} -C $T/repo branch -qD c-444-c002-x-sib-reviewer"; do
+  reset17e c-444 claude c002-x-sib-reviewer; eval "${held#*|}" >/dev/null
+  f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" 17000000-0000-4000-8000-000000000022)
+  run REVIEW_GO_MSG="$f"; rc=$?
+  (( rc == 10 && $(gos) == 0 && $(waits) == 1 )) && grep -q 'c002-x-sib-reviewer' "$T/s/sent.log" &&
+    pass "17. control (SPL-6810): a title-\"\" seat ${held%%|*} still holds the GO (rc 10)" || fail "17. SPL-6810 ${held%%|*} rc=$rc gos=$(gos) out=$(tail -3 "$T/out")"
+done
 
 # --- 18. a seat placed on another box (SPL-4427) ----------------------------------------------------------
 # the hub stub prints the lane map rows of $LANES_JSON; the lane read is do_spl_lane_map's (spl_lane_hub_read);

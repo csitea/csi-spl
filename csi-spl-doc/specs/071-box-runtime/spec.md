@@ -1165,6 +1165,16 @@ choice is recorded here:
   round-robin starts there. Without it, a cap shorter than one bucket per
   mount would always restart on the first mount and never reach the others.
   A run that visits every bucket removes the cursor.
+- The prior-largest part gets at most half of the 30 s total cap: once half
+  is spent, the prior buckets not yet walked count as `top_dirs_unvisited`
+  and the round-robin starts. Without that bound, six prior buckets at the
+  5 s bucket cap fill the run, the next run's prior is the same six, and a
+  bucket outside them is never measured (R7 of `5bfad14db`). A skipped prior
+  bucket is not in the next run's prior, so the round-robin reaches it.
+- A directory is listed in batches of 1024 entries, the caps checked
+  between batches, so one huge directory cannot run past them. The
+  discovery listings (a mount root and its depth-1 dirs) are not cut: a cut
+  there would drop buckets without counting them unvisited.
 - `top_dirs_partial` is set by either cap: a bucket that hit its 5 s cap
   (that entry carries `partial: true`) or `top_dirs_unvisited > 0`.
 - A bucket whose path `CheckBoxSnapshot` refuses (not printable ASCII, over

@@ -2,6 +2,8 @@ package hubclient
 
 import (
 	"context"
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -27,6 +29,8 @@ import (
 //   - Order: the previous scan's biggest buckets first, by their prior
 //     size; then the rest round-robin across the mounts, lexicographic
 //     within one, each mount starting after the cursor a capped run left.
+//     The prior part stops at half the total cap, so it never starves the
+//     round-robin (the buckets it skips are unvisited).
 //   - Caps: BoxDuBucketTimeout per bucket (it keeps the KiB summed so far,
 //     Partial), BoxDuTimeout for the whole run (the buckets left are
 //     top_dirs_unvisited). Either sets top_dirs_partial.
@@ -155,13 +159,21 @@ func (w BoxDuWalker) walkAll(ctx context.Context) boxDuResult {
 		}
 	}
 	order, rrFrom := r.order(byMount)
-	res := boxDuResult{}
+	priorUntil := r.deadline.Add(-orDur(w.Timeout, BoxDuTimeout) / 2)
+	res, rrTo := boxDuResult{}, rrFrom // order[rrFrom:rrTo] is the round-robin walked
 	seen := map[string]map[[2]uint64]bool{}
-	for i, b := range order {
+	for i := 0; i < len(order); i++ {
+		if i < rrFrom && !w.now().Before(priorUntil) {
+			res.unvisited += rrFrom - i // the prior part's half of the cap is spent
+			i = rrFrom - 1
+			continue
+		}
 		if ctx.Err() != nil || !w.now().Before(r.deadline) {
-			res.unvisited, res.cursor = len(order)-i, r.cursorAt(order[rrFrom:max(i, rrFrom)])
+			res.unvisited += len(order) - i
 			break
 		}
+		b := order[i]
+		rrTo = max(rrTo, i+1)
 		if seen[b.mount] == nil {
 			seen[b.mount] = map[[2]uint64]bool{}
 		}
@@ -169,6 +181,9 @@ func (w BoxDuWalker) walkAll(ctx context.Context) boxDuResult {
 		blocks, partial := r.bucket(ctx, b.path, devs[b.mount])
 		b.mount = r.red.redact(b.mount, "")
 		res.sized = append(res.sized, boxDuSized{b: b, blocks: blocks, partial: partial})
+	}
+	if res.unvisited > 0 {
+		res.cursor = r.cursorAt(order[rrFrom:rrTo])
 	}
 	res.unreadable = r.unreadable
 	return res
@@ -331,10 +346,14 @@ func (r *boxDuRun) tree(ctx context.Context, e boxDuEntry, dev uint64, until tim
 	if !fi.IsDir() {
 		return true
 	}
-	es, err := readDirUnsorted(path)
+	stop := func() bool { return ctx.Err() != nil || !r.w.now().Before(until) }
+	es, err := readDirUntil(path, stop)
 	if err != nil {
 		r.unreadable++
 		return true
+	}
+	if stop() {
+		return false // the cap fired inside a long listing
 	}
 	for _, de := range es {
 		if ctx.Err() != nil || !r.w.now().Before(until) {
@@ -358,12 +377,33 @@ func (r *boxDuRun) tree(ctx context.Context, e boxDuEntry, dev uint64, until tim
 
 // readDirUnsorted lists a directory in its own order (os.ReadDir sorts).
 func readDirUnsorted(dir string) ([]os.DirEntry, error) {
+	return readDirUntil(dir, func() bool { return false })
+}
+
+// boxDuReadBatch is how many entries one listing call reads before the
+// walk checks its cap again, so a huge directory cannot outrun the cap.
+const boxDuReadBatch = 1024
+
+// readDirUntil lists a directory in batches and stops early once stop
+// says so; the entries read until then are returned.
+func readDirUntil(dir string, stop func() bool) ([]os.DirEntry, error) {
 	f, err := os.Open(dir) // #nosec G304 -- a directory of the box's own mounts
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	return f.ReadDir(-1)
+	var out []os.DirEntry
+	for !stop() {
+		es, err := f.ReadDir(boxDuReadBatch)
+		out = append(out, es...)
+		if errors.Is(err, io.EOF) || (err == nil && len(es) == 0) {
+			break
+		}
+		if err != nil {
+			return out, err
+		}
+	}
+	return out, nil
 }
 
 func (w BoxDuWalker) now() time.Time {

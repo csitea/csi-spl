@@ -234,6 +234,43 @@ func TestBoxDuCursorCoversEveryBucket(t *testing.T) {
 	}
 }
 
+// TestBoxDuPriorPrefixCannotStarveRoundRobin is g-394's W1 (R7 of
+// 5bfad14db): six equal prior buckets at the 5 s bucket cap fill the 30 s
+// cap, and each run's top dirs are the next run's prior. The prior part
+// stops at half the total cap, so the round-robin still runs and every
+// bucket is reached within a few runs.
+func TestBoxDuPriorPrefixCannotStarveRoundRobin(t *testing.T) {
+	m := t.TempDir()
+	files := map[string]int{}
+	for i := 0; i < 7; i++ {
+		files["x/b"+strconv.Itoa(i)+"/f"] = 4
+	}
+	duTree(t, m, files)
+	clk := &duClock{t: time.Unix(1_800_000_000, 0)}
+	prior := []store.BoxDir{}
+	for i := 0; i < 6; i++ {
+		prior = append(prior, store.BoxDir{Path: filepath.Join(m, "x", "b"+strconv.Itoa(i)), SizeKB: 4})
+	}
+	seen := map[string]int{}
+	cur := BoxDuCursor{}
+	for run := 0; run < 3; run++ {
+		w := BoxDuWalker{Mounts: []string{m}, Passwd: "/nonexistent", Now: clk.now, Prior: prior, Cursor: cur,
+			OnEntry: func(string) { clk.t = clk.t.Add(BoxDuBucketTimeout) }}
+		var top BoxTopDirs
+		top, cur = w.Walk(context.Background())
+		prior = top.TopDirs
+		for _, d := range top.TopDirs {
+			seen[filepath.Base(d.Path)]++
+		}
+		if !top.TopDirsPartial || top.TopDirsUnvisited == 0 {
+			t.Errorf("run %d: partial %v unvisited %d, want a capped run", run, top.TopDirsPartial, top.TopDirsUnvisited)
+		}
+	}
+	if len(seen) != 7 {
+		t.Errorf("three capped runs with a prior reached %d of 7 buckets: %v", len(seen), seen)
+	}
+}
+
 func TestBoxDuUnreadableCountedNotFatal(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root reads every directory")

@@ -3433,6 +3433,7 @@
     "err_media_denied": "That file type is not allowed in a document: programs and scripts (such as .exe, .js or .sh) are refused.",
     "err_media_type": "That file was refused: its contents are not the type it says it is.",
     "err_media_size": "That file is too large: a picture is at most 5 MB, and a video, audio or other file must be under 32 MB.",
+    "media_gone": "This file is no longer available.",
     "folder_menu": {
       "label": "Folder actions",
       "new_doc": "New document here",

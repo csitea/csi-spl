@@ -231,11 +231,24 @@ def card_sources(kind):
 card_script, card_frame, card_connect = card_sources("script"), card_sources("frame"), card_sources("connect")
 connect += card_connect
 
+# media-src and img-src (spec 190 C9, row W2; owner HUM-10, t1 bc3df46d, msg
+# 653f9c91, Q2 B): a Qto doc's video, audio and pictures are read straight from
+# the store with a 5-minute signed URL the hub issues, never through the hub, so
+# both name the host it signs on: cnf env.hub.media.signed_url_host, a bare
+# host (no scheme, path or wildcard), served over https. Unset = 'self' only,
+# and no signed media URL plays until the cnf names it.
+media_host = str(((env.get("hub") or {}).get("media") or {}).get("signed_url_host") or "").strip().lower()
+HOST_RE = re.compile(r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$")
+if media_host and not HOST_RE.match(media_host):
+    sys.exit("FATAL env.hub.media.signed_url_host " + repr(media_host) + " is not a bare host (no scheme, port, path or wildcard)")
+media = ["https://" + media_host] if media_host else []
+
 csp = "; ".join([
     "default-src 'self'",
     " ".join(["script-src 'self'"] + sorted(script_hashes) + card_script),
     " ".join(["style-src 'self'"] + sorted(style_hashes)),
-    "img-src 'self' data:",
+    " ".join(["img-src 'self' data:"] + media),
+    " ".join(["media-src 'self'"] + media),
     "font-src 'self' data:",
     "connect-src " + " ".join(connect),
     " ".join(["frame-src 'self'"] + card_frame),

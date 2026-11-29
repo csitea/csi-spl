@@ -25,13 +25,16 @@ const LANES_STALE_RED_S = 180
  *  the three plus a fourth on c-085's topic (Monitoring -> Topics, SPL-4421),
  *  'links' = the three plus the ids an agent writes (SPL-4798): a
  *  dispatch-<topic8> task, SPL-4791 + DVN-3 keys and lane (c)'s `unknown`,
- *  'queue' = the three plus three queued asks (3.31, SPL-6817). */
+ *  'queue' = the three plus three queued asks (3.31, SPL-6817), 'pipeline'
+ *  = the three plus three ended lanes, one at each of feature, done and
+ *  ended (3.32, SPL-6827). */
 export const LANES_MOCK_KEY = 'spool.mock.fleet_lanes'
 /** The mock's operator admin is the Tokens tab's (the same key shows both tabs). */
 export const LANES_MOCK_OPERATOR_KEY = TOKENS_MOCK_OPERATOR_KEY
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const KEY_RE = /^[A-Z][A-Z0-9]{1,9}-[1-9][0-9]{0,8}$/
+const SHA_RE = /^[0-9a-f]{40}$/
 const str = (v) => (typeof v === 'string' ? v : '')
 const int = (v) => (Number.isFinite(Number(v)) && Number(v) >= 0 ? Math.trunc(Number(v)) : 0)
 /** An issue prio, 1 (highest) .. 5; 0 = none (spec 153 3.14). */
@@ -86,6 +89,10 @@ export function fleetLanesOf(body) {
     discussion: str(l.discussion),
     prioSet: l.prio_set === true,
     prioLock: QUEUE_PRIO_LOCKS.includes(str(l.prio_lock)) ? str(l.prio_lock) : '',
+    /* 3.32 (SPL-6827): an ended lane's landed commit (done, feature) and the
+       release that carries it (feature); '' for none */
+    landedSha: SHA_RE.test(str(l.landed_sha)) ? str(l.landed_sha) : '',
+    release: str(l.release),
   }))
   return { asOf: str(b.as_of), fleet: str(b.fleet), lanes }
 }
@@ -133,6 +140,53 @@ export function lanePrioTitleKey(lane) {
     return QUEUE_PRIO_SOURCES.includes(str(lane.prioritySource)) ? 'monitoring.lanes.prio_source_' + lane.prioritySource : null
   }
   return lane.prioritySource === 'owner_default' ? 'monitoring.lanes.prio_owner_default' : null
+}
+
+/* ---- 3.32 (SPL-6827; owner HUM-10, t1 e3ea5f2a, msg 97314c6b: "a single
+   line which shows how the ideas and discussoins are assigned to topics and
+   issues and get done and result into features"): a lane that ended within
+   the window stays a row, at feature (its landed commit is in a release),
+   done (landed, in no release yet) or ended (nothing landed). */
+
+/** The query key of the ended window, in hours; the URL keeps it as the filters. */
+const LANES_ENDED_QUERY = 'ended'
+/** The window's choices, in hours: none, a day (the default), three days, the hub's 7-day most. */
+export const LANES_ENDED_CHOICES = Object.freeze(['0', '24', '72', '168'])
+const LANES_ENDED_DEFAULT = '24'
+
+/**
+ * The ended window a route query names, one of LANES_ENDED_CHOICES; any
+ * other value reads as the default, so a bad link never blanks the page.
+ * @param {Record<string, unknown>} [q]
+ */
+export function lanesEndedOf(q = {}) {
+  const v = q[LANES_ENDED_QUERY]
+  const s = String((Array.isArray(v) ? v[0] : v) ?? '')
+  return LANES_ENDED_CHOICES.includes(s) ? s : LANES_ENDED_DEFAULT
+}
+
+/**
+ * The query for an ended window over `base`: the default writes no
+ * parameter; every other parameter is kept.
+ * @param {string} ended
+ * @param {Record<string, string>} [base]
+ * @returns {Record<string, string>}
+ */
+export function lanesEndedQuery(ended, base = {}) {
+  const out = { ...base }
+  delete out[LANES_ENDED_QUERY]
+  if (ended !== LANES_ENDED_DEFAULT && LANES_ENDED_CHOICES.includes(ended)) out[LANES_ENDED_QUERY] = ended
+  return out
+}
+
+/** The release page of a row's landed commit, '' for none. */
+export function laneLandedPath(lane) {
+  return lane.landedSha ? '/releases/' + lane.landedSha : ''
+}
+
+/** The release page of a row's release, '' for none. */
+export function laneReleasePath(lane) {
+  return lane.release ? '/releases/' + encodeURIComponent(lane.release) : ''
 }
 
 /** lane (c)'s value for an old row's discussion or issue: stays text (SPL-4798). */
@@ -230,6 +284,8 @@ export const LANE_SHEET_COLUMNS = Object.freeze([
   { col: 'topic', key: 'issues.discussion', kind: 'text' },
   { col: 'issues', key: 'issues.title', kind: 'text' },
   { col: 'origin', key: 'monitoring.lanes.col_origin_issue', kind: 'text' },
+  { col: 'landed', key: 'monitoring.lanes.col_landed', kind: 'text' },
+  { col: 'release', key: 'monitoring.lanes.col_release', kind: 'text' },
   { col: 'updated', key: 'monitoring.lanes.col_updated', kind: 'choice', words: 'date' },
   { col: 'active', key: 'monitoring.tokens.col_last', kind: 'choice', words: 'date' },
   { col: 'workspace', key: 'sidebar.tenant', kind: 'choice' },
@@ -271,6 +327,8 @@ function sortValue(lane, col) {
     case 'topic': return lane.topicTitle || lane.topicId || null
     case 'issues': return lane.issues.length ? lane.issues[0].key : null
     case 'origin': return lane.originIssue ? lane.originIssue.key : null
+    case 'landed': return lane.landedSha || null
+    case 'release': return lane.release || null
     case 'updated': return timeOf(lane.updatedAt)
     case 'active': return timeOf(lane.lastActive)
     case 'workspace': return lane.workspaceName || null
@@ -329,6 +387,7 @@ function laneText(lane, col) {
     case 'topic': return [lane.topicTitle, lane.topicId].filter(Boolean).join(' ')
     case 'issues': return lane.issues.map((i) => i.key).join(' ')
     case 'origin': return lane.originIssue ? lane.originIssue.key : ''
+    case 'landed': return lane.landedSha
     case 'position': return lanePositionText(lane)
     default: return str(lane[col])
   }
@@ -476,13 +535,16 @@ export function laneDeepLink(lane) {
 /**
  * One read of the lanes: the fleet route for an operator admin, else (after
  * its 403, remembered in `s.own`) the workspace's own, as the Lanes page.
- * @param {{ getFleetLanes: (own?: boolean) => Promise<unknown> }} api
+ * `ended` is the fleet route's ended window in hours (3.32; undefined = the
+ * hub's default); the workspace route sends no ended lane.
+ * @param {{ getFleetLanes: (own?: boolean, ended?: string) => Promise<unknown> }} api
  * @param {{ own: boolean, operatorVisible: boolean }} s
+ * @param {string} [ended]
  */
-export async function readLanes(api, s) {
+export async function readLanes(api, s, ended) {
   if (s.own && !s.operatorVisible) return api.getFleetLanes(true)
   try {
-    return await api.getFleetLanes(false)
+    return await api.getFleetLanes(false, ended)
   } catch (e) {
     if (/** @type {{ status?: number }} */ (e)?.status !== 403 || s.operatorVisible) throw e
     s.own = true
@@ -510,7 +572,7 @@ const LANES_MOCK_WORKSPACE = 'Mock workspace'
  * (no title, its own key only), one with no topic, no issue and no burn.
  * Each row names its workspace (3.8).
  */
-export function mockFleetLanes(store = mockStore(), now = new Date(), prios = {}) {
+export function mockFleetLanes(store = mockStore(), now = new Date(), prios = {}, ended = LANES_ENDED_DEFAULT) {
   const get = (k) => { try { return store ? store.getItem(k) : null } catch { return null } }
   if (get(LANES_MOCK_OPERATOR_KEY) !== '1') throw mockRefused('/v1/operator/fleet-lanes', mockForbidden())
   const asOf = new Date(Math.floor(now.getTime() / 1000) * 1000)
@@ -558,6 +620,7 @@ export function mockFleetLanes(store = mockStore(), now = new Date(), prios = {}
     for (const l of out.lanes) Object.assign(l, l.priority ? { priority_source: 'issue' } : { priority: 3, priority_source: 'owner_default' })
   }
   if (mode === 'queue') out.lanes.push(...mockQueuedRows(ago, prios))
+  if (mode === 'pipeline') out.lanes.push(...mockEndedRows(ago, Number(ended)))
   return out
 }
 
@@ -590,4 +653,25 @@ function mockQueuedRows(ago, prios) {
   rows.sort((a, b) => a.priority - b.priority || b.age_s - a.age_s)
   rows.forEach((r, i) => Object.assign(r, { position: i + 1, queue_len: rows.length }))
   return rows
+}
+
+/**
+ * 3.32 (SPL-6827): the pipeline mode's ended lanes as the hub sends them,
+ * after the queue, newest end first, within the window (hours): one whose
+ * landed commit is in v5.0.2-c4 (feature), one landed in no release yet
+ * (done), one that ended 30 h ago with nothing landed (ended).
+ * @param {(s: number) => string} ago
+ * @param {number} hours
+ */
+function mockEndedRows(ago, hours) {
+  const row = (o) => ({ agent_box: 'box-a', vendor: 'claude', topic_id: LANES_MOCK_TOPIC, topic_title: LANES_MOCK_TOPIC_TITLE, topic_channel: 'monitoring',
+    last_active: '', priority: 3, priority_source: 'owner_default', workspace: 'mock', workspace_name: LANES_MOCK_WORKSPACE, ...o })
+  return [
+    row({ agent_id: 'c-622', scope: 'Lanes: the queue in one view', state: 'feature', issues: [{ key: 'SPL-6817', status: 'done' }],
+      landed_sha: 'a743bb4fbd2d4f37b398d8cd4d122e6e90bf1552', release: 'v5.0.2-c4', updated_at: ago(3600), age_s: 3600 }),
+    row({ agent_id: 'c-401', scope: 'Lanes: done and feature', state: 'done', issues: [{ key: 'SPL-6827', status: 'done' }],
+      landed_sha: 'b0b1b2b3b4b5b6b7b8b9c0c1c2c3c4c5c6c7c8c9', updated_at: ago(7200), age_s: 7200 }),
+    row({ agent_id: 'c-390', scope: 'A lane that landed nothing', state: 'ended', issues: [{ key: 'SPL-6790', status: 'diss' }],
+      updated_at: ago(108000), age_s: 108000 }),
+  ].filter((l) => l.age_s <= hours * 3600)
 }

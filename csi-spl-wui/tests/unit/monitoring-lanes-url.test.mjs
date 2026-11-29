@@ -12,14 +12,14 @@ import { LANES_NO_FILTER, LANE_COLUMNS, fleetLanesOf, laneFilterChoices } from '
 import { LANES_URL_PARAMS, lanesFiltersOffered, lanesStateFromQuery, lanesStateQuery, plainQuery, sameLanesQuery } from '../../src/utils/monitoring-lanes-url.mjs'
 
 const FULL = { sort: 'agent', dir: 'desc', agent: 'c-0', box: 'box-b', priority: '2', vendor: 'agy', state: 'live', position: '2/', scope: 'disk sweep',
-  topic: 'alpha', issues: 'SPL-3', origin: 'OPS', updated: '1h', active: 'older', workspace: 'w2' }
+  topic: 'alpha', issues: 'SPL-3', origin: 'OPS', landed: 'a743', release: 'v5.0', updated: '1h', active: 'older', workspace: 'w2' }
 
 describe('lanes URL: the query as the list state', () => {
   it('reads every parameter', () => {
     const s = lanesStateFromQuery(FULL)
     assert.deepEqual(s.sort, { col: 'agent', dir: 'desc' })
     assert.deepEqual(s.filters, { agent: 'c-0', box: 'box-b', priority: '2', vendor: 'agy', state: 'live', position: '2/', scope: 'disk sweep',
-      topic: 'alpha', issues: 'SPL-3', origin: 'OPS', updated: '1h', active: 'older', workspace: 'w2' })
+      topic: 'alpha', issues: 'SPL-3', origin: 'OPS', landed: 'a743', release: 'v5.0', updated: '1h', active: 'older', workspace: 'w2' })
   })
   it('an old link: `age` is Updated\'s age, `text` is dropped, neither is written back', () => {
     const s = lanesStateFromQuery({ age: '24h', text: 'spl', vendor: 'agy' })

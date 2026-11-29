@@ -33,6 +33,17 @@
         :today="today"
         @pick="show"
       />
+      <!-- SPL-6821 (owner HUM-10, t1 e4fea77d): the months strip is Calendar's
+           left panel; its width is the section's own, kept like Channels' -->
+      <PaneDivider v-if="!searchStore.panelOpen && sectionPane"
+        class="calendar-body__divider"
+        pane="sidebar"
+        :value="sectionPane.value.value"
+        :min="sectionPane.bounds.value.min"
+        :max="sectionPane.bounds.value.max"
+        @input="sectionPane.set"
+        @reset="sectionPane.reset"
+      />
       <div class="calendar-body__main">
         <!-- spec 107 v1.2 T011 (owner R11): its Hours tab shows or hides the hours panel -->
         <CalendarMainView ref="mainView" :focus="focus" :today="today" :view="view" :kind="kind" :hours-open="hoursPanel" @move="show" @view="pickView" @hours="toggleHours" @kind="pickKind" />
@@ -53,6 +64,7 @@ import { useTopicStore } from '~/stores/topic'
 import { useLiveFeed } from '~/stores/live'
 import { useMobileStack } from '~/composables/useMobileStack'
 import { useSessionStore } from '~/stores/session'
+import { SECTION_PANE } from '~/composables/usePaneWidths'
 import { useSpoolApi } from '~/composables/useSpoolApi'
 import { PUBLIC_CALENDAR_PATH, signedOutCalendarTarget } from '~/utils/public-calendar.mjs'
 import { wasSignedIn } from '~/utils/session-recover.mjs'
@@ -80,6 +92,8 @@ const router = useRouter()
 /* the viewer's day, the one the grid draws on: the UTC day opened last
    week at local Monday 00:30 east of UTC */
 const today = calToday()
+/* SPL-6821: Calendar's left width, the shell's per-section store */
+const sectionPane = inject(SECTION_PANE, null)
 const focus = computed(() => {
   const d = String(route.query.d || '')
   return Number.isNaN(calDayMs(d)) ? today : d
@@ -183,12 +197,13 @@ useHead(() => ({ title: t('calendar.title') }))
 }
 .calendar-body {
   display: grid;
-  grid-template-columns: 240px minmax(0, 1fr);
+  /* SPL-6821: the strip takes the section's width (--sidebar-w on the shell) */
+  grid-template-columns: var(--sidebar-w, 240px) 6px minmax(0, 1fr);
   flex: 1 1 auto;
   min-height: 0;
   overflow: hidden;
 }
-.calendar-body--hours { grid-template-columns: 240px minmax(0, 1fr) 300px; }
+.calendar-body--hours { grid-template-columns: var(--sidebar-w, 240px) 6px minmax(0, 1fr) 300px; }
 .calendar-body--alone { grid-template-columns: minmax(0, 1fr); }
 .calendar-body--alone.calendar-body--hours { grid-template-columns: minmax(0, 1fr) 300px; }
 .calendar-body__strip { min-height: 0; }

@@ -5,6 +5,8 @@
  */
 
 import { storageGetJson, storageSetJson } from './prefs.mjs'
+import { railLinkSection } from './section-strip.mjs'
+import { tabForPath } from './sidebar-tabs.mjs'
 
 export const SIDEBAR_DEFAULT = 260
 /** The topic pane's width before any viewport is known (prerender, tests). */
@@ -192,19 +194,35 @@ export function pointerDelta(pane, startWidth, startX, clientX) {
 }
 
 /**
- * Spec 078 FR-007: widths are kept per view. channel = channels and DMs; every
- * page that is not one of these views uses default.
+ * Spec 078 FR-007: widths are kept per view. SPL-6821 (owner HUM-10, t1
+ * e4fea77d msg cc172502): one view per left rail section, so each section
+ * keeps its own left pane width. channel is the Channels tab (the key it had
+ * when it also held DMs); default is any page outside a section.
  */
-export const PANE_VIEWS = ['default', 'channel', 'issues', 'help', 'docs']
+export const PANE_VIEWS = ['default', 'channel', 'dm', 'flow', 'issues', 'archive', 'people', 'calendar',
+  'monitoring', 'reporting', 'notes', 'expenses', 'users', 'help', 'docs', 'settings']
 
-/** The view a route (or a path) keeps its widths under. */
-export function viewOf(route) {
+/* the rail tab (sidebar-tabs.mjs) -> its view; every other tab is its own name */
+const TAB_VIEW = { channels: 'channel' }
+
+/* SPL-6821: a view never resized starts from the set it shared before it had
+   its own: DMs shared Channels'; every other one falls back to default. */
+const SEED_VIEW = { dm: 'channel' }
+
+/**
+ * The view a route (or a path) keeps its widths under. The rail tab wins
+ * when given: Channels, DMs and Flow swap the left list without a route
+ * change (useSidebarRailNav). Help, Docs and Workspace settings are rail
+ * links, read off the route first.
+ */
+export function viewOf(route, tab) {
   const path = String((typeof route === 'string' ? route : route && route.path) || '').split(/[?#]/)[0]
-  if (path.startsWith('/channel/') || path.startsWith('/dm/')) return 'channel'
-  for (const view of ['issues', 'help', 'docs']) {
-    if (path === `/${view}` || path.startsWith(`/${view}/`)) return view
-  }
-  return 'default'
+  if (!path && !tab) return 'default'
+  const link = railLinkSection(path)
+  if (link) return link
+  const t = tab || tabForPath(path)
+  const view = (t && TAB_VIEW[t]) || t
+  return PANE_VIEWS.includes(view) ? view : 'default'
 }
 
 function isObj(v) {
@@ -241,9 +259,9 @@ export function paneViews(raw) {
   return out
 }
 
-/** The set in force for a view: its own, else default, else null. */
+/** The set in force for a view: its own, else its seed's (SPL-6821), else default, else null. */
 export function paneSetFor(views, view = 'default') {
-  return (views && (views[view] || views.default)) || null
+  return (views && (views[view] || views[SEED_VIEW[view]] || views.default)) || null
 }
 
 /* The browser copy keeps the views under `views`: the key's top-level

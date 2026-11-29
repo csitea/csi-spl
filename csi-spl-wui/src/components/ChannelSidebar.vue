@@ -671,6 +671,7 @@ import { isSignedOutVisitor } from '~/utils/shell-bootstrap.mjs'
    (~17 KB gzip) that no first paint needs; it loads right after the shell. */
 const ChannelPropertiesDialog = defineAsyncComponent(() => import('~/components/ChannelPropertiesDialog.vue'))
 import { useSpoolApi } from '~/composables/useSpoolApi'
+import { usePaneRailOnly, usePaneTab } from '~/composables/usePaneWidths'
 import { useNotificationStore } from '~/stores/notification'
 import { useLive } from '~/composables/useLive'
 import HumanName from '~/components/HumanName.vue'
@@ -774,6 +775,9 @@ const panelTab = computed<SideTab>(() => tab.value)
 /* not immediate: the route sets the real tab during setup, so the 'dm' the
    ref starts with is never built unless it is shown */
 watch(panelTab, (open) => { tabsBuilt[open] = true })
+/* SPL-6821: the shell keeps a left pane width per rail section; tell it which one is open */
+const paneTab = usePaneTab()
+watch(tab, (open) => { paneTab.value = open }, { immediate: true })
 watch(() => route.path, (path, prev) => {
   rowMenu.value = ''
   /* CLE-77882: a message opened in place keeps the list it was opened from */
@@ -827,6 +831,9 @@ const { onKeydown: onSubmitKey } = useSubmitKey()
 const localePath = useLocalePath()
 /* the pages that keep the icon rail alone, .sidebar--rail (useSidebarRailOnly) */
 const { issueEpics, issuesRailOnly, calendarRailOnly, monitoringRailOnly, reportingRailOnly, notesRailOnly, expensesRailOnly, helpRailOnly, docsRailOnly, railOnly } = useSidebarRailOnly(tab, mobileStack.isMobile, route)
+/* SPL-6821: the shell hides its sidebar divider while the sidebar is the rail alone */
+const paneRailOnly = usePaneRailOnly()
+watch(railOnly, (on) => { paneRailOnly.value = on }, { immediate: true })
 /* owner 2026-09-28 (topic bea3a4e6): no Users icon - the users CRUD is
    reached only through the settings gear (Settings -> Members) */
 const tenantSettingsShown = computed(() => tenantSettingsVisible(access.me, { mock: api.mock }))

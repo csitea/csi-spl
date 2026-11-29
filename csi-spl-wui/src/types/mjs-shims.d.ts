@@ -2297,10 +2297,11 @@ declare module '~/utils/pane-widths.mjs' {
   export function loadStoredTopic(store?: unknown, view?: string): number | null
   export function savePaneWidths(widths: { sidebar: number, topic: number | null }, store?: unknown, view?: string): boolean
   // 078 T005: per-view widths.
-  export type PaneView = 'default' | 'channel' | 'issues' | 'help' | 'docs'
+  export type PaneView = 'default' | 'channel' | 'dm' | 'flow' | 'issues' | 'archive' | 'people' | 'calendar'
+    | 'monitoring' | 'reporting' | 'notes' | 'expenses' | 'users' | 'help' | 'docs' | 'settings'
   export type PaneSet = { sidebar?: number, topic?: number }
   export const PANE_VIEWS: PaneView[]
-  export function viewOf(route: string | { path?: string } | null | undefined): PaneView
+  export function viewOf(route: string | { path?: string } | null | undefined, tab?: string): PaneView
   export function paneViews(raw: unknown): Partial<Record<PaneView, PaneSet>>
   export function paneSetFor(views: Partial<Record<PaneView, PaneSet>> | null | undefined, view?: string): PaneSet | null
   export function loadPaneViews(store?: unknown): Partial<Record<PaneView, PaneSet>>

@@ -56,6 +56,25 @@ The right pane's **default** width is 40 % of the space right of the left pane, 
 
 Dragged widths are stored per view: `channel` (channels and DMs), `issues`, `help`, `docs`, plus `default`. The stored shape grows from `{sidebar, topic}` to `{default: {sidebar, topic}, <view>: {...}}`. An old flat value reads as `default`, so nobody loses a width. Account copy and browser copy keep today's precedence (`hydrate()`).
 
+Amended by SPL-6821 (owner HUM-10, t1 e4fea77d, msgs cc172502, b36cabb9,
+cdd8c4da: one width per left rail section, "also after and between logins"):
+
+- One view per left rail section: `channel`, `dm`, `flow`, `issues`,
+  `archive`, `people`, `calendar`, `monitoring`, `reporting`, `notes`,
+  `expenses`, `users`, `help`, `docs`, `settings`, plus `default` for a page
+  outside the sections (`viewOf` in `csi-spl-wui/src/utils/pane-widths.mjs`).
+- The view follows the sidebar's rail tab (`usePaneTab`), since Channels,
+  DMs and Flow switch without a route change; Help, Docs and Workspace
+  settings are read off the route.
+- A view never resized starts from the set it shared before: `dm` from
+  `channel`, every other one from `default` (`paneSetFor`).
+- Calendar's months strip is its left panel: it takes the section's width
+  (`--sidebar-w`) and has its own divider (`SECTION_PANE`); on a rail-only
+  page the shell's sidebar divider is hidden.
+- The hub admits each of these views in `pane_sizes`
+  (`csi-spl-api/.../internal/auth/pane_sizes.go` `PaneViews`); a sign-in
+  re-reads the account's set (`usePaneWidths` watches `session.state`).
+
 ### 3.5 Message text has a readable measure
 
 A message card's body is capped at about 100 characters (`max-width: 100ch` on the body, see Q4), and the card's action buttons sit at the end of the capped card rather than at the far pane edge. Code blocks keep their own wrapping and the no-x-scroll rule.
@@ -80,7 +99,7 @@ A message card's body is capped at about 100 characters (`max-width: 100ch` on t
 | **FR-004** | At > 820 px, navigating (not popstate) to a section page or `/search` closes the right pane, whichever section it holds | Planned |
 | **FR-005** | Channel-to-channel and channel-to-DM navigation keep today's pane rules | Planned |
 | **FR-006** | The right pane's default width is 40 % of the space right of the left pane, clamped by `TOPIC_MIN`, `TOPIC_MAX_RATIO`, `MAIN_MIN`; `--topic-w` uses it | Planned |
-| **FR-007** | A dragged width is stored per view (`channel`, `issues`, `help`, `docs`, `default`), in the browser and the account `pane_sizes`; an old flat value reads as `default` | Planned |
+| **FR-007** | A dragged width is stored per view (`channel`, `issues`, `help`, `docs`, `default`; since SPL-6821 one per left rail section, section 3.4), in the browser and the account `pane_sizes`; an old flat value reads as `default` | Planned |
 | **FR-008** | A message body is capped at the readable measure (Q4) and the card actions follow the capped card | Planned |
 | **FR-009** | At ≤ 820 px nothing in this spec changes behaviour (the phone stack is untouched) | Planned |
 | **FR-010** | Help `interface-overview.md` §1, §5, §6 describe the new layout and the per-view widths | Planned |

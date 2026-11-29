@@ -53,7 +53,7 @@
              strip, which overrides the widths). CLE-35099 owns show*Divider.
              SPL-6675: none while the search panel shrinks the sidebar to its rail. -->
         <PaneDivider
-          v-if="shellIn && showSidebarDivider && !collapse.collapsed.channels && !collapse.collapsed.topic && !searchStore.panelOpen"
+          v-if="shellIn && showSidebarDivider && !paneRailOnly && !collapse.collapsed.channels && !collapse.collapsed.topic && !searchStore.panelOpen"
           pane="sidebar"
           :value="displayed.sidebar"
           :min="sidebarBounds.min"
@@ -231,7 +231,7 @@ import { isSectionPage, stripScroll } from '~/utils/section-strip.mjs'
 import { productPath } from '~/utils/signed-out-redirect.mjs'
 import { useTopicStore } from '~/stores/topic'
 import { useLiveFeed } from '~/stores/live'
-import { usePaneWidths } from '~/composables/usePaneWidths'
+import { usePaneRailOnly, usePaneWidths } from '~/composables/usePaneWidths'
 import { CHANNEL, LIVE, NONE, OPERATOR, closes, operatorCloses, topicSection } from '~/utils/topic-pane.mjs'
 import { useOperatorPane } from '~/stores/operator-pane'
 /* spec 074 T008: the operator console's chunk loads on its first open only */
@@ -552,6 +552,9 @@ const {
   resetSidebar,
   resetTopic,
 } = usePaneWidths({ topicOpen: topicPaneOpen })
+/* SPL-6821: on a rail-only page the sidebar is the icon rail and its divider
+   would move nothing; a page with a left panel of its own (Calendar) draws one */
+const paneRailOnly = usePaneRailOnly()
 </script>
 
 <style scoped>

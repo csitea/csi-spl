@@ -20,6 +20,11 @@
 #      gets no OD seat add, is reported HUMANS-ONLY, and is no GAP for the check
 #  10. SPL-2650: another box's role seat under another vendor letter is not
 #      UNSEATED (the check's spl_dispatch_seat_on); a really missing one is
+#  11. spec 158 R2 (row S4 = T10): a workspace the fleet seat (S2) just pinned
+#      on this box is picked up by the tick with no DISPATCH_TENANTS given, and
+#      its role seats are put in every one of its channels; a channel created
+#      after that gets them on the next tick. Control: the same tick with the
+#      new workspace skipped leaves it unsubscribed, and the check says so
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -212,6 +217,68 @@ grep -qx 'UNSEATED w11 c-002@box-sat (no roster row in w11: seat it with do_spl_
 ! grep -q 'PLAN add w1[01] .*(box-sat)' "$T/o" && pass "10. ... and what subscribe adds is unchanged (no add for the aliased seat)" ||
   fail "10. adds: $(grep PLAN "$T/o")"
 rm -f "$T/spool/dispatch/lease.conf"
+
+# --- 11. spec 158 R2 (row S4 = T10): the tick subscribes the role seats of a new workspace ------
+# The tick takes DISPATCH_TENANTS from this box's pinned desk dirs
+# (spl_dispatch_cnf); the fleet seat (row S2, do_spl_desk_fleet_seat) writes
+# <state>/desk/<ws>/<box>/pinned for a workspace created after setup. Synthetic
+# slugs only. The desk roots are this user's alone (SPOOL_DESK_USER /
+# SPOOL_BOX_USER), so no real desk on the box running the test is read.
+ST11="$T/st11" S11="$T/subs11" me="$(id -un)"
+mkdir -p "$S11" "$ST11/desk/ws-seated/box-desk" "$ST11/desk/ws-new/box-desk/spool" \
+  "$ST11/desk/ws-e2e-new/box-desk" "$ST11/desk/ws-half/box-desk"
+echo seated-pub >"$ST11/desk/ws-seated/box-desk/pinned"
+echo new-pub >"$ST11/desk/ws-new/box-desk/pinned"
+echo test-pub >"$ST11/desk/ws-e2e-new/box-desk/pinned"
+# ws-half: a desk dir the fleet seat has not finished (no pinned): not seated yet
+printf "chan|lobby\n${ODS}sub|lobby|box-desk|c-001|invite\nsub|lobby|box-desk|c-002|invite\nsub|lobby|box-desk|c-003|invite\n" >"$S11/ws-seated.txt"
+NEWCH="alerts feedback general lobby support"
+{ for c in $NEWCH; do echo "chan|$c"; done; printf "${ODS}"; } >"$S11/ws-new.txt"
+cp "$S11/ws-new.txt" "$T/ws-new.first"
+run11() {
+  env PROJ_PATH="$PROJ_ROOT" APP_PATH="$T/repo" SPL_STATE_DIR="$ST11" LEASE_PROC_ROOT="$P" \
+    DISPATCH_SUBS_DIR="$S11" SPOOL_ROOT="$T/spool" ENV=prd CALLS="$T/calls" \
+    SPOOL_DESK_USER="$me" SPOOL_BOX_USER="$me" SPOOL_AGENT_USER="$me" "$@" bash -c '
+    set -uo pipefail
+    unset DISPATCH_TENANTS
+    for f in "$PROJ_PATH"/lib/bash/funcs/*.func.sh "$PROJ_PATH"/src/bash/run/spl-dispatch-*.func.sh; do source "$f"; done
+    do_log() { echo "$*"; }
+    _spl_channel_agent_add_op_run() { echo "add $*" >>"$CALLS"; }
+    _spl_channel_agent_remove_op_run() { echo "remove $*" >>"$CALLS"; }
+    do_spl_dispatch_subscribe' >"$T/o" 2>&1
+}
+# t10_all_in <channels>: 0 when the calls put all three role seats of this box
+# in each of <channels> of ws-new, and changed nothing else.
+t10_all_in() {
+  local c want=""
+  for c in $1; do want+="add ws-new $c box-desk c-001 c-002 c-003 1 1"$'\n'; done
+  [[ "$(sort "$T/calls")" == "$(printf '%s' "$want" | sort)" ]]
+}
+: >"$T/calls"
+run11 DRY_RUN=0; rc=$?
+[[ $rc -eq 0 ]] && t10_all_in "$NEWCH" &&
+  pass "11. R2: the tick, with no workspace list given, puts the role seats in every channel of the newly pinned workspace" ||
+  fail "11. R2 new workspace: rc=$rc calls=[$(cat "$T/calls")] $(cat "$T/o")"
+grep -q '^SUM  ws-new: 5 channel(s), 0 already right, 5 OD seat add(s)' "$T/o" && grep -q '^SUM  ws-seated: 1 channel(s), 1 already right, 0 OD seat add(s)' "$T/o" &&
+  [[ "$(grep -c '^SUM ' "$T/o")" -eq 2 ]] &&
+  pass "11. ... a seated workspace is left as it is; a test workspace and an unfinished desk dir (no pinned) are not ticked" ||
+  fail "11. workspaces ticked: $(grep '^SUM ' "$T/o")"
+# a channel created after the seating: the next tick adds the role seats there only
+{ for c in $NEWCH; do printf 'sub|%s|box-desk|c-001|invite\nsub|%s|box-desk|c-002|invite\nsub|%s|box-desk|c-003|invite\n' "$c" "$c" "$c"; done
+  echo "chan|later"; } >>"$S11/ws-new.txt"
+: >"$T/calls"
+run11 DRY_RUN=0; rc=$?
+[[ $rc -eq 0 ]] && t10_all_in later &&
+  pass "11. R2: a channel created later gets the role seats on the next tick, the others nothing" ||
+  fail "11. R2 later channel: rc=$rc calls=[$(cat "$T/calls")] $(cat "$T/o")"
+# control: the same first tick with the new workspace skipped subscribes nothing
+# there, and the check above reads it as a failure
+cp "$T/ws-new.first" "$S11/ws-new.txt"
+: >"$T/calls"
+run11 DRY_RUN=0 DISPATCH_SKIP_TENANTS=ws-new; rc=$?
+[[ $rc -eq 0 ]] && ! t10_all_in "$NEWCH" && ! grep -q '^SUM  ws-new' "$T/o" &&
+  pass "11. control: a tick that skips the new workspace leaves it unsubscribed, and the check fails it" ||
+  fail "11. control: rc=$rc calls=[$(cat "$T/calls")]"
 
 echo "dispatch-subscribe: $fails failure(s)"
 [[ $fails -eq 0 ]]

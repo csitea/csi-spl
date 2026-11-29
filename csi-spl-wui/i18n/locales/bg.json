@@ -2911,7 +2911,7 @@
     "ready_state_other_key": "Друг ключ",
     "ready_state_seated": "Седнал",
     "ready_state_answered": "Отговорено",
-    "ready_detail_no_member_directory": "Магазинът на този хъб не поддържа директория на членовете",
+    "ready_detail_no_member_directory": "хранилището за данни на този хъб не поддържа директория на членовете",
     "ready_detail_invited_member": "поканеното лице е член",
     "ready_detail_no_invite": "няма запазена покана",
     "ready_detail_mailed": "изпратено по пощата, все още не е прието",

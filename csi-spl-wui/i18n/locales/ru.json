@@ -2911,7 +2911,7 @@
     "ready_state_other_key": "Другие ключевые",
     "ready_state_seated": "Сидящие",
     "ready_state_answered": "Ответ получен",
-    "ready_detail_no_member_directory": "В магазине этого хаба нет каталога участников.",
+    "ready_detail_no_member_directory": "В хранилище данных этого хаба отсутствует каталог участников.",
     "ready_detail_invited_member": "Приглашенный человек является членом",
     "ready_detail_no_invite": "Приглашение не сохранено",
     "ready_detail_mailed": "отправлено по почте, но еще не принято.",

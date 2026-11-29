@@ -2911,7 +2911,7 @@
     "ready_state_other_key": "Інший ключ",
     "ready_state_seated": "Сидячи",
     "ready_state_answered": "Відповів",
-    "ready_detail_no_member_directory": "магазин цього хабу не зберігає каталог учасників",
+    "ready_detail_no_member_directory": "сховище даних цього хаба не зберігає каталог учасників",
     "ready_detail_invited_member": "запрошена особа є учасником",
     "ready_detail_no_invite": "запрошення не збережено",
     "ready_detail_mailed": "надіслано поштою, ще не прийнято",

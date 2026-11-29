@@ -2911,7 +2911,7 @@
     "ready_state_other_key": "Annan nyckel",
     "ready_state_seated": "Sittande",
     "ready_state_answered": "Besvarad",
-    "ready_detail_no_member_directory": "den här hubbens butik har ingen medlemskatalog",
+    "ready_detail_no_member_directory": "den här hubbens datalagring innehåller ingen medlemskatalog",
     "ready_detail_invited_member": "en inbjuden person är medlem",
     "ready_detail_no_invite": "ingen inbjudan lagrad",
     "ready_detail_mailed": "skickat med posten, inte accepterat än",

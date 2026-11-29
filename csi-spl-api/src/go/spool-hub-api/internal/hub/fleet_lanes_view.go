@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -91,6 +92,10 @@ type fleetLaneViewJSON struct {
 	Discussion string `json:"discussion,omitempty"`
 	PrioSet    bool   `json:"prio_set,omitempty"`
 	PrioLock   string `json:"prio_lock,omitempty"`
+	// spec 153 3.32 (SPL-6827): an ended lane's landed commit (state done
+	// or feature) and the release that carries it (state feature)
+	LandedSHA string `json:"landed_sha,omitempty"`
+	Release   string `json:"release,omitempty"`
 	// what lanesInstancePrio reads, never sent: the lane's topic, its own
 	// key and the workspace whose issues that key numbers (its lane row's)
 	prioTopic, prioKey, prioHome string
@@ -121,11 +126,16 @@ func (s *Server) handleFleetLanesView(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "bad_query", "fleet must be a lowercase slug ([a-z0-9-], up to 32)")
 		return
 	}
+	ended, ok := lanesEndedWindow(r.URL.Query().Get("ended"))
+	if !ok {
+		writeErr(w, http.StatusBadRequest, "bad_query", "ended must be whole hours, 0.."+strconv.Itoa(lanesEndedMax))
+		return
+	}
 	reader := ""
 	if a != nil {
 		reader = a.hum
 	}
-	out, err := s.fleetLanesView(r.Context(), tenant, fleet, reader)
+	out, err := s.fleetLanesView(r.Context(), tenant, fleet, reader, ended)
 	if err == nil {
 		err = s.queuedPrioSettable(r, tenant, reader, out.Lanes) // 3.31
 	}
@@ -137,10 +147,11 @@ func (s *Server) handleFleetLanesView(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-// fleetLanesView reads the active lanes and the queued asks and fills their
-// links and workspaces (3.8); reader is the member whose topic door decides
-// the titles ("" = the service account).
-func (s *Server) fleetLanesView(ctx context.Context, tenant, fleet, reader string) (fleetLanesViewJSON, error) {
+// fleetLanesView reads the active lanes, the queued asks and the lanes that
+// ended within the ended window (3.32), and fills their links and
+// workspaces (3.8); reader is the member whose topic door decides the
+// titles ("" = the service account).
+func (s *Server) fleetLanesView(ctx context.Context, tenant, fleet, reader string, ended time.Duration) (fleetLanesViewJSON, error) {
 	out, active, burn, err := s.activeFleetLanes(ctx, tenant, fleet)
 	if err != nil {
 		return out, err
@@ -149,12 +160,21 @@ func (s *Server) fleetLanesView(ctx context.Context, tenant, fleet, reader strin
 	if err != nil {
 		return out, err
 	}
-	titles, byTopic, status, prefix, err := s.fleetLaneLinks(ctx, tenant, reader, append(laneLinkRows(active, queued), queuedLinkRows(queued)...))
+	gone, err := s.endedFleetLanes(ctx, tenant, fleet, ended)
+	if err != nil {
+		return out, err
+	}
+	landed, err := s.laneLandings(ctx, tenant, gone, ended)
+	if err != nil {
+		return out, err
+	}
+	lanes := append(slices.Clone(active), gone...)
+	titles, byTopic, status, prefix, err := s.fleetLaneLinks(ctx, tenant, reader, append(laneLinkRows(lanes, queued), queuedLinkRows(queued)...))
 	if err != nil {
 		return out, err
 	}
 	elsewhere := []string{}
-	for _, l := range laneLinkRows(active, queued) {
+	for _, l := range laneLinkRows(lanes, queued) {
 		if _, mine := titles[l.Topic]; !mine && l.Topic != "" {
 			elsewhere = append(elsewhere, l.Topic)
 		}
@@ -169,12 +189,7 @@ func (s *Server) fleetLanesView(ctx context.Context, tenant, fleet, reader strin
 	}
 	for _, l := range active { // ListFleetLanes order: newest write first
 		v := fleetLaneRow(l, burn)
-		topic, mine := titles[l.Topic]
-		if mine {
-			v.TopicTitle, v.TopicChannel = topic.Title, topic.Channel
-		}
-		v.Issues = laneIssues(l.IssueKey, prefix, mine, byTopic[l.Topic], status)
-		v.OriginIssue = laneOriginIssue(l.OriginIssue, prefix, status)
+		s.laneRowLinks(&v, l, titles, byTopic, status, prefix)
 		v.prioHome = tenant
 		place(&v, l.Topic)
 		out.Lanes = append(out.Lanes, v)
@@ -197,7 +212,26 @@ func (s *Server) fleetLanesView(ctx context.Context, tenant, fleet, reader strin
 		place(&v, q.topic)
 		out.Lanes = append(out.Lanes, v)
 	}
+	for _, l := range gone { // 3.32: newest end first, after the queue
+		v := endedLaneRow(l, burn, landed)
+		s.laneRowLinks(&v, l, titles, byTopic, status, prefix)
+		v.prioHome = tenant
+		place(&v, l.Topic)
+		out.Lanes = append(out.Lanes, v)
+	}
 	return out, s.lanesInstancePrio(ctx, out.Lanes)
+}
+
+// laneRowLinks sets a lane row's topic title and channel (when the reader
+// may open its topic), its issues and its origin issue.
+func (s *Server) laneRowLinks(v *fleetLaneViewJSON, l store.FleetLane, titles map[string]store.DiscussionState,
+	byTopic map[string][]int, status map[int]store.FleetLaneIssue, prefix string) {
+	topic, mine := titles[l.Topic]
+	if mine {
+		v.TopicTitle, v.TopicChannel = topic.Title, topic.Channel
+	}
+	v.Issues = laneIssues(l.IssueKey, prefix, mine, byTopic[l.Topic], status)
+	v.OriginIssue = laneOriginIssue(l.OriginIssue, prefix, status)
 }
 
 // activeFleetLanes is the answer's head (as_of, fleet, no lanes yet), the

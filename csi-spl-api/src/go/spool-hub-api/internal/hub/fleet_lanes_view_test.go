@@ -217,14 +217,18 @@ func TestFleetLanesViewActiveAndDoor(t *testing.T) {
 	v := getLanes(t, r)
 	got := laneKeys(v)
 	// c-315 is still active by its write (20 min < 60 min); c-077 and c-314 by
-	// theirs; c-312 by its burn.
-	want := []string{"c-077", "c-314", "c-315", "c-312"}
+	// theirs; c-312 by its burn. c-316 is not active: it ended a minute ago,
+	// so it is the last row, state ended (3.32, SPL-6827).
+	want := []string{"c-077", "c-314", "c-315", "c-312", "c-316"}
 	if !slices.Equal(got, want) {
 		t.Errorf("active lanes %v, want %v (newest write first)", got, want)
 	}
 	for _, l := range v.Lanes {
 		if l.AgentID == "c-312" && (l.LastActive == "" || l.Vendor != "claude" || l.Scope != "scope of c-312" || l.AgeS < 3*3600-60) {
 			t.Errorf("C11b row: %+v", l)
+		}
+		if (l.AgentID == "c-316") != (l.State == "ended") {
+			t.Errorf("only the ended lane is state ended: %+v", l)
 		}
 		if l.AgentID == "c-314" && (l.LastActive != "" || l.Vendor != "claude") {
 			t.Errorf("a lane with no burn: %+v", l)

@@ -19,10 +19,13 @@
 // captured at all — the query string is where ?token= / ?code= / ?state= live,
 // i.e. view-token and OAuth material.
 //
-// The pure text half (redaction, origin scoping, summary and clipboard
-// formatters) lives in utils/error-journal-format.mjs, the ring buffer in
+// The record-time text half (redaction, a record's age) lives in
+// utils/error-journal-format.mjs, the ring buffer in
 // utils/error-journal-store.mjs. This file builds records, owns the error
 // reference ids and is the one import path for callers: it re-exports both.
+// The panel's display half (origin scoping, summary and clipboard
+// formatters) is utils/error-journal-view.mjs: only the lazy DebugPanel reads
+// it, so it is not re-exported here and stays out of the entry chunk.
 
 // Relative, not the `@/` alias: this module is imported and EXECUTED directly
 // by `node tests/unit/*.test.mjs`, which has no Vite resolver and no
@@ -34,13 +37,9 @@ import { mergeRecord, pushRecord } from '../utils/error-journal-store.mjs'
 
 export {
   ageParts,
-  formatRecords,
-  groupByOrigin,
   redactPath,
   redactText,
   redactUrl,
-  shouldCollapseOnRouteChange,
-  summariseRecord,
 } from '../utils/error-journal-format.mjs'
 export {
   ERROR_JOURNAL_LIMIT,

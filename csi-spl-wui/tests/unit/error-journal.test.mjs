@@ -12,20 +12,22 @@ import {
   buildErrorRecord,
   clearErrors,
   extractErrorId,
-  formatRecords,
   getErrors,
-  groupByOrigin,
   newClientErrorId,
   noteError,
   redactPath,
   redactText,
   redactUrl,
   resetErrorJournal,
-  shouldCollapseOnRouteChange,
-  summariseRecord,
   ERROR_JOURNAL_LIMIT,
   TRANSPORT_COALESCE_MS,
 } from '../../src/composables/errorJournal.mjs'
+import {
+  formatRecords,
+  groupByOrigin,
+  shouldCollapseOnRouteChange,
+  summariseRecord,
+} from '../../src/utils/error-journal-view.mjs'
 import {
   canSeeDebugPanel,
   debugPanelVisibleFor,

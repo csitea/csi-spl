@@ -5,7 +5,7 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { displayVersion } from '../../src/utils/display-version.mjs'
-import { formatRecords } from '../../src/composables/errorJournal.mjs'
+import { formatRecords } from '../../src/utils/error-journal-view.mjs'
 
 describe('displayVersion', () => {
   it('adds one v to a bare semver', () => {

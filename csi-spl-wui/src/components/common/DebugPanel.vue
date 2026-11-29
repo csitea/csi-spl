@@ -132,13 +132,13 @@ import UiIcon from '@/components/UiIcon.vue'
 import { useErrorJournal } from '@/composables/useErrorJournal'
 import { isoDateTimeSec } from '~/utils/date-iso.mjs'
 import type { ErrorRecord } from '@/composables/useErrorJournal'
+import { ageParts } from '@/composables/errorJournal.mjs'
 import {
-  ageParts,
   formatRecords,
   groupByOrigin,
   shouldCollapseOnRouteChange,
   summariseRecord,
-} from '@/composables/errorJournal.mjs'
+} from '~/utils/error-journal-view.mjs'
 
 /* how often the relative ages re-render */
 const CLOCK_TICK_MS = 15_000

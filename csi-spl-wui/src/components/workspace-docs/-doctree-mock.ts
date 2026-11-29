@@ -388,7 +388,24 @@ export function mockDocTreeMedia(doc: string, file: File, type: string): MockRep
   if (file.size > (media?.max ?? DOC_MEDIA_MAX)) return fail(413, 'too_large', 'this type is at most ' + (media?.max ?? DOC_MEDIA_MAX) + ' bytes')
   if (!file.size) return fail(400, 'bad_body', 'the file bytes did not arrive')
   const name = uuid().replace(/-/g, '').padEnd(64, '0') + '.' + (media || (/^[a-z0-9]{1,16}$/.test(ext) && ![...Object.values(DOC_MEDIA_TYPES).map((m) => m.ext), 'jpeg'].includes(ext)) ? ext : 'bin')
+  mediaFiles.set(`${doc}/${name}`, { file })
   return { status: 201, body: { name, bytes: file.size, kind: media?.kind ?? 'file', http_path: `/v1/workspace/doctree/${doc}/media/${name}` } }
+}
+
+/* the uploaded media: <doc>/<name> -> the bytes, and the blob: URL that stands in for a signed one (made once) */
+const mediaFiles = new Map<string, { file: Blob, url?: string }>()
+
+/** The issue route's mock twin (spec 190 C5, row W2): {url, expires_at} for a file of this doc, 404 not_found for
+    anything else. A test answers it itself through globalThis.__wsDocMediaSign(doc, name) (test hook: the e2e's Dir
+    signer); else the URL is a blob: URL of the uploaded bytes, "valid" 300 s. */
+export async function mockDocTreeMediaUrl(doc: string, name: string): Promise<MockReply> {
+  seed()
+  const g = globalThis as unknown as { __wsDocMediaSign?: (doc: string, name: string) => Promise<MockReply> | MockReply }
+  if (g.__wsDocMediaSign) return g.__wsDocMediaSign(doc, name)
+  const m = docs.has(doc) ? mediaFiles.get(`${doc}/${name}`) : undefined
+  if (!m) return GONE()
+  m.url ??= URL.createObjectURL(m.file)
+  return { status: 200, body: { url: m.url, expires_at: new Date(Date.now() + 300_000).toISOString() } }
 }
 
 /** an uploaded image as a data: URL ('' = none) */

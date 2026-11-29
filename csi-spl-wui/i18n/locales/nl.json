@@ -3430,6 +3430,7 @@
     "err_media_denied": "Dat bestandstype is niet toegestaan in een document: programma's en scripts (zoals .exe, .js of .sh) worden geweigerd.",
     "err_media_type": "Dat bestand is geweigerd: de inhoud is niet van het type dat het opgeeft.",
     "err_media_size": "Dat bestand is te groot: een afbeelding is maximaal 5 MB, en een video-, audio- of ander bestand moet kleiner zijn dan 32 MB.",
+    "media_gone": "Dit bestand is niet langer beschikbaar.",
     "folder_menu": {
       "label": "Mapacties",
       "new_doc": "Nieuw document hier",

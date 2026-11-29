@@ -3430,6 +3430,7 @@
     "err_media_denied": "Bu dosya türüne bir belgede izin verilmez: programlar ve betikler (.exe, .js veya .sh gibi) reddedilir.",
     "err_media_type": "Dosya reddedildi: içeriği belirttiği türde değil.",
     "err_media_size": "Dosya çok büyük: bir resim en fazla 5 MB olabilir; video, ses veya başka bir dosya 32 MB'tan küçük olmalıdır.",
+    "media_gone": "Bu dosya artık kullanılamıyor.",
     "folder_menu": {
       "label": "Klasör işlemleri",
       "new_doc": "Buraya yeni belge",

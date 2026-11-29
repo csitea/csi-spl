@@ -20,10 +20,16 @@
 //   PUBLIC_DIR      the generated bundle (default .output/public)
 //   CHROME_PATH     chrome/chromium binary (default /usr/bin/google-chrome)
 //   PATHS           space/comma separated routes to visit
+//   CSP_MEDIA_HOST  the store host of a Qto doc's signed media URLs (spec 190
+//                   C9, row W2); default cnf env.hub.media.signed_url_host of
+//                   CSP_ENV. Given here, the local render uses it in place of
+//                   the cnf's. The media probe loads a <video>, an <audio> and
+//                   an <img> from it: a CSP that does not name it in media-src
+//                   and img-src FAILS, and so does no host at all.
 import puppeteer from 'puppeteer-core'
 import { spawnSync } from 'node:child_process'
 import { createServer } from 'node:http'
-import { existsSync, mkdtempSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, extname, join, normalize } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -61,11 +67,28 @@ const MIME = {
   '.txt': 'text/plain',
 }
 
-/** The `**` headers of a firebase.json rendered for CSP_ENV from this bundle. */
+const CSP_ENV = process.env.CSP_ENV ?? 'dev'
+const CNF_JSON = join(REPO, `csi-spl-cnf/csi-spl/${CSP_ENV}.env.json`)
+const cnfMediaHost = () => String(JSON.parse(readFileSync(CNF_JSON, 'utf8')).env.hub?.media?.signed_url_host ?? '').trim().toLowerCase()
+const MEDIA_HOST = (process.env.CSP_MEDIA_HOST ?? cnfMediaHost()).trim().toLowerCase()
+
+/** The `**` headers of a firebase.json rendered for CSP_ENV from this bundle
+    (with CSP_MEDIA_HOST: from a copy of the repo whose cnf names that host). */
 function renderedHeaders() {
-  const out = join(mkdtempSync(join(tmpdir(), 'csp-')), 'firebase.json')
-  const r = spawnSync('bash', [join(REPO, 'csi-spl-orc/src/bash/scripts/render-wui-firebase-json.sh')], {
-    env: { ...process.env, ENV: process.env.CSP_ENV ?? 'dev', OUT: out, PUBLIC_DIR },
+  const dir = mkdtempSync(join(tmpdir(), 'csp-'))
+  const out = join(dir, 'firebase.json')
+  let render = join(REPO, 'csi-spl-orc/src/bash/scripts/render-wui-firebase-json.sh')
+  if (process.env.CSP_MEDIA_HOST !== undefined) {
+    const e = JSON.parse(readFileSync(CNF_JSON, 'utf8'))
+    e.env.hub = { ...(e.env.hub || {}), media: { ...(e.env.hub?.media || {}), signed_url_host: MEDIA_HOST } }
+    mkdirSync(join(dir, 'r/csi-spl-cnf/csi-spl'), { recursive: true })
+    mkdirSync(join(dir, 'r/csi-spl-orc/src/bash/scripts'), { recursive: true })
+    writeFileSync(join(dir, `r/csi-spl-cnf/csi-spl/${CSP_ENV}.env.json`), JSON.stringify(e))
+    writeFileSync(join(dir, 'r/csi-spl-orc/src/bash/scripts/render.sh'), readFileSync(render, 'utf8'))
+    render = join(dir, 'r/csi-spl-orc/src/bash/scripts/render.sh')
+  }
+  const r = spawnSync('bash', [render], {
+    env: { ...process.env, ENV: CSP_ENV, OUT: out, PUBLIC_DIR },
     encoding: 'utf8',
   })
   if (r.status !== 0) throw new Error(`render failed: ${r.stderr}`)
@@ -123,6 +146,38 @@ try {
     for (const v of [...events, ...consoleCsp]) problems.push(`${path}: ${v.replace(/\s+/g, ' ').slice(0, 300)}`)
     console.log(`${events.length + consoleCsp.length === 0 ? 'ok  ' : 'FAIL'} ${path} (${events.length} event(s), ${consoleCsp.length} console line(s))`)
     await page.close()
+  }
+
+  // Spec 190 C9 (row W2): a Qto doc plays its video and audio, and shows its
+  // pictures, from the store host with a signed URL. Load one of each from it;
+  // only the CSP's verdict counts (the probe path does not exist, so each
+  // ends in an error event either way, and no byte is read).
+  {
+    const page = await browser.newPage()
+    await page.evaluateOnNewDocument(LISTEN)
+    await page.goto(`${baseUrl}/login`, { waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
+    const probe = MEDIA_HOST
+      ? await page.evaluate(async (base) => {
+        const tags = ['video', 'audio', 'img'].map((tag) => {
+          const el = document.createElement(tag)
+          const done = new Promise((r) => {
+            el.addEventListener('error', r, { once: true })
+            el.addEventListener('loadedmetadata', r, { once: true })
+            el.addEventListener('load', r, { once: true })
+          })
+          el.src = `${base}/csp-probe/${tag}?n=${Date.now()}`
+          document.body.appendChild(el)
+          return done
+        })
+        await Promise.all(tags)
+        /* as for the routes above: the violation event is queued, not tied to the error event */
+        await new Promise((r) => setTimeout(r, 500))
+        return window.__cspViolations
+      }, `https://${MEDIA_HOST}`)
+      : ['no media host: cnf env.hub.media.signed_url_host is unset and CSP_MEDIA_HOST not given, so a signed media URL cannot play']
+    await page.close()
+    for (const v of probe) problems.push(`media probe: ${v.replace(/\s+/g, ' ').slice(0, 300)}`)
+    console.log(`${probe.length === 0 ? 'ok  ' : 'FAIL'} media probe https://${MEDIA_HOST || '<none>'} (${probe.length} violation(s))`)
   }
 
   // CONTROL: what an XSS would do once it has a foothold in the DOM.

@@ -83,6 +83,26 @@ const card = (env) => {
   return { script: c.script ?? [], frame: c.frame ?? [], connect: c.connect ?? [] }
 }
 
+/** cnf env.hub.media.signed_url_host: the store host of a Qto doc's signed media URLs (spec 190 C9), '' = none */
+const mediaHost = (env) => String(cnf(env).hub?.media?.signed_url_host ?? '').trim().toLowerCase()
+
+/** the render run on a copy of the repo whose cnf env.hub.media.signed_url_host is `host` */
+function renderWithMediaHost(env, host) {
+  const dir = scratch('csp-media-')
+  const e = JSON.parse(readFileSync(join(REPO, `csi-spl-cnf/csi-spl/${env}.env.json`), 'utf8'))
+  e.env.hub = { ...(e.env.hub || {}), media: { ...(e.env.hub?.media || {}), signed_url_host: host } }
+  const repo = join(dir, 'r')
+  mkdirSync(join(repo, 'csi-spl-cnf/csi-spl'), { recursive: true })
+  mkdirSync(join(repo, 'csi-spl-orc/src/bash/scripts'), { recursive: true })
+  writeFileSync(join(repo, `csi-spl-cnf/csi-spl/${env}.env.json`), JSON.stringify(e))
+  writeFileSync(join(repo, 'csi-spl-orc/src/bash/scripts/render.sh'), readFileSync(RENDER, 'utf8'))
+  const out = join(dir, 'firebase.json')
+  const r = spawnSync('bash', [join(repo, 'csi-spl-orc/src/bash/scripts/render.sh')], { env: { ...process.env, ENV: env, OUT: out, PUBLIC_DIR: bundle(PAGE) }, encoding: 'utf8' })
+  if (r.status !== 0) return { status: r.status, stderr: r.stderr }
+  const h = JSON.parse(readFileSync(out, 'utf8')).hosting.headers.find((b) => b.source === '**').headers.find((x) => x.key === 'Content-Security-Policy')
+  return { status: 0, policy: parse(h.value) }
+}
+
 const PAGE = [
   '<!DOCTYPE html><html><head>',
   `<style>${INLINE_CSS}</style>`,
@@ -155,6 +175,12 @@ for (const env of ['dev', 'prd']) {
       for (const h of hosts) assert.equal(h.includes('*'), false, `wildcard host ${h}`)
     })
 
+    it("media-src is 'self' plus cnf's signed media host, and img-src 'self' data: plus the same (spec 190 C9)", () => {
+      const m = mediaHost(env) ? [`https://${mediaHost(env)}`] : []
+      assert.equal(p.get('media-src'), ["'self'", ...m].join(' '))
+      assert.equal(p.get('img-src'), ["'self' data:", ...m].join(' '))
+    })
+
     it('never a bare scheme (anti-exfiltration)', () => {
       for (const [k, v] of p) {
         for (const tok of v.split(' ')) {
@@ -199,6 +225,29 @@ describe('CSP: the render refuses what a hash cannot allow (CONTROLS)', () => {
       const r = spawnSync('bash', [join(repo, 'csi-spl-orc/src/bash/scripts/render.sh')], { env: { ...process.env, ENV: 'dev', OUT: out, PUBLIC_DIR: bundle(PAGE) }, encoding: 'utf8' })
       assert.notEqual(r.status, 0, bad)
       assert.match(r.stderr, /wui_csp/, bad)
+    }
+  })
+
+  it('the cnf media host goes into media-src and img-src over https (spec 190 C9, row W2)', () => {
+    const r = renderWithMediaHost('dev', 'media.example.com')
+    assert.equal(r.status, 0, r.stderr)
+    assert.equal(r.policy.get('media-src'), "'self' https://media.example.com")
+    assert.equal(r.policy.get('img-src'), "'self' data: https://media.example.com")
+    assert.equal(r.policy.get('connect-src').includes('media.example.com'), false, 'the WUI never fetch()es the store (C9)')
+  })
+
+  it('CONTROL: without a cnf media host, media-src is only self', () => {
+    const r = renderWithMediaHost('prd', '')
+    assert.equal(r.status, 0, r.stderr)
+    assert.equal(r.policy.get('media-src'), "'self'")
+    assert.equal(r.policy.get('img-src'), "'self' data:")
+  })
+
+  it('a media host that is not a bare host -> refuses (no scheme, port, path or wildcard)', () => {
+    for (const bad of ['https://media.example.com', '*.example.com', 'media.example.com/b', 'media.example.com:443', 'localhost', "'unsafe-inline'"]) {
+      const r = renderWithMediaHost('dev', bad)
+      assert.notEqual(r.status, 0, bad)
+      assert.match(r.stderr, /signed_url_host/, bad)
     }
   })
 
@@ -248,7 +297,7 @@ describe('CSP: nuxt.config CSP_PROD (nuxt preview) matches the Hosting policy', 
   it('same value for every directive except the hashed ones and connect-src', () => {
     const a = nuxtProdPolicy()
     for (const [k, v] of hostingPolicy('dev', bundle(PAGE))) {
-      if (['script-src', 'style-src', 'connect-src', 'frame-src'].includes(k)) continue
+      if (['script-src', 'style-src', 'connect-src', 'frame-src', 'img-src', 'media-src'].includes(k)) continue
       assert.equal(a.get(k), v, k)
     }
   })
@@ -261,5 +310,11 @@ describe('CSP: nuxt.config CSP_PROD (nuxt preview) matches the Hosting policy', 
     assert.ok(a.get('connect-src').includes('${HUB_SOURCES}'))
     // preview has no card rail: frame-src is 'self' only
     assert.equal(a.get('frame-src'), "'self'")
+  })
+
+  it("preview: media-src 'self' and img-src 'self' data:, each plus the signed media host from MEDIA_SIGNED_URL_HOST (spec 190 C9)", () => {
+    const a = nuxtProdPolicy()
+    assert.equal(a.get('media-src'), "'self' ${MEDIA_SOURCES}")
+    assert.equal(a.get('img-src'), "'self' data: ${MEDIA_SOURCES}")
   })
 })

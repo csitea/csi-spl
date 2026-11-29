@@ -679,3 +679,41 @@ this line.
     upload (N1 of the W1 review, SPL-6152). The e2e pastes a PE labelled
     `video/mp4`; with the check limited to kind `file` it reaches the mock
     hub and the e2e fails.
+
+Lane `c-370` (SPL-6152), row W2; the landing sha is the commit that carries
+this line.
+
+- **W2 built**: a media-route token of a video, an audio file or a picture
+  (`-doc-pics.ts` `paraRuns`, kind `media`, the extension picks the element)
+  renders `DocMediaFigure` (`wui/components/workspace-docs/-doc-media-view.ts`)
+  in `WorkspaceDocView.vue`: it asks `POST .../media/{name}/url`
+  (`-doctree-api.ts` `mediaUrl`; the mock tenant's twin
+  `mockDocTreeMediaUrl`) and gives the URL to `<img>`, `<video controls
+  preload="metadata">` or `<audio controls preload="metadata">`, no
+  `crossorigin`, no `fetch()`. It asks again at `expires_at - 60 s` (at least
+  5 s ahead) keeping `currentTime` and the paused state, asks once more after
+  a load error, then shows `data-state="failed"` and stops; an issue 404 shows
+  `ws_doctree.media_gone` ("This file is no longer available.", every locale,
+  GCT checked). The CSP: `media-src` and `img-src` name `https://<cnf
+  env.hub.media.signed_url_host>` in the Hosting render
+  (`csi-spl-orc/src/bash/scripts/render-wui-firebase-json.sh`, which is the
+  deployed `firebase.json`) and `MEDIA_SIGNED_URL_HOST` in `CSP_PROD`
+  (`nuxt preview`). Tests: `csi-spl-wui/tests/e2e/workspace-doc-media-view.test.mjs`
+  (mock hub, a local Dir-style signer: the video plays and seeks with 206s, a
+  fake clock past 240 s swaps the src keeping 4.0 s and paused, a first 403
+  retried once, a refused file issued exactly twice and not again, a 404 "no
+  longer available"), `tests/unit/doc-para-runs.test.mjs`,
+  `tests/unit/csp-policy.test.mjs`, and a media probe in
+  `tests/e2e/csp-violations.test.mjs`. Red runs: on `origin/master` the e2e
+  fails 9 of 10 (no player); `csp-violations` with the policy's `media-src`
+  cut to `'self'` fails (2 violations, `media-src blocked`). Differs from the
+  text above:
+  - the cnf row `env.hub.media.signed_url_host` is not in this lane (it may not
+    touch `csi-spl-cnf/`); until it lands the deployed `media-src` is `'self'`
+    only, no signed GCS URL plays, and `csp-violations` without
+    `CSP_MEDIA_HOST` fails on purpose ("no media host"). It is queued as its
+    own lane (ask `e5e7734c`);
+  - after a load error the player is a new element: Chrome loads no new `src`
+    into a `<video>` that failed (no request, no second error event), measured
+    in this lane's e2e;
+  - kind `file` tokens stay text: their download card is row W4.

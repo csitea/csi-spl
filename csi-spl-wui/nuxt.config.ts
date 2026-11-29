@@ -83,6 +83,20 @@ function hubCspSources(base: string): string[] {
 const authBase = (process.env.NUXT_PUBLIC_AUTH_BASE || "").replace(/\/+$/, "")
 const HUB_SOURCES = [...new Set([...hubCspSources(apiBase), ...hubCspSources(authBase)])].join(" ")
 
+/**
+ * The store host of a Qto doc's signed media URLs (spec 190 C9, row W2): the
+ * browser reads a doc's video, audio and pictures straight from the bucket
+ * with a 5-minute signed URL, so media-src and img-src name its host. In a
+ * deployed env the Hosting render takes it from cnf env.hub.media.signed_url_host;
+ * `nuxt preview` from MEDIA_SIGNED_URL_HOST. A bare host only, served over
+ * https; "" = none.
+ */
+function mediaCspSource(host: string): string {
+  const h = host.trim().toLowerCase()
+  return /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/.test(h) ? `https://${h}` : ""
+}
+const MEDIA_SOURCES = mediaCspSource(process.env.MEDIA_SIGNED_URL_HOST || "")
+
 // ── The lobby task id ─────────────────────────────────────────────────────
 // wui-live-ws.md §LOBBY_TASK_ID: defined ONCE, in cnf (env.hub.env.
 // SPOOL_HUB_LOBBY_TASK_ID); the hub publishes it in `welcome`. A deployed page
@@ -137,13 +151,16 @@ function preconnectLinks(bases: string[]) {
 // is the HMR socket; localhost/127.0.0.1 are the lde hub and auth-demo;
 // frame-src data: is the `nuxt dev` error overlay, which renders the dev
 // error/404 page inside a data: URL iframe (without it every lde 404 logs a
-// CSP violation instead of showing the error).
+// CSP violation instead of showing the error); img-src and media-src take the
+// lde hub too, because a Dir store's signed media URL is a hub path (spec 190
+// row W2), and blob:, the mock tenant's stand-in for a signed URL.
 const CSP_DEV = [
   "default-src 'self' blob:",
   "script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:",
   "worker-src 'self' blob:",
   "frame-src 'self' data:",
-  "img-src 'self' data: blob:",
+  `img-src 'self' data: blob: http://localhost:* http://*.localhost:* http://127.0.0.1:* ${MEDIA_SOURCES}`.trim(),
+  `media-src 'self' blob: http://localhost:* http://*.localhost:* http://127.0.0.1:* ${MEDIA_SOURCES}`.trim(),
   "style-src 'self' 'unsafe-inline'",
   "font-src 'self' data:",
   "base-uri 'self'",
@@ -157,7 +174,8 @@ const CSP_PROD = [
   "default-src 'self'",
   "script-src 'self' 'unsafe-inline'",
   "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data:",
+  `img-src 'self' data: ${MEDIA_SOURCES}`.trim(),
+  `media-src 'self' ${MEDIA_SOURCES}`.trim(),
   "font-src 'self' data:",
   `connect-src 'self' ${HUB_SOURCES}`.trim(),
   "frame-src 'self'",

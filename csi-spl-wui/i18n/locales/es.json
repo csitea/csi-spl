@@ -3430,6 +3430,7 @@
     "err_media_denied": "Ese tipo de archivo no está permitido en un documento: se rechazan programas y scripts (como .exe, .js o .sh).",
     "err_media_type": "Se rechazó el archivo: su contenido no es del tipo que indica.",
     "err_media_size": "El archivo es demasiado grande: una imagen tiene como máximo 5 MB, y un vídeo, audio u otro archivo debe ocupar menos de 32 MB.",
+    "media_gone": "Este archivo ya no está disponible.",
     "folder_menu": {
       "label": "Acciones de la carpeta",
       "new_doc": "Nuevo documento aquí",

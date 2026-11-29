@@ -285,9 +285,9 @@ describe('stored IdP avatars (gap A5, view-v1 §4.1 humans)', () => {
     resetAvatarFiles()
   })
 
-  it('CLE-3406: never a blob: URL - every deployed CSP img-src is exactly self + data:', () => {
+  it('CLE-3406: never a blob: URL - every deployed CSP img-src is self + data: (+ the signed media host, spec 190 C9)', () => {
     const render = readFileSync(new URL('../../../csi-spl-orc/src/bash/scripts/render-wui-firebase-json.sh', import.meta.url), 'utf8')
-    assert.match(render, /"img-src 'self' data:",/)
+    assert.match(render, /\["img-src 'self' data:"\] \+ media\),/)
     const src = readFileSync(new URL('../../src/utils/avatar.ts', import.meta.url), 'utf8')
     assert.equal(/createObjectURL/.test(src), false, 'avatar.ts makes a blob: URL the deployed CSP blocks')
   })

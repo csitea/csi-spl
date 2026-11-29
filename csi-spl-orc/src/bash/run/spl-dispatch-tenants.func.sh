@@ -13,7 +13,7 @@
 # @description The hub unreachable, this box not listed for fleet seating, or no
 # @description pinned operator desk here: the desk dirs alone, with a WARN on
 # @description stderr, rc 0. Test workspaces (spl_test_workspace) and
-# @description DISPATCH_SKIP_TENANTS are left out. Read-only: nothing is written.
+# @description DISPATCH_SKIP_TENANTS are left out. No hub write, no desk dir written; it may rewrite the local merged env yaml and rebuild the box spool binary.
 # @param ENV (required) - dev or prd
 # @param TENANT_ID (optional) - the operator workspace whose desk signs the
 # @param   hub list; default t1, as the desk-reconcile cron

@@ -204,6 +204,8 @@ import {
   operatorForbidden,
   operatorRootKey,
   operatorWorkspaceStatus,
+  readinessBagKind,
+  readinessDetailText,
   readinessStuck,
   replaceOperatorWorkspace,
 } from '~/utils/operator-console.mjs'
@@ -251,16 +253,18 @@ function stateLabel(state: string) {
 
 function readyWhy(step: { detail: string, row: string }) {
   const parts: string[] = []
-  if (step.detail) parts.push(step.detail)
+  const why = readinessDetailText(
+    step.detail,
+    (key: string, params?: Record<string, string>) => (params ? t(key, params) : t(key)),
+    (key: string) => te(key),
+  )
+  if (why) parts.push(why)
   if (step.row) parts.push(t('operator.ready_row', { row: step.row }))
   return parts.join(' ')
 }
 
 function readyKind(id: string) {
-  const bag = readiness[id]
-  if (!bag || bag.pending) return 'loading'
-  if (bag.error || !bag.body) return 'failed'
-  return 'ready'
+  return readinessBagKind(readiness[id])
 }
 
 function readySteps(id: string) {

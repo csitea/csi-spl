@@ -58,5 +58,13 @@ declare module '~/utils/operator-console.mjs' {
   }
   export function normalizeOperatorReadiness(body: unknown): OperatorReadiness
   export function readinessStuck(step: { step?: string, state?: string } | null | undefined): boolean
+  export function readinessDetailText(
+    detail: unknown,
+    translate: (key: string, params?: Record<string, string>) => string,
+    hasKey: (key: string) => boolean,
+  ): string
+  export function readinessBagKind(
+    bag: { pending?: boolean, error?: boolean, body?: unknown } | null | undefined,
+  ): 'loading' | 'failed' | 'ready'
   export function mockOperatorReadiness(id: string, store?: Storage | null): Record<string, unknown>
 }

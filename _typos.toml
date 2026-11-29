@@ -13,6 +13,8 @@ extend-exclude = [
   "**/*.??.md", "**/*.??.html",
   "!**/*.en.md", "!**/*.en.html",
   "csi-spl-orc/src/bash/scripts/desk-welcome-text.py",
+  # base64 media bytes of an e2e fixture, not words
+  "csi-spl-wui/tests/e2e/lib/media-clip.mjs",
   "**/node_modules/**", "**/*.lock", "**/pnpm-lock.yaml", "**/go.sum",
   "**/*.svg", "**/*.min.js", "**/dist/**", "**/.output/**", "**/.nuxt/**",
 ]
@@ -53,3 +55,5 @@ strat = "strat"
 bck = "bck"
 flate = "flate"
 Flate = "Flate"
+# the HTMLMediaElement event name
+seeked = "seeked"

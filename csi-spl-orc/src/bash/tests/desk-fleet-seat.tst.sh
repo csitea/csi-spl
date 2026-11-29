@@ -18,7 +18,7 @@
 #  8b. a failed enrol (dir, no pin) is resumed by the next tick (R7 W1)
 #   9. DRY_RUN=1 lists but makes no dir; a second real run seats nothing new
 #  10. DESK_PIN_MODE=fleet refuses a ROOT_KEY_JSON; an unknown mode is refused
-#  11. the desk-reconcile cron runs do_spl_desk_fleet_seat (DESK_FLEET_SEAT=0 off)
+#  11. the desk-reconcile cron's fleet step ships off; DESK_FLEET_SEAT=1 runs it
 # A sandbox state dir under $T, a fake spool binary (keygen, fleet-workspaces,
 # fleet-enrol; anything else fails), no hub, no tmux. Synthetic slugs only.
 #------------------------------------------------------------------------------
@@ -182,8 +182,26 @@ out=$( ( cd "$T" && env PROJ_PATH="$PROJ_ROOT" APP_PATH="$APP_ROOT" SPL_STATE_DI
 
 # --- 11. the cron step ------------------------------------------------------------
 CRON="$PROJ_ROOT/src/bash/scripts/desk-reconcile-cron.sh"
-grep -q 'DESK_FLEET_SEAT:-1' "$CRON" && grep -q './run -a do_spl_desk_fleet_seat' "$CRON" &&
-  pass "the desk-reconcile cron runs do_spl_desk_fleet_seat, off with DESK_FLEET_SEAT=0" || fail "cron step missing in $CRON"
+# The cron's own fleet block, run against a fake ./run: it ships OFF (c-001
+# ruling 517093bf), so unset runs nothing and DESK_FLEET_SEAT=1 runs the step.
+fleet_block=$(awk '/^if \[ "\$\{DESK_FLEET_SEAT:-/{on=1} on{print} on && /^fi$/{exit}' "$CRON")
+FORC="$T/fake-orc"; mkdir -p "$FORC"
+printf '#!/bin/bash\necho "run $* ENV=$ENV TENANT_ID=$TENANT_ID DRY_RUN=$DRY_RUN" >>"%s"\n' "$T/cron-calls" >"$FORC/run"
+chmod +x "$FORC/run"
+cron_fleet() { # cron_fleet <DESK_FLEET_SEAT value or "unset">: the block's calls
+  : >"$T/cron-calls"
+  ( unset DESK_FLEET_SEAT; [[ "$1" != unset ]] && export DESK_FLEET_SEAT="$1"
+    # shellcheck disable=SC2034 # read by the eval'd cron block
+    ORC="$FORC" ENV_NAME=prd TENANT=t1 rc=0; say() { :; }
+    eval "$fleet_block" ) >/dev/null 2>&1
+  cat "$T/cron-calls"
+}
+[[ -n "$fleet_block" && -z "$(cron_fleet unset)" && -z "$(cron_fleet 0)" ]] &&
+  pass "the cron's fleet seat step ships off: DESK_FLEET_SEAT unset or 0 runs nothing" ||
+  fail "cron fleet step ran with DESK_FLEET_SEAT unset/0: unset='$(cron_fleet unset)' 0='$(cron_fleet 0)'"
+[[ "$(cron_fleet 1)" == "run -a do_spl_desk_fleet_seat ENV=prd TENANT_ID=t1 DRY_RUN=0" ]] &&
+  pass "DESK_FLEET_SEAT=1 runs do_spl_desk_fleet_seat from the cron (DRY_RUN=0)" ||
+  fail "cron fleet step with DESK_FLEET_SEAT=1: '$(cron_fleet 1)'"
 fleet_ln=$(grep -n 'run -a do_spl_desk_fleet_seat' "$CRON" | sed -n '1s/:.*//p')
 tick_ln=$(grep -n 'run -a do_spl_dispatch_tick' "$CRON" | sed -n '1s/:.*//p')
 [[ -n "$fleet_ln" && -n "$tick_ln" && "$fleet_ln" -lt "$tick_ln" ]] &&

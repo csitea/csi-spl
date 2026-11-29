@@ -309,6 +309,23 @@ export function calReminderError(row) {
   return n > CAL_REMINDER_UNITS[row.unit] ? 'calendar_event.error_reminder_max' : ''
 }
 
+/**
+ * The i18n key of a refused save or delete: signed out, a private event of
+ * someone else, the read-only demo, forbidden, gone, a bad body, else the
+ * plain save error. The dialog and the phone sheet both show it (r15-02).
+ */
+export function calWriteErrorKey(e) {
+  const code = Number(e?.status) || 0
+  const reason = String(e?.token || '')
+  if (code === 401) return 'calendar_event.error_signed_out'
+  if (reason === 'private_owner_only') return 'calendar_event.error_private_owner'
+  if (reason === 'demo_read_only') return 'calendar_event.error_demo'
+  if (code === 403) return 'calendar_event.error_forbidden'
+  if (code === 404) return 'calendar_event.error_not_found'
+  if (code === 400) return 'calendar_event.error_bad'
+  return 'calendar_event.error_save'
+}
+
 /** The form's next reminder row: 10 minutes, or null when it holds 5 already. */
 export function calNewReminder(rows) {
   return (rows || []).length >= CAL_REMINDERS_MAX ? null : { amount: '10', unit: 'minutes' }

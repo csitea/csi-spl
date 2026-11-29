@@ -84,6 +84,7 @@ declare module '~/utils/calendar-event-form.mjs' {
   export function calDefaultZone(): string
   export function calReminderAmount(raw: unknown): string
   export function calReminderError(row: CalReminderRow): string
+  export function calWriteErrorKey(e: { status?: number, token?: string } | null | undefined): string
   export function calNewReminder(rows: CalReminderRow[]): CalReminderRow | null
   export function calStored(ev: Item | null | undefined): boolean
   export function calSynced(ev: Item | null | undefined): boolean

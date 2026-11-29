@@ -264,7 +264,7 @@
 import type { CalendarItem } from '~/utils/calendar-mock.mjs'
 import {
   CAL_COLORS, CAL_DESCRIPTION_MAX, CAL_ISSUE_KEYS_MAX, CAL_LOCATION_MAX, CAL_REMINDERS_MAX, CAL_REMINDER_UNITS, CAL_TITLE_MAX,
-  calAudienceSwitched, calCanSetPrivate, calFormBody, calFormCopy, calFormFromEvent, calHourAfter, calIssueKey, calNewReminder, calOwnerChoices, calReminderAmount, calReminderError,
+  calAudienceSwitched, calCanSetPrivate, calFormBody, calFormCopy, calFormFromEvent, calHourAfter, calIssueKey, calNewReminder, calOwnerChoices, calReminderAmount, calReminderError, calWriteErrorKey,
 } from '~/utils/calendar-event-form.mjs'
 import type { CalReminderRow } from '~/utils/calendar-event-form.mjs'
 import { knownTimeZones } from '~/utils/date-iso.mjs'
@@ -380,18 +380,6 @@ function startMoved() {
   if (form.value.end <= form.value.start && !form.value.endDays) form.value.end = calHourAfter(form.value.start)
 }
 
-function errorKey(e: { status?: number, token?: string }) {
-  const code = Number(e?.status) || 0
-  const token = String(e?.token || '')
-  if (code === 401) return 'calendar_event.error_signed_out'
-  if (token === 'private_owner_only') return 'calendar_event.error_private_owner'
-  if (token === 'demo_read_only') return 'calendar_event.error_demo'
-  if (code === 403) return 'calendar_event.error_forbidden'
-  if (code === 404) return 'calendar_event.error_not_found'
-  if (code === 400) return 'calendar_event.error_bad'
-  return 'calendar_event.error_save'
-}
-
 function changed() {
   window.dispatchEvent(new Event(CALENDAR_CHANGED_EVENT))
 }
@@ -418,7 +406,7 @@ async function save() {
     emit('saved', ev as CalendarItem)
     emit('update:open', false)
   } catch (e) {
-    error.value = errorKey(e as { status?: number, token?: string })
+    error.value = calWriteErrorKey(e as { status?: number, token?: string })
   } finally {
     busy.value = false
   }
@@ -439,7 +427,7 @@ async function remove() {
     emit('deleted', ev as CalendarItem)
     emit('update:open', false)
   } catch (e) {
-    error.value = errorKey(e as { status?: number, token?: string })
+    error.value = calWriteErrorKey(e as { status?: number, token?: string })
     confirmDelete.value = false
   } finally {
     busy.value = false

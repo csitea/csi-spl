@@ -25,10 +25,11 @@
 //   `web` in is public, and the signed-out read answers public events only
 import { afterEach, beforeEach, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { setTimeZoneSource } from '../../src/utils/date-iso.mjs'
 import {
   CAL_COLORS, CAL_ISSUE_KEYS_MAX, CAL_PUBLIC_WIRE, calAudienceSwitched, calCanSetPrivate, calDiscussionRef, calEditable, calFormBody, calFormCopy, calFormFromEvent, calHourAfter, calIsPublic, calIssueKey, calIssueKeys, calNewReminder,
-  calOwnerChoices, calOwnerId, calReminderAmount, calReminderError, calRoadmapHref, calStored, calSynced, calWallToUtc,
+  calOwnerChoices, calOwnerId, calReminderAmount, calReminderError, calRoadmapHref, calStored, calSynced, calWallToUtc, calWriteErrorKey,
 } from '../../src/utils/calendar-event-form.mjs'
 import { mockCalendarCreate, mockCalendarDelete, mockCalendarEvents, mockCalendarUpdate, mockWebCalendarEvents } from '../../src/utils/calendar-mock.mjs'
 
@@ -397,5 +398,30 @@ describe('mock workspace writes', () => {
     assert.throws(() => mockCalendarUpdate('s1', { title: 'x' }, today), refused)
     assert.throws(() => mockCalendarDelete('s1', today), refused)
     assert.equal(week().find((x) => x.id === 's1').title, 'Standup')
+  })
+})
+
+describe('r15-02: a refused write, one copy', () => {
+  it('maps the hub refusal to its key: 401 first, then the token, then the status', () => {
+    const k = (status, token) => calWriteErrorKey({ status, token })
+    assert.equal(k(401, 'private_owner_only'), 'calendar_event.error_signed_out')
+    assert.equal(k(403, 'private_owner_only'), 'calendar_event.error_private_owner')
+    assert.equal(k(403, 'demo_read_only'), 'calendar_event.error_demo')
+    assert.equal(k(403, 'forbidden'), 'calendar_event.error_forbidden')
+    assert.equal(k(404), 'calendar_event.error_not_found')
+    assert.equal(k(400), 'calendar_event.error_bad')
+    assert.equal(k(409, 'synced_read_only'), 'calendar_event.error_save')
+    assert.equal(calWriteErrorKey(new Error('offline')), 'calendar_event.error_save')
+    assert.equal(calWriteErrorKey(null), 'calendar_event.error_save')
+  })
+  it('the dialog and the phone sheet import it and define no errorKey of their own', () => {
+    const read = (rel) => readFileSync(new URL('../../' + rel, import.meta.url), 'utf8')
+    for (const v of ['src/components/CalendarEventDialog.vue', 'src/components/CalendarPhoneSheet.vue']) {
+      const src = read(v)
+      assert.doesNotMatch(src, /^function errorKey\(/m, v)
+      assert.match(src, /^import \{[^}]*\bcalWriteErrorKey\b[^}]*\} from '~\/utils\/calendar-event-form\.mjs'$/m, v)
+      assert.equal((src.match(/calWriteErrorKey\(e as/g) || []).length, 2, v + ': the save and the delete')
+    }
+    assert.equal((read('src/utils/calendar-event-form.mjs').match(/^export function calWriteErrorKey\(/gm) || []).length, 1)
   })
 })

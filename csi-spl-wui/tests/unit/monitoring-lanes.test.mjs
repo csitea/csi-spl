@@ -182,6 +182,13 @@ describe('the mock', () => {
   it('403 operator.workspaces unless the operator admin opted in', () => {
     assert.throws(() => mockFleetLanes(store({})), (e) => e.status === 403 && e.permission === 'operator.workspaces')
   })
+  it('one copy (r15-01): the 403 is monitoring-tokens.mjs mockForbidden, which this file imports', () => {
+    const lanes = read('src/utils/monitoring-lanes.mjs')
+    assert.doesNotMatch(lanes, /^function mockForbidden\(/m, 'monitoring-lanes.mjs defines no mockForbidden of its own')
+    assert.match(lanes, /^import \{[^}]*\bmockForbidden\b[^}]*\} from '\.\/monitoring-tokens\.mjs'$/m)
+    assert.equal((read('src/utils/monitoring-tokens.mjs').match(/^export function mockForbidden\(/gm) || []).length, 1)
+    assert.throws(() => mockFleetLanes(store({})), (e) => e.token === 'forbidden' && e.message === 'only an admin of the operator workspace reads the fleet')
+  })
   it('three lanes: a linked topic with issues, a foreign topic, none', () => {
     const v = fleetLanesOf(mockFleetLanes(store(OP), new Date('2026-10-24T10:00:00Z')))
     assert.equal(v.lanes.length, 3)

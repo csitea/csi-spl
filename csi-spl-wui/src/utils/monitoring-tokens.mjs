@@ -235,7 +235,12 @@ export function sortAgents(rows, opts = {}) {
   })
 }
 
-function mockForbidden() {
+/**
+ * The mock's refusal of an operator fleet read: 403 forbidden, permission
+ * operator.workspaces, as the hub answers a non-admin. monitoring-lanes.mjs
+ * uses this copy (r15-01).
+ */
+export function mockForbidden() {
   const e = /** @type {Error & { status?: number, token?: string, permission?: string }} */ (new Error('only an admin of the operator workspace reads the fleet'))
   e.status = 403
   e.token = 'forbidden'

@@ -13,7 +13,7 @@
 
 import { mockRefused } from './act-as-mock.mjs'
 import { isoSeconds } from './iso-seconds.mjs'
-import { lagSeconds, TOKENS_MOCK_OPERATOR_KEY } from './monitoring-tokens.mjs'
+import { lagSeconds, mockForbidden, TOKENS_MOCK_OPERATOR_KEY } from './monitoring-tokens.mjs'
 import { emptySheetFilters, sheetFiltersActive, sheetRowMatches } from './column-sheet.mjs'
 
 /** Polling while the tab is open and the browser tab visible (decision P4). */
@@ -428,14 +428,6 @@ export async function readLanes(api, s) {
     s.own = true
     return api.getFleetLanes(true)
   }
-}
-
-function mockForbidden() {
-  const e = /** @type {Error & { status?: number, token?: string, permission?: string }} */ (new Error('only an admin of the operator workspace reads the fleet'))
-  e.status = 403
-  e.token = 'forbidden'
-  e.permission = 'operator.workspaces'
-  return e
 }
 
 function mockStore() {

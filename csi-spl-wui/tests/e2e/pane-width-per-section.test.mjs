@@ -15,6 +15,8 @@
 //     A1 the account holds one set per section (channel, flow, calendar)
 //     O1 sign out, sign in on the same browser: each width again
 //     B1 another browser (an empty profile, the account only): each width
+//     X1 sign out, sign in as another member with no saved set: the defaults,
+//        and its first drag PUTs no width of the member before (R7 W1)
 //
 // Run:
 //   BASE_URL=<generated bundle> pnpm run test:e2e pane-width-per-section
@@ -31,6 +33,8 @@ const CAL_BAR = '[data-test=calendar-page] [data-testid=pane-divider-sidebar]'
 /* the account write is debounced 500 ms after the last key */
 const SAVE_WAIT = 900
 const W = { channel: 244, flow: 340, calendar: 404 }
+/* SIDEBAR_DEFAULT in utils/pane-widths.mjs */
+const DEFAULT = 260
 
 const results = []
 const ok = (name, pass, ev) => {
@@ -80,10 +84,10 @@ async function open(ctx, base, errors) {
 }
 
 /* sign in as the mock member; the claims carry what GET /session would */
-async function signIn(p, base, paneSizes) {
+async function signIn(p, base, paneSizes, hum = HUM) {
   await p.evaluate((hum, sizes) => {
     localStorage.setItem('spool.mock.session', JSON.stringify({ hum, name: 'Admin', email: 'admin@example.com', t: 'mock', pane_sizes: sizes }))
-  }, HUM, paneSizes)
+  }, hum, paneSizes)
   await p.goto(base + PATH, { waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
   await p.waitForSelector(SHELL_BAR, { timeout: NAV_TIMEOUT })
   await sleep(600)
@@ -174,13 +178,34 @@ try {
   await rail(p, 'calendar'); o.calendar = await leftWidth(p)
   await rail(p, 'flow'); o.flow = await leftWidth(p)
   ok('O1 sign out + sign in: each section shows its own width', near(o.channel, W.channel) && near(o.calendar, W.calendar) && near(o.flow, W.flow), o)
+
+  /* SIGN OUT, then ANOTHER MEMBER with no saved set signs in on this browser */
+  await p.evaluate(async () => {
+    const pinia = document.querySelector('#__nuxt')?.__vue_app__?.config?.globalProperties?.$pinia
+    await pinia?._s.get('session')?.logout()
+  })
+  await p.waitForFunction(() => location.pathname.endsWith('/login'), { timeout: NAV_TIMEOUT })
+  const left = await p.evaluate(() => JSON.parse(localStorage.getItem('spool.pane-widths') || '{}').views || null)
+  await signIn(p, server.base, null, 'HUM-2')
+  const x = { channel: await leftWidth(p) }
+  await rail(p, 'calendar'); x.calendar = await leftWidth(p)
+  await rail(p, 'flow'); x.flow = await leftWidth(p)
+  ok('X1a another member: the sign-out left no widths, each section draws the default',
+    left === null && near(x.channel, DEFAULT) && near(x.calendar, DEFAULT) && near(x.flow, DEFAULT), { left, ...x })
+  const acctA = account.pane_sizes
+  account.pane_sizes = null
+  await rail(p, 'channels')
+  await setWidth(p, SHELL_BAR, 308)
+  const put = account.pane_sizes || {}
+  ok('X1b its first drag PUTs only its own width', near(put.channel && Math.round(put.channel.sidebar * 1440), 308)
+    && Object.keys(put).every((k) => k === 'channel'), put)
   await p.close()
 
   /* ANOTHER BROWSER: an empty profile; only the account knows the widths */
   const ctx = await browser.createBrowserContext()
   const q = await open(ctx, server.base, errors)
   const local = await q.evaluate(() => localStorage.getItem('spool.pane-widths'))
-  await signIn(q, server.base, account.pane_sizes)
+  await signIn(q, server.base, acctA)
   const b = { channel: await leftWidth(q) }
   await rail(q, 'calendar'); b.calendar = await leftWidth(q)
   await rail(q, 'flow'); b.flow = await leftWidth(q)

@@ -941,7 +941,7 @@ row: its cases with the red control seen RED then GREEN in the commit body
 | T5 | the page: group columns on the System scope | wui | `wui/pages/monitoring/events/index.vue`; `wui/utils/event-sheet.mjs`; locale keys (new only, agy review last); the C42 e2e | T4 served, B8 on master | C42 |
 | T6 | the frame and the CLI: `evlog cursor`, `evlog put`, classify | api | `api/internal/wire/wire.go` (`TEvlog` and its fields); `hub/ws.go` (one case line); new `hub/evlog_frame.go` + `_test.go`; new `api/internal/evlog/classify.go` + `classify_test.go` (fixtures from T7's dry read); new `api/cmd/spool/evlog.go`, `cli_verbs_test.go` | T2, T3 on master | C35 hub half, C36-C38 (red C36); built (SPL-6233, landed `d4c869b1a`): `wire.TEvlog`, `hub/evlog_frame.go`, `evlog.Classify` + `evlog.Batch`, `spool evlog cursor|put` (`put` also takes `--env`, the cursor's env, and `--dry-run`); two files added on the dispatch holder's GO: new `internal/hubclient/evlog.go` (+ `_test.go`) and the verb's case + usage line in `cmd/spool/main.go`. Rules 3 and 5 are not built (R5: no dev read yet); until T7 adds them from its dev read, their lines at ERROR are counted by rule 6 (`TestClassifyRulesNotBuilt`) |
 | T7a | Q1 B: the reader service account and its key. Terraform step `071-gcp-evlog-reader-sa` (one SA, `roles/logging.viewer` on its own project, no key); the key action `do_gcp_evlog_reader_key` (`ENV`, `DRY_RUN` default 1, run as the env's project SA through `do_gcp_pin_account`); cnf `env.gcp.evlog_reader_sa_id`. Plan in the tf-runner (`ENV=<env> STEP=071-gcp-evlog-reader-sa make do-tf-plan`); **apply only on the owner's go, dev first, then prd** (dev leads prd); the key minted on each reader box only on the owner's go too (a key is a GCP change) | iac, cnf | new `csi-spl-iac/src/terraform/071-gcp-evlog-reader-sa/` (`01-providers.tf`, `02-variables.tf`, `03-sa.tf`, `04-outputs.tf`, the step's tfvars template); new `csi-spl-iac/src/bash/run/gcp-evlog-reader-key.func.sh`; new `csi-spl-iac/src/bash/tests/tf-071-evlog-reader-sa.tst.sh`, `gcp-evlog-reader-key.tst.sh`; cnf `all.env.yaml` (one key) + the rendered tfvars | - (in parallel with T1-T6) | C46, C47 (red C46: a planted `google_service_account_key` resource fails it) |
-| T7 | the box reader: the action, the cron row, the cnf; first a read-only dry run on dev that records the Cloud Run strings and the fixtures | orc, cnf | new `orc/run/spl-evlog-read.func.sh`, `orc/tests/spl-evlog-read.tst.sh`; `csi-spl-orc/cnf/box-crons/box-crons.manifest` (one row); cnf `env.box.evlog_reader` in `all.env.yaml` | T6 served on dev and prd AND the `spool` binary on the reader's boxes carries `evlog` (the R2 rule) AND T7a applied on dev and prd with the reader key on each reader box | C39, C40, C45 (red C40, red C45) |
+| T7 | the box reader: the action, the cron row, the cnf; first a read-only dry run on dev that records the Cloud Run strings and the fixtures | orc, cnf | new `orc/run/spl-evlog-read.func.sh`, `orc/tests/spl-evlog-read.tst.sh`; `csi-spl-orc/cnf/box-crons/box-crons.manifest` (one row); cnf `env.box.evlog_reader` in `all.env.yaml` | T6 served on dev and prd AND the `spool` binary on the reader's boxes carries `evlog` (the R2 rule) AND T7a applied on dev and prd with the reader key on each reader box | C39, C40, C45 (red C40, red C45); built (SPL-6767, landed `7540ac94b`, `e926cf53c`, fix `51fec556a`): the cron row is `enabled: false` until it is switched on; dev dry read below |
 | T8 | the bug lane: the read and link actions, source 6, the rulebook line | orc, doc | new `orc/run/spl-evlog-groups.func.sh`, `spl-evlog-link.func.sh`, `orc/tests/spl-evlog-groups.tst.sh`; `csi-spl-doc/doc/md/rounds-rulebook.md` (3.1, one line) | T4 served | C41 (red: a growth rule without the `issue_n` check lists every linked group) |
 | T9 | M3: the post-deploy job (Q2 A: red, never holds prd); the reader key's CI secret | ci, iac | `.github/workflows/20_hub-build-deploy.yml` (one job, no prd job `needs` it); `csi-spl-iac/src/bash/run/gh-secret-put-gcp-key.func.sh` (`GCP_SA_KEY_KIND=evlog-reader` only) and its test | T7 live on dev | a planted dev error group turns the job red on a throwaway branch while the prd deploy job still runs (rulebook: a red control never on master) |
 
@@ -963,6 +963,25 @@ prd renders, `do_gcp_evlog_reader_key`, the C46 / C47 tests; checkov
 passes with no baseline row); the rotation proves the new key before the
 swap (R7 notes N1-N3). Not applied: the apply and the mint wait on the
 owner's go, dev first.
+
+Status, row T7 (SPL-6767): landed on master in `7540ac94b` (the action
+`do_spl_evlog_read`, its test, the cron row `evlog-read` and
+`src/bash/scripts/evlog-read-cron.sh`, cnf `env.box.evlog_reader` with
+`enabled: false`), `e926cf53c` (the box-crons count) and `51fec556a` (the
+cron script names the box with `spl_box_name`). The owner's go for the
+reader keys came in t1 `bfd5af01` (poll `71c72a98`, msg `d1b1fc23`); one
+key per env was minted on the reader box on 2026-11-29. The dev dry read
+(`ENV=dev DRY_RUN=1`, on the reader box as the desk user, on `fa3c8c6d6`)
+read as `spl-evlog-reader@csi-spl-dev`, exit 0: 57 entries in
+[2026-11-28T14:09Z, 2026-11-29T13:07Z), all `varlog/system` at INFO, no
+ERROR line and no request 5xx, so 0 groups. The Cloud Run strings seen
+(digits normalized): `Starting new instance. Reason: DEPLOYMENT_ROLLOUT
+...` (16), `STARTUP HTTP probe succeeded after N attempts ...` (16),
+`LIVENESS HTTP probe succeeded ...` (16), `Shutting down user disabled
+instance` (9). None is an out of memory, crash or failed probe line, and
+no hub panic was read, so per R5 rules 3 and 5 stay unbuilt and no
+fixture is recorded for them; R7 (trace match) is not observable on this
+read either. Not done: switching the cron row on.
 
 ### 10.11 The owner's answers, and risks
 

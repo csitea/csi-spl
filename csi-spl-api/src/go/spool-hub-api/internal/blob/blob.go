@@ -248,6 +248,7 @@ func (d Dir) Close() error { return nil }
 type GCS struct {
 	client *storage.Client
 	bucket *storage.BucketHandle
+	sign   gcsSign // sign.go: SignGet's host and, in tests, its identity
 }
 
 // OpenGCS opens bucket with application-default credentials.

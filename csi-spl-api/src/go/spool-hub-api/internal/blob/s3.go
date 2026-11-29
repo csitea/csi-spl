@@ -449,3 +449,23 @@ func isNotFound(err error) bool {
 	var re *smithyhttp.ResponseError
 	return errors.As(err, &re) && re.HTTPStatusCode() == 404
 }
+
+// SignGet is a presigned GetObject of key (Signer).
+func (s *S3) SignGet(ctx context.Context, key string, ttl time.Duration, respType, respDisposition string) (string, time.Time, error) {
+	if err := signable(key, ttl); err != nil {
+		return "", time.Time{}, err
+	}
+	in := &s3.GetObjectInput{Bucket: aws.String(s.bucket), Key: aws.String(key)}
+	if respType != "" {
+		in.ResponseContentType = aws.String(respType)
+	}
+	if respDisposition != "" {
+		in.ResponseContentDisposition = aws.String(respDisposition)
+	}
+	now := time.Now()
+	req, err := s3.NewPresignClient(s.client).PresignGetObject(ctx, in, s3.WithPresignExpires(ttl))
+	if err != nil {
+		return "", time.Time{}, fmt.Errorf("s3 presign: %w", err)
+	}
+	return req.URL, now.Add(ttl), nil
+}

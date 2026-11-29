@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/csitea/csi-spl/spool-hub-api/internal/blob"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/hub"
@@ -45,6 +46,12 @@ func (b *recBlob) note(op, key string, n int64) {
 	defer b.mu.Unlock()
 	b.writes = append(b.writes, fmt.Sprintf("%s %s (%d bytes)", op, key, n))
 	b.bytes += n
+}
+
+// SignGet makes the recording store a blob.Signer (spec 190 H2): it signs
+// nothing real and writes nothing, so the url step records no write.
+func (b *recBlob) SignGet(_ context.Context, key string, ttl time.Duration, _, _ string) (string, time.Time, error) {
+	return "/signed/" + key, time.Now().Add(ttl), nil
 }
 
 func (b *recBlob) Put(ctx context.Context, key string, data []byte) error {
@@ -197,6 +204,11 @@ var pvSteps = []pvStep{
 	{"POST /v1/workspace/doctree/{doc}/media", true, func(w *pvWalk) {
 		if code, out, _ := rawCall(w.t, w.e, w.tid, http.MethodPost, docTreeAPI+"/"+w.doc+"/media", w.as, "image/png", w.png); code != 201 {
 			w.t.Fatalf("media post: %d %s", code, out)
+		}
+	}},
+	{"POST /v1/workspace/doctree/{doc}/media/{name}/url", false, func(w *pvWalk) { // spec 190 H2: signs, writes nothing
+		if code, out, _ := rawCall(w.t, w.e, w.tid, http.MethodPost, docTreeAPI+"/"+w.doc+"/media/"+shaHex(w.png)+".png/url", w.as, "", nil); code != 200 {
+			w.t.Fatalf("media url: %d %s", code, out)
 		}
 	}},
 	{"PUT /v1/workspace/doctree/{doc}/assets/{path...}", true, func(w *pvWalk) {

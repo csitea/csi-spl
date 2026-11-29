@@ -591,4 +591,50 @@ python3 "$TEST_DIR/../scripts/issue-close-landed.py" "$T/list24.json" "$R24" "$B
 v24="$(awk -F'\t' '$2 == "close" { print $1 }' "$T/o24" | sort | tr '\n' ' ')"
 [ "$v24" = "SPL-50 SPL-51 SPL-52 SPL-53 " ] && [ "$(wc -l <"$T/o24")" = 4 ] &&
   pass "24. the sweep plans a close for the same 4 keys and no other row" || fail "24. plan got '$v24': $(cat "$T/o24")"
+
+# 25. SPL-6828: a red run's STOP `why:` quoted the ./run wrapper's closing FATAL
+# ("Command '<action>' failed at line N with status M."), never the cause a few
+# lines above it (a box outage, 2026-11-29: every red STOP said "failed at line 185"
+# while hub unreachable / git fetch failed sat above). run_why now drops the
+# wrapper's two closing lines (run.sh error_handler: `ERROR Action failed with
+# status N`, then the FATAL), then takes the FIRST FATAL, else the first ERROR,
+# else the last non-blank line. The red control is the parent's run_why
+# (fe485ca7c, last FATAL/ERROR line), kept below as a copy.
+WRAP25="ERROR Action failed with status 1
+FATAL Command 'do_spl_issue_close_landed' failed at line 185 with status 1."
+old_run_why25() {
+  local w
+  w="$(grep -E 'FATAL|ERROR' "$1" 2>/dev/null | tail -n 1)"
+  [ -n "$w" ] || w="$(grep -v '^[[:space:]]*$' "$1" 2>/dev/null | tail -n 1)"
+  printf '%s\n' "${w:-the run printed nothing}" | cut -c1-400
+}
+eval "$(sed -n '/^run_why() {$/,/^}$/p' "$F/src/bash/scripts/issue-close-landed-cron.sh")"
+printf '%s\n' 'INFO gcloud project=x' 'FATAL spool issue list as c-001: spool: hub unreachable: lookup the-hub-host: i/o timeout' "$WRAP25" >"$T/w25a"
+printf '%s\n' 'FATAL git fetch origin/master failed' 'FATAL second, a fallout of the first' "$WRAP25" 'tail noise' >"$T/w25b"
+printf '%s\n' 'INFO start' 'ERROR: hub refused acme: 403' 'ERROR: a later error' "$WRAP25" >"$T/w25c"
+printf '%s\n' 'INFO start' 'last real line' '' "$WRAP25" >"$T/w25d"
+printf '%s\n' "$WRAP25" >"$T/w25e"
+{ printf 'FATAL '; head -c 600 /dev/zero | tr '\0' x; echo; echo "$WRAP25"; } >"$T/w25f"
+check25() { # $1 = the run_why function name; 0 only when every case holds
+  local f=0 got
+  [ "$("$1" "$T/w25a")" = 'FATAL spool issue list as c-001: spool: hub unreachable: lookup the-hub-host: i/o timeout' ] || f=1
+  [ "$("$1" "$T/w25b")" = 'FATAL git fetch origin/master failed' ] || f=1
+  [ "$("$1" "$T/w25c")" = 'ERROR: hub refused acme: 403' ] || f=1
+  [ "$("$1" "$T/w25d")" = 'last real line' ] || f=1
+  [ "$("$1" "$T/w25e")" = 'the run printed nothing' ] || f=1
+  got="$("$1" "$T/w25f")"; [ "${#got}" = 400 ] || f=1
+  return "$f"
+}
+check25 run_why; rcn=$?
+check25 old_run_why25; rco=$?
+[ "$rcn" = 0 ] && [ "$rco" = 1 ] &&
+  pass "25. run_why skips the ./run wrapper's lines: the first FATAL (cause), else the first ERROR, else the last line, else the nothing note, cut at 400; red control: the parent's run_why fails the same cases (new rc $rcn, parent rc $rco)" ||
+  fail "25. run_why (new rc $rcn want 0, parent rc $rco want 1)"
+printf '#!/bin/sh\necho "INFO noise"\necho "FATAL hub unreachable for $ISSUE_CLOSE_WORKSPACE: i/o timeout"\necho "ERROR Action failed with status 1"\necho "FATAL Command '"'"'do_spl_issue_close_landed'"'"' failed at line 185 with status 1."\nexit 1\n' >"$T/ws-run25"
+chmod +x "$T/ws-run25"
+tick23 env FAKE_RC=0 ISSUE_CLOSE_WS_RUN="$T/ws-run25"; rc=$?
+grep -q ' STOP issue-close-landed workspace acme rc=1 why: FATAL hub unreachable for acme: i/o timeout$' "$T/o23" &&
+  pass "25. through the cron: a red workspace run's STOP why is the real FATAL, not the wrapper's 'failed at line' line" ||
+  fail "25. STOP why (rc $rc): $(cat "$T/o23")"
+
 [ "$fails" = 0 ] && echo "ALL PASS" || { echo "$fails FAILED"; exit 1; }

@@ -34,8 +34,8 @@
 # workspace mode (ISSUE_CLOSE_WORKSPACE=<tenant>): its repo's trunk closes
 # that workspace's issues, as the map's desk. A red one is logged and counts
 # as a red tick; the others still run. A red run's STOP line carries its
-# reason (SPL-5547): the run's last FATAL/ERROR line, else its last output
-# line. The alert names the runs that failed in the red streak and how often
+# reason (SPL-5547): the run's cause, not the ./run wrapper's closing lines
+# (run_why). The alert names the runs that failed in the red streak and how often
 # (red.runs in the state dir), never "t1" for a workspace's red.
 # ISSUE_CLOSE_WS_RUN replaces the action for them (tests).
 #
@@ -76,12 +76,19 @@ lease_id() {
   [[ "$id" =~ ^[a-z]-[0-9]{3}$ ]] && printf '%s\n' "$id"
 }
 
-# run_why LOG: the reason a run failed, from its output: the last FATAL or
-# ERROR line, else the last non-blank line, else a note that it printed none.
+# run_why LOG: the reason a run failed, from its output: drop the ./run
+# wrapper's own closing lines (`ERROR Action failed with status N`, `FATAL
+# Command '<action>' failed at line N with status M.`: they name no cause and
+# always come last, run.sh error_handler), then the FIRST remaining FATAL
+# line (the cause is the first; what follows is fallout), else the first
+# remaining ERROR line, else the last non-blank line, else a note that it
+# printed none.
 run_why() {
-  local w
-  w="$(grep -E 'FATAL|ERROR' "$1" 2>/dev/null | tail -n 1)"
-  [ -n "$w" ] || w="$(grep -v '^[[:space:]]*$' "$1" 2>/dev/null | tail -n 1)"
+  local w body
+  body="$(grep -vE "Action failed with status [0-9]+|FATAL Command '.*' failed at line [0-9]+ with status [0-9]+" "$1" 2>/dev/null)"
+  w="$(grep -m 1 'FATAL' <<<"$body")"
+  [ -n "$w" ] || w="$(grep -m 1 'ERROR' <<<"$body")"
+  [ -n "$w" ] || w="$(grep -v '^[[:space:]]*$' <<<"$body" | tail -n 1)"
   printf '%s\n' "${w:-the run printed nothing}" | cut -c1-400
 }
 

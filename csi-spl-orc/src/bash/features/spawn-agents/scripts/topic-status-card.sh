@@ -61,8 +61,19 @@
 # src/bash/scripts/topic-status-card-cron.sh, SPL-2117), installed by
 # do_install_box_crons.
 #
-# Usage: topic-status-card.sh [--once | --print]
+# One topic (--print --topic <uuid>, SPL-6835): the card of that one topic,
+# whatever its age, to stdout, no hub write; it adds one "open forms" row (the
+# topic's agent polls no person answered yet, read as the desk's poll answer
+# check reads them: a person's post "Poll: <poll msg id>" + "Answer: <keys>")
+# and a "Waits" line with the four counts the dispatcher answers an owner's
+# status ask from (runbook-dispatcher.md section 3): open issues, live lanes,
+# queued asks, open forms. "resolved" only when all four are 0. On 11-29 the
+# holder told 14 topics "resolved" by hand from the issues, the lane map and
+# the polls; 5 still had spawn asks in line, and it posted 21 corrections.
+#
+# Usage: topic-status-card.sh [--once | --print [--topic <uuid>]]
 #   --once   one tick (default)       --print  the cards to stdout, no hub write
+#   --topic  with --print only: that one topic, with its open forms
 # Env: SPOOL_ROOT, CARD_STATE_DIR (default <spool root>/topic-status-card),
 #   CARD_WINDOW_H (default 24), CARD_GIT_DIR (default this repo), CARD_FETCH
 #   (default 1: git fetch origin master first), CARD_CLOSED_MAX (default 10:
@@ -71,7 +82,9 @@
 #   Each source is a command, replaceable (tests): CARD_LEASE_CMD,
 #   CARD_ISSUES_CMD, CARD_LANES_CMD, CARD_QUEUE_CMD, CARD_ASKS_CMD, CARD_LAG_CMD (args: ENV
 #   SHA), CARD_POST_CMD (args: TOPIC BODY_FILE), CARD_EDIT_CMD (args: MSG
-#   BODY_FILE); post and edit run with DESK_AGENT set to the card's author.
+#   BODY_FILE), CARD_TAIL_CMD (args: TOPIC; the topic's hub-tail NDJSON,
+#   default topic-text.sh --ndjson); post and edit run with DESK_AGENT set to
+#   the card's author.
 # Exit: 0 ran, or nothing to do on this box; 1 a source or the hub failed
 # (the next tick retries); 64 usage.
 set -uo pipefail
@@ -130,6 +143,60 @@ card_queue() {
 card_asks() {
   if [ -n "${CARD_ASKS_CMD:-}" ]; then $CARD_ASKS_CMD; return; fi
   _card_run "SPOOL_ROOT=$SPOOL_ROOT" ASKS_ALL=1 ASKS_FORMAT=json do_spl_asks_open | grep '^{' | tail -1
+}
+
+# card_tail TOPIC -> the topic's hub-tail NDJSON (every post), or 1.
+card_tail() {
+  if [ -n "${CARD_TAIL_CMD:-}" ]; then $CARD_TAIL_CMD "$1"; return; fi
+  bash "$_here/topic-text.sh" --spool-root "$SPOOL_ROOT" --ndjson "$1" 2>/dev/null </dev/null
+}
+
+# card_open_forms TOPIC -> the count of the topic's agent polls (a post with a
+# ```poll fence, from no person) that no person answered: no person's post
+# opens with "Poll: <its msg id>" and holds an "Answer:" line (the format and
+# the reading of _spl_poll_ack_scan / _spl_poll_ack_topic in
+# spl-desk-poll-ack.func.sh). 1 when the topic cannot be read.
+card_open_forms() {
+  local nd
+  nd="$(card_tail "$1")" || return 1
+  nd="$(grep '^{' <<<"$nd")" || return 1
+  jq -s -e 'def person: (.from // "" | tostring | test("^(HUM|RSP|GST)-"));
+    [.[] | select(person) | (.body // "" | tostring | split("\n")) as $l
+      | select(any($l[1:][]; test("^Answer(\\s+[0-9]+)?:\\s+[A-Za-z0-9,]+")))
+      | ($l[0] | capture("^Poll:\\s*(?<p>[0-9a-f-]{36})\\s*$")? | .p)] as $ans
+    | [.[] | select((person | not) and (.body // "" | tostring | contains("```poll"))) | .msg_id // empty]
+    | unique | map(select(. as $i | $ans | index($i) | not)) | length' <<<"$nd" 2>/dev/null
+}
+
+# card_waits TOPIC BODY -> "<open issues> <live lanes> <queued asks>" of the
+# card BODY of TOPIC: issues not done or diss, the distinct lanes the card
+# shows live, the spawn asks not closed plus the queue rows of no such ask.
+card_waits() {
+  local iss lanes asks ids extra
+  iss="$(jq --arg t "$1" '[.[] | select(.topic == $t and (.status | IN("done", "diss") | not))] | length' <<<"$CARD_ROWS")"
+  lanes="$(grep -oE '[A-Za-z0-9-]+@[a-z0-9-]+ \(live\)' <<<"$2" | sort -u | grep -c .)"
+  asks="$(jq --arg t "$1" '[.[] | select(.discussion == $t and (.state | IN("done", "declined", "dead") | not))] | length' <<<"$CARD_ASKS")"
+  ids="$(jq -c --arg t "$1" '[.[] | select(.discussion == $t) | .ask_id]' <<<"$CARD_ASKS")"
+  extra="$(jq --arg t "$1" --argjson ids "$ids" '[.queue[]? | select((.ask_id // "") as $i | $ids | index($i) | not)
+    | select((.topic // "") as $q | $q != "" and ($t | startswith($q[0:8])))] | length' <<<"$CARD_QUEUE")"
+  printf '%s %s %s' "$iss" "$lanes" "$(( asks + extra ))"
+}
+
+# card_topic_print TOPIC: the card of TOPIC, its open forms row and its Waits
+# line (SPL-6835), to stdout; nothing is written to the hub.
+card_topic_print() {
+  local body forms iss lanes asks
+  body="$(card_body "$1")"
+  forms="$(card_open_forms "$1")" || forms='?'
+  read -r iss lanes asks <<<"$(card_waits "$1" "$body")"
+  printf '## %s\n%s\n' "$1" "$body"
+  printf '| - | open forms: polls no person answered | %s | - | - | - | - | - |\n' "$forms"
+  printf '\n**Waits**: %s open issues, %s live lanes, %s queued asks, %s open forms.\n' "$iss" "$lanes" "$asks" "$forms"
+  if [ "$iss$lanes$asks$forms" = 0000 ]; then
+    printf 'Nothing waits here: it may be called resolved.\n'
+  else
+    printf 'Not resolved: never tell the owner "resolved" or "nothing waits on you" for this topic.\n'
+  fi
 }
 
 # card_served ENV SHA -> yes (every component current), pending, lagging or ?.
@@ -347,6 +414,8 @@ card_sources() {
     | {ask_id, discussion, state, summary: (.summary // ""), reason: (.reason // ""), position, queue_len,
        enqueued_at: (.enqueued_at // ""), created_at: (.created_at // ""), updated_at: (.updated_at // "")}]' <<<"$CARD_ASKS")"
   asked="$(card_ask_topics "$issues")"
+  # --topic: that one topic, whatever its age (SPL-6835)
+  [ -n "${CARD_ONLY:-}" ] && asked="[\"$CARD_ONLY\"]"
   CARD_ROWS="$(card_rows "$issues" "$asked")"
   CARD_TOPICS="$(jq -r --argjson a "$asked" '[.[].topic] + $a | unique | .[]' <<<"$CARD_ROWS")"
 }
@@ -406,7 +475,12 @@ card_done_sync() {
 
 card_main() {
   local mode="${1:---once}" holder topic rc=0 body
-  case "$mode" in --once|--print) ;; *) echo "usage: topic-status-card.sh [--once | --print]" >&2; return 64 ;; esac
+  CARD_ONLY=""
+  if [ "$#" -gt 1 ]; then
+    [ "$mode" = --print ] && [ "$2" = --topic ] && [ "$#" = 3 ] && [[ "$3" =~ $CARD_UUID ]] || mode=bad
+    CARD_ONLY="${3:-}"
+  fi
+  case "$mode" in --once|--print) ;; *) echo "usage: topic-status-card.sh [--once | --print [--topic <uuid>]]" >&2; return 64 ;; esac
   [[ "${CARD_WINDOW_H:-24}" =~ ^[1-9][0-9]*$ ]] || { echo "topic-status-card.sh: CARD_WINDOW_H must be a whole number of hours" >&2; return 64; }
   holder="$(card_lease_holder | awk 'NF { print $1; exit }')"
   [[ "$holder" == *@* ]] || { say "WARN no dispatch lease holder read; nothing done"; return 1; }
@@ -422,6 +496,9 @@ card_main() {
     timeout 60 git -C "$CARD_GIT" fetch -q origin master 2>/dev/null || say "WARN git fetch failed; landed shas as of the last fetch"
   fi
   card_sources || return 1
+  if [ -n "$CARD_ONLY" ]; then
+    card_topic_print "$CARD_ONLY"; card_done_sync "$CARD_ONLY" --print; return 0
+  fi
   for topic in $CARD_TOPICS; do
     [[ "$topic" =~ $CARD_UUID ]] || continue
     [ -e "$CARD_DIR/$topic.dm" ] && continue

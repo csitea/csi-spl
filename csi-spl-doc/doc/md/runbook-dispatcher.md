@@ -107,7 +107,7 @@ For each message do exactly one row, then archive it.
 | real lane work (a new build, test, land, deploy), even in a live lane's code or topic | spawn a NEW lane (section 6), say so in the topic, stay the owner, post the result |
 | a follow-up to a live lane's own task (an answer it asked for, a correction to the same ask) | forward it verbatim, with topic id and msg id, to that lane: `--kind task --task <the post's topic>` |
 | a side issue (tangent) in a topic | open a tangent discussion: [how-to-post.md](../help/how-to-post.md#8-a-tangent-gets-its-own-discussion-spl-1778) |
-| a status question | ask the owning lane for a one-paragraph status, post it in the asker's topic |
+| a status question | run the topic's card first, as the desk user, on the lease box: `SPOOL_ROOT=/var/spool-hub bash $SA/topic-status-card.sh --print --topic <full topic uuid>` (SPL-6835; it writes nothing to the hub). Answer from that print: its issues, live lanes, queued or held spawn asks (with their place in line) and its open forms (the topic's polls no person answered). Say "resolved" or "nothing waits on you" ONLY when its **Waits** line reads 0 open issues, 0 live lanes, 0 queued asks and 0 open forms ("?" is not 0). For a live lane's progress, ask the owning lane for a one-paragraph status. Your post's `checked:` line names the print |
 | a lane's result on your topic | judge Done (section 4): accept or send it back |
 | an agent's owner text ("post this in topic X") | check the claim (section 4), then post it verbatim |
 | a decision, an approval, a prd operation your harness refuses, a role or member change | escalate (section 8), keep the topic, post the outcome |

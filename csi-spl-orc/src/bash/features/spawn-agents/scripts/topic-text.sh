@@ -6,6 +6,12 @@
 # text the lane cannot see.
 #
 #   topic-text.sh [--spool-root <dir>] <brief file>
+#   topic-text.sh [--spool-root <dir>] --ndjson <topic uuid>
+#
+# --ndjson (SPL-6835): the topic's hub-tail NDJSON, every post, through the
+# same desk lookup (the fleet tenant first, then every other seated one);
+# exit 1 when no desk on this box returns a post of it. The status card's
+# --print --topic reads a topic's open forms with it.
 #
 # stdout: nothing when the brief names no topic link
 # (https://<host>/t/<uuid>); else the section: per topic, its human posts
@@ -31,22 +37,27 @@
 # <uuid>`, prints hub-tail NDJSON, non-zero = this desk cannot read it.
 set -uo pipefail
 
-ROOT="${SPOOL_ROOT:-/var/spool-hub}" BRIEF=""
+ROOT="${SPOOL_ROOT:-/var/spool-hub}" BRIEF="" NDJSON=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --spool-root) [ "$#" -ge 2 ] || exit 2; ROOT="$2"; shift 2 ;;
+    --ndjson) [ "$#" -ge 2 ] || exit 2; NDJSON="$2"; shift 2 ;;
     *) [ -z "$BRIEF" ] || exit 2; BRIEF="$1"; shift ;;
   esac
 done
+UUID='[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
+if [ -n "$NDJSON" ]; then
+  [ -z "$BRIEF" ] && [[ "$NDJSON" =~ ^${UUID}$ ]] || exit 2
+else
 [ -n "$BRIEF" ] || exit 2
 [ -r "$BRIEF" ] || exit 0
 
-UUID='[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
 MAXT="${TOPIC_TEXT_MAX_TOPICS:-3}" MAXP="${TOPIC_TEXT_MAX_POSTS:-20}" MAXB="${TOPIC_TEXT_MAX_BYTES:-6144}"
 # "<host> <uuid>" per linked topic, first mention first, each uuid once.
 mapfile -t LINKS < <(grep -oE "https?://[A-Za-z0-9.-]+/t/${UUID}" "$BRIEF" 2>/dev/null |
   sed -E 's#^https?://([^/]+)/t/#\1 #' | awk '!seen[$2]++')
 [ "${#LINKS[@]}" -gt 0 ] || exit 0
+fi
 
 _here="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 # shellcheck source=../lib/spool-env.inc.sh
@@ -143,6 +154,15 @@ if len(kept) < total:
     print()
 ' "$1" "$2" "$MAXP" "$MAXB"
 }
+
+if [ -n "$NDJSON" ]; then
+  while IFS= read -r t; do
+    if out="$(desk_read "$t" "$NDJSON" 2>/dev/null)" && grep -q '^{' <<<"$out"; then
+      grep '^{' <<<"$out"; exit 0
+    fi
+  done < <(tenants_for -)
+  exit 1
+fi
 
 echo
 echo "## Topic text (added by the launcher)"

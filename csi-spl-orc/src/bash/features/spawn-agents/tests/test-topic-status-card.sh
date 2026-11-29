@@ -303,5 +303,59 @@ CARD_LAG_CMD="$B/lagp" tick >/dev/null
 eq "refused result: posted once on the retry" 1 "$(wc -l <"$T_TMP/results.tsv" | tr -d ' ')"
 has "not served yet: the line says not yet" "live on dev: not yet (pending), prd: not yet (pending)." "$(cat "$T_TMP/last-result.md")"
 
+# 14. SPL-6835, the replay of t1 topic 7132e969 (11-29): the holder told the
+#   owner "everything here is resolved" while 3 spawn asks were in line, and
+#   12 topics had forms the owner had not answered. --print --topic prints
+#   the card of ONE topic whatever its age: its issues (0 open: one done, out
+#   of the window), its queued ask with its place in line, an "open forms"
+#   row (one poll unanswered, one answered) and the Waits line; it never
+#   calls the hub's post or edit. Red control: the same topic with the queue
+#   read empty prints "0 queued".
+export CARD_STATE_DIR="$T_TMP/state14"; : >"$L"; : >"$T_TMP/results.tsv"
+T6=66666666-0000-4000-8000-666666666666
+P1=aaaaaaaa-0000-4000-8000-000000000001; P2=aaaaaaaa-0000-4000-8000-000000000002
+printf '{"result":{"default_discussion":"%s","issues":[%s]}}\n' "$DEF" \
+  "$(issue SPL-31 'done' "$T6" 2026-10-01T03:00:00Z 'Lane brief: old and done')" >"$T_TMP/src/issues.json"
+printf '{"lanes":[]}\n' >"$T_TMP/src/lanes.json"
+printf '{"asks":[%s]}\n' "$(ask bbbbbbbb-5555-4555-8555-555555555555 "$T6" queued 2026-10-13T03:00:00Z '' 1)" >"$T_TMP/src/asks.json"
+printf '{"queue":[]}\n' >"$T_TMP/src/queue.json"
+{
+  printf '{"msg_id":"%s","from":"c-002@pc","to":"HUM-10","ts":"2026-10-13T03:00:00Z","body":"Pick one:\\n```poll\\nGo?\\n(A) yes\\n(B) no\\n```"}\n' "$P1"
+  printf '{"msg_id":"%s","from":"c-002@pc","to":"HUM-10","ts":"2026-10-13T03:01:00Z","body":"```poll\\nShip?\\n(A) yes\\n(B) no\\n```"}\n' "$P2"
+  printf '{"msg_id":"cccccccc-0000-4000-8000-000000000001","from":"HUM-10","ts":"2026-10-13T04:00:00Z","body":"Poll: %s\\nAnswer: A — yes"}\n' "$P2"
+  printf '{"msg_id":"cccccccc-0000-4000-8000-000000000002","from":"HUM-10","ts":"2026-10-13T04:01:00Z","body":"Poll: %s\\nno Answer line, only words"}\n' "$P1"
+} >"$T_TMP/src/tail.ndjson"
+printf '#!/usr/bin/env bash\necho "tail $1" >>"$CARD_T_DIR/tail.log"; cat "$CARD_T_DIR/src/tail.ndjson"\n' >"$B/tail"; chmod +x "$B/tail"
+export CARD_TAIL_CMD="$B/tail"
+out="$(tick --print --topic "$T6")"; rc=$?
+eq "one topic: exits 0" 0 "$rc"
+has "one topic: its card, whatever its age" "## $T6" "$out"
+has "one topic: the old done issue" "| SPL-31 | Lane brief: old and done | done |" "$out"
+has "one topic: the queued ask, its place in line" "| - | carry over: row 11 | queued | - | 1/2 |" "$out"
+has "one topic: the open forms row (one of two polls unanswered)" "| - | open forms: polls no person answered | 1 |" "$out"
+has "one topic: the Waits line" "**Waits**: 0 open issues, 0 live lanes, 1 queued asks, 1 open forms." "$out"
+has "one topic: not resolved" "Not resolved" "$out"
+hasnt "one topic: no other topic printed" "## $T1" "$out"
+eq "one topic: the topic read once" "tail $T6" "$(cat "$T_TMP/tail.log")"
+eq "one topic: no hub post or edit" 0 "$(calls)"
+eq "one topic: no result post" 0 "$(wc -l <"$T_TMP/results.tsv" | tr -d ' ')"
+printf '#!/usr/bin/env bash\necho "{\\"asks\\":[]}"\n' >"$B/noasks"; chmod +x "$B/noasks"
+out="$(CARD_ASKS_CMD="$B/noasks" tick --print --topic "$T6")"
+has "red control: no queue read, 0 queued" "0 queued" "$out"
+hasnt "red control: no queued row" "| queued |" "$out"
+printf '{"queue":[{"position":3,"queue_len":4,"state":"queued","topic":"66666666","summary":"Lane brief: in line only"}]}\n' >"$T_TMP/src/queue.json"
+has "one topic: a queue row of no ask counts too" "1 queued asks" "$(CARD_ASKS_CMD="$B/noasks" tick --print --topic "$T6")"
+printf '{"queue":[]}\n' >"$T_TMP/src/queue.json"
+grep -v "^{\"msg_id\":\"$P1" "$T_TMP/src/tail.ndjson" >"$T_TMP/src/t.tmp" && mv "$T_TMP/src/t.tmp" "$T_TMP/src/tail.ndjson"
+out="$(CARD_ASKS_CMD="$B/noasks" tick --print --topic "$T6")"
+has "all four 0: Waits line" "**Waits**: 0 open issues, 0 live lanes, 0 queued asks, 0 open forms." "$out"
+has "all four 0: it may be called resolved" "Nothing waits here: it may be called resolved." "$out"
+out="$(CARD_TAIL_CMD=false CARD_ASKS_CMD="$B/noasks" tick --print --topic "$T6")"
+has "topic unreadable: forms unknown" "0 queued asks, ? open forms." "$out"
+has "topic unreadable: never resolved" "Not resolved" "$out"
+unset CARD_TAIL_CMD
+eq "--topic needs --print" 64 "$(bash "$R" --once --topic "$T6" >/dev/null 2>&1; echo $?)"
+eq "--topic needs a uuid" 64 "$(bash "$R" --print --topic 7132e969 >/dev/null 2>&1; echo $?)"
+
 eq "usage is refused" 64 "$(bash "$R" --bogus >/dev/null 2>&1; echo $?)"
 t_done

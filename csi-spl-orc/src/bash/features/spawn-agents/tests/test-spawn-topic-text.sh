@@ -78,6 +78,17 @@ out="$(TOPIC_TEXT_READ_CMD='' SPOOL_FLEET_STATE_ROOT="$T_TMP/nostate" bash "$TT"
 eq "1. no desk seated at all: exit 0" 0 "$rc"
 has "1. no desk seated at all: one line says so" "Topic $U1: no desk on this box returned a post of it" "$out"
 
+# --- 1b. --ndjson (SPL-6835): every post of one topic, for the status card --
+out="$(bash "$TT" --spool-root "$SPOOL_ROOT" --ndjson "$U1")"; rc=$?
+eq "1b. --ndjson: exit 0" 0 "$rc"
+eq "1b. --ndjson: every post, agents' too, as NDJSON" 3 "$(grep -c '^{' <<<"$out")"
+has "1b. --ndjson: read through the workspace that holds it" "an agent reply, not quoted" "$out"
+out="$(bash "$TT" --spool-root "$SPOOL_ROOT" --ndjson 99999999-2222-4333-8444-555555555555)"; rc=$?
+eq "1b. --ndjson, no desk returns a post: exit 1" 1 "$rc"
+eq "1b. --ndjson, no desk returns a post: nothing printed" "" "$out"
+eq "1b. --ndjson needs a uuid" 2 "$(bash "$TT" --ndjson 7132e969 >/dev/null 2>&1; echo $?)"
+eq "1b. --ndjson and a brief: usage" 2 "$(bash "$TT" --ndjson "$U1" "$T_TMP/one.md" >/dev/null 2>&1; echo $?)"
+
 # --- 2. the launcher's brief step ---------------------------------------------
 # step CORE_FILE BRIEF ID [ENV=VAL ...] -> "BRIEF_READ=<path>", then the copy.
 step() {

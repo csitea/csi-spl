@@ -58,7 +58,7 @@ func (s *Server) queuedLanes(ctx context.Context, op, fleet string) ([]queuedLan
 		at := cmp.Or(a.EnqueuedAt, a.CreatedAt)
 		vendor, _, _ := strings.Cut(a.Placement, ":")
 		out = append(out, queuedLane{topic: topic, row: fleetLaneViewJSON{Vendor: vendor, Scope: a.Summary,
-			TopicID: topic, Issues: []fleetLaneIssueJSON{}, UpdatedAt: at.UTC().Format(time.RFC3339),
+			TopicID: topic, prioTopic: topic, Issues: []fleetLaneIssueJSON{}, UpdatedAt: at.UTC().Format(time.RFC3339),
 			AgeS: int64(now.Sub(at).Seconds()), State: laneStateQueued, Wait: a.Reason}})
 	}
 	return out, nil

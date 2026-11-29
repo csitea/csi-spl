@@ -220,16 +220,43 @@ func TestWorkspaceLanesPrio(t *testing.T) {
 	}
 }
 
-// C62: the prio rides the one issue read: each GET of either route makes
-// exactly one FleetLaneIssues call, for 2 lanes and for 12, never one per
-// row. RED CONTROL: a per-row read (the call moved into the row loop)
-// counts 2 and 12.
+// C61d: the prio is one per lane for the whole instance (owner HUM-10, t1
+// af921177, msg 767fa777: "the priority should be global for the WHOLE
+// cloud instance , not a particular workspace !!!"): an operator lane on
+// w1's topic, w1's prio-2 issue linking it and its own operator key at
+// prio 4, sends 2 on the operator route and on w1's; the same lane with no
+// own key sends 2 on both too. RED CONTROL (7d83cf863, the prio read in
+// the reader's workspace only): c-651 sent 4 on the operator route and 2
+// on w1's, c-652 3 owner_default and 2.
+func TestLanesPrioInstanceWide(t *testing.T) {
+	r := newWSLanesRig(t)
+	now := time.Now()
+	issueWithPrio(t, r.e, r.w1, r.w1Admin, "w1 two", r.t1, 2)
+	ko := issueWithPrio(t, r.e, r.op, r.admin, "op four", store.IssueDiscussionDefault(r.op), 4)
+	laneAt(t, r.fleetTokensRig, "c-651", r.opBox.id, r.t1, ko, now.Add(-time.Minute))
+	laneAt(t, r.fleetTokensRig, "c-652", r.opBox.id, r.t1, "", now.Add(-2*time.Minute))
+	for _, g := range []struct{ tid, path, hum string }{{r.op, fleetLanesPath, r.admin}, {r.w1, workspaceLanesPath, r.w1Admin}} {
+		ls := prioLanes(t, r.e, r.ws, g.tid, g.path, g.hum)
+		for _, a := range []string{"c-651", "c-652"} {
+			if p, _ := prioOf(t, ls, a); p != 2 || ls[a].Source != "issue" {
+				t.Errorf("C61d %s %s: prio %d %q, want 2 issue on every route", g.path, a, p, ls[a].Source)
+			}
+		}
+	}
+}
+
+// C62: the prio never reads per row: each GET of either route makes the
+// same number of FleetLaneIssues calls for 2 lanes as for 12 (the view's
+// one read, then one per workspace for the instance prio, C61d). RED
+// CONTROL: a per-row read (the call moved into the row loop) counts 10
+// more for 12 lanes.
 func TestLanesPrioOneIssueRead(t *testing.T) {
 	reads := &laneIssueReads{}
 	r := newWSLanesRig(t, countLaneIssueReads(reads))
 	issueWithPrio(t, r.e, r.op, r.admin, "op", store.IssueDiscussionDefault(r.op), 2)
 	issueWithPrio(t, r.e, r.w1, r.w1Admin, "w1", r.t1, 2)
 	now := time.Now()
+	first := map[string]int64{}
 	for _, n := range []int{2, 12} {
 		for i := 0; i < n; i++ {
 			laneAt(t, r.fleetTokensRig, fmt.Sprintf("c-%03d", 640+i), r.opBox.id, r.t1, "SPL-1", now.Add(-time.Duration(i+1)*time.Second))
@@ -239,8 +266,12 @@ func TestLanesPrioOneIssueRead(t *testing.T) {
 			if ls := prioLanes(t, r.e, r.ws, g.tid, g.path, g.hum); len(ls) < n {
 				t.Fatalf("%s: %d lanes, want %d", g.path, len(ls), n)
 			}
-			if got := reads.n.Load(); got != 1 {
-				t.Errorf("C62 %s with %d lanes: %d issue reads, want 1", g.path, n, got)
+			got := reads.n.Load()
+			if _, seen := first[g.path]; !seen {
+				first[g.path] = got
+			}
+			if got < 1 || got != first[g.path] {
+				t.Errorf("C62 %s with %d lanes: %d issue reads, want %d as for 2 lanes", g.path, n, got, first[g.path])
 			}
 		}
 	}

@@ -130,7 +130,9 @@ func (s *Server) otherWorkspacesOwnLanes(ctx context.Context, op, fleet string,
 	for _, n := range owns {
 		rows := []fleetLaneViewJSON{}
 		for _, l := range n.own.lanes { // newest write first, then the announced agents
-			rows = append(rows, fleetLaneRow(l, burn))
+			v := fleetLaneRow(l, burn)
+			v.prioHome = n.w.ID
+			rows = append(rows, v)
 		}
 		for _, a := range n.own.roster {
 			if k := a.AgentID + "@" + a.AgentBox; !shown[k] {

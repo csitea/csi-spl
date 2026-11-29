@@ -82,6 +82,7 @@ func (s *Server) workspaceLanesView(ctx context.Context, tenant, fleet, reader s
 	}
 	out := fleetLanesViewJSON{AsOf: s.o.Now().UTC().Format(time.RFC3339), Fleet: fleet, Lanes: []fleetLaneViewJSON{}}
 	onTopic, queued, burn := []store.FleetLane{}, []queuedLane{}, map[[2]string]store.FleetTokenBucket{}
+	onTopicKeys := []string{} // the own keys left out, for the instance prio only
 	if op != "" {
 		var active []store.FleetLane
 		if out, active, burn, err = s.activeFleetLanes(ctx, op, fleet); err != nil {
@@ -94,6 +95,7 @@ func (s *Server) workspaceLanesView(ctx context.Context, tenant, fleet, reader s
 		// operator issues, and the same number in tenant is another issue).
 		for _, l := range active {
 			if l.Topic != "" {
+				onTopicKeys = append(onTopicKeys, l.IssueKey)
 				l.IssueKey, l.OriginIssue = "", ""
 				onTopic = append(onTopic, l)
 			}
@@ -122,8 +124,9 @@ func (s *Server) workspaceLanesView(ctx context.Context, tenant, fleet, reader s
 		v.Issues = laneIssues("", prefix, true, byTopic[v.TopicID], status)
 		out.Lanes = append(out.Lanes, v)
 	}
-	for _, l := range onTopic { // ListFleetLanes order: newest write first
+	for i, l := range onTopic { // ListFleetLanes order: newest write first
 		v := fleetLaneRow(l, burn)
+		v.prioKey, v.prioHome = onTopicKeys[i], op
 		v.AgentBox, v.TopicID = "", l.Topic
 		keep(v)
 	}
@@ -135,7 +138,7 @@ func (s *Server) workspaceLanesView(ctx context.Context, tenant, fleet, reader s
 		}
 		v.Issues = laneIssues(l.IssueKey, prefix, mine, byTopic[l.Topic], status)
 		v.OriginIssue = laneOriginIssue(l.OriginIssue, prefix, status)
-		v.Workspace, v.WorkspaceName = tenant, wsName
+		v.Workspace, v.WorkspaceName, v.prioHome = tenant, wsName, tenant
 		out.Lanes = append(out.Lanes, v)
 	}
 	for _, v := range own.roster { // 3.17: an announced agent with no lane row
@@ -145,6 +148,5 @@ func (s *Server) workspaceLanesView(ctx context.Context, tenant, fleet, reader s
 	for _, q := range queued { // the queue's order, after the lanes
 		keep(q.row)
 	}
-	lanesPrio(out.Lanes)
-	return out, nil
+	return out, s.lanesInstancePrio(ctx, out.Lanes)
 }

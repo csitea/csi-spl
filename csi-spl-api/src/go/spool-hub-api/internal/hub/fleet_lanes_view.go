@@ -78,6 +78,9 @@ type fleetLaneViewJSON struct {
 	// SPL-4421: the topic's channel, set only where the title is (same
 	// door); "" for a DM, another workspace's topic or a withheld title
 	TopicChannel string `json:"topic_channel"`
+	// what lanesInstancePrio reads, never sent: the lane's topic, its own
+	// key and the workspace whose issues that key numbers (its lane row's)
+	prioTopic, prioKey, prioHome string
 }
 
 type fleetLanesViewJSON struct {
@@ -156,6 +159,7 @@ func (s *Server) fleetLanesView(ctx context.Context, tenant, fleet, reader strin
 		}
 		v.Issues = laneIssues(l.IssueKey, prefix, mine, byTopic[l.Topic], status)
 		v.OriginIssue = laneOriginIssue(l.OriginIssue, prefix, status)
+		v.prioHome = tenant
 		place(&v, l.Topic)
 		out.Lanes = append(out.Lanes, v)
 	}
@@ -173,8 +177,7 @@ func (s *Server) fleetLanesView(ctx context.Context, tenant, fleet, reader strin
 		place(&v, q.topic)
 		out.Lanes = append(out.Lanes, v)
 	}
-	lanesPrio(out.Lanes)
-	return out, nil
+	return out, s.lanesInstancePrio(ctx, out.Lanes)
 }
 
 // activeFleetLanes is the answer's head (as_of, fleet, no lanes yet), the
@@ -221,7 +224,7 @@ func (s *Server) activeLanesBurnt(ctx context.Context, tenant, fleet string, bur
 // fleetLaneRow is one active lane's row before its links: no title, no issues.
 func fleetLaneRow(l store.FleetLane, burn map[[2]string]store.FleetTokenBucket) fleetLaneViewJSON {
 	v := fleetLaneViewJSON{AgentID: l.AgentID, AgentBox: l.AgentBox, Vendor: agentid.Kind(l.AgentID), Scope: l.Scope,
-		State: "live", TopicID: l.Topic, Issues: []fleetLaneIssueJSON{}, UpdatedAt: l.UpdatedAt.UTC().Format(time.RFC3339), AgeS: int64(l.Age.Seconds()), RoleSeat: laneIsRoleSeat(l)}
+		State: "live", TopicID: l.Topic, prioTopic: l.Topic, prioKey: l.IssueKey, Issues: []fleetLaneIssueJSON{}, UpdatedAt: l.UpdatedAt.UTC().Format(time.RFC3339), AgeS: int64(l.Age.Seconds()), RoleSeat: laneIsRoleSeat(l)}
 	if b, ok := burn[[2]string{l.AgentBox, l.AgentID}]; ok {
 		v.LastActive = b.Minute.UTC().Format(time.RFC3339)
 		if b.Vendor != "" {
@@ -360,12 +363,12 @@ const (
 // issues, not done or diss (archived ones are never read); else the owner's
 // default 3. The origin issue is where the lane came from, not its work, so
 // it does not count.
-func lanePrio(v fleetLaneViewJSON) (int, string) {
-	if v.RoleSeat || agentid.IsRoleSeat(v.AgentID) {
+func lanePrio(role bool, issues []store.FleetLaneIssue) (int, string) {
+	if role {
 		return lanePrioRoleSeat, lanePrioRole
 	}
 	best := 0
-	for _, i := range v.Issues {
+	for _, i := range issues {
 		live := i.Status != store.IssueDone && i.Status != store.IssueDiss
 		if live && i.Priority > 0 && (best == 0 || i.Priority < best) {
 			best = i.Priority
@@ -377,9 +380,84 @@ func lanePrio(v fleetLaneViewJSON) (int, string) {
 	return best, lanePrioIssue
 }
 
-// lanesPrio sets every row's prio and its source (lanePrio).
-func lanesPrio(ls []fleetLaneViewJSON) {
-	for i := range ls {
-		ls[i].Priority, ls[i].PrioritySource = lanePrio(ls[i])
+// lanesInstancePrio sets every row's prio and its source (lanePrio) for the
+// whole instance, not for the workspace that reads it (owner HUM-10, t1
+// af921177, msg 767fa777: "the priority should be global for the WHOLE
+// cloud instance , not a particular workspace !!!"): a lane's issues are
+// every live issue that links its topic, in any workspace, and its own key
+// in the workspace of its lane row, whoever reads and whatever the row
+// shows. So one lane has one prio on both routes and in every workspace's
+// view. One issue read per workspace, never one per row (C62).
+func (s *Server) lanesInstancePrio(ctx context.Context, ls []fleetLaneViewJSON) error {
+	topics, homes, keyOf, err := s.lanePrioRefs(ctx, ls)
+	if err != nil {
+		return err
 	}
+	wss := []string{}
+	if ws, listed := s.o.Store.(store.OperatorWorkspaces); listed && len(topics) > 0 {
+		all, err := ws.ListWorkspaces(ctx)
+		if err != nil {
+			return err
+		}
+		for _, w := range all {
+			if w.ArchivedAt.IsZero() {
+				wss = append(wss, w.ID)
+			}
+		}
+	}
+	for _, v := range ls { // a home with no workspace list, in row order
+		if _, ok := homes[v.prioHome]; ok && !slices.Contains(wss, v.prioHome) {
+			wss = append(wss, v.prioHome)
+		}
+	}
+	byTopic, status := map[string]map[string][]int{}, map[string]map[int]store.FleetLaneIssue{}
+	for _, w := range wss {
+		if byTopic[w], status[w], err = s.o.Store.FleetLaneIssues(ctx, w, topics, homes[w]); err != nil {
+			return err
+		}
+	}
+	for i, v := range ls {
+		issues := []store.FleetLaneIssue{}
+		for _, w := range wss {
+			for _, n := range byTopic[w][v.prioTopic] {
+				issues = append(issues, status[w][n])
+			}
+		}
+		if n, ok := keyOf[i]; ok {
+			issues = append(issues, status[v.prioHome][n])
+		}
+		ls[i].Priority, ls[i].PrioritySource = lanePrio(v.RoleSeat || agentid.IsRoleSeat(v.AgentID), issues)
+	}
+	return nil
+}
+
+// lanePrioRefs is what lanesInstancePrio reads: the rows' topics, each home
+// workspace's own key numbers, and each row's own key number (by row index),
+// a key of another prefix than its home's left out.
+func (s *Server) lanePrioRefs(ctx context.Context, ls []fleetLaneViewJSON) (
+	topics []string, homes map[string][]int, keyOf map[int]int, err error) {
+	topics, homes, keyOf = []string{}, map[string][]int{}, map[int]int{}
+	prefixes := map[string]string{}
+	is, hasIssues := s.o.Store.(store.Issues)
+	for i, v := range ls {
+		if v.prioTopic != "" && !slices.Contains(topics, v.prioTopic) {
+			topics = append(topics, v.prioTopic)
+		}
+		n, ok := store.ParseIssueRef(v.prioKey)
+		if !ok || !hasIssues || v.prioHome == "" {
+			continue
+		}
+		prefix, seen := prefixes[v.prioHome]
+		if !seen {
+			if prefix, err = is.IssuePrefix(ctx, v.prioHome); err != nil {
+				return
+			}
+			prefixes[v.prioHome] = prefix
+		}
+		if strings.EqualFold(v.prioKey, store.IssueKey(prefix, n)) {
+			keyOf[i] = n
+			homes[v.prioHome] = append(homes[v.prioHome], n)
+		}
+	}
+	return
 }

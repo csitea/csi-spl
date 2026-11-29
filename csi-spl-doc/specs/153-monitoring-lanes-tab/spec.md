@@ -2,9 +2,11 @@
 
 Addendum (2026-11-28, SPL-6750): section 3.14 "Every lane has a prio"
 (no row shows a dash any more: a role seat 1, else its live issues, else
-3; `priority_source` beside `priority`), cases C61, C61c, C63, C155. Owner
-HUM-10, t1 topic `af921177`, msgs `29c7b493`, `0618e746`, `62051f1a`,
-`0b61a92a`. Placed by the dispatch holder as one lane brief.
+3; `priority_source` beside `priority`), cases C61, C61c, C61d, C62, C63,
+C155. Owner HUM-10, t1 topic `af921177`, msgs `29c7b493`, `0618e746`,
+`62051f1a`, `0b61a92a`, and `767fa777` (one prio per lane for the whole
+instance, not per workspace). Placed by the dispatch holder as one lane
+brief.
 
 Addendum (2026-11-24, SPL-6383): section 3.30 (bulk Set priority, the
 second action of spec 186's select phase: action value `priority`, the
@@ -1098,9 +1100,22 @@ seat ... shows a dash") and "omitted when none":
      read), not `done`, not `diss`;
   3. else **3**, the owner's default: every lane whose issues are all
      archived, done or diss, a lane with no issue, a key of another prefix
-     only, a queued row whose topic is not the reader's.
+     only.
+- **One prio per lane for the whole instance**, never per workspace. The
+  owner, verbatim (HUM-10, t1 `af921177`, msg `767fa777`): "and the
+  priority should be global for the WHOLE cloud instance , not a
+  particular workspace !!!". A lane's issues for rule 2 are every live
+  issue that links its topic, in any workspace, and its own key in the
+  workspace of its lane row, whoever reads and whatever the row shows
+  (`lanesInstancePrio`, `hub/fleet_lanes_view.go`). So a lane reads the
+  same prio on both routes and in every workspace's view; another
+  workspace's lane in the operator view, or an operator lane in a
+  workspace's view, is no longer 3 for want of the reader's issues. The
+  `issues` column keeps 3.3's rule (only the reader's workspace's issues
+  are listed), so a row may show a prio from an issue it does not list.
 - `priority_source` beside it on every row of both routes: `role`,
-  `issue` or `owner_default`. Still one issue read per GET (C62).
+  `issue` or `owner_default`. No read per row: each GET makes the view's
+  one issue read, then one per workspace for the prio (C62).
 - The cell shows the number as before; with source `owner_default` its
   `title` says it is the owner's default 3 (key
   `monitoring.lanes.prio_owner_default`, every locale, checked with
@@ -1122,10 +1137,16 @@ Cases:
   ce035a6cc: 5, 0, 0 and 1, no source). **C61b** the workspace route sends the prio of
   the workspace's own issues on the topic. (`hub/lanes_prio_test.go`,
   memory and Postgres; red with the prio left out of `laneIssues`: every
-  value 0.)
-- **C62** each GET of either route makes one `FleetLaneIssues` call, for
-  2 lanes and for 12 (a counting store over memory and Postgres). Red
-  control: a planted per-row call counts 3 and 13.
+  value 0.) **C61d** (msg `767fa777`) an operator lane on w1's topic, w1's
+  prio-2 issue linking it and its own operator key at prio 4, sends 2
+  `issue` on the operator route and on w1's; the same lane with no own key
+  sends 2 on both (`TestLanesPrioInstanceWide`; red on `7d83cf863`, the
+  prio read in the reader's workspace only: 4 and 3 `owner_default` on the
+  operator route).
+- **C62** each GET of either route makes as many `FleetLaneIssues` calls
+  for 12 lanes as for 2 (the view's one read, then one per workspace for
+  the instance prio; a counting store over memory and Postgres). Red
+  control: a planted per-row call counts 10 more for 12 lanes.
 - **C63** the Prio column is 3rd, its cells read 2, 1, dash, dash on the
   mock fleet's `topics` answer; a name click sorts prio 1 first and no
   prio last, a second click descending, a third the hub order; no sideways

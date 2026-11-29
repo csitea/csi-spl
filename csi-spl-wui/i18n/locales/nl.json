@@ -2169,7 +2169,7 @@
     "split_rule_backup": "De back-up moet verschillen van de hoofdleverancier",
     "split_rule_secret": "Alleen Claude, Grok of Mistral",
     "models_title": "Standaardmodel per leverancier en taaksoort",
-    "models_hint": "Het model waarmee een nieuwe agent start; een geroteerde of herstarte agent neemt het ook. Een lege soort neemt het model ‘Alle soorten’ van de leverancier; een lege ‘Alle soorten’ neemt de configuratie van de machine, anders de eigen standaard van de CLI. Kies een model dat een machine uit de CLI las, of typ er een.",
+    "models_hint": "Het model waarmee een nieuwe agent start; een geroteerde of herstarte agent neemt het ook. Een lege soort neemt het model ‘Alle soorten’ van de leverancier; een lege ‘Alle soorten’ neemt de configuratie van de machine, anders de eigen standaard van de CLI.",
     "models_kind_all": "Alle soorten",
     "models_cli_default": "CLI-standaard",
     "models_reading": "{vendor}: modellen gelezen op {at} op {box}, CLI {cli}",

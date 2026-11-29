@@ -2169,7 +2169,7 @@
     "split_rule_backup": "Yedek asıldan farklı olmalıdır",
     "split_rule_secret": "Sadece Claude, Grok veya Mistral",
     "models_title": "Satıcıya ve görev türüne göre varsayılan model",
-    "models_hint": "Yeni bir ajanın başladığı model; döndürülen veya yeniden başlatılan bir ajan da onu alır. Boş bir tür, satıcının “Tüm türler” modelini alır; boş “Tüm türler” makinenin yapılandırmasını, yoksa CLI'nin kendi varsayılanını alır. Bir makinenin CLI'den okuduğu bir modeli seçin veya bir model yazın.",
+    "models_hint": "Yeni bir ajanın başladığı model; döndürülen veya yeniden başlatılan bir ajan da onu alır. Boş bir tür, satıcının “Tüm türler” modelini alır; boş “Tüm türler” makinenin yapılandırmasını, yoksa CLI'nin kendi varsayılanını alır.",
     "models_kind_all": "Tüm türler",
     "models_cli_default": "CLI varsayılanı",
     "models_reading": "{vendor}: modeller {at} tarihinde {box} üzerinde okundu, CLI {cli}",

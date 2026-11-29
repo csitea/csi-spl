@@ -2169,7 +2169,7 @@
     "split_rule_backup": "El respaldo debe diferir del principal",
     "split_rule_secret": "Solo Claude, Grok o Mistral",
     "models_title": "Modelo predeterminado por proveedor y tipo de tarea",
-    "models_hint": "El modelo con el que arranca un agente nuevo; un agente rotado o reiniciado también lo toma. Un tipo vacío toma el modelo «Todos los tipos» del proveedor; «Todos los tipos» vacío toma la configuración de la máquina o, si no, el valor predeterminado de la CLI. Elija un modelo que una máquina leyó de la CLI o escriba uno.",
+    "models_hint": "El modelo con el que arranca un agente nuevo; un agente rotado o reiniciado también lo toma. Un tipo vacío toma el modelo «Todos los tipos» del proveedor; «Todos los tipos» vacío toma la configuración de la máquina o, si no, el valor predeterminado de la CLI.",
     "models_kind_all": "Todos los tipos",
     "models_cli_default": "Predeterminado de la CLI",
     "models_reading": "{vendor}: modelos leídos el {at} en {box}, CLI {cli}",

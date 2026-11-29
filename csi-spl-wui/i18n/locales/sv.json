@@ -2169,7 +2169,7 @@
     "split_rule_backup": "Reserven måste skilja sig från den huvudsakliga",
     "split_rule_secret": "Endast Claude, Grok eller Mistral",
     "models_title": "Standardmodell per leverantör och uppgiftstyp",
-    "models_hint": "Modellen som en ny agent startar med; en roterad eller omstartad agent tar den också. En tom typ tar leverantörens modell ”Alla typer”; en tom ”Alla typer” tar maskinens konfiguration, annars CLI:ns egen standard. Välj en modell som en maskin läste från CLI:n, eller skriv en.",
+    "models_hint": "Modellen som en ny agent startar med; en roterad eller omstartad agent tar den också. En tom typ tar leverantörens modell ”Alla typer”; en tom ”Alla typer” tar maskinens konfiguration, annars CLI:ns egen standard.",
     "models_kind_all": "Alla typer",
     "models_cli_default": "CLI-standard",
     "models_reading": "{vendor}: modeller lästa {at} på {box}, CLI {cli}",

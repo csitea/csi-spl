@@ -2169,7 +2169,7 @@
     "split_rule_backup": "Zapasowy musi różnić się od głównego",
     "split_rule_secret": "Tylko Claude, Grok lub Mistral",
     "models_title": "Domyślny model według dostawcy i rodzaju zadania",
-    "models_hint": "Model, z którym startuje nowy agent; przejmuje go też agent po rotacji lub restarcie. Pusty rodzaj bierze model „Wszystkie rodzaje” dostawcy; puste „Wszystkie rodzaje” bierze konfigurację maszyny, a w przeciwnym razie domyślny model CLI. Wybierz model odczytany przez maszynę z CLI albo wpisz własny.",
+    "models_hint": "Model, z którym startuje nowy agent; przejmuje go też agent po rotacji lub restarcie. Pusty rodzaj bierze model „Wszystkie rodzaje” dostawcy; puste „Wszystkie rodzaje” bierze konfigurację maszyny, a w przeciwnym razie domyślny model CLI.",
     "models_kind_all": "Wszystkie rodzaje",
     "models_cli_default": "Domyślny w CLI",
     "models_reading": "{vendor}: modele odczytano {at} na {box}, CLI {cli}",

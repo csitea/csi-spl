@@ -2169,7 +2169,7 @@
     "split_rule_backup": "The backup must differ from the main",
     "split_rule_secret": "Only Claude, Grok or Mistral",
     "models_title": "Default model per vendor and task kind",
-    "models_hint": "The model a new agent starts with; a rotated or restarted agent takes it too. A kind left empty takes the vendor's Every kind model; an empty Every kind takes the box configuration, else the CLI's own default. Pick a model a box read from the CLI, or type one.",
+    "models_hint": "The model a new agent starts with; a rotated or restarted agent takes it too. A kind left empty takes the vendor's Every kind model; an empty Every kind takes the box configuration, else the CLI's own default.",
     "models_kind_all": "Every kind",
     "models_cli_default": "CLI default",
     "models_reading": "{vendor}: models read {at} on {box}, CLI {cli}",

@@ -2169,7 +2169,7 @@
     "split_rule_backup": "Rezerva trebuie să difere de principal",
     "split_rule_secret": "Doar Claude, Grok sau Mistral",
     "models_title": "Model implicit pe furnizor și tip de sarcină",
-    "models_hint": "Modelul cu care pornește un agent nou; îl preia și un agent rotit sau repornit. Un tip gol preia modelul „Toate tipurile” al furnizorului; „Toate tipurile” gol preia configurația mașinii, altfel valoarea implicită a CLI. Alegeți un model citit de o mașină din CLI sau tastați unul.",
+    "models_hint": "Modelul cu care pornește un agent nou; îl preia și un agent rotit sau repornit. Un tip gol preia modelul „Toate tipurile” al furnizorului; „Toate tipurile” gol preia configurația mașinii, altfel valoarea implicită a CLI.",
     "models_kind_all": "Toate tipurile",
     "models_cli_default": "Implicit în CLI",
     "models_reading": "{vendor}: modele citite la {at} pe {box}, CLI {cli}",

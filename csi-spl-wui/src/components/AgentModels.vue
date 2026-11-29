@@ -2,12 +2,15 @@
      SPL-6725; owner HUM-10 msg 0d33aa83, Q1 bo, Q2 bo, N1): per vendor the
      model a new, rotated or restarted agent starts with, for every kind
      ('*') and, optionally, per task kind. The choices are the latest model
-     list a box read from that vendor's CLI, with its time and CLI version; a
-     typed model is taken too when it passes the syntax of spec 184 7.1.2
-     (no space, no quote), which blocks Save before the hub's 400 bad_model.
-     An empty cell reads as the cnf env.box.agent_model, else the CLI's own
-     default. The reading is a display only: the launcher checks the model
-     live at spawn. tenant.settings. -->
+     list a box read from that vendor's CLI, with its time and CLI version.
+     Every cell is a <select> (owner HUM-10 msg dab5efc8: a datalist input
+     draws as a plain text box on Android Chrome): the empty option, the
+     reading's models, and the cell's stored model when no reading holds it,
+     so opening the page never drops or changes a saved model. No free
+     typing; the syntax check of spec 184 7.1.2 stays as a guard before the
+     hub's 400 bad_model. An empty cell reads as the cnf env.box.agent_model,
+     else the CLI's own default. The reading is a display only: the launcher
+     checks the model live at spawn. tenant.settings. -->
 <template>
   <SettingsSection id="tenant-agent-models" :title="t('tenant_settings.models_title')" data-test="agent-models">
     <p v-if="loading" class="muted">{{ t('common.loading') }}</p>
@@ -26,24 +29,21 @@
             <tr v-for="k in AGENT_MODEL_KINDS" :key="k" :data-test="'agent-model-' + kindKey(k)">
               <th scope="row">{{ kindLabel(k) }}</th>
               <td v-for="v in AGENT_SPLIT_KINDS" :key="v">
-                <input
+                <select
                   v-model="edited[v][k]"
-                  type="text" maxlength="80" spellcheck="false" autocomplete="off"
-                  :list="'agent-models-' + v"
-                  :placeholder="placeholder(v, k)"
                   :aria-label="kindLabel(k) + ' ' + t('tenant_settings.split_' + v)"
                   :aria-invalid="!agentModelValid(edited[v][k])"
                   :class="{ 'am-bad': !agentModelValid(edited[v][k]) }"
                   :data-test="'agent-model-' + kindKey(k) + '-' + v"
-                  @input="notice = ''"
+                  @change="notice = ''"
                 >
+                  <option value="">{{ placeholder(v, k) }}</option>
+                  <option v-for="m in choicesOf(v, k)" :key="m" :value="m">{{ m }}</option>
+                </select>
               </td>
             </tr>
           </tbody>
         </table>
-        <datalist v-for="v in AGENT_SPLIT_KINDS" :id="'agent-models-' + v" :key="v">
-          <option v-for="m in readings[v]?.models || []" :key="m" :value="m" />
-        </datalist>
       </div>
       <ul class="am-readings muted" data-test="agent-model-readings">
         <li v-for="v in AGENT_SPLIT_KINDS" :key="v" :data-test="'agent-model-reading-' + v">{{ readingText(v) }}</li>
@@ -87,6 +87,13 @@ const kindLabel = (k: string) => t(k === '*' ? 'tenant_settings.models_kind_all'
 function placeholder(v: string, k: string): string {
   const all = String(edited.value[v]?.['*'] ?? '').trim()
   return k !== '*' && all && agentModelValid(all) ? all : t('tenant_settings.models_cli_default')
+}
+
+/** The choices of a cell: its vendor's newest reading, plus the stored model when no reading holds it (never dropped). */
+function choicesOf(v: string, k: string): string[] {
+  const models = readings.value[v]?.models || []
+  const kept = String(stored.value[v]?.[k] ?? '').trim()
+  return kept && !models.includes(kept) ? [...models, kept] : models
 }
 
 function readingText(v: string): string {
@@ -148,26 +155,26 @@ watch(() => session.state, (st) => {
 <style scoped>
 .ts-form { display: flex; flex-direction: column; gap: 14px; }
 .ts-hint { margin: 0; }
-/* six text columns do not fit the card on a narrow screen: the table
+/* six select columns do not fit the card on a narrow screen: the table
    scrolls inside .am-wrap, never the page */
 .am-wrap { max-width: 100%; overflow-x: auto; }
 .am-table { border-collapse: collapse; font-size: 0.9em; }
 .am-table th, .am-table td { padding: 4px 2px; text-align: left; vertical-align: middle; }
 .am-table thead th { font-weight: 600; white-space: nowrap; font-size: 0.85em; }
 .am-table tbody th { font-weight: 500; min-width: 6.5em; }
-.am-table input {
+.am-table select {
   width: 7.5em;
   padding: 4px 4px;
   background: var(--color-surface);
   color: var(--color-fg);
   border: 1px solid var(--color-border-strong);
 }
-.am-table input.am-bad { border-color: var(--color-danger); }
+.am-table select.am-bad { border-color: var(--color-danger); }
 .am-readings { margin: 0; padding-left: 1.2em; font-size: 0.85em; }
 .ts-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .ts-notice { margin: 0; color: var(--color-ok); }
 .ts-error { margin: 0; color: var(--color-danger); overflow-wrap: anywhere; }
 @media (max-width: 820px) {
-  .am-table input, .ts-actions .btn { min-height: var(--tap, 44px); }
+  .am-table select, .ts-actions .btn { min-height: var(--tap, 44px); }
 }
 </style>

@@ -458,6 +458,26 @@ As built by row W1 (lane `c-287`, SPL-6725), the WUI side:
 - Tests: `csi-spl-wui/tests/unit/agent-models.test.mjs`,
   `csi-spl-wui/tests/e2e/agent-models.test.mjs` (`PROVE_RED=space-save`).
 
+**Follow-up (owner msg dab5efc8, SPL-6804):** the owner saw the cells as
+plain text boxes on Android Chrome (a `<datalist>` input draws as one there)
+and ruled "Those should be drop downs not text boxes". Every cell is now a
+`<select>` (same `data-test` ids and `aria-label`); the bullets above that
+say "text cell", "`<datalist>`" and "A typed model is taken too" are
+superseded:
+
+- **Options**: first the empty option, labelled as the placeholder was (the
+  vendor's Every kind model for a kind cell that has one, else "CLI
+  default"); then each model of the vendor's newest reading; then the cell's
+  stored model when no reading holds it, so a saved model is never dropped or
+  silently changed by opening the page.
+- **No free typing** (owner's call), and no `<datalist>`. A model no box has
+  read yet is set through the cnf `env.box.agent_model` until a box reads it.
+- Save, the dirty check, the changed-cells-only PATCH and `agentModelsPatchOf`
+  are unchanged. The syntax check of `AGENT_MODEL_RX` stays as a guard, but a
+  select cannot produce a bad value.
+- Test: `tests/e2e/agent-models.test.mjs` chooses by select; step 6b proves a
+  stored model missing from the reading is still the selected option.
+
 #### 7.1.6 Live list (row A1; Q3 `liv`)
 
 `spool_agent_models VENDOR` prints the models the installed CLI offers,

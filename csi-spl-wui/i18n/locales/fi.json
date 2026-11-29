@@ -2169,7 +2169,7 @@
     "split_rule_backup": "Varatoimittajan on erottava päätoimittajasta",
     "split_rule_secret": "Vain Claude, Grok tai Mistral",
     "models_title": "Oletusmalli toimittajan ja tehtävätyypin mukaan",
-    "models_hint": "Malli, jolla uusi agentti käynnistyy; myös kierrätetty tai uudelleenkäynnistetty agentti ottaa sen. Tyhjä tyyppi ottaa toimittajan Kaikki tyypit -mallin; tyhjä Kaikki tyypit ottaa koneen asetuksen, muuten CLI:n oman oletuksen. Valitse malli, jonka kone luki CLI:stä, tai kirjoita oma.",
+    "models_hint": "Malli, jolla uusi agentti käynnistyy; myös kierrätetty tai uudelleenkäynnistetty agentti ottaa sen. Tyhjä tyyppi ottaa toimittajan Kaikki tyypit -mallin; tyhjä Kaikki tyypit ottaa koneen asetuksen, muuten CLI:n oman oletuksen.",
     "models_kind_all": "Kaikki tyypit",
     "models_cli_default": "CLI:n oletus",
     "models_reading": "{vendor}: mallit luettu {at} koneella {box}, CLI {cli}",

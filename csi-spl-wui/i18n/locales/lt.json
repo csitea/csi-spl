@@ -2169,7 +2169,7 @@
     "split_rule_backup": "Atsarginis turi skirtis nuo pagrindinio",
     "split_rule_secret": "Tik Claude, Grok arba Mistral",
     "models_title": "Numatytasis modelis pagal tiekėją ir užduoties rūšį",
-    "models_hint": "Modelis, su kuriuo paleidžiamas naujas agentas; jį gauna ir pakeistas ar iš naujo paleistas agentas. Tuščia rūšis gauna tiekėjo modelį „Visos rūšys“; tuščios „Visos rūšys“ gauna mašinos konfigūraciją, kitaip – paties CLI numatytąjį. Pasirinkite modelį, kurį mašina nuskaitė iš CLI, arba įveskite savo.",
+    "models_hint": "Modelis, su kuriuo paleidžiamas naujas agentas; jį gauna ir pakeistas ar iš naujo paleistas agentas. Tuščia rūšis gauna tiekėjo modelį „Visos rūšys“; tuščios „Visos rūšys“ gauna mašinos konfigūraciją, kitaip – paties CLI numatytąjį.",
     "models_kind_all": "Visos rūšys",
     "models_cli_default": "CLI numatytasis",
     "models_reading": "{vendor}: modeliai nuskaityti {at} mašinoje {box}, CLI {cli}",

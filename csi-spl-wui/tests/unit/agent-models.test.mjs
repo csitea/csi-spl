@@ -91,7 +91,8 @@ ok('4 a quote, a semicolon and 81 characters are refused', !agentModelValid("so'
   ok('14 the split page mounts the model table', /<AgentModels\b[^>]*\/>/.test(page))
   ok('15 the table reads the readings and writes agent_models', comp.includes('api.getAgentModelReadings()') && comp.includes('api.patchTenantSettings({ agent_models: patch })'))
   ok('16 Save is blocked while a cell breaks the syntax', /:disabled="busy \|\| !dirty \|\| !valid"/.test(comp) && comp.includes('agentModelValid(edited[v][k])'))
-  ok('17 each cell offers its vendor\'s reading as choices', comp.includes(':list="\'agent-models-\' + v"') && comp.includes('<datalist'))
+  ok('17 each cell is a select offering its vendor\'s reading as choices, no text box or datalist (owner msg dab5efc8)',
+    /<select\b/.test(comp) && comp.includes('v-for="m in choicesOf(v, k)"') && !comp.includes('<datalist') && !/<input\b/.test(comp) && !comp.includes(':list='))
   ok('18 the client routes GET /v1/tenant/agent-model-readings', client.includes("'getAgentModelReadings'") && lazy.includes("live('/v1/tenant/agent-model-readings')") && /\n {2}getAgentModelReadings,\n/.test(lazy))
 }
 

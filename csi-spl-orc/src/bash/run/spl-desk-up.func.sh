@@ -13,7 +13,10 @@
 # @description      SPOOL_NOTIFY_CMD (specs/028): every message the hub
 # @description      dispatches to DESK_AGENT is written into its inbox AND
 # @description      typed into the pane whose window name carries the id, under
-# @description      the safe-poke rules (never over unsent text)
+# @description      the safe-poke rules (never over unsent text). It also
+# @description      carries SPL_VAR_APP_DIR and SPL_WT_ROOT as spl_run_paths
+# @description      resolves them (SPL-6880): box-stats' fresh du dir and
+# @description      box_df's agent roots are read from its env
 # @description   4. the wait for the hub roster to announce DESK_AGENT under
 # @description      DESK_BOX - which is also what makes the agent show ONLINE
 # @description      in the WUI roster and on its DM page
@@ -432,6 +435,12 @@ spl_desk_sidecar() {
     # spec 192 L3 (owner Q1 A): the sign-in relay, on only while cnf
     # env.box.signin_relay_kinds names a kind.
     local relay; relay="$(spl_desk_signin_relay_cmd "$tenant")"
+    # SPL-6880: box-stats' fresh du dir ($SPL_VAR_APP_DIR/box-stats) and
+    # box_df's agent roots (SPL_WT_ROOT, SPL_VAR_APP_DIR) are read from the
+    # sidecar's own env; spl_run_paths is their one definer (an env var of
+    # the same name wins). Unresolved: passed empty, and the readers degrade.
+    spl_run_paths || do_log "WARN spl_run_paths resolved no tree: the sidecar of $box starts without SPL_VAR_APP_DIR / SPL_WT_ROOT"
+    SPL_VAR_APP_DIR="${SPL_VAR_APP_DIR:-}" SPL_WT_ROOT="${SPL_WT_ROOT:-}" \
     SPOOL_ROOT="$d/spool" SPOOL_KEYS_DIR="$d/keys" SPOOL_BOX_ID="$box" \
     SPOOL_SIGNIN_RELAY_CMD="$relay" \
     SPOOL_HUB_URL="$hub" SPOOL_TENANT="$tenant" SPOOL_NOTIFY_CMD="$notify" SPOOL_POKE="$poke" \

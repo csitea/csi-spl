@@ -59,7 +59,7 @@
             @blur="onBlur"
           />
           <span
-            v-for="loc in availableLocales"
+            v-for="loc in sizerLocales"
             :key="`sizer-${loc.code}`"
             class="lang-switcher__sizer"
             aria-hidden="true"
@@ -232,9 +232,25 @@ const availableLocales = computed<LocaleEntry[]>(() => {
   return props.choices.map(c => ({ ...(uiLocales.value.find(l => l.code === c.code) ?? extraEntry(c.code)), href: c.href }))
 })
 
+/*
+ * SPL-6896: a post lists only its own copies, so on /fi/blog/<post> with no
+ * fi copy the page's language is not among `choices`. The field still names
+ * it (as the prerendered <details> summary does) instead of an empty input
+ * with its placeholder; the list stays the post's copies.
+ */
 const selectedLocale = computed<LocaleEntry | null>(() => {
   const code = props.choices ? props.current : currentLocale.value
-  return availableLocales.value.find(l => l.code === code) ?? null
+  const found = availableLocales.value.find(l => l.code === code)
+  if (found || !props.choices || !code) return found ?? null
+  return uiLocales.value.find(l => l.code === code) ?? extraEntry(code)
+})
+
+/* SPL-6896: the field also fits the page's language when the post has no copy
+   in it (e.g. "🇸🇪 Svenska" on an en-only post, longer than "🇬🇧 English"). */
+const sizerLocales = computed<LocaleEntry[]>(() => {
+  const sel = selectedLocale.value
+  const list = availableLocales.value
+  return sel && !list.some(l => l.code === sel.code) ? [...list, sel] : list
 })
 
 /**

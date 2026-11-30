@@ -13,6 +13,8 @@
 //     flagged LanguageSwitcher (blogSwitcher below).
 //   - HUM-10 t1 6b15f850 (SPL-6861): the bar's theme picker, signed out,
 //     on the list and a post in another language (blogThemePicker below).
+//   - SPL-6896: on /<code>/blog/<id> without that copy the switcher names
+//     the page's language, not an empty field (blogSwitcherNoCopy below).
 // The posts are the build's own (public/blog-md/index.json): with none, the
 // empty list is checked and the post steps say they did not run.
 //
@@ -132,6 +134,7 @@ try {
   await publicSeo()
   await langMenu()
   await blogSwitcher()
+  await blogSwitcherNoCopy()
   await blogThemePicker(posts)
 } finally {
   await browser.close()
@@ -345,6 +348,45 @@ async function blogSwitcher() {
     const fitBg = await p.$eval('.blog-bar [data-test=lang-switcher-input]', (el) => ({ scroll: el.scrollWidth, client: el.clientWidth })).catch(() => null)
     ok(`${label}: "Български" fits its field too`, Boolean(fitBg && fitBg.scroll <= fitBg.client), fitBg)
     await ctx.close()
+  }
+}
+
+/* SPL-6896: /fi/blog/<id> of a post with no fi copy lists only the post's
+   copies, without fi; the field was then empty (its placeholder "Hae
+   kieltä…") on every such post, phone and desktop. It names the page's
+   language now, for fi and sv, and the list page as before.
+   BLOG_LANGSW_SHOTS=<dir> saves each step's bar. */
+async function blogSwitcherNoCopy() {
+  console.log('-- the switcher on a post without the page language\'s copy (SPL-6896)')
+  const index = await fetch(server.base + '/blog-md/index.json').then((r) => r.json(), () => ({}))
+  const inLocale = (code, id) => (index.locales?.[code] || []).some((e) => e.id === id)
+  const shots = process.env.BLOG_LANGSW_SHOTS || ''
+  for (const [code, want] of [['fi', '🇫🇮 Suomi'], ['sv', '🇸🇪 Svenska']]) {
+    /* the build's newest en post without this copy; none fails, never skips */
+    const id = (index.locales?.en || []).find((e) => !inLocale(code, e.id))?.id
+    ok(`the build has an en post without a ${code} copy`, Boolean(id), id)
+    if (!id) continue
+    for (const [label, size] of [['desktop', { width: 1280, height: 800 }], ['phone', { width: 390, height: 844 }]]) {
+      const { ctx, p } = await anonymousPage(browser, size)
+      for (const page of [`/${code}/blog/${id}`, `/${code}/blog`]) {
+        await p.goto(server.base + page, { waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
+        await p.waitForSelector('.blog-bar [data-test=lang-switcher-input]', { visible: true, timeout: 15000 }).catch(() => null)
+        const shown = await p.$eval('.blog-bar [data-test=lang-switcher-input]', (el) => el.value).catch(() => '')
+        ok(`${label} ${page}: the switcher names ${want}, not an empty field`, shown === want, shown)
+        const fit = await p.$eval('.blog-bar [data-test=lang-switcher-input]', (el) => ({ scroll: el.scrollWidth, client: el.clientWidth })).catch(() => null)
+        ok(`${label} ${page}: it fits its field`, Boolean(fit && fit.scroll <= fit.client), fit)
+        ok(`${label} ${page}: one switcher, no <details> menu beside it`, (await p.$$('.blog-bar [data-test=lang-switcher]')).length === 1 && !(await p.$('[data-test=blog-lang]')))
+        if (shots) await p.screenshot({ path: `${shots}/langsw-${label}-${code}-${page.includes('/blog/') ? 'post' : 'list'}.png`, clip: { x: 0, y: 0, width: size.width, height: 120 } })
+      }
+      /* the post's list is its own copies: this language is not offered there */
+      await p.goto(server.base + `/${code}/blog/${id}`, { waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
+      await p.waitForSelector('.blog-bar [data-test=lang-switcher-button]', { visible: true, timeout: 15000 }).catch(() => null)
+      await p.click('.blog-bar [data-test=lang-switcher-button]').catch(() => null)
+      await p.waitForSelector('.blog-bar [data-test=lang-switcher-options]', { visible: true, timeout: 5000 }).catch(() => null)
+      const opts = await p.$$eval('.blog-bar [data-test^=lang-item-]', (els) => els.map((el) => el.dataset.test.slice(10)))
+      ok(`${label} /${code}/blog/${id}: the list is the post's copies, without ${code}`, opts.includes('en') && !opts.includes(code), opts)
+      await ctx.close()
+    }
   }
 }
 

@@ -368,7 +368,10 @@ word** on each post's content and translations.
   works with JS off and a crawler follows it. With JS, after mount, the page
   swaps it for the app's own `LanguageSwitcher.vue` (flags, search,
   keyboard), handed the same list as `choices` and the page's language as
-  `current`; a pick is a full load of that URL. The switcher is a chunk
+  `current`; a pick is a full load of that URL. On a post without the
+  page language's copy (`/fi/blog/<id>`, only `en` listed) the field still
+  names the page's language, as the `<details>` summary does, never an empty
+  field (SPL-6896). The switcher is a chunk
   fetched after mount, so the blog's first download does not carry it. At
   <= 480 px the bar shows the logo, the name and the switcher only: the
   `/ Blog` crumb and the `Sign in` link hide (the logo and name are the link

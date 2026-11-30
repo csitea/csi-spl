@@ -511,7 +511,7 @@ Every store/hub build row runs `PRE_PUSH_TIER=full ./run -a do_check_pre_push` (
   - Honours `keyboard_shortcuts` preference: when off, native listbox keys (`Arrow`, `Home`/`End`, `Enter`, `Tab`, `Esc`) keep working while letter/chord shortcuts (`Shift+O`, `x`, `j`, `k`, `/`) do nothing; every action stays a visible button. Add the search-panel section to `MsgShortcutsHelp` in Wave 2 **W2**.
 - **Multicast handoff (Wave 2 W3):** Passes `uniquePicks` built from ticked hits' `item.multicast` fields (`selectableCard`-eligible) directly to `useMulticastSend().start(picks)` (`composables/useMulticastSend.ts:185`), never mutating channel pages' `stores/topicSelect.ts`.
 - **Spec 027 initial-JS gzip budget (`perf-budgets.json:4,27`):**
-  - Ceiling is **155.0 KB** gzip (`ci_initial_gzip_kb` last estimated at `151.9 KB`, ~3.1 KB headroom).
+  - Ceiling is **155.0 KB** gzip (`ci_initial_gzip_kb` read `153.2 KB` on 2026-11-30, n=6 wf 10 runs, ~1.8 KB headroom; the current value lives in `perf-budgets.json`).
   - `SearchPanel.vue` (`<LazySearchPanel>`) and `SearchPanelHelp.vue` stay lazy chunks (`defineAsyncComponent` / Nuxt `<Lazy*>` boundary); zero new npm dependencies; `ci_initial_gzip_kb` stays under the 155.0 KB ceiling (`n=2` check on W1/W2).
 - **i18n & WUI gates (developer guide §2.7, §3.4):**
   - Wave 1 (`SPL-6675`) adds `pane.resize_search` across all 19 locales (with `i18n/lang-review/20261127T112747Z-95a0e232.json`) and moves the 2 raw-text baseline entries from `pages/search.vue` to `SearchPanelHelp.vue` (`i18n-raw-text-baseline.json` count unchanged, never raised).

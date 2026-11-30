@@ -521,8 +521,9 @@ and the chip strip still reads the same list.
 
 **WUI, first-paint budget.** The initial JS stays at or under the
 `ci_initial_gzip_kb` ceiling, 155.0 KB
-(`csi-spl-doc/specs/027-spool-performance/contracts/perf-budgets.json`; last
-metric there 151.9 KB, about 3 KB of room). `IssueEpicsPanel.vue` is lazy
+(`csi-spl-doc/specs/027-spool-performance/contracts/perf-budgets.json`, where
+the current value lives; on 2026-11-30 its metric read 153.2 KB, n=6 wf 10
+runs, about 1.8 KB of room). `IssueEpicsPanel.vue` is lazy
 (`<LazyIssueEpicsPanel v-if="tab === 'issues'" />`,
 `components/ChannelSidebar.vue:508`), so everything new stays behind it or
 behind the Issues page: `useEpicPanelList`, the T017e filter components,

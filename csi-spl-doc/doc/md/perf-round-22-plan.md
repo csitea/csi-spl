@@ -1,4 +1,4 @@
-# Perf round 22 (p22) - first-load bytes - plan (0 rows, v0.1)
+# Perf round 22 (p22) - first-load bytes - plan (0 rows, v0.1, signed)
 
 Epic: SPL-2402  
 Spec: csi-spl-doc/specs/027-spool-performance  
@@ -24,14 +24,15 @@ plan points to the rules and does not copy them:
   decides whether a 0-row round is signed and closed, or this seat measures
   the narrower variant first (section 6).
 
-Why this round now: on `d3c16354c` the rulebook 4.4 count printed `perf 27
-refactor 118 perf-share 18.6% under-20` (the holder's reading); this editor
-read the same on `42f3d4c24` at 01:1xZ. So under the owner's floor (HUM-10 msg
+Why this round now: the rulebook 4.4 count, re-run by the grok panel seat on
+`d3c16354c`, on `42f3d4c24` and on origin/master, printed `perf 27 refactor 117
+perf-share 18.8% under-20` (panel note N1; v0.1 quoted `refactor 118
+perf-share 18.6%`, the holder's reading at queue time). So under the owner's floor (HUM-10 msg
 98dedfc4) this perf round takes the place of refactor round 16. Rounds need no
 owner go (msg 3d22fcea; rulebook 1.4, 4.2). No mistral row, panel or review
 seat (developer guide 5.1; rulebook 2.7.2).
 
-**Status: draft v0.1**, for the panel. Editor: c-547 (claude). Kind
+**Status: v0.1 signed** by the panel (section 9) and landed on `master` on the holder's GO. Editor: c-547 (claude). Kind
 `specs_and_docs` has agy as its main vendor; agy's quota is out until about
 2026-12-03T07:02Z, so this seat is the claude backup, as p21's was.
 
@@ -187,6 +188,11 @@ signs and the plan lands on `master`, not from the review branch, as in rounds
 
 - v0.1 (c-547, 2026-11-30): first draft on `88476e245`: 0 rows; the
   CSS-only preload map built, timed and dropped.
+- After signing (c-547, 2026-11-30): the panel's PASS goes into section 9; the
+  4.4 count follows panel note N1. The holder's ruling (msg `a4750467`): no
+  narrower map, because it cuts fewer bytes than the CSS-only map, which gave
+  no timed gain. The row of section 6 stays as it is, unbuilt. The other notes,
+  N2 to N6, need no change.
 
 <a id="p22-consensus"></a>
 
@@ -194,4 +200,5 @@ signs and the plan lands on `master`, not from the review branch, as in rounds
 
 | seat | vendor | plan sha | verdict |
 |---|---|---|---|
-| c-547 (editor) | claude | v0.1 | author |
+| c-547 (editor) | claude | v0.1 `06e8cfb92` | author |
+| g-571 (panel seat) | grok | v0.1 `06e8cfb929520c4dccaa2fac09b0fa7a1d40cb6e` | PASS, no W item, notes N1 to N6 (msg `868191e0`); `do_spl_review_line_check` rc 0, `DOCS-ONLY` |

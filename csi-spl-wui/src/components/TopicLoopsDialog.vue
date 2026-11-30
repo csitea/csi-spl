@@ -45,7 +45,7 @@
           <!-- spec 182 v0.13 (HUM-10, t1 1b5f403a msg b577ea7c, SPL-6764): the triggers are one group of
                buttons, about twice the row's icon-btn; still one pick (role=radio), the arrows move it -->
           <div class="topic-loops__trigger-group" role="radiogroup" :aria-label="t('feed.topic_loops.triggers')" data-testid="topic-loops-trigger-group">
-          <div v-for="k in LOOP_TRIGGERS" :key="k" class="topic-loops__trigger">
+          <div v-for="k in LOOP_TRIGGERS" :key="k" class="topic-loops__trigger" :class="{ 'topic-loops__trigger--wide': k === LOOP_DAILY }">
             <button
               type="button"
               role="radio"
@@ -110,58 +110,60 @@
           </div>
           </div>
           <small v-if="form.trigger === 'after_agent_reply'" class="topic-loops__note" data-testid="topic-loops-self-fire-note">{{ t('feed.topic_loops.self_fire_note') }}</small>
-          <!-- spec 182 v0.12 (HUM-10, t1 0cf1d4cf msg 122b69a5, SPL-6744): a time trigger may be limited to
-               working days and a 24-hour HH:MM window in the loop's zone; off on a new loop -->
-          <div v-if="LOOP_TIMED.includes(form.trigger)" class="topic-loops__window" data-testid="topic-loops-window">
+        </fieldset>
+        <!-- spec 182 v0.12 (HUM-10, t1 0cf1d4cf msg 122b69a5, SPL-6744): a time trigger may be limited to
+             working days and a 24-hour HH:MM window in the loop's zone; off on a new loop -->
+        <!-- v0.14 (SPL-6909): its own fieldset after Run it, so on a desktop it sits in the free space under
+             the prompt and the whole form fits the screen; one column keeps it under the triggers -->
+        <fieldset v-if="LOOP_TIMED.includes(form.trigger)" class="topic-loops__window" :disabled="busy" data-testid="topic-loops-window">
+          <label>
+            <input v-model="form.workdays" type="checkbox" data-testid="topic-loops-workdays">
+            <span>{{ t('feed.topic_loops.workdays') }}</span>
+          </label>
+          <div class="topic-loops__trigger">
             <label>
-              <input v-model="form.workdays" type="checkbox" data-testid="topic-loops-workdays">
-              <span>{{ t('feed.topic_loops.workdays') }}</span>
+              <input v-model="form.windowOn" type="checkbox" data-testid="topic-loops-window-on">
+              <span>{{ t('feed.topic_loops.window') }}</span>
             </label>
-            <div class="topic-loops__trigger">
-              <label>
-                <input v-model="form.windowOn" type="checkbox" data-testid="topic-loops-window-on">
-                <span>{{ t('feed.topic_loops.window') }}</span>
-              </label>
-              <input
-                v-model.trim="form.windowFrom"
-                class="topic-loops__time"
-                type="text"
-                inputmode="numeric"
-                maxlength="5"
-                pattern="([01][0-9]|2[0-3]):[0-5][0-9]"
-                placeholder="HH:MM"
-                :disabled="!form.windowOn"
-                :aria-label="t('feed.topic_loops.window_from')"
-                :title="t('feed.topic_loops.window_from')"
-                data-testid="topic-loops-window-from"
-              >
-              <span aria-hidden="true">–</span>
-              <input
-                v-model.trim="form.windowTo"
-                class="topic-loops__time"
-                type="text"
-                inputmode="numeric"
-                maxlength="5"
-                pattern="([01][0-9]|2[0-3]):[0-5][0-9]"
-                placeholder="HH:MM"
-                :disabled="!form.windowOn"
-                :aria-label="t('feed.topic_loops.window_to')"
-                :title="t('feed.topic_loops.window_to')"
-                data-testid="topic-loops-window-to"
-              >
-            </div>
             <input
-              v-if="form.workdays || form.windowOn"
-              v-model="form.dailyTz"
-              class="topic-loops__zone"
+              v-model.trim="form.windowFrom"
+              class="topic-loops__time"
               type="text"
-              list="topic-loops-zones"
-              :aria-label="t('feed.topic_loops.window_tz')"
-              :title="t('feed.topic_loops.window_tz')"
-              data-testid="topic-loops-window-tz"
+              inputmode="numeric"
+              maxlength="5"
+              pattern="([01][0-9]|2[0-3]):[0-5][0-9]"
+              placeholder="HH:MM"
+              :disabled="!form.windowOn"
+              :aria-label="t('feed.topic_loops.window_from')"
+              :title="t('feed.topic_loops.window_from')"
+              data-testid="topic-loops-window-from"
             >
-            <small class="topic-loops__note">{{ t('feed.topic_loops.window_note') }}</small>
+            <span aria-hidden="true">–</span>
+            <input
+              v-model.trim="form.windowTo"
+              class="topic-loops__time"
+              type="text"
+              inputmode="numeric"
+              maxlength="5"
+              pattern="([01][0-9]|2[0-3]):[0-5][0-9]"
+              placeholder="HH:MM"
+              :disabled="!form.windowOn"
+              :aria-label="t('feed.topic_loops.window_to')"
+              :title="t('feed.topic_loops.window_to')"
+              data-testid="topic-loops-window-to"
+            >
           </div>
+          <input
+            v-if="form.workdays || form.windowOn"
+            v-model="form.dailyTz"
+            class="topic-loops__zone"
+            type="text"
+            list="topic-loops-zones"
+            :aria-label="t('feed.topic_loops.window_tz')"
+            :title="t('feed.topic_loops.window_tz')"
+            data-testid="topic-loops-window-tz"
+          >
+          <small class="topic-loops__note">{{ t('feed.topic_loops.window_note') }}</small>
         </fieldset>
         </div>
         <div class="topic-loops__actions">
@@ -434,18 +436,26 @@ onUnmounted(() => offFrame())
 .topic-loops__field textarea { width: 100%; resize: vertical; height: 17vh; min-height: 6lh; }
 .topic-loops__cols { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-items: start; }
 @media (min-width: 601px) {
-  .topic-loops__cols { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  /* v0.14 (SPL-6909): the work window under the prompt, Run it beside both */
+  .topic-loops__cols { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-areas: "prompt run" "window run"; grid-template-rows: auto 1fr; }
+  .topic-loops__cols > .topic-loops__field { grid-area: prompt; }
+  .topic-loops__cols > .topic-loops__triggers { grid-area: run; }
+  .topic-loops__cols > .topic-loops__window { grid-area: window; align-self: start; }
 }
 .topic-loops__triggers { border: 1px solid var(--color-border); border-radius: var(--radius-sm); padding: 8px 12px; display: flex; flex-direction: column; gap: 6px; }
 .topic-loops__trigger { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 /* v0.13 (SPL-6764): each trigger a button about twice the row's .icon-btn
-   (32 px high, a 16 px glyph): 64 px high, 1.75rem text (31.5 px at the
-   default root); they wrap, and its field sits next to it */
-.topic-loops__trigger-group { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }
-.topic-loops__trigger-group > .topic-loops__trigger { flex: 0 1 auto; min-width: 0; }
+   in HEIGHT (32 px -> 64 px). v0.14 (SPL-6909, HUM-10 t1 1c09886c msg
+   7375e955 "the loop ui is broken"): the text is the dialog's own size, not
+   1.75rem, and the buttons are a wrapping grid of chips (two or more per
+   row on a desktop), each trigger's field inside its chip, so the whole
+   form and its Save fit a desktop screen */
+.topic-loops__trigger-group { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
+.topic-loops__trigger-group > .topic-loops__trigger { flex: 1 1 11rem; min-width: 0; flex-wrap: nowrap; }
+.topic-loops__trigger-group > .topic-loops__trigger--wide { flex-basis: 100%; }
 .topic-loops__trigger-btn {
-  min-height: 64px; max-width: 100%; padding: 6px 16px; box-sizing: border-box;
-  font: inherit; font-size: 1.75rem; line-height: 1.2; text-align: start; overflow-wrap: anywhere;
+  flex: 1 1 auto; min-height: 64px; max-width: 100%; padding: 2px 10px; box-sizing: border-box;
+  font: inherit; line-height: 1.2; text-align: start; overflow-wrap: anywhere;
   color: var(--color-fg); background: transparent; border: 1px solid var(--color-border); border-radius: var(--radius-sm); cursor: pointer;
 }
 .topic-loops__trigger-btn:not(:disabled):hover { background: var(--color-surface-hover); }
@@ -454,13 +464,14 @@ onUnmounted(() => offFrame())
 .topic-loops__trigger-btn:disabled { opacity: 0.6; cursor: default; }
 .topic-loops__trigger :is(input):disabled { opacity: 0.5; }
 .topic-loops__trigger label { display: inline-flex; align-items: center; gap: 6px; }
-.topic-loops__interval { width: 6em; }
-.topic-loops__keyword { flex: 1 1 10em; min-width: 0; }
-.topic-loops__zone { flex: 1 1 12em; min-width: 0; }
+.topic-loops__interval { flex: 0 1 5em; width: 5em; min-width: 3.5em; }
+.topic-loops__keyword { flex: 1 1 7em; min-width: 6em; }
+.topic-loops__zone { flex: 1 1 9em; min-width: 0; }
 .topic-loops__time { flex: 0 0 auto; width: 6ch; font-variant-numeric: tabular-nums; }
-.topic-loops__window { display: flex; flex-direction: column; gap: 6px; margin-top: 4px; padding: 6px 0 0 24px; border-top: 1px solid var(--color-border); }
+.topic-loops__window { display: flex; flex-direction: column; gap: 6px; min-width: 0; margin: 0; padding: 6px 12px; border: 1px solid var(--color-border); border-radius: var(--radius-sm); }
 .topic-loops__window > label { display: inline-flex; align-items: center; gap: 6px; }
 .topic-loops__window .topic-loops__note { padding-left: 0; }
+.topic-loops__window > .topic-loops__zone { flex: 0 0 auto; }
 .topic-loops__note { flex-basis: 100%; padding-left: 24px; font-size: var(--omnibox-fs); color: var(--color-muted); }
 .topic-loops__list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .topic-loops__row { display: flex; gap: 8px; border: 1px solid var(--color-border); border-radius: var(--radius-sm); padding: 8px 12px 8px 4px; }

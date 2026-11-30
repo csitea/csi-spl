@@ -30,6 +30,10 @@
 //      twice the icon's size; one pressed; the arrows, Home, End, Space and
 //      Enter pick; a field is enabled only with its trigger; the pressed one
 //      is marked in dark and light
+//  11  spec 182 v0.14 (SPL-6909, msg 7375e955): the trigger text is the
+//      dialog's own size, a button at most 3x the icon-btn high; at 1440x900
+//      the form (work window on, or every day at) fits with Save in view,
+//      two chips a row, dark and light; the work window under the prompt
 //   6  a 390 px window: no break (desktop only, msg 5c03fa45): full width,
 //      no page x-scroll, the trigger buttons are there and wrap
 //
@@ -342,7 +346,12 @@ try {
   const t0 = await tbs()
   console.log('  measured 1440 px', JSON.stringify({ iconBtn, trigger: { minH: Math.min(...t0.map((b) => b.h)), fs: t0[0]?.fs } }))
   ok('10 every trigger button is at least 1.8x the row icon-btn high', t0.length === 12 && t0.every((b) => b.h >= 1.8 * iconBtn.h), { icon: iconBtn.h, min: Math.min(...t0.map((b) => b.h)) })
-  ok('10 the button text is about twice the row icon\'s size', t0.every((b) => b.fs >= 1.8 * iconBtn.icon), { icon: iconBtn.icon, fs: t0[0]?.fs })
+  /* v0.14 (SPL-6909, msg 7375e955 "the loop ui is broken"): twice the icon-btn in HEIGHT only,
+     never a full-width card of 1.75rem text: at most 3x the icon-btn high, the dialog's own text size */
+  ok('10 no trigger button is over 3x the row icon-btn high (SPL-6909)', t0.every((b) => b.h <= 3 * iconBtn.h), { icon: iconBtn.h, max: Math.max(...t0.map((b) => b.h)) })
+  const dlgFs = await p.evaluate(() => parseFloat(getComputedStyle(document.querySelector('[data-testid=topic-loops]')).fontSize))
+  const omniFs = Math.max(...(await fonts(p)).omni)
+  ok('10 the trigger text is the dialog\'s own size, never under the omnibox\'s (SPL-6909)', t0.every((b) => near(b.fs, dlgFs, 0.5) && b.fs >= omniFs), { fs: t0[0]?.fs, dlgFs, omniFs })
   ok('10 one Tab stop before a pick, the first button', t0.filter((b) => b.tab === 0).map((b) => b.k).join() === t0[0].k, t0.map((b) => b.tab))
   const fieldOff = () => p.evaluate(() => Object.fromEntries(['interval', 'idle', 'keyword', 'daily-at', 'daily-tz'].map((k) => [k, document.querySelector(`[data-testid=topic-loops-${k}]`)?.disabled])))
   const off0 = await fieldOff()
@@ -401,6 +410,53 @@ try {
   const light = await mark()
   ok('10 light: the pressed button has its own fill and the accent border', light.on !== light.off && light.onBorder === light.accent && light.on !== dark.on, light)
   await shot(p, '1440-trigger-buttons-light')
+  await p.evaluate(() => document.documentElement.removeAttribute('data-theme'))
+  await sleep(100)
+
+  /* ---- 11. the whole form fits 1440x900: Save in view, no scroll (SPL-6909) */
+  /* the tallest forms: "every n minutes" with its work window on (days, hours, zone shown),
+     and "every day at" with its time and zone */
+  await clickTrigger(p, 'every_n_minutes')
+  await sleep(150)
+  await p.click('[data-testid=topic-loops-workdays]')
+  await p.click('[data-testid=topic-loops-window-on]')
+  await sleep(150)
+  const fit = () => p.evaluate(() => {
+    const body = document.querySelector('[data-testid=topic-loops]').closest('[data-testid=ui-dialog-body]')
+    const save = document.querySelector('[data-testid=topic-loops-save]').getBoundingClientRect()
+    const b = body.getBoundingClientRect()
+    const tops = [...document.querySelectorAll('[data-testid=topic-loops-trigger-group] > .topic-loops__trigger')].map((e) => Math.round(e.getBoundingClientRect().top))
+    return { scrolls: body.scrollHeight > body.clientHeight + 1, saveBottom: save.bottom, bodyBottom: b.bottom, vh: window.innerHeight, rows: new Set(tops).size }
+  })
+  for (const pick of ['every_n_minutes', 'daily_at']) {
+    await clickTrigger(p, pick)
+    for (const theme of ['dark', 'light']) {
+      await p.evaluate((th) => (th === 'light' ? document.documentElement.setAttribute('data-theme', 'light') : document.documentElement.removeAttribute('data-theme')), theme)
+      await sleep(150)
+      const f = await fit()
+      ok(`11 ${pick} ${theme} 1440x900: the dialog body does not scroll, Save is in view`, !f.scrolls && f.saveBottom <= f.bodyBottom && f.saveBottom <= f.vh, f)
+      ok(`11 ${pick} ${theme} 1440x900: the triggers are chips, two a row (every day at alone)`, f.rows <= 7, f)
+      await shot(p, `1440-fit-${pick}-${theme}`)
+    }
+  }
+  const wf = await p.evaluate(() => {
+    const w = document.querySelector('[data-testid=topic-loops-window]')
+    return w ? null : 'hidden'
+  })
+  await clickTrigger(p, 'every_n_minutes')
+  await sleep(150)
+  const place = await p.evaluate(() => {
+    const r = (s) => document.querySelector(s).getBoundingClientRect()
+    const w = r('[data-testid=topic-loops-window]'), pr = r('[data-testid=topic-loops-prompt]'), g = r('[data-testid=topic-loops-trigger-group]')
+    return { underPrompt: w.top >= pr.bottom && w.left < g.left && w.right <= g.left }
+  })
+  ok('11 1440: the work window sits under the prompt, left of Run it', wf === 'hidden' && place.underPrompt, { wf, place })
+  /* the owner's screen (msg 7375e955): 2560x1600 */
+  await p.setViewport({ width: 2560, height: 1600 })
+  await sleep(500)
+  const big = await fit()
+  ok('11 2560x1600: the dialog body does not scroll, Save is in view', !big.scrolls && big.saveBottom <= big.bodyBottom, big)
+  await shot(p, '2560-fit')
   await p.evaluate(() => document.documentElement.removeAttribute('data-theme'))
   await sleep(100)
 

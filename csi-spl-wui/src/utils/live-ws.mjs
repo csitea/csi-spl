@@ -64,6 +64,8 @@ export const FRAMES = {
   topicPriority: 'topic_priority',
   /* spec 182 7.1.2: a topic's loops after a write (task_id, loops), to its readers */
   topicLoops: 'topic_loops',
+  /* spec 196 2.6: a channel topic's tags after an add or a remove (task_id, channel, tags, added | removed), to its readers */
+  topicTags: 'topic_tags',
   /* An emoji was added or removed. Not a `message` frame: mergeById would keep the old row. */
   reaction: 'message_reaction',
   /* issues-v1 §5: pushed to every browser of the tenant. Not a message frame. */
@@ -516,12 +518,22 @@ function onErrorFrame(c, f) {
   if (f.msg_id) settle(c, f.msg_id, (p) => p.reject(err))
 }
 
+/* the frames about a whole topic (archive, delete, move, merge, priority, loops, tags): onTopic */
+const TOPIC_FRAMES = new Set([
+  FRAMES.topicArchived, FRAMES.topicDeleted, FRAMES.topicMoved, FRAMES.messageMoved, FRAMES.topicMerged,
+  FRAMES.topicUnmerged, FRAMES.topicPriority, FRAMES.topicLoops, FRAMES.topicTags,
+])
+
 function handle(c, f) {
   // A frame the hub delivered. An error frame is a refusal, not data.
   // typeof null === 'object', so a null frame must return before f.type.
   if (!f || typeof f !== 'object') return
   if (f.type !== FRAMES.error) noteLastData()
   const { onPresence, onChannel, onEdited, onDeleted, onTopic, onReaction, onIssue, onIssueLabel, onFlow } = c.o
+  if (TOPIC_FRAMES.has(f.type)) {
+    onTopic(f)
+    return
+  }
   switch (f.type) {
     case FRAMES.welcome:
       welcomed(c, f)
@@ -559,16 +571,6 @@ function handle(c, f) {
     case FRAMES.merged:
       onEdited(editFromFrame(f), f)
       if (f.merged_from) onDeleted({ msg_id: f.merged_from, task_id: f.task_id }, f)
-      return
-    case FRAMES.topicArchived:
-    case FRAMES.topicDeleted:
-    case FRAMES.topicMoved:
-    case FRAMES.messageMoved:
-    case FRAMES.topicMerged:
-    case FRAMES.topicUnmerged:
-    case FRAMES.topicPriority:
-    case FRAMES.topicLoops:
-      onTopic(f)
       return
     case FRAMES.reaction:
       onReaction(reactionFromFrame(f), f)

@@ -51,6 +51,8 @@ declare module '~/utils/spool-client.mjs' {
       dmRead?: string[]
       since?: string
       rx?: string[]
+      /** spec 196 2.4: only the channel topics carrying every one of these tags */
+      tags?: string[]
     }): Promise<{
       topics: Array<import('./spool').TopicRow & {
         inline?: { task_id: string, messages: import('./spool').SpoolMessage[], next: string | null }
@@ -80,6 +82,12 @@ declare module '~/utils/spool-client.mjs' {
     noteTopicPriority(taskId: string, priority: unknown): number | undefined
     /** spec 150 B7: fn(task_id, priority) on each kept value; returns the unsubscribe */
     onTopicPriority(fn: (taskId: string, priority: number) => void): () => void
+    /** spec 196 T4: GET /v1/view/topic-tags, most used first */
+    listTopicTags(): Promise<import('./spool').TopicTagRow[]>
+    /** spec 196 T4: POST /v1/topics/{task_id}/tags */
+    addTopicTag(taskId: string, tag: string): Promise<import('./spool').TopicTagsChange>
+    /** spec 196 T4: DELETE /v1/topics/{task_id}/tags/{slug} */
+    removeTopicTag(taskId: string, slug: string): Promise<import('./spool').TopicTagsChange>
     /** spec 150 B7: PUT /v1/topics/{task_id}/priority */
     setTopicPriority(taskId: string, priority: number): Promise<{ task_id: string, priority: number, set_by: string, set_at: string }>
     me(): Promise<Record<string, unknown> | null>

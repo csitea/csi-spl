@@ -198,6 +198,10 @@
 #        a claude author: its line names the model's vendor (claude), its
 #        record says so -> GO; check [2] reads the id letter (a- vs c-), so a
 #        plain claude seat on that row is still refused (case 2)
+#    39. a NOT list after its object (SPL-6838, p21-01 brief line 18):
+#        `NOT row 02's files (`a.test.mjs`, ...)`, a NOT object's colon list
+#        and a NOT name run -> C4 rc 0; controls: the same line without NOT,
+#        `not only lint (...)` and a name in the next sentence -> named, rc 1
 #   REVIEW_GO_FUNC points the test at another copy of the action: the red
 #   controls run it against a mutant (see the commit that added this file).
 #------------------------------------------------------------------------------
@@ -1616,6 +1620,18 @@ run REVIEW_GO_MSG="$f"; rc=$?
 if (( rc == 0 )) && [[ $(gos) == 1 && $(holds) == 0 ]] && grep -qxF "SEND --from c-002 --to c-222@boxa --kind task --task $TASK --body GO $SHA" "$T/s/sent.log"; then
   pass "38. an agy fallback seat's claude-model PASS on a claude author's row: GO (owner d3d760e2)"
 else fail "38. rc=$rc sent=$(cat "$T/s/sent.log") out=$(tail -4 "$T/out")"; fi
+
+# --- 39. a NOT list after its object (SPL-6838) ---------------------------------------------------------
+# REVIEW-GO HOLD rc 12 ee173654: the p21-01 brief's Files line named row 02's
+# tests only inside `NOT row 02's files (...)`; C4 read them as brief tests.
+L39='- Files: `spool-client.mjs`, `own.tst.sh`. NOT row 02'"'"'s files (`error-journal-format.mjs`, `error-journal.mjs`, `error-journal.test.mjs`, `display-version.test.mjs`, `error-journal-view-lazy.test.mjs`).'
+B39=$'# Lane brief: p21-01-wui-x\n## Do\n1. Run `bash own.tst.sh`.\n'
+r37 c4 red_not_object_paren_list 0 "$B39$L39"
+r37 c4 red_not_object_colon_list 0 "$B39"$'- NOT row 02 files: `a.mjs`, `x.test.mjs` and `y.test.mjs`.'
+r37 c4 red_not_name_run 0 "$B39"$'- Edit a.sh, NOT `a.mjs`, `x.test.mjs`.'
+r37 c4 ctrl_same_line_without_not 1 "$B39${L39/NOT /}" "error-journal.test.mjs, display-version.test.mjs, error-journal-view-lazy.test.mjs"
+r37 c4 ctrl_not_only_paren 1 "$B39"$'- Run not only lint (`x.test.mjs`).' "x.test.mjs"
+r37 c4 ctrl_not_then_next_sentence 1 "$B39"$'- Edit a.sh, NOT `a.sh`. Run (`x.test.mjs`).' "x.test.mjs"
 
 echo "spl-review-go: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

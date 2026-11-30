@@ -76,7 +76,9 @@
 # @description       C4, b52-02); not read from a Why / Never / Files you
 # @description       must NOT touch / At brief time / Lane-map clearance
 # @description       section, a `>` quote, a fenced block, a NOT / never /
-# @description       except / excluding / stay off name, an If / When /
+# @description       except / excluding / stay off name or name run, nor
+# @description       the ( ) or : list after its object (`NOT row 02's
+# @description       files (`a.test.mjs`, ...)`, SPL-6838), an If / When /
 # @description       Unless line's PRE_PUSH_TIER=full, nor a sibling row's
 # @description       rc<NN>-<round>.sh (the brief's own round, another row;
 # @description       another round's red control still counts)
@@ -963,6 +965,15 @@ except OSError:
 own = next((m.groups() for l in lines[:12] for m in [re.search(r"\b([br]\d{2})-(\d{2})\b", l)] if m), None)
 NARR = re.compile(r"(?i)^(why|what happened|symptoms?|evidence|background|history|trace|observed|measured|at (?:queue|brief) time|lane-map clearance)\b")
 NEVER = re.compile(r"(?i)^(?:(?:never|don['’]t|do not|out of scope|files\s+(?:you\s+)?(?:must\s+)?not\s+(?:to\s+)?touch|must not touch|owned elsewhere)\b|not\s+your(?:s|\s+files)\s*(?:\(|$))")
+# a NOT / never / except / excluding / stay off word drops the name run right
+# after it, or its object (up to 4 words, not `only` / `just`) with the
+# parenthesised or colon list that follows: `NOT row 02's files (`a.test.mjs`,
+# ...)` names no test (SPL-6838)
+NAME = r"`?[A-Za-z0-9._/-]+\.[A-Za-z0-9.]*[A-Za-z0-9]`?"
+RUN = NAME + r"(?:\s*,?\s*(?:(?:and|or)\s+)?" + NAME + r")*"
+NEG = r"(?i)\b(?:not|never|except|excluding|stay off)\s+"
+NOT_OBJ = re.compile(NEG + r"(?!(?:only|just|merely)\b)(?:[^\s(),;:`]*[^\s(),;:.`]\s+){0,4}?(?:\([^)]*\)|[^\s(),;:`]*[^\s(),;:.`]:\s*" + RUN + ")")
+NOT_LIST = re.compile(NEG + RUN)
 FENCE = re.compile(r"\s*(?:" + "`" * 3 + r"|~~~)")
 out, skip, fence = [], 0, False
 for l in lines:
@@ -978,7 +989,7 @@ for l in lines:
             continue
     elif fence or skip or re.match(r"\s*>", l):
         continue
-    l = re.sub(r"(?i)\b(?:not|never|except|excluding|stay off)\s+`?[A-Za-z0-9._/-]+\.(?:tst\.sh|test\.mjs|sh)`?", "", l)
+    l = NOT_LIST.sub("", NOT_OBJ.sub("", l))
     out.append(re.sub(r"(?i)\b(?:sibling|other row|another row)\b[^.;\n]*\brc[0-9]{2}[A-Za-z0-9._-]*\.sh\b", "", l))
 txt = "\n".join(out)
 req = []

@@ -39,13 +39,15 @@ function onReady(b: { setText: (s: string) => void }) {
 
 watch(() => props.open, (v) => { if (v) failed.value = false })
 
-/* the composer empties its box on emit: a refused send puts the text back */
-async function onSend(text: string, _topic?: string, files?: File[]) {
+/* the composer empties its box on emit: a refused send puts the text back.
+   channelId is the composer's `in: #other` target (R7 N1), passed on as the
+   page's composer does; none = this channel. */
+async function onSend(text: string, _topic?: string, files?: File[], channelId?: string) {
   if (sending.value || !text.trim()) return
   sending.value = true
   failed.value = false
   try {
-    const row = await store.send(text, undefined, files, undefined, 1)
+    const row = await store.send(text, undefined, files, channelId, 1)
     if (!row) throw new Error('not sent')
     emit('close')
   } catch {

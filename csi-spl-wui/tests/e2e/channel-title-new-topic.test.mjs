@@ -110,6 +110,40 @@ function lum(css) {
   return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b)
 }
 
+/** WCAG contrast of two computed colours (R7 W1). */
+const contrast = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((m, n) => n - m); return (x + 0.05) / (y + 0.05) }
+const THEMES = ['dark', 'light', 'light-violet', 'light-green', 'light-yellow', 'light-orange', 'light-red']
+
+/** The plus's computed fill and glyph as rgb(): a 1x1 canvas resolves any
+    CSS colour form (color-mix gives oklab() / color(srgb ...)). */
+const colours = (p) => p.evaluate((s) => {
+  const e = document.querySelector(s)
+  if (!e) return null
+  const cs = getComputedStyle(e)
+  const ctx = document.createElement('canvas').getContext('2d')
+  const rgb = (c) => { ctx.clearRect(0, 0, 1, 1); ctx.fillStyle = '#000'; ctx.fillStyle = c; ctx.fillRect(0, 0, 1, 1); const d = ctx.getImageData(0, 0, 1, 1).data; return `rgb(${d[0]}, ${d[1]}, ${d[2]})` }
+  return { bg: rgb(cs.backgroundColor), fg: rgb(cs.color) }
+}, PLUS)
+
+/** SPL-6883 R7 W1: the glyph clears WCAG 1.4.11's 3:1 on the fill, at rest and on hover, in all 7 themes. */
+async function glyphContrast(p) {
+  const was = await p.evaluate(() => document.documentElement.getAttribute('data-theme'))
+  for (const theme of THEMES) {
+    await p.evaluate((t) => document.documentElement.setAttribute('data-theme', t), theme)
+    await p.mouse.move(0, 0)
+    await new Promise((r) => setTimeout(r, 250))
+    const rest = await colours(p)
+    await p.hover(PLUS)
+    await new Promise((r) => setTimeout(r, 250))
+    const hov = await colours(p)
+    const cr = rest ? contrast(rest.bg, rest.fg) : 0
+    const ch = hov ? contrast(hov.bg, hov.fg) : 0
+    ok(`D ${theme}: the + glyph is >= 3:1 on its fill, at rest and on hover`, cr >= 3 && ch >= 3, { rest: cr.toFixed(2), hover: ch.toFixed(2), restC: rest, hovC: hov })
+  }
+  await p.evaluate((w) => { const r = document.documentElement; if (w === null) r.removeAttribute('data-theme'); else r.setAttribute('data-theme', w) }, was)
+  await p.mouse.move(0, 0)
+}
+
 /** The channel name's text end (a Range over the h2's text: the h2 box may be wider). */
 const titleEnd = (p) => p.evaluate(() => {
   const h = [...document.querySelectorAll('[data-test=feed-header] .feed-header__title')].find((x) => x.getClientRects().length)
@@ -197,6 +231,7 @@ async function desktop(browser, base) {
   await seed(d, CH_D)
   await d.waitForSelector(PLUS, { visible: true, timeout: 8000 }).catch(() => {})
   const plus = await placement(d)
+  await glyphContrast(d)
   const before = (await openings(d, CH_D)).length
   await cancelPaths(d, before)
   await d.click(PLUS)

@@ -350,14 +350,17 @@ Issue **SPL-6883** (epic SPL-2403), lane `c-019`.
 - On a channel page (`/channel/<name>`) row 1 carries a plus right after the
   name: 1.25rem round (half the 2.5rem +), icon 11 px stroke 2.5, the same
   shape and elevation, its fill the theme accent tinted 45% toward white
-  (lighter). It starts 12 px (~3 mm) after the name's end, on the name's
-  line, above row 2. On a phone it keeps that look inside a 44 px tap box.
+  (lighter). Its glyph is `--color-on-accent` in the dark theme and
+  `--color-fg` in every light theme, so it clears WCAG 1.4.11's 3:1 on the
+  fill and on the hover fill in all 7 themes (R7 W1). It starts 12 px (~3 mm)
+  after the name's end, on the name's line, above row 2. On a phone it keeps that look inside a 44 px tap box.
   Its tooltip and `aria-label` are `new_topic.button` ("New topic in
   #<channel>") in every locale.
 - A click opens `wui/components/NewTopicDialog.vue` (lazy): a `UiDialog`
   `size="md"`, the multicast prompt's size, titled `new_topic.title`, with
   its own `MessageComposer`. Its send is `channel.send(text, undefined,
-  files, undefined, 1)`: the composer's new-topic request, so the hub gets
+  files, channelId, 1)`, `channelId` being the composer's `in: #other`
+  target (none = this channel): the composer's new-topic request, so the hub gets
   the same call and the feed the same new topic card. A send closes it; a
   refused send keeps it open with the text put back and `new_topic.failed`.
 - Esc, the close cross, or Back on a phone close it; nothing is sent.
@@ -368,7 +371,8 @@ Issue **SPL-6883** (epic SPL-2403), lane `c-019`.
 
 `tests/e2e/channel-title-new-topic.test.mjs` (desktop 1280x800 and phone
 390x844 on the generated mock bundle): the plus on the name's line, 12 +-3 px
-after it, above row 2; half the Issues + and a lighter fill; the dialog
+after it, above row 2; half the Issues + and a lighter fill; the glyph
+>= 3:1 on the fill at rest and on hover in each of the 7 themes; the dialog
 560 px wide (`md`); Esc and the cross create nothing; a send creates exactly
 one topic whose first message is the typed text; on a phone the 44 px tap
 box, the full-screen sheet and the send. Red control: on the base the plus

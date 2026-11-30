@@ -209,6 +209,11 @@ onBeforeUnmount(() => {
   box-shadow: 0 2px 4px rgba(0, 0, 0, 0.28);
 }
 .feed-header__new-topic:active { transform: scale(0.96); }
+/* SPL-6883 R7 W1: a light theme's --color-on-accent is near white, 1.8..2.4:1
+   on the tinted fill; its --color-fg is dark: 9.4..6.9:1 on the fill and
+   7.3..4.6:1 on the hover fill, above WCAG 1.4.11's 3:1 in every light theme.
+   The dark theme keeps --color-on-accent (14.3:1). */
+:root[data-theme^="light"] .feed-header__new-topic { color: var(--color-fg); }
 @media (prefers-reduced-motion: reduce) {
   .feed-header__new-topic { transition: none; }
   .feed-header__new-topic:active { transform: none; }

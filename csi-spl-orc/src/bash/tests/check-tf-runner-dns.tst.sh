@@ -12,6 +12,12 @@
 #               the prerequisite
 #            7. fails, another holder has the box's restart lock (SPL-6840)
 #               -> no restart, FATAL, rc != 0, no target
+#            8. a target is inside the tf-runner (its docker exec holds the
+#               shared lock, TF_RUNNER_LOCKED) while a second target's check
+#               fails -> no restart, FATAL, rc != 0; CONTROL: the first
+#               target without the shared lock -> the second restarts
+#            9. every docker exec of tf-tasks.func.mk, and the PLAN_REF path,
+#               runs under $(TF_RUNNER_LOCKED)
 #          The REAL make targets run (make -f tf-tasks.func.mk); docker, ./run
 #          and resolve-oap are stubs: no real container is touched.
 # Red control: on a tree without the guard, case 1 runs the target with no
@@ -21,6 +27,8 @@
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
+# shellcheck disable=SC1091
+source "$TEST_DIR/wait-event.inc.sh"
 PROJ_ROOT=$(cd "$TEST_DIR/../../.." && pwd)
 MK="$PROJ_ROOT/src/make/tf-tasks.func.mk"
 fails=0
@@ -63,6 +71,11 @@ case "$1" in
       [[ "$tok" == ok ]]; exit $?
     fi
     [[ "$1" == ./run ]] && echo "TARGET $*" >>"$EVENTS"
+    # HOLD=<path>: play a long apply: say it started, stay until released
+    if [[ -n "${HOLD:-}" ]]; then
+      : >"$HOLD.started"
+      while [[ ! -e "$HOLD.release" ]]; do sleep 0.1; done
+    fi
     exit 0 ;;
 esac
 exit 0
@@ -146,6 +159,46 @@ run_target do-tf-plan "fail ok"; rc=$?
 [[ $rc == 0 && $(count RESTART) == 1 ]] \
   && pass "7 lock released: the next run restarts" \
   || fail "7 lock released: want rc 0 / 1 restart, got rc $rc / $(count RESTART)"
+
+# 8: target A (do-tf-plan) is inside the runner, its docker exec under the
+# shared lock; target B's check then fails and must not restart. $1 = the
+# lock path A runs with; prints B's rc, B's events in $work/events.
+run_beside_apply() {
+  local a_lock="$1" rc
+  mkdir -p "$work/a"; rm -f "$work/a/hold.started" "$work/a/hold.release"
+  echo ok >"$work/a/seq"; : >"$work/a/events"
+  env -u SKIP_CONTAINER_DNS_CHECK -u PLAN_REF \
+    PATH="$work/bin:$PATH" DOCKER_LOG="$work/a/docker.log" EVENTS="$work/a/events" \
+    RESOLVE_SEQ="$work/a/seq" CON_TF_RUNNER=con-t-t-tf-runner DNS_CHECK_FORCE_HOST=1 \
+    TF_RUNNER_RESTART_LOCK="$a_lock" HOLD="$work/a/hold" \
+    make -s -C "$work/orc" do-tf-plan ENV=dev STEP=001-x >"$work/a/out" 2>&1 &
+  local a_pid=$!
+  wait_event 30 test -e "$work/a/hold.started" || fail "8 setup: target A never entered the runner: $(cat "$work/a/out")"
+  run_target do-tf-plan "fail ok"; rc=$?
+  : >"$work/a/hold.release"
+  wait "$a_pid" || fail "8 target A failed: $(cat "$work/a/out")"
+  echo "$rc"
+}
+rm -f "$work/lock/tf-runner-restart.lock"
+rc=$(run_beside_apply "$work/lock/tf-runner-restart.lock")
+[[ $rc != 0 && $(count RESTART) == 0 && $(count TARGET) == 0 ]] \
+  && pass "8 a target runs under the shared lock: no restart, rc $rc" \
+  || fail "8 a target runs under the shared lock: want rc!=0 / 0 restart / 0 target, got rc $rc / $(count RESTART) / $(count TARGET)"
+grep -q '^FATAL con-t-t-tf-runner cannot resolve oauth2.googleapis.com and is locked (' "$work/events" \
+  && pass "8 FATAL names the lock" || fail "8 FATAL line missing: $(cat "$work/events")"
+# CONTROL: A with no readable lock file (its dir cannot be made) runs unlocked
+rc=$(run_beside_apply /proc/no-such-dir/tf-runner-restart.lock)
+[[ $rc == 0 && $(count RESTART) == 1 ]] \
+  && pass "CONTROL: 8 without the shared lock the running target is cut (1 restart)" \
+  || fail "CONTROL: 8 without the shared lock: want rc 0 / 1 restart, got rc $rc / $(count RESTART)"
+
+# 9: every docker exec line, and the PLAN_REF path, takes the shared lock.
+execs=$(grep -cP '^\t.*docker exec' "$MK")
+locked=$(grep -cF '$(TF_RUNNER_LOCKED) docker exec' "$MK")
+[[ $execs -ge 20 && $execs == "$locked" ]] \
+  && grep -q '@$(TF_RUNNER_LOCKED) env .*do_tf_plan_ref' "$MK" \
+  && pass "9 all $execs docker exec lines and the PLAN_REF path run under TF_RUNNER_LOCKED" \
+  || fail "9 docker exec lines $execs, locked $locked (or the PLAN_REF path unlocked)"
 
 # 6: a rule whose recipe enters the tf-runner (docker exec ... tf-runner, or
 # the PLAN_REF path) lists tf-runner-dns among its prerequisites.

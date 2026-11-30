@@ -225,15 +225,25 @@ _dns_restart_lock_file() {
   printf '%s\n' "$f"
 }
 
-# _dns_restart_lock_take -> 0 with the lock held on fd DNS_RESTART_LOCK_FD;
-# 1, DNS_RESTART_WHY set, when another holder has it (a restarter, or a
-# terraform target that takes it) or it cannot be opened. Never waits.
-_dns_restart_lock_take() {
+# _dns_restart_lock_ensure -> the lock path on stdout, the file created
+# (group-writable) when missing; rc 1 when there is no path. The terraform
+# targets of tf-tasks.func.mk take it shared only once it exists, so
+# do_check_tf_runner_dns, their prerequisite, creates it first.
+_dns_restart_lock_ensure() {
   local f d
-  f="$(_dns_restart_lock_file)" || { DNS_RESTART_WHY="has no restart lock path"; return 1; }
+  f="$(_dns_restart_lock_file)" || return 1
   d="${f%/*}"
   [[ -d "$d" ]] || (umask 0002; mkdir -p "$d") 2>/dev/null
   [[ -e "$f" ]] || (umask 0002; : >>"$f") 2>/dev/null
+  printf '%s\n' "$f"
+}
+
+# _dns_restart_lock_take -> 0 with the lock held on fd DNS_RESTART_LOCK_FD;
+# 1, DNS_RESTART_WHY set, when another holder has it (a restarter, or a
+# terraform target holding it shared) or it cannot be opened. Never waits.
+_dns_restart_lock_take() {
+  local f
+  f="$(_dns_restart_lock_ensure)" || { DNS_RESTART_WHY="has no restart lock path"; return 1; }
   if [[ ! -w "$f" ]]; then
     DNS_RESTART_WHY="cannot open the restart lock ${f}"; return 1
   fi

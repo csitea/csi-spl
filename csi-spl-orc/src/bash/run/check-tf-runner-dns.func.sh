@@ -81,6 +81,7 @@ _tfdns_restart_and_recheck() {
 do_check_tf_runner_dns() {
   _tfdns_ensure_helpers || return 1
   _dns_check_skipped && return 0
+  _dns_restart_lock_ensure >/dev/null || true
   if [[ -z "${ORG:-}" || -z "${APP:-}" ]] && type do_resolve_oap >/dev/null 2>&1; then
     do_resolve_oap ORG 2>/dev/null || true
     do_resolve_oap APP 2>/dev/null || true

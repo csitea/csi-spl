@@ -16,6 +16,16 @@ tf-remove-step: demand_var-STEP
 tf-runner-dns:
 	@./run -a do_check_tf_runner_dns
 
+# SPL-6840: every docker exec into the tf-runner runs under a SHARED flock on
+# the box's restart lock (the file do_check_tf_runner_dns creates). A DNS-check
+# restart takes it exclusive with flock -n, so while any target runs it fails
+# with FATAL instead of cutting the apply. A target waits on its shared lock
+# only while a restart holds it (at most TF_RUNNER_LOCK_WAIT_S, then exit 75);
+# with no readable lock file it runs unlocked, as before.
+TF_RUNNER_RESTART_LOCK ?= $(shell bash -c 'source lib/bash/funcs/spl-run-paths.func.sh && spl_var_app_subdir f infra/tf-runner-restart.lock && printf %s "$$f"' 2>/dev/null)
+TF_RUNNER_LOCK_WAIT_S ?= 300
+TF_RUNNER_LOCKED = $$([ -r "$(TF_RUNNER_RESTART_LOCK)" ] && echo flock -s -w $(TF_RUNNER_LOCK_WAIT_S) -E 75 "$(TF_RUNNER_RESTART_LOCK)")
+
 .PHONY: no-plan-ref
 no-plan-ref:
 	@if [ -n "$(strip $(PLAN_REF))" ]; then echo "REFUSED: PLAN_REF=$(PLAN_REF) is plan-only (SPL-2602); only make do-tf-plan takes it. Unset PLAN_REF to run this target from this tree."; exit 1; fi
@@ -23,7 +33,7 @@ no-plan-ref:
 .PHONY: do-tf-plan ## @-> 03.01 saves a terraform plan; PLAN_REF=<branch|sha> plans that ref instead (plan only)
 ifneq ($(strip $(PLAN_REF)),)
 do-tf-plan: demand_var-ENV demand_var-STEP tf-runner-dns
-	@env ENV='$(ENV)' STEP='$(STEP)' PLAN_REF='$(PLAN_REF)' ./run -a do_tf_plan_ref
+	@$(TF_RUNNER_LOCKED) env ENV='$(ENV)' STEP='$(STEP)' PLAN_REF='$(PLAN_REF)' ./run -a do_tf_plan_ref
 else
 do-tf-plan: demand_var-ENV demand_var-STEP tf-runner-dns
 	@bash -c '\
@@ -41,7 +51,7 @@ do-tf-plan: demand_var-ENV demand_var-STEP tf-runner-dns
 	      [ -n "$${TF_VAR_workspace_vms:-}" ] && wine_tf+=(-e TF_VAR_workspace_vms); \
 	      ;; \
 	  esac; \
-	  docker exec \
+	  $(TF_RUNNER_LOCKED) docker exec \
 		"$${wine_tf[@]}" \
 		-e ORG=$$ORG \
 		-e ENV=$$ENV \
@@ -60,7 +70,7 @@ do-tf-plan-pending: demand_var-ENV demand_var-STEP tf-runner-dns
 	@bash -c '\
 	  source lib/bash/funcs/resolve-oap.func.sh; \
 	  do_resolve_oap ORG; do_resolve_oap APP; \
-	  docker exec \
+	  $(TF_RUNNER_LOCKED) docker exec \
 		-e ORG=$$ORG \
 		-e ENV=$(ENV) \
 		-e APP=$${APP#*-} \
@@ -78,7 +88,7 @@ do-import: no-plan-ref demand_var-AWS_PROFILE demand_var-ENV demand_var-TF_PROJ 
 	  source lib/bash/funcs/resolve-oap.func.sh; \
 	  do_resolve_oap ORG; do_resolve_oap APP; \
 	  export ENV=$(ENV); \
-	  docker exec \
+	  $(TF_RUNNER_LOCKED) docker exec \
 		-e ORG=$$ORG \
 		-e ENV=$$ENV \
 		-e APP=$${APP#*-} \
@@ -118,7 +128,7 @@ do-provision: no-plan-ref demand_var-ENV demand_var-STEP tf-runner-dns
 	      [ -n "$${TF_VAR_workspace_vms:-}" ] && wine_tf+=(-e TF_VAR_workspace_vms); \
 	      ;; \
 	  esac; \
-	  docker exec \
+	  $(TF_RUNNER_LOCKED) docker exec \
 		"$${wine_tf[@]}" \
 		-e ORG=$$ORG \
 		-e ENV=$$ENV \
@@ -145,7 +155,7 @@ do-tf-apply-target: no-plan-ref demand_var-ENV demand_var-STEP demand_var-TARGET
 	  source lib/bash/funcs/resolve-oap.func.sh; \
 	  do_resolve_oap ORG; do_resolve_oap APP; \
 	  export ENV=$(ENV); \
-	  docker exec \
+	  $(TF_RUNNER_LOCKED) docker exec \
 		-e ORG=$$ORG \
 		-e ENV=$$ENV \
 		-e APP=$${APP#*-} \
@@ -162,7 +172,7 @@ do-deprovision: no-plan-ref demand_var-ENV demand_var-STEP tf-runner-dns
 	  source lib/bash/funcs/resolve-oap.func.sh; \
 	  do_resolve_oap ORG; do_resolve_oap APP; \
 	  export ENV=$(ENV); \
-	  docker exec \
+	  $(TF_RUNNER_LOCKED) docker exec \
 		-e ORG=$$ORG \
 		-e ENV=$$ENV \
 		-e APP=$${APP#*-} \
@@ -180,7 +190,7 @@ do-tf-plan-destroy: demand_var-ENV demand_var-STEP tf-runner-dns
 	  source lib/bash/funcs/resolve-oap.func.sh; \
 	  do_resolve_oap ORG; do_resolve_oap APP; \
 	  export ENV=$(ENV); \
-	  docker exec \
+	  $(TF_RUNNER_LOCKED) docker exec \
 		-e ORG=$$ORG \
 		-e ENV=$$ENV \
 		-e APP=$${APP#*-} \
@@ -198,7 +208,7 @@ do-provision-local: no-plan-ref demand_var-ENV demand_var-STEP tf-runner-dns
 	  source lib/bash/funcs/resolve-oap.func.sh; \
 	  do_resolve_oap ORG; do_resolve_oap APP; \
 	  export ENV=$(ENV); \
-	  docker exec \
+	  $(TF_RUNNER_LOCKED) docker exec \
 		-e ORG=$$ORG \
 		-e ENV=$$ENV \
 		-e APP=$${APP#*-} \
@@ -213,7 +223,7 @@ do-deprovision-local: no-plan-ref demand_var-ENV demand_var-STEP tf-runner-dns
 	  source lib/bash/funcs/resolve-oap.func.sh; \
 	  do_resolve_oap ORG; do_resolve_oap APP; \
 	  export ENV=$(ENV); \
-	  docker exec \
+	  $(TF_RUNNER_LOCKED) docker exec \
 		-e ORG=$$ORG \
 		-e ENV=$$ENV \
 		-e APP=$${APP#*-} \
@@ -228,7 +238,7 @@ do-tf-destroy-target: no-plan-ref demand_var-ENV demand_var-STEP demand_var-TARG
 	  source lib/bash/funcs/resolve-oap.func.sh; \
 	  do_resolve_oap ORG; do_resolve_oap APP; \
 	  export ENV=$(ENV); \
-	  docker exec \
+	  $(TF_RUNNER_LOCKED) docker exec \
 		-e ORG=$$ORG \
 		-e ENV=$$ENV \
 		-e APP=$${APP#*-} \
@@ -245,7 +255,7 @@ do-tf-import: no-plan-ref demand_var-ENV demand_var-STEP demand_var-TARGET deman
 	  source lib/bash/funcs/resolve-oap.func.sh; \
 	  do_resolve_oap ORG; do_resolve_oap APP; \
 	  export ENV=$(ENV); \
-	  docker exec \
+	  $(TF_RUNNER_LOCKED) docker exec \
 		-e ORG=$$ORG \
 		-e ENV=$$ENV \
 		-e APP=$${APP#*-} \
@@ -262,7 +272,7 @@ do-tf-replace-target: no-plan-ref demand_var-ENV demand_var-STEP demand_var-TARG
 	  source lib/bash/funcs/resolve-oap.func.sh; \
 	  do_resolve_oap ORG; do_resolve_oap APP; \
 	  export ENV=$(ENV); \
-	  docker exec \
+	  $(TF_RUNNER_LOCKED) docker exec \
 		-e ORG=$$ORG \
 		-e ENV=$$ENV \
 		-e APP=$${APP#*-} \
@@ -279,7 +289,7 @@ do-tf-taint-target: no-plan-ref demand_var-ENV demand_var-STEP demand_var-TARGET
 	  source lib/bash/funcs/resolve-oap.func.sh; \
 	  do_resolve_oap ORG; do_resolve_oap APP; \
 	  export ENV=$(ENV); \
-	  docker exec \
+	  $(TF_RUNNER_LOCKED) docker exec \
 		-e ORG=$$ORG \
 		-e ENV=$$ENV \
 		-e APP=$${APP#*-} \
@@ -294,7 +304,7 @@ do-tf-untaint-target: no-plan-ref demand_var-ENV demand_var-STEP demand_var-TARG
 	@bash -c '\
 	  source lib/bash/funcs/resolve-oap.func.sh; \
 	  do_resolve_oap ORG; do_resolve_oap APP; \
-	  docker exec \
+	  $(TF_RUNNER_LOCKED) docker exec \
 		-e ORG=$$ORG \
 		-e ENV=$(ENV) \
 		-e APP=$${APP#*-} \
@@ -310,7 +320,7 @@ do-tf-state-list: demand_var-ENV demand_var-STEP tf-runner-dns
 	  source lib/bash/funcs/resolve-oap.func.sh; \
 	  do_resolve_oap ORG; do_resolve_oap APP; \
 	  export ENV=$(ENV); \
-	  docker exec \
+	  $(TF_RUNNER_LOCKED) docker exec \
 		-e ORG=$$ORG \
 		-e ENV=$$ENV \
 		-e APP=$${APP#*-} \
@@ -325,7 +335,7 @@ do-tf-state-pull: demand_var-ENV demand_var-STEP tf-runner-dns
 	  source lib/bash/funcs/resolve-oap.func.sh; \
 	  do_resolve_oap ORG; do_resolve_oap APP; \
 	  export ENV=$(ENV); \
-	  docker exec \
+	  $(TF_RUNNER_LOCKED) docker exec \
 		-e ORG=$$ORG \
 		-e ENV=$$ENV \
 		-e APP=$${APP#*-} \
@@ -340,7 +350,7 @@ do-tf-state-push: no-plan-ref demand_var-ENV demand_var-STEP demand_var-TFSTATE_
 	  source lib/bash/funcs/resolve-oap.func.sh; \
 	  do_resolve_oap ORG; do_resolve_oap APP; \
 	  export ENV=$(ENV); \
-	  docker exec \
+	  $(TF_RUNNER_LOCKED) docker exec \
 		-e ORG=$$ORG \
 		-e ENV=$$ENV \
 		-e APP=$${APP#*-} \
@@ -357,7 +367,7 @@ do-tf-state-remove: no-plan-ref demand_var-ENV demand_var-STEP demand_var-TARGET
 	  source lib/bash/funcs/resolve-oap.func.sh; \
 	  do_resolve_oap ORG; do_resolve_oap APP; \
 	  export ENV=$(ENV); \
-	  docker exec \
+	  $(TF_RUNNER_LOCKED) docker exec \
 		-e ORG=$$ORG \
 		-e ENV=$$ENV \
 		-e APP=$${APP#*-} \
@@ -375,7 +385,7 @@ do-tf-state-show: demand_var-ENV demand_var-STEP demand_var-TARGET tf-runner-dns
 	  source lib/bash/funcs/resolve-oap.func.sh; \
 	  do_resolve_oap ORG; do_resolve_oap APP; \
 	  export ENV=$(ENV); \
-	  docker exec \
+	  $(TF_RUNNER_LOCKED) docker exec \
 		-e ORG=$$ORG \
 		-e ENV=$$ENV \
 		-e APP=$${APP#*-} \
@@ -391,7 +401,7 @@ do-gcp-sync-secrets: demand_var-ENV tf-runner-dns
 	  source lib/bash/funcs/resolve-oap.func.sh; \
 	  do_resolve_oap ORG; do_resolve_oap APP; \
 	  export ENV=$(ENV); \
-	  docker exec \
+	  $(TF_RUNNER_LOCKED) docker exec \
 		-e ORG=$$ORG \
 		-e ENV=$$ENV \
 		-e APP=$${APP#*-} \
@@ -406,7 +416,7 @@ do-gcp-update-secrets: demand_var-ENV tf-runner-dns
 	  source lib/bash/funcs/resolve-oap.func.sh; \
 	  do_resolve_oap ORG; do_resolve_oap APP; \
 	  export ENV=$(ENV); \
-	  docker exec \
+	  $(TF_RUNNER_LOCKED) docker exec \
 		-e ORG=$$ORG \
 		-e ENV=$$ENV \
 		-e APP=$${APP#*-} \

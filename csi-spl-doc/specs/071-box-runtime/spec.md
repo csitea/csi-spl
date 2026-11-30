@@ -1213,6 +1213,29 @@ choice is recorded here:
   (a hardlink pair, a symlink out of its bucket, a sparse file, nested dirs,
   a depth-1 leaf and an empty dir; green on tmpfs and on ext4).
 
+Built by row T12b (SPL-6318), `csi-spl-orc/src/bash/run/post-box-stats.func.sh`
+(`do_post_box_stats`, step 3 of 8.4.1); the choices where 8.4.1 named none:
+
+- Step A runs `spool box-stats sample --box <box> --agents-live <n>
+  --top-dirs $SPL_VAR_APP_DIR/box-stats/top-dirs.json` with the host's own
+  spool binary (no hub, no desk identity), then `box-stats put` as before.
+- A put refused for a field (a binary's `unknown field`, an older hub's
+  `lane must be one box stat object`) is sent again as the legacy v1 object
+  (`box`, load, cpus, memory, swap, `agents_live`, `disks` of `mount`,
+  `total_kb`, `avail_kb`, `used_kb`: no `snapshot`, htop scalars, `fstype`
+  or `at`), then without `used_kb` (c-542). Any other failure is not retried.
+- A spool binary without `sample` (older than row T12a) falls back to the
+  bash collector `spl_lane_box_sample`, so the tick still sends a v1 sample;
+  the bash collector stays for that, and `box-sample-parity.tst.sh` with it.
+- Step B runs after the put whatever its result, so a hub outage still
+  refreshes the cache for the next tick; the exit code is the put's. A
+  failed `du-cache` is a WARN line. `--max-age` is `BOX_DU_EVERY_S`
+  (default 900) seconds. `ionice -c 3` is left out where the box refuses it.
+  With no `$SPL_VAR_APP_DIR` the sample goes without top dirs and no
+  `du-cache` runs.
+- Test: `csi-spl-orc/src/bash/tests/box-stats-cron.tst.sh` section 1 (the
+  order, the cache, the fallbacks; red control: `du-cache` before the put).
+
 ### 8.7 Limits and privacy
 
 #### 8.7.1 Limits

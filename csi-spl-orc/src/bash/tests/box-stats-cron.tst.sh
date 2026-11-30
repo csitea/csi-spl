@@ -1,10 +1,16 @@
 #!/usr/bin/env bash
 #------------------------------------------------------------------------------
 # Purpose: the box-stats history gets one sample per box per 5 min (rdb 0117).
-#   1. do_post_box_stats posts ONE sample (load, cpus, memory, swap, live
-#      agents) through `spool box-stats put`; hub down -> exit 1 naming it;
-#      an unreadable /proc/loadavg sends nothing; no fleet is refused before
-#      any hub call
+#   1. do_post_box_stats posts ONE sample (spec 071 8.4.1 step 3, SPL-6318
+#      row T12b): `spool box-stats sample` (the v2 object: htop scalars,
+#      fstype, snapshot), `spool box-stats put`, THEN the throttled du-cache
+#      (--lock-nonblock --max-age 900s, nice 19, idle IO class). A young
+#      top-dirs.json or a held du.lock walks nothing. A hub that refuses the
+#      v2 fields gets the legacy v1 object, then without used_kb; a binary
+#      without `sample` falls back to the bash collector. Hub down -> exit 1
+#      naming it; an unreadable /proc/loadavg sends nothing; no fleet is
+#      refused before any hub call.
+#      RED CONTROL: run du-cache before the put -> the order check fails.
 #   1b. the same tick keeps this box's BOX-0 lane-map row fresh (c-615): a box
 #      that spawned nothing past LANE_BOX_ROW_MAX_S reads `(no live row)` on
 #      the other box; one tick later it reads live. CONTROL: the same tick
@@ -50,6 +56,7 @@ if [ "$1" = lane ]; then
   exit 0
 fi
 echo "$*" >>"$HUB_DIR/calls"
+echo put >>"$HUB_DIR/order"
 [ "${HUB_DOWN:-0}" = 1 ] && { echo "dial: connection refused" >&2; exit 1; }
 [ "$1 $2 $3 $4" = "box-stats put --json -" ] || { echo "unexpected: $*" >&2; exit 2; }
 s="$(cat)"
@@ -57,16 +64,54 @@ s="$(cat)"
 [ "${OLD_BIN:-0}" = 1 ] && [[ "$s" == *'"used_kb"'* ]] && { echo 'box-stats put: not one sample object: json: unknown field "used_kb"' >&2; exit 1; }
 # OLD_HUB=1: a hub from before used_kb refuses the frame without naming it
 [ "${OLD_HUB:-0}" = 1 ] && [[ "$s" == *'"used_kb"'* ]] && { echo 'hub: 400 bad_frame: lane must be one box stat object' >&2; exit 1; }
+# V1_HUB=1: a hub from before the v2 fields (rows T10, T11, T13) refuses them the same way
+[ "${V1_HUB:-0}" = 1 ] && [[ "$s" == *'"snapshot"'* || "$s" == *'"cpu_pct"'* || "$s" == *'"fstype"'* ]] &&
+  { echo 'hub: 400 bad_frame: lane must be one box stat object' >&2; exit 1; }
 jq -c . <<<"$s" >>"$HUB_DIR/stats.jsonl" && echo '{"ok":true}'
 STUB
 chmod +x "$T/bin/hub"
+# the local spool binary of `sample` and `du-cache` (no hub): each call goes to
+# order with the CPU nice and IO class it ran under. Its du-cache keeps the
+# T12a contract on real files: fresh under --max-age, locked on a held
+# --lock with --lock-nonblock, else it walks (a `walk` line) and writes --out.
+cat >"$T/bin/boxspool" <<'STUB'
+#!/usr/bin/env bash
+echo "$2 nice=$(nice) io=$(ionice -p $$ 2>/dev/null | cut -d: -f1)" >>"$HUB_DIR/order"
+case "$1 $2" in
+"box-stats sample")
+  [ "${SAMPLE_GONE:-0}" = 1 ] && { echo 'box-stats: unknown sub-verb "sample" (put | list)' >&2; exit 1; }
+  read -r l1 _ <"${LANE_LOADAVG:-/proc/loadavg}" 2>/dev/null || { echo "open loadavg: no such file" >&2; exit 1; }
+  shift 2; box="" n=0 top=""
+  while [ $# -gt 0 ]; do case "$1" in --box) box="$2";; --agents-live) n="$2";; --top-dirs) top="$2";; esac; shift 2; done
+  echo "$top" >"$HUB_DIR/sample.top-dirs"
+  jq -n -c --arg b "$box" --argjson n "$n" --argjson l "$l1" '{box: $b, at: "0001-01-01T00:00:00Z", load1: $l, load5: 1.75, load15: 0.47,
+    cpus: 8, mem_total_kb: 16000000, mem_avail_kb: 6000000, swap_used_kb: 600, agents_live: $n,
+    disks: [{mount: "/", total_kb: 100, avail_kb: 40, used_kb: 55, fstype: "ext4"}, {mount: "/mnt/my data", total_kb: 900, avail_kb: 500, fstype: "xfs"}],
+    cpu_pct: 12.5, swap_total_kb: 1000, tasks_total: 300, uptime_s: 3600,
+    snapshot: {cpu_cores_pct: [10, 15], top_dirs: [{mount: "/", path: "/var/x", kb: 9}]}}' ;;
+"box-stats du-cache")
+  echo "${*:3}" >"$HUB_DIR/du.args"
+  [ "${DU_FAIL:-0}" = 1 ] && { echo "du-cache: walk: permission denied" >&2; exit 1; }
+  shift 2; lock="" out="" age=0 nb=0
+  while [ $# -gt 0 ]; do case "$1" in --lock) lock="$2"; shift;; --out) out="$2"; shift;; --max-age) age="${2%s}"; shift;;
+    --lock-nonblock) nb=1;; --cursor|--timeout|--bucket-timeout) shift;; esac; shift; done
+  if [ -f "$out" ] && [ $(( $(date +%s) - $(stat -c %Y "$out") )) -lt "$age" ]; then echo fresh; exit 0; fi
+  exec 8>"$lock"
+  if [ "$nb" = 1 ]; then flock -n 8 || { echo locked; exit 0; }; else flock 8; fi
+  echo walk >>"$HUB_DIR/order"; echo '{"top_dirs":[]}' >"$out"; echo walked ;;
+*) echo "unexpected: $*" >&2; exit 2 ;;
+esac
+STUB
+chmod +x "$T/bin/boxspool"
 printf '2.50 1.75 0.47 3/900 12345\n' >"$T/loadavg"
 printf 'MemTotal: 16000000 kB\nMemAvailable: 6000000 kB\nSwapTotal: 1000 kB\nSwapFree: 400 kB\n' >"$T/meminfo"
 printf '0 c-001@sat\n0 c-150@sat wip\n1 c-151@sat\n0 shell\n' >"$T/panes"
 printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/sda1 100 55 40 58%% /\n/dev/sdb1 900 400 500 45%% /mnt/my data\n/dev/sda1 100 55 40 58%% /\nsrv:/x - - - - /net\n' >"$T/df"
+DU="$T/avar/box-stats"
 
 post() {
   env SPOOL_ROOT="$T/spool" SPOOL_DESK_BOX=sat LANE_FLEET=main LANE_CI_CMD="${CI_JOBS_CMD:-echo 0}" LANE_HUB_CMD="$T/bin/hub" HUB_DIR="$T/hub" \
+    LANE_BOX_SPOOL_CMD="$T/bin/boxspool" SPL_VAR_APP_DIR="$T/avar" \
     LANE_LOADAVG="$T/loadavg" LANE_MEMINFO="$T/meminfo" LANE_NPROC=8 LANE_PANES_CMD="cat $T/panes" LANE_DF_CMD="cat $T/df" SPOOL_VENDOR_CLIS_CMD=false "$@" bash -c '
     set -uo pipefail
     do_log() { echo "$*"; }
@@ -74,35 +119,94 @@ post() {
     eval "${POST_PRE:-}"
     do_post_box_stats'
 }
+# the v2 sample the stub's `sample` prints for sat with 2 live agents
+V2='{"box":"sat","at":"0001-01-01T00:00:00Z","load1":2.5,"load5":1.75,"load15":0.47,"cpus":8,"mem_total_kb":16000000,"mem_avail_kb":6000000,"swap_used_kb":600,"agents_live":2,"disks":[{"mount":"/","total_kb":100,"avail_kb":40,"used_kb":55,"fstype":"ext4"},{"mount":"/mnt/my data","total_kb":900,"avail_kb":500,"fstype":"xfs"}],"cpu_pct":12.5,"swap_total_kb":1000,"tasks_total":300,"uptime_s":3600,"snapshot":{"cpu_cores_pct":[10,15],"top_dirs":[{"mount":"/","path":"/var/x","kb":9}]}}'
+V1='{"box":"sat","load1":2.5,"load5":1.75,"load15":0.47,"cpus":8,"mem_total_kb":16000000,"mem_avail_kb":6000000,"swap_used_kb":600,"agents_live":2,"disks":[{"mount":"/","total_kb":100,"avail_kb":40,"used_kb":55},{"mount":"/mnt/my data","total_kb":900,"avail_kb":500}]}'
+order() { sed 's/ nice=.*//' "$T/hub/order" | paste -sd' '; }
+
+# 1.1 the order: sample, put, then du (spec 071 8.4.1 step 3, row T12b)
 out="$(post)"; rc=$?
-[[ $rc -eq 0 && "$out" == *"OK box stats of sat recorded"* ]] &&
-  jq -s -e '. == [{"box":"sat","load1":2.5,"load5":1.75,"load15":0.47,"cpus":8,"mem_total_kb":16000000,"mem_avail_kb":6000000,"swap_used_kb":600,"agents_live":2,"disks":[{"mount":"/","total_kb":100,"avail_kb":40,"used_kb":55},{"mount":"/mnt/my data","total_kb":900,"avail_kb":500,"used_kb":400}]}]' "$T/hub/stats.jsonl" >/dev/null &&
-  pass "one sample: load, cpus, memory, swap used, 2 live agents (a dead pane, a shell: not), disks per mount with df's Used (a space kept, a repeat and a dash row dropped)" || fail "post (rc=$rc): $out / $(cat "$T/hub/stats.jsonl" 2>&1)"
-[[ "$(wc -l <"$T/hub/calls")" -eq 1 ]] && pass "...and ONE box-stats call" || fail "calls: $(cat "$T/hub/calls")"
+[[ $rc -eq 0 && "$out" == *"OK box stats of sat recorded"* && "$out" == *"OK du cache of sat: walked"* ]] &&
+  jq -s -e --argjson w "$V2" '. == [$w]' "$T/hub/stats.jsonl" >/dev/null &&
+  pass "one v2 sample from spool box-stats sample: htop scalars, fstype, snapshot, 2 live agents (a dead pane, a shell: not)" || fail "post (rc=$rc): $out / $(cat "$T/hub/stats.jsonl" 2>&1)"
+[[ "$(order)" == "sample put du-cache walk" ]] &&
+  pass "order: sample, put, THEN du-cache (du never loads or delays the sample)" || fail "order: $(order)"
+[[ "$(wc -l <"$T/hub/calls")" -eq 1 && "$(cat "$T/hub/sample.top-dirs")" == "$DU/top-dirs.json" ]] &&
+  pass "...ONE box-stats put, and sample reads the cache \$SPL_VAR_APP_DIR/box-stats/top-dirs.json" || fail "calls: $(cat "$T/hub/calls") / top: $(cat "$T/hub/sample.top-dirs")"
+[[ "$(cat "$T/hub/du.args")" == "--lock-nonblock --lock $DU/du.lock --out $DU/top-dirs.json --cursor $DU/du-cursor.json --max-age 900s --timeout 30s --bucket-timeout 5s" ]] &&
+  pass "du-cache: --lock-nonblock, --max-age 900s (BOX_DU_EVERY_S), 30 s / 5 s caps, files in \$SPL_VAR_APP_DIR/box-stats" || fail "du args: $(cat "$T/hub/du.args")"
+want_io=idle; ionice -c 3 true 2>/dev/null || want_io=none
+[[ "$(grep '^du-cache' "$T/hub/order")" == "du-cache nice=19 io=$want_io" && "$(grep '^sample' "$T/hub/order")" == "sample nice=0 io="* ]] &&
+  pass "du-cache runs under nice 19 and the idle IO class ($want_io here); sample at normal priority" || fail "priority: $(cat "$T/hub/order")"
+
+# 1.2 the cache: a young top-dirs.json or a held du.lock walks nothing
+: >"$T/hub/order"
+out="$(post)"; rc=$?
+[[ $rc -eq 0 && "$(order)" == "sample put du-cache" && "$out" == *"OK du cache of sat: fresh"* ]] &&
+  pass "cache younger than BOX_DU_EVERY_S: no walk (fresh)" || fail "fresh (rc=$rc): $(order) / $out"
+touch -d '-16 min' "$DU/top-dirs.json"; : >"$T/hub/order"
+exec 9>"$DU/du.lock"; flock -n 9
+out="$(post)"; rc=$?
+exec 9>&-
+[[ $rc -eq 0 && "$(order)" == "sample put du-cache" && "$out" == *"OK du cache of sat: locked"* ]] &&
+  pass "cache 16 min old but du.lock held (a Refresh walk): no walk, no wait (locked)" || fail "locked (rc=$rc): $(order) / $out"
+: >"$T/hub/order"
+out="$(post)"; rc=$?
+[[ $rc -eq 0 && "$(order)" == "sample put du-cache walk" ]] &&
+  pass "control: the same 16 min old cache, lock free: it walks" || fail "walk (rc=$rc): $(order) / $out"
+: >"$T/hub/order"
+out="$(post BOX_DU_EVERY_S=x)"; rc=$?
+[[ $rc -eq 0 && "$(cat "$T/hub/du.args")" == *"--max-age 900s"* ]] && pass "a bad BOX_DU_EVERY_S falls back to 900 s" || fail "bad every: $(cat "$T/hub/du.args")"
+out="$(post DU_FAIL=1)"; rc=$?
+[[ $rc -eq 0 && "$out" == *"WARN du cache of sat failed (rc=1): du-cache: walk: permission denied"* && "$out" == *"OK box stats of sat recorded"* ]] &&
+  pass "a failed du-cache is a WARN: the sample is posted, exit 0" || fail "du fail (rc=$rc): $out"
+: >"$T/hub/order"
+out="$(post HUB_DOWN=1 POST_PRE='touch -d "-16 min" "'"$DU"'/top-dirs.json"')"; rc=$?
+[[ $rc -eq 1 && "$(order)" == "sample put du-cache walk" && "$out" == *"did not record the sample of sat"*"connection refused"* ]] &&
+  pass "hub down: exit 1 naming the error, and du still refreshes the cache for the next tick" || fail "hub down (rc=$rc): $(order) / $out"
+rm -rf "$T/avar"; : >"$T/hub/order"
+out="$(post SPL_VAR_APP_DIR= POST_PRE='spl_run_paths() { return 1; }')"; rc=$?
+[[ $rc -eq 0 && "$(order)" == "sample put" && "$(cat "$T/hub/sample.top-dirs")" == "" && ! -e "$T/avar" ]] &&
+  pass "no \$SPL_VAR_APP_DIR: the sample goes without --top-dirs, no du-cache" || fail "no var (rc=$rc): $(order) / $out"
+
+# 1.3 the legacy fallbacks
 : >"$T/hub/calls"
-out="$(post OLD_BIN=1)"; rc=$?
+out="$(post V1_HUB=1)"; rc=$?
+[[ $rc -eq 0 && "$(wc -l <"$T/hub/calls")" -eq 2 ]] && jq -e --argjson w "$V1" '. == $w' <<<"$(tail -1 "$T/hub/stats.jsonl")" >/dev/null &&
+  pass "a hub from before v2 (one box stat object): the legacy v1 object goes (no snapshot, scalars, fstype, at), used_kb kept" || fail "v1 hub (rc=$rc): $out / $(tail -1 "$T/hub/stats.jsonl")"
+: >"$T/hub/calls"
+out="$(post V1_HUB=1 OLD_HUB=1)"; rc=$?
+[[ $rc -eq 0 && "$(wc -l <"$T/hub/calls")" -eq 3 && "$(tail -1 "$T/hub/stats.jsonl" | jq -c .disks)" == '[{"mount":"/","total_kb":100,"avail_kb":40},{"mount":"/mnt/my data","total_kb":900,"avail_kb":500}]' ]] &&
+  pass "a hub from before used_kb too: v1, then v1 without used_kb (3 calls)" || fail "old hub v2 (rc=$rc): $out / $(cat "$T/hub/calls")"
+: >"$T/hub/calls"
+out="$(post V1_HUB=1 HUB_DOWN=1)"; rc=$?
+[[ $rc -eq 1 && "$(wc -l <"$T/hub/calls")" -eq 1 && "$out" == *"connection refused"* ]] && pass "control: a failure that is not a refused field is not retried away" || fail "control (rc=$rc): $out"
+# a spool binary from before row T12a (no `sample`): the bash collector's v1 sample
+: >"$T/hub/calls"; : >"$T/hub/order"
+out="$(post SAMPLE_GONE=1)"; rc=$?
+[[ $rc -eq 0 && "$out" == *"bash collector"* && "$(order)" == "sample put du-cache" ]] &&
+  jq -e --argjson w "$V1" '. == ($w | .disks[1].used_kb = 400)' <<<"$(tail -1 "$T/hub/stats.jsonl")" >/dev/null &&
+  pass "no \`sample\` in the binary: the bash collector's v1 sample goes (disks per mount with df's Used, a space kept, a repeat and a dash row dropped)" || fail "no sample (rc=$rc): $out / $(tail -1 "$T/hub/stats.jsonl")"
+: >"$T/hub/calls"
+out="$(post SAMPLE_GONE=1 OLD_BIN=1)"; rc=$?
 [[ $rc -eq 0 && "$(wc -l <"$T/hub/calls")" -eq 2 && "$(tail -1 "$T/hub/stats.jsonl" | jq -c .disks)" == '[{"mount":"/","total_kb":100,"avail_kb":40},{"mount":"/mnt/my data","total_kb":900,"avail_kb":500}]' ]] &&
   pass "a binary or hub that refuses used_kb: the sample goes again without it (2 calls)" || fail "old bin (rc=$rc): $out / $(cat "$T/hub/calls")"
 : >"$T/hub/calls"
-out="$(post OLD_HUB=1)"; rc=$?
+out="$(post SAMPLE_GONE=1 OLD_HUB=1)"; rc=$?
 [[ $rc -eq 0 && "$(wc -l <"$T/hub/calls")" -eq 2 && "$(tail -1 "$T/hub/stats.jsonl" | jq '[.disks[] | has("used_kb")] | any')" == false ]] &&
   pass "a hub from before used_kb (one box stat object): the sample goes again without it" || fail "old hub (rc=$rc): $out"
-out="$(post OLD_BIN=1 HUB_DOWN=1)"; rc=$?
-[[ $rc -eq 1 && "$out" == *"connection refused"* ]] && pass "control: a failure that is not about used_kb is not retried away" || fail "control (rc=$rc): $out"
-out="$(post HUB_DOWN=1)"; rc=$?
-[[ $rc -eq 1 && "$out" == *"did not record the sample of sat"*"connection refused"* ]] && pass "hub down: exit 1 naming the error (the cron logs it)" || fail "hub down (rc=$rc): $out"
 : >"$T/hub/calls"
 out="$(post LANE_LOADAVG="$T/nosuch")"; rc=$?
-[[ $rc -eq 1 && ! -s "$T/hub/calls" ]] && pass "an unreadable /proc/loadavg sends nothing half-read" || fail "no loadavg (rc=$rc): $out"
+[[ $rc -eq 1 && ! -s "$T/hub/calls" ]] && pass "an unreadable /proc/loadavg (Go and bash collector) sends nothing half-read" || fail "no loadavg (rc=$rc): $out"
 out="$(post LANE_FLEET= LEASE_FLEET=)"; rc=$?
 [[ $rc -eq 1 && "$out" == *"live on the hub"* && ! -s "$T/hub/calls" ]] && pass "no fleet: refused before any hub call" || fail "no fleet (rc=$rc): $out"
 out="$(post LANE_PANES_CMD=false)"; rc=$?
 [[ $rc -eq 0 && "$(tail -1 "$T/hub/stats.jsonl" | jq .agents_live)" == 0 ]] && pass "tmux unreadable: the sample still goes, 0 live agents" || fail "no panes (rc=$rc): $out"
-out="$(post LANE_DF_CMD=false)"; rc=$?
-[[ $rc -eq 0 && "$(tail -1 "$T/hub/stats.jsonl" | jq -c .disks)" == "[]" ]] && pass "df fails: the sample still goes, with disks []" || fail "no df (rc=$rc): $(tail -1 "$T/hub/stats.jsonl")"
+out="$(post SAMPLE_GONE=1 LANE_DF_CMD=false)"; rc=$?
+[[ $rc -eq 0 && "$(tail -1 "$T/hub/stats.jsonl" | jq -c .disks)" == "[]" ]] && pass "bash collector, df fails: the sample still goes, with disks []" || fail "no df (rc=$rc): $(tail -1 "$T/hub/stats.jsonl")"
 seq 1 20 | awk '{print "/dev/x" $1, 10, 1, 9, "10%", "/m" $1}' | sed '1i head' >"$T/df20"
-post LANE_DF_CMD="cat $T/df20" >/dev/null
-[[ "$(tail -1 "$T/hub/stats.jsonl" | jq '.disks | length')" == 16 ]] && pass "20 mounts: the first 16 go (the hub's cap)" || fail "cap: $(tail -1 "$T/hub/stats.jsonl")"
+post SAMPLE_GONE=1 LANE_DF_CMD="cat $T/df20" >/dev/null
+[[ "$(tail -1 "$T/hub/stats.jsonl" | jq '.disks | length')" == 16 ]] && pass "bash collector, 20 mounts: the first 16 go (the hub's cap)" || fail "cap: $(tail -1 "$T/hub/stats.jsonl")"
 
 # 1b. the BOX-0 row ---------------------------------------------------------
 row() { jq -r '.lanes[] | select(.agent_id == "BOX-0" and .agent_box == "sat") | "\(.state) \(.age_s) \(.scope)"' "$T/hub/lanes.json"; }

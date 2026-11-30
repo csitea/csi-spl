@@ -4913,11 +4913,11 @@
   },
   "multicast": {
     "action": "Hromadné odoslanie",
-    "title": "Odoslať do {n} tém",
+    "title": "Odoslať do tém: {n}",
     "count": "Témy: {n}",
-    "send": "Odoslať do {n} tém",
+    "send": "Odoslať do tém: {n}",
     "remove": "Odstrániť {title}",
-    "sent": "Odoslané do {n} tém",
+    "sent": "Odoslané do tém: {n}",
     "refused": "Neodoslané na {topic}: {reason}",
     "retry": "Skúsiť znova",
     "none": "Žiadna vybratá téma"

@@ -265,3 +265,30 @@ in the page, ms.
   retro leaves it to the holder.
 - **Spec 027 `tasks.md`**: its open items are owner decisions D1 to D6 (T050,
   T070, T080 to T110), as in p21; none is a lane's row.
+
+<a id="p22e-7"></a>
+
+## 7. Seat state (for a restart of this seat)
+
+At the rotation of 02:05Z, 2026-11-30:
+
+- Plan v0.1 `06e8cfb929520c4dccaa2fac09b0fa7a1d40cb6e` on
+  `review/c002-perf-round-22-planner`: 0 rows. Reported to the dispatch lease
+  holder c-002@sat on task `dispatch-perf-r22` (msg `36704e1e`).
+- The holder's ruling (msg `a4750467`): no narrower preload map; rulebook 4.1
+  drops it unbuilt because it cuts fewer bytes than the full CSS-only map,
+  which gave no timed gain. The panel reviews the 0-row plan as it is: one grok
+  seat, queued on `06e8cfb92` (ask `77f45705`, slug
+  `c002-perf-round-22-grok-panel-seat`); its verdict comes to this seat and the
+  holder on `dispatch-perf-r22`. The `perf-budgets.json` basis (151.9 vs CI's
+  153.2) and the costs route headroom are the holder's to place.
+- This section's commit changes only this seat file; the plan text is the
+  same as in `06e8cfb92`.
+- Next: fold the panel's verdict and the holder's ruling (plan section 6, the
+  "narrower map" line) into plan v1.0 and name that sha to the holder; after
+  the holder's GO and its `do_spl_review_line_check` (rc 0), land the plan;
+  then the close record (`Closes: SPL-6841` in the LAST paragraph of its
+  commit message) and `perf-round-22-retro.md`. Exit only on a message on the
+  task whose body starts with ACCEPTED.
+- Scratch, not committed: the CI bundle, arms A and B, `attr.py`, `probe.mjs`
+  and their outputs, under the measuring user's scratch dir.

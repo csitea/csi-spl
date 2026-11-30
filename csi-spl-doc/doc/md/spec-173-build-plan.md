@@ -33,9 +33,11 @@ G2), then order 4 (G3, G10, G13); round 3 = order 5 (G7, G8), then order 6
 table, cross-vendor R7 reviewer, batch and dependencies. It writes no code and
 edits no spec: folding the owner's answers into spec 173 is row **A00**.
 
-**Status: v0.3, for the cross-vendor panel seat `g-732` (grok, ask
-`d788a371`; it failed v0.1 with W1-W9 and v0.2 with W8, section 8), then the dispatch holder's
-GO. No row starts before the plan reaches the owner (brief).**
+**Status: v0.3, passed by the cross-vendor panel seat `g-732` (grok, ask
+`d788a371`; it failed v0.1 with W1-W9 and v0.2 with W8, section 8): PASS on
+v0.3, signed by its message file (msg `72f354bc`, section 7; the seat is
+retired). Next: the dispatch holder's GO. No row starts before the plan
+reaches the owner (brief).**
 Planner: `c-612` (`claude`; the brief placed it on claude).
 
 **One sha.** Every read is on **`e0035eada`**
@@ -404,7 +406,7 @@ exist). They would have formed batch 1 had the poll still been open.
 |---|---|---|---|
 | `g-732` (`c002-spec173-build-grok-reviewer`, ask `d788a371`) | `grok` | v0.1 `fb50440b6` | **FAIL** (W1-W9, msg `5c1ba056`) |
 | `g-732` | `grok` | v0.2 `f963fe18e` | **FAIL** (W8 only, msg `2fc2e00e`) |
-| `g-732` | `grok` | v0.3 (this commit) | pending |
+| `g-732` | `grok` | v0.3 `9ed4aa0b1` | **PASS** (msg `72f354bc`, on `aa2902c96` = `9ed4aa0b1`; file on sat `/var/spool-hub/.retired/g-732.20261129T231921Z/outbox/20261129T225203Z--g-732--review-g-732-sat-grok-pass-aa290-72f354bc.json`) |
 | holder | dispatch holder | v0.1 `fb50440b6` | SEND-BACK (msg `8b5de008`) |
 | holder | dispatch holder | v0.3 (this commit) | pending |
 

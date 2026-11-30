@@ -32,6 +32,13 @@
 # @description it (SPL-4955). Re-raise the request on a live task. A read that
 # @description fails, or a binary or hub too old for it, queues as before with
 # @description one WARN line.
+# @description An ask whose topic (as above, plus the SPAWN_PLACE brief's
+# @description Ask-Topic:, Discussion: and Topic: lines) or ASK_DISCUSSION is
+# @description paused on the hub (spec 179 5.2 row 4, row B4) is refused the
+# @description same way, one FATAL line naming who paused it and since when:
+# @description a paused discussion gets no new lane. Resume it first. A read
+# @description that fails or is too old queues as before with one WARN line;
+# @description the placer then holds the row (spl_spawn_place_paused_hold).
 # @description SPAWN_AFTER (spec 157 4.2, SPL-5874) makes a dependent row: it
 # @description is written into the row's brief as `After: <x>` (+ `After-Delay:`)
 # @description and the placer holds the row until <x> has landed on origin/master
@@ -56,6 +63,8 @@
 # @param SPAWN_PARENT_PRIO_CMD (optional) - test seam: <cmd> <issue key> prints that issue's priority; unset reads it from the hub through the desk
 # @param SPAWN_AFTER (optional) - an issue key (SPL-123) or a row slug the row waits on: placed only once it has landed on origin/master (an issue key: a commit closing it by the close rule; a slug: its lane's issue so); needs SPAWN_PLACE and its brief here
 # @param SPAWN_AFTER_DELAY (optional) - whole minutes after that landing before the row is placed, default 0 (none); the rounds rulebook R16 allows 30
+# @param SPAWN_ALLOW_PAUSED_HOLD (optional, internal) - 1: an ask of a paused topic is queued anyway (one INFO line), held by the placer until the resume (spec 179 5.2 row 4); never set by hand
+# @param SPAWN_PLACE_PAUSED_CMD (optional, tests) - as do_spl_spawn_place
 # @param ASK_BY (optional) - the acting agent, <ID>@<box>; default this machine's orchestrator
 # @param ASKS_FLEET ASKS_ENV ASKS_TENANT ASKS_DESK_BOX ASKS_HUB_CMD (optional) - as do_spl_asks_open
 # @example ASK_ID=8a70dfd7 SPAWN_CLASS=refactor ./run -a do_spl_spawn_enqueue
@@ -75,6 +84,7 @@ do_spl_spawn_enqueue() {
   # before the archive read: a helper takes its parent's discussion (spec 153 3.22.9)
   spl_spawn_q_parent "$id" || return 1
   spl_spawn_q_enqueue_archived "$id" || return 1
+  spl_spawn_q_enqueue_paused "$id" || return 1
   # before the queue op: the position it answers ranks by this discussion's priority
   spl_spawn_q_discussion "$id"
   row="$(spl_spawn_q_enqueue "$id" "$by" "${SPAWN_PLACE:-}" "${SPAWN_CLASS:-}" "${SPAWN_URGENT:-0}" "${SPAWN_BYPASS:-}")" || rc=$?
@@ -373,6 +383,29 @@ spl_spawn_q_enqueue_archived() {  # ID
     esac
   done
   return 0
+}
+
+# Spec 179 5.2 row 4 (row B4): the placer's pause read at the enqueue. An ask
+# whose topic (spl_spawn_place_row_topics, with the SPAWN_PLACE of this
+# enqueue) or ASK_DISCUSSION is paused gets no new lane: one FATAL line and
+# nothing queued, unless SPAWN_ALLOW_PAUSED_HOLD=1 (queued, the placer holds
+# it). A failed or too-old read is one WARN line and the ask queues as before.
+spl_spawn_q_enqueue_paused() {  # ID
+  local row why ts=()
+  declare -F spl_spawn_paused_why >/dev/null || source "$PROJ_PATH/src/bash/run/spl-spawn-place.func.sh"
+  row="$(spl_spawn_q_row "$1")"
+  row="$(jq -c --arg p "${SPAWN_PLACE:-}" 'if $p != "" then .placement = $p else . end' <<<"${row:-"{}"}")"
+  mapfile -t ts < <({ [[ -z "${ASK_DISCUSSION:-}" ]] || echo "$ASK_DISCUSSION"; spl_spawn_place_row_topics "$row"; } | awk '!seen[$0]++')
+  (( ${#ts[@]} > 0 )) || return 0
+  spl_spawn_paused_reset
+  spl_spawn_paused_why queued "${ts[@]}" || return 0
+  why="$SPL_SPAWN_PAUSED_WHY"
+  if [[ "${SPAWN_ALLOW_PAUSED_HOLD:-0}" == 1 ]]; then
+    do_log "INFO ask ${1:0:8}: its $why; queued anyway (SPAWN_ALLOW_PAUSED_HOLD=1), the placer holds it until the resume (spec 179)" >&2
+    return 0
+  fi
+  do_log "FATAL ask ${1:0:8} not queued: its $why: a paused discussion gets no new lane; resume it first (spec 179)" >&2
+  return 1
 }
 
 # The owner's review-seat GO (HUM-10, msg 994f2257, 2026-10-16): every review

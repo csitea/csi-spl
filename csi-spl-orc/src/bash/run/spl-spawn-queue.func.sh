@@ -26,6 +26,11 @@
 # @description spl_spawn_topic_archived): the placer would decline it at the
 # @description head, so re-raise it on a live task now; reads that fail mark
 # @description nothing and say so in one WARN line.
+# @description A queued row whose topic is paused (spec 179 5.2 row 5, row
+# @description B4) gets one WAIT line naming the pause: the placer's own
+# @description (.place.wait), else the queue view's read of the topic
+# @description (spl_spawn_q_paused, one per topic); the row stays queued at its
+# @description place and is placed in its turn after the resume.
 # @description A queued row whose brief waits on a prerequisite (spec 157 4.2,
 # @description SPAWN_AFTER) gets one HELD line naming it and why, or one RELEASED
 # @description line once it has landed (spl_spawn_q_afters, SPL-6701).
@@ -35,6 +40,7 @@
 # @param SPAWN_QUEUE_FORMAT (optional) - table (default) or json
 # @param SPAWN_QUEUE_SHARE (optional) - 0 skips the share line (it reads the lane map)
 # @param SPAWN_QUEUE_ARCHIVED (optional) - 0 skips the archive read of the queued rows' topics (one hub read per topic)
+# @param SPAWN_QUEUE_PAUSED (optional) - 0 skips the pause read of the queued rows' topics (one hub read per topic, spec 179)
 # @param ASKS_FLEET ASKS_ENV ASKS_TENANT ASKS_DESK_BOX ASKS_HUB_CMD (optional) - as do_spl_asks_open
 # @example ./run -a do_spl_spawn_queue
 # @example SPAWN_QUEUE_FORMAT=json ./run -a do_spl_spawn_queue
@@ -61,6 +67,7 @@ do_spl_spawn_queue() {
              (.age_s | dur), (.wait_s | dur), (.placement // "" | if . == "" then "-" else . end),
              (.topic | cut(12)), (.summary | cut(70)) ] | @tsv)' <<<"$rows" | column -t -s $'\t' -c 1000
   spl_spawn_q_waits "$rows"
+  [[ "${SPAWN_QUEUE_PAUSED:-1}" == 0 ]] || spl_spawn_q_paused "$rows"
   declare -F spl_spawn_q_afters >/dev/null || source "$PROJ_PATH/src/bash/run/spl-spawn-after.func.sh"
   spl_spawn_q_afters "$rows"
   [[ "${SPAWN_QUEUE_ARCHIVED:-1}" == 0 ]] || spl_spawn_q_archived "$rows"
@@ -81,6 +88,27 @@ spl_spawn_q_waits() {  # ROWS
     [[ "$at" =~ ^[0-9]+$ ]] && jq -e --arg id "$id" 'any(.[]; .ask_id == $id and .state == "queued")' >/dev/null <<<"$1" || continue
     echo "WAIT ${id:0:8} $why (held $(( (now - at) / 60 ))m ago)"
   done <"$(spool_asks_dir)/.place.wait" 2>/dev/null
+  return 0
+}
+
+# Spec 179 5.2 row 5 (row B4): one "WAIT <ask8> topic <t8> paused by <by>
+# since <at> ..." line per queued ask in ROWS whose topic is paused and whose
+# .place.wait line does not say so yet (spl_spawn_q_waits printed that one):
+# the placer's read, spl_spawn_paused_why, once per topic.
+spl_spawn_q_paused() {  # ROWS
+  local row id why ts=() f
+  declare -F spl_spawn_paused_why >/dev/null || source "$PROJ_PATH/src/bash/run/spl-spawn-place.func.sh"
+  f="$(spool_asks_dir)/.place.wait"
+  spl_spawn_paused_reset
+  while IFS= read -r row; do
+    id="$(jq -r '.ask_id' <<<"$row")"
+    awk -F'\t' -v i="$id" '$1 == i && $3 ~ /^topic [0-9a-f]+ paused by / { f = 1 } END { exit !f }' "$f" 2>/dev/null && continue
+    mapfile -t ts < <(spl_spawn_place_row_topics "$row")
+    (( ${#ts[@]} > 0 )) || continue
+    spl_spawn_paused_why listed "${ts[@]}" || continue
+    why="$SPL_SPAWN_PAUSED_WHY"
+    echo "WAIT ${id:0:8} $why: held at its place, placed in its turn once the discussion is resumed (spec 179)"
+  done < <(jq -c '.[] | select(.state == "queued")' <<<"$1")
   return 0
 }
 

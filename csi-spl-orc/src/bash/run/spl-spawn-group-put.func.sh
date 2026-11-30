@@ -26,6 +26,11 @@
 # @description group file is <spool root>/dispatch/groups/<EPIC>.json on the
 # @description box that holds the briefs (the orch box); a re-put keeps the
 # @description rows' recorded ends and may change the width or add rows.
+# @description A waiting row whose discussion is paused (spec 179 5.2 row 5,
+# @description row B4: the group's topic, or its brief's Ask-Topic:,
+# @description Discussion: and Topic: lines) is not fed: it keeps its place
+# @description and the next waiting rows take the free slots; the resume
+# @description feeds it again in order (spl_spawn_group_paused).
 # @description The list: do_spl_spawn_group_list. The backstop:
 # @description do_spl_epic_stall_check reports a group with waiting rows and
 # @description fewer than N in flight for EPIC_STALL_IDLE_MIN.
@@ -209,6 +214,8 @@ spl_spawn_group_feed() {  # HOLDER
   compgen -G "$dir/*.json" >/dev/null || return 0
   asks="$(spl_asks_hub_list)" || { do_log "WARN the hub did not answer: no work group fed this tick"; return 0; }
   SPAWN_GROUP_LANES=""
+  declare -F spl_spawn_paused_reset >/dev/null || source "$SPL_SPAWN_GROUP_RUN_DIR/spl-spawn-place.func.sh"
+  spl_spawn_paused_reset
   for f in "$dir"/*.json; do
     spl_spawn_group_tick "$1" "$f" "$asks" || do_log "WARN work group ${f##*/}: not fed this tick"
   done
@@ -241,9 +248,29 @@ spl_spawn_group_tick() {  # HOLDER FILE ASKS
   done < <(jq -r '.rows[] | select(.state == "open") | .ask_id' <<<"$st")
   while IFS= read -r id; do
     spl_spawn_group_put_ask "$1" "$st" "$id" && spl_spawn_group_enqueue "$1" "$st" "$id" >/dev/null && n=$((n + 1))
-  done < <(jq -r '.free as $f | [.rows[] | select(.state == "waiting")][0:$f][] | .ask_id' <<<"$st")
+  done < <(jq -r --argjson h "$(spl_spawn_group_paused "$st")" \
+    '.free as $f | [.rows[] | select(.state == "waiting" and (.ask_id as $i | $h | index($i) | not))][0:$f][] | .ask_id' <<<"$st")
   (( n > 0 )) && do_log "OK work group $epic: $n row(s) queued, $(jq -r --argjson n "$n" '"\(.inflight + $n) of width \(.width) in flight, \(.counts.waiting - $n) waiting"' <<<"$st")$([[ $full == 1 ]] || echo " (lanes not re-read this tick)")"
   return 0
+}
+
+# Spec 179 5.2 row 5 (row B4): the ask ids (a JSON array) of STATE's waiting
+# rows whose discussion is paused: the group's topic, then the row's brief
+# lines (spl_spawn_place_row_topics; spl_spawn_paused_why, once per topic per
+# tick). They are not fed; one INFO line per group names them.
+spl_spawn_group_paused() {  # STATE
+  local id place why held=() ts=() n=0
+  declare -F spl_spawn_paused_why >/dev/null || source "$SPL_SPAWN_GROUP_RUN_DIR/spl-spawn-place.func.sh"
+  (( $(jq '[.rows[] | select(.state == "waiting")] | length' <<<"$1") > 0 && $(jq '.free' <<<"$1") > 0 )) || { printf '[]'; return 0; }
+  while IFS=$'\t' read -r id place; do
+    mapfile -t ts < <(spl_spawn_place_row_topics "$(jq -c -n --arg t "$(jq -r '.topic // ""' <<<"$1")" --arg p "$place" '{topic: $t, placement: $p}')")
+    (( ${#ts[@]} > 0 )) || continue
+    spl_spawn_paused_why fed "${ts[@]}" || continue
+    why="$SPL_SPAWN_PAUSED_WHY"
+    held+=("$id"); n=$((n + 1))
+  done < <(jq -r '.rows[] | select(.state == "waiting") | [.ask_id, .place] | @tsv' <<<"$1")
+  (( n == 0 )) || do_log "INFO work group $(jq -r .epic <<<"$1"): $n waiting row(s) not fed, their $why (spec 179): fed in order once the discussion is resumed" >&2
+  spl_spawn_place_json_ids "${held[@]}"
 }
 
 # Record done / closed / failed (and the agent) in the group FILE.

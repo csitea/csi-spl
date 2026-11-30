@@ -9,7 +9,11 @@
 //   S3 desktop: a hovered shaded row shows --color-surface-hover over the
 //      shading, and so does an opened one (the first shaded row with notes:
 //      the mock leaves every 5th commit bare, so a fixed row 2 had no toggle at
-//      UTC hours 4, 9, 14 and 19, SPL-6703).
+//      UTC hours 4, 9, 14 and 19, SPL-6703). Before the read the row's fade is
+//      off and the clicked toggle is blurred: the row paints the same fill on
+//      :focus-within, so a kept focus passed S3 with the open fill lost, and a
+//      read right after the blur still caught the fade from the hover colour
+//      (SPL-6844, b54-01).
 // CONTROL: origin/master fea2cc504 (no alternate-row rule) fails S1 at every size
 // and theme (row 1 and row 2 paint the same background).
 //
@@ -128,8 +132,10 @@ try {
         const openSel = `[data-alt-probe-open="${m.openRow}"]`
         const toggle = m.openRow ? await p.$(`${openSel} [data-test=releases-commit-toggle]`) : null
         if (toggle) {
+          await p.addStyleTag({ content: '.rd-row { transition: none !important; }' })
           await toggle.click()
           await p.mouse.move(0, 0)
+          await p.evaluate(() => document.activeElement?.blur())
           await p.waitForSelector(`${openSel} [data-test=releases-commit-notes]`, { visible: true, timeout: 5000 })
           const opened = await settledBg(p, openSel, m.hover)
           ok(`S3 ${tag}: an opened shaded row (row ${m.openRow}) shows the open fill`, opened === m.hover, [opened, m.hover])

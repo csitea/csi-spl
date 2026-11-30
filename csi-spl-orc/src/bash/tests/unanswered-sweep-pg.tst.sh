@@ -35,6 +35,15 @@
 #      the column dropped (a hub before rdb 0301) the same read runs, says so
 #      once and lists the former loop prompt as a plain post. CONTROL: the
 #      read with its schema probe skipped fails on the missing column
+#  13. spec 179 (5.2 row 7): a paused topic (topic_pauses) is paused in
+#      column 10 and the classifier never lists, re-sends or escalates it
+#      (its stage-2 state entry is dropped, orch.md stays empty); the hub
+#      pause / resume notice is never a last line nor an anchor, so after a
+#      resume an answered topic lists nothing and a post written during the
+#      pause is listed; a v=2 row cache is replaced (meta v=3) and a pause
+#      and a resume each move their topic into the delta read. CONTROL: a
+#      classifier reading paused as open escalates it to orch.md; a
+#      signed post with the notice text is a post
 #   7. M3: columns 14/15 are the OLDEST human post after the last agent reply
 #      (a burst after a reply: its first post; no reply: the topic's first;
 #      agent last: empty), and the classifier ages the burst from it
@@ -316,6 +325,102 @@ sweep11 "$T/p11/run/spl-unanswered-sweep.func.sh" "$T/rows11p" "$T/o11p"
 grep -q '^| open | t1 | dm c-002 | 40000000-0000-4000-8000-000000000007 | .* | HUM-2 | summarise the topic |\|^| open | t1 | #dev | 40000000-0000-4000-8000-000000000007 | .* | HUM-2 | summarise the topic |' "$T/o11p" &&
   pass "11. CONTROL: without the filters the loop prompt is listed as unanswered (the checks above would be red)" ||
   fail "11. CONTROL: the planted copy did not list the loop prompt: $(grep 40000000-0000-4000-8000-000000000007 "$T/o11p")"
+
+# --- 13. spec 179: a paused topic is never listed, re-sent or escalated ------
+# m13 <task n> <msg nn> <from> <to> <minutes ago> <body> [<env_sig>]: a line in
+# t1 #dev; env_sig '' with a HUM from is the hub's own unsigned note (6.2)
+m13() {
+  psql_owner -c "INSERT INTO messages (tenant_id, msg_id, task_id, channel, ts, from_box, from_id, to_box, to_id, kind, body, msg, env_sig, env, received_at, expires_at)
+    VALUES ('t1', '80000000-0000-4000-8000-0000000000$2', '70000000-0000-4000-8000-00000000000$1', 'dev', now(),
+            CASE WHEN '$3' LIKE 'HUM-%' THEN 'box-wui' ELSE 'box-desk' END, '$3', 'box-wui', '$4', 'note', \$b\$$6\$b\$,
+            '{}'::jsonb, '${7-sig}', '\\x00', now() - interval '$5 minutes', now() + interval '30 days')" >/dev/null || fail "13. seed task $1 msg $2"
+}
+PN='Agents paused on this discussion by @HUM-2 (2026-11-30 04:00 UTC). Running agents stop cleanly and open issues move to on-hold.'
+RN='Agents resumed on this discussion by @HUM-2 (2026-11-30 04:10 UTC).'
+pause13() { psql_owner -c "INSERT INTO topic_pauses (tenant_id, task_id, paused_by, paused_at) VALUES ('t1', '70000000-0000-4000-8000-00000000000$1', 'HUM-2', now() - interval '$2 minutes')" >/dev/null || fail "13. pause $1"; }
+m13 1 11 HUM-2 ALL-0 40 "is the deploy green?"; m13 1 12 HUM-2 ALL-0 30 "$PN" ''; pause13 1 30
+m13 2 21 HUM-2 ALL-0 40 "question"; m13 2 22 c-002 HUM-2 35 "the answer"; m13 2 23 HUM-2 ALL-0 30 "$PN" ''; m13 2 24 HUM-2 ALL-0 20 "$RN" ''
+m13 3 31 HUM-2 ALL-0 40 "deploy?"; m13 3 32 HUM-2 ALL-0 35 "$PN" ''; m13 3 33 HUM-2 ALL-0 30 "still there?"; m13 3 34 HUM-2 ALL-0 20 "$RN" ''
+m13 4 41 HUM-2 ALL-0 40 "$PN"      # CONTROL: the notice text with a signature is a box's post, not the hub's notice
+read13() { # <func file> <rows out>
+  env PROJ_PATH="$PROJ_ROOT" SPL_PROXY_DSN="$RT_DSN" OUT="$2" FUNC="$1" bash -c '
+    set -uo pipefail
+    do_log() { echo "$*"; }
+    source "$PROJ_PATH/lib/bash/funcs/spl-cloud-cnf.func.sh"
+    source "$FUNC"
+    _spl_sweep_rows_read "$OUT"' >"$2.r" 2>&1 || fail "13. read ($1): $(cat "$2.r")"
+}
+read13 "$PROJ_ROOT/src/bash/run/spl-unanswered-sweep.func.sh" "$T/rows13"
+c13() { awk -F'\t' -v t="70000000-0000-4000-8000-00000000000$1" -v c="$2" '$4 == t { print $c }' "$T/rows13"; }
+[[ "$(c13 1 10) $(c13 1 9) $(c13 1 5)" == "paused human 80000000-0000-4000-8000-000000000011" ]] &&
+  pass "13. a paused topic is 'paused' in column 10; its pause notice is not the last line" || fail "13. paused row: '$(c13 1 10)' '$(c13 1 9)' '$(c13 1 5)'"
+[[ "$(c13 2 10) $(c13 2 9) $(c13 2 5)" == "open agent 80000000-0000-4000-8000-000000000022" ]] &&
+  pass "13. after a resume the notices are skipped: the agent answer is the last line, nothing to list" || fail "13. resumed answered: '$(c13 2 10)' '$(c13 2 9)' '$(c13 2 5)'"
+[[ "$(c13 3 10) $(c13 3 9) $(c13 3 5) $(c13 3 15)" == "open human 80000000-0000-4000-8000-000000000033 80000000-0000-4000-8000-000000000031" ]] &&
+  pass "13. a human post during the pause is the last line after the resume, anchored on the ask before the pause" || fail "13. resumed open: '$(c13 3 10)' '$(c13 3 9)' '$(c13 3 5)' '$(c13 3 15)'"
+[[ "$(c13 4 9) $(c13 4 5)" == "human 80000000-0000-4000-8000-000000000041" ]] &&
+  pass "13. CONTROL: a signed post with the notice text is read as a post" || fail "13. signed notice text: '$(c13 4 9)' '$(c13 4 5)'"
+# classify13 <func file> <outdir>: the classifier over rows13 with a state that
+# holds the paused topic's item at stage 2, sent 3 h ago: open, it escalates
+classify13() {
+  mkdir -p "$2/lease"
+  printf 't1|70000000-0000-4000-8000-000000000001|80000000-0000-4000-8000-000000000011\t2\t%s\t%s\n' "$((now13 - 10800))" "$((now13 - 10800))" >"$2/lease/unanswered.state"
+  env PROJ_PATH="$PROJ_ROOT" SPOOL_ROOT="$2/spool" LEASE_DIR="$2/lease" ENV=prd FUNC="$1" SWEEP_MIN_AGE=3 SWEEP_RESEND=7200 SWEEP_NOW="$now13" \
+    SWEEP_TO_ID=CLE-002 SWEEP_ORCH_ID=CLE-001 ENVN=prd OUT="$2" ROWS="$T/rows13" HOME="$T/home" bash -c '
+    set -uo pipefail
+    do_log() { echo "$*"; }
+    source "$PROJ_PATH/src/bash/run/spl-dispatch-lease.func.sh"
+    source "$FUNC"
+    spl_sweep_classify "$ROWS" "$LEASE_DIR/unanswered.state" "$OUT"' >"$2/o" 2>&1 || fail "13. classify ($1): $(cat "$2/o")"
+}
+now13=$(( $(psql_owner -c "SELECT floor(extract(epoch FROM now()))::bigint") + 30 ))
+classify13 "$PROJ_ROOT/src/bash/run/spl-unanswered-sweep.func.sh" "$T/c13"
+! grep -q '70000000-0000-4000-8000-000000000001' "$T/c13/report.md" "$T/c13/holder.md" "$T/c13/orch.md" &&
+  [[ ! -s "$T/c13/orch.md" ]] && ! grep -q '70000000-0000-4000-8000-000000000001' "$T/c13/state.new" &&
+  pass "13. the paused topic is not listed, not re-sent, not escalated (orch.md empty), its state entry dropped" ||
+  fail "13. paused classify: $(cat "$T/c13/orch.md") / $(grep 70000000 "$T/c13/report.md" "$T/c13/state.new")"
+grep -q '^| open | t1 | #dev | 70000000-0000-4000-8000-000000000003 | .* | 40m | HUM-2 | still there? |' "$T/c13/report.md" &&
+  ! grep -q '70000000-0000-4000-8000-000000000002' "$T/c13/report.md" &&
+  pass "13. after the resume the post written during the pause is listed (aged 40m); the answered topic is not" || fail "13. resumed classify: $(grep 7000000 "$T/c13/report.md")"
+# CONTROL (the row's red control): a classifier that reads 'paused' as 'open'
+# escalates the paused topic to orch.md
+mkdir -p "$T/p13/run" "$T/p13/scripts"; ln -s "$PROJ_ROOT/src/bash/features" "$T/p13/features"
+cp "$PROJ_ROOT/src/bash/run/spl-unanswered-sweep.func.sh" "$T/p13/run/"
+sed 's/topic in ("archived", "paused")/topic == "archived"/' "$PROJ_ROOT/src/bash/scripts/unanswered-sweep-classify.py" >"$T/p13/scripts/unanswered-sweep-classify.py"
+classify13 "$T/p13/run/spl-unanswered-sweep.func.sh" "$T/c13p"
+grep -q '^| ESC | t1 | #dev | 70000000-0000-4000-8000-000000000001 |' "$T/c13p/orch.md" &&
+  pass "13. CONTROL: 'paused' read as 'open' escalates the paused topic to orch.md (the checks above would be red)" ||
+  fail "13. CONTROL: the planted classifier did not escalate: $(cat "$T/c13p/orch.md")"
+# the v=3 row cache: a v=2 cache is replaced by a full read; then a pause and
+# a resume each move their topic into the delta
+cache13() { # <lease dir> -> the read's rows=... line
+  env PROJ_PATH="$PROJ_ROOT" RT_DSN="$RT_DSN" LEASE_DIR="$1" ENV=prd OUT="$1/out" bash -c '
+    set -uo pipefail
+    do_log() { echo "$*" >&2; }
+    source "$PROJ_PATH/lib/bash/funcs/spl-cloud-cnf.func.sh"
+    source "$PROJ_PATH/src/bash/run/spl-unanswered-sweep.func.sh"
+    spl_via_proxy() { SPL_PROXY_DSN="$RT_DSN" "$@"; }
+    spl_sweep_rows_cached "$OUT"' 2>"$1/err" || fail "13. cached read: $(cat "$1/err")"
+  sed -n 's/^rows=//p' "$1/unanswered.rows.info"
+}
+L13="$T/l13"; mkdir -p "$L13"
+cp "$T/rows13" "$L13/unanswered.rows"
+printf 'env=prd\ndays=7\nnow=%s\nfull=%s\nv=2\n' "$((now13 - 60))" "$((now13 - 60))" >"$L13/unanswered.rows.meta"
+r1="$(cache13 "$L13")"; v1="$(sed -n 's/^v=//p' "$L13/unanswered.rows.meta")"; sleep 1.1; r2="$(cache13 "$L13")"
+[[ "$r1 $v1 $r2" == "full 3 delta" ]] && pass "13. a v=2 row cache is replaced by a full read (meta v=3), the next read is a delta" ||
+  fail "13. cache: '$r1' v='$v1' then '$r2'"
+k13() { awk -F'\t' -v t="70000000-0000-4000-8000-00000000000$2" '$4 == t { print $10 }' "$1"; }
+# a long-quiet topic: its head older than the delta's since (SWEEP_OVERLAP)
+m13 5 51 HUM-2 ALL-0 30 "old ask"
+psql_owner -c "UPDATE topic_heads SET changed_at = now() - interval '1 hour' WHERE tenant_id = 't1' AND task_id = '70000000-0000-4000-8000-000000000005'" >/dev/null || fail "13. age head"
+sleep 1.1; cache13 "$L13" >/dev/null; sleep 1.1
+pause13 5 0; sleep 1.1
+[[ "$(cache13 "$L13") $(k13 "$L13/unanswered.rows" 5)" == "delta paused" ]] && pass "13. a pause moves its topic into the delta read: 'paused'" ||
+  fail "13. delta after pause: $(grep 70000000-0000-4000-8000-000000000005 "$L13/unanswered.rows")"
+psql_owner -c "DELETE FROM topic_pauses WHERE tenant_id = 't1' AND task_id = '70000000-0000-4000-8000-000000000005'" >/dev/null || fail "13. resume"
+m13 5 52 HUM-2 ALL-0 0 "$RN" ''; sleep 1.1
+[[ "$(cache13 "$L13") $(k13 "$L13/unanswered.rows" 5)" == "delta open" ]] && pass "13. a resume (its notice) moves the topic into the delta read: 'open'" ||
+  fail "13. delta after resume: $(grep 70000000-0000-4000-8000-000000000005 "$L13/unanswered.rows")"
 
 # --- 12. the loop_id guard: a hub before rdb 0301 -----------------------------
 [[ "$(grep -c 'loop_id is not on this hub' "$T/o11.r")" == 0 ]] &&

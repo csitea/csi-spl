@@ -125,6 +125,10 @@
 # @description so it is reported as sent (exit 0, its msg_id in the JSON line)
 # @description with a WARN naming the refusal, and never re-sent or sent as a
 # @description DM (_spl_desk_reply_landed, SPL-5644). Else it stays exit 1.
+# @description A reply into a paused topic (spec 179 5.2 row 2) is refused by the
+# @description hub (topic_paused) and nothing is sent (exit 10): a DM about the
+# @description topic is not answered in a DM instead (no spec 067 edge 2
+# @description fallback), and a DM with --ref to it is refused too.
 # @description Exit 3 when nothing newer than this desk's last answer is
 # @description waiting. Exit 4 when more than one human conversation is, which
 # @description is a question for the operator, not a guess for the action.
@@ -221,7 +225,7 @@ do_spl_desk_reply() {
   spl_desk_attach_args "${files[@]}"
 
   local sent route=dm sent_task="$ans_task" src=0
-  _spl_desk_reply_send || { src=$?; (( src == 6 || src == 7 )) && return "$src"; return 1; }
+  _spl_desk_reply_send || { src=$?; (( src == 6 || src == 7 || src == 10 )) && return "$src"; return 1; }
   local summary link
   summary="$(SPL_SENT="$sent" SPL_ROUTE="$route" SPL_REF="$ans_ref" SPL_LINK_BASE="$(_spl_desk_reply_link_base "$tenant")" \
     _spl_desk_reply_summary "$ENV" "$tenant" "$box" "$agent" "$kind" "$ans_to" "$sent_task" "$ans_msg" "$ans_head")"
@@ -308,7 +312,9 @@ _spl_desk_reply_send() {
 
 # _spl_desk_reply_refusal <send stderr>: the hub's human post guard (SPL-2584)
 # as a FATAL naming the rule and the place the post belongs: 6 for
-# dm_not_blocker, 7 for duplicate_to_human, 0 for any other error.
+# dm_not_blocker, 7 for duplicate_to_human, 10 for topic_paused (spec 179
+# 5.2 row 2: the hub's onSend refuses an agent's post a person would read in
+# a paused topic, a DM with --ref to it too), 0 for any other error.
 _spl_desk_reply_refusal() {
   local ops=""
   [[ -r "${SPL_CNF:-}" ]] && ops="$(yq -r '.env.fleet_notices.channel // ""' "$SPL_CNF" 2>/dev/null)"
@@ -318,6 +324,9 @@ _spl_desk_reply_refusal() {
   elif [[ "$1" == *duplicate_to_human* ]]; then
     do_log "FATAL nothing was sent: $ans_to already got this text from an agent in the last 24 h (how-to-post.md rule 18, owner t1 4b49e47d msg 85a20ac7). Say something new, or nothing"
     return 7
+  elif [[ "$1" == *topic_paused* ]]; then
+    do_log "FATAL nothing was sent: topic ${ans_ref:-$ans_task} is paused (spec 179): agents do not post in it, nor answer it in a DM, until a person resumes it"
+    return 10
   fi
   return 0
 }
@@ -325,6 +334,7 @@ _spl_desk_reply_refusal() {
 # _spl_desk_reply_send_to <stderr file>: the sends of _spl_desk_reply_send,
 # their stderr into the file. A guard refusal in the topic is final: the DM
 # fallback (edge 2) would only be refused again, or reach the person as a DM.
+# So is a paused topic (spec 179 5.2 row 2b): no DM with --ref T instead.
 _spl_desk_reply_send_to() {
   local errf="$1" rc=0 ref_args=()
   if [[ -z "$ans_ref" && "$ans_to" == HUM-* ]] && _spl_desk_reply_is_welcome "$d" "$box" "$tenant" "$hub" "$agent" "$ans_task"; then
@@ -344,7 +354,7 @@ _spl_desk_reply_send_to() {
         --task "$ans_ref" --to-box box-wui --kind "$kind" --body "$tagged" "${ids[@]}" 2>>"$errf")" || rc=$?
       if (( rc == 0 )) || _spl_desk_reply_landed "$errf" "$ans_ref" "$tagged"; then
         route=topic; sent_task="$ans_ref"; rc=0
-      elif grep -q 'duplicate_to_human' "$errf"; then
+      elif grep -qE 'duplicate_to_human|topic_paused' "$errf"; then
         return 1
       else
         do_log "WARN could not post in topic $ans_ref ($sent): answering $ans_to in the DM instead (spec 067 edge 2)"

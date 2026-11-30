@@ -23,6 +23,10 @@ Spec 042 "Note to self": a topic whose last line is a note to self (column 9
 'self', messages.note_to_self) is counted 'self' and never listed, unless a
 real human post before it is still unanswered (columns 14/15, which never
 anchor on a note): that post is listed as a human post.
+
+Spec 179 (pause the agents of a discussion): column 10 is 'paused' while the
+topic is paused; it is counted 'closed' like an archived one, so nothing in
+it is listed, re-sent or escalated, and its state entry is pruned.
 """
 
 import os, re, sys, time
@@ -188,7 +192,10 @@ for line in open(rows_f, encoding="utf-8", errors="replace"):
     if by not in ("human", "take"):
         c["answered"] += 1
         continue
-    if topic == "archived" or cstate in ("archived", "deleted"):
+    # Spec 179 5.2 row 7: a paused topic (column 10 'paused') is closed too:
+    # never listed, re-sent or escalated, and as it is not an item its state
+    # entry is not carried into state.new. On Resume it is a new item.
+    if topic in ("archived", "paused") or cstate in ("archived", "deleted"):
         c["closed"] += 1
         continue
     # Addressed to a person: that person reads it, no agent has to. A take

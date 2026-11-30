@@ -89,9 +89,15 @@
 # @description SWEEP_FULL_EVERY s a full read replaces it and counts the drift.
 # @description A workspace whose tenants.settings spool_enc is true (spec 136
 # @description L6a) contributes an empty body: the excerpt is not copied out
-# @description of the hub (FR9 W5). The cache meta records v=2; a cache without
+# @description of the hub (FR9 W5). The cache meta records v=3; a cache without
 # @description it is replaced by a full read, so an excerpt saved earlier does
 # @description not stay.
+# @description A paused topic (spec 179, rdb 0297 topic_pauses) is 'paused' in
+# @description column 10 and closed: never listed, re-sent or escalated, and
+# @description its state entry is dropped. The hub's pause / resume notice in
+# @description the topic (6.2) is never its last line nor its anchor, so a
+# @description resume alone lists nothing; a pause or resume moves the topic
+# @description into the next delta read (meta v=3).
 # @param ENV (required) - dev or prd
 # @param DELIVER (optional) - 1 sends and records; default 0 (report only)
 # @param SWEEP_MIN_AGE (optional) - minutes a human post waits before it counts, default 15
@@ -289,8 +295,10 @@ spl_sweep_rows() {
 
 # spl_sweep_rows_cached <out> (perf round 5 P5-01): a delivering sweep keeps
 # its row set in $LEASE_DIR/unanswered.rows, with the DB time it was read at
-# (unanswered.rows.meta, v=2). v=2 means a spool_enc workspace's body is empty
-# in every row; a cache with another v is stale and is replaced by a full read.
+# (unanswered.rows.meta, v=3). v=2 means a spool_enc workspace's body is empty
+# in every row; v=3 adds column 10 'paused' (spec 179 5.2 row 7) and skips the
+# hub's pause notices; a cache with another v is stale and is replaced by a
+# full read.
 # Otherwise the next run reads only the topics that moved since
 # then less SWEEP_OVERLAP s (a write that committed late), and merges them in
 # (spl_sweep_merge). With no cache, a cache of another ENV or SWEEP_DAYS, or
@@ -309,7 +317,7 @@ spl_sweep_rows_cached() {
       case "$k" in env) m_env="$v" ;; days) m_days="$v" ;; now) m_now="$v" ;; full) m_full="$v" ;; v) m_v="$v" ;; esac
     done <"$meta"
   fi
-  [[ "$m_env" == "$ENV" && "$m_days" == "$days" && "$m_v" == 2 && "$m_now" =~ ^[0-9]+$ && "$m_full" =~ ^[0-9]+$ ]] &&
+  [[ "$m_env" == "$ENV" && "$m_days" == "$days" && "$m_v" == 3 && "$m_now" =~ ^[0-9]+$ && "$m_full" =~ ^[0-9]+$ ]] &&
     since=$((m_now - overlap))
   [[ -n "$since" ]] && read -r tns tks < <(spl_sweep_keep "$cache")
   if [[ -n "$since" ]] && (( $(date +%s) - m_full < every )); then
@@ -336,7 +344,7 @@ spl_sweep_rows_cached() {
   fi
   # the cache before its meta: a meta left behind only re-reads more
   cp "$out" "$cache.tmp" && mv -f "$cache.tmp" "$cache" &&
-    printf 'env=%s\ndays=%s\nnow=%s\nfull=%s\nv=2\n' "$ENV" "$days" "$now" "$full" >"$meta.tmp" &&
+    printf 'env=%s\ndays=%s\nnow=%s\nfull=%s\nv=3\n' "$ENV" "$days" "$now" "$full" >"$meta.tmp" &&
     mv -f "$meta.tmp" "$meta" && mv -f "$info.tmp" "$info" || { do_log "FATAL cannot write the row cache in $LEASE_DIR"; return 1; }
   rm -f "$out.now" "$out.delta" "$out.merged"
 }
@@ -428,7 +436,7 @@ WITH k0 AS MATERIALIZED (
   SELECT DISTINCT ON (m.tenant_id, m.task_id) m.tenant_id, m.msg_id
     FROM messages m
    WHERE m.expires_at > now() AND m.received_at > now() - make_interval(days => :days)
-     $(_spl_sweep_loop_sql m)
+     $(_spl_sweep_loop_sql m) AND NOT $(_spl_sweep_pause_notice_sql m)
    ORDER BY m.tenant_id DESC, m.task_id DESC, m.received_at DESC, m.msg_id DESC),
 SQL
   cat <<SQL
@@ -485,6 +493,8 @@ WITH mv AS MATERIALIZED (
   SELECT d.tenant_id, d.scope_id::uuid FROM dedicated_agents d
    WHERE d.scope_type = 'topic' AND d.bound_at > to_timestamp(:since)
   UNION
+  SELECT tp.tenant_id, tp.task_id FROM topic_pauses tp WHERE tp.paused_at > to_timestamp(:since)
+  UNION
   SELECT v.tenant_id, v.task_id FROM (
     SELECT r.tenant_id, (SELECT e.task_id FROM messages e
                           WHERE e.tenant_id = r.tenant_id AND e.msg_id = r.msg_id) AS task_id
@@ -499,7 +509,7 @@ k1 AS MATERIALIZED (
     SELECT m.msg_id FROM messages m
      WHERE m.tenant_id = mv.tenant_id AND m.task_id = mv.task_id
        AND m.expires_at > now() AND m.received_at > now() - make_interval(days => :days)
-       $(_spl_sweep_loop_sql m)
+       $(_spl_sweep_loop_sql m) AND NOT $(_spl_sweep_pause_notice_sql m)
      ORDER BY m.received_at DESC, m.msg_id DESC LIMIT 1) x ON true),
 SQL
   cat <<SQL
@@ -525,6 +535,19 @@ SQL
 _spl_sweep_loop_sql() {
   [[ "${_SPL_SWEEP_LOOP:-1}" == 1 ]] && printf 'AND %s.loop_id IS NULL' "$1"
   return 0
+}
+
+# _spl_sweep_pause_notice_sql <alias>: true when that message is the hub's
+# pause or resume notice (spec 179 6.2, hub/topic_pause.go pauseNoticeText):
+# the acting person's unsigned box-wui note to ALL-0. Spec 179 5.2 row 7: it
+# is never a topic's last line (k0, k1) nor its anchor (LATERAL f), so a
+# Resume click alone lists nothing, while a real human post before or during
+# the pause is listed on the next read. A pause moves the topic into the
+# delta by topic_pauses.paused_at, a resume by its notice's head write.
+_spl_sweep_pause_notice_sql() {
+  printf "(%s.env_sig = '' AND %s.kind = 'note' AND %s.from_box = 'box-wui' AND %s.to_id = 'ALL-0'
+          AND (%s.body LIKE 'Agents paused on this discussion by @%% (%% UTC)%%'
+            OR %s.body LIKE 'Agents resumed on this discussion by @%% (%% UTC).'))" "$1" "$1" "$1" "$1" "$1" "$1"
 }
 
 # _spl_sweep_private_sql <alias>: true when that message, a topic's last
@@ -556,7 +579,9 @@ SELECT l.tenant_id, coalesce(t.display_name, ''), coalesce(l.channel, ''), l.tas
             WHEN l.from_id LIKE 'HUM-%' OR l.from_id LIKE 'GST-%' THEN 'human'
             WHEN $(_spl_sweep_take_sql l) THEN 'take' ELSE 'agent' END,
        CASE WHEN $1
-            THEN 'archived' ELSE 'open' END,
+            THEN 'archived'
+            WHEN EXISTS (SELECT 1 FROM topic_pauses tp WHERE tp.tenant_id = l.tenant_id AND tp.task_id = l.task_id)
+            THEN 'paused' ELSE 'open' END,
 SQL
   cat <<SQL
        CASE WHEN l.channel IS NOT NULL AND c.deleted_at IS NOT NULL THEN 'deleted'
@@ -586,7 +611,7 @@ SQL
        AND h.tenant_id = l.tenant_id AND h.task_id = l.task_id
        AND h.expires_at > now() AND h.received_at > now() - make_interval(days => :days)
        AND h.typed_by IS NULL AND (h.from_id LIKE 'HUM-%' OR h.from_id LIKE 'GST-%') AND NOT h.note_to_self
-       $(_spl_sweep_loop_sql h)
+       $(_spl_sweep_loop_sql h) AND NOT $(_spl_sweep_pause_notice_sql h)
        AND NOT EXISTS (SELECT 1 FROM messages r
                         WHERE r.tenant_id = h.tenant_id AND r.task_id = h.task_id
                           AND (r.typed_by IS NOT NULL

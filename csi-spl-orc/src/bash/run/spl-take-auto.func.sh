@@ -22,6 +22,8 @@
 # @description   - the dispatch lease is not <TAKE_AUTO_TO>@<SPOOL_BOX_ID>, or is stale
 # @description   - the workspace is a test one (spl_test_workspace)
 # @description   - the post names another agent (@<id>): that one takes it
+# @description   - the topic is paused (spec 179 5.2 row 3, spl_topic_paused):
+# @description     "topic paused"; a pause that cannot be read does not skip
 # @description   - the hub tail cannot be read: fail closed, the model takes it
 # @description   - the post is a loop prompt message (its hub tail row, found
 # @description     by TAKE_AUTO_MSGID, carries loop_id; spec 182 5.2 / 7.1.3):
@@ -51,6 +53,7 @@
 # @param SPOOL_CHANNEL_RULES_MAP (optional) - default <SPOOL_ROOT>/channel-rules.tsv, the box map whose column 6 is a channel's sole seat
 # @param TAKE_AUTO_PLAN (optional) - default "I read your post now"
 # @param TAKE_AUTO_ENV (optional) - default the env in TAKE_AUTO_DESK_ROOT's path
+# @param TOPIC_PAUSED_CMD (optional) - replaces the pause read (tests), as for do_spl_take
 # @param TAKE_AUTO_TAIL_CMD (optional) - replaces "<state>/<env>/bin/spool hub-tail --task <uuid> --with-channel" (tests)
 # @param DRY_RUN (optional) - 1 (default) or 0
 # @example TAKE_AUTO_TO=c-002 TAKE_AUTO_FROM=HUM-10 TAKE_AUTO_TASK=<topic uuid> TAKE_AUTO_DESK_ROOT=<desk spool> SPOOL_BOX_ID=box-desk SPOOL_TENANT=t1 ./run -a do_spl_take_auto
@@ -95,6 +98,8 @@ spl_take_auto_skip() {
     { echo "the dispatch lease is stale (${at:-no time})"; return 0; }
   spl_test_workspace "$tenant" && { echo "test workspace $tenant"; return 0; }
   owner="$(spl_take_auto_named "${by%@*}" "${TAKE_AUTO_BODY:-}")" && { echo "the post names $owner"; return 0; }
+  declare -F spl_topic_paused >/dev/null || source "$PROJ_PATH/src/bash/run/spl-topic-pause.func.sh" || return 1
+  why="$(spl_topic_paused "$task")" && { echo "topic paused (by ${why% *} since ${why##* })"; return 0; }
   tail="$(spl_take_auto_tail "$task" "$desk")" || { echo "the hub tail could not be read: the seat takes it"; return 0; }
   why="$(spl_take_auto_loop "$tail")" && { echo "$why"; return 0; }
   why="$(spl_take_auto_sole "$by" "$tenant" "$tail")" && { echo "$why"; return 0; }

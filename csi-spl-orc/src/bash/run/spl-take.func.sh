@@ -59,6 +59,10 @@
 # @description cannot tell (missing, unreadable, a bad column 7) holds too. The
 # @description channels come from the topic read (do_spl_take_post's
 # @description TAKE-CHANNELS line); a topic that cannot be read is taken as before.
+# @description A paused topic (spec 179 5.2 row 3, spl_topic_paused) gets no take
+# @description line, now or deferred: TAKE-PAUSED, exit 0, nothing in take.log
+# @description and no TAKE_NOTIFY note. A deferred run that wakes to a pause
+# @description stops the same way. A pause that cannot be read takes as before.
 # @param ENV (required) - dev, prd or self (passed on to do_spl_desk_reply)
 # @param TENANT_ID (required) - the workspace of the topic
 # @param DESK_AGENT (required) - the taker's agent id (its desk)
@@ -74,6 +78,7 @@
 # @param ACK_DEFER_S (optional) - replaces cnf env.box.desk_ack_defer_s (0 = post at once)
 # @param TAKE_DEFER_RUN (optional) - replaces "<proj>/run" for the deferred run (tests)
 # @param TAKE_DEFER_SLEEP (optional) - replaces "sleep" before the deferred run (tests)
+# @param TOPIC_PAUSED_CMD (optional) - replaces the pause read, gets the topic id, prints the hub's `lane --paused --topic` answer (tests)
 # @param DRY_RUN (optional) - 1 (default) or 0
 # @example ENV=prd TENANT_ID=csitea DESK_AGENT=c-002 DESK_TO=HUM-10 DESK_TASK=<full topic uuid> TAKE_PLAN='I read the hub logs' DRY_RUN=0 ./run -a do_spl_take
 #------------------------------------------------------------------------------
@@ -101,6 +106,7 @@ do_spl_take() {
   local by="$agent@$box" body mark="" post="" post_at=""
   body="Taken by $by: $plan. I post the result here."
   spl_take_defer_wait
+  spl_take_paused_stop "$task" && return 0
   local got chans
   got="$(spl_take_post "$task" "${TAKE_DEFER_POST:-}")"
   IFS=$'\t' read -r mark post post_at < <(sed '/^TAKE-CHANNELS/d' <<<"$got") || true
@@ -188,6 +194,18 @@ spl_take_held_stop() {
     spl_take_notify "$task" "$by" "$to" "$plan"
   fi
   return 0
+}
+
+# Spec 179 5.2 row 3: when <topic> is paused (spl_topic_paused), print
+# TAKE-PAUSED and exit 0: no take line, no deferred run, no note, nothing in
+# the ledger. Called before the take is deferred and again in the deferred run
+# once it wakes (after spl_take_defer_wait). Exit 1 = not paused, or the pause
+# cannot be read (the hub still refuses the take line in a paused topic).
+spl_take_paused_stop() {
+  local p
+  declare -F spl_topic_paused >/dev/null || source "$PROJ_PATH/src/bash/run/spl-topic-pause.func.sh" || return 1
+  p="$(spl_topic_paused "$1")" || return 1
+  echo "TAKE-PAUSED $1: the topic is paused (by ${p% *} since ${p##* }); no take line"
 }
 
 # The deferred run (TAKE_DEFER_DUE set): sleep until the due epoch.

@@ -14,6 +14,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { LI_COMMENTARY_MAX, liPageCaption, liPageLoadView, liPagePublishErrorKey, liPageRows, liPageUrl } from '../../src/utils/marketing-linkedin-page.mjs'
+import { metaLoadView } from '../../src/utils/marketing-meta.mjs'
 import { runsInUnitSuite } from './lib/in-suite.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -48,6 +49,7 @@ JSON.stringify(rows))
 ok('no vanity name, no link', liPageUrl('') === '' && liPageRows([{ channel_id: 'c', organization_id: '7' }])[0].name === '7')
 ok('503 = not configured, 404 = hidden', liPageLoadView({ status: 503 }) === 'not_configured' && liPageLoadView({ status: 404 }) === 'hidden' &&
   liPageLoadView(new Error('x')) === 'failed')
+ok('r16-01: liPageLoadView is metaLoadView, one copy of the failed-read view', liPageLoadView === metaLoadView)
 ok('403 says only an admin or business owner publishes', liPagePublishErrorKey({ status: 403 }) === 'marketing_li_page_forbidden')
 ok('409, 503 and the rest have their line', liPagePublishErrorKey({ status: 409 }) === 'marketing_meta_conflict' &&
   liPagePublishErrorKey({ status: 503 }) === 'marketing_li_page_not_configured' && liPagePublishErrorKey({ status: 500 }) === 'marketing_publish_failed')

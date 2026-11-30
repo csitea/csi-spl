@@ -5,7 +5,7 @@
  * internal/marketing/linkedin_org.go and internal/hub/marketing_linkedin_org_*.go.
  * Imported only by those lazy components: never from the first screen.
  */
-import { blogPostUrl } from './marketing-meta.mjs'
+import { blogPostUrl, metaLoadView } from './marketing-meta.mjs'
 
 /** LinkedIn's commentary limit of a post, in characters. */
 export const LI_COMMENTARY_MAX = 3000
@@ -42,13 +42,8 @@ export function liPageRows(pages) {
     }))
 }
 
-/** What the Company Page section shows for a failed read: 503 = not configured, 404/403 = hidden. */
-export function liPageLoadView(err) {
-  const status = err && typeof err === 'object' ? err.status : 0
-  if (status === 503) return 'not_configured'
-  if (status === 404 || status === 403) return 'hidden'
-  return 'failed'
-}
+/** What the Company Page section shows for a failed read: metaLoadView, one copy (r16-01). */
+export const liPageLoadView = metaLoadView
 
 /** The i18n key (under tenant_settings.) for a refused Company Page publish. */
 export function liPagePublishErrorKey(err) {

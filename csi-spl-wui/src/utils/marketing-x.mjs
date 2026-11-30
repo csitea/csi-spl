@@ -5,7 +5,7 @@
  * XWeightedLength) and internal/hub/marketing_x_*.go. Imported only by those
  * lazy components: never from the first screen.
  */
-import { blogPostUrl } from './marketing-meta.mjs'
+import { blogPostUrl, metaLoadView } from './marketing-meta.mjs'
 
 /** X's length limit and a link's weight (marketing/x.go XPostMaxWeight, XURLWeight). */
 export const X_POST_MAX = 280
@@ -82,13 +82,8 @@ export function xAccountRows(accounts) {
     .map((a) => ({ id: a.channel_id, platform: 'x', name: a.username ? '@' + String(a.username) : String(a.name || a.user_id || ''), status: String(a.status || '') }))
 }
 
-/** What the X section shows for a failed accounts read: 503 = not configured, 404/403 = hidden. */
-export function xLoadView(err) {
-  const status = err && typeof err === 'object' ? err.status : 0
-  if (status === 503) return 'not_configured'
-  if (status === 404 || status === 403) return 'hidden'
-  return 'failed'
-}
+/** What the X section shows for a failed accounts read: metaLoadView, one copy (r16-01). */
+export const xLoadView = metaLoadView
 
 /** The i18n key (under tenant_settings.) for a refused X publish. */
 export function xPublishErrorKey(err) {

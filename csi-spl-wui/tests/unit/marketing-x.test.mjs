@@ -15,6 +15,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { X_POST_MAX, X_URL_WEIGHT, xAccountRows, xLoadView, xPostText, xPublishErrorKey, xWeightedLength } from '../../src/utils/marketing-x.mjs'
+import { metaLoadView } from '../../src/utils/marketing-meta.mjs'
 import { runsInUnitSuite } from './lib/in-suite.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -80,6 +81,8 @@ ok('a long post says it was shortened', xPostText(GOLDEN[0].post, 'https://app.e
 const rows = xAccountRows([{ channel_id: 'c1', user_id: '42', username: 'csitea', status: 'active' }, { user_id: 'no-channel' }, null])
 ok('accounts become rows named @username', rows.length === 1 && rows[0].name === '@csitea' && rows[0].platform === 'x' && rows[0].status === 'active', JSON.stringify(rows))
 ok('503 = not configured, 404 = hidden', xLoadView({ status: 503 }) === 'not_configured' && xLoadView({ status: 404 }) === 'hidden' && xLoadView(new Error('x')) === 'failed')
+ok('r16-01: xLoadView is metaLoadView, one copy of the failed-read view', xLoadView === metaLoadView)
+ok('r16-01: 403 = hidden too (the one copy serves Meta, X and LinkedIn)', xLoadView({ status: 403 }) === 'hidden')
 ok('422 = too long', xPublishErrorKey({ status: 422 }) === 'marketing_x_too_long')
 ok('409, 403, 503 have their own line', xPublishErrorKey({ status: 409 }) === 'marketing_meta_conflict' &&
   xPublishErrorKey({ status: 403 }) === 'marketing_x_forbidden' && xPublishErrorKey({ status: 503 }) === 'marketing_x_not_configured')

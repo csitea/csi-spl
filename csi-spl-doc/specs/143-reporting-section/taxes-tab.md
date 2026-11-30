@@ -161,6 +161,7 @@ How often does the page refresh?
 | S2 | hub `tax.go`, wire `tax.go`, `openapi.json`; cnf `SPOOL_HUB_TAX_WORKSPACE: "csitea"` | hub `tax_test.go` (doors, other workspaces, ingest, cnf off) on Postgres; `tax_internal_test.go` |
 | S3 | WUI `utils/reporting-tax.mjs`, `pages/reporting/costs/taxes.vue`, the label in `utils/reporting-costs.mjs` (`taxOnly`), 19 locales | `tests/unit/reporting-tax.test.mjs`, `reporting-costs.test.mjs`; e2e `reporting-costs-taxes.test.mjs` |
 | S4 | orc `do_spl_tax_sync` | `spl-tax-sync.tst.sh` (an invented index) |
+| S5 | orc box-cron row `tax-sync` (`43 5 * * 3`), `src/bash/scripts/tax-sync-cron.sh` (SPL-6899) | `tax-sync-cron.tst.sh` (red control: a failed dev no longer stops prd); `install-box-crons.tst.sh` case 1 |
 
 What the hub computes for the page, from the newest snapshot of the year
 and the one before it (`taxOverview`):
@@ -183,6 +184,12 @@ the newest are pruned, the two newest always kept.
 The sync (S4): `ENV=prd TAX_INDEX_FILE=<tax project>/<year>/index.tsv
 DRY_RUN=0 ./run -a do_spl_tax_sync`, from the main box's checkout, after
 the private project's weekly check; the cron line is S5, the holder's.
+S5 runs it from the box user's crontab every Wednesday at 05:43 box time,
+the night after the Tuesday 15:30 Helsinki weekly check: dev, then prd (a
+failed dev stops prd). The index is `$VERO_DATA_DIR/<year>/index.tsv`
+(default `$HOME/var/csi-tax/vero`); a box without it logs one SKIP line, so
+the row is safe on every box. Log: `<var>/tax-sync/cron.log`, counts and the
+snapshot id only.
 Dates in the index may be `YYYY-MM-DD` or `D.M.YYYY`.
 
 The WUI mock plays the tax workspace only while the browser's

@@ -47,6 +47,8 @@ reverse-tunnel    | * * * * *       | src/bash/scripts/reverse-tunnel-cron.sh   
 token-burn        | * * * * *       | src/bash/scripts/token-burn-collect-cron.sh             | token-burn/cron.log   | | desk
 topic-status-card | */5 * * * *    | src/bash/scripts/topic-status-card-cron.sh             | topic-status-card/cron.log | | desk
 fx-rates-fetch    | 37 16 * * *     | src/bash/scripts/fx-rates-fetch-cron.sh                 | fx-rates-fetch/cron.log |
+# spec 143 taxes-tab.md S5 (SPL-6899): the weekly tax index sync, Wednesday early, the night after the Tuesday 15:30 Helsinki tax check; SKIPs on a box with no tax index
+tax-sync          | 43 5 * * 3      | src/bash/scripts/tax-sync-cron.sh                       | tax-sync/cron.log     |
 push-orphan-check | * * * * *       | src/bash/scripts/push-orphan-check-cron.sh              | push-orphan-check/cron.log |
 restore-drill-red-note | 7,37 * * * *  | src/bash/scripts/restore-drill-red-note-cron.sh         | restore-drill-red-note/cron.log |
 login2-sync       | */5 * * * *     | src/bash/scripts/login2-sync-cron.sh                    | login2-sync/cron.log  |

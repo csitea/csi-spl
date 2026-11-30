@@ -127,6 +127,10 @@
     {
       "slug": "notes",
       "title": "Notes"
+    },
+    {
+      "slug": "windows-wsl-agent",
+      "title": "Windows guide: WSL with Debian and a spool-hub agent"
     }
   ]
 }

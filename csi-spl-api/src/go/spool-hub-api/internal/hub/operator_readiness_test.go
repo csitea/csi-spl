@@ -301,3 +301,27 @@ func TestOperatorReadinessFirstAnswer(t *testing.T) {
 		t.Fatalf("answered: %v", s)
 	}
 }
+
+// U5 and U6 count a member's post, never the hub's own (SPL-6848): a
+// workspace whose only message is the create's #public notice (from HUB-0,
+// stored as box-wui and signed) reads pin no_post and first_answer no_post;
+// a member's signed post after it reads pin ok at the member post's time.
+func TestOperatorReadinessHubNoticeIsNoMemberPost(t *testing.T) {
+	g := newReadinessRig(t)
+	g.pin(t, hub.WUIBox, g.wui.Public().(ed25519.PublicKey), true)
+	ctx := context.Background()
+	g.e.srv.PostPublicNotices(ctx)
+	if ok, err := g.e.st.HasMessage(ctx, g.w, store.PublicNoticeID(g.w)); err != nil || !ok {
+		t.Fatalf("no #public notice in w: %v %v", ok, err)
+	}
+	g.want(t, "pin", "no_post", "")
+	g.want(t, "first_answer", "no_post", "")
+	at := time.Now().UTC().Truncate(time.Second).Add(time.Minute)
+	g.postSig(t, uuidV4(), hub.WUIBox, "HUM-1", "sig", at)
+	if s := g.want(t, "pin", "ok", ""); s["at"] != at.Format(time.RFC3339) {
+		t.Fatalf("pin at: %v, want the member post's %s", s, at.Format(time.RFC3339))
+	}
+	if s := g.want(t, "first_answer", "waiting", ""); s["at"] != at.Format(time.RFC3339) {
+		t.Fatalf("first_answer since: %v, want %s", s, at.Format(time.RFC3339))
+	}
+}

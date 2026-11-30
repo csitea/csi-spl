@@ -340,13 +340,18 @@ func (p readyPosts) firstAnswer() readyStep {
 }
 
 // topicAnswer is the first member post of msgs (oldest first), its id, and
-// the first message from another box after it; zero when there is none.
+// the first message from another box after it; zero when there is none. A
+// message the hub wrote itself (From PublicNoticeFrom: the #public notice,
+// signed as box-wui) is no member post (SPL-6848).
 func topicAnswer(msgs []store.ViewMsg) (post string, posted, answered time.Time) {
 	for _, m := range msgs {
 		var env struct {
 			FromBox string `json:"from_box"`
+			Msg     struct {
+				From string `json:"from"`
+			} `json:"msg"`
 		}
-		if json.Unmarshal(m.Env, &env) != nil || env.FromBox == "" {
+		if json.Unmarshal(m.Env, &env) != nil || env.FromBox == "" || env.Msg.From == PublicNoticeFrom {
 			continue
 		}
 		switch {

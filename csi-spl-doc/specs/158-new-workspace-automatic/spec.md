@@ -543,7 +543,10 @@ pinned to this hub's key AND a stored member post has a non-empty `env_sig`, as
 only. It reads stored facts only: U3's browser sign-in and U6's clocks (60 min,
 180 s) are E1's measurements, not states the route can read. `first_answer` and
 `pin` read the newest 20 topics, 50 messages each, oldest first: a member post
-outside that window reads as no post. The row shows them as one line of states
+outside that window reads as no post. A member post is a member's post, never
+the hub's notice: a message the hub writes itself (from `HUB-0`, such as the
+create's #public notice, though it is stored as box-wui and signed) counts for
+neither `pin` nor `first_answer` (SPL-6848). The row shows them as one line of states
 with the reason for a stuck one, in
 every locale, in the rem and focus rules, with agy's final word on the text. A stuck
 step then reads in the page, with no agent.

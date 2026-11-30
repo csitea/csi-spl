@@ -5,7 +5,8 @@
 #          fact (id letters, count regex, ceiling number, data-rule and
 #          language-rule pins, commit address, a path / action / make target /
 #          spec folder / terraform step named in the repo-root CLAUDE.md or
-#          AGENTS.md that is not on the tree, a csi-spl-* dir with no row in
+#          AGENTS.md that is not on the tree, an action a help page names
+#          that is not defined, a csi-spl-* dir with no row in
 #          the CLAUDE.md dir table, a constitution block that differs from
 #          the developer guide), in the tree and in a box's installed copies. Every
 #          control names the fact that broke. The sources are copied into a
@@ -38,7 +39,7 @@ mk_tree() {  # <dir>
   (cd "$APP_ROOT" && cp --parents CLAUDE.md AGENTS.md .gitignore csi-spl-doc/doc/md/SPEC-spool-fleet-roles.md \
      csi-spl-doc/doc/md/developer-guide.md csi-spl-doc/.specify/memory/constitution.md \
      csi-spl-doc/doc/md/fleet-rules-index.md csi-spl-doc/doc/md/lane-integration-rules.md \
-     csi-spl-doc/doc/help/how-to-post.md csi-spl-orc/src/bash/scripts/spl-session-prune.sh \
+     csi-spl-doc/doc/help/*.md csi-spl-orc/src/bash/scripts/spl-session-prune.sh \
      csi-spl-orc/src/bash/run/spl-orch-load-report.func.sh csi-spl-orc/src/bash/run/spl-lane-mix.func.sh \
      csi-spl-orc/src/bash/features/spawn-agents/lib/spool-env.inc.sh \
      csi-spl-orc/src/bash/features/spool-install/install.sh \
@@ -49,7 +50,8 @@ mk_tree() {  # <dir>
   git -C "$d" init -q && git -C "$d" add -A \
     && git -C "$d" -c user.name="$NAME" -c user.email="$ADDR" commit -q -m base
 }
-# Every reference the agent docs make gets a stub in the copy, where the real
+# Every reference the agent docs and the help pages make (_frd_doc_refs: the
+# help pages add their actions only) gets a stub in the copy, where the real
 # tree has it: a path (file or dir, at the root or under its component), an
 # action, a make target, a spec folder.
 stub_refs() {  # <dir>
@@ -180,6 +182,22 @@ plant; sed -i '/^| `csi-spl-rdb` |/d' "$T/p/CLAUDE.md"
 run "$T/p"; rc=$?; control "12h repo-refs dir table row" "repo-refs: the CLAUDE.md dir table has no row for csi-spl-rdb"
 plant; mkdir -p "$T/p/csi-spl-new"
 run "$T/p"; rc=$?; control "12i repo-refs new component" "repo-refs: the CLAUDE.md dir table has no row for csi-spl-new"
+# 12j..l. a help page (user-facing) names an action: undefined is red with
+# file:line, also inside a fenced block; a defined one is green; the old file
+# list (agent docs only) misses the plant, the red control of the widening.
+HELP=csi-spl-doc/doc/help/zz-planted.md
+plant; printf '# Planted\n\n```bash\ncd csi-spl-orc && ./run -a do_no_such_help_action\n```\n' >"$T/p/$HELP"
+run "$T/p"; rc=$?; control "12j repo-refs help-page action" "repo-refs: $HELP:4 names action 'do_no_such_help_action'"
+saved="$_FRD_ACTION_DOCS"; _FRD_ACTION_DOCS=""
+run "$T/p"; rc=$?
+[[ $rc -eq 0 ]] && pass "12k: red control, the old file list passes the planted help page" \
+  || { fail "12k: the old file list did not pass the plant (rc=$rc)"; sed 's/^/    /' "$T/out"; }
+_FRD_ACTION_DOCS="$saved"
+plant; printf '# Planted\n\nRun `./run -a do_check_fleet_rules_drift`.\n' >"$T/p/$HELP"
+echo 'do_check_fleet_rules_drift() { :; }' >>"$T/p/csi-spl-orc/src/bash/run/stub-actions.sh"
+run "$T/p"; rc=$?
+[[ $rc -eq 0 ]] && grep -q 'OK repo-refs' "$T/out" && pass "12l: a help page naming a defined action is green" \
+  || { fail "12l: a defined help-page action is red (rc=$rc)"; sed 's/^/    /' "$T/out"; }
 
 # 11. A tree with no git history skips fact 5 and says so; it never passes it silently.
 plant; rm -rf "$T/p/.git"

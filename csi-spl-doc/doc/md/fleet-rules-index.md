@@ -84,7 +84,7 @@ repo `CLAUDE.md` or `AGENTS.md` names what is not on the tree:
 | 3.5 | language-rule | every `fleet-pin language-rule-final` pin agrees, its prose names the pinned check (`gct`), and it is the check `do_spl_lane_mix`'s `i18n` flag asks for (`needs_gct_lang_review`) |
 | 3.6 | commit-address | the repo `CLAUDE.md` "Commits:" address vs every recent commit by that author name |
 | 3.7 | per-kind-main | each per-kind table (its "main \| backup" header) in 1.1 `20` and 1.5 names the spec's main vendor per kind |
-| 3.8 | repo-refs | every path, link, `do_*` action, `make do-*` target, "spec NNN" folder and "terraform step NNN" the repo `CLAUDE.md` and `AGENTS.md` name exists on the tree, and the `CLAUDE.md` dir table has a row per top-level `csi-spl-*` dir |
+| 3.8 | repo-refs | every path, link, `do_*` action, `make do-*` target, "spec NNN" folder and "terraform step NNN" the repo `CLAUDE.md` and `AGENTS.md` name, and every `do_*` action a help page (`csi-spl-doc/doc/help/*.md`, fenced blocks included) names, exists on the tree, and the `CLAUDE.md` dir table has a row per top-level `csi-spl-*` dir |
 
 It runs in the pre-push hygiene part (`do_check_pre_push`) and in the orc
 suite (`csi-spl-orc/src/bash/tests/check-fleet-rules-drift.tst.sh`, with a

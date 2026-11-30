@@ -217,25 +217,41 @@ spl_spawn_share_briefs() {  # LANES
 # ask flagged bypass on the review-seat GO (spl_spawn_q_review_seat_go). The
 # enqueue queues such a seat as a feature (SPL-5638), so the ask's class says
 # nothing of the seat's work (SPL-6221). The value is the `Class:` line of the
-# queued brief its placement slug names (spl_spawn_place_brief, this box's
-# dispatch/briefs: the holder's box, where the seat briefs are written), null
-# when there is none or the slug holds a / or .. (it is never read: a path out
-# of dispatch/briefs). Reads the hub's asks list in ASKS_FILE.
+# queued brief its placement slug names (spl_spawn_place_brief's four paths in
+# this box's dispatch/briefs: the holder's box, where the seat briefs are
+# written), null when there is none or the slug holds a / or .. (it is never
+# read: a path out of dispatch/briefs). A seat id placed twice keeps its last
+# class. Reads the hub's asks list in ASKS_FILE.
+# One pass (perf round 23 row 01, SPL-6910): per seat only builtins (the
+# hand-pin cut of spl_spawn_place_slug, the paths tested with [[ -s ]]), then
+# one grep over every brief found and one jq that builds the map, in place of
+# a $(spl_spawn_place_brief), a grep | sed | tr and a jq per seat.
 spl_spawn_share_seats() {  # ASKS_FILE
-  local id place msg f c out='{}'
+  local id place msg s c f d="${SPAWN_PLACE_BRIEF_DIR:-$SPOOL_ROOT/dispatch/briefs}" pairs=''
+  local -a briefs=()
+  local -A seen=()
   declare -F spl_spawn_q_review_seat_go >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/spl-spawn-enqueue.func.sh"
   while IFS=$'\t' read -r id place msg; do
     spl_spawn_q_review_seat_go "$place" "$msg" || continue
-    declare -F spl_spawn_place_brief >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/spl-spawn-place.func.sh"
-    f=""; c=""
+    s="${place#*:}"; f=""
     # a slug is one file name in dispatch/briefs: one with a / or .. would read outside it (R7 W1)
-    [[ "${place#*:}" == */* || "${place#*:}" == *..* ]] || f="$(spl_spawn_place_brief "${place#*:}")"
-    [[ -n "$f" ]] && c="$(grep -m1 -oiE '^Class: *(ci|refactor|bug|feature)\b' "$f" 2>/dev/null | sed -E 's/^[^:]*: *//' | tr '[:upper:]' '[:lower:]')"
-    out="$(jq -c --arg k "$id" --arg c "$c" '.[$k] = (if $c == "" then null else $c end)' <<<"$out")" || return 1
+    if [[ -n "$s" && "$s" != */* && "$s" != *..* ]]; then
+      c="$s"
+      [[ "$s" =~ ^hand-([a-z0-9]+)-(.+)$ || "$s" =~ ^([a-z0-9]+)hand-(.+)$ ]] && c="${BASH_REMATCH[2]}"
+      for f in "$d/$s.md" "$d/c001-$s.md" "$d/$c.md" "$d/c001-$c.md" ""; do [[ -z "$f" || -s "$f" ]] && break; done
+    fi
+    [[ -n "$f" && -z "${seen[$f]:-}" ]] && { seen[$f]=1; briefs+=("$f"); }
+    pairs+="$id"$'\t'"$f"$'\n'
   done < <(jq -r --arg go "$SPL_SPAWN_REVIEW_SEAT_GO" '.asks[]? | select(.state == "done" and (.flag // "") == "bypass"
       and (.flag_msg // "") == $go and ((.reason // "") | test("^placed: ")))
     | [(.reason | sub("^placed: "; "") | split(" ")[0]), (.placement // ""), .flag_msg] | @tsv' "$1" 2>/dev/null)
-  printf '%s' "$out"
+  [[ -n "$pairs" ]] || { printf '{}'; return 0; }
+  { ((${#briefs[@]} == 0)) || grep -m1 -oiHE '^Class: *(ci|refactor|bug|feature)\b' "${briefs[@]}" 2>/dev/null || :; } |
+    jq -R -s -c -j --rawfile p <(printf '%s' "$pairs") '
+      ([split("\n")[] | capture("^(?<f>.*):class: *(?<c>[a-z]+)$"; "i") | {key: .f, value: (.c | ascii_downcase)}]
+        | from_entries) as $cls
+      | [$p | split("\n")[] | select(length > 0) | split("\t")
+         | {key: .[0], value: (if (.[1] // "") == "" then null else ($cls[.[1]] // null) end)}] | from_entries'
 }
 
 # The local bypass log (it outlives the hub's week of closed rows) as JSON.

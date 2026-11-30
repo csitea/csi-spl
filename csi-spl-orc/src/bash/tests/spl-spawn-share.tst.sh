@@ -40,6 +40,15 @@
 #      feature and a plain bug ask bug; a seat brief with no Class: line stays
 #      feature; a seat slug with a / or .. is never read, the lane stays
 #      feature (R7 W1: it read a brief outside dispatch/briefs)
+#  16. spl_spawn_share_seats builds the review seats' map in one pass (perf
+#      round 23 row 01, SPL-6910): 300 asks on the review-seat GO (292
+#      -reviewer seats: by slug, by c001-<slug>, hand pins, a .., a /, no
+#      brief, no Class:, an empty brief, one id placed twice; 6 -panel-seat
+#      seats: 2 with Kind:, 2 without, 2 with no brief; 2 neither), logging
+#      PATH stubs for grep, jq, sed, tr, tail and basename: (a) one call execs
+#      at most 4 + 6 x 6 = 40 of them (red before the fix: about 5 per
+#      -reviewer seat); (b) CONTROL the map is the pinned JSON (jq -S), a
+#      repeated id keeps its last class; (c) CONTROL no seat -> {}
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -225,6 +234,68 @@ check "15 ctrl: an owner bypass stays feature, a plain bug ask stays bug" "featu
 check "15 a seat whose brief has no Class: line stays feature" "feature" "$(c15 g-905@boxb)"
 check "15 a seat slug with .. is never read (R7 W1): the brief outside dispatch/briefs says refactor, the lane stays feature" "feature" "$(c15 g-906@boxb)"
 check "15 the share: refactor 1, bug 2, feature 3" '{"refactor":1,"bug":2,"feature":3}' "$(jq -c '.by | map_values(.n)' <<<"$share15" 2>/dev/null)"
+
+# 16. the review seats' map in one pass ----------------------------------------
+S16="$T/s16"; D16="$S16/spool/dispatch/briefs"; mkdir -p "$D16" "$S16/spool/outside" "$S16/stub"
+for c in grep jq sed tr tail basename; do
+  printf '#!/bin/bash\necho %s >>"%s"\nexec %s "$@"\n' "$c" "$S16/execs.log" "$(command -v "$c")" >"$S16/stub/$c"
+  chmod +x "$S16/stub/$c"
+done
+b16() { printf '%b' "$2" >"$D16/$1.md"; }
+b16 c002-s1-reviewer 'Lane brief\nClass: BUG\n'
+b16 c001-c002-s2-reviewer 'Class: refactor\n'
+b16 c002-s3-reviewer 'Class: ci\n'
+b16 c001-c002-s4-reviewer 'Class: feature\n'
+b16 'a..b-reviewer' 'Class: refactor\n'
+printf 'Class: refactor\n' >"$S16/spool/outside/evil-reviewer.md"
+b16 c002-s8-reviewer 'Kind: specs_and_docs\n'
+b16 c002-s9a-reviewer 'Class: bug\n'
+b16 c002-s9b-reviewer 'Class: refactor\n'
+: >"$D16/c002-s10-reviewer.md"
+b16 c002-s11-reviewer 'Class: bug\n'
+b16 c002-p1-panel-seat 'Kind: specs_and_docs\nClass: refactor\n'
+b16 c002-p2-panel-seat-3 'Kind: specs_and_docs\nClass: bug\n'
+b16 c002-p3-panel-seat 'Class: feature\n'
+b16 c002-p4-panel-seat-2 'Class: ci\n'
+b16 c002-n1-fix 'Class: bug\n'
+cls16=(ci refactor bug feature)
+for i in $(seq 0 278); do b16 "c002-g$i-reviewer" "# brief\nKind: x\nClass: ${cls16[i % 4]}\n"; done
+GO16="$(sed -n 's/^SPL_SPAWN_REVIEW_SEAT_GO=//p' "$PROJ_ROOT/src/bash/run/spl-spawn-enqueue.func.sh")"
+# 292 -reviewer seats: 13 named (by slug, by c001-<slug>, two hand pins, a .., a /, no brief, no Class:, one id
+# placed twice (bug, then refactor), an empty brief, two seats on one brief) and 279 by slug; 6 -panel-seat
+# seats (2 with Kind:, 2 without, 2 with no brief); 2 asks that are neither.
+jq -n -c --arg go "$GO16" '[["c-1001", "claude:c002-s1-reviewer"], ["c-1002", "grok:c002-s2-reviewer"],
+    ["c-1003", "claude:hand-boxa-c002-s3-reviewer"], ["c-1004", "grok:boxbhand-c002-s4-reviewer"],
+    ["c-1005", "claude:a..b-reviewer"], ["c-1006", "claude:../outside/evil-reviewer"],
+    ["c-1007", "claude:c002-s7-reviewer"], ["c-1008", "grok:c002-s8-reviewer"],
+    ["c-1009", "claude:c002-s9a-reviewer"], ["c-1009", "claude:c002-s9b-reviewer"],
+    ["c-1010", "claude:c002-s10-reviewer"], ["c-1011", "claude:c002-s11-reviewer"], ["g-1011", "grok:c002-s11-reviewer"]]
+  + [range(0; 279) | ["c-\(2000 + .)", "claude:c002-g\(.)-reviewer"]]
+  + [["c-3001", "claude:c002-p1-panel-seat"], ["c-3002", "grok:c002-p2-panel-seat-3"], ["c-3003", "claude:c002-p3-panel-seat"],
+     ["c-3004", "grok:c002-p4-panel-seat-2"], ["c-3005", "claude:c002-p5-panel-seat"], ["c-3006", "grok:c002-p6-panel-seat-4"],
+     ["c-4001", "claude:c002-n1-fix"], ["c-4002", "claude:c002-n2-other"]]
+  | {asks: [to_entries[] | {ask_id: "a\(.key)", state: "done", class: "feature", flag: "bypass", flag_msg: $go,
+      reason: "placed: \(.value[0])@boxa", placement: .value[1]}]}' >"$S16/asks.json"
+want16="$(jq -n -S -c '{"c-1001@boxa": "bug", "c-1002@boxa": "refactor", "c-1003@boxa": "ci", "c-1004@boxa": "feature",
+    "c-1005@boxa": null, "c-1006@boxa": null, "c-1007@boxa": null, "c-1008@boxa": null, "c-1009@boxa": "refactor",
+    "c-1010@boxa": null, "c-1011@boxa": "bug", "g-1011@boxa": "bug",
+    "c-3001@boxa": "refactor", "c-3002@boxa": "bug", "c-3003@boxa": "feature", "c-3004@boxa": "ci",
+    "c-3005@boxa": null, "c-3006@boxa": null}
+  + ([range(0; 279) | {key: "c-\(2000 + .)@boxa", value: (["ci", "refactor", "bug", "feature"][. % 4])}] | from_entries)')"
+: >"$S16/execs.log"
+got16="$(SPOOL_ROOT="$S16/spool" STUB="$S16/stub" bash -c '
+    do_log() { printf "%s\n" "$*" >&2; }
+    source "$1/src/bash/run/spl-spawn-share.func.sh"
+    PATH="$STUB:$PATH" spl_spawn_share_seats "$2"' _ "$PROJ_ROOT" "$S16/asks.json" 2>"$T/err16")"
+n16="$(wc -l <"$S16/execs.log")"
+check "16 the input: 300 asks on the review-seat GO" "300" "$(jq '.asks | length' "$S16/asks.json")"
+((n16 <= 40)) && pass "16a one call execs $n16 of grep/jq/sed/tr/tail/basename (at most 4 + 6 x 6 = 40)" ||
+  fail "16a one call execs $n16 of grep/jq/sed/tr/tail/basename, want at most 40: $(sort "$S16/execs.log" | uniq -c | tr -s ' \n' ' ')"
+check "16b CONTROL the map (jq -S): the slug edge cases, last wins on a repeated id, the neither asks left out" \
+  "$want16" "$(jq -S -c . <<<"$got16" 2>/dev/null)"
+check "16c CONTROL no review seat in the asks -> {}" "{}" "$(SPOOL_ROOT="$S16/spool" bash -c '
+    source "$1/src/bash/run/spl-spawn-share.func.sh"
+    spl_spawn_share_seats <(printf "{\"asks\": []}")' _ "$PROJ_ROOT")"
 
 echo "$fails failure(s)"
 ((fails == 0))

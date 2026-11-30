@@ -28,7 +28,9 @@
 #                     address of every recent commit by that author name
 #   8 repo-refs       every path, action (do_*), make target (make do-*) and
 #                     spec folder (spec NNN) that the repo-root CLAUDE.md and
-#                     AGENTS.md name exists on the tree: a path at the root or
+#                     AGENTS.md name, and every action a help page
+#                     (csi-spl-doc/doc/help/*.md) names, exists on the tree:
+#                     a path at the root or
 #                     under a csi-spl-* component (a git-ignored one, e.g.
 #                     tpl-gen/, is skipped and counted), an action defined in a
 #                     *.sh, a target in a Makefile or *.mk, a folder
@@ -248,10 +250,16 @@ _frd_commit_address() {  # <tree>
 }
 
 # _frd_doc_refs <tree>: "<kind>\t<ref>\t<file>:<line>" for each reference the
-# repo-root agent docs make; kinds: path, action, target, spec, tfstep
+# repo-root agent docs make; kinds: path, action, target, spec, tfstep. The
+# user-facing help pages add their actions only (fenced blocks included): a
+# reader must not be sent to an action that is gone.
 _FRD_AGENT_DOCS="CLAUDE.md AGENTS.md"
+_FRD_ACTION_DOCS="csi-spl-doc/doc/help/*.md"
+_frd_action_refs() {  # <tree> <file>
+  grep -noE '(^|[^A-Za-z0-9_])do_[a-z0-9_]+' "$1/$2" | sed -E "s|^([0-9]+):[^d]?(do_.*)|action\t\2\t$2:\1|"
+}
 _frd_doc_refs() {
-  local t="$1" f ln m w ws
+  local t="$1" f p ln m w ws
   for f in $_FRD_AGENT_DOCS; do
     [[ -f "$t/$f" ]] || continue
     while IFS=: read -r ln m; do
@@ -262,12 +270,15 @@ _frd_doc_refs() {
       read -ra ws <<<"${m//\`/ }"
       for w in "${ws[@]}"; do _frd_is_path_word "$w" && printf 'path\t%s\t%s:%s\n' "${w%/}" "$f" "$ln"; done
     done < <(grep -noE '`[^`]+`' "$t/$f")
-    grep -noE '(^|[^A-Za-z0-9_])do_[a-z0-9_]+' "$t/$f" | sed -E "s/^([0-9]+):[^d]?(do_.*)/action\t\2\t$f:\1/"
+    _frd_action_refs "$t" "$f"
     grep -noE 'make do-[a-z0-9-]+[*]?' "$t/$f" | grep -vE '[-*]$' | sed -E "s/^([0-9]+):make (.*)/target\t\2\t$f:\1/"
     grep -noiE '(^|[^a-z])specs? [0-9]{3}([^0-9]|$)' "$t/$f" | sed -E "s/^([0-9]+):.*([0-9]{3}).*/spec\t\2\t$f:\1/"
     while IFS=: read -r ln m; do
       grep -oE '[0-9]{3}' <<<"$m" | sed "s|^|tfstep\t|; s|\$|\t$f:$ln|"
     done < <(grep -noiE 'terraform steps? (`?[0-9]{3}`?(, | and | or |/)?)+' "$t/$f")
+  done
+  for p in "$t"/$_FRD_ACTION_DOCS; do
+    [[ -f "$p" ]] && _frd_action_refs "$t" "${p#"$t"/}"
   done
   return 0
 }
@@ -329,8 +340,8 @@ _frd_repo_refs() {  # <tree>
     (( ok )) || { _frd_log "FAIL repo-refs: $at names $kind '$ref', not on the tree"; bad=1; }
   done < <(_frd_doc_refs "$t")
   _frd_dir_table "$t" || bad=1
-  (( n )) || { _frd_log "FAIL repo-refs: no reference found in $_FRD_AGENT_DOCS"; return 1; }
-  (( bad )) || _frd_log "OK repo-refs: $n references in $_FRD_AGENT_DOCS are on the tree ($ign git-ignored, skipped)"
+  (( n )) || { _frd_log "FAIL repo-refs: no reference found in $_FRD_AGENT_DOCS $_FRD_ACTION_DOCS"; return 1; }
+  (( bad )) || _frd_log "OK repo-refs: $n references in $_FRD_AGENT_DOCS and the actions of $_FRD_ACTION_DOCS are on the tree ($ign git-ignored, skipped)"
   return "$bad"
 }
 

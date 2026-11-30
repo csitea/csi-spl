@@ -429,7 +429,7 @@ once no row names it (C7).
 | W2 | WUI viewer: the issue call, `<img>` / `<video>` / `<audio>` with the signed `src`, refresh before expiry keeping `currentTime`, the 403 retry and the 404 "no longer available"; the bucket host (from cnf) in `media-src` and `img-src` of `CSP_PROD` and `firebase.json` | `WorkspaceDocView.vue`, `-doc-pics.ts`, `-doctree-api.ts`, `csi-spl-wui/nuxt.config.ts`, `csi-spl-wui/firebase.json` | the C5/C8/C9 contracts only | Chrome e2e on the mock hub with the Dir signer: the video plays and seeks (206 in the network log), a fake clock past 240 s swaps `src` and keeps `currentTime`; `csp-violations.test.mjs` 0 violations | the CSP without the bucket host in `media-src` must make `csp-violations` FAIL |
 | W3 | print, PDF and md export of media | `WorkspaceDocPrint.vue`, `-doctree-export.ts` | W2 | print snapshot shows pictures inline (fresh URLs at print time) and a card for video, audio and files; Chrome e2e on the mock hub: `emulateMedia({media: 'print'})` shows the picture and the cards and no `<video>`, and `page.pdf()` of a doc with one picture and one video is not empty; the md export keeps the hub-path token byte-stable and holds no `X-Goog-Signature` | an export that writes a signed URL fails the round trip |
 | W4 | WUI download card for kind `file`: name, type, size, a link that issues a fresh URL on click; never an inline frame, `<object>` or preview | `WorkspaceDocView.vue` (or a new `DocFileCard.vue`), `-doc-pics.ts` | the C10 contract only | unit test: a `.pdf` and a `.html` token both render the card, neither an `<iframe>`; e2e: the click downloads with `attachment` | a card rendering an `<iframe>` for a `.pdf` fails the test |
-| E1 | e2e on dev: upload, play, lock or unshare, the next issue is 404 and the URL already out stops at its expiry | `csi-spl-wui/tests/e2e/` | H1, H2, T2, W1, W2 | the lock flips the issue from 200 to 404 within one request; the old URL answers 403 after 300 s | the same test against a route without the check must FAIL |
+| E1 | e2e on dev: upload, play, lock or unshare, the next issue is 404 and the URL already out stops at its expiry | `csi-spl-wui/tests/e2e/` | H1, H2, T2, W1, W2 | the lock flips the issue from 200 to 404 within one request; the old URL is refused after 300 s: on GCS `400` `<Code>ExpiredToken</Code>` (measured on dev 2026-11-30, n=1; the text said 403, a Dir store's answer) | the same test against a route without the check must FAIL |
 | X1 | docs: the user help page and this spec's state | `csi-spl-doc/doc/help/`, this file | H1, W2 | `./run -a do_check_fleet_rules_drift` green | the help page naming an action that is not on the tree makes `do_check_fleet_rules_drift` fail |
 | X2 | i18n: every new key in every locale; **agy reviews the text last** (language rule) | `csi-spl-wui/i18n/locales/*.json` | W1, W2, W3, W4 | `i18n-parity.test.mjs` and the raw-text ratchet green | a key missing from one locale fails parity |
 
@@ -517,6 +517,10 @@ background themes) touch `WorkspaceDocView.vue`: W2, W3 and W4 check
   bucket `403`, and on an issue `404` shows "no longer available". Access
   revoked at time t: no URL is issued after t; URLs issued before t work
   until their own expiry, at most t + 300 s, for anyone holding them.
+  Measured on dev 2026-11-30 (row E1, n=1): GCS refuses a V4 URL past its
+  expiry with `400` and `<Code>ExpiredToken</Code>`, not `403`; a Dir
+  store answers `403`. The viewer sees neither status (a media element
+  reports only a load error) and asks once more on any load error (W2).
 - **C9 CSP.** `media-src 'self' <bucket host>` and `img-src 'self' data:
   <bucket host>` in `CSP_PROD` and `firebase.json`; the host comes from
   cnf `env.hub.media.signed_url_host` (`csi-spl-cnf/csi-spl/all.env.yaml`,
@@ -742,3 +746,30 @@ this line.
     into a `<video>` that failed (no request, no second error event), measured
     in this lane's e2e;
   - kind `file` tokens stay text: their download card is row W4.
+
+Lane `c-534` (SPL-6152), row E1; the landing sha is the commit that carries
+this line.
+
+- **E1 built**: one scenario, `csi-spl-wui/tests/e2e/lib/doc-media-access.mjs`,
+  on two hubs. `workspace-doc-media-access-live.proof.mjs` (dev, a live
+  proof, not in the CI suite): two t1 members sign in through the WUI; the
+  owner pastes a WebM into a throwaway doc (201), the view plays it from a
+  `storage.googleapis.com` V4 URL (`X-Goog-Expires=300`, 206 from the
+  bucket); the second member is issued a URL (200, 300 s), the owner locks
+  the doc, the member's next issue is 404 `not_found` (the same body as an
+  unknown file), the owner still gets 200, the URL already out still reads
+  (206) and is refused after its expiry; the doc is unlocked and deleted.
+  Green on dev 2026-11-30T01:10:53Z, n=1, WUI 5.1.2 `871194f1a`, hub 5.1.0
+  `c07c18f5e`: 20 of 20 PASS. `workspace-doc-media-access.test.mjs` (CI, no
+  browser): the same scenario on a mock hub with a Dir-style signer and a
+  fake clock, all steps green, and the red control: the issue route without
+  the doc check fails, first at the 404 step (200 where 404 is wanted).
+  Differs from the text above:
+  - of "lock or unshare" the test uses the lock (spec 125 B8, `PUT
+    .../lock`); spec 114's grants on the doc read are outside this spec (7.2);
+  - GCS answers an expired V4 URL with `400` `<Code>ExpiredToken</Code>`,
+    not `403` (C8 and the E1 row now say so); the proof asserts the 400 and
+    the code, the mock (a Dir store) 403;
+  - the box network flapped on 3 of 5 runs (`ERR_NETWORK_CHANGED`,
+    `EAI_AGAIN`): the proof tries a navigation with a `net::` error, or a
+    bucket read with no HTTP answer, once more; never an HTTP status.

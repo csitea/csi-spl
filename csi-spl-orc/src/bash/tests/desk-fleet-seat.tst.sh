@@ -19,6 +19,9 @@
 #   9. DRY_RUN=1 lists but makes no dir; a second real run seats nothing new
 #  10. DESK_PIN_MODE=fleet refuses a ROOT_KEY_JSON; an unknown mode is refused
 #  11. the desk-reconcile cron's fleet step ships off; DESK_FLEET_SEAT=1 runs it
+#  12. SPL-6856: a role seat whose do_spl_desk_up fails on a late announce gets
+#      ONE more roster read (DESK_RECHECK_SECS): announced -> INFO, rc 0, no
+#      second do_spl_desk_up; still absent -> FAIL, rc 1
 # A sandbox state dir under $T, a fake spool binary (keygen, fleet-workspaces,
 # fleet-enrol; anything else fails), no hub, no tmux. Synthetic slugs only.
 #------------------------------------------------------------------------------
@@ -65,7 +68,7 @@ seat() {
   ( cd "$T" && env -u AGENT_ID -u SPOOL_AGENT_ID -u MCP_BOT_AGENT_ID -u TMUX_PANE -u CLE_TMUX_PANE \
       -u ROOT_KEY_JSON -u SPOOL_JOIN_TOKEN -u SPOOL_DESK_USER -u SPOOL_BOX_TAG -u DESK_PIN_MODE \
       PROJ_PATH="$PROJ_ROOT" APP_PATH="$APP_ROOT" SPL_STATE_DIR="$ST" SPL_CNF=/dev/null SPOOL_TEST=1 \
-      SPL_ORG_APP="$(basename "$PROJ_ROOT" | sed 's/-orc$//')" FAKE="$FAKE" CALLS="$CALLS" \
+      SPL_ORG_APP="$(basename "$PROJ_ROOT" | sed 's/-orc$//')" FAKE="$FAKE" CALLS="$CALLS" WAITS="$T/waits" \
       SPOOL_AGENT_USER="$(id -un)" SPOOL_BOX_USER="$(id -un)" \
       LEASE_ORCH=c-001 LEASE_MASTER=c-002 LEASE_FAILOVER=c-003 LEASE_CONF=/dev/null \
       ENV=prd TENANT_ID=t1 DESK_BOX=box-desk DESK_NOTIFY_CMD=off DESK_WAIT_SECS=0 DRY_RUN=0 "$@" bash -c '
@@ -81,7 +84,14 @@ seat() {
     spl_desk_mute() { :; }
     spl_desk_purge_pokes() { :; }
     spl_desk_sidecar() { SPL_DESK_PID=4242; return 0; }
-    spl_desk_wait_roster() { return 0; }
+    # <agent> <secs> per read; ROSTER_LATE answers only the second read (any
+    # wait but do_spl_desk_up'"'"'s DESK_WAIT_SECS), ROSTER_NEVER answers none
+    spl_desk_wait_roster() {
+      echo "$3 $4" >>"$WAITS"
+      [[ " ${ROSTER_NEVER:-} " == *" $3 "* ]] && return 1
+      [[ " ${ROSTER_LATE:-} " == *" $3 "* && "$4" == "$DESK_WAIT_SECS" ]] && return 1
+      return 0
+    }
     spl_desk_show_pane() { :; }
     spl_desk_live_agents() { local a; for a in ${LIVE:-}; do echo "$a"; done; }
     spl_desk_moved_to() { [[ " ${MOVED_WS:-} " == *" $1 "* ]] && { printf "other-user\tentered\n"; return 0; }; return 1; }
@@ -179,6 +189,24 @@ out=$( ( cd "$T" && env PROJ_PATH="$PROJ_ROOT" APP_PATH="$APP_ROOT" SPL_STATE_DI
   pass "an unknown DESK_PIN_MODE is refused" || fail "bogus mode: $out"
 [[ "$out" == *"needs DESK_FLEET_OP_TENANT"*"rc3=1"* ]] &&
   pass "DESK_PIN_MODE=fleet with no operator workspace is refused" || fail "no op tenant: $out"
+
+# --- 12. SPL-6856: the second roster read ----------------------------------------
+reset; : >"$T/waits"
+out=$(seat FAKE_LIST='ws-new\n' LIVE="c-001 c-002" ROSTER_LATE=c-002 DESK_RECHECK_SECS=7); rc=$?
+[[ $rc -eq 0 && "$out" == *"FAIL c-002 is not announced on box-desk within 0s"* &&
+   "$out" == *"INFO c-002 WAS announced in ws-new on box-desk on the second read"* &&
+   "$out" != *"FAIL could not seat"* && "$out" == *"OK fleet seat on box-desk (prd): 1 new workspace desk(s)"* ]] &&
+  pass "SPL-6856: a late announce answered on the second roster read is an INFO line and rc 0" ||
+  fail "late announce (rc=$rc): $out"
+[[ "$(grep -c '^c-002 ' "$T/waits")" == 2 && "$(grep -c '^c-002 7$' "$T/waits")" == 1 && "$(grep -c '^c-001 ' "$T/waits")" == 1 ]] &&
+  pass "…the retry is one roster read of DESK_RECHECK_SECS, not another do_spl_desk_up" ||
+  fail "roster reads: $(tr '\n' ',' <"$T/waits")"
+reset; : >"$T/waits"
+out=$(seat FAKE_LIST='ws-new\n' LIVE="c-001 c-002" ROSTER_NEVER=c-002); rc=$?
+[[ $rc -eq 1 && "$out" == *"FAIL could not seat c-002 in ws-new on box-desk"* && "$out" != *"c-002 WAS announced"* &&
+   "$out" == *"FAIL fleet seat on box-desk"* && "$(grep -c '^c-002 20$' "$T/waits")" == 1 ]] &&
+  pass "CONTROL a seat still absent on the second read (default 20 s) stays FAIL, rc 1" ||
+  fail "never announced (rc=$rc): $out / $(tr '\n' ',' <"$T/waits")"
 
 # --- 11. the cron step ------------------------------------------------------------
 CRON="$PROJ_ROOT/src/bash/scripts/desk-reconcile-cron.sh"

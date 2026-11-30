@@ -26,11 +26,17 @@
 # @description desk dir here is skipped with a WARN: a fresh key would replace
 # @description that pin under whoever serves it. Dry run unless DRY_RUN=0 (the
 # @description dry run still reads the list: a signed GET, nothing written).
+# @description A role seat whose do_spl_desk_up fails on a pinned desk gets one
+# @description more roster read (DESK_RECHECK_SECS), as do_spl_desk_up_all does: announced
+# @description then is an INFO line and counts as seated (its announce landed after
+# @description its own wait on a fresh sidecar); still absent is a FAIL, rc 1.
 # @param ENV (required) - dev or prd
 # @param TENANT_ID (required) - the operator workspace, whose pinned desk on
 # @param   this box signs the list and the enrolments
 # @param DESK_BOX (optional) - default spl_desk_box_default; the box id pinned
 # @param   in the operator workspace, and the id enrolled into each workspace
+# @param DESK_RECHECK_SECS (optional) - default 20; the second roster read for
+# @param   a role seat whose do_spl_desk_up failed
 # @param DRY_RUN (optional) - 1 (default) or 0
 # @example ENV=dev TENANT_ID=t1 DRY_RUN=0 ./run -a do_spl_desk_fleet_seat
 #------------------------------------------------------------------------------
@@ -98,8 +104,18 @@ spl_desk_fleet_seat_one() {
   fi
   for s in "$@"; do
     ( unset ROOT_KEY_JSON SPOOL_JOIN_TOKEN
-      TENANT_ID="$ws" DESK_BOX="$box" DESK_AGENT="$s" DESK_PIN_MODE=fleet DESK_FLEET_OP_TENANT="$op" DRY_RUN=0 do_spl_desk_up ) ||
-      { rc=1; do_log "FAIL could not seat $s in $ws on $box"; }
+      TENANT_ID="$ws" DESK_BOX="$box" DESK_AGENT="$s" DESK_PIN_MODE=fleet DESK_FLEET_OP_TENANT="$op" DRY_RUN=0 do_spl_desk_up ) &&
+      continue
+    # the second roster read of do_spl_desk_up_all (_spl_desk_up_all_recheck):
+    # on a fresh sidecar the announce can land just after its own wait. The
+    # re-read is the whole retry, never another do_spl_desk_up; still absent
+    # stays FAILED (SPL-6856). Only a pinned desk: the wait runs after the pin,
+    # so a failed enrol or pin is a fault, never a late announce
+    if [[ -s "$d/pinned" ]] && spl_desk_wait_roster "$d" "$box" "$s" "${DESK_RECHECK_SECS:-20}" >/dev/null 2>&1; then
+      do_log "INFO $s WAS announced in $ws on $box on the second read: its announce landed after its own wait, not a fault"
+    else
+      rc=1; do_log "FAIL could not seat $s in $ws on $box"
+    fi
   done
   return "$rc"
 }

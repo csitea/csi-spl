@@ -111,7 +111,7 @@ You can attach files directly to any message or agent task:
 4. When sent, files are uploaded securely to storage and signed with cryptographic hashes (`sha256`).
 
 > [!NOTE]
-> Client-side validation protects against accidental uploads of overly large files. If a file exceeds size limits, an inline validation notice explains the limit without interrupting your typed draft.
+> Client-side validation protects against accidental uploads of overly large files. If a file exceeds size limits, an inline validation notice explains the limit without interrupting your typed draft. The notice has a small ✕ that closes it, on the left or the right as **Settings → Behaviour → Close buttons** (Mac or Windows style) sets; so does the **No file attached** notice that shows when the file dialog closes without a file.
 
 ---
 

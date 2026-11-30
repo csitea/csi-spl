@@ -100,8 +100,10 @@ describe('theme contrast', () => {
   /* SPL-6897 (owner t1 f49c3367): the selected topic card never reads as
      the alternate row shade. Its fill keeps a lightness step from both
      zebra shades (the surface, and the surface under the --color-row-alt
-     veil) and from hover. */
-  it('the selected card fill stands apart from both zebra shades and hover', () => {
+     veil), from hover, and from the keyboard-focus fill (--color-selected,
+     main.css .msg:focus-visible), so while cycling with ArrowDown the focused
+     card never reads as the selected one (R7 W1). */
+  it('the selected card fill stands apart from both zebra shades, hover and the focus fill', () => {
     const rgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16))
     const hex = (a) => '#' + a.map((v) => Math.round(v).toString(16).padStart(2, '0')).join('')
     const veil = (base, dark) => hex(rgb(base).map((v, i) => v * 0.94 + (dark ? [255, 255, 255] : [12, 22, 38])[i] * 0.06))
@@ -116,6 +118,8 @@ describe('theme contrast', () => {
       }
       const h = contrast(card, token(theme, '--color-surface-hover'))
       assert.ok(h >= 1.25, `${theme} card-selected vs hover: ${h.toFixed(2)}`)
+      const f = contrast(card, token(theme, '--color-selected'))
+      assert.ok(f >= 1.3, `${theme} card-selected vs focus fill --color-selected: ${f.toFixed(2)}`)
       assert.match(token(theme, '--elev-card-selected'), /^0 \d+px \d+px rgba\(/, `${theme} elevation`)
     }
   })

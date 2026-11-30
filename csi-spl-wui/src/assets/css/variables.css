@@ -59,8 +59,10 @@
                      element's normal background, in both themes.
      --color-card-selected  the SELECTED topic card's fill (SPL-6897, owner
                      t1 f49c3367): the theme accent mixed into the surface,
-                     at least 1.4:1 from both zebra shades and 1.28:1 from
-                     hover, so it never reads as the alternate row colour.
+                     at least 1.4:1 from both zebra shades, 1.25:1 from
+                     hover and 1.3:1 from the keyboard-focus fill
+                     (--color-selected), so it never reads as the alternate
+                     row colour nor as the focused card.
      --elev-card-selected   its raise: a two-layer drop shadow no other card
                      carries (zero spread, no ring, no inset bar). */
   --focus-ring: #6ee4f7;
@@ -157,7 +159,7 @@
   --focus-ring: #4bb8dc;
   --focus-3d: 0 4px 10px rgba(12, 60, 110, 0.28);
   --color-selected: #c3d5ec;
-  --color-card-selected: #7fc8e2;
+  --color-card-selected: #73c3df;
   --elev-card-selected: 0 8px 18px rgba(12, 60, 110, 0.38), 0 2px 4px rgba(12, 60, 110, 0.3);
   --color-accent-pressed: #0a7ea3;
   --color-btn-grey-top: #f5f7fa;
@@ -199,7 +201,7 @@
   --focus-ring: #7446d8;
   --focus-3d: 0 4px 10px rgba(70, 30, 140, 0.28);
   --color-selected: #cfbfee;
-  --color-card-selected: #c6b5ee;
+  --color-card-selected: #b6a1e9;
   --elev-card-selected: 0 8px 18px rgba(70, 30, 140, 0.38), 0 2px 4px rgba(70, 30, 140, 0.3);
   --color-accent-pressed: #5429b8;
   --color-btn-grey-top: #f7f5fa;
@@ -234,7 +236,7 @@
   --focus-ring: #1f844a;
   --focus-3d: 0 4px 10px rgba(20, 90, 50, 0.28);
   --color-selected: #c0dccb;
-  --color-card-selected: #a5cab5;
+  --color-card-selected: #9ac3ac;
   --elev-card-selected: 0 8px 18px rgba(20, 90, 50, 0.38), 0 2px 4px rgba(20, 90, 50, 0.3);
   --color-accent-pressed: #0f5c31;
   --color-btn-grey-top: #f5f9f6;
@@ -269,7 +271,7 @@
   --focus-ring: #8f6600;
   --focus-3d: 0 4px 10px rgba(110, 80, 0, 0.28);
   --color-selected: #e5d6a3;
-  --color-card-selected: #d3c09a;
+  --color-card-selected: #ceb88f;
   --elev-card-selected: 0 8px 18px rgba(110, 80, 0, 0.38), 0 2px 4px rgba(110, 80, 0, 0.3);
   --color-accent-pressed: #6b4300;
   --color-btn-grey-top: #faf8f0;
@@ -307,7 +309,7 @@
   --focus-ring: #b35a00;
   --focus-3d: 0 4px 10px rgba(140, 70, 0, 0.28);
   --color-selected: #e8cba8;
-  --color-card-selected: #debb9c;
+  --color-card-selected: #d6ac88;
   --elev-card-selected: 0 8px 18px rgba(140, 70, 0, 0.38), 0 2px 4px rgba(140, 70, 0, 0.3);
   --color-accent-pressed: #7d3900;
   --color-btn-grey-top: #faf7f3;
@@ -346,7 +348,7 @@
   --focus-ring: #a84b66;
   --focus-3d: 0 4px 10px rgba(120, 30, 50, 0.28);
   --color-selected: #e4b4b8;
-  --color-card-selected: #dbb5be;
+  --color-card-selected: #cc99a7;
   --elev-card-selected: 0 8px 18px rgba(120, 30, 50, 0.38), 0 2px 4px rgba(120, 30, 50, 0.3);
   --color-accent-pressed: #7c3048;
   --color-btn-grey-top: #faf6f7;

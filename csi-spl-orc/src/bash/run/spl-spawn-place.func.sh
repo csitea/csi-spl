@@ -1476,7 +1476,9 @@ spl_spawn_place_review() {  # BRIEF
 # capture and its verdict each pass, so their mtime is no read time: a static
 # banner rolled "until" forward for as long as it stayed on screen (SPL-4965).
 # A record counts from its first sighting (spl_spawn_place_agy_first), and the
-# line says how long ago that was.
+# line says how long ago that was. A third source needs no live lane: the
+# cached quota probe (spl_spawn_place_agy_probe, SPL-6891), so closing the
+# lane that showed the limit no longer forgets it.
 spl_spawn_place_agy_out() {
   local wd="${LANE_MIX_WD_DIR:-$SPOOL_ROOT/dispatch/wd}" now f line t best=0 bestat=0 ev="" hit live since=0 id at
   local -a seen=()
@@ -1505,9 +1507,43 @@ spl_spawn_place_agy_out() {
     (( t > best )) && best="$t" bestat="$at" ev="$id banner, Resets in ${line##*Resets in }"
   done
   spl_spawn_place_agy_first_keep "${seen[@]}"
+  hit="$(spl_spawn_place_agy_probe "$now")"
+  if [[ -n "$hit" ]] && (( ${hit%%$'\t'*} > best )); then
+    best="${hit%%$'\t'*}" hit="${hit#*$'\t'}" bestat="${hit%%$'\t'*}" ev="${hit#*$'\t'}"
+  fi
   (( best > now )) || return 0
   (( bestat > 0 )) && ev+=", read $(( (now - bestat) / 60 ))m ago"
   printf 'agy is out of quota until %s (%s)\n' "$(date -u -d "@$best" +%FT%TZ)" "$ev"
+}
+
+# agy out on this box by its cached quota probe (SPL-6891), as
+# "<until epoch>\t<read epoch>\t<evidence>", else nothing. The probe is
+# <probe-dir>/agy-quota.tsv, "<bucket>\t<fraction left>\t<reset UTC>" lines,
+# read with the agy fallback lib's own reader (spool_agy_quota,
+# agy-fallback.inc.sh) as a dry run: a reading older than its cache TTL (cnf
+# agy_fallback.cache_s) or unreadable is no evidence, and no probe is started.
+# Out while a gemini-* bucket (the pool an agy launch uses by default) has 0.0
+# left and its reset is ahead of NOW; until = the latest such reset. Not out
+# when cnf agy_fallback.enabled is true and both 3p buckets hold at least
+# alt_min, the lib's rule (spool_agy_fallback_decide) for starting the seat on
+# an alternative model; its per-seat checks (the brief's kind, `agy models`)
+# are not read here, the verdict is per box.
+spl_spawn_place_agy_probe() {  # NOW
+  local dir="${SPAWN_PLACE_PROBE_DIR:-$SPOOL_ROOT/dispatch/vendor-probe}" q b fr r u best=0 ev="" amin aw a5
+  declare -F spool_agy_quota >/dev/null ||
+    source "$PROJ_PATH/src/bash/features/spawn-agents/lib/agy-fallback.inc.sh" 2>/dev/null || return 0
+  q="$(SPOOL_AGY_PROBE_DIR="$dir" SPAWN_DRY_RUN=1 SPOOL_AGY_QUOTA_CMD=false spool_agy_quota 2>/dev/null)" || return 0
+  while IFS=$'\t' read -r b fr r; do
+    [[ "$b" == gemini-* && "$fr" =~ ^[0-9.]+$ ]] && ! _spool_agy_fb_lt 0 "$fr" || continue
+    u="$(date -u -d "$r" +%s 2>/dev/null)" || continue
+    (( u > $1 && u > best )) && best="$u" ev="quota probe $b $fr until $r"
+  done <<<"$q"
+  (( best > 0 )) || return 0
+  if [[ "$(spool_agy_fallback_cnf enabled)" == true ]]; then
+    amin="$(spool_agy_fallback_cnf alt_min)" aw="$(_spool_agy_fb_frac "$q" 3p-weekly)" a5="$(_spool_agy_fb_frac "$q" 3p-5h)"
+    [[ -z "$aw" || -z "$a5" ]] || _spool_agy_fb_lt "$aw" "${amin:-0.10}" || _spool_agy_fb_lt "$a5" "${amin:-0.10}" || return 0
+  fi
+  printf '%s\t%s\t%s\n' "$best" "$(stat -c %Y "$dir/agy-quota.tsv" 2>/dev/null || echo 0)" "$ev"
 }
 
 # The first sighting of agy limit record KEY (a banner's own text, "<id> S2" for

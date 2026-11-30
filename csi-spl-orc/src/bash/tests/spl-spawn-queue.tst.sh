@@ -1314,6 +1314,43 @@ out="$(agyout)"
 grep -q "(a-665 S2 kind=limit" <<<"$out" && pass "SPL-3846 control: a probe older than the S2 drops nothing" || fail "old probe: $out"
 rm -rf "$WD13" "$AR" "$T/pc/spool/dispatch/vendor-probe"
 
+# 13b2b. SPL-6891: the cached quota probe holds agy with no live lane. On
+# 2026-11-30 a-614 and a-902 stopped at once on "Individual quota reached,
+# Resets in 73h"; each was closed, which dropped the only record (a live
+# lane's banner or S2), while agy-quota.tsv still read gemini-weekly 0.0 until
+# 12-03. The probe is read with the agy fallback lib's reader, never re-run.
+VP="$T/pc/spool/dispatch/vendor-probe"; mkdir -p "$VP"; runrep "c-001"
+printf 'env:\n  box:\n    agent_split:\n      agy_fallback:\n        enabled: false\n        alt_min: 0.10\n        cache_s: 300\n' >"$T/fb-off.yaml"
+sed 's/enabled: false/enabled: true/' "$T/fb-off.yaml" >"$T/fb-on.yaml"
+quota() {  # GEMINI-WEEKLY RESET 3P-WEEKLY
+  printf 'gemini-weekly\t%s\t%s\ngemini-5h\t1.000000\t%s\n3p-weekly\t%s\t%s\n3p-5h\t0.904117\t%s\n' \
+    "$1" "$2" "$(date -u -d '+2 hours' +%FT%TZ)" "$3" "$(date -u -d '+6 days' +%FT%TZ)" "$(date -u -d '+3 hours' +%FT%TZ)" >"$VP/agy-quota.tsv"
+}
+probeout() { on pc 'spl_spawn_place_agy_out' SPOOL_AGY_FALLBACK_CNF="$T/$1" 2>&1; }
+R73="$(date -u -d '+73 hours' +%FT%TZ)"
+quota 0.000000 "$R73" 0.184743
+out="$(probeout fb-off.yaml)"
+grep -qF "agy is out of quota until $R73 (quota probe gemini-weekly 0.000000 until $R73, read 0m ago)" <<<"$out" &&
+  pass "SPL-6891 RED CONTROL: probe gemini-weekly 0.0, reset ahead, no live a- lane = agy out, named by its source (FAILs before: nothing)" || fail "probe out: $out"
+quota 0.000000 "$(date -u -d '-1 hour' +%FT%TZ)" 0.184743
+out="$(probeout fb-off.yaml)"
+[[ -z "$out" ]] && pass "SPL-6891: probe 0.0 with its reset PAST = not out" || fail "past reset: $out"
+quota 0.000000 "$R73" 0.184743; touch -d '10 minutes ago' "$VP/agy-quota.tsv"; m0="$(stat -c %Y "$VP/agy-quota.tsv")"
+out="$(probeout fb-off.yaml)"
+[[ -z "$out" && "$(stat -c %Y "$VP/agy-quota.tsv")" == "$m0" ]] &&
+  pass "SPL-6891: a probe older than cache_s (300 s) is no evidence, and no new probe is run" || fail "stale probe: $out"
+quota 0.000000 "$R73" 0.184743
+out="$(probeout fb-on.yaml)"
+[[ -z "$out" ]] && pass "SPL-6891: fallback on and 3p weekly 0.18 / 5h 0.90 at or above alt_min 0.10 = not out (the launch switches model)" || fail "fallback room: $out"
+quota 0.000000 "$R73" 0.050000
+out="$(probeout fb-on.yaml)"
+grep -qF "(quota probe gemini-weekly 0.000000 until $R73" <<<"$out" &&
+  pass "SPL-6891 control: fallback on but 3p weekly 0.05 below alt_min = out" || fail "fallback low: $out"
+quota 0.300000 "$R73" 0.184743
+out="$(probeout fb-off.yaml)"
+[[ -z "$out" ]] && pass "SPL-6891 control: gemini-weekly 0.3 left = not out" || fail "quota left: $out"
+rm -rf "$VP" "$AR"
+
 # 13b3. SPL-3998: a limit on the OTHER box holds too. On 2026-10-28 00:40Z the
 # main box's watchdog sent its S2 kind=limit blockers for a-958 and a-960;
 # sat's agy_out printed nothing and sat launched a-963 there 5 min later. The

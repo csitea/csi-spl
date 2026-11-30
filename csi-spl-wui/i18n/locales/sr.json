@@ -4898,7 +4898,7 @@
   "topic_select": {
     "label": "Изабране теме",
     "count": "Изабрано: {count}",
-    "in_channels": "у {n} канала",
+    "in_channels": "(канала: {n})",
     "select_page": "Изабери све приказане теме",
     "select_row": "Изабери {title}",
     "select_matching": "Изабери све подударне ({total})",
@@ -4918,7 +4918,7 @@
     "send": "Пошаљи у теме: {n}",
     "remove": "Уклони {title}",
     "sent": "Послато у теме: {n}",
-    "refused": "Није послато на {topic}: {reason}",
+    "refused": "Није послато у {topic}: {reason}",
     "retry": "Покушај поново",
     "none": "Није изабрана тема"
   },

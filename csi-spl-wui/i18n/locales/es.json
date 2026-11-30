@@ -4897,7 +4897,7 @@
   },
   "topic_select": {
     "label": "Temas seleccionados",
-    "count": "{count} seleccionados",
+    "count": "Seleccionados: {count}",
     "in_channels": "en {n} canales",
     "select_page": "Seleccionar todos los temas mostrados",
     "select_row": "Seleccionar {title}",

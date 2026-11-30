@@ -4898,7 +4898,7 @@
   "topic_select": {
     "label": "Выбранные темы",
     "count": "Выбрано: {count}",
-    "in_channels": "в {n} каналах",
+    "in_channels": "(каналов: {n})",
     "select_page": "Выбрать все показанные темы",
     "select_row": "Выбрать {title}",
     "select_matching": "Выбрать все подходящие ({total})",

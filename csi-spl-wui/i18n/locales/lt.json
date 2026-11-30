@@ -4898,7 +4898,7 @@
   "topic_select": {
     "label": "Pasirinktos temos",
     "count": "Pasirinkta: {count}",
-    "in_channels": "{n} kanaluose",
+    "in_channels": "(kanalų: {n})",
     "select_page": "Pasirinkti visas rodomas temas",
     "select_row": "Pasirinkti {title}",
     "select_matching": "Pasirinkti visas atitinkančias ({total})",

@@ -4897,7 +4897,7 @@
   },
   "topic_select": {
     "label": "Valda ämnen",
-    "count": "{count} valda",
+    "count": "Valda: {count}",
     "in_channels": "i {n} kanaler",
     "select_page": "Välj alla visade ämnen",
     "select_row": "Välj {title}",

@@ -4918,7 +4918,7 @@
     "send": "Odoslať do tém: {n}",
     "remove": "Odstrániť {title}",
     "sent": "Odoslané do tém: {n}",
-    "refused": "Neodoslané na {topic}: {reason}",
+    "refused": "Neodoslané do {topic}: {reason}",
     "retry": "Skúsiť znova",
     "none": "Žiadna vybratá téma"
   },

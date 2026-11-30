@@ -4898,7 +4898,7 @@
   "topic_select": {
     "label": "Atlasītās tēmas",
     "count": "Atlasītas: {count}",
-    "in_channels": "{n} kanālos",
+    "in_channels": "(kanāli: {n})",
     "select_page": "Atlasīt visas parādītās tēmas",
     "select_row": "Atlasīt {title}",
     "select_matching": "Atlasīt visas atbilstošās ({total})",

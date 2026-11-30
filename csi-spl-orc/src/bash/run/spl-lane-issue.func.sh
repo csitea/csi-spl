@@ -360,7 +360,7 @@ spl_lane_issue_place() {
     grep -qiE '^Kind:[[:space:]]*answer[[:space:]]*$' "$brief" && LANE_ISSUE_ANSWER=1
     out="$(spl_lane_issue_file wip "$title" "$desc" "$brief")" || rc=$?
     key="${out%%$'\t'*}"; [[ -n "${out#*$'\t'}" ]] && topic="${out#*$'\t'}"
-    (( rc == 0 )) && spl_lane_issue_keyed "$key" "$desc" "$topic" && spl_lane_issue_post "$key" "$topic" "$title"
+    (( rc == 0 )) && spl_lane_issue_keyed "$key" "$desc" "$topic" && spl_lane_issue_post "$key" "$topic" "$title" progress
     rm -f "$desc"
     (( rc == 0 )) || return 1
   fi
@@ -537,7 +537,7 @@ spl_lane_issue_discussion() {
   } >"$desc"
   out="$(spl_lane_issue_file eval "$title" "$desc")" || rc=$?
   key="${out%%$'\t'*}"; [[ -n "${out#*$'\t'}" ]] && topic="${out#*$'\t'}"
-  (( rc == 0 )) && spl_lane_issue_keyed "$key" "$desc" "$topic" && spl_lane_issue_post "$key" "$topic" "$title"
+  (( rc == 0 )) && spl_lane_issue_keyed "$key" "$desc" "$topic" && spl_lane_issue_post "$key" "$topic" "$title" planned
   rm -f "$desc"
   (( rc == 0 )) || return 1
   if (( SLI_DRY )); then do_log "OK DRY_RUN topic $topic -> a new issue (eval); nothing filed. Re-run with DRY_RUN=0."; return 0; fi
@@ -1002,8 +1002,12 @@ spl_lane_issue_keyed() {
   return 0
 }
 
-# spl_lane_issue_post KEY TOPIC TITLE: the key, posted back in the topic it
-# came from (owner Q4A) by the desk that filed it; LANE_ISSUE_POST=0 skips.
+# spl_lane_issue_post KEY TOPIC TITLE STATE: the key, posted back in the topic
+# it came from (owner Q4A) by the desk that filed it; LANE_ISSUE_POST=0 skips.
+# STATE (how-to-post.md rule 15) is the caller's: `progress` for a placed lane,
+# which is building now (**In progress**, SPL-6912: t1 78f0138c msg d4ebf6f8
+# read a placement's "Planned, not built yet" as a plan that never runs),
+# `planned` for a discussion's first answer, where nothing is built yet.
 # A failed post warns: the issue stands and the key is printed.
 spl_lane_issue_post() {
   [[ "$2" =~ ^[0-9a-f]{8}-[0-9a-f-]{27}$ && "$2" != "$(spl_lane_issue_default_topic)" && "${LANE_ISSUE_POST:-1}" != 0 ]] || return 0
@@ -1011,6 +1015,7 @@ spl_lane_issue_post() {
   # fleet posts nothing there for it.
   [[ -z "${SLI_WS:-}" ]] || { do_log "INFO $1 links topic $2 of workspace $SLI_WS; nothing posted there" >&2; return 0; }
   local body="**Planned, not built yet.** Tracked as **$1**: $3 (lane $id)."
+  [[ "${4:-planned}" == progress ]] && body="**In progress** (lane $id, since $(date -u +%H:%M)Z): tracked as **$1**: $3."
   if (( SLI_DRY )); then do_log "INFO DRY_RUN would: post '$body' in topic $2 (as $DESK_AGENT)" >&2; return 0; fi
   # the filing post names its issue, not an ask: DESK_PLANNED_CHECK=0 (SPL-3525)
   DESK_PLANNED_CHECK=0 DESK_TASK="$2" DESK_BODY="$body" DESK_BOX="$SLI_BOX" DRY_RUN=0 RUN_STDOUT_IS_DATA=1 do_spl_desk_reply >/dev/null 2>&1 ||

@@ -60,7 +60,7 @@ same-base pairs (box, n=2 each side, in the commit bodies): -0.5 KB (row 02) and
 | row | line check | C7 |
 |---|---|---|
 | p21-02, g-380 PASS `24a82f0a3` | on this box `REVIEW_LINE='<line>' ./run -a do_spl_review_line_check` -> `E2E 24a82f0a3018 selects:` 13 files, `NOTE read as <user> (sudo -n)`, `OK 27 of 27 named in ran: are commands in` the reviewer's session log `(330 commands read)`, **rc 0** | `git diff 24a82f0a3 59c6b8009 -- <its 7 files> \| wc -l` -> 0 |
-| p21-01, g-752 PASS `b398c9e3a` | on this box -> `REFUSED the log is on box 'the box of g-752 ...'`, rc 2 (g-752 is on the other box). With `REVIEW_LINE_SYNTAX=1` -> **`SYNTAX FAIL ran: lacks an e2e file the map selects`**, `E2E b398c9e3ab4c selects: channel-people.test.mjs monitoring-costs.test.mjs calendar.test.mjs tenant-channel-box-pins.test.mjs calendar-phone-peek.test.mjs`, `MISSING e2e monitoring-costs.test.mjs`, rc 1. The full check was sent to g-752 (spool msg df04da44, 01:01Z); **not verified** until its output comes back (section 3.1) | `git diff b398c9e3a 871194f1a -- <its 4 files> \| wc -l` -> 0 |
+| p21-01, g-752 PASS `b398c9e3a` | on this box -> `REFUSED the log is on box 'the box of g-752 ...'`, rc 2 (g-752 is on the other box). With `REVIEW_LINE_SYNTAX=1` -> **`SYNTAX FAIL ran: lacks an e2e file the map selects`**, `E2E b398c9e3ab4c selects: channel-people.test.mjs monitoring-costs.test.mjs calendar.test.mjs tenant-channel-box-pins.test.mjs calendar-phone-peek.test.mjs`, `MISSING e2e monitoring-costs.test.mjs`, rc 1. The full check, run by g-752 on its box (spool msg 3c0a1992, tree `21514b0f7`, n=1): `E2E b398c9e3ab4c selects:` the 11 files the line names, `NOTE read as <user> (sudo -n)`, `OK 26 of 26 named in ran: are commands in` the reviewer's session log `(290 commands read)`, **exit 0** (section 3.1) | `git diff b398c9e3a 871194f1a -- <its 4 files> \| wc -l` -> 0 |
 
 - C7 holds for both rows: the landed sha's files equal the reviewed sha's.
 - 2.7.5: `git log origin/master --since="$W" -E --grep='\(p21-0[12]' --format=%B | grep '^review: ' | cut -d' ' -f3`
@@ -71,18 +71,23 @@ same-base pairs (box, n=2 each side, in the commit bodies): -0.5 KB (row 02) and
   cold tab). Both numbers are in the commit body, measured by the author, not by the
   reviewer; the CI reading in section 1 covers the bytes. p21-02's line has none.
 
-### 3.1 p21-01's line names 11 e2e files, the map now selects 5
+### 3.1 The e2e selection of one sha differs per box
 
 The line's `ran:` names 11 e2e files (`grep -o 'tests/e2e/[a-z-]*.test.mjs'` -> 11).
-Read on the same sha today, the map selects 5, and one of them,
-`monitoring-costs.test.mjs`, is not among the 11. `cd csi-spl-iac &&
+On the reviewer's box the map selects exactly those 11 for `b398c9e3a` and the full
+check exits 0 (section 3, g-752's output). On this box, on the same sha, the map
+selects 5, one of them `monitoring-costs.test.mjs` (`cd csi-spl-iac &&
 WUI_E2E_RANGE=b398c9e3a^..b398c9e3a ./run -a do_check_pre_push_e2e` prints
-`tests/e2e/monitoring-costs.test.mjs 53 180` among its picks. `do_spl_push_master`
-runs the same syntax path (`_spl_push_master_review_why`), and the row landed, so the
-selection read at push time differed from today's. Why it changed is not known here
-(an unchecked guess: the selection reads data that moved after 20:15Z, when
-`b398c9e3a` was committed). The line also says `do_check_pre_push` passed every part,
-which ran the map's e2e of that time. Listed, not verified. Input 5 in section 6.
+`tests/e2e/monitoring-costs.test.mjs 53 180` among its picks, and `CUT ... budget`
+lines), so `REVIEW_LINE_SYNTAX=1` here reads `MISSING e2e monitoring-costs.test.mjs`.
+Not a tree difference: run again here on `88476e245`, which contains the reviewer box's
+tree `21514b0f7` (`git merge-base --is-ancestor` rc 0), the syntax check still selects
+the same 5 and fails (01:2xZ, n=1). The holder ran the full check on the reviewer's
+box too (spool msg f0357679): the same 11 files, `OK 26 of 26`, rc 0.
+The verdict is the full check on the log's box (rc 0): the line is **verified**. The
+selection depends on the box that reads it (unchecked guess: per-box timing data
+behind the budget cut), so a syntax check on another box can fail a line that is
+valid. Input 5 in section 6.
 
 ## 4. What the round taught
 
@@ -112,7 +117,10 @@ which ran the map's e2e of that time. Listed, not verified. Input 5 in section 6
 listed, 0 kept unlanded, 0 before the window on origin, nothing deleted` (01:0xZ).
 `review/p21-02` is already gone. `review/p21-01` holds the reviewed sha that the full
 line check on the other box must resolve (3.1), so it is pruned only after that check
-is back. Not matched by the prune and left for the holder:
+is back. It came back rc 0, and
+`ROUND=p21 PRUNE_SINCE="$W" DRY_RUN=0 ./run -a do_git_prune_round_branches` -> `DELETED
+review/p21-01 b398c9e3ab4c...`, `OK round p21: deleted 1 branch(es) on origin` (01:1xZ);
+`git ls-remote origin 'refs/heads/review/p21-*' | wc -l` -> 0. Not matched by the prune and left for the holder:
 `review/c002-perf-round-21-grok-seat` and
 `wip/g-270-c002-perf-round-21-grok-panel-seat` (both `58d3432d9`; its seat file is on
 master as `0cdf2ff54`).
@@ -135,15 +143,16 @@ Read on `d3c16354c` unless stated.
    parts (about 0.7 KB, plus at most 2.5 KB for a `UserMenu` panel split, computed);
    the rest of `spool-client.mjs` (5.9 KB of the entry) only after a per-method map of
    what the first screen calls; p20's other left-outs keep their p20 numbers.
-5. **Not a perf row; for the holder**: section 3.1, a review line whose e2e set passed
-   the push gate and fails the same syntax check on the same sha later. Whether the
-   map's selection is meant to be stable per sha is a question for the owner of
-   `check-pre-push-e2e.func.sh` / `spl-review-line-check.func.sh`.
+5. **Not a perf row; for the holder**: section 3.1, the e2e map selects a different
+   set for one sha on each box, so `REVIEW_LINE_SYNTAX=1` on another box fails a line
+   the full check passes. Whether the selection is meant to be the same on every box
+   is a question for the owner of `check-pre-push-e2e.func.sh` /
+   `spl-review-line-check.func.sh`.
 
 ## 7. Open at this commit
 
-- p21-01's full line check on the other box (3.1): asked, msg df04da44.
-- The prune of `review/p21-01` (5), after that check.
+Nothing: both lines verified, `review/p21-01` pruned. The two seat branches of
+section 5 are the holder's.
 
 ## 8. Commands
 
@@ -158,4 +167,5 @@ gh run list --commit <full sha>
 cd csi-spl-orc && SHA=<sha> ENV=<dev|prd> ./run -a do_check_deploy_lag
 cd csi-spl-iac && WUI_E2E_RANGE=<sha>^..<sha> ./run -a do_check_pre_push_e2e
 cd csi-spl-orc && ROUND=p21 PRUNE_SINCE="$W" DRY_RUN=1 ./run -a do_git_prune_round_branches
+cd csi-spl-orc && ROUND=p21 PRUNE_SINCE="$W" DRY_RUN=0 ./run -a do_git_prune_round_branches
 ```

@@ -23,7 +23,7 @@
     :aria-expanded="collapsed ? 'false' : 'true'"
     :aria-label="label"
     :title="label"
-    @click="store.toggle(pane)"
+    @click="store.toggle(pane, shownTopicId())"
   >
     <span class="pane-collapse__tri" aria-hidden="true" />
   </button>
@@ -35,7 +35,7 @@ import { useSessionStore } from '~/stores/session'
 import { usePaneCollapse, type PaneName } from '~/stores/pane-collapse'
 import { useTopicStore } from '~/stores/topic'
 import { useLiveFeed } from '~/stores/live'
-import { topicSection, NONE } from '~/utils/topic-pane.mjs'
+import { topicSection, NONE, LIVE, CHANNEL } from '~/utils/topic-pane.mjs'
 import { arrowPointsEnd, collapseSide } from '~/utils/pane-collapse.mjs'
 
 const props = defineProps<{ pane: PaneName }>()
@@ -51,6 +51,14 @@ const collapsed = computed(() => store.collapsed[props.pane])
 const side = computed(() => collapseSide(session.claims?.close_buttons))
 /* is a thread pane on screen? the same source the layout uses for data-filler */
 const topicOpen = computed(() => topicSection({ paneTaskId: livePane.taskId, topicOpen: topic.open }) !== NONE)
+/* SPL-6889 R7 W1: the topic on screen, remembered when the thread pane is
+   collapsed, so a reload of it keeps the strip (stores/pane-collapse) */
+function shownTopicId(): string {
+  const sec = topicSection({ paneTaskId: livePane.taskId, topicOpen: topic.open })
+  if (sec === LIVE) return livePane.taskId || ''
+  if (sec === CHANNEL) return topic.parentTaskId || ''
+  return ''
+}
 /* the arrow points the way this panel will move when clicked (owner topic
    80e40aca) — derived from its ACTUAL docked position (relative to the filler
    pane), not the corner rule, so with messages+thread both collapsed both

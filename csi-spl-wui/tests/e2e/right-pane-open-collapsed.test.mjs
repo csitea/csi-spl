@@ -18,6 +18,10 @@
 //        collapsed shows the pane
 //     L1 the lobby's right pane (the live pane store), stored collapsed:
 //        a card click shows it
+//     R1 (R7 W1) a card opened, the triangle collapses it, a reload with
+//        ?topic= still in the address keeps the strip (stored collapsed)
+//     R2 ... and the next click on ANOTHER card shows the pane again
+//     R3 the same reload case on the lobby's right pane (/lobby)
 //
 // Run:
 //   BASE_URL=<generated bundle> pnpm run test:e2e right-pane-open-collapsed
@@ -187,6 +191,28 @@ try {
     await clickCard(p, 0)
     const s = await waitState(p, shown)
     ok('L1 the lobby, stored collapsed: a card click shows the pane', shown(s), s)
+    await ctx.close()
+  }
+
+  /* ---- R1..R3: a reload keeps the collapse the reader made (R7 W1) ---- */
+  for (const path of [PATH, '/lobby']) {
+    const tag = path === PATH ? 'R1' : 'R3'
+    const { p, ctx, errors } = await page(browser, {}, path)
+    await clickCard(p, 0)
+    await waitState(p, shown)
+    await p.click('[data-test=pane-collapse-threads]')
+    const strip = await waitState(p, (x) => x.collapsed)
+    await p.reload({ waitUntil: 'networkidle2' })
+    await p.waitForSelector(CARD, { visible: true, timeout: NAV_TIMEOUT })
+    await sleep(1500)
+    const after = await p.evaluate(paneState)
+    ok(`${tag} ${path}: a reload after the triangle keeps the strip`, strip.collapsed && after.collapsed && after.storedThreads && /topic=/.test(after.url), { strip, after })
+    if (tag === 'R1') {
+      await clickCard(p, 1)
+      const again = await waitState(p, shown)
+      ok('R2 ... the next click on another card shows the pane', shown(again) && !again.storedThreads, again)
+    }
+    ok(`${tag} ... no page error`, errors.length === 0, errors)
     await ctx.close()
   }
 } catch (e) {

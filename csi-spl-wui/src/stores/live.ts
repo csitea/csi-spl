@@ -208,8 +208,10 @@ async function open(s: Live, id: string, opts: OpenOpts = {}) {
   if (key === 'pane' && id !== taskId.value) useNotificationStore().enterTopic(id)
   /* the lobby's room task is opened by the page, not by the reader: only the right pane's store moves the reader */
   if (key === 'pane') usePaneFocus().openedTopic()
-  /* SPL-6889: an opened topic is never left in a collapsed strip */
-  if (key === 'pane') usePaneCollapse().showThreads()
+  /* SPL-6889: an opened topic is never left in a collapsed strip. Only a NEW
+     topic: a re-read of the one on screen (reconnect, archive Undo, retry)
+     keeps the reader's collapse (R7 W2) */
+  if (key === 'pane' && id !== taskId.value) usePaneCollapse().showThreads(id)
   const client = s.live.ensure()
   if (taskId.value && taskId.value !== id && client) client.unsubscribe(taskId.value)
   if (taskId.value !== id) resetFeed(s)

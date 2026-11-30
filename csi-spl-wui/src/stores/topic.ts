@@ -85,6 +85,8 @@ function openActions(s: TopicState, channel: ReturnType<typeof useChannelStore>)
 
   /** The channel / DM pane: open this target and show the pane. */
   function openTarget(next: TopicTarget, root: SpoolMessage | null = null) {
+    /* SPL-6889 R7 W2: a re-open of the topic on screen keeps the reader's collapse */
+    const reopen = s.open.value && s.parentTaskId.value === next.taskId
     s.target.value = next
     s.rootMsg.value = root
     s.parentTaskId.value = next.taskId
@@ -92,7 +94,7 @@ function openActions(s: TopicState, channel: ReturnType<typeof useChannelStore>)
     s.paneSelected.value = false
     usePaneFocus().openedTopic()
     /* SPL-6889: an opened topic is never left in a collapsed strip */
-    usePaneCollapse().showThreads()
+    if (!reopen) usePaneCollapse().showThreads(next.taskId)
     /* CLE-77804 (topic 35053f95): opening the thread reads it — snapshot the
        current reply total so the card's "<unread>/<total>" clears to plain.
        SPL-2430: the pane's "new" divider keeps the mark the open found. */

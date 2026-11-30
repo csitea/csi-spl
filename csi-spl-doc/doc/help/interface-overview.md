@@ -256,7 +256,9 @@ this device.
 **Opening a topic always shows it.** When you open a topic (a click on its card,
 a link to it, or a page address that names it) while the right **thread** panel
 is collapsed, that panel expands again, so the topic is never hidden in the
-strip. Collapse it again with its triangle whenever you like.
+strip. Collapse it again with its triangle whenever you like: reloading the
+page keeps the topic you collapsed it on in the strip, and the next other topic
+you open shows the panel again.
 
 **The triangle always points the way its panel will move when you click it.**
 While a panel is open, the triangle points toward the edge it will collapse to;

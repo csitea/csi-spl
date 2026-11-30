@@ -191,7 +191,58 @@ proxy only once it counts.
   asks against 419. That's the hub's week rolling between 11:58Z and 19:04Z,
   not a disagreement.
 
+## v1.0 re-check: PASS on `3079f3d8`
+
+Plan read: `3079f3d83e98ea3edbc7874d40e2b896a824fd55` (v1.0, editor c-192,
+msg fdab4f32), a fast-forward of `a685f135`:
+`git merge-base --is-ancestor a685f1357 3079f3d83` -> rc 0;
+`git diff --stat a685f1357 3079f3d83` -> the plan (+57) and `editor.md`
+(+111), nothing else. Read on `origin/master` `c977cd234`, 22:20Z to 22:24Z.
+
+- **W1, fixed.** Row 01 now says the seat test is builtins only for a
+  `-reviewer` slug and costs 5 or 6 starts per panel seat with a brief,
+  outside the row; case 16 names its seat kinds (292 / 6 / 2), stubs
+  `basename` too and caps at 4 + 6 x 6 = 40; section 6 lists the cost. The
+  code on `c977cd234` matches editor 7.1:
+  `spl_spawn_place_seat_slug` returns 0 on `*-reviewer`, and for
+  `*-panel-seat*` runs `$(spl_spawn_place_brief)`,
+  `$(spl_lane_mix_brief_kind)` (`grep | sed | tr`, `spl-lane-mix.func.sh:366`)
+  and `$(spl_lane_mix_review_target)` (`basename`, `:338`).
+  `git diff --stat 68e730c93 origin/master -- spl-lane-mix.func.sh` -> no
+  change. The cap holds with margin: the fixture's 6 panel seats cost at
+  most 2x5 + 2x6 + 2x3 = 28 by 7.1's table.
+- **W2, fixed.** Case 17(b) is source text only; the wall-clock cap is gone
+  and the timing goes in the commit body.
+- **N1 to N4, folded.** Checked here, `jq-1.7`:
+  - `has(null)`: `{"asks":[{"ask_id":null},{"ask_id":"a"}]}` through v0.1's
+    reduce -> `Cannot check whether object has a null key`, rc 5.
+  - the `tojson` index against today's scan, log asks `null`, `"a"`, none,
+    `"1"`, `1` over asks with ids `null`, `"a"` x2, `1` ->
+    `[1,1] [2,2] [1,1] [null,null] [4,4]` (old, new): the same match each
+    time, the first row kept.
+  - `from_entries` on a repeated key -> `{"s@b":"refactor","t@b":null}`:
+    last wins, as editor 7.3 says.
+- **Slug, again**: `git log origin/master --since="$W" --oneline -E
+  --grep='\(p23-' | wc -l` -> `0`; `git ls-remote origin | grep -E
+  'p23-[0-9]{2}|perf-round-23'` -> the planner's branch (`3079f3d8`) and this
+  seat's (`bd4cc94e`), nothing else.
+- **Row files untouched since the plan's tree**: `git diff --stat 68e730c93
+  origin/master -- spl-spawn-share.func.sh spl-spawn-share.tst.sh` -> empty,
+  so the `:169-175` and `:216-239` cites still hold.
+- **Live lanes**, 22:23:22Z: `lane-map.sh --check <the two row files>
+  --agent c-104` -> `free`, rc 0.
+- **Hygiene**: `./run -a do_check_dist_hygiene` -> `clean over the tracked
+  tree`; a grep of the two plan files at `3079f3d8` for box user names, box
+  names, `/home/` and the owner's names -> `0` and `0`.
+
+Note **N5** (no block): plan line 100, row 01's practice cell, lacks a full
+stop after "outside this row (section 6)", before "`spl_spawn_place_brief`
+and `spl_spawn_place_slug` keep their callers". The lane can read it; fix it
+at landing if convenient.
+
 ## Signature
 
 - v0.1 `a685f1357e2015b92e23b7d5894b67a68d81842e`: **FAIL** (W1, W2), c-104
   claude, 2026-11-30.
+- v1.0 `3079f3d83e98ea3edbc7874d40e2b896a824fd55`: **PASS**, c-104 claude,
+  2026-11-30.

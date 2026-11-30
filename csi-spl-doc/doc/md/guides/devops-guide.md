@@ -213,6 +213,8 @@ cd <CHECKOUT>/csi-spl-orc && GITHUB_TOKEN="${GITHUB_TOKEN:?}" make do-setup-app-
 
 Every make target that enters the tf-runner (`do-tf-plan`, `do-provision`, the `do-tf-state-*` and the others) first runs `do_check_tf_runner_dns` (SPL-6833): it resolves `oauth2.googleapis.com` inside the runner. A runner started on another network keeps that network's resolver upstreams, and every terraform call then fails with `lookup ... on 127.0.0.11:53: server misbehaving`. On a failed lookup it restarts the tf-runner alone, only when nothing but its init runs in it (an apply in flight is never cut), re-checks once, and otherwise stops the target with one FATAL line. `grep -cE '^do-.* tf-runner-dns$' csi-spl-orc/src/make/tf-tasks.func.mk` -> 22.
 
+`do_check_container_dns` (run by `make do-setup-app-inf` and `make do-provision`) restarts tf-runner, tpl-gen and conf-validator when the runner's resolver set differs from the host's, under the same rule (SPL-6840): both checks restart only while holding the box's one restart lock (`<var>/<org>/<app>/infra/tf-runner-restart.lock`, `TF_RUNNER_RESTART_LOCK` overrides it) and only while the runner is idle; a busy runner, an unreadable process table or a lock held by another holder stops the check with one FATAL line, nothing restarted. `grep -c '^_dns_restart_if_idle()' csi-spl-orc/src/bash/run/check-container-dns.func.sh` -> 1.
+
 ```bash
 cd <CHECKOUT>/csi-spl-orc && ENV=dev STEP=000-gcp-remote-bucket make do-tf-plan
 ```

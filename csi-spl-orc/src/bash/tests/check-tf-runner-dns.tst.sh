@@ -10,10 +10,14 @@
 #            5. resolves             -> no restart, the target runs, rc 0
 #            6. every tf-tasks target whose recipe enters the tf-runner lists
 #               the prerequisite
+#            7. fails, another holder has the box's restart lock (SPL-6840)
+#               -> no restart, FATAL, rc != 0, no target
 #          The REAL make targets run (make -f tf-tasks.func.mk); docker, ./run
 #          and resolve-oap are stubs: no real container is touched.
 # Red control: on a tree without the guard, case 1 runs the target with no
 #          restart (the plan then fails on the stale resolver): rc != 0 here.
+#          Without the lock (_dns_restart_lock_take returning 0 at once),
+#          case 7 restarts: rc != 0 here.
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -89,6 +93,7 @@ run_target() {
   env -u SKIP_CONTAINER_DNS_CHECK -u PLAN_REF \
     PATH="$work/bin:$PATH" DOCKER_LOG="$work/docker.log" EVENTS="$work/events" \
     RESOLVE_SEQ="$work/seq" CON_TF_RUNNER=con-t-t-tf-runner DNS_CHECK_FORCE_HOST=1 \
+    TF_RUNNER_RESTART_LOCK="$work/lock/tf-runner-restart.lock" \
     "$@" \
     make -s -C "$work/orc" "$target" ENV=dev STEP=001-x >"$work/out" 2>&1
 }
@@ -124,6 +129,23 @@ run_target do-tf-state-list "ok"; rc=$?
 [[ $rc == 0 && $(count RESTART) == 0 && $(count TARGET) == 1 ]] \
   && pass "5 resolves: no restart, the target runs" \
   || fail "5 resolves: want rc 0 / 0 restart / 1 target, got rc $rc / $(count RESTART) / $(count TARGET)"
+
+# 7: a concurrent holder of the restart lock (another restart, or a terraform
+# target that takes it): the runner is idle, yet nothing is restarted.
+mkdir -p "$work/lock"
+exec {held}>>"$work/lock/tf-runner-restart.lock"
+flock -n "$held" || fail "7 setup: could not take the lock"
+run_target do-tf-plan "fail ok" {held}>&-; rc=$?
+exec {held}>&-
+[[ $rc != 0 && $(count RESTART) == 0 && $(count TARGET) == 0 ]] \
+  && pass "7 lock held: no restart, no plan, rc $rc" \
+  || fail "7 lock held: want rc!=0 / 0 restart / 0 target, got rc $rc / $(count RESTART) / $(count TARGET)"
+grep -q '^FATAL con-t-t-tf-runner cannot resolve oauth2.googleapis.com and is locked (' "$work/events" \
+  && pass "7 lock held: FATAL names the lock" || fail "7 lock held: FATAL line missing: $(cat "$work/events")"
+run_target do-tf-plan "fail ok"; rc=$?
+[[ $rc == 0 && $(count RESTART) == 1 ]] \
+  && pass "7 lock released: the next run restarts" \
+  || fail "7 lock released: want rc 0 / 1 restart, got rc $rc / $(count RESTART)"
 
 # 6: a rule whose recipe enters the tf-runner (docker exec ... tf-runner, or
 # the PLAN_REF path) lists tf-runner-dns among its prerequisites.

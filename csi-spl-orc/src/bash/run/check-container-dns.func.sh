@@ -6,12 +6,16 @@
 #   three infra containers (`tf-runner`, `tpl-gen`, `conf-validator`) so they
 #   pick up the host resolver (VPN/DHCP drift). Host-side action — no-op
 #   inside a container, when Docker is missing, or when the tf-runner is not
-#   running, so terraform apply can still proceed.
+#   running, so terraform apply can still proceed. The restart runs only
+#   under the per-box restart lock and while the tf-runner is idle (SPL-6840):
+#   busy (an exec session, e.g. terraform) or the lock held -> FATAL, nothing
+#   restarted, rc 1.
 # @param SKIP_CONTAINER_DNS_CHECK - 1 = skip the check entirely (default 0)
 # @param CON_TF_RUNNER - override tf-runner container name
 # @param CON_INF_PREFIX - override con-<org>-<app>[-<tree-slug>] prefix
 # @param HOST_RESOLV_CONF - host resolv.conf path (default /etc/resolv.conf)
 # @param DRY_RUN - 1 = log the restart, do not docker restart
+# @param TF_RUNNER_RESTART_LOCK - the per-box restart lock file (default <var>/<org>/<app>/infra/tf-runner-restart.lock)
 # @example ./run -a do_check_container_dns
 # @example CON_TF_RUNNER=con-org-app-tf-runner ./run -a do_check_container_dns
 #------------------------------------------------------------------------------
@@ -119,7 +123,7 @@ do_check_container_dns() {
   fi
 
   local host_file="${HOST_RESOLV_CONF:-/etc/resolv.conf}"
-  local host_ns con_blob con_ns
+  local host_ns con_blob con_ns rc
   host_ns="$(_dns_host_nameservers_from_file "$host_file")"
   con_blob="$(docker exec "$tf_con" cat /etc/resolv.conf 2>/dev/null || true)"
   if [[ -z "$con_blob" ]]; then
@@ -151,10 +155,12 @@ do_check_container_dns() {
   fi
 
   do_log "INFO docker restart ${to_restart[*]}"
-  if ! docker restart "${to_restart[@]}"; then
-    do_log "ERROR docker restart failed after resolver mismatch"
+  _dns_restart_if_idle "$tf_con" "${to_restart[@]}"; rc=$?
+  if ((rc == 1)); then
+    do_log "FATAL resolver changed (host ${host_ns}, container ${con_ns}) but ${tf_con} ${DNS_RESTART_WHY}: not restarting ${to_restart[*]}, an apply in flight is never cut; retry when it is idle"
     return 1
   fi
+  ((rc == 0)) || { do_log "ERROR docker restart failed after resolver mismatch"; return 1; }
   do_log "WARN resolver changed (host ${host_ns}, container ${con_ns}) — restarted"
 
   _dns_wait_tf_runner "$tf_con" || return $?
@@ -200,4 +206,65 @@ _dns_infra_containers() {
     fi
   done
   (( found )) || printf '%s\n' "$tf_con"
+}
+
+# _dns_restart_lock_file -> the one restart lock of this box: every worktree
+# derives the same <var>/<org>/<app> (spl_run_paths), so two agents' make
+# targets share it. TF_RUNNER_RESTART_LOCK overrides it (tests).
+_dns_restart_lock_file() {
+  if [[ -n "${TF_RUNNER_RESTART_LOCK:-}" ]]; then
+    printf '%s\n' "$TF_RUNNER_RESTART_LOCK"; return 0
+  fi
+  local here f
+  if ! declare -F spl_var_app_subdir >/dev/null; then
+    here="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
+    # shellcheck disable=SC1091
+    source "${here}/../../../lib/bash/funcs/spl-run-paths.func.sh" || return 1
+  fi
+  spl_var_app_subdir f infra/tf-runner-restart.lock || return 1
+  printf '%s\n' "$f"
+}
+
+# _dns_restart_lock_take -> 0 with the lock held on fd DNS_RESTART_LOCK_FD;
+# 1, DNS_RESTART_WHY set, when another holder has it (a restarter, or a
+# terraform target that takes it) or it cannot be opened. Never waits.
+_dns_restart_lock_take() {
+  local f d
+  f="$(_dns_restart_lock_file)" || { DNS_RESTART_WHY="has no restart lock path"; return 1; }
+  d="${f%/*}"
+  [[ -d "$d" ]] || (umask 0002; mkdir -p "$d") 2>/dev/null
+  [[ -e "$f" ]] || (umask 0002; : >>"$f") 2>/dev/null
+  if [[ ! -w "$f" ]]; then
+    DNS_RESTART_WHY="cannot open the restart lock ${f}"; return 1
+  fi
+  exec {DNS_RESTART_LOCK_FD}>>"$f"
+  flock -n "$DNS_RESTART_LOCK_FD" && return 0
+  exec {DNS_RESTART_LOCK_FD}>&-
+  DNS_RESTART_WHY="is locked (${f} is held by another restart or terraform target)"
+  return 1
+}
+
+# _dns_restart_if_idle <tf-runner> <container...>: docker restart the
+# containers, holding the restart lock from the busy check to the end of the
+# restart, so no other restarter acts in between. rc 0 restarted; rc 1,
+# DNS_RESTART_WHY set, nothing restarted: the lock is held, or the tf-runner
+# is busy (_tfdns_busy, SPL-6833: any exec session; an unreadable process
+# table counts as busy); rc 2 docker restart failed. Every child runs with
+# the lock fd closed ({fd}>&-), so no process outlives the lock with it.
+_dns_restart_if_idle() {
+  local con="$1" busy rc=0
+  shift
+  DNS_RESTART_WHY=""
+  if ! declare -F _tfdns_busy >/dev/null; then
+    # shellcheck disable=SC1091
+    source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/check-tf-runner-dns.func.sh" || return 1
+  fi
+  _dns_restart_lock_take || return 1
+  if busy="$(_tfdns_busy "$con" {DNS_RESTART_LOCK_FD}>&-)"; then
+    DNS_RESTART_WHY="is busy (${busy})"; rc=1
+  elif ! docker restart "$@" >/dev/null {DNS_RESTART_LOCK_FD}>&-; then
+    rc=2
+  fi
+  exec {DNS_RESTART_LOCK_FD}>&-
+  return "$rc"
 }

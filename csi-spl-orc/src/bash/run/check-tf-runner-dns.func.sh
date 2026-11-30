@@ -8,9 +8,12 @@
 #   restart the tf-runner alone, and only while nothing but its own init runs
 #   in it (an apply or any other exec session in flight is never cut), then
 #   re-check once; still failing, or busy: fail fast with one FATAL line.
+#   The busy check and the restart run under the box's one restart lock
+#   (shared with do_check_container_dns, SPL-6840): held -> FATAL, no restart.
 #   Host-side: a no-op inside a container, without docker, or with no runner.
 # @param SKIP_CONTAINER_DNS_CHECK - 1 = skip the check entirely (default 0)
 # @param CON_TF_RUNNER - override the tf-runner container name
+# @param TF_RUNNER_RESTART_LOCK - the per-box restart lock file (default <var>/<org>/<app>/infra/tf-runner-restart.lock)
 # @param TF_RUNNER_DNS_PROBE_HOST - the name to resolve (default oauth2.googleapis.com, the first host every terraform google call needs)
 # @example ./run -a do_check_tf_runner_dns
 # @example CON_TF_RUNNER=con-org-app-tf-runner ./run -a do_check_tf_runner_dns
@@ -51,14 +54,21 @@ _tfdns_busy() {
   return 0
 }
 
-# _tfdns_restart_and_recheck <con> <host>: one restart, one re-check.
+# _tfdns_restart_and_recheck <con> <host>: one restart, only while the runner
+# is idle and under the box's restart lock (_dns_restart_if_idle, SPL-6840),
+# then one re-check.
 _tfdns_restart_and_recheck() {
-  local con="$1" host="$2"
-  do_log "WARN ${con} cannot resolve ${host} (stale Docker resolver upstreams?): docker restart ${con}"
-  if ! docker restart "$con" >/dev/null; then
+  local con="$1" host="$2" rc
+  _dns_restart_if_idle "$con" "$con"; rc=$?
+  if ((rc == 1)); then
+    do_log "FATAL ${con} cannot resolve ${host} and ${DNS_RESTART_WHY}: not restarting it, an apply in flight is never cut; retry when it is idle"
+    return 1
+  fi
+  if ((rc != 0)); then
     do_log "FATAL docker restart ${con} failed; ${host} does not resolve in it, so the tf target would fail"
     return 1
   fi
+  do_log "WARN ${con} could not resolve ${host} (stale Docker resolver upstreams?): restarted ${con}"
   _dns_wait_tf_runner "$con" || return 1
   if _tfdns_resolves "$con" "$host"; then
     do_log "OK ${con} resolves ${host} after the restart"
@@ -75,7 +85,7 @@ do_check_tf_runner_dns() {
     do_resolve_oap ORG 2>/dev/null || true
     do_resolve_oap APP 2>/dev/null || true
   fi
-  local con busy host="${TF_RUNNER_DNS_PROBE_HOST:-oauth2.googleapis.com}"
+  local con host="${TF_RUNNER_DNS_PROBE_HOST:-oauth2.googleapis.com}"
   con="$(_dns_tf_runner_name)" || con=""
   if [[ -z "$con" ]]; then
     do_log "WARN could not resolve the tf-runner container name: skipping the tf-runner DNS check"
@@ -88,10 +98,6 @@ do_check_tf_runner_dns() {
   if _tfdns_resolves "$con" "$host"; then
     do_log "OK ${con} resolves ${host}"
     return 0
-  fi
-  if busy="$(_tfdns_busy "$con")"; then
-    do_log "FATAL ${con} cannot resolve ${host} and is busy (${busy}): not restarting it, an apply in flight is never cut; retry when it is idle"
-    return 1
   fi
   _tfdns_restart_and_recheck "$con" "$host"
 }

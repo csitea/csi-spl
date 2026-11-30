@@ -23,6 +23,7 @@ The backup vendor takes over after 2 failed tries of the main on the same task.
 UI work: never mistral until do_spl_vendor_ui_retest passes (owner 2026-10-16, t1 b61851fb).
 Coding: never mistral, as main or backup, in tests, simple_coding, complex_coding, secret or orchestration (owner 2026-10-17, t1 b61851fb, msg 91bf8278: "Docs and reviews only, no coding"); a `SPAWN_PLACE=mistral:` placement of those kinds, or of a brief with no `Kind:` line, is refused.
 Reviews: never mistral, as main or backup, on any review seat: plan or spec panel, R7 code review, doc review, consensus or debate seat (owner 2026-11-24, t1 91992830, msgs 65a45673 and 591ca574: "remove mistral from the review for all"); agy reviews claude, claude reviews agy. A `SPAWN_PLACE=mistral:` review seat is refused. Docs-writing lanes may still go to mistral.
+Slow seats: a review, panel or any other multi-seat step goes on without a seat that has not reported N minutes after the last other seat reported, and disregards its later input; any vendor, any activity (owner, t1 6b15f850, msgs 02353059 and 240d9834). N is the workspace setting Settings -> General, Slow-seat cut-off (minutes), default 30. Home: `fleet-rules-index.md` section 2, spec 198.
 
 <!-- fleet-pin data-rule-vendors: claude grok mistral -->
 **Data rule, overrides kind** (owner, 2026-10-08, msg 803c3b38, spec 110

@@ -115,6 +115,9 @@ const LAZY_METHODS = [
   'deleteTopicLoop',
   'orderTopicLoops',
   'onMockTopicLoops',
+  'listTopicTags',
+  'addTopicTag',
+  'removeTopicTag',
   'topicSize',
   'deleteTopic',
   'moveTopic',
@@ -615,9 +618,9 @@ function topicList(mock, mk, live, notePriority) {
      * returns. A hub without it ignores the parameter and rows carry no
      * `inline` (callers read those topics one by one, as before).
      */
-    async listTopics({ limit = 50, before, channel, dm, peer, agent, roots, perTopic = 0, dmCounts = false, dmRead = [], since, rx = [] } = {}) {
+    async listTopics({ limit = 50, before, channel, dm, peer, agent, roots, perTopic = 0, dmCounts = false, dmRead = [], since, rx = [], tags = [] } = {}) {
       if (mock) {
-        const page = (await mk.answers()).mockListTopics(mk.state, { limit, channel, dm, peer })
+        const page = (await mk.answers()).mockListTopics(mk.state, { limit, channel, dm, peer, tags })
         for (const row of page.topics) notePriority(row.task_id, row.priority)
         return page
       }
@@ -629,6 +632,8 @@ function topicList(mock, mk, live, notePriority) {
       if (peer) q.set('peer', peer)
       if (agent) q.set('agent', agent)
       if (roots === false) q.set('roots', 'false')
+      /* spec 196 2.4: the topics carrying EVERY one of these tags (AND), comma-separated */
+      if (Array.isArray(tags) && tags.length) q.set('tag', tags.join(','))
       const inlineN = Number(perTopic) || 0
       if (inlineN >= 1 && inlineN <= PER_TOPIC_MAX) q.set('per_topic', String(inlineN))
       /* DB payload cut 1: the hub counts the per-peer DM unread/total against our dm_read= cursors */
@@ -649,6 +654,7 @@ function topicList(mock, mk, live, notePriority) {
           if (raw && raw.dm && typeof raw.dm === 'object') row.dm = raw.dm
           /* spec 150 B3: 1..5, 3 when nobody set it */
           if (raw && raw.priority !== undefined) row.priority = notePriority(row.task_id, raw.priority)
+          if (raw && Array.isArray(raw.tags)) row.tags = raw.tags.map(String)
           if (inlineN && raw && Array.isArray(raw.messages)) {
             row.inline = { task_id: row.task_id, messages: raw.messages.map((m) => normalizeViewMessage(m, row.task_id)), next: raw.messages_next || null }
           }

@@ -113,6 +113,25 @@ export interface TopicRow {
   subject: string
   /** t1 8fb802cd: set only on a row of an archived topic (lists leave those out); the row is marked */
   archived_at?: string
+  /** spec 196 2.4: a channel topic's tags (canonical slugs, sorted); absent = none */
+  tags?: string[]
+}
+
+/** spec 196 2.5: one row of GET /v1/view/topic-tags, visible channel topics only */
+export interface TopicTagRow {
+  slug: string
+  count: number
+}
+
+/** spec 196 2.5 / 2.6: the answer of a tag add or remove, and the `topic_tags` frame's body */
+export interface TopicTagsChange {
+  task_id: string
+  channel?: string
+  tags: string[]
+  added?: string
+  removed?: string
+  set_by: string
+  set_at: string
 }
 
 /** One channel (channels-v1 §5.2, normalised by utils/view-api.mjs channelsFromView). */

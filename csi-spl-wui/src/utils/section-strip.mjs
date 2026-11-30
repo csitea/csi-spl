@@ -95,7 +95,8 @@ export function onStripGrid(pos, step) {
  */
 export function chatKind(path) {
   const p = productPath(path)
-  if (p === '/lobby' || p.startsWith('/channel/')) return 'channel'
+  /* spec 196 row T4: /tag/<a>,<b> lists channel topics, so it is a channel conversation */
+  if (p === '/lobby' || p.startsWith('/channel/') || p.startsWith('/tag/')) return 'channel'
   if (p.startsWith('/dm/')) return 'dm'
   return ''
 }

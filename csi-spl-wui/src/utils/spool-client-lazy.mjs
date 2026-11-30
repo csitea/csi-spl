@@ -1190,6 +1190,40 @@ function loopsPath(taskId, loopId = '') {
 
 const JSON_HEAD = { 'content-type': 'application/json' }
 
+/*
+ * Spec 196 row T4 (SPL-6898): the workspace's topic tags (GET
+ * /v1/view/topic-tags: the visible channel topics' counts, most used first)
+ * and a tag's add / remove on one channel topic (POST / DELETE
+ * /v1/topics/{task_id}/tags); the hub answers 403 not_allowed to anyone but
+ * the author or an admin, 409 not_a_topic on a DM or the lobby.
+ */
+function tagsPath(taskId) {
+  const id = String(taskId || '')
+  if (!id) throw Object.assign(new Error('task_id required'), { status: 400, token: 'bad_json' })
+  return `/v1/topics/${encodeURIComponent(id)}/tags`
+}
+
+/** [{ slug, count }] */
+async function listTopicTags(ctx) {
+  const data = ctx.mock ? (await ctx.answers()).mockListTopicTags(ctx.state) : await ctx.live('/v1/view/topic-tags')
+  const rows = (data && Array.isArray(data.tags) && data.tags) || []
+  return rows.map((t) => ({ slug: String(t.slug || ''), count: Number(t.count) || 0 })).filter((t) => t.slug)
+}
+
+/** POST { tag }: { task_id, tags, added, set_by, set_at } */
+async function addTopicTag(ctx, taskId, tag) {
+  const path = tagsPath(taskId)
+  if (ctx.mock) return (await ctx.answers()).mockAddTopicTag(ctx.state, String(taskId), tag)
+  return ctx.live(path, { method: 'POST', headers: JSON_HEAD, body: JSON.stringify({ tag: String(tag ?? '') }) })
+}
+
+/** DELETE: { task_id, tags, removed, set_by, set_at } */
+async function removeTopicTag(ctx, taskId, slug) {
+  const path = `${tagsPath(taskId)}/${encodeURIComponent(String(slug ?? ''))}`
+  if (ctx.mock) return (await ctx.answers()).mockRemoveTopicTag(ctx.state, String(taskId), slug)
+  return ctx.live(path, { method: 'DELETE' })
+}
+
 /** GET: { task_id, may_edit, loops } */
 async function listTopicLoops(ctx, taskId) {
   const path = loopsPath(taskId)
@@ -2861,6 +2895,9 @@ export const lazySpoolMethods = {
   deleteTopicLoop,
   orderTopicLoops,
   onMockTopicLoops,
+  listTopicTags,
+  addTopicTag,
+  removeTopicTag,
   topicSize,
   deleteTopic,
   moveTopic,

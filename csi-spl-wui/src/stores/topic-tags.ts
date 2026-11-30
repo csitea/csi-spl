@@ -1,0 +1,157 @@
+import { defineStore } from 'pinia'
+import { ref } from 'vue'
+import { useSpoolApi } from '~/composables/useSpoolApi'
+import { useLive } from '~/composables/useLive'
+import { hasEveryTag, normalizeTopicTag } from '~/utils/topic-tags'
+import type { TopicRow, TopicTagRow, TopicTagsChange } from '~/types/spool'
+
+type TaggedTopic = TopicRow & { priority?: number }
+type Frame = Record<string, unknown>
+
+/** spec 196 3.3: one page of /tag/<a>,<b>, each topic with its newest line */
+const TAGGED_PAGE = 30
+
+/**
+ * The tag list after one topic's tags went from `before` to `after`: each
+ * removed tag counts one topic less (gone at 0), each added one more (a new
+ * tag at 1), most used first, then by slug (the hub's order, spec 196 2.4).
+ */
+export function recountTags(list: readonly TopicTagRow[], before: readonly string[], after: readonly string[]): TopicTagRow[] {
+  const counts = new Map(list.map((t) => [t.slug, t.count]))
+  for (const s of before) if (!after.includes(s)) counts.set(s, (counts.get(s) || 0) - 1)
+  for (const s of after) if (!before.includes(s)) counts.set(s, (counts.get(s) || 0) + 1)
+  return [...counts].filter(([, n]) => n > 0).map(([slug, count]) => ({ slug, count }))
+    .sort((a, b) => (b.count - a.count) || (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0))
+}
+
+/** The frame's tag list, or null when the frame carries none. */
+function frameTags(f: Frame): string[] | null {
+  return Array.isArray(f.tags) ? f.tags.map(String) : null
+}
+
+type SpoolApi = ReturnType<typeof useSpoolApi>
+
+/** The store's state (setup refs). */
+function tagState() {
+  return {
+    tags: ref<TopicTagRow[]>([]),
+    loaded: ref(false),
+    tagsByTask: ref<Record<string, string[]>>({}),
+    activeTags: ref<string[]>([]),
+    topics: ref<TaggedTopic[]>([]),
+    next: ref<string | null>(null),
+  }
+}
+type TagState = ReturnType<typeof tagState>
+
+/** The two reads: the workspace's tags, and one page of the AND list. */
+function tagReads(api: SpoolApi, s: TagState) {
+  async function loadTags() {
+    s.tags.value = await api.listTopicTags()
+    s.loaded.value = true
+  }
+  function noteRows(rows: readonly TaggedTopic[]) {
+    const map = { ...s.tagsByTask.value }
+    for (const r of rows) map[r.task_id] = r.tags ? r.tags.slice() : []
+    s.tagsByTask.value = map
+  }
+  /** The topics carrying every tag of `active`; `before` = the next older page. */
+  async function loadTagged(active: readonly string[], before?: string) {
+    const want = active.slice()
+    s.activeTags.value = want
+    if (!want.length) {
+      s.topics.value = []
+      s.next.value = null
+      return
+    }
+    const page = await api.listTopics({ tags: want, perTopic: 1, limit: TAGGED_PAGE, before })
+    if (s.activeTags.value.join(',') !== want.join(',')) return // a newer filter won
+    noteRows(page.topics)
+    const held = s.topics.value
+    s.topics.value = before ? [...held, ...page.topics.filter((t) => !held.some((o) => o.task_id === t.task_id))] : page.topics
+    s.next.value = page.next
+  }
+  return { loadTags, loadTagged }
+}
+type Reads = ReturnType<typeof tagReads>
+
+/** Live changes: a topic's new tags, a topic gone, and the frames that carry them. */
+function tagSync(s: TagState, reads: Reads) {
+  /** One topic's tags are now `now` (a write's answer or a `topic_tags` frame). */
+  function applyTags(taskId: string, now: string[]) {
+    const prev = s.tagsByTask.value[taskId]
+    s.tagsByTask.value = { ...s.tagsByTask.value, [taskId]: now.slice() }
+    if (prev) s.tags.value = recountTags(s.tags.value, prev, now)
+    else if (s.loaded.value) void reads.loadTags().catch(() => {}) // a failed recount read keeps the old counts; the next frame or reconnect reads again
+    const active = s.activeTags.value
+    if (!active.length) return
+    const held = s.topics.value.some((t) => t.task_id === taskId)
+    if (!hasEveryTag(now, active)) {
+      if (held) s.topics.value = s.topics.value.filter((t) => t.task_id !== taskId)
+    } else if (held) {
+      s.topics.value = s.topics.value.map((t) => (t.task_id === taskId ? { ...t, tags: now.slice() } : t))
+    } else {
+      void reads.loadTagged(active).catch(() => {}) // a failed re-read keeps the held cards; a reconnect reads again
+    }
+  }
+  /** An archived or deleted topic leaves the AND list and the counts. */
+  function dropTopic(taskId: string) {
+    s.topics.value = s.topics.value.filter((t) => t.task_id !== taskId)
+    const prev = s.tagsByTask.value[taskId]
+    if (prev && prev.length) s.tags.value = recountTags(s.tags.value, prev, [])
+    const { [taskId]: _gone, ...rest } = s.tagsByTask.value
+    s.tagsByTask.value = rest
+  }
+  function onFrame(f: Frame) {
+    const id = typeof f.task_id === 'string' ? f.task_id : ''
+    if (!id) return
+    const now = frameTags(f)
+    if (f.type === 'topic_tags' && now) applyTags(id, now)
+    else if ((f.type === 'topic_archived' && f.archived === true) || f.type === 'topic_deleted') dropTopic(id)
+    else if ((f.type === 'topic_archived' || f.type === 'topic_moved') && s.loaded.value) void reads.loadTags().catch(() => {}) // best effort: the old counts stay until the next read
+  }
+  function onReconnected() {
+    if (s.loaded.value) void reads.loadTags().catch(() => {}) // offline again: the next reconnect retries
+    if (s.activeTags.value.length) void reads.loadTagged(s.activeTags.value).catch(() => {}) // offline again: the next reconnect retries
+  }
+  return { applyTags, dropTopic, onFrame, onReconnected }
+}
+
+/**
+ * Spec 196 row T4 (SPL-6898): the workspace's topic tags and the
+ * cross-channel AND list of /tag/<a>,<b>. `tags` is GET /v1/view/topic-tags
+ * (the Topic tags sub-panel, T5a); `topics` the channel topics carrying
+ * EVERY tag of `activeTags` (T5b). Live: a `topic_tags` frame updates the
+ * topic's tags and the counts, keeps or adds its card while it carries every
+ * active tag and drops it the moment one is missing (form 115fd5b2 #4B);
+ * an archived or deleted topic leaves both; a moved topic or a reconnect
+ * reads the list again (a stamped read, 304 when unchanged).
+ */
+export const useTopicTagsStore = defineStore('topic-tags', () => {
+  const api = useSpoolApi()
+  const s = tagState()
+  const reads = tagReads(api, s)
+  const sync = tagSync(s, reads)
+
+  /** POST a tag on a topic (the slug as the hub makes it); 400 bad_tag before the request when it is not one. */
+  async function addTag(taskId: string, raw: string): Promise<TopicTagsChange> {
+    const slug = normalizeTopicTag(raw)
+    if (!slug) throw Object.assign(new Error('bad_tag'), { status: 400, token: 'bad_tag' })
+    const out = await api.addTopicTag(taskId, slug)
+    sync.applyTags(taskId, out.tags)
+    return out
+  }
+  async function removeTag(taskId: string, slug: string): Promise<TopicTagsChange> {
+    const out = await api.removeTopicTag(taskId, slug)
+    sync.applyTags(taskId, out.tags)
+    return out
+  }
+
+  if (import.meta.client) {
+    const live = useLive()
+    live.onTopic(sync.onFrame)
+    live.onReconnected(sync.onReconnected)
+  }
+
+  return { ...s, ...reads, ...sync, addTag, removeTag }
+})

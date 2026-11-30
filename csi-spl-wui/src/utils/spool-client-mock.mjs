@@ -25,8 +25,21 @@ function mockPriorities(state) {
   return { ...(seeded && typeof seeded === 'object' ? seeded : {}), ...(state.priorities || {}) }
 }
 
+/** The tags set in this mock, over the e2e hook `spool.mock.topic-tags`
+    = { <task_id>: [<slug>, ...] } (spec 196 row T4). */
+function mockTopicTags(state) {
+  const seeded = storageGetJson('spool.mock.topic-tags', null)
+  return { ...(seeded && typeof seeded === 'object' ? seeded : {}), ...(state.topicTags || {}) }
+}
+
+/** The topic rows carrying EVERY tag of `tags` (spec 196 2.4: AND, channel topics only). */
+function withEveryTag(topics, tagsOf, tags) {
+  if (!tags.length) return topics
+  return topics.filter((t) => t.channel && tags.every((g) => (tagsOf[t.task_id] || []).includes(g)))
+}
+
 /** view-v1 §4.3 over the mock messages: one row per topic, no server pages. */
-export function mockListTopics(state, { limit = 50, channel, dm, peer } = {}) {
+export function mockListTopics(state, { limit = 50, channel, dm, peer, tags = [] } = {}) {
   let rows = state.messages.slice()
   if (channel) rows = rows.filter((m) => m.channel === channel)
   else if (dm) rows = rows.filter((m) => !m.channel)
@@ -36,8 +49,53 @@ export function mockListTopics(state, { limit = 50, channel, dm, peer } = {}) {
   }
   /* spec 150 B3: each row carries its priority, 3 when nobody set it */
   const prio = mockPriorities(state)
-  const topics = topicsFromMessages(rows).slice(0, limit).map((t) => ({ ...t, priority: prio[t.task_id] || TOPIC_PRIORITY_DEFAULT }))
+  const tagsOf = mockTopicTags(state)
+  const topics = withEveryTag(topicsFromMessages(rows), tagsOf, Array.isArray(tags) ? tags : []).slice(0, limit)
+    .map((t) => ({ ...t, priority: prio[t.task_id] || TOPIC_PRIORITY_DEFAULT, ...(tagsOf[t.task_id]?.length ? { tags: tagsOf[t.task_id].slice().sort() } : {}) }))
   return { topics, next: null }
+}
+
+/** GET /v1/view/topic-tags over the mock: each used tag's channel topics, most used first, then by slug. */
+export function mockListTopicTags(state) {
+  const tagsOf = mockTopicTags(state)
+  const live = new Set(topicsFromMessages(state.messages.filter((m) => m.channel)).map((t) => t.task_id))
+  const counts = new Map()
+  for (const [task, tags] of Object.entries(tagsOf)) {
+    if (!live.has(task)) continue
+    for (const slug of tags) counts.set(slug, (counts.get(slug) || 0) + 1)
+  }
+  const tags = [...counts].map(([slug, count]) => ({ slug, count }))
+  tags.sort((a, b) => (b.count - a.count) || (a.slug < b.slug ? -1 : 1))
+  return { tags }
+}
+
+/* the mock takes the slug the caller normalized (utils/topic-tags.ts); the
+   hub's own rule is store.NormalizeTopicTag. 400 bad_tag on '' or a ',' */
+function mockTagWrite(state, taskId, slug, change) {
+  const s = String(slug ?? '')
+  if (!s || s.includes(',')) throw Object.assign(new Error('spool 400 bad_tag'), { status: 400, token: 'bad_tag' })
+  const opener = state.messages.find((m) => m.task_id === taskId)
+  if (!opener) throw Object.assign(new Error('spool 404 not_found'), { status: 404, token: 'not_found' })
+  if (!opener.channel) throw Object.assign(new Error('spool 409 not_a_topic'), { status: 409, token: 'not_a_topic' })
+  const before = mockTopicTags(state)[taskId] || []
+  const tags = change(before, s).slice().sort()
+  state.topicTags = { ...(state.topicTags || {}), [taskId]: tags }
+  return { task_id: taskId, channel: opener.channel, tags, set_by: state.me.id, set_at: new Date().toISOString() }
+}
+
+/** POST /v1/topics/{task_id}/tags over the mock: 400 too_many_tags past 10, an existing tag a no-op. */
+export function mockAddTopicTag(state, taskId, slug) {
+  const out = mockTagWrite(state, taskId, slug, (tags, s) => {
+    if (tags.includes(s)) return tags
+    if (tags.length >= 10) throw Object.assign(new Error('spool 400 too_many_tags'), { status: 400, token: 'too_many_tags' })
+    return [...tags, s]
+  })
+  return { ...out, added: String(slug) }
+}
+
+/** DELETE /v1/topics/{task_id}/tags/{slug} over the mock. */
+export function mockRemoveTopicTag(state, taskId, slug) {
+  return { ...mockTagWrite(state, taskId, slug, (tags, s) => tags.filter((t) => t !== s)), removed: String(slug) }
 }
 
 /** view-v1 §4.4 over the mock messages, `order: 'desc'` paged by `before`. */

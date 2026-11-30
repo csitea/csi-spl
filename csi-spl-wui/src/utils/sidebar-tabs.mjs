@@ -74,6 +74,8 @@ export function tabForPath(path) {
   /* `/` (the front door) and a topic's own page sit under Channels since
      the Topics tab went (t1 e4bfddb1) */
   if (p === '/' || p === '/t' || p.startsWith('/t/')) return 'channels'
+  /* spec 196 row T4: a topic tag's cross-channel list (/tag/<a>,<b>) sits under Channels */
+  if (p === '/tag' || p.startsWith('/tag/')) return 'channels'
   if (p === '/issues') return ISSUES_TAB
   if (p === '/users') return USERS_TAB
   if (p === '/archive') return ARCHIVE_TAB

@@ -3444,7 +3444,7 @@
     "media_gone": "Этот файл больше недоступен.",
     "file_type": "Файл {ext}",
     "file_download": "Скачать",
-    "file_download_failed": "Не удалось начать загрузку. Попробуйте ещё раз.",
+    "file_download_failed": "Не удалось начать скачивание. Попробуйте ещё раз.",
     "print_video_type": "Видео {ext}",
     "print_audio_type": "Аудио {ext}",
     "print_length": "Длительность: {len}",

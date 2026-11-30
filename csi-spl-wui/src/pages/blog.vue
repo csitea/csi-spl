@@ -79,13 +79,24 @@
           </p>
           <p v-if="post.fallback" class="bpost__pending" data-test="blog-post-pending">{{ t('blog.pending') }}</p>
         </header>
-        <img
+        <!-- HUM-10 csitea 779aef41 (SPL-7028): every picture is a button
+             that opens the viewer (BlogLightbox) at the picture's own size -->
+        <button
           v-if="post.entry.image"
-          class="bpost__cover"
-          :src="`/blog/img/${post.entry.image}`"
-          :alt="post.entry.image_alt || ''"
-          data-test="blog-post-cover"
+          type="button"
+          class="bpost__zoom"
+          aria-haspopup="dialog"
+          data-test="blog-post-cover-open"
+          @click="openPicture(0, $event)"
         >
+          <img
+            class="bpost__cover"
+            :src="`/blog/img/${post.entry.image}`"
+            :alt="post.entry.image_alt || ''"
+            data-test="blog-post-cover"
+          >
+          <span class="sr-only">{{ t('blog.picture_open') }}</span>
+        </button>
         <!-- the one v-html sink: a fragment escaped and allow-listed at build
              time (sync-blog.mjs, markdownToHtml) and refused there and in
              render-wui-firebase-json.sh when it holds a script or handler -->
@@ -95,10 +106,14 @@
         <!-- the gallery (SPL-3787): pictures the frontmatter names, served
              from the site's own blog/img copy (CSP img-src 'self') -->
         <div v-if="post.entry.gallery?.length" class="bpost__gallery" data-test="blog-post-gallery">
-          <figure v-for="g in post.entry.gallery" :key="g.image" class="bpost__figure">
-            <img :src="`/blog/img/${g.image}`" :alt="g.alt" loading="lazy" decoding="async" data-test="blog-post-gallery-img">
+          <figure v-for="(g, i) in post.entry.gallery" :key="g.image" class="bpost__figure">
+            <button type="button" class="bpost__zoom" aria-haspopup="dialog" data-test="blog-post-gallery-open" @click="openPicture(i + (post.entry.image ? 1 : 0), $event)">
+              <img :src="`/blog/img/${g.image}`" :alt="g.alt" loading="lazy" decoding="async" data-test="blog-post-gallery-img">
+              <span class="sr-only">{{ t('blog.picture_open') }}</span>
+            </button>
           </figure>
         </div>
+        <BlogLightbox v-if="lightboxAt !== null" :pictures="pictures" :start="lightboxAt" @close="closePicture" />
         <BlogShareRow test-id-suffix="end" :share-title="shareTitle" :share-page-url="sharePageUrl" :share-summary="shareSummary" :share-text="shareText" :share-long="shareLong" />
         <nav class="bpost__pager" :aria-label="t('blog.more_posts')">
           <NuxtLink v-if="post.newer" :to="blogPath(`/blog/${post.newer.id}`)" rel="prev" data-test="blog-post-newer">&larr; {{ post.newer.title }}</NuxtLink>
@@ -152,12 +167,13 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch, type Component } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch, type Component } from 'vue'
 import { LOCALE_LS_KEY } from '~/composables/useLocaleSwitch'
 import { DOC_READ_TIMEOUT_MS } from '~/utils/fetch-timeouts.mjs'
 import { SITE_IMAGE, SITE_NAME, jsonLd, localeAlternates, localeLinks, localizedPath, seoIndexOn, socialMeta } from '~/utils/public-seo.mjs'
 import BlogShareRow from '~/components/BlogShareRow.vue'
 import { makeTitlesJumpable, titleJumpHandler } from '~/utils/blog-heading-jump.mjs'
+import { postPictures } from '~/utils/blog-pictures.mjs'
 
 /* one record for all three paths (spec 111 3.1): nuxt.config sets its path
    to /blog/:slug(.*)* (blogDocumentsModule); a "..." file name would put
@@ -265,6 +281,24 @@ const typeFilter = ref<(typeof TYPE_CHIPS)[number]>('all')
 /* a post type's label; a type with no key (a new one in the data) shows as is */
 const typeLabel = (type: string) => (te(`blog.type.${type}`) ? t(`blog.type.${type}`) : type)
 const shown = computed(() => (list.value?.items || []).filter((p) => typeFilter.value === 'all' || p.entry.type === typeFilter.value))
+
+/* the picture viewer (SPL-7028): a chunk of its own, fetched on the first
+   click, so the blog's first download does not grow. The cover, then the
+   gallery, in page order; the focus goes back to the picture on close. */
+const BlogLightbox = defineAsyncComponent(() => import('~/components/BlogLightbox.vue'))
+const pictures = computed(() => postPictures(post.value?.entry))
+const lightboxAt = ref<number | null>(null)
+let opener: HTMLElement | null = null
+function openPicture(i: number, e: Event) {
+  opener = e.currentTarget as HTMLElement | null
+  lightboxAt.value = i
+}
+function closePicture() {
+  lightboxAt.value = null
+  const el = opener
+  opener = null
+  nextTick(() => el?.focus())
+}
 
 /* canonical + hreflang on the apex (NUXT_PUBLIC_SITE_URL), never the request host */
 function unprefixed(path: string): string {
@@ -502,7 +536,12 @@ useHead(() => {
 .bpost__crumb a { color: inherit; }
 .bpost__head { display: grid; gap: 8px; }
 .bpost__pending { margin: 0; font-size: 0.85rem; color: var(--color-muted); }
-.bpost__cover { display: block; width: 100%; max-height: 420px; object-fit: cover; border-radius: var(--radius-md); }
+/* SPL-7028 (HUM-10 msgs 9cd971f5 + 258a1259): the cover never crops, whatever
+   its shape: its natural aspect, at most the column wide and 70% of the screen
+   tall, centred. A click opens the viewer at the picture's own size. */
+.bpost__zoom { display: block; width: 100%; padding: 0; border: 0; border-radius: var(--radius-md); background: none; color: inherit; font: inherit; cursor: zoom-in; }
+.bpost__zoom:focus-visible { outline: var(--focus-ring-w) solid var(--focus-ring); outline-offset: var(--focus-offset); }
+.bpost__cover { display: block; width: auto; max-width: 100%; height: auto; max-height: 70vh; margin: 0 auto; object-fit: contain; border-radius: var(--radius-md); }
 .bpost__body { line-height: 1.6; overflow-wrap: anywhere; }
 .bpost__body :deep(img) { max-width: 100%; }
 .bpost__gallery { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: 0.75rem; margin: 1.5rem 0; }

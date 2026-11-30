@@ -3806,7 +3806,11 @@
       "digest": "apžvalga",
       "news": "naujienos",
       "event": "renginys"
-    }
+    },
+    "picture_open": "Atidaryti paveikslėlį tikruoju dydžiu",
+    "picture_prev": "Ankstesnis paveikslėlis",
+    "picture_next": "Kitas paveikslėlis",
+    "picture_actual": "Tikrasis dydis"
   },
   "footer": {
     "powered_by": "Naudojama {link}"

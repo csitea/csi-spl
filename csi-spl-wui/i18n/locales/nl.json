@@ -3806,7 +3806,11 @@
       "digest": "overzicht",
       "news": "nieuws",
       "event": "evenement"
-    }
+    },
+    "picture_open": "Open de afbeelding op ware grootte",
+    "picture_prev": "Vorige afbeelding",
+    "picture_next": "Volgende afbeelding",
+    "picture_actual": "Ware grootte"
   },
   "footer": {
     "powered_by": "Mogelijk gemaakt door {link}"

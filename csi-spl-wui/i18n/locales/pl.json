@@ -3806,7 +3806,11 @@
       "digest": "przegląd",
       "news": "aktualności",
       "event": "wydarzenie"
-    }
+    },
+    "picture_open": "Otwórz obraz w rzeczywistym rozmiarze",
+    "picture_prev": "Poprzedni obraz",
+    "picture_next": "Następny obraz",
+    "picture_actual": "Rzeczywisty rozmiar"
   },
   "footer": {
     "powered_by": "Obsługiwane przez {link}"

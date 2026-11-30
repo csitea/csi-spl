@@ -3806,7 +3806,11 @@
       "digest": "kokkuvõte",
       "news": "uudised",
       "event": "sündmus"
-    }
+    },
+    "picture_open": "Ava pilt tegelikus suuruses",
+    "picture_prev": "Eelmine pilt",
+    "picture_next": "Järgmine pilt",
+    "picture_actual": "Tegelik suurus"
   },
   "footer": {
     "powered_by": "Teostus: {link}"

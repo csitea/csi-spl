@@ -3806,7 +3806,11 @@
       "digest": "prehľad",
       "news": "novinky",
       "event": "udalosť"
-    }
+    },
+    "picture_open": "Otvoriť obrázok v skutočnej veľkosti",
+    "picture_prev": "Predchádzajúci obrázok",
+    "picture_next": "Ďalší obrázok",
+    "picture_actual": "Skutočná veľkosť"
   },
   "footer": {
     "powered_by": "Poháňa {link}"

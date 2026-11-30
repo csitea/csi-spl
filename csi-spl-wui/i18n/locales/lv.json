@@ -3806,7 +3806,11 @@
       "digest": "apkopojums",
       "news": "jaunumi",
       "event": "notikums"
-    }
+    },
+    "picture_open": "Atvērt attēlu tā īstajā izmērā",
+    "picture_prev": "Iepriekšējais attēls",
+    "picture_next": "Nākamais attēls",
+    "picture_actual": "Faktiskais izmērs"
   },
   "footer": {
     "powered_by": "Darbina {link}"

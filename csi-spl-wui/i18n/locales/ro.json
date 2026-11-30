@@ -3806,7 +3806,11 @@
       "digest": "rezumat",
       "news": "știri",
       "event": "eveniment"
-    }
+    },
+    "picture_open": "Deschide imaginea la dimensiunea ei reală",
+    "picture_prev": "Imaginea anterioară",
+    "picture_next": "Imaginea următoare",
+    "picture_actual": "Dimensiune reală"
   },
   "footer": {
     "powered_by": "Realizat cu {link}"

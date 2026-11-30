@@ -1,5 +1,7 @@
 # Perf round 22 (p22) - first-load bytes - plan (0 rows, v0.1, closed)
 
+> Generated from qto doc `c335e225-bb61-4b6a-b995-f3a9041b877a`; edit it there. Workspace `system`. This file is its export: `cd csi-spl-orc && ./run -a do_spl_doctree_export_md` rewrites it.
+
 Epic: SPL-2402  
 Spec: csi-spl-doc/specs/027-spool-performance  
 Class: refactor  
@@ -55,6 +57,7 @@ and dev serves it (`build 5.1.2 sha 871194f1`). Raw commands and outputs:
 
 <a id="p22-how-to-read"></a>
 
+<a id="ws-doc-f2d83707-586d-47e0-96cc-599f28fd9780"></a>
 ## 1. How to read this
 
 - A row is one logical change made by one lane, subject
@@ -75,6 +78,7 @@ and dev serves it (`build 5.1.2 sha 871194f1`). Raw commands and outputs:
 
 <a id="p22-inputs"></a>
 
+<a id="ws-doc-0ce83ce0-d9fb-4b9a-94ad-891b3fa59879"></a>
 ## 2. Where the candidates come from
 
 | input | finding | here |
@@ -93,6 +97,7 @@ and dev serves it (`build 5.1.2 sha 871194f1`). Raw commands and outputs:
 
 <a id="p22-rows"></a>
 
+<a id="ws-doc-f81132c8-a908-4239-8382-8983dec3af57"></a>
 ## 3. The rows: none; the candidate that was built and dropped
 
 | # | candidate | practice | baseline (command, number, n) | measured | verdict |
@@ -103,6 +108,7 @@ No file is edited by this round. R1 (disjoint files) holds trivially.
 
 <a id="p22-r3"></a>
 
+<a id="ws-doc-5ca2f782-6f3e-4d99-abca-d83cc2ac39e5"></a>
 ### 3.1 Lanes read (R3), for the record
 
 A 0-row round spawns nothing, but the reading is kept for the variant of
@@ -135,6 +141,7 @@ section 6 and for the next planner. Read on 2026-11-30, each with its time:
 
 <a id="p22-panel"></a>
 
+<a id="ws-doc-634a2856-6bcc-4973-8650-5b8bb0b7d0a4"></a>
 ## 5. Panel and reviewers (R7)
 
 - **Plan panel (rulebook 3.2)**: editor c-547 (claude), and one grok seat
@@ -149,6 +156,7 @@ section 6 and for the next planner. Read on 2026-11-30, each with its time:
 
 <a id="p22-left-out"></a>
 
+<a id="ws-doc-90677bf7-e473-4a20-a9da-45af2fa03732"></a>
 ## 6. Left out, measured or not measurable here
 
 | candidate | why not a row | measurement |
@@ -170,6 +178,7 @@ section 6 and for the next planner. Read on 2026-11-30, each with its time:
 
 <a id="p22-counts"></a>
 
+<a id="ws-doc-eab1a84c-717e-4cd8-ace1-42681a7b0448"></a>
 ## 7. Counts
 
 - Rows: 0 (rulebook 5.1: aim at 2, at most 3). Candidates measured and
@@ -179,6 +188,7 @@ section 6 and for the next planner. Read on 2026-11-30, each with its time:
 
 <a id="p22-changes"></a>
 
+<a id="ws-doc-bdab9c65-ffad-4600-9b7c-a21bccac8c77"></a>
 ## 8. Changes
 
 Qto (rulebook 4.5): this file is imported once into the `system` workspace with
@@ -198,6 +208,7 @@ signs and the plan lands on `master`, not from the review branch, as in rounds
 
 <a id="p22-consensus"></a>
 
+<a id="ws-doc-95d093d8-4a01-4f06-b184-a5a81a8fd933"></a>
 ## 9. Consensus
 
 | seat | vendor | plan sha | verdict |

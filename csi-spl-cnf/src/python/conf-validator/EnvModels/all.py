@@ -1,7 +1,7 @@
 # csi-spl ::: all.env.yaml, the settings shared by every env (deep-merged
 # UNDER <env>.env.yaml by do_spl_merged_cnf). It holds THE domain and the hub
 # env-var names; everything env-specific is in <env>.env.yaml.
-from typing import Any, Literal, Optional
+from typing import Any, List, Literal, Optional
 from pydantic import BaseModel, conint, constr, root_validator
 from pydantic_yaml import YamlModel
 
@@ -33,6 +33,29 @@ class I18n(BaseModel):
         return values
 
 
+class RefactorWorkdayHold(BaseModel):
+    """spec 166 row B9 (owner HUM-10, t1 e4b7878a msgs 2a349537 and
+    7f37902a): on days (ISO, 1 = Monday .. 7 = Sunday) from start:00 up to
+    end:00 in env.rhythm.timezone the placer places no Class: refactor row
+    and pauses the live refactor lanes (do_spl_refactor_hold). On by
+    default: Monday to Friday, 08 to 20."""
+
+    enabled: bool = True
+    start: conint(ge=0, le=23) = 8
+    end: conint(ge=0, le=23) = 20
+    days: List[conint(ge=1, le=7)] = [1, 2, 3, 4, 5]
+
+    @root_validator(skip_on_failure=True)
+    def start_before_end(cls, values):
+        if values["start"] >= values["end"]:
+            raise ValueError(
+                f"refactor_workday_hold start {values['start']} must be before end {values['end']}"
+            )
+        if not values["days"]:
+            raise ValueError("refactor_workday_hold days must name at least one day")
+        return values
+
+
 class Rhythm(BaseModel):
     """spec 166 row B1: day and night for do_spl_rhythm_phase (night is
     night_start:00 up to night_end:00 in timezone), and the zombie sweep's
@@ -48,6 +71,7 @@ class Rhythm(BaseModel):
     reflection_discussion: Optional[
         constr(regex=r"^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
     ] = None
+    refactor_workday_hold: RefactorWorkdayHold = RefactorWorkdayHold()
 
 
 class Env(YamlModel):

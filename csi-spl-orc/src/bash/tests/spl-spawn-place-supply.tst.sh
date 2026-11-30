@@ -27,6 +27,9 @@
 #   8. cnf env.rhythm.night_start 21: 17:30Z is no lead (19:30Z is 20:30
 #      CET, day): the window is do_spl_rhythm_phase's
 # Red control: SPAWN_PLACE_FUNC=<origin/master's spl-spawn-place.func.sh>.
+# The refactor workday hold (spec 166 row B9) is pinned open here
+# (SPL_RHOLD_STATE=open): these are weekday daytime cases of the lead and the
+# hourly blocker outside the hold; the hold itself: spl-refactor-hold.tst.sh.
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -61,7 +64,7 @@ tick() {
   local now="$1"; shift
   : >"$T/send.log"; [[ "${KEEP:-0}" == 1 ]] || rm -f "$T/asks"/.share.*
   env SPOOL_ROOT="$T/spool" SPOOL_ASKS_DIR="$T/asks" PROJ_PATH="$PROJ_ROOT" APP_PATH="$T" SPAWN_SHARE_DISPATCH=c-002@sat \
-    RHYTHM_NOW="$now" SHARE="$T/share.json" SEND_LOG="$T/send.log" PLACE_FUNC="$PLACE_FUNC" "$@" bash -c '
+    SPL_RHOLD_STATE=open RHYTHM_NOW="$now" SHARE="$T/share.json" SEND_LOG="$T/send.log" PLACE_FUNC="$PLACE_FUNC" "$@" bash -c '
     do_log() { printf "%s\n" "$*"; }
     source "$1/src/bash/features/spawn-agents/lib/spool-asks.inc.sh"
     source "$1/src/bash/run/spl-spawn-share.func.sh"

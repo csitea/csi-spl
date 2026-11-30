@@ -60,6 +60,32 @@ class RhythmTest(unittest.TestCase):
                 AllEnv.parse_obj(_all_env(reflection_discussion=bad))
             self.assertIn("reflection_discussion", str(cm.exception))
 
+    def test_all_env_yaml_carries_the_refactor_workday_hold(self):
+        # spec 166 row B9: on by default, Monday to Friday, 08 to 20
+        h = AllEnv.parse_raw(ALL_ENV.read_text()).env.rhythm.refactor_workday_hold
+        self.assertEqual(
+            (h.enabled, h.start, h.end, h.days), (True, 8, 20, [1, 2, 3, 4, 5])
+        )
+
+    def test_absent_refactor_workday_hold_is_on(self):
+        h = AllEnv.parse_obj(_all_env()).env.rhythm.refactor_workday_hold
+        self.assertEqual(
+            (h.enabled, h.start, h.end, h.days), (True, 8, 20, [1, 2, 3, 4, 5])
+        )
+
+    def test_refactor_workday_hold_bad_values_are_refused(self):
+        for bad in (
+            {"start": 20, "end": 8},
+            {"start": 8, "end": 8},
+            {"end": 24},
+            {"days": [0]},
+            {"days": [8]},
+            {"days": []},
+        ):
+            with self.assertRaises(ValidationError, msg=str(bad)) as cm:
+                AllEnv.parse_obj(_all_env(refactor_workday_hold=bad))
+            self.assertIn("refactor_workday_hold", str(cm.exception))
+
     def test_absent_rhythm_is_the_spec_window(self):
         doc = _all_env()
         del doc["env"]["rhythm"]

@@ -57,9 +57,16 @@ with the spec 135 section 7.1 card, the owner's words below it:
     - docs: none yet
 
 The key is unknown until the create, so a second `update` writes it into the
-card. Then the filing desk posts `Tracked as **SPL-n**: <title> (lane <id>).`
-in the topic (`do_spl_desk_reply DESK_TASK=<topic>`); `LANE_ISSUE_POST=0`
-skips the post. A failed card update or post warns and the issue stands. An
+card. Then the filing desk posts the key in the topic
+(`do_spl_desk_reply DESK_TASK=<topic>`), in the state of how-to-post.md rule
+15 (SPL-6912):
+
+- a placement (1.1), whose lane is already building:
+  `**In progress** (lane <id>, since <HH:MM>Z): tracked as **SPL-n**: <title>.`
+- a discussion's first answer (0), where nothing is built yet:
+  `**Planned, not built yet.** Tracked as **SPL-n**: <title> (lane <id>).`
+
+`LANE_ISSUE_POST=0` skips the post. A failed card update or post warns and the issue stands. An
 issue that is linked, not filed, is not rewritten (no migration). The lane
 keeps its card current with
 `do_spl_issue_update ISSUE_DESCRIPTION_FILE=<file>`.

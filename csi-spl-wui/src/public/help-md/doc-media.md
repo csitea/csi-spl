@@ -1,0 +1,91 @@
+# Pictures, video, audio and files in a Qto doc
+
+A Qto doc (**Docs (Qto)**, `/workspace/docs`) can hold pictures, video,
+audio and any other file next to its text. The files are kept in your
+workspace's own private storage, and only people who can read the doc can
+open them.
+
+## Insert a file
+
+Click into a paragraph of the doc, then use one of these:
+
+- **Insert picture**, the control beside the paragraph in focus. It opens
+  the file picker for any file, not only pictures.
+- **Paste** a file you copied.
+- **Drag and drop** a file onto the paragraph.
+
+The file is uploaded and a line like `![caption](/v1/workspace/doctree/...)`
+is written where the cursor was. That line is the file in the doc: delete it
+and the file is no longer shown. Write a caption between the brackets.
+
+A section's **Add image** takes a picture only (PNG, JPEG, GIF or WebP).
+
+## What you can insert, and how big
+
+| kind | types | at most |
+|---|---|---|
+| picture | PNG, JPEG, GIF, WebP | 5 MB |
+| video | MP4, WebM | under 32 MB |
+| audio | MP3, M4A, OGG, WAV | under 32 MB |
+| any other file | for example a PDF or a spreadsheet | under 32 MB |
+
+- Every file counts against your workspace's 10 GiB file quota.
+- A video, audio or other file of exactly 32 MB is refused: the server in
+  front of the hub takes no request that large.
+- Programs and scripts (such as `.exe`, `.js` or `.sh`) are refused, and so
+  is a file whose contents are not the type it says it is. The editor checks
+  this before the file is sent and says why it refused it.
+- SVG and HTML files are never shown as pictures; they are stored as plain
+  files.
+
+## Who can open the files
+
+Whoever can read the doc can open its files; nobody else can. The check is
+the doc's own, made again every time a file is opened, so sharing, unsharing
+or locking the doc to one person changes who can open its files.
+
+Video and audio play through a **5-minute link** that the app asks for
+after that check:
+
+- While a player is open, the app renews the link before it runs out and
+  keeps your place and the paused state.
+- While it is valid, the link works for anyone who has it, signed in or not.
+  Do not copy a player's link into a message; share the doc instead. The doc
+  itself never stores the link, only the line above.
+- Someone who loses access gets no new link. A link they already had stops
+  within 5 minutes.
+- When the file or your access is gone, the player shows **This file is no
+  longer available.**
+
+Pictures inserted from a paragraph or with **Add image** are read through
+the hub with your session, after the same doc check.
+
+## When a file is deleted
+
+Removing its line, deleting the section or deleting the doc does not delete
+the file at once:
+
+- A video, audio or other file that no section of its doc names is deleted
+  7 days after its line went. Putting the line back within those 7 days
+  keeps it.
+- A picture that no section names is deleted once it was uploaded more than
+  7 days ago, so an older picture can go soon after its line is removed.
+- Every file of a deleted doc is deleted 7 days after the doc.
+- A doc locked to one person keeps its files.
+
+## Print and Markdown export
+
+- **Print document** prints the doc's pictures inline, each with its
+  "Figure N:" caption.
+- Planned, not built yet (spec 190 row W3): a video or audio file prints as
+  a card with its caption, type and length. Until then its line prints as
+  text.
+- **Export to Markdown** keeps each file's line as written, so the export
+  holds the hub path, never a 5-minute link.
+
+## Not built yet
+
+- A download card for a file that is not a picture, video or audio file
+  (spec 190 row W4). Until then such a file's line shows as text in the doc.
+
+The design and its build state: `csi-spl-doc/specs/190-qto-doc-media/spec.md`.

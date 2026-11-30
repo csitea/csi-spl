@@ -16,7 +16,8 @@
 #      row has its .place.wait line, ONE "hold reason=refactor workday hold
 #      (08-20 Mon-Fri Europe/Berlin)" log line; 19:59 held; 20:00 placed
 #      and its wait line gone; Sat 12:00 placed; summer 08:00 CEST held;
-#      cnf enabled: false -> placed; cnf days [6] -> Tue held no more
+#      cnf enabled: false -> placed; cnf days [6] -> Tue held no more;
+#      REFACTOR_HOLD_FORCE (the seam other placer tests pin open) wins
 #   3. running lanes: Tue 08:00 -> ONE pause note to the refactor lane only,
 #      recorded; a second tick sends none; 20:00 -> ONE resume note, the
 #      record gone; a resume note not delivered is tried 3 times in all
@@ -107,6 +108,9 @@ got="$(line 2026-12-01T07:00Z RHYTHM_CNF="$T/sat.yaml")"
 got="$(line 2026-12-05T11:00Z RHYTHM_CNF="$T/sat.yaml")"
 [[ "$got" == "b1 f1" ]] && grep -q "hold reason=refactor workday hold (08-20 Sat Europe/Berlin)" "$T/asks/log" &&
   pass "2 cnf days [6] -> Sat 12:00 held, the label names Sat" || fail "2 days [6] Sat: line '$got', log $(cat "$T/asks/log")"
+got="$(line 2026-12-01T07:00Z REFACTOR_HOLD_FORCE=open)"; g2="$(line 2026-12-05T11:00Z REFACTOR_HOLD_FORCE=held)"
+[[ "$got" == "r1 b1 f1" && "$g2" == "b1 f1" ]] && pass "2 test seam REFACTOR_HOLD_FORCE: open at Tue 08:00 places, held at Sat 12:00 holds" ||
+  fail "2 REFACTOR_HOLD_FORCE: open '$got', held '$g2'"
 printf 'env:\n  rhythm:\n    refactor_workday_hold:\n      start: 20\n      end: 8\n' >"$T/bad.yaml"
 got="$(line 2026-12-01T07:00Z RHYTHM_CNF="$T/bad.yaml")"
 [[ "$got" == "r1 b1 f1" ]] && grep -q "WARN the refactor workday hold could not be read" "$T/asks/log" &&
@@ -136,7 +140,7 @@ else fail "3 resume: sends $(cat "$T/send.log") | out $(cat "$T/out")"; fi
 run 2026-12-01T19:01Z 'spl_refactor_hold_lanes c-001@sat' >"$T/out"
 [[ ! -s "$T/send.log" ]] && pass "3 after the resume: nothing more" || fail "3 after resume: $(cat "$T/send.log")"
 printf 'c-100@sat\t1\t0\n' >"$T/asks/.refactor-hold.paused"; : >"$T/send.log"
-for i in 1 2 3; do run 2026-12-01T19:00Z 'spl_refactor_hold_lanes c-001@sat' SEND_FAIL=1 >"$T/out"; done
+for _ in 1 2 3; do run 2026-12-01T19:00Z 'spl_refactor_hold_lanes c-001@sat' SEND_FAIL=1 >"$T/out"; done
 [[ "$(wc -l <"$T/send.log")" == 3 && ! -e "$T/asks/.refactor-hold.paused" ]] && grep -q "not delivered 3 times" "$T/out" &&
   pass "3 a resume note not delivered: tried 3 times, then dropped with one WARN" || fail "3 retries: $(wc -l <"$T/send.log") sends, out $(cat "$T/out")"
 

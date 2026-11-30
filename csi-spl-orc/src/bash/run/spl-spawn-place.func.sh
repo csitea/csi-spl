@@ -319,7 +319,7 @@ do_spl_spawn_place() {
 # 1-8. One tick under the lock, as the holder HOLDER.
 spl_spawn_place_tick() {  # HOLDER
   local holder="$1" rows head why
-  SPL_RHOLD_STATE=""; spl_refactor_hold_state
+  spl_refactor_hold_state
   spl_spawn_group_feed "$holder"
   rows="$(spl_spawn_q_rows)" || { do_log "WARN the hub did not answer: nothing placed this tick"; return 0; }
   if spl_spawn_place_stalled "$holder" "$rows"; then

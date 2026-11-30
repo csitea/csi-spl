@@ -20,9 +20,10 @@
 # @example ./run -a do_spl_refactor_hold
 # @example RHYTHM_NOW=2026-12-01T07:00Z ./run -a do_spl_refactor_hold
 #------------------------------------------------------------------------------
-# Test seams: SPL_RHOLD_STATE (held|open) preset skips the read
-# (spl_refactor_hold_held); REFACTOR_HOLD_SCAN_MIN (minutes between two live
-# lane scans while held, default 5).
+# Test seams: REFACTOR_HOLD_FORCE (held|open) sets the placer's verdict, so a
+# test that runs the placer at the wall clock does not depend on the hour;
+# REFACTOR_HOLD_SCAN_MIN (minutes between two live lane scans while held,
+# default 5).
 declare -F spl_rhythm_conf >/dev/null ||
   source "$(dirname "${BASH_SOURCE[0]}")/spl-rhythm-phase.func.sh"
 
@@ -87,6 +88,9 @@ spl_refactor_hold_in() {  # NOW
 spl_refactor_hold_state() {
   local rc=0
   SPL_RHOLD_STATE=open
+  case "${REFACTOR_HOLD_FORCE:-}" in
+    held | open) spl_refactor_hold_conf >&2 || true; SPL_RHOLD_STATE="$REFACTOR_HOLD_FORCE"; return 0 ;;
+  esac
   spl_refactor_hold_conf >&2 || { do_log "WARN the refactor workday hold could not be read: refactor rows are placed as before this tick" >&2; return 0; }
   spl_refactor_hold_in "${RHYTHM_NOW:-now}" >&2 || rc=$?
   ((rc == 0)) && SPL_RHOLD_STATE=held

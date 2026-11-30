@@ -49,6 +49,7 @@ spl_rhythm_conf() {
   if [[ -n "${RHYTHM_CNF:-}" || -e "$cnf" ]]; then
     [[ -f "$cnf" && -r "$cnf" ]] || { do_log "FATAL rhythm cnf '$cnf' is absent or unreadable"; return 1; }
     command -v yq >/dev/null 2>&1 || { do_log "FATAL no yq on PATH to read the rhythm cnf '$cnf'"; return 1; }
+    # shellcheck disable=SC2034 # read by spl_refactor_hold_conf (spl-refactor-hold.func.sh)
     SPL_RHYTHM_CNF="$cnf"
     v="$(yq -r '.env.rhythm.timezone // ""' "$cnf" 2>/dev/null)"; [[ -n "$v" ]] && SPL_RHYTHM_TZ="$v"
     v="$(yq -r '.env.rhythm.night_start // ""' "$cnf" 2>/dev/null)"; [[ -n "$v" ]] && SPL_RHYTHM_START="$v"

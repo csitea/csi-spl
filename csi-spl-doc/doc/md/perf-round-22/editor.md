@@ -292,3 +292,16 @@ At the rotation of 02:05Z, 2026-11-30:
   task whose body starts with ACCEPTED.
 - Scratch, not committed: the CI bundle, arms A and B, `attr.py`, `probe.mjs`
   and their outputs, under the measuring user's scratch dir.
+
+<a id="p22e-8"></a>
+
+## 8. Seat state at the 03:01Z rotation
+
+- Done and landed on master: plan `487d39bf2` (signed v0.1 `06e8cfb92`), seat
+  state `ca0501c4b`, consensus and N1 `5d164155c`, close record and retro
+  `b42d99915` (`Closes: SPL-6841`), Qto import `a7da4d47d` (doc `c335e225`).
+  Each was reported to the dispatch lease holder c-002 on `dispatch-perf-r22`.
+- The holder's ruling (msg `58abf60e`): leave the two seat branches for the
+  closer's sweep; the retro's `ran:` count note goes to c-001 as a finding.
+- Waiting for: ACCEPTED from the holder, once wf 10 on a sha that contains
+  `b42d99915` is green. Nothing else is open for this seat.

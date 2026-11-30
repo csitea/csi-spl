@@ -15,7 +15,10 @@
 # @description                in-flight (CI deploys dev and prd on the same push)
 # @description   cnf hub.image.tag - prd's tag must not be newer than dev's
 # @description Verdicts: equal, dev-leads, prd-leads, both-behind (both envs
-# @description pending against the tree), in-flight, unknown (cannot tell). Prints a table
+# @description pending against the tree), in-flight, unknown (cannot tell),
+# @description stale-tree (SPL-6862: a tf row planned on a tree behind
+# @description origin/master whose step inputs changed since: an in-flight
+# @description apply, a WARN line, not a lead). Prints a table
 # @description and exits 1 when any row is prd-leads, 2 when none is but a row
 # @description is unknown, else 0. Plans only (-lock=false): nothing applied, no
 # @description GCP mutation. The daily cron: do_check_env_order_install_cron.
@@ -23,6 +26,8 @@
 # @param ENV_ORDER_STEPS (optional) - comma list of steps, default every step dir
 # @param ENV_ORDER_PLAN_CMD (optional) - a command run instead of the tf-runner
 # @param   plan (tests); called with ENV STEP, prints a TF_PLAN line, exits 0/2/1
+# @param ENV_ORDER_TIP_REF (optional) - default origin/master: the tip a tf row's
+# @param   planned tree is compared with (stale-tree)
 # @param ENV_ORDER_PRD_HUB_URL / ENV_ORDER_PRD_WUI_URL (optional) - prd probe URLs (tests)
 # @param LAG_HUB_URL / LAG_WUI_URL (optional) - dev probe URLs, as do_check_deploy_lag
 # @param ENV_ORDER_GRACE_MINUTES (optional) - default 45: prd's commit is in-flight
@@ -47,14 +52,16 @@ _env_order_row() { ENV_ORDER_ROWS+=("$1|$2|$3|$4|$5|${6:-}"); }
 
 # _env_order_report: the table, then the exit: 1 prd leads, 2 unknown, 0 fine
 _env_order_report() {
-  local r k i d p v n lead=0 unknown=0
+  local r k i d p v n lead=0 unknown=0 stale=0
   printf '%-4s %-34s %-10s %-10s %-12s %s\n' kind item dev prd verdict note
   for r in "${ENV_ORDER_ROWS[@]}"; do
     IFS='|' read -r k i d p v n <<<"$r"
     printf '%-4s %-34s %-10s %-10s %-12s %s\n' "$k" "$i" "$d" "$p" "$v" "$n"
     [[ "$v" == prd-leads ]] && lead=$((lead + 1))
     [[ "$v" == unknown ]] && unknown=$((unknown + 1))
+    [[ "$v" == stale-tree ]] && stale=$((stale + 1))
   done
+  ((stale)) && echo "ENV_ORDER WARN: $stale tf row(s) stale-tree: planned on a tree behind ${ENV_ORDER_TIP_REF:-origin/master} whose step inputs changed since (see each row's shas); re-run once the main checkout is there"
   if ((lead)); then
     echo "ENV_ORDER FAIL: prd leads dev in $lead row(s): apply/deploy them on dev first (dev always equals or leads prd)"
     return 1
@@ -76,12 +83,32 @@ _env_order_tf_rows() {
     _env_order_row tf '*' - - unknown "the tf-runner $(_env_order_runner) is not running (make do-setup-app-inf)"
     return 0
   fi
-  local s dv pv dsha
+  local s dv pv dsha v tip note
   for s in "${steps[@]}"; do
     dv="$(_env_order_plan dev "$s")"; pv="$(_env_order_plan prd "$s")"
     dsha="${dv#* }"; dv="${dv%% *}"; pv="${pv%% *}"
-    _env_order_row tf "$s" "$dv" "$pv" "$(_env_order_tf_verdict "$dv" "$pv")" "tree=${dsha:0:8}"
+    v="$(_env_order_tf_verdict "$dv" "$pv")"; note="tree=${dsha:0:8}"
+    if [[ "$v" != equal && "$v" != unknown ]] && tip="$(_env_order_stale_tree "$s" "$dsha")"; then
+      note="$v on tree=${dsha:0:8}; $s inputs changed up to ${ENV_ORDER_TIP_REF:-origin/master}=${tip:0:8}"
+      v="stale-tree"
+    fi
+    _env_order_row tf "$s" "$dv" "$pv" "$v" "$note"
   done
+}
+
+# _env_order_stale_tree <step> <tree sha>: prints the tip sha and returns 0 when
+# the planned tree is not the tip and the step's inputs (its terraform dir, its
+# dev and prd tfvars) differ between them: the plan read a tree an apply has
+# already moved past (SPL-6862). Anything it cannot resolve returns 1.
+_env_order_stale_tree() {
+  local step="$1" tree="$2" tip app="$SPL_ORG_APP"
+  [[ "$tree" =~ ^[0-9a-f]{7,40}$ ]] || return 1
+  tip="$(git -C "$APP_PATH" rev-parse -q --verify "${ENV_ORDER_TIP_REF:-origin/master}^{commit}" 2>/dev/null)" || return 1
+  tree="$(git -C "$APP_PATH" rev-parse -q --verify "$tree^{commit}" 2>/dev/null)" || return 1
+  [[ "$tree" != "$tip" ]] || return 1
+  git -C "$APP_PATH" diff --quiet "$tree" "$tip" -- "$app-iac/src/terraform/$step" \
+    "$app-cnf/$app/dev/tf/$step.*" "$app-cnf/$app/prd/tf/$step.*" && return 1
+  echo "$tip"
 }
 
 # _env_order_tf_verdict <dev> <prd>: each is clean, pending or error

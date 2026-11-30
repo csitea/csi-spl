@@ -11,6 +11,10 @@
 #      CONTROL: dev serves the later commit          -> dev-leads, rc 0
 #   4. cnf: prd's hub.image.tag newer than dev's     -> prd-leads, rc 1
 #   5. a plan error, or no tf-runner                 -> unknown, rc 2
+#   5b. tf planned on a tree behind origin/master whose step inputs changed
+#       since (an in-flight apply)                    -> stale-tree + WARN, rc 0
+#      CONTROL: behind, step inputs unchanged         -> prd-leads, rc 1
+#      CONTROL: tree = origin/master                  -> prd-leads, rc 1
 #   6. the action plans only: no apply, no gcloud, no provision
 #   7. the daily tick script: prd leads -> one note (DRY_RUN=0 only); fine
 #      or unknown -> no note; it exits the action's code
@@ -47,7 +51,7 @@ cat >"$T/plan" <<'EOF'
 #!/bin/sh
 rc=$STUB_DEV_RC; [ "$ENV" = prd ] && rc=$STUB_PRD_RC
 case $rc in 0) w=clean ;; 2) w=pending ;; *) w=error ;; esac
-echo "TF_PLAN $ENV $STEP $w sha=0123456789abcdef0123456789abcdef01234567"; exit "$rc"
+echo "TF_PLAN $ENV $STEP $w sha=${STUB_SHA:-0123456789abcdef0123456789abcdef01234567}"; exit "$rc"
 EOF
 chmod +x "$T/plan"
 
@@ -89,6 +93,29 @@ check "hub: dev behind by no hub input -> equal" 0 '^hub +served .* equal +no hu
 yq -i '.env.hub.image.tag = "9999.0.0"' "$REPO/csi-spl-cnf/csi-spl/prd.env.yaml"
 check "cnf: prd's hub image tag newer than dev's" 1 '^cnf +hub.image.tag .* 9999.0.0 +prd-leads'
 git -C "$REPO" checkout -q -- csi-spl-cnf/csi-spl/prd.env.yaml
+
+# --- 5b. stale tree (SPL-6862): S0 declares the step, S1 changes its tfvars
+# (the apply's cnf), S2 changes another file; origin/master = S2
+commitr() { git -C "$REPO" add -A; git -C "$REPO" -c user.name=t -c user.email=t@example.com commit -qm "$1"; git -C "$REPO" rev-parse HEAD; }
+mkdir -p "$REPO/csi-spl-iac/src/terraform/030-x" "$REPO/csi-spl-cnf/csi-spl/dev/tf"
+echo 'workspaces = ["a", "ws-hidden-20"]' >"$REPO/csi-spl-cnf/csi-spl/dev/tf/030-x.vars.tfvars"
+echo 'resource "x" "y" {}' >"$REPO/csi-spl-iac/src/terraform/030-x/main.tf"
+S0=$(commitr "step 030-x")
+echo 'workspaces = ["a"]' >"$REPO/csi-spl-cnf/csi-spl/dev/tf/030-x.vars.tfvars"
+S1=$(commitr "030-x drops a workspace")
+echo c >>"$REPO/csi-spl-api/src/go/a.go"
+S2=$(commitr "no 030-x input")
+git -C "$REPO" update-ref refs/remotes/origin/master "$S2"
+check "tf: stale tree, step inputs changed since -> stale-tree, not a FAIL" 0 \
+  "^tf +030-x +pending +clean +stale-tree +prd-leads on tree=${S0:0:8}; 030-x inputs changed up to origin/master=${S2:0:8}" STUB_DEV_RC=2 STUB_SHA="$S0"
+grep -q '^ENV_ORDER WARN: 1 tf row(s) stale-tree' <<<"$out" && ! grep -q 'ENV_ORDER FAIL' <<<"$out" \
+  && pass "5b. a stale-tree row is a WARN line, no FAIL line" || fail "5b. WARN: $out"
+check "CONTROL tf: stale tree, step inputs unchanged -> prd-leads" 1 '^tf +030-x +pending +clean +prd-leads' STUB_DEV_RC=2 STUB_SHA="$S1"
+check "CONTROL tf: tree = origin/master -> prd-leads" 1 "^tf +030-x +pending +clean +prd-leads +tree=${S2:0:8}" STUB_DEV_RC=2 STUB_SHA="$S2"
+check "tf: tree = origin/master, both clean -> equal" 0 '^tf +030-x +clean +clean +equal' STUB_SHA="$S2"
+check "tf: stale tree, a prd-only change -> stale-tree (any non-equal verdict)" 0 '^tf +030-x +clean +pending +stale-tree +dev-leads' STUB_PRD_RC=2 STUB_SHA="$S0"
+check "tf: stale tree but a plan error -> unknown stays" 2 '^tf +030-x +error +clean +unknown' STUB_DEV_RC=1 STUB_SHA="$S0"
+check "tf: no tip ref -> prd-leads, never a guess" 1 '^tf +030-x +pending +clean +prd-leads' STUB_DEV_RC=2 STUB_SHA="$S0" ENV_ORDER_TIP_REF=refs/no/such
 
 check "tf: a plan error is unknown" 2 '^tf +030-x +error +clean +unknown' STUB_DEV_RC=1
 grep -q '^ENV_ORDER UNKNOWN' <<<"$out" && pass "an unknown row is named" || fail "no UNKNOWN line: $out"

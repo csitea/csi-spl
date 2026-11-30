@@ -24,17 +24,19 @@ A section's **Add image** takes a picture only (PNG, JPEG, GIF or WebP).
 
 | kind | types | at most |
 |---|---|---|
-| picture | PNG, JPEG, GIF, WebP | 5 MB |
-| video | MP4, WebM | under 32 MB |
-| audio | MP3, M4A, OGG, WAV | under 32 MB |
-| any other file | for example a PDF or a spreadsheet | under 32 MB |
+| picture | PNG, JPEG, GIF, WebP | 5 MiB |
+| video | MP4, WebM | under 32 MiB |
+| audio | MP3, M4A, OGG, WAV | under 32 MiB |
+| any other file | for example a PDF or a spreadsheet | under 32 MiB |
 
 - Every file counts against your workspace's 10 GiB file quota.
-- A video, audio or other file of exactly 32 MB is refused: the server in
+- A video, audio or other file of exactly 32 MiB is refused: the server in
   front of the hub takes no request that large.
-- Programs and scripts (such as `.exe`, `.js` or `.sh`) are refused, and so
-  is a file whose contents are not the type it says it is. The editor checks
-  this before the file is sent and says why it refused it.
+- Programs and scripts (such as `.exe`, `.js` or `.sh`) are refused. The
+  editor checks the name, the size and whether the file starts like a
+  program before anything is sent.
+- A picture, video or audio file whose contents are not the type it says is
+  refused by the hub after the upload; the editor then shows why.
 - SVG and HTML files are never shown as pictures; they are stored as plain
   files.
 
@@ -66,8 +68,8 @@ Removing its line, deleting the section or deleting the doc does not delete
 the file at once:
 
 - A video, audio or other file that no section of its doc names is deleted
-  7 days after its line went. Putting the line back within those 7 days
-  keeps it.
+  7 days after the cleanup first finds its line gone (the cleanup runs about
+  every hour). Putting the line back before then keeps it.
 - A picture that no section names is deleted once it was uploaded more than
   7 days ago, so an older picture can go soon after its line is removed.
 - Every file of a deleted doc is deleted 7 days after the doc.

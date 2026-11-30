@@ -2064,13 +2064,16 @@ spl_spawn_place_wait() {  # ASK_ID WHY
 # Prunes <asks dir>/.place.wait. queued IDS: keeps only the lines of IDS
 # (ask_ids, one per line). held IDS [WHY_RX]: drops every line whose reason
 # matches WHY_RX (default "agy is out of quota") and whose ask is not in IDS,
-# keeps every other line.
+# keeps every other line. WHY_RX goes in through ENVIRON, not -v: -v runs
+# escape processing, and gawk (the hosted CI runner's awk) turns the "\(" of
+# "^refactor workday hold \(" into "(", an unmatched paren, a fatal regexp
+# error, so no line was pruned there; mawk kept the "\(" (SPL-6907).
 spl_spawn_place_wait_keep() {  # queued|held IDS [WHY_RX]
   local f tmp
   f="$(spool_asks_dir)/.place.wait"; tmp="$f.$$"
   [[ -s "$f" ]] || return 0
-  if awk -F'\t' -v m="$1" -v ids="${2//$'\n'/ }" -v rx="${3:-agy is out of quota}" '
-    BEGIN { n = split(ids, a, " "); for (i = 1; i <= n; i++) if (a[i] != "") K[a[i]] = 1 }
+  if SPL_WAIT_KEEP_RX="${3:-agy is out of quota}" awk -F'\t' -v m="$1" -v ids="${2//$'\n'/ }" '
+    BEGIN { rx = ENVIRON["SPL_WAIT_KEEP_RX"]; n = split(ids, a, " "); for (i = 1; i <= n; i++) if (a[i] != "") K[a[i]] = 1 }
     m == "queued" { if ($1 in K) print; next }
     !($3 ~ rx && !($1 in K))' "$f" >"$tmp"; then mv -f "$tmp" "$f" 2>/dev/null || rm -f "$tmp"; else rm -f "$tmp"; fi
 }

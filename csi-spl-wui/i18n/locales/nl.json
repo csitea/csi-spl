@@ -4922,6 +4922,13 @@
     "retry": "Opnieuw proberen",
     "none": "Geen onderwerp geselecteerd"
   },
+  "new_topic": {
+    "button": "Nieuw onderwerp in {channel}",
+    "title": "Nieuw onderwerp in {channel}",
+    "label": "Je bericht start een nieuw onderwerp.",
+    "placeholder": "Eerste bericht van het nieuwe onderwerp",
+    "failed": "Niet verzonden. Je bericht staat er nog; probeer het opnieuw."
+  },
   "channel_move": {
     "title": "Verplaats #{name} naar een andere werkruimte",
     "target": "Doelwerkruimte",

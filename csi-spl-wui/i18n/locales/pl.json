@@ -4922,6 +4922,13 @@
     "retry": "Ponów",
     "none": "Nie wybrano tematu"
   },
+  "new_topic": {
+    "button": "Nowy temat w {channel}",
+    "title": "Nowy temat w {channel}",
+    "label": "Twoja wiadomość rozpoczyna nowy temat.",
+    "placeholder": "Pierwsza wiadomość nowego tematu",
+    "failed": "Nie wysłano. Twój tekst nadal tu jest. Spróbuj ponownie."
+  },
   "channel_move": {
     "title": "Przenieś #{name} do innej przestrzeni roboczej",
     "target": "Docelowy obszar roboczy",

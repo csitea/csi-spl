@@ -4922,6 +4922,13 @@
     "retry": "Tekrar dene",
     "none": "Konu seçilmedi"
   },
+  "new_topic": {
+    "button": "{channel} kanalında yeni konu",
+    "title": "{channel} kanalında yeni konu",
+    "label": "Mesajınız yeni bir konu başlatıyor.",
+    "placeholder": "Yeni konunun ilk mesajı",
+    "failed": "Gönderilemedi. Mesajınız hala burada; tekrar deneyin."
+  },
   "channel_move": {
     "title": "#{name} başka bir çalışma alanına taşı",
     "target": "Hedef çalışma alanı",

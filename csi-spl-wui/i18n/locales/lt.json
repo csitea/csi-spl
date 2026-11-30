@@ -4922,6 +4922,13 @@
     "retry": "Bandyti dar kartą",
     "none": "Nepasirinkta tema"
   },
+  "new_topic": {
+    "button": "Nauja tema kanale {channel}",
+    "title": "Nauja tema kanale {channel}",
+    "label": "Jūsų žinutė pradeda naują temą.",
+    "placeholder": "Pirmas naujos temos pranešimas",
+    "failed": "Neišsiųsta. Jūsų žinutė vis dar čia; bandykite dar kartą."
+  },
   "channel_move": {
     "title": "Perkelti #{name} į kitą darbo sritį",
     "target": "Tikslinė darbo vieta",

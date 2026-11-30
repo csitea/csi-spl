@@ -4922,6 +4922,13 @@
     "retry": "Reîncercați",
     "none": "Niciun subiect selectat"
   },
+  "new_topic": {
+    "button": "Subiect nou în {channel}",
+    "title": "Subiect nou în {channel}",
+    "label": "Mesajul tău începe un subiect nou.",
+    "placeholder": "Primul mesaj al noului subiect",
+    "failed": "Netrimis. Mesajul tău este încă aici; încearcă din nou."
+  },
   "channel_move": {
     "title": "Mută #{name} în alt spațiu de lucru",
     "target": "Spațiul de lucru țintă",

@@ -17,6 +17,8 @@
 # from 44274958796 (n=1; the held-out run also took 8 s).
 # monitoring-lanes-queue (spec 153 3.31, SPL-6817) is new: 13 s, its one runner line on a
 # generated mock bundle (n=1, 2026-11-29), until a refresh measures CI.
+# channel-title-new-topic (spec 189 section 9, SPL-6883) is new: 24 s, its one local run
+# on a generated mock bundle (`time`, n=1, 2026-11-30), until a refresh measures CI.
 # monitoring-lanes-pipeline (spec 153 3.32, SPL-6827) is new: 6 s, its one runner line on a
 # generated mock bundle (n=1, 2026-11-29), until a refresh measures CI.
 # events-log-scope (spec 162 row B8, SPL-6766) is new: 28 s, its one local run (84 s
@@ -147,6 +149,7 @@ tests/e2e/channel-order.test.mjs 19
 tests/e2e/channel-people.test.mjs 6
 tests/e2e/channel-properties-esc.test.mjs 6
 tests/e2e/channel-thread-unread.test.mjs 3
+tests/e2e/channel-title-new-topic.test.mjs 24
 tests/e2e/channel-workspace-move.test.mjs 4
 tests/e2e/checkout-private-workspace.test.mjs 4
 tests/e2e/chime-mute.test.mjs 15

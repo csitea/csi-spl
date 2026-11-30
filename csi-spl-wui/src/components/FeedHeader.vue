@@ -32,7 +32,13 @@
      SPL-6815 (owner HUM-10, t1 691423d1): on a phone the bar takes row 2's
      place only, as the issues list's bar lies over its sort bar (SPL-3026):
      both are one 44 px row, so the first tick moves nothing, and Back and
-     the channel name stay. -->
+     the channel name stay.
+     SPL-6883 (owner HUM-10, t1 0dc58c29, msgs 75b2dbf3 and 9365018d): on a
+     channel page a plus half the size of the round + of Issues, Notes,
+     People, Docs and Calendar (issues.vue .issues-fab: 2.5rem, icon 22),
+     the same round shape in a lighter accent, sits ~3 mm (12 px) right of
+     the channel name's end on row 1, above the filter / sort / select row;
+     it opens the new-topic dialog (spec 189 section 9). -->
 <template>
   <LazyTopicSelectBar v-if="selectOn && topicSelect.active && !phone" />
   <header v-else class="feed-header feed-header--pane" data-test="feed-header" :aria-label="t('pane.msgs')">
@@ -47,6 +53,17 @@
     />
     <div class="feed-header__who" :class="{ 'feed-header__who--status': statusText && statusShown }">
       <h2 class="feed-header__title" :title="titleTip || title">{{ title }}</h2>
+      <button
+        v-if="newTopicOn"
+        type="button"
+        class="feed-header__new-topic"
+        data-test="feed-header-new-topic"
+        :aria-label="t('new_topic.button', { channel: title })"
+        :title="t('new_topic.button', { channel: title })"
+        @click="newTopicOpen = true"
+      >
+        <UiIcon name="plus" :size="11" :stroke-width="2.5" />
+      </button>
       <span v-if="statusText && statusShown" class="feed-header__status" data-test="feed-header-status-text">{{ statusText }}</span>
       <span v-else-if="statusText" class="sr-only">{{ statusText }}</span>
     </div>
@@ -75,6 +92,7 @@
       <CardClipControl />
     </div>
   </header>
+  <LazyNewTopicDialog v-if="newTopicOpen" :open="newTopicOpen" :title="title" @close="newTopicOpen = false" />
 </template>
 
 <script setup lang="ts">
@@ -109,6 +127,10 @@ const { t } = useI18n({ useScope: 'global' })
 /* spec 186 (row M3): a channel's or the lobby's topic list carries the select phase */
 const route = useRoute()
 const selectOn = computed(() => /\/(?:channel\/[^/]+|lobby)\/?$/.test(route.path))
+/* SPL-6883 (owner HUM-10, t1 0dc58c29): a channel's title row carries the
+   small plus that opens the new-topic dialog (NewTopicDialog.vue, lazy) */
+const newTopicOn = computed(() => /\/channel\/[^/]+\/?$/.test(route.path))
+const newTopicOpen = ref(false)
 const topicSelect = useTopicSelectStore()
 const phone = useMobileStack().isMobile
 /* SPL-6815: on a phone the selection bar is this header's row 2 */
@@ -155,6 +177,47 @@ onBeforeUnmount(() => {
   .topic-list-slot {
     min-width: calc(2 * 35px + 2px);
     min-height: 32px;
+  }
+}
+/* SPL-6883: half the round + of issues.vue (.issues-fab, 2.5rem; icon 22 -> 11),
+   the same round shape and elevation, a lighter accent fill; ~3 mm (12 px)
+   right of the name's end (the .feed-header__who gap is 10 px, + 2 px); centred
+   on the name's line. A phone keeps the 20 px look and a 44 px tap box.
+   `white` is the lightening operand of color-mix (a tint of the theme accent,
+   in every theme), not a colour of its own. */
+.feed-header__new-topic {
+  position: relative;
+  flex: 0 0 auto;
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.25rem;
+  height: 1.25rem;
+  margin-inline-start: 2px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--color-accent) 55%, white);
+  color: var(--color-on-accent);
+  cursor: pointer;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+  transition: box-shadow 0.15s ease, background-color 0.15s ease, transform 0.1s ease;
+}
+.feed-header__new-topic:hover {
+  background: color-mix(in srgb, var(--color-accent) 75%, white);
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.28);
+}
+.feed-header__new-topic:active { transform: scale(0.96); }
+@media (prefers-reduced-motion: reduce) {
+  .feed-header__new-topic { transition: none; }
+  .feed-header__new-topic:active { transform: none; }
+}
+@media (max-width: 820px) {
+  .feed-header__new-topic::before {
+    content: '';
+    position: absolute;
+    inset: calc((var(--tap, 44px) - 1.25rem) / -2);
   }
 }
 /* gives way (ellipsis) before the name does; the badge never shrinks */

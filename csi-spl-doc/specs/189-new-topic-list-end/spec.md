@@ -1,6 +1,7 @@
 # Spec 189: A new topic lands at the list end
 
-Status: **v1.0** (2026-11-21): the owner's four answers folded (section
+Status: **v1.1** (2026-11-30): section 9, the channel title plus (SPL-6883). v1.0
+(2026-11-21): the owner's four answers folded (section
 1.1), spec review PASS (section 8). Lane `c-601` (`claude`, backup for `specs_and_docs`: no agy
 cli on this box).
 Build: rows B1-B7 built by lane `c-760` on branch
@@ -319,3 +320,56 @@ and `202b36a2`.
 | v0.1 | the ask, what exists, the flow, build rows, contracts, the owner form |
 | v0.2 | owner answers OWN / RLD / YES / BDG folded: 1.1, 1.2 D1..D4; section 3; rows B2, B4, B5; C3, C5, C6, C7 |
 | v1.0 | review PASS recorded; N1 answers verbatim in 1.1; N2 spec-number line names this lane's own worktree |
+| v1.1 | section 9: the second path to a new topic, the small plus by the channel title (SPL-6883) |
+
+## 9. The second path: a small plus by the channel title (SPL-6883)
+
+Owner HUM-10, t1 `#spool-hub-ui` topic `0dc58c29`, msg `75b2dbf3`
+(2026-11-27 15:30Z): "there should be a twice as small plus button with the
+same lay-out , but ligher color for the addition of new topics , which is
+placed 3 mm on the right of the end of the channel name on the same level as
+the channel name in the channel title ( not on hte same row as the filter and
+sort and select ) controls , but above them". Msg `9365018d` (15:32Z): "and
+while clicked a big modal diaglog would appear - similar to the size of the
+multicast prompt , which will actually be the input for the creation of the
+initial topic msg , aka the same thing could be don via 2 different ui paths".
+Issue **SPL-6883** (epic SPL-2403), lane `c-019`.
+
+### 9.1 What it measured on `origin/master` `0b30f3b44`
+
+| what | where | measured |
+|---|---|---|
+| the channel title row | `wui/components/FeedHeader.vue`, row 1: `.feed-header__who` holds the `h2.feed-header__title` | the name wraps, never cut (SPL-5349); `.feed-header__who` gap 10 px |
+| the filter / sort / select row | same file, `.feed-header__row2` (`data-test=feed-header-row2`) | row 2, under the full name |
+| the round + the owner compares to | `wui/pages/issues.vue` `.issues-fab` (SPL-978); the same + on Notes, People, Docs and Calendar | 2.5rem round, accent fill, icon 22 px stroke 2.5, elevation shadow |
+| the multicast prompt | `wui/components/MulticastDialog.vue` (spec 186) | `UiDialog size="md"`: 560 px wide on a desktop, the full-screen sheet at <= 600 px |
+| a new topic from the composer | `wui/pages/channel/[name].vue` `onSend` with the topic pane closed | `channel.send(text, undefined, files, channelId, 1)`: no parent, `is_parent` 1 |
+
+### 9.2 What it does
+
+- On a channel page (`/channel/<name>`) row 1 carries a plus right after the
+  name: 1.25rem round (half the 2.5rem +), icon 11 px stroke 2.5, the same
+  shape and elevation, its fill the theme accent tinted 45% toward white
+  (lighter). It starts 12 px (~3 mm) after the name's end, on the name's
+  line, above row 2. On a phone it keeps that look inside a 44 px tap box.
+  Its tooltip and `aria-label` are `new_topic.button` ("New topic in
+  #<channel>") in every locale.
+- A click opens `wui/components/NewTopicDialog.vue` (lazy): a `UiDialog`
+  `size="md"`, the multicast prompt's size, titled `new_topic.title`, with
+  its own `MessageComposer`. Its send is `channel.send(text, undefined,
+  files, undefined, 1)`: the composer's new-topic request, so the hub gets
+  the same call and the feed the same new topic card. A send closes it; a
+  refused send keeps it open with the text put back and `new_topic.failed`.
+- Esc, the close cross, or Back on a phone close it; nothing is sent.
+- Not touched: the page composer and its hint, the omnibox multicast send,
+  the hub API and store. The lobby and DM pages carry no plus.
+
+### 9.3 Tests
+
+`tests/e2e/channel-title-new-topic.test.mjs` (desktop 1280x800 and phone
+390x844 on the generated mock bundle): the plus on the name's line, 12 +-3 px
+after it, above row 2; half the Issues + and a lighter fill; the dialog
+560 px wide (`md`); Esc and the cross create nothing; a send creates exactly
+one topic whose first message is the typed text; on a phone the 44 px tap
+box, the full-screen sheet and the send. Red control: on the base the plus
+is not found.

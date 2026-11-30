@@ -4922,6 +4922,13 @@
     "retry": "Mēģināt vēlreiz",
     "none": "Nav izvēlēta tēma"
   },
+  "new_topic": {
+    "button": "Jauna tēma kanālā {channel}",
+    "title": "Jauna tēma kanālā {channel}",
+    "label": "Jūsu ziņojums sāk jaunu tēmu.",
+    "placeholder": "Jaunās tēmas pirmais ziņojums",
+    "failed": "Nav nosūtīts. Jūsu teksts joprojām ir šeit; mēģiniet vēlreiz."
+  },
   "channel_move": {
     "title": "Pārvietot #{name} uz citu darbvietu",
     "target": "Mērķa darba vieta",

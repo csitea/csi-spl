@@ -4922,6 +4922,13 @@
     "retry": "Proovi uuesti",
     "none": "Teemat pole valitud"
   },
+  "new_topic": {
+    "button": "Uus teema kanalis {channel}",
+    "title": "Uus teema kanalis {channel}",
+    "label": "Sinu sõnum alustab uut teemat.",
+    "placeholder": "Uue teema esimene sõnum",
+    "failed": "Ei saadetud. Sinu tekst on alles; proovi uuesti."
+  },
   "channel_move": {
     "title": "Teisalda #{name} teise tööruumi",
     "target": "Sihttööruum",

@@ -4922,6 +4922,13 @@
     "retry": "Försök igen",
     "none": "Inget ämne valt"
   },
+  "new_topic": {
+    "button": "Nytt ämne i {channel}",
+    "title": "Nytt ämne i {channel}",
+    "label": "Ditt meddelande startar ett nytt ämne.",
+    "placeholder": "Första meddelandet i det nya ämnet",
+    "failed": "Inte skickat. Din text finns kvar; försök igen."
+  },
   "channel_move": {
     "title": "Flytta #{name} till en annan arbetsyta",
     "target": "Målarbetsyta",

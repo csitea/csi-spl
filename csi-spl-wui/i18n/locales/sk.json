@@ -4922,6 +4922,13 @@
     "retry": "Skúsiť znova",
     "none": "Žiadna vybratá téma"
   },
+  "new_topic": {
+    "button": "Nová téma v {channel}",
+    "title": "Nová téma v {channel}",
+    "label": "Vaša správa začína novú tému.",
+    "placeholder": "Prvá správa v novej téme",
+    "failed": "Neodoslané. Váš text je stále tu; skúste to znova."
+  },
   "channel_move": {
     "title": "Presunúť #{name} do iného pracovného priestoru",
     "target": "Cieľový pracovný priestor",

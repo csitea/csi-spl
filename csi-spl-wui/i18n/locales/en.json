@@ -4922,6 +4922,13 @@
     "retry": "Retry",
     "none": "No topic selected"
   },
+  "new_topic": {
+    "button": "New topic in {channel}",
+    "title": "New topic in {channel}",
+    "label": "Your message starts a new topic.",
+    "placeholder": "First message of the new topic",
+    "failed": "Not sent. Your text is still here; try again."
+  },
   "channel_move": {
     "title": "Move #{name} to another workspace",
     "target": "Target workspace",

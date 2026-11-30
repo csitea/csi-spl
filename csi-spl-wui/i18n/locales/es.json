@@ -4922,6 +4922,13 @@
     "retry": "Reintentar",
     "none": "No se ha seleccionado ningún tema"
   },
+  "new_topic": {
+    "button": "Nuevo tema en {channel}",
+    "title": "Nuevo tema en {channel}",
+    "label": "Tu mensaje inicia un nuevo tema.",
+    "placeholder": "Primer mensaje del nuevo tema",
+    "failed": "No se ha enviado. Tu mensaje sigue aquí; inténtalo de nuevo."
+  },
   "channel_move": {
     "title": "Mover #{name} a otro espacio de trabajo",
     "target": "Espacio de trabajo objetivo",

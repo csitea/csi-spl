@@ -4922,6 +4922,13 @@
     "retry": "Yritä uudelleen",
     "none": "Ei valittua aihetta"
   },
+  "new_topic": {
+    "button": "Uusi aihe {channel} -kanavalla",
+    "title": "Uusi aihe {channel} -kanavalla",
+    "label": "Viestisi aloittaa uuden aiheen.",
+    "placeholder": "Uuden aiheen ensimmäinen viesti",
+    "failed": "Ei lähetetty. Tekstisi on yhä tallessa; yritä uudelleen."
+  },
   "channel_move": {
     "title": "Siirrä #{name} toiseen työtilaan",
     "target": "Kohdetyötila",

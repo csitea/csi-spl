@@ -189,7 +189,9 @@ One file shape, with a `type` field:
   the early head script paints it before the first paint after a reload; a
   signed-in user's pick goes to the account as everywhere else, and a pick
   made while the blog does not know the session is saved to the account at
-  the next sign-in (`preferred-theme.client.ts`).
+  the next app page load that sees the session signed in, which for a
+  reader who is already signed in is not a new sign-in
+  (`preferred-theme.client.ts`).
 
 - **Share row** (HUM-10, t1 c15a822c). Under the title of a post, one quiet
   row of icon buttons: Copy link, LinkedIn, Facebook, X, WhatsApp, Telegram,

@@ -25,7 +25,7 @@ msg 98dedfc4) this perf round takes the place of refactor round 16. Rounds
 need no owner go (msg 3d22fcea; rulebook 1.4, 4.2). No mistral row, panel or
 review seat (developer guide 5.1; rulebook 2.7.2).
 
-**Status: v0.2, for the panel** (v0.1 `ea91beb28`: grok FAIL, section 8). Editor: c-222 (claude). Kind
+**Status: closed 2026-11-30**: both rows landed and served, p21-02 `59c6b8009`, p21-01 `871194f1a`; retro [perf-round-21-retro.md](perf-round-21-retro.md). v0.2 was signed by the panel (v0.1 `ea91beb28`: grok FAIL, section 8). Editor: c-222 (claude). Kind
 `specs_and_docs` has agy as its main vendor; agy's quota was out until about
 2026-12-03, so this seat is the claude backup.
 

@@ -1,5 +1,7 @@
 # Perf round 23 (p23) - the spawn share read - plan (2 rows, v1.0)
 
+> Generated from qto doc `dd1162f3-ad9f-4124-9d22-9eb127ca94b7`; edit it there. Workspace `system`. This file is its export: `cd csi-spl-orc && ./run -a do_spl_doctree_export_md` rewrites it.
+
 Epic: SPL-2402  
 Spec: csi-spl-doc/specs/027-spool-performance  
 Class: refactor  
@@ -57,6 +59,7 @@ outputs: [perf-round-23/editor.md](perf-round-23/editor.md).
 
 <a id="p23-how-to-read"></a>
 
+<a id="ws-doc-2bbc7fdd-23f9-4ac0-ac4b-e809561ef5e6"></a>
 ## 1. How to read this
 
 - A row is one logical change made by one lane, subject
@@ -75,6 +78,7 @@ outputs: [perf-round-23/editor.md](perf-round-23/editor.md).
 
 <a id="p23-inputs"></a>
 
+<a id="ws-doc-f5199476-b7b9-4f07-904f-745ad97ff4fb"></a>
 ## 2. Where the rows come from
 
 | input | finding | here |
@@ -91,6 +95,7 @@ outputs: [perf-round-23/editor.md](perf-round-23/editor.md).
 
 <a id="p23-rows"></a>
 
+<a id="ws-doc-1f2d7e6c-a04e-486b-a1aa-347e9d3b3d0a"></a>
 ## 3. The rows
 
 In priority order: gain per cost, highest first.
@@ -102,6 +107,7 @@ In priority order: gain per cost, highest first.
 
 <a id="p23-batches"></a>
 
+<a id="ws-doc-13cbf3d7-91ee-4fd7-8442-abf3552c22ec"></a>
 ### 3.1 Batches and disjoint files (R1)
 
 - **Batch 1**: row 01, on `spl-spawn-share.func.sh` (`spl_spawn_share_seats`
@@ -116,6 +122,7 @@ In priority order: gain per cost, highest first.
 
 <a id="p23-r3"></a>
 
+<a id="ws-doc-b2b5bebc-fe55-49c3-9978-cd746711e53b"></a>
 ### 3.2 Off every live lane, every queued row and every open round row (R3)
 
 Read on 2026-11-30, each with its time:
@@ -168,6 +175,7 @@ Read on 2026-11-30, each with its time:
 
 <a id="p23-per-row"></a>
 
+<a id="ws-doc-0109adc5-a8f0-45eb-9c7e-cc97666d9ba8"></a>
 ## 4. Per row: what the lane does
 
 - **Every row**: read editor 2 and 3 first. Same output, same order: the map
@@ -187,6 +195,7 @@ Read on 2026-11-30, each with its time:
 
 <a id="p23-panel"></a>
 
+<a id="ws-doc-3c10ae78-fe39-4241-b21f-b34197bb628d"></a>
 ## 5. Panel and reviewers (R7)
 
 - **Plan panel (rulebook 3.2)**: editor c-005 (claude), and one cross-vendor
@@ -203,6 +212,7 @@ Read on 2026-11-30, each with its time:
 
 <a id="p23-left-out"></a>
 
+<a id="ws-doc-0f88a908-ff41-45e0-ae59-c99e89f290a7"></a>
 ## 6. Left out, measured or not measurable here
 
 | candidate | why not a row | measurement |
@@ -221,6 +231,7 @@ Read on 2026-11-30, each with its time:
 
 <a id="p23-counts"></a>
 
+<a id="ws-doc-eb108ac6-7f65-416e-a1af-e914620eab1a"></a>
 ## 7. Counts
 
 - Rows: 2 (rulebook 5.1: aim at 2, at most 3).
@@ -231,6 +242,7 @@ Read on 2026-11-30, each with its time:
 
 <a id="p23-changes"></a>
 
+<a id="ws-doc-1abeaacc-6fa6-4b71-bdd8-291012838f76"></a>
 ## 8. Changes
 
 Qto (rulebook 4.5): this file is imported once into the `system` workspace with
@@ -259,6 +271,7 @@ signs and the plan lands on `master`, not from the review branch, as in rounds
 
 <a id="p23-consensus"></a>
 
+<a id="ws-doc-27160c64-713e-470d-9eac-399b64c251bd"></a>
 ## 9. Consensus
 
 | seat | vendor | plan sha | verdict |

@@ -260,6 +260,8 @@ async function loadStats(quiet = false) {
     const { rows, hours } = boxStatsOf(body)
     stats.value = { state: rows.length || hours.length ? 'ready' : 'empty', rows, hours }
     snapshots.value = boxSnapshotsOf(body)
+    /* a newer read replaces a refresh's stale mark */
+    if (quiet) refreshState.value = ''
   } catch (e) {
     if (mine !== seq) return
     stats.value = { state: isNoBoxStats(e) ? 'empty' : isBoxStatsForbidden(e) ? 'forbidden' : 'failed', rows: [], hours: [] }
@@ -271,6 +273,8 @@ const now = computed(() => currentOf(latest.value))
 /* a refresh's answer folds into the read (rows added once, the snapshot
    replaced); a box that did not answer keeps its last values, marked stale */
 function onRefresh(answer: unknown) {
+  /* a quiet read still in flight is older than this answer: drop it */
+  seq++
   const m = mergeBoxRefresh(stats.value.rows, snapshots.value, answer)
   stats.value = { ...stats.value, state: m.rows.length || stats.value.hours.length ? 'ready' : stats.value.state, rows: m.rows }
   snapshots.value = m.snapshots

@@ -92,7 +92,10 @@ const MOCK_BOX_SNAPSHOTS = {
  * The snapshots a mock read serves, the redacted knob applied.
  * @param {{ redacted?: boolean }} [knob]
  */
-export function mockBoxSnapshots({ redacted = false } = {}) {
+export function mockBoxSnapshots({ redacted = false, noDirs = false } = {}) {
+  /* `{ "no_dirs": true }`: a scan that could read no directory (top_dirs
+     empty, its unreadable count kept) */
+  if (noDirs && !redacted) return Object.fromEntries(Object.entries(MOCK_BOX_SNAPSHOTS).map(([box, s]) => [box, { ...s, top_dirs: [] }]))
   if (!redacted) return MOCK_BOX_SNAPSHOTS
   /** @type {Record<string, object>} */
   const out = {}

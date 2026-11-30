@@ -87,10 +87,10 @@
             data-test="boxes-also-seated"
             :title="seatNames(b.id)"
           >{{ t('boxes.also_seated', { count: fleetRoster.alsoSeated[b.id].length }) }}</p>
-          <div v-if="statsReadable && latestBoxStat(stats, b.id)" class="boxes-live">
-            <BoxLiveSnapshot :row="latestBoxStat(stats, b.id)" :snapshot="snapshots[b.id] || null" />
+          <div v-if="statsReadable && latestByBox[b.id]" class="boxes-live">
+            <BoxLiveSnapshot :row="latestByBox[b.id]" :snapshot="snapshots[b.id] || null" />
           </div>
-          <MonitoringBoxFacts :box="b.id" :detail="roster.boxes[b.id] || null" :stat="latestBoxStat(stats, b.id)" :view="fleet" />
+          <MonitoringBoxFacts :box="b.id" :detail="roster.boxes[b.id] || null" :stat="latestByBox[b.id] || null" :view="fleet" />
         </div>
       </div>
     </template>
@@ -116,7 +116,7 @@ import { useAccessStore } from '~/stores/access'
 import { useFleetRosterStore } from '~/stores/fleet-roster'
 import { boxRows, boxTag, filterBoxes } from '~/utils/box-rows.mjs'
 import { byWorkspace, filterForeignBoxes } from '~/utils/fleet-roster.mjs'
-import { boxSnapshotsOf, boxStatsOf, latestBoxStat, mergeBoxRefresh } from '~/utils/box-resources.mjs'
+import { boxSnapshotsOf, boxStatsOf, mergeBoxRefresh } from '~/utils/box-resources.mjs'
 import { boxSummaryRows } from '~/utils/box-summary.mjs'
 import BoxSummaryTable from '~/components/BoxSummaryTable.vue'
 import BoxRefreshButton from '~/components/BoxRefreshButton.vue'
@@ -198,6 +198,12 @@ const fleet = ref<FleetLoadView | null>(null)
 const split = ref<Record<string, number> | null>(null)
 const access = useAccessStore()
 const stats = ref<BoxStat[]>([])
+/* each box's newest sample, once per read (a card reads it three times) */
+const latestByBox = computed(() => {
+  const out: Record<string, BoxStat> = {}
+  for (const r of stats.value) if (r && r.box && (!out[r.box] || String(r.at) > String(out[r.box].at))) out[r.box] = r
+  return out
+})
 /* spec 071 7.4.1: the table's readings are drawn for audit.read only, the
    box-stats read's own rule; until /v1/view/me says so, Box only */
 const statsReadable = ref(false)

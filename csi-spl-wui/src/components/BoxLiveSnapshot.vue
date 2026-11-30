@@ -125,9 +125,10 @@
             </tr>
           </tbody>
         </table>
-        <p v-if="dirs.unreadable > 0" class="muted bls__note" data-test="box-live-dirs-unreadable">{{ t('boxes.live_dirs_unreadable', { n: dirs.unreadable }) }}</p>
       </template>
       <p v-else class="muted" data-test="box-live-dirs-none">{{ t('boxes.live_dirs_none') }}</p>
+      <!-- the unreadable note also when no directory could be read at all -->
+      <p v-if="dirs && !dirs.redacted && dirs.unreadable > 0" class="muted bls__note" data-test="box-live-dirs-unreadable">{{ t('boxes.live_dirs_unreadable', { n: dirs.unreadable }) }}</p>
     </div>
   </section>
 </template>

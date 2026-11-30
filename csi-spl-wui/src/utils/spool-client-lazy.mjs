@@ -980,7 +980,7 @@ async function boxStats(ctx, { box = '', since = '' } = {}) {
     const { MOCK_BOX_STATS, MOCK_BOX_STAT_HOURS, MOCK_BOX_SNAPSHOT_KEY, mockBoxSnapshots } = await import('./mock-data.mjs')
     const mine = (r) => !box || r.box === box
     const knob = storageGetJson(MOCK_BOX_SNAPSHOT_KEY, null) || {}
-    const snapshots = Object.fromEntries(Object.entries(mockBoxSnapshots({ redacted: knob.redacted === true })).filter(([id]) => !box || id === box))
+    const snapshots = Object.fromEntries(Object.entries(mockBoxSnapshots({ redacted: knob.redacted === true, noDirs: knob.no_dirs === true })).filter(([id]) => !box || id === box))
     return { box, since: '', rows: MOCK_BOX_STATS.filter(mine), hours: MOCK_BOX_STAT_HOURS.filter(mine), snapshots }
   }
   const q = new URLSearchParams()

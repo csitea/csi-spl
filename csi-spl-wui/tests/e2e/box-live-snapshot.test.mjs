@@ -11,17 +11,22 @@
 //      mount, df's Used and Use% (/var 190 GiB of 200 GiB, 95%)
 //   L3 du's top 10 with ITS OWN time (09:50, not the sample's 10:00), the
 //      partial badge (3 unvisited on hover), a capped bucket as ">= X", the
-//      unprivileged-scan note (2 skipped)
+//      unprivileged-scan note (2 skipped); a scan that read no directory
+//      ({no_dirs: true}) still says why: none + the note
 //   L4 details_redacted (spool.mock.box-snapshot {redacted: true}): the
 //      muted note, no directory rows, no du time
 //   L5 Monitoring > Boxes: box-desk's card carries the live snapshot, box-a's
 //      (no sample) none
 //   L6 the card's Refresh (tenant.settings): the snapshot redraws in place,
 //      du's time is the refresh's, every bucket whole, no partial badge
-//   L7 at 375 px: the card and the list never scroll sideways
+//   L7 at 375 px: the card and the list never scroll sideways: the page,
+//      every snapshot pane and its ancestors (the monitoring body clips
+//      overflow-x, hiding a wide table from the page's scrollWidth) and
+//      every table inside the viewport
 //
 // Red control: drop the Used column (BoxLiveSnapshot.vue) or ignore
-// details_redacted (liveTopDirsOf in box-resources.mjs): L2 / L4 fail.
+// details_redacted (liveTopDirsOf in box-resources.mjs): L2 / L4 fail;
+// `.bls__table { min-width: 720px }`: L7 fails.
 //
 // Run:
 //   BASE_URL=<generated bundle> pnpm run test:e2e box-live-snapshot
@@ -87,7 +92,24 @@ const readLive = (p, root) => p.evaluate((sel) => {
   }
 }, root)
 
-const noXScroll = (p) => p.evaluate(() => document.scrollingElement.scrollWidth <= window.innerWidth + 1)
+/* the page AND the snapshot: a monitoring body clips overflow-x, so the
+   page's scrollWidth alone cannot see a too-wide table. Every snapshot pane,
+   its ancestors and each of its tables must fit the viewport. */
+const xOverflow = (p) => p.evaluate(() => {
+  const vw = window.innerWidth
+  const bad = []
+  if (document.scrollingElement.scrollWidth > vw + 1) bad.push(`page ${document.scrollingElement.scrollWidth}`)
+  for (const pane of document.querySelectorAll('[data-test=box-live]')) {
+    for (let e = pane; e && e !== document.body; e = e.parentElement) {
+      if (e.scrollWidth > e.clientWidth + 1) bad.push(`${e.tagName.toLowerCase()}.${e.className} ${e.scrollWidth}>${e.clientWidth}`)
+    }
+    for (const t of pane.querySelectorAll('table')) {
+      const r = t.getBoundingClientRect()
+      if (r.right > vw + 1 || r.left < -1) bad.push(`table.${t.className} ${Math.round(r.left)}..${Math.round(r.right)} of ${vw}`)
+    }
+  }
+  return bad
+})
 
 async function open(vp, path, { snapKnob = null } = {}) {
   const p = await browser.newPage()
@@ -155,6 +177,16 @@ async function redacted() {
   await p.close()
 }
 
+async function noDirs() {
+  console.log('-- 1440x900: the scan could read no directory')
+  const { p, errors } = await open({ width: 1440, height: 900 }, '/monitoring/boxes/box-desk', { snapKnob: { no_dirs: true } })
+  await p.waitForSelector(`${NOW} [data-test=box-live-dirs-none]`, { timeout: NAV_TIMEOUT })
+  const v = await readLive(p, NOW)
+  ok('L3 no rows: none, and still the unprivileged-scan note', v.dirs.length === 0 && v.unreadable === 'Unprivileged scan: 2 root-only directories skipped.', { dirs: v.dirs.length, unreadable: v.unreadable })
+  ok('L3 no rows: no page errors', errors.length === 0, errors)
+  await p.close()
+}
+
 async function list() {
   console.log('-- 1440x900: Monitoring > Boxes')
   const { p, errors } = await open({ width: 1440, height: 900 }, '/monitoring/boxes')
@@ -175,7 +207,8 @@ async function phone() {
     await p.waitForSelector('[data-test=box-live] [data-test=box-live-dir]', { timeout: NAV_TIMEOUT })
     const shown = await p.$eval('[data-test=box-live] [data-test=box-live-disks] table', (e) => e.getBoundingClientRect().width > 0)
     ok(`L7 ${path}: the df table is drawn`, shown)
-    ok(`L7 ${path}: no sideways scroll`, await noXScroll(p))
+    const over = await xOverflow(p)
+    ok(`L7 ${path}: no sideways scroll, page, snapshot pane or its tables`, over.length === 0, over)
     ok(`L7 ${path}: no page errors`, errors.length === 0, errors)
     await p.close()
   }
@@ -186,6 +219,7 @@ const browser = await launch()
 try {
   await card()
   await redacted()
+  await noDirs()
   await list()
   await phone()
 } finally {

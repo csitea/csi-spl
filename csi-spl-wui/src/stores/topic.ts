@@ -5,6 +5,7 @@ import { topicOf } from '~/utils/channel-feed.mjs'
 import { useChannelStore } from '~/stores/channel'
 import { useNotificationStore } from '~/stores/notification'
 import { usePaneFocus } from '~/stores/pane-focus'
+import { usePaneCollapse } from '~/stores/pane-collapse'
 import { useSpoolApi } from '~/composables/useSpoolApi'
 import type { SpoolMessage } from '~/types/spool'
 
@@ -90,6 +91,8 @@ function openActions(s: TopicState, channel: ReturnType<typeof useChannelStore>)
     s.open.value = true
     s.paneSelected.value = false
     usePaneFocus().openedTopic()
+    /* SPL-6889: an opened topic is never left in a collapsed strip */
+    usePaneCollapse().showThreads()
     /* CLE-77804 (topic 35053f95): opening the thread reads it — snapshot the
        current reply total so the card's "<unread>/<total>" clears to plain.
        SPL-2430: the pane's "new" divider keeps the mark the open found. */

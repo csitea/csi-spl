@@ -1,0 +1,201 @@
+// SPL-6889 (owner HUM-10, csitea #spool-hub 486aae0a, msgs 5cb7c5e5, 0e8c5343):
+// "the rightmost message card pane doesn't work from this view". A topic the
+// reader opens from a channel's topic list is shown in the right pane at
+// desktop width. The owner's screen: the composer read "Reply", the cards
+// stopped short of a thin strip on the right edge: the thread pane was
+// collapsed by its spec 050 triangle (localStorage spool.pane-collapsed), and
+// every later open drew the topic as that 24 px strip.
+//
+//   mock tenant, signed in as HUM-1, 1440x900, /channel/lobby
+//     P1 nothing stored: a card click opens its topic, the pane is >= 280 px
+//     P2 a stored left width from another section (Flow 340, SPL-6821) and the
+//        Channels set: a card click still shows the pane
+//     C1 the thread pane stored collapsed: a card click shows the pane
+//        (not the strip), data-collapse-threads is gone, the store keeps it open
+//     C2 the triangle still collapses an open pane to its strip (spec 050)
+//     C3 ... and the next card click shows the pane again
+//     C4 a deep link /channel/lobby?topic=<task> with the pane stored
+//        collapsed shows the pane
+//     L1 the lobby's right pane (the live pane store), stored collapsed:
+//        a card click shows it
+//
+// Run:
+//   BASE_URL=<generated bundle> pnpm run test:e2e right-pane-open-collapsed
+import { createRequire } from 'node:module'
+import { pathToFileURL } from 'node:url'
+import { startServer } from './lib/server.mjs'
+import { CHROME_LAUNCH_ARGS } from './lib/viewport.mjs'
+
+const NAV_TIMEOUT = Number(process.env.NAV_TIMEOUT ?? 60000)
+const PATH = '/channel/lobby'
+const CARD = '.spool-main article.msg[data-task-id]'
+const PANE = '.spool-shell > aside.topic'
+/* TOPIC_MIN in utils/pane-widths.mjs: an open pane is never narrower */
+const TOPIC_MIN = 280
+const COLLAPSED = JSON.stringify({ channels: false, topic: false, threads: true })
+
+const results = []
+const ok = (name, pass, ev) => {
+  results.push({ name, ok: Boolean(pass) })
+  console.log(`  ${pass ? 'OK  ' : 'FAIL'} ${name}${ev === undefined ? '' : ' ' + JSON.stringify(ev)}`)
+}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+
+async function launch() {
+  const require = createRequire(import.meta.url)
+  for (const spec of [process.env.PUPPETEER_CORE, 'puppeteer-core'].filter(Boolean)) {
+    try {
+      const href = spec.startsWith('/') ? pathToFileURL(spec).href : pathToFileURL(require.resolve(spec)).href
+      const mod = await import(href)
+      const puppeteer = mod.default ?? mod
+      return puppeteer.launch({
+        executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome',
+        headless: true,
+        args: CHROME_LAUNCH_ARGS,
+      })
+    } catch { /* try the next spec */ }
+  }
+  throw new Error('puppeteer-core not resolvable: set PUPPETEER_CORE')
+}
+
+/* what the shell draws on the right, and what the stores and the composer say */
+const paneState = () => {
+  const a = document.querySelector('.spool-shell > aside.topic')
+  const sh = document.querySelector('.spool-shell')
+  const ta = document.querySelector('[data-test=top-bar] textarea')
+  let stored = null
+  try { stored = JSON.parse(localStorage.getItem('spool.pane-collapsed') || 'null') } catch { /* none */ }
+  return {
+    url: location.pathname + location.search,
+    width: a ? Math.round(a.getBoundingClientRect().width) : 0,
+    collapsed: sh ? sh.getAttribute('data-collapse-threads') === '1' : null,
+    storedThreads: stored ? Boolean(stored.threads) : false,
+    reply: Boolean(ta && /^Reply/.test(ta.placeholder || '')),
+  }
+}
+
+async function waitState(p, pred, ms = 8000) {
+  const t0 = Date.now()
+  let s = await p.evaluate(paneState)
+  while (Date.now() - t0 < ms) {
+    if (pred(s)) return s
+    await sleep(150)
+    s = await p.evaluate(paneState)
+  }
+  return s
+}
+
+const shown = (s) => s.width >= TOPIC_MIN && !s.collapsed
+
+/* a click on the body of the i-th topic card, clear of its buttons, as a reader clicks */
+async function clickCard(p, i) {
+  await p.waitForSelector(CARD, { visible: true, timeout: NAV_TIMEOUT })
+  const cards = await p.$$(CARD)
+  const card = cards[Math.min(i, cards.length - 1)]
+  const id = await card.evaluate((a) => a.getAttribute('data-task-id'))
+  await card.evaluate((a) => a.scrollIntoView({ block: 'center' }))
+  await sleep(300)
+  const at = await card.evaluate((a) => {
+    const body = a.querySelector('.card-body') || a
+    const r = body.getBoundingClientRect()
+    return { x: r.left + Math.min(40, r.width / 4), y: r.top + r.height / 2 }
+  })
+  await p.mouse.click(at.x, at.y)
+  return id
+}
+
+async function page(browser, storage, path = PATH) {
+  const ctx = await browser.createBrowserContext()
+  const p = await ctx.newPage()
+  const errors = []
+  p.on('pageerror', (e) => errors.push(String(e).slice(0, 200)))
+  p.setDefaultNavigationTimeout(NAV_TIMEOUT)
+  await p.evaluateOnNewDocument((kv) => {
+    try {
+      localStorage.setItem('spool.mock.session', JSON.stringify({ hum: 'HUM-1', email: 'owner@example.com', name: 'FirstName LastName', t: 't1' }))
+      for (const k of Object.keys(kv)) if (sessionStorage.getItem('e2e-seeded-' + k) !== '1') { localStorage.setItem(k, kv[k]); sessionStorage.setItem('e2e-seeded-' + k, '1') }
+    } catch { /* private mode */ }
+  }, storage)
+  await p.setViewport({ width: 1440, height: 900, isMobile: false, hasTouch: false, deviceScaleFactor: 1 })
+  await p.goto(`${await base()}${path}`, { waitUntil: 'networkidle2' })
+  await p.waitForSelector(CARD, { visible: true, timeout: NAV_TIMEOUT })
+  await sleep(500)
+  return { p, ctx, errors }
+}
+
+let srv = null
+const base = async () => srv.base
+
+srv = await startServer()
+const browser = await launch()
+try {
+  /* ---- P1: nothing stored ---- */
+  {
+    const { p, ctx, errors } = await page(browser, {})
+    await clickCard(p, 0)
+    const s = await waitState(p, shown)
+    ok('P1 nothing stored: a card click shows its topic in the right pane', shown(s) && s.reply, s)
+    ok('P1 ... no page error', errors.length === 0, errors)
+    await ctx.close()
+  }
+
+  /* ---- P2: a stored width from another section (SPL-6821) ---- */
+  {
+    const widths = JSON.stringify({ views: { flow: { sidebar: 340 }, channel: { sidebar: 244 } } })
+    const { p, ctx } = await page(browser, { 'spool.pane-widths': widths })
+    await clickCard(p, 0)
+    const s = await waitState(p, shown)
+    ok('P2 after a stored Flow width: a card click shows the pane', shown(s), s)
+    await ctx.close()
+  }
+
+  /* ---- C1..C3: the thread pane stored collapsed (the owner's screen) ---- */
+  {
+    const { p, ctx, errors } = await page(browser, { 'spool.pane-collapsed': COLLAPSED })
+    const before = await p.evaluate(paneState)
+    ok('C1 start: the thread pane is stored collapsed', before.storedThreads, before)
+    await clickCard(p, 0)
+    const s = await waitState(p, shown)
+    ok('C1 a card click shows the topic in the pane, not a strip', shown(s) && s.reply, s)
+    ok('C1 ... and the pane is kept open (stored)', !s.storedThreads, s)
+
+    await p.click('[data-test=pane-collapse-threads]')
+    const strip = await waitState(p, (x) => x.collapsed)
+    ok('C2 the triangle still collapses the open pane to its strip', strip.collapsed && strip.width < TOPIC_MIN && strip.storedThreads, strip)
+
+    await clickCard(p, 1)
+    const again = await waitState(p, shown)
+    ok('C3 the next card click shows the pane again', shown(again), again)
+    ok('C1-C3 ... no page error', errors.length === 0, errors)
+    await ctx.close()
+  }
+
+  /* ---- C4: a deep link with the pane stored collapsed ---- */
+  {
+    const probe = await page(browser, {})
+    const id = await probe.p.$eval(CARD, (a) => a.getAttribute('data-task-id'))
+    await probe.ctx.close()
+    const { p, ctx } = await page(browser, { 'spool.pane-collapsed': COLLAPSED }, `${PATH}?topic=${id}`)
+    const s = await waitState(p, shown)
+    ok('C4 a ?topic= link with the pane stored collapsed shows the pane', shown(s), { id, ...s })
+    await ctx.close()
+  }
+
+  /* ---- L1: the lobby's right pane (live pane store) ---- */
+  {
+    const { p, ctx } = await page(browser, { 'spool.pane-collapsed': COLLAPSED }, '/lobby')
+    await clickCard(p, 0)
+    const s = await waitState(p, shown)
+    ok('L1 the lobby, stored collapsed: a card click shows the pane', shown(s), s)
+    await ctx.close()
+  }
+} catch (e) {
+  ok('the suite ran to its end', false, String(e).slice(0, 300))
+} finally {
+  await browser.close()
+  await srv.stop?.()
+}
+
+const failed = results.filter((r) => !r.ok)
+console.log(`right-pane-open-collapsed: ${results.length - failed.length}/${results.length} passed`)
+process.exit(failed.length ? 1 : 0)

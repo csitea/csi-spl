@@ -253,6 +253,11 @@ it to collapse that panel to a thin strip and reclaim the space for the others;
 click again to expand it back. Which panels you have collapsed is remembered on
 this device.
 
+**Opening a topic always shows it.** When you open a topic (a click on its card,
+a link to it, or a page address that names it) while the right **thread** panel
+is collapsed, that panel expands again, so the topic is never hidden in the
+strip. Collapse it again with its triangle whenever you like.
+
 **The triangle always points the way its panel will move when you click it.**
 While a panel is open, the triangle points toward the edge it will collapse to;
 once collapsed, the strip's triangle points back toward the space it will expand

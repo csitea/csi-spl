@@ -43,5 +43,14 @@ export const usePaneCollapse = defineStore('pane-collapse', () => {
     set(pane, !collapsed.value[pane])
   }
 
-  return { collapsed, load, set, toggle }
+  /* SPL-6889 (owner HUM-10, csitea #spool-hub 486aae0a): a topic the reader
+     opens (a card, a link, ?topic=) is shown. A thread pane collapsed by its
+     triangle stayed a 24 px strip, so every later open drew nothing on the
+     right. load() first: an open at boot must not be undone by the hydrate. */
+  function showThreads() {
+    load()
+    if (collapsed.value.threads) set('threads', false)
+  }
+
+  return { collapsed, load, set, toggle, showThreads }
 })

@@ -3,6 +3,7 @@ import { useSpoolApi } from '~/composables/useSpoolApi'
 import { useLive } from '~/composables/useLive'
 import { loadMentionPoke, useMentionPoke } from '~/composables/useMentionPoke'
 import { usePaneFocus } from '~/stores/pane-focus'
+import { usePaneCollapse } from '~/stores/pane-collapse'
 import { useNotificationStore } from '~/stores/notification'
 import { useChannelStore } from '~/stores/channel'
 import { matchesSearch, mergeById, newestFirst, pendingRow, rootAndReplies, windowed, withoutMsg } from '~/utils/feed.mjs'
@@ -207,6 +208,8 @@ async function open(s: Live, id: string, opts: OpenOpts = {}) {
   if (key === 'pane' && id !== taskId.value) useNotificationStore().enterTopic(id)
   /* the lobby's room task is opened by the page, not by the reader: only the right pane's store moves the reader */
   if (key === 'pane') usePaneFocus().openedTopic()
+  /* SPL-6889: an opened topic is never left in a collapsed strip */
+  if (key === 'pane') usePaneCollapse().showThreads()
   const client = s.live.ensure()
   if (taskId.value && taskId.value !== id && client) client.unsubscribe(taskId.value)
   if (taskId.value !== id) resetFeed(s)

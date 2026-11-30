@@ -15,6 +15,9 @@
 #       since (an in-flight apply)                    -> stale-tree + WARN, rc 0
 #      CONTROL: behind, step inputs unchanged         -> prd-leads, rc 1
 #      CONTROL: tree = origin/master                  -> prd-leads, rc 1
+#      a pending env is excused only by ITS inputs (tf dir or that env's
+#      tfvars): only prd tfvars changed, dev pending -> prd-leads, rc 1
+#      a tree ahead of / diverged from origin/master  -> prd-leads, rc 1
 #   6. the action plans only: no apply, no gcloud, no provision
 #   7. the daily tick script: prd leads -> one note (DRY_RUN=0 only); fine
 #      or unknown -> no note; it exits the action's code
@@ -113,9 +116,23 @@ grep -q '^ENV_ORDER WARN: 1 tf row(s) stale-tree' <<<"$out" && ! grep -q 'ENV_OR
 check "CONTROL tf: stale tree, step inputs unchanged -> prd-leads" 1 '^tf +030-x +pending +clean +prd-leads' STUB_DEV_RC=2 STUB_SHA="$S1"
 check "CONTROL tf: tree = origin/master -> prd-leads" 1 "^tf +030-x +pending +clean +prd-leads +tree=${S2:0:8}" STUB_DEV_RC=2 STUB_SHA="$S2"
 check "tf: tree = origin/master, both clean -> equal" 0 '^tf +030-x +clean +clean +equal' STUB_SHA="$S2"
-check "tf: stale tree, a prd-only change -> stale-tree (any non-equal verdict)" 0 '^tf +030-x +clean +pending +stale-tree +dev-leads' STUB_PRD_RC=2 STUB_SHA="$S0"
+check "tf: stale tree, prd pending, only dev inputs changed -> dev-leads, not excused" 0 '^tf +030-x +clean +pending +dev-leads +tree=' STUB_PRD_RC=2 STUB_SHA="$S0"
 check "tf: stale tree but a plan error -> unknown stays" 2 '^tf +030-x +error +clean +unknown' STUB_DEV_RC=1 STUB_SHA="$S0"
 check "tf: no tip ref -> prd-leads, never a guess" 1 '^tf +030-x +pending +clean +prd-leads' STUB_DEV_RC=2 STUB_SHA="$S0" ENV_ORDER_TIP_REF=refs/no/such
+# W1: each pending env is excused only by ITS inputs. S3 changes only the prd
+# tfvars; origin/master = S3, tree = S2.
+mkdir -p "$REPO/csi-spl-cnf/csi-spl/prd/tf"
+echo 'workspaces = ["a"]' >"$REPO/csi-spl-cnf/csi-spl/prd/tf/030-x.vars.tfvars"
+S3=$(commitr "030-x prd tfvars only")
+git -C "$REPO" update-ref refs/remotes/origin/master "$S3"
+check "tf: stale, only prd tfvars changed, dev pending -> prd-leads rc 1" 1 "^tf +030-x +pending +clean +prd-leads +tree=${S2:0:8}" STUB_DEV_RC=2 STUB_SHA="$S2"
+check "tf: stale, only prd tfvars changed, prd pending -> stale-tree" 0 "^tf +030-x +clean +pending +stale-tree +dev-leads on tree=${S2:0:8}" STUB_PRD_RC=2 STUB_SHA="$S2"
+check "tf: stale, both pending, only prd tfvars changed -> both-behind stays" 0 "^tf +030-x +pending +pending +both-behind +tree=${S2:0:8}" STUB_DEV_RC=2 STUB_PRD_RC=2 STUB_SHA="$S2"
+# W2: a tree AHEAD of origin/master (not an ancestor) is never stale-tree.
+echo 'workspaces = ["b"]' >"$REPO/csi-spl-cnf/csi-spl/dev/tf/030-x.vars.tfvars"
+S4=$(commitr "030-x dev tfvars, not on origin/master")
+check "tf: tree ahead of origin/master, dev inputs differ -> prd-leads rc 1" 1 "^tf +030-x +pending +clean +prd-leads +tree=${S4:0:8}" STUB_DEV_RC=2 STUB_SHA="$S4"
+git -C "$REPO" reset -q --hard "$S3"
 
 check "tf: a plan error is unknown" 2 '^tf +030-x +error +clean +unknown' STUB_DEV_RC=1
 grep -q '^ENV_ORDER UNKNOWN' <<<"$out" && pass "an unknown row is named" || fail "no UNKNOWN line: $out"

@@ -17,8 +17,9 @@
 # @description Verdicts: equal, dev-leads, prd-leads, both-behind (both envs
 # @description pending against the tree), in-flight, unknown (cannot tell),
 # @description stale-tree (SPL-6862: a tf row planned on a tree behind
-# @description origin/master whose step inputs changed since: an in-flight
-# @description apply, a WARN line, not a lead). Prints a table
+# @description origin/master (an ancestor of it) where, for each pending env,
+# @description the step's terraform dir or that env's tfvars changed since: an
+# @description in-flight apply, a WARN line, not a lead). Prints a table
 # @description and exits 1 when any row is prd-leads, 2 when none is but a row
 # @description is unknown, else 0. Plans only (-lock=false): nothing applied, no
 # @description GCP mutation. The daily cron: do_check_env_order_install_cron.
@@ -61,7 +62,7 @@ _env_order_report() {
     [[ "$v" == unknown ]] && unknown=$((unknown + 1))
     [[ "$v" == stale-tree ]] && stale=$((stale + 1))
   done
-  ((stale)) && echo "ENV_ORDER WARN: $stale tf row(s) stale-tree: planned on a tree behind ${ENV_ORDER_TIP_REF:-origin/master} whose step inputs changed since (see each row's shas); re-run once the main checkout is there"
+  ((stale)) && echo "ENV_ORDER WARN: $stale tf row(s) stale-tree (planned on an ancestor of ${ENV_ORDER_TIP_REF:-origin/master}; each pending env's step inputs changed since; see each row's shas); re-run once the main checkout is there"
   if ((lead)); then
     echo "ENV_ORDER FAIL: prd leads dev in $lead row(s): apply/deploy them on dev first (dev always equals or leads prd)"
     return 1
@@ -88,7 +89,7 @@ _env_order_tf_rows() {
     dv="$(_env_order_plan dev "$s")"; pv="$(_env_order_plan prd "$s")"
     dsha="${dv#* }"; dv="${dv%% *}"; pv="${pv%% *}"
     v="$(_env_order_tf_verdict "$dv" "$pv")"; note="tree=${dsha:0:8}"
-    if [[ "$v" != equal && "$v" != unknown ]] && tip="$(_env_order_stale_tree "$s" "$dsha")"; then
+    if [[ "$v" != equal && "$v" != unknown ]] && tip="$(_env_order_stale_tree "$s" "$dsha" "$dv" "$pv")"; then
       note="$v on tree=${dsha:0:8}; $s inputs changed up to ${ENV_ORDER_TIP_REF:-origin/master}=${tip:0:8}"
       v="stale-tree"
     fi
@@ -96,18 +97,26 @@ _env_order_tf_rows() {
   done
 }
 
-# _env_order_stale_tree <step> <tree sha>: prints the tip sha and returns 0 when
-# the planned tree is not the tip and the step's inputs (its terraform dir, its
-# dev and prd tfvars) differ between them: the plan read a tree an apply has
-# already moved past (SPL-6862). Anything it cannot resolve returns 1.
+# _env_order_stale_tree <step> <tree sha> <dev> <prd>: prints the tip sha and
+# returns 0 when the planned tree is an ancestor of the tip (behind it, never
+# ahead or diverged) and, for EACH pending env, that env's inputs (the step's
+# terraform dir or that env's tfvars) differ between them: the plan read a tree
+# an apply has already moved past (SPL-6862). A pending env whose own inputs
+# are the same in the tree and the tip is not explained by the lag, so the row
+# keeps its verdict. Anything it cannot resolve returns 1.
 _env_order_stale_tree() {
-  local step="$1" tree="$2" tip app="$SPL_ORG_APP"
+  local step="$1" tree="$2" tip app="$SPL_ORG_APP" e
   [[ "$tree" =~ ^[0-9a-f]{7,40}$ ]] || return 1
   tip="$(git -C "$APP_PATH" rev-parse -q --verify "${ENV_ORDER_TIP_REF:-origin/master}^{commit}" 2>/dev/null)" || return 1
   tree="$(git -C "$APP_PATH" rev-parse -q --verify "$tree^{commit}" 2>/dev/null)" || return 1
   [[ "$tree" != "$tip" ]] || return 1
-  git -C "$APP_PATH" diff --quiet "$tree" "$tip" -- "$app-iac/src/terraform/$step" \
-    "$app-cnf/$app/dev/tf/$step.*" "$app-cnf/$app/prd/tf/$step.*" && return 1
+  git -C "$APP_PATH" merge-base --is-ancestor "$tree" "$tip" || return 1
+  [[ "$3" == pending || "$4" == pending ]] || return 1
+  for e in dev prd; do
+    [[ "$e" == dev && "$3" == pending || "$e" == prd && "$4" == pending ]] || continue
+    git -C "$APP_PATH" diff --quiet "$tree" "$tip" -- "$app-iac/src/terraform/$step" \
+      "$app-cnf/$app/$e/tf/$step.*" && return 1
+  done
   echo "$tip"
 }
 

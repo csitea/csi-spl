@@ -256,6 +256,8 @@ function close(s: Live) {
   s.taskId.value = null
   s.messages.value = []
   s.archivedAt.value = ''
+  /* SPL-6889: a closed pane ends the reload's re-open window */
+  if (s.key === 'pane') usePaneCollapse().endReopen()
 }
 
 /**

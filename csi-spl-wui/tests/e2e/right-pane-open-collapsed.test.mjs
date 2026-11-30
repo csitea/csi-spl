@@ -22,6 +22,14 @@
 //        ?topic= still in the address keeps the strip (stored collapsed)
 //     R2 ... and the next click on ANOTHER card shows the pane again
 //     R3 the same reload case on the lobby's right pane (/lobby)
+//     X1 (R7 re-review W1) a card opened, the triangle, a click on the SAME
+//        card shows the pane again (an explicit open, not a re-read)
+//     X2 ... and after leaving the topic (no ?topic=) a click on that card
+//        shows it: the owner's 486aae0a picture. X3, X4: both on /lobby
+//     W1 (R7 W2) a re-read of the open topic with the pane collapsed (the
+//        live pane's open(id): archive Undo, retry, view-token) keeps the strip
+//     W2 the same on /channel/lobby (the topic store's openTarget of the
+//        open target)
 //
 // Run:
 //   BASE_URL=<generated bundle> pnpm run test:e2e right-pane-open-collapsed
@@ -212,6 +220,57 @@ try {
       const again = await waitState(p, shown)
       ok('R2 ... the next click on another card shows the pane', shown(again) && !again.storedThreads, again)
     }
+    ok(`${tag} ... no page error`, errors.length === 0, errors)
+    await ctx.close()
+  }
+
+  /* ---- X1..X4: a click on the topic collapsed on is explicit (R7 re-review W1) ---- */
+  for (const path of [PATH, '/lobby']) {
+    for (const leave of [false, true]) {
+      const tag = (path === PATH ? ['X1', 'X2'] : ['X3', 'X4'])[leave ? 1 : 0]
+      const { p, ctx, errors } = await page(browser, {}, path)
+      await clickCard(p, 0)
+      await waitState(p, shown)
+      await p.click('[data-test=pane-collapse-threads]')
+      const strip = await waitState(p, (x) => x.collapsed)
+      let left = null
+      if (leave) {
+        await p.evaluate(() => document.querySelector('#__nuxt').__vue_app__.config.globalProperties.$router.replace({ query: {} }))
+        left = await waitState(p, (x) => !/topic=/.test(x.url))
+      }
+      await clickCard(p, 0)
+      const again = await waitState(p, shown)
+      const what = leave ? 'left the topic (no ?topic=), a click on that card' : 'the same card again'
+      ok(`${tag} ${path}: card, triangle, ${what} shows the pane`, strip.collapsed && (!left || !/topic=/.test(left.url)) && shown(again) && !again.storedThreads, { strip, left, again })
+      ok(`${tag} ... no page error`, errors.length === 0, errors)
+      await ctx.close()
+    }
+  }
+
+  /* ---- W1, W2: a re-read of the open topic keeps the reader's collapse (R7 W2) ---- */
+  for (const path of ['/lobby', PATH]) {
+    const tag = path === PATH ? 'W2' : 'W1'
+    const { p, ctx, errors } = await page(browser, {}, path)
+    const id = await clickCard(p, 0)
+    await waitState(p, shown)
+    await p.click('[data-test=pane-collapse-threads]')
+    const strip = await waitState(p, (x) => x.collapsed)
+    const how = await p.evaluate((tid, lobby) => {
+      const pinia = document.querySelector('#__nuxt').__vue_app__.config.globalProperties.$pinia
+      if (lobby) {
+        const pane = pinia._s.get('live-pane')
+        if (!pane || pane.taskId !== tid) return 'no live-pane on ' + tid
+        void pane.open(tid)
+        return 'live-pane.open'
+      }
+      const topic = pinia._s.get('topic')
+      if (!topic || !topic.target || topic.target.taskId !== tid) return 'no topic target on ' + tid
+      topic.openTarget({ ...topic.target }, topic.rootMsg)
+      return 'topic.openTarget'
+    }, id, path === '/lobby')
+    await sleep(1500)
+    const after = await p.evaluate(paneState)
+    ok(`${tag} ${path}: a re-read of the open topic (${how}) keeps the strip`, /open/.test(how) && strip.collapsed && after.collapsed && after.storedThreads, { how, strip, after })
     ok(`${tag} ... no page error`, errors.length === 0, errors)
     await ctx.close()
   }

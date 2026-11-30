@@ -121,6 +121,8 @@ function openActions(s: TopicState, channel: ReturnType<typeof useChannelStore>)
   }
 
   function close() {
+    /* SPL-6889: a closed pane ends the reload's re-open window */
+    usePaneCollapse().endReopen()
     s.open.value = false
     s.parentTaskId.value = null
     s.target.value = null

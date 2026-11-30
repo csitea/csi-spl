@@ -1,5 +1,6 @@
 import type { SpoolMessage } from '~/types/spool'
 import { useTopicStore, type TopicTarget } from '~/stores/topic'
+import { usePaneCollapse } from '~/stores/pane-collapse'
 import { keepsArchivedTopic, queryWithTopic, sameQuery, sameTarget, targetFromQuery, topicFeedRelease, topicTargetFor } from '~/utils/topic-open.mjs'
 
 /**
@@ -54,6 +55,9 @@ export function useTopicRoute(opts: {
   function openRow(msg: SpoolMessage) {
     const target = topicTargetFor(msg, { currentTaskId: opts.currentTaskId ? opts.currentTaskId() : '' }) as TopicTarget | null
     if (!target) return
+    /* SPL-6889 (R7 re-review W1): a click is an explicit open, the open card
+       included: it shows the pane even on the topic the reader collapsed on */
+    usePaneCollapse().showThreads(target.taskId, true)
     void opts.open(target, msg)
   }
 

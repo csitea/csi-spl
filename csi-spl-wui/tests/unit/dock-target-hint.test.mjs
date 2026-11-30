@@ -144,8 +144,10 @@ describe('the composer looks different per mode (HUM-24)', () => {
     assert.match(src('src/pages/dm/[peer].vue'), /dm: true \}\)/)
     /* 4.8.7 regression: "New topic in #x — Enter for a new line · Ctrl+Ent…"
        was cut off next to a long chip; the placeholder is the one before HUM-24 */
-    for (const page of ['src/pages/channel/[name].vue', 'src/pages/lobby.vue', 'src/pages/t/[task_id].vue']) {
-      assert.match(src(page), /sk\('search\.placeholder_target'\)/, page)
+    assert.match(src('src/pages/t/[task_id].vue'), /sk\('search\.placeholder_target'\)/)
+    /* SPL-6882 (owner, t1 2d01c146): a channel with no topic open says "+ #name start a new topic ..." */
+    for (const page of ['src/pages/channel/[name].vue', 'src/pages/lobby.vue']) {
+      assert.match(src(page), /sk\('search\.placeholder_new_topic'\)/, page)
     }
     assert.doesNotMatch(c, /\[data-mode\]:not\(\.omnibox--bottom\) textarea::placeholder/)
     assert.match(src('src/components/MessageCard.vue'), /data-test="msg-edit-mode"/)

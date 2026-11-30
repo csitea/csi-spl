@@ -1283,6 +1283,8 @@
     "placeholder_target": "Порука за {target} — Enter за нови ред · Ctrl+Enter или Cmd+Enter шаље · /search претражује свуда",
     "phone_hints": "Enter за нови ред · Ctrl+Enter или Cmd+Enter шаље · /search претражује свуда",
     "placeholder_target_enter": "Порука за {target} — Enter šalje · Shift+Enter dodaje red · /search претражује свуда",
+    "placeholder_new_topic": "+ {channel} започните нову тему тако што ћете овде написати своју прву поруку и притиснути Ctrl + Enter, а /s за претрагу",
+    "placeholder_new_topic_enter": "+ {channel} започните нову тему тако што ћете овде написати своју прву поруку и притиснути Enter, а /s за претрагу",
     "phone_hints_enter": "Enter šalje · Shift+Enter dodaje red · /search претражује свуда",
     "unreachable": "Услуга претраге није доступна. Покушајте ускоро поново.",
     "help_button": "Синтакса претраге",

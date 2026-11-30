@@ -1283,6 +1283,8 @@
     "placeholder_target": "Meddelande till {target} — Enter för en ny rad · Ctrl+Enter eller Cmd+Enter skickar · /search söker överallt",
     "phone_hints": "Enter för en ny rad · Ctrl+Enter eller Cmd+Enter skickar · /search söker överallt",
     "placeholder_target_enter": "Meddelande till {target} — Enter skickar · Shift+Enter lägger till en rad · /search söker överallt",
+    "placeholder_new_topic": "+ {channel} starta ett nytt ämne genom att skriva ditt första meddelande här och trycka på Ctrl + Enter, och /s för att söka",
+    "placeholder_new_topic_enter": "+ {channel} starta ett nytt ämne genom att skriva ditt första meddelande här och trycka på Enter, och /s för att söka",
     "phone_hints_enter": "Enter skickar · Shift+Enter lägger till en rad · /search söker överallt",
     "unreachable": "Söktjänsten kunde inte nås. Försök igen om en stund.",
     "help_button": "Söksyntax",

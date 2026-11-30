@@ -1283,6 +1283,8 @@
     "placeholder_target": "Повідомлення для {target} — Enter для нового рядка · Ctrl+Enter або Cmd+Enter надсилає · /search шукає всюди",
     "phone_hints": "Enter для нового рядка · Ctrl+Enter або Cmd+Enter надсилає · /search шукає всюди",
     "placeholder_target_enter": "Повідомлення для {target} — Enter надсилає · Shift+Enter додає рядок · /search шукає всюди",
+    "placeholder_new_topic": "+ {channel} розпочніть нову тему, написавши тут своє перше повідомлення та натиснувши Ctrl + Enter, а також /s для пошуку",
+    "placeholder_new_topic_enter": "+ {channel} розпочніть нову тему, написавши тут своє перше повідомлення та натиснувши Enter, а також /s для пошуку",
     "phone_hints_enter": "Enter надсилає · Shift+Enter додає рядок · /search шукає всюди",
     "unreachable": "Сервіс пошуку недоступний. Спробуйте трохи пізніше.",
     "help_button": "Синтаксис пошуку",

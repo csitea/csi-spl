@@ -130,7 +130,7 @@ async function phoneCase(browser, width, height) {
   const errors = []
 
   const a = await open(browser, vp, '/channel/alerts', '.spool-main article.msg[data-msg-id]')
-  const desk = 'Message #alerts — Enter sends · Shift+Enter adds a line · /search to search everything'
+  const desk = '+ #alerts start a new topic by writing your first message here and pressing Enter, and /s to search'
   const f1 = await field(a.p, desk)
   if (SHOTS) await a.p.screenshot({ path: join(SHOTS, `phone-composer-target-${width}-channel.png`) })
   ok(`${tag} 1 #alerts (level 2): placeholder is "#alerts" and is not clipped (AC4)`, Boolean(f1 && f1.level === '2' && f1.placeholder === '#alerts' && ac4(f1)), f1)
@@ -168,7 +168,7 @@ async function phoneCase(browser, width, height) {
 async function desktopCase(browser) {
   const { p, errors } = await open(browser, { width: 1440, height: 900 }, '/channel/alerts', '.spool-main article.msg[data-msg-id]')
   const f = await field(p)
-  ok('1440px the desktop placeholder keeps its key hints (FR-008)', Boolean(f && f.placeholder.startsWith('Message #alerts — ') && f.placeholder.includes('/search')), f)
+  ok('1440px the desktop placeholder keeps its key hints (FR-008)', Boolean(f && f.placeholder.startsWith('+ #alerts ') && f.placeholder.includes('/s to search')), f)
   ok('1440px no page error', errors.length === 0, errors)
   await p.close()
 }

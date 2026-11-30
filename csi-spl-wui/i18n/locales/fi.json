@@ -1283,6 +1283,8 @@
     "placeholder_target": "Viesti: {target} — Enter lisää rivin · Ctrl+Enter tai Cmd+Enter lähettää · /search hakee kaikkialta",
     "phone_hints": "Enter lisää rivin · Ctrl+Enter tai Cmd+Enter lähettää · /search hakee kaikkialta",
     "placeholder_target_enter": "Viesti: {target} — Enter lähettää · Shift+Enter lisää rivin · /search hakee kaikkialta",
+    "placeholder_new_topic": "+ {channel} aloita uusi aihe kirjoittamalla ensimmäinen viestisi tähän ja painamalla Ctrl + Enter, ja /s hakee",
+    "placeholder_new_topic_enter": "+ {channel} aloita uusi aihe kirjoittamalla ensimmäinen viestisi tähän ja painamalla Enter, ja /s hakee",
     "phone_hints_enter": "Enter lähettää · Shift+Enter lisää rivin · /search hakee kaikkialta",
     "unreachable": "Hakupalveluun ei saatu yhteyttä. Yritä hetken päästä uudelleen.",
     "help_button": "Hakusyntaksi",

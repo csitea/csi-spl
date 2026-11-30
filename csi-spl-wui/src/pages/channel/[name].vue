@@ -184,7 +184,7 @@ function replyTarget() {
 
 /* 022: the Omnibox lives in the top bar and sends here while this page is on screen */
 useOmniboxTarget({
-  placeholder: () => (stack.isMobile.value ? t(replyTarget() ? 'composer.phone_placeholder_reply' : 'composer.phone_placeholder_channel', { name: name.value }) : replyTarget() ? t(sk('topic.reply_placeholder')) : t(sk('search.placeholder_target'), { target: '#' + name.value })),
+  placeholder: () => (stack.isMobile.value ? t(replyTarget() ? 'composer.phone_placeholder_reply' : 'composer.phone_placeholder_channel', { name: name.value }) : replyTarget() ? t(sk('topic.reply_placeholder')) : t(sk('search.placeholder_new_topic'), { channel: '#' + name.value })),
   dock: () => ({ reply: Boolean(replyTarget()), target: '#' + titleName.value }),
   place: () => (replyTarget() ? `t:${replyTarget()}` : `ch:${name.value}`),
   send: onSend,

@@ -1283,6 +1283,8 @@
     "placeholder_target": "Sõnum: {target} — Enter lisab rea · Ctrl+Enter või Cmd+Enter saadab · /search otsib kõikjalt",
     "phone_hints": "Enter lisab rea · Ctrl+Enter või Cmd+Enter saadab · /search otsib kõikjalt",
     "placeholder_target_enter": "Sõnum: {target} — Enter saadab · Shift+Enter lisab rea · /search otsib kõikjalt",
+    "placeholder_new_topic": "+ {channel} alusta uut teemat: kirjuta siia oma esimene sõnum ja vajuta Ctrl + Enter; /s otsib",
+    "placeholder_new_topic_enter": "+ {channel} alusta uut teemat: kirjuta siia oma esimene sõnum ja vajuta Enter; /s otsib",
     "phone_hints_enter": "Enter saadab · Shift+Enter lisab rea · /search otsib kõikjalt",
     "unreachable": "Otsinguteenusega ei saanud ühendust. Proovi varsti uuesti.",
     "help_button": "Otsingu süntaks",

@@ -1283,6 +1283,8 @@
     "placeholder_target": "Wiadomość do {target} — Enter dodaje wiersz · Ctrl+Enter lub Cmd+Enter wysyła · /search szuka wszędzie",
     "phone_hints": "Enter dodaje wiersz · Ctrl+Enter lub Cmd+Enter wysyła · /search szuka wszędzie",
     "placeholder_target_enter": "Wiadomość do {target} — Enter wysyła · Shift+Enter dodaje wiersz · /search szuka wszędzie",
+    "placeholder_new_topic": "+ {channel} zacznij nowy temat: napisz tutaj pierwszą wiadomość i naciśnij Ctrl + Enter, a /s, aby wyszukać",
+    "placeholder_new_topic_enter": "+ {channel} zacznij nowy temat: napisz tutaj pierwszą wiadomość i naciśnij Enter, a /s, aby wyszukać",
     "phone_hints_enter": "Enter wysyła · Shift+Enter dodaje wiersz · /search szuka wszędzie",
     "unreachable": "Usługa wyszukiwania jest nieosiągalna. Spróbuj ponownie za chwilę.",
     "help_button": "Składnia wyszukiwania",

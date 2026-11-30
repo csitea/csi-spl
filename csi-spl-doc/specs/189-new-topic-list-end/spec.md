@@ -277,6 +277,29 @@ that review and never ships unreviewed.
   edge rule themselves.
 - No per-account setting for the pin: it follows Message order.
 
+### 7.3 The empty composer's new-topic hint (SPL-6882)
+
+Owner HUM-10, t1 #spool-hub-ui topic 2d01c146 (msgs bf8daad5, 41a024aa,
+ba788019): "+ <<channel-name>> start a new topic by writing here your first
+msg and hitting Ctrl + Enter ( Enter ) according to personal settings", "and
+/s to search", "of course the text should be different according to the
+language setting of the user".
+
+- On a channel page (`wui/pages/channel/[name].vue`, `wui/pages/lobby.vue`)
+  with no topic open, the desktop Omnibox placeholder is
+  `search.placeholder_new_topic` ("+ #name start a new topic by writing your
+  first message here and pressing Ctrl + Enter, and /s to search"), or
+  `search.placeholder_new_topic_enter` (names Enter) when the user's
+  Settings -> Behaviour -> Text fields setting makes Enter send
+  (`useSubmitKey().hintFor`).
+- Each of the 19 locales has its own text; Google Cloud Translation check run
+  `20261130T124041Z-6894ed0d` (36 rows, 6 match, 30 differ by choice, 0
+  placeholder).
+- Unchanged: the phone placeholder (`#name`), the reply placeholder with a
+  topic open, and the DM and topic pages (`search.placeholder_target`).
+- Test: `tests/e2e/composer-new-topic-hint.test.mjs` (channel name, both send
+  keys, `/fi/` language; red on the base).
+
 ## 8. Review
 
 v0.1 was for the owner's form (section 1). v0.2 folded the four answers

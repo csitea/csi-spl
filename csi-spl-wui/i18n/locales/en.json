@@ -1283,6 +1283,8 @@
     "placeholder_target": "Message {target} — Enter for a new line · Ctrl+Enter or Cmd+Enter to send · /search to search everything",
     "phone_hints": "Enter for a new line · Ctrl+Enter or Cmd+Enter to send · /search to search everything",
     "placeholder_target_enter": "Message {target} — Enter sends · Shift+Enter adds a line · /search to search everything",
+    "placeholder_new_topic": "+ {channel} start a new topic by writing your first message here and pressing Ctrl + Enter, and /s to search",
+    "placeholder_new_topic_enter": "+ {channel} start a new topic by writing your first message here and pressing Enter, and /s to search",
     "phone_hints_enter": "Enter sends · Shift+Enter adds a line · /search to search everything",
     "unreachable": "The search service could not be reached. Try again shortly.",
     "help_button": "Search syntax",

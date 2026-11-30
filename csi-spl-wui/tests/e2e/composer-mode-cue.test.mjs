@@ -186,14 +186,14 @@ async function desktopCase(browser, theme) {
   await shot(p, `new-1440-${theme}`)
   ok(`${tag} 1 the list: no chip anywhere, no reply arrow, the form is mode new`,
     Boolean(c1 && c1.mode === 'new' && c1.chip === null && c1.line === null && c1.mark === null), c1)
-  ok(`${tag} 1 GO says "Start topic", the placeholder is the old "Message #alerts", ONE plain 1px border (no lilac edge)`,
-    Boolean(c1 && c1.go === 'Start topic' && c1.placeholder.startsWith('Message #alerts') && c1.single), c1)
+  ok(`${tag} 1 GO says "Start topic", the placeholder is "+ #alerts start a new topic ..." (SPL-6882), ONE plain 1px border (no lilac edge)`,
+    Boolean(c1 && c1.go === 'Start topic' && c1.placeholder.startsWith('+ #alerts ') && c1.single), c1)
   /* HUM-10: the placeholder already contains "#alerts". A hash glyph in
      front of it is a leading "#" plus the field's start gap. CONTROL: return
      'hash' for an undocked new topic and shown becomes "# Message #alerts". */
   const shown1 = (c1 && c1.glyph && c1.glyph.kind === 'hash' ? '# ' : '') + (c1 ? c1.placeholder : '')
   ok(`${tag} 1 HUM-10: no hash glyph before "#alerts"; the channel hash appears once`,
-    Boolean(c1 && c1.glyph === null && c1.placeholder.startsWith('Message #alerts') && (c1.placeholder.match(/#/g) || []).length === 1 && !/^#\s+/.test(shown1)),
+    Boolean(c1 && c1.glyph === null && c1.placeholder.startsWith('+ #alerts ') && (c1.placeholder.match(/#/g) || []).length === 1 && !/^#\s+/.test(shown1)),
     { placeholder: c1 && c1.placeholder, glyph: c1 && c1.glyph, shown: shown1 })
   ok(`${tag} 1 the field stays one line in the bar (<= 50 px)`,
     Boolean(c1 && c1.fieldH > 0 && c1.fieldH <= 50), { fieldH: c1 && c1.fieldH })

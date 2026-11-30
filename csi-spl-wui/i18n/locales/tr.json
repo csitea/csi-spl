@@ -1283,6 +1283,8 @@
     "placeholder_target": "{target} için mesaj — Enter yeni satır ekler · Ctrl+Enter veya Cmd+Enter gönderir · /search her yerde arar",
     "phone_hints": "Enter yeni satır ekler · Ctrl+Enter veya Cmd+Enter gönderir · /search her yerde arar",
     "placeholder_target_enter": "{target} için mesaj — Enter gönderir · Shift+Enter satır ekler · /search her yerde arar",
+    "placeholder_new_topic": "+ {channel} ilk mesajınızı buraya yazıp Ctrl + Enter tuşlarına basarak yeni bir konu başlatın ve /s ile arama yapın",
+    "placeholder_new_topic_enter": "+ {channel} ilk mesajınızı buraya yazıp Enter tuşuna basarak yeni bir konu başlatın ve /s ile arama yapın",
     "phone_hints_enter": "Enter gönderir · Shift+Enter satır ekler · /search her yerde arar",
     "unreachable": "Arama hizmetine ulaşılamadı. Birazdan tekrar deneyin.",
     "help_button": "Arama sözdizimi",

@@ -1283,6 +1283,8 @@
     "placeholder_target": "Žinutė: {target} — Enter naujai eilutei · Ctrl+Enter arba Cmd+Enter siunčia · /search ieško visur",
     "phone_hints": "Enter naujai eilutei · Ctrl+Enter arba Cmd+Enter siunčia · /search ieško visur",
     "placeholder_target_enter": "Žinutė: {target} — Enter siunčia · Shift+Enter prideda eilutę · /search ieško visur",
+    "placeholder_new_topic": "+ {channel} pradėkite naują temą: parašykite čia pirmąją žinutę ir paspauskite Ctrl + Enter, o /s – paieška",
+    "placeholder_new_topic_enter": "+ {channel} pradėkite naują temą: parašykite čia pirmąją žinutę ir paspauskite Enter, o /s – paieška",
     "phone_hints_enter": "Enter siunčia · Shift+Enter prideda eilutę · /search ieško visur",
     "unreachable": "Paieškos paslauga nepasiekiama. Netrukus bandykite dar kartą.",
     "help_button": "Paieškos sintaksė",

@@ -1283,6 +1283,8 @@
     "placeholder_target": "Съобщение до {target} — Enter за нов ред · Ctrl+Enter или Cmd+Enter за изпращане · /search за търсене навсякъде",
     "phone_hints": "Enter за нов ред · Ctrl+Enter или Cmd+Enter за изпращане · /search за търсене навсякъде",
     "placeholder_target_enter": "Съобщение до {target} — Enter изпраща · Shift+Enter добавя ред · /search за търсене навсякъде",
+    "placeholder_new_topic": "+ {channel} започнете нова тема, като напишете първото си съобщение тук и натиснете Ctrl + Enter, а /s е за търсене",
+    "placeholder_new_topic_enter": "+ {channel} започнете нова тема, като напишете първото си съобщение тук и натиснете Enter, а /s е за търсене",
     "phone_hints_enter": "Enter изпраща · Shift+Enter добавя ред · /search за търсене навсякъде",
     "unreachable": "Услугата за търсене не е достъпна. Опитайте отново след малко.",
     "help_button": "Синтаксис на търсене",

@@ -1283,6 +1283,8 @@
     "placeholder_target": "Mesaj către {target} — Enter pentru un rând nou · Ctrl+Enter sau Cmd+Enter pentru a trimite · /search pentru a căuta peste tot",
     "phone_hints": "Enter pentru un rând nou · Ctrl+Enter sau Cmd+Enter pentru a trimite · /search pentru a căuta peste tot",
     "placeholder_target_enter": "Mesaj către {target} — Enter trimite · Shift+Enter adaugă un rând · /search pentru a căuta peste tot",
+    "placeholder_new_topic": "+ {channel} începe un subiect nou scriind aici primul tău mesaj și apăsând Ctrl + Enter, iar /s pentru căutare",
+    "placeholder_new_topic_enter": "+ {channel} începe un subiect nou scriind aici primul tău mesaj și apăsând Enter, iar /s pentru căutare",
     "phone_hints_enter": "Enter trimite · Shift+Enter adaugă un rând · /search pentru a căuta peste tot",
     "unreachable": "Serviciul de căutare nu poate fi contactat. Încercați din nou în curând.",
     "help_button": "Sintaxa căutării",

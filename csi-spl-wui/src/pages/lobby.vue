@@ -161,7 +161,7 @@ function lobbyReplyId() {
 }
 
 useOmniboxTarget({
-  placeholder: () => (stack.isMobile.value ? t(lobbyReplyId() ? 'composer.phone_placeholder_reply' : 'composer.phone_placeholder_channel', { name: 'lobby' }) : lobbyReplyId() ? t(sk('topic.reply_placeholder')) : t(sk('search.placeholder_target'), { target: '#lobby' })),
+  placeholder: () => (stack.isMobile.value ? t(lobbyReplyId() ? 'composer.phone_placeholder_reply' : 'composer.phone_placeholder_channel', { name: 'lobby' }) : lobbyReplyId() ? t(sk('topic.reply_placeholder')) : t(sk('search.placeholder_new_topic'), { channel: '#lobby' })),
   dock: () => ({ reply: Boolean(lobbyReplyId()), target: '#lobby' }),
   place: () => (lobbyReplyId() ? `t:${lobbyReplyId()}` : 'ch:lobby'),
   send: (text: string, files: File[], topicId?: string, channelId?: string) => onSend(text, files, topicId, channelId),

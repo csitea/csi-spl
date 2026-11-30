@@ -1283,6 +1283,8 @@
     "placeholder_target": "Bericht aan {target} — Enter voor een nieuwe regel · Ctrl+Enter of Cmd+Enter om te verzenden · /search om overal te zoeken",
     "phone_hints": "Enter voor een nieuwe regel · Ctrl+Enter of Cmd+Enter om te verzenden · /search om overal te zoeken",
     "placeholder_target_enter": "Bericht aan {target} — Enter verstuurt · Shift+Enter voegt een regel toe · /search om overal te zoeken",
+    "placeholder_new_topic": "+ {channel} start een nieuw onderwerp door hier je eerste bericht te schrijven en op Ctrl + Enter te drukken, en /s om te zoeken",
+    "placeholder_new_topic_enter": "+ {channel} start een nieuw onderwerp door hier je eerste bericht te schrijven en op Enter te drukken, en /s om te zoeken",
     "phone_hints_enter": "Enter verstuurt · Shift+Enter voegt een regel toe · /search om overal te zoeken",
     "unreachable": "De zoekdienst is niet bereikbaar. Probeer het zo opnieuw.",
     "help_button": "Zoeksyntaxis",

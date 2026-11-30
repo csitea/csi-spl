@@ -1283,6 +1283,8 @@
     "placeholder_target": "הודעה אל {target} — Enter לשורה חדשה · Ctrl+Enter או Cmd+Enter לשליחה · ‎/search לחיפוש בכל מקום",
     "phone_hints": "Enter לשורה חדשה · Ctrl+Enter או Cmd+Enter לשליחה · ‎/search לחיפוש בכל מקום",
     "placeholder_target_enter": "הודעה אל {target} — Enter שולח · Shift+Enter מוסיף שורה · ‎/search לחיפוש בכל מקום",
+    "placeholder_new_topic": "+ {channel} התחילו נושא חדש: כתבו כאן את ההודעה הראשונה שלכם והקישו Ctrl + Enter, ו-‎/s לחיפוש",
+    "placeholder_new_topic_enter": "+ {channel} התחילו נושא חדש: כתבו כאן את ההודעה הראשונה שלכם והקישו Enter, ו-‎/s לחיפוש",
     "phone_hints_enter": "Enter שולח · Shift+Enter מוסיף שורה · ‎/search לחיפוש בכל מקום",
     "unreachable": "לא ניתן להגיע לשירות החיפוש. נסו שוב בעוד רגע.",
     "help_button": "תחביר חיפוש",

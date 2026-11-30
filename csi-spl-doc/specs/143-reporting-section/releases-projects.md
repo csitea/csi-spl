@@ -1,6 +1,6 @@
 # Releases: software projects of a workspace, the project drop box (SPL-4963)
 
-Status: **Draft v0.2.9**. Rows B-1 (the schema, SPL-4983), B-2 (store and hub scoped, SPL-5108), B-3 (the contract, SPL-5475), B-4 (the store per project, SPL-5705), B-5 (the hub per project, SPL-5772), B-6 (registration and the box push per repo, SPL-5801) and B-6b (the hub's GitHub sync, its 5-minute loop, SPL-5808, then the webhook and "Sync now", SPL-6006, section 5) are built; the rest is not. The owner answered every question (section 9), nothing stays open. Epic SPL-2389.
+Status: **Draft v0.2.10**. Rows B-1 (the schema, SPL-4983), B-2 (store and hub scoped, SPL-5108), B-3 (the contract, SPL-5475), B-4 (the store per project, SPL-5705), B-5 (the hub per project, SPL-5772), B-6 (registration and the box push per repo, SPL-5801) and B-6b (the hub's GitHub sync, its 5-minute loop, SPL-5808, then the webhook and "Sync now", SPL-6006, section 5) and B-7 (the drop box, repo pills, URL picks and the Unreleased card, SPL-5853, `e8005826a`) are built. B-8 (the language review of B-7's keys, a-547 `ec897a01`) was done inside B-7's commit, not as a commit of its own. The rest, B-9, is not built. The owner answered every question (section 9), nothing stays open. Epic SPL-2389.
 Amends: [spec.md](spec.md) sections 2 and 6.1, and [spec 171](../171-workspace-own-repo/spec.md) where section 3 says so.
 Topic: `93b73456-c662-4785-85ea-00986338a550` (HUM-10, prd t1).
 

@@ -109,7 +109,8 @@
 #        locally only'; the next cron tick sends nothing
 #    24. owner-go keywords in quoted text (SPL-5670): RED CONTROLS a keyword
 #        only in a What happened / Why section (and its subheadings), a `>`
-#        quote, a fenced block, a negated `does not apply` -> GO; controls: a
+#        quote, a fenced block in a What happened section (b54-02), a
+#        negated `does not apply` -> GO; controls: a
 #        backticked prd step, an APPLY step after a symptom section, an
 #        apply not negated, a prd step under Context -> rc 4
 #    25. one review seat named with and without hand-<box>- (SPL-5670): RED
@@ -171,7 +172,7 @@
 #        do_provision_firebase_dns, do_tf_apply, do_tf_apply_target in a Do
 #        step with no Owner-go line -> rc 4 (was GO); controls: the six with
 #        an Owner-go line naming a HUM-10 message -> GO; the six only under
-#        Never, under Why or in a fenced block -> GO
+#        Never, under Why or in a fenced block under Evidence -> GO
 #    36. the author brief's tests in ran: (b52-02, rulebook C4, c-001
 #        ee10c09a): RED CONTROLS ran: with do_check_pre_push_lint only (a-099),
 #        without PRE_PUSH_TIER=full (a-113), without a named *.tst.sh /
@@ -211,6 +212,13 @@
 #        ( ) or bare, a condition outside the ( ), and an unconditional
 #        sentence beside a conditional one in the same ( ) (R7 g-588 N3)
 #        -> named, rc 1
+#    41. a fenced step and the rdb strip's N4 (b54-02, rc02-b54.sh's
+#        probes): RED CONTROLS a fenced `ENV=prd ... do_spl_desk_up` under
+#        Do, a `~~~` fenced make do-tf-apply under Steps, a fence before any
+#        heading, `do_rdb_migration_next, -a` / `. -a` / `, --actions` ->
+#        rc 1 (was 0); controls: a fence under Evidence / Never / a verbatim
+#        heading, a fenced test run, a fenced plain rdb claim, the rdb claim
+#        at a sentence end or before prose -> rc 0; a backticked desk_up -> 1
 #   REVIEW_GO_FUNC points the test at another copy of the action: the red
 #   controls run it against a mutant (see the commit that added this file).
 #------------------------------------------------------------------------------
@@ -1093,10 +1101,12 @@ Grok is on (round 33 and perf round 10 rows tonight had fresh grok R7 seats), so
 Do not count keywords in quoted text.' \
           'quote and fence|## Do
 > the owner: ENV=prd stays mine
+Fix the parser.
+
+## What happened
 ```
 ENV=prd DRY_RUN=0 ./run -a do_x
-```
-Fix the parser.'; do
+```'; do
   reset; abrief c-222 "${fx#*|}"
   f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" 24000000-0000-4000-8000-000000000001)
   run REVIEW_GO_MSG="$f"; rc=$?
@@ -1518,7 +1528,7 @@ run REVIEW_GO_MSG="$f"; rc=$?
   fail "35. owner-go ok rc=$rc out=$(tail -3 "$T/out")"
 for c in 'Never|## Never\nNever run %s.\n## Do\n1. Fix the unit test.' \
   'Why|## Why\nObserved after %s ran.\n## Do\n1. Fix the log format.' \
-  'fenced|## Do\n1. Fix the parser.\n```bash\n./run -a %s\n```'; do
+  'fenced under Evidence|## Evidence\n```bash\n./run -a %s\n```\n## Do\n1. Fix the parser.'; do
   reset; body=""
   for a in $A35; do body+="$(printf "${c#*|}" "$a")"$'\n'; done
   abrief c-222 "$body"
@@ -1661,6 +1671,27 @@ r37 c4 ctrl_same_test_unconditional_bare 1 "$B39"$'- Gates: `bash own.tst.sh`, `
 r37 c4 ctrl_condition_outside_paren 1 "$B39"$'- If it touches the store, run (`bash x.tst.sh`).' "x.tst.sh"
 r37 c4 ctrl_unconditional_sentence_beside_cond_paren 1 "$B39"$'- Gates: `bash own.tst.sh` (Run `bash x.tst.sh`. If the store changes, also note it.)' "x.tst.sh"
 r37 c4 red_cond_sentence_beside_unconditional_paren 0 "$B39"$'- Gates: `bash own.tst.sh` (Run `bash own.tst.sh`; `bash y.tst.sh` if the store changes.)'
+
+# --- 41. a fenced step is scanned, the rdb strip stops at a second action (b54-02) ----------------------
+# The probes are rc02-b54.sh's (bug-round-54-plan.md section 4.2): a fenced
+# `ENV=prd DRY_RUN=0 ./run -a do_spl_desk_up` under Do was rc 0, a GO with no
+# owner go; `do_rdb_migration_next, -a do_x` stripped DRY_RUN=0 while ./run
+# ran do_x under it (c-887@sat N4).
+R37_CASE=41
+r37 og red_fence_desk_up 1 $'# Lane brief\n## Do\n1. Run this:\n```bash\ncd csi-spl-orc && ENV=prd DRY_RUN=0 ./run -a do_spl_desk_up\n```' "'ENV=prd'"
+r37 og red_tilde_tf_apply 1 $'# Lane brief\n## Steps\n~~~\ncd csi-spl-orc && ENV=dev STEP=020 make do-tf-apply\n~~~' "'do-tf-apply'"
+r37 og red_fence_bare 1 $'# Lane brief\n```\nENV=prd ./run -a do_gcp_project_delete\n```' "'ENV=prd'"
+r37 og red_n4_comma 1 $'# Lane brief\n## Do\n1. `DRY_RUN=0 ./run -a do_rdb_migration_next, -a do_gcp_project_delete`' "'DRY_RUN=0'"
+r37 og red_n4_dot 1 $'# Lane brief\n## Do\n1. `DRY_RUN=0 ./run -a do_rdb_migration_next. -a do_gcp_project_delete`' "'DRY_RUN=0'"
+r37 og red_n4_comma_actions 1 $'# Lane brief\n## Do\n1. DRY_RUN=0 ./run -a do_rdb_migration_next, --actions do_x' "'DRY_RUN=0'"
+r37 og ctrl_fence_in_evidence 0 $'# Lane brief\n## Evidence\n```\nENV=prd DRY_RUN=0 ./run -a do_spl_desk_up -> rc 4\n```\n## Do\n1. Fix the file.'
+r37 og ctrl_fence_in_never 0 $'# Lane brief\n## Never\n```\nENV=prd terraform apply\n```\n## Do\n1. Fix the file.'
+r37 og ctrl_fence_in_verbatim 0 $'# Lane brief\n## Plan row (verbatim)\n```\nmake do-tf-apply\n```\n## Report\nsay done'
+r37 og ctrl_fence_test_run 0 $'# Lane brief\n## Do\n```bash\nbash csi-spl-orc/src/bash/tests/spl-review-go.tst.sh\n```'
+r37 og ctrl_fence_rdb_claim 0 $'# Lane brief\n## Do\n```\ncd csi-spl-orc && DRY_RUN=0 ./run -a do_rdb_migration_next\n```'
+r37 og ctrl_rdb_sentence_end 0 $'# Lane brief\n## Do\n1. Take the number: DRY_RUN=0 ./run -a do_rdb_migration_next.'
+r37 og ctrl_rdb_comma_prose 0 $'# Lane brief\n## Do\n1. Take it with DRY_RUN=0 ./run -a do_rdb_migration_next, then write the file.'
+r37 og ctrl_inline_desk_up_holds 1 $'# Lane brief\n## Do\n1. Run `ENV=prd DRY_RUN=0 ./run -a do_spl_desk_up`' "'ENV=prd'"
 unset R37_CASE
 
 echo "spl-review-go: ${fails} failure(s)"

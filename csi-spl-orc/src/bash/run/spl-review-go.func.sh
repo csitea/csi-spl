@@ -54,8 +54,9 @@
 # @description       its instruction text (not in a Why / What happened /
 # @description       Symptom / Evidence / Background / Context / History /
 # @description       Trace / Observed / Measured section, a Never / Don't /
-# @description       Do not / Out of scope section, SPL-5915, a `>` quote, a
-# @description       fenced block or a negated `does not apply`, SPL-5670,
+# @description       Do not / Out of scope section, SPL-5915, a `>` quote or
+# @description       a negated `does not apply`, SPL-5670; a fenced block
+# @description       is dropped only inside such a section, b54-02,
 # @description       or a prohibition `no [w [w [w]]] apply`, b44-01,
 # @description       not after a condition word in its clause: `If no
 # @description       errors apply` still counts, b45-01;
@@ -728,14 +729,18 @@ _spl_review_go_unplaced() {
 # `(...)` after it (SPL-5915, b53-01: they forbid an action, `## Never` + "no
 # terraform"; `## Not yours to skip: do these` is still scanned; their
 # subheadings too, up to the next heading at their level or higher), without
-# fenced blocks and `>` quote lines, and without a negated `apply`
+# `>` quote lines, and without a negated `apply`
 # (`does not apply`, `never apply`, and a prohibition: `no` and up to three
 # words on its line, none of them and / then / but / so, before it: `no
 # terraform apply`, `Run NO terraform plan or apply`; b44-01; unless a
 # condition word, if / when / unless / once / while / after / until, stands
 # before it in the same clause, since the last . ; : , ! ? or line start:
 # `If no errors apply the migration` is a step, b45-01). Backticked
-# spans stay: a command the lane is told to run is written in backticks. A section whose heading names
+# spans stay: a command the lane is told to run is written in backticks.
+# A fenced block is dropped only with the section it stands in (a skipped
+# section above, or a verbatim quote below); elsewhere its lines are scanned
+# like backticked ones (b54-02: a fenced `ENV=prd DRY_RUN=0 ./run -a
+# do_spl_desk_up` under `## Do` was a GO with no owner go). A section whose heading names
 # `verbatim` (any case) quotes another document (SPL-5696): in it, and only
 # there, a measurement (a backticked command followed by `->`, its result)
 # is dropped; the rest of the quote is still scanned, since a quoted plan row
@@ -755,7 +760,9 @@ _spl_review_go_unplaced() {
 # stands 0..4 plain words (none a target word, no punctuation) before it
 # (`never the box's live tmux server`); the read-only migration-number claim
 # `DRY_RUN=0 ./run -a do_rdb_migration_next` as the whole `./run` (a git
-# ref, no prd write; a second `-a` or any other argument still holds, as
+# ref, no prd write; a second `-a` or any other argument still holds, also
+# after a `,` or `.` (`do_rdb_migration_next, -a do_x`, `. --actions do_x`,
+# b54-02: ./run skips the unknown name and runs do_x under DRY_RUN=0), as
 # does a chained `&& ENV=prd ...`); and the exact backticked `DRY_RUN=0`
 # when one of three literal test
 # descriptions follows it, `ORDERED_BY`, install `ok_msg` or
@@ -797,7 +804,7 @@ for l in lines:
             continue
         t = h.group(2).strip()
         skip = len(h.group(1)) if NARR.match(t) or NEVER.match(t) else 0
-    elif fence or skip or re.match(r"\s*>", l):
+    elif skip or re.match(r"\s*>", l):
         continue
     out.append(l)
 neg = r"(?i)\b(?:(?:(?:does|do|did|will|would|should|shall|may|might|can|could|must)\s+not|doesn't|don't|didn't|won't|cannot|can't|never)\s+|no(?:[^\S\n]+(?!(?:and|then|but|so)\b)\w[\w-]*){0,3}[^\S\n]+)apply\b"
@@ -814,7 +821,7 @@ HUNK = re.compile(r"(?i)\bapply(?=(?:[^\S\n]+[A-Za-z0-9._,'\u2019-]+){0,4}[^\S\n
 CMD = re.compile(r"(?i)(?:\./run|&&|-a\s+do_|--(?:prd|prod)\b|\b(?:terraform|gcloud)\b|(?<!\.)\b(?:make|sudo|python[0-9]*|bash|sh|perl|node|psql|kubectl|docker|curl|ssh|cd)\s|\bdo_(?:provision|tf_|gcp_|spl_desk_up|spl_issue_|spl_topic_|spl_private_|spl_tenant_))")
 DRY = re.compile(r"(?<!`)`DRY_RUN=0`(?!`)(?=[^\S\n]+(?:`ORDERED_BY`|install[^\S\n]+`ok_msg`|install/check/remove[^\S\n]+lifecycle)[^\S\n]+(?i:checks?|tests?|cases?)\b)")
 NEG_LIVE_TMUX = re.compile(r"(?i)(\b(?:never|not|no)\b(?:[^\S\n]+(?!(?:prd|prod|production|dev|live|database|db|schema|sql|migrations?|steps?|terraform|tf|tfvars|gcp|cloud|iam|billing|infra|provision)\b)[\w'\u2019-]+){0,4}?)[^\S\n]+live(?=[^\S\n]+tmux\b)")
-RDB = re.compile(r"\bDRY_RUN=0(?=[^\S\n]+\./run[^\S\n]+-a[^\S\n]+do_rdb_migration_next\b[^\S\n]*(?:`|&&|\|\||;|[.,]?[^\S\n]*$|[.,][^\S\n]))")
+RDB = re.compile(r"\bDRY_RUN=0(?=[^\S\n]+\./run[^\S\n]+-a[^\S\n]+do_rdb_migration_next\b[^\S\n]*(?:`|&&|\|\||;|[.,]?(?![^\S\n]*(?:-a|--actions)\b)[^\S\n]*$|[.,](?![^\S\n]*(?:-a|--actions)\b)[^\S\n]))")
 ls = txt.split("\n")
 for i, l in enumerate(ls):
     if HUNK.search(l) and not TGT.search(NEG_LIVE_TMUX.sub(r"\1", l)):

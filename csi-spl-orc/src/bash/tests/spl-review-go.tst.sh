@@ -208,7 +208,9 @@
 #    40. a conditional parenthetical (SPL-6843, s162 brief line 21):
 #        `(PRE_PUSH_TIER=full if it touches the store)` and `(x.tst.sh only
 #        when ...)` -> C4 rc 0; controls: the same names unconditional, in
-#        ( ) or bare, and a condition outside the ( ) -> named, rc 1
+#        ( ) or bare, a condition outside the ( ), and an unconditional
+#        sentence beside a conditional one in the same ( ) (R7 g-588 N3)
+#        -> named, rc 1
 #   REVIEW_GO_FUNC points the test at another copy of the action: the red
 #   controls run it against a mutant (see the commit that added this file).
 #------------------------------------------------------------------------------
@@ -1657,6 +1659,8 @@ r37 c4 ctrl_paren_pre_push_tier_unconditional 1 "$B39${L40/ if it touches the st
 r37 c4 ctrl_same_test_unconditional_paren 1 "$B39"$'- Gates: `bash own.tst.sh` (`bash x.tst.sh` for the store).' "x.tst.sh"
 r37 c4 ctrl_same_test_unconditional_bare 1 "$B39"$'- Gates: `bash own.tst.sh`, `bash x.tst.sh`.' "x.tst.sh"
 r37 c4 ctrl_condition_outside_paren 1 "$B39"$'- If it touches the store, run (`bash x.tst.sh`).' "x.tst.sh"
+r37 c4 ctrl_unconditional_sentence_beside_cond_paren 1 "$B39"$'- Gates: `bash own.tst.sh` (Run `bash x.tst.sh`. If the store changes, also note it.)' "x.tst.sh"
+r37 c4 red_cond_sentence_beside_unconditional_paren 0 "$B39"$'- Gates: `bash own.tst.sh` (Run `bash own.tst.sh`; `bash y.tst.sh` if the store changes.)'
 unset R37_CASE
 
 echo "spl-review-go: ${fails} failure(s)"

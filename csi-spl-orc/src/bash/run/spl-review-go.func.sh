@@ -977,9 +977,9 @@ NEG = r"(?i)\b(?:not|never|except|excluding|stay off)\s+"
 SCOPE = r"(?:(?:touch|edit|modify|change)\s+)?(?:(?:the|its|their|this|that|row|lane|sibling|other|another|\d+|[\w-]+['\u2019]s)\s+){0,3}(?:files?|tests?|paths?|scripts?)"
 NOT_OBJ = re.compile(NEG + SCOPE + r"(?:\s*\([^)]*\)|:\s*" + RUN + ")")
 NOT_LIST = re.compile(NEG + RUN)
-# a parenthetical whose own text is a condition (`(PRE_PUSH_TIER=full if it
-# touches the store)`, `(... only when ...)`) names no required test (SPL-6843)
-COND = re.compile(r"(?i)\([^()]*\b(?:if|when|unless)\b[^()]*\)")
+# a sentence in ( ) holding if / when / unless (`(PRE_PUSH_TIER=full if it touches
+# the store)`) names no required test; the ( )'s other sentences do (SPL-6843, N3)
+COND = lambda m: "(" + " ".join(p for p in re.split(r"(?<=[.;!?])\s+", m.group(0)[1:-1]) if not re.search(r"(?i)\b(?:if|when|unless)\b", p)) + ")"
 FENCE = re.compile(r"\s*(?:" + "`" * 3 + r"|~~~)")
 out, skip, fence = [], 0, False
 for l in lines:
@@ -995,7 +995,7 @@ for l in lines:
             continue
     elif fence or skip or re.match(r"\s*>", l):
         continue
-    l = NOT_LIST.sub("", NOT_OBJ.sub("", COND.sub("", l)))
+    l = NOT_LIST.sub("", NOT_OBJ.sub("", re.sub(r"\([^()]*\)", COND, l)))
     out.append(re.sub(r"(?i)\b(?:sibling|other row|another row)\b[^.;\n]*\brc[0-9]{2}[A-Za-z0-9._-]*\.sh\b", "", l))
 txt = "\n".join(out)
 req = []

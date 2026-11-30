@@ -1,5 +1,7 @@
 # Refactoring round 16 (2026-11-30) - plan (2 rows)
 
+> Generated from qto doc `81421cc5-a175-4988-b921-25de791e8bc8`; edit it there. Workspace `system`. This file is its export: `cd csi-spl-orc && ./run -a do_spl_doctree_export_md` rewrites it.
+
 Epic: SPL-2402
 Spec: csi-spl-doc/specs/011-spool-project-refactor
 Class: refactor
@@ -86,8 +88,10 @@ row files did not move since `68e730c93`: `git diff --name-only 68e730c93 <origi
 files: extracted from this file, `sha256sum` -> the head1 and head2 values of 1.3 and
 1.4, unchanged.
 
+<a id="ws-doc-d58aed87-f5fc-45f9-bbd8-f654d49e3857"></a>
 ## 1. Baseline
 
+<a id="ws-doc-04569d61-fa03-4a62-8261-a6b60ec35aa9"></a>
 ### 1.1 Window, slug proof, perf floor and old-cycle leftovers (rulebook 5.3, 4.4)
 
 2026-11-30T11:56:15Z, n=1, after a fresh fetch:
@@ -134,6 +138,7 @@ files: extracted from this file, `sha256sum` -> the head1 and head2 values of 1.
   `hand-<box>-c002-perf-round-16-agy-panel-seat.md` (box name masked)). No other r16 head, file or brief
   exists for this cycle.
 
+<a id="ws-doc-c246a1c2-582b-4fa5-83fe-9071a44e7a58"></a>
 ### 1.2 The brief's inputs, re-measured on `68e730c93`
 
 - **(a) r15 section 7 and the r15 retro, section 6:**
@@ -188,6 +193,7 @@ files: extracted from this file, `sha256sum` -> the head1 and head2 values of 1.
     `ageLabel` / `ago` / `onVisibility`, the marketing components' `ask` and the other
     small twins: section 7.
 
+<a id="ws-doc-6ec33775-0ace-4a6b-8b90-c11727641cb0"></a>
 ### 1.3 Row 01's site: the failed-read view once, in `marketing-meta.mjs`
 
 On `68e730c93`:
@@ -319,6 +325,7 @@ index a4f2992..a3aff41 100644
    xPublishErrorKey({ status: 403 }) === 'marketing_x_forbidden' && xPublishErrorKey({ status: 503 }) === 'marketing_x_not_configured')
 ```
 
+<a id="ws-doc-7b3f2857-9588-4865-8dc9-7d6338fa4015"></a>
 ### 1.4 Row 02's site: the account status key once, in `marketing-meta.mjs`
 
 On `68e730c93`:
@@ -494,6 +501,7 @@ index 80e513e..c5b2767 100644
    metaPublishErrorKey({ status: 403 }) === 'marketing_meta_forbidden' && metaPublishErrorKey({ status: 503 }) === 'marketing_meta_not_configured')
 ```
 
+<a id="ws-doc-da951be8-707d-41b3-bc8b-29151710a99c"></a>
 ### 1.5 Before and on the rows' heads
 
 Base and heads 2026-11-30T12:0xZ, n=1, as the planner's user in the scratch copies,
@@ -566,6 +574,7 @@ without it.
   0 + 0 + 0 on head2; `grep -c '^export function metaStatusKey(' marketing-meta.mjs`
   -> 0 -> 1.
 
+<a id="ws-doc-37bb66d3-bdf2-457f-8b29-bc9f6962f716"></a>
 ## 2. The 2 rows
 
 | # | practice | why | sites file:line (max 5) | n | test or red control (R2) | box | vendor | kind | batch |
@@ -586,6 +595,7 @@ code, env var, path or page a caller sees ->
 `Docs: none (internal helper consolidation; no behaviour changes)`. The developer guide
 2.2.4 names the rule, not its instances.
 
+<a id="ws-doc-49a199c5-780a-4508-8fef-f31c01a8eda1"></a>
 ### 2.1 Batches (R1, R16)
 
 - **Batch 1: rows 01 and 02**, at once: disjoint file sets (row 01: the X and LinkedIn
@@ -599,6 +609,7 @@ code, env var, path or page a caller sees ->
   file, `src/types/`, `csi-spl-api/`, `csi-spl-cnf/`, terraform, `csi-spl-orc/` or
   `csi-spl-iac/`.
 
+<a id="ws-doc-6f949c2e-35c1-41c1-8b4e-d7d3c9cd138d"></a>
 ### 2.2 Off every live lane, every queued row and every unlanded row (R3)
 
 Paths checked: the 9 edited files (row 01: 4, row 02: 5).
@@ -659,6 +670,7 @@ Paths checked: the 9 edited files (row 01: 4, row 02: 5).
     `*refactor-round-16*`.
   - The holder still re-runs R3 at placement, against p23's signed plan.
 
+<a id="ws-doc-ef575d1c-08e2-4d5e-a10e-c8a70cb4a48d"></a>
 ## 3. Per row: what the lane does
 
 - **r16-01:** applies 1.3's head1 diff on its `origin/master`: in
@@ -674,6 +686,7 @@ Paths checked: the 9 edited files (row 01: 4, row 02: 5).
   and adds the name to the import list and the `r16-02` checks after the
   `metaLoadView` lines of `wui:tests/unit/marketing-meta.test.mjs`.
 
+<a id="ws-doc-3886ae81-a599-43b3-8e97-6a4ccba7e173"></a>
 ## 4. Reviewers (R7)
 
 - Editors: **c-006** (v0.1), **c-194** (v1.0), both claude. The panel seat signs the
@@ -694,6 +707,7 @@ Paths checked: the 9 edited files (row 01: 4, row 02: 5).
   GO by hand (r14 retro 4.1). Never mistral.
 - A row with no reviewer for 15 minutes reports a blocker (2.7.3).
 
+<a id="ws-doc-3b805b63-4011-425d-8d6b-f9e3cecdda65"></a>
 ## 5. Proposed row briefs
 
 Each brief carries its plan row verbatim (R4), `Spec: csi-spl-doc/specs/011-spool-project-refactor`,
@@ -752,6 +766,7 @@ The same build note as r16-01. `Docs: none (internal helper consolidation; no be
 changes)`. Kind `simple_coding`, vendor claude (re-checked at placement); R7 a
 cross-vendor seat (section 4); never mistral.
 
+<a id="ws-doc-fe1c161f-4af5-4457-9a0e-508909bfd35c"></a>
 ## 6. Counts
 
 | metric | n |
@@ -766,6 +781,7 @@ cross-vendor seat (section 4); never mistral.
 | perf floor on `68e730c93` | `perf 24 refactor 115 perf-share 17.3% under-20`; run under the owner's answer C (msg 01491409) |
 | measured on | `68e730c93`; n=1 per command unless stated |
 
+<a id="ws-doc-38eba385-93ce-409e-9248-7e933150a853"></a>
 ## 7. Left out, measured
 
 | what | why | measured by |
@@ -781,6 +797,7 @@ cross-vendor seat (section 4); never mistral.
 | r15 section 7's other items (`_sec_<tool>_need`, `mockStore`, `mockErr`, `dec`, the calendar pair's `save` / `remove` / `addIssue` / `changed`, `load`, `act`, the `spl-issue-*` apply loops, the error constructors, `browserStore`, `issueQuery`, `_read_json`, Go, the bash families) | unchanged on `68e730c93`, with r15's reasons | r15 plan section 7; scan 1.2 (e) (n=1) |
 | r15 retro 6.1, 6.3, 6.5; c-502 N1 / N3, c-514 N1 / N2 | a holder rule, a test-round item, a note for the spec 153 Q4 lane, reads | the retro; the two R7 messages |
 
+<a id="ws-doc-d479efad-a580-45ab-a16d-aadf7db51ecc"></a>
 ## 8. Changes
 
 - v0.1 (c-006): the rows and every read on `68e730c93`; both heads built in scratch
@@ -809,6 +826,7 @@ cross-vendor seat (section 4); never mistral.
   The patch files of 1.3 / 1.4 are unchanged (sha256 re-checked). Pushed to
   `review/c002-refactor-round-16-planner`.
 
+<a id="ws-doc-2686d7ab-d544-4fc4-a4ca-2e42ba154599"></a>
 ## 9. Consensus
 
 The panel signs the plan sha (rulebook 3.2). A claude plan's cross-vendor seat is

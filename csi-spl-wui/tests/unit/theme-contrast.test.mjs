@@ -48,7 +48,7 @@ function contrast(a, b) {
 const SURFACES = ['--color-bg', '--color-bg-2', '--color-surface', '--color-surface-hover']
 /* [label, foreground, backgrounds, bar] */
 const PAIRS = [
-  ['text', '--color-fg', [...SURFACES, '--color-selected', '--color-composer'], 4.5],
+  ['text', '--color-fg', [...SURFACES, '--color-selected', '--color-card-selected', '--color-composer'], 4.5],
   ['muted text', '--color-muted', SURFACES, 4.5],
   ['accent text', '--color-accent', ['--color-bg', '--color-surface'], 4.5],
   ['button text', '--color-on-accent', ['--color-accent', '--color-accent-pressed'], 4.5],
@@ -94,6 +94,29 @@ describe('theme contrast', () => {
         continue
       }
       assert.ok(r.ratio >= r.bar, `${key}: ${r.ratio.toFixed(2)}:1 < ${r.bar}:1`)
+    }
+  })
+
+  /* SPL-6897 (owner t1 f49c3367): the selected topic card never reads as
+     the alternate row shade. Its fill keeps a lightness step from both
+     zebra shades (the surface, and the surface under the --color-row-alt
+     veil) and from hover. */
+  it('the selected card fill stands apart from both zebra shades and hover', () => {
+    const rgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16))
+    const hex = (a) => '#' + a.map((v) => Math.round(v).toString(16).padStart(2, '0')).join('')
+    const veil = (base, dark) => hex(rgb(base).map((v, i) => v * 0.94 + (dark ? [255, 255, 255] : [12, 22, 38])[i] * 0.06))
+    for (const theme of THEME_IDS) {
+      const card = token(theme, '--color-card-selected')
+      const dark = theme === 'dark'
+      for (const base of ['--color-bg', '--color-surface']) {
+        for (const shade of [token(theme, base), veil(token(theme, base), dark)]) {
+          const r = contrast(card, shade)
+          assert.ok(r >= 1.4, `${theme} card-selected vs ${base} shade ${shade}: ${r.toFixed(2)}`)
+        }
+      }
+      const h = contrast(card, token(theme, '--color-surface-hover'))
+      assert.ok(h >= 1.25, `${theme} card-selected vs hover: ${h.toFixed(2)}`)
+      assert.match(token(theme, '--elev-card-selected'), /^0 \d+px \d+px rgba\(/, `${theme} elevation`)
     }
   })
 

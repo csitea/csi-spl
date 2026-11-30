@@ -21,4 +21,7 @@ No task changes the reply control ("3 >>", owner SPL-982): spec §9 Q4.
 ### Phase 3: Help
 - [x] T005 **help** (c-272): `csi-spl-doc/doc/help/message-levels-and-topics.md` (how a topic row reads: plain title, date rule), then `node src/node/help/sync-help.mjs`. Done: `./run -a do_check_dist_hygiene`, `lint-mdlinks` green.
 
-<!-- version: 0.1.1 · updated: 2026-10-05 · last-edit: 2026-10-05T02:13:14Z -->
+### Phase 4: The selected card (FR-007)
+- [x] T006 **selected card unmistakable and raised** (c-083, SPL-6897): tokens `--color-card-selected` and `--elev-card-selected` in every theme block of `csi-spl-wui/src/assets/css/variables.css`; `.msg.selected` in `src/components/MessageCard.vue` uses them. Checks: `tests/unit/theme-contrast.test.mjs`, `tests/unit/selected-topic-card.test.mjs`, `tests/e2e/selected-card-raised.test.mjs` (AC7), `tests/e2e/selected-topic-card.test.mjs`. Done: the checks above.
+
+<!-- version: 0.2.0 · updated: 2026-11-30 · last-edit: 2026-11-30T16:30:00Z -->

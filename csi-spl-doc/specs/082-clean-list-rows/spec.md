@@ -57,6 +57,7 @@ Owner go: ea6330ff. The Topics list is the index a person scans; today its rows 
 | **FR-004** | `index.vue` and `ChannelSidebar.vue` share one builder | Planned |
 | **FR-005** | (Phase 2) Flow row text uses `plainText` | Planned |
 | **FR-006** | Screen readers hear the same plain title (no "asterisk asterisk") | Planned |
+| **FR-007** | SPL-6897 (owner HUM-10, t1 f49c3367, msgs a9ac7e4e + 6f0de2a9): the selected card of a list whose cards alternate two shades is unmistakable and raised. Its fill is `--color-card-selected` (the theme accent mixed into the surface: at least 1.4:1 from both zebra shades and 1.25:1 from hover, text at least 4.5:1, per theme in `variables.css`) and it alone carries `--elev-card-selected`, a two-layer drop shadow with no ring and no inset bar. Focus keeps its ring and `--color-selected`; hover keeps `--color-surface-hover` | Built |
 
 ## 6. Acceptance scenarios
 
@@ -68,6 +69,7 @@ Owner go: ea6330ff. The Topics list is the index a person scans; today its rows 
 | **AC4** | unit: `topicRowTitle` no longer exists in `index.vue` / `ChannelSidebar.vue` (`grep -c topicRowTitle` -> 0 in both) | FR-004 |
 | **AC5** | e2e (Phase 2): a Flow entry with `**bold**` shows `bold` | FR-005 |
 | **AC6** | existing tests asserting `list_title` (`topic-page-header`, `born-topics`, `sidebar-tabs`, `merge-topic`, `id-links`, `parent-level`, `move`) are updated only where they assert a Topics list row; the rest stay green unchanged | scope (Q2) |
+| **AC7** | unit (`theme-contrast`): the fill steps for all 7 themes; e2e (`selected-card-raised`, mock): dark, light and light-violet at 1440 and 390 px, the selected card's painted fill is at least 1.3:1 from both zebra shades and only it carries the elevation, after a click on the next card and after ArrowDown + Enter | FR-007 |
 
 ## 7. Overlaps
 
@@ -96,5 +98,6 @@ Changing "3 >>" (owner SPL-982, see Q4). Page headers and pickers that use `topi
 | Version | Change | Author |
 |---|---|---|
 | v0.1 | First spec from the consensus (L6): plain row titles, no `Topic:` prefix, dated row times, one builder, Flow rows; L7 returned to the owner (SPL-982) | c-245 |
+| v0.2 | FR-007 / AC7: the selected card is unmistakable against the alternate row shade and raised (SPL-6897, owner t1 f49c3367) | c-083 |
 
-<!-- version: 0.1.0 · updated: 2026-10-04 · last-edit: 2026-10-04T22:45:00Z -->
+<!-- version: 0.2.0 · updated: 2026-11-30 · last-edit: 2026-11-30T16:30:00Z -->

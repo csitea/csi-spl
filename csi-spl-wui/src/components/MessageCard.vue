@@ -914,13 +914,20 @@ onMounted(() => {
    box, and a 1px shift leaves the card 1px off the edge once the
    selection clears. Keyboard focus stays the global :focus-visible
    outline. A swipe keeps its own translateX. */
+/* SPL-6897 (owner t1 f49c3367): with the alternating row shade the
+   selected card must be 100% clear and "3D wise upped": its own fill
+   (--color-card-selected, away from both zebra shades and from hover) and
+   an elevation no other card carries (--elev-card-selected). Keyboard focus
+   keeps the global ring; a focused card that is not selected shows the ring
+   and --color-selected, never this fill or this shadow. */
 .msg.selected {
   position: relative;
   z-index: 1;
   /* t1 b921518d follow-up: a soft grey, low opacity. Keyboard focus
      keeps the global outline. */
   border: 1px solid rgba(128, 128, 128, 0.45);
-  box-shadow: 0 2px 6px rgba(100, 100, 100, 0.22);
+  background: var(--color-card-selected);
+  box-shadow: var(--elev-card-selected);
 }
 .mention-anchor { position: relative; min-width: 0; }
 /*

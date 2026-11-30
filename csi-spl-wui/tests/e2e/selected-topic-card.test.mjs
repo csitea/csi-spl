@@ -1,7 +1,8 @@
 // t1 b921518d: the selected topic card in the channel list has no left
 // bracket bar. It has a 1px soft-grey border on all four sides and a
-// small grey drop shadow. It is not translated. Desktop and phone, dark
-// and light.
+// drop shadow, since SPL-6897 (t1 f49c3367) the --elev-card-selected
+// elevation (its fill and raise: selected-card-raised.test.mjs). It is not
+// translated. Desktop and phone, dark and light.
 // Keyboard focus stays visible. A screenshot of the desktop card is written
 // under a per-run temp directory.
 //
@@ -61,7 +62,7 @@ function readCard(page) {
     const ring = getComputedStyle(ringProbe).color
     ringProbe.remove()
     probe.style.border = '1px solid rgba(128, 128, 128, 0.45)'
-    probe.style.boxShadow = '0 2px 6px rgba(100, 100, 100, 0.22)'
+    probe.style.boxShadow = 'var(--elev-card-selected)'
     document.body.appendChild(probe)
     const want = getComputedStyle(probe)
     const grey = want.borderTopColor
@@ -158,7 +159,7 @@ try {
       const still = Boolean(card && (card.transform === 'none' || card.transform === 'matrix(1, 0, 0, 1, 0, 0)'))
       const plain = Boolean(before && before.other && before.other.border.every((w) => w === '0px'))
       ok(`${tag}: selected card has a 1px soft-grey border on all four sides`, borderOk, card && { border: card.border, color: card.color, grey: before.grey, ring: before.ring })
-      ok(`${tag}: selected card has no left bar and a soft grey drop shadow`, noBar, card && { shadow: card.shadow, want: before.shadow })
+      ok(`${tag}: selected card has no left bar and the --elev-card-selected drop shadow`, noBar, card && { shadow: card.shadow, want: before.shadow })
       ok(`${tag}: selected card is not translated`, still, card && { transform: card.transform })
       ok(`${tag}: an unselected card has no border`, plain, before && before.other)
 

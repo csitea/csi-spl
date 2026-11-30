@@ -4886,30 +4886,30 @@
     }
   },
   "topic_select": {
-    "label": "Zaznaczone wątki",
+    "label": "Zaznaczone tematy",
     "count": "Zaznaczono: {count}",
     "in_channels": "w {n} kanałach",
-    "select_page": "Zaznacz wszystkie widoczne wątki",
+    "select_page": "Zaznacz wszystkie widoczne tematy",
     "select_row": "Zaznacz {title}",
     "select_matching": "Zaznacz wszystkie pasujące ({total})",
     "select": "Zaznacz",
     "by_title": "Zaznacz według tytułu",
-    "patterns": "Wzorce tytułów wątków, po jednym w wierszu; * = każdy wątek",
-    "apply": "Dodaj pasujące wątki",
+    "patterns": "Wzorce tytułów tematów, po jednym w wierszu; * = każdy temat",
+    "apply": "Dodaj pasujące tematy",
     "bad_pattern": "Wzorzec {line} jest nieprawidłowy: {reason}",
-    "none": "Żaden wątek nie pasuje",
+    "none": "Żaden temat nie pasuje",
     "clear": "Wyczyść zaznaczenie",
-    "other_workspace": "Wątek z innego obszaru roboczego: nie można go tu zaznaczyć"
+    "other_workspace": "Temat z innego obszaru roboczego: nie można go tu zaznaczyć"
   },
   "multicast": {
     "action": "Wysyłka grupowa",
-    "title": "Wyślij do {n} tematów",
-    "count": "{n} tematów",
-    "send": "Wyślij do {n} tematów",
+    "title": "Wyślij do tematów: {n}",
+    "count": "Tematy: {n}",
+    "send": "Wyślij do tematów: {n}",
     "remove": "Usuń {title}",
-    "sent": "Wysłano do {n} tematów",
+    "sent": "Wysłano do tematów: {n}",
     "refused": "Nie wysłano do {topic}: {reason}",
-    "retry": "Ponów",
+    "retry": "Spróbuj ponownie",
     "none": "Nie wybrano tematu"
   },
   "channel_move": {

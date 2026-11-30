@@ -61,9 +61,47 @@ const MOCK_DESK_FACTS = {
 export const MOCK_BOX_STATS = [
   { box: 'box-desk', writer_box: 'box-desk', at: '2026-09-18T09:30:00Z', load1: 0.5, load5: 0.5, load15: 0.5, cpus: 8, mem_total_kb: 33554432, mem_avail_kb: 25165824, swap_used_kb: 0, agents_live: 1 },
   { box: 'box-desk', writer_box: 'box-desk', at: T0, load1: 1.25, load5: 0.9, load15: 0.7, cpus: 8, mem_total_kb: 33554432, mem_avail_kb: 20971520, swap_used_kb: 524288, agents_live: 1,
-    disks: [{ mount: '/', total_kb: 104857600, avail_kb: 52428800 }, { mount: '/var', total_kb: 209715200, avail_kb: 10485760 }],
-    cpu_pct: 23.4, swap_total_kb: 4194304 },
+    disks: [{ mount: '/', total_kb: 104857600, avail_kb: 52428800, fstype: 'ext4' }, { mount: '/var', total_kb: 209715200, avail_kb: 10485760, fstype: 'xfs' }],
+    cpu_pct: 23.4, swap_total_kb: 4194304, mem_buffers_kb: 1048576, mem_cached_kb: 6291456, tasks_total: 312, tasks_running: 2, uptime_s: 266706 },
 ]
+
+/* Spec 071 8.3 + 8.6.1 (SPL-6318 row T16a): box-desk's newest snapshot (GET
+   /v1/tenant/box-stats `snapshots`), what BoxLiveSnapshot draws beside the
+   sample above: user / sys / iowait, 8 per-core %, threads, and du's top 10
+   (sizes in KiB, largest first once sorted) from a scan 10 minutes older
+   than the sample, time-capped (partial, 3 buckets unvisited, 2 unreadable
+   dirs skipped). Generic paths; the home dir is the box's uid form (8.7.2).
+   The opt-in spool.mock.box-snapshot `{ "redacted": true }` plays a viewer
+   the hub withholds the paths from (details_redacted, top_dirs stripped). */
+export const MOCK_BOX_SNAPSHOT_KEY = 'spool.mock.box-snapshot'
+const MOCK_TOP_DIRS = [
+  ['/var/lib/docker', '/var', 73400320, true], ['/var/log/journal', '/var', 4194304], ['/var/cache/apt', '/var', 1572864],
+  ['/usr/lib', '/', 6291456], ['/usr/share', '/', 3145728], ['/home/uid-1001', '/', 8388608],
+  ['/opt/app', '/', 12582912], ['/srv/data', '/var', 31457280], ['/var/tmp', '/var', 524288], ['/usr/local', '/', 2097152],
+].map(([path, mount, size_kb, partial]) => ({ path, mount, size_kb, ...(partial ? { partial: true } : {}) }))
+/* the same buckets measured whole (a Refresh's scan inside its cap) */
+const MOCK_TOP_DIRS_FULL = MOCK_TOP_DIRS.map(({ partial: _p, ...d }) => (d.path === '/var/lib/docker' ? { ...d, size_kb: 78643200 } : d))
+const MOCK_BOX_SNAPSHOTS = {
+  'box-desk': {
+    at: T0, cpu_cores_pct: [41.2, 12, 8.5, 30, 22.4, 5, 64.8, 3.1], cpu_user_pct: 17.1, cpu_sys_pct: 4.9, cpu_iowait_pct: 1.4, tasks_threads: 1480,
+    top_dirs: MOCK_TOP_DIRS, top_dirs_at: '2026-09-18T09:50:00Z', top_dirs_partial: true, top_dirs_unvisited: 3, top_dirs_unreadable: 2,
+  },
+}
+
+/**
+ * The snapshots a mock read serves, the redacted knob applied.
+ * @param {{ redacted?: boolean }} [knob]
+ */
+export function mockBoxSnapshots({ redacted = false } = {}) {
+  if (!redacted) return MOCK_BOX_SNAPSHOTS
+  /** @type {Record<string, object>} */
+  const out = {}
+  for (const [box, s] of Object.entries(MOCK_BOX_SNAPSHOTS)) {
+    const { top_dirs: _d, top_dirs_at: _a, top_dirs_partial: _p, top_dirs_unvisited: _v, top_dirs_unreadable: _u, ...rest } = s
+    out[box] = { ...rest, details_redacted: true }
+  }
+  return out
+}
 
 /* Spec 071 7.6.2 + 8.6.1 (SPL-6239 row T15): the mock hub's answer to POST
    /v1/tenant/box-stats/refresh. Every box the mock lists is asked; box-desk
@@ -74,15 +112,18 @@ export const MOCK_BOX_STATS = [
 export const MOCK_BOX_REFRESH_KEY = 'spool.mock.box-refresh'
 
 /**
- * @param {{ box?: string, stale?: string[], now?: number }} opts
+ * @param {{ box?: string, stale?: string[], now?: number, redacted?: boolean }} opts
  */
-export function mockBoxRefresh({ box = '', stale = [], now = Date.now() } = {}) {
+export function mockBoxRefresh({ box = '', stale = [], now = Date.now(), redacted = false } = {}) {
   const at = new Date(now).toISOString()
   const newest = MOCK_BOX_STATS[MOCK_BOX_STATS.length - 1]
   const boxes = MOCK_BOXES.map((b) => b.box_id).filter((id) => !box || id === box).map((id) => {
     if (id !== newest.box) return { box: id, state: 'never', row: null }
     if (stale.includes(id)) return { box: id, state: 'stale', row: newest }
-    return { box: id, state: 'fresh', row: { ...newest, at, load1: 0.75, load5: 0.8, load15: 0.85, mem_avail_kb: 16777216, swap_used_kb: 0, cpu_pct: 12.5 } }
+    /* spec 071 8.3 (row T16a): a Refresh measures du fresh, so the snapshot's
+       top_dirs_at is the answer's time too, every bucket whole */
+    const snapshot = { ...mockBoxSnapshots({ redacted })[id], at, cpu_cores_pct: [12.5, 10, 15, 12.5, 11, 14, 13, 12], cpu_user_pct: 9.5, cpu_sys_pct: 2.5, cpu_iowait_pct: 0.5, ...(redacted ? {} : { top_dirs: MOCK_TOP_DIRS_FULL, top_dirs_at: at, top_dirs_partial: false, top_dirs_unvisited: 0 }) }
+    return { box: id, state: 'fresh', row: { ...newest, at, load1: 0.75, load5: 0.8, load15: 0.85, mem_avail_kb: 16777216, swap_used_kb: 0, cpu_pct: 12.5 }, snapshot }
   })
   return { asked_at: at, wait_ms: 0, boxes }
 }

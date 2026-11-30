@@ -29,7 +29,11 @@
      button (BoxRefreshButton, tenant.settings only); its answer folds into
      the same samples (mergeBoxRefresh), so the table and the cards update
      in place, a stale box keeps its last row with the stale mark, and the
-     snapshots the read serves are kept for the live snapshot (row T16a). -->
+     snapshots the read serves are kept for the live snapshot (row T16a).
+
+     Spec 071 8.5 item 2 (SPL-6318 row T16a): each box card with a sample
+     carries its live snapshot (BoxLiveSnapshot: htop header, df -P mounts,
+     du top 10) from those rows and snapshots, so a Refresh redraws it too. -->
 <template>
   <div ref="listEl" class="monitoring-list" data-test="monitoring-boxes">
     <MonitoringAllocation v-if="fleet" :view="fleet" :split="split" />
@@ -83,6 +87,9 @@
             data-test="boxes-also-seated"
             :title="seatNames(b.id)"
           >{{ t('boxes.also_seated', { count: fleetRoster.alsoSeated[b.id].length }) }}</p>
+          <div v-if="statsReadable && latestBoxStat(stats, b.id)" class="boxes-live">
+            <BoxLiveSnapshot :row="latestBoxStat(stats, b.id)" :snapshot="snapshots[b.id] || null" />
+          </div>
           <MonitoringBoxFacts :box="b.id" :detail="roster.boxes[b.id] || null" :stat="latestBoxStat(stats, b.id)" :view="fleet" />
         </div>
       </div>
@@ -113,6 +120,7 @@ import { boxSnapshotsOf, boxStatsOf, latestBoxStat, mergeBoxRefresh } from '~/ut
 import { boxSummaryRows } from '~/utils/box-summary.mjs'
 import BoxSummaryTable from '~/components/BoxSummaryTable.vue'
 import BoxRefreshButton from '~/components/BoxRefreshButton.vue'
+import BoxLiveSnapshot from '~/components/BoxLiveSnapshot.vue'
 import type { BoxRefreshState, BoxSnapshot, BoxStat } from '~/utils/box-resources.mjs'
 import { fleetLoadReadable, normalizeFleetLoad } from '~/utils/fleet-load.mjs'
 import type { FleetLoadView } from '~/utils/fleet-load.mjs'
@@ -259,5 +267,7 @@ onMounted(() => {
 .boxes-group { display: flex; flex-direction: column; gap: 8px; }
 .boxes-group__head { margin: 6px 0 0; font-size: 0.6875rem; text-transform: uppercase; letter-spacing: 0.04em; }
 .boxes-group__n { opacity: 0.7; }
+.boxes-live { padding: 0 8px 8px 36px; min-width: 0; }
+@media (max-width: 480px) { .boxes-live { padding-inline-start: 8px; } }
 .boxes-seated { margin: 0 0 6px; padding: 0 8px 0 36px; font-size: 0.6875rem; overflow-wrap: anywhere; }
 </style>

@@ -205,7 +205,7 @@ try {
     ok(`${tag}: box - a row opens the box's card in Monitoring`, await at(p, '/monitoring/boxes/box-desk') && await has(p, '[data-test=box-card]'), await where(p))
     ok(`${tag}: box - kind, liveness, id, last seen`, (await textOf(p, '[data-test=box-kind]')).length > 0 && (await textOf(p, '[data-test=box-status]')).length > 0
       && await textOf(p, '[data-test=box-id]') === 'box-desk' && (await textOf(p, '[data-test=box-last-hello]')).length > 0)
-    ok(`${tag}: box - Now (the latest sample)`, await has(p, '[data-test=box-now-load]'))
+    ok(`${tag}: box - Now (the latest sample)`, await has(p, '[data-test=box-now] [data-test=box-live-load]'))
     ok(`${tag}: box - the six resources`, await count(p, '[data-test^=box-resource-]:not([data-test^=box-resource-sum])') === 6)
     ok(`${tag}: box - the admins' load band`, await has(p, '[data-test=box-band]'))
     ok(`${tag}: box - the seated counts`, await has(p, '[data-test=box-people-count]') && await has(p, '[data-test=box-agents-count]'))

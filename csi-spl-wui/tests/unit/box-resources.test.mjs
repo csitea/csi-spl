@@ -11,6 +11,7 @@ import {
   BOX_RESOURCES, ageOf, agentCounts, agentStatRows, boxDisksOf, boxNetworkOf, boxOsOf, boxResourceOf, boxRuntimesOf,
   boxStatsOf, boxSystemOf, currentOf, diskLine, diskTitle, diskUsedPct, factsReportedAt, formatKB, formatLoad, formatMB, hardwareSummary,
   hourDisksOf, isBoxStatsForbidden, isNoBoxStats, latestBoxStat, lowestDisk, osLine,
+  LIVE_CORES_INLINE_MAX, liveCoresOf, liveMountsOf, liveSnapshotOf, liveTopDirsOf, uptimeOf,
 } from '../../src/utils/box-resources.mjs'
 
 describe('boxResourceOf', () => {
@@ -197,5 +198,76 @@ describe('formatting', () => {
     assert.equal(ageOf('2026-10-04T09:00:00Z', now), '3h')
     assert.equal(ageOf('2026-09-29T12:00:00Z', now), '5d')
     assert.equal(ageOf('', now), '')
+  })
+})
+
+// Spec 071 8.5 item 2 + 8.8.1 "WUI BoxLiveSnapshot" (SPL-6318 row T16a): the
+// live snapshot's view of a box's newest sample and snapshot - the htop
+// header strip, every df -P mount with its Used column, du's top 10 with its
+// own time, the partial / unreadable marks, and NO paths when the hub sets
+// details_redacted. Red control: drop the Used column (usedKB) or ignore
+// details_redacted in liveTopDirsOf: these fail.
+describe('live snapshot (row T16a)', () => {
+  const row = {
+    box: 'box-x', at: '2026-11-30T10:00:00Z', load1: 1.5, load5: 1.25, load15: 1, cpus: 4,
+    mem_total_kb: 8388608, mem_avail_kb: 2097152, swap_used_kb: 1024, agents_live: 2,
+    disks: [
+      { mount: '/var', total_kb: 2000, avail_kb: 500, used_kb: 1400, fstype: 'xfs' },
+      { mount: '/', total_kb: 4000, avail_kb: 1000 },
+    ],
+    cpu_pct: 37.5, swap_total_kb: 4096, mem_buffers_kb: 512, mem_cached_kb: 1024, tasks_total: 200, tasks_running: 3, uptime_s: 90061,
+  }
+  const dirs = Array.from({ length: 12 }, (_, i) => ({ path: `/d${i}`, mount: '/', size_kb: (i + 1) * 100 }))
+  const snap = {
+    at: '2026-11-30T10:00:00Z', cpu_cores_pct: [10, 120, -5, 33.33], cpu_user_pct: 20, cpu_sys_pct: 10, cpu_iowait_pct: 2.5, tasks_threads: 900,
+    top_dirs: [...dirs, { path: '/big', mount: '/var', size_kb: 99999, partial: true }],
+    top_dirs_at: '2026-11-30T09:59:40Z', top_dirs_partial: true, top_dirs_unvisited: 4, top_dirs_unreadable: 2,
+  }
+
+  it('every mount as df -P lists it: Type, Used, Size, Avail, Use%', () => {
+    const v = liveSnapshotOf(row, snap)
+    assert.deepEqual(v.mounts, [
+      { mount: '/', fstype: '', usedKB: 3000, totalKB: 4000, availKB: 1000, pct: 75 },
+      { mount: '/var', fstype: 'xfs', usedKB: 1400, totalKB: 2000, availKB: 500, pct: 74 },
+    ])
+    assert.deepEqual(liveMountsOf({ box: 'b' }), [])
+  })
+  it('the htop header: CPU and its split, memory, swap, load, tasks, uptime', () => {
+    const v = liveSnapshotOf(row, snap)
+    assert.equal(v.at, row.at)
+    assert.deepEqual([v.cpuPct, v.cpuUserPct, v.cpuSysPct, v.cpuIowaitPct], [37.5, 20, 10, 2.5])
+    assert.deepEqual([v.memUsedKB, v.memTotalKB, v.memAvailKB, v.memPct, v.memBuffersKB, v.memCachedKB], [6291456, 8388608, 2097152, 75, 512, 1024])
+    assert.deepEqual([v.swapUsedKB, v.swapTotalKB], [1024, 4096])
+    assert.deepEqual([v.load1, v.load5, v.load15, v.cpus], [1.5, 1.25, 1, 4])
+    assert.deepEqual([v.tasksTotal, v.tasksThreads, v.tasksRunning, v.agentsLive], [200, 900, 3, 2])
+    assert.deepEqual(uptimeOf(v.uptimeS), { d: 1, hms: '01:01:01' })
+    assert.equal(uptimeOf(null), null)
+    assert.equal(uptimeOf(-1), null)
+  })
+  it('per-core bars clamp to 0..100; their chip summary', () => {
+    const c = liveSnapshotOf(row, snap).cores
+    assert.deepEqual(c.list, [10, 100, 0, 33.3])
+    assert.deepEqual([c.n, c.avg, c.max], [4, 35.8, 100])
+    assert.equal(LIVE_CORES_INLINE_MAX, 16)
+    assert.deepEqual(liveCoresOf(undefined), { list: [], n: 0, avg: 0, max: 0 })
+  })
+  it('du: the top 10 largest first, its own time and marks', () => {
+    const d = liveSnapshotOf(row, snap).dirs
+    assert.equal(d.rows.length, 10)
+    assert.deepEqual(d.rows[0], { path: '/big', mount: '/var', sizeKB: 99999, partial: true })
+    assert.deepEqual(d.rows.slice(1, 3).map((r) => r.path), ['/d11', '/d10'])
+    assert.deepEqual([d.at, d.partial, d.unvisited, d.unreadable, d.redacted], ['2026-11-30T09:59:40Z', true, 4, 2, false])
+  })
+  it('details_redacted: no paths, no du time or marks, whatever the body carried', () => {
+    const d = liveTopDirsOf({ ...snap, details_redacted: true })
+    assert.deepEqual(d, { at: '', partial: false, unvisited: 0, unreadable: 0, redacted: true, rows: [] })
+  })
+  it('an older box: no snapshot, no v2 scalars - nulls (a dash), never 0', () => {
+    const old = { box: 'b', at: '2026-11-30T10:00:00Z', load1: 0.5, cpus: 2, mem_total_kb: 100, mem_avail_kb: 50, swap_used_kb: 0, agents_live: 0 }
+    const v = liveSnapshotOf(old, null)
+    assert.deepEqual([v.cpuPct, v.cpuUserPct, v.swapTotalKB, v.memBuffersKB, v.tasksTotal, v.tasksThreads, v.uptimeS], [null, null, null, null, null, null, null])
+    assert.equal(v.cores.n, 0)
+    assert.equal(v.dirs, null)
+    assert.equal(liveSnapshotOf(null, snap), null)
   })
 })

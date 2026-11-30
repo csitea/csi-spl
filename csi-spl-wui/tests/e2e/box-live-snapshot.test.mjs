@@ -1,0 +1,198 @@
+// Spec 071 8.5 item 2 + 8.8.1 "WUI BoxLiveSnapshot" (SPL-6318 row T16a;
+// owner HUM-10, t1 78f0138c: "the means to see the RAM and disk utilization
+// rates on the boxes", the ACTUAL values as htop, df and du show them). The
+// mock hub serves box-desk's newest sample and snapshot (mock-data.mjs:
+// MOCK_BOX_STATS, MOCK_BOX_SNAPSHOTS); box-a has none.
+//
+//   L1 the box card's Now block: the htop header strip - CPU 23.4% with
+//      user / sys / iowait, one bar per core (8), memory used / total (%)
+//      with available, buffers and cache, swap, load 1 5 15, tasks, uptime
+//   L2 the df -P table: Mount | Type | Used | Size | Available | Use%, every
+//      mount, df's Used and Use% (/var 190 GiB of 200 GiB, 95%)
+//   L3 du's top 10 with ITS OWN time (09:50, not the sample's 10:00), the
+//      partial badge (3 unvisited on hover), a capped bucket as ">= X", the
+//      unprivileged-scan note (2 skipped)
+//   L4 details_redacted (spool.mock.box-snapshot {redacted: true}): the
+//      muted note, no directory rows, no du time
+//   L5 Monitoring > Boxes: box-desk's card carries the live snapshot, box-a's
+//      (no sample) none
+//   L6 the card's Refresh (tenant.settings): the snapshot redraws in place,
+//      du's time is the refresh's, every bucket whole, no partial badge
+//   L7 at 375 px: the card and the list never scroll sideways
+//
+// Red control: drop the Used column (BoxLiveSnapshot.vue) or ignore
+// details_redacted (liveTopDirsOf in box-resources.mjs): L2 / L4 fail.
+//
+// Run:
+//   BASE_URL=<generated bundle> pnpm run test:e2e box-live-snapshot
+import { createRequire } from 'node:module'
+import { pathToFileURL } from 'node:url'
+import { startServer } from './lib/server.mjs'
+import { CHROME_LAUNCH_ARGS, applyViewport, setPageViewport } from './lib/viewport.mjs'
+
+const NAV_TIMEOUT = Number(process.env.NAV_TIMEOUT ?? 60000)
+const NOW = '[data-test=box-now] [data-test=box-live]'
+const results = []
+const ok = (name, pass, ev) => {
+  results.push({ name, ok: pass })
+  console.log(`  ${pass ? 'OK  ' : 'FAIL'} ${name}${ev === undefined ? '' : ' ' + JSON.stringify(ev)}`)
+}
+
+async function launch() {
+  const require = createRequire(import.meta.url)
+  for (const spec of [process.env.PUPPETEER_CORE, 'puppeteer-core'].filter(Boolean)) {
+    try {
+      const href = spec.startsWith('/') ? pathToFileURL(spec).href : pathToFileURL(require.resolve(spec)).href
+      const mod = await import(href)
+      const puppeteer = mod.default ?? mod
+      return puppeteer.launch({
+        executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome',
+        headless: true,
+        defaultViewport: null,
+        args: CHROME_LAUNCH_ARGS,
+      })
+    } catch { /* try the next spec */ }
+  }
+  throw new Error('puppeteer-core not resolvable: set PUPPETEER_CORE')
+}
+
+/** Everything one live snapshot (under `root`) shows, as text. */
+const readLive = (p, root) => p.evaluate((sel) => {
+  const el = document.querySelector(sel)
+  if (!el) return null
+  const txt = (s) => (el.querySelector(s)?.textContent || '').replace(/\s+/g, ' ').trim()
+  /* a cell of several spans, joined with one space (the bundle drops the
+     whitespace between them) */
+  const parts = (s) => [...(el.querySelector(s)?.children || [])].map((c) => (c.textContent || '').trim()).filter(Boolean).join(' ')
+  const rows = (s) => [...el.querySelectorAll(s)].map((tr) => [...tr.querySelectorAll('td')].map((td) => (td.textContent || '').trim()))
+  const badge = el.querySelector('[data-test=box-live-dirs-partial]')
+  return {
+    cpu: parts('[data-test=box-live-cpu]'),
+    cores: el.querySelectorAll('[data-test=box-live-core]').length,
+    mem: parts('[data-test=box-live-mem]'),
+    swap: txt('[data-test=box-live-swap]'),
+    load: txt('[data-test=box-live-load]'),
+    tasks: txt('[data-test=box-live-tasks]'),
+    uptime: txt('[data-test=box-live-uptime]'),
+    takenAt: el.querySelector('[data-test=box-live-taken]')?.getAttribute('title') || '',
+    dfHead: [...el.querySelectorAll('[data-test=box-live-disks] th')].map((th) => (th.textContent || '').trim()),
+    mounts: rows('[data-test=box-live-mount]'),
+    dirsTitle: txt('[data-test=box-live-dirs-title]'),
+    dirsAt: el.querySelector('[data-test=box-live-dirs-title]')?.getAttribute('title') || '',
+    partial: badge ? { text: (badge.textContent || '').trim(), title: badge.getAttribute('title') || '' } : null,
+    dirs: rows('[data-test=box-live-dir]'),
+    partialDirs: el.querySelectorAll('[data-test=box-live-dir][data-partial="1"]').length,
+    unreadable: txt('[data-test=box-live-dirs-unreadable]'),
+    redacted: txt('[data-test=box-live-dirs-redacted]'),
+  }
+}, root)
+
+const noXScroll = (p) => p.evaluate(() => document.scrollingElement.scrollWidth <= window.innerWidth + 1)
+
+async function open(vp, path, { snapKnob = null } = {}) {
+  const p = await browser.newPage()
+  const errors = []
+  p.on('pageerror', (e) => errors.push(String(e && e.message || e)))
+  await setPageViewport(p, vp)
+  await p.evaluateOnNewDocument((k) => {
+    try {
+      localStorage.removeItem('spool.mock.me')
+      localStorage.removeItem('spool.mock.box-refresh')
+      if (k) localStorage.setItem('spool.mock.box-snapshot', JSON.stringify(k)); else localStorage.removeItem('spool.mock.box-snapshot')
+    } catch { /* private mode */ }
+  }, snapKnob)
+  await p.goto(server.base + path, { waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
+  await applyViewport(p, vp)
+  return { p, errors }
+}
+
+async function card() {
+  console.log('-- 1440x900: box-desk\'s card')
+  const { p, errors } = await open({ width: 1440, height: 900 }, '/monitoring/boxes/box-desk')
+  await p.waitForSelector(`${NOW} [data-test=box-live-dir]`, { timeout: NAV_TIMEOUT })
+  const v = await readLive(p, NOW)
+  ok('L1 htop: CPU total with usr / sys / iowait', /^23\.4% usr 17\.1% · sys 4\.9% · iowait 1\.4%$/.test(v.cpu), v.cpu)
+  ok('L1 htop: one bar per core', v.cores === 8, v.cores)
+  ok('L1 htop: memory used / total (%), available, buffers, cache', v.mem === '12 GiB / 32 GiB (38%) Available 20 GiB · Buffers 1.0 GiB · Cache 6.0 GiB', v.mem)
+  ok('L1 htop: swap used / total', v.swap === '512 MiB / 4.0 GiB', v.swap)
+  ok('L1 htop: load 1 5 15 against the CPUs', v.load === '1.25 · 0.90 · 0.70 (1.25 / 8)', v.load)
+  ok('L1 htop: tasks, threads, running, live agents', v.tasks === '312 total, 1480 threads, 2 running · Live agents: 1', v.tasks)
+  ok('L1 htop: uptime as htop prints it', v.uptime === '3d 02:05:06', v.uptime)
+  ok('L1 the snapshot\'s ISO time on hover', v.takenAt === '2026-09-18T10:00:00Z', v.takenAt)
+  ok('L2 df -P columns: Mount | Type | Used | Size | Available | Use%', JSON.stringify(v.dfHead) === JSON.stringify(['Mount', 'Type', 'Used', 'Size', 'Available', 'Use%']), v.dfHead)
+  ok('L2 every mount with df\'s Used and Use%', JSON.stringify(v.mounts) === JSON.stringify([
+    ['/', 'ext4', '50 GiB', '100 GiB', '50 GiB', '50%'],
+    ['/var', 'xfs', '190 GiB', '200 GiB', '10 GiB', '95%'],
+  ]), v.mounts)
+  ok('L3 du: its own time, not the sample\'s', v.dirsAt === '2026-09-18T09:50:00Z' && /^Top 10 directories \(du · taken .+, \d+[smhd] ago\)$/.test(v.dirsTitle), { at: v.dirsAt, title: v.dirsTitle })
+  ok('L3 du: the partial badge, unvisited on hover', Boolean(v.partial) && v.partial.text === 'partial (time-capped)' && /^3 directories/.test(v.partial.title), v.partial)
+  ok('L3 du: ten rows, largest first, a capped bucket as >= X', v.dirs.length === 10 && v.dirs[0][0] === '/var/lib/docker' && v.dirs[0][2] === '≥ 70 GiB'
+    && v.partialDirs === 1 && v.dirs[1][0] === '/srv/data', v.dirs.slice(0, 2))
+  ok('L3 du: the unprivileged-scan note', v.unreadable === 'Unprivileged scan: 2 root-only directories skipped.', v.unreadable)
+  ok('L3 du: no redacted note', v.redacted === '', v.redacted)
+  ok('L1-L3 no page errors', errors.length === 0, errors)
+
+  console.log('-- the card\'s Refresh')
+  await p.waitForSelector('[data-test=box-now] [data-test=box-refresh]', { timeout: NAV_TIMEOUT })
+  await p.click('[data-test=box-now] [data-test=box-refresh]')
+  await p.waitForFunction((sel) => /^12\.5%/.test(document.querySelector(`${sel} [data-test=box-live-cpu]`)?.textContent?.trim() || ''), { timeout: 10000 }, NOW).catch(() => null)
+  const r = await readLive(p, NOW)
+  ok('L6 Refresh redraws the htop strip in place', /^12\.5% usr 9\.5% · sys 2\.5% · iowait 0\.5%$/.test(r.cpu) && r.cores === 8 && r.takenAt !== '2026-09-18T10:00:00Z', { cpu: r.cpu, at: r.takenAt })
+  ok('L6 du\'s time is the refresh\'s, every bucket whole', r.dirsAt === r.takenAt && r.partial === null && r.partialDirs === 0 && r.dirs[0][2] === '75 GiB', { at: r.dirsAt, partial: r.partial, top: r.dirs[0] })
+  ok('L6 no page errors', errors.length === 0, errors)
+  await p.close()
+}
+
+async function redacted() {
+  console.log('-- 1440x900: the hub withholds the paths (details_redacted)')
+  const { p, errors } = await open({ width: 1440, height: 900 }, '/monitoring/boxes/box-desk', { snapKnob: { redacted: true } })
+  await p.waitForSelector(`${NOW} [data-test=box-live-dirs]`, { timeout: NAV_TIMEOUT })
+  const v = await readLive(p, NOW)
+  ok('L4 the redacted note in place of the table', v.redacted === 'Directory details are shown to the box\'s operator or owner admin.', v.redacted)
+  ok('L4 no directory rows, no du time, no badge', v.dirs.length === 0 && v.dirsAt === '' && v.dirsTitle === 'Top 10 directories (du)' && v.partial === null, v)
+  ok('L4 the htop strip and df table stay', v.cores === 8 && v.mounts.length === 2, { cores: v.cores, mounts: v.mounts.length })
+  ok('L4 no page errors', errors.length === 0, errors)
+  await p.close()
+}
+
+async function list() {
+  console.log('-- 1440x900: Monitoring > Boxes')
+  const { p, errors } = await open({ width: 1440, height: 900 }, '/monitoring/boxes')
+  const desk = '[data-test=monitoring-box][data-box=box-desk] [data-test=box-live]'
+  await p.waitForSelector(`${desk} [data-test=box-live-mount]`, { timeout: NAV_TIMEOUT })
+  const v = await readLive(p, desk)
+  ok('L5 box-desk\'s card carries its live snapshot', v.cores === 8 && v.mounts.length === 2 && v.dirs.length === 10, { cores: v.cores, mounts: v.mounts.length, dirs: v.dirs.length })
+  const a = await p.$('[data-test=monitoring-box][data-box=box-a] [data-test=box-live]')
+  ok('L5 box-a (no sample): none', a === null)
+  ok('L5 no page errors', errors.length === 0, errors)
+  await p.close()
+}
+
+async function phone() {
+  console.log('-- 375x812 phone')
+  for (const path of ['/monitoring/boxes/box-desk', '/monitoring/boxes']) {
+    const { p, errors } = await open({ width: 375, height: 812 }, path)
+    await p.waitForSelector('[data-test=box-live] [data-test=box-live-dir]', { timeout: NAV_TIMEOUT })
+    const shown = await p.$eval('[data-test=box-live] [data-test=box-live-disks] table', (e) => e.getBoundingClientRect().width > 0)
+    ok(`L7 ${path}: the df table is drawn`, shown)
+    ok(`L7 ${path}: no sideways scroll`, await noXScroll(p))
+    ok(`L7 ${path}: no page errors`, errors.length === 0, errors)
+    await p.close()
+  }
+}
+
+const server = await startServer()
+const browser = await launch()
+try {
+  await card()
+  await redacted()
+  await list()
+  await phone()
+} finally {
+  await browser.close()
+  await server.stop()
+}
+
+const failed = results.filter((r) => !r.ok)
+console.log(`\n${results.length - failed.length}/${results.length} passed`)
+process.exit(failed.length ? 1 : 0)

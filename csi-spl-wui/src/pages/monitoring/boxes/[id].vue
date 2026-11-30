@@ -85,23 +85,18 @@
         </dl>
 
         <!-- NOW (owner ba10751d): the latest box-stats sample, a 5-minute
-             tick - apart from the daily facts under Resources -->
+             tick - apart from the daily facts under Resources. Spec 071 8.5
+             (SPL-6318 row T16a): drawn as the box's live snapshot (htop
+             header, df -P mounts, du top 10); the Refresh button on its
+             heading (tenant.settings, 7.5) measures this box again. -->
         <section class="box-now" data-test="box-now" :aria-label="t('boxes.now_title')">
-          <h3>{{ t('boxes.now_title') }}</h3>
+          <div class="box-now__head">
+            <h3>{{ t('boxes.now_title') }}</h3>
+            <BoxRefreshButton v-if="canRefresh && !box.browser" :box="boxId" @answer="onRefresh" />
+          </div>
           <template v-if="now">
-            <p class="muted box-res__age" data-test="box-now-age" :title="isoDateTime(now.at)">{{ t('boxes.now_age', { age: ageOf(now.at) }) }}</p>
-            <dl class="box-card__facts">
-              <dt>{{ t('boxes.now_load') }}</dt>
-              <dd data-test="box-now-load">{{ t('boxes.now_load_val', { load: formatLoad(now.load1), cpus: now.cpus }) }}</dd>
-              <dt>{{ t('boxes.now_mem') }}</dt>
-              <dd data-test="box-now-mem">{{ t('boxes.now_mem_val', { used: formatKB(now.memUsedKB), avail: formatKB(now.memAvailKB) }) }}</dd>
-              <dt>{{ t('boxes.swap') }}</dt>
-              <dd>{{ formatKB(now.swapUsedKB) }}</dd>
-              <dt>{{ t('boxes.disk') }}</dt>
-              <dd data-test="box-now-disk" :title="diskTitle(nowDisks, t)">{{ diskLine(lowestDisk(nowDisks), t) || '—' }}</dd>
-              <dt>{{ t('boxes.now_agents') }}</dt>
-              <dd data-test="box-now-agents">{{ now.agentsLive }}</dd>
-            </dl>
+            <p v-if="refreshState === 'stale'" class="box-now__stale" data-test="box-now-stale">{{ t('boxes.sum_state_stale') }}</p>
+            <BoxLiveSnapshot :row="latest" :snapshot="snapshots[boxId] || null" />
           </template>
           <p v-else-if="stats.state === 'loading'" class="muted" data-test="box-now-loading">{{ t('app.loading') }}</p>
           <p v-else-if="stats.state === 'forbidden'" class="muted" data-test="box-now-forbidden">{{ t('boxes.stats_forbidden') }}</p>
@@ -197,11 +192,13 @@ import { agentKindLabelKey } from '~/utils/agent-kind.mjs'
 import { boxByID, boxRows, isBrowserBox } from '~/utils/box-rows.mjs'
 import { SEATS_AGENTS, SEATS_PEOPLE, seatsAnchorOf } from '~/utils/box-seats.mjs'
 import {
-  ageOf, agentCounts, agentStatRows, boxDisksOf, boxNetworkOf, boxOsOf, boxResourceOf, boxRuntimesOf, boxStatsOf, boxSystemOf,
-  currentOf, diskLine, diskTitle, factsReportedAt, formatKB, formatLoad, formatMB, isBoxStatsForbidden, isNoBoxStats,
-  latestBoxStat, lowestDisk, osLine,
+  ageOf, agentCounts, agentStatRows, boxNetworkOf, boxOsOf, boxResourceOf, boxRuntimesOf, boxSnapshotsOf, boxStatsOf, boxSystemOf,
+  currentOf, factsReportedAt, formatKB, formatMB, isBoxStatsForbidden, isNoBoxStats,
+  latestBoxStat, mergeBoxRefresh, osLine,
 } from '~/utils/box-resources.mjs'
-import type { BoxStat, BoxStatHour } from '~/utils/box-resources.mjs'
+import type { BoxRefreshState, BoxSnapshot, BoxStat, BoxStatHour } from '~/utils/box-resources.mjs'
+import BoxLiveSnapshot from '~/components/BoxLiveSnapshot.vue'
+import BoxRefreshButton from '~/components/BoxRefreshButton.vue'
 import { isoDateTime } from '~/utils/date-iso.mjs'
 import { useSpoolApi } from '~/composables/useSpoolApi'
 import { useAccessStore } from '~/stores/access'
@@ -237,22 +234,32 @@ const resource = computed(() => boxResourceOf(route.query.r))
    the right pane's history. 404 / 501 (a hub without box stats) = no history. */
 type BoxStatsState = { state: 'loading' | 'ready' | 'empty' | 'forbidden' | 'failed', rows: BoxStat[], hours: BoxStatHour[] }
 const stats = ref<BoxStatsState>({ state: 'loading', rows: [], hours: [] })
+/* spec 071 8.5 (row T16a): the box's newest snapshot (per-core CPU, du top
+   10), from the same read; a refresh replaces it */
+const snapshots = ref<Record<string, BoxSnapshot>>({})
+/* spec 071 7.5: Refresh is an operator action, tenant.settings only */
+const canRefresh = ref(false)
+const refreshState = ref<BoxRefreshState | ''>('')
 const access = useAccessStore()
 let seq = 0
 async function loadStats(quiet = false) {
   const mine = ++seq
   const id = boxId.value
   /* a quiet refresh keeps what is shown until the new read lands */
-  if (!quiet) stats.value = { state: 'loading', rows: [], hours: [] }
+  if (!quiet) { stats.value = { state: 'loading', rows: [], hours: [] }; snapshots.value = {}; refreshState.value = '' }
   if (!id || isBrowserBox(id)) { stats.value = { state: 'empty', rows: [], hours: [] }; return }
   try {
     /* SPL-4453: the hub reads box stats under audit.read; without it, no request */
-    const readable = permReadable(await gateMe(access), 'audit.read')
+    const me = await gateMe(access)
+    const readable = permReadable(me, 'audit.read')
     if (mine !== seq) return
+    canRefresh.value = readable && permReadable(me, 'tenant.settings')
     if (!readable) { stats.value = { state: 'forbidden', rows: [], hours: [] }; return }
-    const { rows, hours } = boxStatsOf(await useSpoolApi().boxStats({ box: id, since: '24h' }) as { rows?: unknown[], hours?: unknown[] } | null)
+    const body = await useSpoolApi().boxStats({ box: id, since: '24h' }) as { rows?: unknown[], hours?: unknown[], snapshots?: unknown } | null
     if (mine !== seq) return
+    const { rows, hours } = boxStatsOf(body)
     stats.value = { state: rows.length || hours.length ? 'ready' : 'empty', rows, hours }
+    snapshots.value = boxSnapshotsOf(body)
   } catch (e) {
     if (mine !== seq) return
     stats.value = { state: isNoBoxStats(e) ? 'empty' : isBoxStatsForbidden(e) ? 'forbidden' : 'failed', rows: [], hours: [] }
@@ -261,8 +268,14 @@ async function loadStats(quiet = false) {
 
 const latest = computed(() => latestBoxStat(stats.value.rows, boxId.value))
 const now = computed(() => currentOf(latest.value))
-/* the Now Disk line (owner f5389813): the mount nearest full, every mount on hover */
-const nowDisks = computed(() => boxDisksOf(latest.value))
+/* a refresh's answer folds into the read (rows added once, the snapshot
+   replaced); a box that did not answer keeps its last values, marked stale */
+function onRefresh(answer: unknown) {
+  const m = mergeBoxRefresh(stats.value.rows, snapshots.value, answer)
+  stats.value = { ...stats.value, state: m.rows.length || stats.value.hours.length ? 'ready' : stats.value.state, rows: m.rows }
+  snapshots.value = m.snapshots
+  refreshState.value = m.states[boxId.value] || ''
+}
 const notReported = computed(() => t('boxes.not_reported'))
 const factsAt = computed(() => factsReportedAt(detail.value))
 /* the facts are a daily snapshot: say how old it is */
@@ -409,8 +422,10 @@ stack.rightPanel(
 }
 .box-res__label { font-weight: 600; flex-shrink: 0; }
 .box-res__age { margin: -4px 0 4px; font-size: 0.78rem; }
-.box-now h3 { margin: 0 0 6px; font-size: 0.9rem; }
-.box-now p { margin: 0; }
+.box-now h3 { margin: 0; font-size: 0.9rem; }
+.box-now__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; margin: 0 0 6px; min-width: 0; }
+.box-now > p { margin: 0; }
+.box-now__stale { color: var(--color-danger); font-size: 0.75rem; margin: 0 0 4px; }
 .box-res__sum { margin-inline-start: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.8rem; }
 .box-card__n { font-weight: 400; font-size: 0.8rem; }
 .box-card__seated { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }

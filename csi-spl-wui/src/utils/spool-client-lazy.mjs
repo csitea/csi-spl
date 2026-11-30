@@ -971,14 +971,17 @@ async function getPerfSummary(ctx, opts = {}) {
  * HUM-10 (t1 f77c9f87): GET /v1/tenant/box-stats?box=&since= - a box's load
  * and memory history, raw rows plus per-hour avg / peak (rdb 0117, audit.read).
  * A hub without the route answers 404; the Boxes pane reads that as "no
- * history yet". Mock: box-desk's one fixture sample and its hour (mock-data).
+ * history yet". Mock: box-desk's one fixture sample and its hour (mock-data),
+ * and its snapshot (spec 071 row T16a; spool.mock.box-snapshot redacts it).
  */
 async function boxStats(ctx, { box = '', since = '' } = {}) {
   const { live, mock } = ctx
   if (mock) {
-    const { MOCK_BOX_STATS, MOCK_BOX_STAT_HOURS } = await import('./mock-data.mjs')
+    const { MOCK_BOX_STATS, MOCK_BOX_STAT_HOURS, MOCK_BOX_SNAPSHOT_KEY, mockBoxSnapshots } = await import('./mock-data.mjs')
     const mine = (r) => !box || r.box === box
-    return { box, since: '', rows: MOCK_BOX_STATS.filter(mine), hours: MOCK_BOX_STAT_HOURS.filter(mine) }
+    const knob = storageGetJson(MOCK_BOX_SNAPSHOT_KEY, null) || {}
+    const snapshots = Object.fromEntries(Object.entries(mockBoxSnapshots({ redacted: knob.redacted === true })).filter(([id]) => !box || id === box))
+    return { box, since: '', rows: MOCK_BOX_STATS.filter(mine), hours: MOCK_BOX_STAT_HOURS.filter(mine), snapshots }
   }
   const q = new URLSearchParams()
   if (box) q.set('box', String(box))
@@ -1001,11 +1004,12 @@ async function refreshBoxStats(ctx, { box = '' } = {}) {
     if (me && !me.permissions.includes('tenant.settings')) {
       throw Object.assign(new Error('only the workspace owner or an admin refreshes box stats'), { status: 403, token: 'forbidden' })
     }
-    const { MOCK_BOX_REFRESH_KEY, mockBoxRefresh } = await import('./mock-data.mjs')
+    const { MOCK_BOX_REFRESH_KEY, MOCK_BOX_SNAPSHOT_KEY, mockBoxRefresh } = await import('./mock-data.mjs')
     const knob = storageGetJson(MOCK_BOX_REFRESH_KEY, null) || {}
+    const snapKnob = storageGetJson(MOCK_BOX_SNAPSHOT_KEY, null) || {}
     const delay = Number(knob.delay_ms) || 0
     if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay))
-    return mockBoxRefresh({ box: String(box || ''), stale: Array.isArray(knob.stale) ? knob.stale.map(String) : [] })
+    return mockBoxRefresh({ box: String(box || ''), stale: Array.isArray(knob.stale) ? knob.stale.map(String) : [], redacted: snapKnob.redacted === true })
   }
   return live('/v1/tenant/box-stats/refresh', {
     method: 'POST',

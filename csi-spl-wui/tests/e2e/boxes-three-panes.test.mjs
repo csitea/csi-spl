@@ -140,14 +140,17 @@ try {
     /* box-desk reported its facts: system, network, OS, run-times, hardware snapshot */
     await click(p, '[data-test=box-list] a[data-key="box-desk"]')
     await p.waitForFunction(() => location.pathname.endsWith('/monitoring/boxes/box-desk'), { timeout: NAV_TIMEOUT })
-    /* NOW, apart from the daily facts: the latest 5-minute sample */
-    await p.waitForSelector('[data-test=box-now-load]', { visible: true, timeout: NAV_TIMEOUT })
-    ok(`${theme}: now - load against the CPUs`, /1\.25.*8/.test(await p.$eval('[data-test=box-now-load]', (e) => e.textContent)))
-    ok(`${theme}: now - memory used and free`, /12 GiB.*20 GiB/.test(await p.$eval('[data-test=box-now-mem]', (e) => e.textContent)))
-    ok(`${theme}: now - its sample age`, /ago/.test(await p.$eval('[data-test=box-now-age]', (e) => e.textContent)))
-    /* owner f5389813 "add a disk col": the mount nearest full, every mount on hover */
-    ok(`${theme}: now - the disk nearest full`, /\/var: 95% used.*10 GiB.*200 GiB/.test(await p.$eval('[data-test=box-now-disk]', (e) => e.textContent)))
-    ok(`${theme}: now - every mount on hover`, (await p.$eval('[data-test=box-now-disk]', (e) => e.getAttribute('title') || '')).split('\n').length === 2)
+    /* NOW, apart from the daily facts: the latest 5-minute sample, drawn as
+       the box's live snapshot (spec 071 8.5, row T16a: BoxLiveSnapshot) */
+    const NOW = '[data-test=box-now] [data-test=box-live]'
+    await p.waitForSelector(`${NOW} [data-test=box-live-load]`, { visible: true, timeout: NAV_TIMEOUT })
+    ok(`${theme}: now - load against the CPUs`, /1\.25.*8/.test(await p.$eval(`${NOW} [data-test=box-live-load]`, (e) => e.textContent)))
+    ok(`${theme}: now - memory used and free`, /12 GiB.*20 GiB/.test(await p.$eval(`${NOW} [data-test=box-live-mem]`, (e) => e.textContent)))
+    ok(`${theme}: now - its sample age`, /ago/.test(await p.$eval(`${NOW} [data-test=box-live-taken]`, (e) => e.textContent)))
+    /* owner f5389813 "add a disk col", then spec 071 8.5: every mount in the
+       df -P table, the one nearest full at its Use% */
+    ok(`${theme}: now - the disk nearest full`, /\/var.*190 GiB.*200 GiB.*10 GiB.*95%/.test(await p.$eval(`${NOW} [data-test=box-live-mount][data-mount="/var"]`, (e) => e.textContent)))
+    ok(`${theme}: now - every mount`, await count(p, `${NOW} [data-test=box-live-mount]`) === 2)
     await click(p, '[data-test=box-resource-system]')
     await p.waitForSelector('[data-test=box-stats-system]', { visible: true, timeout: NAV_TIMEOUT })
     ok(`${theme}: system - hostname and service state`, /desk-01/.test(await p.$eval('[data-test=box-stats-system]', (e) => e.textContent))

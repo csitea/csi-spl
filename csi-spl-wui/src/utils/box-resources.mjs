@@ -376,6 +376,133 @@ export function formatKB(kb) {
   return `${v >= 10 || i === 0 ? Math.round(v) : v.toFixed(1)} ${units[i]}`
 }
 
+/* Spec 071 8.5 (SPL-6318 row T16a): BoxLiveSnapshot shows a box's newest
+   sample and snapshot as htop and df show them, and du's top 10 with its own
+   time. Above this many cores the per-core bars fold into one chip with an
+   expand toggle. */
+export const LIVE_CORES_INLINE_MAX = 16
+
+/** @param {number} v */
+const clampPct = (v) => Math.min(100, Math.max(0, v))
+
+/**
+ * Every mount of one sample as `df -P` lists it (spec 071 8.3.1), sorted by
+ * mount: Type (fstype, '' when the box did not send it), Used (df's used_kb,
+ * else size - avail from a box that predates it), Size, Avail and Use% (df's
+ * Capacity, diskUsedPct). [] with no disks.
+ * @param {BoxStat | null | undefined} row
+ * @returns {{ mount: string, fstype: string, usedKB: number, totalKB: number, availKB: number, pct: number }[]}
+ */
+export function liveMountsOf(row) {
+  const list = row && Array.isArray(row.disks) ? row.disks : []
+  return list
+    .filter((d) => d && d.mount)
+    .map((d) => {
+      const totalKB = Number(d.total_kb) || 0
+      const availKB = Number(d.avail_kb) || 0
+      const dfUsed = Number(d.used_kb) || 0
+      const usedKB = dfUsed > 0 ? dfUsed : Math.max(0, totalKB - availKB)
+      return { mount: String(d.mount), fstype: str(d.fstype), usedKB, totalKB, availKB, pct: diskUsedPct({ totalKB, availKB, usedKB: dfUsed }) }
+    })
+    .sort((a, b) => a.mount.localeCompare(b.mount))
+}
+
+/**
+ * The du part of a snapshot (spec 071 8.3.2, 8.7.2): the top 10 by size
+ * (largest first), its own time, the partial / unvisited / unreadable marks,
+ * and `redacted` when the hub withheld the paths (details_redacted: no rows,
+ * however many the body carried). null with no snapshot.
+ * @param {BoxSnapshot | null | undefined} snap
+ */
+export function liveTopDirsOf(snap) {
+  const s = objOf(snap)
+  if (!s) return null
+  const redacted = s.details_redacted === true
+  const rows = redacted || !Array.isArray(s.top_dirs)
+    ? []
+    : s.top_dirs
+      .map(objOf)
+      .filter((d) => d && d.path)
+      .map((d) => ({ path: str(d && d.path), mount: str(d && d.mount), sizeKB: Number(d && d.size_kb) || 0, partial: Boolean(d && d.partial) }))
+      .sort((a, b) => b.sizeKB - a.sizeKB || a.path.localeCompare(b.path))
+      .slice(0, 10)
+  return {
+    at: redacted ? '' : str(s.top_dirs_at),
+    partial: !redacted && s.top_dirs_partial === true,
+    unvisited: redacted ? 0 : Number(s.top_dirs_unvisited) || 0,
+    unreadable: redacted ? 0 : Number(s.top_dirs_unreadable) || 0,
+    redacted,
+    rows,
+  }
+}
+
+/**
+ * The per-core CPU % as bars take them (0..100, one decimal), and their
+ * summary for the folded chip: count, average and busiest.
+ * @param {unknown} cores snapshot.cpu_cores_pct
+ */
+export function liveCoresOf(cores) {
+  const list = (Array.isArray(cores) ? cores : []).map((v) => Math.round(clampPct(Number(v) || 0) * 10) / 10)
+  const n = list.length
+  const avg = n ? Math.round((list.reduce((a, b) => a + b, 0) / n) * 10) / 10 : 0
+  return { list, n, avg, max: n ? Math.max(...list) : 0 }
+}
+
+/**
+ * What BoxLiveSnapshot draws from a box's newest sample (`row`) and its
+ * snapshot (spec 071 8.3.3, 8.5): the htop header strip, the df mounts and
+ * the du top 10. A value the box did not send is null (a dash), never 0;
+ * without a snapshot the breakdown, cores and threads are null / [] and
+ * `dirs` is null. null with no sample.
+ * @param {BoxStat | null | undefined} row latestBoxStat()
+ * @param {BoxSnapshot | null | undefined} snap the box's snapshots[] entry
+ */
+export function liveSnapshotOf(row, snap) {
+  const cur = currentOf(row)
+  if (!row || !cur) return null
+  const s = objOf(snap)
+  return {
+    at: cur.at,
+    cpuPct: num(row.cpu_pct),
+    cpuUserPct: s ? num(s.cpu_user_pct) : null,
+    cpuSysPct: s ? num(s.cpu_sys_pct) : null,
+    cpuIowaitPct: s ? num(s.cpu_iowait_pct) : null,
+    cores: liveCoresOf(s && s.cpu_cores_pct),
+    cpus: cur.cpus,
+    load1: cur.load1,
+    load5: Number(row.load5) || 0,
+    load15: Number(row.load15) || 0,
+    memTotalKB: Number(row.mem_total_kb) || 0,
+    memUsedKB: cur.memUsedKB,
+    memAvailKB: cur.memAvailKB,
+    memPct: memUsedPct(cur),
+    memBuffersKB: num(row.mem_buffers_kb),
+    memCachedKB: num(row.mem_cached_kb),
+    swapUsedKB: cur.swapUsedKB,
+    swapTotalKB: num(row.swap_total_kb),
+    tasksTotal: num(row.tasks_total),
+    tasksRunning: num(row.tasks_running),
+    tasksThreads: s ? num(s.tasks_threads) : null,
+    agentsLive: cur.agentsLive,
+    uptimeS: num(row.uptime_s),
+    mounts: liveMountsOf(row),
+    dirs: liveTopDirsOf(s),
+  }
+}
+
+/**
+ * Uptime as htop prints it: whole days, then hh:mm:ss ({ d: 3, hms:
+ * '04:05:06' }); null for a missing or negative value.
+ * @param {number | null} s seconds
+ */
+export function uptimeOf(s) {
+  const n = Number(s)
+  if (s === null || s === undefined || !Number.isFinite(n) || n < 0) return null
+  const t = Math.floor(n)
+  const pad = (/** @type {number} */ v) => String(v).padStart(2, '0')
+  return { d: Math.floor(t / 86400), hms: `${pad(Math.floor((t % 86400) / 3600))}:${pad(Math.floor((t % 3600) / 60))}:${pad(t % 60)}` }
+}
+
 /**
  * A load average with two decimals ("" for a missing value).
  * @param {number} v

@@ -237,3 +237,53 @@ None.
 | c-147 | claude (waiver 1a7c70da) | panel | `c4b6d2bdb8151f140e4893431449af94b084c9de` (v0.1) | PASS |
 
 `review: c-147 claude PASS c4b6d2bdb8151f140e4893431449af94b084c9de ran: node tests/unit/marketing-x.test.mjs ; node tests/unit/marketing-linkedin-page.test.mjs ; node tests/unit/marketing-meta.test.mjs ; node --test tests/unit/util-docs.test.mjs ; node --test tests/unit/unused-exports.test.mjs ; node --test tests/unit/mjs-shims-exist.test.mjs ; node --test tests/unit/i18n-no-raw-text.test.mjs ; node --test tests/unit/i18n-parity.test.mjs ; node --test tests/unit/i18n-untranslated.test.mjs ; lane-map.sh --check ; ./run -a do_check_dist_hygiene | read: plan sections 1-9; rounds-rulebook.md 1-5 | log: c-147:~/.claude/projects/-opt-csi-csi-spl-wt-c-147/04625740-4728-4bc8-9a7f-c95ce5c519da.jsonl`
+
+## 9. v1.0: re-check and signature
+
+**Plan sha read: `ec8fb086d3357a503671fce97b2eefd3575820e1`** (v1.0, editor c-194, msg
+64bf8d11), the head of `review/c002-refactor-round-16-planner`
+(`git ls-remote origin | grep -E 'r16-[0-9]{2}|refactor-round-16'` ->
+`ec8fb086d3357a503671fce97b2eefd3575820e1 refs/heads/review/c002-refactor-round-16-planner`
+and this seat's branch `9da1be237`, nothing else). Its parent is v0.1 `c4b6d2bdb`
+(`git log --oneline -1 ec8fb086d^`), a fast-forward. `git diff --stat c4b6d2bdb ec8fb086d`
+-> 1 file, the plan, +95 -13. `origin/master` at this read: `c977cd234`. I ran every
+check below myself, n=1, 2026-11-30 22:2xZ, node v20.19.2, stdin from `/dev/null`.
+
+This file moved from `refactor-round-16/` (where my brief put it) to the dated seat dir
+`refactor-round-16-20261130/` (`git mv`, the editor's N1 and rulebook 5.3), so nothing
+lands under the undated dir.
+
+- **Patches unchanged:** the two ```` ```diff ```` blocks cut from the v1.0 plan with awk,
+  `sha256sum` -> `bf7d4bf0f1e415ba3f75fcdf5f0d6ac8b6df239d05f2ac0ffdc2459d9834df06` (99
+  lines) and `09977a6794a548b12de8431599105350fa36cf928073584dd852e6b9356b4f24` (151
+  lines): the same values as v0.1 and as plan 1.3 / 1.4. The row checks of sections 2.1 to
+  2.5 above therefore still hold for v1.0.
+- **N1 folded:** plan section 8 and 9 name the dated seat dir; this file now sits there.
+- **N2 folded:** `grep -n LoadView` on `68e730c93`'s `MarketingXAccounts.vue` ->
+  `64` (import), `94` `view.value = xLoadView(e)`; `MarketingLinkedInPages.vue` -> `68`
+  (import), `98` `view.value = liPageLoadView(e)`. The lines plan 1.3 now cites.
+- **N3 folded:** `git merge-base --is-ancestor 68e730c93 8a0bb2a4c` rc 0;
+  `git diff --name-only 68e730c93 origin/master -- <the 9 row files> | wc -l` -> **0** on
+  `c977cd234`.
+- **N4 folded, and I re-ran the new control:** a `git archive 68e730c93 csi-spl-wui
+  csi-spl-api/src/go/spool-hub-api/internal/marketing` copy, then
+  `git apply --include=csi-spl-wui/src/utils/marketing-meta.mjs --include=csi-spl-wui/tests/unit/marketing-meta.test.mjs head2.patch`
+  (rc 0), then `node tests/unit/marketing-meta.test.mjs` -> **rc 1, 46 OK, 3 FAIL**:
+  `FAIL r16-02: MarketingAccounts.vue keeps no statusKey copy and reads metaStatusKey`,
+  the same for `MarketingXAccounts.vue` and `MarketingLinkedInPages.vue`. As plan 1.5 says.
+- **N5 folded:** 2.2 quotes my 19:17:21Z read as mine. My own re-read now:
+  `lane-map.sh --check <the 9 row files> --agent c-147` at 22:23:38Z -> `free`, exit 0.
+- **N6 folded:** `git log origin/master -1 --format='%h %cI' -E --grep='^docs\(r15-plan'`
+  -> `5c73a6c68 2026-11-29T13:51:11+02:00`; the slug count since that W,
+  `git log origin/master --since="$W" --oneline -E --grep='\(r16-' | wc -l` -> **0**.
+- **N7:** stated in 1.5 as not run, a named gate of each row brief. I still could not run
+  typecheck, cleancode, the i18n suites that need `node_modules`, or the e2e files (no
+  `node_modules`, installs forbidden): NOT RUN.
+
+Defects on v1.0: **none**.
+
+## 10. Signature on v1.0
+
+| seat | vendor | role | plan sha | verdict |
+|---|---|---|---|---|
+| c-147 | claude (waiver 1a7c70da) | panel | `ec8fb086d3357a503671fce97b2eefd3575820e1` (v1.0) | PASS |

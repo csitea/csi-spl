@@ -2,7 +2,10 @@
 
 Status: **v1.0** (2026-11-21): the owner's answers are in (section
 1.1) and the cross-vendor review passed (section 8). Lane `c-700` (`claude`, backup for
-`specs_and_docs`: no agy cli on this box). Nothing below is built.
+`specs_and_docs`: no agy cli on this box). Build state on `origin/master`
+`871194f1a` (2026-11-30, section 6.1): T1, T2, D1, H1, H2, H3, B1, W1, W2
+and X1 built; W3, W4, E1 and X2 not built. The user help page:
+[doc-media.md](../../doc/help/doc-media.md).
 Epic: **SPL-2403**. Issue: **SPL-6152** (priority 5, the owner's `prio:05`).
 Class: `feature`. Kind: `specs_and_docs`.
 Discussion: `topic:bc3df46d-9048-4a64-91dc-c6e5c8cdf40d` (`t1`), task
@@ -440,8 +443,20 @@ background themes) touch `WorkspaceDocView.vue`: W2, W3 and W4 check
 
 ### 6.1 Row status
 
+Rows D1, H1, H3, W1, W2 and X1 here are a pointer to their landing
+commit; the detail, and where each differs from the text, is section 9.
+Every sha below is on `origin/master` (`git merge-base --is-ancestor <sha>
+origin/master`, 2026-11-30, lane c-529).
+
 | row | state | evidence |
 |---|---|---|
+| D1 | **built** (lane c-745) | `0094c74af` (rdb 0306 + store); section 9 |
+| H1 | **built** (lane c-745) | `24593dc9e` (`POST .../media`); section 9 |
+| H3 | **built** (lane c-745) | `7417a27a5` (`sweepOwnMedia`); section 9 |
+| W1 | **built** (lane c-217) | `1826abf81`, review follow-ups `de555b12f`, `89a44eaba`, `4d548a6af`; section 9 |
+| W2 | **built** (lane c-370) | `47de8ce74`, e2e fixture `5d092dc79`; the cnf host it reads, `env.hub.media.signed_url_host`, landed in `2fd88c1d3`; section 9 |
+| W3, W4, E1, X2 | not built | `git log origin/master --grep SPL-6152` on `871194f1a`: no commit names these rows |
+| X1 | **built** (lane c-529) | `csi-spl-doc/doc/help/doc-media.md`; the landing sha is the commit that carries this line; section 9 |
 | T1 | **built and applied, dev and prd** (SPL-6152, lane c-747; applied 2026-11-25 under SPL-5877, owner go `4a70971d`, t1 `cb52b374`): commit `chore(iac, SPL-6152): step 052 deletes the noncurrent ...` | `csi-spl-iac/src/bash/tests/tf-052-media-noncurrent.tst.sh` RED on `d42ec95e8` (rc 1), GREEN on the commit; `PLAN_REF=<that commit> make do-tf-plan` STEP 052 (tf-runner, plan only): dev `0 to add, 23 to change, 0 to destroy`, prd `0 to add, 22 to change, 0 to destroy`, every change `google_storage_bucket.workspace_docs[<slug>]` in place, the new `lifecycle_rule` only (no other attribute, no drift, no replace). Re-plan 2026-11-29 (lane c-587, main checkout `28d00148a`, tf-runner, plan only, n=1 per env): dev and prd `No changes`, 23 `workspace_docs[<slug>]` buckets refreshed in each, so the rule is live |
 | T2 | **built and applied, dev and prd** (SPL-6152, lane c-747; applied 2026-11-22 by lane c-273 with step 030 of SPL-6258, owner go `a87e3290`, csitea `720fa031`): commit `chore(iac, SPL-6152): step 030 lets the hub runtime SA sign as itself ...`, new file `030-cloud-run-hub/08-hub-self-sign.tf` (030, not 055: 030 defines the runtime SA and its grants, 055 only reads its account id) | `csi-spl-iac/src/bash/tests/tf-030-hub-self-sign.tst.sh` RED without the file (rc 1), GREEN with it; `PLAN_REF=<that commit> make do-tf-plan` STEP 030, after the SPL-6045 030 apply: dev and prd each `1 to add, 0 to change, 0 to destroy`, the one add `google_service_account_iam_member.hub_self_sign` (`roles/iam.serviceAccountTokenCreator`, the runtime SA on itself), no drift. Red control on dev before the apply (2026-11-21, n=1): `signBlob` as the runtime SA on itself -> `403 PERMISSION_DENIED`, reason `IAM_PERMISSION_DENIED`, "Permission 'iam.serviceAccounts.signBlob' denied". The 200 from the bucket is B1's dev check, after the apply. Re-plan 2026-11-29 (lane c-587, main checkout `28d00148a`, tf-runner, plan only, n=1 per env): `hub_self_sign` is in state in both; dev `No changes`; prd `0 to add, 1 to change, 0 to destroy`, the one change `google_cloud_run_v2_service.hub` in place, adding 5 env vars that are not this spec's (`SPOOL_HUB_BOX_REFRESH_MIN_S`, `_PER_H`, `_WAIT` from `c5fa1ded8` SPL-6239; `SPOOL_HUB_BOX_WUI_PIN_SWEEP` from `8b8168473` SPL-5020; `SPOOL_HUB_TAX_WORKSPACE` from `7376c7f61` SPL-6438), applied on dev only on the owner's go `e90b4d54` (2026-11-29) |
 | B1 | **built** (SPL-6152, lane c-593): `api/blob/sign.go` (`Signer`, `SignGet`; GCS V4 through the library's metadata SA + `signBlob` when no key is held; `DirSigner` for lde and tests), `api/blob/s3.go` (`S3.SignGet`, the sdk presign); the GCS host is hub config `SPOOL_HUB_MEDIA_SIGNED_URL_HOST` (empty = the client's own endpoint) | `go test ./internal/blob -run Sign`: Dir 200 at 299 s, 403 at 301 s (fake clock), `Range: bytes=10-19` 206 + 10 bytes, a changed query or another key 403; GCS `X-Goog-Expires=300`, the cnf host, both overrides in the signed query, the signature verifies; S3 `X-Amz-Expires=300` and both overrides. Red on `origin/master` `17b281967`: the package does not build (`undefined: DirSigner`). Red control run: with `response-content-disposition` dropped all 4 tests fail. Dev check (a 200 from the bucket, and its response headers for C5): **not run yet**, it needs this commit deployed |
@@ -742,3 +757,36 @@ this line.
     into a `<video>` that failed (no request, no second error event), measured
     in this lane's e2e;
   - kind `file` tokens stay text: their download card is row W4.
+
+Lane `c-529` (SPL-6152), row X1; the landing sha is the commit that carries
+this line.
+
+- **X1 built**: the user help page `csi-spl-doc/doc/help/doc-media.md`:
+  inserting (Insert picture, paste, drop; Add image takes a picture only),
+  the caps of Q3 A as built (a picture 5 MB, video, audio and other files
+  under 32 MB, G8), the deny list, the doc check and the 5-minute link of
+  Q2 B, the 7-day grace of Q6 A, print and Markdown export of Q7 A. It says
+  which parts are not built: the print card (W3) and the download card
+  (W4). This section, 6.1 and the status line name the landed shas.
+  Differs from the text above:
+  - the page is not linked from the Help index: `index.md` and `docs.md`
+    are exports of Qto docs ("edit it there"), so a link there is a Qto
+    doc edit, not a file edit;
+  - the grace as the sweep runs it (`sweepTenantMedia`,
+    `api/hub/file_retention.go:312`): a media-route file no section names
+    goes 7 days after its line went; a paragraph picture (images route,
+    `.doctree/<doc>/`, no index row) goes through the backstop once it was
+    uploaded more than 7 days ago, so an old picture can go at the next
+    sweep after its line is removed; the page says both;
+  - pictures from the editor still use the images route (W1), read through
+    the hub, not by a 5-minute link; the page says so;
+  - W2's note that the cnf row is not landed is past: `2fd88c1d3` is on
+    master and `render-wui-firebase-json.sh:240` reads it. Whether a
+    deploy serves it was not checked by this lane;
+  - the red control does not hold: `do_check_fleet_rules_drift` reads
+    references only from `CLAUDE.md` and `AGENTS.md` (`_FRD_AGENT_DOCS`,
+    `csi-spl-orc/src/bash/run/check-fleet-rules-drift.func.sh:252`), so a
+    help page naming an action that is not on the tree stays green
+    (measured, below in the lane's report). Widening the check is
+    csi-spl-orc work, outside this row's files; reported to the dispatch
+    holder.

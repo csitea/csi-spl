@@ -11,6 +11,8 @@
 //     and on, its links the page's hreflang set.
 //   - HUM-10 t1 4d6bc718 (SPL-3871): with JS the menu is the app's own
 //     flagged LanguageSwitcher (blogSwitcher below).
+//   - HUM-10 t1 6b15f850 (SPL-6861): the bar's theme picker, signed out,
+//     on the list and a post in another language (blogThemePicker below).
 // The posts are the build's own (public/blog-md/index.json): with none, the
 // empty list is checked and the post steps say they did not run.
 //
@@ -130,6 +132,7 @@ try {
   await publicSeo()
   await langMenu()
   await blogSwitcher()
+  await blogThemePicker(posts)
 } finally {
   await browser.close()
   await server.stop()
@@ -341,6 +344,56 @@ async function blogSwitcher() {
     ok(`${label}: there bg is the current language`, now === '🇧🇬 Български', now)
     const fitBg = await p.$eval('.blog-bar [data-test=lang-switcher-input]', (el) => ({ scroll: el.scrollWidth, client: el.clientWidth })).catch(() => null)
     ok(`${label}: "Български" fits its field too`, Boolean(fitBg && fitBg.scroll <= fitBg.client), fitBg)
+    await ctx.close()
+  }
+}
+
+/* HUM-10 t1 6b15f850 (SPL-6861): the blog bar carries the app's theme picker
+   (ThemeToggle.vue) for a visitor who is not signed in, on the list and on a
+   post in another language, at desktop and phone width. Picking light and
+   then dark sets html[data-theme] and localStorage, a reload keeps it, and no
+   hub auth request leaves. BLOG_THEME_SHOTS=<dir> saves a post in each theme. */
+async function blogThemePicker(posts) {
+  console.log('-- the theme picker on the blog bar (SPL-6861)')
+  const post = posts[0] ? `/fi/blog/${posts[0].id}` : null
+  if (!post) console.log('  (no post in this build: the post page step did not run)')
+  const shots = process.env.BLOG_THEME_SHOTS || ''
+  const pages = [['desktop', { width: 1280, height: 800 }, '/blog'], ['phone', { width: 390, height: 844 }, post || '/blog']]
+  for (const [label, size, url] of pages) {
+    const { ctx, p, auth } = await anonymousPage(browser, size)
+    await p.goto(server.base + url, { waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
+    const btn = await p.waitForSelector('.blog-bar [data-test=theme-picker]', { visible: true, timeout: 15000 }).catch(() => null)
+    ok(`${label} ${url}: the blog bar shows the theme picker, signed out`, Boolean(btn))
+    if (!btn) { await ctx.close(); continue }
+    const paint = {}
+    for (const want of ['light', 'dark']) {
+      await p.click('.blog-bar [data-test=theme-picker]')
+      const opt = await p.waitForSelector(`.blog-bar [data-test=theme-option-${want}]`, { visible: true, timeout: 5000 }).catch(() => null)
+      ok(`${label}: the picker lists ${want}`, Boolean(opt))
+      if (!opt) continue
+      const inView = await opt.evaluate((el) => { const r = el.getBoundingClientRect(); return r.left >= 0 && r.right <= window.innerWidth })
+      ok(`${label}: the ${want} option is on the screen`, inView)
+      await opt.click()
+      const state = () => p.evaluate(() => ({ attr: document.documentElement.getAttribute('data-theme'), stored: localStorage.getItem('spool-theme') }))
+      const picked = await state()
+      ok(`${label}: picking ${want} sets the page and the browser store`, picked.attr === want && picked.stored === want, picked)
+      await p.reload({ waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
+      await p.waitForSelector('.blog-bar [data-test=theme-picker]', { visible: true, timeout: 15000 }).catch(() => null)
+      const after = await state()
+      ok(`${label}: a reload keeps ${want}`, after.attr === want && after.stored === want, after)
+      paint[want] = await p.evaluate(() => getComputedStyle(document.querySelector('.blog-bar')).backgroundColor)
+      if (shots && label === 'phone') await p.screenshot({ path: `${shots}/blog-theme-${want}.png` })
+    }
+    ok(`${label}: light and dark paint the bar differently`, Boolean(paint.light && paint.dark && paint.light !== paint.dark), paint)
+    const wide = await p.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
+    ok(`${label}: no sideways scroll with the picker`, wide <= 0, wide)
+    const gap = await p.evaluate(() => {
+      const name = document.querySelector('.blog-bar__name')?.getBoundingClientRect()
+      const pick = document.querySelector('.blog-bar [data-test=theme-picker]')?.getBoundingClientRect()
+      return name && pick ? { nameEnd: Math.round(name.right), pickStart: Math.round(pick.left), pickEnd: Math.round(pick.right), vw: window.innerWidth } : null
+    })
+    ok(`${label}: the picker never covers "SPOOL-HUB" and stays on the screen`, Boolean(gap && gap.nameEnd <= gap.pickStart && gap.pickEnd <= gap.vw), gap)
+    ok(`${label}: no hub auth request (signed out)`, auth.length === 0, auth)
     await ctx.close()
   }
 }

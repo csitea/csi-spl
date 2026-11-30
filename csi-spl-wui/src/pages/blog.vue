@@ -55,6 +55,9 @@
             </li>
           </ul>
         </details>
+        <!-- HUM-10 t1 6b15f850 (SPL-6861): the app's own theme picker, signed
+             out or in, loaded after mount like the switcher (first download) -->
+        <component :is="themePicker" v-if="themePicker" align="end" class="blog-theme" />
         <NuxtLink :to="localePath('/login')" class="blog-bar__signin" data-test="blog-bar-signin">{{ t('nav.login') }}</NuxtLink>
       </div>
     </header>
@@ -293,6 +296,10 @@ const pageLangs = computed(() => post.value ? post.value.langs : [...uiCodes.val
 const langMenu = computed(() => localeAlternates({ siteUrl: '', base: seoBase.value, langs: pageLangs.value, defaultLocale }))
 /* the app's switcher, a chunk of its own fetched after mount (SPL-3871) */
 const switcher = shallowRef<Component | null>(null)
+/* the app's theme picker (ThemeToggle.vue), a chunk of its own after mount
+   too (SPL-6861): a visitor's pick stays in localStorage, a signed-in pick
+   goes to the account as everywhere else */
+const themePicker = shallowRef<Component | null>(null)
 /* a blog-only locale has no i18n entry: its own name for itself (de -> Deutsch) */
 function nativeName(code: string): string {
   try {
@@ -319,6 +326,7 @@ function closeLangMenu(e: Event) {
 onMounted(() => {
   canNativeShare.value = typeof navigator.share === 'function'
   import('~/components/LanguageSwitcher.vue').then((m) => { switcher.value = m.default }, () => { /* the links stay */ })
+  import('~/components/ThemeToggle.vue').then((m) => { themePicker.value = m.default }, () => { /* no picker; the stored theme still applies */ })
   document.addEventListener('click', closeLangMenu)
   document.addEventListener('keydown', closeLangMenu)
 })
@@ -399,6 +407,7 @@ useHead(() => {
 .blog-bar__signin { display: inline-flex; align-items: center; min-height: var(--tap, 44px); font-weight: 600; }
 .blog-bar__end { display: flex; align-items: center; justify-content: flex-end; gap: 12px; flex: 0 1 auto; min-width: 0; }
 .blog-bar__signin { flex: 0 0 auto; }
+.blog-theme { flex: 0 0 auto; }
 /* SPL-3871: the app's switcher gives up width on a phone, never the bar's
    name (as in the sign-in frame, login.vue): a long name scrolls in its field */
 .blog-bar__end :deep(.lang-switcher) { flex: 0 1 auto; min-width: 0; }
@@ -532,7 +541,10 @@ useHead(() => {
      switcher 34 px) */
   .blog-bar__sep, .blog-bar__blog, .blog-bar__signin { display: none; }
   .blog-bar, .blog-bar__end { gap: 8px; }
-  .blog-bar { padding-inline: 12px; }
+  .blog-bar { padding-inline: 10px; }
+  /* SPL-6861: the theme picker (44 px) shares the end with the switcher; a
+     tighter end keeps "Български" whole in the field at 390 px */
+  .blog-bar__end { gap: 4px; }
   /* the switcher's phone row look (its `fill` variant, UserMenu): the box is
      one tap target, the ▾ drawn inside it, so the name keeps the room */
   .blog-bar__end :deep(.lang-switcher__control) { position: relative; }

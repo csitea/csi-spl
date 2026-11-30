@@ -178,7 +178,18 @@ One file shape, with a `type` field:
   - `og:type=article` and `article:published_time`;
   - `<link rel="canonical">` and `<link rel="alternate" hreflang>`.
 - **Theme.** The pages use the WUI's CSS variables, so dark and light follow
-  the user's theme. A visitor with no setting gets `prefers-color-scheme`.
+  the user's theme. A visitor with no setting gets the app's default (dark;
+  the app does not follow `prefers-color-scheme`, `utils/theme.mjs`).
+- **Theme picker** (HUM-10, t1 6b15f850, SPL-6861). The blog's top bar
+  shows the app's own theme picker (`ThemeToggle.vue`, the palette button)
+  on every blog page, list and post, in every language, signed out and
+  signed in. It is loaded after mount, like the language switcher, so the
+  first download does not grow; with JS off there is no picker. A
+  visitor's pick is kept in the browser (`localStorage` `spool-theme`) and
+  the early head script paints it before the first paint after a reload; a
+  signed-in user's pick goes to the account as everywhere else, and a pick
+  made while the blog does not know the session is saved to the account at
+  the next sign-in (`preferred-theme.client.ts`).
 
 - **Share row** (HUM-10, t1 c15a822c). Under the title of a post, one quiet
   row of icon buttons: Copy link, LinkedIn, Facebook, X, WhatsApp, Telegram,
@@ -315,7 +326,8 @@ Rules that bind every task:
   new `img-src` host.
 - **Languages (D-L).** Every post and the chrome in all supported locales;
   agy has the last word (3.7).
-- **Theme.** Dark and light come from the CSS variables.
+- **Theme.** Dark and light come from the CSS variables; the bar's theme
+  picker is the app's `ThemeToggle.vue`, never a copy (section 3.3).
 
 ### 3.7 Languages (D-L)
 

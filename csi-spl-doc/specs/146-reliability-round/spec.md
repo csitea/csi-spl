@@ -470,3 +470,26 @@ not taken: the failed launch would still burn a gap slot on every try.
 
 Test: `csi-spl-orc/src/bash/tests/spl-spawn-queue.tst.sh` cases 12d, with its
 control (a refusing box still fails), and 12e.
+
+## Held review seats use none of the tries (SPL-6872)
+
+From 10:20Z on 2026-11-30 nothing was placed, with 91 asks queued and both
+boxes near a third of their cores. Every tick tried the same 5 rows: two held
+heads, then the three review seats queued on the owner's review-seat GO, all
+held on one vendor's weekly quota. The seats are taken ahead of the bands on
+every retry, so they used the tick's `SPAWN_PLACE_HOLD_TRIES` (5) and no band
+row was ever tried.
+
+`spl_spawn_place_take_next` now counts a HOLD against the tries only when the
+held row is not a logged review seat (`spl_spawn_place_seats`), as a dark
+box's rows use none of them (above). A held seat still leaves the line for the
+tick, so each seat is tried at most once a tick, and the rows behind the seats
+get their tries in the same tick.
+
+Unchanged: `SPAWN_PLACE_HOLD_TRIES` and its default, a held row that is no
+seat uses a try, held rows keep their place (nothing acked, closed or
+reordered), and a launchable seat is still taken first.
+
+Test: `csi-spl-orc/src/bash/tests/spl-spawn-queue.tst.sh` case 12s, with its
+two controls (held rows that are no seat use the tries; a launchable seat is
+placed first).

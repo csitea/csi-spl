@@ -296,7 +296,7 @@ printf '#!/usr/bin/env bash\necho "{\\"lanes\\": ${LANES:-[]}}"\n' >"$T/bin/lane
 # shellcheck disable=SC2016 # expanded by the stub, not here
 printf '#!/usr/bin/env bash\ncat "$BURN_JSON" 2>/dev/null\n' >"$T/bin/burn"; chmod +x "$T/bin/burn"; mkdir -p "$T/burn"
 # the launcher stub: prints "<ID> <PANE>" (LAUNCH_ID), or exits LAUNCH_RC;
-# the slug LAUNCH_HOLD_SLUG alone gets spawn-window's HOLD (exit 10)
+# the slugs of LAUNCH_HOLD_SLUG get spawn-window's HOLD (exit 10)
 # and the slugs of LAUNCH_DARK_SLUG their pinned box's silence (exit 8, remote exit 5),
 # the slugs of LAUNCH_NOCLI_SLUG its REFUSED for a missing vendor CLI (exit 13)
 cat >"$T/bin/launch" <<'STUB'
@@ -307,7 +307,7 @@ echo "$5 BOX_PICK_REVIEW_SEAT=${BOX_PICK_REVIEW_SEAT-<unset>}" >>"$LAUNCH_LOG.se
 echo "$5 BOX_PICK_OVERFLOW=${BOX_PICK_OVERFLOW-<unset>}" >>"$LAUNCH_LOG.ovf"
 echo "spawn-window: c-001 asked for $2" >&2
 [ -z "${LAUNCH_ERR:-}" ] || echo "$LAUNCH_ERR" >&2
-if [ -n "${LAUNCH_HOLD_SLUG:-}" ] && [ "$5" = "$LAUNCH_HOLD_SLUG" ]; then
+if [[ " ${LAUNCH_HOLD_SLUG:-} " == *" $5 "* ]]; then
   echo "spawn-window: HOLD auto: waiting: grok weekly >= 90% on box-a: queue the lane, spawn nothing." >&2; exit 10
 fi
 if [[ " ${LAUNCH_DARK_SLUG:-} " == *" $5 "* ]]; then
@@ -986,6 +986,38 @@ grep -qF 'did not start (spawn-remote exit ${rc})" >&2; exit 8' "$PROJ_ROOT/src/
   grep -qF "'did not start (spawn-remote exit 5)\$'" "$PROJ_ROOT/src/bash/run/spl-spawn-place.func.sh" &&
   pass "12e. spawn-window's pinned exit 8 line is the text the placer matches" ||
   fail "12e. the launcher's line and the placer's match differ"
+
+# 12s. SPL-6872 (FLEET STOPPED 2026-11-30): logged review seats the launcher
+# HOLDs use none of a tick's SPAWN_PLACE_HOLD_TRIES, as a dark box's rows use
+# none (12e): each held seat is tried once, then the band order behind them.
+# Before, three seats held on one weekly quota took every try of every tick
+# and the launchable rows behind them were never tried. CONTROLS: a held row
+# that is no seat still uses a try; a launchable seat is still taken first.
+S0=6872aa00-0000-4000-8000-00000000000
+for n in 1 2 3; do printf '# Review of lane %s, R7 reviewer, review only\n%s\n' "$n" "$ES" >"$T/briefs/s6872-$n-reviewer.md"; done
+for n in 1 2 3; do printf 'brief text\n%s\n' "$ES" >"$T/briefs/s6872-plain$n.md"; done
+s_tick() { dark_tick LAUNCH_DARK_SLUG= SPAWN_PLACE_HOLD_TRIES=3 "LAUNCH_HOLD_SLUG=s6872-1-reviewer s6872-2-reviewer s6872-3-reviewer s6872-plain1 s6872-plain2 s6872-plain3" "$@"; }
+s_seats() { grep -c ' s6872-[1-3]-reviewer$' "$T/launch.log"; }
+dk_clean
+for n in 1 2 3; do dark_row "${S0}$n" "s6872-$n-reviewer"; done; dark_row "${S0}4" dk6
+out="$(s_tick LAUNCH_ID=c-530)"
+[[ "$(s_seats)" == 3 && "$(dark_placed "${S0}4")" == 1 ]] &&
+  [[ "$(jq -r .state <<<"$(hubrow "${S0}1")")" == queued && "$(jq -r .state <<<"$(hubrow "${S0}3")")" == queued ]] &&
+  pass "12s. three held review seats and 3 tries: each seat tried once, the row behind them placed in the same tick, the seats stay queued" ||
+  fail "12s. seats: placed $(dark_placed "${S0}4"): $(cat "$T/launch.log") | $out"
+dk_clean
+for n in 1 2 3; do dark_row "${S0}$((n + 4))" "s6872-plain$n"; done; dark_row "${S0}8" dk6
+out="$(s_tick LAUNCH_ID=c-531)"
+[[ "$(grep -c ' s6872-plain[1-3]$' "$T/launch.log")" == 3 && "$(dark_placed "${S0}8")" == 0 ]] &&
+  pass "12s. CONTROL three held rows that are no seat use the 3 tries: the row behind them waits (SPAWN_PLACE_HOLD_TRIES holds)" ||
+  fail "12s. control tries: placed $(dark_placed "${S0}8"): $(cat "$T/launch.log") | $out"
+dk_clean
+dark_row "${S0}9" dk6; dark_row "${S0}a" s6872-1-reviewer
+out="$(s_tick LAUNCH_HOLD_SLUG= LAUNCH_ID=c-532)"
+[[ "$(sed -n 1p "$T/launch.log")" == *" s6872-1-reviewer" && "$(dark_placed "${S0}a")" == 1 && "$(dark_placed "${S0}9")" == 0 ]] &&
+  pass "12s. CONTROL a launchable review seat is still placed first, ahead of the row before it" ||
+  fail "12s. control seat first: $(cat "$T/launch.log") | $out"
+dk_clean
 
 # 12f. SPL-5397 (a-494, 2026-11-10 16:30Z: an agy review seat started on
 # a box without agy): spawn-window's REFUSED for a vendor CLI the box lacks

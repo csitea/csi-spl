@@ -77,7 +77,9 @@
 # @description         a HOLD puts .place.last back as it was (SPL-4265),
 # @description         and the tick takes the next row the placer can
 # @description         launch, the held one keeping its place, up to
-# @description         SPAWN_PLACE_HOLD_TRIES rows a tick. A box that never
+# @description         SPAWN_PLACE_HOLD_TRIES rows a tick; a held logged
+# @description         review seat uses none of them, each seat is tried
+# @description         once a tick (SPL-6872). A box that never
 # @description         answers a launch pinned to it (spawn-window exit 8 on
 # @description         spawn-remote exit 5) holds the same way (SPL-5143):
 # @description         the box is tried again once per
@@ -327,19 +329,26 @@ spl_spawn_place_tick() {  # HOLDER
 # 4. Takes HEAD; while the launcher answers HOLD (10), the next row of LINE
 # the placer can launch, up to SPAWN_PLACE_HOLD_TRIES rows. A held row keeps
 # its place. Before, one held grok head stopped 40 rows on sat for over an
-# hour (2026-10-29, SPL-4265).
+# hour (2026-10-29, SPL-4265). A logged review seat (spl_spawn_place_seats)
+# that answers HOLD uses none of the tries, as a dark box's rows use none
+# (SPL-5143): a held seat leaves the line for the tick, so each seat is tried
+# at most once a tick and the rows behind the seats still get their
+# SPAWN_PLACE_HOLD_TRIES. Before, three seats held on one weekly quota took
+# every try of every tick and no band row was tried (2026-11-30, SPL-6872).
 spl_spawn_place_take_next() {  # HOLDER HEAD LINE
-  local head="$2" rows="$3" n=1 rc
+  local head="$2" rows="$3" n=1 rc seats
+  seats="$(spl_spawn_place_seats "$rows" | jq -c '[.[].ask_id]' 2>/dev/null)" || seats='[]'
   while :; do
     rc=0
     spl_spawn_place_take "$1" "$(jq -c 'del(._l, ._h)' <<<"$head")" || rc=$?
-    (( rc == 10 && n < ${SPAWN_PLACE_HOLD_TRIES:-5} )) || return 0
+    (( rc == 10 )) || return 0
+    jq -e --argjson s "${seats:-[]}" '.ask_id as $i | $s | index($i)' >/dev/null <<<"$head" || n=$((n + 1))
+    (( n <= ${SPAWN_PLACE_HOLD_TRIES:-5} )) || return 0
     rows="$(jq -c --arg i "$(jq -r '.ask_id' <<<"$head")" '[.[] | select(._l and .ask_id != $i)]' <<<"$rows")"
     rows="$(spl_spawn_place_dark_hold "$rows")"
     head="$(jq -c '.[0] // empty' <<<"$rows")"
     [[ -n "$head" ]] || return 0
     head="$(spl_spawn_place_band "$head" "$rows" "$1")"
-    n=$((n + 1))
   done
 }
 

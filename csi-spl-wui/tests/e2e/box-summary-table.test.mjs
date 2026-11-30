@@ -5,16 +5,21 @@
 // older first, no disks), box-a and box-b none.
 //
 //   S1 one row per box of this workspace, in the cards' order
-//   S2 the columns of 7.4.1, in order
-//   S3 box-desk reads its NEWEST sample: RAM used 38% (12 of 32 GiB used),
-//      20 GiB free, /var 95% (df Use%), load 1.25 / 8, 1 live agent, an age
+//   S2 the columns of 8.5 (row T15), in order: Box, CPU, Load / CPUs, RAM,
+//      Swap, Fullest disk, Snapshot, State
+//   S3 box-desk reads its NEWEST sample's htop and df values: CPU 23.4%,
+//      load 1.25 / 8 (1, 5, 15 min on hover), RAM 12 of 32 GiB (38%), swap
+//      512 MiB of 4.0 GiB, /var 190 of 200 GiB (95%, df Use%), the snapshot's
+//      time and age, the hub's ISO time on hover
 //   S4 a box with no sample reads boxes.now_none, never a 0
 //   S5 the list's filter filters the table too
 //   S6 without audit.read: the Box column only
-//   S7 at 375 px: Box, RAM used, Fullest disk, Sample age; no sideways scroll
+//   S7 at 375 px: Box, CPU, RAM, Fullest disk, Snapshot; no sideways scroll
 //
-// Red control: build each row from the box's first sample instead of the
-// newest (box-summary.mjs): S3 fails (25%, no disk).
+// Red controls: build each row from the box's first sample instead of the
+// newest (box-summary.mjs): S3 fails (25%, no disk). Read RAM from the
+// 24-hour host facts (detail.system) instead of the sample (spec 071 8.8.1,
+// row T15): S3 fails.
 //
 // Run:
 //   BASE_URL=<generated bundle> pnpm run test:e2e box-summary-table
@@ -50,7 +55,7 @@ async function launch() {
   throw new Error('puppeteer-core not resolvable: set PUPPETEER_CORE')
 }
 
-const COLS = ['box', 'ram-pct', 'ram-free', 'disk', 'load', 'agents', 'age', 'state']
+const COLS = ['box', 'cpu', 'load', 'ram', 'swap', 'disk', 'snap', 'state']
 
 /** The table as the reader sees it: visible header columns and each row's visible cells. */
 const readTable = (p) => p.evaluate(() => {
@@ -63,7 +68,8 @@ const readTable = (p) => p.evaluate(() => {
       box: tr.getAttribute('data-box'),
       title: tr.getAttribute('title') || '',
       cells: Object.fromEntries(Array.from(tr.querySelectorAll('td')).filter(shown).map((td) => [td.getAttribute('data-col'), (td.textContent || '').trim()])),
-      ageTitle: tr.querySelector('td[data-col=age]')?.getAttribute('title') || '',
+      snapTitle: tr.querySelector('td[data-col=snap]')?.getAttribute('title') || '',
+      loadTitle: tr.querySelector('td[data-col=load]')?.getAttribute('title') || '',
     })),
   }
 })
@@ -88,16 +94,17 @@ async function open(vp, me) {
 async function desktop() {
   console.log('-- 1440x900: the table over the cards')
   const { p, errors } = await open({ width: 1440, height: 900 }, null)
-  await p.waitForFunction(() => document.querySelector('[data-test=box-summary-row][data-box=box-desk] td[data-col=age]'), { timeout: NAV_TIMEOUT })
+  await p.waitForFunction(() => document.querySelector('[data-test=box-summary-row][data-box=box-desk] td[data-col=snap]'), { timeout: NAV_TIMEOUT })
   const tab = await readTable(p)
   const cards = await cardIds(p)
   const ids = tab.rows.map((r) => r.box)
   ok('S1 one row per box of this workspace, in the cards\' order', ids.length >= 3 && JSON.stringify(ids) === JSON.stringify(cards), { ids, cards })
-  ok('S2 the columns of 7.4.1, in order', JSON.stringify(tab.cols) === JSON.stringify(COLS), tab.cols)
+  ok('S2 the columns of 8.5, in order', JSON.stringify(tab.cols) === JSON.stringify(COLS), tab.cols)
   const desk = tab.rows.find((r) => r.box === 'box-desk')
   const c = desk ? desk.cells : {}
-  ok('S3 box-desk reads its newest sample', c['ram-pct'] === '38%' && c['ram-free'] === '20 GiB' && c.disk === '/var 95%'
-    && c.load === '1.25 / 8' && c.agents === '1' && /ago$/.test(c.age || '') && /^2026-09-18/.test(desk.ageTitle), desk)
+  ok('S3 box-desk reads its newest sample', c.cpu === '23.4%' && c.load === '1.25 / 8' && desk.loadTitle === '1.25 · 0.90 · 0.70'
+    && c.ram === '12 GiB / 32 GiB (38%)' && c.swap === '512 MiB / 4.0 GiB' && c.disk === '/var 190 GiB / 200 GiB (95%)'
+    && /^(\d\d:\d\d:\d\d|\d{4}-\d\d-\d\d \d\d:\d\d) \(.+ ago\)$/.test(c.snap || '') && /^2026-09-18T10:00:00/.test(desk.snapTitle) && c.state === '', desk)
   const bare = tab.rows.find((r) => r.box === 'box-a')
   ok('S4 a box with no sample reads "No current sample yet.", never 0', Boolean(bare) && bare.cells.none === 'No current sample yet.'
     && !Object.values(bare.cells).some((v) => /^0/.test(v)), bare)
@@ -122,11 +129,11 @@ async function noAudit() {
 async function phone() {
   console.log('-- 375x812 phone')
   const { p, errors } = await open({ width: 375, height: 812 }, null)
-  await p.waitForFunction(() => document.querySelector('[data-test=box-summary-row][data-box=box-desk] td[data-col=age]'), { timeout: NAV_TIMEOUT })
+  await p.waitForFunction(() => document.querySelector('[data-test=box-summary-row][data-box=box-desk] td[data-col=snap]'), { timeout: NAV_TIMEOUT })
   const tab = await readTable(p)
   const desk = tab.rows.find((r) => r.box === 'box-desk')
-  ok('S7 phone: Box, RAM used, Fullest disk, Sample age', JSON.stringify(tab.cols) === '["box","ram-pct","disk","age"]', tab.cols)
-  ok('S7 phone: the dropped columns are in the row\'s title', Boolean(desk) && desk.title.includes('20 GiB') && desk.title.includes('1.25 / 8'), desk && desk.title)
+  ok('S7 phone: Box, CPU, RAM, Fullest disk, Snapshot', JSON.stringify(tab.cols) === '["box","cpu","ram","disk","snap"]', tab.cols)
+  ok('S7 phone: the dropped columns are in the row\'s title', Boolean(desk) && desk.title.includes('1.25 / 8') && desk.title.includes('512 MiB / 4.0 GiB'), desk && desk.title)
   ok('S7 phone: no sideways scroll', await noXScroll(p))
   ok('S7 no page errors', errors.length === 0, errors)
   await p.close()

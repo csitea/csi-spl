@@ -23,7 +23,13 @@
      Spec 071 7.4.1 (SPL-6239 row T9; owner HUM-10, t1 78f0138c, msg
      f87c349b): above the cards, one summary table, one row per box of this
      workspace (BoxSummaryTable), from the same box-stats read the cards use;
-     the cards below stay as they are (option A, poll c9db41d2 open). -->
+     the cards below stay as they are (option A, poll c9db41d2 open).
+
+     Spec 071 7.6.4 + 8.5 (row T15): the table's header carries the Refresh
+     button (BoxRefreshButton, tenant.settings only); its answer folds into
+     the same samples (mergeBoxRefresh), so the table and the cards update
+     in place, a stale box keeps its last row with the stale mark, and the
+     snapshots the read serves are kept for the live snapshot (row T16a). -->
 <template>
   <div ref="listEl" class="monitoring-list" data-test="monitoring-boxes">
     <MonitoringAllocation v-if="fleet" :view="fleet" :split="split" />
@@ -40,7 +46,11 @@
       <p class="muted boxes-count" data-test="boxes-count">{{ t('boxes.count', { count: shown.length + foreignShown.length }) }}</p>
       <p v-if="shown.length + foreignShown.length === 0" class="muted monitoring-empty" data-test="boxes-no-match">{{ t('boxes.no_match') }}</p>
     </template>
-    <BoxSummaryTable v-if="summary.length" :rows="summary" :readings="statsReadable" />
+    <BoxSummaryTable v-if="summary.length" :rows="summary" :readings="statsReadable">
+      <template v-if="canRefresh" #actions>
+        <BoxRefreshButton @answer="onRefresh" />
+      </template>
+    </BoxSummaryTable>
     <template v-for="g in groups" :key="g.key">
       <div v-if="g.rows.length" class="boxes-group" :data-test="'boxes-group-' + g.key">
         <p class="boxes-group__head muted">{{ g.label }} <span class="boxes-group__n">{{ g.rows.length }}</span></p>
@@ -99,10 +109,11 @@ import { useAccessStore } from '~/stores/access'
 import { useFleetRosterStore } from '~/stores/fleet-roster'
 import { boxRows, boxTag, filterBoxes } from '~/utils/box-rows.mjs'
 import { byWorkspace, filterForeignBoxes } from '~/utils/fleet-roster.mjs'
-import { boxStatsOf, latestBoxStat } from '~/utils/box-resources.mjs'
+import { boxSnapshotsOf, boxStatsOf, latestBoxStat, mergeBoxRefresh } from '~/utils/box-resources.mjs'
 import { boxSummaryRows } from '~/utils/box-summary.mjs'
 import BoxSummaryTable from '~/components/BoxSummaryTable.vue'
-import type { BoxStat } from '~/utils/box-resources.mjs'
+import BoxRefreshButton from '~/components/BoxRefreshButton.vue'
+import type { BoxRefreshState, BoxSnapshot, BoxStat } from '~/utils/box-resources.mjs'
 import { fleetLoadReadable, normalizeFleetLoad } from '~/utils/fleet-load.mjs'
 import type { FleetLoadView } from '~/utils/fleet-load.mjs'
 import { normalizeTenantSettings } from '~/utils/tenant-settings.mjs'
@@ -182,7 +193,18 @@ const stats = ref<BoxStat[]>([])
 /* spec 071 7.4.1: the table's readings are drawn for audit.read only, the
    box-stats read's own rule; until /v1/view/me says so, Box only */
 const statsReadable = ref(false)
-const summary = computed(() => boxSummaryRows(groups.value.flatMap((g) => g.rows), stats.value))
+const summary = computed(() => boxSummaryRows(groups.value.flatMap((g) => g.rows), stats.value, states.value))
+/* spec 071 7.5: Refresh makes every box work, an operator action:
+   tenant.settings (biz_owner, admin) */
+const canRefresh = ref(false)
+const snapshots = ref<Record<string, BoxSnapshot>>({})
+const states = ref<Record<string, BoxRefreshState>>({})
+function onRefresh(answer: unknown) {
+  const m = mergeBoxRefresh(stats.value, snapshots.value, answer)
+  stats.value = m.rows
+  snapshots.value = m.snapshots
+  states.value = m.states
+}
 
 /* three reads, each on its own: a 403 or a hub without the route hides
    only its part (the hub's 403 is the gate, as on the settings pages) */
@@ -202,7 +224,10 @@ onMounted(() => {
   void access.ensure().then(async () => {
     if (!access.can('audit.read')) return
     statsReadable.value = true
-    stats.value = boxStatsOf(await api.boxStats({ since: '1h' }) as { rows?: unknown[] } | null).rows
+    canRefresh.value = access.can('tenant.settings')
+    const body = await api.boxStats({ since: '1h' }) as { rows?: unknown[], snapshots?: unknown } | null
+    stats.value = boxStatsOf(body).rows
+    snapshots.value = boxSnapshotsOf(body)
   }).catch(() => { stats.value = [] })
 })
 </script>

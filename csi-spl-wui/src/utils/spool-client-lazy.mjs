@@ -11,7 +11,7 @@
  */
 import { channelSlug, parseMention } from './channel-feed.mjs'
 import { channelsFromView, normalizeViewMessage } from './view-api.mjs'
-import { storageGet, storageSetJson } from './prefs.mjs'
+import { storageGet, storageGetJson, storageSetJson } from './prefs.mjs'
 import { CHANNEL_ORDER_MAX, MOCK_CHANNEL_ORDER_KEY, normalizeChannelOrder } from './channel-order.mjs'
 import { credentialsFor, isPublicChannel, normalizeChannelId, rosterHumanIds, sha256Hex } from './spool-client.mjs'
 import { FLOW_SEEN_KEY, flowEventKind, mockFlowCounts, mockFlowEvents, mockFlowKeys, parseFlowCounts, parseFlowKeys } from './flow-badge.mjs'
@@ -984,6 +984,34 @@ async function boxStats(ctx, { box = '', since = '' } = {}) {
   if (box) q.set('box', String(box))
   if (since) q.set('since', String(since))
   return live(`/v1/tenant/box-stats?${q.toString()}`)
+}
+
+/**
+ * Spec 071 7.3 + 7.6.4 (SPL-6239 row T15): POST /v1/tenant/box-stats/refresh,
+ * body {} for every box the page lists or {"box": "<id>"}. The hub asks each
+ * box for a fresh sample and answers {asked_at, wait_ms, boxes: [{box, state,
+ * row, snapshot}]} within its wait cap (45 s, 8.3.4); tenant.settings only
+ * (403), 429 with Retry-After past the hour's limit. Mock: mockBoxRefresh,
+ * after the opt-in `delay_ms` (spool.mock.box-refresh).
+ */
+async function refreshBoxStats(ctx, { box = '' } = {}) {
+  const { live, mock } = ctx
+  if (mock) {
+    const me = mockMeGet()
+    if (me && !me.permissions.includes('tenant.settings')) {
+      throw Object.assign(new Error('only the workspace owner or an admin refreshes box stats'), { status: 403, token: 'forbidden' })
+    }
+    const { MOCK_BOX_REFRESH_KEY, mockBoxRefresh } = await import('./mock-data.mjs')
+    const knob = storageGetJson(MOCK_BOX_REFRESH_KEY, null) || {}
+    const delay = Number(knob.delay_ms) || 0
+    if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay))
+    return mockBoxRefresh({ box: String(box || ''), stale: Array.isArray(knob.stale) ? knob.stale.map(String) : [] })
+  }
+  return live('/v1/tenant/box-stats/refresh', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(box ? { box: String(box) } : {}),
+  })
 }
 
 /**
@@ -2796,6 +2824,7 @@ export const lazySpoolMethods = {
   archiveTenantChannel,
   getPerfSummary,
   boxStats,
+  refreshBoxStats,
   getFleetLoad,
   patchFleetLoad,
   getTenantCosts,

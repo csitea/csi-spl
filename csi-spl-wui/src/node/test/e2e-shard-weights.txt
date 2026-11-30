@@ -39,6 +39,8 @@
 # on a generated mock bundle (n=1, 2026-11-21), until a refresh measures CI.
 # box-summary-table (spec 071 row T9, SPL-6239) is new: 6 s, its one local run
 # on a generated mock bundle (n=1, 2026-11-22), until a refresh measures CI.
+# box-refresh (spec 071 row T15, SPL-6239) is new: 13 s, its one local run
+# on a generated mock bundle (n=1, 2026-11-30), until a refresh measures CI.
 # palette-contacts (spec 154 row B10, SPL-6254) is new: 14 s, its one local run
 # on a generated mock bundle (n=1, 2026-11-22), until a refresh measures CI.
 # settings-contacts-mobile (spec 154, SPL-6284) is new: 12 s, its one local run
@@ -110,6 +112,7 @@ tests/e2e/await-reply.test.mjs 65
 tests/e2e/blocker-issue-setting.test.mjs 25
 tests/e2e/blog-share.test.mjs 4
 tests/e2e/blog.test.mjs 12
+tests/e2e/box-refresh.test.mjs 13
 tests/e2e/box-seat-counts.test.mjs 20
 tests/e2e/box-summary-table.test.mjs 6
 tests/e2e/boxes-three-panes.test.mjs 12

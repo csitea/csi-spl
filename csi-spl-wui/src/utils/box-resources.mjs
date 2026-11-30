@@ -26,9 +26,22 @@ export function boxResourceOf(q) {
 }
 
 /**
+ * A sample; the fields after `disks` are spec 071 8.6.1's htop header
+ * scalars, absent on a box that does not send them yet.
  * @typedef {{ box: string, at: string, load1: number, load5: number, load15: number,
  *   cpus: number, mem_total_kb: number, mem_avail_kb: number, swap_used_kb: number,
- *   agents_live: number, disks?: { mount: string, total_kb: number, avail_kb: number, used_kb?: number }[] }} BoxStat
+ *   agents_live: number, disks?: { mount: string, total_kb: number, avail_kb: number, used_kb?: number, fstype?: string }[],
+ *   cpu_pct?: number, swap_total_kb?: number, mem_buffers_kb?: number, mem_cached_kb?: number,
+ *   tasks_total?: number, tasks_running?: number, uptime_s?: number }} BoxStat
+ * A box's newest snapshot (spec 071 8.6.1 `store.BoxSnapshot`): GET
+ * /v1/tenant/box-stats `snapshots[box]`, refresh `boxes[].snapshot`.
+ * @typedef {{ at: string, cpu_cores_pct?: number[], cpu_user_pct?: number, cpu_sys_pct?: number,
+ *   cpu_iowait_pct?: number, tasks_threads?: number,
+ *   top_dirs?: { path: string, mount: string, size_kb: number, partial?: boolean }[],
+ *   top_dirs_at?: string, top_dirs_partial?: boolean, top_dirs_unvisited?: number,
+ *   top_dirs_unreadable?: number, details_redacted?: boolean }} BoxSnapshot
+ * A box's state in a refresh answer (spec 071 7.4).
+ * @typedef {'fresh' | 'recent' | 'stale' | 'never'} BoxRefreshState
  * @typedef {{ box: string, hour: string, n: number, cpus: number, load1_avg: number,
  *   load1_peak: number, mem_used_avg_kb: number, mem_used_peak_kb: number,
  *   mem_avail_min_kb: number, agents_avg: number, agents_peak: number,
@@ -45,6 +58,61 @@ export function boxStatsOf(body) {
   const rows = Array.isArray(body && body.rows) ? /** @type {BoxStat[]} */ (body.rows) : []
   const hours = Array.isArray(body && body.hours) ? /** @type {BoxStatHour[]} */ (body.hours) : []
   return { rows, hours }
+}
+
+/**
+ * The newest snapshot per box from a box-stats read (`snapshots: {<box>:
+ * ...}`, spec 071 8.6.1); {} from a hub that serves none.
+ * @param {{ snapshots?: unknown } | null | undefined} body
+ * @returns {Record<string, BoxSnapshot>}
+ */
+export function boxSnapshotsOf(body) {
+  const s = body && body.snapshots
+  if (!s || typeof s !== 'object' || Array.isArray(s)) return {}
+  /** @type {Record<string, BoxSnapshot>} */
+  const out = {}
+  for (const [box, v] of Object.entries(s)) {
+    if (box && v && typeof v === 'object' && !Array.isArray(v)) out[box] = /** @type {BoxSnapshot} */ (v)
+  }
+  return out
+}
+
+const REFRESH_STATES = ['fresh', 'recent', 'stale', 'never']
+
+/**
+ * Fold a refresh answer (POST /v1/tenant/box-stats/refresh: {asked_at,
+ * wait_ms, boxes: [{box, state, row, snapshot}]}, spec 071 7.6.2) into the
+ * page's samples and snapshots: every box keeps the rows it had (7.4 "a box
+ * is never blanked by a refresh"), a box's answered row is added once, its
+ * snapshot replaced when the answer carries one, and its state kept. A
+ * `stale` box keeps its last row and reads stale.
+ * @param {BoxStat[]} rows the page's samples
+ * @param {Record<string, BoxSnapshot>} snapshots the page's snapshots
+ * @param {unknown} answer the route's body
+ * @returns {{ rows: BoxStat[], snapshots: Record<string, BoxSnapshot>, states: Record<string, BoxRefreshState> }}
+ */
+export function mergeBoxRefresh(rows, snapshots, answer) {
+  const list = Array.isArray(rows) ? rows.slice() : []
+  const snaps = { ...(snapshots || {}) }
+  /** @type {Record<string, BoxRefreshState>} */
+  const states = {}
+  const a = objOf(answer)
+  const seen = new Set(list.map((r) => `${r.box}\n${r.at}`))
+  for (const raw of a && Array.isArray(a.boxes) ? a.boxes : []) {
+    const b = objOf(raw)
+    const box = b ? str(b.box) : ''
+    if (!b || !box) continue
+    const state = str(b.state)
+    if (REFRESH_STATES.includes(state)) states[box] = /** @type {BoxRefreshState} */ (state)
+    const row = objOf(b.row)
+    if (row && row.at && !seen.has(`${box}\n${row.at}`)) {
+      list.push(/** @type {BoxStat} */ ({ ...row, box }))
+      seen.add(`${box}\n${row.at}`)
+    }
+    const snap = objOf(b.snapshot)
+    if (snap) snaps[box] = /** @type {BoxSnapshot} */ (/** @type {unknown} */ (snap))
+  }
+  return { rows: list, snapshots: snaps, states }
 }
 
 /**

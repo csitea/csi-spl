@@ -61,8 +61,31 @@ const MOCK_DESK_FACTS = {
 export const MOCK_BOX_STATS = [
   { box: 'box-desk', writer_box: 'box-desk', at: '2026-09-18T09:30:00Z', load1: 0.5, load5: 0.5, load15: 0.5, cpus: 8, mem_total_kb: 33554432, mem_avail_kb: 25165824, swap_used_kb: 0, agents_live: 1 },
   { box: 'box-desk', writer_box: 'box-desk', at: T0, load1: 1.25, load5: 0.9, load15: 0.7, cpus: 8, mem_total_kb: 33554432, mem_avail_kb: 20971520, swap_used_kb: 524288, agents_live: 1,
-    disks: [{ mount: '/', total_kb: 104857600, avail_kb: 52428800 }, { mount: '/var', total_kb: 209715200, avail_kb: 10485760 }] },
+    disks: [{ mount: '/', total_kb: 104857600, avail_kb: 52428800 }, { mount: '/var', total_kb: 209715200, avail_kb: 10485760 }],
+    cpu_pct: 23.4, swap_total_kb: 4194304 },
 ]
+
+/* Spec 071 7.6.2 + 8.6.1 (SPL-6239 row T15): the mock hub's answer to POST
+   /v1/tenant/box-stats/refresh. Every box the mock lists is asked; box-desk
+   answers a fresh sample taken `now` (its newest sample's disks, new htop
+   readings), the others have no sample and no socket: never. An e2e plays a
+   silent box-desk with `stale: ['box-desk']` (its last row, stale) and the
+   wait with `delay_ms` (opt-in, localStorage spool.mock.box-refresh). */
+export const MOCK_BOX_REFRESH_KEY = 'spool.mock.box-refresh'
+
+/**
+ * @param {{ box?: string, stale?: string[], now?: number }} opts
+ */
+export function mockBoxRefresh({ box = '', stale = [], now = Date.now() } = {}) {
+  const at = new Date(now).toISOString()
+  const newest = MOCK_BOX_STATS[MOCK_BOX_STATS.length - 1]
+  const boxes = MOCK_BOXES.map((b) => b.box_id).filter((id) => !box || id === box).map((id) => {
+    if (id !== newest.box) return { box: id, state: 'never', row: null }
+    if (stale.includes(id)) return { box: id, state: 'stale', row: newest }
+    return { box: id, state: 'fresh', row: { ...newest, at, load1: 0.75, load5: 0.8, load15: 0.85, mem_avail_kb: 16777216, swap_used_kb: 0, cpu_pct: 12.5 } }
+  })
+  return { asked_at: at, wait_ms: 0, boxes }
+}
 /* the hub folds rows into one per (box, UTC hour); this is that fold. The
    09:00 hour is from before the hub reported disks (rdb 0121): no `disks`. */
 export const MOCK_BOX_STAT_HOURS = [

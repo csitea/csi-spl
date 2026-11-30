@@ -78,6 +78,7 @@ const LAZY_METHODS = [
   'archiveTenantChannel',
   'getPerfSummary',
   'boxStats',
+  'refreshBoxStats',
   'getFleetLoad',
   'getTenantCosts',
   'getTenantCostsProject',

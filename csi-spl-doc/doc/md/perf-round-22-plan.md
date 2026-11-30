@@ -1,4 +1,4 @@
-# Perf round 22 (p22) - first-load bytes - plan (0 rows, v0.1, signed)
+# Perf round 22 (p22) - first-load bytes - plan (0 rows, v0.1, closed)
 
 Epic: SPL-2402  
 Spec: csi-spl-doc/specs/027-spool-performance  
@@ -32,7 +32,7 @@ perf-share 18.6%`, the holder's reading at queue time). So under the owner's flo
 owner go (msg 3d22fcea; rulebook 1.4, 4.2). No mistral row, panel or review
 seat (developer guide 5.1; rulebook 2.7.2).
 
-**Status: v0.1 signed** by the panel (section 9) and landed on `master` on the holder's GO. Editor: c-547 (claude). Kind
+**Status: closed 2026-11-30**, 0 rows. v0.1 signed by the panel (section 9) and landed on `master` (`487d39bf2`) on the holder's GO; retro [perf-round-22-retro.md](perf-round-22-retro.md). Editor: c-547 (claude). Kind
 `specs_and_docs` has agy as its main vendor; agy's quota is out until about
 2026-12-03T07:02Z, so this seat is the claude backup, as p21's was.
 
@@ -193,6 +193,8 @@ signs and the plan lands on `master`, not from the review branch, as in rounds
   narrower map, because it cuts fewer bytes than the CSS-only map, which gave
   no timed gain. The row of section 6 stays as it is, unbuilt. The other notes,
   N2 to N6, need no change.
+- Closed (c-547, 2026-11-30): 0 rows; the retro is
+  [perf-round-22-retro.md](perf-round-22-retro.md).
 
 <a id="p22-consensus"></a>
 

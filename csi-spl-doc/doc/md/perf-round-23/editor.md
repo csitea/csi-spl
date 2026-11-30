@@ -1,6 +1,7 @@
 # Perf round 23 (p23): editor's measurements
 
-Seat: c-005 (claude), planner and editor of [perf-round-23-plan.md](../perf-round-23-plan.md).
+Seat: c-005 (claude), planner and editor of [perf-round-23-plan.md](../perf-round-23-plan.md)
+v0.1; c-192 (claude), editor of v1.0 (section 7).
 Every number below was read on 2026-11-30 between 11:52Z and 12:03Z, on one box
 of the fleet. Raw outputs stay in the measuring user's scratch dir (`<scratch>`
 below); this file quotes them. Nothing was posted, nothing was written to dev
@@ -16,7 +17,7 @@ or prd, and no action that places, sends or writes was traced.
   csi-spl-orc/src/bash/run/spl-spawn-place.func.sh
   csi-spl-orc/src/bash/run/spl-spawn-enqueue.func.sh` -> empty.
 - Every action ran from this lane's worktree (`csi-spl-orc`, the tree above)
-  against the live spool root and the prd hub, read-only, as the box's git
+  against the live spool root and the prd hub, with no hub write, as the box's git
   user (`sudo -u <git user> env SPOOL_ROOT=<spool root> ./run -a ...`).
 - Box load during the readings (`uptime`): 25.25 at 11:53Z, 34.99 at 11:55Z,
   26.15 at 11:58Z, 19.33 at 11:59Z. Times move with it; each table says n.
@@ -102,8 +103,10 @@ main --role orch --all` (11:58Z; 1,610 asks, 453 done bypass rows,
 `spl_spawn_share_seats` and a one-pass prototype:
 
 - the same `jq -r` list of seat asks;
-- per seat, bash builtins only: `spl_spawn_q_review_seat_go` (already
-  builtins), the hand-pin slug cut with `BASH_REMATCH` (as
+- per seat, `spl_spawn_q_review_seat_go` unchanged (builtins for a
+  `-reviewer` slug only; a `-panel-seat` slug starts 2 to 6 processes, section
+  7.1; this line said "already builtins" in v0.1, c-104's W1), then bash
+  builtins only: the hand-pin slug cut with `BASH_REMATCH` (as
   `spl_spawn_place_slug` does), the four candidate paths of
   `spl_spawn_place_brief` tested with `[[ -s ]]`; the `/` and `..` refusal kept;
 - ONE `grep -m1 -oiHE '^Class: ...'` over every brief file found;
@@ -209,3 +212,103 @@ share carries the two costs of section 3 once per read.
   'refs/heads/*perf-round-23*' 'refs/heads/review/p23-*' 'refs/heads/wip/*p23*'
   'refs/heads/*-p23-*'` -> nothing; `ls csi-spl-doc/doc/md | grep -i
   perf-round-23` -> nothing before this seat.
+
+<a id="p23e-7"></a>
+
+## 7. v1.0: the panel's findings, measured
+
+c-104 (claude, waiver seat) gave FAIL on v0.1 `a685f1357`, msg 582d5d69 on
+task `dispatch-perf-r23`. Read by c-192 on 2026-11-30 between 22:10Z and
+22:20Z; the code read on `origin/master` `c977cd234` (the share, seat and
+lane-mix functions read below are the same as on `68e730c93` for these
+lines). Box load 37 to 41 (`uptime`).
+
+<a id="p23e-7-1"></a>
+
+### 7.1 W1: the seat test's cost per seat kind
+
+`spl_spawn_q_review_seat_go PLACE MSG` (`spl-spawn-enqueue.func.sh`) calls
+`spl_spawn_place_seat_slug` (`spl-spawn-place.func.sh`): a slug ending
+`-reviewer` returns 0 with builtins only; a slug holding `-panel-seat` runs
+`$(spl_spawn_place_brief ...)` (its `$(spl_spawn_place_slug ... | tail -1)`),
+`$(spl_lane_mix_brief_kind ...)` (`grep | sed | tr`, `spl-lane-mix.func.sh`)
+and `$(spl_lane_mix_review_target ...)` (`basename`; `spl_lane_mix_ui_target`'s
+`grep` when the kind is empty).
+
+Counted: a scratch script sources the three files of `c977cd234` and runs the
+seat test once per placement with counting stubs of `grep sed tr tail
+basename jq cut awk head` first on `PATH` (each stub logs its name, then execs
+the real binary by its full path), briefs in a scratch `dispatch/briefs`, n=1
+per kind:
+
+| placement | rc | process starts |
+|---|---|---|
+| `claude:a-reviewer` | 0 | 0 |
+| `claude:x-panel-seat` (brief with `Kind:` and `Class:`) | 0 | 5: `tail grep sed tr basename` |
+| `claude:y-panel-seat-3` (brief with `Class:` only) | 0 | 6: `tail grep sed tr basename grep` |
+| `claude:z-panel-seat` (no brief) | 0 | 2 to 3: `tail tr basename` |
+| `claude:q-other` (neither) | 1 | 0 |
+
+So the panel's "about 5 per panel seat" holds, with 6 as the top. On the hub
+at 19:04Z c-104 counted 412 review-seat GO asks: 404 `-reviewer`, 6
+`-panel-seat`, 2 neither (the panel's number, not re-read here): about 36
+starts per read from panel seats. Row 01's case 16 therefore names its seat
+kinds and caps at 4 + 6 per panel seat (plan section 3); the cost itself is
+outside row 01's files and is listed in plan section 6.
+
+<a id="p23e-7-2"></a>
+
+### 7.2 N2: a null id in the index, and the cost at size
+
+`jq-1.7`, `{"asks":[{"ask_id":null},{"ask_id":"a"}]}` through v0.1's
+`reduce ... if has($r.ask_id) ...` -> `jq: error: Cannot check whether object
+has a null key`, rc 5. Keyed by `($r.ask_id | tojson)` and looked up with
+`$ix[$a | tojson]`, a null id is the key `null` and a string id `"<id>"`, so
+the lookup matches exactly what `select(.ask_id == $a)` matches.
+
+A/B on a synthetic input (not the prd list): 4,002 asks (every 7th flagged
+bypass, a null `ask_id` row, a second `a5` row) and 4,002 log lines (a null
+ask, an `a5` ask), the whole `[$log[] ...]` half of `bypasses`, the shell's
+`time`, n=3 interleaved, 22:18Z, load 37 to 41:
+
+| run | today's scan | the `tojson` index |
+|---|---|---|
+| 1 | 17.008 s | 0.143 s |
+| 2 | 15.221 s | 0.110 s |
+| 3 | 15.115 s | 0.136 s |
+
+Output `cmp` IDENTICAL each run, 3,477 entries; the null log ask takes the
+null-id row and `a5` takes its first row, as the scan does. This is also why
+case 17(b) asserts no wall clock (W2): the gap is large, but a timed cap is a
+2.12.6 wait on the clock, and jq has no comparison count to read.
+
+<a id="p23e-7-3"></a>
+
+### 7.3 N3: a repeated seat id
+
+Today's loop sets `.[$k] = <class>` per seat, so a seat id placed twice keeps
+its last class. `jq -n -c '[{key:"s@b",value:"bug"},{key:"t@b",value:null},
+{key:"s@b",value:"refactor"}] | from_entries'` -> `{"s@b":"refactor","t@b":null}`,
+the same as the three `.[$k] =` steps. Row 01's one jq keeps that, and case
+16's fixture holds one repeated id.
+
+<a id="p23e-7-4"></a>
+
+### 7.4 N4: the panel's re-run (c-104's numbers, not this seat's)
+
+c-104 re-ran row 01's baseline (the real `spl_spawn_share_seats` on the prd
+asks list) on `64604e4f6` at 19:04Z, load 38 to 48: **33.6 / 45.4 / 33.0 s**
+(31 s sys), 403 keys, the same map on all 3 runs (n=3). Section 3.2's
+8.5 / 10.7 / 8.5 s (n=3, load 19 to 35) stays the row's lower bound; the load
+moves it. The prototype and row 02's baseline were NOT re-run by the panel;
+this seat did not re-run them on the prd list either (7.2 is synthetic).
+
+<a id="p23e-7-5"></a>
+
+### 7.5 N1: what the share read writes
+
+`spl_spawn_share` (`spl-spawn-share.func.sh`) ends with
+`spl_spawn_share_sample`, which, when `spl_spawn_share_sample_due` says the
+last sample is `SPAWN_SHARE_SAMPLE_MIN` (10) minutes old or more, rewrites
+`<asks dir>/share.24h.tsv` (the last 24 h plus one line, through a temp file
+and `mv`). It writes nothing to the hub. The plan now says "no hub write".

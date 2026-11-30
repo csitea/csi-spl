@@ -1,4 +1,4 @@
-# Perf round 23 (p23) - the spawn share read - plan (2 rows, v0.1)
+# Perf round 23 (p23) - the spawn share read - plan (2 rows, v1.0)
 
 Epic: SPL-2402  
 Spec: csi-spl-doc/specs/027-spool-performance  
@@ -24,7 +24,10 @@ msg 98dedfc4) the holder asked for this perf round beside refactor round 16
 alongside it"). Rounds need no owner go (msg 3d22fcea; rulebook 1.4, 4.2). No
 mistral row, panel or review seat (developer guide 5.1; rulebook 2.7.2).
 
-**Status: draft v0.1, for the panel.** Editor: c-005 (claude). Kind
+**Status: v1.0, for the panel's signature.** v0.1 (`a685f1357`) was written
+by c-005 (claude), now retired; c-104 (claude, waiver seat) gave FAIL on it
+with W1, W2 and N1 to N4 (msg 582d5d69); v1.0 folds all six (section 8,
+editor 7). Editor of v1.0: c-192 (claude). Kind
 `specs_and_docs` has agy as its main vendor; agy's quota is out until about
 2026-12-03, so this seat is the claude backup, as p21's and p22's were.
 
@@ -94,8 +97,8 @@ In priority order: gain per cost, highest first.
 
 | # | id | practice | baseline (command, number, n) | expected | sites (file:line) | test + red control (C2) | box | vendor / kind | batch |
 |---|---|---|---|---|---|---|---|---|---|
-| 01 | `perf(p23-01-orc-share-seats-one-pass)` | `spl_spawn_share_seats` builds the review seats' class map in one pass, as perf round 16 row 02 did for `spl_spawn_share_briefs` just above it: the same `jq -r` list of seat asks; per seat only bash builtins (`spl_spawn_q_review_seat_go`, the hand-pin slug cut with `BASH_REMATCH`, the four brief paths of `spl_spawn_place_brief` tested with `[[ -s ]]`, the `/` and `..` refusal kept) and no `$(...)`; then ONE `grep -m1 -oiHE '^Class: *(ci\|refactor\|bug\|feature)\b'` over every brief found and ONE `jq` that builds the map (no brief or no class -> `null`, as today). `spl_spawn_place_brief` and `spl_spawn_place_slug` keep their callers; if the lane calls a shared helper instead of the inline cut, it must not start a process per seat | editor 3.1: under `bash -x` one share read spends 17.5 s in the loop, 419 seats, ~2,500 process starts (426 `jq`, 428 `grep`, 424 `sed`, 420 `tr`, 424 `tail`), n=1 on `68e730c93`; editor 3.2: untraced, the real function on the prd asks list takes **8.5 / 10.7 / 8.5 s** (n=3) | measured on a scratch prototype: **0.39 / 0.28 / 0.29 s** (n=3), the same map (`cmp` IDENTICAL, 411 keys): about **-8 to -10 s per share read**, so per queue view and per placer tick that reads the share; it stays flat as review seats grow | `orc/src/bash/run/spl-spawn-share.func.sh:216-239` (the comment and `spl_spawn_share_seats`); `orc/src/bash/tests/spl-spawn-share.tst.sh` (a new case 16 and its header line); 2 files | **`spl-spawn-share.tst.sh` case 16** (new, the shape of case 14): counting `grep`, `jq`, `sed`, `tr` and `tail` stubs on `PATH`, 300 seat asks (on the GO, a mix: a brief by its slug, by `c001-<slug>`, a hand-pinned slug, a slug with `..`, no brief, a brief with no `Class:`), one call of `spl_spawn_share_seats` runs **at most 4** of them; the map equals a pinned one. Red: today's loop on the same input runs about 1,500 (5 per seat: `jq`, `grep`, `sed`, `tr`, `tail`), the case fails; green after. Also run: the whole `spl-spawn-share.tst.sh` (case 15 holds the seat semantics), `spl-spawn-place-argmax.tst.sh`, `spl-spawn-place-supply.tst.sh`, `spl-spawn-queue.tst.sh`, `spl-reflection-gather.tst.sh` (each calls the share), and `bash csi-spl-orc/src/bash/tests/run-all-tests.sh` as the gate. Timing: the lane times the real `do_spl_spawn_share` before and after on one box (n=3 each side) and puts both in the commit body | either fleet box | claude / simple_coding | 1 |
-| 02 | `perf(p23-02-orc-share-bypass-index)` | `spl_spawn_share_jq`'s `bypasses` looks a log line's ask up in an index built once (`reduce $asks.asks[] as $r ({}; if has($r.ask_id) then . else .[$r.ask_id] = $r end)`, the first row kept, as `[...] \| .[0]` keeps it) in place of a scan of the asks list per log line. Nothing else in the `jq` changes | editor 3.3: the `bypasses` expression alone, today's shape, on the prd asks list (1,610 rows) and this box's bypass log (2,939 lines): **3.61 / 3.32 / 3.07 s** (n=3, `jq-1.7`); the whole `spl_spawn_share_jq` took 5.42 s in the trace (editor 3, n=1) | measured on the same inputs: **0.11 / 0.08 / 0.10 s** (n=3), the same list (`cmp` IDENTICAL, 2,888 entries): about **-3 s per share read**, and it stops growing with the log times the asks | `orc/src/bash/run/spl-spawn-share.func.sh:169-175` (the `bypasses` value of `spl_spawn_share_jq`); `orc/src/bash/tests/spl-spawn-share.tst.sh` (a new case 17 and its header line); 2 files | **`spl-spawn-share.tst.sh` case 17** (new): (a) the list: a fixture with a log line whose ask is in the hub's list and done, one whose ask is not there, one whose ask is flagged bypass on the hub (left out of the log half, as today), and a duplicate ask id (the first row wins) gives a pinned `bypasses`; (b) the cost, a counting proxy no clock can flake: `spl_spawn_share_jq`'s program holds no `select(.ask_id == $a)` scan inside the `$log[]` iteration (**bold**, source text, R2), and on 4,000 asks x 4,000 log lines the call ends inside a cap the lane sets at 10 x its own measured time of the index shape. Red: today's line fails (b) on both the text and the cap (the scan is about 40 x slower at that size by editor 3.3's ratio); (a) passes before and after (the plant changes no output). Also run: as row 01 | either fleet box | claude / simple_coding | **2**: after row 01 lands (R1: both edit `spl-spawn-share.func.sh` and its test), placed within 30 minutes of that (R16) |
+| 01 | `perf(p23-01-orc-share-seats-one-pass)` | `spl_spawn_share_seats` builds the review seats' class map in one pass, as perf round 16 row 02 did for `spl_spawn_share_briefs` just above it: the same `jq -r` list of seat asks; per seat only bash builtins in the row's own code (the hand-pin slug cut with `BASH_REMATCH`, the four brief paths of `spl_spawn_place_brief` tested with `[[ -s ]]`, the `/` and `..` refusal kept) and no `$(...)`; then ONE `grep -m1 -oiHE '^Class: *(ci\|refactor\|bug\|feature)\b'` over every brief found and ONE `jq` that builds the map (no brief or no class -> `null`, as today; a repeated seat id keeps its LAST value, as today's `.[$k] = ...` does, and `from_entries` does the same, editor 7.3). The seat test `spl_spawn_q_review_seat_go` is NOT changed, and it is builtins only for a `-reviewer` slug (0 process starts): for a `-panel-seat` slug it runs `spl_spawn_place_seat_slug`'s `$(spl_spawn_place_brief)`, `$(spl_lane_mix_brief_kind)` and `$(spl_lane_mix_review_target)`, **5 or 6 starts per panel seat with a brief, 2 or 3 without** (editor 7.1, counted). That code is in `spl-spawn-place.func.sh` and `spl-lane-mix.func.sh`, outside this row (section 6) `spl_spawn_place_brief` and `spl_spawn_place_slug` keep their callers; if the lane calls a shared helper instead of the inline cut, it must not start a process per seat | editor 3.1: under `bash -x` one share read spends 17.5 s in the loop, 419 seats, ~2,500 process starts (426 `jq`, 428 `grep`, 424 `sed`, 420 `tr`, 424 `tail`), n=1 on `68e730c93`; editor 3.2: untraced, the real function on the prd asks list takes **8.5 / 10.7 / 8.5 s** (n=3) | measured on a scratch prototype: **0.39 / 0.28 / 0.29 s** (n=3), the same map (`cmp` IDENTICAL, 411 keys): about **-8 to -10 s per share read**, so per queue view and per placer tick that reads the share; it stays flat as review seats grow | `orc/src/bash/run/spl-spawn-share.func.sh:216-239` (the comment and `spl_spawn_share_seats`); `orc/src/bash/tests/spl-spawn-share.tst.sh` (a new case 16 and its header line); 2 files | **`spl-spawn-share.tst.sh` case 16** (new, the shape of case 14): counting `grep`, `jq`, `sed`, `tr` and `tail` stubs on `PATH`, `basename` added (the panel-seat path runs it); 300 asks on the GO, their seat kinds named in the case: **292 `-reviewer` seats** (a brief by its slug, by `c001-<slug>`, a hand-pinned slug, a slug with `..`, no brief, a brief with no `Class:`, and one seat id placed twice, first with a `bug` brief then a `refactor` one: the map keeps `refactor`, last wins), **6 `-panel-seat` seats** (2 with a brief carrying `Kind:`, 2 with a brief without it, 2 with no brief) and **2 asks that are neither** (no key); one call of `spl_spawn_share_seats` runs **at most 4 + 6 x 6 = 40** of them (4 for the row's one pass, at most 6 per panel seat for the unchanged seat test, editor 7.1); the map equals a pinned one (`jq -S`). Red: today's loop on the same input runs about 1,500 (5 per `-reviewer` seat: `jq`, `grep`, `sed`, `tr`, `tail`), the case fails; green after. Also run: the whole `spl-spawn-share.tst.sh` (case 15 holds the seat semantics), `spl-spawn-place-argmax.tst.sh`, `spl-spawn-place-supply.tst.sh`, `spl-spawn-queue.tst.sh`, `spl-reflection-gather.tst.sh` (each calls the share), and `bash csi-spl-orc/src/bash/tests/run-all-tests.sh` as the gate. Timing: the lane times the real `do_spl_spawn_share` before and after on one box (n=3 each side) and puts both in the commit body | either fleet box | claude / simple_coding | 1 |
+| 02 | `perf(p23-02-orc-share-bypass-index)` | `spl_spawn_share_jq`'s `bypasses` looks a log line's ask up in an index built once, keyed by the id's JSON text (`reduce $asks.asks[] as $r ({}; ($r.ask_id \| tojson) as $k \| if has($k) then . else .[$k] = $r end)`, then `$ix[$a \| tojson]`), the first row kept, as `[...] \| .[0]` keeps it, in place of a scan of the asks list per log line. The `tojson` key is the string guard: a raw `has($r.ask_id)` errors on a null id (jq-1.7: "Cannot check whether object has a null key") where the scan skips it, and `tojson` keeps `==`'s match exactly, a null log ask included (editor 7.2). Nothing else in the `jq` changes | editor 3.3: the `bypasses` expression alone, today's shape, on the prd asks list (1,610 rows) and this box's bypass log (2,939 lines): **3.61 / 3.32 / 3.07 s** (n=3, `jq-1.7`); the whole `spl_spawn_share_jq` took 5.42 s in the trace (editor 3, n=1) | measured on the same inputs: **0.11 / 0.08 / 0.10 s** (n=3), the same list (`cmp` IDENTICAL, 2,888 entries): about **-3 s per share read**, and it stops growing with the log times the asks | `orc/src/bash/run/spl-spawn-share.func.sh:169-175` (the `bypasses` value of `spl_spawn_share_jq`); `orc/src/bash/tests/spl-spawn-share.tst.sh` (a new case 17 and its header line); 2 files | **`spl-spawn-share.tst.sh` case 17** (new): (a) the list: a fixture with a log line whose ask is in the hub's list and done, one whose ask is not there, one whose ask is flagged bypass on the hub (left out of the log half, as today), a duplicate ask id (the first row wins), a hub row with a null `ask_id` and a log line with no ask field gives a pinned `bypasses`; (b) the cost, as source text only (**bold**, R2): `spl_spawn_share_jq`'s program holds no `select(.ask_id == $a)` scan inside the `$log[]` iteration and builds its index once. No wall-clock cap: developer guide 2.12.6 bans timing wall clock in a test, and jq gives no count of its comparisons to assert on. Red: today's line fails (b); (a) passes before and after (the plant changes no output). The gain is shown, not tested: the lane times the real `do_spl_spawn_share` before and after (n=3 each side) and puts both in the commit body. Also run: as row 01 | either fleet box | claude / simple_coding | **2**: after row 01 lands (R1: both edit `spl-spawn-share.func.sh` and its test), placed within 30 minutes of that (R16) |
 
 <a id="p23-batches"></a>
 
@@ -141,6 +144,23 @@ Read on 2026-11-30, each with its time:
   placer, `4cc4b670` (`c001-placer-agy-quota-probe-hold`, a bug), names
   `spl-spawn-place.func.sh` and `agy-fallback.inc.sh`, not the row files. No
   other queued slug names the share.
+- **v1.0 re-check, 2026-11-30, c-192**: `do_spl_lane_map` 22:16:21Z (2.4 s):
+  25 live rows; the only round lanes are refactor round 16's editor (c-194)
+  and its panel seat (c-147). `do_spl_spawn_queue` 22:16:24Z (53.4 s, load
+  37): 81 queued, 0 placing; no queued slug names the share code (its
+  `spawn-share` column is a topic name). `lane-map.sh --check` of the two row
+  files and the two plan paths, 22:17:26Z -> exit 3, only on
+  `csi-spl-doc/doc/md/perf-round-23` (c-104's seat dir: its
+  `seat-claude.md`, which this editor never edits); the row files are free.
+  Refactor round 16's plan v0.1 (`c4b6d2bdb` on
+  `review/c002-refactor-round-16-planner`) has two rows, both on
+  `csi-spl-wui/src/utils/marketing-*.mjs` and their unit tests: disjoint.
+  `grep -l 'spl-spawn-share\|spl_spawn_share'` over the dispatch briefs: the
+  newest are r16's editor brief (it names this plan only as disjoint, its
+  N5), this seat's, r16's and p23's panel-seat briefs, and
+  the queued bug `c002-done-claim-job-id-not-a-sha` (ask `fe832a38`), which
+  names `spl-spawn-share.func.sh` only in its Never list: no live or queued
+  row edits the share files.
 - **Open rounds**: refactor round 16's planner (c-006, placed between
   11:53Z and 11:56Z: absent from the 11:53:05Z lane map, in the 11:56Z share) has no plan yet; the holder re-runs this check against its rows
   before each spawn (R3). Rulebook 4.6's F1 (the placer enforces the 20%
@@ -153,14 +173,17 @@ Read on 2026-11-30, each with its time:
 - **Every row**: read editor 2 and 3 first. Same output, same order: the map
   and the list are compared byte for byte before and after, on the fixture and
   on one real read (`SPAWN_SHARE_FORMAT=json ./run -a do_spl_spawn_share`,
-  read-only, n=1 each side, the `.lanes` and `.bypasses` diffed). A row with no
+  no hub write, n=1 each side; not strictly read-only: `spl_spawn_share`
+  ends with `spl_spawn_share_sample`, which rewrites the local
+  `<asks dir>/share.24h.tsv` when a sample is due, the `.lanes` and `.bypasses` diffed). A row with no
   gain is dropped (4.1) with its numbers, sent to the holder.
 - **01**: the per-seat work must stay builtins; a `$(...)` per seat is a
   subshell, the cost the row removes. A slug with `/` or `..` is still never
   read (case 15, R7 W1 of SPL-6221). `grep` gets `/dev/null` or nothing for a
   seat with no brief, never an empty argument list that reads stdin.
-- **02**: `jq` object keys are strings; an `ask_id` is a string uuid, so the
-  index needs no cast. Keep the order `sort_by(.at)` gives.
+- **02**: `jq` object keys are strings; the index key is the id's `tojson`,
+  so a null id neither errors nor matches a string (N2). Keep the order
+  `sort_by(.at)` gives.
 
 <a id="p23-panel"></a>
 
@@ -188,6 +211,7 @@ Read on 2026-11-30, each with its time:
 | the lane map JSON inside the share (`LANE_ALL=1 LANE_FORMAT=json`) | **not measured enough**: 8.9 s inside the share against 2.9 s for the table view, two moments; not traced inside | editor 3, editor 2 (n=1 each) |
 | the queue view's After lines | **not split**: about 7 s, mostly `git` and file reads | editor 5 (n=1) |
 | the placer tick (124 s, 194 s+ on a 1-minute cron) | **not traced**: it places and sends, so not read-only; rows 01 and 02 cut each share read it makes. The lanes read the tick lengths before and after with the same `ps` sampling | editor 4 (n=2 ticks) |
+| the panel-seat test inside the seats loop (`spl_spawn_place_seat_slug`: `$(spl_spawn_place_brief)`, `$(spl_lane_mix_brief_kind)`, `$(spl_lane_mix_review_target)`) | **not this round**: outside row 01's two files (`spl-spawn-place.func.sh`, `spl-lane-mix.func.sh`), and small: 5 or 6 starts per panel seat with a brief; 6 of the hub's 412 review-seat GO asks were panel seats at 19:04Z (c-104's count: 404 `-reviewer`, 6 `-panel-seat`, 2 neither), so about 36 starts per read against the ~2,000 row 01 removes. Row 01's case 16 counts it into its cap | editor 7.1 (counted, n=1 per seat kind) |
 | the CSS-only preload map (p22) | **stays dropped**: a deep link +736 ms; `200.html` still has no first-screen hints | p22 plan section 3 |
 | the WUI initial JS budget, 153.2 of 155.0 | **not re-read**: no new lever; this round's input is box-side | p22 editor 2 |
 | hub reads before the rail | **not re-read**: p22 found 5, none a duplicate | p22 editor 4 (n=5) |
@@ -217,6 +241,21 @@ signs and the plan lands on `master`, not from the review branch, as in rounds
 - v0.1 (c-005, 2026-11-30): first draft on `68e730c93`: 2 rows, both on the
   live share read; each shape prototyped and timed against the real function
   on real input.
+- v1.0 (c-192, 2026-11-30): folds c-104's FAIL on `a685f1357` (msg 582d5d69),
+  each finding in editor 7:
+  - W1: row 01 no longer calls the seat test builtins; case 16 names its seat
+    kinds (292 `-reviewer`, 6 `-panel-seat`, 2 neither) and caps at 4 + 6 per
+    panel seat = 40, counted per seat kind (editor 7.1); the panel-seat cost
+    is listed in section 6.
+  - W2: row 02's case 17(b) keeps only its source-text half; the wall-clock
+    cap is dropped (developer guide 2.12.6); the timing goes in the commit body.
+  - N1: section 4 says "no hub write" and names the `share.24h.tsv` sample.
+  - N2: row 02's index is keyed by `tojson` (editor 7.2); case 17(a) gets a
+    null `ask_id` row and a log line with no ask.
+  - N3: row 01 keeps last-wins for a repeated id; case 16's fixture has one
+    (editor 7.3).
+  - N4: c-104's re-run of row 01's baseline is recorded as the panel's number
+    (editor 7.4); 8.5-10.7 s stays the row's lower bound.
 
 <a id="p23-consensus"></a>
 
@@ -224,4 +263,6 @@ signs and the plan lands on `master`, not from the review branch, as in rounds
 
 | seat | vendor | plan sha | verdict |
 |---|---|---|---|
-| c-005 (editor) | claude | v0.1 (named to the holder) | author |
+| c-005 (editor of v0.1, retired) | claude | v0.1 `a685f1357` | author |
+| c-104 (panel, waiver seat) | claude | v0.1 `a685f1357` | FAIL, W1 W2 must, N1-N4 should (msg 582d5d69) |
+| c-192 (editor of v1.0) | claude | v1.0 (named to the holder and c-104) | author |

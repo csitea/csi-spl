@@ -955,7 +955,12 @@ _spl_review_go_one() {
 # else the missing items, comma-separated, on stdout and rc 1. A sibling row's
 # rc<NN>-<round>.sh is skipped only when <round> is the brief's own round (the
 # `[br]NN-MM` id in its first 12 lines) and <NN> is another row (b52 panel N6);
-# any other suffix after rc<NN>- (p19, foo) is required (b53-01). The
+# any other suffix after rc<NN>- (p19, foo) is required (b53-01). A test name
+# followed by sentence punctuation (`run x.tst.sh.`, `,` `;` `:` `)`) is that
+# name, in the brief and in ran:; inside a longer token (`x.tst.sh.bak`,
+# `x.tst.sh./y`) it is none. A ( ) sentence is conditional only on a
+# standalone if / when / unless, not one inside `when-ready` or
+# `--only-if-changed` (SPL-6857). The
 # narrative and never sections it skips are the same as _spl_review_go_instr's.
 _spl_review_go_c4_missing() {
   python3 - "$1" "$2" <<'EOF_PY'
@@ -985,8 +990,10 @@ SCOPE = r"(?:(?:touch|edit|modify|change)\s+)?(?:(?:the|its|their|this|that|row|
 NOT_OBJ = re.compile(NEG + SCOPE + r"(?:\s*\([^)]*\)|:\s*" + RUN + ")")
 NOT_LIST = re.compile(NEG + RUN)
 # a sentence in ( ) holding if / when / unless (`(PRE_PUSH_TIER=full if it touches
-# the store)`) names no required test; the ( )'s other sentences do (SPL-6843, N3)
-COND = lambda m: "(" + " ".join(p for p in re.split(r"(?<=[.;!?])\s+", m.group(0)[1:-1]) if not re.search(r"(?i)\b(?:if|when|unless)\b", p)) + ")"
+# the store)`) names no required test; the ( )'s other sentences do (SPL-6843, N3);
+# only a standalone word, not `when-ready` or `--only-if-changed` (SPL-6857)
+IFW = r"(?i)(?<![\w-])(?:if|when|unless)(?![\w-])"
+COND = lambda m: "(" + " ".join(p for p in re.split(r"(?<=[.;!?])\s+", m.group(0)[1:-1]) if not re.search(IFW, p)) + ")"
 FENCE = re.compile(r"\s*(?:" + "`" * 3 + r"|~~~)")
 out, skip, fence = [], 0, False
 for l in lines:
@@ -1005,27 +1012,24 @@ for l in lines:
     l = NOT_LIST.sub("", NOT_OBJ.sub("", re.sub(r"\([^()]*\)", COND, l)))
     out.append(re.sub(r"(?i)\b(?:sibling|other row|another row)\b[^.;\n]*\brc[0-9]{2}[A-Za-z0-9._-]*\.sh\b", "", l))
 txt = "\n".join(out)
+# a name ends before `.` `,` `;` `:` `)`, never in `x.tst.sh.bak` (SPL-6857)
+END = r"(?![\w-]|\.[\w/-])"
 req = []
-for m in re.findall(r"(?<![\w/.-])(?:[A-Za-z0-9._-]+/)*([A-Za-z0-9._-]+\.(?:tst\.sh|test\.mjs)|test-[A-Za-z0-9._-]+\.sh|rc[0-9]{2}[A-Za-z0-9._-]*\.sh)(?![\w.-])", txt):
+for m in re.findall(r"(?<![\w/.-])(?:[A-Za-z0-9._-]+/)*([A-Za-z0-9._-]+\.(?:tst\.sh|test\.mjs)|test-[A-Za-z0-9._-]+\.sh|rc[0-9]{2}[A-Za-z0-9._-]*\.sh)" + END, txt):
     rc = re.match(r"rc(\d{2})(?:-([A-Za-z0-9._-]+))?\.sh$", m)
     if m.endswith(".inc.sh") or m in req or (rc and own and rc.group(1) != own[1] and rc.group(2) in (None, own[0])):
         continue
     req.append(m)
 if re.search(r"(?<!\w)do_check_pre_push(?!\w)", txt):
     req.append("do_check_pre_push")
-if any("PRE_PUSH_TIER=full" in l and not re.search(r"(?i)\b(?:if|when|unless)\b.*PRE_PUSH_TIER=full", l) for l in out):
+if any("PRE_PUSH_TIER=full" in l and not re.search(IFW + r".*PRE_PUSH_TIER=full", l) for l in out):
     req.append("PRE_PUSH_TIER=full")
 if re.search(r"(?<![\w.-])shellcheck(?![\w.-])", txt):
     req.append("shellcheck")
 miss = []
 for item in req:
-    if item == "PRE_PUSH_TIER=full":
-        ok = item in covered
-    elif item == "do_check_pre_push":
-        ok = re.search(r"(?<!\w)do_check_pre_push(?!\w)", covered)
-    else:
-        ok = re.search(r"(?<![\w.-])" + re.escape(item) + r"(?![\w.-])", covered)
-    if not ok:
+    rx = r"(?<!\w)do_check_pre_push(?!\w)" if item == "do_check_pre_push" else r"(?<![\w.-])" + re.escape(item) + END
+    if not (item in covered if item == "PRE_PUSH_TIER=full" else re.search(rx, covered)):
         miss.append(item)
 if miss:
     print(", ".join(miss))

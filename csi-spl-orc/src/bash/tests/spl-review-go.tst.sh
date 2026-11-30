@@ -219,6 +219,14 @@
 #        rc 1 (was 0); controls: a fence under Evidence / Never / a verbatim
 #        heading, a fenced test run, a fenced plain rdb claim, the rdb claim
 #        at a sentence end or before prose -> rc 0; a backticked desk_up -> 1
+#    42. a test name before sentence punctuation and a hyphenated if /
+#        when (SPL-6857, c-578 msgs e99fe925 / a7b15e9d): `Run bash
+#        x.tst.sh.` with ran: lacking it -> rc 1, named (was 0); ran: holding
+#        it, also as `x.tst.sh.` -> rc 0; `(... the when-ready gate)` and
+#        `(run ... --only-if-changed)` -> rc 1 (were 0); controls: `,` `;`
+#        `:` `)` after the name -> named; `x.tst.sh.bak`, `x.tst.sh./y` and
+#        a ran: `x.tst.sh.bak` are not the name; case 40's standalone if /
+#        when still drop the test
 #   REVIEW_GO_FUNC points the test at another copy of the action: the red
 #   controls run it against a mutant (see the commit that added this file).
 #------------------------------------------------------------------------------
@@ -1692,6 +1700,25 @@ r37 og ctrl_fence_rdb_claim 0 $'# Lane brief\n## Do\n```\ncd csi-spl-orc && DRY_
 r37 og ctrl_rdb_sentence_end 0 $'# Lane brief\n## Do\n1. Take the number: DRY_RUN=0 ./run -a do_rdb_migration_next.'
 r37 og ctrl_rdb_comma_prose 0 $'# Lane brief\n## Do\n1. Take it with DRY_RUN=0 ./run -a do_rdb_migration_next, then write the file.'
 r37 og ctrl_inline_desk_up_holds 1 $'# Lane brief\n## Do\n1. Run `ENV=prd DRY_RUN=0 ./run -a do_spl_desk_up`' "'ENV=prd'"
+
+# --- 42. a name before sentence punctuation, a hyphenated if / when (SPL-6857) -------------------------
+# c-578: `Run bash x.tst.sh.` (no backticks, the full stop after it) and a
+# ( ) holding `when-ready` / `--only-if-changed` let a ran: without x.tst.sh
+# pass C4 (rc 0, a false PASS).
+R37_CASE=42 L42="$L37"
+r37 c4 red_name_before_full_stop 1 "$B39"$'- Run bash x.tst.sh.' "x.tst.sh"
+r37 c4 red_when_ready_paren 1 "$B39"$'- Gates: (`bash x.tst.sh`, the when-ready gate)' "x.tst.sh"
+r37 c4 red_only_if_changed_paren 1 "$B39"$'- Gates: (run `bash x.tst.sh --only-if-changed`)' "x.tst.sh"
+r37 c4 ctrl_name_before_comma_semicolon_colon_paren 1 "$B39"$'- Run bash a.tst.sh, b.tst.sh; then c.tst.sh: and (d.tst.sh).' "a.tst.sh, b.tst.sh, c.tst.sh, d.tst.sh"
+r37 c4 ctrl_longer_token_is_no_name 0 "$B39"$'- Keep x.tst.sh.bak and dir/x.tst.sh./y as they are.'
+r37 c4 ctrl_cond_underscore_word_is_no_cond 1 "$B39"$'- Gates: (`bash x.tst.sh` for the only_if_changed run)' "x.tst.sh"
+L37="${L42/ran: bash own.tst.sh/ran: bash own.tst.sh, bash x.tst.sh}"
+r37 c4 ctrl_ran_holds_it 0 "$B39"$'- Run bash x.tst.sh.'
+L37="${L42/ran: bash own.tst.sh/ran: bash own.tst.sh, bash x.tst.sh.}"
+r37 c4 ctrl_ran_holds_it_before_full_stop 0 "$B39"$'- Run bash x.tst.sh.'
+L37="${L42/ran: bash own.tst.sh/ran: bash own.tst.sh, bash x.tst.sh.bak}"
+r37 c4 ctrl_ran_longer_token_misses 1 "$B39"$'- Run bash x.tst.sh.' "x.tst.sh"
+L37="$L42"
 unset R37_CASE
 
 echo "spl-review-go: ${fails} failure(s)"

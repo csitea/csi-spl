@@ -161,6 +161,8 @@
               </figure>
               <!-- a video, audio file or picture of the media route: a signed URL from the hub, renewed while shown (spec 190 W2) -->
               <DocMediaFigure v-else-if="r.kind === 'media'" :session="session" :name="r.name" :shown="r.shown" :caption="r.caption" :gone="t('ws_doctree.media_gone')" />
+              <!-- any other file of the media route: a download card, never shown inline; a click asks for a fresh URL (spec 190 W4, C10) -->
+              <DocFileCard v-else-if="r.kind === 'file'" :session="session" :name="r.name" :ext="r.ext" :caption="r.caption" :text="fileCardText(r.ext)" />
               <figure v-else class="wsdoc__pic" data-test="ws-doc-pic">
                 <img v-if="imgUrl[r.path]" loading="lazy" data-test="ws-doc-pic-img" :src="imgUrl[r.path]" :alt="r.caption">
                 <figcaption class="wsdoc__figcap" @click.stop>
@@ -350,6 +352,7 @@ import {
 } from './-doctree-api'
 import { assetRoute, figureNumbers, paraRuns, type ParaRun } from './-doc-pics'
 import { DocMediaFigure } from './-doc-media-view'
+import { DocFileCard, type DocFileCardText } from './-doc-file-card'
 import { previewLinks } from './-doc-blocks'
 import { branchOf as branchIn } from './-doc-outline'
 import type { DocBg } from './-doc-background'
@@ -423,6 +426,14 @@ const paras = computed(() => {
     if (runs) m.set(it.id, runs)
   }
   return m
+})
+
+/** a download card's words (spec 190 W4): its type is the stored extension */
+const fileCardText = (ext: string): DocFileCardText => ({
+  type: t('ws_doctree.file_type', { ext: ext.toUpperCase() }),
+  download: t('ws_doctree.file_download'),
+  gone: t('ws_doctree.media_gone'),
+  failed: t('ws_doctree.file_download_failed'),
 })
 
 /* one text run of a read paragraph: MarkdownBlock's h() tree (never v-html);
@@ -856,6 +867,15 @@ defineExpose({ exportDoc, empty })
 .wsdoc__media :deep(audio) { display: block; width: min(100%, 480px); margin-bottom: 4px; }
 .wsdoc__media :deep(.wsdoc__figcap) { display: flex; align-items: center; gap: 4px; }
 .wsdoc__media :deep(.wsdoc__media-gone) { margin: 0; font-style: italic; }
+/* a file's download card (DocFileCard, spec 190 W4): its own elements, so :deep */
+.wsdoc__para :deep(.wsdoc__file) { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; max-width: 480px; margin: 8px 0 12px; padding: 8px 12px; border: 1px solid var(--color-border); border-radius: var(--radius-md); cursor: default; }
+.wsdoc__para :deep(.wsdoc__file-ext) { flex: none; min-width: 3rem; padding: 4px 6px; border-radius: var(--radius-sm); background: var(--color-surface-hover); color: var(--color-muted); font-size: 0.75rem; font-weight: 700; text-align: center; }
+.wsdoc__para :deep(.wsdoc__file-meta) { display: flex; flex: 1 1 160px; flex-direction: column; min-width: 0; }
+.wsdoc__para :deep(.wsdoc__file-name) { overflow: hidden; color: var(--color-fg); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.wsdoc__para :deep(.wsdoc__file-type) { color: var(--color-muted); font-size: 0.8rem; }
+.wsdoc__para :deep(.wsdoc__file-get) { min-height: var(--tap); padding: 4px 12px; border: 1px solid var(--color-border-strong); border-radius: var(--radius-sm); background: none; color: var(--color-fg); font: inherit; cursor: pointer; }
+.wsdoc__para :deep(.wsdoc__file-get:disabled) { cursor: progress; opacity: 0.6; }
+.wsdoc__para :deep(.wsdoc__file-note) { flex-basis: 100%; margin: 0; color: var(--color-muted); font-size: 0.8rem; font-style: italic; }
 .wsdoc__paratools { display: flex; flex-wrap: wrap; gap: 4px; padding: 2px 8px 0; }
 .wsdoc__tool--label { width: auto; gap: 4px; padding-inline: 8px; color: var(--color-muted); font-size: 0.8rem; }
 /* on a phone (coarse pointer) the Insert picture control and a picture's caption are a full 44 px tap (SPL-1186) */

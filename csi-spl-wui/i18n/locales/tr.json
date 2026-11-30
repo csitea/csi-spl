@@ -3434,6 +3434,9 @@
     "err_media_type": "Dosya reddedildi: içeriği belirttiği türde değil.",
     "err_media_size": "Dosya çok büyük: bir resim en fazla 5 MB olabilir; video, ses veya başka bir dosya 32 MB'tan küçük olmalıdır.",
     "media_gone": "Bu dosya artık kullanılamıyor.",
+    "file_type": "{ext} dosyası",
+    "file_download": "İndir",
+    "file_download_failed": "İndirme başlatılamadı. Tekrar deneyin.",
     "folder_menu": {
       "label": "Klasör işlemleri",
       "new_doc": "Buraya yeni belge",

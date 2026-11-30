@@ -74,6 +74,8 @@
 # lines (2, 3, 2 s) on a generated mock bundle (n=3, 2026-11-29), until a refresh measures CI.
 # multicast-phone (SPL-6815) is new: 10 s, its one runner line on a generated
 # mock bundle (n=1, 2026-11-29), until a refresh measures CI.
+# workspace-doc-file-card (spec 190 W4, SPL-6152) is new: 4 s, the median of its three runs
+# (4, 5, 4 s wall) on a generated mock bundle (n=3, 2026-11-30), until a refresh measures CI.
 # pane-width-per-section (SPL-6821) is new: 16 s, its one local runner line (49 s on a
 # generated mock bundle, n=1, 2026-11-29) scaled by the ~3x of events-log-scope above,
 # until a refresh measures CI.
@@ -485,6 +487,7 @@ tests/e2e/users-admin.test.mjs 17
 tests/e2e/version-pop.test.mjs 11
 tests/e2e/version-v-prefix.test.mjs 2
 tests/e2e/workspace-doc-author-outline.test.mjs 2
+tests/e2e/workspace-doc-file-card.test.mjs 4
 tests/e2e/workspace-doc-media.test.mjs 3
 tests/e2e/workspace-doc-media-view.test.mjs 2
 tests/e2e/workspace-doc-preamble.test.mjs 2

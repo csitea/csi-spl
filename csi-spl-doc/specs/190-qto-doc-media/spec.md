@@ -742,3 +742,38 @@ this line.
     into a `<video>` that failed (no request, no second error event), measured
     in this lane's e2e;
   - kind `file` tokens stay text: their download card is row W4.
+
+Lane `c-805` (SPL-6152), row W4; the landing sha is the commit that carries
+this line.
+
+- **W4 built**: a media-route token whose extension is not in the media table
+  (`-doc-pics.ts` `paraRuns`, kind `file`, the hub's `^[a-z0-9]{1,16}$` or
+  `bin`) renders `DocFileCard`
+  (`wui/components/workspace-docs/-doc-file-card.ts`) in
+  `WorkspaceDocView.vue`: the token's caption (the uploader's file stem, else
+  the stored name), the type (`ws_doctree.file_type`, "PDF file") and a
+  Download button (`ws_doctree.file_download`). Never an `<iframe>`,
+  `<object>`, `<embed>`, picture, player or preview. Each click asks
+  `POST .../media/{name}/url` again (`mediaUrl`, the doc read check on every
+  call) and clicks a download link to that URL, removed at once; the URL is
+  not kept, shown or written back. An issue 404 shows `ws_doctree.media_gone`
+  on the card; any other refusal shows `ws_doctree.file_download_failed` and
+  the next click tries again (new keys, every locale, GCT checked). Tests:
+  `csi-spl-wui/tests/unit/doc-file-card.test.mjs` (a `.pdf` and a `.html`
+  render the card, neither an `<iframe>`; the view's template holds the card
+  and no frame), `tests/e2e/workspace-doc-file-card.test.mjs` (mock hub, a
+  local Dir-style signer that answers kind `file` with `attachment` +
+  `application/octet-stream`: each click issues a new URL and Chrome saves the
+  bytes, the page does not move, the `.html` never runs, a 404 "no longer
+  available"). Red runs: on `origin/master` the unit test has no card (ENOENT)
+  and the e2e finds no card; with an `<iframe>` planted for a `.pdf` the unit
+  test fails. Differs from the text above:
+  - **the card shows no size**: no hub answer carries it. C2's upload answer
+    has `bytes` but the token keeps only the caption and the name (C6), and
+    C5's issue answer is `{url, expires_at}`. Showing it needs a hub field (for
+    example `bytes` and `name` from the index row in the issue answer, or a
+    list route); that is an api lane, not this one;
+  - the name on the card is the caption, not the uploader's file name kept in
+    the index row (H1), for the same reason; a cross-origin signed URL is saved
+    under the store's `attachment; filename="<sha256>.<ext>"` (H2), and only a
+    same-origin URL (the mock's `blob:`) takes the caption as its name.

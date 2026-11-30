@@ -109,8 +109,11 @@ describe('paraRuns: media files of the doc (spec 190 W2)', () => {
     const want = { png: 'image', jpg: 'image', gif: 'image', webp: 'image', mp4: 'video', webm: 'video', mp3: 'audio', m4a: 'audio', ogg: 'audio', wav: 'audio' }
     for (const [ext, shown] of Object.entries(want)) assert.equal(paraRuns(media('x', ext), DOC)[0].shown, shown, ext)
   })
-  it('CONTROL a kind file (its card is row W4), another doc\'s file and a short name stay text: never a player', () => {
-    for (const body of [media('Plan', 'pdf'), media('Page', 'html'), media('Clip', 'mp4', 'other-doc'), '![x](/v1/workspace/doctree/d1/media/abc.mp4)']) {
+  it('CONTROL a kind file is its download card (row W4, tests/unit/doc-file-card.test.mjs), never a player', () => {
+    for (const ext of ['pdf', 'html']) assert.equal(paraRuns(media('Plan', ext), DOC)[0].kind, 'file', ext)
+  })
+  it('CONTROL another doc\'s file and a short name stay text: never a player', () => {
+    for (const body of [media('Clip', 'mp4', 'other-doc'), '![x](/v1/workspace/doctree/d1/media/abc.mp4)']) {
       assert.deepEqual(paraRuns(body, DOC), [{ kind: 'text', text: body }], body)
     }
   })

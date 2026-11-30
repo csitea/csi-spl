@@ -201,7 +201,10 @@
 #    39. a NOT list after its object (SPL-6838, p21-01 brief line 18):
 #        `NOT row 02's files (`a.test.mjs`, ...)`, a NOT object's colon list
 #        and a NOT name run -> C4 rc 0; controls: the same line without NOT,
-#        `not only lint (...)` and a name in the next sentence -> named, rc 1
+#        `not only lint (...)`, a name in the next sentence and a negated
+#        verb (R7 g-519 W1/W2: `Do not skip the tests (...)`, `Never merge
+#        without (...)`, `Except when ... (...)`, `Do not edit a.sh: ...`)
+#        -> named, rc 1; `Do not touch row 02's files (...)` -> rc 0
 #   REVIEW_GO_FUNC points the test at another copy of the action: the red
 #   controls run it against a mutant (see the commit that added this file).
 #------------------------------------------------------------------------------
@@ -1582,8 +1585,8 @@ r37() {
   else
     out="$(env SPOOL_ROOT="$S" bash -c 'source "$1" || exit 97; _spl_review_go_c4_missing "$2" "$3"' _ "$FUNC" "$bf" "$L37" 2>&1)" || got=$?
   fi
-  [[ $got == "$3" && $out == *"${5:-}"* ]] && pass "37. $2 ($1) -> rc $3" ||
-    fail "37. $2 ($1) rc=$got (want $3) out=$(head -c 300 <<<"$out")"
+  [[ $got == "$3" && $out == *"${5:-}"* ]] && pass "${R37_CASE:-37}. $2 ($1) -> rc $3" ||
+    fail "${R37_CASE:-37}. $2 ($1) rc=$got (want $3) out=$(head -c 300 <<<"$out")"
 }
 L37='review: a-537@sat agy PASS 0123456789abcdef0123456789abcdef01234567 ran: bash own.tst.sh | read: ok | log: a-537@sat:/tmp/x'
 reset
@@ -1626,12 +1629,19 @@ else fail "38. rc=$rc sent=$(cat "$T/s/sent.log") out=$(tail -4 "$T/out")"; fi
 # tests only inside `NOT row 02's files (...)`; C4 read them as brief tests.
 L39='- Files: `spool-client.mjs`, `own.tst.sh`. NOT row 02'"'"'s files (`error-journal-format.mjs`, `error-journal.mjs`, `error-journal.test.mjs`, `display-version.test.mjs`, `error-journal-view-lazy.test.mjs`).'
 B39=$'# Lane brief: p21-01-wui-x\n## Do\n1. Run `bash own.tst.sh`.\n'
+R37_CASE=39
 r37 c4 red_not_object_paren_list 0 "$B39$L39"
+r37 c4 red_not_touch_object_paren_list 0 "$B39"$'- Do not touch row 02\'s files (`x.test.mjs`).'
 r37 c4 red_not_object_colon_list 0 "$B39"$'- NOT row 02 files: `a.mjs`, `x.test.mjs` and `y.test.mjs`.'
 r37 c4 red_not_name_run 0 "$B39"$'- Edit a.sh, NOT `a.mjs`, `x.test.mjs`.'
 r37 c4 ctrl_same_line_without_not 1 "$B39${L39/NOT /}" "error-journal.test.mjs, display-version.test.mjs, error-journal-view-lazy.test.mjs"
 r37 c4 ctrl_not_only_paren 1 "$B39"$'- Run not only lint (`x.test.mjs`).' "x.test.mjs"
 r37 c4 ctrl_not_then_next_sentence 1 "$B39"$'- Edit a.sh, NOT `a.sh`. Run (`x.test.mjs`).' "x.test.mjs"
+r37 c4 ctrl_w1_not_skip_paren 1 "$B39"$'- Do not skip the tests (`x.test.mjs`).' "x.test.mjs"
+r37 c4 ctrl_w1_never_merge_without_paren 1 "$B39"$'- Never merge without (`y.tst.sh`).' "y.tst.sh"
+r37 c4 ctrl_w1_except_when_paren 1 "$B39"$'- Except when the suite fails (`x.test.mjs`).' "x.test.mjs"
+r37 c4 ctrl_w2_not_edit_colon 1 "$B39"$'- Do not edit a.sh: `x.test.mjs` is the one.' "x.test.mjs"
+unset R37_CASE
 
 echo "spl-review-go: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

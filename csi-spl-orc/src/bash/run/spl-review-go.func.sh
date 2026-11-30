@@ -966,13 +966,16 @@ own = next((m.groups() for l in lines[:12] for m in [re.search(r"\b([br]\d{2})-(
 NARR = re.compile(r"(?i)^(why|what happened|symptoms?|evidence|background|history|trace|observed|measured|at (?:queue|brief) time|lane-map clearance)\b")
 NEVER = re.compile(r"(?i)^(?:(?:never|don['’]t|do not|out of scope|files\s+(?:you\s+)?(?:must\s+)?not\s+(?:to\s+)?touch|must not touch|owned elsewhere)\b|not\s+your(?:s|\s+files)\s*(?:\(|$))")
 # a NOT / never / except / excluding / stay off word drops the name run right
-# after it, or its object (up to 4 words, not `only` / `just`) with the
-# parenthesised or colon list that follows: `NOT row 02's files (`a.test.mjs`,
-# ...)` names no test (SPL-6838)
+# after it, or a files / scope object (an optional touch / edit / modify /
+# change, up to 3 of the / its / row / 02 / <x>'s words, then files / tests /
+# paths / scripts) with the parenthesised or colon list that follows: `NOT
+# row 02's files (`a.test.mjs`, ...)` names no test (SPL-6838); a negated verb
+# (`Do not skip the tests (...)`, `Never merge without (...)`) still does
 NAME = r"`?[A-Za-z0-9._/-]+\.[A-Za-z0-9.]*[A-Za-z0-9]`?"
 RUN = NAME + r"(?:\s*,?\s*(?:(?:and|or)\s+)?" + NAME + r")*"
 NEG = r"(?i)\b(?:not|never|except|excluding|stay off)\s+"
-NOT_OBJ = re.compile(NEG + r"(?!(?:only|just|merely)\b)(?:[^\s(),;:`]*[^\s(),;:.`]\s+){0,4}?(?:\([^)]*\)|[^\s(),;:`]*[^\s(),;:.`]:\s*" + RUN + ")")
+SCOPE = r"(?:(?:touch|edit|modify|change)\s+)?(?:(?:the|its|their|this|that|row|lane|sibling|other|another|\d+|[\w-]+['\u2019]s)\s+){0,3}(?:files?|tests?|paths?|scripts?)"
+NOT_OBJ = re.compile(NEG + SCOPE + r"(?:\s*\([^)]*\)|:\s*" + RUN + ")")
 NOT_LIST = re.compile(NEG + RUN)
 FENCE = re.compile(r"\s*(?:" + "`" * 3 + r"|~~~)")
 out, skip, fence = [], 0, False

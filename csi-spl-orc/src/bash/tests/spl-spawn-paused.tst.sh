@@ -15,7 +15,8 @@
 #      the pause, and the live row behind it is placed in the same tick; one
 #      pause read per topic per tick; the queue view prints its WAIT line,
 #      and a row the placer has not judged yet gets one from the view's read;
-#      a hub that does not answer ends the tick's reads at the first failure
+#      a hub that does not answer ends the tick's reads at the first failure;
+#      a topic read as paused before that failure stays held
 #      RED CONTROL: spl_spawn_place_paused_hold dropped -> the paused row is
 #      launched and the first check of case 2 fails
 #   3. resume: the next tick places the held rows in their queue order, one
@@ -151,11 +152,13 @@ chmod +x "$T/bin/launch"
 printf '#!/usr/bin/env bash\necho "{\\"lanes\\":[]}"\n' >"$T/bin/archived-live"; chmod +x "$T/bin/archived-live"
 # the pause read (spec 179 row B2, `spool lane --paused --topic <t>`): paused
 # for a topic one of PAUSED's prefixes starts (or that starts one of them),
-# PAUSED_FAIL=1 = an older binary's flag error; every read is logged
+# PAUSED_FAIL=1 = an older binary's flag error, PAUSED_FAIL_ON=<prefix> = a
+# hub that does not answer for that topic; every read is logged
 cat >"$T/bin/paused" <<'STUB'
 #!/usr/bin/env bash
 echo "$1" >>"$PAUSED_LOG"
 [ "${PAUSED_FAIL:-0}" = 1 ] && { echo "flag provided but not defined: -paused"; exit 2; }
+case "$1" in "${PAUSED_FAIL_ON:-@none}"*) echo "hub: 503"; exit 1 ;; esac
 for p in ${PAUSED:-}; do
   case "$1" in "$p"*) ;; *) case "$p" in "$1"*) ;; *) continue ;; esac ;; esac
   echo "{\"fleet\":\"main\",\"lanes\":[],\"topic\":\"$1\",\"topic_paused_at\":\"2026-11-30T08:00:00Z\",\"topic_paused_by\":\"HUM-10\",\"topic_pause_reason\":\"no need to stand by\"}"
@@ -288,6 +291,14 @@ out="$(tick PAUSED_FAIL=1 LAUNCH_ID=c-809 2>&1)"
 [[ "$(paste -sd' ' "$T/paused.log")" == "aaaaaaaa aaaaaaaa" && "$(grep -c 'could not be read: placed as before, no other topic read this pass' <<<"$out")" == 2 ]] &&
   pass "2 a hub that does not answer: the hold pass stops at its first failed read (topic eeeeeeee of the row behind is never read), the take re-reads only the head, every topic counts as live" ||
   fail "2 failed reads: $(cat "$T/paused.log") | $out"
+: >"$T/paused.log"
+# a topic read as paused before the pass's first failed read stays paused
+# (the failure ends only the reads of topics not yet read)
+out="$(on 'spl_spawn_paused_reset; for t in aaaaaaaa bbbbbbbb aaaaaaaa cccccccc; do spl_spawn_paused_why placed "$t" && echo "HELD $t" || echo "LIVE $t"; done' PAUSED=aaaaaaaa PAUSED_FAIL_ON=bbbbbbbb 2>&1)"
+[[ "$(grep -E '^(HELD|LIVE) ' <<<"$out" | paste -sd' ')" == "HELD aaaaaaaa LIVE bbbbbbbb HELD aaaaaaaa LIVE cccccccc" &&
+   "$(grep -c '^WARN ' <<<"$out")" == 1 && "$(paste -sd' ' "$T/paused.log")" == "aaaaaaaa bbbbbbbb" ]] &&
+  pass "2 a failed read mid-pass: the topic already read as paused stays HELD, the unread one counts as live unread, one WARN" ||
+  fail "2 mixed paused/failed: $out | $(cat "$T/paused.log")"
 jq '(.[] | select(.ask_id == "'"$P1"'" or .ask_id == "'"$P5"'")) |= (.state = "queued" | del(.acked_by))' "$T/hub/main.json" >"$T/hub/main.json.new" && mv "$T/hub/main.json.new" "$T/hub/main.json"
 HUB_DIR="$T/hub" "$T/bin/hub" ask decline --fleet main --id "$E1" --by c-001@box-desk --reason test >/dev/null
 
@@ -323,6 +334,17 @@ out="$(on 'spl_spawn_group_paused "$ST"' ST="$ST" PAUSED=aaaaaaaa 2>&1)"
 ST2="$(jq -c '.topic = "spawn-queue" | .rows[0].place = "claude:viabrief"' <<<"$ST")"
 out="$(on 'spl_spawn_group_paused "$ST"' ST="$ST2" PAUSED=aaaaaaaa 2>&1)"
 [[ "$(tail -1 <<<"$out")" == '["g1"]' ]] && pass "5 a row whose brief's discussion is paused is held, the row behind it is fed" || fail "5 row brief: $out"
+brief viabold "**Topic:** $PA"; brief viatask "Task: dispatch-aaaaaaaa"
+for b in viabold viatask; do
+  ST3="$(jq -c --arg b "claude:$b" '.topic = "spawn-queue" | .rows[0].place = $b' <<<"$ST")"
+  out="$(on 'spl_spawn_group_paused "$ST"' ST="$ST3" PAUSED=aaaaaaaa 2>&1)"
+  [[ "$(tail -1 <<<"$out")" == '["g1"]' ]] && pass "5 a brief's $b line (bold **Topic:** / Task: dispatch-<t8>) is read: held" || fail "5 $b: $out"
+done
+: >"$T/paused.log"
+out="$(on 'spl_spawn_paused_reset; spl_spawn_group_paused "$ST" >/dev/null; spl_spawn_group_paused "$ST" >/dev/null; echo "$SPL_SPAWN_GROUP_HELD"' ST="$ST" PAUSED=aaaaaaaa 2>&1)"
+[[ "$(tail -1 <<<"$out")" == '["g1","g2"]' && "$(grep -c '^aaaaaaaa$' "$T/paused.log")" == 1 ]] &&
+  pass "5 two groups of one paused topic in one tick: one pause read, the held ids kept in SPL_SPAWN_GROUP_HELD" ||
+  fail "5 memo across groups: $out | $(cat "$T/paused.log")"
 out="$(on 'spl_spawn_group_paused "$ST"' ST="$ST" PAUSED= 2>&1)"
 [[ "$(tail -1 <<<"$out")" == '[]' ]] && pass "5 CONTROL: resumed, every waiting row is fed" || fail "5 control: $out"
 

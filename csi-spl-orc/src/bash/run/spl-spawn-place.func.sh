@@ -1061,7 +1061,8 @@ spl_spawn_topic_archived() {  # TOPIC
 
 # Spec 179 (row B4): the topics ROW works for, one per line, for the pause
 # read (5.2 rows 4-5): spl_spawn_place_row_topic, then the Ask-Topic:,
-# Discussion: and Topic: lines of its placement's brief (a full or an 8-hex
+# Discussion:, Topic: and Task: lines of its placement's brief, bare or bold
+# (**Topic:**), as spl_archived_seat_binding reads them (a full or an 8-hex
 # id, or dispatch-<topic8>). An 8-hex id that a listed full id starts with is
 # left out: one read per topic.
 spl_spawn_place_row_topics() {  # ROW
@@ -1072,7 +1073,7 @@ spl_spawn_place_row_topics() {  # ROW
   [[ -z "$place" ]] || brief="$(spl_spawn_place_brief "${place#*:}")"
   if [[ -n "$brief" ]]; then
     while IFS= read -r t; do ts+=("$t"); done < <(sed -nE \
-      's/^(Ask-Topic|Discussion|Topic):[[:space:]]*(dispatch-)?([0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9a-f]{8})([[:space:]].*)?$/\3/p' "$brief")
+      's/^[*]{0,2}(Ask-Topic|Discussion|Topic|Task)([*]{0,2}:|:[*]{0,2})[[:space:]]*`?(dispatch-)?([0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9a-f]{8})`?([[:space:]].*)?\r?$/\4/p' "$brief")
   fi
   (( ${#ts[@]} > 0 )) || return 0
   printf '%s\n' "${ts[@]}" | awk '{ n++; t[n] = $0 } END {
@@ -1112,8 +1113,9 @@ spl_spawn_topic_paused() {  # TOPIC
 # (each pass clears it first with spl_spawn_paused_reset). A read that fails
 # or is too old is one WARN line on stderr ("<WHAT> as before") and counts as
 # live, as for the archive read: a doubt never stops a lane. It also ends the
-# pass's reads (every other topic counts as live, no WARN), so a hub that
-# does not answer costs one timeout per pass, not one per topic.
+# pass's reads (every topic not yet read counts as live, no WARN; one read
+# before it keeps its answer), so a hub that does not answer costs one
+# timeout per pass, not one per topic.
 # No top-level statement: this file stays lazy for the ./run loader
 # (run-eager-files.tst.sh), so the globals are declared here.
 spl_spawn_paused_reset() { declare -gA SPL_SPAWN_PAUSED_MEMO=(); SPL_SPAWN_PAUSED_ON=1; }
@@ -1123,8 +1125,9 @@ spl_spawn_paused_why() {  # WHAT TOPIC...
   [[ -n "${SPL_SPAWN_PAUSED_ON:-}" ]] || spl_spawn_paused_reset
   SPL_SPAWN_PAUSED_WHY=""
   for t in "$@"; do
-    [[ -n "$t" && -z "${SPL_SPAWN_PAUSED_MEMO[@down]+x}" ]] || continue
+    [[ -n "$t" ]] || continue
     if [[ -z "${SPL_SPAWN_PAUSED_MEMO[$t]+x}" ]]; then
+      [[ -z "${SPL_SPAWN_PAUSED_MEMO[@down]+x}" ]] || continue
       rc=0; got="$(spl_spawn_topic_paused "$t")" || rc=$?
       SPL_SPAWN_PAUSED_MEMO[$t]="$rc"$'\t'"$got"
       case "$rc" in

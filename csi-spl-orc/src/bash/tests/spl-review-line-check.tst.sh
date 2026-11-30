@@ -91,6 +91,23 @@
 #      reviewer's own (another agent's -> FATAL); a rename of code into
 #      csi-spl-doc/ or to *.md (c-492 R7 W1: git diff lists only the new
 #      path) -> MISSING
+#  18. one sha, one e2e selection on every box (SPL-6852: b398c9e3a selected 11
+#      files on one box, 5 on another whose origin/master predated the fork
+#      point). A review sha on a branch off master c1; box B's origin/master is
+#      c0 (stale, before c1, which restyles OtherPane), box C's is fresh. Red
+#      control (the old merge-base(origin/master, sha)): B selects
+#      other.test.mjs too. Now both select foo-pane.test.mjs alone, B's stale
+#      ref measured from origin's tip; origin unreadable -> a NOTE, this box's
+#      ref
+#  19. a `run-all-tests.sh` suite in ran: is a checked test name. Red control
+#      (old names): the log ran it -> MISSING ran: names no test, exit 3; now
+#      OK 1 of 1; the log lacks it -> MISSING run-all-tests.sh, exit 3
+#  20. a ran: action (`./run -a do_x`) or script (`*.py`, a non-test `*.sh`)
+#      is checked like a test, plain git/gh reads are not (SPL-6852, g-571's
+#      docs-only line printed OK 0 of 0 for ~20 commands). Red control (old
+#      names): the docs-only line whose log lacks the action and the script ->
+#      OK 0 of 0, exit 0; now MISSING each, exit 3; the log ran them -> OK 2 of
+#      2; an action alone on a code commit still names no test -> exit 3
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -566,6 +583,66 @@ for mv in "csi-spl-doc/c.sh" "c.md"; do
   [[ "$V17" != "$B17" && $rc -eq 3 && "$out" == *"names no test"* && "$out" != *DOCS-ONLY* ]] \
     && pass "17. RED CONTROL (c-492 W1): git mv c.sh $mv on a review branch -> MISSING, exit 3" || fail "17. rename to $mv (rc $rc: $out)"
 done
+
+# 18. one sha, one e2e selection on every box (SPL-6852) ------------------------
+O18="$T/origin18"; mkdir -p "$O18/csi-spl-wui/src/components" "$O18/csi-spl-wui/tests/e2e"
+g18() { local d="$1"; shift; git -C "$d" -c user.name=t -c user.email=t@example.com "$@" >/dev/null 2>&1; }
+g18 "$O18" init -q -b master
+printf '<template><div data-testid="foo-pane-root" class="a"/></template>\n' >"$O18/csi-spl-wui/src/components/FooPane.vue"
+printf '<template><div data-testid="other-root" class="a"/></template>\n' >"$O18/csi-spl-wui/src/components/OtherPane.vue"
+printf "await page.waitForSelector('[data-testid=\"foo-pane-root\"]')\n" >"$O18/csi-spl-wui/tests/e2e/foo-pane.test.mjs"
+printf "await page.waitForSelector('[data-testid=\"other-root\"]')\n" >"$O18/csi-spl-wui/tests/e2e/other.test.mjs"
+g18 "$O18" add -A; g18 "$O18" commit -qm c0
+B18="$T/box18b"; git clone -q "$O18" "$B18" 2>/dev/null
+sed -i 's/class="a"/class="b"/' "$O18/csi-spl-wui/src/components/OtherPane.vue"; g18 "$O18" commit -qam c1
+g18 "$O18" checkout -q -b rev; sed -i 's/class="a"/class="b"/' "$O18/csi-spl-wui/src/components/FooPane.vue"; g18 "$O18" commit -qam rev
+S18="$(git -C "$O18" rev-parse HEAD)"
+g18 "$O18" checkout -q master; echo n >"$O18/n.md"; g18 "$O18" add n.md; g18 "$O18" commit -qm c2
+g18 "$B18" fetch -q origin rev:refs/heads/rev
+C18="$T/box18c"; git clone -q "$O18" "$C18" 2>/dev/null; g18 "$C18" fetch -q origin rev:refs/heads/rev
+J18="$T/j18.jsonl"
+printf '%s\n' '{"input":{"command":"node src/node/test/run-e2e-tests.mjs tests/e2e/foo-pane.test.mjs tests/e2e/other.test.mjs"}}' >"$J18"
+L18="review: m-159@box-a mistral PASS $S18 ran: node run-e2e-tests.mjs tests/e2e/foo-pane.test.mjs tests/e2e/other.test.mjs | read: 9 PASS | log: m-159@box-a:$J18"
+[[ "$(git -C "$B18" rev-parse origin/master)" == "$(git -C "$O18" rev-parse master~2)" ]] \
+  && pass "18. fixture: box B's origin/master is c0, before the branch's fork point" || fail "18. fixture stale ref"
+outb="$(chk REVIEW_LINE_REPO="$B18" REVIEW_LINE="$L18")"; rcb=$?
+outc="$(chk REVIEW_LINE_REPO="$C18" REVIEW_LINE="$L18")"; rcc=$?
+selb="$(grep '^E2E ' <<<"$outb")" selc="$(grep '^E2E ' <<<"$outc")"
+[[ $rcb -eq 0 && $rcc -eq 0 && -n "$selb" && "$selb" == "$selc" && "$selb" == *"selects: foo-pane.test.mjs" ]] \
+  && pass "18. RED CONTROL: a stale and a fresh origin/master give one selection, foo-pane.test.mjs alone (was: B adds other.test.mjs)" \
+  || fail "18. one selection (B rc $rcb: $selb | C rc $rcc: $selc)"
+outs="$(chk REVIEW_LINE_REPO="$B18" REVIEW_LINE_SYNTAX=1 REVIEW_LINE="${L18//box-a/box-b}")"
+[[ "$(grep '^E2E ' <<<"$outs")" == "$selc" ]] && pass "18. the syntax path from box-b selects the same" || fail "18. syntax selection ($outs)"
+B18N="$T/box18n"; git clone -q "$O18" "$B18N" 2>/dev/null; g18 "$B18N" fetch -q origin rev:refs/heads/rev
+g18 "$B18N" update-ref refs/remotes/origin/master "$(git -C "$O18" rev-parse master~2)"; g18 "$B18N" remote set-url origin "$T/no-such-origin18"
+out="$(chk REVIEW_LINE_REPO="$B18N" REVIEW_LINE="$L18")"
+[[ "$out" == *"NOTE origin's master is not readable"* && "$out" == *"other.test.mjs"* ]] \
+  && pass "18. origin unreadable -> a NOTE, measured from this box's ref" || fail "18. unreadable origin ($out)"
+
+# 19. a run-all-tests.sh suite is a checked test name -------------------------
+J19="$T/j19.jsonl"
+printf '%s\n' '{"input":{"command":"bash csi-spl-iac/src/bash/tests/run-all-tests.sh"}}' >"$J19"
+out="$(chk REVIEW_LINE="$(cline "bash csi-spl-iac/src/bash/tests/run-all-tests.sh" "$J19")")"; rc=$?
+[[ $rc -eq 0 && "$out" == *"OK 1 of 1"*"run-all-tests.sh"* ]] \
+  && pass "19. RED CONTROL: ran: names run-all-tests.sh, the log ran it -> OK 1 of 1 (was names no test, exit 3)" || fail "19. run-all-tests run (rc $rc: $out)"
+printf '%s\n' '{"input":{"command":"git log -1"}}' >"$J19"
+out="$(chk REVIEW_LINE="$(cline "bash csi-spl-iac/src/bash/tests/run-all-tests.sh" "$J19")")"; rc=$?
+[[ $rc -eq 3 && "$out" == *"MISSING run-all-tests.sh"* ]] \
+  && pass "19. the log lacks run-all-tests.sh -> MISSING run-all-tests.sh, exit 3" || fail "19. run-all-tests absent (rc $rc: $out)"
+
+# 20. actions and scripts in ran: are checked (SPL-6852) ----------------------
+J20="$T/j20.jsonl" R20="git log -3; gh run view 9; cd csi-spl-iac && ./run -a do_check_pre_push; python3 tools/perf-budget.py --check"
+printf '%s\n' '{"input":{"command":"git log -3"}}' '{"input":{"command":"gh run view 9"}}' >"$J20"
+out="$(chk REVIEW_LINE="$(line "$R20" "$J20")")"; rc=$?
+[[ $rc -eq 3 && "$out" == *"DOCS-ONLY"* && "$out" == *"MISSING do_check_pre_push"* && "$out" == *"MISSING perf-budget.py"* && "$out" == *"FAIL 0 of 2"* ]] \
+  && pass "20. RED CONTROL: a docs-only line whose log lacks the action and the script -> MISSING each, exit 3 (was OK 0 of 0, exit 0)" || fail "20. absent (rc $rc: $out)"
+printf '%s\n' '{"input":{"command":"cd csi-spl-iac && ./run -a do_check_pre_push"}}' '{"input":{"command":"python3 tools/perf-budget.py --check"}}' >>"$J20"
+out="$(chk REVIEW_LINE="$(line "$R20" "$J20")")"; rc=$?
+[[ $rc -eq 0 && "$out" == *"OK 2 of 2"*"do_check_pre_push, perf-budget.py"* ]] \
+  && pass "20. the log ran both -> OK 2 of 2; git and gh reads are not counted" || fail "20. present (rc $rc: $out)"
+out="$(chk REVIEW_LINE="$(cline "cd csi-spl-iac && ./run -a do_check_pre_push" "$J20")")"; rc=$?
+[[ $rc -eq 3 && "$out" == *"names no test"* ]] \
+  && pass "20. control: an action alone on a code commit still names no test -> exit 3" || fail "20. action no test (rc $rc: $out)"
 
 echo "spl-review-line-check: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

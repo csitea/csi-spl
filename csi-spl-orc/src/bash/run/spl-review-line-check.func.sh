@@ -15,8 +15,12 @@
 # @description A FAIL line names its defects: no `W<n>` anywhere in REVIEW_LINE
 # @description is `SYNTAX FAIL`, exit 1 (spec 157 Rule 1, SPL-4251).
 # @description Every test the `ran:` part names (`*.tst.sh`, `test-*.sh` but
-# @description not a `*.inc.sh` helper, `*.test.mjs`, `*_test.go` by basename,
-# @description `go test <pkg>`, `pnpm run <script>`)
+# @description not a `*.inc.sh` helper, a `run-all-tests.sh` suite, `*.test.mjs`,
+# @description `*_test.go` by basename, `go test <pkg>`, `pnpm run <script>`),
+# @description and every action (`./run -a do_<x>`, `--actions do_<x>`) and
+# @description other `*.py` / `*.sh` script it names (SPL-6852; checked, but no
+# @description test: a ran: of actions alone still names no test; plain git, gh,
+# @description ls reads stay unchecked),
 # @description needs a `"command"` value in the `log:` file that names it: a
 # @description claude `.jsonl`, a vibe journal file or session dir or a grok
 # @description `chat_history.jsonl` or an agy `transcript.jsonl` /
@@ -54,7 +58,7 @@
 # @description A ran: that names no test (`ran: none` included) is
 # @description `MISSING ran: names no test`, exit 3, unless the line's sha
 # @description is a docs-only commit in REVIEW_LINE_REPO (bug round 22 row 01,
-# @description rulebook 2.7.4): its change set, merge-base(origin/master,
+# @description rulebook 2.7.4): its change set, merge-base(<master>,
 # @description sha)..sha, or the commit's own once it is on master, touches
 # @description only `*.md` and `csi-spl-doc/` paths, both sides of a rename
 # @description -> `DOCS-ONLY <sha>`, and the log is still read (its owner
@@ -80,12 +84,20 @@
 # @description sha is a commit in REVIEW_LINE_REPO touching csi-spl-wui/, the
 # @description e2e files the pre-push map selects for it (csi-spl-iac's
 # @description check-pre-push-e2e.func.sh, its cap, on the commit's own tree;
-# @description the change is merge-base(origin/master, sha)..sha, or sha^..sha
-# @description once it is on master) are printed as `E2E <sha> selects: ...`,
+# @description the change is merge-base(<master>, sha)..sha, or sha^..sha once
+# @description it is on master) are printed as `E2E <sha> selects: ...`,
 # @description and each one ran: does not name is `MISSING e2e <file>`, exit 3
 # @description (`SYNTAX FAIL` with REVIEW_LINE_SYNTAX=1 for a log elsewhere). A
 # @description sha that is no commit in the repo is void (rulebook 2.7.4):
 # @description FATAL, exit 1 (`SYNTAX FAIL` on the syntax path).
+# @description <master> is origin's master as `git ls-remote origin` reads it
+# @description now (fetched when its commit is not here), never this box's
+# @description origin/master alone, so one sha has one change set and one e2e
+# @description selection on every box (SPL-6852: a stale ref older than the
+# @description fork point of b398c9e3a selected 5 files where a fresh one
+# @description selected 11). No origin remote: origin/master. Origin not
+# @description readable or not fetchable: this box's origin/master, with a
+# @description `NOTE ... may be stale` line.
 # @param REVIEW_LINE (required) - the review line, as in the landing commit
 # @param REVIEW_LINE_SYNTAX (optional) - 1: a log on another box gets the syntax check here
 # @param REVIEW_LINE_BOX (optional) - this box; default SPOOL_BOX_TAG, else box.env, else hostname -s
@@ -102,6 +114,7 @@ do_spl_review_line_check() {
     { echo "FATAL the line has no '| log: <id>[@<box>]:<path>'"; return 1; }
   rid="${BASH_REMATCH[1]}" box="${BASH_REMATCH[3]}" path="${BASH_REMATCH[4]}"
   me="$(_spl_review_line_box)"
+  local _SPL_RLC_MASTER; _SPL_RLC_MASTER="$(_spl_review_line_master "$(_spl_review_line_repo)")"
   path="$(_spl_review_line_tilde "$path")"
   [[ -n "${BASH_REMATCH[2]}" ]] || box="$(_spl_review_line_id_box "$rid" "$me" "$path")"
   [[ "$box" == "$me" ]] || { _spl_review_line_remote "$line" "${box:-the box of $rid (no registry row or no log of it here)}" "$me"; return $?; }
@@ -112,7 +125,7 @@ do_spl_review_line_check() {
   ran="${ran%% | read: *}" ran="${ran%% | log: *}"
   names="$(_spl_review_line_names "$ran")"
   local e2e=0
-  if [[ -n "$names" ]]; then
+  if [[ -n "$(_spl_review_line_tests "$names")" ]]; then
     _spl_review_line_e2e "$line" "$names"
     case $? in 0) ;; 1) e2e=3 ;; *) return 1 ;; esac
   else
@@ -183,13 +196,36 @@ _spl_review_line_repo() {
 }
 
 # _spl_review_line_base <repo> <sha> - where the sha's change set starts:
-# merge-base(origin/master, sha) for a review branch, `<sha>^` once the sha
-# is on master (or there is no origin/master).
+# merge-base(<master>, sha) for a review branch, `<sha>^` once the sha is on
+# master (or there is no master ref). <master> is _spl_review_line_master's
+# tip, not this box's origin/master: a stale ref older than the branch's fork
+# point put upstream commits into the range (SPL-6852: b398c9e3a selected 11
+# e2e files on one box and 5 on another).
 _spl_review_line_base() {
-  local base
-  base="$(git -C "$1" merge-base origin/master "$2" 2>/dev/null)"
+  local base tip="${_SPL_RLC_MASTER:-}"
+  [[ -n "$tip" ]] || tip="$(_spl_review_line_master "$1")"
+  base="$(git -C "$1" merge-base "$tip" "$2" 2>/dev/null)"
   [[ -n "$base" && "$base" != "$(git -C "$1" rev-parse "$2^{commit}")" ]] || base="$2^"
   printf '%s' "$base"
+}
+
+# _spl_review_line_master <repo> - the master tip every box measures from:
+# origin's refs/heads/master as `git ls-remote` reads it now, when that commit
+# is here (else after one `git fetch origin master`); a repo with no origin
+# remote: its origin/master. Remote unreadable or the tip not fetchable: this
+# box's origin/master, with a NOTE on stderr (the range may then differ by box).
+_spl_review_line_master() {
+  local tip
+  git -C "$1" remote get-url origin >/dev/null 2>&1 || { printf 'origin/master'; return 0; }
+  tip="$(timeout 30 git -C "$1" ls-remote origin refs/heads/master 2>/dev/null | awk 'NR == 1 {print $1}')"
+  if [[ "$tip" =~ ^[0-9a-f]{40}$ ]] && ! git -C "$1" cat-file -e "$tip^{commit}" 2>/dev/null; then
+    timeout 120 git -C "$1" fetch --quiet origin master >/dev/null 2>&1 || true
+  fi
+  if [[ "$tip" =~ ^[0-9a-f]{40}$ ]] && git -C "$1" cat-file -e "$tip^{commit}" 2>/dev/null; then
+    printf '%s' "$tip"; return 0
+  fi
+  echo "NOTE origin's master is not readable or fetchable here: the change set is measured from this box's origin/master $(git -C "$1" rev-parse --short origin/master 2>/dev/null), which may be stale" >&2
+  printf 'origin/master'
 }
 
 # _spl_review_line_docs_only <line> - rc 0 with a `DOCS-ONLY <sha>` line when
@@ -310,7 +346,7 @@ _spl_review_line_syntax() {
   _spl_review_line_reviewer "$1" || return 1
   local names out
   names="$(_spl_review_line_names "${1#* ran: }")"
-  if [[ -z "$names" ]]; then
+  if [[ -z "$(_spl_review_line_tests "$names")" ]]; then
     _spl_review_line_docs_only "$1" && return 0
     echo "SYNTAX FAIL ran: names no test (*.tst.sh, test-*.sh, *.test.mjs, *_test.go, go test, pnpm run)"; return 1
   fi
@@ -379,15 +415,31 @@ _spl_review_line_vibe_session() {
   fi
 }
 
-# _spl_review_line_names <ran> - one `<kind> <name>` per test the ran: part
-# names, deduplicated: `file <basename>`, `go <pkg>`, `pnpm <script>`.
+# _spl_review_line_names <ran> - one `<kind> <name>` per name the ran: part
+# holds that the log must show as a command, deduplicated. Tests:
+# `file <basename>` (`*.tst.sh`, `*.test.mjs`, `*_test.go`, `test-*.sh`, a
+# `run-all-tests.sh` suite), `go <pkg>`, `pnpm <script>`. Commands checked
+# like a test but no test (SPL-6852: a docs-only line with an invented ran:
+# printed OK 0 of 0): `cmd <do_x>` per `./run -a do_x` / `--actions do_x`
+# action and `cmd <basename>` per other `*.py` / `*.sh` script. Plain reads
+# (git, gh, ls, grep ...) stay unchecked.
 _spl_review_line_names() {
   {
     grep -oE '[A-Za-z0-9._/-]+(\.tst\.sh|\.test\.mjs|_test\.go)' <<<"$1" | sed 's#.*/##; s/^/file /'
-    grep -oE '[A-Za-z0-9._/-]+\.sh' <<<"$1" | sed -nE '/\.inc\.sh$/!s#^(.*/)?(test-[^/]*)$#file \2#p'
+    grep -oE '[A-Za-z0-9._/-]+\.sh' <<<"$1" | sed -nE '/\.inc\.sh$/!s#^(.*/)?(test-[^/]*|run-all-tests\.sh)$#file \2#p'
     grep -oE 'go test( +-[^ ]+)* +[^ ;|&)'\''"]+' <<<"$1" | awk '{print "go " $NF}'
     grep -oE 'pnpm( +[^ ;|&]+)* +run +[A-Za-z0-9:_.-]+' <<<"$1" | awk '{print "pnpm " $NF}'
+    grep -oE '(^|[^A-Za-z0-9_-])(-a|--actions)[ =]+do_[A-Za-z0-9_]+(,do_[A-Za-z0-9_]+)*' <<<"$1" |
+      grep -oE 'do_[A-Za-z0-9_]+' | sed 's/^/cmd /'
+    grep -oE '[A-Za-z0-9._/-]+\.(py|sh)([^A-Za-z0-9_]|$)' <<<"$1" | sed -E 's/[^A-Za-z0-9_]$//; s#.*/##' |
+      grep -vE '(\.tst\.sh|\.inc\.sh)$|^(test-.*|run-all-tests)\.sh$' | sed 's/^/cmd /'
   } | awk '!seen[$0]++'
+}
+
+# _spl_review_line_tests <names> - the test names among them (every kind but
+# `cmd`): a ran: needs at least one, unless the sha is docs-only.
+_spl_review_line_tests() {
+  grep -v '^cmd ' <<<"$1"
 }
 
 # _spl_review_line_match <log path> [owner] [reviewer id] < names - exit 1
@@ -522,7 +574,7 @@ REVIEW_TEXT = r"\breview:\s+\S+\s+[a-z]+\s+(?:PASS|FAIL)\s[^\n]*?\bran:(?:[^\n]*
 runs = [re.sub(REVIEW_VAR, "\0", re.sub(REVIEW_TEXT, "\0", c)) for c in cmds]
 def found(kind, name):
     n = re.escape(name)
-    if kind == "file":
+    if kind in ("file", "cmd"):
         rx = r"(?<![\w.-])" + n + r"(?![\w.-])"
     elif kind == "go":
         rx = r"\bgo\s+test\b.*(?<!\S)" + n + r"(?!\S)"

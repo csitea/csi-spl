@@ -3437,6 +3437,9 @@
     "file_type": "{ext}-tiedosto",
     "file_download": "Lataa",
     "file_download_failed": "Lataus ei käynnistynyt. Yritä uudelleen.",
+    "print_video_type": "{ext}-video",
+    "print_audio_type": "{ext}-ääni",
+    "print_length": "Kesto: {len}",
     "folder_menu": {
       "label": "Kansion toiminnot",
       "new_doc": "Uusi asiakirja tähän",

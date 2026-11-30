@@ -3437,6 +3437,9 @@
     "file_type": "Súbor {ext}",
     "file_download": "Stiahnuť",
     "file_download_failed": "Sťahovanie sa nepodarilo spustiť. Skúste to znova.",
+    "print_video_type": "Video {ext}",
+    "print_audio_type": "Zvuk {ext}",
+    "print_length": "Dĺžka: {len}",
     "folder_menu": {
       "label": "Akcie priečinka",
       "new_doc": "Nový dokument sem",

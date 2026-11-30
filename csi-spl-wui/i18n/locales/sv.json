@@ -3437,6 +3437,9 @@
     "file_type": "{ext}-fil",
     "file_download": "Ladda ner",
     "file_download_failed": "Nedladdningen kunde inte starta. Försök igen.",
+    "print_video_type": "{ext}-video",
+    "print_audio_type": "{ext}-ljud",
+    "print_length": "Längd: {len}",
     "folder_menu": {
       "label": "Mappåtgärder",
       "new_doc": "Nytt dokument här",

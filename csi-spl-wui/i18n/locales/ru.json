@@ -3437,6 +3437,9 @@
     "file_type": "Файл {ext}",
     "file_download": "Скачать",
     "file_download_failed": "Не удалось начать загрузку. Попробуйте ещё раз.",
+    "print_video_type": "Видео {ext}",
+    "print_audio_type": "Аудио {ext}",
+    "print_length": "Длительность: {len}",
     "folder_menu": {
       "label": "Действия с папкой",
       "new_doc": "Новый документ здесь",

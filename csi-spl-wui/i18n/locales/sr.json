@@ -3437,6 +3437,9 @@
     "file_type": "Датотека {ext}",
     "file_download": "Преузми",
     "file_download_failed": "Преузимање није могло да почне. Покушајте поново.",
+    "print_video_type": "Видео {ext}",
+    "print_audio_type": "Аудио {ext}",
+    "print_length": "Трајање: {len}",
     "folder_menu": {
       "label": "Радње са фасциклом",
       "new_doc": "Нови документ овде",

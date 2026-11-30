@@ -3437,6 +3437,9 @@
     "file_type": "קובץ {ext}",
     "file_download": "הורדה",
     "file_download_failed": "לא ניתן היה להתחיל את ההורדה. נסו שוב.",
+    "print_video_type": "סרטון {ext}",
+    "print_audio_type": "קובץ שמע {ext}",
+    "print_length": "משך: {len}",
     "folder_menu": {
       "label": "פעולות תיקייה",
       "new_doc": "מסמך חדש כאן",

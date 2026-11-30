@@ -3437,6 +3437,9 @@
     "file_type": "Fișier {ext}",
     "file_download": "Descărcați",
     "file_download_failed": "Descărcarea nu a putut începe. Încercați din nou.",
+    "print_video_type": "Videoclip {ext}",
+    "print_audio_type": "Fișier audio {ext}",
+    "print_length": "Durată: {len}",
     "folder_menu": {
       "label": "Acțiuni pentru dosar",
       "new_doc": "Document nou aici",

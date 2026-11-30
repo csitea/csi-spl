@@ -3437,6 +3437,9 @@
     "file_type": "Αρχείο {ext}",
     "file_download": "Λήψη",
     "file_download_failed": "Δεν ήταν δυνατή η έναρξη της λήψης. Δοκιμάστε ξανά.",
+    "print_video_type": "Βίντεο {ext}",
+    "print_audio_type": "Ήχος {ext}",
+    "print_length": "Διάρκεια: {len}",
     "folder_menu": {
       "label": "Ενέργειες φακέλου",
       "new_doc": "Νέο έγγραφο εδώ",

@@ -5,7 +5,10 @@
      ws-doc-printing and the print stylesheet hides everything else; on
      screen this block is never shown. A paragraph's pictures and the section
      image print with their "Figure N:" captions (t1 46d9c236), their sources
-     resolved by the page before it prints. -->
+     resolved by the page before it prints. A file of the media route (spec
+     190 row W3, owner Q7 A): a picture prints inline from a signed URL issued
+     at print time, a video, an audio file or any other file prints as the
+     download card (caption, type, length), never a player (-doc-print-media). -->
 <template>
   <Teleport to="body">
     <article v-if="items.length" class="ws-doc-print" data-test="ws-doc-print">
@@ -31,13 +34,7 @@
           <span class="ws-doc-print__num">{{ it.outline }}</span> {{ it.title }}
         </p>
         <div v-if="it.body" class="ws-doc-print__body">
-          <template v-for="(r, i) in runsOf(it)" :key="i">
-            <span v-if="r.kind === 'text'">{{ r.text }}</span>
-            <figure v-else class="ws-doc-print__fig" data-test="ws-doc-print-pic">
-              <img v-if="srcs[r.path]" :src="srcs[r.path]" :alt="r.caption">
-              <figcaption>{{ t('ws_doctree.figure', { n: r.n }) }} {{ r.caption }}</figcaption>
-            </figure>
-          </template>
+          <DocPrintBody :runs="runsOf(it)" :srcs="srcs" :media="media" :labels="labels" />
         </div>
         <pre v-if="typeof it.attrs?.src === 'string' && it.attrs.src" class="ws-doc-print__src">{{ it.attrs.src }}</pre>
         <figure v-if="imgOf(it)" class="ws-doc-print__fig" data-test="ws-doc-print-img">
@@ -52,21 +49,28 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { DocItem } from './-doctree-api'
-import { figureNumbers, picRuns } from './-doc-pics'
+import { figureNumbers } from './-doc-pics'
+import { DocPrintBody, printRuns, type PrintLabels, type PrintMedia } from './-doc-print-media'
 
-/* doc: whose picture tokens count; srcs: an image's hub path -> the URL the <img> shows */
-const props = defineProps<{ title: string, items: DocItem[], doc: string, srcs: Record<string, string> }>()
+/* doc: whose picture tokens count; srcs: an image's hub path -> the URL the <img> shows;
+   media: a media file's name -> what the page found for it at print time (spec 190 W3) */
+const props = defineProps<{ title: string, items: DocItem[], doc: string, srcs: Record<string, string>, media: Record<string, PrintMedia> }>()
 const { t } = useI18n({ useScope: 'global' })
 const base = computed(() => Math.min(...props.items.map((it) => it.depth)))
 const figs = computed(() => figureNumbers(props.items, props.doc))
 const imgOf = (it: DocItem) => (typeof it.attrs?.img_http_path === 'string' ? it.attrs.img_http_path : '')
 const nameOf = (it: DocItem) => (typeof it.attrs?.img_name === 'string' ? it.attrs.img_name : '')
 
-/** the paragraph as text runs and its numbered pictures */
-function runsOf(it: DocItem) {
-  let n = figs.value.get(it.id)?.first ?? 1
-  return picRuns(it.body, props.doc).map((r) => (r.kind === 'pic' ? { ...r, n: n++ } : r))
-}
+/** the paragraph as text runs, its numbered pictures and its media files */
+const runsOf = (it: DocItem) => printRuns(it.body, props.doc, figs.value.get(it.id)?.first ?? 1)
+const labels = computed<PrintLabels>(() => ({
+  figure: (n) => t('ws_doctree.figure', { n }),
+  video: (ext) => t('ws_doctree.print_video_type', { ext }),
+  audio: (ext) => t('ws_doctree.print_audio_type', { ext }),
+  file: (ext) => t('ws_doctree.file_type', { ext }),
+  length: (len) => t('ws_doctree.print_length', { len }),
+  gone: t('ws_doctree.media_gone'),
+}))
 </script>
 
 <style>
@@ -86,6 +90,14 @@ function runsOf(it: DocItem) {
   .ws-doc-print__fig { margin: 6pt 0; break-inside: avoid; }
   .ws-doc-print__fig img { display: block; max-width: 100%; height: auto; }
   .ws-doc-print__fig figcaption { font-size: 9pt; font-weight: 700; margin-top: 2pt; }
+  .ws-doc-print__gone { margin: 0; font-style: italic; }
+  /* a video, audio file or other file: the download card's markup (DocFileCard, printed), no button */
+  .ws-doc-print .wsdoc__file { display: flex; align-items: center; gap: 8pt; max-width: 12cm; margin: 6pt 0; padding: 5pt 8pt; border: 1px solid currentColor; border-radius: 4pt; break-inside: avoid; white-space: normal; }
+  .ws-doc-print .wsdoc__file-ext { flex: none; min-width: 1.4cm; padding: 2pt 4pt; border: 1px solid currentColor; border-radius: 3pt; font: 700 8pt/1.2 sans-serif; text-align: center; }
+  .ws-doc-print .wsdoc__file-meta { display: flex; flex-direction: column; min-width: 0; }
+  .ws-doc-print .wsdoc__file-name { font-weight: 700; }
+  .ws-doc-print .wsdoc__file-type, .ws-doc-print .wsdoc__file-note { font-size: 9pt; }
+  .ws-doc-print .wsdoc__file-note { margin: 0; font-style: italic; }
   .ws-doc-print__src { margin: 0 0 6pt; padding: 6pt; border: 1px solid currentColor; font: 9pt/1.4 monospace; white-space: pre-wrap; }
 }
 </style>

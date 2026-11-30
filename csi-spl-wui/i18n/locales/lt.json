@@ -3437,6 +3437,9 @@
     "file_type": "{ext} failas",
     "file_download": "Atsisiųsti",
     "file_download_failed": "Nepavyko pradėti atsisiuntimo. Bandykite dar kartą.",
+    "print_video_type": "{ext} vaizdo įrašas",
+    "print_audio_type": "{ext} garso įrašas",
+    "print_length": "Trukmė: {len}",
     "folder_menu": {
       "label": "Aplanko veiksmai",
       "new_doc": "Naujas dokumentas čia",

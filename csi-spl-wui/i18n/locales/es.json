@@ -3437,6 +3437,9 @@
     "file_type": "Archivo {ext}",
     "file_download": "Descargar",
     "file_download_failed": "No se pudo iniciar la descarga. Inténtalo de nuevo.",
+    "print_video_type": "Vídeo {ext}",
+    "print_audio_type": "Audio {ext}",
+    "print_length": "Duración: {len}",
     "folder_menu": {
       "label": "Acciones de la carpeta",
       "new_doc": "Nuevo documento aquí",

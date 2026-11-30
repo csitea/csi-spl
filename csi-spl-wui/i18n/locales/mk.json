@@ -3437,6 +3437,9 @@
     "file_type": "Датотека {ext}",
     "file_download": "Преземи",
     "file_download_failed": "Преземањето не можеше да започне. Обидете се повторно.",
+    "print_video_type": "Видео {ext}",
+    "print_audio_type": "Аудио {ext}",
+    "print_length": "Времетраење: {len}",
     "folder_menu": {
       "label": "Дејства со папката",
       "new_doc": "Нов документ тука",

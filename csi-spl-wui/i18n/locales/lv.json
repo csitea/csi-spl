@@ -3437,6 +3437,9 @@
     "file_type": "{ext} fails",
     "file_download": "Lejupielādēt",
     "file_download_failed": "Lejupielādi nevarēja sākt. Mēģiniet vēlreiz.",
+    "print_video_type": "{ext} videoieraksts",
+    "print_audio_type": "{ext} audioieraksts",
+    "print_length": "Ilgums: {len}",
     "folder_menu": {
       "label": "Mapes darbības",
       "new_doc": "Jauns dokuments šeit",

@@ -15,6 +15,10 @@
    - The issue's 404 (the doc is no longer yours, the file is gone) shows
      "no longer available" and the card stays; any other refusal shows the
      failed line and the next click tries again.
+   - Printed (row W3, owner Q7 A: "video and audio print as a card (caption,
+     type, length)"): the same card with no button and no session, for a file,
+     a video or an audio file; a video's or an audio file's length is a line
+     of its own. Never a player in print.
    No import but vue, so the unit test renders it with Vue's server renderer.
    The `-` prefix keeps Nuxt from registering this file as a component. */
 import { defineComponent, h, ref, type PropType } from 'vue'
@@ -48,20 +52,26 @@ function startDownload(url: string, saveAs: string) {
 export const DocFileCard = defineComponent({
   name: 'DocFileCard',
   props: {
-    session: { type: Object as PropType<DocSession>, required: true },
+    /* none when printed: a printed card starts no download */
+    session: { type: Object as PropType<DocSession | null>, default: null },
     /* the stored name, <sha256>.<ext> */
     name: { type: String, required: true },
     ext: { type: String, required: true },
     caption: { type: String, default: '' },
     text: { type: Object as PropType<DocFileCardText>, required: true },
+    /* the print's card (row W3): no button; `length` a video's or audio file's length line, '' none */
+    printed: { type: Boolean, default: false },
+    length: { type: String, default: '' },
+    /* the print found the file gone (the issue's 404): the card says so */
+    gone: { type: Boolean, default: false },
   },
   setup(p) {
-    const state = ref<State>('idle')
+    const state = ref<State>(p.gone ? 'gone' : 'idle')
 
     async function download(e: Event) {
       /* a click on the card must not open the paragraph's text */
       e.stopPropagation()
-      if (state.value === 'loading') return
+      if (state.value === 'loading' || !p.session) return
       state.value = 'loading'
       try {
         const r = await p.session.client.mediaUrl(p.session.doc, p.name)
@@ -74,15 +84,16 @@ export const DocFileCard = defineComponent({
     const stop = (e: Event) => e.stopPropagation()
 
     return () => h('div', {
-      class: 'wsdoc__file', 'data-test': 'ws-doc-file', 'data-name': p.name, 'data-ext': p.ext, 'data-state': state.value,
+      class: 'wsdoc__file', 'data-test': p.printed ? 'ws-doc-print-card' : 'ws-doc-file', 'data-name': p.name, 'data-ext': p.ext, 'data-state': state.value,
       role: 'group', 'aria-label': `${p.caption || p.name} (${p.text.type})`, onClick: stop,
     }, [
       h('span', { class: 'wsdoc__file-ext', 'aria-hidden': 'true' }, p.ext.toUpperCase()),
       h('span', { class: 'wsdoc__file-meta' }, [
         h('span', { class: 'wsdoc__file-name', 'data-test': 'ws-doc-file-name' }, p.caption || p.name),
         h('span', { class: 'wsdoc__file-type', 'data-test': 'ws-doc-file-type' }, p.text.type),
+        p.length ? h('span', { class: 'wsdoc__file-type', 'data-test': 'ws-doc-file-length' }, p.length) : null,
       ]),
-      h('button', {
+      p.printed ? null : h('button', {
         type: 'button', class: 'wsdoc__file-get', 'data-test': 'ws-doc-file-download',
         disabled: state.value === 'loading', onClick: download,
       }, p.text.download),

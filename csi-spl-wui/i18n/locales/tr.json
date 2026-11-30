@@ -3437,6 +3437,9 @@
     "file_type": "{ext} dosyası",
     "file_download": "İndir",
     "file_download_failed": "İndirme başlatılamadı. Tekrar deneyin.",
+    "print_video_type": "{ext} videosu",
+    "print_audio_type": "{ext} sesi",
+    "print_length": "Süre: {len}",
     "folder_menu": {
       "label": "Klasör işlemleri",
       "new_doc": "Buraya yeni belge",

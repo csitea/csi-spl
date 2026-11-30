@@ -57,8 +57,8 @@ function mediaRun(m: RegExpMatchArray): ParaRun {
   return shown ? { kind: 'media', caption: caption.trim(), path, name, shown } : { kind: 'file', caption: caption.trim(), path, name, ext }
 }
 
-/** a text run split around this doc's media files (rows W2, W4): the breaks around a player or a card are not text */
-function mediaRuns(text: string, doc: string): ParaRun[] {
+/** a text run split around this doc's media files (rows W2, W4; print, row W3): the breaks around a player or a card are not text */
+export function mediaRuns(text: string, doc: string): ParaRun[] {
   const out: ParaRun[] = []
   let at = 0
   for (const m of text.matchAll(MEDIA)) {

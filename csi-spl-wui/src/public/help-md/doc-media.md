@@ -77,17 +77,21 @@ the file at once:
 
 ## Print and Markdown export
 
-- **Print document** prints the doc's pictures inline, each with its
-  "Figure N:" caption.
-- Planned, not built yet (spec 190 row W3): a video or audio file prints as
-  a card with its caption, type and length. Until then its line prints as
-  text.
+- **Print document** (and **Print** of one section) prints the doc's
+  pictures inline, each with its caption ("Figure N:" for a picture of the
+  editor's Insert picture or Add image). A picture read by a 5-minute link
+  gets a fresh link just before the page prints, so a saved PDF holds the
+  picture itself, never a link.
+- A video or audio file prints as a card: its caption, its type (for
+  example "MP4 video") and its length, read from the file at print time.
+  Any other file prints as the same card with its caption and type. No
+  player is printed; a file that is no longer available prints "This file
+  is no longer available."
 - **Export to Markdown** keeps each file's line as written, so the export
   holds the hub path, never a 5-minute link.
 
 ## Not built yet
 
-- A download card for a file that is not a picture, video or audio file
-  (spec 190 row W4). Until then such a file's line shows as text in the doc.
+- A file card shows no size: no answer of the hub carries it yet.
 
 The design and its build state: `csi-spl-doc/specs/190-qto-doc-media/spec.md`.

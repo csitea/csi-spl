@@ -4,8 +4,8 @@ Status: **v1.0** (2026-11-21): the owner's answers are in (section
 1.1) and the cross-vendor review passed (section 8). Lane `c-700` (`claude`, backup for
 `specs_and_docs`: no agy cli on this box). Build state (section 6.1): T1, T2, D1,
 H1, H2, H3, B1, W1 and W2 built on `origin/master` `871194f1a`
-(2026-11-30); X1 built by the commit that carries this line; W3, W4, E1
-and X2 not built. The user help page:
+(2026-11-30); X1, E1 and W4 built since (section 6.1); W3 built by the
+commit that carries this line (lane c-855); X2 not built. The user help page:
 [doc-media.md](../../doc/help/doc-media.md).
 Epic: **SPL-2403**. Issue: **SPL-6152** (priority 5, the owner's `prio:05`).
 Class: `feature`. Kind: `specs_and_docs`.
@@ -456,7 +456,8 @@ origin/master`, 2026-11-30, lane c-529).
 | H3 | **built** (lane c-745) | `7417a27a5` (`sweepOwnMedia`); section 9 |
 | W1 | **built** (lane c-217) | `1826abf81`, review follow-ups `de555b12f`, `89a44eaba`, `4d548a6af`; section 9 |
 | W2 | **built** (lane c-370) | `47de8ce74`, e2e fixture `5d092dc79`; the cnf host it reads, `env.hub.media.signed_url_host`, landed in `2fd88c1d3`; section 9 |
-| W3, W4, E1, X2 | not built | no landed commit builds them and section 9 has no line for them; commits that name them are spec text (`5d9bcef49` names W3) or say they are still to come (`47de8ce74`, `8ede142d9` name W4) |
+| W3 | **built** (lane c-855) | the landing sha is the commit that carries this line (`feat(wui, SPL-6152): ... (spec 190 row W3)`); section 9 |
+| W4, E1, X2 | W4 and E1 built, X2 not built | W4 `c325b7a6e`, E1 `ac597a112` (section 9 holds their lines); X2 has no landed commit |
 | X1 | **built** (lane c-529) | `csi-spl-doc/doc/help/doc-media.md`; the landing sha is the commit that carries this line; section 9 |
 | T1 | **built and applied, dev and prd** (SPL-6152, lane c-747; applied 2026-11-25 under SPL-5877, owner go `4a70971d`, t1 `cb52b374`): commit `chore(iac, SPL-6152): step 052 deletes the noncurrent ...` | `csi-spl-iac/src/bash/tests/tf-052-media-noncurrent.tst.sh` RED on `d42ec95e8` (rc 1), GREEN on the commit; `PLAN_REF=<that commit> make do-tf-plan` STEP 052 (tf-runner, plan only): dev `0 to add, 23 to change, 0 to destroy`, prd `0 to add, 22 to change, 0 to destroy`, every change `google_storage_bucket.workspace_docs[<slug>]` in place, the new `lifecycle_rule` only (no other attribute, no drift, no replace). Re-plan 2026-11-29 (lane c-587, main checkout `28d00148a`, tf-runner, plan only, n=1 per env): dev and prd `No changes`, 23 `workspace_docs[<slug>]` buckets refreshed in each, so the rule is live |
 | T2 | **built and applied, dev and prd** (SPL-6152, lane c-747; applied 2026-11-22 by lane c-273 with step 030 of SPL-6258, owner go `a87e3290`, csitea `720fa031`): commit `chore(iac, SPL-6152): step 030 lets the hub runtime SA sign as itself ...`, new file `030-cloud-run-hub/08-hub-self-sign.tf` (030, not 055: 030 defines the runtime SA and its grants, 055 only reads its account id) | `csi-spl-iac/src/bash/tests/tf-030-hub-self-sign.tst.sh` RED without the file (rc 1), GREEN with it; `PLAN_REF=<that commit> make do-tf-plan` STEP 030, after the SPL-6045 030 apply: dev and prd each `1 to add, 0 to change, 0 to destroy`, the one add `google_service_account_iam_member.hub_self_sign` (`roles/iam.serviceAccountTokenCreator`, the runtime SA on itself), no drift. Red control on dev before the apply (2026-11-21, n=1): `signBlob` as the runtime SA on itself -> `403 PERMISSION_DENIED`, reason `IAM_PERMISSION_DENIED`, "Permission 'iam.serviceAccounts.signBlob' denied". The 200 from the bucket is B1's dev check, after the apply. Re-plan 2026-11-29 (lane c-587, main checkout `28d00148a`, tf-runner, plan only, n=1 per env): `hub_self_sign` is in state in both; dev `No changes`; prd `0 to add, 1 to change, 0 to destroy`, the one change `google_cloud_run_v2_service.hub` in place, adding 5 env vars that are not this spec's (`SPOOL_HUB_BOX_REFRESH_MIN_S`, `_PER_H`, `_WAIT` from `c5fa1ded8` SPL-6239; `SPOOL_HUB_BOX_WUI_PIN_SWEEP` from `8b8168473` SPL-5020; `SPOOL_HUB_TAX_WORKSPACE` from `7376c7f61` SPL-6438), applied on dev only on the owner's go `e90b4d54` (2026-11-29) |
@@ -862,3 +863,50 @@ this line.
     the index row (H1), for the same reason; a cross-origin signed URL is saved
     under the store's `attachment; filename="<sha256>.<ext>"` (H2), and only a
     same-origin URL (the mock's `blob:`) takes the caption as its name.
+
+Lane `c-855` (SPL-6152), row W3; the landing sha is the commit that carries
+this line.
+
+- **W3 built**: print (Print document, and Print of one section) and the PDF
+  a browser saves from it show a media-route picture inline and a video, an
+  audio file or any other file as W4's card, never a player
+  (`wui/components/workspace-docs/-doc-print-media.ts`: `printRuns`,
+  `resolvePrintMedia`, `DocPrintBody`; `WorkspaceDocPrint.vue` renders it,
+  `WorkspaceDocsPage.vue` `printBranch` resolves it before `window.print()`).
+  At print time the page asks `POST .../media/{name}/url` again for each
+  picture, video and audio file of the printed items (the doc read check on
+  every call), waits for each picture to load (at most 8 s), and reads a
+  video's or audio file's length from its metadata with an element that is
+  never put in the page. The card is `DocFileCard` with `printed` (no
+  button, no session), not a second component; its new `length` line reads
+  `ws_doctree.print_length` ("Length: 0:08"), its type
+  `ws_doctree.print_video_type` / `print_audio_type` ("WEBM video", "WAV
+  audio") or W4's `file_type` (new keys, every locale, GCT checked). An issue
+  404 prints `ws_doctree.media_gone`. The signed URL is only the `src` of a
+  printed `<img>`, dropped after printing (`afterprint`); never in the
+  printed text. The md export (`-doctree-export.ts`) needed no change: it
+  already wrote a media token as stored (`picRuns` matches the images route
+  only); the new tests pin it. Tests: `csi-spl-wui/tests/unit/doc-print-media.test.mjs`
+  (the print snapshot: the picture inline from the issued URL, a card with
+  caption, type and length for the video, the audio file and a `.pdf`, a
+  gone card, no `<video>`, `<audio>`, frame or button; the md export byte for
+  byte, no `X-Goog-Signature`, the round trip; red control: an export that
+  writes a signed URL in place of the hub path fails the round trip),
+  `tests/e2e/workspace-doc-media-print.test.mjs` (mock hub, a Dir-style
+  signer: print document issues fresh URLs; under `emulateMediaType('print')`
+  the picture is loaded and shown, the cards read "WEBM video, Length: 0:08",
+  "WAV audio, Length: 0:03", "PDF file", no `<video>` or `<audio>` is
+  rendered and the printed text holds no signed URL; Print of the section
+  with one picture and one video: `page.pdf()` is 33 159 bytes and holds an
+  image XObject; the md export from the file menu holds both bodies byte
+  for byte and no signature). Red runs on `origin/master` `65106229d`: the
+  unit test has no module (ENOENT); the e2e fails 7 of 13 (the tokens print
+  as text, no picture, no card, the PDF holds no image); its md export rows
+  pass there, as the export was already byte-stable. Differs from the text
+  above:
+  - a media-route picture prints with its caption and no "Figure N:", as the
+    view shows it (W2): only images-route pictures are numbered figures;
+  - a file card prints no size, as W4's (no hub answer carries it);
+  - a length the metadata does not give within 8 s (or an error) prints no
+    length line; a picture that has not loaded in 8 s prints from its URL as
+    far as the browser has it.

@@ -3437,6 +3437,9 @@
     "file_type": "{ext}-bestand",
     "file_download": "Downloaden",
     "file_download_failed": "De download kon niet starten. Probeer het opnieuw.",
+    "print_video_type": "{ext}-video",
+    "print_audio_type": "{ext}-audio",
+    "print_length": "Duur: {len}",
     "folder_menu": {
       "label": "Mapacties",
       "new_doc": "Nieuw document hier",

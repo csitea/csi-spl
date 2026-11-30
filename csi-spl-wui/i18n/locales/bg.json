@@ -3437,6 +3437,9 @@
     "file_type": "Файл {ext}",
     "file_download": "Изтегляне",
     "file_download_failed": "Изтеглянето не можа да започне. Опитайте отново.",
+    "print_video_type": "Видео {ext}",
+    "print_audio_type": "Аудио {ext}",
+    "print_length": "Продължителност: {len}",
     "folder_menu": {
       "label": "Действия с папката",
       "new_doc": "Нов документ тук",

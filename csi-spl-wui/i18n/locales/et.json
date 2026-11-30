@@ -3437,6 +3437,9 @@
     "file_type": "{ext}-fail",
     "file_download": "Laadi alla",
     "file_download_failed": "Allalaadimist ei õnnestunud alustada. Proovige uuesti.",
+    "print_video_type": "{ext}-video",
+    "print_audio_type": "{ext}-heli",
+    "print_length": "Kestus: {len}",
     "folder_menu": {
       "label": "Kausta toimingud",
       "new_doc": "Uus dokument siia",

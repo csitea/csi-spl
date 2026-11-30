@@ -3437,6 +3437,9 @@
     "file_type": "Файл {ext}",
     "file_download": "Завантажити",
     "file_download_failed": "Не вдалося почати завантаження. Спробуйте ще раз.",
+    "print_video_type": "Відео {ext}",
+    "print_audio_type": "Аудіо {ext}",
+    "print_length": "Тривалість: {len}",
     "folder_menu": {
       "label": "Дії з текою",
       "new_doc": "Новий документ тут",

@@ -79,7 +79,7 @@
         <WorkspaceGridView v-else :key="'grid' + mount" :session="session" :filter="String(route.query.q || '')" @print="printBranch" />
       </template>
     </div>
-    <WorkspaceDocPrint :title="docTitle" :items="printItems" :doc="session?.doc ?? ''" :srcs="printSrcs" />
+    <WorkspaceDocPrint :title="docTitle" :items="printItems" :doc="session?.doc ?? ''" :srcs="printSrcs" :media="printMedia" />
     <WorkspaceDocNewDialog v-model:open="newOpen" :create="createDoc" />
     <WorkspaceDocBackgroundDialog v-model:open="bgOpen" :model-value="docBg" @update:model-value="pickBg" />
   </div>
@@ -98,6 +98,7 @@ import type { PointMenuItem } from '~/components/UiPointMenu.vue'
 import QtoFileTree from './QtoFileTree.vue'
 import { createDocSession, DocTreeError, seedStarterDoc, useDocTree, useQtoFolder, type DocHead, type DocItem, type DocSession } from './-doctree-api'
 import { picPaths } from './-doc-pics'
+import { resolvePrintMedia, type PrintMedia } from './-doc-print-media'
 import { useSpoolApi } from '~/composables/useSpoolApi'
 import { useMobileStack } from '~/composables/useMobileStack'
 import { drillParent } from '~/utils/docs-drill-up.mjs'
@@ -120,6 +121,8 @@ const newOpen = ref(false)
 const printItems = ref<DocItem[]>([])
 /* the printed images' sources, resolved before the browser prints */
 const printSrcs = ref<Record<string, string>>({})
+/* the printed media files (spec 190 W3): a picture's fresh signed URL, a player's length, asked at print time */
+const printMedia = ref<Record<string, PrintMedia>>({})
 
 const docId = computed(() => String(route.query.doc || '') || docs.value[0]?.id || '')
 /* the phone's drill-down: no document asked for, the list; ?in= the node on screen */
@@ -296,6 +299,7 @@ function afterPrint() {
   document.documentElement.classList.remove('ws-doc-printing')
   printItems.value = []
   printSrcs.value = {}
+  printMedia.value = {}
 }
 
 /** print (D-Q2): one subtree read (no item = the whole document), the browser's print */
@@ -306,7 +310,10 @@ async function printBranch(item: DocItem | null) {
   if (!r) return
   const paths = [...new Set(r.items.flatMap((it) => [
     typeof it.attrs?.img_http_path === 'string' ? it.attrs.img_http_path : '', ...picPaths(it.body, s.doc)]).filter(Boolean))]
-  printSrcs.value = Object.fromEntries(await Promise.all(paths.map(async (p) => [p, await client.imageSrc(p)])))
+  const [srcs, media] = await Promise.all([
+    Promise.all(paths.map(async (p) => [p, await client.imageSrc(p)])), resolvePrintMedia(client, s.doc, r.items)])
+  printSrcs.value = Object.fromEntries(srcs)
+  printMedia.value = media
   printItems.value = r.items
   await nextTick()
   document.documentElement.classList.add('ws-doc-printing')

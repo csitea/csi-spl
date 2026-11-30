@@ -1,6 +1,6 @@
 # 169 Channel Workspace Move: move or copy a whole channel into another workspace
 
-Version: v0.38 (2026-11-28). Status: **Draft** (part built: section 8.4's hub
+Version: v0.39 (2026-11-30). Status: **Draft** (part built: section 8.4's hub
 steps are T7, section 10 lists the rows; the shell calls them, T9). Issue SPL-4393 · Epic SPL-2398 · Class feature · Kind
 specs_and_docs · Placement slug `c002-channel-workspace-move-spec` · Lead
 c-848.
@@ -160,6 +160,9 @@ v0.38 builds row T16 (SPL-6729): the box's pick-up `do_spl_channel_move_pickup`,
 operator op `open`, and the shell's detail (`MOVE_DETAIL`, sent at plan, P1, P2 and P4).
 A P1 with no `detail.inputs` is not picked up (8.5.5 items 2 and 3, "Built (T16)"). No
 cron installs it yet.
+v0.39 adds and builds row T16b (SPL-6906): the pick-up's cron line,
+`do_spl_channel_move_pickup_install_cron` (8.5.5 item 3, "Built (T16b)"; c-001's
+decision e071b483: no row owned the line).
 
 Number: the brief asked for 168; `git ls-tree origin/master csi-spl-doc/specs/`
 showed `168-owner-order-ledger` already on master, so this is 169.
@@ -679,7 +682,7 @@ finds nothing, and no row of section 10 asked for it before this version. Today 
 only door is the shell action, called as the env's service account.
 
 Built: the probe and the plan of 8.5.3, with 8.5.2's owner test and targets and 8.5.4's
-`.blocked` (T14), and the confirm of 8.5.5 items 1 and 2 (T15), and the menu item with its probe of 8.5.1 and 8.5.2 (T18), the stored refusal, the status route and line of 8.5.6 (T17), and the dialog of 8.5.4 and the stuck table of 8.5.6 (T19), and the box's pick-up of 8.5.5 item 3 (T16). Not built yet: T17b (8.5.6) and the pick-up's cron line. The owner decided Q9, Q10 and Q11 (11.1,
+`.blocked` (T14), and the confirm of 8.5.5 items 1 and 2 (T15), and the menu item with its probe of 8.5.1 and 8.5.2 (T18), the stored refusal, the status route and line of 8.5.6 (T17), and the dialog of 8.5.4 and the stuck table of 8.5.6 (T19), and the box's pick-up of 8.5.5 item 3 (T16) with its cron line (T16b). Not built yet: T17b (8.5.6). The owner decided Q9, Q10 and Q11 (11.1,
 msg a271ca2c): A to each, the answers the text below was written for.
 
 #### 8.5.1 Where it sits
@@ -827,7 +830,13 @@ the click only records the GO and starts the journal, and a box does the rest:
    `MOVE_CALLER` = the inputs' `caller`, else the seat on this box, else the first listed;
    `AGENT_ID` is the holder's id. A refused step is stored by the hub (T17) and the next
    pick-up resumes at it. `DRY_RUN=1` (the default) prints the steps and changes
-   nothing. Not built: the cron line; until a row installs it the pick-up runs by hand.
+   nothing.
+   Built (T16b): `orc/run/spl-channel-move-pickup-install-cron.func.sh`, one crontab line
+   tagged `# csi-spl:channel-move-pickup` that runs `ENV=<env> DRY_RUN=0 ./run -a
+   do_spl_channel_move_pickup` every 5 minutes under `flock -n`, from the desk-cron
+   checkout (an agent worktree is refused); `install`, `remove`, `check`, a dry run by
+   default. The line can sit on any box: the pick-up's own lease check makes it act only
+   on the orch holder's.
 
 A named limit: P2b probes only the desks of the machine that runs the move, so a seat whose
 `<DST>` desk is on another box stops that move before P3, and it shows as stuck. Spec 167
@@ -1001,7 +1010,8 @@ Each row is one small task; files named are where it lands.
 | T13c | `KEPT_UNTIL` printed `not read: no date for hub logs` (T13), so Q3's last date never printed | built (SPL-5010): cnf `hub.log_bucket`; `_spl_cwm_retention_log_days` sends that bucket's days only after it reads a line of the hub's service back from it (dev read 2026-11-07: two sinks, `_Default` 30 days, the hub's `requests` and `stderr` lines there; prd not read), else `not read: <why>`; case 13 of `orc/tests/spl-channel-workspace-move.tst.sh` |
 | T14 | Hub: the probe and the plan for a member session (8.5.2, 8.5.3, 8.5.4): owner test, the person's targets, the plan with the orchestrator seat and the quota added as `.blocked`. Reads only. Tests C29, C30, C31 | built (SPL-5371): `api/hub/channel_move_browser.go` (`GET /v1/channels/{channel}/workspace-move` answers `{allowed, targets: [{slug, name}]}`, `POST .../workspace-move/plan` `{dst, keep, keep_emails, leave_hours}` answers the operator plan plus `.blocked`: `.refuse` then P2's two checks, `[]` when nothing stops it; a `dst` the person is not in answers 404 `unknown_tenant`, as an unknown one; under a quota a store that cannot count the files, Memory, puts the uncounted total in `.blocked`), registered by `routeChannelMembers`; `openapi.json`; tests `api/hub/channel_move_browser_test.go` (C31's file total on Postgres) |
 | T15 | Hub: the confirm (8.5.5 items 1, 2): form and answer in a new topic of the operator workspace, then P1, the detail kept for P2. Tests C32, C33 | built (SPL-5846): `api/hub/channel_move_confirm.go` (`POST /v1/channels/{channel}/workspace-move`, the door and the body of T14's plan; 409 `move_blocked` / `move_open` and 501 write nothing; the form and the person's `Answer: GO` in a new `#lobby` topic of the operator workspace, then `channelMoveGo`, then P1 with that answer as the journal's GO; answers `{move_id, topic}`), `api/hub/channel_move_browser.go` (`channelMoveBrowserBlocked`, the plan route's `.blocked` shared with the confirm), `api/hub/channel_move_steps.go` (`p1` keeps `detail.inputs`), `openapi.json`; tests `api/hub/channel_move_confirm_test.go` (C32 on Postgres: the GO, the journal, P1's detail, the GO on the operator route and its replay for another dst refused, a second click; a blocked confirm writes nothing. C33: `step`, `mark` and `go_msg_id` in the body, the operator workspace's admin, the service account's token, the member session on the operator route, Memory's 501; W1: 24 clicks at once, W2: a P1 refusal deletes its GO, W3: a P1 failing after its journal row keeps its GO), `api/store/channel_move_journal_postgres.go` (`LockChannelMove`; `OpenChannelMove` reads and writes under the channel's transaction lock), `api/store/channel_move_journal_test.go` (16 P1s at once, ten rounds) |
-| T16 | Shell: `do_spl_channel_move_pickup` and the operator op `open` (8.5.5 item 3); `do_spl_channel_workspace_move` sends the journal's `detail` at P1 and P2; a P1 done with no `detail.inputs` (8.5.5 item 2, R7 c-250 N4) is handled, not sent as `{}`. Test C34 | built (SPL-6729): `orc/run/spl-channel-move-pickup.func.sh` (the lease check, the lock, one `MOVE_CMD=run` per open journal with its GO, `MOVE_DETAIL` and `MOVE_CALLER`; a P1 with no `inputs` is not run), `orc/run/spl-channel-workspace-move.func.sh` (`MOVE_DETAIL` at plan, P1, P2 and P4, also P4: it refuses a detail P2 did not check), the op `open` in `api/hub/channel_move.go` over `api/store/channel_move_open_postgres.go`; tests `orc/tests/spl-channel-move-pickup.tst.sh` (C34's shell half), `api/hub/channel_move_open_test.go` (C34's hub half on Postgres: the GO, P1's inputs, the orchestrator seats, `inputs: null`, a done journal not listed). No cron line yet |
+| T16 | Shell: `do_spl_channel_move_pickup` and the operator op `open` (8.5.5 item 3); `do_spl_channel_workspace_move` sends the journal's `detail` at P1 and P2; a P1 done with no `detail.inputs` (8.5.5 item 2, R7 c-250 N4) is handled, not sent as `{}`. Test C34 | built (SPL-6729): `orc/run/spl-channel-move-pickup.func.sh` (the lease check, the lock, one `MOVE_CMD=run` per open journal with its GO, `MOVE_DETAIL` and `MOVE_CALLER`; a P1 with no `inputs` is not run), `orc/run/spl-channel-workspace-move.func.sh` (`MOVE_DETAIL` at plan, P1, P2 and P4, also P4: it refuses a detail P2 did not check), the op `open` in `api/hub/channel_move.go` over `api/store/channel_move_open_postgres.go`; tests `orc/tests/spl-channel-move-pickup.tst.sh` (C34's shell half), `api/hub/channel_move_open_test.go` (C34's hub half on Postgres: the GO, P1's inputs, the orchestrator seats, `inputs: null`, a done journal not listed). The cron line: T16b |
+| T16b | Shell: the pick-up's cron line (8.5.5 item 3: "from cron every 5 minutes on the box holding the orch lease"), `do_spl_channel_move_pickup_install_cron` with `install`, `remove`, `check` and a dry run by default | built (SPL-6906): `orc/run/spl-channel-move-pickup-install-cron.func.sh` (one line tagged `# csi-spl:channel-move-pickup`, `*/5`, `ENV` and `DRY_RUN=0` in the line, `flock -n`, from the desk-cron checkout, an agent worktree refused; the shared `_spl_run_cron_apply`); test `orc/tests/spl-channel-move-pickup-install-cron.tst.sh` (the dry run, install, a second install, check, remove, the refusals, the default log dir, and the tick on a box without the orch lease: no hub call). Installed on the orch holder's box only after a prd release that holds T16 |
 | T17 | Hub: the stored refusal and `GET /v1/channel-moves/{move_id}`, the status line in the GO's topic, the `#alerts` line (8.5.6). Test C35's store and hub half | built (SPL-6682): `api/hub/channel_move_status.go` (the route, the state, the line and the alert; `SweepChannelMoves` on the retention sweep), `api/hub/channel_move_steps.go` (`channelMoveRecord` before every operator answer; P7 keeps `.kept`), `api/store/channel_move_journal*.go` (`ChannelMoveStatuses`), `openapi.json`; tests `api/hub/channel_move_status_test.go` (C35 hub half on Postgres: who reads, the wait's line and alert once, a refused P2 stored and posted once; each later row of the table from a seeded journal), `api/store/channel_move_journal_status_test.go` (C35 store half) |
 | T17b | Hub: `GET /v1/channel-moves/{move_id}?dst=<DST>`, so the dialog on `<SRC>`'s page reads a move whose journal is in `<DST>` (c-001's ruling 8f44b2ff). `dst` names the workspace whose journal is read, still tenant-scoped (`ChannelMoveByID(<DST>, id)`, no store or RLS change); the operator-owner check stays; an unknown `dst` and a caller who is not a member of it get the same 404 `unknown_move`; with no `?dst=` the route answers as before. Test C35b | built (SPL-6755): `api/hub/channel_move_status.go` (`channelMoveStatusTenant`), the `dst` parameter in `openapi.json`; test `api/hub/channel_move_status_test.go` (`TestChannelMoveStatusDstC35b` on Postgres: the owner from `<SRC>`'s page with `?dst=<DST>` reads the steps, a non-member of `<DST>`, an unknown or malformed `dst` and no `dst` on `<SRC>` get 404) |
 | T18 | WUI: the menu item and its probe (8.5.1, 8.5.2), keys in every locale | built (SPL-6684), on since T19: `src/utils/sidebar-row-menu.mjs` (`rowMenuItems` puts `move-workspace` after `properties` and before `archive-channel` when `workspaceMove`; `workspaceMoveMenu` offers it only on the probe's `allowed: true`, any other answer or a failed call hides it; `WORKSPACE_MOVE_BUILT` kept the item and its probe off until T19 turned it on with its dialog), `src/components/SidebarRowMenu.vue` (the probe when a channel's menu opens, never at page load, not on a default channel; emits `moveWorkspace` with the targets), `ChannelSidebar.vue` (`askMoveChannel` sets `workspaceMoveTarget` for T19's lazy dialog), `src/utils/spool-client-lazy.mjs` (`channelWorkspaceMoveProbe`, `GET /v1/channels/{channel}/workspace-move`; the mock offers no move), key `sidebar.row_menu.move_to_workspace` in every locale (`do_spl_lang_review_gct`); test `tests/unit/sidebar-row-menu.test.mjs` |
@@ -1013,7 +1023,7 @@ Note under row T11 (T8c, R7 c-666 N1): P7's `left in <SRC>` proof is a move's on
 Order: T1 first (it is the inventory in code); T2 before T5 (the journal);
 T4 before T5; T4 before T4b; T4b before T4d; T4d before T7's seat wiring; T5 before T5b and T5c; T3 before T11; T6 and T8
 before T7; T7 before T9; T9, T10, T7, T7c and T7d before T13; T5 before T7c; T4b, T4d, T9b and T9c before T13. T13b before T13's second run, and that before T14; T14 before T15 and T18; T15 and
-T17 before T16 and T19; T18 and T19 before T20.
+T17 before T16 and T19; T16 and T16's hub deploy before T16b; T18 and T19 before T20.
 
 ### 10.1 Lanes
 
@@ -1039,6 +1049,7 @@ owner's weekend deadline: lanes with no files in common.
 | L14 | T14 (claude) |
 | L15 | T15 (claude) |
 | L16 | T16 (claude) |
+| L16b | T16b (claude) |
 | L17 | T17 (claude) |
 | L18 | T18 (claude, then agy reviews its strings in T20) |
 | L19 | T19 (claude, then agy reviews its strings in T20) |

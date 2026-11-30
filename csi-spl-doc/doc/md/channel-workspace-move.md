@@ -379,7 +379,40 @@ reads nothing. One pick-up runs at a time on a box.
 | `WARN ... stopped (above) ...` | a step refused; the hub stores the reason (spec 8.5.6) and the next pick-up resumes at that step |
 | `OK ... P1 is not done ...` | the confirm has not finished P1: not this action's |
 
-No cron line runs it yet: until one is installed, run it by hand.
+#### 3.8.1 The cron line
+
+A crontab line runs the pick-up every 5 minutes (spec row T16b). It can sit on any
+box: the pick-up acts only on the orch holder's. Install it on the orch holder's box,
+from the desk-cron checkout (an agent worktree is refused), only once the hub op
+`open` (T16) is served in that environment. Each command below is a dry run that
+prints the crontab diff, until `DRY_RUN=0`:
+
+```bash
+cd csi-spl-orc && ENV=prd ./run -a do_spl_channel_move_pickup_install_cron
+```
+
+Install it:
+
+```bash
+cd csi-spl-orc && ENV=prd DRY_RUN=0 ./run -a do_spl_channel_move_pickup_install_cron
+```
+
+Check it (`OK the channel move pick-up is installed`, else `FAIL ... NOT installed`):
+
+```bash
+cd csi-spl-orc && ENV=prd CHANNEL_MOVE_PICKUP_CRON_ACTION=check ./run -a do_spl_channel_move_pickup_install_cron
+```
+
+Remove it:
+
+```bash
+cd csi-spl-orc && CHANNEL_MOVE_PICKUP_CRON_ACTION=remove DRY_RUN=0 ./run -a do_spl_channel_move_pickup_install_cron
+```
+
+The line is tagged `# csi-spl:channel-move-pickup`; a second install changes
+nothing, another `ENV` replaces it. Each tick appends to `cron.out` in
+`<var app dir>/channel-move-pickup/` (`CHANNEL_MOVE_PICKUP_CRON_LOG_DIR` overrides).
+Without the line, run the pick-up by hand as above.
 
 ## 4. Read the kept list
 
@@ -574,6 +607,9 @@ kind `probe` (agent, msg id), `rule-row` (`<SRC>/<CHANNEL>`,
 - The pick-up (T16): `csi-spl-orc/src/bash/run/spl-channel-move-pickup.func.sh`,
   its test `csi-spl-orc/src/bash/tests/spl-channel-move-pickup.tst.sh`; the hub's op
   `open` in `channel_move.go` below.
+- The pick-up's cron line (T16b):
+  `csi-spl-orc/src/bash/run/spl-channel-move-pickup-install-cron.func.sh`, its test
+  `csi-spl-orc/src/bash/tests/spl-channel-move-pickup-install-cron.tst.sh`.
 - The box steps (T10):
   `csi-spl-orc/src/bash/features/spawn-agents/scripts/channel-workspace-move-box.sh`,
   its test `csi-spl-orc/src/bash/features/spawn-agents/tests/test-channel-workspace-move-box.sh`.

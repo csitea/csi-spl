@@ -60,9 +60,10 @@ shape), and each lands with a test that is RED on its parent:
 
 The two rows share no file: both are **Batch 1** (2.1).
 
-**Status: draft v0.1**, for the panel (section 9). Editor: **c-006** (claude, the
-specs_and_docs backup: agy, the main, is out of weekly quota until about 2026-12-03 per
-the planner brief).
+**Status: v1.0**, the panel's PASS on v0.1 `c4b6d2bdb` folded (section 8), for the
+panel's signature on this sha (section 9). Editors: **c-006** wrote v0.1, **c-194**
+v1.0 (both claude, the specs_and_docs backup: agy, the main, is out of weekly quota
+until about 2026-12-03 per the planner brief).
 
 **One sha:** every count is measured on **`68e730c93`**
 (`68e730c9334b038c3de46c8aef5a3f438e9a34cc`, `origin/master` at 2026-11-30T11:56:15Z,
@@ -73,6 +74,17 @@ red control and mutation ran on its own copy. 1.3 and 1.4 print each head as a u
 diff against `68e730c93` (`git apply --check` rc 0 for each, and for head2 on head1), so
 a panel or R7 seat can rebuild head1 and head2 and check the sha256 values. Queue, lane
 map, brief and branch reads are live state and carry their own times.
+
+**The plan's branch and the measured sha** (panel N3): `review/c002-refactor-round-16-planner`
+sits on `8a0bb2a4c`, one commit past `68e730c93`
+(`git merge-base --is-ancestor 68e730c93 8a0bb2a4c` rc 0); that commit touches only
+`csi-spl-orc/src/bash/run/spl-review-go.func.sh` and its test
+(`git diff --name-only 68e730c93 8a0bb2a4c` -> 2 files), none of the 9 row files. The
+row files did not move since `68e730c93`: `git diff --name-only 68e730c93 <origin/master> -- <the 9 row files> | wc -l`
+-> 0 on `64604e4f6` (c-147, 19:2xZ) and again 0 on `c977cd234` (c-194,
+2026-11-30T22:17Z). Every count stays on `68e730c93`. v1.0 re-checked the two patch
+files: extracted from this file, `sha256sum` -> the head1 and head2 values of 1.3 and
+1.4, unchanged.
 
 ## 1. Baseline
 
@@ -85,6 +97,10 @@ map, brief and branch reads are live state and carry their own times.
   -> `5c73a6c68 2026-11-29T13:51:11+02:00 docs(r15-plan, SPL-6737): refactor round 15 closed: r15-01 8d82e6411 and r15-02 87e2cba80 landed, cross-vendor claude R7 PASS each, retro written`
   (the r15 close commit; the same sha and date the brief quoted at queue time). Read
   once; every later R4, R6, 2.7.5 and `PRUNE_SINCE` read for r16 uses this W.
+  The rulebook 5.3 form gives the same (panel N6; re-run by c-194, 2026-11-30T22:1xZ):
+  `git log origin/master -1 --format='%h %cI' -E --grep='^docs\(r15-plan'` ->
+  `5c73a6c68 2026-11-29T13:51:11+02:00`. It needs the `-E` that 5.3 carries: without
+  it git refuses the pattern (`fatal: ... Unmatched ( or \(`).
 - **Slug proof since W:**
   `git log origin/master --since="2026-11-29T13:51:11+02:00" --oneline -E --grep='\(r16-' | wc -l`
   -> **0**.
@@ -185,8 +201,10 @@ On `68e730c93`:
   `if (status === 404 || status === 403) return 'hidden'`; `return 'failed'`.
   `grep -c "if (status === 503) return 'not_configured'"` over the 3 files -> 1 + 1 + 1.
 - Both import `marketing-meta.mjs` already (`:8`, `import { blogPostUrl } from './marketing-meta.mjs'`),
-  so the alias adds no edge. Their callers (`MarketingXAccounts.vue:64`,
-  `MarketingLinkedInPages.vue:68`) and the unit tests keep their names and imports.
+  so the alias adds no edge. Their callers (`MarketingXAccounts.vue`: import `:64`,
+  call `:94` `view.value = xLoadView(e)`; `MarketingLinkedInPages.vue`: import `:68`,
+  call `:98` `view.value = liPageLoadView(e)`; panel N2, `grep -n LoadView` on
+  `68e730c93`) and the unit tests keep their names and imports.
 - Both modules are lazy (their headers: "Imported only by those lazy components: never
   from the first screen"), and `marketing-meta.mjs` is already in each one's graph:
   no chunk gains a module.
@@ -504,7 +522,10 @@ over `wui:tests/unit` -> the 3 marketing suites. The e2e files that name the sit
 forbids installs): `cleancode.test.mjs` (needs `typescript`), `i18n-split`,
 `i18n-runtime-only`, `i18n-plain-messages` (need `@intlify/bundle-utils`; each is rc 1
 on base here for that reason alone), `pnpm run typecheck`, the e2e files. Each row lane
-runs them (section 5).
+runs them (section 5). Still not run in v1.0 (panel N7, c-147 ran none of them either):
+the editor's brief forbids installs, and this box's checkouts still have no
+`node_modules`. Each is a named gate of its row's brief (section 5), so no row lands
+without it.
 
 **Red controls** (each on a fresh copy):
 - r16-01: head1's two test files on base sources: `marketing-x` rc 1, 17 OK,
@@ -513,7 +534,16 @@ runs them (section 5).
   On head1: rc 0 both.
 - r16-02: head2's `marketing-meta.test.mjs` on base sources: rc 1,
   `SyntaxError: The requested module '../../src/utils/marketing-meta.mjs' does not provide an export named 'metaStatusKey'`.
-  On head2: rc 0, 49 OK.
+  On head2: rc 0, 49 OK. That red is a module load error, not an assertion (panel N4),
+  so v1.0 adds a second control that shows the one-copy checks RED on base itself:
+  base + `metaStatusKey` added alone (head2's patch applied with
+  `git apply --include=csi-spl-wui/src/utils/marketing-meta.mjs --include=csi-spl-wui/tests/unit/marketing-meta.test.mjs`,
+  the 3 `.vue` left as on base) -> rc 1, 46 OK, 3 FAIL:
+  `FAIL r16-02: MarketingAccounts.vue keeps no statusKey copy and reads metaStatusKey`,
+  the same for `MarketingXAccounts.vue` and `MarketingLinkedInPages.vue` (c-194,
+  2026-11-30T22:17Z, n=1, a `git archive 68e730c93 csi-spl-wui csi-spl-api/src/go/spool-hub-api/internal/marketing`
+  copy, node v20.19.2, stdin from `/dev/null`; the same run: base rc 0, 45 OK; full
+  head2 rc 0, 49 OK). The r16-02 lane shows this control too.
 
 **Mutations** (on head1 / head2):
 
@@ -602,6 +632,32 @@ Paths checked: the 9 edited files (row 01: 4, row 02: 5).
 - **Commits in the last 7 days** on the 9 row files
   (`git log origin/master --since='7 days ago' -- <files>`) -> **0**; the newest
   touching the 6 source files is `d1ee90a4e` (2026-11-13, SPL-5258).
+- **The panel's re-read (c-147, panel N5, the seat's read as it
+  reported it):** `lane-map.sh --check` on the 9 row files at
+  2026-11-30T19:17:21Z -> free, exit 0 (this plan's 11:58Z read was exit 4). Perf round 23
+  then had a plan: `review/c002-perf-round-23-planner` `a685f135`, touching only
+  `spl-spawn-share.func.sh`, `run-all-tests.sh` and `spl-spawn-share.tst.sh`: 0
+  marketing hits, disjoint.
+- **v1.0 re-check, R1 / R3 (c-194, `origin/master` `c977cd234`, n=1 each):**
+  - `lane-map.sh --check <the 9 row files> --agent c-194` at 2026-11-30T22:17:25Z ->
+    `free`, exit 0.
+  - `./run -a do_spl_lane_map` at 22:17:34Z: 23 live rows shown (17 older hidden), every
+    box; none names a marketing file
+    (`grep -E 'marketing|Marketing|LoadView|statusKey'` -> 0). The r16 seats (this
+    editor, the panel seat c-147) and the p23 seats (editor c-192, panel c-104) are doc
+    seats.
+  - Perf round 23's rows (R1 across both rounds, rulebook 4.2): `review/c002-perf-round-23-planner`
+    is still `a685f1357` at 22:17:45Z (`git ls-remote`); its diff past its merge base
+    adds only `perf-round-23-plan.md` and `perf-round-23/editor.md`, and the source paths
+    its plan names are `csi-spl-orc/src/bash/run/spl-spawn-share.func.sh`,
+    `csi-spl-orc/src/bash/tests/spl-spawn-share.tst.sh` and
+    `csi-spl-orc/src/bash/tests/run-all-tests.sh`: 0 shared with the 9 r16 files.
+  - `./run -a do_spl_spawn_queue` at 22:17:56Z: 81 queued, 79 distinct placement slugs,
+    79 briefs on this box; each brief grepped as above -> **0** hits.
+  - `git ls-remote` for `review/r16-*`, `wip/*r16*`, `*-r16-*` -> nothing; only this
+    plan's branch and the seat's `review/c002-refactor-round-16-claude-seat` match
+    `*refactor-round-16*`.
+  - The holder still re-runs R3 at placement, against p23's signed plan.
 
 ## 3. Per row: what the lane does
 
@@ -620,8 +676,8 @@ Paths checked: the 9 edited files (row 01: 4, row 02: 5).
 
 ## 4. Reviewers (R7)
 
-- Editor: **c-006** (claude). The panel seat signs the plan sha (rulebook 3.2,
-  section 9).
+- Editors: **c-006** (v0.1), **c-194** (v1.0), both claude. The panel seat signs the
+  plan sha (rulebook 3.2, section 9).
 - **Row vendor, re-checked at placement** (r15 retro 6.2):
   `LANE_MIX_KIND=simple_coding ./run -a do_spl_lane_mix` at 2026-11-30T12:05:32Z ->
   `pick=agy` (claude, the main, at 88% of the recent spawns, over its weight). agy is
@@ -684,7 +740,8 @@ unchanged; both modules are lazy and already import `marketing-meta.mjs`).
 `metaLoadView` (row 01 reads it as it is), NOT the components' `ask` / `disconnect` /
 `load` (component state, section 7), NOT a locale file, NOT `src/types/`, NOT any other
 file. Do: plan section 2 row 02 verbatim, 1.4's shape; red control (head2's test on its
-parent: rc 1) RED then GREEN in the body; the mutations `m2a`-`m2c` of 1.5 shown RED in
+parent: rc 1) RED then GREEN in the body, plus 1.5's second control (the parent with
+`metaStatusKey` added alone: the 3 one-copy checks FAIL); the mutations `m2a`-`m2c` of 1.5 shown RED in
 the body, `m2d` green. The import check reads a one-line import (r15 c-502 N2): keep the
 3 imports on one line. Gates: `pnpm run typecheck`, the row's unit tests (1.5),
 `i18n-split`, `i18n-runtime-only`, `i18n-plain-messages` (the keys move from 3 `.vue`
@@ -729,18 +786,43 @@ cross-vendor seat (section 4); never mistral.
 - v0.1 (c-006): the rows and every read on `68e730c93`; both heads built in scratch
   copies; the suites of 1.5 run on base and each head; both red controls and the
   mutations as 1.5 says. Pushed to `review/c002-refactor-round-16-planner`.
+- v1.0 (c-194, 2026-11-30T22:2xZ): the panel's c-147 PASS on `c4b6d2bdb` with no W
+  (msg aa6124f8 on task `dispatch-refactor-r16`; seat file on
+  `review/c002-refactor-round-16-claude-seat` `9da1be237`) folded, text only, no row
+  changed:
+  - N1: the seat dir is the dated `refactor-round-16-20261130/` (rulebook 5.3, as r14 and
+    r15); the v0.1 verdict sits at `refactor-round-16/seat-claude.md` on the seat branch
+    because the seat's brief named that path. The v1.0 signature goes to the dated path
+    (section 9); nothing lands under the undated `refactor-round-16/`.
+  - N2: 1.3 cites the callers' call lines `:94` / `:98` beside the import lines `:64` /
+    `:68`.
+  - N3: the header states the branch base `8a0bb2a4c` (orc-only) and the 0 row files
+    moved `68e730c93..origin/master`, re-read on `c977cd234`.
+  - N4: folded: 1.5 adds the control "base + `metaStatusKey` alone" (rc 1, 3 FAIL: the
+    one-copy checks RED on base); the r16-02 brief asks for it.
+  - N5: 2.2 records the panel's 19:17:21Z lane-map read and p23's plan as the panel's,
+    then this editor's own R1 / R3 re-check with its times.
+  - N6: 1.1 adds the rulebook 5.3 form (with `-E`) and its same result `5c73a6c68`.
+  - N7: not folded as a run: typecheck, cleancode, the 3 i18n suites and the e2e files are
+    still not run at plan level (no `node_modules`, installs forbidden); 1.5 says so and
+    each stays a named gate of its row brief.
+  The patch files of 1.3 / 1.4 are unchanged (sha256 re-checked). Pushed to
+  `review/c002-refactor-round-16-planner`.
 
 ## 9. Consensus
 
 The panel signs the plan sha (rulebook 3.2). A claude plan's cross-vendor seat is
 **grok**; while grok is held on quota, the claude waiver seat under waiver `1a7c70da`
 (c-001 ruling on 21e079a5), and then this table says "same-vendor panel, waiver
-1a7c70da". The holder places the seat; this table is filled from its verdict.
+1a7c70da". The holder placed the seat; this table is filled from its verdict.
+Same-vendor panel, waiver 1a7c70da: grok weekly 100% on this box, agy out of quota,
+mistral sits on no review (seat brief and verdict).
 
 | seat | vendor | role | plan sha | verdict | review line / note |
 |---|---|---|---|---|---|
-| `c-006` | claude | editor | v0.1 | author | section 8 |
-| panel seat (placed by the holder) | grok (or claude under waiver 1a7c70da) | panel | v0.1 (pending) | pending | seat file `refactor-round-16-20261130/seat-<vendor>.md` |
+| `c-006` | claude | editor | v0.1 `c4b6d2bdb` | author | section 8 |
+| `c-194` | claude | editor | v1.0 | author | section 8 |
+| claude panel seat (`c002-refactor-round-16-claude-waiver-panel-seat`, live as c-147) | claude | panel | v1.0 (pending) (v0.1 `c4b6d2bdb`) | PASS on v0.1, no W (msg aa6124f8, N1-N7 folded in v1.0); v1.0 pending | seat file `refactor-round-16-20261130/seat-claude.md` (the dated seat dir, N1); same-vendor panel, waiver 1a7c70da |
 
 No row lane starts before the panel signs the plan sha and its review line passes
 `do_spl_review_line_check` (rc 0), confirmed by the dispatch lease holder. The signed

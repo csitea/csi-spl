@@ -5,7 +5,8 @@ Status: **v1.0** (2026-11-21): the owner's answers are in (section
 `specs_and_docs`: no agy cli on this box). Build state (section 6.1): T1, T2, D1,
 H1, H2, H3, B1, W1 and W2 built on `origin/master` `871194f1a`
 (2026-11-30); X1, E1 and W4 built since (section 6.1); W3 built by the
-commit that carries this line (lane c-855); X2 not built. The user help page:
+commit that carries this line (lane c-855); X2 built in `2b1bb9fe9`
+(lane c-910). The user help page:
 [doc-media.md](../../doc/help/doc-media.md).
 Epic: **SPL-2403**. Issue: **SPL-6152** (priority 5, the owner's `prio:05`).
 Class: `feature`. Kind: `specs_and_docs`.
@@ -457,7 +458,7 @@ origin/master`, 2026-11-30, lane c-529).
 | W1 | **built** (lane c-217) | `1826abf81`, review follow-ups `de555b12f`, `89a44eaba`, `4d548a6af`; section 9 |
 | W2 | **built** (lane c-370) | `47de8ce74`, e2e fixture `5d092dc79`; the cnf host it reads, `env.hub.media.signed_url_host`, landed in `2fd88c1d3`; section 9 |
 | W3 | **built** (lane c-855) | the landing sha is the commit that carries this line (`feat(wui, SPL-6152): ... (spec 190 row W3)`); section 9 |
-| W4, E1, X2 | W4 and E1 built, X2 not built | W4 `c325b7a6e`, E1 `ac597a112` (section 9 holds their lines); X2 has no landed commit |
+| W4, E1, X2 | **built** (X2: lane c-910) | W4 `c325b7a6e`, E1 `ac597a112`, X2 `2b1bb9fe9`; section 9 holds their lines |
 | X1 | **built** (lane c-529) | `csi-spl-doc/doc/help/doc-media.md`; the landing sha is the commit that carries this line; section 9 |
 | T1 | **built and applied, dev and prd** (SPL-6152, lane c-747; applied 2026-11-25 under SPL-5877, owner go `4a70971d`, t1 `cb52b374`): commit `chore(iac, SPL-6152): step 052 deletes the noncurrent ...` | `csi-spl-iac/src/bash/tests/tf-052-media-noncurrent.tst.sh` RED on `d42ec95e8` (rc 1), GREEN on the commit; `PLAN_REF=<that commit> make do-tf-plan` STEP 052 (tf-runner, plan only): dev `0 to add, 23 to change, 0 to destroy`, prd `0 to add, 22 to change, 0 to destroy`, every change `google_storage_bucket.workspace_docs[<slug>]` in place, the new `lifecycle_rule` only (no other attribute, no drift, no replace). Re-plan 2026-11-29 (lane c-587, main checkout `28d00148a`, tf-runner, plan only, n=1 per env): dev and prd `No changes`, 23 `workspace_docs[<slug>]` buckets refreshed in each, so the rule is live |
 | T2 | **built and applied, dev and prd** (SPL-6152, lane c-747; applied 2026-11-22 by lane c-273 with step 030 of SPL-6258, owner go `a87e3290`, csitea `720fa031`): commit `chore(iac, SPL-6152): step 030 lets the hub runtime SA sign as itself ...`, new file `030-cloud-run-hub/08-hub-self-sign.tf` (030, not 055: 030 defines the runtime SA and its grants, 055 only reads its account id) | `csi-spl-iac/src/bash/tests/tf-030-hub-self-sign.tst.sh` RED without the file (rc 1), GREEN with it; `PLAN_REF=<that commit> make do-tf-plan` STEP 030, after the SPL-6045 030 apply: dev and prd each `1 to add, 0 to change, 0 to destroy`, the one add `google_service_account_iam_member.hub_self_sign` (`roles/iam.serviceAccountTokenCreator`, the runtime SA on itself), no drift. Red control on dev before the apply (2026-11-21, n=1): `signBlob` as the runtime SA on itself -> `403 PERMISSION_DENIED`, reason `IAM_PERMISSION_DENIED`, "Permission 'iam.serviceAccounts.signBlob' denied". The 200 from the bucket is B1's dev check, after the apply. Re-plan 2026-11-29 (lane c-587, main checkout `28d00148a`, tf-runner, plan only, n=1 per env): `hub_self_sign` is in state in both; dev `No changes`; prd `0 to add, 1 to change, 0 to destroy`, the one change `google_cloud_run_v2_service.hub` in place, adding 5 env vars that are not this spec's (`SPOOL_HUB_BOX_REFRESH_MIN_S`, `_PER_H`, `_WAIT` from `c5fa1ded8` SPL-6239; `SPOOL_HUB_BOX_WUI_PIN_SWEEP` from `8b8168473` SPL-5020; `SPOOL_HUB_TAX_WORKSPACE` from `7376c7f61` SPL-6438), applied on dev only on the owner's go `e90b4d54` (2026-11-29) |
@@ -910,3 +911,22 @@ this line.
   - a length the metadata does not give within 8 s (or an error) prints no
     length line; a picture that has not loaded in 8 s prints from its URL as
     far as the browser has it.
+
+Lane `c-910` (SPL-6152), row X2, landed in `2b1bb9fe9`.
+
+- **X2 built**: the ten keys W1-W4 added (`ws_doctree.err_media_denied`,
+  `err_media_type`, `err_media_size`, `media_gone`, `file_type`,
+  `file_download`, `file_download_failed`, `print_video_type`,
+  `print_audio_type`, `print_length`) were already in all 18 non-English
+  locales; X2 checked them together with `do_spl_lang_review_gct` (Google
+  Cloud Translation v3, dev): 180 rows, 69 match, 111 differ, 0 placeholder
+  failures; report `csi-spl-wui/i18n/lang-review/20261130T062853Z-e734b064.json`.
+  Five values in four locales changed after reading the differs rows (bg
+  `err_media_denied`, `err_media_type`; he `err_media_type`; ro
+  `file_download`; ru `file_download_failed`); the other 106 keep the
+  written text. Tests: `pnpm run test:unit` (i18n-parity and the raw-text
+  ratchet in it); red control: `ws_doctree.print_length` removed from
+  `fi.json` fails parity. Differs from the row above:
+  - the language check is Google Cloud Translation, not an agy review: the
+    fleet language rule changed on 2026-11-21 (owner msg `36b3ff7f`); the
+    code review (R7) was claude, c-767.

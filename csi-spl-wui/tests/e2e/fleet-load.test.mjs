@@ -488,7 +488,9 @@ try {
     localStorage.setItem(key, JSON.stringify({ low: 40, high: 80, box_order: ['box-desk', 'box-a'], boxes: { 'box-desk': { low: 20, high: 60 } }, agent_kinds_off: ['qwen'] }))
   }, FLEET_OPERATOR_KEY, FLEET_STORE_KEY)
   /* SPL-2075: the boxes list's search filter (from the old Boxes section) reads, never writes */
-  const editables = (q, sel) => q.$$eval(sel + ' input:not([data-test=boxes-filter][type=search]), ' + sel + ' select, ' + sel + ' textarea, ' + sel + ' button', (els) => els.length)
+  /* the one control the page has on purpose: the summary table's Refresh
+     (spec 071 7.6.4, SPL-6239 T15); the allocation and facts stay read-only */
+  const editables = (q, sel) => q.$$eval(sel + ' input:not([data-test=boxes-filter][type=search]), ' + sel + ' select, ' + sel + ' textarea, ' + sel + ' button:not([data-test=box-refresh])', (els) => els.length)
   const unmarked = (q) => q.$$eval('[data-test=alloc-value]', (els) => els.filter((e) => !/^\(.+\)$/.test(e.querySelector('[data-test=alloc-planned]')?.textContent.trim() || '')).map((e) => e.getAttribute('data-key')))
   const boxFacts = '[data-test=monitoring-box-facts][data-box=box-desk]'
   for (const [w, h] of [[1400, 900], [390, 844]]) {

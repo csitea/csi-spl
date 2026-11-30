@@ -188,7 +188,20 @@ try {
 
     /* Box card under Monitoring */
     const boxRow = '[data-test=monitoring-boxes] a[data-key="box-desk"]'
-    if (await has(p, boxRow)) await p.click(boxRow)
+    /* centre it first: puppeteer scrolls a target only to the viewport's
+       edge, and at 390 px the fixed notify-chime there takes the click once
+       the summary table's Refresh header (SPL-6239 T15) pushes box-desk
+       below the fold (as box-seat-counts, e20037af4) */
+    if (await has(p, boxRow)) {
+      /* the Refresh header and the readings arrive with the access read and
+         move the row: wait for them before the scroll, or the click lands on
+         the row's old place */
+      await has(p, '[data-test=box-refresh]', 5000)
+      await p.$eval(boxRow, (e) => e.scrollIntoView({ block: 'center', inline: 'center' }))
+      /* a DOM click, as the agents count below: the row can still move
+         while readings land, and a coordinate click then hits a neighbour */
+      await p.$eval(boxRow, (e) => e.click())
+    }
     ok(`${tag}: box - a row opens the box's card in Monitoring`, await at(p, '/monitoring/boxes/box-desk') && await has(p, '[data-test=box-card]'), await where(p))
     ok(`${tag}: box - kind, liveness, id, last seen`, (await textOf(p, '[data-test=box-kind]')).length > 0 && (await textOf(p, '[data-test=box-status]')).length > 0
       && await textOf(p, '[data-test=box-id]') === 'box-desk' && (await textOf(p, '[data-test=box-last-hello]')).length > 0)

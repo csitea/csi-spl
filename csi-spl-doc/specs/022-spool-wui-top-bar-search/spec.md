@@ -222,4 +222,23 @@ the planner's row estimate (it planned 199 018 rows for 7).
 - **FR-054** No grammar, hub or rdb change. The menu is lazy (mounted on open), so the initial chunk
   (027 ceiling) does not grow.
 
-<!-- version: 1.3.0 · updated: 2026-09-27 · last-edit: 2026-09-27T21:40:00Z -->
+## 11. Composer notices close with an X (SPL-6905, 2026-11-30)
+
+Owner HUM-10, t1 c0593572 (msgs 60459fa2, af77e50f): the red "No file attached" notice under the
+Omnibox "cannot close ... without actually refreshing the page"; "it should be possible to close it from a
+small x on the left or right of the error msg based on the either windows or mac settings for the current
+user".
+
+- **FR-060** Every in-page notice of a composer that had no way to close renders as `ClosableNotice`
+  (`csi-spl-wui/src/components/ClosableNotice.vue`): the Omnibox's "No file attached" (`attach-nothing`)
+  and size (`composer-too-big`) notices, and the "No file attached" notices of the issue description and
+  the issue comment box. A click on its X hides it at once; no reload. Esc on the focused X does the same.
+- **FR-061** The X is the WUI's one close X, `UiCloseButton`, at both ends of the notice, one rendered: on the
+  left with Settings -> Behaviour -> close_buttons `mac` (the default), on the right with `windows`
+  (SPL-1133). It is the user's setting, not the operating system, so the notice's X is on the same side as
+  every dialog's X. Its name is `snackbar.dismiss`; no new i18n key.
+- **FR-062** The phone keeps its top snackbar for "No file attached" (e3e9ca61), which already has a close.
+- **Test**: `csi-spl-wui/tests/e2e/composer-notice-close.test.mjs` (cancel the file dialog, one X, left
+  under `mac`, right under `windows`, the X and Esc close it, no reload).
+
+<!-- version: 1.4.0 · updated: 2026-11-30 · last-edit: 2026-11-30T18:30:00Z -->

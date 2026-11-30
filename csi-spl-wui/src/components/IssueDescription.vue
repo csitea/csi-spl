@@ -56,7 +56,7 @@
           @cancel="onPickCancel"
         >
       </div>
-      <p v-if="pickLost" class="issue-desc__note" role="status" data-testid="attach-nothing">{{ t('composer.attach_nothing') }}</p>
+      <ClosableNotice v-if="pickLost" class="issue-desc__note" role="status" data-testid="attach-nothing" @close="pickLost = false">{{ t('composer.attach_nothing') }}</ClosableNotice>
     </div>
     <div
       v-else

@@ -218,10 +218,11 @@
              reference to quote, so it is NOT an ErrorNotice: minting an
              ERR-CLIENT-… into the diagnostics journal for "this snippet is
              long" would bury the failures that journal exists for -->
-        <p v-if="pickLost && !docked" class="composer-too-big" role="status" data-testid="attach-nothing">
+        <!-- SPL-6905: a close X at the side close_buttons picks (ClosableNotice) -->
+        <ClosableNotice v-if="pickLost && !docked" class="composer-too-big" role="status" data-testid="attach-nothing" @close="pickLost = false">
           <UiIcon name="alert-triangle" :size="16" />
           <span>{{ t('composer.attach_nothing') }}</span>
-        </p>
+        </ClosableNotice>
         <!-- e3e9ca61: on a phone the same notice is a TOP snackbar with a
              close, a timeout and tap-outside-to-dismiss - inside the dock it
              had none of them, stayed up and read as a frozen app -->
@@ -236,10 +237,10 @@
             @dismiss="pickLost = false"
           />
         </Teleport>
-        <p v-if="sizeError" class="composer-too-big" role="alert" data-testid="composer-too-big">
+        <ClosableNotice v-if="sizeError" class="composer-too-big" role="alert" data-testid="composer-too-big" @close="sizeError = null">
           <UiIcon name="alert-triangle" :size="16" />
           <span>{{ t(sizeError.key, sizeError.params) }}</span>
-        </p>
+        </ClosableNotice>
         <!-- spec 096 §5.1: the DM peer / an @mentioned member is Busy or
              Unavailable - one line, read before sending; loaded on demand -->
         <div v-if="statusLineDue" class="lazy-slot" style="display: contents"><LazyComposerStatusLine :dm-peer="statusDmPeer" :text="text" /></div>

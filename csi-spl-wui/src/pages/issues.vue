@@ -1063,7 +1063,7 @@
                 ><UiIcon name="x" :size="14" /></button>
               </li>
             </ul>
-            <p v-if="commentPickLost" class="muted" role="status" data-testid="attach-nothing">{{ t('composer.attach_nothing') }}</p>
+            <ClosableNotice v-if="commentPickLost" class="muted" role="status" data-testid="attach-nothing" @close="commentPickLost = false">{{ t('composer.attach_nothing') }}</ClosableNotice>
             <button
               type="button"
               tabindex="-1"

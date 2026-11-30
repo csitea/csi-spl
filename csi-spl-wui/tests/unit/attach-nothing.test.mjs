@@ -40,7 +40,7 @@ describe('an empty file dialog is not silent', () => {
   })
 
   it('the notice is shown under the box with its own test id', () => {
-    assert.match(box, /<p v-if="pickLost && !docked"[^>]*data-testid="attach-nothing"[^>]*>[\s\S]*?t\('composer\.attach_nothing'\)/)
+    assert.match(box, /<ClosableNotice v-if="pickLost && !docked"[^>]*data-testid="attach-nothing"[^>]*@close="pickLost = false"[^>]*>[\s\S]*?t\('composer\.attach_nothing'\)/)
   })
 
   /* e3e9ca61 (owner, on a phone): the notice inside the dock had no close and

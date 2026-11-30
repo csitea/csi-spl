@@ -10,10 +10,14 @@
 #   A NEW TOOL, not a csi-rel port (csi-rel has no importer for these steps);
 #   its model is csi-rel's tf-030 importer.
 #   Steps: 040-cloud-sql-postgres.
+#   Every exec runs under the box's tf-runner restart lock, held shared
+#   (SPL-6854), so a DNS-check restart never cuts an import in flight.
 # @param ENV (required) - dev or prd
 # @param STEP (required) - 040-cloud-sql-postgres
 # @param DRY_RUN - 1 = read the state and print the plan, import nothing [default: 0]
 # @param CON_TF_RUNNER - tf-runner container [default: con-<ORG>-<APP>-tf-runner]
+# @param TF_RUNNER_RESTART_LOCK - the per-box restart lock file [default: <var>/<org>/<app>/infra/tf-runner-restart.lock]
+# @param TF_RUNNER_LOCK_WAIT_S - seconds to wait while a restart holds the lock, then rc 75 [default: 300]
 # @example ENV=dev STEP=040-cloud-sql-postgres DRY_RUN=1 ./run -a do_tf_import_existing
 # @example ENV=prd STEP=040-cloud-sql-postgres ./run -a do_tf_import_existing
 #------------------------------------------------------------------------------
@@ -61,6 +65,40 @@ do_tf_import_existing() {
     do_log "FATAL tf-runner ${con} is not running (bring the orc stack up first)"
     return 1
   }
+
+  _tf_import_under_lock _tf_import_existing_rows "$con" "$org" "$app" "$env_name" "$step" "$dry_run" "$table"
+}
+
+# _tf_import_under_lock <cmd...>: run <cmd> holding the box's tf-runner
+# restart lock SHARED (SPL-6854), the lock every tf-tasks target takes
+# ($(TF_RUNNER_LOCKED), SPL-6840), so a DNS-check restart is refused while
+# the imports run. Waits only while a restart holds it (TF_RUNNER_LOCK_WAIT_S,
+# default 300 s), then rc 75. It creates the lock file when missing (no
+# make prerequisite has run here); one that cannot be read -> runs unlocked.
+_tf_import_under_lock() {
+  local f fd rc
+  if ! declare -F _dns_restart_lock_ensure >/dev/null; then
+    # shellcheck disable=SC1091
+    source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/check-container-dns.func.sh" || return 1
+  fi
+  f="$(_dns_restart_lock_ensure)" || f=""
+  if [[ -z "$f" || ! -r "$f" ]]; then
+    "$@"; return
+  fi
+  exec {fd}<"$f"
+  if ! flock -s -w "${TF_RUNNER_LOCK_WAIT_S:-300}" "$fd"; then
+    exec {fd}<&-
+    do_log "FATAL the tf-runner restart lock ${f} stayed held by a restart: importing nothing"
+    return 75
+  fi
+  "$@"; rc=$?
+  exec {fd}<&-
+  return "$rc"
+}
+
+# _tf_import_existing_rows <con> <org> <app> <env> <step> <dry_run> <table>
+_tf_import_existing_rows() {
+  local con="$1" org="$2" app="$3" env_name="$4" step="$5" dry_run="$6" table="$7"
 
   local -a dexec=(docker exec -e "ORG=${org}" -e "ENV=${env_name}" -e "APP=${app#*-}" -e "STEP=${step}")
 

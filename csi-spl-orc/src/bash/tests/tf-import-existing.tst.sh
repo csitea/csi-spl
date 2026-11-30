@@ -25,6 +25,10 @@
 #      _tf_plan_ref_oap (no _tf_import_oap(), no do_resolve_oap) and calls it;
 #      cases 4-10 source the action alone, so they prove its declare -F guard
 #      loads tf-plan-ref.func.sh (refactor round 91, row 01)
+#  13. SPL-6854: the imports run under the box's restart lock held shared:
+#      while a restart holds it exclusive the action waits at most
+#      TF_RUNNER_LOCK_WAIT_S, then rc 75, docker never exec'd; every other
+#      case runs on a per-test lock file, never the box's
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -98,7 +102,8 @@ chmod +x "$T/stub/docker"
 
 run_action() { # env assignments...
   : >"$T/docker.log"
-  env DOCKER_LOG="$T/docker.log" PATH="$T/stub:$PATH" RUNNING="$CON" DO_LOG_SRC="$T/do_log.sh" LOG_DIR="$T/log" "$@" bash -c '
+  env DOCKER_LOG="$T/docker.log" PATH="$T/stub:$PATH" RUNNING="$CON" DO_LOG_SRC="$T/do_log.sh" LOG_DIR="$T/log" \
+    TF_RUNNER_RESTART_LOCK="$T/tf-runner-restart.lock" "$@" bash -c '
     set -uo pipefail
     do_log() { echo "$*" >&2; }
     source "'"$PROJ_ROOT"'/src/bash/run/tf-import-existing.func.sh"
@@ -169,6 +174,18 @@ own=$(command grep -nE '_tf_import_oap\(\)|do_resolve_oap' "$act")
 [[ -z "$own" ]] && command grep -qF '"$(_tf_plan_ref_oap ORG ' "$act" \
   && pass "12. one ORG/APP resolver: calls _tf_plan_ref_oap, keeps no copy" \
   || fail "12. own ORG/APP resolver left, or no call of _tf_plan_ref_oap ORG: $own"
+
+# 13.
+: >"$T/tf-runner-restart.lock"
+exec {held}>>"$T/tf-runner-restart.lock"
+flock -n "$held" || fail "13 setup: could not take the lock"
+out=$(run_action ENV=dev STEP=040-cloud-sql-postgres TF_RUNNER_LOCK_WAIT_S=0 {held}>&-); rc=$?
+exec {held}>&-
+[[ $rc -eq 75 && $(command grep -c ^EXEC "$T/docker.log") -eq 0 && "$out" == *"FATAL the tf-runner restart lock"* ]] \
+  && pass "13. a restart holds the lock: rc 75, no exec into the runner" \
+  || fail "13. a restart holds the lock: want rc 75 / 0 exec, got rc $rc / $(command grep -c ^EXEC "$T/docker.log"): $out"
+out=$(run_action ENV=dev STEP=040-cloud-sql-postgres TF_RUNNER_LOCK_WAIT_S=0); rc=$?
+[[ $rc -eq 0 && "$out" == *"imported=4"* ]] && pass "13. lock released: the imports run" || fail "13. lock released: rc=$rc $(tail -3 <<<"$out")"
 
 echo "--- $fails failure(s)"
 [[ $fails -eq 0 ]]

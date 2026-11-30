@@ -18,6 +18,15 @@
 #               target without the shared lock -> the second restarts
 #            9. every docker exec of tf-tasks.func.mk, and the PLAN_REF path,
 #               runs under $(TF_RUNNER_LOCKED)
+#           10. SPL-6854: make do-generate-config-for-step is in its
+#               conf-validator / tpl-gen exec (under the shared lock) while a
+#               target's check fails -> no restart, FATAL, rc != 0; CONTROL:
+#               without the shared lock -> it restarts
+#           11. SPL-6854: do_tf_import_existing is in its exec into the
+#               runner (under the shared lock): the same, with its CONTROL
+#           12. every docker exec of generate-config-for-step.func.mk runs
+#               under $(TF_RUNNER_LOCKED), do_tf_import_existing under
+#               _tf_import_under_lock
 #          The REAL make targets run (make -f tf-tasks.func.mk); docker, ./run
 #          and resolve-oap are stubs: no real container is touched.
 # Red control: on a tree without the guard, case 1 runs the target with no
@@ -31,6 +40,8 @@ TEST_DIR=$(cd "$(dirname "$0")" && pwd)
 source "$TEST_DIR/wait-event.inc.sh"
 PROJ_ROOT=$(cd "$TEST_DIR/../../.." && pwd)
 MK="$PROJ_ROOT/src/make/tf-tasks.func.mk"
+GEN_MK="$PROJ_ROOT/src/make/generate-config-for-step.func.mk"
+IMPORT_SH="$PROJ_ROOT/src/bash/run/tf-import-existing.func.sh"
 fails=0
 pass() { echo "PASS: $1"; }
 fail() { echo "FAIL: $1"; fails=$((fails + 1)); }
@@ -47,6 +58,7 @@ cat >"$work/bin/docker" <<'STUB'
 echo "docker $*" >>"$DOCKER_LOG"
 case "$1" in
   info) exit 0 ;;
+  ps) echo con-t-t-tf-runner; exit 0 ;;
   inspect)
     case "${3:-}" in
       '{{.State.Running}}') echo true ;;
@@ -95,8 +107,8 @@ STUB
 chmod +x "$work/orc/run"
 echo 'do_resolve_oap() { printf -v "$1" t; export "$1"; }' \
   >"$work/orc/lib/bash/funcs/resolve-oap.func.sh"
-printf 'include %s\ninclude %s\n' "$PROJ_ROOT/lib/make/demand-var.func.mk" "$MK" \
-  >"$work/orc/Makefile"
+printf 'include %s\ninclude %s\ninclude %s\ndo-spl-merged-cnf: ;\n' \
+  "$PROJ_ROOT/lib/make/demand-var.func.mk" "$MK" "$GEN_MK" >"$work/orc/Makefile"
 
 # run_target <target> <resolve seq> [VAR=value ...] -> rc; events in $work/events
 run_target() {
@@ -163,15 +175,20 @@ run_target do-tf-plan "fail ok"; rc=$?
 # 8: target A (do-tf-plan) is inside the runner, its docker exec under the
 # shared lock; target B's check then fails and must not restart. $1 = the
 # lock path A runs with; prints B's rc, B's events in $work/events.
+# run_beside <lock> <cmd...>: the same with any A (cases 10, 11).
 run_beside_apply() {
+  run_beside "$1" make -s -C "$work/orc" do-tf-plan ENV=dev STEP=001-x
+}
+run_beside() {
   local a_lock="$1" rc
+  shift
   mkdir -p "$work/a"; rm -f "$work/a/hold.started" "$work/a/hold.release"
   echo ok >"$work/a/seq"; : >"$work/a/events"
   env -u SKIP_CONTAINER_DNS_CHECK -u PLAN_REF \
     PATH="$work/bin:$PATH" DOCKER_LOG="$work/a/docker.log" EVENTS="$work/a/events" \
     RESOLVE_SEQ="$work/a/seq" CON_TF_RUNNER=con-t-t-tf-runner DNS_CHECK_FORCE_HOST=1 \
     TF_RUNNER_RESTART_LOCK="$a_lock" HOLD="$work/a/hold" \
-    make -s -C "$work/orc" do-tf-plan ENV=dev STEP=001-x >"$work/a/out" 2>&1 &
+    "$@" >"$work/a/out" 2>&1 &
   local a_pid=$!
   wait_event 30 test -e "$work/a/hold.started" || fail "8 setup: target A never entered the runner: $(cat "$work/a/out")"
   run_target do-tf-plan "fail ok"; rc=$?
@@ -191,6 +208,45 @@ rc=$(run_beside_apply /proc/no-such-dir/tf-runner-restart.lock)
 [[ $rc == 0 && $(count RESTART) == 1 ]] \
   && pass "CONTROL: 8 without the shared lock the running target is cut (1 restart)" \
   || fail "CONTROL: 8 without the shared lock: want rc 0 / 1 restart, got rc $rc / $(count RESTART)"
+
+# 10: make do-generate-config-for-step (conf-validator, then tpl-gen) is A.
+# The lock file exists (any check on the box creates it, and it stays).
+gen_a=(make -s -C "$work/orc" do-generate-config-for-step ENV=dev ORG=t APP=t STEP=001-x)
+: >>"$work/lock/tf-runner-restart.lock"
+rc=$(run_beside "$work/lock/tf-runner-restart.lock" "${gen_a[@]}")
+[[ $rc != 0 && $(count RESTART) == 0 && $(count TARGET) == 0 && $(count FATAL) == 1 ]] \
+  && pass "10 conf-validator / tpl-gen exec under the shared lock: no restart, one FATAL, rc $rc" \
+  || fail "10 generate-config beside: want rc!=0 / 0 restart / 0 target / 1 FATAL, got rc $rc / $(count RESTART) / $(count TARGET) / $(count FATAL): $(cat "$work/events")"
+grep -q 'con-t-t-tpl-gen /bin/bash' "$work/a/docker.log" \
+  && pass "10 both generate-config execs ran" || fail "10 tpl-gen exec missing: $(cat "$work/a/docker.log")"
+rc=$(run_beside /proc/no-such-dir/tf-runner-restart.lock "${gen_a[@]}")
+[[ $rc == 0 && $(count RESTART) == 1 ]] \
+  && pass "CONTROL: 10 without the shared lock the running tpl-gen is cut (1 restart)" \
+  || fail "CONTROL: 10 without the shared lock: want rc 0 / 1 restart, got rc $rc / $(count RESTART)"
+
+# 11: do_tf_import_existing is A (its first exec, the state list, holds);
+# no lock file yet: the action creates it, as no prerequisite runs first.
+imp_a=(env ENV=dev STEP=040-cloud-sql-postgres bash -c \
+  'do_log() { echo "$*"; }; source "$1"; do_tf_import_existing' _ "$IMPORT_SH")
+rm -f "$work/lock/tf-runner-restart.lock"
+rc=$(run_beside "$work/lock/tf-runner-restart.lock" "${imp_a[@]}")
+[[ $rc != 0 && $(count RESTART) == 0 && $(count TARGET) == 0 && $(count FATAL) == 1 ]] \
+  && pass "11 do_tf_import_existing exec under the shared lock: no restart, one FATAL, rc $rc" \
+  || fail "11 import beside: want rc!=0 / 0 restart / 0 target / 1 FATAL, got rc $rc / $(count RESTART) / $(count TARGET) / $(count FATAL): $(cat "$work/events")"
+grep -q '^040-cloud-sql-postgres dev: imported=0 skipped=0 failed=4' "$work/a/out" \
+  && pass "11 the imports ran to the end" || fail "11 import A: $(cat "$work/a/out")"
+rc=$(run_beside /proc/no-such-dir/tf-runner-restart.lock "${imp_a[@]}")
+[[ $rc == 0 && $(count RESTART) == 1 ]] \
+  && pass "CONTROL: 11 without the shared lock the running import is cut (1 restart)" \
+  || fail "CONTROL: 11 without the shared lock: want rc 0 / 1 restart, got rc $rc / $(count RESTART)"
+
+# 12: the static twin of 9 for the two SPL-6854 callers.
+gen_execs=$(grep -cP '^\t.*docker exec' "$GEN_MK")
+gen_locked=$(grep -cP '^\t\$\(TF_RUNNER_LOCKED\) docker exec' "$GEN_MK")
+[[ $gen_execs == 2 && $gen_locked == 2 ]] \
+  && grep -qF '_tf_import_under_lock _tf_import_existing_rows' "$IMPORT_SH" \
+  && pass "12 both generate-config execs run under TF_RUNNER_LOCKED, the imports under _tf_import_under_lock" \
+  || fail "12 generate-config execs $gen_execs, locked $gen_locked (or the import not under _tf_import_under_lock)"
 
 # 9: every docker exec line, and the PLAN_REF path, takes the shared lock.
 execs=$(grep -cP '^\t.*docker exec' "$MK")

@@ -35,6 +35,7 @@ export function picRuns(body: string, doc: string): PicRun[] {
 export type ParaRun = { kind: 'text', text: string } | { kind: 'pic', caption: string, path: string, k: number, n: number }
   | { kind: 'asset', caption: string, path: string }
   | { kind: 'media', caption: string, path: string, name: string, shown: DocMediaShown }
+  | { kind: 'file', caption: string, path: string, name: string, ext: string }
 
 /** how a media file of the doc is shown (spec 190 C6): its extension picks the element */
 export type DocMediaShown = 'image' | 'video' | 'audio'
@@ -45,10 +46,18 @@ const MEDIA_SHOWN: Record<string, DocMediaShown> = {
 }
 
 /* a file of the hub's media route (spec 190 C2, C6): ![caption](/v1/workspace/doctree/<doc>/media/<sha256>.<ext>).
-   Only the extensions of the media table; any other one is kind 'file', whose download card is row W4, so it stays text */
-const MEDIA = /!\[([^\]\n]*)\]\((\/v1\/workspace\/doctree\/([^/\s()]+)\/media\/([0-9a-f]{64}\.(png|jpg|gif|webp|mp4|webm|mp3|m4a|ogg|wav)))\)/g
+   An extension of the media table is shown inline (row W2); any other one (the hub's ^[a-z0-9]{1,16}$, `bin` when
+   none) is kind 'file': a download card, never inline (row W4, C10) */
+const MEDIA = /!\[([^\]\n]*)\]\((\/v1\/workspace\/doctree\/([^/\s()]+)\/media\/([0-9a-f]{64}\.([a-z0-9]{1,16})))\)/g
 
-/** a text run split around this doc's media files (row W2): the breaks around a player are not text */
+/** one media-route token as its run: a player for the media table, else the download card */
+function mediaRun(m: RegExpMatchArray): ParaRun {
+  const [, caption, path, , name, ext] = m
+  const shown = MEDIA_SHOWN[ext]
+  return shown ? { kind: 'media', caption: caption.trim(), path, name, shown } : { kind: 'file', caption: caption.trim(), path, name, ext }
+}
+
+/** a text run split around this doc's media files (rows W2, W4): the breaks around a player or a card are not text */
 function mediaRuns(text: string, doc: string): ParaRun[] {
   const out: ParaRun[] = []
   let at = 0
@@ -56,7 +65,7 @@ function mediaRuns(text: string, doc: string): ParaRun[] {
     if (m[3] !== doc) continue
     const before = text.slice(at, m.index).replace(/\n$/, '')
     if (before) out.push({ kind: 'text', text: before })
-    out.push({ kind: 'media', caption: m[1].trim(), path: m[2], name: m[4], shown: MEDIA_SHOWN[m[5]] })
+    out.push(mediaRun(m))
     at = m.index + m[0].length
     if (text[at] === '\n') at += 1
   }

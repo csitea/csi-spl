@@ -89,6 +89,7 @@ func (c *Client) rotate(ctx context.Context, old *Session, srv *SubmitServer) *S
 		return nil
 	}
 	srv.set(next)
+	c.boxLive.set(next) // a box_sample answer in flight goes out on next
 	go old.closeRotated()
 	c.Log.Info().Str("box", c.Cfg.BoxID).Msg("hub session rotated (make before break)")
 	return next

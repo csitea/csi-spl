@@ -1,15 +1,11 @@
 package hubclient
 
 import (
-	"context"
-	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/coder/websocket/wsjson"
 
 	"github.com/csitea/csi-spl/spool-hub-api/internal/wire"
 )
@@ -32,7 +28,10 @@ import (
 // the box as stale (7.4). The guard lives on the Client, not the Session, so
 // the 5-minute socket roll does not reset it.
 //
-// Not this row: the v2 handler (fresh du, FeatureBoxLiveV2) is row T14.
+// Row T14 (SPL-6318) answers with the v2 sample and a fresh du
+// (box_sample_v2.go), and drops a frame for the request in flight or the
+// one last answered: the hub's hello catch-up after a socket roll resends
+// a pending request.
 
 // DefaultBoxSampleMin is the box-side guard of spec 071 8.7.1.
 const DefaultBoxSampleMin = 60 * time.Second
@@ -45,6 +44,7 @@ type boxSampleGuard struct {
 	mu   sync.Mutex
 	busy bool      // a collection is in flight
 	last time.Time // start of the last accepted collection; zero = none yet
+	req  string    // the request id of that collection
 }
 
 // ParseBoxSampleMin reads SPOOL_BOX_SAMPLE_MIN_S: whole seconds, >= 1;
@@ -69,20 +69,22 @@ func (c *Client) boxSampleMin() time.Duration {
 	return c.BoxSampleMin
 }
 
-// boxSampleAccept takes the in-flight slot when both guards allow it; ""
-// = accepted, else the reason the frame is dropped.
-func (c *Client) boxSampleAccept() string {
+// boxSampleAccept takes the in-flight slot for req when both guards allow
+// it; "" = accepted, else the reason the frame is dropped.
+func (c *Client) boxSampleAccept(req string) string {
 	g := &c.boxSample
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	now := c.now()
 	switch {
+	case req == g.req:
+		return "a duplicate of the request in flight or last answered"
 	case g.busy:
 		return "a sample is already being collected"
 	case !g.last.IsZero() && now.Sub(g.last) < c.boxSampleMin():
 		return fmt.Sprintf("last sample started %s ago, the guard is %s", now.Sub(g.last).Round(time.Second), c.boxSampleMin())
 	}
-	g.busy, g.last = true, now
+	g.busy, g.last, g.req = true, now, req
 	return ""
 }
 
@@ -121,7 +123,7 @@ func (s *Session) boxSampleFrame(f wire.Frame) {
 		log.Warn().Msg("box_sample frame without a request id dropped")
 		return
 	}
-	if why := s.c.boxSampleAccept(); why != "" {
+	if why := s.c.boxSampleAccept(f.MsgID); why != "" {
 		log.Info().Str("why", why).Msg("box_sample frame dropped")
 		return
 	}
@@ -129,24 +131,4 @@ func (s *Session) boxSampleFrame(f wire.Frame) {
 		defer s.c.boxSampleDone()
 		s.boxSampleAnswer(f.MsgID)
 	}()
-}
-
-// boxSampleAnswer collects one sample and writes its box_sample_put.
-func (s *Session) boxSampleAnswer(req string) {
-	log := s.c.Log.With().Str("req", req).Logger()
-	got, err := s.boxSampler().Collect(s.ctx)
-	if err != nil {
-		log.Warn().Err(err).Msg("box_sample: no sample sent")
-		return
-	}
-	lane, err := json.Marshal(got.Stat)
-	if err != nil {
-		log.Warn().Err(err).Msg("box_sample: sample not encoded")
-		return
-	}
-	ctx, cancel := context.WithTimeout(s.ctx, boxSampleWriteTimeout)
-	defer cancel()
-	if err := wsjson.Write(ctx, s.conn, wire.Frame{Type: wire.TBoxSamplePut, MsgID: req, Lane: lane}); err != nil {
-		log.Warn().Err(err).Msg("box_sample_put not sent; the hub reads this box as stale")
-	}
 }

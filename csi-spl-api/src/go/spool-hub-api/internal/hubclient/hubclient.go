@@ -171,10 +171,14 @@ type Client struct {
 	// BoxSampler collects the sample a box_sample frame asks for
 	// (box_sample_frame.go, spec 071 7.6.3); nil = the live box. Its Box is
 	// always the session's box. BoxSampleMin is the box-side guard
-	// (SPOOL_BOX_SAMPLE_MIN_S); 0 = DefaultBoxSampleMin.
+	// (SPOOL_BOX_SAMPLE_MIN_S); 0 = DefaultBoxSampleMin. BoxDu runs the
+	// fresh du of the answer (box_sample_v2.go, spec 071 8.4.1, row T14);
+	// nil = the answer carries no top dirs.
 	BoxSampler   *BoxSampler
 	BoxSampleMin time.Duration
+	BoxDu        *BoxFreshDu
 	boxSample    boxSampleGuard
+	boxLive      boxLiveSess
 	// SigninRelay runs the signin_relay frames of spec 181 B11
 	// (signin_relay_frame.go) on a private VM; nil = this box does not say
 	// FeatureSigninRelay in its hello, so the hub never sends it one.
@@ -508,10 +512,11 @@ func (c *Client) hello(role, box string, priv ed25519.PrivateKey, nonce string, 
 	}
 	// SPL-987 backfill.go, SPL-997 fallback.go, spec 059 S2 commit (readLoop),
 	// spec 033 K.4.3 kinds13 (this binary's msg.Validate takes the 13 kinds),
-	// spec 071 7.6.1 box_sample (box_sample_frame.go), spec 053 S1 live_ack
-	// (live_ack.go: shown acks from the agent hook, SPL-6517)
+	// spec 071 7.6.1 box_sample (box_sample_frame.go) and 8.4.1 box_live_v2
+	// (box_sample_v2.go), spec 053 S1 live_ack (live_ack.go: shown acks from
+	// the agent hook, SPL-6517)
 	hello.Features = []string{wire.FeatureBackfill, wire.FeatureFallback, wire.FeatureCommit, wire.FeatureKinds13,
-		wire.FeatureBoxSample, wire.FeatureLiveAck}
+		wire.FeatureBoxSample, wire.FeatureBoxLiveV2, wire.FeatureLiveAck}
 	if c.SigninRelay != nil { // spec 181 B11: only a box that runs the relay is asked
 		hello.Features = append(hello.Features, wire.FeatureSigninRelay)
 	}

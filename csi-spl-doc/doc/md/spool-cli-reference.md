@@ -721,6 +721,8 @@ Run the persistent box sidecar daemon that maintains synchronization with the hu
 |---|---|---|
 | none | none | Connects to `$SPOOL_HUB_URL` and maintains delivery queues |
 
+It also answers the hub's Refresh on Monitoring > Boxes (spec 071 8.4.1): its hello says `box_sample` and `box_live_v2`, and on each `box_sample` frame it collects the `htop` header and `df` first, then runs a fresh `nice -n 19 ionice -c 3 spool box-stats du-cache --force` (30 s cap, the cron's `du.lock` waited on and its file reused) into `$SPL_VAR_APP_DIR/box-stats/`, and sends the sample with the fresh top directories on the socket that is current then. At most one answer per `SPOOL_BOX_SAMPLE_MIN_S` (default 60 s), one in flight, and a resent request is not answered twice. Without `SPL_VAR_APP_DIR` in its environment the answer carries no top directories.
+
 ```bash
 spool hub-run
 ```

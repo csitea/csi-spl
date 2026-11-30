@@ -340,14 +340,17 @@ func (k *boxClock) add(d time.Duration) {
 	k.mu.Unlock()
 }
 
-// boxSampleSession dials a role=box session on h with the fixture sampler s
-// and the clock k.
-func boxSampleSession(t *testing.T, h *boxSampleHub, s BoxSampler, k *boxClock) (*Client, *Session) {
+// boxSampleSession dials a role=box session on h with the fixture sampler s,
+// the clock k and, when given, the fresh du of row T14.
+func boxSampleSession(t *testing.T, h *boxSampleHub, s BoxSampler, k *boxClock, du ...*BoxFreshDu) (*Client, *Session) {
 	t.Helper()
 	c := testClient(t)
 	c.Cfg.HubURL, c.Cfg.Tenant = h.srv.URL, "t1"
 	c.ReadyTimeout, c.KeepAlive, c.Now = 10*time.Second, -1, k.now
 	c.BoxSampler = &s
+	if len(du) > 0 {
+		c.BoxDu = du[0]
+	}
 	sess, err := c.Dial(context.Background(), wire.RoleBox)
 	if err != nil {
 		t.Fatal(err)
@@ -383,16 +386,23 @@ func boxSampleBarrier(t *testing.T, h *boxSampleHub, c *Client, tag string) {
 	}
 }
 
-// boxPutStat decodes a put's lane strictly, as the hub will.
+// boxPutStat decodes a put's lane strictly, as the hub will, and returns
+// its box_stats row (the v2 snapshot of row T14: boxPutLane).
 func boxPutStat(t *testing.T, f wire.Frame) store.BoxStat {
 	t.Helper()
-	var st store.BoxStat
+	return boxPutLane(t, f).BoxStat
+}
+
+// boxPutLane decodes a put's lane strictly: the row and its snapshot.
+func boxPutLane(t *testing.T, f wire.Frame) boxSampleLane {
+	t.Helper()
+	var l boxSampleLane
 	dec := json.NewDecoder(strings.NewReader(string(f.Lane)))
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(&st); err != nil {
+	if err := dec.Decode(&l); err != nil {
 		t.Fatalf("box_sample_put lane %s: %v", f.Lane, err)
 	}
-	return st
+	return l
 }
 
 func TestBoxSampleFrameAnswers(t *testing.T) {

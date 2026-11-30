@@ -576,6 +576,7 @@ func (c *Client) hold(ctx context.Context, sess *Session) error {
 func (c *Client) holdLink(ctx context.Context, sess *Session, srv *SubmitServer) (bool, error) {
 	for {
 		srv.set(sess)
+		c.boxLive.set(sess)
 		next, planned, err := c.holdOne(ctx, sess, srv)
 		if next == nil {
 			return planned, err

@@ -1311,6 +1311,11 @@ func boxClient(cfg *config.Config) (*hubclient.Client, error) {
 	if c.BoxSampleMin, err = hubclient.ParseBoxSampleMin(os.Getenv("SPOOL_BOX_SAMPLE_MIN_S")); err != nil {
 		return nil, fmt.Errorf("$SPOOL_BOX_SAMPLE_MIN_S: %w", err)
 	}
+	// spec 071 8.4.1 (row T14): a Refresh runs a fresh du into the cron's
+	// cache; no $SPL_VAR_APP_DIR = the answer carries no top dirs
+	if d := boxStatsDir(""); d != "" {
+		c.BoxDu = &hubclient.BoxFreshDu{Dir: d}
+	}
 	if err := setQueueDurations(cfg, c); err != nil {
 		return nil, err
 	}

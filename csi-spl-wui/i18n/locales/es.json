@@ -3732,7 +3732,11 @@
       "digest": "resumen",
       "news": "noticias",
       "event": "evento"
-    }
+    },
+    "picture_open": "Abrir la imagen en su tamaño real",
+    "picture_prev": "Imagen anterior",
+    "picture_next": "Imagen siguiente",
+    "picture_actual": "Tamaño real"
   },
   "footer": {
     "powered_by": "Con tecnología de {link}"

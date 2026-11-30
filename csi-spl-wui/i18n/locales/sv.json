@@ -3732,7 +3732,11 @@
       "digest": "sammanfattning",
       "news": "nyheter",
       "event": "evenemang"
-    }
+    },
+    "picture_open": "Öppna bilden i verklig storlek",
+    "picture_prev": "Föregående bild",
+    "picture_next": "Nästa bild",
+    "picture_actual": "Verklig storlek"
   },
   "footer": {
     "powered_by": "Drivs av {link}"

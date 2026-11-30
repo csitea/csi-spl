@@ -3732,7 +3732,11 @@
       "digest": "digest",
       "news": "news",
       "event": "event"
-    }
+    },
+    "picture_open": "Open the picture at its own size",
+    "picture_prev": "Previous picture",
+    "picture_next": "Next picture",
+    "picture_actual": "Actual size"
   },
   "footer": {
     "powered_by": "Powered by {link}"

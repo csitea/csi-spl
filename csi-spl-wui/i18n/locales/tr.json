@@ -3732,7 +3732,11 @@
       "digest": "özet",
       "news": "haberler",
       "event": "etkinlik"
-    }
+    },
+    "picture_open": "Resmi gerçek boyutunda aç",
+    "picture_prev": "Önceki resim",
+    "picture_next": "Sonraki resim",
+    "picture_actual": "Gerçek boyut"
   },
   "footer": {
     "powered_by": "{link} ile güçlendirilmiştir"

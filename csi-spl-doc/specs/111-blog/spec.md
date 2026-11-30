@@ -192,6 +192,24 @@ One file shape, with a `type` field:
   the next app page load that sees the session signed in, which for a
   reader who is already signed in is not a new sign-in
   (`preferred-theme.client.ts`).
+- **Pictures open at their own size** (HUM-10, csitea 779aef41, msgs
+  47a96f20, 9cd971f5 and 258a1259; poll 4cef3661 answer A; SPL-6881). The
+  cover is never cropped, whatever its shape: it keeps its natural aspect,
+  at most the column wide and 70% of the screen tall
+  (`.bpost__cover`, `object-fit: contain`). Every picture of a post, the
+  cover and the gallery, in every language, is a button: a click, a tap or
+  Enter opens the viewer (`BlogLightbox.vue`, a modal `<dialog>`, its own
+  chunk fetched on the first click, so the first download does not grow).
+  It shows the served picture (the one the media store holds, never a
+  larger original kept elsewhere) at its natural size when it fits the screen, else
+  fitted to the screen; "Actual size" shows it 1:1 in a scrolling stage.
+  With more than one picture, arrows, the arrow keys and a swipe step
+  through them in page order (cover, then gallery), wrapping both ways.
+  Esc, the close button, a click outside the picture and Back close it;
+  the page stays the post and the focus returns to the picture. The labels
+  are translation keys (`blog.picture_open`, `_prev`, `_next`, `_actual`,
+  `common.close`). Tests: `csi-spl-wui/tests/unit/blog-lightbox.test.mjs`,
+  `csi-spl-wui/tests/e2e/blog-lightbox.test.mjs`.
 
 - **Share row** (HUM-10, t1 c15a822c). Under the title of a post, one quiet
   row of icon buttons: Copy link, LinkedIn, Facebook, X, WhatsApp, Telegram,
@@ -829,4 +847,4 @@ Links: [075](../075-docs-section/spec.md), [090](../090-marketing-automation/spe
 [092](../092-box-power-loss/), [107](../107-hours-tracking/spec.md), [109](../109-desktop-ui-refactor/spec.md),
 [110](../110-mistral-vendor/spec.md).
 
-<!-- version: 1.0.2 · updated: 2026-11-21 · last-edit: 2026-11-21T05:00:00Z -->
+<!-- version: 1.0.3 · updated: 2026-11-30 · last-edit: 2026-11-30T14:40:00Z -->

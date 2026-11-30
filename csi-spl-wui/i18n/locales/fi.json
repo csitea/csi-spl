@@ -3732,7 +3732,11 @@
       "digest": "kooste",
       "news": "uutiset",
       "event": "tapahtuma"
-    }
+    },
+    "picture_open": "Avaa kuva sen omassa koossa",
+    "picture_prev": "Edellinen kuva",
+    "picture_next": "Seuraava kuva",
+    "picture_actual": "Todellinen koko"
   },
   "footer": {
     "powered_by": "Toteutus: {link}"

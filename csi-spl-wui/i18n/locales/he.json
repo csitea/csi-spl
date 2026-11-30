@@ -3732,7 +3732,11 @@
       "digest": "סיכום",
       "news": "חדשות",
       "event": "אירוע"
-    }
+    },
+    "picture_open": "פתיחת התמונה בגודלה האמיתי",
+    "picture_prev": "התמונה הקודמת",
+    "picture_next": "התמונה הבאה",
+    "picture_actual": "גודל אמיתי"
   },
   "footer": {
     "powered_by": "מופעל על ידי {link}"

@@ -5,6 +5,9 @@
 //   feed.msg_menu.why.pause for a viewer the policy does not allow.
 // - the client keeps each topic's pause from a list row, a topic read, the
 //   route's answer and a live `topic_paused` frame; PUT pauses, DELETE resumes.
+// - nothing is offered where the hub refuses whoever asks: the lobby task
+//   itself (409 lobby_task) and an archived topic (409 topic_archived); the
+//   mock refuses both as the hub does (R7 W1, W2).
 // - the socket hands `topic_paused` to onTopic; every new key is in en.json.
 // Run: node tests/unit/topic-pause.test.mjs
 import { describe, it } from 'node:test'
@@ -12,7 +15,8 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { bindPauseFrames, mayPauseTopic, pauseErrorKey, pauseMenuItem, PAUSE_WHY } from '../../src/utils/topic-pause.mjs'
+import { bindPauseFrames, mayPauseTopic, pauseErrorKey, pauseMenuItem, pauseOffered, pauseRefusal, PAUSE_WHY } from '../../src/utils/topic-pause.mjs'
+import { mockSetTopicPaused } from '../../src/utils/spool-client-mock.mjs'
 import { msgMenuItems } from '../../src/utils/msg-menu.mjs'
 import { createSpoolClient } from '../../src/utils/spool-client.mjs'
 
@@ -70,6 +74,31 @@ describe('the hub\'s refusals name their reason', () => {
     assert.equal(pauseErrorKey({ token: 'lobby_task' }), 'topic.pause.err.lobby')
     assert.equal(pauseErrorKey(new Error('x')), 'topic.pause.err.failed')
     assert.equal(pauseErrorKey(null), 'topic.pause.err.failed')
+  })
+})
+
+describe('nothing is offered where the hub refuses whoever asks (R7 W1, W2)', () => {
+  const LOBBY = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+  it('the lobby task itself: lobby_task, not offered', () => {
+    assert.equal(pauseRefusal(LOBBY, LOBBY, ''), 'lobby_task')
+    assert.equal(pauseOffered(LOBBY, LOBBY, ''), false)
+  })
+  it('an archived topic: topic_archived, not offered', () => {
+    assert.equal(pauseRefusal(TASK, LOBBY, '2026-11-30T10:00:00Z'), 'topic_archived')
+    assert.equal(pauseOffered(TASK, LOBBY, '2026-11-30T10:00:00Z'), false)
+  })
+  it('a live topic of #lobby or any channel is offered; no task id, nothing', () => {
+    assert.equal(pauseRefusal(TASK, LOBBY, ''), '')
+    assert.equal(pauseOffered(TASK, LOBBY, ''), true)
+    assert.equal(pauseOffered(TASK, '', undefined), true)
+    assert.equal(pauseOffered('', LOBBY, ''), false)
+  })
+  it('the mock refuses both with the hub\'s 409 token, and pauses a live topic', () => {
+    const ARCH = '99999999-9999-4999-8999-999999999999'
+    const state = { me: { id: 'HUM-1' }, messages: [{ msg_id: 'm1', task_id: TASK, is_parent: 1 }], archived: [{ msg_id: 'm9', task_id: ARCH, archived_at: '2026-11-30T10:00:00Z' }] }
+    assert.throws(() => mockSetTopicPaused(state, LOBBY, true), (e) => e.status === 409 && e.token === 'lobby_task' && pauseErrorKey(e) === 'topic.pause.err.lobby')
+    assert.throws(() => mockSetTopicPaused(state, ARCH, true), (e) => e.status === 409 && e.token === 'topic_archived')
+    assert.equal(mockSetTopicPaused(state, TASK, true).paused, true)
   })
 })
 

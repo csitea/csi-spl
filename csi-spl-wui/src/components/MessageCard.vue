@@ -744,9 +744,10 @@ const cardRoute = useRoute()
 const channelPill = computed(() => tagCard.value && Boolean(props.msg.channel) && /^\/tag\/[^/]+$/.test(productPath(cardRoute.path)))
 
 /* spec 179 B6: a topic card shows its pause, and its menu offers Pause / Resume agents (3.1: who may archive) */
-const cardPause = useTopicPause(() => String(props.msg.task_id || ''), () => props.msg)
+const cardPause = useTopicPause(() => String(props.msg.task_id || ''), () => props.msg, () => (props.msg as { archived_at?: string }).archived_at)
 const cardPaused = computed(() => props.msg.is_parent !== 0 && Boolean(cardPause.pause.value))
-const menuPause = computed(() => (props.topicMenu && isTopicCard(props.msg) ? { paused: cardPaused.value, allowed: cardPause.allowed.value } : undefined))
+/* no entry where the hub refuses whoever asks: the lobby task's own card, an archived topic (R7 W1, W2) */
+const menuPause = computed(() => (props.topicMenu && isTopicCard(props.msg) && cardPause.offered.value ? { paused: cardPaused.value, allowed: cardPause.allowed.value } : undefined))
 
 /* the template refs: the row, the edit box, and the clip box with its content */
 const rowEl = ref<HTMLElement | null>(null)

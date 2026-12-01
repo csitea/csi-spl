@@ -67,30 +67,19 @@
 #    pnpm.auditConfig.ignoreGhsas carries the same id: remove them together.
 #    Re-checked 2026-11-24 (owner t1 80e54ed8 answer C, renewed 30 days); the
 #    real fix is SPL-5070. Re-check by 2026-12-30 (SPL-5474).
-# Review / re-check by 2026-11-30 (the two tooling ignores, SPL-4508).
+#  - minimatch 10.2.6 (npm, GHSA-g3hv-75wg-m249) and glob 10.5.0/13.0.6
+#    (npm, GHSA-3g3m-2fjr-6pw4), SPL-4508: dropped 2026-12-01 (SPL-6946)
+#    when the ignores expired. glob 14.0.7 since SPL-6939 left no vulnerable
+#    glob; the last minimatch 10.2.6 (readdir-glob 3.0.0 under archiver 8,
+#    nitropack build tooling) moved to 11.0.10 by the pnpm override
+#    minimatch@>=10.0.0 <11.0.1. Removed from package.json
+#    pnpm.auditConfig.ignoreGhsas too.
 
 # SPL-2908: the three nuxt 3.21.11 advisories that reddened workflow 70 on 2026-10-22.
 [[IgnoredVulns]]
 id = "GHSA-vjh5-4x84-xrqp" # SPL-2908
 ignoreUntil = 2026-12-27
 reason = "nuxt + @nuxt/nitro-server 4.6.4 since SPL-5070, outside the advisory: GitHub's own record (gh api /advisories/GHSA-vjh5-4x84-xrqp) bounds the unpatched 3.x range at < 4.0.0 and lists 4.x fixed in 4.6.2, but the OSV record drops that 3.x upper bound (introduced 3.0.0, no fixed), so osv-scanner 2.6.0 matches every later version. A false positive of the OSV data, pnpm audit (workflow 15) does not list it. Remove when osv-scanner names the ignore unused."
-
-# SPL-4508: three moderate npm advisories that reddened workflows 15 and 70 on
-# 2026-10-31 (run 41207686407) with no lockfile change. Each is fixed only in a
-# new major that its dependents do not accept, so a pnpm override would force a
-# major under them; the real fix is the nuxt 4 migration. None reaches the
-# shipped WUI, which is `nuxt generate` static output on Firebase Hosting. The
-# pnpm audit leg (workflow 15) carries the same three ids in
-# csi-spl-wui/package.json pnpm.auditConfig.ignoreGhsas: remove them together.
-[[IgnoredVulns]]
-id = "GHSA-g3hv-75wg-m249" # SPL-4508
-ignoreUntil = 2026-11-30
-reason = "minimatch 5.1.9/9.0.9/10.2.6: fixed only in 11.0.1, no fixed 5.x/9.x/10.x; every path is build or lint tooling (eslint, typescript-estree, nitropack via @vercel/nft and archiver) matching patterns from our own config, never user input; not in the generated WUI bundle."
-
-[[IgnoredVulns]]
-id = "GHSA-3g3m-2fjr-6pw4" # SPL-4508
-ignoreUntil = 2026-11-30
-reason = "glob 10.5.0/13.0.6: fixed only in 14.0.2, no fixed 10.x/13.x; pulled only at build time by nitropack (@vercel/nft, archiver), and the bug needs a caller that bounds an untrusted walk with an AbortSignal; not in the generated WUI bundle."
 
 # SPL-5804: three nuxt 3.21.11 advisories published 2026-11-16 that reddened
 # workflows 15 (run 44103906446) and 70 (run 44103906824) on 013cb71bf with no

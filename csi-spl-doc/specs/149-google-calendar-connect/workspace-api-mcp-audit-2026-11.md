@@ -9,7 +9,9 @@ cnf, GCP or key was touched to write it.
 - **Trees**: csi-spl `origin/master` at `6d70ad7b5` (2026-12-01), and the two
   sibling repos the holder already grepped, at the `HEAD` of their box
   checkouts: csi-web `45c536c` (2026-10-27) and csi-rel `af92ce98`
-  (2026-11-08). Paths below are relative to each repo's root.
+  (2026-11-08). Paths below are relative to each repo's root. Rows 15 and
+  16 were added after the R7 review; `git diff --stat 6d70ad7b5 6f734125b`
+  on their csi-spl files is empty, so they hold at both shas.
 - **The rule** as summarised by the dispatch holder in `2ce67ae2` from
   Google's notice of 2026-11-25. This audit did **not** read Google's own
   text, so every verdict below holds only under that summary:
@@ -36,6 +38,7 @@ Every row below cites one of these as `G1`, `G2` and so on.
 | G7 | the G1 pattern plus `gspread\|googleapiclient`, as `git grep ... HEAD` in csi-web and csi-rel | Sheets (and `drive.readonly`) in the secrets sheet sync (both repos) and in the wholesaler product sync (csi-rel) |
 | G8 | `grep -oE '"SPOOL_HUB_(GCAL_WORKSPACES\|CONTACTS_WORKSPACES\|CONTACTS_SCOPES\|GCAL_SCOPES\|CONTACTS_PHOTO_HOSTS)": "[^"]*"' csi-spl-cnf/csi-spl/<env>/tf/030-cloud-run-hub.vars.tfvars` | the same on dev and prd: both sync switches `all`; scopes `calendar.app.created` + `calendar.readonly` and `contacts.readonly`; photo hosts empty |
 | G9 | `git grep -nIiE 'smtp\.gmail' ...` in all three repos | the mail relays of the hub, csi-web and csi-rel send over SMTP to Gmail |
+| G10 | `git grep -nIiE 'imaplib\|imap\.gmail\|IMAP4_SSL\|X-GM-LABELS' origin/master -- . ':!*.md' ':!*.html'` (csi-spl), the same with `HEAD` in csi-web and csi-rel | csi-spl: the e2e mail readers `m3-e2e.py` and `invite-e2e.py`; csi-rel: four `csi-rel-orc/src/python/mail/verify_*.py` readers; csi-web: nothing |
 
 ## 2. Every Workspace API call
 
@@ -66,17 +69,26 @@ Sibling repos (G7):
 
 | # | file:line | API, scope | runs as | trigger | volume |
 |---|---|---|---|---|---|
-| 12 | csi-web `csi-web-inf/src/python/gsheet-secrets-to-gcp/gsheet_secrets_to_gcp/gsheet_secrets_sync.py:121`, `:126`, `:141`; `gsheet_secrets_to_gcp.py:107`, `:130` | Sheets v4 via gspread, `spreadsheets.readonly` + `drive.readonly` | the app's `-all` service account (`csi-web-inf/src/bash/run/gcp-sync-secrets.func.sh:51`, by key name only) | an operator runs `do_gcp_sync_secrets` or `do_gcp_update_secrets` by hand, or an agent lane runs that action | a few calls per run (open the sheet, read the `all` and the env worksheets) |
+| 12 | csi-web `csi-web-inf/src/python/gsheet-secrets-to-gcp/gsheet_secrets_to_gcp/gsheet_secrets_sync.py:121`, `:126`, `:141`; `gsheet_secrets_to_gcp.py:107`, `:130`; `gsheet_secrets_to_kdbx.py:189` | Sheets v4 via gspread, `spreadsheets.readonly` + `drive.readonly` | the app's `-all` service account (`csi-web-inf/src/bash/run/gcp-sync-secrets.func.sh:51`, by key name only) | an operator runs `do_gcp_sync_secrets` or `do_gcp_update_secrets` by hand, or an agent lane runs that action | a few calls per run (open the sheet, read the `all` and the env worksheets) |
 | 13 | csi-rel `csi-rel-iac/src/python/gsheet-secrets-to-gcp/gsheet_secrets_to_gcp/gsheet_secrets_sync.py:122`, `:127`, `:142`; `gsheet_secrets_to_gcp.py:109`, `:132`; `gsheet_secrets_to_kdbx.py:189` | as 12 | the app's `-all` service account (`csi-rel-iac/src/bash/run/gcp-sync-secrets.func.sh:35`) | an operator or an agent runs `do_gcp_sync_secrets`, `do_gcp_update_secrets` or the orc `do_keepassxc_sync_secrets` | as 12 |
 | 14 | csi-rel `csi-rel-orc/src/python/<wholesaler>-sync/sync_<wholesaler>.py:489`..`:494` (`git grep -n 'spreadsheets().values().get' HEAD` finds it) | Sheets v4 `spreadsheets.values.get`, `spreadsheets.readonly` | the `csi-rel-gsheets-sync` service account (terraform step `003-gcp-iam-users`) | an operator runs the product sync with a sheet id; no cron or CI job calls it live (`.github/workflows/10_ci-quality.yml:1269`..`:1276`: unit suite only, "Live per-env validation stays operator-run") | one call per run |
+
+Gmail mailbox reads over IMAP (G10). They use IMAP, not a REST API, but
+they read a Gmail mailbox, so they get a row too:
+
+| # | file:line | protocol, mailbox | runs as | trigger | volume |
+|---|---|---|---|---|---|
+| 15 | csi-spl `csi-spl-orc/src/bash/scripts/m3-e2e.py:262`..`:264` (`imaplib.IMAP4_SSL(IMAP_HOST, 993)`, then `select('"[Gmail]/All Mail"', readonly=True)`; host default `imap.gmail.com`, `:84`); `invite-e2e.py:142` reuses it (`m3.imap_open()`) and reads Gmail labels (`X-GM-LABELS`, `:149`) | IMAP, read-only, the hub's mail relay mailbox | the relay's own login, its password read from Secret Manager; the host comes from cnf `SPOOL_HUB_MAIL_SMTP_HOST` (`smtp.gmail.com`, `dev.env.yaml:460`, `prd.env.yaml:465`) as `imap.${host#smtp.}` | the CI jobs `invite-e2e` and `invite-e2e-prd` after every hub deploy (`.github/workflows/20_hub-build-deploy.yml:1079`, `:1129`); and agent lanes and probes that run the actions `spl-invite-e2e.func.sh:79`, `spl-invite-native-e2e.func.sh:86`, `spl-m3-e2e.func.sh:195`, `spl-mail-verify-token.func.sh:33`, `spl-native-auth-e2e.func.sh:56`, `spl-paid-owner-probe.func.sh:49`, `spl-probe-member-seat.func.sh:105` (all under `csi-spl-orc/src/bash/run/`) | a few searches and fetches per run; at least two runs per hub deploy |
+| 16 | csi-rel `csi-rel-orc/src/python/mail/verify_relay_e2e.py:56`, `verify_ops_paid_mail.py:58`, `verify_customer_receipt_mail.py:150`, `verify_order_confirmation_eta.py:105` (each `imaplib.IMAP4_SSL("imap.gmail.com", 993)`) | IMAP, csi-rel's relay mailbox | the relay's login | an operator or an agent runs `csi-rel-orc/src/bash/run/alert-relay-drill.func.sh` or `csi-rel-orc/src/bash/scripts/smoke-paid-receipt-mail.sh` | a few calls per run |
 
 These are not Workspace API calls. They are listed so nobody has to
 re-grep them:
 
 - the sign-in with Google (`SPOOL_HUB_AUTH_GOOGLE_SCOPES`
   `openid email profile`): identity only, no Workspace data;
-- the mail relays of the hub, csi-web and csi-rel (G9): SMTP submission to
-  Gmail, send only, no REST API, no mailbox read;
+- the mail relays' **sending** in the hub, csi-web and csi-rel (G9): SMTP
+  submission to Gmail, no REST API. Reading those mailboxes is rows 15 and
+  16;
 - `sheets.googleapis.com` in
   `csi-spl-iac/src/bash/run/gcp-modify-project-apis-enable.func.sh:11` and
   its two disable twins: an API on the enable list with no caller in csi-spl
@@ -111,6 +123,7 @@ decides what is read, and no agent receives the Workspace data:
 | 10, 11 | not called | nothing to move |
 | 12, 13 | **unclear** | a fixed script, but an agent lane can run it. Settled by Google's own definition of "similar access tool", and by whether a service account reading a sheet shared with it counts as access to a user's Workspace data |
 | 14 | **unclear** | as 12 and 13; operator-run today |
+| 15, 16 | **unclear** | CI and agent lanes read a Gmail mailbox, but over IMAP, not a REST API. Settled by whether Google's text covers IMAP at all, and whether the relay mailbox is a Workspace account or a consumer one |
 
 Under the summarised rule, no row is a clear "must move to MCP by
 2027-02-01". Rows 1..11 would have to move under one reading only: that
@@ -152,7 +165,11 @@ neither.
 - csi-spl calls two Workspace APIs, Calendar v3 and People v1, on both dev
   and prd. It calls them only from the hub's server code, with each
   member's own OAuth grant. No agent, MCP tool or model reads that data, and
-  the WUI calls no Google API. Drive (spec 194) and Gmail are not used.
+  the WUI calls no Google API. Drive (spec 194) is not used, and Gmail's
+  REST API is not used.
+- Gmail **is** read over IMAP: csi-spl's e2e mail checks (CI after every
+  hub deploy, and agent-run probes) and csi-rel's mail verifiers read the
+  relay mailboxes (rows 15, 16). Whether the rule covers IMAP is open.
 - Under the holder's summary of the rule, none of it must move to MCP. The
   open risk is storage: the hub keeps imported calendar events and contacts
   long-term. The AI Tools Addendum forbids that **if** it applies to the
@@ -185,3 +202,7 @@ neither.
    operator-run, or move the sheet data to a non-Workspace source. Do it
    before 2027-02-01 if Google's text counts an agent-run script as agent
    access.
+8. **The IMAP mail reads** (rows 15, 16): find out whether the rule covers
+   IMAP and whether the relay mailboxes are Workspace accounts. Then either
+   keep the e2e and verifier reads on IMAP, or move them to a non-Gmail
+   test mailbox.

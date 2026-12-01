@@ -299,6 +299,21 @@ Assign descriptive extensions to attachments previously stored under raw content
 spool attach-rename --msg-id 12345678-1234-1234-1234-123456789abc --as a-510 --dry-run
 ```
 
+### 2.7 spool topic-pause
+
+Relay a person's pause, or resume, of the agents of one discussion (spec 179 section 3.2, Door B layer B2). The hub refuses it unless `--cause` is a person's (`HUM-<n>`) post in that topic and that person may pause it: the workspace's "Who can archive topics" setting (`everyone`, `starter` or `admins`) decides, as for an archive. The hub records that person as the one who paused, never the agent. An archived topic answers `409 topic_archived`, the `#lobby` task `409 lobby_task`. A paused (on hold) discussion releases its agents: each lane bound to it is ended `onhold` and closed at a safe point, and on Resume it is placed again as a fresh lane from its issue (`do_spl_paused_seats_free`). Prints the hub's answer `{task_id, paused, paused_at, paused_by, pause_reason}`. A dispatcher runs it through `cd csi-spl-orc && ./run -a do_spl_topic_pause` (`TOPIC_ID`, `PAUSE_CAUSE_MSG`, `TOPIC_PAUSE_OP=pause|resume`, dry run unless `DRY_RUN=0`).
+
+| Flag | Default | Description |
+|---|---|---|
+| `--task <uuid>` | none | Topic task UUID, the `?topic=` of the WUI URL (required) |
+| `--as <id>` | none | Acting agent identifier, one this box announced (required) |
+| `--cause <uuid>` | none | Message ID of the person's post in the topic that asked for it (required) |
+| `--resume` | `false` | Resume the topic's agents instead of pausing them |
+
+```bash
+spool topic-pause --task 12345678-1234-1234-1234-123456789abc --as a-510 --cause 87654321-4321-4321-4321-cba987654321
+```
+
 <a id="ws-doc-9d89319a-7de2-44f6-ac57-2886a4a7b547"></a>
 ## 3 Files and blobs
 
@@ -557,11 +572,17 @@ Query fleet lane allocations or register an agent's active workspace assignment.
 | `--branch <branch>` | none | Active git branch |
 | `--scope <scope>` | none | Single-line work scope summary |
 | `--files <paths>` | none | Comma-separated paths owned by the lane |
-| `--topic <uuid>` | none | Assigned topic task UUID |
+| `--topic <uuid>` | none | Assigned topic task UUID; with `--archived` or `--paused`: the topic to read (full or 8-hex id) |
 | `--state <state>` | `live` | Lane lifecycle state: `live` or `done`. On a list (no `--agent`) only the rows in that state; without it every row (SPL-4630) |
+| `--archived` | `false` | List the live rows whose topic is archived (with `--box`: that box's only); with `--topic`: only that topic's archive stamp. Writes nothing |
+| `--paused` | `false` | List the live rows whose topic is paused (with `--box`: that box's only), each with `topic_paused_at`, `topic_paused_by`, `topic_pause_reason` and `issue_held` (the lane's issue is one the pause put on hold); with `--topic`: only that topic's pause. Writes nothing; `--archived` and `--paused` are two reads, give one (spec 179) |
 
 ```bash
 spool lane --fleet default
+```
+
+```bash
+spool lane --fleet default --paused --topic 12345678
 ```
 
 <a id="ws-doc-6e9fcbf4-3faf-4ce3-9849-b26078bf9c5c"></a>

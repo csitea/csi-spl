@@ -42,6 +42,13 @@
 #                     guide's section: do_spl_export_constitution_coding_standards
 #                     with DRY_RUN=1, so it never writes; an export that cannot
 #                     run is red, never equal
+#  10 pause-rule      spec 179: fleet-rules-index.md has ONE row "a paused
+#                     discussion frees its agents" that says a held issue is
+#                     `onhold` (paused = on hold), every path and do_* action
+#                     it names is on the tree, and spool-cli-reference.md
+#                     documents `spool topic-pause` with exactly the flags of
+#                     cmd/spool/topic_pause.go and the `--paused` read of
+#                     `spool lane` that cmd/spool/lane.go defines
 #   It runs in the pre-push hygiene part (do_check_pre_push) and in the orc
 #   suite (tests/check-fleet-rules-drift.tst.sh). Read-only.
 # @param FLEET_RULES_TREE (optional) - default: $APP_PATH, the checkout to read
@@ -66,12 +73,13 @@ do_check_fleet_rules_drift() {
   _frd_commit_address "$tree" || rc=1
   _frd_repo_refs "$tree" || rc=1
   _frd_constitution "$tree" || rc=1
+  _frd_pause_rule "$tree" || rc=1
 
   if (( rc )); then
     _frd_log "FAIL fleet rules drift: two sources disagree, or an agent doc names what is not on the tree (above); fix the copy that is not the home named in fleet-rules-index.md"
     return 1
   fi
-  _frd_log "OK fleet rules: no drift over 9 pinned facts in $tree${home:+ and the installed copies under $home/.claude}"
+  _frd_log "OK fleet rules: no drift over 10 pinned facts in $tree${home:+ and the installed copies under $home/.claude}"
 }
 
 _frd_log() { if declare -F do_log >/dev/null; then do_log "$*"; else echo "$*"; fi; }
@@ -342,6 +350,61 @@ _frd_repo_refs() {  # <tree>
   _frd_dir_table "$t" || bad=1
   (( n )) || { _frd_log "FAIL repo-refs: no reference found in $_FRD_AGENT_DOCS $_FRD_ACTION_DOCS"; return 1; }
   (( bad )) || _frd_log "OK repo-refs: $n references in $_FRD_AGENT_DOCS and the actions of $_FRD_ACTION_DOCS are on the tree ($ign git-ignored, skipped)"
+  return "$bad"
+}
+
+# Fact 10, pause-rule (spec 179 row B7): the index's pause row is the rule's
+# one home, so the paths and actions it cites must stay on the tree, and the
+# CLI reference must document the verbs the hub client really has.
+_FRD_INDEX=csi-spl-doc/doc/md/fleet-rules-index.md
+_FRD_CLIREF=csi-spl-doc/doc/md/spool-cli-reference.md
+_FRD_CLIDIR=csi-spl-api/src/go/spool-hub-api/cmd/spool
+_FRD_PAUSE_ROW='| a paused discussion frees its agents'
+_frd_pause_refs() {  # <tree>: the path and action refs of the pause row, as _frd_doc_refs prints them
+  local t="$1" f="$_FRD_INDEX" ln row m w ws
+  ln="$(grep -m1 -nF -- "$_FRD_PAUSE_ROW" "$t/$f" 2>/dev/null | cut -d: -f1)"
+  [[ -n "$ln" ]] || return 0
+  row="$(sed -n "${ln}p" "$t/$f")"
+  while read -r m; do
+    read -ra ws <<<"${m//\`/ }"
+    for w in "${ws[@]}"; do _frd_is_path_word "$w" && printf 'path\t%s\t%s:%s\n' "${w%/}" "$f" "$ln"; done
+  done < <(grep -oE '`[^`]+`' <<<"$row")
+  grep -oE '(^|[^A-Za-z0-9_])do_[a-z0-9_]+' <<<"$row" | sed -E 's/^[^d]//' | sort -u | sed "s|^|action\t|; s|\$|\t$f:$ln|"
+  return 0
+}
+_frd_go_flags() {  # <go file> <func>: the flag names that func defines, sorted
+  awk -v f="func $2(" 'index($0, f) == 1 { on = 1 } on && /^}/ { exit } on' "$1" 2>/dev/null \
+    | grep -oE 'fs\.[A-Z][a-z]+\("[a-z-]+"' | sed -E 's/.*\("//; s/"$//' | sort -u
+}
+_frd_doc_flags() {  # <md> <verb>: the flag-table names of its section "### <n> spool <verb>", sorted
+  awk -v v="$2" '$0 ~ ("^### [0-9.]+ spool " v "$") { on = 1; next } on && /^(#|<a id=)/ { exit } on' "$1" 2>/dev/null \
+    | grep -oE '^\| `--[a-z-]+' | sed 's/^| `--//' | sort -u
+}
+_frd_pause_rule() {  # <tree>
+  local t="$1" bad=0 n=0 rows kind ref at acts code doc
+  rows="$(grep -cF -- "$_FRD_PAUSE_ROW" "$t/$_FRD_INDEX" 2>/dev/null)"
+  if [[ "$rows" != 1 ]]; then
+    _frd_log "FAIL pause-rule: $_FRD_INDEX has ${rows:-no file, 0} rows starting '$_FRD_PAUSE_ROW', want 1 (spec 179)"
+    return 1
+  fi
+  grep -qF '`onhold`' <<<"$(grep -F -- "$_FRD_PAUSE_ROW" "$t/$_FRD_INDEX")" \
+    || { _frd_log "FAIL pause-rule: the $_FRD_INDEX pause row never says a held issue is \`onhold\` (paused = on hold, owner msg 58b65193)"; bad=1; }
+  acts="$(_frd_defined_actions "$t")"
+  while IFS=$'\t' read -r kind ref at; do
+    n=$((n + 1))
+    case "$kind" in
+      path)   _frd_path_ok "$t" "$ref" || { _frd_log "FAIL pause-rule: $at names path '$ref', not on the tree"; bad=1; } ;;
+      action) grep -qxF "$ref" <<<"$acts" || { _frd_log "FAIL pause-rule: $at names action '$ref', not defined"; bad=1; } ;;
+    esac
+  done < <(_frd_pause_refs "$t")
+  code="$(_frd_go_flags "$t/$_FRD_CLIDIR/topic_pause.go" cmdTopicPause | paste -sd' ')"
+  doc="$(_frd_doc_flags "$t/$_FRD_CLIREF" topic-pause | paste -sd' ')"
+  [[ -n "$code" && "$code" == "$doc" ]] \
+    || { _frd_log "FAIL pause-rule: $_FRD_CLIREF documents spool topic-pause flags '$doc', $_FRD_CLIDIR/topic_pause.go defines '$code'"; bad=1; }
+  { grep -qx paused <<<"$(_frd_go_flags "$t/$_FRD_CLIDIR/lane.go" cmdLane)" \
+      && grep -qx paused <<<"$(_frd_doc_flags "$t/$_FRD_CLIREF" lane)"; } \
+    || { _frd_log "FAIL pause-rule: \`spool lane --paused\` is not both defined ($_FRD_CLIDIR/lane.go) and documented ($_FRD_CLIREF)"; bad=1; }
+  (( bad )) || _frd_log "OK pause-rule: one row in $_FRD_INDEX, its $n references on the tree, spool topic-pause flags '$code' and spool lane --paused documented as defined"
   return "$bad"
 }
 

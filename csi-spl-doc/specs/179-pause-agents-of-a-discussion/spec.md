@@ -351,6 +351,13 @@ Each row below is one small lane with explicit dependencies, task kind, files, t
   - Text: 15 keys (`topic.pause.*`, `feed.msg_menu.why.pause`) in all 19 locales, checked with `do_spl_lang_review_gct`.
   - Tests: `tests/unit/topic-pause.test.mjs`, `tests/e2e/topic-pause.test.mjs` (Chrome, phone 390 and desktop 1440).
 
+- **B7** — built by lane `c-489` (issue **SPL-6992**). The reference pages:
+  - `csi-spl-doc/doc/md/spool-cli-reference.md`: section 2.7 `spool topic-pause` (`--task`, `--as`, `--cause`, `--resume`, from `cmd/spool/topic_pause.go`) and, in 6.2 `spool lane`, the `--archived` and `--paused` reads and `--topic` with them (from `cmd/spool/lane.go`).
+  - `csi-spl-doc/doc/md/fleet-rules-index.md`: the section 2 row "a paused discussion frees its agents", the rule's one home beside this spec: paused = on hold (`onhold`, owner msg `58b65193`), who may, what stops while paused, the release of the lanes and the Resume as fresh lanes (owner msg `2c76bd0b`); and section 3.10.
+  - `do_check_fleet_rules_drift` fact 10 `pause-rule` (`csi-spl-orc/src/bash/run/check-fleet-rules-drift.func.sh`): that row is one row and says `onhold`, every path and `do_*` action it cites is on the tree, and the CLI reference's `spool topic-pause` flags and `spool lane --paused` match the code. Test `check-fleet-rules-drift.tst.sh` section 14 (red control 14a: a broken path citation in the row).
+  - Differs from the owner's alias (msg `58b65193`): accepting the word `paused` as the status `onhold` is SPL-6895, not on `origin/master` when B7 landed; the pages say a pause holds issues `onhold` and adds no status.
+  - Not done here: `runbook-dispatcher.md` names no pause step (not this row's file).
+
 **Docs per row** (`csi-spl-doc/doc/md/lane-issue-and-docs.md`): B1..B6 change behaviour but the reference pages land in B7, so each of B1..B6 also updates this spec (its row's status line in this section, and any section its build changed from the text above). A row whose build matches this spec exactly changes no doc and carries `Docs: none (spec 179 section <n> already describes it; reference pages land in B7)` in its commit body. B7 is the doc row and needs neither.
 
 **Commit rules for every row and for this spec's own landing commit**: the subject cites the row's issue in its scope (`feat(<area>, SPL-<n>): ...`; this spec: `docs(doc, SPL-5702): ...`), the body carries `Refs: SPL-2398` (the epic), and `Closes: SPL-<n>` is in the last paragraph. No `Co-Authored-By:`, `Generated with` or session-link trailer.

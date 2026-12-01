@@ -8,7 +8,10 @@
 #          AGENTS.md that is not on the tree, an action a help page names
 #          that is not defined, a csi-spl-* dir with no row in
 #          the CLAUDE.md dir table, a constitution block that differs from
-#          the developer guide), in the tree and in a box's installed copies. Every
+#          the developer guide, a pause row in fleet-rules-index.md that cites
+#          a path or action not on the tree or a spool topic-pause / lane
+#          --paused flag the CLI reference and the code disagree on), in the
+#          tree and in a box's installed copies. Every
 #          control names the fact that broke. The sources are copied into a
 #          throwaway tree; nothing outside it is written.
 #------------------------------------------------------------------------------
@@ -39,6 +42,8 @@ mk_tree() {  # <dir>
   (cd "$APP_ROOT" && cp --parents CLAUDE.md AGENTS.md .gitignore csi-spl-doc/doc/md/SPEC-spool-fleet-roles.md \
      csi-spl-doc/doc/md/developer-guide.md csi-spl-doc/.specify/memory/constitution.md \
      csi-spl-doc/doc/md/fleet-rules-index.md csi-spl-doc/doc/md/lane-integration-rules.md \
+     csi-spl-doc/doc/md/spool-cli-reference.md \
+     csi-spl-api/src/go/spool-hub-api/cmd/spool/topic_pause.go csi-spl-api/src/go/spool-hub-api/cmd/spool/lane.go \
      csi-spl-doc/doc/help/*.md csi-spl-orc/src/bash/scripts/spl-session-prune.sh \
      csi-spl-orc/src/bash/run/spl-orch-load-report.func.sh csi-spl-orc/src/bash/run/spl-lane-mix.func.sh \
      csi-spl-orc/src/bash/features/spawn-agents/lib/spool-env.inc.sh \
@@ -73,7 +78,7 @@ stub_refs() {  # <dir>
       spec)   compgen -G "$d/csi-spl-doc/specs/$ref-*" >/dev/null || mkdir -p "$d/csi-spl-doc/specs/$ref-stub" ;;
       tfstep) compgen -G "$d/csi-spl-iac/src/terraform/$ref-*" >/dev/null || mkdir -p "$d/csi-spl-iac/src/terraform/$ref-stub" ;;
     esac
-  done < <(cd "$APP_ROOT" && _frd_doc_refs "$APP_ROOT")
+  done < <(cd "$APP_ROOT" && _frd_doc_refs "$APP_ROOT" && _frd_pause_refs "$APP_ROOT")
 }
 run() { FLEET_RULES_TREE="$1" FLEET_RULES_HOME="${2:-}" do_check_fleet_rules_drift >"$T/out" 2>&1; }
 # control <label> <expected FAIL fragment>: the last run must be red and name it
@@ -233,6 +238,33 @@ run "$T/p"; rc=$?; control "13j lost marker" "constitution: the Coding Standards
 saved="$_FRD_EXPORTER"; _FRD_EXPORTER="$T/no-such-exporter.sh"
 run "$T/base"; rc=$?; control "13k exporter missing" "constitution: the Coding Standards export check"
 _FRD_EXPORTER="$saved"
+
+# 14. pause-rule (spec 179 row B7): the copy is green; each plant is red.
+IDX=csi-spl-doc/doc/md/fleet-rules-index.md CLIREF=csi-spl-doc/doc/md/spool-cli-reference.md
+CLIGO=csi-spl-api/src/go/spool-hub-api/cmd/spool
+run "$T/base"; rc=$?
+[[ $rc -eq 0 ]] && grep -q 'OK pause-rule: one row' "$T/out" && pass "14: $(grep -oE 'pause-rule: one row.*references on the tree' "$T/out")" \
+  || { fail "14: the copied pause row is not green (rc=$rc)"; sed 's/^/    /' "$T/out"; }
+# 14a. the brief's red control: a broken path citation in the pause row.
+plant; sed -i '/^| a paused discussion frees its agents/ s|spl-paused-seats-free.func.sh|spl-paused-seats-gone.func.sh|' "$T/p/$IDX"
+run "$T/p"; rc=$?; control "14a pause-rule broken path" "pause-rule: $IDX:[0-9]* names path 'csi-spl-orc/src/bash/run/spl-paused-seats-gone.func.sh'"
+# 14b. a cited file removed from the tree, the row unchanged.
+plant; rm -f "$T/p/csi-spl-orc/src/bash/run/spl-topic-pause.func.sh"
+run "$T/p"; rc=$?; control "14b pause-rule removed file" "pause-rule: $IDX:[0-9]* names path 'csi-spl-orc/src/bash/run/spl-topic-pause.func.sh'"
+# 14c. an action the row names is not defined.
+plant; sed -i '/^| a paused discussion frees its agents/ s|do_spl_topic_pause|do_spl_topic_pause_gone|' "$T/p/$IDX"
+run "$T/p"; rc=$?; control "14c pause-rule action" "pause-rule: $IDX:[0-9]* names action 'do_spl_topic_pause_gone'"
+# 14d. the row lost, or the alias line lost.
+plant; sed -i '/^| a paused discussion frees its agents/d' "$T/p/$IDX"
+run "$T/p"; rc=$?; control "14d pause-rule no row" "pause-rule: $IDX has 0 rows"
+plant; sed -i '/^| a paused discussion frees its agents/ s|`onhold`|on hold|g' "$T/p/$IDX"
+run "$T/p"; rc=$?; control "14e pause-rule no onhold" "pause-rule: the $IDX pause row never says"
+# 14f. the code grows a topic-pause flag the reference does not document.
+plant; sed -i 's|resume := fs.Bool("resume"|reason := fs.String("reason", "", "x")\n\tresume := fs.Bool("resume"|' "$T/p/$CLIGO/topic_pause.go"
+run "$T/p"; rc=$?; control "14f pause-rule topic-pause flags" "pause-rule: $CLIREF documents spool topic-pause flags 'as cause resume task', $CLIGO/topic_pause.go defines 'as cause reason resume task'"
+# 14g. the reference drops the lane --paused row.
+plant; sed -i '/^| `--paused` |/d' "$T/p/$CLIREF"
+run "$T/p"; rc=$?; control "14g pause-rule lane --paused" "pause-rule: \`spool lane --paused\` is not both defined"
 
 echo "== $passes/$((passes + fails)) passed"
 exit "$fails"

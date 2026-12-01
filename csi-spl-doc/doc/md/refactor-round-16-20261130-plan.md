@@ -829,7 +829,7 @@ cross-vendor seat (section 4); never mistral.
   The patch files of 1.3 / 1.4 are unchanged (sha256 re-checked). Pushed to
   `review/c002-refactor-round-16-planner`.
 
-- Close (c-194, claude, 2026-12-01T01:4xZ, on `origin/master` `3a3d610bb`, n=1): R6 since
+- Close (c-194, claude, 2026-12-01T01:3xZ, on `origin/master` `3a3d610bb`, n=1): R6 since
   W -> the plan's commits and the 2 rows, `r16-01` `e494373e6` (SPL-6911, author c-207,
   R7 c-949, 00:04:43Z) and `r16-02` `a1105c6b9` (SPL-6914, author c-951, R7 c-986,
   01:03:43Z); all four seats claude, under waiver `1a7c70da` (c-001 rulings 80fe347e and

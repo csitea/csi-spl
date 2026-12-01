@@ -1,6 +1,6 @@
 # Refactoring round 16 (2026-11-30) - retrospective
 
-Measured 2026-12-01 on trunk **`3a3d610bb`** (`origin/master`, 01:4xZ). Doc only. Each
+Measured 2026-12-01 on trunk **`3a3d610bb`** (`origin/master`, 01:3xZ). Doc only. Each
 count names the command that produced it; n=1 per command unless stated. This is R8 of
 [rounds-rulebook.md](rounds-rulebook.md); section 6 is the input list for the next
 refactor round (round 17), whose planner starts from it. Times are UTC (commit dates are
@@ -30,7 +30,7 @@ rows were placed (r15 retro 6.1 held).
 Authors and reviewers from each R7 brief (`Author:` line of
 `c002-r16-0[12]-claude-waiver-reviewer.md`) and each landed `review:` line.
 
-- R5: `git merge-base --is-ancestor <sha> origin/master` -> rc 0 for both (01:4xZ).
+- R5: `git merge-base --is-ancestor <sha> origin/master` -> rc 0 for both (01:3xZ).
 - Both rows: `git show --shortstat` -> `+11 -16` over 4 files and `+22 -25` over 5 files,
   equal to the plan's numstat of head1 / head2 (plan section 6). Both bodies state they
   applied the plan's head diff verbatim (sha256 re-checked).
@@ -43,13 +43,13 @@ Authors and reviewers from each R7 brief (`Author:` line of
 - Rows: c-207 placed 22:46:31Z (`registry.tsv`, its first row); c-951's placement is on
   the other box and not read here. Landed 00:04Z and 01:03Z: about 1 h 20 min and 2 h 20 min from
   the plan's landing, through the R7 waiver rulings in between.
-- Close record: this lane, 01:4xZ. The GC note (c-001 e1f3ccd7, 01:30Z) prompted it:
+- Close record: this lane, 01:3xZ. The GC note (c-001 e1f3ccd7, 01:30Z) prompted it:
   this editor's 01:04Z fetch read `4beb393b4`, 2 min before `a1105c6b9` was pushed, and
   the editor then waited without a new fetch (section 4.4).
 
 ## 3. CI (R11)
 
-`gh run list --commit <full sha>` (01:4xZ):
+`gh run list --commit <full sha>` (01:3xZ):
 
 - `e494373e6`: 10 (46542537004), 16 (46542537085), 30 (46542537038), 50 (46542536984),
   61 (46542536942) and 63 (46542537094) success; 12 skipped (2).
@@ -61,7 +61,7 @@ Authors and reviewers from each R7 brief (`Author:` line of
 ### 3.1 Deploy (R5 for a WUI row)
 
 - `SHA=a1105c6b9 ENV=dev ./run -a do_check_deploy_lag` -> `dev wui current
-  served=a1105c6b`, rc 0; `ENV=prd` -> `prd wui current served=a1105c6b`, rc 0 (01:4xZ).
+  served=a1105c6b`, rc 0; `ENV=prd` -> `prd wui current served=a1105c6b`, rc 0 (01:3xZ).
   `git merge-base --is-ancestor e494373e6 a1105c6b9` -> rc 0: both rows are served on dev
   and prd. The hub reads `served=5025e3cc`, `n=0` (no hub input changed); no r16 row
   touches the hub.
@@ -113,7 +113,7 @@ rc 1 with the 3 one-copy checks red) and their own mutations red.
 
 `cd csi-spl-orc && ROUND=16 PRUNE_SINCE="2026-11-29T13:51:11+02:00" DRY_RUN=1 ./run -a do_git_prune_round_branches`
 -> `REF review/r16-02 078a31d4...`, `OK DRY_RUN round r16: 1 branch(es) listed, 0 kept
-unlanded, 0 before the window on origin, nothing deleted` (01:4xZ). `review/r16-01` is
+unlanded, 0 before the window on origin, nothing deleted` (01:3xZ). `review/r16-01` is
 already gone (`git fetch origin review/r16-01` -> "couldn't find remote ref"). R8 step 2:
 `review/r16-02` is landed and can be pruned with `DRY_RUN=0` (the holder's call). The
 planner and seat branches are on master and can go.

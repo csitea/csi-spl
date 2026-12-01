@@ -149,6 +149,14 @@ func (h *boxHosts) setVendorLogin(tenant, box, kind string, vl *wire.VendorLogin
 	return f, true
 }
 
+// has reports whether a sheet of (tenant, box) is held.
+func (h *boxHosts) has(tenant, box string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	_, ok := h.m[[2]string{tenant, box}]
+	return ok
+}
+
 func (h *boxHosts) isLoaded(tenant string) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -163,7 +171,11 @@ func (s *Server) keepHostFacts(ctx context.Context, tenant, box string, host *wi
 	if !ok {
 		return
 	}
-	s.loadHostFacts(ctx, tenant) // a stored sheet is not a new box's (spec 192 7.3)
+	// a stored sheet is not a new box's (spec 192 7.3), also when another
+	// instance stored it after this one read the tenant (R7 N2)
+	if !s.loadHostFacts(ctx, tenant) && !s.hosts.has(tenant, box) {
+		s.readHostFacts(ctx, tenant)
+	}
 	if s.hosts.set(tenant, box, f) {
 		s.storeHostFacts(ctx, tenant, box, f)
 	}
@@ -188,12 +200,18 @@ func (s *Server) storeHostFacts(ctx context.Context, tenant, box string, f boxFa
 }
 
 // loadHostFacts reads the tenant's stored sheets once per process, so a
-// fresh revision serves them before any box redials. A failed read is
-// logged and tried again on the next roster read.
-func (s *Server) loadHostFacts(ctx context.Context, tenant string) {
+// fresh revision serves them before any box redials; true when it read
+// them now. A failed read is logged and tried again on the next roster read.
+func (s *Server) loadHostFacts(ctx context.Context, tenant string) bool {
 	if s.hosts.isLoaded(tenant) {
-		return
+		return false
 	}
+	s.readHostFacts(ctx, tenant)
+	return true
+}
+
+// readHostFacts adds the tenant's stored sheets that no hello has set since.
+func (s *Server) readHostFacts(ctx context.Context, tenant string) {
 	got := map[string]boxFacts{}
 	if fs, ok := s.o.Store.(store.BoxFacts); ok {
 		rows, err := fs.ListBoxFacts(ctx, tenant)

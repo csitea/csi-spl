@@ -3,6 +3,7 @@ package hub_test
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"slices"
 	"strings"
@@ -252,8 +253,9 @@ func TestVendorLoginsOfflineCatchUp(t *testing.T) {
 	}
 	out, _ := nextRelayFrame(t, fa, wire.SigninOpLogout)
 	signinReport(t, ca, out.MsgID, wire.SigninRelayOutLane{State: wire.SigninStateSignedOut})
-	_, fc := vlOnline(t, e, tid, bc)
-	nextRelayFrame(t, fc, wire.SigninOpLogout)
+	cc, fc := vlOnline(t, e, tid, bc)
+	lo, _ := nextRelayFrame(t, fc, wire.SigninOpLogout)
+	signinReport(t, cc, lo.MsgID, wire.SigninRelayOutLane{State: wire.SigninStateSignedOut}) // the row goes on the answer (R7 N4)
 	vlAuditHas(t, e, tid, biz, "logout vm-a signed_out")
 	eventually(t, "vm-c's pending logout cleared", func() bool {
 		p, _ := e.st.(store.VendorLogins).ListVendorLoginPending(context.Background(), tid, "vm-c")
@@ -468,8 +470,9 @@ func TestVendorLoginsCatchUpEnrolledOnly(t *testing.T) {
 	}
 	_, fb := vlOnline(t, e, tid, bare)
 	noFrame(t, fb, "a box with no desk recipient is no enrolled pin")
-	_, fc := vlOnline(t, e, tid, vc)
-	nextRelayFrame(t, fc, wire.SigninOpLogout)
+	cc, fc := vlOnline(t, e, tid, vc)
+	lo, _ := nextRelayFrame(t, fc, wire.SigninOpLogout)
+	signinReport(t, cc, lo.MsgID, wire.SigninRelayOutLane{State: wire.SigninStateSignedOut}) // the row goes on the answer (R7 N4)
 	eventually(t, "vm-c's pending logout cleared", func() bool {
 		p, _ := st.ListVendorLoginPending(context.Background(), tid, "vm-c")
 		return len(p) == 0
@@ -517,4 +520,113 @@ func TestVendorLoginsActAsAndUnconfirmed(t *testing.T) {
 		t.Fatal(err)
 	}
 	routes(seat(t, e, tid, rbac.Admin), "admin_unconfirmed")
+}
+
+// TestVendorLoginsSecondInstanceNotNew (SPL-6950 R7 N2): the hub runs two
+// instances on one store. Instance B reads the workspace's sheets before
+// vm-x is first seen; vm-x is then seen on A and logged out of claude
+// there, while vm-a stays signed in and its peer path reaches vm-x. vm-x's
+// next hello lands on B: B must read the store, find vm-x's sheet and treat
+// it as a known box, so no copy brings the sign-in back. CONTROL: a box the
+// store has never seen (vm-z), saying hello on B, gets the copy.
+func TestVendorLoginsSecondInstanceNotNew(t *testing.T) {
+	e := relayEnv(t, nil, "claude")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go e.srv.RunWake(ctx)
+	tid, _ := e.tenant()
+	b := signinPeer(t, e, io.Discard, "claude")
+	listensFor(t, b.srv, e.srv, tid)
+	listensFor(t, e.srv, b.srv, tid)
+	biz := seat(t, e, tid, rbac.BizOwner)
+	vlHelloHost(t, b, tid, vlPin(t, e, tid, "vm-y")) // B reads the workspace's (empty) sheets now
+	ca, fa := vlOnline(t, e, tid, vlPin(t, e, tid, "vm-a"))
+	xb := vlPin(t, e, tid, "vm-x")
+	zb := vlPin(t, e, tid, "vm-z")
+	cx, fx := vlOnline(t, e, tid, xb)
+	vlOp(t, e, tid, biz, "claude", map[string]any{"op": "status"})
+	fr, _ := nextRelayFrame(t, fa, wire.SigninOpStatus)
+	signinReport(t, ca, fr.MsgID, wire.SigninRelayOutLane{State: wire.SigninStateStatus,
+		Status: &wire.VendorLogin{SignedIn: "yes", Account: "acct-0123abcd", Peers: []string{"vm-x", "vm-z"}}})
+	fr, _ = nextRelayFrame(t, fx, wire.SigninOpStatus)
+	signinReport(t, cx, fr.MsgID, wire.SigninRelayOutLane{State: wire.SigninStateStatus, Status: &wire.VendorLogin{SignedIn: "yes"}})
+	eventually(t, "both sheets stored", func() bool {
+		_, v := call(t, e, tid, http.MethodGet, "/v1/vendor-logins", biz, nil)
+		return strings.Count(vlJSON(v), `"signed_in":"yes"`) == 2
+	})
+	if code, ans := vlOp(t, e, tid, biz, "claude", map[string]any{"op": "logout", "box": "vm-x"}); code != http.StatusAccepted {
+		t.Fatalf("logout vm-x = %d %v", code, ans)
+	}
+	fr, _ = nextRelayFrame(t, fx, wire.SigninOpLogout)
+	signinReport(t, cx, fr.MsgID, wire.SigninRelayOutLane{State: wire.SigninStateSignedOut})
+	vlAuditHas(t, e, tid, biz, "logout vm-x signed_out")
+	cx.Close(websocket.StatusNormalClosure, "") //nolint:errcheck
+
+	vlHelloHost(t, b, tid, xb)
+	noFrame(t, fa, "N2: vm-x is a known box (its sheet is stored), yet B copied the sign-in back to it")
+	vlHelloHost(t, b, tid, zb)
+	if _, lane := nextRelayFrame(t, fa, wire.SigninOpCopy); !slices.Equal(lane.Peers, []string{"vm-z"}) {
+		t.Fatalf("CONTROL: the new box's copy peers %v, want [vm-z]", lane.Peers)
+	}
+}
+
+// TestVendorLoginsPendingUntilAnswer (SPL-6950 R7 N4): a pending op stays
+// until the box answers it. A failed logout keeps the row, and the next
+// hello runs it again; a newer row put while the relay runs survives that
+// relay's signed_out; a copy's copied answer clears the copy row.
+func TestVendorLoginsPendingUntilAnswer(t *testing.T) {
+	e := relayEnv(t, nil, "claude")
+	tid, _ := e.tenant()
+	biz := seat(t, e, tid, rbac.BizOwner)
+	st := e.st.(store.VendorLogins)
+	pending := func() []store.VendorLoginPending {
+		p, err := st.ListVendorLoginPending(context.Background(), tid, "vm-c")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	put := func(op string, at time.Time) {
+		t.Helper()
+		if err := st.PutVendorLoginPending(context.Background(), tid, store.VendorLoginPending{Kind: "claude", Box: "vm-c", Op: op, Actor: biz, At: at}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ca, fa := vlOnline(t, e, tid, vlPin(t, e, tid, "vm-a"))
+	bc := vlPin(t, e, tid, "vm-c")
+	put(vlLogoutOp, time.Now().Add(-time.Minute))
+	cc, fc := vlOnline(t, e, tid, bc)
+	fr, _ := nextRelayFrame(t, fc, wire.SigninOpLogout)
+	signinReport(t, cc, fr.MsgID, wire.SigninRelayOutLane{State: wire.SigninStateFailed, Reason: "timeout"})
+	vlAuditHas(t, e, tid, biz, "logout vm-c timeout")
+	if p := pending(); len(p) != 1 || p[0].Op != vlLogoutOp {
+		t.Fatalf("N4: after a failed logout the pending row is %+v, want the logout kept for a retry", p)
+	}
+	cc.Close(websocket.StatusNormalClosure, "") //nolint:errcheck
+
+	cc, fc = vlOnline(t, e, tid, bc)
+	fr, _ = nextRelayFrame(t, fc, wire.SigninOpLogout) // the retry
+	put("copy", time.Now())                            // a newer op while the logout runs
+	signinReport(t, cc, fr.MsgID, wire.SigninRelayOutLane{State: wire.SigninStateSignedOut})
+	vlAuditHas(t, e, tid, biz, "logout vm-c signed_out")
+	if p := pending(); len(p) != 1 || p[0].Op != "copy" {
+		t.Fatalf("N4: the logout's signed_out left %+v, want the newer copy kept", p)
+	}
+	cc.Close(websocket.StatusNormalClosure, "") //nolint:errcheck
+
+	vlOp(t, e, tid, biz, "claude", map[string]any{"op": "status", "box": "vm-a"})
+	fr, _ = nextRelayFrame(t, fa, wire.SigninOpStatus)
+	signinReport(t, ca, fr.MsgID, wire.SigninRelayOutLane{State: wire.SigninStateStatus,
+		Status: &wire.VendorLogin{SignedIn: "yes", Account: "acct-0123abcd", Peers: []string{"vm-c"}}})
+	eventually(t, "vm-a's login kept", func() bool {
+		_, v := call(t, e, tid, http.MethodGet, "/v1/vendor-logins", biz, nil)
+		return strings.Contains(vlJSON(v), `"signed_in":"yes"`)
+	})
+	vlOnline(t, e, tid, bc)
+	cp, _ := nextRelayFrame(t, fa, wire.SigninOpCopy)
+	if p := pending(); len(p) != 1 {
+		t.Fatalf("the copy row went before the copy answered: %+v", p)
+	}
+	signinReport(t, ca, cp.MsgID, wire.SigninRelayOutLane{State: wire.SigninStateCopied, Account: "acct-0123abcd", Peers: []string{"vm-c"}})
+	eventually(t, "the copied answer clears vm-c's copy row", func() bool { return len(pending()) == 0 })
 }

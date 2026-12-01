@@ -101,6 +101,9 @@ type relayEvent struct {
 	Fan     bool     `json:"fan,omitempty"`
 	Peers   []string `json:"peers,omitempty"`
 	Account string   `json:"account,omitempty"`
+	// PendAt (start only, unix microseconds): the put time of the pending
+	// row a catch-up relay runs; its done answer drops that row only (R7 N4).
+	PendAt int64 `json:"pend_at,omitempty"`
 }
 
 // relayOpOut is the event op of a box's report.
@@ -116,6 +119,7 @@ type signinRelay struct {
 	fan                   bool     // the source relay of a fan-out
 	peers                 []string // a copy's reached boxes, once reported
 	acted                 bool     // its final answer ran the fan-out here (takeFinal)
+	pendAt                int64    // the pending row it runs (relayEvent.PendAt)
 }
 
 // relayFrame is one frame for the VM, written at most once by this instance.
@@ -146,7 +150,7 @@ func (p *signinRelays) apply(ev relayEvent, now time.Time) bool {
 	r := p.m[ev.Relay]
 	if ev.Op == wire.SigninOpStart && r == nil {
 		r = &signinRelay{tenant: ev.Tenant, box: ev.Box, kind: ev.Kind, by: ev.By,
-			deadline: time.UnixMilli(ev.Deadline), state: signinStateStarting, act: ev.Act, fan: ev.Fan}
+			deadline: time.UnixMilli(ev.Deadline), state: signinStateStarting, act: ev.Act, fan: ev.Fan, pendAt: ev.PendAt}
 		if now.After(r.deadline) {
 			return false
 		}

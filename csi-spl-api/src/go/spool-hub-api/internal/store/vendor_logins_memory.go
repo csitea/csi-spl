@@ -116,10 +116,13 @@ func (s *Memory) ListVendorLoginPending(_ context.Context, tenant, box string) (
 	return out, nil
 }
 
-// DeleteVendorLoginPending drops (kind, box)'s waiting op (VendorLogins).
-func (s *Memory) DeleteVendorLoginPending(_ context.Context, tenant, kind, box string) error {
+// DeleteVendorLoginPending drops (kind, box)'s waiting op put at at (VendorLogins).
+func (s *Memory) DeleteVendorLoginPending(_ context.Context, tenant, kind, box string, at time.Time) error {
 	memVendorLoginsMu.Lock()
 	defer memVendorLoginsMu.Unlock()
-	delete(s.memVL(tenant).pending, [2]string{kind, box})
+	k := [2]string{kind, box}
+	if p, ok := s.memVL(tenant).pending[k]; ok && p.At.UnixMicro() == at.UnixMicro() {
+		delete(s.memVL(tenant).pending, k)
+	}
 	return nil
 }

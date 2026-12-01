@@ -325,6 +325,7 @@ type relayInfo struct {
 	asked                         []string // a copy frame's hub-checked peers
 	fan                           bool
 	deadline                      time.Time
+	pendAt                        int64 // the pending row a catch-up runs
 }
 
 // snapshot is r as a relayInfo; the caller holds p.mu.
@@ -334,7 +335,7 @@ func (r *signinRelay) snapshot(id string) relayInfo {
 		first, asked = r.frames[0].lane.Op, slices.Clone(r.frames[0].lane.Peers)
 	}
 	return relayInfo{id: id, box: r.box, kind: r.kind, by: r.by, act: r.act, first: first, asked: asked, state: r.state,
-		reason: r.reason, url: r.url, account: r.account, fan: r.fan, deadline: r.deadline}
+		reason: r.reason, url: r.url, account: r.account, fan: r.fan, deadline: r.deadline, pendAt: r.pendAt}
 }
 
 // info is relay id while it lives.
@@ -403,6 +404,7 @@ type vlStart struct {
 	box, kind, act, first, by string
 	fan                       bool
 	peers                     []string
+	pendAt                    time.Time // a catch-up's pending row
 }
 
 // startVendorRelay announces s's relay to every instance; its id.
@@ -414,6 +416,9 @@ func (s *Server) startVendorRelay(ctx context.Context, tenant string, st vlStart
 	ev := relayEvent{Op: wire.SigninOpStart, Relay: uid.New(), Tenant: tenant, Box: st.box, Kind: st.kind, By: st.by,
 		Deadline: s.o.Now().Add(signinRelayTTL).UnixMilli(), Frame: uid.New(), First: st.first, Act: st.act,
 		Fan: st.fan, Peers: st.peers}
+	if !st.pendAt.IsZero() {
+		ev.PendAt = st.pendAt.UnixMicro()
+	}
 	if err := s.announceRelay(ctx, wk, ev); err != nil {
 		return "", err
 	}
@@ -583,6 +588,7 @@ func (s *Server) afterSigninOut(ctx context.Context, tenant, box, relay string, 
 	if !slices.Contains(final, out.State) || !s.relays.takeFinal(relay, s.o.Now()) {
 		return
 	}
+	s.clearAnsweredPending(ctx, tenant, ri, out)
 	if ri.first == wire.SigninOpCopy && ri.fan {
 		s.afterFanCopy(ctx, tenant, ri, out)
 	}
@@ -666,6 +672,28 @@ func (s *Server) fanOutCopy(ctx context.Context, tenant string, ri relayInfo) {
 	}
 }
 
+// clearAnsweredPending drops the pending row a catch-up relay ran, once
+// the box answered it done (R7 N4): a logout's signed_out, a copy that
+// reached the box. Only the row put at that time: a newer op stays, and a
+// failed answer keeps the row for the box's next hello.
+func (s *Server) clearAnsweredPending(ctx context.Context, tenant string, ri relayInfo, out wire.SigninRelayOutLane) {
+	st, ok := s.o.Store.(store.VendorLogins)
+	if !ok || ri.pendAt == 0 {
+		return
+	}
+	box := ri.box
+	switch {
+	case ri.first == wire.SigninOpLogout && out.State == wire.SigninStateSignedOut:
+	case ri.first == wire.SigninOpCopy && out.State == wire.SigninStateCopied && len(ri.asked) == 1 && slices.Contains(out.Peers, ri.asked[0]):
+		box = ri.asked[0]
+	default:
+		return
+	}
+	if err := st.DeleteVendorLoginPending(ctx, tenant, ri.kind, box, time.UnixMicro(ri.pendAt)); err != nil {
+		s.o.Log.Warn().Err(err).Str("tenant", tenant).Str("box", box).Str("kind", ri.kind).Msg("vendor_login.pending_not_cleared")
+	}
+}
+
 // afterFanCopy opens a per-box relay on every online enrolled pin the copy
 // did not reach, and a pending copy for every offline one (spec 7.1 step 3).
 func (s *Server) afterFanCopy(ctx context.Context, tenant string, ri relayInfo, out wire.SigninRelayOutLane) {
@@ -700,7 +728,9 @@ func (s *Server) afterFanCopy(ctx context.Context, tenant string, ri relayInfo, 
 
 // vendorLoginCatchUp runs on a role=box hello (spec 7.3): the box's
 // pending ops, and for a new box every kind another box is signed in to.
-// Nothing for a box that is not an enrolled pin.
+// Nothing for a box that is not an enrolled pin. A pending row stays until
+// the box answers its relay done (clearAnsweredPending); only a copy that
+// found no source (the notice) drops it here.
 func (s *Server) vendorLoginCatchUp(ctx context.Context, tenant, box string) {
 	fresh := s.hosts.takeFresh(tenant, box)
 	st, ok := s.o.Store.(store.VendorLogins)
@@ -713,13 +743,15 @@ func (s *Server) vendorLoginCatchUp(ctx context.Context, tenant, box string) {
 		return
 	}
 	for _, p := range pend {
+		relayed := true
 		if p.Op == vlLogout {
-			_, err = s.startVendorRelay(ctx, tenant, vlStart{box: box, kind: p.Kind, act: vlLogout, first: wire.SigninOpLogout, by: p.Actor})
+			_, err = s.startVendorRelay(ctx, tenant, vlStart{box: box, kind: p.Kind, act: vlLogout, first: wire.SigninOpLogout,
+				by: p.Actor, pendAt: p.At})
 		} else {
-			err = s.catchUpCopy(ctx, tenant, box, p.Kind, p.Actor)
+			relayed, err = s.catchUpCopy(ctx, tenant, box, p.Kind, p.Actor, p.At)
 		}
-		if err == nil {
-			err = st.DeleteVendorLoginPending(ctx, tenant, p.Kind, box)
+		if err == nil && !relayed {
+			err = st.DeleteVendorLoginPending(ctx, tenant, p.Kind, box, p.At)
 		}
 		if err != nil {
 			s.o.Log.Warn().Err(err).Str("tenant", tenant).Str("box", box).Str("kind", p.Kind).Msg("vendor_login.catch_up_failed")
@@ -751,7 +783,7 @@ func (s *Server) newBoxCatchUp(ctx context.Context, tenant, box string, st store
 				break
 			}
 		}
-		if err := s.catchUpCopy(ctx, tenant, box, kind, by); err != nil {
+		if _, err := s.catchUpCopy(ctx, tenant, box, kind, by, time.Time{}); err != nil {
 			s.o.Log.Warn().Err(err).Str("tenant", tenant).Str("box", box).Str("kind", kind).Msg("vendor_login.catch_up_failed")
 		}
 	}
@@ -760,12 +792,13 @@ func (s *Server) newBoxCatchUp(ctx context.Context, tenant, box string, st store
 func signedIn(vl *wire.VendorLogin) bool { return vl != nil && vl.SignedIn == "yes" }
 
 // catchUpCopy copies kind's login to box from an online enrolled pin that
-// is signed in and whose peer path reaches box; with none it posts the one
-// notice for (box, kind) of the day.
-func (s *Server) catchUpCopy(ctx context.Context, tenant, box, kind, by string) error {
+// is signed in and whose peer path reaches box (true: a relay runs, for the
+// pending row put at pendAt, if any); with none it posts the one notice
+// for (box, kind) of the day.
+func (s *Server) catchUpCopy(ctx context.Context, tenant, box, kind, by string, pendAt time.Time) (bool, error) {
 	boxes, err := s.vendorLoginBoxes(ctx, tenant)
 	if err != nil {
-		return err
+		return false, err
 	}
 	facts := s.vendorLoginFacts(ctx, tenant, boxes)
 	for _, b := range boxes {
@@ -774,10 +807,10 @@ func (s *Server) catchUpCopy(ctx context.Context, tenant, box, kind, by string) 
 			continue
 		}
 		_, err := s.startVendorRelay(ctx, tenant, vlStart{box: b.box, kind: kind, act: vlCopy, first: wire.SigninOpCopy,
-			by: by, peers: []string{box}})
-		return err
+			by: by, peers: []string{box}, pendAt: pendAt})
+		return err == nil, err
 	}
 	day := s.o.Now().UTC().Format("2006-01-02")
 	body := "`" + box + "` is back: `" + kind + "` needs a sign-in there. Settings, AI vendors: /tenant-settings/ai-vendors"
-	return s.postFleetAlert(ctx, tenant, uid.FromSeed("vendor-login-notice/"+tenant+"/"+box+"/"+kind+"/"+day), body)
+	return false, s.postFleetAlert(ctx, tenant, uid.FromSeed("vendor-login-notice/"+tenant+"/"+box+"/"+kind+"/"+day), body)
 }

@@ -346,6 +346,14 @@ box's reason word: `no_relay`, `other_account`, `switch_off`, `timeout`,
   rows above. A log out needs no input, so it runs at once on every box
   online, and on an offline box when it is back, with no person needed (the
   hub keeps "logged out, pending on `<box>`", never a secret).
+- **A pending op stays until the box answers it done** (SPL-7007, R7 N4 of
+  SPL-6950): a log out's `signed_out`, a copy that reached the box. A failed
+  answer keeps it for the box's next hello, and the answer drops only the
+  row its relay ran (matched by its put time), so a newer op stays.
+- **"Added later" is the store's word, not one instance's** (SPL-7007, R7
+  N2): an instance that holds no sheet of the box reads the stored sheets
+  first, so a box another hub instance has already seen is never new and
+  gets no copy back after a log out.
 
 ## 8. The AI vendors section of Settings (N5)
 

@@ -87,7 +87,13 @@ func TestVendorLoginsRoundTrip(t *testing.T) {
 			if p, _ := st.ListVendorLoginPending(ctx, a, "box-z"); len(p) != 0 {
 				t.Errorf("pending of another box = %+v", p)
 			}
-			if err := st.DeleteVendorLoginPending(ctx, a, "claude", "box-b"); err != nil {
+			if err := st.DeleteVendorLoginPending(ctx, a, "claude", "box-b", now.Add(-time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			if p, _ := st.ListVendorLoginPending(ctx, a, "box-b"); len(p) != 1 {
+				t.Errorf("a delete for an older put dropped the newer row: %+v", p)
+			}
+			if err := st.DeleteVendorLoginPending(ctx, a, "claude", "box-b", now); err != nil {
 				t.Fatal(err)
 			}
 			if p, _ := st.ListVendorLoginPending(ctx, a, ""); len(p) != 0 {

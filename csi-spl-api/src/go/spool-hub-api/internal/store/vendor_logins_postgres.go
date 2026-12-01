@@ -121,11 +121,11 @@ func (s *Postgres) ListVendorLoginPending(ctx context.Context, tenant, box strin
 	return out, err
 }
 
-// DeleteVendorLoginPending drops (kind, box)'s waiting op (VendorLogins).
-func (s *Postgres) DeleteVendorLoginPending(ctx context.Context, tenant, kind, box string) error {
+// DeleteVendorLoginPending drops (kind, box)'s waiting op put at at (VendorLogins).
+func (s *Postgres) DeleteVendorLoginPending(ctx context.Context, tenant, kind, box string, at time.Time) error {
 	return s.inTenant(ctx, tenant, func(tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `DELETE FROM workspace_vendor_login_pending WHERE tenant_id = $1 AND kind = $2 AND box_id = $3`,
-			tenant, kind, box)
+		_, err := tx.Exec(ctx, `DELETE FROM workspace_vendor_login_pending WHERE tenant_id = $1 AND kind = $2 AND box_id = $3 AND at = $4`,
+			tenant, kind, box, time.UnixMicro(at.UnixMicro()).UTC())
 		return err
 	})
 }

@@ -82,6 +82,7 @@ type VendorLogins interface {
 	PutVendorLoginPending(ctx context.Context, tenant string, p VendorLoginPending) error
 	// ListVendorLoginPending is box's waiting ops ("" = every box), by kind.
 	ListVendorLoginPending(ctx context.Context, tenant, box string) ([]VendorLoginPending, error)
-	// DeleteVendorLoginPending drops (kind, box)'s waiting op, if any.
-	DeleteVendorLoginPending(ctx context.Context, tenant, kind, box string) error
+	// DeleteVendorLoginPending drops (kind, box)'s waiting op if it is the
+	// one put at at (to the microsecond): a newer op put since stays.
+	DeleteVendorLoginPending(ctx context.Context, tenant, kind, box string, at time.Time) error
 }

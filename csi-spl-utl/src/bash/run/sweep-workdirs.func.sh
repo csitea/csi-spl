@@ -19,6 +19,7 @@
 # @param WORKDIR_SWEEP_FREE_PCT (optional) - the measured free % (the box sweep's), default measured here
 # @param WORKDIR_TABLE (optional) - default $SPOOL_ROOT/workdirs.tsv
 # @param WORKDIR_SWEEP_ORPHANS (optional) - default cnf env.box.workdir_sweep.orphans, else 0: 1 also sweeps the untabled <repo>-wt/<agent id> worktrees
+# @param WORKDIR_SWEEP_ROOT_RM (optional) - default cnf env.box.workdir_sweep.root_rm, else 0: 1 lets root remove a /var/tmp or scratch tree its owner's rm left
 # @example ./run -a do_sweep_workdirs
 # @example DRY_RUN=0 ./run -a do_sweep_workdirs
 # @example WORKDIR_SWEEP_ORPHANS=1 ./run -a do_sweep_workdirs
@@ -27,7 +28,7 @@ do_sweep_workdirs() {
   local oa cnf k v
   oa="$(basename "$PROJ_PATH")"; oa="${oa%-utl}"
   cnf="${WORKDIR_SWEEP_CNF:-$PROJ_PATH/../$oa-cnf/$oa/all.env.yaml}"
-  for k in age_h crit_age_h crit_free_pct orphans; do
+  for k in age_h crit_age_h crit_free_pct orphans root_rm; do
     v="WORKDIR_SWEEP_${k^^}"
     [[ -n "${!v:-}" ]] && continue
     [[ -r "$cnf" ]] && command -v yq >/dev/null 2>&1 || continue

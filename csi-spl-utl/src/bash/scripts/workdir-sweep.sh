@@ -19,7 +19,13 @@
 #     branch only: an unmerged one stays, with its commits);
 #   - scratch: a real dir <WORKDIR_SWEEP_TMP>/claude-<uid>/<name>;
 #     var-tmp: a top-level entry of WORKDIR_SWEEP_VARTMP_ROOT; either is
-#     removed as its owner (sudo -n -u), never one owned by root.
+#     removed as its owner (sudo -n -u, after chmod -R u+rwX: a 0644 subdir
+#     gets its x bit back), never one owned by root. When the owner's rm
+#     leaves it (a subtree of another agent user, an owner uid with no user),
+#     root may remove that same path (sudo -n, rm --one-file-system): only
+#     when WORKDIR_SWEEP_ROOT_RM=1 (off by default) and WORKDIR_SWEEP_SUDO=1,
+#     the path is its own realpath (no symlink on the way) and no entry in
+#     the tree is root's. Off, such a tree stays a WARN, as before.
 # Otherwise the row stays and one KEEP line says why. A removed or vanished
 # directory's row is dropped; so is a worktree now on another branch (a new
 # lane holds it). Rows go oldest first. A path this user cannot see (another
@@ -52,6 +58,8 @@
 #   WORKDIR_SWEEP_SUDO         1 (default) | 0: only this user's processes and dirs
 #   WORKDIR_REGISTER           the table writer (default the orc's workdir-register.sh)
 #   WORKDIR_SWEEP_ORPHANS      0 (default) | 1: also sweep the untabled worktrees
+#   WORKDIR_SWEEP_ROOT_RM      0 (default) | 1: root removes a candidate tree its
+#                              owner's rm left (needs WORKDIR_SWEEP_SUDO=1)
 #   WORKDIR_SWEEP_WT_ROOT      default "<main checkout>-wt" (the spawner's rule)
 #   WORKDIR_SWEEP_WINDOWS      a file of window names (tests); default the box
 #                              user's tmux (WORKDIR_SWEEP_TMUX_SOCKET)
@@ -72,6 +80,8 @@ use_sudo="${WORKDIR_SWEEP_SUDO:-1}"
 register="${WORKDIR_REGISTER:-$self_dir/../../../../csi-spl-orc/src/bash/features/spawn-agents/scripts/workdir-register.sh}"
 orphans="${WORKDIR_SWEEP_ORPHANS:-0}"
 case "$orphans" in true) orphans=1 ;; false|'') orphans=0 ;; esac
+root_rm="${WORKDIR_SWEEP_ROOT_RM:-0}"
+case "$root_rm" in true) root_rm=1 ;; false|'') root_rm=0 ;; esac
 
 say() { printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"; }
 refuse() { say "REFUSE $*: nothing removed"; exit 2; }
@@ -92,6 +102,7 @@ seen() {
 [[ "$dry" == 0 || "$dry" == 1 ]] || refuse "DRY_RUN must be 0 or 1, got '$dry'"
 [[ "$use_sudo" == 0 || "$use_sudo" == 1 ]] || refuse "WORKDIR_SWEEP_SUDO must be 0 or 1, got '$use_sudo'"
 [[ "$orphans" == 0 || "$orphans" == 1 ]] || refuse "WORKDIR_SWEEP_ORPHANS must be 0 or 1, got '$orphans'"
+[[ "$root_rm" == 0 || "$root_rm" == 1 ]] || refuse "WORKDIR_SWEEP_ROOT_RM must be 0 or 1, got '$root_rm'"
 for v in "$age_h" "$crit_age_h" "$crit_pct"; do
   [[ "$v" =~ ^[0-9]+$ ]] && (( v >= 1 )) || refuse "the age and free % limits must be whole numbers >= 1, got '$v'"
 done
@@ -241,7 +252,13 @@ while IFS=$'\x1f' read -r -u 3 p kind agent box br at src; do
       g "$owner" "${cd_%/.git}" worktree remove "$p" >/dev/null 2>&1 || { say "KEEP git-worktree-remove-refused worktree $p ($agent)"; n_keep=$((n_keep + 1)); continue; }
       [[ -z "$br" ]] || g "$owner" "${cd_%/.git}" branch -d "$br" >/dev/null 2>&1 || say "INFO branch $br kept: git branch -d refused (not merged)"
     else
-      as_owner "$owner" chmod -R u+w -- "$p" 2>/dev/null; as_owner "$owner" rm -rf -- "$p"
+      as_owner "$owner" chmod -R u+rwX -- "$p" 2>/dev/null; as_owner "$owner" rm -rf -- "$p" 2>/dev/null
+      if [[ "$(seen "$p")" != n && "$root_rm" == 1 && "$use_sudo" == 1 ]] && ! as_root test -L "$p" \
+         && [[ "$(as_root realpath -e -- "$p" 2>/dev/null)" == "$p" ]] \
+         && ru="$(as_root find "$p" -xdev -uid 0 -print -quit 2>/dev/null)" && [[ -z "$ru" ]]; then
+        as_root rm -rf --one-file-system -- "$p" 2>/dev/null \
+          && say "INFO $p: the owner's rm left files it cannot remove (owner $owner): removed as root"
+      fi
       [[ "$(seen "$p")" != n ]] && { say "WARN could not remove $p (owner $owner)"; n_keep=$((n_keep + 1)); continue; }
     fi
     say "REMOVE ${kb}KB $kind_l $p ($agent, ${age}h)${br:+ branch $br}"

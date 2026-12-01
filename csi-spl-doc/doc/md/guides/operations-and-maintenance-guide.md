@@ -150,6 +150,8 @@ An `ALERT critical disk` line means 8% or less of a disk is free: rows older tha
 
 Removes what the plan above listed as `PLAN remove`. A worktree goes through `git worktree remove`, never `rm -rf`; its branch goes only when it is merged.
 
+A `/tmp` scratch or `/var/tmp` tree goes as its owner (after `chmod -R u+rwX`). When the owner's rm leaves it (files of another agent user, an owner uid with no user), it stays a `WARN could not remove` line, unless cnf `env.box.workdir_sweep.root_rm` is `true` (or `WORKDIR_SWEEP_ROOT_RM=1`; off by default): then root removes it and prints `INFO <path>: the owner's rm left files it cannot remove (owner <user>): removed as root`. Root never removes a tree holding a root-owned entry or one reached through a symlink.
+
 ```bash
 cd <CHECKOUT>/csi-spl-utl && sudo -u <OWNER_USER> env DRY_RUN=0 ./run -a do_sweep_workdirs
 ```

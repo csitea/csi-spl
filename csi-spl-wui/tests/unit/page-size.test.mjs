@@ -101,6 +101,7 @@ describe('every paging list reads the page size, none a fixed 30', () => {
     'src/stores/topic-tags.ts': [/limit: currentPageSize\(\), before \}/],
     'src/pages/issues.vue': [/const ISSUE_READ_MAX = 500\n/, /limit: currentPageRead\(ISSUE_READ_MAX\), cursor/, /unreadF\.value \? undefined : currentPageRead\(ISSUE_READ_MAX\)/],
     'src/pages/monitoring/events/index.vue': [/const q = \{ limit: currentPageSize\(\), before \}/],
+    'src/plugins/lobby-warm.client.ts': [/getTopic\(id, \{ order: 'desc', limit: currentPageSize\(\) \}\)/],
   }
   for (const [rel, rx] of Object.entries(lists)) {
     it(rel, () => {

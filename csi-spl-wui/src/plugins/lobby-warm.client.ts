@@ -7,7 +7,7 @@
 import { useSessionStore } from '~/stores/session'
 import { useSpoolApi } from '~/composables/useSpoolApi'
 import { useLive } from '~/composables/useLive'
-import { WINDOW } from '~/utils/feed-window.mjs'
+import { currentPageSize } from '~/composables/usePageSize'
 import { withSessionRetry } from '~/utils/live-follow-core.mjs'
 import { isLobbyPath, startLobbyWarm } from '~/utils/lobby-warm.mjs'
 
@@ -24,7 +24,7 @@ export default defineNuxtPlugin(() => {
     started = true
     startLobbyWarm({
       id,
-      room: () => withSessionRetry(api, () => api.getTopic(id, { order: 'desc', limit: WINDOW })),
+      room: () => withSessionRetry(api, () => api.getTopic(id, { order: 'desc', limit: currentPageSize() })),
       topics: () => withSessionRetry(api, () => api.listMessages({ channel: 'lobby', limit: 50 })),
       onMessage: live.onMessage,
     })

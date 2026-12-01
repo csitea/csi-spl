@@ -453,6 +453,17 @@ check "17. the read is the hub fleet-load get" '[ "$(n "$T/hub.log" "^fleet-load
 reset; kinds '{"agent_kinds_off":[],"agent_kinds_paused":{"grok":{"until":"2026-11-20T00:00:00Z","reason":"usage limit","box":"sat"}}}'
 gc start $(( H0 + 1800 ))
 check "17. grok paused = claude" 'started claude && grep -q "FALLBACK .* grok -> claude: grok paused in the prd instance settings until 2026-11-20T00:00:00Z" "$D/gc/gc.log"'
+# spec 192 row L5 (rdb 0341): a pause counts on the box it names only (R8);
+# the legacy agent_kinds_paused is read only from a hub without the new field
+reset; kinds '{"agent_kinds_off":[],"agent_kinds_paused":{"grok":{"until":"2026-11-20T00:00:00Z","reason":"x","box":"sat"}},"agent_kind_box_pauses":{"grok":{"sat":{"until":"2026-11-20T00:00:00Z","reason":"logged out","box":"sat"}}}}'
+gc start $(( H0 + 1800 )) LANE_DESK_BOX=sat
+check "17. L5: grok paused on this box = claude" 'started claude && grep -q "FALLBACK .* grok -> claude: grok paused on box sat in the prd instance settings until 2026-11-20T00:00:00Z" "$D/gc/gc.log"'
+reset; kinds '{"agent_kinds_off":[],"agent_kinds_paused":{"grok":{"until":"2026-11-20T00:00:00Z","reason":"x","box":"sat"}},"agent_kind_box_pauses":{"grok":{"sat":{"until":"2026-11-20T00:00:00Z","reason":"logged out","box":"sat"}}}}'
+gc start $(( H0 + 1800 )) LANE_DESK_BOX=box-a
+check "17. L5 (R8): grok paused on sat only = grok here on box-a, no FALLBACK" 'started grok && ! grep -q FALLBACK "$D/gc/gc.log"'
+reset; kinds '{"agent_kinds_off":[],"agent_kinds_paused":{},"agent_kind_box_pauses":{"grok":"junk"}}'
+gc start $(( H0 + 1800 ))
+check "17. L5: a junk agent_kind_box_pauses = claude, never grok" 'started claude && grep -q "FALLBACK .* grok -> claude: the agent kinds setting was not read" "$D/gc/gc.log"'
 reset; echo 1 >"$T/kinds.rc"; kinds 'Error: hub unreachable'
 gc start $(( H0 + 1800 ))
 check "17. a failed hub read = claude, never grok" 'started claude && grep -q "FALLBACK .* grok -> claude: the agent kinds setting was not read (the hub did not answer it: Error: hub unreachable)" "$D/gc/gc.log"'

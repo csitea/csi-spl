@@ -35,8 +35,11 @@
 # @description (`spool fleet-load get`); a hub that does not answer, or no
 # @description fleet, -> the local checks only, said in every reason. The one
 # @description write: a fresh local limit verdict is reported to the hub as a
-# @description pause of that vendor until the verdict runs out
-# @description (`spool fleet-load pause`), so every box skips it.
+# @description pause of that vendor on this box until the verdict runs out
+# @description (`spool fleet-load pause`). A pause is this box's own: keyed by
+# @description (workspace, kind, box) (rdb 0341, spec 192 row L5), it is read
+# @description as agent_kind_box_pauses[<kind>][<this desk's box>]; only a hub
+# @description without that field is read the old way, agent_kinds_paused.
 # @description Data rule: the secret-class kinds, secret and orchestration
 # @description (dispatching and orchestrating, owner msgs a1e5c678, ff1baf01),
 # @description go to claude, grok or mistral only (owner msgs 803c3b38,
@@ -510,31 +513,43 @@ _spl_lane_mix_instance() {
     rm -f "$log"
   fi
   if [[ -n "$_LM_INST" ]]; then
-    jq -r '"instance: kinds off \(.agent_kinds_off | if length > 0 then join(",") else "none" end), paused \((.agent_kinds_paused // {}) | to_entries | if length > 0 then map("\(.key) until \(.value.until)") | join(", ") else "none" end) (hub)"' <<<"$_LM_INST"
+    jq -r --arg b "${LANE_DESK_BOX:-}" "$(_spl_lane_mix_pauses_jq)"'"instance: kinds off \(.agent_kinds_off | if length > 0 then join(",") else "none" end), paused \(kind_pauses($b) | to_entries | if length > 0 then map("\(.key) until \(.value.until)") | join(", ") else "none" end) (hub)"' <<<"$_LM_INST"
   else
     printf 'instance: setting not read (%s): local checks only\n' "$_LM_INST_WHY"
   fi
 }
 
+# _spl_lane_mix_pauses_jq: the jq def kind_pauses($box), this box's running
+# pauses {kind: {until, reason, box}} from a `fleet-load get` answer: its own
+# entry of agent_kind_box_pauses (rdb 0341, keyed by workspace, kind and box;
+# spec 192 row L5), else, from a hub without that field, agent_kinds_paused.
+# A function, not a variable: the lazy loader keeps this file lazy.
+_spl_lane_mix_pauses_jq() {
+  # shellcheck disable=SC2016  # jq text
+  printf '%s' 'def kind_pauses($box): if (.agent_kind_box_pauses | type) == "object"
+  then .agent_kind_box_pauses | with_entries(.value = (.value[$box] // null)) | with_entries(select(.value != null))
+  else (.agent_kinds_paused // {}) end; '
+}
+
 # _spl_lane_mix_inst_off <vendor> -> why the instance setting keeps it off
-# (switched off, or paused), else nothing
+# (switched off, or paused on this box), else nothing
 _spl_lane_mix_inst_off() {
   [[ -n "$_LM_INST" ]] || return 0
-  jq -r --arg k "$1" '((.agent_kinds_paused // {})[$k]) as $p
+  jq -r --arg k "$1" --arg b "${LANE_DESK_BOX:-}" "$(_spl_lane_mix_pauses_jq)"'(kind_pauses($b)[$k]) as $p
     | if (.agent_kinds_off | index($k)) != null then "\($k) off in instance settings"
       elif $p != null then "\($k) paused in instance settings until \($p.until): \($p.reason) (box \($p.box))"
       else empty end' <<<"$_LM_INST"
 }
 
 # _spl_lane_mix_report <vendor> <verdict-epoch> <verdict> -> a fresh local
-# limit verdict reported to the hub as a pause of that vendor for every box,
+# limit verdict reported to the hub as a pause of that vendor on this box,
 # until the verdict runs out here (LANE_MIX_LIMIT_FRESH)
 _spl_lane_mix_report() {
   [[ -n "$_LM_INST" && "${LANE_MIX_REPORT:-1}" != 0 ]] || return 0
   local until out last
   until="$(date -u -d "@$(( $2 + ${LANE_MIX_LIMIT_FRESH:-21600} ))" +%Y-%m-%dT%H:%M:%SZ)"
   if out="$(LANE_TIMEOUT="${LANE_MIX_HUB_TIMEOUT:-15}" spl_lane_spool fleet-load pause "$1" "$until" "usage limit: $3" 2>&1)"; then
-    printf 'instance: %s paused for every box until %s (reported: usage limit: %s)\n' "$1" "$until" "$3"
+    printf 'instance: %s paused on this box until %s (reported: usage limit: %s)\n' "$1" "$until" "$3"
   else
     last="$(tail -n 1 <<<"$out")"
     printf 'WARN instance: the %s pause did not reach the hub: %s\n' "$1" "${last:0:160}"

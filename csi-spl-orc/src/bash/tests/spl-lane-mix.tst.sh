@@ -342,6 +342,18 @@ hmix LANE_MIX_KIND=simple_coding
 [[ "$(pick)" == claude ]] && grep -q 'skip (mistral paused in instance settings until 2099-01-01T00:00:00Z: S2 kind=limit on m-1 (box box-t))' "$T/out" \
   && grep -q '^instance: kinds off none, paused mistral until 2099-01-01T00:00:00Z (hub)$' "$T/out" \
   && pass "6. mistral paused by another box: skipped here too" || fail "6. paused: $(cat "$T/out")"
+# spec 192 row L5 (rdb 0341): a hub with agent_kind_box_pauses keys a pause by
+# (workspace, kind, box): this desk's box reads its own entry only (R8), and
+# the legacy agent_kinds_paused is read only from a hub without the field.
+hubb() { printf '{"low":50,"high":75,"box_order":[],"boxes":{},"agent_kinds_off":[],"agent_kinds_paused":%s,"agent_kind_box_pauses":%s,"source":"hub"}\n' "$1" "$2" >"$T/hub.json"; }
+hubb '{"mistral":{"until":"2099-01-01T00:00:00Z","reason":"x","box":"box-t"}}' '{"mistral":{"box-t":{"until":"2099-01-01T00:00:00Z","reason":"logged out","box":"box-t"}}}'
+hmix LANE_MIX_KIND=simple_coding LANE_DESK_BOX=box-t
+[[ "$(pick)" == claude ]] && grep -q 'skip (mistral paused in instance settings until 2099-01-01T00:00:00Z: logged out (box box-t))' "$T/out" \
+  && grep -q '^instance: kinds off none, paused mistral until 2099-01-01T00:00:00Z (hub)$' "$T/out" \
+  && pass "6. L5: mistral paused on this box (box-t): skipped" || fail "6. L5 own box: $(cat "$T/out")"
+hmix LANE_MIX_KIND=simple_coding LANE_DESK_BOX=box-u
+[[ "$(pick)" == mistral ]] && grep -q '^instance: kinds off none, paused none (hub)$' "$T/out" \
+  && pass "6. L5 (R8): box-t's pause, and the legacy one, do not hold box-u" || fail "6. L5 other box: $(cat "$T/out")"
 hub '["mistral"]'
 touch "$T/hub.down"
 hmix LANE_MIX_KIND=simple_coding
@@ -361,7 +373,7 @@ verdict limit m-955 600
 hmix LANE_MIX_KIND=simple_coding
 want="$(date -u -d "@$(( $(stat -c %Y "$T/dispatch/wd/ctx/m-955/out.s2") + 21600 ))" +%Y-%m-%dT%H:%M:%SZ)"
 [[ "$(pick)" == claude ]] && grep -qx "pause mistral $want usage limit: m-955 S2 kind=limit 10m ago" "$T/hub.log" \
-  && grep -q "^instance: mistral paused for every box until $want" "$T/out" \
+  && grep -q "^instance: mistral paused on this box until $want" "$T/out" \
   && pass "6. a local mistral limit verdict is reported to the hub as a pause" || fail "6. report: $(cat "$T/hub.log" 2>&1) $(cat "$T/out")"
 rm -f "$T/hub.log"
 hmix LANE_MIX_KIND=simple_coding LANE_MIX_REPORT=0

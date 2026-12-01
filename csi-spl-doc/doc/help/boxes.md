@@ -23,6 +23,75 @@ lives, is not a box here.
 The list is grouped by status — **Online** first, then **Offline**, each with a
 count — and a **filter** box at the top narrows a long fleet by id or tag.
 
+<a id="ws-doc-2be1d27b-b152-4363-8127-33695805a5a8"></a>
+## Boxes at a glance: the actual readings, and Refresh
+
+The top of the Boxes tab is **Boxes at a glance**, one row per box of the
+workspace, with what each box last measured on itself:
+
+| Column | What it shows |
+|---|---|
+| **Box** | the box's tag |
+| **CPU used** | the CPU busy share, as `htop` shows it |
+| **Load / CPUs** | the 1 minute load against the box's CPU count (hover for the 1, 5 and 15 minute loads) |
+| **RAM used** | used of total memory, and the percent |
+| **Swap used** | swap used of total |
+| **Fullest disk** | the mount nearest full: used of size, and its `df` Use% |
+| **Snapshot** | when the box took these readings, and how long ago |
+| **State** | blank when the readings are current; **No answer within the wait** when the box did not answer the last Refresh |
+
+A box that has sent no readings yet says **No current sample yet.**, never 0.
+Without the audit permission only the Box column shows. On a narrow screen
+Load / CPUs, Swap used and State move into the row's hover text.
+
+**Refresh** (workspace owners and admins) asks every box of the workspace to
+measure itself again, now: `htop`'s header and every `df -P` mount first, then
+a fresh `du` of its largest directories. While it waits the button says
+**Measuring htop, df and du…** with the seconds so far; the hub waits up to 45
+seconds, so a Refresh can take up to about 45 seconds. The answers fill the
+table in place. A box that does not answer in time keeps its last readings,
+with their own time, and is marked **No answer within the wait**: nothing is
+blanked and nothing shows a value the box did not measure.
+
+A box measured in the last 60 seconds is not asked again; its readings are
+shown as they are. A workspace can start 12 refreshes an hour; the next says
+**The hour's refresh limit is reached; try again later.**
+
+<a id="ws-doc-0d326a6f-b299-4f8f-b923-f4011acb7e8b"></a>
+### A box's live snapshot
+
+Under each box in the list, and on its card, **Live snapshot** shows the same
+measurement in full, with the time it was taken:
+
+- the `htop` header: CPU (user, system and I/O wait), each core's bar, memory
+  (with buffers and cache), swap, load average, tasks and threads, live agents
+  and uptime;
+- **Disks (df -P)**: every mount with its type, used, size, available and Use%;
+- **Top 10 directories (du)**: the largest directories, with the time of the
+  `du` itself. A scan that ran out of time is marked **partial
+  (time-capped)** and says how many directories it did not reach; a scan
+  without root rights says how many root-only directories it skipped. The
+  home directory of a login account is shown by its user number
+  (`uid-<n>`), never by its name.
+
+On a box shared by several workspaces, the directory list is shown only to
+the admins of the box's operator workspace, or to a workspace admin whom the
+box's owner lock names; the paths are never stored under any other
+workspace. Everyone else reads **Directory details are shown to the box's
+operator or owner admin.** A workspace that has no readings from a box shows
+no Live snapshot block for it; one that has readings but no `du` yet reads
+**No directory sizes reported yet.**
+
+<a id="ws-doc-986fa9dd-7be8-4a7c-aaf1-cbb4c17858bf"></a>
+### Configured, not measured
+
+The admins' allocation (fleet load, box order, per-box bands, agent types and
+the vendor split) sits below the boxes, collapsed, as **Configured targets &
+allocation (planned, not live)**. These are the values set in Workspace
+settings, not measurements. The daily **Static host facts** under each box
+(OS, hardware, system, run-times, network) show the memory size but no longer
+memory used, swap or load: for those, read the live snapshot.
+
 <a id="ws-doc-8424e85f-4324-4823-90e2-f2a0ec162357"></a>
 ## Three panes: boxes, resources, statistics
 

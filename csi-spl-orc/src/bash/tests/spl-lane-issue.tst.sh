@@ -281,6 +281,13 @@ run AGENT_ID=c-123 LANE_ISSUE_OP=end LANE_ISSUE_STATUS=onhold LANE_ISSUE_REASON=
   ISSUE_GET='{"op": "get", "result": {"issue": {"key": "SPL-42", "status": "wip", "archived": false}}}'
 [[ $rc -eq 0 ]] && grep -qE '^update\|.*onhold' "$T/calls.log" &&
   pass "SPL-4955 CONTROL: a hold of a wip issue goes onhold" || fail "hold of wip (rc=$rc): $(cat "$T/calls.log") / $(cat "$T/o")"
+# SPL-6895: LANE_ISSUE_STATUS=paused is onhold's alias: the hub gets onhold and
+# lifetime/issue-end records onhold (the exit gate and the close read that word).
+rm -f "$S/c-123/lifetime/issue-end"
+run AGENT_ID=c-123 LANE_ISSUE_OP=end LANE_ISSUE_STATUS=paused LANE_ISSUE_REASON='discussion paused' DRY_RUN=0 \
+  ISSUE_GET='{"op": "get", "result": {"issue": {"key": "SPL-42", "status": "wip", "archived": false}}}'
+[[ $rc -eq 0 ]] && grep -qx 'update|--ref|SPL-42|--status|onhold|' "$T/calls.log" && [[ "$(cut -f1 "$S/c-123/lifetime/issue-end")" == onhold ]] &&
+  pass "SPL-6895 an end with LANE_ISSUE_STATUS=paused goes onhold" || fail "end paused (rc=$rc): $(cat "$T/calls.log") / $(cat "$S/c-123/lifetime/issue-end" 2>&1) / $(cat "$T/o")"
 rm -f "$S/c-123/lifetime/issue-end"
 run AGENT_ID=c-123 LANE_ISSUE_OP=end LANE_ISSUE_REASON='files-only task' DRY_RUN=0 \
   ISSUE_GET='{"op": "get", "result": {"issue": {"key": "SPL-42", "status": "wip"}}}'

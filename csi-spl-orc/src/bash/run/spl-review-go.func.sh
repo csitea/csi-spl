@@ -107,18 +107,26 @@
 # @description owner HUM-10, t1 d14b7820, poll c31f5a38 "A - Yes") is a line
 # @description `docs-only: <author>@<box> <40-hex sha> review/<slug>` sent by
 # @description that author: GO without a PASS when the author brief is here
-# @description [7], names no owner-go keyword [4], the sha's change set
+# @description [7], names no owner-go keyword [4], the sha is a commit here
+# @description (fetched from the branch once) [16], the sha's change set
 # @description touches only regular *.md files, no .sh under csi-spl-doc/,
 # @description no symlink or gitlink [13], every commit subject in it is
-# @description docs(<area>, SPL-<n>) [15], no commit subject in
-# @description it names v1.0 or sign(s|ed|-off) and its diff adds no v1.0
-# @description line (a spec or plan sign-off) [14], and the branch is still
+# @description docs(<area>, SPL-<n>), an area before the key [15], it signs
+# @description no spec or plan [14]: no commit subject names v<N>.0 or
+# @description sign(s|ed|-off), and its diff adds no more lines naming v<N>.0
+# @description or a Status line saying signed / accepted / approved /
+# @description decided / adopted than it removes; and the branch is still
 # @description the sha [5]. It logs `POSTLAND <ts> <msg_id> <task_id>
-# @description <author_id> <sha> due=<now + 1 h>` and tells the holder to place
-# @description the post-land R7 seat on the sha. That seat's PASS then logs
-# @description the PASS row with no second GO; its FAIL's hold note says to
-# @description revert (a weekly FAIL count: refused rc=1 lines naming
-# @description POSTLAND over POSTLAND rows, target < 5 %).
+# @description <author_id> <sha> due=<now + 1 h> n=<commits>`. Once a later
+# @description run finds every one of those commits on origin/master (the
+# @description same stable patch-id, SPL-6947) it logs `LANDED <ts> <msg_id>
+# @description <task_id> <author_id> <sha> <first>^..<last>` and tells the
+# @description holder to place the post-land R7 seat on that master range,
+# @description its R7 line on <last>: the commits that landed, never the
+# @description review sha. That seat's PASS (on <last> or the review sha)
+# @description then logs the PASS row with no second GO; its FAIL's hold
+# @description note says to revert (a weekly FAIL count: refused rc=1 lines
+# @description naming POSTLAND over POSTLAND rows, target < 5 %).
 # @description All pass: `GO <sha>` goes to the author (spool-send, kind task,
 # @description the row's task, from the holder), then the line (bare ids; the
 # @description task_id is the review message's, the author the brief row's)
@@ -194,6 +202,7 @@ do_spl_review_go() {
     rc=0; _spl_review_go_one "$holder" "$mid" "$task" "$line" "$log" "$dry" "$from" || rc=$?
     (( rc == 0 )) && n=$((n + 1))
   done <<<"$rows"
+  _spl_review_go_landed "$holder" "$log" "$dry"
   do_log "OK review GO: holder $holder, $n GO(s) sent$([[ "$dry" == 1 ]] && echo ' (DRY_RUN: planned, nothing sent)')"
 }
 
@@ -218,9 +227,17 @@ _spl_review_go_seen() {
 
 # _spl_review_go_postland <author|regex> <sha> <log>: 0 when automation.log
 # holds a POSTLAND row (`POSTLAND <ts> <msg_id> <task_id> <author_id> <sha>
-# due=<ts>`) for the author and the sha: the sha got its GO docs-only.
+# due=<ts> n=<k>`) for the author and the sha: the sha got its GO docs-only;
+# or a LANDED row whose master range ends at the sha (_spl_review_go_landed).
 _spl_review_go_postland() {
-  grep -qE "^POSTLAND [^ ]+ [^ ]+ [^ ]+ $1 $2 " "$3" 2>/dev/null
+  grep -qE "^POSTLAND [^ ]+ [^ ]+ [^ ]+ $1 $2 " "$3" 2>/dev/null || _spl_review_go_landed_tip "$@"
+}
+
+# _spl_review_go_landed_tip <author> <sha> <log>: 0 when a LANDED row's master
+# range ends at the sha: it is on origin/master by that row, so check [5]
+# (the row's review branch still points at the review sha) does not apply.
+_spl_review_go_landed_tip() {
+  grep -qE "^LANDED [^ ]+ [^ ]+ [^ ]+ $1 [0-9a-f]+ [0-9a-f]+\^\.\.$2$" "$3" 2>/dev/null
 }
 
 # _spl_review_go_seen_pass <author> <sha> <log>: 0 when automation.log already
@@ -965,6 +982,7 @@ _spl_review_go_one() {
       { _spl_review_go_hold "$@" 12 "review ran:/read: misses brief-named test(s) (C4): $why"; return 12; }
   fi
   why="$(_spl_review_go_tip "$branch")"
+  _spl_review_go_landed_tip "$author" "$sha" "$log" && why="$sha" where="is on origin/master (a docs-only land, its LANDED row)"
   if [[ "$why" != "$sha" ]]; then
     where="$(_spl_review_go_elsewhere "$branch" "$sha" "$author" "$why")" ||
       { _spl_review_go_hold "$@" 5 "branch '${branch:-none}' on origin is ${why:-missing}, not the reviewed ${sha:0:12}: re-review${where:+ ($where)}"; return 5; }
@@ -980,15 +998,17 @@ _spl_review_go_one() {
 # docs-only land request (rounds-rulebook 2.7.3, SPL-6924), sent by its
 # author: `docs-only: <author>@<box> <40-hex sha> review/<slug>`. GO without
 # a PASS when the author brief is here [7] and names no owner-go keyword [4],
-# the sha's change set touches only regular `*.md` files [13] (the review
+# the sha is a commit here [16], its change set touches only regular `*.md`
+# files [13] (the review
 # line check's own test, _spl_review_line_docs_only, then
 # _spl_review_go_docs_paths), every commit subject in it is `docs(<area>,
 # SPL-<n>)` [15] (_spl_review_go_docs_subject), it signs no spec or plan [14]
 # (_spl_review_go_signoff) and the branch is still the sha [5].
-# Then the POSTLAND row (its R7 due within 1 h) and one note to the holder to
-# place that seat. Any code path keeps the PASS-before-land path.
+# Then the POSTLAND row (its R7 due within 1 h, n=<commits of the change
+# set>); _spl_review_go_landed tells the holder to place the seat once they
+# are on master. Any code path keeps the PASS-before-land path.
 _spl_review_go_docs() {
-  local mid="$2" log="$5" dry="$6" rx author abox sha branch abrief why rc repo
+  local mid="$2" log="$5" dry="$6" rx author abox sha branch abrief why rc repo k
   set -- "${@:1:6}"
   rx='^docs-only: ([acgmq]-[0-9]{3,})@([A-Za-z0-9._-]+) ([0-9a-f]{40}) (review/[A-Za-z0-9._/-]+)$'
   [[ "$4" =~ $rx ]] || { _spl_review_go_hold "$@" 1 "not a docs-only line (docs-only: <id>@<box> <40-hex sha> review/<slug>)"; return 1; }
@@ -999,8 +1019,10 @@ _spl_review_go_docs() {
   why="$(_spl_review_go_owner_go "$abrief" "$1")" || { _spl_review_go_hold "$@" 4 "task touches owner-go scope: $why"; return 4; }
   repo="$(_spl_review_go_repo)"
   git -C "$repo" cat-file -e "$sha^{commit}" 2>/dev/null || timeout 120 git -C "$repo" fetch --quiet origin "$branch" >/dev/null 2>&1
+  git -C "$repo" cat-file -e "$sha^{commit}" 2>/dev/null ||
+    { _spl_review_go_hold "$@" 16 "${sha:0:12} is no commit here (not fetched from $branch): resend once it is pushed"; return 16; }
   REVIEW_LINE_REPO="$repo" _spl_review_line_docs_only " PASS $sha " >/dev/null 2>&1 ||
-    { _spl_review_go_hold "$@" 13 "${sha:0:12} is no commit here, or its change set touches a path outside *.md and csi-spl-doc/: it needs its R7 PASS before the land"; return 13; }
+    { _spl_review_go_hold "$@" 13 "${sha:0:12} has a change set that touches a path outside *.md and csi-spl-doc/: it needs its R7 PASS before the land"; return 13; }
   why="$(_spl_review_go_docs_paths "$repo" "$sha")" ||
     { _spl_review_go_hold "$@" 13 "${sha:0:12} touches $why, not a regular *.md file: it needs its R7 PASS before the land"; return 13; }
   why="$(_spl_review_go_docs_subject "$repo" "$sha")" ||
@@ -1008,7 +1030,8 @@ _spl_review_go_docs() {
   why="$(_spl_review_go_signoff "$repo" "$sha")" && { _spl_review_go_hold "$@" 14 "${sha:0:12} is a sign-off ($why): it needs its R7 PASS before the land"; return 14; }
   why="$(_spl_review_go_tip "$branch")"
   [[ "$why" == "$sha" ]] || { _spl_review_go_hold "$@" 5 "branch '$branch' on origin is ${why:-missing}, not the docs-only ${sha:0:12}"; return 5; }
-  _spl_review_go_postland_send "$1" "$mid" "$3" "$author" "$abox" "$sha" "$branch" "$log" "$dry"
+  k="$(git -C "$repo" rev-list --no-merges --count "$(_spl_review_line_base "$repo" "$sha" 2>/dev/null)..$sha" 2>/dev/null)"
+  _spl_review_go_postland_send "$1" "$mid" "$3" "$author" "$abox" "$sha" "${k:-1}" "$log" "$dry"
 }
 
 # _spl_review_go_docs_paths <repo> <sha>: rc 0 when every path of the sha's
@@ -1026,40 +1049,48 @@ _spl_review_go_docs_paths() {
 }
 
 # _spl_review_go_docs_subject <repo> <sha>: rc 0 when every commit subject of
-# the sha's change set is `docs(<area>, SPL-<n>): ...` (rounds-rulebook 2.7.3;
-# R7 c-032 W2). Else the first other subject on stdout, rc 1.
+# the sha's change set is `docs(<area>, SPL-<n>): ...`, an area before the key
+# (rounds-rulebook 2.7.3; R7 c-032 W2, N2: `docs(SPL-1): ` names none). Else
+# the first other subject on stdout, rc 1.
 _spl_review_go_docs_subject() {
   local base s
   base="$(_spl_review_line_base "$1" "$2" 2>/dev/null)"
   s="$(git -C "$1" log --format=%s "$base..$2" 2>/dev/null)"
   [[ -n "$s" ]] || { echo "no commit read"; return 1; }
-  awk '!/^docs\([^)]*SPL-[0-9]+[^)]*\): / {print; f = 1; exit} END {exit f}' <<<"$s"
+  awk '!/^docs\([A-Za-z0-9][^,)]*, SPL-[0-9]+[^)]*\): / || /^docs\(SPL-[0-9]/ {print; f = 1; exit} END {exit f}' <<<"$s"
 }
 
 # _spl_review_go_signoff <repo> <sha>: 0, the reason on stdout, when the
 # sha's change set (_spl_review_line_base..sha) signs a spec or plan: a commit
-# subject names v1.0 or sign / signs / signed / sign-off, or the diff adds
-# more lines naming v1.0 than it removes (a Status line rewritten with its old
-# v1.0 in it is no sign-off). Else rc 1.
+# subject names v<N>.0 or sign / signs / signed / sign-off, or the diff adds
+# more sign-off lines than it removes (a Status line rewritten with its old
+# word in it is no sign-off). A sign-off line names v<N>.0 (N >= 1), or is a
+# Status line saying signed, accepted, approved, decided or adopted: the
+# forms the spec folders use (SPL-6947, `git grep -hiE '^\**(status|version)'
+# origin/master -- 'csi-spl-doc/specs/*/spec.md'`: v1.0 17, signed 14,
+# decided 12, accepted 5, approved 2, adopted 1). Else rc 1.
 _spl_review_go_signoff() {
   local base s n
   base="$(_spl_review_line_base "$1" "$2" 2>/dev/null)"
-  s="$(git -C "$1" log --format=%s "$base..$2" 2>/dev/null | awk 'tolower($0) ~ /(^|[^a-z0-9.])(v1\.0([^0-9]|$)|sign(s|ed|-off|off)?([^a-z]|$))/ {print; exit}')"
+  s="$(git -C "$1" log --format=%s "$base..$2" 2>/dev/null | awk 'tolower($0) ~ /(^|[^a-z0-9.])(v[1-9][0-9]*\.0([^0-9]|$)|sign(s|ed|-off|off)?([^a-z]|$))/ {print; exit}')"
   [[ -n "$s" ]] && { echo "a commit subject signs: $s"; return 0; }
-  n="$(git -C "$1" diff --no-renames "$base" "$2" 2>/dev/null | awk '/^(\+\+\+|---) / {next}
-    /(^|[^0-9A-Za-z.])v1\.0([^0-9]|$)/ {if (/^\+/) n++; else if (/^-/) n--} END {print n + 0}')"
-  (( n > 0 )) && { echo "its diff adds $n line(s) naming v1.0"; return 0; }
+  n="$(git -C "$1" diff --no-renames "$base" "$2" 2>/dev/null | awk '/^(\+\+\+|---) / || !/^[-+]/ {next}
+    {l = tolower($0)} l ~ /(^|[^0-9a-z.])v[1-9][0-9]*\.0([^0-9]|$)/ ||
+    l ~ /(^[-+]|[^a-z])[> *_]*status[*_]*:.*(^|[^a-z])(signed|accepted|approved|decided|adopted)([^a-z]|$)/ {if (/^\+/) n++; else n--}
+    END {print n + 0}')"
+  (( n > 0 )) && { echo "its diff adds $n sign-off line(s) (v<N>.0, a signed / accepted / approved / decided / adopted Status)"; return 0; }
   return 1
 }
 
 # _spl_review_go_postland_send <holder> <msg> <task> <author> <author box>
-# <sha> <branch> <log> <dry>: GO <sha> to the author with no PASS, the
-# POSTLAND row (due = now + 1 h, REVIEW_GO_NOW pins the clock) and one note to
-# the holder to place the post-land R7 seat. The send's exit codes as in
-# _spl_review_go_send: 5..7 delivered, 14 held once, any other logs nothing.
+# <sha> <commits> <log> <dry>: GO <sha> to the author with no PASS, then the
+# POSTLAND row (due = now + 1 h, REVIEW_GO_NOW pins the clock; n = the change
+# set's commits). The holder is told to place the post-land R7 seat once they
+# are on master (_spl_review_go_landed), not now: the seat reviews what landed.
+# The send's exit codes as in _spl_review_go_send: 5..7 delivered, 14 held
+# once, any other logs nothing.
 _spl_review_go_postland_send() {
   local to="$4${5:+@$5}" send="${REVIEW_GO_SEND:-$PROJ_PATH/src/bash/features/spawn-agents/scripts/spool-send.sh}" src=0 now due
-  local who="${REVIEW_GO_FROM:-${LEASE_ORCH:-$(spl_role_seat 1)}}"
   now="$(date -u -d "${REVIEW_GO_NOW:-now}" +%s)"
   due="$(date -u -d "@$((now + 3600))" +%Y-%m-%dT%H:%M:%SZ)"
   if [[ "$9" == 1 ]]; then
@@ -1078,11 +1109,61 @@ _spl_review_go_postland_send() {
     0) ;;
     *) do_log "WARN msg $2: GO to $to failed (rc $src); the next run tries again"; return 9 ;;
   esac
-  printf 'POSTLAND %s %s %s %s %s due=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$2" "$3" "$4" "$6" "$due" >>"$8"
-  SPOOL_ROOT="$SPOOL_ROOT" bash "$send" --from "$who" --to "$1" --kind note --task review-go \
-    --body "REVIEW-GO POSTLAND (rounds-rulebook 2.7.3, SPL-6924): docs-only msg $2 on task $3: GO $6 sent to $to with no PASS. Place a cross-vendor R7 seat on $6 ($7) by $due; a FAIL is a revert plus a fix lane." \
-    >/dev/null 2>&1 7>&- 8>&- 9>&- || do_log "WARN msg $2: the POSTLAND note to $1 failed"
-  do_log "OK msg $2: GO ${6:0:12} sent to $to docs-only (no PASS); its post-land R7 is due by $due"
+  printf 'POSTLAND %s %s %s %s %s due=%s n=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$2" "$3" "$4" "$6" "$due" "$7" >>"$8"
+  do_log "OK msg $2: GO ${6:0:12} sent to $to docs-only (no PASS); its post-land R7 is due by $due, placed once it is on master"
+}
+
+# _spl_review_go_landed <holder> <log> <dry>: every POSTLAND row of the last
+# 24 h with no LANDED row (_spl_review_go_landed_pending) whose commits are
+# all on origin/master (_spl_review_go_landed_range, one fetch per run, only
+# when such a row waits): log `LANDED <ts> <msg_id> <task_id> <author_id>
+# <sha> <first>^..<last>` and tell the holder to place the post-land R7 seat
+# on that master range, its R7 line on <last> (rounds-rulebook 2.7.3,
+# SPL-6947: what landed, never the review sha). A dry run prints PLAN LANDED.
+_spl_review_go_landed() {
+  local who="${REVIEW_GO_FROM:-${LEASE_ORCH:-$(spl_role_seat 1)}}" send="${REVIEW_GO_SEND:-$PROJ_PATH/src/bash/features/spawn-agents/scripts/spool-send.sh}"
+  local rows repo mid task author sha due k rng
+  rows="$(_spl_review_go_landed_pending "$2")"
+  [[ -n "$rows" ]] || return 0
+  repo="$(_spl_review_go_repo)"
+  timeout 120 git -C "$repo" fetch --quiet origin master >/dev/null 2>&1
+  while read -r mid task author sha due k; do
+    rng="$(_spl_review_go_landed_range "$repo" "$sha" "$k")" || continue
+    if [[ "$3" == 1 ]]; then
+      echo "PLAN LANDED msg $mid ($author ${sha:0:12}) as $rng on master: the holder places its post-land R7 there"; continue
+    fi
+    printf 'LANDED %s %s %s %s %s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$mid" "$task" "$author" "$sha" "$rng" >>"$2"
+    SPOOL_ROOT="$SPOOL_ROOT" bash "$send" --from "$who" --to "$1" --kind note --task review-go \
+      --body "REVIEW-GO POSTLAND (rounds-rulebook 2.7.3, SPL-6924): docs-only msg $mid on task $task: $author's ${sha:0:12} landed on master as $rng. Place a cross-vendor R7 seat on those master commit(s), its R7 line on ${rng#*..}, by ${due#due=}; a FAIL is a revert plus a fix lane." \
+      >/dev/null 2>&1 7>&- 8>&- 9>&- || do_log "WARN msg $mid: the POSTLAND note to $1 failed"
+    do_log "OK msg $mid: docs-only ${sha:0:12} landed as $rng; the holder $1 told to place its post-land R7 there"
+  done <<<"$rows"
+}
+
+# _spl_review_go_landed_pending <log>: `<msg_id> <task_id> <author> <sha>
+# due=<ts> <n>` per POSTLAND row of the last 24 h (REVIEW_GO_NOW pins the
+# clock) that has no LANDED row; a row from before n= counts one commit.
+_spl_review_go_landed_pending() {
+  local since
+  since="$(date -u -d "@$(($(date -u -d "${REVIEW_GO_NOW:-now}" +%s) - 86400))" +%Y-%m-%dT%H:%M:%SZ)"
+  awk -v since="$since" '$1 == "LANDED" {done[$3] = 1; next}
+    $1 == "POSTLAND" && $2 >= since {k = 1; for (i = 8; i <= NF; i++) if ($i ~ /^n=[0-9]+$/) k = substr($i, 3)
+      row[$3] = $3 " " $4 " " $5 " " $6 " " $7 " " k; ord[++m] = $3}
+    END {for (i = 1; i <= m; i++) if (!(ord[i] in done) && !(ord[i] in seen)) {seen[ord[i]] = 1; print row[ord[i]]}}' "$1" 2>/dev/null
+}
+
+# _spl_review_go_landed_range <repo> <sha> <n>: `<first>^..<last>` when each
+# of the n commits up to the sha (no merges) is on origin/master under the
+# same stable patch-id (a rebase keeps it; the newest 500 master commits are
+# read): <first> the oldest, <last> the newest of them on master. Else rc 1.
+_spl_review_go_landed_range() {
+  local want have
+  [[ "$3" =~ ^[1-9][0-9]*$ ]] || return 1
+  want="$(git -C "$1" log -p --no-merges --max-count="$3" "$2" 2>/dev/null | git patch-id --stable 2>/dev/null)"
+  have="$(git -C "$1" log -p --no-merges --max-count=500 refs/remotes/origin/master 2>/dev/null | git patch-id --stable 2>/dev/null)"
+  [[ -n "$want" && -n "$have" ]] || return 1
+  awk -v n="$3" 'NR == FNR {w[$1] = 1; next} ($1 in w) && !($1 in got) {got[$1] = 1; c++; if (last == "") last = $2; first = $2}
+    END {if (c != n) exit 1; print first "^.." last}' <(echo "$want") <(echo "$have")
 }
 
 # _spl_review_go_postland_pass <msg> <task> <author> <reviewer> <sha> <log>

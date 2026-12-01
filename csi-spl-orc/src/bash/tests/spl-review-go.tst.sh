@@ -230,15 +230,29 @@
 #    43. a docs-only land request (SPL-6924, rounds-rulebook 2.7.3; owner
 #        HUM-10, t1 d14b7820, poll c31f5a38): GREEN `docs-only: c-222@boxa
 #        <sha> review/<slug>` from its author on a sha touching only *.md and
-#        csi-spl-doc/ -> GO with no PASS, a POSTLAND row due 1 h later, one
-#        note to the holder, no PASS row; the same message again -> nothing;
+#        csi-spl-doc/ -> GO with no PASS, a POSTLAND row due 1 h later with
+#        n=1, no note to the holder yet, no PASS row; the same message again -> nothing;
 #        the post-land R7 PASS on it -> the PASS row, no second GO; its FAIL
 #        -> the hold says revert; RED CONTROLS a sha that also touches a .sh,
 #        a .go or a .vue -> rc 13; a .sh under csi-spl-doc/, a symlink .md
 #        -> rc 13; a feat( subject -> rc 15 (R7 c-032 W1, W2, N5); a v1.0 / signs subject or a diff adding a
 #        v1.0 line -> rc 14; a line with no branch -> rc 1; a line from
 #        another agent than the one it names -> not read; controls: a v1.1
-#        line and a `design` subject -> GO; the dry run -> PLAN GO only
+#        line and a `design` subject -> GO; the dry run -> PLAN GO only;
+#        SPL-6947: RED CONTROLS `docs(SPL-1): ` (no area) -> rc 15 (c-032
+#        N2); a sha that is no commit here -> rc 16, not 13 (c-006 N4); a
+#        v2.0 subject, a diff adding a v2.0 line, or a Status line saying
+#        Accepted / APPROVED / decided / Adopted / signed -> rc 14 (c-006 N1);
+#        controls: `Status: Draft v0.3` and an `accepted` that is no Status
+#        line -> GO
+#    44. the post-land R7 seat reviews what landed on master (SPL-6947,
+#        c-006 N2): a two-commit docs-only GO (POSTLAND n=2); a cron tick
+#        before the land, or with one of the two rebased onto master -> no
+#        LANDED row, no note; both rebased onto master -> one `LANDED ...
+#        <first>^..<last>` row and one note to the holder naming that master
+#        range, the next tick -> none again; the seat's PASS on <last> (the
+#        review branch still at the review sha) -> the PASS row, no second
+#        GO (RED CONTROL: without the LANDED row it is refused rc 5)
 #   REVIEW_GO_FUNC points the test at another copy of the action: the red
 #   controls run it against a mutant (see the commit that added this file).
 #------------------------------------------------------------------------------
@@ -1757,9 +1771,9 @@ f=$(dmsg 43000000-0000-4000-8000-000000000001 "$D43" review/c222-docs)
 run REVIEW_GO_MSG="$f"; rc=$?
 if (( rc == 0 )) && [[ $(gos) == 1 ]] && ! grep -q '^PASS ' "$LOG" &&
   grep -qF "SEND --from c-002 --to c-222@boxa --kind task --task $TASK --body GO $D43 (docs-only" "$T/s/sent.log" &&
-  grep -qxE "POSTLAND 20[0-9-]+T[0-9:]+Z 43000000-0000-4000-8000-000000000001 $TASK c-222 $D43 due=2026-10-28T13:00:00Z" "$LOG" &&
-  [[ $(count "$T/s/sent.log" "--to c-002 --kind note --task review-go --body REVIEW-GO POSTLAND .*$D43 (review/c222-docs) by 2026-10-28T13:00:00Z") == 1 ]]; then
-  pass "43. GREEN: a docs-only sha -> GO without PASS, POSTLAND due 1 h later, the holder told to place the post-land R7"
+  grep -qxE "POSTLAND 20[0-9-]+T[0-9:]+Z 43000000-0000-4000-8000-000000000001 $TASK c-222 $D43 due=2026-10-28T13:00:00Z n=1" "$LOG" &&
+  [[ $(holds) == 0 ]]; then
+  pass "43. GREEN: a docs-only sha -> GO without PASS, POSTLAND due 1 h later (n=1), the seat placed after the land (case 44)"
 else fail "43. docs-only GO rc=$rc sent=$(cat "$T/s/sent.log") log=$(cat "$LOG" 2>/dev/null) out=$(tail -4 "$T/out")"; fi
 run; rc=$?
 (( rc == 0 )) && [[ $(gos) == 1 && $(count "$LOG") == 1 ]] && pass "43. the cron tick reads the request once: no second GO" ||
@@ -1803,7 +1817,7 @@ reset; f=$(dmsg 43000000-0000-4000-8000-000000000021 "$d" review/c222-sign)
 run REVIEW_GO_MSG="$f"; refused "43. RED CONTROL: a v1.0 / signed subject (a sign-off) needs its PASS" $? 14 "is a sign-off (a commit subject signs"
 d=$(dcommit review/c222-sign2 "docs(s1, SPL-1): status" csi-spl-doc/specs/1/spec.md="**Status**: v1.0 (panel fold)")
 reset; f=$(dmsg 43000000-0000-4000-8000-000000000022 "$d" review/c222-sign2)
-run REVIEW_GO_MSG="$f"; refused "43. RED CONTROL: a diff adding a v1.0 line (a sign-off) needs its PASS" $? 14 "adds 1 line(s) naming v1.0"
+run REVIEW_GO_MSG="$f"; refused "43. RED CONTROL: a diff adding a v1.0 line (a sign-off) needs its PASS" $? 14 "adds 1 sign-off line(s)"
 d=$(dcommit review/c222-v11 "docs(s1, SPL-1): the design note" csi-spl-doc/specs/1/spec.md="**Status**: v1.1 (one fix)")
 reset; f=$(dmsg 43000000-0000-4000-8000-000000000023 "$d" review/c222-v11)
 run REVIEW_GO_MSG="$f"; rc=$?
@@ -1818,6 +1832,88 @@ reset; f=$(dmsg 43000000-0000-4000-8000-000000000033 "$D43" review/c222-docs)
 run REVIEW_GO_MSG="$f" DRY_RUN=1; rc=$?
 (( rc == 0 )) && [[ $(gos) == 0 && ! -s "$LOG" ]] && grep -q "PLAN GO $D43 to c-222@boxa .*docs-only" "$T/out" &&
   pass "43. the dry run prints PLAN GO, sends and logs nothing" || fail "43. dry rc=$rc out=$(tail -3 "$T/out")"
+# SPL-6947: an area before the key (c-032 N2), no commit is its own rc (c-006 N4)
+d=$(dcommit review/c222-noarea "docs(SPL-1): text" csi-spl-doc/doc/md/x.md="a")
+reset; f=$(dmsg 43000000-0000-4000-8000-000000000041 "$d" review/c222-noarea)
+run REVIEW_GO_MSG="$f"; refused "43. RED CONTROL: docs(SPL-1): names no area, needs its PASS (c-032 N2)" $? 15 "no docs(<area>, SPL-<n>): docs(SPL-1): text"
+reset; f=$(dmsg 43000000-0000-4000-8000-000000000042 "$(printf 'e%.0s' {1..40})" review/c222-docs)
+run REVIEW_GO_MSG="$f"; refused "43. RED CONTROL: a sha that is no commit here is rc 16, not the path refusal rc 13 (c-006 N4)" $? 16 "is no commit here"
+# SPL-6947: the sign-off forms of the spec folders (c-006 N1), one row each
+n=50
+for kv in "v2.0 subject|docs(s1, SPL-1): spec 1 v2.0 for the panel|**Status**: v1.9 (draft)" \
+  "v2.0 line|docs(s1, SPL-1): status|**Status**: v2.0 (panel fold)" \
+  "Status Accepted|docs(s1, SPL-1): status|Version: v0.8. Status: **Accepted** (R7 PASS)" \
+  "Status APPROVED|docs(s1, SPL-1): status|Status: **Q1..Q4 APPROVED by the owner**" \
+  "Status decided|docs(s1, SPL-1): status|Status: **decided** (section 8)" \
+  "Status Adopted|docs(s1, SPL-1): status|**Status:** Adopted" \
+  "Status signed|docs(s1, SPL-1): status|Status: **v0.9, signed** by all four seats"; do
+  IFS='|' read -r form subj text <<<"$kv"
+  n=$((n + 1))
+  d=$(dcommit "review/c222-so$n" "$subj" csi-spl-doc/specs/1/spec.md="$text")
+  reset; f=$(dmsg "43000000-0000-4000-8000-0000000000$n" "$d" "review/c222-so$n")
+  run REVIEW_GO_MSG="$f"; refused "43. RED CONTROL: a sign-off ($form) needs its PASS (c-006 N1)" $? 14 "is a sign-off"
+done
+for kv in "Status Draft v0.3|**Status**: **Draft v0.3** (section 2)" "accepted outside a Status line|The panel accepted the fold of section 2."; do
+  IFS='|' read -r form text <<<"$kv"
+  n=$((n + 1))
+  d=$(dcommit "review/c222-so$n" "docs(s1, SPL-1): text" csi-spl-doc/specs/1/spec.md="$text")
+  reset; f=$(dmsg "43000000-0000-4000-8000-0000000000$n" "$d" "review/c222-so$n")
+  run REVIEW_GO_MSG="$f"; rc=$?
+  (( rc == 0 )) && [[ $(gos) == 1 ]] && pass "43. control: $form is no sign-off -> GO" || fail "43. $form rc=$rc out=$(tail -3 "$T/out")"
+done
+
+# --- 44. the post-land R7 seat reviews what landed on master (SPL-6947) -------------------------------------
+"${G[@]}" -C "$T/repo2" checkout -q --detach "$BASE43"
+printf 'one\n' >"$T/repo2/one.md" && "${G[@]}" -C "$T/repo2" add one.md && "${G[@]}" -C "$T/repo2" commit -qm "docs(orc, SPL-1): one"
+P1=$("${G[@]}" -C "$T/repo2" rev-parse HEAD)
+printf 'two\n' >"$T/repo2/two.md" && "${G[@]}" -C "$T/repo2" add two.md && "${G[@]}" -C "$T/repo2" commit -qm "docs(orc, SPL-1): two"
+D44=$("${G[@]}" -C "$T/repo2" rev-parse HEAD)
+"${G[@]}" -C "$T/repo2" push -q origin HEAD:refs/heads/review/c222-two
+landed() { count "$LOG" "^LANDED "; }
+reset
+f=$(dmsg 44000000-0000-4000-8000-000000000001 "$D44" review/c222-two)
+run REVIEW_GO_MSG="$f"; rc=$?
+(( rc == 0 )) && [[ $(gos) == 1 ]] && grep -qE "^POSTLAND .* $D44 due=[^ ]+ n=2$" "$LOG" &&
+  pass "44. a two-commit docs-only GO logs POSTLAND n=2" || fail "44. GO rc=$rc log=$(cat "$LOG") out=$(tail -3 "$T/out")"
+run; rc=$?
+(( rc == 0 )) && [[ $(landed) == 0 && $(holds) == 0 ]] && pass "44. a tick before the land: no LANDED row, no note" ||
+  fail "44. before land rc=$rc log=$(cat "$LOG") sent=$(cat "$T/s/sent.log")"
+# the land: master moves on, then the author rebases the two commits onto it
+"${G[@]}" -C "$T/repo2" fetch -q origin master && "${G[@]}" -C "$T/repo2" checkout -q --detach origin/master
+printf 'other\n' >"$T/repo2/other.txt" && "${G[@]}" -C "$T/repo2" add other.txt && "${G[@]}" -C "$T/repo2" commit -qm "fix(x, SPL-2): other lane"
+"${G[@]}" -C "$T/repo2" cherry-pick "$P1" >/dev/null && "${G[@]}" -C "$T/repo2" push -q origin HEAD:master
+M1=$("${G[@]}" -C "$T/repo2" rev-parse HEAD)
+run; rc=$?
+(( rc == 0 )) && [[ $(landed) == 0 && $(holds) == 0 ]] && pass "44. one of the two commits on master: no LANDED row, no note" ||
+  fail "44. half land rc=$rc log=$(cat "$LOG") sent=$(cat "$T/s/sent.log")"
+"${G[@]}" -C "$T/repo2" cherry-pick "$D44" >/dev/null && "${G[@]}" -C "$T/repo2" push -q origin HEAD:master
+M2=$("${G[@]}" -C "$T/repo2" rev-parse HEAD)
+run; rc=$?
+if (( rc == 0 )) && grep -qxE "LANDED [^ ]+ 44000000-0000-4000-8000-000000000001 $TASK c-222 $D44 $M1\^\.\.$M2" "$LOG" &&
+  [[ $(holds) == 1 ]] && grep -qF "landed on master as $M1^..$M2. Place a cross-vendor R7 seat on those master commit(s), its R7 line on $M2, by 2026-10-28T13:00:00Z" "$T/s/sent.log"; then
+  pass "44. both on master: one LANDED row and one note naming the master range $M1^..$M2, not the review sha"
+else fail "44. land rc=$rc log=$(cat "$LOG") sent=$(cat "$T/s/sent.log") out=$(tail -3 "$T/out")"; fi
+run; rc=$?
+(( rc == 0 )) && [[ $(landed) == 1 && $(holds) == 1 ]] && pass "44. the next tick: no second LANDED row or note" ||
+  fail "44. second tick rc=$rc log=$(cat "$LOG")"
+run DRY_RUN=1 RUN_PRE="sed -i '/^LANDED /d' '$LOG'"; rc=$?
+(( rc == 0 )) && grep -q "PLAN LANDED msg 44000000-0000-4000-8000-000000000001 (c-222 ${D44:0:12}) as $M1^..$M2" "$T/out" &&
+  [[ $(holds) == 1 ]] && pass "44. the dry run prints PLAN LANDED, sends nothing" || fail "44. dry rc=$rc out=$(tail -3 "$T/out")"
+rbrief g-111 "c-222@boxa (claude), SPL-1" "${M2:0:12}"
+sed -i 's#review/c002-x#review/c222-two#' "$S/g-111/lifetime/brief.md"
+SHA0=$SHA SHA=$M2
+: >"$T/s/sent.log"
+f=$(msg 20261028T115945Z g-111@boxa "$(line g-111 grok PASS)" 44000000-0000-4000-8000-000000000003)
+run REVIEW_GO_MSG="$f"; refused "44. RED CONTROL: the PASS on the master sha with no LANDED row (the review branch is elsewhere)" $? 5 "not the reviewed ${M2:0:12}"
+printf 'LANDED 2026-10-28T12:30:00Z 44000000-0000-4000-8000-000000000001 %s c-222 %s %s^..%s\n' "$TASK" "$D44" "$M1" "$M2" >>"$LOG"
+: >"$T/s/sent.log"
+f=$(msg 20261028T115950Z g-111@boxa "$(line g-111 grok PASS)" 44000000-0000-4000-8000-000000000002)
+run REVIEW_GO_MSG="$f"; rc=$?
+if (( rc == 0 )) && [[ $(gos) == 0 ]] && grep -qE "^PASS [^ ]+ 44000000-0000-4000-8000-000000000002 $TASK c-222 g-111 $M2$" "$LOG" &&
+  grep -q 'no second GO' "$T/out"; then
+  pass "44. the post-land R7 PASS on the landed master sha -> the PASS row, no second GO"
+else fail "44. post-land PASS on master rc=$rc gos=$(gos) log=$(cat "$LOG") out=$(tail -3 "$T/out")"; fi
+SHA=$SHA0
 
 echo "spl-review-go: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

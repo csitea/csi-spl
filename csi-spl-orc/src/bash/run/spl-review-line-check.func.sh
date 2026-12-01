@@ -99,7 +99,10 @@
 # @description and each one ran: does not name by a `tests/e2e/<file>` path (a
 # @description `tests/unit/<file>` of the same basename is not it, SPL-6978) is
 # @description `MISSING e2e <file>`, exit 3
-# @description (`SYNTAX FAIL` with REVIEW_LINE_SYNTAX=1 for a log elsewhere). A
+# @description (`SYNTAX FAIL` with REVIEW_LINE_SYNTAX=1 for a log elsewhere); the
+# @description path is a whole word (SPL-7010: not `.test.mjs.bak`, `.mjsx`,
+# @description `my.tests/e2e/`), and the log must hold that path, not only its
+# @description basename (a bare-basename ran: entry keeps the basename rule). A
 # @description sha that is no commit in the repo is void (rulebook 2.7.4):
 # @description FATAL, exit 1 (`SYNTAX FAIL` on the syntax path).
 # @description <master> is origin's master as `git ls-remote origin` reads it
@@ -209,13 +212,21 @@ _spl_review_line_e2e() {
   [[ -n "$want" ]] || return 0
   echo "E2E ${sha:0:12} selects: $(paste -sd' ' <<<"$want")"
   ran="${1#* ran: }" ran="${ran%% | read: *}" ran="${ran%% | log: *}"
-  ranE2e="$(grep -oE '(^|[^A-Za-z0-9_-])tests/e2e/[A-Za-z0-9._-]+\.test\.mjs' <<<"$ran" | sed 's#.*/##')"
+  ranE2e="$(_spl_review_line_e2e_paths "$ran" | sed 's#.*/##')"
   while IFS= read -r f; do
     grep -qxF "$f" <<<"$ranE2e" && continue
     echo "MISSING e2e $f: the e2e map selects it for ${sha:0:12}; run it and name it in ran:"
     miss=1
   done <<<"$want"
   return "$miss"
+}
+
+# _spl_review_line_e2e_paths <text> - one `tests/e2e/<file>.test.mjs` per
+# e2e path in it: the path is a whole word (SPL-7010 N1: `.test.mjs.bak`,
+# `.test.mjsx` and `my.tests/e2e/` passed the e2e column) that is
+# `tests/e2e/<file>.test.mjs` or ends in `/tests/e2e/<file>.test.mjs`.
+_spl_review_line_e2e_paths() {
+  tr -c 'A-Za-z0-9._/-' '\n' <<<"$1" | sed -nE 's#^(.*/)?(tests/e2e/[A-Za-z0-9._-]+\.test\.mjs)$#\2#p'
 }
 
 # _spl_review_line_e2e_files <sha> - the basenames of the e2e files the
@@ -482,14 +493,21 @@ _spl_review_line_vibe_session() {
 # _spl_review_line_names <ran> - one `<kind> <name>` per name the ran: part
 # holds that the log must show as a command, deduplicated. Tests:
 # `file <basename>` (`*.tst.sh`, `*.test.mjs`, `*_test.go`, `test-*.sh`, a
-# `run-all-tests.sh` suite), `go <pkg>`, `pnpm <script>`. Commands checked
+# `run-all-tests.sh` suite), `e2e tests/e2e/<file>` per e2e path (SPL-7010
+# N2: the log must hold that path, not only its basename; it prints as the
+# basename), `go <pkg>`, `pnpm <script>`. Commands checked
 # like a test but no test (SPL-6852: a docs-only line with an invented ran:
 # printed OK 0 of 0): `cmd <do_x>` per `./run -a do_x` / `--actions do_x`
 # action and `cmd <basename>` per other `*.py` / `*.sh` script. Plain reads
 # (git, gh, ls, grep ...) stay unchecked.
 _spl_review_line_names() {
+  local e2e; e2e="$(_spl_review_line_e2e_paths "$1")"
   {
-    grep -oE '[A-Za-z0-9._/-]+(\.tst\.sh|\.test\.mjs|_test\.go)' <<<"$1" | sed 's#.*/##; s/^/file /'
+    sed '/^$/d; s/^/e2e /' <<<"$e2e"
+    grep -oE '[A-Za-z0-9._/-]+(\.tst\.sh|\.test\.mjs|_test\.go)' <<<"$1" |
+      awk -v e="$e2e" 'BEGIN { n = split(e, a, "\n"); for (i = 1; i <= n; i++) k[a[i]] }
+        match($0, /(^|\/)tests\/e2e\/[^\/]+$/) && (substr($0, RSTART + (substr($0, RSTART, 1) == "/")) in k) { next }
+        { sub(/.*\//, ""); print "file " $0 }'
     grep -oE '[A-Za-z0-9._/-]+\.sh' <<<"$1" | sed -nE '/\.inc\.sh$/!s#^(.*/)?(test-[^/]*|run-all-tests\.sh)$#file \2#p'
     grep -oE 'go test( +-[^ ]+)* +[^ ;|&)'\''"]+' <<<"$1" | awk '{print "go " $NF}'
     grep -oE 'pnpm( +[^ ;|&]+)* +run +[A-Za-z0-9:_.-]+' <<<"$1" | awk '{print "pnpm " $NF}'
@@ -695,7 +713,7 @@ REVIEW_TEXT = r"\breview:\s+\S+\s+[a-z]+\s+(?:PASS|FAIL)\s[^\n]*?\bran:(?:[^\n]*
 runs = [no_log_reads(re.sub(REVIEW_VAR, "\0", re.sub(REVIEW_TEXT, "\0", c))) for c in cmds]
 def found(kind, name):
     n = re.escape(name)
-    if kind in ("file", "cmd"):
+    if kind in ("file", "cmd", "e2e"):
         rx = r"(?<![\w.-])" + n + r"(?![\w.-])"
     elif kind == "go":
         rx = r"\bgo\s+test\b.*(?<!\S)" + n + r"(?!\S)"
@@ -703,11 +721,13 @@ def found(kind, name):
         rx = r"\bpnpm\b.*\brun\s+" + n + r"(?![\w:.-])"
     return any(re.search(rx, c, re.S) for c in runs)
 label = {"go": "go test ", "pnpm": "pnpm run "}
-miss = [label.get(k, "") + n for k, n in names if not found(k, n)]
+def show(k, n):
+    return label.get(k, "") + (os.path.basename(n) if k == "e2e" else n)
+miss = [show(k, n) for k, n in names if not found(k, n)]
 for m in miss:
     print("MISSING %s" % m)
 n = len(names)
-counted = ", ".join(label.get(k, "") + x for k, x in names)
+counted = ", ".join(show(k, x) for k, x in names)
 print("%s %d of %d named in ran: are commands in %s (%d commands read): %s" % ("FAIL" if miss else "OK", n - len(miss), n, " + ".join(g["path"] for g in logs), len(cmds), counted))
 sys.exit(3 if miss else 0)
 '

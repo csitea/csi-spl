@@ -56,7 +56,12 @@
 #      no commit in the repo is void -> FATAL exit 1, SYNTAX FAIL on box-b.
 #      SPL-6978: ran: names only tests/unit/foo-pane.test.mjs (the e2e
 #      file's basename) -> MISSING e2e, exit 3 (was OK); a
-#      csi-spl-wui/tests/e2e/ or ./tests/e2e/ path -> OK
+#      csi-spl-wui/tests/e2e/ or ./tests/e2e/ path -> OK.
+#      SPL-7010 N1: a path that runs on past `.test.mjs` (`.bak`, `.mjsx`) or
+#      starts mid-word (`my.tests/e2e/`) is no e2e path -> MISSING e2e, also
+#      SYNTAX FAIL from box-b (was OK). N2: ran: names tests/e2e/foo-pane.test.mjs,
+#      the log ran only tests/unit/foo-pane.test.mjs -> MISSING, exit 3 (was
+#      OK 1 of 1); control: a bare-basename entry still matches that log
 #  13. a FAIL verdict (spec 157 Rule 1, SPL-4251; g-161 had to write `grok
 #      PASS ... read: JUDGMENT FAIL W1`, msg 95d5ed90): red control: a FAIL
 #      header naming W1 -> OK on this box and SYNTAX OK from box-b (was
@@ -423,6 +428,22 @@ out="$(chk REVIEW_LINE_REPO="$R" REVIEW_LINE_SYNTAX=1 REVIEW_LINE="${L12U//@box-
 out="$(chk REVIEW_LINE_REPO="$R" REVIEW_LINE="$(l12 "$W12" "node run-e2e-tests.mjs csi-spl-wui/tests/e2e/foo-pane.test.mjs ./tests/e2e/other.test.mjs")")"; rc=$?
 [[ $rc -eq 0 && "$out" == *"OK 2 of 2"* ]] \
   && pass "12. ran: names it by csi-spl-wui/tests/e2e/ or ./tests/e2e/ -> OK 2 of 2" || fail "12. repo path (rc $rc: $out)"
+for p12 in tests/e2e/foo-pane.test.mjs.bak tests/e2e/foo-pane.test.mjsx my.tests/e2e/foo-pane.test.mjs; do
+  out="$(chk REVIEW_LINE_REPO="$R" REVIEW_LINE="$(l12 "$W12" "node run-e2e-tests.mjs $p12 tests/e2e/other.test.mjs")")"; rc=$?
+  [[ $rc -eq 3 && "$out" == *"MISSING e2e foo-pane.test.mjs"* ]] \
+    && pass "12. RED CONTROL (SPL-7010 N1): ran: names $p12 -> MISSING e2e foo-pane.test.mjs, exit 3" || fail "12. N1 $p12 (rc $rc: $out)"
+  out="$(chk REVIEW_LINE_REPO="$R" REVIEW_LINE_SYNTAX=1 REVIEW_LINE="$(l12 "$W12" "node run-e2e-tests.mjs $p12 tests/e2e/other.test.mjs" box-b)")"; rc=$?
+  [[ $rc -eq 1 && "$out" == "SYNTAX FAIL"*"MISSING e2e foo-pane.test.mjs"* ]] \
+    && pass "12. RED CONTROL (SPL-7010 N1): the same from box-b, REVIEW_LINE_SYNTAX=1 -> SYNTAX FAIL" || fail "12. N1 syntax $p12 (rc $rc: $out)"
+done
+for s12 in "$W12" "$D12"; do
+  out="$(chk REVIEW_LINE_REPO="$R" REVIEW_LINE="review: m-159@box-a mistral PASS $s12 ran: node run-e2e-tests.mjs tests/e2e/foo-pane.test.mjs | read: 9 PASS | log: m-159@box-a:$J12U")"; rc=$?
+  [[ $rc -eq 3 && "$out" == *"MISSING foo-pane.test.mjs"* && "$out" == *"FAIL 0 of 1"* ]] \
+    && pass "12. RED CONTROL (SPL-7010 N2): ran: names tests/e2e/foo-pane.test.mjs, the log ran only tests/unit/ (${s12:0:7}) -> MISSING, exit 3" || fail "12. N2 ${s12:0:7} (rc $rc: $out)"
+done
+out="$(chk REVIEW_LINE_REPO="$R" REVIEW_LINE="review: m-159@box-a mistral PASS $D12 ran: node --test foo-pane.test.mjs | read: 9 PASS | log: m-159@box-a:$J12U")"; rc=$?
+[[ $rc -eq 0 && "$out" == *"OK 1 of 1"* ]] \
+  && pass "12. control (SPL-7010 N2): a bare-basename entry keeps the basename rule -> OK 1 of 1" || fail "12. N2 basename (rc $rc: $out)"
 out="$(chk REVIEW_LINE_REPO="$R" REVIEW_LINE="$(l12 "$D12" "node run-e2e-tests.mjs tests/e2e/other.test.mjs")")"; rc=$?
 [[ $rc -eq 0 && "$out" != *"MISSING"* ]] && pass "12. a commit that touches no WUI file asks for no e2e file" || fail "12. no wui (rc $rc: $out)"
 

@@ -97,6 +97,8 @@
 # generated mock bundle, n=1, 2026-11-30) scaled by the ~3x of events-log-scope above,
 # until a refresh measures CI; +3 s for the R1..R3 reload cases (R7 W1, 5 more checks);
 # +10 s for X1..X4 and W1, W2 (R7 re-review: 6 more page loads at ~1.6 s each, 13 s / 8 loads).
+# +10 s for Y1..Y3 (SPL-6930: 3 page loads, each with a reload, 6 loads at ~1.6 s; the file ran
+# 72 s locally on a generated mock bundle, n=1, 2026-12-01).
 # Refresh: the same lines of >= 5 green runs that hold the same e2e files
 # (perf round 17 row 01, p17-01, 2026-11-18; earlier: L5 spec 133 action 6,
 # rounds 22..47, 2026-10-16).
@@ -367,7 +369,7 @@ tests/e2e/page-never-scrolls.test.mjs 4
 tests/e2e/palette-contacts.test.mjs 14
 tests/e2e/pane-keys.test.mjs 9
 tests/e2e/pane-width-per-section.test.mjs 16
-tests/e2e/right-pane-open-collapsed.test.mjs 23
+tests/e2e/right-pane-open-collapsed.test.mjs 33
 tests/e2e/panel-collapse.test.mjs 18
 tests/e2e/people-contacts.test.mjs 28
 tests/e2e/people-email.test.mjs 6

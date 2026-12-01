@@ -243,7 +243,8 @@ is collapsed, that panel expands again, so the topic is never hidden in the
 strip. Collapse it again with its triangle whenever you like: reloading the
 page keeps the topic you collapsed it on in the strip, and the topic refreshing
 itself does not expand it. The next topic you open shows the panel again, and so
-does a click on the same topic's card.
+does a click on the same topic's card, a link to it or a search's **Show here**,
+also when it is the first topic you open after a reload that left none open.
 
 **The triangle always points the way its panel will move when you click it.**
 While a panel is open, the triangle points toward the edge it will collapse to;

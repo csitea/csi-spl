@@ -34,6 +34,17 @@ function noteCollapsedOn(id: string) {
   } catch { /* private mode: a reload then shows the pane */ }
 }
 
+/* SPL-6930 (R7 N1 on SPL-6889): the ?topic= the page was LOADED with. The
+   navigation entry keeps the document's own URL, which a later router.push
+   (an in-app link, search "Show here") does not change, so only the reload's
+   re-open of that topic counts as the boot re-open. */
+function loadedTopic(): string {
+  try {
+    const nav = performance.getEntriesByType('navigation')[0]
+    return nav?.name ? new URL(nav.name).searchParams.get('topic') || '' : ''
+  } catch { return '' }
+}
+
 export const usePaneCollapse = defineStore('pane-collapse', () => {
   const collapsed = ref<CollapsedMap>({ channels: false, topic: false, threads: false })
   let loaded = false
@@ -56,7 +67,8 @@ export const usePaneCollapse = defineStore('pane-collapse', () => {
   }
 
   /* SPL-6889 (R7 re-review W1): the mark is honoured once, by the first open
-     after the page loads: the reload's re-open of ?topic=. null = no open yet;
+     after the page loads, and only when the page was loaded with that
+     ?topic= (loadedTopic): the reload's re-open. null = no open yet;
      after it, the id that open kept collapsed ('' = none). The triangle and
      any explicit open, another topic or a close end it, so a later click or
      link to that same topic shows it. */
@@ -78,7 +90,7 @@ export const usePaneCollapse = defineStore('pane-collapse', () => {
      the reader collapsed on stays a strip. */
   function showThreads(id = '', explicit = false) {
     load()
-    if (bootId === null) bootId = !explicit && id && id === collapsedOn() ? id : ''
+    if (bootId === null) bootId = !explicit && id && id === collapsedOn() && id === loadedTopic() ? id : ''
     else if (explicit || id !== bootId) bootId = ''
     if (!collapsed.value.threads) return
     if (!explicit && id && id === bootId) return

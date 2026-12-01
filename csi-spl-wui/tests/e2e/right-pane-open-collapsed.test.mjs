@@ -30,6 +30,12 @@
 //        live pane's open(id): archive Undo, retry, view-token) keeps the strip
 //     W2 the same on /channel/lobby (the topic store's openTarget of the
 //        open target)
+//     Y1 (SPL-6930, R7 N1 on SPL-6889) a card, the triangle, leave the topic,
+//        a reload with no ?topic=, then an in-app link to that topic
+//        (router.push({query:{topic}}), what MarkdownBlock's go() does) shows
+//        the pane: only a reload WITH ?topic= keeps the strip. Y2: on /lobby.
+//     Y3 the same on /lobby with the search panel's "Show here" (its
+//        showHere(): topic.setTarget, then live-pane.open)
 //
 // Run:
 //   BASE_URL=<generated bundle> pnpm run test:e2e right-pane-open-collapsed
@@ -271,6 +277,40 @@ try {
     await sleep(1500)
     const after = await p.evaluate(paneState)
     ok(`${tag} ${path}: a re-read of the open topic (${how}) keeps the strip`, /open/.test(how) && strip.collapsed && after.collapsed && after.storedThreads, { how, strip, after })
+    ok(`${tag} ... no page error`, errors.length === 0, errors)
+    await ctx.close()
+  }
+
+  /* ---- Y1..Y3: the first open after a reload with no ?topic= is not the boot re-open (SPL-6930) ---- */
+  for (const [tag, path, how] of [['Y1', PATH, 'link'], ['Y2', '/lobby', 'link'], ['Y3', '/lobby', 'show-here']]) {
+    const { p, ctx, errors } = await page(browser, {}, path)
+    const id = await clickCard(p, 0)
+    await waitState(p, shown)
+    await p.click('[data-test=pane-collapse-threads]')
+    const strip = await waitState(p, (x) => x.collapsed)
+    await p.evaluate(() => document.querySelector('#__nuxt').__vue_app__.config.globalProperties.$router.replace({ query: {} }))
+    await waitState(p, (x) => !/topic=/.test(x.url))
+    await p.reload({ waitUntil: 'networkidle2' })
+    await p.waitForSelector(CARD, { visible: true, timeout: NAV_TIMEOUT })
+    await sleep(1000)
+    const reloaded = await p.evaluate(paneState)
+    const did = await p.evaluate((tid, kind) => {
+      const app = document.querySelector('#__nuxt').__vue_app__
+      if (kind === 'link') {
+        void app.config.globalProperties.$router.push({ query: { topic: tid } })
+        return 'router.push'
+      }
+      const pinia = app.config.globalProperties.$pinia
+      const topic = pinia._s.get('topic')
+      const pane = pinia._s.get('live-pane')
+      if (!topic || !pane) return 'no topic / live-pane store'
+      topic.setTarget({ taskId: tid, mode: 'task', rootMsgId: '', parentTaskId: '' }, null)
+      void pane.open(tid)
+      return 'showHere'
+    }, id, how)
+    const after = await waitState(p, shown)
+    ok(`${tag} ${path}: triangle, reload with no ?topic=, then ${did} to that topic shows the pane`,
+      strip.collapsed && !/topic=/.test(reloaded.url) && shown(after) && !after.storedThreads, { strip, reloaded, after })
     ok(`${tag} ... no page error`, errors.length === 0, errors)
     await ctx.close()
   }

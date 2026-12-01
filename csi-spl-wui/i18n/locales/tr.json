@@ -536,6 +536,8 @@
     "tenant_hint_switch": "Buradan başka bir çalışma alanı seçerek ona geçin.",
     "tenant_switch_failed": "Çalışma alanı değiştirilemedi. Tekrar deneyin.",
     "channels": "Kanallar",
+    "channels_tabs_label": "Kanallar veya konu etiketleri",
+    "topic_tags": "Konu etiketleri",
     "direct_messages": "Doğrudan mesajlar",
     "messages": "Mesajlar",
     "new_channel_placeholder": "yeni kanal",
@@ -570,6 +572,7 @@
     "settings": "Ayarlar",
     "help": {
       "channels": "Bir kanalı açmak için tıklayın. Satır menüsü bağlantıyı kopyalar veya okundu işaretler. Sırayı belirlemek için bir satırı sürükleyin; yeni bir kanal düzenlediğiniz satırların altında kalır. Bir tıklamadan sonra ↑ ve ↓ sonraki veya önceki kanalı açar; Enter kanalın mesajlarına geçer.",
+      "topic_tags": "Bu çalışma alanındaki konulara eklenen etiketler, kullanıma göre sıralanır. Bir etiketin tüm kanallardaki konularını görmek için ona tıklayın. Etiketin yanındaki + onu filtreye ekler; böylece yalnızca seçilen tüm etiketleri taşıyan konular listelenir. Ctrl veya Cmd + tıklama da aynısını yapar.",
       "direct_messages": "Konuşmayı açmak için bir kişiye veya bota tıklayın. Menü engelleyebilir, sessize alabilir veya sabitleyebilir; bir yönetici kaldırabilir de. Sırayı belirlemek için bir satırı sürükleyin; yeni biri düzenlediğiniz satırların altında kalır.",
       "agents": "Ne olduğunu görmek için bir ajana tıklayın — Claude, Antigravity, Grok ya da Qwen — hangi box üzerinde çalıştığını ve çevrimiçi olup olmadığını. Ajanlar bölümünün yerini ayarlamak için bölüm simgesini sürükleyin.",
       "boxes": "Üzerinde kimlerin olduğunu — kişileri ve ajanları — ve çevrimiçi olup olmadığını görmek için bir box'a tıklayın. Boxes'ın nerede duracağını ayarlamak için bölüm simgesini sürükleyin."
@@ -632,6 +635,12 @@
     "reporting": "Raporlama",
     "notes": "Notlar",
     "expenses": "Giderler"
+  },
+  "topic_tags": {
+    "empty": "Henüz hiçbir konunun etiketi yok.",
+    "count_aria": "Bu etiketi taşıyan konular: {count}",
+    "toggle_add_aria": "#{tag} etiketini filtreye ekle",
+    "toggle_remove_aria": "#{tag} etiketini filtreden kaldır"
   },
   "composer": {
     "biz_owner": "işletme sahibi",

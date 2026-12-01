@@ -37,8 +37,10 @@ describe('the + control next to the Channels heading', () => {
   const sidebar = channelSidebarSrc()
 
   it('is a real button in the heading row, not a field in the channel list', () => {
-    /* SPL-5268: the phone's top chevron (MobileBack top) may lead the row */
-    assert.match(sidebar, /<div class="sidebar-head">\s*(?:<!--[\s\S]*?-->\s*)?(?:<MobileBack top \/>\s*)?<h2[^>]*>\s*\{\{ t\('sidebar\.channels'\) \}\}/)
+    /* SPL-5268: the phone's top chevron (MobileBack top) may lead the row.
+       Spec 196 row T5a (SPL-6936): the heading is now the Channels | Topic
+       tags tab list, its first tab named Channels */
+    assert.match(sidebar, /<div class="sidebar-head">\s*(?:<!--[\s\S]*?-->\s*)?(?:<MobileBack top \/>\s*)?(?:<!--[\s\S]*?-->\s*)?<div class="channels-subtabs-wrap"[^>]*>\s*<div class="channels-subtabs" role="tablist"[^>]*>\s*<button[^>]*role="tab"[^>]*>\{\{ t\('sidebar\.channels'\) \}\}<\/button>/)
     assert.match(sidebar, /type="button"[\s\S]{0,200}data-testid="create-channel"/)
     assert.match(sidebar, /<UiIcon name="plus"/)
     /* the old always-open row is gone from the markup AND from the stylesheet */

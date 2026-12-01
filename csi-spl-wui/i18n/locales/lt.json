@@ -536,6 +536,8 @@
     "tenant_hint_switch": "Pasirinkite čia kitą darbo sritį, kad pereitumėte prie jos.",
     "tenant_switch_failed": "Nepavyko pakeisti darbo srities. Bandykite dar kartą.",
     "channels": "Kanalai",
+    "channels_tabs_label": "Kanalai arba temų žymos",
+    "topic_tags": "Temų žymos",
     "direct_messages": "Tiesioginės žinutės",
     "messages": "Žinutės",
     "new_channel_placeholder": "naujas kanalas",
@@ -570,6 +572,7 @@
     "settings": "Nustatymai",
     "help": {
       "channels": "Spustelėkite kanalą, kad jį atidarytumėte. Eilutės meniu nukopijuoja nuorodą arba pažymi kaip perskaitytą. Vilkite eilutę, kad nustatytumėte tvarką; naujas kanalas lieka po sutvarkytomis eilutėmis. Spustelėjus ↑ ir ↓ atidaro kitą arba ankstesnį kanalą; Enter pereina į jo žinutes.",
+      "topic_tags": "Šios darbo srities temoms priskirtos žymos, surikiuotos pagal naudojimą. Spustelėkite žymą, kad pamatytumėte jos temas iš visų kanalų. Šalia žymos esantis + prideda ją prie filtro, todėl rodomos tik temos, turinčios visas pasirinktas žymas; Ctrl arba Cmd + spustelėjimas daro tą patį.",
       "direct_messages": "Spustelėkite asmenį arba botą, kad atidarytumėte pokalbį. Meniu gali užblokuoti, nutildyti arba prisegti, o administratorius gali ir pašalinti. Vilkite eilutę, kad nustatytumėte tvarką; naujas asmuo lieka po sutvarkytomis eilutėmis.",
       "agents": "Spustelėkite agentą, kad pamatytumėte, kas tai — Claude, Antigravity, Grok ar Qwen — kuriame box veikia ir ar prisijungęs. Vilkite skilties piktogramą, kad nustatytumėte, kur yra Agentai.",
       "boxes": "Spustelėkite box, kad pamatytumėte, kas jame yra — žmonės ir agentai — ir ar jis prisijungęs. Vilkite skilties piktogramą, kad nustatytumėte, kur yra Boxes."
@@ -632,6 +635,12 @@
     "reporting": "Ataskaitos",
     "notes": "Užrašai",
     "expenses": "Išlaidos"
+  },
+  "topic_tags": {
+    "empty": "Dar nė viena tema neturi žymos.",
+    "count_aria": "Temos su šia žyma: {count}",
+    "toggle_add_aria": "Pridėti #{tag} prie filtro",
+    "toggle_remove_aria": "Pašalinti #{tag} iš filtro"
   },
   "composer": {
     "biz_owner": "verslo savininkas",

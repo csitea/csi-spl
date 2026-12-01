@@ -536,6 +536,8 @@
     "tenant_hint_switch": "Elige otro espacio de trabajo aquí para cambiar a él.",
     "tenant_switch_failed": "No se pudo cambiar de espacio de trabajo. Inténtelo de nuevo.",
     "channels": "Canales",
+    "channels_tabs_label": "Canales o etiquetas de temas",
+    "topic_tags": "Etiquetas de temas",
     "direct_messages": "Mensajes directos",
     "messages": "Mensajes",
     "new_channel_placeholder": "nuevo canal",
@@ -570,6 +572,7 @@
     "settings": "Ajustes",
     "help": {
       "channels": "Pulse un canal para abrirlo. El menú de la fila copia el enlace o lo marca como leído. Arrastre una fila para fijar el orden; un canal nuevo queda debajo de las filas que ordenó. Tras un clic, ↑ y ↓ abren el canal siguiente o el anterior; Enter entra en sus mensajes.",
+      "topic_tags": "Etiquetas puestas en los temas de este espacio de trabajo, ordenadas por uso. Haz clic en una etiqueta para ver sus temas de todos los canales. El + junto a una etiqueta la añade al filtro, de modo que solo se muestran los temas con todas las etiquetas elegidas; Ctrl o Cmd + clic hace lo mismo.",
       "direct_messages": "Pulse una persona o un bot para abrir la conversación. El menú puede bloquear, silenciar o fijar, y un administrador también puede quitar. Arrastre una fila para fijar el orden; alguien nuevo queda debajo de las filas que ordenó.",
       "agents": "Haz clic en un agente para ver qué es —Claude, Antigravity, Grok o Qwen—, en qué equipo se ejecuta y si está conectado. Arrastra el icono de la sección para colocar Agentes donde quieras.",
       "boxes": "Haz clic en un equipo para ver quién está en él — las personas y los agentes — y si está en línea. Arrastra el icono de la sección para elegir dónde va Equipos."
@@ -632,6 +635,12 @@
     "reporting": "Informes",
     "notes": "Notas",
     "expenses": "Gastos"
+  },
+  "topic_tags": {
+    "empty": "Ningún tema tiene etiquetas todavía.",
+    "count_aria": "Temas con esta etiqueta: {count}",
+    "toggle_add_aria": "Añadir #{tag} al filtro",
+    "toggle_remove_aria": "Quitar #{tag} del filtro"
   },
   "composer": {
     "biz_owner": "propietario del negocio",

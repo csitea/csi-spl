@@ -297,12 +297,43 @@
       <!-- SPL-5268 (owner poll 157965f2 A): the top chevron at the top level
            of Discussions too; a tap is the browser's Back (MobileBack top) -->
       <MobileBack top />
-      <h2 class="sidebar-help" tabindex="0" data-testid="sidebar-help-channels" aria-describedby="sidebar-help-channels-tip">
-        {{ t('sidebar.channels') }}
+      <!-- spec 196 3.1 (row T5a, SPL-6936; owner t1 ec5e6237): the section's
+           title is now its two tabs, Channels | Topic tags (WAI-ARIA tabs,
+           roving tabindex); each tab keeps the help the title gave -->
+      <div class="channels-subtabs-wrap" data-testid="sidebar-help-channels">
+        <div class="channels-subtabs" role="tablist" :aria-label="t('sidebar.channels_tabs_label')" data-testid="channels-subtabs" @keydown="onSubTabKey">
+          <button
+            id="channels-subtab-channels"
+            type="button"
+            role="tab"
+            class="channels-subtab"
+            data-testid="channels-subtab-channels"
+            aria-controls="channels-subpanel-channels"
+            aria-describedby="sidebar-help-channels-tip"
+            :aria-selected="channelsSub === 'channels'"
+            :tabindex="channelsSub === 'channels' ? 0 : -1"
+            @click="channelsSub = 'channels'"
+          >{{ t('sidebar.channels') }}</button>
+          <button
+            id="channels-subtab-tags"
+            type="button"
+            role="tab"
+            class="channels-subtab"
+            data-testid="channels-subtab-tags"
+            aria-controls="channels-subpanel-tags"
+            aria-describedby="sidebar-help-tags-tip"
+            :aria-selected="channelsSub === 'tags'"
+            :tabindex="channelsSub === 'tags' ? 0 : -1"
+            @click="channelsSub = 'tags'"
+          >{{ t('sidebar.topic_tags') }}</button>
+        </div>
         <span id="sidebar-help-channels-tip" class="sidebar-help__tip" role="tooltip">{{ t('sidebar.help.channels') }}</span>
-      </h2>
+        <span id="sidebar-help-tags-tip" class="sidebar-help__tip" role="tooltip">{{ t('sidebar.help.topic_tags') }}</span>
+      </div>
+      <!-- tags are made on a topic (form dece6b4a #3A), never here -->
       <button
         v-if="canCreate"
+        v-show="channelsSub === 'channels'"
         type="button"
         class="icon-btn create-channel"
         data-testid="create-channel"
@@ -313,7 +344,13 @@
         <UiIcon name="plus" :size="18" />
       </button>
     </div>
-    <div class="sidebar-scroll">
+    <div
+      v-show="channelsSub === 'channels'"
+      id="channels-subpanel-channels"
+      class="sidebar-scroll"
+      role="tabpanel"
+      aria-labelledby="channels-subtab-channels"
+    >
     <div
       v-for="(c, channelIndex) in channelRows"
       :key="c.channel_id"
@@ -380,6 +417,8 @@
     />
     </div>
     </div>
+    <!-- spec 196 3.1: lazy, so / and /lobby load no tag code (built on first open, then kept) -->
+    <LazySidebarTopicTags v-if="tagsSubBuilt" v-show="channelsSub === 'tags'" />
     <!-- The new-channel dialog: title + description, one place, nothing in the
          list until it is created (013 FR-017 - UiDialog owns focus trap,
          Escape, backdrop and restored focus; this owns only the fields). -->
@@ -687,6 +726,7 @@ import { useSectionExit } from '~/composables/useSectionExit'
 import { railLinkSection } from '~/utils/section-strip.mjs'
 import { ARCHIVE_TAB, CALENDAR_TAB, EXPENSES_TAB, ISSUES_TAB, MONITORING_TAB, NOTES_TAB, PEOPLE_TAB, REPORTING_TAB, USERS_TAB, tabForPath } from '~/utils/sidebar-tabs.mjs'
 import { setLinkOpenHook } from '~/utils/msg-jump.mjs'
+import { productPath } from '~/utils/signed-out-redirect.mjs'
 import { isHumanId } from '~/utils/agent-kind.mjs'
 import { PEOPLE_FILTER_ALL, PEOPLE_FILTER_KEY, PEOPLE_FILTER_WORKSPACE, parsePeopleFilter, peopleOrder } from '~/utils/people-order.mjs'
 import { RAIL_TABS, isRailMovable, railLabelKey, type RailId } from '~/utils/rail-order'
@@ -794,13 +834,44 @@ watch(() => route.path, (path, prev) => {
    place's own list (Channels or Direct messages), not the Flow list it was
    read from. The Flow's own opens keep their list. */
 setLinkOpenHook((path: string) => {
-  if (!/^(?:\/[^/]+)?\/(?:channel|dm|m)\//.test(path)) return
+  if (!/^(?:\/[^/]+)?\/(?:channel|dm|m|tag)\//.test(path)) return
   holdFlow.value = false
   /* the same address again changes no route: the tab follows the link here */
   const next = tabForPath(path.split(/[?#]/)[0])
   if (next) tab.value = next
+  followSubTab(path.split(/[?#]/)[0])
 })
 onBeforeUnmount(() => setLinkOpenHook(null))
+/* spec 196 3.1 (row T5a): the Channels section's sub-tab. A /tag/ page
+   shows Topic tags, a channel shows Channels; any other page keeps the
+   reader's pick. On a phone at level 1 the list is the screen: Back keeps it. */
+type ChannelsSub = 'channels' | 'tags'
+function subTabFor(path: string): ChannelsSub | null {
+  const p = productPath(path)
+  if (p === '/tag' || p.startsWith('/tag/')) return 'tags'
+  return p === '/lobby' || p === '/channel' || p.startsWith('/channel/') ? 'channels' : null
+}
+const channelsSub = ref<ChannelsSub>(subTabFor(route.path) || 'channels')
+const tagsSubBuilt = ref(channelsSub.value === 'tags')
+watch(channelsSub, (open) => { if (open === 'tags') tagsSubBuilt.value = true })
+function followSubTab(path: string) {
+  const next = subTabFor(path)
+  if (next) channelsSub.value = next
+}
+watch(() => route.path, (path, prev) => {
+  if (prev !== undefined && mobileStack.isMobile.value && mobileStack.level.value === 1) return
+  followSubTab(path)
+})
+/* WAI-ARIA tabs: either arrow moves to the other tab (two of them), Home / End the ends */
+function onSubTabKey(e: KeyboardEvent) {
+  if (e.ctrlKey || e.metaKey || e.altKey) return
+  const other: ChannelsSub = channelsSub.value === 'channels' ? 'tags' : 'channels'
+  const to = ({ ArrowLeft: other, ArrowRight: other, Home: 'channels', End: 'tags' } as Record<string, ChannelsSub>)[e.key]
+  if (!to) return
+  e.preventDefault()
+  channelsSub.value = to
+  void nextTick(() => document.getElementById('channels-subtab-' + to)?.focus())
+}
 const channel = useChannelStore()
 const roster = useRosterStore()
 const session = useSessionStore()
@@ -1272,6 +1343,17 @@ function askMoveChannel(id: string, targets: { slug: string, name: string }[]) {
   min-width: 0;
 }
 .sidebar-head h2 { flex: 1; min-width: 0; }
+/* spec 196 3.1: Channels | Topic tags, the in-panel switcher look (.people-filter) */
+.channels-subtabs-wrap { position: relative; flex: 1; min-width: 0; padding-block: 6px; }
+.channels-subtabs { display: flex; gap: 2px; padding: 2px; border: 1px solid var(--color-border); border-radius: var(--radius-sm, 8px); }
+.channels-subtab { flex: 1 1 auto; min-width: 0; min-height: 32px; padding: 2px 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border: 0; border-radius: var(--radius-xs); background: transparent; color: inherit; font: inherit; font-size: 0.875rem; cursor: pointer; }
+.channels-subtab[aria-selected="true"] { background: var(--color-selected); font-weight: 600; }
+.channels-subtab:focus-visible { outline: var(--focus-ring-w) solid var(--focus-ring); outline-offset: calc(-1 * var(--focus-ring-w)); }
+.channels-subtabs-wrap:has(#channels-subtab-channels:is(:hover, :focus-visible)) #sidebar-help-channels-tip,
+.channels-subtabs-wrap:has(#channels-subtab-tags:is(:hover, :focus-visible)) #sidebar-help-tags-tip { opacity: 1; visibility: visible; }
+@media (max-width: 820px) {
+  .channels-subtab { min-height: var(--tap); }
+}
 .create-channel-form {
   display: flex;
   flex-direction: column;

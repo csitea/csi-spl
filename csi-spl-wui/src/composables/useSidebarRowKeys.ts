@@ -1,7 +1,9 @@
 /*
  * ChannelSidebar's row keys (r13-04): the focus a click leaves on a channel
  * row, the arrows / j / k / Home / End that open the next channel, and Enter
- * into a channel's or a DM's messages.
+ * into a channel's or a DM's messages; the Topic tags rows (spec 196 3.4,
+ * row T5a): the same walk, Enter into a tag's topics, Space toggles the tag
+ * in the AND filter.
  */
 import type { Ref } from 'vue'
 import { useSessionStore } from '~/stores/session'
@@ -39,6 +41,48 @@ async function openIntoMessages(path: string, localePath: ReturnType<typeof useL
   if (document.activeElement !== from) return
   if (seen[0]?.isConnected) seen[0].focus({ preventScroll: true })
   else focusPane(MIDDLE)
+}
+
+/** The visible row `what` names from `row`, among `selector`'s rows (no wrap). */
+function rowToward(selector: string, row: HTMLElement, what: string): HTMLElement | null {
+  const rows = Array.from(document.querySelectorAll<HTMLElement>(selector)).filter((el) => el.getClientRects().length > 0)
+  if (what === 'first') return rows[0] || null
+  if (what === 'last') return rows[rows.length - 1] || null
+  return stepRow(rows, row, what === 'next' ? 1 : -1)
+}
+const plainSpace = (e: KeyboardEvent) => e.key === ' ' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && !e.isComposing
+
+/* spec 196 3.4 (row T5a): a focused Topic tags row. ArrowDown / ArrowUp
+   (j / k with the shortcuts on), Home / End move the focus only - a tag's
+   list is a cross-channel read, not opened on every step. Enter opens
+   /tag/<slug> and goes into its topics (the open one: Panel 2 at once);
+   Space toggles the tag in the AND filter (`toggle`). Desktop only. */
+function tagRowKeys(phone: Ref<boolean>, session: ReturnType<typeof useSessionStore>, localePath: ReturnType<typeof useLocalePath>) {
+  return function onTagRowKey(e: KeyboardEvent, toggle: (slug: string) => void) {
+    if (phone.value || e.target !== e.currentTarget) return
+    const row = e.currentTarget as HTMLElement
+    const slug = row.dataset.tag || ''
+    if (plainSpace(e)) {
+      e.preventDefault()
+      if (slug) toggle(slug)
+      return
+    }
+    const what = listRowKey(e, { letters: session.claims?.keyboard_shortcuts !== false })
+    if (!what) return
+    if (what === 'enter') {
+      if (session.claims?.keyboard_shortcuts === false) return
+      e.preventDefault()
+      if (row.getAttribute('aria-current') === 'page') focusPane(MIDDLE)
+      else void openIntoMessages('/tag/' + encodeURIComponent(slug), localePath)
+      return
+    }
+    e.preventDefault()
+    const to = rowToward('#channels-subpanel-tags a.nav-item[data-tag]', row, what)
+    if (!to || to === row) return
+    to.focus({ preventScroll: true })
+    const scroller = to.closest<HTMLElement>('.sidebar-scroll')
+    if (scroller) scrollRowIntoPane(scroller, to)
+  }
 }
 
 export function useSidebarRowKeys(phone: Ref<boolean>) {
@@ -95,5 +139,6 @@ export function useSidebarRowKeys(phone: Ref<boolean>) {
     e.preventDefault()
     focusPane(MIDDLE)
   }
-  return { keepRowFocus, onChannelRowKey, onDmRowKey }
+  const onTagRowKey = tagRowKeys(phone, session, localePath)
+  return { keepRowFocus, onChannelRowKey, onDmRowKey, onTagRowKey }
 }

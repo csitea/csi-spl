@@ -536,6 +536,8 @@
     "tenant_hint_switch": "Valige siin teine tööruum, et sellele üle minna.",
     "tenant_switch_failed": "Tööruumi ei õnnestunud vahetada. Proovige uuesti.",
     "channels": "Kanalid",
+    "channels_tabs_label": "Kanalid või teemade sildid",
+    "topic_tags": "Teemade sildid",
     "direct_messages": "Otsesõnumid",
     "messages": "Sõnumid",
     "new_channel_placeholder": "uus kanal",
@@ -570,6 +572,7 @@
     "settings": "Seaded",
     "help": {
       "channels": "Klõpsake kanalit, et see avada. Rea menüü kopeerib lingi või märgib selle loetuks. Lohistage rida, et seada järjekord; uus kanal jääb seatud ridade alla. Pärast klõpsu avavad ↑ ja ↓ järgmise või eelmise kanali; Enter viib selle sõnumitesse.",
+      "topic_tags": "Selle tööruumi teemadele lisatud sildid, järjestatud kasutuse järgi. Klõpsa sildil, et näha selle teemasid kõigist kanalitest. Sildi kõrval olev + lisab selle filtrisse, nii et kuvatakse ainult teemad, millel on kõik valitud sildid; Ctrl või Cmd + klõps teeb sama.",
       "direct_messages": "Klõpsake inimest või botti, et avada vestlus. Menüü saab blokeerida, vaigistada või kinnitada, ja administraator saab ka eemaldada. Lohistage rida, et seada järjekord; uus inimene jääb seatud ridade alla.",
       "agents": "Klõpsa agendil, et näha, mis see on — Claude, Antigravity, Grok või Qwen — millisel boxil see töötab ja kas on võrgus. Lohista sektsiooni ikooni, et määrata, kus Agendid asub.",
       "boxes": "Klõpsake boxi, et näha, kes sellel on — inimesed ja agendid — ja kas see on võrgus. Lohistage sektsiooni ikooni, et määrata, kus Boxes asub."
@@ -632,6 +635,12 @@
     "reporting": "Aruanded",
     "notes": "Märkmed",
     "expenses": "Kulud"
+  },
+  "topic_tags": {
+    "empty": "Ühelgi teemal pole veel silti.",
+    "count_aria": "Selle sildiga teemad: {count}",
+    "toggle_add_aria": "Lisa #{tag} filtrisse",
+    "toggle_remove_aria": "Eemalda #{tag} filtrist"
   },
   "composer": {
     "biz_owner": "ettevõtte omanik",

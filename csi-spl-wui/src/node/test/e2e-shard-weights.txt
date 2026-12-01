@@ -15,6 +15,8 @@
 # A file whose test changed inside the window takes the runs whose head
 # contains that change only: invited-inactive-member (8de44d393, 4 -> 8 s)
 # from 44274958796 (n=1; the held-out run also took 8 s).
+# topic-tags-sidebar (spec 196 row T5a, SPL-6936) is new: 16 s, its one local run
+# on a generated mock bundle (`time`, n=1, 2026-12-01), until a refresh measures CI.
 # composer-notice-close (spec 022 section 11, SPL-6905) is new: 18 s, its one local run
 # on a generated mock bundle (`time`, n=1, 2026-11-30), until a refresh measures CI.
 # monitoring-lanes-queue (spec 153 3.31, SPL-6817) is new: 13 s, its one runner line on a
@@ -500,6 +502,7 @@ tests/e2e/topic-priority-phone.test.mjs 22
 tests/e2e/topic-priority.test.mjs 6
 tests/e2e/topic-select-phone.test.mjs 13
 tests/e2e/topic-send-target.test.mjs 57
+tests/e2e/topic-tags-sidebar.test.mjs 16
 tests/e2e/topic-title-filter.test.mjs 11
 tests/e2e/topic-unread-count.test.mjs 7
 tests/e2e/topic-unread-live.test.mjs 28

@@ -536,6 +536,8 @@
     "tenant_hint_switch": "Wybierz tutaj inny obszar roboczy, aby się na niego przełączyć.",
     "tenant_switch_failed": "Nie udało się zmienić obszaru roboczego. Spróbuj ponownie.",
     "channels": "Kanały",
+    "channels_tabs_label": "Kanały lub tagi tematów",
+    "topic_tags": "Tagi tematów",
     "direct_messages": "Wiadomości bezpośrednie",
     "messages": "Wiadomości",
     "new_channel_placeholder": "nowy kanał",
@@ -570,6 +572,7 @@
     "settings": "Ustawienia",
     "help": {
       "channels": "Kliknij kanał, aby go otworzyć. Menu wiersza kopiuje łącze albo oznacza jako przeczytane. Przeciągnij wiersz, aby ustalić kolejność; nowy kanał zostaje pod ułożonymi wierszami. Po kliknięciu ↑ i ↓ otwierają następny lub poprzedni kanał; Enter przechodzi do jego wiadomości.",
+      "topic_tags": "Tagi nadane tematom w tym obszarze roboczym, uporządkowane według użycia. Kliknij tag, aby zobaczyć jego tematy ze wszystkich kanałów. Przycisk + obok tagu dodaje go do filtra, więc wyświetlane są tylko tematy ze wszystkimi wybranymi tagami; Ctrl lub Cmd + kliknięcie działa tak samo.",
       "direct_messages": "Kliknij osobę albo bota, aby otworzyć rozmowę. Menu może zablokować, wyciszyć albo przypiąć, a administrator może też usunąć. Przeciągnij wiersz, aby ustalić kolejność; ktoś nowy zostaje pod ułożonymi wierszami.",
       "agents": "Kliknij agenta, aby zobaczyć, czym jest — Claude, Antigravity, Grok czy Qwen — na jakim boxie działa i czy jest online. Przeciągnij ikonę sekcji, aby ustawić położenie sekcji Agenci.",
       "boxes": "Kliknij box, aby zobaczyć, kto na nim jest — osoby i agenci — i czy jest online. Przeciągnij ikonę sekcji, aby ustawić, gdzie znajduje się Boxes."
@@ -632,6 +635,12 @@
     "reporting": "Raporty",
     "notes": "Notatki",
     "expenses": "Wydatki"
+  },
+  "topic_tags": {
+    "empty": "Żaden temat nie ma jeszcze tagu.",
+    "count_aria": "Tematy z tym tagiem: {count}",
+    "toggle_add_aria": "Dodaj #{tag} do filtra",
+    "toggle_remove_aria": "Usuń #{tag} z filtra"
   },
   "composer": {
     "biz_owner": "właściciel firmy",

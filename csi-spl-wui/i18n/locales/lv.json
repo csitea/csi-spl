@@ -536,6 +536,8 @@
     "tenant_hint_switch": "Izvēlieties šeit citu darbvietu, lai pārslēgtos uz to.",
     "tenant_switch_failed": "Neizdevās nomainīt darbvietu. Mēģiniet vēlreiz.",
     "channels": "Kanāli",
+    "channels_tabs_label": "Kanāli vai tēmu birkas",
+    "topic_tags": "Tēmu birkas",
     "direct_messages": "Tiešās ziņas",
     "messages": "Ziņas",
     "new_channel_placeholder": "jauns kanāls",
@@ -570,6 +572,7 @@
     "settings": "Iestatījumi",
     "help": {
       "channels": "Noklikšķiniet kanālu, lai to atvērtu. Rindas izvēlne kopē saiti vai atzīmē kā lasītu. Velciet rindu, lai iestatītu secību; jauns kanāls paliek zem sakārtotajām rindām. Pēc klikšķa ↑ un ↓ atver nākamo vai iepriekšējo kanālu; Enter pāriet uz tā ziņām.",
+      "topic_tags": "Šīs darbvietas tēmām piešķirtās birkas, sakārtotas pēc lietojuma. Noklikšķiniet uz birkas, lai redzētu tās tēmas no visiem kanāliem. Poga + blakus birkai pievieno to filtram, tāpēc tiek rādītas tikai tēmas ar visām izvēlētajām birkām; Ctrl vai Cmd + klikšķis dara to pašu.",
       "direct_messages": "Noklikšķiniet personu vai botu, lai atvērtu sarunu. Izvēlne var bloķēt, apklusināt vai piespraust, un administrators var arī noņemt. Velciet rindu, lai iestatītu secību; jauns cilvēks paliek zem sakārtotajām rindām.",
       "agents": "Noklikšķiniet uz aģenta, lai redzētu, kas tas ir — Claude, Antigravity, Grok vai Qwen — uz kura box tas darbojas un vai ir tiešsaistē. Velciet sadaļas ikonu, lai noteiktu, kur atrodas Aģenti.",
       "boxes": "Noklikšķiniet uz box, lai redzētu, kas uz tā ir — cilvēki un aģenti — un vai tas ir tiešsaistē. Velciet sadaļas ikonu, lai norādītu, kur atrodas Boxes."
@@ -632,6 +635,12 @@
     "reporting": "Pārskati",
     "notes": "Piezīmes",
     "expenses": "Izdevumi"
+  },
+  "topic_tags": {
+    "empty": "Nevienai tēmai vēl nav birkas.",
+    "count_aria": "Tēmas ar šo birku: {count}",
+    "toggle_add_aria": "Pievienot #{tag} filtram",
+    "toggle_remove_aria": "Noņemt #{tag} no filtra"
   },
   "composer": {
     "biz_owner": "uzņēmuma īpašnieks",

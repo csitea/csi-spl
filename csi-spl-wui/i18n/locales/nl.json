@@ -536,6 +536,8 @@
     "tenant_hint_switch": "Kies hier een andere werkruimte om daarnaar te wisselen.",
     "tenant_switch_failed": "Wisselen van werkruimte is mislukt. Probeer het opnieuw.",
     "channels": "Kanalen",
+    "channels_tabs_label": "Kanalen of onderwerplabels",
+    "topic_tags": "Onderwerplabels",
     "direct_messages": "Directe berichten",
     "messages": "Berichten",
     "new_channel_placeholder": "nieuw kanaal",
@@ -570,6 +572,7 @@
     "settings": "Instellingen",
     "help": {
       "channels": "Klik een kanaal om het te openen. Het rijmenu kopieert de link of markeert het als gelezen. Sleep een rij om de volgorde vast te zetten; een nieuw kanaal blijft onder de rijen die u ordende. Na een klik openen ↑ en ↓ het volgende of vorige kanaal; Enter gaat naar de berichten ervan.",
+      "topic_tags": "Labels op onderwerpen in deze werkruimte, gesorteerd op gebruik. Klik op een label om de onderwerpen ervan uit alle kanalen te zien. De + naast een label voegt het toe aan het filter, zodat alleen onderwerpen met alle gekozen labels worden getoond; Ctrl of Cmd + klik doet hetzelfde.",
       "direct_messages": "Klik een persoon of een bot om het gesprek te openen. Het menu kan blokkeren, dempen of vastzetten, en een beheerder kan ook verwijderen. Sleep een rij om de volgorde vast te zetten; iemand nieuws blijft onder de rijen die u ordende.",
       "agents": "Klik op een agent om te zien wat het is — Claude, Antigravity, Grok of Qwen — op welke box die draait en of die online is. Sleep het sectiepictogram om te bepalen waar Agents staat.",
       "boxes": "Klik op een box om te zien wie erop zit — de personen en agents — en of deze online is. Sleep het sectiepictogram om te bepalen waar Boxes staat."
@@ -632,6 +635,12 @@
     "reporting": "Rapportage",
     "notes": "Notities",
     "expenses": "Uitgaven"
+  },
+  "topic_tags": {
+    "empty": "Nog geen enkel onderwerp heeft een label.",
+    "count_aria": "Onderwerpen met dit label: {count}",
+    "toggle_add_aria": "#{tag} aan het filter toevoegen",
+    "toggle_remove_aria": "#{tag} uit het filter verwijderen"
   },
   "composer": {
     "biz_owner": "bedrijfseigenaar",

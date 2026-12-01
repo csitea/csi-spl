@@ -67,15 +67,25 @@ touch "$SP/c-808/lifetime/brief.md"
 brief c-805 $'# Lane brief: row b\n\nClass: feature\nAsk-Topic: '"$P"
 wt c-805 && echo wip >"$T/wt/c-805/wip.txt"; echo SPL-9105 >"$SP/c-805/lifetime/issue"
 for id in c-806 c-809; do brief "$id" $'# Lane\n\nAsk-Topic: '"$P"; wt "$id"; done
+# c-809 pushes: its status RUNNING and the commit it pushes still unpushed (R7 W1)
+gr "$T/wt/c-809" commit -q --allow-empty -m pushing
 brief c-810 $'# Lane\n\nAsk-Topic: '"$P"
 wt c-810 && echo wip >"$T/wt/c-810/wip.txt"
+brief c-812 $'# Lane\n\nAsk-Topic: '"$P"
+wt c-812 && echo wip >"$T/wt/c-812/wip.txt"
+brief c-813 $'# Lane\n\nAsk-Topic: '"$P"; echo SPL-9113 >"$SP/c-813/lifetime/issue"; touch "$T/issuefail.c-813"
+brief c-814 $'# Lane\n\nAsk-Topic: aaaaaaaa-ffff-4000-8000-000000000009'
+# c-801's brief edited after the pause (an appended order): still freed (R7 N2)
+touch "$SP/c-801/lifetime/brief.md"
+NOW="$(date -u +%Y%m%dT%H%M%SZ)"
 {
-  for id in c-802 c-803 c-001 c-804 c-807 c-808; do printf '%s\tclaude\t%%1\t/opt\t20261130T000000Z\n' "$id"; done
-  for id in c-801 c-805 c-806 c-809 c-810; do printf '%s\tclaude\t%%1\t%s\t20261130T000000Z\n' "$id" "$T/wt/$id"; done
+  for id in c-802 c-803 c-001 c-804 c-807 c-813 c-814; do printf '%s\tclaude\t%%1\t/opt\t20261130T000000Z\n' "$id"; done
+  printf 'c-808\tclaude\t%%1\t/opt\t%s\n' "$NOW"
+  for id in c-801 c-805 c-806 c-809 c-810 c-812; do printf '%s\tclaude\t%%1\t%s\t20261130T000000Z\n' "$id" "$T/wt/$id"; done
 } >"$SP/registry.tsv"
 # the hub's live lane rows of box-a: id, issue_held, branch
 printf '%s\n' "c-801 false c-801-c001-s179-row-a" "c-802 true -" c-803 c-001 c-804 c-807 c-808 \
-  "c-805 false c-805-c001-s179-row-b" c-806 c-809 c-810 >"$T/lanes"
+  "c-805 false c-805-c001-s179-row-b" c-806 c-809 c-810 c-812 c-813 c-814 >"$T/lanes"
 awk '{ print $1 }' "$T/lanes" >"$T/windows"
 
 cat >"$T/bin/hub" <<EOF_HUB
@@ -103,6 +113,7 @@ cat >"$T/bin/close" <<EOF_CLOSE
 echo "close \$*" >>"$LOG"
 grep -vx "\$2" "$T/windows" >"$T/w.tmp"; mv "$T/w.tmp" "$T/windows"
 awk -v i="\$2" '\$1 != i' "$T/lanes" >"$T/l.tmp"; mv "$T/l.tmp" "$T/lanes"
+awk -F'\t' -v i="\$2" '\$1 != i' "$SP/registry.tsv" >"$T/r.tmp"; mv "$T/r.tmp" "$SP/registry.tsv"
 EOF_CLOSE
 cat >"$T/bin/desks" <<EOF_DESKS
 #!/usr/bin/env bash
@@ -116,7 +127,7 @@ EOF_BUSY
 cat >"$T/bin/run" <<EOF_RUN
 #!/usr/bin/env bash
 case "\$2" in
-  do_spl_lane_issue) echo "run lane_issue \$AGENT_ID \$LANE_ISSUE_OP \$LANE_ISSUE_STATUS \$LANE_ISSUE_REASON" >>"$LOG" ;;
+  do_spl_lane_issue) echo "run lane_issue \$AGENT_ID \$LANE_ISSUE_OP \$LANE_ISSUE_STATUS \$LANE_ISSUE_REASON" >>"$LOG"; [ ! -e "$T/issuefail.\$AGENT_ID" ] ;;
   do_spl_lane_wip_push) echo "run wip_push \$ID" >>"$LOG"; [ ! -e "$T/wipfail.\$ID" ] ;;
   do_spl_issue_status) printf 'issue-status\t%s\t%s\n' "\$ISSUE_REF" "\$(cat "$T/status/\$ISSUE_REF" 2>/dev/null || echo todo)" ;;
   do_spl_ask_put) echo "run ask_put \$ASK_ID \$ASK_KIND \$ASK_FROM \$ASK_TOPIC \$ASK_DISCUSSION" >>"$LOG" ;;
@@ -158,45 +169,63 @@ if [[ "$(closed c-802)" == 1 ]] && ! grep -q '^run lane_issue c-802' "$LOG" &&
    [[ "$(cut -f1,2 "$SP/c-802/lifetime/issue-end")" == "onhold"$'\t'"discussion paused by HUM-10 at $AT" ]]; then
   pass "2b a single-topic standing seat, issue held by the pause: closed, only issue-end written"
 else fail "2b c-802: $(grep c-802 "$LOG") // $(cat "$SP/c-802/lifetime/issue-end" 2>&1)"; fi
-for id in c-803 c-001 c-804 c-807 c-808; do
+for id in c-803 c-001 c-804 c-807 c-808 c-814; do
   if [[ "$(closed "$id")" == 0 ]] && grep -q "^INFO $id: " <<<"$out" && ! grep -qE "^(run .*|send .*--to )$id( |$)" "$LOG"; then pass "2c $id skipped: $(grep "^INFO $id: " <<<"$out" | cut -c1-80)"
   else fail "2c $id: $(grep -- "$id" <<<"$out") // $(grep -- "$id" "$LOG")"; fi
 done
-for id in c-805 c-806 c-809 c-810; do
+if [[ "$(closed c-813)" == 0 ]] && ! grep -qP '\tc-813\t' "$TSV" && grep -q 'c-813: its issue SPL-9113 was not put on hold: the lane is kept' <<<"$out"; then
+  pass "2h do_spl_lane_issue failed: the lane is kept, no row (R7 N4)"
+else fail "2h c-813: $(grep c-813 "$LOG") // $(grep c-813 <<<"$out")"; fi
+grep -q '^INFO c-814: its brief binds it to aaaaaaaa-ffff' <<<"$out" && pass "2i the same first 8 hex, another uuid: not bound (R7 N3)" || fail "2i: $(grep c-814 <<<"$out")"
+grep -q '^INFO c-808: it was spawned after the pause' <<<"$out" && pass "2j spawned after the pause (registry time): skipped" || fail "2j: $(grep c-808 <<<"$out")"
+for id in c-805 c-806 c-809 c-810 c-812; do
   if [[ "$(closed "$id")" == 0 && "$(n "^send --from c-001 --to $id --kind note --task dispatch-aaaaaaaa$")" == 1 && "$(n "^run wip_push $id$")" == 1 ]]; then
     pass "2d $id busy or dirty: wip snapshot + one PAUSED note, not closed"
   else fail "2d $id: $(grep -- "$id" "$LOG")"; fi
 done
 grep -q "^PAUSED: discussion $P was paused by HUM-10 at $AT\. .*LANE_ISSUE_STATUS=onhold LANE_ISSUE_REASON='discussion paused by HUM-10 at $AT'.*/exit-clean" "$T/bodies" &&
   pass "2e the note starts with PAUSED and gives the onhold end with the pause reason" || fail "2e bodies: $(cat "$T/bodies")"
-if [[ "$(grep -c . "$TSV")" == 2 ]] && grep -qP "^$AT\t$P\tSPL-9101\tt1\tc-801\tclaude:c001-s179-row-a\tbug\t-\t$SP/dispatch/paused-briefs/c-801-" "$TSV" &&
+for id in c-805 c-806 c-809 c-810 c-812; do
+  grep -qP "^$AT\t$P\t.*\t$id\t.*\trefs/heads/wip/$id-br\t" "$TSV" && pass "2k $id: its Resume row written with the PAUSED note, its wip ref (R7 W2)" ||
+    fail "2k $id: $(grep -P "\t$id\t" "$TSV")"
+done
+if [[ "$(grep -c . "$TSV")" == 7 ]] && grep -qP "^$AT\t$P\tSPL-9101\tt1\tc-801\tclaude:c001-s179-row-a\tbug\t-\t$SP/dispatch/paused-briefs/c-801-" "$TSV" &&
    grep -qP "^$AT\t$P\tSPL-9102\tt1\tc-802\tclaude:c-802\tfeature\t-\t" "$TSV" && cmp -s "$SP/c-801/lifetime/brief.md" "$(awk -F'\t' '$5 == "c-801" { print $9 }' "$TSV")"; then
   pass "2f paused-lanes.tsv: one row per closed lane (issue, vendor:slug, class, brief copy)"
 else fail "2f tsv: $(cat "$TSV" 2>&1)"; fi
 [[ -d "$T/wt/c-801" && -f "$T/wt/c-805/wip.txt" ]] && pass "2g no worktree removed" || fail "2g a worktree is gone"
 
-# 3. a second run: nothing more closed or sent
-nc="$(n '^close ')" ns="$(n '^send ')"
+# 3. a second run: nothing more sent; only c-813, whose issue now ends, is closed
+nc="$(n '^close ')" ns="$(n '^send ')" nr="$(grep -c . "$TSV")"
+rm -f "$T/issuefail.c-813"
 out="$(run DRY_RUN=0 PAUSED_DRAIN_MAX_MIN=120)"
-[[ "$(n '^close ')" == "$nc" && "$(n '^send ')" == "$ns" ]] && pass "3 second run: no second PAUSED, nothing closed" || fail "3: $out"
+[[ "$(n '^close ')" == "$((nc + 1))" && "$(closed c-813)" == 1 && "$(n '^send ')" == "$ns" && "$(grep -c . "$TSV")" == "$((nr + 1))" ]] &&
+  pass "3 second run: no second PAUSED or row; c-813 closed once its issue ends" || fail "3: $out"
 
-# 4. past the drain limit: the busy and dirty lanes are snapshotted again and
-# closed; a running push is never cut; a failed snapshot keeps it, one blocker
+# 4. past the drain limit: a dirty lane is snapshotted again and closed; a
+# push or a pre-push is never cut (R7 W1); a failed snapshot keeps it, one
+# blocker. c-805 exited itself on PAUSED, as the note asks (R7 W2).
 touch "$T/wipfail.c-810"
+for f in windows lanes; do awk '$1 != "c-805"' "$T/$f" >"$T/x.tmp"; mv "$T/x.tmp" "$T/$f"; done
+awk -F'\t' '$1 != "c-805"' "$SP/registry.tsv" >"$T/x.tmp"; mv "$T/x.tmp" "$SP/registry.tsv"
 out="$(run DRY_RUN=0 PAUSED_DRAIN_MAX_MIN=15)"
-for id in c-805 c-806; do
-  [[ "$(closed "$id")" == 1 && "$(n "^run wip_push $id$")" == 2 ]] && grep -qP "\t$id\t.*\trefs/heads/wip/$id-br\t" "$TSV" &&
-    pass "4a $id: closed after the drain, its wip ref in paused-lanes.tsv" || fail "4a $id: $(grep -- "$id" "$LOG") // $(grep -- "$id" "$TSV")"
-done
-[[ "$(closed c-809)" == 0 && "$out" == *"DRAIN c-809: past 15 min, but its push is RUNNING: never cut"* ]] &&
-  pass "4b a RUNNING push is never cut" || fail "4b c-809: $(grep c-809 <<<"$out")"
+[[ "$(closed c-812)" == 1 && "$(n '^run wip_push c-812$')" == 2 ]] && grep -qP "\tc-812\t.*\trefs/heads/wip/c-812-br\t" "$TSV" &&
+  pass "4a a dirty lane: closed after the drain, its wip ref in paused-lanes.tsv" || fail "4a c-812: $(grep -- c-812 "$LOG") // $(grep -- c-812 "$TSV")"
+[[ "$(closed c-809)" == 0 && "$out" == *"DRAIN c-809: past 15 min, but its push is RUNNING (x/status): a push or pre-push is never cut"* ]] &&
+  pass "4b a RUNNING push with its commit still unpushed is never cut" || fail "4b c-809: $(grep c-809 <<<"$out")"
+[[ "$(closed c-806)" == 0 && "$out" == *"DRAIN c-806: past 15 min, but running 'do_check_pre_push': a push or pre-push is never cut"* ]] &&
+  pass "4f a lane in its pre-push is never cut" || fail "4f c-806: $(grep c-806 <<<"$out")"
+[[ "$(closed c-805)" == 0 ]] && grep -qP "\tc-805\t.*\trefs/heads/wip/c-805-br\t" "$TSV" &&
+  pass "4g a lane that exited itself on PAUSED keeps its Resume row" || fail "4g c-805: $(grep -P '\tc-805\t' "$TSV")"
 [[ "$(closed c-810)" == 0 && "$(n '^send --from c-001 --to orchestrator --kind blocker --task paused-seats-free$')" == 1 ]] &&
   grep -q 'lane c-810@box-a still runs' "$T/bodies" && pass "4c a failed snapshot: kept, one blocker to the orchestrator" || fail "4c c-810: $(grep c-810 "$LOG")"
 out="$(run DRY_RUN=0 PAUSED_DRAIN_MAX_MIN=15)"
 [[ "$(n '^send --from c-001 --to orchestrator --kind blocker')" == 1 ]] && pass "4d the blocker is not sent again" || fail "4d: $(grep blocker "$LOG")"
 grep -q '^run ask_put' "$LOG" && fail "4e an ask while the topic is paused" || pass "4e nothing resumed while the topic is paused"
 
-# 5. Resume: the topic is live again
+# 5. Resume: the topic is live again. c-809 ended onhold for the pause but
+# still runs; c-806 and c-810 still run and never ended.
+mkdir -p "$SP/c-809/lifetime" && printf 'onhold\tdiscussion paused by HUM-10 at %s\tx\n' "$AT" >"$SP/c-809/lifetime/issue-end"
 : >"$T/paused"; echo "done" >"$T/status/SPL-9102"; echo onhold >"$T/status/SPL-9105"
 out="$(run DRY_RUN=0)"
 TS="$(date -u -d "$AT" +%Y%m%d%H%M)"
@@ -208,12 +237,16 @@ else fail "5a brief $B: $(cat "$B" 2>&1) // $out"; fi
 ask="$(awk -v p="$P" '/^run ask_put/ && $6 == p { print $3; exit }' "$LOG")"
 grep -q "^run ask_put $ask task c-001 $P $P$" "$LOG" && grep -q "^run enqueue $ask bug claude:c001-s179-row-a-resume-$TS $P$" "$LOG" &&
   pass "5b the ask put and queued with SPAWN_PLACE=claude:<slug>-resume-<ts>, its class" || fail "5b: $(grep -E '^run (ask|enq)' "$LOG")"
-grep -q "^run enqueue .* feature claude:c001-s179-row-b-resume-$TS $P$" "$LOG" && pass "5c an onhold issue's lane resumes too" || fail "5c: $(grep enqueue "$LOG")"
+grep -q "^run enqueue .* feature claude:c001-s179-row-b-resume-$TS $P$" "$LOG" && pass "5c a lane that exited itself on PAUSED, its issue onhold, resumes (R7 W2)" || fail "5c: $(grep enqueue "$LOG")"
+grep -qE '^run enqueue .*claude:c-8(06|09|10)-resume' "$LOG" && fail "5h a still running lane re-enqueued: $(grep enqueue "$LOG")" ||
+  pass "5h a lane still running is never re-enqueued beside itself"
+grep -qP "\tc-809\t" "$TSV" && grep -q 'c-809: ended onhold for the pause but not closed yet' <<<"$out" &&
+  pass "5i ended onhold, not closed yet: its row waits" || fail "5i: $(grep c-809 <<<"$out")"
 grep -q 'claude:c-802' "$LOG" && fail "5d a done issue was resumed" || pass "5d a done issue: nothing resumed"
 [[ "$(n '^send --from c-001 --to c-002@sat --kind note --task dispatch-aaaaaaaa$')" -ge 2 ]] && grep -q '^RESUMED: discussion' "$T/bodies" &&
   pass "5e the dispatch lease holder is told on dispatch-<topic8>" || fail "5e: $(grep c-002 "$LOG")"
 left="$(cut -f5 "$TSV" | sort | tr '\n' ' ')"
-[[ "$left" != *c-801* && "$left" != *c-802* && "$left" != *c-805* && "$left" != *c-806* ]] && pass "5f the resumed and dropped rows left paused-lanes.tsv" || fail "5f left: $left"
+[[ "$left" != *c-801* && "$left" != *c-802* && "$left" != *c-805* && "$left" != *c-806* && "$left" != *c-810* && "$left" != *c-812* ]] && pass "5f the resumed and dropped rows left paused-lanes.tsv" || fail "5f left: $left"
 na="$(n '^run ask_put')"
 out="$(run DRY_RUN=0)"
 [[ "$(n '^run ask_put')" == "$na" ]] && pass "5g a second run resumes nothing again" || fail "5g: $out"

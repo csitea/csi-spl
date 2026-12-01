@@ -170,6 +170,8 @@ func (s *Memory) DeleteChannel(_ context.Context, tenant, id, by string, now tim
 	delete(s.ch.humans, k)
 	delete(s.ch.ai, k)
 	delete(s.ch.defPrio, k)
+	// rdb 0338: the channel_loops FK cascade
+	s.channelLoopsLocked().deleteChannel(tenant, id)
 	for key := range s.ch.invited { // channel_subscriptions / backfill rows
 		if key[0] == tenant && key[1] == id {
 			delete(s.ch.invited, key)
@@ -219,6 +221,8 @@ func (s *Memory) firstOfTaskLocked(tenant string, m *Message) bool {
 // ArchiveChannel hides a channel, reserves its slug and stamps its topic
 // cards (rdb 0092). The cards it stamps carry the channel's archived_at, so
 // UnarchiveChannel can tell them from cards archived on their own before.
+// Its channel loops are kept and stay silent while it is archived (spec 182
+// 9.5): every read that fires checks channelLoopLiveLocked.
 func (s *Memory) ArchiveChannel(_ context.Context, tenant, id, by string, now time.Time) ([]IssueFollow, error) {
 	id = NormalizeChannel(id)
 	if IsDefaultChannel(id) {
@@ -278,6 +282,7 @@ func (s *Memory) UnarchiveChannel(_ context.Context, tenant, id, by string) ([]I
 	c.ArchivedAt, c.ArchivedBy = time.Time{}, ""
 	delete(s.ch.archived, k)
 	s.ch.rows[k] = c
+	s.reviveChannelLoopsLocked(tenant, id, followAt(time.Time{})) // spec 182 9.5
 	var tasks []string
 	for _, m := range s.messages {
 		if m.TenantID == tenant && m.Channel == id && !m.ArchivedAt.IsZero() && m.ArchivedAt.Equal(at) {

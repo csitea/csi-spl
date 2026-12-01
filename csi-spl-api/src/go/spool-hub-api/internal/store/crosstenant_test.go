@@ -433,6 +433,16 @@ func seedTenantAll(t *testing.T, pg *Postgres) crossSeed {
 		SetBy: hum, SetAt: now}); err != nil {
 		t.Fatal(err)
 	}
+	// channel_loops, channel_loop_state (rdb 0338, spec 182 row C1): one
+	// loop on the seeded channel and its awaited agent on the seeded topic.
+	cloop, err := pg.AddChannelLoop(ctx, s.tenant, ChannelLoop{ChannelID: ChannelLobby, Prompt: "p",
+		Triggers: []string{LoopAfterAgentReply}, SetBy: hum, SetAt: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := pg.SetChannelLoopAwaiting(ctx, s.tenant, cloop.LoopID, s.taskID, "c-9", now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
 	// dm_agents (rdb 0228, spec 151 T001): one agent the seeded member added
 	// to their DM with another person.
 	dmPair, err := NewDMPair(DMEnd{hum, "box-wui"}, DMEnd{"HUM-dm-peer", "box-wui"})

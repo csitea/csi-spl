@@ -102,6 +102,8 @@ var rlsTables = []string{
 	"topic_tags", "topic_tag_links", "topic_tag_stamps",
 	// rdb 0331, spec 187 S1 (SPL-6560): scheduled tasks (an instance row has no tenant) and their runs
 	"scheduled_tasks", "scheduled_task_runs",
+	// rdb 0338, spec 182 C1 (SPL-6982): a channel's loops and their per-topic state
+	"channel_loops", "channel_loop_state",
 }
 
 // TestRLSCoversEveryTenantTable: a table that gains a tenant_id column must

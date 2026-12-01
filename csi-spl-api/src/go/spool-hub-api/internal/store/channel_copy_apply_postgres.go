@@ -73,6 +73,8 @@ var cpCarried = map[string]bool{
 	"usage_events":  false, "token_budgets": false, "workspace_events": false, "operator_audit": false,
 	"demo_post_audit": false, "sql_query_audit": false,
 	"topic_loops":         false, // spec 182: a snapshot does not start firing a topic's loops
+	"channel_loops":       false, // spec 182 9.5: nor a channel's loops
+	"channel_loop_state":  false, // spec 182 9.5: nor carry their per-topic runtime
 	"workspace_doc_media": false, // spec 190: the bytes sit under qto-media/<doc>/ of the source; a copied doc has a new id and none
 }
 

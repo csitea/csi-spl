@@ -90,6 +90,8 @@ func (s *Postgres) ChannelKnown(ctx context.Context, tenant, id string) (bool, e
 // default channel is refused, and only a human-created channel (created_by
 // HUM-*) is deletable, matching the Memory store. An archived channel is
 // deletable too (the create-conflict dialog offers "delete to free the name").
+// Its channel loops and their per-topic state cascade off the channels row
+// (rdb 0338, spec 182 9.5).
 func (s *Postgres) DeleteChannel(ctx context.Context, tenant, id, by string, now time.Time) ([]IssueFollow, error) {
 	defer s.hot.forget() // DB payload cut 5: its channel_humans rows cascade out of the door cache
 	id = NormalizeChannel(id)
@@ -132,7 +134,9 @@ func (s *Postgres) DeleteChannel(ctx context.Context, tenant, id, by string, now
 // ArchiveChannel stamps the channels row (rdb 0092) and its topic cards. A
 // default channel is refused before the statement; the 0092 CHECK refuses it
 // again in the database. The card stamp carries the channel's archived_at so
-// UnarchiveChannel can tell it from a card archived on its own earlier.
+// UnarchiveChannel can tell it from a card archived on its own earlier. Its
+// channel loops are kept (rdb 0338, spec 182 9.5): every read that fires
+// skips an archived channel (channelLoopNotArchived) until UnarchiveChannel.
 func (s *Postgres) ArchiveChannel(ctx context.Context, tenant, id, by string, now time.Time) ([]IssueFollow, error) {
 	defer s.hot.forget() // DB payload cut 5: the door cache's channel list skips archived channels
 	id = NormalizeChannel(id)
@@ -174,6 +178,8 @@ func (s *Postgres) ArchiveChannel(ctx context.Context, tenant, id, by string, no
 // UnarchiveChannel clears the channels row and only the cards THIS archive
 // stamped (archived_at equal to the channel's), so a card archived on its own
 // before the channel archive keeps its stamp. ErrNotFound when not archived.
+// Its kept channel loops resume with due times from now and no stale idle
+// count (reviveChannelLoopsTx, spec 182 9.5), so no missed tick fires late.
 func (s *Postgres) UnarchiveChannel(ctx context.Context, tenant, id, by string) ([]IssueFollow, error) {
 	defer s.hot.forget() // DB payload cut 5: the door cache's channel list skips archived channels
 	id = NormalizeChannel(id)
@@ -190,6 +196,9 @@ func (s *Postgres) UnarchiveChannel(ctx context.Context, tenant, id, by string) 
 		}
 		if _, err := tx.Exec(ctx, `UPDATE channels SET archived_at = NULL, archived_by = NULL
 			WHERE tenant_id = $1 AND channel_id = $2`, tenant, id); err != nil {
+			return err
+		}
+		if err := reviveChannelLoopsTx(ctx, tx, tenant, id, followAt(time.Time{})); err != nil {
 			return err
 		}
 		tasks, err := taskList(tx.Query(ctx, `UPDATE messages SET archived_at = NULL, archived_by = NULL

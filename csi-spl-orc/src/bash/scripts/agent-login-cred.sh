@@ -44,9 +44,30 @@
 #   agent-login-cred.sh fprobe   BIN ENV ARG...  the probe with <home>/.local/bin/BIN
 #                                (else BIN on PATH), ENV "NAME=<dir under home>" or "-"
 #
+# Spec 192 row L8 (the web-UI login copy, do_spl_ws_login_copy): with
+# LOGIN_TENANT=<W> the user is the one THIS box binds to workspace <W>, never
+# one the caller names (spec 192 section 2, R7, R10):
+#   a box claimed by <W> (LOGIN_WS_BASE/claim, or a fleet-hosted
+#     LOGIN_FLEET_WS_BASE/<W>/claim): the owner of <base>/<W>, which must be
+#     LOGIN_WS_USER (default LOGIN_WS_USER_PREFIX<W>), never root or the
+#     fleet's agent user; its home is <base>/<W>; claude's login is the one
+#     of its runtime dir (LOGIN_WS_RUNTIME, default /run/user/<uid>), in
+#     spool-claude/ (do_spl_ws_claude_signin's)
+#   a box with no claim: <W> must be the fleet's workspace (box.env
+#     SPOOL_FLEET_TENANT) and no customer's (no OS user and no fleet-hosted
+#     dir of that name): the fleet's agent user, slot 1
+#   a box claimed by another workspace: refused, exit 1 (other_workspace);
+#   a LOGIN_AGENT_USER other than the bound user: refused, exit 1.
+# LOGIN_KIND (claude, the default; grok; agy) picks the login of stat, get,
+# put and probe: grok's and agy's main login file under the user's home (the
+# files row L4's sign-in writes; agy's other files go through the f-ops), its
+# CLI for the probe. acct, acctget and acctput are claude's only. Slot 2 is
+# refused with LOGIN_TENANT or another kind.
 # It never prints credential content: a sha256 prefix (12 chars) at most.
-# Settings: SPOOL_ROOT (box.env: SPOOL_AGENT_USER), LOGIN_AGENT_USER,
-# LOGIN_CLAUDE_BIN. Test seams: LOGIN_CRED_FILE (the slot 1 file),
+# Settings: SPOOL_ROOT (box.env: SPOOL_AGENT_USER, SPOOL_FLEET_TENANT),
+# LOGIN_AGENT_USER, LOGIN_CLAUDE_BIN, LOGIN_KIND, LOGIN_TENANT,
+# LOGIN_WS_BASE, LOGIN_FLEET_WS_BASE, LOGIN_WS_USER_PREFIX, LOGIN_WS_USER,
+# LOGIN_WS_RUNTIME. Test seams: LOGIN_CRED_FILE (the slot 1 file),
 # LOGIN_JSON_FILE (the slot 1 .claude.json), LOGIN_AGENT_HOME (the agent
 # user's home), LOGIN_SUDO (the prefix, "" = none), LOGIN_PROBE_CMD (the
 # probe command line; it sees LOGIN_PROBE_SLOT).
@@ -57,27 +78,78 @@ PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin${PATH:+:$PATH
 LC_EXPIRED_RE='login expired|please run /login|oauth (session|token) (has )?expired|could not be refreshed|failed to authenticate|invalid api key|not logged in'
 LC_LIMITED_RE='hit your ([a-z]+ )?limit|usage limit reached|limit reached'
 
+# lc_boxenv KEY: KEY's value in box.env when it is a plain name, else nothing.
+# A peer's ssh login user may not read box.env (the satellite's): sudo -n.
+lc_boxenv() {
+  local env="${SPOOL_ROOT:-/var/spool-hub}/box.env" rd=cat
+  [ -r "$env" ] || rd="sudo -n cat"
+  $rd "$env" 2>/dev/null | sed -n "s/^$1=\([a-z_][a-z0-9_-]*\)\$/\1/p" | tail -1
+}
+
 lc_user() {
   local u="${LOGIN_AGENT_USER:-}"
-  local env="${SPOOL_ROOT:-/var/spool-hub}/box.env" rd=cat
-  # a peer's ssh login user may not read box.env (the satellite's): sudo -n
-  [ -r "$env" ] || rd="sudo -n cat"
-  [ -n "$u" ] || u="$($rd "$env" 2>/dev/null | sed -n 's/^SPOOL_AGENT_USER=\([a-z_][a-z0-9_-]*\)$/\1/p' | tail -1)"
+  [ -n "$u" ] || u="$(lc_boxenv SPOOL_AGENT_USER)"
   [ -n "$u" ] || u="$(id -un)"
   printf '%s' "$u"
 }
 
-LC_USER="$(lc_user)"
+lc_refuse() { echo "refused ($1): $2" >&2; exit 1; }
+
+# lc_ws_bind <W>: LC_USER, LC_HOME and LC_WSDIR (claude's login dir, "" =
+# slot 1) of workspace <W> on THIS box, from the box's own binding.
+lc_ws_bind() {
+  local t="$1" b="${LOGIN_WS_BASE:-}" fb="${LOGIN_FLEET_WS_BASE:-}" claim="" own want agent uid
+  [[ "$t" =~ ^[a-z0-9][a-z0-9-]{0,62}$ ]] || { echo "usage: LOGIN_TENANT is a workspace slug, got: '$t'" >&2; exit 2; }
+  agent="$(lc_boxenv SPOOL_AGENT_USER)"
+  if [ -n "$b" ] && [ -s "$b/claim" ]; then claim="$(head -n 1 "$b/claim" | tr -d '[:space:]')"
+  elif [ -n "$fb" ] && [ -s "$fb/$t/claim" ] && [ -e "$fb/$t/fleet-hosted" ]; then
+    b="$fb/$t"; claim="$(head -n 1 "$b/claim" | tr -d '[:space:]')"
+  fi
+  if [ -z "$claim" ]; then
+    [ "$t" = "$(lc_boxenv SPOOL_FLEET_TENANT)" ] || lc_refuse other_workspace "no binding of this workspace on this box"
+    if getent passwd "${LOGIN_WS_USER_PREFIX:-}$t" >/dev/null 2>&1 || { [ -n "$fb" ] && [ -e "$fb/$t" ]; }; then
+      lc_refuse customer_user "a customer workspace signs in as its own OS user, never the fleet's"
+    fi
+    if [ -z "$agent" ] || [ "$agent" = root ]; then lc_refuse bad_user "box.env names no fleet agent user"; fi
+    LC_USER="$agent" LC_HOME="" LC_WSDIR=""; return 0
+  fi
+  [ "$claim" = "$t" ] || lc_refuse other_workspace "this box belongs to another workspace"
+  own="$(stat -c %U "$b/$t" 2>/dev/null)" || lc_refuse no_binding "no binding of this workspace on this box"
+  want="${LOGIN_WS_USER:-${LOGIN_WS_USER_PREFIX:-}$t}"
+  if [ "$own" != "$want" ] || [ "$own" = root ] || [ "$own" = "$agent" ]; then
+    lc_refuse bad_user "the binding is not owned by the workspace's own user"
+  fi
+  uid="$(id -u "$own" 2>/dev/null)" || lc_refuse bad_user "no uid for the workspace's user"
+  LC_USER="$own" LC_HOME="$b/$t" LC_WSDIR="${LOGIN_WS_RUNTIME:-/run/user/$uid}/spool-claude"
+}
+
+LC_KIND="${LOGIN_KIND:-claude}" LC_WSDIR="" LC_HOME=""
+case "$LC_KIND" in claude | grok | agy) ;; *) echo "usage: LOGIN_KIND is claude, grok or agy, got: '$LC_KIND'" >&2; exit 2 ;; esac
+if [ -n "${LOGIN_TENANT:-}" ]; then
+  lc_ws_bind "$LOGIN_TENANT"
+  [ -z "${LOGIN_AGENT_USER:-}" ] || [ "$LOGIN_AGENT_USER" = "$LC_USER" ] ||
+    lc_refuse other_user "LOGIN_AGENT_USER is not the user this box binds to the workspace"
+else
+  LC_USER="$(lc_user)"
+fi
 if [ -n "${LOGIN_SUDO+x}" ]; then LC_SU="$LOGIN_SUDO"
 elif [ "$LC_USER" = "$(id -un)" ]; then LC_SU=""
 else LC_SU="sudo -n -u $LC_USER"; fi
-LC_HOME="${LOGIN_AGENT_HOME:-$(getent passwd "$LC_USER" | cut -d: -f6)}"
+[ -n "$LC_HOME" ] || LC_HOME="${LOGIN_AGENT_HOME:-$(getent passwd "$LC_USER" | cut -d: -f6)}"
 [ -n "$LC_HOME" ] || { echo "no home for the agent user $LC_USER" >&2; exit 1; }
 # an f-op's second argument is a file, not a slot
 if [[ "${1:-}" == f* ]]; then LC_SLOT=1; else LC_SLOT="${2:-1}"; fi
+if [ "$LC_SLOT" != 1 ] && { [ -n "${LOGIN_TENANT:-}" ] || [ "$LC_KIND" != claude ]; }; then
+  echo "usage: slot 2 is the fleet's claude only, got slot '$LC_SLOT' with LOGIN_TENANT or LOGIN_KIND=$LC_KIND" >&2; exit 2
+fi
 case "$LC_SLOT" in
   1) LC_DIR2=""; LC_FILE="${LOGIN_CRED_FILE:-$LC_HOME/.claude/.credentials.json}"
-     LC_JSON="${LOGIN_JSON_FILE:-$LC_HOME/.claude.json}"; LC_BAK="bak-login" ;;
+     LC_JSON="${LOGIN_JSON_FILE:-$LC_HOME/.claude.json}"; LC_BAK="bak-login"
+     [ -z "$LC_WSDIR" ] || { LC_DIR2="$LC_WSDIR"; LC_FILE="$LC_WSDIR/.credentials.json"; LC_JSON="$LC_WSDIR/.claude.json"; }
+     case "$LC_KIND" in
+       grok) LC_FILE="$LC_HOME/.grok/auth.json" ;;
+       agy) LC_FILE="$LC_HOME/.gemini/antigravity-cli/antigravity-oauth-token" ;;
+     esac ;;
   2) LC_DIR2="${LOGIN_CRED_DIR2:-$LC_HOME/.claude-2}"; LC_FILE="$LC_DIR2/.credentials.json"
      LC_JSON="$LC_DIR2/.claude.json"; LC_BAK="bak-login2" ;;
   *) echo "usage: the slot is 1 or 2, got: '$LC_SLOT'" >&2; exit 2 ;;
@@ -97,8 +169,16 @@ lc_stat() {
 }
 
 lc_put() {
+  local check=lc_is_claude_login
+  if [ "$LC_KIND" != claude ]; then check=lc_is_json_login; lc_mkparent "$LC_FILE" || return 1; fi
   lc_mkdir2 || { echo "put: cannot make ${LC_FILE%/*}" >&2; return 1; }
-  lc_write "$LC_FILE" "$LC_BAK" "$(date -u +%Y%m%dT%H%M%SZ)" lc_is_claude_login
+  lc_write "$LC_FILE" "$LC_BAK" "$(date -u +%Y%m%dT%H%M%SZ)" "$check"
+}
+
+# grok's and agy's login file (L8): a non-empty JSON object
+lc_is_json_login() {
+  lc_as jq -e 'type == "object" and length > 0' "$1" >/dev/null 2>&1 && return 0
+  echo "put: refused: the input is no $LC_KIND login" >&2; return 1
 }
 
 lc_is_claude_login() {
@@ -161,8 +241,13 @@ lc_probe() {
   if [ -n "${LOGIN_PROBE_CMD:-}" ]; then cmd="$LOGIN_PROBE_CMD"
   elif [ -n "${LC_PROBE_LINE:-}" ]; then cmd="$LC_PROBE_LINE"
   else
-    bin="${LOGIN_CLAUDE_BIN:-$LC_HOME/.local/bin/claude}"
-    cmd="$LC_SU env HOME=$LC_HOME${LC_DIR2:+ CLAUDE_CONFIG_DIR=$LC_DIR2} timeout ${LOGIN_PROBE_TIMEOUT:-120} $bin -p 'Reply with the single word ok.' --model haiku"
+    if [ "$LC_KIND" = claude ]; then
+      bin="${LOGIN_CLAUDE_BIN:-$LC_HOME/.local/bin/claude}"
+      cmd="$LC_SU env HOME=$LC_HOME${LC_DIR2:+ CLAUDE_CONFIG_DIR=$LC_DIR2} timeout ${LOGIN_PROBE_TIMEOUT:-120} $bin -p 'Reply with the single word ok.' --model haiku"
+    else
+      bin="$LC_KIND"; lc_as test -x "$LC_HOME/.local/bin/$LC_KIND" && bin="$LC_HOME/.local/bin/$LC_KIND"
+      cmd="$LC_SU env HOME=$LC_HOME timeout ${LOGIN_PROBE_TIMEOUT:-120} $bin -p 'Reply with the single word ok.'"
+    fi
   fi
   out="$(cd / && LOGIN_PROBE_SLOT="$LC_SLOT" bash -c "$cmd" </dev/null 2>&1)"; rc=$?
   out="$(printf '%s' "$out" | tr -s '\n\r\t' '   ' | cut -c1-160)"
@@ -237,8 +322,12 @@ case "${1:-}" in
   probe) lc_probe ;;
   get)   lc_as cat "$LC_FILE" ;;
   put)   lc_put ;;
-  acct)  lc_acct ;;
-  acctget) lc_as jq -c '{oauthAccount, hasCompletedOnboarding}' "$LC_JSON" ;;
-  acctput) lc_acctput ;;
+  acct | acctget | acctput)
+    [ "$LC_KIND" = claude ] || { echo "usage: $1 is claude's only, LOGIN_KIND=$LC_KIND" >&2; exit 2; }
+    case "$1" in
+      acct) lc_acct ;;
+      acctget) lc_as jq -c '{oauthAccount, hasCompletedOnboarding}' "$LC_JSON" ;;
+      *) lc_acctput ;;
+    esac ;;
   *) echo "usage: agent-login-cred.sh stat|probe|get|put|acct|acctget|acctput [1|2], or an f-op (see the header)" >&2; exit 2 ;;
 esac

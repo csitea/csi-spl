@@ -829,7 +829,8 @@
         "archive_starter": "Alleen wie het onderwerp startte, de eigenaar van de werkruimte of een beheerder kan dit onderwerp archiveren",
         "delete": "Alleen wie het onderwerp startte, de eigenaar van de werkruimte of een beheerder kan dit onderwerp verwijderen",
         "loops_admins": "In deze werkruimte kunnen alleen de eigenaar of een beheerder discussielussen instellen",
-        "loops_starter": "Alleen de starter van het onderwerp, de eigenaar van de werkruimte of een beheerder kan discussielussen voor dit onderwerp instellen"
+        "loops_starter": "Alleen de starter van het onderwerp, de eigenaar van de werkruimte of een beheerder kan discussielussen voor dit onderwerp instellen",
+        "pause": "Alleen wie dit onderwerp mag archiveren, kan de agents ervan pauzeren of hervatten"
       },
       "ai": {
         "group": "AI-acties",
@@ -1160,6 +1161,24 @@
       "badge": "P{n}",
       "saved": "Prioriteit ingesteld op {n}.",
       "failed": "Kon de prioriteit niet opslaan ({token})."
+    },
+    "pause": {
+      "badge": "Agents gepauzeerd",
+      "by_who": "door {who}",
+      "paused_by_at": "Agents gepauzeerd door {who}, {when}",
+      "reason": "Reden: {reason}",
+      "pause_agents": "Pauzeer agents",
+      "resume_agents": "Hervat agents",
+      "hint": "Stopt de agents van deze discussie. Berichten van mensen worden nog steeds bezorgd.",
+      "notice": "De agents van deze discussie zijn gepauzeerd. Berichten worden nog steeds bezorgd; agents antwoorden na het hervatten.",
+      "paused": "Agents gepauzeerd.",
+      "resumed": "Agents hervat.",
+      "err": {
+        "not_allowed": "Je mag de agents van dit onderwerp niet pauzeren of hervatten.",
+        "archived": "Een gearchiveerd onderwerp kan niet worden gepauzeerd. Haal het eerst uit het archief.",
+        "lobby": "Pauzeer één onderwerp, niet de hele lobby.",
+        "failed": "De pauze kon niet worden gewijzigd. Probeer het opnieuw."
+      }
     }
   },
   "notify": {

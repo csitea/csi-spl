@@ -829,7 +829,8 @@
         "archive_starter": "Túto tému môže archivovať len jej zakladateľ, vlastník pracovného priestoru alebo správca",
         "delete": "Túto tému môže odstrániť len jej zakladateľ, vlastník pracovného priestoru alebo správca",
         "loops_admins": "V tomto pracovnom priestore môže slučky diskusie nastaviť iba vlastník alebo správca",
-        "loops_starter": "Slučky diskusie v tejto téme môže nastaviť iba autor témy, vlastník pracovného priestoru alebo správca"
+        "loops_starter": "Slučky diskusie v tejto téme môže nastaviť iba autor témy, vlastník pracovného priestoru alebo správca",
+        "pause": "Agentov tejto témy môžu pozastaviť alebo obnoviť len tí, ktorí ju môžu archivovať"
       },
       "ai": {
         "group": "Akcie AI",
@@ -1160,6 +1161,24 @@
       "badge": "P{n}",
       "saved": "Priorita nastavená na {n}.",
       "failed": "Prioritu sa nepodarilo uložiť ({token})."
+    },
+    "pause": {
+      "badge": "Agenti pozastavení",
+      "by_who": "pozastavil(a) {who}",
+      "paused_by_at": "Agentov pozastavil(a) {who}, {when}",
+      "reason": "Dôvod: {reason}",
+      "pause_agents": "Pozastaviť agentov",
+      "resume_agents": "Obnoviť agentov",
+      "hint": "Zastaví agentov tejto diskusie. Príspevky ľudí sa naďalej doručujú.",
+      "notice": "Agenti tejto diskusie sú pozastavení. Príspevky sa naďalej doručujú; agenti odpovedia po obnovení.",
+      "paused": "Agenti pozastavení.",
+      "resumed": "Agenti obnovili činnosť.",
+      "err": {
+        "not_allowed": "Nemáte povolené pozastaviť ani obnoviť agentov tejto témy.",
+        "archived": "Archivovanú tému nemožno pozastaviť. Najprv ju vráťte z archívu.",
+        "lobby": "Pozastavte jednu tému, nie celú vstupnú halu.",
+        "failed": "Pozastavenie sa nepodarilo zmeniť. Skúste to znova."
+      }
     }
   },
   "notify": {

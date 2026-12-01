@@ -76,6 +76,8 @@ const props = defineProps<{
   topicSelect?: boolean
   /** spec 182 L3: a topic card the archive setting lets the viewer set loops on (Discussion loops…) */
   loops?: boolean
+  /** spec 179 B6: a topic card's Pause / Resume agents (desktop menu only); allowed = the archive setting */
+  pause?: { paused: boolean, allowed: boolean }
   /** CLE-77891: a topic card's entries the viewer may not use, shown disabled with the reason */
   locks?: Partial<TopicMenuLocks>
   /** t1 b6c742f0: the message, for the AI actions group (a person's message only);
@@ -111,6 +113,8 @@ const emit = defineEmits<{
   'export-pdf': []
   'export-topic-pdf': []
   'topic-loops': []
+  'topic-pause': []
+  'topic-resume': []
   'topic-select': []
 }>()
 
@@ -175,6 +179,7 @@ const topicItems = computed(() => msgMenuItems({
   pdf: props.pdf,
   topicPdf: props.topicPdf,
   loops: props.loops,
+  pause: props.pause,
   locks: props.locks,
 }))
 function withKeys<T extends { id: string }>(list: T[]): (T & { keyHint?: string })[] {
@@ -205,6 +210,8 @@ function choose(id: string) {
   else if (id === 'export-pdf') emit('export-pdf')
   else if (id === 'export-topic-pdf') emit('export-topic-pdf')
   else if (id === 'topic-loops') emit('topic-loops')
+  else if (id === 'topic-pause') emit('topic-pause')
+  else if (id === 'topic-resume') emit('topic-resume')
   else if (id === 'topic-select') emit('topic-select')
   /* a topic card (its menu carries the topic locks) adds its topic, any other line the message */
   else if (id === 'add-to-note') note.open(msgNoteLink(props.aiMsg as SpoolMessage, { topic: Boolean(props.locks), workspace: note.workspace() }))

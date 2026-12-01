@@ -829,7 +829,8 @@
         "archive_starter": "Tikai tēmas aizsācējs, darbvietas īpašnieks vai administrators var arhivēt šo tēmu",
         "delete": "Tikai tēmas aizsācējs, darbvietas īpašnieks vai administrators var dzēst šo tēmu",
         "loops_admins": "Šajā darbvietā diskusijas ciklus var iestatīt tikai īpašnieks vai administrators",
-        "loops_starter": "Šīs tēmas diskusijas ciklus var iestatīt tikai tēmas aizsācējs, darbvietas īpašnieks vai administrators"
+        "loops_starter": "Šīs tēmas diskusijas ciklus var iestatīt tikai tēmas aizsācējs, darbvietas īpašnieks vai administrators",
+        "pause": "Šīs tēmas aģentus var apturēt vai atsākt tikai tie, kam ir atļauts to arhivēt"
       },
       "ai": {
         "group": "MI darbības",
@@ -1160,6 +1161,24 @@
       "badge": "P{n}",
       "saved": "Prioritāte iestatīta: {n}.",
       "failed": "Neizdevās saglabāt prioritāti ({token})."
+    },
+    "pause": {
+      "badge": "Aģenti apturēti",
+      "by_who": "apturēja {who}",
+      "paused_by_at": "Aģentus apturēja {who}, {when}",
+      "reason": "Iemesls: {reason}",
+      "pause_agents": "Apturēt aģentus",
+      "resume_agents": "Atsākt aģentus",
+      "hint": "Aptur šīs diskusijas aģentus. Cilvēku ziņas joprojām tiek piegādātas.",
+      "notice": "Šīs diskusijas aģenti ir apturēti. Ziņas joprojām tiek piegādātas; aģenti atbildēs pēc atsākšanas.",
+      "paused": "Aģenti apturēti.",
+      "resumed": "Aģenti atsākti.",
+      "err": {
+        "not_allowed": "Jums nav atļauts apturēt vai atsākt šīs tēmas aģentus.",
+        "archived": "Arhivētu tēmu nevar apturēt. Vispirms atarhivējiet to.",
+        "lobby": "Apturiet vienu tēmu, nevis visu vestibilu.",
+        "failed": "Neizdevās mainīt apturēšanu. Mēģiniet vēlreiz."
+      }
     }
   },
   "notify": {

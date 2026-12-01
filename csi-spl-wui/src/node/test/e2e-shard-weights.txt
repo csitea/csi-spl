@@ -502,6 +502,7 @@ tests/e2e/topic-page-open-in-channels.test.mjs 12
 tests/e2e/topic-pane-locale-live.test.mjs 5
 tests/e2e/topic-pane-single.test.mjs 16
 tests/e2e/topic-pane-title-fits.test.mjs 18
+tests/e2e/topic-pause.test.mjs 36
 tests/e2e/topic-priority-badge.test.mjs 4
 tests/e2e/topic-priority-phone.test.mjs 22
 tests/e2e/topic-priority.test.mjs 6

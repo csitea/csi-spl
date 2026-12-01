@@ -829,7 +829,8 @@
         "archive_starter": "Tik temos pradininkas, darbo erdvės savininkas arba administratorius gali archyvuoti šią temą",
         "delete": "Tik temos pradininkas, darbo erdvės savininkas arba administratorius gali ištrinti šią temą",
         "loops_admins": "Šioje darbo erdvėje diskusijos ciklus gali nustatyti tik savininkas arba administratorius",
-        "loops_starter": "Šios temos diskusijos ciklus gali nustatyti tik temos pradininkas, darbo erdvės savininkas arba administratorius"
+        "loops_starter": "Šios temos diskusijos ciklus gali nustatyti tik temos pradininkas, darbo erdvės savininkas arba administratorius",
+        "pause": "Šios temos agentus pristabdyti ar tęsti gali tik tie, kam leidžiama ją archyvuoti"
       },
       "ai": {
         "group": "DI veiksmai",
@@ -1160,6 +1161,24 @@
       "badge": "P{n}",
       "saved": "Prioritetas nustatytas: {n}.",
       "failed": "Nepavyko išsaugoti prioriteto ({token})."
+    },
+    "pause": {
+      "badge": "Agentai pristabdyti",
+      "by_who": "pristabdė {who}",
+      "paused_by_at": "Agentus pristabdė {who}, {when}",
+      "reason": "Priežastis: {reason}",
+      "pause_agents": "Pristabdyti agentus",
+      "resume_agents": "Tęsti agentų darbą",
+      "hint": "Sustabdo šios diskusijos agentus. Žmonių įrašai ir toliau pristatomi.",
+      "notice": "Šios diskusijos agentai pristabdyti. Įrašai ir toliau pristatomi; agentai atsakys, kai darbas bus pratęstas.",
+      "paused": "Agentai pristabdyti.",
+      "resumed": "Agentai vėl pradėjo dirbti.",
+      "err": {
+        "not_allowed": "Jums neleidžiama pristabdyti ar tęsti šios temos agentų.",
+        "archived": "Archyvuotos temos negalima pristabdyti. Pirmiausia ją išarchyvuokite.",
+        "lobby": "Pristabdykite vieną temą, o ne visą fojė.",
+        "failed": "Nepavyko pakeisti pristabdymo. Bandykite dar kartą."
+      }
     }
   },
   "notify": {

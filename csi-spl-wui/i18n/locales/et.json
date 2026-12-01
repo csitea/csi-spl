@@ -829,7 +829,8 @@
         "archive_starter": "Ainult teema algataja, tööruumi omanik või administraator saab seda teemat arhiveerida",
         "delete": "Ainult teema algataja, tööruumi omanik või administraator saab seda teemat kustutada",
         "loops_admins": "Selles tööruumis saavad arutelu tsükleid seada ainult omanik või administraator",
-        "loops_starter": "Selle teema arutelu tsükleid saavad seada ainult teema alustaja, tööruumi omanik või administraator"
+        "loops_starter": "Selle teema arutelu tsükleid saavad seada ainult teema alustaja, tööruumi omanik või administraator",
+        "pause": "Selle teema agente saavad peatada või jätkata ainult need, kes tohivad teemat arhiveerida"
       },
       "ai": {
         "group": "AI toimingud",
@@ -1160,6 +1161,24 @@
       "badge": "P{n}",
       "saved": "Prioriteet on nüüd {n}.",
       "failed": "Prioriteeti ei õnnestunud salvestada ({token})."
+    },
+    "pause": {
+      "badge": "Agendid peatatud",
+      "by_who": "peatas {who}",
+      "paused_by_at": "Agendid peatas {who}, {when}",
+      "reason": "Põhjus: {reason}",
+      "pause_agents": "Peata agendid",
+      "resume_agents": "Jätka agentidega",
+      "hint": "Peatab selle arutelu agendid. Inimeste postitused toimetatakse endiselt kohale.",
+      "notice": "Selle arutelu agendid on peatatud. Postitused toimetatakse endiselt kohale; agendid vastavad pärast jätkamist.",
+      "paused": "Agendid peatatud.",
+      "resumed": "Agendid jätkavad.",
+      "err": {
+        "not_allowed": "Sul ei ole lubatud selle teema agente peatada ega jätkata.",
+        "archived": "Arhiveeritud teemat ei saa peatada. Taasta see esmalt arhiivist.",
+        "lobby": "Peata üks teema, mitte kogu fuajee.",
+        "failed": "Peatamist ei õnnestunud muuta. Proovi uuesti."
+      }
     }
   },
   "notify": {

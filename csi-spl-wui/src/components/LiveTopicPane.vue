@@ -22,6 +22,13 @@
       <UiCloseButton side="start" class="icon-btn topic-close" data-test="live-topic-close" @click="close()" />
       <strong class="topic-heading__title" :class="{ 'is-archived': pane.archivedAt }" data-test="topic-heading" data-selected="true" aria-current="true" :title="heading"><span v-if="titleText" class="topic-heading__label">{{ t('topic.list_title', { text: '' }) }}</span><span class="topic-heading__text">{{ titleText || t('topic.title') }}</span></strong>
       <ArchivedBadge v-if="pane.archivedAt" :at="pane.archivedAt" :show-when="true" :task-id="pane.taskId || ''" @unarchived="pane.archivedAt = ''" />
+      <!-- spec 179 B6: "Agents paused by <who>"; a one-tap Resume for a viewer who may -->
+      <LazyPausedBadge v-if="pane.taskId && paused" header :task-id="pane.taskId" :card="openingCard" />
+      <!-- spec 179 B6 (6.3 step 2): Pause agents, for a viewer who may, while the topic is live. In
+           the badge's place, not on row 2: at 360-390 px row 2 has no room left beside the
+           priority bar (topic-priority-phone.test.mjs). Eager, not Lazy: it paints with the
+           title, so the title does not narrow when it mounts (phone-topic-header-width) -->
+      <TopicPauseControl v-if="pane.taskId && !paused" :task-id="pane.taskId" :card="openingCard" />
       <UiCloseButton side="end" class="icon-btn topic-close" data-test="live-topic-close" @click="close()" />
       <!-- SPL-5349 (owner HUM-10, t1 2fafde5c, option A): row 2 under the full
            title - the topic's priority left (spec 150 B7), the replies' height
@@ -36,6 +43,8 @@
          at the newest end of the pane. -->
     <BornTopics v-if="!newestLast" />
     <div class="pinned-root feed-body" data-test="topic-root">
+      <!-- spec 179 B6: the inline notice while the agents are paused (the hub's post says who and when, 6.2) -->
+      <p v-if="paused" class="topic-pause-notice" role="note" data-testid="topic-pause-notice">{{ t('topic.pause.notice') }}</p>
       <ViewTokenForm v-if="pane.door" :detail="pane.door.detail" @saved="pane.taskId && pane.open(pane.taskId)" />
       <!-- SPL-1839: one plain sentence + Try again; the technical part only with the Debug pane on (own box: a bare lazy v-if threw insertBefore in #lobby) -->
       <div v-if="pane.error" class="plain-err-slot">
@@ -84,6 +93,7 @@ import { topicTitleFromRows } from '~/utils/view-api.mjs'
 import { plainText } from '~/utils/plain-text.mjs'
 import { useMessageEdit } from '~/composables/useMessageEdit'
 import { useViewPrefs } from '~/composables/useViewPrefs'
+import { useTopicPause } from '~/composables/useTopicPause'
 import type { SpoolMessage } from '~/types/spool'
 
 /* Messages prepend at the top. The newest row is first; an older one sits below it. */
@@ -138,6 +148,12 @@ function rootUnread(id: string) {
 /* SPL-2430 (owner, t1 89010926): the "new" divider before the first unseen
    reply, from the topic's mark before this open (live.ts open) */
 const unreadBoundary = computed(() => notes.boundary[topicKey(pane.taskId || '')] || null)
+
+/* spec 179 B6: the topic's pause (the client's: the pane's read, a set, a frame); who may is
+   decided on the opening card (3.1): the clicked #lobby row, else the oldest row */
+const openingCard = computed(() => (messageRooted.value ? topic.rootMsg : messages.value[messages.value.length - 1]) || null)
+const { pause: topicPause } = useTopicPause(() => String(pane.taskId || ''), () => openingCard.value)
+const paused = computed(() => Boolean(topicPause.value))
 
 /* The open topic's own title, selected at the top of this pane. */
 const titleText = computed(() => plainText(topicTitleFromRows(pane.messages, messageRooted.value ? topic.rootMsg : null)))

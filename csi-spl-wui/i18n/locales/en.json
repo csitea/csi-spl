@@ -829,7 +829,8 @@
         "archive_starter": "Only the topic starter, the workspace owner or an admin can archive this topic",
         "delete": "Only the topic starter, the workspace owner or an admin can delete this topic",
         "loops_admins": "In this workspace only the owner or an admin can set discussion loops",
-        "loops_starter": "Only the topic starter, the workspace owner or an admin can set discussion loops on this topic"
+        "loops_starter": "Only the topic starter, the workspace owner or an admin can set discussion loops on this topic",
+        "pause": "Only those who may archive this topic can pause or resume its agents"
       },
       "ai": {
         "group": "AI actions",
@@ -1160,6 +1161,24 @@
       "badge": "P{n}",
       "saved": "Priority set to {n}.",
       "failed": "Could not save the priority ({token})."
+    },
+    "pause": {
+      "badge": "Agents paused",
+      "by_who": "by {who}",
+      "paused_by_at": "Agents paused by {who}, {when}",
+      "reason": "Reason: {reason}",
+      "pause_agents": "Pause agents",
+      "resume_agents": "Resume agents",
+      "hint": "Stops the agents of this discussion. Posts by people are still delivered.",
+      "notice": "Agents are paused on this discussion. Posts are still delivered; agents answer after a resume.",
+      "paused": "Agents paused.",
+      "resumed": "Agents resumed.",
+      "err": {
+        "not_allowed": "You may not pause or resume the agents of this topic.",
+        "archived": "An archived topic cannot be paused. Unarchive it first.",
+        "lobby": "Pause one topic, not the whole lobby.",
+        "failed": "Could not change the pause. Try again."
+      }
     }
   },
   "notify": {

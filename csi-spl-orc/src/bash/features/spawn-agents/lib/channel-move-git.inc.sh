@@ -6,7 +6,8 @@
 #   source  cmg_target_base TO REPO WT  the newest commit of WT's first-parent
 #                                       history that the target's clone REPO
 #                                       already has (asked over cm_ssh, the
-#                                       list on stdin); empty = none.
+#                                       list on stdin); empty = none;
+#                                       rc 3 = no answer (ssh failed).
 #           cmg_pack WT BASE OUT        a pack dir: repo.bundle (HEAD's branch
 #                                       on top of ^BASE; the whole branch when
 #                                       BASE is empty; no bundle when BASE is
@@ -124,23 +125,28 @@ cmg_base_candidates() {  # WT [REMOTE]
 }
 
 # The script run on the target: its clone REPO answers with the first
-# candidate it holds as a commit. The list travels on stdin, never on the ssh
-# command line.
+# candidate it holds as a commit, then the line CMG_DONE (it did answer). The
+# list travels on stdin, never on the ssh command line.
 cmg_target_base_script() {  # REPO CANDIDATES...
   printf 'git -C %q cat-file --batch-check="%%(objectname) %%(objecttype)" 2>/dev/null <<'\''CMG_EOF'\'' | awk '\''$2 == "commit" { print $1; exit }'\''\n' "$1"
   shift
   printf '%s\n' "$@"
-  printf 'CMG_EOF\n'
+  printf 'CMG_EOF\necho CMG_DONE\n'
 }
 
 # The base the bundle is built on (4.4): the newest commit of WT's history the
-# target's clone REPO already has. Empty: the target has none (a full bundle,
-# or the target clones from the remote; the plan says which).
+# target's clone REPO already has. Empty, rc 0: the target answered and has
+# none (a full bundle, or the target clones from the remote; the plan says
+# which). rc 3: no answer (ssh or the target failed), never read as none.
 cmg_target_base() {  # TO REPO WT [REMOTE]
   local -a c
+  local out rc
   mapfile -t c < <(cmg_base_candidates "$3" "${4:-}")
   [ "${#c[@]}" -gt 0 ] || return 0
-  cmg_target_base_script "$2" "${c[@]}" | cm_ssh "$1" bash -s 2>/dev/null | sed -n '1{/^[0-9a-f]\{40,64\}$/p}'
+  out="$(cmg_target_base_script "$2" "${c[@]}" | cm_ssh "$1" bash -s 2>/dev/null)"; rc=$?
+  [ "$rc" = 0 ] && [ "$(tail -n 1 <<<"$out")" = CMG_DONE ] ||
+    { echo "channel-move-git REFUSED: $1 gave no base answer for $2 (ssh rc $rc); the base is unknown, not none" >&2; return 3; }
+  sed -n '1{/^[0-9a-f]\{40,64\}$/p}' <<<"$out"
 }
 
 # The bundle of WT's ref on top of ^BASE into OUT/repo.bundle; nothing when
@@ -165,21 +171,28 @@ cmg_pack_work() {  # WT OUT
 }
 
 # cmg_pack WT BASE OUT [DELTA]: the pack dir of one worktree (see the header).
-# OUT must not exist. Prints the pack's bytes.
+# OUT must be absolute and must not exist. Every pack file is 0600 in a 0700
+# dir (the patches and the tar carry the seat's work). Prints the pack's bytes.
 cmg_pack() {  # WT BASE OUT [DELTA]
-  local wt="$1" base="$2" out="$3" ref head snap
+  local wt="$1" base="$2" out="$3"
   cmg_check_wt "$wt" || return 3
+  [ "${out:0:1}" = / ] || { echo "channel-move-git: pack dir $out is not absolute" >&2; return 2; }
   [ -e "$out" ] && { echo "channel-move-git: pack dir $out exists" >&2; return 2; }
   if [ -n "$base" ] && ! cmg_git "$wt" merge-base --is-ancestor "$base" HEAD 2>/dev/null; then
     echo "channel-move-git: base $base is not an ancestor of HEAD in $wt" >&2; return 2
   fi
-  ( umask 077; mkdir -p "$out" ) || return 3
+  ( umask 077; cmg_pack_files "$wt" "$base" "$out" "${4:-0}" )
+}
+
+cmg_pack_files() {  # WT BASE OUT DELTA
+  local wt="$1" base="$2" out="$3" ref head snap
+  mkdir -p "$out" || return 3
   ref="$(cmg_ref "$wt")"; head="$(cmg_git "$wt" rev-parse HEAD)"
   snap="$(cmg_snapshot "$wt")" || return 3
   cmg_pack_bundle "$wt" "$base" "$out" "$ref" "$head" || return 3
   cmg_pack_work "$wt" "$out" || return 3
   cmg_porcelain "$wt" >"$out/porcelain.z"
-  printf 'head=%s\nref=%s\nbase=%s\nsnap=%s\ndelta=%s\n' "$head" "$ref" "$base" "$snap" "${4:-0}" >"$out/meta"
+  printf 'head=%s\nref=%s\nbase=%s\nsnap=%s\ndelta=%s\n' "$head" "$ref" "$base" "$snap" "$4" >"$out/meta"
   cmg_pack_bytes "$out"
 }
 
@@ -217,6 +230,7 @@ cmg_fetch_bundle() {  # PACK REPO
     { echo "channel-move-git REFUSED: git bundle verify failed in $2: $(head -c 300 "$1/verify.err")" >&2; return 3; }
   cmg_git "$2" fetch -q --no-tags "$1/repo.bundle" "$(cmg_meta "$1" ref)" 2>"$1/fetch.err" ||
     { echo "channel-move-git REFUSED: fetch of the bundle failed in $2: $(head -c 300 "$1/fetch.err")" >&2; return 3; }
+  rm -f "$1/verify.err" "$1/fetch.err"
   got="$(cmg_git "$2" rev-parse FETCH_HEAD)"
   [ "$got" = "$head" ] || { echo "channel-move-git REFUSED: the bundle's head ${got:0:12} is not the source's ${head:0:12}" >&2; return 3; }
 }
@@ -266,6 +280,7 @@ cmg_apply() {  # PACK REPO NEW_WT BRANCH
   head="$(cmg_meta "$pack" head)"
   cmg_git "$repo" worktree add -q -b "$br" "$wt" "$head" 2>"$pack/worktree.err" ||
     { echo "channel-move-git REFUSED: worktree add failed: $(head -c 300 "$pack/worktree.err")" >&2; return 3; }
+  rm -f "$pack/worktree.err"
   [ "$(cmg_git "$wt" rev-parse HEAD)" = "$head" ] || { echo "channel-move-git REFUSED: $wt is not at ${head:0:12}" >&2; return 3; }
   cmg_apply_work "$pack" "$wt"
 }

@@ -22,9 +22,14 @@
 #         change ships again instead of refusing).
 #     OWN a single `git diff HEAD` patch for staged and unstaged work: C11 is
 #         red (the paths arrive, the index state does not).
+#     W1  no answer from the target (MOVE_SSH=false, or an ssh that exits 0
+#         and says nothing) is rc 3, never "no base"; a target that answers
+#         and holds no candidate is rc 0, empty. CONTROL: the answer check
+#         off reads a failing ssh as no base.
 #   Plus: the candidate commits travel on stdin, never on the ssh command
-#   line; cmg_apply refuses an existing worktree; cmg_apply_delta refuses a
-#   target tree that changed after the S3 apply.
+#   line; a relative pack dir is refused; pack files are 0600 in a 0700 dir;
+#   a good apply leaves no *.err; cmg_apply refuses an existing worktree;
+#   cmg_apply_delta refuses a target tree that changed after the S3 apply.
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -104,6 +109,33 @@ if m="$(mutant c2-no-base-check 's/^cmg_target_base() {.*/&\n  return 0/')"; the
 fi
 grep -qE '[0-9a-f]{40}' "$T/ssh-argv.log" && fail "the candidate commits were on the ssh command line" ||
   pass "the candidate commits travel on stdin, never on the ssh command line"
+
+# ---- W1: no answer from the target is not "no base" -------------------------------------------
+# base_via SSH LIBFILE REPO: cmg_target_base through the ssh command SSH;
+# prints "rc=<rc> base=[<base>]".
+base_via() {
+  local out rc
+  out="$(env SPOOL_ROOT="$A" MOVE_SSH="$1" bash -c '. "$1/channel-move.inc.sh"; . "$2"; cmg_target_base box-b "$3" "$4" origin' _ "$SA" "$2" "$3" "$A/wt-big" 2>/dev/null)"; rc=$?
+  echo "rc=$rc base=[$out]"
+}
+r="$(base_via false "$LIB" "$B/repo-big")"
+[ "$r" = "rc=3 base=[]" ] && pass "W1 a failing ssh (MOVE_SSH=false) refuses: $r" || fail "W1 failing ssh: $r"
+r="$(base_via true "$LIB" "$B/repo-big")"
+[ "$r" = "rc=3 base=[]" ] && pass "W1 an ssh that exits 0 and says nothing refuses: $r" || fail "W1 silent ssh: $r"
+r="$(base_via "$T/stub/ssh-b" "$LIB" "$B/no-such-repo")"
+[ "$r" = "rc=0 base=[]" ] && pass "W1 a target that answers and holds no candidate: $r" || fail "W1 no common commit: $r"
+if m="$(mutant w1-no-answer-check 's/^  \[ "\$rc" = 0 \] && \[ "\$(tail -n 1 <<<"\$out")" = CMG_DONE \] ||$/  true ||/')"; then
+  r="$(base_via false "$m" "$B/repo-big")"
+  [ "$r" = "rc=0 base=[]" ] && pass "W1 control: without the answer check a failing ssh reads as no base: red ($r)" || fail "W1 control stayed green: $r"
+fi
+
+# ---- the pack dir: absolute, 0600 files, no *.err left after a good apply ---------------------
+out="$(cd "$A" && lib "$LIB" cmg_pack "$A/wt-big" "" pack-rel 2>&1)"; rc=$?
+[ "$rc" = 2 ] && [ ! -e "$A/pack-rel" ] && pass "a relative pack dir is refused before anything is written (rc 2)" || fail "relative OUT: rc $rc $out"
+bad="$(find "$A/pack-c2-lib" -type f ! -perm 600)"
+[ -z "$bad" ] && [ "$(stat -c %a "$A/pack-c2-lib")" = 700 ] && pass "every pack file is 0600 in a 0700 dir" || fail "pack modes: $(stat -c '%a %n' "$A/pack-c2-lib" $bad)"
+bad="$(find "$B/in/c2-lib" -name '*.err')"
+[ -z "$bad" ] && pass "a good apply leaves no *.err in the pack dir" || fail "left: $bad"
 rm -rf "$T/up-big" "$A/wt-big" "$B/repo-big" "$B"/wt-c2-* "$B"/in/c2-* "$A"/pack-c2-*
 
 # ---- C11: uncommitted and untracked work arrives, index state included ---------------------------

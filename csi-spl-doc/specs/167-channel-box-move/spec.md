@@ -226,22 +226,30 @@ never acks is closed (the spec 060 FR-014 rule). After S8 the way back is
 - **A checkout is never copied** (W1). For each `repo` line, `plan` asks the
   target for the base: the newest commit of the branch that the target's
   clone of `<REPO>` already has. The bundle carries only the commits after it.
-  No clone on the target: the target clones from the repo's own remote when it
-  can reach it; else a full bundle (`git bundle create --all`) is shipped as a
-  data file (4.6), and `plan` prints its size and time so the owner sees it.
+  The target that answers and holds none of them gets the whole branch: the
+  target clones from the repo's own remote when it can reach it; else a bundle
+  of the branch (its ref only, never `--all`) is shipped as a data file (4.6),
+  and `plan` prints its size and time so the owner sees it. A target that does
+  not answer (ssh down, auth, timeout) refuses with rc 3: an unknown base is
+  never read as "no base", so a failed link never ships a whole branch.
 - The bundle is verified on the target (`git bundle verify`, rc 0) and fetched
   into a NEW worktree for the target seat; the source branch's head sha must
   equal the target's after the fetch.
-- Uncommitted work: `git diff --binary HEAD` and a tar of `git ls-files -o
-  --exclude-standard`; applied with `git apply --index` and untar; the target's
-  `git status --porcelain` must list the same paths.
+- Uncommitted work: two patches, the staged one (`git diff --cached
+  --binary`, applied with `git apply --index`) and the unstaged one (`git diff
+  --binary`, applied to the tree only), so the index state arrives too; and a
+  tar of `git ls-files -oz --exclude-standard` (ignored files stay behind).
+  The target's `git status --porcelain` must be byte-equal to the source's,
+  and its uncommitted bytes too. Every pack file is 0600 in a 0700 dir.
 - **The snapshot must still be true at S8** (the S1 hold does not freeze a
   seat). Just before S8 the action re-reads each source worktree's HEAD sha
-  and `git status --porcelain` hash. Equal: switch. Different: one delta
+  and its work hash (the porcelain, both patches and the untracked bytes, so
+  a second edit of an already-modified file counts). Equal: switch. Different: one delta
   bundle (and patch) from the S3 sha is shipped and applied, the target seat
   is told in its inbox, and the re-check runs once more; a second difference
   refuses the switch, the source keeps the channel and the journal says why
-  (C19).
+  (C19). A history rewrite after S3 (an amend, a rebase) leaves no delta on
+  the S3 sha, so the re-check refuses too (rc 3), which is the safe side.
 - A repo's own commit identity and push rules do not change: a repo that must
   never push from a box is not pushed by the move.
 

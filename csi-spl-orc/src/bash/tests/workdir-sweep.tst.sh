@@ -27,6 +27,11 @@
 #  10. SPL-4463: a scratch dir under another user's 0700 claude-<uid> root
 #      (a parent this user cannot search) is KEEP unknown and its row stays,
 #      never dropped as gone (CONTROL: the root readable, the same dir goes)
+#  11. SPL-7011: a var-tmp dir holding a 0644 subdir (no x bit) with a file in
+#      it goes (CONTROL: the old chmod -R u+w keeps it, WARN could not remove)
+#  12. SPL-7011, with sudo -n only: a tree holding another user's subdir, and
+#      one whose owner uid has no user, go by the root pass; a tree with a
+#      root-owned entry stays a WARN
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -213,6 +218,42 @@ grep -q "KEEP unknown (cannot see it as $(id -un), not gone) scratch $H/x (c-940
 out="$(sweep DRY_RUN=0)"
 [ ! -e "$H/x" ] && [ -z "$(row "$H/x")" ] && grep -q "REMOVE [0-9]*KB scratch $H/x (c-940, 25h)" <<<"$out" \
   && pass "10. CONTROL: the root readable, the same 25 h dir goes with its row" || fail "10. control ($out)"
+
+# ---- 11. a 0644 subdir is entered again (SPL-7011) --------------------------------
+mk644() { mkdir -p "$1/tree/d"; echo x >"$1/tree/d/f"; chmod 0644 "$1/tree"; }
+mk644 "$VT/c-950-ed"; add var-tmp c-950 25 "$VT/c-950-ed"
+out="$(sweep DRY_RUN=0)"
+[ ! -e "$VT/c-950-ed" ] && [ -z "$(row "$VT/c-950-ed")" ] && grep -q "REMOVE [0-9]*KB var-tmp $VT/c-950-ed (c-950, 25h)" <<<"$out" \
+  && pass "11. a var-tmp dir holding a 0644 subdir goes with its row" || fail "11. 0644 subdir ($out)"
+if [ "$(id -u)" != 0 ]; then
+  sed 's/chmod -R u+rwX --/chmod -R u+w --/' "$SWEEP" >"$T/old-sweep.sh"
+  mk644 "$VT/c-951-ed"; add var-tmp c-951 25 "$VT/c-951-ed"
+  out="$(env WORKDIR_SWEEP_FREE_PCT=50 WORKDIR_REGISTER="$REG" DRY_RUN=0 bash "$T/old-sweep.sh" 2>&1)"
+  [ -e "$VT/c-951-ed" ] && grep -q "WARN could not remove $VT/c-951-ed" <<<"$out" \
+    && pass "11. CONTROL: the old chmod -R u+w leaves the same dir (WARN could not remove)" || fail "11. control ($out)"
+  chmod -R u+rwX "$VT/c-951-ed"; rm -rf "$VT/c-951-ed"
+fi
+
+# ---- 12. a tree of two owners: the root pass (SPL-7011) ---------------------------
+if sudo -n true 2>/dev/null && [ "$(id -u)" != 0 ]; then
+  MT="$T/mix.tsv"
+  mkdir -p "$VT/c-952-mix/src" "$VT/c-953-nouser/d" "$VT/c-954-root/d"
+  echo x >"$VT/c-952-mix/src/f"; echo x >"$VT/c-953-nouser/d/f"; echo x >"$VT/c-954-root/d/f"
+  chmod -R go-w "$VT/c-952-mix" "$VT/c-953-nouser" "$VT/c-954-root"
+  sudo -n chown -R 65534:65534 "$VT/c-952-mix/src"; sudo -n chown -R 4242424:4242424 "$VT/c-953-nouser"
+  sudo -n chown -R 0:0 "$VT/c-954-root/d"
+  for d in c-952-mix c-953-nouser c-954-root; do WORKDIR_TABLE="$MT" add var-tmp "${d%-*}" 25 "$VT/$d"; done
+  out="$(WORKDIR_TABLE="$MT" sweep DRY_RUN=0 WORKDIR_SWEEP_SUDO=1)"
+  [ ! -e "$VT/c-952-mix" ] && grep -q "INFO $VT/c-952-mix: the owner's rm left .* removed as root" <<<"$out" \
+    && pass "12. a tree holding another user's subdir goes by the root pass" || fail "12. mixed ($out)"
+  [ ! -e "$VT/c-953-nouser" ] && grep -q "REMOVE [0-9]*KB var-tmp $VT/c-953-nouser " <<<"$out" \
+    && pass "12. a tree whose owner uid has no user goes by the root pass" || fail "12. no user ($out)"
+  [ -f "$VT/c-954-root/d/f" ] && grep -q "WARN could not remove $VT/c-954-root" <<<"$out" \
+    && pass "12. a tree holding a root-owned entry stays a WARN" || fail "12. root entry ($out)"
+  sudo -n rm -rf -- "$VT/c-952-mix" "$VT/c-953-nouser" "$VT/c-954-root"
+else
+  echo "note: 12. needs sudo -n as a non-root user: not run here"
+fi
 
 echo "workdir-sweep: $fails failure(s)"
 [ "$fails" = 0 ]

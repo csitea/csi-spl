@@ -19,7 +19,11 @@
 #     branch only: an unmerged one stays, with its commits);
 #   - scratch: a real dir <WORKDIR_SWEEP_TMP>/claude-<uid>/<name>;
 #     var-tmp: a top-level entry of WORKDIR_SWEEP_VARTMP_ROOT; either is
-#     removed as its owner (sudo -n -u), never one owned by root.
+#     removed as its owner (sudo -n -u, after chmod -R u+rwX: a 0644 subdir
+#     gets its x bit back), never one owned by root. When the owner's rm
+#     leaves it (a subtree of another agent user, an owner uid with no user),
+#     root removes that same path (sudo -n, rm --one-file-system), only with
+#     WORKDIR_SWEEP_SUDO=1 and only when no entry in the tree is root's.
 # Otherwise the row stays and one KEEP line says why. A removed or vanished
 # directory's row is dropped; so is a worktree now on another branch (a new
 # lane holds it). Rows go oldest first. A path this user cannot see (another
@@ -241,7 +245,12 @@ while IFS=$'\x1f' read -r -u 3 p kind agent box br at src; do
       g "$owner" "${cd_%/.git}" worktree remove "$p" >/dev/null 2>&1 || { say "KEEP git-worktree-remove-refused worktree $p ($agent)"; n_keep=$((n_keep + 1)); continue; }
       [[ -z "$br" ]] || g "$owner" "${cd_%/.git}" branch -d "$br" >/dev/null 2>&1 || say "INFO branch $br kept: git branch -d refused (not merged)"
     else
-      as_owner "$owner" chmod -R u+w -- "$p" 2>/dev/null; as_owner "$owner" rm -rf -- "$p"
+      as_owner "$owner" chmod -R u+rwX -- "$p" 2>/dev/null; as_owner "$owner" rm -rf -- "$p" 2>/dev/null
+      if [[ "$(seen "$p")" != n && "$use_sudo" == 1 ]] && ! as_root test -L "$p" \
+         && ru="$(as_root find "$p" -xdev -uid 0 -print -quit 2>/dev/null)" && [[ -z "$ru" ]]; then
+        as_root rm -rf --one-file-system -- "$p" 2>/dev/null \
+          && say "INFO $p: the owner's rm left files it cannot remove (owner $owner): removed as root"
+      fi
       [[ "$(seen "$p")" != n ]] && { say "WARN could not remove $p (owner $owner)"; n_keep=$((n_keep + 1)); continue; }
     fi
     say "REMOVE ${kb}KB $kind_l $p ($agent, ${age}h)${br:+ branch $br}"

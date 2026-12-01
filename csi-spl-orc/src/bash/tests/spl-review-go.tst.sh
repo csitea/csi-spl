@@ -390,7 +390,7 @@ run REVIEW_GO_MSG="$f"; refused "5. RED CONTROL: the branch moved past the revie
 # --- 6. RED CONTROL: remote log --------------------------------------------------------------
 reset
 rm -rf "$T/s/logs"
-f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS 'bash csi-spl-orc/src/bash/tests/foo.tst.sh' boxb)" 06000000-0000-4000-8000-000000000006)
+f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS 'bash csi-spl-orc/src/bash/tests/foo.tst.sh' boxb | sed 's/@boxa /@boxb /')" 06000000-0000-4000-8000-000000000006)
 run REVIEW_GO_MSG="$f"; refused "6. RED CONTROL: a log on box boxb refused (never fetched)" $? 6 "log is on box"
 
 # --- 7. the author brief is not here -----------------------------------------------------------

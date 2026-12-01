@@ -114,12 +114,15 @@
 #      line with one log -> MISSING, exit 3; a second log of m-160 -> SYNTAX
 #      FAIL, exit 1 (also from box-b with REVIEW_LINE_SYNTAX=1); a second log
 #      that is a store root of 2 sessions -> exit 1; a WUI commit's mapped e2e
-#      files run one per log -> OK, one log -> MISSING e2e
+#      files run one per log -> OK, one log -> MISSING e2e. Red control (R7
+#      W1, old: REFUSED exit 2): a second log on box-b, of m-159 or m-160, or
+#      box-free, checked on box-a -> SYNTAX FAIL, exit 1
 #  22. a read of a `*.log` file is no run (SPL-6956, c-001 269b9f5a: R7 r2 of
 #      SPL-6898 grep-ed prepush-r2.log of another session). Red control (old:
 #      OK 1 of 1): a log whose only mention of the test is `grep ... <test>
 #      prepush.log`, a `cat x.log | grep`, a `bash -c "tail x.log | grep"`, a
-#      `sed ... < x.log` -> MISSING, exit 3; controls: `bash <test> 2>&1 | tee
+#      `sed ... < x.log`, a `jq x.log | sort`, a `.log` command that does not
+#      parse (R7 N1, N2) -> MISSING, exit 3; controls: `bash <test> 2>&1 | tee
 #      x.log` and `bash <test> > x.log; grep ok x.log` -> OK
 #------------------------------------------------------------------------------
 set -uo pipefail
@@ -134,7 +137,7 @@ SHA="$(git -C "$R0" rev-parse HEAD)"
 # the fixtures name lanes under /opt/csi/csi-spl-wt: pin the worktree root (else
 # derived from this checkout, SPL-5527, which differs on a CI runner)
 chk() { SNIPPET='do_spl_review_line_check' in_orc SPOOL_WT_ROOT=/opt/csi/csi-spl-wt REVIEW_LINE_BOX=box-a SPOOL_ROOT="$T" REVIEW_LINE_REPO="$R0" "$@" 2>&1; }
-line() { echo "review: m-159@box-a mistral PASS $SHA ran: $1 | read: 9 PASS | log: m-159@${3:-box-a}:$2"; }
+line() { echo "review: m-159@${3:-box-a} mistral PASS $SHA ran: $1 | read: 9 PASS | log: m-159@${3:-box-a}:$2"; }
 # a commit touching code (bug round 22 row 01): only there is a ran: naming no
 # test refused; $SHA (a.md) is docs-only and accepts it
 echo 'echo y' >"$R0/y.sh"; git -C "$R0" add y.sh && git -C "$R0" -c user.name=t -c user.email=t@example.com commit -qm y
@@ -237,7 +240,7 @@ printf 'c-777\tmistral\t%%2\t/x\t20261015T000000Z\t20261015T010000Z\n' >"$T/regi
 syn() { chk SPOOL_ROOT="$T" REVIEW_LINE_SYNTAX=1 REVIEW_LINE="$1"; }
 R="ran: bash $TST | read: 9 PASS"
 out="$(chk REVIEW_LINE="$(line "bash $TST" "/r/j.jsonl" box-b)")"; rc=$?
-[[ $rc -eq 2 && "$out" == *"on box-b: REVIEW_LINE='review: m-159@box-a"*"./run -a do_spl_review_line_check"* ]] \
+[[ $rc -eq 2 && "$out" == *"on box-b: REVIEW_LINE='review: m-159@box-b"*"./run -a do_spl_review_line_check"* ]] \
   && pass "8. without REVIEW_LINE_SYNTAX a log on box-b is still exit 2, with the query to run there" || fail "8. query (rc $rc: $out)"
 out="$(syn "review: m-159@box-b mistral PASS $SHA $R | log: m-159@box-b:/r/j.jsonl")"; rc=$?
 [[ $rc -eq 0 && "$out" == *"SYNTAX OK"* && "$out" == *"on box-b: REVIEW_LINE="* ]] \
@@ -677,6 +680,11 @@ out="$(syn "$(l21 " | log: m-159@box-b:/r/a.jsonl | log: m-159@box-b:/r/b.jsonl"
 [[ $rc -eq 0 && "$out" == *"SYNTAX OK"* ]] && pass "21. control: two logs of m-159 from box-b -> SYNTAX OK" || fail "21. two logs syntax (rc $rc: $out)"
 out="$(chk REVIEW_LINE="$(l21 " | log: m-159@box-a:$J21A | log: m-159@box-a:$T/u10")")"; rc=$?
 [[ $rc -eq 1 && "$out" == *"holds 2 sessions"* ]] && pass "21. a second log that is a store root of 2 sessions -> exit 1" || fail "21. multi-session dir (rc $rc: $out)"
+for l in "m-159@box-b:/r/b.jsonl" "m-160@box-b:/r/b.jsonl" "m-159:/r/b.jsonl"; do
+  out="$(chk REVIEW_LINE="$(l21 " | log: m-159@box-a:$J21A | log: $l")")"; rc=$?
+  [[ $rc -eq 1 && "$out" == "SYNTAX FAIL reviewer m-159@box-a is not the log: owner ${l%%:*}"* ]] \
+    && pass "21. RED CONTROL: a second log ${l%%:*} checked on box-a -> SYNTAX FAIL, exit 1 (was REFUSED, exit 2)" || fail "21. second log ${l%%:*} (rc $rc: $out)"
+done
 J21E="$T/j21e.jsonl" J21F="$T/j21f.jsonl" R21="$T/repo12"
 printf '%s\n' '{"input":{"command":"node src/node/test/run-e2e-tests.mjs tests/e2e/other.test.mjs"}}' >"$J21E"
 printf '%s\n' '{"input":{"command":"node src/node/test/run-e2e-tests.mjs tests/e2e/foo-pane.test.mjs"}}' >"$J21F"
@@ -699,6 +707,8 @@ miss22 "grep of the test name in another session's prepush.log" "grep -c 'PASS' 
 miss22 "cat x.log piped into grep" "cat /tmp/prepush-r2.log | grep -E \"$TST\" | head -3"
 miss22 "tail x.log | grep inside sudo bash -c" "sudo -u u bash -c 'cd /x && tail -n 50 prepush.log | grep $TST'"
 miss22 "sed reading x.log on stdin" "sed -n '/$(basename "$TST")/p' < out.log"
+miss22 "jq on x.log piped into sort" "jq -r .name $TST results.log | sort | uniq -c"
+miss22 "a .log command that does not parse (unbalanced quote)" "grep PASS $TST prepush.log 'unbalanced"
 ok22() { # <label> <command>: a real run beside a log
   cmd15 "$2" >"$J22"
   out="$(chk REVIEW_LINE="$L22")"; rc=$?

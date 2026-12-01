@@ -43,8 +43,11 @@
 # @description is proven is that the name is in a command, not that it ran: a
 # @description name inside another command (an echo, a grep, a cat) still counts,
 # @description but not inside a read of a `*.log` file (grep, sed, cat, tail,
-# @description head, awk on it, and the pipeline it starts; SPL-6956: an R7
-# @description grep-ed another session's prepush-r2.log): that output is no run.
+# @description head, awk, jq, sort, cut, uniq, wc on it, and the pipeline it
+# @description starts; SPL-6956: an R7 grep-ed another session's prepush-r2.log):
+# @description that output is no run, nor is a command naming a `.log` that does
+# @description not parse (an unbalanced quote). Limit: a read of another output
+# @description file (a `.txt`, `.out`) or by another tool (python3) still counts.
 # @description Never fetches a log from another box: run it on the reviewer's,
 # @description as a user who can read the reviewer's home, or as any user that
 # @description may `sudo -n -u` the log's owner (the passwd user whose home the
@@ -121,6 +124,7 @@ do_spl_review_line_check() {
   logs="$(_spl_review_line_logs "${line%%$'\n'*}")"
   [[ -n "$logs" ]] || { echo "FATAL the line has no '| log: <id>[@<box>]:<path>'"; return 1; }
   me="$(_spl_review_line_box)"
+  _spl_review_line_owners "${line%%$'\n'*}" || return 1
   local _SPL_RLC_MASTER; _SPL_RLC_MASTER="$(_spl_review_line_master "$(_spl_review_line_repo)")"
   while IFS=$'\x1f' read -r rid box path; do
     path="$(_spl_review_line_tilde "$path")"
@@ -407,19 +411,15 @@ _spl_review_line_syntax() {
 # msg d3d760e2, SPL-6757): an agy seat that started on a claude-* model
 # (spec 184 section 10) names claude, when its record on this box says so.
 _spl_review_line_reviewer() {
-  local id vendor reg want who owner lid lbox
+  local id vendor reg want who
   local rx='^review: ([^[:space:]@]+)(@[^[:space:]]+)? ([a-z]+) (PASS|FAIL) .* \| log: ([^[:space:]@:]+)(@[^[:space:]:]+)?:'
   [[ "$1" =~ $rx ]] || { echo "SYNTAX FAIL no 'review: <id>[@<box>] <vendor> PASS|FAIL ... | log: <id>[@<box>]:<path>'"; return 1; }
   id="${BASH_REMATCH[1]}" vendor="${BASH_REMATCH[3]}"
-  who="$id${BASH_REMATCH[2]}" owner="${BASH_REMATCH[5]}${BASH_REMATCH[6]}"
+  who="$id${BASH_REMATCH[2]}"
   _spl_review_line_env
   local ids="${SPOOL_AGENT_ID_NEW_RX%%-*}"
   [[ "$id" =~ ^${ids}-[0-9]{3,}$ ]] || { echo "SYNTAX FAIL reviewer '$who' is not an agent id <${ids}-NNN>[@<box>]"; return 1; }
-  [[ "$who" == "$owner" ]] || { echo "SYNTAX FAIL reviewer $who is not the log: owner $owner"; return 1; }
-  while IFS=$'\x1f' read -r lid lbox _; do
-    owner="$lid${lbox:+@$lbox}"
-    [[ "$who" == "$owner" ]] || { echo "SYNTAX FAIL reviewer $who is not the log: owner $owner"; return 1; }
-  done < <(_spl_review_line_logs "$1")
+  _spl_review_line_owners "$1" || return 1
   want="$(spl_kind_of_agent_id "$id")"
   reg="$(awk -F'\t' -v i="$id" '{k = $1; sub(/@.*/, "", k)} k == i {v = $2} END {print v}' \
     "${SPOOL_ROOT:-/var/spool-hub}"/registry{,.retired}.tsv 2>/dev/null)"
@@ -428,6 +428,20 @@ _spl_review_line_reviewer() {
   fi
   [[ "$vendor" == "$want" ]] || { echo "SYNTAX FAIL vendor '$vendor' is not $id's ($want)"; return 1; }
   [[ -z "$reg" || "$reg" == "$vendor" ]] || { echo "SYNTAX FAIL $id is registered here as $reg, not $vendor"; return 1; }
+}
+
+# _spl_review_line_owners <first line> - every `| log:` part names the header
+# reviewer, id and box in the same form, else SYNTAX FAIL rc 1. Checked before
+# any box is read, so a log on another box is a SYNTAX FAIL here, not a
+# REFUSED rc 2 (SPL-6956 R7 W1). A line with no header is left to the caller.
+_spl_review_line_owners() {
+  local who lid lbox
+  [[ "$1" =~ ^review:\ ([^[:space:]]+)\  ]] || return 0
+  who="${BASH_REMATCH[1]}"
+  while IFS=$'\x1f' read -r lid lbox _; do
+    [[ "$who" == "$lid${lbox:+@$lbox}" ]] ||
+      { echo "SYNTAX FAIL reviewer $who is not the log: owner $lid${lbox:+@$lbox}"; return 1; }
+  done < <(_spl_review_line_logs "$1")
 }
 
 # _spl_review_line_fallback_vendor <id> - the effective_vendor of the agy
@@ -491,7 +505,7 @@ _spl_review_line_tests() {
 # "command" of any log read (_spl_review_line_read, one JSON line per log)
 # names, then the count; exit 0 all found, 3 any missing. A command, or the
 # pipeline it starts, that only reads a `*.log` file (grep, sed, cat, tail,
-# head, awk ...) is no run (SPL-6956: R7 r2 of SPL-6898 grep-ed another
+# head, awk, jq ...) is no run, nor is one naming a `.log` that does not parse (SPL-6956: R7 r2 of SPL-6898 grep-ed another
 # session's prepush-r2.log). Python `read` mode: exit 1 when the log belongs
 # to another agent than the reviewer or holds 2+ sessions, else its commands.
 # The worktree root a log's cwd must sit in is SPOOL_WT_ROOT, else derived
@@ -628,7 +642,7 @@ with open(path, encoding="utf-8") as fh:
             logs.append(json.loads(raw))
 cmds = [c for g in logs for c in g["cmds"]]
 names = [l.split(" ", 1) for l in sys.stdin.read().splitlines() if " " in l]
-READERS = {"grep", "egrep", "fgrep", "zgrep", "rg", "sed", "cat", "zcat", "tail", "head", "awk", "gawk", "less", "more"}
+READERS = {"grep", "egrep", "fgrep", "zgrep", "rg", "sed", "cat", "zcat", "tail", "head", "awk", "gawk", "less", "more", "jq", "sort", "cut", "uniq", "wc", "tac", "nl"}
 SHELLS = {"bash", "sh", "zsh", "dash"}
 def head(ws):
     i = 0
@@ -657,7 +671,7 @@ def no_log_reads(c):
         lx.whitespace, lx.whitespace_split, lx.commenters = " \t\r", True, ""
         ws = list(lx)
     except ValueError:
-        return c
+        return ""
     out, pipe, cmd = [], [], []
     for w in ws + [";"]:
         if w in ("|", "|&") or (w and set(w) <= set(";&|()\n")):

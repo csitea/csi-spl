@@ -337,6 +337,9 @@ export function mockOnTopicPriority(fn) {
   }
 }
 
+/* the mock's lobby task (mock-ids.ts MOCK_LOBBY_TASK_ID; a .ts module, so not imported here) */
+const MOCK_LOBBY_TASK = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+
 /**
  * Spec 179 row B6, the mock twin of PUT / DELETE /v1/topics/{task_id}/pause
  * (row B2): e2e hook `spool.mock.pause-fault` = a token (e.g. not_allowed)
@@ -345,9 +348,6 @@ export function mockOnTopicPriority(fn) {
  * changes nothing, as the hub's. The lobby task itself and an archived
  * topic answer 409 lobby_task / topic_archived, as B2 does (R7 W1, W2).
  */
-/* the mock's lobby task (mock-ids.ts MOCK_LOBBY_TASK_ID; a .ts module, so not imported here) */
-const MOCK_LOBBY_TASK = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
-
 export function mockSetTopicPaused(state, id, paused) {
   const fault = storageGetJson('spool.mock.pause-fault', null)
   if (fault) throw Object.assign(new Error(`spool 403 ${fault}`), { status: 403, token: String(fault) })

@@ -323,11 +323,12 @@ spl_done_claim_shas() {
   spl_done_claim_minus "$claim" "$(spl_done_claim_unknown "$2" "$claim" | tr ' ' '\n' | grep -xE '[0-9a-f]{12}' | sed 's/$/\t/')"
 }
 
-# spl_done_claim_runbox <body> <repos file>: true when <body> names a run-on-box
+# spl_done_claim_runbox <body> <repos file>: true when <body> names a
 # run-on-box command, so its no-object 12-hex tokens are command ids
 # (SPL-3758): a gr-cmd-<12 hex> request; SPL-6934 (c-752's results, n=3): a
-# "job <12 hex>" that is no object in any repo of <repos file> ("box job
-# b6a112a6ae5d exit 0", "VERIFIED (job 8aa147cbd665)"), or an old->new pair of
+# "job <12 hex>" (only spaces, or a backtick, between them: prose such as
+# "did the job, <sha>" is not one) that is no object in any repo of <repos
+# file> ("box job b6a112a6ae5d exit 0", "VERIFIED (job 8aa147cbd665)"), or an old->new pair of
 # 12-hex tokens of which neither is an object ("resent a931cff2199e->
 # 66ff40af16d7"). A rebase's old->new pair has a commit on its new side and a
 # commit after "job" is no command id, so neither arms it: a pre-rebase sha
@@ -335,7 +336,7 @@ spl_done_claim_shas() {
 spl_done_claim_runbox() {
   local p
   grep -qiE 'gr-cmd-[0-9a-f]{12}' <<<"$1" && return 0
-  [[ -n "$(spl_done_claim_unknown "$2" "$(grep -oiE '\bjob[^0-9a-z]+[0-9a-f]{12}\b' <<<"$1" | grep -oE '[0-9a-f]{12}$')")" ]] && return 0
+  [[ -n "$(spl_done_claim_unknown "$2" "$(grep -oiE '\bjob[[:space:]]+`?[0-9a-f]{12}\b' <<<"$1" | grep -oE '[0-9a-f]{12}$')")" ]] && return 0
   while read -r p; do
     [[ -n "$p" && "$(spl_done_claim_unknown "$2" "$p")" == "$p" ]] && return 0
   done < <(grep -oE '\b[0-9a-f]{12}[[:space:]]*->[[:space:]]*[0-9a-f]{12}\b' <<<"$1" | sed -E 's/[[:space:]]*->[[:space:]]*/ /')

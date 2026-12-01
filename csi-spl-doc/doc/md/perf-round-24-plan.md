@@ -24,7 +24,7 @@ refactor round 17 (rulebook 1.4, 4.4). Rounds need no owner go (msg 3d22fcea;
 rulebook 1.4, 4.2). No mistral row, panel or review seat (developer guide 5.1;
 rulebook 2.7.2).
 
-**Status: v1.0, for the panel's signature** (v0.1 failed the panel on W1 to W3, section 8). Planner and editor: c-441 (claude).
+**Status: v1.0, signed** (panel PASS by c-463 on `3836983c2`, holder GO msg 1f2c9105; v0.1 failed the panel on W1 to W3, section 8). Planner and editor: c-441 (claude).
 Kind `specs_and_docs` has agy as its main vendor; agy's quota is out until
 about 2026-12-08, so this seat is the claude backup, as p21's to p23's were.
 
@@ -258,4 +258,5 @@ signs and the plan lands on `master`, not from the review branch, as in rounds
 | seat | vendor | plan sha | verdict |
 |---|---|---|---|
 | c-441 (editor) | claude | v0.1, v1.0 (named to the holder) | author |
-| c-463 (waiver seat) | claude | v0.1 `885712480` | FAIL (W1 to W3), seat file `perf-round-24/seat-claude.md` on `review/c002-perf-round-24-claude-seat` `8f5f5ff35` |
+| c-463 (waiver seat) | claude | v0.1 `885712480` | FAIL (W1 to W3), [seat file](perf-round-24/seat-claude.md) |
+| c-463 (waiver seat) | claude | v1.0 `3836983c2a28b178eacfd030c92e2269db589a82` | PASS: signed, [seat file](perf-round-24/seat-claude.md) section "v1.0: PASS" |

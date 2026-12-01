@@ -33,7 +33,13 @@
 # @description orchestrator (id, topic, reason, git counts): a lane bound to the
 # @description topic but started after the archive, and one with uncommitted or
 # @description unpushed work. The blocker is sent again only when a new (id,
-# @description topic, reason) appears. Skipped, a line of the run's own output
+# @description topic, reason) appears, and, SPL-6971, once a day per lane for a
+# @description lane kept 24 h or more (an ask nobody answered kept c-914 and
+# @description c-992 4 days). A lane started after the archive whose last
+# @description close-ask from the GC (do_spl_gc, done and idle), made after its
+# @description brief, has seen no post, no message and no heartbeat since is not kept for that: it goes on to the
+# @description worktree check, and is freed there when it holds no work.
+# @description Skipped, a line of the run's own output
 # @description only (neither freed nor reported, SPL-4092: they do not belong to
 # @description the archived topic, so every new lane of such a round re-raised
 # @description the blocker): a role seat (001-003), a seat that answers a whole
@@ -63,6 +69,8 @@
 # @param ARCHIVED_FOLLOWUP_SETTLE_MIN (optional) - minutes an archive holds before its lanes are freed, default 10 (0..1440)
 # @param ARCHIVED_SEATS_FROM (optional) - the blocker's sender, default the orch role seat (lease.conf LEASE_ORCH)
 # @param ARCHIVED_SEATS_STATE_DIR (optional) - where the last blocker's keys live, default $XDG_STATE_HOME/csi-spl/archived-seats-free
+# @param ARCHIVED_SEATS_GC_DIR (optional) - where the GC's close-ask stamps (<id>.closeask) live, default <spool root>/dispatch/gc (do_spl_gc's GC_STATE_DIR)
+# @param ARCHIVED_SEATS_NOW (optional, tests) - the epoch the 24 h re-ask counts from, default now
 # @example ./run -a do_spl_archived_seats_free
 # @example DRY_RUN=0 ./run -a do_spl_archived_seats_free
 #------------------------------------------------------------------------------
@@ -123,8 +131,9 @@ spl_archived_seat_verdict() {
   if [[ "${bound:0:8}" != "${topic:0:8}" ]]; then
     printf 'skip\tits brief binds it to %s, not to the archived topic\n' "$bound"; return 0
   fi
-  if [[ -n "$at" && -f "$brief" ]] && (( $(stat -c %Y "$brief") > $(date -d "$at" +%s 2>/dev/null || echo 0) )); then
-    printf 'keep\tits brief was written after the archive (%s): placed on an archived topic on purpose?\n' "$at"; return 0
+  if [[ -n "$at" && -f "$brief" ]] && (( $(stat -c %Y "$brief") > $(date -d "$at" +%s 2>/dev/null || echo 0) )) &&
+    ! line="$(spl_archived_seat_gc_idle "$root" "$id")"; then
+    printf 'keep\tits brief was written after the archive (%s): placed on an archived topic on purpose? %s\n' "$at" "$line"; return 0
   fi
   wt="$(spl_archived_seat_worktree "$root" "$id")"
   [[ -n "$wt" ]] || { echo free; return 0; }
@@ -133,6 +142,35 @@ spl_archived_seat_verdict() {
     printf 'keep\tunfinished work in %s: %s changed, %s unpushed\n' "$wt" "${line% *}" "${line#* }"; return 0
   fi
   echo free
+}
+
+# spl_archived_seat_gc_idle ROOT ID: 0 when the GC reported ID done and idle
+# (the close-ask stamp spl_gc_close_ask writes, <gc dir>/<id>.closeask) after
+# this lane's brief was written, and the lane has neither posted, got a message
+# nor moved its heartbeat since; else 1 and the why (SPL-6971: such a keep was
+# asked about once, nobody answered, and it ran 4 days). The stamp is never
+# removed and ids are reused, so an older stamp is an earlier lane's.
+spl_archived_seat_gc_idle() {
+  local d="$1/$2" t f p
+  if ! read -r t 2>/dev/null <"${ARCHIVED_SEATS_GC_DIR:-$1/dispatch/gc}/$2.closeask" || [[ ! "$t" =~ ^[0-9]+$ ]]; then
+    printf '(the GC has not reported it done and idle)'; return 1
+  fi
+  if (( t < $(stat -c %Y "$d/lifetime/brief.md" 2>/dev/null || echo 0) )); then
+    printf '(the GC close-ask predates its brief: an earlier lane of the same id)'; return 1
+  fi
+  f="$(ls -t "$d/outbox" 2>/dev/null | sed -n 1p)"
+  if [[ -n "$f" ]] && (( $(stat -c %Y "$d/outbox/$f" 2>/dev/null || echo 0) > t )); then
+    printf '(the GC reported it done and idle, but it posted since)'; return 1
+  fi
+  f="$(ls -td "$d"/inbox/* "$d"/archive/* 2>/dev/null | sed -n 1p)"
+  if [[ -n "$f" ]] && (( $(stat -c %Y "$f" 2>/dev/null || echo 0) > t )); then
+    printf '(the GC reported it done and idle, but it got a message since)'; return 1
+  fi
+  p="$(jq -r '.progress_ts // empty' "$d/heartbeat.json" 2>/dev/null)"
+  if [[ -n "$p" ]] && (( $(date -d "$p" +%s 2>/dev/null || echo 0) > t )); then
+    printf '(the GC reported it done and idle, but its heartbeat moved since)'; return 1
+  fi
+  return 0
 }
 
 # spl_archived_seat_desks ID -> `<workspace>/<desk box>`, one line per desk that
@@ -249,26 +287,56 @@ spl_archived_seat_free() {
 
 # spl_archived_seats_blocker KEPT DRY: ONE blocker to the orchestrator naming
 # every kept lane, sent only when a kept (id, topic, reason) is new since the
-# last one (the state file holds the last set).
+# last one (the state file holds the last set). SPL-6971: a lane kept 24 h or
+# more is asked about again, once a day per lane, never once per run
+# (kept.<box>.keys.asked holds each key's first seen and last asked epochs).
 spl_archived_seats_blocker() {
-  local kept="$1" dry="$2" dir f keys new body
+  local kept="$1" dry="$2" dir f keys new ages due now body ids
   [[ -n "$kept" ]] || return 0
   dir="${ARCHIVED_SEATS_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/csi-spl/archived-seats-free}"
   f="$dir/kept.$LANE_BOX.keys"
+  now="${ARCHIVED_SEATS_NOW:-$(date +%s)}"
   keys="$(awk -F'\t' 'NF { r = $3; sub(/:.*/, "", r); sub(/ in \/.*/, "", r); print $1 "\t" $2 "\t" r }' <<<"$kept" | sort -u)"
   new="$(comm -23 <(printf '%s\n' "$keys") <(sort -u "$f" 2>/dev/null))"
-  [[ -n "$new" ]] || { do_log "INFO the kept lanes were all in the last blocker: none sent"; return 0; }
-  # shellcheck disable=SC2016 # the backticks are markdown, not a command
-  body="$(printf '**BLOCKER** archived discussion, lanes kept on %s (SPL-3983): their topic is archived, but the code cannot free them. Decide each: free it (`tmux-close-window.sh --agent <id> --retire` on %s) or leave it.\n\n' "$LANE_BOX" "$LANE_BOX"
-    awk -F'\t' 'NF { printf "- %s, topic %s: %s\n", $1, $2, $3 }' <<<"$kept"
-    printf '\nRule: csi-spl-doc/doc/md/fleet-rules-index.md (an archived discussion frees its agents); action do_spl_archived_seats_free.\n')"
+  ages="$(spl_archived_seats_ages "$f.asked" "$keys" "$now")"
+  due="$(awk -F'\t' -v n="$now" 'n - $4 >= 86400 && n - $5 >= 86400 { print $1 }' <<<"$ages" | sort -u)"
+  if [[ -n "$new" ]]; then
+    ids='*'
+    body="$(spl_archived_seats_body "$kept" '**BLOCKER** archived discussion, lanes kept on %s (SPL-3983): their topic is archived, but the code cannot free them.')"
+  elif [[ -n "$due" ]]; then
+    ids="$(tr '\n' ' ' <<<"$due")"
+    kept="$(awk -F'\t' -v ids=" $ids" 'index(ids, " " $1 " ")' <<<"$kept")"
+    body="$(spl_archived_seats_body "$kept" '**ASK** archived discussion, lanes still kept on %s 24 h or more (SPL-6971, asked once a day per lane): their topic is archived, but the code cannot free them.')"
+  else
+    do_log "INFO the kept lanes were all in the last blocker, none kept 24 h since its last ask: none sent"
+    ((dry)) || { mkdir -p "$dir" && printf '%s\n' "$ages" >"$f.asked.tmp" && mv "$f.asked.tmp" "$f.asked"; }
+    return 0
+  fi
   if ((dry)); then do_log "WOULD send the orchestrator this blocker:"$'\n'"$body"; return 0; fi
   local send="${ARCHIVED_SEATS_SEND:-$PROJ_PATH/src/bash/features/spawn-agents/scripts/spool-send.sh}"
   if SPOOL_ROOT="${SPOOL_ROOT:-/var/spool-hub}" bash "$send" --from "${ARCHIVED_SEATS_FROM:-$(spl_role_seat 1)}" --to orchestrator \
       --kind blocker --task archived-seats-free --body "$body" >/dev/null 2>&1 8>&- 9>&-; then
     mkdir -p "$dir" && printf '%s\n' "$keys" >"$f"
+    awk -F'\t' -v OFS='\t' -v n="$now" -v ids=" $ids" 'ids == " *" || index(ids, " " $1 " ") { $5 = n } 1' <<<"$ages" >"$f.asked.tmp" && mv "$f.asked.tmp" "$f.asked"
     do_log "SENT the orchestrator one blocker: $(grep -c . <<<"$kept") kept lane(s)"
   else
     do_log "WARN the blocker to the orchestrator was not sent; the next run tries again"
   fi
+}
+
+# spl_archived_seats_ages FILE KEYS NOW -> `<id>\t<topic>\t<reason>\t<first
+# seen>\t<last asked>` for each kept key: its row in FILE, else NOW for both (a
+# new key, or one kept before FILE existed).
+spl_archived_seats_ages() {
+  awk -F'\t' -v OFS='\t' -v n="$3" 'FILENAME == ARGV[1] { if (NF >= 5) a[$1 FS $2 FS $3] = $4 OFS $5; next }
+    NF { k = $1 FS $2 FS $3; print $1, $2, $3, (k in a ? a[k] : n OFS n) }' <(cat "$1" 2>/dev/null) - <<<"$2"
+}
+
+# spl_archived_seats_body KEPT HEAD -> the message: HEAD (its %s is the box),
+# the decision asked, one line per kept lane, the rule.
+spl_archived_seats_body() {
+  # shellcheck disable=SC2059,SC2016 # HEAD is this file's own format string; the backticks are markdown
+  printf "$2"' Decide each: free it (`tmux-close-window.sh --agent <id> --retire` on %s) or leave it.\n\n' "$LANE_BOX" "$LANE_BOX"
+  awk -F'\t' 'NF { printf "- %s, topic %s: %s\n", $1, $2, $3 }' <<<"$1"
+  printf '\nRule: csi-spl-doc/doc/md/fleet-rules-index.md (an archived discussion frees its agents); action do_spl_archived_seats_free.\n'
 }

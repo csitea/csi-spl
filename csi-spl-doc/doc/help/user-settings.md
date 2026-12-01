@@ -238,6 +238,7 @@ country code: **WhatsApp** (the default), **Regular phone call** (`tel:`),
 **Viber**, **Telegram**, **Signal** or **Microsoft Teams**. Kept on your
 account; it changes only your own view.
 
+<a id="ws-doc-e58df1e5-737d-4ee4-831b-c613ee0cef43"></a>
 ### 5.11 Page size
 How many items a list shows at first, and how many more each **Load more**
 adds: a whole number from **1** to **999**, **30** by default. It sets the

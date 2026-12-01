@@ -131,7 +131,9 @@ onBeforeUnmount(() => {
 @media (max-width: 820px) {
   .topic-select { flex-wrap: wrap; gap: 0; padding: 0 2px; }
   .topic-select__n { flex: 1 1 auto; font-size: 0.8125rem; }
-  .topic-select__acts { flex-wrap: nowrap; gap: 0; }
+  /* SPL-6983: five actions and Clear pass 390 px: the actions scroll in their
+     own strip (Multicast first, on screen), so the row itself never overflows */
+  .topic-select__acts { flex: 0 1 auto; flex-wrap: nowrap; gap: 0; overflow-x: auto; scrollbar-width: none; }
   .topic-select__btn { min-width: var(--tap, 44px); min-height: var(--tap, 44px); justify-content: center; padding: 0; }
   .topic-select__notes { padding: 0 10px 6px; }
   /* SPL-6815: row 2 of the phone header (min-height --tap), as IssuesBulkBar on a phone */

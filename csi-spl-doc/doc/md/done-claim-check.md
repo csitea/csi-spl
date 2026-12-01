@@ -44,7 +44,14 @@ reads and fetches, sends nothing, writes no ledger). Code:
    `src-<hex>` (SPL-6074: c-339's `spool-pdf:src-73f6cd79d049`, the 12 hex of
    a source hash that `spl_pdf_image_tag` makes, is no commit and was read
    as a pre-rebase sha). An unlabelled lettered token that is no
-   object still counts as a pre-rebase sha.
+   object still counts as a pre-rebase sha, except in a body that names a
+   run-on-box command: there every 12-hex token that is no object
+   is a command id (SPL-3758: a `gr-cmd-<12 hex>` request; SPL-6934, c-752's
+   results, n=3: a `job <12 hex>` that is no object, as in `box job
+   b6a112a6ae5d exit 0`, or an old->new pair of 12-hex tokens of which
+   neither is an object, as in `resent a931cff2199e->66ff40af16d7`). A commit
+   after `job`, or a rebase's `<old>-><new>` (its new side is a commit),
+   arms nothing, so a pre-rebase sha there still alerts.
    **The claim is the sha line** (SPL-2338): when a line of the body starts
    with the word `sha` or `shas`, after list marks and bold (`sha:`,
    `- **sha**:`, `- **Sha:**`, `SHA:`, `- sha \`<sha>\``), and such a line
@@ -319,6 +326,11 @@ of its key after the spawn, alerts with none, with two, with one older than
 48 h or older than the lane's spawn. SPL-2332: md5 tokens are no shas.
 SPL-2953: run-on-box request ids (`gr-cmd-<hex>`, `.zip`, a labelled one) beside
 a landed sha are no shas: landed.
+SPL-6934: c-752's three run-on-box bodies (`box job <id> exit 0`, `VERIFIED (job
+<id>)`, a bare `<id>-><id>` resend list) name no sha; a pre-rebase sha beside a
+`job <commit>` or a rebase's `<old>-><new>` still alerts "not an object"; a
+commit after `job` is still read (red on the code before: the command ids
+alerted "not an object in any repository").
 SPL-2338: a landed sha on the sha line plus a quoted unknown sha on another
 line is landed; an unlanded sha on the sha line alerts though a landed sha
 is quoted elsewhere; `sha: none` and a body with no sha line read every sha.

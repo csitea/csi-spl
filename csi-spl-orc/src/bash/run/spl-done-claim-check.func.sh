@@ -128,7 +128,10 @@
 # @description     for-each-ref --contains refs/heads`) is landed, a sha on no
 # @description     branch alerts as before. In a body that names a
 # @description     gr-cmd-<12 hex> request, a 12-hex token that is no object
-# @description     in any repo is a request id, and
+# @description     in any repo is a request id (SPL-6934: so in a body with
+# @description     a "job <12 hex>" that is no object, or an old->new pair of
+# @description     12-hex tokens neither of which is an object, c-752's run-on-box
+# @description     command ids "box job <id>" and "resent <id>-><id>"), and
 # @description     the request-id labels widen to "gr id", "result", "result
 # @description     for", "results/" and "gr-result-" (the shapes measured on
 # @description     those results, none a commit in 2536 lane results of 14
@@ -316,8 +319,27 @@ spl_done_claim_shas() {
   [[ -n "$claim" ]] || claim="$(spl_done_claim_tokens "${2:-}" <<<"$1")"
   [[ -n "${2:-}" ]] || { echo "$claim"; return 0; }
   claim="$(spl_done_claim_minus "$claim" "$(spl_done_claim_patch_ids "$1" "$2" | tr ' ' '\n' | sed '/^$/d; s/$/\t/')")"
-  grep -qiE 'gr-cmd-[0-9a-f]{12}' <<<"$1" || { echo "$claim"; return 0; }
+  spl_done_claim_runbox "$1" "$2" || { echo "$claim"; return 0; }
   spl_done_claim_minus "$claim" "$(spl_done_claim_unknown "$2" "$claim" | tr ' ' '\n' | grep -xE '[0-9a-f]{12}' | sed 's/$/\t/')"
+}
+
+# spl_done_claim_runbox <body> <repos file>: true when <body> names a run-on-box
+# run-on-box command, so its no-object 12-hex tokens are command ids
+# (SPL-3758): a gr-cmd-<12 hex> request; SPL-6934 (c-752's results, n=3): a
+# "job <12 hex>" that is no object in any repo of <repos file> ("box job
+# b6a112a6ae5d exit 0", "VERIFIED (job 8aa147cbd665)"), or an old->new pair of
+# 12-hex tokens of which neither is an object ("resent a931cff2199e->
+# 66ff40af16d7"). A rebase's old->new pair has a commit on its new side and a
+# commit after "job" is no command id, so neither arms it: a pre-rebase sha
+# in such a body still alerts.
+spl_done_claim_runbox() {
+  local p
+  grep -qiE 'gr-cmd-[0-9a-f]{12}' <<<"$1" && return 0
+  [[ -n "$(spl_done_claim_unknown "$2" "$(grep -oiE '\bjob[^0-9a-z]+[0-9a-f]{12}\b' <<<"$1" | grep -oE '[0-9a-f]{12}$')")" ]] && return 0
+  while read -r p; do
+    [[ -n "$p" && "$(spl_done_claim_unknown "$2" "$p")" == "$p" ]] && return 0
+  done < <(grep -oE '\b[0-9a-f]{12}[[:space:]]*->[[:space:]]*[0-9a-f]{12}\b' <<<"$1" | sed -E 's/[[:space:]]*->[[:space:]]*/ /')
+  return 1
 }
 
 # spl_done_claim_patch_ids <body> <repos file>: the hex tokens that are no

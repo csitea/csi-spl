@@ -1150,4 +1150,34 @@ run28 DONE_CLAIM_STATE_DIR="$T/st28b" SPOOL_LANDED_REPOS_FILE="$T/box28.yaml" DR
   fail "28. box-side row note (rc $rc): $(cat "$T/o") // $(cat "$T/calls.log")"
 rm -f "$T/stub/gh"
 
+# 29. SPL-6934 (c-752's results a3370ef8, 278dc427 and e1125d65 of 11-30, n=3,
+# alerted "not an object in any repository"): a run-on-box command id
+# written as "job <12 hex>" or as a bare old->new resend pair, with no
+# gr-cmd- prefix, is no sha, and so is every other no-object 12-hex token of
+# that body ("7 already confirmed (<id> ...)"). A pre-rebase sha beside a
+# rebase's "<old>-><new>" (its new side a commit) still alerts "not an
+# object", and a commit after "job" is still a sha.
+SP="$T/spool29"
+mkdir -p "$SP"
+for l in c-961 c-962 c-963 c-964 c-965; do printf '%s\tclaude\t%%9\t%s\t-\n' "$l" "$T/wt/c-563" >>"$SP/registry.tsv"; done
+msg c-002/archive jobexit c-961 c-002 30 "c-961 update: check list + 103 SQL (zip) SENT 12:53:30Z (box job b6a112a6ae5d exit 0, read back), posted b589e1ff. No code change, no commit."
+msg c-002/archive jobver c-962 c-002 30 "one UAT comment = 12529554, VERIFIED (job 8aa147cbd665), posted d6757d41. No code change, no commit."
+msg c-002/archive resent c-963 c-002 30 "resent: a931cff2199e->66ff40af16d7, 82cfc506eab9->10e4f4d3b74f, 00290754ce31->112a832b0f9e (14:08Z); 7 already confirmed (c025e1367bbf afe8dba1d6ef dbf3dc01473e e0252b5192f9 340ffa948ba4 b6a112a6ae5d 8aa147cbd665)"
+msg c-002/archive prerb c-964 c-002 30 "rebased feedface0141->${LANDED:0:12}, landed"
+msg c-002/archive jobreal c-965 c-002 30 "VERIFIED (job ${LANDED:0:12})"
+k29="jobexit jobver resent prerb jobreal"
+run DONE_CLAIM_STATE_DIR="$T/st29"; rc=$?
+v="$(for k in $k29; do printf '%s=%s/%s ' "$k" "$(verdict $k)" "$(awk -F'\t' -v k="$k" '$1 == k { print $4 }' "$T/o")"; done)"
+want="jobexit=would-alert/no-sha jobver=would-alert/no-sha resent=would-alert/no-sha prerb=would-alert/feedface0141 ${LANDED:0:12} jobreal=landed/${LANDED:0:12} "
+[ "$rc" = 0 ] && [ "$v" = "$want" ] &&
+  pass "29. SPL-6934: a run-on-box command id after 'job' or in a bare <id>-><id> resend list, and the body's other no-object 12-hex tokens, are no shas; a pre-rebase sha beside a rebase's <old>-><new> is still read; a commit after 'job' is a landed sha" ||
+  fail "29. run-on-box command ids (rc $rc) got '$v' want '$want': $(cat "$T/o")"
+run DRY_RUN=0 DONE_CLAIM_TO=c-009 DONE_CLAIM_STATE_DIR="$T/st29a"; rc=$?
+[ "$rc" = 0 ] && [ "$(grep -c '^SEND' "$T/calls.log")" = 4 ] &&
+  [ "$(grep -c 'not an object' "$T/calls.log")" = 1 ] &&
+  grep -q "c-964 result prerb .*: sha feedface0141 not an object in any repository (a pre-rebase sha?)$" "$T/calls.log" &&
+  ! grep -qE 'c-96[123] .*not an object|c-965' "$T/calls.log" &&
+  pass "29. DRY_RUN=0: no 'not an object' note for the three run-on-box bodies (each names no sha), one for the pre-rebase sha, none for the landed 'job <commit>'" ||
+  fail "29. notes (rc $rc): $(cat "$T/o") // $(cat "$T/calls.log")"
+
 exit "$fails"

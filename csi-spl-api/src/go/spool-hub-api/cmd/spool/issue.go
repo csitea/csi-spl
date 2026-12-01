@@ -12,6 +12,7 @@ import (
 
 	"github.com/csitea/csi-spl/spool-hub-api/internal/action"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/config"
+	"github.com/csitea/csi-spl/spool-hub-api/internal/store"
 )
 
 const issueUsage = `usage: spool issue <list|get|moved|prio-sync|inherit-priority|create|update|comment|label|delete|archive|unarchive|link|unlink> --as <AGENT> [flags]
@@ -79,7 +80,7 @@ func newIssueFlagSet(op string, f *issueFlags) *flag.FlagSet {
 		{&f.title, "title", "title"},
 		{&f.desc, "description", "description (markdown)"},
 		{&f.descFile, "description-file", "read the description from this file"},
-		{&f.status, "status", "eval|todo|wip|diss|blocked|onhold|qas|done (01-eval .. 09-done; list: comma list)"},
+		{&f.status, "status", "eval|todo|wip|diss|blocked|onhold|qas|done (01-eval .. 09-done; paused = onhold; list: comma list)"},
 		{&f.priority, "priority", "prio 1 (highest) .. 5 (lowest) (list: comma list)"},
 		{&f.level, "level", "1 epic or feature, 2 issue, 3 subtask: derived from the tree, only checked (list: comma list)"},
 		{&f.assignee, "assignee", "member HUM-* or agent id; list also takes me and none"},
@@ -120,6 +121,7 @@ func parseIssueArgs(op string, args []string) (action.IssueArgs, error) {
 		return action.IssueArgs{}, errIssueFlags
 	}
 	fs.Visit(func(fl *flag.Flag) { f.set[fl.Name] = true })
+	f.status = normalizeStatusList(f.status)
 	in := action.IssueArgs{Op: op, As: f.as, Ref: f.ref}
 	var err error
 	switch op {
@@ -151,6 +153,20 @@ func parseIssueArgs(op string, args []string) (action.IssueArgs, error) {
 		return action.IssueArgs{}, err
 	}
 	return in, nil
+}
+
+// normalizeStatusList maps each name of a --status value through the
+// store's normalisation, so paused is sent as onhold (SPL-6895) even to a
+// hub that predates the alias.
+func normalizeStatusList(v string) string {
+	if v == "" {
+		return v
+	}
+	parts := strings.Split(v, ",")
+	for k, p := range parts {
+		parts[k] = store.NormalizeIssueStatus(strings.TrimSpace(p))
+	}
+	return strings.Join(parts, ",")
 }
 
 // listQuery is the list filter as a query string; empty flags are left out.

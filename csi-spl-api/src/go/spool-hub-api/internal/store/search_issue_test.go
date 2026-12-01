@@ -17,7 +17,11 @@ func TestSearchIssueSetsAreStores(t *testing.T) {
 			IssueStatuses, IssuePriorityMin, IssuePriorityMax)
 	}
 	// the store's own mapping of older names, not a copy
-	for _, old := range []string{"backlog", "in_progress", "in_review", "canceled"} {
+	// SPL-6895: paused is onhold's alias, never a stored status of its own
+	if NormalizeIssueStatus(IssuePaused) != IssueOnHold || ValidIssueStatus(IssuePaused) {
+		t.Fatalf("paused -> %q (valid as stored: %v), want onhold", NormalizeIssueStatus(IssuePaused), ValidIssueStatus(IssuePaused))
+	}
+	for _, old := range []string{"backlog", "in_progress", "in_review", "canceled", IssuePaused} {
 		if search.IssueStatusNormalize == nil || search.IssueStatusNormalize(old) != NormalizeIssueStatus(old) || !ValidIssueStatus(NormalizeIssueStatus(old)) {
 			t.Fatalf("normalize %q", old)
 		}

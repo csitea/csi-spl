@@ -38,6 +38,9 @@
 //
 // CONTROL: on master before SPL-6932 the amount stands before the %, so
 // every "next column after the %" check FAILS there.
+// CONTROL (SPL-6932 R7 W1): with MonitoringCostsPie.vue .costs-pie-value
+// text-align:start the amounts render left-aligned and every "amounts line
+// up as one right-aligned column" check FAILS.
 // CONTROL: on master before SPL-6300 there is no costs-range-from picker,
 // so every "range:" check FAILS there.
 // CONTROL: on master before SPL-5312 the bar is Spend, AI tokens, Human
@@ -156,13 +159,18 @@ async function pieAfterLabel(p, label) {
     const seen = (x) => Boolean(x) && x.getBoundingClientRect().width > 0 && getComputedStyle(x).visibility !== 'hidden'
     /* SPL-6932: the amount is the column NEXT to the % (after it in the row, to its right on screen) */
     const after = Boolean(v && c) && c.nextElementSibling === v && v.getBoundingClientRect().left >= c.getBoundingClientRect().right - 1
-    return { v: v ? v.textContent.trim() : '', pct: c ? c.textContent.trim() : '', shown: seen(v) && seen(c), after, right: v ? Math.round(v.getBoundingClientRect().right) : -1 }
+    /* the right edge of the TEXT, not the box: the box ends at the row's end whatever its alignment (R7 W1) */
+    const textRight = (x) => { if (!x) return -1; const r = document.createRange(); r.selectNodeContents(x); return Math.round(r.getBoundingClientRect().right) }
+    return { v: v ? v.textContent.trim() : '', pct: c ? c.textContent.trim() : '', shown: seen(v) && seen(c), after, right: textRight(v), pctRight: textRight(c) }
   }))
   ok(`${label}: each legend row shows the value and the % on screen`, legend.length > 0 && legend.every((r) => /^[^\d]*[\d,.]+/.test(r.v) && /^\d+(\.\d)? %$/.test(r.pct) && r.shown), legend)
   const sum = Math.round(legend.reduce((s, r) => s + parseFloat(r.pct), 0) * 10) / 10
   ok(`${label}: the shares sum to 100 %`, Math.abs(sum - 100) <= 0.3, sum)
   ok(`${label}: the absolute amount is the next column after the %`, legend.length > 0 && legend.every((r) => r.after), legend.map((r) => r.after))
-  ok(`${label}: the amounts line up as one column`, new Set(legend.map((r) => r.right)).size === 1, legend.map((r) => r.right))
+  /* the amounts differ in length, so one right edge for every figure means they are right-aligned */
+  const lined = (xs) => xs.length > 0 && xs.every((x) => x >= 0 && Math.abs(x - xs[0]) <= 1)
+  ok(`${label}: the amounts line up as one right-aligned column`, lined(legend.map((r) => r.right)), legend.map((r) => r.right))
+  ok(`${label}: the % figures line up as one right-aligned column`, lined(legend.map((r) => r.pctRight)), legend.map((r) => r.pctRight))
   const money = (x) => Number(String(x).replace(/[^\d.-]/g, ''))
   /* the table's total: its Total column over several months, else the one month's foot cell */
   const footSel = (id) => `[data-test=costs-page][data-section=${sec}] [data-test=${id}]`

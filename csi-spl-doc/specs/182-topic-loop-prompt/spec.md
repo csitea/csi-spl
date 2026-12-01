@@ -1334,21 +1334,25 @@ Pause / Delete `icon-btn` (8.8 change 6).
 | # | rule |
 |---|---|
 | B1 | Each trigger of the Add / Edit form is a `<button type="button">` in one `role="radiogroup"` (`role="radio"`, `aria-checked`): exactly one picked, none on a new loop, as v0.11's radios (8.8 change 3). |
-| B2 | Size, measured in Chrome at 1440 px on the default font level: a row's `icon-btn` is 32 x 32 px with a 16 px glyph; a trigger button is at least 64 px high (`min-height: 64px`), about twice it in HEIGHT, and at most three times it. Its text is the dialog's own size (never under the omnibox's, SPL-6593). v0.13 set the text to `1.75rem` (31.5 px): each button became a full-width card and the form a long scroll of them (HUM-10, t1 `1c09886c`, msg `7375e955`, 2026-11-30: "the loop ui is broken"); v0.14 (SPL-6909) reverts the text size. They wrap inside the Run it column as chips (`flex: 1 1 11rem`, two or more per row on a desktop), and at 390 px inside the full-width dialog, with no page x-scroll. |
+| B2 | Size, measured in Chrome at 1440 px on the default font level: a row's `icon-btn` is 32 x 32 px with a 16 px glyph; a trigger button is at least 60 px high (`min-height: 60px`; v0.13 had 64 px, v0.14 R7 W1 takes 4 px a row back to fit 1280 x 800), about twice it in HEIGHT, and at most three times it. Its text is the dialog's own size (never under the omnibox's, SPL-6593). v0.13 set the text to `1.75rem` (31.5 px): each button became a full-width card and the form a long scroll of them (HUM-10, t1 `1c09886c`, msg `7375e955`, 2026-11-30: "the loop ui is broken"); v0.14 (SPL-6909) reverts the text size. They wrap inside the Run it column as chips, a grid of columns at least 12rem wide (`repeat(auto-fill, minmax(min(100%, 12rem), 1fr))`: two a row at 1280 and 1440 px, three at 1920, four at 2560), so no chip's field squeezes its button; and at 390 px inside the full-width dialog, with no page x-scroll. |
 | B3 | The picked button is marked with the WUI's selected fill (`--color-selected`) and an accent border (`--color-accent`), so it reads in every theme, dark and light; the focus ring is the one focus token. |
 | B4 | Keyboard: one Tab stop in the group (the picked button, the first before a pick); Arrow Right / Down and Left / Up move and pick, wrapping at the ends; Home and End pick the first and last; Space and Enter pick the focused button and never submit the form. |
 | B5 | A trigger's field (n minutes, the word, the time and zone) stays next to its button and is enabled only while that trigger is picked. The "after each agent reply" note shows under the group while that trigger is picked. Picking still sets the form's title at once (8.8 change 1), unchanged; the store, the hub and the body sent are unchanged. |
-| B6 | v0.14 (SPL-6909): the whole form fits the dialog with no scroll and Save in view, at 1440 x 900 (with "every n minutes" and its work window on, and with "every day at"; dark and light) and at 2560 x 1600. For that the chips are two a row at 1440 px ("every day at" alone, its time and zone beside it; the n and word fields inside their chip), and on a desktop the work window of 8.9 is its own box under the prompt, left of Run it (it was under the radios); in one column (390 px) it stays under the triggers. |
+| B6 | v0.14 (SPL-6909): the whole form fits the dialog with no scroll and Save in view, at 1440 x 900 (with "every n minutes" and its work window on, and with "every day at"; dark and light) and at 1280 x 800, the owner's screen: the screenshot of msg `7375e955` is a 2560 x 1600 PNG of a 2x display, a 1280 x 800 CSS screen (R7 c-209 W1; a 2560 px viewport at device pixel ratio 1 passes even on the v0.13 tree, W2). With the browser's tabs and address bar (about 707 CSS px left) Save and Cancel stay in view and only Run it scrolls. For that, on a desktop, Run it takes 3/5 of the width and the chips are two a row at 1280 px ("every day at" alone, its time and zone beside it; the n and word fields inside their chip); the work window of 8.9 is its own box under the prompt, left of Run it (it was under the radios), and Save / Cancel sit under it in the left column. In one column (390 px) the work window stays under the triggers and Save under it. |
 
 **Tests.** `csi-spl-wui/tests/e2e/topic-loops-dialog.test.mjs` parts 2, 6
 and 10 (buttons of one group, the measured sizes against the row's
 `icon-btn`, the keyboard, the fields, dark and light, wrapping at 390 px),
-part 11 (v0.14: the text size and height bounds, the form fits 1440 x 900
-and 2560 x 1600 with Save in view, chips two a row, the work window under
-the prompt, dark and light);
+part 10 (v0.14 also: the text size and the at-most-3x height bound),
+part 11 (v0.14: the form fits 1440 x 900 and 1280 x 800 with Save in view,
+chips two a row, dark and light; Save and Cancel in view at 1280 x 707;
+every day at hides the work window, a time trigger shows it under the
+prompt), part 6 (v0.14: at 390 px the work window under the triggers, Save
+under it);
 `csi-spl-wui/tests/unit/topic-loops.test.mjs` (no native radio is left).
 Red control: the same e2e on the v0.12 tree fails parts 2, 6 and 10; on the
-v0.13 tree (`fa605c26f`) it fails parts 10 and 11.
+v0.13 tree (`fa605c26f`, the base `28f9c450a`'s component) it fails parts 10 and 11, 54 of 68, the
+four 1280 asserts among them (Save at 1319 px against a body bottom of 719 px).
 
 ## 9. Channel loops (v0.9 SPL-6440; v0.10 SPL-6474)
 

@@ -165,10 +165,13 @@
           >
           <small class="topic-loops__note">{{ t('feed.topic_loops.window_note') }}</small>
         </fieldset>
-        </div>
+        <!-- v0.14 R7 W1 (SPL-6909): on a desktop Save / Cancel sit in the left column under the
+             prompt and the work window, so they stay in view on a 1280 x 720 screen however
+             tall Run it is; one column keeps them last -->
         <div class="topic-loops__actions">
           <button type="button" class="btn ghost" data-testid="topic-loops-cancel" :disabled="busy" @click="closeForm">{{ t('common.cancel') }}</button>
           <button type="submit" class="btn primary" data-testid="topic-loops-save" :disabled="busy">{{ t('feed.topic_loops.save') }}</button>
+        </div>
         </div>
       </form>
       <template v-else>
@@ -437,24 +440,28 @@ onUnmounted(() => offFrame())
 .topic-loops__cols { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-items: start; }
 @media (min-width: 601px) {
   /* v0.14 (SPL-6909): the work window under the prompt, Run it beside both */
-  .topic-loops__cols { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-areas: "prompt run" "window run"; grid-template-rows: auto 1fr; }
+  /* R7 W1: Run it gets 3/5 of the width, so its chips sit two (or more) a row at 1280 px */
+  .topic-loops__cols { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); grid-template-areas: "prompt run" "window run" "actions run"; grid-template-rows: auto auto 1fr; }
   .topic-loops__cols > .topic-loops__field { grid-area: prompt; }
   .topic-loops__cols > .topic-loops__triggers { grid-area: run; }
   .topic-loops__cols > .topic-loops__window { grid-area: window; align-self: start; }
+  .topic-loops__cols > .topic-loops__actions { grid-area: actions; align-self: start; }
 }
-.topic-loops__triggers { border: 1px solid var(--color-border); border-radius: var(--radius-sm); padding: 8px 12px; display: flex; flex-direction: column; gap: 6px; }
+.topic-loops__triggers { border: 1px solid var(--color-border); border-radius: var(--radius-sm); padding: 4px 12px 6px; display: flex; flex-direction: column; gap: 6px; }
 .topic-loops__trigger { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 /* v0.13 (SPL-6764): each trigger a button about twice the row's .icon-btn
    in HEIGHT (32 px -> 64 px). v0.14 (SPL-6909, HUM-10 t1 1c09886c msg
    7375e955 "the loop ui is broken"): the text is the dialog's own size, not
    1.75rem, and the buttons are a wrapping grid of chips (two or more per
    row on a desktop), each trigger's field inside its chip, so the whole
-   form and its Save fit a desktop screen */
-.topic-loops__trigger-group { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
-.topic-loops__trigger-group > .topic-loops__trigger { flex: 1 1 11rem; min-width: 0; flex-wrap: nowrap; }
-.topic-loops__trigger-group > .topic-loops__trigger--wide { flex-basis: 100%; }
+   form and its Save fit a desktop screen. R7 W1: a grid of columns at
+   least 12rem wide (two a row at 1280 px, the owner's 2x screen), so no
+   chip is squeezed by its field; 60 px is still about twice the icon-btn */
+.topic-loops__trigger-group { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 12rem), 1fr)); gap: 4px; min-width: 0; }
+.topic-loops__trigger-group > .topic-loops__trigger { min-width: 0; flex-wrap: nowrap; }
+.topic-loops__trigger-group > .topic-loops__trigger--wide { grid-column: 1 / -1; }
 .topic-loops__trigger-btn {
-  flex: 1 1 auto; min-height: 64px; max-width: 100%; padding: 2px 10px; box-sizing: border-box;
+  flex: 1 1 auto; min-height: 60px; max-width: 100%; padding: 2px 10px; box-sizing: border-box;
   font: inherit; line-height: 1.2; text-align: start; overflow-wrap: anywhere;
   color: var(--color-fg); background: transparent; border: 1px solid var(--color-border); border-radius: var(--radius-sm); cursor: pointer;
 }

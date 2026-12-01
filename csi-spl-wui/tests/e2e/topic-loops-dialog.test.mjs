@@ -33,9 +33,14 @@
 //  11  spec 182 v0.14 (SPL-6909, msg 7375e955): the trigger text is the
 //      dialog's own size, a button at most 3x the icon-btn high; at 1440x900
 //      the form (work window on, or every day at) fits with Save in view,
-//      two chips a row, dark and light; the work window under the prompt
+//      two chips a row, dark and light; every day at hides the work window,
+//      a time trigger shows it under the prompt; the owner's 2x screen
+//      (R7 W1, a 2560x1600 display = a 1280 x 800 CSS window): the form fits
+//      with no scroll, and at 1280 x 707 (the browser's own bars off) Save
+//      and Cancel stay in view in the left column
 //   6  a 390 px window: no break (desktop only, msg 5c03fa45): full width,
-//      no page x-scroll, the trigger buttons are there and wrap
+//      no page x-scroll, the trigger buttons are there and wrap; the work
+//      window under the triggers, Save under it
 //
 // Run:
 //   node tests/e2e/topic-loops-dialog.test.mjs
@@ -450,13 +455,30 @@ try {
     const w = r('[data-testid=topic-loops-window]'), pr = r('[data-testid=topic-loops-prompt]'), g = r('[data-testid=topic-loops-trigger-group]')
     return { underPrompt: w.top >= pr.bottom && w.left < g.left && w.right <= g.left }
   })
-  ok('11 1440: the work window sits under the prompt, left of Run it', wf === 'hidden' && place.underPrompt, { wf, place })
-  /* the owner's screen (msg 7375e955): 2560x1600 */
-  await p.setViewport({ width: 2560, height: 1600 })
-  await sleep(500)
-  const big = await fit()
-  ok('11 2560x1600: the dialog body does not scroll, Save is in view', !big.scrolls && big.saveBottom <= big.bodyBottom, big)
-  await shot(p, '2560-fit')
+  ok('11 1440: every day at hides the work window; every n minutes shows it under the prompt, left of Run it', wf === 'hidden' && place.underPrompt, { wf, place })
+  /* R7 W1: the owner's screen (msg 7375e955) is a 2560x1600 PNG of a 2x display, a
+     1280 x 800 CSS screen; at device pixel ratio 1 a 2560 px viewport passes on the broken base */
+  for (const pick of ['every_n_minutes', 'daily_at']) {
+    await clickTrigger(p, pick)
+    await p.setViewport({ width: 1280, height: 800 })
+    await sleep(500)
+    const f = await fit()
+    ok(`11 ${pick} 1280x800 (the owner's 2x screen): the dialog body does not scroll, Save is in view, two chips a row`, !f.scrolls && f.saveBottom <= f.bodyBottom && f.rows <= 7, f)
+    await shot(p, `1280x800-fit-${pick}`)
+    /* the window under the browser's tabs and address bar (the screenshot: about 707 CSS px) */
+    await p.setViewport({ width: 1280, height: 707 })
+    await sleep(500)
+    const s = await p.evaluate(() => {
+      const body = document.querySelector('[data-testid=topic-loops]').closest('[data-testid=ui-dialog-body]').getBoundingClientRect()
+      const save = document.querySelector('[data-testid=topic-loops-save]').getBoundingClientRect()
+      const cancel = document.querySelector('[data-testid=topic-loops-cancel]').getBoundingClientRect()
+      return { saveTop: save.top, saveBottom: save.bottom, cancelBottom: cancel.bottom, bodyTop: body.top, bodyBottom: body.bottom }
+    })
+    ok(`11 ${pick} 1280x707: Save and Cancel are in view without a scroll`, s.saveTop >= s.bodyTop && s.saveBottom <= s.bodyBottom && s.cancelBottom <= s.bodyBottom, s)
+    await shot(p, `1280x707-fit-${pick}`)
+  }
+  await clickTrigger(p, 'every_n_minutes')
+  await sleep(150)
   await p.evaluate(() => document.documentElement.removeAttribute('data-theme'))
   await sleep(100)
 
@@ -477,6 +499,13 @@ try {
   const xs2 = await p.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)
   ok('6 390 px: the buttons wrap inside the group, no page x-scroll',
     new Set(pb.map((b) => Math.round(b.top))).size > 1 && pb.every((b) => b.left >= g.left - 1 && b.right <= g.right + 1 && b.right <= 390) && !xs2, { g, xs2, rows: new Set(pb.map((b) => Math.round(b.top))).size })
+  /* R7 N2: one column keeps the work window under the triggers, and Save under it */
+  const col = await p.evaluate(() => {
+    const r = (s) => document.querySelector(s)?.getBoundingClientRect()
+    const w = r('[data-testid=topic-loops-window]'), g = r('[data-testid=topic-loops-trigger-group]'), sv = r('[data-testid=topic-loops-save]')
+    return w && g && sv ? { winTop: w.top, groupBottom: g.bottom, saveTop: sv.top, winBottom: w.bottom } : null
+  })
+  ok('6 390 px: the work window sits under the triggers, Save under it', col && col.winTop >= col.groupBottom && col.saveTop >= col.winBottom, col)
   await clickTrigger(p, 'daily_at')
   await sleep(100)
   ok('6 390 px: a button still picks', (await pressed()).join() === 'daily_at' && /^every day at/i.test((await text(p, '[data-testid=topic-loops-form-title]')) ?? ''))

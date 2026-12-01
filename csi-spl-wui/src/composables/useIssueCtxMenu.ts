@@ -34,6 +34,7 @@ export type IssueCtxMenuOpts = {
   openMenu: (kind: string, issue: Issue, ev?: Event) => void
   askAction: (action: 'archive' | 'delete', tg: IssueMenuTarget) => void
   askDelete: (issue: Issue) => void
+  save: (key: string, body: Record<string, unknown>) => Promise<void>
   loadComments: (issue: Issue | null) => Promise<void>
   sendToDiscussion: (issue: Issue, text: string) => Promise<void>
 }
@@ -53,6 +54,8 @@ function menuItemsFor(tg: IssueMenuTarget, fromButton: boolean): IssueMenuItem[]
   items.push({ id: 'copy', icon: 'copy', labelKey: 'issues_menu.copy_link' })
   if (!tg.top) {
     items.push({ id: 'status', icon: 'pencil', labelKey: 'issues_menu.status' })
+    /* SPL-6895 (owner msg 255b1d71): one item sets onhold; paused is its alias */
+    items.push({ id: 'hold', icon: 'pause', labelKey: 'issues_menu.hold' })
     items.push({ id: 'assign', icon: 'user', labelKey: 'issues_menu.assign' })
     items.push({ id: 'move', icon: 'move', labelKey: 'issues_menu.move' })
   }
@@ -178,6 +181,7 @@ function useRunIssueItem(o: IssueCtxMenuOpts, closeCtxMenu: () => void, editTarg
     if (id === 'edit') { void editTarget(tg); return }
     if (id === 'parent') { closeCtxMenu(); void o.openIssueKey(tg.parent || ''); return }
     if (id === 'copy') { void o.copyText(issueLinkFor(tg), tg.key); return }
+    if (id === 'hold') { closeCtxMenu(); void o.save(tg.key, { status: 'onhold' }); return }
     if (id === 'open') {
       if (tg.top) { void o.router.push({ query: { ...o.route.query, epic: tg.key } }); return }
       const issue = o.issues.value.find((i) => i.key === tg.key)

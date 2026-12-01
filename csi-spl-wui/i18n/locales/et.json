@@ -1895,7 +1895,8 @@
     "move": "Teisalda…",
     "epic_actions": "Toimingud: {key}",
     "select_epic": "Ava epic või funktsioon, et sellega tegutseda",
-    "add_to_note": "Lisa märkmesse"
+    "add_to_note": "Lisa märkmesse",
+    "hold": "Peata / pane ootele"
   },
   "issues_epic_close": {
     "title": "Kas sulgeda {key} ja selle {count} avatud teema? | Kas sulgeda {key} ja selle {count} avatud teemat?",
@@ -4095,7 +4096,11 @@
       "prio_lock_not_allowed": "Ainult lugemiseks: see tööruum ei luba teil selle teema prioriteeti määrata",
       "prio_lock_operator_queue": "Ainult lugemiseks: järjekorra järjestus määratakse operaatori tööruumi vahekaardil Rajad",
       "prio_saved": "Prioriteet {n} salvestatud; järjekord loetakse uuesti",
-      "prio_failed": "Prioriteeti ei salvestatud ({token})"
+      "prio_failed": "Prioriteeti ei salvestatud ({token})",
+      "menu_label": "Raja toimingud",
+      "hold_saved": "Ootel: {keys}",
+      "hold_failed": "Ootele panemine ebaõnnestus ({token})",
+      "hold_none": "Sellel rajal pole avatud ülesannet, mida ootele panna"
     },
     "topics": {
       "loading": "Laadin teemasid…",

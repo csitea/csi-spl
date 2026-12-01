@@ -1895,7 +1895,8 @@
     "move": "Pārvietot uz…",
     "epic_actions": "Darbības ar {key}",
     "select_epic": "Atveriet eposu vai funkciju, lai ar to darbotos",
-    "add_to_note": "Pievienot piezīmei"
+    "add_to_note": "Pievienot piezīmei",
+    "hold": "Apturēt / aizturēt"
   },
   "issues_epic_close": {
     "title": "Aizvērt {key} un tā {count} atvērto uzdevumu? | Aizvērt {key} un tā atvērtos uzdevumus: {count}?",
@@ -4095,7 +4096,11 @@
       "prio_lock_not_allowed": "Tikai lasāms: šī darbvieta neļauj jums iestatīt šīs tēmas prioritāti",
       "prio_lock_operator_queue": "Tikai lasāms: rindas secība tiek iestatīta operatora darbvietas cilnē Līnijas",
       "prio_saved": "Prioritāte {n} saglabāta; rinda tiek nolasīta vēlreiz",
-      "prio_failed": "Prioritāte netika saglabāta ({token})"
+      "prio_failed": "Prioritāte netika saglabāta ({token})",
+      "menu_label": "Līnijas darbības",
+      "hold_saved": "Aizturēts: {keys}",
+      "hold_failed": "Neizdevās aizturēt ({token})",
+      "hold_none": "Šai līnijai nav atvērta uzdevuma, ko aizturēt"
     },
     "topics": {
       "loading": "Ielādē tēmas…",

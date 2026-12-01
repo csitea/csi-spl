@@ -1895,7 +1895,8 @@
     "move": "Mută în…",
     "epic_actions": "Acțiuni pentru {key}",
     "select_epic": "Deschide un epic sau o funcționalitate pentru a acționa asupra ei",
-    "add_to_note": "Adaugă la notiță"
+    "add_to_note": "Adaugă la notiță",
+    "hold": "Pauză / pune în așteptare"
   },
   "issues_epic_close": {
     "title": "Închizi {key} și {count} problemă deschisă din el? | Închizi {key} și problemele deschise din el: {count}?",
@@ -4095,7 +4096,11 @@
       "prio_lock_not_allowed": "Doar citire: acest spațiu de lucru nu vă permite să setați prioritatea acestui subiect",
       "prio_lock_operator_queue": "Doar citire: ordinea cozii se setează în fila Linii a spațiului de lucru al operatorului",
       "prio_saved": "Prioritatea {n} a fost salvată; coada este citită din nou",
-      "prio_failed": "Prioritatea nu a fost salvată ({token})"
+      "prio_failed": "Prioritatea nu a fost salvată ({token})",
+      "menu_label": "Acțiuni linie",
+      "hold_saved": "În așteptare: {keys}",
+      "hold_failed": "Nu s-a putut pune în așteptare ({token})",
+      "hold_none": "Această linie nu are nicio sarcină deschisă de pus în așteptare"
     },
     "topics": {
       "loading": "Se încarcă subiectele…",

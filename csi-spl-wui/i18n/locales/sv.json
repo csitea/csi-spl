@@ -1895,7 +1895,8 @@
     "move": "Flytta till…",
     "epic_actions": "Åtgärder för {key}",
     "select_epic": "Öppna ett epos eller en funktion för att agera på det",
-    "add_to_note": "Lägg till i anteckning"
+    "add_to_note": "Lägg till i anteckning",
+    "hold": "Pausa / sätt vilande"
   },
   "issues_epic_close": {
     "title": "Stänga {key} och dess {count} öppna ärende? | Stänga {key} och dess {count} öppna ärenden?",
@@ -4095,7 +4096,11 @@
       "prio_lock_not_allowed": "Skrivskyddad: denna arbetsyta låter dig inte ställa in prioriteten för detta ämne",
       "prio_lock_operator_queue": "Skrivskyddad: köns ordning ställs in på fliken Banor i operatörens arbetsyta",
       "prio_saved": "Prioritet {n} sparad; kön läses igen",
-      "prio_failed": "Prioriteten sparades inte ({token})"
+      "prio_failed": "Prioriteten sparades inte ({token})",
+      "menu_label": "Åtgärder för banan",
+      "hold_saved": "Vilande: {keys}",
+      "hold_failed": "Kunde inte sättas vilande ({token})",
+      "hold_none": "Den här banan har inget öppet ärende att sätta vilande"
     },
     "topics": {
       "loading": "Läser in ämnena…",

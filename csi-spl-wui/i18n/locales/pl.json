@@ -1895,7 +1895,8 @@
     "move": "Przenieś do…",
     "epic_actions": "Akcje dla {key}",
     "select_epic": "Otwórz epik lub funkcję, aby wykonać na niej działanie",
-    "add_to_note": "Dodaj do notatki"
+    "add_to_note": "Dodaj do notatki",
+    "hold": "Wstrzymaj / odłóż"
   },
   "issues_epic_close": {
     "title": "Zamknąć {key} i jego {count} otwarte zgłoszenie? | Zamknąć {key} i jego otwarte zgłoszenia: {count}?",
@@ -4095,7 +4096,11 @@
       "prio_lock_not_allowed": "Tylko do odczytu: ten obszar roboczy nie pozwala ci ustawić priorytetu tego tematu",
       "prio_lock_operator_queue": "Tylko do odczytu: kolejność kolejki ustawia się na karcie Linie obszaru roboczego operatora",
       "prio_saved": "Priorytet {n} zapisany; kolejka jest odczytywana ponownie",
-      "prio_failed": "Priorytet nie został zapisany ({token})"
+      "prio_failed": "Priorytet nie został zapisany ({token})",
+      "menu_label": "Działania linii",
+      "hold_saved": "Wstrzymane: {keys}",
+      "hold_failed": "Nie udało się wstrzymać ({token})",
+      "hold_none": "Ta linia nie ma otwartego zadania do wstrzymania"
     },
     "topics": {
       "loading": "Wczytywanie tematów…",

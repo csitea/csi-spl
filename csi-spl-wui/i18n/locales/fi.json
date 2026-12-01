@@ -1895,7 +1895,8 @@
     "move": "Siirrä…",
     "epic_actions": "Toiminnot: {key}",
     "select_epic": "Avaa eepos tai ominaisuus, jotta voit toimia sen suhteen",
-    "add_to_note": "Lisää muistiinpanoon"
+    "add_to_note": "Lisää muistiinpanoon",
+    "hold": "Tauota / aseta pitoon"
   },
   "issues_epic_close": {
     "title": "Suljetaanko {key} ja sen {count} avoin tehtävä? | Suljetaanko {key} ja sen {count} avointa tehtävää?",
@@ -4095,7 +4096,11 @@
       "prio_lock_not_allowed": "Vain luku: tämä työtila ei salli sinun asettaa tämän aiheen prioriteettia",
       "prio_lock_operator_queue": "Vain luku: jonon järjestys asetetaan operaattorin työtilan Kaistat-välilehdellä",
       "prio_saved": "Prioriteetti {n} tallennettu; jono luetaan uudelleen",
-      "prio_failed": "Prioriteettia ei tallennettu ({token})"
+      "prio_failed": "Prioriteettia ei tallennettu ({token})",
+      "menu_label": "Kaistan toiminnot",
+      "hold_saved": "Pidossa: {keys}",
+      "hold_failed": "Pitoon asettaminen epäonnistui ({token})",
+      "hold_none": "Tällä kaistalla ei ole avointa tehtävää pitoon asetettavaksi"
     },
     "topics": {
       "loading": "Ladataan aiheita…",

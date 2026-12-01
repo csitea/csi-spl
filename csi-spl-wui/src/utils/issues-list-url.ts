@@ -2,7 +2,7 @@
 // setable from the URL of it"): what the Issues list's address says, and back.
 // A value it cannot use reads as not named, so a bad link never blanks the page.
 // `epic` and `issue` keep their own writers; every other parameter passes through.
-import { ISSUE_STATUSES } from '~/utils/issues.mjs'
+import { ISSUE_STATUSES, normalizeStatus } from '~/utils/issues.mjs'
 import { ISSUE_LEVELS, ISSUE_PRIORITIES, sortFromQuery } from '~/utils/issues-view.mjs'
 import { ISSUES_VIEWS, type IssuesView } from '~/utils/view-prefs.mjs'
 
@@ -47,7 +47,8 @@ export function listStateFromQuery(q: Record<string, unknown> = {}, me = ''): Is
     view: inList(ISSUES_VIEWS, one(q.view)) as IssuesView | '',
     sort: sortFromQuery(q),
     unread: one(q.unread) === '1',
-    status: inList(ISSUE_STATUSES, one(q.status)),
+    /* SPL-6895: ?status=paused is ?status=onhold */
+    status: inList(ISSUE_STATUSES, normalizeStatus(one(q.status))),
     priority: inList(ISSUE_PRIORITIES, one(q.priority)),
     level: inList(ISSUE_LEVELS, one(q.level)),
     assignee: me && assignee === me ? 'me' : assignee,

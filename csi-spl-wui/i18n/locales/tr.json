@@ -1895,7 +1895,8 @@
     "move": "Taşı…",
     "epic_actions": "{key} için eylemler",
     "select_epic": "Üzerinde işlem yapmak için bir epik veya özellik açın",
-    "add_to_note": "Nota ekle"
+    "add_to_note": "Nota ekle",
+    "hold": "Duraklat / beklemeye al"
   },
   "issues_epic_close": {
     "title": "{key} ve içindeki {count} açık iş kapatılsın mı? | {key} ve içindeki {count} açık iş kapatılsın mı?",
@@ -4095,7 +4096,11 @@
       "prio_lock_not_allowed": "Salt okunur: bu çalışma alanı bu konunun önceliğini ayarlamanıza izin vermiyor",
       "prio_lock_operator_queue": "Salt okunur: kuyruğun sırası operatör çalışma alanının Hatlar sekmesinde ayarlanır",
       "prio_saved": "Öncelik {n} kaydedildi; kuyruk yeniden okunuyor",
-      "prio_failed": "Öncelik kaydedilmedi ({token})"
+      "prio_failed": "Öncelik kaydedilmedi ({token})",
+      "menu_label": "Hat işlemleri",
+      "hold_saved": "Beklemede: {keys}",
+      "hold_failed": "Beklemeye alınamadı ({token})",
+      "hold_none": "Bu hattın beklemeye alınacak açık görevi yok"
     },
     "topics": {
       "loading": "Tartışmalar yükleniyor…",

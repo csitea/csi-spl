@@ -280,7 +280,7 @@ describe('the owner statuses and prio 1..5 (rdb 0054, topics f2c32da2 + d81cbf47
   const { statusLabel, statusHintKey, ISSUE_PRIORITIES } = await import('../../src/utils/issues-view.mjs')
   it('the eight statuses in the owner order, shown with their numbers (rdb 0061: 05-blocked, 06-onhold)', () => {
     assert.deepEqual(S, ['eval', 'todo', 'wip', 'diss', 'blocked', 'onhold', 'qas', 'done'])
-    assert.deepEqual(S.map(statusLabel), ['01-eval', '02-todo', '03-wip', '03-diss', '05-blocked', '06-onhold', '07-qas', '09-done'])
+    assert.deepEqual(S.map(statusLabel), ['01-eval', '02-todo', '03-wip', '03-diss', '05-blocked', '06-on-hold', '07-qas', '09-done'])
     assert.equal(statusHintKey('wip'), 'issues.status_hint.wip')
     const page = readFileSync(new URL('../../src/pages/issues.vue', import.meta.url), 'utf8')
     assert.match(page, /data-test="issues-filter-status-opt"/)

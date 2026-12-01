@@ -238,6 +238,26 @@ export function laneIssueRef(issue, lane, pageTenant) {
   return ws && ws !== page ? { kind: 'issue', workspace_id: ws, ref: key } : null
 }
 
+/** the statuses a hold moves to onhold; done, diss, qas and onhold stay (spl_lane_issue_close) */
+const LANE_HOLD_FROM = ['eval', 'todo', 'wip', 'blocked']
+
+/**
+ * SPL-6895 (owner msg 255b1d71): the keys a lane's "Pause / set on-hold"
+ * moves to onhold: its issues the hub answered with a status (so they are
+ * this page's workspace, laneIssueRef) and still open. paused, the alias, is
+ * read as onhold and stays.
+ * @param {{ issues?: { key: string, status?: string }[] }} lane
+ * @returns {string[]}
+ */
+export function laneHoldKeys(lane) {
+  const seen = new Set()
+  for (const i of (lane && Array.isArray(lane.issues) ? lane.issues : [])) {
+    const key = str(i && i.key).trim()
+    if (KEY_RE.test(key) && LANE_HOLD_FROM.includes(str(i.status))) seen.add(key)
+  }
+  return [...seen]
+}
+
 /** Whole minutes from an ISO time to the answer's as_of; null when either is missing. */
 export function minutesAgo(at, asOf) {
   const ref = Date.parse(str(asOf))

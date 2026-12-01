@@ -3,7 +3,10 @@
      pages/monitoring/costs (defineAsyncComponent), so it is that route's
      own chunk (ci_costs_route_gzip_kb), never the shell's. The slices come
      from utils/tenant-costs.mjs costPieSlices; colours are fill attributes
-     (CSP: no inline style). -->
+     (CSP: no inline style). SPL-6932 (owner HUM-10, t1 05b98c0d, msg
+     fec4764f: "besides the percentages for the costs - their absolute sums
+     as the next column"): each legend row reads name, %, then the amount,
+     both right-aligned columns of a fixed width so the figures line up. -->
 <template>
   <figure class="costs-pie" data-test="costs-pie">
     <svg
@@ -22,15 +25,15 @@
         data-test="costs-pie-slice"
         :data-key="s.key"
         :data-pct="s.pct"
-      ><title>{{ s.label }}: {{ s.valueText ? s.valueText + ', ' : '' }}{{ s.pctText }}</title></path>
+      ><title>{{ s.label }}: {{ s.pctText }}{{ s.valueText ? ', ' + s.valueText : '' }}</title></path>
     </svg>
     <figcaption class="costs-pie-legend">
       <ul>
         <li v-for="s in slices" :key="s.key" data-test="costs-pie-legend-row">
           <svg class="costs-pie-swatch" viewBox="0 0 10 10" aria-hidden="true"><rect width="10" height="10" :fill="s.color" /></svg>
           <span class="costs-pie-name">{{ s.label }}</span>
-          <span v-if="s.valueText" class="costs-pie-value" data-test="costs-pie-value">{{ s.valueText }}</span>
           <span class="costs-pie-pct" data-test="costs-pie-pct">{{ s.pctText }}</span>
+          <span v-if="s.valueText" class="costs-pie-value" data-test="costs-pie-value">{{ s.valueText }}</span>
         </li>
       </ul>
     </figcaption>
@@ -55,4 +58,5 @@ defineProps<{
 .costs-pie-name { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .costs-pie-value, .costs-pie-pct { flex: 0 0 auto; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .costs-pie-pct { min-width: 3.5rem; text-align: end; }
+.costs-pie-value { min-width: 6.5rem; text-align: end; }
 </style>

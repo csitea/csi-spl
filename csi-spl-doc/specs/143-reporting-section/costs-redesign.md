@@ -428,9 +428,12 @@ cost split to workspaces by hand, is the separate lane c003-feat-costs-workspace
   The WUI sums its own rows; no hub field changed.
 - **Straight after the label**: its pie (`MonitoringCostsPie.vue`, inline
   SVG, no chart library), one slice per item with money, each legend row
-  naming the item, its value in the header's currency and its share of the
-  label's period total, read without a hover (a phone has none). No money,
-  no pie: a line says so.
+  naming the item, then its share of the label's period total, then, as
+  the next column, its absolute amount in the header's currency (SPL-6932,
+  owner t1 05b98c0d msg fec4764f: "besides the percentages for the costs -
+  their absolute sums as the next column"); both are right-aligned columns
+  and the amounts add up to the table's total. Read without a hover (a
+  phone has none). No money, no pie: a line says so.
 - **Then the table**: the label's items, one money column per month of
   the period, the period's total when it has more than one month, and the
   share; a footer row of the column totals. A click on a column name (a

@@ -112,6 +112,13 @@ export function metaLoadView(err) {
   return 'failed'
 }
 
+/** The i18n key of a connected account's or Page's status line: active, expired, or any other status (r16-02: one copy for the Meta, X and LinkedIn sections). */
+export function metaStatusKey(s) {
+  if (s === 'active') return 'tenant_settings.marketing_meta_status_active'
+  if (s === 'expired') return 'tenant_settings.marketing_meta_status_expired'
+  return 'tenant_settings.marketing_meta_status_other'
+}
+
 /** The i18n key (under tenant_settings.) for a refused Meta publish. */
 export function metaPublishErrorKey(err) {
   const status = err && typeof err === 'object' ? err.status : 0

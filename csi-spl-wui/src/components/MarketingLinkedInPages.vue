@@ -27,7 +27,7 @@
             <span class="lp-who">
               <a v-if="r.url" class="lp-name" :href="r.url" target="_blank" rel="noopener noreferrer" data-test="marketing-li-page-link">{{ r.name }}</a>
               <span v-else class="lp-name">{{ r.name }}</span>
-              <small class="muted">{{ t('tenant_settings.marketing_li_page_platform') }} · <span data-test="marketing-li-page-status" :data-status="r.status">{{ t(statusKey(r.status)) }}</span></small>
+              <small class="muted">{{ t('tenant_settings.marketing_li_page_platform') }} · <span data-test="marketing-li-page-status" :data-status="r.status">{{ t(metaStatusKey(r.status)) }}</span></small>
               <small v-if="r.expiresAt && r.status === 'active'" class="muted" data-test="marketing-li-page-expires">{{ t('tenant_settings.marketing_li_page_expires', { date: r.expiresAt }) }}</small>
             </span>
             <span class="lp-actions">
@@ -64,7 +64,7 @@
 import MarketingPublish from '~/components/MarketingPublish.vue'
 import UiConfirm from '~/components/UiConfirm.vue'
 import { useSpoolApi } from '~/composables/useSpoolApi'
-import { metaInitials } from '~/utils/marketing-meta.mjs'
+import { metaInitials, metaStatusKey } from '~/utils/marketing-meta.mjs'
 import { liPageLoadView, liPageRows } from '~/utils/marketing-linkedin-page.mjs'
 
 type Row = { id: string, platform: string, name: string, url: string, status: string, expiresAt: string }
@@ -81,12 +81,6 @@ const error = ref('')
 const confirmOpen = ref(false)
 const target = ref<Row | null>(null)
 const dialogError = ref('')
-
-function statusKey(s: string): string {
-  if (s === 'active') return 'tenant_settings.marketing_meta_status_active'
-  if (s === 'expired') return 'tenant_settings.marketing_meta_status_expired'
-  return 'tenant_settings.marketing_meta_status_other'
-}
 
 async function load() {
   try {

@@ -24,7 +24,7 @@
             <span class="mx-avatar" aria-hidden="true">{{ metaInitials(r.name) }}</span>
             <span class="mx-who">
               <span class="mx-name">{{ r.name }}</span>
-              <small class="muted">{{ t('tenant_settings.marketing_x_platform') }} · <span data-test="marketing-x-status" :data-status="r.status">{{ t(statusKey(r.status)) }}</span></small>
+              <small class="muted">{{ t('tenant_settings.marketing_x_platform') }} · <span data-test="marketing-x-status" :data-status="r.status">{{ t(metaStatusKey(r.status)) }}</span></small>
             </span>
             <span class="mx-actions">
               <button v-if="r.status === 'active'" type="button" class="btn ghost" :aria-expanded="open === r.id" data-test="marketing-x-publish-open" @click="open = open === r.id ? '' : r.id">{{ t('tenant_settings.marketing_meta_publish_open') }}</button>
@@ -60,7 +60,7 @@
 import MarketingPublish from '~/components/MarketingPublish.vue'
 import UiConfirm from '~/components/UiConfirm.vue'
 import { useSpoolApi } from '~/composables/useSpoolApi'
-import { metaInitials } from '~/utils/marketing-meta.mjs'
+import { metaInitials, metaStatusKey } from '~/utils/marketing-meta.mjs'
 import { xAccountRows, xLoadView } from '~/utils/marketing-x.mjs'
 
 type Row = { id: string, platform: string, name: string, status: string }
@@ -77,12 +77,6 @@ const error = ref('')
 const confirmOpen = ref(false)
 const target = ref<Row | null>(null)
 const dialogError = ref('')
-
-function statusKey(s: string): string {
-  if (s === 'active') return 'tenant_settings.marketing_meta_status_active'
-  if (s === 'expired') return 'tenant_settings.marketing_meta_status_expired'
-  return 'tenant_settings.marketing_meta_status_other'
-}
 
 async function load() {
   try {

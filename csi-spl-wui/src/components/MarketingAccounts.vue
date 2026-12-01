@@ -28,7 +28,7 @@
             <span class="ma-avatar" :class="`ma-avatar--${r.platform}`" aria-hidden="true">{{ metaInitials(r.name) }}</span>
             <span class="ma-who">
               <span class="ma-name">{{ r.name }}</span>
-              <small class="muted">{{ t(`tenant_settings.marketing_meta_platform_${r.platform}`) }} · <span data-test="marketing-meta-status" :data-status="r.status">{{ t(statusKey(r.status)) }}</span></small>
+              <small class="muted">{{ t(`tenant_settings.marketing_meta_platform_${r.platform}`) }} · <span data-test="marketing-meta-status" :data-status="r.status">{{ t(metaStatusKey(r.status)) }}</span></small>
             </span>
             <span class="ma-actions">
               <button v-if="r.status === 'active' && r.canPost" type="button" class="btn ghost" :aria-expanded="open === r.id" data-test="marketing-meta-publish-open" @click="open = open === r.id ? '' : r.id">{{ t('tenant_settings.marketing_meta_publish_open') }}</button>
@@ -66,7 +66,7 @@
 import MarketingPublish from '~/components/MarketingPublish.vue'
 import UiConfirm from '~/components/UiConfirm.vue'
 import { useSpoolApi } from '~/composables/useSpoolApi'
-import { metaAccountRows, metaCanDisconnect, metaInitials, metaLoadView, metaRowsWithout } from '~/utils/marketing-meta.mjs'
+import { metaAccountRows, metaCanDisconnect, metaInitials, metaLoadView, metaRowsWithout, metaStatusKey } from '~/utils/marketing-meta.mjs'
 
 type Row = { id: string, platform: string, name: string, status: string, canPost: boolean, linked: string }
 
@@ -83,12 +83,6 @@ const confirmOpen = ref(false)
 const target = ref<Row | null>(null)
 const dialogError = ref('')
 const canDisconnect = metaCanDisconnect(api.mock)
-
-function statusKey(s: string): string {
-  if (s === 'active') return 'tenant_settings.marketing_meta_status_active'
-  if (s === 'expired') return 'tenant_settings.marketing_meta_status_expired'
-  return 'tenant_settings.marketing_meta_status_other'
-}
 
 async function load() {
   try {

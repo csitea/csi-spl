@@ -17,7 +17,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   META_LIMITS, blogPostUrl, linkedInOthers, metaAccountRows, metaCanDisconnect, metaCaption, metaCharCount, metaInitials,
-  metaLoadView, metaNeedsJpeg, metaNumber, metaPageCanPost, metaPublishErrorKey, metaRowsWithout,
+  metaLoadView, metaNeedsJpeg, metaNumber, metaPageCanPost, metaPublishErrorKey, metaRowsWithout, metaStatusKey,
 } from '../../src/utils/marketing-meta.mjs'
 import { runsInUnitSuite } from './lib/in-suite.mjs'
 
@@ -84,6 +84,14 @@ ok('the mock offers Disconnect', metaCanDisconnect(true) === true)
 ok('503 = not configured (one line, no loop)', metaLoadView({ status: 503 }) === 'not_configured')
 ok('404 = hidden (the switch says why)', metaLoadView({ status: 404 }) === 'hidden')
 ok('500 = failed', metaLoadView({ status: 500 }) === 'failed' && metaLoadView(null) === 'failed')
+ok('r16-02: the status line key', metaStatusKey('active') === 'tenant_settings.marketing_meta_status_active' &&
+  metaStatusKey('expired') === 'tenant_settings.marketing_meta_status_expired' &&
+  metaStatusKey('revoked') === 'tenant_settings.marketing_meta_status_other' && metaStatusKey('') === 'tenant_settings.marketing_meta_status_other')
+for (const vue of ['MarketingAccounts.vue', 'MarketingXAccounts.vue', 'MarketingLinkedInPages.vue']) {
+  const src = readFileSync(join(WUI, 'src/components', vue), 'utf8')
+  ok(`r16-02: ${vue} keeps no statusKey copy and reads metaStatusKey`, !/^function statusKey\(/m.test(src) &&
+    /^import \{[^}]*\bmetaStatusKey\b[^}]*\} from '~\/utils\/marketing-meta\.mjs'/m.test(src) && src.includes('t(metaStatusKey(r.status))'))
+}
 ok('422 = needs a JPEG', metaPublishErrorKey({ status: 422 }) === 'marketing_meta_needs_jpeg')
 ok('409, 403, 503 have their own lines', metaPublishErrorKey({ status: 409 }) === 'marketing_meta_conflict' &&
   metaPublishErrorKey({ status: 403 }) === 'marketing_meta_forbidden' && metaPublishErrorKey({ status: 503 }) === 'marketing_meta_not_configured')

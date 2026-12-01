@@ -53,7 +53,10 @@
 #      foo-pane.test.mjs, exit 3, also with REVIEW_LINE_SYNTAX=1 -> SYNTAX
 #      FAIL; ran: names it and the log ran it -> OK, the selection printed;
 #      a commit that touches no WUI file asks for no e2e file; a sha that is
-#      no commit in the repo is void -> FATAL exit 1, SYNTAX FAIL on box-b
+#      no commit in the repo is void -> FATAL exit 1, SYNTAX FAIL on box-b.
+#      SPL-6978: ran: names only tests/unit/foo-pane.test.mjs (the e2e
+#      file's basename) -> MISSING e2e, exit 3 (was OK); a
+#      csi-spl-wui/tests/e2e/ or ./tests/e2e/ path -> OK
 #  13. a FAIL verdict (spec 157 Rule 1, SPL-4251; g-161 had to write `grok
 #      PASS ... read: JUDGMENT FAIL W1`, msg 95d5ed90): red control: a FAIL
 #      header naming W1 -> OK on this box and SYNTAX OK from box-b (was
@@ -408,6 +411,18 @@ out="$(chk REVIEW_LINE_REPO="$R" REVIEW_LINE="$(l12 "$W12" "node run-e2e-tests.m
   && pass "12. ran: names the selected file and the log ran it -> OK 2 of 2, the selection printed" || fail "12. green (rc $rc: $out)"
 out="$(chk REVIEW_LINE_REPO="$R" REVIEW_LINE_SYNTAX=1 REVIEW_LINE="$(l12 "$W12" "node run-e2e-tests.mjs tests/e2e/foo-pane.test.mjs" box-b)")"; rc=$?
 [[ $rc -eq 0 && "$out" == *"SYNTAX OK"* ]] && pass "12. box-b, REVIEW_LINE_SYNTAX=1, the file named -> SYNTAX OK" || fail "12. syntax green (rc $rc: $out)"
+J12U="$T/j12u.jsonl"
+printf '%s\n' '{"input":{"command":"node --test tests/unit/foo-pane.test.mjs"}}' >"$J12U"
+L12U="review: m-159@box-a mistral PASS $W12 ran: node --test tests/unit/foo-pane.test.mjs | read: 9 PASS | log: m-159@box-a:$J12U"
+out="$(chk REVIEW_LINE_REPO="$R" REVIEW_LINE="$L12U")"; rc=$?
+[[ $rc -eq 3 && "$out" == *"MISSING e2e foo-pane.test.mjs"* ]] \
+  && pass "12. RED CONTROL (SPL-6978): ran: names only tests/unit/foo-pane.test.mjs, the e2e file's basename -> MISSING e2e, exit 3" || fail "12. unit basename (rc $rc: $out)"
+out="$(chk REVIEW_LINE_REPO="$R" REVIEW_LINE_SYNTAX=1 REVIEW_LINE="${L12U//@box-a/@box-b}")"; rc=$?
+[[ $rc -eq 1 && "$out" == "SYNTAX FAIL"*"foo-pane.test.mjs"* ]] \
+  && pass "12. the same from box-b, REVIEW_LINE_SYNTAX=1 -> SYNTAX FAIL" || fail "12. unit basename syntax (rc $rc: $out)"
+out="$(chk REVIEW_LINE_REPO="$R" REVIEW_LINE="$(l12 "$W12" "node run-e2e-tests.mjs csi-spl-wui/tests/e2e/foo-pane.test.mjs ./tests/e2e/other.test.mjs")")"; rc=$?
+[[ $rc -eq 0 && "$out" == *"OK 2 of 2"* ]] \
+  && pass "12. ran: names it by csi-spl-wui/tests/e2e/ or ./tests/e2e/ -> OK 2 of 2" || fail "12. repo path (rc $rc: $out)"
 out="$(chk REVIEW_LINE_REPO="$R" REVIEW_LINE="$(l12 "$D12" "node run-e2e-tests.mjs tests/e2e/other.test.mjs")")"; rc=$?
 [[ $rc -eq 0 && "$out" != *"MISSING"* ]] && pass "12. a commit that touches no WUI file asks for no e2e file" || fail "12. no wui (rc $rc: $out)"
 

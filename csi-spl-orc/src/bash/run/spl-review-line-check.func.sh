@@ -96,7 +96,9 @@
 # @description check-pre-push-e2e.func.sh, its cap, on the commit's own tree;
 # @description the change is merge-base(<master>, sha)..sha, or sha^..sha once
 # @description it is on master) are printed as `E2E <sha> selects: ...`,
-# @description and each one ran: does not name is `MISSING e2e <file>`, exit 3
+# @description and each one ran: does not name by a `tests/e2e/<file>` path (a
+# @description `tests/unit/<file>` of the same basename is not it, SPL-6978) is
+# @description `MISSING e2e <file>`, exit 3
 # @description (`SYNTAX FAIL` with REVIEW_LINE_SYNTAX=1 for a log elsewhere). A
 # @description sha that is no commit in the repo is void (rulebook 2.7.4):
 # @description FATAL, exit 1 (`SYNTAX FAIL` on the syntax path).
@@ -141,7 +143,7 @@ do_spl_review_line_check() {
   names="$(_spl_review_line_names "$ran")"
   local e2e=0
   if [[ -n "$(_spl_review_line_tests "$names")" ]]; then
-    _spl_review_line_e2e "$line" "$names"
+    _spl_review_line_e2e "$line"
     case $? in 0) ;; 1) e2e=3 ;; *) return 1 ;; esac
   else
     _spl_review_line_docs_only "$line" ||
@@ -193,20 +195,23 @@ _spl_review_line_read() {
   printf '%s\n' "$out" >>"$5"
 }
 
-# _spl_review_line_e2e <line> <names> - for a sha that touches csi-spl-wui/,
-# print the map's e2e selection and `MISSING e2e <file>` per file the names
-# (from ran:) lack; rc 1 when one is missing, rc 2 with a FATAL when the sha
-# is no commit in the repo (or the map is gone), else 0 (no WUI change, no sha
-# in the line: nothing asked).
+# _spl_review_line_e2e <line> - for a sha that touches csi-spl-wui/, print the
+# map's e2e selection and `MISSING e2e <file>` per file the ran: part does not
+# name by a `tests/e2e/<file>` path (SPL-6978: a bare basename let
+# tests/unit/<file> stand in for the e2e file); rc 1 when one is missing, rc 2
+# with a FATAL when the sha is no commit in the repo (or the map is gone),
+# else 0 (no WUI change, no sha in the line: nothing asked).
 _spl_review_line_e2e() {
-  local sha want f miss=0
+  local sha want f miss=0 ran ranE2e
   [[ "$1" =~ \ (PASS|FAIL)\ ([0-9a-f]{7,40})\  ]] || return 0
   sha="${BASH_REMATCH[2]}"
   want="$(_spl_review_line_e2e_files "$sha")" || { echo "$want"; return 2; }
   [[ -n "$want" ]] || return 0
   echo "E2E ${sha:0:12} selects: $(paste -sd' ' <<<"$want")"
+  ran="${1#* ran: }" ran="${ran%% | read: *}" ran="${ran%% | log: *}"
+  ranE2e="$(grep -oE '(^|[^A-Za-z0-9_-])tests/e2e/[A-Za-z0-9._-]+\.test\.mjs' <<<"$ran" | sed 's#.*/##')"
   while IFS= read -r f; do
-    grep -qxF "file $f" <<<"$2" && continue
+    grep -qxF "$f" <<<"$ranE2e" && continue
     echo "MISSING e2e $f: the e2e map selects it for ${sha:0:12}; run it and name it in ran:"
     miss=1
   done <<<"$want"
@@ -395,7 +400,7 @@ _spl_review_line_syntax() {
     _spl_review_line_docs_only "$1" && return 0
     echo "SYNTAX FAIL ran: names no test (*.tst.sh, test-*.sh, *.test.mjs, *_test.go, go test, pnpm run)"; return 1
   fi
-  out="$(_spl_review_line_e2e "$1" "$names")"
+  out="$(_spl_review_line_e2e "$1")"
   case $? in
     0) ;;
     1) echo "SYNTAX FAIL ran: lacks an e2e file the map selects"; echo "$out"; return 1 ;;

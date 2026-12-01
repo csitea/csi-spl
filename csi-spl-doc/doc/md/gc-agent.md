@@ -73,6 +73,17 @@ starts the fallback, with one `FALLBACK <run id> <vendor> -> <fallback>:
 `gc.conf`: grok comes back when the setting turns it on, with no commit. The
 `:00` claude slot reads nothing.
 
+The same slot also starts the fallback when this box's weekly reading of
+its vendor is at or over that vendor's mark (SPL-6929, alert SPL-6850: one
+box started 6 grok GCs after grok read 95 %). The reading and the mark are
+the box pick's own: `spl_box_quota_from_rows` over this box's
+`spl_box_quota_known` (as `spl_box_pick_quota`), and `spl_box_quota_max`
+(cnf `env.box.quota.vendor_weekly_max_pct.<kind>`, grok 95, else
+`weekly_max_pct`). The `FALLBACK` line reads `grok weekly 96% >= 95% on this
+box (the box pick's hold)`. No reading, or one whose reset passed, keeps the
+slot's vendor as before; the start check below still ends it on a limit
+dialog. Test: `gc-agent.tst.sh` case 20.
+
 <a id="ws-doc-e879545c-7434-478d-82b2-0300d465ff28"></a>
 ### 1.2 No overlap
 

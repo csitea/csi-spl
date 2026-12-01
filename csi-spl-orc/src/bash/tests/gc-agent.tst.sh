@@ -62,6 +62,12 @@
 #      refused, the line named. The other sections run on the shipped cnf
 #      minus its hours= lines (H0 is 21:00, an agy hour), so they keep
 #      testing the :00 claude / :30 grok mechanics
+#  20. the weekly hold (SPL-6929, alert SPL-6850): the :30 grok slot with
+#      this box's grok reading at or over grok's mark (the box pick's reader
+#      and spl_box_quota_max, the shipped cnf's 95) = claude, one FALLBACK
+#      line naming the reading; at 94 = grok; no reading, or one whose reset
+#      passed = grok as today. The reading is faked through LANE_QUOTA_CMD
+#      (suite default: none), the login mode through LOGIN_STATE_DIR
 #  15. close-ask with a landed claim (SPL-3270), in a throwaway repo: a sha
 #      on origin/master = sent; a sha on a side branch only = refused, nothing
 #      sent; an 8-hex msg id that is no commit = sent; no sha = sent
@@ -160,7 +166,7 @@ chmod +x "$T/bin/"*
 
 export GC_PROC_ROOT="$T/proc" SPOOL_OWNER_HOP=0 PROJ_PATH="$PROJ_ROOT" SPOOL_ROOT="$S" SPOOL_BOX_ENV="$S/box.env" SPOOL_TEST=1 LEASE_MACHINE=box-a \
   ROTATE_TMUX="$T/bin/tmux" GC_SEND="$T/bin/send" GC_RESTART_CMD="$T/bin/restart" GC_CLOSE_DELAY=0 \
-  LANE_HUB_CMD="$T/bin/hub" GC_START_CHECK_S=0 START_CHECK_POLL=0.1
+  LANE_HUB_CMD="$T/bin/hub" GC_START_CHECK_S=0 START_CHECK_POLL=0.1 LANE_QUOTA_CMD=echo LOGIN_STATE_DIR="$T/login"
 unset LANE_FLEET LANE_ENV LANE_TENANT LANE_MODE SPOOL_AGENT_ID SPOOL_BOX_TAG MCP_BOT_AGENT_ID TMUX TMUX_PANE GC_VENDOR GC_CONF GC_RUN_ID
 # the shipped cnf minus its per-hour lines (section 19 tests those): H0 is 21:00
 REAL_CONF="$PROJ_ROOT/cnf/gc/gc.conf"
@@ -474,6 +480,25 @@ check "17. CONTROL: grok on (qwen off, agy paused) = grok as today, no FALLBACK"
 reset; kinds '{"agent_kinds_off":["grok"],"agent_kinds_paused":{}}'
 gc start "$H0"
 check "17. COUNT: the :00 claude slot (the fallback) reads nothing from the hub" 'started claude && [ "$(n "$T/hub.log")" = 0 ] && ! grep -q FALLBACK "$D/gc/gc.log"'
+
+# --- 20. the weekly hold (SPL-6929) -------------------------------------------------
+reset; gc start $(( H0 + 1800 )) LANE_QUOTA_CMD="echo grok:96,claude:10"
+check "20. grok 96% >= its 95% mark: the :30 slot starts claude, one FALLBACK line names the reading" 'started claude && [ "$(n "$D/gc/gc.log" "FALLBACK 20261015T2130Z-gc-box-a grok -> claude: grok weekly 96% >= 95% on this box")" = 1 ] && ! grep -q "START .* grok" "$D/gc/gc.log"'
+reset; gc start $(( H0 + 1800 )) LANE_QUOTA_CMD="echo grok:95"
+check "20. grok at its mark (95%) = claude" 'started claude && grep -q "FALLBACK .* grok -> claude: grok weekly 95% >= 95%" "$D/gc/gc.log"'
+reset; gc start $(( H0 + 1800 )) LANE_QUOTA_CMD="echo grok:94,claude:99"
+check "20. CONTROL: grok 94% (claude 99%) = grok, no FALLBACK" 'started grok && ! grep -q FALLBACK "$D/gc/gc.log"'
+reset; gc start $(( H0 + 1800 ))
+check "20. no grok reading = grok as today, no FALLBACK" 'started grok && ! grep -q FALLBACK "$D/gc/gc.log"'
+reset; gc start $(( H0 + 1800 )) LANE_QUOTA_CMD="echo grok:99@1000"
+check "20. a reading whose reset passed = unknown = grok, no FALLBACK" 'started grok && ! grep -q FALLBACK "$D/gc/gc.log"'
+reset; kinds '{"agent_kinds_off":["grok"],"agent_kinds_paused":{}}'
+gc start $(( H0 + 1800 )) LANE_QUOTA_CMD="echo grok:96"
+check "20. grok off and over: one FALLBACK line, the setting named (read first)" '[ "$(n "$D/gc/gc.log" FALLBACK)" = 1 ] && grep -q "FALLBACK .* grok -> claude: grok off" "$D/gc/gc.log"'
+reset; DRY=1 gc start $(( H0 + 1800 )) LANE_QUOTA_CMD="echo grok:96"
+check "20. a dry start says FALLBACK and plans claude, logs nothing" 'grep -q "^FALLBACK .* grok -> claude: grok weekly 96%" "$T/out" && grep -q "vendor=claude" "$T/out" && [ ! -s "$D/gc/gc.log" ]'
+reset; gc start "$H0" LANE_QUOTA_CMD="echo claude:99"
+check "20. the :00 claude slot (the fallback) is never held off" 'started claude && ! grep -q FALLBACK "$D/gc/gc.log"'
 
 # --- 18. one id on two boxes; seats idle by design (SPL-5317) ------------------------
 # 11-11 (c-001 notes 28c3ecec, ec624c33, b55741ab, n=1 each): one box's GC

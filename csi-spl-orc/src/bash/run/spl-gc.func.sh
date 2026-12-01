@@ -11,7 +11,9 @@
 # @description               cnf/gc/gc.conf (:00 claude, :30 grok); a vendor
 # @description               off or paused in the instance agent kinds
 # @description               setting (do_spl_hub_agent_kinds), or a failed
-# @description               read of it, starts the cnf fallback; no overlap
+# @description               read of it, or its weekly reading on this box at
+# @description               or over its mark (the box pick's hold, SPL-6929),
+# @description               starts the cnf fallback; no overlap
 # @description               (a live GC younger than GC_MAX_AGE = SKIP; an
 # @description               older one is ended first), a window gc@<box>;
 # @description               its pane is watched GC_START_CHECK_S s: on a limit
@@ -60,6 +62,7 @@
 # @param GC_HINT / GC_WHY / GC_SUMMARY - the text of poke / close-ask / done
 # @param GC_VENDOR (optional) - start: this vendor instead of the slot's
 # @param GC_KINDS_TIMEOUT (optional) - start: seconds for the hub read of the agent kinds off (default 15)
+# @param GC_QUOTA_CNF (optional) - start: the cnf of the weekly marks (default <app>/<org-app>-cnf/<org-app>/all.env.yaml)
 # @param GC_START_CHECK_S (optional) - start: how long to watch the new pane for a limit dialog (default 20)
 # @param GC_CONF (optional) - default <orc>/cnf/gc/gc.conf
 # @param GC_STATE_DIR (optional) - default <spool root>/dispatch/gc
@@ -222,7 +225,7 @@ spl_gc_start() {
   fi
   vendor="${GC_VENDOR:-$(spl_gc_slot_vendor)}"
   rid="$(date -u -d "@$GC_NOW" +%Y%m%dT%H%MZ)-gc-$GC_BOX"
-  if [[ "$vendor" != "$GC_FALLBACK" ]] && ! spl_gc_kind_on "$vendor"; then
+  if [[ "$vendor" != "$GC_FALLBACK" ]] && { ! spl_gc_kind_on "$vendor" || spl_gc_weekly_over "$vendor"; }; then
     [[ "$GC_DRY" == 1 ]] || spl_gc_log "FALLBACK $rid $vendor -> $GC_FALLBACK: $GC_KIND_WHY"
     echo "FALLBACK $rid $vendor -> $GC_FALLBACK: $GC_KIND_WHY"
     vendor="$GC_FALLBACK"
@@ -280,6 +283,31 @@ spl_gc_kind_on() {
       else empty end' <<<"$out" 2>&1)" ||
     { GC_KIND_WHY="the agent kinds setting was not read (jq: ${GC_KIND_WHY:0:160})"; return 1; }
   [[ -z "$GC_KIND_WHY" ]]
+}
+
+# spl_gc_weekly_over VENDOR: 0 and GC_KIND_WHY when this box's weekly reading
+# of VENDOR is at or over VENDOR's mark, else 1 (SPL-6929, alert SPL-6850: on one
+# box 6 :30 grok GCs started after grok read 95 %). The reading and the mark
+# are the box pick's own for this box: spl_box_quota_from_rows over
+# spl_claude_login_wk "$(spl_box_quota_known)" (as spl_box_pick_quota), and
+# spl_box_quota_max (cnf vendor_weekly_max_pct.<kind>, else weekly_max_pct).
+# No reading, or one whose reset passed, = 1: the slot keeps its vendor as
+# before, and the start check still ends it on a limit dialog. The cnf:
+# GC_QUOTA_CNF, else <app>/<org-app>-cnf/<org-app>/all.env.yaml of PROJ_PATH.
+spl_gc_weekly_over() {
+  local cnf="${GC_QUOTA_CNF:-}" funcs pct max
+  funcs="$SPL_GC_RUN_DIR/../../../lib/bash/funcs"
+  declare -F spl_box_quota_from_rows >/dev/null || source "$funcs/spl-box-quota.func.sh"
+  declare -F spl_claude_login_wk >/dev/null || source "$funcs/spl-claude-login.func.sh"
+  pct="$(spl_box_quota_from_rows '{}' - 0 "$1" here "$(spl_claude_login_wk "$(spl_box_quota_known 2>/dev/null)")" |
+    jq -r '.here // empty' 2>/dev/null)"
+  [[ "$pct" =~ ^[0-9]{1,3}$ ]] || return 1
+  if [[ -z "$cnf" && "$(basename "$PROJ_PATH")" =~ ^([a-z]+-[a-z]+)-orc$ ]]; then
+    cnf="$(dirname "$PROJ_PATH")/${BASH_REMATCH[1]}-cnf/${BASH_REMATCH[1]}/all.env.yaml"
+  fi
+  max="$(spl_box_quota_max "$cnf" "$1")"
+  (( 10#$pct >= max )) || return 1
+  GC_KIND_WHY="$1 weekly $(( 10#$pct ))% >= ${max}% on this box (the box pick's hold)"
 }
 
 spl_gc_session_cmd() {

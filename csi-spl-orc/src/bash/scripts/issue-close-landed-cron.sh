@@ -161,7 +161,9 @@ run_logged "" bash -c 'cd "$1" && shift && exec "$@"' _ "$ORC" env ENV="$env_nam
 # no issue gets two comments. Same desk as the closer.
 orph="${ISSUE_LANE_ORPHANS:-$(box_env ISSUE_LANE_ORPHANS)}"
 if [ "$orph" = 1 ]; then
-  read -r holder _ <"$root/dispatch/lease" 2>/dev/null || holder=""
+  read -r holder hexp _ <"$root/dispatch/lease" 2>/dev/null || holder=""
+  # R7 N3: an expired lease names no holder.
+  [[ "${hexp:-}" =~ ^[0-9]+$ ]] && (( hexp > $(date -u +%s) )) || holder=""
   if [[ "$holder" == *@* ]] && [ "${holder#*@}" = "$(box_env SPOOL_BOX_TAG)" ]; then
     # shellcheck disable=SC2016 # $1 and $@ expand in the inner bash
     run_logged "lane-orphans" bash -c 'cd "$1" && shift && exec "$@"' _ "$ORC" env SPOOL_ROOT="$root" ENV="$env_name" TENANT_ID="$tenant" \

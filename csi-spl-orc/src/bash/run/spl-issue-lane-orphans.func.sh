@@ -14,9 +14,13 @@
 # @description summary or its brief) or works on its topic with a brief that is
 # @description not on this box, and no human changed it after that lane ended:
 # @description a commit on ISSUE_GIT_REF that closes the key (the landing rule
-# @description of issue-close-landed.py --keys) sets it done; none, and wip,
-# @description ends it as ISSUE_ORPHAN_END_STATUS; both with a comment that
-# @description says why. Anything else is kept, with the guard that held it.
+# @description of issue-close-landed.py --keys) and that the closer's ledger
+# @description has not acted on sets it done; none, or only one the ledger
+# @description shows already closed it once (it was reopened since), and wip,
+# @description ends it as ISSUE_ORPHAN_END_STATUS; an unreadable ledger keeps
+# @description it. The status moves first, then a comment says why. Anything
+# @description else is kept, with the guard that held it. A lane map whose hub
+# @description did not answer (only this box's rows) stops the run.
 # @description DRY_RUN=1 (the default) prints the plan, one TSV line per issue:
 # @description key, status, done|end|keep, reason. The standing run is off by
 # @description default: the closer's cron runs it only when the box config
@@ -31,6 +35,7 @@
 # @param ISSUE_ORPHAN_QUEUE (optional) - a spawn queue JSON file; default do_spl_spawn_queue
 # @param ISSUE_ORPHAN_BRIEFS (optional) - the queued briefs dir, default <SPOOL_ROOT>/dispatch/briefs
 # @param ISSUE_GIT_DIR (optional) - default this repo; ISSUE_GIT_REF default origin/master
+# @param ISSUE_ORPHAN_LEDGER (optional) - the closer's closed.tsv; default <ISSUE_CLOSE_STATE_DIR, else the closer cron's state dir>/closed.tsv
 # @param ISSUE_NOW (optional) - unix seconds, default now (tests)
 # @param ISSUE_PLAN (optional) - plan path; default $SPL_STATE_DIR/issue-lane-orphans/<tenant>-<utc>.plan.tsv
 # @param DRY_RUN (optional) - 1 (default) or 0
@@ -95,6 +100,13 @@ spl_issue_orphan_inputs() {
   fi
   jq -e '.lanes | type == "array"' "$work/lanes.json" >/dev/null 2>&1 ||
     { do_log "FATAL the fleet lane map did not answer: nothing is closed without it"; return 1; }
+  # R7 W1: a hub that did not answer still gives rc 0 and THIS box's rows only;
+  # a live lane on another machine would be missed. Only the whole map counts:
+  # hub "ok", or "off" (one machine, no hub).
+  local hub
+  hub="$(jq -r '.hub // "missing"' "$work/lanes.json")"
+  [[ "$hub" == ok || "$hub" == off ]] ||
+    { do_log "FATAL the fleet lane map is partial (hub: $hub): other machines' lanes are unread, nothing is closed"; return 1; }
   jq -e '.queue | type == "array"' "$work/queue.json" >/dev/null 2>&1 ||
     { do_log "FATAL the spawn queue did not answer: nothing is closed without it"; return 1; }
 }
@@ -106,7 +118,16 @@ spl_issue_orphan_select() {
     { do_log "FATAL $ref is not a commit in $dir: fetch first or set ISSUE_GIT_REF"; return 1; }
   python3 "$PROJ_PATH/src/bash/scripts/issue-lane-orphans.py" "$1/issues.json" "$1/lanes.json" "$1/queue.json" \
     "${ISSUE_ORPHAN_BRIEFS:-${SPOOL_ROOT:-/var/spool-hub}/dispatch/briefs}" "$dir" "$ref" \
-    "${ISSUE_NOW:-$(date -u +%s)}" "${ISSUE_ORPHAN_GRACE_MIN:-30}" "$PROJ_PATH/src/bash/scripts/issue-close-landed.py"
+    "${ISSUE_NOW:-$(date -u +%s)}" "${ISSUE_ORPHAN_GRACE_MIN:-30}" "$PROJ_PATH/src/bash/scripts/issue-close-landed.py" \
+    "$(spl_issue_orphan_ledger)"
+}
+
+# spl_issue_orphan_ledger -> the closer's ledger (closed.tsv) of this env and
+# tenant: ISSUE_ORPHAN_LEDGER, else the closer cron's state dir (R7 W2).
+spl_issue_orphan_ledger() {
+  local oa
+  oa="$(basename "$PROJ_PATH")"; oa="${oa%-orc}"
+  printf '%s\n' "${ISSUE_ORPHAN_LEDGER:-${ISSUE_CLOSE_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/$oa/issue-close-landed/${ENV}-${TENANT_ID}}/closed.tsv}"
 }
 
 # spl_issue_orphan_finish PLAN DRY: the counts; the plan, or the moves.
@@ -121,7 +142,10 @@ spl_issue_orphan_finish() {
   spl_issue_orphan_apply "$plan" "$counts"
 }
 
-# spl_issue_orphan_apply PLAN COUNTS: the reason comment, then the status, per done / end row.
+# spl_issue_orphan_apply PLAN COUNTS: the status, then the reason comment, per
+# done / end row. Status first (R7 N1): a failed move posts no comment, so a
+# move that keeps failing never repeats the comment every tick; a failed
+# comment after the move is one WARN (the issue leaves the plan once moved).
 spl_issue_orphan_apply() {
   local plan="$1" key act why to out n=0 fail=0
   while IFS=$'\t' read -r key _ act why; do
@@ -130,9 +154,10 @@ spl_issue_orphan_apply() {
       end) to="${ISSUE_ORPHAN_END_STATUS:-onhold}" ;;
       *) continue ;;
     esac
-    if out="$(spl_desk_issue_run comment --ref "$key" \
-        --body "Set $to by do_spl_issue_lane_orphans (SPL-6913): $why." 2>&1)" &&
-      out="$(spl_desk_issue_run update --ref "$key" --status "$to" 2>&1)"; then
+    if out="$(spl_desk_issue_run update --ref "$key" --status "$to" 2>&1)"; then
+      out="$(spl_desk_issue_run comment --ref "$key" \
+        --body "Set $to by do_spl_issue_lane_orphans (SPL-6913): $why." 2>&1)" ||
+        do_log "WARN $key is $to, but its reason comment failed: $out"
       do_log "OK $key -> $to: $why"
       n=$((n + 1))
     else

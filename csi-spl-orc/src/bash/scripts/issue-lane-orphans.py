@@ -9,7 +9,7 @@ issue, and the exit gate passes a review or shared seat, or a lane whose key
 a closing commit closed before a later placement reopened it, without moving
 the issue. So the issue of the LAST lane stays wip with nobody to carry it.
 
-  issue-lane-orphans.py ISSUES LANES QUEUE BRIEFS GIT_DIR REF NOW GRACE_MIN CLOSER
+  issue-lane-orphans.py ISSUES LANES QUEUE BRIEFS GIT_DIR REF NOW GRACE_MIN CLOSER LEDGER
 
 ISSUES   the do_spl_issue_list JSON of the wip and onhold issues
 LANES    the lane-map.sh list --all --json document (every row, done ones too)
@@ -18,12 +18,18 @@ BRIEFS   the dir of the queued asks' briefs (<placement slug>.md)
 GIT_DIR, REF  where a landed closing commit is looked up
 NOW      unix seconds; GRACE_MIN  minutes the last lane must have been done
 CLOSER   issue-close-landed.py: its --keys is the one landing rule (1.4)
+LEDGER   the closer's closed.tsv ("<key>\t<sha>\t..."): a closing commit it has
+         already acted on closed the issue once, so a wip issue it names was
+         reopened since and that commit never sets it done again (R7 W2);
+         "-" or unreadable: an issue a commit closes is kept
 
 Prints one TSV row per wip / onhold level-2 issue that at least one lane row
 names (issue_key or origin_issue), and only those:
   <key>\t<status>\t<done|end|keep>\t<reason>
-done: no lane live, none queued, a commit on REF closes the key.
-end:  the same, wip, and no commit closes it (the caller ends it with the reason).
+done: no lane live, none queued, a commit on REF the closer has not yet acted
+      on closes the key.
+end:  the same, wip, and no commit closes it, or only one that closed it
+      before a reopen (the caller ends it with the reason).
 keep: anything else, the reason says which guard held it.
 """
 
@@ -91,8 +97,29 @@ def queued_hold(key, topics, carriers):
     return ""
 
 
-def closing_commit(key, git_dir, ref, closer):
-    """The newest commit on REF that closes KEY by the landing rule, or ''."""
+def read_ledger(path):
+    """{(key, sha)} the closer acted on, or None when it cannot be read."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            return {tuple(line.split("\t")[:2]) for line in f if "\t" in line}
+    except OSError:
+        return None
+
+
+def landing(shas, key, ledger):
+    """(kind, sha): none, fresh (a closing commit the closer has not acted
+    on), used (only ones that closed it before a reopen), noledger."""
+    if not shas:
+        return "none", ""
+    if ledger is None:
+        return "noledger", shas[0]
+    fresh = [s for s in shas if (key, s) not in ledger]
+    return ("fresh", fresh[0]) if fresh else ("used", shas[0])
+
+
+def closing_commits(key, git_dir, ref, closer):
+    """The commits on REF that close KEY by the landing rule, newest first."""
+    out = []
     shas = subprocess.run(
         ["git", "-C", git_dir, "log", ref, "-E", f"--grep={key}\\b", "--format=%H"],
         capture_output=True,
@@ -107,8 +134,8 @@ def closing_commit(key, git_dir, ref, closer):
             check=True,
         ).stdout.split()
         if key in got:
-            return sha
-    return ""
+            out.append(sha)
+    return out
 
 
 def verdict(issue, rows, carriers, clock, land):
@@ -140,19 +167,32 @@ def verdict(issue, rows, carriers, clock, land):
             f"{issue['updated_by']} changed it {utc(upd)}, after its last lane {who} ended {utc(end)}",
         )
     gone = f"its last lane {who} ended {utc(end)}, no lane is live or queued"
-    sha = land(key)
-    if sha:
+    kind, sha = land(key)
+    if kind == "fresh":
         return "done", f"{gone}, and {sha[:12]} on master closes it"
+    if kind == "noledger":
+        return (
+            "keep",
+            f"{sha[:12]} on master closes it, but the closer's ledger is not readable: a reopen cannot be told apart",
+        )
+    if kind == "used" and status == "wip":
+        return (
+            "end",
+            f"{gone}; {sha[:12]} closed it once already (the closer's ledger) and it was reopened since: no newer commit closes it",
+        )
     if status != "wip":
         return "keep", f"already {status}, no commit on master closes it"
     return "end", f"{gone}, and no commit on master closes it"
 
 
 def main(argv):
-    if len(argv) != 10:
+    if len(argv) != 11:
         sys.stderr.write(__doc__)
         return 2
-    issues_f, lanes_f, queue_f, briefs, git_dir, ref, now, grace, closer = argv[1:]
+    issues_f, lanes_f, queue_f, briefs, git_dir, ref, now, grace, closer, ledger_f = (
+        argv[1:]
+    )
+    ledger = None if ledger_f == "-" else read_ledger(ledger_f)
     with open(issues_f, encoding="utf-8") as f:
         issues = issues_of(json.load(f))
     with open(lanes_f, encoding="utf-8") as f:
@@ -161,12 +201,12 @@ def main(argv):
         carriers = queue_carriers(json.load(f), briefs)
 
     def land(key):
-        return closing_commit(key, git_dir, ref, closer)
+        return landing(closing_commits(key, git_dir, ref, closer), key, ledger)
 
     for i in issues:
         if (
             i.get("status") not in ("wip", "onhold")
-            or i.get("level", 2) != 2
+            or i.get("level") != 2
             or i.get("key") not in by_key
         ):
             continue

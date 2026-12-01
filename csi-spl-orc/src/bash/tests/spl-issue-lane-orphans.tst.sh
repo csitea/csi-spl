@@ -8,6 +8,10 @@
 # a human changed it after its last lane ended, and when it is already onhold.
 # An epic and an issue no lane names are not read at all. A dry run changes
 # nothing; DRY_RUN=0 comments the reason, then moves only done and end rows.
+# R7 W1: a lane map whose hub did not answer (this box's rows only) stops the
+# run; W2: a closing commit the closer's ledger already acted on (it closed
+# the issue once, a reopen came after) never sets it done again; N1: a failed
+# move posts no comment; N3: an expired lease names no holder for the cron.
 # Red control: the selector with its live-lane guard removed ends the issue of
 # a live lane, and this file's own check of that case catches it.
 #------------------------------------------------------------------------------
@@ -25,6 +29,8 @@ gc() { git -C "$G" -c user.name=t -c user.email=t@example.com commit -q --allow-
 gc "feat(orc, SPL-101): the work"
 gc "docs(doc, SPL-102): the words"
 gc "$(printf 'chore(orc): the tidy\n\nCloses: SPL-103')"
+gc "feat(orc, SPL-201): closed once, then reopened"
+printf 'SPL-201\t%s\tmoved\n' "$(git -C "$G" rev-parse HEAD)" >"$T/closed.tsv"
 
 NOW=1764547200 # 2025-12-01T00:00:00Z
 iso() { date -u -d "@$(( NOW - $1 * 60 ))" +%Y-%m-%dT%H:%M:%SZ; }
@@ -37,7 +43,7 @@ issue() { # issue KEY STATUS [LEVEL] [UPDATED_BY] [UPDATED_MIN_AGO]
     "$1" "$2" "${3:-2}" "${4:-c-002}" "$(iso "${5:-600}")"
 }
 {
-  printf '{"lanes":['
+  printf '{"hub":"ok","lanes":['
   lane c-101 SPL-101 "done" 120; printf ','; lane c-111 SPL-101 "done" 300; printf ','
   lane c-102 SPL-102 "done" 120; printf ','
   lane c-103 SPL-103 "done" 120; printf ','
@@ -48,7 +54,8 @@ issue() { # issue KEY STATUS [LEVEL] [UPDATED_BY] [UPDATED_MIN_AGO]
   lane c-108 SPL-108 "done" 120 bbbbbbbb-0000-0000-0000-000000000000; printf ','
   lane c-109 SPL-109 "done" 120; printf ','
   lane c-110 SPL-110 "done" 120; printf ','
-  lane c-120 SPL-120 "done" 120
+  lane c-120 SPL-120 "done" 120; printf ','
+  lane c-201 SPL-201 "done" 120
   printf ']}\n'
 } >"$T/lanes.json"
 {
@@ -56,7 +63,8 @@ issue() { # issue KEY STATUS [LEVEL] [UPDATED_BY] [UPDATED_MIN_AGO]
   issue SPL-101 wip; printf ','; issue SPL-102 wip; printf ','; issue SPL-103 onhold; printf ','
   issue SPL-104 wip; printf ','; issue SPL-105 wip; printf ','; issue SPL-106 wip; printf ','
   issue SPL-107 wip; printf ','; issue SPL-108 wip; printf ','; issue SPL-109 wip 2 HUM-10 30; printf ','
-  issue SPL-110 onhold; printf ','; issue SPL-120 wip 1; printf ','; issue SPL-130 wip
+  issue SPL-110 onhold; printf ','; issue SPL-120 wip 1; printf ','; issue SPL-130 wip; printf ','
+  issue SPL-201 wip
   printf '],"next_cursor":""}}\n'
 } >"$T/issues.json"
 mkdir -p "$T/briefs"
@@ -72,11 +80,13 @@ EOF
 STUBS='spl_desk_issue_once() { :; }
 spl_desk_issue_run() {
   [[ "$1" == list ]] && { cat "$ISSUES"; return 0; }
+  [[ "$1" == "${DESK_FAIL:-none}" ]] && { echo "hub refused $1" >&2; return 1; }
   echo "$*" >>"$DESK_LOG"
 }
 '
 base=(ISSUES="$T/issues.json" DESK_LOG="$T/desk.log" TENANT_ID=t1 DESK_AGENT=c-684 ISSUE_ORPHAN_LANES="$T/lanes.json"
-  ISSUE_ORPHAN_QUEUE="$T/queue.json" ISSUE_ORPHAN_BRIEFS="$T/briefs" ISSUE_GIT_DIR="$G" ISSUE_GIT_REF=master ISSUE_NOW="$NOW")
+  ISSUE_ORPHAN_QUEUE="$T/queue.json" ISSUE_ORPHAN_BRIEFS="$T/briefs" ISSUE_GIT_DIR="$G" ISSUE_GIT_REF=master ISSUE_NOW="$NOW"
+  ISSUE_ORPHAN_LEDGER="$T/closed.tsv")
 
 # run [VAR=value]...: into $T/o, the plan at $T/plan.tsv.
 run() {
@@ -88,8 +98,8 @@ act() { awk -F'\t' -v k="$1" '$1 == k { print $3 }' "$T/plan.tsv"; }
 why() { awk -F'\t' -v k="$1" '$1 == k { print $4 }' "$T/plan.tsv"; }
 
 run
-[[ $RC -eq 0 && ! -s "$T/desk.log" && "$(stat -c %a "$T/plan.tsv")" == 600 ]] && grep -q 'OK DRY_RUN done=2 end=1 keep=7' "$T/o" &&
-  pass "dry run (the default): the plan is 0600, counts done=2 end=1 keep=7, no desk call" ||
+[[ $RC -eq 0 && ! -s "$T/desk.log" && "$(stat -c %a "$T/plan.tsv")" == 600 ]] && grep -q 'OK DRY_RUN done=2 end=2 keep=7' "$T/o" &&
+  pass "dry run (the default): the plan is 0600, counts done=2 end=2 keep=7, no desk call" ||
   fail "dry run (rc=$RC): $(cat "$T/o") / $(cat "$T/desk.log")"
 [[ "$(act SPL-101)" == "done" && "$(why SPL-101)" == *"its last lane c-101@box-a ended"*"on master closes it" ]] &&
   pass "every lane done, a feat(orc, SPL-101) commit on trunk: done, the newest lane named" || fail "SPL-101: $(cat "$T/plan.tsv")"
@@ -111,16 +121,33 @@ live_kept && pass "a live lane on the issue keeps it, whatever the done ones" ||
 [[ -z "$(act SPL-120)" && -z "$(act SPL-130)" ]] &&
   pass "an epic (level 1) and an issue no lane names are not in the plan" || fail "SPL-120/130: $(cat "$T/plan.tsv")"
 
+[[ "$(act SPL-201)" == end && "$(why SPL-201)" == *"closed it once already (the closer's ledger) and it was reopened since"* ]] &&
+  pass "W2: a reopened issue whose only closing commit is in the closer's ledger is ended, not set done" || fail "SPL-201: $(cat "$T/plan.tsv")"
+: >"$T/empty.tsv"; run ISSUE_ORPHAN_LEDGER="$T/empty.tsv"
+[[ "$(act SPL-201)" == "done" ]] && pass "W2 control: the same commit with an empty ledger (never acted on) sets it done" ||
+  fail "W2 control: $(cat "$T/plan.tsv")"
+run ISSUE_ORPHAN_LEDGER="$T/no-such-ledger.tsv"
+[[ "$(act SPL-101)" == keep && "$(why SPL-101)" == *"the closer's ledger is not readable"* && "$(act SPL-102)" == end ]] &&
+  pass "W2: no readable ledger keeps an issue a commit closes (a reopen cannot be told apart); one no commit closes is still ended" ||
+  fail "no ledger: $(cat "$T/plan.tsv")"
+
 run ISSUE_ORPHAN_GRACE_MIN=5
 [[ "$(act SPL-105)" == end ]] && pass "control: the same lane outside a 5 min grace is ended" || fail "grace control: $(cat "$T/plan.tsv")"
 
 run DRY_RUN=0
-[[ $RC -eq 0 ]] && grep -q 'OK moved 3 (done=2 end=1 keep=7)' "$T/o" &&
-  [[ "$(grep -oP '^update --ref \K.*' "$T/desk.log" | sort | xargs)" == "SPL-101 --status done SPL-102 --status onhold SPL-103 --status done" ]] &&
+[[ $RC -eq 0 ]] && grep -q 'OK moved 4 (done=2 end=2 keep=7)' "$T/o" &&
+  [[ "$(grep -oP '^update --ref \K.*' "$T/desk.log" | sort | xargs)" == "SPL-101 --status done SPL-102 --status onhold SPL-103 --status done SPL-201 --status onhold" ]] &&
+  [[ "$(grep -n 'ref SPL-102 ' "$T/desk.log" | cut -d' ' -f1 | xargs)" == *"update"*"comment"* ]] &&
   grep -q '^comment --ref SPL-102 --body Set onhold by do_spl_issue_lane_orphans (SPL-6913): its last lane c-102@box-a ended' "$T/desk.log" &&
-  [[ "$(grep -c '^comment' "$T/desk.log")" -eq 3 ]] &&
-  pass "DRY_RUN=0: a reason comment, then the status, on the done and end rows only" ||
+  [[ "$(grep -c '^comment' "$T/desk.log")" -eq 4 ]] &&
+  pass "DRY_RUN=0: the status, then a reason comment, on the done and end rows only" ||
   fail "real run (rc=$RC): $(cat "$T/o") / $(cat "$T/desk.log")"
+run DRY_RUN=0 DESK_FAIL=update
+[[ $RC -ne 0 ]] && ! grep -q '^comment' "$T/desk.log" && grep -q 'FATAL moved 0, 4 failed' "$T/o" &&
+  pass "N1: a move the hub refuses posts no comment (a failing move never repeats it each tick)" || fail "N1 (rc=$RC): $(cat "$T/o") / $(cat "$T/desk.log")"
+run DRY_RUN=0 DESK_FAIL=comment
+[[ $RC -eq 0 && "$(grep -c '^update' "$T/desk.log")" -eq 4 ]] && grep -q 'WARN SPL-102 is onhold, but its reason comment failed' "$T/o" &&
+  pass "N1: a failed comment after the move is one WARN, the move stands" || fail "N1 comment (rc=$RC): $(cat "$T/o")"
 run DRY_RUN=0 ISSUE_ORPHAN_END_STATUS=diss
 grep -q '^update --ref SPL-102 --status diss$' "$T/desk.log" && pass "ISSUE_ORPHAN_END_STATUS=diss ends as diss" || fail "diss: $(cat "$T/desk.log")"
 
@@ -134,6 +161,35 @@ run DRY_RUN=0 ISSUE_ORPHAN_QUEUE="$T/bad.json"
 run DRY_RUN=0 ISSUE_ORPHAN_LANES="$T/bad.json"
 [[ $RC -ne 0 && ! -s "$T/desk.log" ]] && grep -q 'the fleet lane map did not answer' "$T/o" &&
   pass "an unread lane map stops the run before any change" || fail "bad lanes (rc=$RC): $(cat "$T/o")"
+jq -c '.hub = "unreachable" | .lanes |= map(select(.agent_id != "c-114"))' "$T/lanes.json" >"$T/partial.json"
+run DRY_RUN=0 ISSUE_ORPHAN_LANES="$T/partial.json"
+partial_refused() { [[ $RC -ne 0 && ! -s "$T/desk.log" ]] && grep -q 'the fleet lane map is partial (hub: unreachable)' "$T/o"; }
+partial_refused && pass "W1: a lane map whose hub did not answer (another box's live lane missing) stops the run, nothing moved" ||
+  fail "W1 (rc=$RC): $(cat "$T/o") / $(cat "$T/desk.log")"
+jq -c 'del(.hub)' "$T/lanes.json" >"$T/nohub.json"
+run ISSUE_ORPHAN_LANES="$T/nohub.json"
+[[ $RC -ne 0 ]] && grep -q 'partial (hub: missing)' "$T/o" && pass "W1: a lane map that says nothing of its hub is refused too" || fail "W1 nohub (rc=$RC): $(cat "$T/o")"
+jq -c '.hub = "off"' "$T/lanes.json" >"$T/off.json"
+run ISSUE_ORPHAN_LANES="$T/off.json"
+[[ $RC -eq 0 && "$(act SPL-104)" == keep ]] && pass "W1: hub off (one machine, no hub) is the whole map: it runs" || fail "W1 off (rc=$RC): $(cat "$T/o")"
+# W1 red control: the hub check cut from a copy of the action; the same
+# partial map then ends SPL-104, whose live lane is on the unread box.
+mkdir -p "$T/mutw1/src/bash/run"
+ln -s "$PROJ_ROOT/lib" "$T/mutw1/lib"; ln -s "$PROJ_ROOT/src/bash/scripts" "$T/mutw1/src/bash/scripts"
+cp "$PROJ_ROOT/src/bash/run/spl-issue-list.func.sh" "$T/mutw1/src/bash/run/"
+python3 - "$PROJ_ROOT/src/bash/run/spl-issue-lane-orphans.func.sh" "$T/mutw1/src/bash/run/spl-issue-lane-orphans.func.sh" <<'PY'
+import sys
+s = open(sys.argv[1]).read()
+cut = '[[ "$hub" == ok || "$hub" == off ]] ||'
+assert cut in s
+open(sys.argv[2], "w").write(s.replace(cut, "true ||"))
+PY
+run DRY_RUN=0 ISSUE_ORPHAN_LANES="$T/partial.json" PROJ_PATH="$T/mutw1"
+if ! partial_refused && grep -q '^update --ref SPL-104 --status onhold$' "$T/desk.log"; then
+  pass "W1 red control: without the hub check the partial map ends SPL-104 under the unread live lane, and the check catches it"
+else
+  fail "W1 red control did not go red (rc=$RC): $(cat "$T/o") / $(cat "$T/desk.log")"
+fi
 
 # Red control: the live-lane guard removed from a copy of the selector. The
 # same live_kept check must turn red on it (SPL-104 ended under a live lane).
@@ -178,6 +234,11 @@ echo "c-002@box-b 9999999999" >"$T/root/dispatch/lease"
 cron env; rc=$?
 [[ $rc -eq 0 && "$(grep -c . "$T/cron.log")" -eq 1 ]] && grep -q 'OK lane-orphans: the dispatch holder c-002@box-b is not on this box' "$T/co" &&
   pass "cron: switched on, but the holder is on another box: not run here" || fail "cron other box (rc=$rc): $(cat "$T/cron.log") / $(cat "$T/co")"
+
+echo "c-002@box-a 1000" >"$T/root/dispatch/lease"
+cron env; rc=$?
+[[ $rc -eq 0 && "$(grep -c . "$T/cron.log")" -eq 1 ]] && grep -q 'OK lane-orphans: the dispatch holder <none> is not on this box' "$T/co" &&
+  pass "cron N3: an expired lease naming this box names no holder: not run" || fail "cron expired (rc=$rc): $(cat "$T/cron.log") / $(cat "$T/co")"
 
 echo "--- $fails failure(s)"
 (( fails == 0 ))

@@ -58,12 +58,19 @@ every row, done ones too):
 | its last lane ended less than `ISSUE_ORPHAN_GRACE_MIN` (30) min ago | keep |
 | a queued spawn ask names the key in its summary or its brief | keep |
 | a queued ask works on one of its lanes' topics and its brief is not on this box | keep |
-| a human (`HUM-`) changed it after its last lane ended (a reopen is never undone) | keep |
-| a commit on `origin/master` closes the key (the one landing rule, `issue-close-landed.py --keys`) | **done** |
-| no such commit, status wip | **end**: `ISSUE_ORPHAN_END_STATUS`, default `onhold` |
-| no such commit, already onhold | keep |
+| a human (`HUM-`) changed it after its last lane ended | keep |
+| a commit on `origin/master` closes the key (the one landing rule, `issue-close-landed.py --keys`) and the closer's ledger has not acted on it | **done** |
+| a closing commit, but the closer's ledger (`closed.tsv`) is not readable | keep |
+| the only closing commits are in the ledger: they closed it once and it was reopened since (a reopen is never undone) | **end** (wip) |
+| no closing commit, status wip | **end**: `ISSUE_ORPHAN_END_STATUS`, default `onhold` |
+| already onhold, nothing newer closes it | keep |
 
-Each move gets a comment with the reason first. `DRY_RUN=1` (the default)
+Each move sets the status first, then a comment says why (a move the hub
+refuses posts no comment, so it is never repeated every tick). The ledger is
+`ISSUE_ORPHAN_LEDGER`, else the closer cron's state dir for the env and
+tenant. A lane map whose hub did not answer holds this box's rows only, so
+another machine's live lane would be missed: the run stops unless the map's
+`hub` is `ok` (or `off`, one machine with no hub). `DRY_RUN=1` (the default)
 prints the plan (0600, `$SPL_STATE_DIR/issue-lane-orphans/`). An epic is
 never read: it closes with its last open child. An unread lane map or spawn
 queue stops the run before any change.
@@ -73,12 +80,14 @@ queue stops the run before any change.
 The standing run is OFF by default. It rides the closer's 5-minute cron
 (`src/bash/scripts/issue-close-landed-cron.sh`, row `issue-close-landed`),
 after the closer, as the closer's desk, only on the box of the dispatch lease
-holder. To turn it on, on that box:
+holder (a lease past its expiry names no holder). To turn it on, on that box:
 
 ```bash
 echo ISSUE_LANE_ORPHANS=1 | sudo tee -a /var/spool-hub/box.env
 ```
 
 Remove the line to turn it off. Test:
-`csi-spl-orc/src/bash/tests/spl-issue-lane-orphans.tst.sh`, with its red
-control (the live-lane guard removed ends the issue of a live lane).
+`csi-spl-orc/src/bash/tests/spl-issue-lane-orphans.tst.sh`, with red
+controls: the live-lane guard removed ends the issue of a live lane; the hub
+check removed ends an issue whose live lane is on an unread machine; an
+empty ledger sets the reopened issue done.

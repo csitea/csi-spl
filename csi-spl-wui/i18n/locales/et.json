@@ -4981,7 +4981,20 @@
     "bad_pattern": "Muster {line} ei kehti: {reason}",
     "none": "Ükski teema ei sobi",
     "clear": "Tühjenda valik",
-    "other_workspace": "Teise tööruumi teema: seda ei saa siin valida"
+    "other_workspace": "Teise tööruumi teema: seda ei saa siin valida",
+    "bulk": {
+      "archive": "Arhiveeri",
+      "copy_link": "Kopeeri lingid",
+      "delete": "Kustuta",
+      "delete_title": "Kas kustutada valitud teemad ({count})?",
+      "delete_body": "Iga teema avasõnum ja kõik selle all olev eemaldatakse kõigi jaoks. Seda ei saa tagasi võtta.",
+      "delete_confirm": "Kustuta {count}",
+      "archive_hint": "Arhiveerimine peidab need hoopis; arhiivileht taastab need.",
+      "archived": "Arhiveeritud: {done}/{total}",
+      "deleted": "Kustutatud: {done}/{total}",
+      "copied": "Kopeeriti {count} linki",
+      "copy_failed": "Linke ei õnnestunud kopeerida"
+    }
   },
   "multicast": {
     "action": "Multisaade",

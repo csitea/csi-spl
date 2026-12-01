@@ -4981,7 +4981,20 @@
     "bad_pattern": "Mönster {line} är ogiltigt: {reason}",
     "none": "Inget ämne matchar",
     "clear": "Rensa markering",
-    "other_workspace": "Ämne i en annan arbetsyta: det kan inte väljas här"
+    "other_workspace": "Ämne i en annan arbetsyta: det kan inte väljas här",
+    "bulk": {
+      "archive": "Arkivera",
+      "copy_link": "Kopiera länkar",
+      "delete": "Radera",
+      "delete_title": "Radera de valda ämnena ({count})?",
+      "delete_body": "Varje ämnes inledande meddelande och allt under det tas bort för alla. Detta kan inte ångras.",
+      "delete_confirm": "Radera {count}",
+      "archive_hint": "Arkivering döljer dem i stället; sidan Arkiv återställer dem.",
+      "archived": "Arkiverade: {done} av {total}",
+      "deleted": "Raderade: {done} av {total}",
+      "copied": "Kopierade {count} länkar",
+      "copy_failed": "Det gick inte att kopiera länkarna"
+    }
   },
   "multicast": {
     "action": "Flersändning",

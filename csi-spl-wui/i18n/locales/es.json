@@ -4981,7 +4981,20 @@
     "bad_pattern": "El patrón {line} no es válido: {reason}",
     "none": "Ningún tema coincide",
     "clear": "Borrar selección",
-    "other_workspace": "Tema de otro espacio de trabajo: no se puede seleccionar aquí"
+    "other_workspace": "Tema de otro espacio de trabajo: no se puede seleccionar aquí",
+    "bulk": {
+      "archive": "Archivar",
+      "copy_link": "Copiar enlaces",
+      "delete": "Eliminar",
+      "delete_title": "¿Eliminar los temas seleccionados ({count})?",
+      "delete_body": "El mensaje inicial de cada tema y todo lo que contiene se eliminan para todos. Esto no se puede deshacer.",
+      "delete_confirm": "Eliminar {count}",
+      "archive_hint": "Archivar los oculta en su lugar; la página Archivo los restaura.",
+      "archived": "Archivados: {done} de {total}",
+      "deleted": "Eliminados: {done} de {total}",
+      "copied": "Se copiaron {count} enlaces",
+      "copy_failed": "No se pudieron copiar los enlaces"
+    }
   },
   "multicast": {
     "action": "Multidifusión",

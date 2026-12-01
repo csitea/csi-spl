@@ -4981,7 +4981,20 @@
     "bad_pattern": "Patroon {line} is ongeldig: {reason}",
     "none": "Geen onderwerp komt overeen",
     "clear": "Selectie wissen",
-    "other_workspace": "Onderwerp van een andere werkruimte: kan hier niet worden geselecteerd"
+    "other_workspace": "Onderwerp van een andere werkruimte: kan hier niet worden geselecteerd",
+    "bulk": {
+      "archive": "Archiveren",
+      "copy_link": "Links kopiëren",
+      "delete": "Verwijderen",
+      "delete_title": "De geselecteerde onderwerpen ({count}) verwijderen?",
+      "delete_body": "Het openingsbericht van elk onderwerp en alles daaronder worden voor iedereen verwijderd. Dit kan niet ongedaan worden gemaakt.",
+      "delete_confirm": "{count} verwijderen",
+      "archive_hint": "Archiveren verbergt ze in plaats daarvan; de Archief-pagina zet ze terug.",
+      "archived": "Gearchiveerd: {done} van {total}",
+      "deleted": "Verwijderd: {done} van {total}",
+      "copied": "{count} links gekopieerd",
+      "copy_failed": "De links konden niet worden gekopieerd"
+    }
   },
   "multicast": {
     "action": "Multicast versturen",

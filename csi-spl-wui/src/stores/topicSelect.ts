@@ -25,6 +25,8 @@ export type TopicSelectAction = {
   id: string
   icon: UiIconName
   labelKey: string
+  /** SPL-6983: runs in the WUI on its own calls (Archive, Delete, Copy link), so a `topic_select` frame never names it (the hub knows Multicast) */
+  local?: boolean
   run: (selection: TopicPick[]) => unknown
 }
 

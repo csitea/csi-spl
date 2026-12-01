@@ -857,7 +857,8 @@ second topic multi-select (owner addendum `ae2caeb2`, 8.3).
   (`TopicListControl.vue`, SPL-6613): `useTopicSelect().filterByTitle`
   sends `topic_select` (7.1.2) with the action the page was opened for;
   with no action yet chosen it sends the action of the first registered
-  button (`multicast` while this spec's action is the only one). The
+  button the hub knows (`multicast` while this spec's action is the only
+  one); a `local` action (7.1.8) never names the frame. The
   answer is `stores/topicSelect.ts` `titleMatch`; `useTopicListChoice`
   exposes its ids (`titleIds`, a channel page only) and `MessageFeed`
   passes them to `topicListView` (`only`). `TopicSelectPatterns.vue`, the
@@ -881,6 +882,49 @@ NOT EXISTS targets jsonb NULL` (NULL = a one-topic loop, as 182). Shape:
 `POST`/`PUT /v1/topics/{task_id}/loops` accept `targets`; a bad pattern
 answers `topic_select_bad_pattern` 400 at save. Resolution
 (`resolveTopicSelector`, action `multicast`) and checks per fire as 4.8.
+
+#### 7.1.8 The bar's topic actions (SPL-6983)
+
+Owner HUM-10, t1 `7058517f`: "it should be possible to apply multiple
+actions on multiple topics selection by having the button for each
+operation ... basically all of the actions which are on the single topic
+right click menu, which do not require furhter interaction" (msg
+`0783271e`), "delete" (msg `db6305d6`), and "copy link - should copy a
+list of all of the links whhich were selected into the clipboard" (msg
+`918addfb`).
+
+- **Which actions.** Of the topic card menu (`utils/msg-menu.mjs`
+  `msgMenuItems`), the entries that ask nothing more: **Archive**, **Copy
+  link** and **Delete** (whose confirm is the single Delete's, as the owner
+  named it). They register after Multicast, in that order
+  (`composables/useTopicBulkActions.ts`, called by `TopicSelectBar.vue`).
+  Open, Open in channels view and the Export to PDF entries go to one
+  topic; Add to note, Edit, Move to channel, Merge into and Discussion
+  loops open a dialog; the AI actions are not bulk actions here. Close,
+  Close lane and Discard have no single-topic action (no menu entry, no
+  hub route), so they have no button.
+- **Local.** These three run in the WUI on the single action's own calls,
+  so each registers with `local: true` and a `topic_select` frame never
+  names it (the hub knows only `multicast`, 7.1.2).
+- **Calls.** One per topic, at most `BULK_PARALLEL` at once
+  (`utils/issues-bulk.ts` `runBulk`, through `useTopicSelect` `runEach`),
+  each on the topic's opening card as the card menu does
+  (`useCardTopicActions.ts`): Archive `archiveTopic(card, true)`, Delete
+  `deleteTopic(card)`. The hub re-checks each one (the same 403 / 404 /
+  409 as the single action); a refused topic stays ticked, the others
+  leave the selection, and the bar's result line reads "Done: k of n"
+  with the refused titles. Copy link writes each topic's `/t/<task_id>`
+  link to the clipboard, one per line.
+- **Delete confirm.** `TopicBulkDeleteDialog.vue` names the count, says
+  it cannot be undone and offers Archive instead, as `TopicDeleteDialog.vue`
+  does; Cancel keeps the selection.
+- **Count.** A run with no refusal empties the selection and the bar
+  goes, so the shell's snackbar (`TopicBulkToast.vue`, no Undo) says
+  "Archived: n of n", "Deleted: n of n" or "Copied n links". A bulk
+  Archive has no Undo; the Archive page restores the topics.
+- **Test.** `csi-spl-wui/tests/e2e/topic-select-bulk.test.mjs` (1280x800,
+  the mock): the button order, Copy link's clipboard, Archive with one
+  refused topic, Delete's Cancel and Delete.
 
 ## 8. Related specs
 
@@ -948,6 +992,7 @@ the shared part; the priority action, its route and its tests are 153's.
 | v0.5 | `31b583afe` | R2 QTA, R3 ATT (msg `ee9b2558`); the v0.4 review's N1, N2 |
 | v0.6 | this commit | S1: select, then Multicast (msgs `5fdfff6c`, `656b2576`, `4b3833e7`; addendum `ae2caeb2`) |
 | v0.7 | SPL-6741 | 4.9: the Omnibox's send multicasts to the selection when 2+ are ticked (msg `f0a3b378`) |
+| v0.8 | SPL-6983 | 7.1.8: the bar's Archive, Copy link and Delete (t1 `7058517f`, msgs `0783271e`, `db6305d6`, `918addfb`) |
 
 ### 10.1 Changes in v0.6
 

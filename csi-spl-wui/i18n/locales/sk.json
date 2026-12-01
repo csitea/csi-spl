@@ -4981,7 +4981,20 @@
     "bad_pattern": "Vzor {line} je neplatný: {reason}",
     "none": "Žiadna téma nezodpovedá",
     "clear": "Zrušiť výber",
-    "other_workspace": "Téma iného pracovného priestoru: tu ju nemožno vybrať"
+    "other_workspace": "Téma iného pracovného priestoru: tu ju nemožno vybrať",
+    "bulk": {
+      "archive": "Archivovať",
+      "copy_link": "Kopírovať odkazy",
+      "delete": "Odstrániť",
+      "delete_title": "Odstrániť vybrané témy ({count})?",
+      "delete_body": "Úvodná správa každej témy a všetko pod ňou sa odstráni pre všetkých. Toto sa nedá vrátiť späť.",
+      "delete_confirm": "Odstrániť {count}",
+      "archive_hint": "Archivovanie ich namiesto toho skryje; stránka Archív ich obnoví.",
+      "archived": "Archivované: {done} z {total}",
+      "deleted": "Odstránené: {done} z {total}",
+      "copied": "Skopírované odkazy: {count}",
+      "copy_failed": "Odkazy sa nepodarilo skopírovať"
+    }
   },
   "multicast": {
     "action": "Hromadné odoslanie",

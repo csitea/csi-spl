@@ -4981,7 +4981,20 @@
     "bad_pattern": "Malli {line} ei kelpaa: {reason}",
     "none": "Mikään aihe ei vastaa",
     "clear": "Tyhjennä valinta",
-    "other_workspace": "Toisen työtilan aihe: sitä ei voi valita täällä"
+    "other_workspace": "Toisen työtilan aihe: sitä ei voi valita täällä",
+    "bulk": {
+      "archive": "Arkistoi",
+      "copy_link": "Kopioi linkit",
+      "delete": "Poista",
+      "delete_title": "Poistetaanko valitut aiheet ({count})?",
+      "delete_body": "Kunkin aiheen aloitusviesti ja kaikki sen alla oleva poistetaan kaikilta. Tätä ei voi perua.",
+      "delete_confirm": "Poista {count}",
+      "archive_hint": "Arkistointi piilottaa ne sen sijaan; Arkisto-sivu palauttaa ne.",
+      "archived": "Arkistoitu: {done}/{total}",
+      "deleted": "Poistettu: {done}/{total}",
+      "copied": "Kopioitiin {count} linkkiä",
+      "copy_failed": "Linkkien kopiointi epäonnistui"
+    }
   },
   "multicast": {
     "action": "Monilähetys",

@@ -4981,7 +4981,20 @@
     "bad_pattern": "Wzorzec {line} jest nieprawidłowy: {reason}",
     "none": "Żaden temat nie pasuje",
     "clear": "Wyczyść zaznaczenie",
-    "other_workspace": "Temat z innego obszaru roboczego: nie można go tu zaznaczyć"
+    "other_workspace": "Temat z innego obszaru roboczego: nie można go tu zaznaczyć",
+    "bulk": {
+      "archive": "Archiwizuj",
+      "copy_link": "Kopiuj linki",
+      "delete": "Usuń",
+      "delete_title": "Usunąć wybrane tematy ({count})?",
+      "delete_body": "Wiadomość otwierająca każdego tematu i wszystko pod nią zostaną usunięte dla wszystkich. Tego nie można cofnąć.",
+      "delete_confirm": "Usuń {count}",
+      "archive_hint": "Archiwizacja zamiast tego je ukrywa; strona Archiwum je przywraca.",
+      "archived": "Zarchiwizowano: {done} z {total}",
+      "deleted": "Usunięto: {done} z {total}",
+      "copied": "Skopiowano linki: {count}",
+      "copy_failed": "Nie udało się skopiować linków"
+    }
   },
   "multicast": {
     "action": "Wysyłka grupowa",

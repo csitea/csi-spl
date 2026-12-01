@@ -4981,7 +4981,20 @@
     "bad_pattern": "{line}. kalıp geçersiz: {reason}",
     "none": "Eşleşen konu yok",
     "clear": "Seçimi temizle",
-    "other_workspace": "Başka bir çalışma alanının konusu: burada seçilemez"
+    "other_workspace": "Başka bir çalışma alanının konusu: burada seçilemez",
+    "bulk": {
+      "archive": "Arşivle",
+      "copy_link": "Bağlantıları kopyala",
+      "delete": "Sil",
+      "delete_title": "Seçili konular ({count}) silinsin mi?",
+      "delete_body": "Her konunun açılış mesajı ve altındaki her şey herkes için kaldırılır. Bu işlem geri alınamaz.",
+      "delete_confirm": "{count} sil",
+      "archive_hint": "Arşivleme bunun yerine onları gizler; Arşiv sayfası onları geri getirir.",
+      "archived": "Arşivlendi: {done}/{total}",
+      "deleted": "Silindi: {done}/{total}",
+      "copied": "{count} bağlantı kopyalandı",
+      "copy_failed": "Bağlantılar kopyalanamadı"
+    }
   },
   "multicast": {
     "action": "Çoklu yayın",

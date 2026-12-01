@@ -4981,7 +4981,20 @@
     "bad_pattern": "Paraugs {line} nav derīgs: {reason}",
     "none": "Neviena tēma neatbilst",
     "clear": "Notīrīt atlasi",
-    "other_workspace": "Citas darbvietas tēma: to šeit nevar atlasīt"
+    "other_workspace": "Citas darbvietas tēma: to šeit nevar atlasīt",
+    "bulk": {
+      "archive": "Arhivēt",
+      "copy_link": "Kopēt saites",
+      "delete": "Dzēst",
+      "delete_title": "Vai dzēst atlasītās tēmas ({count})?",
+      "delete_body": "Katras tēmas sākuma ziņa un viss zem tās tiek noņemts visiem. To nevar atsaukt.",
+      "delete_confirm": "Dzēst {count}",
+      "archive_hint": "Arhivēšana tās tā vietā paslēpj; lapa Arhīvs tās atjauno.",
+      "archived": "Arhivētas: {done} no {total}",
+      "deleted": "Dzēstas: {done} no {total}",
+      "copied": "Nokopētas saites: {count}",
+      "copy_failed": "Neizdevās nokopēt saites"
+    }
   },
   "multicast": {
     "action": "Multiraide",

@@ -4981,7 +4981,20 @@
     "bad_pattern": "Pattern {line} is not valid: {reason}",
     "none": "No topic matches",
     "clear": "Clear selection",
-    "other_workspace": "Another workspace's topic: it cannot be selected here"
+    "other_workspace": "Another workspace's topic: it cannot be selected here",
+    "bulk": {
+      "archive": "Archive",
+      "copy_link": "Copy links",
+      "delete": "Delete",
+      "delete_title": "Delete the selected topics ({count})?",
+      "delete_body": "Each topic's opening message and everything under it are removed for everyone. This cannot be undone.",
+      "delete_confirm": "Delete {count}",
+      "archive_hint": "Archive hides them instead; the Archive page restores them.",
+      "archived": "Archived: {done} of {total}",
+      "deleted": "Deleted: {done} of {total}",
+      "copied": "Copied {count} links",
+      "copy_failed": "Could not copy the links"
+    }
   },
   "multicast": {
     "action": "Multicast",

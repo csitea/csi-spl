@@ -166,6 +166,10 @@
     <ClientOnly>
       <ArchiveUndoToast v-if="archiveUndo.toast.value" />
     </ClientOnly>
+    <!-- SPL-6983: a selection-bar run's count, once the bar is gone (spec 186 7.1.8) -->
+    <ClientOnly>
+      <LazyTopicBulkToast v-if="topicBulk.notice.value" />
+    </ClientOnly>
     <!-- HUM-10 ae2e5093: Shift + ? lists the message keyboard shortcuts; the
          chunk loads on the first Shift + ? only. perf round 6 row 11
          (SPL-2439): Shift + K is off on a phone (KindKeyHost returns on
@@ -261,6 +265,7 @@ import { isDockCollapsedPath } from '~/utils/section-search.mjs'
 import { DOCK_ID } from '~/utils/omnibox-dock.mjs'
 import { useMove } from '~/composables/useMove'
 import { closeArchivedPane, useArchiveUndo } from '~/composables/useArchiveUndo'
+import { useTopicBulkNotice } from '~/composables/useTopicBulkNotice'
 import { useMsgShortcutsHelp } from '~/composables/useMsgShortcuts'
 import { useGlobalKeys } from '~/composables/useGlobalKeys'
 import { useShellRouteFocus } from '~/composables/useShellRouteFocus'
@@ -317,6 +322,7 @@ const { dropEverywhere } = useMessageEdit()
 const move = useMove()
 /* SPL-1264: the "Archived · Undo" snackbar this tab shows after archiving a card */
 const archiveUndo = useArchiveUndo()
+const topicBulk = useTopicBulkNotice()
 const deleteUndo = useDeleteUndo()
 /* HUM-10 ae2e5093: Shift + ? opens the shortcuts list (useMsgShortcuts) */
 const shortcutsHelp = useMsgShortcutsHelp()

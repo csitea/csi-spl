@@ -4981,7 +4981,20 @@
     "bad_pattern": "Modelul {line} nu este valid: {reason}",
     "none": "Niciun subiect nu se potrivește",
     "clear": "Golește selecția",
-    "other_workspace": "Subiect din alt spațiu de lucru: nu poate fi selectat aici"
+    "other_workspace": "Subiect din alt spațiu de lucru: nu poate fi selectat aici",
+    "bulk": {
+      "archive": "Arhivează",
+      "copy_link": "Copiază linkurile",
+      "delete": "Șterge",
+      "delete_title": "Ștergi subiectele selectate ({count})?",
+      "delete_body": "Mesajul de deschidere al fiecărui subiect și tot ce este sub el sunt eliminate pentru toți. Acțiunea nu poate fi anulată.",
+      "delete_confirm": "Șterge {count}",
+      "archive_hint": "Arhivarea le ascunde în schimb; pagina Arhivă le restaurează.",
+      "archived": "Arhivate: {done} din {total}",
+      "deleted": "Șterse: {done} din {total}",
+      "copied": "Au fost copiate {count} linkuri",
+      "copy_failed": "Linkurile nu au putut fi copiate"
+    }
   },
   "multicast": {
     "action": "Trimitere multiplă",

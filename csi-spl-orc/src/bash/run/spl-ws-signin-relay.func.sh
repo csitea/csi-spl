@@ -33,9 +33,11 @@
 # @description One switch per vendor, default off: cnf env.box.signin_relay_kinds
 # @description (absent = off) must name the kind, else start, input and renew
 # @description are refused rc 3; end, out, status and copy run with it off. The
-# @description hub has its own switch. claude is wired here; another kind runs
-# @description through row L4's kinds file (SPL_WSR_KINDS_FILE) when present, else
-# @description no_login. Its last stdout line is the report:
+# @description hub has its own switch. claude is wired here; grok (device code)
+# @description and agy (URL + pasted code) run through row L4's kinds file
+# @description (lib/bash/funcs/spl-ws-signin-kinds.func.sh: start, input, end,
+# @description out, status; renew no_label; a kind marked no_relay refuses
+# @description start, input and renew), another kind reports no_login. Its last stdout line is the report:
 # @description `SIGNIN_RELAY state=<s> [url=<u>] [reason=<r>] [k=v...]`. Dry run unless DRY_RUN=0.
 # @param TENANT_ID (required) - the workspace slug
 # @param SIGNIN_RELAY_OP (optional) - start, input, end, out, renew, status or copy (default start)
@@ -60,10 +62,8 @@ do_spl_ws_signin_relay() {
   local WSR_USER="" WSR_MODE="" WSR_DIR="" WSR_JSON="" WSR_CFG=""
   spl_wsr_bind "$tenant" || return 1
   do_log "INFO sign-in relay ${SIGNIN_RELAY_ID:-<no id>}: $op $kind for '$tenant' ($WSR_MODE binding)"
-  case "$op" in
-    copy) spl_wsr_copy "$tenant" "$kind" "$dry"; return ;;
-    end) spl_wsr_end "$tenant" "$dry"; return ;;
-  esac
+  [[ "$op" == copy ]] && { spl_wsr_copy "$tenant" "$kind" "$dry"; return; }
+  [[ "$op" == end && "$kind" == claude ]] && { spl_wsr_end "$tenant" "$dry"; return; }
   if [[ "$op" =~ ^(start|input|renew)$ ]]; then
     spl_wsr_switch_on "$kind" || { spl_wsr_report failed switch_off; return 3; }
   fi
@@ -147,10 +147,12 @@ spl_wsr_switch_on() {
 
 # spl_wsr_kind <op> <tenant> <kind> <dry>: seam 1 (row L4). A kind other than
 # claude runs through spl_wsk_<kind> <op> <tenant> <user> <dry> from
-# row L4's kinds file (SPL_WSR_KINDS_FILE, lib/bash/funcs).
+# row L4's kinds file (lib/bash/funcs/spl-ws-signin-kinds.func.sh: grok and
+# agy). SPL_WSR_KINDS_FILE, when set, replaces a handler already loaded.
 spl_wsr_kind() {
   local f="${SPL_WSR_KINDS_FILE:-$PROJ_PATH/lib/bash/funcs/spl-ws-signin-kinds.func.sh}" fn="spl_wsk_${3//-/_}"
-  # shellcheck source=/dev/null  # row L4's file, absent until it lands
+  [[ -n "${SPL_WSR_KINDS_FILE:-}" ]] && unset -f "$fn"
+  # shellcheck source=/dev/null  # row L4's file, or the one SPL_WSR_KINDS_FILE names
   declare -F "$fn" >/dev/null || { [[ -r "$f" ]] && source "$f"; }
   if declare -F "$fn" >/dev/null; then "$fn" "$1" "$2" "$WSR_USER" "$4"; return; fi
   do_log "FATAL no terminal login is wired for '$3' on this box"

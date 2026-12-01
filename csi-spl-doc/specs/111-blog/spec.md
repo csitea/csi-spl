@@ -826,10 +826,36 @@ code, and no code or asset was copied.
   `/reset-password` and loads no chunk there. Under reduced motion it checks
   for 0 frames over 30 page frames.
 
+## 13. A section title jumps to the top, lit (SPL-6953)
+
+Owner HUM-10, csitea topic 35b60e15 (msg 46a0e466): the scrum file
+template's "click the title to scroll to top and highlight in colour",
+on every blog post, old and new, in every language.
+
+- **What it does**: on a post page, a click on a section title of the post
+  body (its `h2`, `h3`, `h4`), or Enter on a focused one, scrolls that title
+  to the top of the view, 3 mm under the sticky bar (the template's gap),
+  and gives it the highlight colour for 1.6 s (`FLASH_MS`), then fades it.
+  A hover shows the same colour, as in the template. A link inside a title
+  keeps its own click, and a click that ends a text selection does not jump.
+- **Where**: `csi-spl-wui/src/utils/blog-heading-jump.mjs` (no dependency),
+  wired on the post body in `pages/blog.vue`. The body is the build's
+  `v-html` fragment, so the titles get `tabindex="0"` and the class
+  `bpost__jump` in the browser after mount and on each new post. They stay
+  headings for a screen reader. The posts themselves are not changed, so
+  every post in every language has it.
+- **Colour**: `--color-warn` mixed 28 % into the background, so it reads in
+  every theme, light and dark; no new literal colour and no new text.
+- **Tests**: `csi-spl-wui/tests/unit/blog-heading-jump.test.mjs` (the helper
+  on fake elements, the timing, the wiring) and the `blogTitleJump` step of
+  `csi-spl-wui/tests/e2e/blog.test.mjs` (an en post at 1280 dark and a post
+  in a second language at 390 light: the title lands 3 mm under the bar,
+  lit, the colour goes; Enter does the same).
+
 Links: [075](../075-docs-section/spec.md), [090](../090-marketing-automation/spec.md),
 [091](../091-public-dataset-export/spec.md), [065](../065-release-notes-table/spec.md),
 [044](../044-spool-open-source/spec.md), [061](../061-agent-id-rename/spec.md),
 [092](../092-box-power-loss/), [107](../107-hours-tracking/spec.md), [109](../109-desktop-ui-refactor/spec.md),
 [110](../110-mistral-vendor/spec.md).
 
-<!-- version: 1.0.2 · updated: 2026-11-21 · last-edit: 2026-11-21T05:00:00Z -->
+<!-- version: 1.0.3 · updated: 2026-12-01 · last-edit: 2026-12-01T08:30:00Z -->

@@ -89,8 +89,9 @@
         <!-- the one v-html sink: a fragment escaped and allow-listed at build
              time (sync-blog.mjs, markdownToHtml) and refused there and in
              render-wui-firebase-json.sh when it holds a script or handler -->
+        <!-- SPL-6953: a click or Enter on a section title jumps it to the top, lit (blog-heading-jump.mjs) -->
         <!-- eslint-disable-next-line vue/no-v-html -- SAFE: SPL-1053, built by markdownToHtml, hostile copy refused at build -->
-        <div class="bpost__body" data-test="blog-post-body" v-html="post.html" />
+        <div ref="bodyEl" class="bpost__body" data-test="blog-post-body" @click="onTitleJump" @keydown="onTitleJump" v-html="post.html" />
         <!-- the gallery (SPL-3787): pictures the frontmatter names, served
              from the site's own blog/img copy (CSP img-src 'self') -->
         <div v-if="post.entry.gallery?.length" class="bpost__gallery" data-test="blog-post-gallery">
@@ -151,11 +152,12 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef, type Component } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch, type Component } from 'vue'
 import { LOCALE_LS_KEY } from '~/composables/useLocaleSwitch'
 import { DOC_READ_TIMEOUT_MS } from '~/utils/fetch-timeouts.mjs'
 import { SITE_IMAGE, SITE_NAME, jsonLd, localeAlternates, localeLinks, localizedPath, seoIndexOn, socialMeta } from '~/utils/public-seo.mjs'
 import BlogShareRow from '~/components/BlogShareRow.vue'
+import { makeTitlesJumpable, titleJumpHandler } from '~/utils/blog-heading-jump.mjs'
 
 /* one record for all three paths (spec 111 3.1): nuxt.config sets its path
    to /blog/:slug(.*)* (blogDocumentsModule); a "..." file name would put
@@ -323,7 +325,13 @@ function closeLangMenu(e: Event) {
   if (!el?.open) return
   if (e instanceof KeyboardEvent ? e.key === 'Escape' : !el.contains(e.target as Node)) el.open = false
 }
+/* SPL-6953: the post body's titles jump to the top, lit, on a click or Enter;
+   made focusable after mount and on each new post (a client-side move) */
+const bodyEl = ref<HTMLElement | null>(null)
+const onTitleJump = titleJumpHandler()
+watch(() => post.value?.html, () => nextTick(() => makeTitlesJumpable(bodyEl.value)))
 onMounted(() => {
+  makeTitlesJumpable(bodyEl.value)
   canNativeShare.value = typeof navigator.share === 'function'
   import('~/components/LanguageSwitcher.vue').then((m) => { switcher.value = m.default }, () => { /* the links stay */ })
   import('~/components/ThemeToggle.vue').then((m) => { themePicker.value = m.default }, () => { /* no picker; the stored theme still applies */ })
@@ -501,6 +509,20 @@ useHead(() => {
 .bpost__figure { margin: 0; }
 .bpost__figure img { display: block; width: 100%; height: auto; border-radius: var(--radius-md); }
 .bpost__body :deep(pre) { white-space: pre-wrap; overflow-wrap: anywhere; }
+/* SPL-6953, the scrum template's click-to-top: a title stops 3 mm under the
+   sticky bar, shows the template's colour on hover and keeps it a moment
+   after a jump; warn-tinted so it reads in every theme */
+.bpost__body :deep(.bpost__jump) {
+  --jump-bg: color-mix(in srgb, var(--color-warn) 28%, transparent);
+  scroll-margin-top: calc(var(--top-bar-h) + 3mm);
+  margin-inline: -6px;
+  padding-inline: 6px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: background-color 0.6s ease-out;
+}
+.bpost__body :deep(.bpost__jump:hover),
+.bpost__body :deep(.bpost__jump.is-flash) { background: var(--jump-bg); transition: none; }
 .bpost__pager { padding-top: 16px; border-top: 1px solid var(--color-border); }
 .bpost__all { font-weight: 600; }
 

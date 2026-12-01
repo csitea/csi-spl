@@ -15,6 +15,8 @@
 //     on the list and a post in another language (blogThemePicker below).
 //   - SPL-6896: on /<code>/blog/<id> without that copy the switcher names
 //     the page's language, not an empty field (blogSwitcherNoCopy below).
+//   - SPL-6953: a click or Enter on a post's section title jumps it to the
+//     top, lit for a moment (blogTitleJump below).
 // The posts are the build's own (public/blog-md/index.json): with none, the
 // empty list is checked and the post steps say they did not run.
 //
@@ -136,6 +138,7 @@ try {
   await blogSwitcher()
   await blogSwitcherNoCopy()
   await blogThemePicker(posts)
+  await blogTitleJump(index)
 } finally {
   await browser.close()
   await server.stop()
@@ -436,6 +439,82 @@ async function blogThemePicker(posts) {
     })
     ok(`${label}: the picker never covers "SPOOL-HUB" and stays on the screen`, Boolean(gap && gap.nameEnd <= gap.pickStart && gap.pickEnd <= gap.vw), gap)
     ok(`${label}: no hub auth request (signed out)`, auth.length === 0, auth)
+    await ctx.close()
+  }
+}
+
+/* SPL-6953 (HUM-10 csitea 35b60e15): a post's section titles, as the scrum
+   template's click-to-top. On an en post (desktop, dark) and on a post in a
+   second language (phone, light): the titles are focusable headings; a click
+   puts one 3 mm under the sticky bar with the colour on, which goes; Enter on
+   a focused title does the same. BLOG_JUMP_SHOTS=<dir> saves before / lit. */
+async function blogTitleJump(index) {
+  console.log('-- section title click: to the top, lit (SPL-6953)')
+  const shots = process.env.BLOG_JUMP_SHOTS || ''
+  const withTitles = async (code) => {
+    for (const e of index?.locales?.[code] || []) {
+      const html = await fetch(`${server.base}/blog-md/${code}/${e.id}.html`).then((r) => (r.ok ? r.text() : ''), () => '')
+      if ((html.match(/<h[234][\s>]/g) || []).length >= 2) return e.id
+    }
+    return ''
+  }
+  const other = Object.keys(index?.locales || {}).filter((c) => c !== 'en' && (index.blog_only || []).indexOf(c) < 0)
+  let second = ''
+  let secondId = ''
+  for (const c of other) { secondId = await withTitles(c); if (secondId) { second = c; break } }
+  const enId = await withTitles('en')
+  ok('the build has an en post with section titles', Boolean(enId), enId)
+  ok('the build has a post with section titles in a second language', Boolean(secondId), { second, secondId })
+  const runs = [['desktop dark en', { width: 1280, height: 800 }, 'dark', enId && `/blog/${enId}`], ['phone light ' + second, { width: 390, height: 844 }, 'light', secondId && `/${second}/blog/${secondId}`]]
+  for (const [label, size, theme, url] of runs) {
+    if (!url) continue
+    const { ctx, p } = await anonymousPage(browser, { ...size, theme })
+    await p.goto(server.base + url, { waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
+    const ready = await p.waitForSelector('[data-test=blog-post-body] .bpost__jump', { timeout: 15000 }).catch(() => null)
+    ok(`${label}: the post's section titles are jumpable`, Boolean(ready))
+    if (!ready) { await ctx.close(); continue }
+    const titles = await p.$$eval('[data-test=blog-post-body] .bpost__jump', (els) => els.map((h) => ({ tag: h.tagName, tab: h.getAttribute('tabindex') })))
+    ok(`${label}: each stays a heading (h2..h4) and is focusable`, titles.every((h) => /^H[234]$/.test(h.tag) && h.tab === '0'), titles)
+    /* the first title the page can scroll to the top (not the last ones of a short page) */
+    const pick = () => p.evaluate((skip) => {
+      const bar = document.querySelector('.blog-bar').getBoundingClientRect().bottom
+      const sc = document.querySelector('[data-test=blog-page]')
+      const room = Math.max(sc.scrollHeight - sc.clientHeight, document.documentElement.scrollHeight - innerHeight) - Math.max(sc.scrollTop, scrollY)
+      const hs = [...document.querySelectorAll('[data-test=blog-post-body] .bpost__jump')]
+      return hs.findIndex((h, i) => i > skip && h.getBoundingClientRect().top - bar > 40 && h.getBoundingClientRect().top - bar - 20 < room)
+    }, -1)
+    const at = (i) => p.evaluate((i) => {
+      const h = document.querySelectorAll('[data-test=blog-post-body] .bpost__jump')[i]
+      const mm3 = 3 * 96 / 25.4
+      return { gap: Math.round(h.getBoundingClientRect().top - document.querySelector('.blog-bar').getBoundingClientRect().bottom), want: Math.round(mm3), lit: h.classList.contains('is-flash'), bg: getComputedStyle(h).backgroundColor }
+    }, i)
+    const i = await pick()
+    ok(`${label}: a title below the fold to click`, i >= 0, i)
+    if (i < 0) { await ctx.close(); continue }
+    const before = await at(i)
+    if (shots) await p.screenshot({ path: `${shots}/jump-${theme}-before.png` })
+    await p.evaluate((i) => document.querySelectorAll('[data-test=blog-post-body] .bpost__jump')[i].click(), i)
+    const after = await at(i)
+    ok(`${label}: a click puts the title at the top, 3 mm under the bar`, Math.abs(after.gap - after.want) <= 2, { before: before.gap, after })
+    ok(`${label}: it is lit, in a colour of its own`, after.lit && after.bg !== before.bg, { before: before.bg, after: after.bg })
+    if (shots) await p.screenshot({ path: `${shots}/jump-${theme}-lit.png` })
+    const gone = await p.waitForFunction((i) => !document.querySelectorAll('[data-test=blog-post-body] .bpost__jump')[i].classList.contains('is-flash'), { timeout: 5000 }, i).then(() => true, () => false)
+    ok(`${label}: the colour goes after a moment`, gone)
+    /* Enter on the next focused title */
+    const j = await p.evaluate((i) => {
+      const hs = [...document.querySelectorAll('[data-test=blog-post-body] .bpost__jump')]
+      const k = hs.findIndex((h, n) => n > i)
+      if (k >= 0) { hs[k].focus(); document.querySelector('[data-test=blog-page]').scrollTop = 0; scrollTo(0, 0) }
+      return k
+    }, i)
+    if (j >= 0) {
+      await p.keyboard.press('Enter')
+      const k = await at(j)
+      const top = await p.evaluate(() => Math.max(document.querySelector('[data-test=blog-page]').scrollTop, scrollY))
+      ok(`${label}: Enter on a focused title jumps to it, lit`, k.lit && top > 0 && k.gap >= 0, { k, top })
+    }
+    const wide = await p.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
+    ok(`${label}: no sideways scroll`, wide <= 0, wide)
     await ctx.close()
   }
 }

@@ -14,12 +14,20 @@
 #     bash cron-heartbeat-snitch.func.sh --beat <tag> [rc]
 #       writes the beat only, for a line that ends in `; ...--beat <tag> $?`.
 #   A beat is written on success and on failure: it proves the job ran.
+#   It also records how long the box had been suspended so far (susp=, the
+#   CLOCK_BOOTTIME - CLOCK_MONOTONIC gap) and the boot id (boot=).
 # - The check, `do_cron_heartbeat_snitch`: reads the crontab (`crontab -l`),
 #   takes every active line tagged `# csi-spl:<tag>`, derives the longest gap
 #   between two runs from its schedule, and compares the age of its beat with
 #   that gap + grace. Per line:
 #     OK         beat age <= period + grace
 #     SILENT     beat age >  period + grace (alerted)
+#   The time the box was suspended since the beat (the lid closed, a sleep)
+#   is taken off the age first: cron fires nothing while the box sleeps, so
+#   that gap is no silence (SPL-6928). It is the rise of the BOOTTIME -
+#   MONOTONIC gap since the beat (BOOTTIME runs on in suspend, MONOTONIC
+#   stops), only when the beat carries it and the boot id is the same; a
+#   reboot or an old beat without it is judged on the plain age.
 #     LOG-OK     no beat yet; the line's `>> <log>` is fresh (weak evidence)
 #     LOG-STALE  no beat yet; the log is old. Not alerted: a job that logs only
 #                on output (gc) has an old log while it runs fine.
@@ -51,6 +59,10 @@
 #   CRON_HB_PROC_DIR: proc root (default /proc).
 #   CRON_HB_PGREP_BIN: pgrep binary, used only without a pidfile (default pgrep).
 #   CRON_HB_NOW: current epoch override (tests).
+#   CRON_HB_SUSPENDED_S: seconds suspended since boot, override (tests); default
+#     the CLOCK_BOOTTIME - CLOCK_MONOTONIC gap read by CRON_HB_PYTHON_BIN.
+#   CRON_HB_BOOT_ID: boot id override (tests; default /proc/sys/kernel/random/boot_id).
+#   CRON_HB_PYTHON_BIN: reads the two clocks (default python3; missing = no discount).
 #   CRON_HB_STAMP_FILE: last alerted set (default $state_dir/cron-heartbeat-snitch.stamp).
 #   CRON_HB_ALERT_TO: spool recipient (default "orchestrator").
 #   CRON_HB_ALERT_FROM: spool sender (default $SPOOL_AGENT_ID or cron-heartbeat-snitch@<box>).
@@ -73,13 +85,44 @@ _chs_hb_dir() {
   printf '%s' "${CRON_HB_DIR:-$state_dir/heartbeat}"
 }
 
-# _chs_beat <tag> [rc]: write the beat file for a tag ('/' becomes '_').
+# _chs_clock: set _CHS_SUSP to the whole seconds this box has been suspended
+# since boot (CLOCK_BOOTTIME - CLOCK_MONOTONIC) and _CHS_BOOT to the boot id;
+# each is empty when it cannot be read. Bash has no CLOCK_MONOTONIC (and
+# /proc/timer_list is root-only), so one python call reads both clocks.
+_chs_clock() {
+  _CHS_BOOT="${CRON_HB_BOOT_ID:-}"
+  [[ -n "$_CHS_BOOT" ]] || read -r _CHS_BOOT 2>/dev/null < /proc/sys/kernel/random/boot_id || _CHS_BOOT=""
+  [[ "$_CHS_BOOT" =~ ^[A-Za-z0-9-]+$ ]] || _CHS_BOOT=""
+  _CHS_SUSP="${CRON_HB_SUSPENDED_S:-}"
+  [[ -n "$_CHS_SUSP" ]] || _CHS_SUSP="$("${CRON_HB_PYTHON_BIN:-python3}" -c 'import time; print(int(time.clock_gettime(time.CLOCK_BOOTTIME) - time.clock_gettime(time.CLOCK_MONOTONIC)))' 2>/dev/null)"
+  [[ "$_CHS_SUSP" =~ ^[0-9]+$ ]] || _CHS_SUSP=""
+  _CHS_CLOCK_READ=1
+}
+
+# _chs_beat <tag> [rc]: write the beat file for a tag ('/' becomes '_'), with
+# the suspend gap and boot id when both can be read.
 _chs_beat() {
-  local tag="$1" rc="${2:-0}" dir
+  local tag="$1" rc="${2:-0}" dir extra=""
   [[ -n "$tag" ]] || return 2
   dir="$(_chs_hb_dir)"
   mkdir -p "$dir" || return 2
-  printf 'ts=%s rc=%s\n' "${EPOCHSECONDS:-$(date +%s)}" "$rc" > "$dir/${tag//\//_}"
+  _chs_clock
+  [[ -n "$_CHS_SUSP" && -n "$_CHS_BOOT" ]] && extra=" susp=$_CHS_SUSP boot=$_CHS_BOOT"
+  printf 'ts=%s rc=%s%s\n' "${EPOCHSECONDS:-$(date +%s)}" "$rc" "$extra" > "$dir/${tag//\//_}"
+}
+
+# _chs_slept <beat line>: set _CHS_SLEPT to the seconds the box was suspended
+# since that beat, or empty when the beat has no record or the box rebooted.
+# The clocks are read once per check, and only for a beat over its limit.
+_chs_slept() {
+  local re='susp=([0-9]+) boot=([^[:space:]]+)' bsusp bboot
+  _CHS_SLEPT=""
+  [[ "$1" =~ $re ]] || return 0
+  bsusp="${BASH_REMATCH[1]}" bboot="${BASH_REMATCH[2]}"
+  [[ -n "${_CHS_CLOCK_READ:-}" ]] || _chs_clock
+  [[ -n "$_CHS_SUSP" && "$_CHS_BOOT" == "$bboot" ]] || return 0
+  (( _CHS_SUSP > bsusp )) && _CHS_SLEPT=$((_CHS_SUSP - bsusp))
+  return 0
 }
 
 # _chs_expand <field> <min> <max>: set _CHS_SET to the sorted values of one
@@ -301,11 +344,11 @@ _chs_daemon() {
 # _chs_verdicts: print one verdict line per tagged line and fill the
 # caller's `count` map and its `silent` / `silent_lines` arrays.
 _chs_verdicts() {
-  local i st tag period age grace src last rc hbf hbline limit log
+  local i st tag period age grace src last rc hbf hbline limit log slept
   for i in "${!_CHS_TAGS[@]}"; do
     tag="${_CHS_TAGS[$i]}" period="${_CHS_PERIODS[$i]}" log="${_CHS_LOGS[$i]}"
     hbf="$hb_dir/${tag//\//_}"
-    src="-" age="-" grace="-" rc="-" last="never"
+    src="-" age="-" grace="-" rc="-" last="never" slept=""
     if [[ "$period" == "boot" ]]; then
       st=BOOT
     elif [[ -z "$period" ]]; then
@@ -318,7 +361,8 @@ _chs_verdicts() {
         hbline=""
         read -r hbline < "$hbf" 2>/dev/null
         [[ "$hbline" =~ rc=([0-9]+) ]] && rc="${BASH_REMATCH[1]}"
-        if (( age > limit )); then st=SILENT; else st=OK; fi
+        if (( age > limit )); then _chs_slept "$hbline"; slept="$_CHS_SLEPT"; fi
+        if (( age - ${slept:-0} > limit )); then st=SILENT; else st=OK; fi
       elif [[ -n "$log" && -n "${mtime[$log]:-}" ]]; then
         src=log age=$((now - mtime[$log]))
         if (( age > limit )); then st=LOG-STALE; else st=LOG-OK; fi
@@ -333,11 +377,11 @@ _chs_verdicts() {
       period="${period}s" grace="${grace}s"
     fi
     count[$st]=$(( ${count[$st]:-0} + 1 ))
-    printf '%-9s %-40s sched="%s" period=%s grace=%s source=%s age=%s rc=%s\n' \
-      "$st" "$tag" "${_CHS_SCHEDS[$i]}" "$period" "$grace" "$src" "$age" "$rc"
+    printf '%-9s %-40s sched="%s" period=%s grace=%s source=%s age=%s rc=%s%s\n' \
+      "$st" "$tag" "${_CHS_SCHEDS[$i]}" "$period" "$grace" "$src" "$age" "$rc" "${slept:+ suspended=${slept}s}"
     if [[ "$st" == "SILENT" ]]; then
       silent+=("$tag")
-      silent_lines+=("  - $tag: schedule \"${_CHS_SCHEDS[$i]}\", last beat $last, limit $period + $grace")
+      silent_lines+=("  - $tag: schedule \"${_CHS_SCHEDS[$i]}\", last beat $last${slept:+ (${slept}s of it suspended)}, limit $period + $grace")
     fi
   done
   return 0
@@ -390,6 +434,7 @@ do_cron_heartbeat_snitch() {
   local to="${CRON_HB_ALERT_TO:-orchestrator}"
   local from="${CRON_HB_ALERT_FROM:-${SPOOL_AGENT_ID:-cron-heartbeat-snitch@$box_name}}"
   local task="${CRON_HB_ALERT_TASK:-cron-heartbeat-snitch}"
+  _CHS_CLOCK_READ=""
 
   # 1. The crontab, read once, and its tagged active lines.
   local tab

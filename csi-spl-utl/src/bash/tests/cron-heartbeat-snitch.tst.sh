@@ -23,6 +23,11 @@
 #      target 100). CPU, not wall: a loaded box stretches wall time 4x (sat
 #      load ~42: 421 ms) while the work done stays the same.
 #  17. Through the csi-spl-utl ./run harness -> exits 0
+#  18. Box suspend, measured as the CLOCK_BOOTTIME - CLOCK_MONOTONIC gap
+#      (seam CRON_HB_SUSPENDED_S / CRON_HB_BOOT_ID): a 5 min beat 1200 s old
+#      with 670 s suspended since it is OK; no suspend, too little suspend,
+#      another boot or an old beat without the field stays SILENT
+#  19. --beat records the suspend gap and the boot id (seam and real clocks)
 #------------------------------------------------------------------------------
 set -uo pipefail
 
@@ -309,6 +314,45 @@ if [[ $rc -eq 0 && "$out" == *"cron-heartbeat-snitch: lines=4 ok=3"* ]]; then
   pass "17. ./run -a do_cron_heartbeat_snitch exits 0"
 else
   fail "17. ./run harness (rc=$rc, out=$out)"
+fi
+
+# 18. Box suspend: the lid case of the finding (suspend 09:44:43, resume
+# 09:55:53, so 670 s; the */5 beat of 09:40 read at 10:00 is 1200 s old).
+# Signal: CLOCK_BOOTTIME - CLOCK_MONOTONIC, the kernel's own count of time
+# suspended since boot, readable by any user; a journal scan needs the
+# journal group and costs a read per check.
+# beat_s <tag> <age_s> <suspended_s at the beat> <boot id>
+beat_s() {
+  printf 'ts=%s rc=0 susp=%s boot=%s\n' "$((NOW - $2))" "$3" "$4" > "$HB/${1//\//_}"
+  touch -d "@$((NOW - $2))" "$HB/${1//\//_}"
+}
+fresh_all
+rm -f "$SEND_LOG" "$STAMP_FILE"
+beat_s five 1200 100 boot-a
+o_susp=$(CRON_HB_SUSPENDED_S=770 CRON_HB_BOOT_ID=boot-a run_check 1 2>&1); r_susp=$?
+o_none=$(CRON_HB_SUSPENDED_S=100 CRON_HB_BOOT_ID=boot-a run_check 1 2>&1); r_none=$?
+o_part=$(CRON_HB_SUSPENDED_S=200 CRON_HB_BOOT_ID=boot-a run_check 1 2>&1); r_part=$?
+o_boot=$(CRON_HB_SUSPENDED_S=770 CRON_HB_BOOT_ID=boot-b run_check 1 2>&1); r_boot=$?
+beat five 1200
+o_old=$(CRON_HB_SUSPENDED_S=770 CRON_HB_BOOT_ID=boot-a run_check 1 2>&1); r_old=$?
+if [[ $r_susp -eq 0 && "$o_susp" == *"OK        five"*"age=1200s rc=0 suspended=670s"* && "$o_susp" == *"silent=0"* \
+   && $r_none -eq 1 && "$o_none" == *"SILENT    five"* \
+   && $r_part -eq 1 && "$o_part" == *"SILENT    five"*"suspended=100s"* \
+   && $r_boot -eq 1 && "$o_boot" == *"SILENT    five"* && $r_old -eq 1 && "$o_old" == *"SILENT    five"* ]]; then
+  pass "18. suspend (BOOTTIME-MONOTONIC gap): 1200 s beat with 670 s suspended is OK; no, partial, other-boot or unrecorded suspend stays SILENT"
+else
+  fail "18. suspend (r=$r_susp/$r_none/$r_part/$r_boot/$r_old, susp=$o_susp, part=$o_part)"
+fi
+
+# 19. The beat records the gap and the boot id: from the seam, and from the
+# real clocks (a number) when no seam is set
+CRON_HB_DIR="$T/hb3" CRON_HB_SUSPENDED_S=42 CRON_HB_BOOT_ID=boot-x bash "$FUNC_SH" --beat five 0; b1=$?
+CRON_HB_DIR="$T/hb4" bash "$FUNC_SH" --beat five 0; b2=$?
+seam_re='^ts=[0-9]+ rc=0 susp=42 boot=boot-x$' real_re='^ts=[0-9]+ rc=0 susp=[0-9]+ boot=[0-9a-f-]+$'
+if [[ $b1 -eq 0 && "$(cat "$T/hb3/five")" =~ $seam_re && $b2 -eq 0 && "$(cat "$T/hb4/five")" =~ $real_re ]]; then
+  pass "19. --beat writes susp=<suspended s> boot=<boot id>, from the seam and from the real clocks"
+else
+  fail "19. beat fields (b1=$b1 b2=$b2, seam=$(cat "$T/hb3/five" 2>&1), real=$(cat "$T/hb4/five" 2>&1))"
 fi
 
 echo "=========================================="

@@ -299,6 +299,7 @@ Assign descriptive extensions to attachments previously stored under raw content
 spool attach-rename --msg-id 12345678-1234-1234-1234-123456789abc --as a-510 --dry-run
 ```
 
+<a id="ws-doc-b2891ef9-b8bc-4bb1-83ec-eeb215858bc7"></a>
 ### 2.7 spool topic-pause
 
 Relay a person's pause, or resume, of the agents of one discussion (spec 179 section 3.2, Door B layer B2). The hub refuses it unless `--cause` is a person's (`HUM-<n>`) post in that topic and that person may pause it: the workspace's "Who can archive topics" setting (`everyone`, `starter` or `admins`) decides, as for an archive. The hub records that person as the one who paused, never the agent. An archived topic answers `409 topic_archived`, the `#lobby` task `409 lobby_task`. A paused (on hold) discussion releases its agents: each lane bound to it is ended `onhold` and closed at a safe point, and on Resume it is placed again as a fresh lane from its issue (`do_spl_paused_seats_free`). Prints the hub's answer `{task_id, paused, paused_at, paused_by, pause_reason}`. A dispatcher runs it through `cd csi-spl-orc && ./run -a do_spl_topic_pause` (`TOPIC_ID`, `PAUSE_CAUSE_MSG`, `TOPIC_PAUSE_OP=pause|resume`, dry run unless `DRY_RUN=0`).

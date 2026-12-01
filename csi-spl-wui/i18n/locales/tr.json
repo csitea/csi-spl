@@ -243,6 +243,11 @@
       "label": "Okuma süremi say",
       "hint": "Bu sekme açıkken ve içinde etkinken, o dakikalar önerilen saatlerinize sayılır. Kapalı: yalnızca gönderileriniz ve toplantılarınız sayılır. Bu dakikaları yalnızca siz görürsünüz. Bu çalışma alanı için saklanır."
     },
+    "page_size": {
+      "label": "Sayfa boyutu",
+      "hint": "Bir listenin başta kaç öğe gösterdiği ve her “Daha fazla yükle”de kaç öğe eklediği: {min} ile {max} arasında bir tam sayı. Varsayılan {def}. Bu çalışma alanı için saklanır.",
+      "invalid": "{min} ile {max} arasında bir tam sayı girin."
+    },
     "apps": {
       "title": "Bu telefondaki uygulamalar",
       "hint": "Bir çalışma alanını bu cihaza uygulama olarak yükleyin. Her çalışma alanı ayrı bir uygulamadır.",

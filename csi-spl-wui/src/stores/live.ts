@@ -6,6 +6,7 @@ import { usePaneFocus } from '~/stores/pane-focus'
 import { usePaneCollapse } from '~/stores/pane-collapse'
 import { useNotificationStore } from '~/stores/notification'
 import { useChannelStore } from '~/stores/channel'
+import { currentPageSize } from '~/composables/usePageSize'
 import { matchesSearch, mergeById, newestFirst, pendingRow, rootAndReplies, windowed, withoutMsg } from '~/utils/feed.mjs'
 import { catchUp, isDoor, withSessionRetry } from '~/utils/live-follow.mjs'
 import { channelView, parseMention } from '~/utils/channel-feed.mjs'
@@ -19,8 +20,9 @@ import type { FileRef, SpoolMessage } from '~/types/spool'
 
 import { WINDOW } from '~/utils/feed-window.mjs'
 export { WINDOW }
-/* loadAll reaches back ~1000 rows whatever the page size. Every other turn
-   only reveals rows already held, so a turn is half a hub read. */
+/* loadAll reaches back ~1000 rows whatever the page size, in pages of the
+   default WINDOW (a reader's page size of 1 must not mean 1000 reads). Every
+   other turn only reveals rows already held, so a turn is half a hub read. */
 const MAX_ALL_ROWS = 1000
 const MAX_PAGES = 2 * Math.ceil(MAX_ALL_ROWS / WINDOW)
 
@@ -52,7 +54,7 @@ function liveState(key: FeedKey) {
     sending: ref(false),
     loading: ref(false),
     search: ref(''),
-    visible: ref(WINDOW),
+    visible: ref(currentPageSize()),
     liveCount: ref(0),
     /** view-v1 §4.4 desc cursor for the next older server window; null = none left. */
     olderCursor: ref<string | null>(null),
@@ -180,7 +182,7 @@ async function catchUpAfterReconnect(s: Live) {
 function resetFeed(s: Live) {
   s.messages.value = []
   s.archivedAt.value = ''
-  s.visible.value = WINDOW
+  s.visible.value = currentPageSize()
   s.search.value = ''
   s.olderCursor.value = null
 }
@@ -229,7 +231,7 @@ async function readNewest(s: Live, id: string, opts: OpenOpts) {
   const { api } = s
   s.loading.value = true
   try {
-    const read = () => withSessionRetry(api, () => api.getTopic(id, { order: 'desc', limit: WINDOW }))
+    const read = () => withSessionRetry(api, () => api.getTopic(id, { order: 'desc', limit: currentPageSize() }))
     const data = opts.first ? await opts.first.catch(read) : await read()
     merge(s, data.messages)
     s.olderCursor.value = data.next
@@ -263,21 +265,22 @@ function close(s: Live) {
 /**
  * Load more was pressed: reveal the next older window. Rows
  * already held are shown first; then the next server window (before=).
+ * `step` is the reader's page size (SPL-6933); loadAll passes WINDOW.
  */
-async function loadOlder(s: Live, which?: 'lobby') {
+async function loadOlder(s: Live, which?: 'lobby', step = currentPageSize()) {
   const { olderCursor, loadingOlder, visible } = s
   const heldMore = which === 'lobby' ? s.lobbyView.value.hasOlder : s.view.value.hasOlder
   if (heldMore) {
-    visible.value += WINDOW
+    visible.value += step
     return
   }
   if (!olderCursor.value || !s.taskId.value || loadingOlder.value) return
   loadingOlder.value = true
   try {
-    const data = await s.api.getTopic(s.taskId.value, { order: 'desc', limit: WINDOW, before: olderCursor.value })
+    const data = await s.api.getTopic(s.taskId.value, { order: 'desc', limit: step, before: olderCursor.value })
     merge(s, data.messages)
     olderCursor.value = data.next
-    visible.value += WINDOW
+    visible.value += step
   } catch (e) {
     fail(s, e, s.i18n.t('feed.error.load_older_failed'))
     olderCursor.value = null
@@ -288,12 +291,12 @@ async function loadOlder(s: Live, which?: 'lobby') {
 
 /** The pinned root of a long topic needs the oldest row: page to the end. */
 async function loadAll(s: Live) {
-  for (let i = 0; i < MAX_PAGES && s.olderCursor.value; i++) await loadOlder(s)
+  for (let i = 0; i < MAX_PAGES && s.olderCursor.value; i++) await loadOlder(s, undefined, WINDOW)
 }
 
 function setSearch(s: Live, q: string) {
   s.search.value = q
-  s.visible.value = WINDOW
+  s.visible.value = currentPageSize()
 }
 
 /**

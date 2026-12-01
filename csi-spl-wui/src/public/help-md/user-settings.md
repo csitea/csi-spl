@@ -215,6 +215,14 @@ country code: **WhatsApp** (the default), **Regular phone call** (`tel:`),
 **Viber**, **Telegram**, **Signal** or **Microsoft Teams**. Kept on your
 account; it changes only your own view.
 
+### 5.11 Page size
+How many items a list shows at first, and how many more each **Load more**
+adds: a whole number from **1** to **999**, **30** by default. It sets the
+message feeds (the lobby, a channel, a DM, a topic and its replies),
+**Issues**, **Flow**, **Events** and the topics under a tag. Type the number,
+then press **Enter** or leave the field; a number outside 1-999 is not saved.
+Issues reads at most 500 rows at a time. Kept for this workspace.
+
 ---
 
 ## 6. Notifications (`/settings/notifications`)

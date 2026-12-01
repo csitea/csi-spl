@@ -203,7 +203,8 @@ describe('A6 wiring in channel.ts and spool-client', () => {
     const st = read('stores/channel.ts')
     /* SPL-5250: the cursor is read before the await, then passed as before */
     assert.match(st, /const before = olderCursor\.value \|\| undefined/)
-    assert.match(st, /limit: WINDOW, before \}/)
+    /* SPL-6933: a page is the reader's page size, read at each read */
+    assert.match(st, /limit: currentPageSize\(\), before \}/)
     assert.match(st, /if \(!olderCursor\.value/)
     assert.match(st, /olderCursor\.value = page\.next \|\| null/)
     assert.match(st, /\[\.\.\.messages\.value, \.\.\.add\]/)

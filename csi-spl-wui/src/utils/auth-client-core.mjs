@@ -387,6 +387,16 @@ function layoutPreferenceMethods(post) {
   }
 }
 
+/** SPL-6933: the page size, per tenant (rdb 0078); a whole number 1..999, null clears it (back to the default, 30). */
+function pageSizeMethods(post) {
+  return {
+    // Resolves (never throws), with post()'s { ok, status, data, error, ... }.
+    savePageSize(size) {
+      return post('/preferences', { page_size: Number.isInteger(size) ? size : null }, 'PUT')
+    },
+  }
+}
+
 /**
  * SPL-5707 (spec 154 section 12.5): the person's own first name, last name
  * and phone, read and saved through the auth door.
@@ -441,6 +451,7 @@ export function createAuthClient({ fetchFn = globalThis.fetch, base = '', locale
     ...accountMethods(post),
     ...profileMethods(post, call, mock),
     ...layoutPreferenceMethods(post),
+    ...pageSizeMethods(post),
     /**
      * specs/026 §6: make `tenant` the session's active tenant (the hub
      * re-issues the cookie). 200 → `data` is the new session; 403

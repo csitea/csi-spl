@@ -3,9 +3,10 @@ import { useSpoolApi } from '~/composables/useSpoolApi'
 import { useLive } from '~/composables/useLive'
 import { useRosterStore } from '~/stores/roster'
 import { useSessionStore } from '~/stores/session'
+import { currentPageRead, currentPageSize } from '~/composables/usePageSize'
 import { withSessionRetry } from '~/utils/live-follow.mjs'
 import { useFlowBadge, useFlowCountsRead, useFlowKeys, useFlowRail } from '~/composables/useFlowBadge'
-import { FLOW_PAGE, dropFlow, flowWindow, mergeFlow } from '~/utils/flow-entries.mjs'
+import { dropFlow, flowWindow, mergeFlow } from '~/utils/flow-entries.mjs'
 import type { FlowEntry } from '~/utils/flow-entries.mjs'
 import { flowLineMark, mergeFlowLines, refreshFlowLines } from '~/utils/flow-fold.mjs'
 import type { FlowLine } from '~/utils/flow-fold.mjs'
@@ -16,10 +17,13 @@ import type { SpoolMessage } from '~/types/spool'
 
 /**
  * Topics one read asks for, and each one's newest messages inlined: enough
- * for a page of FLOW_PAGE entries (owner 73c9704c: "use the last 30 entries
+ * for a page of entries (FLOW_PAGE, or the reader's page size; owner 73c9704c: "use the last 30 entries
  * ... to be quick and nimble"). It was 40 topics on the first load.
  */
 const FLOW_TOPICS = 12
+
+/** The hub's GET /v1/flow page cap (store.FlowMaxPage): a larger limit is a 400. */
+const FLOW_READ_MAX = 50
 const FLOW_PER_TOPIC = 3
 /** Topic pages one fill may read before it shows what it has. */
 const FLOW_FILL_PAGES = 4
@@ -57,7 +61,7 @@ function flowState(api: ReturnType<typeof useSpoolApi>) {
     /** Entries opened from the Flow in this tab: their unread dot goes. */
     opened: shallowRef<Set<string>>(new Set()),
     /** Entries shown: a page, and a page more per Load more. */
-    shown: ref(FLOW_PAGE),
+    shown: ref(currentPageSize()),
     /** The hub's cursor to the next older topic page ('' = none left). */
     next: ref(''),
     /** The oldest read topic's last activity, while an older page is unread. */
@@ -183,7 +187,7 @@ async function loadMore(f: Flow) {
   f.loadingMore.value = true
   try {
     if (f.mineOn.value) return await readMine(f, f.mineNext.value)
-    f.shown.value += FLOW_PAGE
+    f.shown.value += currentPageSize()
     await fill(f).catch((e) => { f.error.value = errText(e) })
   } finally {
     f.loadingMore.value = false
@@ -236,7 +240,7 @@ async function readMine(f: Flow, before: string, refresh = false) {
   f.mineLoading.value = true
   f.error.value = ''
   try {
-    const r = await withSessionRetry(api, () => api.listFlow({ limit: FLOW_PAGE, before, kind: f.kind.value, self: self(), member, fold: true }))
+    const r = await withSessionRetry(api, () => api.listFlow({ limit: currentPageRead(FLOW_READ_MAX), before, kind: f.kind.value, self: self(), member, fold: true }))
     /* the picker moved while this page was on its way: it is someone else's */
     if (member !== f.member.value) return
     /* another member's counts are theirs: the chips show them, the reader's badge stays */

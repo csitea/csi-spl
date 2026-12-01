@@ -243,6 +243,11 @@
       "label": "Laske lukuaikani",
       "hint": "Kun tämä välilehti on auki ja olet aktiivinen siinä, nämä minuutit lasketaan ehdotettuihin tunteihisi. Pois: vain viestisi ja tapaamisesi lasketaan. Vain sinä näet nämä minuutit. Tallennetaan tähän työtilaan."
     },
+    "page_size": {
+      "label": "Sivun koko",
+      "hint": "Kuinka monta kohdetta lista näyttää aluksi ja lisää jokaisella ”Lataa lisää” -painalluksella: kokonaisluku {min}–{max}. Oletus {def}. Tallennetaan tälle työtilalle.",
+      "invalid": "Anna kokonaisluku väliltä {min}–{max}."
+    },
     "apps": {
       "title": "Sovellukset tässä puhelimessa",
       "hint": "Asenna työtila sovellukseksi tähän laitteeseen. Jokainen työtila on oma sovelluksensa.",

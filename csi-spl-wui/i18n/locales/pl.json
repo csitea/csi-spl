@@ -243,6 +243,11 @@
       "label": "Licz mój czas czytania",
       "hint": "Gdy ta karta jest otwarta i jesteś w niej aktywny, te minuty wliczają się do proponowanych godzin. Wyłączone: liczą się tylko Twoje wpisy i spotkania. Tylko Ty widzisz te minuty. Zapisywane dla tej przestrzeni roboczej."
     },
+    "page_size": {
+      "label": "Rozmiar strony",
+      "hint": "Ile elementów lista pokazuje na początku i dodaje przy każdym „Wczytaj więcej”: liczba całkowita od {min} do {max}. Domyślnie {def}. Zapisywane dla tego obszaru roboczego.",
+      "invalid": "Wpisz liczbę całkowitą od {min} do {max}."
+    },
     "apps": {
       "title": "Aplikacje na tym telefonie",
       "hint": "Zainstaluj obszar roboczy jako aplikację na tym urządzeniu. Każdy obszar roboczy to osobna aplikacja.",

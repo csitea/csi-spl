@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { useSpoolApi } from '~/composables/useSpoolApi'
 import { useLive } from '~/composables/useLive'
 import { useMentionPoke } from '~/composables/useMentionPoke'
+import { currentPageSize } from '~/composables/usePageSize'
 import { emptySendError, isEmptySend, sendFallbackNote, sendWithResend } from '~/utils/send-failure.mjs'
 import { createSendQueue, isNetworkFailure, isOffline, offlineError, takeMsgId } from '~/utils/offline-queue.mjs'
 import { uploadWithFreshToken } from '~/utils/upload-retry.mjs'
@@ -52,7 +53,8 @@ export type ChannelInfo = ChannelRow & {
 
 type FeedMessage = SpoolMessage & { count?: number, topic_row?: boolean }
 
-/** One page of the Msgs list: the first paint and every Load more. */
+/** One page of the Msgs list when the reader never picked a page size: the
+    first paint and every Load more read currentPageSize() (SPL-6933). */
 export const WINDOW = 30
 /** SPL-6926: at most this many older pages fill a first page shorter than WINDOW cards. */
 const FILL_PAGES = 5
@@ -118,7 +120,7 @@ function channelState() {
   const feed = computed(() => rootsByTask(topLevel(messages.value)))
   /* 013 on /channel and /dm (X3): newest first under the Omnibox, windowed, /search filtered */
   const search = ref('')
-  const visible = ref(WINDOW)
+  const visible = ref(currentPageSize())
   const lastLive = ref<FeedMessage | null>(null)
   /** view-v1 §4.3 cursor for the next older topic page; null = none left. */
   const olderCursor = ref<string | null>(null)
@@ -286,7 +288,7 @@ function viewSteps(s: ChannelState, d: Pick<Follow, 'follow'>) {
   const { follow } = d
   function resetView() {
     search.value = ''
-    visible.value = WINDOW
+    visible.value = currentPageSize()
     lastLive.value = null
     olderCursor.value = null
     fillCapped.value = false
@@ -301,7 +303,7 @@ function viewSteps(s: ChannelState, d: Pick<Follow, 'follow'>) {
   /* SPL-6926: `reveal` false = the short-list fill (fillStep): read the next page, keep the window */
   async function loadOlder(reveal = true) {
     if (reveal && view.value.hasOlder) {
-      visible.value += WINDOW
+      visible.value += currentPageSize()
       return
     }
     if (!olderCursor.value || loadingOlder.value) return
@@ -310,7 +312,7 @@ function viewSteps(s: ChannelState, d: Pick<Follow, 'follow'>) {
     const before = olderCursor.value || undefined
     try {
       await readMore(s, {
-        read: (where: { channel?: string, peer?: string }) => withSessionRetry(api, () => api.listMessages({ ...where, limit: WINDOW, before })),
+        read: (where: { channel?: string, peer?: string }) => withSessionRetry(api, () => api.listMessages({ ...where, limit: currentPageSize(), before })),
         land: (page: Awaited<ReturnType<typeof api.listMessages>>) => {
           const incoming = (page.messages || []).map(feedRow) as unknown as FeedMessage[]
           const seen = new Set(messages.value.map((m) => m.msg_id))
@@ -318,7 +320,7 @@ function viewSteps(s: ChannelState, d: Pick<Follow, 'follow'>) {
           if (add.length) messages.value = [...messages.value, ...add]
           totals.value = mergeTopicTotals(totals.value, page.totals)
           olderCursor.value = page.next || null
-          if (reveal) visible.value += WINDOW
+          if (reveal) visible.value += currentPageSize()
           follow()
         },
         fail: (e: unknown) => {
@@ -334,7 +336,7 @@ function viewSteps(s: ChannelState, d: Pick<Follow, 'follow'>) {
 
   function setSearch(q: string) {
     search.value = q
-    visible.value = WINDOW
+    visible.value = currentPageSize()
   }
 
   return { resetView, loadOlder, setSearch }
@@ -402,7 +404,7 @@ function pageSteps(s: ChannelState, d: Pick<Follow, 'follow'> & Pick<Outbox, 'qu
   async function refresh({ background = false } = {}) {
     const kept = (rows: unknown[]) => withHeld(s, queue, rows)
     await readFirstPage(s, {
-      read: (where: { channel?: string, peer?: string }) => withSessionRetry(api, () => api.listMessages({ ...where, limit: WINDOW })),
+      read: (where: { channel?: string, peer?: string }) => withSessionRetry(api, () => api.listMessages({ ...where, limit: currentPageSize() })),
       withHeld: kept,
       keep: (where: unknown, page: unknown) => { void offlineFeed((m) => m.keepPage(api.tenant, where, page)) },
       showKept: (e: unknown, where: unknown) => offlineFeed((m) => m.showKept(s, kept, e, where)),

@@ -195,6 +195,7 @@ const fakeApi = {
 }
 const storeMod = await importTsStubbed('src/stores/topic-tags.ts', {
   pinia: { defineStore },
+  '~/composables/usePageSize': { currentPageSize: () => 30 }, // SPL-6933: the default page
   '~/composables/useSpoolApi': { useSpoolApi: () => fakeApi },
   '~/composables/useLive': { useLive: () => ({ onTopic: (fn) => frames.push(fn), onReconnected: (fn) => reconnects.push(fn) }) },
 }, { client: true })

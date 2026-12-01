@@ -243,6 +243,11 @@
       "label": "Skaitīt manu lasīšanas laiku",
       "hint": "Kamēr šī cilne ir atvērta un tajā esat aktīvs, šīs minūtes tiek ieskaitītas ieteiktajās stundās. Izslēgts: tiek skaitīti tikai jūsu ieraksti un sapulces. Šīs minūtes redzat tikai jūs. Saglabāts šai darbvietai."
     },
+    "page_size": {
+      "label": "Lapas izmērs",
+      "hint": "Cik vienumu saraksts parāda sākumā un pievieno pēc katra „Ielādēt vairāk“: vesels skaitlis no {min} līdz {max}. Noklusējums {def}. Saglabāts šai darbvietai.",
+      "invalid": "Ievadiet veselu skaitli no {min} līdz {max}."
+    },
     "apps": {
       "title": "Lietotnes šajā tālrunī",
       "hint": "Instalējiet darbvietu kā lietotni šajā ierīcē. Katra darbvieta ir atsevišķa lietotne.",

@@ -243,6 +243,11 @@
       "label": "Contar mi tiempo de lectura",
       "hint": "Mientras esta pestaña está abierta y estás activo en ella, esos minutos cuentan para tus horas sugeridas. Desactivado: solo cuentan tus publicaciones y reuniones. Solo tú ves estos minutos. Se guarda para este espacio de trabajo."
     },
+    "page_size": {
+      "label": "Tamaño de página",
+      "hint": "Cuántos elementos muestra una lista al principio y añade con cada «Cargar más»: un número entero de {min} a {max}. Valor predeterminado: {def}. Se guarda para este espacio de trabajo.",
+      "invalid": "Introduce un número entero de {min} a {max}."
+    },
     "apps": {
       "title": "Apps en este teléfono",
       "hint": "Instala un espacio de trabajo como app en este dispositivo. Cada espacio de trabajo es una app aparte.",

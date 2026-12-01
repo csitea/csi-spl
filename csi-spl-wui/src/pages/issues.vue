@@ -619,7 +619,7 @@
             </button>
           </li>
         </ul>
-        <!-- t1 d5d00918: the first ISSUE_PAGE rows, then the other lists' Load more -->
+        <!-- t1 d5d00918: the first page of rows (the reader's page size, SPL-6933), then the other lists' Load more -->
         <button
           v-if="!phone && nextCursor && !loadError"
           type="button"
@@ -1245,6 +1245,7 @@ import { useMessageEdit } from '~/composables/useMessageEdit'
 import type { EpicSummary, Issue, IssueLabel } from '~/utils/issues.mjs'
 import type { IssueMenuItem } from '~/components/IssueRowMenu.vue'
 import { useSessionStore } from '~/stores/session'
+import { currentPageRead } from '~/composables/usePageSize'
 import { useRosterStore } from '~/stores/roster'
 import { useTopicStore } from '~/stores/topic'
 import { useLiveFeed } from '~/stores/live'
@@ -1279,7 +1280,7 @@ import { isNewIssue } from '~/utils/my-issues-count.mjs'
 import { epicCloseOpenCount, epicClosedKeys } from '~/utils/issue-epic-close.mjs'
 import { CALENDAR_CHANGED_EVENT } from '~/utils/calendar-reminders.mjs'
 import {
-  ISSUE_LEVELS, ISSUE_PRIORITIES, applyIssueFrame, applyLabelFrame, deadlineToLocalInput, ISSUE_PAGE, levelKey, statusHintKey, statusLabel, stepKey,
+  ISSUE_LEVELS, ISSUE_PRIORITIES, applyIssueFrame, applyLabelFrame, deadlineToLocalInput, levelKey, statusHintKey, statusLabel, stepKey,
 } from '~/utils/issues-view.mjs'
 
 const STATUS_ICON: Record<string, string> = {
@@ -1316,10 +1317,12 @@ const { canEdit } = useMessageEdit()
 const issues = ref<Issue[]>([])
 const labels = ref<IssueLabel[]>([])
 const loading = ref(false)
-/* t1 d5d00918 (owner msg c74e95d4): a page of ISSUE_PAGE rows, then Load
-   more; nextCursor is the hub's next_cursor ('' = no more). loadSeq drops a
+/* t1 d5d00918 (owner msg c74e95d4): a page of rows, then Load more; a page
+   is the reader's page size (SPL-6933), at most ISSUE_READ_MAX a read (the
+   hub refuses more with a 400); nextCursor is the hub's next_cursor ('' = no more). loadSeq drops a
    page that a newer load (a filter or sort change) superseded. */
 const nextCursor = ref('')
+const ISSUE_READ_MAX = 500
 /* the hub's count of every row the filter matches (the bulk bar's "Select all N") */
 const matchTotal = ref(0)
 const loadingMore = ref(false)
@@ -1434,7 +1437,7 @@ async function load() {
   try {
     const { sort, dir } = serverOrder.value
     /* Unread filters on the client, so it reads the whole list, as the badge does */
-    const limit = unreadF.value ? undefined : ISSUE_PAGE
+    const limit = unreadF.value ? undefined : currentPageRead(ISSUE_READ_MAX)
     const data = await withSessionRetry(api, () => api.listIssues({ filter: serverFilter(), sort, dir, limit }))
     if (seq !== loadSeq) return
     nextCursor.value = data.next_cursor || ''
@@ -1462,7 +1465,7 @@ async function loadMore() {
   try {
     const { sort, dir } = serverOrder.value
     const cursor = nextCursor.value
-    const data = await withSessionRetry(api, () => api.listIssues({ filter: serverFilter(), sort, dir, limit: ISSUE_PAGE, cursor }))
+    const data = await withSessionRetry(api, () => api.listIssues({ filter: serverFilter(), sort, dir, limit: currentPageRead(ISSUE_READ_MAX), cursor }))
     if (seq !== loadSeq) return
     const held = new Set(issues.value.map((i) => i.key))
     const more = (data.issues || []).map((row) => normalizeIssue(row)).filter((i) => !held.has(i.key))

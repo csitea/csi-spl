@@ -45,6 +45,7 @@ Object.assign(globalThis, { ref, computed, shallowRef, useNuxtApp: () => ({ $i18
 globalThis.window ??= { addEventListener() {} }
 const channelMod = await importTsStubbed('src/stores/channel.ts', {
   pinia: { defineStore },
+  '~/composables/usePageSize': { currentPageSize: () => 30 }, // SPL-6933: the default page
   '~/composables/useSpoolApi': { useSpoolApi: () => liveApi },
   '~/composables/useLive': {
     useLive: () => ({ ensure: () => sock, identity: { value: 'HUM-1' }, state: { get value() { return sock.state } }, onReconnected: (fn) => reconnected.push(fn) }),

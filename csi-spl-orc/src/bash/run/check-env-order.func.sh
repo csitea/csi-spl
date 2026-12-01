@@ -125,7 +125,8 @@ _env_order_tf_rows() {
 # terraform dir or that env's tfvars) differ between them: the plan read a tree
 # an apply has already moved past (SPL-6862). A pending env whose own inputs
 # are the same in the tree and the tip is not explained by the lag, so the row
-# keeps its verdict. Anything it cannot resolve returns 1.
+# keeps its verdict. Anything it cannot resolve returns 1. The caller passes
+# only prd-leads, dev-leads or both-behind rows: at least one env is pending.
 _env_order_stale_tree() {
   local step="$1" tree="$2" tip app="$SPL_ORG_APP" e
   [[ "$tree" =~ ^[0-9a-f]{7,40}$ ]] || return 1
@@ -133,7 +134,6 @@ _env_order_stale_tree() {
   tree="$(git -C "$APP_PATH" rev-parse -q --verify "$tree^{commit}" 2>/dev/null)" || return 1
   [[ "$tree" != "$tip" ]] || return 1
   git -C "$APP_PATH" merge-base --is-ancestor "$tree" "$tip" || return 1
-  [[ "$3" == pending || "$4" == pending ]] || return 1
   for e in dev prd; do
     [[ "$e" == dev && "$3" == pending || "$e" == prd && "$4" == pending ]] || continue
     git -C "$APP_PATH" diff --quiet "$tree" "$tip" -- "$app-iac/src/terraform/$step" \

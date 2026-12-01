@@ -17,6 +17,7 @@
 #      CONTROL: tree = origin/master                  -> prd-leads, rc 1
 #      a pending env is excused only by ITS inputs (tf dir or that env's
 #      tfvars): only prd tfvars changed, dev pending -> prd-leads, rc 1
+#      both pending, only dev inputs changed          -> both-behind, rc 0
 #      a tree ahead of / diverged from origin/master  -> prd-leads, rc 1
 #   5c. SPL-6927: each plan holds the tf-runner restart lock SHARED (as the
 #       make targets' $(TF_RUNNER_LOCKED))     -> the stub sees it held
@@ -129,6 +130,11 @@ check "tf: tree = origin/master, both clean -> equal" 0 '^tf +030-x +clean +clea
 check "tf: stale tree, prd pending, only dev inputs changed -> dev-leads, not excused" 0 '^tf +030-x +clean +pending +dev-leads +tree=' STUB_PRD_RC=2 STUB_SHA="$S0"
 check "tf: stale tree but a plan error -> unknown stays" 2 '^tf +030-x +error +clean +unknown' STUB_DEV_RC=1 STUB_SHA="$S0"
 check "tf: no tip ref -> prd-leads, never a guess" 1 '^tf +030-x +pending +clean +prd-leads' STUB_DEV_RC=2 STUB_SHA="$S0" ENV_ORDER_TIP_REF=refs/no/such
+# N1 (SPL-6931): both pending, only DEV inputs changed (S0..S2 touches the dev
+# tfvars, no prd tfvars, no tf dir): dev is excused, prd is not, so the row
+# keeps both-behind; excusing prd by dev's (or any env's) inputs reads stale-tree.
+check "tf: stale, both pending, only dev inputs changed -> both-behind stays" 0 "^tf +030-x +pending +pending +both-behind +tree=${S0:0:8}" STUB_DEV_RC=2 STUB_PRD_RC=2 STUB_SHA="$S0"
+! grep -q 'stale-tree' <<<"$out" && pass "N1. prd's pending is not excused by dev's inputs: no stale-tree, no WARN" || fail "N1. excused: $out"
 # W1: each pending env is excused only by ITS inputs. S3 changes only the prd
 # tfvars; origin/master = S3, tree = S2.
 mkdir -p "$REPO/csi-spl-cnf/csi-spl/prd/tf"

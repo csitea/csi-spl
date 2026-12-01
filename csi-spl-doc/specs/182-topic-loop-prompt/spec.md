@@ -1,6 +1,6 @@
 # Spec 182: Topic Loop Prompt (Discussion Loops)
 
-Status: **v0.14 (the trigger buttons at the dialog's text size, building)** (2026-11-30); v0.13 (the triggers are a group of buttons) (2026-11-28); v0.12 (a work window on the time triggers, building) (2026-11-28); v0.11 (the owner's dialog changes, building) (2026-11-26); v0.10 (ready for build planning) (2026-11-25). Lane `c-301` (`claude`, backup for
+Status: **v0.15 (archiving a topic pauses its loops, building)** (2026-12-01); v0.14 (the trigger buttons at the dialog's text size, building) (2026-11-30); v0.13 (the triggers are a group of buttons) (2026-11-28); v0.12 (a work window on the time triggers, building) (2026-11-28); v0.11 (the owner's dialog changes, building) (2026-11-26); v0.10 (ready for build planning) (2026-11-25). Lane `c-301` (`claude`, backup for
 `specs_and_docs`: no agy cli on this box). v0.1 `bc0353485`; v0.2 folds the
 owner's answers to form `2c1c3f5d` (msg `a198ae53`) and the two requirements
 in msgs `eae9e64f` and `19acb8f9`; v0.2 `d17f582cb`; v0.3 folds Q9 (msg
@@ -46,7 +46,10 @@ one group of buttons, twice the size of a loop row's icon buttons (HUM-10,
 msg `b577ea7c`; 8.10); v0.14 (lane `c-184`, `claude`, issue **SPL-6909**,
 topic `1c09886c-2b11-4223-9de8-91dd67c2521d`) fixes v0.13's oversized
 trigger text: "the loop ui is broken" (HUM-10, msg `7375e955`; 8.10 B2,
-B6).
+B6); v0.15 (lane `c-242`, `claude`, issue **SPL-6973**, topic
+`94a422f8-dbb2-40d8-8870-f95822bd0a16`): archiving a topic, by any path,
+pauses its loops instead of deleting them, and unarchiving resumes none
+(HUM-10, msg `f7fdb13e`; 4.5, 8.11).
 Epic: **SPL-2398**. Issue: **SPL-6022** (v0.1-v0.8); **SPL-6440** (v0.9); **SPL-6474** (v0.10). Class: `feature`. Kind: `specs_and_docs`.
 Discussion: `topic:f08c0c58-9228-4e2a-af00-dbbdbd328083` (`t1`, v0.1-v0.8); `topic:cbb1897b-4d35-44df-93c3-a2bbd2b6defa` (`t1`, v0.9-v0.10).
 Builds on: [179 pause the agents of a discussion](../179-pause-agents-of-a-discussion/spec.md)
@@ -517,14 +520,22 @@ time fire, the issue change for an issue fire). The hooks:
 - **By the cap** (answer 4 B): after 12 fires in the loop's hour, it holds;
   it fires again when the hour rolls over. The dialog shows "held until
   hh:mm". No note is written (answer 7 C).
-- **By the topic**: archiving the topic deletes its loops; so does
-  deleting the topic (v0.5). **Row L2 owns it** (v0.5): `handleArchiveTopic`
-  (`internal/hub/topic_archive.go:197`) calls `DeleteTopicLoops` (L1, 7.1.1)
-  after `SetArchived` (`:205`) succeeds with archive on, and
-  `handleDeleteTopic` (`:245`) after `DeleteTopic` (`:251`). A failed delete
-  is logged and the archive still answers: an archived topic's loops fire
-  nothing anyway (4.2 step 7). Unarchiving restores none. A topic pause
-  (spec 179) keeps them and fires nothing; resume needs no step.
+- **By the topic** (v0.15, HUM-10 msg `f7fdb13e`: "An archived discussion
+  should pause all of the loops , but an unarchiving would not trigger them
+  back"): archiving the topic, by ANY path, sets every loop of it that is
+  `on` to `paused`; the rows, prompts and triggers stay. The paths are the
+  WUI (`handleArchiveTopic`, `internal/hub/topic_archive.go`), a box agent
+  (`boxArchive`, `box_archive.go`) and a scheduled task
+  (`taskArchiveCard`, `scheduled_task_actions.go`); each calls
+  `pauseTopicLoops` (`topic_loop.go`) after `SetArchived` succeeds with
+  archive on. An issue archive does not archive its discussion card, so it
+  changes no loop. Unarchiving changes no loop state: the loops stay paused
+  until a member resumes each one by hand in the dialog. A failed pause is
+  logged and the archive still answers: an archived topic's loops fire
+  nothing anyway (4.2 step 7). The lobby's loops stay. Deleting the topic
+  still deletes its loops (`handleDeleteTopic` -> `dropTopicLoops`, v0.5).
+  A topic pause (spec 179) keeps them and fires nothing; resume needs no
+  step.
 - **By the author leaving** the workspace, or losing the archive right: the
   loop fires nothing (4.2 step 7); the dialog says why, and anyone allowed
   may delete it or take it over by editing it (the editor becomes its
@@ -687,14 +698,14 @@ the store keeps it as the record of each fire.
 | send | `topicAgents` (`topic_reply.go:52`), `dispatchEnvelope` (`dispatch.go:228`), `commitRowTyped` (`ws.go:1037`) | the body, the UUIDv5 id, `loop_id` on the row |
 | hidden prompt | the `note_to_self` precedent (rdb `0278`) | the nine places of 5.2 (v0.7) |
 | box and desk | `recv` -> inbox + poke (`hubclient.go:612,988`) | nothing |
-| pause, archive | `AnyTopicPaused` (`store/topic_pause.go:74`), `messages.archived_at` | the two checks in `topicLoopFire`; delete on archive |
+| pause, archive | `AnyTopicPaused` (`store/topic_pause.go:74`), `messages.archived_at` | the two checks in `topicLoopFire`; pause on archive (v0.15), delete on topic delete |
 
 ## 7. Build order (rows a later lane can take)
 
 | row | depends on | kind | scope | tests and red control |
 |---|---|---|---|---|
 | **L1 rdb + store** | — | `complex_coding` | `csi-spl-rdb/src/sql/postgres/spool-hub/<NNNN>_topic_loops.sql` (`topic_loops` with the v0.4 columns of 5.1, `messages.loop_id`, the topic-head functions); `internal/store/{topic_loop.go,topic_loop_postgres.go,topic_loop_memory.go,topic_loop_test.go}`; `view_postgres.go`, `view_topics_batch.go`, `fallback_postgres.go`, `fallback_memory.go`; v0.7: `channels_postgres.go`, `channels_memory.go`, `view_changes_postgres.go`, `view_changes.go`, `topic_export.go`; `rls_test.go`; `internal/channelmove/catalogue.go` | `PRE_PUSH_TIER=full`: Postgres + Memory parity; each of the eleven keys is accepted and an unknown one refused, `before_human_reply` included (v0.6); each field CHECK (keyword, idle, daily) refuses a stray or missing value; `ClaimDueTopicLoops` claims each of the three due columns, reports it in `Due` and its pre-move time in `DueAt` (v0.5), moves `daily_due_at` across a DST change in `Europe/Helsinki` by one local day; `ArmTopicLoopIdle` / `ClearTopicLoopIdle` touch only that task's idle loops; the cap `UPDATE` never passes 12 under two concurrent fires and rolls over after an hour; a `loop_id` row is in no view, no topic head and no fallback read, and (v0.7) in no channel count or unread, no view change and no topic export row; a negative `fires_in_hour` or `fires_total` is refused; RLS covers the table. Red control: drop `AND m.loop_id IS NULL` from the topic view statement, and the hidden-row test fails. |
-| **L2 hub** | L1 | `complex_coding` | `internal/hub/{topic_loop.go,topic_loop_fire.go,topic_loop_test.go,topic_loop_fire_test.go}`; the hooks in `wui.go` (before and after the store) and `ws.go`; the `fanoutWUI` skip; the time ticker `runTopicLoopTimer`; v0.5: the `DeleteTopicLoops` calls in `topic_archive.go` (4.5) | Each of the eleven boxes fires on its event; v0.6: the target agent's first reply within 30 min of a fire does not fire that loop (any post trigger: agent reply, keyword, file, blocker); v0.8 (N4 B): nor another loop's `after_agent_reply` box, while another loop's keyword box still fires on it, and its next reply, or a reply after 30 min, fires it again; the keyword match at word edges (and not inside a word); a file post fires `post_has_file`, a plain one does not; a blocker fires from an agent-to-agent send, a browser post and a kind change, and the kind change back does not; an idle loop fires once after n minutes with no agent reply, never after an agent reply, and re-arms on a later human post; a daily loop fires once a day at its local time; an issue status change fires the loops of each linked topic once, a priority-only change does not; `before_agent_reply`'s prompt reaches the box before the post; a time loop fires once per due tick across two hub instances and never catches up a burst; a post matching two boxes fires once; a replay does not; a loop prompt message does not; HUB-0 and pause notices do not; paused loops, paused and archived topics do not; the 13th fire in an hour does not; v0.5: a loop with `every_n_minutes` and `daily_at` whose daily fire follows an interval fire sends both (two msg_ids); archiving or deleting the topic leaves no loop, unarchiving brings none back; a member whose session id is not a v:1 id sets a loop that fires, from the derived `HUM-<n>`; the policy table (`everyone`, `admins`, `starter`); no browser frame for a loop row; `TestRoundTripsPerRequest` shows no extra round trip on a tenant with no loop. Red control: remove the cap check, and the agent-reply self-fire test passes 12. |
+| **L2 hub** | L1 | `complex_coding` | `internal/hub/{topic_loop.go,topic_loop_fire.go,topic_loop_test.go,topic_loop_fire_test.go}`; the hooks in `wui.go` (before and after the store) and `ws.go`; the `fanoutWUI` skip; the time ticker `runTopicLoopTimer`; v0.5: the `DeleteTopicLoops` calls in `topic_archive.go` (4.5) | Each of the eleven boxes fires on its event; v0.6: the target agent's first reply within 30 min of a fire does not fire that loop (any post trigger: agent reply, keyword, file, blocker); v0.8 (N4 B): nor another loop's `after_agent_reply` box, while another loop's keyword box still fires on it, and its next reply, or a reply after 30 min, fires it again; the keyword match at word edges (and not inside a word); a file post fires `post_has_file`, a plain one does not; a blocker fires from an agent-to-agent send, a browser post and a kind change, and the kind change back does not; an idle loop fires once after n minutes with no agent reply, never after an agent reply, and re-arms on a later human post; a daily loop fires once a day at its local time; an issue status change fires the loops of each linked topic once, a priority-only change does not; `before_agent_reply`'s prompt reaches the box before the post; a time loop fires once per due tick across two hub instances and never catches up a burst; a post matching two boxes fires once; a replay does not; a loop prompt message does not; HUB-0 and pause notices do not; paused loops, paused and archived topics do not; the 13th fire in an hour does not; v0.5: a loop with `every_n_minutes` and `daily_at` whose daily fire follows an interval fire sends both (two msg_ids); archiving or deleting the topic leaves no loop, unarchiving brings none back (v0.15: archiving pauses them instead, 8.11); a member whose session id is not a v:1 id sets a loop that fires, from the derived `HUM-<n>`; the policy table (`everyone`, `admins`, `starter`); no browser frame for a loop row; `TestRoundTripsPerRequest` shows no extra round trip on a tenant with no loop. Red control: remove the cap check, and the agent-reply self-fire test passes 12. |
 | **L2b orc** | L1 | `simple_coding` | `spl-unanswered-sweep.func.sh`, `unanswered-sweep-classify.py`, `spl-take-auto.func.sh` and their tests | a loop row is never listed, re-sent or escalated, and never taken. Red control: drop the skip, and the sweep test lists the loop prompt as unanswered. |
 | **L3 wui** | L2 | `simple_coding`, then `i18n` (agy has the last word on the locales) | `msg-menu.mjs`, `topic-menu.mjs`, `MessageMenu.vue`, `MessageCard.vue`, `TopicLoopsDialog.vue`, `spool-client*.mjs`, `i18n/locales/*.json` | `pnpm run typecheck`, `test:unit` (i18n parity, untranslated and raw-text gates, cleancode, a `topic-loops` unit test of the menu lock, the form's at-least-one-trigger rule, and each of the four fields required exactly with its box: n, keyword, idle n, time and zone). Red control: a raw string in the dialog, and `i18n-no-raw-text` fails. |
 | **L4 e2e** | L3 | `tests` | `csi-spl-wui/tests/e2e/topic-loops.test.mjs` | `BASE_URL=<bundle> pnpm run test:e2e` on the mock: add a loop from the menu, edit it, pause it, delete it; a human post shows no loop prompt card in the topic. Red control: skip the emit, and the dialog never opens. |
@@ -1069,7 +1080,7 @@ trigger to its rows.
   stays for a zero `DueAt`. The seed string format is unchanged.
 - **Point 2, owned: archive deletes loops.** Row L2: the two calls in
   `topic_archive.go` (4.5); L1 already has `DeleteTopicLoops`. Topic delete
-  added (v0.5).
+  added (v0.5). v0.15 replaces the archive half: archive pauses (8.11).
 - **Point 3, corrected: `SetBy` is the member id** (`hum`), not the v:1
   `from`; the v:1 id is derived at fire time by `editorID`'s rule (7.1.1,
   "The author's two ids"). Equal on a Postgres hub today, so this fixes the
@@ -1353,6 +1364,32 @@ under it);
 Red control: the same e2e on the v0.12 tree fails parts 2, 6 and 10; on the
 v0.13 tree (`fa605c26f`, the base `28f9c450a`'s component) it fails parts 10 and 11, 54 of 68, the
 four 1280 asserts among them (Save at 1319 px against a body bottom of 719 px).
+
+### 8.11 Changes from v0.14 (archive pauses the loops, v0.15, SPL-6973)
+
+HUM-10 (workspace csitea, msg `f7fdb13e-7723-4128-8886-689f3e4ca277`,
+2026-12-01 11:33:33Z, verbatim): "make sure that in cases like this the
+loops do not fire even if they are not paused for an archived discussion.
+An archived discussion should pause all of the loops , but an unarchiving
+would not trigger them back".
+
+- Before: the WUI archive and a scheduled task's archive deleted the
+  topic's loops; a box agent's archive (`spool archive`) left them `on`,
+  so unarchiving made them fire again.
+- Now (4.5): every archive path pauses every `on` loop of the topic
+  (`pauseTopicLoops`, `internal/hub/topic_loop.go`); rows, prompts and
+  triggers are kept; unarchiving resumes none; deleting the topic still
+  deletes them. The fire guard (`loopTopicHeld`, `topic_loop_fire.go`) is
+  unchanged and still refuses every fire of an archived topic.
+- WUI: no change. The dialog already lists paused loops with a Resume
+  button per loop.
+- Tests (Memory, and Postgres under `SPOOL_TEST_PG_DSN`):
+  `TestTopicLoopArchivePausesUnarchiveResumesNone` (WUI and box paths: a
+  loop `on` -> archive -> `paused`, row kept; unarchive -> still `paused`;
+  a due timer and an agent reply fire nothing; resumed by hand, the timer
+  fires), `TestScheduledTaskArchivePausesTopicLoops`,
+  `TestTopicLoopArchivePausesDeleteDropsLoops`. Red control: drop the
+  `pauseTopicLoops` call on a path and its case fails.
 
 ## 9. Channel loops (v0.9 SPL-6440; v0.10 SPL-6474)
 

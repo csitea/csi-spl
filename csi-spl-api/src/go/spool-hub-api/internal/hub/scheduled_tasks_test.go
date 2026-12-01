@@ -278,6 +278,29 @@ func TestScheduledTaskMissedTickRunsOnce(t *testing.T) {
 	}
 }
 
+// Spec 182 v0.15 (owner msg f7fdb13e): a scheduled task's archive pauses
+// the topic's loops and keeps them, as the WUI's and a box's do. Control:
+// drop pauseTopicLoops from taskArchiveCard and the loop stays on.
+func TestScheduledTaskArchivePausesTopicLoops(t *testing.T) {
+	ctx := context.Background()
+	r := newTaskRig(t)
+	topic := r.post(t, "ops", "", "HUM-1", "archive me")
+	ls := r.st.(store.TopicLoopStore)
+	l, err := ls.AddTopicLoop(ctx, r.tid, store.TopicLoop{TaskID: topic, Prompt: "status?", Triggers: []string{store.LoopEveryHour},
+		SetBy: "HUM-1", SetAt: r.clock()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.run(r.task(t, "HUM-1", "topic", []string{"ops"}, "archive", "archive", store.TaskActionSpec{}))
+	if _, st := r.card(t, topic); st.ArchivedAt.IsZero() {
+		t.Fatal("archive: the topic is not archived")
+	}
+	got, err := ls.TopicLoops(ctx, r.tid, topic)
+	if err != nil || len(got) != 1 || got[0].LoopID != l.LoopID || got[0].State != store.TopicLoopPaused || got[0].Prompt != "status?" {
+		t.Fatalf("loops after a task's archive: %+v %v, want the one loop paused", got, err)
+	}
+}
+
 // Each fixed action changes its object through its route's store path.
 func TestScheduledTaskFixedActionsChangeTheirObjects(t *testing.T) {
 	ctx := context.Background()

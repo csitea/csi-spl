@@ -65,7 +65,7 @@ Every message row features a dedicated action menu. You can access it by clickin
 | **Move to channel…** / **Move to topic…** | Moves a topic to another channel, or a reply to another topic. | `Shift + M` |
 | **Merge into…** | Merges this whole topic into another topic. | `Shift + M` |
 | **Discussion loops…** | On a topic card, on a desktop, opens the topic's loops: the prompts posted into it on a schedule or an event. Greyed, with the reason, for whom the topic's archive setting does not allow it; then the key does nothing too. | `Shift + L` |
-| **Archive** | Archives the topic. To bring it back, click **Undo** on the "Archived" note, or the topic's **Archived** label. On a phone it sits high in the menu, next to Edit. | `Shift + A` |
+| **Archive** | Archives the topic. To bring it back, click **Undo** on the "Archived" note, or the topic's **Archived** label. On a phone it sits high in the menu, next to Edit. Archiving a topic, here, by an agent or by a scheduled task, pauses all its discussion loops; bringing it back resumes none, so resume each one in **Discussion loops…**. | `Shift + A` |
 | **Delete Message** | Removes the message, or the topic and its replies. Asks first. | `Shift + D` |
 
 On a phone the same menu is the long-press sheet. Swipe a topic card left to archive it, and swipe right to open this menu. Swipe a reply in the topic view left to hide it, as **Hide from flow** does. A swipe that starts at the screen's start edge is **Back**, not the menu.

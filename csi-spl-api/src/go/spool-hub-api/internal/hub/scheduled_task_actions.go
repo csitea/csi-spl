@@ -141,7 +141,7 @@ func (s *Server) taskArchiveCard(ctx context.Context, rc taskRunCtx, card store.
 	if err != nil {
 		return err
 	}
-	s.dropTopicLoops(ctx, rc.tenant, card.TaskID)
+	s.pauseTopicLoops(ctx, rc.tenant, rc.actor.id, card.TaskID)
 	s.fanoutTopic(ctx, rc.tenant, card, withType(topicArchivedFrame, card, archivedBody(card, st)))
 	s.pushFlowCountsAll(ctx, rc.tenant)
 	s.afterIssueFollow(ctx, rc.tenant, rc.actor.id, st.Followed)

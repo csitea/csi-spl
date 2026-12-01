@@ -1187,9 +1187,10 @@ func TestTopicLoopDailyAfterIntervalFiresBoth(t *testing.T) {
 	}
 }
 
-// Point 2: archiving or deleting the topic leaves no loop; unarchiving
-// brings none back. HUM-1 started the #lobby card, so it may do both.
-func TestTopicLoopArchiveAndDeleteDropLoops(t *testing.T) {
+// Point 2 (v0.15, owner msg f7fdb13e): archiving the topic pauses its loops
+// and keeps them; unarchiving resumes none; deleting the topic leaves no
+// loop. HUM-1 started the #lobby card, so it may do all three.
+func TestTopicLoopArchivePausesDeleteDropsLoops(t *testing.T) {
 	r := newLoopRig(t)
 	r.lobbyTopic(t)
 	ctx := context.Background()
@@ -1200,9 +1201,17 @@ func TestTopicLoopArchiveAndDeleteDropLoops(t *testing.T) {
 		}
 		return rows[0].MsgID
 	}
-	count := func() int {
+	paused := func(label string, want int) {
+		t.Helper()
 		ls, _ := r.d.TopicLoops(ctx, r.tid, r.task)
-		return len(ls)
+		if len(ls) != want {
+			t.Fatalf("%s: %d loops, want %d", label, len(ls), want)
+		}
+		for _, l := range ls {
+			if l.State != store.TopicLoopPaused {
+				t.Fatalf("%s: loop %s is %s, want paused", label, l.LoopID, l.State)
+			}
+		}
 	}
 	r.addLoop(t, loopBody(store.LoopAfterHumanReply))
 	r.addLoop(t, loopBody(store.LoopAfterAgentReply))
@@ -1210,22 +1219,15 @@ func TestTopicLoopArchiveAndDeleteDropLoops(t *testing.T) {
 	if code, out := call(t, r.e, r.tid, http.MethodPut, "/v1/messages/"+id+"/archive", "HUM-1", nil); code != http.StatusOK {
 		t.Fatalf("archive: %d %v", code, out)
 	}
-	if n := count(); n != 0 {
-		t.Fatalf("archived topic keeps %d loops", n)
-	}
+	paused("archived topic", 2)
 	if code, out := call(t, r.e, r.tid, http.MethodDelete, "/v1/messages/"+id+"/archive", "HUM-1", nil); code != http.StatusOK {
 		t.Fatalf("unarchive: %d %v", code, out)
 	}
-	if n := count(); n != 0 {
-		t.Fatalf("unarchive brought back %d loops", n)
-	}
-	r.addLoop(t, loopBody(store.LoopAfterHumanReply))
+	paused("unarchived topic", 2)
 	if code, out := call(t, r.e, r.tid, http.MethodDelete, "/v1/messages/"+id+"/topic", "HUM-1", nil); code != http.StatusOK {
 		t.Fatalf("delete topic: %d %v", code, out)
 	}
-	if n := count(); n != 0 {
-		t.Fatalf("deleted topic keeps %d loops", n)
-	}
+	paused("deleted topic", 0)
 }
 
 // Point 3: a member whose session id is not a v:1 id sets a loop. SetBy

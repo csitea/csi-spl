@@ -217,7 +217,7 @@ func (s *Server) handleArchiveTopic(w http.ResponseWriter, r *http.Request) {
 	}
 	s.o.Log.Info().Str("tenant", c.t.ID).Str("msg_id", c.m.MsgID).Str("by", c.from).Bool("archived", archive).Msg("topic archive")
 	if archive {
-		s.dropTopicLoops(r.Context(), c.t.ID, c.ownTask)
+		s.pauseTopicLoops(r.Context(), c.t.ID, c.from, c.ownTask)
 	}
 	out := archivedBody(c.m, st)
 	s.fanoutTopic(r.Context(), c.t.ID, c.m, withType(topicArchivedFrame, c.m, out))

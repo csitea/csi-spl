@@ -114,6 +114,7 @@ Status values:
 | 39 | M3 e2e runs on dev (pins, native account, invite) | CLE-3372 | final-m3-e2e-dev.md | `do_spl_m3_e2e` (260aec3, d97bdad) | **existing** |
 | 40 | hand SQL read of tenant_memberships through the proxy | CLE-3372 | t1-bootstrap-owner-taken-by-e2e.md | `do_spl_db_query` | **harvested** 071f750 |
 | 41 | `make do-tf-plan` over all 13 steps × 2 envs | CLE-3356 | `CLE-3356/outbox/.plan-all.sh` | `do_tf_sweep_steps` (DRY_RUN=1 default, STEPS defaults to every step) | **harvested** 071f750 |
+| 42 | a project's apex and www A records moved to a new IP (a ramp-down; asked 2026-12-01, before any hand run) | c-291 | SPL-6406 | `DNS_ZONE=<zone> DNS_ZONE_PROJECT=<project> FQDN=<name> IP=<ipv4> ./run -a do_gcp_dns_set_a` (iac), one run per name. It REPLACES the A rrset with the one IP (creates it if absent; `do_provision_firebase_dns` unions, so the old IP would stay), as the zone project's SA in a throwaway gcloud config, then reads it back. A dry run unless `DRY_RUN=0`. Test `gcp-dns-set-a.tst.sh` | **harvested** SPL-6406 |
 
 These were proposed but never run: the dev 019 site delete + `state rm`
 (cancelled by the owner), and a zone-scoped `dns.admin` grant.

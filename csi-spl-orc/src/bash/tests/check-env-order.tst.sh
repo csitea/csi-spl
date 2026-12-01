@@ -22,7 +22,8 @@
 #   5c. SPL-6927: each plan holds the tf-runner restart lock SHARED (as the
 #       make targets' $(TF_RUNNER_LOCKED))     -> the stub sees it held
 #      a restart holds it past TF_RUNNER_LOCK_WAIT_S -> every tf row busy,
-#       no plan runs, BUSY line, rc 75; a prd-leads row still wins, rc 1
+#       no plan runs, ONE lock wait (counted by a flock shim, not timed),
+#       BUSY line, rc 75; a prd-leads row still wins, rc 1
 #      CONTROL: a restart that releases it in time -> the plans run, rc 0
 #   6. the action plans only: no apply, no gcloud, no provision
 #   7. the daily tick script: prd leads -> one note (DRY_RUN=0 only); fine
@@ -162,12 +163,17 @@ check "5c. a plan with the lock free runs" 0 'ENV_ORDER OK' LOCKPROBE="$T/probe"
 [[ "$(sort "$T/probe" 2>/dev/null | tr '\n' ' ')" == "dev held prd held " ]] \
   && pass "5c. each plan exec runs holding the restart lock" || fail "5c. probe: $(cat "$T/probe" 2>&1)"
 exec {held}>>"$T/restart.lock"; flock -x "$held"
-s0=$SECONDS
+# SPL-6980: count the lock waits, not the wall clock (a loaded box outlasts any
+# bound): the shim logs each flock call of the action, then runs the real one
+mkdir -p "$T/flockshim"
+printf '#!/bin/sh\necho "$*" >>"%s"\nexec %s "$@"\n' "$T/waits" "$(command -v flock)" >"$T/flockshim/flock"
+chmod +x "$T/flockshim/flock"
 check "5c. a restart holds the lock past the wait -> busy, rc 75" 75 '^tf +030-x +- +- +busy .*busy, retry' \
-  ENV_ORDER_STEPS=030-x,031-y TF_RUNNER_LOCK_WAIT_S=1 PLANLOG="$T/plans"
+  ENV_ORDER_STEPS=030-x,031-y TF_RUNNER_LOCK_WAIT_S=1 PLANLOG="$T/plans" PATH="$T/flockshim:$PATH"
 grep -qE '^tf +031-y +- +- +busy +not planned' <<<"$out" && grep -q '^ENV_ORDER BUSY: 2 tf row(s) not planned' <<<"$out" \
-  && [[ ! -s "$T/plans" ]] && (( SECONDS - s0 < 5 )) \
-  && pass "5c. busy: no plan ran, the later step not waited on, one BUSY line" || fail "5c. busy: $out / plans=$(cat "$T/plans" 2>&1)"
+  && [[ ! -s "$T/plans" ]] && [[ "$(grep -c -- '^-s -w ' "$T/waits" 2>/dev/null)" -eq 1 ]] \
+  && pass "5c. busy: no plan ran, one lock wait (dev 030-x), the later step not waited on, one BUSY line" \
+  || fail "5c. busy: $out / plans=$(cat "$T/plans" 2>&1) / waits=$(cat "$T/waits" 2>&1)"
 check "5c. busy, but a row shows prd ahead -> rc 1 wins" 1 '^hub +served .* prd-leads' \
   TF_RUNNER_LOCK_WAIT_S=0 LAG_HUB_URL="$(fixture "$C1" dh5)"
 exec {held}>&-

@@ -239,7 +239,7 @@ One shared pure function `store.NormalizeTopicTag(raw string) (slug string, err 
 |---|---|
 | Unicode normalization (NFC) | Apply Unicode **NFC** (`golang.org/x/text/unicode/norm.NFC.String`; `String.prototype.normalize('NFC')` in WUI preview) before lowercasing, then lowercase (`strings.ToLower`), then apply NFC again so decomposed forms (e.g. `e` + U+0301) match composed `é`. |
 | Leading/trailing whitespace & `#` | Trim (`strings.TrimSpace`), strip all leading `#` (`strings.TrimLeft(s, "#")`), re-trim so `#billing` and `billing` normalize to `billing`. |
-| Case | Always folded to lowercase (`strings.ToLower`, Unicode-aware; locked by form `115fd5b2` #2A, no separate display-case column). Unit tests MUST explicitly cover decomposed `e\u0301` == `é`, Hebrew, Cyrillic, and Turkish `İ` / `ı` (`strings.ToLower("İ")` yields `i\u0307`, where U+0307 is `\p{Mn}`). |
+| Case | Always folded to lowercase (`strings.ToLower`, Unicode-aware; locked by form `115fd5b2` #2A, no separate display-case column). Unit tests MUST explicitly cover decomposed `e\u0301` == `é`, Hebrew, Cyrillic, and Turkish `İ` / `ı`. Go's `strings.ToLower` applies no Turkish special casing: `strings.ToLower("İ")` == `"i"` (plain U+0069, no U+0307) and `strings.ToLower("ı")` == `"ı"` (printed with `%q`, go1.26.10). The hub test is the reference: `api/internal/store/topic_tags_test.go` (`"\u0130stanbul"` -> `"istanbul"`). |
 | Internal spaces | Any run of Unicode whitespace (`unicode.IsSpace`) collapsed to a single `-`; consecutive `-` collapsed to one `-`; leading/trailing `-` trimmed. |
 | Allowed characters | Unicode letters (`\p{L}`), non-spacing combining marks (`\p{Mn}`, only immediately following `\p{L}` or `\p{Mn}` — supports Turkish `i\u0307`, Hebrew niqqud, stacked diacritics across our 19 locales), Unicode digits (`\p{N}`), `-`, `_`, `.`; must contain at least one `\p{L}` or `\p{N}` (rejects bare `-`, `.`, `..`, control chars, slashes, **commas**, quotes, HTML brackets — forbidding `,` guarantees unambiguous multi-tag URLs `/tag/<slug1>,<slug2>`). |
 | Length | `1..40` Unicode runes (`utf8.RuneCountInString`), at most 128 UTF-8 bytes (`ErrBadTopicTag` -> `400 bad_tag`). |
@@ -527,4 +527,10 @@ All 9 earlier questions — 3 in form `dece6b4a` (section 0.1, msg `bfaf397e-ddb
 | **N2** T5 was the largest WUI row (sidebar + `/tag` page + chips + 15 keys) | Split T5 into sequential **T5a** (sidebar tabs, `SidebarTopicTags.vue`, `useSidebarRowKeys.ts`, 7 keys) and **T5b** (`/tag/[slug]` page, filter bar, `MessageCard.vue` chips, 8 keys) | 3.1, 3.5, 5 (T5a, T5b, T6, T7), 6 |
 | **N3** `setLinkOpenHook` sits at `ChannelSidebar.vue:804` (`:805` is the regex line) | Updated citation to `ChannelSidebar.vue:804-805` | 3.1, 5 (T5a) |
 
-<!-- version: 0.3.1 · updated: 2026-11-26 · last-edit: 2026-11-25T23:07:00Z -->
+### 7.4 v0.3.2 (R7 `c-137` finding N4, FAIL `4e8a01de` on SPL-6898)
+
+| Finding | Resolution | Section |
+|---|---|---|
+| **N4** 2.3 "Case" row said `strings.ToLower("İ")` yields `i\u0307`; Go returns `"i"`, as the hub test asserts | Corrected the row to `strings.ToLower("İ")` == `"i"` (no U+0307) and `strings.ToLower("ı")` == `"ı"`, kept the Turkish `İ` / `ı` test requirement, named `api/internal/store/topic_tags_test.go` the reference; 7.1 row N4 does not repeat the claim, left as is | 2.3 |
+
+<!-- version: 0.3.2 · updated: 2026-12-01 · last-edit: 2026-12-01T08:09:51Z -->

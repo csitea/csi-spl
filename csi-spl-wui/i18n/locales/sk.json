@@ -243,6 +243,11 @@
       "label": "Počítať môj čas čítania",
       "hint": "Kým je táto karta otvorená a ste v nej aktívni, tieto minúty sa započítajú do navrhovaných hodín. Vypnuté: počítajú sa len vaše príspevky a stretnutia. Tieto minúty vidíte len vy. Uložené pre tento pracovný priestor."
     },
+    "page_size": {
+      "label": "Veľkosť stránky",
+      "hint": "Koľko položiek zoznam zobrazí na začiatku a pridá pri každom „Načítať viac“: celé číslo od {min} do {max}. Predvolene {def}. Uložené pre tento pracovný priestor.",
+      "invalid": "Zadajte celé číslo od {min} do {max}."
+    },
     "apps": {
       "title": "Aplikácie v tomto telefóne",
       "hint": "Nainštalujte pracovný priestor ako aplikáciu do tohto zariadenia. Každý pracovný priestor je samostatná aplikácia.",

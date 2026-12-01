@@ -98,7 +98,8 @@ export function hubSort(s) {
   return DEFAULT_SORT.col // no explicit sort = the product default (priority)
 }
 
-/** t1 d5d00918: the Issues list is paged by ISSUE_PAGE rows, Load more for the next. */
+/** t1 d5d00918: the Issues list's page when the reader never picked a page size
+    (SPL-6933: pages/issues.vue reads currentPageRead), Load more for the next. */
 export const ISSUE_PAGE = 30
 
 /* the sheet's columns as the hub's paged sorts (hub issues_page.go) */

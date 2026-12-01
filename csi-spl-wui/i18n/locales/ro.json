@@ -243,6 +243,11 @@
       "label": "Numără timpul meu de citire",
       "hint": "Cât timp această filă este deschisă și ești activ în ea, acele minute se adaugă la orele sugerate. Oprit: se numără doar postările și întâlnirile tale. Doar tu vezi aceste minute. Păstrat pentru acest spațiu de lucru."
     },
+    "page_size": {
+      "label": "Dimensiunea paginii",
+      "hint": "Câte elemente arată o listă la început și adaugă la fiecare „Încarcă mai multe”: un număr întreg de la {min} la {max}. Implicit {def}. Se păstrează pentru acest spațiu de lucru.",
+      "invalid": "Introduceți un număr întreg de la {min} la {max}."
+    },
     "apps": {
       "title": "Aplicații pe acest telefon",
       "hint": "Instalează un spațiu de lucru ca aplicație pe acest dispozitiv. Fiecare spațiu de lucru este o aplicație separată.",

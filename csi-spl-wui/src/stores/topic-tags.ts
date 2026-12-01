@@ -2,14 +2,15 @@ import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import { useSpoolApi } from '~/composables/useSpoolApi'
 import { useLive } from '~/composables/useLive'
+import { currentPageSize } from '~/composables/usePageSize'
 import { hasEveryTag, normalizeTopicTag } from '~/utils/topic-tags'
 import type { TopicRow, TopicTagRow, TopicTagsChange } from '~/types/spool'
 
 type TaggedTopic = TopicRow & { priority?: number }
 type Frame = Record<string, unknown>
 
-/** spec 196 3.3: one page of /tag/<a>,<b>, each topic with its newest line */
-const TAGGED_PAGE = 30
+/* spec 196 3.3: one page of /tag/<a>,<b>, each topic with its newest line;
+   a page is the reader's page size (SPL-6933, 30 when never picked) */
 
 /**
  * The tag list after one topic's tags went from `before` to `after`: each
@@ -64,7 +65,7 @@ function tagReads(api: SpoolApi, s: TagState) {
       s.next.value = null
       return
     }
-    const page = await api.listTopics({ tags: want, perTopic: 1, limit: TAGGED_PAGE, before })
+    const page = await api.listTopics({ tags: want, perTopic: 1, limit: currentPageSize(), before })
     if (s.activeTags.value.join(',') !== want.join(',')) return // a newer filter won
     noteRows(page.topics)
     const held = s.topics.value

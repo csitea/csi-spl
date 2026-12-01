@@ -243,6 +243,11 @@
       "label": "Skaičiuoti mano skaitymo laiką",
       "hint": "Kol šis skirtukas atidarytas ir jame esate aktyvūs, tos minutės įskaitomos į siūlomas valandas. Išjungta: skaičiuojami tik jūsų įrašai ir susitikimai. Šias minutes matote tik jūs. Saugoma šiai darbo erdvei."
     },
+    "page_size": {
+      "label": "Puslapio dydis",
+      "hint": "Kiek elementų sąrašas parodo iš pradžių ir prideda kaskart paspaudus „Įkelti daugiau“: sveikasis skaičius nuo {min} iki {max}. Numatytasis {def}. Išsaugoma šiai darbo sričiai.",
+      "invalid": "Įveskite sveikąjį skaičių nuo {min} iki {max}."
+    },
     "apps": {
       "title": "Programėlės šiame telefone",
       "hint": "Įdiekite darbo sritį kaip programėlę šiame įrenginyje. Kiekviena darbo sritis yra atskira programėlė.",

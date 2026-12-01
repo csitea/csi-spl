@@ -11,10 +11,12 @@
  * Messages prepend at the top: the newest is the first row, and a message
  * that just arrived sorts above the ones already there. The reply box is
  * the top Omnibox, not a second field in this pane.
- * The newest WINDOW (30) replies come first (order=desc); Load more reads the
- * next 30 older ones with before=<next>, so a long topic is never cut off.
+ * The newest page of replies comes first (order=desc); Load more reads the
+ * next page of older ones with before=<next>, so a long topic is never cut
+ * off. A page is the reader's page size (SPL-6933, currentPageSize(), 30
+ * when never picked).
  */
-import { WINDOW } from '~/stores/channel'
+import { currentPageSize } from '~/composables/usePageSize'
 import type { useTopicStore } from '~/stores/topic'
 import type { useSpoolApi } from '~/composables/useSpoolApi'
 import { mergeById } from '~/utils/feed.mjs'
@@ -76,7 +78,7 @@ function topicCatchUp({ topic, api, t }: TopicPaneReadOptions, { liveRows, loadE
 function watchTopicOpen({ topic, api, t }: TopicPaneReadOptions, s: ReadState, { loadOlder, loadOldestRow }: Pager) {
   const { liveRows, loadError, loadErr, retryTick, loading, search, lastLive, olderCursor, oldestRow, archivedAt, mockHead } = s
   /* CLE-77909: a link to a reply (/m/<id>, #<msg_id>) older than the newest
-     WINDOW: read older pages until it is held, so the feed can scroll to it and
+     page: read older pages until it is held, so the feed can scroll to it and
      mark it. At most HASH_PAGES pages; past that the reader pages by hand. */
   const HASH_PAGES = 10
   const route = useRoute()
@@ -103,7 +105,7 @@ function watchTopicOpen({ topic, api, t }: TopicPaneReadOptions, s: ReadState, {
     if (!open || !id) return
     if (api.mock) {
       /* t1 404cd808: the mock pane shows no read, but marks an archived topic as the live one does */
-      void withSessionRetry(api, () => api.getTopic(id, { order: 'desc', limit: WINDOW })).then((d) => {
+      void withSessionRetry(api, () => api.getTopic(id, { order: 'desc', limit: currentPageSize() })).then((d) => {
         if (topic.parentTaskId !== id) return
         archivedAt.value = archiveStamp(d)
         mockHead.value = (d.messages || []) as SpoolMessage[]
@@ -122,7 +124,7 @@ function watchTopicOpen({ topic, api, t }: TopicPaneReadOptions, s: ReadState, {
     }
     loading.value = true
     try {
-      const data = await withSessionRetry(api, () => api.getTopic(id, { order: 'desc', limit: WINDOW })) as { messages?: SpoolMessage[], next?: string | null }
+      const data = await withSessionRetry(api, () => api.getTopic(id, { order: 'desc', limit: currentPageSize() })) as { messages?: SpoolMessage[], next?: string | null }
       if (topic.parentTaskId !== id) return
       liveRows.value = data.messages || []
       olderCursor.value = data.next || null
@@ -139,13 +141,13 @@ function watchTopicOpen({ topic, api, t }: TopicPaneReadOptions, s: ReadState, {
 }
 
 function topicPager({ topic, api, t }: TopicPaneReadOptions, { liveRows, loadError, loadErr, olderCursor, loadingOlder, oldestRow, mockHead }: ReadState): Pager {
-  /** Load more: the next WINDOW older replies (before=<next>), merged by msg_id. */
+  /** Load more: the next page of older replies (before=<next>), merged by msg_id. */
   async function loadOlder() {
     const id = topic.parentTaskId
     if (!id || !olderCursor.value || loadingOlder.value) return
     loadingOlder.value = true
     try {
-      const data = await withSessionRetry(api, () => api.getTopic(id, { order: 'desc', limit: WINDOW, before: olderCursor.value || undefined })) as { messages?: SpoolMessage[], next?: string | null }
+      const data = await withSessionRetry(api, () => api.getTopic(id, { order: 'desc', limit: currentPageSize(), before: olderCursor.value || undefined })) as { messages?: SpoolMessage[], next?: string | null }
       if (topic.parentTaskId !== id) return
       liveRows.value = mergeById([...liveRows.value, ...mockHead.value], data.messages || []).rows as SpoolMessage[]
       mockHead.value = []

@@ -66,6 +66,8 @@ export interface SessionClaims {
   second_currency?: string | null
   /** Spec 097 11.8.2 The remembered Calendar filter, per workspace: tag ids or ['none'] alone, To-do issue label ids; null = no filter. */
   calendar_filter?: CalendarFilter | null
+  /** SPL-6933 "Page size": the rows a paged list shows and adds per Load more, 1..999, per workspace; null = never picked (30). */
+  page_size?: number | null
 }
 
 /** Spec 097 11.8.2: the hub's auth.CalendarFilter, at most 20 of each list. */
@@ -218,6 +220,14 @@ function claimMirrors(claims: Ref<SessionClaims | null>) {
   return { setPreferredLocale, setDiagnosticsEnabled, setName, setPreferredTheme, setSubmitKey, setRailOrder, setViewPref, setIssuesColumns, setIssuesSort, setPaneSizes, setTimeZone, setKeyboardShortcuts, setHoursReading }
 }
 
+/* SPL-6933: mirror the page size (optimistic; reverted on a failed save); null = never picked (30). */
+function pageSizeMirror(claims: Ref<SessionClaims | null>) {
+  function setPageSize(size: number | null) {
+    if (claims.value) claims.value = { ...claims.value, page_size: size }
+  }
+  return { setPageSize }
+}
+
 /* Spec 097 11.8.2 (row T16): mirror the remembered Calendar filter after its save, without another probe; null forgets it. */
 function calendarFilterMirror(claims: Ref<SessionClaims | null>) {
   function setCalendarFilter(filter: CalendarFilter | null) {
@@ -289,5 +299,5 @@ export const useSessionStore = defineStore('session', () => {
   const label = computed(() => claims.value?.hum || claims.value?.name || claims.value?.email || '')
 
   watchSignedOutHint(state)
-  return { state, claims, label, ...probeActions(state, claims, auth), ...claimMirrors(claims), ...calendarFilterMirror(claims), ...signOutActions(state, claims, auth) }
+  return { state, claims, label, ...probeActions(state, claims, auth), ...claimMirrors(claims), ...calendarFilterMirror(claims), ...pageSizeMirror(claims), ...signOutActions(state, claims, auth) }
 })

@@ -243,6 +243,11 @@
       "label": "Räkna min lästid",
       "hint": "Medan den här fliken är öppen och du är aktiv i den räknas de minuterna till dina föreslagna timmar. Av: bara dina inlägg och möten räknas. Bara du ser de här minuterna. Sparas för den här arbetsytan."
     },
+    "page_size": {
+      "label": "Sidstorlek",
+      "hint": "Hur många objekt en lista visar först och lägger till vid varje ”Ladda fler”: ett heltal från {min} till {max}. Standard {def}. Sparas för den här arbetsytan.",
+      "invalid": "Ange ett heltal från {min} till {max}."
+    },
     "apps": {
       "title": "Appar på den här telefonen",
       "hint": "Installera en arbetsyta som app på den här enheten. Varje arbetsyta är en egen app.",

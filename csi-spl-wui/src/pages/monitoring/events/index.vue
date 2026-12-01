@@ -239,6 +239,7 @@
 
 <script setup lang="ts">
 import { useSessionStore } from '~/stores/session'
+import { currentPageSize } from '~/composables/usePageSize'
 import { createEventsClient, eventsErrorKey } from '~/utils/event-log.mjs'
 import { deleteEventIds, eventsDeleteErrorKey } from '~/utils/event-delete'
 import { keepShown, pageState, rangeSelect, toggleAll, toggleKey } from '~/utils/issues-bulk'
@@ -292,8 +293,6 @@ type LogApi = {
   deleteLogEvents: (scope: LogScope, ids: number[]) => Promise<unknown>
 }
 type ScopeResult = { ok: boolean, data: unknown, error: string }
-
-const EVENTS_PAGE = 30
 
 const { t } = useI18n({ useScope: 'global' })
 const route = useRoute()
@@ -505,9 +504,10 @@ async function load(before = 0, append = false) {
   else loading.value = true
   loadError.value = ''
   /* owner 73c9704c: "use the last 30 entries ... to be quick and nimble" -
-     a page of 30, Load more for older (it was 50) */
+     a page of 30, Load more for older (it was 50); SPL-6933: a page is the
+     reader's page size, 30 when never picked */
   const s = scope.value
-  const q = { limit: EVENTS_PAGE, before }
+  const q = { limit: currentPageSize(), before }
   const res = s === 'mine' ? await client.list(q) : await scopeClient(s).list(q)
   /* the reader switched logs while this page was on its way */
   if (s !== scope.value) return

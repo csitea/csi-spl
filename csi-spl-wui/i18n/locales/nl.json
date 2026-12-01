@@ -243,6 +243,11 @@
       "label": "Mijn leestijd meetellen",
       "hint": "Zolang dit tabblad open is en je er actief in bent, tellen die minuten mee voor je voorgestelde uren. Uit: alleen je berichten en vergaderingen tellen. Alleen jij ziet deze minuten. Bewaard voor deze werkruimte."
     },
+    "page_size": {
+      "label": "Paginagrootte",
+      "hint": "Hoeveel items een lijst eerst toont en bij elke ‘Meer laden’ toevoegt: een geheel getal van {min} tot {max}. Standaard {def}. Bewaard voor deze werkruimte.",
+      "invalid": "Voer een geheel getal van {min} tot {max} in."
+    },
     "apps": {
       "title": "Apps op deze telefoon",
       "hint": "Installeer een werkruimte als app op dit apparaat. Elke werkruimte is een eigen app.",

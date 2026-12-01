@@ -243,6 +243,11 @@
       "label": "Count my reading time",
       "hint": "While this tab is open and you are active in it, those minutes count towards your suggested hours. Off: only your posts and meetings count. Only you see these minutes. Kept for this workspace."
     },
+    "page_size": {
+      "label": "Page size",
+      "hint": "How many items a list shows at first and adds on each Load more: a whole number from {min} to {max}. Default {def}. Kept for this workspace.",
+      "invalid": "Enter a whole number from {min} to {max}."
+    },
     "apps": {
       "title": "Apps on this phone",
       "hint": "Install a workspace as an app on this device. Each workspace is its own app.",

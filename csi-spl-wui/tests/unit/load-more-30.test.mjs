@@ -1,5 +1,6 @@
 // A feed shows 30 rows first, then a Load more button reads the next 30 from
-// the hub. It covers the Msgs list (channel / DM / lobby / topic page) and the
+// the hub. SPL-6933: 30 is the default; a reader's own page size (Settings ->
+// Behaviour, currentPageSize()) replaces it, read at each read. It covers the Msgs list (channel / DM / lobby / topic page) and the
 // right-hand topic pane, which read every reply in one 200-row call before.
 // Run: node --test tests/unit/load-more-30.test.mjs
 import { describe, it } from 'node:test'
@@ -25,12 +26,12 @@ describe('the page is 30 rows', () => {
     assert.match(read('src/stores/live.ts'), /import \{ WINDOW \} from '~\/utils\/feed-window\.mjs'\nexport \{ WINDOW \}\n/)
   })
 
-  it('the channel store asks the hub for 30 on the first read and on every Load more', () => {
+  it('the channel store asks the hub for a page on the first read and on every Load more', () => {
     const st = read('src/stores/channel.ts')
     const refresh = st.slice(st.indexOf('async function refresh'), st.indexOf('async function catchUp'))
-    assert.match(refresh, /limit: WINDOW \}/)
+    assert.match(refresh, /limit: currentPageSize\(\) \}/)
     const older = st.slice(st.indexOf('async function loadOlder'), st.indexOf('function setSearch'))
-    assert.match(older, /limit: WINDOW,/)
+    assert.match(older, /limit: currentPageSize\(\),/)
     assert.match(older, /loadingOlder\.value = true/)
   })
 
@@ -96,14 +97,14 @@ describe('TopicPane: the newest 30 replies, then older pages', () => {
   const reader = read('src/composables/useTopicPaneRead.ts')
 
   it('first read is newest first, 30 rows, and keeps the cursor', () => {
-    assert.match(reader, /api\.getTopic\(id, \{ order: 'desc', limit: WINDOW \}\)/)
+    assert.match(reader, /api\.getTopic\(id, \{ order: 'desc', limit: currentPageSize\(\) \}\)/)
     assert.match(reader, /olderCursor\.value = data\.next \|\| null/)
     assert.doesNotMatch(reader, /api\.getTopic\(id\)\)/)
   })
 
   it('Load more reads before=<next> and merges by msg_id', () => {
     const older = reader.slice(reader.indexOf('async function loadOlder'), reader.indexOf('async function loadOldestRow'))
-    assert.match(older, /order: 'desc', limit: WINDOW, before: olderCursor\.value \|\| undefined/)
+    assert.match(older, /order: 'desc', limit: currentPageSize\(\), before: olderCursor\.value \|\| undefined/)
     /* the mock's first page (mockHead) joins the held rows: empty on live */
     assert.match(older, /mergeById\(\[\.\.\.liveRows\.value, \.\.\.mockHead\.value\], data\.messages \|\| \[\]\)/)
 
@@ -121,5 +122,7 @@ describe('loadAll keeps its reach', () => {
     const st = read('src/stores/live.ts')
     assert.match(st, /const MAX_ALL_ROWS = 1000\n/)
     assert.match(st, /const MAX_PAGES = 2 \* Math\.ceil\(MAX_ALL_ROWS \/ WINDOW\)/)
+    /* SPL-6933: loadAll pages by WINDOW, never by the reader's page size (1 would be 1000 reads) */
+    assert.match(st, /await loadOlder\(s, undefined, WINDOW\)/)
   })
 })

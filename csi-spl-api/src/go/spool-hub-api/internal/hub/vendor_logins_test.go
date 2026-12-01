@@ -12,6 +12,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 
+	"github.com/csitea/csi-spl/spool-hub-api/internal/hub"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/msg"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/rbac"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/store"
@@ -392,4 +393,128 @@ func TestVendorLoginsNeverStoreInput(t *testing.T) {
 		t.Fatal("CONTROL: the hub log holds no relay id: the search reads nothing")
 	}
 	storeHolds(t, e, tid, "vm-a", relayInput)
+}
+
+// vlAuditCount is how many audit rows of tid read "op box result".
+func vlAuditCount(t *testing.T, e *env, tid, line string) int {
+	t.Helper()
+	rows, err := e.st.(store.VendorLogins).ListVendorLoginAudit(context.Background(), tid, store.VendorLoginAuditMax)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, r := range rows {
+		if r.Op+" "+r.Box+" "+r.Result == line {
+			n++
+		}
+	}
+	return n
+}
+
+// TestVendorLoginsFinalOnce (R7 W1): a box that repeats its final answer
+// on one relay gets ONE copy and writes ONE audit row; a copy relay that
+// answers signed_in starts no copy; a copied report keeps only the peers
+// the hub asked that copy for (R7 N3). RED CONTROL (fd3520e0b): 2 copy
+// frames for the 2 signed_in reports.
+func TestVendorLoginsFinalOnce(t *testing.T) {
+	e := relayEnv(t, nil, "claude")
+	tid, _ := e.tenant()
+	biz := seat(t, e, tid, rbac.BizOwner)
+	ca, fa := vlOnline(t, e, tid, vlPin(t, e, tid, "vm-a"))
+	vlPin(t, e, tid, "vm-b")
+	vlPin(t, e, tid, "vm-c")
+	if code, ans := vlOp(t, e, tid, biz, "claude", map[string]any{"op": "login"}); code != http.StatusAccepted || ans["source"] != "vm-a" {
+		t.Fatalf("login = %d %v, want 202, source vm-a", code, ans)
+	}
+	start, _ := nextRelayFrame(t, fa, wire.SigninOpStart)
+	in := wire.SigninRelayOutLane{State: wire.SigninStateSignedIn, Account: "acct-0123abcd"}
+	signinReport(t, ca, start.MsgID, in)
+	cp, _ := nextRelayFrame(t, fa, wire.SigninOpCopy)
+	signinReport(t, ca, start.MsgID, in)
+	noFrame(t, fa, "W1: a repeated signed_in on the source relay")
+	signinReport(t, ca, cp.MsgID, in)
+	noFrame(t, fa, "W1: a signed_in on the copy relay")
+	copied := wire.SigninRelayOutLane{State: wire.SigninStateCopied, Account: "acct-0123abcd", Peers: []string{"vm-b", "vm-x"}}
+	signinReport(t, ca, cp.MsgID, copied)
+	vlAuditHas(t, e, tid, biz, "login vm-a signed_in", "copy vm-b copied")
+	signinReport(t, ca, cp.MsgID, copied)
+	noFrame(t, fa, "W1: a repeated copied report")
+	for line, want := range map[string]int{"login vm-a signed_in": 1, "copy vm-b copied": 1, "copy vm-x copied": 0} {
+		if n := vlAuditCount(t, e, tid, line); n != want {
+			t.Errorf("audit %q: %d rows, want %d", line, n, want)
+		}
+	}
+	_, v := call(t, e, tid, http.MethodGet, "/v1/vendor-logins", biz, nil)
+	if strings.Contains(vlJSON(v), "vm-x") {
+		t.Errorf("N3: a peer the copy was not asked for is kept: %s", vlJSON(v))
+	}
+}
+
+// TestVendorLoginsCatchUpEnrolledOnly (R7 N1): a pinned box with no desk
+// recipient that says hello runs none of its pending ops, and they stay;
+// CONTROL: an enrolled box's pending logout runs at its hello.
+func TestVendorLoginsCatchUpEnrolledOnly(t *testing.T) {
+	e := relayEnv(t, nil, "claude")
+	tid, _ := e.tenant()
+	biz := seat(t, e, tid, rbac.BizOwner)
+	st := e.st.(store.VendorLogins)
+	bare := e.box(tid, "bare-1", "CLE-07")
+	e.pin(tid, bare)
+	vc := vlPin(t, e, tid, "vm-c")
+	for _, b := range []string{"bare-1", "vm-c"} {
+		if err := st.PutVendorLoginPending(context.Background(), tid, store.VendorLoginPending{Kind: "claude", Box: b, Op: vlLogoutOp, Actor: biz, At: time.Now()}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, fb := vlOnline(t, e, tid, bare)
+	noFrame(t, fb, "a box with no desk recipient is no enrolled pin")
+	_, fc := vlOnline(t, e, tid, vc)
+	nextRelayFrame(t, fc, wire.SigninOpLogout)
+	eventually(t, "vm-c's pending logout cleared", func() bool {
+		p, _ := st.ListVendorLoginPending(context.Background(), tid, "vm-c")
+		return len(p) == 0
+	})
+	if p, _ := st.ListVendorLoginPending(context.Background(), tid, "bare-1"); len(p) != 1 {
+		t.Errorf("bare-1's pending = %+v, want its logout kept", p)
+	}
+}
+
+// vlLogoutOp is the page's logout op as a pending row holds it.
+const vlLogoutOp = "logout"
+
+// TestVendorLoginsActAsAndUnconfirmed (R7 N5): the three routes refuse an
+// act-as session (act_as_refused) and an operator-made admin who is not
+// confirmed (admin_unconfirmed), as /v1/signin-relay does.
+func TestVendorLoginsActAsAndUnconfirmed(t *testing.T) {
+	mem := store.NewMemory()
+	cm := &cloneMemory{Memory: mem}
+	e := rbacEnv(t, func(o *hub.Options) { o.Store, o.SigninRelayKinds = cm, []string{"claude"} })
+	e.st = cm
+	tid, _ := e.tenant()
+	vlPin(t, e, tid, "vm-a")
+	first := seat(t, e, tid, rbac.BizOwner)
+	routes := func(as, want string) {
+		t.Helper()
+		for _, r := range []struct{ method, path string }{
+			{http.MethodGet, "/v1/vendor-logins"},
+			{http.MethodPost, "/v1/vendor-logins/claude"},
+			{http.MethodPut, "/v1/vendor-logins/labels/acct-0123abcd"},
+		} {
+			code, b := call(t, e, tid, r.method, r.path, as, map[string]any{"op": "status", "name": "work"})
+			if tok, _ := b["error"].(string); code != http.StatusForbidden || tok != want {
+				t.Errorf("%s %s = %d %q, want 403 %s", r.method, r.path, code, tok, want)
+			}
+		}
+	}
+	if code, _ := call(t, e, tid, http.MethodGet, "/v1/vendor-logins", first, nil); code != http.StatusOK {
+		t.Fatalf("CONTROL operator-made, no key held: GET = %d, want 200", code)
+	}
+	cm.clone = first
+	routes(first, "act_as_refused")
+	cm.clone = ""
+	if _, err := mem.PutVendorKey(context.Background(), tid, store.VendorKeyPut{Kind: "claude", KeyID: "k-1",
+		Ciphertext: []byte{1}, WrappedDEK: []byte{1}, KMSKeyVersion: "1", Last4: "abcd", Fingerprint: "fp", Actor: first}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	routes(seat(t, e, tid, rbac.Admin), "admin_unconfirmed")
 }

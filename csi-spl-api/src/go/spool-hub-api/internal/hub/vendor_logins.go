@@ -322,17 +322,18 @@ func (s *Server) handleVendorLoginLabel(w http.ResponseWriter, r *http.Request) 
 type relayInfo struct {
 	id, box, kind, by, act, first string
 	state, reason, url, account   string
+	asked                         []string // a copy frame's hub-checked peers
 	fan                           bool
 	deadline                      time.Time
 }
 
 // snapshot is r as a relayInfo; the caller holds p.mu.
 func (r *signinRelay) snapshot(id string) relayInfo {
-	first := wire.SigninOpStart
+	first, asked := wire.SigninOpStart, []string(nil)
 	if len(r.frames) > 0 {
-		first = r.frames[0].lane.Op
+		first, asked = r.frames[0].lane.Op, slices.Clone(r.frames[0].lane.Peers)
 	}
-	return relayInfo{id: id, box: r.box, kind: r.kind, by: r.by, act: r.act, first: first, state: r.state,
+	return relayInfo{id: id, box: r.box, kind: r.kind, by: r.by, act: r.act, first: first, asked: asked, state: r.state,
 		reason: r.reason, url: r.url, account: r.account, fan: r.fan, deadline: r.deadline}
 }
 
@@ -345,6 +346,20 @@ func (p *signinRelays) info(id string, now time.Time) (relayInfo, bool) {
 		return relayInfo{}, false
 	}
 	return r.snapshot(id), true
+}
+
+// takeFinal is true the first time it is asked for relay id while it
+// lives, so a box that repeats its final answer is audited and fanned out
+// once (one row per box per final answer).
+func (p *signinRelays) takeFinal(id string, now time.Time) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	r := p.m[id]
+	if r == nil || now.After(r.deadline) || r.acted {
+		return false
+	}
+	r.acted = true
+	return true
 }
 
 // ofTenant is every live relay of tenant, oldest deadline first.
@@ -549,18 +564,27 @@ func (s *Server) vendorLoginSource(ctx context.Context, tenant, kind string, tar
 
 // afterSigninOut runs on the instance that holds the box's socket, once a
 // report passed checkSigninOut: it keeps the box's facts, writes the audit
-// row of a final answer, and moves a fan-out on (copy, per-box relays).
+// row of the relay's first final answer, and moves a fan-out on (copy,
+// per-box relays). A copy relay's final answer is copied or failed; a
+// repeated final answer starts nothing.
 func (s *Server) afterSigninOut(ctx context.Context, tenant, box, relay string, out wire.SigninRelayOutLane) {
 	ri, ok := s.relays.info(relay, s.o.Now())
 	if !ok {
 		return
 	}
+	if out.State == wire.SigninStateCopied { // only the peers the hub asked this copy for (R5)
+		out.Peers = slices.DeleteFunc(slices.Clone(out.Peers), func(p string) bool { return !slices.Contains(ri.asked, p) })
+	}
 	s.keepReportedLogin(ctx, tenant, box, ri.kind, out)
+	final := []string{wire.SigninStateSignedIn, wire.SigninStateSignedOut, wire.SigninStateFailed}
+	if ri.first == wire.SigninOpCopy {
+		final = []string{wire.SigninStateCopied, wire.SigninStateFailed}
+	}
+	if !slices.Contains(final, out.State) || !s.relays.takeFinal(relay, s.o.Now()) {
+		return
+	}
 	if ri.first == wire.SigninOpCopy && ri.fan {
 		s.afterFanCopy(ctx, tenant, ri, out)
-	}
-	if !slices.Contains([]string{wire.SigninStateSignedIn, wire.SigninStateSignedOut, wire.SigninStateFailed, wire.SigninStateCopied}, out.State) {
-		return
 	}
 	s.auditVendorLogin(ctx, tenant, ri, box, out)
 	if out.State == wire.SigninStateSignedIn && ri.fan {

@@ -115,6 +115,7 @@ type signinRelay struct {
 	act, account          string   // spec 192 L2
 	fan                   bool     // the source relay of a fan-out
 	peers                 []string // a copy's reached boxes, once reported
+	acted                 bool     // its final answer ran the fan-out here (takeFinal)
 }
 
 // relayFrame is one frame for the VM, written at most once by this instance.

@@ -266,6 +266,20 @@
 #        subject and files, one LANDED row, its note due by the land + 1 h
 #        (N4), a send rc 5 counts as delivered; a POSTLAND row older than
 #        24 h -> no row, no note
+#    46. the post-land verdict is due by the land + 1 h (SPL-7012): a
+#        LANDED row with no verdict -> before its due no note; past it a
+#        failed send writes no row; the dry run prints PLAN OVERDUE; then
+#        one `OVERDUE` row and one note to the holder naming the newest
+#        master sha, two later ticks -> none again (raised once); a PASS on
+#        the newest or the review sha, or a FAIL hold naming POSTLAND, in
+#        time -> nothing; RED CONTROLS a PASS for another author or another
+#        sha, an rc 1 hold naming no POSTLAND, an rc 3 hold -> raised; a
+#        LANDED row older than 24 h -> nothing
+#    47. REVIEW_GO_REPORT=postland (SPL-7012): one ROW per LANDED row of the
+#        last 7 days and the POSTLAND-WEEK line (in_time / late / none /
+#        open / fail), an 8-day-old land not counted, a stale lease is no
+#        bar, nothing sent; RED CONTROL an unknown mode -> rc 1; an empty
+#        log -> all 0
 #   REVIEW_GO_FUNC points the test at another copy of the action: the red
 #   controls run it against a mutant (see the commit that added this file).
 #------------------------------------------------------------------------------
@@ -2020,6 +2034,79 @@ printf '[[], {}]' >"$C45"
 got=$(lmatch "$T/repo2" "$M45B" 1 "$C45"); rc=$?
 (( rc == 1 )) && pass "45. RED CONTROL: the next row reads the cache, not master (an empty cache matches nothing)" ||
   fail "45. cache not read rc=$rc got=$got"
+
+# --- 46. the post-land verdict is due by the land + 1 h: the holder is told once (SPL-7012) -------------------
+D46=$(printf '46%038d' 1) M46=$(printf 'e6%038d' 1) X46=$(printf '46%038d' 9)
+overdue() { count "$LOG" "^OVERDUE "; }
+# land46: a POSTLAND and its LANDED row at 12:30Z (its verdict due 13:30Z), the newest master sha M46
+land46() {
+  printf 'POSTLAND 2026-10-28T12:00:00Z 46000000-0000-4000-8000-000000000001 %s c-222 %s due=2026-10-28T13:00:00Z n=1\n' "$TASK" "$D46" >>"$LOG"
+  printf 'LANDED 2026-10-28T12:30:00Z 46000000-0000-4000-8000-000000000001 %s c-222 %s %s\n' "$TASK" "$D46" "$M46" >>"$LOG"
+}
+reset; land46
+run REVIEW_GO_NOW=2026-10-28T13:29:00Z; rc=$?
+(( rc == 0 )) && [[ $(overdue) == 0 && $(holds) == 0 ]] && pass "46. no verdict, before its due (13:30Z): no OVERDUE row, no note" ||
+  fail "46. before due rc=$rc log=$(cat "$LOG") sent=$(cat "$T/s/sent.log")"
+run REVIEW_GO_NOW=2026-10-28T13:31:00Z SEND_RC=1; rc=$?
+(( rc == 0 )) && [[ $(overdue) == 0 ]] && grep -qE "POSTLAND OVERDUE note to c-002(@boxa)? failed \(rc 1\); the next run tries again" "$T/out" &&
+  pass "46. past its due, the send fails: no OVERDUE row, the next run tries again" || fail "46. failed send rc=$rc log=$(cat "$LOG") out=$(tail -3 "$T/out")"
+: >"$T/s/sent.log"
+run REVIEW_GO_NOW=2026-10-28T13:31:00Z DRY_RUN=1; rc=$?
+(( rc == 0 )) && [[ $(overdue) == 0 && $(holds) == 0 ]] && grep -qF "PLAN OVERDUE msg 46000000-0000-4000-8000-000000000001 (c-222 ${D46:0:12}) $M46: the holder is told it has no post-land R7 verdict by its due 2026-10-28T13:30:00Z (the land + 1 h)" "$T/out" &&
+  pass "46. the dry run prints PLAN OVERDUE, sends and writes nothing" || fail "46. dry rc=$rc out=$(tail -3 "$T/out")"
+run REVIEW_GO_NOW=2026-10-28T13:31:00Z; rc=$?
+if (( rc == 0 )) && grep -qxE "OVERDUE [^ ]+ 46000000-0000-4000-8000-000000000001 $TASK c-222 $D46 $M46" "$LOG" && [[ $(holds) == 1 ]] &&
+  grep -qF "REVIEW-GO POSTLAND OVERDUE (rounds-rulebook 2.7.3, SPL-6924): docs-only msg 46000000-0000-4000-8000-000000000001 on task $TASK: c-222's ${D46:0:12} has no post-land R7 verdict by its due 2026-10-28T13:30:00Z (the land + 1 h). Place or chase the cross-vendor R7 seat on $M46 now" "$T/s/sent.log"; then
+  pass "46. no verdict past its due: one OVERDUE row, the holder told once to place or chase the seat on the newest master sha"
+else fail "46. overdue rc=$rc log=$(cat "$LOG") sent=$(cat "$T/s/sent.log") out=$(tail -3 "$T/out")"; fi
+run REVIEW_GO_NOW=2026-10-28T13:45:00Z; rc=$?
+run REVIEW_GO_NOW=2026-10-28T14:30:00Z; rc2=$?
+(( rc == 0 && rc2 == 0 )) && [[ $(overdue) == 1 && $(holds) == 1 ]] && pass "46. two later ticks: no second OVERDUE row or note (raised once)" ||
+  fail "46. raised again rc=$rc/$rc2 log=$(cat "$LOG") sent=$(cat "$T/s/sent.log")"
+# a verdict in time: nothing; each verdict form, and RED CONTROLS that are no verdict for this land
+for kv in "a PASS on the newest master sha|0|PASS 2026-10-28T13:10:00Z 46000000-0000-4000-8000-0000000000a1 $TASK c-222 g-111 $M46" \
+  "a PASS on the review sha|0|PASS 2026-10-28T13:10:00Z 46000000-0000-4000-8000-0000000000a1 $TASK c-222 g-111 $D46" \
+  "a FAIL hold naming POSTLAND|0|2026-10-28T13:10:00Z review-go 46000000-0000-4000-8000-0000000000a1 action=refused rc=1 task=$TASK holder=c-002 note_rc=0 why=REVIEW FAIL from g-111@boxa for ${M46:0:12}; it landed docs-only before its R7 (POSTLAND): revert it and place a fix lane" \
+  "RED CONTROL a PASS for another author|1|PASS 2026-10-28T13:10:00Z 46000000-0000-4000-8000-0000000000a1 $TASK c-333 g-111 $M46" \
+  "RED CONTROL a PASS on another sha|1|PASS 2026-10-28T13:10:00Z 46000000-0000-4000-8000-0000000000a1 $TASK c-222 g-111 $X46" \
+  "RED CONTROL an rc 1 hold that names no POSTLAND|1|2026-10-28T13:10:00Z review-go 46000000-0000-4000-8000-0000000000a1 action=refused rc=1 task=$TASK holder=c-002 note_rc=0 why=REVIEW FAIL from g-111@boxa for ${M46:0:12}" \
+  "RED CONTROL an rc 3 hold naming POSTLAND|1|2026-10-28T13:10:00Z review-go 46000000-0000-4000-8000-0000000000a1 action=refused rc=3 task=$TASK holder=c-002 note_rc=0 why=REVIEW FAIL from g-111@boxa for ${M46:0:12} (POSTLAND)"; do
+  IFS='|' read -r form want row <<<"$kv"
+  reset; land46; printf '%s\n' "$row" >>"$LOG"
+  run REVIEW_GO_NOW=2026-10-28T13:31:00Z; rc=$?
+  (( rc == 0 )) && [[ $(overdue) == "$want" && $(holds) == "$want" ]] && pass "46. $form -> $want OVERDUE note(s)" ||
+    fail "46. $form rc=$rc want=$want overdue=$(overdue) log=$(cat "$LOG")"
+done
+reset
+printf 'LANDED 2026-10-27T11:00:00Z 46000000-0000-4000-8000-000000000002 %s c-222 %s %s\n' "$TASK" "$D46" "$M46" >>"$LOG"
+run REVIEW_GO_NOW=2026-10-28T13:31:00Z; rc=$?
+(( rc == 0 )) && [[ $(overdue) == 0 && $(holds) == 0 ]] && pass "46. a LANDED row older than 24 h: no OVERDUE note" || fail "46. old LANDED rc=$rc log=$(cat "$LOG")"
+
+# --- 47. REVIEW_GO_REPORT=postland: the weekly count of post-land verdicts (SPL-7012) -------------------------
+reset c-002@boxa 999999
+for i in 1 2 3 4 5; do
+  printf 'LANDED %s 47000000-0000-4000-8000-00000000000%s %s c-222 %s %s\n' \
+    "$(cut -d' ' -f"$i" <<<'2026-10-28T08:00:00Z 2026-10-28T09:00:00Z 2026-10-28T10:00:00Z 2026-10-28T11:30:00Z 2026-10-20T11:00:00Z')" "$i" "$TASK" "$(printf '47%s%037d' "$i" 0)" "$(printf 'e7%s%037d' "$i" 0)" >>"$LOG"
+done
+printf 'PASS 2026-10-28T08:40:00Z 47000000-0000-4000-8000-0000000000a1 %s c-222 g-111 %s\n' "$TASK" "$(printf 'e7%s%037d' 1 0)" >>"$LOG"
+printf '2026-10-28T10:30:00Z review-go 47000000-0000-4000-8000-0000000000a2 action=refused rc=1 task=%s holder=c-002 note_rc=0 why=REVIEW FAIL from g-111@boxa for %s; it landed docs-only before its R7 (POSTLAND): revert it\n' "$TASK" "$(printf '47%s%037d' 2 0 | cut -c1-12)" >>"$LOG"
+printf 'PASS 2026-10-28T11:00:00Z 47000000-0000-4000-8000-0000000000a3 %s c-222 g-111 %s\n' "$TASK" "$(printf '47%s%037d' 5 0)" >>"$LOG"
+run REVIEW_GO_REPORT=postland; rc=$?
+if (( rc == 0 )) && grep -qxF "POSTLAND-WEEK since=2026-10-21T12:00:00Z lands=4 in_time=1 late=1 none=1 open=1 fail=1" "$T/out" &&
+  grep -qxF "ROW 47000000-0000-4000-8000-000000000001 c-222 471000000000 landed=2026-10-28T08:00:00Z verdict=PASS at=2026-10-28T08:40:00Z class=in_time" "$T/out" &&
+  grep -qxF "ROW 47000000-0000-4000-8000-000000000002 c-222 472000000000 landed=2026-10-28T09:00:00Z verdict=FAIL at=2026-10-28T10:30:00Z class=late" "$T/out" &&
+  grep -qxF "ROW 47000000-0000-4000-8000-000000000003 c-222 473000000000 landed=2026-10-28T10:00:00Z verdict=- at=- class=none" "$T/out" &&
+  grep -qxF "ROW 47000000-0000-4000-8000-000000000004 c-222 474000000000 landed=2026-10-28T11:30:00Z verdict=- at=- class=open" "$T/out" &&
+  ! grep -q '47000000-0000-4000-8000-000000000005' "$T/out" && [[ ! -s "$T/s/sent.log" && $(overdue) == 0 ]]; then
+  pass "47. the weekly report: 4 lands of the week, one each in time, late (a FAIL), none, open; the 8-day-old land not counted; no lease holder needed, nothing sent"
+else fail "47. report rc=$rc out=$(cat "$T/out") sent=$(cat "$T/s/sent.log")"; fi
+run REVIEW_GO_REPORT=weekly; rc=$?
+(( rc == 1 )) && grep -qF "FATAL REVIEW_GO_REPORT must be postland, got: 'weekly'" "$T/out" && pass "47. RED CONTROL: an unknown report mode -> rc 1, FATAL" ||
+  fail "47. bad mode rc=$rc out=$(tail -2 "$T/out")"
+reset; : >"$LOG"
+run REVIEW_GO_REPORT=postland; rc=$?
+(( rc == 0 )) && grep -qxF "POSTLAND-WEEK since=2026-10-21T12:00:00Z lands=0 in_time=0 late=0 none=0 open=0 fail=0" "$T/out" &&
+  pass "47. an empty log: all counts 0" || fail "47. empty rc=$rc out=$(cat "$T/out")"
 
 echo "spl-review-go: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

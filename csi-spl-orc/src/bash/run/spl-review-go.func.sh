@@ -129,7 +129,17 @@
 # @description seat's PASS (on the newest or the review sha) then logs the PASS
 # @description row with no second GO; its FAIL's hold note says to revert (a
 # @description weekly FAIL count: refused rc=1 lines naming POSTLAND over
-# @description POSTLAND rows, target < 5 %).
+# @description POSTLAND rows, target < 5 %). A LANDED row of the last 24 h
+# @description with no verdict (a PASS row for its author on the review or
+# @description the newest master sha, or a refused rc=1 line naming
+# @description POSTLAND and one of them) by the land + 1 h: the holder is told
+# @description once, on the same note path as UNMATCHED (`OVERDUE <ts>
+# @description <msg_id> <task_id> <author_id> <sha> <newest>`; SPL-7012).
+# @description REVIEW_GO_REPORT=postland reads automation.log only (no lease
+# @description holder needed, nothing sent): per LANDED row of the last 7
+# @description days its verdict and class, then `POSTLAND-WEEK ... lands=<n>
+# @description in_time=<n> late=<n> none=<n> open=<n> fail=<n>` (open: no
+# @description verdict, not due yet; fail: a verdict other than PASS).
 # @description All pass: `GO <sha>` goes to the author (spool-send, kind task,
 # @description the row's task, from the holder), then the line (bare ids; the
 # @description task_id is the review message's, the author the brief row's)
@@ -161,6 +171,7 @@
 # @description written. Dry run unless DRY_RUN=0: it prints PLAN lines.
 # @description The cron line: do_spl_review_go_install_cron.
 # @param REVIEW_GO_MAX_AGE (optional) - minutes; older messages are not read, default 60
+# @param REVIEW_GO_REPORT (optional) - postland: print the weekly post-land verdict count and return, nothing sent
 # @param REVIEW_GO_MSG (optional) - one message file: check it alone, return its exit code (0 when already logged)
 # @param REVIEW_GO_REPO (optional) - the repo whose origin holds the branch, default this checkout
 # @param REVIEW_GO_FROM (optional) - the hold note's sender, default lease.conf LEASE_ORCH, else role seat 1
@@ -170,6 +181,7 @@
 # @param DRY_RUN (optional) - 1 (default) or 0
 # @example ./run -a do_spl_review_go
 # @example DRY_RUN=0 ./run -a do_spl_review_go
+# @example REVIEW_GO_REPORT=postland ./run -a do_spl_review_go
 # @example REVIEW_GO_MSG=/var/spool-hub/c-002/archive/<file>.json ./run -a do_spl_review_go
 #------------------------------------------------------------------------------
 do_spl_review_go() {
@@ -182,6 +194,10 @@ do_spl_review_go() {
   SPOOL_ROOT="${SPOOL_ROOT:-/var/spool-hub}"
   spl_lease_init ro || return 1
   spl_lease_conf
+  if [[ -n "${REVIEW_GO_REPORT:-}" ]]; then
+    [[ "$REVIEW_GO_REPORT" == postland ]] || { do_log "FATAL REVIEW_GO_REPORT must be postland, got: '$REVIEW_GO_REPORT'"; return 1; }
+    _spl_review_go_postland_report "$LEASE_DIR/automation.log"; return
+  fi
   holder="$(_spl_review_go_holder)" || return 0
   log="$LEASE_DIR/automation.log"
   if [[ "$dry" == 0 ]]; then
@@ -206,6 +222,7 @@ do_spl_review_go() {
     (( rc == 0 )) && n=$((n + 1))
   done <<<"$rows"
   _spl_review_go_landed "$holder" "$log" "$dry"
+  _spl_review_go_overdue "$holder" "$log" "$dry"
   do_log "OK review GO: holder $holder, $n GO(s) sent$([[ "$dry" == 1 ]] && echo ' (DRY_RUN: planned, nothing sent)')"
 }
 
@@ -1247,6 +1264,97 @@ for h, subj, files in want:
 order = [c for c, _, _ in have]
 print(",".join(sorted(got.values(), key=order.index, reverse=True)))
 EOF_PY
+}
+
+# _spl_review_go_verdicts <log> <since epoch>: per LANDED row (`LANDED <ts>
+# <msg_id> <task_id> <author> <sha> <m1>,...,<mk>`, the first per msg_id) at
+# or after <since>: `<msg_id> <task_id> <author> <sha> <newest> <landed
+# epoch> <verdict|-> <verdict epoch|-> <raised 0|1>`. The verdict is the
+# earliest PASS row for the author on the review sha or the newest master
+# sha, or refused rc=1 line naming POSTLAND and `for <sha12>` of either (its
+# REVIEW <verdict> word); raised = an OVERDUE row for its msg_id (SPL-7012).
+_spl_review_go_verdicts() {
+  python3 - "$@" <<'EOF_PY'
+import re, sys
+from datetime import datetime, timezone
+path, since = sys.argv[1], int(sys.argv[2])
+def ep(ts):
+    try:
+        return int(datetime.strptime(ts, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp())
+    except ValueError:
+        return None
+rows, verdicts, raised = {}, [], set()
+try:
+    lines = open(path, encoding="utf-8", errors="replace").read().splitlines()
+except OSError:
+    lines = []
+for l in lines:
+    p = l.split()
+    if len(p) == 7 and p[0] == "LANDED" and p[2] not in rows and ep(p[1]) is not None:
+        rows[p[2]] = (p[3], p[4], p[5], p[6].split(",")[-1], ep(p[1]))
+    elif len(p) == 7 and p[0] == "PASS" and ep(p[1]) is not None:
+        verdicts.append((ep(p[1]), "PASS", p[4], p[6]))
+    elif len(p) > 2 and p[0] == "OVERDUE":
+        raised.add(p[2])
+    elif len(p) > 4 and p[1] == "review-go" and p[4] == "rc=1" and "POSTLAND" in l and ep(p[0]) is not None:
+        m = re.search(r" why=REVIEW ([A-Z]+) from \S+ for ([0-9a-f]{12})", l)
+        if m:
+            verdicts.append((ep(p[0]), m.group(1), "", m.group(2)))
+for mid, (task, author, sha, newest, at) in rows.items():
+    if at < since:
+        continue
+    hit = sorted(v for v in verdicts if (v[2] == author and v[3] in (sha, newest)) or (not v[2] and v[3] in (sha[:12], newest[:12])))
+    v, vat = (hit[0][1], hit[0][0]) if hit else ("-", "-")
+    print(mid, task, author, sha, newest, at, v, vat, 1 if mid in raised else 0)
+EOF_PY
+}
+
+# _spl_review_go_overdue <holder> <log> <dry>: every LANDED row of the last
+# 24 h (REVIEW_GO_NOW pins the clock) with no post-land verdict
+# (_spl_review_go_verdicts) past its land + 1 h: the holder is told once on
+# the UNMATCHED note path (_spl_review_go_landed_note), then `OVERDUE <ts>
+# <msg_id> <task_id> <author> <sha> <newest>`; a failed send writes no row,
+# so the next run tries again. The minute cron of this action runs it: no
+# new cron (SPL-7012). A dry run prints PLAN OVERDUE.
+_spl_review_go_overdue() {
+  local now mid task author sha newest at v vat raised due
+  now="$(date -u -d "${REVIEW_GO_NOW:-now}" +%s)"
+  while read -r mid task author sha newest at v vat raised; do
+    [[ -n "$mid" && "$v" == - && "$raised" == 0 ]] && (( now > at + 3600 )) || continue
+    due="$(date -u -d "@$((at + 3600))" +%Y-%m-%dT%H:%M:%SZ)"
+    _spl_review_go_landed_note "$1" "$2" "$3" OVERDUE "$mid" "$task" "$author" "$sha" "$newest" \
+      "has no post-land R7 verdict by its due $due (the land + 1 h). Place or chase the cross-vendor R7 seat on $newest now; a FAIL is a revert plus a fix lane."
+  done < <(_spl_review_go_verdicts "$2" "$((now - 86400))")
+}
+
+# _spl_review_go_iso <epoch|->: the epoch as an ISO UTC stamp, - stays -.
+_spl_review_go_iso() {
+  [[ "$1" == - ]] && echo - || date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ
+}
+
+# _spl_review_go_postland_report <log>: REVIEW_GO_REPORT=postland. Per LANDED
+# row of the last 7 days (REVIEW_GO_NOW pins the clock) `ROW <msg_id> <author>
+# <sha12> landed=<ts> verdict=<PASS|FAIL|-> at=<ts|-> class=<c>`: in_time = a
+# verdict by the land + 1 h, late = after it, none = no verdict and past it,
+# open = no verdict, not due yet; then the POSTLAND-WEEK summary line (fail =
+# the verdicts other than PASS; SPL-7012).
+_spl_review_go_postland_report() {
+  local now since mid task author sha newest at v vat raised c lands=0 fails=0
+  local -A n=([in_time]=0 [late]=0 [none]=0 [open]=0)
+  now="$(date -u -d "${REVIEW_GO_NOW:-now}" +%s)"
+  since=$((now - 7 * 86400))
+  while read -r mid task author sha newest at v vat raised; do
+    [[ -n "$mid" ]] || continue
+    if [[ "$v" != - ]]; then
+      c=late; (( vat <= at + 3600 )) && c=in_time
+    else
+      c=open; (( now > at + 3600 )) && c=none
+    fi
+    [[ "$v" == - || "$v" == PASS ]] || fails=$((fails + 1))
+    lands=$((lands + 1)) n[$c]=$((n[$c] + 1))
+    echo "ROW $mid $author ${sha:0:12} landed=$(_spl_review_go_iso "$at") verdict=$v at=$(_spl_review_go_iso "$vat") class=$c"
+  done < <(_spl_review_go_verdicts "$1" "$since")
+  echo "POSTLAND-WEEK since=$(_spl_review_go_iso "$since") lands=$lands in_time=${n[in_time]} late=${n[late]} none=${n[none]} open=${n[open]} fail=$fails"
 }
 
 # _spl_review_go_postland_pass <msg> <task> <author> <reviewer> <sha> <log>

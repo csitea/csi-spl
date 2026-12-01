@@ -1950,6 +1950,7 @@ declare module '~/utils/issues-view.mjs' {
   export function loadIssuePane(store?: unknown): number
   export function saveIssuePane(width: number, store?: unknown): boolean
   export function epicProgress(e: { total?: number, done?: number, canceled?: number }): number
+  export function epicDisplayTitle(title: string | null | undefined): string
   export const STATUS_LABEL: Record<string, string>
   export function statusLabel(s: string): string
   export function controlLabel(name: string, value: string): string

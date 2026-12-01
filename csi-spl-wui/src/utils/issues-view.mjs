@@ -306,6 +306,18 @@ export function epicProgress(e) {
   return open > 0 ? Math.round(((Number(e && e.done) || 0) * 100) / open) : 0
 }
 
+const SPEC_PREFIX = /^\s*Spec\s+\d+\s*[-:]\s*(?:Spec\s+\d+\s*[-:]\s*)?/i
+/** SPL-6685: the epics panel shows a row's title without a leading
+    "Spec NNN - " (nor a doubled "Spec NNN - Spec NNN: "); display only, the
+    stored title and the row tooltip keep it. A title that is only the prefix
+    stays as it is.
+ */
+export function epicDisplayTitle(title) {
+  const s = typeof title === 'string' ? title : ''
+  const rest = s.replace(SPEC_PREFIX, '')
+  return rest.trim() ? rest : s
+}
+
 /* Owner, 2026-09-26 (topic 32a56460): "there should not be am and pm, the
    clock should be 24 hours based, but start from 7 and end till 22". The
    deadline is a date field plus a 24-hour time picker. */

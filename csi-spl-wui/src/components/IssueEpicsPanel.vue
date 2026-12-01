@@ -27,9 +27,19 @@
       @click="onEpicClick($event)"
       @dblclick="onEpicEdit(e, $event)"
     >
-      <span class="epic-row__title"><i class="epic-row__kind" :data-kind="e.kind || 'epic'" :title="t('issues.kind_' + (e.kind || 'epic'))" />{{ e.title }}</span>
+      <!-- SPL-6685: the key is a muted prefix; the title drops a leading
+           "Spec NNN - " (display only: the tooltip keeps the full title) -->
+      <span :id="'epic-title-' + e.key" class="epic-row__title"><i class="epic-row__kind" :data-kind="e.kind || 'epic'" :title="t('issues.kind_' + (e.kind || 'epic'))" /><span class="epic-row__key">{{ e.key }}</span>{{ epicDisplayTitle(e.title) }}</span>
       <span class="epic-row__count" data-testid="sidebar-epic-count">{{ e.done }}/{{ e.total - e.canceled }}</span>
-      <span class="epic-row__bar" aria-hidden="true"><span :style="{ width: epicProgress(e) + '%' }" /></span>
+      <span
+        class="epic-row__bar"
+        :class="{ 'epic-row__bar--full': epicProgress(e) >= 100 }"
+        role="progressbar"
+        :aria-valuenow="epicProgress(e)"
+        aria-valuemin="0"
+        aria-valuemax="100"
+        :aria-labelledby="'epic-title-' + e.key"
+      ><span :style="{ width: epicProgress(e) + '%' }" /></span>
     </NuxtLink>
     </div>
   </div>
@@ -37,7 +47,7 @@
 
 <script setup lang="ts">
 import { createLongPress } from '~/utils/touch-ui'
-import { epicProgress } from '~/utils/issues-view.mjs'
+import { epicDisplayTitle, epicProgress } from '~/utils/issues-view.mjs'
 import { useIssueMenu, type IssueMenuTarget } from '~/composables/useIssueMenu'
 
 type EpicRow = { key: string, kind?: string, title: string, status: string, total: number, done: number, canceled: number }
@@ -81,14 +91,20 @@ const epicQuery = computed(() => {
 
 <style scoped>
 .issue-epics { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
-.epic-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; align-items: center; }
+/* SPL-6685: a light inset row with vertical breathing room (existing tokens);
+   the .active fill and bevel and the global focus ring stay main.css's */
+.epic-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; align-items: center; width: auto; margin: 2px 4px; padding-block: 6px; border-radius: var(--radius-sm); }
+.epic-row:not(.active) { box-shadow: inset 0 0 0 1px var(--color-border); }
 .epic-row__title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.epic-row__key { color: var(--color-muted); margin-inline-end: 6px; font-variant-numeric: tabular-nums; }
 .epic-row__count { font-size: 0.75rem; opacity: 0.75; font-variant-numeric: tabular-nums; }
-.epic-row__bar { grid-column: 1 / -1; height: 3px; border-radius: var(--radius-pill); background: color-mix(in srgb, currentColor 18%, transparent); overflow: hidden; }
+.epic-row__bar { grid-column: 1 / -1; height: 4px; border-radius: var(--radius-pill); background: var(--color-border); overflow: hidden; }
 .epic-row__bar > span { display: block; height: 100%; background: var(--color-accent); }
-.epic-row--closed { opacity: 0.6; }
+.epic-row__bar--full > span { background: var(--color-ok); }
+/* a closed row mutes its title only, so its bar stays readable */
+.epic-row--closed .epic-row__title { color: var(--color-muted); }
 .epic-row__kind { display: inline-block; width: 0.5rem; height: 0.5rem; margin-inline-end: 6px; border-radius: var(--radius-pill); background: var(--color-kind-epic); vertical-align: middle; }
-.epic-row__kind[data-kind="feature"] { background: var(--color-epic-feature); }
+.epic-row__kind[data-kind="feature"] { background: var(--color-epic-feature); border-radius: calc(var(--radius-xs) / 2); }
 /* SPL-992 (epic SPL-988): on a phone this panel is level 1, full width - a
    row is a 44 px touch target, and a tap opens the epic's list (level 2) */
 @media (max-width: 820px) {

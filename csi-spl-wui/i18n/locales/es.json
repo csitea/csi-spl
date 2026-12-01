@@ -4094,7 +4094,11 @@
       "prio_lock_not_allowed": "Solo lectura: este espacio de trabajo no le permite fijar la prioridad de este tema",
       "prio_lock_operator_queue": "Solo lectura: el orden de la cola se fija en la pestaña Líneas del espacio de trabajo del operador",
       "prio_saved": "Prioridad {n} guardada; la cola se vuelve a leer",
-      "prio_failed": "La prioridad no se guardó ({token})"
+      "prio_failed": "La prioridad no se guardó ({token})",
+      "prio_lock_role_seat": "Solo lectura: un puesto de rol mantiene el hub en marcha; su prioridad es siempre 1",
+      "prio_live_lock_no_discussion": "Solo lectura: esta línea no nombra ninguna discusión",
+      "prio_held": "Prioridad {n} guardada; {key} mantiene esta línea en {prio}",
+      "prio_held_none": "Prioridad {n} guardada; esta línea se queda en {prio}, ya que ninguna de sus incidencias sigue ese tema"
     },
     "topics": {
       "loading": "Cargando los temas…",

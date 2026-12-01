@@ -4094,7 +4094,11 @@
       "prio_lock_not_allowed": "Tikai lasāms: šī darbvieta neļauj jums iestatīt šīs tēmas prioritāti",
       "prio_lock_operator_queue": "Tikai lasāms: rindas secība tiek iestatīta operatora darbvietas cilnē Līnijas",
       "prio_saved": "Prioritāte {n} saglabāta; rinda tiek nolasīta vēlreiz",
-      "prio_failed": "Prioritāte netika saglabāta ({token})"
+      "prio_failed": "Prioritāte netika saglabāta ({token})",
+      "prio_lock_role_seat": "Tikai lasāms: lomas vieta uztur centrmezgla darbību; tās prioritāte vienmēr ir 1",
+      "prio_live_lock_no_discussion": "Tikai lasāms: šī līnija nenorāda diskusiju",
+      "prio_held": "Prioritāte {n} saglabāta; {key} notur šo līniju pie {prio}",
+      "prio_held_none": "Prioritāte {n} saglabāta; šī līnija paliek pie {prio}, jo neviena no tās problēmām neseko šai tēmai"
     },
     "topics": {
       "loading": "Ielādē tēmas…",

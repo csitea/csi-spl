@@ -4094,7 +4094,11 @@
       "prio_lock_not_allowed": "Vain luku: tämä työtila ei salli sinun asettaa tämän aiheen prioriteettia",
       "prio_lock_operator_queue": "Vain luku: jonon järjestys asetetaan operaattorin työtilan Kaistat-välilehdellä",
       "prio_saved": "Prioriteetti {n} tallennettu; jono luetaan uudelleen",
-      "prio_failed": "Prioriteettia ei tallennettu ({token})"
+      "prio_failed": "Prioriteettia ei tallennettu ({token})",
+      "prio_lock_role_seat": "Vain luku: roolipaikka pitää keskittimen käynnissä; sen prioriteetti on aina 1",
+      "prio_live_lock_no_discussion": "Vain luku: tämä kaista ei nimeä keskustelua",
+      "prio_held": "Prioriteetti {n} tallennettu; {key} pitää tämän kaistan tasolla {prio}",
+      "prio_held_none": "Prioriteetti {n} tallennettu; tämä kaista pysyy tasolla {prio}, koska mikään sen tiketeistä ei seuraa tätä aihetta"
     },
     "topics": {
       "loading": "Ladataan aiheita…",

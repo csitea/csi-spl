@@ -83,8 +83,9 @@ try {
     const before = await rows(s.p)
     /* a phone's card leaves a lane's Position cell empty (3.25: no extra line) */
     const dash = vp.width > 820 ? '—' : ''
+    /* 3.34 (owner msg 72f12378): no sort in the URL is Prio ascending, the hub's order within a prio, no prio last */
     ok(`C165 ${tag}: the three lanes show no place, the queue its places`, JSON.stringify(before) === JSON.stringify(
-      [`c-085 ${dash} 2`, `a-277 ${dash} -`, `m-039 ${dash} -`, '3 1/3 1', '2 2/3 2', '1 3/3 3']), before)
+      ['3 1/3 1', `c-085 ${dash} 2`, '2 2/3 2', '1 3/3 3', `a-277 ${dash} -`, `m-039 ${dash} -`]), before)
 
     const control = await s.p.$(rowOf(MINE) + ' [data-test=lanes-prio-set]')
     ok(`C166 ${tag}: the settable row's prio is a control at its value`, !!control && (await s.p.$eval(rowOf(MINE) + ' [data-test=lanes-prio-set]', (e) => e.value)) === '3')
@@ -94,7 +95,7 @@ try {
         { timeout: 15000 }, rowOf(MINE)).then(() => true, () => false)
       const after = await rows(s.p)
       ok(`C166b ${tag}: set to 1, the table is read again: the row is 1/3 at prio 1, the others moved down`, moved
-        && JSON.stringify(after.slice(3)) === JSON.stringify(['1 1/3 1', '3 2/3 1', '2 3/3 2']), after)
+        && JSON.stringify(after.filter((r) => /\d\/3/.test(r))) === JSON.stringify(['1 1/3 1', '3 2/3 1', '2 3/3 2']), after)
       const note = await s.p.$eval('[data-test=lanes-prio-note]', (e) => e.textContent.trim()).catch(() => '')
       ok(`C166c ${tag}: the note says the priority was saved`, /1/.test(note) && note.length > 5, note)
     }

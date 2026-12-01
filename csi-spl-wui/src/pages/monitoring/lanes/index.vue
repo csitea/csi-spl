@@ -70,6 +70,12 @@
      prio_set; the call is PUT /v1/topics/{discussion}/priority, as the
      topic's own chooser), and after the save the table is read again, so the
      row shows its new place. A read-only queued prio says why in its title.
+     A live row's Prio is the same control (3.34, SPL-6994; owner HUM-10, t1
+     202514b9, msgs c25f5951 and 9053d274): its topic's priority, which the
+     hub follows to the lane's issues; when another issue keeps the lane
+     higher, the note names it. A role seat (always 1) and a lane with no
+     topic stay read only, their title says why. With no sort in the address
+     the table shows Prio ascending, 1 first (3.34, msg 72f12378).
      Done and feature (3.32, SPL-6827; owner HUM-10, t1 e3ea5f2a, msg
      97314c6b: "... get done and result into features"): a lane that ended
      within the Ended window (none, 24 h the default, 72 h, 7 days; the
@@ -122,7 +128,7 @@
         <SheetPhoneBar
           v-if="phone"
           :columns="sheetColumns"
-          :sort="sort"
+          :sort="shownSort"
           :filters="filters"
           prefix="lanes"
           :sort-words="sortWords"
@@ -132,7 +138,7 @@
           @clear="clearFilters"
         />
         <table class="ln-table" :aria-label="t('monitoring.lanes.table_label')" data-test="lanes-table">
-          <SheetHead :columns="sheetColumns" :sort="sort" :filters="filters" :phone="phone" prefix="lanes" @sort="toggleSort" @filter="onFilter" />
+          <SheetHead :columns="sheetColumns" :sort="shownSort" :filters="filters" :phone="phone" prefix="lanes" @sort="toggleSort" @filter="onFilter" />
           <tbody>
             <tr v-if="rows.length === 0">
               <td :colspan="sheetColumns.length" class="muted" data-test="lanes-no-match">{{ t('monitoring.lanes.no_match') }}</td>
@@ -163,7 +169,7 @@
                   :disabled="!!prioSaving"
                   :aria-label="t('monitoring.lanes.prio_set_label', { summary: l.scope })"
                   data-test="lanes-prio-set"
-                  @change="setQueuedPrio(l, $event.target as HTMLSelectElement)"
+                  @change="setRowPrio(l, $event.target as HTMLSelectElement)"
                 >
                   <option v-for="n in PRIO_LEVELS" :key="n" :value="n">{{ n }}</option>
                 </select>
@@ -237,10 +243,10 @@ import { useOperatorReader } from '~/composables/useOperatorReader'
 import { useAccessStore } from '~/stores/access'
 import { gateMe, lanesReadPlan } from '~/utils/read-gates.mjs'
 import { lagSeconds } from '~/utils/monitoring-tokens.mjs'
-import { LANE_AGE_COLUMNS, LANE_AGES, LANE_QUERY, LANE_SHEET_COLUMNS, LANES_DEFAULT_SORT, LANES_ENDED_CHOICES, LANES_NO_FILTER, filterLanes, fleetLanesOf, laneFilterChoices, laneIssueRef, laneLandedPath, laneName, lanePositionText, lanePrioSettable, lanePrioTitleKey, laneReleasePath, laneRowKey, laneTopicRef, lanesEndedOf, lanesEndedQuery, lanesFiltered, lanesStaleLevel, minutesAgo, readLanes, sortLanes, startLanesPoll } from '~/utils/monitoring-lanes.mjs'
+import { LANE_AGE_COLUMNS, LANE_AGES, LANE_QUERY, LANE_SHEET_COLUMNS, LANES_DEFAULT_SORT, LANES_ENDED_CHOICES, LANES_NO_FILTER, filterLanes, fleetLanesOf, laneFilterChoices, laneIssueRef, laneLandedPath, laneName, lanePositionText, lanePrioHeld, lanePrioSettable, lanePrioTitleKey, laneReleasePath, laneRowKey, laneSortShown, laneTopicRef, lanesEndedOf, lanesEndedQuery, lanesFiltered, lanesStaleLevel, minutesAgo, nextLaneSort, readLanes, sortLanes, startLanesPoll } from '~/utils/monitoring-lanes.mjs'
 import { LANES_URL_SPEC, plainQuery } from '~/utils/monitoring-lanes-url.mjs'
 import { useSheetListUrl } from '~/composables/useSheetListUrl'
-import { nextSheetSort, sheetSortLabel } from '~/utils/column-sheet.mjs'
+import { sheetSortLabel } from '~/utils/column-sheet.mjs'
 import { usePhone } from '~/composables/useTouchUi'
 import { useLaneLinks, type LaneLink } from '~/composables/useLaneLinks'
 
@@ -276,7 +282,7 @@ const now = ref(Date.now())
 const lag = computed(() => (fetchedAt.value ? lagSeconds(fetchedAt.value, now.value) : 0))
 const stale = computed(() => lanesStaleLevel(lag.value))
 
-/* the sheet's columns, the sort (none = the hub's order) and one filter per
+/* the sheet's columns, the sort (none = Prio ascending, 3.34) and one filter per
    column: the Event log's (SPL-5276, utils/column-sheet.mjs) */
 const COLUMN_EXTRA: Record<string, { cls?: string, test?: string }> = {
   box: { test: 'lanes-col-box' },
@@ -290,8 +296,10 @@ const COLUMN_EXTRA: Record<string, { cls?: string, test?: string }> = {
   workspace: { test: 'lanes-col-workspace' },
 }
 const sort = ref<{ col: string, dir: string }>({ col: '', dir: '' })
+/* what the head and the phone bar mark: the address's sort, else Prio ▲ */
+const shownSort = computed(() => laneSortShown(sort.value))
 function toggleSort(col: string) {
-  sort.value = nextSheetSort(col, sort.value, LANE_SHEET_COLUMNS)
+  sort.value = nextLaneSort(col, sort.value)
 }
 const filters = reactive<Record<string, string>>({ ...LANES_NO_FILTER })
 const filtered = computed(() => lanesFiltered(filters))
@@ -343,23 +351,37 @@ function stateLabel(s: string) {
 }
 
 /* 3.31 (SPL-6817): a queued row's prio sets its discussion's priority, then
-   the table is read again so the row shows its new place */
+   the table is read again so the row shows its new place; 3.34 (SPL-6994):
+   a live row's the same, and when the row read again is not at the value
+   set, the note says which issue holds it */
 const PRIO_LEVELS = [1, 2, 3, 4, 5]
 const prioSaving = ref('')
 const prioNote = ref('')
 const prioFailed = ref(false)
+const prioPending = ref<{ key: string, n: number } | null>(null)
+watch(view, (v) => {
+  const p = prioPending.value
+  if (!p || !v) return
+  prioPending.value = null
+  const held = lanePrioHeld(v.lanes.find((x) => laneRowKey(x) === p.key), p.n)
+  if (!held) return
+  prioNote.value = held.key
+    ? t('monitoring.lanes.prio_held', { n: p.n, key: held.key, prio: held.prio })
+    : t('monitoring.lanes.prio_held_none', { n: p.n, prio: held.prio })
+})
 function prioTitle(l: LanesView['lanes'][number]) {
   const key = lanePrioTitleKey(l)
   return key ? t(key) : undefined
 }
-async function setQueuedPrio(l: LanesView['lanes'][number], el: HTMLSelectElement) {
+async function setRowPrio(l: LanesView['lanes'][number], el: HTMLSelectElement) {
   const n = Number(el.value)
   if (!lanePrioSettable(l) || n === l.priority || prioSaving.value) return
-  prioSaving.value = l.askId
+  prioSaving.value = laneRowKey(l)
   try {
     await (useSpoolApi() as unknown as LanesApi).setTopicPriority(l.discussion, n)
     prioFailed.value = false
     prioNote.value = t('monitoring.lanes.prio_saved', { n })
+    prioPending.value = { key: laneRowKey(l), n }
     refresh()
   } catch (e) {
     prioFailed.value = true

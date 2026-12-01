@@ -4094,7 +4094,11 @@
       "prio_lock_not_allowed": "Tylko do odczytu: ten obszar roboczy nie pozwala ci ustawić priorytetu tego tematu",
       "prio_lock_operator_queue": "Tylko do odczytu: kolejność kolejki ustawia się na karcie Linie obszaru roboczego operatora",
       "prio_saved": "Priorytet {n} zapisany; kolejka jest odczytywana ponownie",
-      "prio_failed": "Priorytet nie został zapisany ({token})"
+      "prio_failed": "Priorytet nie został zapisany ({token})",
+      "prio_lock_role_seat": "Tylko do odczytu: stanowisko roli utrzymuje działanie huba; jego priorytet to zawsze 1",
+      "prio_live_lock_no_discussion": "Tylko do odczytu: ta linia nie wskazuje dyskusji",
+      "prio_held": "Priorytet {n} zapisany; {key} utrzymuje tę linię na {prio}",
+      "prio_held_none": "Priorytet {n} zapisany; ta linia zostaje na {prio}, bo żadne z jej zgłoszeń nie podąża za tym tematem"
     },
     "topics": {
       "loading": "Wczytywanie tematów…",

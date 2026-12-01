@@ -4094,7 +4094,11 @@
       "prio_lock_not_allowed": "Ainult lugemiseks: see tööruum ei luba teil selle teema prioriteeti määrata",
       "prio_lock_operator_queue": "Ainult lugemiseks: järjekorra järjestus määratakse operaatori tööruumi vahekaardil Rajad",
       "prio_saved": "Prioriteet {n} salvestatud; järjekord loetakse uuesti",
-      "prio_failed": "Prioriteeti ei salvestatud ({token})"
+      "prio_failed": "Prioriteeti ei salvestatud ({token})",
+      "prio_lock_role_seat": "Ainult lugemiseks: rolli koht hoiab jaoturit töös; selle prioriteet on alati 1",
+      "prio_live_lock_no_discussion": "Ainult lugemiseks: see rada ei nimeta ühtegi arutelu",
+      "prio_held": "Prioriteet {n} salvestatud; {key} hoiab seda rada tasemel {prio}",
+      "prio_held_none": "Prioriteet {n} salvestatud; see rada jääb tasemele {prio}, sest ükski selle probleem ei järgi seda teemat"
     },
     "topics": {
       "loading": "Laadin teemasid…",

@@ -4094,7 +4094,11 @@
       "prio_lock_not_allowed": "Salt okunur: bu çalışma alanı bu konunun önceliğini ayarlamanıza izin vermiyor",
       "prio_lock_operator_queue": "Salt okunur: kuyruğun sırası operatör çalışma alanının Hatlar sekmesinde ayarlanır",
       "prio_saved": "Öncelik {n} kaydedildi; kuyruk yeniden okunuyor",
-      "prio_failed": "Öncelik kaydedilmedi ({token})"
+      "prio_failed": "Öncelik kaydedilmedi ({token})",
+      "prio_lock_role_seat": "Salt okunur: bir rol yeri merkezi çalışır tutar; önceliği her zaman 1'dir",
+      "prio_live_lock_no_discussion": "Salt okunur: bu hat bir tartışma belirtmiyor",
+      "prio_held": "Öncelik {n} kaydedildi; {key} bu hattı {prio} seviyesinde tutuyor",
+      "prio_held_none": "Öncelik {n} kaydedildi; bu hat {prio} seviyesinde kalıyor, çünkü sorunlarından hiçbiri o konuyu izlemiyor"
     },
     "topics": {
       "loading": "Tartışmalar yükleniyor…",

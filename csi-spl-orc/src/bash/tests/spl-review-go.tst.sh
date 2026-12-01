@@ -227,6 +227,17 @@
 #        `:` `)` after the name -> named; `x.tst.sh.bak`, `x.tst.sh./y` and
 #        a ran: `x.tst.sh.bak` are not the name; case 40's standalone if /
 #        when still drop the test
+#    43. a docs-only land request (SPL-6924, rounds-rulebook 2.7.3; owner
+#        HUM-10, t1 d14b7820, poll c31f5a38): GREEN `docs-only: c-222@boxa
+#        <sha> review/<slug>` from its author on a sha touching only *.md and
+#        csi-spl-doc/ -> GO with no PASS, a POSTLAND row due 1 h later, one
+#        note to the holder, no PASS row; the same message again -> nothing;
+#        the post-land R7 PASS on it -> the PASS row, no second GO; its FAIL
+#        -> the hold says revert; RED CONTROLS a sha that also touches a .sh,
+#        a .go or a .vue -> rc 13; a v1.0 / signs subject or a diff adding a
+#        v1.0 line -> rc 14; a line with no branch -> rc 1; a line from
+#        another agent than the one it names -> not read; controls: a v1.1
+#        line and a `design` subject -> GO; the dry run -> PLAN GO only
 #   REVIEW_GO_FUNC points the test at another copy of the action: the red
 #   controls run it against a mutant (see the commit that added this file).
 #------------------------------------------------------------------------------
@@ -1720,6 +1731,80 @@ L37="${L42/ran: bash own.tst.sh/ran: bash own.tst.sh, bash x.tst.sh.bak}"
 r37 c4 ctrl_ran_longer_token_misses 1 "$B39"$'- Run bash x.tst.sh.' "x.tst.sh"
 L37="$L42"
 unset R37_CASE
+
+# --- 43. a docs-only land request: GO without PASS, R7 after the land (SPL-6924) ---------------------------
+BASE43=$("${G[@]}" -C "$T/repo" rev-parse "$SHA^")
+"${G[@]}" clone -q "$T/origin.git" "$T/repo2" 2>/dev/null
+# dcommit <branch> <subject> <path=line>...: one commit on the base in a second
+# clone, pushed to origin as <branch> (review-go fetches it); prints its sha
+dcommit() {
+  local b="$1" m="$2" kv
+  shift 2
+  "${G[@]}" -C "$T/repo2" checkout -q --detach "$BASE43"
+  for kv in "$@"; do
+    mkdir -p "$(dirname "$T/repo2/${kv%%=*}")" && printf '%s\n' "${kv#*=}" >"$T/repo2/${kv%%=*}"
+    "${G[@]}" -C "$T/repo2" add "${kv%%=*}"
+  done
+  "${G[@]}" -C "$T/repo2" commit -qm "$m" && "${G[@]}" -C "$T/repo2" push -q origin "HEAD:refs/heads/$b"
+  "${G[@]}" -C "$T/repo2" rev-parse HEAD
+}
+D43=$(dcommit review/c222-docs "docs(orc, SPL-1): the runbook says why" csi-spl-doc/doc/md/x.md="a fix" README.md="b fix")
+# dmsg <id> <sha> <branch> [from] [line]: the author's docs-only request; prints its path
+dmsg() { msg 20261028T115900Z "${4:-c-222@boxa}" "${5:-docs-only: c-222@boxa $2 $3}" "$1"; }
+reset
+f=$(dmsg 43000000-0000-4000-8000-000000000001 "$D43" review/c222-docs)
+run REVIEW_GO_MSG="$f"; rc=$?
+if (( rc == 0 )) && [[ $(gos) == 1 ]] && ! grep -q '^PASS ' "$LOG" &&
+  grep -qF "SEND --from c-002 --to c-222@boxa --kind task --task $TASK --body GO $D43 (docs-only" "$T/s/sent.log" &&
+  grep -qxE "POSTLAND 20[0-9-]+T[0-9:]+Z 43000000-0000-4000-8000-000000000001 $TASK c-222 $D43 due=2026-10-28T13:00:00Z" "$LOG" &&
+  [[ $(count "$T/s/sent.log" "--to c-002 --kind note --task review-go --body REVIEW-GO POSTLAND .*$D43 (review/c222-docs) by 2026-10-28T13:00:00Z") == 1 ]]; then
+  pass "43. GREEN: a docs-only sha -> GO without PASS, POSTLAND due 1 h later, the holder told to place the post-land R7"
+else fail "43. docs-only GO rc=$rc sent=$(cat "$T/s/sent.log") log=$(cat "$LOG" 2>/dev/null) out=$(tail -4 "$T/out")"; fi
+run; rc=$?
+(( rc == 0 )) && [[ $(gos) == 1 && $(count "$LOG") == 1 ]] && pass "43. the cron tick reads the request once: no second GO" ||
+  fail "43. resent rc=$rc gos=$(gos) log=$(cat "$LOG")"
+rbrief g-111 "c-222@boxa (claude), SPL-1" "${D43:0:12}"
+sed -i 's#review/c002-x#review/c222-docs#' "$S/g-111/lifetime/brief.md"
+SHA0=$SHA SHA=$D43
+f=$(msg 20261028T115930Z g-111@boxa "$(line g-111 grok PASS)" 43000000-0000-4000-8000-000000000002)
+run REVIEW_GO_MSG="$f"; rc=$?
+if (( rc == 0 )) && [[ $(gos) == 1 ]] && grep -qE "^PASS [^ ]+ 43000000-0000-4000-8000-000000000002 $TASK c-222 g-111 $D43$" "$LOG" &&
+  grep -q 'no second GO' "$T/out"; then
+  pass "43. the post-land R7 PASS -> the PASS row (accepted-close reads it), no second GO"
+else fail "43. post-land PASS rc=$rc gos=$(gos) log=$(cat "$LOG") out=$(tail -3 "$T/out")"; fi
+f=$(msg 20261028T115940Z g-111@boxa "$(line g-111 grok FAIL)" 43000000-0000-4000-8000-000000000003)
+run REVIEW_GO_MSG="$f"; rc=$?
+(( rc == 1 )) && grep -qE "review-go 43000000-0000-4000-8000-000000000003 action=refused rc=1 .*POSTLAND\): revert it" "$LOG" &&
+  pass "43. the post-land R7 FAIL -> held, the note says revert (the weekly count greps it)" ||
+  fail "43. post-land FAIL rc=$rc log=$(cat "$LOG")"
+SHA=$SHA0
+n=2
+for ext in sh go vue; do
+  n=$((n + 1))
+  d=$(dcommit "review/c222-code-$ext" "docs(orc, SPL-1): text" csi-spl-doc/doc/md/x.md="a" "csi-spl-orc/x.$ext"="b")
+  reset; f=$(dmsg "43000000-0000-4000-8000-00000000001$n" "$d" "review/c222-code-$ext")
+  run REVIEW_GO_MSG="$f"; refused "43. RED CONTROL: a docs-only request on a sha that also touches a .$ext needs its PASS" $? 13 "outside \*.md and csi-spl-doc/"
+done
+d=$(dcommit review/c222-sign "docs(s1, SPL-1): spec 1 v1.0, signed by the panel" csi-spl-doc/specs/1/spec.md="text")
+reset; f=$(dmsg 43000000-0000-4000-8000-000000000021 "$d" review/c222-sign)
+run REVIEW_GO_MSG="$f"; refused "43. RED CONTROL: a v1.0 / signed subject (a sign-off) needs its PASS" $? 14 "is a sign-off (a commit subject signs"
+d=$(dcommit review/c222-sign2 "docs(s1, SPL-1): status" csi-spl-doc/specs/1/spec.md="**Status**: v1.0 (panel fold)")
+reset; f=$(dmsg 43000000-0000-4000-8000-000000000022 "$d" review/c222-sign2)
+run REVIEW_GO_MSG="$f"; refused "43. RED CONTROL: a diff adding a v1.0 line (a sign-off) needs its PASS" $? 14 "adds 1 line(s) naming v1.0"
+d=$(dcommit review/c222-v11 "docs(s1, SPL-1): the design note" csi-spl-doc/specs/1/spec.md="**Status**: v1.1 (one fix)")
+reset; f=$(dmsg 43000000-0000-4000-8000-000000000023 "$d" review/c222-v11)
+run REVIEW_GO_MSG="$f"; rc=$?
+(( rc == 0 )) && [[ $(gos) == 1 ]] && pass "43. control: a v1.1 line under a 'design' subject is no sign-off -> GO" || fail "43. v1.1 rc=$rc out=$(tail -3 "$T/out")"
+reset; f=$(dmsg 43000000-0000-4000-8000-000000000031 "$D43" "" c-222@boxa "docs-only: c-222@boxa $D43")
+run REVIEW_GO_MSG="$f"; refused "43. a docs-only line with no review/ branch is refused" $? 1 "not a docs-only line"
+reset; f=$(dmsg 43000000-0000-4000-8000-000000000032 "$D43" review/c222-docs g-111@boxa)
+run REVIEW_GO_MSG="$f"; rc=$?
+(( rc == 1 )) && [[ $(gos) == 0 && ! -s "$LOG" ]] && pass "43. a docs-only line sent by another agent than its author is not read" ||
+  fail "43. foreign sender rc=$rc gos=$(gos) log=$(cat "$LOG")"
+reset; f=$(dmsg 43000000-0000-4000-8000-000000000033 "$D43" review/c222-docs)
+run REVIEW_GO_MSG="$f" DRY_RUN=1; rc=$?
+(( rc == 0 )) && [[ $(gos) == 0 && ! -s "$LOG" ]] && grep -q "PLAN GO $D43 to c-222@boxa .*docs-only" "$T/out" &&
+  pass "43. the dry run prints PLAN GO, sends and logs nothing" || fail "43. dry rc=$rc out=$(tail -3 "$T/out")"
 
 echo "spl-review-go: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

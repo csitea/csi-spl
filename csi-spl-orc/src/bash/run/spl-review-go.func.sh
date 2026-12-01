@@ -103,6 +103,20 @@
 # @description       titled <slug> is in agents/retired/, none live) that
 # @description       sent the holder no review line for the sha waits for
 # @description       nothing (it was re-placed, SPL-4316)
+# @description A docs-only land request (rounds-rulebook 2.7.3, SPL-6924;
+# @description owner HUM-10, t1 d14b7820, poll c31f5a38 "A - Yes") is a line
+# @description `docs-only: <author>@<box> <40-hex sha> review/<slug>` sent by
+# @description that author: GO without a PASS when the author brief is here
+# @description [7], names no owner-go keyword [4], the sha's change set
+# @description touches only *.md and csi-spl-doc/ [13], no commit subject in
+# @description it names v1.0 or sign(s|ed|-off) and its diff adds no v1.0
+# @description line (a spec or plan sign-off) [14], and the branch is still
+# @description the sha [5]. It logs `POSTLAND <ts> <msg_id> <task_id>
+# @description <author_id> <sha> due=<now + 1 h>` and tells the holder to place
+# @description the post-land R7 seat on the sha. That seat's PASS then logs
+# @description the PASS row with no second GO; its FAIL's hold note says to
+# @description revert (a weekly FAIL count: refused rc=1 lines naming
+# @description POSTLAND over POSTLAND rows, target < 5 %).
 # @description All pass: `GO <sha>` goes to the author (spool-send, kind task,
 # @description the row's task, from the holder), then the line (bare ids; the
 # @description task_id is the review message's, the author the brief row's)
@@ -195,9 +209,16 @@ _spl_review_go_holder() {
 }
 
 # _spl_review_go_seen <msg> <log>: 0 when automation.log already holds a PASS,
-# a WAIT or a review-go line for the message.
+# a WAIT, a POSTLAND or a review-go line for the message.
 _spl_review_go_seen() {
-  grep -qE "^(PASS|WAIT) [^ ]+ $1 | review-go $1 " "$2" 2>/dev/null
+  grep -qE "^(PASS|WAIT|POSTLAND) [^ ]+ $1 | review-go $1 " "$2" 2>/dev/null
+}
+
+# _spl_review_go_postland <author|regex> <sha> <log>: 0 when automation.log
+# holds a POSTLAND row (`POSTLAND <ts> <msg_id> <task_id> <author_id> <sha>
+# due=<ts>`) for the author and the sha: the sha got its GO docs-only.
+_spl_review_go_postland() {
+  grep -qE "^POSTLAND [^ ]+ [^ ]+ [^ ]+ $1 $2 " "$3" 2>/dev/null
 }
 
 # _spl_review_go_seen_pass <author> <sha> <log>: 0 when automation.log already
@@ -237,7 +258,8 @@ _spl_review_go_read_fail() {
 # _spl_review_go_scan <max minutes> <spool dir | message file>: one TSV row per
 # result message, or one of a kind that routes as a note (SPOOL_NOTE_KINDS,
 # spec 033 K.3), whose body holds a `review: ` line sent by the
-# reviewer it names: msg_id task_id from line, oldest first. A spool dir is
+# reviewer it names, or a `docs-only: ` line sent by the author it names
+# (SPL-6924): msg_id task_id from line, oldest first. A spool dir is
 # read in inbox/ and archive/, by the delivery time its file names open with;
 # REVIEW_GO_NOW pins the clock (tests).
 _spl_review_go_scan() {
@@ -255,7 +277,7 @@ for sub in ("inbox", "archive") if not files else ():
         files += [os.path.join(d, n) for n in os.listdir(d) if n.endswith(".json") and n[:16] >= cut]
     except OSError:
         pass
-LINE = re.compile(r"^review: ([acgmq]-[0-9]{3,})@\S+ ")
+LINE = re.compile(r"^(?:review|docs-only): ([acgmq]-[0-9]{3,})@\S+ ")
 rows = []
 for f in files:
     try:
@@ -265,7 +287,7 @@ for f in files:
         continue
     if not isinstance(m, dict) or m.get("kind") not in kinds:
         continue
-    line = next((l.strip() for l in str(m.get("body", "")).split("\n") if l.startswith("review: ")), "")
+    line = next((l.strip() for l in str(m.get("body", "")).split("\n") if l.startswith(("review: ", "docs-only: "))), "")
     who = LINE.match(line)
     frm = str(m.get("from", ""))
     if who and frm.split("@")[0] == who.group(1) and "\t" not in line:
@@ -909,13 +931,15 @@ EOF_PY
 _spl_review_go_one() {
   local holder="$1" mid="$2" task="$3" line="$4" log="$5" dry="$6" from="${7:-}" rx why rc here mbox
   local rid rbox rven verdict sha author abox branch rtask brief abrief where=""
+  [[ "$line" == "docs-only: "* ]] && { _spl_review_go_docs "$@"; return; }
   set -- "${@:1:6}"
   here="$(_spl_review_go_here)" mbox="${from##*@}"
   [[ "$from" == *@* ]] || mbox="$here"
   rx='^review: ([acgmq]-[0-9]{3,})@([A-Za-z0-9._-]+) ([a-z]+) ([A-Z]+) ([0-9a-f]{40}) '
   [[ "$line" =~ $rx ]] || { _spl_review_go_hold "$@" 1 "not an R7 line with a 40-hex sha"; return 1; }
   rid="${BASH_REMATCH[1]}" rbox="${BASH_REMATCH[2]}" rven="${BASH_REMATCH[3]}" verdict="${BASH_REMATCH[4]}" sha="${BASH_REMATCH[5]}"
-  [[ "$verdict" == PASS ]] || { _spl_review_go_hold "$@" 1 "REVIEW $verdict from $rid@$rbox for ${sha:0:12}"; return 1; }
+  [[ "$verdict" == PASS ]] || { _spl_review_go_hold "$@" 1 "REVIEW $verdict from $rid@$rbox for ${sha:0:12}$(_spl_review_go_postland '[^ ]+' "$sha" "$log" &&
+    echo '; it landed docs-only before its R7 (POSTLAND): revert it and place a fix lane')"; return 1; }
   ! _spl_review_go_read_fail "$line" || { _spl_review_go_hold "$@" 1 "PASS header but its read: says FAIL from $rid@$rbox for ${sha:0:12}"; return 1; }
   brief="$(_spl_review_go_brief "$rid" "$mbox" "$sha" "$task")"; rc=$?
   (( rc == 2 )) && { _spl_review_go_hold "$@" 3 "reviewer $rid@$mbox runs on box $mbox: no brief for it on this box $here, and the $brief: not judged"; return 3; }
@@ -946,7 +970,98 @@ _spl_review_go_one() {
   fi
   why="$(_spl_review_go_siblings "$rid" "$brief" "$author" "$sha" "$log" "$holder")"
   [[ -z "$why" ]] || { _spl_review_go_wait "$@" "$author" "$rid" "$sha" "$(_spl_review_go_slug "$rid" "$brief")" "$why"; return 10; }
+  _spl_review_go_postland "$author" "$sha" "$log" && { _spl_review_go_postland_pass "$mid" "$task" "$author" "$rid" "$sha" "$log" "$dry"; return 0; }
   _spl_review_go_send "$holder" "$mid" "$task" "$author" "$abox" "$rid" "$sha" "$log" "$dry" "${rtask:-$task}" "$where"
+}
+
+# _spl_review_go_docs <holder> <msg> <task> <line> <log> <dry> <from>: a
+# docs-only land request (rounds-rulebook 2.7.3, SPL-6924), sent by its
+# author: `docs-only: <author>@<box> <40-hex sha> review/<slug>`. GO without
+# a PASS when the author brief is here [7] and names no owner-go keyword [4],
+# the sha's change set touches only `*.md` and `csi-spl-doc/` [13] (the
+# review line check's own test, _spl_review_line_docs_only), it signs no spec
+# or plan [14] (_spl_review_go_signoff) and the branch is still the sha [5].
+# Then the POSTLAND row (its R7 due within 1 h) and one note to the holder to
+# place that seat. Any code path keeps the PASS-before-land path.
+_spl_review_go_docs() {
+  local mid="$2" log="$5" dry="$6" rx author abox sha branch abrief why rc repo
+  set -- "${@:1:6}"
+  rx='^docs-only: ([acgmq]-[0-9]{3,})@([A-Za-z0-9._-]+) ([0-9a-f]{40}) (review/[A-Za-z0-9._/-]+)$'
+  [[ "$4" =~ $rx ]] || { _spl_review_go_hold "$@" 1 "not a docs-only line (docs-only: <id>@<box> <40-hex sha> review/<slug>)"; return 1; }
+  author="${BASH_REMATCH[1]}" abox="${BASH_REMATCH[2]}" sha="${BASH_REMATCH[3]}" branch="${BASH_REMATCH[4]}"
+  _spl_review_go_postland "$author" "$sha" "$log" && { _spl_review_go_dedup "$mid" "$log" "$dry" "$author" "$sha"; return 11; }
+  abrief="$(_spl_review_go_abrief "$author" /dev/null "$abox" "$branch" "$sha")"; rc=$?
+  (( rc == 0 )) || { _spl_review_go_hold "$@" 7 "docs-only author $author@$abox has no brief on this box tied to $branch or ${sha:0:12}${abrief:+ ($abrief)}: not verified"; return 7; }
+  why="$(_spl_review_go_owner_go "$abrief" "$1")" || { _spl_review_go_hold "$@" 4 "task touches owner-go scope: $why"; return 4; }
+  repo="$(_spl_review_go_repo)"
+  git -C "$repo" cat-file -e "$sha^{commit}" 2>/dev/null || timeout 120 git -C "$repo" fetch --quiet origin "$branch" >/dev/null 2>&1
+  REVIEW_LINE_REPO="$repo" _spl_review_line_docs_only " PASS $sha " >/dev/null 2>&1 ||
+    { _spl_review_go_hold "$@" 13 "${sha:0:12} is no commit here, or its change set touches a path outside *.md and csi-spl-doc/: it needs its R7 PASS before the land"; return 13; }
+  why="$(_spl_review_go_signoff "$repo" "$sha")" && { _spl_review_go_hold "$@" 14 "${sha:0:12} is a sign-off ($why): it needs its R7 PASS before the land"; return 14; }
+  why="$(_spl_review_go_tip "$branch")"
+  [[ "$why" == "$sha" ]] || { _spl_review_go_hold "$@" 5 "branch '$branch' on origin is ${why:-missing}, not the docs-only ${sha:0:12}"; return 5; }
+  _spl_review_go_postland_send "$1" "$mid" "$3" "$author" "$abox" "$sha" "$branch" "$log" "$dry"
+}
+
+# _spl_review_go_signoff <repo> <sha>: 0, the reason on stdout, when the
+# sha's change set (_spl_review_line_base..sha) signs a spec or plan: a commit
+# subject names v1.0 or sign / signs / signed / sign-off, or the diff adds
+# more lines naming v1.0 than it removes (a Status line rewritten with its old
+# v1.0 in it is no sign-off). Else rc 1.
+_spl_review_go_signoff() {
+  local base s n
+  base="$(_spl_review_line_base "$1" "$2" 2>/dev/null)"
+  s="$(git -C "$1" log --format=%s "$base..$2" 2>/dev/null | awk 'tolower($0) ~ /(^|[^a-z0-9.])(v1\.0([^0-9]|$)|sign(s|ed|-off|off)?([^a-z]|$))/ {print; exit}')"
+  [[ -n "$s" ]] && { echo "a commit subject signs: $s"; return 0; }
+  n="$(git -C "$1" diff --no-renames "$base" "$2" 2>/dev/null | awk '/^(\+\+\+|---) / {next}
+    /(^|[^0-9A-Za-z.])v1\.0([^0-9]|$)/ {if (/^\+/) n++; else if (/^-/) n--} END {print n + 0}')"
+  (( n > 0 )) && { echo "its diff adds $n line(s) naming v1.0"; return 0; }
+  return 1
+}
+
+# _spl_review_go_postland_send <holder> <msg> <task> <author> <author box>
+# <sha> <branch> <log> <dry>: GO <sha> to the author with no PASS, the
+# POSTLAND row (due = now + 1 h, REVIEW_GO_NOW pins the clock) and one note to
+# the holder to place the post-land R7 seat. The send's exit codes as in
+# _spl_review_go_send: 5..7 delivered, 14 held once, any other logs nothing.
+_spl_review_go_postland_send() {
+  local to="$4${5:+@$5}" send="${REVIEW_GO_SEND:-$PROJ_PATH/src/bash/features/spawn-agents/scripts/spool-send.sh}" src=0 now due
+  local who="${REVIEW_GO_FROM:-${LEASE_ORCH:-$(spl_role_seat 1)}}"
+  now="$(date -u -d "${REVIEW_GO_NOW:-now}" +%s)"
+  due="$(date -u -d "@$((now + 3600))" +%Y-%m-%dT%H:%M:%SZ)"
+  if [[ "$9" == 1 ]]; then
+    echo "PLAN GO $6 to $to on task $3 from $1 (docs-only msg $2, no PASS), then POSTLAND in automation.log, its R7 due by $due"
+    return 0
+  fi
+  SPOOL_ROOT="$SPOOL_ROOT" bash "$send" --from "$1" --to "$to" --kind task --task "$3" \
+    --body "GO $6 (docs-only: it lands before its R7; the post-land R7 is due by $due, a FAIL is a revert)" \
+    >/dev/null 2>&1 7>&- 8>&- 9>&- || src=$?
+  if (( src == 14 )); then
+    _spl_review_go_hold "$1" "$2" "$3" "" "$8" "$9" 9 "author $to is retired on this machine (spool-send rc 14, its quarantine): the GO was not delivered"
+    return 9
+  fi
+  case "$src" in
+    5 | 6 | 7) do_log "WARN msg $2: GO to $to delivered but its pane was not rung (spool-send rc $src): recorded as sent, not sent again" ;;
+    0) ;;
+    *) do_log "WARN msg $2: GO to $to failed (rc $src); the next run tries again"; return 9 ;;
+  esac
+  printf 'POSTLAND %s %s %s %s %s due=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$2" "$3" "$4" "$6" "$due" >>"$8"
+  SPOOL_ROOT="$SPOOL_ROOT" bash "$send" --from "$who" --to "$1" --kind note --task review-go \
+    --body "REVIEW-GO POSTLAND (rounds-rulebook 2.7.3, SPL-6924): docs-only msg $2 on task $3: GO $6 sent to $to with no PASS. Place a cross-vendor R7 seat on $6 ($7) by $due; a FAIL is a revert plus a fix lane." \
+    >/dev/null 2>&1 7>&- 8>&- 9>&- || do_log "WARN msg $2: the POSTLAND note to $1 failed"
+  do_log "OK msg $2: GO ${6:0:12} sent to $to docs-only (no PASS); its post-land R7 is due by $due"
+}
+
+# _spl_review_go_postland_pass <msg> <task> <author> <reviewer> <sha> <log>
+# <dry>: the post-land R7 PASS of a sha that already had its docs-only GO:
+# the PASS row (what do_spl_accepted_close reads), no second GO.
+_spl_review_go_postland_pass() {
+  if [[ "$7" == 1 ]]; then
+    echo "PLAN PASS msg $1 (post-land R7 by $4 for $3 ${5:0:12}): no second GO"
+    return 0
+  fi
+  printf 'PASS %s %s %s %s %s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" "$2" "$3" "$4" "$5" >>"$6"
+  do_log "OK msg $1: post-land R7 PASS by $4 for $3 ${5:0:12} recorded; no second GO (it had its docs-only GO)"
 }
 
 # _spl_review_go_c4_missing <author brief> <review line>: rc 0 when every test

@@ -19,14 +19,24 @@
 # @description stale-tree (SPL-6862: a tf row planned on a tree behind
 # @description origin/master (an ancestor of it) where, for each pending env,
 # @description the step's terraform dir or that env's tfvars changed since: an
-# @description in-flight apply, a WARN line, not a lead). Prints a table
-# @description and exits 1 when any row is prd-leads, 2 when none is but a row
-# @description is unknown, else 0. Plans only (-lock=false): nothing applied, no
-# @description GCP mutation. The daily cron: do_check_env_order_install_cron.
+# @description in-flight apply, a WARN line, not a lead), busy (SPL-6927: each
+# @description plan exec holds the box's tf-runner restart lock SHARED, as the
+# @description make targets' $(TF_RUNNER_LOCKED); a restart that holds it past
+# @description TF_RUNNER_LOCK_WAIT_S leaves the row and every later tf row
+# @description unplanned). Prints a table and exits 1 when any row is
+# @description prd-leads, 75 when none is but a row is busy (retry), 2 when a
+# @description row is unknown, else 0. Plans only (-lock=false): nothing
+# @description applied, no GCP mutation. The daily cron:
+# @description do_check_env_order_install_cron.
 # @param ENV_ORDER_TF (optional) - 0 skips the terraform rows (they need the tf-runner)
 # @param ENV_ORDER_STEPS (optional) - comma list of steps, default every step dir
 # @param ENV_ORDER_PLAN_CMD (optional) - a command run instead of the tf-runner
-# @param   plan (tests); called with ENV STEP, prints a TF_PLAN line, exits 0/2/1
+# @param   plan (tests); called with ENV STEP, prints a TF_PLAN line, exits 0/2/1;
+# @param   it runs under the restart lock like the tf-runner plan
+# @param TF_RUNNER_LOCK_WAIT_S (optional) - default 300: seconds a plan waits while
+# @param   a restart holds the tf-runner restart lock, then the row is busy (exit 75)
+# @param TF_RUNNER_RESTART_LOCK (optional) - the lock file, default the box's
+# @param   infra/tf-runner-restart.lock (tests)
 # @param ENV_ORDER_TIP_REF (optional) - default origin/master: the tip a tf row's
 # @param   planned tree is compared with (stale-tree)
 # @param ENV_ORDER_PRD_HUB_URL / ENV_ORDER_PRD_WUI_URL (optional) - prd probe URLs (tests)
@@ -51,9 +61,9 @@ do_check_env_order() {
 # _env_order_row <kind> <item> <dev> <prd> <verdict> [note]
 _env_order_row() { ENV_ORDER_ROWS+=("$1|$2|$3|$4|$5|${6:-}"); }
 
-# _env_order_report: the table, then the exit: 1 prd leads, 2 unknown, 0 fine
+# _env_order_report: the table, then the exit: 1 prd leads, 75 busy, 2 unknown, 0 fine
 _env_order_report() {
-  local r k i d p v n lead=0 unknown=0 stale=0
+  local r k i d p v n lead=0 unknown=0 stale=0 busy=0
   printf '%-4s %-34s %-10s %-10s %-12s %s\n' kind item dev prd verdict note
   for r in "${ENV_ORDER_ROWS[@]}"; do
     IFS='|' read -r k i d p v n <<<"$r"
@@ -61,11 +71,16 @@ _env_order_report() {
     [[ "$v" == prd-leads ]] && lead=$((lead + 1))
     [[ "$v" == unknown ]] && unknown=$((unknown + 1))
     [[ "$v" == stale-tree ]] && stale=$((stale + 1))
+    [[ "$v" == busy ]] && busy=$((busy + 1))
   done
   ((stale)) && echo "ENV_ORDER WARN: $stale tf row(s) stale-tree (planned on an ancestor of ${ENV_ORDER_TIP_REF:-origin/master}; each pending env's step inputs changed since; see each row's shas); re-run once the main checkout is there"
   if ((lead)); then
     echo "ENV_ORDER FAIL: prd leads dev in $lead row(s): apply/deploy them on dev first (dev always equals or leads prd)"
     return 1
+  fi
+  if ((busy)); then
+    echo "ENV_ORDER BUSY: $busy tf row(s) not planned: a tf-runner restart held its lock past ${TF_RUNNER_LOCK_WAIT_S:-300} s; busy, retry"
+    return 75
   fi
   ((unknown)) && { echo "ENV_ORDER UNKNOWN: $unknown row(s) could not be read; no row shows prd ahead"; return 2; }
   echo "ENV_ORDER OK: dev equals or leads prd in every row"
@@ -84,12 +99,19 @@ _env_order_tf_rows() {
     _env_order_row tf '*' - - unknown "the tf-runner $(_env_order_runner) is not running (make do-setup-app-inf)"
     return 0
   fi
-  local s dv pv dsha v tip note
+  local s dv pv dsha v tip note busy=0
   for s in "${steps[@]}"; do
-    dv="$(_env_order_plan dev "$s")"; pv="$(_env_order_plan prd "$s")"
+    if ((busy)); then
+      _env_order_row tf "$s" - - busy "not planned: the tf-runner restart lock is held; busy, retry"
+      continue
+    fi
+    dv="$(_env_order_plan dev "$s")"; pv="busy -"
+    [[ "$dv" == busy\ * ]] || pv="$(_env_order_plan prd "$s")"
     dsha="${dv#* }"; dv="${dv%% *}"; pv="${pv%% *}"
     v="$(_env_order_tf_verdict "$dv" "$pv")"; note="tree=${dsha:0:8}"
-    if [[ "$v" != equal && "$v" != unknown ]] && tip="$(_env_order_stale_tree "$s" "$dsha" "$dv" "$pv")"; then
+    if [[ "$v" == busy ]]; then
+      busy=1; dv=-; pv=-; note="a tf-runner restart held its lock past ${TF_RUNNER_LOCK_WAIT_S:-300} s; busy, retry"
+    elif [[ "$v" != equal && "$v" != unknown ]] && tip="$(_env_order_stale_tree "$s" "$dsha" "$dv" "$pv")"; then
       note="$v on tree=${dsha:0:8}; $s inputs changed up to ${ENV_ORDER_TIP_REF:-origin/master}=${tip:0:8}"
       v="stale-tree"
     fi
@@ -120,9 +142,10 @@ _env_order_stale_tree() {
   echo "$tip"
 }
 
-# _env_order_tf_verdict <dev> <prd>: each is clean, pending or error
+# _env_order_tf_verdict <dev> <prd>: each is clean, pending, error or busy
 _env_order_tf_verdict() {
   case "$1/$2" in
+    busy/* | */busy) echo busy ;;
     clean/clean) echo equal ;;
     pending/clean) echo prd-leads ;;
     clean/pending) echo dev-leads ;;
@@ -136,9 +159,33 @@ _env_order_runner_up() {
   [[ "$(docker inspect -f '{{.State.Running}}' "$(_env_order_runner)" 2>/dev/null)" == true ]]
 }
 
-# _env_order_plan <env> <step>: prints "<clean|pending|error> <tree sha>"
+# _env_order_plan_lock: hold the box's tf-runner restart lock SHARED on fd
+# ENV_ORDER_LOCK_FD (SPL-6927), the lock every tf-tasks target takes
+# ($(TF_RUNNER_LOCKED), SPL-6840/6854), so a DNS-check restart is refused while
+# the plan runs. Waits only while a restart holds it exclusive, at most
+# TF_RUNNER_LOCK_WAIT_S (300 s), then returns 75. It creates the lock file
+# when missing; one it cannot resolve or read: 0, unlocked, as the make side.
+_env_order_plan_lock() {
+  local f
+  ENV_ORDER_LOCK_FD=""
+  if ! declare -F _dns_restart_lock_ensure >/dev/null; then
+    # shellcheck disable=SC1091
+    source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/check-container-dns.func.sh" || return 0
+  fi
+  f="$(_dns_restart_lock_ensure)" || return 0
+  [[ -r "$f" ]] || return 0
+  exec {ENV_ORDER_LOCK_FD}<"$f"
+  flock -s -w "${TF_RUNNER_LOCK_WAIT_S:-300}" "$ENV_ORDER_LOCK_FD" && return 0
+  exec {ENV_ORDER_LOCK_FD}<&-
+  ENV_ORDER_LOCK_FD=""
+  return 75
+}
+
+# _env_order_plan <env> <step>: prints "<clean|pending|error|busy> <tree sha>";
+# the plan runs under _env_order_plan_lock, busy when that times out
 _env_order_plan() {
   local out rc sha=""
+  _env_order_plan_lock || { echo "busy -"; return 0; }
   if [[ -n "${ENV_ORDER_PLAN_CMD:-}" ]]; then
     out="$(ENV="$1" STEP="$2" "$ENV_ORDER_PLAN_CMD" 2>/dev/null)"
     rc=$?
@@ -148,6 +195,7 @@ _env_order_plan() {
       "$(_env_order_runner)" ./run -a do_tf_plan_pending 2>/dev/null)"
     rc=$?
   fi
+  [[ -z "$ENV_ORDER_LOCK_FD" ]] || exec {ENV_ORDER_LOCK_FD}<&-
   local line; line="$(sed -n '/^TF_PLAN /{p;q}' <<<"$out")"
   [[ "$line" =~ sha=([^ ]+) ]] && sha="${BASH_REMATCH[1]}"
   case "$rc" in 0) echo "clean ${sha:--}" ;; 2) echo "pending ${sha:--}" ;; *) echo "error ${sha:--}" ;; esac

@@ -18,6 +18,11 @@
 #      a pending env is excused only by ITS inputs (tf dir or that env's
 #      tfvars): only prd tfvars changed, dev pending -> prd-leads, rc 1
 #      a tree ahead of / diverged from origin/master  -> prd-leads, rc 1
+#   5c. SPL-6927: each plan holds the tf-runner restart lock SHARED (as the
+#       make targets' $(TF_RUNNER_LOCKED))     -> the stub sees it held
+#      a restart holds it past TF_RUNNER_LOCK_WAIT_S -> every tf row busy,
+#       no plan runs, BUSY line, rc 75; a prd-leads row still wins, rc 1
+#      CONTROL: a restart that releases it in time -> the plans run, rc 0
 #   6. the action plans only: no apply, no gcloud, no provision
 #   7. the daily tick script: prd leads -> one note (DRY_RUN=0 only); fine
 #      or unknown -> no note; it exits the action's code
@@ -54,6 +59,10 @@ cat >"$T/plan" <<'EOF'
 #!/bin/sh
 rc=$STUB_DEV_RC; [ "$ENV" = prd ] && rc=$STUB_PRD_RC
 case $rc in 0) w=clean ;; 2) w=pending ;; *) w=error ;; esac
+[ -n "${PLANLOG:-}" ] && echo "$ENV $STEP" >>"$PLANLOG"
+if [ -n "${LOCKPROBE:-}" ]; then
+  if flock -n -x "$TF_RUNNER_RESTART_LOCK" true; then echo "$ENV free" >>"$LOCKPROBE"; else echo "$ENV held" >>"$LOCKPROBE"; fi
+fi
 echo "TF_PLAN $ENV $STEP $w sha=${STUB_SHA:-0123456789abcdef0123456789abcdef01234567}"; exit "$rc"
 EOF
 chmod +x "$T/plan"
@@ -63,6 +72,7 @@ check() {
   local label="$1" want="$2" re="$3"; shift 3
   out=$(env PROJ_PATH="$PROJ_ROOT" APP_PATH="$REPO" SPL_STATE_DIR="$T/state" \
         ENV_ORDER_STEPS=030-x ENV_ORDER_PLAN_CMD="$T/plan" STUB_DEV_RC=0 STUB_PRD_RC=0 \
+        TF_RUNNER_RESTART_LOCK="$T/restart.lock" \
         LAG_HUB_URL="$(fixture "$C2" dh)" LAG_WUI_URL="$(fixture "$C2" dw)" \
         ENV_ORDER_PRD_HUB_URL="$(fixture "$C2" ph)" ENV_ORDER_PRD_WUI_URL="$(fixture "$C2" pw)" "$@" bash -c '
     set -uo pipefail
@@ -139,6 +149,27 @@ grep -q '^ENV_ORDER UNKNOWN' <<<"$out" && pass "an unknown row is named" || fail
 mkdir -p "$T/nodocker"; printf '#!/bin/sh\nexit 1\n' >"$T/nodocker/docker"; chmod +x "$T/nodocker/docker"
 check "no tf-runner -> one unknown tf row" 2 'tf-runner con-csi-csi-spl-tf-runner is not running' ENV_ORDER_PLAN_CMD= PATH="$T/nodocker:$PATH"
 check "ENV_ORDER_TF=0 skips the tf rows" 0 'ENV_ORDER OK' ENV_ORDER_TF=0 STUB_DEV_RC=2
+
+# --- 5c. the tf-runner restart lock (SPL-6927) -------------------------------
+: >"$T/restart.lock"
+check "5c. a plan with the lock free runs" 0 'ENV_ORDER OK' LOCKPROBE="$T/probe"
+[[ "$(sort "$T/probe" 2>/dev/null | tr '\n' ' ')" == "dev held prd held " ]] \
+  && pass "5c. each plan exec runs holding the restart lock" || fail "5c. probe: $(cat "$T/probe" 2>&1)"
+exec {held}>>"$T/restart.lock"; flock -x "$held"
+s0=$SECONDS
+check "5c. a restart holds the lock past the wait -> busy, rc 75" 75 '^tf +030-x +- +- +busy .*busy, retry' \
+  ENV_ORDER_STEPS=030-x,031-y TF_RUNNER_LOCK_WAIT_S=1 PLANLOG="$T/plans"
+grep -qE '^tf +031-y +- +- +busy +not planned' <<<"$out" && grep -q '^ENV_ORDER BUSY: 2 tf row(s) not planned' <<<"$out" \
+  && [[ ! -s "$T/plans" ]] && (( SECONDS - s0 < 5 )) \
+  && pass "5c. busy: no plan ran, the later step not waited on, one BUSY line" || fail "5c. busy: $out / plans=$(cat "$T/plans" 2>&1)"
+check "5c. busy, but a row shows prd ahead -> rc 1 wins" 1 '^hub +served .* prd-leads' \
+  TF_RUNNER_LOCK_WAIT_S=0 LAG_HUB_URL="$(fixture "$C1" dh5)"
+exec {held}>&-
+( exec 9>>"$T/restart.lock"; flock -x 9; : >"$T/got"; sleep 1 ) &
+for _ in $(seq 50); do [[ -e "$T/got" ]] && break; sleep 0.1; done
+check "5c. CONTROL: a restart that releases in time -> the plans run" 0 'ENV_ORDER OK' TF_RUNNER_LOCK_WAIT_S=20 PLANLOG="$T/plans2"
+wait
+[[ "$(wc -l <"$T/plans2" 2>/dev/null)" -eq 2 ]] && pass "5c. CONTROL: both plans ran after the wait" || fail "5c. plans2: $(cat "$T/plans2" 2>&1)"
 
 code=$(grep -vE '^[[:space:]]*#' "$ACTION_FILE")
 grep -qE 'gcloud|do_provision|do_tf_apply|terraform .*apply|make do-provision' <<<"$code" \

@@ -9,7 +9,7 @@ v0.6 folds the [next one](reviews/c-519-claude-rereview-v05.md) (N5-N7);
 v0.7 folds [its review of v0.6](reviews/c-519-claude-rereview-v06.md) (N8,
 N9; C23, C24); v0.8 folds the non-blocking N10 of [the PASS on
 v0.7](reviews/c-519-claude-rereview-v07.md) (a short signing window).
-Nothing below is built.
+Built: rows B1 and B2 (section 6); nothing else below is built.
 Issue SPL-4227 · Epic SPL-2398 · Class feature · Kind specs_and_docs ·
 Placement slug `c002-channel-box-move-spec` · Lead c-873.
 
@@ -414,7 +414,7 @@ Disjoint files, except that B5 extends B1's `spl-channel-move.func.sh` after B1 
 | row | what | files (only these) | red control | vendor (main / backup) | batch |
 |---|---|---|---|---|---|
 | B1 | manifest: derive + declare + `plan` + the caller check (D1) | new `orc/run/spl-channel-move.func.sh` (plan only), `orc/run/spl-channel-manifest-add.func.sh`, `sa/lib/channel-move.inc.sh`, `orc/tests/channel-move-plan.tst.sh` | C1, C14, C21, C22, C23, C24 | claude / grok | 1 |
-| B2 | git and uncommitted transfer | `sa/lib/channel-move-git.inc.sh`, `orc/tests/channel-move-git.tst.sh` | C2, C11, C19 | claude / grok | 2 |
+| B2 | git and uncommitted transfer | `sa/lib/channel-move-git.inc.sh`, `orc/tests/channel-move-git.tst.sh` | C2, C11, C19 | claude / grok | 2, **built** (SPL-6952; measured C2: a 615 B S3 bundle for a 231 MB checkout) |
 | B3 | resumable transport, checksums, secret refusal | `sa/lib/channel-move-ship.inc.sh`, `orc/tests/channel-move-ship.tst.sh` | C3, C6, C7, C13, C15, C20 | claude / grok (secret kind) | 2 |
 | B4 | ball pass: move block, seed, ack, retire | `sa/lib/channel-move-seat.inc.sh`, `orc/tests/channel-move-seat.tst.sh`; calls `spl-agent-handoff.func.sh`, `spawn-remote.sh`, the rotation RETIRE (`spl_rotate_end` in `spl-rotate-lib.func.sh`, with `ROTATE_PRE_TERM=spl_lane_rotate_unwrap` from `spl-lane-rotate.func.sh` for the wrapper stop), `tmux-close-window.sh`, `agent-id-retire.sh --apply`, edits none of them | C4, C5, C12, C18 | claude / grok | 2 |
 | B5 | switch, clean, back, lock, `status` | `orc/run/spl-channel-move.func.sh` (the other commands), `orc/tests/channel-move-switch.tst.sh` | C8, C9, C10, C16, C17 | claude / grok | 3 (after B1-B4) |

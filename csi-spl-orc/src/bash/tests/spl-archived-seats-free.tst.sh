@@ -34,6 +34,11 @@
 # (`do_spl_archived_seats_free: command not found`). SPL-4955, without the desk
 # check c-722 and c-723 are closed, without the heading check c-725; without the Ask-Topic read c-720 is skipped.
 # SPL-5324: without the settle check (case 8) c-750, archived 2 min ago, is freed.
+# SPL-6971 (case 9): a lane started after the archive that the GC reported
+# done and idle, with no post and no heartbeat since, is freed (c-760); posted
+# since (c-761) or heartbeat moved since (c-762) -> kept. RED CONTROL: without
+# the GC read c-760 is kept. Case 10: a keep 24 h or more is asked about again
+# once a day per lane, not per run. RED CONTROL: without the re-ask 10c sends none.
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -321,6 +326,56 @@ for v in abc -1 1441; do
   [[ $rc -eq 1 && "$out" == *"FATAL ARCHIVED_FOLLOWUP_SETTLE_MIN must be 0..1440"* && "$(grep -c '^close ' "$LOG")" == "$n_close" ]] &&
     pass "8e ARCHIVED_FOLLOWUP_SETTLE_MIN=$v refused, rc 1, nothing freed" || fail "8e $v (rc $rc): $out"
 done
+
+# 9. SPL-6971: c-760..c-762 were placed after the archive (brief written now);
+# the GC close-asked each 30 min ago (<spool root>/dispatch/gc/<id>.closeask,
+# the default the action reads). c-760 did nothing since, c-761 posted since,
+# c-762's heartbeat moved since. None has a worktree.
+mkdir -p "$SP/dispatch/gc"
+for id in c-760 c-761 c-762; do
+  brief "$id" $'# Lane\n\nTask: dispatch-aaaaaaaa' && touch "$SP/$id/lifetime/brief.md" && echo "$id" >>"$T/windows"
+  date -d '-30 min' +%s >"$SP/dispatch/gc/$id.closeask"
+done
+mkdir -p "$SP/c-761/outbox" && echo '{}' >"$SP/c-761/outbox/m1.json"
+jq -n --arg p "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '{state: "in-tool", progress_ts: $p}' >"$SP/c-762/heartbeat.json"
+cat >"$T/bin/hub9" <<EOF
+#!/usr/bin/env bash
+jq -n -c --arg t "$ARCH" --arg at "$AT" '{fleet: "main", lanes: [("c-760", "c-761", "c-762")
+  | {agent_id: ., agent_box: "box-a", topic: \$t, state: "live", topic_archived_at: \$at}]}'
+EOF
+chmod +x "$T/bin/hub9"
+out="$(run DRY_RUN=0 LANE_HUB_CMD="$T/bin/hub9" ARCHIVED_SEATS_STATE_DIR="$T/state9")"; rc=$?
+[[ $rc -eq 0 && "$(closed c-760)" == 1 ]] && pass "9a after the archive, GC done and idle, nothing since -> c-760 freed" ||
+  fail "9a c-760 (rc $rc) closed $(closed c-760)x: $(grep -- c-760 <<<"$out")"
+[[ "$(closed c-761)" == 0 && "$out" == *"KEEP c-761 "*"on purpose? (the GC reported it done and idle, but it posted since)"* ]] &&
+  pass "9b CONTROL the same lane, posted since the close-ask -> c-761 kept" || fail "9b c-761 closed $(closed c-761)x: $(grep -- c-761 <<<"$out")"
+[[ "$(closed c-762)" == 0 && "$out" == *"KEEP c-762 "*"but its heartbeat moved since)"* ]] &&
+  pass "9c CONTROL the same lane, heartbeat moved since the close-ask -> c-762 kept" || fail "9c c-762 closed $(closed c-762)x: $(grep -- c-762 <<<"$out")"
+out="$(run DRY_RUN=1)"
+grep -q "KEEP c-709 .*on purpose? (the GC has not reported it done and idle)" <<<"$out" &&
+  pass "9d no close-ask from the GC -> c-709 still kept, the reason says so" || fail "9d c-709: $(grep -- c-709 <<<"$out")"
+
+# 10. SPL-6971: a keep 24 h or more is asked about again, once a day per lane.
+# A fresh state dir; the hub's kept lanes are c-703, c-709, c-710, c-711.
+asks() { grep -c '^send ' "$LOG"; }
+now="$(date +%s)"
+re() { run DRY_RUN=0 ARCHIVED_SEATS_STATE_DIR="$T/state10" ARCHIVED_SEATS_NOW="$((now + $1 * 3600))"; }
+n="$(asks)"; re 0 >/dev/null
+[[ "$(asks)" == $((n + 1)) && "$(cat "$T/last-body")" == "**BLOCKER**"* ]] && pass "10a first sight: one blocker" || fail "10a sends $(( $(asks) - n ))"
+n="$(asks)"; out="$(re 23)"
+[[ "$(asks)" == "$n" ]] && pass "10b kept 23 h: no ask" || fail "10b kept 23 h sent: $out"
+n="$(asks)"; out="$(re 25)"
+b="$(cat "$T/last-body")"
+if [[ "$(asks)" == $((n + 1)) && "$b" == "**ASK**"*"24 h or more"* ]] && grep -q -- "- c-703, topic $ARCH: .*1 changed" <<<"$b" &&
+  grep -q -- "- c-709," <<<"$b"; then pass "10c kept 25 h: asked again once, naming the kept lanes"
+else fail "10c kept 25 h: sends $(( $(asks) - n )): $out // $b"; fi
+n="$(asks)"; re 26 >/dev/null; re 30 >/dev/null
+[[ "$(asks)" == "$n" ]] && pass "10d later runs the same day: no ask" || fail "10d sends $(( $(asks) - n ))"
+n="$(asks)"; re 49 >/dev/null
+[[ "$(asks)" == $((n + 1)) ]] && pass "10e the next day: asked once more" || fail "10e sends $(( $(asks) - n ))"
+n="$(asks)"; out="$(run DRY_RUN=1 ARCHIVED_SEATS_STATE_DIR="$T/state10" ARCHIVED_SEATS_NOW="$((now + 80 * 3600))")"
+[[ "$(asks)" == "$n" && "$out" == *"WOULD send the orchestrator"*"**ASK**"* ]] && pass "10f a dry run prints the ask, sends nothing" ||
+  fail "10f: sends $(( $(asks) - n )): $out"
 
 echo "spl-archived-seats-free: $fails failure(s)"
 [[ $fails -eq 0 ]]

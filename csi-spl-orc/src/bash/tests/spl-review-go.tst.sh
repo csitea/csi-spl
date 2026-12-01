@@ -1860,7 +1860,8 @@ for kv in "v2.0 subject|docs(s1, SPL-1): spec 1 v2.0 for the panel|**Status**: v
   "Status decided|docs(s1, SPL-1): status|Status: **decided** (section 8)" \
   "Status Adopted|docs(s1, SPL-1): status|**Status:** Adopted" \
   "Status signed|docs(s1, SPL-1): status|Status: **v0.9, signed** by all four seats" \
-  "Status v0.1 signed|docs(s1, SPL-1): status|Status: v0.1 signed"; do
+  "Status v0.1 signed|docs(s1, SPL-1): status|Status: v0.1 signed" \
+  "a v1.1 re-sign in parentheses (spec 118, R7 c-134 round 3 W1)|docs(s118, SPL-1): status|**Status**: v1.1 (panel consensus of four seats; signed, section 11.4; v1.1 folds the owner's answer to Q1..Q10)"; do
   IFS='|' read -r form subj text <<<"$kv"
   n=$((n + 1))
   d=$(dcommit "review/c222-so$n" "$subj" csi-spl-doc/specs/1/spec.md="$text")
@@ -1915,7 +1916,7 @@ M2=$("${G[@]}" -C "$T/repo2" rev-parse HEAD)
 run; rc=$?
 if (( rc == 0 )) && grep -qxE "LANDED [^ ]+ 44000000-0000-4000-8000-000000000001 $TASK c-222 $D44 $M1,$M2" "$LOG" &&
   [[ $(holds) == 1 ]] && grep -qF "landed on master as $M1,$M2 (oldest first). Place a cross-vendor R7 seat on those master commit(s), its R7 line on $M2, by 2026-10-28T13:00:00Z" "$T/s/sent.log" &&
-  ! grep -q "$MX" "$T/s/sent.log" "$LOG"; then
+  ! grep -q "$MX" "$T/s/sent.log" "$LOG" && ! grep -qF "Skip this if" "$T/s/sent.log"; then
   pass "44. both on master: one LANDED row and one note naming the two master commits $M1,$M2, not the code lane's between them (N5) nor the review sha"
 else fail "44. land rc=$rc log=$(cat "$LOG") sent=$(cat "$T/s/sent.log") out=$(tail -3 "$T/out")"; fi
 run; rc=$?
@@ -1985,14 +1986,40 @@ pid() { "${G[@]}" -C "$T/repo2" show "$1" | git patch-id --stable | cut -d' ' -f
 : >"$T/s/sent.log"
 run REVIEW_GO_NOW=2026-10-28T14:00:00Z SEND_RC=5; rc=$?
 if (( rc == 0 )) && grep -qxE "LANDED [^ ]+ 45000000-0000-4000-8000-000000000001 $TASK c-222 $D45 $M45A,$M45B" "$LOG" && [[ $(holds) == 1 ]] &&
-  grep -qF "landed on master as $M45A,$M45B (oldest first). Place a cross-vendor R7 seat on those master commit(s), its R7 line on $M45B, by 2026-10-28T15:00:00Z" "$T/s/sent.log"; then
-  pass "45. landed with a moved patch-id and an empty commit: matched by subject and files, one LANDED row, due by the land + 1 h (W1, N4, N6)"
+  grep -qF "landed on master as $M45A,$M45B (oldest first). Place a cross-vendor R7 seat on those master commit(s), its R7 line on $M45B, by 2026-10-28T15:00:00Z" "$T/s/sent.log" &&
+  grep -qF "Skip this if you placed that seat by hand after the UNMATCHED note." "$T/s/sent.log"; then
+  pass "45. landed with a moved patch-id and an empty commit: matched by subject and files, one LANDED row, due by the land + 1 h, the note says skip it after a by-hand seat (W1, N4, N6, round 3 N1)"
 else fail "45. moved patch-id rc=$rc log=$(cat "$LOG") sent=$(cat "$T/s/sent.log") out=$(tail -3 "$T/out")"; fi
 printf 'POSTLAND 2026-10-27T13:59:00Z 45000000-0000-4000-8000-000000000009 %s c-222 %s due=2026-10-27T14:59:00Z n=1\n' "$TASK" "$D45" >>"$LOG"
 : >"$T/s/sent.log"
 run REVIEW_GO_NOW=2026-10-28T14:00:00Z; rc=$?
 (( rc == 0 )) && [[ $(holds) == 0 ]] && ! grep -qE "^(LANDED|UNMATCHED) .* 45000000-0000-4000-8000-000000000009 " "$LOG" &&
   pass "45. a POSTLAND row older than 24 h: no row, no note (N8)" || fail "45. old row rc=$rc log=$(cat "$LOG")"
+
+lmatch() { bash -c 'source "$0" && _spl_review_go_landed_match "$@"' "$FUNC" "$@"; }
+# R7 c-134 round 3 N3: a review branch that merged a newer master commit;
+# only its first-parent commits are the lane's, so nothing matches yet
+"${G[@]}" -C "$T/repo2" fetch -q origin master && "${G[@]}" -C "$T/repo2" checkout -q --detach origin/master
+printf 'n3\n' >"$T/repo2/n3.md" && "${G[@]}" -C "$T/repo2" add n3.md && "${G[@]}" -C "$T/repo2" commit -qm "docs(orc, SPL-1): n3"
+D45M=$("${G[@]}" -C "$T/repo2" rev-parse HEAD)
+"${G[@]}" -C "$T/repo2" checkout -q --detach origin/master
+printf 'o\n' >"$T/repo2/o.md" && "${G[@]}" -C "$T/repo2" add o.md &&
+  GIT_COMMITTER_DATE="2099-01-01T00:00:00Z" "${G[@]}" -C "$T/repo2" commit -qm "fix(orc, SPL-2): other lane, newest by date" &&
+  "${G[@]}" -C "$T/repo2" push -q origin HEAD:master && "${G[@]}" -C "$T/repo2" fetch -q origin master
+"${G[@]}" -C "$T/repo2" checkout -q --detach "$D45M" && "${G[@]}" -C "$T/repo2" merge -q --no-edit origin/master >/dev/null
+M45M=$("${G[@]}" -C "$T/repo2" rev-parse HEAD)
+got=$(lmatch "$T/repo2" "$M45M" 1); rc=$?
+(( rc == 1 )) && [[ -z "$got" ]] && pass "45. a review branch that merged master: the merged-in commit is not the lane's, no match (round 3 N3)" ||
+  fail "45. merged master rc=$rc got=$got"
+# round 3 N2: the master side is read once per run into the cache, then reused
+C45="$T/landed.cache"; : >"$C45"
+got=$(lmatch "$T/repo2" "$M45B" 1 "$C45"); rc=$?
+(( rc == 0 )) && [[ "$got" == "$M45B" && -s "$C45" ]] && pass "45. the first row reads master and fills the cache (round 3 N2)" ||
+  fail "45. cache fill rc=$rc got=$got"
+printf '[[], {}]' >"$C45"
+got=$(lmatch "$T/repo2" "$M45B" 1 "$C45"); rc=$?
+(( rc == 1 )) && pass "45. RED CONTROL: the next row reads the cache, not master (an empty cache matches nothing)" ||
+  fail "45. cache not read rc=$rc got=$got"
 
 echo "spl-review-go: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

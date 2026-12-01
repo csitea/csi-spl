@@ -1069,14 +1069,16 @@ _spl_review_go_docs_subject() {
 # signed / sign-off, or the diff adds more sign-off lines than it removes (a
 # Status line rewritten with its old word in it is no sign-off). A sign-off
 # line names v<N>.0, or has a Status label (at the line start after + - >
-# * |, or after a sentence's `. `) whose value, up to the first `(`, `**`,
-# `:` or `. `, says signed, accepted, approved, decided or adopted, not after
-# `not` (`not built, not signed` is none): the forms the spec folders use
+# * |, or after a sentence's `. `) whose value, up to the first `**` or
+# `. `, says signed, accepted, approved, decided or adopted, not after `not`
+# (`not built, not signed` is none): the forms the spec folders use
 # (SPL-6947, `git grep -hiE '^\**(status|version)' origin/master --
 # 'csi-spl-doc/specs/*/spec.md'`: v1.0 17, signed 14, decided 12, accepted 5,
-# approved 2, adopted 1; R7 c-134 N1, N2). Else rc 1.
+# approved 2, adopted 1; R7 c-134 N1, N2). A sign-off in parentheses counts
+# (spec 118 `v1.1 (...; signed, ...)`, R7 c-134 round 3 W1); a false refusal
+# is the safe side. `[.]`, not `\.`: awk -v may unescape it. Else rc 1.
 _spl_review_go_signoff() {
-  local base s n v='(^|[^0-9a-z.])v[1-9]\.0([^0-9.]|\.[^0-9]|\.?$)'
+  local base s n v='(^|[^0-9a-z.])v[1-9][.]0([^0-9.]|[.][^0-9]|[.]?$)'
   base="$(_spl_review_line_base "$1" "$2" 2>/dev/null)"
   s="$(git -C "$1" log --format=%s "$base..$2" 2>/dev/null | awk -v v="$v" 'tolower($0) ~ v || tolower($0) ~ /(^|[^a-z0-9.])sign(s|ed|-off|off)?([^a-z]|$)/ {print; exit}')"
   [[ -n "$s" ]] && { echo "a commit subject signs: $s"; return 0; }
@@ -1084,7 +1086,7 @@ _spl_review_go_signoff() {
     {l = tolower($0); hit = l ~ v}
     !hit && match(l, /(^[-+][-> *_|]*|\. )[*_]*status[*_]*:/) {
       x = substr(l, RSTART + RLENGTH); sub(/^[ *_]+/, "", x)
-      if (match(x, /\(|\*\*|:|\. /)) x = substr(x, 1, RSTART - 1)
+      if (match(x, /\*\*|\. /)) x = substr(x, 1, RSTART - 1)
       gsub(/(^|[^a-z])not( [a-z]+)? (signed|accepted|approved|decided|adopted)/, "", x)
       hit = x ~ /(^|[^a-z])(signed|accepted|approved|decided|adopted)([^a-z]|$)/}
     hit {if (/^\+/) n++; else n--} END {print n + 0}')"
@@ -1136,22 +1138,26 @@ _spl_review_go_postland_send() {
 # after its note went out (rc 0, or 5..7 delivered), so a failed send is
 # tried again on the next run (N3). A dry run prints PLAN LANDED / UNMATCHED.
 _spl_review_go_landed() {
-  local rows repo mid task author sha due k warned got now ndue
+  local rows repo mid task author sha due k warned got now ndue cache skip
   rows="$(_spl_review_go_landed_pending "$2")"
   [[ -n "$rows" ]] || return 0
   repo="$(_spl_review_go_repo)"
   timeout 120 git -C "$repo" fetch --quiet origin master >/dev/null 2>&1
   now="$(date -u -d "${REVIEW_GO_NOW:-now}" +%s)"
   ndue="$(date -u -d "@$((now + 3600))" +%Y-%m-%dT%H:%M:%SZ)"
+  cache="$(mktemp)"
   while read -r mid task author sha due k warned; do
-    if got="$(_spl_review_go_landed_match "$repo" "$sha" "$k")"; then
+    skip=""
+    [[ "$warned" == 1 ]] && skip=" Skip this if you placed that seat by hand after the UNMATCHED note."
+    if got="$(_spl_review_go_landed_match "$repo" "$sha" "$k" "$cache")"; then
       _spl_review_go_landed_note "$1" "$2" "$3" LANDED "$mid" "$task" "$author" "$sha" "$got" \
-        "landed on master as $got (oldest first). Place a cross-vendor R7 seat on those master commit(s), its R7 line on ${got##*,}, by $ndue; a FAIL is a revert plus a fix lane."
+        "landed on master as $got (oldest first). Place a cross-vendor R7 seat on those master commit(s), its R7 line on ${got##*,}, by $ndue; a FAIL is a revert plus a fix lane.$skip"
     elif [[ "$warned" == 0 ]] && (( now > $(date -u -d "${due#due=}" +%s) )); then
       _spl_review_go_landed_note "$1" "$2" "$3" UNMATCHED "$mid" "$task" "$author" "$sha" - \
         "is not found on master by its due ${due#due=} (no commit with its patch-id, or its subject and files, in the newest 500): if it landed (squashed or reworded), place the cross-vendor R7 seat by hand on what landed; else tell the author it is overdue."
     fi
   done <<<"$rows"
+  rm -f "$cache"
 }
 
 # _spl_review_go_landed_note <holder> <log> <dry> <LANDED|UNMATCHED> <msg>
@@ -1186,16 +1192,21 @@ _spl_review_go_landed_pending() {
     END {for (i = 1; i <= m; i++) if (!(ord[i] in done) && !(ord[i] in seen)) {seen[ord[i]] = 1; print row[ord[i]] " " (ord[i] in warn ? 1 : 0)}}' "$1" 2>/dev/null
 }
 
-# _spl_review_go_landed_match <repo> <sha> <n>: the master shas (oldest first,
-# comma-joined) of the n commits up to the sha (no merges), each matched once
+# _spl_review_go_landed_match <repo> <sha> <n> [<cache>]: the master shas
+# (oldest first, comma-joined) of the n commits up to the sha (no merges,
+# first parents: a merged-in master commit is not the lane's; R7 c-134 round
+# 3 N3), each matched once
 # among the newest 500 origin/master commits: first by the same `git patch-id
 # --stable`, then by the same subject and file set (a rebase whose context
 # moved, or an empty commit, keeps those; R7 c-134 W1, N6). The list names
-# only those commits, never a range that holds other lanes' (N5). Else rc 1.
+# only those commits, never a range that holds other lanes' (N5). The cache
+# file holds the master side, read once per run for every pending row (round
+# 3 N2). Else rc 1.
 _spl_review_go_landed_match() {
   python3 - "$@" <<'EOF_PY'
-import subprocess, sys
+import json, subprocess, sys
 repo, sha, k = sys.argv[1], sys.argv[2], int(sys.argv[3])
+cache = sys.argv[4] if len(sys.argv) > 4 else ""
 def run(args, data=None):
     return subprocess.run(args, input=data, capture_output=True).stdout
 def commits(*rev):
@@ -1209,9 +1220,16 @@ def commits(*rev):
 def pids(*rev):
     out = run(["git", "patch-id", "--stable"], run(["git", "-C", repo, "log", "-p", "--no-merges", *rev])).decode()
     return {c: p for p, c in (l.split() for l in out.splitlines() if len(l.split()) == 2)}
-want, wp = commits("--max-count=%d" % k, sha), pids("--max-count=%d" % k, sha)
-master = ("--max-count=500", "refs/remotes/origin/master")
-have, hp = commits(*master), pids(*master)
+lane = ("--first-parent", "--max-count=%d" % k, sha)
+want, wp = commits(*lane), pids(*lane)
+try:
+    have, hp = json.load(open(cache))
+    have = [(c, s, tuple(f)) for c, s, f in have]
+except (OSError, ValueError):
+    master = ("--max-count=500", "refs/remotes/origin/master")
+    have, hp = commits(*master), pids(*master)
+    if cache:
+        json.dump([have, hp], open(cache, "w"))
 if len(want) != k or not have:
     sys.exit(1)
 used, got = set(), {}

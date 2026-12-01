@@ -127,7 +127,8 @@ _spl_dispatch_with_subs_all() {
 # grant nothing since rdb 0036 and are left out, as ChannelMembers does.
 _spl_dispatch_subs_read() {
   spl_pg_env "$SPL_PROXY_DSN" psql -X -q -At -v ON_ERROR_STOP=1 -v tenant="$1" -v ods="$(spl_dispatch_od_ids)" \
-    -v rs="^$(spl_dispatch_role_rx)\$" -v win="$(spl_dispatch_silence_win)" -v grace="${DISPATCH_SILENCE_GRACE:-5}" <<'SQL'
+    -v rs="^$(spl_dispatch_role_rx)\$" -v win="$(spl_dispatch_silence_win)" -v grace="${DISPATCH_SILENCE_GRACE:-5}" \
+    -v box="${DISPATCH_DESK_BOX:-}" <<'SQL'
 BEGIN READ ONLY;
 SET LOCAL app.tenant_id = :'tenant';
 SELECT 'chan|' || c.channel_id FROM channels c
@@ -166,6 +167,10 @@ SELECT 'ros|' || r.box_id || '|' || r.agent_id FROM roster r
 -- channel (SPL-2423 channels.humans_only_at) never fan out to the desk
 -- either (the hub's channel fan-out skips both), so counting them raised a
 -- false UNSIGNED or SILENT (b47-02).
+-- A post in a channel pinned to other boxes only (spec 164, rdb 0246
+-- channel_box_pins) reaches only those boxes, never the desk box, so counting
+-- it raised a false SILENT (SPL-7000, prd csitea 2026-12-01: a channel pinned
+-- to one other box). A channel with no pin row is any box's, the desk's too.
 SELECT 'hum|' || count(*) || '|' || count(*) FILTER (WHERE m.env_sig = '' AND NOT EXISTS (
          SELECT 1 FROM pins p WHERE p.tenant_id = m.tenant_id AND p.box_id = 'box-wui'
             AND p.revoked_at IS NULL AND p.updated_at > m.received_at))
@@ -175,6 +180,9 @@ SELECT 'hum|' || count(*) || '|' || count(*) FILTER (WHERE m.env_sig = '' AND NO
    AND m.loop_id IS NULL AND NOT m.note_to_self
    AND NOT EXISTS (SELECT 1 FROM channels c WHERE c.tenant_id = m.tenant_id
                       AND c.channel_id = m.channel AND c.humans_only_at IS NOT NULL)
+   AND NOT (EXISTS (SELECT 1 FROM channel_box_pins b WHERE b.tenant_id = m.tenant_id AND b.channel_id = m.channel)
+            AND NOT EXISTS (SELECT 1 FROM channel_box_pins b WHERE b.tenant_id = m.tenant_id
+                               AND b.channel_id = m.channel AND b.box_id = :'box'))
    AND m.received_at > now() - make_interval(mins => :win)
    AND m.received_at <= now() - make_interval(mins => :grace);
 COMMIT;

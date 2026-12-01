@@ -23,6 +23,11 @@
 #      channel (SPL-2423) never fan out: each alone is hum|0|0 and no
 #      UNSIGNED or SILENT; next to two ordinary channel posts (SILENT's
 #      floor, DISPATCH_SILENCE_MIN) it is hum|2|2 and still SILENT
+#   9. SPL-7000: a channel pinned to other boxes only (spec 164 rdb 0246
+#      channel_box_pins) never reaches the desk box: its posts alone are
+#      hum|0|0 and no SILENT; pinned to the desk box (and another) they
+#      count and are SILENT; next to an unpinned channel only the unpinned
+#      channel's posts count
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJ_ROOT="$(cd "$HERE/../../.." && pwd)"; APP_ROOT="$(cd "$PROJ_ROOT/.." && pwd)"
@@ -101,7 +106,7 @@ m wr ops HUM-4 '' 100          # before a pin that is now revoked
 m wr ops HUM-4 '' 50
 
 read_hum() {
-  env PROJ_PATH="$PROJ_ROOT" SPOOL_ROOT="$T/sr" SPL_PROXY_DSN="$RT_DSN" W="$1" DISPATCH_ORCH=c-001 DISPATCH_MASTER=c-002 DISPATCH_FAILOVER=c-003 bash -c '
+  env PROJ_PATH="$PROJ_ROOT" SPOOL_ROOT="$T/sr" SPL_PROXY_DSN="$RT_DSN" W="$1" DISPATCH_DESK_BOX=box-desk DISPATCH_ORCH=c-001 DISPATCH_MASTER=c-002 DISPATCH_FAILOVER=c-003 bash -c '
     set -uo pipefail
     do_log() { echo "$*"; }
     source "$PROJ_PATH/lib/bash/funcs/spl-cloud-cnf.func.sh"
@@ -225,6 +230,35 @@ h="$(read_hum xm | grep '^hum|')"
 o="$(inbound xm "$h")"
 [[ "$o" == *"SILENT xm 2 human posts in 120 min, 0 inbound files"* ]] && pass "8c. two ordinary channel posts, 0 desk files: still SILENT" ||
   fail "8c. xm inbound: $o"
+
+# SPL-7000 (prd csitea 2026-12-01 12:2xZ): a channel pinned to one other box:
+# its posts reach that box's seats only; the desk's empty spool was right, the
+# SILENT was false. A channel with no pin row is any box's, the desk's too.
+psql_owner <<'PSQL' >/dev/null || fail "seed SPL-7000 tenants"
+INSERT INTO tenants (tenant_id, root_pubkey) VALUES ('ya', decode(repeat('c1', 32), 'hex')),
+  ('yb', decode(repeat('c2', 32), 'hex')), ('yc', decode(repeat('c3', 32), 'hex'));
+INSERT INTO channels (tenant_id, channel_id, name, created_by) VALUES ('ya', 'far', 'far', 'HUM-1'),
+  ('yb', 'far', 'far', 'HUM-1'), ('yc', 'far', 'far', 'HUM-1'), ('yc', 'ops', 'ops', 'HUM-1');
+INSERT INTO pins (tenant_id, box_id, pubkey) VALUES ('ya', 'box-far', decode(repeat('11', 32), 'hex')),
+  ('yb', 'box-far', decode(repeat('12', 32), 'hex')), ('yb', 'box-desk', decode(repeat('13', 32), 'hex')),
+  ('yc', 'box-far', decode(repeat('14', 32), 'hex'));
+INSERT INTO channel_box_pins (tenant_id, channel_id, box_id, pinned_by) VALUES ('ya', 'far', 'box-far', 'HUM-10'),
+  ('yb', 'far', 'box-far', 'HUM-10'), ('yb', 'far', 'box-desk', 'HUM-10'), ('yc', 'far', 'box-far', 'HUM-10');
+PSQL
+m ya far HUM-10 '' 25; m ya far HUM-10 '' 15
+m yb far HUM-10 '' 25; m yb far HUM-10 '' 15
+m yc far HUM-10 '' 25; m yc far HUM-10 '' 20; m yc ops HUM-10 '' 15; m yc ops HUM-10 '' 10
+h="$(read_hum ya | grep '^hum|')"
+[[ "$h" == 'hum|0|0' ]] && pass "9a. posts in a channel pinned to another box only: no human post counted" || fail "9a. ya: $h"
+o="$(inbound ya "$h")"
+[[ "$o" != *SILENT* ]] && pass "9a. pinned elsewhere only, 0 desk files: no SILENT" || fail "9a. ya inbound: $o"
+h="$(read_hum yb | grep '^hum|')"
+[[ "$h" == 'hum|2|2' ]] && pass "9b. a channel pinned to the desk box and another: its posts count" || fail "9b. yb: $h"
+o="$(inbound yb "$h")"
+[[ "$o" == *"SILENT yb 2 human posts in 120 min, 0 inbound files"* ]] && pass "9b. pinned to the desk box, 0 desk files: SILENT" ||
+  fail "9b. yb inbound: $o"
+h="$(read_hum yc | grep '^hum|')"
+[[ "$h" == 'hum|2|2' ]] && pass "9c. an unpinned channel's two posts count, the pinned-elsewhere channel's two do not" || fail "9c. yc: $h"
 
 echo "---"; (( fails == 0 )) && { echo "PASS: all $(basename "$0") assertions"; exit 0; }
 echo "FAIL: $fails assertion(s) in $(basename "$0")"; exit 1

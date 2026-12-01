@@ -25,10 +25,13 @@ const (
 	queuedPrioLockNotAllowed = "not_allowed"
 	// the queue is the operator workspace's: only its Lanes route sets it
 	queuedPrioLockOperator = "operator_queue"
+	// spec 153 3.34: a live role seat's prio is always 1 (lanePrio)
+	livePrioLockRoleSeat = "role_seat"
 )
 
 // queuedPrioSettable opens the prio of every queued row of tenant (the
-// operator workspace) whose discussion is a topic the reader opens there
+// operator workspace), and every live one (spec 153 3.34, liveDiscussion),
+// whose discussion is a topic the reader opens there
 // (fleetLanesView left those at queuedPrioLockOperator), when the reader
 // passes the PUT's gates: a member session, a workspace that may write,
 // no demo visitor, notes.send, then the archive policy, whose "starter"
@@ -37,7 +40,7 @@ func (s *Server) queuedPrioSettable(r *http.Request, tenant, reader string, ls [
 	ctx := r.Context()
 	idx := []int{}
 	for i, v := range ls {
-		if v.State == laneStateQueued && v.PrioLock == queuedPrioLockOperator {
+		if v.PrioLock == queuedPrioLockOperator { // queued (3.31) or live (3.34)
 			idx = append(idx, i)
 		}
 	}

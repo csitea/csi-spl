@@ -1589,7 +1589,7 @@ const {
 /* the right-click / long-press menu: composables/useIssueCtxMenu */
 const { ctxTarget, ctxPoint, ctxItems, keysOn, openCtxMenu, openEpicMenu, onCtxClose, onCtxChoose, runIssueShortcut, detailCopy, detailArchive, detailDelete } = useIssueCtxMenu({
   api, route, router, issues, subtasks, detail, cursorKey, flat, saveError, selectedEpic, menuPos, copyText,
-  choose, openIssueKey, openMenu, askAction, askDelete, loadComments, sendToDiscussion,
+  choose, openIssueKey, openMenu, askAction, askDelete, loadComments, sendToDiscussion, save,
 })
 /* a card's swipes and a row's long-press: composables/useIssueSwipe */
 const { swipe, rowPress, onRowContext, onRowPointerDown, onRowActivate, onCardPointerDown, onCardPointerMove, onCardPointerUp, onCardPointerCancel, restSwipe, takeCardClick } = useIssueSwipe({

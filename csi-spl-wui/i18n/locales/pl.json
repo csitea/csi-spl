@@ -1895,7 +1895,8 @@
     "move": "Przenieś do…",
     "epic_actions": "Akcje dla {key}",
     "select_epic": "Otwórz epik lub funkcję, aby wykonać na niej działanie",
-    "add_to_note": "Dodaj do notatki"
+    "add_to_note": "Dodaj do notatki",
+    "hold": "Wstrzymaj / odłóż"
   },
   "issues_epic_close": {
     "title": "Zamknąć {key} i jego {count} otwarte zgłoszenie? | Zamknąć {key} i jego otwarte zgłoszenia: {count}?",
@@ -4099,7 +4100,11 @@
       "prio_lock_role_seat": "Tylko do odczytu: stanowisko roli utrzymuje działanie huba; jego priorytet to zawsze 1",
       "prio_live_lock_no_discussion": "Tylko do odczytu: ta linia nie wskazuje dyskusji",
       "prio_held": "Priorytet {n} zapisany; {key} utrzymuje tę linię na {prio}",
-      "prio_held_none": "Priorytet {n} zapisany; ta linia zostaje na {prio}, bo żadne z jej zgłoszeń nie podąża za tym tematem"
+      "prio_held_none": "Priorytet {n} zapisany; ta linia zostaje na {prio}, bo żadne z jej zgłoszeń nie podąża za tym tematem",
+      "menu_label": "Działania linii",
+      "hold_saved": "Wstrzymane: {keys}",
+      "hold_failed": "Nie udało się wstrzymać ({token})",
+      "hold_none": "Ta linia nie ma otwartego zadania do wstrzymania"
     },
     "topics": {
       "loading": "Wczytywanie tematów…",

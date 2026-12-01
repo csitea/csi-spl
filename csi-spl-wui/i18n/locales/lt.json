@@ -1895,7 +1895,8 @@
     "move": "Perkelti į…",
     "epic_actions": "Veiksmai: {key}",
     "select_epic": "Atverkite epiką ar funkciją, kad galėtumėte su ja dirbti",
-    "add_to_note": "Pridėti prie užrašo"
+    "add_to_note": "Pridėti prie užrašo",
+    "hold": "Pristabdyti / sustabdyti"
   },
   "issues_epic_close": {
     "title": "Uždaryti {key} ir {count} atvirą jo užduotį? | Uždaryti {key} ir atviras jo užduotis: {count}?",
@@ -4099,7 +4100,11 @@
       "prio_lock_role_seat": "Tik skaityti: vaidmens vieta palaiko centro veikimą; jos prioritetas visada 1",
       "prio_live_lock_no_discussion": "Tik skaityti: ši linija nenurodo diskusijos",
       "prio_held": "Prioritetas {n} išsaugotas; {key} laiko šią liniją ties {prio}",
-      "prio_held_none": "Prioritetas {n} išsaugotas; ši linija lieka ties {prio}, nes nė viena jos problema neseka šios temos"
+      "prio_held_none": "Prioritetas {n} išsaugotas; ši linija lieka ties {prio}, nes nė viena jos problema neseka šios temos",
+      "menu_label": "Linijos veiksmai",
+      "hold_saved": "Sustabdyta: {keys}",
+      "hold_failed": "Nepavyko sustabdyti ({token})",
+      "hold_none": "Ši linija neturi atviros užduoties, kurią būtų galima sustabdyti"
     },
     "topics": {
       "loading": "Įkeliamos temos…",

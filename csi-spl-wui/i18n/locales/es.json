@@ -1895,7 +1895,8 @@
     "move": "Mover a…",
     "epic_actions": "Acciones para {key}",
     "select_epic": "Abre un épico o una función para actuar sobre él",
-    "add_to_note": "Añadir a una nota"
+    "add_to_note": "Añadir a una nota",
+    "hold": "Pausar / poner en espera"
   },
   "issues_epic_close": {
     "title": "¿Cerrar {key} y su {count} incidencia abierta? | ¿Cerrar {key} y sus {count} incidencias abiertas?",
@@ -4099,7 +4100,11 @@
       "prio_lock_role_seat": "Solo lectura: un puesto de rol mantiene el hub en marcha; su prioridad es siempre 1",
       "prio_live_lock_no_discussion": "Solo lectura: esta línea no nombra ninguna discusión",
       "prio_held": "Prioridad {n} guardada; {key} mantiene esta línea en {prio}",
-      "prio_held_none": "Prioridad {n} guardada; esta línea se queda en {prio}, ya que ninguna de sus incidencias sigue ese tema"
+      "prio_held_none": "Prioridad {n} guardada; esta línea se queda en {prio}, ya que ninguna de sus incidencias sigue ese tema",
+      "menu_label": "Acciones de la línea",
+      "hold_saved": "En espera: {keys}",
+      "hold_failed": "No se pudo poner en espera ({token})",
+      "hold_none": "Esta línea no tiene ninguna incidencia abierta que poner en espera"
     },
     "topics": {
       "loading": "Cargando los temas…",

@@ -1895,7 +1895,8 @@
     "move": "Pārvietot uz…",
     "epic_actions": "Darbības ar {key}",
     "select_epic": "Atveriet eposu vai funkciju, lai ar to darbotos",
-    "add_to_note": "Pievienot piezīmei"
+    "add_to_note": "Pievienot piezīmei",
+    "hold": "Apturēt / aizturēt"
   },
   "issues_epic_close": {
     "title": "Aizvērt {key} un tā {count} atvērto uzdevumu? | Aizvērt {key} un tā atvērtos uzdevumus: {count}?",
@@ -4099,7 +4100,11 @@
       "prio_lock_role_seat": "Tikai lasāms: lomas vieta uztur centrmezgla darbību; tās prioritāte vienmēr ir 1",
       "prio_live_lock_no_discussion": "Tikai lasāms: šī līnija nenorāda diskusiju",
       "prio_held": "Prioritāte {n} saglabāta; {key} notur šo līniju pie {prio}",
-      "prio_held_none": "Prioritāte {n} saglabāta; šī līnija paliek pie {prio}, jo neviena no tās problēmām neseko šai tēmai"
+      "prio_held_none": "Prioritāte {n} saglabāta; šī līnija paliek pie {prio}, jo neviena no tās problēmām neseko šai tēmai",
+      "menu_label": "Līnijas darbības",
+      "hold_saved": "Aizturēts: {keys}",
+      "hold_failed": "Neizdevās aizturēt ({token})",
+      "hold_none": "Šai līnijai nav atvērta uzdevuma, ko aizturēt"
     },
     "topics": {
       "loading": "Ielādē tēmas…",

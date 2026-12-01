@@ -1895,7 +1895,8 @@
     "move": "Mută în…",
     "epic_actions": "Acțiuni pentru {key}",
     "select_epic": "Deschide un epic sau o funcționalitate pentru a acționa asupra ei",
-    "add_to_note": "Adaugă la notiță"
+    "add_to_note": "Adaugă la notiță",
+    "hold": "Pauză / pune în așteptare"
   },
   "issues_epic_close": {
     "title": "Închizi {key} și {count} problemă deschisă din el? | Închizi {key} și problemele deschise din el: {count}?",
@@ -4099,7 +4100,11 @@
       "prio_lock_role_seat": "Doar citire: un loc de rol ține hubul în funcțiune; prioritatea sa este mereu 1",
       "prio_live_lock_no_discussion": "Doar citire: această linie nu numește nicio discuție",
       "prio_held": "Prioritatea {n} a fost salvată; {key} ține această linie la {prio}",
-      "prio_held_none": "Prioritatea {n} a fost salvată; această linie rămâne la {prio}, deoarece niciuna dintre problemele sale nu urmează acel subiect"
+      "prio_held_none": "Prioritatea {n} a fost salvată; această linie rămâne la {prio}, deoarece niciuna dintre problemele sale nu urmează acel subiect",
+      "menu_label": "Acțiuni linie",
+      "hold_saved": "În așteptare: {keys}",
+      "hold_failed": "Nu s-a putut pune în așteptare ({token})",
+      "hold_none": "Această linie nu are nicio sarcină deschisă de pus în așteptare"
     },
     "topics": {
       "loading": "Se încarcă subiectele…",

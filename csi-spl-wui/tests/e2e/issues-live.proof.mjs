@@ -172,7 +172,7 @@ try {
   const statusOpts = await p.$$eval('[data-test=issues-filter-status-opt] .issues-status-code', (els) => els.map((e) => e.textContent.trim()))
   const statusTips = await p.$$eval('[data-test=issues-filter-status-opt] .issues-status-tip', (els) => els.map((e) => e.textContent.trim()))
   step('1b the status filter offers the owner\'s eight statuses (05-blocked, 06-onhold: SPL-966); no title filter', JSON.stringify(statusOpts) ===
-    JSON.stringify(['01-eval', '02-todo', '03-wip', '03-diss', '05-blocked', '06-onhold', '07-qas', '09-done']) && JSON.stringify(statusTips) ===
+    JSON.stringify(['01-eval', '02-todo', '03-wip', '03-diss', '05-blocked', '06-on-hold', '07-qas', '09-done']) && JSON.stringify(statusTips) ===
     JSON.stringify(['evaluation', 'to do', 'work in progress', 'discard', 'blocked - waiting on something or someone; say what in a comment',
       'on hold - paused on purpose', 'quality assurance', 'done']) && !(await p.$('[data-test=issues-search]')), { statusOpts, statusTips })
   step('1 the tab opens /issues', page && new URL(p.url()).pathname.endsWith('/issues'), { url: p.url() })

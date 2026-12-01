@@ -1895,7 +1895,8 @@
     "move": "Taşı…",
     "epic_actions": "{key} için eylemler",
     "select_epic": "Üzerinde işlem yapmak için bir epik veya özellik açın",
-    "add_to_note": "Nota ekle"
+    "add_to_note": "Nota ekle",
+    "hold": "Duraklat / beklemeye al"
   },
   "issues_epic_close": {
     "title": "{key} ve içindeki {count} açık iş kapatılsın mı? | {key} ve içindeki {count} açık iş kapatılsın mı?",
@@ -4099,7 +4100,11 @@
       "prio_lock_role_seat": "Salt okunur: bir rol yeri merkezi çalışır tutar; önceliği her zaman 1'dir",
       "prio_live_lock_no_discussion": "Salt okunur: bu hat bir tartışma belirtmiyor",
       "prio_held": "Öncelik {n} kaydedildi; {key} bu hattı {prio} seviyesinde tutuyor",
-      "prio_held_none": "Öncelik {n} kaydedildi; bu hat {prio} seviyesinde kalıyor, çünkü sorunlarından hiçbiri o konuyu izlemiyor"
+      "prio_held_none": "Öncelik {n} kaydedildi; bu hat {prio} seviyesinde kalıyor, çünkü sorunlarından hiçbiri o konuyu izlemiyor",
+      "menu_label": "Hat işlemleri",
+      "hold_saved": "Beklemede: {keys}",
+      "hold_failed": "Beklemeye alınamadı ({token})",
+      "hold_none": "Bu hattın beklemeye alınacak açık görevi yok"
     },
     "topics": {
       "loading": "Tartışmalar yükleniyor…",

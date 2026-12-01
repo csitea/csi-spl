@@ -1895,7 +1895,8 @@
     "move": "Siirrä…",
     "epic_actions": "Toiminnot: {key}",
     "select_epic": "Avaa eepos tai ominaisuus, jotta voit toimia sen suhteen",
-    "add_to_note": "Lisää muistiinpanoon"
+    "add_to_note": "Lisää muistiinpanoon",
+    "hold": "Tauota / aseta pitoon"
   },
   "issues_epic_close": {
     "title": "Suljetaanko {key} ja sen {count} avoin tehtävä? | Suljetaanko {key} ja sen {count} avointa tehtävää?",
@@ -4099,7 +4100,11 @@
       "prio_lock_role_seat": "Vain luku: roolipaikka pitää keskittimen käynnissä; sen prioriteetti on aina 1",
       "prio_live_lock_no_discussion": "Vain luku: tämä kaista ei nimeä keskustelua",
       "prio_held": "Prioriteetti {n} tallennettu; {key} pitää tämän kaistan tasolla {prio}",
-      "prio_held_none": "Prioriteetti {n} tallennettu; tämä kaista pysyy tasolla {prio}, koska mikään sen tiketeistä ei seuraa tätä aihetta"
+      "prio_held_none": "Prioriteetti {n} tallennettu; tämä kaista pysyy tasolla {prio}, koska mikään sen tiketeistä ei seuraa tätä aihetta",
+      "menu_label": "Kaistan toiminnot",
+      "hold_saved": "Pidossa: {keys}",
+      "hold_failed": "Pitoon asettaminen epäonnistui ({token})",
+      "hold_none": "Tällä kaistalla ei ole avointa tehtävää pitoon asetettavaksi"
     },
     "topics": {
       "loading": "Ladataan aiheita…",

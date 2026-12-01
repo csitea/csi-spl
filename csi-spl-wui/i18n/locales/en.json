@@ -1895,7 +1895,8 @@
     "move": "Move to…",
     "epic_actions": "Actions for {key}",
     "select_epic": "Open an epic or feature to act on it",
-    "add_to_note": "Add to note"
+    "add_to_note": "Add to note",
+    "hold": "Pause / set on-hold"
   },
   "issues_epic_close": {
     "title": "Close {key} and its {count} open issue? | Close {key} and its {count} open issues?",
@@ -4099,7 +4100,11 @@
       "prio_lock_role_seat": "Read only: a role seat keeps the hub running; its priority is always 1",
       "prio_live_lock_no_discussion": "Read only: this lane names no discussion",
       "prio_held": "Priority {n} saved; {key} keeps this lane at {prio}",
-      "prio_held_none": "Priority {n} saved; this lane stays at {prio}, as none of its issues follows that topic"
+      "prio_held_none": "Priority {n} saved; this lane stays at {prio}, as none of its issues follows that topic",
+      "menu_label": "Lane actions",
+      "hold_saved": "Set on-hold: {keys}",
+      "hold_failed": "Could not set on-hold ({token})",
+      "hold_none": "This lane has no open issue to set on-hold"
     },
     "topics": {
       "loading": "Loading the topics…",

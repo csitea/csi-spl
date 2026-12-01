@@ -17,9 +17,11 @@ export const isTopKind = (k) => k === 'epic' || k === 'feature'
  *  SPL-966): shown as 01-eval, 02-todo, 03-wip, 03-diss, 05-blocked,
  *  06-onhold, 07-qas, 09-done (issues-v1 §2). */
 export const ISSUE_STATUSES = ['eval', 'todo', 'wip', 'diss', 'blocked', 'onhold', 'qas', 'done']
-/** a first-set status (before rdb 0054) -> its successor */
+/** paused is onhold's alias, never stored (SPL-6895, owner msg 58b65193) */
+const aliasStatus = (s) => (s === 'paused' ? 'onhold' : s)
+/** a first-set status (before rdb 0054) -> its successor; the alias too */
 const LEGACY_STATUS = { backlog: 'eval', in_progress: 'wip', in_review: 'qas', canceled: 'diss' }
-export const normalizeStatus = (s) => LEGACY_STATUS[s] || s
+export const normalizeStatus = (s) => LEGACY_STATUS[s] || aliasStatus(s)
 /** prio (rdb 0054, topic d81cbf47): 1 highest .. 5 lowest, 5 for a new issue */
 export const PRIO_DEFAULT = 5
 
@@ -178,7 +180,7 @@ export function matchIssue(issue, f = {}, me = '') {
   if (f.kind && !String(f.kind).split(',').includes(issue.kind)) return false
   if (has(f.parent) && !f.parent.map((e) => String(e).toUpperCase()).includes(issue.parent.toUpperCase())) return false
   if (has(f.epic) && (issue.kind === 'epic' || !f.epic.map((e) => String(e).toUpperCase()).includes(issue.epic.toUpperCase()))) return false
-  if (has(f.status) && !f.status.includes(issue.status)) return false
+  if (has(f.status) && !f.status.map(normalizeStatus).includes(issue.status)) return false
   if (has(f.priority) && !f.priority.map(Number).includes(Number(issue.priority))) return false
   if (has(f.level) && !f.level.map(Number).includes(Number(issue.level))) return false
   if (has(f.assignee)) {
@@ -203,7 +205,7 @@ export function issueQuery(filter = {}, sort = '', page = {}) {
   if (filter.kind) q.set('kind', filter.kind)
   for (const k of ['epic', 'parent', 'status', 'priority', 'level', 'assignee', 'label']) {
     const v = filter[k]
-    if (Array.isArray(v) && v.length) q.set(k, v.join(','))
+    if (Array.isArray(v) && v.length) q.set(k, (k === 'status' ? v.map(aliasStatus) : v).join(','))
   }
   if (filter.discussion) q.set('discussion', filter.discussion)
   if (filter.deadlineBefore) q.set('deadline_before', filter.deadlineBefore)

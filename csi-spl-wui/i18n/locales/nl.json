@@ -1895,7 +1895,8 @@
     "move": "Verplaatsen naar…",
     "epic_actions": "Acties voor {key}",
     "select_epic": "Open een epic of functie om er actie op te ondernemen",
-    "add_to_note": "Aan notitie toevoegen"
+    "add_to_note": "Aan notitie toevoegen",
+    "hold": "Pauzeren / in de wacht zetten"
   },
   "issues_epic_close": {
     "title": "{key} en het {count} openstaande issue sluiten? | {key} en de {count} openstaande issues sluiten?",
@@ -4099,7 +4100,11 @@
       "prio_lock_role_seat": "Alleen lezen: een rolplek houdt de hub draaiende; de prioriteit is altijd 1",
       "prio_live_lock_no_discussion": "Alleen lezen: deze baan noemt geen discussie",
       "prio_held": "Prioriteit {n} opgeslagen; {key} houdt deze baan op {prio}",
-      "prio_held_none": "Prioriteit {n} opgeslagen; deze baan blijft op {prio}, omdat geen van haar issues dat onderwerp volgt"
+      "prio_held_none": "Prioriteit {n} opgeslagen; deze baan blijft op {prio}, omdat geen van haar issues dat onderwerp volgt",
+      "menu_label": "Baanacties",
+      "hold_saved": "In de wacht: {keys}",
+      "hold_failed": "In de wacht zetten is mislukt ({token})",
+      "hold_none": "Deze baan heeft geen open taak om in de wacht te zetten"
     },
     "topics": {
       "loading": "Onderwerpen laden…",

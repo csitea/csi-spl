@@ -153,6 +153,7 @@
               :data-lane="laneName(l)"
               :data-selected="laneName(l) === selectedLane ? '1' : undefined"
               :aria-current="laneName(l) === selectedLane ? 'true' : undefined"
+              @contextmenu="openHoldMenu(l, $event)"
             >
               <!-- 3.20 (SPL-4810): the lane opens in a dialog, its console at the end -->
               <th scope="row" class="ln-id" data-test="lanes-agent">
@@ -191,13 +192,13 @@
                 <span v-if="l.issues.length === 0 && l.roleSeat" class="muted" data-test="lanes-role-seat">{{ t('monitoring.lanes.role_seat') }}</span>
                 <span v-else-if="l.issues.length === 0" class="muted">{{ DASH }}</span>
                 <template v-for="i in l.issues" :key="i.key">
-                  <NuxtLink v-if="issueTo(i, l).href" class="ln-issue" :to="toOf(issueTo(i, l))" :title="i.status || undefined" data-test="lanes-issue-link">{{ i.key }}</NuxtLink>
+                  <NuxtLink v-if="issueTo(i, l).href" class="ln-issue" :to="toOf(issueTo(i, l))" :title="i.status ? statusLabel(i.status) : undefined" data-test="lanes-issue-link">{{ i.key }}</NuxtLink>
                   <span v-else class="ln-issue" data-test="lanes-issue">{{ i.key }}</span>
                 </template>
               </td>
               <td data-test="lanes-origin">
                 <template v-if="l.originIssue">
-                  <NuxtLink v-if="issueTo(l.originIssue, l).href" class="ln-issue" :to="toOf(issueTo(l.originIssue, l))" :title="l.originIssue.status || undefined" data-test="lanes-origin-link">{{ l.originIssue.key }}</NuxtLink>
+                  <NuxtLink v-if="issueTo(l.originIssue, l).href" class="ln-issue" :to="toOf(issueTo(l.originIssue, l))" :title="l.originIssue.status ? statusLabel(l.originIssue.status) : undefined" data-test="lanes-origin-link">{{ l.originIssue.key }}</NuxtLink>
                   <span v-else class="ln-issue">{{ l.originIssue.key }}</span>
                 </template>
               </td>
@@ -223,6 +224,20 @@
     <PhoneDockButton v-if="phone" class="ln-refresh" :aria-busy="busy ? 'true' : 'false'" :disabled="busy" data-test="lanes-refresh" @click="refresh()">
       {{ t('monitoring.tokens.refresh') }}
     </PhoneDockButton>
+    <!-- SPL-6895: a row's right-click menu, its one item Pause / set on-hold -->
+    <UiPointMenu
+      :open="Boolean(holdMenu)"
+      :x="holdMenu ? holdMenu.x : 0"
+      :y="holdMenu ? holdMenu.y : 0"
+      :items="holdItems"
+      :label="t('monitoring.lanes.menu_label')"
+      block="lane-menu"
+      testid="lane-menu"
+      data-test="lanes-ctxmenu"
+      wide
+      @choose="chooseHold"
+      @close="closeHoldMenu"
+    />
     <LaneDialog
       v-if="opened"
       :open="!!opened"
@@ -249,6 +264,8 @@ import { useSheetListUrl } from '~/composables/useSheetListUrl'
 import { sheetSortLabel } from '~/utils/column-sheet.mjs'
 import { usePhone } from '~/composables/useTouchUi'
 import { useLaneLinks, type LaneLink } from '~/composables/useLaneLinks'
+import { useLaneHold } from '~/composables/useLaneHold'
+import { statusLabel } from '~/utils/issues-view.mjs'
 
 type LanesApi = { getFleetLanes: (own?: boolean, ended?: string) => Promise<unknown>, setTopicPriority: (taskId: string, priority: number) => Promise<unknown> }
 type LanesView = ReturnType<typeof fleetLanesOf>
@@ -391,6 +408,12 @@ async function setRowPrio(l: LanesView['lanes'][number], el: HTMLSelectElement) 
     prioSaving.value = ''
   }
 }
+
+/* SPL-6895: Pause / set on-hold, the row menu (composables/useLaneHold) */
+const { holdMenu, holdItems, openHoldMenu, closeHoldMenu, chooseHold } = useLaneHold({
+  api: () => useSpoolApi() as unknown as { updateIssue: (ref: string, patch: { status: string }) => Promise<unknown> },
+  t, note: prioNote, failed: prioFailed, refresh: () => refresh(),
+})
 
 /** "N min ago" against the answer's as_of; a dash for none */
 function ago(at: string) {

@@ -1895,7 +1895,8 @@
     "move": "Presunúť do…",
     "epic_actions": "Akcie pre {key}",
     "select_epic": "Otvorte epik alebo funkciu, aby ste s ňou mohli pracovať",
-    "add_to_note": "Pridať do poznámky"
+    "add_to_note": "Pridať do poznámky",
+    "hold": "Pozastaviť / odložiť"
   },
   "issues_epic_close": {
     "title": "Zavrieť {key} a jeho {count} otvorenú úlohu? | Zavrieť {key} a jeho otvorené úlohy: {count}?",
@@ -4099,7 +4100,11 @@
       "prio_lock_role_seat": "Len na čítanie: miesto roly udržiava hub v chode; jeho priorita je vždy 1",
       "prio_live_lock_no_discussion": "Len na čítanie: táto linka neuvádza žiadnu diskusiu",
       "prio_held": "Priorita {n} uložená; {key} drží túto linku na {prio}",
-      "prio_held_none": "Priorita {n} uložená; táto linka zostáva na {prio}, pretože žiadna z jej úloh nesleduje túto tému"
+      "prio_held_none": "Priorita {n} uložená; táto linka zostáva na {prio}, pretože žiadna z jej úloh nesleduje túto tému",
+      "menu_label": "Akcie linky",
+      "hold_saved": "Pozastavené: {keys}",
+      "hold_failed": "Pozastavenie zlyhalo ({token})",
+      "hold_none": "Táto linka nemá otvorenú úlohu na pozastavenie"
     },
     "topics": {
       "loading": "Načítavajú sa témy…",

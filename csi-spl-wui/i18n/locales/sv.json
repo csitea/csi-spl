@@ -1895,7 +1895,8 @@
     "move": "Flytta till…",
     "epic_actions": "Åtgärder för {key}",
     "select_epic": "Öppna ett epos eller en funktion för att agera på det",
-    "add_to_note": "Lägg till i anteckning"
+    "add_to_note": "Lägg till i anteckning",
+    "hold": "Pausa / sätt vilande"
   },
   "issues_epic_close": {
     "title": "Stänga {key} och dess {count} öppna ärende? | Stänga {key} och dess {count} öppna ärenden?",
@@ -4099,7 +4100,11 @@
       "prio_lock_role_seat": "Skrivskyddad: en rollplats håller navet igång; dess prioritet är alltid 1",
       "prio_live_lock_no_discussion": "Skrivskyddad: denna bana anger ingen diskussion",
       "prio_held": "Prioritet {n} sparad; {key} håller denna bana på {prio}",
-      "prio_held_none": "Prioritet {n} sparad; denna bana stannar på {prio}, eftersom inget av dess ärenden följer det ämnet"
+      "prio_held_none": "Prioritet {n} sparad; denna bana stannar på {prio}, eftersom inget av dess ärenden följer det ämnet",
+      "menu_label": "Åtgärder för banan",
+      "hold_saved": "Vilande: {keys}",
+      "hold_failed": "Kunde inte sättas vilande ({token})",
+      "hold_none": "Den här banan har inget öppet ärende att sätta vilande"
     },
     "topics": {
       "loading": "Läser in ämnena…",

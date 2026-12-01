@@ -291,6 +291,13 @@ so the `pending` rule of section 1.1 did not hold them.
   (section 1.3, SPL-5248). The list lives on the box, never in git: this repo names no
   customer repo or path. Neither the lane's brief nor its workdir names the
   clone, so neither could be the source.
+- **Unfetched clones (SPL-7009).** A sha that is no object in any repo,
+  while a listed clone or a clone the body names was read (unfetched by
+  design), is `unchecked`, "not checked (<clone> cannot be fetched here)":
+  no note, no ledger. The lane may have landed it on that clone's remote,
+  which this box cannot fetch (notes 4bfec276, 61e3fb77, n=2 on 2026-12-01:
+  a seat's shas, all commits on its remote's master). A sha that is an
+  object somewhere keeps its verdict; with no such clone it alerts as before.
 - **Patch-ids** (c-002 msg 60b5dc28, n=3 on 2026-10-28: c-441, c-522,
   c-533). A hex token that is no object in any repo is no sha when it
   stands after a `patch-id` / `patch-ids` label on its line, or in a

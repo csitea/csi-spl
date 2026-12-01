@@ -59,6 +59,12 @@
 # @description     sender lane's own repo was never read (no worktree known, no
 # @description     trunk). No note, no ledger: judged again next run. Only a
 # @description     sha absent from a repo read fresh alerts
+# @description   - SPL-7009 (notes 4bfec276, 61e3fb77 on c-752's results): a sha
+# @description     that is no object in any repo while a listed
+# @description     (DONE_CLAIM_LOCAL_REPOS) or body-named clone was read, unfetched
+# @description     by design, is unchecked too, "not checked (<top> cannot be
+# @description     fetched here)": its work may sit on a remote this box cannot
+# @description     fetch. A sha that is an object somewhere keeps its verdict
 # @description   - SPL-3020: a repo whose trunk is LOCAL by design (never pushed
 # @description     from this box) says so in its own clone, `git config
 # @description     spool.localTrunk <branch>` (box-local: a customer repo is
@@ -214,7 +220,8 @@ do_spl_done_claim_check() {
   : >"$tmp/unchk"
   spl_done_claim_repos "$tmp/unchk" >"$tmp/repos" || { rm -rf "$tmp"; return 1; }
   spl_done_claim_gh_repos "$tmp/unchk" >"$tmp/gh"
-  spl_done_claim_listed "${DONE_CLAIM_LOCAL_REPOS:-$root/done-claim-local-repos.txt}" "$tmp/repos" "$tmp/gh" >>"$tmp/repos"
+  spl_done_claim_listed "${DONE_CLAIM_LOCAL_REPOS:-$root/done-claim-local-repos.txt}" "$tmp/repos" "$tmp/gh" >"$tmp/listed"
+  cat "$tmp/listed" >>"$tmp/repos"
   spl_done_claim_lane_repos "$root" "$tmp/due" "$tmp/repos" "$tmp/unchk" "$tmp/gh" >"$tmp/stale"
   local to=""
   if [[ "$dry" == 0 ]]; then to="$(spl_done_claim_to)" || { rm -rf "$tmp"; return 1; }; fi
@@ -222,7 +229,8 @@ do_spl_done_claim_check() {
   awk -F'\t' '$1 ~ /^[cmagq]-[0-9]+$/ { print $1 }' "$root/registry.tsv" 2>/dev/null >"$tmp/live"
   local id from ts task body shas bad unchk rv verdict stale n_alert=0 n_ok=0 n_seat=0 n_wait=0 n_rew=0 n_unchk=0 n_rev=0 n_doc=0
   while IFS=$'\t' read -r id from ts task body; do
-    cp "$tmp/repos" "$tmp/r" && spl_done_claim_named "$body" "$tmp/repos" "$tmp/gh" >>"$tmp/r"
+    spl_done_claim_named "$body" "$tmp/repos" "$tmp/gh" >"$tmp/named"
+    cat "$tmp/repos" "$tmp/named" >"$tmp/r" && awk '!seen[$1]++' "$tmp/listed" "$tmp/named" >"$tmp/nofetch"
     shas="$(spl_done_claim_notes "$tmp/r" "$(spl_done_claim_shas "$body" "$tmp/r")")"
     bad="" unchk="" rv=""
     if spl_done_claim_r7 "$body" || grep -qxF -- "${from%@*}" "$tmp/seats"; then
@@ -234,7 +242,7 @@ do_spl_done_claim_check() {
     elif [[ -n "$bad" && "$(spl_done_claim_unknown "$tmp/r" "$bad" "$tmp/ghseen")" == "$bad" ]] &&
       spl_done_claim_rewrite "$tmp/r" "$body" "$(spl_done_claim_since "$root" "${from%@*}" "$now")"; then
       verdict=rewritten; n_rew=$((n_rew + 1))
-    elif unchk="$(spl_done_claim_unchecked "$tmp/r" "$tmp/unchk" "${from%@*}" "$bad")" &&
+    elif unchk="$(spl_done_claim_unchecked "$tmp/r" "$tmp/unchk" "${from%@*}" "$bad" "$tmp/nofetch")" &&
       bad="$(spl_done_claim_minus "$bad" "$unchk")" && [[ -n "$unchk" && -z "$bad" ]]; then
       verdict=unchecked; n_unchk=$((n_unchk + 1))
     elif [[ -n "$bad" && -z "$(spl_done_claim_unparked "$tmp/r" "$tmp/live" "$bad" "${from%@*}" "$root")" ]]; then
@@ -736,11 +744,13 @@ spl_done_claim_local_trunk() {
   echo "refs/heads/$b"
 }
 
-# spl_done_claim_unchecked <repos file> <unchecked file> <lane id> <shas>:
+# spl_done_claim_unchecked <repos file> <unchecked file> <lane id> <shas> [unfetched file]:
 # "<sha>\t<why>" per sha of <shas> (all on no trunk) the check could not judge
 # (SPL-3020): it resolves only in a repo whose fetch failed (an "R" row), or it
 # is no object in any repo while the lane's own repo was not read ("L" row) or
-# any repo failed its fetch. A sha in a repo read fresh is not listed.
+# any repo failed its fetch, or (SPL-7009) while a repo of [unfetched file]
+# ("<top> <ref>": a listed or named clone, read unfetched by design) was read:
+# "<top> cannot be fetched here". A sha in a repo read fresh is not listed.
 spl_done_claim_unchecked() {
   local s top ref why lw hit
   lw="$(awk -F'\t' -v id="$3" '$1 == "L" && $2 == id { print $3; exit }' "$2" 2>/dev/null)"
@@ -755,6 +765,7 @@ spl_done_claim_unchecked() {
     if (( ! hit )); then
       why="$lw"
       [[ -n "$why" ]] || why="$(awk -F'\t' '$1 == "R" { printf "%s%s", (n++ ? ", " : ""), $3 }' "$2" 2>/dev/null)"
+      [[ -n "$why" ]] || why="$(awk 'NF { printf "%s%s cannot be fetched here", (n++ ? ", " : ""), $1 }' "${5:-/dev/null}" 2>/dev/null)"
     fi
     if [[ -n "$why" ]]; then printf '%s\t%s\n' "$s" "$why"; fi
   done

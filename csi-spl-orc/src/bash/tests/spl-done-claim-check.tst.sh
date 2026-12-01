@@ -843,11 +843,12 @@ v="$(for k in $k22; do printf '%s=%s ' "$k" "$(verdict $k)"; done)"
 printf '# box-local: clones read unfetched\n%s\n%s  # no marker\n%s\nrelative/path\n' "$T/lc" "$T/plain" "$T/nope22" >"$SP/done-claim-local-repos.txt"
 run DONE_CLAIM_STATE_DIR="$T/st22"; rc=$?
 v="$(for k in $k22; do printf '%s=%s ' "$k" "$(verdict $k)"; done)"
-[ "$rc" = 0 ] && [ "$v" = "lw=landed ln=would-alert lp=would-alert " ] &&
+[ "$rc" = 0 ] && [ "$v" = "lw=landed ln=would-alert lp=unchecked " ] &&
+  grep -q "^lp	c-903	unchecked	${PLSHA:0:12}	not checked ($T/lc cannot be fetched here): ${PLSHA:0:12}$" "$T/o" &&
   grep -q "WARN .* lists $T/plain, which sets neither spool.landedOnAnyBranch nor spool.localTrunk: skipped" "$T/o" &&
   grep -q "WARN .* lists $T/nope22, no git clone: skipped" "$T/o" &&
   [ ! -e "$T/lc/.git/FETCH_HEAD" ] && [ "$(rg lc config --get remote.origin.url)" = "$url22" ] &&
-  pass "22. SPL-4085: listed in the box-local file, the clone's work-branch sha is landed; a sha on no branch alerts; a listed clone with no marker and a missing path are skipped with a WARN; the clone is never fetched, its remote untouched" ||
+  pass "22. SPL-4085: listed in the box-local file, the clone's work-branch sha is landed; a sha on no branch alerts; a sha in no repo read is not checked while the listed clone is read unfetched (SPL-7009); a listed clone with no marker and a missing path are skipped with a WARN; the clone is never fetched, its remote untouched" ||
   fail "22. listed (rc $rc) got '$v': $(cat "$T/o")"
 run DONE_CLAIM_STATE_DIR="$T/st22" DONE_CLAIM_LOCAL_REPOS="$T/no-list"; rc=$?
 [ "$rc" = 0 ] && [ "$(verdict lw)" = would-alert ] &&
@@ -962,9 +963,10 @@ v="$(for k in orig24 off24 bad24; do printf '%s=%s ' "$k" "$(verdict $k)"; done)
 printf '# box-local\n%s origin/master  # the live checkout\n%s refs/heads/nope24\n' "$T/lv" "$T/bd" >"$SP/done-claim-local-repos.txt"
 run DONE_CLAIM_STATE_DIR="$T/st24"; rc=$?
 v="$(for k in orig24 off24 bad24; do printf '%s=%s ' "$k" "$(verdict $k)"; done)"
-[ "$rc" = 0 ] && [ "$v" = "orig24=landed off24=would-alert bad24=would-alert " ] &&
+[ "$rc" = 0 ] && [ "$v" = "orig24=landed off24=would-alert bad24=unchecked " ] &&
+  grep -q "^bad24	c-933	unchecked	${BD24:0:12}	not checked ($T/lv cannot be fetched here): ${BD24:0:12}$" "$T/o" &&
   grep -q "WARN .*refs/heads/nope24.*skipped" "$T/o" && ! grep -q FATAL "$T/o" &&
-  pass "24. SPL-4836: a sha on the ref a list line names is landed though the clone's localTrunk lags; a sha off that ref alerts; a bad ref is a WARN and the clone is skipped, never a FATAL" ||
+  pass "24. SPL-4836: a sha on the ref a list line names is landed though the clone's localTrunk lags; a sha off that ref alerts; a bad ref is a WARN and the clone is skipped, never a FATAL; its sha, in no repo read, is not checked while the other listed clone is read unfetched (SPL-7009)" ||
   fail "24. listed ref (rc $rc) got '$v': $(cat "$T/o")"
 [ "$(rg lv for-each-ref)" = "$REFS24" ] && ! rg lv cat-file -e "$NEW24^{object}" 2>/dev/null &&
   pass "24. the listed clone is read unfetched: its refs are unchanged and the commit pushed after its last fetch is still unknown to it" ||
@@ -1184,5 +1186,47 @@ run DRY_RUN=0 DONE_CLAIM_TO=c-009 DONE_CLAIM_STATE_DIR="$T/st29a"; rc=$?
   ! grep -qE 'c-96[123] .*not an object|c-965 .*'"${LANDED:0:12}" "$T/calls.log" &&
   pass "29. DRY_RUN=0: no 'not an object' note for the three run-on-box bodies (each names no sha), one each for the pre-rebase sha beside '<old>-><new>', beside 'job <commit>' and after 'job' in prose; none for the landed 'job <commit>'" ||
   fail "29. notes (rc $rc): $(cat "$T/o") // $(cat "$T/calls.log")"
+
+
+# 30. SPL-7009 (c-001 notes 4bfec276, 61e3fb77 on c-752's results, n=2 on
+# 12-01; synthetic here): a listed clone (DONE_CLAIM_LOCAL_REPOS, read unfetched
+# by design) lacks a sha the lane landed on its remote, a remote this box
+# cannot fetch; the fetched repos lack it too. That sha is "not checked (<top>
+# cannot be fetched here)", no note, no ledger; so is one beside a clone the
+# body names. The control: every repo fetched, no list, no named clone, the
+# same sha alerts "not an object in any repository" as before.
+SP="$T/spool30"
+mkdir -p "$SP"
+mkrepo uc
+git -C "$T/uc" config spool.localTrunk master
+mkrepo nm
+for l in c-971 c-972; do printf '%s\tclaude\t%%9\t%s\t-\n' "$l" "$T/wt/c-563" >>"$SP/registry.tsv"; done
+msg c-002/archive uf30 c-971 c-002 30 "pushed on the remote: sha feedface0301"
+msg c-002/archive nm30 c-972 c-002 30 "pushed from $T/nm: sha feedface0302"
+ok30=1
+for r in spl other uc nm; do rg "$r" cat-file -e "feedface0301^{object}" 2>/dev/null || rg "$r" cat-file -e "feedface0302^{object}" 2>/dev/null && ok30=0; done
+[ "$ok30" = 1 ] && pass "30. control: neither sha is an object in any repo of the fixture" || fail "30. control: fixture"
+run DONE_CLAIM_STATE_DIR="$T/st30"; rc=$?
+v="$(for k in uf30 nm30; do printf '%s=%s ' "$k" "$(verdict $k)"; done)"
+[ "$rc" = 0 ] && [ "$v" = "uf30=would-alert nm30=unchecked " ] &&
+  grep -q "^nm30	c-972	unchecked	feedface0302	not checked ($T/nm cannot be fetched here): feedface0302$" "$T/o" &&
+  pass "30. no list, every repo fetched, a sha in no repo alerts as before; a clone the body names is read unfetched, its absent sha is not checked" ||
+  fail "30. control (rc $rc) got '$v': $(cat "$T/o")"
+printf '%s\n' "$T/uc" >"$SP/done-claim-local-repos.txt"
+run DONE_CLAIM_STATE_DIR="$T/st30"; rc=$?
+v="$(for k in uf30 nm30; do printf '%s=%s ' "$k" "$(verdict $k)"; done)"
+[ "$rc" = 0 ] && [ "$v" = "uf30=unchecked nm30=unchecked " ] &&
+  grep -q "^uf30	c-971	unchecked	feedface0301	not checked ($T/uc cannot be fetched here): feedface0301$" "$T/o" &&
+  pass "30. SPL-7009: a sha in no repo while a listed clone is read unfetched is not checked (<top> cannot be fetched here), never 'not an object'" ||
+  fail "30. listed (rc $rc) got '$v': $(cat "$T/o")"
+run DRY_RUN=0 DONE_CLAIM_TO=c-009 DONE_CLAIM_STATE_DIR="$T/st30a"; rc=$?
+[ "$rc" = 0 ] && ! grep -qE 'c-97[12] ' "$T/calls.log" && ! grep -qE '^(uf30|nm30)	' "$T/st30a/seen.tsv" 2>/dev/null &&
+  pass "30. DRY_RUN=0: no note and no ledger row for either not-checked result" ||
+  fail "30. DRY_RUN=0 (rc $rc): $(cat "$T/o") // $(cat "$T/calls.log")"
+rm -f "$SP/done-claim-local-repos.txt"
+run DRY_RUN=0 DONE_CLAIM_TO=c-009 DONE_CLAIM_STATE_DIR="$T/st30b"; rc=$?
+[ "$rc" = 0 ] && grep -q "c-971 result uf30 .*: sha feedface0301 not an object in any repository" "$T/calls.log" &&
+  pass "30. every repo fetched, no list: the same sha alerts 'not an object in any repository' as before" ||
+  fail "30. fetched alert (rc $rc): $(cat "$T/o") // $(cat "$T/calls.log")"
 
 exit "$fails"

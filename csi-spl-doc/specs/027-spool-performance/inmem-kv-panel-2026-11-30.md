@@ -229,6 +229,7 @@ Both put `pg_stat_statements` first.
 ## 7. Decisions that are the owner's
 
 - **D-A (R2):** install `pg_stat_statements` on the Cloud SQL instances, dev then prd, through a named action. I believe, unchecked, that it needs only `CREATE EXTENSION` on Cloud SQL, with no restart.
+  - **Built** (SPL-6999, owner go 2026-12-01 msg 8dfa8485): measured read-only on dev and prd, the server already preloads the library (`pg_stat_statements.max` registered, no database flag), so no flag and no restart; rdb `0339_pg_stat_statements.sql` creates the extension (test `csi-spl-rdb/src/bash/tests/pg-stat-statements.tst.sh`). A migration, not a named action: the hub's deploy applies it, dev then prd.
 - **D-B:** close the Redis question as answered "not now": R8-R11. Reopen it only on a measured single-instance ceiling (spec 027 D2), such as the buffer hit falling well below 99.97 %, the hub needing more than 2 instances, or hop B growing to hundreds of ms.
 - **D-C:** if a Redis is ever wanted anyway, the owner chooses where it runs. On sat it needs new cross-project networking, an HA host and backups. On the workstation box it is down whenever that box is off. Memorystore is reachable from no box outside GCP.
 

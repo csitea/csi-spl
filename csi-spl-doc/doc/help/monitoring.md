@@ -33,12 +33,16 @@ rows its admins read.
 
 Under each box the Boxes tab shows what the box reports about itself once a
 day: its OS (release, kernel, architecture), hardware (CPU model, CPUs,
-memory, swap, the disk nearest full), system (hostname, state, uptime, time
-zone, load), run-times (the agent and tool binaries with their versions) and
-network. A box that has not reported yet says so.
+memory size, the disk nearest full), system (hostname, state, uptime, time
+zone), run-times (the agent and tool binaries with their versions) and
+network. A box that has not reported yet says so. What a box uses right now
+(CPU, RAM, swap, load, disks) is in **Boxes at a glance** at the top of the
+tab and in each box's **Live snapshot**, with a **Refresh** that measures
+again: see [Boxes](./boxes.md).
 
 Admins of the operator workspace also see the **Allocation**, the values the
-admins set in Workspace settings, at the top of the tab:
+admins set in Workspace settings, below the boxes, collapsed, as
+**Configured targets & allocation (planned, not live)**:
 
 - **Fleet load**: the fleet band, the runner CPU cap, CI overflow and the CI
   runner CPUs.

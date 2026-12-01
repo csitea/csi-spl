@@ -49,6 +49,7 @@
       :items="items"
       :active-key="flow.activeKey"
       :label="t('flow.list')"
+      :row-menu="stack.isMobile.value"
       @active="flow.select"
       @open="openKey"
       @menu="onMenu"
@@ -66,7 +67,8 @@
     >{{ flow.loadingMore ? t('feed.loading_older') : t('feed.load_more') }}</button>
   </div>
   <p v-if="aiError" class="msg-edit-error flow-ai-error" role="alert" data-testid="msg-ai-error">{{ t(aiError) }}</p>
-  <!-- t1 b6c742f0: an entry's menu (right-click, a long press, the menu key).
+  <!-- t1 b6c742f0: an entry's menu (right-click, a long press, the menu key;
+       SPL-6937: on a phone also each row's menu button).
        Spec 130 (owner t1 1cde1dd4, f4b6977e): a folded line's menu is what
        it points to - Open discussion, Open issue, Open release log, Copy
        link, Copy text, Mark read (FLOW_LINE_ACTIONS, the table its Shift keys

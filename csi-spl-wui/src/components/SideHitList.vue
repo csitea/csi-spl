@@ -59,6 +59,22 @@
             data-testid="search-hit-open"
             @click.stop="emit('commit', item.key)"
           >{{ $t('feed.msg_menu.open') }}</button>
+          <!-- SPL-6937 (owner HUM-10, form 527e1073: "a visible menu button on
+               each Flow line on a phone, same menu"): the row's menu, the one a
+               long press or a right-click opens (the caller's `menu`); the
+               message card's menu label, so no new text -->
+          <button
+            v-if="rowMenu"
+            type="button"
+            class="icon-btn side-hit__menu"
+            tabindex="-1"
+            data-testid="left-entry-menu"
+            :aria-label="$t('feed.msg_menu.label')"
+            :title="$t('feed.msg_menu.label')"
+            @pointerdown.stop
+            @contextmenu.stop.prevent="emit('menu', item.key, $event)"
+            @click.stop="emit('menu', item.key, $event)"
+          ><UiIcon name="menu" :size="16" /></button>
         </div>
         <p v-if="segsOf(item).length" class="side-hit__text" :class="{ 'side-hit__text--fold': item.fold }">
           <template v-for="(s, i) in segsOf(item)" :key="i"><mark v-if="s.mark">{{ s.text }}</mark><template v-else>{{ s.text }}</template></template>
@@ -82,6 +98,8 @@ const props = defineProps<{
   /** an extra data-test on the listbox / each row, for older suites */
   listTest?: string
   rowTest?: string
+  /** SPL-6937: each row shows a menu button that opens its menu (the Flow on a phone) */
+  rowMenu?: boolean
 }>()
 const emit = defineEmits<{
   active: [key: string]
@@ -245,6 +263,8 @@ defineExpose({ focus, rowEl: (key: string) => {
 .side-hit__where { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 1 auto; font-size: 0.75rem; }
 .side-hit__when { flex: none; margin-inline-start: auto; font-size: 0.6875rem; }
 .side-hit__open { flex: none; padding: 0 8px; min-height: 0; font-size: 0.75rem; }
+/* SPL-6937: a 44 px target at the row's end that does not grow the row */
+.side-hit__menu { flex: none; align-self: center; width: var(--tap, 44px); height: var(--tap, 44px); min-width: var(--tap, 44px); margin-block: -12px; margin-inline-end: -8px; }
 .side-hit.unread .side-hit__who { font-weight: 700; }
 /* a short snippet: two lines at most, the match marked */
 .side-hit__text {

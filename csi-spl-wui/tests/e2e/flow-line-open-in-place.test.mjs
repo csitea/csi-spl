@@ -10,6 +10,11 @@
 //     card does and, picked, switches the first left panel from Flow to Direct
 //     messages, on /dm/<GRK-03> with the reply in its thread (#7a7a...)
 //   - Enter on the selected line, and Shift+O, do the same (1440)
+//   - SPL-6937 (owner HUM-10, form 527e1073: "a visible menu button on each
+//     Flow line on a phone, same menu"): at 390, light and dark, each line
+//     shows a 44 px menu button inside the row; a tap on it opens the same
+//     menu (the item first) and the pick lands as above. At 1440 no row has it.
+//     Red on the base: no button.
 //   - CONTROL: a click on the line opens the message and keeps the Flow
 //     (today's open, unchanged: a DM line names no peer, so it lands on
 //     /t/<topic>#<msg>), so the jump above is the item's own
@@ -27,6 +32,8 @@ const SIZES = [{ width: 1440, height: 900 }, { width: 390, height: 844 }]
 const LIST = '[data-testid=sidebar-panel-flow] [data-testid=left-list][data-mode=flow]'
 const LINE = `${LIST} [data-testid=left-entry][data-type=dm]`
 const ITEM = '[data-testid=flow-menu-place]'
+const BTN = `${LINE} [data-testid=left-entry-menu]`
+const SHOTS = process.env.E2E_SHOTS_DIR || ''
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 const results = []
@@ -140,6 +147,58 @@ try {
       const f = await settle(p)
       ok(`${tag}: picked, the first left panel is Direct messages, on /dm/${PEER} at the reply`, landed(f), f)
       if (!phone) ok(`${tag}: the reply is open in its thread`, f.replyShown, f)
+    }
+
+    /* SPL-6937: the row's menu button - on a phone only, the same menu */
+    if (phone) {
+      for (const theme of ['light', 'dark']) {
+        /* the theme is the stored choice (useTheme, default dark), as avatars-visible sets it */
+        await p.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: theme }])
+        await p.evaluate((t) => { try { localStorage.setItem('spool-theme', t) } catch { /* private mode */ } }, theme)
+        await freshFlow(p, size)
+        const shownTheme = await p.evaluate(() => document.documentElement.getAttribute('data-theme') || '')
+        ok(`${tag} ${theme}: the page is in the ${theme} theme`, shownTheme === theme, { shownTheme })
+        const geo = await p.evaluate((line, btn) => {
+          const rows = [...document.querySelectorAll(line.replace(/\[data-type=dm\]$/, ''))]
+          const b = document.querySelector(btn)
+          if (!b) return { rows: rows.length, withBtn: rows.filter((r) => r.querySelector('[data-testid=left-entry-menu]')).length }
+          const r = b.getBoundingClientRect()
+          const row = b.closest('[data-testid=left-entry]').getBoundingClientRect()
+          return {
+            rows: rows.length,
+            withBtn: rows.filter((x) => x.querySelector('[data-testid=left-entry-menu]')).length,
+            w: Math.round(r.width), h: Math.round(r.height),
+            inRow: r.left >= row.left - 1 && r.right <= row.right + 9 && r.right <= innerWidth,
+            label: b.getAttribute('aria-label'),
+            scrollX: document.documentElement.scrollWidth > innerWidth,
+          }
+        }, LIST + ' [data-testid=left-entry][data-type=dm]', BTN)
+        ok(`${tag} ${theme}: every Flow line shows a menu button, 44 px, in its row, named as the card's`,
+          geo.rows > 0 && geo.withBtn === geo.rows && geo.w >= 44 && geo.h >= 44 && geo.inRow && geo.label === 'Message menu' && !geo.scrollX, geo)
+        if (!geo.w) continue
+        if (SHOTS) await p.screenshot({ path: `${SHOTS}/flow-line-menu-btn-${tag}-${theme}.png` })
+        await p.tap(BTN)
+        const opened = await p.waitForSelector(ITEM, { visible: true, timeout: 5000 }).then(() => true, () => false)
+        const first = opened ? await p.evaluate((item) => {
+          const el = document.querySelector(item)
+          const menu = el.closest('[role=menu]') || el.parentElement
+          const items = [...menu.querySelectorAll('[role=menuitem]')]
+          return { first: items[0] === el, label: el.textContent.replace(/\s+/g, ' ').trim() }
+        }, ITEM) : {}
+        ok(`${tag} ${theme}: a tap on the button opens the line's menu, "Open in direct msg view" first`, opened && first.first && first.label.startsWith('Open in direct msg view'), first)
+        if (SHOTS && opened) await p.screenshot({ path: `${SHOTS}/flow-line-menu-open-${tag}-${theme}.png` })
+        if (!opened) continue
+        await sleep(300)
+        await p.click(ITEM)
+        const f = await settle(p)
+        ok(`${tag} ${theme}: picked from the button's menu, it lands in Direct messages at the reply`, landed(f), f)
+      }
+      await p.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'light' }])
+      await p.evaluate(() => { try { localStorage.removeItem('spool-theme') } catch { /* private mode */ } })
+    } else {
+      await freshFlow(p, size)
+      const n = await p.$$eval(`${LIST} [data-testid=left-entry-menu]`, (els) => els.length)
+      ok(`${tag}: CONTROL - no Flow line carries the phone's menu button`, n === 0, { n })
     }
 
     if (!phone) {

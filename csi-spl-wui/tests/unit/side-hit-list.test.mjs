@@ -81,3 +81,23 @@ describe('an open from the list keeps the keyboard on the list (CLE-001, wf11 fl
     assert.match(src, /focus\(\{ preventScroll: true \}\)/)
   })
 })
+
+/* SPL-6937 (owner HUM-10, form 527e1073): "a visible menu button on each Flow line on a phone, same menu" */
+describe('a Flow row on a phone has a menu button that opens the row menu (SPL-6937)', () => {
+  const src = read('src/components/SideHitList.vue')
+  const flow = read('src/components/FlowList.vue')
+  it('the button shows only when the caller asks for it, named as the card\'s menu button', () => {
+    assert.match(src, /rowMenu\?: boolean/)
+    assert.match(src, /v-if="rowMenu"[\s\S]{0,200}data-testid="left-entry-menu"/)
+    assert.match(src, /data-testid="left-entry-menu"\s+:aria-label="\$t\('feed\.msg_menu\.label'\)"/)
+  })
+  it('a tap emits the same `menu` a right-click emits, and neither opens the row nor starts its long press', () => {
+    assert.match(src, /@pointerdown\.stop\s+@contextmenu\.stop\.prevent="emit\('menu', item\.key, \$event\)"\s+@click\.stop="emit\('menu', item\.key, \$event\)"/)
+    assert.match(src, /@contextmenu="emit\('menu', item\.key, \$event\)"/)
+  })
+  it('the Flow asks for it at phone width only (the desktop list is unchanged)', () => {
+    assert.match(flow, /:row-menu="stack\.isMobile\.value"[\s\S]{0,80}@menu="onMenu"/)
+    /* the Search list does not ask for it */
+    assert.doesNotMatch(read('src/components/SearchSidePanel.vue'), /row-menu/)
+  })
+})

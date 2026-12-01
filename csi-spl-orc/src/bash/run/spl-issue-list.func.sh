@@ -11,7 +11,7 @@
 # @param TENANT_ID (required) - the tenant the desk is seated in
 # @param DESK_AGENT (required) - the agent (the pane's id)
 # @param ISSUE_ASSIGNEE (optional) - default me; any id, none, or '' for everyone
-# @param ISSUE_STATUS (optional) - comma list; default eval,todo,wip,blocked,onhold,qas (the open ones)
+# @param ISSUE_STATUS (optional) - comma list; default eval,todo,wip,blocked,onhold,qas (the open ones); paused = onhold
 # @param ISSUE_PRIORITY ISSUE_LEVEL ISSUE_LABEL ISSUE_EPIC (optional) - comma lists
 # @param ISSUE_KIND (optional) - epic | issue
 # @param ISSUE_SORT (optional) - priority (default) | level | deadline | updated | created
@@ -57,7 +57,7 @@ spl_issue_list_args() {
   local assignee="${ISSUE_ASSIGNEE-me}" status="${ISSUE_STATUS-eval,todo,wip,blocked,onhold,qas}" v n
   _out=()
   [[ -z "$assignee" ]] || _out+=(--assignee "$assignee")
-  [[ -z "$status" ]] || _out+=(--status "$status")
+  [[ -z "$status" ]] || _out+=(--status "$(spl_issue_status_alias "$status")")
   for v in PRIORITY:priority LEVEL:level LABEL:label SORT:sort EPIC:epic KIND:kind; do
     n="ISSUE_${v%%:*}"
     [[ -n "${!n:-}" ]] && _out+=("--${v#*:}" "${!n}")

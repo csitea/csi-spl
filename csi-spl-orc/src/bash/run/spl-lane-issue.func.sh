@@ -110,7 +110,7 @@
 # @param LANE_ISSUE_ANSWER (optional, place/discussion) - 1: label the filed issue `answer` (an evaluation, an answer to the owner)
 # @param LANE_ISSUE_TITLE (needed, discussion) - what the work is
 # @param LANE_ISSUE_TEXT (optional, discussion) - the owner's words that ask for it
-# @param LANE_ISSUE_STATUS (optional, end) - diss (default) | onhold | blocked | done (landed in another repo, or applied)
+# @param LANE_ISSUE_STATUS (optional, end) - diss (default) | onhold (alias paused) | blocked | done (landed in another repo, or applied)
 # @param LANE_ISSUE_REASON (needed, end; optional with done) - why the lane ends without landing
 # @param LANE_LANDED_REPO (needed, end done in another repo) - the repo's cnf name, e.g. csi-rel or dvn-web
 # @param LANE_LANDED_SHA (needed, end done in another repo) - the landed commit, 7-40 hex
@@ -133,6 +133,7 @@ do_spl_lane_issue() {
   local root="${SPOOL_ROOT:-/var/spool-hub}" id="${AGENT_ID:-}" op="${LANE_ISSUE_OP:-place}" dry=1
   [[ "$id" =~ ^[A-Za-z]{1,3}-[0-9]{2,5}$ ]] || { do_log "FATAL AGENT_ID must be a lane's spool id like c-123, got: '$id'"; return 1; }
   [[ "$op" =~ ^(place|discussion|end)$ ]] || { do_log "FATAL LANE_ISSUE_OP must be place, discussion or end, got: '$op'"; return 1; }
+  [[ "${LANE_ISSUE_STATUS:-}" == paused ]] && LANE_ISSUE_STATUS=onhold # SPL-6895: paused is onhold's alias, local and remote ends alike
   if spl_dry_run; then :; else local drc=$?; [[ $drc -eq 1 ]] || return 1; dry=0; fi
   SLI_LIFE="$(spl_lane_issue_life "$root" "$id")"
   [[ "$op" != end ]] || spl_lane_issue_shared "$id" || return 1
@@ -569,7 +570,7 @@ spl_lane_issue_end() {
   fi
   why="$(printf '%s' "${LANE_ISSUE_REASON:-}" | tr '\t\n\r' '   ' | sed 's/^ *//; s/ *$//')"
   [[ -n "$why" ]] || { do_log "FATAL LANE_ISSUE_REASON must say why $id ends without landing (dropped by its gate, superseded by ...)"; return 1; }
-  [[ "$st" =~ ^(diss|onhold|blocked)$ ]] || { do_log "FATAL LANE_ISSUE_STATUS must be diss, onhold, blocked or done (landed in another repo: LANE_LANDED_REPO + LANE_LANDED_SHA; applied: LANE_APPLIED_EVIDENCE), got: '$st'"; return 1; }
+  [[ "$st" =~ ^(diss|onhold|blocked)$ ]] || { do_log "FATAL LANE_ISSUE_STATUS must be diss, onhold (alias paused), blocked or done (landed in another repo: LANE_LANDED_REPO + LANE_LANDED_SHA; applied: LANE_APPLIED_EVIDENCE), got: '$st'"; return 1; }
   key="$(spl_lane_issue_key "$SLI_LIFE")" || { do_log "FATAL $id carries no issue key ($SLI_LIFE/issue)"; return 1; }
   spl_lane_issue_actor "$root" "$id"
   spl_lane_issue_close "$key" "$st" "Lane $id ended without landing ($st): $why" || return 1

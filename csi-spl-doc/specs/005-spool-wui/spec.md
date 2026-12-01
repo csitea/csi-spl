@@ -458,7 +458,7 @@ Named here, not specified.
 | Paste / drop to attach | `7267e602` |
 | Hide a DM row | `src/utils/sidebar-row-menu.mjs:71`; `6da1eaf9` |
 | Tenant drop box | `ChannelSidebar.vue:5`; `be3e3f0e` |
-| Middle-pane Load more (30 rows) | `4843828b` |
+| Middle-pane Load more (30 rows) | `4843828b`. SPL-6926: the button shows only when held cards are past the window, or the hub names an older topic page (`next`) and the list already holds 30 cards; a shorter first page with a cursor first reads up to 5 older pages behind it (a hub topic row is not always a card), and a cursor still left after those shows it too, as does any cursor under a /search (`moreToLoad`, `fillShortList` in `csi-spl-wui/src/utils/feed-read.mjs`; test `tests/unit/load-more-short-list.test.mjs`) |
 
 ## 6. Open questions (to the owner via CLE-00)
 

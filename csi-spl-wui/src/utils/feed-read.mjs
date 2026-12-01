@@ -121,3 +121,37 @@ export async function readMore(s, d) {
     if (current()) d.fail(e)
   }
 }
+
+/**
+ * SPL-6926 (owner, t1 07de163f): Load more shows only when there is more to
+ * show. The hub names an older topic page (`next`) whenever its page of topic
+ * ROWS was full, but not every row becomes a card (a sub-topic, a hidden
+ * opener), so a channel of 6 cards could still carry a cursor and a button
+ * that loaded nothing new. The button shows when held rows are past the
+ * window, or when a cursor exists AND the list already holds a full page of
+ * cards. A shorter list is filled first (fillShortList); a cursor still left
+ * after that fill's page cap (`capped`) shows it too, so no topic is ever out
+ * of reach. Under a /search the cursor alone shows it: older pages may match.
+ * @param {{ hidden: boolean, cursor: string | null, shown: number, page: number, searching?: boolean, capped?: boolean }} o
+ */
+export function moreToLoad({ hidden, cursor, shown, page, searching = false, capped = false }) {
+  if (hidden) return true
+  if (!cursor) return false
+  return shown >= page || searching || capped
+}
+
+/**
+ * SPL-6926: after the first page, read older pages while the list holds fewer
+ * cards than one page and the hub still names one, at most `maxPages` reads.
+ * Stops at once when the open feed changed (`same()` false). Returns true when
+ * it stopped at the cap with a cursor left and the list still short.
+ * @param {{ cursor: () => string | null, cards: () => number, same: () => boolean, readOlder: () => Promise<void> }} d
+ * @param {{ page: number, maxPages: number }} o
+ */
+export async function fillShortList(d, { page, maxPages }) {
+  for (let i = 0; i < maxPages; i++) {
+    if (!d.same() || !d.cursor() || d.cards() >= page) return false
+    await d.readOlder()
+  }
+  return d.same() && Boolean(d.cursor()) && d.cards() < page
+}

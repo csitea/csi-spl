@@ -36,7 +36,7 @@ import { pendingRow, withoutMsg } from '~/utils/feed-core.mjs'
 import { applyEdit } from '~/utils/msg-apply.mjs'
 import { applyReactions as patchReactions } from '~/utils/emoji-core.mjs'
 import { withSessionRetry } from '~/utils/live-follow-core.mjs'
-import { readFirstPage, readMore } from '~/utils/feed-read.mjs'
+import { fillShortList, moreToLoad, readFirstPage, readMore, sameFeed } from '~/utils/feed-read.mjs'
 import type { ChannelRow, FileRef, SendFrame, SpoolMessage } from '~/types/spool'
 import type { FreshEvent } from '~/utils/topic-list-order.mjs'
 
@@ -54,6 +54,8 @@ type FeedMessage = SpoolMessage & { count?: number, topic_row?: boolean }
 
 /** One page of the Msgs list: the first paint and every Load more. */
 export const WINDOW = 30
+/** SPL-6926: at most this many older pages fill a first page shorter than WINDOW cards. */
+const FILL_PAGES = 5
 
 
 /** What landed() needs of one live send (080 T006: also after a reconnect). */
@@ -125,10 +127,15 @@ function channelState() {
   const loadingOlder = ref(false)
   const view = computed(() => channelView(messages.value, { search: search.value, visible: visible.value }))
   const newestFirst = computed(() => view.value.rows as FeedMessage[])
-  const hasOlder = computed(() => view.value.hasOlder || Boolean(olderCursor.value))
+  /* SPL-6926: the short-list fill stopped at its page cap with a cursor left */
+  const fillCapped = ref(false)
+  const hasOlder = computed(() => moreToLoad({
+    hidden: view.value.hasOlder, cursor: olderCursor.value, shown: view.value.rows.length, page: WINDOW,
+    searching: Boolean(search.value.trim()), capped: fillCapped.value,
+  }))
   return {
     api, i18n, mentionPoke, channels, active, peer, messages, unread, loading, error, errorCause, offlineAt, liveAt, dmAt, dmSeed,
-    ordered, feed, search, visible, lastLive, olderCursor, totals, loadingOlder, view, newestFirst, hasOlder,
+    ordered, feed, search, visible, lastLive, olderCursor, totals, loadingOlder, view, newestFirst, hasOlder, fillCapped,
   }
 }
 
@@ -275,13 +282,14 @@ function sidebarSteps(s: ChannelState, d: { selectChannel: (name: string) => Pro
 
 /** The Msgs window: search, and Load more over the held rows and older pages. */
 function viewSteps(s: ChannelState, d: Pick<Follow, 'follow'>) {
-  const { api, i18n, messages, totals, error, errorCause, search, visible, lastLive, olderCursor, loadingOlder, view } = s
+  const { api, i18n, messages, totals, error, errorCause, search, visible, lastLive, olderCursor, loadingOlder, view, fillCapped } = s
   const { follow } = d
   function resetView() {
     search.value = ''
     visible.value = WINDOW
     lastLive.value = null
     olderCursor.value = null
+    fillCapped.value = false
   }
 
   /**
@@ -290,8 +298,9 @@ function viewSteps(s: ChannelState, d: Pick<Follow, 'follow'>) {
    * the BOTTOM (storage stays oldest-first; channelView sorts newest-first),
    * de-duplicated by msg_id. Stops when `next` is null.
    */
-  async function loadOlder() {
-    if (view.value.hasOlder) {
+  /* SPL-6926: `reveal` false = the short-list fill (fillStep): read the next page, keep the window */
+  async function loadOlder(reveal = true) {
+    if (reveal && view.value.hasOlder) {
       visible.value += WINDOW
       return
     }
@@ -309,7 +318,7 @@ function viewSteps(s: ChannelState, d: Pick<Follow, 'follow'>) {
           if (add.length) messages.value = [...messages.value, ...add]
           totals.value = mergeTopicTotals(totals.value, page.totals)
           olderCursor.value = page.next || null
-          visible.value += WINDOW
+          if (reveal) visible.value += WINDOW
           follow()
         },
         fail: (e: unknown) => {
@@ -332,6 +341,26 @@ function viewSteps(s: ChannelState, d: Pick<Follow, 'follow'>) {
 }
 
 /**
+ * SPL-6926: a first page of fewer than WINDOW cards that still carries a
+ * cursor reads the older pages (at most FILL_PAGES) until the list holds a
+ * full page or the hub names none, so Load more never sits under a short
+ * list with nothing behind it (moreToLoad in channelState).
+ */
+function fillStep(s: ChannelState, loadOlder: (reveal?: boolean) => Promise<void>) {
+  const { active, peer, olderCursor, view, fillCapped } = s
+  return async function fillFirstPage() {
+    fillCapped.value = false
+    const where = { channel: active.value || undefined, peer: peer.value || undefined }
+    fillCapped.value = await fillShortList({
+      cursor: () => olderCursor.value,
+      cards: () => view.value.rows.length,
+      same: () => sameFeed(where, s),
+      readOlder: () => loadOlder(false),
+    }, { page: WINDOW, maxPages: FILL_PAGES })
+  }
+}
+
+/**
  * A first page of the open feed: `rows` (the hub's, or a kept copy), plus the
  * sends not on the hub yet. 080 T006: a send held for the network - keep its
  * row; SPL-2026: so is one still waiting for its ack (the mock's 4 s poll ran over it).
@@ -345,9 +374,9 @@ function withHeld(s: ChannelState, queue: Outbox['queue'], rows: unknown[]) {
 }
 
 /** Opening a channel or DM, its first page, and the catch-up after a reconnect. */
-function pageSteps(s: ChannelState, d: Pick<Follow, 'follow'> & Pick<Outbox, 'queue'> & { resetView: () => void }) {
+function pageSteps(s: ChannelState, d: Pick<Follow, 'follow'> & Pick<Outbox, 'queue'> & { resetView: () => void, fillFirstPage: () => Promise<void> }) {
   const { api, i18n, active, peer, messages, unread, error, errorCause, totals } = s
-  const { follow, queue, resetView } = d
+  const { follow, queue, resetView, fillFirstPage } = d
   async function selectChannel(name: string) {
     if (active.value !== name || peer.value) resetView()
     peer.value = null
@@ -380,6 +409,8 @@ function pageSteps(s: ChannelState, d: Pick<Follow, 'follow'> & Pick<Outbox, 'qu
       follow,
       failed: (e: unknown) => e instanceof Error ? e.message : i18n.t('feed.error.load_failed'),
     }, { background })
+    /* SPL-6926: not awaited - the first page is on screen; the fill only reads behind it */
+    if (!background) void fillFirstPage()
   }
 
   /**
@@ -847,11 +878,12 @@ export const useChannelStore = defineStore('channel', () => {
   const { queue, holdForNetwork, toFileRefs, mcHooks, ...outbox } = outboxSteps(s)
   const counts = countSteps(s)
   const { resetView, ...view } = viewSteps(s, { follow })
-  const page = pageSteps(s, { follow, queue, resetView })
+  const fillFirstPage = fillStep(s, view.loadOlder)
+  const page = pageSteps(s, { follow, queue, resetView, fillFirstPage })
   const landing = landedSteps(s, { follow, holdForNetwork, queue, mcHooks, sendNote: outbox.sendNote })
   const sendLive = liveSendSteps(s, { toFileRefs, ...counts, ...landing })
   /* the steps share these; the store never exposed them */
-  const { api, i18n, mentionPoke, visible, olderCursor, totals, view: rowsView, ...state } = s
+  const { api, i18n, mentionPoke, visible, olderCursor, totals, view: rowsView, fillCapped, ...state } = s
   return {
     ...state,
     ...live,

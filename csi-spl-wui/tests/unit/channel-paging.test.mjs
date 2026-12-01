@@ -207,7 +207,8 @@ describe('A6 wiring in channel.ts and spool-client', () => {
     assert.match(st, /if \(!olderCursor\.value/)
     assert.match(st, /olderCursor\.value = page\.next \|\| null/)
     assert.match(st, /\[\.\.\.messages\.value, \.\.\.add\]/)
-    assert.match(st, /hasOlder \|\| Boolean\(olderCursor\.value\)/)
+    /* SPL-6926: a cursor shows Load more only under a full page (load-more-short-list.test.mjs) */
+    assert.match(st, /hidden: view\.value\.hasOlder, cursor: olderCursor\.value/)
     assert.match(st, /async function loadOlder/)
   })
 

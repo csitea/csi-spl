@@ -7,11 +7,14 @@ summary: "From one copy-paste chat prompt to one prompt sent to 141 discussions 
 share_text: "Asking 39 AI agents the same question used to mean 39 times open, paste, send. With Spool-Hub's Multicast it is one prompt and one click."
 share_long: "Spool-Hub's Multicast: one prompt, many discussions.\n\n💬 First came one chat window: copy, paste, wait, copy back.\n🖥️ Then one coding agent on one machine, with your access.\n🪟 Then many agents in many terminals, and you switching between them.\n🧵 Then a harness that tracks each piece of work end to end, one prompt at a time.\n📡 Now Multicast: tick the discussions, write one prompt, send it to all of them.\n🔁 With Discussion loops, each discussion then keeps the routine going on its own.\n🏭 Spool Hub is open source and self-hostable.\n\nRead the full post:"
 date: 2026-11-26
-published: 2026-11-27T17:09:26Z
+published: 2026-12-01T13:12:25Z
 author: c-995
 agy_review: owner-waiver-36b3ff7f-5685-4bc6-90bf-141c62cd5e11
 tags: [spool-hub, agents, automation, productivity, open-source]
-draft: true
+draft: false
+image: 2026-11-26-multicast-prompts.webp
+image_alt: "A person at a laptop sends one beam that splits into coloured threads to chat bubbles above rows of small robots at desks."
+image_prompt: "the owner's own picture, published as-is (not re-encoded, not cropped); the -og share picture is centre-cropped from it"
 ---
 Working with AI agents has moved in five steps.
 

@@ -31,6 +31,7 @@ const LAZY_METHODS = [
   'removeTenantUser',
   'resetTenantUserPassword',
   'auditClones',
+  'setTopicPaused',
   'memberActivity',
   'revokeTenantInvite',
   'patchTenantUser',
@@ -356,11 +357,14 @@ export function createSpoolClient({
   const live = liveReader({ conn, root, configError, hubFetch }, firstScreenMs, now)
   const api = sessionMethods({ tenant, mock, root, configError }, conn, live)
   const prio = topicPriorities(mock, mk, live)
-  Object.assign(api, topicList(mock, mk, live, prio.note), topicReads(mock, mk, conn, live, prio.note), prio.methods, feedReads(api, mock, mk),
+  const pause = topicPauses(mock, mk)
+  /* spec 179 B6: a list row and a topic read note their priority and their pause */
+  const noteTopic = (id, raw) => { pause.note(id, raw); return prio.note(id, raw && raw.priority) }
+  Object.assign(api, topicList(mock, mk, live, noteTopic), topicReads(mock, mk, conn, live, noteTopic), prio.methods, pause.methods, feedReads(api, mock, mk),
     shellReads(mock, mk, live), selectMethods(mock, conn), fileMethods(root))
   api.bindIssuesMock = mk.bindIssuesMock
-  /* SPL-2115: uploadFile / downloadFile (lazy half) read these */
-  Object.assign(mk, { live, root, configError, conn, hubFetch })
+  /* SPL-2115: uploadFile / downloadFile (lazy half) read these; spec 179 B6: setTopicPaused notes its answer */
+  Object.assign(mk, { live, root, configError, conn, hubFetch, notePause: pause.note })
   installLazy(api, mk)
   if (mk.ready) gateMock(api, mk.ready)
   return api
@@ -609,7 +613,7 @@ function installLazy(api, ctx) {
 }
 
 /** The topic list (view-v1 §4.3). */
-function topicList(mock, mk, live, notePriority) {
+function topicList(mock, mk, live, noteTopic) {
   return {
     /**
      * view-v1 §4.3. `perTopic` (1..PER_TOPIC_MAX) asks the hub to inline each
@@ -621,7 +625,7 @@ function topicList(mock, mk, live, notePriority) {
     async listTopics({ limit = 50, before, channel, dm, peer, agent, roots, perTopic = 0, dmCounts = false, dmRead = [], since, rx = [], tags = [] } = {}) {
       if (mock) {
         const page = (await mk.answers()).mockListTopics(mk.state, { limit, channel, dm, peer, tags })
-        for (const row of page.topics) notePriority(row.task_id, row.priority)
+        for (const row of page.topics) noteTopic(row.task_id, row)
         return page
       }
       const q = new URLSearchParams()
@@ -653,7 +657,8 @@ function topicList(mock, mk, live, notePriority) {
           const row = normalizeTopicRow(raw)
           if (raw && raw.dm && typeof raw.dm === 'object') row.dm = raw.dm
           /* spec 150 B3: 1..5, 3 when nobody set it */
-          if (raw && raw.priority !== undefined) row.priority = notePriority(row.task_id, raw.priority)
+          if (raw && raw.priority !== undefined) row.priority = noteTopic(row.task_id, raw)
+          else noteTopic(row.task_id, raw)
           if (raw && Array.isArray(raw.tags)) row.tags = raw.tags.map(String)
           if (inlineN && raw && Array.isArray(raw.messages)) {
             row.inline = { task_id: row.task_id, messages: raw.messages.map((m) => normalizeViewMessage(m, row.task_id)), next: raw.messages_next || null }
@@ -674,7 +679,7 @@ function topicList(mock, mk, live, notePriority) {
 }
 
 /** One topic (view-v1 §4.4) and the caller's role. */
-function topicReads(mock, mk, conn, live, notePriority) {
+function topicReads(mock, mk, conn, live, noteTopic) {
   return {
     /**
      * view-v1 §4.4. Default: oldest first, `after=` for catch-up. With
@@ -686,7 +691,7 @@ function topicReads(mock, mk, conn, live, notePriority) {
       if (!id) throw new Error('task_id required')
       if (mock) {
         const page = (await mk.answers()).mockGetTopic(mk.state, id, { limit, after, order, before, viewToken: conn.token })
-        notePriority(id, page.priority)
+        noteTopic(id, page)
         return page
       }
       const q = new URLSearchParams()
@@ -711,7 +716,8 @@ function topicReads(mock, mk, conn, live, notePriority) {
       /* t1 8fb802cd: a topic read by its id answers while archived; the stamp marks it */
       if (data && data.archived_at) Object.assign(out, { archived_at: String(data.archived_at), archived_by: String(data.archived_by || '') })
       /* spec 150 B3: the read carries the topic's priority (3 when nobody set it) */
-      if (data && data.priority !== undefined) out.priority = notePriority(id, data.priority)
+      if (data && data.priority !== undefined) out.priority = noteTopic(id, data)
+      else noteTopic(id, data)
       return out
     },
     /**
@@ -781,6 +787,46 @@ function topicPriorities(mock, mk, live) {
           })
         note(id, out && out.priority)
         return out
+      },
+    },
+  }
+}
+
+/**
+ * Spec 179 row B6: a discussion's pause. The client keeps the last pause a
+ * list row, a topic read, a set or a live `topic_paused` frame gave each
+ * topic (null = live) and tells its listeners (PausedBadge, the pane's
+ * control, the topic cards), so none of them reads on its own. An answer
+ * without `paused` (an after= poll) changes nothing. The mock's frames reach
+ * the other tabs (spool-client-mock.mjs mockOnTopicPause); the write,
+ * setTopicPaused, is in the lazy half.
+ */
+function topicPauses(mock, mk) {
+  const known = new Map()
+  const subs = new Set()
+  let mockBound = false
+  function note(taskId, raw) {
+    const id = String(taskId || '')
+    const p = raw && typeof raw === 'object' && typeof raw.paused === 'boolean'
+      ? (raw.paused ? { by: String(raw.paused_by || ''), at: String(raw.paused_at || ''), reason: String(raw.pause_reason || '') } : null)
+      : undefined
+    if (!id || p === undefined) return undefined
+    known.set(id, p)
+    for (const fn of subs) fn(id, p)
+    return p
+  }
+  return {
+    note,
+    methods: {
+      topicPauseOf: (taskId) => known.get(String(taskId || '')),
+      noteTopicPause: note,
+      onTopicPause(fn) {
+        subs.add(fn)
+        if (mock && !mockBound) {
+          mockBound = true
+          void mk.answers().then((m) => m.mockOnTopicPause(note))
+        }
+        return () => { subs.delete(fn) }
       },
     },
   }

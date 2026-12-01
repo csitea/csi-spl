@@ -829,7 +829,8 @@
         "archive_starter": "Bu konuyu yalnızca konuyu başlatan kişi, çalışma alanı sahibi veya bir yönetici arşivleyebilir",
         "delete": "Bu konuyu yalnızca konuyu başlatan kişi, çalışma alanı sahibi veya bir yönetici silebilir",
         "loops_admins": "Bu çalışma alanında tartışma döngülerini yalnızca sahip veya bir yönetici ayarlayabilir",
-        "loops_starter": "Bu konunun tartışma döngülerini yalnızca konuyu başlatan, çalışma alanı sahibi veya bir yönetici ayarlayabilir"
+        "loops_starter": "Bu konunun tartışma döngülerini yalnızca konuyu başlatan, çalışma alanı sahibi veya bir yönetici ayarlayabilir",
+        "pause": "Bu konunun ajanlarını yalnızca konuyu arşivleyebilenler duraklatabilir veya yeniden başlatabilir"
       },
       "ai": {
         "group": "Yapay zekâ işlemleri",
@@ -1160,6 +1161,24 @@
       "badge": "P{n}",
       "saved": "Öncelik {n} olarak ayarlandı.",
       "failed": "Öncelik kaydedilemedi ({token})."
+    },
+    "pause": {
+      "badge": "Ajanlar duraklatıldı",
+      "by_who": "{who} tarafından",
+      "paused_by_at": "Ajanlar {who} tarafından duraklatıldı, {when}",
+      "reason": "Neden: {reason}",
+      "pause_agents": "Ajanları duraklat",
+      "resume_agents": "Ajanları yeniden başlat",
+      "hint": "Bu tartışmanın ajanlarını durdurur. İnsanların gönderileri teslim edilmeye devam eder.",
+      "notice": "Bu tartışmanın ajanları duraklatıldı. Gönderiler teslim edilmeye devam eder; ajanlar yeniden başlatıldıktan sonra yanıt verir.",
+      "paused": "Ajanlar duraklatıldı.",
+      "resumed": "Ajanlar yeniden çalışıyor.",
+      "err": {
+        "not_allowed": "Bu konunun ajanlarını duraklatma veya yeniden başlatma izniniz yok.",
+        "archived": "Arşivlenmiş bir konu duraklatılamaz. Önce arşivden çıkarın.",
+        "lobby": "Tüm lobiyi değil, tek bir konuyu duraklatın.",
+        "failed": "Duraklatma değiştirilemedi. Yeniden deneyin."
+      }
     }
   },
   "notify": {

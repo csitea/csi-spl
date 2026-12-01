@@ -25,6 +25,19 @@ function mockPriorities(state) {
   return { ...(seeded && typeof seeded === 'object' ? seeded : {}), ...(state.priorities || {}) }
 }
 
+/** Spec 179 B6: the pauses in this mock, over the e2e hook `spool.mock.paused-topics`
+    = { <task_id>: { paused_by, paused_at, pause_reason } }; a resume stores null. */
+function mockPauses(state) {
+  const seeded = storageGetJson('spool.mock.paused-topics', null)
+  return { ...(seeded && typeof seeded === 'object' ? seeded : {}), ...(state.pauses || {}) }
+}
+
+/** A topic's pause fields as the hub's read and list row carry them (spec 179 6.1). */
+function mockPauseFields(state, id) {
+  const p = mockPauses(state)[id]
+  return p ? { paused: true, paused_by: String(p.paused_by || ''), paused_at: String(p.paused_at || ''), pause_reason: String(p.pause_reason || '') } : { paused: false }
+}
+
 /** The tags set in this mock, over the e2e hook `spool.mock.topic-tags`
     = { <task_id>: [<slug>, ...] } (spec 196 row T4). */
 function mockTopicTags(state) {
@@ -51,7 +64,7 @@ export function mockListTopics(state, { limit = 50, channel, dm, peer, tags = []
   const prio = mockPriorities(state)
   const tagsOf = mockTopicTags(state)
   const topics = withEveryTag(topicsFromMessages(rows), tagsOf, Array.isArray(tags) ? tags : []).slice(0, limit)
-    .map((t) => ({ ...t, priority: prio[t.task_id] || TOPIC_PRIORITY_DEFAULT, ...(tagsOf[t.task_id]?.length ? { tags: tagsOf[t.task_id].slice().sort() } : {}) }))
+    .map((t) => ({ ...t, priority: prio[t.task_id] || TOPIC_PRIORITY_DEFAULT, ...mockPauseFields(state, t.task_id), ...(tagsOf[t.task_id]?.length ? { tags: tagsOf[t.task_id].slice().sort() } : {}) }))
   return { topics, next: null }
 }
 
@@ -118,6 +131,7 @@ export function mockGetTopic(state, id, { limit = 200, after, order, before, vie
   const stamp = arch && !after ? { archived_at: arch.archived_at, archived_by: arch.archived_by } : {}
   /* spec 150 B3: the hub's topic read carries its priority, 3 when nobody set it */
   stamp.priority = mockPriorities(state)[id] || TOPIC_PRIORITY_DEFAULT
+  if (!after) Object.assign(stamp, mockPauseFields(state, id))
   if (order !== 'desc') return { task_id: id, messages: all, next: null, ...stamp }
   const desc = all.slice().reverse()
   const start = before ? desc.findIndex((m) => m.msg_id === before) + 1 : 0
@@ -320,6 +334,53 @@ export function mockOnTopicPriority(fn) {
     const f = e && e.data
     if (f && f.type === 'topic_priority') fn(f.task_id, f.priority)
   }
+}
+
+/**
+ * Spec 179 row B6, the mock twin of PUT / DELETE /v1/topics/{task_id}/pause
+ * (row B2): e2e hook `spool.mock.pause-fault` = a token (e.g. not_allowed)
+ * answers 403 with it. A change writes the hub's notice into the topic (6.2)
+ * and sends the `topic_paused` frame to the browser's other tabs; a repeat
+ * changes nothing, as the hub's.
+ */
+export function mockSetTopicPaused(state, id, paused) {
+  const fault = storageGetJson('spool.mock.pause-fault', null)
+  if (fault) throw Object.assign(new Error(`spool 403 ${fault}`), { status: 403, token: String(fault) })
+  const was = mockPauseFields(state, id).paused
+  if (was === paused) return { task_id: id, ...mockPauseFields(state, id) }
+  const at = new Date().toISOString()
+  state.pauses = { ...(state.pauses || {}), [id]: paused ? { paused_by: state.me.id, paused_at: at, pause_reason: '' } : null }
+  mockPauseNotice(state, id, paused, at)
+  const out = { task_id: id, ...mockPauseFields(state, id) }
+  const bc = mockLive()
+  if (bc) {
+    bc.postMessage({ type: 'topic_paused', ...out, ...(paused ? {} : { resumed_by: state.me.id, resumed_at: at }) })
+    bc.close()
+  }
+  return out
+}
+
+/** The hub's visible pause / resume post (spec 179 6.2): the actor's reply in the topic. */
+function mockPauseNotice(state, id, paused, at) {
+  const card = state.messages.find((m) => m.task_id === id && m.is_parent !== 0)
+  const when = `${at.slice(0, 10)} ${at.slice(11, 16)} UTC`
+  const body = paused
+    ? `Agents paused on this discussion by @${state.me.id} (${when}). Running agents stop cleanly and open issues move to on-hold.`
+    : `Agents resumed on this discussion by @${state.me.id} (${when}).`
+  state.messages.push({
+    v: 1, msg_id: `${id}-pause-${at}`, task_id: id, ts: at, from: state.me.id, from_box: 'box-wui', to: 'ALL-0', to_box: 'box-wui',
+    kind: 'note', files: [], channel: card ? card.channel : null, parent_task_id: null, is_parent: 0, body,
+  })
+}
+
+/** The receiving side: fn(task_id, frame) for each `topic_paused` frame another tab sends. */
+export function mockOnTopicPause(fn) {
+  const bc = mockLive()
+  if (!bc) return
+  bc.addEventListener('message', (e) => {
+    const f = e && e.data
+    if (f && f.type === 'topic_paused') fn(f.task_id, f)
+  })
 }
 
 /*

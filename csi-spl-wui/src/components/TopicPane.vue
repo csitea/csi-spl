@@ -22,6 +22,13 @@
       <UiCloseButton side="start" class="icon-btn topic-close" data-test="topic-pane-close" @click="topic.close()" />
       <strong class="topic-heading__title" :class="{ 'is-archived': archivedAt }" data-test="topic-heading" data-selected="true" aria-current="true" :title="heading"><span v-if="titleText" class="topic-heading__label">{{ t('topic.list_title', { text: '' }) }}</span><span class="topic-heading__text">{{ titleText || t('topic.title') }}</span></strong>
       <ArchivedBadge v-if="archivedAt" :at="archivedAt" :show-when="true" :task-id="topic.parentTaskId || ''" @unarchived="archivedAt = ''" />
+      <!-- spec 179 B6: "Agents paused by <who>"; a one-tap Resume for a viewer who may -->
+      <LazyPausedBadge v-if="topic.parentTaskId && paused" header :task-id="topic.parentTaskId" :card="openingCard" />
+      <!-- spec 179 B6 (6.3 step 2): Pause agents, for a viewer who may, while the topic is live. In
+           the badge's place, not on row 2: at 360-390 px row 2 has no room left beside the
+           priority bar (topic-priority-phone.test.mjs). Eager, not Lazy: it paints with the
+           title, so the title does not narrow when it mounts (phone-topic-header-width) -->
+      <TopicPauseControl v-if="topic.parentTaskId && !paused" :task-id="topic.parentTaskId" :card="openingCard" />
       <UiCloseButton side="end" class="icon-btn topic-close" data-test="topic-pane-close" @click="topic.close()" />
       <!-- SPL-5349 (owner HUM-10, t1 2fafde5c, option A): row 2 under the full
            title - the topic's priority left (spec 150 B7), the replies' height
@@ -36,6 +43,8 @@
          at the newest end of the pane. -->
     <BornTopics v-if="!newestLast" />
     <div class="pinned-root feed-body" data-test="topic-root">
+      <!-- spec 179 B6: the inline notice while the agents are paused (the hub's post says who and when, 6.2) -->
+      <p v-if="paused" class="topic-pause-notice" role="note" data-testid="topic-pause-notice">{{ t('topic.pause.notice') }}</p>
       <!-- SPL-1839: one plain sentence + Try again; the technical part only with the Debug pane on (own box: a bare lazy v-if threw insertBefore in #lobby) -->
       <div v-if="loadError" class="plain-err-slot">
         <LazyPlainErrorNotice :message="loadError" :error="loadErr" retry source="topic" test-id="topic-error" @retry="retryTick++" />
@@ -95,6 +104,7 @@ import { onDeleteRestore } from '~/composables/useDeleteUndo'
 import { useViewPrefs } from '~/composables/useViewPrefs'
 import { useMove } from '~/composables/useMove'
 import { useTopicPaneRead } from '~/composables/useTopicPaneRead'
+import { useTopicPause } from '~/composables/useTopicPause'
 import { POLL_ROWS } from '~/utils/poll-fence.mjs'
 import type { ReactionUpdate, SpoolMessage } from '~/types/spool'
 
@@ -116,6 +126,11 @@ const {
   loadingOlder, oldestRow, archivedAt, hasOlder, catchUp, loadOlder,
 } = useTopicPaneRead({ topic, api, t })
 useArchivedTopicMark(() => (topic.open && archivedAt.value ? String(topic.parentTaskId || '') : ''))
+/* spec 179 B6: the topic's pause (the client's: this pane's read, a set, a frame); who may is
+   decided on the opening card (3.1) */
+const openingCard = computed(() => topic.rootMsg || oldestRow.value || null)
+const { pause: topicPause } = useTopicPause(() => String(topic.parentTaskId || ''), () => openingCard.value)
+const paused = computed(() => Boolean(topicPause.value))
 /* A reply with is_parent 0 lives in the channel store as well as here.
    Keep it on this pane after the send stops being pending. */
 const paneRows = computed(() => {

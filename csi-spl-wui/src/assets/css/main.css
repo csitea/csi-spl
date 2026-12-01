@@ -839,6 +839,17 @@ html.pane-dragging * {
 }
 /* the priority bar gives way (its cells narrow) before the row wraps */
 .topic-head__row2 > .prio-slot { min-width: 0; }
+/* spec 179 B6: the topic pane's inline notice while its agents are paused
+   (TopicPane, LiveTopicPane) */
+.topic-pause-notice {
+  margin: 8px 14px 0;
+  padding: 6px 10px;
+  border: 1px solid var(--color-warn);
+  border-radius: var(--radius-sm);
+  color: var(--color-warn);
+  font-size: 0.8125rem;
+  line-height: 1.4;
+}
 @media (max-width: 359px) {
   .topic-head__row2 > .clip-slot { min-width: calc(3 * 29px + 4px); }
 }

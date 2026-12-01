@@ -1180,6 +1180,25 @@ async function archiveTopicAndTell(ctx, msgId, archived = true) {
 }
 
 /*
+ * Spec 179 row B6 (SPL-6969): pause (PUT) or resume (DELETE)
+ * /v1/topics/{task_id}/pause, the hub's row B2. The answer {task_id, paused,
+ * paused_at, paused_by, pause_reason} is noted in the client's pause cache
+ * (spool-client.mjs topicPauses), so every badge on the page follows. 403
+ * not_allowed by the archive setting, 409 topic_archived / lobby_task.
+ */
+async function setTopicPaused(ctx, taskId, paused = true) {
+  const id = String(taskId || '')
+  if (!id) throw Object.assign(new Error('task_id required'), { status: 400, token: 'bad_json' })
+  const out = ctx.mock
+    ? (await ctx.answers()).mockSetTopicPaused(ctx.state, id, Boolean(paused))
+    : await ctx.live(`/v1/topics/${encodeURIComponent(id)}/pause`, paused
+      ? { method: 'PUT', headers: JSON_HEAD, body: '{}' }
+      : { method: 'DELETE' })
+  ctx.notePause(id, out)
+  return out
+}
+
+/*
  * Spec 182 row L3 (SPL-6034): a topic's Discussion loops, the routes of
  * section 7.1.2. The hub (row L2) re-checks the archive policy on every
  * write (403 not_allowed); a hub without the store answers 501
@@ -2893,6 +2912,7 @@ export const lazySpoolMethods = {
   mergeMessage,
   removeAttachment,
   archiveTopic: archiveTopicAndTell,
+  setTopicPaused,
   listTopicLoops,
   addTopicLoop,
   editTopicLoop,

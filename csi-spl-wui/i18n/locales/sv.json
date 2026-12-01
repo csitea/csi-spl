@@ -829,7 +829,8 @@
         "archive_starter": "Bara den som startade ämnet, arbetsytans ägare eller en administratör kan arkivera det här ämnet",
         "delete": "Bara den som startade ämnet, arbetsytans ägare eller en administratör kan ta bort det här ämnet",
         "loops_admins": "I den här arbetsytan kan bara ägaren eller en administratör ställa in diskussionsslingor",
-        "loops_starter": "Bara den som startade ämnet, arbetsytans ägare eller en administratör kan ställa in diskussionsslingor för det här ämnet"
+        "loops_starter": "Bara den som startade ämnet, arbetsytans ägare eller en administratör kan ställa in diskussionsslingor för det här ämnet",
+        "pause": "Bara de som får arkivera det här ämnet kan pausa eller återuppta dess agenter"
       },
       "ai": {
         "group": "AI-åtgärder",
@@ -1160,6 +1161,24 @@
       "badge": "P{n}",
       "saved": "Prioritet satt till {n}.",
       "failed": "Kunde inte spara prioriteten ({token})."
+    },
+    "pause": {
+      "badge": "Agenter pausade",
+      "by_who": "av {who}",
+      "paused_by_at": "Agenterna pausades av {who}, {when}",
+      "reason": "Orsak: {reason}",
+      "pause_agents": "Pausa agenter",
+      "resume_agents": "Återuppta agenter",
+      "hint": "Stoppar agenterna i den här diskussionen. Inlägg från människor levereras fortfarande.",
+      "notice": "Agenterna i den här diskussionen är pausade. Inlägg levereras fortfarande; agenterna svarar efter att de återupptagits.",
+      "paused": "Agenterna pausade.",
+      "resumed": "Agenterna återupptagna.",
+      "err": {
+        "not_allowed": "Du får inte pausa eller återuppta agenterna i det här ämnet.",
+        "archived": "Ett arkiverat ämne kan inte pausas. Avarkivera det först.",
+        "lobby": "Pausa ett ämne, inte hela lobbyn.",
+        "failed": "Pausen kunde inte ändras. Försök igen."
+      }
     }
   },
   "notify": {

@@ -829,7 +829,8 @@
         "archive_starter": "Tylko autor tematu, właściciel przestrzeni roboczej lub administrator może zarchiwizować ten temat",
         "delete": "Tylko autor tematu, właściciel przestrzeni roboczej lub administrator może usunąć ten temat",
         "loops_admins": "W tej przestrzeni roboczej pętle dyskusji może ustawiać tylko właściciel lub administrator",
-        "loops_starter": "Pętle dyskusji w tym temacie może ustawiać tylko autor tematu, właściciel przestrzeni roboczej lub administrator"
+        "loops_starter": "Pętle dyskusji w tym temacie może ustawiać tylko autor tematu, właściciel przestrzeni roboczej lub administrator",
+        "pause": "Tylko osoby, które mogą archiwizować ten temat, mogą wstrzymywać lub wznawiać jego agentów"
       },
       "ai": {
         "group": "Akcje AI",
@@ -1160,6 +1161,24 @@
       "badge": "P{n}",
       "saved": "Ustawiono priorytet {n}.",
       "failed": "Nie udało się zapisać priorytetu ({token})."
+    },
+    "pause": {
+      "badge": "Agenci wstrzymani",
+      "by_who": "przez {who}",
+      "paused_by_at": "Agentów wstrzymał(a) {who}, {when}",
+      "reason": "Powód: {reason}",
+      "pause_agents": "Wstrzymaj agentów",
+      "resume_agents": "Wznów agentów",
+      "hint": "Zatrzymuje agentów tej dyskusji. Wpisy ludzi są nadal dostarczane.",
+      "notice": "Agenci w tej dyskusji są wstrzymani. Wpisy są nadal dostarczane; agenci odpowiedzą po wznowieniu.",
+      "paused": "Agenci wstrzymani.",
+      "resumed": "Agenci wznowieni.",
+      "err": {
+        "not_allowed": "Nie możesz wstrzymywać ani wznawiać agentów tego tematu.",
+        "archived": "Zarchiwizowanego tematu nie można wstrzymać. Najpierw przywróć go z archiwum.",
+        "lobby": "Wstrzymaj jeden temat, a nie całe lobby.",
+        "failed": "Nie udało się zmienić wstrzymania. Spróbuj ponownie."
+      }
     }
   },
   "notify": {

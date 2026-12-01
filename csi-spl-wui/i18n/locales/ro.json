@@ -829,7 +829,8 @@
         "archive_starter": "Doar cel care a început subiectul, proprietarul spațiului de lucru sau un administrator poate arhiva acest subiect",
         "delete": "Doar cel care a început subiectul, proprietarul spațiului de lucru sau un administrator poate șterge acest subiect",
         "loops_admins": "În acest spațiu de lucru doar proprietarul sau un administrator pot seta bucle ale discuției",
-        "loops_starter": "Doar inițiatorul subiectului, proprietarul spațiului de lucru sau un administrator pot seta bucle pentru acest subiect"
+        "loops_starter": "Doar inițiatorul subiectului, proprietarul spațiului de lucru sau un administrator pot seta bucle pentru acest subiect",
+        "pause": "Doar cei care pot arhiva acest subiect pot pune pe pauză sau relua agenții săi"
       },
       "ai": {
         "group": "Acțiuni AI",
@@ -1160,6 +1161,24 @@
       "badge": "P{n}",
       "saved": "Prioritatea a fost setată la {n}.",
       "failed": "Prioritatea nu a putut fi salvată ({token})."
+    },
+    "pause": {
+      "badge": "Agenți puși pe pauză",
+      "by_who": "de {who}",
+      "paused_by_at": "Agenți puși pe pauză de {who}, {when}",
+      "reason": "Motiv: {reason}",
+      "pause_agents": "Pune agenții pe pauză",
+      "resume_agents": "Reia activitatea agenților",
+      "hint": "Pune pe pauză agenții acestei discuții. Postările oamenilor sunt livrate în continuare.",
+      "notice": "Agenții acestei discuții sunt pe pauză. Postările sunt livrate în continuare; agenții răspund după reluarea activității.",
+      "paused": "Agenții au fost puși pe pauză.",
+      "resumed": "Agenții și-au reluat activitatea.",
+      "err": {
+        "not_allowed": "Nu aveți voie să puneți pe pauză sau să reluați agenții acestui subiect.",
+        "archived": "Un subiect arhivat nu poate fi pus pe pauză. Dezarhivați-l mai întâi.",
+        "lobby": "Puneți pe pauză un singur subiect, nu tot lobby-ul.",
+        "failed": "Pauza nu a putut fi modificată. Încercați din nou."
+      }
     }
   },
   "notify": {

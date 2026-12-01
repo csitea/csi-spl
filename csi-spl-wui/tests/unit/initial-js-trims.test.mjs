@@ -119,8 +119,8 @@ describe('send, select and multicast check in the lazy half (p21-01)', () => {
   const EAGER = [
     'bindIssuesMock', 'canMulticastCheck', 'canTopicSelect', 'fileUrl', 'getTopic', 'guessDoor', 'hasToken',
     'healthz', 'listChannels', 'listMessages', 'listRoster', 'listTopics', 'me', 'mockChannelOrder',
-    'noteTopicPriority', 'onTopicPriority', 'rosterView', 'search', 'searchOperators', 'setDoor',
-    'setRequester', 'setSender', 'setToken', 'setTopicPriority', 'topicPriorityOf',
+    'noteTopicPause', 'noteTopicPriority', 'onTopicPause', 'onTopicPriority', 'rosterView', 'search', 'searchOperators', 'setDoor',
+    'setRequester', 'setSender', 'setToken', 'setTopicPriority', 'topicPauseOf', 'topicPriorityOf',
   ]
 
   it('the three are stubs of the lazy half, their bodies are not in spool-client.mjs', () => {

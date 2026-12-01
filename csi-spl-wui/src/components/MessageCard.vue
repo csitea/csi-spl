@@ -144,6 +144,8 @@
           :data-priority="priority"
           :title="t('topic.priority.label')"
         >{{ t('topic.priority.badge', { n: priority }) }}</span>
+        <!-- spec 179 B6: the topic's agents are paused (who, when, why on hover) -->
+        <LazyPausedBadge v-if="cardPaused" :task-id="String(msg.task_id || '')" :card="msg" />
         <!-- spec 189 D4 / C7: my own new topic, pinned at the list edge until I leave the channel -->
         <span
           v-if="pinnedNew"
@@ -483,6 +485,7 @@
       pdf
       :topic-pdf="topicPdf"
       :loops="showTopicLoops"
+      :pause="menuPause"
       :topic-select="topicSelect"
       :locks="menuLocks"
       :ai-msg="msg"
@@ -512,6 +515,8 @@
       @export-pdf="onExportPdf"
       @export-topic-pdf="onExportTopicPdf"
       @topic-loops="loopsOpen = true"
+      @topic-pause="cardPause.set(true)"
+      @topic-resume="cardPause.set(false)"
       @topic-select="sel.toggle(null, true)"
     />
     <!-- spec 182 L3: Discussion loops…, mounted when picked -->
@@ -572,7 +577,8 @@ import { useMessageEdit } from '~/composables/useMessageEdit'
 import { useDrafts } from '~/composables/useDrafts'
 import { useMessageMenu } from '~/composables/useMessageMenu'
 import { useAccessStore } from '~/stores/access'
-import { mayArchiveTopic, mayChangeTopic, paneArchiveOffer, paneArchiveSwipe } from '~/utils/topic-archive.mjs'
+import { isTopicCard, mayArchiveTopic, mayChangeTopic, paneArchiveOffer, paneArchiveSwipe } from '~/utils/topic-archive.mjs'
+import { useTopicPause } from '~/composables/useTopicPause'
 import { useDeleteUndo } from '~/composables/useDeleteUndo'
 import { isAiMessage, typedByAuthor } from '~/utils/typed-by.mjs'
 import { canMakeTask as mayMakeTask, canSetKind } from '~/utils/msg-kind.mjs'
@@ -736,6 +742,11 @@ const tagCard = computed(() => Boolean(props.topicLink) && props.msg.is_parent !
 const cardTags = computed(() => (tagCard.value ? tagStore.tagsByTask[String(props.msg.task_id)] || [] : []))
 const cardRoute = useRoute()
 const channelPill = computed(() => tagCard.value && Boolean(props.msg.channel) && /^\/tag\/[^/]+$/.test(productPath(cardRoute.path)))
+
+/* spec 179 B6: a topic card shows its pause, and its menu offers Pause / Resume agents (3.1: who may archive) */
+const cardPause = useTopicPause(() => String(props.msg.task_id || ''), () => props.msg)
+const cardPaused = computed(() => props.msg.is_parent !== 0 && Boolean(cardPause.pause.value))
+const menuPause = computed(() => (props.topicMenu && isTopicCard(props.msg) ? { paused: cardPaused.value, allowed: cardPause.allowed.value } : undefined))
 
 /* the template refs: the row, the edit box, and the clip box with its content */
 const rowEl = ref<HTMLElement | null>(null)

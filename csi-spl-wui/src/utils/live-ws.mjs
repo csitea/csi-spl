@@ -64,6 +64,8 @@ export const FRAMES = {
   topicPriority: 'topic_priority',
   /* spec 182 7.1.2: a topic's loops after a write (task_id, loops), to its readers */
   topicLoops: 'topic_loops',
+  /* spec 179 6.1: a topic's agents paused or resumed (task_id, paused, paused_by / resumed_by, ...), to its readers */
+  topicPaused: 'topic_paused',
   /* spec 196 2.6: a channel topic's tags after an add or a remove (task_id, channel, tags, added | removed), to its readers */
   topicTags: 'topic_tags',
   /* An emoji was added or removed. Not a `message` frame: mergeById would keep the old row. */
@@ -518,10 +520,10 @@ function onErrorFrame(c, f) {
   if (f.msg_id) settle(c, f.msg_id, (p) => p.reject(err))
 }
 
-/* the frames about a whole topic (archive, delete, move, merge, priority, loops, tags): onTopic */
+/* the frames about a whole topic (archive, delete, move, merge, priority, loops, tags, pause): onTopic */
 const TOPIC_FRAMES = new Set([
   FRAMES.topicArchived, FRAMES.topicDeleted, FRAMES.topicMoved, FRAMES.messageMoved, FRAMES.topicMerged,
-  FRAMES.topicUnmerged, FRAMES.topicPriority, FRAMES.topicLoops, FRAMES.topicTags,
+  FRAMES.topicUnmerged, FRAMES.topicPriority, FRAMES.topicLoops, FRAMES.topicTags, FRAMES.topicPaused,
 ])
 
 function handle(c, f) {

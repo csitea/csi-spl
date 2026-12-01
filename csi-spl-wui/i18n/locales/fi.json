@@ -829,7 +829,8 @@
         "archive_starter": "Vain aiheen aloittaja, työtilan omistaja tai ylläpitäjä voi arkistoida tämän aiheen",
         "delete": "Vain aiheen aloittaja, työtilan omistaja tai ylläpitäjä voi poistaa tämän aiheen",
         "loops_admins": "Tässä työtilassa vain omistaja tai ylläpitäjä voi asettaa keskustelusilmukoita",
-        "loops_starter": "Vain aiheen aloittaja, työtilan omistaja tai ylläpitäjä voi asettaa tämän aiheen keskustelusilmukoita"
+        "loops_starter": "Vain aiheen aloittaja, työtilan omistaja tai ylläpitäjä voi asettaa tämän aiheen keskustelusilmukoita",
+        "pause": "Vain ne, jotka saavat arkistoida tämän aiheen, voivat tauottaa tai jatkaa sen agentteja"
       },
       "ai": {
         "group": "AI-toiminnot",
@@ -1160,6 +1161,24 @@
       "badge": "P{n}",
       "saved": "Prioriteetiksi asetettu {n}.",
       "failed": "Prioriteettia ei voitu tallentaa ({token})."
+    },
+    "pause": {
+      "badge": "Agentit tauolla",
+      "by_who": "tauottanut {who}",
+      "paused_by_at": "Agentit tauotti {who}, {when}",
+      "reason": "Syy: {reason}",
+      "pause_agents": "Tauota agentit",
+      "resume_agents": "Jatka agentteja",
+      "hint": "Pysäyttää tämän keskustelun agentit. Ihmisten viestit toimitetaan edelleen.",
+      "notice": "Tämän keskustelun agentit ovat tauolla. Viestit toimitetaan edelleen; agentit vastaavat jatkamisen jälkeen.",
+      "paused": "Agentit tauotettu.",
+      "resumed": "Agentit jatkavat.",
+      "err": {
+        "not_allowed": "Et voi tauottaa tai jatkaa tämän aiheen agentteja.",
+        "archived": "Arkistoitua aihetta ei voi tauottaa. Palauta se ensin arkistosta.",
+        "lobby": "Tauota yksi aihe, ei koko aulaa.",
+        "failed": "Taukoa ei voitu muuttaa. Yritä uudelleen."
+      }
     }
   },
   "notify": {

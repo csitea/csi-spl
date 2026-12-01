@@ -233,8 +233,48 @@ puts it: see W2.
   view on every box, so name the boxes: the orch box's binary at least. The
   fallback keeps any other box correct, only slower.
 
+## v1.0: PASS on `3836983c`
+
+Plan read: `3836983c2a28b178eacfd030c92e2269db589a82` (v1.0, named by the
+planner in msg be8a6df9 and sent to this seat by the dispatch holder in msg
+59e4b1b5). Checked at 22:00Z to 22:03Z:
+
+- `git ls-remote origin refs/heads/review/c002-perf-round-24-planner` ->
+  `3836983c2a28b178eacfd030c92e2269db589a82`.
+- `git log --no-mailmap --format='%h %ae %ce %P %s' 885712480b..3836983c2a`
+  -> one commit, parent `885712480`, author and committer the repo's
+  address; AI trailers in its body: `0`. `git diff --stat 885712480b 3836983c2a`
+  -> `perf-round-24-plan.md | 44 +++--` only. `git merge-tree --write-tree
+  origin/master 3836983c2a` -> rc 0.
+- The row files have not changed since the plan's tree: `git diff --stat
+  9bda732bc origin/master --` the 10 row code and test files printed nothing
+  (rc 0, master `e0666b4b7`), so every cite of section 2 above still holds.
+
+Each defect and note, read in the v1.0 text:
+
+| item | v1.0 | folded |
+|---|---|---|
+| W1 | sites cell: `api/cmd/spool/` (one site, the CLI flag: `lane.go:30-35,61-62` and its usage line `main.go:51`); 3.1: "6 code files in 5 file:line sites" | yes |
+| W2 | section 1 "Served numbers": a reading that needs the deploy goes to the holder, kind result, then to the round's discussion (R12) and the retro, "never in the landing commit body"; row 01 and row 02 cells split "Before the push, in the commit body" from "Served, after ..." | yes |
+| W3 | row 02 cites the queue header `:24-33` | yes |
+| N1 | section 8, v1.0 entry | noted |
+| N2 | section 4, row 01: the operator tenant and the workspace list read once per frame; each id's form checked before any store read, length bounded | yes |
+| N3 | row 02: "A timeout or no readable answer of the batch call sets the memo's `@down` ... one timeout per kind and pass, not two"; only an older hub or binary falls back | yes |
+| N4 | row 02's also-run list names `alarm-kind-note.tst.sh` (:118) and `in-orc-run-set.tst.sh` (:29) | yes |
+| N5 | "40 queued rows over 41 distinct topics"; the fallback count is read once from the fixture and pinned | yes |
+| N6 | batch 2 gate: `--topics` in the binary of the orch box and of the box that times the queue view | yes |
+
+A check of a new text in v1.0: row 01's id-form check ("a uuid or 8 hex",
+section 4) keeps the relay-hash ids the one-topic read resolves, because a
+relay hash is a version-5 uuid (`store.RelayTaskHashRe`,
+`internal/store/issue_discussions.go:115`), so the many-topic answer still
+equals the one-topic answer for every id the box sends
+(`spl_spawn_place_row_topic`, `spl-spawn-place.func.sh:1048-1056`: a full
+uuid or 8 hex only). No new defect.
+
 ## Consensus row
 
 | seat | vendor | plan sha | verdict |
 |---|---|---|---|
 | c-463 | claude (waiver 1a7c70da) | `885712480bb1324dedf0cd2a08535f34accfb0e6` (v0.1) | FAIL: W1, W2, W3 |
+| c-463 | claude (waiver 1a7c70da) | `3836983c2a28b178eacfd030c92e2269db589a82` (v1.0) | PASS: signed |

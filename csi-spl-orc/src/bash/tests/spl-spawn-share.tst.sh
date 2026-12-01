@@ -56,6 +56,12 @@
 #      first row wins), a null hub ask_id taken by a log line with no ask;
 #      (b) the program holds no scan of the asks inside the $log[] iteration
 #      and builds its index once (red before the fix)
+#  18. a reused agent id (SPL-6993, spec 166 row B9): c-234@boxb, a hand-placed
+#      feature seat, read as the refactor row that placed an earlier c-234@boxb
+#      3 days before -> unknown; on this box its own brief's feature; CONTROL
+#      a row whose queued brief title is the lane's scope, no scope, no queued
+#      brief here, a long title, a hand pin: the row counts; the newest of two
+#      rows wins; RED CONTROL the titles not read -> refactor (today's bug)
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -335,6 +341,72 @@ if [[ -n "$loop17" ]] && ! grep -qF '$asks.asks' <<<"$loop17" &&
 else
   fail "17b the \$log[] iteration scans the asks per line, or the index is not built once: $(grep -nF '$asks.asks' <<<"$loop17" | tr -s ' \n' ' ')"
 fi
+
+# 18. a reused agent id: an old "placed:" row is not the live lane's class --------
+# SPL-6993, spec 166 row B9: on 2026-12-01 the refactor workday hold paused
+# c-234@boxb, a hand-placed feature seat, because the share read the refactor
+# row dfbc8309 that had placed an EARLIER c-234@boxb on 11-28 (ids are reused,
+# the hub keeps a week of "placed:" rows). A row counts only while the title of
+# the queued brief it names equals the lane's hub scope (first 80 chars).
+S18="$T/s18"; D18="$S18/spool/dispatch/briefs"; mkdir -p "$D18" "$S18/asks" "$S18/spool/c-235/lifetime"
+printf '# Lane brief: refactor round 13 row 01, r13-01 (claude, simple_coding)\nClass: refactor\n' >"$D18/c002-r13-01-utl-ext.md"
+printf '# Lane brief: refactor round 13 row 02\nClass: refactor\n' >"$D18/c002-r13-02.md"
+printf '# Lane brief: bug - an old fix\nClass: bug\n' >"$D18/c002-old-bug.md"
+printf '# Lane brief: refactor round 13 row 03\nClass: refactor\n' >"$D18/c002-r13-03.md"
+printf '# Lane brief: %s\nClass: refactor\n' "$(printf 'x%.0s' $(seq 1 120))" >"$D18/c002-long.md"
+printf '# Seat brief: a hand pin\nClass: feature\n' >"$D18/c002-pinned-seat.md"
+printf '# Seat brief: a channel topic 75c946e0, a feature seat\nClass: feature\n' >"$S18/spool/c-235/lifetime/brief.md"
+jq -n -c --arg long "Lane brief: $(printf 'x%.0s' $(seq 1 75))" '{hub: "ok", lanes: ([
+  {agent_id: "c-234", agent_box: "boxb", scope: "Seat brief: a channel topic 75c946e0 - a long seat title"},
+  {agent_id: "c-235", agent_box: "boxa", scope: "Seat brief: a channel topic 75c946e0, a feature seat"},
+  {agent_id: "c-236", agent_box: "boxb", scope: "Lane brief: refactor round 13 row 02"},
+  {agent_id: "c-237", agent_box: "boxb", scope: ""},
+  {agent_id: "c-238", agent_box: "boxb", scope: "Lane brief: anything"},
+  {agent_id: "c-239", agent_box: "boxb", scope: "Lane brief: refactor round 13 row 03"},
+  {agent_id: "c-240", agent_box: "boxb", scope: $long},
+  {agent_id: "c-241", agent_box: "boxb", scope: "Seat brief: a hand pin"}]
+  | map(. + {state: "live", age_s: 60}))}' >"$S18/lanes.json"
+jq -n -c '{asks: [
+ {ask_id: "dfbc8309", state: "done", reason: "placed: c-234@boxb", class: "refactor", placement: "claude:c002-r13-01-utl-ext", updated_at: "2026-11-28T02:05:28Z"},
+ {ask_id: "e1", state: "done", reason: "placed: c-235@boxa", class: "refactor", placement: "claude:c002-r13-01-utl-ext", updated_at: "2026-11-28T03:00:00Z"},
+ {ask_id: "e2", state: "done", reason: "placed: c-236@boxb", class: "refactor", placement: "claude:c002-r13-02", updated_at: "2026-12-01T10:00:00Z"},
+ {ask_id: "e3", state: "done", reason: "placed: c-237@boxb", class: "refactor", placement: "claude:c002-r13-01-utl-ext", updated_at: "2026-11-28T04:00:00Z"},
+ {ask_id: "e4", state: "done", reason: "placed: c-238@boxb", class: "refactor", placement: "claude:c002-no-brief-here", updated_at: "2026-11-28T05:00:00Z"},
+ {ask_id: "e6", state: "done", reason: "placed: c-239@boxb", class: "refactor", placement: "claude:c002-r13-03", updated_at: "2026-12-01T11:00:00Z"},
+ {ask_id: "e5", state: "done", reason: "placed: c-239@boxb", class: "bug", placement: "claude:c002-old-bug", updated_at: "2026-11-27T11:00:00Z"},
+ {ask_id: "e7", state: "done", reason: "placed: c-240@boxb", class: "refactor", placement: "claude:c002-long", updated_at: "2026-12-01T11:00:00Z"},
+ {ask_id: "e8", state: "done", reason: "placed: c-241@boxb", class: "feature", placement: "claude:hand-boxb-c002-pinned-seat", updated_at: "2026-12-01T11:00:00Z"},
+ {ask_id: "e9", state: "done", reason: "placed: c-999@boxb", class: "bug", placement: "claude:c002-old-bug", updated_at: "2026-12-01T11:00:00Z"}]}' >"$S18/asks.json"
+printf '#!/usr/bin/env bash\ncat %q\n' "$S18/asks.json" >"$S18/hub.sh"; chmod +x "$S18/hub.sh"
+# s18 [CODE]: the share of the fixture, CODE run after the functions are sourced (a red control's variant).
+s18() {
+  env SPOOL_ROOT="$S18/spool" SPOOL_ASKS_DIR="$S18/asks" ASKS_BOX=boxa LANE_FLEET=fx APP_PATH="$T" PROJ_PATH="$PROJ_ROOT" \
+    SPAWN_SHARE_LANES_CMD="cat $S18/lanes.json" ASKS_HUB_CMD="$S18/hub.sh" RHYTHM_NOW=2026-01-15T12:00Z bash -c '
+    do_log() { printf "%s\n" "$*" >&2; }
+    source "$1/src/bash/features/spawn-agents/lib/spool-asks.inc.sh"
+    source "$1/src/bash/run/spl-asks-open.func.sh"
+    source "$1/src/bash/run/spl-spawn-share.func.sh"
+    eval "${2:-}"
+    spl_spawn_share' _ "$PROJ_ROOT" "${1:-}" 2>"$T/err18"
+}
+share18="$(s18)"
+c18() { jq -r --arg i "$1" '.lanes[] | select(.id == $i) | .class' <<<"$2" 2>/dev/null; }
+check "18 today: c-234@boxb, a feature seat on a reused id, the old refactor row's queued brief is another lane -> unknown (was refactor)" "unknown" "$(c18 c-234@boxb "$share18")"
+check "18 the same on this box: the stale refactor row is dropped, the lane's own brief says feature" "feature" "$(c18 c-235@boxa "$share18")"
+check "18 CONTROL the scope is the queued brief's title: the row counts" "refactor" "$(c18 c-236@boxb "$share18")"
+check "18 CONTROL no scope on the lane row, or no queued brief on this box: the row counts as before" "refactor/refactor" "$(c18 c-237@boxb "$share18")/$(c18 c-238@boxb "$share18")"
+check "18 two rows of one id: the newest (refactor, listed first) wins, not the older bug" "refactor" "$(c18 c-239@boxb "$share18")"
+check "18 a title longer than 80 chars: the first 80 match the scope, the row counts" "refactor" "$(c18 c-240@boxb "$share18")"
+check "18 a hand-pinned slug (hand-<box>-) finds its queued brief" "feature" "$(c18 c-241@boxb "$share18")"
+check "18 the share: refactor 5, bug 0, feature 2, unknown 1" '{"refactor":5,"bug":0,"feature":2} 1' \
+  "$(jq -c '.by | map_values(.n)' <<<"$share18" 2>/dev/null) $(jq -r .unknown <<<"$share18" 2>/dev/null)"
+check "18 RED CONTROL the titles not read (the old code): c-234@boxb reads the old refactor row" "refactor" \
+  "$(c18 c-234@boxb "$(s18 'spl_spawn_share_titles() { printf "{}"; }')")"
+check "18 the titles map: the newest row of each live lane with a queued brief here, keyed by ask id" \
+  '{"dfbc8309":"Lane brief: refactor round 13 row 01, r13-01 (claude, simple_coding)","e1":"Lane brief: refactor round 13 row 01, r13-01 (claude, simple_coding)","e2":"Lane brief: refactor round 13 row 02","e3":"Lane brief: refactor round 13 row 01, r13-01 (claude, simple_coding)","e6":"Lane brief: refactor round 13 row 03","e7":"Lane brief: '"$(printf 'x%.0s' $(seq 1 120))"'","e8":"Seat brief: a hand pin"}' \
+  "$(SPOOL_ROOT="$S18/spool" bash -c 'source "$1/src/bash/run/spl-spawn-share.func.sh"
+     spl_spawn_share_titles "$2" <(jq -c "[.lanes[] | {agent_id, agent_box}]" "$3")' _ "$PROJ_ROOT" "$S18/asks.json" "$S18/lanes.json" | jq -S -c .)"
+
 
 echo "$fails failure(s)"
 ((fails == 0))

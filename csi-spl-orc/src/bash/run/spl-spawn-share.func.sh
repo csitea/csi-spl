@@ -12,9 +12,15 @@
 # @description denominator), and every recorded feature bypass (the owner msg
 # @description id, the ask, the lane, who set it, when).
 # @description A live lane's class: its spawn-queue row (closed "placed:
-# @description <ID>@<box>", the hub keeps it a week), else a `Class: <class>`
-# @description line in its brief (<spool root>/<ID>/lifetime/brief.md, this
-# @description box only). ci (a CI-red fix on trunk) counts as bug.
+# @description <ID>@<box>", the hub keeps it a week; the newest such row of
+# @description the id), else a `Class: <class>` line in its brief (<spool
+# @description root>/<ID>/lifetime/brief.md, this box only). ci (a CI-red fix
+# @description on trunk) counts as bug. Agent ids are reused: a "placed:" row
+# @description counts only while it placed THIS lane, i.e. unless the title of
+# @description the queued brief it names (dispatch/briefs) and the lane's hub
+# @description scope (its brief's title, set at spawn) are both known and
+# @description differ (SPL-6993, spec 166 row B9: a hand-placed feature seat
+# @description on a reused id read as an old refactor row and was paused).
 # @description An R7 review seat (queued as a feature + bypass on the review-seat
 # @description GO, SPL-5638) counts as its brief's class: its own brief, else the
 # @description queued brief in <spool root>/dispatch/briefs (SPL-6221).
@@ -71,6 +77,7 @@ spl_spawn_share() {
   ((rc == 0)) && { spl_asks_hub list --fleet "$LANE_FLEET" --role orch --all >"$tmpdir/asks.json" 2>"${ASKS_ERR:-/dev/null}" || rc=1; }
   ((rc == 0)) && { spl_spawn_share_briefs "$lanes" >"$tmpdir/briefs.json" || rc=1; }
   ((rc == 0)) && { spl_spawn_share_seats "$tmpdir/asks.json" >"$tmpdir/seats.json" || rc=1; }
+  ((rc == 0)) && { spl_spawn_share_titles "$tmpdir/asks.json" "$tmpdir/lanes.json" >"$tmpdir/titles.json" || rc=1; }
   ((rc == 0)) && { spl_spawn_share_bypass_log >"$tmpdir/log.json" || rc=1; }
   ((rc == 0)) && { spl_spawn_share_jq "$tmpdir" >"$tmpdir/share.json"; rc=$?; }
   ((rc == 0)) && { spl_spawn_share_sample "$tmpdir/share.json"; cat "$tmpdir/share.json"; }
@@ -132,9 +139,13 @@ spl_spawn_share_sample_due() {
 }
 
 # The share from the input files in DIR (lanes, asks, briefs, log .json; the
-# 24 h samples hist.json, read here when absent; the review seats seats.json,
-# {} when absent).
-# A lane's class: the class of the ask that placed it, else its brief's. A
+# 24 h samples hist.json, read here when absent; the review seats seats.json
+# and the queued briefs' titles titles.json, {} when absent).
+# A lane's class: the class of the ask that placed it, else its brief's. The
+# ask is the newest "placed: <ID>@<box>" row of the id, and it is dropped when
+# it placed an earlier lane of a reused id: its queued brief's title
+# (titles.json, by ask id) and the lane's hub scope are both known and their
+# first 80 characters differ (SPL-6993). A
 # lane placed by a review seat (a key of seats.json, SPL-6221) takes its
 # brief's class first: its own brief on this box, else the queued brief its
 # ask names, else the ask's class (feature, as queued).
@@ -146,21 +157,26 @@ spl_spawn_share_jq() {  # DIR
   read -r phase bands < <(spl_spawn_share_phase)
   [[ -s "$1/hist.json" ]] || spl_spawn_share_hist >"$1/hist.json" || printf '[]' >"$1/hist.json"
   [[ -s "$1/seats.json" ]] || printf '{}' >"$1/seats.json"
+  [[ -s "$1/titles.json" ]] || printf '{}' >"$1/titles.json"
   jq -e -c -n --slurpfile lanes "$1/lanes.json" --slurpfile asks "$1/asks.json" --argjson bands "$bands" \
     --arg phase "$phase" --argjson owner "$SPL_SPAWN_BANDS" --slurpfile hist "$1/hist.json" \
-    --slurpfile briefs "$1/briefs.json" --slurpfile log "$1/log.json" --slurpfile seats "$1/seats.json" '
+    --slurpfile briefs "$1/briefs.json" --slurpfile log "$1/log.json" --slurpfile seats "$1/seats.json" \
+    --slurpfile titles "$1/titles.json" '
     def cls: if . == "ci" then "bug" else . end;
     def verdict($none; $p; $b): if $none then "no data" elif $p < $b[0] then "UNDER" elif $p > $b[1] then "OVER" else "ok" end;
     $lanes[0] as $lanes | $asks[0] as $asks | $briefs[0] as $briefs | $log[0] as $log | $hist[0] as $hist
-    | $seats[0] as $seats
+    | $seats[0] as $seats | $titles[0] as $titles
     | ($hist | map(.known) | add // 0) as $hk
     | {samples: ($hist | length), by: ($owner | with_entries(.key as $c | .value as $b
         | (if $hk > 0 then (($hist | map(.[$c]) | add) * 100 / $hk | floor) else null end) as $p
         | .value = {pct: $p, lo: $b[0], hi: $b[1], verdict: verdict($hk == 0; $p; $b)}))} as $h24
-    | ([$asks.asks[] | select(.state == "done" and ((.reason // "") | test("^placed: ")) and (.class // "") != "")
-      | {key: (.reason | sub("^placed: "; "") | split(" ")[0]), value: (.class | cls)}] | from_entries) as $placed
-    | [$lanes[] | (.agent_id + "@" + .agent_box) as $id
-       | (if $seats | has($id) then $briefs[$id] // $seats[$id] // $placed[$id] else $placed[$id] // $briefs[$id] end) as $c
+    | ([$asks.asks[] | select(.state == "done" and ((.reason // "") | test("^placed: ")) and (.class // "") != "")]
+      | sort_by(.updated_at // "")
+      | map({key: (.reason | sub("^placed: "; "") | split(" ")[0]), value: {c: (.class | cls), t: ($titles[.ask_id // ""] // "")}})
+      | from_entries) as $placedrow
+    | [$lanes[] | (.agent_id + "@" + .agent_box) as $id | (.scope // "") as $scope
+       | ($placedrow[$id] | if . == null or (.t != "" and $scope != "" and .t[0:80] != $scope[0:80]) then null else .c end) as $p
+       | (if $seats | has($id) then $briefs[$id] // $seats[$id] // $p else $p // $briefs[$id] end) as $c
        | {id: $id, class: ($c // "" | cls | if . == "" then "unknown" else . end)}] as $l
     | ([$l[] | select(.class != "unknown")] | length) as $known
     | {phase: $phase, known: $known, unknown: ([$l[] | select(.class == "unknown")] | length), lanes: $l, h24: $h24,
@@ -179,7 +195,8 @@ spl_spawn_share_jq() {  # DIR
                   | sort_by(.at))}'
 }
 
-# The live lanes of the fleet map as a JSON array ({agent_id, agent_box}),
+# The live lanes of the fleet map as a JSON array ({agent_id, agent_box,
+# scope}: the scope is the hub row's, its brief's title, "" when absent),
 # by the lane map's own recent rule (spl_lane_table_recent, SPL-2836): a row
 # 0..LANE_RECENT_S (2 h) old, a live role seat (no Class: brief, so it only
 # adds to unknown), or a row with no age while the input's .hub is not ok (a
@@ -198,7 +215,7 @@ spl_spawn_share_lanes() {
     (.hub // "") as $h
     | [.lanes[] | select(.state == "live" and (.agent_id // "") != "")
        | select((.agent_id | test($seat)) or (.age_s >= 0 and .age_s < $max) or (.age_s < 0 and $h != "ok"))
-       | {agent_id, agent_box}]' <<<"$out" 2>/dev/null
+       | {agent_id, agent_box, scope: (.scope // "")}]' <<<"$out" 2>/dev/null
 }
 
 # {"<ID>@<box>": "<class>"} from the `Class:` line of the briefs on this box.
@@ -231,19 +248,13 @@ spl_spawn_share_briefs() {  # LANES
 # one grep over every brief found and one jq that builds the map, in place of
 # a $(spl_spawn_place_brief), a grep | sed | tr and a jq per seat.
 spl_spawn_share_seats() {  # ASKS_FILE
-  local id place msg s c f d="${SPAWN_PLACE_BRIEF_DIR:-$SPOOL_ROOT/dispatch/briefs}" pairs=''
+  local id place msg f d="${SPAWN_PLACE_BRIEF_DIR:-$SPOOL_ROOT/dispatch/briefs}" pairs=''
   local -a briefs=()
   local -A seen=()
   declare -F spl_spawn_q_review_seat_go >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/spl-spawn-enqueue.func.sh"
   while IFS=$'\t' read -r id place msg; do
     spl_spawn_q_review_seat_go "$place" "$msg" || continue
-    s="${place#*:}"; f=""
-    # a slug is one file name in dispatch/briefs: one with a / or .. would read outside it (R7 W1)
-    if [[ -n "$s" && "$s" != */* && "$s" != *..* ]]; then
-      c="$s"
-      [[ "$s" =~ ^hand-([a-z0-9]+)-(.+)$ || "$s" =~ ^([a-z0-9]+)hand-(.+)$ ]] && c="${BASH_REMATCH[2]}"
-      for f in "$d/$s.md" "$d/c001-$s.md" "$d/$c.md" "$d/c001-$c.md" ""; do [[ -z "$f" || -s "$f" ]] && break; done
-    fi
+    spl_spawn_share_slug_brief "$d" "$place"; f="$REPLY"
     [[ -n "$f" && -z "${seen[$f]:-}" ]] && { seen[$f]=1; briefs+=("$f"); }
     pairs+="$id"$'\t'"$f"$'\n'
   done < <(jq -r --arg go "$SPL_SPAWN_REVIEW_SEAT_GO" '.asks[]? | select(.state == "done" and (.flag // "") == "bypass"
@@ -256,6 +267,55 @@ spl_spawn_share_seats() {  # ASKS_FILE
         | from_entries) as $cls
       | [$p | split("\n")[] | select(length > 0) | split("\t")
          | {key: .[0], value: (if (.[1] // "") == "" then null else ($cls[.[1]] // null) end)}] | from_entries'
+}
+
+# REPLY = the queued brief a placement (<vendor>:<slug>) names in DIR, by
+# spl_spawn_place_brief's four paths, or "" when there is none or the slug
+# holds a / or .. (a slug is one file name in dispatch/briefs: one with a / or
+# .. would read outside it, R7 W1). Builtins only: it runs once per row.
+spl_spawn_share_slug_brief() {  # DIR PLACEMENT
+  local s="${2#*:}" c f
+  REPLY=""
+  [[ -n "$s" && "$s" != */* && "$s" != *..* ]] || return 0
+  c="$s"
+  [[ "$s" =~ ^hand-([a-z0-9]+)-(.+)$ || "$s" =~ ^([a-z0-9]+)hand-(.+)$ ]] && c="${BASH_REMATCH[2]}"
+  for f in "$1/$s.md" "$1/c001-$s.md" "$1/$c.md" "$1/c001-$c.md"; do
+    [[ -s "$f" ]] && { REPLY="$f"; return 0; }
+  done
+}
+
+# {"<ask id>": "<title>"} for the newest "placed: <ID>@<box>" row of each
+# lane in LANES_FILE (spl_spawn_share_lanes): the first `# ` heading of the
+# queued brief its placement names in this box's dispatch/briefs (the holder's
+# box, where every queued brief is written), cut as the spawn cuts the lane's
+# scope (spawn-core.inc.sh: no `#`s, no `Brief:`). An ask with no brief here,
+# or a brief with no heading, gives no key: its row then counts as before.
+# Why (SPL-6993, spec 166 row B9): agent ids are reused, and the hub keeps a
+# week of "placed:" rows; on 2026-12-01 c-234 on another box, a hand-placed feature seat,
+# read as the refactor row dfbc8309 that placed an earlier c-234 of that box on 11-28,
+# and the refactor workday hold paused it. The lane's own brief is on its own
+# box only; its hub scope (the title of the brief it was spawned with) is
+# read on every box. One jq, one grep, one jq; builtins per row.
+spl_spawn_share_titles() {  # ASKS_FILE LANES_FILE
+  local ask place f d="${SPAWN_PLACE_BRIEF_DIR:-$SPOOL_ROOT/dispatch/briefs}" pairs=''
+  local -a briefs=()
+  local -A seen=()
+  while IFS=$'\t' read -r ask place; do
+    spl_spawn_share_slug_brief "$d" "$place"; f="$REPLY"
+    [[ -n "$f" ]] || continue
+    [[ -n "${seen[$f]:-}" ]] || { seen[$f]=1; briefs+=("$f"); }
+    pairs+="$ask"$'\t'"$f"$'\n'
+  done < <(jq -r --slurpfile l "$2" '($l[0] | map(.agent_id + "@" + .agent_box) | map({(.): 1}) | add // {}) as $live
+    | [.asks[]? | select(.state == "done" and ((.reason // "") | test("^placed: ")) and (.class // "") != "")
+       | . + {lane: (.reason | sub("^placed: "; "") | split(" ")[0])} | select($live[.lane])]
+    | sort_by(.updated_at // "") | group_by(.lane)[] | last
+    | select((.ask_id // "") != "") | [.ask_id, (.placement // "")] | @tsv' "$1" 2>/dev/null)
+  [[ -n "$pairs" ]] || { printf '{}'; return 0; }
+  { grep -m1 -HE '^#+ ' "${briefs[@]}" 2>/dev/null || :; } |
+    jq -R -s -c -j --rawfile p <(printf '%s' "$pairs") '
+      ([split("\n")[] | capture("^(?<f>[^:]+):#+ +(?<t>.*)$") | {key: .f, value: (.t | sub("^Brief: *"; "") | gsub("[\t\r]"; " "))}]
+        | from_entries) as $t
+      | [$p | split("\n")[] | select(length > 0) | split("\t") | select($t[.[1]]) | {key: .[0], value: $t[.[1]]}] | from_entries'
 }
 
 # The local bypass log (it outlives the hub's week of closed rows) as JSON.

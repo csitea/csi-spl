@@ -2751,6 +2751,7 @@
     "net_ips": "Direcciones IP",
     "net_gateway": "Puerta de enlace",
     "net_dns": "Servidores DNS",
+    "net_redacted": "Los detalles de la red se muestran al operador de la máquina o al administrador propietario.",
     "os_release": "Versión",
     "now_title": "Ahora",
     "now_none": "Aún no hay una muestra actual.",

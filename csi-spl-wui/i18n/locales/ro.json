@@ -2751,6 +2751,7 @@
     "net_ips": "Adrese IP",
     "net_gateway": "Poartă de acces",
     "net_dns": "Servere DNS",
+    "net_redacted": "Detaliile rețelei sunt afișate operatorului mașinii sau administratorului proprietar.",
     "os_release": "Versiune",
     "now_title": "Acum",
     "now_none": "Încă nu există o mostră curentă.",

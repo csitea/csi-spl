@@ -109,6 +109,7 @@ function boxDetails(list: Array<BoxDetail & { box_id?: string }>): Record<string
       if (v && typeof v === 'object') (byBox[id] as unknown as Record<string, unknown>)[k] = Array.isArray(v) ? [...v] : { ...v }
     }
     if (b.facts_reported_at) byBox[id].facts_reported_at = String(b.facts_reported_at)
+    if (b.network_redacted === true) byBox[id].network_redacted = true
   }
   return byBox
 }
@@ -159,6 +160,8 @@ export interface BoxDetail {
     mem_total_mb?: number, mem_avail_mb?: number, swap_total_mb?: number, swap_free_mb?: number, state?: string
   }
   network?: { ips?: string[], gateway?: string, dns?: string[] }
+  /** Spec 071 T13b: the hub withheld network from this reader (shared box) */
+  network_redacted?: boolean
   facts_reported_at?: string
   /** live, per agent id: online / offline and when last seen */
   agent_presence?: Record<string, { state?: string, last_seen?: string | null }>

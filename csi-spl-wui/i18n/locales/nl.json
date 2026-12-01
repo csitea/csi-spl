@@ -2751,6 +2751,7 @@
     "net_ips": "IP-adressen",
     "net_gateway": "Netwerkgateway",
     "net_dns": "DNS-servers",
+    "net_redacted": "Netwerkdetails worden getoond aan de operator van de machine of de eigenaar-beheerder.",
     "os_release": "Versie-uitgave",
     "now_title": "Nu",
     "now_none": "Nog geen actuele meting.",

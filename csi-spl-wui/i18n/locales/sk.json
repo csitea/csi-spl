@@ -2751,6 +2751,7 @@
     "net_ips": "IP adresy",
     "net_gateway": "Brána",
     "net_dns": "DNS servery",
+    "net_redacted": "Podrobnosti o sieti sa zobrazujú operátorovi stroja alebo správcovi vlastníkovi.",
     "os_release": "Vydanie",
     "now_title": "Teraz",
     "now_none": "Zatiaľ žiadna aktuálna vzorka.",

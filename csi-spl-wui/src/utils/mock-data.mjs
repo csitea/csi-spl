@@ -282,6 +282,18 @@ export const MOCK_MESSAGES = [
   }),
 ]
 
+/* Spec 071 T13b (SPL-6990): spool.mock.box-snapshot {redacted: true} plays a
+   reader the hub withholds a shared box's details from - its paths
+   (mockBoxSnapshots) and its network facts: roster boxes[] then carry
+   network_redacted in place of network. */
+function mockBoxNetwork(b) {
+  let knob = null
+  try { knob = JSON.parse(globalThis.localStorage?.getItem(MOCK_BOX_SNAPSHOT_KEY) || 'null') } catch { /* no storage */ }
+  if (!b.network || !knob || knob.redacted !== true) return b
+  const { network: _n, ...rest } = b
+  return { ...rest, network_redacted: true }
+}
+
 export function cloneMock() {
   return {
     me: { ...MOCK_ME },
@@ -289,7 +301,7 @@ export function cloneMock() {
     roster: JSON.parse(JSON.stringify(MOCK_ROSTER)),
     online: MOCK_ONLINE.slice(),
     humans: MOCK_HUMANS.map((h) => ({ ...h })),
-    boxes: MOCK_BOXES.map((b) => ({ ...b, agents: b.agents.slice() })),
+    boxes: MOCK_BOXES.map((b) => mockBoxNetwork({ ...b, agents: b.agents.slice() })),
     messages: MOCK_MESSAGES.map((m) => ({ ...m, files: (m.files || []).map((f) => ({ ...f })) })),
   }
 }

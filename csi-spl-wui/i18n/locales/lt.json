@@ -2751,6 +2751,7 @@
     "net_ips": "IP adresai",
     "net_gateway": "Šliuzas",
     "net_dns": "DNS serveriai",
+    "net_redacted": "Tinklo išsami informacija rodoma mašinos operatoriui arba savininkui administratoriui.",
     "os_release": "Leidimas",
     "now_title": "Dabar",
     "now_none": "Dabartinio matavimo dar nėra.",

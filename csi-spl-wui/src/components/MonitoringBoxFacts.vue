@@ -66,6 +66,7 @@
           <dt>{{ t('boxes.net_gateway') }}</dt><dd><code>{{ net.gateway || '—' }}</code></dd>
           <dt>{{ t('boxes.net_dns') }}</dt><dd>{{ net.dns.join(', ') || '—' }}</dd>
         </dl>
+        <p v-else-if="netRedacted" class="muted" data-test="mbf-network-redacted">{{ t('boxes.net_redacted') }}</p>
         <p v-else class="muted">{{ t('boxes.not_reported') }}</p>
       </section>
 
@@ -81,7 +82,7 @@
 import MonitoringAllocRows from '~/components/MonitoringAllocRows.vue'
 import { isoDateTime } from '~/utils/date-iso.mjs'
 import {
-  ageOf, boxDisksOf, boxNetworkOf, boxOsOf, boxRuntimesOf, boxSystemOf, diskLine, diskTitle, factsReportedAt, formatMB, lowestDisk,
+  ageOf, boxDisksOf, boxNetworkOf, boxNetworkRedacted, boxOsOf, boxRuntimesOf, boxSystemOf, diskLine, diskTitle, factsReportedAt, formatMB, lowestDisk,
 } from '~/utils/box-resources.mjs'
 import type { BoxStat } from '~/utils/box-resources.mjs'
 import { boxAllocationRows } from '~/utils/monitoring-allocation.mjs'
@@ -95,6 +96,8 @@ const { t } = useI18n({ useScope: 'global' })
 const os = computed(() => boxOsOf(props.detail))
 const sys = computed(() => boxSystemOf(props.detail))
 const net = computed(() => boxNetworkOf(props.detail))
+/* spec 071 T13b: a shared box's network reaches only its operator or owner admin */
+const netRedacted = computed(() => boxNetworkRedacted(props.detail))
 const runtimes = computed(() => boxRuntimesOf(props.detail))
 const factsAt = computed(() => factsReportedAt(props.detail))
 const disks = computed(() => boxDisksOf(props.stat))

@@ -2751,6 +2751,7 @@
     "net_ips": "IP adreses",
     "net_gateway": "Vārteja",
     "net_dns": "DNS serveri",
+    "net_redacted": "Tīkla informācija tiek rādīta mašīnas operatoram vai īpašniekam administratoram.",
     "os_release": "Laidiens",
     "now_title": "Tagad",
     "now_none": "Pašreizējā parauga vēl nav.",

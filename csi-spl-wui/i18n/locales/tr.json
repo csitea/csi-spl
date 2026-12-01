@@ -2751,6 +2751,7 @@
     "net_ips": "IP adresleri",
     "net_gateway": "Ağ geçidi",
     "net_dns": "DNS sunucuları",
+    "net_redacted": "Ağ ayrıntıları makinenin operatörüne veya sahip yöneticiye gösterilir.",
     "os_release": "Sürüm",
     "now_title": "Şimdi",
     "now_none": "Henüz güncel örnek yok.",

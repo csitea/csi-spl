@@ -7,7 +7,8 @@
      full that hour, every mount on hover; an hour from before rdb 0121 has
      none and shows "—". GCP VM metrics come later: one named slot, no data.
      System, OS, run-times, network and the hardware snapshot: the box's daily
-     facts (c-220; owner d1d9bcd3), with their age, else "not reported yet".
+     facts (c-220; owner d1d9bcd3), with their age, else "not reported yet";
+     network says who may see it when the hub withheld it (spec 071 T13b).
      Spec 071 8.5 item 3 (SPL-6318 row T16b): the daily hello's free memory,
      swap and load (up to 24 hours old) are no longer drawn: the card's live
      snapshot reads them as htop does; the age line names static daily facts.
@@ -134,6 +135,7 @@
         <dt>{{ t('boxes.net_gateway') }}</dt><dd><code>{{ net.gateway || '—' }}</code></dd>
         <dt>{{ t('boxes.net_dns') }}</dt><dd><code v-for="d in net.dns" :key="d" class="bstat__chip">{{ d }}</code><span v-if="!net.dns.length">—</span></dd>
       </dl>
+      <p v-else-if="netRedacted" class="muted" data-test="box-stats-network-redacted">{{ t('boxes.net_redacted') }}</p>
       <p v-else class="muted" data-test="box-stats-not-reported">{{ t('boxes.not_reported') }}</p>
     </template>
 
@@ -168,7 +170,7 @@
 import { agentKindLabelKey } from '~/utils/agent-kind.mjs'
 import { isoDateTime } from '~/utils/date-iso.mjs'
 import {
-  ageOf, agentCounts, agentStatRows, boxDisksOf, boxNetworkOf, boxOsOf, boxRuntimesOf, boxSystemOf, diskLine, diskTitle, diskUsedPct,
+  ageOf, agentCounts, agentStatRows, boxDisksOf, boxNetworkOf, boxNetworkRedacted, boxOsOf, boxRuntimesOf, boxSystemOf, diskLine, diskTitle, diskUsedPct,
   factsReportedAt, formatKB, formatLoad, formatMB, hardwareSummary, hourDisksOf, latestBoxStat, lowestDisk,
 } from '~/utils/box-resources.mjs'
 import type { BoxStat, BoxStatHour } from '~/utils/box-resources.mjs'
@@ -200,6 +202,7 @@ const os = computed(() => boxOsOf(props.detail))
 const runtimes = computed(() => boxRuntimesOf(props.detail))
 const sys = computed(() => boxSystemOf(props.detail))
 const net = computed(() => boxNetworkOf(props.detail))
+const netRedacted = computed(() => boxNetworkRedacted(props.detail))
 const factsAt = computed(() => factsReportedAt(props.detail))
 </script>
 

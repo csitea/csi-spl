@@ -2751,6 +2751,7 @@
     "net_ips": "IP-aadressid",
     "net_gateway": "Lüüs",
     "net_dns": "DNS-serverid",
+    "net_redacted": "Võrgu üksikasju näidatakse masina operaatorile või omanikust administraatorile.",
     "os_release": "Väljalase",
     "now_title": "Praegu",
     "now_none": "Praegust näidist veel pole.",

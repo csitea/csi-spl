@@ -2751,6 +2751,7 @@
     "net_ips": "IP-adresser",
     "net_gateway": "Nätverksgateway",
     "net_dns": "DNS-servrar",
+    "net_redacted": "Nätverksdetaljer visas för maskinens operatör eller ägaradministratören.",
     "os_release": "Utgåva",
     "now_title": "Nu",
     "now_none": "Inget aktuellt prov än.",

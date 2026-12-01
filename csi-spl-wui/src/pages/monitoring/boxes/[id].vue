@@ -192,7 +192,7 @@ import { agentKindLabelKey } from '~/utils/agent-kind.mjs'
 import { boxByID, boxRows, isBrowserBox } from '~/utils/box-rows.mjs'
 import { SEATS_AGENTS, SEATS_PEOPLE, seatsAnchorOf } from '~/utils/box-seats.mjs'
 import {
-  ageOf, agentCounts, agentStatRows, boxNetworkOf, boxOsOf, boxResourceOf, boxRuntimesOf, boxSnapshotsOf, boxStatsOf, boxSystemOf,
+  ageOf, agentCounts, agentStatRows, boxNetworkOf, boxNetworkRedacted, boxOsOf, boxResourceOf, boxRuntimesOf, boxSnapshotsOf, boxStatsOf, boxSystemOf,
   currentOf, factsReportedAt, formatKB, formatMB, isBoxStatsForbidden, isNoBoxStats,
   latestBoxStat, mergeBoxRefresh, osLine,
 } from '~/utils/box-resources.mjs'
@@ -290,7 +290,7 @@ const rows = computed(() => [
   { id: 'system', icon: 'history' as UiIconName, label: 'boxes.res_system', summary: systemLine() || notReported.value },
   { id: 'os', icon: 'settings' as UiIconName, label: 'boxes.res_os', summary: osLine(boxOsOf(detail.value)) || notReported.value },
   { id: 'runtimes', icon: 'list' as UiIconName, label: 'boxes.res_runtimes', summary: boxRuntimesOf(detail.value).map((r) => r.name).join(', ') || notReported.value },
-  { id: 'network', icon: 'waves' as UiIconName, label: 'boxes.res_network', summary: (boxNetworkOf(detail.value)?.ips || []).join(', ') || notReported.value },
+  { id: 'network', icon: 'waves' as UiIconName, label: 'boxes.res_network', summary: (boxNetworkOf(detail.value)?.ips || []).join(', ') || (boxNetworkRedacted(detail.value) ? t('boxes.net_redacted') : notReported.value) },
 ])
 function agentsSummary() {
   const c = agentCounts(agentStatRows(box.value.agents, detail.value))

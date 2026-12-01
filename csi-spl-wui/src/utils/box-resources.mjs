@@ -328,6 +328,16 @@ export function boxNetworkOf(detail) {
 }
 
 /**
+ * Spec 071 row T13b (SPL-6990): true when the hub withheld the box's network
+ * facts from this reader (`boxes[].network_redacted`, the T13 directory
+ * gate: a shared box's addresses reach only its operator or owner admin).
+ * @param {{ network_redacted?: unknown } | null | undefined} detail roster.boxes[box]
+ */
+export function boxNetworkRedacted(detail) {
+  return Boolean(detail && detail.network_redacted === true)
+}
+
+/**
  * When the box last collected its facts (`facts_reported_at`), '' when never.
  * @param {{ facts_reported_at?: unknown } | null | undefined} detail
  */

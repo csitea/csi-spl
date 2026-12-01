@@ -2751,6 +2751,7 @@
     "net_ips": "IP addresses",
     "net_gateway": "Gateway",
     "net_dns": "DNS servers",
+    "net_redacted": "Network details are shown to the box's operator or owner admin.",
     "os_release": "Release",
     "now_title": "Now",
     "now_none": "No current sample yet.",

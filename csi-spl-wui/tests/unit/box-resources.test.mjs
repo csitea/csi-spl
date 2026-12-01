@@ -8,7 +8,7 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  BOX_RESOURCES, ageOf, agentCounts, agentStatRows, boxDisksOf, boxNetworkOf, boxOsOf, boxResourceOf, boxRuntimesOf,
+  BOX_RESOURCES, ageOf, agentCounts, agentStatRows, boxDisksOf, boxNetworkOf, boxNetworkRedacted, boxOsOf, boxResourceOf, boxRuntimesOf,
   boxStatsOf, boxSystemOf, currentOf, diskLine, diskTitle, diskUsedPct, factsReportedAt, formatKB, formatLoad, formatMB, hardwareSummary,
   hourDisksOf, isBoxStatsForbidden, isNoBoxStats, latestBoxStat, lowestDisk, osLine,
   LIVE_CORES_INLINE_MAX, liveCoresOf, liveMountsOf, liveSnapshotOf, liveTopDirsOf, uptimeOf,
@@ -146,6 +146,14 @@ describe('system and network snapshot (c-220 field names)', () => {
     assert.equal(s.state, 'degraded')
     assert.deepEqual(boxNetworkOf({ network: { ips: ['192.0.2.1', ''], dns: ['192.0.2.53'] } }), { ips: ['192.0.2.1'], gateway: '', dns: ['192.0.2.53'] })
     assert.equal(factsReportedAt({ facts_reported_at: '2026-10-04T00:00:00Z' }), '2026-10-04T00:00:00Z')
+  })
+  /* spec 071 T13b (SPL-6990): the hub withheld a shared box's network */
+  it('network_redacted: only a literal true says withheld', () => {
+    assert.equal(boxNetworkRedacted({ network_redacted: true }), true)
+    assert.equal(boxNetworkRedacted({ network_redacted: 'true' }), false)
+    assert.equal(boxNetworkRedacted({ network: { ips: ['192.0.2.1'] } }), false)
+    assert.equal(boxNetworkRedacted(null), false)
+    assert.equal(boxNetworkOf({ network_redacted: true }), null)
   })
 })
 

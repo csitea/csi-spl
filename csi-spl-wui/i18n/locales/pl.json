@@ -2751,6 +2751,7 @@
     "net_ips": "Adresy IP",
     "net_gateway": "Brama",
     "net_dns": "Serwery DNS",
+    "net_redacted": "Szczegóły sieci widzi operator maszyny lub administrator właściciel.",
     "os_release": "Wydanie",
     "now_title": "Teraz",
     "now_none": "Brak jeszcze bieżącej próbki.",

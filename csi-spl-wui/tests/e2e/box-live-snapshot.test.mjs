@@ -192,6 +192,35 @@ async function redacted() {
   await p.close()
 }
 
+/* Spec 071 T13b (SPL-6990, owner t1 78f0138c "hide them like the directory
+   paths"): the same reader gets no network facts on the roster
+   (network_redacted): the Static host facts card and the box page's Network
+   row and pane say who may see them, and no address is drawn. */
+const NET_NOTE = 'Network details are shown to the box\'s operator or owner admin.'
+const NET_IPS = /192\.0\.2\.10|198\.51\.100\.7|192\.0\.2\.53/
+async function networkRedacted() {
+  console.log('-- 1440x900: the hub withholds the network facts (network_redacted)')
+  const lst = await open({ width: 1440, height: 900 }, '/monitoring/boxes', { snapKnob: { redacted: true } })
+  const card = '[data-test=monitoring-box-facts][data-box=box-desk]'
+  await lst.p.waitForSelector(`${card} [data-test=mbf-network-redacted]`, { timeout: NAV_TIMEOUT }).catch(() => null)
+  const cardNet = await lst.p.$eval(`${card} [data-test=mbf-network]`, (e) => (e.textContent || '').replace(/\s+/g, ' ').trim()).catch(() => '')
+  ok('L4b the card\'s Network: the note, no address', cardNet.includes(NET_NOTE) && !NET_IPS.test(cardNet), cardNet)
+  ok('L4b the card\'s OS stays', /trixie/.test(await lst.p.$eval(`${card} [data-test=mbf-os]`, (e) => e.textContent || '').catch(() => '')))
+  ok('L4b list: no page errors', lst.errors.length === 0, lst.errors)
+  await lst.p.close()
+
+  const { p, errors } = await open({ width: 1440, height: 900 }, '/monitoring/boxes/box-desk', { snapKnob: { redacted: true } })
+  await p.waitForSelector('[data-test=box-resource-network]', { timeout: NAV_TIMEOUT })
+  const sum = await p.$eval('[data-test=box-resource-sum-network]', (e) => (e.textContent || '').trim()).catch(() => '')
+  ok('L4b the Network row sums it as the note', sum === NET_NOTE, sum)
+  await p.click('[data-test=box-resource-network]')
+  await p.waitForSelector('[data-test=box-stats-network-redacted]', { visible: true, timeout: NAV_TIMEOUT }).catch(() => null)
+  const pane = await p.$eval('[data-test=box-stats-pane]', (e) => (e.textContent || '').replace(/\s+/g, ' ').trim()).catch(() => '')
+  ok('L4b the Network pane: the note, no address', pane.includes(NET_NOTE) && !NET_IPS.test(pane) && !(await p.$('[data-test=box-stats-network]')), pane)
+  ok('L4b box page: no page errors', errors.length === 0, errors)
+  await p.close()
+}
+
 async function noDirs() {
   console.log('-- 1440x900: the scan could read no directory')
   const { p, errors } = await open({ width: 1440, height: 900 }, '/monitoring/boxes/box-desk', { snapKnob: { no_dirs: true } })
@@ -315,6 +344,7 @@ const browser = await launch()
 try {
   await card()
   await redacted()
+  await networkRedacted()
   await noDirs()
   await list()
   await phone()

@@ -176,14 +176,21 @@ take $((now - 400)) "$G" "$ID@$BOX" "I close the issue"
 take $((now - 300)) "$H" "$ID@$BOX" "I raise the cutoff"
 take $((now - 200)) "$K" "$ID@$BOX" "I queue the lanes"
 take $((now - 100)) "$L" "$ID@$BOX" "I check the relay"
+# spec 179 row B5: a paused topic (column 10 `paused`, the sweep's since B3)
+# is answered like an archived one: a rotated dispatcher never answers it.
+# RED CONTROL: with only f[9] == "archived" in the loader, $PZ is listed.
+PZ=11111111-0000-4000-8000-00000000000f
+take $((now - 350)) "$PZ" "$ID@$BOX" "I answer after the build"
 row() { printf 't1\tspool-hub\tops\t%s\tm-%s\t%s\t%s\t%s\t%s\t%s\tlive\t-\t\t\t\n' "$1" "$2" "$2" "$3" "$4" "$5" "$6"; }
 { row "${G^^}" $((now - 410)) "$ID" HUM-10 agent archived
   row "$H" $((now - 250)) c-903 HUM-10 agent open
   row "$K" $((now - 200)) "$ID" HUM-10 take open
-  row "$L" $((now - 50)) "$ID" c-001 agent open; } > "$LEASE_DIR/unanswered.rows"
+  row "$L" $((now - 50)) "$ID" c-001 agent open
+  row "$PZ" $((now - 360)) "$ID" HUM-10 agent paused; } > "$LEASE_DIR/unanswered.rows"
 spl_rotate_handoff master "$ID" rid-5 "$T/handoff5.md" >/dev/null 2>&1 || true
 sec="$(sed -n '/^## 10\. Open takes/,$p' "$T/handoff5.md" 2>/dev/null)"
 ! grep -q "$G" <<<"$sec" && pass "(h) an archived topic is not listed" || fail "(h) archived $G listed: $sec"
+! grep -q "$PZ" <<<"$sec" && pass "(h) a paused topic is not listed (spec 179 B5)" || fail "(h) paused $PZ listed: $sec"
 ! grep -q "$H" <<<"$sec" && pass "(h) another agent's later post to a person answers the take" || fail "(h) answered $H listed: $sec"
 grep -q "^- topic $K, workspace ?, ?, " <<<"$sec" && grep -q "^- topic $L, workspace ?, ?, " <<<"$sec" &&
   pass "(h) a topic whose last line is the take, or an agent relay, stays listed" || fail "(h) want $K and $L: $sec"

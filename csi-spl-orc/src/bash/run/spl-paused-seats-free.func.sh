@@ -1,0 +1,371 @@
+#!/bin/bash
+#------------------------------------------------------------------------------
+# @description A paused discussion frees its lanes at a safe point, and its
+# @description Resume restarts the interrupted work as fresh lanes (spec 179
+# @description 3.3.2 and 4.2 step 3, row B5; owner HUM-10: "Pause all agents
+# @description on this discussion. No need to stand by", "once a lane is paused
+# @description - all of the resources it was reserviing must be released , but
+# @description once requested it should be possible to be restartd albeit in
+# @description slower fassion"). It asks the hub for the live lanes of THIS box
+# @description whose topic is paused (`spool lane --paused --box <box>`,
+# @description lane_op paused) and judges each one by its own brief, as the
+# @description archive does (spl_archived_seat_binding: the `Ask-Topic:` line,
+# @description else the first `Task:`, `Topic:` or `Discussion:` line; a
+# @description standing seat's heading when it has none). Skipped, a line of
+# @description the output only: a role seat (001-003), a seat on the desks of a
+# @description whole workspace, a multi-topic standing seat (it binds to no one
+# @description topic), a lane bound to another topic or none, one whose brief
+# @description was written after the pause, one not running here.
+# @description A lane at a safe point (worktree clean, nothing unpushed, no
+# @description push RUNNING, no busy child such as a pre-push or a test run)
+# @description ends: its issue goes onhold (an issue the pause already holds,
+# @description issue_held, is not written: only lifetime/issue-end, the hub owns
+# @description its status until Resume), one row in
+# @description <spool root>/dispatch/paused-lanes.tsv with a copy of its brief,
+# @description then tmux-close-window.sh --agent <id> --retire (window closed,
+# @description id retired, desk seat dropped, lane row done, worktree listed for
+# @description the disk sweep, never removed). A dirty or busy lane gets its
+# @description work snapshotted to refs/heads/wip/<branch> (do_spl_lane_wip_push)
+# @description and ONE `PAUSED` note from the orch role seat, which lets its
+# @description /exit-clean pass once it ended its issue onhold. One still
+# @description running PAUSED_DRAIN_MAX_MIN after the pause, with no push
+# @description RUNNING, is snapshotted again and closed the same way; a failed
+# @description snapshot keeps it and names it in one blocker to the orchestrator.
+# @description Resume: a row of paused-lanes.tsv whose topic the hub reads as
+# @description live again, and whose issue is still open, becomes a resume
+# @description brief <slug>-resume-<ts>.md in the briefs dir (the old brief,
+# @description its issue, its wip ref and the Restart card to read first), a
+# @description spawn ask (do_spl_ask_put) queued with
+# @description SPAWN_PLACE=<vendor>:<resume slug> (do_spl_spawn_enqueue), and a
+# @description note to the dispatch lease holder; then the row goes. A hub that
+# @description does not answer frees nothing and resumes nothing (spec 179 7.3).
+# @description Dry run unless DRY_RUN=0.
+# @param DRY_RUN (optional) - 1 (default) or 0
+# @param SPOOL_ROOT (optional) - default /var/spool-hub
+# @param LANE_FLEET / LANE_BOX / LANE_ENV / LANE_TENANT / LANE_DESK_BOX (optional) - as do_spl_lane_map
+# @param PAUSED_DRAIN_MAX_MIN (optional) - minutes after the pause a notified lane is closed anyway, default 15 (1..1440)
+# @param PAUSED_SEATS_FROM (optional) - the PAUSED note's, the ask's and the blocker's sender, default the orch role seat
+# @param PAUSED_SEATS_STATE_DIR (optional) - the dedup keys, default $XDG_STATE_HOME/csi-spl/paused-seats-free
+# @param PAUSED_SEATS_RUN (optional, tests) - replaces ./run for do_spl_lane_issue, do_spl_lane_wip_push, do_spl_issue_status, do_spl_ask_put and do_spl_spawn_enqueue
+# @param PAUSED_SEATS_CLOSE_CMD (optional, tests) - replaces tmux-close-window.sh: gets `--agent <id> --retire`
+# @param PAUSED_SEATS_SEND (optional, tests) - the sender script, default spool-send.sh
+# @param PAUSED_SEATS_BUSY_CMD (optional, tests) - gets `<id> <worktree>`, prints why the lane is busy, nothing when idle
+# @param PAUSED_SEATS_HOLDER (optional) - the dispatch lease holder <id>@<box>; default LEASE_CMD=show do_spl_dispatch_lease
+# @param SPAWN_PLACE_BRIEF_DIR (optional) - where the resume brief goes, default <spool root>/dispatch/briefs
+# @param LANE_HUB_CMD / LANE_PANES_CMD / ARCHIVED_SEATS_DESKS_CMD (optional, tests) - as do_spl_archived_seats_free
+# @example ./run -a do_spl_paused_seats_free
+# @example DRY_RUN=0 ./run -a do_spl_paused_seats_free
+#------------------------------------------------------------------------------
+do_spl_paused_seats_free() {
+  local root="${SPOOL_ROOT:-/var/spool-hub}" dry=1 json live row v n_free=0 n_drain=0
+  if spl_dry_run; then :; else local drc=$?; [[ $drc -eq 1 ]] || return 1; dry=0; fi
+  if [[ ! "${PAUSED_DRAIN_MAX_MIN:-15}" =~ ^[1-9][0-9]{0,3}$ ]] || (( ${PAUSED_DRAIN_MAX_MIN:-15} > 1440 )); then
+    do_log "FATAL PAUSED_DRAIN_MAX_MIN must be 1..1440 minutes, got ${PAUSED_DRAIN_MAX_MIN:-}"; return 1
+  fi
+  spl_lane_init || return 1
+  [[ "$LANE_MODE" == hub ]] || { do_log "INFO no fleet (LEASE_FLEET unset): no lane map, nothing to free"; return 0; }
+  json="$(spl_lane_hub --fleet "$LANE_FLEET" --paused --box "$LANE_BOX" 2>&1)"
+  if ! jq -e '.lanes | type == "array"' >/dev/null 2>&1 <<<"$json"; then
+    do_log "FATAL the hub did not answer the paused-lanes read of $LANE_BOX (a spool binary older than spec 179 B2 has no --paused): nothing freed, nothing resumed. $(head -c 300 <<<"$json")"
+    return 1
+  fi
+  live="$(spl_lane_live_here)"
+  if [[ "$live" == null ]]; then
+    do_log "WARN no tmux server to read on $LANE_BOX: nothing freed"
+  else
+    while IFS= read -r row; do
+      [[ -n "$row" ]] || continue
+      v="$(spl_paused_seat_verdict "$root" "$row" "$live")"
+      case "$v" in
+        skip*) do_log "INFO $(jq -r .agent_id <<<"$row"): ${v#skip$'\t'}" ;;
+        free) n_free=$((n_free + 1)); spl_paused_seat_free "$root" "$row" "$dry" "" ;;
+        drain*) n_drain=$((n_drain + 1)); spl_paused_seat_drain "$root" "$row" "$dry" "${v#drain$'\t'}" ;;
+      esac
+    done < <(jq -c '.lanes[]' <<<"$json")
+  fi
+  spl_paused_seats_resume "$root" "$dry"
+  v="freed"; ((dry)) && v="to free (dry run)"
+  do_log "OK $LANE_BOX: $n_free lane(s) $v at a safe point, $n_drain busy or dirty (PAUSED)"
+}
+
+# spl_paused_lane_topic ROOT ID -> the one topic ID's brief binds it to (full
+# uuid or 8 hex), nothing for none. The archive's reading (Ask-Topic:, else
+# Task:/Topic:/Discussion:), plus a single-topic standing seat's heading.
+spl_paused_lane_topic() {
+  local brief="$1/$2/lifetime/brief.md" line
+  line="$(grep -m1 -E '^Ask-Topic:' "$brief" 2>/dev/null)"
+  [[ -n "$line" ]] || line="$(grep -m1 -E '^[*]*(Task|Topic|Discussion)[*]*:' "$brief" 2>/dev/null)"
+  [[ -n "$line" ]] || line="$(grep -m1 '^# ' "$brief" 2>/dev/null | grep -iE 'standing .*seat' | sed -E 's/^# [^:]*:/Topic:/')"
+  spl_archived_seat_binding "$line"
+}
+
+# spl_paused_lane_why ID [ROOT] -> "topic <t8> paused by <by> since <at>" when
+# ID is no role seat and its brief binds it to a paused topic; 1 otherwise,
+# also when the hub does not answer (the rotation then acts as before; the
+# hub's onSend still refuses a post into the topic). The one check of the
+# rotation, the restart and the watchdog takeover (spec 179 5.2 row 6).
+spl_paused_lane_why() {
+  local id="$1" root="${2:-${SPOOL_ROOT:-/var/spool-hub}}" t p
+  spl_is_role_seat "$id" 2>/dev/null && return 1
+  t="$(spl_paused_lane_topic "$root" "$id")"
+  [[ -n "$t" ]] || return 1
+  p="$(spl_topic_paused "$t")" || return 1
+  printf 'topic %s paused by %s since %s\n' "${t:0:8}" "${p%% *}" "${p#* }"
+}
+
+# spl_paused_seat_verdict ROOT ROW LIVE -> `free` (a safe point), `drain<TAB>why`
+# (busy or dirty) or `skip<TAB>why`. ROW is one lane_op paused row (JSON).
+spl_paused_seat_verdict() {
+  local root="$1" row="$2" live="$3" id topic at brief bound line wt
+  IFS=$'\t' read -r id topic at < <(jq -r '[.agent_id, .topic, (.topic_paused_at // "")] | @tsv' <<<"$row")
+  jq -e --arg a "$id" 'index($a) != null' >/dev/null 2>&1 <<<"$live" ||
+    { printf 'skip\tits lane row is live, but no window of it runs on this box\n'; return 0; }
+  if spl_is_role_seat "$id"; then printf 'skip\ta role seat (001-003) is never freed by a pause\n'; return 0; fi
+  line="$(spl_archived_seat_desks "$id")"
+  if spl_archived_seat_workspace_wide "$line"; then
+    printf 'skip\tit answers a whole workspace (%s): one paused topic never closes it\n' "$(tr '\n' ' ' <<<"$line" | sed 's/ *$//')"; return 0
+  fi
+  bound="$(spl_paused_lane_topic "$root" "$id")"
+  [[ -n "$bound" ]] || { printf 'skip\tits brief binds it to no one topic (a multi-topic seat, or the topic in prose only)\n'; return 0; }
+  [[ "${bound:0:8}" == "${topic:0:8}" ]] || { printf 'skip\tits brief binds it to %s, not to the paused topic\n' "$bound"; return 0; }
+  brief="$root/$id/lifetime/brief.md"
+  if [[ -n "$at" && -f "$brief" ]] && (( $(stat -c %Y "$brief") > $(date -d "$at" +%s 2>/dev/null || echo 0) )); then
+    printf 'skip\tits brief was written after the pause (%s): placed on the paused topic on purpose\n' "$at"; return 0
+  fi
+  wt="$(spl_archived_seat_worktree "$root" "$id")"
+  [[ -n "$wt" ]] || { echo free; return 0; }
+  line="$(spl_archived_seat_git_counts "$wt")"
+  [[ "$line" == "0 0" ]] || { printf 'drain\t%s changed, %s unpushed in %s\n' "${line% *}" "${line#* }" "$wt"; return 0; }
+  line="$(spl_paused_seat_busy "$root" "$id" "$wt")"
+  [[ -z "$line" ]] || { printf 'drain\tbusy: %s\n' "$line"; return 0; }
+  echo free
+}
+
+# spl_paused_seat_busy ROOT ID WT -> why the lane is not at a safe point: its
+# push RUNNING, or a child of its agent running a gate, a test or a push
+# (ROTATE_LANE_BUSY_RE); nothing when idle.
+spl_paused_seat_busy() {
+  local root="$1" id="$2" wt="$3" f gd pid c
+  if [[ -n "${PAUSED_SEATS_BUSY_CMD:-}" ]]; then $PAUSED_SEATS_BUSY_CMD "$id" "$wt" 2>/dev/null; return 0; fi
+  gd="$(git -c safe.directory='*' -C "$wt" rev-parse --absolute-git-dir 2>/dev/null)"
+  for f in "$root/$id/lifetime/push-master/status" ${gd:+"$gd/spl-push-master/status"}; do
+    [[ -r "$f" && "$(sed -n 1p "$f")" == RUNNING ]] && { echo "its push is RUNNING ($f)"; return 0; }
+  done
+  pid="$(spl_rotate_pids "$id" 2>/dev/null | sed -n 1p)"
+  [[ -n "$pid" ]] || return 0
+  : "${ROTATE_LANE_BUSY_RE:=git (push|rebase|commit|fetch|pull)|terraform|tf-(plan|apply)|do[_-]provision|do_check_pre_push|run-all-tests|\.tst\.sh|go test|playwright|pnpm|npm (run|test)|pytest|docker (build|compose)|gh run watch|do_ci_wait_sha|make do-}"
+  c="$(spl_lane_rotate_busy_child "$pid" 2>/dev/null)"
+  [[ -z "$c" ]] || echo "running '$c'"
+  return 0
+}
+
+# spl_paused_run VAR=VALUE... -- ACTION: one ./run action as this box's user,
+# output and rc returned (PAUSED_SEATS_RUN replaces ./run in tests).
+spl_paused_run() {
+  local -a vars=()
+  while [[ $# -gt 0 && "$1" != -- ]]; do vars+=("$1"); shift; done
+  shift
+  env "${vars[@]}" SPOOL_ROOT="${SPOOL_ROOT:-/var/spool-hub}" timeout 300 \
+    "${PAUSED_SEATS_RUN:-$PROJ_PATH/run}" -a "$1" </dev/null 2>&1 6>&- 7>&- 8>&- 9>&-
+}
+
+# spl_paused_seat_end ROOT ROW: the lane's open issue goes onhold. One the
+# pause holds (issue_held) is the hub's until Resume: only issue-end is
+# written; any other is ended through do_spl_lane_issue (spec 179 3.3.2).
+spl_paused_seat_end() {
+  local root="$1" row="$2" id held by at key life reason
+  IFS=$'\t' read -r id held by at < <(jq -r '[.agent_id, (.issue_held // false), (.topic_paused_by // "?"), (.topic_paused_at // "?")] | @tsv' <<<"$row")
+  life="$root/$id/lifetime"
+  [[ -s "$life/issue" && ! -e "$life/issue-end" ]] || return 0
+  key="$(head -1 "$life/issue")" reason="discussion paused by $by at $at"
+  if [[ "$held" == true ]]; then
+    printf 'onhold\t%s\t%s\n' "$reason" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$life/issue-end" &&
+      do_log "INFO $id: $key is held by the pause: issue-end written, nothing sent to the issue"
+    return 0
+  fi
+  spl_paused_run AGENT_ID="$id" LANE_ISSUE_OP=end LANE_ISSUE_STATUS=onhold LANE_ISSUE_REASON="$reason" DRY_RUN=0 -- do_spl_lane_issue >/dev/null ||
+    do_log "WARN $id: its issue $key was not put on hold (the close goes on)"
+}
+
+# spl_paused_seat_record ROOT ROW WIPREF: one paused-lanes.tsv row, the lane
+# Resume re-enqueues (spec 179 4.2 step 3): paused_at topic issue tenant id
+# vendor:slug class wip_ref brief_copy. Never twice for one (id, topic, at).
+spl_paused_seat_record() {
+  local root="$1" row="$2" wip="${3:--}" id topic at br key kind slug class copy f="$1/dispatch/paused-lanes.tsv"
+  IFS=$'\t' read -r id topic at br < <(jq -r '[.agent_id, .topic, (.topic_paused_at // "?"), (.branch // "")] | @tsv' <<<"$row")
+  awk -F'\t' -v a="$at" -v t="$topic" -v i="$id" '$1 == a && $2 == t && $5 == i { f = 1 } END { exit !f }' "$f" 2>/dev/null && return 0
+  key="$(head -1 "$root/$id/lifetime/issue" 2>/dev/null)"
+  kind="$(awk -F'\t' -v a="$id" '$1 == a { k = $2 } END { print k }' "$root/registry.tsv" 2>/dev/null)"
+  slug="${br#"$id"-}"; [[ -n "$slug" && "$slug" != "$br" ]] || slug="$id"
+  class="$(sed -nE 's/^[*]*Class[*]*:[*[:space:]]*([a-z]+).*/\1/p' "$root/$id/lifetime/brief.md" 2>/dev/null | sed -n 1p)"
+  copy="$root/dispatch/paused-briefs/$id-$(tr -d ':-' <<<"$at").md"
+  { mkdir -p "${copy%/*}" && cp "$root/$id/lifetime/brief.md" "$copy"; } 2>/dev/null || copy=-
+  mkdir -p "${f%/*}"
+  printf '%s\t%s\t%s\t%s\t%s\t%s:%s\t%s\t%s\t%s\n' "$at" "$topic" "${key:--}" "${LANE_TENANT:--}" "$id" \
+    "${kind:-claude}" "$slug" "${class:-feature}" "$wip" "$copy" >>"$f"
+}
+
+# spl_paused_seat_free ROOT ROW DRY WIPREF: a lane at its safe point (or a
+# drained one): issue onhold, the paused-lanes.tsv row, then the close+retire.
+spl_paused_seat_free() {
+  local root="$1" row="$2" dry="$3" wip="${4:-}" id topic at close=()
+  IFS=$'\t' read -r id topic at < <(jq -r '[.agent_id, .topic, (.topic_paused_at // "?")] | @tsv' <<<"$row")
+  if ((dry)); then do_log "WOULD free $id (topic $topic, paused $at): issue onhold, tmux-close-window.sh --agent $id --retire"; return 0; fi
+  spl_paused_seat_end "$root" "$row"
+  spl_paused_seat_record "$root" "$row" "$wip"
+  close=("${PROJ_PATH}/src/bash/features/spawn-agents/scripts/tmux-close-window.sh")
+  # shellcheck disable=SC2206 # a command line, split on purpose
+  [[ -z "${PAUSED_SEATS_CLOSE_CMD:-}" ]] || close=($PAUSED_SEATS_CLOSE_CMD)
+  if SPOOL_ROOT="$root" timeout 300 bash "${close[@]}" --agent "$id" --retire </dev/null; then
+    do_log "FREED $id (topic $topic, paused $at): issue onhold, window closed, id retired"
+  else
+    do_log "WARN $id: tmux-close-window.sh --agent $id --retire failed (rc $?)"
+  fi
+}
+
+# spl_paused_seat_wip ROOT ID -> the wip ref after a snapshot of ID's work
+# (do_spl_lane_wip_push), rc 1 when the snapshot failed.
+spl_paused_seat_wip() {
+  local wt br
+  spl_paused_run ID="$2" DRY_RUN=0 -- do_spl_lane_wip_push >/dev/null || return 1
+  wt="$(spl_archived_seat_worktree "$1" "$2")"
+  br="$(git -c safe.directory='*' -C "$wt" rev-parse --abbrev-ref HEAD 2>/dev/null)"
+  printf 'refs/heads/wip/%s' "${br:-$2}"
+}
+
+# spl_paused_seat_drain ROOT ROW DRY WHY: a busy or dirty lane. Once: the
+# snapshot and the PAUSED note. After PAUSED_DRAIN_MAX_MIN, no push running:
+# a last snapshot, then closed; a failed one is kept, in one blocker.
+spl_paused_seat_drain() {
+  local root="$1" row="$2" dry="$3" why="$4" id topic at by key wip age
+  IFS=$'\t' read -r id topic at by < <(jq -r '[.agent_id, .topic, (.topic_paused_at // "?"), (.topic_paused_by // "?")] | @tsv' <<<"$row")
+  key="$id"$'\t'"$topic"$'\t'"$at"
+  if ((dry)); then do_log "WOULD snapshot $id and send it PAUSED ($why)"; return 0; fi
+  if ! spl_paused_seen noted "$key"; then
+    spl_paused_seat_wip "$root" "$id" >/dev/null || do_log "WARN $id: the wip snapshot failed ($why)"
+    spl_paused_note "$id" "$topic" "$at" "$by" && spl_paused_seen noted "$key" add
+  fi
+  age=$(( $(date +%s) - $(date -d "$at" +%s 2>/dev/null || date +%s) ))
+  (( age >= ${PAUSED_DRAIN_MAX_MIN:-15} * 60 )) || { do_log "DRAIN $id (topic $topic, paused $at): $why; PAUSED sent, waits for its /exit-clean"; return 0; }
+  [[ "$why" != *'push is RUNNING'* ]] || { do_log "DRAIN $id: past ${PAUSED_DRAIN_MAX_MIN:-15} min, but its push is RUNNING: never cut"; return 0; }
+  if wip="$(spl_paused_seat_wip "$root" "$id")"; then
+    do_log "INFO $id: still running ${PAUSED_DRAIN_MAX_MIN:-15} min after the pause; its work is on $wip: closed"
+    spl_paused_seat_free "$root" "$row" 0 "$wip"
+  elif ! spl_paused_seen blocked "$key"; then
+    spl_paused_send blocker orchestrator paused-seats-free "**BLOCKER** paused discussion $topic: lane $id@$LANE_BOX still runs ${PAUSED_DRAIN_MAX_MIN:-15} min after the pause ($why) and its wip snapshot failed, so it is kept. Decide: close it (\`tmux-close-window.sh --agent $id --retire\` on $LANE_BOX) or leave it. Rule: spec 179 3.3.2 step 5." &&
+      spl_paused_seen blocked "$key" add
+  fi
+}
+
+# spl_paused_seen KIND KEY [add]: 0 when KEY is in the KIND dedup file; with
+# add, records it.
+spl_paused_seen() {
+  local d="${PAUSED_SEATS_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/csi-spl/paused-seats-free}"
+  local f="$d/$1.${LANE_BOX:-box}"
+  if [[ "${3:-}" == add ]]; then mkdir -p "$d" && printf '%s\n' "$2" >>"$f"; return; fi
+  grep -qxF -- "$2" "$f" 2>/dev/null
+}
+
+# spl_paused_send KIND TO TASK BODY: one spool message from the orch seat.
+spl_paused_send() {
+  local send="${PAUSED_SEATS_SEND:-$PROJ_PATH/src/bash/features/spawn-agents/scripts/spool-send.sh}"
+  SPOOL_ROOT="${SPOOL_ROOT:-/var/spool-hub}" bash "$send" --from "${PAUSED_SEATS_FROM:-$(spl_role_seat 1)}" --to "$2" \
+    --kind "$1" --task "$3" --body "$4" >/dev/null 2>&1 6>&- 7>&- 8>&- 9>&- ||
+    { do_log "WARN the $1 to $2 on $3 was not sent; the next run tries again"; return 1; }
+}
+
+# spl_paused_note ID TOPIC AT BY: the one PAUSED note (spec 179 3.3.2 step 3).
+spl_paused_note() {
+  local reason="discussion paused by $4 at $3"
+  spl_paused_send note "$1" "dispatch-${2:0:8}" "PAUSED: discussion $2 was paused by $4 at $3. Do not post in the topic. Finish your current command, commit/push green work (or leave refs/heads/wip/<branch>: do_spl_lane_wip_push ran), update your issue Restart card, run \`AGENT_ID=$1 LANE_ISSUE_OP=end LANE_ISSUE_STATUS=onhold LANE_ISSUE_REASON='$reason' DRY_RUN=0 ./run -a do_spl_lane_issue\`, and run /exit-clean (this PAUSED passes its gate). Resume re-enqueues your work as a fresh lane."
+}
+
+# spl_paused_seats_resume ROOT DRY: the paused-lanes.tsv rows whose topic the
+# hub reads as live again become fresh lanes (spec 179 4.2 step 3, Q3 A). A
+# topic still paused, or a read with no answer, keeps its rows.
+spl_paused_seats_resume() {
+  local root="$1" dry="$2" f="$1/dispatch/paused-lanes.tsv" t rc line
+  [[ -s "$f" ]] || return 0
+  while IFS= read -r t; do
+    [[ -n "$t" ]] || continue
+    rc=0; spl_topic_paused "$t" >/dev/null || rc=$?
+    case "$rc" in
+      0) do_log "INFO topic ${t:0:8} is still paused: its $(awk -F'\t' -v t="$t" '$2 == t' "$f" | grep -c .) closed lane(s) wait" ;;
+      2) do_log "WARN no pause answer for topic ${t:0:8}: its closed lanes wait for the next run" ;;
+      *) while IFS= read -r line; do spl_paused_lane_resume "$root" "$dry" "$line"; done < <(awk -F'\t' -v t="$t" '$2 == t' "$f") ;;
+    esac
+  done < <(cut -f2 "$f" | sort -u)
+}
+
+# spl_paused_issue_open KEY -> the issue's status when it is open (not done,
+# diss or qas), rc 1 when closed, rc 2 when the hub did not say.
+spl_paused_issue_open() {
+  local st
+  [[ "$1" != - ]] || { echo none; return 0; }
+  st="$(spl_paused_run ISSUE_REF="$1" -- do_spl_issue_status |
+    awk -F'\t' -v k="$1" '$1 == "issue-status" && $2 == k && $3 ~ /^[a-z_]+$/ { s = $3 } END { print s }')"
+  [[ -n "$st" ]] || return 2
+  echo "$st"
+  [[ ! "$st" =~ ^(done|diss|qas)$ ]]
+}
+
+# spl_paused_lane_resume ROOT DRY LINE: one closed lane re-enqueued: the
+# resume brief, the ask, the queue row, the holder's note; then its row goes.
+spl_paused_lane_resume() {
+  local root="$1" dry="$2" line="$3" at topic key id vs class wip copy st rc=0 ts rslug brief ask out from
+  IFS=$'\t' read -r at topic key _ id vs class wip copy <<<"$line"
+  st="$(spl_paused_issue_open "$key")" || rc=$?
+  if (( rc == 2 )); then do_log "WARN $id: no status for its issue $key: resumed by the next run"; return 0; fi
+  if (( rc == 1 )); then
+    do_log "INFO $id: its issue $key is $st: nothing to resume"; ((dry)) || spl_paused_row_drop "$root" "$line"; return 0
+  fi
+  ts="$(date -u -d "$at" +%Y%m%d%H%M 2>/dev/null || date -u +%Y%m%d%H%M)"
+  rslug="${vs#*:}" && rslug="${rslug:0:43}-resume-$ts"
+  if ((dry)); then do_log "WOULD resume $id (topic ${topic:0:8} live again, issue $key $st) as ${vs%%:*}:$rslug"; return 0; fi
+  brief="${SPAWN_PLACE_BRIEF_DIR:-$root/dispatch/briefs}/$rslug.md"
+  if ! { mkdir -p "${brief%/*}" && spl_paused_resume_brief "$line" "$rslug" >"$brief"; }; then
+    do_log "WARN $id: the resume brief $brief was not written: resumed by the next run"; return 0
+  fi
+  ask="$(python3 -c 'import sys, uuid; print(uuid.uuid5(uuid.NAMESPACE_URL, "spl-paused-resume:" + sys.argv[1]))' "$id/$topic/$at")"
+  from="${PAUSED_SEATS_FROM:-$(spl_role_seat 1)}"
+  out="$(spl_paused_run ASK_ID="$ask" ASK_KIND=task ASK_FROM="$from" ASK_TOPIC="$topic" ASK_DISCUSSION="$topic" \
+    ASK_SUMMARY="resume of $id ($key): discussion ${topic:0:8} resumed (spec 179 4.2)" -- do_spl_ask_put)" ||
+    { do_log "WARN $id: the resume ask was not recorded: $(tail -1 <<<"$out" | cut -c1-200)"; return 0; }
+  out="$(spl_paused_run ASK_ID="$ask" SPAWN_CLASS="$class" SPAWN_PLACE="${vs%%:*}:$rslug" ASK_BY="$from" ASK_DISCUSSION="$topic" \
+    -- do_spl_spawn_enqueue)" || { do_log "WARN $id: the resume lane was not enqueued: $(tail -1 <<<"$out" | cut -c1-200)"; return 0; }
+  spl_paused_send note "$(spl_paused_holder)" "dispatch-${topic:0:8}" \
+    "RESUMED: discussion $topic is live again; lane $id (closed by its pause at $at, issue $key) is re-enqueued as ${vs%%:*}:$rslug (ask ${ask:0:8}, class $class, wip ${wip:--}). Spec 179 4.2 step 3." || true
+  spl_paused_row_drop "$root" "$line"
+  do_log "RESUMED $id as ${vs%%:*}:$rslug (ask ${ask:0:8}, issue $key)"
+}
+
+# spl_paused_resume_brief LINE RSLUG: the fresh lane's brief: what it resumes,
+# then the old brief without its own Issue:/Ask-Topic: lines.
+spl_paused_resume_brief() {
+  local at topic key id vs class wip copy
+  IFS=$'\t' read -r at topic key _ id vs class wip copy <<<"$1"
+  printf '# Lane brief: resume %s (lane %s, closed when discussion %s was paused)\n\n' "$2" "$id" "${topic:0:8}"
+  [[ "$key" == - ]] || printf 'Issue: %s\n' "$key"
+  printf 'Ask-Topic: %s\nResumes: %s (closed at the pause of %s)\nWIP: %s\n\n' "$topic" "$id" "$at" "${wip:--}"
+  printf '## Resume first (spec 179 4.2 step 3)\n\n'
+  printf '1. Read the Restart card of %s: it says what was done, what was doing and what is next.\n' "$key"
+  # shellcheck disable=SC2016 # the backticks are markdown
+  [[ "${wip:--}" == - ]] || printf '2. Start from the snapshot of the closed lane: `git fetch origin %s` and take its work onto your branch.\n' "$wip"
+  printf '3. The closed lane'"'"'s brief follows; its scope is yours.\n\n---\n\n'
+  [[ -r "$copy" ]] && grep -vE '^[*]*(Issue|Ask-Topic)[*]*:' "$copy"
+  return 0
+}
+
+# spl_paused_row_drop ROOT LINE: LINE out of paused-lanes.tsv.
+spl_paused_row_drop() {
+  local f="$1/dispatch/paused-lanes.tsv"
+  awk -v l="$2" '$0 != l' "$f" >"$f.tmp" && mv "$f.tmp" "$f"
+}
+
+# spl_paused_holder -> the dispatch lease holder <id>@<box>, else orchestrator.
+spl_paused_holder() {
+  local h="${PAUSED_SEATS_HOLDER:-}"
+  [[ -n "$h" ]] || h="$(spl_paused_run LEASE_CMD=show RUN_STDOUT_IS_DATA=1 -- do_spl_dispatch_lease | awk 'NR == 1 { print $1 }')"
+  [[ "$h" =~ ^[a-z]-[0-9]{3}@[A-Za-z0-9._-]+$ ]] || h=orchestrator
+  printf '%s' "$h"
+}

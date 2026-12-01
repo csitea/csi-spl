@@ -1,0 +1,263 @@
+#!/usr/bin/env bash
+#------------------------------------------------------------------------------
+# Purpose: do_spl_paused_seats_free and the pause skips of spec 179 row B5
+# (owner HUM-10: "Pause all agents on this discussion. No need to stand by";
+# "once a lane is paused - all of the resources it was reserviing must be
+# released , but once requested it should be possible to be restartd").
+# Hermetic: the hub read (LANE_HUB_CMD: `--paused --box` rows and the
+# `--paused --topic` answer), the tmux read (LANE_PANES_CMD), the desks, the
+# close+retire, ./run (PAUSED_SEATS_RUN: lane issue, wip push, issue status,
+# ask put, enqueue, lease) and the sender are stubs that log; the registry
+# and the briefs live in a temp spool root; the worktrees are throwaway repos.
+# Topic P is paused 1 hour ago by HUM-10.
+#   c-801 lane, Ask-Topic: P, clean, issue not held  -> freed, issue end onhold
+#   c-802 single-topic standing seat, issue held     -> freed, issue-end only
+#   c-803 multi-topic standing seat (no topic)       -> skipped, untouched
+#   c-001 role seat                                  -> skipped
+#   c-804 bound, seated on 2 workspaces' desks       -> skipped
+#   c-807 bound to another topic                     -> skipped
+#   c-808 brief written after the pause              -> skipped
+#   c-805 bound, uncommitted file                    -> wip push + ONE PAUSED;
+#                                                       closed after the drain
+#   c-806 bound, clean, a pre-push running           -> same
+#   c-809 bound, its push RUNNING                    -> PAUSED, never cut
+#   c-810 bound, dirty, its wip push fails           -> kept, ONE blocker
+# Resume (topic live again): c-801 (todo) and c-805 (onhold) are re-enqueued
+# from paused-lanes.tsv (brief, ask, queue row, the holder's note), c-802
+# (done) is dropped. Then the rotation, the restart and the watchdog
+# takeover each skip a lane bound to the paused topic.
+# RED CONTROL (10b, 10e, 10h): with spl_lane_rotate_paused /
+# spl_paused_lane_why answering "not paused" the rotation starts a successor,
+# the restart gate and the takeover go on.
+#------------------------------------------------------------------------------
+set -uo pipefail
+TEST_DIR=$(cd "$(dirname "$0")" && pwd)
+source "$TEST_DIR/test-lib.inc.sh"
+fails=0
+
+SP="$T/spool"
+LOG="$T/calls.log"
+P="aaaaaaaa-0000-4000-8000-000000000001"
+AT="$(date -u -d '-1 hour' +%Y-%m-%dT%H:%M:%SZ)"
+mkdir -p "$SP" "$T/bin" "$T/status"
+: >"$LOG"
+echo "$P" >"$T/paused"
+
+brief() {  # ID TEXT: the lane's brief, written a day before the pause
+  mkdir -p "$SP/$1/lifetime"
+  printf '%s\n' "$2" >"$SP/$1/lifetime/brief.md"
+  touch -d '-1 day' "$SP/$1/lifetime/brief.md"
+}
+git init -q --bare -b master "$T/origin.git"
+git clone -q "$T/origin.git" "$T/repo" 2>/dev/null
+gr() { git -C "$1" -c user.name=t -c user.email=t@example.com "${@:2}"; }
+gr "$T/repo" commit -q --allow-empty -m base && gr "$T/repo" push -q origin HEAD:master
+wt() { gr "$T/repo" worktree add -q -b "$1-br" "$T/wt/$1" master && gr "$T/wt/$1" push -q origin "$1-br"; }
+
+brief c-801 $'# Lane brief: row a\n\nClass: bug\nEpic: SPL-2398\nSpec: csi-spl-doc/specs/179-pause-agents-of-a-discussion\nAsk-Topic: '"$P"$'\n\nDo row a.'
+wt c-801; echo SPL-9101 >"$SP/c-801/lifetime/issue"
+brief c-802 "# Seat brief: topic $P - answer it (standing seat, runs here)"
+echo SPL-9102 >"$SP/c-802/lifetime/issue"
+brief c-803 $'# Seat brief: channel #ops - every topic there (standing seat, runs here)\n\nAnswer the posts of the channel.'
+brief c-001 $'# Orchestrator\n\nAsk-Topic: '"$P"
+brief c-804 $'# Seat\n\nTask: dispatch-aaaaaaaa'
+brief c-807 $'# Lane\n\nTask: dispatch-cccccccc'
+brief c-808 $'# Lane\n\nAsk-Topic: '"$P"
+touch "$SP/c-808/lifetime/brief.md"
+brief c-805 $'# Lane brief: row b\n\nClass: feature\nAsk-Topic: '"$P"
+wt c-805 && echo wip >"$T/wt/c-805/wip.txt"; echo SPL-9105 >"$SP/c-805/lifetime/issue"
+for id in c-806 c-809; do brief "$id" $'# Lane\n\nAsk-Topic: '"$P"; wt "$id"; done
+brief c-810 $'# Lane\n\nAsk-Topic: '"$P"
+wt c-810 && echo wip >"$T/wt/c-810/wip.txt"
+{
+  for id in c-802 c-803 c-001 c-804 c-807 c-808; do printf '%s\tclaude\t%%1\t/opt\t20261130T000000Z\n' "$id"; done
+  for id in c-801 c-805 c-806 c-809 c-810; do printf '%s\tclaude\t%%1\t%s\t20261130T000000Z\n' "$id" "$T/wt/$id"; done
+} >"$SP/registry.tsv"
+# the hub's live lane rows of box-a: id, issue_held, branch
+printf '%s\n' "c-801 false c-801-c001-s179-row-a" "c-802 true -" c-803 c-001 c-804 c-807 c-808 \
+  "c-805 false c-805-c001-s179-row-b" c-806 c-809 c-810 >"$T/lanes"
+awk '{ print $1 }' "$T/lanes" >"$T/windows"
+
+cat >"$T/bin/hub" <<EOF_HUB
+#!/usr/bin/env bash
+echo "hub \$*" >>"$LOG"
+p="\$(cat "$T/paused")" t=""
+while [ \$# -gt 0 ]; do [ "\$1" = --topic ] && t="\$2"; shift; done
+if [ -n "\$t" ]; then
+  if [ -n "\$p" ] && [ "\${p:0:8}" = "\${t:0:8}" ]; then jq -nc --arg t "\$p" --arg at "$AT" '{fleet: "main", lanes: [], topic: \$t, topic_paused_at: \$at, topic_paused_by: "HUM-10"}'
+  else jq -nc --arg t "\$t" '{fleet: "main", lanes: [], topic: \$t}'; fi
+  exit 0
+fi
+[ -n "\$p" ] || { echo '{"fleet": "main", "lanes": []}'; exit 0; }
+awk '{ print \$1 "\t" (\$2 == "" ? "false" : \$2) "\t" (\$3 == "" || \$3 == "-" ? "" : \$3) }' "$T/lanes" |
+  jq -R -s -c --arg t "\$p" --arg at "$AT" '{fleet: "main", lanes: [split("\n")[] | select(length > 0) | split("\t")
+    | {agent_id: .[0], agent_box: "box-a", topic: \$t, state: "live", branch: .[2], issue_key: "", topic_paused_at: \$at,
+       topic_paused_by: "HUM-10", issue_held: (.[1] == "true")}]}'
+EOF_HUB
+cat >"$T/bin/panes" <<EOF_PANES
+#!/usr/bin/env bash
+sed 's/^/0 /' "$T/windows"
+EOF_PANES
+cat >"$T/bin/close" <<EOF_CLOSE
+#!/usr/bin/env bash
+echo "close \$*" >>"$LOG"
+grep -vx "\$2" "$T/windows" >"$T/w.tmp"; mv "$T/w.tmp" "$T/windows"
+awk -v i="\$2" '\$1 != i' "$T/lanes" >"$T/l.tmp"; mv "$T/l.tmp" "$T/lanes"
+EOF_CLOSE
+cat >"$T/bin/desks" <<EOF_DESKS
+#!/usr/bin/env bash
+case "\$1" in c-804) printf 't1/box-a\\nws2/box-a\\n' ;; c-801) echo t1/box-a ;; esac
+EOF_DESKS
+cat >"$T/bin/busy" <<EOF_BUSY
+#!/usr/bin/env bash
+case "\$1" in c-806) echo "running 'do_check_pre_push'" ;; c-809) echo "its push is RUNNING (x/status)" ;; esac
+EOF_BUSY
+# ./run: one log line per action, the answers the action reads
+cat >"$T/bin/run" <<EOF_RUN
+#!/usr/bin/env bash
+case "\$2" in
+  do_spl_lane_issue) echo "run lane_issue \$AGENT_ID \$LANE_ISSUE_OP \$LANE_ISSUE_STATUS \$LANE_ISSUE_REASON" >>"$LOG" ;;
+  do_spl_lane_wip_push) echo "run wip_push \$ID" >>"$LOG"; [ ! -e "$T/wipfail.\$ID" ] ;;
+  do_spl_issue_status) printf 'issue-status\t%s\t%s\n' "\$ISSUE_REF" "\$(cat "$T/status/\$ISSUE_REF" 2>/dev/null || echo todo)" ;;
+  do_spl_ask_put) echo "run ask_put \$ASK_ID \$ASK_KIND \$ASK_FROM \$ASK_TOPIC \$ASK_DISCUSSION" >>"$LOG" ;;
+  do_spl_spawn_enqueue) echo "run enqueue \$ASK_ID \$SPAWN_CLASS \$SPAWN_PLACE \$ASK_DISCUSSION" >>"$LOG" ;;
+  do_spl_dispatch_lease) echo "c-002@sat lease" ;;
+  *) echo "run ?? \$*" >>"$LOG"; exit 9 ;;
+esac
+EOF_RUN
+cat >"$T/bin/send" <<EOF_SEND
+#!/usr/bin/env bash
+a=(); while [ \$# -gt 0 ]; do case "\$1" in --body) printf '%s\\n' "\$2" >>"$T/bodies"; shift 2 ;; *) a+=("\$1"); shift ;; esac; done
+echo "send \${a[*]}" >>"$LOG"
+EOF_SEND
+chmod +x "$T/bin/"*
+
+run() {
+  SNIPPET="${SNIPPET:-do_spl_paused_seats_free}" in_orc SPOOL_ROOT="$SP" LANE_FLEET=main LANE_BOX=box-a LANE_TENANT=t1 \
+    LANE_HUB_CMD="$T/bin/hub" LANE_PANES_CMD="$T/bin/panes" ARCHIVED_SEATS_DESKS_CMD="$T/bin/desks" \
+    PAUSED_SEATS_CLOSE_CMD="$T/bin/close" PAUSED_SEATS_RUN="$T/bin/run" PAUSED_SEATS_SEND="$T/bin/send" \
+    PAUSED_SEATS_BUSY_CMD="$T/bin/busy" PAUSED_SEATS_FROM=c-001 PAUSED_SEATS_STATE_DIR="$T/state" "$@" 2>&1
+}
+n() { grep -c -- "$1" "$LOG"; }
+closed() { n "^close --agent $1 --retire$"; }
+TSV="$SP/dispatch/paused-lanes.tsv"
+
+# 1. a dry run reads the hub, prints its plan and calls nothing
+out="$(run DRY_RUN=1 PAUSED_DRAIN_MAX_MIN=120)"; rc=$?
+if [[ $rc -eq 0 && "$out" == *"WOULD free c-801"* && "$out" == *"WOULD snapshot c-805"* ]] && ! grep -qE '^(close|run|send) ' "$LOG"; then
+  pass "1 dry run: the plan printed, nothing closed, run or sent"
+else fail "1 dry run (rc $rc): $out // $(cat "$LOG")"; fi
+grep -q '^hub lane --fleet main --paused --box box-a$' "$LOG" && pass "1b the hub read is lane --paused --box box-a" || fail "1b: $(grep '^hub' "$LOG")"
+
+# 2. the live run, before the drain limit
+out="$(run DRY_RUN=0 PAUSED_DRAIN_MAX_MIN=120)"; rc=$?
+[[ $rc -eq 0 ]] && pass "2 rc 0" || fail "2 rc $rc: $out"
+[[ "$(closed c-801)" == 1 ]] && grep -q "^run lane_issue c-801 end onhold discussion paused by HUM-10 at $AT$" "$LOG" &&
+  pass "2a a clean lane: issue ended onhold (do_spl_lane_issue), window closed, id retired" || fail "2a c-801: $(grep c-801 "$LOG") // $out"
+if [[ "$(closed c-802)" == 1 ]] && ! grep -q '^run lane_issue c-802' "$LOG" &&
+   [[ "$(cut -f1,2 "$SP/c-802/lifetime/issue-end")" == "onhold"$'\t'"discussion paused by HUM-10 at $AT" ]]; then
+  pass "2b a single-topic standing seat, issue held by the pause: closed, only issue-end written"
+else fail "2b c-802: $(grep c-802 "$LOG") // $(cat "$SP/c-802/lifetime/issue-end" 2>&1)"; fi
+for id in c-803 c-001 c-804 c-807 c-808; do
+  if [[ "$(closed "$id")" == 0 ]] && grep -q "^INFO $id: " <<<"$out" && ! grep -qE "^(run .*|send .*--to )$id( |$)" "$LOG"; then pass "2c $id skipped: $(grep "^INFO $id: " <<<"$out" | cut -c1-80)"
+  else fail "2c $id: $(grep -- "$id" <<<"$out") // $(grep -- "$id" "$LOG")"; fi
+done
+for id in c-805 c-806 c-809 c-810; do
+  if [[ "$(closed "$id")" == 0 && "$(n "^send --from c-001 --to $id --kind note --task dispatch-aaaaaaaa$")" == 1 && "$(n "^run wip_push $id$")" == 1 ]]; then
+    pass "2d $id busy or dirty: wip snapshot + one PAUSED note, not closed"
+  else fail "2d $id: $(grep -- "$id" "$LOG")"; fi
+done
+grep -q "^PAUSED: discussion $P was paused by HUM-10 at $AT\. .*LANE_ISSUE_STATUS=onhold LANE_ISSUE_REASON='discussion paused by HUM-10 at $AT'.*/exit-clean" "$T/bodies" &&
+  pass "2e the note starts with PAUSED and gives the onhold end with the pause reason" || fail "2e bodies: $(cat "$T/bodies")"
+if [[ "$(grep -c . "$TSV")" == 2 ]] && grep -qP "^$AT\t$P\tSPL-9101\tt1\tc-801\tclaude:c001-s179-row-a\tbug\t-\t$SP/dispatch/paused-briefs/c-801-" "$TSV" &&
+   grep -qP "^$AT\t$P\tSPL-9102\tt1\tc-802\tclaude:c-802\tfeature\t-\t" "$TSV" && cmp -s "$SP/c-801/lifetime/brief.md" "$(awk -F'\t' '$5 == "c-801" { print $9 }' "$TSV")"; then
+  pass "2f paused-lanes.tsv: one row per closed lane (issue, vendor:slug, class, brief copy)"
+else fail "2f tsv: $(cat "$TSV" 2>&1)"; fi
+[[ -d "$T/wt/c-801" && -f "$T/wt/c-805/wip.txt" ]] && pass "2g no worktree removed" || fail "2g a worktree is gone"
+
+# 3. a second run: nothing more closed or sent
+nc="$(n '^close ')" ns="$(n '^send ')"
+out="$(run DRY_RUN=0 PAUSED_DRAIN_MAX_MIN=120)"
+[[ "$(n '^close ')" == "$nc" && "$(n '^send ')" == "$ns" ]] && pass "3 second run: no second PAUSED, nothing closed" || fail "3: $out"
+
+# 4. past the drain limit: the busy and dirty lanes are snapshotted again and
+# closed; a running push is never cut; a failed snapshot keeps it, one blocker
+touch "$T/wipfail.c-810"
+out="$(run DRY_RUN=0 PAUSED_DRAIN_MAX_MIN=15)"
+for id in c-805 c-806; do
+  [[ "$(closed "$id")" == 1 && "$(n "^run wip_push $id$")" == 2 ]] && grep -qP "\t$id\t.*\trefs/heads/wip/$id-br\t" "$TSV" &&
+    pass "4a $id: closed after the drain, its wip ref in paused-lanes.tsv" || fail "4a $id: $(grep -- "$id" "$LOG") // $(grep -- "$id" "$TSV")"
+done
+[[ "$(closed c-809)" == 0 && "$out" == *"DRAIN c-809: past 15 min, but its push is RUNNING: never cut"* ]] &&
+  pass "4b a RUNNING push is never cut" || fail "4b c-809: $(grep c-809 <<<"$out")"
+[[ "$(closed c-810)" == 0 && "$(n '^send --from c-001 --to orchestrator --kind blocker --task paused-seats-free$')" == 1 ]] &&
+  grep -q 'lane c-810@box-a still runs' "$T/bodies" && pass "4c a failed snapshot: kept, one blocker to the orchestrator" || fail "4c c-810: $(grep c-810 "$LOG")"
+out="$(run DRY_RUN=0 PAUSED_DRAIN_MAX_MIN=15)"
+[[ "$(n '^send --from c-001 --to orchestrator --kind blocker')" == 1 ]] && pass "4d the blocker is not sent again" || fail "4d: $(grep blocker "$LOG")"
+grep -q '^run ask_put' "$LOG" && fail "4e an ask while the topic is paused" || pass "4e nothing resumed while the topic is paused"
+
+# 5. Resume: the topic is live again
+: >"$T/paused"; echo "done" >"$T/status/SPL-9102"; echo onhold >"$T/status/SPL-9105"
+out="$(run DRY_RUN=0)"
+TS="$(date -u -d "$AT" +%Y%m%d%H%M)"
+B="$SP/dispatch/briefs/c001-s179-row-a-resume-$TS.md"
+if [[ -s "$B" ]] && grep -qx 'Issue: SPL-9101' "$B" && grep -qx "Ask-Topic: $P" "$B" && grep -qx 'Class: bug' "$B" &&
+   [[ "$(grep -c '^Ask-Topic:' "$B")" == 1 ]] && grep -q 'Restart card of SPL-9101' "$B" && grep -qx 'Do row a.' "$B"; then
+  pass "5a the resume brief: its issue, its topic, the Restart card, the old brief"
+else fail "5a brief $B: $(cat "$B" 2>&1) // $out"; fi
+ask="$(awk -v p="$P" '/^run ask_put/ && $6 == p { print $3; exit }' "$LOG")"
+grep -q "^run ask_put $ask task c-001 $P $P$" "$LOG" && grep -q "^run enqueue $ask bug claude:c001-s179-row-a-resume-$TS $P$" "$LOG" &&
+  pass "5b the ask put and queued with SPAWN_PLACE=claude:<slug>-resume-<ts>, its class" || fail "5b: $(grep -E '^run (ask|enq)' "$LOG")"
+grep -q "^run enqueue .* feature claude:c001-s179-row-b-resume-$TS $P$" "$LOG" && pass "5c an onhold issue's lane resumes too" || fail "5c: $(grep enqueue "$LOG")"
+grep -q 'claude:c-802' "$LOG" && fail "5d a done issue was resumed" || pass "5d a done issue: nothing resumed"
+[[ "$(n '^send --from c-001 --to c-002@sat --kind note --task dispatch-aaaaaaaa$')" -ge 2 ]] && grep -q '^RESUMED: discussion' "$T/bodies" &&
+  pass "5e the dispatch lease holder is told on dispatch-<topic8>" || fail "5e: $(grep c-002 "$LOG")"
+left="$(cut -f5 "$TSV" | sort | tr '\n' ' ')"
+[[ "$left" != *c-801* && "$left" != *c-802* && "$left" != *c-805* && "$left" != *c-806* ]] && pass "5f the resumed and dropped rows left paused-lanes.tsv" || fail "5f left: $left"
+na="$(n '^run ask_put')"
+out="$(run DRY_RUN=0)"
+[[ "$(n '^run ask_put')" == "$na" ]] && pass "5g a second run resumes nothing again" || fail "5g: $out"
+
+# 6. the hub does not answer: rc 1, nothing freed or resumed
+nc="$(n '^close ')"
+out="$(run DRY_RUN=0 LANE_HUB_CMD=false)"; rc=$?
+[[ $rc -eq 1 && "$(n '^close ')" == "$nc" && "$out" == *FATAL* ]] && pass "6 a failed hub read frees nothing, rc 1" || fail "6 (rc $rc): $out"
+
+# 10. the rotation, the restart and the watchdog takeover skip a lane bound
+# to the paused topic; RED CONTROL: the check answering "not paused"
+echo "$P" >"$T/paused"
+brief c-811 $'# Lane\n\nAsk-Topic: '"$P"
+ROT='spl_rotate_human_hold() { :; }; spl_lane_rotate_ctx_open() { return 1; }; spl_lane_rotate_limit() { :; }
+  spl_lane_rotate_warn() { :; }; spl_lane_rotate_recent() { :; }; spl_lane_rotate_accepted() { return 1; }
+  spl_rotate_stalled() { :; }; spl_lane_rotate_busy() { :; }; spl_lane_rotate_workdir() { :; }; spl_lane_rotate_login_ok() { :; }
+  spl_lane_rotate_say() { echo "SAY $2"; }; spl_lane_rotate_start() { echo "START $1"; }
+  declare -A LR_LIMIT=(); LR_ROLE_ROT=""; LR_ROLES=" "; LR_INFLIGHT=" "; LR_SLOTS=1; LR_K=0
+  ROTATE_LANE_WARN_AGE=10 ROTATE_LANE_MAX_AGE=100000 ROTATE_LANE_CAP=1 ROTATE_LANE_SLOT=10'
+out="$(SNIPPET="$ROT; spl_lane_rotate_consider c-811 claude 4242 50000 %1 1" run)"
+[[ "$out" == *"SAY SKIP c-811: topic aaaaaaaa paused by HUM-10 since $AT"* && "$out" != *START* ]] &&
+  pass "10a lane-rotate: SKIP, no successor on a paused topic" || fail "10a: $out"
+out="$(SNIPPET="$ROT; spl_lane_rotate_paused() { return 1; }; spl_lane_rotate_consider c-811 claude 4242 50000 %1 1" run)"
+[[ "$out" == *"START c-811"* ]] && pass "10b RED CONTROL: without the check lane-rotate starts a successor" || fail "10b: $out"
+nh="$(n '^hub ')"
+out="$(SNIPPET="$ROT; spl_lane_rotate_consider c-811 claude 4242 5 %1 1" run)"
+[[ -z "$out" && "$(n '^hub ')" == "$nh" ]] && pass "10c a lane under the warn age reads no pause (no hub read)" || fail "10c: $out"
+RST='spl_lane_restart_log() { echo "LOG $2 $3 $4"; }; spl_rotate_pids() { :; }; id=c-811'
+out="$(SNIPPET="$RST; spl_lane_restart_gate rid-1; echo rc=\$?" run)"
+[[ "$out" == *"LOG GATE FAIL topic aaaaaaaa is paused (by HUM-10 since $AT); end onhold instead"* && "$out" == *rc=1* ]] &&
+  pass "10d lane-restart: GATE FAIL on a paused topic" || fail "10d: $out"
+out="$(SNIPPET="$RST; spl_paused_lane_why() { return 1; }; spl_lane_restart_gate rid-1; echo rc=\$?" run)"
+[[ "$out" == *"no live claude carries c-811"* ]] && pass "10e RED CONTROL: without the check the restart gate goes on" || fail "10e: $out"
+WDT='WD_DIR='"$T"'/wd; spl_wd_ps() { :; }; spl_wd_tmux_lists() { :; }; spl_wd_agents() { printf "%s\t4242\t%%1\n" "$WDT_ID"; }
+  spl_wd_log() { :; }; spl_wd_gather() { :; }; spl_wd_skip() { echo stub-skip; }'
+out="$(SNIPPET="$WDT; WDT_ID=c-811; spl_wdt_gate c-811 S1 0; echo rc=\$?" run)"
+[[ "$out" == *"REFUSED c-811: topic aaaaaaaa paused by HUM-10 since $AT: it ends onhold, never taken over"* && "$out" == *rc=4* ]] &&
+  pass "10f wd takeover: refused (exit 4) on a paused topic" || fail "10f: $out"
+out="$(SNIPPET="$WDT; WDT_ID=c-001; spl_wdt_gate c-001 S1 0; echo rc=\$?" run)"
+[[ "$out" == *"REFUSED c-001: stub-skip"* ]] && pass "10g a role seat is never held by a pause" || fail "10g: $out"
+out="$(SNIPPET="$WDT; WDT_ID=c-811; spl_paused_lane_why() { return 1; }; spl_wdt_gate c-811 S1 0; echo rc=\$?" run)"
+[[ "$out" == *"REFUSED c-811: stub-skip"* ]] && pass "10h RED CONTROL: without the check the takeover goes on" || fail "10h: $out"
+: >"$T/paused"
+out="$(SNIPPET="$ROT; spl_lane_rotate_consider c-811 claude 4242 50000 %1 1" run)"
+[[ "$out" == *"START c-811"* ]] && pass "10i a live topic rotates as before" || fail "10i: $out"
+
+[[ $fails -eq 0 ]] && echo "spl-paused-seats-free: all passed" || { echo "spl-paused-seats-free: $fails failure(s)"; exit 1; }

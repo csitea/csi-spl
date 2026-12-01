@@ -557,8 +557,15 @@ tcw_red_jobs() {
          --jq '.jobs[] | select(.conclusion=="failure") | .name' 2>/dev/null
      done) | sort -u
 }
+# A lane that ended its issue onhold because its discussion was paused (spec
+# 179 3.3.2 step 4: lifetime/issue-end "onhold<TAB>discussion paused by ...")
+# exits "paused", never fail:F3: a pause is no vendor failure.
 tcw_f3_outcome() {
-  local wt sha red
+  local wt sha red end
+  end="$(sed -n 1p "${SPOOL_ROOT}/${AGENT_ID}/lifetime/issue-end" 2>/dev/null)"
+  if [[ "${end%%$'\t'*}" == onhold && "$end" == *$'\t'"discussion paused"* ]]; then
+    end="${end#*$'\t'}"; echo "paused ${end%%$'\t'*}"; return 0
+  fi
   wt="$(tcw_lane_worktree)"
   if [[ -z "$wt" || ! -d "$wt" ]]; then echo "fail:F3 no worktree of $AGENT_ID: nothing landed"; return 0; fi
   if ! GIT_TERMINAL_PROMPT=0 timeout 90 bash "$(dirname "$TCW_SELF")/git-fetch-fresh.sh" -C "$wt" --landed >/dev/null 2>&1; then

@@ -89,12 +89,16 @@ spl_lane_restart_args() {
     { do_log "FATAL SEAT_FAIL_ACTION must be compact or respawn"; return 1; }
 }
 
-# spl_lane_restart_gate RID: the GATE - a live pid, its pane, the worktree
+# spl_lane_restart_gate RID: the GATE - its topic not paused, a live pid, its pane, the worktree
 # clean, the task, the R-L2 split count. It fills do_spl_lane_restart's locals
 # (id pid pane wt tr brief task split n) by bash's dynamic scope. 1 = GATE
 # FAIL, 3 = R-L2 split.
 spl_lane_restart_gate() {
-  local rid="$1"
+  local rid="$1" why
+  # a paused discussion restarts nothing: its lane ends onhold (spec 179 5.2 row 6)
+  if why="$(spl_paused_lane_why "$id")"; then
+    spl_lane_restart_log "$rid" GATE FAIL "${why%% paused*} is paused (${why#* paused }); end onhold instead"; return 1
+  fi
   pid="$(spl_rotate_pids "$id" | sed -n 1p)"
   [[ -n "$pid" ]] || { spl_lane_restart_log "$rid" GATE FAIL "no live claude carries $id"; return 1; }
   pane="$(spl_rotate_pane_of_pid "$pid")"

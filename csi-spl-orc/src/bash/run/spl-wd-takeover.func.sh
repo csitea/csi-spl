@@ -117,6 +117,8 @@ spl_wdt_gate() {
   IFS=$'\t' read -r _ WDT_PID WDT_PANE <<<"$row"
   [[ "$WDT_PID" == - ]] && WDT_PID=""
   [[ "$WDT_PANE" == - ]] && WDT_PANE=""
+  # a paused discussion: no takeover of its lane (spec 179 5.2 row 6)
+  why="$(spl_paused_lane_why "$id")" && { spl_wdt_refuse "$id" 4 "$why: it ends onhold, never taken over"; return; }
   spl_wd_gather "$id" "$WDT_PID" "$WDT_PANE" "$now" "$tick" "$ctx"
   why="$(spl_wd_skip "$id" "$WDT_PID" "$now" "$tick" "$ctx")"
   [[ -z "$why" ]] || { spl_wdt_refuse "$id" 4 "$why"; return; }

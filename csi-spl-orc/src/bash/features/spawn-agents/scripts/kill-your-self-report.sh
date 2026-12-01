@@ -54,6 +54,11 @@
 # (lifetime/issue-end), or when those commits change behaviour with no
 # csi-spl-doc/ change and no `Docs: none (<why>)` line. A lane with no key
 # (placed before the rule) is not checked.
+# A paused discussion is a third way out (spec 179 3.3.2 step 4): a message
+# whose body starts with PAUSED, from the senders an ACCEPTED counts from (the
+# role seats, do_spl_paused_seats_free's sender, among them), when the
+# lane's lifetime/issue-end records onhold and its push is not RUNNING; the
+# issue gate (li_gate) still runs. do_spl_paused_seats_free sends that note.
 # The two ways out with no ACCEPTED (c-767 cd0d55925):
 #   - the rotation: it retires only role seats, and a role seat's id passes;
 #   - a human who typed /exit-clean in the pane: EXIT_CLEAN_BY=human plus a
@@ -163,10 +168,23 @@ ksr_is_bounce() {  # body
     [[ "$1" == *"(msg "* ]]
 }
 
+# ksr_paused_why: nothing when a PAUSED may close the lane, else why not:
+# its issue-end is not onhold, or its push is RUNNING.
+ksr_paused_why() {
+  local life="$SPOOL_ROOT/$ID/lifetime" end gd f
+  end="$(sed -n 1p "$life/issue-end" 2>/dev/null)"
+  [ "${end%%$'\t'*}" = onhold ] || { echo "its issue is not ended onhold (lifetime/issue-end: ${end:-none}); run LANE_ISSUE_OP=end LANE_ISSUE_STATUS=onhold first"; return 0; }
+  gd="$(git -C "$WORKDIR" rev-parse --absolute-git-dir 2>/dev/null)"
+  for f in "$life/push-master/status" ${gd:+"$gd/spl-push-master/status"}; do
+    if [ -r "$f" ] && [ "$(sed -n 1p "$f")" = RUNNING ]; then echo "its push is RUNNING ($f); poll PUSH_CMD=status until it ends"; return 0; fi
+  done
+  return 0
+}
+
 # The exit gate (see the header). 0 = may exit; 3 = refused, one line on stderr.
 ksr_gate() {
-  local reason ts from kind task body id up bare rep_bare
-  local acc_ts="" acc_id="" acc_task="" rej_ts="" rej_id="" rej_from=""
+  local reason ts from kind task body id up bare rep_bare why
+  local acc_ts="" acc_id="" acc_task="" rej_ts="" rej_id="" rej_from="" pau_ts="" pau_id="" pau_from=""
   if [ -z "$ID" ]; then
     echo "exit-clean refused: no agent id (SPOOL_AGENT_ID, worktree path or window); nothing retired, closed or reported" >&2
     return 3
@@ -198,18 +216,29 @@ ksr_gate() {
       fi
     elif [[ "$body" == ACCEPTED* ]] && ksr_reviewer "$bare" "$rep_bare"; then
       if [[ "$ts" > "$acc_ts" ]]; then acc_ts="$ts" acc_id="${id:0:8}" acc_task="$task"; fi
+    elif [[ "$body" == PAUSED* ]] && ksr_reviewer "$bare" "$rep_bare"; then
+      if [[ "$ts" > "$pau_ts" ]]; then pau_ts="$ts" pau_id="${id:0:8}" pau_from="$from"; fi
     fi
   done < <(find "$SPOOL_ROOT/$ID/inbox" "$SPOOL_ROOT/$ID/archive" -maxdepth 1 -type f -name '*.json' -print0 2>/dev/null |
     xargs -0 -r jq -r 'select(type == "object") | [(.ts // ""), (.from // ""), (.kind // ""), (.task_id // ""), ((.body // "") | .[0:120]), (.msg_id // "")] | @tsv' 2>/dev/null)
-  if [ -n "$rej_ts" ] && { [ -z "$acc_ts" ] || ! [[ "$acc_ts" > "$rej_ts" ]]; }; then
-    echo "exit-clean refused: REJECT $rej_id from $rej_from at $rej_ts is newer than any ACCEPTED; fix it, send your result, wait for an ACCEPTED (nothing retired, closed or reported)" >&2
-    return 3
+  # a PAUSED that may not close the lane yet: refused, unless an ACCEPTED does
+  if [ -n "$pau_ts" ] && why="$(ksr_paused_why)" && [ -n "$why" ]; then
+    [ -n "$acc_ts" ] || { echo "exit-clean refused: PAUSED $pau_id from $pau_from, but $why (nothing retired, closed or reported)" >&2; return 3; }
+    pau_ts=""
   fi
-  if [ -z "$acc_ts" ]; then
-    echo "exit-clean refused: no ACCEPTED on your task from the dispatch holder or your spawner ($REP_TO) in $SPOOL_ROOT/$ID/{inbox,archive}; send your result and stay idle (nothing retired, closed or reported)" >&2
-    return 3
+  if [ -n "$pau_ts" ]; then
+    echo "exit gate: PAUSED $pau_id from $pau_from at $pau_ts: the discussion is paused, the issue is ended onhold (spec 179)" >&2
+  else
+    if [ -n "$rej_ts" ] && { [ -z "$acc_ts" ] || ! [[ "$acc_ts" > "$rej_ts" ]]; }; then
+      echo "exit-clean refused: REJECT $rej_id from $rej_from at $rej_ts is newer than any ACCEPTED; fix it, send your result, wait for an ACCEPTED (nothing retired, closed or reported)" >&2
+      return 3
+    fi
+    if [ -z "$acc_ts" ]; then
+      echo "exit-clean refused: no ACCEPTED on your task from the dispatch holder or your spawner ($REP_TO) in $SPOOL_ROOT/$ID/{inbox,archive}; send your result and stay idle (nothing retired, closed or reported)" >&2
+      return 3
+    fi
+    echo "exit gate: ACCEPTED $acc_id at $acc_ts on task $acc_task" >&2
   fi
-  echo "exit gate: ACCEPTED $acc_id at $acc_ts on task $acc_task" >&2
   # The lane's issue and docs (lib/lane-issue.inc.sh li_gate).
   li_gate "$SPOOL_ROOT" "$ID" "$WORKDIR" || return 3
   return 0

@@ -173,11 +173,13 @@ spl_lane_rotate_consider() {
   why="$(spl_rotate_human_hold "$id")"
   [[ -z "$why" ]] || { spl_lane_rotate_say "$id" "SKIP $why"; return 0; }
   if spl_lane_rotate_ctx_open "$id"; then
+    spl_lane_rotate_paused "$id" && return 0
     (( LR_SLOTS > 0 )) || { spl_lane_rotate_say "$id" "DEFER resume: cap $ROTATE_LANE_CAP"; return 0; }
     spl_lane_rotate_start "$id" "$kind" "$pid" 0 "resume a rotation left mid-way"; return 0
   fi
   [[ "$age" =~ ^[0-9]+$ && "$n" =~ ^[0-9]+$ ]] || { spl_lane_rotate_say "$id" "DEFER pid $pid has no age (age='$age' n='$n')"; return 0; }
   (( age >= ROTATE_LANE_WARN_AGE )) || return 0
+  spl_lane_rotate_paused "$id" && return 0
   (( n == 1 )) || { spl_lane_rotate_say "$id" "DEFER duplicate: $n live processes carry $id"; return 0; }
   # its vendor on its limit: a new session would only show the limit banner
   # and time out its ack (SPL-3779); no warning, no failure, re-judged each
@@ -210,6 +212,16 @@ spl_lane_rotate_consider() {
     LR_LOGIN_HELD+=" $id"; spl_lane_rotate_say "$id" "DEFER login: the claude probe says $LR_LOGIN"; return 0
   fi
   spl_lane_rotate_start "$id" "$kind" "$pid" "$forced" "$why"
+}
+
+# spl_lane_rotate_paused ID: 0 (one SKIP line) when ID's brief binds it to a
+# paused discussion: no successor, the lane ends onhold (spec 179 5.2 row 6,
+# do_spl_paused_seats_free). Read only for a lane the tick would rotate (one
+# hub read each), never for every young lane.
+spl_lane_rotate_paused() {
+  local why
+  why="$(spl_paused_lane_why "$1")" || return 1
+  spl_lane_rotate_say "$1" "SKIP $1: $why"
 }
 
 # spl_lane_rotate_limit ID KIND: "<kind> is on its limit until <UTC>

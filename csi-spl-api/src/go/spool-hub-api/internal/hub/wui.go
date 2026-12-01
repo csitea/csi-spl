@@ -653,13 +653,15 @@ func (s *Server) wuiSend(ctx context.Context, c *wuiConn, f wuiIn) {
 	c.write(ctx, ack) //nolint:errcheck
 	// SPL-997: after the ack, so the sender never waits on it.
 	if r.inserted {
-		s.wuiAfterStore(ctx, c, rt, env, m)
+		s.wuiAfterStore(ctx, c, rt, env, m, isParent)
 	}
 }
 
 // wuiAfterStore is a stored browser send's after-ack steps: the ordinary
 // fallback (none for a note to self, note_to_self.go) and the hub's notes.
-func (s *Server) wuiAfterStore(ctx context.Context, c *wuiConn, rt wuiRouted, env *wire.Envelope, m *msg.Message) {
+// isParent is the send's level: only a channel-level post (1) reads the
+// channel default; a thread-only reply (0) never opens a topic (spec 150 3.3.2).
+func (s *Server) wuiAfterStore(ctx context.Context, c *wuiConn, rt wuiRouted, env *wire.Envelope, m *msg.Message, isParent int) {
 	if !rt.noteToSelf {
 		s.fallback(ctx, c.tenant, rt.channel, env, m)
 	}
@@ -668,7 +670,7 @@ func (s *Server) wuiAfterStore(ctx context.Context, c *wuiConn, rt wuiRouted, en
 	s.createPrioSet(ctx, c, m, rt.createPrio)                       // SPL-6145; the prio word is retired (SPL-6622)
 	s.ownerPauseWord(ctx, c, rt, m)                                 // spec 179 3.2 layer B1, owner_pause_word.go
 	s.topicLoopHuman(ctx, c.tenant, rt, m)                          // spec 182 4.2 step 1, topic_loop_fire.go
-	if rt.createPrio == 0 && !rt.noteToSelf {
+	if rt.createPrio == 0 && !rt.noteToSelf && isParent == 1 {
 		s.channelDefaultNewTopic(ctx, c.tenant, rt.channel, m.TaskID, m.MsgID) // spec 150 v1.8 B18: the token wins over the channel default
 	}
 }

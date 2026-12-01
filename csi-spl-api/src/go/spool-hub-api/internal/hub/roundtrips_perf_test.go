@@ -202,6 +202,16 @@ func TestRoundTripsPerRequest(t *testing.T) {
 			channelFrame(t, c, uuid4(), uuid4(), "perf-room", "probe")
 			return nil
 		}},
+		// Spec 150 B18 (R7 c-347 W1): a thread-only reply (is_parent 0) into
+		// a rooted #perf-room topic opens nothing, so it never reads the
+		// channel default; without the is_parent guard in wuiAfterStore it
+		// paid that read too: 7 (measured 7/7 unguarded vs 6/6 guarded, n=5).
+		{"WS wui send (#perf-room reply) -> ack", 6, func() error {
+			wsjson.Write(ctx, c, map[string]any{"type": "send", "msg_id": uuid4(), "task_id": tagged, "kind": "note", //nolint:errcheck
+				"body": "a reply", "channel": "perf-room", "is_parent": 0})
+			w.read("ack")
+			return nil
+		}},
 	}
 	const n = 5
 	t.Logf("%-30s DB round trips (n=%d, min/max, budget)", "request", n)

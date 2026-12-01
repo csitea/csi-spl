@@ -3527,6 +3527,26 @@
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "internal: the channel setting was not stored"
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "unsupported: this hub's store keeps no channel default priority"
           }
         },
         "summary": "Set a channel's default priority for new topics (workspace owner only, 403 tenant.owner otherwise)",

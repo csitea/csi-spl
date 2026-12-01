@@ -127,6 +127,16 @@ cat >"$T/bin/make" <<'S'
 tgt="" step=""
 for a in "$@"; do case "$a" in do-*) tgt="$a" ;; STEP=*) step="${a#STEP=}" ;; esac; done
 echo "$tgt ${step%%-*}" >>"$STUB_LOG"
+# STUB_MAKE_FAIL="<target> <step prefix> <mode>" (4a, SPL-6919): rc75 = the
+# seam exits 75; make75 = what GNU make really does when a recipe exits 75
+# (its Error 75 line, rc 2); rc2 = a plain broken target
+if [[ -n "${STUB_MAKE_FAIL:-}" && "${STUB_MAKE_FAIL% *}" == "$tgt ${step%%-*}" ]]; then
+  case "${STUB_MAKE_FAIL##* }" in
+    rc75) echo "flock: timeout"; exit 75 ;;
+    make75) echo "make: *** [src/make/x.mk:17: $tgt] Error 75"; exit 2 ;;
+    rc2) echo "make: *** [src/make/x.mk:17: $tgt] Error 1"; exit 2 ;;
+  esac
+fi
 case "$tgt" in
   do-generate-config-for-step)
     if [[ "$step" == 019-* ]]; then
@@ -369,6 +379,30 @@ out=$(SNIPPET='do_spl_tenant_host_provision' in_orc TENANT_ID=t1 DRY_RUN=0 2>&1)
 [[ $rc == 0 ]] && ! grep -q do-provision "$STUB_LOG" && cmp -s "$ORIG" "$CNF" && grep -q 'MARK t1 ready' "$T/mark.log" &&
   pass "provision is idempotent: a mapped tenant = no apply, cnf unchanged, probe -> ready" ||
   fail "idempotent re-run rc=$rc: $(cat "$STUB_LOG") :: $out"
+
+# --- 4a. SPL-6919: a busy tf-runner lock (rc 75) is passed through, not folded -
+# into 1; a real failure stays 1. Every make call of the action: the render,
+# the plan and the apply.
+for c in "do-generate-config-for-step 019|render" "do-tf-plan 019|plan of" "do-provision 019|apply of"; do
+  for m in rc75 make75; do
+    reset
+    out=$(SNIPPET='do_spl_tenant_host_provision' in_orc TENANT_ID=newt DRY_RUN=0 STUB_PLAN_019="$P_ADD" STUB_MAKE_FAIL="${c%|*} $m" 2>&1); rc=$?
+    [[ $rc == 75 ]] && grep -q "WARN ${c#*|}.*restart lock was busy (rc 75" <<<"$out" && grep -q 'MARK newt failed' "$T/mark.log" &&
+      ! grep -q FATAL <<<"$out" && ! grep -q 'do-tf-plan 025' "$STUB_LOG" &&
+      pass "4a. ${c%|*} busy ($m): exit 75, a WARN to re-run, no FATAL, nothing after it" ||
+      fail "4a. ${c%|*} busy ($m) rc=$rc make=[$(tr '\n' ' ' <"$STUB_LOG")] :: $out"
+  done
+  reset
+  out=$(SNIPPET='do_spl_tenant_host_provision' in_orc TENANT_ID=newt DRY_RUN=0 STUB_PLAN_019="$P_ADD" STUB_MAKE_FAIL="${c%|*} rc2" 2>&1); rc=$?
+  [[ $rc == 1 ]] && grep -q FATAL <<<"$out" && ! grep -q 'busy' <<<"$out" && grep -q 'MARK newt failed' "$T/mark.log" &&
+    pass "4a. CONTROL: ${c%|*} broken (rc 2): exit 1, FATAL, not busy" ||
+    fail "4a. ${c%|*} broken rc=$rc :: $out"
+done
+# the detail the tenant row gets on a busy render (the real spl_th_mark_one, stubbed DB)
+reset
+out=$(SNIPPET='do_spl_tenant_host_provision' in_orc TENANT_ID=newt DRY_RUN=0 REAL_MARK=1 STUB_MAKE_FAIL="do-generate-config-for-step 052 make75" 2>&1); rc=$?
+[[ $rc == 75 ]] && grep -q 'tenant_hosts newt pending -> failed (render busy (tf-runner restart lock, rc 75): re-run)' <<<"$out" &&
+  pass "4a. a busy render marks the row failed with a busy detail (the reconcile retries it)" || fail "4a. busy detail rc=$rc :: $out"
 
 # --- 5. reconcile -------------------------------------------------------------
 reset

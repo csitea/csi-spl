@@ -30,6 +30,11 @@
 # @description ws-d's commit sat unpushed in the shared checkout for 1h40m);
 # @description a push that does not land fails the run, the tenant marked failed.
 # @description DRY_RUN=1 (default): print what would change, touch nothing.
+# @description Exit: 0 served; 1 failed (tenant marked failed); 75 busy
+# @description (SPL-6919): a make target waited on the tf-runner restart lock
+# @description past TF_RUNNER_LOCK_WAIT_S, nothing broken, re-run the action
+# @description (the tenant is marked failed with a busy detail, which the
+# @description reconcile retries).
 # @param TENANT_ID - the tenant slug (^[a-z0-9][a-z0-9-]{0,31}$, not reserved)
 # @param ENV - dev or prd
 # @param DRY_RUN (optional) - 1 (default) or 0
@@ -55,7 +60,7 @@ do_spl_tenant_host_provision() {
   do_spl_cloud_cnf || return 1
   local dry=1
   if spl_dry_run; then :; else local drc=$?; [[ $drc -eq 1 ]] || return 1; dry=0; fi
-  local host="$tenant.$SPL_FQDN" cnf
+  local host="$tenant.$SPL_FQDN" cnf rc
   cnf="$(spl_th_cnf_file)" || return 1
   spl_th_ci_mask "$cnf" "$tenant" || return 1
   # The apex tenant (steps.019 wui_default_tenant, t1) IS https://<fqdn>: no
@@ -106,10 +111,10 @@ do_spl_tenant_host_provision() {
   spl_th_issue_ok || return 1
   spl_th_lock || return 1
   spl_th_tenant_set "$cnf" add "$tenant" || return 1
-  spl_th_render || { spl_th_mark_one "$tenant" failed "render failed"; return 1; }
+  spl_th_render || { rc=$?; spl_th_mark_one "$tenant" failed "render $(spl_th_why "$rc")"; return "$rc"; }
   spl_th_cnf_publish orc "$ENV tenant host +$tenant (do_spl_tenant_host_provision)" ||
     { spl_th_mark_one "$tenant" failed "cnf push to the trunk failed"; return 1; }
-  spl_th_apply "" || { spl_th_mark_one "$tenant" failed "plan / apply refused or failed"; return 1; }
+  spl_th_apply "" || { rc=$?; spl_th_mark_one "$tenant" failed "plan / apply $(spl_th_why "$rc" "refused or failed")"; return "$rc"; }
   spl_th_finish "$tenant"
 }
 
@@ -324,23 +329,44 @@ PY
 }
 
 # spl_th_make <target> [VAR=value ...] -> the make target's output, ANSI
-# stripped. SPL_TH_MAKE overrides the make binary (tests).
+# stripped, and its rc. SPL_TH_MAKE overrides the make binary (tests).
+# SPL-6919: a recipe that exits 75 (the tf-runner restart lock was held past
+# TF_RUNNER_LOCK_WAIT_S, src/make/tf-tasks.func.mk) makes GNU make exit 2 and
+# print "make: *** [...] Error 75"; that line turns the rc back into 75.
 spl_th_make() {
-  local target="$1"; shift
-  "${SPL_TH_MAKE:-make}" -C "$PROJ_PATH" "$target" ENV="$ENV" "$@" 2>&1 | sed 's/\x1b\[[0-9;]*m//g'
-  return "${PIPESTATUS[0]}"
+  local target="$1" out rc; shift
+  out="$("${SPL_TH_MAKE:-make}" -C "$PROJ_PATH" "$target" ENV="$ENV" "$@" 2>&1 | sed 's/\x1b\[[0-9;]*m//g'; exit "${PIPESTATUS[0]}")"; rc=$?
+  printf '%s\n' "$out"
+  [[ $rc != 0 ]] && grep -qE '^make(\[[0-9]+\])?: \*\*\* .*Error 75$' <<<"$out" && return 75
+  return "$rc"
+}
+
+# spl_th_busy <rc> <what> (SPL-6919) -> 0 and a WARN when rc is 75: the
+# tf-runner restart lock was busy, a retry, not a failure; else 1, silent.
+spl_th_busy() {
+  [[ "$1" == 75 ]] || return 1
+  do_log "WARN $2: the tf-runner restart lock was busy (rc 75: a DNS-check restart held it past TF_RUNNER_LOCK_WAIT_S); nothing is broken, re-run the action"
+}
+
+# spl_th_why <rc> [failed text] -> the tenant_hosts detail word for a step's rc
+spl_th_why() {
+  if [[ "$1" == 75 ]]; then echo "busy (tf-runner restart lock, rc 75): re-run"; else echo "${2:-failed}"; fi
 }
 
 # spl_th_render -> renders the tfvars of every SPL_TH_STEPS step (conf-validator
 # + tpl-gen containers) and proves the 019 and 052 tfvars now list every cnf
 # tenant: a render that silently kept the old list would plan a no-op.
+# Returns 0, 1 (failed) or 75 (busy, spl_th_busy).
 # (019's additional_fqdns is the list of tenant hosts, 052's workspaces the
 # list of docs buckets.)
 spl_th_render() {
-  local s out
+  local s out rc
   for s in $SPL_TH_STEPS; do
-    out="$(spl_th_make do-generate-config-for-step STEP="$s")" ||
-      { printf '%s\n' "$out" | tail -20 >&2; do_log "FATAL render of $s for $ENV failed"; return 1; }
+    out="$(spl_th_make do-generate-config-for-step STEP="$s")"; rc=$?
+    [[ $rc == 0 ]] && continue
+    printf '%s\n' "$out" | tail -20 >&2
+    spl_th_busy "$rc" "render of $s for $ENV" && return 75
+    do_log "FATAL render of $s for $ENV failed"; return 1
   done
   local tfv="$APP_PATH/$SPL_ORG_APP-cnf/$SPL_ORG_APP/$ENV/tf/019-firebase-static-site.vars.tfvars" t
   for t in $(yq -r '(.env.dns.mapped_tenants // [])[]' "$(spl_th_cnf_file)"); do
@@ -380,16 +406,20 @@ spl_th_plan_gate() {
 }
 
 # spl_th_apply <allowed destroy addresses> -> plan, gate and provision every
-# SPL_TH_STEPS step for ENV through make (tf-runner, env SA key).
+# SPL_TH_STEPS step for ENV through make (tf-runner, env SA key). Returns 0,
+# 1 (refused or failed) or 75 (busy, spl_th_busy: the lock wait comes before
+# terraform, so a busy step changed nothing).
 spl_th_apply() {
   local allow="$1" s o rc
   for s in $SPL_TH_STEPS; do
-    o="$(spl_th_make do-tf-plan STEP="$s")"
+    o="$(spl_th_make do-tf-plan STEP="$s")"; rc=$?
+    spl_th_busy "$rc" "plan of $s for $ENV" && return 75
     spl_th_plan_gate "$o" "$allow"; rc=$?
     [[ $rc == 3 ]] && { do_log "INFO $s $ENV: no changes, apply skipped"; continue; }
     [[ $rc == 0 ]] || { printf '%s\n' "$o" | grep -E '^ *# |Plan:|Error' | sed -n 1,40p >&2; do_log "FATAL STOP $s $ENV: plan refused"; return 1; }
     printf '%s\n' "$o" | grep -E '^ *# .* will be' >&2
-    o="$(spl_th_make do-provision STEP="$s")"
+    o="$(spl_th_make do-provision STEP="$s")"; rc=$?
+    spl_th_busy "$rc" "apply of $s for $ENV" && return 75
     grep -qE 'Apply complete! Resources: [0-9]+ added, [0-9]+ changed, [0-9]+ destroyed' <<<"$o" ||
       { printf '%s\n' "$o" | tail -30 >&2; do_log "FATAL STOP $s $ENV: apply failed"; return 1; }
     do_log "OK $s $ENV: $(grep -oE 'Apply complete! Resources: [0-9]+ added, [0-9]+ changed, [0-9]+ destroyed' <<<"$o" | sed -n 1p)"

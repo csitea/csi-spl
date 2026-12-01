@@ -248,11 +248,24 @@
 #    44. the post-land R7 seat reviews what landed on master (SPL-6947,
 #        c-006 N2): a two-commit docs-only GO (POSTLAND n=2); a cron tick
 #        before the land, or with one of the two rebased onto master -> no
-#        LANDED row, no note; both rebased onto master -> one `LANDED ...
-#        <first>^..<last>` row and one note to the holder naming that master
-#        range, the next tick -> none again; the seat's PASS on <last> (the
-#        review branch still at the review sha) -> the PASS row, no second
-#        GO (RED CONTROL: without the LANDED row it is refused rc 5)
+#        LANDED row, no note; both rebased onto master with a code lane's
+#        commit between them -> one `LANDED ... <m1>,<m2>` row and one note
+#        to the holder naming those two master commits, never the code
+#        lane's (R7 c-134 N5), the next tick -> none again; the seat's PASS
+#        on <m2> (the review branch still at the review sha) -> the PASS
+#        row, no second GO (RED CONTROL: without the LANDED row it is
+#        refused rc 5)
+#    45. the post-land seat when the patch-id moved or nothing matched
+#        (SPL-6947, R7 c-134 W1, N3, N4, N6, N8): a docs-only GO of an
+#        empty commit plus a line edit (n=2); a tick before its due -> no
+#        row, no note; after its due with a failing send -> no row, the
+#        next run tries again (N3); after its due -> one `UNMATCHED` row
+#        and one note to place the seat by hand, the next tick -> none
+#        again; both land rebased under another lane's edit 2 lines up
+#        (the patch-id changes, RED CONTROL in the test) -> matched by
+#        subject and files, one LANDED row, its note due by the land + 1 h
+#        (N4), a send rc 5 counts as delivered; a POSTLAND row older than
+#        24 h -> no row, no note
 #   REVIEW_GO_FUNC points the test at another copy of the action: the red
 #   controls run it against a mutant (see the commit that added this file).
 #------------------------------------------------------------------------------
@@ -1846,14 +1859,22 @@ for kv in "v2.0 subject|docs(s1, SPL-1): spec 1 v2.0 for the panel|**Status**: v
   "Status APPROVED|docs(s1, SPL-1): status|Status: **Q1..Q4 APPROVED by the owner**" \
   "Status decided|docs(s1, SPL-1): status|Status: **decided** (section 8)" \
   "Status Adopted|docs(s1, SPL-1): status|**Status:** Adopted" \
-  "Status signed|docs(s1, SPL-1): status|Status: **v0.9, signed** by all four seats"; do
+  "Status signed|docs(s1, SPL-1): status|Status: **v0.9, signed** by all four seats" \
+  "Status v0.1 signed|docs(s1, SPL-1): status|Status: v0.1 signed"; do
   IFS='|' read -r form subj text <<<"$kv"
   n=$((n + 1))
   d=$(dcommit "review/c222-so$n" "$subj" csi-spl-doc/specs/1/spec.md="$text")
   reset; f=$(dmsg "43000000-0000-4000-8000-0000000000$n" "$d" "review/c222-so$n")
   run REVIEW_GO_MSG="$f"; refused "43. RED CONTROL: a sign-off ($form) needs its PASS (c-006 N1)" $? 14 "is a sign-off"
 done
-for kv in "Status Draft v0.3|**Status**: **Draft v0.3** (section 2)" "accepted outside a Status line|The panel accepted the fold of section 2."; do
+# R7 c-134 N1, N2: a sign-off word past the Status value, after `not`, in a
+# prose `status:`, and a v10.0.3 / v1.0.2 release are no sign-off
+for kv in "Status Draft v0.3|**Status**: **Draft v0.3** (section 2)" "accepted outside a Status line|The panel accepted the fold of section 2." \
+  "a closed Status, signed later in the line|**Status: closed 2026-11-30**: the plan v0.2 was signed by the panel" \
+  "a Status not signed|Status: **v1.1-draft plan, not built, not signed.**" \
+  "a lane status in prose|The lane status: not yet accepted by the holder." \
+  "a v10.0.3 release|- v10.0.3: the footer shows the version" \
+  "a v1.0.2 release|- v1.0.2: the footer shows the version"; do
   IFS='|' read -r form text <<<"$kv"
   n=$((n + 1))
   d=$(dcommit "review/c222-so$n" "docs(s1, SPL-1): text" csi-spl-doc/specs/1/spec.md="$text")
@@ -1886,18 +1907,22 @@ M1=$("${G[@]}" -C "$T/repo2" rev-parse HEAD)
 run; rc=$?
 (( rc == 0 )) && [[ $(landed) == 0 && $(holds) == 0 ]] && pass "44. one of the two commits on master: no LANDED row, no note" ||
   fail "44. half land rc=$rc log=$(cat "$LOG") sent=$(cat "$T/s/sent.log")"
+# a code lane lands between the two (the push-every-commit rule): the note never names it (R7 c-134 N5)
+printf 'code\n' >"$T/repo2/code.sh" && "${G[@]}" -C "$T/repo2" add code.sh && "${G[@]}" -C "$T/repo2" commit -qm "fix(x, SPL-3): code lane"
+MX=$("${G[@]}" -C "$T/repo2" rev-parse HEAD)
 "${G[@]}" -C "$T/repo2" cherry-pick "$D44" >/dev/null && "${G[@]}" -C "$T/repo2" push -q origin HEAD:master
 M2=$("${G[@]}" -C "$T/repo2" rev-parse HEAD)
 run; rc=$?
-if (( rc == 0 )) && grep -qxE "LANDED [^ ]+ 44000000-0000-4000-8000-000000000001 $TASK c-222 $D44 $M1\^\.\.$M2" "$LOG" &&
-  [[ $(holds) == 1 ]] && grep -qF "landed on master as $M1^..$M2. Place a cross-vendor R7 seat on those master commit(s), its R7 line on $M2, by 2026-10-28T13:00:00Z" "$T/s/sent.log"; then
-  pass "44. both on master: one LANDED row and one note naming the master range $M1^..$M2, not the review sha"
+if (( rc == 0 )) && grep -qxE "LANDED [^ ]+ 44000000-0000-4000-8000-000000000001 $TASK c-222 $D44 $M1,$M2" "$LOG" &&
+  [[ $(holds) == 1 ]] && grep -qF "landed on master as $M1,$M2 (oldest first). Place a cross-vendor R7 seat on those master commit(s), its R7 line on $M2, by 2026-10-28T13:00:00Z" "$T/s/sent.log" &&
+  ! grep -q "$MX" "$T/s/sent.log" "$LOG"; then
+  pass "44. both on master: one LANDED row and one note naming the two master commits $M1,$M2, not the code lane's between them (N5) nor the review sha"
 else fail "44. land rc=$rc log=$(cat "$LOG") sent=$(cat "$T/s/sent.log") out=$(tail -3 "$T/out")"; fi
 run; rc=$?
 (( rc == 0 )) && [[ $(landed) == 1 && $(holds) == 1 ]] && pass "44. the next tick: no second LANDED row or note" ||
   fail "44. second tick rc=$rc log=$(cat "$LOG")"
 run DRY_RUN=1 RUN_PRE="sed -i '/^LANDED /d' '$LOG'"; rc=$?
-(( rc == 0 )) && grep -q "PLAN LANDED msg 44000000-0000-4000-8000-000000000001 (c-222 ${D44:0:12}) as $M1^..$M2" "$T/out" &&
+(( rc == 0 )) && grep -qF "PLAN LANDED msg 44000000-0000-4000-8000-000000000001 (c-222 ${D44:0:12}) $M1,$M2: the holder is told it landed on master as $M1,$M2 (oldest first)" "$T/out" &&
   [[ $(holds) == 1 ]] && pass "44. the dry run prints PLAN LANDED, sends nothing" || fail "44. dry rc=$rc out=$(tail -3 "$T/out")"
 rbrief g-111 "c-222@boxa (claude), SPL-1" "${M2:0:12}"
 sed -i 's#review/c002-x#review/c222-two#' "$S/g-111/lifetime/brief.md"
@@ -1905,7 +1930,7 @@ SHA0=$SHA SHA=$M2
 : >"$T/s/sent.log"
 f=$(msg 20261028T115945Z g-111@boxa "$(line g-111 grok PASS)" 44000000-0000-4000-8000-000000000003)
 run REVIEW_GO_MSG="$f"; refused "44. RED CONTROL: the PASS on the master sha with no LANDED row (the review branch is elsewhere)" $? 5 "not the reviewed ${M2:0:12}"
-printf 'LANDED 2026-10-28T12:30:00Z 44000000-0000-4000-8000-000000000001 %s c-222 %s %s^..%s\n' "$TASK" "$D44" "$M1" "$M2" >>"$LOG"
+printf 'LANDED 2026-10-28T12:30:00Z 44000000-0000-4000-8000-000000000001 %s c-222 %s %s,%s\n' "$TASK" "$D44" "$M1" "$M2" >>"$LOG"
 : >"$T/s/sent.log"
 f=$(msg 20261028T115950Z g-111@boxa "$(line g-111 grok PASS)" 44000000-0000-4000-8000-000000000002)
 run REVIEW_GO_MSG="$f"; rc=$?
@@ -1914,6 +1939,60 @@ if (( rc == 0 )) && [[ $(gos) == 0 ]] && grep -qE "^PASS [^ ]+ 44000000-0000-400
   pass "44. the post-land R7 PASS on the landed master sha -> the PASS row, no second GO"
 else fail "44. post-land PASS on master rc=$rc gos=$(gos) log=$(cat "$LOG") out=$(tail -3 "$T/out")"; fi
 SHA=$SHA0
+
+# --- 45. the post-land seat when the patch-id moved or nothing matched (SPL-6947, R7 c-134 W1, N3, N4, N6, N8) ---
+"${G[@]}" -C "$T/repo2" fetch -q origin master && "${G[@]}" -C "$T/repo2" checkout -q --detach origin/master
+printf 'l1\nl2\nl3\nl4\nl5\n' >"$T/repo2/five.md" && "${G[@]}" -C "$T/repo2" add five.md &&
+  "${G[@]}" -C "$T/repo2" commit -qm "docs(orc, SPL-2): five" && "${G[@]}" -C "$T/repo2" push -q origin HEAD:master
+B45=$("${G[@]}" -C "$T/repo2" rev-parse HEAD)
+"${G[@]}" -C "$T/repo2" commit -q --allow-empty -m "docs(orc, SPL-1): an empty note"
+P45=$("${G[@]}" -C "$T/repo2" rev-parse HEAD)
+sed -i 's/^l4$/l4 fixed/' "$T/repo2/five.md" && "${G[@]}" -C "$T/repo2" commit -qam "docs(orc, SPL-1): line 4"
+D45=$("${G[@]}" -C "$T/repo2" rev-parse HEAD)
+"${G[@]}" -C "$T/repo2" push -q origin HEAD:refs/heads/review/c222-five
+unmatched() { count "$LOG" "^UNMATCHED "; }
+reset
+f=$(dmsg 45000000-0000-4000-8000-000000000001 "$D45" review/c222-five)
+run REVIEW_GO_MSG="$f"; rc=$?
+(( rc == 0 )) && [[ $(gos) == 1 ]] && grep -qE "^POSTLAND .* $D45 due=2026-10-28T13:00:00Z n=2$" "$LOG" &&
+  pass "45. an empty commit plus a line edit: docs-only GO, POSTLAND n=2 due 13:00Z" || fail "45. GO rc=$rc log=$(cat "$LOG") out=$(tail -3 "$T/out")"
+run; rc=$?
+(( rc == 0 )) && [[ $(landed) == 0 && $(unmatched) == 0 && $(holds) == 0 ]] && pass "45. a tick before its due: no row, no note" ||
+  fail "45. before due rc=$rc log=$(cat "$LOG") sent=$(cat "$T/s/sent.log")"
+run REVIEW_GO_NOW=2026-10-28T13:30:00Z SEND_RC=1; rc=$?
+(( rc == 0 )) && [[ $(unmatched) == 0 ]] && grep -qE "POSTLAND UNMATCHED note to c-002(@boxa)? failed \(rc 1\); the next run tries again" "$T/out" &&
+  pass "45. past its due, the send fails: no UNMATCHED row, the next run tries again (N3)" ||
+  fail "45. failed send rc=$rc log=$(cat "$LOG") out=$(tail -3 "$T/out")"
+: >"$T/s/sent.log"
+run REVIEW_GO_NOW=2026-10-28T13:30:00Z; rc=$?
+if (( rc == 0 )) && grep -qxE "UNMATCHED [^ ]+ 45000000-0000-4000-8000-000000000001 $TASK c-222 $D45 -" "$LOG" && [[ $(holds) == 1 ]] &&
+  grep -qF "is not found on master by its due 2026-10-28T13:00:00Z" "$T/s/sent.log"; then
+  pass "45. not on master past its due: one UNMATCHED row, the holder told once to place the seat by hand (W1)"
+else fail "45. unmatched rc=$rc log=$(cat "$LOG") sent=$(cat "$T/s/sent.log") out=$(tail -3 "$T/out")"; fi
+run REVIEW_GO_NOW=2026-10-28T13:40:00Z; rc=$?
+(( rc == 0 )) && [[ $(unmatched) == 1 && $(holds) == 1 ]] && pass "45. the next tick: no second UNMATCHED row or note" ||
+  fail "45. second unmatched tick rc=$rc log=$(cat "$LOG")"
+# the land: another lane edits line 2 first, a context line of line 4's hunk, then both are rebased onto it
+"${G[@]}" -C "$T/repo2" checkout -q --detach "$B45"
+sed -i 's/^l2$/l2 other lane/' "$T/repo2/five.md" && "${G[@]}" -C "$T/repo2" commit -qam "docs(x, SPL-3): other lane, line 2"
+"${G[@]}" -C "$T/repo2" cherry-pick --allow-empty "$P45" >/dev/null && M45A=$("${G[@]}" -C "$T/repo2" rev-parse HEAD)
+"${G[@]}" -C "$T/repo2" cherry-pick "$D45" >/dev/null && M45B=$("${G[@]}" -C "$T/repo2" rev-parse HEAD)
+"${G[@]}" -C "$T/repo2" push -q origin HEAD:master
+pid() { "${G[@]}" -C "$T/repo2" show "$1" | git patch-id --stable | cut -d' ' -f1; }
+[[ -n "$(pid "$D45")" && "$(pid "$D45")" != "$(pid "$M45B")" ]] &&
+  pass "45. RED CONTROL: the rebased line 4 commit has another patch-id than the reviewed one" ||
+  fail "45. the patch-id did not move: $(pid "$D45") $(pid "$M45B")"
+: >"$T/s/sent.log"
+run REVIEW_GO_NOW=2026-10-28T14:00:00Z SEND_RC=5; rc=$?
+if (( rc == 0 )) && grep -qxE "LANDED [^ ]+ 45000000-0000-4000-8000-000000000001 $TASK c-222 $D45 $M45A,$M45B" "$LOG" && [[ $(holds) == 1 ]] &&
+  grep -qF "landed on master as $M45A,$M45B (oldest first). Place a cross-vendor R7 seat on those master commit(s), its R7 line on $M45B, by 2026-10-28T15:00:00Z" "$T/s/sent.log"; then
+  pass "45. landed with a moved patch-id and an empty commit: matched by subject and files, one LANDED row, due by the land + 1 h (W1, N4, N6)"
+else fail "45. moved patch-id rc=$rc log=$(cat "$LOG") sent=$(cat "$T/s/sent.log") out=$(tail -3 "$T/out")"; fi
+printf 'POSTLAND 2026-10-27T13:59:00Z 45000000-0000-4000-8000-000000000009 %s c-222 %s due=2026-10-27T14:59:00Z n=1\n' "$TASK" "$D45" >>"$LOG"
+: >"$T/s/sent.log"
+run REVIEW_GO_NOW=2026-10-28T14:00:00Z; rc=$?
+(( rc == 0 )) && [[ $(holds) == 0 ]] && ! grep -qE "^(LANDED|UNMATCHED) .* 45000000-0000-4000-8000-000000000009 " "$LOG" &&
+  pass "45. a POSTLAND row older than 24 h: no row, no note (N8)" || fail "45. old row rc=$rc log=$(cat "$LOG")"
 
 echo "spl-review-go: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

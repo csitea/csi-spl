@@ -39,6 +39,11 @@
 # (red.runs in the state dir), never "t1" for a workspace's red.
 # ISSUE_CLOSE_WS_RUN replaces the action for them (tests).
 #
+# Lane orphans (SPL-6913): with ISSUE_LANE_ORPHANS=1 (box.env or the env; off
+# by default) the holder's box then runs do_spl_issue_lane_orphans: a wip
+# issue every lane has left is set done when a commit closes its key, else
+# ended onhold with the reason. A red run counts as a red tick.
+#
 # Exit: 0 ran (or not this box, or another run held the lock), 1 the action
 # failed, 2 a refusal (worktree, no ./run).
 set -uo pipefail
@@ -148,6 +153,24 @@ say "START issue-close-landed $env_name $tenant"
 run_logged "" bash -c 'cd "$1" && shift && exec "$@"' _ "$ORC" env ENV="$env_name" TENANT_ID="$tenant" DESK_AGENT="${ISSUE_CLOSE_AGENT:-$SPL_RSP_AGENT}" \
     DESK_BOX="${ISSUE_CLOSE_BOX:-${rsp:-box-rsp}}" ISSUE_CLOSE_STATE_DIR="$state" ISSUE_CLOSE_HOLDER=1 DRY_RUN=0 \
     timeout 900 ./run -a do_spl_issue_close_landed; rc=$?
+
+# SPL-6913: the wip issues every lane has left (do_spl_issue_lane_orphans), run
+# after the closer so a fix it just closed is not ended. OFF by default: on
+# only with ISSUE_LANE_ORPHANS=1 in <SPOOL_ROOT>/box.env (or the env), and then
+# only on the box of the dispatch lease holder, as the closer's holder mode, so
+# no issue gets two comments. Same desk as the closer.
+orph="${ISSUE_LANE_ORPHANS:-$(box_env ISSUE_LANE_ORPHANS)}"
+if [ "$orph" = 1 ]; then
+  read -r holder _ <"$root/dispatch/lease" 2>/dev/null || holder=""
+  if [[ "$holder" == *@* ]] && [ "${holder#*@}" = "$(box_env SPOOL_BOX_TAG)" ]; then
+    # shellcheck disable=SC2016 # $1 and $@ expand in the inner bash
+    run_logged "lane-orphans" bash -c 'cd "$1" && shift && exec "$@"' _ "$ORC" env SPOOL_ROOT="$root" ENV="$env_name" TENANT_ID="$tenant" \
+      DESK_AGENT="${ISSUE_CLOSE_AGENT:-$SPL_RSP_AGENT}" DESK_BOX="${ISSUE_CLOSE_BOX:-${rsp:-box-rsp}}" DRY_RUN=0 \
+      timeout 600 ./run -a do_spl_issue_lane_orphans || rc=1
+  else
+    say "OK lane-orphans: the dispatch holder ${holder:-<none>} is not on this box; its box sweeps"
+  fi
+fi
 
 wrl="$ORC/src/bash/features/spawn-agents/lib/workspace-repo.inc.sh"
 if [ -r "$wrl" ]; then

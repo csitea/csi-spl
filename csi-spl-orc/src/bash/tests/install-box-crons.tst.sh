@@ -181,7 +181,8 @@ measured="$(cut -d' ' -f1 <<<"$reach" | sort)"
 [ "$rc" -eq 0 ] && [ -n "$measured" ] && [ "$marked" = "$measured" ] && grep -qx issue-close-landed <<<"$marked" \
   && pass "7. the $(wc -l <<<"$marked") rows marked desk are the rows whose job reaches a desk" \
   || fail "7. desk marks != code (rc $rc); marked only: $(comm -23 <(echo "$marked") <(echo "$measured") | tr '\n' ' ')measured only: $(comm -13 <(echo "$marked") <(echo "$measured") | tr '\n' ' ')($reach)"
-grep -q '^issue-close-landed do_spl_issue_close_landed > .* > spl_desk_dir$' <<<"$reach" \
+# SPL-6913: the cron also runs do_spl_issue_lane_orphans, whose path to the desk is shorter.
+grep -qE '^issue-close-landed do_spl_issue_(close_landed|lane_orphans) > .* > spl_desk_dir$' <<<"$reach" \
   && pass "7. ...each with the call path that reaches it" || fail "7. no call path for issue-close-landed ($reach)"
 
 # --- 8. the desk rows run as the desk user (SPL-4558) ----------------------------

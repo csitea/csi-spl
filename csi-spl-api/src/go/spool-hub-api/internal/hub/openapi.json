@@ -25273,6 +25273,10 @@
                             },
                             "type": "object"
                           },
+                          "network_redacted": {
+                            "description": "true when the box reported network facts this reader may not see (spec 071 T13b, the T13 directory gate); network is then omitted",
+                            "type": "boolean"
+                          },
                           "online": {
                             "type": "boolean"
                           },

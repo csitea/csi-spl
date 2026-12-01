@@ -240,11 +240,14 @@ type viewBox struct {
 	// The box's fact sheet from its last hello that carried one (box_facts.go,
 	// kept in rdb 0140), collected by the box at FactsReportedAt; every key is
 	// omitted for a box that has never sent one ("not reported yet").
-	OS              *wire.HostOS      `json:"os,omitempty"`
-	Runtimes        map[string]string `json:"runtimes,omitempty"`
-	System          *wire.HostSystem  `json:"system,omitempty"`
-	Network         *wire.HostNetwork `json:"network,omitempty"`
-	FactsReportedAt *string           `json:"facts_reported_at,omitempty"`
+	OS       *wire.HostOS      `json:"os,omitempty"`
+	Runtimes map[string]string `json:"runtimes,omitempty"`
+	System   *wire.HostSystem  `json:"system,omitempty"`
+	Network  *wire.HostNetwork `json:"network,omitempty"`
+	// NetworkRedacted: the box reported network facts this reader may not
+	// see (box_facts_network.go, the T13 directory gate); Network is omitted.
+	NetworkRedacted bool    `json:"network_redacted,omitempty"`
+	FactsReportedAt *string `json:"facts_reported_at,omitempty"`
 	// AgentPresence is each roster agent's presence: its box's (presence.go),
 	// except "not_running" for one its online box says does not run
 	// (agent_run.go, t1 bc1a43e1).
@@ -306,6 +309,7 @@ func (s *Server) handleViewRoster(w http.ResponseWriter, r *http.Request, t stor
 	}
 	s.mu.Unlock()
 	s.loadHostFacts(r.Context(), t.ID)
+	gate := &networkGate{s: s, ctx: r.Context(), tenant: t.ID, hum: hum}
 	out := make([]viewBox, 0, len(rs.Boxes))
 	for i, b := range rs.Boxes {
 		v := viewBox{BoxID: b.BoxID, PubKey: base64.StdEncoding.EncodeToString(b.PubKey), Revoked: b.Revoked, Agents: b.Agents, Online: online[i]}
@@ -316,12 +320,7 @@ func (s *Server) handleViewRoster(w http.ResponseWriter, r *http.Request, t stor
 			at := rfc(b.LastHelloAt)
 			v.LastHelloAt = &at
 		}
-		facts := s.hosts.get(t.ID, b.BoxID)
-		v.OS, v.Runtimes, v.System, v.Network = facts.os, facts.runtimes, facts.system, facts.network
-		if !facts.reportedAt.IsZero() {
-			at := rfc(facts.reportedAt)
-			v.FactsReportedAt = &at
-		}
+		v.setFacts(s.hosts.get(t.ID, b.BoxID), gate)
 		if len(v.Agents) > 0 {
 			v.AgentPresence = make(map[string]agentPresence, len(v.Agents))
 			for _, id := range v.Agents {

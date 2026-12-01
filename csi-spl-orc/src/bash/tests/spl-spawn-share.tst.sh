@@ -49,6 +49,13 @@
 #      at most 4 + 6 x 6 = 40 of them (red before the fix: about 5 per
 #      -reviewer seat); (b) CONTROL the map is the pinned JSON (jq -S), a
 #      repeated id keeps its last class; (c) CONTROL no seat -> {}
+#  17. spl_spawn_share_jq's bypasses look a log line's ask up in an index
+#      built once (perf round 23 row 02, SPL-6935): (a) CONTROL the pinned
+#      list: a done ask (its lane), an ask the hub does not have (logged), an
+#      ask flagged bypass on the hub (only its hub entry), a duplicate id (the
+#      first row wins), a null hub ask_id taken by a log line with no ask;
+#      (b) the program holds no scan of the asks inside the $log[] iteration
+#      and builds its index once (red before the fix)
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -296,6 +303,38 @@ check "16b CONTROL the map (jq -S): the slug edge cases, last wins on a repeated
 check "16c CONTROL no review seat in the asks -> {}" "{}" "$(SPOOL_ROOT="$S16/spool" bash -c '
     source "$1/src/bash/run/spl-spawn-share.func.sh"
     spl_spawn_share_seats <(printf "{\"asks\": []}")' _ "$PROJ_ROOT")"
+
+# 17. the bypass list looks the log's asks up in an index --------------------------
+mkdir -p "$T/fx17"
+cp "$T/fx/lanes.json" "$T/fx/briefs.json" "$T/fx17/"
+jq -n -c '{asks: [
+ {ask_id: "h1", state: "done", reason: "placed: c-701@boxa", class: "bug"},
+ {ask_id: "h3", state: "queued", class: "feature", flag: "bypass", flag_msg: "m3", flag_by: "c-001@boxa", flag_at: "2026-01-15T10:03:00Z", summary: "s3"},
+ {ask_id: "h4", state: "queued", class: "bug"},
+ {ask_id: "h4", state: "done", reason: "placed: c-704@boxa", class: "bug"},
+ {ask_id: null, state: "dead", class: "bug"}]}' >"$T/fx17/asks.json"
+jq -n -c '[
+ {at: "2026-01-15T10:01:00Z", ask: "h1", msg: "m1", by: "c-001@boxa", state: "logged", lane: "", summary: "s1"},
+ {at: "2026-01-15T10:02:00Z", ask: "gone", msg: "m2", by: "c-001@boxa", state: "logged", lane: "", summary: "s2"},
+ {at: "2026-01-15T10:03:30Z", ask: "h3", msg: "m3", by: "c-001@boxa", state: "logged", lane: "", summary: "s3"},
+ {at: "2026-01-15T10:04:00Z", ask: "h4", msg: "m4", by: "c-001@boxa", state: "logged", lane: "", summary: "s4"},
+ {at: "2026-01-15T10:05:00Z", msg: "m5", by: "c-001@boxa", state: "logged", lane: "", summary: "s5"}]' >"$T/fx17/log.json"
+want17="$(jq -n -S -c '[
+ {at: "2026-01-15T10:01:00Z", ask: "h1", msg: "m1", by: "c-001@boxa", state: "done", lane: "c-701@boxa", summary: "s1"},
+ {at: "2026-01-15T10:02:00Z", ask: "gone", msg: "m2", by: "c-001@boxa", state: "logged", lane: "", summary: "s2"},
+ {at: "2026-01-15T10:03:00Z", ask: "h3", msg: "m3", by: "c-001@boxa", state: "queued", lane: "", summary: "s3"},
+ {at: "2026-01-15T10:04:00Z", ask: "h4", msg: "m4", by: "c-001@boxa", state: "queued", lane: "", summary: "s4"},
+ {at: "2026-01-15T10:05:00Z", msg: "m5", by: "c-001@boxa", state: "dead", lane: "", summary: "s5"}]')"
+check "17a CONTROL the bypasses (jq -S): a done ask's lane, a missing ask logged, a hub bypass once, the first of a duplicate id, a null id" \
+  "$want17" "$(shr "$DAY" 'jq -S -c .bypasses <<<"$SHARE"' FX="$T/fx17")"
+prog17="$(sed -n '/^spl_spawn_share_jq() {/,/^}/p' "$PROJ_ROOT/src/bash/run/spl-spawn-share.func.sh")"
+loop17="$(sed -n '/\[\$log\[\]/,/sort_by(\.at)/p' <<<"$prog17")"
+if [[ -n "$loop17" ]] && ! grep -qF '$asks.asks' <<<"$loop17" &&
+  [[ "$(grep -cF 'reduce $asks.asks[] as $r' <<<"$prog17")" == 1 ]]; then
+  pass "17b the \$log[] iteration holds no scan of the asks; the index is built once"
+else
+  fail "17b the \$log[] iteration scans the asks per line, or the index is not built once: $(grep -nF '$asks.asks' <<<"$loop17" | tr -s ' \n' ' ')"
+fi
 
 echo "$fails failure(s)"
 ((fails == 0))

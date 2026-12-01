@@ -138,6 +138,9 @@ spl_spawn_share_sample_due() {
 # lane placed by a review seat (a key of seats.json, SPL-6221) takes its
 # brief's class first: its own brief on this box, else the queued brief its
 # ask names, else the ask's class (feature, as queued).
+# A bypass log line's ask is looked up in an index of the asks built once,
+# keyed by the id's tojson (a null id is a key too, as == matches it), the
+# first row kept (perf round 23 row 02): no scan of the asks per log line.
 spl_spawn_share_jq() {  # DIR
   local phase bands
   read -r phase bands < <(spl_spawn_share_phase)
@@ -166,10 +169,11 @@ spl_spawn_share_jq() {  # DIR
             | (if $known > 0 then ($n * 100 / $known | floor) else 0 end) as $p
             | .value = {n: $n, pct: $p, lo: $b[0], hi: $b[1], verdict: verdict($known == 0; $p; $b),
                 capped: ($phase == "night" and $c != "feature" and ($h24.by[$c].pct // -1) >= $h24.by[$c].hi)})),
-       bypasses: ([$asks.asks[] | select((.flag // "") == "bypass")
+       bypasses: ((reduce $asks.asks[] as $r ({}; ($r.ask_id | tojson) as $k | if has($k) then . else .[$k] = $r end)) as $ix
+                  | [$asks.asks[] | select((.flag // "") == "bypass")
                    | {ask: .ask_id, msg: .flag_msg, by: .flag_by, at: .flag_at, state: .state,
                       lane: (if .state == "done" then (.reason // "" | sub("^placed: "; "")) else "" end), summary: .summary}]
-                  + [$log[] | .ask as $a | ([$asks.asks[] | select(.ask_id == $a)] | .[0]) as $h
+                  + [$log[] | $ix[.ask | tojson] as $h
                      | select(($h.flag // "") != "bypass")
                      | if $h then . + {state: $h.state, lane: (if $h.state == "done" then ($h.reason // "" | sub("^placed: "; "")) else "" end)} else . end]
                   | sort_by(.at))}'

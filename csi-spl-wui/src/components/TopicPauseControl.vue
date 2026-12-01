@@ -8,7 +8,9 @@
      one-tap Resume. One click pauses (PUT /v1/topics/{task_id}/pause), with
      no reason; the hub writes the notice into the topic (6.2). A refusal
      keeps its line under the button. The tap area is 44 px on a phone,
-     an invisible ::after, so the row does not grow. -->
+     an invisible ::after, so the row does not grow. Never on the lobby task
+     itself nor an archived topic: the hub refuses both whoever asks
+     (pauseOffered; R7 W1, W2). -->
 <template>
   <span v-if="shown" class="topic-pause" data-testid="topic-pause-control">
     <button
@@ -29,11 +31,11 @@
 <script setup lang="ts">
 import { useTopicPause } from '~/composables/useTopicPause'
 
-const props = defineProps<{ taskId: string, card?: unknown }>()
+const props = defineProps<{ taskId: string, card?: unknown, archivedAt?: string }>()
 const { t } = useI18n({ useScope: 'global' })
-const { pause, allowed, busy, status, failed, set } = useTopicPause(() => props.taskId, () => props.card)
+const { pause, offered, allowed, busy, status, failed, set } = useTopicPause(() => props.taskId, () => props.card, () => props.archivedAt)
 /* a failed pause keeps its line while the button stays */
-const shown = computed(() => Boolean(props.taskId) && allowed.value && !pause.value)
+const shown = computed(() => offered.value && allowed.value && !pause.value)
 </script>
 
 <style scoped>

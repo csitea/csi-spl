@@ -1,7 +1,8 @@
 // Spec 179 row B6 (SPL-6969; owner HUM-10: "Pause all agents on this
-// discussion. No need to stand by"). Real browser, mock tenant, the #lobby
-// fixture topic (its card is HUM-1's, the signed-in member's) open in the
-// topic pane, phone 390 then desktop 1440:
+// discussion. No need to stand by"). Real browser, mock tenant, a #lobby
+// topic (task bbbb..., its card is HUM-1's, the signed-in member's; not the
+// lobby task itself, which the hub refuses) open in the topic pane, phone 390
+// then desktop 1440:
 //
 //   P1 header     the topic header offers "Pause agents"; one tap
 //                 pauses: the header shows "Agents paused" with "by <who>",
@@ -17,6 +18,10 @@
 //   P7 locked     policy "admins", a plain member, the topic already paused:
 //                 the badge is a label (no button), no Pause control, and the
 //                 card menu's entry is disabled with its reason
+//   P8 lobby      the lobby task itself (the welcome card, aaaa...): no Pause
+//                 in its header, no entry in its card's menu (409 lobby_task)
+//   P9 archived   an archived topic opened by its id: the Archived badge, no
+//                 Pause (409 topic_archived)
 //
 //   BASE_URL=<generated bundle> node tests/e2e/topic-pause.test.mjs
 import { createRequire } from 'node:module'
@@ -24,8 +29,14 @@ import { pathToFileURL } from 'node:url'
 import { startServer } from './lib/server.mjs'
 import { CHROME_LAUNCH_ARGS } from './lib/viewport.mjs'
 
-const LIVE = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
-const CARD = '11111111-1111-4111-8111-111111111111'
+const LIVE = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
+const CARD = '22222222-2222-4222-8222-222222222222'
+/* the mock's lobby task and its welcome card (mock-ids.ts MOCK_LOBBY_TASK_ID) */
+const LOBBY = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+const LOBBY_CARD = '11111111-1111-4111-8111-111111111111'
+/* an archived topic of HUM-1's, added through spool.mock.extra-messages */
+const ARCH = 'a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a1a1'
+const ARCH_CARD = 'b1b1b1b1-b1b1-4b1b-8b1b-b1b1b1b1b1b1'
 const CLAIMS = { hum: 'HUM-1', email: 'member@example.com', name: 'FirstName LastName', t: 't1' }
 const PANE = '[data-test=topic-section]'
 const BTN = `${PANE} [data-testid=topic-pause-btn]`
@@ -69,7 +80,7 @@ const has = (sel) => Boolean(document.querySelector(sel))
 const gone = (sel) => !document.querySelector(sel)
 
 /* A tab signed in to the mock (local `extra` hooks first), the fixture topic open in the topic pane. */
-async function openTab(browser, base, width, extra = {}) {
+async function openTab(browser, base, width, extra = {}, topic = LIVE) {
   const p = await browser.newPage()
   const phone = width < 600
   await p.setViewport({ width, height: phone ? 844 : 900, isMobile: phone, hasTouch: phone })
@@ -78,7 +89,7 @@ async function openTab(browser, base, width, extra = {}) {
     window.addEventListener('error', (e) => window.__errs.push(String(e.message || '')))
     try {
       localStorage.setItem('spool.mock.session', JSON.stringify(claims))
-      for (const k of ['spool.mock.archive_policy', 'spool.mock.role', 'spool.mock.paused-topics', 'spool.mock.pause-fault']) localStorage.removeItem(k)
+      for (const k of ['spool.mock.archive_policy', 'spool.mock.role', 'spool.mock.paused-topics', 'spool.mock.pause-fault', 'spool.mock.extra-messages']) localStorage.removeItem(k)
       for (const [k, v] of Object.entries(extra)) localStorage.setItem(k, v)
     } catch { /* about:blank */ }
   }, CLAIMS, extra)
@@ -86,7 +97,7 @@ async function openTab(browser, base, width, extra = {}) {
   await p.waitForSelector('[data-testid=sidebar-rail]', { timeout: NAV })
   await p.evaluate(async (to) => {
     await document.querySelector('#__nuxt').__vue_app__.config.globalProperties.$router.push(to)
-  }, `/lobby?topic=${LIVE}`)
+  }, `/lobby?topic=${topic}`)
   await p.waitForSelector(`${PANE} [data-test=topic-head-row2]`, { timeout: 15000 })
   return p
 }
@@ -105,9 +116,9 @@ const tapBox = (sel) => {
 }
 
 /** Open the middle card's menu; its items as `<testid>[:off]`. */
-async function menuItems(p) {
+async function menuItems(p, mid = MID) {
   for (let i = 0; i < 2; i++) {
-    await p.evaluate((sel) => document.querySelector(`${sel} [data-testid=msg-menu-btn]`)?.click(), MID)
+    await p.evaluate((sel) => document.querySelector(`${sel} [data-testid=msg-menu-btn]`)?.click(), mid)
     for (let t = 0; t < 20; t++) {
       await sleep(150)
       const got = await p.evaluate(() => [...document.querySelectorAll('[data-testid=msg-menu] [role=menuitem]')]
@@ -205,6 +216,26 @@ async function lockedFlow(browser, base, width, tag) {
   await p.close()
 }
 
+/* P8 + P9: where the hub refuses whoever asks, nothing offers Pause (R7 W1, W2) */
+async function refusedFlow(browser, base) {
+  const tag = 'desktop 1440'
+  const lobby = await openTab(browser, base, 1440, {}, LOBBY)
+  await sleep(1500)
+  check(`${tag}: P8 the lobby task's header offers no Pause`, await lobby.evaluate(gone, `${PANE} [data-testid=topic-pause-control]`) && await lobby.evaluate(gone, BADGE))
+  const mid = `.spool-main article.msg[data-msg-id="${LOBBY_CARD}"]`
+  await lobby.waitForSelector(mid, { timeout: 15000 })
+  const items = await menuItems(lobby, mid)
+  check(`${tag}: P8 the welcome card's menu has no Pause / Resume agents`, items.length > 0 && !items.some((i) => /^msg-menu-topic-(pause|resume)/.test(i)), items)
+  await closeMenu(lobby)
+  await lobby.close()
+  const row = { msg_id: ARCH_CARD, task_id: ARCH, ts: '2026-09-18T10:05:00Z', from: 'HUM-1', from_box: 'box-wui', to: '@channel', kind: 'note', body: 'An archived topic', channel: 'lobby', is_parent: 1, archived_at: '2026-11-30T10:00:00Z', archived_by: 'HUM-1' }
+  const arch = await openTab(browser, base, 1440, { 'spool.mock.extra-messages': JSON.stringify([row]) }, ARCH)
+  const archived = await until(arch, has, 8000, `${PANE} header [data-testid=archived-badge], ${PANE} header .archived-badge`)
+  await sleep(500)
+  check(`${tag}: P9 an archived topic: the Archived badge, no Pause`, archived && await arch.evaluate(gone, `${PANE} [data-testid=topic-pause-control]`), { archived })
+  await arch.close()
+}
+
 const server = await startServer()
 const browser = await launch()
 let code = 0
@@ -215,6 +246,7 @@ try {
     await lockedFlow(browser, server.base, w, tag)
   }
   await menuFlow(browser, server.base)
+  await refusedFlow(browser, server.base)
 } catch (e) {
   console.error(e)
   code = 1

@@ -24,11 +24,11 @@
       <ArchivedBadge v-if="archivedAt" :at="archivedAt" :show-when="true" :task-id="topic.parentTaskId || ''" @unarchived="archivedAt = ''" />
       <!-- spec 179 B6: "Agents paused by <who>"; a one-tap Resume for a viewer who may -->
       <LazyPausedBadge v-if="topic.parentTaskId && paused" header :task-id="topic.parentTaskId" :card="openingCard" />
-      <!-- spec 179 B6 (6.3 step 2): Pause agents, for a viewer who may, while the topic is live. In
+      <!-- spec 179 B6 (6.3 step 2): Pause agents, for a viewer who may, while the topic is live (not archived, not the lobby task: R7 W1, W2). In
            the badge's place, not on row 2: at 360-390 px row 2 has no room left beside the
            priority bar (topic-priority-phone.test.mjs). Eager, not Lazy: it paints with the
            title, so the title does not narrow when it mounts (phone-topic-header-width) -->
-      <TopicPauseControl v-if="topic.parentTaskId && !paused" :task-id="topic.parentTaskId" :card="openingCard" />
+      <TopicPauseControl v-if="topic.parentTaskId && !paused" :task-id="topic.parentTaskId" :card="openingCard" :archived-at="archivedAt" />
       <UiCloseButton side="end" class="icon-btn topic-close" data-test="topic-pane-close" @click="topic.close()" />
       <!-- SPL-5349 (owner HUM-10, t1 2fafde5c, option A): row 2 under the full
            title - the topic's priority left (spec 150 B7), the replies' height

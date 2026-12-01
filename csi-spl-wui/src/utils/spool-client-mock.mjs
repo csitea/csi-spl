@@ -17,6 +17,7 @@ import { mentionedIds } from './notify.mjs'
 import { mockBoxSendRefusal } from './box-lock.mjs'
 import { TOPIC_PRIORITY_DEFAULT } from './topic-list-order.mjs'
 import { LOOP_KEYS, loopBody, loopFormError } from './topic-loops.mjs'
+import { pauseRefusal } from './topic-pause.mjs'
 
 /** The priorities set in this mock, over the e2e hook `spool.mock.priorities`
     = { <task_id>: 1..5 } (spec 189 B5: a channel that holds unread P1 cards). */
@@ -341,11 +342,18 @@ export function mockOnTopicPriority(fn) {
  * (row B2): e2e hook `spool.mock.pause-fault` = a token (e.g. not_allowed)
  * answers 403 with it. A change writes the hub's notice into the topic (6.2)
  * and sends the `topic_paused` frame to the browser's other tabs; a repeat
- * changes nothing, as the hub's.
+ * changes nothing, as the hub's. The lobby task itself and an archived
+ * topic answer 409 lobby_task / topic_archived, as B2 does (R7 W1, W2).
  */
+/* the mock's lobby task (mock-ids.ts MOCK_LOBBY_TASK_ID; a .ts module, so not imported here) */
+const MOCK_LOBBY_TASK = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+
 export function mockSetTopicPaused(state, id, paused) {
   const fault = storageGetJson('spool.mock.pause-fault', null)
   if (fault) throw Object.assign(new Error(`spool 403 ${fault}`), { status: 403, token: String(fault) })
+  const arch = (state.archived || []).find((m) => m.archived_at && m.task_id === id)
+  const refused = pauseRefusal(id, MOCK_LOBBY_TASK, arch ? arch.archived_at : '')
+  if (refused) throw Object.assign(new Error(`spool 409 ${refused}`), { status: 409, token: refused })
   const was = mockPauseFields(state, id).paused
   if (was === paused) return { task_id: id, ...mockPauseFields(state, id) }
   const at = new Date().toISOString()

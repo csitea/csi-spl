@@ -29,6 +29,38 @@ export function mayPauseTopic(card, viewerId, me) {
 }
 
 /**
+ * The hub's refusal of a pause or resume it always refuses, whoever asks
+ * (B2, spec 179 3.1): the lobby task itself (409 lobby_task: pause one
+ * topic, not the whole lobby) and an archived topic (409 topic_archived).
+ * '' when the hub may take it. The mock answers with it (spool-client-mock.mjs).
+ *
+ * @param {string} taskId the topic
+ * @param {string} lobbyTaskId the workspace's lobby task (useLive().lobbyTaskId)
+ * @param {unknown} archivedAt the topic's archive stamp, '' when live
+ * @returns {'' | 'lobby_task' | 'topic_archived'}
+ */
+export function pauseRefusal(taskId, lobbyTaskId, archivedAt) {
+  if (taskId && lobbyTaskId && taskId === lobbyTaskId) return 'lobby_task'
+  if (archivedAt) return 'topic_archived'
+  return ''
+}
+
+/**
+ * Whether a view offers Pause / Resume at all (R7 W1, W2 of SPL-6969): a
+ * topic the hub would refuse whoever asks is offered nothing, neither the
+ * header's button, the badge's Resume nor the card menu's entry. Who may
+ * is mayPauseTopic, on top of this.
+ *
+ * @param {string} taskId
+ * @param {string} lobbyTaskId
+ * @param {unknown} archivedAt
+ * @returns {boolean}
+ */
+export function pauseOffered(taskId, lobbyTaskId, archivedAt) {
+  return Boolean(taskId) && pauseRefusal(taskId, lobbyTaskId, archivedAt) === ''
+}
+
+/**
  * The card menu's pause entry for a topic card (desktop list; the phone
  * sheet is measured to fit whole, there the header's control does it):
  * Pause agents while live, Resume agents while paused. A viewer the policy

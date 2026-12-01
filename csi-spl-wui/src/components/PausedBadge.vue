@@ -37,8 +37,9 @@ import { useTopicPause } from '~/composables/useTopicPause'
 const props = defineProps<{ taskId: string, card?: unknown, header?: boolean }>()
 const { t } = useI18n({ useScope: 'global' })
 const people = useHumanNames()
-const { pause, allowed, busy, status, failed, set } = useTopicPause(() => props.taskId, () => props.card)
-const canResume = computed(() => Boolean(props.header && allowed.value))
+const { pause, offered, allowed, busy, status, failed, set } = useTopicPause(() => props.taskId, () => props.card)
+/* never a Resume the hub refuses whoever asks (the lobby task itself; R7 W1) */
+const canResume = computed(() => Boolean(props.header && offered.value && allowed.value))
 const who = computed(() => (pause.value?.by ? people.label(pause.value.by) : ''))
 const title = computed(() => {
   const p = pause.value

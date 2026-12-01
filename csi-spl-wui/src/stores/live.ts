@@ -10,6 +10,7 @@ import { currentPageSize } from '~/composables/usePageSize'
 import { matchesSearch, mergeById, newestFirst, pendingRow, rootAndReplies, windowed, withoutMsg } from '~/utils/feed.mjs'
 import { catchUp, isDoor, withSessionRetry } from '~/utils/live-follow.mjs'
 import { channelView, parseMention } from '~/utils/channel-feed.mjs'
+import { fillShortList, moreToLoad } from '~/utils/feed-read.mjs'
 import { emptySendError, isEmptySend, sendFallbackNote, sendWithResend } from '~/utils/send-failure.mjs'
 import { takeMsgId } from '~/utils/offline-queue.mjs'
 import { uploadWithFreshToken } from '~/utils/upload-retry.mjs'
@@ -25,6 +26,9 @@ export { WINDOW }
    other turn only reveals rows already held, so a turn is half a hub read. */
 const MAX_ALL_ROWS = 1000
 const MAX_PAGES = 2 * Math.ceil(MAX_ALL_ROWS / WINDOW)
+
+/** SPL-6954: at most this many older pages fill a first page shorter than one page of rows (currentPageSize(), SPL-6933). */
+const FILL_PAGES = 5
 
 type FeedKey = 'main' | 'pane'
 /** `all`: also page to the oldest row (a pinned root needs it); the pane always does.
@@ -66,6 +70,8 @@ function liveState(key: FeedKey) {
     reading: ref(false),
     /** The open topic's read mark (t:<id> count) from before this open read it: its first message shows what was new then. */
     seenAtOpen: ref<number | undefined>(undefined),
+    /** SPL-6954: the short-page fill stopped at its page cap with a cursor left. */
+    fillCapped: ref(false),
     off: null as (() => void) | null,
     offReconnect: null as (() => void) | null,
     offEdited: null as (() => void) | null,
@@ -75,11 +81,21 @@ function liveState(key: FeedKey) {
 
 /** What the panes render, derived from the state: newest first, in windows, /search filtered. */
 function liveViews(s: ReturnType<typeof liveState>) {
-  const { messages, search, visible, olderCursor } = s
+  const { messages, search, visible, olderCursor, fillCapped } = s
+  /*
+   * SPL-6954 (owner, t1 07de163f): the hub names an older page (`next`) when
+   * its page of rows was full, before it drops the rows this reader may not
+   * see (a box lock, moderation). A cursor alone is no Load more: the rule of
+   * SPL-6926 (moreToLoad), counted in the rows this list shows.
+   */
+  const more = (v: { hasOlder: boolean, rows: unknown[] }) => moreToLoad({
+    hidden: v.hasOlder, cursor: olderCursor.value, shown: v.rows.length, page: currentPageSize(),
+    searching: Boolean(search.value.trim()), capped: fillCapped.value,
+  })
   const filtered = computed(() => newestFirst(messages.value.filter((m) => matchesSearch(m, search.value))))
   const view = computed(() => windowed(filtered.value, visible.value))
   const newestFirstRows = computed(() => view.value.rows as SpoolMessage[])
-  const hasOlder = computed(() => view.value.hasOlder || Boolean(olderCursor.value))
+  const hasOlder = computed(() => more(view.value))
   /*
    * #lobby pane 2. The room is one task and follow-ups are later messages of
    * that task, usually with no parent_task_id. They are replies: pane 2 keeps
@@ -87,7 +103,7 @@ function liveViews(s: ReturnType<typeof liveState>) {
    */
   const lobbyView = computed(() => channelView(messages.value, { search: search.value, visible: visible.value }))
   const lobbyRows = computed(() => lobbyView.value.rows as SpoolMessage[])
-  const lobbyHasOlder = computed(() => lobbyView.value.hasOlder || Boolean(olderCursor.value))
+  const lobbyHasOlder = computed(() => more(lobbyView.value))
   const topic = computed(() => rootAndReplies(messages.value.filter((m) => matchesSearch(m, search.value))))
   return Object.assign(s, { view, newestFirstRows, hasOlder, lobbyView, lobbyRows, lobbyHasOlder, topic })
 }
@@ -237,12 +253,52 @@ async function readNewest(s: Live, id: string, opts: OpenOpts) {
     s.olderCursor.value = data.next
     s.archivedAt.value = archiveStamp(data)
     if (opts.all || s.key === 'pane') await loadAll(s)
+    /* SPL-6954: not awaited - the first page is on screen; the fill only reads behind it */
+    void fillFirstPage(s, id)
     readOpen(s)
   } catch (e) {
     fail(s, e, s.i18n.t('feed.error.load_failed'))
   } finally {
     s.loading.value = false
   }
+}
+
+/**
+ * SPL-6954: the next older page into the held rows, the window kept (Load
+ * more widens it; the fill below does not).
+ */
+async function readBehind(s: Live, id: string) {
+  const { olderCursor, loadingOlder } = s
+  if (!olderCursor.value || s.taskId.value !== id || loadingOlder.value) return
+  loadingOlder.value = true
+  try {
+    const data = await s.api.getTopic(id, { order: 'desc', limit: currentPageSize(), before: olderCursor.value })
+    if (s.taskId.value !== id) return
+    merge(s, data.messages)
+    olderCursor.value = data.next
+  } catch {
+    olderCursor.value = null
+  } finally {
+    loadingOlder.value = false
+  }
+}
+
+/**
+ * SPL-6954: a first page that shows fewer rows than one page (currentPageSize()) and still has a
+ * cursor reads the older pages behind it (at most FILL_PAGES), so Load more
+ * never sits under a short list with nothing behind it and no message is out
+ * of reach. The lobby (main) counts its topic starters, the pane its rows.
+ */
+async function fillFirstPage(s: Live, id: string) {
+  s.fillCapped.value = false
+  const shown = () => (s.key === 'main' ? s.lobbyView.value : s.view.value).rows.length
+  const capped = await fillShortList({
+    cursor: () => s.olderCursor.value,
+    cards: shown,
+    same: () => s.taskId.value === id,
+    readOlder: () => readBehind(s, id),
+  }, { page: currentPageSize(), maxPages: FILL_PAGES })
+  if (s.taskId.value === id) s.fillCapped.value = capped
 }
 
 /** A message that is not part of the open task, shown in this feed anyway. */

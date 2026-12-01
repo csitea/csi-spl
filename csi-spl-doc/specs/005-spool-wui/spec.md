@@ -459,6 +459,7 @@ Named here, not specified.
 | Hide a DM row | `src/utils/sidebar-row-menu.mjs:71`; `6da1eaf9` |
 | Tenant drop box | `ChannelSidebar.vue:5`; `be3e3f0e` |
 | Middle-pane Load more (30 rows) | `4843828b`. SPL-6926: the button shows only when held cards are past the window, or the hub names an older topic page (`next`) and the list already holds 30 cards; a shorter first page with a cursor first reads up to 5 older pages behind it (a hub topic row is not always a card), and a cursor still left after those shows it too, as does any cursor under a /search (`moreToLoad`, `fillShortList` in `csi-spl-wui/src/utils/feed-read.mjs`; test `tests/unit/load-more-short-list.test.mjs`) |
+| Message-list Load more (#lobby, topic pane) | SPL-6954: the hub's message page names `next` on a full page of rows before it drops the ones the reader may not see (`internal/hub/view.go` handleViewTopic: lockedRows, moderatedRows), so a page can come back short with a cursor. The #lobby and the right pane (`stores/live.ts`) and the topic pane (`composables/useTopicPaneRead.ts`) apply the SPL-6926 rule (`moreToLoad`): no Load more under a page shorter than one page of rows (the reader's page size, `currentPageSize()`, SPL-6933, default 30); such a page with a cursor first reads up to 5 older pages behind it (`fillShortList`), and a cursor still left after those shows it; test `tests/unit/load-more-short-msg-page.test.mjs` |
 
 ## 6. Open questions (to the owner via CLE-00)
 

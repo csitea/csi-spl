@@ -22,6 +22,7 @@ import type { useSpoolApi } from '~/composables/useSpoolApi'
 import { mergeById } from '~/utils/feed.mjs'
 import { archiveStamp } from '~/utils/topic-archive.mjs'
 import { withSessionRetry } from '~/utils/live-follow.mjs'
+import { fillShortList, moreToLoad } from '~/utils/feed-read.mjs'
 import type { SpoolMessage } from '~/types/spool'
 
 export type TopicPaneReadOptions = {
@@ -49,11 +50,39 @@ function readState() {
   /* the mock pane shows the channel store's rows; older replies past them
      are read with Load more as live does (a jump to an old reply needs them) */
   const mockHead = shallowRef<SpoolMessage[]>([])
-  const hasOlder = computed(() => Boolean(olderCursor.value))
-  return { liveRows, loadError, loadErr, retryTick, loading, search, lastLive, olderCursor, loadingOlder, oldestRow, archivedAt, mockHead, hasOlder }
+  /* SPL-6954: the short-page fill stopped at its page cap with a cursor left */
+  const fillCapped = ref(false)
+  /* SPL-6954 (owner, t1 07de163f): the hub's `next` follows a full page of
+     rows BEFORE it drops the ones this reader may not see, so a cursor alone
+     is no Load more: the rule of SPL-6926 (moreToLoad) */
+  const hasOlder = computed(() => moreToLoad({
+    hidden: false, cursor: olderCursor.value, shown: liveRows.value.length + mockHead.value.length, page: currentPageSize(),
+    searching: Boolean(search.value.trim()), capped: fillCapped.value,
+  }))
+  return { liveRows, loadError, loadErr, retryTick, loading, search, lastLive, olderCursor, loadingOlder, oldestRow, archivedAt, mockHead, fillCapped, hasOlder }
 }
 type ReadState = ReturnType<typeof readState>
 type Pager = { loadOlder: () => Promise<void>, loadOldestRow: (id: string) => Promise<void> }
+
+/** SPL-6954: at most this many older pages fill a first page shorter than one page of rows (currentPageSize(), SPL-6933). */
+const FILL_PAGES = 5
+
+/**
+ * SPL-6954: a first page of fewer rows than one page (currentPageSize()) that still has a cursor
+ * reads the older pages behind it (at most FILL_PAGES), so Load more never
+ * sits under a short page with nothing behind it and no reply is out of reach.
+ */
+async function fillFirstPage(topic: TopicPaneReadOptions['topic'], s: ReadState, loadOlder: Pager['loadOlder'], id: string) {
+  const { olderCursor, liveRows, mockHead, fillCapped } = s
+  fillCapped.value = false
+  const capped = await fillShortList({
+    cursor: () => olderCursor.value,
+    cards: () => liveRows.value.length + mockHead.value.length,
+    same: () => topic.parentTaskId === id,
+    readOlder: loadOlder,
+  }, { page: currentPageSize(), maxPages: FILL_PAGES })
+  if (topic.parentTaskId === id) fillCapped.value = capped
+}
 
 function topicCatchUp({ topic, api, t }: TopicPaneReadOptions, { liveRows, loadError, loadErr, archivedAt }: ReadState) {
   /** 013 US7 FR-015: after a reconnect, re-read the topic and merge it by msg_id. */
@@ -111,6 +140,7 @@ function watchTopicOpen({ topic, api, t }: TopicPaneReadOptions, s: ReadState, {
         mockHead.value = (d.messages || []) as SpoolMessage[]
         olderCursor.value = d.next || null
         if (olderCursor.value) void loadOldestRow(id)
+        void fillFirstPage(topic, s, loadOlder, id)
       }).catch((e) => {
         /* no answer: the pane shows the held rows, unmarked, without Load more;
            SPL-1839: the e2e fault hook (spool.mock.read-fault) says it */
@@ -136,6 +166,7 @@ function watchTopicOpen({ topic, api, t }: TopicPaneReadOptions, s: ReadState, {
     } finally {
       loading.value = false
     }
+    await fillFirstPage(topic, s, loadOlder, id)
     void reachHash()
   }, { immediate: true })
 }

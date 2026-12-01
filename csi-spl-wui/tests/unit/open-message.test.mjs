@@ -348,7 +348,8 @@ test('TopicPane: a #<msg_id> older than the first page is paged to (at most HASH
   /* declared before the immediate topic watch that calls it (no TDZ), and called after the first page */
   assert.ok(src.indexOf('async function reachHash') < src.indexOf('watch(() => [topic.open, topic.parentTaskId'))
   const first = src.slice(src.indexOf('watch(() => [topic.open, topic.parentTaskId'), src.indexOf('async function loadOlder'))
-  assert.match(first, /loading\.value = false\n    \}\n    void reachHash\(\)\n  \}, \{ immediate: true \}\)/)
+  /* SPL-6954: the short-page fill reads first, so the two never share loadingOlder */
+  assert.match(first, /loading\.value = false\n    \}\n    await fillFirstPage\(topic, s, loadOlder, id\)\n    void reachHash\(\)\n  \}, \{ immediate: true \}\)/)
 })
 
 /* HUM-10 (t1 36ea84a6): /m/<task_id> is a topic link; it opens at the topic's card */

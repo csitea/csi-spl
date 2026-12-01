@@ -15,6 +15,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { computed, ref, shallowRef } from 'vue'
 import { createPinia, defineStore, setActivePinia } from 'pinia'
 import { importTsStubbed } from './lib/load-ts-stubbed.mjs'
 import { PAGE_SIZE_DEFAULT, PAGE_SIZE_MAX, PAGE_SIZE_MIN, pageSizeInput, pageSizeOf } from '../../src/utils/page-size.mjs'
@@ -116,5 +117,54 @@ describe('every paging list reads the page size, none a fixed 30', () => {
   it('Settings -> Behaviour shows the control and saves through the auth client', () => {
     assert.match(read('src/components/settings/behaviour.vue'), /<PageSizeSetting \/>/)
     assert.match(read('src/utils/auth-client-core.mjs'), /post\('\/preferences', \{ page_size: Number\.isInteger\(size\) \? size : null \}, 'PUT'\)/)
+  })
+})
+
+/* ---- the channel store's SPL-6926 short-list fill measures against the reader's page ---- */
+/* A hub page of `n` topic rows that are all cards, and a cursor behind it. */
+const cardRows = (from, n) => Array.from({ length: n }, (_, i) => {
+  const k = String(from + i).padStart(3, '0')
+  return { msg_id: `m${k}`, task_id: `t${k}`, ts: `2026-11-30T10:${String((from + i) % 60).padStart(2, '0')}:00Z`, from: 'HUM-2', kind: 'note', body: `topic ${k}`, channel: 'alpha', parent_task_id: null }
+})
+const chanReads = []
+const chanApi = {
+  mock: false, configError: '', tenant: 't',
+  async listMessages(q) { chanReads.push({ limit: q.limit, before: q.before || null }); return { messages: cardRows(chanReads.length * 100, q.limit), next: `C${chanReads.length}` } },
+  async listChannels() { return [] },
+}
+let chanSize = 30
+Object.assign(globalThis, { ref, computed, shallowRef, useNuxtApp: () => ({ $i18n: { t: (k) => k } }) })
+globalThis.window ??= { addEventListener() {} }
+const chanMod = await importTsStubbed('src/stores/channel.ts', {
+  pinia: { defineStore },
+  '~/composables/usePageSize': { currentPageSize: () => chanSize },
+  '~/composables/useSpoolApi': { useSpoolApi: () => chanApi },
+  '~/composables/useLive': { useLive: () => ({ ensure: () => null, identity: { value: 'HUM-1' }, state: { value: 'open' }, onReconnected() {} }) },
+  '~/composables/useMentionPoke': { useMentionPoke: () => ({ poke: async () => {} }) },
+  '~/stores/notification': { useNotificationStore: () => ({ markTopicRead() {} }) },
+  '~/composables/useFreshTopics': { useFreshTopics: () => ({ note() {} }) },
+}, { client: true })
+const settle = async () => { for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 0)) }
+
+describe('stores/channel.ts: a full first page of the reader\'s size reads nothing behind it', () => {
+  it('page size 5, 5 cards and a cursor: one read, no fill, Load more shows', async () => {
+    setActivePinia(createPinia())
+    chanReads.length = 0
+    chanSize = 5
+    const store = chanMod.useChannelStore()
+    await store.selectChannel('alpha')
+    await settle()
+    assert.deepEqual(chanReads, [{ limit: 5, before: null }], 'a 5-card page against a fixed 30 made 5 extra older-page reads')
+    assert.equal(store.hasOlder, true)
+  })
+  it('page size 30 (the default) behaves as before', async () => {
+    setActivePinia(createPinia())
+    chanReads.length = 0
+    chanSize = 30
+    const store = chanMod.useChannelStore()
+    await store.selectChannel('alpha')
+    await settle()
+    assert.deepEqual(chanReads, [{ limit: 30, before: null }])
+    assert.equal(store.hasOlder, true)
   })
 })

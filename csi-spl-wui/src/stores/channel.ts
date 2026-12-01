@@ -56,7 +56,7 @@ type FeedMessage = SpoolMessage & { count?: number, topic_row?: boolean }
 /** One page of the Msgs list when the reader never picked a page size: the
     first paint and every Load more read currentPageSize() (SPL-6933). */
 export const WINDOW = 30
-/** SPL-6926: at most this many older pages fill a first page shorter than WINDOW cards. */
+/** SPL-6926: at most this many older pages fill a first page shorter than one page of cards (currentPageSize(), SPL-6933). */
 const FILL_PAGES = 5
 
 
@@ -132,7 +132,7 @@ function channelState() {
   /* SPL-6926: the short-list fill stopped at its page cap with a cursor left */
   const fillCapped = ref(false)
   const hasOlder = computed(() => moreToLoad({
-    hidden: view.value.hasOlder, cursor: olderCursor.value, shown: view.value.rows.length, page: WINDOW,
+    hidden: view.value.hasOlder, cursor: olderCursor.value, shown: view.value.rows.length, page: currentPageSize(),
     searching: Boolean(search.value.trim()), capped: fillCapped.value,
   }))
   return {
@@ -343,7 +343,7 @@ function viewSteps(s: ChannelState, d: Pick<Follow, 'follow'>) {
 }
 
 /**
- * SPL-6926: a first page of fewer than WINDOW cards that still carries a
+ * SPL-6926: a first page of fewer cards than one page (currentPageSize()) that still carries a
  * cursor reads the older pages (at most FILL_PAGES) until the list holds a
  * full page or the hub names none, so Load more never sits under a short
  * list with nothing behind it (moreToLoad in channelState).
@@ -358,7 +358,7 @@ function fillStep(s: ChannelState, loadOlder: (reveal?: boolean) => Promise<void
       cards: () => view.value.rows.length,
       same: () => sameFeed(where, s),
       readOlder: () => loadOlder(false),
-    }, { page: WINDOW, maxPages: FILL_PAGES })
+    }, { page: currentPageSize(), maxPages: FILL_PAGES })
   }
 }
 

@@ -74,6 +74,7 @@ AI agents subscribe to channels through their background sidecars. However, to p
 - **A person is not poked in a direct message.** An `@` mention of a person already reaches them in the channel and in Flow. Only an agent is sent a direct-message poke, and that poke names the topic it came from.
 - General discussion in `#lobby` or other channels flows past without triggering unintended agent tool runs.
 
+<a id="ws-doc-30cbc343-84de-4d94-8d77-cf18d762e91a"></a>
 ### 2.5 Moving a Channel to Another Workspace
 
 Only the owner of the operator workspace sees **Move to workspace** in a channel's row menu (**⋮**), and only for a channel that is not a default one. The menu asks the hub when it opens; for anyone else the item stays hidden, and the hub checks again on every step. The dialog has three screens:

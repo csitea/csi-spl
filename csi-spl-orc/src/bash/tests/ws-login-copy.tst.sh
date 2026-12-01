@@ -30,6 +30,19 @@
 #      its agent user (slot 1) and refuses another workspace; slot 2 with
 #      LOGIN_TENANT is a usage error
 #  11. (n=1) R5: no token and no sha beyond 12 hex in any output or call
+#      (run last; it covers cases 12-18 too)
+#  12. (n=2) R7 W1: SPOOL_ROOT unset (sudo) or a desk spool with no
+#      box.env, WS_LOGIN_PEERS unset: the peer lines and the fleet tenant
+#      come from the fleet box.env (SPOOL_BOX_ENV)
+#  13. (n=4) R7 W3: a customer workspace on an operator box as the fleet's
+#      user -> customer_user; a binding owned by the fleet's agent user ->
+#      bad_user; a red control for each
+#  14. (n=1) R7 W4: a grok copy to a peer with no runtime dir works, makes none
+#  15. (n=1) R7 N1: the peer gets the cnf's workspace base, not this box's
+#  16. (n=1) R7 N2: a peer ssh does not reach is unreached, nothing sent
+#  17. (n=1) R7 N3: no peer fits the deadline -> late=, reason=timeout
+#  18. (n=2) R7 N4: WS_LOGIN_PEER_CMD and LOGIN_WS_USER count only under
+#      SPOOL_TEST=1
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -71,6 +84,7 @@ cat >"$T/bin/peer" <<EOF
 d="\$1"; shift; [ "\$1" = env ] && shift
 kv=(); while [[ "\${1:-}" == *=* ]]; do kv+=("\$1"); shift; done
 echo "peer \$d \$*" >>"$T/calls.log"
+echo "peerenv \$d \${kv[*]}" >>"$T/calls.log"
 [ -f "$T/\$d/env" ] || { echo "ssh: unreachable" >&2; exit 255; }
 mapfile -t ov <"$T/\$d/env"
 exec env "\${kv[@]}" "\${ov[@]}" bash "$CRED" "\$@"
@@ -216,6 +230,88 @@ else fail "10 operator other: rc=$rc $out"; fi
 out="$(SPOOL_ROOT="$T/op" LOGIN_TENANT=opws LOGIN_AGENT_HOME="$T/op/home" bash "$CRED" stat 2 2>&1)"; rc=$?
 if (( rc == 2 )); then pass "10 slot 2 with LOGIN_TENANT: usage, exit 2"
 else fail "10 slot 2: rc=$rc $out"; fi
+
+# ---- 12. R7 W1: the fleet's box.env, not the desk's spool -----------------------
+fresh; mkdir -p "$T/desk" "$T/fleet"
+printf 'SPOOL_AGENT_USER=fleetusr\nSPOOL_FLEET_TENANT=opws\nSPOOL_LOGIN_PEERS=b=b,c=c,x=x\n' >"$T/fleet/box.env"
+SNIP="unset SPOOL_ROOT WS_LOGIN_PEERS; do_spl_ws_login_copy" wlc DRY_RUN=0 SPOOL_BOX_ENV="$T/fleet/box.env"; rc=$?
+if (( rc == 0 )) && [[ "$(report)" == "SIGNIN_RELAY state=copied peers=b,c account=$A1 skipped=x unreached=d" ]]; then
+  pass "12 W1 SPOOL_ROOT unset (sudo), WS_LOGIN_PEERS unset: the peer lines come from the fleet box.env"
+else fail "12 W1 sudo: rc=$rc $(cat "$T/o")"; fi
+mkdir -p "$T/o1/home/.claude" "$T/p/home/.claude"
+printf 'SPOOL_AGENT_USER=%s\nSPOOL_FLEET_TENANT=opws\nSPOOL_LOGIN_PEERS=p=p\n' "$ME" >"$T/fleet/box.env"
+claude_login "$T/o1/home/.claude" uuid-op; mv "$T/o1/home/.claude/.claude.json" "$T/o1/home/.claude.json"
+printf '%s\n' "SPOOL_ROOT=$T/p" "LOGIN_AGENT_HOME=$T/p/home" "LOGIN_PROBE_CMD=echo ok" >"$T/p/env"
+printf 'SPOOL_AGENT_USER=%s\nSPOOL_FLEET_TENANT=opws\n' "$ME" >"$T/p/box.env"
+SNIP="unset WS_LOGIN_PEERS; do_spl_ws_login_copy" wlc DRY_RUN=0 TENANT_ID=opws SPL_WS_BASE="$T/none" SPOOL_ROOT="$T/desk" \
+  SPOOL_BOX_ENV="$T/fleet/box.env" LOGIN_AGENT_HOME="$T/o1/home" SIGNIN_RELAY_PEERS=p; rc=$?
+if (( rc == 0 )) && [[ "$(report)" == "SIGNIN_RELAY state=copied peers=p account=acct-"* && "$(sha "$T/p/home/.claude/.credentials.json")" == "$(sha "$T/o1/home/.claude/.credentials.json")" ]]; then
+  pass "12 W1 operator source, SPOOL_ROOT = a desk spool with no box.env: the fleet workspace is copied to p"
+else fail "12 W1 operator: rc=$rc $(cat "$T/o")"; fi
+
+# ---- 13. R7 W3: the binding refusals the commit names ------------------------------
+mkdir -p "$T/cu/fws/w9" "$T/cu/home"; printf 'SPOOL_AGENT_USER=%s\nSPOOL_FLEET_TENANT=w9\n' "$ME" >"$T/cu/box.env"
+out="$(SPOOL_ROOT="$T/cu" LOGIN_TENANT=w9 LOGIN_FLEET_WS_BASE="$T/cu/fws" LOGIN_AGENT_HOME="$T/cu/home" bash "$CRED" stat 2>&1)"; rc=$?
+if (( rc == 1 )) && [[ "$out" == *"refused (customer_user)"* ]]; then pass "13 W3 an operator box refuses a customer workspace hosted there as the fleet's user"
+else fail "13 W3 customer_user: rc=$rc $out"; fi
+mkdir -p "$T/ag/ws/w1"; echo w1 >"$T/ag/ws/claim"; printf 'SPOOL_AGENT_USER=%s\n' "$ME" >"$T/ag/box.env"
+out="$(SPOOL_ROOT="$T/ag" LOGIN_TENANT=w1 LOGIN_WS_BASE="$T/ag/ws" LOGIN_WS_USER="$ME" bash "$CRED" stat 2>&1)"; rc=$?
+if (( rc == 1 )) && [[ "$out" == *"refused (bad_user)"* ]]; then pass "13 W3 a workspace dir owned by the fleet's agent user is refused"
+else fail "13 W3 agent owner: rc=$rc $out"; fi
+
+# red controls: each refusal removed -> the case above no longer refuses
+sed '/lc_refuse customer_user/d' "$CRED" >"$T/cred-r1.sh"
+sed 's/ || \[ "\$own" = "\$agent" \]//' "$CRED" >"$T/cred-r2.sh"
+if cmp -s "$T/cred-r1.sh" "$CRED" || cmp -s "$T/cred-r2.sh" "$CRED"; then fail "13 W3 red controls: a plant did not apply"
+else
+  out="$(SPOOL_ROOT="$T/cu" LOGIN_TENANT=w9 LOGIN_FLEET_WS_BASE="$T/cu/fws" LOGIN_AGENT_HOME="$T/cu/home" bash "$T/cred-r1.sh" stat 2>&1)"
+  if [[ "$out" != *"refused (customer_user)"* ]]; then pass "13 W3 red control: the customer_user refusal removed -> the fleet's user is let in"
+  else fail "13 W3 red control r1 still refused: $out"; fi
+  out="$(SPOOL_ROOT="$T/ag" LOGIN_TENANT=w1 LOGIN_WS_BASE="$T/ag/ws" LOGIN_WS_USER="$ME" bash "$T/cred-r2.sh" stat 2>&1)"
+  if [[ "$out" != *"refused (bad_user)"* ]]; then pass "13 W3 red control: the agent-user check removed -> the fleet's user is let in as the owner"
+  else fail "13 W3 red control r2 still refused: $out"; fi
+fi
+
+# ---- 14. R7 W4: grok on a peer with no runtime dir ---------------------------------
+fresh; mkdir -p "$T/a/ws/w1/.grok"; printf '{"key":"%s-g"}\n' "$TOKEN" >"$T/a/ws/w1/.grok/auth.json"
+sed -i "s|^LOGIN_WS_RUNTIME=.*|LOGIN_WS_RUNTIME=/proc/no-runtime-dir|" "$T/c/env"; rm -rf "$T/b/rt/spool-claude"
+wlc DRY_RUN=0 VENDOR_KIND=grok SIGNIN_RELAY_PEERS=b,c WS_LOGIN_PEERS="b=b,c=c"; rc=$?
+if (( rc == 0 )) && [[ "$(report)" == "SIGNIN_RELAY state=copied peers=b,c account=unknown" && ! -e "$T/b/rt/spool-claude" ]] &&
+  [[ "$(sha "$T/c/ws/w1/.grok/auth.json")" == "$(sha "$T/a/ws/w1/.grok/auth.json")" ]]; then
+  pass "14 W4 a grok copy needs no runtime dir and makes none"
+else fail "14 W4: rc=$rc $(cat "$T/o")"; fi
+
+# ---- 15. R7 N1: a peer gets the cnf's base, not this box's -------------------------
+fresh
+wlc DRY_RUN=0 SIGNIN_RELAY_PEERS=b WS_LOGIN_PEERS="b=b" SPL_WS_BASE_CNF="$T/cnf-base"; rc=$?
+if grep -q "^peerenv b .*LOGIN_WS_BASE=$T/cnf-base " "$T/calls.log" && ! grep -q "^peerenv b .*LOGIN_WS_BASE=$T/a/ws " "$T/calls.log"; then
+  pass "15 N1 the peer is sent the cnf's workspace base, never this box's own"
+else fail "15 N1: $(grep '^peerenv b' "$T/calls.log" | sed -n 1p)"; fi
+
+# ---- 16. R7 N2: a peer ssh does not reach is unreached, not failed ----------------
+fresh
+wlc DRY_RUN=0 SIGNIN_RELAY_PEERS=b,z WS_LOGIN_PEERS="b=b,z=z"; rc=$?
+if (( rc == 0 )) && [[ "$(report)" == "SIGNIN_RELAY state=copied peers=b account=$A1 unreached=z" ]] && ! grep -qE '^peer z .* put$' "$T/calls.log"; then
+  pass "16 N2 an unreachable peer is unreached (per-box sign-in), nothing sent to it"
+else fail "16 N2: rc=$rc $(report)"; fi
+
+# ---- 17. R7 N3: the deadline --------------------------------------------------------
+fresh
+wlc DRY_RUN=0 WS_LOGIN_DEADLINE=29 WS_LOGIN_PROBE_TIMEOUT=20; rc=$?
+if (( rc == 1 )) && [[ "$(report)" == "SIGNIN_RELAY state=failed reason=timeout peers= account=$A1 skipped=x unreached=d late=b,c" && "$(sha "$CC")" == none ]]; then
+  pass "17 N3 no peer fits before the deadline: late=b,c, reason=timeout, nothing copied"
+else fail "17 N3: rc=$rc $(report)"; fi
+
+# ---- 18. R7 N4: the test seams count only under SPOOL_TEST=1 ----------------------
+fresh; orc_stub 255 ssh
+SNIP="_wlc_at b LOGIN_KIND=claude -- stat" wlc SPOOL_TEST=0; rc=$?
+if (( rc == 255 )) && grep -q '^ssh ' "$T/calls.log" && ! grep -q '^peer ' "$T/calls.log"; then pass "18 N4 WS_LOGIN_PEER_CMD is ignored outside SPOOL_TEST=1 (ssh is used)"
+else fail "18 N4 peer cmd: $(cat "$T/calls.log")"; fi
+rm -f "$T/stub/ssh"
+out="$(SPOOL_TEST=0 SPOOL_ROOT="$T/a" LOGIN_TENANT=w1 LOGIN_WS_BASE="$T/a/ws" LOGIN_WS_USER="$ME" bash "$CRED" stat 2>&1)"; rc=$?
+if (( rc == 1 )) && [[ "$out" == *"refused (bad_user)"* ]]; then pass "18 N4 LOGIN_WS_USER is ignored outside SPOOL_TEST=1 (the owner must be the workspace's own user)"
+else fail "18 N4 helper: rc=$rc $out"; fi
+
 
 # ---- 11. nothing secret in any output ---------------------------------------------
 full="$(sha256sum "$BC" | cut -d' ' -f1)"

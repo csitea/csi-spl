@@ -64,13 +64,15 @@
 # CLI for the probe. acct, acctget and acctput are claude's only. Slot 2 is
 # refused with LOGIN_TENANT or another kind.
 # It never prints credential content: a sha256 prefix (12 chars) at most.
-# Settings: SPOOL_ROOT (box.env: SPOOL_AGENT_USER, SPOOL_FLEET_TENANT),
+# Settings: SPOOL_ROOT or LOGIN_BOX_ENV (box.env: SPOOL_AGENT_USER,
+# SPOOL_FLEET_TENANT),
 # LOGIN_AGENT_USER, LOGIN_CLAUDE_BIN, LOGIN_KIND, LOGIN_TENANT,
 # LOGIN_WS_BASE, LOGIN_FLEET_WS_BASE, LOGIN_WS_USER_PREFIX, LOGIN_WS_USER,
 # LOGIN_WS_RUNTIME. Test seams: LOGIN_CRED_FILE (the slot 1 file),
 # LOGIN_JSON_FILE (the slot 1 .claude.json), LOGIN_AGENT_HOME (the agent
 # user's home), LOGIN_SUDO (the prefix, "" = none), LOGIN_PROBE_CMD (the
-# probe command line; it sees LOGIN_PROBE_SLOT).
+# probe command line; it sees LOGIN_PROBE_SLOT). With LOGIN_TENANT these,
+# LOGIN_WS_USER and LOGIN_WS_RUNTIME count only under SPOOL_TEST=1.
 # Exit: 0 done, 1 failed, 2 usage.
 set -uo pipefail
 PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin${PATH:+:$PATH}"
@@ -81,7 +83,7 @@ LC_LIMITED_RE='hit your ([a-z]+ )?limit|usage limit reached|limit reached'
 # lc_boxenv KEY: KEY's value in box.env when it is a plain name, else nothing.
 # A peer's ssh login user may not read box.env (the satellite's): sudo -n.
 lc_boxenv() {
-  local env="${SPOOL_ROOT:-/var/spool-hub}/box.env" rd=cat
+  local env="${LOGIN_BOX_ENV:-${SPOOL_ROOT:-/var/spool-hub}/box.env}" rd=cat
   [ -r "$env" ] || rd="sudo -n cat"
   $rd "$env" 2>/dev/null | sed -n "s/^$1=\([a-z_][a-z0-9_-]*\)\$/\1/p" | tail -1
 }
@@ -126,6 +128,8 @@ lc_ws_bind() {
 LC_KIND="${LOGIN_KIND:-claude}" LC_WSDIR="" LC_HOME=""
 case "$LC_KIND" in claude | grok | agy) ;; *) echo "usage: LOGIN_KIND is claude, grok or agy, got: '$LC_KIND'" >&2; exit 2 ;; esac
 if [ -n "${LOGIN_TENANT:-}" ]; then
+  # a workspace's login: the test seams count under SPOOL_TEST=1 only (R7 N4)
+  [ "${SPOOL_TEST:-}" = 1 ] || unset LOGIN_SUDO LOGIN_CRED_FILE LOGIN_JSON_FILE LOGIN_AGENT_HOME LOGIN_PROBE_CMD LOGIN_WS_USER LOGIN_WS_RUNTIME
   lc_ws_bind "$LOGIN_TENANT"
   [ -z "${LOGIN_AGENT_USER:-}" ] || [ "$LOGIN_AGENT_USER" = "$LC_USER" ] ||
     lc_refuse other_user "LOGIN_AGENT_USER is not the user this box binds to the workspace"
@@ -145,7 +149,10 @@ fi
 case "$LC_SLOT" in
   1) LC_DIR2=""; LC_FILE="${LOGIN_CRED_FILE:-$LC_HOME/.claude/.credentials.json}"
      LC_JSON="${LOGIN_JSON_FILE:-$LC_HOME/.claude.json}"; LC_BAK="bak-login"
-     [ -z "$LC_WSDIR" ] || { LC_DIR2="$LC_WSDIR"; LC_FILE="$LC_WSDIR/.credentials.json"; LC_JSON="$LC_WSDIR/.claude.json"; }
+     # W's runtime dir is claude's only: a grok or agy put never makes it (R7 W4)
+     if [ -n "$LC_WSDIR" ] && [ "$LC_KIND" = claude ]; then
+       LC_DIR2="$LC_WSDIR" LC_FILE="$LC_WSDIR/.credentials.json" LC_JSON="$LC_WSDIR/.claude.json"
+     fi
      case "$LC_KIND" in
        grok) LC_FILE="$LC_HOME/.grok/auth.json" ;;
        agy) LC_FILE="$LC_HOME/.gemini/antigravity-cli/antigravity-oauth-token" ;;

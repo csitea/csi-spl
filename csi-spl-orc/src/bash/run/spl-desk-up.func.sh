@@ -479,7 +479,7 @@ spl_desk_signin_relay_cmd() {
     fi
     envv+=("SPOOL_AGENT_USER=$au")
     if [[ "$(id -un)" != "$au" ]]; then
-      pre="sudo -n --preserve-env=SIGNIN_RELAY_OP,SIGNIN_RELAY_KIND,SIGNIN_RELAY_ID,DRY_RUN -u $au "
+      pre="sudo -n --preserve-env=SIGNIN_RELAY_OP,SIGNIN_RELAY_KIND,SIGNIN_RELAY_ID,SIGNIN_RELAY_PEERS,DRY_RUN -u $au "
       # sudo resets PATH to secure_path, which misses the user's own
       # ~/.local/bin: the CLI goes in by its absolute path (SPL-6656 R7 W1).
       local cb; cb="$(spl_desk_user_claude_bin "$au")"

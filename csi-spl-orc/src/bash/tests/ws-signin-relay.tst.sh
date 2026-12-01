@@ -303,7 +303,7 @@ exit 0
 EOF2
 chmod +x "$T/stub/sudo"
 got="$(cmd claude SPL_WS_BASE="$T/none" SPOOL_AGENT_USER=fleetusr)"
-if [[ "$got" == "sudo -n --preserve-env=SIGNIN_RELAY_OP,SIGNIN_RELAY_KIND,SIGNIN_RELAY_ID,DRY_RUN -u fleetusr env ENV=dev TENANT_ID=wsa SPOOL_TENANT=wsa SPOOL_AGENT_USER=fleetusr SPL_CLAUDE_BIN=/opt/fleet-cli/bin/claude $RUN" ]]; then
+if [[ "$got" == "sudo -n --preserve-env=SIGNIN_RELAY_OP,SIGNIN_RELAY_KIND,SIGNIN_RELAY_ID,SIGNIN_RELAY_PEERS,DRY_RUN -u fleetusr env ENV=dev TENANT_ID=wsa SPOOL_TENANT=wsa SPOOL_AGENT_USER=fleetusr SPL_CLAUDE_BIN=/opt/fleet-cli/bin/claude $RUN" ]]; then
   pass "12 an operator box, desk = another user: sudo -n to the agent user, its CLI by absolute path (sudo drops ~/.local/bin)"
 else fail "12 operator sudo: '$got'"; fi
 got="$(cmd claude SPL_WS_BASE="$T/none" SPOOL_AGENT_USER=nocli)"

@@ -108,6 +108,19 @@
 #      names): the docs-only line whose log lacks the action and the script ->
 #      OK 0 of 0, exit 0; now MISSING each, exit 3; the log ran them -> OK 2 of
 #      2; an action alone on a code commit still names no test -> exit 3
+#  21. a review a rotation split over two sessions names both logs (SPL-6956,
+#      R7 of SPL-6896). Red control (old: the first log alone was read): two
+#      logs of m-159, one test run in each -> OK 2 of 2; controls: the same
+#      line with one log -> MISSING, exit 3; a second log of m-160 -> SYNTAX
+#      FAIL, exit 1 (also from box-b with REVIEW_LINE_SYNTAX=1); a second log
+#      that is a store root of 2 sessions -> exit 1; a WUI commit's mapped e2e
+#      files run one per log -> OK, one log -> MISSING e2e
+#  22. a read of a `*.log` file is no run (SPL-6956, c-001 269b9f5a: R7 r2 of
+#      SPL-6898 grep-ed prepush-r2.log of another session). Red control (old:
+#      OK 1 of 1): a log whose only mention of the test is `grep ... <test>
+#      prepush.log`, a `cat x.log | grep`, a `bash -c "tail x.log | grep"`, a
+#      `sed ... < x.log` -> MISSING, exit 3; controls: `bash <test> 2>&1 | tee
+#      x.log` and `bash <test> > x.log; grep ok x.log` -> OK
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -643,6 +656,56 @@ out="$(chk REVIEW_LINE="$(line "$R20" "$J20")")"; rc=$?
 out="$(chk REVIEW_LINE="$(cline "cd csi-spl-iac && ./run -a do_check_pre_push" "$J20")")"; rc=$?
 [[ $rc -eq 3 && "$out" == *"names no test"* ]] \
   && pass "20. control: an action alone on a code commit still names no test -> exit 3" || fail "20. action no test (rc $rc: $out)"
+
+# 21. one review, two sessions (SPL-6956) ----------------------------------------
+J21A="$T/j21a.jsonl" J21B="$T/j21b.jsonl" S21=csi-spl-orc/src/bash/tests/other-x.tst.sh
+printf '%s\n' '{"input":{"command":"cd /x && bash '"$TST"'"}}' >"$J21A"
+printf '%s\n' '{"input":{"command":"cd /x && bash '"$S21"'"}}' >"$J21B"
+l21() { echo "review: m-159@${2:-box-a} mistral PASS $SHA ran: bash $TST; bash $S21 | read: 9 PASS$1"; }
+out="$(chk REVIEW_LINE="$(l21 " | log: m-159@box-a:$J21A | log: m-159@box-a:$J21B")")"; rc=$?
+[[ $rc -eq 0 && "$out" == *"OK 2 of 2"*"$J21A + $J21B"* ]] \
+  && pass "21. RED CONTROL: two logs of the reviewer, one test run in each -> OK 2 of 2 (was MISSING, exit 3)" || fail "21. two logs (rc $rc: $out)"
+out="$(chk REVIEW_LINE="$(l21 " | log: m-159@box-a:$J21A")")"; rc=$?
+[[ $rc -eq 3 && "$out" == *"MISSING other-x.tst.sh"* ]] && pass "21. the same line with one of the logs -> MISSING other-x.tst.sh, exit 3" || fail "21. one log (rc $rc: $out)"
+out="$(chk REVIEW_LINE="$(l21 " | log: m-159@box-a:$J21A | log: m-160@box-a:$J21B")")"; rc=$?
+[[ $rc -eq 1 && "$out" == "SYNTAX FAIL reviewer m-159@box-a is not the log: owner m-160@box-a"* ]] \
+  && pass "21. a second log of another reviewer (m-160) -> SYNTAX FAIL, exit 1" || fail "21. other reviewer (rc $rc: $out)"
+out="$(syn "$(l21 " | log: m-159@box-b:/r/a.jsonl | log: m-160@box-b:/r/b.jsonl" box-b)")"; rc=$?
+[[ $rc -eq 1 && "$out" == "SYNTAX FAIL reviewer m-159@box-b is not the log: owner m-160@box-b"* ]] \
+  && pass "21. the same from box-b, REVIEW_LINE_SYNTAX=1 -> SYNTAX FAIL, rc 1" || fail "21. other reviewer syntax (rc $rc: $out)"
+out="$(syn "$(l21 " | log: m-159@box-b:/r/a.jsonl | log: m-159@box-b:/r/b.jsonl" box-b)")"; rc=$?
+[[ $rc -eq 0 && "$out" == *"SYNTAX OK"* ]] && pass "21. control: two logs of m-159 from box-b -> SYNTAX OK" || fail "21. two logs syntax (rc $rc: $out)"
+out="$(chk REVIEW_LINE="$(l21 " | log: m-159@box-a:$J21A | log: m-159@box-a:$T/u10")")"; rc=$?
+[[ $rc -eq 1 && "$out" == *"holds 2 sessions"* ]] && pass "21. a second log that is a store root of 2 sessions -> exit 1" || fail "21. multi-session dir (rc $rc: $out)"
+J21E="$T/j21e.jsonl" J21F="$T/j21f.jsonl" R21="$T/repo12"
+printf '%s\n' '{"input":{"command":"node src/node/test/run-e2e-tests.mjs tests/e2e/other.test.mjs"}}' >"$J21E"
+printf '%s\n' '{"input":{"command":"node src/node/test/run-e2e-tests.mjs tests/e2e/foo-pane.test.mjs"}}' >"$J21F"
+L21E="review: m-159@box-a mistral PASS $W12 ran: node run-e2e-tests.mjs tests/e2e/other.test.mjs tests/e2e/foo-pane.test.mjs | read: 9 PASS | log: m-159@box-a:$J21E"
+out="$(chk REVIEW_LINE_REPO="$R21" REVIEW_LINE="$L21E | log: m-159@box-a:$J21F")"; rc=$?
+[[ $rc -eq 0 && "$out" == *"E2E "*"foo-pane.test.mjs"* && "$out" == *"OK 2 of 2"* ]] \
+  && pass "21. RED CONTROL: a WUI commit's mapped e2e files run one per log -> OK 2 of 2" || fail "21. e2e two logs (rc $rc: $out)"
+out="$(chk REVIEW_LINE_REPO="$R21" REVIEW_LINE="$L21E")"; rc=$?
+[[ $rc -eq 3 && "$out" == *"MISSING foo-pane.test.mjs"* ]] && pass "21. the same with the first log alone -> MISSING foo-pane.test.mjs, exit 3" || fail "21. e2e one log (rc $rc: $out)"
+
+# 22. a read of a *.log file is no run (SPL-6956, c-001 269b9f5a) -----------------
+J22="$T/j22.jsonl" L22="$(line "bash $TST" "$T/j22.jsonl")"
+miss22() { # <label> <command>: the log's only mention of the test is in this command
+  cmd15 "$2" >"$J22"
+  out="$(chk REVIEW_LINE="$L22")"; rc=$?
+  [[ $rc -eq 3 && "$out" == *"MISSING git-prune-round-branches.tst.sh"* ]] \
+    && pass "22. RED CONTROL: $1 -> MISSING, exit 3 (was OK 1 of 1)" || fail "22. $1 (rc $rc: $out)"
+}
+miss22 "grep of the test name in another session's prepush.log" "grep -c 'PASS' $TST prepush-r2.log"
+miss22 "cat x.log piped into grep" "cat /tmp/prepush-r2.log | grep -E \"$TST\" | head -3"
+miss22 "tail x.log | grep inside sudo bash -c" "sudo -u u bash -c 'cd /x && tail -n 50 prepush.log | grep $TST'"
+miss22 "sed reading x.log on stdin" "sed -n '/$(basename "$TST")/p' < out.log"
+ok22() { # <label> <command>: a real run beside a log
+  cmd15 "$2" >"$J22"
+  out="$(chk REVIEW_LINE="$L22")"; rc=$?
+  [[ $rc -eq 0 && "$out" == *"OK 1 of 1"* ]] && pass "22. control: $1 -> OK 1 of 1" || fail "22. $1 (rc $rc: $out)"
+}
+ok22 "the run piped into tee x.log" "bash $TST 2>&1 | tee prepush.log"
+ok22 "the run into x.log, then a grep of it" "bash $TST > out.log; grep -c ok out.log"
 
 echo "spl-review-line-check: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

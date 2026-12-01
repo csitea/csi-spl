@@ -12,6 +12,10 @@
 # @description home (this user's, then each passwd user's, uid 1000..59999)
 # @description holding it. Header and log: use the same form. The dispatcher read
 # @description journals by hand 4 times in round 10; this is that read, named.
+# @description A review a rotation split over sessions names each one, `| log:
+# @description <id>[@<box>]:<path>` per session (SPL-6956): every log: is the
+# @description header's id and box (any other is SYNTAX FAIL, exit 1), each is
+# @description read as one log below, and a name counts when any of them has it.
 # @description A FAIL line names its defects: no `W<n>` anywhere in REVIEW_LINE
 # @description is `SYNTAX FAIL`, exit 1 (spec 157 Rule 1, SPL-4251).
 # @description Every test the `ran:` part names (`*.tst.sh`, `test-*.sh` but
@@ -37,7 +41,10 @@
 # @description value and `review: ... | log: ...` text are cut from each command
 # @description before the match, so re-running this check clears nothing. What
 # @description is proven is that the name is in a command, not that it ran: a
-# @description name inside another command (an echo, a grep, a cat) still counts.
+# @description name inside another command (an echo, a grep, a cat) still counts,
+# @description but not inside a read of a `*.log` file (grep, sed, cat, tail,
+# @description head, awk on it, and the pipeline it starts; SPL-6956: an R7
+# @description grep-ed another session's prepush-r2.log): that output is no run.
 # @description Never fetches a log from another box: run it on the reviewer's,
 # @description as a user who can read the reviewer's home, or as any user that
 # @description may `sudo -n -u` the log's owner (the passwd user whose home the
@@ -104,20 +111,24 @@
 # @param REVIEW_LINE_REPO (optional) - the repo the line's sha is read in; default this checkout
 # @example REVIEW_LINE='review: m-159@box-a mistral PASS <sha> ran: bash spl-review-line-check.tst.sh | read: 3 PASS | log: m-159@box-a:/path/journal' ./run -a do_spl_review_line_check
 # @example REVIEW_LINE='review: m-159 mistral PASS <sha> ran: bash spl-review-line-check.tst.sh | read: 3 PASS | log: m-159:~/path/journal' ./run -a do_spl_review_line_check
+# @example REVIEW_LINE='review: c-139 claude PASS <sha> ran: bash spl-review-line-check.tst.sh | read: 3 PASS | log: c-139:~/s1.jsonl | log: c-139:~/s2.jsonl' ./run -a do_spl_review_line_check
 #------------------------------------------------------------------------------
 do_spl_review_line_check() {
-  local line="${REVIEW_LINE:-}" ran box path me names rid owner=
+  local line="${REVIEW_LINE:-}" ran box path me names rid logs paths=() cmds rc
   [[ -n "$line" ]] || { echo "FATAL REVIEW_LINE must be set (the 'review: ...' line)"; return 1; }
   line="${line#"${line%%review: *}"}"
   [[ "$line" == "review: "* ]] || { echo "FATAL REVIEW_LINE holds no 'review: ' line"; return 1; }
-  [[ "$line" =~ \|\ log:\ ([^[:space:]@:]+)(@([^[:space:]:]+))?:([^[:space:]]+) ]] ||
-    { echo "FATAL the line has no '| log: <id>[@<box>]:<path>'"; return 1; }
-  rid="${BASH_REMATCH[1]}" box="${BASH_REMATCH[3]}" path="${BASH_REMATCH[4]}"
+  logs="$(_spl_review_line_logs "${line%%$'\n'*}")"
+  [[ -n "$logs" ]] || { echo "FATAL the line has no '| log: <id>[@<box>]:<path>'"; return 1; }
   me="$(_spl_review_line_box)"
   local _SPL_RLC_MASTER; _SPL_RLC_MASTER="$(_spl_review_line_master "$(_spl_review_line_repo)")"
-  path="$(_spl_review_line_tilde "$path")"
-  [[ -n "${BASH_REMATCH[2]}" ]] || box="$(_spl_review_line_id_box "$rid" "$me" "$path")"
-  [[ "$box" == "$me" ]] || { _spl_review_line_remote "$line" "${box:-the box of $rid (no registry row or no log of it here)}" "$me"; return $?; }
+  while IFS=$'\x1f' read -r rid box path; do
+    path="$(_spl_review_line_tilde "$path")"
+    [[ -n "$box" ]] || box="$(_spl_review_line_id_box "$rid" "$me" "$path")"
+    [[ "$box" == "$me" ]] || { _spl_review_line_remote "$line" "${box:-the box of $rid (no registry row or no log of it here)}" "$me"; return $?; }
+    paths+=("$path")
+  done <<<"$logs"
+  rid="${logs%%$'\x1f'*}"
   _spl_review_line_reviewer "${line%%$'\n'*}" || return 1
   _spl_review_line_defects "$line" || return 1
   ran="${line#* ran: }"
@@ -132,20 +143,50 @@ do_spl_review_line_check() {
     _spl_review_line_docs_only "$line" ||
       { echo "MISSING ran: names no test (*.tst.sh, test-*.sh, *.test.mjs, *_test.go, go test, pnpm run): '$ran'"; return 3; }
   fi
-  path="$(_spl_review_line_vibe_session "$path")"
+  cmds="$(mktemp "${TMPDIR:-/tmp}/csi-spl-rlc.XXXXXX")" || return 1
+  for path in "${paths[@]}"; do
+    _spl_review_line_read "$path" "$rid" "$me" "$line" "$cmds" || { rc=$?; rm -f "$cmds"; return "$rc"; }
+  done
+  _spl_review_line_match "$cmds" <<<"$names"; rc=$?
+  rm -f "$cmds"
+  (( rc == 0 )) || return "$rc"
+  return "$e2e"
+}
+
+# _spl_review_line_logs <first line> - one `<id>\x1f<box>\x1f<path>` per
+# `| log: <id>[@<box>]:<path>` part, in order (<box> empty for the box-free
+# form). A review that a rotation split over two sessions names each one
+# (SPL-6956: R7 of SPL-6896 crossed the 20:01Z rotation).
+_spl_review_line_logs() {
+  local rest="$1" rx='\| log: ([^[:space:]@:]+)(@([^[:space:]:]+))?:([^[:space:]]+)(.*)$'
+  while [[ "$rest" =~ $rx ]]; do
+    printf '%s\x1f%s\x1f%s\n' "${BASH_REMATCH[1]}" "${BASH_REMATCH[3]}" "${BASH_REMATCH[4]}"
+    rest="${BASH_REMATCH[5]}"
+  done
+}
+
+# _spl_review_line_read <path> <rid> <me> <line> <cmds file> - one log: read
+# as this user, else through `sudo -n -u <owner>` (a NOTE says so); its owner
+# checked and its commands appended to <cmds file> as one JSON line. rc 1 with
+# a FATAL when it cannot be read or is not the reviewer's one session.
+_spl_review_line_read() {
+  local path owner='' out rc line
+  path="$(_spl_review_line_vibe_session "$1")"
   if [[ ! -r "$path" ]]; then
     owner="$(_spl_review_line_owner "$path")"
-    [[ -n "$owner" && "$owner" != "$(id -un)" ]] || { echo "FATAL log $path is not readable on $me as $(id -un)"; return 1; }
+    [[ -n "$owner" && "$owner" != "$(id -un)" ]] || { echo "FATAL log $path is not readable on $3 as $(id -un)"; return 1; }
     path="$(_spl_review_line_vibe_session "$path" "$owner")"
     _spl_review_line_as "$owner" test -r "$path" 2>/dev/null || {
-      line="${line%%$'\n'*}"
-      echo "FATAL log $path is not readable on $me as $(id -un), nor through sudo -n -u $owner: run it as $owner: sudo -u $owner env REVIEW_LINE=${line@Q} ./run -a do_spl_review_line_check"
+      line="${4%%$'\n'*}"
+      echo "FATAL log $path is not readable on $3 as $(id -un), nor through sudo -n -u $owner: run it as $owner: sudo -u $owner env REVIEW_LINE=${line@Q} ./run -a do_spl_review_line_check"
       return 1
     }
     echo "NOTE read as $owner (sudo -n)"
   fi
-  _spl_review_line_match "$path" "$owner" "$rid" <<<"$names" || return $?
-  return "$e2e"
+  spl_run_paths >/dev/null 2>&1 || true
+  out="$(_spl_review_line_as "$owner" python3 -I -c "$_SPL_REVIEW_LINE_PY" read "$path" "$2" "${SPOOL_WT_ROOT:-${SPL_WT_ROOT:-}}")"; rc=$?
+  (( rc == 0 )) || { echo "$out"; return "$rc"; }
+  printf '%s\n' "$out" >>"$5"
 }
 
 # _spl_review_line_e2e <line> <names> - for a sha that touches csi-spl-wui/,
@@ -360,13 +401,13 @@ _spl_review_line_syntax() {
 }
 
 # _spl_review_line_reviewer <line> - the header reviewer is an agent id
-# <[acgmoqu]-NNN>, with or without @<box>, the same as the log: owner (in the
-# same form), and the vendor is the id's (spl_kind_of_agent_id: o codex too)
+# <[acgmoqu]-NNN>, with or without @<box>, the same as every log: owner (in
+# the same form; SPL-6956: a rotated review names each session), and the vendor is the id's (spl_kind_of_agent_id: o codex too)
 # and any registry row of it here. One exception (owner HUM-10, t1 6a27166d,
 # msg d3d760e2, SPL-6757): an agy seat that started on a claude-* model
 # (spec 184 section 10) names claude, when its record on this box says so.
 _spl_review_line_reviewer() {
-  local id vendor reg want who owner
+  local id vendor reg want who owner lid lbox
   local rx='^review: ([^[:space:]@]+)(@[^[:space:]]+)? ([a-z]+) (PASS|FAIL) .* \| log: ([^[:space:]@:]+)(@[^[:space:]:]+)?:'
   [[ "$1" =~ $rx ]] || { echo "SYNTAX FAIL no 'review: <id>[@<box>] <vendor> PASS|FAIL ... | log: <id>[@<box>]:<path>'"; return 1; }
   id="${BASH_REMATCH[1]}" vendor="${BASH_REMATCH[3]}"
@@ -375,6 +416,10 @@ _spl_review_line_reviewer() {
   local ids="${SPOOL_AGENT_ID_NEW_RX%%-*}"
   [[ "$id" =~ ^${ids}-[0-9]{3,}$ ]] || { echo "SYNTAX FAIL reviewer '$who' is not an agent id <${ids}-NNN>[@<box>]"; return 1; }
   [[ "$who" == "$owner" ]] || { echo "SYNTAX FAIL reviewer $who is not the log: owner $owner"; return 1; }
+  while IFS=$'\x1f' read -r lid lbox _; do
+    owner="$lid${lbox:+@$lbox}"
+    [[ "$who" == "$owner" ]] || { echo "SYNTAX FAIL reviewer $who is not the log: owner $owner"; return 1; }
+  done < <(_spl_review_line_logs "$1")
   want="$(spl_kind_of_agent_id "$id")"
   reg="$(awk -F'\t' -v i="$id" '{k = $1; sub(/@.*/, "", k)} k == i {v = $2} END {print v}' \
     "${SPOOL_ROOT:-/var/spool-hub}"/registry{,.retired}.tsv 2>/dev/null)"
@@ -442,25 +487,27 @@ _spl_review_line_tests() {
   grep -v '^cmd ' <<<"$1"
 }
 
-# _spl_review_line_match <log path> [owner] [reviewer id] < names - exit 1
-# when the log belongs to another agent than the reviewer, else prints MISSING
-# per name that no "command" in the log names, then the count; exit 0 all
-# found, 3 any missing. With an owner only this read runs through
-# `sudo -n -u <owner>`. The worktree root a log's cwd must sit in is
-# SPOOL_WT_ROOT, else derived (SPL_WT_ROOT, spl_run_paths, SPL-5527).
+# _spl_review_line_match <cmds file> < names - prints MISSING per name that no
+# "command" of any log read (_spl_review_line_read, one JSON line per log)
+# names, then the count; exit 0 all found, 3 any missing. A command, or the
+# pipeline it starts, that only reads a `*.log` file (grep, sed, cat, tail,
+# head, awk ...) is no run (SPL-6956: R7 r2 of SPL-6898 grep-ed another
+# session's prepush-r2.log). Python `read` mode: exit 1 when the log belongs
+# to another agent than the reviewer or holds 2+ sessions, else its commands.
+# The worktree root a log's cwd must sit in is SPOOL_WT_ROOT, else derived
+# (SPL_WT_ROOT, spl_run_paths, SPL-5527).
 declare -F spl_run_paths >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/../../../lib/bash/funcs/spl-run-paths.func.sh"
 _spl_review_line_match() {
-  spl_run_paths >/dev/null 2>&1 || true
-  _spl_review_line_as "${2:-}" python3 -I -c "$_SPL_REVIEW_LINE_PY" "$1" "${3:-}" "${SPOOL_WT_ROOT:-${SPL_WT_ROOT:-}}"
+  python3 -I -c "$_SPL_REVIEW_LINE_PY" match "$1"
 }
 
 # shellcheck disable=SC2016
 _SPL_REVIEW_LINE_PY='
-import json, os, re, sys
-path = sys.argv[1]
-rid = sys.argv[2] if len(sys.argv) > 2 else ""
-wt_root = (sys.argv[3] if len(sys.argv) > 3 else "").rstrip("/")
-names = [l.split(" ", 1) for l in sys.stdin.read().splitlines() if " " in l]
+import json, os, re, shlex, sys
+mode = sys.argv[1]
+path = sys.argv[2]
+rid = sys.argv[3] if len(sys.argv) > 3 else ""
+wt_root = (sys.argv[4] if len(sys.argv) > 4 else "").rstrip("/")
 cmds = []
 def agy(v):
     a = v.get("args") if v.get("name") == "run_command" else None
@@ -543,35 +590,90 @@ def seat(p):
         s = x.group(1) if x else s
     x = None if s else re.search(r"^(.*)/brain/([0-9a-f-]{36})(?:/|$)", p)
     return brain(x.group(1), x.group(2)) if x else s
-who = seat(os.path.abspath(path)) if rid else None
-if who and who != rid:
-    print("FATAL log %s belongs to agent %s, not reviewer %s" % (path, who, rid))
-    sys.exit(1)
-try:
-    if os.path.isdir(path):
-        subs = [os.path.join(path, c) for c in os.listdir(path)]
-        n = sum(1 for c in subs if os.path.isdir(c) and (os.path.exists(os.path.join(c, "CURRENT")) or os.path.isdir(os.path.join(c, "journal"))))
-        if n >= 2:
-            print("FATAL log %s holds %d sessions: name the session dir of the reviewer alone" % (path, n))
-            sys.exit(1)
-    files = sorted(os.path.join(r, f) for r, _, fs in os.walk(path) for f in fs if f.endswith((".json", ".jsonl"))) if os.path.isdir(path) else [path]
-    for f in files:
-        with open(f, encoding="utf-8", errors="replace") as fh:
-            text = fh.read()
-        try:
-            walk(json.loads(text))
-        except ValueError:
-            for raw in text.splitlines():
-                try:
-                    walk(json.loads(raw))
-                except ValueError:
-                    pass
-except OSError as e:
-    print("FATAL cannot read the log: %s" % e)
-    sys.exit(1)
+def read():
+    who = seat(os.path.abspath(path)) if rid else None
+    if who and who != rid:
+        print("FATAL log %s belongs to agent %s, not reviewer %s" % (path, who, rid))
+        sys.exit(1)
+    try:
+        if os.path.isdir(path):
+            subs = [os.path.join(path, c) for c in os.listdir(path)]
+            n = sum(1 for c in subs if os.path.isdir(c) and (os.path.exists(os.path.join(c, "CURRENT")) or os.path.isdir(os.path.join(c, "journal"))))
+            if n >= 2:
+                print("FATAL log %s holds %d sessions: name the session dir of the reviewer alone" % (path, n))
+                sys.exit(1)
+        files = sorted(os.path.join(r, f) for r, _, fs in os.walk(path) for f in fs if f.endswith((".json", ".jsonl"))) if os.path.isdir(path) else [path]
+        for f in files:
+            with open(f, encoding="utf-8", errors="replace") as fh:
+                text = fh.read()
+            try:
+                walk(json.loads(text))
+            except ValueError:
+                for raw in text.splitlines():
+                    try:
+                        walk(json.loads(raw))
+                    except ValueError:
+                        pass
+    except OSError as e:
+        print("FATAL cannot read the log: %s" % e)
+        sys.exit(1)
+    print(json.dumps({"path": path, "cmds": cmds}))
+if mode == "read":
+    read()
+    sys.exit(0)
+logs = []
+with open(path, encoding="utf-8") as fh:
+    for raw in fh:
+        if raw.strip():
+            logs.append(json.loads(raw))
+cmds = [c for g in logs for c in g["cmds"]]
+names = [l.split(" ", 1) for l in sys.stdin.read().splitlines() if " " in l]
+READERS = {"grep", "egrep", "fgrep", "zgrep", "rg", "sed", "cat", "zcat", "tail", "head", "awk", "gawk", "less", "more"}
+SHELLS = {"bash", "sh", "zsh", "dash"}
+def head(ws):
+    i = 0
+    while i < len(ws) and (re.match(r"^\w+=", ws[i]) or ws[i] in ("sudo", "env", "command", "nice", "time", "stdbuf", "timeout")
+                           or ws[i].startswith("-") or re.fullmatch(r"[0-9]+[smhd]?", ws[i])):
+        i += 2 if ws[i] in ("-u", "-g") else 1
+    return i
+def reads_log(ws):
+    i = head(ws)
+    if i >= len(ws) or os.path.basename(ws[i]) not in READERS:
+        return False
+    return any(re.search(r"\.log$", w) and ">" not in p for p, w in zip(ws[i:], ws[i + 1:]))
+def unshell(ws):
+    i = head(ws)
+    if i < len(ws) and os.path.basename(ws[i]) in SHELLS:
+        for j in range(i + 1, len(ws) - 1):
+            if re.fullmatch(r"-[a-z]*c", ws[j]):
+                ws = ws[:j + 1] + [no_log_reads(ws[j + 1])] + ws[j + 2:]
+                break
+    return " ".join(ws)
+def no_log_reads(c):
+    if ".log" not in c:
+        return c
+    try:
+        lx = shlex.shlex(c, posix=True, punctuation_chars=";&|()<>\n")
+        lx.whitespace, lx.whitespace_split, lx.commenters = " \t\r", True, ""
+        ws = list(lx)
+    except ValueError:
+        return c
+    out, pipe, cmd = [], [], []
+    for w in ws + [";"]:
+        if w in ("|", "|&") or (w and set(w) <= set(";&|()\n")):
+            pipe.append(cmd)
+            cmd = []
+            if w in ("|", "|&"):
+                continue
+            if pipe and not reads_log(pipe[0]):
+                out.extend(unshell(x) for x in pipe if x and not reads_log(x))
+            pipe = []
+        else:
+            cmd.append(w)
+    return " ; ".join(out)
 REVIEW_VAR = r"\bREVIEW_LINE=(?:\x27[^\x27]*\x27|\"(?:\\[\s\S]|[^\"\\])*\"|\S+)"
 REVIEW_TEXT = r"\breview:\s+\S+\s+[a-z]+\s+(?:PASS|FAIL)\s[^\n]*?\bran:(?:[^\n]*?\|\s*log:\s*[^\s\x27\"\\]+|[^\x27\"\n]*)"
-runs = [re.sub(REVIEW_VAR, "\0", re.sub(REVIEW_TEXT, "\0", c)) for c in cmds]
+runs = [no_log_reads(re.sub(REVIEW_VAR, "\0", re.sub(REVIEW_TEXT, "\0", c))) for c in cmds]
 def found(kind, name):
     n = re.escape(name)
     if kind in ("file", "cmd"):
@@ -587,6 +689,6 @@ for m in miss:
     print("MISSING %s" % m)
 n = len(names)
 counted = ", ".join(label.get(k, "") + x for k, x in names)
-print("%s %d of %d named in ran: are commands in %s (%d commands read): %s" % ("FAIL" if miss else "OK", n - len(miss), n, path, len(cmds), counted))
+print("%s %d of %d named in ran: are commands in %s (%d commands read): %s" % ("FAIL" if miss else "OK", n - len(miss), n, " + ".join(g["path"] for g in logs), len(cmds), counted))
 sys.exit(3 if miss else 0)
 '

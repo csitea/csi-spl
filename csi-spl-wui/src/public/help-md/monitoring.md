@@ -25,6 +25,8 @@ tabs among them show only to admins of the operator workspace.
 The operator workspace's product owners also see **Lanes**, read only, with the
 rows its admins read.
 
+On Lanes, a running lane's Prio is a 1..5 control too, for whoever may set its topic's priority; a topic's priority moves its lanes, and the list opens sorted by Prio.
+
 ## Boxes: system facts and allocation
 
 Under each box the Boxes tab shows what the box reports about itself once a

@@ -160,6 +160,11 @@ func browserSendOf(ctx context.Context) bool {
 // keeps its class default (SPL-4725). The set follows as the PUT's, by the
 // member who set the default: issues and lanes, the operator copy (only
 // when that member owns op), the topic_priority frame.
+//
+// The default is read from the store's 5 s hot cache when it is warm (no DB
+// round trip; Postgres.ChannelDefaultPriority): a default changed on another
+// hub instance less than 5 s ago may miss a new topic opened here (accepted,
+// c-001 ruling f23e348d).
 func (s *Server) channelDefaultNewTopic(ctx context.Context, tenant, channel, task, msgID string) {
 	task = strings.ToLower(task)
 	dp, ok := s.o.Store.(store.ChannelDefaultPriority)

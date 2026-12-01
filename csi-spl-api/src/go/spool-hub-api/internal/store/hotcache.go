@@ -27,12 +27,21 @@ import (
 // role, suspension or channel_order, of channel_humans, or of a channel's
 // archive state clears it the same way, so a revocation is seen at once on
 // this instance and within hotCacheTTL on any other.
+//
+// Spec 150 B18 perf: it also holds a channel's default priority
+// (channels.default_priority, ChannelDefaultPriority) per (tenant, channel),
+// which every new channel topic reads, so a warm send pays no round trip for
+// it. Only an existing, unarchived channel's row is cached. Its writers - the
+// default PUT, archive, unarchive, delete - clear it the same way; a default
+// changed on another instance less than hotCacheTTL ago may miss a new topic
+// opened here (accepted, t1 b6c7b21c, ruling f23e348d).
 type hotCache struct {
-	mu      sync.Mutex
-	gen     uint64
-	tenants map[string]hotEntry[Tenant]
-	pins    map[[2]string]hotEntry[ed25519.PublicKey]
-	doors   map[[2]string]hotEntry[memberRead]
+	mu       sync.Mutex
+	gen      uint64
+	tenants  map[string]hotEntry[Tenant]
+	pins     map[[2]string]hotEntry[ed25519.PublicKey]
+	doors    map[[2]string]hotEntry[memberRead]
+	defPrios map[[2]string]hotEntry[ChannelDefaultPrio]
 }
 
 type hotEntry[V any] struct {
@@ -53,12 +62,13 @@ func (c *hotCache) generation() uint64 {
 	return c.gen
 }
 
-// forget drops every cached row; every tenants / pins / door writer defers it.
+// forget drops every cached row; every tenants / pins / door / channel
+// default writer defers it.
 func (c *hotCache) forget() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.gen++
-	c.tenants, c.pins, c.doors = nil, nil, nil
+	c.tenants, c.pins, c.doors, c.defPrios = nil, nil, nil, nil
 }
 
 func (c *hotCache) tenant(id string) (Tenant, bool) {
@@ -129,4 +139,27 @@ func (c *hotCache) putDoor(gen uint64, tenant, human string, v memberRead) {
 		c.doors = map[[2]string]hotEntry[memberRead]{}
 	}
 	c.doors[[2]string{tenant, human}] = hotEntry[memberRead]{v: v.clone(), exp: hotNow().Add(hotCacheTTL)}
+}
+
+// defPrio is the cached default priority of channel in tenant (a found row only).
+func (c *hotCache) defPrio(tenant, channel string) (ChannelDefaultPrio, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	e, ok := c.defPrios[[2]string{tenant, channel}]
+	if !ok || !hotNow().Before(e.exp) {
+		return ChannelDefaultPrio{}, false
+	}
+	return e.v.copied(), true
+}
+
+func (c *hotCache) putDefPrio(gen uint64, tenant, channel string, v ChannelDefaultPrio) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if gen != c.gen {
+		return
+	}
+	if c.defPrios == nil {
+		c.defPrios = map[[2]string]hotEntry[ChannelDefaultPrio]{}
+	}
+	c.defPrios[[2]string{tenant, channel}] = hotEntry[ChannelDefaultPrio]{v: v.copied(), exp: hotNow().Add(hotCacheTTL)}
 }

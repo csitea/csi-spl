@@ -98,20 +98,32 @@ func (p ChannelDefaultPrio) copied() ChannelDefaultPrio {
 	return p
 }
 
-// ChannelDefaultPriority implements ChannelDefaultPriority.
+// ChannelDefaultPriority implements ChannelDefaultPriority. A found row is
+// served from the 5 s hot cache (hotcache.go), so a new channel topic's send
+// reads it without a round trip when the cache is warm; a default changed on
+// another hub instance less than hotCacheTTL ago may miss a new topic here.
 func (s *Postgres) ChannelDefaultPriority(ctx context.Context, tenant, channel string) (ChannelDefaultPrio, error) {
+	channel = NormalizeChannel(channel)
+	if v, ok := s.hot.defPrio(tenant, channel); ok {
+		return v, nil
+	}
+	gen := s.hot.generation()
 	var out ChannelDefaultPrio
 	var at *time.Time
 	err := s.queryRowTenant(ctx, tenant, `SELECT default_priority, default_priority_by, default_priority_at
 		FROM channels WHERE tenant_id = $1 AND channel_id = $2 AND archived_at IS NULL`,
-		[]any{tenant, NormalizeChannel(channel)}, &out.Priority, &out.SetBy, &at)
+		[]any{tenant, channel}, &out.Priority, &out.SetBy, &at)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ChannelDefaultPrio{}, nil
+	}
+	if err != nil {
+		return out, err
 	}
 	if at != nil {
 		out.SetAt = at.UTC()
 	}
-	return out, err
+	s.hot.putDefPrio(gen, tenant, channel, out)
+	return out, nil
 }
 
 // SetChannelDefaultPriority implements ChannelDefaultPriority.
@@ -119,6 +131,7 @@ func (s *Postgres) SetChannelDefaultPriority(ctx context.Context, tenant, channe
 	if err := validChannelDefaultPrio(prio); err != nil {
 		return err
 	}
+	defer s.hot.forget() // spec 150 B18 perf: the hot cache holds the default
 	channel = NormalizeChannel(channel)
 	return s.inTenant(ctx, tenant, func(tx pgx.Tx) error {
 		if err := seedDefault(ctx, tx, tenant, channel); err != nil {

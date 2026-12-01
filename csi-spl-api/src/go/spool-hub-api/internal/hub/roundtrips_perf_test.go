@@ -196,9 +196,11 @@ func TestRoundTripsPerRequest(t *testing.T) {
 		// for the task, the parent and a named message's topic; no read before
 		// it carries the stamp. A top-level lobby post reads none (budget above).
 		//
-		// Spec 150 B18: 7. A NEW channel topic reads its channel default
-		// (ChannelDefaultPriority), also when it has none.
-		{"WS wui send (#perf-room) -> ack", 7, func() error {
+		// Spec 150 B18: 6 again. A NEW channel topic reads its channel
+		// default (ChannelDefaultPriority), also when it has none; that read
+		// now rides the 5 s door cache (store/hotcache.go), so a warm send
+		// pays no round trip for it (it was 7, measured 7/10 -> 6/9, n=5).
+		{"WS wui send (#perf-room) -> ack", 6, func() error {
 			channelFrame(t, c, uuid4(), uuid4(), "perf-room", "probe")
 			return nil
 		}},

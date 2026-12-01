@@ -99,6 +99,9 @@
 # +10 s for X1..X4 and W1, W2 (R7 re-review: 6 more page loads at ~1.6 s each, 13 s / 8 loads).
 # +10 s for Y1..Y3 (SPL-6930: 3 page loads, each with a reload, 6 loads at ~1.6 s; the file ran
 # 72 s locally on a generated mock bundle, n=1, 2026-12-01).
+# collapsed-strip-visible (SPL-6894) is new: 80 s, an estimate from its 38 page loads at the
+# ~1.6 s per load of right-pane-open-collapsed above plus 84 probe rounds of ~0.25 s, until a
+# refresh measures CI.
 # Refresh: the same lines of >= 5 green runs that hold the same e2e files
 # (perf round 17 row 01, p17-01, 2026-11-18; earlier: L5 spec 133 action 6,
 # rounds 22..47, 2026-10-16).
@@ -168,6 +171,7 @@ tests/e2e/clean-list-rows.test.mjs 2
 tests/e2e/client-state-reload.test.mjs 10
 tests/e2e/close-buttons.test.mjs 22
 tests/e2e/close-pane-key.test.mjs 12
+tests/e2e/collapsed-strip-visible.test.mjs 80
 tests/e2e/command-palette.test.mjs 17
 tests/e2e/commit-links.test.mjs 1
 tests/e2e/composer-buttons-bottom.test.mjs 13

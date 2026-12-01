@@ -251,7 +251,11 @@ A document's sections drag the same way within that document: between two sectio
 Each of the three panels carries a small **triangle** in its bottom corner. Click
 it to collapse that panel to a thin strip and reclaim the space for the others;
 click again to expand it back. Which panels you have collapsed is remembered on
-this device.
+this device. On a collapsed strip the triangle is drawn at full strength, in
+the text colour on its own small tile that fills the strip's width, so the way
+back is easy to see in every theme; it stays inside its strip and the window at
+every width, also in a narrow window where the open thread panel floats over
+the messages.
 
 **Opening a topic always shows it.** When you open a topic (a click on its card,
 a link to it, or a page address that names it) while the right **thread** panel

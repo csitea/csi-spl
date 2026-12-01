@@ -1209,6 +1209,17 @@ html.pane-dragging * {
   }
   .pane-divider[data-pane="topic"] { display: none; }
   .pane-divider[data-pane="issue"] { display: none; }
+  /* SPL-6894: a thread pane collapsed to its strip (spec 050) leaves the
+     overlay and sits in the row like the other strips, so it never covers
+     the channels strip (RTL) or runs past the window edge */
+  .spool-shell[data-collapse-threads="1"] > .live-pane {
+    position: relative;
+    top: auto;
+    right: auto;
+    bottom: auto;
+    z-index: auto;
+    box-shadow: none;
+  }
 }
 
 /* CLE-3402 user control + spec 021 language switcher: since 022 they sit at
@@ -1496,8 +1507,9 @@ form.composer.omnibox--called .omnibox-field { animation: omnibox-called-field 1
 /* 80e40aca (owner, prd t1): the collapsed strip is 24px, not 16px, so its
    centred toggle is a full >=24px target (WCAG 2.5.8) and two adjacent strips
    (messages + thread both collapsed) no longer crowd into one hard-to-hit sliver.
-   Still slim. */
-.spool-shell { --pane-strip-w: 24px; --pane-collapse-shift: 42px; }
+   Still slim. SPL-6894: 26px, so the strip's inside (less its two 1px seams)
+   is the full 24px of its control and the control never runs past it. */
+.spool-shell { --pane-strip-w: 26px; --pane-collapse-shift: 42px; }
 
 .pane-collapse {
   position: absolute;
@@ -1543,12 +1555,20 @@ form.composer.omnibox--called .omnibox-field { animation: omnibox-called-field 1
 .pane-collapse--start[data-pane="channels"]:not(.pane-collapse--collapsed) {
   inset-inline-start: calc(4px + var(--pane-collapse-shift));
 }
-/* When a panel is a thin strip the toggle is the only way back, so it centres in
-   the ~16px strip — the bigger (24px) button would otherwise reach past the
-   strip and its click centre would land on the neighbouring pane (SPL-1186). */
-.pane-collapse--collapsed { width: var(--pane-strip-w); }
-.pane-collapse--collapsed.pane-collapse--start { inset-inline-start: 0; }
-.pane-collapse--collapsed.pane-collapse--end { inset-inline-end: 0; }
+/* When a panel is a thin strip the toggle is the only way back, so it fills the
+   strip's inside edge to edge (SPL-1186). SPL-6894 (owner, csitea 486aae0a):
+   it fills the inside, not the strip's outer width, so the 24px box no longer
+   runs 1px past the strip's seam at any close_buttons value, LTR or RTL; and it
+   is drawn at full strength (opacity 1, the text colour on the surface), not
+   the faint open-panel corner look, so a collapsed pane never hides its way
+   back. */
+.pane-collapse.pane-collapse--collapsed {
+  inset-inline: 0;
+  width: auto;
+  opacity: 1;
+  color: var(--color-text);
+  background: var(--color-surface);
+}
 .pane-collapse:hover,
 .pane-collapse:focus-visible {
   opacity: 1;

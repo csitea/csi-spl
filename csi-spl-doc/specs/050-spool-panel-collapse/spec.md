@@ -94,6 +94,29 @@ a gap + hairline seam so they no longer crowd, each keeping a panel-naming toolt
   `csi-spl-wui/tests/unit/pane-collapse.test.mjs`, and the both-collapsed browser case at 1440 & 2560
   (case **B**) in `csi-spl-wui/tests/e2e/panel-collapse.test.mjs`.
 
+### 3.3.2 The collapsed strip's control is always visible (SPL-6894)
+
+Owner HUM-10, csitea 486aae0a (msgs 56e83759, 9baeec3f, 79e38160): a saved collapse hid the
+work, "much more like a bug and much less like a feature". With the thread pane collapsed, its
+strip's control drew at opacity 0.5 in the muted colour, and its 24 px box ran 1 px past the
+22 px inside of the 24 px strip (two 1 px seams). At <= 1100 px the thread pane is an overlay
+fixed to the right edge, so its strip covered the channels strip in RTL. The rule now
+(`csi-spl-wui/src/assets/css/main.css`, spec 050 block):
+
+- the strip is 26 px (`--pane-strip-w`), so its inside is the control's full 24 px;
+- a collapsed control fills that inside edge to edge (`inset-inline: 0`), at every
+  `close_buttons` value (unset, mac, windows), LTR and RTL; it stays at the bottom (§3.3);
+- it is drawn at full strength: opacity 1, `--color-text` on `--color-surface`. The open
+  panel's corner triangle keeps its quiet look (opacity 0.5, muted) until hover or focus;
+- at <= 1100 px a collapsed thread pane leaves the overlay and sits in the row like the
+  other strips.
+
+Test: `csi-spl-wui/tests/e2e/collapsed-strip-visible.test.mjs`. For each of the 8 saved
+collapse states at 1440 and 1100 px, opening a topic (`?topic=`, and a card click while the
+middle pane shows cards) shows the topic, and each strip's control is in view, inside its
+strip and on top. With all three panes as strips, for each `close_buttons` value, LTR and RTL,
+in all 7 themes: opacity 1 and a glyph contrast of at least 3:1.
+
 ### 3.4 The threads pane: triangle vs the existing X — **keep both** (Q4, my default; owner may flip)
 The top **X closes** the thread (clears the topic store); the bottom **triangle collapses** it to the
 strip but keeps the topic loaded (re-open restores it). At opposite ends they never collide. Posted to

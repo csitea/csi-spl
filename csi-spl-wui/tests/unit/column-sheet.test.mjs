@@ -113,9 +113,9 @@ describe('the Event log and Lanes answer alike', () => {
     }
     for (const c of EVENT_COLUMNS) assert.deepEqual(nextEventSort(c.col, { col: c.col, dir: 'asc' }), nextSheetSort(c.col, { col: c.col, dir: 'asc' }, EVENT_COLUMNS))
   })
-  it('no sort reads as the list\'s own order, newest first, on both', () => {
+  it('no sort reads as each list\'s own order: the Event log newest first, Lanes Prio 1-9 (spec 153 3.34)', () => {
     assert.deepEqual(eventSortLabel(emptySheetSort()), { colKey: 'events.col_when', dirKey: 'issues_mobile.dir_date_desc', active: false })
-    assert.equal(sheetSortLabel(emptySheetSort(), LANE_SHEET_COLUMNS, LANES_DEFAULT_SORT).dirKey, 'issues_mobile.dir_date_desc')
+    assert.deepEqual(sheetSortLabel(emptySheetSort(), LANE_SHEET_COLUMNS, LANES_DEFAULT_SORT), { colKey: 'issues.field_priority', dirKey: 'issues_mobile.dir_num_asc', active: false })
   })
   it('one empty filter per column, and the same "is filtered" rule', () => {
     assert.deepEqual(emptyEventFilters(), emptySheetFilters(EVENT_COLUMNS))

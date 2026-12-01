@@ -4095,7 +4095,11 @@
       "prio_lock_not_allowed": "Alleen lezen: deze werkruimte laat je de prioriteit van dit onderwerp niet instellen",
       "prio_lock_operator_queue": "Alleen lezen: de volgorde van de wachtrij wordt ingesteld op het tabblad Banen van de werkruimte van de operator",
       "prio_saved": "Prioriteit {n} opgeslagen; de wachtrij wordt opnieuw gelezen",
-      "prio_failed": "De prioriteit is niet opgeslagen ({token})"
+      "prio_failed": "De prioriteit is niet opgeslagen ({token})",
+      "prio_lock_role_seat": "Alleen lezen: een rolplek houdt de hub draaiende; de prioriteit is altijd 1",
+      "prio_live_lock_no_discussion": "Alleen lezen: deze baan noemt geen discussie",
+      "prio_held": "Prioriteit {n} opgeslagen; {key} houdt deze baan op {prio}",
+      "prio_held_none": "Prioriteit {n} opgeslagen; deze baan blijft op {prio}, omdat geen van haar issues dat onderwerp volgt"
     },
     "topics": {
       "loading": "Onderwerpen laden…",

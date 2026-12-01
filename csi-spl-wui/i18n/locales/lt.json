@@ -4095,7 +4095,11 @@
       "prio_lock_not_allowed": "Tik skaityti: ši darbo sritis neleidžia jums nustatyti šios temos prioriteto",
       "prio_lock_operator_queue": "Tik skaityti: eilės tvarka nustatoma operatoriaus darbo srities skirtuke Linijos",
       "prio_saved": "Prioritetas {n} išsaugotas; eilė skaitoma iš naujo",
-      "prio_failed": "Prioritetas neišsaugotas ({token})"
+      "prio_failed": "Prioritetas neišsaugotas ({token})",
+      "prio_lock_role_seat": "Tik skaityti: vaidmens vieta palaiko centro veikimą; jos prioritetas visada 1",
+      "prio_live_lock_no_discussion": "Tik skaityti: ši linija nenurodo diskusijos",
+      "prio_held": "Prioritetas {n} išsaugotas; {key} laiko šią liniją ties {prio}",
+      "prio_held_none": "Prioritetas {n} išsaugotas; ši linija lieka ties {prio}, nes nė viena jos problema neseka šios temos"
     },
     "topics": {
       "loading": "Įkeliamos temos…",

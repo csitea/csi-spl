@@ -4095,7 +4095,11 @@
       "prio_lock_not_allowed": "Read only: this workspace does not let you set this topic's priority",
       "prio_lock_operator_queue": "Read only: the queue's order is set on the operator workspace's Lanes tab",
       "prio_saved": "Priority {n} saved; the queue is read again",
-      "prio_failed": "The priority was not saved ({token})"
+      "prio_failed": "The priority was not saved ({token})",
+      "prio_lock_role_seat": "Read only: a role seat keeps the hub running; its priority is always 1",
+      "prio_live_lock_no_discussion": "Read only: this lane names no discussion",
+      "prio_held": "Priority {n} saved; {key} keeps this lane at {prio}",
+      "prio_held_none": "Priority {n} saved; this lane stays at {prio}, as none of its issues follows that topic"
     },
     "topics": {
       "loading": "Loading the topics…",

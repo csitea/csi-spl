@@ -5,7 +5,8 @@
  * body as a view, the 60 s poll, the row's links and the mock answer.
  *
  * The hub decides which lanes are active (decision P1) and sorts them newest
- * write first; this file keeps its order and drops junk, never re-filters.
+ * write first; this file drops junk, never re-filters. A table with no sort
+ * shows prio ascending, the hub's order within a prio (3.34).
  *
  * Only the Lanes page and the lazy spool client import this file, so none of
  * it rides the initial JS (ci_initial_gzip_kb, case C20). Node tests import it.
@@ -14,7 +15,7 @@
 import { mockRefused } from './act-as-mock.mjs'
 import { isoSeconds } from './iso-seconds.mjs'
 import { lagSeconds, mockForbidden, TOKENS_MOCK_OPERATOR_KEY } from './monitoring-tokens.mjs'
-import { emptySheetFilters, sheetFiltersActive, sheetRowMatches } from './column-sheet.mjs'
+import { emptySheetFilters, nextSheetSort, sheetFiltersActive, sheetRowMatches } from './column-sheet.mjs'
 
 /** Polling while the tab is open and the browser tab visible (decision P4). */
 export const LANES_POLL_MS = 60000
@@ -108,8 +109,8 @@ export function laneName(lane) {
    its discussion's priority, a 1..5 control on it (the call that exists:
    PUT /v1/topics/{discussion}/priority). */
 
-/** Why a queued row's prio is read only (hub lanes_queue_prio.go). */
-const QUEUE_PRIO_LOCKS = Object.freeze(['no_discussion', 'other_workspace', 'not_allowed', 'operator_queue'])
+/** Why a row's prio is read only (hub lanes_queue_prio.go); role_seat: a live role seat (3.34). */
+const QUEUE_PRIO_LOCKS = Object.freeze(['no_discussion', 'other_workspace', 'not_allowed', 'operator_queue', 'role_seat'])
 /** Where a queued row's prio comes from (store AskPrioOwn, AskPrioDiscussion, AskPrioDefault). */
 const QUEUE_PRIO_SOURCES = Object.freeze(['own', 'discussion', 'default'])
 
@@ -123,9 +124,30 @@ export function lanePositionText(lane) {
   return laneState(lane) === 'queued' && lane.position > 0 ? lane.position + '/' + (lane.queueLen || lane.position) : ''
 }
 
-/** Whether the row's prio is a control for this reader: a queued row the hub opened. */
+/* ---- 3.34 (SPL-6994; owner HUM-10, t1 202514b9, msgs c25f5951 "also the
+   live rows in the lanes must have setable priority" and 9053d274): a live
+   row's Prio is the same control, on its topic; the hub's PUT follows the
+   topic's priority to its issues, and so to the lane. */
+
+/** Whether the row's prio is a control for this reader: a queued or live row the hub opened, never a role seat. */
 export function lanePrioSettable(lane) {
-  return laneState(lane) === 'queued' && lane.prioSet && !!lane.discussion
+  const st = laneState(lane)
+  return (st === 'queued' || st === 'live') && !lane.roleSeat && lane.prioSet === true && !!lane.discussion
+}
+
+/**
+ * After a set of `n` and the table read again: why the row's prio is not `n`,
+ * or null when it is (or the row is gone). A lane's prio is the highest of
+ * its live issues (3.14), so another issue may hold it: `key` names the one
+ * at the lane's prio, '' when none of its issues carries it.
+ * @param {{ priority?: number, issues?: { key: string, priority?: number }[] } | null | undefined} lane
+ * @param {number} n
+ * @returns {{ prio: number, key: string } | null}
+ */
+export function lanePrioHeld(lane, n) {
+  if (!lane || !lane.priority || lane.priority === n) return null
+  const holder = (lane.issues || []).find((i) => i.priority === lane.priority)
+  return { prio: lane.priority, key: holder ? holder.key : '' }
 }
 
 /**
@@ -138,6 +160,9 @@ export function lanePrioTitleKey(lane) {
   if (laneState(lane) === 'queued') {
     if (!lane.prioSet && lane.prioLock) return 'monitoring.lanes.prio_lock_' + lane.prioLock
     return QUEUE_PRIO_SOURCES.includes(str(lane.prioritySource)) ? 'monitoring.lanes.prio_source_' + lane.prioritySource : null
+  }
+  if (laneState(lane) === 'live' && !lane.prioSet && lane.prioLock) {
+    return lane.prioLock === 'no_discussion' ? 'monitoring.lanes.prio_live_lock_no_discussion' : 'monitoring.lanes.prio_lock_' + lane.prioLock
   }
   return lane.prioritySource === 'owner_default' ? 'monitoring.lanes.prio_owner_default' : null
 }
@@ -294,8 +319,15 @@ export const LANE_SHEET_COLUMNS = Object.freeze([
 /** The sortable columns, in the table's order. */
 export const LANE_COLUMNS = LANE_SHEET_COLUMNS.map((c) => c.col)
 
-/** The list's own order, the phone bar's words for no sort: Updated, newest first (the hub's). */
-export const LANES_DEFAULT_SORT = Object.freeze({ colKey: 'monitoring.lanes.col_updated', dirKey: 'issues_mobile.dir_date_desc' })
+/**
+ * 3.34 (owner HUM-10, t1 b9e4d0f4, msg 72f12378: "it should be also sorted
+ * by default by prio as follows"): a URL with no sort shows Prio ascending,
+ * 1 first, as `?sort=priority&dir=asc`; ties keep the hub's order.
+ */
+const LANES_DEFAULT_ORDER = Object.freeze({ col: 'priority', dir: 'asc' })
+
+/** The phone bar's words for no sort: Prio, 1-9 (LANES_DEFAULT_ORDER). */
+export const LANES_DEFAULT_SORT = Object.freeze({ colKey: 'issues.field_priority', dirKey: 'issues_mobile.dir_num_asc' })
 
 /** The age filter: written within 1 h, within 24 h, or longer ago. */
 export const LANE_AGES = ['1h', '24h', 'older']
@@ -362,14 +394,36 @@ export function sortRowsBy(rows, sort, columns, valueOf) {
 }
 
 /**
- * The lanes in a sheet sort ({ col: '', dir: '' } = the hub's order).
+ * The sort the table shows: the one the URL names, else LANES_DEFAULT_ORDER.
+ * @param {{ col: string, dir: string } | null | undefined} sort
+ * @returns {{ col: string, dir: string }}
+ */
+export function laneSortShown(sort) {
+  return sort && LANE_COLUMNS.includes(sort.col) && (sort.dir === 'asc' || sort.dir === 'desc') ? sort : LANES_DEFAULT_ORDER
+}
+
+/**
+ * A column name's click from the sort shown: ▲, ▼, then back to the default
+ * (stored as no sort, so the URL stays clean). From the default, Prio goes
+ * ▼ at once: ▲ is what it already shows.
+ * @param {string} col
+ * @param {{ col: string, dir: string } | null | undefined} sort
+ * @returns {{ col: string, dir: string }}
+ */
+export function nextLaneSort(col, sort) {
+  const out = nextSheetSort(col, laneSortShown(sort), LANE_SHEET_COLUMNS)
+  return out.col === LANES_DEFAULT_ORDER.col && out.dir === LANES_DEFAULT_ORDER.dir ? { col: '', dir: '' } : out
+}
+
+/**
+ * The lanes in a sheet sort; { col: '', dir: '' } = LANES_DEFAULT_ORDER (3.34).
  * @template T
  * @param {T[]} lanes
  * @param {{ col: string, dir: string }} sort
  * @returns {T[]}
  */
 export function sortLanes(lanes, sort) {
-  return sortRowsBy(lanes, sort, LANE_COLUMNS, sortValue)
+  return sortRowsBy(lanes, laneSortShown(sort), LANE_COLUMNS, sortValue)
 }
 
 /** Whether a row's ageS is in an age filter ('' = any); Topics reuses it. */
@@ -621,7 +675,34 @@ export function mockFleetLanes(store = mockStore(), now = new Date(), prios = {}
   }
   if (mode === 'queue') out.lanes.push(...mockQueuedRows(ago, prios))
   if (mode === 'pipeline') out.lanes.push(...mockEndedRows(ago, Number(ended)))
+  if (mode === 'liveprio') out.lanes = mockLivePrioRows(ago, prios)
   return out
+}
+
+/**
+ * 3.34 (SPL-6994): the liveprio mode's live rows as the hub sends them,
+ * newest write first: two on the mock topic the admin may set (their
+ * SPL-6994 at the topic's prio from `prios`, else 3, as the hub's PUT
+ * follows it; the second also holds SPL-4421 at 1), a role seat and a lane
+ * with no topic, both read only.
+ * @param {(s: number) => string} ago
+ * @param {Record<string, number>} prios
+ */
+function mockLivePrioRows(ago, prios) {
+  const set = Number(prios && prios[LANES_MOCK_TOPIC])
+  const p = set >= 1 && set <= 5 ? set : 3
+  const own = { key: 'SPL-6994', status: 'wip', priority: p }
+  const row = (o) => ({ agent_box: 'box-a', vendor: 'claude', state: 'live', topic_id: LANES_MOCK_TOPIC, topic_title: LANES_MOCK_TOPIC_TITLE,
+    topic_channel: 'monitoring', discussion: LANES_MOCK_TOPIC, last_active: '', workspace: 'mock', workspace_name: LANES_MOCK_WORKSPACE, ...o })
+  const none = { topic_id: '', topic_title: '', topic_channel: '', discussion: '', issues: [] }
+  return [
+    row({ agent_id: 'c-492', scope: 'Lanes: a live row\'s prio is a control', issues: [own], priority: p, priority_source: 'issue', prio_set: true, updated_at: ago(300), age_s: 300 }),
+    row({ agent_id: 'c-493', scope: 'A lane another issue holds at 1', issues: [own, { key: 'SPL-4421', status: 'eval', priority: 1 }], priority: 1,
+      priority_source: 'issue', prio_set: true, updated_at: ago(600), age_s: 600 }),
+    row({ agent_id: 'c-001', scope: 'orchestrator', ...none, role_seat: true, priority: 1, priority_source: 'role', prio_lock: 'role_seat', updated_at: ago(900), age_s: 900 }),
+    row({ agent_id: 'm-039', agent_box: 'box-b', vendor: 'mistral', scope: '', ...none, priority: 3, priority_source: 'owner_default', prio_lock: 'no_discussion',
+      updated_at: ago(3000), age_s: 3000 }),
+  ]
 }
 
 /** The queue mode's other workspace's topic (a uuid the mock workspace does not hold). */

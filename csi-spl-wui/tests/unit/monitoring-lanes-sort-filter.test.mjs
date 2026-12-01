@@ -59,8 +59,9 @@ describe('one sort cycle for both sheets', () => {
 })
 
 describe('the lanes sort by every column', () => {
-  it('no sort keeps the hub order', () => {
-    assert.equal(ids(sortLanes(VIEW, { col: '', dir: '' })), 'c-10,c-9,a-277,m-039')
+  it('no sort is prio ascending, the hub order within a prio and for none (3.34, owner msg 72f12378)', () => {
+    assert.equal(ids(sortLanes(VIEW, { col: '', dir: '' })), 'a-277,c-10,c-9,m-039')
+    assert.equal(ids(sortLanes(VIEW, { col: '', dir: '' })), ids(sortLanes(VIEW, { col: 'priority', dir: 'asc' })))
   })
   it('every column of the table sorts', () => {
     const want = {
@@ -172,7 +173,9 @@ describe('one control, not a copy', () => {
     }
   })
   it('the lanes page sorts through the shared cycle over its columns', () => {
-    assert.match(lanes, /nextSheetSort\(col, sort\.value, LANE_SHEET_COLUMNS\)/)
+    /* 3.34: the cycle starts from the sort shown (no sort = Prio ascending) */
+    assert.match(lanes, /nextLaneSort\(col, sort\.value\)/)
+    assert.match(read('src/utils/monitoring-lanes.mjs'), /nextSheetSort\(col, laneSortShown\(sort\), LANE_SHEET_COLUMNS\)/)
     assert.match(lanes, /filterLanes\(view\.value\.lanes, filters, view\.value\.asOf\)/)
   })
 })
@@ -267,7 +270,7 @@ describe('the Prio column', () => {
       { agent_id: 'c-4', priority: 3 }, { agent_id: 'c-5' }] }).lanes
     assert.equal(ids(sortLanes(v, { col: 'priority', dir: 'asc' })), 'c-3,c-1,c-4,c-2,c-5')
     assert.equal(ids(sortLanes(v, { col: 'priority', dir: 'desc' })), 'c-1,c-4,c-3,c-2,c-5')
-    assert.equal(ids(sortLanes(v, { col: '', dir: '' })), 'c-1,c-2,c-3,c-4,c-5', 'the default order is unchanged')
+    assert.equal(ids(sortLanes(v, { col: '', dir: '' })), 'c-3,c-1,c-4,c-2,c-5', '3.34: no sort is prio ascending')
   })
   it('the page renders the prio as the 3rd cell, a dash for none, under the Issues sheet\'s word', () => {
     const row = lanes.slice(lanes.indexOf('data-test="lanes-row"'))

@@ -4095,7 +4095,11 @@
       "prio_lock_not_allowed": "Len na čítanie: tento pracovný priestor vám nedovoľuje nastaviť prioritu tejto témy",
       "prio_lock_operator_queue": "Len na čítanie: poradie frontu sa nastavuje na karte Linky pracovného priestoru operátora",
       "prio_saved": "Priorita {n} uložená; front sa číta znova",
-      "prio_failed": "Priorita nebola uložená ({token})"
+      "prio_failed": "Priorita nebola uložená ({token})",
+      "prio_lock_role_seat": "Len na čítanie: miesto roly udržiava hub v chode; jeho priorita je vždy 1",
+      "prio_live_lock_no_discussion": "Len na čítanie: táto linka neuvádza žiadnu diskusiu",
+      "prio_held": "Priorita {n} uložená; {key} drží túto linku na {prio}",
+      "prio_held_none": "Priorita {n} uložená; táto linka zostáva na {prio}, pretože žiadna z jej úloh nesleduje túto tému"
     },
     "topics": {
       "loading": "Načítavajú sa témy…",

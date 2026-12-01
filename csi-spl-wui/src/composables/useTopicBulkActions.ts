@@ -14,6 +14,16 @@
  * link on the clipboard, one per line. A run with no refusal empties the
  * selection, so the bar goes: its count shows in a status snackbar
  * (TopicBulkToast.vue) instead.
+ *
+ * The AI actions (owner poll 6b996ccc answer 2, msg 1dc95ac8: "Add them to
+ * the bulk bar") are one bar button, AI actions, whose menu lists the card
+ * menu's seven (TopicBulkAiMenu.vue): seven more buttons would not fit a
+ * phone's one-row bar. A pick runs on each topic's opening message, as a
+ * topic row's pick does (useAiListRun runTopic), but opens nothing
+ * (msg-ai-run doAiAction): Debate, Spec, Implement, Analyse and Find risks
+ * post in each topic; Turn into an issue and Add to calendar create one
+ * issue or event per topic and the snackbar counts them. A message the
+ * single menu offers no AI actions on (no known author) is refused.
  */
 import { ref } from 'vue'
 import { useTopicSelect } from '~/composables/useTopicSelect'
@@ -23,7 +33,8 @@ import { openingCardId } from '~/utils/topic-archive.mjs'
 import { messageLink } from '~/utils/msg-menu.mjs'
 import { writeClipboard } from '~/utils/clipboard.mjs'
 import { useTopicBulkNotice } from '~/composables/useTopicBulkNotice'
-import type { TopicPick } from '~/stores/topicSelect'
+import { useChannelStore } from '~/stores/channel'
+import type { TopicPick, TopicSelectAction } from '~/stores/topicSelect'
 
 /** What the Delete confirm answered: delete, archive instead, or cancel (null). */
 export type TopicBulkDeleteAnswer = 'delete' | 'archive' | null
@@ -33,6 +44,13 @@ const deleteAsk = ref<{ count: number, answer: (how: TopicBulkDeleteAnswer) => v
 /** The bar's Delete confirm: open while set; `answer` says what the reader chose. */
 export function useTopicBulkDeleteAsk() {
   return deleteAsk
+}
+
+/* the bar asks, the AI menu answers: the point it opens at and the picked action id (null = closed) */
+const aiAsk = ref<{ x: number, y: number, answer: (id: string | null) => void } | null>(null)
+/** The bar's AI actions menu: open while set. */
+export function useTopicBulkAiAsk() {
+  return aiAsk
 }
 
 /** The topic's opening card: the hub acts on it alone (spec 041 section 2, useCardTopicActions topicOpenerId). */
@@ -94,4 +112,25 @@ export function useTopicBulkActions() {
   registerAction({ id: 'archive', icon: 'archive', labelKey: 'topic_select.bulk.archive', local: true, run: () => each('topic_select.bulk.archived', archiveOne) })
   registerAction({ id: 'copy-link', icon: 'copy', labelKey: 'topic_select.bulk.copy_link', local: true, run: (sel) => copyLinks(sel) })
   registerAction({ id: 'delete', icon: 'delete', labelKey: 'topic_select.bulk.delete', local: true, run: () => bulkDelete() })
+  registerAction(useTopicBulkAi(api, each))
+}
+
+/** The AI actions button: its menu opens under it; a pick runs on every ticked topic's opening message. */
+function useTopicBulkAi(api: ReturnType<typeof useSpoolApi>, each: (key: string, fn: (p: TopicPick) => Promise<unknown>) => Promise<boolean>): TopicSelectAction {
+  const deps = { api, localePath: useLocalePath(), send: useChannelStore().send }
+  async function aiOne(id: string, p: TopicPick) {
+    const root = ((await api.getTopic(p.task_id, { limit: 1 }))?.messages || [])[0]
+    if (!root) throw Object.assign(new Error('no such topic'), { status: 404, token: 'not_found' })
+    const { doAiAction } = await import('~/utils/msg-ai-run')
+    await doAiAction(id, root, deps)
+  }
+  async function run(): Promise<boolean> {
+    const r = document.querySelector('[data-test=topic-select-act-ai]')?.getBoundingClientRect()
+    const id = await new Promise<string | null>((resolve) => {
+      aiAsk.value = { x: r ? r.left : 0, y: r ? r.bottom : 0, answer: resolve }
+    })
+    aiAsk.value = null
+    return id ? each('issues_bulk.result_ok', (p) => aiOne(id, p)) : false
+  }
+  return { id: 'ai', icon: 'bot', labelKey: 'feed.msg_menu.ai.group', local: true, run }
 }

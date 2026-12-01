@@ -1,7 +1,7 @@
 // Spec 186 section 7.1.8 (SPL-6983; owner HUM-10, t1 7058517f, msgs
 // 0783271e, db6305d6 and 918addfb): the selection bar's Archive, Copy link
 // and Delete, against the lde mock (no hub), 1280x800 desktop.
-//   B  the bar's actions read Multicast, Archive, Copy link, Delete, in that order
+//   B  the bar's actions read Multicast, Archive, Copy link, Delete, AI actions, in that order
 //   C  Copy link on 2 topics puts their 2 /t/<task_id> links on the clipboard,
 //      one per line; the selection empties and the snackbar reads "Copied 2 links"
 //   A  Archive on 3 topics, one of them archived from its own card menu first:
@@ -10,9 +10,12 @@
 //   D  Delete asks first: "Delete the selected topics (3)?"; Cancel keeps the
 //      3 topics and the selection; Delete removes all 3, the selection empties
 //      and the snackbar reads "Deleted: 3 of 3"
+//   I  AI actions opens the menu of the card menu's seven; Analyse on 2 topics
+//      posts "AI action: Analyse" in each topic, the selection empties and the
+//      snackbar reads "Done: 2 of 2."
 //
 // Red control (SPL-6983): the file fails with the bar's useTopicBulkActions()
-// call removed (B, C, A and D find no button).
+// call removed (B, C, A, D and I find no button).
 //
 // Run:
 //   BASE_URL=<generated bundle> node tests/e2e/topic-select-bulk.test.mjs   # what CI does
@@ -26,6 +29,7 @@ const NAV_TIMEOUT = Number(process.env.NAV_TIMEOUT ?? 60000)
 const CH_COPY = 's186-bulk-copy'
 const CH_ARCH = 's186-bulk-archive'
 const CH_DEL = 's186-bulk-delete'
+const CH_AI = 's186-bulk-ai'
 
 const results = []
 const ok = (name, pass, ev) => {
@@ -104,7 +108,7 @@ async function copyLinks(d, base) {
   await d.waitForSelector(card(ts[1].msg_id), { visible: true, timeout: 10000 })
   ok('B: the header tick selects the 2 topics', await tickAll(d, 2), await bar(d))
   const b = await bar(d)
-  ok('B: the bar reads Multicast, Archive, Copy link, Delete', JSON.stringify(b?.acts) === JSON.stringify(['multicast', 'archive', 'copy-link', 'delete']), b)
+  ok('B: the bar reads Multicast, Archive, Copy link, Delete, AI actions', JSON.stringify(b?.acts) === JSON.stringify(['multicast', 'archive', 'copy-link', 'delete', 'ai']), b)
   await act(d, 'copy-link').catch(() => {})
   ok('C: Copy link empties the selection (no bar)', await until(d, () => !document.querySelector('[data-test=topic-select-bar]'), null, 4000), await bar(d))
   const clip = await d.evaluate(() => navigator.clipboard.readText()).catch((e) => `ERR ${e}`)
@@ -160,6 +164,31 @@ async function remove(d) {
   ok('D: the snackbar reads "Deleted: 3 of 3"', await until(d, () => document.querySelector('[data-testid=topic-bulk-toast-text]')?.textContent?.trim() === 'Deleted: 3 of 3', null, 3000), await toast(d))
 }
 
+/** Does topic `taskId` hold a post with `text`? Read from the topic store's open pane. */
+async function topicHas(p, ch, t, text) {
+  await p.evaluate((ch) => document.querySelector('#__nuxt').__vue_app__.config.globalProperties.$router.push('/channel/' + ch), ch)
+  await p.waitForSelector(card(t.msg_id), { visible: true, timeout: 10000 }).catch(() => {})
+  await p.evaluate((id) => document.querySelector('#__nuxt').__vue_app__.config.globalProperties.$pinia._s.get('topic').openTopic(id), t.task_id)
+  const got = await until(p, (text) => [...document.querySelectorAll('.topic article.msg')].some((e) => e.getClientRects().length && e.textContent.includes(text)), text, 8000)
+  await p.evaluate(() => document.querySelector('#__nuxt').__vue_app__.config.globalProperties.$pinia._s.get('topic').close?.())
+  await sleep(200)
+  return got
+}
+
+async function aiActions(d) {
+  const ts = await seed(d, CH_AI, ['bulk ai one', 'bulk ai two'])
+  await d.waitForSelector(card(ts[1].msg_id), { visible: true, timeout: 10000 })
+  ok('I: the header tick selects the 2 topics', await tickAll(d, 2), await bar(d))
+  await act(d, 'ai').catch(() => {})
+  const menu = await until(d, () => document.querySelectorAll('[data-testid^=topic-bulk-ai-ai-]').length === 7, null, 4000)
+  ok('I: AI actions opens the menu of the seven', menu, await d.evaluate(() => [...document.querySelectorAll('[data-testid^=topic-bulk-ai-]')].map((e) => e.getAttribute('data-testid'))))
+  await d.click('[data-testid=topic-bulk-ai-ai-analyse]').catch(() => {})
+  ok('I: Analyse empties the selection (no bar)', await until(d, () => !document.querySelector('[data-test=topic-select-bar]'), null, 8000), await bar(d))
+  ok('I: the snackbar reads "Done: 2 of 2."', await until(d, () => document.querySelector('[data-testid=topic-bulk-toast-text]')?.textContent?.trim() === 'Done: 2 of 2.', null, 3000), await toast(d))
+  const seen = [await topicHas(d, CH_AI, ts[0], 'AI action: Analyse'), await topicHas(d, CH_AI, ts[1], 'AI action: Analyse')]
+  ok('I: each topic holds the "AI action: Analyse" post', seen.every(Boolean), seen)
+}
+
 async function desktop(browser, base) {
   await browser.defaultBrowserContext().overridePermissions(base, ['clipboard-read', 'clipboard-write', 'clipboard-sanitized-write'])
   const d = await browser.newPage()
@@ -174,6 +203,7 @@ async function desktop(browser, base) {
   await copyLinks(d, base)
   await archive(d)
   await remove(d)
+  await aiActions(d)
   ok('no page errors', errors.length === 0, errors)
   await d.close()
 }

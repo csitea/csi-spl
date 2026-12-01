@@ -900,10 +900,22 @@ list of all of the links whhich were selected into the clipboard" (msg
   (`composables/useTopicBulkActions.ts`, called by `TopicSelectBar.vue`).
   Open, Open in channels view and the Export to PDF entries go to one
   topic; Add to note, Edit, Move to channel, Merge into and Discussion
-  loops open a dialog; the AI actions are not bulk actions here. Close,
-  Close lane and Discard have no single-topic action (no menu entry, no
-  hub route), so they have no button.
-- **Local.** These three run in the WUI on the single action's own calls,
+  loops open a dialog. Close, Close lane and Discard have no single-topic
+  action (no menu entry, no hub route): the owner's poll `6b996ccc`
+  (answer 1, msg `1dc95ac8`) gives them to a new lane, for one topic and
+  in bulk.
+- **AI actions** (poll `6b996ccc` answer 2, msg `1dc95ac8`: "Add them to
+  the bulk bar"). One bar button, **AI actions**, last, opens the card
+  menu's seven (`TopicBulkAiMenu.vue`, `AI_ACTIONS`): seven more buttons
+  would not fit the phone's one-row bar. A pick runs on each topic's
+  opening message (`getTopic(task, {limit: 1})`, as a topic row's pick,
+  `useAiListRun` `runTopic`) through `msg-ai-run.ts` `doAiAction`, the
+  single action's work without its page open: Debate, Spec, Implement,
+  Analyse and Find risks post in each topic; Turn into an issue and Add to
+  calendar create one issue or event per topic and open nothing (the
+  snackbar counts them). A topic whose opener the single menu offers no AI
+  actions on (`offersAiActions`) is refused.
+- **Local.** These four run in the WUI on the single action's own calls,
   so each registers with `local: true` and a `topic_select` frame never
   names it (the hub knows only `multicast`, 7.1.2).
 - **Calls.** One per topic, at most `BULK_PARALLEL` at once
@@ -920,11 +932,12 @@ list of all of the links whhich were selected into the clipboard" (msg
   does; Cancel keeps the selection.
 - **Count.** A run with no refusal empties the selection and the bar
   goes, so the shell's snackbar (`TopicBulkToast.vue`, no Undo) says
-  "Archived: n of n", "Deleted: n of n" or "Copied n links". A bulk
+  "Archived: n of n", "Deleted: n of n", "Copied n links" or, for an AI action, "Done: n of n.". A bulk
   Archive has no Undo; the Archive page restores the topics.
 - **Test.** `csi-spl-wui/tests/e2e/topic-select-bulk.test.mjs` (1280x800,
   the mock): the button order, Copy link's clipboard, Archive with one
-  refused topic, Delete's Cancel and Delete.
+  refused topic, Delete's Cancel and Delete, AI actions -> Analyse posting
+  in each topic.
 
 ## 8. Related specs
 
@@ -992,7 +1005,7 @@ the shared part; the priority action, its route and its tests are 153's.
 | v0.5 | `31b583afe` | R2 QTA, R3 ATT (msg `ee9b2558`); the v0.4 review's N1, N2 |
 | v0.6 | this commit | S1: select, then Multicast (msgs `5fdfff6c`, `656b2576`, `4b3833e7`; addendum `ae2caeb2`) |
 | v0.7 | SPL-6741 | 4.9: the Omnibox's send multicasts to the selection when 2+ are ticked (msg `f0a3b378`) |
-| v0.8 | SPL-6983 | 7.1.8: the bar's Archive, Copy link and Delete (t1 `7058517f`, msgs `0783271e`, `db6305d6`, `918addfb`) |
+| v0.8 | SPL-6983 | 7.1.8: the bar's Archive, Copy link and Delete (t1 `7058517f`, msgs `0783271e`, `db6305d6`, `918addfb`); AI actions (poll `6b996ccc`, msg `1dc95ac8`) |
 
 ### 10.1 Changes in v0.6
 

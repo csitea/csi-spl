@@ -21,9 +21,10 @@
      header's row 2 (FeedHeader.vue): one 44 px row in that row's place, as
      IssuesBulkBar lies over the issues sort bar, its notes hanging below
      over the list, so neither the first tick nor a note moves the list.
-     SPL-6983 (spec 186 7.1.8; owner HUM-10, t1 7058517f): Archive, Copy link
-     and Delete follow Multicast, the single-topic menu actions that ask
-     nothing more (useTopicBulkActions.ts); Delete confirms first. -->
+     SPL-6983 (spec 186 7.1.8; owner HUM-10, t1 7058517f): Archive, Copy link,
+     Delete and AI actions follow Multicast, the single-topic menu actions
+     that ask nothing more (useTopicBulkActions.ts); Delete confirms first,
+     AI actions opens the menu of the seven. -->
 <template>
   <component :is="inRow ? 'div' : 'header'" class="topic-select" :class="inRow ? 'topic-select--row' : 'feed-header'" role="toolbar" :aria-label="t('topic_select.label')" data-test="topic-select-bar" :data-count="store.count" :data-channels="store.channels">
     <span v-if="channelPage" class="topic-select__list"><LazyTopicListControl /></span>
@@ -73,13 +74,14 @@
     </div>
     <LazyMulticastDialog v-if="multicast.open.value && multicast.via.value === 'bar'" />
     <LazyTopicBulkDeleteDialog v-if="bulkDelete" />
+    <LazyTopicBulkAiMenu v-if="bulkAi" />
   </component>
 </template>
 
 <script setup lang="ts">
 import { useTopicSelect } from '~/composables/useTopicSelect'
 import { useMulticastAction } from '~/composables/useMulticastSend'
-import { useTopicBulkActions, useTopicBulkDeleteAsk } from '~/composables/useTopicBulkActions'
+import { useTopicBulkActions, useTopicBulkAiAsk, useTopicBulkDeleteAsk } from '~/composables/useTopicBulkActions'
 
 /** inRow: the phone channel header's row 2 (SPL-6815), not a header of its own */
 defineProps<{ phone?: boolean, inRow?: boolean }>()
@@ -87,9 +89,10 @@ const { t } = useI18n({ useScope: 'global' })
 const { store, runAction, canMatchAll, matchTotal, selectAllMatching, onKey } = useTopicSelect()
 /* spec 186 M11: Multicast joins the bar's actions (7.1.6); its dialog opens on the selection */
 const multicast = useMulticastAction()
-/* SPL-6983: Archive, Copy link and Delete, after Multicast */
+/* SPL-6983: Archive, Copy link, Delete and AI actions, after Multicast */
 useTopicBulkActions()
 const bulkDelete = useTopicBulkDeleteAsk()
+const bulkAi = useTopicBulkAiAsk()
 /* SPL-6613: a channel's topic list keeps its filter (and the title field) in the bar */
 const route = useRoute()
 const channelPage = computed(() => /\/channel\/[^/]+\/?$/.test(route.path))
@@ -106,8 +109,9 @@ onBeforeUnmount(() => {
   document.removeEventListener('keydown', onKey)
   /* the bar goes (a workspace switch) with the dialog open: close it, so the action settles and busy clears */
   if (multicast.open.value && multicast.via.value === 'bar') multicast.close()
-  /* ... and so does an open Delete confirm (cancelled) */
+  /* ... and so do an open Delete confirm and AI menu (cancelled) */
   bulkDelete.value?.answer(null)
+  bulkAi.value?.answer(null)
 })
 </script>
 

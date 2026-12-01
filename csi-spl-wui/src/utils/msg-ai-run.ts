@@ -12,6 +12,8 @@
  * dispatcher desk reads every post. Turn into an issue creates an issue from
  * it and opens it on /issues; Add to calendar creates a calendar event from
  * it (POST /v1/calendar/events) and opens its week on /calendar.
+ * doAiAction is the same work without the open (SPL-6983: the selection
+ * bar's AI actions, one per ticked topic).
  */
 import type { Router } from 'vue-router'
 import {
@@ -31,34 +33,42 @@ export interface AiRunDeps {
   send: (text: string, parentTaskId?: string, files?: unknown[], channelId?: string, isParent?: number) => Promise<unknown>
 }
 
+/**
+ * SPL-6983 (spec 186 7.1.8): does action `id` on `msg` without opening
+ * anything: posts the reply, or creates the issue or the calendar event.
+ * Resolves the page that shows the result (null for a post); throws when
+ * the action is not offered on `msg` or the hub refuses. The selection bar
+ * runs it once per ticked topic; runAiAction runs it, then opens that page.
+ */
+export async function doAiAction(id: string, msg: unknown, deps: Omit<AiRunDeps, 'router'>): Promise<{ path: string, query: Record<string, string> } | null> {
+  const action = aiAction(id)
+  if (!action || !offersAiActions(msg)) throw Object.assign(new Error('ai action not offered'), { token: 'not_offered' })
+  /* HUM-10 643c30a8: a card's own link (an issue / epic, utils/msg-ai-actions.mjs aiSubject), else the message's */
+  const own = (msg as { ai_link?: { path: string, search: string } } | null)?.ai_link
+  const path = own ? deps.localePath(own.path) + own.search : messageLink(msg, deps.localePath)
+  const where = {
+    workspace: fixedTenantOption(useSessionStore().claims).label,
+    link: path && typeof window !== 'undefined' ? new URL(path, window.location.origin).href : '',
+  }
+  if (action.mode === 'post') {
+    const to = aiPostTarget(msg)
+    await deps.send(aiActionPost(msg, id, where), to.taskId, [], to.channel || undefined, 0)
+    return null
+  }
+  const api = deps.api
+  if (action.mode === 'calendar') return aiCalendarRoute(await createCalendarEvent(api, aiEventBody(msg, where)))
+  const data = await withSessionRetry(api, () => api.createIssue(aiIssueBody(msg, where)))
+  const key = String(data?.issue?.key || '')
+  if (!key) throw new Error('no issue key')
+  return aiIssueRoute(key)
+}
+
 /** Runs the action; '' when done, else the i18n key of the failure to show. */
 export async function runAiAction(id: string, msg: unknown, deps: AiRunDeps): Promise<string> {
-  const action = aiAction(id)
-  if (!action || !offersAiActions(msg)) return ''
+  if (!aiAction(id) || !offersAiActions(msg)) return ''
   try {
-    /* HUM-10 643c30a8: a card's own link (an issue / epic, utils/msg-ai-actions.mjs aiSubject), else the message's */
-    const own = (msg as { ai_link?: { path: string, search: string } } | null)?.ai_link
-    const path = own ? deps.localePath(own.path) + own.search : messageLink(msg, deps.localePath)
-    const where = {
-      workspace: fixedTenantOption(useSessionStore().claims).label,
-      link: path && typeof window !== 'undefined' ? new URL(path, window.location.origin).href : '',
-    }
-    if (action.mode === 'post') {
-      const to = aiPostTarget(msg)
-      await deps.send(aiActionPost(msg, id, where), to.taskId, [], to.channel || undefined, 0)
-      return ''
-    }
-    const api = deps.api
-    let to
-    if (action.mode === 'calendar') {
-      to = aiCalendarRoute(await createCalendarEvent(api, aiEventBody(msg, where)))
-    } else {
-      const data = await withSessionRetry(api, () => api.createIssue(aiIssueBody(msg, where)))
-      const key = String(data?.issue?.key || '')
-      if (!key) throw new Error('no issue key')
-      to = aiIssueRoute(key)
-    }
-    await deps.router.push({ path: deps.localePath(to.path), query: to.query })
+    const to = await doAiAction(id, msg, deps)
+    if (to) await deps.router.push({ path: deps.localePath(to.path), query: to.query })
     return ''
   } catch {
     return 'feed.msg_menu.ai.failed'

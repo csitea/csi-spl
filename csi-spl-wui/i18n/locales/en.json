@@ -645,7 +645,15 @@
     "empty": "No topic has a tag yet.",
     "count_aria": "Topics with this tag: {count}",
     "toggle_add_aria": "Add #{tag} to the filter",
-    "toggle_remove_aria": "Remove #{tag} from the filter"
+    "toggle_remove_aria": "Remove #{tag} from the filter",
+    "page_title": "Topics tagged {tags}",
+    "page_empty": "No topic you can see is tagged {tags}.",
+    "page_empty_multi": "No topic you can see carries every tag of {tags}.",
+    "filter_bar_label": "Tag filter",
+    "filter_add": "+ Filter tag",
+    "filter_remove_aria": "Remove #{tag} from the filter",
+    "filter_clear": "Clear all",
+    "channel_link_aria": "Open in its channel, {channel}"
   },
   "composer": {
     "biz_owner": "business owner",

@@ -645,7 +645,15 @@
     "empty": "Ningún tema tiene etiquetas todavía.",
     "count_aria": "Temas con esta etiqueta: {count}",
     "toggle_add_aria": "Añadir #{tag} al filtro",
-    "toggle_remove_aria": "Quitar #{tag} del filtro"
+    "toggle_remove_aria": "Quitar #{tag} del filtro",
+    "page_title": "Temas con la etiqueta {tags}",
+    "page_empty": "Ningún tema que puedas ver tiene la etiqueta {tags}.",
+    "page_empty_multi": "Ningún tema que puedas ver tiene todas las etiquetas de {tags}.",
+    "filter_bar_label": "Filtro de etiquetas",
+    "filter_add": "+ Filtrar por etiqueta",
+    "filter_remove_aria": "Quitar #{tag} del filtro",
+    "filter_clear": "Borrar todo",
+    "channel_link_aria": "Abrir en el canal del tema, {channel}"
   },
   "composer": {
     "biz_owner": "propietario del negocio",

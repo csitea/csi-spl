@@ -645,7 +645,15 @@
     "empty": "Още няма тема с етикет.",
     "count_aria": "Теми с този етикет: {count}",
     "toggle_add_aria": "Добави #{tag} към филтъра",
-    "toggle_remove_aria": "Премахни #{tag} от филтъра"
+    "toggle_remove_aria": "Премахни #{tag} от филтъра",
+    "page_title": "Теми с етикет {tags}",
+    "page_empty": "Няма видима за вас тема с етикет {tags}.",
+    "page_empty_multi": "Няма видима за вас тема с всички етикети от {tags}.",
+    "filter_bar_label": "Филтър по етикети",
+    "filter_add": "+ Филтрирай по етикет",
+    "filter_remove_aria": "Премахни #{tag} от филтъра",
+    "filter_clear": "Изчисти всички",
+    "channel_link_aria": "Отвори в канала ѝ, {channel}"
   },
   "composer": {
     "biz_owner": "собственик на бизнеса",

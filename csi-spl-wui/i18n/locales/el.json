@@ -645,7 +645,15 @@
     "empty": "Κανένα θέμα δεν έχει ακόμη ετικέτα.",
     "count_aria": "Θέματα με αυτή την ετικέτα: {count}",
     "toggle_add_aria": "Προσθήκη της #{tag} στο φίλτρο",
-    "toggle_remove_aria": "Αφαίρεση της #{tag} από το φίλτρο"
+    "toggle_remove_aria": "Αφαίρεση της #{tag} από το φίλτρο",
+    "page_title": "Θέματα με ετικέτα {tags}",
+    "page_empty": "Κανένα ορατό σε εσάς θέμα δεν έχει την ετικέτα {tags}.",
+    "page_empty_multi": "Κανένα ορατό σε εσάς θέμα δεν έχει όλες τις ετικέτες {tags}.",
+    "filter_bar_label": "Φίλτρο ετικετών",
+    "filter_add": "+ Φίλτρο ετικέτας",
+    "filter_remove_aria": "Αφαίρεση της #{tag} από το φίλτρο",
+    "filter_clear": "Απαλοιφή όλων",
+    "channel_link_aria": "Άνοιγμα στο κανάλι του, {channel}"
   },
   "composer": {
     "biz_owner": "ιδιοκτήτης επιχείρησης",

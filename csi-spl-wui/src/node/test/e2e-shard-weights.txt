@@ -15,6 +15,8 @@
 # A file whose test changed inside the window takes the runs whose head
 # contains that change only: invited-inactive-member (8de44d393, 4 -> 8 s)
 # from 44274958796 (n=1; the held-out run also took 8 s).
+# topic-tags-page (spec 196 row T5b, SPL-6959) is new: 9 s, its one local run on
+# a generated mock bundle (run-e2e-tests.mjs timing, n=1, 2026-12-01), until a refresh measures CI.
 # topic-tags-sidebar (spec 196 row T5a, SPL-6936) is new: 16 s, its one local run
 # on a generated mock bundle (`time`, n=1, 2026-12-01), until a refresh measures CI.
 # page-size (SPL-6933) is new: 13 s, its one local run on a generated mock
@@ -505,6 +507,7 @@ tests/e2e/topic-priority-phone.test.mjs 22
 tests/e2e/topic-priority.test.mjs 6
 tests/e2e/topic-select-phone.test.mjs 13
 tests/e2e/topic-send-target.test.mjs 57
+tests/e2e/topic-tags-page.test.mjs 9
 tests/e2e/topic-tags-sidebar.test.mjs 16
 tests/e2e/topic-title-filter.test.mjs 11
 tests/e2e/topic-unread-count.test.mjs 7

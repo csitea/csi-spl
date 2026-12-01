@@ -645,7 +645,15 @@
     "empty": "Inget ämne har någon tagg ännu.",
     "count_aria": "Ämnen med den här taggen: {count}",
     "toggle_add_aria": "Lägg till #{tag} i filtret",
-    "toggle_remove_aria": "Ta bort #{tag} från filtret"
+    "toggle_remove_aria": "Ta bort #{tag} från filtret",
+    "page_title": "Ämnen med taggen {tags}",
+    "page_empty": "Inget ämne som du kan se har taggen {tags}.",
+    "page_empty_multi": "Inget ämne som du kan se har alla taggar i {tags}.",
+    "filter_bar_label": "Taggfilter",
+    "filter_add": "+ Filtrera på tagg",
+    "filter_remove_aria": "Ta bort #{tag} från filtret",
+    "filter_clear": "Rensa alla",
+    "channel_link_aria": "Öppna i dess kanal, {channel}"
   },
   "composer": {
     "biz_owner": "företagsägare",

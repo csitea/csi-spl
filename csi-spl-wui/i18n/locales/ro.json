@@ -645,7 +645,15 @@
     "empty": "Niciun subiect nu are încă o etichetă.",
     "count_aria": "Subiecte cu această etichetă: {count}",
     "toggle_add_aria": "Adaugă #{tag} la filtru",
-    "toggle_remove_aria": "Elimină #{tag} din filtru"
+    "toggle_remove_aria": "Elimină #{tag} din filtru",
+    "page_title": "Subiecte cu eticheta {tags}",
+    "page_empty": "Niciun subiect pe care îl poți vedea nu are eticheta {tags}.",
+    "page_empty_multi": "Niciun subiect pe care îl poți vedea nu are toate etichetele {tags}.",
+    "filter_bar_label": "Filtru de etichete",
+    "filter_add": "+ Filtrează după etichetă",
+    "filter_remove_aria": "Elimină #{tag} din filtru",
+    "filter_clear": "Elimină toate",
+    "channel_link_aria": "Deschide în canalul său, {channel}"
   },
   "composer": {
     "biz_owner": "proprietarul afacerii",

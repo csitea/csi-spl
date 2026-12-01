@@ -645,7 +645,15 @@
     "empty": "Żaden temat nie ma jeszcze tagu.",
     "count_aria": "Tematy z tym tagiem: {count}",
     "toggle_add_aria": "Dodaj #{tag} do filtra",
-    "toggle_remove_aria": "Usuń #{tag} z filtra"
+    "toggle_remove_aria": "Usuń #{tag} z filtra",
+    "page_title": "Tematy z tagiem {tags}",
+    "page_empty": "Żaden widoczny dla Ciebie temat nie ma tagu {tags}.",
+    "page_empty_multi": "Żaden widoczny dla Ciebie temat nie ma wszystkich tagów {tags}.",
+    "filter_bar_label": "Filtr tagów",
+    "filter_add": "+ Filtruj według tagu",
+    "filter_remove_aria": "Usuń #{tag} z filtra",
+    "filter_clear": "Wyczyść wszystko",
+    "channel_link_aria": "Otwórz w jego kanale, {channel}"
   },
   "composer": {
     "biz_owner": "właściciel firmy",

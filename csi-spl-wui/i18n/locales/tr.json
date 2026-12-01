@@ -645,7 +645,15 @@
     "empty": "Henüz hiçbir konunun etiketi yok.",
     "count_aria": "Bu etiketi taşıyan konular: {count}",
     "toggle_add_aria": "#{tag} etiketini filtreye ekle",
-    "toggle_remove_aria": "#{tag} etiketini filtreden kaldır"
+    "toggle_remove_aria": "#{tag} etiketini filtreden kaldır",
+    "page_title": "{tags} etiketli konular",
+    "page_empty": "Görebildiğiniz hiçbir konuda {tags} etiketi yok.",
+    "page_empty_multi": "Görebildiğiniz hiçbir konu {tags} etiketlerinin tümünü taşımıyor.",
+    "filter_bar_label": "Etiket filtresi",
+    "filter_add": "+ Etikete göre filtrele",
+    "filter_remove_aria": "#{tag} etiketini filtreden kaldır",
+    "filter_clear": "Tümünü temizle",
+    "channel_link_aria": "Konunun kanalında aç, {channel}"
   },
   "composer": {
     "biz_owner": "işletme sahibi",

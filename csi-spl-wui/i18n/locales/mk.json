@@ -645,7 +645,15 @@
     "empty": "Сè уште ниедна тема нема ознака.",
     "count_aria": "Теми со оваа ознака: {count}",
     "toggle_add_aria": "Додај #{tag} во филтерот",
-    "toggle_remove_aria": "Отстрани #{tag} од филтерот"
+    "toggle_remove_aria": "Отстрани #{tag} од филтерот",
+    "page_title": "Теми со ознака {tags}",
+    "page_empty": "Ниедна тема што ја гледате нема ознака {tags}.",
+    "page_empty_multi": "Ниедна тема што ја гледате ги нема сите ознаки од {tags}.",
+    "filter_bar_label": "Филтер на ознаки",
+    "filter_add": "+ Филтрирај по ознака",
+    "filter_remove_aria": "Отстрани #{tag} од филтерот",
+    "filter_clear": "Исчисти сè",
+    "channel_link_aria": "Отвори во нејзиниот канал, {channel}"
   },
   "composer": {
     "biz_owner": "сопственик на бизнисот",

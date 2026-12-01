@@ -645,7 +645,15 @@
     "empty": "Dar nė viena tema neturi žymos.",
     "count_aria": "Temos su šia žyma: {count}",
     "toggle_add_aria": "Pridėti #{tag} prie filtro",
-    "toggle_remove_aria": "Pašalinti #{tag} iš filtro"
+    "toggle_remove_aria": "Pašalinti #{tag} iš filtro",
+    "page_title": "Temos su žyma {tags}",
+    "page_empty": "Nė viena jums matoma tema neturi žymos {tags}.",
+    "page_empty_multi": "Nė viena jums matoma tema neturi visų žymų {tags}.",
+    "filter_bar_label": "Žymų filtras",
+    "filter_add": "+ Filtruoti pagal žymą",
+    "filter_remove_aria": "Pašalinti #{tag} iš filtro",
+    "filter_clear": "Išvalyti viską",
+    "channel_link_aria": "Atidaryti jos kanale, {channel}"
   },
   "composer": {
     "biz_owner": "verslo savininkas",

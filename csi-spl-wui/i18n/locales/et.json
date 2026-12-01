@@ -645,7 +645,15 @@
     "empty": "Ühelgi teemal pole veel silti.",
     "count_aria": "Selle sildiga teemad: {count}",
     "toggle_add_aria": "Lisa #{tag} filtrisse",
-    "toggle_remove_aria": "Eemalda #{tag} filtrist"
+    "toggle_remove_aria": "Eemalda #{tag} filtrist",
+    "page_title": "Teemad sildiga {tags}",
+    "page_empty": "Ühelgi sulle nähtaval teemal pole silti {tags}.",
+    "page_empty_multi": "Ühelgi sulle nähtaval teemal pole kõiki silte {tags}.",
+    "filter_bar_label": "Siltide filter",
+    "filter_add": "+ Filtreeri sildi järgi",
+    "filter_remove_aria": "Eemalda #{tag} filtrist",
+    "filter_clear": "Tühjenda kõik",
+    "channel_link_aria": "Ava selle kanalis, {channel}"
   },
   "composer": {
     "biz_owner": "ettevõtte omanik",

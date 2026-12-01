@@ -645,7 +645,15 @@
     "empty": "Жодна тема ще не має тегу.",
     "count_aria": "Теми з цим тегом: {count}",
     "toggle_add_aria": "Додати #{tag} до фільтра",
-    "toggle_remove_aria": "Прибрати #{tag} з фільтра"
+    "toggle_remove_aria": "Прибрати #{tag} з фільтра",
+    "page_title": "Теми з тегом {tags}",
+    "page_empty": "Немає видимих вам тем із тегом {tags}.",
+    "page_empty_multi": "Немає видимих вам тем з усіма тегами {tags}.",
+    "filter_bar_label": "Фільтр тегів",
+    "filter_add": "+ Фільтр за тегом",
+    "filter_remove_aria": "Прибрати #{tag} з фільтра",
+    "filter_clear": "Очистити все",
+    "channel_link_aria": "Відкрити в її каналі, {channel}"
   },
   "composer": {
     "biz_owner": "власник бізнесу",

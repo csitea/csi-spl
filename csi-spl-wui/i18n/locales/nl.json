@@ -645,7 +645,15 @@
     "empty": "Nog geen enkel onderwerp heeft een label.",
     "count_aria": "Onderwerpen met dit label: {count}",
     "toggle_add_aria": "#{tag} aan het filter toevoegen",
-    "toggle_remove_aria": "#{tag} uit het filter verwijderen"
+    "toggle_remove_aria": "#{tag} uit het filter verwijderen",
+    "page_title": "Onderwerpen met label {tags}",
+    "page_empty": "Geen onderwerp dat je kunt zien heeft het label {tags}.",
+    "page_empty_multi": "Geen onderwerp dat je kunt zien heeft alle labels van {tags}.",
+    "filter_bar_label": "Labelfilter",
+    "filter_add": "+ Filteren op label",
+    "filter_remove_aria": "#{tag} uit het filter verwijderen",
+    "filter_clear": "Alles wissen",
+    "channel_link_aria": "Openen in het eigen kanaal, {channel}"
   },
   "composer": {
     "biz_owner": "bedrijfseigenaar",

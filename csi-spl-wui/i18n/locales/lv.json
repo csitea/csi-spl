@@ -645,7 +645,15 @@
     "empty": "Nevienai tēmai vēl nav birkas.",
     "count_aria": "Tēmas ar šo birku: {count}",
     "toggle_add_aria": "Pievienot #{tag} filtram",
-    "toggle_remove_aria": "Noņemt #{tag} no filtra"
+    "toggle_remove_aria": "Noņemt #{tag} no filtra",
+    "page_title": "Tēmas ar birku {tags}",
+    "page_empty": "Nevienai jums redzamai tēmai nav birkas {tags}.",
+    "page_empty_multi": "Nevienai jums redzamai tēmai nav visu birku {tags}.",
+    "filter_bar_label": "Birku filtrs",
+    "filter_add": "+ Filtrēt pēc birkas",
+    "filter_remove_aria": "Noņemt #{tag} no filtra",
+    "filter_clear": "Notīrīt visu",
+    "channel_link_aria": "Atvērt tās kanālā, {channel}"
   },
   "composer": {
     "biz_owner": "uzņēmuma īpašnieks",

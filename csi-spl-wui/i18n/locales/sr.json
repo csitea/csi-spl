@@ -645,7 +645,15 @@
     "empty": "Још ниједна тема нема ознаку.",
     "count_aria": "Теме са овом ознаком: {count}",
     "toggle_add_aria": "Додај #{tag} у филтер",
-    "toggle_remove_aria": "Уклони #{tag} из филтера"
+    "toggle_remove_aria": "Уклони #{tag} из филтера",
+    "page_title": "Теме са ознаком {tags}",
+    "page_empty": "Ниједна тема коју видите нема ознаку {tags}.",
+    "page_empty_multi": "Ниједна тема коју видите нема све ознаке {tags}.",
+    "filter_bar_label": "Филтер ознака",
+    "filter_add": "+ Филтрирај по ознаци",
+    "filter_remove_aria": "Уклони #{tag} из филтера",
+    "filter_clear": "Обриши све",
+    "channel_link_aria": "Отвори у њеном каналу, {channel}"
   },
   "composer": {
     "biz_owner": "власник пословања",

@@ -645,7 +645,15 @@
     "empty": "Žiadna téma zatiaľ nemá štítok.",
     "count_aria": "Témy s týmto štítkom: {count}",
     "toggle_add_aria": "Pridať #{tag} do filtra",
-    "toggle_remove_aria": "Odobrať #{tag} z filtra"
+    "toggle_remove_aria": "Odobrať #{tag} z filtra",
+    "page_title": "Témy so štítkom {tags}",
+    "page_empty": "Žiadna téma, ktorú vidíte, nemá štítok {tags}.",
+    "page_empty_multi": "Žiadna téma, ktorú vidíte, nemá všetky štítky {tags}.",
+    "filter_bar_label": "Filter štítkov",
+    "filter_add": "+ Filtrovať podľa štítka",
+    "filter_remove_aria": "Odobrať #{tag} z filtra",
+    "filter_clear": "Vymazať všetko",
+    "channel_link_aria": "Otvoriť v jej kanáli, {channel}"
   },
   "composer": {
     "biz_owner": "majiteľ firmy",

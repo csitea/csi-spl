@@ -645,7 +645,15 @@
     "empty": "Ни у одной темы пока нет тегов.",
     "count_aria": "Темы с этим тегом: {count}",
     "toggle_add_aria": "Добавить #{tag} в фильтр",
-    "toggle_remove_aria": "Убрать #{tag} из фильтра"
+    "toggle_remove_aria": "Убрать #{tag} из фильтра",
+    "page_title": "Темы с тегом {tags}",
+    "page_empty": "Нет видимых вам тем с тегом {tags}.",
+    "page_empty_multi": "Нет видимых вам тем со всеми тегами {tags}.",
+    "filter_bar_label": "Фильтр по тегам",
+    "filter_add": "+ Фильтр по тегу",
+    "filter_remove_aria": "Убрать #{tag} из фильтра",
+    "filter_clear": "Очистить все",
+    "channel_link_aria": "Открыть в её канале, {channel}"
   },
   "composer": {
     "biz_owner": "владелец бизнеса",

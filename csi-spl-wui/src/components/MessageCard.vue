@@ -296,6 +296,31 @@
         </span>
         <span class="msg-meta-spacer" aria-hidden="true" />
       </div>
+      <!-- spec 196 3.2 / 3.3 (row T5b, form 115fd5b2 #3A): a topic card's
+           tags, read-only; a chip opens /tag/<slug> (never the topic). No
+           + here: tags are edited in the open topic's header. On /tag/ the
+           card also names its channel, since the list spans channels. -->
+      <p v-if="channelPill || cardTags.length" class="msg-tags" data-testid="topic-tag-chips">
+        <NuxtLink
+          v-if="channelPill"
+          class="msg-tag msg-tag--channel"
+          data-testid="topic-channel-pill"
+          :data-channel="msg.channel"
+          :to="localePath({ path: '/channel/' + msg.channel, query: { topic: msg.task_id } })"
+          :aria-label="t('topic_tags.channel_link_aria', { channel: '#' + msg.channel })"
+          :title="t('topic_tags.channel_link_aria', { channel: '#' + msg.channel })"
+          @click.stop
+        >#{{ msg.channel }}</NuxtLink>
+        <NuxtLink
+          v-for="tag in cardTags"
+          :key="tag"
+          class="msg-tag"
+          data-testid="topic-tag-chip"
+          :data-tag="tag"
+          :to="localePath('/tag/' + encodeURIComponent(tag))"
+          @click.stop
+        ><UiIcon name="tag" :size="12" />{{ tag }}</NuxtLink>
+      </p>
       <!-- SPL-1024: a card moved to this channel names its home channel, a
            moved reply the topic it came from. Its own line under the author
            row: inside that no-wrap row a narrow pane squeezed it to nothing. -->
@@ -571,6 +596,8 @@ import { useSpoolApi } from '~/composables/useSpoolApi'
 import { useChannelStore } from '~/stores/channel'
 import { TOPIC_PRIORITY_DEFAULT, topicPriority } from '~/utils/topic-list-order.mjs'
 import { useCardTopicSelect } from '~/composables/useTopicSelect'
+import { useTopicTagsStore } from '~/stores/topic-tags'
+import { productPath } from '~/utils/signed-out-redirect.mjs'
 
 import type { FileRef, ReactionUpdate, SpoolMessage } from '~/types/spool'
 
@@ -702,6 +729,13 @@ const priority = computed(() => {
   return id ? topicPriority(prioApi.topicPriorityOf(id) ?? prioChannel.priorityFor(id)) : TOPIC_PRIORITY_DEFAULT
 })
 const prioBadge = computed(() => props.msg.is_parent !== 0 && priority.value !== TOPIC_PRIORITY_DEFAULT)
+/* spec 196 (row T5b): the tags of a middle-pane topic card, from the tag
+   store (a /tag/ read, a write, a topic_tags frame); the channel pill on /tag/ only */
+const tagStore = useTopicTagsStore()
+const tagCard = computed(() => Boolean(props.topicLink) && props.msg.is_parent !== 0 && Boolean(props.msg.task_id))
+const cardTags = computed(() => (tagCard.value ? tagStore.tagsByTask[String(props.msg.task_id)] || [] : []))
+const cardRoute = useRoute()
+const channelPill = computed(() => tagCard.value && Boolean(props.msg.channel) && /^\/tag\/[^/]+$/.test(productPath(cardRoute.path)))
 
 /* the template refs: the row, the edit box, and the clip box with its content */
 const rowEl = ref<HTMLElement | null>(null)
@@ -1009,6 +1043,33 @@ onMounted(() => {
 .msg-meta > .msg-edited { order: 2; }
 .msg-meta > .msg-draft { order: 2; display: inline-flex; align-items: center; color: var(--color-muted); flex-shrink: 0; }
 /* SPL-1024: "moved from ..." sits beside "(edited)", muted and small */
+/* spec 196 (row T5b): the topic's tag chips and, on /tag/, its channel pill */
+.msg-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 2px 0 0;
+  min-width: 0;
+}
+.msg-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  max-width: 100%;
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  background: var(--color-surface-hover);
+  color: var(--color-muted);
+  font-size: 0.75rem;
+  line-height: 1.5;
+  text-decoration: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.msg-tag:hover { color: var(--color-fg); background: var(--color-selected); }
+.msg-tag:focus-visible { outline: var(--focus-ring-w) solid var(--focus-ring); outline-offset: var(--focus-offset); }
+.msg-tag--channel { color: var(--color-fg); border: 1px solid var(--color-border); }
 .msg-moved {
   margin: 0;
   min-width: 0;

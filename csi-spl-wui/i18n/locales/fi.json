@@ -645,7 +645,15 @@
     "empty": "Yhdelläkään aiheella ei ole vielä tunnistetta.",
     "count_aria": "Aiheita tällä tunnisteella: {count}",
     "toggle_add_aria": "Lisää #{tag} suodattimeen",
-    "toggle_remove_aria": "Poista #{tag} suodattimesta"
+    "toggle_remove_aria": "Poista #{tag} suodattimesta",
+    "page_title": "Aiheet tunnisteella {tags}",
+    "page_empty": "Yhdelläkään näkemälläsi aiheella ei ole tunnistetta {tags}.",
+    "page_empty_multi": "Yhdelläkään näkemälläsi aiheella ei ole kaikkia tunnisteita {tags}.",
+    "filter_bar_label": "Tunnistesuodatin",
+    "filter_add": "+ Suodata tunnisteella",
+    "filter_remove_aria": "Poista #{tag} suodattimesta",
+    "filter_clear": "Tyhjennä kaikki",
+    "channel_link_aria": "Avaa sen kanavalla, {channel}"
   },
   "composer": {
     "biz_owner": "yrityksen omistaja",

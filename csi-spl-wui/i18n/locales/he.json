@@ -645,7 +645,15 @@
     "empty": "לאף נושא אין עדיין תגית.",
     "count_aria": "נושאים עם תגית זו: {count}",
     "toggle_add_aria": "הוספת #{tag} למסנן",
-    "toggle_remove_aria": "הסרת #{tag} מהמסנן"
+    "toggle_remove_aria": "הסרת #{tag} מהמסנן",
+    "page_title": "נושאים עם התגית {tags}",
+    "page_empty": "אין נושא גלוי לך עם התגית {tags}.",
+    "page_empty_multi": "אין נושא גלוי לך שיש לו את כל התגיות {tags}.",
+    "filter_bar_label": "מסנן תגיות",
+    "filter_add": "+ סינון לפי תגית",
+    "filter_remove_aria": "הסרת #{tag} מהמסנן",
+    "filter_clear": "ניקוי הכול",
+    "channel_link_aria": "פתיחה בערוץ שלו, {channel}"
   },
   "composer": {
     "biz_owner": "בעל העסק",

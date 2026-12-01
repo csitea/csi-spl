@@ -195,7 +195,10 @@ func TestRoundTripsPerRequest(t *testing.T) {
 		// SPL-4954: 6. A person's send reads the archive stamp, one statement
 		// for the task, the parent and a named message's topic; no read before
 		// it carries the stamp. A top-level lobby post reads none (budget above).
-		{"WS wui send (#perf-room) -> ack", 6, func() error {
+		//
+		// Spec 150 B18: 7. A NEW channel topic reads its channel default
+		// (ChannelDefaultPriority), also when it has none.
+		{"WS wui send (#perf-room) -> ack", 7, func() error {
 			channelFrame(t, c, uuid4(), uuid4(), "perf-room", "probe")
 			return nil
 		}},

@@ -53,7 +53,7 @@ const (
 	TopicLoopKeywordMax    = 200                    // characters, rdb CHECK (v0.4)
 	TopicLoopOn            = "on"
 	TopicLoopPaused        = "paused"
-	TopicLoopPromptMax     = 4000 // characters, rdb CHECK
+	TopicLoopPromptMax     = 8000 // characters, rdb CHECK (0340; 4000 before)
 )
 
 // TopicLoopTriggers: the thirteen keys in the order of 1.2 (v0.4, less Q11 C,
@@ -80,7 +80,7 @@ const topicLoopUTC = "UTC"
 // trigger or state, a missing or stray interval, keyword, idle n or daily
 // time, a daily zone time.LoadLocation refuses, a bad work window (v0.12),
 // or a set_by not 1..64 characters. Before any write.
-var ErrBadTopicLoop = errors.New("store: a topic loop needs a prompt (1..4000 characters), 1..13 known triggers, an interval of 5..1440 minutes exactly with every_n_minutes, a keyword of 1..200 characters exactly with post_has_keyword, an idle n of 5..1440 minutes exactly with no_reply_after_human, a time and a known zone exactly with daily_at, a work window (window_from before window_to, both hh:mm, the same day; workdays_only) only with every_hour or every_n_minutes, state on|paused and who (1..64)")
+var ErrBadTopicLoop = errors.New("store: a topic loop needs a prompt (1..8000 characters), 1..13 known triggers, an interval of 5..1440 minutes exactly with every_n_minutes, a keyword of 1..200 characters exactly with post_has_keyword, an idle n of 5..1440 minutes exactly with no_reply_after_human, a time and a known zone exactly with daily_at, a work window (window_from before window_to, both hh:mm, the same day; workdays_only) only with every_hour or every_n_minutes, state on|paused and who (1..64)")
 
 // TopicLoop is one topic_loops row.
 type TopicLoop struct {

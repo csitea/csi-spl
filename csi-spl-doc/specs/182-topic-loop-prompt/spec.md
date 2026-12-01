@@ -1,6 +1,6 @@
 # Spec 182: Topic Loop Prompt (Discussion Loops)
 
-Status: **v0.15 (archiving a topic pauses its loops, building)** (2026-12-01); v0.14 (the trigger buttons at the dialog's text size, building) (2026-11-30); v0.13 (the triggers are a group of buttons) (2026-11-28); v0.12 (a work window on the time triggers, building) (2026-11-28); v0.11 (the owner's dialog changes, building) (2026-11-26); v0.10 (ready for build planning) (2026-11-25). Lane `c-301` (`claude`, backup for
+Status: **v0.16 (a loop's prompt holds up to 8000 characters, building)** (2026-12-01); v0.15 (archiving a topic pauses its loops, building) (2026-12-01); v0.14 (the trigger buttons at the dialog's text size, building) (2026-11-30); v0.13 (the triggers are a group of buttons) (2026-11-28); v0.12 (a work window on the time triggers, building) (2026-11-28); v0.11 (the owner's dialog changes, building) (2026-11-26); v0.10 (ready for build planning) (2026-11-25). Lane `c-301` (`claude`, backup for
 `specs_and_docs`: no agy cli on this box). v0.1 `bc0353485`; v0.2 folds the
 owner's answers to form `2c1c3f5d` (msg `a198ae53`) and the two requirements
 in msgs `eae9e64f` and `19acb8f9`; v0.2 `d17f582cb`; v0.3 folds Q9 (msg
@@ -49,7 +49,9 @@ trigger text: "the loop ui is broken" (HUM-10, msg `7375e955`; 8.10 B2,
 B6); v0.15 (lane `c-242`, `claude`, issue **SPL-6973**, topic
 `94a422f8-dbb2-40d8-8870-f95822bd0a16`): archiving a topic, by any path,
 pauses its loops instead of deleting them, and unarchiving resumes none
-(HUM-10, msg `f7fdb13e`; 4.5, 8.11).
+(HUM-10, msg `f7fdb13e`; 4.5, 8.11); v0.16 (lane `c-534`, `claude`, issue
+**SPL-7003**, topic `e33eba0a-6213-46c2-a1df-7afad17978bf`): a loop's prompt
+holds up to 8000 characters, not 4000 (HUM-10, msg `ea3013b3`; 8.12).
 Epic: **SPL-2398**. Issue: **SPL-6022** (v0.1-v0.8); **SPL-6440** (v0.9); **SPL-6474** (v0.10). Class: `feature`. Kind: `specs_and_docs`.
 Discussion: `topic:f08c0c58-9228-4e2a-af00-dbbdbd328083` (`t1`, v0.1-v0.8); `topic:cbb1897b-4d35-44df-93c3-a2bbd2b6defa` (`t1`, v0.9-v0.10).
 Builds on: [179 pause the agents of a discussion](../179-pause-agents-of-a-discussion/spec.md)
@@ -317,8 +319,8 @@ Paths under `internal/` are in `csi-spl-api/src/go/spool-hub-api/`.
      the cap), and its author;
    - per row: **Edit**, **Pause** / **Resume**, **Delete**;
    - **Add loop**.
-   Add and Edit open the same form: the prompt (a textarea, at most 4000
-   characters) and the twelve triggers of 1.2 as one radio group (v0.11,
+   Add and Edit open the same form: the prompt (a textarea, at most 8000
+   characters; 4000 before v0.16, 8.12) and the twelve triggers of 1.2 as one radio group (v0.11,
    8.8 changes 3 and 9; v0.10 had checkboxes, answer 3 B; v0.13: a group
    of buttons, 8.10), with a number
    field for n (5..1440) next to "each n minutes", a text field (1..200
@@ -607,7 +609,7 @@ CREATE TABLE IF NOT EXISTS topic_loops (
     tenant_id     text        NOT NULL REFERENCES tenants (tenant_id) ON DELETE CASCADE,
     loop_id       uuid        NOT NULL,
     task_id       uuid        NOT NULL,
-    prompt        text        NOT NULL CHECK (prompt <> '' AND length(prompt) <= 4000),
+    prompt        text        NOT NULL CHECK (prompt <> '' AND length(prompt) <= 8000), -- v0.16, rdb 0340 (4000 in rdb 0301)
     triggers      text[]      NOT NULL CHECK (triggers <@ ARRAY['after_agent_reply','before_agent_reply','after_human_reply','every_hour','every_n_minutes','post_has_keyword','post_has_file','blocker_posted','no_reply_after_human','issue_status_changed','daily_at'] AND cardinality(triggers) >= 1),
     interval_min  integer     CHECK (interval_min BETWEEN 5 AND 1440),
     next_due_at   timestamptz,
@@ -748,7 +750,7 @@ const (
 	TopicLoopKeywordMax       = 200  // characters, rdb CHECK (v0.4)
 	TopicLoopOn               = "on"
 	TopicLoopPaused           = "paused"
-	TopicLoopPromptMax        = 4000 // characters, rdb CHECK
+	TopicLoopPromptMax        = 8000 // characters, rdb CHECK (v0.16; 4000 before)
 )
 
 // TopicLoopTriggers: the eleven keys in the order of 1.2 (v0.6).
@@ -761,7 +763,7 @@ var TopicLoopTriggers = []string{LoopAfterAgentReply, LoopBeforeAgentReply,
 // trigger or state, a missing or stray interval, keyword, idle n or daily
 // time, a daily zone time.LoadLocation refuses, or a set_by not 1..64
 // characters. Before any write.
-var ErrBadTopicLoop = errors.New("store: a topic loop needs a prompt (1..4000 characters), 1..11 known triggers, an interval of 5..1440 minutes exactly with every_n_minutes, a keyword of 1..200 characters exactly with post_has_keyword, an idle n of 5..1440 minutes exactly with no_reply_after_human, a time and a known zone exactly with daily_at, state on|paused and who (1..64)")
+var ErrBadTopicLoop = errors.New("store: a topic loop needs a prompt (1..8000 characters; v0.16), 1..11 known triggers, an interval of 5..1440 minutes exactly with every_n_minutes, a keyword of 1..200 characters exactly with post_has_keyword, an idle n of 5..1440 minutes exactly with no_reply_after_human, a time and a known zone exactly with daily_at, state on|paused and who (1..64)")
 
 type TopicLoop struct {
 	TenantID    string
@@ -1391,6 +1393,37 @@ would not trigger them back".
   `TestTopicLoopArchivePausesDeleteDropsLoops`. Red control: drop the
   `pauseTopicLoops` call on a path and its case fails.
 
+### 8.12 Changes from v0.15 (a prompt of up to 8000 characters, v0.16, SPL-7003)
+
+HUM-10 (workspace csitea, topic `e33eba0a`, msg `9fda812a`, 2026-12-01
+08:54:00Z, verbatim): "add twice of the amount of the loop text area ,
+becuase the text does not fit". Form `dd61be71` (A cap 8000 characters /
+B box twice as tall / C both), answer msg `ea3013b3`: "Answer: A — Cap
+8000 characters".
+
+- Before: a loop's prompt held 1..4000 characters (rdb 0301 and 0338,
+  store `TopicLoopPromptMax`, WUI `LOOP_PROMPT_MAX`).
+- Now: 1..8000 characters, on topic loops and channel loops alike (one
+  store constant validates both): rdb `0340_loops_prompt_8000.sql` drops
+  and adds both prompt CHECKs at 8000 (`NOT VALID`: every stored row is
+  shorter), store `TopicLoopPromptMax = 8000` and its `ErrBadTopicLoop`
+  text, WUI `LOOP_PROMPT_MAX = 8000` (the textarea's `maxlength`) and the
+  `feed.topic_loops.err_prompt_long` text in every locale.
+- Not changed (answer A, not B or C): the textarea's height, the dialog
+  layout, the keyword cap (200), the intervals and every other limit.
+- The fired prompt still fits one message: 8000 characters of 4-byte
+  runes (32000 bytes) plus the head and a 600-character quote stay under
+  `msg.MaxBodyBytes` (64 KiB); the loop routes read up to 64 KiB of JSON.
+- Tests: store `TestLoopPromptCap8000` (Memory and Postgres: 8000 "ä"
+  stored and read back whole on a topic and a channel loop, 8001
+  refused), `TestLoopPromptCapRDB` (Postgres, past the store: 8000 stored,
+  8001 a check violation on both tables), hub
+  `TestTopicLoopPrompt8000PostsWhole` (route refuses 8001; an 8000
+  4-byte-rune loop fires with its whole prompt in the body), WUI unit
+  `topic-loops.test.mjs` (8000 ok, 8001 `err_prompt_long`) and e2e
+  `topic-loops-dialog.test.mjs` check 3 (the textarea's `maxLength` is
+  8000). Red control: each fails with the cap at 4000.
+
 ## 9. Channel loops (v0.9 SPL-6440; v0.10 SPL-6474)
 
 ### 9.0 The owner's words (HUM-10, t1 topic `cbb1897b`, 2026-11-24 / 2026-11-25)
@@ -1478,7 +1511,7 @@ remains open; the build rows of 9.9 are ready for a build round plan.
    - Title: `Channel loops — #{name}` (`sidebar.channel_loops.title`), with
      a short muted scope line under the title explaining that each loop runs
      for every open topic in the channel (`sidebar.channel_loops.scope_note`).
-   - Same prompt ceiling (1..4000 chars), all eleven trigger checkboxes
+   - Same prompt ceiling (1..8000 chars since v0.16; 1..4000 before), all eleven trigger checkboxes
      (CL4 B keeps `every_hour`, `every_n_minutes`, and `daily_at`), same
      per-trigger fields and validation, and same per-row actions (**Edit**,
      **Pause** / **Resume**, **Delete**) plus **Add loop**.
@@ -1839,7 +1872,7 @@ CREATE TABLE IF NOT EXISTS channel_loops (
     tenant_id      text        NOT NULL,
     loop_id        uuid        NOT NULL,
     channel_id     text        NOT NULL,
-    prompt         text        NOT NULL CHECK (prompt <> '' AND length(prompt) <= 4000),
+    prompt         text        NOT NULL CHECK (prompt <> '' AND length(prompt) <= 8000), -- v0.16, rdb 0340 (4000 in rdb 0338)
     triggers       text[]      NOT NULL CHECK (triggers <@ ARRAY['after_agent_reply', 'before_agent_reply', 'after_human_reply',
                                                                  'every_hour', 'every_n_minutes',
                                                                  'post_has_keyword', 'post_has_file', 'blocker_posted',

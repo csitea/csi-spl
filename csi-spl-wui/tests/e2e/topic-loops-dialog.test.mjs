@@ -10,7 +10,8 @@
 //   2c the file trigger is two radios, an agent post and a human post with
 //      files (change 9, msg d8e02722)
 //   3  the prompt is left and Run it right (change 11, msg 534340d9); the
-//      prompt box is about 17% of the screen high and still resizable
+//      prompt box is about 17% of the screen high and still resizable; it
+//      takes up to 8000 characters (SPL-7003, owner msg ea3013b3)
 //      (change 7, msg ae3a2d5c)
 //   4  saved: the row's first line is the title, the prompt's line under it
 //      (change 2, msgs 7f3ebb17, 9e3161d9); its Edit, Pause and Delete are
@@ -212,6 +213,8 @@ try {
   ok('3 the prompt box is about 17% of the screen high', prompt && near(prompt.height, 900 * 0.17, 4), prompt?.height)
   const resize = await p.evaluate(() => getComputedStyle(document.querySelector('[data-testid=topic-loops-prompt]')).resize)
   ok('3 the prompt box is still resizable', resize === 'vertical', resize)
+  const maxLen = await p.evaluate(() => document.querySelector('[data-testid=topic-loops-prompt]')?.maxLength)
+  ok('3 the prompt box takes up to 8000 characters (SPL-7003, msg ea3013b3)', maxLen === 8000, maxLen)
   const ff = await fonts(p)
   ok('7 the smallest form text is at least the omnibox size', ff.omni.length > 0 && ff.min.px >= Math.max(...ff.omni) - 0.01, ff)
   await shot(p, '1440-form')

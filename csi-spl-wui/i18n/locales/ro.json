@@ -1109,7 +1109,7 @@
       "idle_author_no_right": "Nu rulează: autorul nu mai poate seta bucle",
       "locked": "Setarea de arhivare a spațiului tău de lucru nu îți permite să schimbi buclele acestui subiect.",
       "err_prompt": "Scrie o instrucțiune.",
-      "err_prompt_long": "Instrucțiunea depășește 4000 de caractere.",
+      "err_prompt_long": "Instrucțiunea depășește 8000 de caractere.",
       "err_trigger": "Alege un declanșator.",
       "err_interval": "Alege între 5 și 1440 de minute.",
       "err_bad_loop": "Hubul a refuzat această buclă. Verifică instrucțiunea și declanșatoarele.",

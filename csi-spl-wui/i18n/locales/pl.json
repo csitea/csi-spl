@@ -1109,7 +1109,7 @@
       "idle_author_no_right": "Nie działa: jej autor nie może już ustawiać pętli",
       "locked": "Ustawienie archiwizacji w Twojej przestrzeni roboczej nie pozwala zmieniać pętli tego tematu.",
       "err_prompt": "Wpisz polecenie.",
-      "err_prompt_long": "Polecenie ma ponad 4000 znaków.",
+      "err_prompt_long": "Polecenie ma ponad 8000 znaków.",
       "err_trigger": "Wybierz jeden wyzwalacz.",
       "err_interval": "Wybierz od 5 do 1440 minut.",
       "err_bad_loop": "Centrum odrzuciło tę pętlę. Sprawdź polecenie i wyzwalacze.",

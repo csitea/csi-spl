@@ -1109,7 +1109,7 @@
       "idle_author_no_right": "Ei käivitu: selle autor ei tohi enam tsükleid seada",
       "locked": "Sinu tööruumi arhiveerimise seade ei luba selle teema tsükleid muuta.",
       "err_prompt": "Kirjuta viip.",
-      "err_prompt_long": "Viip on pikem kui 4000 märki.",
+      "err_prompt_long": "Viip on pikem kui 8000 märki.",
       "err_trigger": "Vali üks käivitaja.",
       "err_interval": "Vali 5 kuni 1440 minutit.",
       "err_bad_loop": "Keskus lükkas selle tsükli tagasi. Kontrolli viipa ja käivitajaid.",

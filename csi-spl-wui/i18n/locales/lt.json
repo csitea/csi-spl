@@ -1109,7 +1109,7 @@
       "idle_author_no_right": "Neveikia: jo autorius nebegali nustatyti ciklų",
       "locked": "Jūsų darbo erdvės archyvavimo nustatymas neleidžia keisti šios temos ciklų.",
       "err_prompt": "Parašykite užklausą.",
-      "err_prompt_long": "Užklausa ilgesnė nei 4000 simbolių.",
+      "err_prompt_long": "Užklausa ilgesnė nei 8000 simbolių.",
       "err_trigger": "Pasirinkite vieną paleidiklį.",
       "err_interval": "Pasirinkite nuo 5 iki 1440 minučių.",
       "err_bad_loop": "Centras atmetė šį ciklą. Patikrinkite užklausą ir paleidiklius.",

@@ -1109,7 +1109,7 @@
       "idle_author_no_right": "Nespúšťa sa: jej autor už nesmie nastavovať slučky",
       "locked": "Nastavenie archivácie vo vašom pracovnom priestore vám nedovoľuje meniť slučky tejto témy.",
       "err_prompt": "Napíšte pokyn.",
-      "err_prompt_long": "Pokyn má viac ako 4000 znakov.",
+      "err_prompt_long": "Pokyn má viac ako 8000 znakov.",
       "err_trigger": "Vyberte jeden spúšťač.",
       "err_interval": "Zvoľte 5 až 1440 minút.",
       "err_bad_loop": "Centrum túto slučku odmietlo. Skontrolujte pokyn a spúšťače.",

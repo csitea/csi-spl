@@ -1109,7 +1109,7 @@
       "idle_author_no_right": "Ei käynnissä: sen tekijä ei enää saa asettaa silmukoita",
       "locked": "Työtilasi arkistointiasetus ei salli tämän aiheen silmukoiden muuttamista.",
       "err_prompt": "Kirjoita kehote.",
-      "err_prompt_long": "Kehote on yli 4000 merkkiä pitkä.",
+      "err_prompt_long": "Kehote on yli 8000 merkkiä pitkä.",
       "err_trigger": "Valitse yksi käynnistin.",
       "err_interval": "Valitse 5–1440 minuuttia.",
       "err_bad_loop": "Keskus hylkäsi tämän silmukan. Tarkista kehote ja käynnistimet.",

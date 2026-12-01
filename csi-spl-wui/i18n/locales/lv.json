@@ -1109,7 +1109,7 @@
       "idle_author_no_right": "Nedarbojas: tā autors vairs nedrīkst iestatīt ciklus",
       "locked": "Jūsu darbvietas arhivēšanas iestatījums neļauj mainīt šīs tēmas ciklus.",
       "err_prompt": "Uzrakstiet uzvedni.",
-      "err_prompt_long": "Uzvedne ir garāka par 4000 rakstzīmēm.",
+      "err_prompt_long": "Uzvedne ir garāka par 8000 rakstzīmēm.",
       "err_trigger": "Izvēlieties vienu palaidēju.",
       "err_interval": "Izvēlieties no 5 līdz 1440 minūtēm.",
       "err_bad_loop": "Centrs noraidīja šo ciklu. Pārbaudiet uzvedni un palaidējus.",

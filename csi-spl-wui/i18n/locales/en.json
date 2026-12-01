@@ -1109,7 +1109,7 @@
       "idle_author_no_right": "Not running: its author may no longer set loops",
       "locked": "Your workspace's archive setting does not let you change the loops of this topic.",
       "err_prompt": "Write a prompt.",
-      "err_prompt_long": "The prompt is longer than 4000 characters.",
+      "err_prompt_long": "The prompt is longer than 8000 characters.",
       "err_trigger": "Choose one trigger.",
       "err_interval": "Choose 5 to 1440 minutes.",
       "err_bad_loop": "The hub refused this loop. Check the prompt and the triggers.",

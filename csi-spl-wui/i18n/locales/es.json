@@ -1109,7 +1109,7 @@
       "idle_author_no_right": "No se ejecuta: su autor ya no puede configurar bucles",
       "locked": "La configuración de archivo de tu espacio de trabajo no te permite cambiar los bucles de este tema.",
       "err_prompt": "Escribe una instrucción.",
-      "err_prompt_long": "La instrucción supera los 4000 caracteres.",
+      "err_prompt_long": "La instrucción supera los 8000 caracteres.",
       "err_trigger": "Elige un disparador.",
       "err_interval": "Elige de 5 a 1440 minutos.",
       "err_bad_loop": "El hub rechazó este bucle. Revisa la instrucción y los disparadores.",

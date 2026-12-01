@@ -28,8 +28,9 @@
       @dblclick="onEpicEdit(e, $event)"
     >
       <!-- SPL-6685: the key is a muted prefix; the title drops a leading
-           "Spec NNN - " (display only: the tooltip keeps the full title) -->
-      <span :id="'epic-title-' + e.key" class="epic-row__title"><i class="epic-row__kind" :data-kind="e.kind || 'epic'" :title="t('issues.kind_' + (e.kind || 'epic'))" /><span class="epic-row__key">{{ e.key }}</span>{{ epicDisplayTitle(e.title) }}</span>
+           "Spec NNN - " (display only: the tooltip keeps the full title);
+           a real space after the key keeps the accessible name two words -->
+      <span :id="'epic-title-' + e.key" class="epic-row__title"><i class="epic-row__kind" :data-kind="e.kind || 'epic'" :title="t('issues.kind_' + (e.kind || 'epic'))" /><span class="epic-row__key">{{ e.key }}</span> {{ epicDisplayTitle(e.title) }}</span>
       <span class="epic-row__count" data-testid="sidebar-epic-count">{{ e.done }}/{{ e.total - e.canceled }}</span>
       <span
         class="epic-row__bar"
@@ -92,9 +93,10 @@ const epicQuery = computed(() => {
 <style scoped>
 .issue-epics { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
 /* SPL-6685: a light inset row with vertical breathing room (existing tokens);
-   the .active fill and bevel and the global focus ring stay main.css's */
+   the .active fill and bevel and the global focus ring stay main.css's;
+   the inset ring yields to :focus-visible so its focus raise shows */
 .epic-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; align-items: center; width: auto; margin: 2px 4px; padding-block: 6px; border-radius: var(--radius-sm); }
-.epic-row:not(.active) { box-shadow: inset 0 0 0 1px var(--color-border); }
+.epic-row:not(.active):not(:focus-visible) { box-shadow: inset 0 0 0 1px var(--color-border); }
 .epic-row__title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .epic-row__key { color: var(--color-muted); margin-inline-end: 6px; font-variant-numeric: tabular-nums; }
 .epic-row__count { font-size: 0.75rem; opacity: 0.75; font-variant-numeric: tabular-nums; }

@@ -84,7 +84,8 @@ type fleetLaneViewJSON struct {
 	// numbers do_spl_spawn_queue prints), its class and its discussion (the
 	// topic whose priority orders it). prio_set: the reader may set that
 	// discussion's priority here (PUT /v1/topics/{discussion}/priority);
-	// else prio_lock says why not (queuedPrioLock*).
+	// else prio_lock says why not (queuedPrioLock*). Spec 153 3.34: a live
+	// row too, its discussion its topic (liveDiscussion).
 	AskID      string `json:"ask_id,omitempty"`
 	Position   int    `json:"position,omitempty"`
 	QueueLen   int    `json:"queue_len,omitempty"`
@@ -191,6 +192,7 @@ func (s *Server) fleetLanesView(ctx context.Context, tenant, fleet, reader strin
 		v := fleetLaneRow(l, burn)
 		s.laneRowLinks(&v, l, titles, byTopic, status, prefix)
 		v.prioHome = tenant
+		liveDiscussion(&v, l, titles) // 3.34
 		place(&v, l.Topic)
 		out.Lanes = append(out.Lanes, v)
 	}
@@ -220,6 +222,29 @@ func (s *Server) fleetLanesView(ctx context.Context, tenant, fleet, reader strin
 		out.Lanes = append(out.Lanes, v)
 	}
 	return out, s.lanesInstancePrio(ctx, out.Lanes)
+}
+
+// liveDiscussion is a live row's discussion and the reason its prio stays
+// read only (spec 153 3.34; owner HUM-10, t1 202514b9, msg c25f5951: "also
+// the live rows in the lanes must have setable priority"): a role seat is
+// always 1 (lanePrio), a lane with no topic has no priority to set, a topic
+// the reader does not open here is another workspace's. Every other row
+// waits at queuedPrioLockOperator for queuedPrioSettable, the 3.31 rule.
+func liveDiscussion(v *fleetLaneViewJSON, l store.FleetLane, titles map[string]store.DiscussionState) {
+	if !laneNoTopic(l) {
+		v.Discussion = l.Topic
+	}
+	_, here := titles[l.Topic]
+	switch {
+	case v.RoleSeat || agentid.IsRoleSeat(v.AgentID):
+		v.PrioLock = livePrioLockRoleSeat
+	case v.Discussion == "":
+		v.PrioLock = queuedPrioLockNoDiscussion
+	case !here:
+		v.PrioLock = queuedPrioLockElsewhere
+	default:
+		v.PrioLock = queuedPrioLockOperator
+	}
 }
 
 // laneRowLinks sets a lane row's topic title and channel (when the reader

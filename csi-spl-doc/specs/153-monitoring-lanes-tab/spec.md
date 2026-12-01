@@ -3105,6 +3105,94 @@ is placed later lands after the earlier one.
 | Q10 flow record | open, unchanged | `complex_coding` | Q3 (landed) | C123 |
 | Q11 the Flow block | open | `simple_coding` | Q10, Q7 | C124, C188 |
 
+### 3.34 A Live row's Prio is a control (SPL-6994)
+
+#### 3.34.1 The owner's words, verbatim
+
+Owner HUM-10, t1 topic `202514b9`, 2026-11-30, with a screenshot of
+Monitoring -> Lanes (Live rows show a plain number in Prio; Queued rows show
+the 1..5 select):
+
+- 23:06:23Z, msg `c25f5951`: "also the live rows in the lanes must have setable priority"
+- 23:07Z, msg `9053d274`: "and the chaning of a topic's priority should be reflected to it's lanes as well"
+
+Owner HUM-10, t1 topic `b9e4d0f4`, msg `72f12378`, with a screenshot of
+`/monitoring/lanes?sort=priority&dir=asc`:
+
+- "it should be also sorted by default by prio as follows"
+
+#### 3.34.2 What was measured (origin/master `7e8877c50`)
+
+- `lanePrioSettable` (`wui/utils/monitoring-lanes.mjs`) was true only for a
+  queued row; a Live row got the plain number.
+- The hub (`hub/fleet_lanes_view.go`) set `discussion`, `prio_set` and
+  `prio_lock` on queued rows only (`queuedPrioSettable`, 3.31). A Live row's
+  `priority` is `lanePrio` (3.14 addendum): a role seat 1; else the highest
+  of its live issues; else the owner's default 3.
+- The second sentence already held for a lane whose issue links the topic:
+  `PUT /v1/topics/{task_id}/priority` calls `followTopicPriority` (spec 150
+  3.4 item 4), which moves the open issues linking the topic, and
+  `lanePrio` reads them. C190 proves it on the route; it was green before
+  this section's code (the red control removes the follow call).
+- A URL with no `sort` showed the hub's order (live, newest write first,
+  then the queue, then the ended lanes).
+
+#### 3.34.3 The design
+
+**Hub, `GET /v1/operator/fleet-lanes`.** A Live lane row with a topic, not a
+role seat, whose reader may set that topic's priority today (the 3.31
+queued `prio_set` rule, the same lock reasons) carries `discussion` = its
+topic and `prio_set: true`. The check is `queuedPrioSettable`'s, run on the
+Live rows too (`liveDiscussion` leaves them at `operator_queue` for it); no
+new route, no new store write, no migration. Read only, with `prio_lock`:
+
+| lock | when |
+|---|---|
+| `role_seat` | a role seat: its prio is always 1 (3.14 addendum) |
+| `no_discussion` | the lane names no topic |
+| `other_workspace` | its topic is not one the reader opens in the operator workspace |
+| `not_allowed` | the reader may not set it (role, billing, demo, archive policy) |
+
+**WUI, Monitoring -> Lanes.** `lanePrioSettable` takes a Live row too (not a
+role seat, a discussion, `prio_set`); one setter serves both kinds of row.
+The save is the same `PUT /v1/topics/{topic}/priority`, which follows to the
+topic's issues and so to the lane (spec 150 3.4 item 4); then the table is
+read again. A read-only Live prio's title says why (the lock in words).
+
+When the row read again is not at the value set, the note line says so,
+never a silent no-op: a lane's prio is the highest of its live issues, so
+when ANOTHER of its issues (another topic) is higher, the note names that
+issue ("Priority 2 saved; SPL-4421 keeps this lane at 1"); when none of its
+issues carries the lane's prio (no issue of the lane links the topic), the
+note says the lane stays where it is because none of its issues follows that
+topic. 4 new keys under `monitoring.lanes.*` in every locale, checked with
+`do_spl_lang_review_gct`.
+
+**The default sort.** Owner HUM-10, t1 `b9e4d0f4`, msg `72f12378`: "it
+should be also sorted by default by prio as follows". A URL with no `sort`
+shows Prio ascending, 1 first, exactly as `?sort=priority&dir=asc`; ties
+keep the hub's order within a prio, a row with no prio is last. The head
+marks Prio ▲, the phone sort bar names it (Prio, 1-9). A column name's
+click starts from the sort shown: ▲, ▼, then back to this default, which
+the URL keeps as no `sort`; from the default, Prio goes ▼ first. A URL that
+names a sort still wins, so shared links keep working.
+
+**Q5 (3.33.2).** This section is the "a lane with a discussion writes that
+topic's priority" half of Q5's Live chooser, through the existing topic
+PUT instead of a new lane route. Q5's other parts (a lane with only its own
+issue, the locked queued rows) stay open there.
+
+#### 3.34.4 Cases
+
+| # | case | expected | red control |
+|---|---|---|---|
+| C189 | Go: four live lanes (one on an operator topic, the role seat c-002, one with no topic, one on a uuid that is no operator topic) as the operator admin; a product owner under policy `admins` | admin: `prio_set` and `discussion` on the first; `role_seat`, `no_discussion`, `other_workspace`; product owner `not_allowed`, and the PUT refuses them too | `liveDiscussion` not called: no field on any live row |
+| C190 | Go, the owner's second sentence: PUT the topic's priority 2 | the live lane on it reads 2, source `issue` | the follow call removed from the PUT: the lane stays 3 |
+| C191 | unit: `lanePrioSettable` and the title on live, queued, role seat, no-topic, locked and ended rows | settable on the live and queued rows the hub opened only; each lock in words | base: false on every live row |
+| C192 | unit: `lanePrioHeld`; the mock `liveprio` mode after a set of 2 | null at the value set; else the issue at the lane's prio, `''` for none; c-493 held by SPL-4421 | base: no helper, no mode |
+| C193 | unit: no sort | equals `priority asc`, ties in the hub's order, no prio last; the cycle from the default; the phone words | base: the hub's order |
+| C194-C198 | e2e on the mock bundle (`liveprio`), 1440 and 390 px: no query shows the prio-1 rows first and writes no sort; c-492's select set to 2 reads 2 after the refresh; c-493 set to 2 stays 1 and the note names SPL-4421; the role seat and the no-topic lane have no select and a title; no page error | as stated | base: no select on a live row, the hub's order |
+
 ### 3.35 Monitoring opens on the Lanes tab (SPL-6995)
 
 The owner, HUM-10, t1 `b9e4d0f4`, msg `84c89759` (2026-11-30 23:1xZ, with a

@@ -1,7 +1,7 @@
 # Monitoring
 
 The **Monitoring** section in the left rail (the pulse-line icon) is one place
-to watch the workspace's agents and boxes, and your own event log. It opens on its **Agents** tab.
+to watch the workspace's agents and boxes, and your own event log. It opens on its **Lanes** tab when you see Lanes, else on **Agents**.
 
 ## The tabs
 
@@ -17,7 +17,7 @@ the tabs you opened:
 | **Tokens** | `/monitoring/tokens` | The fleet's live token burn, with summary metrics and breakdown tables by agent type and agent lane (below). Shown to admins of the operator workspace. |
 | **File streams** | `/monitoring/file-streams` | The files each box follows, listed under the box, each with its own **tail -f** button that opens its live lines. Under each box are its **file globs**: a pattern such as `/var/log/*.log` that a workspace owner or admin adds with **Add a file glob** (a key, and the glob: an absolute path or one under `$HOME/`, with `*` and `?` in the file name only), under one of the folders the box allows. A glob shows its state as the box reports it (*pending* until the box has seen it, so nothing is followed before that), how many of its matching files are followed, and **Remove**, which asks first. Each file also has **Remove**, which asks first: the file leaves the list and the box stops following it, while the lines already stored stay until they expire (7 days by default). A removal stays in force on this environment even if the box reports the file again, and leaves the box's configuration and the file itself alone. **Removed files** under the box lists them, each with **Put back**. The newest 50 glob and file changes are listed below the boxes. Shown to the workspace owner and admins. |
 
-Opening `/monitoring` on its own goes to the Agents tab.
+The tabs run Lanes, Agents, Boxes, Events, Tokens, Topics, File streams and Invoices, each shown only to its readers, and opening `/monitoring` on its own goes to the first one you see: Lanes for the workspace's owner and admins and the operator workspace's admins and product owners, Agents for everyone else.
 
 More tabs come later (capacity, open asks, CI and deploys, alerts). The fleet
 tabs among them show only to admins of the operator workspace.

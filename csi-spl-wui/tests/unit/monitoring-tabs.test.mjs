@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url'
 import {
   MONITORING_TABS,
   MONITORING_DEFAULT_PATH,
+  monitoringLandingPath,
   visibleMonitoringTabs,
   monitoringTabFor,
   legacyMonitoringPath,
@@ -23,9 +24,10 @@ const WUI = join(dirname(fileURLToPath(import.meta.url)), '../..')
 const read = (rel) => readFileSync(join(WUI, rel), 'utf8')
 
 describe('monitoring tabs', () => {
-  it('Agents first (the landing tab, Q1 A), then Boxes, Events (SPL-3250), Tokens (spec 140), Lanes (spec 153 C15), Topics (spec 153 3.10, SPL-4421); no Costs (SPL-3986)', () => {
-    assert.deepEqual(MONITORING_TABS.map((t) => t.id), ['agents', 'boxes', 'events', 'tokens', 'lanes', 'topics', 'file-streams', 'invoices'])
-    assert.deepEqual(MONITORING_TABS.map((t) => t.path), ['/monitoring/agents', '/monitoring/boxes', '/monitoring/events', '/monitoring/tokens', '/monitoring/lanes', '/monitoring/topics', '/monitoring/file-streams', '/monitoring/invoices'])
+  it('Lanes first (spec 153 3.35, SPL-6995), then Agents, Boxes, Events (SPL-3250), Tokens (spec 140), Topics (spec 153 3.10, SPL-4421); no Costs (SPL-3986)', () => {
+    assert.deepEqual(MONITORING_TABS.map((t) => t.id), ['lanes', 'agents', 'boxes', 'events', 'tokens', 'topics', 'file-streams', 'invoices'])
+    assert.deepEqual(MONITORING_TABS.map((t) => t.path), ['/monitoring/lanes', '/monitoring/agents', '/monitoring/boxes', '/monitoring/events', '/monitoring/tokens', '/monitoring/topics', '/monitoring/file-streams', '/monitoring/invoices'])
+    /* the tab every reader sees, the landing of a reader with no rights known */
     assert.equal(MONITORING_DEFAULT_PATH, '/monitoring/agents')
     for (const t of MONITORING_TABS) {
       assert.equal(t.path, '/monitoring/' + t.id, 'a tab is its own path (D4)')
@@ -34,7 +36,7 @@ describe('monitoring tabs', () => {
     }
   })
   it('Tokens (spec 140 4.1, SPL-2322) shows beside Agents and Boxes for an operator admin, never for anyone else', () => {
-    assert.deepEqual(visibleMonitoringTabs({ operator: true }).map((t) => t.id), ['agents', 'boxes', 'events', 'tokens', 'lanes', 'topics', 'invoices'])
+    assert.deepEqual(visibleMonitoringTabs({ operator: true }).map((t) => t.id), ['lanes', 'agents', 'boxes', 'events', 'tokens', 'topics', 'invoices'])
     /* CONTROL: a member who is not an operator admin, or not known yet, never sees it */
     assert.deepEqual(visibleMonitoringTabs().map((t) => t.id), ['agents', 'boxes', 'events'])
     assert.deepEqual(visibleMonitoringTabs({ operator: false }).map((t) => t.id), ['agents', 'boxes', 'events'])
@@ -45,7 +47,7 @@ describe('monitoring tabs', () => {
     assert.ok(!MONITORING_TABS.some((t) => t.id === 'costs' || t.path === '/monitoring/costs'), 'not even a hidden row')
     const holds = (perms) => (p) => perms.includes(p)
     assert.deepEqual(visibleMonitoringTabs({ can: holds(['costs.read']) }).map((t) => t.id), ['agents', 'boxes', 'events'])
-    assert.deepEqual(visibleMonitoringTabs({ operator: true, can: holds(['costs.read']) }).map((t) => t.id), ['agents', 'boxes', 'events', 'tokens', 'lanes', 'topics', 'invoices'])
+    assert.deepEqual(visibleMonitoringTabs({ operator: true, can: holds(['costs.read']) }).map((t) => t.id), ['lanes', 'agents', 'boxes', 'events', 'tokens', 'topics', 'invoices'])
     /* the old link still lands on Reporting -> Costs: the page is the redirect, off the bar */
     assert.match(read('src/pages/monitoring/costs/index.vue'), /<LegacyMonitoringRedirect \/>/)
     assert.equal(monitoringTabFor('/monitoring/costs'), null)
@@ -93,11 +95,11 @@ describe('monitoring tabs', () => {
     /* Reporting keeps its own history tab (2.4): a different path and label key */
     assert.notEqual(lanes.labelKey, 'reporting.tab.lanes')
   })
-  it('Topics (spec 153 3.10, SPL-4421, C45) is ready, after Lanes, for the same readers as Lanes', () => {
+  it('Topics (spec 153 3.10, SPL-4421, C45) is ready, after Lanes and Tokens (3.35), for the same readers as Lanes', () => {
     const topics = MONITORING_TABS.find((t) => t.id === 'topics')
     assert.deepEqual({ ...topics }, { id: 'topics', path: '/monitoring/topics', labelKey: 'monitoring.tab.topics', operatorsOnly: false, staff: true, ready: true })
     const ids = MONITORING_TABS.map((t) => t.id)
-    assert.equal(ids.indexOf('topics'), ids.indexOf('lanes') + 1, 'right after Lanes')
+    assert.equal(ids.indexOf('topics'), ids.indexOf('tokens') + 1, 'right after Tokens (3.35: Lanes moved first)')
     /* C45 CONTROL: whoever sees Lanes sees Topics, and nobody else */
     for (const who of [undefined, {}, { operator: false }, { operator: true }, { staff: true }, { staff: false }, { operator: true, staff: false }, { operator: false, can: () => true }]) {
       const v = visibleMonitoringTabs(who).map((t) => t.id)
@@ -109,8 +111,8 @@ describe('monitoring tabs', () => {
   it('Lanes (spec 153 3.6, row B6, SPL-3229, C26): a workspace owner or admin sees the tab, a plain member does not', () => {
     /* C26: staff false has no lanes; twin: staff true has it, and Tokens stays the operator's */
     assert.deepEqual(visibleMonitoringTabs({ staff: false }).map((t) => t.id), ['agents', 'boxes', 'events'])
-    assert.deepEqual(visibleMonitoringTabs({ staff: true }).map((t) => t.id), ['agents', 'boxes', 'events', 'lanes', 'topics', 'file-streams'])
-    assert.deepEqual(visibleMonitoringTabs({ operator: true, staff: false }).map((t) => t.id), ['agents', 'boxes', 'events', 'tokens', 'lanes', 'topics', 'invoices'])
+    assert.deepEqual(visibleMonitoringTabs({ staff: true }).map((t) => t.id), ['lanes', 'agents', 'boxes', 'events', 'topics', 'file-streams'])
+    assert.deepEqual(visibleMonitoringTabs({ operator: true, staff: false }).map((t) => t.id), ['lanes', 'agents', 'boxes', 'events', 'tokens', 'topics', 'invoices'])
     /* who is staff: the hub's pair, TenantOwner || Has(admin) anywhere in the role set (C25b, C26b) */
     const me = (body) => normalizeMe(body)
     assert.equal(monitoringStaff(me({ role: 'biz_owner', roles: ['biz_owner'], tenant_owner: true })), true, 'the owner')
@@ -121,6 +123,30 @@ describe('monitoring tabs', () => {
     assert.equal(monitoringStaff(null), false, 'not known yet')
     /* the bar passes the rule (monitoring.vue) */
     assert.match(read('src/pages/monitoring.vue'), /staff: monitoringStaff\(access\.me\)/)
+  })
+  it('/monitoring lands on the first tab THIS reader sees (spec 153 3.35, SPL-6995): Lanes, else Agents', () => {
+    /* owner HUM-10, t1 b9e4d0f4, msg 84c89759: "the first tab when opening of the monitoring should be the lanes tab" */
+    const me = (body) => normalizeMe(body)
+    const owner = { staff: monitoringStaff(me({ role: 'biz_owner', roles: ['biz_owner'], tenant_owner: true })) }
+    assert.equal(monitoringLandingPath(owner), '/monitoring/lanes', 'a workspace owner')
+    assert.equal(monitoringLandingPath({ staff: true }), '/monitoring/lanes', 'a workspace admin')
+    assert.equal(monitoringLandingPath({ operator: true, staff: false }), '/monitoring/lanes', 'an operator admin')
+    assert.equal(monitoringLandingPath({ operatorReader: true }), '/monitoring/lanes', "the operator workspace's product owner")
+    /* CONTROL: a plain member does not see Lanes, so lands on Agents, never on a tab it cannot see */
+    for (const who of [undefined, {}, { staff: false }, { operator: false, staff: false, operatorReader: false }, { can: () => true }]) {
+      const at = monitoringLandingPath(who)
+      assert.equal(at, '/monitoring/agents', JSON.stringify(who))
+      assert.ok(visibleMonitoringTabs(who).some((t) => t.path === at), 'a tab this reader sees')
+    }
+    /* for every reader, the landing is the bar's own first tab */
+    for (const who of [{}, { staff: true }, { operator: true }, { operatorReader: true }, { operator: true, staff: true }]) {
+      assert.equal(monitoringLandingPath(who), visibleMonitoringTabs(who)[0].path, JSON.stringify(who))
+    }
+    /* the page lands after /v1/view/me answered (meRead), with the bar's own reader */
+    const page = read('src/pages/monitoring.vue')
+    assert.match(page, /watch\(\[\(\) => route\.path, meRead\], \(\[p, read\]\) => \{\n\s+if \(read && productPath\(p\) === '\/monitoring'\) void navigateTo\(localePath\(monitoringLandingPath\(who\.value\)\), \{ replace: true \}\)/)
+    assert.match(page, /const tabs = computed\(\(\) => visibleMonitoringTabs\(who\.value\)\)/)
+    assert.doesNotMatch(page, /MONITORING_DEFAULT_PATH/, 'no fixed landing tab')
   })
   it('an operator-only ready tab shows to operators only (Q3 A)', () => {
     const tokens = MONITORING_TABS.find((t) => t.id === 'tokens')

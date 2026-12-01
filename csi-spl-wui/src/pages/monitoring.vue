@@ -4,7 +4,8 @@
      spec 153 3.1), the summary strip above every tab (Q1 A, its content is
      a later lane), and the open tab as a child route. Each tab is its own
      path and chunk (D4, the list in utils/monitoring-tabs.mjs); /monitoring
-     itself lands on Agents. -->
+     itself lands on the reader's first tab, Lanes when they see it (spec 153
+     3.35, SPL-6995). -->
 <template>
   <div class="feed-col monitoring-page" data-test="monitoring-page">
     <header class="feed-header">
@@ -51,7 +52,7 @@
 import { useOperatorPane } from '~/stores/operator-pane'
 import { useAccessStore } from '~/stores/access'
 import { useOperatorReader } from '~/composables/useOperatorReader'
-import { MONITORING_DEFAULT_PATH, monitoringStaff, monitoringTabFor, visibleMonitoringTabs } from '~/utils/monitoring-tabs.mjs'
+import { monitoringLandingPath, monitoringStaff, monitoringTabFor, visibleMonitoringTabs } from '~/utils/monitoring-tabs.mjs'
 import { productPath } from '~/utils/signed-out-redirect.mjs'
 
 const { t } = useI18n({ useScope: 'global' })
@@ -63,7 +64,8 @@ const access = useAccessStore()
    access.can fails open (no answer = unrestricted), the hub's 403 is the control */
 const meRead = ref(false)
 const operatorReader = useOperatorReader()
-const tabs = computed(() => visibleMonitoringTabs({ operator: operator.visible, staff: monitoringStaff(access.me), operatorReader: operatorReader.value, can: meRead.value ? access.can : undefined }))
+const who = computed(() => ({ operator: operator.visible, staff: monitoringStaff(access.me), operatorReader: operatorReader.value, can: meRead.value ? access.can : undefined }))
+const tabs = computed(() => visibleMonitoringTabs(who.value))
 const active = computed(() => monitoringTabFor(route.path))
 
 /* 3.16 (SPL-4730): on a phone the bar shares its row with the tab's
@@ -80,12 +82,15 @@ function showActiveTab() {
   else if (r.right > n.right) nav.scrollLeft += Math.ceil(r.right - n.right)
 }
 
-/* /monitoring has no page of its own: it lands on the first tab (Q1 A). In
-   the browser only, so the prerendered page is the bar, never a redirect. */
+/* /monitoring has no page of its own: it lands on the first tab THIS reader
+   sees (spec 153 3.35, SPL-6995: Lanes, else Agents). It waits for
+   /v1/view/me (meRead) rather than guess: before it, a workspace owner reads
+   as a plain member and would land on Agents. In the browser only, so the
+   prerendered page is the bar, never a redirect. */
 onMounted(() => {
   void access.load().finally(() => { meRead.value = true })
-  watch(() => route.path, (p) => {
-    if (productPath(p) === '/monitoring') void navigateTo(localePath(MONITORING_DEFAULT_PATH), { replace: true })
+  watch([() => route.path, meRead], ([p, read]) => {
+    if (read && productPath(p) === '/monitoring') void navigateTo(localePath(monitoringLandingPath(who.value)), { replace: true })
   }, { immediate: true })
   watch(active, () => { void nextTick(showActiveTab) }, { immediate: true })
   if (typeof ResizeObserver !== 'undefined' && bar.value) {

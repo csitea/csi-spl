@@ -571,7 +571,7 @@ async function tabRow(browser, base) {
     const phone = size.width < 600
     if (opts.operator) {
       const ids = await tabIds(p)
-      ok(`C3b ${label}: seven tabs, Lanes then Topics, Invoices last (spec 181 B13), no Costs (SPL-3986)`, ids.join(',') === 'agents,boxes,events,tokens,lanes,topics,invoices', ids)
+      ok(`C3b ${label}: seven tabs, Lanes first (spec 153 3.35), Topics after Tokens, Invoices last (spec 181 B13), no Costs (SPL-3986)`, ids.join(',') === 'lanes,agents,boxes,events,tokens,topics,invoices', ids)
     }
     ok(`C1 ${label}: the tab bar is inside the header`, Boolean(g && g.inHeader), g)
     if (phone) {
@@ -720,7 +720,7 @@ async function topicsTab(browser, base, size) {
     await p.evaluate(() => localStorage.setItem('spool.mock.fleet_lanes', 'topics'))
     const res = await open(p, base, '/monitoring/topics')
     ok('topics: /monitoring/topics answers 200', Boolean(res && res.status() === 200), res && res.status())
-    ok('C45 topics: the Topics tab is right after Lanes, active', (await tabIds(p)).join(',').includes('lanes,topics')
+    ok('C45 topics: the Topics tab is right after Tokens (Lanes first, spec 153 3.35), active', (await tabIds(p)).join(',').includes('tokens,topics')
       && await p.$eval('[data-test=monitoring-tab-topics]', (e) => e.getAttribute('aria-current')).catch(() => '') === 'page', await tabIds(p))
     const rows = await p.waitForFunction(() => document.querySelectorAll('[data-test=topics-row]').length === 3, { timeout: 20000 }).then(() => true, () => false)
     const order = await p.$$eval('[data-test=topics-row]', (els) => els.map((e) => e.getAttribute('data-topic') || '-').join(','))

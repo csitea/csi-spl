@@ -3105,6 +3105,44 @@ is placed later lands after the earlier one.
 | Q10 flow record | open, unchanged | `complex_coding` | Q3 (landed) | C123 |
 | Q11 the Flow block | open | `simple_coding` | Q10, Q7 | C124, C188 |
 
+### 3.35 Monitoring opens on the Lanes tab (SPL-6995)
+
+The owner, HUM-10, t1 `b9e4d0f4`, msg `84c89759` (2026-11-30 23:1xZ, with a
+screenshot of `/monitoring/lanes`, whose bar read Agents, Boxes, Events,
+Tokens, Lanes, Topics, File streams, Invoices):
+
+> "the first tab when opening of the monitoring should be the lanes tab"
+
+It supersedes SPL-1991 Q1 A ("Agents comes first and is where /monitoring
+lands") for the landing tab only; the rest of Q1 A (no Overview tab, the
+summary strip) holds.
+
+- **Order**: Lanes is the first tab of the bar, on a desktop and on the
+  phone strip; the others keep their order after it: Lanes, Agents, Boxes,
+  Events, Tokens, Topics, File streams, Invoices
+  (`MONITORING_TABS` in `csi-spl-wui/src/utils/monitoring-tabs.mjs`).
+- **Landing**: `/monitoring` lands on the first tab THIS reader sees,
+  `monitoringLandingPath(who)` = `visibleMonitoringTabs(who)[0]`: Lanes for
+  whoever sees Lanes (3.6: an operator admin, the workspace's owner or an
+  admin; SPL-5181: the operator workspace's product owner), Agents for a
+  plain member. Never a tab the reader cannot see, so never a 403 on landing.
+  `MONITORING_DEFAULT_PATH` is now the tab every reader sees (Agents).
+- **When**: `pages/monitoring.vue` redirects only once `/v1/view/me` has
+  answered (its `meRead` flag), never before: until then an owner reads as a
+  plain member and would land on Agents. A failed me read lands on Agents,
+  the tab everyone sees. The operator admin's console probe is not waited
+  for: it runs only for a reader whose role is admin (or unknown), and an
+  admin is staff, so me alone already shows Lanes.
+- **Links**: the rail's Monitoring entry and every other `/monitoring` link
+  go through `/monitoring`, so they follow; unchanged.
+- **Cases**: unit `csi-spl-wui/tests/unit/monitoring-tabs.test.mjs` (the
+  order; the landing per reader: owner, admin, operator admin, product
+  owner, and the CONTROL plain member on Agents); e2e (mock)
+  `csi-spl-wui/tests/e2e/monitoring-landing.test.mjs` at 1440 and 390: an
+  admin's `/monitoring` lands on `/monitoring/lanes` with Lanes first and
+  current, `/fi/monitoring` on `/fi/monitoring/lanes`; a member's on
+  `/monitoring/agents`, bar Agents, Boxes, Events, no refused lanes read.
+
 ## 4. Cases
 
 Every case is **planned**: none is built. "Master today" was read on

@@ -1,6 +1,6 @@
 # Spec 182: Topic Loop Prompt (Discussion Loops)
 
-Status: **v0.15 (archiving a topic pauses its loops, building)** (2026-12-01); v0.14 (the trigger buttons at the dialog's text size, building) (2026-11-30); v0.13 (the triggers are a group of buttons) (2026-11-28); v0.12 (a work window on the time triggers, building) (2026-11-28); v0.11 (the owner's dialog changes, building) (2026-11-26); v0.10 (ready for build planning) (2026-11-25). Lane `c-301` (`claude`, backup for
+Status: **v0.16 (the archive pause is one store statement, building)** (2026-12-02); v0.15 (archiving a topic pauses its loops, building) (2026-12-01); v0.14 (the trigger buttons at the dialog's text size, building) (2026-11-30); v0.13 (the triggers are a group of buttons) (2026-11-28); v0.12 (a work window on the time triggers, building) (2026-11-28); v0.11 (the owner's dialog changes, building) (2026-11-26); v0.10 (ready for build planning) (2026-11-25). Lane `c-301` (`claude`, backup for
 `specs_and_docs`: no agy cli on this box). v0.1 `bc0353485`; v0.2 folds the
 owner's answers to form `2c1c3f5d` (msg `a198ae53`) and the two requirements
 in msgs `eae9e64f` and `19acb8f9`; v0.2 `d17f582cb`; v0.3 folds Q9 (msg
@@ -528,7 +528,10 @@ time fire, the issue change for an issue fire). The hooks:
   (`boxArchive`, `box_archive.go`) and a scheduled task
   (`taskArchiveCard`, `scheduled_task_actions.go`); each calls
   `pauseTopicLoops` (`topic_loop.go`) after `SetArchived` succeeds with
-  archive on. An issue archive does not archive its discussion card, so it
+  archive on. It is one store statement, `PauseTopicLoops` (v0.16,
+  SPL-7015): every `on` loop of the topic goes `paused`, its due times and
+  idle timer cleared, all or none, so a failure never leaves one loop `on`
+  to fire after an unarchive. An issue archive does not archive its discussion card, so it
   changes no loop. Unarchiving changes no loop state: the loops stay paused
   until a member resumes each one by hand in the dialog. A failed pause is
   logged and the archive still answers: an archived topic's loops fire
@@ -820,8 +823,12 @@ type TopicLoopStore interface {
 	EditTopicLoop(ctx context.Context, tenant, taskID, loopID string, e TopicLoopEdit) (TopicLoop, error)
 	// DeleteTopicLoop: false when there was no such loop (never an error).
 	DeleteTopicLoop(ctx context.Context, tenant, taskID, loopID string) (bool, error)
-	// DeleteTopicLoops: every loop of taskID (the archive path, 4.5); the count.
+	// DeleteTopicLoops: every loop of taskID (the topic delete path, 4.5); the count.
 	DeleteTopicLoops(ctx context.Context, tenant, taskID string) (int, error)
+	// PauseTopicLoops (v0.16): every on loop of taskID to paused in one
+	// statement, due times and idle timer cleared (the archive path, 4.5);
+	// the count. All or none.
+	PauseTopicLoops(ctx context.Context, tenant, taskID string) (int, error)
 	// CountTopicLoopFire is 5.1's single UPDATE: true and the row after it
 	// when the loop is on and under cap in its hour (rolling the hour when
 	// HourStart <= at - 1h); false when paused, capped or gone.
@@ -844,7 +851,8 @@ type TopicLoopStore interface {
 	ClearTopicLoopIdle(ctx context.Context, tenant, taskID string) (int, error)
 	// SetTopicLoopAwaiting writes Awaiting / AwaitUntil (Q10 A); "" clears.
 	SetTopicLoopAwaiting(ctx context.Context, tenant, loopID, agent string, until time.Time) error
-	// TenantHasTopicLoops refreshes the hub's in-memory bit (4.2 step 6).
+	// TenantHasTopicLoops refreshes the hub's in-memory bit (4.2 step 6);
+	// v0.16: true only when the workspace has an on loop.
 	TenantHasTopicLoops(ctx context.Context, tenant string) (bool, error)
 }
 ```
@@ -861,7 +869,11 @@ Points the L2 lane asked to pin (c-970, msg `a74cc799`), as decided:
 1. `Message.LoopID` through `FanoutRow`: confirmed, above.
 2. The "has loops" bit: `TenantHasTopicLoops` (in the interface). The hub
    caches it per tenant, sets it on its own writes, and re-reads it after a
-   30 s TTL, so another instance's first loop is seen within 30 s.
+   30 s TTL, so another instance's first loop is seen within 30 s. v0.16
+   (SPL-7015): it counts `on` loops only, so a workspace whose every loop
+   is paused (an archived topic's) pays no loop read per post; a resume is
+   an edit, which sets the bit on this instance, and another instance sees
+   it within the same 30 s.
 3. `TopicLoops` (one index probe) and the CRUD of the routes of 4.1:
    confirmed. The cap is one call that counts and checks:
    `CountTopicLoopFire(ctx, tenant, loopID, at, cap) (TopicLoop, bool, error)`;
@@ -1390,6 +1402,31 @@ would not trigger them back".
   fires), `TestScheduledTaskArchivePausesTopicLoops`,
   `TestTopicLoopArchivePausesDeleteDropsLoops`. Red control: drop the
   `pauseTopicLoops` call on a path and its case fails.
+
+### 8.12 Changes from v0.15 (the archive pause is one statement, v0.16, SPL-7015)
+
+The post-land review of SPL-6973 (c-301, msg `b87dddba`, notes N1 to N5).
+
+- N2: `pauseTopicLoops` paused loop by loop, one transaction each, so a
+  failed edit left that loop `on`, and it fired again after an unarchive,
+  against 4.5. Now one store call, `PauseTopicLoops` (Memory and Postgres:
+  one `UPDATE ... SET state = 'paused' WHERE tenant_id AND task_id AND
+  state = 'on'` in the tenant scope), clears the due times and the idle
+  timer as an edit to `paused` does. A failure is still logged and the
+  archive still answers 200.
+- N1: the `DeleteTopicLoops` comment names the topic delete path.
+- N3: the archive test covers `after_human_reply` and
+  `no_reply_after_human` (with its idle timer armed) beside the timer and
+  the agent reply.
+- N5: `TenantHasTopicLoops` counts `on` loops only (7.1.1, point 2 of the
+  L2 pins). Its readers are the two fire hooks, which skip a workspace
+  with no `on` loop; a paused loop fires nothing, so they lose nothing.
+- N4 (a resumed loop's due time) predates SPL-6973 and is not changed.
+- Tests: `TestTopicLoopPause` and `TestTopicLoopHasCountsOnOnly`
+  (`internal/store`, Memory and Postgres), `TestTopicLoopArchivePausesAllOrNone`
+  (`internal/hub`; red control: the per-loop pause leaves the loop whose
+  edit failed `on`, `states map[on:1 paused:2]`), and the wider
+  `TestTopicLoopArchivePausesUnarchiveResumesNone`.
 
 ## 9. Channel loops (v0.9 SPL-6440; v0.10 SPL-6474)
 

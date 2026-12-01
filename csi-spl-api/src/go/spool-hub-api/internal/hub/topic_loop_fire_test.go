@@ -51,6 +51,10 @@ type loopDouble struct {
 	rows  []store.Message
 	hasN  atomic.Int64 // TenantHasTopicLoops calls
 	onN   atomic.Int64 // TopicLoopsOn calls
+	// failEdit: EditTopicLoop of this loop id fails; failPause:
+	// PauseTopicLoops fails (SPL-7015, the archive's all or none).
+	failEdit  string
+	failPause bool
 }
 
 var _ store.TopicLoopStore = (*loopDouble)(nil)
@@ -209,6 +213,9 @@ func (d *loopDouble) EditTopicLoop(_ context.Context, tenant, task, id string, e
 	if !ok || cur.TenantID != tenant || cur.TaskID != strings.ToLower(task) {
 		return store.TopicLoop{}, store.ErrNotFound
 	}
+	if id == d.failEdit {
+		return store.TopicLoop{}, errors.New("injected edit failure")
+	}
 	l := *cur
 	reset := e.Prompt != nil || e.Triggers != nil
 	if e.Prompt != nil {
@@ -266,6 +273,23 @@ func (d *loopDouble) DeleteTopicLoops(_ context.Context, tenant, task string) (i
 	for id, l := range d.loops {
 		if l.TenantID == tenant && l.TaskID == strings.ToLower(task) {
 			delete(d.loops, id)
+			n++
+		}
+	}
+	return n, nil
+}
+
+func (d *loopDouble) PauseTopicLoops(_ context.Context, tenant, task string) (int, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.failPause {
+		return 0, errors.New("injected pause failure")
+	}
+	n := 0
+	for _, l := range d.loops {
+		if l.TenantID == tenant && l.TaskID == strings.ToLower(task) && l.State == store.TopicLoopOn {
+			l.State = store.TopicLoopPaused
+			l.NextDueAt, l.DailyDueAt, l.IdleDueAt, l.IdlePost = time.Time{}, time.Time{}, time.Time{}, ""
 			n++
 		}
 	}
@@ -371,7 +395,7 @@ func (d *loopDouble) TenantHasTopicLoops(_ context.Context, tenant string) (bool
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	for _, l := range d.loops {
-		if l.TenantID == tenant {
+		if l.TenantID == tenant && l.State == store.TopicLoopOn {
 			return true, nil
 		}
 	}

@@ -167,8 +167,13 @@ type TopicLoopStore interface {
 	EditTopicLoop(ctx context.Context, tenant, taskID, loopID string, e TopicLoopEdit) (TopicLoop, error)
 	// DeleteTopicLoop: false when there was no such loop (never an error).
 	DeleteTopicLoop(ctx context.Context, tenant, taskID, loopID string) (bool, error)
-	// DeleteTopicLoops: every loop of taskID (the archive path, 4.5); the count.
+	// DeleteTopicLoops: every loop of taskID (the topic delete path, 4.5); the count.
 	DeleteTopicLoops(ctx context.Context, tenant, taskID string) (int, error)
+	// PauseTopicLoops: every on loop of taskID to paused in one statement,
+	// due times and the idle timer cleared as an edit to paused clears them
+	// (the archive path, 4.5); the count. All or none: no loop stays on
+	// beside paused ones.
+	PauseTopicLoops(ctx context.Context, tenant, taskID string) (int, error)
 	// CountTopicLoopFire is 5.1's single UPDATE: true and the row after it
 	// when the loop is on and under cap in its hour (rolling the hour when
 	// HourStart <= at - 1h); false when paused, capped or gone.
@@ -190,7 +195,8 @@ type TopicLoopStore interface {
 	ClearTopicLoopIdle(ctx context.Context, tenant, taskID string) (int, error)
 	// SetTopicLoopAwaiting writes Awaiting / AwaitUntil (Q10 A); "" clears.
 	SetTopicLoopAwaiting(ctx context.Context, tenant, loopID, agent string, until time.Time) error
-	// TenantHasTopicLoops refreshes the hub's in-memory bit (4.2 step 6).
+	// TenantHasTopicLoops refreshes the hub's in-memory bit (4.2 step 6):
+	// true when the workspace has an on loop (a paused one fires nothing).
 	TenantHasTopicLoops(ctx context.Context, tenant string) (bool, error)
 }
 

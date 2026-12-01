@@ -148,26 +148,19 @@ func (s *Server) dropTopicLoops(ctx context.Context, tenant string, tasks ...str
 
 // pauseTopicLoops sets every loop of task that is on to paused when its
 // topic is archived, by any path: the WUI, a box agent, a scheduled task
-// (4.5, v0.15, owner msg f7fdb13e). The rows, prompts and triggers stay;
-// unarchiving resumes none, a member resumes each by hand. A failed pause is
-// logged and the caller still answers: an archived topic's loops fire nothing
-// anyway (4.2 step 7). The lobby's loops stay, as in dropTopicLoops.
+// (4.5, v0.15, owner msg f7fdb13e). One store statement pauses them all or
+// none, so no loop of an archived topic is left on to fire after an
+// unarchive. The rows, prompts and triggers stay; unarchiving resumes none,
+// a member resumes each by hand. A failed pause is logged and the caller
+// still answers: an archived topic's loops fire nothing anyway (4.2 step 7).
+// The lobby's loops stay, as in dropTopicLoops.
 func (s *Server) pauseTopicLoops(ctx context.Context, tenant, by, task string) {
 	ls, ok := s.o.Store.(store.TopicLoopStore)
 	if !ok || task == "" || task == s.o.LobbyTaskID {
 		return
 	}
-	loops, err := ls.TopicLoopsOn(ctx, tenant, task)
-	if err != nil {
-		s.o.Log.Error().Err(err).Str("tenant", tenant).Str("task", task).Msg("topic loops not paused")
-		return
-	}
-	paused := store.TopicLoopPaused
-	for _, l := range loops {
-		e := store.TopicLoopEdit{State: &paused, By: by, At: s.o.Now()}
-		if _, err := ls.EditTopicLoop(ctx, tenant, task, l.LoopID, e); err != nil {
-			s.o.Log.Error().Err(err).Str("tenant", tenant).Str("task", task).Str("loop_id", l.LoopID).Msg("topic loop not paused")
-		}
+	if _, err := ls.PauseTopicLoops(ctx, tenant, task); err != nil {
+		s.o.Log.Error().Err(err).Str("tenant", tenant).Str("task", task).Str("by", by).Msg("topic loops not paused")
 	}
 }
 

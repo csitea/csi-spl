@@ -243,6 +243,84 @@ func TestTopicLoopCRUD(t *testing.T) {
 	}
 }
 
+// TestTopicLoopPause (spec 182 4.5, SPL-7015): PauseTopicLoops sets every
+// on loop of the topic to paused in one call, clears its due times and idle
+// timer, counts only the loops it paused and leaves another topic's loops
+// on; TenantHasTopicLoops counts on loops only.
+func TestTopicLoopPause(t *testing.T) {
+	for name, s := range drivers(t) {
+		t.Run(name, func(t *testing.T) {
+			f := newLoopFix(t, s)
+			timer := f.add("timer", 0, LoopEveryHour)
+			f.add("reply", 0, LoopAfterAgentReply)
+			idle, err := f.ls.AddTopicLoop(f.ctx, f.tn, TopicLoop{TaskID: f.task, Prompt: "idle", Triggers: []string{LoopNoReplyAfterHuman},
+				IdleMin: 15, SetBy: "HUM-1", SetAt: f.t0})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if n, err := f.ls.ArmTopicLoopIdle(f.ctx, f.tn, f.task, uuid4(), f.t0); err != nil || n != 1 {
+				t.Fatalf("arm idle: %d %v", n, err)
+			}
+			paused := TopicLoopPaused
+			if _, err := f.ls.EditTopicLoop(f.ctx, f.tn, f.task, f.add("held", 0, LoopAfterHumanReply).LoopID,
+				TopicLoopEdit{State: &paused, By: "HUM-1", At: f.t0}); err != nil {
+				t.Fatal(err)
+			}
+			other := f.task
+			f.task = uuid4()
+			f.add("other topic", 0, LoopAfterAgentReply)
+			f.task = other
+			if n, err := f.ls.PauseTopicLoops(f.ctx, f.tn, f.task); err != nil || n != 3 {
+				t.Fatalf("pause: %d %v, want the 3 on loops", n, err)
+			}
+			got, err := f.ls.TopicLoops(f.ctx, f.tn, f.task)
+			if err != nil || len(got) != 4 {
+				t.Fatalf("after the pause: %d loops, %v; want 4 kept", len(got), err)
+			}
+			for _, l := range got {
+				if l.State != TopicLoopPaused || !l.NextDueAt.IsZero() || !l.DailyDueAt.IsZero() || !l.IdleDueAt.IsZero() || l.IdlePost != "" {
+					t.Fatalf("loop %q after the pause: %+v", l.Prompt, l)
+				}
+			}
+			if timer.NextDueAt.IsZero() || idle.IdleMin != 15 {
+				t.Fatalf("fixture: timer due %v, idle %d", timer.NextDueAt, idle.IdleMin)
+			}
+			if n, err := f.ls.PauseTopicLoops(f.ctx, f.tn, f.task); err != nil || n != 0 {
+				t.Fatalf("pause again: %d %v, want 0", n, err)
+			}
+			if has, err := f.ls.TenantHasTopicLoops(f.ctx, f.tn); err != nil || !has {
+				t.Fatalf("TenantHasTopicLoops = %v %v, want true (the other topic's loop is on)", has, err)
+			}
+			if n, err := f.ls.PauseTopicLoops(f.ctx, f.tn, uuid4()); err != nil || n != 0 {
+				t.Fatalf("pause a topic with no loop: %d %v", n, err)
+			}
+			if _, err := f.ls.PauseTopicLoops(f.ctx, f.tn, "not-a-uuid"); !errors.Is(err, ErrBadTopicTask) {
+				t.Fatalf("pause a non-uuid task: %v, want ErrBadTopicTask", err)
+			}
+		})
+	}
+}
+
+// TestTopicLoopHasCountsOnOnly (SPL-7015): a workspace whose every loop is
+// paused has no on loop, so the hub's bit skips its loop reads.
+func TestTopicLoopHasCountsOnOnly(t *testing.T) {
+	for name, s := range drivers(t) {
+		t.Run(name, func(t *testing.T) {
+			f := newLoopFix(t, s)
+			f.add("reply", 0, LoopAfterAgentReply)
+			if has, err := f.ls.TenantHasTopicLoops(f.ctx, f.tn); err != nil || !has {
+				t.Fatalf("one on loop: %v %v, want true", has, err)
+			}
+			if _, err := f.ls.PauseTopicLoops(f.ctx, f.tn, f.task); err != nil {
+				t.Fatal(err)
+			}
+			if has, err := f.ls.TenantHasTopicLoops(f.ctx, f.tn); err != nil || has {
+				t.Fatalf("every loop paused: %v %v, want false", has, err)
+			}
+		})
+	}
+}
+
 // TestTopicLoopCap: 12 fires in the loop's hour count, the 13th does not
 // (HeldUntil = HourStart + 1h); an hour later the hour rolls over; a paused
 // or deleted loop never counts; a cap passed in replaces the default.

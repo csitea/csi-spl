@@ -219,6 +219,21 @@ func (s *Postgres) DeleteTopicLoops(ctx context.Context, tenant, taskID string) 
 	return int(tag.RowsAffected()), nil
 }
 
+// PauseTopicLoops implements TopicLoopStore: one UPDATE in the tenant scope.
+func (s *Postgres) PauseTopicLoops(ctx context.Context, tenant, taskID string) (int, error) {
+	key, err := checkTopicLoopTask(tenant, taskID)
+	if err != nil {
+		return 0, err
+	}
+	tag, err := s.execTenant(ctx, tenant, `UPDATE topic_loops SET state = 'paused',
+			next_due_at = NULL, daily_due_at = NULL, idle_due_at = NULL, idle_post = NULL
+		WHERE tenant_id = $1 AND task_id = $2 AND state = 'on'`, tenant, key)
+	if err != nil {
+		return 0, err
+	}
+	return int(tag.RowsAffected()), nil
+}
+
 // topicLoopFireSQL is the cap check and the count in one statement (spec
 // 182 5.1). A concurrent fire waits on the row lock and then re-checks the
 // WHERE on the row the first one wrote (READ COMMITTED), so the cap holds
@@ -429,12 +444,13 @@ func (s *Postgres) SetTopicLoopAwaiting(ctx context.Context, tenant, loopID, age
 	return err
 }
 
-// TenantHasTopicLoops implements TopicLoopStore: one index probe.
+// TenantHasTopicLoops implements TopicLoopStore: one probe of
+// topic_loops_task, on loops only.
 func (s *Postgres) TenantHasTopicLoops(ctx context.Context, tenant string) (bool, error) {
 	if err := checkTenant(tenant); err != nil {
 		return false, err
 	}
 	var ok bool
-	err := s.queryRowTenant(ctx, tenant, `SELECT EXISTS (SELECT 1 FROM topic_loops WHERE tenant_id = $1)`, []any{tenant}, &ok)
+	err := s.queryRowTenant(ctx, tenant, `SELECT EXISTS (SELECT 1 FROM topic_loops WHERE tenant_id = $1 AND state = 'on')`, []any{tenant}, &ok)
 	return ok, err
 }

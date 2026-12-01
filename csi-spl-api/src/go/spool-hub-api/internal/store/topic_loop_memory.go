@@ -202,6 +202,26 @@ func (s *Memory) DeleteTopicLoops(_ context.Context, tenant, taskID string) (int
 	return n, nil
 }
 
+// PauseTopicLoops implements TopicLoopStore.
+func (s *Memory) PauseTopicLoops(_ context.Context, tenant, taskID string) (int, error) {
+	key, err := checkTopicLoopTask(tenant, taskID)
+	if err != nil {
+		return 0, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n, tl := 0, s.topicLoopsLocked()
+	for k, l := range tl {
+		if k[0] == tenant && l.TaskID == key && l.State == TopicLoopOn {
+			l.State = TopicLoopPaused
+			l.NextDueAt, l.DailyDueAt, l.IdleDueAt, l.IdlePost = time.Time{}, time.Time{}, time.Time{}, ""
+			tl[k] = l
+			n++
+		}
+	}
+	return n, nil
+}
+
 // CountTopicLoopFire implements TopicLoopStore: topicLoopFire under s.mu.
 func (s *Memory) CountTopicLoopFire(_ context.Context, tenant, loopID string, at time.Time, cap int) (TopicLoop, bool, error) {
 	if err := checkTenant(tenant); err != nil {
@@ -352,8 +372,8 @@ func (s *Memory) TenantHasTopicLoops(_ context.Context, tenant string) (bool, er
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for k := range s.topicLoopsLocked() {
-		if k[0] == tenant {
+	for k, l := range s.topicLoopsLocked() {
+		if k[0] == tenant && l.State == TopicLoopOn {
 			return true, nil
 		}
 	}

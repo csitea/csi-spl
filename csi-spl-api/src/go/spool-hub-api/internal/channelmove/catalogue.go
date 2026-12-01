@@ -180,6 +180,8 @@ var notChannelTables = concat(
 		"demo_bans", "workspace_vendor_keys", "workspace_vendor_key_boxes", "workspace_vendor_key_settings",
 		"workspace_vendor_key_audit", "member_activity", "member_clones", "workspace_use_minutes",
 		"member_hourly_prices", "tenant_agent_model"),
+	notChannel("spec 192 L2: a workspace's vendor logins per box, their audit and label names; names no spool channel",
+		"workspace_vendor_login_audit", "workspace_vendor_login_labels", "workspace_vendor_login_pending"),
 	notChannel("a workspace's repo, its commits and deploys; names no spool channel",
 		"software_projects", "workspace_repos", "release_notes", "estate_deploys", "commit_human_time"),
 	notChannel("workspace membership and roles; channel membership is channel_humans",

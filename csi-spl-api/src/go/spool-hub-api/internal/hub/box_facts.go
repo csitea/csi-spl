@@ -6,11 +6,13 @@ import (
 	"net"
 	"reflect"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/csitea/csi-spl/spool-hub-api/internal/msg"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/store"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/wire"
 )
@@ -51,13 +53,16 @@ const (
 // runtimeNameRe: a run-time's name, the key of boxes[].runtimes.
 var runtimeNameRe = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,23}$`)
 
-// boxFacts is one box's cleaned sheet.
+// boxFacts is one box's cleaned sheet. vendorLogins is each agent kind's
+// login there (spec 192 5.3, row L2): from the hello, or from a status
+// answer of the sign-in relay (vendor_logins.go).
 type boxFacts struct {
-	reportedAt time.Time
-	os         *wire.HostOS
-	runtimes   map[string]string
-	system     *wire.HostSystem
-	network    *wire.HostNetwork
+	reportedAt   time.Time
+	os           *wire.HostOS
+	runtimes     map[string]string
+	system       *wire.HostSystem
+	network      *wire.HostNetwork
+	vendorLogins map[string]*wire.VendorLogin
 }
 
 // boxHosts holds every box's facts, keyed (tenant, box); its own lock, so a
@@ -67,10 +72,14 @@ type boxHosts struct {
 	mu     sync.Mutex
 	m      map[[2]string]boxFacts
 	loaded map[string]bool
+	// fresh: boxes whose first sheet ever this process saw on a hello (no
+	// stored one): a new pin, for the vendor-login catch-up (spec 192 7.3).
+	fresh map[[2]string]bool
 }
 
 // set keeps a hello's cleaned sheet; true when it differs from the one held
-// (so it is worth storing).
+// (so it is worth storing). A sheet with no vendor logins (a box that does
+// not report them) keeps the ones held.
 func (h *boxHosts) set(tenant, box string, f boxFacts) bool {
 	k := [2]string{tenant, box}
 	h.mu.Lock()
@@ -79,6 +88,15 @@ func (h *boxHosts) set(tenant, box string, f boxFacts) bool {
 		h.m = map[[2]string]boxFacts{}
 	}
 	old, had := h.m[k]
+	if f.vendorLogins == nil {
+		f.vendorLogins = old.vendorLogins
+	}
+	if !had {
+		if h.fresh == nil {
+			h.fresh = map[[2]string]bool{}
+		}
+		h.fresh[k] = true
+	}
 	h.m[k] = f
 	return !had || !reflect.DeepEqual(old, f)
 }
@@ -102,6 +120,35 @@ func (h *boxHosts) fill(tenant string, got map[string]boxFacts) {
 	h.loaded[tenant] = true
 }
 
+// takeFresh reports whether (tenant, box) is fresh, and clears it.
+func (h *boxHosts) takeFresh(tenant, box string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	k := [2]string{tenant, box}
+	was := h.fresh[k]
+	delete(h.fresh, k)
+	return was
+}
+
+// setVendorLogin keeps kind's login on (tenant, box); the sheet it returns
+// is the whole box's, to store. false = no sheet held for the box yet.
+func (h *boxHosts) setVendorLogin(tenant, box, kind string, vl *wire.VendorLogin) (boxFacts, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	f, ok := h.m[[2]string{tenant, box}]
+	if !ok {
+		return boxFacts{}, false
+	}
+	m := make(map[string]*wire.VendorLogin, len(f.vendorLogins)+1)
+	for k, v := range f.vendorLogins {
+		m[k] = v
+	}
+	m[kind] = vl
+	f.vendorLogins = m
+	h.m[[2]string{tenant, box}] = f
+	return f, true
+}
+
 func (h *boxHosts) isLoaded(tenant string) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -113,9 +160,17 @@ func (h *boxHosts) isLoaded(tenant string) bool {
 // error is logged, never fails the hello.
 func (s *Server) keepHostFacts(ctx context.Context, tenant, box string, host *wire.BoxHost) {
 	f, ok := cleanHost(host, s.o.Now())
-	if !ok || !s.hosts.set(tenant, box, f) {
+	if !ok {
 		return
 	}
+	s.loadHostFacts(ctx, tenant) // a stored sheet is not a new box's (spec 192 7.3)
+	if s.hosts.set(tenant, box, f) {
+		s.storeHostFacts(ctx, tenant, box, f)
+	}
+}
+
+// storeHostFacts stores box's kept sheet f; an error is logged.
+func (s *Server) storeHostFacts(ctx context.Context, tenant, box string, f boxFacts) {
 	fs, ok := s.o.Store.(store.BoxFacts)
 	if !ok {
 		return
@@ -163,7 +218,8 @@ func (s *Server) loadHostFacts(ctx context.Context, tenant string) {
 
 // wire is f as the sheet a box sends: what the store keeps.
 func (f boxFacts) wire() wire.BoxHost {
-	return wire.BoxHost{ReportedAt: rfc(f.reportedAt), OS: f.os, Runtimes: f.runtimes, System: f.system, Network: f.network}
+	return wire.BoxHost{ReportedAt: rfc(f.reportedAt), OS: f.os, Runtimes: f.runtimes, System: f.system, Network: f.network,
+		VendorLogins: f.vendorLogins}
 }
 
 func (h *boxHosts) get(tenant, box string) boxFacts {
@@ -180,8 +236,9 @@ func cleanHost(host *wire.BoxHost, now time.Time) (boxFacts, bool) {
 		return boxFacts{}, false
 	}
 	f := boxFacts{os: cleanOS(host.OS), runtimes: cleanRuntimes(host.Runtimes),
-		system: cleanSystem(host.System, now), network: cleanNetwork(host.Network)}
-	if f.os == nil && f.runtimes == nil && f.system == nil && f.network == nil {
+		system: cleanSystem(host.System, now), network: cleanNetwork(host.Network),
+		vendorLogins: cleanVendorLogins(host.VendorLogins, now)}
+	if f.os == nil && f.runtimes == nil && f.system == nil && f.network == nil && f.vendorLogins == nil {
 		return boxFacts{}, false
 	}
 	f.reportedAt = now
@@ -326,4 +383,81 @@ func cleanFact(s string) string {
 		}
 	}
 	return strings.TrimSpace(b.String())
+}
+
+// The vendor-login fact's bounds (spec 192 5.3, R1): words from short
+// lists, a label acct-<8 hex>, times, a percent, box ids. Anything else -
+// an email, a token, a URL - is dropped, never kept.
+var (
+	vlSignedIn  = []string{"yes", "no", "expired", "limited"}
+	vlRelayable = []string{"yes", "no_relay"}
+	vlPlanRe    = regexp.MustCompile(`^[a-z0-9_-]{1,20}$`)
+	vlLabelRe   = regexp.MustCompile(`^acct-[0-9a-f]{8}$`)
+)
+
+// maxVendorPeers caps one box's peer list.
+const maxVendorPeers = 64
+
+// cleanVendorLogins keeps the agent kinds' facts that survive
+// cleanVendorLogin; nil when none does.
+func cleanVendorLogins(in map[string]*wire.VendorLogin, now time.Time) map[string]*wire.VendorLogin {
+	var out map[string]*wire.VendorLogin
+	for kind, vl := range in {
+		if !slices.Contains(store.VendorKeyKinds, kind) {
+			continue
+		}
+		if c := cleanVendorLogin(vl, now); c != nil {
+			if out == nil {
+				out = map[string]*wire.VendorLogin{}
+			}
+			out[kind] = c
+		}
+	}
+	return out
+}
+
+// cleanVendorLogin is vl cut to its bounds; nil when nothing is left. The
+// times may lie ahead (an expiry, a reset), at most a year.
+func cleanVendorLogin(vl *wire.VendorLogin, now time.Time) *wire.VendorLogin {
+	if vl == nil {
+		return nil
+	}
+	c := wire.VendorLogin{ExpiresAt: vlTime(vl.ExpiresAt, now), WeeklyReset: vlTime(vl.WeeklyReset, now)}
+	if slices.Contains(vlSignedIn, vl.SignedIn) {
+		c.SignedIn = vl.SignedIn
+	}
+	if vlLabelRe.MatchString(vl.Account) {
+		c.Account = vl.Account
+	}
+	if vlPlanRe.MatchString(vl.Plan) {
+		c.Plan = vl.Plan
+	}
+	if slices.Contains(vlRelayable, vl.Relayable) {
+		c.Relayable = vl.Relayable
+	}
+	if vl.WeeklyPct != nil && *vl.WeeklyPct >= 0 && *vl.WeeklyPct <= 100 {
+		n := *vl.WeeklyPct
+		c.WeeklyPct = &n
+	}
+	for _, p := range vl.Peers {
+		if msg.ValidBoxID(p) && !slices.Contains(c.Peers, p) && len(c.Peers) < maxVendorPeers {
+			c.Peers = append(c.Peers, p)
+		}
+	}
+	if reflect.DeepEqual(c, wire.VendorLogin{}) {
+		return nil
+	}
+	return &c
+}
+
+// vlTime is an RFC3339 time within a year of now, "" otherwise.
+func vlTime(s string, now time.Time) string {
+	if s == "" || len(s) > maxFactLen {
+		return ""
+	}
+	at, err := time.Parse(time.RFC3339, s)
+	if err != nil || at.Before(now.AddDate(-1, 0, 0)) || at.After(now.AddDate(1, 0, 0)) {
+		return ""
+	}
+	return rfc(at.UTC())
 }

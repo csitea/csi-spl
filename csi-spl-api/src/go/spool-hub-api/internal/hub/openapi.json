@@ -23058,6 +23058,451 @@
         ]
       }
     },
+    "/v1/vendor-logins": {
+      "get": {
+        "description": "Spec 192 row L2. A box reads online, offline or rejoin_needed (no desk recipient). A relay's vendor URL is shown only to the member who started it. The audit's by is the member's display name, joined at read time.",
+        "operationId": "getVendorLogins",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantHeader"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "items": {
+                        "properties": {
+                          "account": {
+                            "type": "string"
+                          },
+                          "at": {
+                            "type": "string"
+                          },
+                          "box": {
+                            "type": "string"
+                          },
+                          "by": {
+                            "type": "string"
+                          },
+                          "kind": {
+                            "type": "string"
+                          },
+                          "op": {
+                            "type": "string"
+                          },
+                          "result": {
+                            "type": "string"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "boxes": {
+                      "items": {
+                        "properties": {
+                          "box": {
+                            "type": "string"
+                          },
+                          "logins": {
+                            "additionalProperties": {
+                              "description": "One kind's login on one box, no secret (spec 192 5.3)",
+                              "properties": {
+                                "account": {
+                                  "description": "acct-<8 hex>",
+                                  "type": "string"
+                                },
+                                "expires_at": {
+                                  "type": "string"
+                                },
+                                "peers": {
+                                  "items": {
+                                    "type": "string"
+                                  },
+                                  "type": "array"
+                                },
+                                "plan": {
+                                  "type": "string"
+                                },
+                                "relayable": {
+                                  "enum": [
+                                    "yes",
+                                    "no_relay"
+                                  ],
+                                  "type": "string"
+                                },
+                                "signed_in": {
+                                  "enum": [
+                                    "yes",
+                                    "no",
+                                    "expired",
+                                    "limited"
+                                  ],
+                                  "type": "string"
+                                },
+                                "weekly_pct": {
+                                  "type": "integer"
+                                },
+                                "weekly_reset": {
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            },
+                            "type": "object"
+                          },
+                          "pending": {
+                            "items": {
+                              "properties": {
+                                "at": {
+                                  "type": "string"
+                                },
+                                "kind": {
+                                  "type": "string"
+                                },
+                                "op": {
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            },
+                            "type": "array"
+                          },
+                          "relays": {
+                            "items": {
+                              "properties": {
+                                "account": {
+                                  "type": "string"
+                                },
+                                "expires_at": {
+                                  "type": "string"
+                                },
+                                "kind": {
+                                  "type": "string"
+                                },
+                                "op": {
+                                  "type": "string"
+                                },
+                                "reason": {
+                                  "type": "string"
+                                },
+                                "relay": {
+                                  "type": "string"
+                                },
+                                "state": {
+                                  "type": "string"
+                                },
+                                "url": {
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            },
+                            "type": "array"
+                          },
+                          "state": {
+                            "enum": [
+                              "online",
+                              "offline",
+                              "rejoin_needed"
+                            ],
+                            "type": "string"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "kinds": {
+                      "items": {
+                        "properties": {
+                          "kind": {
+                            "type": "string"
+                          },
+                          "switch_on": {
+                            "type": "boolean"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "labels": {
+                      "additionalProperties": {
+                        "type": "string"
+                      },
+                      "type": "object"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden: no vendor_logins.manage, act_as_refused, admin_unconfirmed (an operator-made manager waits for a confirmed one)"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error: internal"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable: signin_relay_unavailable, vendor_logins_unavailable"
+          }
+        },
+        "summary": "The AI vendors section: each kind's switch, each enrolled box's state and logins, live relays, pending ops, label names, the audit"
+      }
+    },
+    "/v1/vendor-logins/labels/{account_label}": {
+      "put": {
+        "description": "Spec 192 5.3: 1 to 40 letters, digits, spaces, - or _; an email-shaped name is refused (R1).",
+        "operationId": "putVendorLoginLabel",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantHeader"
+          },
+          {
+            "in": "path",
+            "name": "account_label",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name"
+                ],
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Stored"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Bad Request: bad_label, bad_label_name"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden: no vendor_logins.manage, act_as_refused, admin_unconfirmed (an operator-made manager waits for a confirmed one)"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error: internal"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable: signin_relay_unavailable, vendor_logins_unavailable"
+          }
+        },
+        "summary": "Name an account label (acct-<8 hex>) for the AI vendors section"
+      }
+    },
+    "/v1/vendor-logins/{kind}": {
+      "post": {
+        "description": "Spec 192 row L2 (7.1, 7.3). login, switch and renew without a box open ONE relay on the source box, which copies the login to the other enrolled pins once signed in; a pin the copy does not reach gets its own relay, an offline one a pending copy. logout reaches every online enrolled pin and is pending on the offline ones; status every online one. With box: that box only.",
+        "operationId": "startVendorLoginOp",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantHeader"
+          },
+          {
+            "in": "path",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "box": {
+                    "type": "string"
+                  },
+                  "op": {
+                    "enum": [
+                      "login",
+                      "switch",
+                      "renew",
+                      "logout",
+                      "status"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "op"
+                ],
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "kind": {
+                      "type": "string"
+                    },
+                    "op": {
+                      "type": "string"
+                    },
+                    "pending": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "relays": {
+                      "additionalProperties": {
+                        "type": "string"
+                      },
+                      "type": "object"
+                    },
+                    "source": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Accepted: the relays opened (box -> relay) and the boxes left pending"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Bad Request: bad_op, bad_kind"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden: no vendor_logins.manage, act_as_refused, admin_unconfirmed (an operator-made manager waits for a confirmed one), or signin_relay_off (login, switch, renew only: the vendor's switch is off for this workspace)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict: no_private_vm (no such box pinned to the workspace), box_key_not_enrolled, box_offline (no online box to run it on)"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error: internal"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable: signin_relay_unavailable, vendor_logins_unavailable"
+          }
+        },
+        "summary": "Log a vendor kind in, switch its account, renew, log out or read its status on the workspace's enrolled boxes"
+      }
+    },
     "/v1/view/archived": {
       "get": {
         "operationId": "getViewArchived",

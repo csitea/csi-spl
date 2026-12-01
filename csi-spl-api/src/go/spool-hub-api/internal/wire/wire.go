@@ -1028,6 +1028,9 @@ type BoxHost struct {
 	Runtimes   map[string]string `json:"runtimes,omitempty"`
 	System     *HostSystem       `json:"system,omitempty"`
 	Network    *HostNetwork      `json:"network,omitempty"`
+	// VendorLogins is each agent kind's login on this box, no secret
+	// (spec 192 5.3, row L2), keyed by kind.
+	VendorLogins map[string]*VendorLogin `json:"vendor_logins,omitempty"`
 }
 
 // HostOS is the box's operating system; an empty field is one it could not read.

@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -128,5 +129,63 @@ func TestStartSigninRelaySwitch(t *testing.T) {
 	r.argv = []string{filepath.Join(d, "missing")}
 	if out := r.Run(context.Background(), "r-1", wire.SigninRelayLane{ID: "f-4", Op: wire.SigninOpEnd}); out.Reason != "relay_cmd_failed" {
 		t.Fatalf("a command that does not run: %+v, want failed relay_cmd_failed", out)
+	}
+}
+
+// TestSigninRelayerL2Ops (spec 192 row L2): out, renew, status and copy run
+// the command with their op and an empty stdin; a copy's hub-checked peers
+// reach it as SIGNIN_RELAY_PEERS only when each is a box id (R5: a bad
+// peer fails the frame, the command never runs); an unknown op never runs.
+func TestSigninRelayerL2Ops(t *testing.T) {
+	id, _ := age.GenerateX25519Identity()
+	var gotEnv []string
+	runs := 0
+	r := cmdSigninRelayer{argv: []string{"/x/run"}, id: id,
+		run: func(_ context.Context, _, env []string, stdin io.Reader) ([]byte, error) {
+			runs++
+			gotEnv = env
+			if b, _ := io.ReadAll(stdin); len(b) != 0 {
+				t.Errorf("op with stdin %q", b)
+			}
+			return []byte("SIGNIN_RELAY state=copied peers=box-b,box-c\n"), nil
+		}}
+	for _, op := range []string{wire.SigninOpLogout, wire.SigninOpRenew, wire.SigninOpStatus} {
+		runs = 0
+		r.Run(context.Background(), "r-1", wire.SigninRelayLane{ID: "f", Op: op, Kind: "claude"})
+		if runs != 1 || !slices.Contains(gotEnv, "SIGNIN_RELAY_OP="+op) || strings.Contains(strings.Join(gotEnv, " "), "SIGNIN_RELAY_PEERS") {
+			t.Errorf("op %s: %d runs, env %v", op, runs, gotEnv)
+		}
+	}
+	out := r.Run(context.Background(), "r-1", wire.SigninRelayLane{ID: "f", Op: wire.SigninOpCopy, Kind: "claude", Peers: []string{"box-b", "box-c"}})
+	if !slices.Contains(gotEnv, "SIGNIN_RELAY_PEERS=box-b,box-c") || out.State != wire.SigninStateCopied || strings.Join(out.Peers, ",") != "box-b,box-c" {
+		t.Fatalf("copy: env %v, report %+v", gotEnv, out)
+	}
+	for name, lane := range map[string]wire.SigninRelayLane{
+		"copy, no peer":  {Op: wire.SigninOpCopy, Kind: "claude"},
+		"copy, bad peer": {Op: wire.SigninOpCopy, Kind: "claude", Peers: []string{"box-b", "x;rm -rf"}},
+		"an op it lacks": {Op: "shell", Kind: "claude"},
+	} {
+		runs = 0
+		if out := r.Run(context.Background(), "r-1", lane); out.State != wire.SigninStateFailed || runs != 0 {
+			t.Errorf("%s: %+v, %d runs; want failed, no run", name, out, runs)
+		}
+	}
+}
+
+// TestParseRelayReportStatus: a status line's fields, "unknown" unset, the
+// epochs as RFC3339; a bad peer is dropped, not kept.
+func TestParseRelayReportStatus(t *testing.T) {
+	o, ok := parseRelayReport([]byte("SIGNIN_RELAY state=status signed_in=yes account=acct-0123abcd plan=max expires=1767225600 weekly=42 reset=unknown\n"))
+	if !ok || o.Status == nil {
+		t.Fatalf("%+v %v", o, ok)
+	}
+	s := o.Status
+	if s.SignedIn != "yes" || s.Account != "acct-0123abcd" || s.Plan != "max" || s.ExpiresAt != "2026-01-01T00:00:00Z" ||
+		s.WeeklyPct == nil || *s.WeeklyPct != 42 || s.WeeklyReset != "" {
+		t.Fatalf("status %+v", *s)
+	}
+	o, _ = parseRelayReport([]byte("SIGNIN_RELAY state=signed_in account=acct-0123abcd peers=box-a,BAD/x\n"))
+	if o.Account != "acct-0123abcd" || o.Status != nil || strings.Join(o.Peers, ",") != "box-a" {
+		t.Fatalf("signed_in %+v", o)
 	}
 }

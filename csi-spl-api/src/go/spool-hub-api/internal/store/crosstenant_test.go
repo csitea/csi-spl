@@ -626,6 +626,11 @@ func seedTenantAll(t *testing.T, pg *Postgres) crossSeed {
 	if err := seedVendorKeys(ctx, pg, s.tenant); err != nil {
 		t.Fatal(err)
 	}
+	// workspace_vendor_login_audit, _labels, _pending (rdb 0336, spec 192
+	// L2): one row each through the store API (vendor_logins_test.go).
+	if err := seedVendorLogins(ctx, pg, s.tenant, now); err != nil {
+		t.Fatal(err)
+	}
 	// sql_query_audit (rdb 0203, spec 143 T002): one audit row. No store API
 	// yet (T03x), so a raw row under inTenant (reporting_schema_test.go).
 	if err := seedSQLAudit(ctx, pg, s.tenant); err != nil {
@@ -936,10 +941,11 @@ var systemReadTables = map[string]bool{"workspace_doc": true, "workspace_doc_ite
 // (rdb 0131 demo_post_audit), a tenant delete (rdb 0171 usage_events,
 // rdb 0174 workspace_vendor_key_audit, rdb 0187 marketing_post_events,
 // rdb 0203 sql_query_audit, rdb 0244 marketing_metric_samples and
-// _definitions) or the retention prune (rdb 0215 hours_changes).
+// _definitions, rdb 0336 workspace_vendor_login_audit) or the retention
+// prune (rdb 0215 hours_changes).
 var appendOnlyTables = map[string]bool{"demo_post_audit": true, "usage_events": true, "workspace_vendor_key_audit": true,
 	"marketing_post_events": true, "sql_query_audit": true, "hours_changes": true,
-	"marketing_metric_samples": true, "marketing_metric_definitions": true}
+	"marketing_metric_samples": true, "marketing_metric_definitions": true, "workspace_vendor_login_audit": true}
 
 // tenantReadOnlyTables are read in a tenant's scope and written only in the
 // operator scope: their tenant_scope policy is FOR SELECT (rdb 0212

@@ -18,6 +18,7 @@ import (
 
 	"filippo.io/age"
 
+	"github.com/csitea/csi-spl/spool-hub-api/internal/msg"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/rbac"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/store"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/uid"
@@ -89,6 +90,17 @@ type relayEvent struct {
 	State    string `json:"state,omitempty"`    // out only
 	URL      string `json:"url,omitempty"`      // out only
 	Reason   string `json:"reason,omitempty"`   // out only
+	// Spec 192 row L2 (vendor_logins.go). Start only: First is the box op
+	// of the first frame (default start: out, renew, status, copy), Act the
+	// page's op it serves (login, logout, renew, switch, copy, status; ""
+	// = a B11 sign-in, audited as login), Fan marks the one source relay of
+	// a fan-out, Peers a copy's hub-checked pins (R5). Out only: Account,
+	// the label after it, and Peers, the boxes a copy reached.
+	First   string   `json:"first,omitempty"`
+	Act     string   `json:"act,omitempty"`
+	Fan     bool     `json:"fan,omitempty"`
+	Peers   []string `json:"peers,omitempty"`
+	Account string   `json:"account,omitempty"`
 }
 
 // relayOpOut is the event op of a box's report.
@@ -100,6 +112,9 @@ type signinRelay struct {
 	deadline              time.Time
 	state, url, reason    string
 	frames                []*relayFrame
+	act, account          string   // spec 192 L2
+	fan                   bool     // the source relay of a fan-out
+	peers                 []string // a copy's reached boxes, once reported
 }
 
 // relayFrame is one frame for the VM, written at most once by this instance.
@@ -130,7 +145,7 @@ func (p *signinRelays) apply(ev relayEvent, now time.Time) bool {
 	r := p.m[ev.Relay]
 	if ev.Op == wire.SigninOpStart && r == nil {
 		r = &signinRelay{tenant: ev.Tenant, box: ev.Box, kind: ev.Kind, by: ev.By,
-			deadline: time.UnixMilli(ev.Deadline), state: signinStateStarting}
+			deadline: time.UnixMilli(ev.Deadline), state: signinStateStarting, act: ev.Act, fan: ev.Fan}
 		if now.After(r.deadline) {
 			return false
 		}
@@ -146,9 +161,16 @@ func (p *signinRelays) apply(ev relayEvent, now time.Time) bool {
 func (r *signinRelay) fold(ev relayEvent) bool {
 	if ev.Op == relayOpOut {
 		r.state, r.url, r.reason = ev.State, cmp.Or(ev.URL, r.url), ev.Reason
+		r.account = cmp.Or(ev.Account, r.account)
+		if ev.Peers != nil {
+			r.peers = ev.Peers
+		}
 		return false
 	}
 	lane := wire.SigninRelayLane{ID: ev.Frame, Op: ev.Op, Kind: r.kind, Sealed: ev.Sealed}
+	if ev.Op == wire.SigninOpStart {
+		lane.Op, lane.Peers = cmp.Or(ev.First, wire.SigninOpStart), ev.Peers
+	}
 	if ev.Frame == "" || slices.ContainsFunc(r.frames, func(f *relayFrame) bool { return f.lane.ID == ev.Frame }) {
 		return false
 	}
@@ -602,11 +624,13 @@ func (s *Server) onSigninRelayOut(ctx context.Context, x *session, f wire.Frame)
 	if !ok {
 		return
 	}
-	ev := relayEvent{Op: relayOpOut, Relay: f.MsgID, Tenant: x.tenant, Box: x.box, State: out.State, URL: out.URL, Reason: out.Reason}
+	ev := relayEvent{Op: relayOpOut, Relay: f.MsgID, Tenant: x.tenant, Box: x.box, State: out.State, URL: out.URL, Reason: out.Reason,
+		Account: out.Account, Peers: out.Peers}
 	if s.announceRelay(ctx, wk, ev) != nil {
 		return
 	}
 	s.o.Log.Info().Str("tenant", x.tenant).Str("box", x.box).Str("relay", f.MsgID).Str("state", out.State).Msg("signin_relay.out")
+	s.afterSigninOut(ctx, x.tenant, x.box, f.MsgID, out) // spec 192 L2: audit, facts, copy (vendor_logins.go)
 }
 
 // checkSigninOut is "" for a report the hub keeps, else why not: a known
@@ -627,6 +651,21 @@ func checkSigninOut(o wire.SigninRelayOutLane) string {
 	}
 	if len(o.Reason) > 64 || strings.ContainsFunc(o.Reason, func(r rune) bool { return !(r == '_' || unicode.IsLower(r) || unicode.IsDigit(r)) }) {
 		return "reason must be one short lower-case word"
+	}
+	return checkSigninOutL2(o)
+}
+
+// checkSigninOutL2 checks the spec 192 L2 fields: a label, box ids, a
+// status only with state status (R1: never an email, a token or a URL).
+func checkSigninOutL2(o wire.SigninRelayOutLane) string {
+	if o.Account != "" && !store.ValidAccountLabel(o.Account) {
+		return "account must be a label acct-<8 hex>"
+	}
+	if len(o.Peers) > maxVendorPeers || slices.ContainsFunc(o.Peers, func(p string) bool { return !msg.ValidBoxID(p) }) {
+		return "peers must be box ids"
+	}
+	if (o.State == wire.SigninStateStatus) != (o.Status != nil) {
+		return "a status comes with state status, and only then"
 	}
 	return ""
 }

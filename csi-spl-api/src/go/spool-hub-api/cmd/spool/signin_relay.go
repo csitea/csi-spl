@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/csitea/csi-spl/spool-hub-api/internal/config"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/hubclient"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/keydesk"
+	"github.com/csitea/csi-spl/spool-hub-api/internal/msg"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/wire"
 )
 
@@ -33,7 +35,15 @@ import (
 // recipient names, rdb 0235) and handed to the command on its STDIN only:
 // never in its argv or environment (both readable in /proc), never logged.
 // The command's last stdout line `SIGNIN_RELAY state=<s> [url=<u>]
-// [reason=<r>]` is the report; its stderr is dropped.
+// [reason=<r>] [k=v...]` is the report; its stderr is dropped.
+//
+// Spec 192 row L2 adds the box ops of row L3: out (logout), renew, status
+// and copy. A copy frame's Peers (box ids the hub checked are enrolled pins
+// of the workspace, R5) reach the command as SIGNIN_RELAY_PEERS, comma
+// separated; a peer that is no box id fails the frame (bad_peer). The
+// report's non-secret fields are read too: account=acct-<8 hex>,
+// peers=<box,...>, and a status answer's signed_in, plan, expires, weekly,
+// reset (epoch seconds or "unknown") and relayable.
 
 // signinRelayTimeout bounds one run of the relay command.
 const signinRelayTimeout = 90 * time.Second
@@ -85,8 +95,14 @@ func (r cmdSigninRelayer) Run(ctx context.Context, relay string, lane wire.Signi
 		return wire.SigninRelayOutLane{State: wire.SigninStateFailed, Reason: why}
 	}
 	var stdin io.Reader = strings.NewReader("")
+	env := []string{"SIGNIN_RELAY_OP=" + lane.Op, "SIGNIN_RELAY_KIND=" + lane.Kind, "SIGNIN_RELAY_ID=" + relay, "DRY_RUN=0"}
 	switch lane.Op {
-	case wire.SigninOpStart, wire.SigninOpEnd:
+	case wire.SigninOpStart, wire.SigninOpEnd, wire.SigninOpLogout, wire.SigninOpRenew, wire.SigninOpStatus:
+	case wire.SigninOpCopy:
+		if !relayPeersOK(lane.Peers) {
+			return failed("bad_peer")
+		}
+		env = append(env, "SIGNIN_RELAY_PEERS="+strings.Join(lane.Peers, ","))
 	case wire.SigninOpInput:
 		input, ok := openSigninInput(r.id, relay, lane.Sealed)
 		if !ok {
@@ -98,7 +114,6 @@ func (r cmdSigninRelayer) Run(ctx context.Context, relay string, lane wire.Signi
 	}
 	ctx, cancel := context.WithTimeout(ctx, signinRelayTimeout)
 	defer cancel()
-	env := []string{"SIGNIN_RELAY_OP=" + lane.Op, "SIGNIN_RELAY_KIND=" + lane.Kind, "SIGNIN_RELAY_ID=" + relay, "DRY_RUN=0"}
 	out, err := r.run(ctx, r.argv, env, stdin)
 	rep, ok := parseRelayReport(out)
 	if !ok {
@@ -147,6 +162,7 @@ func parseRelayReport(out []byte) (wire.SigninRelayOutLane, bool) {
 		return wire.SigninRelayOutLane{}, false
 	}
 	var o wire.SigninRelayOutLane
+	var st wire.VendorLogin
 	for _, kv := range strings.Fields(strings.TrimPrefix(last, signinRelayPrefix)) {
 		k, v, _ := strings.Cut(kv, "=")
 		switch k {
@@ -156,7 +172,79 @@ func parseRelayReport(out []byte) (wire.SigninRelayOutLane, bool) {
 			o.URL = v
 		case "reason":
 			o.Reason = v
+		case "account":
+			o.Account = known(v)
+		case "peers":
+			o.Peers = relayPeerList(v)
+		default:
+			statusField(&st, k, v)
 		}
 	}
+	if o.State == wire.SigninStateStatus {
+		st.Account = o.Account
+		o.Status = &st
+	}
 	return o, o.State != ""
+}
+
+// statusField reads one k=v of a status line into st; "unknown" is unset.
+func statusField(st *wire.VendorLogin, k, v string) {
+	v = known(v)
+	switch k {
+	case "signed_in":
+		st.SignedIn = v
+	case "plan":
+		st.Plan = v
+	case "relayable":
+		st.Relayable = v
+	case "expires":
+		st.ExpiresAt = epochRFC(v)
+	case "reset":
+		st.WeeklyReset = epochRFC(v)
+	case "weekly":
+		if n, err := strconv.Atoi(v); err == nil && n >= 0 && n <= 100 {
+			st.WeeklyPct = &n
+		}
+	}
+}
+
+// known is v, or "" for the box's "unknown".
+func known(v string) string {
+	if v == "unknown" {
+		return ""
+	}
+	return v
+}
+
+// epochRFC is epoch seconds as RFC3339 UTC, "" when it is none.
+func epochRFC(v string) string {
+	n, err := strconv.ParseInt(v, 10, 64)
+	if err != nil || n <= 0 {
+		return ""
+	}
+	return time.Unix(n, 0).UTC().Format(time.RFC3339)
+}
+
+// relayPeerList splits a peers=a,b value, keeping only box ids.
+func relayPeerList(v string) []string {
+	var out []string
+	for _, p := range strings.Split(v, ",") {
+		if msg.ValidBoxID(p) {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// relayPeersOK: 1..64 peers, each a box id.
+func relayPeersOK(peers []string) bool {
+	if len(peers) == 0 || len(peers) > 64 {
+		return false
+	}
+	for _, p := range peers {
+		if !msg.ValidBoxID(p) {
+			return false
+		}
+	}
+	return true
 }

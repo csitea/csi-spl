@@ -275,6 +275,8 @@ func (s *Server) hello(ctx context.Context, conn *websocket.Conn, t store.Tenant
 		s.broadcastRoster(ctx, t.ID, x)
 		s.sendBoxSample(ctx, x)   // spec 071 7.6.2: the hello catch-up of a pending box_sample
 		s.sendSigninRelay(ctx, x) // spec 181 B11: the catch-up of a live sign-in relay's frames
+		// spec 192 7.3: a vendor login's pending ops, a new box's copies
+		go s.vendorLoginCatchUp(context.WithoutCancel(ctx), t.ID, f.BoxID)
 		on, idle := splitRun(f.Agents, x.run)
 		s.presence(ctx, t.ID, f.BoxID, on, "online")
 		s.presence(ctx, t.ID, f.BoxID, idle, presenceNotRunning)

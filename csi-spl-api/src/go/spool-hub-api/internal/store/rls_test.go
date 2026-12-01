@@ -104,6 +104,8 @@ var rlsTables = []string{
 	"scheduled_tasks", "scheduled_task_runs",
 	// rdb 0338, spec 182 C1 (SPL-6982): a channel's loops and their per-topic state
 	"channel_loops", "channel_loop_state",
+	// rdb 0341, spec 192 L5 (SPL-6981): an agent kind's pause per workspace, kind and box
+	"workspace_kind_pauses",
 }
 
 // TestRLSCoversEveryTenantTable: a table that gains a tenant_id column must

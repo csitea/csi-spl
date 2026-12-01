@@ -285,21 +285,31 @@ func TestLeaseVerbRefusals(t *testing.T) {
 
 func TestFleetLoadVerb(t *testing.T) {
 	h := newScriptHub(t, laneAnswer(map[string]string{
-		"fleet_load_get":   `{"low":2,"high":6}`,
-		"fleet_load_pause": `{"agent_kinds_paused":{"claude":{}}}`,
+		"fleet_load_get":     `{"low":2,"high":6}`,
+		"fleet_load_pause":   `{"agent_kinds_paused":{"claude":{}}}`,
+		"fleet_load_unpause": `{"agent_kind_box_pauses":{}}`,
 	}), nil)
 	cfg := hubCfg(t, h.URL)
 	runVerbCases(t, func(a []string) int { return cmdFleetLoad(cfg, a) }, []verbCase{
 		{"get", []string{"get"}, 0, `{"low":2,"high":6}`},
 		{"pause", []string{"pause", "claude", "2026-10-15T09:00:00Z", "weekly", "limit"}, 0, `"agent_kinds_paused"`},
+		{"unpause", []string{"unpause", "claude"}, 0, `"agent_kind_box_pauses"`},
+		{"unpause with restarts", []string{"unpause", "claude", "3", "c-104,c-105"}, 0, `"agent_kind_box_pauses"`},
+		{"unpause with none skipped", []string{"unpause", "grok", "0"}, 0, `"agent_kind_box_pauses"`},
 	})
 	fr := h.Frames()
-	if len(fr) != 2 || len(fr[0].Lane) != 0 {
+	if len(fr) != 5 || len(fr[0].Lane) != 0 {
 		t.Fatalf("fleet-load frames = %+v", fr)
 	}
 	var row map[string]string
 	if err := json.Unmarshal(fr[1].Lane, &row); err != nil || row["kind"] != "claude" || row["reason"] != "weekly limit" {
 		t.Errorf("pause row = %s (%v)", fr[1].Lane, err)
+	}
+	for i, want := range []string{`{"kind":"claude"}`, `{"kind":"claude","restarted":3,"skipped":["c-104","c-105"]}`,
+		`{"kind":"grok","restarted":0,"skipped":[]}`} {
+		if got := string(fr[2+i].Lane); fr[2+i].LaneOp != "fleet_load_unpause" || got != want {
+			t.Errorf("unpause frame %d = %s %s, want %s", i, fr[2+i].LaneOp, got, want)
+		}
 	}
 }
 
@@ -312,6 +322,9 @@ func TestFleetLoadVerbRefusals(t *testing.T) {
 		{"no op", nil, 1, "usage: spool fleet-load"},
 		{"get with args", []string{"get", "x"}, 1, "usage: spool fleet-load"},
 		{"pause without until", []string{"pause", "claude"}, 1, "usage: spool fleet-load"},
+		{"unpause without kind", []string{"unpause"}, 1, "usage: spool fleet-load"},
+		{"unpause with a bad count", []string{"unpause", "claude", "three"}, 1, "usage: spool fleet-load"},
+		{"unpause with too many", []string{"unpause", "claude", "1", "c-1", "x"}, 1, "usage: spool fleet-load"},
 	})
 	if fr := h.Frames(); len(fr) != 0 {
 		t.Fatalf("bad input reached the hub: %+v", fr)

@@ -63,9 +63,24 @@ import (
 // Box side, over the authenticated hello on a one-shot role=cli session (the
 // `spool lane` path), any box of any workspace of the instance, read only:
 //
-//	lane_op fleet_load_get     the target in force (what `spool fleet-load get` prints)
-//	lane_op fleet_load_pause   {kind, until, reason}: pause that kind for every box until
-//	                           then (at most store.MaxKindPause ahead); answers the target
+//	lane_op fleet_load_get      the target in force (what `spool fleet-load get` prints)
+//	lane_op fleet_load_pause    {kind, until, reason}: pause that kind on THIS box of
+//	                            THIS workspace until then (at most store.MaxKindPause
+//	                            ahead); answers the target
+//	lane_op fleet_load_unpause  {kind, restarted?, skipped?}: lift that pause; a lift
+//	                            that reports its seat restarts keeps them for the AI
+//	                            vendors page (GET /v1/vendor-logins); answers the target
+//
+// agent_kind_box_pauses (rdb 0341, spec 192 row L5, section 6.2) is
+// {"<kind>": {"<box>": {until, reason, box}}}: the caller's workspace's
+// running pauses per kind and box. A box sets and lifts only its own entry,
+// keyed by (the session's workspace, kind, the session's box): a switch on
+// one box never lifts a pause another box still needs (R8), and one
+// workspace never lifts or sets another's (R10). For the operator workspace
+// the hub also keeps agent_kinds_paused, the rdb 0149 view, as each kind's
+// latest live box pause, for the box readers not moved over yet (plan 2.4
+// N3). The admin's lift of agent_kinds_paused.<kind> lifts that kind on
+// every box; agent_kind_box_pauses {"<kind>": {"<box>": null}} lifts one box.
 //
 // The hub stores the target and enforces nothing; the box's spawn gate
 // (csi-spl-orc do_spl_box_pick) reads it and places or holds a new lane.
@@ -170,16 +185,18 @@ type fleetLoadPatchReq struct {
 	Boxes    json.RawMessage `json:"boxes"`
 	KindsOff json.RawMessage `json:"agent_kinds_off"`
 	Paused   json.RawMessage `json:"agent_kinds_paused"`
-	CPUPct   json.RawMessage `json:"runner_cpu_pct"`
-	Overflow json.RawMessage `json:"ci_overflow"`
-	CPUs     json.RawMessage `json:"runner_cpus"`
+	// BoxPaused (rdb 0341): lifts only, {"<kind>": {"<box>": null}}.
+	BoxPaused json.RawMessage `json:"agent_kind_box_pauses"`
+	CPUPct    json.RawMessage `json:"runner_cpu_pct"`
+	Overflow  json.RawMessage `json:"ci_overflow"`
+	CPUs      json.RawMessage `json:"runner_cpus"`
 	// OrderedBy / OrderedVia: who ordered a change and who carried it, for
 	// the record (a HUM-* id; an agent or channel, at most 64 characters).
 	OrderedBy  string `json:"ordered_by"`
 	OrderedVia string `json:"ordered_via"`
 }
 
-const badFleetLoad = "low is 1..99 and high 2..100 (% of cores) with low < high; box_order is distinct box ids ([a-z0-9-], up to 32 each), at most 32; boxes maps up to 32 box ids to {low, high, aim?} with the same ranges and low <= aim <= high; agent_kinds_off is distinct kinds of claude, grok, agy, qwen, mistral, codex, never all six; agent_kinds_paused maps a kind to null (lift its pause); runner_cpu_pct is 1..100 (% of cores), fleet-wide or per box in boxes; ci_overflow is true or false; runner_cpus is 0..256 (cores, 0 = the cnf share), fleet-wide or per box in boxes"
+const badFleetLoad = "low is 1..99 and high 2..100 (% of cores) with low < high; box_order is distinct box ids ([a-z0-9-], up to 32 each), at most 32; boxes maps up to 32 box ids to {low, high, aim?} with the same ranges and low <= aim <= high; agent_kinds_off is distinct kinds of claude, grok, agy, qwen, mistral, codex, never all six; agent_kinds_paused maps a kind to null (lift its pause on every box); agent_kind_box_pauses maps a kind to {box: null} (lift one box's); runner_cpu_pct is 1..100 (% of cores), fleet-wide or per box in boxes; ci_overflow is true or false; runner_cpus is 0..256 (cores, 0 = the cnf share), fleet-wide or per box in boxes"
 
 // patch turns the request into a store patch; ok=false: a field is not
 // its JSON type.
@@ -246,9 +263,46 @@ func (q fleetLoadPatchReq) patch() (store.FleetLoadPatch, bool) {
 				return p, false
 			}
 			p.Pauses[k] = nil
+			p.BoxPauses = liftBox(p.BoxPauses, k, store.AllBoxes) // the kind on every box (rdb 0341)
 		}
 	}
-	return p, true
+	return p, q.liftBoxPauses(&p)
+}
+
+// liftBoxPauses reads agent_kind_box_pauses {"<kind>": {"<box>": null}}
+// into p: the admin lifts one box's pause; false: not that shape.
+func (q fleetLoadPatchReq) liftBoxPauses(p *store.FleetLoadPatch) bool {
+	if q.BoxPaused == nil || string(bytes.TrimSpace(q.BoxPaused)) == "null" {
+		return true
+	}
+	var m map[string]map[string]json.RawMessage
+	if json.Unmarshal(q.BoxPaused, &m) != nil {
+		return false
+	}
+	for k, boxes := range m {
+		if !slices.Contains(store.AgentKinds, k) {
+			return false
+		}
+		for b, v := range boxes {
+			if string(bytes.TrimSpace(v)) != "null" || !store.FleetNameRe.MatchString(b) {
+				return false
+			}
+			p.BoxPauses = liftBox(p.BoxPauses, k, b)
+		}
+	}
+	return true
+}
+
+// liftBox is m with (kind, box) lifted.
+func liftBox(m map[string]map[string]*store.KindPause, kind, box string) map[string]map[string]*store.KindPause {
+	if m == nil {
+		m = map[string]map[string]*store.KindPause{}
+	}
+	if m[kind] == nil {
+		m[kind] = map[string]*store.KindPause{}
+	}
+	m[kind][box] = nil
+	return m
 }
 
 // decodeBoxBands is a strict read of the boxes map: each band carries both
@@ -339,7 +393,7 @@ func (s *Server) handlePatchFleetLoad(w http.ResponseWriter, r *http.Request) {
 		writeLockRefusal(w, rf) // the box owner lock (path 10b, row B5)
 		return
 	}
-	p.Now = s.o.Now()
+	p.Now, p.LegacyFromBoxes = s.o.Now(), true
 	f, err := fl.SetFleetLoad(r.Context(), tenant, p)
 	switch {
 	case errors.Is(err, store.ErrBadFleetLoad):
@@ -388,11 +442,13 @@ func (s *Server) onFleetLoadLane(ctx context.Context, x *session, f wire.Frame) 
 	var ae *issueErr
 	switch f.LaneOp {
 	case "fleet_load_get":
-		out, ae = s.fleetLoadInForce(ctx)
+		out, ae = s.fleetLoadInForce(ctx, x)
 	case "fleet_load_pause":
 		out, ae = s.fleetLoadPause(ctx, x, f.Lane)
+	case "fleet_load_unpause":
+		out, ae = s.fleetLoadUnpause(ctx, x, f.Lane)
 	default:
-		x.fail(ctx, id, "bad_frame", http.StatusBadRequest, "lane_op must be fleet_load_get or fleet_load_pause")
+		x.fail(ctx, id, "bad_frame", http.StatusBadRequest, "lane_op must be fleet_load_get, fleet_load_pause or fleet_load_unpause")
 		return
 	}
 	if ae != nil {
@@ -407,10 +463,11 @@ func (s *Server) onFleetLoadLane(ctx context.Context, x *session, f wire.Frame) 
 	x.write(ctx, wire.Frame{Type: wire.TLane, MsgID: id, LaneOp: f.LaneOp, Fleet: f.Fleet, Lane: raw}) //nolint:errcheck
 }
 
-// fleetLoadInForce is the instance's target: the operator workspace's row,
+// fleetLoadInForce is the instance's target, the operator workspace's row,
 // or the defaults (source "default") when this hub names no operator
-// workspace or its store keeps no target.
-func (s *Server) fleetLoadInForce(ctx context.Context) (fleetLoadBody, *issueErr) {
+// workspace or its store keeps no target; with the box x's own workspace's
+// running pauses per kind and box (rdb 0341).
+func (s *Server) fleetLoadInForce(ctx context.Context, x *session) (fleetLoadBody, *issueErr) {
 	def := fleetLoadBody{FleetLoad: store.DefaultFleetLoad(), Source: "default"}
 	fl, ok := s.o.Store.(store.FleetLoadTarget)
 	if !ok {
@@ -420,57 +477,108 @@ func (s *Server) fleetLoadInForce(ctx context.Context) (fleetLoadBody, *issueErr
 	if err != nil {
 		return fleetLoadBody{}, &issueErr{http.StatusServiceUnavailable, "unavailable", "the operator workspace was not read"}
 	}
-	if op == "" {
-		return def, nil
+	out := def
+	if op != "" {
+		f, err := fl.FleetLoadOf(ctx, op)
+		if err != nil {
+			s.o.Log.Error().Err(err).Str("tenant", op).Msg("fleet load target (box)")
+			return fleetLoadBody{}, &issueErr{http.StatusInternalServerError, "internal", "fleet load target unavailable"}
+		}
+		out = fleetLoadBody{FleetLoad: f.Effective(), Source: "hub"}
 	}
-	f, err := fl.FleetLoadOf(ctx, op)
-	if err != nil {
-		s.o.Log.Error().Err(err).Str("tenant", op).Msg("fleet load target (box)")
-		return fleetLoadBody{}, &issueErr{http.StatusInternalServerError, "internal", "fleet load target unavailable"}
+	if x.tenant != op {
+		own, err := fl.FleetLoadOf(ctx, x.tenant)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			s.o.Log.Error().Err(err).Str("tenant", x.tenant).Msg("fleet load box pauses (box)")
+			return fleetLoadBody{}, &issueErr{http.StatusInternalServerError, "internal", "fleet load target unavailable"}
+		}
+		out.BoxPauses = own.Effective().BoxPauses
 	}
-	return fleetLoadBody{FleetLoad: f.Effective().LivePauses(s.o.Now()), Source: "hub"}, nil
+	out.FleetLoad = out.FleetLoad.LivePauses(s.o.Now())
+	return out, nil
+}
+
+// boxPauseReq is the lane of fleet_load_pause and fleet_load_unpause.
+type boxPauseReq struct {
+	Kind      string    `json:"kind"`
+	Until     time.Time `json:"until"`
+	Reason    string    `json:"reason"`
+	Restarted *int      `json:"restarted"`
+	Skipped   []string  `json:"skipped"`
 }
 
 // fleetLoadPause is lane_op fleet_load_pause: the box x reports that a lane
-// of {kind} hit its usage limit; every box skips that kind until {until}
-// (RFC 3339, in the future, at most store.MaxKindPause ahead). It writes the
-// operator workspace's row, whatever the box's own workspace, and answers
-// the target in force after it. A hub with no operator workspace keeps no
-// pause: 409.
+// of {kind} hit its usage limit, or that its login is gone; x skips that
+// kind until {until} (RFC 3339, in the future, at most store.MaxKindPause
+// ahead). It writes (x's workspace, kind, x's box) only (rdb 0341) and
+// answers the target in force after it.
 func (s *Server) fleetLoadPause(ctx context.Context, x *session, raw json.RawMessage) (fleetLoadBody, *issueErr) {
-	var q struct {
-		Kind   string    `json:"kind"`
-		Until  time.Time `json:"until"`
-		Reason string    `json:"reason"`
-	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
+	var q boxPauseReq
 	now := s.o.Now()
-	if dec.Decode(&q) != nil || !slices.Contains(store.AgentKinds, q.Kind) || !q.Until.After(now) ||
-		q.Until.After(now.Add(store.MaxKindPause)) {
+	if !decodeBoxPause(raw, &q) || !q.Until.After(now) || q.Until.After(now.Add(store.MaxKindPause)) ||
+		q.Restarted != nil || q.Skipped != nil {
 		return fleetLoadBody{}, &issueErr{http.StatusBadRequest, "bad_frame",
 			"lane must be {kind: claude|grok|agy|qwen|mistral|codex, until: RFC 3339 within 8 days, reason}"}
 	}
+	pause := &store.KindPause{Until: q.Until.UTC(), Reason: q.Reason, Box: x.box}
+	out, ae := s.setBoxPause(ctx, x, q.Kind, pause, now)
+	if ae == nil {
+		s.o.Log.Info().Str("tenant", x.tenant).Str("kind", q.Kind).Str("box", x.box).Time("until", pause.Until).Msg("agent kind paused on the box")
+	}
+	return out, ae
+}
+
+// fleetLoadUnpause is lane_op fleet_load_unpause: the box x lifts its own
+// pause of {kind} (spec 192 6.2 item 3: its new login probes ok). With
+// {restarted, skipped} the lift stays as a record of the seats it restarted
+// and those it could not; without, the entry goes.
+func (s *Server) fleetLoadUnpause(ctx context.Context, x *session, raw json.RawMessage) (fleetLoadBody, *issueErr) {
+	var q boxPauseReq
+	now := s.o.Now()
+	if !decodeBoxPause(raw, &q) || !q.Until.IsZero() || q.Reason != "" {
+		return fleetLoadBody{}, &issueErr{http.StatusBadRequest, "bad_frame",
+			"lane must be {kind: claude|grok|agy|qwen|mistral|codex, restarted?: 0..999, skipped?: [agent ids]}"}
+	}
+	var lift *store.KindPause
+	if q.Restarted != nil || q.Skipped != nil {
+		lift = &store.KindPause{Until: now.UTC(), Reason: "switched", Box: x.box, Restarted: q.Restarted, Skipped: q.Skipped}
+	}
+	out, ae := s.setBoxPause(ctx, x, q.Kind, lift, now)
+	if ae == nil {
+		s.o.Log.Info().Str("tenant", x.tenant).Str("kind", q.Kind).Str("box", x.box).Msg("agent kind pause lifted on the box")
+	}
+	return out, ae
+}
+
+// decodeBoxPause is a strict read of a box pause lane with a known kind.
+func decodeBoxPause(raw json.RawMessage, q *boxPauseReq) bool {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	return dec.Decode(q) == nil && slices.Contains(store.AgentKinds, q.Kind)
+}
+
+// setBoxPause writes (x.tenant, kind, x.box), nil = lifted; the operator
+// workspace's rdb 0149 view follows it (LegacyFromBoxes).
+func (s *Server) setBoxPause(ctx context.Context, x *session, kind string, p *store.KindPause, now time.Time) (fleetLoadBody, *issueErr) {
 	fl, ok := s.o.Store.(store.FleetLoadTarget)
 	if !ok {
 		return fleetLoadBody{}, &issueErr{http.StatusNotImplemented, "unsupported", "this hub's store keeps no fleet load target"}
+	}
+	if !store.FleetNameRe.MatchString(x.box) {
+		return fleetLoadBody{}, &issueErr{http.StatusConflict, "conflict", "this session names no box: no box pause to set"}
 	}
 	op, err := s.operatorTenant(ctx)
 	if err != nil {
 		return fleetLoadBody{}, &issueErr{http.StatusServiceUnavailable, "unavailable", "the operator workspace was not read"}
 	}
-	if op == "" {
-		return fleetLoadBody{}, &issueErr{http.StatusConflict, "conflict", "this hub names no operator workspace: no instance setting to pause in"}
-	}
-	pause := &store.KindPause{Until: q.Until.UTC(), Reason: q.Reason, Box: x.box}
-	f, err := fl.SetFleetLoad(ctx, op, store.FleetLoadPatch{Now: now, Pauses: map[string]*store.KindPause{q.Kind: pause}})
+	_, err = fl.SetFleetLoad(ctx, x.tenant, store.FleetLoadPatch{Now: now, LegacyFromBoxes: x.tenant == op,
+		BoxPauses: map[string]map[string]*store.KindPause{kind: {x.box: p}}})
 	switch {
 	case errors.Is(err, store.ErrBadFleetLoad):
-		return fleetLoadBody{}, &issueErr{http.StatusBadRequest, "bad_frame", "the reason is at most 200 characters"}
+		return fleetLoadBody{}, &issueErr{http.StatusBadRequest, "bad_frame", "the reason is at most 200 characters, at most 64 skipped agent ids, restarted 0..999"}
 	case err != nil:
-		s.o.Log.Error().Err(err).Str("tenant", op).Str("box", x.box).Msg("fleet load pause (box)")
+		s.o.Log.Error().Err(err).Str("tenant", x.tenant).Str("box", x.box).Msg("fleet load box pause (box)")
 		return fleetLoadBody{}, &issueErr{http.StatusInternalServerError, "internal", "the pause was not stored"}
 	}
-	s.o.Log.Info().Str("kind", q.Kind).Str("box", x.box).Time("until", pause.Until).Msg("agent kind paused for the instance")
-	return fleetLoadBody{FleetLoad: f.Effective().LivePauses(now), Source: "hub"}, nil
+	return s.fleetLoadInForce(ctx, x)
 }

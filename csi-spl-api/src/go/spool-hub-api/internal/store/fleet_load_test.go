@@ -315,3 +315,87 @@ func TestFleetLoadBoxAim(t *testing.T) {
 		})
 	}
 }
+
+// rdb 0341 (spec 192 row L5, R8, R10): an agent kind's pause per workspace,
+// kind and box. A box's lift takes its own entry only: the same kind on
+// another box, and another workspace's same box, keep theirs. A lift with
+// a restart report stays as a run-out record, out of the live pauses; a
+// record older than MaxKindPause goes on the next write. LegacyFromBoxes
+// keeps the rdb 0149 view as each kind's latest live box pause. A bad
+// entry is refused and leaves the rows. Run on Memory and Postgres.
+func TestFleetLoadBoxPauses(t *testing.T) {
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Second)
+	pz := func(box string, d time.Duration) *KindPause {
+		return &KindPause{Until: now.Add(d), Reason: "usage limit", Box: box}
+	}
+	set := func(kind, box string, p *KindPause) FleetLoadPatch {
+		return FleetLoadPatch{Now: now, LegacyFromBoxes: true, BoxPauses: map[string]map[string]*KindPause{kind: {box: p}}}
+	}
+	for name, st := range drivers(t) {
+		t.Run(name, func(t *testing.T) {
+			fl := st.(FleetLoadTarget)
+			w1, w2 := newTenant(t, st), newTenant(t, st)
+			for _, p := range []FleetLoadPatch{set("claude", "box-a", pz("box-a", time.Hour)), set("claude", "box-b", pz("box-b", 2*time.Hour))} {
+				if _, err := fl.SetFleetLoad(ctx, w1, p); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := fl.SetFleetLoad(ctx, w2, set("claude", "box-a", pz("box-a", time.Hour))); err != nil {
+				t.Fatal(err)
+			}
+			got, _ := fl.FleetLoadOf(ctx, w1)
+			if len(got.BoxPauses["claude"]) != 2 || got.Paused["claude"].Box != "box-b" {
+				t.Fatalf("CONTROL: w1 = %+v legacy %+v", got.BoxPauses, got.Paused)
+			}
+			three := 3
+			lift := &KindPause{Until: now, Reason: "switched", Box: "box-b", Restarted: &three, Skipped: []string{"c-104"}}
+			got, err := fl.SetFleetLoad(ctx, w1, set("claude", "box-b", lift))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if live := got.Effective().LivePauses(now).BoxPauses; len(live["claude"]) != 1 || live["claude"]["box-a"].Box != "box-a" {
+				t.Fatalf("R8: box-b's lift took box-a's pause too: %+v", live)
+			}
+			if got.Paused["claude"].Box != "box-a" {
+				t.Fatalf("legacy after box-b's lift = %+v, want box-a's", got.Paused)
+			}
+			if got, _ = fl.FleetLoadOf(ctx, w1); got.BoxPauses["claude"]["box-b"].Restarted == nil ||
+				*got.BoxPauses["claude"]["box-b"].Restarted != 3 || !slices.Equal(got.BoxPauses["claude"]["box-b"].Skipped, []string{"c-104"}) {
+				t.Fatalf("the lift record = %+v", got.BoxPauses["claude"]["box-b"])
+			}
+			if got, _ = fl.SetFleetLoad(ctx, w1, set("claude", "box-a", nil)); got.Paused != nil || got.Effective().LivePauses(now).BoxPauses["claude"] != nil {
+				t.Fatalf("w1's last lift left a pause: %+v %+v", got.BoxPauses, got.Paused)
+			}
+			if o, _ := fl.FleetLoadOf(ctx, w2); o.BoxPauses["claude"]["box-a"].Until != now.Add(time.Hour) {
+				t.Fatalf("R10: w1's lifts reached w2: %+v", o.BoxPauses)
+			}
+			later := FleetLoadPatch{Now: now.Add(MaxKindPause + time.Minute), BoxPauses: map[string]map[string]*KindPause{"grok": {"box-c": nil}}}
+			if got, _ = fl.SetFleetLoad(ctx, w1, later); got.BoxPauses != nil {
+				t.Fatalf("a record older than MaxKindPause stayed: %+v", got.BoxPauses)
+			}
+			long := string(make([]rune, MaxPauseReason+1))
+			for _, bad := range []FleetLoadPatch{
+				set("gpt", "box-a", pz("box-a", time.Hour)),
+				set("claude", "Box A", pz("Box A", time.Hour)),
+				set("claude", "box-a", &KindPause{Reason: "no until"}),
+				set("claude", "box-a", &KindPause{Until: now.Add(time.Hour), Reason: long}),
+				set("claude", "box-a", &KindPause{Until: now, Skipped: []string{"not an id!"}}),
+			} {
+				if _, err := fl.SetFleetLoad(ctx, w2, bad); !errors.Is(err, ErrBadFleetLoad) {
+					t.Errorf("bad box pause %+v = %v, want ErrBadFleetLoad", bad.BoxPauses, err)
+				}
+			}
+			if o, _ := fl.FleetLoadOf(ctx, w2); len(o.BoxPauses["claude"]) != 1 || o.Paused["claude"].Box != "box-a" {
+				t.Fatalf("a refused write changed w2: %+v %+v", o.BoxPauses, o.Paused)
+			}
+			if _, err := fl.SetFleetLoad(ctx, w2, FleetLoadPatch{Now: now, LegacyFromBoxes: true,
+				BoxPauses: map[string]map[string]*KindPause{"claude": {AllBoxes: nil}}}); err != nil {
+				t.Fatal(err)
+			}
+			if o, _ := fl.FleetLoadOf(ctx, w2); o.BoxPauses != nil || o.Paused != nil {
+				t.Fatalf("the lift on every box left %+v %+v", o.BoxPauses, o.Paused)
+			}
+		})
+	}
+}

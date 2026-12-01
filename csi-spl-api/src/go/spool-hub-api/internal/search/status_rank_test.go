@@ -29,7 +29,7 @@ func TestStatusDoc(t *testing.T) {
 		t.Errorf("no workflow: StatusDoc() = %q, want the static doc %q", got, want)
 	}
 	IssueStatuses = []string{"open", "blocked"}
-	if got, want := StatusDoc(), "issue status: open, blocked (older names such as in_progress still work)"; got != want {
+	if got, want := StatusDoc(), "issue status: open, blocked (older names such as in_progress still work; paused = onhold)"; got != want {
 		t.Errorf("workflow set: StatusDoc() = %q, want %q", got, want)
 	}
 }

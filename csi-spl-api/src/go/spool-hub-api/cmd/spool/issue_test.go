@@ -50,6 +50,9 @@ func TestParseIssueArgs(t *testing.T) {
 		{"label", []string{"--as", "CLE-1"}, `{"op":"label","as":"CLE-1","issue":{"color":"","name":""}}`},
 		{"list", []string{"--as", "CLE-1", "--status", "done", "--limit", "100", "--cursor", "p2"},
 			`{"op":"list","as":"CLE-1","query":"cursor=p2\u0026limit=100\u0026status=done"}`},
+		// SPL-6895: paused is sent as onhold, in a list filter and in an update; the other names pass as they are
+		{"list", []string{"--as", "CLE-1", "--status", "wip,paused"}, `{"op":"list","as":"CLE-1","query":"status=wip%2Conhold"}`},
+		{"update", []string{"--as", "CLE-1", "--ref", "SPL-3", "--status", "paused"}, `{"op":"update","as":"CLE-1","ref":"SPL-3","issue":{"status":"onhold"}}`},
 		{"archive", []string{"--as", "CLE-1", "--ref", "SPL-3"}, `{"op":"archive","as":"CLE-1","ref":"SPL-3"}`},
 		{"archive", []string{"--as", "CLE-1", "--ref", "SPL-3", "--cascade"}, `{"op":"archive","as":"CLE-1","ref":"SPL-3","query":"cascade=1"}`},
 		{"unarchive", []string{"--as", "CLE-1", "--ref", "SPL-3"}, `{"op":"unarchive","as":"CLE-1","ref":"SPL-3"}`},

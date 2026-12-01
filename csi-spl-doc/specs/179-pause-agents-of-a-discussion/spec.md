@@ -1,6 +1,6 @@
 # Spec 179: Pause and Resume the Agents of a Discussion
 
-Version **0.3.0** (updated 2026-11-19). Authored by lane `a-680` (`agy`); v0.2.0 by lane `c-596` (`claude`), fixing R7 review `c-712` FAIL (msg `7c6de2cc`, W1..W4, N1..N7); v0.3.0 by lane `c-511` (`claude`, issue **SPL-5979**), folding the owner's poll answers (poll `2aee5c75`, msg `f88b925f`): Q1 C, Q3 A, Q4 A (Section 9).
+Version **0.3.1** (updated 2026-12-01). Authored by lane `a-680` (`agy`); v0.2.0 by lane `c-596` (`claude`), fixing R7 review `c-712` FAIL (msg `7c6de2cc`, W1..W4, N1..N7); v0.3.0 by lane `c-511` (`claude`, issue **SPL-5979**), folding the owner's poll answers (poll `2aee5c75`, msg `f88b925f`): Q1 C, Q3 A, Q4 A (Section 9); v0.3.1 by lane `c-367` (`claude`, issue **SPL-6895**): the status alias `paused` = `onhold` (Section 10).
 Placement slug: `c002-s179-pause-agents-of-a-discussion-spec`.
 Epic: **SPL-2398**. Issue: **SPL-5702** (v0.1.0..v0.2.0, `done`); v0.3.0: **SPL-5979**. Class: `feature`. Kind: **specs_and_docs**.
 Discussion / Topic: `a4b718a6-78cd-4d4e-a26b-98c7fe7bbb35` (`t1`).
@@ -378,4 +378,13 @@ No question is open.
 
 Related: a saved prompt that runs on each reply in a discussion is [spec 182 topic loop prompt](../182-topic-loop-prompt/spec.md).
 
-<!-- version: 0.3.0 · updated: 2026-11-19 · last-edit: 2026-11-19T18:00:00Z -->
+## 10. The Status Alias: `paused` = `onhold` (v0.3.1, SPL-6895)
+
+Owner (`HUM-10`, `t1` topic `d7496805`): "there should be the status paused for the lanes" (msg `eb8443de`); "let's make them aliases - asically on-hold and paused shoud mean interchangiably the same thing" (msg `58b65193`, over msg `d03ed09a`); "the status should be visible as on-hold on the lanes , but the right click menu and option should be pause / set on-hold" (msg `255b1d71`).
+
+- **One stored value.** `onhold` stays the issue status; no migration, no new status. `paused` is an input word only, normalised to `onhold` at each edge: the hub (`store.NormalizeIssueStatus`, so create, update, the list filter `status=` and the search `status:`), the CLI (`spool issue --status`, also in a comma list), the orc actions (`ISSUE_STATUS` of `do_spl_issue_create` / `_update` / `_list`, `LANE_ISSUE_STATUS` of `do_spl_lane_issue`) and the WUI (the list filter, its `?status=` address, the mock hub). A filter on either word returns the same rows.
+- **Shown as on-hold.** The WUI labels the status `06-on-hold`; no screen says "paused" for an issue status.
+- **One menu item.** The right-click menu of an issue row (and card) and of a row of Monitoring -> Lanes has **Pause / set on-hold**, which sets `onhold`. The Lanes page had no row menu before; it now has this one item, which holds the lane's open issues of the page's workspace (`eval`, `todo`, `wip`, `blocked`; `done`, `diss`, `qas` and `onhold` stay, the rule of `spl_lane_issue_close`), and is shown disabled with the reason on a lane with none.
+- Tests: `internal/hub/issue_paused_alias_test.go`, `internal/store/search_issue_test.go`, `cmd/spool/issue_test.go`, `desk-actions.tst.sh` and `spl-lane-issue.tst.sh` (csi-spl-orc), `tests/unit/issue-paused-alias.test.mjs` and the e2e `tests/e2e/issues-paused-alias.test.mjs` (csi-spl-wui).
+
+<!-- version: 0.3.1 · updated: 2026-12-01 · last-edit: 2026-12-01T12:00:00Z -->

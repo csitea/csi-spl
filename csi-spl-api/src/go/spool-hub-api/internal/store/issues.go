@@ -46,9 +46,17 @@ var IssueStatuses = []string{IssueEval, IssueTodo, IssueWIP, IssueDiss, IssueBlo
 
 // legacyStatus maps a status of the first set (rdb 0047) to its successor:
 // an agent or an older hub may still send one; rdb 0055 moved the rows.
-var legacyStatus = map[string]string{"backlog": IssueEval, "in_progress": IssueWIP, "in_review": IssueQAS, "canceled": IssueDiss}
+// paused is an alias of onhold (SPL-6895, owner msg 58b65193: "on-hold and
+// paused shoud mean interchangiably the same thing"): accepted as input,
+// stored and shown as onhold.
+var legacyStatus = map[string]string{"backlog": IssueEval, "in_progress": IssueWIP, "in_review": IssueQAS, "canceled": IssueDiss,
+	IssuePaused: IssueOnHold}
 
-// NormalizeIssueStatus is s, or its successor when s is a first-set status.
+// IssuePaused is the input alias of IssueOnHold; it is never stored.
+const IssuePaused = "paused"
+
+// NormalizeIssueStatus is s, or its successor when s is a first-set status
+// or the alias paused.
 func NormalizeIssueStatus(s string) string {
 	if n, ok := legacyStatus[s]; ok {
 		return n

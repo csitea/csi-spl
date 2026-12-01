@@ -49,6 +49,9 @@ type HumanSettings struct {
 	// CalendarFilter is the remembered Calendar filter (spec 097 section
 	// 11.8.2), nil when never chosen. Per tenant only (rdb 0078).
 	CalendarFilter *CalendarFilter
+	// PageSize is the rows a paged list shows and adds per Load more
+	// (SPL-6933), nil when never picked (30). Per tenant only (rdb 0078).
+	PageSize *int
 }
 
 // IssuesSort is a person's default sort of the Issues list (CLE-35099): the
@@ -102,6 +105,8 @@ type MembershipSettings struct {
 	// CalendarFilter: the remembered Calendar filter (spec 097 section
 	// 11.8.2), nil = no filter.
 	CalendarFilter *CalendarFilter `json:"calendar_filter,omitempty"`
+	// PageSize: the paged lists' page size (SPL-6933), nil = 30.
+	PageSize *int `json:"page_size,omitempty"`
 }
 
 // Overlay returns b with every set field of the per-tenant override o applied
@@ -175,6 +180,9 @@ func (b HumanSettings) Overlay(o MembershipSettings) HumanSettings {
 	}
 	if o.CalendarFilter != nil {
 		b.CalendarFilter = o.CalendarFilter
+	}
+	if o.PageSize != nil {
+		b.PageSize = o.PageSize
 	}
 	return b
 }

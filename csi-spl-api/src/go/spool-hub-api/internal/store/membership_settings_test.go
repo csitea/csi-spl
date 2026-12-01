@@ -154,6 +154,26 @@ func TestMembershipSettings(t *testing.T) {
 				t.Fatalf("pane_sizes clear: %s %v", got.PaneSizes, err)
 			}
 
+			// SPL-6933: the page size is an int key of the same override; a null clears it.
+			if err := ms.SetMembershipSettings(ctx, a, t1, map[string]any{"page_size": 5}); err != nil {
+				t.Fatal(err)
+			}
+			if got, err = ms.MembershipSettings(ctx, a, t1); err != nil || got.PageSize == nil || *got.PageSize != 5 {
+				t.Fatalf("page_size stored: %v %v", got.PageSize, err)
+			}
+			if over := base.Overlay(got); over.PageSize == nil || *over.PageSize != 5 {
+				t.Fatalf("page_size overlay: %v", over.PageSize)
+			}
+			if o, err := ms.MembershipSettings(ctx, a, t2); err != nil || o.PageSize != nil {
+				t.Fatalf("page_size leaked to another tenant: %v %v", o.PageSize, err)
+			}
+			if err := ms.SetMembershipSettings(ctx, a, t1, map[string]any{"page_size": nil}); err != nil {
+				t.Fatal(err)
+			}
+			if got, err = ms.MembershipSettings(ctx, a, t1); err != nil || got.PageSize != nil || got.MessageOrder == nil {
+				t.Fatalf("page_size clear: %v %v", got.PageSize, err)
+			}
+
 			// No membership: write is ErrNotFound.
 			if err := ms.SetMembershipSettings(ctx, b, t2, map[string]any{"preferred_theme": "dark"}); !errors.Is(err, ErrNotFound) {
 				t.Fatalf("write with no membership: %v", err)

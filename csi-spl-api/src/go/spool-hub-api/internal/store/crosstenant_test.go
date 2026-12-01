@@ -641,6 +641,12 @@ func seedTenantAll(t *testing.T, pg *Postgres) crossSeed {
 	if err := seedVendorLogins(ctx, pg, s.tenant, now); err != nil {
 		t.Fatal(err)
 	}
+	// workspace_kind_pauses (rdb 0341, spec 192 L5): one box pause through
+	// the store API (fleet_load_test.go).
+	if _, err := pg.SetFleetLoad(ctx, s.tenant, FleetLoadPatch{Now: now, BoxPauses: map[string]map[string]*KindPause{
+		"claude": {"box-a": {Until: now.Add(time.Hour), Reason: "seed", Box: "box-a"}}}}); err != nil {
+		t.Fatal(err)
+	}
 	// sql_query_audit (rdb 0203, spec 143 T002): one audit row. No store API
 	// yet (T03x), so a raw row under inTenant (reporting_schema_test.go).
 	if err := seedSQLAudit(ctx, pg, s.tenant); err != nil {

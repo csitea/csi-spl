@@ -630,3 +630,51 @@ func TestVendorLoginsPendingUntilAnswer(t *testing.T) {
 	signinReport(t, ca, cp.MsgID, wire.SigninRelayOutLane{State: wire.SigninStateCopied, Account: "acct-0123abcd", Peers: []string{"vm-c"}})
 	eventually(t, "the copied answer clears vm-c's copy row", func() bool { return len(pending()) == 0 })
 }
+
+// TestVendorLoginsBoxPauses (spec 192 row L5): GET shows each box's own
+// pause of each kind, and a lift's seat restarts, from the workspace's
+// rdb 0341 rows; another workspace's pause on a box of the same name never
+// shows (R10). CONTROL: a box with no pause reads an empty map.
+func TestVendorLoginsBoxPauses(t *testing.T) {
+	e := relayEnv(t, nil, "claude")
+	tid, _ := e.tenant()
+	other, _ := e.tenant()
+	biz := seat(t, e, tid, rbac.BizOwner)
+	vlPin(t, e, tid, "vm-a")
+	vlPin(t, e, tid, "vm-b")
+	vlPin(t, e, tid, "vm-c")
+	fl := e.st.(store.FleetLoadTarget)
+	now := time.Now().UTC()
+	three := 3
+	set := func(ws string, m map[string]map[string]*store.KindPause) {
+		if _, err := fl.SetFleetLoad(context.Background(), ws, store.FleetLoadPatch{Now: now, BoxPauses: m}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set(tid, map[string]map[string]*store.KindPause{"claude": {
+		"vm-a": {Until: now.Add(time.Hour), Reason: "logged out", Box: "vm-a"},
+		"vm-b": {Until: now, Reason: "switched", Box: "vm-b", Restarted: &three, Skipped: []string{"c-104"}}}})
+	set(other, map[string]map[string]*store.KindPause{"grok": {"vm-c": {Until: now.Add(time.Hour), Reason: "usage limit", Box: "vm-c"}}})
+	code, v := call(t, e, tid, http.MethodGet, "/v1/vendor-logins", biz, nil)
+	if code != http.StatusOK {
+		t.Fatalf("GET = %d %v", code, v)
+	}
+	pauses := map[string]map[string]any{}
+	for _, b := range v["boxes"].([]any) {
+		row := b.(map[string]any)
+		p, _ := row["pauses"].(map[string]any)
+		if p == nil {
+			t.Fatalf("box %v carries no pauses map", row["box"])
+		}
+		pauses[row["box"].(string)] = p
+	}
+	if a, _ := pauses["vm-a"]["claude"].(map[string]any); a == nil || a["reason"] != "logged out" {
+		t.Fatalf("vm-a's pause = %v", pauses["vm-a"])
+	}
+	if b, _ := pauses["vm-b"]["claude"].(map[string]any); b == nil || b["restarted"] != 3.0 || !slices.Equal(anyStrings(b["skipped"]), []string{"c-104"}) {
+		t.Fatalf("vm-b's lift record = %v", pauses["vm-b"])
+	}
+	if len(pauses["vm-c"]) != 0 {
+		t.Fatalf("R10 / CONTROL: vm-c reads a pause of another workspace: %v", pauses["vm-c"])
+	}
+}

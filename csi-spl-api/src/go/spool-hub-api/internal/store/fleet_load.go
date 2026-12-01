@@ -6,6 +6,7 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -57,12 +58,31 @@ type BoxBand struct {
 	RunnerCPUs   int `json:"runner_cpus,omitempty"`
 }
 
-// KindPause is one kind's timed pause (rdb 0149).
+// KindPause is one kind's timed pause (rdb 0149). In KindBoxPauses
+// (rdb 0341) a lift that reports its seat restarts stays as a run-out pause
+// (Until = the lift) carrying Restarted and Skipped.
 type KindPause struct {
-	Until  time.Time `json:"until"`
-	Reason string    `json:"reason"`
-	Box    string    `json:"box"` // the box that reported it; empty = the admin
+	Until     time.Time `json:"until"`
+	Reason    string    `json:"reason"`
+	Box       string    `json:"box"`                 // the box that reported it; empty = the admin
+	Restarted *int      `json:"restarted,omitempty"` // a lift: the seats restarted
+	Skipped   []string  `json:"skipped,omitempty"`   // a lift: the seats not restorable
 }
+
+// KindBoxPauses (rdb 0341, spec 192 row L5, section 6.2): one workspace's
+// pauses per kind and box, kind -> box -> pause. A box sets and lifts only
+// its own entry, of its own workspace (R8, R10).
+type KindBoxPauses map[string]map[string]KindPause
+
+// AllBoxes in a FleetLoadPatch.BoxPauses kind lifts that kind on every box
+// (the admin's lift of the kind).
+const AllBoxes = "*"
+
+// MaxRestarted and MaxSkipped bound a lift's Restarted and len(Skipped).
+const (
+	MaxRestarted = 999
+	MaxSkipped   = 64
+)
 
 // MaxKindPause bounds a pause: a weekly usage limit, plus a day.
 const MaxKindPause = 8 * 24 * time.Hour
@@ -82,6 +102,9 @@ type FleetLoad struct {
 	// Paused (rdb 0149): the timed pauses as stored, run-out ones included;
 	// LivePauses keeps the running ones.
 	Paused map[string]KindPause `json:"agent_kinds_paused"`
+	// BoxPauses (rdb 0341): the workspace's pauses per kind and box; never
+	// null, so a box reader tells this hub from one without it.
+	BoxPauses KindBoxPauses `json:"agent_kind_box_pauses"`
 	// RunnerCPUPct (rdb 0152): the % of a box's cores CI plus agents may use.
 	RunnerCPUPct int `json:"runner_cpu_pct"`
 	// CIOverflow (rdb 0185): CI overflows to the box runners when the hosted
@@ -101,9 +124,10 @@ type FleetLoadStored struct {
 	// AgentKindsOff, Paused: rdb 0149; nil = unset.
 	AgentKindsOff []string             `json:"agent_kinds_off"`
 	Paused        map[string]KindPause `json:"agent_kinds_paused"`
-	RunnerCPUPct  *int                 `json:"runner_cpu_pct"` // nil = unset (rdb 0152)
-	CIOverflow    *bool                `json:"ci_overflow"`    // nil = unset (rdb 0185)
-	RunnerCPUs    *int                 `json:"runner_cpus"`    // nil = unset (rdb 0185)
+	BoxPauses     KindBoxPauses        `json:"agent_kind_box_pauses"` // nil = none (rdb 0341)
+	RunnerCPUPct  *int                 `json:"runner_cpu_pct"`        // nil = unset (rdb 0152)
+	CIOverflow    *bool                `json:"ci_overflow"`           // nil = unset (rdb 0185)
+	RunnerCPUs    *int                 `json:"runner_cpus"`           // nil = unset (rdb 0185)
 }
 
 // FleetLoadPatch changes the fields whose Set flag is true; a nil value
@@ -111,6 +135,11 @@ type FleetLoadStored struct {
 // whole per-box map; an empty one resets it. AgentKindsOff replaces the
 // whole set. Pauses merges per kind: a nil pause lifts that kind's pause.
 // Every write that touches the pauses drops the ones run out by Now.
+// BoxPauses merges per kind and box the same way (a nil lifts, box AllBoxes
+// lifts the kind everywhere); it keeps a run-out entry MaxKindPause long, the
+// record of a lift. LegacyFromBoxes then sets each touched kind's Paused to
+// its latest live box pause, or lifts it: the operator workspace's rdb 0149
+// view for the box readers not moved over yet.
 type FleetLoadPatch struct {
 	LowSet, HighSet, OrderSet, BoxesSet, KindsOffSet, RunnerCPUSet bool
 	CIOverflowSet, RunnerCPUsSet                                   bool // rdb 0185
@@ -120,6 +149,8 @@ type FleetLoadPatch struct {
 	Boxes                                                          map[string]BoxBand
 	AgentKindsOff                                                  []string
 	Pauses                                                         map[string]*KindPause
+	BoxPauses                                                      map[string]map[string]*KindPause
+	LegacyFromBoxes                                                bool
 	Now                                                            time.Time // zero = time.Now()
 }
 
@@ -137,7 +168,7 @@ const MaxRunnerCPUs = 256
 // overflow on and no runner core count (the cnf share).
 func DefaultFleetLoad() FleetLoad {
 	return FleetLoad{Low: 50, High: 75, BoxOrder: []string{}, Boxes: map[string]BoxBand{},
-		AgentKindsOff: []string{}, Paused: map[string]KindPause{}, RunnerCPUPct: DefaultRunnerCPUPct, CIOverflow: true}
+		AgentKindsOff: []string{}, Paused: map[string]KindPause{}, BoxPauses: KindBoxPauses{}, RunnerCPUPct: DefaultRunnerCPUPct, CIOverflow: true}
 }
 
 // ErrBadFleetLoad: a mark outside the rdb checks, low >= high, a box order
@@ -169,6 +200,9 @@ func (f FleetLoadStored) Effective() FleetLoad {
 	if f.Paused != nil {
 		out.Paused = maps.Clone(f.Paused)
 	}
+	if f.BoxPauses != nil {
+		out.BoxPauses = f.BoxPauses.clone()
+	}
 	if f.RunnerCPUPct != nil {
 		out.RunnerCPUPct = *f.RunnerCPUPct
 	}
@@ -190,7 +224,32 @@ func (f FleetLoad) LivePauses(now time.Time) FleetLoad {
 		}
 	}
 	f.Paused = live
+	f.BoxPauses = f.BoxPauses.Live(now)
 	return f
+}
+
+// Live is m with only the pauses still running at now; never nil.
+func (m KindBoxPauses) Live(now time.Time) KindBoxPauses {
+	out := KindBoxPauses{}
+	for k, boxes := range m {
+		for b, p := range boxes {
+			if p.Until.After(now) {
+				if out[k] == nil {
+					out[k] = map[string]KindPause{}
+				}
+				out[k][b] = p
+			}
+		}
+	}
+	return out
+}
+
+func (m KindBoxPauses) clone() KindBoxPauses {
+	out := make(KindBoxPauses, len(m))
+	for k, boxes := range m {
+		out[k] = maps.Clone(boxes)
+	}
+	return out
 }
 
 // apply is f with p applied.
@@ -231,7 +290,79 @@ func (f FleetLoadStored) apply(p FleetLoadPatch) FleetLoadStored {
 	if len(p.Pauses) > 0 {
 		f.Paused = mergePauses(f.Paused, p.Pauses, p.Now)
 	}
+	if len(p.BoxPauses) > 0 {
+		f.BoxPauses = mergeBoxPauses(f.BoxPauses, p.BoxPauses, p.Now)
+		if p.LegacyFromBoxes {
+			f.Paused = legacyFromBoxes(f.Paused, f.BoxPauses, slices.Collect(maps.Keys(p.BoxPauses)), p.Now)
+		}
+	}
 	return f
+}
+
+// mergeBoxPauses is cur without the entries run out more than MaxKindPause
+// before now, with each of add set, or lifted when nil (box AllBoxes: the
+// kind on every box); nil when none is left.
+func mergeBoxPauses(cur KindBoxPauses, add map[string]map[string]*KindPause, now time.Time) KindBoxPauses {
+	if now.IsZero() {
+		now = time.Now()
+	}
+	keep := now.Add(-MaxKindPause)
+	next := KindBoxPauses{}
+	for k, boxes := range cur {
+		for b, v := range boxes {
+			if v.Until.After(keep) {
+				if next[k] == nil {
+					next[k] = map[string]KindPause{}
+				}
+				next[k][b] = v
+			}
+		}
+	}
+	for k, boxes := range add {
+		for b, v := range boxes {
+			switch {
+			case b == AllBoxes && v == nil:
+				delete(next, k)
+			case v == nil:
+				delete(next[k], b)
+			default:
+				if next[k] == nil {
+					next[k] = map[string]KindPause{}
+				}
+				next[k][b] = *v
+			}
+		}
+		if len(next[k]) == 0 {
+			delete(next, k)
+		}
+	}
+	if len(next) == 0 {
+		return nil
+	}
+	return next
+}
+
+// legacyFromBoxes is cur with each of kinds set to its latest live box
+// pause, or lifted when no box has one; nil when none is left.
+func legacyFromBoxes(cur map[string]KindPause, boxes KindBoxPauses, kinds []string, now time.Time) map[string]KindPause {
+	next := map[string]KindPause{}
+	for k, v := range cur {
+		if v.Until.After(now) {
+			next[k] = v
+		}
+	}
+	for _, k := range kinds {
+		delete(next, k)
+		for _, p := range boxes[k] {
+			if p.Until.After(now) && p.Until.After(next[k].Until) {
+				next[k] = KindPause{Until: p.Until, Reason: p.Reason, Box: p.Box}
+			}
+		}
+	}
+	if len(next) == 0 {
+		return nil
+	}
+	return next
 }
 
 // mergePauses is cur without the pauses run out by now, with each of add
@@ -322,6 +453,29 @@ func checkAgentKinds(f FleetLoadStored) error {
 		if !slices.Contains(AgentKinds, k) || p.Until.IsZero() || utf8.RuneCountInString(p.Reason) > MaxPauseReason ||
 			(p.Box != "" && !FleetNameRe.MatchString(p.Box)) {
 			return ErrBadFleetLoad
+		}
+	}
+	return checkBoxPauses(f.BoxPauses)
+}
+
+// checkBoxPauses: each entry is a known kind and a box id, at most
+// MaxFleetBoxes boxes a kind, with an until, a short reason, a restart count
+// 0..MaxRestarted and at most MaxSkipped skipped seats, each an agent id.
+func checkBoxPauses(m KindBoxPauses) error {
+	for k, boxes := range m {
+		if !slices.Contains(AgentKinds, k) || len(boxes) > MaxFleetBoxes {
+			return ErrBadFleetLoad
+		}
+		for b, p := range boxes {
+			if !FleetNameRe.MatchString(b) || p.Until.IsZero() || utf8.RuneCountInString(p.Reason) > MaxPauseReason ||
+				(p.Restarted != nil && (*p.Restarted < 0 || *p.Restarted > MaxRestarted)) || len(p.Skipped) > MaxSkipped {
+				return ErrBadFleetLoad
+			}
+			for _, id := range p.Skipped {
+				if !FleetNameRe.MatchString(strings.ToLower(id)) {
+					return ErrBadFleetLoad
+				}
+			}
 		}
 	}
 	return nil
@@ -416,10 +570,68 @@ func scanFleetLoad(row pgx.Row) (FleetLoadStored, error) {
 func (s *Postgres) FleetLoadOf(ctx context.Context, tenant string) (FleetLoadStored, error) {
 	var f FleetLoadStored
 	err := s.inTenant(ctx, tenant, func(tx pgx.Tx) (err error) {
-		f, err = scanFleetLoad(tx.QueryRow(ctx, `SELECT `+fleetLoadCols+` FROM tenants WHERE tenant_id = $1`, tenant))
+		if f, err = scanFleetLoad(tx.QueryRow(ctx, `SELECT `+fleetLoadCols+` FROM tenants WHERE tenant_id = $1`, tenant)); err != nil {
+			return err
+		}
+		f.BoxPauses, err = readBoxPauses(ctx, tx, tenant)
 		return err
 	})
 	return f, err
+}
+
+// readBoxPauses is the tenant's rdb 0341 rows; nil when there is none.
+func readBoxPauses(ctx context.Context, tx pgx.Tx, tenant string) (KindBoxPauses, error) {
+	rows, err := tx.Query(ctx, `SELECT kind, box_id, until, reason, restarted, skipped
+		FROM workspace_kind_pauses WHERE tenant_id = $1`, tenant)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out KindBoxPauses
+	for rows.Next() {
+		var kind, box string
+		var p KindPause
+		var restarted *int16
+		if err := rows.Scan(&kind, &box, &p.Until, &p.Reason, &restarted, &p.Skipped); err != nil {
+			return nil, err
+		}
+		if restarted != nil {
+			v := int(*restarted)
+			p.Restarted = &v
+		}
+		if len(p.Skipped) == 0 {
+			p.Skipped = nil
+		}
+		p.Box, p.Until = box, p.Until.UTC()
+		if out == nil {
+			out = KindBoxPauses{}
+		}
+		if out[kind] == nil {
+			out[kind] = map[string]KindPause{}
+		}
+		out[kind][box] = p
+	}
+	return out, rows.Err()
+}
+
+// writeBoxPauses replaces the tenant's rdb 0341 rows with m.
+func writeBoxPauses(ctx context.Context, tx pgx.Tx, tenant string, m KindBoxPauses) error {
+	if _, err := tx.Exec(ctx, `DELETE FROM workspace_kind_pauses WHERE tenant_id = $1`, tenant); err != nil {
+		return err
+	}
+	for kind, boxes := range m {
+		for box, p := range boxes {
+			skipped := p.Skipped
+			if skipped == nil {
+				skipped = []string{}
+			}
+			if _, err := tx.Exec(ctx, `INSERT INTO workspace_kind_pauses (tenant_id, kind, box_id, until, reason, restarted, skipped)
+				VALUES ($1, $2, $3, $4, $5, $6, $7)`, tenant, kind, box, p.Until, p.Reason, p.Restarted, skipped); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func (s *Postgres) SetFleetLoad(ctx context.Context, tenant string, p FleetLoadPatch) (FleetLoadStored, error) {
@@ -427,6 +639,9 @@ func (s *Postgres) SetFleetLoad(ctx context.Context, tenant string, p FleetLoadP
 	err := s.inTenant(ctx, tenant, func(tx pgx.Tx) error {
 		cur, err := scanFleetLoad(tx.QueryRow(ctx, `SELECT `+fleetLoadCols+` FROM tenants WHERE tenant_id = $1 FOR UPDATE`, tenant))
 		if err != nil {
+			return err
+		}
+		if cur.BoxPauses, err = readBoxPauses(ctx, tx, tenant); err != nil {
 			return err
 		}
 		next = cur.apply(p)
@@ -441,6 +656,11 @@ func (s *Postgres) SetFleetLoad(ctx context.Context, tenant string, p FleetLoadP
 		}
 		if next.Paused != nil {
 			if paused, err = json.Marshal(next.Paused); err != nil {
+				return err
+			}
+		}
+		if len(p.BoxPauses) > 0 {
+			if err := writeBoxPauses(ctx, tx, tenant, next.BoxPauses); err != nil {
 				return err
 			}
 		}

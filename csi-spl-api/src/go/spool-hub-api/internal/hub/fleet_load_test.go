@@ -182,8 +182,8 @@ func TestFleetLoadAgentKinds(t *testing.T) {
 	if code, body := call(t, e, op, http.MethodPatch, fleetLoadPath, admin, off); code != http.StatusOK {
 		t.Fatalf("reset to grok off = %d %v", code, body)
 	}
-	b := e.box(other, "box-b", "CLE-08")
-	e.pin(other, b)
+	b := e.box(op, "box-b", "CLE-08")
+	e.pin(op, b)
 	ctx := context.Background()
 	type inForce struct {
 		KindsOff []string                  `json:"agent_kinds_off"`
@@ -200,6 +200,7 @@ func TestFleetLoadAgentKinds(t *testing.T) {
 		{"kind": "agy", "until": time.Now().Add(9 * 24 * time.Hour).Format(time.RFC3339)},
 		{"kind": "gpt", "until": until.Format(time.RFC3339)},
 		{"kind": "agy", "until": until.Format(time.RFC3339), "extra": 1},
+		{"kind": "agy", "until": until.Format(time.RFC3339), "restarted": 1},
 	} {
 		row, _ := json.Marshal(bad)
 		if _, err := b.c.Lane(ctx, "fleet_load_pause", "", row); err == nil {
@@ -210,17 +211,12 @@ func TestFleetLoadAgentKinds(t *testing.T) {
 	if raw, err = b.c.Lane(ctx, "fleet_load_pause", "", row); err != nil || json.Unmarshal(raw, &got) != nil {
 		t.Fatalf("pause: %s %v", raw, err)
 	}
+	// The operator workspace's box pause keeps the rdb 0149 view (plan 2.4 N3).
 	if p := got.Paused["agy"]; p == nil || p["box"] != "box-b" || p["reason"] != "weekly limit" || p["until"] != until.Format(time.RFC3339) {
 		t.Fatalf("pause answer %s", raw)
 	}
 	if _, ok := got.Paused["claude"]; ok {
 		t.Fatalf("CONTROL: claude paused too: %s", raw)
-	}
-	b2 := e.box(op, "box-c", "CLE-09")
-	e.pin(op, b2)
-	got = inForce{}
-	if raw, err = b2.c.Lane(ctx, "fleet_load_get", "", nil); err != nil || json.Unmarshal(raw, &got) != nil || got.Paused["agy"] == nil {
-		t.Fatalf("another box does not see the pause: %s %v", raw, err)
 	}
 	code, body = call(t, e, op, http.MethodGet, fleetLoadPath, admin, nil)
 	if pz, _ := body["agent_kinds_paused"].(map[string]any); code != http.StatusOK || pz["agy"] == nil {
@@ -230,6 +226,90 @@ func TestFleetLoadAgentKinds(t *testing.T) {
 		map[string]any{"agent_kinds_paused": map[string]any{"agy": nil}, "agent_kinds_off": nil})
 	if pz, _ := body["agent_kinds_paused"].(map[string]any); code != http.StatusOK || len(pz) != 0 || len(body["agent_kinds_off"].([]any)) != 0 {
 		t.Fatalf("lift + reset = %d %v", code, body)
+	}
+	// The admin's lift of the kind lifts it on every box (rdb 0341).
+	if bp, _ := body["agent_kind_box_pauses"].(map[string]any); len(bp) != 0 {
+		t.Fatalf("the admin's lift left a box pause: %v", body)
+	}
+}
+
+// boxPauses is a box's read of its workspace's pauses per kind and box.
+type boxPauses struct {
+	Paused    map[string]map[string]any            `json:"agent_kinds_paused"`
+	BoxPauses map[string]map[string]map[string]any `json:"agent_kind_box_pauses"`
+}
+
+func laneBoxPauses(t *testing.T, b *box, op string, lane any) boxPauses {
+	t.Helper()
+	var row json.RawMessage
+	if lane != nil {
+		row, _ = json.Marshal(lane)
+	}
+	raw, err := b.c.Lane(context.Background(), op, "", row)
+	var got boxPauses
+	if err != nil || json.Unmarshal(raw, &got) != nil || got.BoxPauses == nil {
+		t.Fatalf("%s %v: %s %v", op, lane, raw, err)
+	}
+	return got
+}
+
+// Spec 192 row L5 (section 6.2 items 3-5, red controls R8 and R10): a pause
+// is keyed by (workspace, kind, box). W's switch on box A lifts (W, kind, A)
+// only: (W, kind, B) stays (R8), and another workspace's pause on its box A
+// stays (R10); neither workspace reads the other's. A lift that reports
+// its seat restarts is kept for the AI vendors page, not as a pause.
+// CONTROL: before the lift, both of W's boxes read their pause.
+func TestFleetLoadBoxPausesPerWorkspaceKindBox(t *testing.T) {
+	e, op, other, _, _ := operatorEnv(t, func(op, _ string) string { return op })
+	wA, wB := e.box(op, "box-a", "CLE-11"), e.box(op, "box-b", "CLE-12")
+	xA := e.box(other, "box-a", "CLE-13")
+	e.pin(op, wA)
+	e.pin(op, wB)
+	e.pin(other, xA)
+	until := time.Now().Add(6 * time.Hour).UTC().Truncate(time.Second).Format(time.RFC3339)
+	for _, c := range []*box{wA, wB, xA} {
+		laneBoxPauses(t, c, "fleet_load_pause", map[string]any{"kind": "claude", "until": until, "reason": "usage limit"})
+	}
+	got := laneBoxPauses(t, wB, "fleet_load_get", nil)
+	if got.BoxPauses["claude"]["box-a"] == nil || got.BoxPauses["claude"]["box-b"] == nil {
+		t.Fatalf("CONTROL: W's boxes do not read both pauses: %+v", got.BoxPauses)
+	}
+	got = laneBoxPauses(t, wA, "fleet_load_unpause", map[string]any{"kind": "claude", "restarted": 3, "skipped": []string{"c-104"}})
+	if got.BoxPauses["claude"]["box-a"] != nil {
+		t.Fatalf("W's switch on box-a left its own pause: %+v", got.BoxPauses)
+	}
+	if got.BoxPauses["claude"]["box-b"] == nil || got.Paused["claude"] == nil || got.Paused["claude"]["box"] != "box-b" {
+		t.Fatalf("R8: W's switch on box-a lifted box-b's pause: %+v %+v", got.BoxPauses, got.Paused)
+	}
+	x := laneBoxPauses(t, xA, "fleet_load_get", nil)
+	if x.BoxPauses["claude"]["box-a"] == nil || x.BoxPauses["claude"]["box-b"] != nil {
+		t.Fatalf("R10: W's switch reached the other workspace's box-a, or it reads W's: %+v", x.BoxPauses)
+	}
+	fl := e.st.(store.FleetLoadTarget)
+	st, err := fl.FleetLoadOf(context.Background(), op)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lift := st.BoxPauses["claude"]["box-a"]
+	if lift.Restarted == nil || *lift.Restarted != 3 || len(lift.Skipped) != 1 || lift.Skipped[0] != "c-104" || lift.Until.After(time.Now()) {
+		t.Fatalf("the lift's restart record = %+v", lift)
+	}
+	for _, bad := range []map[string]any{
+		{"kind": "claude", "until": until},
+		{"kind": "claude", "restarted": 1000},
+		{"kind": "gpt"},
+	} {
+		row, _ := json.Marshal(bad)
+		if _, err := wA.c.Lane(context.Background(), "fleet_load_unpause", "", row); err == nil {
+			t.Errorf("unpause %v was taken", bad)
+		}
+	}
+	got = laneBoxPauses(t, wB, "fleet_load_unpause", map[string]any{"kind": "claude"})
+	if len(got.BoxPauses) != 0 || len(got.Paused) != 0 {
+		t.Fatalf("W's last box lift left a pause: %+v %+v", got.BoxPauses, got.Paused)
+	}
+	if x = laneBoxPauses(t, xA, "fleet_load_get", nil); x.BoxPauses["claude"]["box-a"] == nil {
+		t.Fatalf("R10: the other workspace's pause went with W's: %+v", x.BoxPauses)
 	}
 }
 

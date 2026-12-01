@@ -190,13 +190,17 @@ type vlPendingView struct {
 	At   string `json:"at"`
 }
 
-// vlBoxView is one pin's row.
+// vlBoxView is one pin's row. Pauses (rdb 0341, spec 192 row L5) is the
+// workspace's pause of each kind on this box: running (until ahead), or the
+// last lift with the seats it restarted and those it could not (until = the
+// lift).
 type vlBoxView struct {
 	Box     string                       `json:"box"`
 	State   string                       `json:"state"`
 	Logins  map[string]*wire.VendorLogin `json:"logins"`
 	Relays  []vlRelayView                `json:"relays"`
 	Pending []vlPendingView              `json:"pending"`
+	Pauses  map[string]store.KindPause   `json:"pauses"`
 }
 
 // vlAuditView is one audit row; By is the member's display name, joined
@@ -246,9 +250,16 @@ func (s *Server) handleVendorLogins(w http.ResponseWriter, r *http.Request) {
 func (s *Server) vendorLoginBoxViews(ctx context.Context, act vlActor, boxes []vlBox, pend []store.VendorLoginPending) []vlBoxView {
 	facts := s.vendorLoginFacts(ctx, act.tenant, boxes)
 	relays := s.relays.ofTenant(act.tenant, s.o.Now())
+	pauses := s.vendorLoginPauses(ctx, act.tenant)
 	out := make([]vlBoxView, 0, len(boxes))
 	for _, b := range boxes {
-		bv := vlBoxView{Box: b.box, State: vlOffline, Logins: facts[b.box], Relays: []vlRelayView{}, Pending: []vlPendingView{}}
+		bv := vlBoxView{Box: b.box, State: vlOffline, Logins: facts[b.box], Relays: []vlRelayView{}, Pending: []vlPendingView{},
+			Pauses: map[string]store.KindPause{}}
+		for k, byBox := range pauses {
+			if p, ok := byBox[b.box]; ok {
+				bv.Pauses[k] = p
+			}
+		}
 		switch {
 		case !b.enrolled:
 			bv.State = vlRejoinNeeded
@@ -271,6 +282,21 @@ func (s *Server) vendorLoginBoxViews(ctx context.Context, act vlActor, boxes []v
 		out = append(out, bv)
 	}
 	return out
+}
+
+// vendorLoginPauses is the workspace's pauses per kind and box as stored,
+// lift records included; none when its store keeps no fleet load target.
+func (s *Server) vendorLoginPauses(ctx context.Context, tenant string) store.KindBoxPauses {
+	fl, ok := s.o.Store.(store.FleetLoadTarget)
+	if !ok {
+		return nil
+	}
+	f, err := fl.FleetLoadOf(ctx, tenant)
+	if err != nil {
+		s.o.Log.Error().Err(err).Str("tenant", tenant).Msg("vendor logins: the box pauses were not read")
+		return nil
+	}
+	return f.BoxPauses
 }
 
 // vendorLoginAuditView joins each row's actor to a display name.

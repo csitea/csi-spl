@@ -234,7 +234,8 @@
 #        note to the holder, no PASS row; the same message again -> nothing;
 #        the post-land R7 PASS on it -> the PASS row, no second GO; its FAIL
 #        -> the hold says revert; RED CONTROLS a sha that also touches a .sh,
-#        a .go or a .vue -> rc 13; a v1.0 / signs subject or a diff adding a
+#        a .go or a .vue -> rc 13; a .sh under csi-spl-doc/, a symlink .md
+#        -> rc 13; a feat( subject -> rc 15 (R7 c-032 W1, W2, N5); a v1.0 / signs subject or a diff adding a
 #        v1.0 line -> rc 14; a line with no branch -> rc 1; a line from
 #        another agent than the one it names -> not read; controls: a v1.1
 #        line and a `design` subject -> GO; the dry run -> PLAN GO only
@@ -1785,6 +1786,18 @@ for ext in sh go vue; do
   reset; f=$(dmsg "43000000-0000-4000-8000-00000000001$n" "$d" "review/c222-code-$ext")
   run REVIEW_GO_MSG="$f"; refused "43. RED CONTROL: a docs-only request on a sha that also touches a .$ext needs its PASS" $? 13 "outside \*.md and csi-spl-doc/"
 done
+d=$(dcommit review/c222-doc-sh "docs(orc, SPL-1): text" csi-spl-doc/doc/md/x.md="a" csi-spl-doc/src/bash/tests/x.tst.sh="b")
+reset; f=$(dmsg 43000000-0000-4000-8000-000000000016 "$d" review/c222-doc-sh)
+run REVIEW_GO_MSG="$f"; refused "43. RED CONTROL: a .sh under csi-spl-doc/ needs its PASS (R7 c-032 W1)" $? 13 "touches csi-spl-doc/src/bash/tests/x.tst.sh (mode"
+"${G[@]}" -C "$T/repo2" checkout -q --detach "$BASE43"
+ln -s ../csi-spl-orc/x.sh "$T/repo2/link.md" && "${G[@]}" -C "$T/repo2" add link.md
+"${G[@]}" -C "$T/repo2" commit -qm "docs(orc, SPL-1): a link" && "${G[@]}" -C "$T/repo2" push -q origin HEAD:refs/heads/review/c222-link
+d=$("${G[@]}" -C "$T/repo2" rev-parse HEAD)
+reset; f=$(dmsg 43000000-0000-4000-8000-000000000017 "$d" review/c222-link)
+run REVIEW_GO_MSG="$f"; refused "43. RED CONTROL: a symlink named .md needs its PASS (R7 c-032 N5)" $? 13 "touches link.md (mode 000000 -> 120000)"
+d=$(dcommit review/c222-feat "feat(orc, SPL-1): text" csi-spl-doc/doc/md/x.md="a")
+reset; f=$(dmsg 43000000-0000-4000-8000-000000000018 "$d" review/c222-feat)
+run REVIEW_GO_MSG="$f"; refused "43. RED CONTROL: a feat( subject on a docs-only sha needs its PASS (R7 c-032 W2)" $? 15 "no docs(<area>, SPL-<n>): feat(orc, SPL-1): text"
 d=$(dcommit review/c222-sign "docs(s1, SPL-1): spec 1 v1.0, signed by the panel" csi-spl-doc/specs/1/spec.md="text")
 reset; f=$(dmsg 43000000-0000-4000-8000-000000000021 "$d" review/c222-sign)
 run REVIEW_GO_MSG="$f"; refused "43. RED CONTROL: a v1.0 / signed subject (a sign-off) needs its PASS" $? 14 "is a sign-off (a commit subject signs"

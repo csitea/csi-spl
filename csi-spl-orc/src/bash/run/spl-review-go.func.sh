@@ -108,7 +108,9 @@
 # @description `docs-only: <author>@<box> <40-hex sha> review/<slug>` sent by
 # @description that author: GO without a PASS when the author brief is here
 # @description [7], names no owner-go keyword [4], the sha's change set
-# @description touches only *.md and csi-spl-doc/ [13], no commit subject in
+# @description touches only regular *.md files, no .sh under csi-spl-doc/,
+# @description no symlink or gitlink [13], every commit subject in it is
+# @description docs(<area>, SPL-<n>) [15], no commit subject in
 # @description it names v1.0 or sign(s|ed|-off) and its diff adds no v1.0
 # @description line (a spec or plan sign-off) [14], and the branch is still
 # @description the sha [5]. It logs `POSTLAND <ts> <msg_id> <task_id>
@@ -978,9 +980,11 @@ _spl_review_go_one() {
 # docs-only land request (rounds-rulebook 2.7.3, SPL-6924), sent by its
 # author: `docs-only: <author>@<box> <40-hex sha> review/<slug>`. GO without
 # a PASS when the author brief is here [7] and names no owner-go keyword [4],
-# the sha's change set touches only `*.md` and `csi-spl-doc/` [13] (the
-# review line check's own test, _spl_review_line_docs_only), it signs no spec
-# or plan [14] (_spl_review_go_signoff) and the branch is still the sha [5].
+# the sha's change set touches only regular `*.md` files [13] (the review
+# line check's own test, _spl_review_line_docs_only, then
+# _spl_review_go_docs_paths), every commit subject in it is `docs(<area>,
+# SPL-<n>)` [15] (_spl_review_go_docs_subject), it signs no spec or plan [14]
+# (_spl_review_go_signoff) and the branch is still the sha [5].
 # Then the POSTLAND row (its R7 due within 1 h) and one note to the holder to
 # place that seat. Any code path keeps the PASS-before-land path.
 _spl_review_go_docs() {
@@ -997,10 +1001,39 @@ _spl_review_go_docs() {
   git -C "$repo" cat-file -e "$sha^{commit}" 2>/dev/null || timeout 120 git -C "$repo" fetch --quiet origin "$branch" >/dev/null 2>&1
   REVIEW_LINE_REPO="$repo" _spl_review_line_docs_only " PASS $sha " >/dev/null 2>&1 ||
     { _spl_review_go_hold "$@" 13 "${sha:0:12} is no commit here, or its change set touches a path outside *.md and csi-spl-doc/: it needs its R7 PASS before the land"; return 13; }
+  why="$(_spl_review_go_docs_paths "$repo" "$sha")" ||
+    { _spl_review_go_hold "$@" 13 "${sha:0:12} touches $why, not a regular *.md file: it needs its R7 PASS before the land"; return 13; }
+  why="$(_spl_review_go_docs_subject "$repo" "$sha")" ||
+    { _spl_review_go_hold "$@" 15 "${sha:0:12} has a commit subject that is no docs(<area>, SPL-<n>): $why: it needs its R7 PASS before the land"; return 15; }
   why="$(_spl_review_go_signoff "$repo" "$sha")" && { _spl_review_go_hold "$@" 14 "${sha:0:12} is a sign-off ($why): it needs its R7 PASS before the land"; return 14; }
   why="$(_spl_review_go_tip "$branch")"
   [[ "$why" == "$sha" ]] || { _spl_review_go_hold "$@" 5 "branch '$branch' on origin is ${why:-missing}, not the docs-only ${sha:0:12}"; return 5; }
   _spl_review_go_postland_send "$1" "$mid" "$3" "$author" "$abox" "$sha" "$branch" "$log" "$dry"
+}
+
+# _spl_review_go_docs_paths <repo> <sha>: rc 0 when every path of the sha's
+# change set (_spl_review_line_base..sha, no renames) is a regular `*.md` file
+# on both sides; a `.sh` under csi-spl-doc/, a symlink or a gitlink is not
+# (R7 c-032 W1, N5). Else the first such path on stdout, rc 1.
+_spl_review_go_docs_paths() {
+  local base raw
+  base="$(_spl_review_line_base "$1" "$2" 2>/dev/null)"
+  raw="$(git -C "$1" diff --no-renames --raw "$base" "$2" 2>/dev/null)"
+  [[ -n "$raw" ]] || { echo "no readable change set"; return 1; }
+  awk -F'\t' '{split($1, m, " "); sub(/^:/, "", m[1])}
+    $2 !~ /\.md$/ || m[1] ~ /^1[26]0000$/ || m[2] ~ /^1[26]0000$/ {print $2 " (mode " m[1] " -> " m[2] ")"; f = 1; exit}
+    END {exit f}' <<<"$raw"
+}
+
+# _spl_review_go_docs_subject <repo> <sha>: rc 0 when every commit subject of
+# the sha's change set is `docs(<area>, SPL-<n>): ...` (rounds-rulebook 2.7.3;
+# R7 c-032 W2). Else the first other subject on stdout, rc 1.
+_spl_review_go_docs_subject() {
+  local base s
+  base="$(_spl_review_line_base "$1" "$2" 2>/dev/null)"
+  s="$(git -C "$1" log --format=%s "$base..$2" 2>/dev/null)"
+  [[ -n "$s" ]] || { echo "no commit read"; return 1; }
+  awk '!/^docs\([^)]*SPL-[0-9]+[^)]*\): / {print; f = 1; exit} END {exit f}' <<<"$s"
 }
 
 # _spl_review_go_signoff <repo> <sha>: 0, the reason on stdout, when the

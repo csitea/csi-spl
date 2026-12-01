@@ -2697,6 +2697,8 @@
     "res_network": "Võrk",
     "facts_age": "Andmed teatatud {age} tagasi",
     "facts_never": "Andmeid pole veel teatatud",
+    "static_facts": "Hosti staatilised andmed (iga päev · teatatud {age} tagasi)",
+    "static_facts_never": "Hosti staatilised andmed (iga päev · pole veel teatatud)",
     "cpu_model": "CPU mudel",
     "mem_avail": "Vaba mälu",
     "swap": "Kasutatud swap",
@@ -3815,6 +3817,8 @@
     },
     "alloc": {
       "title": "Jaotus",
+      "configured": "Konfigureeritud sihid ja jaotus (plaanitud, mitte reaalajas)",
+      "box_title": "Konfigureeritud (plaanitud)",
       "hint": "Määravad administraatorid tööruumi seadetes. Siin ainult lugemiseks.",
       "planned": "plaanitud",
       "edit": "Muuda tööruumi seadetes",

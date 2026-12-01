@@ -2697,6 +2697,8 @@
     "res_network": "Sieć",
     "facts_age": "Dane zgłoszone {age} temu",
     "facts_never": "Dane jeszcze nie zgłoszone",
+    "static_facts": "Statyczne dane hosta (codziennie · zgłoszone {age} temu)",
+    "static_facts_never": "Statyczne dane hosta (codziennie · jeszcze nie zgłoszone)",
     "cpu_model": "Model CPU",
     "mem_avail": "Wolna pamięć",
     "swap": "Użyty swap",
@@ -3815,6 +3817,8 @@
     },
     "alloc": {
       "title": "Przydział",
+      "configured": "Skonfigurowane cele i alokacja (planowane, nie na żywo)",
+      "box_title": "Skonfigurowane (planowane)",
       "hint": "Ustawiają go administratorzy w Ustawieniach obszaru roboczego. Tutaj tylko do odczytu.",
       "planned": "planowane",
       "edit": "Edytuj w Ustawieniach obszaru roboczego",

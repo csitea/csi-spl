@@ -2697,6 +2697,8 @@
     "res_network": "Verkko",
     "facts_age": "Tiedot raportoitu {age} sitten",
     "facts_never": "Tietoja ei ole vielä raportoitu",
+    "static_facts": "Staattiset isäntätiedot (päivittäin · raportoitu {age} sitten)",
+    "static_facts_never": "Staattiset isäntätiedot (päivittäin · ei vielä raportoitu)",
     "cpu_model": "CPU-malli",
     "mem_avail": "Vapaa muisti",
     "swap": "Swap käytössä",
@@ -3815,6 +3817,8 @@
     },
     "alloc": {
       "title": "Allokointi",
+      "configured": "Konfiguroidut tavoitteet ja allokointi (suunniteltu, ei reaaliaikainen)",
+      "box_title": "Konfiguroitu (suunniteltu)",
       "hint": "Ylläpitäjät asettavat tämän työtilan asetuksissa. Täällä vain luku.",
       "planned": "suunniteltu",
       "edit": "Muokkaa työtilan asetuksissa",

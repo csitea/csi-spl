@@ -5,11 +5,16 @@
      box's daily facts (roster boxes[]), its latest box-stats sample's disks,
      and, for the operator admins who may read it, the box's allocation (its
      band in force, its place in the box order), each "(planned)" (6cab186b).
+     Spec 071 8.5 item 3 (SPL-6318 row T16b): the live snapshot above it
+     carries the box's memory, swap and load as htop reads them, so the
+     daily hello's free memory, swap and load (up to 24 hours old) are no
+     longer drawn here; the block says it holds static daily facts, and the
+     allocation reads "Configured (planned)".
      Lazy: its own chunk. -->
 <template>
   <div class="mbf" data-test="monitoring-box-facts" :data-box="box">
     <p class="muted mbf__age" data-test="monitoring-box-facts-age" :title="factsAt ? isoDateTime(factsAt) : undefined">
-      {{ factsAt ? t('boxes.facts_age', { age: ageOf(factsAt) }) : t('boxes.facts_never') }}
+      {{ factsAt ? t('boxes.static_facts', { age: ageOf(factsAt) }) : t('boxes.static_facts_never') }}
     </p>
     <div class="mbf__grid">
       <section class="mbf__part" data-test="mbf-os">
@@ -30,8 +35,6 @@
           <dt>{{ t('boxes.cpu_model') }}</dt><dd>{{ sys.cpuModel || '—' }}</dd>
           <dt>{{ t('boxes.stat_cpus') }}</dt><dd>{{ sys.cpus ?? '—' }}</dd>
           <dt>{{ t('boxes.stat_mem_total') }}</dt><dd>{{ formatMB(sys.memTotalMB) || '—' }}</dd>
-          <dt>{{ t('boxes.mem_avail') }}</dt><dd>{{ formatMB(sys.memAvailMB) || '—' }}</dd>
-          <dt>{{ t('boxes.swap') }}</dt><dd>{{ swapLine || '—' }}</dd>
           <dt>{{ t('boxes.disk') }}</dt><dd data-test="mbf-disk" :title="diskTitle(disks, t)">{{ diskLine(lowestDisk(disks), t) || '—' }}</dd>
         </dl>
         <p v-else class="muted">{{ t('boxes.not_reported') }}</p>
@@ -44,7 +47,6 @@
           <dt>{{ t('boxes.sys_state') }}</dt><dd>{{ sys.state || '—' }}</dd>
           <dt>{{ t('boxes.sys_uptime') }}</dt><dd :title="sys.bootAt ? isoDateTime(sys.bootAt) : undefined">{{ sys.bootAt ? ageOf(sys.bootAt) : '—' }}</dd>
           <dt>{{ t('boxes.sys_timezone') }}</dt><dd>{{ sys.timezone || '—' }}</dd>
-          <dt>{{ t('boxes.sys_load') }}</dt><dd data-test="mbf-load">{{ sys.load || '—' }}</dd>
         </dl>
         <p v-else class="muted">{{ t('boxes.not_reported') }}</p>
       </section>
@@ -68,7 +70,7 @@
       </section>
 
       <section v-if="alloc.length" class="mbf__part" data-test="mbf-allocation">
-        <h4>{{ t('monitoring.alloc.title') }}</h4>
+        <h4>{{ t('monitoring.alloc.box_title') }}</h4>
         <MonitoringAllocRows :rows="alloc" test-id="mbf-allocation-rows" />
       </section>
     </div>
@@ -97,14 +99,6 @@ const runtimes = computed(() => boxRuntimesOf(props.detail))
 const factsAt = computed(() => factsReportedAt(props.detail))
 const disks = computed(() => boxDisksOf(props.stat))
 const alloc = computed(() => boxAllocationRows(props.view, props.box))
-/* as BoxStatsPane: "used / total", "0" on a box without swap */
-const swapLine = computed(() => {
-  const s = sys.value
-  if (!s || s.swapTotalMB === null) return ''
-  if (s.swapTotalMB === 0) return '0'
-  const used = s.swapFreeMB === null ? null : Math.max(0, s.swapTotalMB - s.swapFreeMB)
-  return used === null ? formatMB(s.swapTotalMB) : `${formatMB(used)} / ${formatMB(s.swapTotalMB)}`
-})
 </script>
 
 <style scoped>

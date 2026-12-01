@@ -2697,6 +2697,8 @@
     "res_network": "Ağ",
     "facts_age": "Bilgiler {age} önce bildirildi",
     "facts_never": "Bilgiler henüz bildirilmedi",
+    "static_facts": "Statik sunucu bilgileri (günlük · {age} önce bildirildi)",
+    "static_facts_never": "Statik sunucu bilgileri (günlük · henüz raporlanmadı)",
     "cpu_model": "CPU modeli",
     "mem_avail": "Boş bellek",
     "swap": "Kullanılan swap",
@@ -3815,6 +3817,8 @@
     },
     "alloc": {
       "title": "Tahsis",
+      "configured": "Yapılandırılmış hedefler ve tahsis (planlanmış, canlı değil)",
+      "box_title": "Yapılandırılmış (planlanmış)",
       "hint": "Yöneticiler tarafından Çalışma alanı ayarlarında belirlenir. Burada salt okunur.",
       "planned": "planlanan",
       "edit": "Çalışma alanı ayarlarında düzenle",

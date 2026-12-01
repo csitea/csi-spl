@@ -8,12 +8,15 @@
      none and shows "—". GCP VM metrics come later: one named slot, no data.
      System, OS, run-times, network and the hardware snapshot: the box's daily
      facts (c-220; owner d1d9bcd3), with their age, else "not reported yet".
+     Spec 071 8.5 item 3 (SPL-6318 row T16b): the daily hello's free memory,
+     swap and load (up to 24 hours old) are no longer drawn: the card's live
+     snapshot reads them as htop does; the age line names static daily facts.
      Loaded lazily by pages/monitoring/boxes/[id].vue (027 initial-chunk budget). -->
 <template>
   <div class="bstat" data-test="box-stats-pane" :data-resource="resource">
     <h3 class="bstat__title">{{ t(titleKey) }}</h3>
     <p v-if="resource !== 'agents'" class="muted bstat__note" data-test="box-stats-facts-age" :title="factsAt ? isoDateTime(factsAt) : undefined">
-      {{ factsAt ? t('boxes.facts_age', { age: ageOf(factsAt) }) : t('boxes.facts_never') }}
+      {{ factsAt ? t('boxes.static_facts', { age: ageOf(factsAt) }) : t('boxes.static_facts_never') }}
     </p>
 
     <!-- agents: the roster's info per agent -->
@@ -54,8 +57,6 @@
         <dt>{{ t('boxes.cpu_model') }}</dt><dd>{{ sys.cpuModel || '—' }}</dd>
         <dt>{{ t('boxes.stat_cpus') }}</dt><dd>{{ sys.cpus ?? '—' }}</dd>
         <dt>{{ t('boxes.stat_mem_total') }}</dt><dd>{{ formatMB(sys.memTotalMB) || '—' }}</dd>
-        <dt>{{ t('boxes.mem_avail') }}</dt><dd>{{ formatMB(sys.memAvailMB) || '—' }}</dd>
-        <dt>{{ t('boxes.swap') }}</dt><dd>{{ swapLine || '—' }}</dd>
       </dl>
       <p v-if="stats.state === 'loading'" class="muted" data-test="box-stats-loading">{{ t('app.loading') }}</p>
       <p v-else-if="stats.state === 'forbidden'" class="muted" data-test="box-stats-forbidden">{{ t('boxes.stats_forbidden') }}</p>
@@ -122,7 +123,6 @@
         <dt>{{ t('boxes.sys_state') }}</dt><dd data-test="box-stats-system-state">{{ sys.state || '—' }}</dd>
         <dt>{{ t('boxes.sys_uptime') }}</dt><dd :title="sys.bootAt ? isoDateTime(sys.bootAt) : undefined">{{ sys.bootAt ? ageOf(sys.bootAt) : '—' }}</dd>
         <dt>{{ t('boxes.sys_timezone') }}</dt><dd>{{ sys.timezone || '—' }}</dd>
-        <dt>{{ t('boxes.sys_load') }}</dt><dd>{{ sys.load || '—' }}</dd>
       </dl>
       <p v-else class="muted" data-test="box-stats-not-reported">{{ t('boxes.not_reported') }}</p>
     </template>
@@ -201,15 +201,6 @@ const runtimes = computed(() => boxRuntimesOf(props.detail))
 const sys = computed(() => boxSystemOf(props.detail))
 const net = computed(() => boxNetworkOf(props.detail))
 const factsAt = computed(() => factsReportedAt(props.detail))
-/* swap in use of its total: "512 MiB / 2.0 GiB"; "0" on a box without
-   swap (t1 950d5562: sat read "—", as if never reported) */
-const swapLine = computed(() => {
-  const s = sys.value
-  if (!s || s.swapTotalMB === null) return ''
-  if (s.swapTotalMB === 0) return '0'
-  const used = s.swapFreeMB === null ? null : Math.max(0, s.swapTotalMB - s.swapFreeMB)
-  return used === null ? formatMB(s.swapTotalMB) : `${formatMB(used)} / ${formatMB(s.swapTotalMB)}`
-})
 </script>
 
 <style scoped>

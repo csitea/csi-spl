@@ -497,12 +497,16 @@ try {
     const tag = `${w}x${h}`
     await p.setViewport({ width: w, height: h })
     await p.goto(server.base + '/monitoring/boxes', { waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
+    /* spec 071 8.5 item 3 (SPL-6318 T16b): the allocation sits collapsed
+       under the boxes; open it to read it */
+    await p.waitForSelector('[data-test=boxes-configured-summary]', { visible: true, timeout: NAV_TIMEOUT })
+    await p.$eval('[data-test=boxes-configured]', (d) => { d.open = true })
     await p.waitForSelector('[data-test=monitoring-allocation]', { visible: true, timeout: NAV_TIMEOUT })
     await p.waitForSelector(boxFacts + ' [data-test=mbf-allocation]', { visible: true, timeout: NAV_TIMEOUT })
-    ok(`31 ${tag}: the Boxes tab shows box-desk's OS, hardware, load and run-times`,
+    ok(`31 ${tag}: the Boxes tab shows box-desk's OS, hardware and run-times, not the daily load (T16b)`,
       /Debian GNU\/Linux 13/.test(await text(p, boxFacts + ' [data-test=mbf-os]'))
       && /Example CPU/.test(await text(p, boxFacts + ' [data-test=mbf-hardware]'))
-      && /0\.42/.test(await text(p, boxFacts + ' [data-test=mbf-load]'))
+      && !(await p.$(boxFacts + ' [data-test=mbf-load]'))
       && /node/.test(await text(p, boxFacts + ' [data-test=mbf-runtimes]')))
     const fleetBand = await text(p, '[data-test=alloc-fleet-rows] [data-test=alloc-value][data-key=fleet-band]')
     ok(`32 ${tag}: the allocation block reads the fleet band, the order, the bands, the types, the split`,

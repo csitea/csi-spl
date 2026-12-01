@@ -2697,6 +2697,8 @@
     "res_network": "Tinklas",
     "facts_age": "Duomenys pranešti prieš {age}",
     "facts_never": "Duomenys dar nepranešti",
+    "static_facts": "Statiniai prieglobos duomenys (kasdien · pranešta prieš {age})",
+    "static_facts_never": "Statiniai prieglobos duomenys (kasdien · dar nepranešta)",
     "cpu_model": "CPU modelis",
     "mem_avail": "Laisva atmintis",
     "swap": "Naudojamas swap",
@@ -3815,6 +3817,8 @@
     },
     "alloc": {
       "title": "Paskirstymas",
+      "configured": "Konfigūruoti tikslai ir paskirstymas (suplanuota, ne realiu laiku)",
+      "box_title": "Sukonfigūruota (suplanuota)",
       "hint": "Nustato administratoriai darbo srities nustatymuose. Čia tik skaitymui.",
       "planned": "suplanuota",
       "edit": "Redaguoti darbo srities nustatymuose",

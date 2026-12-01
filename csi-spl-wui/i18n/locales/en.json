@@ -2697,6 +2697,8 @@
     "res_network": "Network",
     "facts_age": "Facts reported {age} ago",
     "facts_never": "Facts not reported yet",
+    "static_facts": "Static host facts (daily · reported {age} ago)",
+    "static_facts_never": "Static host facts (daily · not reported yet)",
     "cpu_model": "CPU model",
     "mem_avail": "Free memory",
     "swap": "Swap used",
@@ -3815,6 +3817,8 @@
     },
     "alloc": {
       "title": "Allocation",
+      "configured": "Configured targets & allocation (planned, not live)",
+      "box_title": "Configured (planned)",
       "hint": "Set by the admins in Workspace settings. Read-only here.",
       "planned": "planned",
       "edit": "Edit in Workspace settings",

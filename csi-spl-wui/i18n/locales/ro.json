@@ -2697,6 +2697,8 @@
     "res_network": "Rețea",
     "facts_age": "Date raportate acum {age}",
     "facts_never": "Date încă neraportate",
+    "static_facts": "Informații statice despre gazdă (zilnic · raportate acum {age})",
+    "static_facts_never": "Informații statice despre gazdă (zilnic · încă neraportate)",
     "cpu_model": "Model CPU",
     "mem_avail": "Memorie liberă",
     "swap": "Swap folosit",
@@ -3815,6 +3817,8 @@
     },
     "alloc": {
       "title": "Alocare",
+      "configured": "Ținte și alocare configurate (planificat, nu în timp real)",
+      "box_title": "Configurat (planificat)",
       "hint": "Setată de administratori în Setările spațiului de lucru. Aici doar pentru citire.",
       "planned": "planificat",
       "edit": "Editează în Setările spațiului de lucru",

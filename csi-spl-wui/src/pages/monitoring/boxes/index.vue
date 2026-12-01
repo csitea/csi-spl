@@ -33,10 +33,13 @@
 
      Spec 071 8.5 item 2 (SPL-6318 row T16a): each box card with a sample
      carries its live snapshot (BoxLiveSnapshot: htop header, df -P mounts,
-     du top 10) from those rows and snapshots, so a Refresh redraws it too. -->
+     du top 10) from those rows and snapshots, so a Refresh redraws it too.
+
+     Spec 071 8.5 item 3 (SPL-6318 row T16b): the live boxes lead the page;
+     the admins' Allocation moves below every box card, inside a collapsed
+     "Configured targets & allocation (planned, not live)" block. -->
 <template>
   <div ref="listEl" class="monitoring-list" data-test="monitoring-boxes">
-    <MonitoringAllocation v-if="fleet" :view="fleet" :split="split" />
     <p v-if="rows.length === 0 && fleetRoster.boxes.length === 0" class="muted monitoring-empty" data-test="monitoring-boxes-empty">{{ t('boxes.none') }}</p>
     <template v-if="rows.length + fleetRoster.boxes.length > 0">
       <input
@@ -107,6 +110,10 @@
         <p class="muted boxes-seated" data-test="boxes-foreign-agents">{{ b.agents.map((a) => a.id).join(', ') }}</p>
       </div>
     </div>
+    <details v-if="fleet" class="boxes-configured" data-test="boxes-configured">
+      <summary class="boxes-configured__head" data-test="boxes-configured-summary">{{ t('monitoring.alloc.configured') }}</summary>
+      <MonitoringAllocation v-if="fleet" :view="fleet" :split="split" />
+    </details>
   </div>
 </template>
 
@@ -157,7 +164,7 @@ const groups = computed(() => [
 
 /* #box-<id>: scroll to that card once it is drawn (the roster may answer
    after mount), and mark it; a new hash jumps again. The lazy blocks above
-   it (the allocation, other boxes' facts) arrive later and push it down, so
+   it (other boxes' facts) arrive later and push it down, so
    for SETTLE_MS a resize of the list scrolls it back, until the reader
    scrolls on their own. */
 const SETTLE_MS = 3000
@@ -276,4 +283,9 @@ onMounted(() => {
 .boxes-live { padding: 0 8px 8px 36px; min-width: 0; }
 @media (max-width: 480px) { .boxes-live { padding-inline-start: 8px; } }
 .boxes-seated { margin: 0 0 6px; padding: 0 8px 0 36px; font-size: 0.6875rem; overflow-wrap: anywhere; }
+/* spec 071 8.5 item 3: the configured targets, collapsed, under the boxes */
+.boxes-configured { margin-top: 8px; min-width: 0; }
+.boxes-configured__head { cursor: pointer; padding: 6px 0; font-size: 0.85rem; font-weight: 600; color: var(--color-muted); }
+.boxes-configured[open] > .boxes-configured__head { margin-bottom: 8px; }
+@media (max-width: 820px) { .boxes-configured__head { padding: 12px 0; } }
 </style>

@@ -2697,6 +2697,8 @@
     "res_network": "Sieť",
     "facts_age": "Údaje nahlásené pred {age}",
     "facts_never": "Údaje zatiaľ nenahlásené",
+    "static_facts": "Statické údaje o hostiteľovi (denne · hlásené pred {age})",
+    "static_facts_never": "Statické údaje o hostiteľovi (denne · zatiaľ neboli hlásené)",
     "cpu_model": "Model CPU",
     "mem_avail": "Voľná pamäť",
     "swap": "Použitý swap",
@@ -3815,6 +3817,8 @@
     },
     "alloc": {
       "title": "Pridelenie",
+      "configured": "Nakonfigurované ciele a alokácia (plánované, nie aktuálne)",
+      "box_title": "Nakonfigurované (plánované)",
       "hint": "Nastavujú ho správcovia v Nastaveniach pracovného priestoru. Tu len na čítanie.",
       "planned": "plánované",
       "edit": "Upraviť v Nastaveniach pracovného priestoru",

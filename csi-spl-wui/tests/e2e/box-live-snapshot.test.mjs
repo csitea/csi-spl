@@ -24,9 +24,22 @@
 //      overflow-x, hiding a wide table from the page's scrollWidth) and
 //      every table inside the viewport
 //
+// Spec 071 8.5 item 3 + 8.8.1 "WUI configured demotion & stale removal"
+// (SPL-6318 row T16b), as the operator admin (the allocation's readers):
+//   L8 Monitoring > Boxes: the summary table and box-desk's live snapshot
+//      come before the allocation, which sits inside a collapsed
+//      "Configured targets & allocation (planned, not live)" block, hidden
+//      until opened; a box's own allocation reads "Configured (planned)"
+//   L9 the daily facts (the card's and the box page's System and Hardware
+//      panes) no longer draw the hello's free memory, swap or load
+//      (mock-data.mjs: load 0.42 0.37 0.30), and say they are static daily
+//      facts
+//
 // Red control: drop the Used column (BoxLiveSnapshot.vue) or ignore
 // details_redacted (liveTopDirsOf in box-resources.mjs): L2 / L4 fail;
-// `.bls__table { min-width: 720px }`: L7 fails.
+// `.bls__table { min-width: 720px }`: L7 fails; <MonitoringAllocation> back
+// above <BoxSummaryTable> (index.vue): L8 fails; sys.load back in
+// MonitoringBoxFacts.vue: L9 fails.
 //
 // Run:
 //   BASE_URL=<generated bundle> pnpm run test:e2e box-live-snapshot
@@ -34,6 +47,7 @@ import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
 import { startServer } from './lib/server.mjs'
 import { CHROME_LAUNCH_ARGS, applyViewport, setPageViewport } from './lib/viewport.mjs'
+import { FLEET_OPERATOR_KEY } from '../../src/utils/fleet-load.mjs'
 
 const NAV_TIMEOUT = Number(process.env.NAV_TIMEOUT ?? 60000)
 const NOW = '[data-test=box-now] [data-test=box-live]'
@@ -111,18 +125,19 @@ const xOverflow = (p) => p.evaluate(() => {
   return bad
 })
 
-async function open(vp, path, { snapKnob = null } = {}) {
+async function open(vp, path, { snapKnob = null, operator = false } = {}) {
   const p = await browser.newPage()
   const errors = []
   p.on('pageerror', (e) => errors.push(String(e && e.message || e)))
   await setPageViewport(p, vp)
-  await p.evaluateOnNewDocument((k) => {
+  await p.evaluateOnNewDocument((k, opKey, op) => {
     try {
       localStorage.removeItem('spool.mock.me')
       localStorage.removeItem('spool.mock.box-refresh')
       if (k) localStorage.setItem('spool.mock.box-snapshot', JSON.stringify(k)); else localStorage.removeItem('spool.mock.box-snapshot')
+      if (op) localStorage.setItem(opKey, '1'); else localStorage.removeItem(opKey)
     } catch { /* private mode */ }
-  }, snapKnob)
+  }, snapKnob, FLEET_OPERATOR_KEY, operator)
   await p.goto(server.base + path, { waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
   await applyViewport(p, vp)
   return { p, errors }
@@ -214,6 +229,87 @@ async function phone() {
   }
 }
 
+/* the hello's 24-hour values as the mock serves them (mock-data.mjs) */
+const STALE_LABELS = ['Free memory', 'Swap used', 'Load (1, 5, 15 min)']
+const STALE_LOAD = '0.42 0.37 0.30'
+const STATIC_AGE = /^Static host facts \(daily · reported .+ ago\)$/
+
+/** The terms (dt) and text of a facts list; null when absent. */
+const factsOf = (p, sel) => p.evaluate((s) => {
+  const el = document.querySelector(s)
+  if (!el) return null
+  return { terms: [...el.querySelectorAll('dt')].map((d) => (d.textContent || '').trim()), text: (el.textContent || '').replace(/\s+/g, ' ').trim() }
+}, sel)
+const stale = (f) => !f || STALE_LABELS.some((l) => f.terms.includes(l)) || f.text.includes(STALE_LOAD)
+
+async function configured() {
+  console.log('-- 1440x900: Monitoring > Boxes as the operator admin')
+  const { p, errors } = await open({ width: 1440, height: 900 }, '/monitoring/boxes', { operator: true })
+  const desk = '[data-test=monitoring-box][data-box=box-desk]'
+  /* the allocation wherever it is drawn: L8 itself checks where */
+  await p.waitForSelector('[data-test=monitoring-allocation]', { timeout: NAV_TIMEOUT })
+  await p.waitForSelector(`${desk} [data-test=box-live] [data-test=box-live-mount]`, { timeout: NAV_TIMEOUT })
+  await p.waitForSelector(`${desk} [data-test=mbf-allocation]`, { timeout: NAV_TIMEOUT })
+  const order = await p.evaluate((d) => {
+    const alloc = document.querySelector('[data-test=monitoring-allocation]')
+    const before = (sel) => {
+      const el = document.querySelector(sel)
+      return Boolean(el) && Boolean(el.compareDocumentPosition(alloc) & Node.DOCUMENT_POSITION_FOLLOWING)
+    }
+    const cards = [...document.querySelectorAll('[data-test=monitoring-box]')]
+    return {
+      table: before('[data-test=box-summary]'),
+      live: before(`${d} [data-test=box-live]`),
+      cards: cards.length > 0 && cards.every((c) => Boolean(c.compareDocumentPosition(alloc) & Node.DOCUMENT_POSITION_FOLLOWING)),
+    }
+  }, desk)
+  ok('L8 the summary table, box-desk\'s live snapshot and every box card come before the allocation', order.table && order.live && order.cards, order)
+  const block = () => p.evaluate(() => {
+    const d = document.querySelector('[data-test=boxes-configured]')
+    const a = d && d.querySelector('[data-test=monitoring-allocation]')
+    return {
+      tag: d ? d.tagName.toLowerCase() : '',
+      open: d ? d.open : null,
+      summary: (d?.querySelector(':scope > summary')?.textContent || '').trim(),
+      /* a closed <details> keeps its content's layout boxes in Chrome
+         (content-visibility: hidden), so getClientRects cannot see it */
+      shown: Boolean(a) && a.checkVisibility(),
+    }
+  })
+  const shut = await block()
+  ok('L8 the allocation sits in a collapsed "Configured targets & allocation (planned, not live)" block, hidden',
+    shut.tag === 'details' && shut.open === false && shut.summary === 'Configured targets & allocation (planned, not live)' && !shut.shown, shut)
+  if (await p.$('[data-test=boxes-configured-summary]')) await p.click('[data-test=boxes-configured-summary]')
+  await p.waitForFunction(() => Boolean(document.querySelector('[data-test=monitoring-allocation]')?.checkVisibility()), { timeout: 10000 }).catch(() => null)
+  const opened = await block()
+  ok('L8 opened, the allocation shows', opened.open === true && opened.shown, opened)
+  const own = await p.$eval(`${desk} [data-test=mbf-allocation] h4`, (e) => (e.textContent || '').trim())
+  ok('L8 a box\'s own allocation reads Configured (planned)', own === 'Configured (planned)', own)
+
+  const hw = await factsOf(p, `${desk} [data-test=mbf-hardware]`)
+  const sys = await factsOf(p, `${desk} [data-test=mbf-system]`)
+  ok('L9 the card\'s facts: no free memory, swap or load from the daily hello', !stale(hw) && !stale(sys) && !(await p.$(`${desk} [data-test=mbf-load]`)), { hw: hw?.terms, sys: sys?.terms })
+  ok('L9 the card\'s facts keep the static ones (CPU model, hostname)', /Example CPU/.test(hw?.text || '') && /desk-01/.test(sys?.text || ''), { hw: hw?.text, sys: sys?.text })
+  const age = await p.$eval(`${desk} [data-test=monitoring-box-facts-age]`, (e) => (e.textContent || '').trim())
+  ok('L9 the card\'s facts say they are static daily facts', STATIC_AGE.test(age), age)
+  ok('L8-L9 no page errors', errors.length === 0, errors)
+  await p.close()
+}
+
+async function staleOnCard() {
+  for (const [r, sel] of [['hardware', '[data-test=box-stats-hw-snapshot]'], ['system', '[data-test=box-stats-system]']]) {
+    console.log(`-- 1440x900: box-desk's ${r} pane`)
+    const { p, errors } = await open({ width: 1440, height: 900 }, `/monitoring/boxes/box-desk?r=${r}`)
+    await p.waitForSelector(sel, { timeout: NAV_TIMEOUT })
+    const f = await factsOf(p, sel)
+    ok(`L9 ${r} pane: no free memory, swap or load from the daily hello`, !stale(f), f?.terms)
+    const age = await p.$eval('[data-test=box-stats-facts-age]', (e) => (e.textContent || '').trim())
+    ok(`L9 ${r} pane: the facts say they are static daily facts`, STATIC_AGE.test(age), age)
+    ok(`L9 ${r} pane: no page errors`, errors.length === 0, errors)
+    await p.close()
+  }
+}
+
 const server = await startServer()
 const browser = await launch()
 try {
@@ -222,6 +318,8 @@ try {
   await noDirs()
   await list()
   await phone()
+  await configured()
+  await staleOnCard()
 } finally {
   await browser.close()
   await server.stop()

@@ -2697,6 +2697,8 @@
     "res_network": "Red",
     "facts_age": "Datos informados hace {age}",
     "facts_never": "Datos aún no informados",
+    "static_facts": "Datos estáticos del host (diarios · informados hace {age})",
+    "static_facts_never": "Datos estáticos del host (diarios · aún no informados)",
     "cpu_model": "Modelo de CPU",
     "mem_avail": "Memoria libre",
     "swap": "Swap usado",
@@ -3815,6 +3817,8 @@
     },
     "alloc": {
       "title": "Asignación",
+      "configured": "Objetivos y asignación configurados (previstos, no en vivo)",
+      "box_title": "Configurado (previsto)",
       "hint": "La fijan los administradores en Ajustes del espacio de trabajo. Aquí es de solo lectura.",
       "planned": "previsto",
       "edit": "Editar en Ajustes del espacio de trabajo",

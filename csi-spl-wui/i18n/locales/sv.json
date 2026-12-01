@@ -2697,6 +2697,8 @@
     "res_network": "Nätverk",
     "facts_age": "Uppgifter rapporterade för {age} sedan",
     "facts_never": "Uppgifter inte rapporterade än",
+    "static_facts": "Statiska värduppgifter (dagligen · rapporterade för {age} sedan)",
+    "static_facts_never": "Statiska värduppgifter (dagligen · inte rapporterade än)",
     "cpu_model": "CPU-modell",
     "mem_avail": "Ledigt minne",
     "swap": "Använd swap",
@@ -3815,6 +3817,8 @@
     },
     "alloc": {
       "title": "Tilldelning",
+      "configured": "Konfigurerade mål och tilldelning (planerat, inte live)",
+      "box_title": "Konfigurerat (planerat)",
       "hint": "Ställs in av administratörerna i Arbetsytans inställningar. Här bara läsbar.",
       "planned": "planerat",
       "edit": "Redigera i Arbetsytans inställningar",

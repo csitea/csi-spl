@@ -2697,6 +2697,8 @@
     "res_network": "Netwerk",
     "facts_age": "Gegevens {age} geleden gemeld",
     "facts_never": "Gegevens nog niet gemeld",
+    "static_facts": "Statische hostgegevens (dagelijks · {age} geleden gemeld)",
+    "static_facts_never": "Statische hostgegevens (dagelijks · nog niet gemeld)",
     "cpu_model": "CPU-model",
     "mem_avail": "Vrij geheugen",
     "swap": "Swap in gebruik",
@@ -3815,6 +3817,8 @@
     },
     "alloc": {
       "title": "Toewijzing",
+      "configured": "Geconfigureerde doelen en toewijzing (gepland, niet live)",
+      "box_title": "Geconfigureerd (gepland)",
       "hint": "Ingesteld door de beheerders in Werkruimte-instellingen. Hier alleen-lezen.",
       "planned": "gepland",
       "edit": "Bewerken in Werkruimte-instellingen",

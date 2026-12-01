@@ -2697,6 +2697,8 @@
     "res_network": "Tīkls",
     "facts_age": "Dati ziņoti pirms {age}",
     "facts_never": "Dati vēl nav ziņoti",
+    "static_facts": "Statiskā resursdatora informācija (katru dienu · ziņots pirms {age})",
+    "static_facts_never": "Statiskā resursdatora informācija (katru dienu · vēl nav ziņots)",
     "cpu_model": "CPU modelis",
     "mem_avail": "Brīvā atmiņa",
     "swap": "Izmantotais swap",
@@ -3815,6 +3817,8 @@
     },
     "alloc": {
       "title": "Sadalījums",
+      "configured": "Konfigurētie mērķi un sadalījums (plānots, nav reāllaikā)",
+      "box_title": "Konfigurēts (plānots)",
       "hint": "Iestata administratori darbvietas iestatījumos. Šeit tikai lasīšanai.",
       "planned": "plānots",
       "edit": "Rediģēt darbvietas iestatījumos",

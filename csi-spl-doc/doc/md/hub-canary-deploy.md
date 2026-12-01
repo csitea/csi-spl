@@ -1,9 +1,13 @@
 # Hub canary deploy (Cloud Run radar step 3, SPL-2249)
 
 Status: **on master** since `e32bef074`. cnf `hub.cloud_run.canary.enabled`
-is `true` on **dev** (owner GO HUM-10 msg `828eb2f5`, 2026-10-18, t1 poll
-`35012991`) and on **prd** (owner GO HUM-10 msg `320a8bfd`, t1 `8f476aa8`,
+is `true` on **prd** (owner GO HUM-10 msg `320a8bfd`, t1 `8f476aa8`,
 poll `a71b612b`: "roll prd through the canary from the next hub deploy").
+It is `false` on **dev** again since SPL-6925 (owner GO HUM-10 msg `89816da8`,
+t1 `d14b7820`, poll `c31f5a38`, speed-up action 3 of
+`csi-spl-doc/specs/133-ci-gate-analysis/feature-delivery-speedup-panel-2026-11-30.md`):
+dev and prd roll in parallel, so the dev canary held nothing back from prd.
+It was on from 2026-10-18 (msg `828eb2f5`, t1 poll `35012991`).
 
 ## 1. What it does
 
@@ -23,9 +27,17 @@ the 032 domain mappings and the WUI's Firebase rewrite both honour.
    `https://canary---<service run.app host>`.
 3. At 0 %: three `/v1/health` probes on that URL, and `/version .commit`
    equals the commit being deployed.
-4. `update-traffic --to-tags canary=<percent>` (default 10 %). For
-   `<minutes>` (default 10) the tag URL is probed every 30 s; two failures in
-   a row fail the canary.
+4. `update-traffic --to-tags canary=<percent>` (default 10 %). For up to
+   `<minutes>` (the cap, 10) the tag URL is probed every `probe_interval_s`
+   (30 s); two failures in a row fail the canary. The window ends early
+   (SPL-6925) once `min_minutes` (3) have passed AND `min_requests` (7)
+   probes have answered, every one of them 200. 7 is the number of probes a
+   3 min window holds at 30 s (t = 0, 30 .. 180 s), so at these values both
+   conditions are met at the same probe. With a longer interval the count
+   decides; with a shorter one the floor does. One non-200 probe keeps the
+   window open to the cap. The time is counted as the sleeps between probes,
+   so a slow probe can only make the window longer. Without `min_minutes`
+   the floor equals the cap: the full window, as before.
 5. After `metrics_lag_s` (default 120 s, Cloud Run metrics arrive late),
    Monitoring `run.googleapis.com/request_count` of the new revision over the
    window, by response class. It fails when
@@ -33,6 +45,9 @@ the 032 domain mappings and the WUI's Firebase rewrite both honour.
    - no WebSocket upgrade (1xx) reached it although its share of the old
      revision's upgrades predicts 5 or more, or
    - Monitoring cannot be read (fail closed).
+
+   The gate is the same for an early-ended window, read over that shorter
+   window. A pass after an early end takes about 3 + 2 min instead of 12.
 6. Pass: `update-traffic --to-latest --remove-tags canary`, the latest 100 %
    shape that `do_heal_hub_deploy` and `do_gcp_hub_restart` need. Fail:
    `update-traffic --to-revisions <old>=100 --remove-tags canary`, rc 1, the
@@ -46,7 +61,7 @@ the 032 domain mappings and the WUI's Firebase rewrite both honour.
 | file | change |
 |---|---|
 | `csi-spl-iac/src/terraform/030-cloud-run-hub/04-cloud-run-service.tf` | `traffic` joins `lifecycle.ignore_changes`: the split belongs to workflow 20, like the image. An apply mid-canary never snaps it to latest, nor un-pins a rolled-back service. |
-| `csi-spl-cnf/csi-spl/all.env.yaml` | `hub.cloud_run.canary`: `enabled: false`, `percent: 10`, `minutes: 10`, `tag: canary`, `probe_interval_s: 30`, `metrics_lag_s: 120`, `max_5xx: 3`, `max_5xx_pct: 1`, `verify_margin_s: 300` (SPL-3461). No tfvars change. |
+| `csi-spl-cnf/csi-spl/all.env.yaml` | `hub.cloud_run.canary`: `enabled: false`, `percent: 10`, `minutes: 10`, `min_minutes: 3`, `min_requests: 7` (SPL-6925), `tag: canary`, `probe_interval_s: 30`, `metrics_lag_s: 120`, `max_5xx: 3`, `max_5xx_pct: 1`, `verify_margin_s: 300` (SPL-3461). No tfvars change. |
 | `.github/workflows/20_hub-build-deploy.yml` | the roll step runs `do_canary_hub_deploy` when the cnf flag is `true`, else the straight roll as today. |
 | `csi-spl-iac/src/terraform/030-cloud-run-hub/04-cloud-run-service.tf` (SPL-4298) | the revision name is NOT in `ignore_changes`. Workflow 20 names each revision it deploys; ignoring the name (SPL-3997) made every changed template re-send that name, and Cloud Run refused it with 409. `module.revision` (`030-cloud-run-hub/revision-name`) sends the live name while terraform's inputs (hashed into the template label `tf-template`) and the plain env match the live template, so a deploy leaves the plan clean; anything changed gets a fresh `<service>-tf-<8 hex>`. 030 reads the live service for it, so an estate's very first create of the hub sets `TF_VAR_service_exists=false`. Limit (R7 c-540, W1 and W2): only the label and the plain env are compared, so a hashed field (cpu, memory, scaling, a secret pin) changed outside terraform with `gcloud run services update` goes unseen. The apply that reverts it re-sends the live name and gets the 409 again. Change those fields through cnf and a 030 apply. If one was changed out of band, any cnf change that alters the hash gets a fresh name; `-replace` would replace the service, and `deletion_protection` refuses it. Tests: `hub-revision-ignored-030.tst.sh`, `revision-name-030.tst.sh`. |
 | `csi-spl-orc/src/bash/run/check-hub-deploy.func.sh` | traffic not 100 % on the latest ready revision is `unhealthy` (rc 4). Without it a rolled-back canary (template on the new image, old revision pinned) read `current`. SPL-3461: without `SPL_HUB_IMAGE_TAG` (the hourly workflow 00 watch, an operator), a two-revision split whose latest ready revision is younger than `minutes` + `verify_margin_s` (900 s by default, counted from the revision's creation) is `rolling`, rc 0: a canary in flight. An older split, a rolled-back canary, a three-revision split, an unreadable revision age and a deploy's own verify stay rc 4. |

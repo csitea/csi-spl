@@ -19,7 +19,11 @@
 #  11. the gate on 2026-10-16's measured prd numbers: the 5xx limit alone
 #      PASSES the stuck window (7 of 1767), the WS rule FAILS it
 #  12. cnf knobs are validated (percent 1..50, a Cloud Run tag)
-#  13. workflow 20 runs it when cnf hub.cloud_run.canary.enabled is true
+#  13. workflow 20 runs it when cnf hub.cloud_run.canary.enabled is true;
+#      dev off, prd on (SPL-6925)
+#  14. the window ends on evidence (SPL-6925): min_requests clean probes
+#      after min_minutes end it early; one non-200 or too few probes run it
+#      to the minutes cap; 2 non-200 in a row still fail (stub probe)
 # gcloud, curl and sleep are stubs. The gcloud stub keeps the service's
 # traffic state in $ST (before|tagged|split|promoted|pinned); the curl stub
 # answers health from $HEALTH (one code per call, the last repeats),
@@ -112,8 +116,8 @@ has '^gcloud run services update-traffic csi-spl-hub-dev --to-latest --remove-ta
   && pass "1. promote = --to-latest, tag removed (the shape heal and restart need)" || fail "1. promote: $(mut)"
 ! has '--to-revisions=' && [[ "$(nmut)" -eq 3 ]] && pass "1. exactly 3 mutations, no pin" || fail "1. mutations: $(mut)"
 has '^curl .*https://canary---hub.example.com/v1/health' && pass "1. probes go to the tag URL, not the service URL" || fail "1. probe url"
-[[ "$(grep -c 'canary---hub.example.com/v1/health' "$T/calls.log")" -eq 23 ]] \
-  && pass "1. 3 probes at 0 % + 20 over 10 min every 30 s" || fail "1. probes: $(grep -c 'canary---hub.example.com/v1/health' "$T/calls.log")"
+[[ "$(grep -c 'canary---hub.example.com/v1/health' "$T/calls.log")" -eq 10 ]] && grep -q '7 clean probes over 180 s (floor 3 min, min_requests 7): window ends early, cap was 20' "$T/out" \
+  && pass "1. 3 probes at 0 % + 7 clean ones over 3 min: the window ends early (cap 20)" || fail "1. probes: $(grep -c 'canary---hub.example.com/v1/health' "$T/calls.log") $(cat "$T/out")"
 has 'revision_name="r-2"' && pass "1. Monitoring is read for the new revision" || fail "1. no Monitoring read for r-2"
 
 # --- 2. 5xx gate ----------------------------------------------------------------
@@ -122,6 +126,7 @@ canary before 200 DRY_RUN=0 MON_r_2="100 50 0 0 5"; rc=$?
   && pass "2. 5 of 155 5xx: rc 1, the old revision pinned" || fail "2. rc=$rc st=$(cat "$T/st") $(cat "$T/out")"
 has '^gcloud run services update-traffic csi-spl-hub-dev --to-revisions=r-1=100 --remove-tags=canary ' && ! has '--to-latest' \
   && pass "2. pin r-1=100, tag removed, never --to-latest" || fail "2. $(mut)"
+grep -q 'window ends early' "$T/out" && pass "2. an early-ended window still rolls back on the 5xx gate" || fail "2. no early end: $(cat "$T/out")"
 
 # --- 3. WS gate -----------------------------------------------------------------
 canary before 200 DRY_RUN=0 MON_r_2="0 40 0 0 0"; rc=$?
@@ -198,18 +203,49 @@ knob() { printf 'env:\n  hub:\n    service_name: s\n    cloud_run:\n      canary
 grep -q 'percent must be 1..50' <<<"$(knob '{percent: 60}')" && pass "12. percent 60 refused" || fail "12. percent 60"
 grep -q 'is not a Cloud Run tag' <<<"$(knob '{tag: Bad_Tag}')" && pass "12. a bad tag refused" || fail "12. bad tag"
 grep -q 'positive integers' <<<"$(knob '{minutes: 0}')" && pass "12. minutes 0 refused" || fail "12. minutes 0"
+grep -q 'positive integers' <<<"$(knob '{min_requests: 0}')" && pass "12. min_requests 0 refused" || fail "12. min_requests 0"
+grep -q 'exceeds the cap minutes 10' <<<"$(knob '{min_minutes: 11}')" && pass "12. min_minutes over the cap refused" || fail "12. min_minutes 11"
+floor() { printf 'env:\n  hub:\n    service_name: s\n    cloud_run:\n      canary: %s\n' "$1" >"$T/k.yaml"
+  env PROJ_PATH="$PROJ_ROOT" SPL_CNF="$T/k.yaml" ENV=dev bash -c 'do_log() { echo "$*"; }; source "$PROJ_PATH/src/bash/run/canary-hub-deploy.func.sh"; _chd_cnf && echo "$CHD_FLOOR $CHD_NREQ"'; }
+[[ "$(floor '{}')" == "10 1" ]] && pass "12. no min_minutes: the floor is the cap (no early end, as before SPL-6925)" || fail "12. floor default: $(floor '{}')"
 
 # --- 13. workflow 20 ------------------------------------------------------------------------------
 grep -q 'canary=$(yq -r ".env.hub.cloud_run.canary.enabled // false"' "$WF" && pass "13. wf 20 reads cnf hub.cloud_run.canary.enabled" || fail "13. no canary cnf read in $WF"
 grep -qF 'DRY_RUN=0 GCP_ACCOUNT="$DEPLOY_SA" IMAGE_REF="$IMAGE_REF" EXPECT_COMMIT="$GITHUB_SHA" \' "$WF" && grep -qF './csi-spl-orc/run -a do_canary_hub_deploy | tee' "$WF" \
   && pass "13. wf 20 runs do_canary_hub_deploy with the minted image and the commit" || fail "13. no canary run in $WF"
-# the owner's go is per env: dev on (HUM-10 msg 828eb2f5, 2026-10-18), prd on (HUM-10 msg 320a8bfd);
-# all stays off, so a new env rolls straight until its own go
-for e in dev prd; do
-  v="$(yq -r '.env.hub.cloud_run.canary.enabled // "unset"' "$APP_ROOT/csi-spl-cnf/csi-spl/$e.env.yaml")"
-  [[ "$v" == true ]] && pass "13. cnf $e: canary enabled (owner go)" || fail "13. cnf $e canary.enabled=$v"
-done
+# the owner's go is per env: prd on (HUM-10 msg 320a8bfd); dev was on (msg
+# 828eb2f5, 2026-10-18) and is off again (SPL-6925, poll c31f5a38: dev and prd
+# roll in parallel). all stays off, so a new env rolls straight until its own go
+v="$(yq -r '.env.hub.cloud_run.canary.enabled // "unset"' "$APP_ROOT/csi-spl-cnf/csi-spl/prd.env.yaml")"
+[[ "$v" == true ]] && pass "13. cnf prd: canary enabled (owner go)" || fail "13. cnf prd canary.enabled=$v"
+v="$(yq -r '.env.hub.cloud_run.canary.enabled' "$APP_ROOT/csi-spl-cnf/csi-spl/dev.env.yaml")"
+[[ "$v" == false ]] && pass "13. cnf dev: canary off (SPL-6925)" || fail "13. cnf dev canary.enabled=$v"
+v="$(yq -r '.env.hub.cloud_run.canary | "\(.min_minutes) \(.min_requests) \(.minutes)"' "$APP_ROOT/csi-spl-cnf/csi-spl/all.env.yaml")"
+[[ "$v" == "3 7 10" ]] && pass "13. cnf all: floor 3 min, 7 clean probes, cap 10 min" || fail "13. cnf all canary floor/count/cap=$v"
 v="$(yq -r '.env.hub.cloud_run.canary.enabled // "unset"' "$APP_ROOT/csi-spl-cnf/csi-spl/all.env.yaml")"
 [[ "$v" == false || "$v" == unset ]] && pass "13. cnf all: canary not enabled by default" || fail "13. cnf all canary.enabled=$v"
+
+# --- 14. the window ends on evidence (stub probe) -------------------------------------------------
+# watch <minutes> <min_minutes> <min_requests> <interval> <codes...> -> "rc probes", the
+# codes one per probe (the last repeats); the output in $T/watch
+watch() {
+  local m="$1" f="$2" r="$3" e="$4"; shift 4; printf '%s\n' "$@" >"$T/codes"; : >"$T/nprobe"
+  env PROJ_PATH="$PROJ_ROOT" CHD_MIN="$m" CHD_FLOOR="$f" CHD_NREQ="$r" CHD_EVERY="$e" CODES="$T/codes" NP="$T/nprobe" bash -c '
+    sleep() { :; }
+    source "$PROJ_PATH/src/bash/run/canary-hub-deploy.func.sh"
+    _chd_probe() { local c; echo x >>"$NP"; c=$(sed -n 1p "$CODES"); [ "$(wc -l <"$CODES")" -gt 1 ] && sed -i 1d "$CODES"; [ "$c" = 200 ]; }
+    _chd_watch https://canary.example.com; echo "rc=$?"' >"$T/watch" 2>&1
+  echo "$(sed -n 's/^rc=//p' "$T/watch") $(wc -l <"$T/nprobe")"
+}
+[[ "$(watch 10 3 7 30 200)" == "0 7" ]] && grep -q 'window ends early' "$T/watch" \
+  && pass "14. 7 clean probes over 3 min: the window ends at probe 7, not 20" || fail "14. clean: $(watch 10 3 7 30 200) $(cat "$T/watch")"
+[[ "$(watch 10 3 7 30 200 200 503 200)" == "0 20" ]] && ! grep -q 'window ends early' "$T/watch" \
+  && pass "14. one 503 probe: no early end, the window runs to the cap (20)" || fail "14. one 503: $(watch 10 3 7 30 200 200 503 200)"
+[[ "$(watch 10 3 25 30 200)" == "0 20" ]] && ! grep -q 'window ends early' "$T/watch" \
+  && pass "14. too few requests (25 wanted, the cap holds 20): waits to the cap" || fail "14. too few: $(watch 10 3 25 30 200)"
+[[ "$(watch 10 3 7 60 200)" == "0 7" ]] && pass "14. interval 60 s: the count binds (probe 7 at 360 s, floor at probe 4)" || fail "14. interval 60: $(watch 10 3 7 60 200)"
+[[ "$(watch 10 3 7 10 200)" == "0 19" ]] && pass "14. interval 10 s: the floor binds (probe 19 at 180 s)" || fail "14. interval 10: $(watch 10 3 7 10 200)"
+[[ "$(watch 10 3 7 30 200 503 503 200)" == "1 3" ]] && pass "14. 2 failed probes in a row still fail the canary, as before" || fail "14. 2 in a row: $(watch 10 3 7 30 200 503 503 200)"
+[[ "$(watch 10 10 1 30 200)" == "0 20" ]] && pass "14. floor = cap (no min_minutes): the full window, as before" || fail "14. floor=cap: $(watch 10 10 1 30 200)"
 
 [[ $fails -eq 0 ]] && echo "PASS: all canary-hub-deploy assertions" || { echo "FAILED: $fails"; exit 1; }

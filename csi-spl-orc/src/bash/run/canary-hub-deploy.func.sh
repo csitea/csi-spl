@@ -14,7 +14,10 @@
 # @description   3. pre-traffic probes on that URL: /v1/health 200 and, with
 # @description      EXPECT_COMMIT, /version .commit == it
 # @description   4. update-traffic --to-tags <tag>=<percent>; for <minutes> probe
-# @description      the tag URL every <probe_interval_s>; 2 non-200 in a row fail
+# @description      the tag URL every <probe_interval_s>; 2 non-200 in a row fail.
+# @description      The window ends early (SPL-6925) once <min_minutes> passed
+# @description      AND <min_requests> probes answered, every one of them 200;
+# @description      one non-200 keeps it open to the <minutes> cap
 # @description   5. after <metrics_lag_s>, Monitoring request_count of the NEW
 # @description      revision over the window, by response class. Fail when
 # @description      5xx >= max_5xx AND 5xx > max_5xx_pct % of its requests, or
@@ -25,7 +28,8 @@
 # @description      do_heal_hub_deploy and do_gcp_hub_restart need); fail: pin
 # @description      the old revision at 100 %, rc 1. Both remove the tag.
 # @description Knobs: cnf env.hub.cloud_run.canary (enabled, percent, minutes,
-# @description tag, probe_interval_s, metrics_lag_s, max_5xx, max_5xx_pct).
+# @description min_minutes, min_requests, tag, probe_interval_s, metrics_lag_s,
+# @description max_5xx, max_5xx_pct). min_minutes unset = minutes: no early end.
 # @description Identity: the env's project SA (do_gcp_pin_account), --account
 # @description on every gcloud call; never the owner account.
 # @param ENV (required) - dev or prd
@@ -80,9 +84,11 @@ _chd_cnf() {
   CHD_TAG="$(jq -r '.tag // "canary"' <<<"$c")" CHD_EVERY="$(jq -r '.probe_interval_s // 30' <<<"$c")"
   CHD_LAG="$(jq -r '.metrics_lag_s // 120' <<<"$c")" CHD_MAX5="$(jq -r '.max_5xx // 3' <<<"$c")"
   CHD_MAX5P="$(jq -r '.max_5xx_pct // 1' <<<"$c")"
-  for v in "$CHD_MIN" "$CHD_EVERY" "$CHD_MAX5" "$CHD_MAX5P"; do
-    [[ "$v" =~ ^[1-9][0-9]*$ ]] || { do_log "FATAL cnf hub.cloud_run.canary: minutes, probe_interval_s, max_5xx, max_5xx_pct must be positive integers, got: $v"; return 1; }
+  CHD_FLOOR="$(jq -r --arg m "$CHD_MIN" '.min_minutes // $m' <<<"$c")" CHD_NREQ="$(jq -r '.min_requests // 1' <<<"$c")"
+  for v in "$CHD_MIN" "$CHD_EVERY" "$CHD_MAX5" "$CHD_MAX5P" "$CHD_FLOOR" "$CHD_NREQ"; do
+    [[ "$v" =~ ^[1-9][0-9]*$ ]] || { do_log "FATAL cnf hub.cloud_run.canary: minutes, min_minutes, min_requests, probe_interval_s, max_5xx, max_5xx_pct must be positive integers, got: $v"; return 1; }
   done
+  ((CHD_FLOOR <= CHD_MIN)) || { do_log "FATAL cnf hub.cloud_run.canary.min_minutes $CHD_FLOOR exceeds the cap minutes $CHD_MIN"; return 1; }
   [[ "$CHD_LAG" =~ ^[0-9]+$ ]] || { do_log "FATAL cnf hub.cloud_run.canary.metrics_lag_s must be an integer, got: $CHD_LAG"; return 1; }
   [[ "$CHD_PCT" =~ ^[0-9]+$ ]] && ((CHD_PCT >= 1 && CHD_PCT <= 50)) ||
     { do_log "FATAL cnf hub.cloud_run.canary.percent must be 1..50, got: $CHD_PCT"; return 1; }
@@ -106,7 +112,7 @@ _chd_read() {
 _chd_status() {
   echo "canary: $ENV $CHD_SVC image=$CHD_IMAGE"
   jq -r '.status.traffic[]? | "  traffic \(.revisionName) \(.percent // 0)%\(if .tag then " tag=\(.tag) \(.url // "")" else "" end)"' <<<"$CHD_JSON"
-  echo "  knobs percent=$CHD_PCT minutes=$CHD_MIN tag=$CHD_TAG probe_interval_s=$CHD_EVERY metrics_lag_s=$CHD_LAG max_5xx=$CHD_MAX5 max_5xx_pct=$CHD_MAX5P"
+  echo "  knobs percent=$CHD_PCT minutes=$CHD_MIN min_minutes=$CHD_FLOOR min_requests=$CHD_NREQ tag=$CHD_TAG probe_interval_s=$CHD_EVERY metrics_lag_s=$CHD_LAG max_5xx=$CHD_MAX5 max_5xx_pct=$CHD_MAX5P"
 }
 
 # _chd_mutate <dry> <gcloud args...> -> runs or prints one mutating gcloud call
@@ -134,7 +140,7 @@ _chd_run() {
   _chd_mutate "$dry" run services update "$CHD_SVC" --image="$IMAGE_REF" --no-traffic --tag="$CHD_TAG" || return 1
   if [[ "$dry" == 1 ]]; then
     _chd_mutate 1 run services update-traffic "$CHD_SVC" --to-tags="$CHD_TAG=$CHD_PCT"
-    echo "canary: DRY_RUN then probes ${CHD_TAG}---<host>/v1/health every ${CHD_EVERY}s for ${CHD_MIN} min, reads the 5xx/1xx gate, and promotes (--to-latest) or pins $CHD_OLD"
+    echo "canary: DRY_RUN then probes ${CHD_TAG}---<host>/v1/health every ${CHD_EVERY}s for ${CHD_FLOOR}..${CHD_MIN} min (early end after $CHD_NREQ clean probes), reads the 5xx/1xx gate, and promotes (--to-latest) or pins $CHD_OLD"
     return 0
   fi
   _chd_read || return 1
@@ -167,12 +173,19 @@ _chd_probe() {
   [[ "$got" == "$EXPECT_COMMIT" ]] || { echo "canary: $url/version commit '${got:0:12}' != ${EXPECT_COMMIT:0:12}"; return 1; }
 }
 
-# _chd_watch <url> -> 0 unless 2 probes in a row fail over CHD_MIN minutes
+# _chd_watch <url> -> 0 unless 2 probes in a row fail over CHD_MIN minutes.
+# Ends early once CHD_FLOOR minutes passed and CHD_NREQ probes all answered
+# 200. Time is counted as the sleeps between probes, so a slow probe only
+# makes the real window longer than the floor, never shorter.
 _chd_watch() {
-  local url="$1" i miss=0 n=$(( (CHD_MIN * 60 + CHD_EVERY - 1) / CHD_EVERY ))
+  local url="$1" i miss=0 bad=0 n=$(( (CHD_MIN * 60 + CHD_EVERY - 1) / CHD_EVERY ))
   for ((i = 1; i <= n; i++)); do
-    if _chd_probe "$url" 1 >/dev/null; then miss=0; else miss=$((miss + 1)); fi
+    if _chd_probe "$url" 1 >/dev/null; then miss=0; else miss=$((miss + 1)) bad=$((bad + 1)); fi
     ((miss >= 2)) && { echo "canary: 2 failed probes in a row at $i/$n"; return 1; }
+    if ((bad == 0 && i >= CHD_NREQ && (i - 1) * CHD_EVERY >= CHD_FLOOR * 60 && i < n)); then
+      echo "canary: $i clean probes over $(( (i - 1) * CHD_EVERY )) s (floor $CHD_FLOOR min, min_requests $CHD_NREQ): window ends early, cap was $n"
+      return 0
+    fi
     ((i < n)) && sleep "$CHD_EVERY"
   done
   return 0

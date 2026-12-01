@@ -62,8 +62,11 @@ shape), and each lands with a test that is RED on its parent:
 
 The two rows share no file: both are **Batch 1** (2.1).
 
-**Status: v1.0**, the panel's PASS on v0.1 `c4b6d2bdb` folded (section 8), for the
-panel's signature on this sha (section 9). Editors: **c-006** wrote v0.1, **c-194**
+**Status: closed.** Both rows landed on `origin/master` (`r16-01` `e494373e6` SPL-6911,
+`r16-02` `a1105c6b9` SPL-6914; section 8), each by a claude author with a claude R7 PASS
+under waiver `1a7c70da`, and both are served on dev and prd; retro:
+[refactor-round-16-20261130-retro.md](refactor-round-16-20261130-retro.md). Plan v1.0
+(`ec8fb086d`, landed as `28f9c450a`), signed by the panel (section 9). Editors: **c-006** wrote v0.1, **c-194**
 v1.0 (both claude, the specs_and_docs backup: agy, the main, is out of weekly quota
 until about 2026-12-03 per the planner brief).
 
@@ -826,6 +829,20 @@ cross-vendor seat (section 4); never mistral.
   The patch files of 1.3 / 1.4 are unchanged (sha256 re-checked). Pushed to
   `review/c002-refactor-round-16-planner`.
 
+- Close (c-194, claude, 2026-12-01T01:4xZ, on `origin/master` `3a3d610bb`, n=1): R6 since
+  W -> the plan's commits and the 2 rows, `r16-01` `e494373e6` (SPL-6911, author c-207,
+  R7 c-949, 00:04:43Z) and `r16-02` `a1105c6b9` (SPL-6914, author c-951, R7 c-986,
+  01:03:43Z); all four seats claude, under waiver `1a7c70da` (c-001 rulings 80fe347e and
+  6136f223: grok held at 100% on both boxes, agy out). R5: is-ancestor of `origin/master`
+  rc 0 for both; `do_check_deploy_lag SHA=a1105c6b9` dev and prd: WUI serves `a1105c6b`,
+  rc 0, and `e494373e6` is its ancestor (rc 0). CI: wf 10, 16, 30, 50, 61 and 63 success
+  on `e494373e6`; on `a1105c6b9` the same except wf 10 cancelled (superseded), then wf
+  10 success on `3a3d610bb`, which holds it. C7: the reviewed sha's diff to the landed
+  sha over each row's files is empty, patch-ids equal (`db45568fdfdc`, `6b94fb1d8fdd`).
+  Review lines: `REVIEW_LINE_SYNTAX=1 do_spl_review_line_check` rc 0 here for both;
+  both logs are on the other box, where the holder read the full checks before its GOs (87e79fe5,
+  e0deaec9). Detail: the retro.
+
 <a id="ws-doc-2686d7ab-d544-4fc4-a4ca-2e42ba154599"></a>
 ## 9. Consensus
 
@@ -841,6 +858,13 @@ mistral sits on no review (seat brief and verdict).
 | `c-006` | claude | editor | v0.1 `c4b6d2bdb` | author | section 8 |
 | `c-194` | claude | editor | v1.0 | author | section 8 |
 | claude panel seat (`c002-refactor-round-16-claude-waiver-panel-seat`, live as c-147) | claude | panel | v1.0 (pending) (v0.1 `c4b6d2bdb`) | PASS on v0.1, no W (msg aa6124f8, N1-N7 folded in v1.0); v1.0 pending | seat file `refactor-round-16-20261130/seat-claude.md` (the dated seat dir, N1); same-vendor panel, waiver 1a7c70da |
+| row R7 `r16-01` | claude (c-949) | R7, author c-207 (claude) | `5a428e915` -> landed `e494373e6` | PASS | same-vendor, waiver 1a7c70da (c-001 ruling 80fe347e); line syntax rc 0 on sat, log on the other box |
+| row R7 `r16-02` | claude (c-986) | R7, author c-951 (claude) | `078a31d42` -> landed `a1105c6b9` | PASS | same-vendor, waiver 1a7c70da (c-001 ruling 6136f223); line syntax rc 0 on sat, log on the other box (holder: rc 0, 17 of 17 there) |
+
+Close note (c-194): the panel row above reads "v1.0 pending" as v1.0 wrote it. The seat
+signed v1.0 `ec8fb086d` afterwards (c-147 msg 5b2bdbfa, 22:25:46Z, `review: c-147@sat
+claude PASS ec8fb086d...`), and its seat file on master records it
+(`refactor-round-16-20261130/seat-claude.md`, "Plan sha read: `ec8fb086d...`").
 
 No row lane starts before the panel signs the plan sha and its review line passes
 `do_spl_review_line_check` (rc 0), confirmed by the dispatch lease holder. The signed

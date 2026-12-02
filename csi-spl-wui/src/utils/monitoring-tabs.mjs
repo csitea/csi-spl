@@ -15,6 +15,7 @@
 // SPL-3250: the Event log is a tab too, /monitoring/events (the old /events page, moved).
 
 import { productPath } from './signed-out-redirect.mjs'
+import { BOOT_READ_TIMEOUT_MS } from './fetch-timeouts.mjs'
 
 /** The tabs in their order. `ready: false` reserves an id and its path for a
  *  tab whose page does not exist yet: the bar never draws it. */
@@ -71,6 +72,26 @@ export const MONITORING_DEFAULT_PATH = visibleMonitoringTabs()[0].path
  */
 export function monitoringLandingPath(who = {}) {
   return visibleMonitoringTabs(who)[0]?.path ?? MONITORING_DEFAULT_PATH
+}
+
+/** SPL-7045: how long bare /monitoring waits on GET /v1/view/me before it
+ *  lands as a reader whose me read failed: the boot read budget. */
+export const MONITORING_ME_WAIT_MS = BOOT_READ_TIMEOUT_MS
+
+/**
+ * SPL-7045 (N2 of SPL-6995): settles when the me read settles (answer or
+ * failure) or after `ms`, whichever is first, so /monitoring never waits on
+ * a read that never answers. `timer` is injectable for the unit test.
+ * @param {Promise<unknown>} read access.load()
+ * @param {number} [ms]
+ * @param {{ set: (fn: () => void, ms: number) => unknown, clear: (id: unknown) => void }} [timer]
+ * @returns {Promise<void>}
+ */
+export function monitoringMeWait(read, ms = MONITORING_ME_WAIT_MS, timer = { set: (fn, n) => setTimeout(fn, n), clear: (id) => clearTimeout(id) }) {
+  let id
+  const bound = new Promise((resolve) => { id = timer.set(resolve, ms) })
+  /* a failed me read ends the wait like an answer: the page lands as for no me (Agents) */
+  return Promise.race([Promise.resolve(read).catch(() => {}), bound]).then(() => { timer.clear(id) })
 }
 
 /**

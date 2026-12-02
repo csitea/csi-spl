@@ -7,6 +7,10 @@
 //      current one; a locale prefix is kept
 //   2  CONTROL: a plain member does not see Lanes, so lands on
 //      /monitoring/agents, the first tab it sees; no read the hub refuses
+//   3  SPL-7045: a me read that never answers (mock spool.mock.me.hang)
+//      still lands: on /monitoring/agents, the tab of a reader whose me read
+//      failed, within the bound (MONITORING_ME_WAIT_MS, 10 s) plus slack,
+//      never an empty body for good
 //
 // The mock me carries a role and permissions only (utils/act-as-mock.mjs),
 // so the owner's side is played by role admin: monitoringStaff() reads the
@@ -45,6 +49,7 @@ const VIEWPORTS = [
 const SESSION = JSON.stringify({ hum: 'HUM-1', name: 'FirstName LastName', email: 'member@example.com', t: 'mock' })
 const ADMIN = { 'spool.mock.me': JSON.stringify({ role: 'admin', permissions: ['topics.read'] }) }
 const MEMBER = { 'spool.mock.me': JSON.stringify({ role: 'developer', permissions: ['topics.read'] }) }
+const HUNG = { ...ADMIN, 'spool.mock.me.hang': 'true' }
 
 async function open(browser, vp, path, seed) {
   const ctx = await browser.createBrowserContext()
@@ -60,7 +65,7 @@ async function open(browser, vp, path, seed) {
   return { p, ctx, errors }
 }
 
-const at = (p, want) => p.waitForFunction((w) => location.pathname === w, { timeout: 15000 }, want).then(() => true, () => false)
+const at = (p, want, timeout = 15000) => p.waitForFunction((w) => location.pathname === w, { timeout }, want).then(() => true, () => false)
 const where = (p) => p.evaluate(() => location.pathname)
 /* the bar once its tab marked current is drawn: [tab id, aria-current] in order */
 const bar = async (p, current) => {
@@ -98,6 +103,16 @@ try {
       const no = (await refused(p)).filter((r) => r.includes('lanes'))
       ok(`${tag} 2 member: no lanes read the hub refuses`, no.length === 0, no)
       ok(`${tag} 2 member: no page error`, errors.length === 0, errors)
+      await ctx.close()
+    }
+    /* 3 SPL-7045: the me read never answers; the wait is bounded */
+    {
+      const { p, ctx, errors } = await open(browser, vp, '/monitoring', HUNG)
+      const t0 = Date.now()
+      ok(`${tag} 3 hung me: /monitoring lands on /monitoring/agents within 10 s + 5 s slack`, await at(p, '/monitoring/agents', 15000), { path: await where(p), ms: Date.now() - t0 })
+      const tabs = await bar(p, 'agents')
+      ok(`${tag} 3 hung me: Agents is the current tab`, tabs.some(([id, cur]) => id === 'agents' && cur === 'page'), tabs)
+      ok(`${tag} 3 hung me: no page error`, errors.length === 0, errors)
       await ctx.close()
     }
   }

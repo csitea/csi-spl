@@ -52,7 +52,7 @@
 import { useOperatorPane } from '~/stores/operator-pane'
 import { useAccessStore } from '~/stores/access'
 import { useOperatorReader } from '~/composables/useOperatorReader'
-import { monitoringLandingPath, monitoringStaff, monitoringTabFor, visibleMonitoringTabs } from '~/utils/monitoring-tabs.mjs'
+import { monitoringLandingPath, monitoringMeWait, monitoringStaff, monitoringTabFor, visibleMonitoringTabs } from '~/utils/monitoring-tabs.mjs'
 import { productPath } from '~/utils/signed-out-redirect.mjs'
 
 const { t } = useI18n({ useScope: 'global' })
@@ -85,10 +85,12 @@ function showActiveTab() {
 /* /monitoring has no page of its own: it lands on the first tab THIS reader
    sees (spec 153 3.35, SPL-6995: Lanes, else Agents). It waits for
    /v1/view/me (meRead) rather than guess: before it, a workspace owner reads
-   as a plain member and would land on Agents. In the browser only, so the
-   prerendered page is the bar, never a redirect. */
+   as a plain member and would land on Agents. SPL-7045: never forever; a
+   me read with no answer in MONITORING_ME_WAIT_MS lands as a failed one
+   (Agents). In the browser only, so the prerendered page is the bar, never
+   a redirect. */
 onMounted(() => {
-  void access.load().finally(() => { meRead.value = true })
+  void monitoringMeWait(access.load()).then(() => { meRead.value = true })
   watch([() => route.path, meRead], ([p, read]) => {
     if (read && productPath(p) === '/monitoring') void navigateTo(localePath(monitoringLandingPath(who.value)), { replace: true })
   }, { immediate: true })

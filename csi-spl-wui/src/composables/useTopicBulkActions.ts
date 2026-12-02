@@ -33,7 +33,8 @@
  * resources and Close lanes are one bar button, Free up, whose menu lists
  * the two (TopicBulkFreeMenu.vue), as the card menu does: one request per
  * topic (api.setTopicFree, scope all or lanes); a topic the hub refuses
- * (paused, archived, the policy) stays ticked and is counted.
+ * (paused, archived, the policy) stays ticked and is counted. Close and
+ * Discard (definitions 3-4) join that menu, confirmed once with the count.
  */
 import { ref } from 'vue'
 import { useTopicSelect } from '~/composables/useTopicSelect'
@@ -46,6 +47,8 @@ import { useTopicBulkNotice } from '~/composables/useTopicBulkNotice'
 import { useChannelStore } from '~/stores/channel'
 import type { TopicPick, TopicSelectAction } from '~/stores/topicSelect'
 import type { AiPrompt } from '~/utils/msg-ai-actions.mjs'
+import { closeDoneKey } from '~/utils/topic-free.mjs'
+import { confirmTopicClose, type TopicCloseAct } from '~/composables/useTopicCloseAsk'
 
 /** What the Delete confirm answered: delete, archive instead, or cancel (null). */
 export type TopicBulkDeleteAnswer = 'delete' | 'archive' | null
@@ -65,7 +68,7 @@ export function useTopicBulkAiAsk() {
 }
 
 /* the bar asks, the Free up menu answers: the point it opens at and the picked scope (null = closed) */
-const freeAsk = ref<{ x: number, y: number, answer: (scope: 'all' | 'lanes' | null) => void } | null>(null)
+const freeAsk = ref<{ x: number, y: number, answer: (pick: 'all' | 'lanes' | 'close' | 'discard' | null) => void } | null>(null)
 /** The bar's Free up menu (spec 186 7.1.9): open while set. */
 export function useTopicBulkFreeAsk() {
   return freeAsk
@@ -131,19 +134,33 @@ export function useTopicBulkActions() {
   registerAction({ id: 'copy-link', icon: 'copy', labelKey: 'topic_select.bulk.copy_link', local: true, run: (sel) => copyLinks(sel) })
   registerAction({ id: 'delete', icon: 'delete', labelKey: 'topic_select.bulk.delete', local: true, run: () => bulkDelete() })
   registerAction(useTopicBulkAi(api, each, () => store.count))
-  registerAction(useTopicBulkFree(api, each))
+  registerAction(useTopicBulkFree(api, each, async (act, p) => {
+    const id = await openerOf(api, p.task_id)
+    await api.closeTopic(p.task_id, act, id)
+    dropEverywhere(id)
+  }, () => store.count))
 }
 
 /** The Free up button (spec 186 7.1.9): its menu opens under it; a pick asks the hub once per ticked topic. */
-function useTopicBulkFree(api: ReturnType<typeof useSpoolApi>, each: (key: string, fn: (p: TopicPick) => Promise<unknown>) => Promise<boolean>): TopicSelectAction {
+function useTopicBulkFree(
+  api: ReturnType<typeof useSpoolApi>,
+  each: (key: string, fn: (p: TopicPick) => Promise<unknown>) => Promise<boolean>,
+  closeOne: (act: TopicCloseAct, p: TopicPick) => Promise<void>,
+  count: () => number,
+): TopicSelectAction {
   async function run(): Promise<boolean> {
     const r = document.querySelector('[data-test=topic-select-act-free]')?.getBoundingClientRect()
-    const scope = await new Promise<'all' | 'lanes' | null>((resolve) => {
+    const pick = await new Promise<'all' | 'lanes' | 'close' | 'discard' | null>((resolve) => {
       freeAsk.value = { x: r ? r.left : 0, y: r ? r.bottom : 0, answer: resolve }
     })
     freeAsk.value = null
-    if (!scope) return false
-    return each(scope === 'lanes' ? 'topic_select.bulk.lanes_closed' : 'topic_select.bulk.freed', (p) => api.setTopicFree(p.task_id, scope))
+    if (!pick) return false
+    if (pick === 'close' || pick === 'discard') {
+      /* destructive: one confirm with the count (spec 186 7.1.9) */
+      if (!(await confirmTopicClose(pick, count()))) return false
+      return each(closeDoneKey(pick, true), (p) => closeOne(pick, p))
+    }
+    return each(pick === 'lanes' ? 'topic_select.bulk.lanes_closed' : 'topic_select.bulk.freed', (p) => api.setTopicFree(p.task_id, pick))
   }
   return { id: 'free', icon: 'log-out', labelKey: 'topic_select.bulk.free_up', local: true, run }
 }

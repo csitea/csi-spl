@@ -1191,8 +1191,21 @@
         "archived": "Un tema archivado no tiene agentes que liberar.",
         "lobby": "Libera un solo tema, no todo el lobby.",
         "paused": "Este tema está en pausa: sus agentes ya están liberados. Reanúdalo primero.",
-        "failed": "No se pudieron liberar los agentes. Inténtalo de nuevo."
-      }
+        "failed": "No se pudieron liberar los agentes. Inténtalo de nuevo.",
+        "issue_topic": "La discusión sobre un tema se cierra junto con el tema en cuestión."
+      },
+      "close": "Cerrar",
+      "discard": "Descartar",
+      "closed": "Tema cerrado: está archivado y sus agentes guardan su trabajo y se detienen.",
+      "discarded": "Tema descartado: se cancelan las solicitudes de sus agentes en espera, se archiva y sus agentes se detienen."
+    },
+    "close_confirm": {
+      "close_title": "Cerrar los temas ( {count} )?",
+      "close_body": "Están archivados y sus agentes guardan su trabajo y se detienen ahora. La página de archivo los restaura.",
+      "close_confirm": "Cerrar {count}",
+      "discard_title": "Descartar los temas ( {count} )?",
+      "discard_body": "Las solicitudes de los agentes en espera se cancelan, se cierran, se archivan y sus agentes dejan de responder. Las solicitudes canceladas no vuelven a aparecer.",
+      "discard_confirm": "Descartar {count}"
     }
   },
   "notify": {
@@ -5038,7 +5051,9 @@
       "copy_failed": "No se pudieron copiar los enlaces",
       "free_up": "Liberar",
       "freed": "Recursos liberados: {done} de {total}",
-      "lanes_closed": "Líneas cerradas: {done} de {total}"
+      "lanes_closed": "Líneas cerradas: {done} de {total}",
+      "closed": "Cerrado: {done} de {total}",
+      "discarded": "Descartado: {done} de {total}"
     }
   },
   "multicast": {

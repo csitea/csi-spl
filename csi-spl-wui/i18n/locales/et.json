@@ -1191,8 +1191,21 @@
         "archived": "Arhiveeritud teemal pole agente, keda vabastada.",
         "lobby": "Vabasta üks teema, mitte kogu fuajee.",
         "paused": "See teema on peatatud: selle agendid on juba vabastatud. Jätka seda kõigepealt.",
-        "failed": "Agente ei õnnestunud vabastada. Proovi uuesti."
-      }
+        "failed": "Agente ei õnnestunud vabastada. Proovi uuesti.",
+        "issue_topic": "Probleemi arutelu suletakse koos sellega seotud probleemiga."
+      },
+      "close": "Sulge",
+      "discard": "Viska ära",
+      "closed": "Teema suletud: see on arhiveeritud ja selle agendid salvestavad oma töö ning peatuvad.",
+      "discarded": "Teema hüljatud: selle ooteagendi taotlused tühistatakse, see arhiveeritakse ja selle agendid peatatakse."
+    },
+    "close_confirm": {
+      "close_title": "Kas sulgeda teemad ( {count} )?",
+      "close_body": "Need on arhiveeritud ja nende agendid salvestavad oma töö ning peatavad nüüd töö. Arhiivileht taastab need.",
+      "close_confirm": "Sulge {count}",
+      "discard_title": "Kas soovite teemad ( {count} ) ära visata?",
+      "discard_body": "Nende ooteagentide päringud tühistatakse, seejärel need suletakse: arhiveeritakse ja nende agendid peatavad töö. Tühistatud päringuid tagasi ei tule.",
+      "discard_confirm": "Viska ära {count}"
     }
   },
   "notify": {
@@ -5038,7 +5051,9 @@
       "copy_failed": "Linke ei õnnestunud kopeerida",
       "free_up": "Vabasta",
       "freed": "Vabastatud ressursid: {done} / {total}",
-      "lanes_closed": "Suletud rajad: {done} / {total}"
+      "lanes_closed": "Suletud rajad: {done} / {total}",
+      "closed": "Suletud: {done} / {total}",
+      "discarded": "Äravisatud: {done} / {total}"
     }
   },
   "multicast": {

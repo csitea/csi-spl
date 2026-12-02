@@ -149,6 +149,9 @@ Every **1 minute** on each box (new box-cron row `paused-seats-free` in `csi-spl
         - If the final snapshot fails, the lane is stopped and closed anyway; ONE deduplicated blocker to `orchestrator` names what was not saved (changed files and unpushed commits since the last good snapshot, or since the pause) and that the worktree stays until the disk sweep (24 h).
         - A row without the value (an older hub) uses `PAUSED_DRAIN_MAX_MIN`, else `17`.
 
+#### 3.3.3 Free up resources and Close lane reuse this teardown (SPL-7064)
+Spec 186 section 7.1.9: a free-up request (`PUT /v1/topics/{id}/free`, scope `all` or `lanes`) puts the topic's live lanes into the same `lane_op: "paused"` read, with `topic_free_at` / `topic_free_by` / `topic_free_scope` and no `topic_paused_at`; `do_spl_paused_seats_free` frees them with the verdict, free and drain above (reason "resources freed by ...", a `FREED` note in place of `PAUSED`, the same 15-minute backstop) but writes no `paused-lanes.tsv` row: no paused state is kept and nothing resumes.
+
 ### 3.4 The Lane State `paused` (v0.3.3, SPL-7196)
 
 Owner (`HUM-10`, `t1` `8ed88c16`, 2026-12-03): poll `02604d82` "Paused lanes' DB rows?" answered "K — Keep the rows; they go to done when the lane closes" (msg `a4532e2e`), then "the status should be paused / on-hold" (msg `7a876c7b`) and "and available to be changed from the status ... aka queued and paused are different statuses" (msg `8447730f`); poll `f2c4a1ff` = **A**: the lane's status control is the discussion's Pause / Resume, for every lane of that discussion.

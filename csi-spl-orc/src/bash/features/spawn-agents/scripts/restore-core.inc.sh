@@ -133,7 +133,10 @@ _rs_write_kick() {  # FILE KICK
 _rs_model() {  # ID
   _rs_model_pick "$1"
   RS_MODEL_FLAGS="$(spool_model_args "$RESTORE_KIND" "$RS_MODEL")" || RS_MODEL_FLAGS=""
-  [ -n "$RS_MODEL_FLAGS" ] || RS_MODEL=""  # a vendor with no model words (qwen, codex, agy) starts on its default
+  [ -n "$RS_MODEL_FLAGS" ] || RS_MODEL=""  # a vendor with no model words (qwen, codex) starts on its default
+  # agy's quota fallback (spec 184 10) already put its own --model in the extra
+  # flags: it wins over the cnf default, one --model on the line
+  case " ${RESTORE_EXTRA_FLAGS:-} " in *" --model "*) RS_MODEL_FLAGS=""; RS_MODEL="" ;; esac
   if [ "$RESTORE_KIND" = mistral ] && [ -n "$RS_MODEL_FLAGS" ]; then
     RESTORE_EXEC_PREFIX="${RESTORE_EXEC_PREFIX:-env} ${RS_MODEL_FLAGS}"; RS_MODEL_FLAGS=""
   fi

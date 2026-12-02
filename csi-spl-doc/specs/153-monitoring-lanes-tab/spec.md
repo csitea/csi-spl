@@ -3231,6 +3231,60 @@ summary strip) holds.
   current, `/fi/monitoring` on `/fi/monitoring/lanes`; a member's on
   `/monitoring/agents`, bar Agents, Boxes, Events, no refused lanes read.
 
+### 3.36 Workspace first, Scope last, tight Box/prio and pos, Issues at most 30vw, striped rows (SPL-6996)
+
+The owner, verbatim (HUM-10, t1 `5b4dde68`, 2026-11-30 23:4xZ, with a
+screenshot of `/monitoring/lanes?sort=priority&dir=asc&state=live`):
+
+- msg `8f1c2f5e`: "fix the lane listing ui as follows :"
+- msg `d9cca925`: "the workspace should be the first col ..."
+- msg `b7ef1f20`: "three should not be so much white space between the box
+  and the prio values in the cols"
+- msg `7e138740`: "also too much empty space in before the Position , use the
+  \"pos\" in the col name only"
+- msg `53805809`: "the scope column should be at the end"
+- msg `b44fd055`: "the width of the issues column must be no wider than 30%
+  of the width of the whole screen ..."
+- msg `642afed7`: "also the rows should be alternating the same way the
+  events listing is"
+
+This supersedes 3.13's "the column stays last" (SPL-4705) for the column
+order only; the Workspace filter (a select of the answer's workspaces by
+name, matching the row's id) is unchanged.
+
+- **Order** (`LANE_SHEET_COLUMNS`, `utils/monitoring-lanes.mjs`): Workspace,
+  Agent lane, Box, prio, Agent type, State, pos, Discussion, Issues, Origin,
+  Landed, Release, Updated, Active, Scope. The header, the filter row and
+  the cells follow it; the sort, the URL and the phone bar read the same
+  list. The workspace route (a member, no box) shows Workspace first too.
+  The phone card (3.25) places each cell by its own `order`, so it is
+  unchanged.
+- **Box and prio sit close**, and so do **State and pos**: the band between
+  them came from the filter row (`.sheet-filter`, `min-width: 5rem` under
+  every name, so each column was at least 5 rem plus padding, wider than a
+  box name or a 1..5 digit) and from the numeric cells' end alignment (the
+  prio and the position sat at the far right of their column). These two
+  columns' filters are narrower and their values start at the column's start;
+  no other column's width changes.
+- **pos**: the Position column's header reads the short key
+  `monitoring.lanes.col_position_short` ("pos" in English); the cell values,
+  the filter and the lane dialog's field label (`col_position`) stay.
+- **Issues** is at most `30vw` wide on a desktop; its keys wrap inside it,
+  none is cut. The phone card keeps its own 45 % line (3.25).
+- **Rows alternate** with the Event log's rule
+  (`pages/monitoring/events/index.vue`: `tbody tr:nth-child(even)` on
+  `--color-row-alt`, SPL-2120), dark and light theme; a selected row's fill
+  paints over it.
+
+- **Cases**: C199-C201 (unit, `csi-spl-wui/tests/unit/monitoring-lanes-columns.test.mjs`:
+  the order, the Workspace and Scope filters, the pos key in every locale);
+  C202 (e2e on the mock bundle, `csi-spl-wui/tests/e2e/monitoring-lanes-columns.test.mjs`,
+  L1-L7 at 1280 and 1920 px: Workspace first and Scope last; Box to prio
+  and State to pos at most 40 px apart; the header "pos"; the Issues cell
+  of the mock `many_keys` lane, 12 keys, at most 30 % of the viewport with
+  every key inside it; two neighbouring rows unfilled then
+  `--color-row-alt`, dark and light; no page error). Red on the base: L1-L6.
+
 ## 4. Cases
 
 Every case is **planned**: none is built. "Master today" was read on

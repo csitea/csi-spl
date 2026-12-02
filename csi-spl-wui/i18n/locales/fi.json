@@ -4087,6 +4087,7 @@
         "error": "Konsolin lataus epäonnistui."
       },
       "col_position": "Sijainti",
+      "col_position_short": "sij.",
       "prio_set_label": "Keskustelun prioriteetti: {summary}",
       "prio_source_own": "Pyynnön oma prioriteetti",
       "prio_source_discussion": "Sen keskustelun prioriteetti",

@@ -4087,6 +4087,7 @@
         "error": "Учитавање конзоле није успело."
       },
       "col_position": "Позиција",
+      "col_position_short": "поз.",
       "prio_set_label": "Приоритет дискусије за: {summary}",
       "prio_source_own": "Сопствени приоритет захтева",
       "prio_source_discussion": "Приоритет његове дискусије",

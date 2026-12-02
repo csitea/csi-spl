@@ -4087,6 +4087,7 @@
         "error": "Не вдалося завантажити консоль."
       },
       "col_position": "Позиція",
+      "col_position_short": "поз.",
       "prio_set_label": "Пріоритет обговорення для: {summary}",
       "prio_source_own": "Власний пріоритет запиту",
       "prio_source_discussion": "Пріоритет його обговорення",

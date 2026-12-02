@@ -65,6 +65,8 @@ describe('the lanes sort by every column', () => {
   })
   it('every column of the table sorts', () => {
     const want = {
+      /* 3.34 (SPL-6996): Workspace is the first column, Scope the last */
+      workspace: ['c-9,c-10,a-277,m-039', 'c-10,a-277,m-039,c-9'],
       agent: ['a-277,c-9,c-10,m-039', 'm-039,c-10,c-9,a-277'],
       box: ['c-9,a-277,c-10,m-039', 'c-10,m-039,c-9,a-277'],
       priority: ['a-277,c-10,c-9,m-039', 'c-10,a-277,c-9,m-039'],
@@ -72,7 +74,6 @@ describe('the lanes sort by every column', () => {
       state: ['c-10,c-9,a-277,m-039', 'm-039,c-10,c-9,a-277'],
       /* 3.31: only a queued row has a place; the lanes keep the hub order after it */
       position: ['m-039,c-10,c-9,a-277', 'm-039,c-10,c-9,a-277'],
-      scope: ['c-9,c-10,m-039,a-277', 'a-277,m-039,c-10,c-9'],
       topic: ['a-277,c-10,c-9,m-039', 'c-10,a-277,c-9,m-039'],
       issues: ['a-277,c-10,c-9,m-039', 'c-10,a-277,c-9,m-039'],
       origin: ['a-277,c-10,c-9,m-039', 'c-10,a-277,c-9,m-039'],
@@ -81,7 +82,7 @@ describe('the lanes sort by every column', () => {
       release: ['c-10,c-9,a-277,m-039', 'c-10,c-9,a-277,m-039'],
       updated: ['a-277,c-9,m-039,c-10', 'c-10,m-039,c-9,a-277'],
       active: ['a-277,c-10,c-9,m-039', 'c-10,a-277,c-9,m-039'],
-      workspace: ['c-9,c-10,a-277,m-039', 'c-10,a-277,m-039,c-9'],
+      scope: ['c-9,c-10,m-039,a-277', 'a-277,m-039,c-10,c-9'],
     }
     assert.deepEqual(Object.keys(want), LANE_COLUMNS, 'a case per column')
     for (const col of LANE_COLUMNS) {
@@ -153,8 +154,8 @@ describe('the lanes filter one column at a time, as the Event log', () => {
     assert.equal(VIEW[3].state, 'queued')
   })
   it('every column is a text or a choice, as the Event log\'s', () => {
-    assert.deepEqual(LANE_SHEET_COLUMNS.map((c) => c.col + ':' + c.kind), ['agent:text', 'box:choice', 'priority:choice', 'vendor:choice', 'state:choice',
-      'position:text', 'scope:text', 'topic:text', 'issues:text', 'origin:text', 'landed:text', 'release:text', 'updated:choice', 'active:choice', 'workspace:choice'])
+    assert.deepEqual(LANE_SHEET_COLUMNS.map((c) => c.col + ':' + c.kind), ['workspace:choice', 'agent:text', 'box:choice', 'priority:choice', 'vendor:choice', 'state:choice',
+      'position:text', 'topic:text', 'issues:text', 'origin:text', 'landed:text', 'release:text', 'updated:choice', 'active:choice', 'scope:text'])
   })
 })
 
@@ -185,8 +186,9 @@ describe('one control, not a copy', () => {
    working". The box is its own sortable column, right after the agent. */
 describe('the Box column', () => {
   const lanes = read('src/pages/monitoring/lanes/index.vue')
-  it('is the second column of the sheet', () => {
-    assert.deepEqual(LANE_COLUMNS.slice(0, 2), ['agent', 'box'])
+  /* 3.36 (SPL-6996): the Workspace column comes first, so the box is right after the agent, 3rd */
+  it('is right after the agent', () => {
+    assert.deepEqual(LANE_COLUMNS.slice(1, 3), ['agent', 'box'])
   })
   it('a lane with no box sorts last both ways, ties keep the hub order', () => {
     const noBox = fleetLanesOf({ as_of: '2026-10-27T12:00:00Z', fleet: 'main', lanes: [
@@ -202,7 +204,7 @@ describe('the Box column', () => {
   })
   it('each row renders the box the hub sent, a dash when none', () => {
     assert.match(lanes, /<td class="ln-box" data-test="lanes-box">\{\{ l\.box \|\| DASH \}\}<\/td>/)
-    assert.deepEqual(LANE_SHEET_COLUMNS[1], { col: 'box', key: 'monitoring.lanes.col_box', kind: 'choice' })
+    assert.deepEqual(LANE_SHEET_COLUMNS[2], { col: 'box', key: 'monitoring.lanes.col_box', kind: 'choice' })
   })
   it('the header word is in all 19 locales', () => {
     for (const loc of ['bg', 'el', 'en', 'es', 'et', 'fi', 'he', 'lt', 'lv', 'mk', 'nl', 'pl', 'ro', 'ru', 'sk', 'sr', 'sv', 'tr', 'uk']) {
@@ -234,8 +236,9 @@ describe('the Workspace filter', () => {
       { agent_id: 'c-5', workspace: 'w4', workspace_name: 'Alpha' }] }).lanes
     assert.deepEqual(laneFilterChoices(v).workspace, [{ id: 'w4', name: 'Alpha' }, { id: 'w3', name: 'w3' }, { id: 'w9', name: 'zeta' }])
   })
-  it('the Workspace column is still last, a choice offered by name and matched on the id', () => {
-    assert.equal(LANE_COLUMNS[LANE_COLUMNS.length - 1], 'workspace')
+  /* 3.36 (SPL-6996; owner HUM-10, t1 5b4dde68, msg d9cca925): first now, no longer last */
+  it('the Workspace column is first, a choice offered by name and matched on the id', () => {
+    assert.equal(LANE_COLUMNS[0], 'workspace')
     assert.match(lanes, /col === 'workspace'\) return choices\.value\.workspace\.map\(\(w\) => \(\{ value: w\.id, label: w\.name \}\)\)/)
   })
 })
@@ -247,8 +250,9 @@ describe('the Workspace filter', () => {
    among its issues; the sheet shows it 3rd and sorts by it, 1 first. */
 describe('the Prio column', () => {
   const lanes = read('src/pages/monitoring/lanes/index.vue')
-  it('is the 3rd column of the sheet', () => {
-    assert.deepEqual(LANE_COLUMNS.slice(0, 3), ['agent', 'box', 'priority'])
+  /* 3.36 (SPL-6996): after the Workspace column, so the 4th */
+  it('is the 3rd column after the Workspace', () => {
+    assert.deepEqual(LANE_COLUMNS.slice(1, 4), ['agent', 'box', 'priority'])
   })
   it('keeps the hub\'s prio of the lane and of each issue; junk is none', () => {
     const v = fleetLanesOf({ lanes: [
@@ -275,7 +279,7 @@ describe('the Prio column', () => {
   it('the page renders the prio as the 3rd cell, a dash for none, under the Issues sheet\'s word', () => {
     const row = lanes.slice(lanes.indexOf('data-test="lanes-row"'))
     /* 3.31: the agent cell holds a dash for a queued row, so it spans lines up to its </th> */
-    assert.match(row, /data-test="lanes-agent"[^<]*(?:<(?!\/th>)[^<]*)*<\/th>\s*<td class="ln-box"[^\n]*\n\s*<td class="num" data-test="lanes-priority"/)
-    assert.deepEqual(LANE_SHEET_COLUMNS[2], { col: 'priority', key: 'issues.field_priority', kind: 'choice', words: 'num' })
+    assert.match(row, /data-test="lanes-agent"[^<]*(?:<(?!\/th>)[^<]*)*<\/th>\s*<td class="ln-box"[^\n]*\n\s*<td class="ln-prio-cell" data-test="lanes-priority"/)
+    assert.deepEqual(LANE_SHEET_COLUMNS[3], { col: 'priority', key: 'issues.field_priority', kind: 'choice', words: 'num' })
   })
 })

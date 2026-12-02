@@ -4087,6 +4087,7 @@
         "error": "Конзолата не можеше да се вчита."
       },
       "col_position": "Позиција",
+      "col_position_short": "поз.",
       "prio_set_label": "Приоритет на дискусијата на: {summary}",
       "prio_source_own": "Сопствениот приоритет на барањето",
       "prio_source_discussion": "Приоритетот на неговата дискусија",

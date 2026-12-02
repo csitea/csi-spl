@@ -4087,6 +4087,7 @@
         "error": "Nepavyko įkelti konsolės."
       },
       "col_position": "Vieta",
+      "col_position_short": "vieta",
       "prio_set_label": "Diskusijos prioritetas: {summary}",
       "prio_source_own": "Paties prašymo prioritetas",
       "prio_source_discussion": "Jo diskusijos prioritetas",

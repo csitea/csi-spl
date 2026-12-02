@@ -28,7 +28,8 @@ const LANES_STALE_RED_S = 180
  *  dispatch-<topic8> task, SPL-4791 + DVN-3 keys and lane (c)'s `unknown`,
  *  'queue' = the three plus three queued asks (3.31, SPL-6817), 'pipeline'
  *  = the three plus three ended lanes, one at each of feature, done and
- *  ended (3.32, SPL-6827). */
+ *  ended (3.32, SPL-6827), 'many_keys' = the three plus a lane with
+ *  twelve issue keys (3.36, SPL-6996). */
 export const LANES_MOCK_KEY = 'spool.mock.fleet_lanes'
 /** The mock's operator admin is the Tokens tab's (the same key shows both tabs). */
 export const LANES_MOCK_OPERATOR_KEY = TOKENS_MOCK_OPERATOR_KEY
@@ -319,13 +320,15 @@ export function lanesStaleLevel(lagS) {
  * @type {readonly { col: string, key: string, kind: 'text' | 'choice', words?: 'date' | 'num' | 'text' }[]}
  */
 export const LANE_SHEET_COLUMNS = Object.freeze([
+  /* 3.36 (SPL-6996; owner HUM-10, t1 5b4dde68, msgs d9cca925 and 53805809):
+     Workspace first, Scope last; the Position header reads "pos" (msg 7e138740) */
+  { col: 'workspace', key: 'sidebar.tenant', kind: 'choice' },
   { col: 'agent', key: 'monitoring.tokens.col_agent', kind: 'text' },
   { col: 'box', key: 'monitoring.lanes.col_box', kind: 'choice' },
   { col: 'priority', key: 'issues.field_priority', kind: 'choice', words: 'num' },
   { col: 'vendor', key: 'monitoring.tokens.col_vendor', kind: 'choice' },
   { col: 'state', key: 'monitoring.lanes.col_state', kind: 'choice' },
-  { col: 'position', key: 'monitoring.lanes.col_position', kind: 'text', words: 'num' },
-  { col: 'scope', key: 'monitoring.lanes.col_scope', kind: 'text' },
+  { col: 'position', key: 'monitoring.lanes.col_position_short', kind: 'text', words: 'num' },
   { col: 'topic', key: 'issues.discussion', kind: 'text' },
   { col: 'issues', key: 'issues.title', kind: 'text' },
   { col: 'origin', key: 'monitoring.lanes.col_origin_issue', kind: 'text' },
@@ -333,7 +336,7 @@ export const LANE_SHEET_COLUMNS = Object.freeze([
   { col: 'release', key: 'monitoring.lanes.col_release', kind: 'text' },
   { col: 'updated', key: 'monitoring.lanes.col_updated', kind: 'choice', words: 'date' },
   { col: 'active', key: 'monitoring.tokens.col_last', kind: 'choice', words: 'date' },
-  { col: 'workspace', key: 'sidebar.tenant', kind: 'choice' },
+  { col: 'scope', key: 'monitoring.lanes.col_scope', kind: 'text' },
 ])
 
 /** The sortable columns, in the table's order. */
@@ -682,6 +685,14 @@ export function mockFleetLanes(store = mockStore(), now = new Date(), prios = {}
       workspace: 'mock', workspace_name: LANES_MOCK_WORKSPACE })
   }
   const mode = get(LANES_MOCK_KEY)
+  /* 3.36 (SPL-6996): twelve keys, the Issues column's 30vw cap */
+  if (mode === 'many_keys') {
+    out.lanes.push({ agent_id: 'c-412', agent_box: 'box-a', vendor: 'claude', scope: 'A lane with twelve issue keys',
+      topic_id: LANES_MOCK_TOPIC, topic_title: LANES_MOCK_TOPIC_TITLE, topic_channel: 'monitoring',
+      issues: Array.from({ length: 12 }, (_, i) => ({ key: 'SPL-' + (4120 + i), status: i < 3 ? 'wip' : '' })),
+      priority: 2, updated_at: ago(800), age_s: 800, last_active: ago(60),
+      workspace: 'mock', workspace_name: LANES_MOCK_WORKSPACE })
+  }
   if (mode === 'topics' || mode === 'prio') {
     out.lanes.splice(1, 0, { agent_id: 'c-733', agent_box: 'box-a', vendor: 'claude', scope: 'Monitoring -> Topics',
       topic_id: LANES_MOCK_TOPIC, topic_title: LANES_MOCK_TOPIC_TITLE, topic_channel: 'monitoring',

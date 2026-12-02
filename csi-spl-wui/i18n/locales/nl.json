@@ -4087,6 +4087,7 @@
         "error": "De console kon niet worden geladen."
       },
       "col_position": "Positie",
+      "col_position_short": "pos.",
       "prio_set_label": "Prioriteit van de discussie van: {summary}",
       "prio_source_own": "De eigen prioriteit van het verzoek",
       "prio_source_discussion": "De prioriteit van de discussie",

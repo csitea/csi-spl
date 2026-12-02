@@ -4087,6 +4087,7 @@
         "error": "No se pudo cargar la consola."
       },
       "col_position": "Posición",
+      "col_position_short": "pos.",
       "prio_set_label": "Prioridad de la discusión de: {summary}",
       "prio_source_own": "La prioridad propia de la solicitud",
       "prio_source_discussion": "La prioridad de su discusión",

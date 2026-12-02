@@ -4087,6 +4087,7 @@
         "error": "Konsol yüklenemedi."
       },
       "col_position": "Konum",
+      "col_position_short": "sıra",
       "prio_set_label": "Tartışmanın önceliği: {summary}",
       "prio_source_own": "Talebin kendi önceliği",
       "prio_source_discussion": "Tartışmasının önceliği",

@@ -4087,6 +4087,7 @@
         "error": "Konzolu sa nepodarilo načítať."
       },
       "col_position": "Pozícia",
+      "col_position_short": "poz.",
       "prio_set_label": "Priorita diskusie pre: {summary}",
       "prio_source_own": "Vlastná priorita požiadavky",
       "prio_source_discussion": "Priorita jej diskusie",

@@ -4087,6 +4087,7 @@
         "error": "טעינת המסוף נכשלה."
       },
       "col_position": "מיקום",
+      "col_position_short": "מיקום",
       "prio_set_label": "עדיפות הדיון של: {summary}",
       "prio_source_own": "העדיפות של הבקשה עצמה",
       "prio_source_discussion": "העדיפות של הדיון שלה",

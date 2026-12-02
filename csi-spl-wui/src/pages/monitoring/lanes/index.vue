@@ -29,8 +29,10 @@
      is the 3rd column, sortable like the others; a lane with no issue
      shows a dash and sorts last.
      Workspace filter (SPL-4705; owner HUM-10, t1 0ea86216, msg c50a260f):
-     a select under the Workspace column, which stays last, offering the
-     answer's workspaces by name and matching on the row's id.
+     a select under the Workspace column offering the answer's workspaces
+     by name and matching on the row's id. Column order (3.36, SPL-6996;
+     owner HUM-10, t1 5b4dde68, msgs d9cca925 and 53805809): Workspace is
+     the first column and Scope the last (it was 3.13's "stays last").
      Deep link (3.9, SPL-4206; owner HUM-10, t1 fb9b6e4b, msg 470ae116): a
      lane on the agent card opens this page at ?lane=<id@box>; that row is
      marked selected and scrolled into view once it is in the answer.
@@ -155,13 +157,15 @@
               :aria-current="laneName(l) === selectedLane ? 'true' : undefined"
               @contextmenu="openHoldMenu(l, $event)"
             >
+              <!-- 3.36 (SPL-6996): the workspace first, the scope last -->
+              <td class="ln-ws" :title="l.workspace || undefined" data-test="lanes-workspace">{{ l.workspaceName || DASH }}</td>
               <!-- 3.20 (SPL-4810): the lane opens in a dialog, its console at the end -->
               <th scope="row" class="ln-id" data-test="lanes-agent">
                 <button v-if="l.agentId" type="button" class="ln-open" :title="t('monitoring.lanes.console.open_title')" data-test="lanes-open" @click="openLane(l)">{{ laneName(l) }}</button>
                 <span v-else class="muted">{{ DASH }}</span>
               </th>
               <td class="ln-box" data-test="lanes-box">{{ l.box || DASH }}</td>
-              <td class="num" data-test="lanes-priority" :data-priority="l.priority || undefined" :data-priority-source="l.prioritySource || undefined" :data-prio-lock="l.prioLock || undefined" :title="prioTitle(l)">
+              <td class="ln-prio-cell" data-test="lanes-priority" :data-priority="l.priority || undefined" :data-priority-source="l.prioritySource || undefined" :data-prio-lock="l.prioLock || undefined" :title="prioTitle(l)">
                 <select
                   v-if="lanePrioSettable(l)"
                   class="ln-prio-set"
@@ -180,15 +184,14 @@
               <td data-test="lanes-vendor">{{ l.vendor || DASH }}</td>
               <td data-test="lanes-state" :data-state="l.state">{{ stateLabel(l.state) }}</td>
               <!-- a phone's card drops an empty cell: a lane's dash would cost it a line (3.25) -->
-              <td class="num" data-test="lanes-position" :data-position="l.position || undefined">{{ lanePositionText(l) || (phone ? '' : DASH) }}</td>
-              <td class="ln-cut" :title="l.scope || undefined" data-test="lanes-scope">{{ l.scope || DASH }}</td>
+              <td class="ln-pos" data-test="lanes-position" :data-position="l.position || undefined">{{ lanePositionText(l) || (phone ? '' : DASH) }}</td>
               <td class="ln-cut" :title="l.topicTitle || l.topicId || undefined" data-test="lanes-topic">
                 <NuxtLink v-if="topicTo(l).href" :to="toOf(topicTo(l))" data-test="lanes-topic-link">{{ l.topicTitle || l.topicId }}</NuxtLink>
                 <span v-else-if="l.topicId" class="ln-mono">{{ l.topicId }}</span>
                 <span v-else-if="l.roleSeat" class="muted" data-test="lanes-role-seat">{{ t('monitoring.lanes.role_seat') }}</span>
                 <span v-else class="muted">{{ DASH }}</span>
               </td>
-              <td :title="l.issues.map((i: { key: string }) => i.key).join(', ') || undefined" data-test="lanes-issues">
+              <td class="ln-issues" :title="l.issues.map((i: { key: string }) => i.key).join(', ') || undefined" data-test="lanes-issues">
                 <span v-if="l.issues.length === 0 && l.roleSeat" class="muted" data-test="lanes-role-seat">{{ t('monitoring.lanes.role_seat') }}</span>
                 <span v-else-if="l.issues.length === 0" class="muted">{{ DASH }}</span>
                 <template v-for="i in l.issues" :key="i.key">
@@ -213,7 +216,7 @@
               </td>
               <td class="num" :title="t('monitoring.lanes.col_updated')" data-test="lanes-updated">{{ ago(l.updatedAt) }}</td>
               <td class="num" :title="t('monitoring.tokens.col_last')" data-test="lanes-active">{{ ago(l.lastActive) }}</td>
-              <td class="ln-ws" :title="l.workspace || undefined" data-test="lanes-workspace">{{ l.workspaceName || DASH }}</td>
+              <td class="ln-cut" :title="l.scope || undefined" data-test="lanes-scope">{{ l.scope || DASH }}</td>
             </tr>
           </tbody>
         </table>
@@ -302,9 +305,9 @@ const stale = computed(() => lanesStaleLevel(lag.value))
 /* the sheet's columns, the sort (none = Prio ascending, 3.34) and one filter per
    column: the Event log's (SPL-5276, utils/column-sheet.mjs) */
 const COLUMN_EXTRA: Record<string, { cls?: string, test?: string }> = {
-  box: { test: 'lanes-col-box' },
-  priority: { cls: 'num', test: 'lanes-col-priority' },
-  position: { cls: 'num', test: 'lanes-col-position' },
+  box: { cls: 'ln-tight', test: 'lanes-col-box' },
+  priority: { cls: 'ln-tight', test: 'lanes-col-priority' },
+  position: { cls: 'ln-tight', test: 'lanes-col-position' },
   origin: { test: 'lanes-col-origin' },
   landed: { test: 'lanes-col-landed' },
   release: { test: 'lanes-col-release' },
@@ -573,8 +576,26 @@ onBeforeUnmount(() => {
 /* 3.31: a queued row's prio control, the cell's size; the note above the table */
 .ln-prio-set { font: inherit; font-weight: 600; font-variant-numeric: tabular-nums; padding: 0 2px; border: 1px solid var(--color-border); border-radius: var(--radius-xs); background: var(--color-bg); }
 .ln-prio-note { margin: 0; font-size: 0.875rem; color: var(--color-muted); }
-/* the workspace, the last column (3.8): it may wrap, never dropped (phone too) */
+/* the workspace, the first column (3.36; 3.8: it may wrap, never dropped, phone too) */
 .ln-ws { min-width: 6rem; overflow-wrap: anywhere; }
+/* 3.36 (SPL-6996; owner HUM-10, t1 5b4dde68, msgs b7ef1f20 and 7e138740):
+   no wide band between Box and prio, nor between State and pos. The cause:
+   every filter under a name kept a 5rem minimum (above), so these short
+   columns were as wide as their filter, and the prio and position numbers
+   sat at the column's end (.num). Their filters take 3.5rem and the two
+   numbers start at the column's start. */
+.ln-table :deep([data-test=lanes-filter-box]),
+.ln-table :deep([data-test=lanes-filter-priority]),
+.ln-table :deep([data-test=lanes-filter-state]),
+.ln-table :deep([data-test=lanes-filter-position]) { min-width: 0; width: 3.5rem; }
+.ln-table :deep(.ln-tight) { white-space: nowrap; }
+.ln-prio-cell, .ln-pos { white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* 3.36 (msg b44fd055): the Issues column at most 30 % of the screen; its keys wrap inside (desktop; the phone card keeps its 45 % line) */
+.ln-issues { max-width: 30vw; }
+/* the keys render with no space between them (one v-for): as inline blocks each one may start a new line (desktop; the phone card keeps its one cut line) */
+@media (min-width: 821px) { .ln-issues .ln-issue { display: inline-block; } }
+/* 3.36 (msg 642afed7): rows alternate as the Event log's (events/index.vue, --color-row-alt) */
+.ln-table tbody tr:nth-child(even):not([data-selected="1"]) { background: var(--color-row-alt); }
 
 /* 3.25 (SPL-5235; owner HUM-10, t1 389ad5fd, msg e3fad8e4): on a phone
    (the one 820 px breakpoint) the same table reads as a list of dense

@@ -4087,6 +4087,7 @@
         "error": "Det gick inte att läsa in konsolen."
       },
       "col_position": "Plats",
+      "col_position_short": "plats",
       "prio_set_label": "Prioritet för diskussionen för: {summary}",
       "prio_source_own": "Begärans egen prioritet",
       "prio_source_discussion": "Prioriteten för dess diskussion",

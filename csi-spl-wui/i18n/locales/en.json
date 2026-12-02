@@ -4087,6 +4087,7 @@
         "error": "Could not load the console."
       },
       "col_position": "Position",
+      "col_position_short": "pos",
       "prio_set_label": "Priority of the discussion of: {summary}",
       "prio_source_own": "The request's own priority",
       "prio_source_discussion": "The priority of its discussion",

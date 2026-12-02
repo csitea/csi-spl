@@ -4087,6 +4087,7 @@
         "error": "Neizdevās ielādēt konsoli."
       },
       "col_position": "Vieta",
+      "col_position_short": "vieta",
       "prio_set_label": "Diskusijas prioritāte: {summary}",
       "prio_source_own": "Pieprasījuma paša prioritāte",
       "prio_source_discussion": "Tā diskusijas prioritāte",

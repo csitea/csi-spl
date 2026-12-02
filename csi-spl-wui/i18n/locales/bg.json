@@ -4087,6 +4087,7 @@
         "error": "Конзолата не можа да се зареди."
       },
       "col_position": "Позиция",
+      "col_position_short": "поз.",
       "prio_set_label": "Приоритет на дискусията на: {summary}",
       "prio_source_own": "Собственият приоритет на заявката",
       "prio_source_discussion": "Приоритетът на нейната дискусия",

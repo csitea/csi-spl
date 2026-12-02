@@ -4087,6 +4087,7 @@
         "error": "Consola nu a putut fi încărcată."
       },
       "col_position": "Poziție",
+      "col_position_short": "poz.",
       "prio_set_label": "Prioritatea discuției pentru: {summary}",
       "prio_source_own": "Prioritatea proprie a cererii",
       "prio_source_discussion": "Prioritatea discuției sale",

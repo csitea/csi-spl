@@ -4087,6 +4087,7 @@
         "error": "Не удалось загрузить консоль."
       },
       "col_position": "Позиция",
+      "col_position_short": "поз.",
       "prio_set_label": "Приоритет обсуждения для: {summary}",
       "prio_source_own": "Собственный приоритет запроса",
       "prio_source_discussion": "Приоритет его обсуждения",

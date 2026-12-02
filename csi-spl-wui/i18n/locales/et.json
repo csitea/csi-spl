@@ -4087,6 +4087,7 @@
         "error": "Konsooli laadimine ebaõnnestus."
       },
       "col_position": "Koht",
+      "col_position_short": "koht",
       "prio_set_label": "Arutelu prioriteet: {summary}",
       "prio_source_own": "Taotluse enda prioriteet",
       "prio_source_discussion": "Selle arutelu prioriteet",

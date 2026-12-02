@@ -27,6 +27,10 @@ rows its admins read.
 
 On Lanes, a running lane's Prio is a 1..5 control too, for whoever may set its topic's priority; a topic's priority moves its lanes, and the list opens sorted by Prio.
 
+The **Lanes** table opens with the **Workspace** column and ends with
+**Scope**; its position column is headed **pos**, and every other row is
+shaded as in the Event log.
+
 ## Boxes: system facts and allocation
 
 Under each box the Boxes tab shows what the box reports about itself once a

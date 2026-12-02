@@ -636,8 +636,8 @@ async function lanesSortFilter(browser, base, size) {
   /* SPL-4705, spec 153 3.13 C60 (owner HUM-10, t1 0ea86216, msg c50a260f): "I want to filter the list by workspace". CONTROL: master has no such select, so these FAIL there. */
   const wsOpts = await p.$$eval('[data-test=lanes-filter-workspace] option', (os) => os.map((o) => o.value + '=' + o.textContent.trim()).join('|')).catch(() => '')
   ok('4705 lanes: the workspace filter offers All, then the answer\'s workspaces by name', wsOpts === '=All|mock=Mock workspace|w2=Other workspace', wsOpts)
-  const wsLast = await p.$eval('[data-test=lanes-filter-workspace]', (s) => s.closest('th') === s.closest('tr').lastElementChild).catch(() => false)
-  ok('4705 lanes: the select sits under the Workspace column, still the last', wsLast)
+  const wsLast = await p.$eval('[data-test=lanes-filter-workspace]', (s) => s.closest('th') === s.closest('tr').firstElementChild).catch(() => false)
+  ok('4705 lanes: the select sits under the Workspace column, the first (3.36)', wsLast)
   await p.select('[data-test=lanes-filter-workspace]', 'w2')
   ok('4705 lanes: the workspace filter keeps that workspace\'s lanes', await until('a-277'), await order())
   await p.select('[data-test=lanes-filter-workspace]', 'mock')
@@ -682,10 +682,11 @@ async function lanesPrioSort(browser, base, size) {
   const until = (want) => p.waitForFunction((w) => [...document.querySelectorAll('[data-test=lanes-row]')].map((e) => e.getAttribute('data-agent')).join(',') === w, { timeout: 5000 }, want).then(() => true, () => false)
   /* spec 153 3.34 (owner msg 72f12378): no sort is Prio ascending, prio 1 first, no prio last */
   ok('C63 lanes: four rows, Prio ascending by default', await until('c-733,c-085,a-277,m-039'), await order())
-  const third = await p.$eval('[data-test=lanes-table] thead tr:first-child th:nth-child(3)', (th) => th.getAttribute('data-test') + ':' + th.textContent.trim()).catch(() => '')
-  ok('C63 lanes: Prio is the 3rd column name, after Agent and Box', third.startsWith('lanes-col-priority:'), third)
-  const cells = () => p.$$eval('[data-test=lanes-row]', (rs) => rs.map((r) => (r.children[2] && r.children[2].getAttribute('data-test') === 'lanes-priority' ? r.children[2].textContent.trim() : '?')).join(','))
-  ok('C63 lanes: each row\'s 3rd cell is its prio, a dash for none', (await cells()) === '1,2,—,—', await cells())
+  /* 3.36 (SPL-6996): the Workspace column comes first, so the prio is the 4th */
+  const third = await p.$eval('[data-test=lanes-table] thead tr:first-child th:nth-child(4)', (th) => th.getAttribute('data-test') + ':' + th.textContent.trim()).catch(() => '')
+  ok('C63 lanes: Prio is the 4th column name, after Workspace, Agent and Box', third.startsWith('lanes-col-priority:'), third)
+  const cells = () => p.$$eval('[data-test=lanes-row]', (rs) => rs.map((r) => (r.children[3] && r.children[3].getAttribute('data-test') === 'lanes-priority' ? r.children[3].textContent.trim() : '?')).join(','))
+  ok('C63 lanes: each row\'s 4th cell is its prio, a dash for none', (await cells()) === '1,2,—,—', await cells())
   const shown = await p.$eval('[data-test=lanes-col-priority]', (th) => th.getBoundingClientRect().width > 0).catch(() => false)
   ok('C63 lanes: the Prio column is shown at this width', shown)
   if (process.env.SHOT_DIR) await p.screenshot({ path: `${process.env.SHOT_DIR}/monitoring-lanes-prio-${size.width}.png`, fullPage: true })
@@ -778,13 +779,13 @@ async function lanesTab(browser, base, size) {
     ok('lanes: /monitoring/lanes answers 200', Boolean(res && res.status() === 200), res && res.status())
     const rows = await p.waitForFunction(() => document.querySelectorAll('[data-test=lanes-row]').length === 3, { timeout: 20000 }).then(() => true, () => false)
     ok('C17 lanes: three rows, newest write first', rows && (await p.$$eval('[data-test=lanes-row]', (els) => els.map((e) => e.getAttribute('data-agent')).join(','))) === 'c-085,a-277,m-039')
-    /* spec 153 3.8 (SPL-3818), C43: the workspace is the last column, on every size */
+    /* spec 153 3.8 (SPL-3818), C43: the workspace column on every size; 3.36 (SPL-6996): the first, no longer the last */
     const lastCol = await p.evaluate(() => {
       const ths = [...document.querySelectorAll('[data-test=lanes-table] thead tr:first-child th')]
-      const cells = [...document.querySelectorAll('[data-test=lanes-row]')].map((tr) => tr.lastElementChild)
-      return { head: ths.length ? ths[ths.length - 1].getAttribute('data-test') : '', cells: cells.map((c) => c && c.getAttribute('data-test') + '=' + c.textContent.trim()) }
+      const cells = [...document.querySelectorAll('[data-test=lanes-row]')].map((tr) => tr.firstElementChild)
+      return { head: ths.length ? ths[0].getAttribute('data-test') : '', cells: cells.map((c) => c && c.getAttribute('data-test') + '=' + c.textContent.trim()) }
     })
-    ok('C43 lanes: the workspace is the right-most column', lastCol.head === 'lanes-col-workspace'
+    ok('C43 lanes: the workspace is the left-most column', lastCol.head === 'lanes-col-workspace'
       && lastCol.cells.join('|') === 'lanes-workspace=Mock workspace|lanes-workspace=Other workspace|lanes-workspace=Mock workspace', lastCol)
     const row = (agent, sel) => p.$$eval(`[data-test=lanes-row][data-agent="${agent}"] ${sel}`, (els) => els.map((e) => ({ href: e.getAttribute('href') || '', text: e.textContent.trim() })))
     const topic = await row('c-085', '[data-test=lanes-topic-link]')
@@ -801,7 +802,7 @@ async function lanesTab(browser, base, size) {
     ok('C17 lanes: the agent shows as id@box', (await text(p, '[data-test=lanes-row][data-agent="c-085"] [data-test=lanes-agent]')) === 'c-085@box-a')
     /* SPL-4458: the box is its own column, after the agent */
     ok('lanes: the Box column shows each row\'s box', (await p.$$eval('[data-test=lanes-row] [data-test=lanes-box]', (els) => els.map((e) => e.textContent.trim()).join(','))) === 'box-a,box-b,box-b'
-      && (await p.$$eval('[data-test=lanes-table] thead tr:first-child th', (els) => els.map((e) => e.getAttribute('data-test') || '').indexOf('lanes-col-box'))) === 1)
+      && (await p.$$eval('[data-test=lanes-table] thead tr:first-child th', (els) => els.map((e) => e.getAttribute('data-test') || '').indexOf('lanes-col-box'))) === 2) // after Workspace (3.36) and Agent
     /* C27 (spec 153 3.6, row B6, SPL-3229): an operator admin's tab still reads the fleet route: every lane, with its box */
     ok('C27 lanes: the operator admin reads the fleet route, the other workspace\'s lane and the box names included', (await text(p, '[data-test=lanes-row][data-agent="a-277"] [data-test=lanes-agent]')) === 'a-277@box-b')
     ok('C17 control: another workspace\'s topic links nothing, its id shown as text', (await row('a-277', '[data-test=lanes-topic-link]')).length === 0
@@ -839,8 +840,8 @@ async function lanesTab(browser, base, size) {
     ok('3.6 lanes: the workspace\'s own lane only (its topic), no box name', one
       && (await text(p, '[data-test=lanes-row] [data-test=lanes-agent]')) === 'c-085', await count(p, '[data-test=lanes-row]'))
     ok('SPL-4458 lanes: the workspace route sends no box, the Box cell is a dash', (await text(p, '[data-test=lanes-row] [data-test=lanes-box]')) === '\u2014')
-    ok('C43 lanes: inside the workspace too, the workspace is the right-most column', (await p.evaluate(() =>
-      [...document.querySelectorAll('[data-test=lanes-row]')].map((tr) => tr.lastElementChild && tr.lastElementChild.textContent.trim()).join('|'))) === 'Mock workspace')
+    ok('C43 lanes: inside the workspace too, the workspace is the left-most column', (await p.evaluate(() =>
+      [...document.querySelectorAll('[data-test=lanes-row]')].map((tr) => tr.firstElementChild && tr.firstElementChild.textContent.trim()).join('|'))) === 'Mock workspace')
     await ctx.close()
   }
   {

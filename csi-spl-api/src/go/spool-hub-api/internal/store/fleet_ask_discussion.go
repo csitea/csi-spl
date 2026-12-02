@@ -40,6 +40,7 @@ func DiscardableAsks(as []FleetAsk, discussion string) []FleetAsk {
 	return slices.DeleteFunc(slices.Clone(as), func(a FleetAsk) bool { return !discardableAsk(a, discussion) })
 }
 
+// FleetsWithDiscussionAsks is AskDiscussionFleets on the memory store.
 func (s *Memory) FleetsWithDiscussionAsks(_ context.Context, tenant, discussion string) ([]string, error) {
 	discussion = strings.ToLower(discussion)
 	if !uuidRe.MatchString(discussion) {
@@ -57,6 +58,8 @@ func (s *Memory) FleetsWithDiscussionAsks(_ context.Context, tenant, discussion 
 	return out, nil
 }
 
+// FleetsWithDiscussionAsks is AskDiscussionFleets on Postgres: one DISTINCT
+// read of fleet_asks in the tenant's transaction.
 func (s *Postgres) FleetsWithDiscussionAsks(ctx context.Context, tenant, discussion string) ([]string, error) {
 	discussion = strings.ToLower(discussion)
 	out := []string{}

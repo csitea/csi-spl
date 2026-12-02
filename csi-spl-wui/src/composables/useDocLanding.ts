@@ -4,7 +4,7 @@
  * kept there while the layout above it grows; a contents link or a permalink
  * scrolls its heading in and carries its anchor in the URL.
  */
-import type { Ref, ShallowRef } from 'vue'
+import { nextTick, watch, type Ref, type ShallowRef } from 'vue'
 import type { DocItem } from '~/components/workspace-docs/-doctree-api'
 import { resolveAnchor } from '~/components/workspace-docs/-doc-anchor'
 
@@ -26,28 +26,30 @@ type LandingView = {
   tocOpen: Ref<boolean>
 }
 
+/** the element the document scrolls in: the nearest scrolling ancestor, else the page */
+function findScroller(root: HTMLElement | null): HTMLElement {
+  for (let el = root?.parentElement; el; el = el.parentElement) {
+    if (/(auto|scroll)/.test(getComputedStyle(el).overflowY) && el.scrollHeight > el.clientHeight) return el
+  }
+  return document.scrollingElement as HTMLElement ?? document.documentElement
+}
+
+/** the headings' scroll margin: where the sticky bar ends, measured (a phone's
+    bar too), not a fixed 4rem: the bar sticks inside the scroller's top
+    padding, so the margin is that padding plus the bar's height */
+function measureHeadBar(root: HTMLElement | null, bar: HTMLElement | null) {
+  const h = bar?.getBoundingClientRect().height
+  if (!h) return
+  const pad = parseFloat(getComputedStyle(findScroller(root)).paddingTop) || 0
+  root?.style.setProperty('--wsdoc-bar-h', Math.ceil(h + pad) + 'px')
+}
+
 export function useDocLanding({ rootEl, barEl, items, anchor, say, narrow, tocOpen }: LandingView) {
   const { t } = useI18n({ useScope: 'global' })
   /* the running landing's stop, while it settles */
   let settling: (() => void) | null = null
-
-  /** the element the document scrolls in: the nearest scrolling ancestor, else the page */
-  function scroller(): HTMLElement {
-    for (let el = rootEl.value?.parentElement; el; el = el.parentElement) {
-      if (/(auto|scroll)/.test(getComputedStyle(el).overflowY) && el.scrollHeight > el.clientHeight) return el
-    }
-    return document.scrollingElement as HTMLElement ?? document.documentElement
-  }
-
-  /** the headings' scroll margin: where the sticky bar ends, measured (a phone's
-      bar too), not a fixed 4rem: the bar sticks inside the scroller's top
-      padding, so the margin is that padding plus the bar's height */
-  function measureBar() {
-    const h = barEl.value?.getBoundingClientRect().height
-    if (!h) return
-    const pad = parseFloat(getComputedStyle(scroller()).paddingTop) || 0
-    rootEl.value?.style.setProperty('--wsdoc-bar-h', Math.ceil(h + pad) + 'px')
-  }
+  const scroller = () => findScroller(rootEl.value)
+  const measureBar = () => measureHeadBar(rootEl.value, barEl.value)
 
   /** end a landing still settling (a new landing, a user's scroll, the view closing) */
   function settleStop() {
@@ -97,6 +99,12 @@ export function useDocLanding({ rootEl, barEl, items, anchor, say, narrow, tocOp
     history.replaceState(history.state, '', '#' + anchor(id))
     if (narrow()) tocOpen.value = false
   }
+
+  const route = useRoute()
+  watch(() => route.hash, (hash) => {
+    if (!items.value.length || !hash || hash.length < 2) return
+    void nextTick().then(openAnchor)
+  }, { flush: 'post' })
 
   return { settleStop, openAnchor, goTo }
 }

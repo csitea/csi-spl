@@ -20,7 +20,7 @@
      Built so the Docs explorer (DocsWorkspaceTree) can share it when the
      two doc sources merge (owner: "later on"). -->
 <template>
-  <ul role="tree" class="ftree" :class="{ 'ftree--dragging': Boolean(dragKey) }" :aria-label="label" data-test="file-tree" @keydown="onKey">
+  <ul role="tree" class="ftree" :class="{ 'ftree--dragging': Boolean(dragKey) }" :aria-label="label" data-test="file-tree" @keydown="onKey" @wheel.passive="stopSettle" @pointerdown="stopSettle">
     <li
       v-for="(row, i) in rows"
       :key="row.key"
@@ -62,9 +62,10 @@
 </template>
 
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, ref, watch, type ComponentPublicInstance } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch, type ComponentPublicInstance } from 'vue'
 import type { UiIconName } from '~/utils/uiIcons'
 import { siblingAt } from '~/utils/tree-drag'
+import { scrollRowIntoPane } from '~/utils/pane-scroll.mjs'
 import { useFileTreeDrag } from '~/composables/useFileTreeDrag'
 
 export type FileTreeRow = {
@@ -109,6 +110,36 @@ function setEl(key: string, el: Element | ComponentPublicInstance | null) {
   else els.delete(key)
 }
 
+function scrollParent(el: HTMLElement): HTMLElement | null {
+  for (let p = el.parentElement; p; p = p.parentElement) {
+    if (/(auto|scroll)/.test(getComputedStyle(p).overflowY) && p.scrollHeight > p.clientHeight) return p
+  }
+  return null
+}
+
+let settlingKey = ''
+let settleTimer: ReturnType<typeof setTimeout> | undefined
+function stopSettle() {
+  settlingKey = ''
+  clearTimeout(settleTimer)
+}
+function scrollActiveIntoView(key: string) {
+  const el = key ? els.get(key) : undefined
+  const sp = el ? scrollParent(el) : null
+  if (el && sp) scrollRowIntoPane(sp, el)
+}
+const activeRowKey = computed(() => props.rows.find((r) => r.active)?.key || '')
+watch(activeRowKey, (key) => {
+  stopSettle()
+  if (!key) return
+  settlingKey = key
+  settleTimer = setTimeout(stopSettle, 2000)
+  scrollActiveIntoView(key)
+}, { immediate: true, flush: 'post' })
+watch(() => props.rows, () => {
+  if (settlingKey && settlingKey === activeRowKey.value) scrollActiveIntoView(settlingKey)
+}, { flush: 'post' })
+
 function focusAt(i: number) {
   const row = props.rows[Math.max(0, Math.min(i, props.rows.length - 1))]
   if (!row) return
@@ -150,6 +181,7 @@ const { dragKey, dropAt, gesture, press, onTouchMove, onRowClick, dispose } = us
 onBeforeUnmount(() => {
   dispose()
   clearTimeout(refocusTimer)
+  stopSettle()
 })
 
 /** Alt+Up / Alt+Down: before the previous sibling, after the next one */
@@ -172,6 +204,7 @@ function menuFromKey(i: number) {
 }
 
 function toggleAt(i: number) {
+  stopSettle()
   const row = props.rows[i]
   if (!row) return
   focusKey.value = row.key

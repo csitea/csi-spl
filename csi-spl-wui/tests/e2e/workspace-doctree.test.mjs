@@ -1293,6 +1293,88 @@ try {
   ok('SPL-4392: the copy button still copies its block\'s text, unchanged',
     copiedText.length === 2 && copiedText[0].trim() === 'echo step-1' && copiedText[1].trim() === 'echo step-2', copiedText)
   await cp.close()
+
+  /* SPL-7071: cold load of ?doc=<id>&view=doc and ?doc=<id>&view=doc#ws-doc-<item>
+     when the doc sits inside nested folders below the tree fold: expands its
+     folders, selects the doc row and scrolls it into view in #qto-file-tree,
+     and scrolls the linked subsection heading to the top below the header. */
+  const seedPage = await browser.newPage()
+  await seedPage.setViewport({ width: 1280, height: 800 })
+  await seedPage.goto(server.base + '/workspace/docs', { waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
+  await seedPage.waitForFunction(() => typeof window.__wsDocTreeCall === 'function', { timeout: NAV_TIMEOUT })
+  const deep = await seedPage.evaluate(async () => {
+    const call = window.__wsDocTreeCall
+    for (let i = 1; i <= 25; i++) await call('POST', '/folders', { name: `Fold ${String(i).padStart(2, '0')}` })
+    const f1 = await call('POST', '/folders', { name: 'Parent Folder' })
+    const f2 = await call('POST', '/folders', { parent: f1.id, name: 'Child Folder' })
+    const d = await call('POST', '', { title: 'Nested Deep Doc', parent: f2.id })
+    let rev = d.rev
+    const ids = []
+    for (let i = 1; i <= 14; i++) {
+      const r = await call('POST', `/${d.id}/items`, {
+        rev, anchor: d.root, where: 'child', ord: i,
+        title: `Part ${i}`, body: `Paragraph ${i}. `.repeat(30),
+      })
+      rev = r.rev
+      ids.push(r.item)
+    }
+    const sub1 = await call('POST', `/${d.id}/items`, { rev, anchor: ids[9], where: 'child', ord: 1, title: 'Sub 10.1', body: 'Sub 10.1 body. '.repeat(25) })
+    rev = sub1.rev
+    const sub2 = await call('POST', `/${d.id}/items`, { rev, anchor: sub1.item, where: 'child', ord: 1, title: 'Sub 10.1.1', body: 'Sub 10.1.1 body. '.repeat(25) })
+    return { saved: sessionStorage.getItem('spool.mock.doctree'), doc: d.id, f1: f1.id, f2: f2.id, s10: ids[9], sub2: sub2.item }
+  })
+  await seedPage.close()
+
+  const coldCheck = async (label, urlPath, targetItem) => {
+    const c = await browser.newPage()
+    await c.setViewport({ width: 1280, height: 800 })
+    await c.evaluateOnNewDocument((saved) => { try { sessionStorage.setItem('spool.mock.doctree', saved) } catch {} }, deep.saved)
+    await c.goto(server.base + urlPath, { waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
+    await c.waitForSelector('[data-test=ws-doc-doctitle]', { visible: true, timeout: STEP }).catch(() => null)
+    await c.waitForSelector(`#qto-file-tree [data-key="d:${deep.doc}"][aria-selected=true]`, { visible: true, timeout: STEP }).catch(() => null)
+    await new Promise((r) => setTimeout(r, 2500))
+    const got = await c.evaluate((d, item) => {
+      const tree = document.querySelector('#qto-file-tree')
+      const tr = tree?.getBoundingClientRect()
+      const row = document.querySelector(`#qto-file-tree [data-key="d:${d.doc}"]`)
+      const rr = row?.getBoundingClientRect()
+      const sel = document.querySelector('#qto-file-tree [aria-selected=true]')?.getAttribute('data-key') ?? ''
+      const f1Open = document.querySelector(`#qto-file-tree [data-key="f:${d.f1}"]`)?.getAttribute('aria-expanded')
+      const f2Open = document.querySelector(`#qto-file-tree [data-key="f:${d.f2}"]`)?.getAttribute('aria-expanded')
+      const h = item ? document.getElementById('ws-doc-' + item) : null
+      const tools = document.querySelector('[data-test=ws-doc-bar]')
+      const bar = tools?.closest('.feed-header') ?? tools
+      return {
+        title: document.querySelector('[data-test=ws-doc-doctitle]')?.textContent?.trim() ?? '',
+        sel,
+        f1Open,
+        f2Open,
+        inTreeView: Boolean(tr && rr && rr.top >= tr.top - 1 && rr.bottom <= tr.bottom + 1),
+        treeScrollTop: tree?.scrollTop ?? 0,
+        gap: h && bar ? Math.round((h.getBoundingClientRect().top - bar.getBoundingClientRect().bottom) * 10) / 10 : null,
+        scroll: document.querySelector('.wsdocs-page .feed-body')?.scrollTop ?? -1,
+      }
+    }, deep, targetItem)
+    ok(label, got.title === 'Nested Deep Doc' && got.sel === `d:${deep.doc}` && got.f1Open === 'true' && got.f2Open === 'true' && got.inTreeView && got.treeScrollTop > 0
+      && (!targetItem || (got.gap !== null && Math.abs(got.gap) <= 2 && got.scroll > 500)), got)
+    await c.close()
+  }
+
+  await coldCheck('SPL-7071: cold load ?doc=<id>&view=doc expands nested folders, selects doc and scrolls it into view', `/workspace/docs?doc=${deep.doc}&view=doc`, '')
+  await coldCheck('SPL-7071: cold load ?doc=<id>&view=doc#ws-doc-<item> also scrolls subsection heading to top below bar', `/workspace/docs?doc=${deep.doc}&view=doc#ws-doc-${deep.sub2}`, deep.sub2)
+
+  const sameDoc = await browser.newPage()
+  await sameDoc.setViewport({ width: 1280, height: 800 })
+  await sameDoc.evaluateOnNewDocument((saved) => { try { sessionStorage.setItem('spool.mock.doctree', saved) } catch {} }, deep.saved)
+  await sameDoc.goto(server.base + `/workspace/docs?doc=${deep.doc}&view=doc#ws-doc-${deep.sub2}`, { waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
+  await sameDoc.waitForSelector('[data-test=ws-doc-doctitle]', { visible: true, timeout: STEP }).catch(() => null)
+  await new Promise((r) => setTimeout(r, 2500))
+  await nav(sameDoc, `/workspace/docs?doc=${deep.doc}&view=doc#ws-doc-${deep.s10}`)
+  await new Promise((r) => setTimeout(r, 600))
+  const s10Landed = await landed(sameDoc, deep.s10)
+  ok('SPL-7071: in-app hash change on open doc scrolls target subsection heading to top below bar',
+    s10Landed.gap !== null && Math.abs(s10Landed.gap) <= 2 && s10Landed.hash === '#ws-doc-' + deep.s10, s10Landed)
+  await sameDoc.close()
 } finally {
   await browser.close()
   await server.stop()

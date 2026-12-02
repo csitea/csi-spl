@@ -92,6 +92,37 @@ function folderNav(st: FolderState, opts: QtoTreeFoldersOpts) {
   return { setOpen, loadNodes, folderOfDoc, nodeOfDoc, folderPath, reveal }
 }
 
+const REVEAL_BATCH = 6
+
+function hasLoadedDoc(nodesAt: Record<string, DocNode[]>, doc: string): boolean {
+  return Object.values(nodesAt).some((list) => list.some((n) => n.doc === doc))
+}
+
+function unloadedFolders(nodesAt: Record<string, DocNode[]>): string[] {
+  const out: string[] = []
+  for (const list of Object.values(nodesAt)) {
+    for (const n of list) {
+      if (n.kind === 'folder' && n.child_count > 0 && !(n.id in nodesAt)) out.push(n.id)
+    }
+  }
+  return out
+}
+
+async function findDocInFolders(opts: {
+  doc: string
+  active: () => string
+  st: FolderState
+  loadNodes: (parent: string) => Promise<void>
+  stale: () => boolean
+}) {
+  if (!opts.st.nodesOff.value && !('' in opts.st.nodesAt.value)) await opts.loadNodes('')
+  while (!opts.stale() && opts.active() === opts.doc && !opts.st.nodesOff.value && !hasLoadedDoc(opts.st.nodesAt.value, opts.doc)) {
+    const next = unloadedFolders(opts.st.nodesAt.value)
+    if (!next.length) break
+    await Promise.all(next.slice(0, REVEAL_BATCH).map((id) => opts.loadNodes(id)))
+  }
+}
+
 /** a folder's row and the `/` row */
 function folderRows({ opened, nodesOff, folder, folderPicked }: FolderState) {
   function folderRow(n: DocNode, depth: number): FileTreeRow {
@@ -148,11 +179,33 @@ function folderEdits(st: FolderState, nav: ReturnType<typeof folderNav>, opts: Q
 export function useQtoTreeFolders(opts: QtoTreeFoldersOpts) {
   const st = folderState()
   const nav = folderNav(st, opts)
+  let revealSeq = 0
+  let refreshWait: Promise<void> | null = null
+
+  async function refreshLoaded() {
+    const p = Promise.all([...new Set(['', ...Object.keys(st.nodesAt.value)])].map(nav.loadNodes)).then(() => {})
+    refreshWait = p
+    await p
+    if (refreshWait === p) refreshWait = null
+  }
+
+  async function revealDoc(doc: string) {
+    const mine = ++revealSeq
+    if (refreshWait) await refreshWait
+    if (mine !== revealSeq || opts.active() !== doc) return
+    await findDocInFolders({ doc, active: opts.active, st, loadNodes: nav.loadNodes, stale: () => mine !== revealSeq })
+    if (mine === revealSeq && opts.active() === doc) nav.reveal(doc)
+  }
 
   /* the list changed (a create, a rename, a delete): the loaded folders read again */
   watch(() => opts.docs().map((d) => d.id + d.title).join('|'), async () => {
-    await Promise.all([...new Set(['', ...Object.keys(st.nodesAt.value)])].map(nav.loadNodes))
-    if (opts.active()) nav.reveal(opts.active())
+    await refreshLoaded()
+    if (opts.active()) await revealDoc(opts.active())
+  }, { immediate: true })
+
+  /* the active document changed (cold load or in-app navigation): load and expand its folders */
+  watch(() => opts.active(), (doc) => {
+    if (doc) void revealDoc(doc)
   }, { immediate: true })
 
   return { ...st, ...nav, ...folderRows(st), ...folderEdits(st, nav, opts) }

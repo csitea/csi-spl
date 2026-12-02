@@ -9,9 +9,16 @@
 import { useSpoolApi } from '~/composables/useSpoolApi'
 import { useTopicBulkNotice } from '~/composables/useTopicBulkNotice'
 import { noteError } from '~/composables/errorJournal.mjs'
-import { freeDoneKey, freeErrorKey } from '~/utils/topic-free.mjs'
+import { closeDoneKey, freeDoneKey, freeErrorKey } from '~/utils/topic-free.mjs'
+import { confirmTopicClose, type TopicCloseAct } from '~/composables/useTopicCloseAsk'
+import { useMessageEdit } from '~/composables/useMessageEdit'
 
-export function useTopicFree(taskId: () => string) {
+/*
+ * Close and Discard (spec 186 7.1.9 definitions 3-4): confirmed once, then
+ * one request (api.closeTopic); the topic is archived, so its opening card
+ * (msgId) leaves the lists as after Archive.
+ */
+export function useTopicFree(taskId: () => string, msgId: () => string = () => '') {
   const api = useSpoolApi()
   const { tell } = useTopicBulkNotice()
   const busy = ref(false)
@@ -32,5 +39,24 @@ export function useTopicFree(taskId: () => string) {
       busy.value = false
     }
   }
-  return { busy, run }
+  const { dropEverywhere } = useMessageEdit()
+  async function close(act: TopicCloseAct): Promise<boolean> {
+    const id = taskId()
+    if (!id || busy.value || !(await confirmTopicClose(act, 1))) return false
+    busy.value = true
+    try {
+      await api.closeTopic(id, act, msgId())
+      if (msgId()) dropEverywhere(msgId())
+      tell(closeDoneKey(act), 1, 1)
+      return true
+    } catch (e) {
+      const key = freeErrorKey(e)
+      tell(key, 0, 1)
+      noteError({ source: 'topic-free', name: 'useTopicFree.close', message: key, error: e })
+      return false
+    } finally {
+      busy.value = false
+    }
+  }
+  return { busy, run, close }
 }

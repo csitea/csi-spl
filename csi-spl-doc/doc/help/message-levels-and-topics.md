@@ -223,10 +223,12 @@ once (**Multicast**).
     at send time, the dialog stays open with your text and offers **Retry** for
     the failed topics.
 - **Free up**: clicking **Free up** in the selection bar opens a menu with
-  **Free up resources** and **Close lanes**, the topic card menu's two actions.
-  Spool asks for each selected topic; a topic it refuses (paused, archived, or
-  one whose archive setting does not allow you) stays ticked, and the line
-  under the bar counts the done ones and names the refused ones.
+  **Free up resources**, **Close lanes**, **Close** and **Discard**, the topic
+  card menu's four actions. **Close** and **Discard** ask once, naming how many
+  topics. Spool asks for each selected topic; a topic it refuses (paused for
+  the first two, archived, or one whose archive setting does not allow you)
+  stays ticked, and the line under the bar counts the done ones and names the
+  refused ones.
 - **Not built yet (spec 186)**: a **Discussion loops** switch to send a loop's
   prompt to several topics on every fire is planned and is not in the app yet.
 

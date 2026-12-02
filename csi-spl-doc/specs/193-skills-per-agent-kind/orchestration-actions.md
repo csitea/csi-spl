@@ -106,6 +106,28 @@ refuses every brief (it fails closed).
 placing row of `do_spl_spawn_queue`. It prints `OK`, `REFUSE` or `SKIP` for
 each row, then a `TOTAL` line. It only measures and returns 0.
 
+### 3.1 The enqueue check and its switch
+
+`spl_spawn_q_enqueue` (`spl-spawn-enqueue.func.sh`) runs the check on every
+`SPAWN_PLACE` brief, inside its `if [[ -n "$place" ]]` block right after
+`li_brief_epic_spec`. `SPAWN_HEADER_CHECK` picks what happens:
+
+| value | effect |
+|---|---|
+| `warn` (default) | one WARN line naming the missing fields; the ask is queued |
+| `refuse` | the ask is not queued: one `FATAL ask not queued, brief header (spec 193 O3)` line |
+| `off` | the check is skipped |
+
+The default is `warn`, not `refuse`, because of a measurement taken before
+the wiring. On 2026-12-02 at 12:08Z, `BRIEF_HEADER_QUEUE=1` over the live
+queue counted 48 rows: 20 passed and 28 would have been refused. 27 of those
+28 lack only `Issue:`. That is the normal path today: when a brief has no
+`Issue:` line, the placer files the lane's issue (`li_brief_epic_spec`).
+Refusing by default would stop those queued lanes and the enqueue tests
+whose fixture briefs carry no `Kind:` or `Topic:`. The switch goes to
+`refuse` only with the dispatcher's GO, after those briefs and fixtures
+carry the lines.
+
 ## 4. join.py: the window start for the 14-day re-measure
 
 `join.py` takes an optional third argument, the window start (ISO UTC), for

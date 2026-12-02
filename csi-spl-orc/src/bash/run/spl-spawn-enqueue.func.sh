@@ -63,6 +63,7 @@
 # @param SPAWN_PARENT_PRIO_CMD (optional) - test seam: <cmd> <issue key> prints that issue's priority; unset reads it from the hub through the desk
 # @param SPAWN_AFTER (optional) - an issue key (SPL-123) or a row slug the row waits on: placed only once it has landed on origin/master (an issue key: a commit closing it by the close rule; a slug: its lane's issue so); needs SPAWN_PLACE and its brief here
 # @param SPAWN_AFTER_DELAY (optional) - whole minutes after that landing before the row is placed, default 0 (none); the rounds rulebook R16 allows 30
+# @param SPAWN_HEADER_CHECK (optional) - the SPAWN_PLACE brief's header lines (spec 193 O3, do_spl_brief_header_check: Issue, Epic, Spec, Kind, Topic): warn (default) logs one WARN naming each missing field and queues; refuse refuses the ask (one FATAL line); off skips it
 # @param SPAWN_ALLOW_PAUSED_HOLD (optional, internal) - 1: an ask of a paused topic is queued anyway (one INFO line), held by the placer until the resume (spec 179 5.2 row 4); never set by hand
 # @param SPAWN_PLACE_PAUSED_CMD (optional, tests) - as do_spl_spawn_place
 # @param ASK_BY (optional) - the acting agent, <ID>@<box>; default this machine's orchestrator
@@ -258,6 +259,7 @@ spl_spawn_q_enqueue() {  # ID BY PLACE CLASS URGENT(0|1) BYPASS_MSG
     declare -F spl_spawn_place_brief >/dev/null || source "$PROJ_PATH/src/bash/run/spl-spawn-place.func.sh"
     local brief; brief="$(SPOOL_ROOT="${SPOOL_ROOT:-/var/spool-hub}" spl_spawn_place_brief "${place#*:}")"
     [[ -z "$brief" ]] || LI_REFUSED="ask not queued" li_brief_epic_spec "$brief" >/dev/null || return 1
+    [[ -z "$brief" ]] || spl_spawn_q_enqueue_header "$brief" || return 1  # spec 193 O3
     local closed; closed="$([[ -z "$brief" ]] || li_brief_epic_closed "$brief")"
     [[ "$closed" != *$'\t'auto-closed ]] || { spl_spawn_q_enqueue_reopen "$brief" "${place#*:}" "${closed%$'\t'auto-closed}"; closed=""; }
     [[ -z "$closed" ]] || { do_log "FATAL ask not queued: $closed" >&2; return 1; }
@@ -275,6 +277,25 @@ spl_spawn_q_enqueue() {  # ID BY PLACE CLASS URGENT(0|1) BYPASS_MSG
   fi
   do_log "OK ask ${id:0:8} queued ($class${flag:+, $flag}): position $(jq -r '.position // 0' <<<"$row") of $(jq -r '.queue_len // 0' <<<"$row")${place:+, placement $place}" >&2
   printf '%s\n' "$row"
+}
+
+# Spec 193 4.7 O3 (row B7): the placed brief's header lines, checked by
+# do_spl_brief_header_check (spl-brief-header-check.func.sh) against the cnf
+# kinds (SPAWN_PLACE_CNF, as the mistral check reads them). SPAWN_HEADER_CHECK
+# =refuse refuses the ask with its one FATAL line naming every missing field;
+# warn, the default until the dispatcher's GO (on 2026-12-02 28 of the 48
+# queued briefs lacked a field, 27 of them only Issue:, whose issue the placer
+# files), logs one WARN and queues; off skips it.
+spl_spawn_q_enqueue_header() {  # BRIEF
+  local mode="${SPAWN_HEADER_CHECK:-warn}" cnf out
+  [[ "$mode" =~ ^(warn|refuse|off)$ ]] || { do_log "FATAL SPAWN_HEADER_CHECK must be warn, refuse or off, got '$mode'" >&2; return 1; }
+  [[ "$mode" != off ]] || return 0
+  declare -F spl_brief_header_missing >/dev/null || source "$PROJ_PATH/src/bash/run/spl-brief-header-check.func.sh"
+  cnf="${SPAWN_PLACE_CNF:-$(spl_brief_header_cnf)}"
+  [[ "$mode" != refuse ]] || { spl_brief_header_refuse "$1" "$cnf" "ask not queued, brief header (spec 193 O3)"; return; }
+  out="$(spl_brief_header_missing "$1" "$cnf")" ||
+    do_log "WARN brief header (spec 193 O3, SPAWN_HEADER_CHECK=warn): brief $1: $(paste -sd';' <<<"$out" | sed 's/;/; /g')" >&2
+  return 0
 }
 
 # SPL-6167 (bug round 33 row 01, the holder's option A, msg 08e9399f): a

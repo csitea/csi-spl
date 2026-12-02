@@ -16,6 +16,8 @@
 # @description nothing. BRIEF_HEADER_QUEUE=1 runs the check over the briefs of
 # @description every row in the spawn queue (do_spl_spawn_queue) and prints one
 # @description line per row plus a count; it measures, it refuses nothing (rc 0).
+# @description do_spl_spawn_enqueue calls the same check for a SPAWN_PLACE brief
+# @description (SPAWN_HEADER_CHECK, see spl-spawn-enqueue.func.sh).
 # @param BRIEF_FILE (optional) - the brief to check (a path); one of BRIEF_FILE, BRIEF_SLUG or BRIEF_HEADER_QUEUE=1 is needed
 # @param BRIEF_SLUG (optional) - a placement slug: its brief is found as the placer finds it (SPAWN_PLACE_BRIEF_DIR)
 # @param BRIEF_HEADER_QUEUE (optional) - 1: check the brief of every queued or placing row and print the count

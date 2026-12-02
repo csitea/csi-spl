@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #------------------------------------------------------------------------------
-# Purpose: do_spl_brief_header_check (spec 193 4.7 O3, row B7), plus spec
-#          193's join.py window start.
+# Purpose: do_spl_brief_header_check (spec 193 4.7 O3, row B7) and its wiring
+#          into spl_spawn_q_enqueue, plus spec 193's join.py window start.
 #   1. RED CONTROL: a brief with all five header lines passes (rc 0, OK); the
 #      same brief with none of them is refused, rc 1, ONE FATAL line naming
 #      Issue, Epic, Spec, Kind and Topic
@@ -15,6 +15,9 @@
 #   6. BRIEF_SLUG finds the brief as the placer does; an unknown slug refuses
 #   7. BRIEF_HEADER_QUEUE=1 over a fixture queue: one line per row and the
 #      TOTAL (rows, would_refuse, no_brief, ok), rc 0
+#   8. the enqueue wiring: spl_spawn_q_enqueue calls spl_spawn_q_enqueue_header
+#      inside its SPAWN_PLACE block; warn (default) queues with one WARN,
+#      refuse refuses with "ask not queued", off is silent, a bad mode refuses
 #   9. join.py: the 2-arg output on a fixture is byte-identical to the
 #      9af22344e baseline (a golden sha256); the 3rd arg [window start]
 #      keeps only lanes in [S, E)
@@ -104,6 +107,28 @@ printf '[{"placement":"claude:full"},{"placement":"claude:none"},{"placement":"a
 out="$(run_chk BRIEF_HEADER_QUEUE=1 BRIEF_HEADER_ROWS_FILE="$T/rows.json")"; rc=$?
 [[ $rc == 0 ]] && has "7. queue: the TOTAL" $'TOTAL\trows=4\twould_refuse=1\tno_brief=2\tok=1' "$out" &&
   has "7. queue: the refused row is named" $'REFUSE\tclaude:none' "$out" || fail "7. queue rc $rc" "$out"
+
+# 8. the enqueue wiring
+body="$(cd "$PROJ_ROOT" && bash -c 'source src/bash/run/spl-spawn-enqueue.func.sh; declare -f spl_spawn_q_enqueue')"
+if awk '/if \[\[ -n "\$place" \]\]/ { inb = 1 } inb && /li_brief_epic_spec/ { e = NR } inb && /spl_spawn_q_enqueue_header/ { h = NR } END { exit !(e && h && h > e) }' <<<"$body"; then
+  pass "8. spl_spawn_q_enqueue calls spl_spawn_q_enqueue_header in its SPAWN_PLACE block, after li_brief_epic_spec"
+else fail "8. no spl_spawn_q_enqueue_header call in spl_spawn_q_enqueue's SPAWN_PLACE block" "$(grep -n 'header\|epic_spec' <<<"$body")"; fi
+hdr() {  # MODE BRIEF
+  (cd "$PROJ_ROOT" && PROJ_PATH="$PROJ_ROOT" SPAWN_PLACE_CNF="$CNF" SPAWN_HEADER_CHECK="$1" bash -c '
+    [[ -n "$SPAWN_HEADER_CHECK" ]] || unset SPAWN_HEADER_CHECK
+    do_log() { printf "%s\n" "$*"; }
+    source src/bash/run/spl-spawn-enqueue.func.sh; spl_spawn_q_enqueue_header "$0"' "$2" 2>&1)
+}
+out="$(hdr "" "$T/briefs/none.md")"; rc=$?
+[[ $rc == 0 ]] && has "8. default warn: queued, one WARN" "WARN brief header (spec 193 O3, SPAWN_HEADER_CHECK=warn)" "$out" || fail "8. warn rc $rc" "$out"
+out="$(hdr refuse "$T/briefs/none.md")"; rc=$?
+[[ $rc == 1 ]] && has "8. refuse: not queued" "FATAL ask not queued, brief header (spec 193 O3)" "$out" || fail "8. refuse rc $rc" "$out"
+out="$(hdr refuse "$T/briefs/full.md")"; rc=$?
+[[ $rc == 0 && -z "$out" ]] && pass "8. refuse: a full brief queues, silent" || fail "8. refuse full rc $rc" "$out"
+out="$(hdr off "$T/briefs/none.md")"; rc=$?
+[[ $rc == 0 && -z "$out" ]] && pass "8. off: silent" || fail "8. off rc $rc" "$out"
+out="$(hdr maybe "$T/briefs/none.md")"; rc=$?
+[[ $rc == 1 ]] && has "8. a bad mode refuses" "SPAWN_HEADER_CHECK must be warn, refuse or off" "$out" || fail "8. bad mode rc $rc" "$out"
 
 # 9. join.py. JOIN_BASE_SHA256 is the 2-arg output of join.py as of
 # 9af22344e (the spec's v1.2, before the window start) on this fixture: a

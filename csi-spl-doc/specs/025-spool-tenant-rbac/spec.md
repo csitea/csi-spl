@@ -232,7 +232,10 @@ seat like any other membership (009 D-3). Moving it to a bot seat is OQ-6.
   drops the old one from the set); `do_spl_tenant_member_role_add
   MEMBER_ROLE=` ADDS one role to a member's set and keeps the primary
   (SPL-2588; refuses a non-member: an open invite gains it on acceptance
-  only).
+  only); `do_spl_tenant_member_role_remove MEMBER_ROLE=` is its inverse: it
+  deletes exactly one extra role from the set and refuses the primary, a
+  role the member does not hold and any delete other than one row, rolled
+  back (SPL-7041).
 - **FR-010** In-tenant billing (M4 seat purchase, plan changes) gates on
   `billing.manage` through the same authorizer (M4 lane).
 - **FR-011** Last admin (§1.2): a change that would leave the tenant with no

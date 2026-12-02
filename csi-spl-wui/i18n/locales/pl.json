@@ -1191,8 +1191,21 @@
         "archived": "Zarchiwizowany temat nie ma agentów do zwolnienia.",
         "lobby": "Zwolnij jeden temat, a nie całe lobby.",
         "paused": "Ten temat jest wstrzymany: jego agenci są już zwolnieni. Najpierw go wznów.",
-        "failed": "Nie udało się zwolnić agentów. Spróbuj ponownie."
-      }
+        "failed": "Nie udało się zwolnić agentów. Spróbuj ponownie.",
+        "issue_topic": "Dyskusję nad danym zagadnieniem zamyka się wraz z jego rozstrzygnięciem."
+      },
+      "close": "Zamknij",
+      "discard": "Odrzuć",
+      "closed": "Temat zamknięty: został zarchiwizowany, a jego agenci zapisali swoją pracę i przestali.",
+      "discarded": "Temat został usunięty: oczekujące żądania agenta zostały anulowane, temat został zarchiwizowany, a jego agenci przestali działać."
+    },
+    "close_confirm": {
+      "close_title": "Zamknąć tematy ( {count} )?",
+      "close_body": "Zostają zarchiwizowane, a ich agenci zapisują swoją pracę i kończą ją. Strona Archiwum przywraca je.",
+      "close_confirm": "Zamknij {count}",
+      "discard_title": "Odrzucić tematy ( {count} )?",
+      "discard_body": "Ich oczekujące prośby agentów są anulowane, a następnie zamykane: archiwizowane, a ich agenci przestają działać. Anulowane prośby nie wracają.",
+      "discard_confirm": "Odrzuć {count}"
     }
   },
   "notify": {
@@ -5033,7 +5046,9 @@
       "copy_failed": "Nie udało się skopiować linków",
       "free_up": "Zwolnij",
       "freed": "Zwolnione zasoby: {done} z {total}",
-      "lanes_closed": "Zamknięte linie: {done} z {total}"
+      "lanes_closed": "Zamknięte linie: {done} z {total}",
+      "closed": "Zamknięto: {done} z {total}",
+      "discarded": "Odrzucono: {done} z {total}"
     }
   },
   "multicast": {

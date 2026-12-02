@@ -1085,13 +1085,16 @@ answer to form `2aa904ee` (msg `be784a9c`).
 - **Menu**: a topic card, desktop, after Pause agents: **Free up
   resources** and **Close lanes**, disabled with the pause's reason for a
   viewer the archive setting does not allow, absent while the topic is
-  paused (the pause already frees it).
-- **Bulk**: one bar button **Agents**, after AI actions, opens a menu with
-  the same two (one button, as AI actions, so the phone's one-row bar
-  fits). A pick runs per topic through `runEach` (`BULK_PARALLEL`); a topic
-  the hub refuses stays ticked and is counted in the result line. Close and
-  Discard join that menu, confirmed once with the count, after the
-  owner's answer.
+  paused (the pause already frees it); then **Close** and **Discard**,
+  offered while paused too (`topic-free.mjs` `freeMenuItems`,
+  `closeMenuItems`). Close and Discard ask once (`TopicCloseConfirm.vue`).
+- **Bulk**: one bar button **Free up**, after AI actions, opens a menu with
+  the same four (`TopicBulkFreeMenu.vue`; one button, as AI actions, so
+  the phone's one-row bar fits). A pick runs per topic through `runEach`
+  (`BULK_PARALLEL`); a topic the hub refuses stays ticked and is counted
+  in the result line. Close and Discard are confirmed once with the count.
+- **Test**: `csi-spl-wui/tests/e2e/topic-free.test.mjs` (one topic and the
+  bar, all four), `csi-spl-wui/tests/unit/topic-free.test.mjs`.
 
 ## 8. Related specs
 
@@ -1161,7 +1164,7 @@ the shared part; the priority action, its route and its tests are 153's.
 | v0.7 | SPL-6741 | 4.9: the Omnibox's send multicasts to the selection when 2+ are ticked (msg `f0a3b378`) |
 | v0.8 | SPL-6983 | 7.1.8: the bar's Archive, Copy link and Delete (t1 `7058517f`, msgs `0783271e`, `db6305d6`, `918addfb`); AI actions (poll `6b996ccc`, msg `1dc95ac8`) |
 | v0.9 | SPL-7082 | 7.1.8: Check report status replaces Analyse, its prompt read from a Qto doc (t1 `274e8b18`, msgs `6aa1f2b4`, `3edb96f3`, `4fe9c3fe`); its refusal key `feed.msg_menu.ai_prompt_missing` stays out of core, and blank starter headings refuse (R7) |
-| v0.10 | SPL-7064 | 7.1.9: Free up resources and Close lane, one topic and bulk (msgs `2f513dab`, `cc8d190f`); Close and Discard pending (form `2aa904ee`) |
+| v0.10 | SPL-7064 | 7.1.9: Free up resources, Close lane, Close and Discard, one topic and bulk (msgs `2f513dab`, `cc8d190f`; form `2aa904ee`, answer `be784a9c`) |
 
 ### 10.1 Changes in v0.6
 

@@ -3477,8 +3477,12 @@
       "edit": "Muuda",
       "rename": "Nimeta ümber",
       "copy_link": "Kopeeri link",
+      "copy_text": "Kopeeri tekstina",
+      "copy_md": "Kopeeri Markdownina",
       "new_tab": "Ava uuel vahelehel",
       "link_copied": "Link kopeeritud",
+      "text_copied": "Kopeeritud tekstina",
+      "md_copied": "Kopeeritud Markdownina",
       "delete": "Kustuta dokument",
       "delete_title": "Kustuta see dokument?",
       "delete_body": "\"{title}\" ja kõik selle sisu kustutatakse."

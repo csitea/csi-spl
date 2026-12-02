@@ -1,5 +1,6 @@
 /**
- * Markdown to plain text for one-line rows (spec 082 FR-001, FR-006).
+ * Markdown to plain text for one-line rows (spec 082 FR-001, FR-006)
+ * and plain-text document copy (SPL-7067).
  * Pure: list rows (Topics, Flow) and their aria text show what a person
  * reads, never the marks. Mentions and channel names stay as text.
  */
@@ -7,7 +8,7 @@
 const ELLIPSIS = '…'
 
 /** Line-start marks: fences, headings, block quotes, list bullets. */
-function plainLine(line) {
+export function plainLine(line) {
   if (/^\s*(```|~~~)/.test(line)) return ''
   return line
     .replace(/^\s*(>\s?)+/, '')
@@ -20,8 +21,8 @@ function plainLine(line) {
    character so the emphasis rules never see it, then put it back. */
 const PARK = 0xe000
 
-/** Inline marks: images, links, code ticks, emphasis, strike, escapes. */
-function plainInline(text) {
+/** Inline marks: images, links, code ticks, emphasis, underline, strike, escapes. */
+export function plainInline(text) {
   return text
     .replace(/\\([\\`*_{}[\]()#+\-.!>~|])/g, (_, c) => String.fromCharCode(PARK + c.charCodeAt(0)))
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
@@ -31,6 +32,7 @@ function plainInline(text) {
     .replace(/(\*\*|__)(?=\S)(.+?)(?<=\S)\1/g, '$2')
     .replace(/(^|[^\w*])\*(?=\S)(.+?)(?<=\S)\*(?!\*)/g, '$1$2')
     .replace(/(^|[^\w])_(?=\S)(.+?)(?<=\S)_(?!\w)/g, '$1$2')
+    .replace(/\+\+(?=\S)(.+?)(?<=\S)\+\+/g, '$1')
     .replace(/~~(?=\S)(.+?)(?<=\S)~~/g, '$1')
     .replace(/[\ue000-\ue07f]/g, (c) => String.fromCharCode(c.charCodeAt(0) - PARK))
 }

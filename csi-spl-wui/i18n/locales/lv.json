@@ -3477,8 +3477,12 @@
       "edit": "Rediģēt",
       "rename": "Pārdēvēt",
       "copy_link": "Kopēt saiti",
+      "copy_text": "Kopēt kā tekstu",
+      "copy_md": "Kopēt kā Markdown",
       "new_tab": "Atvērt jaunā cilnē",
       "link_copied": "Saite nokopēta",
+      "text_copied": "Nokopēts kā teksts",
+      "md_copied": "Nokopēts kā Markdown",
       "delete": "Dzēst dokumentu",
       "delete_title": "Dzēst šo dokumentu?",
       "delete_body": "\"{title}\" un viss tajā esošais tiks dzēsts."

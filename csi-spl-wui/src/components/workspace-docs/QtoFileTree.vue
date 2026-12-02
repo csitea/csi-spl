@@ -150,6 +150,8 @@ import { QTO_ROOT as ROOT, docKey, folderKey, itemKey, useQtoTreeFolders } from 
 import { useQtoTreeDrop } from '~/composables/useQtoTreeDrop'
 import { useQtoTreeRepo } from '~/composables/useQtoTreeRepo'
 import { useQtoTreeEdits } from '~/composables/useQtoTreeEdits'
+import { useMsgShortcutsOn } from '~/composables/useMsgShortcuts'
+import { copyWorkspaceDoc, type QtoCopyKind } from './-doctree-copy'
 
 const props = defineProps<{ docs: DocHead[], active: string, rev: number, client: DocTreeClient, drill?: string | null, repo?: string }>()
 const emit = defineEmits<{ open: [doc: string, item: string], moved: [doc: string, rev: number], renamed: [doc: string, title: string, rev: number], deleted: [doc: string], drill: [key: string], title: [path: string], newDoc: [], refresh: [], repo: [path: string] }>()
@@ -374,6 +376,8 @@ const MENUS: Record<MenuKind, PointMenuItem[]> = {
     { id: 'edit', icon: 'edit', labelKey: 'ws_doctree.doc_menu.edit' },
     { id: 'rename', icon: 'pencil', labelKey: 'ws_doctree.doc_menu.rename' },
     { id: 'copy_link', icon: 'copy', labelKey: 'ws_doctree.doc_menu.copy_link' },
+    { id: 'copy_text', icon: 'file-text', labelKey: 'ws_doctree.doc_menu.copy_text' },
+    { id: 'copy_md', icon: 'file-code', labelKey: 'ws_doctree.doc_menu.copy_md' },
     { id: 'new_tab', icon: 'open', labelKey: 'ws_doctree.doc_menu.new_tab' },
     { id: 'delete', icon: 'delete', labelKey: 'ws_doctree.doc_menu.delete', danger: true },
   ],
@@ -393,8 +397,15 @@ const MENUS: Record<MenuKind, PointMenuItem[]> = {
   root: [NEW_DOC, NEW_FOLDER],
 }
 const KINDS: Record<string, MenuKind> = { d: 'doc', f: 'folder', i: 'section', [ROOT]: 'root' }
+const keysOn = useMsgShortcutsOn()
+const docHints: Partial<Record<string, string>> = { copy_text: '⇧T', copy_md: '⇧C' }
 const menu = ref<{ kind: MenuKind, key: string, x: number, y: number } | null>(null)
-const menuItems = computed(() => menu.value?.kind === 'root' && nodesOff.value ? [NEW_DOC] : MENUS[menu.value?.kind ?? 'doc'])
+const menuItems = computed(() => {
+  if (menu.value?.kind === 'root' && nodesOff.value) return [NEW_DOC]
+  const list = MENUS[menu.value?.kind ?? 'doc']
+  if (menu.value?.kind !== 'doc' || !keysOn.value) return list
+  return list.map((it) => (docHints[it.id] ? { ...it, keyHint: docHints[it.id] } : it))
+})
 let statusTimer: ReturnType<typeof setTimeout> | undefined
 const router = useRouter()
 
@@ -420,6 +431,12 @@ async function copied(text: string, okKey: string) {
   say(await writeClipboard(text) ? okKey : 'common.copy_failed')
 }
 
+async function copyDoc(doc: string, kind: QtoCopyKind) {
+  status.value = ''
+  const ok = await copyWorkspaceDoc({ doc, kind, docs: props.docs, client: props.client, t }).catch(() => false)
+  say(ok ? (kind === 'copy_md' ? 'ws_doctree.doc_menu.md_copied' : 'ws_doctree.doc_menu.text_copied') : 'common.copy_failed')
+}
+
 async function choose(id: string) {
   const m = menu.value
   if (!m) return
@@ -435,6 +452,7 @@ async function choose(id: string) {
     renameError.value = ''
     renaming.value = m.key
   } else if (id === 'copy_link') await copied(docHref(doc, item), 'ws_doctree.doc_menu.link_copied')
+  else if (id === 'copy_text' || id === 'copy_md') await copyDoc(doc, id)
   else if (id === 'new_tab') window.open(docHref(doc, item), '_blank', 'noopener')
   else if (id === 'delete') {
     deleteError.value = ''
@@ -478,6 +496,7 @@ onBeforeUnmount(() => {
   clearTimeout(timer)
   clearTimeout(statusTimer)
 })
+defineExpose({ say })
 </script>
 
 <style scoped>

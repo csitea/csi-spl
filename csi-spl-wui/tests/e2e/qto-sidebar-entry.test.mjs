@@ -196,7 +196,7 @@ async function docMenu(p, browser) {
   await sectionMenu(p)
   ok('a right-click on a document row opens its menu', await rightClick(p, 'Handbook') && await menuShown(p))
   const ids = await p.$$eval(`${MENU} [role=menuitem]`, (els) => els.map((el) => el.getAttribute('data-testid').replace('qto-doc-menu-', '')))
-  ok('the menu: Edit, Rename, Copy link, Open in a new tab, Delete', ids.join(',') === 'edit,rename,copy_link,new_tab,delete', ids)
+  ok('the menu: Edit, Rename, Copy link, Copy as text, Copy as markdown, Open in a new tab, Delete', ids.join(',') === 'edit,rename,copy_link,copy_text,copy_md,new_tab,delete', ids)
   ok('Delete is drawn as a danger entry', await p.$eval(`${MENU} [data-testid=qto-doc-menu-delete]`, (el) => el.classList.contains('point-menu__item--danger')).catch(() => false))
   ok('the menu is named', await p.$eval(`${MENU} [role=menu]`, (el) => el.getAttribute('aria-label')).catch(() => '') === 'Document actions')
   if (process.env.SHOT_DIR) await p.screenshot({ path: `${process.env.SHOT_DIR}/qto-doc-menu-desktop.png` })

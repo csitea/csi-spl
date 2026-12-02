@@ -15,10 +15,11 @@
      in usePaneWidths). Not drawn at <= 820 px (main.css hides a sidebar
      divider there), as the tree is not. -->
 <template>
-  <div class="wsdocs-layout" data-test="ws-docs-layout">
+  <div class="wsdocs-layout" data-test="ws-docs-layout" tabindex="-1" @keydown="onKey">
     <div id="qto-file-tree" class="wsdocs-layout__tree" :style="{ flexBasis: `${tree.width.value}px` }">
       <QtoFileTree
         v-if="page"
+        ref="treeView"
         :docs="page.docs"
         :active="repoPath ? '' : page.docId"
         :rev="page.session?.rev.value ?? 0"
@@ -52,6 +53,12 @@ import WorkspaceDocsPage from './WorkspaceDocsPage.vue'
 import QtoFileTree from './QtoFileTree.vue'
 import { useDocTree } from './-doctree-api'
 import { useDocsTreeWidth } from '~/composables/usePaneWidths'
+import { useMsgShortcutsOn } from '~/composables/useMsgShortcuts'
+import { OVERLAY_OPEN } from '~/utils/msg-shortcuts-dom.mjs'
+import { inTypingOrOverlay } from '~/utils/msg-shortcuts.mjs'
+import { inTextField } from '~/utils/pane-close'
+import { qtoShortcutFor } from '~/utils/qto-copy.mjs'
+import { copyWorkspaceDoc, type QtoCopyKind } from './-doctree-copy'
 
 /* T023: the repo doc pane loads when a repo doc is first opened */
 const WorkspaceRepoDoc = defineAsyncComponent(() => import('./WorkspaceRepoDoc.vue'))
@@ -63,6 +70,9 @@ const repoPath = computed(() => (typeof route.query.repo === 'string' ? route.qu
 const client = useDocTree()
 const tree = useDocsTreeWidth()
 const page = ref<InstanceType<typeof WorkspaceDocsPage> | null>(null)
+const treeView = ref<InstanceType<typeof QtoFileTree> | null>(null)
+const { t } = useI18n({ useScope: 'global' })
+const keysOn = useMsgShortcutsOn()
 
 /** the tree's Rename: the list (and the open document's title and rev) take the hub's answer */
 function renamedFromTree(doc: string, title: string, rev: number) {
@@ -101,6 +111,37 @@ async function openFromTree(doc: string, item: string) {
     history.replaceState(history.state, '', '#' + id)
   } else if (item) void p.openAt(doc, item)
   else if (doc !== p.docId || route.query.view === 'grid') void p.pick(doc)
+}
+
+function focusedTreeDoc(): string {
+  const row = document.activeElement?.closest?.('#qto-file-tree [data-test=file-tree-row]')
+  const key = row?.getAttribute('data-key') || ''
+  return key.startsWith('d:') || key.startsWith('i:') ? key.split(':')[1] || '' : ''
+}
+
+function targetDoc(): { doc: string, fromTree: boolean } | null {
+  const fromTree = focusedTreeDoc()
+  if (fromTree) return { doc: fromTree, fromTree: true }
+  if (repoPath.value || !page.value?.docId) return null
+  return { doc: page.value.docId, fromTree: false }
+}
+
+async function copyShortcut(doc: string, kind: QtoCopyKind, fromTree: boolean) {
+  const ok = await copyWorkspaceDoc({ doc, kind, docs: page.value?.docs ?? [], client, t }).catch(() => false)
+  const key = ok ? (kind === 'copy_md' ? 'ws_doctree.doc_menu.md_copied' : 'ws_doctree.doc_menu.text_copied') : 'common.copy_failed'
+  if (fromTree) treeView.value?.say(key)
+  else page.value?.sayStatus(t(key))
+}
+
+function onKey(ev: KeyboardEvent) {
+  if (inTextField(ev.target) || inTextField(document.activeElement)) return
+  const overlayOpen = Boolean(document.querySelector(OVERLAY_OPEN)) || inTypingOrOverlay(ev.target)
+  const act = qtoShortcutFor(ev, { enabled: keysOn.value, overlayOpen })
+  if (!act) return
+  const hit = targetDoc()
+  if (!hit) return
+  ev.preventDefault()
+  void copyShortcut(hit.doc, act, hit.fromTree)
 }
 </script>
 

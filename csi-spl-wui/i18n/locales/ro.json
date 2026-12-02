@@ -3477,8 +3477,12 @@
       "edit": "Editează",
       "rename": "Redenumește",
       "copy_link": "Copiază linkul",
+      "copy_text": "Copiază ca text",
+      "copy_md": "Copiază ca Markdown",
       "new_tab": "Deschide într-o filă nouă",
       "link_copied": "Link copiat",
+      "text_copied": "Copiat ca text",
+      "md_copied": "Copiat ca Markdown",
       "delete": "Șterge documentul",
       "delete_title": "Ștergi acest document?",
       "delete_body": "\"{title}\" și tot ce conține va fi șters."

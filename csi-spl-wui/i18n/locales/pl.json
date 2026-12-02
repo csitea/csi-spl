@@ -3477,8 +3477,12 @@
       "edit": "Edytuj",
       "rename": "Zmień nazwę",
       "copy_link": "Kopiuj link",
+      "copy_text": "Kopiuj jako tekst",
+      "copy_md": "Kopiuj jako Markdown",
       "new_tab": "Otwórz w nowej karcie",
       "link_copied": "Link skopiowany",
+      "text_copied": "Skopiowano jako tekst",
+      "md_copied": "Skopiowano jako Markdown",
       "delete": "Usuń dokument",
       "delete_title": "Usunąć ten dokument?",
       "delete_body": "Dokument \"{title}\" i cała jego zawartość zostaną usunięte."

@@ -645,7 +645,7 @@ onBeforeUnmount(() => {
 
 /* the page's file menu (SPL-6083): Export to Markdown, and nothing to print or export while the document is empty */
 const empty = computed(() => !items.value.length)
-defineExpose({ exportDoc, empty })
+defineExpose({ exportDoc, empty, say })
 </script>
 
 <style scoped>

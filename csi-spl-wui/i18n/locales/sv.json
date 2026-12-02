@@ -3477,8 +3477,12 @@
       "edit": "Redigera",
       "rename": "Byt namn",
       "copy_link": "Kopiera länk",
+      "copy_text": "Kopiera som text",
+      "copy_md": "Kopiera som Markdown",
       "new_tab": "Öppna i en ny flik",
       "link_copied": "Länken kopierad",
+      "text_copied": "Kopierad som text",
+      "md_copied": "Kopierad som Markdown",
       "delete": "Ta bort dokument",
       "delete_title": "Ta bort det här dokumentet?",
       "delete_body": "\"{title}\" och allt innehåll kommer att tas bort."

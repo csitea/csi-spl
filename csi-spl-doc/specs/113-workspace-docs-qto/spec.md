@@ -500,3 +500,7 @@ seat 3 a56c16313, seat 4 2c5e57eb1, seat 5 60b7f4f9f.
 ## 12. Owner questions
 
 None open. v0.2's Q1 and Q2 are decided: section 0 (D-Q1, D-Q2).
+
+## 13. Document clipboard copy and shortcuts (SPL-7067)
+
+The Qto file-tree document menu adds **Copy as text** (`copy_text`, plain text with markup stripped via `docToPlainText`) and **Copy as markdown** (`copy_md`, `branchToMarkdown` output that renders 1:1 in the message composer and on sent message cards). When focus is inside the Qto docs section and outside any editable field or overlay, `Shift+C` runs `copy_md` and `Shift+T` runs `copy_text`.

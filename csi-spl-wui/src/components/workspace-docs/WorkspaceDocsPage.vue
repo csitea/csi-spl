@@ -347,7 +347,11 @@ function docMoved(doc: string, rev: number) {
   else mount.value++
 }
 
-defineExpose({ docs, docId, session, newOpen, pick, openAt, refreshDocs, docMoved })
+function sayStatus(text: string) {
+  docView.value?.say(text)
+}
+
+defineExpose({ docs, docId, session, newOpen, pick, openAt, refreshDocs, docMoved, sayStatus })
 </script>
 
 <style scoped>

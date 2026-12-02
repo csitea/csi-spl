@@ -3477,8 +3477,12 @@
       "edit": "עריכה",
       "rename": "שינוי שם",
       "copy_link": "העתק קישור",
+      "copy_text": "העתק כטקסט",
+      "copy_md": "העתק כ-Markdown",
       "new_tab": "פתיחה בכרטיסייה חדשה",
       "link_copied": "הקישור הועתק",
+      "text_copied": "הועתק כטקסט",
+      "md_copied": "הועתק כ-Markdown",
       "delete": "מחיקת מסמך",
       "delete_title": "למחוק מסמך זה?",
       "delete_body": "\"{title}\" וכל מה שבתוכו יימחקו."

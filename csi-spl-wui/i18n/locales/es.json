@@ -3477,8 +3477,12 @@
       "edit": "Editar",
       "rename": "Renombrar",
       "copy_link": "Copiar enlace",
+      "copy_text": "Copiar como texto",
+      "copy_md": "Copiar como Markdown",
       "new_tab": "Abrir en una pestaña nueva",
       "link_copied": "Enlace copiado",
+      "text_copied": "Copiado como texto",
+      "md_copied": "Copiado como Markdown",
       "delete": "Eliminar documento",
       "delete_title": "¿Eliminar este documento?",
       "delete_body": "\"{title}\" y todo su contenido serán eliminados."

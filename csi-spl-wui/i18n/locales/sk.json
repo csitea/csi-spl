@@ -3477,8 +3477,12 @@
       "edit": "Upraviť",
       "rename": "Premenovať",
       "copy_link": "Kopírovať odkaz",
+      "copy_text": "Kopírovať ako text",
+      "copy_md": "Kopírovať ako Markdown",
       "new_tab": "Otvoriť na novej karte",
       "link_copied": "Odkaz skopírovaný",
+      "text_copied": "Skopírované ako text",
+      "md_copied": "Skopírované ako Markdown",
       "delete": "Odstrániť dokument",
       "delete_title": "Odstrániť tento dokument?",
       "delete_body": "Dokument \"{title}\" a všetko v ňom sa odstráni."

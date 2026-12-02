@@ -3477,8 +3477,12 @@
       "edit": "Redaguoti",
       "rename": "Pervadinti",
       "copy_link": "Kopijuoti nuorodą",
+      "copy_text": "Kopijuoti kaip tekstą",
+      "copy_md": "Kopijuoti kaip Markdown",
       "new_tab": "Atidaryti naujame skirtuke",
       "link_copied": "Nuoroda nukopijuota",
+      "text_copied": "Nukopijuota kaip tekstas",
+      "md_copied": "Nukopijuota kaip Markdown",
       "delete": "Ištrinti dokumentą",
       "delete_title": "Ištrinti šį dokumentą?",
       "delete_body": "\"{title}\" ir viskas, kas jame yra, bus ištrinta."

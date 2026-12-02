@@ -3477,8 +3477,12 @@
       "edit": "Edit",
       "rename": "Rename",
       "copy_link": "Copy link",
+      "copy_text": "Copy as text",
+      "copy_md": "Copy as markdown",
       "new_tab": "Open in a new tab",
       "link_copied": "Link copied",
+      "text_copied": "Copied as text",
+      "md_copied": "Copied as markdown",
       "delete": "Delete document",
       "delete_title": "Delete this document?",
       "delete_body": "\"{title}\" and everything in it will be deleted."

@@ -3477,8 +3477,12 @@
       "edit": "Muokkaa",
       "rename": "Nimeä uudelleen",
       "copy_link": "Kopioi linkki",
+      "copy_text": "Kopioi tekstinä",
+      "copy_md": "Kopioi Markdownina",
       "new_tab": "Avaa uuteen välilehteen",
       "link_copied": "Linkki kopioitu",
+      "text_copied": "Kopioitu tekstinä",
+      "md_copied": "Kopioitu Markdownina",
       "delete": "Poista asiakirja",
       "delete_title": "Poistetaanko tämä asiakirja?",
       "delete_body": "\"{title}\" ja kaikki sen sisältö poistetaan."

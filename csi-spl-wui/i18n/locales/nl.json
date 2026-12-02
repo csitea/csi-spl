@@ -3477,8 +3477,12 @@
       "edit": "Bewerken",
       "rename": "Naam wijzigen",
       "copy_link": "Link kopiëren",
+      "copy_text": "Kopiëren als tekst",
+      "copy_md": "Kopiëren als Markdown",
       "new_tab": "Openen in een nieuw tabblad",
       "link_copied": "Link gekopieerd",
+      "text_copied": "Gekopieerd als tekst",
+      "md_copied": "Gekopieerd als Markdown",
       "delete": "Document verwijderen",
       "delete_title": "Dit document verwijderen?",
       "delete_body": "\"{title}\" en alles erin wordt verwijderd."

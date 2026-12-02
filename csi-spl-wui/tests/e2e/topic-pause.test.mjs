@@ -178,8 +178,9 @@ async function menuFlow(browser, base) {
   const p = await openTab(browser, base, 1440)
   await p.waitForSelector(MID, { timeout: 15000 })
   let items = await menuItems(p)
+  /* spec 186 7.1.9 (SPL-7064): Free up resources and Close lanes sit between the two */
   check(`${tag}: P6 the card menu offers Pause agents before Discussion loops`,
-    items.includes('msg-menu-topic-pause') && items.indexOf('msg-menu-topic-pause') === items.indexOf('msg-menu-topic-loops') - 1, items)
+    items.includes('msg-menu-topic-pause') && items.indexOf('msg-menu-topic-pause') < items.indexOf('msg-menu-topic-loops'), items)
   await p.evaluate(() => document.querySelector('[data-testid=msg-menu-topic-pause]')?.click())
   const cardMark = await until(p, state, 8000, { on: [`${MID} [data-testid=paused-badge]`] })
   const pane = await until(p, has, 8000, BADGE)

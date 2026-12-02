@@ -1193,7 +1193,10 @@ spl_spawn_place_paused_hold() {  # MARKED ROWS [take]
 }
 
 # SPL-4955: 0 when ROW's discussion is archived, so it must not be placed. The
-# row is declined with the reason and its sender and the holder told; a decline
+# row is declined with the reason, parked in the journal of
+# do_spl_archived_queue_park (SPL-7085: a put-back restores it at the back of
+# its band; that action usually parks it before it reaches the head), and its
+# sender and the holder told; a decline
 # the hub refused still returns 0 and the next tick tries again. A row with no
 # topic, a live topic or a failed read returns 1 (t1 2e46fcb6: archived
 # 11-01 08:59Z, its queued row 1bd6c305 placed 11-06 23:42Z as c-702).
@@ -1209,11 +1212,14 @@ spl_spawn_place_drop_archived() {  # HOLDER ROW
     3) do_log "WARN ask $id8: the spool binary or hub is too old to read the archive state of topic $topic: placed as before" >&2; return 1 ;;
     *) return 1 ;;
   esac
-  why="discussion archived: topic $topic was archived at $at, so this row is not placed (SPL-4955)"
+  why="discussion archived: topic $topic was archived at $at, so this row is not placed (SPL-4955); parked (SPL-7085): it rejoins the back of its priority band once the topic is put back"
   if ! row="$(spl_spawn_q_op decline "$(jq -r '.ask_id' <<<"$2")" "$1" "$why")"; then
     do_log "WARN ask $id8: not placed, its topic $topic is archived, but the decline failed: the next tick tries again" >&2
     return 0
   fi
+  # SPL-7085: parked, not dropped: do_spl_archived_queue_park restores it on a put-back
+  declare -F spl_park_journal_add >/dev/null || source "$PROJ_PATH/src/bash/run/spl-archived-queue-park.func.sh"
+  spl_park_journal_add "$2" "$why" "topic:$topic" || do_log "WARN ask $id8 is declined but not journaled as parked: a put-back will not restore it" >&2
   spl_spawn_q_reply "$row" "$1" "not placed: $why" || do_log "WARN ask $id8 is declined but its sender was not told" >&2
   spl_spawn_q_send "$1" "$1" note spawn-queue "**SPAWN QUEUE: ask $id8 not placed.** $why. Its summary: $(jq -r '.summary // ""' <<<"$2" | cut -c1-300)" ||
     do_log "WARN ask $id8 is declined but the holder was not told" >&2

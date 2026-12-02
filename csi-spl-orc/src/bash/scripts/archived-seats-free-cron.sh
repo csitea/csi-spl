@@ -9,6 +9,8 @@
 # on every box. A cron job reads no profile: the PATH is set here. The same run
 # then does do_spl_archived_followup (SPL-4955), for the queue rows the archive
 # declined only: since SPL-5284 the hub closes the issues at archive time.
+# Then do_spl_archived_queue_park (SPL-7085): the queue rows of an archived topic
+# or issue are parked, a put-back restores them at the back of their band.
 #
 # Exit: 0 ran (or another run held the lock), 1 the action failed, 2 a refusal
 # (worktree, no ./run).
@@ -35,4 +37,8 @@ say "STOP archived-seats-free rc=$rc"
 # (one box per topic, read from the hub's roster; SPL-5284: rows only). A failure here does not hide the free's verdict.
 ( cd "$ORC" && SPOOL_ROOT="${SPOOL_ROOT:-/var/spool-hub}" DRY_RUN="${ARCHIVED_SEATS_DRY_RUN:-0}" timeout 900 ./run -a do_spl_archived_followup ); fu=$?
 say "STOP archived-followup rc=$fu"
-[ "$rc" = 0 ] && [ "$fu" = 0 ] || exit 1
+# SPL-7085: an archived topic or issue leaves the spawn queue (parked, put back
+# at the back of its band on an un-archive); lanes on an archived issue are named.
+( cd "$ORC" && SPOOL_ROOT="${SPOOL_ROOT:-/var/spool-hub}" DRY_RUN="${ARCHIVED_SEATS_DRY_RUN:-0}" timeout 900 ./run -a do_spl_archived_queue_park ); pk=$?
+say "STOP archived-queue-park rc=$pk"
+[ "$rc" = 0 ] && [ "$fu" = 0 ] && [ "$pk" = 0 ] || exit 1

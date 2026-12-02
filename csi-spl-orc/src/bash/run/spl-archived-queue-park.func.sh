@@ -1,0 +1,270 @@
+#!/bin/bash
+#------------------------------------------------------------------------------
+# @description An archived discussion or issue leaves the spawn queue and its
+# @description live lanes are named for the close path; put back, its rows
+# @description rejoin the BACK of their priority band (SPL-7085; owner HUM-10,
+# @description t1 304a24f5, msg 0020748f: "once an issue is archvied ... it MUST
+# @description be removed both from the queue and from the live status having
+# @description lanes, and the resources it is occupying freed up, if
+# @description un-archived, it would go at the back of the queue, based on it's
+# @description prio"). Three passes, each a dry run unless DRY_RUN=0:
+# @description PARK (the orch holder's box only, as the placer): a queued row
+# @description whose topic is archived (the placer's read spl_spawn_topic_archived)
+# @description or whose placement brief's `Issue:` key is archived on the hub
+# @description (li_hub_read, its `archived` / `auto-closed` field) is declined
+# @description with the placer's reason plus "parked (SPL-7085)", so the queue
+# @description and Monitoring > Lanes drop it at once instead of at the head;
+# @description its whole row goes to <asks dir>/.parked.jsonl (state parked)
+# @description and its sender is told. do_spl_archived_followup carries no
+# @description parked row (it waits for the un-archive instead).
+# @description RESTORE (same box): a parked row whose topic and key both read
+# @description live again (a definite answer; a failed read restores nothing)
+# @description is put again as a new ask (same sender, topic, discussion,
+# @description summary) and enqueued with its placement and class through
+# @description do_spl_spawn_enqueue: its time in line starts now, so it is
+# @description the last of its priority band (the hub orders by priority,
+# @description class, time in line). Its own dragged rank is not carried.
+# @description The journal line turns restored and names the new ask.
+# @description LANES (every box): a live lane here whose open lane issue
+# @description (<spool root>/<id>/lifetime/issue, no issue-end) is archived is
+# @description NAMED in one blocker to the orchestrator with the close command;
+# @description this code never closes a lane. A role seat (001-003) and a seat
+# @description that answers a whole workspace (do_spl_archived_seats_free's
+# @description rule) are skipped. A lane is named once per (id, key).
+# @description A failed or too-old read parks, restores and names nothing.
+# @param DRY_RUN (optional) - 1 (default) or 0
+# @param SPOOL_ROOT (optional) - default /var/spool-hub
+# @param ARCHIVED_PARK_STATE_DIR (optional) - the lanes pass's named keys, default $XDG_STATE_HOME/csi-spl/archived-queue-park
+# @param ARCHIVED_PARK_FROM (optional) - the blocker's sender, default the orch role seat (lease.conf LEASE_ORCH)
+# @param ARCHIVED_PARK_SEND (optional, tests) - the sender script, default spool-send.sh
+# @param ASKS_FLEET ASKS_ENV ASKS_TENANT ASKS_DESK_BOX ASKS_HUB_CMD (optional) - as do_spl_asks_open
+# @param SPAWN_PLACE_ARCHIVED_CMD (optional, tests) - as do_spl_spawn_place: the topic archive read
+# @param LI_HUB_STATUS_CMD (optional, tests) - as lane-issue.inc.sh: gets a key, prints do_spl_issue_status's answer
+# @param LANE_PANES_CMD ARCHIVED_SEATS_DESKS_CMD (optional, tests) - as do_spl_archived_seats_free
+# @example ./run -a do_spl_archived_queue_park
+# @example DRY_RUN=0 ./run -a do_spl_archived_queue_park
+#------------------------------------------------------------------------------
+do_spl_archived_queue_park() {
+  local dry=1 rows holder rc=0
+  if spl_dry_run; then :; else local drc=$?; [[ $drc -eq 1 ]] || return 1; dry=0; fi
+  spl_park_load || return 1
+  spl_asks_init || return 1
+  [[ "$LANE_MODE" == hub ]] || { do_log "INFO no fleet hub on this machine: nothing to park"; return 0; }
+  holder="$(spl_asks_holder)"
+  if [[ -n "$holder" && "${holder##*@}" == "$ASKS_BOX" ]]; then
+    if rows="$(spl_spawn_q_rows)"; then
+      spl_park_rows "$holder" "$rows" "$dry" || rc=1
+      spl_park_restore "$holder" "$dry" || rc=1
+    else
+      do_log "WARN the hub did not answer the queue read: nothing parked or restored"
+      rc=1
+    fi
+  else
+    do_log "INFO the orch role is held on ${holder:-nobody}: its machine parks and restores the queue"
+  fi
+  spl_park_lanes "$dry" || rc=1
+  return $rc
+}
+
+# The function files this action reads, each once.
+spl_park_load() {
+  local f lib="$PROJ_PATH/src/bash/features/spawn-agents/lib/lane-issue.inc.sh"
+  for f in spl-lane-map spl-asks-open spl-asks-tick spl-spawn-queue spl-spawn-place spl-spawn-enqueue spl-archived-seats-free; do
+    # shellcheck source=/dev/null # a run file of this tree, named by the loop
+    declare -F "do_${f//-/_}" >/dev/null || source "$PROJ_PATH/src/bash/run/$f.func.sh" || return 1
+  done
+  # shellcheck source=/dev/null # lane-issue.inc.sh, its path from PROJ_PATH
+  declare -F li_hub_read >/dev/null || . "$lib" >&2 || return 1
+}
+
+# The journal of parked rows, one JSON object per line.
+spl_park_journal() {
+  printf '%s/.parked.jsonl' "$(spool_asks_dir)"
+}
+
+# Why ROW must leave the queue and its binding, "<why>\t<topic:T|issue:K>",
+# rc 0; rc 1 = it stays (live, no binding, or a read that failed: a doubt
+# parks nothing).
+spl_park_why() {  # ROW
+  local topic key at rc=0 place brief=""
+  topic="$(spl_spawn_place_row_topic "$1")"
+  if [[ -n "$topic" ]]; then
+    at="$(spl_spawn_topic_archived "$topic")" || rc=$?
+    case "$rc" in
+      0) printf 'discussion archived: topic %s was archived at %s, so this row is not placed (SPL-4955); parked (SPL-7085): it rejoins the back of its priority band once the topic is put back\ttopic:%s' "$topic" "$at" "$topic"; return 0 ;;
+      2|3) do_log "WARN ask $(jq -r '.ask_id[0:8]' <<<"$1"): the archive state of topic $topic could not be read: not parked" >&2 ;;
+    esac
+  fi
+  place="$(jq -r '.placement // ""' <<<"$1")"
+  [[ -n "$place" ]] && brief="$(spl_spawn_place_brief "${place#*:}")"
+  [[ -n "$brief" ]] || return 1
+  key="$(li_key_from_brief "$brief")" || return 1
+  [[ "$(spl_park_key_state "$key")" == archived ]] || return 1
+  printf 'issue archived: %s is archived on the hub, so this row is not placed; parked (SPL-7085): it rejoins the back of its priority band once the issue is put back\tissue:%s' "$key" "$key"
+}
+
+# The hub's state of issue KEY: archived, live, or unknown (no answer, or
+# not_found: deleted or never filed).
+spl_park_key_state() {  # KEY
+  local out st
+  out="$(li_hub_read "$1")"
+  st="$(li_status_of "$1" <<<"$out")"
+  if [[ -z "$st" ]]; then echo unknown; return 0; fi
+  if awk -F'\t' -v k="$1" '$1 == "issue-status" && $2 == k && ($4 == "archived" || $4 == "auto-closed") { f = 1 } END { exit !f }' <<<"$out"; then
+    echo archived
+  else
+    echo live
+  fi
+}
+
+# PARK: each queued row of an archived topic or issue is declined and journaled.
+spl_park_rows() {  # HOLDER ROWS DRY
+  local row res why bind id8 n=0 rc=0
+  while IFS= read -r row; do
+    res="$(spl_park_why "$row")" || continue
+    why="${res%$'\t'*}" bind="${res##*$'\t'}" id8="$(jq -r '.ask_id[0:8]' <<<"$row")"
+    if (( $3 )); then do_log "WOULD park ask $id8 ($bind): $why"; n=$((n + 1)); continue; fi
+    if spl_park_one "$1" "$row" "$why" "$bind"; then n=$((n + 1)); else rc=1; fi
+  done < <(jq -c '.[] | select(.state == "queued")' <<<"$2")
+  do_log "OK $n queued row(s) $( (( $3 )) && echo 'to park (dry run)' || echo parked)"
+  return $rc
+}
+
+# One park: the journal line first (a crash after it leaves the row in line,
+# its line parked: the next run declines it again, nothing is lost), then the
+# decline, then the sender.
+spl_park_one() {  # HOLDER ROW WHY BIND
+  local id8
+  id8="$(jq -r '.ask_id[0:8]' <<<"$2")"
+  spl_park_journal_add "$2" "$3" "$4" || { do_log "WARN ask $id8: the journal $(spl_park_journal) takes no line: not parked"; return 1; }
+  if ! spl_spawn_q_op decline "$(jq -r '.ask_id' <<<"$2")" "$1" "$3" >/dev/null; then
+    spl_park_set "$(jq -r '.ask_id' <<<"$2")" failed ""
+    do_log "WARN ask $id8: the decline failed: not parked, the next run tries again"
+    return 1
+  fi
+  spl_spawn_q_reply "$2" "$1" "parked, out of the queue: $3" || do_log "WARN ask $id8 is parked but its sender was not told"
+  do_log "PARKED ask $id8 ($4)"
+}
+
+# One parked line for ROW in the journal; also the placer's head decline of
+# an archived topic (spl_spawn_place_drop_archived), so a put-back restores it.
+spl_park_journal_add() {  # ROW WHY BIND
+  jq -c --arg w "$2" --arg b "$3" --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    '{ask_id, from, kind: (.kind // "task"), role: (.role // "orch"), topic: (.topic // ""), discussion: (.discussion // ""),
+      summary: (.summary // ""), placement: (.placement // ""), class: (.class // ""), priority: (.priority // null),
+      bind: $b, why: $w, parked_at: $at, state: "parked"}' <<<"$1" >>"$(spl_park_journal)"
+}
+
+# Sets the state (and the new ask) of ASK_ID's parked lines in the journal.
+spl_park_set() {  # ASK_ID STATE NEW_ASK
+  local j tmp
+  j="$(spl_park_journal)"
+  tmp="$(mktemp "$j.XXXXXX")" || return 1
+  jq -c --arg i "$1" --arg s "$2" --arg n "$3" --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    'if .ask_id == $i and .state == "parked" then .state = $s | .new_ask = $n | .changed_at = $at else . end' "$j" >"$tmp" &&
+    mv "$tmp" "$j" || { rm -f "$tmp"; return 1; }
+}
+
+# 0 when every binding of a journal LINE reads live again (definite answers):
+# its own binding, then the other one (a row parked by its topic may also
+# name an archived key).
+spl_park_live_again() {  # LINE
+  local bind rc=0 res
+  bind="$(jq -r '.bind' <<<"$1")"
+  case "$bind" in
+    topic:*) spl_spawn_topic_archived "${bind#topic:}" >/dev/null || rc=$?; (( rc == 1 )) || return 1 ;;
+    issue:*) [[ "$(spl_park_key_state "${bind#issue:}")" == live ]] || return 1 ;;
+    *) return 1 ;;
+  esac
+  if res="$(spl_park_why "$1")"; then
+    do_log "INFO ask $(jq -r '.ask_id[0:8]' <<<"$1"): ${bind} is back, but ${res##*$'\t'} is still archived: stays parked"
+    return 1
+  fi
+  return 0
+}
+
+# RESTORE: each parked row that reads live again joins the back of its band.
+spl_park_restore() {  # HOLDER DRY
+  local j line id8 n=0 rc=0
+  j="$(spl_park_journal)"
+  [[ -s "$j" ]] || return 0
+  while IFS= read -r line; do
+    spl_park_live_again "$line" || continue
+    id8="$(jq -r '.ask_id[0:8]' <<<"$line")"
+    if (( $2 )); then do_log "WOULD restore ask $id8 ($(jq -r .bind <<<"$line")) at the back of its band"; n=$((n + 1)); continue; fi
+    if spl_park_requeue "$1" "$line"; then n=$((n + 1)); else rc=1; fi
+  done < <(jq -c 'select(.state == "parked")' "$j")
+  do_log "OK $n parked row(s) $( (( $2 )) && echo 'to restore (dry run)' || echo restored)"
+  return $rc
+}
+
+# The new ask id of a restored row: v4-shaped from sha256(old id + parked_at),
+# so a retry after a failed enqueue reuses the same ask.
+spl_park_new_id() {  # ASK_ID PARKED_AT
+  local h
+  h="$(printf 'spl-park-restore:%s:%s' "$1" "$2" | sha256sum | cut -c1-32)"
+  printf '%s-%s-4%s-8%s-%s' "${h:0:8}" "${h:8:4}" "${h:13:3}" "${h:17:3}" "${h:20:12}"
+}
+
+# One restore: the ask put again, then enqueued (its time in line is now).
+spl_park_requeue() {  # HOLDER LINE
+  local id new disc out
+  id="$(jq -r '.ask_id' <<<"$2")"
+  new="$(spl_park_new_id "$id" "$(jq -r '.parked_at' <<<"$2")")"
+  disc="$(jq -r '.discussion // ""' <<<"$2")"
+  if ! out="$(spl_asks_hub put --fleet "$LANE_FLEET" --id "$new" --kind "$(jq -r '.kind' <<<"$2")" --role "$(jq -r '.role' <<<"$2")" \
+    --from "$(jq -r '.from' <<<"$2")" --topic "$(jq -r '.topic' <<<"$2")" ${disc:+--discussion "$disc"} \
+    --summary "$(jq -r '.summary' <<<"$2")" 2>&1)"; then
+    do_log "WARN ask ${id:0:8}: the hub did not take its restore ${new:0:8}: $(tail -1 <<<"$out" | cut -c1-200); stays parked"
+    return 1
+  fi
+  if ! ASK_ID="$new" SPAWN_CLASS="$(jq -r '.class' <<<"$2")" SPAWN_PLACE="$(jq -r '.placement' <<<"$2")" ASK_BY="$1" \
+    SPAWN_URGENT=0 SPAWN_BYPASS='' do_spl_spawn_enqueue; then
+    do_log "WARN ask ${id:0:8}: its restore ${new:0:8} was not queued; stays parked, the next run tries again"
+    return 1
+  fi
+  spl_park_set "$id" restored "$new" || do_log "WARN ask ${id:0:8}: restored as ${new:0:8}, but the journal line did not turn"
+  do_log "RESTORED ask ${id:0:8} as ${new:0:8} at the back of its priority band"
+}
+
+# LANES: the live lanes here whose open lane issue is archived, named once
+# per (id, key) in one blocker to the orchestrator; never closed here.
+spl_park_lanes() {  # DRY
+  local root="${SPOOL_ROOT:-/var/spool-hub}" live id key named=""
+  live="$(spl_lane_live_here)"
+  [[ "$live" != null ]] || { do_log "INFO no tmux server to read on $LANE_BOX: no lane named"; return 0; }
+  while IFS= read -r id; do
+    [[ -n "$id" ]] && ! spl_is_role_seat "$id" || continue
+    [[ -s "$root/$id/lifetime/issue" && ! -e "$root/$id/lifetime/issue-end" ]] || continue
+    key="$(head -1 "$root/$id/lifetime/issue")"
+    [[ "$(spl_park_key_state "$key")" == archived ]] || continue
+    if spl_archived_seat_workspace_wide "$(spl_archived_seat_desks "$id")"; then
+      do_log "INFO $id: its issue $key is archived, but it answers a whole workspace: never named for a close"; continue
+    fi
+    named+="$id"$'\t'"$key"$'\n'
+  done < <(jq -r '.[]' <<<"$live")
+  [[ -n "$named" ]] || { do_log "OK no live lane here works on an archived issue"; return 0; }
+  spl_park_lanes_send "$(sort -u <<<"$named" | grep .)" "$1"
+}
+
+# One blocker naming the lanes of KEYS not named before (the state file).
+spl_park_lanes_send() {  # KEYS DRY
+  local dir f new body send
+  dir="${ARCHIVED_PARK_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/csi-spl/archived-queue-park}"
+  f="$dir/named.$LANE_BOX.keys"
+  new="$(comm -23 <(printf '%s\n' "$1") <(sort -u "$f" 2>/dev/null))"
+  [[ -n "$new" ]] || { do_log "INFO the lanes on archived issues were all named before: none sent"; return 0; }
+  # shellcheck disable=SC2016 # the backticks are markdown
+  body="$(printf '**BLOCKER** archived issue, lanes live on %s (SPL-7085): their issue is archived, so they hold resources for nothing. Close each through your close path (`tmux-close-window.sh --agent <id> --retire` on %s) or leave it; this code closes none.\n\n' "$LANE_BOX" "$LANE_BOX"
+    awk -F'\t' 'NF { printf "- %s, issue %s\n", $1, $2 }' <<<"$new"
+    printf '\nRule: csi-spl-doc/specs/041-spool-topic-archive-delete/archive-releases-work.md; action do_spl_archived_queue_park.\n')"
+  if (( $2 )); then do_log "WOULD send the orchestrator this blocker:"$'\n'"$body"; return 0; fi
+  send="${ARCHIVED_PARK_SEND:-$PROJ_PATH/src/bash/features/spawn-agents/scripts/spool-send.sh}"
+  if SPOOL_ROOT="${SPOOL_ROOT:-/var/spool-hub}" bash "$send" --from "${ARCHIVED_PARK_FROM:-$(spl_role_seat 1)}" --to orchestrator \
+      --kind blocker --task archived-issue-lanes --body "$body" >/dev/null 2>&1 8>&- 9>&-; then
+    mkdir -p "$dir" && { printf '%s\n' "$1"; cat "$f" 2>/dev/null || true; } | sort -u >"$f.tmp" && mv "$f.tmp" "$f"
+    do_log "SENT the orchestrator one blocker: $(grep -c . <<<"$new") lane(s) on an archived issue"
+  else
+    do_log "WARN the blocker to the orchestrator was not sent; the next run tries again"
+  fi
+}

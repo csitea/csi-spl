@@ -22,6 +22,8 @@
 # @description   a queue row the placer declined because of the archive in the
 # @description     last hour (do_spl_spawn_place), bound by its discussion or by
 # @description     its topic, in full or as 8 hex or dispatch-<topic8>
+# @description     and not parked (SPL-7085: a parked row waits for the put-back
+# @description     of its topic, do_spl_archived_queue_park, and goes on nowhere else)
 # @description Each such topic gets ONE new discussion in its channel, as the
 # @description dispatch lease holder's id, naming the archived topic and listing
 # @description what was left; each issue is linked to it, then unlinked from the
@@ -611,7 +613,7 @@ UNION ALL
 SELECT 'row', a.tenant_id, a.task_id, coalesce(a.channel, ''), to_char(a.at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
        left(f.ask_id, 8), f.state, translate(left(f.summary, 300), E'\t\n\r', '   '), a.seated, a.human
   FROM b a JOIN fleet_asks f ON f.discussion::text IN (a.task_id::text, left(a.task_id::text, 8)) OR f.topic IN (a.task_id::text, 'dispatch-' || left(a.task_id::text, 8))
- WHERE f.state = 'declined' AND f.reason LIKE 'discussion archived%' AND f.updated_at > now() - interval '1 hour';
+ WHERE f.state = 'declined' AND f.reason LIKE 'discussion archived%' AND f.reason NOT LIKE '%parked (SPL-7085)%' AND f.updated_at > now() - interval '1 hour';
 \\o
 COMMIT;
 SQL

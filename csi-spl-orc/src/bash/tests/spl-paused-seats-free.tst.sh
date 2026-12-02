@@ -26,6 +26,10 @@
 # from paused-lanes.tsv (brief, ask, queue row, the holder's note), c-802
 # (done) is dropped. Then the rotation, the restart and the watchdog
 # takeover each skip a lane bound to the paused topic.
+# 7..9 (SPL-7022, R7 N1..N3 of SPL-6968): a failed first snapshot's `-` is
+# replaced by a later good ref (red 7b); issue-end retries take no new
+# snapshot (red 8b); a lane that ended onhold but whose window is gone gets
+# ONE blocker after PAUSED_DEAD_MAX_MIN (red 9b).
 # RED CONTROL (10b, 10e, 10h): with spl_lane_rotate_paused /
 # spl_paused_lane_why answering "not paused" the rotation starts a successor,
 # the restart gate and the takeover go on.
@@ -255,6 +259,81 @@ out="$(run DRY_RUN=0)"
 nc="$(n '^close ')"
 out="$(run DRY_RUN=0 LANE_HUB_CMD=false)"; rc=$?
 [[ $rc -eq 1 && "$(n '^close ')" == "$nc" && "$out" == *FATAL* ]] && pass "6 a failed hub read frees nothing, rc 1" || fail "6 (rc $rc): $out"
+
+# 7..9: the R7 notes N1..N3 of SPL-6968 (spec 179 row B5), each lane in its
+# own spool root, the drain and the resume called directly.
+S2="$T/spool2" T2="$S2/dispatch/paused-lanes.tsv"
+mkdir -p "$S2"
+row2() { jq -nc --arg i "$1" --arg t "$P" --arg at "$AT" '{agent_id: $i, topic: $t, topic_paused_at: $at, topic_paused_by: "HUM-10", branch: ($i + "-br")}'; }
+for id in c-901 c-902 c-903 c-904; do
+  mkdir -p "$S2/$id/lifetime" && printf '# Lane\n\nAsk-Topic: %s\n' "$P" >"$S2/$id/lifetime/brief.md"
+  wt "$id" && echo wip >"$T/wt/$id/wip.txt"
+  printf '%s\tclaude\t%%1\t%s\t20261130T000000Z\n' "$id" "$T/wt/$id" >>"$S2/registry.tsv"
+done
+drain2() { SNIPPET="${2:-}"'spl_paused_seat_drain "$S2" "$ROW" 0 dirty' run S2="$S2" ROW="$(row2 "$1")" PAUSED_DRAIN_MAX_MIN="${3:-15}"; }
+
+# 7. N1: the first snapshot fails (`-` in the row), the drain's last one
+# succeeds: the row then holds the good ref. RED CONTROL 7b: without the
+# rewrite the row keeps `-`.
+touch "$T/wipfail.c-901" "$T/wipfail.c-902"
+drain2 c-901 "" 120 >/dev/null; drain2 c-902 "" 120 >/dev/null
+[[ "$(awk -F'\t' '$5 == "c-901" { print $8 }' "$T2")" == - ]] && pass "7 a failed first snapshot writes the row with wip -" || fail "7: $(cat "$T2")"
+rm -f "$T/wipfail.c-901" "$T/wipfail.c-902"
+out="$(drain2 c-901)"
+[[ "$(closed c-901)" == 1 && "$(awk -F'\t' '$5 == "c-901" { print $8 }' "$T2")" == refs/heads/wip/c-901-br ]] &&
+  pass "7a a later good snapshot replaces the row's wip - (R7 N1)" || fail "7a: $out // $(grep -P '\tc-901\t' "$T2")"
+out="$(drain2 c-902 'spl_paused_row_wip_set() { :; }; ')"
+[[ "$(closed c-902)" == 1 && "$(awk -F'\t' '$5 == "c-902" { print $8 }' "$T2")" == - ]] &&
+  pass "7b RED CONTROL: without the rewrite the row keeps wip -" || fail "7b: $out // $(grep -P '\tc-902\t' "$T2")"
+
+# 8. N3: past the drain, the issue end fails three runs in a row: ONE last
+# snapshot (two in all, with the one at the PAUSED note), the end tried each
+# run. RED CONTROL 8b: with the snapped key never read, every run snapshots.
+echo SPL-9903 >"$S2/c-903/lifetime/issue"; echo SPL-9904 >"$S2/c-904/lifetime/issue"
+touch "$T/issuefail.c-903" "$T/issuefail.c-904"
+for _ in 1 2 3; do drain2 c-903 >/dev/null; done
+[[ "$(n '^run wip_push c-903$')" == 2 && "$(n '^run lane_issue c-903 end onhold')" == 3 && "$(closed c-903)" == 0 ]] &&
+  pass "8 three issue-end retries: one last snapshot, the end tried 3 times (R7 N3)" ||
+  fail "8: wip_push $(n '^run wip_push c-903$'), lane_issue $(n '^run lane_issue c-903 '), closed $(closed c-903)"
+rm -f "$T/issuefail.c-903"; out="$(drain2 c-903)"
+[[ "$(closed c-903)" == 1 && "$(n '^run wip_push c-903$')" == 2 ]] && grep -q 'c-903: its last snapshot is on refs/heads/wip/c-903-br already' <<<"$out" &&
+  pass "8a the issue ends: closed on the snapshot it already has" || fail "8a: $out"
+for _ in 1 2 3; do drain2 c-904 'spl_paused_seen() { [[ "$1" != snapped ]] || return 1; local d="$PAUSED_SEATS_STATE_DIR" f; f="$d/$1.box-a"; if [[ "${3:-}" == add ]]; then mkdir -p "$d"; echo "$2" >>"$f"; return; fi; grep -qxF -- "$2" "$f" 2>/dev/null; }; ' >/dev/null; done
+[[ "$(n '^run wip_push c-904$')" == 4 ]] && pass "8b RED CONTROL: without the check every retry snapshots again (4)" || fail "8b: $(n '^run wip_push c-904$')"
+
+# 9. N2: the topic is live again; c-905 ended onhold for the pause, keeps its
+# registry row, and its window is gone. Before PAUSED_DEAD_MAX_MIN: nothing;
+# after: ONE blocker, not again on the next runs; a live lane: none.
+# RED CONTROL 9b: without spl_paused_lane_dead no blocker is sent.
+mkdir -p "$S2/c-905/lifetime" "$S2/c-906/lifetime"
+for id in c-905 c-906; do
+  printf 'onhold\tdiscussion paused by HUM-10 at %s\tx\n' "$AT" >"$S2/$id/lifetime/issue-end"
+  printf '%s\tclaude\t%%1\t/opt\t20261130T000000Z\n' "$id" >>"$S2/registry.tsv"
+done
+cat >"$T/bin/alive" <<'EOF_ALIVE'
+#!/usr/bin/env bash
+[ "$1" = c-906 ]
+EOF_ALIVE
+chmod +x "$T/bin/alive"
+line2() { printf '%s\t%s\tSPL-99\tt1\t%s\tclaude:%s\tbug\t-\t-\n' "$AT" "$P" "$1" "$1"; }
+res2() { SNIPPET="${2:-}"'spl_paused_lane_resume "$S2" 0 "$LINE"' run S2="$S2" LINE="$(line2 "$1")" PAUSED_SEATS_ALIVE_CMD="$T/bin/alive" PAUSED_DEAD_MAX_MIN=30; }
+nb="$(n '^send --from c-001 --to orchestrator --kind blocker')"
+out="$(res2 c-905)"; res2 c-906 >/dev/null
+DS="$T/state/deadsince.box-a"
+[[ "$(n '^send --from c-001 --to orchestrator --kind blocker')" == "$nb" ]] && grep -qP "^c-905\t$P\t$AT\t[0-9]+$" "$DS" && ! grep -q c-906 "$DS" &&
+  pass "9 a dead lane under PAUSED_DEAD_MAX_MIN: its first dead time kept, no blocker yet" || fail "9: $out // $(cat "$DS" 2>&1)"
+sed -i -E "s/\t[0-9]+$/\t$(( $(date +%s) - 3600 ))/" "$DS"
+for _ in 1 2 3; do res2 c-905 >/dev/null; res2 c-906 >/dev/null; done
+[[ "$(n '^send --from c-001 --to orchestrator --kind blocker')" == "$((nb + 1))" ]] && grep -q '^\*\*BLOCKER\*\* paused discussion .* lane c-905@box-a, which ended its issue onhold .* no live window or claude process for 60 min' "$T/bodies" &&
+  ! grep -q 'lane c-906@box-a' "$T/bodies" && pass "9a past it: ONE blocker for the dead lane over 3 runs, none for the live one (R7 N2)" ||
+  fail "9a: $(grep blocker "$LOG") // $(grep -c 'lane c-905@' "$T/bodies")"
+rm -f "$T/state/deadblocked.box-a"; nb="$(n '^send --from c-001 --to orchestrator --kind blocker')"
+res2 c-905 'spl_paused_lane_dead() { :; }; ' >/dev/null
+[[ "$(n '^send --from c-001 --to orchestrator --kind blocker')" == "$nb" ]] &&
+  pass "9b RED CONTROL: without the dead-lane check no blocker is sent" || fail "9b: $(grep blocker "$LOG")"
+res2 c-905 'spl_paused_lane_alive() { return 0; }; ' >/dev/null
+[[ "$(n '^send --from c-001 --to orchestrator --kind blocker')" == "$nb" ]] && ! grep -q c-905 "$DS" &&
+  pass "9c a lane alive again: no blocker, its dead time cleared" || fail "9c: $(cat "$DS")"
 
 # 10. the rotation, the restart and the watchdog takeover skip a lane bound
 # to the paused topic; RED CONTROL: the check answering "not paused"

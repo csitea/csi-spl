@@ -44,12 +44,14 @@
 # @param SPOOL_ROOT (optional) - default /var/spool-hub
 # @param LANE_FLEET / LANE_BOX / LANE_ENV / LANE_TENANT / LANE_DESK_BOX (optional) - as do_spl_lane_map
 # @param PAUSED_DRAIN_MAX_MIN (optional) - minutes after the pause a notified lane is closed anyway, default 15 (1..1440)
+# @param PAUSED_DEAD_MAX_MIN (optional) - minutes a lane that ended onhold for the pause may have no window or claude before ONE blocker, default 30
 # @param PAUSED_SEATS_FROM (optional) - the PAUSED note's, the ask's and the blocker's sender, default the orch role seat
 # @param PAUSED_SEATS_STATE_DIR (optional) - the dedup keys, default $XDG_STATE_HOME/csi-spl/paused-seats-free
 # @param PAUSED_SEATS_RUN (optional, tests) - replaces ./run for do_spl_lane_issue, do_spl_lane_wip_push, do_spl_issue_status, do_spl_ask_put and do_spl_spawn_enqueue
 # @param PAUSED_SEATS_CLOSE_CMD (optional, tests) - replaces tmux-close-window.sh: gets `--agent <id> --retire`
 # @param PAUSED_SEATS_SEND (optional, tests) - the sender script, default spool-send.sh
 # @param PAUSED_SEATS_BUSY_CMD (optional, tests) - gets `<id> <worktree>`, prints why the lane is busy, nothing when idle
+# @param PAUSED_SEATS_ALIVE_CMD (optional, tests) - gets `<id>`, rc 0 when the lane's window and claude live, 1 when gone
 # @param PAUSED_SEATS_HOLDER (optional) - the dispatch lease holder <id>@<box>; default LEASE_CMD=show do_spl_dispatch_lease
 # @param SPAWN_PLACE_BRIEF_DIR (optional) - where the resume brief goes, default <spool root>/dispatch/briefs
 # @param LANE_HUB_CMD / LANE_PANES_CMD / ARCHIVED_SEATS_DESKS_CMD (optional, tests) - as do_spl_archived_seats_free
@@ -83,7 +85,7 @@ do_spl_paused_seats_free() {
       esac
     done < <(jq -c '.lanes[]' <<<"$json")
   fi
-  spl_paused_seats_resume "$root" "$dry"
+  PAUSED_SEATS_LIVE="$live" spl_paused_seats_resume "$root" "$dry"
   v="freed"; ((dry)) && v="to free (dry run)"
   do_log "OK $LANE_BOX: $n_free lane(s) $v at a safe point, $n_drain busy or dirty (PAUSED)"
 }
@@ -217,7 +219,10 @@ spl_paused_seat_end() {
 spl_paused_seat_record() {
   local root="$1" row="$2" wip="${3:--}" id topic at br key kind slug class copy f="$1/dispatch/paused-lanes.tsv"
   IFS=$'\t' read -r id topic at br < <(jq -r '[.agent_id, .topic, (.topic_paused_at // "?"), (.branch // "")] | @tsv' <<<"$row")
-  awk -F'\t' -v a="$at" -v t="$topic" -v i="$id" '$1 == a && $2 == t && $5 == i { f = 1 } END { exit !f }' "$f" 2>/dev/null && return 0
+  if awk -F'\t' -v a="$at" -v t="$topic" -v i="$id" '$1 == a && $2 == t && $5 == i { f = 1 } END { exit !f }' "$f" 2>/dev/null; then
+    [[ "$wip" == - ]] || spl_paused_row_wip_set "$f" "$at" "$topic" "$id" "$wip"
+    return 0
+  fi
   key="$(head -1 "$root/$id/lifetime/issue" 2>/dev/null)"
   kind="$(awk -F'\t' -v a="$id" '$1 == a { k = $2 } END { print k }' "$root/registry.tsv" 2>/dev/null)"
   slug="${br#"$id"-}"; [[ -n "$slug" && "$slug" != "$br" ]] || slug="$id"
@@ -227,6 +232,20 @@ spl_paused_seat_record() {
   mkdir -p "${f%/*}"
   printf '%s\t%s\t%s\t%s\t%s\t%s:%s\t%s\t%s\t%s\n' "$at" "$topic" "${key:--}" "${LANE_TENANT:--}" "$id" \
     "${kind:-claude}" "$slug" "${class:-feature}" "$wip" "$copy" >>"$f"
+}
+
+# spl_paused_row_wip_set FILE AT TOPIC ID WIPREF: the row's wip column, when
+# it is `-` (its first snapshot failed), becomes WIPREF (R7 N1 of SPL-6968).
+spl_paused_row_wip_set() {
+  awk -F'\t' -v OFS='\t' -v a="$2" -v t="$3" -v i="$4" -v w="$5" \
+    '$1 == a && $2 == t && $5 == i && $8 == "-" { $8 = w } { print }' "$1" >"$1.tmp" && mv "$1.tmp" "$1"
+}
+
+# spl_paused_row_wip ROOT ID TOPIC AT -> the wip column of the lane's
+# paused-lanes.tsv row, nothing when it has none.
+spl_paused_row_wip() {
+  awk -F'\t' -v i="$2" -v t="$3" -v a="$4" '$1 == a && $2 == t && $5 == i { w = $8 } END { print w }' \
+    "$1/dispatch/paused-lanes.tsv" 2>/dev/null
 }
 
 # spl_paused_seat_free ROOT ROW DRY WIPREF: a lane at its safe point (or a
@@ -276,7 +295,12 @@ spl_paused_seat_drain() {
   (( age >= ${PAUSED_DRAIN_MAX_MIN:-15} * 60 )) || { do_log "DRAIN $id (topic $topic, paused $at): $why; PAUSED sent, waits for its /exit-clean"; return 0; }
   busy="$(spl_paused_seat_busy "$root" "$id" "$(spl_archived_seat_worktree "$root" "$id")")"
   ! spl_paused_seat_gate "$busy" || { do_log "DRAIN $id: past ${PAUSED_DRAIN_MAX_MIN:-15} min, but $busy: a push or pre-push is never cut"; return 0; }
-  if wip="$(spl_paused_seat_wip "$root" "$id")"; then
+  wip="$(spl_paused_row_wip "$root" "$id" "$topic" "$at")"
+  if spl_paused_seen snapped "$key" && [[ -n "$wip" && "$wip" != - ]]; then
+    do_log "INFO $id: its last snapshot is on $wip already: only its issue end is tried again"
+    spl_paused_seat_free "$root" "$row" 0 "$wip"
+  elif wip="$(spl_paused_seat_wip "$root" "$id")"; then
+    spl_paused_seen snapped "$key" add
     do_log "INFO $id: still running ${PAUSED_DRAIN_MAX_MIN:-15} min after the pause; its work is on $wip: closed"
     spl_paused_seat_free "$root" "$row" 0 "$wip"
   elif ! spl_paused_seen blocked "$key"; then
@@ -325,6 +349,37 @@ spl_paused_seats_resume() {
   done < <(cut -f2 "$f" | sort -u)
 }
 
+# spl_paused_lane_alive ID: 0 while ID has a live window here and a claude
+# process, 1 when either is gone, 2 when the window read had no answer.
+# PAUSED_SEATS_ALIVE_CMD (tests) replaces it: gets ID, its rc is the answer.
+spl_paused_lane_alive() {
+  if [[ -n "${PAUSED_SEATS_ALIVE_CMD:-}" ]]; then $PAUSED_SEATS_ALIVE_CMD "$1" >/dev/null 2>&1; return; fi
+  [[ "${PAUSED_SEATS_LIVE:-null}" != null ]] || return 2
+  jq -e --arg a "$1" 'index($a) != null' >/dev/null 2>&1 <<<"$PAUSED_SEATS_LIVE" || return 1
+  [[ -n "$(spl_rotate_pids "$1" 2>/dev/null | sed -n 1p)" ]]
+}
+
+# spl_paused_lane_dead ID TOPIC AT: a lane that ended onhold for the pause but
+# keeps its registry.tsv row waits for its close. When its window or its
+# claude is gone for PAUSED_DEAD_MAX_MIN, ONE blocker to the orchestrator
+# (R7 N2 of SPL-6968): nothing else would ever close it.
+spl_paused_lane_dead() {
+  local id="$1" key="$1"$'\t'"$2"$'\t'"$3" rc=0 f since now
+  f="${PAUSED_SEATS_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/csi-spl/paused-seats-free}/deadsince.${LANE_BOX:-box}"
+  spl_paused_lane_alive "$id" || rc=$?
+  ((rc != 2)) || return 0
+  if ((rc == 0)); then
+    [[ ! -s "$f" ]] || { grep -vF -- "$key"$'\t' "$f" >"$f.tmp"; mv "$f.tmp" "$f"; }
+    return 0
+  fi
+  now="$(date +%s)" since="$(grep -F -- "$key"$'\t' "$f" 2>/dev/null | awk -F'\t' 'NR == 1 { print $NF }')"
+  [[ -n "$since" ]] || { mkdir -p "${f%/*}" && printf '%s\t%s\n' "$key" "$now" >>"$f"; since="$now"; }
+  (( now - since >= ${PAUSED_DEAD_MAX_MIN:-30} * 60 )) || return 0
+  spl_paused_seen deadblocked "$key" && return 0
+  spl_paused_send blocker orchestrator paused-seats-free "**BLOCKER** paused discussion $2 is live again, but lane $id@$LANE_BOX, which ended its issue onhold for the pause at $3, has had no live window or claude process for $(( (now - since) / 60 )) min and keeps its registry.tsv row, so Resume never re-enqueues it. Decide: retire it (\`tmux-close-window.sh --agent $id --retire\` on $LANE_BOX; the next run resumes it) or leave it. Rule: spec 179 4.2 step 3." &&
+    spl_paused_seen deadblocked "$key" add
+}
+
 # spl_paused_issue_open KEY -> the issue's status when it is open (not done,
 # diss or qas), rc 1 when closed, rc 2 when the hub did not say.
 spl_paused_issue_open() {
@@ -344,7 +399,8 @@ spl_paused_lane_resume() {
   IFS=$'\t' read -r at topic key _ id vs class wip copy <<<"$line"
   if awk -F'\t' -v a="$id" '$1 == a { f = 1 } END { exit !f }' "$root/registry.tsv" 2>/dev/null; then
     if [[ "$(cut -f1,2 "$root/$id/lifetime/issue-end" 2>/dev/null)" == "onhold"$'\t'"discussion paused"* ]]; then
-      do_log "INFO $id: ended onhold for the pause but not closed yet: resumed once it is gone"; return 0
+      do_log "INFO $id: ended onhold for the pause but not closed yet: resumed once it is gone"
+      ((dry)) || spl_paused_lane_dead "$id" "$topic" "$at"; return 0
     fi
     do_log "INFO $id: still runs, its issue not ended for the pause: it carries on itself, nothing resumed"
     ((dry)) || spl_paused_row_drop "$root" "$line"; return 0

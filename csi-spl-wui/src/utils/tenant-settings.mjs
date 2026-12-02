@@ -139,6 +139,7 @@ export const DEFAULT_SPLIT_KINDS = Object.freeze({
   i18n: { weights: { claude: 0, grok: 0, agy: 100, qwen: 0, mistral: 0, codex: 0 }, backup: 'claude' },
   secret: { weights: { claude: 100, grok: 0, agy: 0, qwen: 0, mistral: 0, codex: 0 }, backup: 'grok' },
   orchestration: { weights: { claude: 100, grok: 0, agy: 0, qwen: 0, mistral: 0, codex: 0 }, backup: 'grok' },
+  reporting: { weights: { claude: 0, grok: 0, agy: 100, qwen: 0, mistral: 0, codex: 0 }, backup: 'claude' },
 })
 
 /** The vendor with the strict highest weight, '' on a tie. */

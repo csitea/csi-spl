@@ -25,6 +25,8 @@ SPEC_MAIN_BACKUP = {
     "i18n": ("agy", "claude"),
     "secret": ("claude", "grok"),
     "orchestration": ("claude", "grok"),
+    # spec 177 5.1: the Reporter's round, no code, not secret-class
+    "reporting": ("agy", "claude"),
 }
 
 ROWS = {
@@ -35,6 +37,7 @@ ROWS = {
     "i18n": {"agy": 100, "backup": "claude"},
     "secret": {"claude": 100, "backup": "grok"},
     "orchestration": {"claude": 100, "backup": "grok"},
+    "reporting": {"agy": 100, "backup": "claude"},
 }
 # the coding kinds of the owner order: mistral 0 and never the backup
 NO_MISTRAL_KINDS = (

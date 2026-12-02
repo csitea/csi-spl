@@ -11,7 +11,7 @@
 export const TAKEOVER_VENDORS = Object.freeze(['claude', 'grok', 'agy', 'qwen', 'mistral', 'codex'])
 
 /** The task kinds, in the order the section lists them. */
-export const TAKEOVER_KINDS = Object.freeze(['specs_and_docs', 'tests', 'simple_coding', 'complex_coding', 'i18n', 'secret'])
+export const TAKEOVER_KINDS = Object.freeze(['specs_and_docs', 'tests', 'simple_coding', 'complex_coding', 'i18n', 'secret', 'reporting'])
 
 /** The bounds of max_failures. */
 export const TAKEOVER_MAX_FAILURES_MIN = 1
@@ -30,6 +30,8 @@ export const DEFAULT_TAKEOVER = Object.freeze({
   complex_coding: CODING,
   i18n: { order: ['agy', 'claude'], maxFailures: 1 },
   secret: { order: ['claude', 'mistral'], maxFailures: 2 },
+  // spec 177 5.3 (owner, t1 #reports 8319e41b): "1. AGY 2. Claude 3. Grok 4. Codex 5. Mistral"
+  reporting: { order: ['agy', 'claude', 'grok', 'codex', 'mistral'], maxFailures: 1 },
 })
 
 /**

@@ -18,6 +18,8 @@ KINDS = (
     "i18n",
     "secret",
     "orchestration",
+    # spec 177 5.3: the Reporter's round, no code, not secret-class
+    "reporting",
 )
 # agy may write code in these (owner HUM-10, t1 71b557a8, msg dc673043,
 # 2026-11-04: lift "agy writes no code"); the data rule below still holds

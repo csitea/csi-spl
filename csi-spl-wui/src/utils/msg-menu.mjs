@@ -1,6 +1,6 @@
 import { queryWithTopic, topicTargetFor } from './topic-open.mjs'
 import { pauseMenuItem } from './topic-pause.mjs'
-import { freeMenuItems } from './topic-free.mjs'
+import { closeMenuItems, freeMenuItems } from './topic-free.mjs'
 
 /**
  * Right-click menu on a message. Same shape as the left-pane row menu:
@@ -102,10 +102,11 @@ import { freeMenuItems } from './topic-free.mjs'
  * it does not allow sees it disabled with feed.msg_menu.why.pause.
  *
  * Spec 186 7.1.9 (SPL-7064): with the same `pause`, Free up resources and
- * Close lanes follow it (topic-free.mjs freeMenuItems), none while paused.
+ * Close lanes follow it (topic-free.mjs freeMenuItems), none while paused;
+ * then Close and Discard (closeMenuItems), offered while paused too.
  *
  * @param {{ editable?: boolean, mergePrev?: boolean, mergeNext?: boolean, parent?: boolean, parentKind?: 'dm' | 'channel' | 'issue' | '', topic?: boolean, topicArchive?: boolean, topicDelete?: boolean, touch?: boolean, kind?: boolean, moveChannel?: boolean, moveTopic?: boolean, mergeTopic?: boolean, promoteTopic?: boolean, makeIssue?: boolean, toTask?: boolean, paneArchive?: boolean, hide?: boolean, note?: boolean, pdf?: boolean, topicPdf?: boolean, loops?: boolean, pause?: { paused: boolean, allowed: boolean }, locks?: { edit?: string, move?: string, merge?: string, archive?: string, delete?: string, loops?: string } }} [opts]
- * @returns {{ id: 'reply' | 'react' | 'open' | 'parent' | 'edit' | 'copy' | 'copy-text' | 'kind' | 'merge-prev' | 'merge-next' | 'move-channel' | 'move-topic' | 'merge-topic' | 'promote-topic' | 'make-task' | 'make-issue' | 'hide-flow' | 'add-to-note' | 'export-pdf' | 'export-topic-pdf' | 'topic-pause' | 'topic-resume' | 'topic-free' | 'topic-close-lanes' | 'topic-loops' | 'delete' | 'archive' | 'delete-topic', icon: 'reply' | 'smile' | 'open' | 'parent' | 'pencil' | 'copy' | 'tag' | 'issues' | 'merge' | 'move' | 'trash' | 'archive' | 'delete' | 'eye-off' | 'notes' | 'file-text' | 'refresh' | 'pause' | 'play' | 'log-out' | 'ban', labelKey: string, disabled?: boolean, hintKey?: string }[]}
+ * @returns {{ id: 'reply' | 'react' | 'open' | 'parent' | 'edit' | 'copy' | 'copy-text' | 'kind' | 'merge-prev' | 'merge-next' | 'move-channel' | 'move-topic' | 'merge-topic' | 'promote-topic' | 'make-task' | 'make-issue' | 'hide-flow' | 'add-to-note' | 'export-pdf' | 'export-topic-pdf' | 'topic-pause' | 'topic-resume' | 'topic-free' | 'topic-close-lanes' | 'topic-close' | 'topic-discard' | 'topic-loops' | 'delete' | 'archive' | 'delete-topic', icon: 'reply' | 'smile' | 'open' | 'parent' | 'pencil' | 'copy' | 'tag' | 'issues' | 'merge' | 'move' | 'trash' | 'archive' | 'delete' | 'eye-off' | 'notes' | 'file-text' | 'refresh' | 'pause' | 'play' | 'log-out' | 'ban', labelKey: string, disabled?: boolean, hintKey?: string }[]}
  */
 /** HUM-10 (topic c15b557e): the parent item's words per place */
 const PARENT_LABEL = { dm: 'feed.msg_menu.open_in_dm', channel: 'feed.msg_menu.open_in_channels' }
@@ -171,6 +172,7 @@ export function msgMenuItems(opts = {}) {
   if (!touch && o.pause && typeof o.pause === 'object') {
     items.push(pauseMenuItem(Boolean(o.pause.paused), Boolean(o.pause.allowed)))
     items.push(...freeMenuItems(Boolean(o.pause.paused), Boolean(o.pause.allowed)))
+    items.push(...closeMenuItems(Boolean(o.pause.allowed)))
   }
   if (!touch) gated(o.loops, { id: 'topic-loops', icon: 'refresh', labelKey: 'feed.msg_menu.topic_loops' }, locks.loops)
   if (!touch) archive()

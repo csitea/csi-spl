@@ -52,10 +52,14 @@ absent or vacuous:
 - a green with `rc` not 0, `failed` not 0, `skipped` not 0, `passed=0`, or
   any of the four counts left out.
 
-A commit with no test file is `n/a`. The action reads git only. It is not
+The counts are read after the line's last `->`, so a defect text that
+says `rc=0` does not count, and each is a whole `key=<digits>` word
+(`not_skipped=0` or `skipped=0/2` is no `skipped=0`). A line names
+`a.tst.sh` only when the name ends there (`a.tst.sh.old` does not).
+A commit with no test file is `n/a`; a root commit is checked too. The action reads git only. It is not
 in the pre-push hook: promoting it waits for the 14-day re-measure (spec
 section 5.3). Test: `csi-spl-orc/src/bash/tests/spl-red-control-check.tst.sh`
-(11 cases, 3 mutant controls).
+(15 cases, 8 mutant controls).
 
 ## 3. T3: `e2e-no-swallowed-waits`
 

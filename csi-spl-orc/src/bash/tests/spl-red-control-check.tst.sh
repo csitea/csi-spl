@@ -13,9 +13,14 @@
 #   9. a *.inc.sh helper alone is n/a; lines that name no changed file do not count
 #  10. a range: one refused commit among OK ones fails the whole run
 #  11. an unreadable range is FATAL, exit 1
-# Controls: mutants of the action (the skipped check, the red line checks
-# and the per-file naming removed) must ACCEPT the commits of 5, 4 and 7,
-# so each of those cases is proven to catch its own defect.
+#  12. a count is a whole word: not_skipped=0 and skipped=0/2 are refused
+#  13. a red whose defect text says rc=0 failed=0 before `->` is OK
+#  14. a root commit that adds a test is checked, not n/a
+#  15. a line naming a.tst.sh.old does not count for a.tst.sh
+# Controls: mutants of the action (the skipped check, the red line checks,
+# the per-file naming, the count's word anchors, the read after `->`,
+# --root and the basename's right anchor removed) must ACCEPT the commits
+# of 5, 4, 7, 12, 14 and 15, or REFUSE 13, so each case catches its defect.
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -44,6 +49,13 @@ c6="$(mk $'fix: b\n\nRed-control: b.tst.sh, guard removed -> rc=1 failed=1\nGree
 c7="$(mk "$GOOD_A" t/a.tst.sh=a2 t/test-c.sh=c1)"
 c8="$(mk $'fix: store\n\nRed-control: go test -run TestX ./internal/store/ on the old query -> rc=1 failed=1\nGreen: go test -run TestX ./internal/store/ -> rc=0 passed=4 failed=0 skipped=0' store/x_test.go=x1)"
 c9="$(mk $'chore: helper\n\nRed-control: t/a.tst.sh -> rc=1 failed=1' t/lib.inc.sh=l1)"
+c12="$(mk $'fix: e\n\nRed-control: t/e.tst.sh -> rc=1 failed=1\nGreen: t/e.tst.sh -> rc=0 passed=1 failed=0 not_skipped=0' t/e.tst.sh=e1)"
+c12b="$(mk $'fix: e\n\nRed-control: t/e.tst.sh -> rc=1 failed=1\nGreen: t/e.tst.sh -> rc=0 passed=1 failed=0 skipped=0/2' t/e.tst.sh=e2)"
+c13="$(mk $'fix: e\n\nRed-control: t/e.tst.sh on the rc=0 failed=0 bug -> rc=1 failed=2\nGreen: t/e.tst.sh -> rc=0 passed=1 failed=0 skipped=0' t/e.tst.sh=e3)"
+c15="$(mk $'fix: a\n\nRed-control: t/a.tst.sh.old -> rc=1 failed=1\nGreen: t/a.tst.sh.old -> rc=0 passed=1 failed=0 skipped=0' t/a.tst.sh=a3)"
+R0="$T/root"; mkdir -p "$R0/t"; git -C "$R0" init -q; printf 'r\n' >"$R0/t/root.tst.sh"
+git -C "$R0" add -A && git -C "$R0" -c user.name=t -c user.email=t@example.com -c commit.gpgsign=false commit -q -m 'feat: root, no evidence'
+c14="$(git -C "$R0" rev-parse HEAD)"
 c9b="$(mk $'fix: d\n\nRed-control: t/a.tst.sh -> rc=1 failed=1\nGreen: t/a.tst.sh -> rc=0 passed=1 failed=0 skipped=0' t/d.tst.sh=d1)"
 
 # 1
@@ -90,6 +102,20 @@ out="$(chk RED_CONTROL_RANGE="$c1..$c2")"; rc=$?
 # 11
 out="$(chk RED_CONTROL_RANGE=nosuchref..HEAD)"; rc=$?
 [ "$rc" -eq 1 ] && grep -q 'FATAL cannot read the range' <<<"$out" && pass "11. an unreadable range is FATAL" || fail "11. (rc $rc: $out)"
+# 12
+out="$(chk RED_CONTROL_RANGE="$c12")"; rc=$?
+[ "$rc" -eq 1 ] && grep -q 'green run vacuous' <<<"$out" && pass "12. not_skipped=0 is not a skipped count: refused" || fail "12. prefix (rc $rc: $out)"
+out="$(chk RED_CONTROL_RANGE="$c12b")"; rc=$?
+[ "$rc" -eq 1 ] && grep -q 'green run vacuous' <<<"$out" && pass "12. skipped=0/2 is not skipped=0: refused" || fail "12. fraction (rc $rc: $out)"
+# 13
+out="$(chk RED_CONTROL_RANGE="$c13")"; rc=$?
+[ "$rc" -eq 0 ] && grep -q '^OK ' <<<"$out" && pass "13. counts in the defect text before -> do not count: OK" || fail "13. (rc $rc: $out)"
+# 14
+out="$(SNIPPET='do_spl_red_control_check' in_orc RED_CONTROL_REPO="$R0" RED_CONTROL_RANGE="$c14" 2>&1)"; rc=$?
+[ "$rc" -eq 1 ] && grep -q 'REFUSE .* t/root.tst.sh: red control absent' <<<"$out" && pass "14. a root commit adding a test is checked: refused" || fail "14. (rc $rc: $out)"
+# 15
+out="$(chk RED_CONTROL_RANGE="$c15")"; rc=$?
+[ "$rc" -eq 1 ] && grep -q 'REFUSE .* t/a.tst.sh: red control absent' <<<"$out" && pass "15. a line naming a.tst.sh.old does not count for a.tst.sh" || fail "15. (rc $rc: $out)"
 
 # controls: each mutant must let its case's commit through
 FUNC="$PROJ_ROOT/src/bash/run/spl-red-control-check.func.sh"
@@ -112,5 +138,20 @@ out="$(mchk red2 RED_CONTROL_RANGE="$c4")"; rc=$?
 mutant name 'grep -qiE "(^|[^A-Za-z0-9_.-])($names)" <<<"$line" || continue' ':'
 out="$(mchk name RED_CONTROL_RANGE="$c7")"; rc=$?
 [ "$rc" -eq 0 ] && pass "control 7: without the per-file naming the unnamed test passes" || fail "control 7 (rc $rc: $out)"
+mutant left '(^|[^A-Za-z0-9_])$2=' '(^|[^a-z])$2='
+out="$(mchk left RED_CONTROL_RANGE="$c12")"; rc=$?
+[ "$rc" -eq 0 ] && pass "control 12: with the old left anchor not_skipped=0 passes" || fail "control 12a (rc $rc: $out)"
+mutant right '=[0-9]+([^A-Za-z0-9_/.]|$)"' '=[0-9]+"'
+out="$(mchk right RED_CONTROL_RANGE="$c12b")"; rc=$?
+[ "$rc" -eq 0 ] && pass "control 12: without the right anchor skipped=0/2 passes" || fail "control 12b (rc $rc: $out)"
+mutant arrow '<<<"${1##*->}"' '<<<"$1"'
+out="$(mchk arrow RED_CONTROL_RANGE="$c13")"; rc=$?
+[ "$rc" -eq 1 ] && grep -q 'red control vacuous' <<<"$out" && pass "control 13: reading the whole line refuses the valid red" || fail "control 13 (rc $rc: $out)"
+mutant root 'diff-tree --root ' 'diff-tree '
+out="$(SNIPPET='do_spl_red_control_check' PROJ_ROOT="$T/m-root" in_orc RED_CONTROL_REPO="$R0" RED_CONTROL_RANGE="$c14" 2>&1)"; rc=$?
+[ "$rc" -eq 0 ] && grep -q '^n/a ' <<<"$out" && pass "control 14: without --root the root commit is n/a" || fail "control 14 (rc $rc: $out)"
+mutant bright 'names="${b//./\\.}([^A-Za-z0-9_.-]|$)"' 'names="${b//./\\.}"'
+out="$(mchk bright RED_CONTROL_RANGE="$c15")"; rc=$?
+[ "$rc" -eq 0 ] && pass "control 15: without the right anchor a.tst.sh.old counts" || fail "control 15 (rc $rc: $out)"
 
 [ "$fails" -eq 0 ] && echo "ALL PASS" || { echo "$fails FAILED"; exit 1; }

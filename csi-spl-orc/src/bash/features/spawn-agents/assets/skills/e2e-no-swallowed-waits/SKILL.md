@@ -17,11 +17,13 @@ Spec 193 T3: a swallowed 8 s wait and a pick that only failed on `nuxi dev`
 1. **No swallowed wait.** Never `.catch(() => null)`, `.catch(() => {})` or
    a `try { ... } catch {}` around `waitFor*`, `waitForSelector`,
    `waitForURL`, `waitForResponse` or `expect(...).toBeVisible()`. A wait
-   that may time out is an assertion: let it fail the case. Check your diff:
+   that may time out is an assertion: let it fail the case. Check the lines
+   your diff adds:
 
-       git diff origin/master -- csi-spl-wui/tests | grep -nE 'waitFor.*\.catch\(|catch *\(\) *=> *(null|\{\})'
+       git diff origin/master -- csi-spl-wui/tests | grep -E '^\+' | grep -nE 'waitFor.*\.catch\(|\.catch *\( *\( *\w* *\) *=> *(null|undefined|\{ *\})|catch *(\([^)]*\))? *\{ *\}'
 
-   It must print nothing.
+   It must print nothing. It also catches a `.catch(() => null)` on its own
+   continuation line, which the first branch cannot see.
 2. **Stop at the first navigation error.** Assert every `page.goto` /
    `nav()` response (`expect(resp?.ok()).toBe(true)`) and fail on a
    `pageerror` or a failed request the case depends on; never go on to the

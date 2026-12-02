@@ -4,7 +4,7 @@
 # @description red-control evidence (spec 193 T1, skill red-control-in-commit).
 # @description For each non-merge commit of RED_CONTROL_RANGE that adds or
 # @description changes a test file (*.tst.sh, test-*.sh, *_test.go,
-# @description *.test.* / *.spec.* in js/mjs/ts; never a *.inc.sh helper), the
+# @description *.test.* / *.spec.* in js/mjs/cjs/ts/mts; never *.inc.sh), the
 # @description body must carry, for EVERY such file, one line of each:
 # @description   Red-control: <test> on <planted defect> -> rc=<n> failed=<n>
 # @description   Green: <test> -> rc=0 passed=<n> failed=0 skipped=0
@@ -12,7 +12,9 @@
 # @description also by its package dir, `<dir>/`). Vacuous is refused like
 # @description absent: a red with rc=0 or failed=0 (the case never ran or never
 # @description failed), a green with rc!=0, failed!=0, skipped!=0, passed=0,
-# @description or a count left out. A commit with no test file is n/a.
+# @description or a count left out. The counts are read after the last `->`,
+# @description each a whole key=<digits> word (no not_skipped=0, no 0/2).
+# @description A commit with no test file is n/a (a root commit is checked too).
 # @description Read-only: it reads git only. Exit 0 = every commit OK or n/a,
 # @description 1 = a commit refused (each named) or the range is unreadable.
 # @param RED_CONTROL_RANGE (optional) - commits to check, default
@@ -48,7 +50,7 @@ do_spl_red_control_check() {
 
 # spl_red_control_tests <repo> <sha>: the test files the commit adds or changes
 spl_red_control_tests() {
-  git -C "$1" diff-tree --no-commit-id --name-only -r --diff-filter=AMR "$2" |
+  git -C "$1" diff-tree --root --no-commit-id --name-only -r --diff-filter=AMR "$2" |
     grep -E '(\.tst\.sh|(^|/)test-[^/]*\.sh|_test\.go|\.(test|spec)\.(js|mjs|cjs|ts|mts))$' |
     grep -vE '\.inc\.sh$'
 }
@@ -73,7 +75,7 @@ spl_red_control_commit() {
 # valid Green line name the file; else 1 with SPL_RED_CONTROL_WHY set
 spl_red_control_file() {
   local body="$1" f="$2" b names line red=absent green=absent
-  b="${f##*/}"; names="${b//./\\.}"
+  b="${f##*/}"; names="${b//./\\.}([^A-Za-z0-9_.-]|$)"
   [[ "$b" == *_test.go && "$f" == */* ]] && { line="${f%/*}"; names="$names|${line##*/}/"; }
   while IFS= read -r line; do
     grep -qiE "(^|[^A-Za-z0-9_.-])($names)" <<<"$line" || continue
@@ -88,8 +90,12 @@ spl_red_control_file() {
   return 1
 }
 
-# spl_red_control_num <line> <key>: the number after "<key>=" or nothing
-spl_red_control_num() { grep -oiE "(^|[^a-z])$2=[0-9]+" <<<"$1" | sed -n '1s/.*=//p'; }
+# spl_red_control_num <line> <key>: the number of the whole word "<key>=<n>"
+# after the line's last "->" (the result, not the defect text), or nothing
+spl_red_control_num() {
+  grep -oiE "(^|[^A-Za-z0-9_])$2=[0-9]+([^A-Za-z0-9_/.]|$)" <<<"${1##*->}" |
+    sed -n '1s/^[^=]*=\([0-9]*\).*/\1/p'
+}
 
 # spl_red_control_red_ok <line>: rc != 0 and failed >= 1, both stated
 spl_red_control_red_ok() {

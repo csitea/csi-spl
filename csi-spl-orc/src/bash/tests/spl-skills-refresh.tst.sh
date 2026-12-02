@@ -170,5 +170,6 @@ n_sk="$(find "$PROJ_ROOT/src/bash/features/spawn-agents/assets/skills" -mindepth
 n_cs="$(find "$H1/.codex/skills" -mindepth 2 -maxdepth 2 -name SKILL.md 2>/dev/null | wc -l)"
 [ "$rc" -eq 0 ] && grep -q 'whose body starts with `ACCEPTED`' "$H1/$CEC" && ! grep -q '{{' "$H1/$CEC" && [ "$n_cs" = "$n_sk" ] && [ ! -e "$H2/.codex" ] \
   && pass "10. a home with ~/.codex gets every skill ($n_sk) in ~/.codex/skills, one without gets none" || fail "10. codex (rc $rc: $n_cs/$n_sk $out)"
+out="$(refresh)"; grep -q 'would write 0 file(s)' <<<"$out" && pass "10. ...and the dry run after it plans nothing: the live write is what it planned" || fail "10. dry after live ($out)"
 
 [ "$fails" -eq 0 ] && echo "ALL PASS" || { echo "$fails FAILED"; exit 1; }

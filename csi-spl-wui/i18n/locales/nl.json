@@ -2313,7 +2313,8 @@
           "not_found": "Deze aanmelding is beëindigd of verlopen. Begin opnieuw.",
           "failed": "De aanmelding op je VM is niet voltooid ({reason}).",
           "generic": "De aanmelding reageerde niet. Probeer het opnieuw."
-        }
+        },
+        "ai_vendors_link": "Aanmelden met een abonnement bij AI-leveranciers"
       }
     },
     "marketing_handover_open": "Zelf plaatsen",
@@ -2404,7 +2405,76 @@
     "cost_alloc_retry": "Opnieuw proberen",
     "cost_alloc_nothing": "Er zijn geen kosten die jij kunt verdelen.",
     "col_boxes": "Boxen",
-    "boxes_any": "Elke box"
+    "boxes_any": "Elke box",
+    "ai_vendors": "AI-leveranciers",
+    "vendor_logins": {
+      "title": "AI-leveranciers",
+      "hint": "Meld elke agentleverancier aan op elke machine van deze werkruimte. U meldt zich één keer aan en de aanmelding wordt naar de andere machines gekopieerd; een machine die geen andere machine bereikt, vraagt om een eigen aanmelding.",
+      "forbidden": "Alleen de beheerders en bedrijfseigenaren van de werkruimte beheren de AI-leveranciers.",
+      "no_boxes": "Deze werkruimte heeft nog geen machine.",
+      "folded": "niet gebruikt: de verdeling per leverancier geeft het 0",
+      "key_kind": "Deze leverancier gebruikt een API-sleutel, in te stellen bij Agentsleutels.",
+      "key_link": "Agentsleutels openen",
+      "switch_off": "Niet ingeschakeld voor deze leverancier.",
+      "login_all": "Aanmelden op elke machine",
+      "switch": "Account wisselen",
+      "logout_all": "Afmelden op elke machine",
+      "login": "Aanmelden",
+      "renew": "Vernieuwen",
+      "logout": "Afmelden",
+      "switch_title": "Het {kind}-account wisselen?",
+      "switch_yes": "Account wisselen",
+      "switch_seats": "Deze draaiende plaatsen starten opnieuw met het nieuwe account: {seats}.",
+      "logout_title": "{kind} afmelden?",
+      "logout_yes": "Afmelden",
+      "logout_seats": "Deze draaiende plaatsen stoppen: {seats}.",
+      "confirm_boxes": "Machines: {boxes}.",
+      "no_seats": "Er draait nu geen {kind}-plaats op deze machines.",
+      "busy": "Bezig…",
+      "word": {
+        "done": "Aangemeld",
+        "waiting": "Wacht op de code",
+        "working": "Bezig…",
+        "failed": "Mislukt ({reason})",
+        "offline": "Niet verbonden",
+        "pending": "Niet verbonden: wordt uitgevoerd zodra de machine terug is",
+        "rejoin_needed": "Opnieuw deelnemen nodig",
+        "expired": "Verlopen",
+        "limited": "Weeklimiet bereikt",
+        "none": "Niet aangemeld"
+      },
+      "here": "hier aangemeld",
+      "copied_from": "gekopieerd van {box}",
+      "copied": "gekopieerd van een andere machine",
+      "no_relay": "Meld u aan via de terminal van deze machine.",
+      "plan": "Abonnement: {plan}",
+      "expires": "Verloopt {at} (vernieuwt zichzelf)",
+      "weekly": "Gebruik deze week: {pct} %",
+      "weekly_unknown": "Gebruik deze week: onbekend",
+      "weekly_reset": "wordt gereset op {at}",
+      "account": "Gebruikersaccount",
+      "label_name": "Naam voor dit account",
+      "label_save": "Naam opslaan",
+      "audit_title": "Wie deed wat en wanneer",
+      "audit_empty": "Nog niets.",
+      "audit_row": "{at}: {by}, {kind}, {op} op {box}: {result}",
+      "op": {
+        "login": "aanmelden",
+        "switch": "account wisselen",
+        "renew": "vernieuwen",
+        "logout": "afmelden",
+        "copy": "kopiëren"
+      },
+      "error": {
+        "signin_relay_off": "Aanmelden is niet ingeschakeld voor deze leverancier.",
+        "box_offline": "Geen enkele machine van deze werkruimte is online.",
+        "box_key_not_enrolled": "Deze machine moet opnieuw deelnemen voordat er iets naar kan worden verzonden.",
+        "bad_label_name": "Een naam bestaat uit 1 tot 40 letters, cijfers, spaties, - of _.",
+        "act_as_refused": "Niet zolang u optreedt als een ander lid.",
+        "admin_unconfirmed": "Een bevestigde beheerder of bedrijfseigenaar moet u eerst bevestigen.",
+        "generic": "De hub antwoordde niet. Probeer het opnieuw."
+      }
+    }
   },
   "help": {
     "title": "Hulp",

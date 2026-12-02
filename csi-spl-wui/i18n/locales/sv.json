@@ -2313,7 +2313,8 @@
           "not_found": "Den här inloggningen har avslutats eller gått ut. Börja om.",
           "failed": "Inloggningen på din VM slutfördes inte ({reason}).",
           "generic": "Inloggningen svarade inte. Försök igen."
-        }
+        },
+        "ai_vendors_link": "Logga in med ett abonnemang under AI-leverantörer"
       }
     },
     "marketing_handover_open": "Publicera själv",
@@ -2404,7 +2405,76 @@
     "cost_alloc_retry": "Försök igen",
     "cost_alloc_nothing": "Det finns ingen kostnad för dig att fördela.",
     "col_boxes": "Maskiner",
-    "boxes_any": "Vilken maskin som helst"
+    "boxes_any": "Vilken maskin som helst",
+    "ai_vendors": "AI-leverantörer",
+    "vendor_logins": {
+      "title": "AI-leverantörer",
+      "hint": "Logga in varje agentleverantör på varje maskin i den här arbetsytan. Du loggar in en gång och inloggningen kopieras till de andra maskinerna; en maskin som ingen annan når ber om en egen inloggning.",
+      "forbidden": "Bara arbetsytans administratörer och företagsägare hanterar AI-leverantörerna.",
+      "no_boxes": "Den här arbetsytan har ingen maskin än.",
+      "folded": "används inte: leverantörsfördelningen ger den 0",
+      "key_kind": "Den här leverantören använder en API-nyckel, som anges under Agentnycklar.",
+      "key_link": "Öppna Agentnycklar",
+      "switch_off": "Inte påslaget för den här leverantören.",
+      "login_all": "Logga in på alla maskiner",
+      "switch": "Byt konto",
+      "logout_all": "Logga ut på alla maskiner",
+      "login": "Logga in",
+      "renew": "Förnya",
+      "logout": "Logga ut",
+      "switch_title": "Byta {kind}-konto?",
+      "switch_yes": "Byt konto",
+      "switch_seats": "De här körande platserna startas om med det nya kontot: {seats}.",
+      "logout_title": "Logga ut {kind}?",
+      "logout_yes": "Logga ut",
+      "logout_seats": "De här körande platserna stoppas: {seats}.",
+      "confirm_boxes": "Maskiner: {boxes}.",
+      "no_seats": "Ingen {kind}-plats körs på de här maskinerna nu.",
+      "busy": "Arbetar…",
+      "word": {
+        "done": "Inloggad",
+        "waiting": "Väntar på koden",
+        "working": "Arbetar…",
+        "failed": "Misslyckades ({reason})",
+        "offline": "Frånkopplad",
+        "pending": "Frånkopplad: körs när maskinen är tillbaka",
+        "rejoin_needed": "Måste ansluta igen",
+        "expired": "Utgången",
+        "limited": "Veckogränsen nådd",
+        "none": "Inte inloggad"
+      },
+      "here": "inloggad här",
+      "copied_from": "kopierad från {box}",
+      "copied": "kopierad från en annan maskin",
+      "no_relay": "Logga in i terminalen på den här maskinen.",
+      "plan": "Abonnemang: {plan}",
+      "expires": "Går ut {at} (förnyas av sig själv)",
+      "weekly": "Veckoanvändning: {pct} %",
+      "weekly_unknown": "Veckoanvändning: okänd",
+      "weekly_reset": "nollställs {at}",
+      "account": "Konto",
+      "label_name": "Namn på det här kontot",
+      "label_save": "Spara namnet",
+      "audit_title": "Vem gjorde vad och när",
+      "audit_empty": "Inget än.",
+      "audit_row": "{at}: {by}, {kind}, {op} på {box}: {result}",
+      "op": {
+        "login": "inloggning",
+        "switch": "kontobyte",
+        "renew": "förnyelse",
+        "logout": "utloggning",
+        "copy": "kopiering"
+      },
+      "error": {
+        "signin_relay_off": "Inloggning är inte påslagen för den här leverantören.",
+        "box_offline": "Ingen maskin i den här arbetsytan är online.",
+        "box_key_not_enrolled": "Den här maskinen måste ansluta igen innan något kan skickas till den.",
+        "bad_label_name": "Ett namn är 1 till 40 bokstäver, siffror, mellanslag, - eller _.",
+        "act_as_refused": "Inte medan du agerar som en annan medlem.",
+        "admin_unconfirmed": "En bekräftad administratör eller företagsägare måste bekräfta dig först.",
+        "generic": "Hubben svarade inte. Försök igen."
+      }
+    }
   },
   "help": {
     "title": "Hjälp",

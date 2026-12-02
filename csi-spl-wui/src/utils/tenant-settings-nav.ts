@@ -29,6 +29,8 @@ export const TENANT_SETTINGS_SECTIONS: TenantSection[] = [
   { id: 'members', label: 'tenant_settings.members', perm: 'members.invite' },
   { id: 'agents', label: 'tenant_settings.agents', perm: 'tenant.settings' },
   { id: 'split', label: 'tenant_settings.split', perm: 'tenant.settings' },
+  // spec 192 section 8: each vendor's login on every box, biz owners and admins
+  { id: 'ai-vendors', label: 'tenant_settings.ai_vendors', perm: 'vendor_logins.manage' },
   { id: 'agent-keys', label: 'tenant_settings.agent_keys_nav', perm: 'vendor_keys.manage' },
   { id: 'takeover', label: 'tenant_settings.takeover', perm: 'tenant.settings' },
   { id: 'channels', label: 'tenant_settings.channels', perm: 'tenant.settings' },
@@ -46,9 +48,10 @@ const COST_ALLOC_SECTION = { id: 'cost-allocation', label: 'tenant_settings.sect
 
 /**
  * Sections the mock gates like the hub when an e2e plays a role
- * (spool.mock.me): Agent keys is biz_owner and admin only (spec 159 T7).
+ * (spool.mock.me): Agent keys and AI vendors are biz_owner and admin only
+ * (spec 159 T7, spec 192 Q-1 A).
  */
-const MOCK_GATED = new Set(['agent-keys'])
+const MOCK_GATED = new Set(['agent-keys', 'ai-vendors'])
 
 /**
  * `me` is normalizeMe()'s shape. The mock build plays an admin; a role it

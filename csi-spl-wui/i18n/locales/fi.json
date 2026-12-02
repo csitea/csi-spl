@@ -2313,7 +2313,8 @@
           "not_found": "Tämä kirjautuminen päättyi tai vanheni. Aloita uudelleen.",
           "failed": "Kirjautuminen virtuaalikoneellasi ei valmistunut ({reason}).",
           "generic": "Kirjautuminen ei vastannut. Yritä uudelleen."
-        }
+        },
+        "ai_vendors_link": "Kirjaudu tilauksella kohdassa Tekoälytoimittajat"
       }
     },
     "marketing_handover_open": "Julkaise itse",
@@ -2404,7 +2405,76 @@
     "cost_alloc_retry": "Yritä uudelleen",
     "cost_alloc_nothing": "Sinulla ei ole kohdistettavia kuluja.",
     "col_boxes": "Koneet",
-    "boxes_any": "Mikä tahansa kone"
+    "boxes_any": "Mikä tahansa kone",
+    "ai_vendors": "Tekoälytoimittajat",
+    "vendor_logins": {
+      "title": "Tekoälytoimittajat",
+      "hint": "Kirjaa jokainen agenttitoimittaja sisään tämän työtilan jokaisella koneella. Kirjaudut kerran, ja kirjautuminen kopioidaan muille koneille; kone, jota mikään muu ei tavoita, pyytää oman kirjautumisensa.",
+      "forbidden": "Vain työtilan ylläpitäjät ja liiketoiminnan omistajat hallitsevat tekoälytoimittajia.",
+      "no_boxes": "Tässä työtilassa ei ole vielä konetta.",
+      "folded": "ei käytössä: toimittajajako antaa sille 0",
+      "key_kind": "Tämä toimittaja käyttää API-avainta, joka asetetaan kohdassa Agenttien avaimet.",
+      "key_link": "Avaa Agenttien avaimet",
+      "switch_off": "Ei kytketty päälle tälle toimittajalle.",
+      "login_all": "Kirjaudu kaikilla koneilla",
+      "switch": "Vaihda tiliä",
+      "logout_all": "Kirjaudu ulos kaikilta koneilta",
+      "login": "Kirjaudu",
+      "renew": "Uusi",
+      "logout": "Kirjaudu ulos",
+      "switch_title": "Vaihdetaanko palvelun {kind} tili?",
+      "switch_yes": "Vaihda tiliä",
+      "switch_seats": "Nämä käynnissä olevat paikat käynnistyvät uudelleen uudella tilillä: {seats}.",
+      "logout_title": "Kirjataanko {kind} ulos?",
+      "logout_yes": "Kirjaudu ulos",
+      "logout_seats": "Nämä käynnissä olevat paikat pysähtyvät: {seats}.",
+      "confirm_boxes": "Koneet: {boxes}.",
+      "no_seats": "Näillä koneilla ei nyt ole käynnissä yhtään palvelun {kind} paikkaa.",
+      "busy": "Käsitellään…",
+      "word": {
+        "done": "Kirjautunut",
+        "waiting": "Odottaa koodia",
+        "working": "Käsitellään…",
+        "failed": "Epäonnistui ({reason})",
+        "offline": "Ei yhteyttä",
+        "pending": "Ei yhteyttä: suoritetaan, kun kone palaa",
+        "rejoin_needed": "Liityttävä uudelleen",
+        "expired": "Vanhentunut",
+        "limited": "Viikkoraja täynnä",
+        "none": "Ei kirjautunut"
+      },
+      "here": "kirjattu tässä",
+      "copied_from": "kopioitu koneelta {box}",
+      "copied": "kopioitu toiselta koneelta",
+      "no_relay": "Kirjaudu tämän koneen päätteessä.",
+      "plan": "Tilaus: {plan}",
+      "expires": "Vanhenee {at} (uusiutuu itse)",
+      "weekly": "Viikkokäyttö: {pct} %",
+      "weekly_unknown": "Viikkokäyttö: tuntematon",
+      "weekly_reset": "nollautuu {at}",
+      "account": "Tili",
+      "label_name": "Tämän tilin nimi",
+      "label_save": "Tallenna nimi",
+      "audit_title": "Kuka teki mitä ja milloin",
+      "audit_empty": "Ei vielä mitään.",
+      "audit_row": "{at}: {by}, {kind}, {op} koneella {box}: {result}",
+      "op": {
+        "login": "kirjautuminen",
+        "switch": "tilin vaihto",
+        "renew": "uusiminen",
+        "logout": "uloskirjautuminen",
+        "copy": "kopiointi"
+      },
+      "error": {
+        "signin_relay_off": "Kirjautuminen ei ole päällä tälle toimittajalle.",
+        "box_offline": "Yksikään tämän työtilan kone ei ole verkossa.",
+        "box_key_not_enrolled": "Tämän koneen on liityttävä uudelleen, ennen kuin sille voi lähettää mitään.",
+        "bad_label_name": "Nimessä on 1–40 kirjainta, numeroa, välilyöntiä, - tai _.",
+        "act_as_refused": "Ei, kun toimit toisena jäsenenä.",
+        "admin_unconfirmed": "Vahvistetun ylläpitäjän tai liiketoiminnan omistajan on ensin vahvistettava sinut.",
+        "generic": "Keskitin ei vastannut. Yritä uudelleen."
+      }
+    }
   },
   "help": {
     "title": "Ohje",

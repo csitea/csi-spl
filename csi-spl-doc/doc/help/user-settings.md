@@ -337,6 +337,11 @@ permission. Its sections are:
   15 out of 100 in **Simple coding**, and never takes secrets, personal data or
   orchestration; on a box where Codex is not installed or signed in, Codex's
   share goes to that row's backup.
+- **AI vendors** (`/tenant-settings/ai-vendors`): each agent vendor's login on
+  every box of the workspace, for admins and business owners. **Log in**,
+  **Switch account**, **Renew** and **Log out** per vendor; you paste the
+  vendor's code once and it is cleared at once. Mistral and Qwen take a key on
+  **Agent keys** instead, and Agent keys links here for sign-ins.
 - **Agent keys** (`/tenant-settings/agent-keys`): the workspace's own API key
   for each kind of agent, so the agents working for this workspace run on its
   own vendor account. Only admins and business owners see it. Each kind reads

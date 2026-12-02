@@ -32,7 +32,7 @@ const MEMBER = [
   '/agents', '/agents/c-001', '/boxes', '/boxes/sat',
   '/events',
   '/people', '/people/HUM-1', '/people/contact/new', '/users', '/users?edit=x',
-  '/tenant-settings', '/tenant-settings/members', '/tenant-settings/agent-keys',
+  '/tenant-settings', '/tenant-settings/members', '/tenant-settings/agent-keys', '/tenant-settings/ai-vendors',
   '/fi/monitoring/lanes', '/fi/issues', '/he/reporting/releases', '/monitoring/',
   '/fi/people', '/fi/tenant-settings/general',
 ]

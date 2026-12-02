@@ -2691,6 +2691,28 @@ async function signinRelay(ctx, op, id, body) {
   throw new Error('signinRelay: unknown op ' + op)
 }
 
+/**
+ * Spec 192 row L6: the AI vendors section (utils/vendor-logins.mjs).
+ *   'list'                  GET  /v1/vendor-logins
+ *   'op', kind, {op, box?}  POST /v1/vendor-logins/{kind}
+ *   'label', acct, {name}   PUT  /v1/vendor-logins/labels/{account_label}
+ * vendor_logins.manage on every route. The mock switch is the relay's.
+ */
+async function vendorLogins(ctx, op, kind, body) {
+  const { live, mock } = ctx
+  if (mock) {
+    const m = await import('./vendor-logins.mjs')
+    const r = await import('./signin-relay.mjs')
+    if (op === 'list') mockRecord403('vendor_logins.manage', '/v1/vendor-logins')
+    return m.mockVendorLogins(op, kind, body, r.mockKindsOn())
+  }
+  const json = (method, path, b) => live(path, { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) })
+  if (op === 'list') return live('/v1/vendor-logins')
+  if (op === 'op') return json('POST', '/v1/vendor-logins/' + encodeURIComponent(kind), body)
+  if (op === 'label') return json('PUT', '/v1/vendor-logins/labels/' + encodeURIComponent(kind), body)
+  throw new Error('vendorLogins: unknown op ' + op)
+}
+
 /* the mock's uploaded bytes, per client (ctx) */
 const mockBlobs = new WeakMap()
 const blobsOf = (ctx) => {
@@ -2906,6 +2928,7 @@ export const lazySpoolMethods = {
   agentCaps,
   vendorKeys,
   signinRelay,
+  vendorLogins,
   listOperatorWorkspaces,
   createOperatorWorkspace,
   patchOperatorWorkspace,

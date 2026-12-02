@@ -6,6 +6,8 @@
 import {
   SIGNIN_RELAY_KINDS,
   SIGNIN_RELAY_MOCK_KINDS_KEY,
+  mockOpenRelay,
+  mockRelayState,
   mockSigninRelay,
   normalizeSigninRelay,
   signinInputOK,
@@ -24,7 +26,8 @@ const memStore = (seed = {}) => {
 const INPUT = 'relay-input-0000-fake'
 
 console.log('signin-relay')
-ok('the kinds with a subscription login: claude, grok, mistral (159 4.2)', SIGNIN_RELAY_KINDS.join() === 'claude,grok,mistral')
+ok('the kinds the relay signs in: claude, grok, agy (spec 192 5.2, Q-5 B)', SIGNIN_RELAY_KINDS.join() === 'claude,grok,agy')
+ok('CONTROL mistral and qwen take a key, not a relay', !SIGNIN_RELAY_KINDS.includes('mistral') && !SIGNIN_RELAY_KINDS.includes('qwen'))
 
 ok('one line of text is an input', signinInputOK(INPUT))
 ok('CONTROL an empty input is refused', !signinInputOK(''))
@@ -54,6 +57,10 @@ const after = mockSigninRelay('get', started.relay, null, on)
 ok('mock: after the input, signed in', after.state === 'signed_in')
 ok('mock: the input is kept nowhere in the relay', !JSON.stringify(after).includes(INPUT))
 ok('mock: an unknown relay -> 404', raises(() => mockSigninRelay('get', 'nope', null, on), 404, 'not_found'))
+/* spec 192 L6: the AI vendors mock opens a relay on a box, read by its id */
+const opened = mockOpenRelay('agy', 'box-a')
+ok('mock: a relay opened for AI vendors shows its URL on that box', mockRelayState(opened) === 'url' && mockSigninRelay('get', opened, null, on).box === 'box-a')
+ok('mock: an unknown relay has no state', mockRelayState('nope') === '')
 
 const s = runsInUnitSuite(import.meta.url)
 ok('pnpm test runs this suite', s.ok, s.why)

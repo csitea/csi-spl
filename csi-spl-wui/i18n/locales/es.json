@@ -2313,7 +2313,8 @@
           "not_found": "Este inicio de sesión terminó o caducó. Empieza de nuevo.",
           "failed": "El inicio de sesión en tu VM no se completó ({reason}).",
           "generic": "El inicio de sesión no respondió. Inténtalo de nuevo."
-        }
+        },
+        "ai_vendors_link": "Iniciar sesión con una suscripción en Proveedores de IA"
       }
     },
     "marketing_handover_open": "Publicar a mano",
@@ -2404,7 +2405,76 @@
     "cost_alloc_retry": "Reintentar",
     "cost_alloc_nothing": "No tienes ningún coste que asignar.",
     "col_boxes": "Equipos",
-    "boxes_any": "Cualquier equipo"
+    "boxes_any": "Cualquier equipo",
+    "ai_vendors": "Proveedores de IA",
+    "vendor_logins": {
+      "title": "Proveedores de IA",
+      "hint": "Inicie sesión con cada proveedor de agentes en cada máquina de este espacio de trabajo. Inicia sesión una vez y el inicio de sesión se copia a las demás máquinas; una máquina a la que no llega ninguna otra pide su propio inicio de sesión.",
+      "forbidden": "Solo los administradores y los propietarios del negocio del espacio de trabajo gestionan los proveedores de IA.",
+      "no_boxes": "Este espacio de trabajo aún no tiene ninguna máquina.",
+      "folded": "sin uso: el reparto por proveedor le da 0",
+      "key_kind": "Este proveedor usa una clave de API, que se configura en Claves de agentes.",
+      "key_link": "Abrir Claves de agentes",
+      "switch_off": "No está activado para este proveedor.",
+      "login_all": "Iniciar sesión en todas las máquinas",
+      "switch": "Cambiar de cuenta",
+      "logout_all": "Cerrar sesión en todas las máquinas",
+      "login": "Iniciar sesión",
+      "renew": "Renovar",
+      "logout": "Cerrar sesión",
+      "switch_title": "¿Cambiar la cuenta de {kind}?",
+      "switch_yes": "Cambiar de cuenta",
+      "switch_seats": "Estos puestos activos se reinician con la nueva cuenta: {seats}.",
+      "logout_title": "¿Cerrar la sesión de {kind}?",
+      "logout_yes": "Cerrar sesión",
+      "logout_seats": "Estos puestos activos se detienen: {seats}.",
+      "confirm_boxes": "Máquinas: {boxes}.",
+      "no_seats": "Ahora no hay ningún puesto de {kind} en marcha en estas máquinas.",
+      "busy": "Procesando…",
+      "word": {
+        "done": "Sesión iniciada",
+        "waiting": "Esperando el código",
+        "working": "Procesando…",
+        "failed": "Error ({reason})",
+        "offline": "Sin conexión",
+        "pending": "Sin conexión: se ejecuta cuando vuelva la máquina",
+        "rejoin_needed": "Hay que volver a unirse",
+        "expired": "Caducada",
+        "limited": "Límite semanal alcanzado",
+        "none": "Sin sesión iniciada"
+      },
+      "here": "sesión iniciada aquí",
+      "copied_from": "copiada de {box}",
+      "copied": "copiada de otra máquina",
+      "no_relay": "Inicie sesión desde el terminal de esta máquina.",
+      "plan": "Suscripción: {plan}",
+      "expires": "Caduca el {at} (se renueva sola)",
+      "weekly": "Uso semanal: {pct} %",
+      "weekly_unknown": "Uso semanal: desconocido",
+      "weekly_reset": "se reinicia el {at}",
+      "account": "Cuenta",
+      "label_name": "Nombre de esta cuenta",
+      "label_save": "Guardar nombre",
+      "audit_title": "Quién hizo qué y cuándo",
+      "audit_empty": "Nada todavía.",
+      "audit_row": "{at}: {by}, {kind}, {op} en {box}: {result}",
+      "op": {
+        "login": "iniciar sesión",
+        "switch": "cambiar de cuenta",
+        "renew": "renovar",
+        "logout": "cerrar sesión",
+        "copy": "copiar"
+      },
+      "error": {
+        "signin_relay_off": "El inicio de sesión no está activado para este proveedor.",
+        "box_offline": "Ninguna máquina de este espacio de trabajo está en línea.",
+        "box_key_not_enrolled": "Esta máquina debe volver a unirse antes de que se le pueda enviar nada.",
+        "bad_label_name": "Un nombre tiene de 1 a 40 letras, dígitos, espacios, - o _.",
+        "act_as_refused": "No mientras actúa como otro miembro.",
+        "admin_unconfirmed": "Primero debe confirmarle un administrador o propietario del negocio confirmado.",
+        "generic": "El hub no respondió. Inténtelo de nuevo."
+      }
+    }
   },
   "help": {
     "title": "Ayuda",

@@ -105,6 +105,7 @@ const LAZY_METHODS = [
   'agentCaps',
   'vendorKeys',
   'signinRelay',
+  'vendorLogins',
   'editMessage',
   'deleteMessage',
   'mergeMessage',

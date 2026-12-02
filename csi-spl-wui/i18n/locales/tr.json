@@ -2313,7 +2313,8 @@
           "not_found": "Bu oturum açma sona erdi ya da zaman aşımına uğradı. Yeniden başlayın.",
           "failed": "Makinenizdeki oturum açma tamamlanmadı ({reason}).",
           "generic": "Oturum açma yanıt vermedi. Yeniden deneyin."
-        }
+        },
+        "ai_vendors_link": "Yapay zekâ sağlayıcıları bölümünde abonelikle oturum açın"
       }
     },
     "marketing_handover_open": "Elle paylaş",
@@ -2404,7 +2405,76 @@
     "cost_alloc_retry": "Tekrar dene",
     "cost_alloc_nothing": "Dağıtabileceğiniz bir maliyet yok.",
     "col_boxes": "Kutular",
-    "boxes_any": "Herhangi bir kutu"
+    "boxes_any": "Herhangi bir kutu",
+    "ai_vendors": "Yapay zekâ sağlayıcıları",
+    "vendor_logins": {
+      "title": "Yapay zekâ sağlayıcıları",
+      "hint": "Her ajan sağlayıcısında bu çalışma alanının her makinesinde oturum açın. Bir kez oturum açarsınız ve oturum diğer makinelere kopyalanır; başka hiçbir makinenin ulaşamadığı bir makine kendi oturum açmasını ister.",
+      "forbidden": "Yapay zekâ sağlayıcılarını yalnızca çalışma alanının yöneticileri ve işletme sahipleri yönetir.",
+      "no_boxes": "Bu çalışma alanında henüz makine yok.",
+      "folded": "kullanılmıyor: sağlayıcı payı ona 0 veriyor",
+      "key_kind": "Bu sağlayıcı, Ajan anahtarları bölümünde ayarlanan bir API anahtarı kullanır.",
+      "key_link": "Ajan anahtarlarını aç",
+      "switch_off": "Bu sağlayıcı için açık değil.",
+      "login_all": "Her makinede oturum aç",
+      "switch": "Hesap değiştir",
+      "logout_all": "Her makinede oturumu kapat",
+      "login": "Oturum aç",
+      "renew": "Yenile",
+      "logout": "Oturumu kapat",
+      "switch_title": "{kind} hesabı değiştirilsin mi?",
+      "switch_yes": "Hesap değiştir",
+      "switch_seats": "Çalışan bu yerler yeni hesapla yeniden başlar: {seats}.",
+      "logout_title": "{kind} oturumu kapatılsın mı?",
+      "logout_yes": "Oturumu kapat",
+      "logout_seats": "Çalışan bu yerler durur: {seats}.",
+      "confirm_boxes": "Makineler: {boxes}.",
+      "no_seats": "Şu anda bu makinelerde çalışan bir {kind} yeri yok.",
+      "busy": "Çalışıyor…",
+      "word": {
+        "done": "Oturum açık",
+        "waiting": "Kod bekleniyor",
+        "working": "Çalışıyor…",
+        "failed": "Başarısız ({reason})",
+        "offline": "Çevrimdışı",
+        "pending": "Çevrimdışı: makine geri gelince çalışır",
+        "rejoin_needed": "Yeniden katılmak gerekli",
+        "expired": "Süresi doldu",
+        "limited": "Haftalık sınıra ulaşıldı",
+        "none": "Oturum açık değil"
+      },
+      "here": "burada oturum açıldı",
+      "copied_from": "{box} makinesinden kopyalandı",
+      "copied": "başka bir makineden kopyalandı",
+      "no_relay": "Bu makinenin terminalinde oturum açın.",
+      "plan": "Paket: {plan}",
+      "expires": "Bitiş {at} (kendini yeniler)",
+      "weekly": "Haftalık kullanım: %{pct}",
+      "weekly_unknown": "Haftalık kullanım: bilinmiyor",
+      "weekly_reset": "{at} tarihinde sıfırlanır",
+      "account": "Hesap",
+      "label_name": "Bu hesabın adı",
+      "label_save": "Adı kaydet",
+      "audit_title": "Kim ne yaptı, ne zaman",
+      "audit_empty": "Henüz bir şey yok.",
+      "audit_row": "{at}: {by}, {kind}, {box} üzerinde {op}: {result}",
+      "op": {
+        "login": "oturum açma",
+        "switch": "hesap değiştirme",
+        "renew": "yenileme",
+        "logout": "oturum kapatma",
+        "copy": "kopyalama"
+      },
+      "error": {
+        "signin_relay_off": "Bu sağlayıcı için oturum açma açık değil.",
+        "box_offline": "Bu çalışma alanının hiçbir makinesi çevrimiçi değil.",
+        "box_key_not_enrolled": "Bu makineye bir şey gönderilebilmesi için önce yeniden katılması gerekir.",
+        "bad_label_name": "Ad 1 ile 40 arasında harf, rakam, boşluk, - veya _ içerir.",
+        "act_as_refused": "Başka bir üye olarak işlem yaparken olmaz.",
+        "admin_unconfirmed": "Önce onaylanmış bir yönetici veya işletme sahibinin sizi onaylaması gerekir.",
+        "generic": "Merkez yanıt vermedi. Yeniden deneyin."
+      }
+    }
   },
   "help": {
     "title": "Yardım",

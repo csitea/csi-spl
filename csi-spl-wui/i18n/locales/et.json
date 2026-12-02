@@ -2313,7 +2313,8 @@
           "not_found": "See sisselogimine lõppes või aegus. Alusta uuesti.",
           "failed": "Sisselogimine sinu masinas ei lõppenud edukalt ({reason}).",
           "generic": "Sisselogimine ei vastanud. Proovi uuesti."
-        }
+        },
+        "ai_vendors_link": "Logi tellimusega sisse lehel AI-teenusepakkujad"
       }
     },
     "marketing_handover_open": "Postita käsitsi",
@@ -2404,7 +2405,76 @@
     "cost_alloc_retry": "Proovi uuesti",
     "cost_alloc_nothing": "Sul pole ühtegi kulu, mida jaotada.",
     "col_boxes": "Kastid",
-    "boxes_any": "Mis tahes kast"
+    "boxes_any": "Mis tahes kast",
+    "ai_vendors": "AI-teenusepakkujad",
+    "vendor_logins": {
+      "title": "AI-teenusepakkujad",
+      "hint": "Logi iga agenditeenuse pakkujaga sisse selle tööruumi igas masinas. Logid sisse üks kord ja sisselogimine kopeeritakse teistesse masinatesse; masin, kuhu ükski teine ei ulatu, küsib oma sisselogimist.",
+      "forbidden": "AI-teenusepakkujaid haldavad ainult tööruumi administraatorid ja ärivaldajad.",
+      "no_boxes": "Selles tööruumis pole veel ühtki masinat.",
+      "folded": "ei kasutata: tarnija jaotus annab sellele 0",
+      "key_kind": "See teenusepakkuja kasutab API-võtit, mis seatakse lehel Agentide võtmed.",
+      "key_link": "Ava Agentide võtmed",
+      "switch_off": "Selle teenusepakkuja jaoks pole sisse lülitatud.",
+      "login_all": "Logi sisse igas masinas",
+      "switch": "Vaheta kontot",
+      "logout_all": "Logi välja igas masinas",
+      "login": "Logi sisse",
+      "renew": "Uuenda",
+      "logout": "Logi välja",
+      "switch_title": "Kas vahetada teenuse {kind} konto?",
+      "switch_yes": "Vaheta kontot",
+      "switch_seats": "Need töötavad kohad käivituvad uue kontoga uuesti: {seats}.",
+      "logout_title": "Kas logida teenusest {kind} välja?",
+      "logout_yes": "Logi välja",
+      "logout_seats": "Need töötavad kohad peatuvad: {seats}.",
+      "confirm_boxes": "Masinad: {boxes}.",
+      "no_seats": "Nendes masinates ei tööta praegu ühtki teenuse {kind} kohta.",
+      "busy": "Töötan…",
+      "word": {
+        "done": "Sisse logitud",
+        "waiting": "Ootan koodi",
+        "working": "Töötan…",
+        "failed": "Ebaõnnestus ({reason})",
+        "offline": "Võrguühenduseta",
+        "pending": "Võrguühenduseta: käivitub, kui masin tagasi on",
+        "rejoin_needed": "Vaja uuesti liituda",
+        "expired": "Aegunud",
+        "limited": "Nädalalimiit täis",
+        "none": "Pole sisse logitud"
+      },
+      "here": "siin sisse logitud",
+      "copied_from": "kopeeritud masinast {box}",
+      "copied": "kopeeritud teisest masinast",
+      "no_relay": "Logi selle masina terminalis sisse.",
+      "plan": "Pakett: {plan}",
+      "expires": "Aegub {at} (uueneb ise)",
+      "weekly": "Nädala kasutus: {pct} %",
+      "weekly_unknown": "Nädala kasutus: teadmata",
+      "weekly_reset": "lähtestub {at}",
+      "account": "Konto",
+      "label_name": "Selle konto nimi",
+      "label_save": "Salvesta nimi",
+      "audit_title": "Kes mida ja millal tegi",
+      "audit_empty": "Veel mitte midagi.",
+      "audit_row": "{at}: {by}, {kind}, {op} masinas {box}: {result}",
+      "op": {
+        "login": "sisselogimine",
+        "switch": "konto vahetus",
+        "renew": "uuendamine",
+        "logout": "väljalogimine",
+        "copy": "kopeerimine"
+      },
+      "error": {
+        "signin_relay_off": "Sisselogimine pole selle teenusepakkuja jaoks sisse lülitatud.",
+        "box_offline": "Ükski selle tööruumi masin pole võrgus.",
+        "box_key_not_enrolled": "See masin peab uuesti liituma, enne kui talle saab midagi saata.",
+        "bad_label_name": "Nimi on 1 kuni 40 tähte, numbrit, tühikut, - või _.",
+        "act_as_refused": "Mitte siis, kui tegutsed teise liikmena.",
+        "admin_unconfirmed": "Kinnitatud administraator või ärivaldaja peab sind esmalt kinnitama.",
+        "generic": "Jaotur ei vastanud. Proovi uuesti."
+      }
+    }
   },
   "help": {
     "title": "Abi",

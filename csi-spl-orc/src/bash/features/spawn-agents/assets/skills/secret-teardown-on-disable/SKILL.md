@@ -1,0 +1,52 @@
+---
+name: secret-teardown-on-disable
+description: >
+  Before you push a feature that stores a credential, token file, cron line or
+  saved option and has an off switch: list everything the "on" path writes,
+  make "off" remove each item, and add a test that turns it on, then off, and
+  asserts each item is gone and nothing restarts.
+---
+
+# secret-teardown-on-disable: "off" removes what "on" wrote
+
+One secret lane got three FAIL or SEND-BACK messages for the same W1
+(SPL-4881, spec 193 K2): turning the watchdog off left its token on disk and
+its loop restarting.
+
+## 1. List what "on" writes
+
+Read the enable path and write the inventory down, one line per item:
+
+| kind | example |
+|---|---|
+| secret file | `$HOME/.config/<feature>/<TOKEN_FILE>` (0600) |
+| cron / timer line | the `crontab -l` line, a systemd unit |
+| saved option | a cnf key, an env file, a settings.json entry |
+| running loop | the pid file and the process it names |
+| derived copies | a rendered copy, a cache, a `.bak` |
+
+An item you cannot name here will survive "off".
+
+## 2. "off" removes each item, and is safe twice
+
+The disable path deletes every row of the inventory, stops the loop by its
+own pid (never `pkill -f` a pattern), and exits 0 when run a second time.
+"Off" that only flips a flag while the token file stays is not off.
+
+## 3. The on-then-off test
+
+Run it in a sandbox (`T=$(mktemp -d)`, `HOME=$T/home`, its own `SPOOL_ROOT`):
+
+1. Turn it on; assert every inventory item EXISTS (the control: an assert on
+   a path the code never writes proves nothing).
+2. Turn it off; assert every item is GONE: `[[ ! -e <path> ]]`, no line in
+   `crontab -l`, the pid not alive.
+3. "Nothing restarts" waits for the event that makes it final: N more ticks
+   of the loop's driver, or every process the sandbox started has ended
+   (`wait_event` / `env_idle` in `{{HARNESS_DIR}}/../../tests/wait-event.inc.sh`),
+   never a fixed `sleep`. Then assert the items are still gone.
+4. Turn it off again: exit 0, nothing changes.
+
+Red control: drop one removal from the off path and show the test FAIL on
+that item, then PASS on the fix; both lines go in the commit body. The test
+writes made-up values only (`<TOKEN>`), never a real credential or key path.

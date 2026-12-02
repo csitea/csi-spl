@@ -688,6 +688,7 @@ spl_spawn_place_pin_seat_full() {  # BOX VENDOR OVF [PICK_OUT]
 spl_spawn_place_pin_fallover() {  # VENDOR BOX OVF [SLUG]
   local pick st
   [[ -n "$1" ]] || return 1
+  ! spl_spawn_place_pin_stays "${4:-}" "$2" || return 1
   pick="$(BOX_PICK_KIND="$1" BOX_PICK_REVIEW_SEAT=1 BOX_PICK_OVERFLOW="$3" spl_spawn_place_pick)"
   pick="${pick%% *}"
   [[ "$pick" =~ ^[a-z0-9][a-z0-9-]*$ && "$pick" != hold && "$pick" != nokind && "$pick" != "$2" ]] || return 1
@@ -696,6 +697,22 @@ spl_spawn_place_pin_fallover() {  # VENDOR BOX OVF [SLUG]
     [[ -z "$st" ]] || { do_log "INFO no fall-over from $2 to $pick for an agy seat: $st" >&2; return 1; }
   fi
   printf '%s' "$pick"
+}
+
+# 2e. Returns 0, with one INFO line, when the review seat SLUG never falls
+# over from its pin BOX (SPL-7043): its brief has a line-start
+# "Box: <box> ONLY" (ONLY in any case), the dispatcher's word that the work
+# must not leave that box (owner HUM-10 2026-10-29: that work stays on its box;
+# ask 5de98e25 fell over to another box as c-545 on 2026-12-01). Else 1. The
+# data rule alone (spl_spawn_place_data_rule: Kind: secret, Data: secret)
+# does not hold: it names the vendors (claude, grok, mistral), not a box, and
+# the fall-over keeps the seat's vendor; a box that alone holds the secrets is
+# named by the brief's Box: ONLY line, as the finance and release briefs do.
+spl_spawn_place_pin_stays() {  # SLUG BOX
+  local brief
+  brief="$(spl_spawn_place_brief "$1")"
+  [[ -n "$brief" ]] && grep -qiE '^Box:[*_ ]*[a-z0-9][a-z0-9-]*[*_ ]+ONLY\b' "$brief" || return 1
+  do_log "INFO no fall-over for ${1}: box-only brief ($(grep -m1 -iE '^Box:' "$brief" | cut -c1-40)): holds on $2" >&2
 }
 
 # 2a. Under the hold WHY, take the first logged review seat of ROWS when it may
@@ -1763,8 +1780,11 @@ spl_spawn_place_pin_hold() {  # MARKED ROWS
     why="$(BOX_PICK_OVERFLOW="$ovf" spl_spawn_place_pin_full "$box" "${outs[$key]}")" || continue
     if (( rseat == 1 )) && [[ "$why" == *"past its overflow mark"* ]]; then
       ak="$vendor:$box"; [[ "$vendor" != mistral ]] || ak+=":$slug"
-      [[ -v "alts[$ak]" ]] || alts[$ak]="$(spl_spawn_place_pin_fallover "$vendor" "$box" "$ovf" "$slug")"
-      alt="${alts[$ak]}"
+      alt=""
+      if ! spl_spawn_place_pin_stays "$slug" "$box"; then
+        [[ -v "alts[$ak]" ]] || alts[$ak]="$(spl_spawn_place_pin_fallover "$vendor" "$box" "$ovf" "$slug")"
+        alt="${alts[$ak]}"
+      fi
       if [[ -n "$alt" ]]; then
         do_log "INFO ask ${id:0:8} is a review seat pinned to $box: $why; it falls over to $alt (the fleet pick at the seats' mark ${ovf}%, with the $vendor CLI)" >&2
         to="$(jq -c --arg i "$id" --arg b "$alt" '.[$i] = $b' <<<"$to")"

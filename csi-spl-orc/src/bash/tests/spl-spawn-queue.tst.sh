@@ -2584,6 +2584,35 @@ grep -qx "claude auto $T $T/briefs/p41n-reviewer.md p41n-reviewer SPAWN_BOX=box-
   fail "41n. claude seat, agy out on box-b: launch=$(cat "$T/launch.log") | $(hubrow "$K1") | $out"
 rm -rf "$WDM" "$T/pc/spool/dispatch/vendor-probe/agy-limit-seen.tsv"
 seat_clear
+# 41q. SPL-7043: the R7 seat of ask 5de98e25 (brief: Kind: secret, Box: <box>
+# ONLY; owner HUM-10 2026-10-29: that work must not leave that box) was pinned
+# to a box at 395%, past the seats' mark 300%, and fell over to another box as
+# c-545 on 2026-12-01 (placer cron.out: "it falls over to <box>"). A seat whose
+# brief has a line-start "Box: <box> ONLY" (ONLY in any case) now never falls
+# over: it holds on its pin with one INFO line. Both paths: the agy seat
+# through spl_spawn_place_pin_hold (41h), the claude one through
+# spl_spawn_place_seat_take (41k). RED CONTROL: the guard reverted, each case
+# falls over to box-b (output in the SPL-7043 commit body). CONTROL: the data
+# rule alone (Kind: secret, Data: secret, no Box line) names vendors, not a
+# box: the seat falls over to box-b with its own vendor as before.
+for c in 'agy|Box: sat ONLY|a-600' 'claude|Box: **sat** only (the files are there)|c-600'; do
+  IFS='|' read -r v bl lid <<<"$c"
+  seat_clear; fall_q "$K1" "$v" p41q-reviewer 31 "R7 reviewer for SPL-7043, review only"
+  printf 'Kind: secret\n%s\n' "$bl" >>"$T/briefs/p41q-reviewer.md"
+  out="$(tick41h LAUNCH_ID="$lid")"
+  out+="$(tick41h LAUNCH_ID="$lid")"
+  [[ ! -s "$T/launch.log" && "$(jq -r .state <<<"$(hubrow "$K1")")" == queued ]] && ! grep -q 'falls over' <<<"$out" &&
+    grep -q "INFO no fall-over for hand-sat-p41q-reviewer: box-only brief (Box: .*): holds on sat" <<<"$out" &&
+    pass "41q. PROOF the $v review seat pinned to sat at 296% whose brief says '$bl', box-b with room: no fall-over, held on sat" ||
+    fail "41q. $v box-only: launch=$(cat "$T/launch.log") | $(hubrow "$K1") | $out"
+done
+seat_clear; fall_q "$K1" claude p41q-reviewer 31 "R7 reviewer for SPL-7043, review only"
+printf 'Kind: secret\nData: secret\nBox: sat\n' >>"$T/briefs/p41q-reviewer.md"
+out="$(tick41h LAUNCH_ID=c-601)"
+grep -qx "claude auto $T $T/briefs/p41q-reviewer.md p41q-reviewer SPAWN_BOX=box-b" "$T/launch.log" && ! grep -q 'no fall-over' <<<"$out" &&
+  pass "41q. CONTROL a claude review seat under the data rule (Kind: secret, Data: secret), Box: sat without ONLY: falls over to box-b with claude as before" ||
+  fail "41q. data rule only: launch=$(cat "$T/launch.log") | $(hubrow "$K1") | $out"
+seat_clear
 
 # SPL-6167 (bug round 33 row 01, rc01): a docs lane placed on an issue it
 # does not own shares it. A Kind: specs_and_docs brief with an Issue: key and

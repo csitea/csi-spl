@@ -79,7 +79,13 @@
 # @description With no reading for THIS box the pick reads once more first
 # @description (SPL-7097): claude's usage endpoint is asked past its 900 s
 # @description throttle, at most every LANE_QUOTA_REREAD_S (60), never before
-# @description its Retry-After; still none -> unknown as above.
+# @description its Retry-After; still none -> unknown as above. Still none for
+# @description claude while the endpoint refuses THIS box (SPL-7104: another box
+# @description on the same login used up its rate, 429 + Retry-After): the
+# @description reading of a box whose BOX-0 row names the same login
+# @description (wka=claude:<account key>), read under LANE_QUOTA_CACHE_MAX_S
+# @description (21600) ago, source "peer"; none -> "claude weekly unknown: usage
+# @description endpoint throttled until <UTC>" on its line and the hold.
 # @description A CORDONED box is never picked (sat alone panel row 01, SPL-2629):
 # @description do_spl_box_cordon's live marker <spool root>/dispatch/cordon/<box>
 # @description (spl-box-cordon.func.sh). Its line says "CORDONED (until <UTC>)";
@@ -182,9 +188,11 @@ spl_box_pick_wkmax() {
 # every LANE_QUOTA_REREAD_S (60) and never before its Retry-After. 2026-12-02:
 # the weekly reset at 17:00Z dropped the main box's reading and its claude lanes
 # held until a seat re-read it by hand (1 %).
+# Still none for claude while the endpoint refuses this box (its Retry-After):
+# a peer box's reading of the same login (spl_box_quota_borrow, SPL-7104).
 spl_box_pick_quota() {
   [[ -n "${2:-}" ]] || { echo '{}'; return 0; }
-  local q
+  local q b
   declare -F spl_claude_login_wk >/dev/null ||
     source "$(dirname "${BASH_SOURCE[0]}")/../../../lib/bash/funcs/spl-claude-login.func.sh"
   q="$(spl_box_quota_from_rows "$1" "$LANE_BOX_ROW_ID" "${LANE_BOX_ROW_MAX_S:-3600}" "$2" "$LANE_BOX" "$(spl_claude_login_wk "$(spl_box_quota_known)")")"
@@ -192,14 +200,28 @@ spl_box_pick_quota() {
     q="$(spl_box_quota_from_rows "$1" "$LANE_BOX_ROW_ID" "${LANE_BOX_ROW_MAX_S:-3600}" "$2" "$LANE_BOX" \
       "$(spl_claude_login_wk "$(LANE_QUOTA_USAGE_S="${LANE_QUOTA_REREAD_S:-60}" spl_box_quota_known)")")"
   fi
+  if [[ "$2" == claude && -n "${LANE_BOX:-}" ]] && ! jq -e --arg h "$LANE_BOX" 'has($h)' >/dev/null 2>&1 <<<"$q" &&
+    b="$(spl_box_quota_borrow "$1" "$LANE_BOX_ROW_ID" "$LANE_BOX")" && [[ "$b" =~ ^claude:([0-9]+)@ ]]; then
+    q="$(jq -c --arg h "$LANE_BOX" --argjson p "${BASH_REMATCH[1]}" '.[$h] = $p' <<<"$q")"
+  fi
   echo "$q"
 }
 
 # spl_box_pick_quota_why ROWS KIND -> where each box's reading came from and when
 # (spl_box_quota_why_from_rows; this box from its kept file). KIND "" -> {}.
+# claude on this box with no reading of its own: a borrowed one is
+# {"src": "peer", "at"}; none while the endpoint refuses it is
+# {"src": "throttled", "until": <Retry-After end>} (SPL-7104).
 spl_box_pick_quota_why() {
   [[ -n "${2:-}" ]] || { echo '{}'; return 0; }
-  spl_box_quota_why_from_rows "$1" "$LANE_BOX_ROW_ID" "$2" "$LANE_BOX" "$(spl_box_quota_wkr)"
+  local w b u=""
+  w="$(spl_box_quota_wkr)"
+  if [[ "$2" == claude && -n "${LANE_BOX:-}" && ",$w" != *",claude:"* ]]; then
+    b="$(spl_box_quota_borrow "$1" "$LANE_BOX_ROW_ID" "$LANE_BOX")"
+    if [[ -n "$b" ]]; then w="claude:peer:${b##*~}${w:+,$w}"; else u="$(spl_box_quota_throttled)"; fi
+  fi
+  spl_box_quota_why_from_rows "$1" "$LANE_BOX_ROW_ID" "$2" "$LANE_BOX" "$w" |
+    jq -c --arg h "${LANE_BOX:-}" --arg u "$u" 'if $u != "" then .[$h] = {src: "throttled", until: ($u | tonumber)} else . end'
 }
 
 # spl_box_pick_nokind ROWS KIND -> the boxes measured without KIND's CLI, as
@@ -248,6 +270,7 @@ spl_box_pick_decide() {
     --argjson nk "${9:-[]}" --arg kind "${10:-}" --argjson wq "${11:-{\}}" --argjson wmax "${12:-90}" \
     --argjson cd "${13:-{\}}" --argjson dk "${14:-{\}}" --argjson dmax "${15:-$SPL_BOX_DISK_HIGH_PCT}" \
     --argjson wy "${16:-{\}}" --argjson ws "${17:-false}" --slurpfile st <(printf '%s' "$2") '
+    def unk($b): if $wy[$b].until != null then "unknown: usage endpoint throttled until \($wy[$b].until | todate)" else "unknown" end;
     def ago: (now - .) | floor | if . < 0 then 0 else . end
       | if . >= 3600 then "\(. / 3600 | floor)h\(. % 3600 / 60 | floor)m" else "\(. / 60 | floor)m" end;
     . as $t
@@ -288,7 +311,7 @@ spl_box_pick_decide() {
     | "fleet load target: \($t.low)..\($t.high) % of cores (source \($t.source // "hub")), \(($t.boxes // {}) | length) per-box band(s), order \($boxes | join(" ")) (\($ord.src)), samples \($since)",
       ($rows[] | if .miss then "WARN box \(.box): no load sample in the last \($since), skipped"
         else "BOX \(.box)  load5 \(.load5)  cpus \(.cpus)  \(.pct | floor)%  \(.state)  band \(.band.low)..\(.band.high)\(if .band.aim < .band.high then " aim \(.band.aim)" else "" end) (\(.band.src))\(if .cord then "  CORDONED (until \(.until | todate))" else "" end)\(if .dfull then "  DISK \(.disk.mount) \(.disk.pct)% >= \($dmax)%: not picked" else "" end)\(if .down then "  DEGRADED (\(.why))" elif .sick then "  RECOVERING (\(.why))" else "" end)\(if .jobs > 0 then "  ci busy: \(.jobs) jobs, cap \($cc.max_agents) (agents \(.agents // "?"))\(if .capped then ", AT CAP: not picked" else "" end)" else "" end)\(if .nokind then "  no \($kind) CLI: not picked" else "" end)\(
-          if $kind == "" or .nokind then "" elif .wk == null and $ws then "  \($kind) weekly unknown, its own mark \($wmax)%: not picked" elif .wk == null then "  \($kind) weekly unknown" elif .wkover then "  \($kind) weekly \(.wk)% >= \($wmax)%: not picked" else "  \($kind) weekly \(.wk)%" end)\(if $pick != null and .box == $pick.box then "  <- pick" else "" end)" end),
+          if $kind == "" or .nokind then "" elif .wk == null and $ws then "  \($kind) weekly \(unk(.box)), its own mark \($wmax)%: not picked" elif .wk == null then "  \($kind) weekly \(unk(.box))" elif .wkover then "  \($kind) weekly \(.wk)% >= \($wmax)%: not picked" else "  \($kind) weekly \(.wk)%" end)\(if $pick != null and .box == $pick.box then "  <- pick" else "" end)" end),
       (if ($open | length) > 0 and all($open[]; .sick) then "WARN every box with a load sample is degraded or recovering: the pick ignores the bench" else empty end),
       (if $pick != null and $kind != "" and $pick.wk == null then "INFO \($pick.box): \($kind) weekly usage unknown (never measured, its reset passed, it lapsed with no re-read, or its BOX-0 row is an hour old): placed anyway" else empty end),
       (if $pick == null and ($all | length) > 0 and ($uncord | length) == 0 then
@@ -300,7 +323,7 @@ spl_box_pick_decide() {
        elif $pick == null and ($seen0 | length) > 0 and ($kinded | length) == 0 then
          "pick=nokind reason=no box with room has a \($kind) CLI for the agent user (measured without it: \($nk | join(" "))): spawn nothing"
        elif $pick == null and ($kinded | length) > 0 and ($seen | length) == 0 then
-         "pick=hold reason=waiting: \($kind) weekly >= \($wmax)%\(if $ws and any($kinded[]; .wk == null) then " or unknown" else "" end) on \([$kinded[].box] | join(", ")) [\([$kinded[] | "\(.box) \(if .wk == null then "unknown (no reading)" else "\(.wk)% \(if $wy[.box] != null then "\($wy[.box].src) read \($wy[.box].at | ago) ago" else "source not stated" end)" end)"] | join("; "))]: queue the lane, spawn nothing"
+         "pick=hold reason=waiting: \($kind) weekly >= \($wmax)%\(if $ws and any($kinded[]; .wk == null) then " or unknown" else "" end) on \([$kinded[].box] | join(", ")) [\([$kinded[] | "\(.box) \(if .wk == null and $wy[.box].until != null then "\($kind) weekly \(unk(.box))" elif .wk == null then "unknown (no reading)" else "\(.wk)% \(if $wy[.box] != null then "\($wy[.box].src) read \($wy[.box].at | ago) ago" else "source not stated" end)" end)"] | join("; "))]: queue the lane, spawn nothing"
        elif $pick == null then
          "pick=hold reason=no box with a sample is below its overflow mark (\($over)% of its high)\(if any($all[]; .capped) then " or under its CI-busy agent cap" else "" end): queue the lane, spawn nothing"
        elif $pick.why == "over" then

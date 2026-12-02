@@ -888,12 +888,42 @@ reset_passed 5 200; out="$(rq LANE_QUOTA_REREAD_S=900)"
   pass "16q. CONTROL the re-read keeps its own bound: asked 300 s ago, LANE_QUOTA_REREAD_S=900 -> no call, holds" || fail "16q. bound: $(calls) calls $out"
 reset_passed 1 429 '' 3584; out="$(rq)"; out2="$(rq)"
 [[ "$(pick "$out")" == hold && "$(pick "$out2")" == hold && "$(calls)" == 1 ]] &&
-  grep -q '^pick=hold reason=waiting: claude weekly >= 99% or unknown on box-a, box-b \[box-a unknown (no reading); box-b unknown (no reading)\]' <<<"$out" &&
-  pass "16q. unknown, the re-read gives nothing (429) -> holds as before; a second pick asks nothing (its Retry-After): 1 call for two picks" ||
+  grep -q '^pick=hold reason=waiting: claude weekly >= 99% or unknown on box-a, box-b \[box-a claude weekly unknown: usage endpoint throttled until [0-9T:-]*Z; box-b unknown (no reading)\]' <<<"$out" &&
+  pass "16q. unknown, the re-read gives nothing (429) -> holds, the reason names the throttle's end (SPL-7104); a second pick asks nothing (its Retry-After): 1 call for two picks" ||
   fail "16q. reread none: $(calls) calls $out"
 fresh; ans 40 200; uk >/dev/null; sed -i -E "s/^[0-9]+ /$(( NOW - 300 )) /" "$KEPT.usage"; rm -f "$T/usage-calls"; ans 5 200; out="$(rq)"
 [[ "$(pick "$out")" == box-a && "$(calls)" == 0 ]] &&
   pass "16q. CONTROL a box with a reading is not re-read: 40 % kept, the endpoint not asked" || fail "16q. known: $(calls) calls $out"
+# 16r. SPL-7104, sat 2026-12-02 19:42Z..22:44Z (n=4): the main box asked the usage
+# endpoint every 900 s with the SAME access token, so sat's every ask got 429
+# rate_limit_error and Retry-After ~3600: no weekly %, no other source, and
+# claude's own mark 99 held every row pinned to sat with no end in sight.
+# Throttled + a peer's row on the same login (wka=) -> its reading; none ->
+# hold, its line naming the throttle's end; still 1 endpoint call per Retry-After.
+KU="k$(printf uuid-a | sha256sum | cut -c1-12)"
+# peer WKA PCT READ_AGO_S -> box-b's row on login WKA, its claude reading PCT;
+# this box's login key kept as spl_box_quota_claude_key keeps it (sat: kfb93...)
+peer() {
+  printf 'a000000000000 %s\n' "$KU" >"$KEPT.account"
+  printf '{"fleet":"main","lanes":[{"agent_id":"BOX-0","agent_box":"box-a","state":"live","age_s":60,"scope":"mem_kb=1 cli=%s live=c-001"},{"agent_id":"BOX-0","agent_box":"box-b","state":"live","age_s":60,"scope":"mem_kb=1 cli=%s wk=claude:%s@%s wkr=claude:usage:%s wka=claude:%s live=c-002"}]}\n' \
+    "$ALL" "$ALL" "$2" "$FUT" "$(( NOW - $3 ))" "$1" >"$T/lanes.json"; }
+reset_passed 1 429 '' 3584; peer "$KU" 5 300; out="$(rq)"; out2="$(rq)"
+[[ "$(pick "$out")" == box-a && "$(pick "$out2")" == box-a && "$(calls)" == 1 ]] && grep -q '^BOX box-a .*  claude weekly 5%  <- pick$' <<<"$out" &&
+  pass "16r. RED CONTROL (FAILs on ebf66c279: pick=hold) throttled (429, Retry-After), box-b on the same login read 5 % -> box-a placed at 5 %; two picks, 1 call" ||
+  fail "16r. borrow: $(calls) calls $out"
+reset_passed 1 429 '' 3584; peer "$KU" 99 300; out="$(rq)"
+[[ "$(pick "$out")" == hold ]] && grep -q 'box-a 99% peer read 5m ago' <<<"$out" &&
+  pass "16r. CONTROL the borrowed reading holds like its own: 99 % -> hold, source peer and its age named" || fail "16r. borrow 99: $out"
+reset_passed 1 429 '' 3584; peer k000000000000 99 300; out="$(rq)"
+[[ "$(pick "$out")" == hold && "$(calls)" == 1 ]] && grep -q '^BOX box-a .*  claude weekly unknown: usage endpoint throttled until [0-9T:-]*Z, its own mark 99%: not picked$' <<<"$out" &&
+  grep -q '^pick=hold reason=waiting: .*\[box-a claude weekly unknown: usage endpoint throttled until [0-9T:-]*Z; box-b 99%' <<<"$out" &&
+  pass "16r. RED CONTROL (FAILs on ebf66c279: no end named) throttled, box-b on ANOTHER login -> holds, its line and the hold name the throttle's end" || fail "16r. other login: $(calls) calls $out"
+reset_passed 1 429 '' 3584; peer "$KU" 99 21700; out="$(rq)"
+[[ "$(pick "$out")" == hold ]] && grep -q 'box-a claude weekly unknown: usage endpoint throttled until' <<<"$out" &&
+  pass "16r. CONTROL a peer reading past LANE_QUOTA_CACHE_MAX_S (6 h) is not borrowed: holds" || fail "16r. old peer: $out"
+reset_passed 5 200; sed -i -E "s/^([0-9]+) [0-9]+ /\1 0 /" "$KEPT.usage"; peer "$KU" 99 300; out="$(rq LANE_QUOTA_REREAD_S=900)"
+[[ "$(pick "$out")" == hold && "$(calls)" == 0 ]] && grep -q '\[box-a unknown (no reading);' <<<"$out" &&
+  pass "16r. CONTROL not throttled (no Retry-After), only inside its own re-read bound: nothing borrowed, the old hold text" || fail "16r. unthrottled: $(calls) calls $out"
 fresh; rm -f "$CJ" "$T"/cred-u*.json "$T/usage" "$T/usage-answer" "$T/profile"
 
 # 16n. a kept reading lapses unless re-read, and says where it came from

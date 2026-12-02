@@ -692,6 +692,31 @@ row="$(jq -r '.lanes[] | select(.agent_id == "BOX-0" and .agent_box == "sat") | 
   pass "17. back to own: acct= only, no lm=, rewritten at once: '$row'" || fail "17. own row: $row"
 rm -f "$LOGIN_STATE_DIR/login-mode"
 
+# 18. SPL-7104: sat's claude usage ask throttled (429 + Retry-After, kept in
+# <kept>.usage), no reading of its own; pc's row on the SAME login (wka=) read
+# 14 % 300 s ago -> sat publishes that reading (source peer, pc's read time),
+# so a pick on any box reads it, and names its own login (wka=). Another
+# login's row -> nothing borrowed, no wk=.
+NOW=$(date +%s); RST=$(( NOW + 86400 )); mkdir -p "$T/q18"
+printf '%s 3600 0 a000000000000 -\n' "$(( NOW - 100 ))" >"$T/q18/kept.usage"
+printf 'a000000000000 kfb930cf7d3d5\n' >"$T/q18/kept.account"
+pc18() {
+  jq -c --arg s "mem_kb=1 wk=claude:14@$RST wkr=claude:usage:$(( NOW - 300 )) wka=claude:$1 live=" \
+    '.lanes = ([.lanes[] | select(.agent_id != "BOX-0")] + [{agent_id: "BOX-0", agent_box: "box-desk", scope: $s, state: "live", age_s: 30}])' \
+    "$T/hub/main.json" >"$T/hub/main.json.new" && mv "$T/hub/main.json.new" "$T/hub/main.json"; }
+pc18 kfb930cf7d3d5
+on sat do_spl_lane_map "${F[@]}" LANE_PANES_CMD="cat $T/panes" LANE_MEMINFO="$T/meminfo" LANE_QUOTA_STATE="$T/q18/kept" LANE_QUOTA_CMD=echo >/dev/null
+row="$(jq -r '.lanes[] | select(.agent_id == "BOX-0" and .agent_box == "sat") | .scope' "$T/hub/main.json")"
+[[ "$row" == *" wk=claude:14@$RST wkr=claude:peer:$(( NOW - 300 )) wka=claude:kfb930cf7d3d5 live="* ]] &&
+  pass "18. RED CONTROL (FAILs on ebf66c279: no wk=) sat throttled, pc on the same login read 14 %: sat's row carries it, source peer, and wka=: '$row'" ||
+  fail "18. borrow row: $row"
+pc18 k000000000000
+on sat do_spl_lane_map "${F[@]}" LANE_PANES_CMD="cat $T/panes" LANE_MEMINFO="$T/meminfo" LANE_QUOTA_STATE="$T/q18/kept" LANE_QUOTA_CMD=echo >/dev/null
+row="$(jq -r '.lanes[] | select(.agent_id == "BOX-0" and .agent_box == "sat") | .scope' "$T/hub/main.json")"
+[[ "$row" != *wk=* && "$row" != *wka=* ]] &&
+  pass "18. CONTROL pc on another login: nothing borrowed, no wk=, no wka=: '$row'" || fail "18. other login row: $row"
+rm -rf "$T/q18"
+
 # refusals
 out="$(on pc do_spl_lane_put "${F[@]}" LANE_AGENT=cle-1)"; rc=$?
 [[ $rc -eq 1 ]] && pass "a bad agent id is refused" || fail "bad id rc=$rc"

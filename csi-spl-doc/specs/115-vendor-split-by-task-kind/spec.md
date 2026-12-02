@@ -398,6 +398,31 @@ weekliy limit". Built 2026-11-13.
   had no reading that evening for its own reasons: its last endpoint ask
   (19:42Z) got no weekly % and a Retry-After of 3600, and its CLI's cached
   usage was of 11-23.
+- **A box the usage endpoint refuses takes the reading of a box on the
+  same login** (SPL-7104). sat's "own reasons" above, measured 2026-12-02
+  22:44Z..23:16Z: sat and the main box run the same claude login (the same access
+  token key and account key in their kept files), and the main box asks the endpoint
+  every 900 s. sat's ask then gets `429 rate_limit_error` with a Retry-After
+  of up to an hour, every hour (n=4 asks, 19:42Z to 22:44Z, plus one by hand
+  at 23:16Z). sat had no other source: its CLI's cached usage had passed its
+  reset, no pane showed a banner, no limit entry, no backup login. So:
+  - every BOX-0 row with a claude reading also names its login,
+    `wka=claude:<account key>` (a hash, never the account id or a token);
+  - while this box's last ask is inside its Retry-After and it has no
+    claude reading of its own, it takes the newest reading of a box whose
+    row names the same key, when that reading's reset is ahead and it was
+    read under `LANE_QUOTA_CACHE_MAX_S` (21600 s) ago, the age a usage answer
+    is kept across refused asks. It is named as source `peer`, with the
+    peer's read time, in the box's line, its hold line and its own BOX-0
+    row (`wk=`, `wkr=claude:peer:<epoch>`), so a pick on another box reads
+    it too;
+  - with none, it holds as before, and its line and the hold say until
+    when: `claude weekly unknown: usage endpoint throttled until <UTC>`.
+  No new knob, and no extra endpoint call: one ask per Retry-After stays.
+  Code: `spl_box_quota_throttled`, `spl_box_quota_acct` and
+  `spl_box_quota_borrow` (`spl-box-quota.func.sh`), used by
+  `spl_box_pick_quota` / `spl_box_pick_quota_why` and `spl_lane_box_report`
+  (`spl-lane-map.func.sh`).
 - A logged review seat's mark (`review_seat_max_pct`) is never under the
   vendor's own mark.
 - The `#alerts` weekly line names the mark that applies

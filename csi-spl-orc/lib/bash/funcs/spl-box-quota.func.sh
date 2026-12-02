@@ -408,6 +408,56 @@ spl_box_quota_usage() {
   echo "$r~usage~$at"
 }
 
+# spl_box_quota_throttled [NOW]: the epoch until which claude's usage endpoint
+# refused this box (its last ask had a Retry-After, kept in <kept file>.usage),
+# or nothing. SPL-7104, sat 2026-12-02: the main box's asks with the SAME access token
+# used up the endpoint's rate, so sat's ask got 429 rate_limit_error and a
+# Retry-After of ~3600 at every hour (n=4, 19:42Z..22:44Z) and read nothing.
+spl_box_quota_throttled() {
+  local now="${1:-$(date +%s)}" f asked="" wait=""
+  f="$(spl_box_quota_keep_file)"
+  [[ -n "$f" ]] && read -r asked wait _ 2>/dev/null <"$f.usage"
+  [[ "$asked" =~ ^[0-9]+$ && "$wait" =~ ^[0-9]+$ ]] && (( wait > 0 && now < asked + wait )) && echo $(( asked + wait ))
+  return 0
+}
+
+# spl_box_quota_acct: the account key of this box's claude login as last
+# asked (<kept file>.account, spl_box_quota_claude_key), or nothing. Published
+# as wka=claude:<key> in the BOX-0 row: two boxes on one login read one weekly %.
+spl_box_quota_acct() {
+  local f k=""
+  f="$(spl_box_quota_keep_file)"
+  [[ -n "$f" ]] && read -r _ k _ 2>/dev/null <"$f.account"
+  [[ "$k" =~ ^k[0-9a-f]{12}$ ]] && echo "$k"
+  return 0
+}
+
+# spl_box_quota_borrow LANES_JSON ROW_ID HERE [NOW]: (LANES_JSON: the hub's
+# {"lanes": [...]} or the lane map's merged rows array) while this box's usage ask
+# is throttled (spl_box_quota_throttled), the claude reading of another box on
+# the SAME login (its freshest live BOX-0 row's wka= names this box's account
+# key), "claude:<pct>@<reset>~peer~<its read time>", the newest one whose
+# reset is ahead and whose read (wkr=) is under LANE_QUOTA_CACHE_MAX_S (21600,
+# the age a usage answer is kept across refused asks) old; else nothing.
+spl_box_quota_borrow() {
+  local now="${4:-$(date +%s)}" max="${LANE_QUOTA_CACHE_MAX_S:-21600}" acct
+  [[ "$max" =~ ^[0-9]+$ ]] || max=21600
+  [[ -n "$(spl_box_quota_throttled "$now")" ]] || return 0
+  acct="$(spl_box_quota_acct)"
+  [[ -n "$acct" ]] || return 0
+  jq -r --arg id "$2" --arg here "$3" --arg a "claude:$acct" --argjson now "$now" --argjson max "$max" '
+    def field($k): [capture("(^| )" + $k + "=(?<v>[^ ]*)")][0].v // "" | split(",");
+    [(if type == "array" then . else .lanes // [] end)[] | select(.agent_id == $id and .state == "live" and (.age_s // -1) >= 0 and .agent_box != $here)]
+    | group_by(.agent_box) | map(min_by(.age_s))
+    | [.[] | (.scope // "") as $s | select(any($s | field("wka")[]; . == $a))
+       | {w: ([$s | field("wk")[] | capture("^claude:(?<p>[0-9]{1,3})@(?<r>[0-9]+)$")][0]),
+          t: ([$s | field("wkr")[] | capture("^claude:[a-z]+:(?<t>[0-9]+)$")][0].t)}
+       | select(.w != null and .t != null) | {p: .w.p, r: (.w.r | tonumber), t: (.t | tonumber)}
+       | select(.r > $now and $now - .t < $max)]
+    | max_by(.t) // empty | "claude:\(.p)@\(.r)~peer~\(.t)"' <<<"${1:-{\}}" 2>/dev/null
+  return 0
+}
+
 # spl_box_quota_grok_read [NOW]: grok's weekly usage from its own log
 # (SPL-5432). grok shows its weekly % only in a footer or on its limit screen,
 # so a box with no grok pane read "grok weekly unknown". The grok CLI fetches

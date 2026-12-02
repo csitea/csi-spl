@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url'
 import { topicCardMenuOpts, topicMenuLocks } from '../../src/utils/topic-menu.mjs'
 import { msgMenuItems } from '../../src/utils/msg-menu.mjs'
 import {
-  LOOP_TRIGGERS, emptyLoopForm, formLoop, formOthersLoop, loopBody, loopErrorKey, loopFirstLine, loopForm, loopFormError, loopRowState, loopsFromFrame, loopTitle, loopTriggerLabels,
+  LOOP_PROMPT_MAX, LOOP_TRIGGERS, emptyLoopForm, formLoop, formOthersLoop, loopBody, loopErrorKey, loopFirstLine, loopForm, loopFormError, loopRowState, loopsFromFrame, loopTitle, loopTriggerLabels,
 } from '../../src/utils/topic-loops.mjs'
 import { mockAddTopicLoop, mockDeleteTopicLoop, mockEditTopicLoop, mockTopicLoops } from '../../src/utils/spool-client-mock.mjs'
 
@@ -85,10 +85,12 @@ describe('the loop form (4.1 step 2)', () => {
     for (const k of LOOP_TRIGGERS) assert.deepEqual(loopBody({ ...full, trigger: k, others: ['blocker_posted'] }).triggers, [k], k)
   })
 
-  it('a prompt of 1..4000 characters', () => {
+  it('a prompt of 1..8000 characters (SPL-7003, owner msg ea3013b3)', () => {
+    assert.equal(LOOP_PROMPT_MAX, 8000)
     assert.equal(loopFormError({ ...ok, prompt: '   ' }), KEY + 'err_prompt')
-    assert.equal(loopFormError({ ...ok, prompt: 'x'.repeat(4000) }), '')
-    assert.equal(loopFormError({ ...ok, prompt: 'x'.repeat(4001) }), KEY + 'err_prompt_long')
+    assert.equal(loopFormError({ ...ok, prompt: 'x'.repeat(4001) }), '')
+    assert.equal(loopFormError({ ...ok, prompt: 'x'.repeat(8000) }), '')
+    assert.equal(loopFormError({ ...ok, prompt: 'x'.repeat(8001) }), KEY + 'err_prompt_long')
   })
 
   it('n of 5..1440 only with each n minutes, and only then in the body', () => {

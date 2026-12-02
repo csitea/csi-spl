@@ -1109,7 +1109,7 @@
       "idle_author_no_right": "Çalışmıyor: sahibi artık döngü ayarlayamaz",
       "locked": "Çalışma alanınızın arşivleme ayarı bu konunun döngülerini değiştirmenize izin vermiyor.",
       "err_prompt": "Bir istem yazın.",
-      "err_prompt_long": "İstem 4000 karakterden uzun.",
+      "err_prompt_long": "İstem 8000 karakterden uzun.",
       "err_trigger": "Bir tetikleyici seçin.",
       "err_interval": "5 ile 1440 dakika arasında seçin.",
       "err_bad_loop": "Merkez bu döngüyü reddetti. İstemi ve tetikleyicileri kontrol edin.",

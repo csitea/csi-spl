@@ -113,7 +113,7 @@ func (d *loopDouble) get(id string) store.TopicLoop {
 }
 
 func loopValid(l store.TopicLoop) bool {
-	if l.Prompt == "" || len(l.Prompt) > store.TopicLoopPromptMax || len(l.Triggers) == 0 || l.SetBy == "" {
+	if l.Prompt == "" || len([]rune(l.Prompt)) > store.TopicLoopPromptMax || len(l.Triggers) == 0 || l.SetBy == "" {
 		return false
 	}
 	for _, k := range l.Triggers {

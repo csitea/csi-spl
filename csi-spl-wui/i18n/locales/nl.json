@@ -1109,7 +1109,7 @@
       "idle_author_no_right": "Draait niet: de maker mag geen lussen meer instellen",
       "locked": "De archiefinstelling van je werkruimte laat je de lussen van dit onderwerp niet wijzigen.",
       "err_prompt": "Schrijf een opdracht.",
-      "err_prompt_long": "De opdracht is langer dan 4000 tekens.",
+      "err_prompt_long": "De opdracht is langer dan 8000 tekens.",
       "err_trigger": "Kies één trigger.",
       "err_interval": "Kies 5 tot 1440 minuten.",
       "err_bad_loop": "De hub weigerde deze lus. Controleer de opdracht en de triggers.",

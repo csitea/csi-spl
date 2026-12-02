@@ -51,7 +51,7 @@ export const LOOP_TIMED = Object.freeze(['every_hour', 'every_n_minutes'])
 /* n of each n minutes and of no reply for n minutes */
 export const LOOP_INTERVAL_MIN = 5
 export const LOOP_INTERVAL_MAX = 1440
-export const LOOP_PROMPT_MAX = 4000
+export const LOOP_PROMPT_MAX = 8000
 export const LOOP_KEYWORD_MAX = 200
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/
 
@@ -155,7 +155,7 @@ function fieldError(f, k) {
 
 /**
  * The form's first broken rule as an i18n key, '' when it may be saved:
- * a prompt of 1..4000 characters, EXACTLY ONE known trigger (v0.11, msg
+ * a prompt of 1..8000 characters, EXACTLY ONE known trigger (v0.11, msg
  * febf1db4), and that trigger's field when it has one: n of 5..1440 (each
  * n minutes, no reply for n minutes), a keyword of 1..200 characters, a
  * time hh:mm and a known zone (every day at).

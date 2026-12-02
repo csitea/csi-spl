@@ -63,6 +63,11 @@ type LaneRow struct {
 	TopicPausedBy    string `json:"topic_paused_by,omitempty"`
 	TopicPauseReason string `json:"topic_pause_reason,omitempty"`
 	IssueHeld        *bool  `json:"issue_held,omitempty"`
+	// A free-up request on a topic that is not paused, on a lane_op paused
+	// answer only (spec 186 7.1.9, box_lane_free.go): no topic_paused_at.
+	TopicFreeAt    string `json:"topic_free_at,omitempty"`
+	TopicFreeBy    string `json:"topic_free_by,omitempty"`
+	TopicFreeScope string `json:"topic_free_scope,omitempty"`
 }
 
 // laneAnswer is the reply object.

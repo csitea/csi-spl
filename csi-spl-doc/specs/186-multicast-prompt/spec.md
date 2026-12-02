@@ -923,12 +923,15 @@ list of all of the links whhich were selected into the clipboard" (msg
   card menu and in this menu. Its instruction is not in code: at the pick it
   reads the reader's workspace's Qto doc titled `Status check prompt -
   spool-hub (generic)` (`STATUS_PROMPT_DOC_TITLE`, one doc of that title;
-  `msg-ai-run.ts` `readPromptDoc`, the doctree list and subtree routes) and
+  `msg-ai-run.ts` `readPromptDoc`, `ai-prompt-doc.ts` `readStatusPromptDoc`, the doctree list and subtree routes) and
   posts the doc's current text as markdown, naming the doc and its rev; an
   edit of the doc changes the prompt with no deploy. No such doc, two of
-  them, no access or an empty doc posts nothing and shows "The status check
-  prompt could not be read from its Qto doc. Nothing was posted."
-  (`feed.msg_menu.ai.prompt_missing`). The bar reads the doc once per run;
+  them, no access or an empty doc (a new doc's blank starter headings
+  included) posts nothing and shows "The status check prompt could not be
+  read from its Qto doc. Nothing was posted."
+  (`feed.msg_menu.ai_prompt_missing`, beside the `feed.msg_menu.ai.*`
+  labels so the first screen's core catalogue leaves it to the second one:
+  ci_home_gzip_kb stays at 352.1). The bar reads the doc once per run;
   a failed read posts in no topic and keeps the selection.
 - **Local.** These four run in the WUI on the single action's own calls,
   so each registers with `local: true` and a `topic_select` frame never
@@ -1021,7 +1024,7 @@ the shared part; the priority action, its route and its tests are 153's.
 | v0.6 | this commit | S1: select, then Multicast (msgs `5fdfff6c`, `656b2576`, `4b3833e7`; addendum `ae2caeb2`) |
 | v0.7 | SPL-6741 | 4.9: the Omnibox's send multicasts to the selection when 2+ are ticked (msg `f0a3b378`) |
 | v0.8 | SPL-6983 | 7.1.8: the bar's Archive, Copy link and Delete (t1 `7058517f`, msgs `0783271e`, `db6305d6`, `918addfb`); AI actions (poll `6b996ccc`, msg `1dc95ac8`) |
-| v0.9 | SPL-7082 | 7.1.8: Check report status replaces Analyse, its prompt read from a Qto doc (t1 `274e8b18`, msgs `6aa1f2b4`, `3edb96f3`, `4fe9c3fe`) |
+| v0.9 | SPL-7082 | 7.1.8: Check report status replaces Analyse, its prompt read from a Qto doc (t1 `274e8b18`, msgs `6aa1f2b4`, `3edb96f3`, `4fe9c3fe`); its refusal key `feed.msg_menu.ai_prompt_missing` stays out of core, and blank starter headings refuse (R7) |
 
 ### 10.1 Changes in v0.6
 

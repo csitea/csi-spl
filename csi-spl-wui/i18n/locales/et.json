@@ -841,9 +841,9 @@
         "issue": "Tee sellest probleem (issue)",
         "risks": "Leia riskid",
         "calendar": "Lisa kalendrisse",
-        "failed": "AI toiming ei õnnestunud. Proovi uuesti.",
-        "prompt_missing": "Olekukontrolli viipa ei õnnestunud Qto dokumendist lugeda. Midagi ei postitatud."
+        "failed": "AI toiming ei õnnestunud. Proovi uuesti."
       },
+      "ai_prompt_missing": "Olekukontrolli viipa ei õnnestunud Qto dokumendist lugeda. Midagi ei postitatud.",
       "add_to_note": "Lisa märkmesse",
       "export_pdf": "Ekspordi PDF-ina",
       "topic_loops": "Arutelu tsüklid…"

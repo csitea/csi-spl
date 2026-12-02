@@ -841,9 +841,9 @@
         "issue": "Convertir en incidencia",
         "risks": "Buscar riesgos",
         "calendar": "Añadir al calendario",
-        "failed": "La acción de IA no se completó. Inténtalo de nuevo.",
-        "prompt_missing": "No se pudo leer el prompt de comprobación de estado del documento Qto. No se publicó nada."
+        "failed": "La acción de IA no se completó. Inténtalo de nuevo."
       },
+      "ai_prompt_missing": "No se pudo leer el prompt de comprobación de estado del documento Qto. No se publicó nada.",
       "add_to_note": "Añadir a una nota",
       "export_pdf": "Exportar a PDF",
       "topic_loops": "Bucles de la conversación…"

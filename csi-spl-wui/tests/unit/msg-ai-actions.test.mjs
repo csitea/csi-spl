@@ -60,14 +60,16 @@ describe('a person\'s message and an agent\'s (HUM-10 643c30a8)', () => {
   })
   it('every label and the heading exist in every locale', () => {
     for (const loc of ['en', 'bg', 'fi', 'he', 'uk']) {
-      const ai = JSON.parse(src(`i18n/locales/${loc}.json`)).feed.msg_menu.ai
+      const menu = JSON.parse(src(`i18n/locales/${loc}.json`)).feed.msg_menu
+      const ai = menu.ai
       for (const a of AI_ACTIONS) assert.ok(ai[a.key], `${loc} ${a.key}`)
-      assert.ok(ai.group && ai.failed && ai.prompt_missing, loc)
+      assert.ok(ai.group && ai.failed && menu.ai_prompt_missing, loc)
       assert.equal(ai.analyse, undefined, `${loc}: Analyse is gone`)
     }
     for (const loc of LOCALES) {
-      const ai = JSON.parse(src(`i18n/locales/${loc}.json`)).feed.msg_menu.ai
-      assert.ok(ai.status && ai.prompt_missing, loc)
+      const menu = JSON.parse(src(`i18n/locales/${loc}.json`)).feed.msg_menu
+      /* the refusal sits beside the ai labels, out of the core catalogue (i18n-split.test.mjs) */
+      assert.ok(menu.ai.status && menu.ai_prompt_missing && !menu.ai.prompt_missing, loc)
     }
     assert.equal(JSON.parse(src('i18n/locales/en.json')).feed.msg_menu.ai.issue, 'Turn into an issue')
   })
@@ -137,12 +139,18 @@ describe('Check report status (HUM-10 274e8b18)', () => {
     const run = src('src/utils/msg-ai-run.ts')
     assert.match(run, /export async function readPromptDoc\(/)
     const reader = src('src/utils/ai-prompt-doc.ts')
+    /* one name per auto-imported util export (Nuxt warns on a duplicate) */
+    assert.match(reader, /export async function readStatusPromptDoc\(/)
+    assert.doesNotMatch(reader, /function readPromptDoc\(/)
+    /* a new doc's empty starter headings are no prompt (R7 N1) */
+    assert.match(reader, /if \(!r\.items\.some\(\(it\) => it\.title\.trim\(\) \|\| it\.body\.trim\(\) \|\| it\.attrs\?\.src\)\) throw missing\(\)/)
     assert.match(reader, /pickPromptDoc\(\(await docGet<\{ docs: Head\[\] \}>\(api, ''\)\)\.docs\)/)
     /* never -doctree-api: its ws_doctree.* keys would join the first screen's catalogue (ci_home_gzip_kb) */
     assert.doesNotMatch(reader + run, /['"][^'"\n]*-doctree-api['"]/)
     assert.match(run, /if \(!text\) throw Object\.assign\(new Error\('nothing to post'\)/)
     assert.ok(run.indexOf("if (!text) throw") < run.indexOf('await deps.send(text'), 'the empty check comes before the send')
     assert.match(run, /'prompt_missing' \? PROMPT_MISSING_KEY/)
+    assert.doesNotMatch(run, /['"]feed\.msg_menu\.ai_prompt_missing['"]/, 'a quoted key would pull it into core')
     const bar = src('src/composables/useTopicBulkActions.ts')
     assert.match(bar, /run\.readPromptDoc\(api\)/)
     assert.match(bar, /prompt === null \? false : each\(/)

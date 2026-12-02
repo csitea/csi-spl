@@ -210,7 +210,7 @@ describe('every locale names the message actions', () => {
     const dir = join(WUI, 'i18n/locales')
     const en = JSON.parse(readFileSync(join(dir, 'en.json'), 'utf8')).feed.msg_menu
     assert.equal(en.hide_flow, 'Hide from flow')
-    assert.deepEqual(Object.keys(en).sort(), ['add_to_note', 'ai', 'archive', 'copy_link', 'copy_text', 'delete', 'edit', 'export_pdf', 'hide_flow', 'kind', 'label', 'make_issue', 'make_issue_failed', 'make_task', 'merge_next', 'merge_prev', 'merge_topic', 'move_channel', 'move_topic', 'open', 'open_in_channels', 'open_in_dm', 'open_parent', 'promote_topic', 'reply', 'topic_loops', 'unarchive', 'why'])
+    assert.deepEqual(Object.keys(en).sort(), ['add_to_note', 'ai', 'ai_prompt_missing', 'archive', 'copy_link', 'copy_text', 'delete', 'edit', 'export_pdf', 'hide_flow', 'kind', 'label', 'make_issue', 'make_issue_failed', 'make_task', 'merge_next', 'merge_prev', 'merge_topic', 'move_channel', 'move_topic', 'open', 'open_in_channels', 'open_in_dm', 'open_parent', 'promote_topic', 'reply', 'topic_loops', 'unarchive', 'why'])
     const codes = readdirSync(dir).filter((f) => f.endsWith('.json') && f !== 'en.json').map((f) => f.replace(/\.json$/, ''))
     assert.ok(codes.length >= 18)
     for (const code of codes) {
@@ -231,6 +231,7 @@ describe('every locale names the message actions', () => {
       assert.notEqual(row.make_issue, en.make_issue, code) // t1 5ea2e615
       assert.notEqual(row.make_issue_failed, en.make_issue_failed, code)
       assert.notEqual(row.make_task, en.make_task, code) // SPL-3344
+      assert.notEqual(row.ai_prompt_missing, en.ai_prompt_missing, code) // SPL-7082
       assert.notEqual(row.move_channel, en.move_channel, code) // SPL-1024
       assert.notEqual(row.move_topic, en.move_topic, code)
       assert.notEqual(row.merge_topic, en.merge_topic, code) // 714c7028

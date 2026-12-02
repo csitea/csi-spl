@@ -39,12 +39,20 @@ export interface AiRunDeps {
   prompt?: AiPrompt
 }
 
-/** the i18n key shown when a promptDoc action's Qto doc cannot be read */
-export const PROMPT_MISSING_KEY = 'feed.msg_menu.ai.prompt_missing'
+/**
+ * the i18n key shown when a promptDoc action's Qto doc cannot be read. It
+ * shows only after a click and a doc read, when the second catalogue is long
+ * merged, so it stays out of the first screen's core catalogue (SPL-7082 R7
+ * W1: ci_home_gzip_kb 352.2 > 352.1 with it in core). The catalogue split
+ * (src/node/i18n/split-catalogue.mjs) keeps every key a quoted literal in a
+ * first-screen file starts: so it sits beside the menu's 'feed.msg_menu.ai.'
+ * labels, not under them, and is built here, not quoted.
+ */
+export const PROMPT_MISSING_KEY = ['feed', 'msg_menu', 'ai_prompt_missing'].join('.')
 
 /** HUM-10 274e8b18: the status check prompt, read at the pick (utils/ai-prompt-doc.ts) */
 export async function readPromptDoc(api: AiRunDeps['api']): Promise<AiPrompt> {
-  return (await import('~/utils/ai-prompt-doc')).readPromptDoc(api)
+  return (await import('~/utils/ai-prompt-doc')).readStatusPromptDoc(api)
 }
 
 /**

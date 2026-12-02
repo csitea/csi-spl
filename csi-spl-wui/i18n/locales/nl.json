@@ -841,9 +841,9 @@
         "issue": "Omzetten in issue",
         "risks": "Risico's vinden",
         "calendar": "Toevoegen aan agenda",
-        "failed": "De AI-actie is niet gelukt. Probeer het opnieuw.",
-        "prompt_missing": "De prompt voor de statuscontrole kon niet uit het Qto-document worden gelezen. Er is niets geplaatst."
+        "failed": "De AI-actie is niet gelukt. Probeer het opnieuw."
       },
+      "ai_prompt_missing": "De prompt voor de statuscontrole kon niet uit het Qto-document worden gelezen. Er is niets geplaatst.",
       "add_to_note": "Aan notitie toevoegen",
       "export_pdf": "Exporteren naar PDF",
       "topic_loops": "Discussielussen…"

@@ -841,9 +841,9 @@
         "issue": "Muuta tiketiksi",
         "risks": "Etsi riskit",
         "calendar": "Lisää kalenteriin",
-        "failed": "AI-toiminto ei onnistunut. Yritä uudelleen.",
-        "prompt_missing": "Tilan tarkistuskehotetta ei voitu lukea sen Qto-dokumentista. Mitään ei lähetetty."
+        "failed": "AI-toiminto ei onnistunut. Yritä uudelleen."
       },
+      "ai_prompt_missing": "Tilan tarkistuskehotetta ei voitu lukea sen Qto-dokumentista. Mitään ei lähetetty.",
       "add_to_note": "Lisää muistiinpanoon",
       "export_pdf": "Vie PDF-tiedostoksi",
       "topic_loops": "Keskustelusilmukat…"

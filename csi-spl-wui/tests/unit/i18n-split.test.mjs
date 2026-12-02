@@ -47,6 +47,11 @@ describe('first-screen graph', () => {
     assert.ok(!reached.has('components/workspace-docs/-doctree-api.ts'))
     assert.equal(keep.has('ws_doctree.menu.add_sibling'), false)
   })
+  it('keeps the status check refusal out of core: it shows only after a click and a doc read (SPL-7082 R7 W1)', () => {
+    /* in core it put ci_home_gzip_kb at 352.2 > 352.1; the menu label itself stays in core */
+    assert.equal(keep.has('feed.msg_menu.ai_prompt_missing'), false)
+    assert.equal(keep.has('feed.msg_menu.ai.status'), true)
+  })
 })
 
 describe('key literals', () => {

@@ -37,9 +37,10 @@ async function docGet<T>(api: Api, path: string): Promise<T> {
 /**
  * The prompt: the doc's id, title, rev and text. Throws (token
  * prompt_missing) when there is no such doc, more than one, no access, or
- * the doc has no text: the action then posts nothing.
+ * the doc has no text (a new doc's empty starter headings count as none):
+ * the action then posts nothing.
  */
-export async function readPromptDoc(api: Api): Promise<AiPrompt> {
+export async function readStatusPromptDoc(api: Api): Promise<AiPrompt> {
   const missing = () => Object.assign(new Error('status check prompt doc not readable'), { token: 'prompt_missing' })
   try {
     const head = pickPromptDoc((await docGet<{ docs: Head[] }>(api, '')).docs)
@@ -48,6 +49,7 @@ export async function readPromptDoc(api: Api): Promise<AiPrompt> {
     const { branchToMarkdown } = await import('~/components/workspace-docs/-doctree-export')
     const top = r.items[0]
     const preamble = top && !top.parent ? top : undefined
+    if (!r.items.some((it) => it.title.trim() || it.body.trim() || it.attrs?.src)) throw missing()
     const text = branchToMarkdown(preamble ? r.items.slice(1) : r.items, '', undefined, preamble).trim()
     if (!text) throw missing()
     return { doc: head.id, title: head.title, rev: Number(r.rev) || head.rev, text }

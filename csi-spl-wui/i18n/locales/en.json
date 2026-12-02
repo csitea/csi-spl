@@ -841,9 +841,9 @@
         "issue": "Turn into an issue",
         "risks": "Find risks",
         "calendar": "Add to calendar",
-        "failed": "The AI action did not go through. Try again.",
-        "prompt_missing": "The status check prompt could not be read from its Qto doc. Nothing was posted."
+        "failed": "The AI action did not go through. Try again."
       },
+      "ai_prompt_missing": "The status check prompt could not be read from its Qto doc. Nothing was posted.",
       "add_to_note": "Add to note",
       "export_pdf": "Export to PDF",
       "topic_loops": "Discussion loops…"

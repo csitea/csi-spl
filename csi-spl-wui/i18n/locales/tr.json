@@ -841,9 +841,9 @@
         "issue": "Kayda (issue) dönüştür",
         "risks": "Riskleri bul",
         "calendar": "Takvime ekle",
-        "failed": "Yapay zekâ işlemi tamamlanamadı. Yeniden deneyin.",
-        "prompt_missing": "Durum kontrolü istemi Qto belgesinden okunamadı. Hiçbir şey gönderilmedi."
+        "failed": "Yapay zekâ işlemi tamamlanamadı. Yeniden deneyin."
       },
+      "ai_prompt_missing": "Durum kontrolü istemi Qto belgesinden okunamadı. Hiçbir şey gönderilmedi.",
       "add_to_note": "Nota ekle",
       "export_pdf": "PDF olarak dışa aktar",
       "topic_loops": "Tartışma döngüleri…"

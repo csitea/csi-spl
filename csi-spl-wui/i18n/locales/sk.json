@@ -841,9 +841,9 @@
         "issue": "Premeniť na úlohu (issue)",
         "risks": "Nájsť riziká",
         "calendar": "Pridať do kalendára",
-        "failed": "Akcia AI sa nepodarila. Skúste to znova.",
-        "prompt_missing": "Výzvu na kontrolu stavu sa nepodarilo načítať z jej dokumentu Qto. Nič nebolo uverejnené."
+        "failed": "Akcia AI sa nepodarila. Skúste to znova."
       },
+      "ai_prompt_missing": "Výzvu na kontrolu stavu sa nepodarilo načítať z jej dokumentu Qto. Nič nebolo uverejnené.",
       "add_to_note": "Pridať do poznámky",
       "export_pdf": "Exportovať do PDF",
       "topic_loops": "Slučky diskusie…"

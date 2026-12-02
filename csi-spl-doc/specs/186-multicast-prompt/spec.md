@@ -1023,8 +1023,8 @@ lane: build them for one topic and in bulk" (poll `6b996ccc`, msg
 which basiclly means that wheterver there is an opened agent it will be
 prompted to stop and save the discussino, but exit immediately and if he
 is not within a reasonable time - killed" (msg `2f513dab`). Definitions 1
-and 2: GO of the dispatch holder (msg `cc8d190f`); 3 and 4 wait for the
-owner's form `2aa904ee`.
+and 2: GO of the dispatch holder (msg `cc8d190f`); 3 and 4: the owner's
+answer to form `2aa904ee` (msg `be784a9c`).
 
 1. **Free up resources** (built). Every agent working on the topic is told
    to save and exit now, and is closed if it has not after a bounded wait.
@@ -1061,15 +1061,26 @@ owner's form `2aa904ee`.
 2. **Close lane** (built): Free up resources with `scope: "lanes"`: the
    task and review lanes only; a standing seat of the topic (brief heading
    `# ... standing ... seat`) is skipped.
-3. **Close** (waits for the owner, form `2aa904ee`). The hub's only closed
-   state is Archive (`topicClosed`, `topic_archived_input.go`; rdb 0282
-   calls the archive "a customer closes a discussion"). A: Close = Archive
-   plus Free up resources now. B: a new visible closed state (badge, posts
-   refused until Reopen) plus Free up resources.
-4. **Discard** (waits for the owner, form `2aa904ee`). Proposed: the
-   topic's open and queued spawn asks (`fleet_asks`, `.discussion` = the
-   topic) are declined with "discussion discarded by <by>", its open
-   linked issues go diss, then Close.
+3. **Close** (hub built; owner form `2aa904ee`, answer msg `be784a9c`: A,
+   no new state). Close = Archive + Free up resources now.
+   `PUT /v1/topics/{task_id}/close`, no body (`topic_close.go`): Free up's
+   doors except the paused one (an archive lifts a pause), plus 409
+   `issue_topic` (an issue's discussion is archived with its issue, as the
+   archive route refuses it). It stores a Free up request (scope `all`)
+   with one notice "Discussion closed (archived) by @<by>", then archives
+   the opening card with everything an archive does (`archiveCard` in
+   `topic_archive.go`: the pause lifted, the loops paused, the open linked
+   issues diss). Answer 200 `{task_id, act, scope, requested_at,
+   requested_by, declined: 0, archived_at}`; a second Close is 409
+   `topic_archived`.
+4. **Discard** (hub built; same answer: as proposed).
+   `PUT /v1/topics/{task_id}/discard`: first every ask of the operator
+   workspace whose discussion is the topic, in state open or queued and
+   not an OD pool job (`store.DiscardableAsks`, fleets from
+   `FleetsWithDiscussionAsks`), is declined with "discussion discarded by
+   <by>" (an acked ask, held by its orchestrator, stays; one another
+   writer closed first is skipped), then Close. `declined` counts them.
+   A store error before the archive answers 500 and archives nothing.
 
 - **Menu**: a topic card, desktop, after Pause agents: **Free up
   resources** and **Close lanes**, disabled with the pause's reason for a

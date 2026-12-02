@@ -59,6 +59,7 @@
 # role seats, do_spl_paused_seats_free's sender, among them), when the
 # lane's lifetime/issue-end records onhold and its push is not RUNNING; the
 # issue gate (li_gate) still runs. do_spl_paused_seats_free sends that note.
+# A FREED note (Free up resources / Close lane, SPL-7064) counts the same way.
 # The two ways out with no ACCEPTED (c-767 cd0d55925):
 #   - the rotation: it retires only role seats, and a role seat's id passes;
 #   - a human who typed /exit-clean in the pane: EXIT_CLEAN_BY=human plus a
@@ -236,7 +237,7 @@ ksr_gate() {
       fi
     elif [[ "$body" == ACCEPTED* ]] && ksr_reviewer "$bare" "$rep_bare"; then
       if [[ "$ts" > "$acc_ts" ]]; then acc_ts="$ts" acc_id="${id:0:8}" acc_task="$task"; fi
-    elif [[ "$body" == PAUSED* ]] && ksr_reviewer "$bare" "$rep_bare"; then
+    elif [[ "$body" == PAUSED* || "$body" == FREED* ]] && ksr_reviewer "$bare" "$rep_bare"; then
       if [[ "$ts" > "$pau_ts" ]]; then pau_ts="$ts" pau_id="${id:0:8}" pau_from="$from"; fi
     fi
   done < <(find "$SPOOL_ROOT/$ID/inbox" "$SPOOL_ROOT/$ID/archive" -maxdepth 1 -type f -name '*.json' -print0 2>/dev/null |

@@ -190,8 +190,8 @@ function docFolders(call: DocCall) {
   }
 }
 
-/** api: the caller's own client (a pick outside setup, msg-ai-run.ts readPromptDoc); default the page's */
-export function useDocTree(api: SpoolApi = useSpoolApi()) {
+export function useDocTree() {
+  const api = useSpoolApi()
   const mock = () => (mockMod ??= import('./-doctree-mock').catch((e) => {
     mockMod = null /* a chunk that failed to load (a deploy in between) is asked again next time */
     throw e

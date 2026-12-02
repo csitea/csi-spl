@@ -136,7 +136,10 @@ describe('Check report status (HUM-10 274e8b18)', () => {
   it('wired: read at the pick through the doctree client, an empty post is never sent, the bar reads it once', () => {
     const run = src('src/utils/msg-ai-run.ts')
     assert.match(run, /export async function readPromptDoc\(/)
-    assert.match(run, /pickPromptDoc\(await client\.list\(\)\)/)
+    const reader = src('src/utils/ai-prompt-doc.ts')
+    assert.match(reader, /pickPromptDoc\(\(await docGet<\{ docs: Head\[\] \}>\(api, ''\)\)\.docs\)/)
+    /* never -doctree-api: its ws_doctree.* keys would join the first screen's catalogue (ci_home_gzip_kb) */
+    assert.doesNotMatch(reader + run, /['"][^'"\n]*-doctree-api['"]/)
     assert.match(run, /if \(!text\) throw Object\.assign\(new Error\('nothing to post'\)/)
     assert.ok(run.indexOf("if (!text) throw") < run.indexOf('await deps.send(text'), 'the empty check comes before the send')
     assert.match(run, /'prompt_missing' \? PROMPT_MISSING_KEY/)

@@ -20,7 +20,7 @@
  */
 import type { Router } from 'vue-router'
 import {
-  aiAction, aiActionPost, aiCalendarRoute, aiEventBody, aiIssueBody, aiIssueRoute, aiPostTarget, createCalendarEvent, offersAiActions, pickPromptDoc,
+  aiAction, aiActionPost, aiCalendarRoute, aiEventBody, aiIssueBody, aiIssueRoute, aiPostTarget, createCalendarEvent, offersAiActions,
 } from '~/utils/msg-ai-actions.mjs'
 import type { AiPrompt } from '~/utils/msg-ai-actions.mjs'
 import { fixedTenantOption } from '~/utils/tenant-switcher.mjs'
@@ -42,31 +42,9 @@ export interface AiRunDeps {
 /** the i18n key shown when a promptDoc action's Qto doc cannot be read */
 export const PROMPT_MISSING_KEY = 'feed.msg_menu.ai.prompt_missing'
 
-/**
- * HUM-10 274e8b18: the status check prompt, the current text of the reader's
- * workspace's Qto doc titled STATUS_PROMPT_DOC_TITLE, as markdown (the doc's
- * own Copy as markdown, -doctree-export.ts branchToMarkdown). Throws (token
- * prompt_missing) when there is no such doc, more than one, no access, or
- * the doc has no text: the action then posts nothing.
- */
+/** HUM-10 274e8b18: the status check prompt, read at the pick (utils/ai-prompt-doc.ts) */
 export async function readPromptDoc(api: AiRunDeps['api']): Promise<AiPrompt> {
-  const [{ useDocTree }, { branchToMarkdown }] = await Promise.all([
-    import('~/components/workspace-docs/-doctree-api'), import('~/components/workspace-docs/-doctree-export'),
-  ])
-  const missing = () => Object.assign(new Error('status check prompt doc not readable'), { token: 'prompt_missing' })
-  try {
-    const client = useDocTree(api)
-    const head = pickPromptDoc(await client.list())
-    if (!head) throw missing()
-    const r = await client.subtree(head.id)
-    const top = r.items[0]
-    const preamble = top && !top.parent ? top : undefined
-    const text = branchToMarkdown(preamble ? r.items.slice(1) : r.items, '', undefined, preamble).trim()
-    if (!text) throw missing()
-    return { doc: head.id, title: head.title, rev: Number(r.rev) || head.rev, text }
-  } catch (e) {
-    throw (e as { token?: string }).token === 'prompt_missing' ? e : Object.assign(missing(), { cause: e })
-  }
+  return (await import('~/utils/ai-prompt-doc')).readPromptDoc(api)
 }
 
 /**

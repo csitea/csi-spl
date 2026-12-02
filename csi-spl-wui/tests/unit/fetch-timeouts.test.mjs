@@ -122,6 +122,8 @@ describe('fetch timeouts', () => {
     ['composables/useWorkspaceDocs.ts', /const signal = init\.signal \?\? AbortSignal\.timeout\(docFetchTimeoutMs\(init\.method\)\)\n\s*return fetch\([^\n]*\.\.\.init, headers, signal \}\)/],
     ['composables/useDocsReader.ts', /\/v1\/docs\/\$\{path\}`, \{[^}]*signal: AbortSignal\.timeout\(DOC_READ_TIMEOUT_MS\)/],
     ['pages/help/[[page]].vue', /fetch\(path, \{[^}]*signal: AbortSignal\.timeout\(DOC_READ_TIMEOUT_MS\)/],
+    /* HUM-10 274e8b18: the status check prompt's Qto doc reads */
+    ['utils/ai-prompt-doc.ts', /\/v1\/workspace\/doctree\$\{path\}`, \{[^}]*signal: AbortSignal\.timeout\(DOC_READ_TIMEOUT_MS\) \}\)/],
   ]
   for (const [file, re] of sites) {
     it(`${file} passes a timeout signal to its fetch`, () => {

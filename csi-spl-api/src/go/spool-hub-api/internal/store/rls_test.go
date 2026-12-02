@@ -106,6 +106,8 @@ var rlsTables = []string{
 	"channel_loops", "channel_loop_state",
 	// rdb 0341, spec 192 L5 (SPL-6981): an agent kind's pause per workspace, kind and box
 	"workspace_kind_pauses",
+	// rdb 0342, spec 186 7.1.9 (SPL-7064): a topic's Free up resources request
+	"topic_free_requests",
 }
 
 // TestRLSCoversEveryTenantTable: a table that gains a tenant_id column must

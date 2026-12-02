@@ -36,6 +36,7 @@
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
 source "$TEST_DIR/test-lib.inc.sh"
+unset BOX_CRONS_SKIP
 fails=0
 
 E=/opt/box-user/ysg-box
@@ -302,7 +303,9 @@ out="$(cron_env SPL_RUN_PATHS_TOP="$T/b/o/a" bash -x "$PROJ_ROOT/src/bash/script
 # when every selected row has an active crontab line.
 cp "$T/crontab.orig" "$CT"; inst DRY_RUN=0 >/dev/null
 out="$(inst BOX_CRONS_ACTION=check)"; rc=$?
-[ "$rc" -eq 0 ] && grep -q 'OK box-crons check: all .* required manifest row(s) installed' <<<"$out"   && pass "11a. BOX_CRONS_ACTION=check passes (rc 0) when every manifest row is installed" || fail "11a. check ok (rc $rc: $out)"
+[ "$rc" -eq 0 ] && grep -q 'OK box-crons check: all .* required manifest row(s) installed$' <<<"$out" \
+  && ! grep -q 'skipped by BOX_CRONS_SKIP' <<<"$out" \
+  && pass "11a. BOX_CRONS_ACTION=check passes (rc 0) when every manifest row is installed (no 0-skipped noise)" || fail "11a. check ok (rc $rc: $out)"
 grep -v ' # csi-spl:box-cron:paused-seats-free$' "$CT" >"$T/ct11.tmp"; cp "$T/ct11.tmp" "$CT"
 out="$(inst BOX_CRONS_ACTION=check)"; rc=$?
 [ "$rc" -eq 1 ] && grep -q '^MISSING box-cron:paused-seats-free$' <<<"$out" && grep -q 'FAIL box-crons check: 1 manifest row(s) missing' <<<"$out"   && pass "11b. BOX_CRONS_ACTION=check fails (rc 1) and names paused-seats-free when missing" || fail "11b. check missing (rc $rc: $out)"
@@ -310,11 +313,17 @@ out="$(inst BOX_CRONS_ACTION=check)"; rc=$?
 echo "* * * * * /bin/bash '/x/paused-seats-free-cron.sh' >> '/x/cron.log' 2>&1 # csi-spl:box-cron:paused-seats-free" >"$DCT"
 out="$(inst BOX_CRONS_ACTION=check SPOOL_BOX_ENV="$T/box.env" BOX_CRONS_DESK_CRONTAB="$T/fake-desk-crontab")"; rc=$?
 [ "$rc" -eq 0 ] && pass "11c. BOX_CRONS_ACTION=check reads both box and desk crontabs" || fail "11c. check split (rc $rc: $out)"
-# 11d. BOX_CRONS_SKIP (from box.env) skips opted-out rows, still fails on non-skipped missing rows
+# 11d. BOX_CRONS_SKIP (from box.env, both plain and export forms) skips opted-out rows, still fails on non-skipped missing rows
 printf 'BOX_CRONS_SKIP="paused-seats-free" # box-local opt-out\n' >"$T/box11.env"
 out="$(inst BOX_CRONS_ACTION=check SPOOL_BOX_ENV="$T/box11.env")"; rc=$?
 [ "$rc" -eq 0 ] && grep -q '^SKIP box-cron:paused-seats-free (BOX_CRONS_SKIP)$' <<<"$out" \
-  && pass "11d. BOX_CRONS_ACTION=check honors BOX_CRONS_SKIP from box.env (rc 0)" || fail "11d. skip (rc $rc: $out)"
+  && grep -q '(1 skipped by BOX_CRONS_SKIP)$' <<<"$out" \
+  && pass "11d. BOX_CRONS_ACTION=check honors plain BOX_CRONS_SKIP from box.env (rc 0)" || fail "11d. skip plain (rc $rc: $out)"
+printf 'export BOX_CRONS_SKIP="paused-seats-free" # box-local opt-out\n' >"$T/box11-export.env"
+out="$(inst BOX_CRONS_ACTION=check SPOOL_BOX_ENV="$T/box11-export.env")"; rc=$?
+[ "$rc" -eq 0 ] && grep -q '^SKIP box-cron:paused-seats-free (BOX_CRONS_SKIP)$' <<<"$out" \
+  && grep -q '(1 skipped by BOX_CRONS_SKIP)$' <<<"$out" \
+  && pass "11d2. BOX_CRONS_ACTION=check honors export BOX_CRONS_SKIP from box.env (rc 0)" || fail "11d2. skip export (rc $rc: $out)"
 printf 'BOX_CRONS_SKIP=tax-sync\n' >"$T/box11b.env"
 out="$(inst BOX_CRONS_ACTION=check SPOOL_BOX_ENV="$T/box11b.env")"; rc=$?
 [ "$rc" -eq 1 ] && grep -q '^MISSING box-cron:paused-seats-free$' <<<"$out" \
@@ -322,6 +331,13 @@ out="$(inst BOX_CRONS_ACTION=check SPOOL_BOX_ENV="$T/box11b.env")"; rc=$?
 out="$(inst BOX_CRONS_ACTION=check SPOOL_BOX_ENV="$T/box11.env" BOX_CRONS_SKIP=)"; rc=$?
 [ "$rc" -eq 1 ] && grep -q '^MISSING box-cron:paused-seats-free$' <<<"$out" \
   && pass "11f. explicit empty BOX_CRONS_SKIP overrides box.env opt-out (rc 1)" || fail "11f. empty override (rc $rc: $out)"
+# 11g. box.env path base: SPOOL_LIVE_ROOT beats SPOOL_ROOT when SPOOL_BOX_ENV is unset
+mkdir -p "$T/live11" "$T/root11"
+printf 'export BOX_CRONS_SKIP=paused-seats-free\n' >"$T/live11/box.env"
+printf 'BOX_CRONS_SKIP=tax-sync\n' >"$T/root11/box.env"
+out="$(inst BOX_CRONS_ACTION=check SPOOL_TEST=0 SPOOL_BOX_ENV="" SPOOL_LIVE_ROOT="$T/live11" SPOOL_ROOT="$T/root11")"; rc=$?
+[ "$rc" -eq 0 ] && grep -q '^SKIP box-cron:paused-seats-free (BOX_CRONS_SKIP)$' <<<"$out" \
+  && pass "11g. BOX_CRONS_ACTION=check prefers SPOOL_LIVE_ROOT over SPOOL_ROOT for box.env" || fail "11g. live root (rc $rc: $out)"
 
 echo "install-box-crons: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

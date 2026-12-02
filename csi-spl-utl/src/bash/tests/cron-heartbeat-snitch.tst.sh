@@ -73,7 +73,7 @@ export CRON_HB_PIDFILE="$T/crond.pid"
 export CRON_HB_PROC_DIR="$T/proc"
 export CRON_HB_NOW=$NOW
 export DEV_BOX="PC"
-unset SPOOL_AGENT_ID CRON_HB_ALERT_FROM CRON_HB_DIR CRON_HB_PERIOD_OVERRIDES SPL_STATE_DIR
+unset SPOOL_AGENT_ID CRON_HB_ALERT_FROM CRON_HB_DIR CRON_HB_PERIOD_OVERRIDES SPL_STATE_DIR BOX_CRONS_SKIP CRON_HB_MANIFEST_SKIP
 
 # beat <tag> <age_s> [rc]: a beat file aged <age_s> before NOW
 beat() {
@@ -396,14 +396,22 @@ if [[ $rc -eq 0 && "$out" != *"MISSING"* ]]; then
 else
   fail "20d. red control (rc=$rc, out=$out)"
 fi
-# 20e. box-aware BOX_CRONS_SKIP (from box.env or CRON_HB_MANIFEST_SKIP):
-# opted-out row is SKIPPED (rc 0), while non-skipped missing row still fails (rc 1).
+# 20e. box-aware BOX_CRONS_SKIP (from box.env, both export and plain forms,
+# or CRON_HB_MANIFEST_SKIP): opted-out row is SKIPPED (rc 0), while non-skipped
+# missing row still fails (rc 1).
 printf 'export BOX_CRONS_SKIP="paused-seats-free" # box-local opt-out\n' > "$T/box20.env"
 out=$(CRON_HB_MANIFEST="$MAN20" SPOOL_BOX_ENV="$T/box20.env" run_check 1 2>&1); rc=$?
 if [[ $rc -eq 0 && "$out" == *"SKIPPED   box-cron:paused-seats-free"* && "$out" == *"missing=0"* ]]; then
-  pass "20e. BOX_CRONS_SKIP in box.env skips box-specific row (rc 0, SKIPPED)"
+  pass "20e. export BOX_CRONS_SKIP in box.env skips box-specific row (rc 0, SKIPPED)"
 else
-  fail "20e. box.env skip (rc=$rc, out=$out)"
+  fail "20e. box.env export skip (rc=$rc, out=$out)"
+fi
+printf 'BOX_CRONS_SKIP="paused-seats-free" # plain form\n' > "$T/box20-plain.env"
+out=$(CRON_HB_MANIFEST="$MAN20" SPOOL_BOX_ENV="$T/box20-plain.env" run_check 1 2>&1); rc=$?
+if [[ $rc -eq 0 && "$out" == *"SKIPPED   box-cron:paused-seats-free"* && "$out" == *"missing=0"* ]]; then
+  pass "20e2. plain BOX_CRONS_SKIP in box.env skips box-specific row (rc 0, SKIPPED)"
+else
+  fail "20e2. box.env plain skip (rc=$rc, out=$out)"
 fi
 printf 'BOX_CRONS_SKIP=tax-sync,outlook-import\n' > "$T/box20b.env"
 out=$(CRON_HB_MANIFEST="$MAN20" SPOOL_BOX_ENV="$T/box20b.env" run_check 1 2>&1); rc=$?
@@ -417,6 +425,16 @@ if [[ $rc -eq 1 && "$out" == *"MISSING   box-cron:paused-seats-free"* ]]; then
   pass "20g. explicit empty CRON_HB_MANIFEST_SKIP overrides box.env opt-out (rc 1)"
 else
   fail "20g. empty override (rc=$rc, out=$out)"
+fi
+# 20h. box.env path base matches box_crons_check: SPOOL_LIVE_ROOT beats SPOOL_ROOT
+mkdir -p "$T/live20" "$T/root20"
+printf 'export BOX_CRONS_SKIP=paused-seats-free\n' > "$T/live20/box.env"
+printf 'BOX_CRONS_SKIP=tax-sync\n' > "$T/root20/box.env"
+out=$(CRON_HB_CRONTAB_FILE="" SPOOL_TEST=0 SPOOL_BOX_ENV="" SPOOL_LIVE_ROOT="$T/live20" SPOOL_ROOT="$T/root20" bash -c 'source "$1"; _chs_manifest_skip' _ "$FUNC_SH")
+if [[ "$out" == "paused-seats-free" ]]; then
+  pass "20h. _chs_manifest_skip prefers SPOOL_LIVE_ROOT over SPOOL_ROOT (matches spl_box_key)"
+else
+  fail "20h. live root base (got=$out)"
 fi
 
 echo "=========================================="

@@ -472,7 +472,30 @@ if grep -q 'delivered (msg_id 66666666), pane poke skipped/refused (rc 6)' <<<"$
 else fail "11d: count=$(n '^send-rc6 ') // $out // $out2"; fi
 
 # 11e. real spool-send.sh same-box send to dispatch-aaaaaaaa delivers into inbox
-out="$(SPOOL_TEST=1 drain3 c-914 PAUSED_SEATS_SEND="$PROJ_ROOT/src/bash/features/spawn-agents/scripts/spool-send.sh")"
+# (hermetic SPOOL_BIN stub when the spool binary is absent on CI runners)
+cat >"$T/bin/fake-spool" <<'EOF_FSP'
+#!/usr/bin/env bash
+set -euo pipefail
+[[ "${1:-}" == "send" ]] || { echo "unexpected cmd: ${1:-}" >&2; exit 2; }
+shift
+f="" to="" k="" t="" b=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --from) f="$2"; shift 2 ;;
+    --to) to="$2"; shift 2 ;;
+    --kind) k="$2"; shift 2 ;;
+    --task) t="$2"; shift 2 ;;
+    --body) b="$2"; shift 2 ;;
+    *) shift ;;
+  esac
+done
+mid="eeeeeeee-1111-4222-8333-444444444444"
+mkdir -p "$SPOOL_ROOT/$to/inbox"
+jq -nc --arg mid "$mid" --arg f "$f" --arg to "$to" --arg k "$k" --arg t "$t" --arg b "$b"   '{v:1,msg_id:$mid,task_id:$t,ts:"2026-12-02T10:00:00Z",from:$f,to:$to,kind:$k,body:$b,files:[]}'   >"$SPOOL_ROOT/$to/inbox/$mid.json"
+jq -nc --arg mid "$mid" --arg t "$t" '{delivery:"local",msg_id:$mid,task_id:$t,ts:"2026-12-02T10:00:00Z"}'
+EOF_FSP
+chmod +x "$T/bin/fake-spool"
+out="$(SPOOL_TEST=1 SPOOL_BIN="$T/bin/fake-spool" drain3 c-914 PAUSED_SEATS_SEND="$PROJ_ROOT/src/bash/features/spawn-agents/scripts/spool-send.sh")"
 if grep -q 'DRAIN c-914 .*PAUSED sent (msg_id [0-9a-f]\{8\})' <<<"$out" &&
    grep -q '"body": *"PAUSED: discussion' "$S3/c-914/inbox"/*.json 2>/dev/null; then
   pass "11e real spool-send.sh same-box send delivers PAUSED into inbox with msg_id"
@@ -514,5 +537,36 @@ for cmd in "npx playwright test" "do_check_pre_push" "git push origin HEAD:maste
   [[ "$out" == running* ]] && pass "12c real work '$cmd' still reads busy" || fail "12c '$cmd': $out"
 done
 rm -rf "$P12/1099"
+
+
+# 13. SPL-7068 Fix 4: rotation and restart seeds read `spool lane --paused
+# --topic <Ask-Topic>` and tell the lane "topic paused: snapshot, then /exit-clean".
+echo "$P" >"$T/paused"
+SEED_ROT='ROTATE_BOX=box-a ROTATE_RID=20261202T1400Z-c-811 ROTATE_HANDOFF='"$T"'/h13.md ROTATE_ACK_TIMEOUT=900
+  spl_refactor_hold_seed_line() { :; }
+  spl_lane_rotate_seed c-811 "'"$T"'/seed13.md"; cat "'"$T"'/seed13.md"'
+out="$(SNIPPET="$SEED_ROT" run)"
+a13="$(grep -n '^## Topic paused: snapshot, then /exit-clean' <<<"$out" | cut -d: -f1)"
+b13="$(grep -n '^4\. Then continue the task' <<<"$out" | cut -d: -f1)"
+if [[ -n "$a13" && -n "$b13" ]] && (( a13 < b13 )) && grep -q 'topic paused: snapshot, then /exit-clean' <<<"$out"; then
+  pass "13a rotation seed injects 'topic paused: snapshot, then /exit-clean' before step 4"
+else fail "13a rotation seed (a=$a13 b=$b13): $out"; fi
+SEED_ARS='ROTATE_BOX=box-a ARS_SEAT="" ARS_CAUSE=planned ARS_EV=x ARS_N=1 REBIRTH_MAX=3 TASK_RESTART_MAX=3
+  spl_refactor_hold_seed_line() { :; }
+  : >"'"$T"'/h13.md"
+  spl_ars_seed_text c-811 rid13 20261202T1400Z "'"$T"'/h13.md" "'"$SP"'/c-811/lifetime/brief.md" 0 1'
+out="$(SNIPPET="$SEED_ARS" run)"
+grep -q '^## Topic paused: snapshot, then /exit-clean' <<<"$out" && grep -q 'topic paused: snapshot, then /exit-clean' <<<"$out" &&
+  pass "13b restart seed injects 'topic paused: snapshot, then /exit-clean'" || fail "13b restart seed: $out"
+# 13c. RED CONTROL: when topic is live, neither seed carries the paused backstop
+: >"$T/paused"
+out_r="$(SNIPPET="$SEED_ROT" run)"; out_a="$(SNIPPET="$SEED_ARS" run)"
+if ! grep -q 'Topic paused' <<<"$out_r" && ! grep -q 'Topic paused' <<<"$out_a"; then
+  pass "13c RED CONTROL: live topic puts no Topic paused section in rotation or restart seed"
+else fail "13c live topic: rot=$(grep 'Topic paused' <<<"$out_r") ars=$(grep 'Topic paused' <<<"$out_a")"; fi
+# 13d. role seat never gets Topic paused in its seed
+echo "$P" >"$T/paused"
+out_c="$(SNIPPET='spl_paused_topic_seed_line c-001 "'"$SP"'/c-001/lifetime/brief.md"' run)"
+[[ -z "$out_c" ]] && pass "13d role seat never gets Topic paused seed line" || fail "13d role seat: $out_c"
 
 [[ $fails -eq 0 ]] && echo "spl-paused-seats-free: all passed" || { echo "spl-paused-seats-free: $fails failure(s)"; exit 1; }

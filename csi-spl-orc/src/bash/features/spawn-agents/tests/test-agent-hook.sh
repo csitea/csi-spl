@@ -625,4 +625,61 @@ msg y3 $((T5 + 8)) mid-y3 "one marker for every vendor"
 has "15. CONTROL: a message agy has not seen reaches claude" "msg_id: mid-y3" "$(hook PreToolUse $((T5 + 9)) '{"tool_name":"Read"}' | ctx)"
 eq "15. ... and is not shown again to agy (one .hook-seen)" "{}" "$(ah PreInvocation $((T5 + 10)) "$AP")"
 
+# ---- 16. SPL-7068 Fix 4: lane-side paused-topic backstop --------------------
+echo "# 16. lane-side paused-topic backstop (SPL-7068)"
+rm -f "$D/inbox"/*.json "$D/.hook-seen" "$D/lifetime/topic-paused."*
+mkdir -p "$D/lifetime"
+P16="aaaaaaaa-0000-4000-8000-000000000016"
+printf '# Lane brief\n\nAsk-Topic: %s\n' "$P16" >"$D/lifetime/brief.md"
+T6=$((T0 + 6000))
+# 16a. spool-topic-paused-check.sh writes paused / live state via TOPIC_PAUSED_CMD
+cat >"$T_TMP/tp-paused.sh" <<EOF_TPP
+#!/usr/bin/env bash
+printf '{"fleet":"main","lanes":[],"topic":"%s","topic_paused_at":"2026-12-02T14:22:19Z","topic_paused_by":"HUM-10"}\n' "\$1"
+EOF_TPP
+cat >"$T_TMP/tp-live.sh" <<EOF_TPL
+#!/usr/bin/env bash
+printf '{"fleet":"main","lanes":[],"topic":"%s"}\n' "\$1"
+EOF_TPL
+chmod +x "$T_TMP/tp-paused.sh" "$T_TMP/tp-live.sh"
+SPOOL_TEST=1 SPOOL_ROOT="$SPOOL_ROOT" TOPIC_PAUSED_CMD="$T_TMP/tp-paused.sh" bash "$T_SCRIPTS/spool-topic-paused-check.sh" "$ID" "$P16"
+has "16a. probe writes paused state" "$P16	paused	HUM-10	2026-12-02T14:22:19Z" "$(cat "$D/lifetime/topic-paused.state" 2>&1)"
+# 16b. claude PreToolUse, PostToolUse, and Stop (once) inject paused backstop
+o16p="$(hook PreToolUse $((T6 + 1)) '{"tool_name":"Read"}' | ctx)"
+has "16b. claude PreToolUse injects topic paused: snapshot, then /exit-clean" "topic paused: snapshot" "$o16p"
+has "16b. ...and /exit-clean" "/exit-clean" "$o16p"
+o16post="$(hook PostToolUse $((T6 + 2)) '{"tool_name":"Read","tool_response":"ok"}' | ctx)"
+has "16b. claude PostToolUse injects paused backstop" "topic paused: snapshot" "$o16post"
+o16s1="$(hook Stop $((T6 + 3)) '{}' | ctx)"
+o16s2="$(hook Stop $((T6 + 4)) '{}' | ctx)"
+has "16b. claude Stop injects paused backstop once" "topic paused: snapshot" "$o16s1"
+eq "16b. second claude Stop prints nothing (no loop)" "" "$o16s2"
+# 16c. vibe, grok, agy each receive the paused backstop
+o16v="$(SPOOL_HARNESS=vibe hook PostToolUse $((T6 + 5)) '{"tool_name":"read_file","tool_output":"ok"}')"
+has "16c. vibe PostToolUse gets paused backstop" "topic paused: snapshot" "$o16v"
+o16g="$(SPOOL_HARNESS=grok hook PostToolUse $((T6 + 6)) '{"tool_name":"run_terminal_cmd","tool_response":"ok"}' | ctx)"
+has "16c. grok PostToolUse gets paused backstop" "topic paused: snapshot" "$o16g"
+o16a="$(SPOOL_HARNESS=agy hook PreInvocation $((T6 + 7)) '{"invocationNum":1}' | eph)"
+has "16c. agy PreInvocation gets paused backstop" "topic paused: snapshot" "$o16a"
+# 16d. detached probe kick via PAUSED_CHECK_CMD (throttled by PAUSED_CHECK_EVERY)
+KLOG="$T_TMP/kick16.log"; : >"$KLOG"
+cat >"$T_TMP/kick16.sh" <<EOF_K16
+#!/usr/bin/env bash
+echo "\$1 \$2" >>"$KLOG"
+EOF_K16
+chmod +x "$T_TMP/kick16.sh"
+rm -f "$D/lifetime/topic-paused.kick"
+PAUSED_CHECK_CMD="$T_TMP/kick16.sh" PAUSED_CHECK_EVERY=60 hook PreToolUse $((T6 + 10)) '{"tool_name":"Read"}' >/dev/null
+PAUSED_CHECK_CMD="$T_TMP/kick16.sh" PAUSED_CHECK_EVERY=60 hook PreToolUse $((T6 + 20)) '{"tool_name":"Read"}' >/dev/null
+for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$KLOG" ] && break; sleep 0.05; done
+eq "16d. detached probe kicked once within PAUSED_CHECK_EVERY with aid + topic" "$ID $P16" "$(cat "$KLOG" 2>&1)"
+# 16e. RED CONTROL: when probe reports live, hook injects nothing
+SPOOL_TEST=1 SPOOL_ROOT="$SPOOL_ROOT" TOPIC_PAUSED_CMD="$T_TMP/tp-live.sh" bash "$T_SCRIPTS/spool-topic-paused-check.sh" "$ID" "$P16"
+eq "16e. RED CONTROL: live topic injects nothing on PreToolUse" "" "$(hook PreToolUse $((T6 + 30)) '{"tool_name":"Read"}' | ctx)"
+# 16f. role seat (c-001) never triggers the paused backstop
+mkdir -p "$SPOOL_ROOT/c-001/inbox" "$SPOOL_ROOT/c-001/lifetime"
+printf '# Seat\n\nAsk-Topic: %s\n' "$P16" >"$SPOOL_ROOT/c-001/lifetime/brief.md"
+printf '%s\t%s\tpaused\tHUM-10\t2026-12-02T14:22:19Z\n' "$T6" "$P16" >"$SPOOL_ROOT/c-001/lifetime/topic-paused.state"
+eq "16f. role seat never gets paused backstop" "" "$(ID=c-001 hook PreToolUse $((T6 + 40)) '{"tool_name":"Read"}' | ctx)"
+
 t_done

@@ -675,6 +675,124 @@ def load(path):
         return {}
     return hb if isinstance(hb, dict) and hb.get("v") == 1 else {}
 
+HEX = set("0123456789abcdef")
+
+def _is_topic_id(tok):
+    tok = tok.lower()
+    if len(tok) == 8:
+        return all(c in HEX for c in tok)
+    if len(tok) == 36 and tok[8] == tok[13] == tok[18] == tok[23] == "-":
+        return all(c in HEX for i, c in enumerate(tok) if i not in (8, 13, 18, 23))
+    return False
+
+def brief_topic():
+    """Bound topic of this lane from <id>/lifetime/brief.md (Ask-Topic:, else
+    Task:/Topic:/Discussion:). Empty for role seats or unbound briefs."""
+    if role_seat(aid.split("@")[0]):
+        return ""
+    try:
+        text = open(os.path.join(d, "lifetime", "brief.md")).read(8192)
+    except OSError:
+        return ""
+    fallback = ""
+    for raw in text.splitlines():
+        line = raw.strip().lstrip("*").strip()
+        low = line.lower()
+        key = ""
+        for k in ("ask-topic:", "task:", "topic:", "discussion:"):
+            if low.startswith(k):
+                key = k[:-1]
+                val = line[len(k):].strip().lstrip("*").strip()
+                break
+        if not key:
+            continue
+        tok = val.split()[0].strip("`*_.,;:") if val.split() else ""
+        if tok.lower().startswith("dispatch-"):
+            tok = tok[9:]
+        if not _is_topic_id(tok):
+            continue
+        if key == "ask-topic":
+            return tok.lower()
+        if not fallback:
+            fallback = tok.lower()
+    return fallback
+
+def _same_topic(a, b):
+    a, b = a.lower(), b.lower()
+    return a == b if len(a) >= 36 and len(b) >= 36 else a[:8] == b[:8]
+
+def paused_check_kick(topic):
+    """Kick ONE detached topic-paused probe per PAUSED_CHECK_EVERY (60) s."""
+    cmd = os.environ.get("PAUSED_CHECK_CMD")
+    if os.environ.get("SPOOL_TEST") == "1" and not cmd:
+        return
+    if not cmd and not here:
+        return
+    try:
+        every = int(os.environ.get("PAUSED_CHECK_EVERY") or 60)
+    except ValueError:
+        every = 60
+    lt = os.path.join(d, "lifetime")
+    kick = os.path.join(lt, "topic-paused.kick")
+    try:
+        if now - os.stat(kick).st_mtime < every:
+            return
+    except OSError:
+        pass
+    try:
+        if not os.path.isdir(lt):
+            os.mkdir(lt)
+        open(kick, "a").close()
+        os.utime(kick, (now, now))
+        nul = os.open(os.devnull, os.O_RDWR)
+        try:
+            fa = [(os.POSIX_SPAWN_DUP2, nul, fd) for fd in (0, 1, 2)]
+            if cmd:
+                os.posix_spawn("/bin/sh", ["sh", "-c", cmd + ' "$1" "$2"', "_", aid, topic],
+                               os.environ, file_actions=fa, setsid=True)
+            else:
+                os.posix_spawn(os.path.join(here, "spool-topic-paused-check.sh"),
+                               ["spool-topic-paused-check.sh", aid, topic],
+                               os.environ, file_actions=fa, setsid=True)
+        finally:
+            os.close(nul)
+    except OSError:
+        pass
+
+def paused_notice(is_stop=False):
+    """SPL-7068 Fix 4: lane-side backstop. Reads topic-paused.state (refreshed
+    detached via spool lane --paused --topic <Ask-Topic>) and tells the lane
+    to snapshot and /exit-clean when its topic is paused."""
+    topic = brief_topic()
+    if not topic:
+        return ""
+    paused_check_kick(topic)
+    try:
+        line = open(os.path.join(d, "lifetime", "topic-paused.state")).readline().strip()
+    except OSError:
+        return ""
+    parts = line.split("\t")
+    if len(parts) < 5 or parts[2] != "paused" or not _same_topic(parts[1], topic):
+        return ""
+    st_topic, by, at = parts[1], parts[3], parts[4]
+    if is_stop:
+        mark = os.path.join(d, "lifetime", "topic-paused.stop-seen")
+        sig = "%s\t%s" % (st_topic, at)
+        try:
+            if open(mark).read().strip() == sig:
+                return ""
+        except OSError:
+            pass
+        try:
+            put(mark, sig + "\n")
+        except OSError:
+            pass
+    return ("PAUSED: topic %s was paused by %s at %s. topic paused: snapshot "
+            "(ID=%s DRY_RUN=0 ./run -a do_spl_lane_wip_push), end your issue onhold "
+            "(AGENT_ID=%s LANE_ISSUE_OP=end LANE_ISSUE_STATUS=onhold "
+            "LANE_ISSUE_REASON='discussion paused by %s at %s' DRY_RUN=0 ./run -a do_spl_lane_issue), "
+            "then /exit-clean." % (st_topic, by, at, aid, aid, by, at))
+
 def main():
     live = os.environ.get("SPOOL_LIVE_ROOT") or "/var/spool-hub"
     if os.environ.get("SPOOL_TEST") == "1" and os.path.realpath(root) == os.path.realpath(live):
@@ -701,7 +819,7 @@ def main():
         # reaches the model (ping 3/3, agy 1.5.17). agy blocks on the hook
         # and reads JSON, so it always gets an object. No heartbeat.json: an
         # agy seat's progress stays on the S8 transcript path (spec 093 7.3).
-        text = inject(False) if event == "PreInvocation" else ""
+        text = "\n\n".join(c for c in (inject(False), paused_notice(False)) if c) if event == "PreInvocation" else ""
         sys.stdout.write(dumps({"injectSteps": [{"ephemeralMessage": text}]} if text else {}) + "\n")
         return
     hp = os.path.join(d, "heartbeat.json")
@@ -723,12 +841,14 @@ def main():
         hb.update(state="starting", tool=None, tool_since=None, calls=[])
         if claude:
             ctx.append(inject(True))
+            ctx.append(paused_notice(False))
     elif event == "UserPromptSubmit":
         hb.update(state="working", turn_since=iso(now))
         ledger("prompt")
         if claude:
             api_err(hb, last_assistant(payload.get("transcript_path")))
             ctx.append(inject(False))
+            ctx.append(paused_notice(False))
     elif event == "PreToolUse":
         hb.update(state="in-tool", progress_ts=iso(now), api_error=None,
                   tool=str(payload.get("tool_name") or "?"), tool_since=iso(now))
@@ -743,6 +863,7 @@ def main():
             ctx.append(guard_shell(payload))
         if claude:
             ctx.append(inject(False))
+            ctx.append(paused_notice(False))
     elif event == "PostToolUse":
         tool = str(payload.get("tool_name") or "?")
         sig = h(tool, payload.get("tool_input"))[:6]
@@ -758,11 +879,12 @@ def main():
                 pass
             # SPL-6516 (latency action 6): vibe reads context on post_tool
             # only (pre_tool drops it), so its tool-path delivery is here
-            vtext = "\n\n".join(c for c in (guard_shell(payload), inject(False)) if c)
+            vtext = "\n\n".join(c for c in (guard_shell(payload), inject(False), paused_notice(False)) if c)
             if vtext:
                 out = {"hook_specific_output": {"additional_context": vtext}}
         if claude:
             ctx.append(inject(False))
+            ctx.append(paused_notice(False))
             t = sec(hb.get("turn_since"))
             turn = [c for c in calls if t is None or (sec(c.get("ts")) or t) >= t]
             if sum(1 for c in turn if c.get("sig") == sig and c.get("res") == res) == LOOP_N:
@@ -773,6 +895,7 @@ def main():
             # here: its other points are not ping-proven, so the marker
             # never moves past a message the model did not see
             ctx.append(inject(False))
+            ctx.append(paused_notice(False))
     elif event == "StopFailure":
         # claude: "fires instead of Stop when an API error ended the turn";
         # its output is ignored, so no block and no injection here
@@ -790,8 +913,9 @@ def main():
             # LLM error raises before it: vibe/core/agent_loop/_loop.py)
             hb.update(progress_ts=iso(now), api_error=None)
         if claude and not (e is not None and e.get("isApiErrorMessage")):
-            ctx.append(inject(False))
-            if ctx[-1]:
+            stext = "\n\n".join(c for c in (inject(False), paused_notice(True)) if c)
+            ctx.append(stext)
+            if stext:
                 # R7 N1: Stop context continues the turn: not idle
                 hb["state"] = "working"
         if kind == "vibe":
@@ -806,7 +930,7 @@ def main():
             # vibe's (which also resets on a new user turn).
             n = hb.get("stop_denies")
             n = n if isinstance(n, int) and prev_session == hb.get("session") else 0
-            vtext = inject(False) if n < VIBE_DENY_MAX else ""
+            vtext = "\n\n".join(c for c in (inject(False), paused_notice(True)) if c) if n < VIBE_DENY_MAX else ""
             if vtext:
                 out = {"decision": "deny", "reason": vtext}
                 hb["state"] = "working"

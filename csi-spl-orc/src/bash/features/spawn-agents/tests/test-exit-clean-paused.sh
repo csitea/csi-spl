@@ -113,4 +113,27 @@ hasnt "6c. control: the paused check is spliced out" "discussion paused" "$(sed 
 life c-958 onhold
 eq "6c. control: without it the paused lane is logged fail:F3" "fail:F3 exit-clean" "$(f3 "$T_TMP/tcw-red.sh" c-958)"
 
+# 7. SPL-7068 Fix 4: when no PAUSED inbox note arrived (causes 1-3 failed),
+# --gate passes if issue-end is onhold, no push is RUNNING, and the hub
+# confirms the lane's bound topic is paused.
+cat >"$T_TMP/hub-paused.sh" <<'EOF_HP'
+#!/usr/bin/env bash
+[ "$1" = "aaaaaaaa-0000-4000-8000-000000000001" ] && echo "HUM-10 2026-12-01T10:00:00Z"
+EOF_HP
+chmod +x "$T_TMP/hub-paused.sh"
+life c-960 onhold
+g="$(KSR_TOPIC_PAUSED_CMD="$T_TMP/hub-paused.sh" gate c-960)"
+eq "7a. no PAUSED note + issue-end onhold + hub says paused: passes" 0 "${g%%|*}"
+has "7a. exit gate names hub-paused" "exit gate: PAUSED hub-paused from HUM-10" "$g"
+g="$(KSR_TOPIC_PAUSED_CMD=false gate c-960)"
+eq "7b. RED CONTROL: hub says not paused, no PAUSED note: refused" 3 "${g%%|*}"
+has "7b. ...refused as missing ACCEPTED" "refused: no ACCEPTED" "$g"
+life c-961
+g="$(KSR_TOPIC_PAUSED_CMD="$T_TMP/hub-paused.sh" gate c-961)"
+eq "7c. hub says paused, no onhold issue-end: refused" 3 "${g%%|*}"
+life c-962 onhold
+mkdir -p "$SPOOL_ROOT/c-962/lifetime/push-master" && printf 'RUNNING\nsince=2026-12-01T10:02:00Z\n' >"$SPOOL_ROOT/c-962/lifetime/push-master/status"
+g="$(KSR_TOPIC_PAUSED_CMD="$T_TMP/hub-paused.sh" gate c-962)"
+eq "7d. hub says paused, push RUNNING: refused" 3 "${g%%|*}"
+
 t_done

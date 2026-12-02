@@ -98,6 +98,7 @@ do_spl_paused_seats_free() {
 # Task:/Topic:/Discussion:), plus a single-topic standing seat's heading.
 spl_paused_lane_topic() {
   local brief="$1/$2/lifetime/brief.md" line
+  declare -F spl_archived_seat_binding >/dev/null 2>&1 || return 0
   line="$(grep -m1 -E '^Ask-Topic:' "$brief" 2>/dev/null)"
   [[ -n "$line" ]] || line="$(grep -m1 -E '^[*]*(Task|Topic|Discussion)[*]*:' "$brief" 2>/dev/null)"
   [[ -n "$line" ]] || line="$(grep -m1 '^# ' "$brief" 2>/dev/null | grep -iE 'standing .*seat' | sed -E 's/^# [^:]*:/Topic:/')"
@@ -111,11 +112,26 @@ spl_paused_lane_topic() {
 # rotation, the restart and the watchdog takeover (spec 179 5.2 row 6).
 spl_paused_lane_why() {
   local id="$1" root="${2:-${SPOOL_ROOT:-/var/spool-hub}}" t p
+  declare -F spl_topic_paused >/dev/null 2>&1 || return 1
   spl_is_role_seat "$id" 2>/dev/null && return 1
   t="$(spl_paused_lane_topic "$root" "$id")"
   [[ -n "$t" ]] || return 1
   p="$(spl_topic_paused "$t")" || return 1
   printf 'topic %s paused by %s since %s\n' "${t:0:8}" "${p%% *}" "${p#* }"
+}
+
+# spl_paused_topic_seed_line ID [BRIEF]: rotation / restart seed backstop
+# (SPL-7068 Fix 4). Reads `spool lane --paused --topic <Ask-Topic>` via
+# spl_paused_lane_why; prints nothing when live, role seat, or hub silent.
+spl_paused_topic_seed_line() {
+  local id="$1" root="${SPOOL_ROOT:-/var/spool-hub}" why
+  why="$(spl_paused_lane_why "$id" "$root")" || return 0
+  printf '\n## Topic paused: snapshot, then /exit-clean (spec 179)\n\n'
+  printf 'PAUSED: %s. Do not post in the topic and do not continue new work.\n' "$why"
+  printf 'topic paused: snapshot, then /exit-clean:\n'
+  printf '1. Snapshot dirty/unpushed work: `ID=%s DRY_RUN=0 ./run -a do_spl_lane_wip_push`\n' "$id"
+  printf "2. End your issue onhold: \`AGENT_ID=%s LANE_ISSUE_OP=end LANE_ISSUE_STATUS=onhold LANE_ISSUE_REASON='discussion %s' DRY_RUN=0 ./run -a do_spl_lane_issue\`\n" "$id" "$why"
+  printf '3. Run `/exit-clean` (the exit gate passes on PAUSED).\n\n'
 }
 
 # spl_paused_seat_verdict ROOT ROW LIVE -> `free` (a safe point), `drain<TAB>why`

@@ -137,7 +137,7 @@ ksr_reporter() {
   fi
   if [ -z "$to" ] && [ -r "$life/brief.md" ] && grep -qiE "$KSR_HOLDER_RX" "$life/brief.md"; then
     to="$(ksr_lease_holder)"
-    if [ -n "$to" ]; then from=brief-lease; else echo "reporter: the brief names the dispatch lease holder, but the lease read failed; trying the next source" >&2; fi
+    if [ -n "$to" ]; then from="brief-lease"; else echo "reporter: the brief names the dispatch lease holder, but the lease read failed; trying the next source" >&2; fi
   fi
   if [ -z "$to" ] && [ -r "$life/prompt.txt" ]; then
     to="$(grep -oE "your spawner: spool-send\.sh --to ${SPOOL_AGENT_ID_RX}(@[A-Za-z0-9._-]+)?" "$life/prompt.txt" | sed -n 1p | sed 's/.* --to //')"
@@ -179,6 +179,26 @@ ksr_paused_why() {
     if [ -r "$f" ] && [ "$(sed -n 1p "$f")" = RUNNING ]; then echo "its push is RUNNING ($f); poll PUSH_CMD=status until it ends"; return 0; fi
   done
   return 0
+}
+
+# ksr_topic_paused_on_hub -> "<by> <at>" (rc 0) when the hub confirms this
+# lane's bound topic (Ask-Topic: / Task: / Topic: / Discussion:) is paused
+# (SPL-7068 Fix 4 backstop when the PAUSED inbox note did not arrive).
+ksr_topic_paused_on_hub() {
+  local brief="$SPOOL_ROOT/$ID/lifetime/brief.md" line tok out
+  [ -r "$brief" ] || return 1
+  line="$(grep -m1 -E '^Ask-Topic:' "$brief" 2>/dev/null)"
+  [ -n "$line" ] || line="$(grep -m1 -E '^[*]*(Task|Topic|Discussion)[*]*:' "$brief" 2>/dev/null)"
+  tok="$(printf '%s' "$line" | sed -nE 's/^[*]{0,2}(Ask-Topic|Task|Topic|Discussion)[*]{0,2}:[*_`[:space:]]*(dispatch-)?([0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9a-f]{8}).*/\3/Ip')"
+  [ -n "$tok" ] || return 1
+  if [ -n "${KSR_TOPIC_PAUSED_CMD:-}" ]; then
+    out="$($KSR_TOPIC_PAUSED_CMD "$tok" 2>/dev/null)" || return 1
+  elif [ "${SPOOL_TEST:-}" = 1 ]; then
+    return 1
+  else
+    out="$(SPOOL_ROOT="$SPOOL_ROOT" timeout 15 bash "$_here/spool-topic-paused-check.sh" --query "$tok" 2>/dev/null)" || return 1
+  fi
+  [ -n "$out" ] && printf '%s\n' "$out"
 }
 
 # The exit gate (see the header). 0 = may exit; 3 = refused, one line on stderr.
@@ -225,6 +245,13 @@ ksr_gate() {
   if [ -n "$pau_ts" ] && why="$(ksr_paused_why)" && [ -n "$why" ]; then
     [ -n "$acc_ts" ] || { echo "exit-clean refused: PAUSED $pau_id from $pau_from, but $why (nothing retired, closed or reported)" >&2; return 3; }
     pau_ts=""
+  fi
+  # SPL-7068 Fix 4: if no PAUSED inbox note arrived, allow self-close when
+  # issue-end is onhold, no push is RUNNING, and the hub confirms topic paused.
+  if [ -z "$pau_ts" ] && [ -z "$acc_ts" ] && [ -z "$(ksr_paused_why)" ]; then
+    if why="$(ksr_topic_paused_on_hub)"; then
+      pau_from="${why%% *}" pau_ts="${why#* }" pau_id="hub-paused"
+    fi
   fi
   if [ -n "$pau_ts" ]; then
     echo "exit gate: PAUSED $pau_id from $pau_from at $pau_ts: the discussion is paused, the issue is ended onhold (spec 179)" >&2

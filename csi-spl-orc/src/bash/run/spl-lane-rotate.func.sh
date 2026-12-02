@@ -1082,6 +1082,8 @@ ACK-COMMAND: $ack
    Without the ack within $((ROTATE_ACK_TIMEOUT / 60)) min you are closed and the previous session keeps the task.
 EOF
   spl_refactor_hold_seed_line "$id" "$brief" >>"$out"  # spec 166 B9: a refactor lane starts paused inside the hold, before step 4
+  declare -F spl_paused_topic_seed_line >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/spl-paused-seats-free.func.sh"
+  spl_paused_topic_seed_line "$id" "$brief" >>"$out"  # SPL-7068 Fix 4: lane-side backstop if the topic paused
   cat >> "$out" <<EOF
 4. Then continue the task where the previous session stopped. A result the previous session already sent (handoff section 3) is NOT sent again: when the task is done and waits for its verdict, stay idle and answer only send-backs.
 EOF

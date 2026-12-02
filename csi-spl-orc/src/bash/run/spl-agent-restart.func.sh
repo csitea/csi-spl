@@ -920,6 +920,8 @@ spl_ars_seed_text() {
   echo "   SPOOL_ROOT=$SPOOL_ROOT spool recv --as $id"
   if [[ -z "$ARS_SEAT" && -z "${WDT_BOXENV:-}" ]]; then spl_ars_seed_next "$id" "$brief"; fi
   spl_refactor_hold_seed_line "$id" "$brief"  # spec 166 B9: a refactor lane starts paused inside the hold
+  declare -F spl_paused_topic_seed_line >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/spl-paused-seats-free.func.sh"
+  spl_paused_topic_seed_line "$id" "$brief"  # SPL-7068 Fix 4: lane-side backstop if the topic paused
   echo
   if [[ -n "${WDT_BOXENV:-}" ]]; then spl_wdt_seat_section "$id"
   elif [[ -n "$brief" ]]; then echo "## A. Your brief ($brief)"; echo; head -c 6000 "$brief"; echo

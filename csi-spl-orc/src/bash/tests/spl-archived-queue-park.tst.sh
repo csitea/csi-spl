@@ -25,9 +25,11 @@
 #      parked too, so a put-back restores it.
 #   5. do_spl_archived_followup's row query skips a parked row.
 #   6. W1: the placer parks a head row whose brief's Issue: key is archived
-#      (its topic live), journal line before the decline.
+#      (its topic live), journal line before the decline; also when only
+#      do_spl_spawn_place's own files are loaded (no spl_park_load).
 #   7. W2: a failed issue read parks nothing (one WARN); a row whose topic is
-#      put back while its other binding (the key) cannot be read stays parked.
+#      put back while its other binding (the key) cannot be read stays parked;
+#      a row parked by its key, that key unreadable, stays parked (one WARN).
 #   8. W3: a row the placer parked first is not re-journaled nor turned
 #      failed by the park pass (one parked line per ask, under the lock).
 #   9. W5: a restored row keeps its flag (urgent; bypass and its owner
@@ -159,7 +161,11 @@ on() {  # <machine> <code> [env...]
     do_log() { echo "$*"; }
     source <(awk '"'"'/^spl_dry_run\(\) \{/,/^}/'"'"' "'"$PROJ_ROOT"'/lib/bash/funcs/spl-cloud-cnf.func.sh")
     source "'"$PROJ_ROOT"'/src/bash/run/spl-archived-queue-park.func.sh"
-    spl_park_load || exit 9
+    if [[ -n "${PARK_BARE:-}" ]]; then
+      for f in spl-lane-map spl-asks-open spl-spawn-queue spl-spawn-place; do source "'"$PROJ_ROOT"'/src/bash/run/$f.func.sh" || exit 9; done
+    else
+      spl_park_load || exit 9
+    fi
     '"$a"
 }
 park() { on "$1" do_spl_archived_queue_park "${@:2}"; }
@@ -173,7 +179,7 @@ put() {  # ID TOPIC SLUG KEY [CLASS] [DISCUSSION] [FLAG] [FLAG_MSG]
     ${7:+--flag "$7"} ${8:+--flag-msg "$8"} >/dev/null
 }
 pos() { HUB_DIR="$T/hub" "$T/bin/hub" ask list --fleet main | jq -r --arg i "$1" '.asks[] | select(.ask_id == $i) | .position'; }
-drop() { on pc 'spl_asks_init && spl_spawn_place_drop_archived c-001@box-desk "$(spl_spawn_q_rows | jq -c ".[] | select(.ask_id == \"'"$1"'\")")"; echo "rc=$?"' 2>&1; }
+drop() { on pc 'spl_asks_init && spl_spawn_place_drop_archived c-001@box-desk "$(spl_spawn_q_rows | jq -c ".[] | select(.ask_id == \"'"$1"'\")")"; echo "rc=$?"' "${@:2}" 2>&1; }
 A1=a1a1a1a1-0000-4000-8000-000000007085 A2=a2a2a2a2-0000-4000-8000-000000007085
 A3=a3a3a3a3-0000-4000-8000-000000007085 A4=a4a4a4a4-0000-4000-8000-000000007085
 put "$A1" aaaaaaaa row-a SPL-60
@@ -285,6 +291,13 @@ r="$(hubrow "$A6")"
 [[ "$(jq -r .state <<<"$r")" == declined && "$(jq -r .reason <<<"$r")" == "issue archived: SPL-90"*"parked (SPL-7085)"* ]] &&
   [[ "$(jq -r '.state + " " + .bind' <<<"$(jline "$A6")")" == "parked issue:SPL-90" ]] && grep -q 'rc=0' <<<"$out" &&
   pass "W1 PLACER: a head row whose Issue: key is archived (topic live) is not placed, journaled parked" || fail "W1 placer issue: $out | $r | $(jline "$A6")"
+A6s=a6c6a6c6-0000-4000-8000-000000007085
+put "$A6s" ffffffff row-fs SPL-90
+out="$(drop "$A6s" PARK_BARE=1)"
+[[ "$(jq -r .state <<<"$(hubrow "$A6s")")" == declined && "$(jq -r '.state + " " + .bind' <<<"$(jline "$A6s")")" == "parked issue:SPL-90" ]] &&
+  grep -q 'rc=0' <<<"$out" && ! grep -q 'command not found' <<<"$out" &&
+  pass "W1 PLACER standalone (do_spl_spawn_place's files only, no spl_park_load): the archived-issue row is parked" ||
+  fail "W1 placer standalone: $out | $(hubrow "$A6s") | $(jline "$A6s")"
 A6b=a6b6a6b6-0000-4000-8000-000000007085
 put "$A6b" ffffffff row-fb SPL-90
 chmod a-w "$T/pc/spool/asks/.parked.jsonl"
@@ -316,6 +329,17 @@ out="$(park pc DRY_RUN=0 2>&1)"
 : >"$T/badkeys.txt"
 out="$(park pc DRY_RUN=0 2>&1)"
 [[ "$(jq -r .state <<<"$(jline "$A8")")" == restored ]] && pass "W2 RESTORE: once the key reads live it is restored" || fail "W2 restore after: $out | $(jline "$A8")"
+
+A7k=a7c7a7c7-0000-4000-8000-000000007085
+printf 'SPL-93\twip\tarchived\n' >>"$T/issues.tsv"
+put "$A7k" 7c7c7c7c row-7k SPL-93
+park pc DRY_RUN=0 >/dev/null 2>&1
+[[ "$(jq -r '.state + " " + .bind' <<<"$(jline "$A7k")")" == "parked issue:SPL-93" ]] || fail "N2 setup: $(jline "$A7k")"
+echo SPL-93 >"$T/badkeys.txt"
+out="$(park pc DRY_RUN=0 2>&1)"
+[[ "$(jq -r .state <<<"$(jline "$A7k")")" == parked ]] && grep -q "ask ${A7k:0:8}: the hub state of issue:SPL-93 could not be read: stays parked" <<<"$out" &&
+  pass "N2 RESTORE: a row parked by its key, the key unreadable, stays parked with one WARN" || fail "N2 primary read: $out | $(jline "$A7k")"
+: >"$T/badkeys.txt"
 
 # 8. W3: the placer parked it first --------------------------------------------
 A9=a9a9a9a9-0000-4000-8000-000000007085

@@ -115,6 +115,10 @@ spl_park_issue_why() {  # ROW
   place="$(jq -r '.placement // ""' <<<"$1")"
   [[ -n "$place" ]] && brief="$(spl_spawn_place_brief "${place#*:}")"
   [[ -n "$brief" ]] || return 1
+  # the placer calls this without spl_park_load: lane-issue.inc.sh loads here
+  # shellcheck source=/dev/null # lane-issue.inc.sh, its path from PROJ_PATH
+  declare -F li_key_from_brief >/dev/null || . "$PROJ_PATH/src/bash/features/spawn-agents/lib/lane-issue.inc.sh" >&2 ||
+    { do_log "WARN ask $(jq -r '.ask_id[0:8]' <<<"$1"): lane-issue.inc.sh could not be loaded, its issue state is unknown: not parked" >&2; return 2; }
   key="$(li_key_from_brief "$brief")" || return 1
   case "$(spl_park_key_state "$key")" in
     archived) printf 'issue archived: %s is archived on the hub, so this row is not placed; parked (SPL-7085): it rejoins the back of its priority band once the issue is put back\tissue:%s' "$key" "$key" ;;
@@ -225,7 +229,7 @@ spl_park_set() {  # ASK_ID STATE NEW_ASK
   local j tmp
   j="$(spl_park_journal)"
   tmp="$(mktemp "$j.XXXXXX")" || return 1
-  chmod g+w "$tmp" 2>/dev/null || true
+  chmod g+rw "$tmp" 2>/dev/null || true
   jq -c --arg i "$1" --arg s "$2" --arg n "$3" --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
     'if .ask_id == $i and .state == "parked" then .state = $s | .new_ask = $n | .changed_at = $at else . end' "$j" >"$tmp" &&
     mv "$tmp" "$j" || { rm -f "$tmp"; return 1; }
@@ -239,8 +243,12 @@ spl_park_live_again() {  # LINE
   local bind rc=0 res
   bind="$(jq -r '.bind' <<<"$1")"
   case "$bind" in
-    topic:*) spl_spawn_topic_archived "${bind#topic:}" >/dev/null || rc=$?; (( rc == 1 )) || return 1 ;;
-    issue:*) [[ "$(spl_park_key_state "${bind#issue:}")" == live ]] || return 1 ;;
+    topic:*) spl_spawn_topic_archived "${bind#topic:}" >/dev/null || rc=$?
+      (( rc == 0 || rc == 1 )) || do_log "WARN ask $(jq -r '.ask_id[0:8]' <<<"$1"): the archive state of ${bind} could not be read: stays parked" >&2
+      (( rc == 1 )) || return 1 ;;
+    issue:*) res="$(spl_park_key_state "${bind#issue:}")"
+      [[ "$res" == failed ]] && do_log "WARN ask $(jq -r '.ask_id[0:8]' <<<"$1"): the hub state of ${bind} could not be read: stays parked" >&2
+      [[ "$res" == live ]] || return 1 ;;
     *) return 1 ;;
   esac
   rc=0; res="$(spl_park_why "$1")" || rc=$?

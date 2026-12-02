@@ -518,6 +518,7 @@
       @topic-pause="cardPause.set(true)"
       @topic-resume="cardPause.set(false)"
       @topic-free="cardFree.run($event)"
+      @topic-close="cardFree.close($event)"
       @topic-select="sel.toggle(null, true)"
     />
     <!-- spec 182 L3: Discussion loops…, mounted when picked -->
@@ -751,7 +752,7 @@ const cardPaused = computed(() => props.msg.is_parent !== 0 && Boolean(cardPause
 /* no entry where the hub refuses whoever asks: the lobby task's own card, an archived topic (R7 W1, W2) */
 const menuPause = computed(() => (props.topicMenu && isTopicCard(props.msg) && cardPause.offered.value ? { paused: cardPaused.value, allowed: cardPause.allowed.value } : undefined))
 /* spec 186 7.1.9 (SPL-7064): the same entry gate offers Free up resources and Close lanes */
-const cardFree = useTopicFree(() => String(props.msg.task_id || ''))
+const cardFree = useTopicFree(() => String(props.msg.task_id || ''), () => String(props.msg.msg_id || ''))
 
 /* the template refs: the row, the edit box, and the clip box with its content */
 const rowEl = ref<HTMLElement | null>(null)

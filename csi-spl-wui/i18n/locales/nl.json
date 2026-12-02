@@ -1191,8 +1191,21 @@
         "archived": "Een gearchiveerd onderwerp heeft geen agents om vrij te maken.",
         "lobby": "Maak één onderwerp vrij, niet de hele lobby.",
         "paused": "Dit onderwerp is gepauzeerd: de agents zijn al vrijgemaakt. Hervat het eerst.",
-        "failed": "De agents konden niet worden vrijgemaakt. Probeer het opnieuw."
-      }
+        "failed": "De agents konden niet worden vrijgemaakt. Probeer het opnieuw.",
+        "issue_topic": "De discussie over een onderwerp wordt tegelijk met het betreffende onderwerp afgesloten."
+      },
+      "close": "Sluiten",
+      "discard": "Weggooien",
+      "closed": "Onderwerp afgesloten: het is gearchiveerd en de beheerders hebben hun werk opgeslagen en zijn gestopt.",
+      "discarded": "Onderwerp verwijderd: de wachtende agentverzoeken zijn geannuleerd, het onderwerp is gearchiveerd en de agenten zijn gestopt."
+    },
+    "close_confirm": {
+      "close_title": "Onderwerpen sluiten ( {count} )?",
+      "close_body": "Ze zijn gearchiveerd en hun agenten hebben hun werk opgeslagen en zijn nu gestopt. De archiefpagina herstelt ze.",
+      "close_confirm": "Sluiten {count}",
+      "discard_title": "Onderwerpen ( {count} ) verwijderen?",
+      "discard_body": "Hun wachtende agentverzoeken worden geannuleerd, vervolgens gesloten: gearchiveerd, en de agenten stoppen ermee. Geannuleerde verzoeken worden niet opnieuw verwerkt.",
+      "discard_confirm": "Verwijder {count}"
     }
   },
   "notify": {
@@ -5033,7 +5046,9 @@
       "copy_failed": "De links konden niet worden gekopieerd",
       "free_up": "Vrijmaken",
       "freed": "Middelen vrijgemaakt: {done} van {total}",
-      "lanes_closed": "Banen gesloten: {done} van {total}"
+      "lanes_closed": "Banen gesloten: {done} van {total}",
+      "closed": "Gesloten: {done} van {total}",
+      "discarded": "Verworpen: {done} van {total}"
     }
   },
   "multicast": {

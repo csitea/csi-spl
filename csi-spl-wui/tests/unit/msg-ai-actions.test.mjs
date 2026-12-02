@@ -3,15 +3,17 @@
 // card kind with a right-click menu (topic row, issue / epic, through
 // aiSubject), and what each action sends: the
 // instruction post (same topic, quoting the source), the issue body, and the
-// calendar event body (POST /v1/calendar/events, spec 089 6.1.2).
+// calendar event body (POST /v1/calendar/events, spec 089 6.1.2). HUM-10
+// 274e8b18: Analyse is gone; Check report status posts the text of the
+// workspace's status check Qto doc, read at the pick, and nothing without it.
 // Run: node tests/unit/msg-ai-actions.test.mjs
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  AI_ACTIONS, AI_SUBJECT_KINDS, aiActionPost, aiCalendarRoute, aiEventBody, aiIssueBody, aiIssueRoute, aiMenuItems, aiPostTarget, aiSubject, createCalendarEvent, offersAiActions, withAiItems,
+  AI_ACTIONS, AI_SUBJECT_KINDS, STATUS_PROMPT_DOC_TITLE, aiActionPost, aiCalendarRoute, aiEventBody, aiIssueBody, aiIssueRoute, aiMenuItems, aiPostTarget, aiSubject, createCalendarEvent, offersAiActions, pickPromptDoc, withAiItems,
 } from '../../src/utils/msg-ai-actions.mjs'
 import { setTimeZoneSource } from '../../src/utils/date-iso.mjs'
 import { calEventDay } from '../../src/utils/calendar-drag.mjs'
@@ -22,6 +24,7 @@ const TASK = 'b6c742f0-163c-4833-b369-b918a2d56c34'
 const person = { msg_id: 'm-1', task_id: TASK, from: 'HUM-24', from_box: 'box-wui', channel: 'general', body: 'Ship the export\nby Friday', is_parent: 0 }
 const agent = { ...person, msg_id: 'm-2', from: 'c-002', from_box: 'box-a' }
 const where = { workspace: 'acme', link: 'https://example.com/t/' + TASK + '#m-1' }
+const LOCALES = readdirSync(join(WUI, 'i18n/locales')).filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -5))
 
 describe('a person\'s message and an agent\'s (HUM-10 643c30a8)', () => {
   it('offers the group on a person\'s message, a guest\'s, and a line a person typed at an agent', () => {
@@ -36,7 +39,7 @@ describe('a person\'s message and an agent\'s (HUM-10 643c30a8)', () => {
   })
   it('an agent\'s message, turned into an issue, credits the agent', () => {
     assert.match(aiIssueBody(agent, where).description, /msg `m-2`, by c-002@box-a/)
-    assert.match(aiActionPost(agent, 'ai-analyse', where), /by c-002@box-a/)
+    assert.match(aiActionPost(agent, 'ai-risks', where), /by c-002@box-a/)
   })
   it('a pending agent row has none either', () => {
     assert.equal(offersAiActions({ ...agent, pending: true }), false)
@@ -50,7 +53,7 @@ describe('a person\'s message and an agent\'s (HUM-10 643c30a8)', () => {
   })
   it('lists the seven actions in order, the group heading on the first', () => {
     const items = aiMenuItems(person)
-    assert.deepEqual(items.map((i) => i.id), ['ai-debate', 'ai-spec', 'ai-implement', 'ai-analyse', 'ai-issue', 'ai-risks', 'ai-calendar'])
+    assert.deepEqual(items.map((i) => i.id), ['ai-debate', 'ai-spec', 'ai-implement', 'ai-status', 'ai-issue', 'ai-risks', 'ai-calendar'])
     assert.equal(items[0].groupKey, 'feed.msg_menu.ai.group')
     assert.equal(items.filter((i) => i.groupKey).length, 1)
     for (const i of items) assert.match(i.labelKey, /^feed\.msg_menu\.ai\.[a-z]+$/)
@@ -59,7 +62,12 @@ describe('a person\'s message and an agent\'s (HUM-10 643c30a8)', () => {
     for (const loc of ['en', 'bg', 'fi', 'he', 'uk']) {
       const ai = JSON.parse(src(`i18n/locales/${loc}.json`)).feed.msg_menu.ai
       for (const a of AI_ACTIONS) assert.ok(ai[a.key], `${loc} ${a.key}`)
-      assert.ok(ai.group && ai.failed, loc)
+      assert.ok(ai.group && ai.failed && ai.prompt_missing, loc)
+      assert.equal(ai.analyse, undefined, `${loc}: Analyse is gone`)
+    }
+    for (const loc of LOCALES) {
+      const ai = JSON.parse(src(`i18n/locales/${loc}.json`)).feed.msg_menu.ai
+      assert.ok(ai.status && ai.prompt_missing, loc)
     }
     assert.equal(JSON.parse(src('i18n/locales/en.json')).feed.msg_menu.ai.issue, 'Turn into an issue')
   })
@@ -69,9 +77,9 @@ describe('a person\'s message and an agent\'s (HUM-10 643c30a8)', () => {
 })
 
 describe('the post', () => {
-  it('Analyse quotes the source and carries the instruction', () => {
-    const text = aiActionPost(person, 'ai-analyse', where)
-    assert.match(text, /^\*\*AI action: Analyse\*\* \(ai-action=analyse\): reply with an analysis of this message\./)
+  it('Find risks quotes the source and carries the instruction', () => {
+    const text = aiActionPost(person, 'ai-risks', where)
+    assert.match(text, /^\*\*AI action: Find risks\*\* \(ai-action=risks\): reply with the risks of this message\./)
     assert.match(text, new RegExp(`Source: workspace \\*\\*acme\\*\\*, topic \`${TASK}\`, msg \`m-1\`, by HUM-24@box-wui - https://example\\.com/t/${TASK}#m-1`))
     assert.match(text, /\n\n> Ship the export\n> by Friday$/)
   })
@@ -85,7 +93,7 @@ describe('the post', () => {
     assert.equal(aiActionPost(person, 'nope'), '')
   })
   it('a long body is cut in the quote', () => {
-    const text = aiActionPost({ ...person, body: 'x'.repeat(2000) }, 'ai-analyse')
+    const text = aiActionPost({ ...person, body: 'x'.repeat(2000) }, 'ai-risks')
     assert.ok(text.length < 900, String(text.length))
     assert.match(text, /…$/)
   })
@@ -93,6 +101,50 @@ describe('the post', () => {
     assert.deepEqual(aiPostTarget(person), { taskId: TASK, channel: 'general' })
     assert.deepEqual(aiPostTarget({ ...person, channel: '#ops' }), { taskId: TASK, channel: 'ops' })
     assert.deepEqual(aiPostTarget({ ...person, channel: null }), { taskId: TASK, channel: '' })
+  })
+})
+
+describe('Check report status (HUM-10 274e8b18)', () => {
+  const prompt = { doc: 'd7850703-f30e-410a-bea3-fe2bd05819e8', title: STATUS_PROMPT_DOC_TITLE, rev: 22, text: '# 1. Prerequisites\n\nWhat is the status of this topic?' }
+  it('replaces Analyse in the list, a post action with no instruction in code', () => {
+    assert.equal(AI_ACTIONS.some((a) => a.key === 'analyse' || a.id === 'ai-analyse'), false)
+    const a = AI_ACTIONS.find((x) => x.id === 'ai-status')
+    assert.equal(a.mode, 'post')
+    assert.equal(a.promptDoc, true)
+    assert.equal(a.instruction, '')
+    assert.equal(JSON.parse(src('i18n/locales/en.json')).feed.msg_menu.ai.status, 'Check report status')
+  })
+  it('the doc text goes into the post, with the doc it came from, the source and the quote', () => {
+    const text = aiActionPost(person, 'ai-status', where, prompt)
+    assert.match(text, /^\*\*AI action: Check report status\*\* \(ai-action=status\): follow the prompt below, read from Qto doc "Status check prompt - spool-hub \(generic\)" \(doc `d7850703-f30e-410a-bea3-fe2bd05819e8`, rev 22\)\./)
+    assert.match(text, /\n\n# 1\. Prerequisites\n\nWhat is the status of this topic\?\n\nSource: workspace \*\*acme\*\*, topic/)
+    assert.match(text, /\n\n> Ship the export\n> by Friday$/)
+  })
+  it('no prompt, or a prompt with no text, posts nothing', () => {
+    assert.equal(aiActionPost(person, 'ai-status', where), '')
+    assert.equal(aiActionPost(person, 'ai-status', where, null), '')
+    assert.equal(aiActionPost(person, 'ai-status', where, { ...prompt, text: '  \n ' }), '')
+  })
+  it('the doc is the one titled so in the workspace; none or two is refused', () => {
+    const doc = { id: 'd1', title: STATUS_PROMPT_DOC_TITLE }
+    assert.equal(STATUS_PROMPT_DOC_TITLE, 'Status check prompt - spool-hub (generic)')
+    assert.equal(pickPromptDoc([{ id: 'x', title: 'Handbook' }, doc]), doc)
+    assert.equal(pickPromptDoc([{ id: 'x', title: 'Handbook' }]), null)
+    assert.equal(pickPromptDoc([doc, { ...doc, id: 'd2' }]), null)
+    assert.equal(pickPromptDoc(null), null)
+  })
+  it('wired: read at the pick through the doctree client, an empty post is never sent, the bar reads it once', () => {
+    const run = src('src/utils/msg-ai-run.ts')
+    assert.match(run, /export async function readPromptDoc\(/)
+    assert.match(run, /pickPromptDoc\(await client\.list\(\)\)/)
+    assert.match(run, /if \(!text\) throw Object\.assign\(new Error\('nothing to post'\)/)
+    assert.ok(run.indexOf("if (!text) throw") < run.indexOf('await deps.send(text'), 'the empty check comes before the send')
+    assert.match(run, /'prompt_missing' \? PROMPT_MISSING_KEY/)
+    const bar = src('src/composables/useTopicBulkActions.ts')
+    assert.match(bar, /run\.readPromptDoc\(api\)/)
+    assert.match(bar, /prompt === null \? false : each\(/)
+    /* the selection bar's AI actions menu lists AI_ACTIONS (spec 186 7.1.8) */
+    assert.match(src('src/components/TopicBulkAiMenu.vue'), /const items = AI_ACTIONS\.map\(/)
   })
 })
 
@@ -173,7 +225,7 @@ describe('Add to calendar', () => {
 describe('every message menu, one rule (t1 b6c742f0, HUM-10 14dc0232)', () => {
   const base = [{ id: 'open' }, { id: 'copy' }, { id: 'delete' }]
   const ids = (list) => list.map((i) => i.id)
-  const SEVEN = ['ai-debate', 'ai-spec', 'ai-implement', 'ai-analyse', 'ai-issue', 'ai-risks', 'ai-calendar']
+  const SEVEN = ['ai-debate', 'ai-spec', 'ai-implement', 'ai-status', 'ai-issue', 'ai-risks', 'ai-calendar']
   it('desktop: the menu\'s own entries, then the seven', () => {
     assert.deepEqual(ids(withAiItems(base, person)), ['open', 'copy', 'delete', ...SEVEN])
   })
@@ -211,7 +263,7 @@ describe('every message menu, one rule (t1 b6c742f0, HUM-10 14dc0232)', () => {
 })
 
 describe('every card with a right-click menu, one adapter per kind (HUM-10 643c30a8)', () => {
-  const SEVEN = ['ai-debate', 'ai-spec', 'ai-implement', 'ai-analyse', 'ai-issue', 'ai-risks', 'ai-calendar']
+  const SEVEN = ['ai-debate', 'ai-spec', 'ai-implement', 'ai-status', 'ai-issue', 'ai-risks', 'ai-calendar']
   const ids = (list) => list.map((i) => i.id)
   const issue = {
     kind: 'issue', key: 'SPL-12', title: 'Export as PDF', description: 'Weekly, from the reports page.',

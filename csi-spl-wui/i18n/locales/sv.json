@@ -837,11 +837,12 @@
         "debate": "Debattera",
         "spec": "Specifikation",
         "implement": "Implementera",
-        "analyse": "Analysera",
+        "status": "Kontrollera rapportstatus",
         "issue": "Gör om till ärende",
         "risks": "Hitta risker",
         "calendar": "Lägg till i kalendern",
-        "failed": "AI-åtgärden gick inte igenom. Försök igen."
+        "failed": "AI-åtgärden gick inte igenom. Försök igen.",
+        "prompt_missing": "Prompten för statuskontroll kunde inte läsas från sitt Qto-dokument. Inget publicerades."
       },
       "add_to_note": "Lägg till i anteckning",
       "export_pdf": "Exportera till PDF",

@@ -1,16 +1,21 @@
 // t1 b6c742f0 (HUM-10; csitea 41261a3f HUM-24): a message has an "AI
-// actions" group in its right-click menu - Debate, Spec, Implement, Analyse,
-// Turn into an issue, Find risks, Add to calendar. HUM-10 643c30a8: an
-// agent's message too, and every card with a right-click menu. Analyse posts
-// the instruction, quoting the message, as the member's reply in the same
-// topic; Add to calendar creates a calendar event from it and opens its week
-// on /calendar.
+// actions" group in its right-click menu - Debate, Spec, Implement, Check
+// report status, Turn into an issue, Find risks, Add to calendar. HUM-10
+// 643c30a8: an agent's message too, and every card with a right-click menu.
+// Find risks posts the instruction, quoting the message, as the member's
+// reply in the same topic; Add to calendar creates a calendar event from it
+// and opens its week on /calendar. HUM-10 274e8b18: Analyse is gone; Check
+// report status posts the text of the workspace's Qto doc "Status check
+// prompt - spool-hub (generic)", read at the pick, and nothing without it.
 //
 // Against the lde mock (no hub), a 1280x800 desktop:
 //   - a right-click on a person's reply lists the group and its 7 items
 //   - a right-click on an agent's reply lists them too (643c30a8)
 //   - control: a still-pending (unsent) row lists none of them
-//   - Analyse adds a post "AI action: Analyse" quoting the reply
+//   - Find risks adds a post "AI action: Find risks" quoting the reply
+//   - Check report status with no such Qto doc (the mock's seed) shows the
+//     refusal and posts nothing; with the doc (seeded in the tab's mock
+//     doctree) it posts the doc's text
 //   - Add to calendar lands on /calendar with an item titled from the reply
 //   - a 390 px phone sheet has one AI actions entry (Delete stays last);
 //     picking it turns the sheet into the seven actions
@@ -21,7 +26,7 @@
 //     in the right pane (GRK-03's) has it
 //   - views/issue: an issue discussion comment has it
 //   - views/flow: a Flow entry's menu has it, a person's and an agent's;
-//     Analyse opens the DM and posts there
+//     Find risks opens the DM and posts there
 //   - views/search: a person's hit has it, an agent's too
 //
 // HUM-10 643c30a8 ("actually add them to every card which has right click
@@ -29,12 +34,12 @@
 //   (cards/home-topic and cards/sidebar-topic, the Topics list rows, went
 //   with the Topics view: owner HUM-10, t1 e4bfddb1)
 //   - cards/issue: an issue row's menu ends with six (no "Turn into an
-//     issue"); Analyse posts in the issue's discussion
+//     issue"); Find risks posts in the issue's discussion
 //   - cards/epic: an epic in the sidebar ends with the six
 //   - views/phone: the Flow sheet has one AI actions entry that turns into
 //     the seven
 //
-// Control: before this change there is no msg-menu-ai-analyse, so every
+// Control: before this change there is no msg-menu-ai-risks, so every
 // check after the first menu FAILS; before 14dc0232 the Flow entry had no
 // menu and the search row menu no AI entries, so every views/flow and
 // views/search check FAILS; before 643c30a8 every agent check and every
@@ -63,7 +68,7 @@ const EXTRA = [
   row(AGENT, 2, 'ai-actions agent reply', 0, 'c-007', 'box-a'),
   { ...row(PENDING, 3, 'ai-actions still sending', 0, 'HUM-1', 'box-wui'), pending: true, waiting: true },
 ]
-const AI_IDS = ['ai-debate', 'ai-spec', 'ai-implement', 'ai-analyse', 'ai-issue', 'ai-risks', 'ai-calendar']
+const AI_IDS = ['ai-debate', 'ai-spec', 'ai-implement', 'ai-status', 'ai-issue', 'ai-risks', 'ai-calendar']
 /* an issue / epic is not turned into an issue (643c30a8) */
 const AI_ISSUE_IDS = AI_IDS.filter((id) => id !== 'ai-issue')
 /* the mock tenant (src/utils/mock-data.mjs) */
@@ -75,6 +80,19 @@ const DM_PATH = '/dm/' + encodeURIComponent('GRK-03@box-a')
 const FLOW = '[data-testid=sidebar-panel-flow] [data-testid=left-list][data-mode=flow]'
 const flowEntry = (id) => `${FLOW} [data-testid=left-entry][data-msg-id="${id}"]`
 const HIT = '[data-test=search-results] [data-test=search-row][data-type=messages]'
+/* the mock doctree's saved state (-doctree-mock.ts save / restore) holding one
+   doc titled as the status check prompt (msg-ai-actions.mjs STATUS_PROMPT_DOC_TITLE) */
+const STATUS_DOC = '5a7c0c1e-0000-4000-8000-000000000001'
+const STATUS_DOC_STATE = {
+  seq: 100, placeSeq: 1, folders: [], docIn: [], place: [['dn-' + STATUS_DOC, 1]],
+  docs: [{
+    id: STATUS_DOC, title: 'Status check prompt - spool-hub (generic)', description: '', rev: 3, root: 'r0', updated: '2026-12-02T16:00:00Z',
+    items: [
+      { id: 'r0', parent: '', ord: 1, title: '', body: '', attrs: {}, rev: 1 },
+      { id: 'i1', parent: 'r0', ord: 1, title: 'Status', body: 'What is the status of this topic?\n', attrs: {}, rev: 1 },
+    ],
+  }],
+}
 
 
 const results = []
@@ -233,16 +251,38 @@ try {
   if (pending) await closeMenu(p)
 
   await menuItems(p, `${card(HUMAN)} .msg-body`)
-  await p.click('[data-testid=msg-menu-ai-analyse]')
+  await p.click('[data-testid=msg-menu-ai-risks]')
   const posted = await until(p, () => [...document.querySelectorAll('article.msg')].some((e) => e.getClientRects().length
-    && /AI action: Analyse/.test(e.textContent) && /Export the weekly report as PDF/.test(e.textContent)), null, 8000)
-  ok('Analyse adds a post that carries the instruction and quotes the message', posted)
+    && /AI action: Find risks/.test(e.textContent) && /Export the weekly report as PDF/.test(e.textContent)), null, 8000)
+  ok('Find risks adds a post that carries the instruction and quotes the message', posted)
   const post = await p.evaluate(() => {
-    const el = [...document.querySelectorAll('article.msg')].find((e) => /AI action: Analyse/.test(e.textContent))
+    const el = [...document.querySelectorAll('article.msg')].find((e) => /AI action: Find risks/.test(e.textContent))
     return el ? { task: el.closest('[data-task-id]')?.getAttribute('data-task-id') || '', text: el.textContent.replace(/\s+/g, ' ').slice(0, 400) } : null
   })
-  ok('the post names its source message', Boolean(post && post.text.includes('reply with an analysis of this message') && post.text.includes(HUMAN)), post)
+  ok('the post names its source message', Boolean(post && post.text.includes('reply with the risks of this message') && post.text.includes(HUMAN)), post)
   ok('no AI action error shows', !(await p.$('[data-testid=msg-ai-error]')))
+
+  /* HUM-10 274e8b18: Check report status reads its Qto doc at the pick. The
+     mock's seed has no such doc: the refusal shows and nothing is posted. */
+  const statusLabel = (await menuItems(p, `${card(HUMAN)} .msg-body`)) && await p.$eval('[data-testid=msg-menu-ai-status]', (el) => el.textContent.trim()).catch(() => '')
+  ok('the status action reads Check report status', statusLabel === 'Check report status', statusLabel)
+  await p.click('[data-testid=msg-menu-ai-status]').catch(() => {})
+  const refused = await until(p, () => /status check prompt could not be read/i.test(document.querySelector('[data-testid=msg-ai-error]')?.textContent || ''), null, 8000)
+  ok('no status check Qto doc: the refusal shows', refused)
+  await sleep(800)
+  const statusPosts = () => [...document.querySelectorAll('article.msg')].filter((e) => /AI action: Check report status/.test(e.textContent)).length
+  ok('no status check Qto doc: nothing is posted', (await p.evaluate(statusPosts)) === 0)
+
+  /* the doc in this tab's mock doctree (its sessionStorage copy, -doctree-mock.ts restore): the post carries its text */
+  await p.evaluate((state) => { try { sessionStorage.setItem('spool.mock.doctree', JSON.stringify(state)) } catch { /* */ } }, STATUS_DOC_STATE)
+  ok('the topic view opens again', await openTopic(p))
+  await sleep(400)
+  await menuItems(p, `${card(HUMAN)} .msg-body`)
+  await p.click('[data-testid=msg-menu-ai-status]').catch(() => {})
+  const statusPosted = await until(p, () => [...document.querySelectorAll('article.msg')].some((e) => e.getClientRects().length
+    && /AI action: Check report status/.test(e.textContent) && /What is the status of this topic\?/.test(e.textContent) && /Export the weekly report as PDF/.test(e.textContent)), null, 8000)
+  ok('Check report status posts the Qto doc\'s text, quoting the message', statusPosted)
+  ok('no AI action error shows after the status post', !(await p.$('[data-testid=msg-ai-error]')))
 
   await menuItems(p, `${card(HUMAN)} .msg-body`)
   await p.click('[data-testid=msg-menu-ai-calendar]')
@@ -257,11 +297,11 @@ try {
   ok('phone: the topic view opens', await openTopic(p))
   await sleep(400)
   const sheet = await menuItems(p, `${card(HUMAN)} .msg-body`)
-  ok('phone: the sheet has one AI actions entry, not the seven', Array.isArray(sheet) && sheet.includes('ai-more') && !sheet.includes('ai-analyse'), sheet)
+  ok('phone: the sheet has one AI actions entry, not the seven', Array.isArray(sheet) && sheet.includes('ai-more') && !sheet.includes('ai-status'), sheet)
   const del = Array.isArray(sheet) ? sheet.findIndex((id) => id === 'delete' || id === 'delete-topic') : -1
   ok('phone: Delete, when offered, stays last', del < 0 || del === sheet.length - 1, sheet)
   await p.click('[data-testid=msg-menu-ai-more]').catch(() => {})
-  const swapped = await until(p, () => Boolean(document.querySelector('[data-testid=msg-menu-ai-analyse]')), null, 4000)
+  const swapped = await until(p, () => Boolean(document.querySelector('[data-testid=msg-menu-ai-status]')), null, 4000)
   const now = swapped ? await p.$$eval(`${menu} [role=menuitem]`, (els) => els.map((e) => String(e.getAttribute('data-testid') || '').replace(/^msg-menu-/, ''))) : []
   ok('phone: picking it shows the seven actions in the same sheet', JSON.stringify(now) === JSON.stringify(AI_IDS), now)
   await closeMenu(p)
@@ -320,11 +360,11 @@ try {
   }
   const issueRow = await menuOf(v, `[data-test=issues-row][data-key="${key}"]`, 'issue-menu')
   ok('cards/issue: an issue row menu keeps Edit first, then the 6 AI actions', Array.isArray(issueRow) && issueRow[0] === 'edit' && hasIssueGroup(issueRow) && !issueRow.includes('ai-issue'), issueRow)
-  await v.click('[data-testid=issue-menu-ai-analyse]').catch(() => {})
+  await v.click('[data-testid=issue-menu-ai-risks]').catch(() => {})
   await sleep(600)
   await v.click(`[data-test=issues-row][data-key="${key}"] .issues-c-key`).catch(() => {})
-  const issuePosted = await until(v, () => [...document.querySelectorAll('[data-test=issues-comment]')].some((c) => /AI action: Analyse/.test(c.textContent) && /AI actions on a comment/.test(c.textContent)), null, 10000)
-  ok('cards/issue: Analyse posts in the issue\'s discussion, quoting it', issuePosted)
+  const issuePosted = await until(v, () => [...document.querySelectorAll('[data-test=issues-comment]')].some((c) => /AI action: Find risks/.test(c.textContent) && /AI actions on a comment/.test(c.textContent)), null, 10000)
+  ok('cards/issue: Find risks posts in the issue\'s discussion, quoting it', issuePosted)
   ok('cards/issue: no AI action error shows', !(await v.$('[data-test=issues-list-error]')))
   await v.keyboard.press('Escape')
   await go(v, '/issues', '[data-testid=sidebar-epic][data-key="SPL-1"]')
@@ -343,11 +383,11 @@ try {
   ok('views/flow: an agent\'s entry lists the 7 AI actions', Array.isArray(flowA) && flowA[0] === 'original' && hasGroup(flowA), flowA)
   await closeMenuOf(v, 'flow-menu')
   await menuOf(v, flowEntry(DM_CARD), 'flow-menu')
-  await v.click('[data-testid=flow-menu-ai-analyse]')
+  await v.click('[data-testid=flow-menu-ai-risks]')
   const flowOnDm = await until(v, (path) => decodeURIComponent(location.pathname).endsWith(decodeURIComponent(path)), DM_PATH, 10000)
   const flowPosted = await until(v, () => [...document.querySelectorAll('article.msg')].some((e) => e.getClientRects().length
-    && /AI action: Analyse/.test(e.textContent) && /Direct ping/.test(e.textContent)), null, 10000)
-  ok('views/flow: Analyse opens the message\'s DM and posts there, quoting it', flowOnDm && flowPosted, { flowOnDm, flowPosted, path: await v.evaluate(() => location.pathname) })
+    && /AI action: Find risks/.test(e.textContent) && /Direct ping/.test(e.textContent)), null, 10000)
+  ok('views/flow: Find risks opens the message\'s DM and posts there, quoting it', flowOnDm && flowPosted, { flowOnDm, flowPosted, path: await v.evaluate(() => location.pathname) })
   ok('views/flow: no AI action error shows', !(await v.$('[data-testid=msg-ai-error]')))
 
   /* 4. search results */
@@ -365,9 +405,9 @@ try {
   ok('views/phone: the Flow list opens', await openFlow(v))
   await sleep(400)
   const flowSheet = await menuOf(v, flowEntry(DM_CARD), 'flow-menu')
-  ok('views/phone: the Flow sheet has one AI actions entry, not the seven', Array.isArray(flowSheet) && flowSheet.includes('ai-more') && !flowSheet.includes('ai-analyse'), flowSheet)
+  ok('views/phone: the Flow sheet has one AI actions entry, not the seven', Array.isArray(flowSheet) && flowSheet.includes('ai-more') && !flowSheet.includes('ai-status'), flowSheet)
   await v.click('[data-testid=flow-menu-ai-more]').catch(() => {})
-  const flowSwapped = await until(v, () => Boolean(document.querySelector('[data-testid=flow-menu-ai-analyse]')), null, 4000)
+  const flowSwapped = await until(v, () => Boolean(document.querySelector('[data-testid=flow-menu-ai-status]')), null, 4000)
   const flowNow = flowSwapped ? await v.$$eval('[data-testid=flow-menu] [role=menuitem]', (els) => els.map((e) => String(e.getAttribute('data-testid') || '').replace(/^flow-menu-/, ''))) : []
   ok('views/phone: picking it shows the seven actions in the same sheet', JSON.stringify(flowNow) === JSON.stringify(AI_IDS), flowNow)
   await closeMenuOf(v, 'flow-menu')

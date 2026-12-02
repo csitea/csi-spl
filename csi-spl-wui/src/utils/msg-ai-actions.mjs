@@ -23,16 +23,42 @@ import { HUB_WRITE_TIMEOUT_MS } from './fetch-timeouts.mjs'
  *
  * The instruction is English on purpose: the desk reads it, it is not a
  * label. The labels are `feed.msg_menu.ai.*`.
+ *
+ * HUM-10 274e8b18 (msg 6aa1f2b4): "Analyse" is gone; "Check report status"
+ * (`promptDoc`) has no instruction in code: at click time it reads the
+ * workspace's Qto doc titled STATUS_PROMPT_DOC_TITLE and posts that doc's
+ * current text (msg-ai-run.ts readPromptDoc), so an edit of the doc changes
+ * the prompt with no deploy. A doc that cannot be read posts nothing.
  */
 export const AI_ACTIONS = [
   { id: 'ai-debate', icon: 'users', key: 'debate', mode: 'post', name: 'Debate', instruction: 'run an agent panel debate on this message' },
   { id: 'ai-spec', icon: 'file-text', key: 'spec', mode: 'post', name: 'Spec', instruction: 'write a spec from this message' },
   { id: 'ai-implement', icon: 'bot', key: 'implement', mode: 'post', name: 'Implement', instruction: 'build what this message asks for (a lane)' },
-  { id: 'ai-analyse', icon: 'search', key: 'analyse', mode: 'post', name: 'Analyse', instruction: 'reply with an analysis of this message' },
+  { id: 'ai-status', icon: 'activity', key: 'status', mode: 'post', name: 'Check report status', instruction: '', promptDoc: true },
   { id: 'ai-issue', icon: 'issues', key: 'issue', mode: 'issue', name: 'Turn into an issue', instruction: '' },
   { id: 'ai-risks', icon: 'alert-triangle', key: 'risks', mode: 'post', name: 'Find risks', instruction: 'reply with the risks of this message' },
   { id: 'ai-calendar', icon: 'calendar', key: 'calendar', mode: 'calendar', name: 'Add to calendar', instruction: '' },
 ]
+
+/**
+ * The Qto doc a `promptDoc` action reads, by its title in the reader's own
+ * workspace (owner msg 6aa1f2b4: "from the qto doc store doc named with the
+ * following name"). Each workspace keeps its own copy under this title.
+ */
+export const STATUS_PROMPT_DOC_TITLE = 'Status check prompt - spool-hub (generic)'
+
+/**
+ * The one doc of `docs` titled `title`, or null when there is none or more
+ * than one (an ambiguous prompt is refused, never guessed).
+ * @template {{ id: string, title: string }} D
+ * @param {D[] | null | undefined} docs
+ * @param {string} [title]
+ * @returns {D | null}
+ */
+export function pickPromptDoc(docs, title = STATUS_PROMPT_DOC_TITLE) {
+  const hits = (Array.isArray(docs) ? docs : []).filter((d) => d && String(d.title || '').trim() === title)
+  return hits.length === 1 ? hits[0] : null
+}
 
 const QUOTE_MAX = 600
 const TITLE_MAX = 120
@@ -196,16 +222,23 @@ export function aiPostTarget(msg) {
 
 /**
  * The post a `post` action sends: the instruction, the source, the quote.
+ * A `promptDoc` action's instruction is `prompt`, the Qto doc's text read at
+ * click time; without that text it posts nothing ('').
  * @param {unknown} msg
  * @param {string} actionId
  * @param {{ workspace?: string, link?: string }} [where]
- * @returns {string} '' for an unknown or non-post action
+ * @param {{ doc: string, title: string, rev: number, text: string } | null} [prompt]
+ * @returns {string} '' for an unknown or non-post action, or a promptDoc action with no prompt text
  */
-export function aiActionPost(msg, actionId, where = {}) {
+export function aiActionPost(msg, actionId, where = {}, prompt = null) {
   const a = aiAction(actionId)
   const m = msg && typeof msg === 'object' ? msg : null
   if (!a || a.mode !== 'post' || !m) return ''
-  return [`**AI action: ${a.name}** (ai-action=${a.key}): ${a.instruction}.`, sourceLine(m, where), quoted(m.body)].filter(Boolean).join('\n\n')
+  if (!a.promptDoc) return [`**AI action: ${a.name}** (ai-action=${a.key}): ${a.instruction}.`, sourceLine(m, where), quoted(m.body)].filter(Boolean).join('\n\n')
+  const text = String((prompt && prompt.text) || '').trim()
+  if (!text) return ''
+  const from = `Qto doc "${String(prompt.title || '')}" (doc \`${String(prompt.doc || '')}\`, rev ${Number(prompt.rev) || 0})`
+  return [`**AI action: ${a.name}** (ai-action=${a.key}): follow the prompt below, read from ${from}.`, text, sourceLine(m, where), quoted(m.body)].filter(Boolean).join('\n\n')
 }
 
 /** the message's first line, without its markdown lead, cut to a title */

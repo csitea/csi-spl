@@ -20,10 +20,13 @@
  * menu's seven (TopicBulkAiMenu.vue): seven more buttons would not fit a
  * phone's one-row bar. A pick runs on each topic's opening message, as a
  * topic row's pick does (useAiListRun runTopic), but opens nothing
- * (msg-ai-run doAiAction): Debate, Spec, Implement, Analyse and Find risks
- * post in each topic; Turn into an issue and Add to calendar create one
- * issue or event per topic and the snackbar counts them. A message the
- * single menu offers no AI actions on (no known author) is refused.
+ * (msg-ai-run doAiAction): Debate, Spec, Implement, Check report status and
+ * Find risks post in each topic; Turn into an issue and Add to calendar
+ * create one issue or event per topic and the snackbar counts them. A
+ * message the single menu offers no AI actions on (no known author) is
+ * refused. Check report status reads its Qto doc once per run (HUM-10
+ * 274e8b18, msg 3edb96f3); a doc that cannot be read posts in no topic and
+ * the snackbar says so.
  */
 import { ref } from 'vue'
 import { useTopicSelect } from '~/composables/useTopicSelect'
@@ -35,6 +38,7 @@ import { writeClipboard } from '~/utils/clipboard.mjs'
 import { useTopicBulkNotice } from '~/composables/useTopicBulkNotice'
 import { useChannelStore } from '~/stores/channel'
 import type { TopicPick, TopicSelectAction } from '~/stores/topicSelect'
+import type { AiPrompt } from '~/utils/msg-ai-actions.mjs'
 
 /** What the Delete confirm answered: delete, archive instead, or cancel (null). */
 export type TopicBulkDeleteAnswer = 'delete' | 'archive' | null
@@ -112,17 +116,29 @@ export function useTopicBulkActions() {
   registerAction({ id: 'archive', icon: 'archive', labelKey: 'topic_select.bulk.archive', local: true, run: () => each('topic_select.bulk.archived', archiveOne) })
   registerAction({ id: 'copy-link', icon: 'copy', labelKey: 'topic_select.bulk.copy_link', local: true, run: (sel) => copyLinks(sel) })
   registerAction({ id: 'delete', icon: 'delete', labelKey: 'topic_select.bulk.delete', local: true, run: () => bulkDelete() })
-  registerAction(useTopicBulkAi(api, each))
+  registerAction(useTopicBulkAi(api, each, () => store.count))
 }
 
 /** The AI actions button: its menu opens under it; a pick runs on every ticked topic's opening message. */
-function useTopicBulkAi(api: ReturnType<typeof useSpoolApi>, each: (key: string, fn: (p: TopicPick) => Promise<unknown>) => Promise<boolean>): TopicSelectAction {
+function useTopicBulkAi(api: ReturnType<typeof useSpoolApi>, each: (key: string, fn: (p: TopicPick) => Promise<unknown>) => Promise<boolean>, count: () => number): TopicSelectAction {
   const deps = { api, localePath: useLocalePath(), send: useChannelStore().send }
-  async function aiOne(id: string, p: TopicPick) {
+  const { tell } = useTopicBulkNotice()
+  async function aiOne(id: string, p: TopicPick, prompt?: AiPrompt) {
     const root = ((await api.getTopic(p.task_id, { limit: 1 }))?.messages || [])[0]
     if (!root) throw Object.assign(new Error('no such topic'), { status: 404, token: 'not_found' })
     const { doAiAction } = await import('~/utils/msg-ai-run')
-    await doAiAction(id, root, deps)
+    await doAiAction(id, root, { ...deps, prompt })
+  }
+  /** a promptDoc action's prompt, read once for every ticked topic; undefined = none needed, null = unreadable */
+  async function promptFor(id: string): Promise<AiPrompt | null | undefined> {
+    const [{ aiAction }, run] = await Promise.all([import('~/utils/msg-ai-actions.mjs'), import('~/utils/msg-ai-run')])
+    if (!aiAction(id)?.promptDoc) return undefined
+    try {
+      return await run.readPromptDoc(api)
+    } catch {
+      tell(run.PROMPT_MISSING_KEY, 0, count())
+      return null
+    }
   }
   async function run(): Promise<boolean> {
     const r = document.querySelector('[data-test=topic-select-act-ai]')?.getBoundingClientRect()
@@ -130,7 +146,9 @@ function useTopicBulkAi(api: ReturnType<typeof useSpoolApi>, each: (key: string,
       aiAsk.value = { x: r ? r.left : 0, y: r ? r.bottom : 0, answer: resolve }
     })
     aiAsk.value = null
-    return id ? each('issues_bulk.result_ok', (p) => aiOne(id, p)) : false
+    if (!id) return false
+    const prompt = await promptFor(id)
+    return prompt === null ? false : each('issues_bulk.result_ok', (p) => aiOne(id, p, prompt))
   }
   return { id: 'ai', icon: 'bot', labelKey: 'feed.msg_menu.ai.group', local: true, run }
 }

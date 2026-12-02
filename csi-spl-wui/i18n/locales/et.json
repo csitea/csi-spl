@@ -837,11 +837,12 @@
         "debate": "Arutelu",
         "spec": "Spetsifikatsioon",
         "implement": "Teosta",
-        "analyse": "Analüüsi",
+        "status": "Kontrolli aruande olekut",
         "issue": "Tee sellest probleem (issue)",
         "risks": "Leia riskid",
         "calendar": "Lisa kalendrisse",
-        "failed": "AI toiming ei õnnestunud. Proovi uuesti."
+        "failed": "AI toiming ei õnnestunud. Proovi uuesti.",
+        "prompt_missing": "Olekukontrolli viipa ei õnnestunud Qto dokumendist lugeda. Midagi ei postitatud."
       },
       "add_to_note": "Lisa märkmesse",
       "export_pdf": "Ekspordi PDF-ina",

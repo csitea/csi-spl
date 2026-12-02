@@ -886,7 +886,10 @@ declare module '~/utils/swipe-archive.mjs' {
 
 declare module '~/utils/msg-ai-actions.mjs' {
   export type AiActionMode = 'post' | 'issue' | 'calendar'
-  export interface AiActionDef { id: string, icon: import('~/utils/uiIcons').UiIconName, key: string, mode: AiActionMode, name: string, instruction: string }
+  export interface AiActionDef { id: string, icon: import('~/utils/uiIcons').UiIconName, key: string, mode: AiActionMode, name: string, instruction: string, promptDoc?: boolean }
+  export const STATUS_PROMPT_DOC_TITLE: string
+  export function pickPromptDoc<D extends { id: string, title: string }>(docs: D[] | null | undefined, title?: string): D | null
+  export interface AiPrompt { doc: string, title: string, rev: number, text: string }
   export const AI_ACTIONS: AiActionDef[]
   export function aiAction(id: string): AiActionDef | null
   export type AiSubjectKind = 'msg' | 'topic' | 'issue'
@@ -897,7 +900,7 @@ declare module '~/utils/msg-ai-actions.mjs' {
   export const AI_MORE: { id: 'ai-more', icon: 'bot', labelKey: string }
   export function withAiItems<T extends { id: string }>(base: T[], msg: unknown, opts?: { sheet?: boolean, only?: boolean }): (T | { id: string, icon: import('~/utils/uiIcons').UiIconName, labelKey: string, groupKey?: string })[]
   export function aiPostTarget(msg: unknown): { taskId: string, channel: string }
-  export function aiActionPost(msg: unknown, actionId: string, where?: { workspace?: string, link?: string }): string
+  export function aiActionPost(msg: unknown, actionId: string, where?: { workspace?: string, link?: string }, prompt?: AiPrompt | null): string
   export function aiIssueBody(msg: unknown, where?: { workspace?: string, link?: string }): { title: string, description: string }
   export function aiIssueRoute(key: string): { path: string, query: Record<string, string> }
   export interface AiEventBody { title: string, description: string, starts_at: string, ends_at: string, topic_id: string }

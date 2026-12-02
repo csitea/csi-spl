@@ -911,10 +911,25 @@ list of all of the links whhich were selected into the clipboard" (msg
   opening message (`getTopic(task, {limit: 1})`, as a topic row's pick,
   `useAiListRun` `runTopic`) through `msg-ai-run.ts` `doAiAction`, the
   single action's work without its page open: Debate, Spec, Implement,
-  Analyse and Find risks post in each topic; Turn into an issue and Add to
-  calendar create one issue or event per topic and open nothing (the
-  snackbar counts them). A topic whose opener the single menu offers no AI
-  actions on (`offersAiActions`) is refused.
+  Check report status and Find risks post in each topic; Turn into an issue
+  and Add to calendar create one issue or event per topic and open nothing
+  (the snackbar counts them). A topic whose opener the single menu offers no
+  AI actions on (`offersAiActions`) is refused.
+- **Check report status** (owner HUM-10, t1 `274e8b18`: msg `6aa1f2b4`
+  "remove the right click analyse on the topic and card msg level, but add
+  the check report status action", msg `3edb96f3` "add also the same action
+  into the actions of the multicast selection board", msg `4fe9c3fe` "uder
+  the AI actions button"). It replaces Analyse in `AI_ACTIONS`, so in every
+  card menu and in this menu. Its instruction is not in code: at the pick it
+  reads the reader's workspace's Qto doc titled `Status check prompt -
+  spool-hub (generic)` (`STATUS_PROMPT_DOC_TITLE`, one doc of that title;
+  `msg-ai-run.ts` `readPromptDoc`, the doctree list and subtree routes) and
+  posts the doc's current text as markdown, naming the doc and its rev; an
+  edit of the doc changes the prompt with no deploy. No such doc, two of
+  them, no access or an empty doc posts nothing and shows "The status check
+  prompt could not be read from its Qto doc. Nothing was posted."
+  (`feed.msg_menu.ai.prompt_missing`). The bar reads the doc once per run;
+  a failed read posts in no topic and keeps the selection.
 - **Local.** These four run in the WUI on the single action's own calls,
   so each registers with `local: true` and a `topic_select` frame never
   names it (the hub knows only `multicast`, 7.1.2).
@@ -936,8 +951,8 @@ list of all of the links whhich were selected into the clipboard" (msg
   Archive has no Undo; the Archive page restores the topics.
 - **Test.** `csi-spl-wui/tests/e2e/topic-select-bulk.test.mjs` (1280x800,
   the mock): the button order, Copy link's clipboard, Archive with one
-  refused topic, Delete's Cancel and Delete, AI actions -> Analyse posting
-  in each topic.
+  refused topic, Delete's Cancel and Delete, AI actions -> Check report
+  status posting the Qto doc's text in each topic.
 
 ## 8. Related specs
 
@@ -1006,6 +1021,7 @@ the shared part; the priority action, its route and its tests are 153's.
 | v0.6 | this commit | S1: select, then Multicast (msgs `5fdfff6c`, `656b2576`, `4b3833e7`; addendum `ae2caeb2`) |
 | v0.7 | SPL-6741 | 4.9: the Omnibox's send multicasts to the selection when 2+ are ticked (msg `f0a3b378`) |
 | v0.8 | SPL-6983 | 7.1.8: the bar's Archive, Copy link and Delete (t1 `7058517f`, msgs `0783271e`, `db6305d6`, `918addfb`); AI actions (poll `6b996ccc`, msg `1dc95ac8`) |
+| v0.9 | SPL-7082 | 7.1.8: Check report status replaces Analyse, its prompt read from a Qto doc (t1 `274e8b18`, msgs `6aa1f2b4`, `3edb96f3`, `4fe9c3fe`) |
 
 ### 10.1 Changes in v0.6
 

@@ -837,11 +837,12 @@
         "debate": "Debatteren",
         "spec": "Specificatie",
         "implement": "Implementeren",
-        "analyse": "Analyseren",
+        "status": "Rapportstatus controleren",
         "issue": "Omzetten in issue",
         "risks": "Risico's vinden",
         "calendar": "Toevoegen aan agenda",
-        "failed": "De AI-actie is niet gelukt. Probeer het opnieuw."
+        "failed": "De AI-actie is niet gelukt. Probeer het opnieuw.",
+        "prompt_missing": "De prompt voor de statuscontrole kon niet uit het Qto-document worden gelezen. Er is niets geplaatst."
       },
       "add_to_note": "Aan notitie toevoegen",
       "export_pdf": "Exporteren naar PDF",

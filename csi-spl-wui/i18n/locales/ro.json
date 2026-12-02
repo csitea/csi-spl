@@ -837,11 +837,12 @@
         "debate": "Dezbatere",
         "spec": "Specificație",
         "implement": "Implementează",
-        "analyse": "Analizează",
+        "status": "Verifică starea raportului",
         "issue": "Transformă în tichet (issue)",
         "risks": "Găsește riscuri",
         "calendar": "Adaugă în calendar",
-        "failed": "Acțiunea AI nu a reușit. Încercați din nou."
+        "failed": "Acțiunea AI nu a reușit. Încercați din nou.",
+        "prompt_missing": "Promptul de verificare a stării nu a putut fi citit din documentul său Qto. Nu s-a publicat nimic."
       },
       "add_to_note": "Adaugă la notiță",
       "export_pdf": "Exportă în PDF",

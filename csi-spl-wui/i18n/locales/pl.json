@@ -837,11 +837,12 @@
         "debate": "Debata",
         "spec": "Specyfikacja",
         "implement": "Zaimplementuj",
-        "analyse": "Analizuj",
+        "status": "Sprawdź status raportu",
         "issue": "Zamień w zgłoszenie",
         "risks": "Znajdź ryzyka",
         "calendar": "Dodaj do kalendarza",
-        "failed": "Akcja AI nie powiodła się. Spróbuj ponownie."
+        "failed": "Akcja AI nie powiodła się. Spróbuj ponownie.",
+        "prompt_missing": "Nie udało się odczytać monitu o sprawdzenie statusu z dokumentu Qto. Nic nie zostało opublikowane."
       },
       "add_to_note": "Dodaj do notatki",
       "export_pdf": "Eksportuj do PDF",

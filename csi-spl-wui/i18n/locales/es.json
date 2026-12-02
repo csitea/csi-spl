@@ -837,11 +837,12 @@
         "debate": "Debatir",
         "spec": "Especificar",
         "implement": "Implementar",
-        "analyse": "Analizar",
+        "status": "Comprobar el estado del informe",
         "issue": "Convertir en incidencia",
         "risks": "Buscar riesgos",
         "calendar": "Añadir al calendario",
-        "failed": "La acción de IA no se completó. Inténtalo de nuevo."
+        "failed": "La acción de IA no se completó. Inténtalo de nuevo.",
+        "prompt_missing": "No se pudo leer el prompt de comprobación de estado del documento Qto. No se publicó nada."
       },
       "add_to_note": "Añadir a una nota",
       "export_pdf": "Exportar a PDF",

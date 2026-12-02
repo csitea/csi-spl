@@ -10,9 +10,12 @@
 //   D  Delete asks first: "Delete the selected topics (3)?"; Cancel keeps the
 //      3 topics and the selection; Delete removes all 3, the selection empties
 //      and the snackbar reads "Deleted: 3 of 3"
-//   I  AI actions opens the menu of the card menu's seven; Analyse on 2 topics
-//      posts "AI action: Analyse" in each topic, the selection empties and the
-//      snackbar reads "Done: 2 of 2."
+//   I  AI actions opens the menu of the card menu's seven, Check report
+//      status among them and no Analyse (HUM-10 274e8b18, msgs 3edb96f3,
+//      4fe9c3fe); Check report status on 2 topics posts "AI action: Check
+//      report status" with the text of the workspace's status check Qto doc
+//      (seeded in the tab's mock doctree) in each topic, the selection
+//      empties and the snackbar reads "Done: 2 of 2."
 //
 // Red control (SPL-6983): the file fails with the bar's useTopicBulkActions()
 // call removed (B, C, A, D and I find no button).
@@ -30,6 +33,19 @@ const CH_COPY = 's186-bulk-copy'
 const CH_ARCH = 's186-bulk-archive'
 const CH_DEL = 's186-bulk-delete'
 const CH_AI = 's186-bulk-ai'
+/* the mock doctree's saved state (-doctree-mock.ts restore): one doc titled as
+   the status check prompt (msg-ai-actions.mjs STATUS_PROMPT_DOC_TITLE) */
+const STATUS_DOC = '5a7c0c1e-0000-4000-8000-000000000002'
+const STATUS_DOC_STATE = {
+  seq: 100, placeSeq: 1, folders: [], docIn: [], place: [['dn-' + STATUS_DOC, 1]],
+  docs: [{
+    id: STATUS_DOC, title: 'Status check prompt - spool-hub (generic)', description: '', rev: 3, root: 'r0', updated: '2026-12-02T16:00:00Z',
+    items: [
+      { id: 'r0', parent: '', ord: 1, title: '', body: '', attrs: {}, rev: 1 },
+      { id: 'i1', parent: 'r0', ord: 1, title: 'Status', body: 'What is the status of this topic?\n', attrs: {}, rev: 1 },
+    ],
+  }],
+}
 
 const results = []
 const ok = (name, pass, ev) => {
@@ -176,17 +192,21 @@ async function topicHas(p, ch, t, text) {
 }
 
 async function aiActions(d) {
+  /* before the page's first doctree read: the mock restores this state on it */
+  await d.evaluate((state) => { try { sessionStorage.setItem('spool.mock.doctree', JSON.stringify(state)) } catch { /* */ } }, STATUS_DOC_STATE)
   const ts = await seed(d, CH_AI, ['bulk ai one', 'bulk ai two'])
   await d.waitForSelector(card(ts[1].msg_id), { visible: true, timeout: 10000 })
   ok('I: the header tick selects the 2 topics', await tickAll(d, 2), await bar(d))
   await act(d, 'ai').catch(() => {})
   const menu = await until(d, () => document.querySelectorAll('[data-testid^=topic-bulk-ai-ai-]').length === 7, null, 4000)
   ok('I: AI actions opens the menu of the seven', menu, await d.evaluate(() => [...document.querySelectorAll('[data-testid^=topic-bulk-ai-]')].map((e) => e.getAttribute('data-testid'))))
-  await d.click('[data-testid=topic-bulk-ai-ai-analyse]').catch(() => {})
-  ok('I: Analyse empties the selection (no bar)', await until(d, () => !document.querySelector('[data-test=topic-select-bar]'), null, 8000), await bar(d))
+  const ids = await d.evaluate(() => [...document.querySelectorAll('[data-testid^=topic-bulk-ai-ai-]')].map((e) => e.getAttribute('data-testid')))
+  ok('I: the menu has Check report status and no Analyse', ids.includes('topic-bulk-ai-ai-status') && !ids.includes('topic-bulk-ai-ai-analyse'), ids)
+  await d.click('[data-testid=topic-bulk-ai-ai-status]').catch(() => {})
+  ok('I: Check report status empties the selection (no bar)', await until(d, () => !document.querySelector('[data-test=topic-select-bar]'), null, 8000), await bar(d))
   ok('I: the snackbar reads "Done: 2 of 2."', await until(d, () => document.querySelector('[data-testid=topic-bulk-toast-text]')?.textContent?.trim() === 'Done: 2 of 2.', null, 3000), await toast(d))
-  const seen = [await topicHas(d, CH_AI, ts[0], 'AI action: Analyse'), await topicHas(d, CH_AI, ts[1], 'AI action: Analyse')]
-  ok('I: each topic holds the "AI action: Analyse" post', seen.every(Boolean), seen)
+  const seen = [await topicHas(d, CH_AI, ts[0], 'What is the status of this topic?'), await topicHas(d, CH_AI, ts[1], 'What is the status of this topic?')]
+  ok('I: each topic holds the "AI action: Check report status" post with the doc\'s text', seen.every(Boolean), seen)
 }
 
 async function desktop(browser, base) {

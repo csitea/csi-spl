@@ -837,11 +837,12 @@
         "debate": "Väittely",
         "spec": "Määrittely",
         "implement": "Toteuta",
-        "analyse": "Analysoi",
+        "status": "Tarkista raportin tila",
         "issue": "Muuta tiketiksi",
         "risks": "Etsi riskit",
         "calendar": "Lisää kalenteriin",
-        "failed": "AI-toiminto ei onnistunut. Yritä uudelleen."
+        "failed": "AI-toiminto ei onnistunut. Yritä uudelleen.",
+        "prompt_missing": "Tilan tarkistuskehotetta ei voitu lukea sen Qto-dokumentista. Mitään ei lähetetty."
       },
       "add_to_note": "Lisää muistiinpanoon",
       "export_pdf": "Vie PDF-tiedostoksi",

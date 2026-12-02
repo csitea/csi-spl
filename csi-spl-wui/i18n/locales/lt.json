@@ -837,11 +837,12 @@
         "debate": "Diskusija",
         "spec": "Specifikacija",
         "implement": "Įgyvendinti",
-        "analyse": "Analizuoti",
+        "status": "Tikrinti ataskaitos būseną",
         "issue": "Paversti užduotimi (issue)",
         "risks": "Rasti rizikas",
         "calendar": "Pridėti į kalendorių",
-        "failed": "DI veiksmas nepavyko. Bandykite dar kartą."
+        "failed": "DI veiksmas nepavyko. Bandykite dar kartą.",
+        "prompt_missing": "Būsenos patikros raginimo nepavyko perskaityti iš jo Qto dokumento. Niekas nepaskelbta."
       },
       "add_to_note": "Pridėti prie užrašo",
       "export_pdf": "Eksportuoti į PDF",

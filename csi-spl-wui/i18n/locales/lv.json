@@ -837,11 +837,12 @@
         "debate": "Debates",
         "spec": "Specifikācija",
         "implement": "Īstenot",
-        "analyse": "Analizēt",
+        "status": "Pārbaudīt atskaites statusu",
         "issue": "Pārvērst par problēmu (issue)",
         "risks": "Atrast riskus",
         "calendar": "Pievienot kalendāram",
-        "failed": "MI darbība neizdevās. Mēģiniet vēlreiz."
+        "failed": "MI darbība neizdevās. Mēģiniet vēlreiz.",
+        "prompt_missing": "Statusa pārbaudes uzvedni neizdevās nolasīt no tās Qto dokumenta. Nekas netika publicēts."
       },
       "add_to_note": "Pievienot piezīmei",
       "export_pdf": "Eksportēt uz PDF",

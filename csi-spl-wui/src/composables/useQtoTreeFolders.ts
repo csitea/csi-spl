@@ -93,34 +93,89 @@ function folderNav(st: FolderState, opts: QtoTreeFoldersOpts) {
 }
 
 const REVEAL_BATCH = 6
+const REVEAL_LIMIT = 120
 
 function hasLoadedDoc(nodesAt: Record<string, DocNode[]>, doc: string): boolean {
   return Object.values(nodesAt).some((list) => list.some((n) => n.doc === doc))
 }
 
-function unloadedFolders(nodesAt: Record<string, DocNode[]>): string[] {
+function unloadedFolders(nodesAt: Record<string, DocNode[]>, tried: Set<string>): string[] {
   const out: string[] = []
   for (const list of Object.values(nodesAt)) {
     for (const n of list) {
-      if (n.kind === 'folder' && n.child_count > 0 && !(n.id in nodesAt)) out.push(n.id)
+      if (n.kind === 'folder' && n.child_count > 0 && !tried.has(n.id)) out.push(n.id)
     }
   }
   return out
 }
 
-async function findDocInFolders(opts: {
+type CrawlState = {
+  tried: Set<string>
+  crawled: Record<string, DocNode[]>
+  parentOf: Record<string, string>
+  frontier: string[]
+}
+
+function stepCrawl(res: PromiseSettledResult<{ id: string, nodes: DocNode[] }>[], doc: string, cs: CrawlState): string {
+  for (const r of res) {
+    if (r.status !== 'fulfilled') continue
+    const { id, nodes } = r.value
+    cs.crawled[id] = nodes
+    for (const n of nodes) {
+      if (n.doc === doc) return id
+      if (n.kind !== 'folder') continue
+      cs.parentOf[n.id] = id
+      if (n.child_count > 0 && !cs.tried.has(n.id)) cs.frontier.push(n.id)
+    }
+  }
+  return ''
+}
+
+function commitAncestors(st: FolderState, foundAt: string, cs: CrawlState) {
+  const nextNodes = { ...st.nodesAt.value }
+  const nextInfo = { ...st.folderOf.value }
+  for (let p = foundAt; p && p in cs.crawled; p = cs.parentOf[p] || '') {
+    const list = cs.crawled[p]
+    nextNodes[p] = list
+    for (const n of list) if (n.kind === 'folder') nextInfo[n.id] = { name: n.name, parent: p }
+  }
+  st.folderOf.value = nextInfo
+  st.nodesAt.value = nextNodes
+}
+
+type RevealOpts = {
   doc: string
   active: () => string
+  docs: () => DocHead[]
   st: FolderState
+  client: () => DocTreeClient
   loadNodes: (parent: string) => Promise<void>
   stale: () => boolean
-}) {
-  if (!opts.st.nodesOff.value && !('' in opts.st.nodesAt.value)) await opts.loadNodes('')
-  while (!opts.stale() && opts.active() === opts.doc && !opts.st.nodesOff.value && !hasLoadedDoc(opts.st.nodesAt.value, opts.doc)) {
-    const next = unloadedFolders(opts.st.nodesAt.value)
-    if (!next.length) break
-    await Promise.all(next.slice(0, REVEAL_BATCH).map((id) => opts.loadNodes(id)))
+}
+
+async function findDocInFolders(opts: RevealOpts): Promise<boolean> {
+  const { st, doc } = opts
+  if (!st.nodesOff.value && !('' in st.nodesAt.value)) await opts.loadNodes('')
+  if (opts.stale() || opts.active() !== doc || st.nodesOff.value) return false
+  if (hasLoadedDoc(st.nodesAt.value, doc)) return true
+  const docs = opts.docs()
+  if (docs.length && !docs.some((d) => d.id === doc)) return false
+  const cs: CrawlState = { tried: new Set<string>(Object.keys(st.nodesAt.value)), crawled: {}, parentOf: {}, frontier: [] }
+  cs.frontier = unloadedFolders(st.nodesAt.value, cs.tried)
+  let reads = 0
+  while (cs.frontier.length && reads < REVEAL_LIMIT && !opts.stale() && opts.active() === doc) {
+    const batch = cs.frontier.splice(0, REVEAL_BATCH).filter((id) => !cs.tried.has(id))
+    if (!batch.length) continue
+    for (const id of batch) cs.tried.add(id)
+    reads += batch.length
+    const res = await Promise.allSettled(batch.map((id) => opts.client().nodes(id).then((r) => ({ id, nodes: r.nodes }))))
+    if (opts.stale() || opts.active() !== doc) return false
+    const found = stepCrawl(res, doc, cs)
+    if (!found) continue
+    commitAncestors(st, found, cs)
+    return true
   }
+  return false
 }
 
 /** a folder's row and the `/` row */
@@ -181,6 +236,7 @@ export function useQtoTreeFolders(opts: QtoTreeFoldersOpts) {
   const nav = folderNav(st, opts)
   let revealSeq = 0
   let refreshWait: Promise<void> | null = null
+  let lastMiss = ''
 
   async function refreshLoaded() {
     const p = Promise.all([...new Set(['', ...Object.keys(st.nodesAt.value)])].map(nav.loadNodes)).then(() => {})
@@ -193,8 +249,18 @@ export function useQtoTreeFolders(opts: QtoTreeFoldersOpts) {
     const mine = ++revealSeq
     if (refreshWait) await refreshWait
     if (mine !== revealSeq || opts.active() !== doc) return
-    await findDocInFolders({ doc, active: opts.active, st, loadNodes: nav.loadNodes, stale: () => mine !== revealSeq })
-    if (mine === revealSeq && opts.active() === doc) nav.reveal(doc)
+    if (hasLoadedDoc(st.nodesAt.value, doc)) {
+      nav.reveal(doc)
+      return
+    }
+    const missKey = doc + ':' + opts.docs().map((d) => d.id).sort().join('|')
+    if (missKey === lastMiss) return
+    const found = await findDocInFolders({
+      doc, active: opts.active, docs: opts.docs, st, client: opts.client, loadNodes: nav.loadNodes, stale: () => mine !== revealSeq,
+    })
+    if (mine !== revealSeq || opts.active() !== doc) return
+    if (found) nav.reveal(doc)
+    else if (!st.nodesOff.value && '' in st.nodesAt.value) lastMiss = missKey
   }
 
   /* the list changed (a create, a rename, a delete): the loaded folders read again */
@@ -203,10 +269,10 @@ export function useQtoTreeFolders(opts: QtoTreeFoldersOpts) {
     if (opts.active()) await revealDoc(opts.active())
   }, { immediate: true })
 
-  /* the active document changed (cold load or in-app navigation): load and expand its folders */
+  /* the active document changed (in-app navigation): load and expand its folders */
   watch(() => opts.active(), (doc) => {
     if (doc) void revealDoc(doc)
-  }, { immediate: true })
+  })
 
   return { ...st, ...nav, ...folderRows(st), ...folderEdits(st, nav, opts) }
 }

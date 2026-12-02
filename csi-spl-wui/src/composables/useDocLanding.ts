@@ -101,7 +101,9 @@ export function useDocLanding({ rootEl, barEl, items, anchor, say, narrow, tocOp
   }
 
   const route = useRoute()
-  watch(() => route.hash, (hash) => {
+  const openedDoc = String(route.query?.doc || '')
+  watch(() => [String(route.query?.doc || ''), route.hash] as const, ([doc, hash], [prevDoc]) => {
+    if (doc !== prevDoc || (openedDoc && doc !== openedDoc)) return
     if (!items.value.length || !hash || hash.length < 2) return
     void nextTick().then(openAnchor)
   }, { flush: 'post' })

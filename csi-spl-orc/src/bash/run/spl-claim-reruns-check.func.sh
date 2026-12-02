@@ -19,10 +19,11 @@
 # @description parentheses), `$`, a backtick, a leading `~` or `#`, a path that is
 # @description absolute or leaves the tree, a stage that is no allow-listed
 # @description reader (grep, ls, wc, head, tail, cat, sort, uniq, cut, tr, find,
-# @description sed, awk, jq, git log/show/ls-tree/ls-files/rev-parse/grep/
-# @description diff/...) and a reader's writing or running options (sort -o,
-# @description find -exec, sed -i or a w/e/r script, awk > | system getline,
-# @description git --output/--ext-diff). `2>/dev/null` is dropped; the runner
+# @description sed, git log/show/ls-tree/ls-files/rev-parse/grep/diff/...;
+# @description no awk, no jq) and a reader's writing or running options, a
+# @description long one by any prefix (sort -o/-T, find -exec, sed -i or a
+# @description w/e/r script, git --output/--ext-diff/-O, --files0-from); sed
+# @description always runs with --sandbox. `2>/dev/null` is dropped; the runner
 # @description keeps stderr. A guard, not a sandbox. A timeout is `SKIP`; a
 # @description stage that exits non-zero (a grep or git grep/diff: above 1) is a
 # @description DIFF. (4) Prints MATCH or DIFF per claim: a result that starts with
@@ -242,7 +243,7 @@ _spl_crc_compare() {
 # number N: a one-line output whose first word is a number must be N, else N non-empty lines
 _spl_crc_verdict() {
   local want="$1" got="$2" lines="$3" first item n checked=0
-  first="$(head -1 <<<"$got")"; first="${first%%[[:space:]]*}"
+  first="$(head -1 <<<"$got")"; first="${first#"${first%%[![:space:]]*}"}"; first="${first%%[[:space:]]*}"
   if [[ "$want" =~ ^([0-9]+)([[:space:]]|$) ]]; then
     n="${BASH_REMATCH[1]}"
     if (( lines == 1 )) && [[ "$first" =~ ^[0-9]+$ ]]; then

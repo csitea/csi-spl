@@ -17,9 +17,12 @@ Refused (never run): `;` `&` `&&` `||` `<` `>` `(` `)` a newline, `$` and a
 backtick (unquoted or in double quotes), an unquoted `#` or `~` starting a
 word, an unmatched quote; a redirect other than `2>/dev/null` (dropped: the
 runner keeps stderr itself); a path that is absolute or resolves outside
-<root>; any command that is not an allow-listed reader, and per reader the
-options and scripts that write or run (sort -o, find -exec, sed w/e/-i, awk
->/|/system/getline, git --output/--ext-diff, ...). A guard, not a sandbox.
+<root> (an attached option value and a symlink included); any command that
+is not an allow-listed reader (no awk, no jq: a language is not a reader), and
+per reader the options and scripts that write or run (sort -o/-T, find -exec,
+sed -i/w/e/r, git --output/--ext-diff/-O, --files0-from, ...); a long option
+matches as getopt_long does, by any unambiguous prefix. sed always runs with
+--sandbox, so GNU sed itself refuses e, r and w. A guard, not a sandbox.
 """
 
 import glob
@@ -52,10 +55,8 @@ READERS = {
     "readlink",
     "stat",
     "du",
-    "jq",
     "find",
     "sed",
-    "awk",
     "git",
 }
 OPS = set(";&|<>()\n")
@@ -217,39 +218,72 @@ def expand(words, cwd):
     return argv
 
 
-def inside(root, cwd, arg):
-    """False when an arg (or an option's =value) is an absolute path or a .. path leaving root."""
+def _values(arg):
+    """The arg, an option's =value, and every tail of a short cluster (-f../x: f../x, ../x, ...)."""
     vals = [arg]
     if arg.startswith("-") and "=" in arg:
         vals.append(arg.split("=", 1)[1])
-    for v in vals:
-        if v.startswith("/") or re.match(r"^-[A-Za-z]+/", v):
+    if re.match(r"^-[A-Za-z0-9]", arg):
+        k = 1
+        while k < len(arg) and arg[k].isalnum():
+            k += 1
+            vals.append(arg[k:])
+    return [v for v in vals if v]
+
+
+def inside(root, cwd, arg):
+    """False when an arg, an option's =value or an attached value is absolute, or resolves
+    (.. or a symlink) outside root."""
+    for v in _values(arg):
+        if v.startswith("/"):
             return False
-        if re.search(r"(^|/)\.\.(/|$)", v):
-            full = os.path.normpath(
-                os.path.join(cwd, re.sub(r"^-[A-Za-z]+(?=\.\.)", "", v))
-            )
-            if full != root and not full.startswith(root + os.sep):
+        full = os.path.join(cwd, v)
+        if re.search(r"(^|/)\.\.(/|$)", v) or os.path.lexists(full):
+            real = os.path.realpath(full)
+            if real != root and not real.startswith(root + os.sep):
                 return False
     return True
 
 
+# long options that exist under their own name and also prefix a refused one: an exact name
+# wins in getopt_long and git's parse-options (git diff --text is not --textconv)
+EXACT = {"--text", "--filter", "--file"}
+
+
+def long_is(a, long_opts):
+    """True when a long option names one of long_opts, whole or by a prefix (getopt_long)."""
+    name = a.split("=", 1)[0]
+    if name in long_opts:
+        return True
+    return (
+        len(name) > 2
+        and name not in EXACT
+        and any(lo.startswith(name) for lo in long_opts)
+    )
+
+
 def opt_has(argv, letters, long_opts):
-    """True when an option before `--` is in long_opts or is a short cluster holding one of letters."""
+    """True when an option before `--` names one of long_opts (any prefix) or is a short
+    cluster holding one of letters."""
     for a in argv[1:]:
         if a == "--":
             return False
         if a.startswith("--"):
-            if a.split("=", 1)[0] in long_opts:
+            if long_is(a, long_opts):
                 return True
         elif a.startswith("-") and len(a) > 1 and any(ch in letters for ch in a[1:]):
             return True
     return False
 
 
-_RE = r"/(?:[^/\\\n]|\\.)*/I?"
+# a bracket expression is one unit: a delimiter inside [...] does not end the regex
+_BRACKET = r"\[\^?\]?(?:\[:[a-z]+:\]|[^\]\n])*\]"
+_RE = r"/(?:" + _BRACKET + r"|[^/\\\n\[]|\\.)*/I?"
 _ADDR = r"(?:\d+|\$|" + _RE + r")"
-_SUBST = r"s(?P<d>[^\\\n\w\s])(?:(?!(?P=d))[^\\\n]|\\.)*(?P=d)(?:(?!(?P=d))[^\\\n]|\\.)*(?P=d)[gpiIm0-9]*"
+_SUBST = (
+    r"s(?P<d>[^\\\n\w\s\[])(?:" + _BRACKET + r"|(?!(?P=d))[^\\\n\[]|\\.)*(?P=d)"
+    r"(?:(?!(?P=d))[^\\\n]|\\.)*(?P=d)[gpiIm0-9]*"
+)
 _Y = r"y(?P<e>[^\\\n\w\s])(?:(?!(?P=e))[^\\\n])*(?P=e)(?:(?!(?P=e))[^\\\n])*(?P=e)"
 SED_CMD = re.compile(
     r"\s*(?:" + _ADDR + r"(?:\s*,\s*" + _ADDR + r")?)?\s*!?\s*"
@@ -293,6 +327,7 @@ def _sed_args(argv):
                     "--null-data",
                     "--posix",
                     "--separate",
+                    "--sandbox",
                 )
             )
         ):
@@ -314,37 +349,6 @@ def check_sed(argv):
     return None
 
 
-def awk_program(argv):
-    """The program text of an awk argv; Refused on an option other than -F / -v."""
-    i = 1
-    while i < len(argv):
-        a = argv[i]
-        if a in ("-F", "-v"):
-            i += 2
-            continue
-        if re.fullmatch(r"-[Fv].+", a) or a.split("=", 1)[0] in (
-            "--field-separator",
-            "--assign",
-        ):
-            i += 1
-            continue
-        if a == "--":
-            return argv[i + 1] if i + 1 < len(argv) else None
-        if a.startswith("-"):
-            raise Refused(f"awk option '{a}' is not allowed (no -f, -i, -l, -E)")
-        return a
-    return None
-
-
-def check_awk(argv):
-    prog = awk_program(argv)
-    if prog is None:
-        return "awk with no program"
-    if re.search(r"[>|]|system|getline|@|\bclose\b|ENVIRON|PROCINFO", prog):
-        return "awk may not write, run or read past its input (> | system getline @ ENVIRON)"
-    return None
-
-
 def git_sub(argv):
     """The index of a git argv's subcommand, past -C <dir> and --no-pager."""
     i = 1
@@ -359,37 +363,50 @@ def check_git(argv):
         return "git with no subcommand"
     if argv[i] not in GIT_SUBS:
         return f"'git {argv[i]}' is not an allow-listed reader"
-    for a in argv[i + 1 :]:
-        if a.split("=", 1)[0] in GIT_BAD or a.startswith("-O"):
-            return f"git option '{a}' writes or runs"
+    if opt_has(argv[i:], "O", GIT_BAD):
+        return "git may not write or run (--output, --ext-diff, -O, ...)"
     return None
+
+
+def operands(argv):
+    """The non-option args: `-` (stdin) is one, and every arg after `--`."""
+    res, opts = [], True
+    for a in argv[1:]:
+        if opts and a == "--":
+            opts = False
+        elif not opts or a == "-" or not a.startswith("-"):
+            res.append(a)
+    return res
 
 
 def check_stage(argv):
     name = argv[0]
     if name not in READERS:
         return f"'{name}' is not an allow-listed reader"
+    if name in ("sort", "wc", "du") and opt_has(argv, "", {"--files0-from"}):
+        return f"{name} --files0-from reads a list of paths the guard never sees"
     rules = {
         "sort": lambda: (
-            opt_has(argv, "o", {"--output", "--compress-program"})
-            and "sort may not write (-o) or run (--compress-program)"
+            opt_has(
+                argv, "oT", {"--output", "--compress-program", "--temporary-directory"}
+            )
+            and "sort may not write (-o, -T) or run (--compress-program)"
         ),
         "tail": lambda: (
             opt_has(argv, "fF", {"--follow", "--retry"}) and "tail -f does not end"
         ),
-        "uniq": lambda: (
-            len([a for a in argv[1:] if not a.startswith("-")]) > 1
-            and "uniq with an output file writes"
-        ),
+        "uniq": lambda: len(operands(argv)) > 1 and "uniq with an output file writes",
         "find": lambda: (
             any(
-                re.fullmatch(r"-(delete|exec|execdir|ok|okdir|fprint0?|fprintf|fls)", a)
+                re.fullmatch(
+                    r"-(delete|exec|execdir|ok|okdir|fprint0?|fprintf|fls|files0-from)",
+                    a,
+                )
                 for a in argv
             )
             and "find may not write or run"
         ),
         "sed": lambda: check_sed(argv),
-        "awk": lambda: check_awk(argv),
         "git": lambda: check_git(argv),
     }
     return rules.get(name, lambda: None)() or None
@@ -400,7 +417,12 @@ def plan(root, cwd, cmd, paths=True):
     root, cwd = os.path.realpath(root), os.path.realpath(cwd)
     argvs = []
     for words in stages(tokenize(cmd)):
+        bad = [t for t, _ in words[1:] if paths and not inside(root, cwd, t)]
+        if bad:
+            raise Refused(f"path '{bad[0]}' is absolute or outside the tree")
         argv = expand(words, cwd)
+        if argv[0] == "sed":
+            argv.insert(1, "--sandbox")
         why = check_stage(argv)
         if why:
             raise Refused(why)

@@ -23,6 +23,11 @@
 #      option and script bypasses (sentinels stay absent, a.txt unchanged);
 #      W2 paths outside the tree, cd, &&, ||, &; W3 a wrong one-line count, a
 #      silent failure, a timeout, an empty result; and a control of true ones
+#  13. the R7 FAIL on 8e21cd851: W1 a sed [...] delimiter desync (s///e, s///w),
+#      git grep -iO<cmd>, sort --out / --compress abbreviations, uniq - <out>,
+#      awk and jq (no longer readers) -> SKIP, nothing made in the tree; W2 an
+#      attached -f../x, a symlink out, --files0-from, ls /etc/p* -> SKIP; W3 a
+#      leading-space count (uniq -c) is its number: -> 1 DIFF, -> 2 MATCH
 #   8. refusals: CLAIM_TIMEOUT not a number, a CLAIM_FILES path that is no file,
 #      a CLAIM_TREE that is no commit, a CLAIM_BASE with no merge-base -> exit 1
 #------------------------------------------------------------------------------
@@ -158,7 +163,8 @@ doc '`grep -c alpha b.txt` -> 1' '`grep -c nope b.txt` -> 1' '`wc -l b.txt` -> 1
 out="$(files)"; rc=$?
 [[ $rc -eq 3 && "$out" == *"0 MATCH, 4 DIFF"* && "$out" == *"claims.md:4"*"the command failed"* ]] \
   && pass "12. W3: a one-line count of 2, 0 or 3 is no -> 1; a silent failure behind 2>/dev/null -> DIFF" || fail "12. W3 counts (rc $rc: $out)"
-doc "\`awk 'BEGIN{while(1){}}'\` -> none" '`grep -c alpha b.txt` -> , …' '`grep -c alpha b.txt` -> ; comment'
+mkfifo "$R/hang.fifo"
+doc '`cat hang.fifo` -> none' '`grep -c alpha b.txt` -> , …' '`grep -c alpha b.txt` -> ; comment'
 out="$(files CLAIM_TIMEOUT=1)"; rc=$?
 [[ $rc -eq 0 && "$out" == *"0 MATCH, 0 DIFF, 3 SKIP"* && "$out" == *"timed out after 1 s"* && "$out" == *"no checkable result"* ]] \
   && pass "12. W3: a timeout and an empty or ellipsis result -> SKIP, never MATCH" || fail "12. W3 skip (rc $rc: $out)"
@@ -167,6 +173,30 @@ doc '`grep -c alpha b.txt` -> 2' '`grep -c nope b.txt` -> 0' '`wc -l b.txt` -> 3
 out="$(files)"; rc=$?
 [[ $rc -eq 0 && "$out" == *"7 MATCH, 0 DIFF, 0 SKIP"* ]] \
   && pass "12. control: true counts, a no-hit grep, a glob, a quoted dash, a sed p script -> 7 MATCH" || fail "12. control (rc $rc: $out)"
+
+# 13. W1-W3 of the R7 FAIL on 8e21cd851 ----------------------------------------------------
+printf 'alpha\n' >"$T/outside.txt"; ln -s /etc/hostname "$R/link.txt"; ln -s /etc/hostname "$R/csi-spl-doc/specs/900-x/link.txt"; printf 'a.txt\0' >"$R/list0"
+doc "\`sed 's/[a/]/p;s#;touch pwn1 ;#/e;#p' a.txt\` -> none" "\`sed -n 's/[a/]/p;s#x#/w pwn2;#p' a.txt\` -> none" \
+  '`git grep "-iOtouch pwn3" alpha` -> none' '`sort --out=pwn4 a.txt` -> none' '`sort --out pwn5 a.txt` -> none' \
+  '`sort --compress=sh -S 1 a.txt` -> none' '`cat a.txt | uniq - pwn6` -> none' "\`awk --assign x=1 'BEGIN{system(\"touch pwn7\")}'\` -> none" \
+  "\`jq -n 'env.USER'\` -> x"
+out="$(files)"; rc=$?
+[[ $rc -eq 0 && "$out" == *"0 MATCH, 0 DIFF, 9 SKIP"* && -z "$(find "$R" -maxdepth 3 -name 'pwn*')" && "$(cat "$R/a.txt")" == alpha ]] \
+  && pass "13. W1: sed [/] desync e and w, git grep -iO, sort --out/--compress, uniq - <out>, awk, jq -> 9 SKIP, nothing made" \
+  || fail "13. W1 (rc $rc, made: $(find "$R" -maxdepth 3 -name 'pwn*' | paste -sd,): $out)"
+doc '`grep -c -f../../../../outside.txt a.txt` -> 1' '`cat link.txt` -> x' '`wc -l --files0-from=list0` -> 1' '`sort --files0=list0` -> alpha' \
+  '`ls /etc/p*` -> x' "\`find . -files0-from list0\` -> x"
+out="$(files)"; rc=$?
+[[ $rc -eq 0 && "$out" == *"0 MATCH, 0 DIFF, 6 SKIP"* ]] \
+  && pass "13. W2: -f../x, a symlink out, --files0-from (and a prefix), ls /etc/p*, find -files0-from -> 6 SKIP" || fail "13. W2 (rc $rc: $out)"
+python3 "$PROJ_ROOT/src/bash/scripts/spl-claim-rerun.py" run "$R" "$R" 5 "$T/o13" "$T/e13" 'grep -c -f../outside.txt a.txt'; rc=$?
+[[ $rc -eq 2 && ! -s "$T/o13" && "$(cat "$T/e13")" == *"outside the tree"* ]] \
+  && pass "13. W2: the runner refuses -f../x at the tree root (rc 2, nothing read)" || fail "13. W2 -f../x (rc $rc: $(cat "$T/e13"))"
+doc '`sort b.txt | uniq -c | grep alpha` -> 1' '`sort b.txt | uniq -c | grep alpha` -> 2' '`grep -c --file=b.txt b.txt` -> 3' \
+  '`git diff --text HEAD -- b.txt` -> none'
+out="$(files)"; rc=$?
+[[ $rc -eq 3 && "$out" == *"DIFF csi-spl-doc/specs/900-x/claims.md:1"* && "$out" == *"3 MATCH, 1 DIFF"* ]] \
+  && pass "13. W3: '      2 alpha' -> 1 is a DIFF, -> 2 a MATCH; control: exact --file and --text still run" || fail "13. W3 (rc $rc: $out)"
 
 # 9. the ./run loader finds it -------------------------------------------------------------
 out="$(SNIPPET='declare -F do_spl_claim_reruns_check' IN_ORC_RUN=spl-claim-reruns-check in_orc 2>&1)"; rc=$?

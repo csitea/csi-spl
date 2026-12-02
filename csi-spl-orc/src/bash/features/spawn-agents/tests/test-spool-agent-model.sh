@@ -110,7 +110,9 @@ run out spool_model_args grok grok-4.6
 eq "7b. grok, the long form" "--model 'grok-4.6'" "$out"
 run out spool_model_args mistral mistral-large
 eq "7c. mistral, the env assignment" "VIBE_ACTIVE_MODEL='mistral-large'" "$out"
-for v in agy qwen codex; do
+run out spool_model_args agy gemini-4-neon-high
+eq "7c2. agy, measured (spec 184 10.1)" "--model 'gemini-4-neon-high'" "$out"
+for v in qwen codex; do
   run out spool_model_args "$v" some-model
   eq "7d. $v (UNVERIFIED until M0): nothing, exit 0" "0:" "$RC:$out"
 done

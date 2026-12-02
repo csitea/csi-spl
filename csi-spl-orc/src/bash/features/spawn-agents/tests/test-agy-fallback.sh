@@ -65,6 +65,7 @@ fb() {  # SEAT BRIEF -> the words, and AGY_FB_* in files
 rec() { jq -r ".$2" "$SPOOL_ROOT/$1/lifetime/agy-fallback.json" 2>/dev/null; }  # SEAT FIELD
 calls() { wc -l <"$T_TMP/$1" 2>/dev/null | tr -d ' ' || echo 0; }
 reset() { rm -rf "$T_TMP/probe" "$T_TMP/qcalls" "$T_TMP/mcalls"; }
+nmodel() { grep -o -- "--model " <<<"$1" | wc -l | tr -d " "; }  # TEXT -> how many --model words
 mkdir -p "$SPOOL_ROOT/a-501/lifetime"
 
 # 1
@@ -122,18 +123,24 @@ cnf true 300; quota 0.01 0.9 1 1; reset; fb a-501 "$T_TMP/briefs/doc.md" >/dev/n
 out="$(SPAWN_DRY_RUN=1 SPOOL_BIN=/opt/x/spool SPAWN_PLAN_DIR="$T_TMP/plan" bash "$T_SCRIPTS/spawn-agy.sh" a-502 "$WD" "$T_TMP/briefs/doc.md" "write the doc" 2>&1)"
 has "10. spawn-agy plans the alternative model" "extra=--model 'claude-sonnet-5-5-high'" "$out"
 has "10. ... and the launch carries it" "--model 'claude-sonnet-5-5-high'" "$(cat "$T_TMP/plan/launch.cmd")"
+eq "10. ... as its only --model: the fallback wins over the cnf default (SPL-7081)" 1 "$(nmodel "$(cat "$T_TMP/plan/launch.cmd")")"
 eq "10. ... from the cached reading (no new read)" 1 "$(calls qcalls)"
 cnf false; reset; rm -rf "$T_TMP/plan"; mkdir -p "$T_TMP/plan"
 out="$(SPAWN_DRY_RUN=1 SPOOL_BIN=/opt/x/spool SPAWN_PLAN_DIR="$T_TMP/plan" bash "$T_SCRIPTS/spawn-agy.sh" a-502 "$WD" "$T_TMP/briefs/doc.md" "write the doc" 2>&1)"
 hasnt "10. off: no extra flags in the plan" "extra=" "$out"
-hasnt "10. off: no --model in the launch" "--model" "$(cat "$T_TMP/plan/launch.cmd")"
+has "10. off: the launch starts on the cnf default, Neon (SPL-7081)" "--model 'gemini-4-neon-high'" "$(cat "$T_TMP/plan/launch.cmd")"
+eq "10. ... one --model only" 1 "$(nmodel "$(cat "$T_TMP/plan/launch.cmd")")"
 # 11
 cnf true; quota 0.01 0.9 1 1; reset
 mkdir -p "$SPOOL_ROOT/a-503/lifetime"
 printf 'Then read your full task brief at %s and do it.\n' "$T_TMP/briefs/doc.md" >"$SPOOL_ROOT/a-503/lifetime/prompt.txt"
-has "11. restore-agy decides again from the seat's brief" "--model 'claude-sonnet-5-5-high' --conversation c-9" "$(RESTORE_PRINT=1 AGY_BIN=agy bash "$T_SCRIPTS/restore-agy.sh" a-503 "$WD" c-9 hi 2>&1)"
+out="$(RESTORE_PRINT=1 AGY_BIN=agy bash "$T_SCRIPTS/restore-agy.sh" a-503 "$WD" c-9 hi 2>&1)"
+has "11. restore-agy decides again from the seat's brief" "--model 'claude-sonnet-5-5-high' --conversation c-9" "$out"
+eq "11. ... as its only --model: the fallback wins over the cnf default (SPL-7081)" 1 "$(nmodel "$out")"
 quota 0.5 0.5 1 1; reset
-hasnt "11. ... and resumes on Gemini once the quota is back" "--model" "$(RESTORE_PRINT=1 AGY_BIN=agy bash "$T_SCRIPTS/restore-agy.sh" a-503 "$WD" c-9 hi 2>&1)"
+out="$(RESTORE_PRINT=1 AGY_BIN=agy bash "$T_SCRIPTS/restore-agy.sh" a-503 "$WD" c-9 hi 2>&1)"
+has "11. ... and resumes on the cnf default, Neon, once the quota is back (SPL-7081)" "--model 'gemini-4-neon-high' --conversation c-9" "$out"
+eq "11. ... one --model only" 1 "$(nmodel "$out")"
 
 # 12
 cnf true; quota 0.0 0.0 1 1; reset

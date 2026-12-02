@@ -376,7 +376,7 @@ empty model:
 | grok | `--model '<m>'` (the long form, so the identity map reads it) | after the perm flags | measured (1.0.89 `--help`) |
 | mistral | `VIBE_ACTIVE_MODEL='<m>'` | appended to `SPAWN_EXEC_PREFIX` (the `env ...` prefix, `scripts/spawn-mistral.sh:63`) | measured (vibe 2.26.0 `--help`: `VIBE_*` overrides any config field); `<m>` must be a `[[models]]` name or alias |
 | codex | `--model '<m>'` (the long form of `-m`, so the identity map reads it) | after the perm and extra flags | measured (codex-cli 0.166.0 `--help`: `-m, --model <MODEL>`); `-c model="<m>"`, the help's own example, needs TOML quoting, so `--model` is used |
-| agy | `--model '<m>'` | after the perm flags | flag measured (1.5.14 `--help`); the value form is the id column of `agy models` (`claude-sonnet-5-5-high`), measured on 1.5.18 (10.1 item 2); an unknown id is not refused. The validator still holds agy at `""` (7.1.1) until row C1 lifts it |
+| agy | `--model '<m>'` | after the perm flags | flag measured (1.5.14 `--help`); the value form is the id column of `agy models` (`claude-sonnet-5-5-high`), measured on 1.5.18 (10.1 item 2); an unknown id is not refused. Since 2026-12-02 (SPL-7081; owner HUM-10, t1 `da5f58a7` poll `b523f966` B) the validator lets agy hold a model, `spool_model_args agy` prints `--model '<m>'`, and the cnf default is `gemini-4-neon-high`; when the quota fallback (section 10) puts its own `--model` in the extra flags, the default is not added (spawn and restore) |
 | qwen | `--model '<m>'` (the long form of `-m`) | after the perm flags | measured (0.25.1 `--help`: `-m, --model`) |
 
 #### 7.1.4 Lifetime record (row L2)

@@ -139,13 +139,15 @@ calls() { cat "$T/calls.log" 2>/dev/null; }
 
 # launch_resumes ID CONV <launcher argv...>: the launcher prints (RESTORE_PRINT /
 # SPAWN_DRY_RUN) the line it would exec; true when that line starts agy for ID
-# with --conversation CONV in the skip-permissions mode
+# with --conversation CONV in the skip-permissions mode, on the cnf default
+# model (one --model, SPL-7081)
 launch_resumes() {
   local id="$1" c="$2" line; shift 2
   line="$(env -u SPOOL_AGENT_ID HOME="$REAL_HOME" SPOOL_ROOT="$T/lspool" AGY_BIN=agy RESTORE_PRINT=1 SPAWN_DRY_RUN=1 SPAWN_TEST_SANDBOX=1 \
     bash "$@" 2>&1 | sed -n "s/^PLAN launch *//; /spool-harness.sh' --as '$id'/p" | sed -n 1p)"
   echo "$line" >"$T/launch"
-  [[ "$line" == *"'agy' --dangerously-skip-permissions --conversation $c "* ]]
+  [[ "$line" == *"'agy' --dangerously-skip-permissions --model 'gemini-4-neon-high' --conversation $c "* ]] &&
+    [[ "$(grep -o -- "--model " <<<"$line" | wc -l | tr -d ' ')" == 1 ]]
 }
 
 lane a-950
@@ -215,7 +217,7 @@ nw="$(grep "^tmux new-window .*restore-agy.sh' 'a-950' '$RW' '$CONV' 'HANDOVER: 
   pass "5e: restore-agy.sh resumes conversation $CONV in the new worktree (claimed, trusted)" || fail "5e: $(calls | grep -E 'tmux|next|trust')"
 kick="$(sed -n "s/.*'$CONV' '\(HANDOVER: [^']*\)'.*/\1/p" <<<"$nw")"
 if launch_resumes a-950 "$CONV" "$SPAWN_SCRIPTS/restore-agy.sh" a-950 "$RW" "$CONV" "$kick"; then
-  pass "5f: the LAUNCH line restore-agy.sh runs: agy --dangerously-skip-permissions --conversation $CONV"
+  pass "5f: the LAUNCH line restore-agy.sh runs: agy --dangerously-skip-permissions --model 'gemini-4-neon-high' --conversation $CONV"
 else fail "5f: launch line: $(cat "$T/launch")"; fi
 grep -q "^a-950	agy	%88	$RW	" "$T/spool/registry.tsv" && pass "5g: registry row kind agy" || fail "5g: $(tail -n2 "$T/spool/registry.tsv")"
 c="$(grep -n '^close --agent a-950' "$T/calls.log" | cut -d: -f1)"; p="$(grep -n ' prep ' "$T/calls.log" | sed -n 1p | cut -d: -f1)"
@@ -227,7 +229,7 @@ r="$(grep -n '^retire RETIRE_WORKTREE=0 --apply a-950' "$T/calls.log" | cut -d: 
 # --- 6. RED CONTROL on 15415d332: spawn-window's extra words never reach the launch -----------
 mkdir -p "$T/lspool" "$T/wd"; echo "# b" >"$T/wd.md"
 if ! launch_resumes a-950 "$CONV" "$SPAWN_SCRIPTS/spawn-agy.sh" a-950 "$T/wd" "$T/wd.md" handover --conversation "$CONV" &&
-  grep -q "spool-harness.sh' --as 'a-950'" "$T/launch"; then
+  grep -q "spool-harness.sh' --as 'a-950'" "$T/launch" && ! grep -q -- "--conversation" "$T/launch"; then
   pass "6: RED CONTROL: 15415d332's start (spawn-agy.sh ... handover --conversation $CONV) launches agy with no --conversation"
 else fail "6: control did not fail: $(cat "$T/launch")"; fi
 

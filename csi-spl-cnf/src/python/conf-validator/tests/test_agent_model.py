@@ -44,7 +44,9 @@ class AgentModelTest(unittest.TestCase):
     def test_all_env_yaml_ships_the_block_empty(self):
         got = AllEnv.parse_raw(ALL_ENV.read_text()).env.box.agent_model
         self.assertIsNotNone(got, "env.box.agent_model is missing from all.env.yaml")
-        self.assertEqual(got.default, EMPTY["default"])
+        # owner t1 da5f58a7 poll B
+        want = dict(EMPTY["default"], agy="gemini-4-neon-high")
+        self.assertEqual(got.default, want)
         self.assertEqual(got.by_kind, {})
 
     def test_vendor_and_kind_lists_equal_the_split(self):
@@ -93,7 +95,7 @@ class AgentModelTest(unittest.TestCase):
         self.assertRed(block, "unknown vendor 'cursor'")
 
     def test_an_unverified_vendor_with_a_model_is_red(self):
-        for vendor in ("agy", "qwen", "codex"):
+        for vendor in ("qwen", "codex"):
             block = copy.deepcopy(EMPTY)
             block["default"][vendor] = "some-model"
             with self.subTest(vendor=vendor, where="default"):
@@ -102,6 +104,11 @@ class AgentModelTest(unittest.TestCase):
             block["by_kind"] = {"i18n": {vendor: "some-model"}}
             with self.subTest(vendor=vendor, where="by_kind"):
                 self.assertRed(block, "UNVERIFIED")
+
+    def test_agy_takes_a_model(self):
+        block = copy.deepcopy(EMPTY)
+        block["default"]["agy"] = "gemini-4-neon-high"
+        self.assertEqual(self.assertGreen(block).default["agy"], "gemini-4-neon-high")
 
     def test_an_unknown_key_is_red(self):
         block = copy.deepcopy(EMPTY)

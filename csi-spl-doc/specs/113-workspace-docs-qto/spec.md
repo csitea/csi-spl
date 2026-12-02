@@ -504,3 +504,7 @@ None open. v0.2's Q1 and Q2 are decided: section 0 (D-Q1, D-Q2).
 ## 13. Document clipboard copy and shortcuts (SPL-7067)
 
 The Qto file-tree document menu adds **Copy as text** (`copy_text`, plain text with markup stripped via `docToPlainText`) and **Copy as markdown** (`copy_md`, `branchToMarkdown` output that renders 1:1 in the message composer and on sent message cards). When focus is inside the Qto docs section and outside any editable field or overlay, `Shift+C` runs `copy_md` and `Shift+T` runs `copy_text`.
+
+## 14. Code block copy button and syntax highlighting (SPL-6785)
+
+Fenced code blocks in Qto paragraph read views (`MarkdownBlock` `bare` mode) and section code blocks (`attrs.src`, read mode in `WorkspaceDocView.vue`) render through `CodeBlock.vue` (`data-testid="code-copy"`, `useCopyText` raw-text copy, `CodeLines` / `useCodeLines` syntax highlighting, and the full-source dialog). Clicking `CodeBlock` tool buttons stays in read mode (`onCodeTool`), while clicking outside the buttons, pressing Enter, or focusing the wrapper opens the editor textarea (`ws-doc-text` or `ws-doc-src`) and blur returns to read mode. `MarkdownBlock.vue` scopes its `<pre>` rules away from `.code-lines`, and `-doc-background.css` provides light/dark syntax-highlight tokens for each Qto page background theme.

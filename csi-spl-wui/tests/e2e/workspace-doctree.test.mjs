@@ -711,15 +711,39 @@ try {
   }, { timeout: STEP, polling: 200 }, docOf, delta, k, v).catch(() => null)
   await menu(p, 'doc', 'Delta', 'add_code')
   await p.waitForFunction(() => document.activeElement?.dataset?.test === 'ws-doc-src', { timeout: STEP }).catch(() => null)
-  await p.keyboard.type('make deploy ENV=dev')
+  await p.keyboard.type('for f in *.log; do echo "$f"; done')
   await p.evaluate(() => document.activeElement?.blur())
-  await attrIs('src', 'make deploy ENV=dev')
+  await attrIs('src', 'for f in *.log; do echo "$f"; done')
   const code = await attrsOf(delta)
+  await p.waitForSelector(`${titleSel('2')} [data-test=ws-doc-src-view] [data-testid=code-copy]`, { visible: true, timeout: STEP }).catch(() => null)
+  await p.waitForFunction((sel) => document.querySelectorAll(`${sel} [data-test=ws-doc-src-view] .code-src span[class*="hljs-"]`).length > 0, { timeout: STEP }, titleSel('2')).catch(() => null)
+  await p.evaluate(() => {
+    window.__srcCopied = []
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (t) => { window.__srcCopied.push(t) } } })
+  })
+  await p.click(`${titleSel('2')} [data-test=ws-doc-src-view] [data-testid=code-copy]`)
+  await p.waitForFunction(() => window.__srcCopied.length === 1, { timeout: STEP }).catch(() => null)
+  const srcView = await p.evaluate((sel) => ({
+    read: Boolean(document.querySelector(`${sel} [data-test=ws-doc-src-view]`)),
+    box: Boolean(document.querySelector(`${sel} [data-test=ws-doc-src]`)),
+    hljs: document.querySelectorAll(`${sel} [data-test=ws-doc-src-view] .code-src span[class*="hljs-"]`).length,
+    copied: window.__srcCopied,
+    aria: document.querySelector(`${sel} [data-test=ws-doc-src-view] [data-testid=code-copy]`)?.getAttribute('aria-label') || '',
+  }), titleSel('2'))
+  ok('SPL-6785: section code block renders with syntax highlighting and copy button without switching to edit mode',
+    srcView.read && !srcView.box && srcView.hljs > 0 && srcView.copied[0] === 'for f in *.log; do echo "$f"; done' && /copied/i.test(srcView.aria), srcView)
+  await p.click(`${titleSel('2')} [data-test=ws-doc-src-view] pre`)
+  await p.waitForFunction((sel) => document.activeElement === document.querySelector(`${sel} [data-test=ws-doc-src]`), { timeout: STEP }, titleSel('2')).catch(() => null)
+  const srcEditFocused = await p.evaluate((sel) => document.activeElement === document.querySelector(`${sel} [data-test=ws-doc-src]`), titleSel('2'))
+  await p.evaluate(() => document.activeElement?.blur())
+  await p.waitForSelector(`${titleSel('2')} [data-test=ws-doc-src-view]`, { visible: true, timeout: STEP }).catch(() => null)
+  ok('SPL-6785: clicking section code block body edits it in textarea and blur restores read view',
+    srcEditFocused && Boolean(await p.$(`${titleSel('2')} [data-test=ws-doc-src-view]`)), { srcEditFocused })
   await p.click(`${titleSel('2')} [data-test=ws-doc-title]`, { button: 'right' })
   await p.waitForSelector('[data-testid="ws-doc-menu-delete"]', { visible: true, timeout: STEP }).catch(() => null)
   const opsWithCode = await opsOf()
   await p.keyboard.press('Escape')
-  ok('Add code block puts an editable code block on the section, saved to the hub', code.src === 'make deploy ENV=dev' && !opsWithCode.includes('add_code') && opsWithCode.includes('add_image'), { code, opsWithCode })
+  ok('Add code block puts an editable code block on the section, saved to the hub', code.src === 'for f in *.log; do echo "$f"; done' && !opsWithCode.includes('add_code') && opsWithCode.includes('add_image'), { code, opsWithCode })
 
   /* an image: the file picker, the upload, the caption, then remove; an svg is refused */
   const { writeFileSync } = await import('node:fs')
@@ -746,7 +770,7 @@ try {
   const withImg = await attrsOf(delta)
   ok('Add image uploads the file and shows it on the section; an svg is refused and writes nothing',
     img.shown === 1 && img.caption === `wsdoc-e2e-${process.pid}` && String(withImg.img_http_path).startsWith('/v1/workspace/doctree/')
-    && withImg.src === 'make deploy ENV=dev' && refused.startsWith('That image was refused') && !afterSvg.img_http_path, { img, withImg, refused, afterSvg })
+    && withImg.src === 'for f in *.log; do echo "$f"; done' && refused.startsWith('That image was refused') && !afterSvg.img_http_path, { img, withImg, refused, afterSvg })
   await p.click(`${titleSel('2')} [data-test=ws-doc-img-name]`)
   await p.keyboard.down('Control')
   await p.keyboard.press('KeyA')
@@ -759,7 +783,7 @@ try {
   await p.waitForFunction((sel) => !document.querySelector(`${sel} [data-test=ws-doc-fig]`), { timeout: STEP }, titleSel('2')).catch(() => null)
   const removed = await attrsOf(delta)
   ok('the caption is edited in place and the image is removed, the code block kept',
-    captioned.img_name === 'Deploy diagram' && !removed.img_http_path && !removed.img_name && removed.src === 'make deploy ENV=dev', { captioned, removed })
+    captioned.img_name === 'Deploy diagram' && !removed.img_http_path && !removed.img_name && removed.src === 'for f in *.log; do echo "$f"; done', { captioned, removed })
 
 
   /* every deployed CSP is img-src 'self' data:, so a doc image's src is a data: URL, never blob: (blocked on prd) */
@@ -899,7 +923,7 @@ try {
   const deltaRow = lv.find((r) => r.id === delta)
   ok('grid shows a Level column (the outline depth) and a Meta column (the item\'s attrs as key: value)',
     lv.length > 1 && lv.every((r) => r.level === String(r.outline.split('.').length)) && lv.some((r) => r.level === '2')
-    && deltaRow?.meta === 'src: make deploy ENV=dev' && lv.filter((r) => r.id !== delta).every((r) => r.meta === '')
+    && deltaRow?.meta === 'src: for f in *.log; do echo "$f"; done' && lv.filter((r) => r.id !== delta).every((r) => r.meta === '')
     && heads.includes('Level') && heads.includes('Meta'), { lv, heads })
   await p.click('[data-test=ws-grid-sort-level]')
   await p.click('[data-test=ws-grid-sort-level]')
@@ -1260,7 +1284,19 @@ try {
   }, block(i))
 
   await cp.waitForSelector(block(1), { visible: true, timeout: STEP }).catch(() => null)
+  await cp.waitForFunction((sel) => document.querySelectorAll(`${sel} .code-src span[class*="hljs-"]`).length > 0, { timeout: STEP }, block(1)).catch(() => null)
+  const paraCode = await cp.evaluate((sel) => {
+    const pre = document.querySelector(`${sel} pre.code-lines`)
+    return {
+      hljs: document.querySelectorAll(`${sel} .code-src span[class*="hljs-"]`).length,
+      preBorder: pre ? getComputedStyle(pre).borderTopWidth : '',
+    }
+  }, block(1))
+  ok('SPL-6785: fenced code block in Qto paragraph renders CodeBlock with syntax highlighting and no inner pre border',
+    paraCode.hljs > 0 && paraCode.preBorder === '0px', paraCode)
   await cp.click(block(1) + ' [data-testid=code-copy]')
+  const copiedState = await cp.evaluate((sel) => document.querySelector(`${sel} [data-testid=code-copy]`)?.getAttribute('aria-label') || '', block(1))
+  ok('SPL-6785: copy button on fenced code block updates state to copied', /copied/i.test(copiedState), { copiedState })
   await smooth()
   const b1 = await landed(cp, C.ids[1])
   ok('SPL-4392: the copy button under step 1 scrolls step 2\'s heading to the top, below the bar',

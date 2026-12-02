@@ -249,7 +249,7 @@ MdNodes.props = ['nodes', 'stamp']
 .md-block :deep(ul),
 .md-block :deep(ol),
 .md-block :deep(blockquote),
-.md-block :deep(pre),
+.md-block :deep(pre:not(.code-lines)),
 .md-block :deep(.md-table),
 .md-block :deep(h1),
 .md-block :deep(h2),
@@ -262,7 +262,8 @@ MdNodes.props = ['nodes', 'stamp']
 .md-block > :deep(:last-child) { margin-bottom: 0; }
 /* a table or quote never slides under the floated toggle */
 .md-block :deep(.md-table),
-.md-block :deep(pre),
+.md-block :deep(pre:not(.code-lines)),
+.md-block :deep(.code-block),
 .md-block :deep(blockquote) { clear: both; }
 .md-block :deep(h1),
 .md-block :deep(h2),
@@ -324,7 +325,7 @@ MdNodes.props = ['nodes', 'stamp']
   padding: 0 0.25em;
   border-radius: var(--radius-sm);
 }
-.md-block :deep(pre) {
+.md-block :deep(pre:not(.code-lines)) {
   background: var(--color-bg-2);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
@@ -332,7 +333,7 @@ MdNodes.props = ['nodes', 'stamp']
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.md-block :deep(pre code) { background: none; padding: 0; }
+.md-block :deep(pre:not(.code-lines) code) { background: none; padding: 0; }
 .md-block :deep(.md-table) {
   max-width: 100%;
   overflow-x: auto;

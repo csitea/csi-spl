@@ -237,8 +237,22 @@
           <p v-if="links(it.body).length" class="wsdoc__links" data-test="ws-doc-links">
             <a v-for="(u, i) in links(it.body)" :key="i" :href="u" target="_blank" rel="noopener noreferrer">{{ u }}</a>
           </p>
+          <!-- a section code block (attrs.src), read: CodeBlock with copy and syntax highlighting; click, Enter or focus edits -->
+          <div
+            v-if="attr(it, 'src') && !codeEditing.has(it.id)"
+            class="wsdoc__src-view"
+            data-test="ws-doc-src-view"
+            tabindex="0"
+            role="group"
+            :aria-label="t('ws_doctree.edit_code') + ' ' + it.outline"
+            @click="onCodeTool($event) || editCode(it.id)"
+            @keydown.enter.self.prevent="editCode(it.id)"
+            @focus.self="editCode(it.id)"
+          >
+            <CodeBlock :text="attr(it, 'src')" :lang="attr(it, 'lang')" />
+          </div>
           <textarea
-            v-if="attr(it, 'src') || codeOpen.has(it.id)"
+            v-else-if="attr(it, 'src') || codeOpen.has(it.id)"
             class="wsdoc__src"
             data-test="ws-doc-src"
             rows="2"
@@ -248,7 +262,7 @@
             :aria-label="t('ws_doctree.edit_code') + ' ' + it.outline"
             @input="grow($event.target as HTMLTextAreaElement)"
             @keydown.esc.prevent="revert($event.target as HTMLTextAreaElement, attr(it, 'src'))"
-            @blur="commitAttrs(it, { src: ($event.target as HTMLTextAreaElement).value })"
+            @blur="leaveCode(it, ($event.target as HTMLTextAreaElement).value)"
           />
           <figure v-if="attr(it, 'img_http_path')" class="wsdoc__fig" data-test="ws-doc-fig">
             <img v-if="imgUrl[attr(it, 'img_http_path')]" loading="lazy" data-test="ws-doc-img" :src="imgUrl[attr(it, 'img_http_path')]" :alt="attr(it, 'img_name') || it.title">
@@ -342,6 +356,7 @@
 
 <script setup lang="ts">
 import { computed, defineComponent, h, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, triggerRef, watch } from 'vue'
+import CodeBlock from '~/components/CodeBlock.vue'
 import MarkdownBlock from '~/components/MarkdownBlock.vue'
 import UiPointMenu from '~/components/UiPointMenu.vue'
 import UiConfirm from '~/components/UiConfirm.vue'
@@ -392,7 +407,7 @@ const tocOpen = ref(true)
 const menu = ref<{ x: number, y: number, item: DocItem } | null>(null)
 /* the paragraph in focus (its Insert picture control shows) */
 const paraFocus = ref('')
-const { fieldSizing, paraOpen, codeOpen, paraEditing, grow, growAll, textOf, revert, editPara, openField, insertTable, insertQuote } = useDocInsert(rootEl)
+const { fieldSizing, paraOpen, codeOpen, paraEditing, codeEditing, grow, growAll, textOf, revert, editPara, editCode, openField, insertTable, insertQuote } = useDocInsert(rootEl)
 const doomed = ref<DocItem | null>(null)
 /* the bar's one status line: an unknown anchor, a copied link */
 const status = ref('')
@@ -505,6 +520,12 @@ async function commitAttrs(it: DocItem, set: Record<string, string>) {
     resolveImages()
     editMode.setEditing(false)
   }
+}
+
+/** leave the section code block editor: save src and return to the highlighted read view */
+async function leaveCode(it: DocItem, value: string) {
+  await commitAttrs(it, { src: value })
+  codeEditing.delete(it.id)
 }
 
 function revertDocTitle() {
@@ -812,6 +833,13 @@ defineExpose({ exportDoc, empty, say })
 .wsdoc__title:hover, .wsdoc__body:hover, .wsdoc__title:focus, .wsdoc__body:focus { border-color: var(--color-border-strong); }
 /* an empty title or text shows its placeholder (Heading 1.1, Paragraph text), typed over in place */
 .wsdoc__title::placeholder, .wsdoc__body::placeholder { color: var(--color-muted); opacity: 1; font-style: italic; }
+.wsdoc__src-view {
+  margin: 6px 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  cursor: text;
+}
+.wsdoc__src-view:hover { border-color: var(--color-border-strong); }
 .wsdoc__src {
   display: block;
   inline-size: 100%;

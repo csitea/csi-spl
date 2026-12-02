@@ -320,3 +320,40 @@ func TestFleetLanesViewIssuesAndTenant(t *testing.T) {
 		t.Errorf("C14b: another tenant's data in the view: %s", raw)
 	}
 }
+
+// Spec 177 4.2 item 1, row B3 (SPL-7103): a live lane with no issue reads
+// its topic's explicit topic_priorities prio (source "discussion"), in
+// whatever workspace the topic lives, before the owner's default 3: an
+// owner's P1 topic before its issue is filed is a P1 lane. A topic nobody
+// set stays owner_default 3. RED CONTROL (base 5259be479): lanePrio read
+// issues only, so c-671 and c-673 read 3 owner_default.
+func TestFleetLanesPrioTopicFallback(t *testing.T) {
+	r := newFleetTokensRig(t)
+	urgent, unset, far := uid.New(), uid.New(), uid.New()
+	lobbyTopic(t, r.e, r.op, urgent, "## Urgent, no issue yet\n\nrow")
+	lobbyTopic(t, r.e, r.op, unset, "## Nobody set a prio\n\nrow")
+	lobbyTopic(t, r.e, r.other, far, "## Another workspace's topic\n\nrow")
+	for _, p := range []struct {
+		ws, task, as string
+		prio         int
+	}{{r.op, urgent, r.admin, 1}, {r.other, far, r.otherA, 2}} {
+		if code, out := putPriority(t, r.e, p.ws, p.task, p.as, map[string]any{"priority": p.prio}); code != http.StatusOK {
+			t.Fatalf("PUT priority %s: %d %v", p.task, code, out)
+		}
+	}
+	now, box := time.Now(), r.opBox.id
+	laneAt(t, r, "c-671", box, urgent, "", now.Add(-time.Minute))
+	laneAt(t, r, "c-672", box, unset, "", now.Add(-2*time.Minute))
+	laneAt(t, r, "c-673", box, far, "", now.Add(-3*time.Minute))
+	ls := liveRows(t, r, r.admin)
+	want := map[string]livePrioRow{
+		"c-671": {Priority: 1, PrioritySource: "discussion"},
+		"c-672": {Priority: 3, PrioritySource: "owner_default"},
+		"c-673": {Priority: 2, PrioritySource: "discussion"},
+	}
+	for agent, w := range want {
+		if l, ok := ls[agent]; !ok || l.Priority != w.Priority || l.PrioritySource != w.PrioritySource {
+			t.Errorf("%s: %+v (found %v), want prio %d %q", agent, l, ok, w.Priority, w.PrioritySource)
+		}
+	}
+}

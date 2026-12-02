@@ -432,17 +432,20 @@ func laneOriginIssue(key, prefix string, status map[int]store.FleetLaneIssue) *f
 const (
 	lanePrioIssue        = "issue"         // the highest of its live issues
 	lanePrioRole         = "role"          // a role seat: the hub needs it to operate
-	lanePrioOwnerDefault = "owner_default" // no live issue with a prio
+	lanePrioTopic        = "discussion"    // no live issue: its topic's set prio (spec 177 4.2 item 1)
+	lanePrioOwnerDefault = "owner_default" // neither a live issue with a prio nor a set topic prio
 	lanePrioRoleSeat     = 1
 	lanePrioDefault      = 3
 )
 
 // lanePrio is a lane's prio and its source, never absent: a role seat (3.11)
 // is 1 whatever its issues; else the highest (lowest number) among its live
-// issues, not done or diss (archived ones are never read); else the owner's
-// default 3. The origin issue is where the lane came from, not its work, so
-// it does not count.
-func lanePrio(role bool, issues []store.FleetLaneIssue) (int, string) {
+// issues, not done or diss (archived ones are never read); else its topic's
+// explicit topic_priorities prio (topic, 1..5; 0 = none set), e.g. an
+// owner's urgent topic before an issue is filed (spec 177 4.2 item 1,
+// SPL-7103); else the owner's default 3. The origin issue is where the lane
+// came from, not its work, so it does not count.
+func lanePrio(role bool, issues []store.FleetLaneIssue, topic int) (int, string) {
 	if role {
 		return lanePrioRoleSeat, lanePrioRole
 	}
@@ -453,10 +456,13 @@ func lanePrio(role bool, issues []store.FleetLaneIssue) (int, string) {
 			best = i.Priority
 		}
 	}
-	if best == 0 {
-		return lanePrioDefault, lanePrioOwnerDefault
+	if best > 0 {
+		return best, lanePrioIssue
 	}
-	return best, lanePrioIssue
+	if topic >= store.TopicPriorityMin && topic <= store.TopicPriorityMax {
+		return topic, lanePrioTopic
+	}
+	return lanePrioDefault, lanePrioOwnerDefault
 }
 
 // lanesInstancePrio sets every row's prio and its source (lanePrio) for the
@@ -495,6 +501,10 @@ func (s *Server) lanesInstancePrio(ctx context.Context, ls []fleetLaneViewJSON) 
 			return err
 		}
 	}
+	topicPrio, err := s.lanesTopicPrio(ctx, wss, topics)
+	if err != nil {
+		return err
+	}
 	for i, v := range ls {
 		if v.State == laneStateQueued {
 			continue // 3.31: the ask's own effective prio, the one its position ranks by (queuedLanes)
@@ -508,9 +518,34 @@ func (s *Server) lanesInstancePrio(ctx context.Context, ls []fleetLaneViewJSON) 
 		if n, ok := keyOf[i]; ok {
 			issues = append(issues, status[v.prioHome][n])
 		}
-		ls[i].Priority, ls[i].PrioritySource = lanePrio(v.RoleSeat || agentid.IsRoleSeat(v.AgentID), issues)
+		ls[i].Priority, ls[i].PrioritySource = lanePrio(v.RoleSeat || agentid.IsRoleSeat(v.AgentID), issues, topicPrio[strings.ToLower(v.prioTopic)])
 	}
 	return nil
+}
+
+// lanesTopicPrio is the explicit prio of each topic someone set, in any of
+// wss (a topic id is a uuid, so it lives in one; the highest wins should two
+// answer), keyed by the lower case id; an unset topic is absent, never the
+// default (SetTopicPriorities). One read per workspace, never one per row.
+func (s *Server) lanesTopicPrio(ctx context.Context, wss, topics []string) (map[string]int, error) {
+	out := map[string]int{}
+	ps, ok := s.o.Store.(store.TopicPriorityStore)
+	if !ok || len(topics) == 0 {
+		return out, nil
+	}
+	for _, w := range wss {
+		set, err := ps.SetTopicPriorities(ctx, w, topics)
+		if err != nil {
+			return nil, err
+		}
+		for task, p := range set {
+			k := strings.ToLower(task)
+			if cur, seen := out[k]; !seen || p < cur {
+				out[k] = p
+			}
+		}
+	}
+	return out, nil
 }
 
 // lanePrioRefs is what lanesInstancePrio reads: the rows' topics, each home

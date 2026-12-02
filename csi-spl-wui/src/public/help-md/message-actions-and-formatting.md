@@ -58,6 +58,8 @@ Every message row features a dedicated action menu. You can access it by clickin
 | **Make it a topic** | Promotes a thread reply into a topic of its own. | `Shift + T` |
 | **Move to channel…** / **Move to topic…** | Moves a topic to another channel, or a reply to another topic. | `Shift + M` |
 | **Merge into…** | Merges this whole topic into another topic. | `Shift + M` |
+| **Free up resources** | On a topic card, on a desktop, after **Pause agents**: every agent working on the topic is told to save its work and stop now; one still running after 15 minutes is closed. The topic stays open and nothing restarts them. A note in the topic says who asked. Not offered while the topic is paused (the pause frees its agents already); greyed, with the reason, for whom the topic's archive setting does not allow it. | — |
+| **Close lanes** | As **Free up resources**, for the topic's task lanes only: its standing seat keeps running. | — |
 | **Discussion loops…** | On a topic card, on a desktop, opens the topic's loops: the prompts posted into it on a schedule or an event. Greyed, with the reason, for whom the topic's archive setting does not allow it; then the key does nothing too. | `Shift + L` |
 | **Archive** | Archives the topic. To bring it back, click **Undo** on the "Archived" note, or the topic's **Archived** label. On a phone it sits high in the menu, next to Edit. Archiving a topic, here, by an agent or by a scheduled task, pauses all its discussion loops; bringing it back resumes none, so resume each one in **Discussion loops…**. | `Shift + A` |
 | **Delete Message** | Removes the message, or the topic and its replies. Asks first. | `Shift + D` |
@@ -222,4 +224,4 @@ When messages include attached files or artifacts:
 
 To learn how to search across messages, files, and channels, continue to [Global Search Engine](./global-search.md).
 
-<!-- version: 1.2.0 · updated: 2026-10-12 -->
+<!-- version: 1.2.1 · updated: 2026-12-02 -->

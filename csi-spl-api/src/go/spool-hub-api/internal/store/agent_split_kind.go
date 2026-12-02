@@ -14,7 +14,7 @@ import (
 )
 
 // The vendor split per task kind (spec 115 sections 2 and 3.2, rdb 0163,
-// 0178): for each of seven task kinds, how new agent work of that kind is shared
+// 0178, 0344): for each of eight task kinds, how new agent work of that kind is shared
 // across the vendors of AgentKinds, out of 100, and the backup vendor
 // that takes over after two failed tries of the main. The main is the one
 // vendor with the highest weight.
@@ -25,9 +25,10 @@ import (
 // and deferred trigger first, so a bad PATCH is a 400 that names the rule;
 // the database stays the last word.
 
-// SplitTaskKinds are the seven task kinds, in the order the WUI shows them.
-// The picker's aliases (spec, hard, default) are never stored.
-var SplitTaskKinds = []string{"specs_and_docs", "tests", "simple_coding", "complex_coding", "i18n", "secret", "orchestration"}
+// SplitTaskKinds are the eight task kinds, in the order the WUI shows them.
+// The picker's aliases (spec, hard, default) are never stored. reporting
+// (spec 177 5.3, rdb 0344) is the Reporter's round: no code, no secrets.
+var SplitTaskKinds = []string{"specs_and_docs", "tests", "simple_coding", "complex_coding", "i18n", "secret", "orchestration", "reporting"}
 
 // splitSecretKinds are the secret-class kinds: secret, and orchestration
 // (dispatching and orchestrating sees every lane's data). They may weigh or
@@ -74,6 +75,9 @@ func (k SplitKind) Main() string {
 // in the coding kinds (owner HUM-10 msg dc673043, SPL-4826). codex takes 15
 // of claude's share in tests and simple_coding (owner msg ea50c4b0, spec 161
 // Q3 Option B; SPL-5454) and is 0 elsewhere, never in a secret-class kind.
+// reporting is agy 100, backup claude: the owner's order agy, claude, grok,
+// codex, mistral (spec 177 5.1) is a preference, not a share; the rest of it
+// is the takeover ladder (DefaultTakeoverLadder).
 func DefaultSplitKinds() []SplitKind {
 	row := func(kind, backup string, w map[string]int) SplitKind {
 		return SplitKind{Kind: kind, Weights: fullWeights(w), Backup: backup}
@@ -86,6 +90,7 @@ func DefaultSplitKinds() []SplitKind {
 		row("i18n", "claude", map[string]int{"agy": 100}),
 		row("secret", "grok", map[string]int{"claude": 100}),
 		row("orchestration", "grok", map[string]int{"claude": 100}),
+		row("reporting", "claude", map[string]int{"agy": 100}),
 	}
 }
 

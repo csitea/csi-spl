@@ -12,6 +12,8 @@ import (
 // (TenantConfig) and the cached tenant row (GetTenant, what the engine
 // reads); a reset reads the default again; the secret data rule and the
 // other checks refuse before anything is written. Memory and Postgres.
+// reporting (spec 177 B1) reads the owner's agy, claude, grok, codex,
+// mistral at 1 failure, and takes a ladder led by mistral (not secret).
 func TestTakeoverLadderStore(t *testing.T) {
 	ctx := context.Background()
 	for name, st := range drivers(t) {
@@ -54,6 +56,7 @@ func TestTakeoverLadderStore(t *testing.T) {
 			want(l["simple_coding"], "mistral,agy,claude", 2, false)
 			want(l["specs_and_docs"], "agy,claude", 1, false)
 			want(l["secret"], "claude,mistral", 2, false)
+			want(l["reporting"], "agy,claude,grok,codex,mistral", 1, false)
 
 			p, err := TakeoverLadderPatch([]TakeoverRung{{Kind: "tests", Order: []string{"claude", "grok"}, MaxFailures: 5}}, nil)
 			if err != nil {
@@ -101,6 +104,22 @@ func TestTakeoverLadderStore(t *testing.T) {
 				t.Fatal(err)
 			}
 			want(ladder()["tests"], "mistral,agy,claude", 2, false)
+
+			p, err = TakeoverLadderPatch([]TakeoverRung{{Kind: "reporting", Order: []string{"mistral", "codex", "agy"}, MaxFailures: 2}}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := kv.SetTenantSettings(ctx, tid, p); err != nil {
+				t.Fatal(err)
+			}
+			want(ladder()["reporting"], "mistral,codex,agy", 2, true)
+			if p, err = TakeoverLadderPatch(nil, []string{"reporting"}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := kv.SetTenantSettings(ctx, tid, p); err != nil {
+				t.Fatal(err)
+			}
+			want(ladder()["reporting"], "agy,claude,grok,codex,mistral", 1, false)
 		})
 	}
 }

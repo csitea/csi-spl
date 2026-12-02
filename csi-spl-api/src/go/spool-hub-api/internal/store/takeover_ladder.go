@@ -24,7 +24,7 @@ import (
 
 // TakeoverTaskKinds are the ladder's kinds, in the order the WUI shows them
 // (the lane mix's names, SplitTaskKinds without orchestration).
-var TakeoverTaskKinds = []string{"specs_and_docs", "tests", "simple_coding", "complex_coding", "i18n", "secret"}
+var TakeoverTaskKinds = []string{"specs_and_docs", "tests", "simple_coding", "complex_coding", "i18n", "secret", "reporting"}
 
 // takeoverSecretBanned never serve the secret kind (the data rule, owner
 // msgs 803c3b38, 26117740, 474f32a0; codex: owner msg 1fe6abcf, SPL-5454).
@@ -52,7 +52,9 @@ func TakeoverFailuresKey(kind string) string { return "takeover." + kind + ".max
 
 // DefaultTakeoverLadder is the owner's ladder (d83369df: "after Mistral,
 // AGI ... If it fails also, then Claude"; 97b09186: coding two failures,
-// documentation one), in TakeoverTaskKinds order, each Set false.
+// documentation one), in TakeoverTaskKinds order, each Set false. reporting
+// is the owner's "1. AGY 2. Claude 3. Grok 4. Codex 5. Mistral" (t1 #reports
+// 8319e41b, spec 177 5.3): a round writes no code, so mistral may take it.
 func DefaultTakeoverLadder() []TakeoverRung {
 	coding := func(kind string) TakeoverRung {
 		return TakeoverRung{Kind: kind, Order: []string{"mistral", "agy", "claude"}, MaxFailures: 2}
@@ -64,6 +66,7 @@ func DefaultTakeoverLadder() []TakeoverRung {
 		coding("complex_coding"),
 		{Kind: "i18n", Order: []string{"agy", "claude"}, MaxFailures: 1},
 		{Kind: "secret", Order: []string{"claude", "mistral"}, MaxFailures: 2},
+		{Kind: "reporting", Order: []string{"agy", "claude", "grok", "codex", "mistral"}, MaxFailures: 1},
 	}
 }
 

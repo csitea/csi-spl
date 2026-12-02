@@ -15,7 +15,10 @@ import (
 // agy takes coding work (owner HUM-10 msg dc673043, SPL-4826): agy 20 and
 // agy the backup store in the coding kinds on both drivers (rdb 0262 drops
 // 0163's no-agy-coding CHECK). CONTROL: agy in orchestration beside a good
-// i18n is refused and writes neither kind.
+// i18n is refused and writes neither kind. reporting (spec 177 B1, rdb 0344)
+// reads agy 100 / claude unset, stores a row with mistral and codex (not a
+// secret-class kind) on both drivers, and resets; on Postgres it is red
+// while tenant_agent_split_kind_kind_check lacks 'reporting'.
 func TestSplitKinds(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, 10, 10, 9, 0, 0, 0, time.UTC)
@@ -61,6 +64,7 @@ func TestSplitKinds(t *testing.T) {
 			want(got["tests"], "claude", "agy", false, map[string]int{"claude": 70, "agy": 15, "codex": 15})
 			want(got["specs_and_docs"], "agy", "claude", false, map[string]int{"agy": 80, "mistral": 15, "claude": 5})
 			want(got["orchestration"], "claude", "grok", false, map[string]int{"claude": 100})
+			want(got["reporting"], "agy", "claude", false, map[string]int{"agy": 100})
 
 			if err := sk.SetSplitKinds(ctx, tid, SplitKindPatch{By: "HUM-1", Set: []SplitKind{
 				{Kind: "simple_coding", Weights: map[string]int{"mistral": 60, "claude": 30, "grok": 10}, Backup: "claude"},
@@ -138,6 +142,19 @@ func TestSplitKinds(t *testing.T) {
 			got = read(tid)
 			want(got["simple_coding"], "claude", "agy", false, map[string]int{"claude": 44, "agy": 41, "codex": 15})
 			want(got["secret"], "claude", "mistral", true, map[string]int{"claude": 70, "mistral": 30})
+
+			// reporting (spec 177 B1): a PATCH stores, mistral and codex
+			// included, and a reset reads the default again.
+			if err := sk.SetSplitKinds(ctx, tid, SplitKindPatch{By: "HUM-1", Set: []SplitKind{
+				{Kind: "reporting", Weights: map[string]int{"agy": 60, "mistral": 25, "codex": 15}, Backup: "claude"},
+			}}, now); err != nil {
+				t.Fatalf("set reporting: %v", err)
+			}
+			want(read(tid)["reporting"], "agy", "claude", true, map[string]int{"agy": 60, "mistral": 25, "codex": 15})
+			if err := sk.SetSplitKinds(ctx, tid, SplitKindPatch{Reset: []string{"reporting"}}, now); err != nil {
+				t.Fatalf("reset reporting: %v", err)
+			}
+			want(read(tid)["reporting"], "agy", "claude", false, map[string]int{"agy": 100})
 		})
 	}
 }

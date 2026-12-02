@@ -4057,6 +4057,7 @@
       "col_state": "Stan",
       "state_live": "Aktywna",
       "state_queued": "W kolejce",
+      "state_paused": "Wstrzymana",
       "col_landed": "Wdrożono",
       "col_release": "Wydanie",
       "state_ended": "Zakończona",

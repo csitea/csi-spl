@@ -247,7 +247,7 @@ def when(s):
     return dt.datetime.fromisoformat(str(s).replace("Z", "+00:00")).astimezone(dt.timezone.utc)
 now = when(now) if now else dt.datetime.now(dt.timezone.utc)
 cands = sorted(json.load(open(f"{w}/cands.json")).get("topics") or [], key=lambda t: t.get("last_at") or "", reverse=True)
-live = {"open", "acked", "queued", "placing", "needs_owner"}
+live = {"open", "acked", "queued", "paused", "placing", "needs_owner"}
 asks = [a for a in json.load(open(f"{w}/asks.json")).get("asks") or [] if a.get("state") in live]
 ledger = {}
 for line in open(f"{w}/ledger.tsv"):

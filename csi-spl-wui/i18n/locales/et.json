@@ -4057,6 +4057,7 @@
       "col_state": "Olek",
       "state_live": "Töös",
       "state_queued": "Järjekorras",
+      "state_paused": "Peatatud",
       "col_landed": "Lisatud",
       "col_release": "Väljalase",
       "state_ended": "Lõppenud",

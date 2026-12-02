@@ -385,6 +385,7 @@ function ageLabel(a: string) {
 function stateLabel(s: string) {
   if (s === 'live') return t('monitoring.lanes.state_live')
   if (s === 'queued') return t('monitoring.lanes.state_queued')
+  if (s === 'paused') return t('monitoring.lanes.state_paused')
   if (s === 'ended') return t('monitoring.lanes.state_ended')
   if (s === 'done') return t('monitoring.lanes.state_done')
   if (s === 'feature') return t('monitoring.lanes.state_feature')

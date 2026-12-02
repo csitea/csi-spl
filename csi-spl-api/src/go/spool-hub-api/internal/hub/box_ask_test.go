@@ -209,6 +209,15 @@ func TestBoxFleetAskQueuePosition(t *testing.T) {
 			t.Fatalf("after the head left: %+v", r)
 		}
 	}
+	if r := askCall(t, sat, action.AskArgs{Fleet: "main", Op: "pause", AskID: a2, By: "c-001@box-c"}).Asks[0]; r.State != "paused" || r.Position != 0 || r.QueueLen != 0 {
+		t.Fatalf("pause a2: %+v", r)
+	}
+	if _, err = action.Ask(context.Background(), sat.cfg, action.AskArgs{Fleet: "main", Op: "ack", AskID: a2, By: "c-001@box-c", Hub: sat.c}); err == nil {
+		t.Fatal("ack on paused ask succeeded, want refusal")
+	}
+	if r := askCall(t, sat, action.AskArgs{Fleet: "main", Op: "queue", AskID: a2, By: "c-001@box-c"}).Asks[0]; r.State != "queued" || r.Position != 1 || r.QueueLen != 1 {
+		t.Fatalf("requeue a2: %+v", r)
+	}
 	_, err = action.Ask(context.Background(), sat.cfg, action.AskArgs{Fleet: "main", Op: "queue", AskID: a2, By: "c-001@box-c", Place: "claude:x;rm", Hub: sat.c})
 	if err == nil || !strings.Contains(err.Error(), "placement") {
 		t.Fatalf("a bad placement: %v", err)

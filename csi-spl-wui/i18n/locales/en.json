@@ -4057,6 +4057,7 @@
       "col_state": "State",
       "state_live": "Live",
       "state_queued": "Queued",
+      "state_paused": "Paused",
       "col_landed": "Landed",
       "col_release": "Release",
       "state_ended": "Ended",

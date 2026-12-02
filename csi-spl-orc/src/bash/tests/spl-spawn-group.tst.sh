@@ -405,5 +405,17 @@ st="$(on arcf "${GETSTUB}do_spl_spawn_group_list" GROUP_FORMAT=json GROUP_EPIC=S
 [[ "$(jq -r '.groups[0].rows[0].state' <<<"$st")" == waiting && "$(cat "$T/arcf/gets")" == SPL-2582 ]] &&
   pass "a failed single read leaves the row as before (waiting)" || fail "failed get: $st"
 
+# 11. spec 179 (SPL-7075): a paused ask reads state paused without failing or taking inflight width
+rows "bug claude:g-p1 SPL-9101"
+on st do_spl_spawn_group_put GROUP_EPIC=SPL-9100 GROUP_WIDTH=1 GROUP_ROWS="$T/rows.txt" >/dev/null
+on st 'spl_spawn_q_init && spl_spawn_group_tick c-001@box-desk "$SPOOL_ROOT/dispatch/groups/SPL-9100.json" "$(spl_asks_hub_list)"' >/dev/null
+jq '(.[] | select(.summary | contains("SPL-9101")) | .state) = "paused"' "$T/hub-st/main.json" >"$T/h.$$" && mv "$T/h.$$" "$T/hub-st/main.json"
+st="$(gstate st SPL-9100)"
+if [[ "$(jq -r '.groups[0].rows[0].state' <<<"$st")" == paused && "$(jq -r '.groups[0].counts.paused' <<<"$st")" == 1 && "$(jq -r '.groups[0].inflight' <<<"$st")" == 0 ]]; then
+  pass "11. paused group ask reads state paused with 0 inflight"
+else
+  fail "11. paused group ask: $st"
+fi
+
 if [[ $fails -gt 0 ]]; then echo "FAILED: $fails"; exit 1; fi
 echo "ALL PASS"

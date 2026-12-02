@@ -4057,6 +4057,7 @@
       "col_state": "Стан",
       "state_live": "Активна",
       "state_queued": "У черзі",
+      "state_paused": "Призупинено",
       "col_landed": "Впроваджено",
       "col_release": "Версія",
       "state_ended": "Завершена",

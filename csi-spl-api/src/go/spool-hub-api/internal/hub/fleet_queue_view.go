@@ -112,10 +112,10 @@ func (s *Server) fleetQueueView(ctx context.Context, tenant, fleet string, place
 	if err != nil {
 		return out, err
 	}
-	line := slices.DeleteFunc(slices.Clone(as), func(a store.FleetAsk) bool { return !store.AskInLine(a) })
-	// spl_spawn_q_rows: sort_by((acked first), .position), stable over the list order
+	line := slices.DeleteFunc(slices.Clone(as), func(a store.FleetAsk) bool { return !store.AskInLine(a) && a.State != "paused" })
+	// spl_spawn_q_rows: sort_by((acked first), .position, paused last), stable over the list order
 	slices.SortStableFunc(line, func(a, b store.FleetAsk) int {
-		return fleetQueueKey(a) - fleetQueueKey(b)
+		return fleetQueueKey(a, len(as)) - fleetQueueKey(b, len(as))
 	})
 	for _, a := range line {
 		if a.State == "queued" {
@@ -134,12 +134,16 @@ func (s *Server) fleetQueueView(ctx context.Context, tenant, fleet string, place
 }
 
 // fleetQueueKey orders the line: placing (acked) rows first (position 0),
-// then the queue by position.
-func fleetQueueKey(a store.FleetAsk) int {
-	if a.State == "acked" {
+// then the queue by position, then paused rows.
+func fleetQueueKey(a store.FleetAsk, total int) int {
+	switch a.State {
+	case "acked":
 		return 0
+	case "paused":
+		return total + 2
+	default:
+		return 1 + a.Position
 	}
-	return 1 + a.Position
 }
 
 func fleetQueueRow(a store.FleetAsk, now time.Time) fleetQueueRowJSON {

@@ -4057,6 +4057,7 @@
       "col_state": "Stav",
       "state_live": "Aktívna",
       "state_queued": "V poradí",
+      "state_paused": "Pozastavená",
       "col_landed": "Začlenené",
       "col_release": "Vydanie",
       "state_ended": "Ukončená",

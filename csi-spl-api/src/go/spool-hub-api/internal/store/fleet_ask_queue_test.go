@@ -553,3 +553,36 @@ func TestFleetAskQueuePrio3NoClassJump(t *testing.T) {
 		})
 	}
 }
+
+func TestFleetAskPauseOp(t *testing.T) {
+	ctx := context.Background()
+	t0 := time.Date(2026, 12, 2, 11, 0, 0, 0, time.UTC)
+	for name, st := range drivers(t) {
+		t.Run(name, func(t *testing.T) {
+			tid := newTenant(t, st)
+			a1, a2 := uuid4(), uuid4()
+			for i, id := range []string{a1, a2} {
+				at := t0.Add(time.Duration(i) * time.Minute)
+				if _, _, err := st.PutFleetAsk(ctx, tid, FleetAsk{Fleet: "main", AskID: id, Role: "orch", Kind: "task",
+					From: "c-001@box-a", Topic: "dispatch-deadbeef", Summary: "spawn"}, "box-a", at); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := st.UpdateFleetAsk(ctx, tid, AskUpdate{Fleet: "main", AskID: id, Op: AskQueue, By: "c-001@box-a", Class: "feature"}, "box-a", at); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got, err := st.UpdateFleetAsk(ctx, tid, AskUpdate{Fleet: "main", AskID: a1, Op: AskPause, By: "c-001@box-a"}, "box-a", t0.Add(5*time.Minute))
+			if err != nil || got.State != "paused" {
+				t.Fatalf("pause op = %+v, err=%v", got, err)
+			}
+			if _, err := st.UpdateFleetAsk(ctx, tid, AskUpdate{Fleet: "main", AskID: a1, Op: AskAck, By: "c-001@box-a"}, "box-a", t0.Add(6*time.Minute)); !errors.Is(err, ErrAskRole) {
+				t.Fatalf("ack paused err = %v, want ErrAskRole", err)
+			}
+			tRe := t0.Add(10 * time.Minute)
+			re, err := st.UpdateFleetAsk(ctx, tid, AskUpdate{Fleet: "main", AskID: a1, Op: AskQueue, By: "c-001@box-a"}, "box-a", tRe)
+			if err != nil || re.State != "queued" || !re.EnqueuedAt.Equal(tRe) {
+				t.Fatalf("requeue paused = %+v, err=%v", re, err)
+			}
+		})
+	}
+}

@@ -4057,6 +4057,7 @@
       "col_state": "Стање",
       "state_live": "Активна",
       "state_queued": "На чекању",
+      "state_paused": "Паузиран",
       "col_landed": "Уграђено",
       "col_release": "Издање",
       "state_ended": "Завршена",

@@ -145,6 +145,7 @@ func (s *Server) pauseTopic(ctx context.Context, d topicPauseDo) (map[string]any
 	if !st.Changed {
 		return out, nil
 	}
+	s.pauseTopicAsks(ctx, ps, d.task, now, d.paused)
 	s.o.Log.Info().Str("tenant", d.tenant).Str("task", d.task).Str("by", d.by).Bool("paused", d.paused).
 		Int("issues", len(st.Followed)).Msg("topic pause")
 	if err := s.postPauseNotice(ctx, d, now); err != nil {
@@ -243,7 +244,24 @@ func (s *Server) pauseBeforeArchive(ctx context.Context, tenant string, card sto
 		s.o.Log.Error().Err(err).Str("tenant", tenant).Str("task", task).Msg("archive: pause not lifted")
 		return
 	}
+	s.pauseTopicAsks(ctx, ps, task, now, false)
 	s.o.Log.Info().Str("tenant", tenant).Str("task", task).Str("by", by).Int("issues", len(st.Followed)).Msg("archive lifts topic pause")
 	frame := withType(topicPausedFrame, card, map[string]any{"task_id": task, "paused": false, "resumed_by": by, "resumed_at": rfc(now)})
 	s.fanoutTopic(ctx, tenant, card, frame)
+}
+
+// pauseTopicAsks syncs operator fleet_asks queued/paused state for task.
+func (s *Server) pauseTopicAsks(ctx context.Context, ps store.TopicPauseStore, task string, at time.Time, paused bool) {
+	op, err := s.operatorTenant(ctx)
+	if err != nil || op == "" {
+		return
+	}
+	n, err := ps.PauseTopicAsks(ctx, op, task, at, paused)
+	if err != nil {
+		s.o.Log.Warn().Err(err).Str("task", task).Bool("paused", paused).Msg("topic pause: asks")
+		return
+	}
+	if n > 0 {
+		s.o.Log.Info().Str("task", task).Bool("paused", paused).Int("asks", n).Msg("topic pause: asks")
+	}
 }

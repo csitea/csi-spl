@@ -123,12 +123,14 @@ func writeAsk(ctx context.Context, tx pgx.Tx, tenant string, a FleetAsk) error {
 	_, err := tx.Exec(ctx, `UPDATE fleet_asks SET state = $4, acked_by = $5, closed_by = $6, reason = $7,
 		raised_n = $8, raised_at = $9, escalated_at = $10, writer_box = $11, updated_at = $12,
 		enqueued_at = $13, placement = $14, lock_until = $15, gen = $16, not_by = $17,
-		class = $18, flag = $19, flag_msg = $20, flag_by = $21, flag_at = $22
+		class = $18, flag = $19, flag_msg = $20, flag_by = $21, flag_at = $22,
+		queue_rank = NULLIF($23, 0)::bigint, rank_by = NULLIF($24, ''), rank_at = $25, hold_reason = NULLIF($26, '')
 		WHERE tenant_id = $1 AND fleet = $2 AND ask_id = $3`,
 		tenant, a.Fleet, a.AskID, a.State, a.AckedBy, a.ClosedBy, a.Reason, a.RaisedN,
 		nullTime(a.RaisedAt), nullTime(a.EscalatedAt), a.WriterBox, a.UpdatedAt,
 		nullTime(a.EnqueuedAt), a.Placement, nullTime(a.LockUntil), a.Gen, notByArr(a.NotBy),
-		a.Class, a.Flag, a.FlagMsg, a.FlagBy, nullTime(a.FlagAt))
+		a.Class, a.Flag, a.FlagMsg, a.FlagBy, nullTime(a.FlagAt),
+		a.QueueRank, a.RankBy, nullTime(a.RankAt), a.HoldReason)
 	return err
 }
 
@@ -144,7 +146,7 @@ func (s *Postgres) ListFleetAsks(ctx context.Context, tenant, fleet, role string
 	err := s.inTenant(ctx, tenant, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `SELECT `+askCols+` FROM fleet_asks
 			WHERE tenant_id = $1 AND fleet = $2 AND ($4 = '' OR role = $4)
-			AND ($3 OR state IN ('open', 'acked', 'queued', 'needs_owner'))`, tenant, fleet, all, role)
+			AND ($3 OR state IN ('open', 'acked', 'queued', 'paused', 'needs_owner'))`, tenant, fleet, all, role)
 		if err != nil {
 			return err
 		}

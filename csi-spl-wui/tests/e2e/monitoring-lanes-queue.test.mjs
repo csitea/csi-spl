@@ -51,15 +51,16 @@ const SEED = { 'spool.mock.session': SESSION, [TOKENS_MOCK_OPERATOR_KEY]: '1', [
 const MINE = '6a1e0c55-0000-4000-8000-000000000001'
 const FAR = '6a1e0c55-0000-4000-8000-000000000002'
 const NONE = '6a1e0c55-0000-4000-8000-000000000003'
+const PAUSED = '6a1e0c55-0000-4000-8000-000000000004'
 
-async function open(browser, vp, path) {
+async function open(browser, vp, path, seed = SEED) {
   const ctx = await browser.createBrowserContext()
   const p = await ctx.newPage()
   const errors = []
   p.on('pageerror', (e) => errors.push(String(e && e.message).slice(0, 200)))
   await p.evaluateOnNewDocument((s) => {
     try { for (const [k, v] of Object.entries(s)) localStorage.setItem(k, v) } catch { /* about:blank */ }
-  }, SEED)
+  }, seed)
   await setPageViewport(p, vp)
   await p.goto(server.base + path, { waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
   await applyViewport(p, vp)
@@ -117,6 +118,17 @@ try {
     if (process.env.SHOT_DIR) await sorted.p.screenshot({ path: `${process.env.SHOT_DIR}/monitoring-lanes-queue-${tag}.png`, fullPage: true })
     ok(`C169b ${tag}: no page error`, sorted.errors.length === 0, sorted.errors)
     await sorted.ctx.close()
+
+    const paused = await open(browser, vp, PATH + '?state=all&workspace=all', { ...SEED, [LANES_MOCK_KEY]: 'queue_paused' })
+    const pCell = await paused.p.$eval(rowOf(PAUSED), (e) => ({
+      state: e.querySelector('[data-test=lanes-state]')?.getAttribute('data-state'),
+      label: (e.querySelector('[data-test=lanes-state]')?.textContent || '').trim(),
+      pos: (e.querySelector('[data-test=lanes-position]')?.textContent || '').trim(),
+    })).catch(() => null)
+    ok(`C169c ${tag}: paused ask row renders state paused with no queue position`,
+      !!pCell && pCell.state === 'paused' && pCell.label === 'Paused' && pCell.pos === dash, pCell)
+    ok(`C169d ${tag}: no page error on paused queue`, paused.errors.length === 0, paused.errors)
+    await paused.ctx.close()
   }
 } finally {
   await browser.close()

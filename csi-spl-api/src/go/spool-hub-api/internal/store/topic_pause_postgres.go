@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -120,4 +121,31 @@ func (s *Postgres) AnyTopicPaused(ctx context.Context, tenant string, taskIDs ..
 	}
 	p.PausedAt = p.PausedAt.UTC()
 	return p, true, nil
+}
+
+// PauseTopicAsks implements TopicPauseStore: moves a topic's queued non-od
+// fleet_asks in askTenant to paused, or paused asks back to queued at the tail
+// of their priority band.
+func (s *Postgres) PauseTopicAsks(ctx context.Context, askTenant, taskID string, at time.Time, paused bool) (int, error) {
+	if err := checkTenant(askTenant); err != nil {
+		return 0, err
+	}
+	if !isUUID(taskID) {
+		return 0, ErrBadTopicTask
+	}
+	key, at := strings.ToLower(taskID), followAt(at)
+	var n int64
+	err := s.inTenant(ctx, askTenant, func(tx pgx.Tx) error {
+		set, fromState := `state = 'paused', updated_at = $3, hold_reason = NULL`, `'queued'`
+		if !paused {
+			set, fromState = `state = 'queued', enqueued_at = $3, updated_at = $3, queue_rank = NULL, rank_by = NULL, rank_at = NULL, hold_reason = NULL`, `'paused'`
+		}
+		q := `UPDATE fleet_asks SET ` + set + `
+			WHERE tenant_id = $1 AND role <> $2 AND state = ` + fromState + `
+				AND (discussion = $4::uuid OR (discussion IS NULL AND lower(topic) IN ($4::text, 'dispatch-' || left($4::text, 8))))`
+		tag, err := tx.Exec(ctx, q, askTenant, OdRole, at, key)
+		n = tag.RowsAffected()
+		return err
+	})
+	return int(n), mapFK(err)
 }

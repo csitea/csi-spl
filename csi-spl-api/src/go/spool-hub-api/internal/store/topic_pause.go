@@ -75,6 +75,10 @@ type TopicPauseStore interface {
 	// topic and a DM's ref, spec 179 5.2 row 1): one primary key probe,
 	// none when no id is a uuid. false: none is paused.
 	AnyTopicPaused(ctx context.Context, tenant string, taskIDs ...string) (TopicPause, bool, error)
+	// PauseTopicAsks moves taskID's queued non-od fleet_asks in askTenant to
+	// paused when paused is true, or its paused asks back to queued at the
+	// tail of their priority band when paused is false.
+	PauseTopicAsks(ctx context.Context, askTenant, taskID string, at time.Time, paused bool) (int, error)
 }
 
 var (
@@ -132,4 +136,15 @@ func topicPauseHolds(status string) bool {
 		}
 	}
 	return false
+}
+
+// askMatchesTopic reports whether a non-od ask belongs to topic key (uuid).
+func askMatchesTopic(a FleetAsk, key string) bool {
+	if a.Role == OdRole {
+		return false
+	}
+	if a.Discussion != "" {
+		return strings.EqualFold(a.Discussion, key)
+	}
+	return strings.EqualFold(a.Topic, key) || strings.EqualFold(a.Topic, "dispatch-"+key[:8])
 }

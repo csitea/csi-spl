@@ -4057,6 +4057,7 @@
       "col_state": "Status",
       "state_live": "Aktiv",
       "state_queued": "I kö",
+      "state_paused": "Pausad",
       "col_landed": "Införd",
       "col_release": "Utgåva",
       "state_ended": "Avslutad",

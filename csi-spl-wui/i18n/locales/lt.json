@@ -4057,6 +4057,7 @@
       "col_state": "Būsena",
       "state_live": "Veikia",
       "state_queued": "Eilėje",
+      "state_paused": "Pristabdytas",
       "col_landed": "Įtraukta",
       "col_release": "Laida",
       "state_ended": "Baigta",

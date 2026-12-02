@@ -144,6 +144,7 @@ spl_spawn_group_state() {  # GROUP ASKS ISSUES LANES
            elif $k.state == "open" then {state: "open"}
            elif $k.state == "queued" then {state: "queued", why: "position \($k.position // "?") of \($k.queue_len // "?")"}
            elif $k.state == "acked" then {state: "placing"}
+           elif $k.state == "paused" then {state: "paused", why: "topic paused"}
            elif $k.state == "done" and (($k.reason // "") | startswith("placed: ")) then
              ($k.reason | sub("^placed: "; "")) as $ag
              | if $live != null and ($live | index($ag)) == null and ($now - ($k.updated_at | secs // $now)) >= $grace
@@ -151,7 +152,7 @@ spl_spawn_group_state() {  # GROUP ASKS ISSUES LANES
                else {state: "running", agent: $ag} end
            else {state: "failed", why: "ask \($k.state): \($k.reason // "")"} end) as $s
         | . + {state: $s.state, agent: ($s.agent // $r.agent // ""), why: ($s.why // ""), ask_state: ($k.state // "")})
-    | .counts = (reduce .rows[] as $r ({waiting: 0, open: 0, queued: 0, placing: 0, running: 0, done: 0, closed: 0, failed: 0};
+    | .counts = (reduce .rows[] as $r ({waiting: 0, open: 0, queued: 0, placing: 0, paused: 0, running: 0, done: 0, closed: 0, failed: 0};
         .[$r.state] += 1))
     | .inflight = (.counts.open + .counts.queued + .counts.placing + .counts.running)
     | .free = ([.width - .inflight, 0] | max)' <<<"$1"

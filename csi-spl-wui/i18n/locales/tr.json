@@ -4057,6 +4057,7 @@
       "col_state": "Durum",
       "state_live": "Etkin",
       "state_queued": "Kuyrukta",
+      "state_paused": "Duraklatıldı",
       "col_landed": "Birleştirildi",
       "col_release": "Sürüm",
       "state_ended": "Sona erdi",

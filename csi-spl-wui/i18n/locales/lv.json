@@ -4057,6 +4057,7 @@
       "col_state": "Stāvoklis",
       "state_live": "Darbojas",
       "state_queued": "Rindā",
+      "state_paused": "Apturēts",
       "col_landed": "Iekļauts",
       "col_release": "Laidiens",
       "state_ended": "Beigusies",

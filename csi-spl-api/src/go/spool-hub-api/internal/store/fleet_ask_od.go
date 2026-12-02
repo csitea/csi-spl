@@ -196,7 +196,14 @@ func askGate(a FleetAsk, u AskUpdate, now time.Time) error {
 			return ErrAskRole
 		case AskQueue:
 			return askClassGate(a, u)
+		case AskPause:
+			if a.State != "queued" && a.State != "paused" {
+				return ErrAskRole
+			}
 		case AskAck:
+			if a.State == "paused" {
+				return ErrAskRole
+			}
 			// another holder's live lock: a book ack holds until the tick
 			// releases it (no lock_until), an od lock until lock_until
 			if a.State == "acked" && a.AckedBy != u.By && (a.LockUntil.IsZero() || a.LockUntil.After(now)) {

@@ -65,7 +65,7 @@ spl_owner_ask_verdict() {  # ITEM
       end) as $q
     | (if .panel == null then ($b | test("\\b(spec|plan|panel)s?\\b"; "i")) else (.panel == true) end) as $panel
     | if (.answered // false) != true then "SKIP\tnot answered yet: do_spl_unanswered_sweep lists it"
-      elif ((.ask_state // "") | test("^(queued|acked|placing)$")) then "SKIP\tits ask is already \(.ask_state) in the spawn queue"
+      elif ((.ask_state // "") | test("^(queued|paused|acked|placing)$")) then "SKIP\tits ask is already \(.ask_state) in the spawn queue"
       elif ((.issue_status // "") | test("^(done|diss|archived)$")) then "SKIP\tits issue \(.issue) is \(.issue_status)"
       elif has_label("needs-owner") then "SKIP\tits issue \(.issue) already carries needs-owner"
       elif $q != "" then "ASK\t\($q)"

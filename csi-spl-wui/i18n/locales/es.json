@@ -4057,6 +4057,7 @@
       "col_state": "Estado",
       "state_live": "Activa",
       "state_queued": "En cola",
+      "state_paused": "En pausa",
       "col_landed": "Integrado",
       "col_release": "Versión",
       "state_ended": "Terminada",

@@ -52,7 +52,7 @@ const prio = (v) => { const n = int(v); return n >= 1 && n <= 5 ? n : 0 }
 export function fleetLanesOf(body) {
   const b = body && typeof body === 'object' ? /** @type {Record<string, any>} */ (body) : {}
   /* 3.31 (SPL-6817): a queued row has no agent yet; its ask id names it */
-  const named = (l) => str(l.agent_id) || (str(l.state) === 'queued' && str(l.ask_id))
+  const named = (l) => str(l.agent_id) || ((str(l.state) === 'queued' || str(l.state) === 'paused') && str(l.ask_id))
   const lanes = (Array.isArray(b.lanes) ? b.lanes : []).filter((l) => l && typeof l === 'object' && named(l)).map((l) => ({
     agentId: str(l.agent_id),
     workspace: str(l.workspace),
@@ -133,7 +133,7 @@ export function lanePositionText(lane) {
 /** Whether the row's prio is a control for this reader: a queued or live row the hub opened, never a role seat. */
 export function lanePrioSettable(lane) {
   const st = laneState(lane)
-  return (st === 'queued' || st === 'live') && !lane.roleSeat && lane.prioSet === true && !!lane.discussion
+  return (st === 'queued' || st === 'paused' || st === 'live') && !lane.roleSeat && lane.prioSet === true && !!lane.discussion
 }
 
 /**
@@ -158,7 +158,7 @@ export function lanePrioHeld(lane, n) {
  * @returns {string | null}
  */
 export function lanePrioTitleKey(lane) {
-  if (laneState(lane) === 'queued') {
+  if (laneState(lane) === 'queued' || laneState(lane) === 'paused') {
     if (!lane.prioSet && lane.prioLock) return 'monitoring.lanes.prio_lock_' + lane.prioLock
     return QUEUE_PRIO_SOURCES.includes(str(lane.prioritySource)) ? 'monitoring.lanes.prio_source_' + lane.prioritySource : null
   }
@@ -729,7 +729,8 @@ export function mockFleetLanes(store = mockStore(), now = new Date(), prios = {}
   if (mode === 'prio') {
     for (const l of out.lanes) Object.assign(l, l.priority ? { priority_source: 'issue' } : { priority: 3, priority_source: 'owner_default' })
   }
-  if (mode === 'queue') out.lanes.push(...mockQueuedRows(ago, prios))
+  if (mode === 'queue' || mode === 'queue_paused') out.lanes.push(...mockQueuedRows(ago, prios))
+  if (mode === 'queue_paused') out.lanes.push(...mockPausedRows(ago))
   if (mode === 'pipeline') out.lanes.push(...mockEndedRows(ago, Number(ended)))
   if (mode === 'liveprio') out.lanes = mockLivePrioRows(ago, prios)
   return out
@@ -790,6 +791,15 @@ function mockQueuedRows(ago, prios) {
   rows.sort((a, b) => a.priority - b.priority || b.age_s - a.age_s)
   rows.forEach((r, i) => Object.assign(r, { position: i + 1, queue_len: rows.length }))
   return rows
+}
+
+function mockPausedRows(ago) {
+  return [{
+    agent_id: '', agent_box: '', ask_id: '6a1e0c55-0000-4000-8000-000000000004', state: 'paused', vendor: 'claude',
+    scope: 'Lanes: paused topic asks out of queue order', topic_id: LANES_MOCK_TOPIC, topic_title: LANES_MOCK_TOPIC_TITLE,
+    topic_channel: 'monitoring', discussion: LANES_MOCK_TOPIC, issues: [], priority: 3, priority_source: 'default',
+    prio_set: true, updated_at: ago(1800), age_s: 1800, last_active: '', workspace: 'mock', workspace_name: LANES_MOCK_WORKSPACE,
+  }]
 }
 
 /**

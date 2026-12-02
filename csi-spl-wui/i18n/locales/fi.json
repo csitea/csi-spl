@@ -4057,6 +4057,7 @@
       "col_state": "Tila",
       "state_live": "Käynnissä",
       "state_queued": "Jonossa",
+      "state_paused": "Keskeytetty",
       "col_landed": "Yhdistetty",
       "col_release": "Julkaisu",
       "state_ended": "Päättynyt",

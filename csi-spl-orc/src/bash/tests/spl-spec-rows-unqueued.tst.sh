@@ -187,7 +187,7 @@ ASKS_QUEUED="$T/asks-queued.json"
 cat >"$ASKS_QUEUED" <<'EOF'
 {"fleet":"test","hub":"ok","asks":[
   {"ask_id":"11111111-1111-1111-1111-111111111111","state":"queued","placement":"claude:c002-s901-b1-widget-store","summary":"spec 901 B1"},
-  {"ask_id":"22222222-2222-2222-2222-222222222222","state":"queued","placement":"claude:c002-s901-b2-widget-page","summary":"spec 901 B2"},
+  {"ask_id":"22222222-2222-2222-2222-222222222222","state":"paused","placement":"claude:c002-s901-b2-widget-page","summary":"spec 901 B2"},
   {"ask_id":"33333333-3333-3333-3333-333333333333","state":"done","reason":"placed: c-101@box-a","placement":"claude:c002-s901-b5-widget-hook","summary":"spec 901 B5"},
   {"ask_id":"44444444-4444-4444-4444-444444444444","state":"acked","placement":"claude:c002-s905-b1-core","summary":"spec 905 B1"}
 ]}

@@ -53,12 +53,18 @@ func (s *Server) queuedLanes(ctx context.Context, op, fleet string) ([]queuedLan
 	if err != nil {
 		return nil, err
 	}
-	as = slices.DeleteFunc(as, func(a store.FleetAsk) bool { return a.State != laneStateQueued })
+	as = slices.DeleteFunc(as, func(a store.FleetAsk) bool { return a.State != laneStateQueued && a.State != "paused" })
 	slices.SortStableFunc(as, func(a, b store.FleetAsk) int {
 		if ao, bo := a.Role == fleetQueueRole, b.Role == fleetQueueRole; ao != bo {
 			return cmp.Compare(btoi(bo), btoi(ao))
 		}
-		return cmp.Compare(a.Position, b.Position)
+		if ap, bp := a.State == "paused", b.State == "paused"; ap != bp {
+			return cmp.Compare(btoi(ap), btoi(bp))
+		}
+		if a.Position != b.Position {
+			return cmp.Compare(a.Position, b.Position)
+		}
+		return cmp.Or(a.EnqueuedAt, a.CreatedAt).Compare(cmp.Or(b.EnqueuedAt, b.CreatedAt))
 	})
 	out, seen := []queuedLane{}, map[string]string{}
 	for _, a := range as {
@@ -76,10 +82,10 @@ func queuedRow(a store.FleetAsk, topic string, now time.Time) fleetLaneViewJSON 
 	at := cmp.Or(a.EnqueuedAt, a.CreatedAt)
 	vendor, _, _ := strings.Cut(a.Placement, ":")
 	v := fleetLaneViewJSON{Vendor: vendor, Scope: a.Summary, TopicID: topic, Issues: []fleetLaneIssueJSON{},
-		UpdatedAt: at.UTC().Format(time.RFC3339), AgeS: int64(now.Sub(at).Seconds()), State: laneStateQueued, Wait: a.Reason,
+		UpdatedAt: at.UTC().Format(time.RFC3339), AgeS: int64(now.Sub(at).Seconds()), State: a.State, Wait: a.Reason,
 		AskID: a.AskID, Class: a.Class, Discussion: a.Discussion, Priority: a.Priority, PrioritySource: a.PrioritySource,
 		PrioLock: queuedPrioLockOperator}
-	if a.Role == fleetQueueRole {
+	if a.Role == fleetQueueRole && a.State == laneStateQueued {
 		v.Position, v.QueueLen = a.Position, a.QueueLen
 	}
 	if v.Priority < store.TopicPriorityMin || v.Priority > store.TopicPriorityMax {

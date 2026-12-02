@@ -4057,6 +4057,7 @@
       "col_state": "Stare",
       "state_live": "Activă",
       "state_queued": "În coadă",
+      "state_paused": "Întreruptă",
       "col_landed": "Integrat",
       "col_release": "Versiune",
       "state_ended": "Încheiată",

@@ -70,6 +70,23 @@ describe('spec 153 3.31: the queue in the Lanes table', () => {
     assert.deepEqual(after.map((l) => l.position), [1, 2, 3])
   })
 
+  it('C160b: a paused row with no agent is kept with empty position and excluded from topic lane count', () => {
+    const v = fleetLanesOf({ lanes: [
+      { agent_id: '', ask_id: 'a-paused', state: 'paused', position: 0, queue_len: 0, class: 'bug',
+        topic_id: LANES_MOCK_TOPIC, discussion: LANES_MOCK_TOPIC, priority: 3, priority_source: 'default', prio_set: true },
+      { agent_id: '', ask_id: 'a-queued', state: 'queued', position: 1, queue_len: 1, class: 'feature', priority: 3, priority_source: 'default' },
+    ] })
+    assert.equal(v.lanes.length, 2, 'paused ask row with ask_id must be kept')
+    const p = v.lanes.find((l) => l.state === 'paused')
+    assert.ok(p)
+    assert.equal(ml.laneRowKey(p), 'ask:a-paused')
+    assert.equal(ml.lanePositionText(p), '')
+    assert.equal(ml.lanePrioTitleKey(p), 'monitoring.lanes.prio_source_default')
+    const asc = sortLanes(v.lanes, { col: 'position', dir: 'asc' }).map((l) => l.askId)
+    assert.deepEqual(asc, ['a-queued', 'a-paused'])
+    assert.equal(topicsOf(v).reduce((n, r) => n + r.lanes.length, 0), 0)
+  })
+
   it('C164: Topics counts lanes only, never a queued request', () => {
     const v = fleetLanesOf(mockFleetLanes(store(QUEUE), AT))
     const lanesOnTopics = topicsOf(v).reduce((n, r) => n + r.lanes.length, 0)

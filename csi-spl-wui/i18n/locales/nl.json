@@ -4057,6 +4057,7 @@
       "col_state": "Status",
       "state_live": "Actief",
       "state_queued": "In wachtrij",
+      "state_paused": "Gepauzeerd",
       "col_landed": "Opgenomen",
       "col_release": "Uitgave",
       "state_ended": "Beëindigd",

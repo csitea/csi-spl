@@ -4057,6 +4057,7 @@
       "col_state": "Κατάσταση",
       "state_live": "Ενεργή",
       "state_queued": "Σε αναμονή",
+      "state_paused": "Σε παύση",
       "col_landed": "Ενσωματώθηκε",
       "col_release": "Έκδοση",
       "state_ended": "Τερματίστηκε",

@@ -4057,6 +4057,7 @@
       "col_state": "מצב",
       "state_live": "פעיל",
       "state_queued": "בתור",
+      "state_paused": "מושהית",
       "col_landed": "שולב",
       "col_release": "גרסה",
       "state_ended": "הסתיים",

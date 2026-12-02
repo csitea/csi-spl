@@ -53,7 +53,7 @@ do_spl_spawn_queue() {
   local fmt="${SPAWN_QUEUE_FORMAT:-table}" rows share
   [[ "$fmt" =~ ^(table|json)$ ]] || { do_log "FATAL SPAWN_QUEUE_FORMAT must be table or json"; return 1; }
   spl_spawn_q_init || return 1
-  rows="$(spl_spawn_q_rows)" || { do_log "FATAL the hub did not answer: the spawn queue lives there (rdb 0180)"; return 1; }
+  rows="$(spl_spawn_q_rows paused)" || { do_log "FATAL the hub did not answer: the spawn queue lives there (rdb 0180)"; return 1; }
   if [[ "$fmt" == json ]]; then
     jq -c --arg f "$LANE_FLEET" '{fleet: $f, queue: .}' <<<"$rows"
     return 0
@@ -64,17 +64,17 @@ do_spl_spawn_queue() {
     def cut($n): if length > $n then .[0:$n-1] + "~" else . end;
     def dur: if . == null then "-" elif . < 3600 then "\(. / 60 | floor)m" elif . < 172800 then "\(. / 3600 | floor)h" else "\(. / 86400 | floor)d" end;
     (["POS", "PRIO", "CLASS", "ASK", "FROM", "AGE", "IN LINE", "PLACEMENT", "TOPIC", "SUMMARY"] | @tsv),
-    (.[] | [ (if .state == "acked" then "placing" else "\(.position)/\(.queue_len)" end),
+    (.[] | [ (if .state == "acked" then "placing" elif .state == "paused" then "paused" else "\(.position)/\(.queue_len)" end),
              (.priority // null | if type == "number" and . >= 1 and . <= 5 then tostring else "-" end),
              ((.class // "" | if . == "" then "?" else . end) + (if (.flag // "") != "" then "+" + .flag else "" end)), .ask_id[0:8], .from,
-             (.age_s | dur), (.wait_s | dur), (.placement // "" | if . == "" then "-" else . end),
+             (.age_s | dur), (if .state == "paused" then "-" else (.wait_s | dur) end), (.placement // "" | if . == "" then "-" else . end),
              (.topic | cut(12)), (.summary | cut(70)) ] | @tsv)' <<<"$rows" | column -t -s $'\t' -c 1000
   spl_spawn_q_waits "$rows"
   [[ "${SPAWN_QUEUE_PAUSED:-1}" == 0 ]] || spl_spawn_q_paused "$rows"
   declare -F spl_spawn_q_afters >/dev/null || source "$PROJ_PATH/src/bash/run/spl-spawn-after.func.sh"
   spl_spawn_q_afters "$rows"
   [[ "${SPAWN_QUEUE_ARCHIVED:-1}" == 0 ]] || spl_spawn_q_archived "$rows"
-  do_log "INFO $(jq '[.[] | select(.state == "queued")] | length' <<<"$rows") queued, $(jq '[.[] | select(.state == "acked")] | length' <<<"$rows") placing (fleet $LANE_FLEET)"
+  do_log "INFO $(jq '[.[] | select(.state == "queued")] | length' <<<"$rows") queued, $(jq '[.[] | select(.state == "paused")] | length' <<<"$rows") paused, $(jq '[.[] | select(.state == "acked")] | length' <<<"$rows") placing (fleet $LANE_FLEET)"
   if [[ "${SPAWN_QUEUE_SHARE:-1}" != 0 ]]; then
     if share="$(spl_spawn_share)"; then do_log "INFO $(spl_spawn_share_line "$share")"
     else do_log "WARN the live share could not be read (hub or lane map)"
@@ -163,15 +163,15 @@ spl_spawn_q_init() {
 # The waiting spawn requests of the orch role as a JSON array: the placing
 # ones (acked, with enqueued_at) first, then the queue by position. wait_s is
 # the time in line, on this machine's clock against the hub's enqueued_at.
-spl_spawn_q_rows() {
-  local out now
+spl_spawn_q_rows() {  # ["paused"]
+  local out now mode="${1:-}"
   now="$(date -u +%s)"
   out="$(spl_asks_hub list --fleet "$LANE_FLEET" --role orch 2>"${ASKS_ERR:-/dev/null}")" || return 1
-  jq -e -c --argjson now "$now" '
+  jq -e -c --argjson now "$now" --arg mode "$mode" '
     def secs: if . == null or . == "" then null else (sub("\\.[0-9]+"; "") | fromdateiso8601) end;
-    [.asks[] | select(.state == "queued" or (.state == "acked" and (.enqueued_at // "") != ""))
+    [.asks[] | select(.state == "queued" or ($mode == "paused" and .state == "paused") or (.state == "acked" and (.enqueued_at // "") != ""))
      | . + {wait_s: ((.enqueued_at | secs) as $e | if $e == null then null else $now - $e end)}]
-    | sort_by((if .state == "acked" then 0 else 1 end), (.position // 0))' <<<"$out" 2>/dev/null
+    | sort_by((if .state == "acked" then 0 elif .state == "queued" then 1 else 2 end), (.position // 0))' <<<"$out" 2>/dev/null
 }
 
 # The task a reply rides: an owner topic uuid never (a lane relay in it is

@@ -12,7 +12,7 @@ import (
 )
 
 // askOps is every `spool ask` op, for the usage line.
-const askOps = "list put ack done decline raise escalate release dead queue enqueue lock-next renew reopen pool category holds"
+const askOps = "list put ack done decline raise escalate release dead queue pause enqueue lock-next renew reopen pool category holds"
 
 // cmdAsk is `spool ask <op>` (CLE-77929): record, work or list the fleet's
 // asks to the orchestrator - the primitive do_spl_asks_* build on - and the

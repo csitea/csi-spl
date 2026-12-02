@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
@@ -414,5 +415,122 @@ func TestTopicArchiveAfterPauseKeepsStatus(t *testing.T) {
 	}
 	if s := status(); s != store.IssueTodo {
 		t.Fatalf("unarchived: issue %s, want todo (it was wip; the pause closed its lane)", s)
+	}
+}
+
+// Spec 179 (SPL-7075, CSI-139): pausing a topic moves each of its queued asks
+// to state "paused" (out of the queue order); unpausing restores them to
+// "queued" with enqueued_at = the unpause time, so they rejoin at the end of
+// their priority band. RED CONTROL on origin/master: pausing leaves the ask
+// "queued" at position 1, and unpausing keeps the old enqueued_at/position.
+func TestTopicPausePausesAndRejoinsQueue(t *testing.T) {
+	now := fixtureAt()
+	_, key, _ := ed25519.GenerateKey(nil)
+	r := newWSLanesRig(t, func(o *hub.Options) {
+		o.WUIKey = key
+		o.Now = func() time.Time { return now }
+	})
+	ctx := context.Background()
+	box := r.opBox.id
+	addAsk := func(topic, disc, summary string, offset time.Duration, queue bool) string {
+		t.Helper()
+		id := uuidV4()
+		at := now.Add(offset)
+		if _, _, err := r.e.st.PutFleetAsk(ctx, r.op, store.FleetAsk{Fleet: "main", AskID: id, Role: "orch", Kind: "task",
+			From: "c-002@" + box, Topic: topic, Discussion: disc, Summary: summary}, box, at); err != nil {
+			t.Fatal(err)
+		}
+		if queue {
+			if _, err := r.e.st.UpdateFleetAsk(ctx, r.op, store.AskUpdate{Fleet: "main", AskID: id, Op: store.AskQueue,
+				By: "c-001@" + box, Placement: "claude:c002-lane-" + id[:8], Class: "feature"}, box, at.Add(time.Second)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return id
+	}
+	ask1 := addAsk(r.t1, r.t1, "w1 paused ask 1", -10*time.Minute, true)
+	ask2 := addAsk("dispatch-"+r.t1[:8], "", "w1 paused ask 2 (dispatch-<t8>)", -9*time.Minute, true)
+	askLive := addAsk(r.t2, r.t2, "w2 live ask", -8*time.Minute, true)
+	askOpen := addAsk(r.t1, r.t1, "w1 open ask (not queued)", -7*time.Minute, false)
+
+	// Before pause: ask1 is 1/3, ask2 is 2/3, askLive is 3/3.
+	if code, out := call(t, r.e, r.w1, http.MethodPut, pausePath(r.t1), r.w1Admin, nil); code != http.StatusOK {
+		t.Fatalf("pause w1 topic: %d %v", code, out)
+	}
+	listed, err := r.e.st.ListFleetAsks(ctx, r.op, "main", "orch", false, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byID := map[string]store.FleetAsk{}
+	for _, a := range listed {
+		byID[a.AskID] = a
+	}
+	if byID[ask1].State != "paused" || byID[ask1].Position != 0 || byID[ask2].State != "paused" || byID[ask2].Position != 0 {
+		t.Fatalf("after pause: ask1=(%s,pos=%d) ask2=(%s,pos=%d), want state=paused position=0",
+			byID[ask1].State, byID[ask1].Position, byID[ask2].State, byID[ask2].Position)
+	}
+	if byID[askLive].State != "queued" || byID[askLive].Position != 1 || byID[askLive].QueueLen != 1 {
+		t.Fatalf("after pause: askLive=(%s,%d/%d), want queued 1/1", byID[askLive].State, byID[askLive].Position, byID[askLive].QueueLen)
+	}
+	if byID[askOpen].State != "open" {
+		t.Fatalf("after pause: askOpen=%s, want open", byID[askOpen].State)
+	}
+
+	// Queue view & Lanes view show paused rows with state "paused" and no position.
+	code, rawBody := call(t, r.e, r.op, http.MethodGet, fleetLanesPath, r.admin, nil)
+	if code != http.StatusOK {
+		t.Fatalf("fleet-lanes: %d %v", code, rawBody)
+	}
+	rawJSON, _ := json.Marshal(rawBody)
+	var opLanes queuedLanesView
+	if err := json.Unmarshal(rawJSON, &opLanes); err != nil {
+		t.Fatal(err)
+	}
+	laneStates := map[string]string{}
+	for _, l := range opLanes.Lanes {
+		if l.AskID != "" {
+			laneStates[l.AskID] = l.State
+		}
+	}
+	if laneStates[ask1] != "paused" || laneStates[ask2] != "paused" || laneStates[askLive] != "queued" {
+		t.Fatalf("fleet-lanes states: %v", laneStates)
+	}
+	qCode, qBody := call(t, r.e, r.op, http.MethodGet, fleetQueuePath, r.admin, nil)
+	if qCode != http.StatusOK {
+		t.Fatalf("fleet-queue: %d %v", qCode, qBody)
+	}
+	qJSON, _ := json.Marshal(qBody)
+	var qv queueView
+	if err := json.Unmarshal(qJSON, &qv); err != nil {
+		t.Fatal(err)
+	}
+	if qv.Total != 1 || len(qv.Rows) != 3 {
+		t.Fatalf("fleet-queue total=%d len=%d, want total=1 len=3", qv.Total, len(qv.Rows))
+	}
+	w1Lanes, _ := wsLanes(t, r, r.w1, r.w1Admin, http.StatusOK)
+	if len(w1Lanes.Lanes) != 2 || w1Lanes.Lanes[0].State != "paused" || w1Lanes.Lanes[1].State != "paused" {
+		t.Fatalf("w1 view/lanes after pause: %+v", w1Lanes.Lanes)
+	}
+
+	// Queue another live ask while r.t1 is paused, then unpause at now+5m.
+	askLater := addAsk(r.t2, r.t2, "w2 later ask", -2*time.Minute, true)
+	unpauseAt := now.Add(5 * time.Minute)
+	now = unpauseAt
+	if code, out := call(t, r.e, r.w1, http.MethodDelete, pausePath(r.t1), r.w1Admin, nil); code != http.StatusOK {
+		t.Fatalf("unpause w1 topic: %d %v", code, out)
+	}
+	listed, err = r.e.st.ListFleetAsks(ctx, r.op, "main", "orch", false, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range listed {
+		byID[a.AskID] = a
+	}
+	if byID[ask1].State != "queued" || !byID[ask1].EnqueuedAt.Equal(unpauseAt) || byID[ask2].State != "queued" || !byID[ask2].EnqueuedAt.Equal(unpauseAt) {
+		t.Fatalf("after unpause: ask1=(%s,%v) ask2=(%s,%v), want queued at %v", byID[ask1].State, byID[ask1].EnqueuedAt, byID[ask2].State, byID[ask2].EnqueuedAt, unpauseAt)
+	}
+	if byID[askLive].Position != 1 || byID[askLater].Position != 2 || byID[ask1].Position <= 2 || byID[ask2].Position <= 2 {
+		t.Fatalf("rejoin order after unpause: live=%d later=%d ask1=%d ask2=%d, want ask1/ask2 after askLive/askLater",
+			byID[askLive].Position, byID[askLater].Position, byID[ask1].Position, byID[ask2].Position)
 	}
 }

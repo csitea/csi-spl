@@ -1193,8 +1193,21 @@
         "archived": "Archyvuotoje temoje nėra agentų, kuriuos būtų galima atlaisvinti.",
         "lobby": "Atlaisvinkite vieną temą, o ne visą fojė.",
         "paused": "Ši tema pristabdyta: jos agentai jau atlaisvinti. Pirmiausia ją tęskite.",
-        "failed": "Nepavyko atlaisvinti agentų. Bandykite dar kartą."
-      }
+        "failed": "Nepavyko atlaisvinti agentų. Bandykite dar kartą.",
+        "issue_topic": "Problemos aptarimas uždaromas kartu su pačia problema."
+      },
+      "close": "Uždaryti",
+      "discard": "Atmesti",
+      "closed": "Tema uždaryta: ji archyvuota, o jos agentai išsaugo savo darbą ir sustoja.",
+      "discarded": "Tema atmesta: laukiančių agentų užklausos atšauktos, tema archyvuojama, o agentai sustoja."
+    },
+    "close_confirm": {
+      "close_title": "Uždaryti temas ( {count} )?",
+      "close_body": "Jie yra archyvuoti, o jų agentai išsaugo savo darbą ir dabar sustoja. Archyvo puslapyje jie atkuriami.",
+      "close_confirm": "Uždaryti {count}",
+      "discard_title": "Ar atmesti temas ( {count} )?",
+      "discard_body": "Jų laukiančių agentų užklausos atšaukiamos, tada uždaromos: archyvuojamos, o jų agentų veikla sustabdoma. Atšauktos užklausos negrąžinamos.",
+      "discard_confirm": "Atmesti {count}"
     }
   },
   "notify": {
@@ -5129,7 +5142,9 @@
       "copy_failed": "Nepavyko nukopijuoti nuorodų",
       "free_up": "Atlaisvinti",
       "freed": "Atlaisvinta išteklių: {done} iš {total}",
-      "lanes_closed": "Uždaryta linijų: {done} iš {total}"
+      "lanes_closed": "Uždaryta linijų: {done} iš {total}",
+      "closed": "Uždaryta: {done} iš {total}",
+      "discarded": "Atmesta: {done} iš {total}"
     }
   },
   "multicast": {

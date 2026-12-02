@@ -96,7 +96,7 @@ check "1. agent seat: the tmux hops still go to the box user" grep -q -- "^-n -u
 
 # --- 2. CONTROL: the key unset, the box user another account ----------------------
 : >"$LOG"; send_probe "$OTHER" >/dev/null
-has "2. send probe hops to the box user" "-n -u $OTHER -- bash $T_TMP/stub/spool-topic-kind.sh" "$(cat "$LOG")"
+has "2. send probe hops to the box user, bounded inside the hop (SPL-7018)" "-n -u $OTHER -- timeout -k 2 15 bash $T_TMP/stub/spool-topic-kind.sh" "$(cat "$LOG")"
 : >"$LOG"; relay "$OTHER" >/dev/null
 has "2. relay hops to the box user" "-n -u $OTHER -- bash $T_TMP/stub/scripts/spool-fleet-relay.sh --spool-root $SPOOL_ROOT --to c-901@box-x" "$(cat "$LOG")"
 : >"$LOG"; retire "$OTHER" >/dev/null

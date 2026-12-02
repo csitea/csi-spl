@@ -10,6 +10,8 @@
 # no hub. Red control: the parent commit's scripts wait on both stubs.
 # Section 6 (SPL-7018): a caller piping `2>&1 | ...` gets EOF in under 10 s
 # with a hung probe, on the refresh path and on the bounded probe path.
+# Section 7 (SPL-7018, c-553 W1): across the sudo hop the probe's own children
+# are bounded too (a fake sudo plays the other uid).
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.inc.sh"
 # shellcheck source=../../../tests/wait-event.inc.sh
@@ -47,6 +49,11 @@ chmod +x "$T_TMP/map" "$T_TMP/probe"
 export SPOOL_LANE_MAP_CMD="$T_TMP/map" SPOOL_OWNER_TOPIC_CMD="$T_TMP/probe"
 # the read timeout outlasts the blocked stub: one refresh, not one per timeout
 export SPOOL_LANE_MAP_TTL=120 SPOOL_TOPIC_KIND_TTL=600 SPOOL_TOPIC_KIND_WARM_MAX=0 SPOOL_LANE_MAP_TIMEOUT=600
+# ... and the probe's own bound (default 15 s, SPL-7018) outlasts it too: on a
+# loaded box sections 1-2 take over 15 s, the first refresh's probe timed out,
+# its lock freed and a second refresh probed again ("still one probe" got 2).
+# Section 6 unsets it to run under the default.
+export SPOOL_TOPIC_KIND_PROBE_TIMEOUT=$(( ${GUARD_STUB_WAIT:-900} / 10 + 30 ))
 n_map() { grep -c . "$T_TMP/map.calls" 2>/dev/null || true; }
 n_probe() { grep -c . "$T_TMP/probe.calls" 2>/dev/null || true; }
 expire() {  # the lane-map cache and the index's agent entry, both stale
@@ -179,6 +186,7 @@ eq "5. topic_kind_index_del never removes an owner line" owner "$(
 wait_event 10 env_idle "SPOOL_ROOT=$SPOOL_ROOT"
 
 # ---- 6. a caller that pipes 2>&1 is never held by the guard (SPL-7018) -------
+unset SPOOL_TOPIC_KIND_PROBE_TIMEOUT
 # c-001 on a fleet box, 2026-12-01, n=3: `spool-send.sh ... 2>&1 | tail -1` hit its 120 s
 # tool timeout after the message was relayed: the detached refresh kept bash's
 # saved stderr (fd 10 of `$(send_topic_kind ... 2>/dev/null)`), the caller's
@@ -190,6 +198,7 @@ HANG_S=40
 cat >"$T_TMP/probe-hang" <<SH
 #!/usr/bin/env bash
 echo "\$1" >>"$T_TMP/hang.calls"
+echo "\$\$" >>"$T_TMP/hang.pids"
 for _ in \$(seq $(( HANG_S * 10 ))); do [ -e "$T_TMP/release-hang" ] && break; sleep 0.1; done
 echo agent
 SH
@@ -203,7 +212,7 @@ piped_send() {  # TASK: "<rc of spool-send> <ms until the caller's pipe closed>"
   echo "$rc $(( $(ms) - t0 ))"
 }
 inbox_n() { find "$SPOOL_ROOT/c-346/inbox" -name '*.json' | wc -l; }
-rm -f "$T_TMP/release-hang" "$T_TMP/hang.calls"
+rm -f "$T_TMP/release-hang" "$T_TMP/hang.calls" "$T_TMP/hang.pids"
 before="$(inbox_n)"
 printf '%s\tagent\t%s\tseen\n' "$A" $(( $(date +%s) - 900 )) >"$D/topic-kind.idx"
 read -r rc dt < <(SPOOL_OWNER_TOPIC_CMD="$T_TMP/probe-hang" piped_send "$A")
@@ -212,16 +221,64 @@ check "6a. ... the caller's 2>&1 pipe closed in under 10 s (took ${dt} ms, probe
 eq "6a. ... one message delivered" $(( before + 1 )) "$(inbox_n)"
 wait_event 5 test -s "$T_TMP/hang.calls"
 eq "6a. ... the topic probed once, by the detached refresh" 1 "$(n_hang)"
-check "6a. ... while that probe still hangs" test ! -e "$T_TMP/release-hang"
+check "6a. ... while that probe still hangs" kill -0 "$(head -1 "$T_TMP/hang.pids" 2>/dev/null)"
 before="$(inbox_n)"
 C=66666666-7777-4888-8999-aaaaaaaaaaaa   # not in the index: probed on the path
 read -r rc dt < <(SPOOL_OWNER_TOPIC_CMD="$T_TMP/probe-hang" SPOOL_TOPIC_KIND_PROBE_TIMEOUT=2 piped_send "$C")
 eq "6b. absent topic, hung probe on the path: sent, exit 0" 0 "$rc"
-check "6b. ... within the 2 s bound plus margin, under 10 s (took ${dt} ms)" test "$dt" -lt 10000
+check "6b. ... within the 2 s bound plus 5 s for load, under 7 s (took ${dt} ms)" test "$dt" -lt $(( 2 * 1000 + 5000 ))
 has "6b. ... with the WARN (no hub answer)" "cannot tell whether ${C} is an owner topic" "$(cat "$T_TMP/piped.out")"
 eq "6b. ... one message delivered" $(( before + 1 )) "$(inbox_n)"
 hasnt "6b. ... and nothing written to the index" "$C" "$(cat "$D/topic-kind.idx")"
 touch "$T_TMP/release-hang"
 wait_event 10 env_idle "SPOOL_ROOT=$SPOOL_ROOT"
+
+# ---- 7. the bound holds across the sudo hop (SPL-7018, c-553 W1) -------------
+# Agent user != desk user: spool-send.sh runs the probe through `sudo -n -u
+# <desk user>`. A timeout outside the hop cannot signal the desk user's
+# processes (EPERM) and sudo passes TERM to the probe's bash only, so a probe
+# child that holds stdout (spool-topic-kind.sh's `{ ask_desk ...; } &`) kept
+# the caller's $() open: c-553, n=1, real sudo, 2 s bound, 20,048 ms. The fake
+# sudo below plays exactly that: it starts the command in its own session (out
+# of the outer timeout's group kill) and forwards TERM to that pid only. The
+# real _send_topic_probe of $SS runs against it. Red control: drop the inner
+# timeout and the caller waits the child's whole HOP_HANG_S.
+HOP_HANG_S=30
+mkdir -p "$T_TMP/hop" "$T_TMP/fakebin"
+cat >"$T_TMP/fakebin/sudo" <<'SH'
+#!/usr/bin/env bash
+while [ "$#" -gt 0 ] && [ "$1" != -- ]; do shift; done; shift
+setsid "$@" & c=$!
+trap 'kill -TERM "$c" 2>/dev/null' TERM INT
+wait "$c"; wait "$c"
+SH
+cat >"$T_TMP/hop/spool-topic-kind.sh" <<SH
+#!/usr/bin/env bash
+{ sleep $HOP_HANG_S; echo agent; } &
+echo "\$!" >"$T_TMP/hop.child"
+wait
+SH
+chmod +x "$T_TMP/fakebin/sudo" "$T_TMP/hop/spool-topic-kind.sh"
+hop_probe() {  # TASK: "<rc> <ms until the caller's \$() returned>"
+  (
+    # shellcheck disable=SC1090 # the function under test, from the script
+    eval "$(sed -n '/^_send_topic_probe() {/,/^}/p' "$SS")"
+    spool_desk_user() { echo "desk-not-$(id -un)"; }
+    _here="$T_TMP/hop"; PATH="$T_TMP/fakebin:$PATH"; unset SPOOL_OWNER_TOPIC_CMD
+    t0="$(ms)"
+    # shellcheck disable=SC2034 # k: the caller's $(), the thing that waited
+    k="$(SPOOL_TOPIC_KIND_PROBE_TIMEOUT=2 _send_topic_probe "$1")"; rc=$?
+    echo "$rc $(( $(ms) - t0 ))"
+  )
+}
+if command -v setsid >/dev/null; then
+  read -r rc dt < <(hop_probe "$C")
+  eq "7. sudo hop, probe child holds stdout: the probe exits 124" 124 "$rc"
+  check "7. ... the caller's \$() returned within the 2 s bound plus 5 s, under 7 s (took ${dt} ms, child sleeps ${HOP_HANG_S} s)" \
+    test "$dt" -lt $(( 2 * 1000 + 5000 ))
+  kill "$(cat "$T_TMP/hop.child" 2>/dev/null)" 2>/dev/null || true
+else
+  ok "7. skipped: no setsid on this box"
+fi
 
 t_done

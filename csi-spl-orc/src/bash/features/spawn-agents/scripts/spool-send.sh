@@ -277,7 +277,12 @@ send_topic_kind() {  # TASK
 # One probe, within SPOOL_TOPIC_KIND_PROBE_TIMEOUT s (default: the probe's
 # own per-desk SPOOL_TOPIC_KIND_TIMEOUT, 12, plus 3): a probe that hangs past
 # its own bound (a sudo hop, a desk lookup) exits 124 and the send goes with
-# the WARN line, as for any hub that cannot tell (SPL-7018).
+# the WARN line, as for any hub that cannot tell (SPL-7018). Across the sudo
+# hop the bound runs INSIDE it too: the outer timeout cannot signal the desk
+# user's processes (EPERM) and sudo passes TERM to the probe's bash only, so a
+# probe child holding stdout kept the caller's $() open (c-553, n=1: 20,048 ms
+# on a 2 s bound; 2,054 ms with the inner timeout). The outer one, 2 s longer,
+# still bounds a sudo that never starts the probe.
 _send_topic_probe() {  # TASK
   local lim="${SPOOL_TOPIC_KIND_PROBE_TIMEOUT:-}" t="${SPOOL_TOPIC_KIND_TIMEOUT:-12}"
   [[ "$t" =~ ^[0-9]+$ ]] || t=12
@@ -291,7 +296,8 @@ _send_topic_probe() {  # TASK
   if [ "$(id -un)" = "$du" ]; then
     timeout -k 2 "$lim" bash "$probe" --spool-root "$SPOOL_ROOT" "$1"
   else
-    timeout -k 2 "$lim" sudo -n -u "$du" -- bash "$probe" --spool-root "$SPOOL_ROOT" "$1"
+    timeout -k 2 $(( lim + 2 )) sudo -n -u "$du" -- \
+      timeout -k 2 "$lim" bash "$probe" --spool-root "$SPOOL_ROOT" "$1"
   fi
 }
 

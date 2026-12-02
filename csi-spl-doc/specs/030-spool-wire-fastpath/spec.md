@@ -328,7 +328,13 @@ What they do now:
     `SPOOL_TOPIC_KIND_PROBE_TIMEOUT` s (default: the probe's own per-desk
     `SPOOL_TOPIC_KIND_TIMEOUT`, 12, plus 3 = 15 s). A probe past it exits
     124: the send goes with the WARN line and the index is not written, as
-    for any hub that cannot tell.
+    for any hub that cannot tell. When the agent user is not the desk user
+    the probe runs through `sudo -n -u <desk user>`, and the bound runs
+    inside that hop as well: an outer `timeout` cannot signal the desk
+    user's processes (EPERM) and sudo passes TERM to the probe's bash only,
+    so a probe child that held stdout kept the caller waiting (c-553, n=1,
+    2 s bound: 20,048 ms; 2,054 ms with the inner bound). The outer bound,
+    2 s longer, still covers a sudo that never starts the probe.
   - *The detached refreshes hold no fd of the caller.* Both refreshes (lane
     map and topic kind) are forks, not execs, so they inherited every fd of
     `spool-send.sh`, among them the copy of stderr bash keeps on fd 10 while
@@ -347,12 +353,17 @@ same-box sends run at p95 under 300 ms, or under the guard-free control's
 p95 + 500 ms on a loaded box (an additive allowance: a synchronous probe of
 ~1.4 s still fails it). On the parent commit the same test waits on both
 stubs. Its section 6 (SPL-7018) pipes `2>&1 | tail -1` with a probe that
-hangs 40 s: a stale index entry returns in under 10 s (281 ms) with the
-refresh's probe still hanging, and a topic the index does not hold returns
-within the 2 s bound it sets (2,261 ms) with the WARN; both messages are
-delivered. Red controls: without `spool_close_fds` in the refresh the first
-caller waits 15,176 ms (the refresh probe's own bound), without the timeout
-the second waits 41,163 ms.
+hangs 40 s: a stale index entry returns in under 10 s (545 ms) with the
+refresh's probe still alive (its pid answers `kill -0`), and a topic the index
+does not hold returns within the 2 s bound it sets plus 5 s for load (2,531 ms)
+with the WARN; both messages are delivered. Its section 7 runs the real
+`_send_topic_probe` through a fake `sudo` that starts the probe in its own
+session and forwards TERM to it only, with a probe child holding stdout 30 s:
+the caller's `$()` returns in 2,047 ms with rc 124 (one run, n=1, load ~37).
+Red controls: without `spool_close_fds` in the refresh the first caller waits
+15,176 ms (the refresh probe's own bound), without the timeout the second
+waits 41,163 ms, and without the bound inside the hop section 7 waits
+30,029 ms.
 
 ## 1. Requirements
 

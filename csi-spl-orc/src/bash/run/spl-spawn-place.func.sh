@@ -1192,34 +1192,40 @@ spl_spawn_place_paused_hold() {  # MARKED ROWS [take]
   jq -c --argjson h "$(spl_spawn_place_json_ids "${held[@]}")" '[.[] | select(.ask_id as $i | $h | index($i) | not)]' <<<"$1"
 }
 
-# SPL-4955: 0 when ROW's discussion is archived, so it must not be placed. The
-# row is declined with the reason, parked in the journal of
-# do_spl_archived_queue_park (SPL-7085: a put-back restores it at the back of
-# its band; that action usually parks it before it reaches the head), and its
-# sender and the holder told; a decline
-# the hub refused still returns 0 and the next tick tries again. A row with no
-# topic, a live topic or a failed read returns 1 (t1 2e46fcb6: archived
-# 11-01 08:59Z, its queued row 1bd6c305 placed 11-06 23:42Z as c-702).
+# SPL-4955: 0 when ROW's discussion is archived, so it must not be placed; and
+# SPL-7085: also when its placement brief's Issue: key is archived on the hub
+# (spl_park_issue_why), so the 5-min park cron is never late. The row is
+# parked through do_spl_archived_queue_park's spl_park_decline, under its
+# journal lock: the journal line first, then the decline (a put-back restores
+# it at the back of its band); then its sender and the holder are told. A
+# decline the hub refused, or a busy lock, still returns 0 (not placed this
+# tick) and the next tick tries again. A row with no topic and no archived
+# key, a live one or a failed read returns 1 (t1 2e46fcb6: archived 11-01
+# 08:59Z, its queued row 1bd6c305 placed 11-06 23:42Z as c-702).
 spl_spawn_place_drop_archived() {  # HOLDER ROW
-  local topic at id8 why row rc=0
+  local topic at id8 why="" bind="" res row rc=0
   topic="$(spl_spawn_place_row_topic "$2")"
-  [[ -n "$topic" ]] || return 1
   id8="$(jq -r '.ask_id[0:8]' <<<"$2")"
-  at="$(spl_spawn_topic_archived "$topic")" || rc=$?
-  case "$rc" in
-    0) ;;
-    2) do_log "WARN ask $id8: the archive state of topic $topic could not be read: placed as before. $at" >&2; return 1 ;;
-    3) do_log "WARN ask $id8: the spool binary or hub is too old to read the archive state of topic $topic: placed as before" >&2; return 1 ;;
-    *) return 1 ;;
-  esac
-  why="discussion archived: topic $topic was archived at $at, so this row is not placed (SPL-4955); parked (SPL-7085): it rejoins the back of its priority band once the topic is put back"
-  if ! row="$(spl_spawn_q_op decline "$(jq -r '.ask_id' <<<"$2")" "$1" "$why")"; then
-    do_log "WARN ask $id8: not placed, its topic $topic is archived, but the decline failed: the next tick tries again" >&2
-    return 0
+  if [[ -n "$topic" ]]; then
+    at="$(spl_spawn_topic_archived "$topic")" || rc=$?
+    case "$rc" in
+      0) why="discussion archived: topic $topic was archived at $at, so this row is not placed (SPL-4955); parked (SPL-7085): it rejoins the back of its priority band once the topic is put back"
+         bind="topic:$topic" ;;
+      2) do_log "WARN ask $id8: the archive state of topic $topic could not be read: placed as before. $at" >&2 ;;
+      3) do_log "WARN ask $id8: the spool binary or hub is too old to read the archive state of topic $topic: placed as before" >&2 ;;
+    esac
   fi
-  # SPL-7085: parked, not dropped: do_spl_archived_queue_park restores it on a put-back
-  declare -F spl_park_journal_add >/dev/null || source "$PROJ_PATH/src/bash/run/spl-archived-queue-park.func.sh"
-  spl_park_journal_add "$2" "$why" "topic:$topic" || do_log "WARN ask $id8 is declined but not journaled as parked: a put-back will not restore it" >&2
+  declare -F spl_park_decline >/dev/null || source "$PROJ_PATH/src/bash/run/spl-archived-queue-park.func.sh"
+  if [[ -z "$why" ]]; then
+    res="$(spl_park_issue_why "$2")" || return 1
+    why="${res%$'\t'*}" bind="${res##*$'\t'}"
+  fi
+  rc=0; spl_park_locked spl_park_decline "$1" "$2" "$why" "$bind" || rc=$?
+  case "$rc" in
+    0) row="$(jq -c --arg w "$why" '.state = "declined" | .reason = $w' <<<"$2")" ;;
+    4) do_log "OK ask $id8 not placed: parked meanwhile ($bind)" >&2; return 0 ;;
+    *) do_log "WARN ask $id8: not placed, its $bind is archived, but it was not parked: the next tick tries again" >&2; return 0 ;;
+  esac
   spl_spawn_q_reply "$row" "$1" "not placed: $why" || do_log "WARN ask $id8 is declined but its sender was not told" >&2
   spl_spawn_q_send "$1" "$1" note spawn-queue "**SPAWN QUEUE: ask $id8 not placed.** $why. Its summary: $(jq -r '.summary // ""' <<<"$2" | cut -c1-300)" ||
     do_log "WARN ask $id8 is declined but the holder was not told" >&2

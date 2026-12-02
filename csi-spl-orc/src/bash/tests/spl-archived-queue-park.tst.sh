@@ -24,6 +24,17 @@
 #   4. The placer's head decline of an archived topic journals the row
 #      parked too, so a put-back restores it.
 #   5. do_spl_archived_followup's row query skips a parked row.
+#   6. W1: the placer parks a head row whose brief's Issue: key is archived
+#      (its topic live), journal line before the decline.
+#   7. W2: a failed issue read parks nothing (one WARN); a row whose topic is
+#      put back while its other binding (the key) cannot be read stays parked.
+#   8. W3: a row the placer parked first is not re-journaled nor turned
+#      failed by the park pass (one parked line per ask, under the lock).
+#   9. W5: a restored row keeps its flag (urgent; bypass and its owner
+#      message) and lands at the back of ITS priority band: behind the
+#      earlier rows of its band, ahead of the next band.
+#  10. W4: archived-seats-free-cron.sh runs do_spl_archived_queue_park and
+#      exits 1 when it fails.
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -54,13 +65,17 @@ now = time.time()
 iso = lambda t: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t)) if t else ""
 OPEN = ("open", "acked", "queued")
 RANK = {"ci": 0, "refactor": 2, "bug": 3, "feature": 4}
+# a discussion's priority: $HUB_DIR/prio.tsv rows "<discussion>\t<1..5>", else 3
+PRIO = dict(l.rstrip("\n").split("\t") for l in open(os.path.join(os.environ["HUB_DIR"], "prio.tsv")) if "\t" in l) \
+    if os.path.exists(os.path.join(os.environ["HUB_DIR"], "prio.tsv")) else {}
+prio = lambda r: int(PRIO.get(r.get("discussion", ""), 3))
 def positions():
-    q = sorted([r for r in rows if r["state"] == "queued"], key=lambda r: (3, RANK.get(r.get("class", ""), 5), r["q"], r["seq"]))
+    q = sorted([r for r in rows if r["state"] == "queued"], key=lambda r: (prio(r), RANK.get(r.get("class", ""), 5), r["q"], r["seq"]))
     for n, r in enumerate(q): r["position"], r["queue_len"] = n + 1, len(q)
     for r in rows:
         if r["state"] != "queued": r["position"], r["queue_len"] = 0, 0
 def out(r):
-    o = dict(r); o["priority"] = 3; o["age_s"] = int(now - r["c"])
+    o = dict(r); o["priority"] = prio(r); o["age_s"] = int(now - r["c"])
     o["created_at"], o["enqueued_at"] = iso(r["c"]), iso(r.get("q"))
     for k in ("c", "q", "seq"): o.pop(k, None)
     return o
@@ -87,6 +102,7 @@ for r in rows:
         if kv.get("class"): r["class"] = kv["class"]
         r["state"] = "queued"; r.setdefault("q", now)
         if kv.get("placement"): r["placement"] = kv["placement"]
+        if kv.get("flag"): r["flag"], r["flag_msg"] = kv["flag"], kv.get("flag-msg", "")
     elif op in ("ack", "done"): r["state"] = {"ack": "acked", "done": "done"}[op]
     else: print("hub refused: bad_frame (400): ask_op", file=sys.stderr); sys.exit(1)
     save(); answer([r])
@@ -105,6 +121,7 @@ printf '#!/usr/bin/env bash\necho "{\\"lanes\\":[]}"\n' >"$T/bin/live"; chmod +x
 # do_spl_issue_status: $T/issues.tsv rows "<key>\t<status>[\tarchived]"; none = not_found
 cat >"$T/bin/istatus" <<'STUB'
 #!/usr/bin/env bash
+grep -qx "$1" "$ARCH_DIR/badkeys.txt" 2>/dev/null && { echo "dial tcp: i/o timeout"; exit 0; }
 row="$(awk -F'\t' -v k="$1" '$1 == k' "$ARCH_DIR/issues.tsv" 2>/dev/null)"
 [ -n "$row" ] || { echo "hub refused: not_found (404): no such issue"; exit 0; }
 printf 'issue-status\t%s\n' "$row"
@@ -148,11 +165,15 @@ on() {  # <machine> <code> [env...]
 park() { on "$1" do_spl_archived_queue_park "${@:2}"; }
 hubrow() { jq -c --arg i "$1" '.[] | select(.ask_id == $i)' "$T/hub/main.json" 2>/dev/null; }
 jline() { jq -c --arg i "$1" 'select(.ask_id == $i)' "$T/pc/spool/asks/.parked.jsonl" 2>/dev/null | tail -1; }
-put() {  # ID TOPIC SLUG KEY
+put() {  # ID TOPIC SLUG KEY [CLASS] [DISCUSSION] [FLAG] [FLAG_MSG]
   printf 'Issue: %s\nTopic: %s\nbrief %s\n' "$4" "$2" "$3" >"$T/briefs/$3.md"
-  HUB_DIR="$T/hub" "$T/bin/hub" ask put --fleet main --id "$1" --kind task --role orch --from c-002@box-desk --topic "dispatch-$2" --summary "SPAWN REQUEST $3" >/dev/null
-  HUB_DIR="$T/hub" "$T/bin/hub" ask queue --fleet main --id "$1" --by c-001@box-desk --class feature --placement "claude:$3" >/dev/null
+  HUB_DIR="$T/hub" "$T/bin/hub" ask put --fleet main --id "$1" --kind task --role orch --from c-002@box-desk --topic "dispatch-$2" \
+    ${6:+--discussion "$6"} --summary "SPAWN REQUEST $3" >/dev/null
+  HUB_DIR="$T/hub" "$T/bin/hub" ask queue --fleet main --id "$1" --by c-001@box-desk --class "${5:-feature}" --placement "claude:$3" \
+    ${7:+--flag "$7"} ${8:+--flag-msg "$8"} >/dev/null
 }
+pos() { HUB_DIR="$T/hub" "$T/bin/hub" ask list --fleet main | jq -r --arg i "$1" '.asks[] | select(.ask_id == $i) | .position'; }
+drop() { on pc 'spl_asks_init && spl_spawn_place_drop_archived c-001@box-desk "$(spl_spawn_q_rows | jq -c ".[] | select(.ask_id == \"'"$1"'\")")"; echo "rc=$?"' 2>&1; }
 A1=a1a1a1a1-0000-4000-8000-000000007085 A2=a2a2a2a2-0000-4000-8000-000000007085
 A3=a3a3a3a3-0000-4000-8000-000000007085 A4=a4a4a4a4-0000-4000-8000-000000007085
 put "$A1" aaaaaaaa row-a SPL-60
@@ -243,7 +264,7 @@ grep -q -- '- c-803, issue SPL-70' "$T/send.log" && pass "RED CONTROL: the same 
 A5=a5a5a5a5-0000-4000-8000-000000007085
 put "$A5" eeeeeeee row-e SPL-71
 echo eeeeeeee >"$T/archived.txt"
-out="$(on pc 'spl_asks_init && spl_spawn_place_drop_archived c-001@box-desk "$(spl_spawn_q_rows | jq -c ".[] | select(.ask_id == \"'"$A5"'\")")"' 2>&1)"
+out="$(drop "$A5")"
 [[ "$(jq -r .state <<<"$(hubrow "$A5")")" == declined && "$(jq -r '.state + " " + .bind' <<<"$(jline "$A5")")" == "parked topic:eeeeeeee" ]] &&
   pass "PLACER: its head decline of an archived topic is journaled parked" || fail "placer journal: $out | $(hubrow "$A5") | $(jline "$A5")"
 : >"$T/archived.txt"
@@ -253,6 +274,104 @@ out="$(park pc DRY_RUN=0 2>&1)"
 # 5. do_spl_archived_followup skips a parked row ------------------------------
 grep -q "f.reason LIKE 'discussion archived%' AND f.reason NOT LIKE '%parked (SPL-7085)%'" "$PROJ_ROOT/src/bash/run/spl-archived-followup.func.sh" &&
   pass "FOLLOWUP: its row query leaves a parked row to the put-back" || fail "followup query carries parked rows"
+
+# 6. W1: the placer parks an archived-ISSUE head row ---------------------------
+printf 'SPL-90\twip\tarchived\nSPL-91\twip\nSPL-92\twip\n' >"$T/issues.tsv"
+: >"$T/archived.txt"; : >"$T/unreadable.txt"
+A6=a6a6a6a6-0000-4000-8000-000000007085
+put "$A6" ffffffff row-f SPL-90
+out="$(drop "$A6")"
+r="$(hubrow "$A6")"
+[[ "$(jq -r .state <<<"$r")" == declined && "$(jq -r .reason <<<"$r")" == "issue archived: SPL-90"*"parked (SPL-7085)"* ]] &&
+  [[ "$(jq -r '.state + " " + .bind' <<<"$(jline "$A6")")" == "parked issue:SPL-90" ]] && grep -q 'rc=0' <<<"$out" &&
+  pass "W1 PLACER: a head row whose Issue: key is archived (topic live) is not placed, journaled parked" || fail "W1 placer issue: $out | $r | $(jline "$A6")"
+A6b=a6b6a6b6-0000-4000-8000-000000007085
+put "$A6b" ffffffff row-fb SPL-90
+chmod a-w "$T/pc/spool/asks/.parked.jsonl"
+out="$(drop "$A6b")"
+chmod u+w "$T/pc/spool/asks/.parked.jsonl"
+[[ "$(jq -r .state <<<"$(hubrow "$A6b")")" == queued && -z "$(jline "$A6b")" ]] && grep -q 'rc=0' <<<"$out" &&
+  pass "W1 PLACER: a journal that takes no line declines nothing and places nothing this tick (journal before decline)" ||
+  fail "W1 journal first: $out | $(hubrow "$A6b")"
+
+# 7. W2: failed issue reads ----------------------------------------------------
+A7=a7a7a7a7-0000-4000-8000-000000007085
+put "$A7" 77777777 row-7 SPL-91
+echo SPL-91 >"$T/badkeys.txt"
+out="$(park pc DRY_RUN=0 2>&1)"
+[[ "$(jq -r .state <<<"$(hubrow "$A7")")" == queued && -z "$(jline "$A7")" ]] && grep -q "ask ${A7:0:8}: the hub state of its issue SPL-91 could not be read: not parked" <<<"$out" &&
+  pass "W2: a failed issue read parks nothing, one WARN" || fail "W2 issue read WARN: $out | $(hubrow "$A7")"
+out="$(drop "$A7")"
+[[ "$(jq -r .state <<<"$(hubrow "$A7")")" == queued ]] && grep -q 'rc=1' <<<"$out" && pass "W2 PLACER: a failed issue read declines nothing" || fail "W2 placer read: $out"
+: >"$T/badkeys.txt"
+A8=a8a8a8a8-0000-4000-8000-000000007085
+put "$A8" 88888888 row-8 SPL-92
+echo 88888888 >"$T/archived.txt"
+park pc DRY_RUN=0 >/dev/null 2>&1
+[[ "$(jq -r '.state + " " + .bind' <<<"$(jline "$A8")")" == "parked topic:88888888" ]] || fail "W2 setup: $(jline "$A8")"
+: >"$T/archived.txt"; echo SPL-92 >"$T/badkeys.txt"
+out="$(park pc DRY_RUN=0 2>&1)"
+[[ "$(jq -r .state <<<"$(jline "$A8")")" == parked ]] && grep -q "ask ${A8:0:8}: topic:88888888 is back, but its other binding could not be read: stays parked" <<<"$out" &&
+  pass "W2 RESTORE: the topic put back but its key unreadable -> stays parked" || fail "W2 secondary read: $out | $(jline "$A8")"
+: >"$T/badkeys.txt"
+out="$(park pc DRY_RUN=0 2>&1)"
+[[ "$(jq -r .state <<<"$(jline "$A8")")" == restored ]] && pass "W2 RESTORE: once the key reads live it is restored" || fail "W2 restore after: $out | $(jline "$A8")"
+
+# 8. W3: the placer parked it first --------------------------------------------
+A9=a9a9a9a9-0000-4000-8000-000000007085
+put "$A9" 99999999 row-9 SPL-91
+echo 99999999 >"$T/archived.txt"
+stale="$(HUB_DIR="$T/hub" "$T/bin/hub" ask list --fleet main | jq -c --arg i "$A9" '.asks[] | select(.ask_id == $i)')"
+drop "$A9" >/dev/null
+out="$(on pc 'spl_asks_init && spl_park_one c-001@box-desk '"'$stale'"' "why" "topic:99999999"; echo "rc=$?"' 2>&1)"
+[[ "$(jq -c --arg i "$A9" 'select(.ask_id == $i)' "$T/pc/spool/asks/.parked.jsonl" | grep -c .)" == 1 && "$(jq -r .state <<<"$(jline "$A9")")" == parked ]] &&
+  grep -q "ask ${A9:0:8} was parked by the placer meanwhile" <<<"$out" && grep -q 'rc=0' <<<"$out" &&
+  pass "W3: a park of a row the placer parked first adds no line and turns none failed" || fail "W3 race: $out | $(grep "$A9" "$T/pc/spool/asks/.parked.jsonl")"
+: >"$T/archived.txt"
+park pc DRY_RUN=0 >/dev/null 2>&1
+
+# 9. W5: flag kept, back of its own band ---------------------------------------
+# a row's own discussion is its topic for the archive read: the parked rows
+# each have one (DX in band 2, DU and DB in band 3)
+D2=d2d2d2d2-0000-4000-8000-000000007085 D3=d3d3d3d3-0000-4000-8000-000000007085
+DX=d5d5d5d5-0000-4000-8000-000000007085 DU=d6d6d6d6-0000-4000-8000-000000007085 DB=d7d7d7d7-0000-4000-8000-000000007085
+printf '%s\t2\n%s\t3\n%s\t2\n%s\t3\n%s\t3\n' "$D2" "$D3" "$DX" "$DU" "$DB" >"$T/hub/prio.tsv"
+GO=0b0b0b0b-0000-4000-8000-000000007085
+B1=b1b1b1b1-0000-4000-8000-000000007085 B2=b2b2b2b2-0000-4000-8000-000000007085
+BU=b3b3b3b3-0000-4000-8000-000000007085 BB=b4b4b4b4-0000-4000-8000-000000007085
+BX=b5b5b5b5-0000-4000-8000-000000007085
+put "$BX" 11111111 row-x SPL-91 feature "$DX"
+put "$BU" 22222222 row-u SPL-91 bug "$DU" urgent
+put "$BB" 33333333 row-bb SPL-91 feature "$DB" bypass "$GO"
+put "$B1" 44444444 row-1 SPL-91 feature "$D2"
+put "$B2" 55555555 row-2 SPL-91 feature "$D3"
+printf '%s\n' "$DX" "$DU" "$DB" >"$T/archived.txt"
+park pc DRY_RUN=0 >/dev/null 2>&1
+[[ "$(jq -r '.flag + " " + .flag_msg' <<<"$(jline "$BB")")" == "bypass $GO" && "$(jq -r .flag <<<"$(jline "$BU")")" == urgent ]] ||
+  fail "W5 journal flag: $(jline "$BB") | $(jline "$BU")"
+: >"$T/archived.txt"
+out="$(park pc DRY_RUN=0 2>&1)"
+nx="$(jq -r .new_ask <<<"$(jline "$BX")")" nu="$(jq -r .new_ask <<<"$(jline "$BU")")" nb="$(jq -r .new_ask <<<"$(jline "$BB")")"
+[[ "$(jq -r '.flag' <<<"$(hubrow "$nu")")" == urgent && "$(jq -r '.flag + " " + .flag_msg' <<<"$(hubrow "$nb")")" == "bypass $GO" ]] &&
+  pass "W5: a restored row keeps its flag (urgent; bypass and its owner message)" || fail "W5 flag: $out | $(hubrow "$nu") | $(hubrow "$nb")"
+px="$(pos "$nx")" p1="$(pos "$B1")" p2="$(pos "$B2")"
+[[ -n "$px" && -n "$p1" && -n "$p2" ]] && (( px > p1 && px < p2 )) &&
+  pass "W5: a restored priority-2 row is the last of band 2 ($p1 < $px) and ahead of band 3 ($px < $p2)" || fail "W5 band: $out | x=$px b1=$p1 b2=$p2"
+
+# 10. W4: the cron runs the park and fails with it -----------------------------
+mkdir -p "$T/orc/src/bash/scripts"
+cp "$PROJ_ROOT/src/bash/scripts/archived-seats-free-cron.sh" "$T/orc/src/bash/scripts/"
+# shellcheck disable=SC2016 # expanded by the stub
+printf '#!/usr/bin/env bash
+echo "$2" >>"$CRON_LOG"
+[ "$2" = "${CRON_FAIL:-}" ] && exit 1
+exit 0
+' >"$T/orc/run"; chmod +x "$T/orc/run"
+cron() { env CRON_LOG="$T/cron.log" ARCHIVED_SEATS_LOCK="$T/cron.lock" "$@" bash "$T/orc/src/bash/scripts/archived-seats-free-cron.sh" >/dev/null 2>&1; }
+: >"$T/cron.log"; cron; rc=$?
+[[ "$rc" == 0 ]] && grep -qx do_spl_archived_queue_park "$T/cron.log" && pass "W4 CRON: it runs do_spl_archived_queue_park" || fail "W4 cron run: rc=$rc $(cat "$T/cron.log")"
+: >"$T/cron.log"; cron CRON_FAIL=do_spl_archived_queue_park; rc=$?
+[[ "$rc" == 1 ]] && pass "W4 CRON: a failed park fails the cron (exit 1)" || fail "W4 cron fail: rc=$rc"
 
 echo "---"
 if (( fails )); then echo "FAILED: $fails"; exit 1; fi

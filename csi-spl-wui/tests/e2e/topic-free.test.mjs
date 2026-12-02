@@ -4,15 +4,25 @@
 // the lde mock (no hub), desktop 1440:
 //
 //   F1 menu      the lobby fixture card's menu reads Pause agents, Free up
-//                resources, Close lanes, Discussion loops, in that order
+//                resources, Close lanes, Close, Discard, Discussion loops,
+//                in that order
 //   F2 free      Free up resources: the snackbar reads "Resources freed"
 //   F3 lanes     Close lanes: the snackbar reads "Lanes closing"
 //   F4 refusal   the mock answers 403 not_allowed: the snackbar names it
-//   F5 paused    a paused topic's menu offers neither entry
+//   F5 paused    a paused topic's menu offers neither Free up entry, but
+//                Close and Discard (the archive lifts the pause)
+//   F6 close     Close confirms once ("Close 1"); Cancel keeps the card;
+//                confirmed, the snackbar reads "Topic closed" and the card
+//                leaves the topic pane's list
+//   F7 discard   Discard's confirm names the waiting agent requests;
+//                confirmed, the snackbar reads "Topic discarded"
 //   B1 bar       the bar's actions end with AI actions, Free up
 //   B2 bulk      2 ticked topics, one paused from its card menu first: Free
 //                up resources frees the other; the paused one stays ticked
 //                ("1 selected") and the result line reads "Done: 1 of 2"
+//   B3 close     the bar's Free up menu also lists Close and Discard; Close
+//                on the paused one left confirms "Close 1" and the
+//                snackbar reads "Closed: 1 of 1"
 //
 // Red control (SPL-7064), by construction, not run as a separate build:
 // without the two entries in msg-menu.mjs F1..F4 find no menu item, and
@@ -73,7 +83,7 @@ async function openTab(browser, base, extra = {}) {
     window.addEventListener('error', (e) => window.__errs.push(String(e.message || '')))
     try {
       localStorage.setItem('spool.mock.session', JSON.stringify(claims))
-      for (const k of ['spool.mock.archive_policy', 'spool.mock.role', 'spool.mock.paused-topics', 'spool.mock.free-fault', 'spool.mock.extra-messages']) localStorage.removeItem(k)
+      for (const k of ['spool.mock.archive_policy', 'spool.mock.role', 'spool.mock.paused-topics', 'spool.mock.free-fault', 'spool.mock.topic-asks', 'spool.mock.extra-messages']) localStorage.removeItem(k)
       for (const [k, v] of Object.entries(extra)) localStorage.setItem(k, v)
     } catch { /* about:blank */ }
   }, CLAIMS, extra)
@@ -112,9 +122,10 @@ async function cardFlow(browser, base) {
   let p = await openTab(browser, base)
   const items = await menuItems(p, MID)
   const at = (id) => items.indexOf(id)
-  check('F1: the card menu reads Pause agents, Free up resources, Close lanes, Discussion loops',
+  check('F1: the card menu reads Pause agents, Free up resources, Close lanes, Close, Discard, Discussion loops',
     at('msg-menu-topic-pause') >= 0 && at('msg-menu-topic-free') === at('msg-menu-topic-pause') + 1
-      && at('msg-menu-topic-close-lanes') === at('msg-menu-topic-free') + 1 && at('msg-menu-topic-loops') === at('msg-menu-topic-close-lanes') + 1, items)
+      && at('msg-menu-topic-close-lanes') === at('msg-menu-topic-free') + 1 && at('msg-menu-topic-close') === at('msg-menu-topic-close-lanes') + 1
+      && at('msg-menu-topic-discard') === at('msg-menu-topic-close') + 1 && at('msg-menu-topic-loops') === at('msg-menu-topic-discard') + 1, items)
   await pick(p, 'msg-menu-topic-free')
   check('F2: Free up resources: the snackbar reads "Resources freed"', await toastIs(p, /^Resources freed/), await toast(p))
   await p.keyboard.press('Escape')
@@ -134,8 +145,34 @@ async function cardFlow(browser, base) {
     'spool.mock.paused-topics': JSON.stringify({ [LIVE]: { paused_by: 'HUM-1', paused_at: '2026-11-16T08:55:32Z', pause_reason: 'test' } }),
   })
   const paused = await menuItems(p, MID)
-  check('F5: a paused topic\'s menu offers Resume agents and neither Free up entry',
-    paused.includes('msg-menu-topic-resume') && !paused.some((i) => /^msg-menu-topic-(free|close-lanes)/.test(i)), paused)
+  check('F5: a paused topic\'s menu offers Resume agents, neither Free up entry, but Close and Discard',
+    paused.includes('msg-menu-topic-resume') && !paused.some((i) => /^msg-menu-topic-(free|close-lanes)/.test(i))
+      && paused.includes('msg-menu-topic-close') && paused.includes('msg-menu-topic-discard'), paused)
+  await p.close()
+
+  p = await openTab(browser, base)
+  await menuItems(p, MID)
+  await pick(p, 'msg-menu-topic-close')
+  const asked = await until(p, () => /^Close 1$/.test(document.querySelector('[data-testid=topic-close-confirm-confirm]')?.textContent?.trim() || ''), 6000)
+  await pick(p, 'topic-close-confirm-cancel')
+  await sleep(400)
+  check('F6: Close confirms once ("Close 1"); Cancel keeps the card', asked && await p.evaluate((sel) => Boolean(document.querySelector(sel)), MID),
+    await p.evaluate(() => document.querySelector('[data-testid=topic-close-confirm-confirm]')?.textContent?.trim() || 'no dialog'))
+  await p.keyboard.press('Escape')
+  await menuItems(p, MID)
+  await pick(p, 'msg-menu-topic-close')
+  await until(p, () => Boolean(document.querySelector('[data-testid=topic-close-confirm-confirm]')), 6000)
+  await pick(p, 'topic-close-confirm-confirm')
+  check('F6: confirmed, the snackbar reads "Topic closed"', await toastIs(p, /^Topic closed/), await toast(p))
+  check('F6: the closed card leaves the list', await until(p, (sel) => !document.querySelector(sel), 6000, MID))
+  await p.close()
+
+  p = await openTab(browser, base, { 'spool.mock.topic-asks': JSON.stringify({ [LIVE]: 2 }) })
+  await menuItems(p, MID)
+  await pick(p, 'msg-menu-topic-discard')
+  const body = await until(p, () => /waiting agent requests/.test(document.querySelector('[data-testid=topic-close-confirm-body]')?.textContent || ''), 6000)
+  await pick(p, 'topic-close-confirm-confirm')
+  check('F7: Discard names the waiting agent requests; confirmed, the snackbar reads "Topic discarded"', body && await toastIs(p, /^Topic discarded/), await toast(p))
   await p.close()
 }
 
@@ -195,6 +232,12 @@ async function bulkFlow(browser, base) {
   const after = await bar(d)
   check('B2: the paused topic stays ticked: "1 selected"', settled && after?.count === 1, after)
   check('B2: the result line reads "Done: 1 of 2" and names "bulk free paused"', /Done: 1 of 2/.test(after?.result || '') && /bulk free paused/.test(after?.result || ''), after)
+  await d.click('[data-test=topic-select-bar] [data-test=topic-select-act-free]').catch(() => {})
+  const four = await until(d, () => Boolean(document.querySelector('[data-testid=topic-bulk-free-topic-close]') && document.querySelector('[data-testid=topic-bulk-free-topic-discard]')), 4000)
+  await d.click('[data-testid=topic-bulk-free-topic-close]').catch(() => {})
+  const one = await until(d, () => /^Close 1$/.test(document.querySelector('[data-testid=topic-close-confirm-confirm]')?.textContent?.trim() || ''), 6000)
+  await d.click('[data-testid=topic-close-confirm-confirm]').catch(() => {})
+  check('B3: the Free up menu lists Close and Discard; Close on the one left confirms "Close 1", then "Closed: 1 of 1"', four && one && await toastIs(d, /^Closed: 1 of 1/), { four, one, toast: await toast(d) })
   check('B: no page errors', errors.length === 0, errors)
   await d.close()
 }

@@ -2308,7 +2308,8 @@
           "not_found": "Šis prisijungimas baigėsi arba nebegalioja. Pradėkite iš naujo.",
           "failed": "Prisijungimas jūsų mašinoje nebaigtas ({reason}).",
           "generic": "Prisijungimas neatsakė. Bandykite dar kartą."
-        }
+        },
+        "ai_vendors_link": "Prisijungti su prenumerata skiltyje DI tiekėjai"
       }
     },
     "marketing_handover_open": "Paskelbti rankiniu būdu",
@@ -2399,7 +2400,76 @@
     "cost_alloc_retry": "Bandyti dar kartą",
     "cost_alloc_nothing": "Neturite išlaidų, kurias galėtumėte paskirstyti.",
     "col_boxes": "Dėžės",
-    "boxes_any": "Bet kuri dėžė"
+    "boxes_any": "Bet kuri dėžė",
+    "ai_vendors": "DI tiekėjai",
+    "vendor_logins": {
+      "title": "DI tiekėjai",
+      "hint": "Prisijunkite prie kiekvieno agentų tiekėjo kiekviename šios darbo srities kompiuteryje. Prisijungiate vieną kartą, o prisijungimas nukopijuojamas į kitus kompiuterius; kompiuteris, kurio nepasiekia joks kitas, prašo atskiro prisijungimo.",
+      "forbidden": "DI tiekėjus tvarko tik darbo srities administratoriai ir verslo savininkai.",
+      "no_boxes": "Šioje darbo srityje dar nėra kompiuterio.",
+      "folded": "nenaudojamas: tiekėjo dalis jam skiria 0",
+      "key_kind": "Šis tiekėjas naudoja API raktą, nustatomą skiltyje Agentų raktai.",
+      "key_link": "Atidaryti Agentų raktus",
+      "switch_off": "Šiam tiekėjui neįjungta.",
+      "login_all": "Prisijungti visuose kompiuteriuose",
+      "switch": "Keisti paskyrą",
+      "logout_all": "Atsijungti visuose kompiuteriuose",
+      "login": "Prisijungti",
+      "renew": "Atnaujinti",
+      "logout": "Atsijungti",
+      "switch_title": "Keisti {kind} paskyrą?",
+      "switch_yes": "Keisti paskyrą",
+      "switch_seats": "Šios veikiančios vietos bus paleistos iš naujo su nauja paskyra: {seats}.",
+      "logout_title": "Atsijungti nuo {kind}?",
+      "logout_yes": "Atsijungti",
+      "logout_seats": "Šios veikiančios vietos sustos: {seats}.",
+      "confirm_boxes": "Kompiuteriai: {boxes}.",
+      "no_seats": "Šiuose kompiuteriuose dabar neveikia nė viena {kind} vieta.",
+      "busy": "Vykdoma…",
+      "word": {
+        "done": "Prisijungta",
+        "waiting": "Laukiama kodo",
+        "working": "Vykdoma…",
+        "failed": "Nepavyko ({reason})",
+        "offline": "Neprisijungęs",
+        "pending": "Neprisijungęs: bus įvykdyta, kai kompiuteris grįš",
+        "rejoin_needed": "Reikia prisijungti iš naujo",
+        "expired": "Pasibaigęs",
+        "limited": "Pasiekta savaitės riba",
+        "none": "Neprisijungta"
+      },
+      "here": "prisijungta čia",
+      "copied_from": "nukopijuota iš {box}",
+      "copied": "nukopijuota iš kito kompiuterio",
+      "no_relay": "Prisijunkite šio kompiuterio terminale.",
+      "plan": "Planas: {plan}",
+      "expires": "Galioja iki {at} (atsinaujina pats)",
+      "weekly": "Savaitės naudojimas: {pct} %",
+      "weekly_unknown": "Savaitės naudojimas: nežinomas",
+      "weekly_reset": "atsinaujina {at}",
+      "account": "Paskyra",
+      "label_name": "Šios paskyros pavadinimas",
+      "label_save": "Išsaugoti pavadinimą",
+      "audit_title": "Kas ką ir kada padarė",
+      "audit_empty": "Kol kas nieko.",
+      "audit_row": "{at}: {by}, {kind}, {op} kompiuteryje {box}: {result}",
+      "op": {
+        "login": "prisijungimas",
+        "switch": "paskyros keitimas",
+        "renew": "atnaujinimas",
+        "logout": "atsijungimas",
+        "copy": "kopijavimas"
+      },
+      "error": {
+        "signin_relay_off": "Prisijungimas šiam tiekėjui neįjungtas.",
+        "box_offline": "Nė vienas šios darbo srities kompiuteris neprisijungęs prie tinklo.",
+        "box_key_not_enrolled": "Šis kompiuteris turi prisijungti iš naujo, kad jam būtų galima ką nors išsiųsti.",
+        "bad_label_name": "Pavadinimą sudaro nuo 1 iki 40 raidžių, skaitmenų, tarpų, - arba _.",
+        "act_as_refused": "Ne tada, kai veikiate kaip kitas narys.",
+        "admin_unconfirmed": "Pirmiausia jus turi patvirtinti patvirtintas administratorius arba verslo savininkas.",
+        "generic": "Centras neatsakė. Bandykite dar kartą."
+      }
+    }
   },
   "help": {
     "title": "Pagalba",

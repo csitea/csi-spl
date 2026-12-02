@@ -2308,7 +2308,8 @@
           "not_found": "This sign-in has ended or timed out. Start again.",
           "failed": "The sign-in on your VM did not complete ({reason}).",
           "generic": "The sign-in did not answer. Try again."
-        }
+        },
+        "ai_vendors_link": "Sign in with a subscription in AI vendors"
       }
     },
     "marketing_handover_open": "Post by hand",
@@ -2399,7 +2400,76 @@
     "cost_alloc_retry": "Retry",
     "cost_alloc_nothing": "There is no cost for you to allocate.",
     "col_boxes": "Boxes",
-    "boxes_any": "Any box"
+    "boxes_any": "Any box",
+    "ai_vendors": "AI vendors",
+    "vendor_logins": {
+      "title": "AI vendors",
+      "hint": "Sign each agent vendor in on every box of this workspace. You sign in once, and the login is copied to the other boxes; a box no other box reaches asks for its own sign-in.",
+      "forbidden": "Only the workspace's admins and business owners manage the AI vendors.",
+      "no_boxes": "This workspace has no box yet.",
+      "folded": "not used: the vendor split gives it 0",
+      "key_kind": "This vendor takes an API key, set on Agent keys.",
+      "key_link": "Open Agent keys",
+      "switch_off": "Not switched on for this vendor.",
+      "login_all": "Log in on every box",
+      "switch": "Switch account",
+      "logout_all": "Log out on every box",
+      "login": "Log in",
+      "renew": "Renew",
+      "logout": "Log out",
+      "switch_title": "Switch the {kind} account?",
+      "switch_yes": "Switch account",
+      "switch_seats": "These running seats restart on the new account: {seats}.",
+      "logout_title": "Log {kind} out?",
+      "logout_yes": "Log out",
+      "logout_seats": "These running seats stop: {seats}.",
+      "confirm_boxes": "Boxes: {boxes}.",
+      "no_seats": "No {kind} seat runs on these boxes now.",
+      "busy": "Working…",
+      "word": {
+        "done": "Signed in",
+        "waiting": "Waiting for the code",
+        "working": "Working…",
+        "failed": "Failed ({reason})",
+        "offline": "Offline",
+        "pending": "Offline: runs when the box is back",
+        "rejoin_needed": "Re-join needed",
+        "expired": "Expired",
+        "limited": "Weekly limit reached",
+        "none": "Not signed in"
+      },
+      "here": "signed in here",
+      "copied_from": "copied from {box}",
+      "copied": "copied from another box",
+      "no_relay": "Sign in at the terminal on this box.",
+      "plan": "Plan: {plan}",
+      "expires": "Expires {at} (renews itself)",
+      "weekly": "Weekly use: {pct} %",
+      "weekly_unknown": "Weekly use: unknown",
+      "weekly_reset": "resets {at}",
+      "account": "Account",
+      "label_name": "Name for this account",
+      "label_save": "Save name",
+      "audit_title": "Who did what, when",
+      "audit_empty": "Nothing yet.",
+      "audit_row": "{at}: {by}, {kind}, {op} on {box}: {result}",
+      "op": {
+        "login": "log in",
+        "switch": "switch account",
+        "renew": "renew",
+        "logout": "log out",
+        "copy": "copy"
+      },
+      "error": {
+        "signin_relay_off": "Sign-in is not switched on for this vendor.",
+        "box_offline": "No box of this workspace is online.",
+        "box_key_not_enrolled": "This box must join again before anything can be sent to it.",
+        "bad_label_name": "A name is 1 to 40 letters, digits, spaces, - or _.",
+        "act_as_refused": "Not while you act as another member.",
+        "admin_unconfirmed": "A confirmed admin or business owner must confirm you first.",
+        "generic": "The hub did not answer. Try again."
+      }
+    }
   },
   "help": {
     "title": "Help",

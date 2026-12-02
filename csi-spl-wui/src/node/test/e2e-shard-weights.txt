@@ -17,6 +17,8 @@
 # from 44274958796 (n=1; the held-out run also took 8 s).
 # monitoring-landing (spec 153 3.35, SPL-6995) is new: 15 s, its one runner line on a
 # generated mock bundle (n=1, 2026-12-01), until a refresh measures CI.
+# ai-vendors (spec 192 row L6, SPL-7060) is new: 13 s, its one runner line on a
+# generated mock bundle (n=1, 2026-12-02), until a refresh measures CI.
 # issues-paused-alias (spec 179 section 10, SPL-6895) is new: 19 s, its one runner line on a
 # generated mock bundle (n=1, 2026-12-01), until a refresh measures CI.
 # topic-tags-page (spec 196 row T5b, SPL-6959) is new: 9 s, its one local run on
@@ -132,6 +134,7 @@ tests/e2e/agent-keys.test.mjs 12
 tests/e2e/agent-models.test.mjs 16
 tests/e2e/agent-senders.test.mjs 21
 tests/e2e/ai-marker.test.mjs 24
+tests/e2e/ai-vendors.test.mjs 13
 tests/e2e/archive-close-pane.test.mjs 5
 tests/e2e/archive-close-rail.test.mjs 8
 tests/e2e/archive-notes.test.mjs 4

@@ -9,12 +9,16 @@
  * The hub's switch is per vendor and off by default (403 signin_relay_off).
  * The typed code is sent once and cleared; nothing here keeps it, and the
  * mock below never stores it either.
+ * Spec 192 row L6: the AI vendors section (utils/vendor-logins.mjs) opens
+ * the relays through POST /v1/vendor-logins/{kind}; the panel then reads and
+ * feeds one by its id.
  * Node tests import this file; components/SigninRelayPanel.vue and the lazy
  * client half (its mock) do too.
  */
 
-/** The kinds with a subscription login (159 4.2, 4.3; O1, O2, O3). */
-export const SIGNIN_RELAY_KINDS = Object.freeze(['claude', 'grok', 'mistral'])
+/** The kinds with a subscription login the relay drives (spec 192 5.2, Q-5 B):
+    mistral and qwen take a key on Agent keys instead. */
+export const SIGNIN_RELAY_KINDS = Object.freeze(['claude', 'grok', 'agy'])
 
 /** The states that end a relay: nothing more to wait for. */
 export const SIGNIN_RELAY_DONE = Object.freeze(['signed_in', 'delivered', 'failed', 'ended'])
@@ -69,13 +73,27 @@ function relayError(status, token) {
   return err
 }
 
-function mockKindsOn(store) {
+/** The mock switch: the kinds named in the store (or localStorage). */
+export function mockKindsOn(store) {
   try {
     const s = store || (typeof globalThis.localStorage !== 'undefined' ? globalThis.localStorage : null)
     return String((s && s.getItem(SIGNIN_RELAY_MOCK_KINDS_KEY)) || '').split(/[ ,]+/).filter(Boolean)
   } catch {
     return []
   }
+}
+
+/** A mock relay opened on box by the AI vendors mock (POST /v1/vendor-logins); its id. */
+export function mockOpenRelay(kind, box) {
+  const relay = 'mock-relay-' + (mockRelays.size + 1)
+  mockRelays.set(relay, { relay, kind, box, state: 'url', url: 'https://example.com/oauth/authorize?mock=1' })
+  return relay
+}
+
+/** A mock relay's state, '' when there is none. */
+export function mockRelayState(id) {
+  const r = mockRelays.get(id)
+  return r ? r.state : ''
 }
 
 /** One mock relay op; never keeps the input. */

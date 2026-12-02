@@ -31,6 +31,12 @@ ok('biz_owner sees every section (046: admins AND biz_owners)', ids(owner) === '
 ok('CONTROL: a developer sees no entry', !tenantSettingsVisible(dev) && ids(dev) === '')
 ok('CONTROL: no answer does NOT fail open', !tenantSettingsVisible(null) && !tenantSettingsVisible(normalizeMe({})))
 ok('members.invite alone shows Members only', ids(normalizeMe({ permissions: ['members.invite'] })) === 'members')
+/* spec 192 section 8: AI vendors sits after Vendor split, on vendor_logins.manage */
+ok('192: vendor_logins.manage opens AI vendors, after Vendor split', ids(normalizeMe({ permissions: ['tenant.settings', 'vendor_logins.manage'] })).startsWith('agents,split,ai-vendors,takeover'))
+ok('192 CONTROL: no vendor_logins.manage, no AI vendors', !ids(admin).split(',').includes('ai-vendors') && !ids(dev).split(',').includes('ai-vendors'))
+ok('192: the mock gates AI vendors for a role without it', !tenantSettingsSections(normalizeMe({ permissions: ['tenant.settings'] }), { mock: true }).some((s) => s.id === 'ai-vendors') &&
+  tenantSettingsSections(null, { mock: true }).some((s) => s.id === 'ai-vendors'))
+ok('192: the AI vendors path is a section', tenantSettingsSectionOf('/fi/tenant-settings/ai-vendors') === 'ai-vendors')
 /* spec 066 L7: Performance is a tenant.settings section, like the hub's summary route */
 ok('066 L7: Performance needs tenant.settings', TENANT_SETTINGS_SECTIONS.find((s) => s.id === 'performance')?.perm === 'tenant.settings' &&
   ids(normalizeMe({ permissions: ['tenant.settings'] })).split(',').includes('performance'))

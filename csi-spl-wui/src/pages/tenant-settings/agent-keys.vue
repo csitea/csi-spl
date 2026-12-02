@@ -7,8 +7,9 @@
      the rows and changes nothing (127 5.1). The typed key lives in one
      password field, goes out once and is cleared (127 L12); no route ever
      answers it back. The hub re-checks every call. Below the key, for the
-     kinds with a subscription login, the sign-in relay of spec 181 B11
-     (components/SigninRelayPanel.vue). -->
+     kinds with a subscription login, a link to Settings -> AI vendors, where
+     those sign-ins are made on every box (spec 192 section 8, row L6; it
+     replaces the B11 panel that sat here). -->
 <template>
   <SettingsSection id="tenant-agent-keys" :title="t('tenant_settings.agent_keys.title')" data-test="tenant-settings-agent-keys">
     <p v-if="forbidden" class="muted" role="alert" data-test="vk-forbidden">{{ t('tenant_settings.agent_keys.forbidden') }}</p>
@@ -33,7 +34,9 @@
             <p v-if="stateOf(row) === 'exhausted'" class="vk-error vk-line" data-test="vk-exhausted">{{ t('tenant_settings.agent_keys.exhausted') }}</p>
             <VendorKeyControls v-if="confirmed" :row="row" :busy="busy === row.kind" @save="save" @remove="remove" @retry="retry" />
           </template>
-          <SigninRelayPanel v-if="confirmed && SIGNIN_RELAY_KINDS.includes(row.kind)" :kind="row.kind" />
+          <p v-if="SIGNIN_RELAY_KINDS.includes(row.kind)" class="muted vk-line" data-test="vk-ai-vendors">
+            <NuxtLink :to="localePath('/tenant-settings/ai-vendors')" data-test="vk-ai-vendors-link">{{ t('tenant_settings.agent_keys.signin.ai_vendors_link') }}</NuxtLink>
+          </p>
           <p v-if="errors[row.kind]" class="vk-error vk-line" role="alert" data-test="vk-error">{{ errors[row.kind] }}</p>
           <p v-if="notices[row.kind]" class="vk-notice vk-line" role="status" data-test="vk-notice">{{ notices[row.kind] }}</p>
         </li>
@@ -45,7 +48,6 @@
 <script setup lang="ts">
 import SettingsSection from '~/components/SettingsSection.vue'
 import VendorKeyControls from '~/components/VendorKeyControls.vue'
-import SigninRelayPanel from '~/components/SigninRelayPanel.vue'
 import { useSpoolApi } from '~/composables/useSpoolApi'
 import { useTenantSectionGate } from '~/composables/useTenantSectionGate'
 import { normalizeVendorKeys, vendorKeyState, vendorKeysErrorKey } from '~/utils/vendor-keys.mjs'
@@ -58,6 +60,7 @@ type VendorKeysApi = { vendorKeys: (op: 'list' | 'put' | 'delete' | 'retry', kin
 
 const { t } = useI18n({ useScope: 'global' })
 const api = useSpoolApi() as unknown as VendorKeysApi & { mock?: boolean }
+const localePath = useLocalePath()
 
 const rows = ref<VendorKeyRow[]>([])
 const confirmed = ref(true)

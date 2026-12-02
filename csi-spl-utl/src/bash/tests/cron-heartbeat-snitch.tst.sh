@@ -396,6 +396,28 @@ if [[ $rc -eq 0 && "$out" != *"MISSING"* ]]; then
 else
   fail "20d. red control (rc=$rc, out=$out)"
 fi
+# 20e. box-aware BOX_CRONS_SKIP (from box.env or CRON_HB_MANIFEST_SKIP):
+# opted-out row is SKIPPED (rc 0), while non-skipped missing row still fails (rc 1).
+printf 'export BOX_CRONS_SKIP="paused-seats-free" # box-local opt-out\n' > "$T/box20.env"
+out=$(CRON_HB_MANIFEST="$MAN20" SPOOL_BOX_ENV="$T/box20.env" run_check 1 2>&1); rc=$?
+if [[ $rc -eq 0 && "$out" == *"SKIPPED   box-cron:paused-seats-free"* && "$out" == *"missing=0"* ]]; then
+  pass "20e. BOX_CRONS_SKIP in box.env skips box-specific row (rc 0, SKIPPED)"
+else
+  fail "20e. box.env skip (rc=$rc, out=$out)"
+fi
+printf 'BOX_CRONS_SKIP=tax-sync,outlook-import\n' > "$T/box20b.env"
+out=$(CRON_HB_MANIFEST="$MAN20" SPOOL_BOX_ENV="$T/box20b.env" run_check 1 2>&1); rc=$?
+if [[ $rc -eq 1 && "$out" == *"MISSING   box-cron:paused-seats-free"* ]]; then
+  pass "20f. RED CONTROL: BOX_CRONS_SKIP for other rows still flags missing paused-seats-free (rc 1)"
+else
+  fail "20f. red control skip (rc=$rc, out=$out)"
+fi
+out=$(CRON_HB_MANIFEST="$MAN20" SPOOL_BOX_ENV="$T/box20.env" CRON_HB_MANIFEST_SKIP="" run_check 1 2>&1); rc=$?
+if [[ $rc -eq 1 && "$out" == *"MISSING   box-cron:paused-seats-free"* ]]; then
+  pass "20g. explicit empty CRON_HB_MANIFEST_SKIP overrides box.env opt-out (rc 1)"
+else
+  fail "20g. empty override (rc=$rc, out=$out)"
+fi
 
 echo "=========================================="
 echo "cron-heartbeat-snitch: $fails failure(s)"

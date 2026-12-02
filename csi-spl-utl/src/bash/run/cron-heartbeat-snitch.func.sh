@@ -54,6 +54,9 @@
 #   CRON_HB_MANIFEST: box-crons.manifest path to verify (default: the repo's
 #     csi-spl-orc/cnf/box-crons/box-crons.manifest when CRON_HB_CRONTAB_FILE is
 #     unset; "none" disables the manifest check).
+#   CRON_HB_MANIFEST_SKIP: comma/space-separated manifest row names intentionally
+#     not installed on this box (default BOX_CRONS_SKIP from env or
+#     $SPOOL_ROOT/box.env).
 #   CRON_HB_STATE_DIR: state dir (default $SPL_STATE_DIR or ~/.local/state/csi-spl).
 #   CRON_HB_DIR: beat dir (default $CRON_HB_STATE_DIR/heartbeat).
 #   CRON_HB_GRACE_MIN_S: smallest grace in seconds (default 300, so a 1 min job
@@ -413,24 +416,53 @@ _chs_desk_tags() {
   done <<< "$dtab"
 }
 
+# _chs_manifest_skip: comma/space-separated row names opted out for this box
+# (CRON_HB_MANIFEST_SKIP, else BOX_CRONS_SKIP env, else BOX_CRONS_SKIP in box.env).
+_chs_manifest_skip() {
+  local raw="" benv="${SPOOL_BOX_ENV:-${SPOOL_ROOT:-/var/spool-hub}/box.env}" k val
+  if [[ -n "${CRON_HB_MANIFEST_SKIP+x}" ]]; then
+    raw="$CRON_HB_MANIFEST_SKIP"
+  elif [[ -n "${BOX_CRONS_SKIP+x}" ]]; then
+    raw="$BOX_CRONS_SKIP"
+  elif [[ "${SPOOL_TEST:-}" != 1 || -n "${SPOOL_BOX_ENV:-}" ]] \
+    && [[ -n "${SPOOL_BOX_ENV:-}" || -z "${CRON_HB_CRONTAB_FILE:-}" ]] \
+    && [[ -r "$benv" ]]; then
+    while IFS='=' read -r k val || [[ -n "$k" ]]; do
+      k="${k#export }"
+      [[ "$k" == BOX_CRONS_SKIP ]] || continue
+      val="${val%$'\r'}"; val="${val%%#*}"
+      val="${val#"${val%%[![:space:]]*}"}"; val="${val%"${val##*[![:space:]]}"}"
+      val="${val#\"}"; val="${val%\"}"; val="${val#\'}"; val="${val%\'}"
+      raw="$val"
+    done <"$benv"
+  fi
+  printf '%s' "$raw"
+}
+
 # _chs_missing_manifest: check box-crons.manifest rows against the installed
-# crontabs (running user + desk user). Fills caller's count[MISSING], missing
-# and missing_lines (SPL-7068).
+# crontabs (running user + desk user), honoring per-box BOX_CRONS_SKIP. Fills
+# caller's count[MISSING], missing and missing_lines (SPL-7068).
 _chs_missing_manifest() {
-  local man="${CRON_HB_MANIFEST:-}" line name t
+  local man="${CRON_HB_MANIFEST:-}" line name t raw_skip
   if [[ -z "$man" && -z "${CRON_HB_CRONTAB_FILE:-}" ]]; then
     man="$(dirname "${BASH_SOURCE[0]}")/../../../../csi-spl-orc/cnf/box-crons/box-crons.manifest"
   fi
   [[ -n "$man" && "$man" != none && -r "$man" ]] || return 0
-  local -A have=()
+  local -A have=() skip=()
   for t in "${_CHS_TAGS[@]}"; do have[$t]=1; done
   while IFS= read -r t; do [[ -n "$t" ]] && have[$t]=1; done < <(_chs_desk_tags)
+  raw_skip="$(_chs_manifest_skip)"
+  for t in ${raw_skip//,/ }; do [[ -n "$t" ]] && skip[$t]=1; done
   while IFS= read -r line || [[ -n "$line" ]]; do
     [[ "$line" =~ ^[[:space:]]*(#|$) ]] && continue
     name="${line%%|*}"
     name="${name#"${name%%[![:space:]]*}"}"; name="${name%"${name##*[![:space:]]}"}"
     [[ -n "$name" ]] || continue
     [[ -n "${have[box-cron:$name]:-}" ]] && continue
+    if [[ -n "${skip[$name]:-}" ]]; then
+      printf '%-9s %-40s reason=BOX_CRONS_SKIP\n' "SKIPPED" "box-cron:$name"
+      continue
+    fi
     count[MISSING]=$(( ${count[MISSING]:-0} + 1 ))
     printf '%-9s %-40s manifest=%s\n' "MISSING" "box-cron:$name" "$man"
     missing+=("box-cron:$name")

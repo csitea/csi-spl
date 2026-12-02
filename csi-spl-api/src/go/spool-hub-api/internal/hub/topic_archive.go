@@ -201,11 +201,7 @@ func (s *Server) handleArchiveTopic(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	archive := r.Method == http.MethodPut
-	if archive && c.ownTask != "" {
-		s.pauseBeforeArchive(r.Context(), c.t.ID, c.m, c.from) // spec 179 7.2, topic_pause.go
-	}
-	now := s.o.Now().UTC().Truncate(time.Second)
-	st, err := s.o.Store.SetArchived(r.Context(), c.t.ID, c.m.MsgID, c.from, now, archive)
+	st, err := s.archiveCard(r.Context(), c.t.ID, c.m, c.from, c.ownTask, archive)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		writeErr(w, http.StatusNotFound, "not_found", "no such message")
@@ -215,16 +211,32 @@ func (s *Server) handleArchiveTopic(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "internal", "archive not stored")
 		return
 	}
-	s.o.Log.Info().Str("tenant", c.t.ID).Str("msg_id", c.m.MsgID).Str("by", c.from).Bool("archived", archive).Msg("topic archive")
-	if archive {
-		s.pauseTopicLoops(r.Context(), c.t.ID, c.from, c.ownTask)
+	writeJSON(w, http.StatusOK, archivedBody(c.m, st))
+}
+
+// archiveCard archives (or unarchives) a topic's opening card m by from and
+// runs what follows an archive: the pause lifted first (spec 179 7.2), the
+// topic's loops paused, the frame, the flow counts and the linked issues
+// (SPL-5284). The archive route and Close / Discard (topic_close.go) share
+// it. A store error has changed nothing after the pause.
+func (s *Server) archiveCard(ctx context.Context, tenant string, m store.EditableMessage, from, ownTask string, archive bool) (store.CardState, error) {
+	if archive && ownTask != "" {
+		s.pauseBeforeArchive(ctx, tenant, m, from) // spec 179 7.2, topic_pause.go
 	}
-	s.archiveTopicAsks(r.Context(), c.t.ID, c.m, archive)
-	out := archivedBody(c.m, st)
-	s.fanoutTopic(r.Context(), c.t.ID, c.m, withType(topicArchivedFrame, c.m, out))
-	s.pushFlowCountsAll(r.Context(), c.t.ID)
-	s.afterIssueFollow(r.Context(), c.t.ID, c.from, st.Followed) // SPL-5284
-	writeJSON(w, http.StatusOK, out)
+	now := s.o.Now().UTC().Truncate(time.Second)
+	st, err := s.o.Store.SetArchived(ctx, tenant, m.MsgID, from, now, archive)
+	if err != nil {
+		return st, err
+	}
+	s.o.Log.Info().Str("tenant", tenant).Str("msg_id", m.MsgID).Str("by", from).Bool("archived", archive).Msg("topic archive")
+	if archive {
+		s.pauseTopicLoops(ctx, tenant, from, ownTask)
+	}
+	s.archiveTopicAsks(ctx, tenant, m, archive) // SPL-7075
+	s.fanoutTopic(ctx, tenant, m, withType(topicArchivedFrame, m, archivedBody(m, st)))
+	s.pushFlowCountsAll(ctx, tenant)
+	s.afterIssueFollow(ctx, tenant, from, st.Followed) // SPL-5284
+	return st, nil
 }
 
 func archivedBody(m store.EditableMessage, st store.CardState) map[string]any {

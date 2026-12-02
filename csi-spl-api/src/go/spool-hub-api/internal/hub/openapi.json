@@ -21586,6 +21586,182 @@
         ]
       }
     },
+    "/v1/topics/{task_id}/close": {
+      "put": {
+        "operationId": "putTopicsByTaskIdClose",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantHeader"
+          },
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "The topic is archived (as PUT /v1/messages/{msg_id}/archive: the pause lifted, the loops paused, the open linked issues diss) and a Free up resources request (scope all) is stored with one notice in the topic. Contract: csi-spl-doc/specs/186-multicast-prompt/spec.md §7.1.9.",
+                  "properties": {
+                    "act": {
+                      "enum": [
+                        "close"
+                      ],
+                      "type": "string"
+                    },
+                    "archived_at": {
+                      "format": "date-time",
+                      "type": "string"
+                    },
+                    "declined": {
+                      "description": "asks declined (0 for close)",
+                      "type": "integer"
+                    },
+                    "requested_at": {
+                      "format": "date-time",
+                      "type": "string"
+                    },
+                    "requested_by": {
+                      "type": "string"
+                    },
+                    "scope": {
+                      "enum": [
+                        "all"
+                      ],
+                      "type": "string"
+                    },
+                    "task_id": {
+                      "format": "uuid",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "task_id",
+                    "act",
+                    "scope",
+                    "requested_at",
+                    "requested_by",
+                    "declined"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK: the topic is closed"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "Conflict: lobby_task (not the lobby), topic_archived (it is closed already) or issue_topic (an issue's discussion is archived with its issue)"
+          }
+        },
+        "summary": "Close a discussion = Archive + Free up resources now (owner poll 2aa904ee, no new state); the doors of Free up (lobby 409, read door 404, \"Who can archive topics\" 403 not_allowed, archived 409) plus issue_topic 409; a paused topic is closed (the archive lifts the pause)",
+        "tags": [
+          "topics"
+        ]
+      }
+    },
+    "/v1/topics/{task_id}/discard": {
+      "put": {
+        "operationId": "putTopicsByTaskIdDiscard",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantHeader"
+          },
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "The asks are declined (declined = how many), then as Close: a Free up resources request (scope all) with one notice, and the topic archived with its open linked issues diss. Contract: csi-spl-doc/specs/186-multicast-prompt/spec.md §7.1.9.",
+                  "properties": {
+                    "act": {
+                      "enum": [
+                        "discard"
+                      ],
+                      "type": "string"
+                    },
+                    "archived_at": {
+                      "format": "date-time",
+                      "type": "string"
+                    },
+                    "declined": {
+                      "description": "asks declined (0 for close)",
+                      "type": "integer"
+                    },
+                    "requested_at": {
+                      "format": "date-time",
+                      "type": "string"
+                    },
+                    "requested_by": {
+                      "type": "string"
+                    },
+                    "scope": {
+                      "enum": [
+                        "all"
+                      ],
+                      "type": "string"
+                    },
+                    "task_id": {
+                      "format": "uuid",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "task_id",
+                    "act",
+                    "scope",
+                    "requested_at",
+                    "requested_by",
+                    "declined"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK: the topic is discarded"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "Conflict: lobby_task (not the lobby), topic_archived (it is closed already) or issue_topic (an issue's discussion is archived with its issue)"
+          }
+        },
+        "summary": "Discard a discussion: its open and queued spawn asks (fleet_asks of the operator workspace with this discussion) are declined with \"discussion discarded by <by>\", then Close; the doors of Free up (lobby 409, read door 404, \"Who can archive topics\" 403 not_allowed, archived 409) plus issue_topic 409; a paused topic is closed (the archive lifts the pause)",
+        "tags": [
+          "topics"
+        ]
+      }
+    },
     "/v1/topics/{task_id}/export.pdf": {
       "get": {
         "operationId": "getTopicsByTaskIdExportPdf",

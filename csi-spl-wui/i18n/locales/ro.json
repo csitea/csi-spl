@@ -1191,8 +1191,21 @@
         "archived": "Un subiect arhivat nu are agenți de eliberat.",
         "lobby": "Eliberați un singur subiect, nu tot lobby-ul.",
         "paused": "Acest subiect este pe pauză: agenții săi sunt deja eliberați. Reluați-l mai întâi.",
-        "failed": "Agenții nu au putut fi eliberați. Încercați din nou."
-      }
+        "failed": "Agenții nu au putut fi eliberați. Încercați din nou.",
+        "issue_topic": "Discuția unei probleme se încheie odată cu problema sa."
+      },
+      "close": "Închide",
+      "discard": "Renunță",
+      "closed": "Subiect închis: este arhivat, iar agenții săi își salvează munca și se opresc.",
+      "discarded": "Subiect șters: solicitările agenților în așteptare sunt anulate, este arhivat și agenții săi se opresc."
+    },
+    "close_confirm": {
+      "close_title": "Închideți subiectele ( {count} )?",
+      "close_body": "Acestea sunt arhivate, iar agenții lor își salvează munca și se opresc acum. Pagina Arhivă le restaurează.",
+      "close_confirm": "Închide {count}",
+      "discard_title": "Renunțați la subiectele ( {count} )?",
+      "discard_body": "Cererile lor de agenți în așteptare sunt anulate, apoi sunt închise: arhivate, iar agenții lor se opresc. Cererile anulate nu se mai întorc.",
+      "discard_confirm": "Renunțați la {count}"
     }
   },
   "notify": {
@@ -5033,7 +5046,9 @@
       "copy_failed": "Linkurile nu au putut fi copiate",
       "free_up": "Eliberează",
       "freed": "Resurse eliberate: {done} din {total}",
-      "lanes_closed": "Linii închise: {done} din {total}"
+      "lanes_closed": "Linii închise: {done} din {total}",
+      "closed": "Închis: {done} din {total}",
+      "discarded": "Eliminate: {done} din {total}"
     }
   },
   "multicast": {

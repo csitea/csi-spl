@@ -512,6 +512,16 @@ out19="$(source "$PROJ_ROOT/src/bash/run/spl-lane-rotate.func.sh"; ROTATE_LANE_B
 check "19. multi-line busy child: 1 line" '[ "$(printf "%s\n" "$out19" | wc -l)" = 1 ]'
 check "19. multi-line busy child: at most 120 characters, no CR" '[ "${#out19}" -le 120 ] && [[ "$out19" != *$'"'"'\r'"'"'* ]]'
 check "19. multi-line busy child: the command is still named" '[[ "$out19" == "/bin/bash -c git push origin HEAD:master echo two"* ]]'
+# --- 19b. SPL-7068: long-lived MCP servers ignored by busy child check --------
+rm -rf "$T/proc/200"
+mkdir -p "$T/proc/201" "$T/proc/202" "$T/proc/203"
+echo '201 (npm) S 100 1' >"$T/proc/201/stat"; printf 'npm\0exec\0@playwright/mcp@0.0.79\0' >"$T/proc/201/cmdline"
+echo '202 (node) S 201 1' >"$T/proc/202/stat"; printf 'node\0/x/playwright/cli.js\0' >"$T/proc/202/cmdline"
+echo '203 (spool) S 100 1' >"$T/proc/203/stat"; printf '/x/spool\0mcp\0--as\0c-100\0' >"$T/proc/203/cmdline"
+out19b="$(source "$PROJ_ROOT/src/bash/run/spl-lane-rotate.func.sh"; ROTATE_LANE_BUSY_RE="playwright|spool|go (test|build)" spl_lane_rotate_busy_child 100)"
+check "19b. @playwright/mcp (+ subtree) and spool mcp are ignored" '[ -z "$out19b" ]'
+out19c="$(source "$PROJ_ROOT/src/bash/run/spl-lane-rotate.func.sh"; ROTATE_LANE_IGNORE_RE="" ROTATE_LANE_BUSY_RE="playwright" spl_lane_rotate_busy_child 100)"
+check "19b. RED CONTROL: with ROTATE_LANE_IGNORE_RE empty, @playwright/mcp matches" '[[ "$out19c" == "npm exec @playwright/mcp@0.0.79"* ]]'
 
 # --- 20. a new pane stuck before its agent starts: only it is closed (SPL-2864) ------
 # rid 20261022T1101Z-lane-c-179: the launcher's fetch asked "Username for

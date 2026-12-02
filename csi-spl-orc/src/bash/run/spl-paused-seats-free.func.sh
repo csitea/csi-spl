@@ -182,7 +182,7 @@ spl_paused_seat_busy() {
   done
   pid="$(spl_rotate_pids "$id" 2>/dev/null | sed -n 1p)"
   [[ -n "$pid" ]] || return 0
-  : "${ROTATE_LANE_BUSY_RE:=git (push|rebase|commit|fetch|pull)|terraform|tf-(plan|apply)|do[_-]provision|do_check_pre_push|run-all-tests|\.tst\.sh|go test|playwright|pnpm|npm (run|test)|pytest|docker (build|compose)|gh run watch|do_ci_wait_sha|make do-}"
+  : "${ROTATE_LANE_BUSY_RE:=git (push|rebase|commit|fetch|pull)|terraform|tf-(plan|apply)|do[_-]provision|do_check_pre_push|run-all-tests|\.tst\.sh|go (test|build)|playwright|pnpm|npm (run|test)|pytest|docker (build|compose)|gh run watch|do_ci_wait_sha|make do-}"
   c="$(spl_lane_rotate_busy_child "$pid" 2>/dev/null)"
   [[ -z "$c" ]] || echo "running '$c'"
   return 0
@@ -287,15 +287,26 @@ spl_paused_seat_drain() {
   local root="$1" row="$2" dry="$3" why="$4" id topic at by key wip age busy
   IFS=$'\t' read -r id topic at by < <(jq -r '[.agent_id, .topic, (.topic_paused_at // "?"), (.topic_paused_by // "?")] | @tsv' <<<"$row")
   key="$id"$'\t'"$topic"$'\t'"$at"
+  PAUSED_LAST_MSG_ID=""
   if ((dry)); then do_log "WOULD snapshot $id and send it PAUSED ($why)"; return 0; fi
   if ! spl_paused_seen noted "$key"; then
-    wip="$(spl_paused_seat_wip "$root" "$id")" || { wip=-; do_log "WARN $id: the wip snapshot failed ($why)"; }
-    # the Resume row now: a lane that exits itself on PAUSED is re-enqueued too
-    spl_paused_seat_record "$root" "$row" "$wip"
+    wip="$(spl_paused_row_wip "$root" "$id" "$topic" "$at")"
+    if [[ -z "$wip" || "$wip" == - ]]; then
+      wip="$(spl_paused_seat_wip "$root" "$id")" || { wip=-; do_log "WARN $id: the wip snapshot failed ($why)"; }
+      # the Resume row now: a lane that exits itself on PAUSED is re-enqueued too
+      spl_paused_seat_record "$root" "$row" "$wip"
+    fi
     spl_paused_note "$id" "$topic" "$at" "$by" && spl_paused_seen noted "$key" add
   fi
   age=$(( $(date +%s) - $(date -d "$at" +%s 2>/dev/null || date +%s) ))
-  (( age >= ${PAUSED_DRAIN_MAX_MIN:-15} * 60 )) || { do_log "DRAIN $id (topic $topic, paused $at): $why; PAUSED sent, waits for its /exit-clean"; return 0; }
+  if (( age < ${PAUSED_DRAIN_MAX_MIN:-15} * 60 )); then
+    if spl_paused_seen noted "$key"; then
+      do_log "DRAIN $id (topic $topic, paused $at): $why; PAUSED sent${PAUSED_LAST_MSG_ID:+ (msg_id ${PAUSED_LAST_MSG_ID:0:8})}, waits for its /exit-clean"
+    else
+      do_log "DRAIN $id (topic $topic, paused $at): $why; PAUSED NOT sent (retries next run)"
+    fi
+    return 0
+  fi
   busy="$(spl_paused_seat_busy "$root" "$id" "$(spl_archived_seat_worktree "$root" "$id")")"
   ! spl_paused_seat_gate "$busy" || { do_log "DRAIN $id: past ${PAUSED_DRAIN_MAX_MIN:-15} min, but $busy: a push or pre-push is never cut"; return 0; }
   wip="$(spl_paused_row_wip "$root" "$id" "$topic" "$at")"
@@ -323,11 +334,28 @@ spl_paused_seen() {
 }
 
 # spl_paused_send KIND TO TASK BODY: one spool message from the orch seat.
+# Succeeds (rc 0, PAUSED_LAST_MSG_ID set) ONLY when spool-send.sh delivered
+# the message (rc 0 or poke-only 5..7) AND returned a JSON msg_id (SPL-7068).
 spl_paused_send() {
   local send="${PAUSED_SEATS_SEND:-$PROJ_PATH/src/bash/features/spawn-agents/scripts/spool-send.sh}"
-  SPOOL_ROOT="${SPOOL_ROOT:-/var/spool-hub}" bash "$send" --from "${PAUSED_SEATS_FROM:-$(spl_role_seat 1)}" --to "$2" \
-    --kind "$1" --task "$3" --body "$4" >/dev/null 2>&1 6>&- 7>&- 8>&- 9>&- ||
-    { do_log "WARN the $1 to $2 on $3 was not sent; the next run tries again"; return 1; }
+  local from out err errf rc=0 mid=""
+  declare -F spl_role_seat >/dev/null || source "$PROJ_PATH/src/bash/features/spawn-agents/lib/spool-env.inc.sh"
+  from="${PAUSED_SEATS_FROM:-$(spl_role_seat 1)}"
+  errf="$(mktemp)" || return 1
+  PAUSED_LAST_MSG_ID=""
+  out="$(SPOOL_ROOT="${SPOOL_ROOT:-/var/spool-hub}" ${SPL_SPOOL:+SPOOL_BIN="$SPL_SPOOL"} \
+    bash "$send" --from "$from" --to "$2" --kind "$1" --task "$3" --body "$4" 2>"$errf" 6>&- 7>&- 8>&- 9>&-)" || rc=$?
+  err="$(tr '\r\n' '  ' <"$errf" | sed -E 's/[[:space:]]+/ /g; s/^ //; s/ $//' | cut -c1-300)"
+  rm -f "$errf"
+  mid="$(jq -Rr 'try (fromjson | .msg_id // empty) catch empty' <<<"$out" | sed -n 1p)"
+  if [[ -n "$mid" ]] && (( rc == 0 || (rc >= 5 && rc <= 7) )); then
+    PAUSED_LAST_MSG_ID="$mid"
+    (( rc == 0 )) || do_log "INFO the $1 to $2 on $3 delivered (msg_id ${mid:0:8}), pane poke skipped/refused (rc $rc): ${err:-no detail}"
+    return 0
+  fi
+  [[ -n "$err" ]] || err="$(tr '\r\n' '  ' <<<"$out" | sed -E 's/[[:space:]]+/ /g; s/^ //; s/ $//' | cut -c1-300)"
+  do_log "WARN the $1 to $2 on $3 was not sent (rc $rc, from ${from:-empty}): ${err:-no msg_id returned}; the next run tries again"
+  return 1
 }
 
 # spl_paused_note ID TOPIC AT BY: the one PAUSED note (spec 179 3.3.2 step 3).

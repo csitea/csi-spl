@@ -105,7 +105,7 @@ spl_lane_rotate_conf() {
     [[ "${!k}" =~ ^[0-9]+$ ]] || { do_log "FATAL $k must be a whole number, got: '${!k}'"; return 1; }
   done
   (( ROTATE_LANE_CAP > 0 )) || { do_log "FATAL ROTATE_LANE_CAP must be at least 1"; return 1; }
-  : "${ROTATE_LANE_BUSY_RE:=git (push|rebase|commit|fetch|pull)|terraform|tf-(plan|apply)|do[_-]provision|do_check_pre_push|run-all-tests|\.tst\.sh|go test|playwright|pnpm|npm (run|test)|pytest|docker (build|compose)|gh run watch|do_ci_wait_sha|make do-}"
+  : "${ROTATE_LANE_BUSY_RE:=git (push|rebase|commit|fetch|pull)|terraform|tf-(plan|apply)|do[_-]provision|do_check_pre_push|run-all-tests|\.tst\.sh|go (test|build)|playwright|pnpm|npm (run|test)|pytest|docker (build|compose)|gh run watch|do_ci_wait_sha|make do-}"
   # a subset of ROTATE_LANE_BUSY_RE: the runs the deadline never cuts (SPL-4820)
   : "${ROTATE_LANE_GATE_RE:=do_check_pre_push|git push}"
   ROTATE_LANE_DIR="$LEASE_DIR/lane-rotate"
@@ -606,8 +606,13 @@ spl_lane_rotate_busy_child() {
 # spl_lane_rotate_child_match PID RE [all]: "<pid> <command line>" of the
 # first descendant of PID whose command line matches RE, the line cut to 120;
 # with "all", one such line per matching descendant, not searched below it.
+# Long-lived MCP server children (ROTATE_LANE_IGNORE_RE: @playwright/mcp,
+# mcp-server-playwright, spool-mcp.sh, spool mcp) and their subtrees are
+# skipped so an idle lane with a standing MCP server is never reported busy
+# (SPL-7068).
 spl_lane_rotate_child_match() {
   local root="${LEASE_PROC_ROOT:-/proc}" d p pp cl
+  local ign="${ROTATE_LANE_IGNORE_RE-@playwright/mcp|playwright-mcp|mcp-server-playwright|spool-mcp\.sh|(^|[[:space:]/])spool[[:space:]]+mcp(-[a-z-]+)?([[:space:]]|$)}"
   local -A kids=()
   # one cat and one awk over every stat file ("<pid> <ppid>"), not a fork per
   # process. cat skips a stat file whose process exited mid-scan; mawk with the
@@ -624,6 +629,8 @@ spl_lane_rotate_child_match() {
       # NULs and line breaks to spaces: a multi-line command (a heredoc, a bash -c
       # script) stays one rotate.log line (SPL-2841)
       cl="$(tr '\0\n\r' '   ' 2>/dev/null < "$root/$d/cmdline" || true)"
+      # skip long-lived MCP server children and their subtrees (SPL-7068)
+      if [[ -n "$ign" ]] && grep -qE -- "$ign" <<<"$cl"; then continue; fi
       # with "all", a match's own subtree is not searched: a bash subshell of a
       # gate carries the gate's command line and a younger start (R7 W1 c-162)
       grep -qE -- "$2" <<<"$cl" && { echo "$d $(cut -c1-120 <<<"$cl")"; [[ "${3:-}" == all ]] || return 0; continue; }

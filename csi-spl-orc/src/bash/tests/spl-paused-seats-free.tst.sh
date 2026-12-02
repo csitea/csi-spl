@@ -145,6 +145,7 @@ cat >"$T/bin/send" <<EOF_SEND
 #!/usr/bin/env bash
 a=(); while [ \$# -gt 0 ]; do case "\$1" in --body) printf '%s\\n' "\$2" >>"$T/bodies"; shift 2 ;; *) a+=("\$1"); shift ;; esac; done
 echo "send \${a[*]}" >>"$LOG"
+echo '{"delivery":"local","msg_id":"11111111-2222-4333-8444-555555555555","task_id":"dispatch-aaaaaaaa","ts":"2026-12-01T10:00:00Z"}'
 EOF_SEND
 chmod +x "$T/bin/"*
 
@@ -402,5 +403,116 @@ out="$(SNIPPET="$WDT; WDT_ID=c-811; spl_paused_lane_why() { return 1; }; spl_wdt
 : >"$T/paused"
 out="$(SNIPPET="$ROT; spl_lane_rotate_consider c-811 claude 4242 50000 %1 1" run)"
 [[ "$out" == *"START c-811"* ]] && pass "10i a live topic rotates as before" || fail "10i: $out"
+
+
+# 11. SPL-7068 Fix 2: PAUSED send logs the real error, prints PAUSED sent ONLY
+# when a msg_id is returned, retries every run until delivered, accepts
+# delivered-no-poke (rc 5..7) with msg_id, and works with real spool-send.sh.
+S3="$T/spool3"
+mkdir -p "$S3/c-911/lifetime" "$S3/c-911/inbox" "$S3/c-911/outbox" "$S3/c-001/outbox"
+mkdir -p "$S3/c-912/lifetime" "$S3/c-913/lifetime" "$S3/c-914/lifetime" "$S3/c-914/inbox" "$S3/c-914/outbox"
+for id in c-911 c-912 c-913 c-914; do
+  printf '# Lane\n\nAsk-Topic: %s\n' "$P" >"$S3/$id/lifetime/brief.md"
+  wt "$id" && echo wip >"$T/wt/$id/wip.txt"
+  printf '%s\tclaude\t%%1\t%s\t20261130T000000Z\n' "$id" "$T/wt/$id" >>"$S3/registry.tsv"
+done
+AT_NOW="$(date -u -d '-2 min' +%Y-%m-%dT%H:%M:%SZ)"
+row3() { jq -nc --arg i "$1" --arg t "$P" --arg at "$AT_NOW" '{agent_id: $i, topic: $t, topic_paused_at: $at, topic_paused_by: "HUM-10", branch: ($i + "-br")}'; }
+cat >"$T/bin/send-fail" <<'EOF_SF'
+#!/usr/bin/env bash
+echo "ERROR: --from c-001 refused by real-error-marker" >&2
+exit 10
+EOF_SF
+cat >"$T/bin/send-nomsgid" <<'EOF_SN'
+#!/usr/bin/env bash
+echo "poke: nothing"
+exit 0
+EOF_SN
+cat >"$T/bin/send-rc6" <<EOF_S6
+#!/usr/bin/env bash
+echo "send-rc6 \$*" >>"$LOG"
+echo '{"delivery":"local","msg_id":"66666666-2222-4333-8444-555555555555","task_id":"dispatch-aaaaaaaa","ts":"2026-12-01T10:00:00Z"}'
+echo "poke: refused - unsent text in pane" >&2
+exit 6
+EOF_S6
+chmod +x "$T/bin/send-fail" "$T/bin/send-nomsgid" "$T/bin/send-rc6"
+drain3() { SNIPPET='spl_paused_seat_drain "$S3" "$ROW" 0 dirty' run SPOOL_ROOT="$S3" S3="$S3" ROW="$(row3 "$1")" PAUSED_DRAIN_MAX_MIN=15 "${@:2}"; }
+
+# 11a. failing send: logs real stderr + rc, prints PAUSED NOT sent (never PAUSED sent)
+out="$(drain3 c-911 PAUSED_SEATS_SEND="$T/bin/send-fail")"
+if grep -q 'was not sent (rc 10, from c-001): ERROR: --from c-001 refused by real-error-marker' <<<"$out" &&
+   grep -q 'DRAIN c-911 .*PAUSED NOT sent (retries next run)' <<<"$out" &&
+   ! grep -q 'PAUSED sent' <<<"$out"; then
+  pass "11a failed PAUSED send logs real error and prints PAUSED NOT sent (never PAUSED sent)"
+else fail "11a: $out"; fi
+
+# 11b. retry on next run succeeds with msg_id without re-running wip_push; third run is silent
+nw="$(n '^run wip_push c-911$')"
+out="$(drain3 c-911)"
+ns_before="$(n '^send --from c-001 --to c-911 ')"
+out2="$(drain3 c-911)"
+if grep -q 'DRAIN c-911 .*PAUSED sent (msg_id 11111111)' <<<"$out" && [[ "$(n '^run wip_push c-911$')" == "$nw" ]] &&
+   [[ "$(n '^send --from c-001 --to c-911 ')" == "$ns_before" ]]; then
+  pass "11b retry succeeds with msg_id (no duplicate wip_push), then deduplicates"
+else fail "11b: wip $(n '^run wip_push c-911$') vs $nw, send $(n '^send --from c-001 --to c-911 ') vs $ns_before // $out // $out2"; fi
+
+# 11c. rc 0 with no msg_id is NOT treated as sent
+out="$(drain3 c-912 PAUSED_SEATS_SEND="$T/bin/send-nomsgid")"
+if grep -q 'was not sent (rc 0, from c-001):' <<<"$out" && grep -q 'PAUSED NOT sent' <<<"$out" && ! grep -q 'PAUSED sent' <<<"$out"; then
+  pass "11c rc 0 without JSON msg_id is NOT treated as sent"
+else fail "11c: $out"; fi
+
+# 11d. rc 6 (delivered to inbox, pane poke refused) WITH msg_id counts as sent and does not resend
+out="$(drain3 c-913 PAUSED_SEATS_SEND="$T/bin/send-rc6")"
+out2="$(drain3 c-913 PAUSED_SEATS_SEND="$T/bin/send-rc6")"
+if grep -q 'delivered (msg_id 66666666), pane poke skipped/refused (rc 6)' <<<"$out" &&
+   grep -q 'DRAIN c-913 .*PAUSED sent (msg_id 66666666)' <<<"$out" &&
+   [[ "$(n '^send-rc6 ')" == 1 ]]; then
+  pass "11d rc 6 with msg_id counts as delivered (PAUSED sent) and is not resent"
+else fail "11d: count=$(n '^send-rc6 ') // $out // $out2"; fi
+
+# 11e. real spool-send.sh same-box send to dispatch-aaaaaaaa delivers into inbox
+out="$(SPOOL_TEST=1 drain3 c-914 PAUSED_SEATS_SEND="$PROJ_ROOT/src/bash/features/spawn-agents/scripts/spool-send.sh")"
+if grep -q 'DRAIN c-914 .*PAUSED sent (msg_id [0-9a-f]\{8\})' <<<"$out" &&
+   grep -q '"body": *"PAUSED: discussion' "$S3/c-914/inbox"/*.json 2>/dev/null; then
+  pass "11e real spool-send.sh same-box send delivers PAUSED into inbox with msg_id"
+else fail "11e: $out // $(ls -la "$S3/c-914/inbox" 2>&1)"; fi
+
+# 12. SPL-7068 Fix 3: busy test ignores long-lived MCP servers (@playwright/mcp,
+# spool-mcp.sh, spool mcp, spool mcp-gcp-alerts) and counts pushes, pre-pushes,
+# tests and builds. RED CONTROL 12b: with ROTATE_LANE_IGNORE_RE="" @playwright/mcp
+# reads busy.
+P12="$T/proc12"
+mkdir -p "$P12/1000" "$P12/1001" "$P12/1002" "$P12/1003" "$P12/1004" "$P12/1005" "$P12/1006"
+mkproc() {  # PID PPID COMM CMDLINE...
+  local pid="$1"
+  mkdir -p "$P12/$pid"
+  printf '%s (%s) S %s 1\n' "$pid" "$3" "$2" >"$P12/$pid/stat"
+  printf '%s\n' "$3" >"$P12/$pid/comm"
+  printf 'SPOOL_AGENT_ID=c-915\0HOME=/x\0' >"$P12/$pid/environ"
+  shift 3
+  printf '%s\0' "$@" >"$P12/$pid/cmdline"
+}
+mkproc 1000 1 claude claude --dangerously-skip-permissions
+mkproc 1001 1000 npm npm exec @playwright/mcp@0.0.79 --headless
+mkproc 1002 1001 node node /srv/agent/.npm/_npx/1/node_modules/@playwright/mcp/cli.js
+mkproc 1003 1002 chrome /usr/bin/chromium --headless playwright-child
+mkproc 1004 1000 bash bash /srv/agent/.local/share/csi-spl/mcp/spool-mcp.sh --serve --as c-915 prd box
+mkproc 1005 1004 spool /srv/agent/.local/share/csi-spl/mcp/spool mcp --as c-915 --desks /d
+mkproc 1006 1000 spool /srv/agent/.local/share/csi-spl/gcp-alerts-mcp/spool mcp-gcp-alerts --org csi
+busy12() { SNIPPET='spl_paused_seat_busy "$S3" c-915 ""' run S3="$S3" PAUSED_SEATS_BUSY_CMD="" LEASE_PROC_ROOT="$P12" "$@"; }
+out="$(busy12)"
+[[ -z "$out" ]] && pass "12a @playwright/mcp (+ children), spool-mcp.sh, spool mcp and spool mcp-gcp-alerts read idle" || fail "12a: $out"
+out="$(busy12 ROTATE_LANE_IGNORE_RE="")"
+[[ "$out" == *"running 'npm exec @playwright/mcp@0.0.79"* ]] &&
+  pass "12b RED CONTROL: without ROTATE_LANE_IGNORE_RE, @playwright/mcp reads busy" || fail "12b: $out"
+for cmd in "npx playwright test" "do_check_pre_push" "git push origin HEAD:master" "go test ./..." "go build ./..." "pnpm run build"; do
+  rm -rf "$P12/1099"
+  # shellcheck disable=SC2086
+  mkproc 1099 1000 sh $cmd
+  out="$(busy12)"
+  [[ "$out" == running* ]] && pass "12c real work '$cmd' still reads busy" || fail "12c '$cmd': $out"
+done
+rm -rf "$P12/1099"
 
 [[ $fails -eq 0 ]] && echo "spl-paused-seats-free: all passed" || { echo "spl-paused-seats-free: $fails failure(s)"; exit 1; }

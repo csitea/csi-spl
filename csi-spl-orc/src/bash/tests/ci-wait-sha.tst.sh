@@ -15,6 +15,10 @@
 #      interval, against the measured `gh run watch` cost (GH_DEBUG=api,
 #      2026-11-25: 69 REST calls in 60 s at --interval 10 on a 28-job wf 10 run,
 #      = 4140/h; gh's default --interval 3 costs more)
+#   8. head_sha index lag fallback (SPL-7091): filter empty + list has runs ->
+#      found and judged; both empty -> exit 2; filter partial (< previous poll)
+#      + list complete -> merged union by run id; fallback failure -> WARN/retry;
+#      persistent lag capped at 2 calls/tick
 #   No real gh, no sleep: stubs.
 #------------------------------------------------------------------------------
 set -uo pipefail
@@ -30,13 +34,22 @@ trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/bin" "$T/fx" "$T/repo"
 export T
 
-# gh stub: the n-th call prints fixture n (else the last one), or fails on n.fail
+# gh stub: head_sha queries read fx/<n>.tsv (or <n>.fail); plain list queries
+# (actions/runs?per_page=100, no head_sha=) read fx/list-<m>.tsv (or list-<m>.fail).
 cat >"$T/bin/gh" <<'EOF'
 #!/usr/bin/env bash
 echo "gh $*" >>"$T/gh.calls"
-n=$(wc -l <"$T/gh.calls")
-[[ -e "$T/fx/$n.fail" ]] && { echo "gh: API rate limit exceeded (HTTP 403)" >&2; exit 1; }
-f="$T/fx/$n.tsv"; [[ -e "$f" ]] || f="$(ls "$T"/fx/*.tsv 2>/dev/null | sort -V | tail -1)"
+if [[ "$*" == *"head_sha="* ]]; then
+  echo x >>"$T/gh.head.calls"
+  n=$(wc -l <"$T/gh.head.calls")
+  [[ -e "$T/fx/$n.fail" ]] && { echo "gh: API rate limit exceeded (HTTP 403)" >&2; exit 1; }
+  f="$T/fx/$n.tsv"; [[ -e "$f" ]] || f="$(ls "$T"/fx/[0-9]*.tsv 2>/dev/null | sort -V | tail -1)"
+else
+  echo x >>"$T/gh.list.calls"
+  n=$(wc -l <"$T/gh.list.calls")
+  [[ -e "$T/fx/list-$n.fail" ]] && { echo "gh: API rate limit exceeded (HTTP 403)" >&2; exit 1; }
+  f="$T/fx/list-$n.tsv"; [[ -e "$f" ]] || f="$(ls "$T"/fx/list-*.tsv 2>/dev/null | sort -V | tail -1)"
+fi
 [[ -n "$f" ]] && cat "$f"
 exit 0
 EOF
@@ -47,7 +60,15 @@ FULL=$(git -C "$T/repo" rev-parse HEAD)
 
 # fx <tick> <id|name|status|conclusion[|event, default push]>... ; an empty list = no run yet
 fx() { local n=$1 r; shift; : >"$T/fx/$n.tsv"; for r in "$@"; do e=""; IFS='|' read -r a b c d e <<<"$r"; printf '%s\t%s\t%s\t%s\t%s\n' "$a" "$b" "$c" "$d" "${e:-push}" >>"$T/fx/$n.tsv"; done; }
-reset_fx() { rm -f "$T/fx/"* "$T/gh.calls" "$T/sleeps"; }
+# fx_list <call> <id|name|status|conclusion|event|head_sha>... (defaults: event=push, sha=$FULL)
+fx_list() {
+  local n=$1 r a b c d e s; shift; : >"$T/fx/list-$n.tsv"
+  for r in "$@"; do
+    e=""; s=""; IFS='|' read -r a b c d e s <<<"$r"
+    printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$a" "$b" "$c" "$d" "${e:-push}" "${s:-$FULL}" >>"$T/fx/list-$n.tsv"
+  done
+}
+reset_fx() { rm -f "$T/fx/"* "$T/gh.calls" "$T/gh.head.calls" "$T/gh.list.calls" "$T/sleeps"; }
 wait_sha() {
   (cd "$T/repo" && env CI_WAIT_GH="$T/bin/gh" CI_WAIT_SLEEP="$T/bin/sleep" "$@" bash -c '
     set -uo pipefail
@@ -56,6 +77,8 @@ wait_sha() {
     do_ci_wait_sha')
 }
 calls() { [[ -e "$T/gh.calls" ]] && wc -l <"$T/gh.calls" || echo 0; }
+head_calls() { [[ -e "$T/gh.head.calls" ]] && wc -l <"$T/gh.head.calls" || echo 0; }
+list_calls() { [[ -e "$T/gh.list.calls" ]] && wc -l <"$T/gh.list.calls" || echo 0; }
 
 # 1. refusals --------------------------------------------------------------------
 for bad in CI_WAIT_INTERVAL=3 CI_WAIT_INTERVAL=x CI_WAIT_TIMEOUT_MIN=-1 SHA=nosuchsha 'CI_WAIT_EVENTS=push;x'; do
@@ -103,10 +126,12 @@ reset_fx; fx 1 '14|40 cd: reconcile|completed|failure|schedule'
 out="$(wait_sha CI_WAIT_EVENTS=push,schedule)"; rc=$?
 [[ $rc -eq 1 && "$out" == *"14 40 cd: reconcile failure"* ]] && pass "CI_WAIT_EVENTS widens the set" || fail "events widen (rc=$rc): $out"
 
-# 5. no run ------------------------------------------------------------------------
-reset_fx; fx 1
+# 5. no run (both head_sha filter and plain list empty) ----------------------------
+reset_fx; fx 1; fx_list 1
 out="$(wait_sha CI_WAIT_NORUN_MIN=3)"; rc=$?
-[[ $rc -eq 2 && "$(calls)" -eq 3 && "$out" == *"no CI run"* ]] && pass "no run: exit 2 after 3 min, 3 calls" || fail "no run (rc=$rc calls=$(calls)): $out"
+[[ $rc -eq 2 && "$(calls)" -eq 6 && "$(head_calls)" -eq 3 && "$(list_calls)" -eq 3 && "$out" == *"no CI run"* ]] &&
+  pass "no run (both empty): exit 2 after 3 min, 6 calls (2/tick)" ||
+  fail "no run (rc=$rc calls=$(calls) head=$(head_calls) list=$(list_calls)): $out"
 
 # 6. a failed call retries; timeout ---------------------------------------------------
 reset_fx; touch "$T/fx/1.fail"; fx 2 '11|a|completed|success'
@@ -125,6 +150,66 @@ for iv in 60 30; do
     fail "interval ${iv}s: $n calls in one hour, want $((3600 / iv))"
 done
 (( 3600 / 60 * 50 <= BEFORE_PER_HOUR )) && pass "default saves >= 98 % per watched sha" || fail "saving"
+
+# 8. head_sha index lag fallback (SPL-7091) ----------------------------------------
+OTHER_SHA="0000000000000000000000000000000000000000"
+# 8a. filter empty + list has the runs -> found, filtered by sha/event, judged green
+reset_fx; fx 1
+fx_list 1 "11|ci: quality gate|in_progress||push|$FULL" "12|cd: build|queued||push|$FULL" \
+  "99|other commit red|completed|failure|push|$OTHER_SHA" "98|sched red|completed|failure|schedule|$FULL"
+fx_list 2 "11|ci: quality gate|completed|success|push|$FULL" "12|cd: build|completed|skipped|push|$FULL" \
+  "99|other commit red|completed|failure|push|$OTHER_SHA"
+out="$(wait_sha SHA="${FULL:0:9}")"; rc=$?
+[[ $rc -eq 0 && "$(head_calls)" -eq 3 && "$(list_calls)" -eq 3 && "$(calls)" -eq 6 &&
+   "$out" == *"11 ci: quality gate success"* && "$out" == *"12 cd: build skipped"* &&
+   "$out" != *"other commit red"* && "$out" != *"sched red"* ]] &&
+  pass "filter empty + list has runs: found, filtered by sha/event, judged green (6 calls)" ||
+  fail "filter empty green (rc=$rc calls=$(calls) head=$(head_calls) list=$(list_calls)): $out"
+grep -qE 'jobs|annotations|check-runs' "$T/gh.calls" && fail "fallback made a jobs/annotations call" || pass "fallback makes no jobs/annotations call"
+
+# 8a2. once head_sha filter catches up, fallback stops (back to 1 call/tick)
+reset_fx; fx 1; fx 2 '11|ci: quality gate|completed|success'
+fx_list 1 "11|ci: quality gate|completed|success|push|$FULL"
+out="$(wait_sha)"; rc=$?
+[[ $rc -eq 0 && "$(head_calls)" -eq 2 && "$(list_calls)" -eq 1 && "$(calls)" -eq 3 ]] &&
+  pass "filter catches up: returns to 1 call/tick (3 calls total)" ||
+  fail "filter catchup (rc=$rc calls=$(calls) head=$(head_calls) list=$(list_calls)): $out"
+
+# 8b. filter empty + list has a red run -> judged red (exit 1)
+reset_fx; fx 1
+fx_list 1 "11|ci: quality gate|completed|failure|push|$FULL"
+out="$(wait_sha)"; rc=$?
+[[ $rc -eq 1 && "$(head_calls)" -eq 2 && "$(list_calls)" -eq 2 && "$out" == *"11 ci: quality gate failure"* && "$out" == *"ended red"* ]] &&
+  pass "filter empty + list has red run: exit 1" ||
+  fail "filter empty red (rc=$rc calls=$(calls) head=$(head_calls) list=$(list_calls)): $out"
+
+# 8c. filter partial (< previous poll) + list complete -> union by run id
+reset_fx
+fx 1 '11|a|in_progress|' '12|b|in_progress|' '13|c|completed|success'
+fx 2 '11|a|completed|success' '13|c|completed|success'
+fx_list 1 "11|a|completed|success|push|$FULL" "12|b|completed|failure|push|$FULL" "99|other|completed|success|push|$OTHER_SHA"
+out="$(wait_sha)"; rc=$?
+dup11=$(grep -c '^11 a ' <<<"$out" || true)
+[[ $rc -eq 1 && "$(head_calls)" -eq 3 && "$(list_calls)" -eq 2 && "$dup11" -eq 1 &&
+   "$out" == *"11 a success"* && "$out" == *"12 b failure"* && "$out" == *"13 c success"* && "$out" != *"99 other"* ]] &&
+  pass "filter partial + list complete: merged union by run id (no dup, list red caught, head-only kept)" ||
+  fail "filter partial union (rc=$rc head=$(head_calls) list=$(list_calls) dup11=$dup11): $out"
+
+# 8d. fallback call failure -> WARN and retry, no false exit 2
+reset_fx; fx 1; touch "$T/fx/list-1.fail"
+fx 2; fx_list 2 "11|a|completed|success|push|$FULL"
+fx 3 '11|a|completed|success'
+out="$(wait_sha CI_WAIT_NORUN_MIN=1)"; rc=$?
+[[ $rc -eq 0 && "$out" == *WARN* && "$out" == *"11 a success"* && "$(head_calls)" -eq 3 && "$(list_calls)" -eq 2 ]] &&
+  pass "fallback failure is a WARN and retries without false exit 2" ||
+  fail "fallback failure (rc=$rc head=$(head_calls) list=$(list_calls)): $out"
+
+# 8e. counting under persistent filter lag: at most 2 calls per 60 s tick
+reset_fx; fx 1; fx_list 1 "11|a|in_progress||push|$FULL"
+wait_sha CI_WAIT_TIMEOUT_MIN=10 CI_WAIT_INTERVAL=60 >/dev/null; n=$(calls)
+[[ "$n" -eq 20 && "$(head_calls)" -eq 10 && "$(list_calls)" -eq 10 ]] &&
+  pass "persistent filter lag: 2 calls/tick (20 calls in 10 min)" ||
+  fail "persistent filter lag: $n calls (head=$(head_calls) list=$(list_calls)), want 20"
 
 echo
 (( fails == 0 )) && { echo "ALL PASS"; exit 0; } || { echo "$fails FAILED"; exit 1; }

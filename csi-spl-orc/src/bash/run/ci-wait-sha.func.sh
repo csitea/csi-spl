@@ -12,9 +12,14 @@
 # @description lane's chain of three default-interval watches took the account
 # @description from ~15 to ~100 calls a minute (2026-11-25, 12:58Z).
 # @description
-# @description This action makes exactly one call per tick,
-# @description   GET repos/{owner}/{repo}/actions/runs?head_sha=<full sha>
-# @description and never reads jobs or annotations. Every workflow run of the
+# @description This action normally makes one call per tick,
+# @description   GET repos/{owner}/{repo}/actions/runs?head_sha=<full sha>&per_page=100
+# @description and never reads jobs or annotations. When that filter returns 0
+# @description runs or fewer than the previous poll (GitHub's head_sha index can
+# @description lag by 20+ min, SPL-7091), it also reads
+# @description   GET repos/{owner}/{repo}/actions/runs?per_page=100
+# @description (at most 2 calls per tick), selects rows matching head_sha
+# @description client-side, and merges both sets by run id. Every workflow run of the
 # @description commit (wf 10, 20, 30, workflow_run-triggered ones) is in that
 # @description one list. Only runs of CI_WAIT_EVENTS count: a scheduled or
 # @description dispatched run that happened to start while the commit was trunk's
@@ -40,6 +45,29 @@
 # @param CI_WAIT_GH / CI_WAIT_SLEEP - optional: the gh and sleep commands (tests)
 # @example cd csi-spl-orc && SHA=$(git rev-parse origin/master) ./run -a do_ci_wait_sha
 #------------------------------------------------------------------------------
+# Read one poll's event-filtered TSV rows for $sha. Falls back to the plain run
+# list (filtered client-side by head_sha) and merges both sets by run id when
+# the head_sha query returns 0 runs or fewer than prev_count (SPL-7091).
+_cws_fetch() {
+  local gh="$1" repo="$2" sha="$3" events="$4" prev_count="$5"
+  local primary list merged count
+  primary="$("$gh" api "repos/$repo/actions/runs?head_sha=$sha&per_page=100" \
+    --jq '.workflow_runs[] | [.id, .name, .status, (.conclusion // ""), .event] | @tsv' 2>/dev/null)" || return 1
+  primary="$(awk -F'\t' -v ev=",$events," 'NF && index(ev, "," $5 ",")' <<<"$primary")"
+  count="$(awk 'NF { n++ } END { print n + 0 }' <<<"$primary")"
+  if (( count == 0 || count < prev_count )); then
+    list="$("$gh" api "repos/$repo/actions/runs?per_page=100" \
+      --jq '.workflow_runs[] | [.id, .name, .status, (.conclusion // ""), .event, .head_sha] | @tsv' 2>/dev/null)" || return 1
+    list="$(awk -F'\t' -v sha="$sha" -v ev=",$events," \
+      'NF >= 6 && $6 == sha && index(ev, "," $5 ",") { printf "%s\t%s\t%s\t%s\t%s\n", $1, $2, $3, $4, $5 }' <<<"$list")"
+    merged="$(awk -F'\t' 'NF { if (!($1 in seen)) order[++n] = $1; seen[$1] = $0 }
+      END { for (i = 1; i <= n; i++) print seen[order[i]] }' <<<"${primary}${primary:+$'\n'}${list}")"
+    printf '%s' "$merged"
+    return 0
+  fi
+  printf '%s' "$primary"
+}
+
 do_ci_wait_sha() {
   local gh="${CI_WAIT_GH:-gh}" slp="${CI_WAIT_SLEEP:-sleep}"
   local interval="${CI_WAIT_INTERVAL:-60}" timeout_min="${CI_WAIT_TIMEOUT_MIN:-90}" norun_min="${CI_WAIT_NORUN_MIN:-10}"
@@ -55,12 +83,11 @@ do_ci_wait_sha() {
 
   local ticks=$(( timeout_min * 60 / interval )) norun_ticks=$(( (norun_min * 60 + interval - 1) / interval ))
   (( ticks > 0 )) || ticks=1
-  local i rows ids pending prev=""
-  do_log "INFO waiting for the CI runs of ${sha:0:9}: 1 call every ${interval}s, up to ${timeout_min} min"
+  local i rows ids pending prev="" prev_count=0
+  do_log "INFO waiting for the CI runs of ${sha:0:9}: 1 call every ${interval}s (2 while head_sha lags), up to ${timeout_min} min"
   for (( i = 1; i <= ticks; i++ )); do
-    if rows="$("$gh" api "repos/$repo/actions/runs?head_sha=$sha&per_page=100" \
-                 --jq '.workflow_runs[] | [.id, .name, .status, (.conclusion // ""), .event] | @tsv' 2>/dev/null)"; then
-      rows="$(awk -F'\t' -v ev=",$events," 'NF && index(ev, "," $5 ",")' <<<"$rows")"
+    if rows="$(_cws_fetch "$gh" "$repo" "$sha" "$events" "$prev_count")"; then
+      prev_count="$(awk 'NF { n++ } END { print n + 0 }' <<<"$rows")"
       ids="$(cut -f1 <<<"$rows" | sort | paste -sd,)"
       pending="$(awk -F'\t' 'NF && $3 != "completed"' <<<"$rows" | wc -l)"
       if [[ -z "$rows" ]]; then

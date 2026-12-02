@@ -38,9 +38,14 @@ minute.
 
 ## 3. What it does
 
-- One call per tick (default 60 s, at least 30 s):
-  `GET repos/{owner}/{repo}/actions/runs?head_sha=<full sha>`. No jobs call,
-  no annotations call.
+- One call per tick on the normal path (default 60 s, at least 30 s):
+  `GET repos/{owner}/{repo}/actions/runs?head_sha=<full sha>&per_page=100`.
+  No jobs call, no annotations call.
+- Fallback for GitHub's `head_sha` index lag (SPL-7091): when the `head_sha`
+  query returns 0 matching runs or fewer than the previous poll, it also reads
+  `GET repos/{owner}/{repo}/actions/runs?per_page=100` (at most 2 calls per
+  tick while lagging), filters rows client-side where `head_sha` equals the
+  full sha, and merges both sets by run id.
 - Only runs whose event is in `CI_WAIT_EVENTS` (default `push,workflow_run`)
   count. A scheduled or dispatched run that started while the commit was the
   trunk head carries the same head sha, and is not the lane's.

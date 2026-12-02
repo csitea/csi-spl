@@ -1207,8 +1207,21 @@
         "archived": "Ett arkiverat ämne har inga agenter att frigöra.",
         "lobby": "Frigör ett ämne, inte hela lobbyn.",
         "paused": "Det här ämnet är pausat: dess agenter är redan frigjorda. Återuppta det först.",
-        "failed": "Agenterna kunde inte frigöras. Försök igen."
-      }
+        "failed": "Agenterna kunde inte frigöras. Försök igen.",
+        "issue_topic": "En ärendediskussion avslutas tillsammans med dess ärende."
+      },
+      "close": "Stäng",
+      "discard": "Kassera",
+      "closed": "Ämnet avslutat: det är arkiverat och dess agenter sparar sitt arbete och stoppar.",
+      "discarded": "Ämnet har raderats: dess väntande agentförfrågningar har avbrutits, det har arkiverats och dess agenter har upphört."
+    },
+    "close_confirm": {
+      "close_title": "Stäng ämnena ( {count} )?",
+      "close_body": "De är arkiverade och deras agenter sparar sitt arbete och stoppar nu. Arkivsidan återställer dem.",
+      "close_confirm": "Stäng {count}",
+      "discard_title": "Ignorera ämnena ( {count} )?",
+      "discard_body": "Deras förfrågningar om väntande agenter avbryts, sedan stängs de: arkiveras, och deras agenter stoppas. Avbrutna förfrågningar kommer inte tillbaka.",
+      "discard_confirm": "Kassera {count}"
     }
   },
   "notify": {
@@ -5154,7 +5167,9 @@
       "copy_failed": "Det gick inte att kopiera länkarna",
       "free_up": "Frigör",
       "freed": "Frigjorda resurser: {done} av {total}",
-      "lanes_closed": "Stängda banor: {done} av {total}"
+      "lanes_closed": "Stängda banor: {done} av {total}",
+      "closed": "Avslutat: {done} av {total}",
+      "discarded": "Kasserad: {done} av {total}"
     }
   },
   "multicast": {

@@ -1207,8 +1207,21 @@
         "archived": "Archivovaná téma nemá žiadnych agentov na uvoľnenie.",
         "lobby": "Uvoľnite jednu tému, nie celú vstupnú halu.",
         "paused": "Táto téma je pozastavená: jej agenti sú už uvoľnení. Najprv ju obnovte.",
-        "failed": "Agentov sa nepodarilo uvoľniť. Skúste to znova."
-      }
+        "failed": "Agentov sa nepodarilo uvoľniť. Skúste to znova.",
+        "issue_topic": "Diskusia o probléme sa uzatvára spolu s jeho vyriešením."
+      },
+      "close": "Zavrieť",
+      "discard": "Zahodiť",
+      "closed": "Téma uzavretá: je archivovaná a jej agenti si uložia svoju prácu a zastavia sa.",
+      "discarded": "Téma zahodená: jej čakajúce požiadavky na agentov sú zrušené, je archivovaná a jej agenti sa zastavia."
+    },
+    "close_confirm": {
+      "close_title": "Zatvoriť témy ( {count} )?",
+      "close_body": "Sú archivované a ich agenti si uložia svoju prácu a teraz ju zastavia. Stránka Archív ich obnoví.",
+      "close_confirm": "Zatvoriť {count}",
+      "discard_title": "Zahodiť témy ( {count} )?",
+      "discard_body": "Ich žiadosti o čakajúcich agentov sú zrušené, potom sú uzavreté: archivované a ich agenti sa zastavia. Zrušené žiadosti sa nevracajú.",
+      "discard_confirm": "Zahodiť {count}"
     }
   },
   "notify": {
@@ -5154,7 +5167,9 @@
       "copy_failed": "Odkazy sa nepodarilo skopírovať",
       "free_up": "Uvoľniť",
       "freed": "Uvoľnené zdroje: {done} z {total}",
-      "lanes_closed": "Zatvorené linky: {done} z {total}"
+      "lanes_closed": "Zatvorené linky: {done} z {total}",
+      "closed": "Zatvorené: {done} z {total}",
+      "discarded": "Zahodené: {done} z {total}"
     }
   },
   "multicast": {

@@ -1207,8 +1207,21 @@
         "archived": "Arhivētai tēmai nav aģentu, ko atbrīvot.",
         "lobby": "Atbrīvojiet vienu tēmu, nevis visu vestibilu.",
         "paused": "Šī tēma ir apturēta: tās aģenti jau ir atbrīvoti. Vispirms atsāciet to.",
-        "failed": "Neizdevās atbrīvot aģentus. Mēģiniet vēlreiz."
-      }
+        "failed": "Neizdevās atbrīvot aģentus. Mēģiniet vēlreiz.",
+        "issue_topic": "Problēmas apspriešana tiek slēgta kopā ar pašu problēmu."
+      },
+      "close": "Aizvērt",
+      "discard": "Atmest",
+      "closed": "Tēma slēgta: tā ir arhivēta, un tās aģenti saglabā savu darbu un apstājas.",
+      "discarded": "Tēma atmesta: tās gaidošo aģentu pieprasījumi ir atcelti, tā ir arhivēta un tās aģentu darbība ir pārtraukta."
+    },
+    "close_confirm": {
+      "close_title": "Vai aizvērt tēmas ( {count} )?",
+      "close_body": "Tie ir arhivēti, un viņu aģenti saglabā savu darbu un tagad apstājas. Arhīva lapa tos atjauno.",
+      "close_confirm": "Aizvērt {count}",
+      "discard_title": "Vai atmest tēmas ( {count} )?",
+      "discard_body": "Viņu gaidošo aģentu pieprasījumi tiek atcelti, pēc tam tie tiek slēgti: arhivēti, un viņu aģentu darbība tiek pārtraukta. Atceltie pieprasījumi netiek atgriezti.",
+      "discard_confirm": "Atmest {count}"
     }
   },
   "notify": {
@@ -5154,7 +5167,9 @@
       "copy_failed": "Neizdevās nokopēt saites",
       "free_up": "Atbrīvot",
       "freed": "Atbrīvoti resursi: {done} no {total}",
-      "lanes_closed": "Aizvērtas līnijas: {done} no {total}"
+      "lanes_closed": "Aizvērtas līnijas: {done} no {total}",
+      "closed": "Slēgts: {done} no {total}",
+      "discarded": "Izmests: {done} no {total}"
     }
   },
   "multicast": {

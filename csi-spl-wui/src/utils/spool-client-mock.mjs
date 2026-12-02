@@ -424,6 +424,38 @@ export function mockSetTopicFree(state, id, scope) {
   return { task_id: id, scope, requested_by: state.me.id, requested_at: at }
 }
 
+/**
+ * Spec 186 7.1.9 (SPL-7064): PUT /v1/topics/{id}/close | discard in the
+ * mock: the pause's refusals (paused is allowed: the archive lifts it), a
+ * free-up request with the act's notice, the topic archived. Discard counts
+ * the mock's queued asks of the topic (`spool.mock.topic-asks`, {task: n}).
+ * `spool.mock.free-fault` fails it as it fails Free up.
+ */
+export function mockCloseTopic(state, id, act) {
+  const fault = storageGetJson('spool.mock.free-fault', null)
+  if (fault) throw Object.assign(new Error(`spool 403 ${fault}`), { status: 403, token: String(fault) })
+  const arch = (state.archived || []).find((m) => m.archived_at && m.task_id === id)
+  const refused = pauseRefusal(id, MOCK_LOBBY_TASK, arch ? arch.archived_at : '')
+  if (refused) throw Object.assign(new Error(`spool 409 ${refused}`), { status: 409, token: refused })
+  const at = new Date().toISOString()
+  const asks = storageGetJson('spool.mock.topic-asks', {}) || {}
+  const declined = act === 'discard' ? Number(asks[id] || 0) : 0
+  const card = state.messages.find((m) => m.task_id === id && m.is_parent !== 0)
+  const what = act === 'discard' ? 'Discussion discarded (its open and queued spawn requests declined, archived)' : 'Discussion closed (archived)'
+  state.messages.push({
+    v: 1, msg_id: `${id}-${act}-${at}`, task_id: id, ts: at, from: state.me.id, from_box: 'box-wui', to: 'ALL-0', to_box: 'box-wui',
+    kind: 'note', files: [], channel: card ? card.channel : null, parent_task_id: null, is_parent: 0,
+    body: `${what} by @${state.me.id} (${at.slice(0, 10)} ${at.slice(11, 16)} UTC). Running agents save their work and stop; one still running after 15 minutes is closed. Nothing restarts them.`,
+  })
+  state.frees = { ...(state.frees || {}), [id]: { scope: 'all', requested_by: state.me.id, requested_at: at } }
+  if (card) {
+    const idx = state.messages.indexOf(card)
+    state.messages.splice(idx, 1)
+    state.archived = [{ ...card, archived_at: at, archived_by: state.me.id }, ...(state.archived || [])]
+  }
+  return { task_id: id, act, scope: 'all', requested_by: state.me.id, requested_at: at, declined, archived_at: at }
+}
+
 /** The receiving side: fn(task_id, frame) for each `topic_paused` frame another tab sends. */
 export function mockOnTopicPause(fn) {
   const bc = mockLive()

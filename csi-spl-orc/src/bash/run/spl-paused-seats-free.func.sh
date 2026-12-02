@@ -44,14 +44,14 @@
 # @param SPOOL_ROOT (optional) - default /var/spool-hub
 # @param LANE_FLEET / LANE_BOX / LANE_ENV / LANE_TENANT / LANE_DESK_BOX (optional) - as do_spl_lane_map
 # @param PAUSED_DRAIN_MAX_MIN (optional) - minutes after the pause a notified lane is closed anyway, default 15 (1..1440)
-# @param PAUSED_DEAD_MAX_MIN (optional) - minutes a lane that ended onhold for the pause may have no window or claude before ONE blocker, default 30
+# @param PAUSED_DEAD_MAX_MIN (optional) - minutes a lane that ended onhold for the pause may have no window or agent process before ONE blocker, default 30 (1..1440)
 # @param PAUSED_SEATS_FROM (optional) - the PAUSED note's, the ask's and the blocker's sender, default the orch role seat
 # @param PAUSED_SEATS_STATE_DIR (optional) - the dedup keys, default $XDG_STATE_HOME/csi-spl/paused-seats-free
 # @param PAUSED_SEATS_RUN (optional, tests) - replaces ./run for do_spl_lane_issue, do_spl_lane_wip_push, do_spl_issue_status, do_spl_ask_put and do_spl_spawn_enqueue
 # @param PAUSED_SEATS_CLOSE_CMD (optional, tests) - replaces tmux-close-window.sh: gets `--agent <id> --retire`
 # @param PAUSED_SEATS_SEND (optional, tests) - the sender script, default spool-send.sh
 # @param PAUSED_SEATS_BUSY_CMD (optional, tests) - gets `<id> <worktree>`, prints why the lane is busy, nothing when idle
-# @param PAUSED_SEATS_ALIVE_CMD (optional, tests) - gets `<id>`, rc 0 when the lane's window and claude live, 1 when gone
+# @param PAUSED_SEATS_ALIVE_CMD (optional, tests) - gets `<id>`, rc 0 when the lane's window and agent process live, 1 when gone
 # @param PAUSED_SEATS_HOLDER (optional) - the dispatch lease holder <id>@<box>; default LEASE_CMD=show do_spl_dispatch_lease
 # @param SPAWN_PLACE_BRIEF_DIR (optional) - where the resume brief goes, default <spool root>/dispatch/briefs
 # @param LANE_HUB_CMD / LANE_PANES_CMD / ARCHIVED_SEATS_DESKS_CMD (optional, tests) - as do_spl_archived_seats_free
@@ -63,6 +63,9 @@ do_spl_paused_seats_free() {
   if spl_dry_run; then :; else local drc=$?; [[ $drc -eq 1 ]] || return 1; dry=0; fi
   if [[ ! "${PAUSED_DRAIN_MAX_MIN:-15}" =~ ^[1-9][0-9]{0,3}$ ]] || (( ${PAUSED_DRAIN_MAX_MIN:-15} > 1440 )); then
     do_log "FATAL PAUSED_DRAIN_MAX_MIN must be 1..1440 minutes, got ${PAUSED_DRAIN_MAX_MIN:-}"; return 1
+  fi
+  if [[ ! "${PAUSED_DEAD_MAX_MIN:-30}" =~ ^[1-9][0-9]{0,3}$ ]] || (( ${PAUSED_DEAD_MAX_MIN:-30} > 1440 )); then
+    do_log "FATAL PAUSED_DEAD_MAX_MIN must be 1..1440 minutes, got ${PAUSED_DEAD_MAX_MIN:-}"; return 1
   fi
   spl_lane_init || return 1
   [[ "$LANE_MODE" == hub ]] || { do_log "INFO no fleet (LEASE_FLEET unset): no lane map, nothing to free"; return 0; }
@@ -301,6 +304,7 @@ spl_paused_seat_drain() {
     spl_paused_seat_free "$root" "$row" 0 "$wip"
   elif wip="$(spl_paused_seat_wip "$root" "$id")"; then
     spl_paused_seen snapped "$key" add
+    spl_paused_row_wip_set "$root/dispatch/paused-lanes.tsv" "$at" "$topic" "$id" "$wip"
     do_log "INFO $id: still running ${PAUSED_DRAIN_MAX_MIN:-15} min after the pause; its work is on $wip: closed"
     spl_paused_seat_free "$root" "$row" 0 "$wip"
   elif ! spl_paused_seen blocked "$key"; then
@@ -349,19 +353,21 @@ spl_paused_seats_resume() {
   done < <(cut -f2 "$f" | sort -u)
 }
 
-# spl_paused_lane_alive ID: 0 while ID has a live window here and a claude
-# process, 1 when either is gone, 2 when the window read had no answer.
+# spl_paused_lane_alive ID: 0 while ID has a live window here and an agent
+# process of any vendor kind (ROTATE_CLI_KINDS, default every vendor CLI)
+# carrying SPOOL_AGENT_ID=ID, 1 when either is gone, 2 when the window read
+# had no answer.
 # PAUSED_SEATS_ALIVE_CMD (tests) replaces it: gets ID, its rc is the answer.
 spl_paused_lane_alive() {
   if [[ -n "${PAUSED_SEATS_ALIVE_CMD:-}" ]]; then $PAUSED_SEATS_ALIVE_CMD "$1" >/dev/null 2>&1; return; fi
   [[ "${PAUSED_SEATS_LIVE:-null}" != null ]] || return 2
   jq -e --arg a "$1" 'index($a) != null' >/dev/null 2>&1 <<<"$PAUSED_SEATS_LIVE" || return 1
-  [[ -n "$(spl_rotate_pids "$1" 2>/dev/null | sed -n 1p)" ]]
+  [[ -n "$(ROTATE_CLI_KINDS="${ROTATE_CLI_KINDS:-claude grok mistral agy qwen codex}" spl_rotate_pids "$1" 2>/dev/null | sed -n 1p)" ]]
 }
 
 # spl_paused_lane_dead ID TOPIC AT: a lane that ended onhold for the pause but
 # keeps its registry.tsv row waits for its close. When its window or its
-# claude is gone for PAUSED_DEAD_MAX_MIN, ONE blocker to the orchestrator
+# agent process is gone for PAUSED_DEAD_MAX_MIN, ONE blocker to the orchestrator
 # (R7 N2 of SPL-6968): nothing else would ever close it.
 spl_paused_lane_dead() {
   local id="$1" key="$1"$'\t'"$2"$'\t'"$3" rc=0 f since now
@@ -376,7 +382,7 @@ spl_paused_lane_dead() {
   [[ -n "$since" ]] || { mkdir -p "${f%/*}" && printf '%s\t%s\n' "$key" "$now" >>"$f"; since="$now"; }
   (( now - since >= ${PAUSED_DEAD_MAX_MIN:-30} * 60 )) || return 0
   spl_paused_seen deadblocked "$key" && return 0
-  spl_paused_send blocker orchestrator paused-seats-free "**BLOCKER** paused discussion $2 is live again, but lane $id@$LANE_BOX, which ended its issue onhold for the pause at $3, has had no live window or claude process for $(( (now - since) / 60 )) min and keeps its registry.tsv row, so Resume never re-enqueues it. Decide: retire it (\`tmux-close-window.sh --agent $id --retire\` on $LANE_BOX; the next run resumes it) or leave it. Rule: spec 179 4.2 step 3." &&
+  spl_paused_send blocker orchestrator paused-seats-free "**BLOCKER** paused discussion $2 is live again, but lane $id@$LANE_BOX, which ended its issue onhold for the pause at $3, has had no live window or agent process for $(( (now - since) / 60 )) min and keeps its registry.tsv row, so Resume never re-enqueues it. Decide: retire it (\`tmux-close-window.sh --agent $id --retire\` on $LANE_BOX; the next run resumes it) or leave it. Rule: spec 179 4.2 step 3." &&
     spl_paused_seen deadblocked "$key" add
 }
 

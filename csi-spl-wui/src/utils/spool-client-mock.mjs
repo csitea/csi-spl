@@ -397,6 +397,30 @@ function mockPauseNotice(state, id, paused, at) {
   })
 }
 
+/**
+ * Spec 186 7.1.9 (SPL-7064): PUT /v1/topics/{id}/free in the mock: the
+ * pause's refusals, 409 topic_paused while paused, else the request and
+ * the hub's notice in the topic. `spool.mock.free-fault` (a token) makes
+ * every request fail with it, as the pause fault does.
+ */
+export function mockSetTopicFree(state, id, scope) {
+  const fault = storageGetJson('spool.mock.free-fault', null)
+  if (fault) throw Object.assign(new Error(`spool 403 ${fault}`), { status: 403, token: String(fault) })
+  const arch = (state.archived || []).find((m) => m.archived_at && m.task_id === id)
+  const refused = pauseRefusal(id, MOCK_LOBBY_TASK, arch ? arch.archived_at : '') || (mockPauseFields(state, id).paused ? 'topic_paused' : '')
+  if (refused) throw Object.assign(new Error(`spool 409 ${refused}`), { status: 409, token: refused })
+  const at = new Date().toISOString()
+  const card = state.messages.find((m) => m.task_id === id && m.is_parent !== 0)
+  const what = scope === 'lanes' ? 'Lanes of this discussion closed' : 'Resources of this discussion freed'
+  state.messages.push({
+    v: 1, msg_id: `${id}-free-${at}`, task_id: id, ts: at, from: state.me.id, from_box: 'box-wui', to: 'ALL-0', to_box: 'box-wui',
+    kind: 'note', files: [], channel: card ? card.channel : null, parent_task_id: null, is_parent: 0,
+    body: `${what} by @${state.me.id} (${at.slice(0, 10)} ${at.slice(11, 16)} UTC). Running agents save their work and stop; one still running after 15 minutes is closed. Nothing restarts them.`,
+  })
+  state.frees = { ...(state.frees || {}), [id]: { scope, requested_by: state.me.id, requested_at: at } }
+  return { task_id: id, scope, requested_by: state.me.id, requested_at: at }
+}
+
 /** The receiving side: fn(task_id, frame) for each `topic_paused` frame another tab sends. */
 export function mockOnTopicPause(fn) {
   const bc = mockLive()

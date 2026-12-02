@@ -79,6 +79,8 @@ declare -F do_spl_agent_handoff >/dev/null ||
   source "$(dirname "${BASH_SOURCE[0]}")/spl-agent-handoff.func.sh"
 declare -F do_spl_lane_wip_push >/dev/null ||
   source "$(dirname "${BASH_SOURCE[0]}")/spl-lane-wip-push.func.sh"
+declare -F spl_refactor_hold_seed_line >/dev/null ||
+  source "$(dirname "${BASH_SOURCE[0]}")/spl-refactor-hold.func.sh"
 
 do_spl_agent_restart() {
   local ARS_CAUSES="rebirth hard-end S1 S3 S4 S5 S7 S9 reboot box-down login-reset gc"
@@ -917,6 +919,7 @@ spl_ars_seed_text() {
   echo "1. Section A is your brief: continue it. 2. Section B is the handoff. 3. Then drain your inbox:"
   echo "   SPOOL_ROOT=$SPOOL_ROOT spool recv --as $id"
   if [[ -z "$ARS_SEAT" && -z "${WDT_BOXENV:-}" ]]; then spl_ars_seed_next "$id" "$brief"; fi
+  spl_refactor_hold_seed_line "$id" "$brief"  # spec 166 B9: a refactor lane starts paused inside the hold
   echo
   if [[ -n "${WDT_BOXENV:-}" ]]; then spl_wdt_seat_section "$id"
   elif [[ -n "$brief" ]]; then echo "## A. Your brief ($brief)"; echo; head -c 6000 "$brief"; echo

@@ -34,6 +34,10 @@
 #      UTC+1 offset -> the summer 08:00 CEST row is placed (the DST row);
 #      the open edge read from the box-local record only -> the moved
 #      holder sends no resume (the W1 row)
+#   6. a new session (SPL-7017): the hourly rotation's and the watchdog
+#      restart's seed of a refactor lane carry the pause inside the hold;
+#      none at 20:00, on Sat or for a bug / feature lane; RED CONTROL: the
+#      seed hook dropped -> the rotated lane starts unpaused
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -222,6 +226,44 @@ a="$(VARIANT=drop line 2026-12-01T07:00Z)"; b="$(VARIANT=drop line 2026-12-01T18
 a="$(VARIANT=fixed line 2026-07-14T06:00Z)"; b="$(VARIANT=fixed line 2026-12-01T07:00Z)"
 [[ "$a" == "r1 b1" && "$b" == "b1" ]] && pass "5 RED CONTROL fixed UTC+1: winter 08:00 still held, summer 08:00 CEST placed (the DST case goes red)" ||
   fail "5 RED CONTROL fixed offset not seen: summer '$a', winter '$b'"
+
+# 6. a NEW session of a paused lane starts paused (SPL-6890) ---------------------------
+# The pause note goes once per lane per window; an hourly rotation or a watchdog
+# restart starts a session that never read it (c-134, 2026-12-01). The new
+# session's seed, written on the lane's own box from its brief, carries the pause.
+# seed KIND(rotate|restart) NOW CLASS [VARIANT]: the seed text of c-950
+seed() {
+  local kind="$1" now="$2" cls="$3" variant="${4:-none}"
+  rm -rf "$T/sd"; mkdir -p "$T/sd/spool/c-950/lifetime" "$T/sd/home"
+  printf '# Lane brief: x\nClass: %s\nKind: simple_coding\n' "$cls" >"$T/sd/spool/c-950/lifetime/brief.md"
+  echo handoff >"$T/sd/hand.md"
+  env -i PATH="$PATH" HOME="$T/sd/home" SPOOL_ROOT="$T/sd/spool" SPOOL_TEST=1 PROJ_PATH="$PROJ_ROOT" APP_PATH="$T" \
+    RHYTHM_NOW="$now" KIND="$kind" VARIANT="$variant" D="$T/sd" bash -c '
+    do_log() { echo "LOG $*" >&2; }
+    source "$1/src/bash/run/spl-rotate-lib.func.sh"
+    source "$1/src/bash/run/spl-lane-rotate.func.sh"
+    source "$1/src/bash/run/spl-agent-restart.func.sh"
+    [[ "$VARIANT" == nohook ]] && spl_refactor_hold_seed_line() { :; }
+    ROTATE_BOX=box ROTATE_RID=20261201T1447Z-c-950 ROTATE_HANDOFF="$D/hand.md" ROTATE_ACK_TIMEOUT=900
+    if [[ "$KIND" == rotate ]]; then spl_lane_rotate_seed c-950 "$D/seed.md"; cat "$D/seed.md"
+    else ARS_CAUSE=planned ARS_EV=x ARS_N=2 REBIRTH_MAX=3 TASK_RESTART_MAX=3 \
+      spl_ars_seed_text c-950 rid1 20261201T1447Z "$D/hand.md" "$SPOOL_ROOT/c-950/lifetime/brief.md" 0 1; fi' _ "$PROJ_ROOT" 2>/dev/null
+}
+paused() { grep -c '\*\*REFACTOR WORKDAY HOLD: PAUSE\.\*\*' <<<"$1"; }
+s="$(seed rotate 2026-12-01T13:47Z refactor)"
+[[ "$(paused "$s")" == 1 ]] && grep -q "^## Refactor workday hold: you start PAUSED" <<<"$s" && grep -q "Your task brief, unchanged" <<<"$s" &&
+  pass "6 Tue 14:47 CET: the hourly rotation's seed of a refactor lane carries the pause once, its brief steps kept (a new session is paused again)" ||
+  fail "6 rotation seed in the hold: $(paused "$s") pause line(s): $s"
+s="$(seed restart 2026-12-01T13:47Z refactor)"
+[[ "$(paused "$s")" == 1 ]] && grep -q "## A. Your brief" <<<"$s" &&
+  pass "6 Tue 14:47 CET: the watchdog restart's seed of a refactor lane carries the pause once" || fail "6 restart seed in the hold: $s"
+a="$(paused "$(seed rotate 2026-12-01T19:00Z refactor)")"; b="$(paused "$(seed restart 2026-12-05T11:00Z refactor)")"
+c="$(paused "$(seed rotate 2026-12-01T13:47Z bug)")"; d="$(paused "$(seed restart 2026-12-01T13:47Z feature)")"
+[[ "$a$b$c$d" == 0000 ]] && pass "6 no pause in the seed at Tue 20:00, on Sat, or of a Class: bug / feature lane inside the hold" ||
+  fail "6 pause lines: 20:00 $a, Sat $b, bug $c, feature $d (want 0 each)"
+s="$(seed rotate 2026-12-01T13:47Z refactor nohook)"
+[[ "$(paused "$s")" == 0 ]] && pass "5 RED CONTROL the seed hook dropped: the rotated refactor lane starts unpaused (the 6 rotation case goes red)" ||
+  fail "5 RED CONTROL nohook not seen: $(paused "$s")"
 
 echo
 ((fails == 0)) && { echo "spl-refactor-hold: all passed"; exit 0; }

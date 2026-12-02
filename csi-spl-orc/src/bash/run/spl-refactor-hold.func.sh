@@ -248,6 +248,25 @@ spl_refactor_hold_resume() {  # HOLDER FILE
   if [[ -s "$tmp" ]]; then mv -f "$tmp" "$2"; else rm -f "$tmp" "$2"; fi
 }
 
+# Spec 166 row B9, SPL-6890: the pause reaches the NEW session of a refactor
+# lane too. The note above goes once per lane per window (the record), so an
+# hourly rotation or a watchdog restart started a session that never read it
+# and worked its brief inside the hold (c-134 on another box, 2026-12-01: paused 07:01Z,
+# rotated ~14:47Z, working at 15:0xZ). The new session's seed is written on
+# the lane's own box from its own brief, so this needs nothing from the
+# holder's box: while the hold is on (spl_refactor_hold_state, at RHYTHM_NOW)
+# and BRIEF (default <spool>/<ID>/lifetime/brief.md) has a Class: refactor
+# line, it prints the pause note as a seed section; else nothing. Called by
+# spl_lane_rotate_seed and spl_ars_seed_text. The open edge resumes the lane
+# as before: it is a live refactor lane.
+spl_refactor_hold_seed_line() {  # ID [BRIEF]
+  local brief="${2:-${SPOOL_ROOT:-}/$1/lifetime/brief.md}" SPL_RHOLD_STATE=""
+  grep -m1 -qiE '^Class: *refactor\b' "$brief" 2>/dev/null || return 0
+  spl_refactor_hold_state 2>/dev/null
+  [[ "$SPL_RHOLD_STATE" == held ]] || return 0
+  printf '\n## Refactor workday hold: you start PAUSED\n\n%s\n' "$(spl_refactor_hold_note pause)"
+}
+
 # The note's text: pause or resume.
 spl_refactor_hold_note() {  # pause|resume
   local end

@@ -75,6 +75,8 @@
 #------------------------------------------------------------------------------
 declare -F spl_rotate_conf >/dev/null ||
   source "$(dirname "${BASH_SOURCE[0]}")/spl-rotate-lib.func.sh"
+declare -F spl_refactor_hold_seed_line >/dev/null ||
+  source "$(dirname "${BASH_SOURCE[0]}")/spl-refactor-hold.func.sh"
 
 do_spl_lane_rotate() {
   spl_rotate_conf || return 1
@@ -1073,4 +1075,5 @@ ACK-COMMAND: $ack
    Without the ack within $((ROTATE_ACK_TIMEOUT / 60)) min you are closed and the previous session keeps the task.
 4. Then continue the task where the previous session stopped. A result the previous session already sent (handoff section 3) is NOT sent again: when the task is done and waits for its verdict, stay idle and answer only send-backs.
 EOF
+  spl_refactor_hold_seed_line "$id" "$brief" >>"$out"  # spec 166 B9: a refactor lane starts paused inside the hold
 }

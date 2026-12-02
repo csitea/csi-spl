@@ -98,6 +98,14 @@
 # @description the topic (6.2) is never its last line nor its anchor, so a
 # @description resume alone lists nothing; a pause or resume moves the topic
 # @description into the next delta read (meta v=3).
+# @description Spec 177 4.2 item 2 (SPL-7103): column 16 is the topic's
+# @description topic_priorities.priority (3 when nobody set it); the report
+# @description lists by priority (1 first), then the oldest unanswered post
+# @description first. A priority change moves its topic into the delta read
+# @description (meta v=4). SWEEP_FORMAT=metadata-json prints one JSON object
+# @description instead of the markdown report: ids, times, channels, seats,
+# @description ages and priorities, never a body or an excerpt, from ANY
+# @description workspace (spec 177 7.1, the Reporter's facts); report only.
 # @param ENV (required) - dev or prd
 # @param DELIVER (optional) - 1 sends and records; default 0 (report only)
 # @param SWEEP_MIN_AGE (optional) - minutes a human post waits before it counts, default 15
@@ -114,12 +122,14 @@
 # @param SWEEP_MAX_ITEMS (optional) - rows per delivered note, default 40
 # @param SWEEP_FULL_EVERY (optional) - seconds between full reads of a delivering sweep, default 3600
 # @param SWEEP_OVERLAP (optional) - seconds a delta read reaches back before the last read, default 300
+# @param SWEEP_FORMAT (optional) - markdown (default) or metadata-json: body-free JSON on stdout, report only (DELIVER=0)
 # @param SWEEP_ROWS_FILE (optional) - read the rows from this file instead of the hub (tests, an export)
 # @param SWEEP_TO / SWEEP_ORCH / SWEEP_FROM (optional) - recipient, escalation target, sender; default the lease holder, LEASE_ORCH (lease.conf) or CLE-001, the orchestrator; with seats both recipients are peers
 # @param SPOOL_ROOT (optional) - default /var/spool-hub
 # @example ENV=prd ./run -a do_spl_unanswered_sweep
 # @example ENV=prd DELIVER=1 ./run -a do_spl_unanswered_sweep
 # @example ENV=prd SWEEP_MIN_AGE=60 SWEEP_SKIP_TENANTS='e2e ws-a' ./run -a do_spl_unanswered_sweep
+# @example ENV=prd SWEEP_FORMAT=metadata-json ./run -a do_spl_unanswered_sweep
 #------------------------------------------------------------------------------
 # spl_role_seat: the role seat ids in their live vendor letter (SPL-1695)
 declare -F spl_role_seat >/dev/null || source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../features/spawn-agents/lib/spool-env.inc.sh"
@@ -127,6 +137,14 @@ do_spl_unanswered_sweep() {
   [[ "${ENV:-}" =~ ^(dev|prd)$ ]] || { do_log "FATAL ENV must be dev or prd"; return 1; }
   local deliver="${DELIVER:-0}" v
   [[ "$deliver" == 0 || "$deliver" == 1 ]] || { do_log "FATAL DELIVER must be 0 or 1"; return 1; }
+  case "${SWEEP_FORMAT:=markdown}" in
+    markdown) ;;
+    metadata-json)
+      # shellcheck disable=SC2034 # read by do_log (run.sh): every line to stderr, stdout is the JSON alone
+      local RUN_STDOUT_IS_DATA=1
+      (( ! deliver )) || { do_log "FATAL SWEEP_FORMAT=metadata-json is report only (DELIVER=0)"; return 1; } ;;
+    *) do_log "FATAL SWEEP_FORMAT must be markdown or metadata-json, got: '$SWEEP_FORMAT'"; return 1 ;;
+  esac
   for v in SWEEP_MIN_AGE SWEEP_DAYS SWEEP_RESEND SWEEP_MAX_ITEMS SWEEP_ESCALATE_AGE SWEEP_TAKE_GRACE SWEEP_FULL_EVERY SWEEP_OVERLAP; do
     [[ -z "${!v:-}" || "${!v}" =~ ^[1-9][0-9]*$ ]] || { do_log "FATAL $v must be a positive integer, got: '${!v}'"; return 1; }
   done
@@ -167,6 +185,7 @@ spl_sweep_run() {
   if [[ -z "${SWEEP_TO:-}" ]] && spl_sweep_seated; then seats=1 to=peers orch=peers; fi
   SWEEP_NOW="${SWEEP_NOW:-$(date +%s)}" SWEEP_TO_ID="$to" SWEEP_ORCH_ID="$orch" ENVN="$ENV" \
     spl_sweep_classify "$tmp/rows" "$LEASE_DIR/unanswered.state" "$tmp" || return 1
+  if [[ "${SWEEP_FORMAT:-markdown}" == metadata-json ]]; then cat "$tmp/report.json"; return 0; fi
   cat "$tmp/report.md"
   if (( ! deliver )); then
     for f in holder orch; do
@@ -295,10 +314,10 @@ spl_sweep_rows() {
 
 # spl_sweep_rows_cached <out> (perf round 5 P5-01): a delivering sweep keeps
 # its row set in $LEASE_DIR/unanswered.rows, with the DB time it was read at
-# (unanswered.rows.meta, v=3). v=2 means a spool_enc workspace's body is empty
+# (unanswered.rows.meta, v=4). v=2 means a spool_enc workspace's body is empty
 # in every row; v=3 adds column 10 'paused' (spec 179 5.2 row 7) and skips the
-# hub's pause notices; a cache with another v is stale and is replaced by a
-# full read.
+# hub's pause notices; v=4 adds column 16, the topic's priority (spec 177
+# 4.2); a cache with another v is stale and is replaced by a full read.
 # Otherwise the next run reads only the topics that moved since
 # then less SWEEP_OVERLAP s (a write that committed late), and merges them in
 # (spl_sweep_merge). With no cache, a cache of another ENV or SWEEP_DAYS, or
@@ -317,7 +336,7 @@ spl_sweep_rows_cached() {
       case "$k" in env) m_env="$v" ;; days) m_days="$v" ;; now) m_now="$v" ;; full) m_full="$v" ;; v) m_v="$v" ;; esac
     done <"$meta"
   fi
-  [[ "$m_env" == "$ENV" && "$m_days" == "$days" && "$m_v" == 3 && "$m_now" =~ ^[0-9]+$ && "$m_full" =~ ^[0-9]+$ ]] &&
+  [[ "$m_env" == "$ENV" && "$m_days" == "$days" && "$m_v" == 4 && "$m_now" =~ ^[0-9]+$ && "$m_full" =~ ^[0-9]+$ ]] &&
     since=$((m_now - overlap))
   [[ -n "$since" ]] && read -r tns tks < <(spl_sweep_keep "$cache")
   if [[ -n "$since" ]] && (( $(date +%s) - m_full < every )); then
@@ -344,7 +363,7 @@ spl_sweep_rows_cached() {
   fi
   # the cache before its meta: a meta left behind only re-reads more
   cp "$out" "$cache.tmp" && mv -f "$cache.tmp" "$cache" &&
-    printf 'env=%s\ndays=%s\nnow=%s\nfull=%s\nv=3\n' "$ENV" "$days" "$now" "$full" >"$meta.tmp" &&
+    printf 'env=%s\ndays=%s\nnow=%s\nfull=%s\nv=4\n' "$ENV" "$days" "$now" "$full" >"$meta.tmp" &&
     mv -f "$meta.tmp" "$meta" && mv -f "$info.tmp" "$info" || { do_log "FATAL cannot write the row cache in $LEASE_DIR"; return 1; }
   rm -f "$out.now" "$out.delta" "$out.merged"
 }
@@ -463,7 +482,8 @@ SQL
 # card is a probe per moved row, not the full read's hashed set of every
 # archived line. Not seen until the next full read (SWEEP_FULL_EVERY): a
 # channel un-archived, a workspace renamed, a workspace's AI agents default
-# changed (a channel's own switch is read: ai_agents_at), a humans-only mark
+# changed (a channel's own switch is read: ai_agents_at), a priority cleared
+# (a set one is read: topic_priorities.set_at, spec 177), a humans-only mark
 # cleared (one set is read: humans_only_at, SPL-2423), a private scope
 # cleared or a dedicated agent unbound (a channel made private is read:
 # private_scope_at, and so is a new binding: bound_at, spec 144 T006).
@@ -495,6 +515,8 @@ WITH mv AS MATERIALIZED (
   UNION
   SELECT tp.tenant_id, tp.task_id FROM topic_pauses tp WHERE tp.paused_at > to_timestamp(:since)
   UNION
+  SELECT pr.tenant_id, pr.task_id FROM topic_priorities pr WHERE pr.set_at > to_timestamp(:since)
+  UNION
   SELECT v.tenant_id, v.task_id FROM (
     SELECT r.tenant_id, (SELECT e.task_id FROM messages e
                           WHERE e.tenant_id = r.tenant_id AND e.msg_id = r.msg_id) AS task_id
@@ -522,7 +544,7 @@ SQL
                                           AND a.task_id = l.task_id AND a.archived_at IS NOT NULL)"
   cat <<'SQL'
 UNION ALL
-SELECT k.tenant_id, NULL, NULL, k.task_id, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
+SELECT k.tenant_id, NULL, NULL, k.task_id, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
   FROM k WHERE k.msg_id IS NULL
  ORDER BY 1, 6
 SQL
@@ -572,6 +594,7 @@ _spl_sweep_private_sql() {
 # Spec 042: a note to self (note_to_self, rdb 0278) is 'self' in column 9
 # and never the oldest-human anchor (columns 14/15): no agent is meant to
 # answer it, so it neither opens a topic nor ends one.
+# Spec 177 4.2 item 2: column 16 is the topic's priority, 3 when unset.
 _spl_sweep_rows_tail() {
   cat <<SQL
 SELECT l.tenant_id, coalesce(t.display_name, ''), coalesce(l.channel, ''), l.task_id, l.msg_id,
@@ -602,11 +625,13 @@ SQL
        CASE WHEN l.typed_by IS NULL AND (l.from_id LIKE 'HUM-%' OR l.from_id LIKE 'GST-%')
                  AND NOT coalesce(t.settings->'spool_enc' = 'true'::jsonb, false)
             THEN regexp_replace(left(l.body, 400), '[[:space:]]+', ' ', 'g') ELSE '' END,
-       coalesce(extract(epoch FROM f.received_at)::bigint::text, ''), coalesce(f.msg_id::text, '')
+       coalesce(extract(epoch FROM f.received_at)::bigint::text, ''), coalesce(f.msg_id::text, ''),
+       coalesce(tp.priority, 3)
   FROM k
   JOIN messages l ON l.tenant_id = k.tenant_id AND l.msg_id = k.msg_id
   JOIN tenants t ON t.tenant_id = l.tenant_id
   LEFT JOIN channels c ON c.tenant_id = l.tenant_id AND c.channel_id = l.channel
+  LEFT JOIN topic_priorities tp ON tp.tenant_id = l.tenant_id AND tp.task_id = l.task_id
   LEFT JOIN LATERAL (
     SELECT h.received_at, h.msg_id FROM messages h
      WHERE l.typed_by IS NULL AND (l.from_id LIKE 'HUM-%' OR l.from_id LIKE 'GST-%' OR $(_spl_sweep_take_sql l))
@@ -653,5 +678,5 @@ spl_sweep_classify() {
   SKIP_CH="${SWEEP_SKIP_CHANNELS-issues tasks probe}" ACKS="$LEASE_DIR/unanswered.acks" \
   SKIP_HUM="${SWEEP_SKIP_HUMANS-$([[ "${ENV:-}" == prd ]] && echo HUM-1)}" MIN_AGE="${SWEEP_MIN_AGE:-15}" RESEND="${SWEEP_RESEND:-7200}" ESC_AGE="${SWEEP_ESCALATE_AGE:-}" \
   TAKE_GRACE="${SWEEP_TAKE_GRACE:-30}" DEFER_S="$(spl_sweep_defer_s)" DEFER_MARGIN_S="${SWEEP_DEFER_MARGIN:-60}" \
-  MAX_ITEMS="${SWEEP_MAX_ITEMS:-40}" python3 "$(dirname "${BASH_SOURCE[0]}")/../scripts/unanswered-sweep-classify.py" "$@"
+  MAX_ITEMS="${SWEEP_MAX_ITEMS:-40}" FORMAT="${SWEEP_FORMAT:-markdown}" python3 "$(dirname "${BASH_SOURCE[0]}")/../scripts/unanswered-sweep-classify.py" "$@"
 }

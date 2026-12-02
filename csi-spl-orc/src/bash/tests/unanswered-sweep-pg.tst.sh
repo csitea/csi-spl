@@ -44,6 +44,14 @@
 #      and a resume each move their topic into the delta read. CONTROL: a
 #      classifier reading paused as open escalates it to orch.md; a
 #      signed post with the notice text is a post
+#  14. spec 177 4.2 / 7.1 (SPL-7103): column 16 is the topic's priority
+#      (topic_priorities, 3 unset); the report lists P1 first, then the
+#      oldest, and is the same lines as before apart from the order; a
+#      priority set moves its topic into the delta read. SWEEP_FORMAT=
+#      metadata-json prints JSON with ids, seats, ages and priorities and no
+#      body, even a non-spool_enc workspace's; it refuses DELIVER=1.
+#      CONTROL: a classifier copy whose JSON keeps the text leaks the
+#      planted SECRET-CUSTOMER-LINE
 #   7. M3: columns 14/15 are the OLDEST human post after the last agent reply
 #      (a burst after a reply: its first post; no reply: the topic's first;
 #      agent last: empty), and the classifier ages the burst from it
@@ -407,7 +415,7 @@ L13="$T/l13"; mkdir -p "$L13"
 cp "$T/rows13" "$L13/unanswered.rows"
 printf 'env=prd\ndays=7\nnow=%s\nfull=%s\nv=2\n' "$((now13 - 60))" "$((now13 - 60))" >"$L13/unanswered.rows.meta"
 r1="$(cache13 "$L13")"; v1="$(sed -n 's/^v=//p' "$L13/unanswered.rows.meta")"; sleep 1.1; r2="$(cache13 "$L13")"
-[[ "$r1 $v1 $r2" == "full 3 delta" ]] && pass "13. a v=2 row cache is replaced by a full read (meta v=3), the next read is a delta" ||
+[[ "$r1 $v1 $r2" == "full 4 delta" ]] && pass "13. a v=2 row cache is replaced by a full read (meta v=4), the next read is a delta" ||
   fail "13. cache: '$r1' v='$v1' then '$r2'"
 k13() { awk -F'\t' -v t="70000000-0000-4000-8000-00000000000$2" '$4 == t { print $10 }' "$1"; }
 # a long-quiet topic: its head older than the delta's since (SWEEP_OVERLAP)
@@ -421,6 +429,74 @@ psql_owner -c "DELETE FROM topic_pauses WHERE tenant_id = 't1' AND task_id = '70
 m13 5 52 HUM-2 ALL-0 0 "$RN" ''; sleep 1.1
 [[ "$(cache13 "$L13") $(k13 "$L13/unanswered.rows" 5)" == "delta open" ]] && pass "13. a resume (its notice) moves the topic into the delta read: 'open'" ||
   fail "13. delta after resume: $(grep 70000000-0000-4000-8000-000000000005 "$L13/unanswered.rows")"
+
+# --- 14. spec 177: the topic's priority, and the body-free JSON ---------------
+prio14() { psql_owner -c "INSERT INTO topic_priorities (tenant_id, task_id, priority, set_by, set_at) VALUES ('$1', '$2', $3, 'HUM-2', now())
+  ON CONFLICT (tenant_id, task_id) DO UPDATE SET priority = EXCLUDED.priority, set_at = EXCLUDED.set_at" >/dev/null || fail "14. prio $2"; }
+T8=00000000-0000-4000-8000-000000000008; T6=00000000-0000-4000-8000-000000000006; SECRET_T=90000000-0000-4000-8000-000000000001
+prio14 t1 "$T8" 1; prio14 csi-rel "$T6" 2
+psql_owner -c "INSERT INTO messages (tenant_id, msg_id, task_id, channel, ts, from_box, from_id, to_box, to_id, kind, body, msg, env_sig, env, received_at, expires_at)
+  VALUES ('t1', '91000000-0000-4000-8000-000000000001', '$SECRET_T', 'dev', now(), 'box-wui', 'HUM-4', 'box-desk', 'box-desk', 'note',
+          'SECRET-CUSTOMER-LINE card 4111', '{}'::jsonb, 'sig', '\\x00', now() - interval '50 minutes', now() + interval '30 days')" >/dev/null ||
+  fail "14. seed the secret post"
+read13 "$PROJ_ROOT/src/bash/run/spl-unanswered-sweep.func.sh" "$T/rows14"
+c14() { awk -F'\t' -v t="$1" '$4 == t { print NF, $16 }' "$T/rows14"; }
+[[ "$(c14 "$T8") / $(c14 "$T6") / $(c14 00000000-0000-4000-8000-000000000001)" == "16 1 / 16 2 / 16 3" ]] &&
+  awk -F'\t' -v t="$SECRET_T" '$4 == t && $13 ~ /SECRET-CUSTOMER-LINE/ { f = 1 } END { exit !f }' "$T/rows14" &&
+  pass "14. column 16 is the topic's priority (set 1, set 2, unset 3); the non-spool_enc body is in the rows" ||
+  fail "14. rows: '$(c14 "$T8")' '$(c14 "$T6")' '$(c14 00000000-0000-4000-8000-000000000001)'"
+# run14 <rows> <out> [VAR=val ...]: the report-only sweep over those rows
+run14() {
+  local rows="$1" out="$2"; shift 2
+  env PROJ_PATH="$PROJ_ROOT" SPOOL_ROOT="$T/spool14-$RANDOM" ENV=prd SWEEP_ROWS_FILE="$rows" SWEEP_TO=CLE-002 HOME="$T/home" "$@" bash -c '
+    set -uo pipefail
+    do_log() { if [[ "${RUN_STDOUT_IS_DATA:-0}" == 1 ]]; then echo "$*" >&2; else echo "$*"; fi; } # as run.sh
+    source "$PROJ_PATH/src/bash/run/spl-dispatch-lease.func.sh"
+    source "$PROJ_PATH/src/bash/run/spl-unanswered-sweep.func.sh"
+    do_spl_unanswered_sweep' >"$out" 2>"$out.err"
+}
+now14=$(( $(psql_owner -c "SELECT floor(extract(epoch FROM now()))::bigint") + 30 ))
+run14 "$T/rows14" "$T/o14" SWEEP_NOW="$now14"
+order14="$(sed -n '/^| open |/{s/^| open | [^|]* | [^|]* | \([0-9a-f-]*\) |.*/\1/p}' "$T/o14" | sed -n '/^[0-9a-f-]\{36\}$/p' | sed -n 1,3p | tr '\n' ' ')"
+[[ "$order14" == "$T8 $T6 00000000-0000-4000-8000-000000000005 " ]] &&
+  pass "14. the report lists P1, then P2, then the oldest of the rest (csi-rel bug one, 2d18h)" || fail "14. order: '$order14' $(cat "$T/o14")"
+cut -f1-15 "$T/rows14" >"$T/rows14.15"
+run14 "$T/rows14.15" "$T/o14b" SWEEP_NOW="$now14"
+cmp -s <(LC_ALL=C sort "$T/o14") <(LC_ALL=C sort "$T/o14b") && ! cmp -s "$T/o14" "$T/o14b" &&
+  pass "14. the markdown report is the same lines as a 15-column read, only reordered" ||
+  fail "14. markdown drift: $(diff <(LC_ALL=C sort "$T/o14") <(LC_ALL=C sort "$T/o14b") | sed -n 1,6p)"
+run14 "$T/rows14" "$T/j14" SWEEP_NOW="$now14" SWEEP_FORMAT=metadata-json
+if python3 -c 'import json, sys; d = json.load(open(sys.argv[1])); assert d["format"] == "metadata-json"; o = {r["task_id"]: r for r in d["open"]}
+assert o[sys.argv[2]]["priority"] == 1 and o[sys.argv[3]]["who"] == "HUM-4" and o[sys.argv[3]]["priority"] == 3, o
+assert [r["task_id"] for r in d["open"]][:2] == [sys.argv[2], sys.argv[4]]' "$T/j14" "$T8" "$SECRET_T" "$T6" 2>"$T/j14.py"; then
+  pass "14. SWEEP_FORMAT=metadata-json: stdout is one JSON object, P1 first, the secret topic listed by id, seat and priority"
+else fail "14. json: $(cat "$T/j14.py") $(head -c 600 "$T/j14")"; fi
+! grep -qE 'SECRET-CUSTOMER-LINE|4111|still broken|bug one|please fix|a tab and|taken by' "$T/j14" &&
+  pass "14. redaction: no body, excerpt or take text in the JSON, spool_enc or not" || fail "14. redaction: a body is in the JSON: $(grep -oE 'SECRET[^\"]*|still broken|bug one' "$T/j14" | sed -n 1,3p)"
+run14 "$T/rows14" "$T/j14d" SWEEP_NOW="$now14" SWEEP_FORMAT=metadata-json DELIVER=1; rc14=$?
+[[ $rc14 -ne 0 && ! -s "$T/j14d" ]] && grep -q 'report only' "$T/j14d.err" &&
+  pass "14. SWEEP_FORMAT=metadata-json with DELIVER=1 is refused, nothing printed" || fail "14. deliver json: rc=$rc14 $(cat "$T/j14d" "$T/j14d.err")"
+# CONTROL: a classifier copy whose JSON items keep their text leaks the post
+mkdir -p "$T/p14/run" "$T/p14/scripts"; ln -s "$PROJ_ROOT/src/bash/features" "$T/p14/features"
+cp "$PROJ_ROOT/src/bash/run/spl-unanswered-sweep.func.sh" "$T/p14/run/"
+sed 's/^        stage=r.get("stage", ""),$/&\n        text=r["text"],/' "$PROJ_ROOT/src/bash/scripts/unanswered-sweep-classify.py" >"$T/p14/scripts/unanswered-sweep-classify.py"
+env PROJ_PATH="$PROJ_ROOT" SPOOL_ROOT="$T/spool14p" ENV=prd SWEEP_ROWS_FILE="$T/rows14" SWEEP_TO=CLE-002 HOME="$T/home" SWEEP_NOW="$now14" SWEEP_FORMAT=metadata-json \
+  FUNC="$T/p14/run/spl-unanswered-sweep.func.sh" bash -c '
+  set -uo pipefail
+  do_log() { echo "$*"; }
+  source "$PROJ_PATH/src/bash/run/spl-dispatch-lease.func.sh"
+  source "$FUNC"
+  do_spl_unanswered_sweep' >"$T/j14p" 2>&1
+grep -q 'SECRET-CUSTOMER-LINE' "$T/j14p" &&
+  pass "14. CONTROL: a JSON that keeps the text leaks SECRET-CUSTOMER-LINE (the redaction check above would be red)" ||
+  fail "14. CONTROL: the planted classifier did not leak: $(head -c 400 "$T/j14p")"
+# a priority set moves its topic into the delta read (meta v=4)
+L14="$T/l14"; mkdir -p "$L14"; cache13 "$L14" >/dev/null; sleep 1.1
+psql_owner -c "UPDATE topic_heads SET changed_at = now() - interval '1 hour' WHERE tenant_id = 't1' AND task_id = '00000000-0000-4000-8000-000000000001'" >/dev/null
+prio14 t1 00000000-0000-4000-8000-000000000001 4; sleep 1.1
+[[ "$(cache13 "$L14") $(awk -F'\t' '$4 == "00000000-0000-4000-8000-000000000001" { print $16 }' "$L14/unanswered.rows")" == "delta 4" ]] &&
+  pass "14. a priority set moves its topic into the delta read: column 16 is 4" ||
+  fail "14. delta after prio: $(grep 00000000-0000-4000-8000-000000000001 "$L14/unanswered.rows")"
 
 # --- 12. the loop_id guard: a hub before rdb 0301 -----------------------------
 [[ "$(grep -c 'loop_id is not on this hub' "$T/o11.r")" == 0 ]] &&

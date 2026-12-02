@@ -27,9 +27,16 @@ anchor on a note): that post is listed as a human post.
 Spec 179 (pause the agents of a discussion): column 10 is 'paused' while the
 topic is paused; it is counted 'closed' like an archived one, so nothing in
 it is listed, re-sent or escalated, and its state entry is pruned.
+
+Spec 177 4.2 item 2 (SPL-7103): column 16 is the topic's priority (1..5,
+topic_priorities, 3 when unset or on a 13/15-column row); every table lists
+by priority (1 first), then the oldest unanswered post first. FORMAT
+metadata-json also writes report.json: the same items as ids, times, seats,
+ages and priorities, never a body, an excerpt or a take line, whatever the
+workspace (spec 177 7.1).
 """
 
-import os, re, sys, time
+import json, os, re, sys, time
 
 rows_f, state_f, out = sys.argv[1:4]
 e = os.environ
@@ -140,11 +147,13 @@ for line in open(rows_f, encoding="utf-8", errors="replace"):
         continue
     tenant, tname, chan, task, msg, ts, who, to_id, by, topic, cstate, files = f[:12]
     ts = int(ts)
-    first_ts, first_msg = ts, msg
-    if len(f) == 15:
+    first_ts, first_msg, prio = ts, msg, 3
+    if len(f) in (15, 16):
         body = f[12]
         if f[13].isdigit() and f[14]:
             first_ts, first_msg = int(f[13]), f[14]
+        if len(f) == 16 and f[15] in ("1", "2", "3", "4", "5"):
+            prio = int(f[15])
     else:
         body = "\t".join(f[12:])
     c = counts.setdefault(
@@ -178,7 +187,7 @@ for line in open(rows_f, encoding="utf-8", errors="replace"):
         c["terminal"] += 1
         continue
     if by == "self":  # spec 042: a note to self; listed only from a real anchor
-        if len(f) != 15 or not f[14]:
+        if len(f) < 15 or not f[14]:
             c["self"] += 1
             continue
         by, body = "human", "(asked before a note to self)"
@@ -211,7 +220,9 @@ for line in open(rows_f, encoding="utf-8", errors="replace"):
     # channel once an agent has posted: the follow-up is open, as before.
     if cstate == "dm" and to_id == "ALL-0":
         c["nobody"] += 1
-        nobody.append(dict(tenant=tenant, task=task, msg=msg, ts=ts, who=who))
+        nobody.append(
+            dict(tenant=tenant, task=task, msg=msg, ts=ts, who=who, prio=prio)
+        )
         continue
     # SPL-1684: the channel's AI agents switch is off and the post names no
     # agent (cstate ai_off): no agent is meant to answer it.
@@ -237,6 +248,8 @@ for line in open(rows_f, encoding="utf-8", errors="replace"):
         first_ts=first_ts,
         first_msg=first_msg,
         who=who,
+        prio=prio,
+        take=take,
         text=body[:120] if body else ("(files)" if files == "files" else "(empty)"),
     )
     if take:
@@ -248,9 +261,9 @@ for line in open(rows_f, encoding="utf-8", errors="replace"):
     else:
         c["open"] += 1
         items.append(row)
-items.sort(key=lambda r: r["ts"])
-acks.sort(key=lambda r: r["ts"])
-nobody.sort(key=lambda r: r["ts"])
+items.sort(key=lambda r: (r["prio"], r["first_ts"], r["ts"]))
+acks.sort(key=lambda r: (r["prio"], r["first_ts"], r["ts"]))
+nobody.sort(key=lambda r: (r["prio"], r["ts"]))
 
 # state: key \t stage \t first-sent \t last-sent ; stage 1 sent, 2 re-sent, 3 escalated
 state = {}
@@ -269,17 +282,22 @@ for r in items:
     if st is None:
         send_new.append(r)
         new_state[k] = [1, now, now]
+        r["stage"] = "new"
     elif esc_age and st[0] < 3 and now - r["first_ts"] >= esc_age:
         escalate.append(r)
         new_state[k] = [3, st[1], now]
+        r["stage"] = "escalate"
     elif st[0] == 1 and now - st[2] >= resend:
         send_again.append(r)
         new_state[k] = [2, st[1], now]
+        r["stage"] = "again"
     elif st[0] == 2 and now - st[2] >= resend:
         escalate.append(r)
         new_state[k] = [3, st[1], now]
+        r["stage"] = "escalate"
     else:
         new_state[k] = st
+        r["stage"] = "held"
     r["first"] = new_state[k][1]
 
 HDR = "| | workspace | channel | topic | last human | age | who | first 120 chars |\n|---|---|---|---|---|---|---|---|\n"
@@ -375,6 +393,58 @@ rep += "\nSUM open=%d ack=%d nobody=%d new=%d resend=%d escalate=%d\n" % (
     len(escalate),
 )
 open(os.path.join(out, "report.md"), "w").write(rep)
+
+
+def meta(r):
+    """An item without its text: the keys a reader may hold (spec 177 7.1)."""
+    return dict(
+        workspace=r["tenant"],
+        where=r["where"],
+        task_id=r["task"],
+        msg_id=r["msg"],
+        first_msg_id=r["first_msg"],
+        last_human_at=utc(r["ts"]),
+        first_unanswered_at=utc(r["first_ts"]),
+        age_s=now - r["first_ts"],
+        who=r["who"],
+        priority=r["prio"],
+        taken=r["take"],
+        stage=r.get("stage", ""),
+    )
+
+
+if e.get("FORMAT") == "metadata-json":
+    doc = dict(
+        format="metadata-json",
+        env=envn,
+        as_of=stamp,
+        open=[meta(r) for r in items],
+        acks=[meta(r) for r in acks],
+        nobody=[
+            dict(
+                workspace=r["tenant"],
+                task_id=r["task"],
+                msg_id=r["msg"],
+                posted_at=utc(r["ts"]),
+                age_s=now - r["ts"],
+                who=r["who"],
+                priority=r["prio"],
+            )
+            for r in nobody
+        ],
+        per_workspace={t: counts[t] for t in sorted(counts)},
+        sum=dict(
+            open=n_open,
+            ack=n_ack,
+            nobody=len(nobody),
+            new=len(send_new),
+            resend=len(send_again),
+            escalate=len(escalate),
+        ),
+    )
+    with open(os.path.join(out, "report.json"), "w") as fh:
+        json.dump(doc, fh, sort_keys=True)
+        fh.write("\n")
 
 holder = ""
 if send_new or send_again:

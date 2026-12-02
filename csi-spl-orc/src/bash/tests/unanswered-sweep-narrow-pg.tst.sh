@@ -161,9 +161,10 @@ new_sql >"$T/new.sql" && grep -q 'AS MATERIALIZED' "$T/new.sql" || fail "could n
 old_sql >"$T/old.sql"
 
 # 1. same answers (row order inside one tenant and second is unspecified in
-# both, so compare sorted)
+# both, so compare sorted); the old statement's 15 columns, as column 16
+# (the topic's priority, spec 177 4.2) came after it
 rt_run "$(cat "$T/old.sql")" "" | sort >"$T/old.rows"
-rt_run "$(cat "$T/new.sql")" "" | sort >"$T/new.rows"
+rt_run "$(cat "$T/new.sql")" "" | cut -f1-15 | sort >"$T/new.rows"
 n="$(wc -l <"$T/new.rows")"
 if (( n >= 100 )) && cmp -s "$T/old.rows" "$T/new.rows"; then
   pass "1. old and new statements return the same $n rows (ties, expired last, out-of-window, DMs, archived)"

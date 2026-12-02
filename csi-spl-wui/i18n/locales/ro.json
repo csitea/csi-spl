@@ -1180,6 +1180,19 @@
         "lobby": "Puneți pe pauză un singur subiect, nu tot lobby-ul.",
         "failed": "Pauza nu a putut fi modificată. Încercați din nou."
       }
+    },
+    "free": {
+      "free_up": "Eliberează resursele",
+      "close_lanes": "Închide liniile",
+      "freed": "Resurse eliberate: agenții își salvează munca și se opresc.",
+      "lanes_closed": "Liniile se închid: își salvează munca și se opresc.",
+      "err": {
+        "not_allowed": "Nu aveți voie să eliberați agenții acestui subiect.",
+        "archived": "Un subiect arhivat nu are agenți de eliberat.",
+        "lobby": "Eliberați un singur subiect, nu tot lobby-ul.",
+        "paused": "Acest subiect este pe pauză: agenții săi sunt deja eliberați. Reluați-l mai întâi.",
+        "failed": "Agenții nu au putut fi eliberați. Încercați din nou."
+      }
     }
   },
   "notify": {
@@ -5017,7 +5030,10 @@
       "archived": "Arhivate: {done} din {total}",
       "deleted": "Șterse: {done} din {total}",
       "copied": "Au fost copiate {count} linkuri",
-      "copy_failed": "Linkurile nu au putut fi copiate"
+      "copy_failed": "Linkurile nu au putut fi copiate",
+      "free_up": "Eliberează",
+      "freed": "Resurse eliberate: {done} din {total}",
+      "lanes_closed": "Linii închise: {done} din {total}"
     }
   },
   "multicast": {

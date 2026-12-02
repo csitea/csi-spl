@@ -1207,8 +1207,21 @@
         "archived": "Arkistoidulla aiheella ei ole vapautettavia agentteja.",
         "lobby": "Vapauta yksi aihe, ei koko aulaa.",
         "paused": "Tämä aihe on tauotettu: sen agentit on jo vapautettu. Jatka sitä ensin.",
-        "failed": "Agenttien vapauttaminen epäonnistui. Yritä uudelleen."
-      }
+        "failed": "Agenttien vapauttaminen epäonnistui. Yritä uudelleen.",
+        "issue_topic": "Keskustelu asiasta suljetaan yhdessä itse asian kanssa."
+      },
+      "close": "Sulje",
+      "discard": "Hylkää",
+      "closed": "Aihe suljettu: se on arkistoitu ja sen agentit tallentavat työnsä ja pysähtyvät.",
+      "discarded": "Aihe hylätty: sen odottavat agenttipyynnöt peruutetaan, se arkistoidaan ja sen agentit pysähtyvät."
+    },
+    "close_confirm": {
+      "close_title": "Suljetaanko aiheet ( {count} )?",
+      "close_body": "Ne arkistoidaan ja heidän agenttinsa tallentavat työnsä ja lopettavat nyt. Arkisto-sivu palauttaa ne.",
+      "close_confirm": "Sulje {count}",
+      "discard_title": "Hylätäänkö aiheet ( {count} )?",
+      "discard_body": "Heidän odottavat agenttipyyntönsä peruutetaan, sitten ne suljetaan: arkistoidaan ja heidän agenttinsa lopettavat toimintansa. Peruutettuja pyyntöjä ei palauteta.",
+      "discard_confirm": "Hylkää {count}"
     }
   },
   "notify": {
@@ -5154,7 +5167,9 @@
       "copy_failed": "Linkkien kopiointi epäonnistui",
       "free_up": "Vapauta",
       "freed": "Vapautetut resurssit: {done} / {total}",
-      "lanes_closed": "Suljetut kaistat: {done} / {total}"
+      "lanes_closed": "Suljetut kaistat: {done} / {total}",
+      "closed": "Suljettu: {done} / {total}",
+      "discarded": "Hylätty: {done} / {total}"
     }
   },
   "multicast": {

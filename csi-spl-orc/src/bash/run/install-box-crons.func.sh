@@ -31,6 +31,8 @@
 # @description Dry run unless DRY_RUN=0 (prints the crontab diff).
 # @param BOX_CRONS_ACTION (optional) - install (default) | check (fails 1 when any manifest row has no crontab line) | remove (drops the
 # @param   tagged lines only; it never puts an engine line back)
+# @param BOX_CRONS_SKIP (optional) - space/comma-separated row names skipped by
+# @param   check on this box (default BOX_CRONS_SKIP in $SPOOL_ROOT/box.env)
 # @param BOX_CRONS_ONLY (optional) - space/comma-separated row names; default
 # @param   every row (and any stale `csi-spl:box-cron:` line is dropped)
 # @param BOX_CRONS_STATE_DIR (optional) - the logs' root, default SPL_VAR_APP_DIR
@@ -95,9 +97,20 @@ do_install_box_crons() {
 # (rc 1) when any selected manifest row has no active `# csi-spl:box-cron:<name>`
 # line in either the running user's or the desk user's crontab.
 box_crons_check() {
-  local c="$1" du dct tab="" dtab="" line i miss="" n_miss=0
+  local c="$1" du dct tab="" dtab="" line i miss="" n_miss=0 n_skip=0 raw_skip="" t
   local tag_re=' # csi-spl:box-cron:([a-z0-9-]+)$'
-  local -A have=()
+  local -A have=() skip=()
+  if [[ -n "${BOX_CRONS_SKIP+x}" ]]; then
+    raw_skip="$BOX_CRONS_SKIP"
+  else
+    declare -F spl_box_key >/dev/null ||
+      source "$(dirname "${BASH_SOURCE[0]}")/../../../lib/bash/funcs/spl-cloud-cnf.func.sh"
+    raw_skip="$(SPOOL_LIVE_ROOT="${SPOOL_LIVE_ROOT:-${SPOOL_ROOT:-/var/spool-hub}}" spl_box_key BOX_CRONS_SKIP)"
+  fi
+  raw_skip="${raw_skip%%#*}"
+  raw_skip="${raw_skip#"${raw_skip%%[![:space:]]*}"}"; raw_skip="${raw_skip%"${raw_skip##*[![:space:]]}"}"
+  raw_skip="${raw_skip#\"}"; raw_skip="${raw_skip%\"}"; raw_skip="${raw_skip#\'}"; raw_skip="${raw_skip%\'}"
+  for t in ${raw_skip//,/ }; do [[ -n "$t" ]] && skip[$t]=1; done
   du="$(box_crons_desk_user)" || return 1
   tab="$($c -l 2>/dev/null || true)"
   if [[ -n "$du" ]]; then
@@ -110,6 +123,10 @@ box_crons_check() {
   done < <(printf '%s\n%s\n' "$tab" "$dtab")
   for i in "${sel[@]}"; do
     [[ -n "${have[${names[$i]}]:-}" ]] && continue
+    if [[ -n "${skip[${names[$i]}]:-}" ]]; then
+      echo "SKIP box-cron:${names[$i]} (BOX_CRONS_SKIP)"
+      n_skip=$((n_skip + 1)); continue
+    fi
     echo "MISSING box-cron:${names[$i]}"
     miss+=" ${names[$i]}"
     n_miss=$((n_miss + 1))
@@ -118,7 +135,7 @@ box_crons_check() {
     do_log "FAIL box-crons check: $n_miss manifest row(s) missing from crontab:$miss"
     return 1
   fi
-  do_log "OK box-crons check: all ${#sel[@]} manifest row(s) installed"
+  do_log "OK box-crons check: all $((${#sel[@]} - n_skip)) required manifest row(s) installed${n_skip:+ ($n_skip skipped by BOX_CRONS_SKIP)}"
   return 0
 }
 

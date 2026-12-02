@@ -573,6 +573,8 @@ Query fleet lane allocations or register an agent's active workspace assignment.
 | `--branch <branch>` | none | Active git branch |
 | `--scope <scope>` | none | Single-line work scope summary |
 | `--files <paths>` | none | Comma-separated paths owned by the lane |
+| `--issue <key>` | none | Write: the lane's issue key, e.g. `SPL-12` |
+| `--origin-issue <key>` | none | Write: the issue the lane came from, e.g. `SPL-12` |
 | `--topic <uuid>` | none | Assigned topic task UUID; with `--archived` or `--paused`: the topic to read (full or 8-hex id) |
 | `--state <state>` | `live` | Lane lifecycle state: `live` or `done`. On a list (no `--agent`) only the rows in that state; without it every row (SPL-4630) |
 | `--archived` | `false` | List the live rows whose topic is archived (with `--box`: that box's only); with `--topic`: only that topic's archive stamp. Writes nothing |

@@ -37,6 +37,10 @@ type LaneArgs struct {
 	// live rows whose topic is paused, or with Topic that topic's pause.
 	Paused bool `json:"-"`
 
+	// Topics, with Archived or Paused, reads each of these topics' stamp or
+	// pause in one frame, no rows (perf round 24 row 01); never with Topic.
+	Topics []string `json:"-"`
+
 	// ListState lists that state's rows only (live or done), "" every row
 	// (SPL-4630). A list only: a put's state is State.
 	ListState string `json:"-"`
@@ -52,6 +56,9 @@ func Lane(ctx context.Context, cfg *config.Config, in LaneArgs) (json.RawMessage
 	if !store.FleetNameRe.MatchString(in.Fleet) {
 		return nil, fmt.Errorf("--fleet must be a lowercase slug ([a-z0-9-], up to 32)")
 	}
+	if len(in.Topics) > 0 && (in.Topic != "" || !in.Archived && !in.Paused) {
+		return nil, fmt.Errorf("lane: --topics reads with --archived or --paused, without --topic")
+	}
 	hc := in.Hub
 	if hc == nil {
 		hc = hubclient.New(cfg)
@@ -61,7 +68,11 @@ func Lane(ctx context.Context, cfg *config.Config, in LaneArgs) (json.RawMessage
 		if in.Paused {
 			op = "paused"
 		}
-		row, err := json.Marshal(map[string]string{"agent_box": in.Box, "topic": in.Topic})
+		var want any = map[string]string{"agent_box": in.Box, "topic": in.Topic}
+		if len(in.Topics) > 0 {
+			want = map[string]any{"agent_box": in.Box, "topics": in.Topics}
+		}
+		row, err := json.Marshal(want)
 		if err != nil {
 			return nil, err
 		}

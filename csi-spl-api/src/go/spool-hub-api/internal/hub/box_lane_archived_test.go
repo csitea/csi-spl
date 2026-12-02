@@ -3,7 +3,9 @@ package hub_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -123,6 +125,93 @@ func TestFleetLaneOneTopicArchived(t *testing.T) {
 	for _, topic := range []string{"00000000", "spawn-share"} {
 		if a := read(topic); a.TopicArchivedAt != "" {
 			t.Errorf("%q: stamp %q, want none", topic, a.TopicArchivedAt)
+		}
+	}
+}
+
+// Perf round 24 row 01 (SPL-7016): lane_op archived naming topics answers,
+// in ONE frame, one entry per asked id in the asked order, each equal to what
+// the one-topic frame answers for that id (the test sends both): an archived
+// topic by full id and by 8-hex, a live topic, an id that is no topic. topic
+// with topics, [] and 201 ids answer bad_frame. RED CONTROL (parent
+// 244fd010e4): the hub ignores topics and answers its lane list with no
+// topics key, so the 4-entry check fails.
+func TestFleetLaneTopicsArchived(t *testing.T) {
+	r := newWSLanesRig(t)
+	ctx, now := context.Background(), time.Now().UTC()
+	live := uid.New()
+	lobbyTopic(t, r.e, r.op, live, "## Still talking\n\nlive")
+	if _, err := r.e.st.SetArchived(ctx, r.op, r.opTopic, "HUM-1", now.Truncate(time.Second), true); err != nil {
+		t.Fatal(err)
+	}
+	ids := []string{r.opTopic, r.opTopic[:8], live, uid.New()}
+	got := laneTopicsCall(t, r.opBox, "archived", ids)
+	if len(got) != len(ids) {
+		t.Fatalf("one frame for %d ids answered %d entries: %+v", len(ids), len(got), got)
+	}
+	for i, id := range ids {
+		raw, err := action.Lane(ctx, r.opBox.cfg, action.LaneArgs{Fleet: "main", Archived: true, Topic: id, Hub: r.opBox.c})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var one laneAnswerWire
+		if err := json.Unmarshal(raw, &one); err != nil {
+			t.Fatal(err)
+		}
+		if g := got[i]; g.Topic != id || g.Full != one.Topic || g.TopicArchivedAt != one.TopicArchivedAt {
+			t.Errorf("id %d %q: topics entry %+v, one-topic answer %+v", i, id, g, one)
+		}
+	}
+	if got[0].TopicArchivedAt == "" || got[1].TopicArchivedAt == "" || got[2].TopicArchivedAt != "" || got[3].TopicArchivedAt != "" {
+		t.Errorf("stamps %+v, want the archived topic's on entries 0 and 1 only", got)
+	}
+	laneTopicsBadFrames(t, r.opBox, "archived", r.opTopic)
+}
+
+// laneTopicEntry is one entry of a topics answer.
+type laneTopicEntry struct {
+	Topic            string `json:"topic"`
+	Full             string `json:"full"`
+	TopicArchivedAt  string `json:"topic_archived_at"`
+	TopicPausedAt    string `json:"topic_paused_at"`
+	TopicPausedBy    string `json:"topic_paused_by"`
+	TopicPauseReason string `json:"topic_pause_reason"`
+}
+
+// laneTopicsCall sends ONE lane_op frame naming ids and returns its topics.
+func laneTopicsCall(t *testing.T, b *box, op string, ids []string) []laneTopicEntry {
+	t.Helper()
+	row, _ := json.Marshal(map[string]any{"topics": ids})
+	raw, err := b.c.Lane(context.Background(), op, "main", row)
+	if err != nil {
+		t.Fatalf("%s topics: %v", op, err)
+	}
+	var a struct {
+		Lanes  []json.RawMessage `json:"lanes"`
+		Topics []laneTopicEntry  `json:"topics"`
+	}
+	if err := json.Unmarshal(raw, &a); err != nil || len(a.Lanes) != 0 {
+		t.Fatalf("%s topics answer %s: %v, want no rows", op, raw, err)
+	}
+	return a.Topics
+}
+
+// laneTopicsBadFrames: topic with topics, an empty list and 201 ids answer
+// bad_frame.
+func laneTopicsBadFrames(t *testing.T, b *box, op, topic string) {
+	t.Helper()
+	many := make([]string, 201)
+	for i := range many {
+		many[i] = fmt.Sprintf("%08x", i)
+	}
+	for name, lane := range map[string]any{
+		"topic and topics": map[string]any{"topic": topic, "topics": []string{topic}},
+		"empty list":       map[string]any{"topics": []string{}},
+		"201 ids":          map[string]any{"topics": many},
+	} {
+		row, _ := json.Marshal(lane)
+		if raw, err := b.c.Lane(context.Background(), op, "main", row); err == nil || !strings.Contains(err.Error(), "bad_frame") {
+			t.Errorf("%s %s: answered %s, err %v, want bad_frame", op, name, raw, err)
 		}
 	}
 }

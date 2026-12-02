@@ -101,3 +101,33 @@ func TestLaneListState(t *testing.T) {
 		}
 	}
 }
+
+// TestLaneTopics (perf round 24 row 01, SPL-7016): `spool lane --paused
+// --topics a,b` sends ONE frame whose lane object holds "topics":["a","b"]
+// (the script hub records it); --topic with --topics, and --topics with no
+// id, are refused before anything is sent. RED CONTROL (parent 244fd010e4):
+// the flag is unknown, rc 1.
+func TestLaneTopics(t *testing.T) {
+	h := newScriptHub(t, laneAnswer(map[string]string{"paused": `{"fleet":"main","lanes":[],"topics":[]}`}), nil)
+	cfg := hubCfg(t, h.URL)
+	rc, _, errOut := capture(t, "", func() int { return cmdLane(cfg, []string{"--fleet", "main", "--paused", "--topics", "a, b"}) })
+	if rc != 0 || len(h.Frames()) != 1 {
+		t.Fatalf("--topics: rc %d %q, %d frames, want rc 0 and one frame", rc, errOut, len(h.Frames()))
+	}
+	var row struct {
+		Topics []string `json:"topics"`
+		Topic  *string  `json:"topic"`
+	}
+	if f := h.Frames()[0]; f.LaneOp != "paused" || json.Unmarshal(f.Lane, &row) != nil || strings.Join(row.Topics, ",") != "a,b" || row.Topic != nil {
+		t.Errorf("frame op %s lane %s, want paused {\"topics\":[\"a\",\"b\"]}", f.LaneOp, f.Lane)
+	}
+	for name, args := range map[string][]string{
+		"--topic and --topics": {"--fleet", "main", "--paused", "--topic", "a", "--topics", "b"},
+		"no id":                {"--fleet", "main", "--paused", "--topics", " , "},
+		"no read":              {"--fleet", "main", "--topics", "a"},
+	} {
+		if rc, _, errOut := capture(t, "", func() int { return cmdLane(cfg, args) }); rc != 1 || len(h.Frames()) != 1 {
+			t.Errorf("%s: rc %d %q, %d frames, want rc 1 refused locally", name, rc, errOut, len(h.Frames()))
+		}
+	}
+}

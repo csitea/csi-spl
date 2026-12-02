@@ -2,7 +2,6 @@ package hub
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"slices"
 	"strconv"
@@ -28,7 +27,8 @@ import (
 //     stops a lane.
 // Or the lane object names topic (a full or short id, as the put resolves
 // it, laneTopic): no rows, only that topic's pause, for the enqueue and the
-// placer (spec 179 5.2 rows 4-5); none or two topics answer no pause.
+// placer (spec 179 5.2 rows 4-5); none or two topics answer no pause. Or it
+// names topics: each one's pause in one frame, as archived's topics read.
 //
 // issue_held reads the pause's own effect, not its row: the issue is in the
 // paused topic's workspace, links the topic (issue_discussions) and is
@@ -44,17 +44,16 @@ type lanePause struct {
 
 // lanePaused answers the live lanes whose topic is paused.
 func (s *Server) lanePaused(ctx context.Context, x *session, f wire.Frame, now time.Time) (laneAnswer, *issueErr) {
-	var want struct {
-		AgentBox string `json:"agent_box"`
-		Topic    string `json:"topic"`
+	want, ae := laneWant(f)
+	if ae != nil {
+		return laneAnswer{}, ae
 	}
-	if len(f.Lane) > 0 && string(f.Lane) != "null" {
-		if err := json.Unmarshal(f.Lane, &want); err != nil {
-			return laneAnswer{}, &issueErr{http.StatusBadRequest, "bad_frame", "lane must be an object, e.g. {\"agent_box\": \"<box>\"}"}
-		}
+	sc := &laneScope{s: s, tenant: x.tenant, fleet: f.Fleet}
+	if want.Topics != nil {
+		return s.laneTopicsAnswer(ctx, sc, want, s.laneTopicPausedState)
 	}
 	if want.Topic != "" {
-		return s.laneOneTopicPaused(ctx, x, f.Fleet, want.Topic)
+		return s.laneOneTopicPaused(ctx, sc, want.Topic)
 	}
 	ls, err := s.o.Store.ListFleetLanes(ctx, x.tenant, f.Fleet, now)
 	if err != nil {
@@ -69,7 +68,7 @@ func (s *Server) lanePaused(ctx context.Context, x *session, f wire.Frame, now t
 		}
 		lp, ok := seen[l.Topic]
 		if !ok {
-			if lp, err = s.laneTopicPause(ctx, x.tenant, l.Topic); err != nil {
+			if lp, err = s.laneTopicPause(ctx, sc, l.Topic); err != nil {
 				s.o.Log.Error().Err(err).Str("fleet", f.Fleet).Msg("fleet lane topic pause read")
 				return laneAnswer{}, &issueErr{http.StatusInternalServerError, "internal", "lane map unavailable"}
 			}
@@ -89,61 +88,64 @@ func (s *Server) lanePaused(ctx context.Context, x *session, f wire.Frame, now t
 
 // laneOneTopicPaused answers the pause of one topic, none when it is live or
 // names no single topic.
-func (s *Server) laneOneTopicPaused(ctx context.Context, x *session, fleet, topic string) (laneAnswer, *issueErr) {
-	out := laneAnswer{Fleet: fleet, Lanes: []LaneRow{}}
-	full, ae := s.laneTopic(ctx, x.tenant, topic)
+func (s *Server) laneOneTopicPaused(ctx context.Context, sc *laneScope, topic string) (laneAnswer, *issueErr) {
+	st, ae := s.laneTopicPausedState(ctx, sc, topic)
 	if ae != nil {
 		return laneAnswer{}, ae
 	}
-	if !uuidRe.MatchString(full) {
-		return out, nil
-	}
-	lp, err := s.laneTopicPause(ctx, x.tenant, full)
-	if err != nil {
-		s.o.Log.Error().Err(err).Str("fleet", fleet).Msg("fleet topic pause read")
-		return laneAnswer{}, &issueErr{http.StatusInternalServerError, "internal", "lane map unavailable"}
-	}
-	out.Topic = full
-	if lp.p.Paused() {
-		out.TopicPausedAt, out.TopicPausedBy, out.TopicPauseReason = lp.p.PausedAt.UTC().Format(time.RFC3339), lp.p.PausedBy, lp.p.Reason
-	}
-	return out, nil
+	return laneAnswer{Fleet: sc.fleet, Lanes: []LaneRow{}, Topic: st.Full,
+		TopicPausedAt: st.TopicPausedAt, TopicPausedBy: st.TopicPausedBy, TopicPauseReason: st.TopicPauseReason}, nil
 }
 
-// laneTopicPause is topic's pause, none for a live or unknown topic: in
-// tenant, else (tenant the operator workspace, and the topic not one of its
-// own) in the first other live workspace that paused it
+// laneTopicPausedState is one topic's pause answer, the one code of the topic
+// and the topics read: the full id it resolves to ("" for none or two) and
+// its pause, if any.
+func (s *Server) laneTopicPausedState(ctx context.Context, sc *laneScope, topic string) (laneTopicState, *issueErr) {
+	full, ae := s.laneTopic(ctx, sc.tenant, topic)
+	if ae != nil {
+		return laneTopicState{}, ae
+	}
+	if !uuidRe.MatchString(full) {
+		return laneTopicState{Topic: topic}, nil
+	}
+	lp, err := s.laneTopicPause(ctx, sc, full)
+	if err != nil {
+		s.o.Log.Error().Err(err).Str("fleet", sc.fleet).Msg("fleet topic pause read")
+		return laneTopicState{}, &issueErr{http.StatusInternalServerError, "internal", "lane map unavailable"}
+	}
+	st := laneTopicState{Topic: topic, Full: full}
+	if lp.p.Paused() {
+		st.TopicPausedAt, st.TopicPausedBy, st.TopicPauseReason = lp.p.PausedAt.UTC().Format(time.RFC3339), lp.p.PausedBy, lp.p.Reason
+	}
+	return st, nil
+}
+
+// laneTopicPause is topic's pause, none for a live or unknown topic: in the
+// scope's tenant, else (the tenant the operator workspace, and the topic not
+// one of its own) in the first other live workspace that paused it
 // (laneTopicArchivedAt's walk).
-func (s *Server) laneTopicPause(ctx context.Context, tenant, topic string) (lanePause, error) {
+func (s *Server) laneTopicPause(ctx context.Context, sc *laneScope, topic string) (lanePause, error) {
 	ps, ok := s.o.Store.(store.TopicPauseStore)
 	if !ok {
 		return lanePause{}, nil
 	}
-	p, paused, err := ps.AnyTopicPaused(ctx, tenant, topic)
+	p, paused, err := ps.AnyTopicPaused(ctx, sc.tenant, topic)
 	if err != nil || paused {
-		return lanePause{tenant, p}, err
+		return lanePause{sc.tenant, p}, err
 	}
 	if d, ok := s.issueDiscussionStore(); ok {
-		own, err := d.TopicsByPrefix(ctx, tenant, topic[:8], 2)
+		own, err := d.TopicsByPrefix(ctx, sc.tenant, topic[:8], 2)
 		if err != nil || slices.Contains(own, topic) {
 			return lanePause{}, err
 		}
 	}
-	op, err := s.operatorTenant(ctx)
-	ws, listed := s.o.Store.(store.OperatorWorkspaces)
-	if err != nil || op == "" || op != tenant || !listed {
-		return lanePause{}, err
-	}
-	all, err := ws.ListWorkspaces(ctx)
+	others, err := sc.elsewhere(ctx)
 	if err != nil {
 		return lanePause{}, err
 	}
-	for _, w := range all {
-		if w.ID == op || !w.ArchivedAt.IsZero() {
-			continue
-		}
-		if p, paused, err = ps.AnyTopicPaused(ctx, w.ID, topic); err != nil || paused {
-			return lanePause{w.ID, p}, err
+	for _, w := range others {
+		if p, paused, err = ps.AnyTopicPaused(ctx, w, topic); err != nil || paused {
+			return lanePause{w, p}, err
 		}
 	}
 	return lanePause{}, nil

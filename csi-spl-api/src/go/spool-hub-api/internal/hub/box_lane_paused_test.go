@@ -123,6 +123,46 @@ func TestFleetLaneOneTopicPaused(t *testing.T) {
 	}
 }
 
+// Perf round 24 row 01 (SPL-7016): lane_op paused naming topics answers, in
+// ONE frame, one entry per asked id in the asked order, each equal to the
+// one-topic frame's answer for that id: a paused topic by full id and by
+// 8-hex, a live topic, an id that is no topic; topic with topics, [] and 201
+// ids answer bad_frame. RED CONTROL (parent 244fd010e4): the hub answers its
+// lane list with no topics key, so the 4-entry check fails.
+func TestFleetLaneTopicsPaused(t *testing.T) {
+	r := newWSLanesRig(t)
+	ctx, now := context.Background(), time.Now().UTC()
+	live := uid.New()
+	lobbyTopic(t, r.e, r.op, live, "## Still talking\n\nlive")
+	ps := r.e.st.(store.TopicPauseStore)
+	if _, err := ps.SetTopicPaused(ctx, r.op, r.opTopic, "HUM-1", "hold", now, true); err != nil {
+		t.Fatal(err)
+	}
+	ids := []string{r.opTopic, r.opTopic[:8], live, uid.New()}
+	got := laneTopicsCall(t, r.opBox, "paused", ids)
+	if len(got) != len(ids) {
+		t.Fatalf("one frame for %d ids answered %d entries: %+v", len(ids), len(got), got)
+	}
+	for i, id := range ids {
+		raw, err := action.Lane(ctx, r.opBox.cfg, action.LaneArgs{Fleet: "main", Paused: true, Topic: id, Hub: r.opBox.c})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var one laneAnswerPaused
+		if err := json.Unmarshal(raw, &one); err != nil {
+			t.Fatal(err)
+		}
+		g := got[i]
+		if g.Topic != id || g.Full != one.Topic || g.TopicPausedAt != one.TopicPausedAt || g.TopicPausedBy != one.TopicPausedBy || g.TopicPauseReason != one.TopicPauseReason {
+			t.Errorf("id %d %q: topics entry %+v, one-topic answer %+v", i, id, g, one)
+		}
+	}
+	if got[0].TopicPausedBy != "HUM-1" || got[1].TopicPauseReason != "hold" || got[2].TopicPausedAt != "" || got[3].TopicPausedAt != "" {
+		t.Errorf("pauses %+v, want the paused topic's on entries 0 and 1 only", got)
+	}
+	laneTopicsBadFrames(t, r.opBox, "paused", r.opTopic)
+}
+
 type laneAnswerPaused struct {
 	Lanes            []json.RawMessage `json:"lanes"`
 	Topic            string            `json:"topic"`

@@ -29,20 +29,124 @@ import (
 // refuse a queued row of an archived discussion. A full id or a short id the
 // put would resolve (laneTopic); none or two answers no stamp, so a doubt
 // never drops a row.
+//
+// Or the lane object names topics (perf round 24 row 01, SPL-7016): 1 to
+// laneTopicsMax ids, full or short. One frame answers every one of them, in
+// the asked order, each through the code the one-topic read runs
+// (laneTopicArchivedState), so a pass over a queue asks the hub once, not
+// once per topic. What every id reads alike (the operator workspace, the
+// workspace list) is read once per frame (laneScope).
+
+// laneTopicsMax caps the ids of one topics read.
+const laneTopicsMax = 200
+
+// laneStateWant is the lane object of a lane_op archived or paused frame.
+type laneStateWant struct {
+	AgentBox string    `json:"agent_box"`
+	Topic    string    `json:"topic"`
+	Topics   *[]string `json:"topics"`
+}
+
+// laneTopicState is one asked id of a topics read: the id as asked, the full
+// id it resolved to ("" for none or two) and that op's stamp, as the
+// one-topic read answers it.
+type laneTopicState struct {
+	Topic            string `json:"topic"`
+	Full             string `json:"full"`
+	TopicArchivedAt  string `json:"topic_archived_at,omitempty"`
+	TopicPausedAt    string `json:"topic_paused_at,omitempty"`
+	TopicPausedBy    string `json:"topic_paused_by,omitempty"`
+	TopicPauseReason string `json:"topic_pause_reason,omitempty"`
+}
+
+// laneScope is what every topic of one frame reads alike: the session's
+// tenant and, read on first need and kept for the frame, the other live
+// workspaces a topic the tenant does not hold is looked for in.
+type laneScope struct {
+	s      *Server
+	tenant string
+	fleet  string
+	read   bool
+	others []string
+	err    error
+}
+
+// elsewhere is the live workspaces besides the tenant, none unless the
+// tenant is the operator workspace.
+func (sc *laneScope) elsewhere(ctx context.Context) ([]string, error) {
+	if sc.read {
+		return sc.others, sc.err
+	}
+	sc.read = true
+	op, err := sc.s.operatorTenant(ctx)
+	ws, listed := sc.s.o.Store.(store.OperatorWorkspaces)
+	if err != nil || op == "" || op != sc.tenant || !listed {
+		sc.err = err
+		return nil, err
+	}
+	all, err := ws.ListWorkspaces(ctx)
+	if err != nil {
+		sc.err = err
+		return nil, err
+	}
+	for _, w := range all {
+		if w.ID != op && w.ArchivedAt.IsZero() {
+			sc.others = append(sc.others, w.ID)
+		}
+	}
+	return sc.others, nil
+}
+
+// laneWant reads the lane object of a lane_op archived or paused frame.
+func laneWant(f wire.Frame) (laneStateWant, *issueErr) {
+	var want laneStateWant
+	if len(f.Lane) > 0 && string(f.Lane) != "null" {
+		if err := json.Unmarshal(f.Lane, &want); err != nil {
+			return want, &issueErr{http.StatusBadRequest, "bad_frame", "lane must be an object, e.g. {\"agent_box\": \"<box>\"}"}
+		}
+	}
+	return want, nil
+}
+
+// laneTopicsAnswer answers a topics read: one state per asked id, in the
+// asked order, each from one, the op's one-topic code. The frame is checked
+// before any read; an id that is neither a uuid nor 8 hex resolves to no
+// topic, so it answers full "" without one.
+func (s *Server) laneTopicsAnswer(ctx context.Context, sc *laneScope, want laneStateWant,
+	one func(context.Context, *laneScope, string) (laneTopicState, *issueErr)) (laneAnswer, *issueErr) {
+	ids := *want.Topics
+	if want.Topic != "" {
+		return laneAnswer{}, &issueErr{http.StatusBadRequest, "bad_frame", "lane: give topic or topics, not both"}
+	}
+	if len(ids) == 0 || len(ids) > laneTopicsMax {
+		return laneAnswer{}, &issueErr{http.StatusBadRequest, "bad_frame", "lane: topics must name 1 to 200 ids"}
+	}
+	out := laneAnswer{Fleet: sc.fleet, Lanes: []LaneRow{}, Topics: make([]laneTopicState, 0, len(ids))}
+	for _, id := range ids {
+		st := laneTopicState{Topic: id}
+		if uuidRe.MatchString(id) || store.TopicPrefixRe.MatchString(id) {
+			var ae *issueErr
+			if st, ae = one(ctx, sc, id); ae != nil {
+				return laneAnswer{}, ae
+			}
+		}
+		out.Topics = append(out.Topics, st)
+	}
+	return out, nil
+}
 
 // laneArchived answers the live lanes whose topic is archived.
 func (s *Server) laneArchived(ctx context.Context, x *session, f wire.Frame, now time.Time) (laneAnswer, *issueErr) {
-	var want struct {
-		AgentBox string `json:"agent_box"`
-		Topic    string `json:"topic"`
+	want, ae := laneWant(f)
+	if ae != nil {
+		return laneAnswer{}, ae
 	}
-	if len(f.Lane) > 0 && string(f.Lane) != "null" {
-		if err := json.Unmarshal(f.Lane, &want); err != nil {
-			return laneAnswer{}, &issueErr{http.StatusBadRequest, "bad_frame", "lane must be an object, e.g. {\"agent_box\": \"<box>\"}"}
-		}
+	sc := &laneScope{s: s, tenant: x.tenant, fleet: f.Fleet}
+	if want.Topics != nil {
+		return s.laneTopicsAnswer(ctx, sc, want, s.laneTopicArchivedState)
 	}
 	if want.Topic != "" {
-		return s.laneOneTopicArchived(ctx, x, f.Fleet, want.Topic)
+		return s.laneOneTopicArchived(ctx, sc, want.Topic)
 	}
 	ls, err := s.o.Store.ListFleetLanes(ctx, x.tenant, f.Fleet, now)
 	if err != nil {
@@ -57,7 +161,7 @@ func (s *Server) laneArchived(ctx context.Context, x *session, f wire.Frame, now
 		}
 		at, seen := stamp[l.Topic]
 		if !seen {
-			if at, err = s.laneTopicArchivedAt(ctx, x.tenant, l.Topic); err != nil {
+			if at, err = s.laneTopicArchivedAt(ctx, sc, l.Topic); err != nil {
 				s.o.Log.Error().Err(err).Str("fleet", f.Fleet).Msg("fleet lane topic archive read")
 				return laneAnswer{}, &issueErr{http.StatusInternalServerError, "internal", "lane map unavailable"}
 			}
@@ -75,55 +179,58 @@ func (s *Server) laneArchived(ctx context.Context, x *session, f wire.Frame, now
 
 // laneOneTopicArchived answers the stamp of one topic, none when it is live or
 // names no single topic.
-func (s *Server) laneOneTopicArchived(ctx context.Context, x *session, fleet, topic string) (laneAnswer, *issueErr) {
-	out := laneAnswer{Fleet: fleet, Lanes: []LaneRow{}}
-	full, ae := s.laneTopic(ctx, x.tenant, topic)
+func (s *Server) laneOneTopicArchived(ctx context.Context, sc *laneScope, topic string) (laneAnswer, *issueErr) {
+	st, ae := s.laneTopicArchivedState(ctx, sc, topic)
 	if ae != nil {
 		return laneAnswer{}, ae
 	}
+	return laneAnswer{Fleet: sc.fleet, Lanes: []LaneRow{}, Topic: st.Full, TopicArchivedAt: st.TopicArchivedAt}, nil
+}
+
+// laneTopicArchivedState is one topic's archive answer, the one code of the
+// topic and the topics read: the full id it resolves to ("" for none or two)
+// and its stamp when it is archived.
+func (s *Server) laneTopicArchivedState(ctx context.Context, sc *laneScope, topic string) (laneTopicState, *issueErr) {
+	full, ae := s.laneTopic(ctx, sc.tenant, topic)
+	if ae != nil {
+		return laneTopicState{}, ae
+	}
 	if !uuidRe.MatchString(full) {
-		return out, nil
+		return laneTopicState{Topic: topic}, nil
 	}
-	at, err := s.laneTopicArchivedAt(ctx, x.tenant, full)
+	at, err := s.laneTopicArchivedAt(ctx, sc, full)
 	if err != nil {
-		s.o.Log.Error().Err(err).Str("fleet", fleet).Msg("fleet topic archive read")
-		return laneAnswer{}, &issueErr{http.StatusInternalServerError, "internal", "lane map unavailable"}
+		s.o.Log.Error().Err(err).Str("fleet", sc.fleet).Msg("fleet topic archive read")
+		return laneTopicState{}, &issueErr{http.StatusInternalServerError, "internal", "lane map unavailable"}
 	}
-	out.Topic = full
+	st := laneTopicState{Topic: topic, Full: full}
 	if !at.IsZero() {
-		out.TopicArchivedAt = at.UTC().Format(time.RFC3339)
+		st.TopicArchivedAt = at.UTC().Format(time.RFC3339)
 	}
-	return out, nil
+	return st, nil
 }
 
 // laneTopicArchivedAt is topic's archive stamp, zero for a live or unknown
-// topic: in tenant, else (tenant the operator workspace, and the topic not
-// one of its own) in the first other live workspace that archived it.
-func (s *Server) laneTopicArchivedAt(ctx context.Context, tenant, topic string) (time.Time, error) {
-	at, _, err := s.o.Store.TopicArchived(ctx, tenant, topic, s.o.LobbyTaskID)
+// topic: in the scope's tenant, else (the tenant the operator workspace, and
+// the topic not one of its own) in the first other live workspace that
+// archived it.
+func (s *Server) laneTopicArchivedAt(ctx context.Context, sc *laneScope, topic string) (time.Time, error) {
+	at, _, err := s.o.Store.TopicArchived(ctx, sc.tenant, topic, s.o.LobbyTaskID)
 	if err != nil || !at.IsZero() {
 		return at, err
 	}
 	if d, ok := s.issueDiscussionStore(); ok {
-		own, err := d.TopicsByPrefix(ctx, tenant, topic[:8], 2)
+		own, err := d.TopicsByPrefix(ctx, sc.tenant, topic[:8], 2)
 		if err != nil || slices.Contains(own, topic) {
 			return time.Time{}, err
 		}
 	}
-	op, err := s.operatorTenant(ctx)
-	ws, listed := s.o.Store.(store.OperatorWorkspaces)
-	if err != nil || op == "" || op != tenant || !listed {
-		return time.Time{}, err
-	}
-	all, err := ws.ListWorkspaces(ctx)
+	others, err := sc.elsewhere(ctx)
 	if err != nil {
 		return time.Time{}, err
 	}
-	for _, w := range all {
-		if w.ID == op || !w.ArchivedAt.IsZero() {
-			continue
-		}
-		if at, _, err = s.o.Store.TopicArchived(ctx, w.ID, topic, s.o.LobbyTaskID); err != nil || !at.IsZero() {
+	for _, w := range others {
+		if at, _, err = s.o.Store.TopicArchived(ctx, w, topic, s.o.LobbyTaskID); err != nil || !at.IsZero() {
 			return at, err
 		}
 	}

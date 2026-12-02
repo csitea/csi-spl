@@ -75,6 +75,9 @@ type laneAnswer struct {
 	TopicPausedAt    string `json:"topic_paused_at,omitempty"`
 	TopicPausedBy    string `json:"topic_paused_by,omitempty"`
 	TopicPauseReason string `json:"topic_pause_reason,omitempty"`
+	// Topics answers a lane_op archived or paused that names topics (perf
+	// round 24 row 01): one state per asked id, in the asked order.
+	Topics []laneTopicState `json:"topics,omitempty"`
 }
 
 func laneRow(l store.FleetLane) LaneRow {

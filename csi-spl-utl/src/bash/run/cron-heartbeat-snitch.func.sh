@@ -41,11 +41,19 @@
 # set (daemon down or SILENT tags); the same set is not sent again until it
 # changes or clears.
 #
-# Exit: 0 nothing silent, 1 a SILENT line or no cron daemon, 2 no crontab.
+#   It also checks csi-spl-orc/cnf/box-crons/box-crons.manifest (SPL-7068):
+#   every manifest row must have an active `# csi-spl:box-cron:<name>` line in
+#   the running user's or desk user's crontab; a missing row is MISSING (alerted).
+#
+# Exit: 0 nothing silent/missing, 1 a SILENT/MISSING line or no cron daemon, 2 no crontab.
 #
 # Environment variables:
 #   DRY_RUN: 1 (default) logs the plan only; 0 sends the note and keeps the stamp.
 #   CRON_HB_CRONTAB_FILE: read this file instead of `crontab -l`.
+#   CRON_HB_DESK_CRONTAB_FILE: read this file as the desk user's crontab (tests).
+#   CRON_HB_MANIFEST: box-crons.manifest path to verify (default: the repo's
+#     csi-spl-orc/cnf/box-crons/box-crons.manifest when CRON_HB_CRONTAB_FILE is
+#     unset; "none" disables the manifest check).
 #   CRON_HB_STATE_DIR: state dir (default $SPL_STATE_DIR or ~/.local/state/csi-spl).
 #   CRON_HB_DIR: beat dir (default $CRON_HB_STATE_DIR/heartbeat).
 #   CRON_HB_GRACE_MIN_S: smallest grace in seconds (default 300, so a 1 min job
@@ -387,20 +395,65 @@ _chs_verdicts() {
   return 0
 }
 
+# _chs_desk_tags: active `# csi-spl:<tag>` names in the desk user's crontab
+# (when CRON_HB_DESK_CRONTAB_FILE is set, or SPOOL_DESK_USER differs from us).
+_chs_desk_tags() {
+  local dtab="" du="" benv="${SPOOL_ROOT:-/var/spool-hub}/box.env" line
+  local tag_re='#[[:space:]]*csi-spl:([^[:space:]]+)[[:space:]]*$'
+  if [[ -n "${CRON_HB_DESK_CRONTAB_FILE:-}" ]]; then
+    [[ -r "$CRON_HB_DESK_CRONTAB_FILE" ]] && dtab="$(< "$CRON_HB_DESK_CRONTAB_FILE")"
+  elif [[ -z "${CRON_HB_CRONTAB_FILE:-}" ]]; then
+    du="${SPOOL_DESK_USER:-}"
+    [[ -n "$du" || ! -r "$benv" ]] || du="$(sed -n 's/^SPOOL_DESK_USER=\([A-Za-z0-9._-]*\)$/\1/p' "$benv" | tail -1)"
+    [[ -n "$du" && "$du" != "$(id -un)" ]] && dtab="$(sudo -n crontab -u "$du" -l 2>/dev/null || true)"
+  fi
+  while IFS= read -r line; do
+    [[ "$line" =~ ^[[:space:]]*(#|$) ]] && continue
+    [[ "$line" =~ $tag_re ]] && printf '%s\n' "${BASH_REMATCH[1]}"
+  done <<< "$dtab"
+}
+
+# _chs_missing_manifest: check box-crons.manifest rows against the installed
+# crontabs (running user + desk user). Fills caller's count[MISSING], missing
+# and missing_lines (SPL-7068).
+_chs_missing_manifest() {
+  local man="${CRON_HB_MANIFEST:-}" line name t
+  if [[ -z "$man" && -z "${CRON_HB_CRONTAB_FILE:-}" ]]; then
+    man="$(dirname "${BASH_SOURCE[0]}")/../../../../csi-spl-orc/cnf/box-crons/box-crons.manifest"
+  fi
+  [[ -n "$man" && "$man" != none && -r "$man" ]] || return 0
+  local -A have=()
+  for t in "${_CHS_TAGS[@]}"; do have[$t]=1; done
+  while IFS= read -r t; do [[ -n "$t" ]] && have[$t]=1; done < <(_chs_desk_tags)
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    [[ "$line" =~ ^[[:space:]]*(#|$) ]] && continue
+    name="${line%%|*}"
+    name="${name#"${name%%[![:space:]]*}"}"; name="${name%"${name##*[![:space:]]}"}"
+    [[ -n "$name" ]] || continue
+    [[ -n "${have[box-cron:$name]:-}" ]] && continue
+    count[MISSING]=$(( ${count[MISSING]:-0} + 1 ))
+    printf '%-9s %-40s manifest=%s\n' "MISSING" "box-cron:$name" "$man"
+    missing+=("box-cron:$name")
+    missing_lines+=("  - box-cron:$name: in box-crons.manifest, no active crontab line")
+  done < "$man"
+  return 0
+}
+
 # _chs_alert: clear the stamp on a clean run (return 0), else print the CRON
-# SILENT body and send it once per new set (DRY_RUN=0); return 1.
+# SILENT/MISSING body and send it once per new set (DRY_RUN=0); return 1.
 _chs_alert() {
-  if [[ "$daemon" != "down" && ${#silent[@]} -eq 0 ]]; then
+  if [[ "$daemon" != "down" && ${#silent[@]} -eq 0 && ${#missing[@]} -eq 0 ]]; then
     [[ "$dry" == "0" && -f "$stamp_file" ]] && rm -f "$stamp_file"
     return 0
   fi
 
-  local state="daemon=$daemon silent=${silent[*]}"
-  local body sl=""
+  local state="daemon=$daemon silent=${silent[*]} missing=${missing[*]}"
+  local body sl="" ml="" advice="read the job log and the crontab on the box; this check restarts nothing."
   (( ${#silent_lines[@]} )) && sl="$(printf '%s\n' "${silent_lines[@]}")"$'\n'
-  body=$(printf 'CRON SILENT (no action taken)\nBox: %s\nCron daemon: %s\nSilent jobs: %d\n%sAdvice: read the job log and the crontab on the box; this check restarts nothing.\n' \
-    "$box_name" "$daemon" "${#silent[@]}" "$sl")
-  do_log "WARN cron silent: daemon=$daemon silent=${#silent[@]}"
+  (( ${#missing_lines[@]} )) && { ml="$(printf 'Missing manifest crons: %d\n' "${#missing[@]}")$(printf '%s\n' "${missing_lines[@]}")"$'\n'; advice="run do_install_box_crons (DRY_RUN=0) for missing manifest rows and check silent job logs; this check changes nothing."; }
+  body=$(printf 'CRON SILENT (no action taken)\nBox: %s\nCron daemon: %s\nSilent jobs: %d\n%s%sAdvice: %s\n' \
+    "$box_name" "$daemon" "${#silent[@]}" "$sl" "$ml" "$advice")
+  do_log "WARN cron health: daemon=$daemon silent=${#silent[@]} missing=${#missing[@]}"
   printf '%s\n' "$body"
 
   local prev=""
@@ -447,14 +500,15 @@ do_cron_heartbeat_snitch() {
 
   # 2. Every beat and log mtime in one stat call. 3. The cron daemon.
   local -A mtime=() count=()
-  local daemon silent=() silent_lines=()
+  local daemon silent=() silent_lines=() missing=() missing_lines=()
   _chs_mtimes
   _chs_daemon
 
-  # 4. One verdict per line, the summary, then the alert and its stamp.
+  # 4. One verdict per line, manifest parity, summary, then alert and stamp.
   _chs_verdicts
+  _chs_missing_manifest
   local ms=$(( (${EPOCHREALTIME/[.,]/} - t0) / 1000 ))
-  do_log "INFO cron-heartbeat-snitch: lines=${#_CHS_TAGS[@]} ok=${count[OK]:-0} silent=${count[SILENT]:-0} log_ok=${count[LOG-OK]:-0} log_stale=${count[LOG-STALE]:-0} no_data=${count[NO-DATA]:-0} boot=${count[BOOT]:-0} unsched=${count[UNSCHED]:-0} daemon=$daemon hb_dir=$hb_dir elapsed_ms=$ms"
+  do_log "INFO cron-heartbeat-snitch: lines=${#_CHS_TAGS[@]} ok=${count[OK]:-0} silent=${count[SILENT]:-0} log_ok=${count[LOG-OK]:-0} log_stale=${count[LOG-STALE]:-0} no_data=${count[NO-DATA]:-0} boot=${count[BOOT]:-0} unsched=${count[UNSCHED]:-0} missing=${count[MISSING]:-0} daemon=$daemon hb_dir=$hb_dir elapsed_ms=$ms"
   _chs_alert
 }
 

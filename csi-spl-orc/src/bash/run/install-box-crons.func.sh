@@ -29,7 +29,7 @@
 # @description desk user, or the running user is it: one crontab, as before.
 # @description The desk user's crontab is written first.
 # @description Dry run unless DRY_RUN=0 (prints the crontab diff).
-# @param BOX_CRONS_ACTION (optional) - install (default) | remove (drops the
+# @param BOX_CRONS_ACTION (optional) - install (default) | check (fails 1 when any manifest row has no crontab line) | remove (drops the
 # @param   tagged lines only; it never puts an engine line back)
 # @param BOX_CRONS_ONLY (optional) - space/comma-separated row names; default
 # @param   every row (and any stale `csi-spl:box-cron:` line is dropped)
@@ -54,7 +54,7 @@ do_install_box_crons() {
   local -a names=() scheds=() scripts=() logs=() repls=() ases=() sel=() bsel=() dsel=()
   local i missing="" du dct
   [[ "$dry" == 0 || "$dry" == 1 ]] || { do_log "FATAL DRY_RUN must be 0 or 1, got: '$dry'"; return 1; }
-  case "$act" in install|remove) ;; *) do_log "FATAL BOX_CRONS_ACTION must be install or remove, got: '$act'"; return 1 ;; esac
+  case "$act" in install|check|remove) ;; *) do_log "FATAL BOX_CRONS_ACTION must be install, check or remove, got: '$act'"; return 1 ;; esac
   if [[ -z "$state" ]]; then
     declare -F spl_run_paths >/dev/null || source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../../lib/bash/funcs/spl-run-paths.func.sh"
     spl_run_paths && state="${SPL_VAR_APP_DIR:-}"
@@ -62,6 +62,9 @@ do_install_box_crons() {
   fi
   box_crons_read_manifest "$man" || return 1
   box_crons_select "$only" || return 1
+  if [[ "$act" == check ]]; then
+    box_crons_check "$ct"; return $?
+  fi
   if [[ "$act" == install ]]; then
     declare -F cron_refuse_linked_worktree >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/../../../lib/bash/funcs/cron-tagged-line.func.sh" || return 1
     cron_refuse_linked_worktree "$dry" "${BOX_CRONS_ALLOW_WORKTREE:-0}" "install" "the paths below" || return 1
@@ -86,6 +89,37 @@ do_install_box_crons() {
   box_crons_apply "$ct" "${du:+ ($(id -un))}" "${bsel[@]}" || return 1
   [[ "$dry" == 1 ]] && { do_log "OK DRY_RUN nothing was touched. Re-run with DRY_RUN=0."; return 0; }
   do_log "OK the box crons are $([[ "$act" == install ]] && echo "installed (${#sel[@]} row(s)${du:+, ${#dsel[@]} as $du})" || echo removed)"
+}
+
+# box_crons_check <crontab cmd> - read-only parity check (SPL-7068): fails
+# (rc 1) when any selected manifest row has no active `# csi-spl:box-cron:<name>`
+# line in either the running user's or the desk user's crontab.
+box_crons_check() {
+  local c="$1" du dct tab="" dtab="" line i miss="" n_miss=0
+  local tag_re=' # csi-spl:box-cron:([a-z0-9-]+)$'
+  local -A have=()
+  du="$(box_crons_desk_user)" || return 1
+  tab="$($c -l 2>/dev/null || true)"
+  if [[ -n "$du" ]]; then
+    dct="${BOX_CRONS_DESK_CRONTAB:-sudo -n crontab -u $du}"
+    dtab="$($dct -l 2>/dev/null || true)"
+  fi
+  while IFS= read -r line; do
+    [[ "$line" =~ ^[[:space:]]*(#|$) ]] && continue
+    [[ "$line" =~ $tag_re ]] && have[${BASH_REMATCH[1]}]=1
+  done < <(printf '%s\n%s\n' "$tab" "$dtab")
+  for i in "${sel[@]}"; do
+    [[ -n "${have[${names[$i]}]:-}" ]] && continue
+    echo "MISSING box-cron:${names[$i]}"
+    miss+=" ${names[$i]}"
+    n_miss=$((n_miss + 1))
+  done
+  if (( n_miss > 0 )); then
+    do_log "FAIL box-crons check: $n_miss manifest row(s) missing from crontab:$miss"
+    return 1
+  fi
+  do_log "OK box-crons check: all ${#sel[@]} manifest row(s) installed"
+  return 0
 }
 
 # box_crons_desk_user - the user whose crontab takes the `desk` rows:

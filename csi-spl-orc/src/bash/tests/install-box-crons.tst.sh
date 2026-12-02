@@ -296,5 +296,20 @@ out="$(cron_env SPL_RUN_PATHS_TOP="$T/b/o/a" bash -x "$PROJ_ROOT/src/bash/script
 [ "$rc" -eq 0 ] && grep -qF "ls '$T/var/o/a/reverse-tunnel/*.conf'" <<<"$out" && ! grep -q FATAL <<<"$out" \
   && pass "10. reverse-tunnel-cron.sh from a tree reads <var>/<org>/<app>/reverse-tunnel" || fail "10. reverse-tunnel derive (rc $rc: $out)"
 
+
+# 11. SPL-7068: BOX_CRONS_ACTION=check fails (rc 1) when any manifest row is
+# missing from the running user's + desk user's crontabs, and passes (rc 0)
+# when every selected row has an active crontab line.
+cp "$T/crontab.orig" "$CT"; inst DRY_RUN=0 >/dev/null
+out="$(inst BOX_CRONS_ACTION=check)"; rc=$?
+[ "$rc" -eq 0 ] && grep -q 'OK box-crons check: all .* manifest row(s) installed' <<<"$out"   && pass "11a. BOX_CRONS_ACTION=check passes (rc 0) when every manifest row is installed" || fail "11a. check ok (rc $rc: $out)"
+grep -v ' # csi-spl:box-cron:paused-seats-free$' "$CT" >"$T/ct11.tmp"; cp "$T/ct11.tmp" "$CT"
+out="$(inst BOX_CRONS_ACTION=check)"; rc=$?
+[ "$rc" -eq 1 ] && grep -q '^MISSING box-cron:paused-seats-free$' <<<"$out" && grep -q 'FAIL box-crons check: 1 manifest row(s) missing' <<<"$out"   && pass "11b. BOX_CRONS_ACTION=check fails (rc 1) and names paused-seats-free when missing" || fail "11b. check missing (rc $rc: $out)"
+# 11c. split across box + desk crontabs passes
+echo "* * * * * /bin/bash '/x/paused-seats-free-cron.sh' >> '/x/cron.log' 2>&1 # csi-spl:box-cron:paused-seats-free" >"$DCT"
+out="$(inst BOX_CRONS_ACTION=check SPOOL_BOX_ENV="$T/box.env" BOX_CRONS_DESK_CRONTAB="$T/fake-desk-crontab")"; rc=$?
+[ "$rc" -eq 0 ] && pass "11c. BOX_CRONS_ACTION=check reads both box and desk crontabs" || fail "11c. check split (rc $rc: $out)"
+
 echo "install-box-crons: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

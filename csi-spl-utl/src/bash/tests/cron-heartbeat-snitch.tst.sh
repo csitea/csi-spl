@@ -277,7 +277,7 @@ fi
 # 15. Default source: crontab -l only
 export CT_ARGS="$T/crontab.args" CT_TAB="$TAB"
 fresh_all
-out=$(PATH="$BIN_DIR:$PATH" CRON_HB_CRONTAB_FILE="" run_check 1 2>&1); rc=$?
+out=$(PATH="$BIN_DIR:$PATH" CRON_HB_CRONTAB_FILE="" CRON_HB_MANIFEST=none run_check 1 2>&1); rc=$?
 if [[ $rc -eq 0 && "$(sort -u "$CT_ARGS")" == "-l" && "$out" == *"lines=4 "* ]]; then
   pass "15. without CRON_HB_CRONTAB_FILE it runs only 'crontab -l' (read-only)"
 else
@@ -353,6 +353,48 @@ if [[ $b1 -eq 0 && "$(cat "$T/hb3/five")" =~ $seam_re && $b2 -eq 0 && "$(cat "$T
   pass "19. --beat writes susp=<suspended s> boot=<boot id>, from the seam and from the real clocks"
 else
   fail "19. beat fields (b1=$b1 b2=$b2, seam=$(cat "$T/hb3/five" 2>&1), real=$(cat "$T/hb4/five" 2>&1))"
+fi
+
+
+# 20. SPL-7068 Fix 1: manifest parity check fails when any box-crons.manifest
+# row has no active crontab line (checks running user + desk user crontabs).
+MAN20="$T/box-crons.manifest"
+cat > "$MAN20" << 'EOF_M20'
+# fixture manifest
+gc                | * * * * * | src/bash/scripts/gc-cron.sh               | gc/cron.log               |
+paused-seats-free | * * * * * | src/bash/scripts/paused-seats-free-cron.sh | paused-seats-free/cron.log | | desk
+EOF_M20
+fresh_all
+rm -f "$SEND_LOG" "$STAMP_FILE"
+out=$(CRON_HB_MANIFEST="$MAN20" run_check 0 2>&1); rc=$?
+if [[ $rc -eq 1 && "$out" == *"MISSING   box-cron:paused-seats-free"* && "$out" == *"missing=1"* ]]    && grep -q "Missing manifest crons: 1" "$SEND_LOG" && grep -q "box-cron:paused-seats-free" "$SEND_LOG"; then
+  pass "20a. missing manifest row (paused-seats-free) -> MISSING, exits 1, alerts orchestrator"
+else
+  fail "20a. missing manifest row (rc=$rc, out=$out, send=$(cat "$SEND_LOG" 2>&1))"
+fi
+# 20b. when the desk user's crontab holds paused-seats-free -> exits 0, missing=0
+DTAB20="$T/desk-crontab"
+echo "* * * * * /bin/bash '/x/paused-seats-free-cron.sh' >> '/var/x/cron.log' 2>&1 # csi-spl:box-cron:paused-seats-free" > "$DTAB20"
+out=$(CRON_HB_MANIFEST="$MAN20" CRON_HB_DESK_CRONTAB_FILE="$DTAB20" run_check 0 2>&1); rc=$?
+if [[ $rc -eq 0 && "$out" == *"missing=0"* && "$out" != *"MISSING"* ]]; then
+  pass "20b. manifest row present in desk crontab -> exits 0, missing=0"
+else
+  fail "20b. desk crontab row (rc=$rc, out=$out)"
+fi
+# 20c. commented-out line in crontab still counts as MISSING
+echo "#* * * * * /bin/bash '/x/paused-seats-free-cron.sh' >> '/var/x/cron.log' 2>&1 # csi-spl:box-cron:paused-seats-free" > "$DTAB20"
+out=$(CRON_HB_MANIFEST="$MAN20" CRON_HB_DESK_CRONTAB_FILE="$DTAB20" run_check 1 2>&1); rc=$?
+if [[ $rc -eq 1 && "$out" == *"MISSING   box-cron:paused-seats-free"* ]]; then
+  pass "20c. commented-out manifest row still reads MISSING and exits 1"
+else
+  fail "20c. commented row (rc=$rc, out=$out)"
+fi
+# 20d. RED CONTROL: CRON_HB_MANIFEST=none skips the manifest check (exits 0 despite missing row)
+out=$(CRON_HB_MANIFEST=none run_check 1 2>&1); rc=$?
+if [[ $rc -eq 0 && "$out" != *"MISSING"* ]]; then
+  pass "20d. RED CONTROL: with CRON_HB_MANIFEST=none, missing row is not flagged (rc 0)"
+else
+  fail "20d. red control (rc=$rc, out=$out)"
 fi
 
 echo "=========================================="

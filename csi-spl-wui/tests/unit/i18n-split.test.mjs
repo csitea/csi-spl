@@ -39,6 +39,14 @@ describe('first-screen graph', () => {
       assert.ok(!reached.has(p), p)
     }
   })
+  it('never follows a type-only import: the status check prompt reader reaches the doc export, not the doc view client (SPL-7082)', () => {
+    /* -doctree-export.ts holds `import type { DocItem } from './-doctree-api'`; following it put the doc
+       view's ws_doctree.* keys in core and ci_home_gzip_kb over its ceiling (352.4 > 352.1) */
+    assert.ok(reached.has('utils/ai-prompt-doc.ts'))
+    assert.ok(reached.has('components/workspace-docs/-doctree-export.ts'))
+    assert.ok(!reached.has('components/workspace-docs/-doctree-api.ts'))
+    assert.equal(keep.has('ws_doctree.menu.add_sibling'), false)
+  })
 })
 
 describe('key literals', () => {

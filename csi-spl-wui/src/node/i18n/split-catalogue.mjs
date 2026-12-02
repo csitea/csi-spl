@@ -65,6 +65,9 @@ function componentName(file) {
 }
 
 const IMPORT_RE = /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)["'`]([^"'`]+)["'`]/g
+// `import type { X } from` / `export type { X } from` load nothing at run time:
+// a type import is not an edge (its module's keys stay out of core).
+const TYPE_IMPORT_RE = /\b(?:import|export)\s+type\s+[^;"'`]*?\bfrom\s*["'`][^"'`]+["'`]/g
 const EXPORT_RE = /\bexport\s+(?:default\s+)?(?:async\s+)?(?:function\*?|const|let|class)\s+([A-Za-z_$][\w$]*)/g
 
 function resolveImport(from, spec) {
@@ -113,7 +116,7 @@ export function firstScreenFiles() {
     seen.add(f)
     const src = text.get(f)
     const next = []
-    for (const m of src.matchAll(IMPORT_RE)) next.push(resolveImport(f, m[1]))
+    for (const m of src.replace(TYPE_IMPORT_RE, '').matchAll(IMPORT_RE)) next.push(resolveImport(f, m[1]))
     for (const m of src.matchAll(/<(?:Lazy|lazy-)?([A-Za-z][\w-]*)/g)) next.push(comps.get(m[1]))
     for (const m of src.matchAll(/resolveComponent\(\s*["'](?:Lazy)?([\w-]+)["']/g)) next.push(comps.get(m[1]))
     for (const m of src.matchAll(/\b([A-Za-z_$][\w$]{3,})\s*\(/g)) next.push(autos.get(m[1]))

@@ -15,6 +15,9 @@ import (
 // lane_op paused (spec 179 3.3.2 step 1, 7.1, row B2): the live lanes of the
 // fleet whose topic is paused, read only. The box action
 // do_spl_paused_seats_free (row B5) stops each one it hosts at a safe point.
+// It also answers the live lanes of a topic that is not paused but has a
+// young Free up resources / Close lane request (spec 186 7.1.9,
+// box_lane_free.go), with topic_free_* fields and no topic_paused_at.
 // It is lane_op archived's twin (box_lane_archived.go):
 //   - the frame's lane object may name agent_box: only that box's rows;
 //   - a row's topic is read in the session's tenant first and, for a box of
@@ -64,7 +67,7 @@ func (s *Server) lanePaused(ctx context.Context, x *session, f wire.Frame, now t
 		return laneAnswer{}, &issueErr{http.StatusInternalServerError, "internal", "lane map unavailable"}
 	}
 	out := laneAnswer{Fleet: f.Fleet, Lanes: []LaneRow{}}
-	seen := map[string]lanePause{}
+	seen, freeSeen := map[string]lanePause{}, map[string]*store.TopicFree{}
 	stopAfter := map[string]int{}
 	for _, l := range ls {
 		if !store.LaneOpen(l.State) || !uuidRe.MatchString(l.Topic) || (want.AgentBox != "" && l.AgentBox != want.AgentBox) {
@@ -79,6 +82,9 @@ func (s *Server) lanePaused(ctx context.Context, x *session, f wire.Frame, now t
 			seen[l.Topic] = lp
 		}
 		if !lp.p.Paused() {
+			if r, ok := s.laneFreeRow(ctx, sc, l, now, freeSeen); ok {
+				out.Lanes = append(out.Lanes, r)
+			}
 			continue
 		}
 		r := laneRow(l)

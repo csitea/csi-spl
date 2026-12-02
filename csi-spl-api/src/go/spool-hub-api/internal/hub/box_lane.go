@@ -67,6 +67,11 @@ type LaneRow struct {
 	// pause_stop_after_min (store/pause_stop.go): the minutes after the pause
 	// the box stops a lane still running. lane_op paused rows only.
 	PauseStopAfterMin int `json:"pause_stop_after_min,omitempty"`
+	// A free-up request on a topic that is not paused, on a lane_op paused
+	// answer only (spec 186 7.1.9, box_lane_free.go): no topic_paused_at.
+	TopicFreeAt    string `json:"topic_free_at,omitempty"`
+	TopicFreeBy    string `json:"topic_free_by,omitempty"`
+	TopicFreeScope string `json:"topic_free_scope,omitempty"`
 }
 
 // laneAnswer is the reply object.

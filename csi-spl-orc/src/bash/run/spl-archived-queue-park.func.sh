@@ -33,7 +33,9 @@
 # @description The journal line turns restored and names the new ask.
 # @description LANES (every box): a live lane here whose open lane issue
 # @description (<spool root>/<id>/lifetime/issue, no issue-end) is archived is
-# @description NAMED in one blocker to the orchestrator with the close command;
+# @description NAMED in one blocker to the orchestrator with the close command,
+# @description unless that issue is done: a landing closed it and the epic's
+# @description auto-close archived it, the lane waits for its ACCEPTED (SPL-7106);
 # @description this code never closes a lane. A role seat (001-003) and a seat
 # @description that answers a whole workspace (do_spl_archived_seats_free's
 # @description rule) are skipped. A lane is named once per (id, key).
@@ -121,14 +123,16 @@ spl_park_issue_why() {  # ROW
     { do_log "WARN ask $(jq -r '.ask_id[0:8]' <<<"$1"): lane-issue.inc.sh could not be loaded, its issue state is unknown: not parked" >&2; return 2; }
   key="$(li_key_from_brief "$brief")" || return 1
   case "$(spl_park_key_state "$key")" in
-    archived) printf 'issue archived: %s is archived on the hub, so this row is not placed; parked (SPL-7085): it rejoins the back of its priority band once the issue is put back\tissue:%s' "$key" "$key" ;;
+    archived|landed) printf 'issue archived: %s is archived on the hub, so this row is not placed; parked (SPL-7085): it rejoins the back of its priority band once the issue is put back\tissue:%s' "$key" "$key" ;;
     failed) do_log "WARN ask $(jq -r '.ask_id[0:8]' <<<"$1"): the hub state of its issue $key could not be read: not parked" >&2; return 2 ;;
     *) return 1 ;;
   esac
 }
 
-# The hub's state of issue KEY: archived, live, gone (not_found: deleted or
-# never filed) or failed (no answer, or one with no status line).
+# The hub's state of issue KEY: archived, landed (archived with status done:
+# a lane's landing closed it and its epic's auto-close archived the tree,
+# SPL-7106), live, gone (not_found: deleted or never filed) or failed (no
+# answer, or one with no status line).
 spl_park_key_state() {  # KEY
   local out st
   out="$(li_hub_read "$1")"
@@ -138,7 +142,7 @@ spl_park_key_state() {  # KEY
     return 0
   fi
   if awk -F'\t' -v k="$1" '$1 == "issue-status" && $2 == k && ($4 == "archived" || $4 == "auto-closed") { f = 1 } END { exit !f }' <<<"$out"; then
-    echo archived
+    if [[ "$st" == "done" ]]; then echo landed; else echo archived; fi
   else
     echo live
   fi
@@ -326,6 +330,7 @@ spl_park_lanes() {  # DRY
     key="$(head -1 "$root/$id/lifetime/issue")"
     case "$(spl_park_key_state "$key")" in
       archived) ;;
+      landed) do_log "INFO $id: its issue $key is done and archived by its landing, it waits for its ACCEPTED: not named"; continue ;;
       failed) do_log "WARN $id: the hub state of its issue $key could not be read: not named"; continue ;;
       *) continue ;;
     esac

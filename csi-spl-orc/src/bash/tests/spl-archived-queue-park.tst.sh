@@ -241,12 +241,14 @@ out="$(park pc DRY_RUN=0 2>&1)"
 
 # 3. LANES ---------------------------------------------------------------------
 R="$T/pc/spool"
-for id in c-801 c-802 c-001 c-803 c-804 c-805; do mkdir -p "$R/$id/lifetime"; done
+for id in c-801 c-802 c-001 c-803 c-804 c-805 c-806 c-807; do mkdir -p "$R/$id/lifetime"; done
 echo SPL-70 >"$R/c-801/lifetime/issue"; echo SPL-71 >"$R/c-802/lifetime/issue"; echo SPL-70 >"$R/c-001/lifetime/issue"
 echo SPL-70 >"$R/c-803/lifetime/issue"; echo SPL-70 >"$R/c-804/lifetime/issue"; touch "$R/c-804/lifetime/issue-end"
 echo SPL-72 >"$R/c-805/lifetime/issue"
-printf 'SPL-70\twip\tarchived\nSPL-71\twip\nSPL-72\tonhold\tarchived\n' >"$T/issues.tsv"
-printf '0 c-801\n0 c-802\n0 c-001\n0 c-803\n0 c-804\n0 c-805\n' >"$T/panes.txt"
+# SPL-7106: c-806 landed (done, archived by its epic's auto-close), waits for its ACCEPTED; c-807's was dropped (diss) and archived
+echo SPL-73 >"$R/c-806/lifetime/issue"; echo SPL-74 >"$R/c-807/lifetime/issue"
+printf 'SPL-70\twip\tarchived\nSPL-71\twip\nSPL-72\tonhold\tarchived\nSPL-73\tdone\tarchived\nSPL-74\tdiss\tarchived\n' >"$T/issues.tsv"
+printf '0 c-801\n0 c-802\n0 c-001\n0 c-803\n0 c-804\n0 c-805\n0 c-806\n0 c-807\n' >"$T/panes.txt"
 printf 'c-803 t1/box-desk\nc-803 t2/box-desk\nc-805 t1/box-desk\n' >"$T/desks.txt"
 : >"$T/send.log"
 out="$(park pc DRY_RUN=0 2>&1)"
@@ -255,6 +257,10 @@ b="$(grep ' orchestrator blocker archived-issue-lanes ' "$T/send.log")"
   pass "LANES: the live lanes on an archived issue are named in ONE blocker to the orchestrator" || fail "lanes blocker: $out | $(cat "$T/send.log")"
 ! grep -qE -- '- (c-802|c-001|c-803|c-804),' <<<"$b" &&
   pass "CONTROL: a live issue, a role seat, a seat on 2 workspaces and an ended issue are not named" || fail "lanes named too much: $b"
+! grep -q -- '- c-806,' <<<"$b" && grep -q "c-806: its issue SPL-73 is done and archived by its landing, it waits for its ACCEPTED: not named" <<<"$out" &&
+  pass "LANES: a lane whose issue its landing closed (done + archived) is not named while it waits for its ACCEPTED (SPL-7106)" || fail "landed lane named: $b | $out"
+grep -q -- '- c-807, issue SPL-74' <<<"$b" &&
+  pass "CONTROL: a lane whose issue was archived while not done (diss) is still named (SPL-7106)" || fail "diss lane not named: $b"
 grep -q "c-803: its issue SPL-70 is archived, but it answers a whole workspace" <<<"$out" &&
   pass "LANES: a workspace-wide seat says why it is never named" || fail "ws line: $out"
 grep -q 'tmux-close-window.sh --agent <id> --retire' <<<"$b" && pass "LANES: the blocker names the close path; the code closes none" || fail "close path: $b"

@@ -66,7 +66,7 @@ func (s *Server) handleTopicFree(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	out, err := s.freeTopic(r.Context(), q, scope)
+	out, err := s.freeTopic(r.Context(), q, scope, "")
 	if err != nil {
 		s.o.Log.Error().Err(err).Str("task", q.task).Msg("topic free store")
 		writeErr(w, http.StatusInternalServerError, "internal", "free-up request not stored")
@@ -123,9 +123,10 @@ func freeScopeBody(w http.ResponseWriter, r *http.Request) (string, bool) {
 	return in.Scope, true
 }
 
-// freeTopic stores the request and posts its notice. It answers the route's
-// body.
-func (s *Server) freeTopic(ctx context.Context, q topicPriorityReq, scope string) (map[string]any, error) {
+// freeTopic stores the request and posts its notice; act names what asked
+// for it: "" (Free up / Close lane), topicActClose or topicActDiscard
+// (topic_close.go), which words the notice. It answers the route's body.
+func (s *Server) freeTopic(ctx context.Context, q topicPriorityReq, scope, act string) (map[string]any, error) {
 	fs, ok := s.o.Store.(store.TopicFreeStore)
 	if !ok {
 		return nil, errNoTopicFrees
@@ -136,17 +137,22 @@ func (s *Server) freeTopic(ctx context.Context, q topicPriorityReq, scope string
 		return nil, err
 	}
 	s.o.Log.Info().Str("tenant", q.t.ID).Str("task", q.task).Str("by", q.from).Str("scope", scope).Msg("topic free")
-	if err := s.postFreeNotice(ctx, q, f); err != nil {
+	if err := s.postFreeNotice(ctx, q, f, act); err != nil {
 		s.o.Log.Warn().Err(err).Str("tenant", q.t.ID).Str("task", q.task).Msg("topic free: notice")
 	}
 	return map[string]any{"task_id": f.TaskID, "scope": f.Scope, "requested_at": rfc(f.RequestedAt), "requested_by": f.RequestedBy}, nil
 }
 
 // freeNoticeText is the visible post of a free-up request.
-func freeNoticeText(f store.TopicFree) string {
+func freeNoticeText(f store.TopicFree, act string) string {
 	when := f.RequestedAt.UTC().Format("2006-01-02 15:04") + " UTC"
 	what := "Resources of this discussion freed"
-	if f.Scope == store.TopicFreeLanes {
+	switch {
+	case act == topicActClose:
+		what = "Discussion closed (archived)"
+	case act == topicActDiscard:
+		what = "Discussion discarded (its open and queued spawn requests declined, archived)"
+	case f.Scope == store.TopicFreeLanes:
 		what = "Lanes of this discussion closed"
 	}
 	return fmt.Sprintf("%s by @%s (%s). Running agents save their work and stop; one still running after 15 minutes is closed. Nothing restarts them.", what, f.RequestedBy, when)
@@ -155,11 +161,11 @@ func freeNoticeText(f store.TopicFree) string {
 // postFreeNotice stores the notice as the acting person's reply in the
 // topic, as postPauseNotice does. Its id is the request's, so a retry
 // stores it once.
-func (s *Server) postFreeNotice(ctx context.Context, q topicPriorityReq, f store.TopicFree) error {
+func (s *Server) postFreeNotice(ctx context.Context, q topicPriorityReq, f store.TopicFree, act string) error {
 	at := f.RequestedAt
-	id := uid.FromSeed("spool-topic-free:" + q.t.ID + ":" + q.task + ":" + f.Scope + ":" + at.Format(time.RFC3339Nano))
+	id := uid.FromSeed("spool-topic-free:" + q.t.ID + ":" + q.task + ":" + f.Scope + act + ":" + at.Format(time.RFC3339Nano))
 	m := &msg.Message{V: s.writeVersion(), MsgID: id, TaskID: q.task, TS: at.Format(time.RFC3339),
-		From: q.from, To: BroadcastID, Kind: "note", Body: freeNoticeText(f), Files: []msg.Attachment{}}
+		From: q.from, To: BroadcastID, Kind: "note", Body: freeNoticeText(f, act), Files: []msg.Attachment{}}
 	if err := m.Validate(); err != nil {
 		return err
 	}

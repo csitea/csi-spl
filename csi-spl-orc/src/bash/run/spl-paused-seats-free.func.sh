@@ -359,7 +359,9 @@ spl_paused_send() {
   from="${PAUSED_SEATS_FROM:-$(spl_role_seat 1)}"
   errf="$(mktemp)" || return 1
   PAUSED_LAST_MSG_ID=""
-  out="$(SPOOL_ROOT="${SPOOL_ROOT:-/var/spool-hub}" ${SPL_SPOOL:+SPOOL_BIN="$SPL_SPOOL"} \
+  local -a send_env=(SPOOL_ROOT="${SPOOL_ROOT:-/var/spool-hub}")
+  [[ -n "${SPL_SPOOL:-}" ]] && send_env+=(SPOOL_BIN="$SPL_SPOOL")
+  out="$(env "${send_env[@]}" \
     bash "$send" --from "$from" --to "$2" --kind "$1" --task "$3" --body "$4" 2>"$errf" 6>&- 7>&- 8>&- 9>&-)" || rc=$?
   err="$(tr '\r\n' '  ' <"$errf" | sed -E 's/[[:space:]]+/ /g; s/^ //; s/ $//' | cut -c1-300)"
   rm -f "$errf"

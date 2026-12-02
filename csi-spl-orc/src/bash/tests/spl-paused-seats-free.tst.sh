@@ -500,6 +500,16 @@ if grep -q 'DRAIN c-914 .*PAUSED sent (msg_id [0-9a-f]\{8\})' <<<"$out" &&
    grep -q '"body": *"PAUSED: discussion' "$S3/c-914/inbox"/*.json 2>/dev/null; then
   pass "11e real spool-send.sh same-box send delivers PAUSED into inbox with msg_id"
 else fail "11e: $out // $(ls -la "$S3/c-914/inbox" 2>&1)"; fi
+# 11f. Regression for live Cause 2 root cause: when SPL_SPOOL is set (as spl_lane_init
+# sets it in production), spl_paused_send must pass SPOOL_BIN via env (not as a
+# parameter expansion in command position, which failed with rc 127).
+rm -f "$S3/c-914/inbox"/*.json
+out="$(SPOOL_TEST=1 SPL_SPOOL="$T/bin/fake-spool" drain3 c-914 PAUSED_SEATS_STATE_DIR="$T/st11f" PAUSED_SEATS_SEND="$PROJ_ROOT/src/bash/features/spawn-agents/scripts/spool-send.sh")"
+if grep -q 'DRAIN c-914 .*PAUSED sent (msg_id [0-9a-f]\{8\})' <<<"$out" &&
+   ! grep -q 'was not sent' <<<"$out" &&
+   grep -q '"body": *"PAUSED: discussion' "$S3/c-914/inbox"/*.json 2>/dev/null; then
+  pass "11f real spool-send.sh with SPL_SPOOL set passes SPOOL_BIN via env (no rc 127)"
+else fail "11f: $out"; fi
 
 # 12. SPL-7068 Fix 3: busy test ignores long-lived MCP servers (@playwright/mcp,
 # spool-mcp.sh, spool mcp, spool mcp-gcp-alerts) and counts pushes, pre-pushes,

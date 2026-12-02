@@ -5,7 +5,8 @@
 #          (SPL-6406).
 #   1. a missing DNS_ZONE / DNS_ZONE_PROJECT / FQDN / IP -> refused (rc 2), no
 #      gcloud call at all
-#   2. a bad IP, TTL or DRY_RUN -> refused (rc 2), no gcloud call
+#   2. a bad IP, TTL or DRY_RUN -> refused (rc 2), no gcloud call; so are a
+#      leading-zero octet and an empty FQDN label, while 0 and 10.0.0.1 pass
 #   3. no SA key for the project -> refused, no gcloud call (CONTROL: the
 #      owner account and the shared config are never a fallback)
 #   4. DRY_RUN unset (the default): the current rrset is read and printed with
@@ -81,6 +82,20 @@ done
 for kv in IP=192.0.2.256 IP=192.0.2 IP=2001:db8::1 "IP=192.0.2.1 " TTL=0 TTL=abc DRY_RUN=2 "FQDN=a b.example.com"; do
   act "$kv"; rc=$?
   [[ $rc -eq 2 && $(ncalls) -eq 0 ]] && pass "'$kv' -> refused (rc 2), no gcloud call" || fail "'$kv': rc=$rc calls=$(ncalls) $(cat "$T/out")"
+done
+
+# 2b. a leading-zero octet or an empty FQDN label -> refused (SPL-7026)
+for kv in IP=010.001.002.003 IP=1.02.3.4 FQDN=a..b. FQDN=.a.b.; do
+  act "$kv"; rc=$?
+  [[ $rc -eq 2 && $(ncalls) -eq 0 ]] && grep -q 'FATAL' "$T/out" \
+    && pass "'$kv' -> refused (rc 2), no gcloud call" || fail "'$kv': rc=$rc calls=$(ncalls) $(cat "$T/out")"
+done
+# 2c. a lone 0 octet and an inner 0 still pass the input check (dry run, rc 0)
+: >"$T/rr"
+for kv in IP=0.0.0.0 IP=10.0.0.1; do
+  act "$kv"; rc=$?
+  [[ $rc -eq 0 ]] && grep -q "would change A example.com.: <none> -> 300 ${kv#IP=}" "$T/out" \
+    && pass "'$kv' -> accepted (dry run, rc 0)" || fail "'$kv' refused: rc=$rc $(cat "$T/out")"
 done
 
 # 3. CONTROL: no key

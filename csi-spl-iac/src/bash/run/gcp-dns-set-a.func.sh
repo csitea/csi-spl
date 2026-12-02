@@ -30,13 +30,15 @@ _spl_dns_set_a_inputs() {
   for v in DNS_ZONE DNS_ZONE_PROJECT FQDN IP; do
     [[ -n "${!v:-}" ]] || { do_log "FATAL $v must be set (no default)"; return 2; }
   done
-  [[ "$IP" =~ ^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})$ ]] ||
+  # an octet is 0 or has no leading zero: 010 reads as octal to some parsers
+  [[ "$IP" =~ ^(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})$ ]] ||
     { do_log "FATAL IP must be an IPv4 address, got: $IP"; return 2; }
   for o in "${BASH_REMATCH[@]:1}"; do
     (( 10#$o <= 255 )) || { do_log "FATAL IP must be an IPv4 address, got: $IP"; return 2; }
   done
   fqdn="${FQDN%.}."
-  [[ "$fqdn" =~ ^[A-Za-z0-9_]([A-Za-z0-9_-]*\.)+$ ]] ||
+  # every label is non-empty: no "a..b." and no leading dot
+  [[ "$fqdn" =~ ^([A-Za-z0-9_][A-Za-z0-9_-]*\.)+$ ]] ||
     { do_log "FATAL FQDN must be one DNS name, got: $FQDN"; return 2; }
   ttl="${TTL:-300}"
   [[ "$ttl" =~ ^[1-9][0-9]*$ ]] || { do_log "FATAL TTL must be a positive integer, got: $ttl"; return 2; }

@@ -4,7 +4,9 @@
 # @description a short window (SPL-1981): per minute the requests, their status
 # @description (2xx / 429 / other 4xx / 5xx), the WebSocket upgrades, the
 # @description distinct callers, the p95 of the non-socket requests, the top
-# @description routes and the "no available instance" errors. Then the callers
+# @description routes and the Cloud Run "no instance" errors ("noinst": either
+# @description wording, the old "no available instance" or the newer "waiting
+# @description too long for an available instance", SPL-7024). Then the callers
 # @description of the window (remote IP + user agent class) ranked by requests,
 # @description with their 429 count. This is what a saturation burst is read
 # @description with: a reconnect storm shows as one caller class jumping, real
@@ -82,6 +84,7 @@ if not isinstance(entries, list) or not entries:
     print("no log entries in the window"); sys.exit(0)
 FOLD = [(re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"), "{id}"),
         (re.compile(r"/[0-9a-f]{32,}(?=/|$)"), "/{hash}"), (re.compile(r"/[0-9]+(?=/|$)"), "/{n}")]
+NOINST = ("no available instance", "waiting too long for an available instance")
 def ua_class(ua):
     u = (ua or "").lower()
     for k in ("spool", "go-http-client", "curl", "python", "node", "playwright", "headlesschrome", "googlehc", "mozilla"):
@@ -101,7 +104,7 @@ for e in entries:
     t0 = min(t0 or ts, ts); t1 = max(t1 or ts, ts)
     m = mins.setdefault(ts[11:16], {"n": 0, "2xx": 0, "429": 0, "4xx": 0, "5xx": 0, "ws": 0, "ips": set(), "ms": [], "routes": {}, "noinst": 0})
     text = e.get("textPayload") or (e.get("jsonPayload") or {}).get("message") or ""
-    if "no available instance" in text:
+    if any(w in text for w in NOINST):
         m["noinst"] += 1
     h = e.get("httpRequest")
     if not h or not h.get("requestUrl"):

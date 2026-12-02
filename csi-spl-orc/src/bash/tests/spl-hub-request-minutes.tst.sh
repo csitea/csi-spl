@@ -9,6 +9,9 @@
 #   3. spl_hub_request_minutes_table gives one row per minute (req, 2xx, 429,
 #      4xx, 5xx, ws, "no available instance", callers, top routes) and the
 #      callers; REQ_JSON_IN summarises a saved read with no gcloud call
+#   3b. noinst counts both Cloud Run wordings, the old "no available
+#      instance" and the newer "waiting too long for an available instance"
+#      (SPL-7024). CONTROL: the old one-wording matcher counts the new text 0
 #   4. spl_hub_run_metrics_table prints one column per series
 #------------------------------------------------------------------------------
 set -uo pipefail
@@ -82,6 +85,26 @@ read -r _ req ok r429 _ _ ws ni ips _ <<<"$(row 07:31)"
 read -r _ req ok r429 _ _ ws ni ips _ <<<"$(row 07:32)"
 [[ "$req $ok $r429 $ws $ni $ips" == "3 1 2 1 1 3" ]] && pass "07:32: 3 req, 2 x 429, 1 no-instance, 3 callers" || fail "07:32 row: $(row 07:32)"
 grep -q '/v1/view/topics/{id}' <<<"$OUT" && pass "ids are folded" || fail "ids not folded: $OUT"
+
+# --- 3b. both "no instance" wordings (SPL-7024) ---------------------------------------
+OLD_TXT='The request was aborted because there was no available instance.'
+NEW_TXT='The request was aborted after waiting too long for an available instance.'
+ni() { # <text>... -> one 429 entry per text, all in minute 07:33; prints that minute's noinst
+  local b="" t
+  for t in "$@"; do
+    b+="${b:+,}{\"timestamp\":\"2026-10-15T07:33:01Z\",\"textPayload\":\"$t\",\"httpRequest\":{\"requestUrl\":\"https://api.example.com/v1/ws\",\"status\":429,\"remoteIp\":\"10.0.0.9\"}}"
+  done
+  SNIPPET='spl_hub_request_minutes_table 3' in_orc <<<"[$b]" 2>&1 | awk '$1 == "07:33" {print $8}'
+}
+[[ "$(ni "$OLD_TXT")" == 1 ]] && pass "3b. old wording counts as noinst" || fail "3b. old wording: noinst=$(ni "$OLD_TXT")"
+[[ "$(ni "$NEW_TXT")" == 1 ]] && pass "3b. new wording counts as noinst" || fail "3b. new wording: noinst=$(ni "$NEW_TXT")"
+[[ "$(ni "$OLD_TXT" "$NEW_TXT" "upstream connect error")" == 2 ]] && pass "3b. both count, an unrelated 429 text does not" || fail "3b. mixed: noinst=$(ni "$OLD_TXT" "$NEW_TXT" "upstream connect error")"
+mkdir -p "$T/oldfn/src/bash/run"
+sed 's/if any(w in text for w in NOINST):/if "no available instance" in text:/' "$FN" >"$T/oldfn/src/bash/run/spl-hub-request-minutes.func.sh"
+old_ni=$(env PROJ_ROOT="$T/oldfn" bash -c 'source "$PROJ_ROOT/src/bash/run/spl-hub-request-minutes.func.sh"; spl_hub_request_minutes_table 3' \
+  <<<"[{\"timestamp\":\"2026-10-15T07:33:01Z\",\"textPayload\":\"$NEW_TXT\"}]" 2>&1 | awk '$1 == "07:33" {print $8}')
+grep -q 'if "no available instance" in text:' "$T/oldfn/src/bash/run/spl-hub-request-minutes.func.sh" && [[ "$old_ni" == 0 ]] \
+  && pass "3b. CONTROL: the old one-wording matcher counts the new text 0" || fail "3b. CONTROL: old matcher noinst=$old_ni"
 grep -qE '^ +3 +1 +1 +10\.0\.0\.1 +go-http-client' <<<"$OUT" && pass "callers: ip + agent class, 429 and ws counted" || fail "callers: $OUT"
 grep -q 'no log entries' <<<"$(SNIPPET='spl_hub_request_minutes_table 3' in_orc <<<'[]' 2>&1)" && pass "empty read said plainly" || fail "empty read"
 grep -q 'no data' <<<"$(SNIPPET='spl_hub_request_minutes_table 3' in_orc <<<'oops' 2>&1)" && pass "non-JSON said plainly" || fail "non-JSON"

@@ -559,11 +559,12 @@ tcw_red_jobs() {
 }
 # A lane that ended its issue onhold because its discussion was paused (spec
 # 179 3.3.2 step 4: lifetime/issue-end "onhold<TAB>discussion paused by ...")
-# exits "paused", never fail:F3: a pause is no vendor failure.
+# exits "paused", never fail:F3: a pause is no vendor failure. So does one
+# whose discussion's resources were freed ("resources freed by ...", SPL-7064).
 tcw_f3_outcome() {
   local wt sha red end
   end="$(sed -n 1p "${SPOOL_ROOT}/${AGENT_ID}/lifetime/issue-end" 2>/dev/null)"
-  if [[ "${end%%$'\t'*}" == onhold && "$end" == *$'\t'"discussion paused"* ]]; then
+  if [[ "${end%%$'\t'*}" == onhold && ( "$end" == *$'\t'"discussion paused"* || "$end" == *$'\t'"resources freed"* ) ]]; then
     end="${end#*$'\t'}"; echo "paused ${end%%$'\t'*}"; return 0
   fi
   wt="$(tcw_lane_worktree)"

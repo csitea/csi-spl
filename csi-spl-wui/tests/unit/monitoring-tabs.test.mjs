@@ -13,7 +13,10 @@ import {
   monitoringTabFor,
   legacyMonitoringPath,
   monitoringStaff,
+  monitoringMeWait,
+  MONITORING_ME_WAIT_MS,
 } from '../../src/utils/monitoring-tabs.mjs'
+import { BOOT_READ_TIMEOUT_MS } from '../../src/utils/fetch-timeouts.mjs'
 import { normalizeMe } from '../../src/utils/access.mjs'
 import { importTs } from './lib/load-ts.mjs'
 const { RAIL_TABS, RAIL_RETIRED, DEFAULT_RAIL_ORDER } = await importTs('src/utils/rail-order.ts')
@@ -292,5 +295,72 @@ describe('monitoring tab bar: 3D folder tabs', () => {
     assert.match(page, /'monitoring-tab--active': active === tab\.id/)
     assert.match(page, /:aria-current="active === tab\.id \? 'page' : undefined"/)
     assert.doesNotMatch(page, /:style=/)
+  })
+})
+
+/* SPL-7045 (spec 153 3.35, N2 of SPL-6995): /monitoring waits on the me read,
+   but never forever: past the bound it lands on the tab of a reader whose me
+   read failed (Agents) */
+describe('monitoring me wait (SPL-7045)', () => {
+  /* a timer the test fires by hand: [ms, fn] per set, cleared ones dropped */
+  const fakeTimer = () => {
+    const due = new Map()
+    let n = 0
+    return { due, set: (fn, ms) => { due.set(++n, [ms, fn]); return n }, clear: (id) => { due.delete(id) } }
+  }
+  const settled = async (p) => { let done = false; void p.then(() => { done = true }); for (let i = 0; i < 5; i++) await Promise.resolve(); return done }
+
+  it('the bound is the boot read budget (BOOT_READ_TIMEOUT_MS, 10 s)', () => {
+    assert.equal(MONITORING_ME_WAIT_MS, BOOT_READ_TIMEOUT_MS)
+    assert.equal(MONITORING_ME_WAIT_MS, 10_000)
+  })
+  it('a me read that never answers: the wait ends at the bound, and the reader lands on Agents', async () => {
+    const t = fakeTimer()
+    const wait = monitoringMeWait(new Promise(() => {}), undefined, MONITORING_ME_WAIT_MS, t)
+    assert.equal(await settled(wait), false, 'not before the bound')
+    assert.deepEqual([...t.due.values()].map(([ms]) => ms), [MONITORING_ME_WAIT_MS])
+    for (const [, fn] of t.due.values()) fn()
+    assert.equal(await settled(wait), true, 'ends at the bound')
+    assert.equal(await wait, false, 'resolves false: the read did not answer in time')
+    assert.equal(monitoringLandingPath({ operator: false, staff: false, operatorReader: false, can: () => true }), '/monitoring/agents')
+  })
+  it('a me read that answers, or fails, ends the wait at once and clears the timer', async () => {
+    for (const read of [Promise.resolve(), Promise.reject(new Error('me 500'))]) {
+      const t = fakeTimer()
+      const wait = monitoringMeWait(read, undefined, MONITORING_ME_WAIT_MS, t)
+      assert.equal(await settled(wait), true)
+      assert.equal(await wait, true)
+      assert.equal(t.due.size, 0, 'timer cleared')
+    }
+  })
+  it('the wait reuses boundedWait (utils/i18n-more-boot.mjs), no timer of its own', () => {
+    const src = read('src/utils/monitoring-tabs.mjs')
+    assert.match(src, /import \{ boundedWait \} from '\.\/i18n-more-boot\.mjs'/)
+    assert.doesNotMatch(src, /Promise\.race/)
+  })
+  it('leaving the page (abort) clears the timer, and the wait never resolves', async () => {
+    const t = fakeTimer()
+    const ac = new AbortController()
+    let answer
+    const wait = monitoringMeWait(new Promise((r) => { answer = r }), ac.signal, MONITORING_ME_WAIT_MS, t)
+    assert.equal(t.due.size, 1)
+    ac.abort()
+    assert.equal(t.due.size, 0, 'timer cleared on abort')
+    answer()
+    assert.equal(await settled(wait), false, 'a late answer sets nothing on a gone page')
+  })
+  it('a signal already aborted arms no timer', async () => {
+    const t = fakeTimer()
+    const ac = new AbortController()
+    ac.abort()
+    const wait = monitoringMeWait(Promise.resolve(), ac.signal, MONITORING_ME_WAIT_MS, t)
+    assert.equal(t.due.size, 0)
+    assert.equal(await settled(wait), false)
+  })
+  it('the page waits through monitoringMeWait with an abort on unmount, not on access.load() alone', () => {
+    const page = read('src/pages/monitoring.vue')
+    assert.match(page, /monitoringMeWait\(access\.load\(\), meWait\.signal\)/)
+    assert.match(page, /onBeforeUnmount\(\(\) => meWait\.abort\(\)\)/)
+    assert.doesNotMatch(page, /access\.load\(\)\.finally/)
   })
 })

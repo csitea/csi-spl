@@ -833,6 +833,8 @@ What is built:
   (`csi-spl-wui/src/utils/monitoring-tabs.mjs`), for the same readers as
   Lanes: an operator admin, a workspace's owner or admin (3.6). Anyone else
   sees no tab, and the direct URL shows the Lanes 403 sentence.
+  Its place in the bar is superseded by 3.35 (SPL-6995): Lanes is the
+  first tab, and Topics now follows Tokens.
 - **The data.** No new route. The page reads the Lanes answer (3.3 / 3.6,
   `readLanes`) and groups its rows by `topic_id`
   (`csi-spl-wui/src/utils/monitoring-topics.mjs`). The read, the minute
@@ -1799,6 +1801,9 @@ More facts the design rests on:
 > Superseded by 3.31 (owner HUM-10, t1 `e3ea5f2a`, msg `3d965dcf`: "stop
 > the Queue tab, Lanes is the only view"): no separate tab; the queue's rows,
 > positions and prio control are in the Lanes table. The route below stays.
+>
+> Its place "right after Lanes" is superseded by 3.35 (SPL-6995) too: Lanes
+> is the first tab of the bar.
 
 A tab **Queue** right after Lanes: `MONITORING_TABS` gets
 `{ id: 'queue', path: '/monitoring/queue', labelKey: 'monitoring.tab.queue' }`,
@@ -3221,6 +3226,15 @@ summary strip) holds.
   the tab everyone sees. The operator admin's console probe is not waited
   for: it runs only for a reader whose role is admin (or unknown), and an
   admin is staff, so me alone already shows Lanes.
+- **Bounded wait** (SPL-7045, N2 of SPL-6995): the wait on me is never
+  forever. `monitoringMeWait(access.load(), signal)` (`monitoring-tabs.mjs`,
+  on the WUI's `boundedWait` of `utils/i18n-more-boot.mjs`) ends when the
+  read settles or after `MONITORING_ME_WAIT_MS`, the boot read budget
+  (`BOOT_READ_TIMEOUT_MS` in `utils/fetch-timeouts.mjs`, 10 s), whichever
+  is first. A read with no answer by then lands as a failed one, on Agents;
+  before, bare `/monitoring` kept an empty body for good. Leaving the page
+  first aborts the wait: its timer is cleared and nothing is set on the
+  unmounted page.
 - **Links**: the rail's Monitoring entry and every other `/monitoring` link
   go through `/monitoring`, so they follow; unchanged.
 - **Cases**: unit `csi-spl-wui/tests/unit/monitoring-tabs.test.mjs` (the
@@ -3230,6 +3244,12 @@ summary strip) holds.
   admin's `/monitoring` lands on `/monitoring/lanes` with Lanes first and
   current, `/fi/monitoring` on `/fi/monitoring/lanes`; a member's on
   `/monitoring/agents`, bar Agents, Boxes, Events, no refused lanes read.
+  SPL-7045: unit, a me read that never settles ends the wait at the bound
+  (a hand-fired timer), an answer or a failure ends it at once, and an
+  abort clears the timer and leaves the wait unresolved; e2e case
+  3, a mock me that never answers (`spool.mock.me.hang`) lands on
+  `/monitoring/agents` within 15 s (CONTROL, before the fix: still on
+  `/monitoring` at 15 s, 1440 and 390).
 
 ### 3.36 Workspace first, Scope last, tight Box/prio and pos, Issues at most 30vw, striped rows (SPL-6996)
 

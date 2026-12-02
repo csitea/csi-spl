@@ -60,6 +60,9 @@ export function mockSessionClear(store) {
 // Absent by default: me() stays null = unrestricted. Never read live.
 export const MOCK_ME_KEY = 'spool.mock.me'
 
+/** SPL-7045: the OPT-IN mock me() that never settles (true). Never read live. */
+const MOCK_ME_HANG_KEY = 'spool.mock.me.hang'
+
 /** The opt-in mock { role, permissions }, or null. */
 export function mockMeGet(store) {
   const v = storageGetJson(MOCK_ME_KEY, null, store)
@@ -134,6 +137,8 @@ function mockRole() {
  * the target from it). Kept here, out of spool-client.mjs, so it is lazy.
  */
 export async function mockMe(dir) {
+  /* SPL-7045: an e2e plays a GET /v1/view/me that never answers */
+  if (storageGetJson(MOCK_ME_HANG_KEY, false) === true) return new Promise(() => {})
   const a = mockActAsGet()
   const meMock = mockMeGet()
   /* SPL-4451: an opted-in member also says operator_admin, as the hub does */

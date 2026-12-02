@@ -1,0 +1,44 @@
+---
+name: numbered-id-claim
+description: >
+  Before you add a spec folder number, a spec section number (`### 3.17`), a
+  case id (`| C71 |`) or a plan row id (`| B4 |`), ask for the next free one
+  with do_spl_numbered_id_check NUMBERED_ID_CMD=next; before every review
+  push, run its check and renumber on a COLLISION. Migration numbers are not
+  this skill: do_rdb_migration_next claims them.
+---
+
+# numbered-id-claim: take an id nobody else is taking
+
+Two lanes that each pick "the next number" from trunk pick the same one:
+spec section 3.17 and cases C71-C72 landed twice (spec 193 S2/X1). Trunk
+alone does not show what the other lanes hold; this action also reads every
+origin `review/*` and `wip/*` branch and every live worktree head.
+
+## 1. Before you write the id: take the next free one
+
+```bash
+cd csi-spl-orc && NUMBERED_ID_CMD=next NUMBERED_ID_KIND=spec ./run -a do_spl_numbered_id_check
+cd csi-spl-orc && NUMBERED_ID_CMD=next NUMBERED_ID_KIND=section NUMBERED_ID_FILE=csi-spl-doc/specs/<NNN-slug>/spec.md NUMBERED_ID_PARENT=3 ./run -a do_spl_numbered_id_check
+cd csi-spl-orc && NUMBERED_ID_CMD=next NUMBERED_ID_KIND=row NUMBERED_ID_FILE=csi-spl-doc/specs/<NNN-slug>/spec.md NUMBERED_ID_PREFIX=C ./run -a do_spl_numbered_id_check
+```
+
+It prints `TAKEN <id> <ref>` for each id in use and `NEXT <id>`. Use the
+NEXT id. FETCH first: it reads the refs as of your last fetch.
+
+## 2. Before every review push: check
+
+```bash
+cd csi-spl-orc && ./run -a do_spl_numbered_id_check
+```
+
+It lists the ids your branch adds over its merge base (`MINE ...`), reads
+the trunk side from `git merge-tree --write-tree origin/master HEAD`, and the
+other refs (tips under 14 days; `NUMBERED_ID_MAX_AGE_DAYS`). Exit 1 prints
+`COLLISION <id>: <ref> adds "<line>"`: take a NEXT id, renumber every
+mention of yours (the cross-references too), commit, re-run.
+
+## 3. Green before the push
+
+Re-run until it prints `OK`, exit 0, and put that line in your R7 request.
+It is not in the pre-push hook yet (spec 193 5.3): you run it.

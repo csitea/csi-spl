@@ -15,6 +15,10 @@
 // gallery 1600x900. BLOG_LIGHTBOX_SHOTS=<dir> saves screenshots; with
 // BLOG_IMG_BASE=<site origin> too, the screenshots use that site's real
 // pictures instead (the sizes are then measured, not assumed).
+// When the build has no post with a cover and two gallery pictures (the
+// repo's posts carry no gallery today), the test gives a cover post two in
+// the browser's copy of blog-md/index.json and opens it by an in-app
+// navigation: payloadExtraction is off, so useAsyncData then reads that copy.
 //
 // Run:
 //   BASE_URL=<generated bundle> pnpm run test:e2e blog-lightbox
@@ -49,11 +53,23 @@ async function launch() {
 
 const svg = ({ w, h }, fill) => `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}"><rect width="100%" height="100%" fill="${fill}"/><circle cx="${w / 2}" cy="${h / 2}" r="${Math.min(w, h) / 3}" fill="#fff"/></svg>`
 
+/** A cover post given two gallery pictures by the test (see the header). */
+const withGallery = (post) => ({ ...post, synthetic: true, gallery: [1, 2].map((n) => ({ image: `${post.id}-g${n}.webp`, alt: `gallery picture ${n}` })) })
+
+/** blog-md/index.json with a synthetic post's gallery in every locale's entry. */
+async function patchedIndex(post) {
+  const index = await fetch(server.base + '/blog-md/index.json').then((r) => r.json())
+  for (const list of Object.values(index.locales || {})) for (const e of list) if (e.id === post.id) e.gallery = post.gallery
+  return JSON.stringify(index)
+}
+
 /** Answer /blog/img/* with known sizes (or, for screenshots, the real site's). */
-async function servePictures(p, cover) {
+async function servePictures(p, post) {
+  const cover = post.image
   await p.setRequestInterception(true)
   p.on('request', async (r) => {
     const u = new URL(r.url())
+    if (post.synthetic && u.pathname === '/blog-md/index.json') return r.respond({ status: 200, contentType: 'application/json', body: await patchedIndex(post) })
     if (!u.pathname.startsWith('/blog/img/')) return r.continue()
     if (IMG_BASE) {
       const real = await fetch(IMG_BASE + u.pathname).catch(() => null)
@@ -69,8 +85,14 @@ async function postPage(browser, { width, height, theme }, post) {
   const p = await ctx.newPage()
   await p.setViewport({ width, height, hasTouch: width < 600, isMobile: width < 600 })
   await p.evaluateOnNewDocument((t) => { try { localStorage.setItem('spool-theme', t) } catch { /* none */ } }, theme)
-  await servePictures(p, post.image)
-  await p.goto(`${server.base}/blog/${post.id}`, { waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
+  await servePictures(p, post)
+  if (post.synthetic) {
+    await p.goto(`${server.base}/blog`, { waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
+    await p.evaluate((path) => document.querySelector('#__nuxt').__vue_app__.config.globalProperties.$router.push(path), `/blog/${post.id}`)
+    await p.waitForSelector('[data-test=blog-post-gallery]', { visible: true, timeout: 15000 }).catch(() => null)
+  } else {
+    await p.goto(`${server.base}/blog/${post.id}`, { waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
+  }
   await p.waitForSelector('[data-test=blog-post-cover]', { visible: true, timeout: 15000 })
   await p.waitForFunction(() => document.querySelector('[data-test=blog-post-cover]')?.complete, { timeout: 15000 }).catch(() => null)
   return { ctx, p }
@@ -223,12 +245,14 @@ try {
   const index = await fetch(server.base + '/blog-md/index.json').then((r) => (r.ok ? r.json() : null), () => null)
   const posts = index?.locales?.en || []
   ok('the bundle carries the blog copy (blog-md/index.json)', posts.length > 0, posts.length)
-  const withGallery = posts.find((e) => e.image && (e.gallery || []).length >= 2)
-  const coverOnly = posts.find((e) => e.image && !(e.gallery || []).length)
-  ok('the build has a post with a cover and two gallery pictures', Boolean(withGallery), withGallery?.id)
-  if (withGallery) {
-    await desktop(browser, withGallery)
-    await phone(browser, withGallery)
+  const covers = posts.filter((e) => e.image && !(e.gallery || []).length)
+  const coverOnly = covers[0]
+  const real = posts.find((e) => e.image && (e.gallery || []).length >= 2)
+  const gallery = real || (covers.length ? withGallery(covers[covers.length - 1]) : null)
+  ok('a post with a cover and two gallery pictures (the build\'s, or one the test makes)', Boolean(gallery), gallery && { id: gallery.id, synthetic: Boolean(gallery.synthetic) })
+  if (gallery) {
+    await desktop(browser, gallery)
+    await phone(browser, gallery)
   }
   if (coverOnly) await single(browser, coverOnly)
   else console.log('  (no cover-only post in this build: that step did not run)')

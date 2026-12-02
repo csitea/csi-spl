@@ -20,12 +20,14 @@ import (
 //     from store.splitSecretVendors and this goes red; rdb 0178's
 //     tenant_agent_split_kind_secret_vendors refuses it on Postgres);
 //   - the other section 2 rules are refused the same way;
-//   - a member without tenant.settings is 403.
+//   - a member without tenant.settings is 403;
+//   - reporting (spec 177 B1, rdb 0344): eight kinds; reporting reads agy 100 /
+//     claude unset and a PATCH with mistral and codex in it is stored.
 
 func splitKinds(t *testing.T, body map[string]any) map[string]map[string]any {
 	t.Helper()
 	list, ok := body["kinds"].([]any)
-	if !ok || len(list) != 7 {
+	if !ok || len(list) != 8 {
 		t.Fatalf("kinds: %v", body["kinds"])
 	}
 	out := map[string]map[string]any{}
@@ -69,6 +71,7 @@ func TestAgentSplitKinds(t *testing.T) {
 	assertKind(t, ks["i18n"], "agy", "claude", false, map[string]float64{"agy": 100})
 	assertKind(t, ks["secret"], "claude", "grok", false, map[string]float64{"claude": 100})
 	assertKind(t, ks["orchestration"], "claude", "grok", false, map[string]float64{"claude": 100})
+	assertKind(t, ks["reporting"], "agy", "claude", false, map[string]float64{"agy": 100})
 	if v, _ := body["vendors"].([]any); len(v) != 6 {
 		t.Fatalf("vendors: %v", body["vendors"])
 	}
@@ -87,6 +90,16 @@ func TestAgentSplitKinds(t *testing.T) {
 		t.Fatalf("patch: no updated_by / updated_at: %v", ks["simple_coding"])
 	}
 	assertKind(t, ks["tests"], "claude", "agy", false, map[string]float64{"claude": 70, "agy": 15, "codex": 15})
+
+	// reporting is no secret-class kind: mistral and codex take a share.
+	code, body = call(t, e, tid, http.MethodPatch, "/v1/agent-split", admin, map[string]any{
+		"kinds": map[string]any{"reporting": map[string]any{
+			"weights": map[string]int{"agy": 60, "mistral": 25, "codex": 15}, "backup": "claude"}},
+	})
+	if code != 200 {
+		t.Fatalf("patch reporting: %d %v", code, body)
+	}
+	assertKind(t, splitKinds(t, body)["reporting"], "agy", "claude", true, map[string]float64{"agy": 60, "mistral": 25, "codex": 15})
 
 	// grok takes secret-class work: secret and orchestration (the data rule).
 	code, body = call(t, e, tid, http.MethodPatch, "/v1/agent-split", admin, map[string]any{

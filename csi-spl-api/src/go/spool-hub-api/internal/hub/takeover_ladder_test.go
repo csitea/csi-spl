@@ -15,13 +15,15 @@ import (
 //   - CONTROL: agy or qwen in the secret order is 400 bad_ladder and nothing
 //     is written, the good kind of the same PUT included;
 //   - the other rules are refused the same way;
-//   - any member reads it; only tenant.settings writes it (developer 403).
+//   - any member reads it; only tenant.settings writes it (developer 403);
+//   - reporting (spec 177 B1): seven kinds; reporting reads the owner's
+//     agy, claude, grok, codex, mistral at 1 failure.
 // Memory store, and Postgres with SPOOL_TEST_PG_DSN.
 
 func ladderKinds(t *testing.T, body map[string]any) map[string]map[string]any {
 	t.Helper()
 	list, ok := body["kinds"].([]any)
-	if !ok || len(list) != 6 {
+	if !ok || len(list) != 7 {
 		t.Fatalf("kinds: %v", body["kinds"])
 	}
 	out := map[string]map[string]any{}
@@ -60,6 +62,7 @@ func TestTakeoverLadder(t *testing.T) {
 	assertRung(t, ks["complex_coding"], "mistral,agy,claude", 2, false)
 	assertRung(t, ks["i18n"], "agy,claude", 1, false)
 	assertRung(t, ks["secret"], "claude,mistral", 2, false)
+	assertRung(t, ks["reporting"], "agy,claude,grok,codex,mistral", 1, false)
 	if v, _ := body["vendors"].([]any); len(v) != 6 || body["max_failures_max"] != float64(10) {
 		t.Fatalf("vendors / max: %v %v", body["vendors"], body["max_failures_max"])
 	}

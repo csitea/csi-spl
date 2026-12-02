@@ -3,8 +3,9 @@
      lanes from GET /v1/operator/fleet-lanes (B3). One row per lane: the
      agent id@box, its kind, the scope, the discussion (linked to /t/<uuid>
      when it is this workspace's topic), the issue keys (linked), when the
-     row was written and the last token minute, and last the workspace the
-     row belongs to (3.8, SPL-3818). Newest write first, as the hub sends
+     row was written and the last token minute, and the workspace the row
+     belongs to (3.8, SPL-3818), the first column since 3.36 (SPL-6996),
+     with the scope last. Newest write first, as the hub sends
      it. An admin of the operator workspace reads every lane; a
      workspace's owner or admin (3.6, row B6, SPL-3229) reads the lanes on
      its own topics from GET /v1/view/lanes: the page asks the fleet route

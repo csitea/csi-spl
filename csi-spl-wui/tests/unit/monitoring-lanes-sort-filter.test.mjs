@@ -65,7 +65,7 @@ describe('the lanes sort by every column', () => {
   })
   it('every column of the table sorts', () => {
     const want = {
-      /* 3.34 (SPL-6996): Workspace is the first column, Scope the last */
+      /* 3.36 (SPL-6996): Workspace is the first column, Scope the last */
       workspace: ['c-9,c-10,a-277,m-039', 'c-10,a-277,m-039,c-9'],
       agent: ['a-277,c-9,c-10,m-039', 'm-039,c-10,c-9,a-277'],
       box: ['c-9,a-277,c-10,m-039', 'c-10,m-039,c-9,a-277'],
@@ -250,8 +250,8 @@ describe('the Workspace filter', () => {
    among its issues; the sheet shows it 3rd and sorts by it, 1 first. */
 describe('the Prio column', () => {
   const lanes = read('src/pages/monitoring/lanes/index.vue')
-  /* 3.36 (SPL-6996): after the Workspace column, so the 4th */
-  it('is the 3rd column after the Workspace', () => {
+  /* 3.36 (SPL-6996): the Workspace column comes first, so prio is the 4th */
+  it('is the 4th column: Workspace, Agent, Box, prio', () => {
     assert.deepEqual(LANE_COLUMNS.slice(1, 4), ['agent', 'box', 'priority'])
   })
   it('keeps the hub\'s prio of the lane and of each issue; junk is none', () => {

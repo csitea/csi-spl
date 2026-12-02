@@ -3288,9 +3288,10 @@ name, matching the row's id) is unchanged.
   them came from the filter row (`.sheet-filter`, `min-width: 5rem` under
   every name, so each column was at least 5 rem plus padding, wider than a
   box name or a 1..5 digit) and from the numeric cells' end alignment (the
-  prio and the position sat at the far right of their column). These two
-  columns' filters are narrower and their values start at the column's start;
-  no other column's width changes.
+  prio and the position sat at the far right of their column). Four
+  filters are narrower (3.5 rem): Box, prio, State and pos; the State filter
+  too, else the State to pos gap stays above 100 px. The prio and pos values
+  start at the column's start; no other column's width changes.
 - **pos**: the Position column's header reads the short key
   `monitoring.lanes.col_position_short` ("pos" in English); the cell values,
   the filter and the lane dialog's field label (`col_position`) stay.

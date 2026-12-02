@@ -253,7 +253,7 @@ async function checkClearOnFilter(p, tag, tab) {
     && order.indexOf(`${tab.id}-filter-clear`) < order.indexOf(`${tab.id}-refresh`) && order[order.length - 1] === `${tab.id}-refresh`, { rows, order })
   await p.click(clear)
   const back = await p.waitForFunction((s, n) => document.querySelectorAll(s).length === n, { timeout: 5000 }, `[data-test=${tab.ready}]`, rows).then(() => true, () => false)
-  ok(`${tag}: 5 Clear filters brings every row back and goes`, back && (await count(p, clear)) === 0 && (await count(p, `[data-test=${tab.id}-shown]`)) === 0)
+  ok(`${tag}: 5 Clear filters brings every row back and goes`, back && (await count(p, clear)) === 0 && (tab.id === 'lanes' || (await count(p, `[data-test=${tab.id}-shown]`)) === 0))
 }
 
 /** 6: on the next tab no control of this one stays. */

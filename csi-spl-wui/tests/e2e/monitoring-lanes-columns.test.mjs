@@ -71,7 +71,7 @@ async function open(browser, vp, mode) {
     try { for (const [k, v] of Object.entries(s)) localStorage.setItem(k, v) } catch { /* about:blank */ }
   }, seed)
   await setPageViewport(p, vp)
-  await p.goto(server.base + PATH, { waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
+  await p.goto(server.base + PATH + '?state=all&workspace=all', { waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
   await applyViewport(p, vp)
   await p.waitForSelector('[data-test=lanes-row]', { timeout: 15000 })
   return { p, ctx, errors }

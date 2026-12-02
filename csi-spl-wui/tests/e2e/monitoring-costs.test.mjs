@@ -603,7 +603,7 @@ async function lanesSortFilter(browser, base, size) {
      monitoring-lanes-phone, monitoring-lanes-url and monitoring-lanes-like-events */
   if (size.width <= 820) return
   const { ctx, p } = await costsPage(browser, base, size, { operator: true })
-  await open(p, base, '/monitoring/lanes')
+  await open(p, base, '/monitoring/lanes?workspace=all')
   const order = () => p.$$eval('[data-test=lanes-row]', (els) => els.map((e) => e.getAttribute('data-agent')).join(','))
   const until = (want) => p.waitForFunction((w) => [...document.querySelectorAll('[data-test=lanes-row]')].map((e) => e.getAttribute('data-agent')).join(',') === w, { timeout: 5000 }, want).then(() => true, () => false)
   ok('3887 lanes: three rows in the hub order', await until('c-085,a-277,m-039'), await order())
@@ -656,7 +656,7 @@ async function lanesSortFilter(browser, base, size) {
   await p.type('[data-test=lanes-filter-issues]', 'spl-3215')
   ok('3887 lanes: the Issues text filter finds an issue key, any case', await until('c-085'), await order())
   await p.click('[data-test=lanes-filter-clear]')
-  ok('3887 lanes: Clear filters shows every lane again', (await until('c-085,a-277,m-039')) && (await p.$eval('[data-test=lanes-filter-issues]', (e) => e.value)) === '', await order())
+  ok('3887 lanes: Clear filters returns to preset', (await until('c-085,m-039')) && (await p.$eval('[data-test=lanes-filter-issues]', (e) => e.value)) === '', await order())
   const wide = await p.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
   ok('3887 lanes: the filter row adds no sideways page scroll', wide <= 0, wide)
   if (process.env.SHOT_DIR) await p.screenshot({ path: `${process.env.SHOT_DIR}/monitoring-lanes-sort-filter-${size.width}.png`, fullPage: true })
@@ -677,7 +677,7 @@ async function sortLanesBy(p, size, col) {
 async function lanesPrioSort(browser, base, size) {
   const { ctx, p } = await costsPage(browser, base, size, { operator: true })
   await p.evaluate(() => localStorage.setItem('spool.mock.fleet_lanes', 'topics'))
-  await open(p, base, '/monitoring/lanes')
+  await open(p, base, '/monitoring/lanes?workspace=all')
   const order = () => p.$$eval('[data-test=lanes-row]', (els) => els.map((e) => e.getAttribute('data-agent')).join(','))
   const until = (want) => p.waitForFunction((w) => [...document.querySelectorAll('[data-test=lanes-row]')].map((e) => e.getAttribute('data-agent')).join(',') === w, { timeout: 5000 }, want).then(() => true, () => false)
   /* spec 153 3.34 (owner msg 72f12378): no sort is Prio ascending, prio 1 first, no prio last */
@@ -704,7 +704,7 @@ async function lanesPrioSort(browser, base, size) {
 async function lanesPrioOwnerDefault(browser, base, size) {
   const { ctx, p } = await costsPage(browser, base, size, { operator: true })
   await p.evaluate(() => localStorage.setItem('spool.mock.fleet_lanes', 'prio'))
-  await open(p, base, '/monitoring/lanes')
+  await open(p, base, '/monitoring/lanes?workspace=all')
   const cells = () => p.$$eval('[data-test=lanes-row] [data-test=lanes-priority]', (cs) => cs.map((c) => c.textContent.trim() + ':' + (c.getAttribute('data-priority-source') || '') + ':' + (c.getAttribute('title') || '')).join('|'))
   const got = await p.waitForFunction(() => document.querySelectorAll('[data-test=lanes-row]').length === 4, { timeout: 8000 }).then(cells, () => '')
   const rows = got.split('|')
@@ -775,7 +775,7 @@ async function topicsTab(browser, base, size) {
 async function lanesTab(browser, base, size) {
   {
     const { ctx, p } = await costsPage(browser, base, size, { operator: true })
-    const res = await open(p, base, '/monitoring/lanes')
+    const res = await open(p, base, '/monitoring/lanes?workspace=all')
     ok('lanes: /monitoring/lanes answers 200', Boolean(res && res.status() === 200), res && res.status())
     const rows = await p.waitForFunction(() => document.querySelectorAll('[data-test=lanes-row]').length === 3, { timeout: 20000 }).then(() => true, () => false)
     ok('C17 lanes: three rows, newest write first', rows && (await p.$$eval('[data-test=lanes-row]', (els) => els.map((e) => e.getAttribute('data-agent')).join(','))) === 'c-085,a-277,m-039')

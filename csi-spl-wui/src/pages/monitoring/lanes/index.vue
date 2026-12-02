@@ -80,7 +80,7 @@
      the table shows Prio ascending, 1 first (3.34, msg 72f12378).
      Done and feature (3.32, SPL-6827; owner HUM-10, t1 e3ea5f2a, msg
      97314c6b: "... get done and result into features"): a lane that ended
-     within the Ended window (none, 24 h the default, 72 h, 7 days; the
+     within the Ended window (none the default [3.37], 24 h, 72 h, 7 days; the
      address keeps it as ?ended=<hours>) stays a row after the queue, at
      feature, done or ended. Landed links its commit's release note
      (/releases/<sha>), Release the version that carries it
@@ -97,16 +97,16 @@
     <ClientOnly>
       <Teleport to="#monitoring-head-actions" defer>
         <span v-if="view" class="ln-age" :data-stale="stale" data-test="lanes-age">{{ t('monitoring.tokens.updated', { n: lag }) }}</span>
-        <button v-if="view && view.lanes.length && !phone && filtered" type="button" class="btn ghost" data-test="lanes-filter-clear" @click="clearFilters()">{{ t('issues.filter_clear') }}</button>
+        <button v-if="view && view.lanes.length && !phone && filtersCustomized" type="button" class="btn ghost" data-test="lanes-filter-clear" @click="clearFilters()">{{ t('issues.filter_clear') }}</button>
         <button v-if="!phone" type="button" class="btn ln-refresh" :aria-busy="busy ? 'true' : 'false'" :disabled="busy" data-test="lanes-refresh" @click="refresh()">
           <UiIcon name="refresh" class="mh-icon" /><span class="mh-label">{{ t('monitoring.tokens.refresh') }}</span>
         </button>
       </Teleport>
     </ClientOnly>
     <!-- the red stale line and "shown n of total" stay above the table, a row only while one shows -->
-    <div v-if="view && (stale === 'red' || filtered)" class="ln-head">
+    <div v-if="view && (stale === 'red' || (view.lanes.length && filtered))" class="ln-head">
       <span v-if="stale === 'red'" class="ln-stale" role="status" data-test="lanes-stale-red">{{ t('monitoring.lanes.stale_red') }}</span>
-      <span v-if="filtered" class="ln-age" role="status" data-test="lanes-shown">{{ t('monitoring.lanes.shown', { n: rows.length, total: view.lanes.length }) }}</span>
+      <span v-if="view.lanes.length && filtered" class="ln-age" role="status" data-test="lanes-shown">{{ t('monitoring.lanes.shown', { n: rows.length, total: view.lanes.length }) }}</span>
     </div>
     <!-- 3.32: the ended lanes' window; the workspace route sends none -->
     <label v-if="view && state !== 'forbidden' && !lanesRead.own" class="ln-ended" data-test="lanes-ended">
@@ -134,7 +134,7 @@
           :filters="filters"
           prefix="lanes"
           :sort-words="sortWords"
-          :filters-on="filtered"
+          :filters-on="filtersCustomized"
           @sort="toggleSort"
           @filter="onFilter"
           @clear="clearFilters"
@@ -256,13 +256,14 @@
 </template>
 
 <script setup lang="ts">
-import { useSpoolApi } from '~/composables/useSpoolApi'
+import { hostTenant, useSpoolApi } from '~/composables/useSpoolApi'
 import { useOperatorReader } from '~/composables/useOperatorReader'
 import { useAccessStore } from '~/stores/access'
+import { useSessionStore } from '~/stores/session'
 import { gateMe, lanesReadPlan } from '~/utils/read-gates.mjs'
 import { lagSeconds } from '~/utils/monitoring-tokens.mjs'
-import { LANE_AGE_COLUMNS, LANE_AGES, LANE_QUERY, LANE_SHEET_COLUMNS, LANES_DEFAULT_SORT, LANES_ENDED_CHOICES, LANES_NO_FILTER, filterLanes, fleetLanesOf, laneFilterChoices, laneIssueRef, laneLandedPath, laneName, lanePositionText, lanePrioHeld, lanePrioSettable, lanePrioTitleKey, laneReleasePath, laneRowKey, laneSortShown, laneTopicRef, lanesEndedOf, lanesEndedQuery, lanesFiltered, lanesStaleLevel, minutesAgo, nextLaneSort, readLanes, sortLanes, startLanesPoll } from '~/utils/monitoring-lanes.mjs'
-import { LANES_URL_SPEC, plainQuery } from '~/utils/monitoring-lanes-url.mjs'
+import { LANE_AGE_COLUMNS, LANE_AGES, LANE_QUERY, LANE_SHEET_COLUMNS, LANES_DEFAULT_SORT, LANES_ENDED_CHOICES, filterLanes, fleetLanesOf, laneFilterChoices, laneIssueRef, laneLandedPath, laneName, lanePositionText, lanePrioHeld, lanePrioSettable, lanePrioTitleKey, laneReleasePath, laneRowKey, laneSortShown, laneTopicRef, lanesDefaultFilters, lanesEndedOf, lanesEndedQuery, lanesFiltered, lanesFiltersCustomized, lanesStaleLevel, minutesAgo, nextLaneSort, readLanes, sortLanes, startLanesPoll } from '~/utils/monitoring-lanes.mjs'
+import { lanesUrlSpec, plainQuery } from '~/utils/monitoring-lanes-url.mjs'
 import { useSheetListUrl } from '~/composables/useSheetListUrl'
 import { sheetSortLabel } from '~/utils/column-sheet.mjs'
 import { usePhone } from '~/composables/useTouchUi'
@@ -287,7 +288,7 @@ const issueTo = (i: { key: string, status: string }, l: LanesView['lanes'][numbe
 const toOf = (to: LaneLink) => (to.here ? to.path : to.href)
 /* the fleet route refused this reader (403, s.own): read the workspace's own lanes */
 const lanesRead = reactive({ own: false, operatorVisible: false })
-/* 3.32: the ended lanes' window in hours, from the address (default 24, no parameter) */
+/* 3.32 / 3.37: the ended lanes' window in hours, from the address (default 0 = None, no parameter) */
 const ended = computed(() => lanesEndedOf(route.query))
 function setEnded(h: string) {
   void router.replace({ query: lanesEndedQuery(h, plainQuery(route.query)) })
@@ -321,20 +322,33 @@ const shownSort = computed(() => laneSortShown(sort.value))
 function toggleSort(col: string) {
   sort.value = nextLaneSort(col, sort.value)
 }
-const filters = reactive<Record<string, string>>({ ...LANES_NO_FILTER })
+const api = useSpoolApi()
+const session = useSessionStore()
+const currentWorkspace = computed(() => hostTenant() || String(session.claims?.t || '') || (api.mock ? '' : String(api.tenant || '')))
+const defaultFilters = computed(() => lanesDefaultFilters(currentWorkspace.value))
+const filters = reactive<Record<string, string>>({ ...defaultFilters.value })
 const filtered = computed(() => lanesFiltered(filters))
+const filtersCustomized = computed(() => lanesFiltersCustomized(filters, defaultFilters.value))
 function onFilter(col: string, value: string) {
   filters[col] = value
 }
 function clearFilters() {
-  Object.assign(filters, LANES_NO_FILTER)
+  Object.assign(filters, defaultFilters.value)
+}
+function workspaceLabel(id: string) {
+  const tenants = (session.claims as { tenants?: { tenant_id?: string, display_name?: string, name?: string }[] } | null)?.tenants || []
+  const hit = tenants.find((x) => String(x.tenant_id || '').toLowerCase() === id.toLowerCase())
+  return hit?.display_name || hit?.name || id
+}
+function withSelectedChoice(list: { value: string, label: string }[], value: string, label: string) {
+  return value && !list.some((o) => o.value === value) ? [{ value, label }, ...list] : list
 }
 const choices = computed(() => laneFilterChoices(view.value ? view.value.lanes : []))
 /** a choice column's options: the answer's values, in words where the page has them */
 function choicesOf(col: string): { value: string, label: string }[] {
   if (LANE_AGE_COLUMNS.includes(col)) return LANE_AGES.map((a) => ({ value: a, label: ageLabel(a) }))
-  if (col === 'workspace') return choices.value.workspace.map((w) => ({ value: w.id, label: w.name }))
-  if (col === 'state') return choices.value.state.map((v) => ({ value: v, label: stateLabel(v) }))
+  if (col === 'workspace') return withSelectedChoice(choices.value.workspace.map((w) => ({ value: w.id, label: w.name })), filters.workspace, workspaceLabel(filters.workspace))
+  if (col === 'state') return withSelectedChoice(choices.value.state.map((v) => ({ value: v, label: stateLabel(v) })), filters.state, stateLabel(filters.state))
   const list: string[] = (choices.value as unknown as Record<string, string[]>)[col] || []
   return list.map((v) => ({ value: v, label: v }))
 }
@@ -353,7 +367,7 @@ const rows = computed(() => (view.value ? sortLanes(filterLanes(view.value.lanes
 
 /* the sort and the filters follow the address and back (3.15, SPL-4729);
    SPL-5430: the code is composables/useSheetListUrl.ts, shared with Topics */
-useSheetListUrl({ spec: LANES_URL_SPEC, sort, filters, answer: view, choices: () => choices.value })
+useSheetListUrl({ spec: () => lanesUrlSpec(currentWorkspace.value), sort, filters, answer: view, choices: () => choices.value })
 /** the age filter's choices in words */
 function ageLabel(a: string) {
   if (a === '1h') return t('monitoring.lanes.age_1h')
@@ -432,7 +446,11 @@ async function load() {
   try {
     const api = useSpoolApi() as unknown as LanesApi
     /* SPL-4453: /v1/view/me picks the read; a member sends none and gets the line */
-    const plan = lanesReadPlan(await gateMe(access))
+    const [, me] = await Promise.all([
+      session.state === 'loading' || session.state === 'unknown' ? session.probe().catch(() => { /* a failed probe leaves session.claims empty; Workspace preset stays unset */ }) : Promise.resolve(),
+      gateMe(access),
+    ])
+    const plan = lanesReadPlan(me)
     if (mine !== seq) return
     lanesRead.operatorVisible = operatorReader.value
     if (plan === 'none') {

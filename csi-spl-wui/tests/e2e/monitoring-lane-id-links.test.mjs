@@ -79,7 +79,7 @@ const server = await startServer()
 const browser = await launch()
 try {
   for (const { tag, vp } of VIEWPORTS) {
-    const a = await open(browser, vp, '/monitoring/lanes')
+    const a = await open(browser, vp, '/monitoring/lanes?workspace=all')
     const { p } = a
     ok(`0 ${tag}: Lanes shows the five mock lanes`, await waitRows(p, '[data-test=lanes-row]', 5))
     const row = (agent, col) => cell(p, `[data-test=lanes-row][data-agent="${agent}"] [data-test=lanes-${col}]`)

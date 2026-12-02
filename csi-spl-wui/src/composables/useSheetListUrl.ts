@@ -22,8 +22,8 @@ type SheetSort = { col: string, dir: string }
 type SheetUrlSpec = Parameters<typeof sheetStateFromQuery>[0]
 
 export type SheetListUrlOptions = {
-  /** the sheet's columns, ages and defaults (e.g. LANES_URL_SPEC) */
-  spec: SheetUrlSpec
+  /** the sheet's columns, ages and defaults (e.g. LANES_URL_SPEC or a getter) */
+  spec: SheetUrlSpec | (() => SheetUrlSpec)
   sort: Ref<SheetSort>
   /** the page's reactive filters, one per column */
   filters: Record<string, string>
@@ -37,6 +37,7 @@ export function useSheetListUrl(o: SheetListUrlOptions) {
   const route = useRoute()
   const router = useRouter()
   const listPath = route.path
+  const specOf = () => (typeof o.spec === 'function' ? o.spec() : o.spec)
   const addressQuery = () => (import.meta.client ? currentQuery() : plainQuery(route.query))
   const here = () => router.currentRoute.value.path === listPath
   /* replaces on their way: the route still names the state before them */
@@ -45,17 +46,18 @@ export function useSheetListUrl(o: SheetListUrlOptions) {
      cancelled the replace, and it is owed once more */
   let owed = false
 
-  /** the address's sort and filters, each value the answer does not offer set back to All */
+  /** the address's sort and filters, each value the answer does not offer set back to its default */
   function readUrl() {
-    const q = sheetStateFromQuery(o.spec, addressQuery())
+    const spec = specOf()
+    const q = sheetStateFromQuery(spec, addressQuery())
     if (q.sort.col !== o.sort.value.col || q.sort.dir !== o.sort.value.dir) o.sort.value = q.sort
-    const f = o.answer.value ? sheetFiltersOffered(o.spec, q.filters, o.choices()) : q.filters
+    const f = o.answer.value ? sheetFiltersOffered(spec, q.filters, o.choices()) : q.filters
     if (Object.entries(f).some(([k, v]) => o.filters[k] !== v)) Object.assign(o.filters, f)
   }
   function writeUrl() {
     if (!import.meta.client || !here()) return
     const base = addressQuery()
-    const next = sheetStateQuery(o.spec, { sort: o.sort.value, filters: o.filters }, base)
+    const next = sheetStateQuery(specOf(), { sort: o.sort.value, filters: o.filters }, base)
     if (!writing && sameQuery(next, base)) { owed = false; return }
     writing++
     /* a pick that also closes its phone sheet: the sheet's history.back cancels
@@ -87,6 +89,12 @@ export function useSheetListUrl(o: SheetListUrlOptions) {
     }))
     watch(() => router.currentRoute.value.query, follow)
   }
+  if (typeof o.spec === 'function') {
+    watch(specOf, (next, prev) => {
+      if (JSON.stringify(next.defaultFilter || next.noFilter) === JSON.stringify(prev?.defaultFilter || prev?.noFilter)) return
+      readUrl()
+    })
+  }
   watch([o.sort, o.filters], writeUrl, { deep: true })
   /* the first answer checks the link's values against what it offers, and the
      address names what the page shows from then on (an old link's parameters go) */
@@ -94,7 +102,7 @@ export function useSheetListUrl(o: SheetListUrlOptions) {
   watch(o.answer, (v) => {
     if (!v || offeredChecked) return
     offeredChecked = true
-    Object.assign(o.filters, sheetFiltersOffered(o.spec, { ...o.filters }, o.choices()))
+    Object.assign(o.filters, sheetFiltersOffered(specOf(), { ...o.filters }, o.choices()))
     writeUrl()
   })
 }

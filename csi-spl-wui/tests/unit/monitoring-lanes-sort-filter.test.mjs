@@ -239,7 +239,7 @@ describe('the Workspace filter', () => {
   /* 3.36 (SPL-6996; owner HUM-10, t1 5b4dde68, msg d9cca925): first now, no longer last */
   it('the Workspace column is first, a choice offered by name and matched on the id', () => {
     assert.equal(LANE_COLUMNS[0], 'workspace')
-    assert.match(lanes, /col === 'workspace'\) return choices\.value\.workspace\.map\(\(w\) => \(\{ value: w\.id, label: w\.name \}\)\)/)
+    assert.match(lanes, /choices\.value\.workspace\.map\(\(w\) => \(\{ value: w\.id, label: w\.name \}\)\)/)
   })
 })
 

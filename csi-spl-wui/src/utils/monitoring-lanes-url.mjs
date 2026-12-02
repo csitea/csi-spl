@@ -5,10 +5,11 @@
  * says about its sort and filter row, and back. The Issues list's twin is
  * utils/issues-list-url.ts (SPL-4648).
  *
- * A default (no sort, a filter on All, no text) writes no parameter. A value
- * the page cannot use reads as not named, so a bad link never blanks the
- * page or raises an error. `lane` (the deep link, 3.9) and any other
- * parameter pass through untouched.
+ * A default (no sort, State on Live, Workspace on current workspace, every other
+ * filter on All, no text) writes no parameter; clearing a preset filter to All
+ * writes `all` (`?state=all`, `?workspace=all`). A value the page cannot use
+ * reads as not named, so a bad link never blanks the page or raises an error.
+ * `lane` (the deep link, 3.9) and any other parameter pass through untouched.
  *
  * SPL-5276: the filter row is the Event log's, one filter per column, so
  * each column's filter is its own parameter, named as the column. A link of
@@ -21,7 +22,7 @@
  * Only the Lanes page imports this file (C20: not in the initial JS).
  */
 
-import { LANE_AGE_COLUMNS, LANE_AGES, LANE_SHEET_COLUMNS, LANES_NO_FILTER } from './monitoring-lanes.mjs'
+import { LANE_AGE_COLUMNS, LANE_AGES, LANE_SHEET_COLUMNS, LANES_DEFAULT_FILTERS, LANES_NO_FILTER, lanesDefaultFilters } from './monitoring-lanes.mjs'
 import { plainQuery, sameQuery, sheetFiltersOffered, sheetStateFromQuery, sheetStateQuery, sheetUrlParams } from './sheet-list-url.mjs'
 
 /** The Lanes sheet's address: its columns, `age` and `text` an old link's (read once, never written). */
@@ -30,9 +31,15 @@ export const LANES_URL_SPEC = Object.freeze({
   ageColumns: LANE_AGE_COLUMNS,
   ages: LANE_AGES,
   noFilter: LANES_NO_FILTER,
+  defaultFilter: LANES_DEFAULT_FILTERS,
   legacyParams: ['age', 'text'],
   legacyAge: { updated: 'age' },
 })
+
+/** The Lanes sheet's address spec with `workspace` as the default Workspace filter. */
+export function lanesUrlSpec(workspace = '') {
+  return workspace ? { ...LANES_URL_SPEC, defaultFilter: lanesDefaultFilters(workspace) } : LANES_URL_SPEC
+}
 
 /** The parameters this file owns, in the order they are written (`age` and `text`: an old link's, read once, never written). */
 export const LANES_URL_PARAMS = sheetUrlParams(LANES_URL_SPEC)
@@ -40,10 +47,11 @@ export const LANES_URL_PARAMS = sheetUrlParams(LANES_URL_SPEC)
 /**
  * A route query as the list's sort and filters.
  * @param {Record<string, unknown>} [q]
+ * @param {string} [workspace]
  * @returns {{ sort: { col: string, dir: string }, filters: Record<string, string> }}
  */
-export function lanesStateFromQuery(q = {}) {
-  return sheetStateFromQuery(LANES_URL_SPEC, q)
+export function lanesStateFromQuery(q = {}, workspace = '') {
+  return sheetStateFromQuery(lanesUrlSpec(workspace), q)
 }
 
 /**
@@ -51,24 +59,26 @@ export function lanesStateFromQuery(q = {}) {
  * every other one kept.
  * @param {{ sort: { col: string, dir: string }, filters: Record<string, string> }} s
  * @param {Record<string, string>} [base]
+ * @param {string} [workspace]
  * @returns {Record<string, string>}
  */
-export function lanesStateQuery(s, base = {}) {
-  return sheetStateQuery(LANES_URL_SPEC, s, base)
+export function lanesStateQuery(s, base = {}, workspace = '') {
+  return sheetStateQuery(lanesUrlSpec(workspace), s, base)
 }
 
 /**
  * The filters with each box, prio, vendor, state or workspace the answer does not
- * offer set back to All (spec 153 3.15). A link carries the filters of who
+ * offer set back to its default (spec 153 3.15). A link carries the filters of who
  * made it: a member reads the workspace route, which sends no box, so a
  * box from an operator's link would otherwise show a false empty list.
  * @template {Record<string, string>} F
  * @param {F} f
  * @param {{ box: string[], priority: string[], vendor: string[], state: string[], workspace: { id: string }[] }} choices
+ * @param {string} [workspace]
  * @returns {F}
  */
-export function lanesFiltersOffered(f, choices) {
-  return sheetFiltersOffered(LANES_URL_SPEC, f, choices)
+export function lanesFiltersOffered(f, choices, workspace = '') {
+  return sheetFiltersOffered(lanesUrlSpec(workspace), f, choices)
 }
 
 export { plainQuery }

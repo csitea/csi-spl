@@ -8,22 +8,22 @@
 // `text` (the four-column box, gone) is dropped and not written back.
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { LANES_NO_FILTER, LANE_COLUMNS, fleetLanesOf, laneFilterChoices } from '../../src/utils/monitoring-lanes.mjs'
+import { LANES_DEFAULT_FILTERS, LANES_NO_FILTER, LANE_COLUMNS, fleetLanesOf, laneFilterChoices } from '../../src/utils/monitoring-lanes.mjs'
 import { LANES_URL_PARAMS, lanesFiltersOffered, lanesStateFromQuery, lanesStateQuery, plainQuery, sameLanesQuery } from '../../src/utils/monitoring-lanes-url.mjs'
 
-const FULL = { sort: 'agent', dir: 'desc', agent: 'c-0', box: 'box-b', priority: '2', vendor: 'agy', state: 'live', position: '2/', scope: 'disk sweep',
+const FULL = { sort: 'agent', dir: 'desc', agent: 'c-0', box: 'box-b', priority: '2', vendor: 'agy', state: 'queued', position: '2/', scope: 'disk sweep',
   topic: 'alpha', issues: 'SPL-3', origin: 'OPS', landed: 'a743', release: 'v5.0', updated: '1h', active: 'older', workspace: 'w2' }
 
 describe('lanes URL: the query as the list state', () => {
   it('reads every parameter', () => {
     const s = lanesStateFromQuery(FULL)
     assert.deepEqual(s.sort, { col: 'agent', dir: 'desc' })
-    assert.deepEqual(s.filters, { agent: 'c-0', box: 'box-b', priority: '2', vendor: 'agy', state: 'live', position: '2/', scope: 'disk sweep',
+    assert.deepEqual(s.filters, { agent: 'c-0', box: 'box-b', priority: '2', vendor: 'agy', state: 'queued', position: '2/', scope: 'disk sweep',
       topic: 'alpha', issues: 'SPL-3', origin: 'OPS', landed: 'a743', release: 'v5.0', updated: '1h', active: 'older', workspace: 'w2' })
   })
   it('an old link: `age` is Updated\'s age, `text` is dropped, neither is written back', () => {
     const s = lanesStateFromQuery({ age: '24h', text: 'spl', vendor: 'agy' })
-    assert.deepEqual(s.filters, { ...LANES_NO_FILTER, updated: '24h', vendor: 'agy' })
+    assert.deepEqual(s.filters, { ...LANES_DEFAULT_FILTERS, updated: '24h', vendor: 'agy' })
     assert.deepEqual(lanesStateQuery(s, { lane: 'c-1', age: '24h', text: 'spl', vendor: 'agy' }), { lane: 'c-1', updated: '24h', vendor: 'agy' })
     assert.equal(lanesStateFromQuery({ age: '1h', updated: 'older' }).filters.updated, 'older', 'the new name wins')
   })
@@ -31,7 +31,8 @@ describe('lanes URL: the query as the list state', () => {
     assert.ok(sameLanesQuery(lanesStateQuery(lanesStateFromQuery(FULL)), FULL))
   })
   it('a default writes no parameter, other parameters pass through', () => {
-    assert.deepEqual(lanesStateQuery({ sort: { col: '', dir: '' }, filters: { ...LANES_NO_FILTER } }, { lane: 'c-085@box-a', ...FULL }), { lane: 'c-085@box-a' })
+    assert.deepEqual(lanesStateQuery({ sort: { col: '', dir: '' }, filters: { ...LANES_DEFAULT_FILTERS } }, { lane: 'c-085@box-a', ...FULL }), { lane: 'c-085@box-a' })
+    assert.deepEqual(lanesStateQuery({ sort: { col: '', dir: '' }, filters: { ...LANES_NO_FILTER } }, { lane: 'c-085@box-a' }), { lane: 'c-085@box-a', state: 'all' })
   })
   it('a text filter keeps its spaces as typed, a blank one writes none', () => {
     assert.equal(lanesStateQuery({ sort: { col: '', dir: '' }, filters: { ...LANES_NO_FILTER, scope: 'spl ' } }).scope, 'spl ')
@@ -41,9 +42,9 @@ describe('lanes URL: the query as the list state', () => {
   it('bad values read as not named, never an error', () => {
     const s = lanesStateFromQuery({ sort: 'nope', dir: 'asc', updated: '2h', active: 'x', box: '<script>', vendor: ['claude', 'agy'], state: '', scope: 'x'.repeat(201), workspace: 42 })
     assert.deepEqual(s.sort, { col: '', dir: '' })
-    assert.deepEqual(s.filters, { ...LANES_NO_FILTER, vendor: 'claude' })
+    assert.deepEqual(s.filters, { ...LANES_DEFAULT_FILTERS, vendor: 'claude' })
     assert.deepEqual(lanesStateFromQuery({ sort: 'agent', dir: 'up' }).sort, { col: '', dir: '' })
-    assert.deepEqual(lanesStateFromQuery(undefined).filters, { ...LANES_NO_FILTER })
+    assert.deepEqual(lanesStateFromQuery(undefined).filters, { ...LANES_DEFAULT_FILTERS })
   })
   it('every sortable column is a valid sort', () => {
     for (const col of LANE_COLUMNS) assert.deepEqual(lanesStateFromQuery({ sort: col, dir: 'asc' }).sort, { col, dir: 'asc' })
@@ -70,6 +71,6 @@ describe('lanes URL: values the answer does not offer', () => {
   })
   it('a prio, vendor, state or workspace the answer lacks is set back to All', () => {
     const got = lanesFiltersOffered({ ...f, priority: '1', vendor: 'grok', state: 'queued', workspace: 'w9' }, laneFilterChoices(lanes('box-a')))
-    assert.deepEqual(got, { ...f, priority: '', vendor: '', state: '', workspace: '' })
+    assert.deepEqual(got, { ...f, priority: '', vendor: '', state: 'live', workspace: '' })
   })
 })

@@ -18,6 +18,8 @@
 /** A box, vendor, state, channel or workspace id as the hub writes one; anything else is not named. */
 const TOKEN_RE = /^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$/
 const TEXT_MAX = 200
+/** Value written in the URL when a column with a non-empty default is cleared to All. */
+const ALL_TOKEN = 'all'
 
 const one = (v) => {
   const raw = Array.isArray(v) ? v[0] : v
@@ -39,10 +41,13 @@ const typed = (v) => {
  *   ageColumns: readonly string[],
  *   ages: readonly string[],
  *   noFilter: Readonly<Record<string, string>>,
+ *   defaultFilter?: Readonly<Record<string, string>>,
  *   legacyParams?: readonly string[],
  *   legacyAge?: Record<string, string>,
  * }} SheetUrlSpec
  */
+
+const defaultOf = (spec) => spec.defaultFilter || spec.noFilter
 
 /**
  * A route query as the list's sort and filters. A sort needs a sortable
@@ -59,13 +64,18 @@ export function sheetStateFromQuery(spec, q = {}) {
   const known = spec.columns.some((c) => c.col === col)
   const sort = known && (dir === 'asc' || dir === 'desc') ? { col, dir } : { col: '', dir: '' }
   const legacyAge = spec.legacyAge || {}
+  const def = defaultOf(spec)
   /** @type {Record<string, string>} */
-  const filters = { ...spec.noFilter }
+  const filters = { ...def }
   for (const c of spec.columns) {
+    const d = String(def[c.col] || '')
     if (spec.ageColumns.includes(c.col)) {
       const age = one(q[c.col]) || (legacyAge[c.col] ? one(q[legacyAge[c.col]]) : '')
-      filters[c.col] = spec.ages.includes(age) ? age : ''
-    } else filters[c.col] = c.kind === 'choice' ? token(one(q[c.col])) : typed(q[c.col])
+      filters[c.col] = spec.ages.includes(age) ? age : d
+    } else if (c.kind === 'choice') {
+      const raw = one(q[c.col])
+      filters[c.col] = d && raw.toLowerCase() === ALL_TOKEN ? '' : token(raw) || d
+    } else filters[c.col] = typed(q[c.col]) || d
   }
   return { sort, filters }
 }
@@ -84,13 +94,17 @@ export function sheetUrlParams(spec) {
  * @returns {Record<string, string>}
  */
 export function sheetStateQuery(spec, s, base = {}) {
+  const def = defaultOf(spec)
   /** @type {Record<string, string>} */
   const q = { ...base }
   for (const k of sheetUrlParams(spec)) delete q[k]
   if (s.sort && s.sort.col && s.sort.dir) { q.sort = s.sort.col; q.dir = s.sort.dir }
   for (const c of spec.columns) {
     const v = String(s.filters[c.col] || '')
+    const d = String(def[c.col] || '')
+    if (v === d) continue
     if (v.trim()) q[c.col] = v
+    else if (d) q[c.col] = ALL_TOKEN
   }
   return q
 }
@@ -107,13 +121,15 @@ export function sheetStateQuery(spec, s, base = {}) {
  * @returns {F}
  */
 export function sheetFiltersOffered(spec, f, choices) {
+  const def = defaultOf(spec)
   /** @type {Record<string, string>} */
   const out = { ...f }
   for (const c of spec.columns) {
     const list = c.kind === 'choice' && !spec.ageColumns.includes(c.col) ? choices[c.col] : null
-    if (!Array.isArray(list) || !out[c.col]) continue
+    const d = String(def[c.col] || '')
+    if (!Array.isArray(list) || !out[c.col] || out[c.col] === d) continue
     const ids = list.map((v) => (typeof v === 'string' ? v : v.id))
-    if (!ids.includes(out[c.col])) out[c.col] = ''
+    if (!ids.includes(out[c.col])) out[c.col] = d
   }
   return /** @type {F} */ (out)
 }

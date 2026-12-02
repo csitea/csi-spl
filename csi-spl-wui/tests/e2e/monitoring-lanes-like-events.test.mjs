@@ -117,12 +117,12 @@ async function openLanes(browser, base, size) {
       localStorage.setItem('spool.mock.session', s)
       localStorage.removeItem('spool.mock.me')
       localStorage.setItem(op, '1')
-      localStorage.removeItem(ln)
+      localStorage.setItem(ln, 'topics')
     } catch { /* first document */ }
   }, SESSION, TOKENS_MOCK_OPERATOR_KEY, LANES_MOCK_KEY)
   await o.p.goto(base + '/monitoring/lanes', { waitUntil: 'networkidle2' })
   await o.p.waitForSelector('[data-test=lanes-row]', { visible: true, timeout: 20000 })
-  return { ...o, prefix: 'lanes', row: 'lanes-row', columns: LANE_COLUMNS, text: 'scope', textValue: 'locale', choice: 'vendor', choiceValue: 'agy' }
+  return { ...o, prefix: 'lanes', row: 'lanes-row', columns: LANE_COLUMNS, text: 'agent', textValue: 'm-0', choice: 'box', choiceValue: 'box-b' }
 }
 
 const rowCount = (o) => o.p.$$eval(`[data-test=${o.row}]`, (els) => els.length)

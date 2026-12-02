@@ -1202,7 +1202,7 @@ The list's state, and where it lives:
 | state | decides | where | URL parameter |
 |---|---|---|---|
 | sort column and direction (3.2, SPL-3887) | the row order | `sort` ref of the page | `sort=<column>&dir=asc\|desc`, a column of `LANE_COLUMNS` |
-| box, vendor, state, workspace selects | which rows | `filters` of the page (`LANES_NO_FILTER`) | `box=`, `vendor=`, `state=`, `workspace=` (the workspace id) |
+| box, vendor, state, workspace selects | which rows | `filters` of the page (`lanesDefaultFilters(currentWorkspace)`, SPL-7079: `state='live'`, `workspace=currentWorkspace`, rest empty) | `box=`, `vendor=`, `state=` (`state=all` for All), `workspace=` (the workspace id, or `workspace=all` for All) |
 | age select | which rows | `filters.age` | `age=1h\|24h\|older` |
 | text filter | which rows | `filters.text` | `text=`, as typed (spaces kept), at most 200 characters |
 | the selected lane (3.9) | which row is marked | the route | `lane=<id@box>`, unchanged |
@@ -1213,16 +1213,20 @@ How it behaves (`utils/monitoring-lanes-url.mjs`, the page's
 `readUrl` / `writeUrl`; the Issues list's twin is SPL-4648):
 
 - A sort or filter change replaces the address (`router.replace`), never
-  adds a history entry, also while typing; a default (no sort, All, no
-  text) writes no parameter. Clear filters drops the filter parameters,
-  the sort stays. The minute's refresh and a reload keep them. Every other
-  parameter, `lane` among them, passes through.
+  adds a history entry, also while typing; a default (no sort = Prio
+  ascending, State = Live, Workspace = current workspace, every other
+  filter on All, no text) writes no parameter; clearing a preset filter to
+  All writes `all` (`?state=all`, `?workspace=all`). Clear filters returns to
+  this preset and drops the filter parameters, while the sort stays. The
+  minute's refresh and a reload keep them. Every other parameter, `lane`
+  among them, passes through.
 - A value the page cannot use (a column it does not sort, a direction
   other than `asc`/`desc`, an age outside the three, a box or vendor that
   is not a plain id, a text over 200 characters) reads as not named: no
   error, the list shows, the address drops it.
-- **Another person.** The first answer sets back to All each box, vendor,
-  state or workspace it does not offer, and the address drops it. A
+- **Another person.** The first answer sets back to its default each box,
+  vendor, state or workspace it does not offer (leaving a preset already at
+  its default untouched), and the address drops it. A
   member (3.6) reads the workspace route, which sends no box: an
   operator's link with `box=` shows that member's lanes under the other
   filters, never a false empty list. The same holds for a workspace the
@@ -2900,10 +2904,11 @@ console (3.20) reads live rows only.
   `/releases/<version>`), a dash on any other row (a phone: empty). Both
   sort (an empty cell last both ways) and filter as text, and the URL keeps
   both, as every column (3.15).
-- An **Ended lanes** select above the table: None, Last 24 h (the default),
-  72 h, 168 h. The address keeps it as `?ended=<hours>`; the default writes
-  no parameter; a value not offered reads as the default. The workspace
-  route sends no ended lane, so a member does not see the select.
+- An **Ended lanes** select above the table: None (the default, 3.37),
+  Last 24 h, 72 h, 168 h. The address keeps it as `?ended=<hours>`; the
+  default (`0`) writes no parameter; a value not offered reads as the
+  default. The workspace route sends no ended lane, so a member does not see
+  the select.
 - Monitoring -> Topics and the agent card read the fleet route with
   `ended=0`: they count and list live lanes only, as before.
 - 8 new keys under `monitoring.lanes.*` in every locale, checked with
@@ -3304,6 +3309,36 @@ name, matching the row's id) is unchanged.
   of the mock `many_keys` lane, 12 keys, at most 30 % of the viewport with
   every key inside it; two neighbouring rows unfilled then
   `--color-row-alt`, dark and light; no page error). Red on the base: L1-L6.
+
+### 3.37 First-load preset: State Live, Ended None, Prio ascending, current Workspace (SPL-7079)
+
+Owner HUM-10, t1 `0b27a95d`:
+
+- msg `68c1c386` (2026-12-02T14:42:01Z, with a screenshot): "the default
+  view for the lanes should look like this on the first load , preset like
+  this" (Ended lanes = None, State = Live, sorted by Prio ascending, all
+  other filters All/empty).
+- msg `a1cb8faa` (2026-12-02T15:10Z): "also the current workspace should
+  be selected in the workspace column filter".
+
+This supersedes 3.32's default Ended window (24 h -> `0` / None) and 3.15's
+empty initial `state` and `workspace` filters:
+
+- **Defaults on first load (no URL parameters):** Ended lanes = None
+  (`'0'`), State = Live (`'live'`), Workspace = current workspace
+  (`hostTenant() || session.claims?.t || api.tenant`), sort = Prio ascending
+  (3.34), every other filter All/empty.
+- **URL rules (3.15):** the defaults write no URL parameter (`?ended=0`,
+  `?state=live`, `?workspace=<current>` are omitted). Explicit links win:
+  `?ended=24` / `72` / `168` selects that Ended window, `?state=all` /
+  `?workspace=all` clears that column to All (`''`) and stays in the URL.
+- **Clear filters:** returns the filter row to this preset (State = Live,
+  Workspace = current workspace, all others empty) and drops filter URL
+  parameters; the Clear filters button (and phone filter dot) shows only
+  when the active filters differ from the preset, while the `"n of total"`
+  count shows whenever any filter is active (including at the preset).
+- **Proof:** unit `tests/unit/monitoring-lanes-default-view.test.mjs`, e2e
+  `tests/e2e/monitoring-lanes-default-view.test.mjs` at 1440 and 390 px.
 
 ## 4. Cases
 

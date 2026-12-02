@@ -40,7 +40,7 @@ describe('spec 153 3.32: done and feature in the Lanes table', () => {
     assert.deepEqual(states(at('24')).slice(-2), ['c-622 feature', 'c-401 done'])
     assert.deepEqual(states(at('72')).slice(-3), ['c-622 feature', 'c-401 done', 'c-390 ended'])
     assert.equal(at('0').lanes.filter((l) => l.state !== 'live').length, 0)
-    assert.equal(at(undefined).lanes.length, at('24').lanes.length, 'the default is 24 h')
+    assert.equal(at(undefined).lanes.length, at('0').lanes.length, 'the default is None (0 h)')
   })
 
   it('C177: Landed and Release sort (an empty cell last both ways) and filter as text; State filters done', () => {
@@ -57,12 +57,13 @@ describe('spec 153 3.32: done and feature in the Lanes table', () => {
   })
 
   it('C178: the window in the address: read, written only when not the default, other parameters kept', () => {
-    assert.equal(ml.lanesEndedOf({}), '24')
+    assert.equal(ml.lanesEndedOf({}), '0')
     assert.equal(ml.lanesEndedOf({ ended: '72' }), '72')
     assert.equal(ml.lanesEndedOf({ ended: ['0', '24'] }), '0')
-    assert.equal(ml.lanesEndedOf({ ended: '5' }), '24', 'a value not offered reads as the default')
+    assert.equal(ml.lanesEndedOf({ ended: '5' }), '0', 'a value not offered reads as the default')
     assert.deepEqual(ml.lanesEndedQuery('72', { lane: 'c-1@b', ended: '0' }), { lane: 'c-1@b', ended: '72' })
-    assert.deepEqual(ml.lanesEndedQuery('24', { ended: '72', sort: 'release' }), { sort: 'release' })
+    assert.deepEqual(ml.lanesEndedQuery('0', { ended: '72', sort: 'release' }), { sort: 'release' })
+    assert.deepEqual(ml.lanesEndedQuery('24', { sort: 'release' }), { sort: 'release', ended: '24' })
     assert.deepEqual(ml.lanesEndedQuery('9', { ended: '72' }), {})
   })
 

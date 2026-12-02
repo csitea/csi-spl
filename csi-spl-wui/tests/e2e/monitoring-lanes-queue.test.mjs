@@ -79,7 +79,7 @@ const server = await startServer()
 const browser = await launch()
 try {
   for (const { tag, vp } of VIEWPORTS) {
-    const s = await open(browser, vp, PATH)
+    const s = await open(browser, vp, PATH + '?state=all&workspace=all')
     const before = await rows(s.p)
     /* a phone's card leaves a lane's Position cell empty (3.25: no extra line) */
     const dash = vp.width > 820 ? '—' : ''
@@ -109,7 +109,7 @@ try {
     ok(`C169 ${tag}: no page error`, s.errors.length === 0, s.errors)
     await s.ctx.close()
 
-    const sorted = await open(browser, vp, PATH + '?sort=position&dir=asc')
+    const sorted = await open(browser, vp, PATH + '?sort=position&dir=asc&state=all&workspace=all')
     const got = await rows(sorted.p)
     const url = await sorted.p.evaluate(() => Object.fromEntries(new URL(window.location.href).searchParams))
     ok(`C168 ${tag}: sorted by Position: the queue first in its order, the URL keeps it`,

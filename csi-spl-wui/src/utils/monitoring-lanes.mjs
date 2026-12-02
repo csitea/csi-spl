@@ -176,9 +176,9 @@ export function lanePrioTitleKey(lane) {
 
 /** The query key of the ended window, in hours; the URL keeps it as the filters. */
 const LANES_ENDED_QUERY = 'ended'
-/** The window's choices, in hours: none, a day (the default), three days, the hub's 7-day most. */
+/** The window's choices, in hours: none (the default, SPL-7079), a day, three days, the hub's 7-day most. */
 export const LANES_ENDED_CHOICES = Object.freeze(['0', '24', '72', '168'])
-const LANES_ENDED_DEFAULT = '24'
+const LANES_ENDED_DEFAULT = '0'
 
 /**
  * The ended window a route query names, one of LANES_ENDED_CHOICES; any
@@ -361,6 +361,20 @@ export const LANE_AGE_COLUMNS = ['updated', 'active']
 
 /** No filter: every lane shows (one empty filter per column). */
 export const LANES_NO_FILTER = Object.freeze(emptySheetFilters(LANE_SHEET_COLUMNS))
+
+/** The first-load preset (SPL-7079): State = live (plus the reader's workspace when known). */
+export const LANES_DEFAULT_FILTERS = Object.freeze({ ...LANES_NO_FILTER, state: 'live' })
+
+/** The default filter row for `workspace` ('' when unknown). */
+export function lanesDefaultFilters(workspace = '') {
+  const ws = str(workspace).trim()
+  return ws ? { ...LANES_DEFAULT_FILTERS, workspace: ws } : { ...LANES_DEFAULT_FILTERS }
+}
+
+/** True when any filter differs from `defaults` (so Clear filters has something to reset). */
+export function lanesFiltersCustomized(f, defaults = LANES_DEFAULT_FILTERS) {
+  return LANE_SHEET_COLUMNS.some((c) => String((f && f[c.col]) || '').trim() !== String((defaults && defaults[c.col]) || '').trim())
+}
 
 /** A lane's state; a hub without the field sends live lanes only. */
 export function laneState(lane) {

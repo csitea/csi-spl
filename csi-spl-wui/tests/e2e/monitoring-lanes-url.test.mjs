@@ -56,7 +56,7 @@ const VIEWPORTS = [
   { tag: '390', vp: { width: 390, height: 844, isMobile: true, hasTouch: true } },
 ]
 const PATH = '/monitoring/lanes'
-const WHOLE = { sort: 'agent', dir: 'desc', agent: 'm-0', box: 'box-b', vendor: 'mistral', state: 'live', updated: '1h', workspace: 'mock' }
+const WHOLE = { sort: 'agent', dir: 'desc', agent: 'm-0', box: 'box-b', vendor: 'mistral', state: 'all', updated: '1h', workspace: 'all' }
 const FULL = PATH + '?' + new URLSearchParams(WHOLE).toString()
 const SESSION = JSON.stringify({ hum: 'HUM-1', name: 'FirstName LastName', email: 'member@example.com', t: 'mock' })
 const OPERATOR = { [TOKENS_MOCK_OPERATOR_KEY]: '1' }
@@ -122,7 +122,7 @@ try {
     const { p } = a
     const one = await rowsAre(p, 'm-039')
     const c = await controls(p, vp)
-    const want = { agent: 'm-0', box: 'box-b', vendor: 'mistral', state: 'live', updated: '1h', workspace: 'mock', sort: vp.width > 820 ? 'agent:descending' : 'agent' }
+    const want = { agent: 'm-0', box: 'box-b', vendor: 'mistral', state: '', updated: '1h', workspace: '', sort: vp.width > 820 ? 'agent:descending' : 'agent' }
     ok(`1 ${tag}: every parameter: those controls set, only m-039`, one && JSON.stringify(c) === JSON.stringify(want), { rows: await order(p), c })
     ok(`2 ${tag}: the address still names every parameter`, await urlIs(p, WHOLE), await params(p))
     await p.reload({ waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
@@ -135,14 +135,14 @@ try {
     const h0 = await histLen(p)
     await inFilters(p, vp, async () => {
       await p.select('[data-test=lanes-filter-vendor]', '')
-      await p.select('[data-test=lanes-filter-workspace]', '')
+      await p.select('[data-test=lanes-filter-state]', 'live')
       await p.$eval('[data-test=lanes-filter-agent]', (e) => { e.value = ''; e.dispatchEvent(new Event('input', { bubbles: true })) })
     })
-    const rest = { sort: 'agent', dir: 'desc', box: 'box-b', state: 'live', updated: '1h' }
+    const rest = { sort: 'agent', dir: 'desc', box: 'box-b', updated: '1h', workspace: 'all' }
     const moved = await urlIs(p, rest)
     ok(`4 ${tag}: filter changes rewrite the URL and the rows (box-b, agent descending)`, moved && (await rowsAre(p, 'm-039,a-277')), { q: await params(p), rows: await order(p) })
     await sortBy(p, vp, 'agent')
-    const unsorted = { box: 'box-b', state: 'live', updated: '1h' }
+    const unsorted = { box: 'box-b', updated: '1h', workspace: 'all' }
     ok(`4b ${tag}: the third sort click is the hub order and drops sort and dir`, (await urlIs(p, unsorted)) && (await rowsAre(p, 'a-277,m-039')), { q: await params(p), rows: await order(p) })
     ok(`4c ${tag}: no history entry added by any of it`, (await histLen(p)) === h0, [h0, await histLen(p)])
 
@@ -155,33 +155,33 @@ try {
     ok(`5b ${tag}: still no history entry`, (await histLen(p)) === h0, [h0, await histLen(p)])
 
     await inFilters(p, vp, () => p.click('[data-test=lanes-filter-clear]'))
-    ok(`6 ${tag}: Clear filters drops the filter parameters, every lane shows`, (await urlIs(p, {})) && (await rowsAre(p, 'c-085,a-277,m-039')), { q: await params(p), rows: await order(p) })
+    ok(`6 ${tag}: Clear filters drops the filter parameters and returns to the preset`, (await urlIs(p, {})) && (await rowsAre(p, 'c-085,m-039')), { q: await params(p), rows: await order(p) })
     await a.ctx.close()
     ok(`1-6 ${tag}: no page error`, a.errors.length === 0, a.errors)
 
     const bad = await open(browser, vp, PATH + '?sort=zzz&dir=up&updated=2h&active=x&box=%3Cx%3E&vendor=nope&priority=9&workspace=w9&state=gone&lane=c-085%40box-a', OPERATOR)
-    const all = await rowsAre(bad.p, 'c-085,a-277,m-039')
-    ok(`7 ${tag}: bad values are ignored, every lane shows, ?lane= kept and selected`, all && (await urlIs(bad.p, { lane: 'c-085@box-a' }))
+    const all = await rowsAre(bad.p, 'c-085,m-039')
+    ok(`7 ${tag}: bad values are ignored, preset lanes show, ?lane= kept and selected`, all && (await urlIs(bad.p, { lane: 'c-085@box-a' }))
       && (await bad.p.$eval('[data-test=lanes-row][data-selected="1"]', (e) => e.getAttribute('data-agent')).catch(() => '')) === 'c-085', { q: await params(bad.p), rows: await order(bad.p) })
     ok(`7b ${tag}: no page error, no error line`, bad.errors.length === 0 && !(await bad.p.$('[data-test=lanes-error]')), bad.errors)
     await bad.ctx.close()
 
     /* SPL-5276: a link of the old filter row: its age is Updated's, its text (the four-column box, gone) is dropped */
-    const old = await open(browser, vp, PATH + '?age=1h&text=agy&vendor=agy', OPERATOR)
+    const old = await open(browser, vp, PATH + '?age=1h&text=agy&vendor=agy&workspace=all', OPERATOR)
     ok(`7c ${tag}: an old link: ?age= becomes ?updated=, ?text= is dropped, the rest kept`, (await rowsAre(old.p, 'a-277'))
-      && (await urlIs(old.p, { updated: '1h', vendor: 'agy' })), { q: await params(old.p), rows: await order(old.p) })
+      && (await urlIs(old.p, { updated: '1h', vendor: 'agy', workspace: 'all' })), { q: await params(old.p), rows: await order(old.p) })
     await old.ctx.close()
 
-    const deep = await open(browser, vp, PATH + '?lane=a-277%40box-b&box=box-b&sort=agent&dir=asc', OPERATOR)
+    const deep = await open(browser, vp, PATH + '?lane=a-277%40box-b&box=box-b&workspace=all&sort=agent&dir=asc', OPERATOR)
     ok(`8 ${tag}: a link to one lane, filtered and sorted: that lane selected`, (await rowsAre(deep.p, 'a-277,m-039'))
       && (await deep.p.$eval('[data-test=lanes-row][data-selected="1"]', (e) => e.getAttribute('data-agent')).catch(() => '')) === 'a-277'
-      && (await urlIs(deep.p, { lane: 'a-277@box-b', box: 'box-b', sort: 'agent', dir: 'asc' })), { q: await params(deep.p), rows: await order(deep.p) })
+      && (await urlIs(deep.p, { lane: 'a-277@box-b', box: 'box-b', workspace: 'all', sort: 'agent', dir: 'asc' })), { q: await params(deep.p), rows: await order(deep.p) })
     await deep.ctx.close()
 
-    const mem = await open(browser, vp, PATH + '?box=box-a&vendor=claude&workspace=mock&sort=agent&dir=asc', MEMBER)
+    const mem = await open(browser, vp, PATH + '?box=box-a&vendor=claude&workspace=all&sort=agent&dir=asc', MEMBER)
     const shown = await rowsAre(mem.p, 'c-085')
     ok(`9 ${tag}: an operator's link with a box, opened by a member: their lane, not a false empty list`, shown && !(await mem.p.$('[data-test=lanes-no-match]')), { rows: await order(mem.p) })
-    ok(`9b ${tag}: the box is set back to All and dropped from the URL, the rest kept`, (await urlIs(mem.p, { vendor: 'claude', workspace: 'mock', sort: 'agent', dir: 'asc' }))
+    ok(`9b ${tag}: the box is set back to All and dropped from the URL, the rest kept`, (await urlIs(mem.p, { vendor: 'claude', workspace: 'all', sort: 'agent', dir: 'asc' }))
       && (await inFilters(mem.p, vp, () => mem.p.$eval('[data-test=lanes-filter-box]', (e) => e.value))) === '', await params(mem.p))
     if (process.env.SHOT_DIR) await mem.p.screenshot({ path: `${process.env.SHOT_DIR}/monitoring-lanes-url-member-${tag}.png`, fullPage: true })
     await mem.ctx.close()

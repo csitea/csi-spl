@@ -83,7 +83,7 @@ const browser = await launch()
 try {
   for (const { tag, vp } of VIEWPORTS) {
     const dash = vp.width > 820 ? '—' : ''
-    const s = await open(browser, vp, PATH)
+    const s = await open(browser, vp, PATH + '?state=all&ended=24')
     const day = await ended(s.p)
     ok(`C180 ${tag}: at 24 h a feature and a done row, the old ended lane not shown`,
       JSON.stringify(day) === JSON.stringify(['c-622 feature a743bb4f v5.0.2-c4', `c-401 done b0b1b2b3 ${dash}`.trim()]), day)
@@ -101,11 +101,11 @@ try {
     ok(`C183 ${tag}: no page error`, s.errors.length === 0, s.errors)
     await s.ctx.close()
 
-    const zero = await open(browser, vp, PATH + '?ended=0')
+    const zero = await open(browser, vp, PATH)
     const left = await ended(zero.p)
     const sel = await zero.p.$eval('[data-test=lanes-ended-select]', (e) => e.value).catch(() => '')
     const live = await zero.p.$$eval('[data-test=lanes-row]', (els) => els.length).catch(() => 0)
-    ok(`C182 ${tag}: ?ended=0 shows no ended row, the select at None`, left.length === 0 && sel === '0' && live === 3, { left, sel, live })
+    ok(`C182 ${tag}: default (ended=0) shows no ended row, the select at None`, left.length === 0 && sel === '0' && live === 2, { left, sel, live })
     if (process.env.SHOT_DIR) await zero.p.screenshot({ path: `${process.env.SHOT_DIR}/monitoring-lanes-pipeline-${tag}.png`, fullPage: true })
     ok(`C183b ${tag}: no page error`, zero.errors.length === 0, zero.errors)
     await zero.ctx.close()

@@ -47,7 +47,7 @@ async function launch() {
 
 const PHONES = [320, 360, 390].map((w) => ({ tag: String(w), vp: { width: w, height: 844, isMobile: true, hasTouch: true } }))
 const DESKTOP = { tag: '1440', vp: { width: 1440, height: 900 } }
-const PATH = '/monitoring/lanes'
+const PATH = '/monitoring/lanes?workspace=all'
 const SESSION = JSON.stringify({ hum: 'HUM-1', name: 'FirstName LastName', email: 'member@example.com', t: 'mock' })
 const SEED = { 'spool.mock.session': SESSION, [TOKENS_MOCK_OPERATOR_KEY]: '1' }
 /* the row's cells, one per LANE_COLUMNS entry, by their data-test */

@@ -1538,9 +1538,48 @@ spl_spawn_place_agy_out() {
     (( t > best )) && best="$t" bestat="$at" ev="$id banner, Resets in ${line##*Resets in }"
   done
   spl_spawn_place_agy_first_keep "${seen[@]}"
+  hit="$(spl_spawn_place_agy_probe "$since" "$now")"
+  if [[ -n "$hit" ]]; then
+    IFS=$'\t' read -r t line at <<<"$hit"
+    (( t > best )) && best="$t" bestat="$at" ev="$line"
+  fi
   (( best > now )) || return 0
   (( bestat > 0 )) && ev+=", read $(( (now - bestat) / 60 ))m ago"
   printf 'agy is out of quota until %s (%s)\n' "$(date -u -d "@$best" +%FT%TZ)" "$ev"
+}
+
+# agy out on this box by its cached quota probe (SPL-6891), as
+# "<until epoch>\t<evidence>\t<read epoch>", else nothing. A lane stopped on
+# the limit and closed leaves no live record (2026-11-30: a-614 and a-902 each
+# stopped at once, 0 rows in agy-limit-seen.tsv), but the start's quota
+# reading stays: <probe-dir>/agy-quota.tsv, "<bucket> TAB <fraction> TAB
+# <reset>", the fallback lib's own (spool_agy_quota). It is read from that
+# cache only (SPAWN_DRY_RUN=1, a command that never runs): no probe starts
+# here, and a file older than the lib's cache_s, or unreadable, is no
+# evidence. Out when a Gemini bucket the default launch draws on
+# (gemini-weekly, gemini-5h) reads 0 with its reset ahead, and the reading is
+# newer than SINCE (agy.ok, as for the records above); not out when the lib's
+# own rule (spool_agy_fallback_decide) would start the seat on another model.
+# That rule is asked for a review seat, which no Kind: bars: the hold is per
+# box, not per row, so a row whose kind is not in agy_fallback.kinds is not
+# told apart.
+spl_spawn_place_agy_probe() {  # SINCE NOW
+  local dir="${SPAWN_PLACE_PROBE_DIR:-$SPOOL_ROOT/dispatch/vendor-probe}" q b fr rs t at best=0 ev="" model
+  declare -F spool_agy_quota >/dev/null || source "$PROJ_PATH/src/bash/features/spawn-agents/lib/agy-fallback.inc.sh" || return 0
+  q="$(SPOOL_AGY_PROBE_DIR="$dir" SPOOL_AGY_QUOTA_CMD=false SPAWN_DRY_RUN=1 spool_agy_quota 2>/dev/null)" || return 0
+  at="$(stat -c %Y "$dir/agy-quota.tsv" 2>/dev/null || echo 0)"
+  (( at > $1 )) || return 0
+  while IFS=$'\t' read -r b fr rs; do
+    [[ "$b" == gemini-weekly || "$b" == gemini-5h ]] && [[ "$fr" =~ ^[0-9.]+$ ]] || continue
+    awk -v f="$fr" 'BEGIN { exit !(f + 0 <= 0) }' || continue
+    t="$(date -u -d "$rs" +%s 2>/dev/null)" || continue
+    (( t > $2 && t > best )) && best="$t" ev="quota probe $b $fr until $rs"
+  done <<<"$q"
+  (( best > 0 )) || return 0
+  model="$(SPOOL_AGY_PROBE_DIR="$dir" SPOOL_AGY_QUOTA_CMD=false SPOOL_AGY_MODELS_CMD=false SPAWN_DRY_RUN=1 \
+    spool_agy_fallback_decide placer-review-seat 2>/dev/null; echo "${AGY_FB_MODEL:-}")"
+  [[ -z "$model" ]] || return 0
+  printf '%s\t%s\t%s\n' "$best" "$ev" "$at"
 }
 
 # The first sighting of agy limit record KEY (a banner's own text, "<id> S2" for

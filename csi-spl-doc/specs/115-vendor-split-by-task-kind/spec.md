@@ -237,6 +237,20 @@ answered probe (`dispatch/vendor-probe/agy.ok`, its mtime). On 2026-10-27
 the captures of dead a-338 and a-665 held every agy row for three days while
 agy answered on both boxes.
 
+A third source needs no live lane (SPL-6891): agy's cached quota probe,
+`dispatch/vendor-probe/agy-quota.tsv`, the reading the agy fallback lib
+(`spool_agy_quota`, `agy-fallback.inc.sh`) takes at each agy start. While it
+says a Gemini bucket the default launch uses (`gemini-weekly`, `gemini-5h`)
+is at 0 with its reset ahead, agy is out on this box, and the hold line names
+it: `quota probe gemini-weekly 0.000000 until <UTC>`. It is read from the cache
+only: a file older than `agy_fallback.cache_s`, or one not newer than
+`agy.ok`, is no evidence, and the placer never probes. It is not out when the
+fallback lib's own rule (`spool_agy_fallback_decide`, judged for a review
+seat) would start the seat on a listed model with room. On 2026-11-30 a-614
+and a-902 each stopped at once on the limit; closing them dropped the only
+live record while this file still read `gemini-weekly 0.000000` until
+2026-12-03.
+
 **Each box is judged alone (SPL-5078, replaces the fleet-wide hold below).**
 On 2026-11-04 every agy row waited on one box's banner while agy answered on
 the other. `spl_spawn_place_agy_state` lists each box in or out: this box by

@@ -74,7 +74,7 @@ export function sheetStateFromQuery(spec, q = {}) {
       filters[c.col] = spec.ages.includes(age) ? age : d
     } else if (c.kind === 'choice') {
       const raw = one(q[c.col])
-      filters[c.col] = d && raw.toLowerCase() === ALL_TOKEN ? '' : token(raw) || d
+      filters[c.col] = raw.toLowerCase() === ALL_TOKEN ? '' : token(raw) || d
     } else filters[c.col] = typed(q[c.col]) || d
   }
   return { sort, filters }

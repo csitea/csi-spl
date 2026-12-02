@@ -160,8 +160,8 @@ try {
     ok(`1-6 ${tag}: no page error`, a.errors.length === 0, a.errors)
 
     const bad = await open(browser, vp, PATH + '?sort=zzz&dir=up&updated=2h&active=x&box=%3Cx%3E&vendor=nope&priority=9&workspace=w9&state=gone&lane=c-085%40box-a', OPERATOR)
-    const all = await rowsAre(bad.p, 'c-085,m-039')
-    ok(`7 ${tag}: bad values are ignored, preset lanes show, ?lane= kept and selected`, all && (await urlIs(bad.p, { lane: 'c-085@box-a' }))
+    const all = await rowsAre(bad.p, 'c-085,a-277,m-039')
+    ok(`7 ${tag}: bad values are ignored, every lane shows, ?lane= kept and selected`, all && (await urlIs(bad.p, { lane: 'c-085@box-a' }))
       && (await bad.p.$eval('[data-test=lanes-row][data-selected="1"]', (e) => e.getAttribute('data-agent')).catch(() => '')) === 'c-085', { q: await params(bad.p), rows: await order(bad.p) })
     ok(`7b ${tag}: no page error, no error line`, bad.errors.length === 0 && !(await bad.p.$('[data-test=lanes-error]')), bad.errors)
     await bad.ctx.close()
@@ -172,10 +172,10 @@ try {
       && (await urlIs(old.p, { updated: '1h', vendor: 'agy', workspace: 'all' })), { q: await params(old.p), rows: await order(old.p) })
     await old.ctx.close()
 
-    const deep = await open(browser, vp, PATH + '?lane=a-277%40box-b&box=box-b&workspace=all&sort=agent&dir=asc', OPERATOR)
+    const deep = await open(browser, vp, PATH + '?lane=a-277%40box-b&box=box-b&sort=agent&dir=asc', OPERATOR)
     ok(`8 ${tag}: a link to one lane, filtered and sorted: that lane selected`, (await rowsAre(deep.p, 'a-277,m-039'))
       && (await deep.p.$eval('[data-test=lanes-row][data-selected="1"]', (e) => e.getAttribute('data-agent')).catch(() => '')) === 'a-277'
-      && (await urlIs(deep.p, { lane: 'a-277@box-b', box: 'box-b', workspace: 'all', sort: 'agent', dir: 'asc' })), { q: await params(deep.p), rows: await order(deep.p) })
+      && (await urlIs(deep.p, { lane: 'a-277@box-b', box: 'box-b', sort: 'agent', dir: 'asc' })), { q: await params(deep.p), rows: await order(deep.p) })
     await deep.ctx.close()
 
     const mem = await open(browser, vp, PATH + '?box=box-a&vendor=claude&workspace=all&sort=agent&dir=asc', MEMBER)

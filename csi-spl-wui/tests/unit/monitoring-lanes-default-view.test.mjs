@@ -61,4 +61,14 @@ describe('Lanes default preset (SPL-7079)', () => {
     assert.deepEqual(lanesFiltersOffered(bad, { box: ['box-a'], priority: ['2'], vendor: ['claude'], state: ['live'], workspace: [{ id: 'mock', name: 'Mock' }] }, 'mock'), def)
     assert.equal(lanesUrlSpec('mock').defaultFilter.workspace, 'mock')
   })
+
+  it('deepLink=true skips the State and Workspace preset so ?lane= keeps the bare URL and shows all lanes', () => {
+    assert.deepEqual(lanesDefaultFilters('mock', true), LANES_NO_FILTER)
+    assert.deepEqual(lanesUrlSpec('mock', true).defaultFilter, LANES_NO_FILTER)
+    const s = lanesStateFromQuery({ lane: 'a-277@box-b' }, 'mock', true)
+    assert.deepEqual(s.filters, LANES_NO_FILTER)
+    assert.deepEqual(lanesStateQuery(s, { lane: 'a-277@box-b' }, 'mock', true), { lane: 'a-277@box-b' })
+    assert.equal(lanesStateFromQuery({ lane: 'a-277@box-b', workspace: 'all' }, 'mock', true).filters.workspace, '')
+    assert.equal(lanesFiltersCustomized(s.filters, lanesDefaultFilters('mock', true)), false)
+  })
 })

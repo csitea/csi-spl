@@ -3326,8 +3326,13 @@ empty initial `state` and `workspace` filters:
 
 - **Defaults on first load (no URL parameters):** Ended lanes = None
   (`'0'`), State = Live (`'live'`), Workspace = current workspace
-  (`hostTenant() || session.claims?.t || api.tenant`), sort = Prio ascending
+  (`api.mock ? (session.claims?.t || api.tenant) : (hostTenant() || api.tenant || session.claims?.t)`, matching `useLaneLinks`), sort = Prio ascending
   (3.34), every other filter All/empty.
+- **Deep link (`?lane=<id@box>`, 3.9):** a load carrying `?lane=` skips
+  the State and Workspace filter preset (`state = ''`, `workspace = ''`) so
+  a linked lane of another workspace or state stays visible and selected
+  while keeping the bare `?lane=<id@box>` URL clean; explicit filter
+  parameters alongside `?lane=` still apply.
 - **URL rules (3.15):** the defaults write no URL parameter (`?ended=0`,
   `?state=live`, `?workspace=<current>` are omitted). Explicit links win:
   `?ended=24` / `72` / `168` selects that Ended window, `?state=all` /

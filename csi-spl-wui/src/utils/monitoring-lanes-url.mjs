@@ -36,8 +36,9 @@ export const LANES_URL_SPEC = Object.freeze({
   legacyAge: { updated: 'age' },
 })
 
-/** The Lanes sheet's address spec with `workspace` as the default Workspace filter. */
-export function lanesUrlSpec(workspace = '') {
+/** The Lanes sheet's address spec with `workspace` as the default Workspace filter (none when `deepLink` is set). */
+export function lanesUrlSpec(workspace = '', deepLink = false) {
+  if (deepLink) return { ...LANES_URL_SPEC, defaultFilter: LANES_NO_FILTER }
   return workspace ? { ...LANES_URL_SPEC, defaultFilter: lanesDefaultFilters(workspace) } : LANES_URL_SPEC
 }
 
@@ -48,10 +49,11 @@ export const LANES_URL_PARAMS = sheetUrlParams(LANES_URL_SPEC)
  * A route query as the list's sort and filters.
  * @param {Record<string, unknown>} [q]
  * @param {string} [workspace]
+ * @param {boolean} [deepLink]
  * @returns {{ sort: { col: string, dir: string }, filters: Record<string, string> }}
  */
-export function lanesStateFromQuery(q = {}, workspace = '') {
-  return sheetStateFromQuery(lanesUrlSpec(workspace), q)
+export function lanesStateFromQuery(q = {}, workspace = '', deepLink = false) {
+  return sheetStateFromQuery(lanesUrlSpec(workspace, deepLink), q)
 }
 
 /**
@@ -60,10 +62,11 @@ export function lanesStateFromQuery(q = {}, workspace = '') {
  * @param {{ sort: { col: string, dir: string }, filters: Record<string, string> }} s
  * @param {Record<string, string>} [base]
  * @param {string} [workspace]
+ * @param {boolean} [deepLink]
  * @returns {Record<string, string>}
  */
-export function lanesStateQuery(s, base = {}, workspace = '') {
-  return sheetStateQuery(lanesUrlSpec(workspace), s, base)
+export function lanesStateQuery(s, base = {}, workspace = '', deepLink = false) {
+  return sheetStateQuery(lanesUrlSpec(workspace, deepLink), s, base)
 }
 
 /**
@@ -75,10 +78,11 @@ export function lanesStateQuery(s, base = {}, workspace = '') {
  * @param {F} f
  * @param {{ box: string[], priority: string[], vendor: string[], state: string[], workspace: { id: string }[] }} choices
  * @param {string} [workspace]
+ * @param {boolean} [deepLink]
  * @returns {F}
  */
-export function lanesFiltersOffered(f, choices, workspace = '') {
-  return sheetFiltersOffered(lanesUrlSpec(workspace), f, choices)
+export function lanesFiltersOffered(f, choices, workspace = '', deepLink = false) {
+  return sheetFiltersOffered(lanesUrlSpec(workspace, deepLink), f, choices)
 }
 
 export { plainQuery }

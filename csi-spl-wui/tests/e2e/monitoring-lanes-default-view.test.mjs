@@ -133,6 +133,33 @@ try {
       cRows.map((r) => r.agent).join(',') === 'c-085,m-039' && cRows.every((r) => !r.ask && r.state === 'live'),
       cRows)
     await c.ctx.close()
+
+    const d = await open(browser, vp, PATH + '?lane=a-277%40box-b', 'pipeline')
+    const dRows = await rowsInfo(d.p)
+    const dSel = await d.p.waitForFunction(() => {
+      const e = document.querySelector('[data-test=lanes-row][data-lane="a-277@box-b"]')
+      if (!e || e.getAttribute('data-selected') !== '1' || e.getAttribute('aria-current') !== 'true') return null
+      const r = e.getBoundingClientRect()
+      return r.top >= 0 && r.bottom <= window.innerHeight ? e.getAttribute('data-agent') : null
+    }, { timeout: 15000 }).then((h) => h.jsonValue(), () => '')
+    const dFilters = await inFilters(d.p, vp, () => d.p.evaluate(() => ({
+      state: document.querySelector('[data-test=lanes-filter-state]')?.value ?? null,
+      workspace: document.querySelector('[data-test=lanes-filter-workspace]')?.value ?? null,
+    })))
+    const dSearch = await d.p.evaluate(() => window.location.search)
+    ok(`10 ${tag}: bare ?lane=a-277%40box-b skips preset so other-workspace lane shows, is selected, and keeps URL`,
+      dSel === 'a-277' && dRows.map((r) => r.agent).join(',') === 'c-085,a-277,m-039'
+      && dFilters.state === '' && dFilters.workspace === '' && decodeURIComponent(dSearch) === '?lane=a-277@box-b',
+      { dSel, dRows: dRows.map((r) => r.agent), dFilters, dSearch })
+    await d.ctx.close()
+
+    const e = await open(browser, vp, PATH + '?state=gone&workspace=w9', 'pipeline')
+    const eRows = await rowsInfo(e.p)
+    const eSearch = await e.p.evaluate(() => window.location.search)
+    ok(`11 ${tag}: bad filter values without ?lane= fall back to preset and drop bad params`,
+      eRows.map((r) => r.agent).join(',') === 'c-085,m-039' && eSearch === '',
+      { eRows: eRows.map((r) => r.agent), eSearch })
+    await e.ctx.close()
   }
 } finally {
   await browser.close()

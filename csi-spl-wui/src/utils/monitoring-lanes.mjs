@@ -365,13 +365,24 @@ export const LANES_NO_FILTER = Object.freeze(emptySheetFilters(LANE_SHEET_COLUMN
 /** The first-load preset (SPL-7079): State = live (plus the reader's workspace when known). */
 export const LANES_DEFAULT_FILTERS = Object.freeze({ ...LANES_NO_FILTER, state: 'live' })
 
-/** The default filter row for `workspace` ('' when unknown). */
-export function lanesDefaultFilters(workspace = '') {
+/**
+ * The default filter row for `workspace` ('' when unknown), or all lanes for a `?lane=` deep link.
+ * @param {string} [workspace]
+ * @param {boolean} [deepLink]
+ * @returns {Record<string, string>}
+ */
+export function lanesDefaultFilters(workspace = '', deepLink = false) {
+  if (deepLink) return { ...LANES_NO_FILTER }
   const ws = str(workspace).trim()
   return ws ? { ...LANES_DEFAULT_FILTERS, workspace: ws } : { ...LANES_DEFAULT_FILTERS }
 }
 
-/** True when any filter differs from `defaults` (so Clear filters has something to reset). */
+/**
+ * True when any filter differs from `defaults` (so Clear filters has something to reset).
+ * @param {Readonly<Record<string, string>>} f
+ * @param {Readonly<Record<string, string>>} [defaults]
+ * @returns {boolean}
+ */
 export function lanesFiltersCustomized(f, defaults = LANES_DEFAULT_FILTERS) {
   return LANE_SHEET_COLUMNS.some((c) => String((f && f[c.col]) || '').trim() !== String((defaults && defaults[c.col]) || '').trim())
 }

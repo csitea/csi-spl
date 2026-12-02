@@ -256,7 +256,7 @@
 </template>
 
 <script setup lang="ts">
-import { hostTenant, useSpoolApi } from '~/composables/useSpoolApi'
+import { useSpoolApi } from '~/composables/useSpoolApi'
 import { useOperatorReader } from '~/composables/useOperatorReader'
 import { useAccessStore } from '~/stores/access'
 import { useSessionStore } from '~/stores/session'
@@ -324,8 +324,14 @@ function toggleSort(col: string) {
 }
 const api = useSpoolApi()
 const session = useSessionStore()
-const currentWorkspace = computed(() => hostTenant() || String(session.claims?.t || '') || (api.mock ? '' : String(api.tenant || '')))
-const defaultFilters = computed(() => lanesDefaultFilters(currentWorkspace.value))
+/* the lane a deep link selects (?lane=<id@box>), scrolled into view once it is shown */
+const selectedLane = computed(() => {
+  const q = route.query[LANE_QUERY]
+  return String((Array.isArray(q) ? q[0] : q) || '')
+})
+const deepLink = computed(() => Boolean(selectedLane.value))
+const currentWorkspace = computed(() => (api.mock ? String(session.claims?.t || api.tenant || '') : pageTenant.value))
+const defaultFilters = computed(() => lanesDefaultFilters(currentWorkspace.value, deepLink.value))
 const filters = reactive<Record<string, string>>({ ...defaultFilters.value })
 const filtered = computed(() => lanesFiltered(filters))
 const filtersCustomized = computed(() => lanesFiltersCustomized(filters, defaultFilters.value))
@@ -367,7 +373,7 @@ const rows = computed(() => (view.value ? sortLanes(filterLanes(view.value.lanes
 
 /* the sort and the filters follow the address and back (3.15, SPL-4729);
    SPL-5430: the code is composables/useSheetListUrl.ts, shared with Topics */
-useSheetListUrl({ spec: () => lanesUrlSpec(currentWorkspace.value), sort, filters, answer: view, choices: () => choices.value })
+useSheetListUrl({ spec: () => lanesUrlSpec(currentWorkspace.value, deepLink.value), sort, filters, answer: view, choices: () => choices.value })
 /** the age filter's choices in words */
 function ageLabel(a: string) {
   if (a === '1h') return t('monitoring.lanes.age_1h')
@@ -477,11 +483,6 @@ async function load() {
   }
 }
 
-/* the lane a deep link selects (?lane=<id@box>), scrolled into view once it is shown */
-const selectedLane = computed(() => {
-  const q = route.query[LANE_QUERY]
-  return String((Array.isArray(q) ? q[0] : q) || '')
-})
 let scrolledTo = ''
 watch([selectedLane, rows], async () => {
   const want = selectedLane.value

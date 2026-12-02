@@ -222,6 +222,11 @@ once (**Multicast**).
     succeeds, the dialog closes and the selection clears; if a copy is refused
     at send time, the dialog stays open with your text and offers **Retry** for
     the failed topics.
+- **Free up**: clicking **Free up** in the selection bar opens a menu with
+  **Free up resources** and **Close lanes**, the topic card menu's two actions.
+  Spool asks for each selected topic; a topic it refuses (paused, archived, or
+  one whose archive setting does not allow you) stays ticked, and the line
+  under the bar counts the done ones and names the refused ones.
 - **Not built yet (spec 186)**: a **Discussion loops** switch to send a loop's
   prompt to several topics on every fire is planned and is not in the app yet.
 
@@ -329,4 +334,4 @@ The keys for the tabs, the **Tags** list and the tag fields are in
 
 To explore rich message interactions, code formatting, and attachments, see [Message Interactions & Formatting](./message-actions-and-formatting.md).
 
-<!-- version: 1.5.0 · updated: 2026-12-05 -->
+<!-- version: 1.5.1 · updated: 2026-12-05 -->

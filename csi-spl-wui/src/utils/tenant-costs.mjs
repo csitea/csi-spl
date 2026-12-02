@@ -108,8 +108,17 @@ function costPartOf(p) {
     /* SPL-6330: a hand allocation's part (source allocated) names its item's own source and the share; without them it counts as "other" */
     allocatedSource: str(r.allocated_source),
     shareBP: int(r.share_bp),
+    /* SPL-5309: on the estate, the item's split in force (the amounts stay whole) */
+    allocation: costAllocationOf(r.allocation),
     ...costSecondOf(r),
   }
+}
+
+/* an estate part's split: [{ workspaceId, bp }], [] when none */
+function costAllocationOf(list) {
+  return (Array.isArray(list) ? list : [])
+    .filter((s) => s && typeof s === 'object' && str(s.workspace_id))
+    .map((s) => ({ workspaceId: str(s.workspace_id), bp: int(s.share_bp) }))
 }
 
 /* spec 123 5.4: the part's second-currency amount, the latest day's rate and
@@ -173,8 +182,9 @@ export function costMonthOf(body) {
     coverage: Array.isArray(b.coverage) ? b.coverage.map(costCoverageOf) : [],
     /* spec 140 3.10: every workspace's token burn, the estate answer's only */
     workspaces: b.scope === 'estate' && Array.isArray(b.workspaces) ? b.workspaces.map(costWorkspaceOf) : [],
-    /* SPL-4840: the month's hr entries, Human's rows, never in parts or the total; the estate answer's only */
-    human: b.scope === 'estate' && Array.isArray(b.human) ? b.human.map(costPartOf) : [],
+    /* SPL-4840: the month's hr entries, Human's rows, never in parts or the total; a
+       customer workspace's are its share of the hr items split to it (SPL-5309) */
+    human: Array.isArray(b.human) ? b.human.map(costPartOf) : [],
     /* spec 143 3.3.1 (SPL-3810): a customer workspace's first day with a stamped token, its answer's only */
     aiShareFrom: b.scope === 'estate' ? '' : str(b.ai_share_from),
   }
@@ -340,7 +350,8 @@ export function costSliceColor(slice, i) {
 
 /* ---- the mock (e2e on the mock bundle; dev has no cost rows at all) ---- */
 
-function mockWindow(month, now) {
+/** The mock month's window: its first and last day, days so far, ended or not (also cost-allocations.mjs). */
+export function mockWindow(month, now) {
   const [y, mo] = month.split('-').map(Number)
   const first = Date.UTC(y, mo - 1, 1)
   const next = Date.UTC(y, mo, 1)
@@ -402,10 +413,13 @@ function mockPart(source, pov, kind, origin, { usd, ...extra }) {
   }
 }
 
-/* the mock's second currency (spec 123 5.4): each part at one rate dated the
-   month's last ended day; 'norate' leaves the invoice part (and so the
-   total) with no rate, as the hub answers a day before the first rate */
-function mockSecond(parts, cur, w, scenario) {
+/**
+ * The mock's second currency (spec 123 5.4): each part at one rate dated the
+ * month's last ended day; 'norate' leaves the invoice part (and so the
+ * total) with no rate, as the hub answers a day before the first rate.
+ * Sets each part's amount in place and returns their total (also cost-allocations.mjs).
+ */
+export function mockSecond(parts, cur, w, scenario) {
   const rate = MOCK_FX_RATES[cur]
   const last = w.ended > 0 ? new Date(Date.UTC(+w.from.slice(0, 4), +w.from.slice(5, 7) - 1, w.ended)).toISOString().slice(0, 10) : w.from
   let total = 0
@@ -540,14 +554,21 @@ function costsError(status, token, detail, permission) {
  * the opt-in mock { permissions } (act-as-mock.mjs mockMeGet); `currency`
  * the reader's second currency (the session's second_currency).
  */
-export function mockTenantCosts(month = '', { me = null, now = new Date(), scenario, currency = '', locale = '' } = {}) {
+export function mockTenantCosts(month = '', { me = null, now = new Date(), scenario, currency = '', locale = '', alloc = null } = {}) {
   if (me && Array.isArray(me.permissions) && !me.permissions.includes(COSTS_READ)) {
     throw costsError(403, 'forbidden', 'your role in this tenant does not grant ' + COSTS_READ, COSTS_READ)
   }
   if (month && !MONTH_RE.test(month)) throw costsError(400, 'bad_query', 'month must be YYYY-MM')
   if (month && month > costMonthOptions(now, 1)[0]) throw costsError(400, 'bad_query', 'month ' + month + ' has not started')
-  const sc = scenario === undefined ? String(storageGet(COSTS_MOCK_KEY, '') || '') : scenario
+  const sc = mockCostsScenario(scenario)
+  /* SPL-5309: the 'alloc' scenarios' month is built by cost-allocations.mjs mockCostAllocMonth, kept off this route */
+  if (alloc && /^alloc(:|$)/.test(sc)) return alloc(sc, month, now, currency || COST_SECOND_DEFAULT)
   return mockTenantCostsBody(month, sc, now, currency || COST_SECOND_DEFAULT, locale)
+}
+
+/** The mock month's scenario: the one handed, else the e2e opt-in (COSTS_MOCK_KEY). */
+export function mockCostsScenario(scenario) {
+  return scenario === undefined ? String(storageGet(COSTS_MOCK_KEY, '') || '') : scenario
 }
 
 /** The mock GET /v1/tenant/fx/currencies. */

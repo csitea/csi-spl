@@ -12,7 +12,9 @@
 // estate; any other reader: its workspace), and sorts each part into its
 // label. The hand allocation of a shared cost to workspaces (answer B, spec
 // 143 costs-allocation.md) feeds the same function: an allocated part names
-// its own label through `allocatedSource`.
+// its own label through `allocatedSource`; its row (and on the estate a
+// split item's row) carries its parts as `am`, which costs-alloc-marks.mjs
+// turns into the marks (SPL-5309, section 5), the amounts whole.
 //
 // Pure parts, loaded by the label pages only; the money is formatted by
 // utils/tenant-costs.mjs.
@@ -27,6 +29,8 @@ const TOTAL_ITEMS = Object.freeze(['persons', 'cloud', 'tokens', 'other'])
 const TOKEN_SOURCES = Object.freeze(['fleet_tokens', 'ai_paid', 'ai_share'])
 /* a paid AI item entered before the ai_paid source (the mock's invoice) */
 const TOKEN_KINDS = Object.freeze(['tokens', 'subscription', 'share'])
+/** A workspace's share of an estate item split by hand (hub store.CostSourceAllocated). */
+const ALLOCATED_SOURCE = 'allocated'
 
 /**
  * The label a cost part counts under: an hr entry is Persons; GCP and a
@@ -108,7 +112,10 @@ export function costsCellSum(cells) {
 function finishRow(r, currency) {
   const cells = r.parts.map((ps) => cellOf(ps, currency))
   const { parts, ...rest } = r
-  return { ...rest, cells, total: costsCellSum(cells), hand: parts.flat().some((p) => p.hand) }
+  const flat = parts.flat()
+  /* SPL-5309: a row holding an allocated share or a split keeps its parts as `am`, for costs-alloc-marks.mjs */
+  const am = flat.some((p) => p.source === ALLOCATED_SOURCE || (p.allocation && p.allocation.length)) ? flat : null
+  return { ...rest, am, cells, total: costsCellSum(cells), hand: flat.some((p) => p.hand) }
 }
 
 /**

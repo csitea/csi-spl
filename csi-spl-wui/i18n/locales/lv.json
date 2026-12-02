@@ -4320,6 +4320,10 @@
       "no_pie": "Šim periodam vēl nav izmaksu, tāpēc nav sektoru diagrammas.",
       "empty": "Šajā kategorijā šajā periodā nav izmaksu.",
       "no_split": "Šai darbvietai šajā kategorijā vēl nav savu izmaksu: tās pieder visai infrastruktūrai un ir redzamas operatora darbvietā.",
+      "allocated_of": "Sadalīts: {pct} % no {item}",
+      "allocated_share": "Sadalīts: daļa no {item}",
+      "split": "Sadalījums: {split}",
+      "split_part": "Daļēji sadalīts starp darbvietām",
       "tokens_sub": "{units} tokenu · cenrāža cena {list}, nav samaksāta",
       "price_link": "Tokena cena: katra aģenta veida faktiskā cena ir sadaļā Izdevumi → MI izmaksas.",
       "project": {

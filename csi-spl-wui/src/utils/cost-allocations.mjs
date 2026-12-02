@@ -180,8 +180,8 @@ export function costAllocSplitText(shares, workspaces) {
 const MOCK_ITEMS = Object.freeze([
   { source: 'cost_entry', project_or_vendor: 'Design contractor', kind: 'hr', origin: 'hand', usd: 4200e6 },
   { source: 'cost_entry', project_or_vendor: 'Support desk', kind: 'hr', origin: 'hand', usd: 2600e6 },
-  { source: 'gcp_billing', project_or_vendor: 'example-prd', kind: 'Cloud Run', origin: 'gcp', usd: 312.5e6 },
-  { source: 'gcp_billing', project_or_vendor: 'example-prd', kind: 'Cloud SQL', origin: 'gcp', usd: 540e6 },
+  { source: 'gcp', project_or_vendor: 'example-prd', kind: 'Cloud Run', origin: 'gcp', usd: 312.5e6 },
+  { source: 'gcp', project_or_vendor: 'example-prd', kind: 'Cloud SQL', origin: 'gcp', usd: 540e6 },
   { source: 'cost_entry', project_or_vendor: 'Hosting invoice', kind: 'cloud', origin: 'hand', usd: 180e6 },
 ])
 const MOCK_WORKSPACES = Object.freeze([
@@ -228,6 +228,58 @@ export function mockCostAllocList(month = '', store = mockStore(), now = new Dat
     shares: mockSplitOf(list, mockKeyOf(it)),
   }))
   return { month: month || now.toISOString().slice(0, 7), second_currency: 'EUR', items, workspaces: [...MOCK_WORKSPACES] }
+}
+
+/**
+ * SPL-5309 (sections 4, 5): the mock Costs month's parts of scenario 'alloc'
+ * (the estate: every item whole, `allocation` its split) or 'alloc:<ws>'
+ * (workspace <ws>: source allocated, each share floor(amount * bp / 10000),
+ * the hub's rounding). An hr item is a Human row, as on the hub.
+ */
+function mockCostAllocMonthParts(scenario, store = mockStore()) {
+  const list = mockReadJson(store, COST_ALLOC_MOCK_KEY, [])
+  const ws = String(scenario || '').startsWith('alloc:') ? String(scenario).slice('alloc:'.length) : ''
+  const parts = []
+  const human = []
+  for (const it of MOCK_ITEMS) {
+    const shares = mockSplitOf(list, mockKeyOf(it))
+    const bp = ws ? (shares.find((s) => s.workspace_id === ws) || {}).share_bp || 0 : COST_ALLOC_FULL_BP
+    if (!bp) continue
+    const share = (n) => Math.floor(n * bp / COST_ALLOC_FULL_BP)
+    const p = {
+      estate: !ws, source: it.source, project_or_vendor: it.project_or_vendor, kind: it.kind, origin: it.origin,
+      units: 0, days: 1, hand: it.origin === 'hand', usd_micros: share(it.usd), eur_micros: share(Math.round(it.usd * MOCK_EUR)),
+    }
+    if (ws) Object.assign(p, { source: 'allocated', allocated_source: it.source, share_bp: bp })
+    else if (shares.length) p.allocation = shares
+    ;(it.kind === 'hr' ? human : parts).push(p)
+  }
+  return { scope: ws ? 'workspace' : 'estate', parts, human }
+}
+
+/**
+ * SPL-5309: the mock Costs month body of scenario 'alloc' / 'alloc:<ws>'
+ * (tenant-costs.mjs mockTenantCosts hands it here), so a split saved in
+ * Settings -> Cost allocation shows on both Costs pages. `tc` is the
+ * tenant-costs.mjs module, passed in so this file never imports it.
+ */
+export function mockCostAllocMonth(tc, scenario, { month, now, currency }, store = mockStore()) {
+  const { COST_SECOND_DEFAULT, costCurrency, costMonthOptions, mockSecond, mockWindow } = tc
+  const feed = mockCostAllocMonthParts(scenario, store)
+  const m = /^\d{4}-(0[1-9]|1[0-2])$/.test(month || '') ? month : costMonthOptions(now, 1)[0]
+  const w = mockWindow(m, now)
+  const usd = feed.parts.reduce((s, p) => s + p.usd_micros, 0)
+  for (const p of feed.parts) p.pct = usd > 0 ? Math.round((p.usd_micros * 1000) / usd) / 10 : null
+  for (const p of feed.human) p.pct = null
+  const cur = costCurrency(currency) || COST_SECOND_DEFAULT
+  const second = mockSecond(feed.parts, cur, w, '')
+  mockSecond(feed.human, cur, w, '')
+  return {
+    month: m, from: w.from, to: w.to, status: w.soFar ? 'so_far' : 'ended', scope: feed.scope,
+    second_currency: cur, days: w.days, days_ended: w.ended,
+    total: { usd_micros: usd, eur_micros: feed.parts.reduce((s, p) => s + p.eur_micros, 0), second_micros: second },
+    parts: feed.parts, human: feed.human, coverage: [],
+  }
 }
 
 /** The mock's operator PUT: the hub's 400s, then stores the split (none = removed). */

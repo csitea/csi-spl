@@ -6,7 +6,8 @@
      button) on a column name sorts by it, a second click flips it; the
      th carries aria-sort. A cell with no amount is a dash with its title
      (never a guess) and sorts last both ways. The rows come formatted from
-     CostsLabel.vue; this file only draws and sorts. -->
+     CostsLabel.vue; this file only draws and sorts. A row may carry two
+     marks under its name (SPL-5309): its allocated share, its split. -->
 <template>
   <div class="cmt-wrap" data-test="costs-month-table-wrap">
     <table class="cmt" :aria-label="caption" data-test="costs-month-table" :data-sort="sort ? sort.col + ':' + sort.dir : ''">
@@ -26,6 +27,8 @@
             <span v-else>{{ r.display }}</span>
             <span v-if="r.badge" class="cmt-badge" data-test="cmt-badge">{{ r.badge }}</span>
             <span v-if="r.sub" class="cmt-sub muted">{{ r.sub }}</span>
+            <span v-if="r.alloc" class="cmt-sub" data-test="cmt-alloc">{{ r.alloc }}</span>
+            <span v-if="r.split" class="cmt-sub muted" data-test="cmt-split">{{ r.split }}</span>
           </th>
           <td v-for="(c, i) in r.cells" :key="i" class="num" :data-label="months[i]" data-test="cmt-cell" :data-none="c.v === null ? '1' : '0'" :title="cellTitle(c)">{{ cellText(c) }}</td>
           <td v-if="months.length > 1" class="num" :data-label="totalHead" data-test="cmt-total" :data-none-part="r.total.none || 0" :data-none="r.total.v === null ? '1' : '0'" :title="cellTitle(r.total)">{{ cellText(r.total) }}</td>
@@ -51,7 +54,7 @@
 import { costsNextSort, costsSortRows } from '~/utils/costs-labels.mjs'
 
 type Cell = { v: number | null, left: number, empty: boolean, none?: number }
-type Row = { key: string, name: string, display: string, sub?: string, badge?: string, to?: unknown, cells: Cell[], total: Cell, pct: number | null }
+type Row = { key: string, name: string, display: string, sub?: string, badge?: string, alloc?: string, split?: string, to?: unknown, cells: Cell[], total: Cell, pct: number | null }
 type Sort = { col: string, dir: 'ascending' | 'descending' }
 
 const props = defineProps<{

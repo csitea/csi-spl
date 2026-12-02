@@ -54,6 +54,14 @@ The money is your workspace's: the admins and product owners of the operator
 workspace see the whole estate, everyone else their own workspace's costs.
 When a workspace has no Persons or Cloud costs of its own, the label says so.
 
+A shared cost (a cloud bill, a person's costs) can be split between
+workspaces by hand under Workspace settings -> Cost allocation. A workspace
+then sees its share as a row of Persons or Cloud, marked for example
+**Allocated: 60 % of example-prd · Cloud SQL**, counted in the pie and the
+totals. In the operator workspace the estate keeps the whole amount, and
+the split item's row names its split, for example **Split: Acme 60 % ·
+Globex 40 %**.
+
 The header above the labels holds one **period** and one **currency** for all
 five:
 

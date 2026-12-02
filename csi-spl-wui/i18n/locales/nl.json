@@ -4320,6 +4320,10 @@
       "no_pie": "Nog geen kosten in deze periode, dus geen cirkeldiagram.",
       "empty": "Geen kosten in deze categorie in deze periode.",
       "no_split": "Deze werkruimte heeft in deze categorie nog geen eigen kosten: ze horen bij de hele infrastructuur en staan in de werkruimte van de operator.",
+      "allocated_of": "Toegewezen: {pct} % van {item}",
+      "allocated_share": "Toegewezen: een deel van {item}",
+      "split": "Verdeling: {split}",
+      "split_part": "Deels verdeeld over werkruimtes",
       "tokens_sub": "{units} tokens · catalogusprijs {list}, niet betaald",
       "price_link": "Prijs per token: de werkelijke prijs van elk agenttype staat onder Uitgaven → AI-kosten.",
       "project": {

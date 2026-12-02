@@ -158,8 +158,8 @@ describe('AI tokens and Human', () => {
     const rows = humanEntries(m.human)
     assert.deepEqual(rows.map((r) => [r.label, r.unpriced, r.entryCurrency]), [['Design contract', false, 'EUR'], ['Support contract', true, 'CHF']])
     assert.equal(rows[0].secondMicros, 1_200_000_000)
-    /* a workspace answer carries none */
-    assert.deepEqual(costMonthOf({ ...body, scope: 'workspace' }).human, [])
+    /* SPL-5309: a workspace answer's human is its share of the hr items split to it, kept */
+    assert.equal(costMonthOf({ ...body, scope: 'workspace' }).human.length, 2)
   })
   it('SPL-4824 R7 N1: an unpriced part has no pct in the mock month, as the hub answers', () => {
     const m = costMonthOf(mockTenantCostsBody('2026-09', 'entries', new Date(Date.UTC(2026, 9, 15)), 'EUR'))

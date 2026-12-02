@@ -40,7 +40,7 @@ function memStore(seed = {}) {
 const opStore = () => memStore({ [TOKENS_MOCK_OPERATOR_KEY]: '1' })
 const WS = [{ id: 'a', name: 'Acme' }, { id: 'g', name: 'Globex' }, { id: 't1', name: 'Operator' }]
 const rows = (...pcts) => pcts.map((pct, i) => ({ workspaceId: WS[i].id, name: WS[i].name, pct }))
-const run = (key) => ({ source: 'gcp_billing', project_or_vendor: 'example-prd', kind: key })
+const run = (key) => ({ source: 'gcp', project_or_vendor: 'example-prd', kind: key })
 
 describe('percent <-> basis points', () => {
   for (const [bp, pct] of [[10000, '100'], [6000, '60'], [3333, '33.33'], [3330, '33.3'], [1, '0.01'], [0, '0']]) {

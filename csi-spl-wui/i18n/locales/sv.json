@@ -4320,6 +4320,10 @@
       "no_pie": "Inga kostnader ännu i den här perioden, så inget cirkeldiagram.",
       "empty": "Inga kostnader i den här kategorin under den här perioden.",
       "no_split": "Den här arbetsytan har ännu inga egna kostnader i den här kategorin: de tillhör hela infrastrukturen och visas i operatörens arbetsyta.",
+      "allocated_of": "Fördelat: {pct} % av {item}",
+      "allocated_share": "Fördelat: en andel av {item}",
+      "split": "Fördelning: {split}",
+      "split_part": "Delvis fördelat mellan arbetsytor",
       "tokens_sub": "{units} token · listpris {list}, inte betalt",
       "price_link": "Pris per token: varje agenttyps faktiska pris finns under Utgifter → AI-kostnader.",
       "project": {

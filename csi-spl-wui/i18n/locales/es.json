@@ -4320,6 +4320,10 @@
       "no_pie": "Aún no hay costes en este periodo, así que no hay gráfico circular.",
       "empty": "No hay costes en esta categoría en este periodo.",
       "no_split": "Este espacio de trabajo aún no tiene costes propios en esta categoría: pertenecen a toda la infraestructura y se muestran en el espacio de trabajo del operador.",
+      "allocated_of": "Asignado: {pct} % de {item}",
+      "allocated_share": "Asignado: una parte de {item}",
+      "split": "Distribución: {split}",
+      "split_part": "Repartido en parte entre espacios de trabajo",
       "tokens_sub": "{units} tokens · precio de lista {list}, no pagado",
       "price_link": "Precio por token: el precio efectivo de cada tipo de agente está en Gastos → Costes de IA.",
       "project": {

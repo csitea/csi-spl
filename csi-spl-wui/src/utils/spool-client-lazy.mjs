@@ -2101,7 +2101,11 @@ async function getFleetLoad(ctx) {
 async function getTenantCosts(ctx, month = '', secondCurrency = '', locale = '') {
   const { live, mock } = ctx
   const tc = await import('./tenant-costs.mjs')
-  if (mock) return tc.mockTenantCosts(month, { me: mockMeGet(), currency: secondCurrency, locale })
+  if (mock) {
+    /* SPL-5309: the mock's 'alloc' scenarios read the splits Settings -> Cost allocation saved */
+    const ca = /^alloc(:|$)/.test(tc.mockCostsScenario()) ? await import('./cost-allocations.mjs') : null
+    return tc.mockTenantCosts(month, { me: mockMeGet(), currency: secondCurrency, locale, alloc: ca && ((sc, m, now, cur) => ca.mockCostAllocMonth(tc, sc, { month: m, now, currency: cur })) })
+  }
   return live('/v1/tenant/costs' + tc.costsQuery(month, locale))
 }
 

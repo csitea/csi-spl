@@ -4320,6 +4320,10 @@
       "no_pie": "Selle perioodi kohta pole veel kulusid, seega sektordiagrammi pole.",
       "empty": "Selles kategoorias pole sel perioodil kulusid.",
       "no_split": "Sellel tööruumil pole selles kategoorias veel oma kulusid: need kuuluvad kogu taristule ja on näha operaatori tööruumis.",
+      "allocated_of": "Jaotatud: {pct} % kulust {item}",
+      "allocated_share": "Jaotatud: osa kulust {item}",
+      "split": "Jaotus: {split}",
+      "split_part": "Osaliselt tööruumide vahel jaotatud",
       "tokens_sub": "{units} tokenit · hinnakirja hind {list}, tasumata",
       "price_link": "Tokeni hind: iga agenditüübi tegelik hind on jaotises Kulud → Tehisintellekti kulud.",
       "project": {

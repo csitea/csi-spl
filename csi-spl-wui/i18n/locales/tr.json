@@ -4320,6 +4320,10 @@
       "no_pie": "Bu dönemde henüz maliyet yok, bu yüzden pasta grafik yok.",
       "empty": "Bu dönemde bu kategoride maliyet yok.",
       "no_split": "Bu çalışma alanının bu kategoride henüz kendine ait maliyeti yok: maliyetler tüm altyapıya aittir ve operatörün çalışma alanında gösterilir.",
+      "allocated_of": "Dağıtılan: {item} kaleminin yüzde {pct} payı",
+      "allocated_share": "Dağıtılan: {item} kaleminden bir pay",
+      "split": "Dağılım: {split}",
+      "split_part": "Çalışma alanları arasında kısmen dağıtılmış",
       "tokens_sub": "{units} belirteç · liste fiyatı {list}, ödenmedi",
       "price_link": "Belirteç başına fiyat: her ajan türünün gerçek fiyatı Giderler → Yapay zekâ maliyetleri altındadır.",
       "project": {

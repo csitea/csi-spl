@@ -4320,6 +4320,10 @@
       "no_pie": "Încă nu există costuri în această perioadă, deci nu există diagramă circulară.",
       "empty": "Nu există costuri în această categorie în această perioadă.",
       "no_split": "Acest spațiu de lucru nu are încă costuri proprii în această categorie: ele aparțin întregii infrastructuri și sunt afișate în spațiul de lucru al operatorului.",
+      "allocated_of": "Alocat: {pct} % din {item}",
+      "allocated_share": "Alocat: o parte din {item}",
+      "split": "Împărțire: {split}",
+      "split_part": "Împărțit parțial între spațiile de lucru",
       "tokens_sub": "{units} tokeni · preț de listă {list}, neplătit",
       "price_link": "Preț pe token: prețul efectiv al fiecărui tip de agent se află la Cheltuieli → Costuri IA.",
       "project": {

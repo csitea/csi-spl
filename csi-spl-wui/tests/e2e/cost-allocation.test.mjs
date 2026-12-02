@@ -10,6 +10,15 @@
 // they hold, and moves it to 20/80; the operator's view then reads it.
 // At 390 px the page has no sideways scroll and the form fits.
 //
+// SPL-5309 (section 5): Reporting -> Costs -> Cloud, at 1440 and 390 px.
+// Before the split Acme's page has no Cloud row (CONTROL). After the 60/40
+// split Acme's page has the item's row, marked "Allocated: 60 % of
+// example-prd · Cloud SQL" at $324.00 (60 % of $540), in the pie; Globex's
+// reads 40 %, $216.00. The estate's page names the split on the item's row
+// (the project's row: "in part", only one of its services is split) and its
+// total is the one it read before the split. On master before SPL-5309 the
+// rows carry no cmt-alloc and no cmt-split, so those checks FAIL there.
+//
 // Run:
 //   pnpm run test:e2e cost-allocation
 //   BASE_URL=<generated bundle> pnpm run test:e2e cost-allocation
@@ -19,6 +28,7 @@ import { startServer } from './lib/server.mjs'
 import { CHROME_LAUNCH_ARGS } from './lib/viewport.mjs'
 import { COST_ALLOC_MOCK_ADMIN_KEY, COST_ALLOC_MOCK_KEY } from '../../src/utils/cost-allocations.mjs'
 import { TOKENS_MOCK_OPERATOR_KEY } from '../../src/utils/monitoring-tokens.mjs'
+import { COSTS_MOCK_KEY } from '../../src/utils/tenant-costs.mjs'
 
 const NAV_TIMEOUT = Number(process.env.NAV_TIMEOUT ?? 60000)
 const results = []
@@ -63,6 +73,38 @@ async function noSideScroll(p) {
   return p.evaluate(() => ({ sw: document.scrollingElement.scrollWidth, w: window.innerWidth }))
 }
 
+/** Costs -> Cloud on the mock month `scenario` ('alloc' the estate, 'alloc:<ws>' a workspace), its table drawn */
+async function costsCloud(p, base, scenario, query = '') {
+  await p.evaluate((k, v) => localStorage.setItem(k, v), COSTS_MOCK_KEY, scenario)
+  await p.goto(base + '/reporting/costs/cloud' + query, { waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
+  await p.waitForFunction(() => document.querySelector('[data-test=costs-month-table]') && !document.querySelector('[data-test=costs-loading]'), { timeout: NAV_TIMEOUT })
+}
+const rowText = (p, key, sel) => text(p, `[data-test=cmt-row][data-key="${key}"] ${sel}`)
+const rowKeys = (p) => p.$$eval('[data-test=cmt-row]', (els) => els.map((e) => e.getAttribute('data-key')))
+const footTotal = (p) => text(p, '[data-test=cmt-foot-cell]')
+
+/* SPL-5309: the split on both Costs pages, at the page's current size */
+async function costsShare(p, base, size, estateBefore) {
+  await costsCloud(p, base, 'alloc:acme')
+  const acme = { keys: await rowKeys(p), mark: await rowText(p, 'example-prd', '[data-test=cmt-alloc]'), cell: await rowText(p, 'example-prd', '[data-test=cmt-cell]') }
+  await p.waitForSelector('[data-test=costs-pie-legend-row]', { visible: true, timeout: NAV_TIMEOUT }).catch(() => null)
+  const legend = await p.$$eval('[data-test=costs-pie-legend-row]', (els) => els.map((e) => e.textContent.replace(/\s+/g, ' ').trim()))
+  ok(`${size} Acme's Cloud: the item's row, marked with its 60 % share, at 60 % of $540`, acme.keys.join() === 'example-prd' && acme.mark === 'Allocated: 60 % of example-prd · Cloud SQL' && acme.cell === '$324.00', acme)
+  ok(`${size} Acme's Cloud: the share is in the pie`, legend.length === 1 && legend[0].includes('example-prd') && legend[0].includes('100 %'), legend)
+  await costsCloud(p, base, 'alloc:globex')
+  const globex = { mark: await rowText(p, 'example-prd', '[data-test=cmt-alloc]'), cell: await rowText(p, 'example-prd', '[data-test=cmt-cell]') }
+  ok(`${size} Globex's Cloud: 40 %, $216.00`, globex.mark === 'Allocated: 40 % of example-prd · Cloud SQL' && globex.cell === '$216.00', globex)
+  await costsCloud(p, base, 'alloc')
+  const estate = { total: await footTotal(p), project: await rowText(p, 'example-prd', '[data-test=cmt-split]'), mine: await rowText(p, 'example-prd', '[data-test=cmt-alloc]') }
+  ok(`${size} the estate: the project's row says it is split in part, no share mark, the total unchanged`, estate.project === 'Split in part between workspaces' && estate.mine === '' && estate.total === estateBefore, { ...estate, estateBefore })
+  await costsCloud(p, base, 'alloc', '?project=example-prd')
+  const svc = { sql: await rowText(p, 'Cloud SQL', '[data-test=cmt-split]'), run: await rowText(p, 'Cloud Run', '[data-test=cmt-split]') }
+  ok(`${size} the estate's Cloud SQL row names its split; Cloud Run none`, svc.sql === 'Split: Acme 60 % · Globex 40 %' && svc.run === '', svc)
+  const side = await noSideScroll(p)
+  ok(`${size} Costs: no sideways scroll`, side.sw <= side.w, side)
+  await p.evaluate((k) => localStorage.removeItem(k), COSTS_MOCK_KEY)
+}
+
 const server = await startServer()
 const browser = await launch()
 try {
@@ -73,7 +115,7 @@ try {
   await p.evaluate((keys) => {
     localStorage.setItem('spool.mock.session', JSON.stringify({ hum: 'HUM-1', name: 'Admin', email: 'admin@example.com', t: 'mock' }))
     for (const k of keys) localStorage.removeItem(k)
-  }, [TOKENS_MOCK_OPERATOR_KEY, COST_ALLOC_MOCK_ADMIN_KEY, COST_ALLOC_MOCK_KEY])
+  }, [TOKENS_MOCK_OPERATOR_KEY, COST_ALLOC_MOCK_ADMIN_KEY, COST_ALLOC_MOCK_KEY, COSTS_MOCK_KEY])
 
   // 1 nobody to allocate for: no entry (the mock's admin is no operator admin and holds no share)
   await p.goto(server.base + '/tenant-settings/members', { waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
@@ -93,6 +135,16 @@ try {
   ok('3 the Persons and Cloud items, two of them Persons', items.length === 5 && persons === 2, items)
   ok('4 not split yet', (await text(p, `${ITEM} [data-test=cost-alloc-split]`)) === 'Not allocated')
 
+  // 4b SPL-5309 CONTROL: before the split Acme's Cloud has no row; the estate's total is read
+  await costsCloud(p, server.base, 'alloc:acme')
+  const noShare = { keys: await rowKeys(p), note: await p.$('[data-test=costs-no-split]').then((e) => !!e) }
+  ok('4b CONTROL: before the split Acme\'s Cloud has no row and says so', noShare.keys.length === 0 && noShare.note, noShare)
+  await costsCloud(p, server.base, 'alloc')
+  const estateBefore = await footTotal(p)
+  ok('4c the estate\'s Cloud total before the split', /^\$[\d,]+\.\d\d$/.test(estateBefore), estateBefore)
+  await p.evaluate((k) => localStorage.removeItem(k), COSTS_MOCK_KEY)
+  await open(p, server.base, 'operator')
+
   // 5 a 60/40 split: Save waits for 100 %
   await p.click(`${ITEM} [data-test=cost-alloc-edit]`)
   await p.waitForSelector(`${ITEM} [data-test=cost-alloc-form]`, { visible: true, timeout: NAV_TIMEOUT })
@@ -106,6 +158,7 @@ try {
   await open(p, server.base, 'operator')
   const split = await text(p, `${ITEM} [data-test=cost-alloc-split]`)
   ok('7 after a reload the split reads Acme 60 % · Globex 40 %', split === 'Acme 60 % · Globex 40 %', split)
+  await costsShare(p, server.base, '7b 1440:', estateBefore)
 
   // 8 390 px: no sideways scroll, the form fits
   await p.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
@@ -115,6 +168,8 @@ try {
   const phone = await noSideScroll(p)
   const formRight = await p.$eval(`${ITEM} [data-test=cost-alloc-save]`, (b) => b.getBoundingClientRect().right)
   ok('8 at 390 px no sideways scroll, Save inside the screen', phone.w === 390 && phone.sw <= phone.w && formRight <= phone.w, { ...phone, formRight })
+  await costsShare(p, server.base, '8b 390:', estateBefore)
+  await open(p, server.base, 'operator')
   await p.setViewport({ width: 1440, height: 900 })
   const desk = await noSideScroll(p)
   ok('9 at 1440 px no sideways scroll', desk.w === 1440 && desk.sw <= desk.w, desk)

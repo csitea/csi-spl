@@ -4320,6 +4320,10 @@
       "no_pie": "No cost in this period yet, so no pie.",
       "empty": "No costs under this label in this period.",
       "no_split": "This workspace has no costs of its own under this label yet: they belong to the whole estate, shown in the operator workspace.",
+      "allocated_of": "Allocated: {pct} % of {item}",
+      "allocated_share": "Allocated: a share of {item}",
+      "split": "Split: {split}",
+      "split_part": "Split in part between workspaces",
       "tokens_sub": "{units} tokens · list price {list}, not paid",
       "price_link": "Price per token: each agent type's effective price is under Expenses → AI costs.",
       "project": {

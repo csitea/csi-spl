@@ -4320,6 +4320,10 @@
       "no_pie": "Šiam laikotarpiui išlaidų dar nėra, todėl skritulinės diagramos nėra.",
       "empty": "Šioje kategorijoje per šį laikotarpį išlaidų nėra.",
       "no_split": "Ši darbo sritis šioje kategorijoje dar neturi savų išlaidų: jos priklauso visai infrastruktūrai ir rodomos operatoriaus darbo srityje.",
+      "allocated_of": "Paskirstyta: {pct} % iš {item}",
+      "allocated_share": "Paskirstyta: dalis iš {item}",
+      "split": "Paskirstymas: {split}",
+      "split_part": "Iš dalies paskirstyta tarp darbo sričių",
       "tokens_sub": "{units} žetonų · kainyno kaina {list}, nesumokėta",
       "price_link": "Žetono kaina: kiekvieno agento tipo tikroji kaina pateikta skiltyje Išlaidos → DI išlaidos.",
       "project": {

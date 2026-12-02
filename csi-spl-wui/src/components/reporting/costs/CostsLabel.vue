@@ -11,7 +11,13 @@
      A workspace whose label has no split of its own in the hub's answer
      (Persons, Cloud: the estate's today) says so in place of a bare empty.
      Cloud keeps its drill (owner t1 e2c0e6b4, msg 8c7f4962): a project's
-     services (?project=), and for a single month a service per day (&kind=). -->
+     services (?project=), and for a single month a service per day (&kind=).
+     SPL-5309 (costs-allocation.md section 5): a workspace's share of an
+     estate item split by hand is a Persons or Cloud row, marked
+     "Allocated: 40 % of <item>", in the pie and the table; on the estate a
+     split item's row names its split ("Split: Acme 60 % · Globex 40 %"),
+     the totals unchanged. The workspace names come from the operator's
+     cost-allocation read, only when a row names a split. -->
 <template>
   <section class="costs-label" data-test="costs-page" :data-section="section" :data-level="level">
     <h3 class="costs-label-title" data-test="costs-label-title">{{ title }}</h3>
@@ -71,6 +77,7 @@ const MonitoringCostsPie = defineAsyncComponent(() => import('@/components/Monit
 
 type DaysApi = { getCloudCostDays: (month?: string, project?: string, secondCurrency?: string) => Promise<unknown> }
 type Cell = { v: number | null, left: number, empty: boolean }
+type Marks = typeof import('~/utils/costs-alloc-marks.mjs')
 type Row = ReturnType<typeof costsLabelRows>[number]
 
 const props = defineProps<{ section: 'total' | 'persons' | 'cloud' | 'tokens' }>()
@@ -117,6 +124,13 @@ function sub(r: Row) {
   if (!units && !r.listMicros) return ''
   return t('reporting.costs.tokens_sub', { units: units || '0', list: costMoney(r.listMicros, 'USD', locale.value) })
 }
+/* SPL-5309: a workspace's allocated row says its share of which item; an estate row names its
+   split. The marks' code (costs-alloc-marks.mjs) loads only when a row has them (`am`). */
+const marks = shallowRef<Marks | null>(null)
+function markTexts(r: Row) {
+  const m = !kind.value && r.am && marks.value
+  return m ? m.costsMarkTexts(r, { t, section: props.section, names: wsNames.value, display: display(r) }) : { alloc: '', split: '' }
+}
 function drill(r: Row) {
   if (props.section !== 'cloud' || !r.drill) return undefined
   if (r.drill === 'project') return levelTo(r.key, '')
@@ -132,6 +146,7 @@ const shown = computed(() => rows.value.map((r) => ({
   display: kind.value ? r.name : display(r),
   sub: kind.value ? '' : sub(r),
   badge: r.box ? t('reporting.costs.cloud.box', { box: r.box }) : r.hand ? t('monitoring.costs.hand') : '',
+  ...markTexts(r),
   to: drill(r),
 })))
 const totals = computed(() => costsColumnTotals(rows.value, months.value))
@@ -148,6 +163,15 @@ const slices = computed(() => costsLabelSlices(rows.value).map((s) => ({
 /* Persons and Cloud are the estate's in the hub's answer: a workspace has no split of its own yet */
 const noSplit = computed(() => scope.value === 'workspace' && (props.section === 'persons' || props.section === 'cloud') && !rows.value.length)
 
+/* the workspace names a split is written with: read once, only when an estate row names a split */
+const wsNames = ref<Record<string, string>>({})
+let namesAsked = false
+async function loadNames(m: Marks) {
+  if (namesAsked || scope.value !== 'estate') return
+  namesAsked = true
+  wsNames.value = await m.costsSplitNames(useSpoolApi())
+}
+
 let seq = 0
 async function loadDays() {
   const mine = ++seq
@@ -162,6 +186,11 @@ async function loadDays() {
 }
 onMounted(() => {
   watch(() => [kind.value, project.value, months.value.join(','), pick.value], () => { void loadDays() }, { immediate: true })
+  watch(rows, async () => {
+    if (kind.value || !rows.value.some((r) => r.am)) return
+    marks.value ||= await import('~/utils/costs-alloc-marks.mjs')
+    void loadNames(marks.value)
+  }, { immediate: true })
 })
 </script>
 

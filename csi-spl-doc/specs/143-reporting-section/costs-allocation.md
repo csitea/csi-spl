@@ -1,7 +1,10 @@
 # Costs: a cost assigned or split to workspaces by hand (SPL-5291)
 
-Status: **v0.7 (SPL-6323, 2026-11-23): section 7.8, the route is safe by
-default: a plain cloud run keeps a cost line already routed.** v0.6
+Status: **v0.8 (SPL-5309, 2026-12-02): section 5.2, the Costs pages as
+built: a workspace's allocated rows marked with their share, the estate's
+rows naming their split.** v0.7 (SPL-6323, 2026-11-23): section 7.8, the
+route is safe by default: a plain cloud run keeps a cost line already
+routed. v0.6
 (SPL-6301, 2026-11-23): section 7.7 adds a tokens split
 of one vendor over a month range (split kind `tokens_vendor`), and section
 7.8 routes one project prefix to one workspace without moving any other
@@ -191,10 +194,63 @@ estate part gains `allocation` (its shares).
 - **A workspace's Costs page** (only after the sibling lane lands, through
   its per-workspace function): each allocated item is a row under Persons
   or Cloud, marked "Allocated: 40 % of <item>", and is in that label's pie
-  and table.
+  and table. As built: 5.2.
 - **The estate's Costs page**: an allocated item's row names its split; the
-  totals do not change.
+  totals do not change. As built: 5.2.
 - Help: a `csi-spl-doc/doc/help/` page for Settings -> Cost allocation.
+
+### 5.2 The Costs pages, as built (SPL-5309)
+
+`csi-spl-wui`: `utils/costs-labels.mjs` (`costsLabelRows`, the one function
+a label's rows come from), `utils/costs-alloc-marks.mjs` (the marks),
+`components/reporting/costs/CostsLabel.vue` and `CostsMonthTable.vue`; no
+hub change, the hub's answer of section 4 already carries both halves.
+
+- **The marks load only when a row has one**: `costsLabelRows` keeps a
+  row's parts as `am` when one of them is allocated or names a split, and
+  CostsLabel then imports `costs-alloc-marks.mjs` (the marks, their words,
+  the workspace names). A month with no split loads none of it, so the
+  costs route stays within spec 027's `ci_costs_route_gzip_kb` of 12 KB.
+
+- **The month parse keeps a workspace's `human`** (`utils/tenant-costs.mjs`
+  `costMonthOf`): before, it kept the estate's only, so a workspace's share
+  of an hr item (section 4) or of a split person (7.5) never reached
+  Persons. Each estate part keeps its `allocation` as
+  `[{ workspaceId, bp }]`.
+- **A workspace's row keeps its place**: an allocated GCP item sits in its
+  project's row and drills to its service, as SPL-6330 made it (a customer's
+  projects routed to it at 100 %, 7.8, read as projects); a hand-entered
+  item is its entry row; an hr item its group's row. Under the row's name it
+  reads **"Allocated: 60 % of example-prd · Cloud SQL"** when the row is
+  that one item and nothing else, and **"Allocated: a share of <row>"**
+  when the row holds several items (a project of split services, an hr
+  group) or the share differs between months (a person split, 7.5: the hub
+  sends `share_bp` 0 then). The row counts in the label's pie, table and
+  totals like any row. A workspace with no share and no own cost under the
+  label keeps the "no costs of its own" line.
+- **The estate's row names its split** under its name, the larger share
+  first: **"Split: Acme 60 % · Globex 40 %"** when every part of the row
+  holds that split, **"Split in part between workspaces"** when only some
+  do or they differ (a project whose services are split apart; its drill
+  names each service's split). Persons and Cloud only; the amounts and the
+  totals stay whole. The workspace names come from
+  `GET /v1/operator/cost-allocations` (its `workspaces`), read once and only
+  when a row names a split; an id the list lacks reads as itself.
+- **The mock** (lde, e2e): the Costs mock month `alloc` is the estate of the
+  Cost allocation mock's five items, each naming its split, and
+  `alloc:<workspace id>` that workspace's shares (floor rounding, section
+  4), both read from the splits Settings -> Cost allocation saved
+  (`spool.mock.costs`, `utils/cost-allocations.mjs`
+  `mockCostAllocMonth`, loaded only for those scenarios). Its GCP items' source is the hub's `gcp`.
+- Strings `reporting.costs.allocated_of`, `allocated_share`, `split`,
+  `split_part` in all 19 locales, checked by Google Cloud Translation
+  (`do_spl_lang_review_gct`).
+- Tests: `tests/unit/costs-allocated.test.mjs`; the e2e
+  `tests/e2e/cost-allocation.test.mjs` steps 4b-4c (before the split: no
+  row for Acme, the estate's total) and 7b / 8b at 1440 and 390 px (after
+  the 60/40 split: Acme's row at $324.00 of $540, marked 60 %, in the pie;
+  Globex's 40 %, $216.00; the estate's project row "in part", its Cloud SQL
+  row the split, its total unchanged).
 
 ## 6. Tests
 
@@ -407,4 +463,4 @@ A workspace with view rules ([costs-workspace-views.md](costs-workspace-views.md
 SPL-6086, v0.1 draft) reads by its rules, and sections 2 and 7 are not
 applied to it (that page, 3.6).
 
-<!-- version: 0.7.0 · updated: 2026-11-23 -->
+<!-- version: 0.8.0 · updated: 2026-12-02 -->

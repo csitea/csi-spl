@@ -345,7 +345,7 @@ Registered via `s.routeTopicTags(mux)` in `routeView` (`api/internal/hub/view.go
 - Inside `#sidebar-panel-channels` (`wui/components/ChannelSidebar.vue:277-468`), the left icon rail (`sidebar-tab-channels`) does **not** change.
 - Replace the static `<h2>` (`sidebar.channels`, `:296-299`) in `.sidebar-head` with a WAI-ARIA 2-tab switcher (`role="tablist"`, `aria-label` = `t('sidebar.channels_tabs_label')`):
   - Tab 1: **Channels** (`id="channels-subtab-channels"`, `data-testid="channels-subtab-channels"`, `aria-controls="channels-subpanel-channels"`).
-  - Tab 2: **Topic tags** (`id="channels-subtab-tags"`, `data-testid="channels-subtab-tags"`, `aria-controls="channels-subpanel-tags"`).
+  - Tab 2: **Tags** (`id="channels-subtab-tags"`, `data-testid="channels-subtab-tags"`, `aria-controls="channels-subpanel-tags"`).
   - `<MobileBack top />` stays at the start of `.sidebar-head`; the `+` create-channel button (`:300-310`) renders only while the Channels sub-tab is active and `canCreate` is true (tags are created on topics per owner `dece6b4a` #3A, never from the sidebar).
 - **Sub-tab state**: defaults to `'channels'`; **row T4 adds** `/tag` / `/tag/*` -> `'channels'` to `tabForPath` (`wui/utils/sidebar-tabs.mjs:70-76`, which has no `/tag/` rule on `bfdbd57d5`), and **row T5a adds** `tag` to `setLinkOpenHook` (`ChannelSidebar.vue:804-805`) and switches the inner sub-tab to `'tags'` whenever the route matches `/tag/*`. Navigating to `/channel/<name>` keeps or selects `'channels'`.
 - **Channels sub-panel**: completely unchanged in markup, CSS, drag-reorder, topic-move drop targets, unread order, and menus.
@@ -533,4 +533,10 @@ All 9 earlier questions — 3 in form `dece6b4a` (section 0.1, msg `bfaf397e-ddb
 |---|---|---|
 | **N4** 2.3 "Case" row said `strings.ToLower("İ")` yields `i\u0307`; Go returns `"i"`, as the hub test asserts | Corrected the row to `strings.ToLower("İ")` == `"i"` (no U+0307) and `strings.ToLower("ı")` == `"ı"`, kept the Turkish `İ` / `ı` test requirement, named `api/internal/store/topic_tags_test.go` the reference; 7.1 row N4 does not repeat the claim, left as is | 2.3 |
 
-<!-- version: 0.3.2 · updated: 2026-12-01 · last-edit: 2026-12-01T08:09:51Z -->
+### 7.5 v0.3.3 (owner msg `96b28f4b`, t1 `ec5e6237`, 2026-12-01: the label is simply "Tags")
+
+| Change | Resolution | Section |
+|---|---|---|
+| The owner: "rename the topic tags label in the ui , it should be simply tags , because later one we will add them to the issues and the lanes etc." | Tab 2 reads **Tags** and the tab list's `aria-label` reads "Channels or tags", in all 19 locales (`sidebar.topic_tags`, `sidebar.channels_tabs_label`); the i18n keys, the `/tag/` routes and the API fields keep their names; the tab's help text is unchanged. Where this spec still says "Topic tags" it names the feature, not the label. Row SPL-7044; `tests/e2e/topic-tags-sidebar.test.mjs` asserts both strings | 3.1 |
+
+<!-- version: 0.3.3 · updated: 2026-12-02 · last-edit: 2026-12-02T09:40:00Z -->

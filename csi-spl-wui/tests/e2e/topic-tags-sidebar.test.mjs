@@ -1,6 +1,7 @@
 // Spec 196 row T5a (SPL-6936; owner HUM-10, t1 ec5e6237): the Channels
-// section of the left panel is two tabs, Channels | Topic tags. The Topic
-// tags list is the workspace's used tags, ordered by use and by the reader's
+// section of the left panel is two tabs, Channels | Tags (owner msg
+// 96b28f4b: the label is "Tags", not "Topic tags"). The Tags list is the
+// workspace's used tags, ordered by use and by the reader's
 // Message order (D5: most used at the top for newest-first, at the bottom
 // for newest-last, DOM order = reading order). A row opens /tag/<slug>; its
 // + / ✓ (and Ctrl / Cmd + click, and Space on a focused row) adds or removes
@@ -8,7 +9,7 @@
 //
 // Checks, at 1440 px and 390 px (a phone, 44 px targets):
 //   tabs       the tab list, Channels selected on /, the Channels list and
-//              its + unchanged; Topic tags shows the tags and hides both
+//              its + unchanged; Tags shows the tags and hides both
 //   order      newest-first: billing 3, q4-plan 2, zeta 1 top to bottom;
 //              newest-last: the same reversed (red control: drop the
 //              displayOrder reversal in SidebarTopicTags.vue -> FAILS)
@@ -17,7 +18,7 @@
 //              the last tag off leaves /tag/ for a channel or the lobby
 //   keys       ArrowLeft / Right / Home / End on the tabs; ArrowDown / Up /
 //              Home / End on the rows; Space toggles; Enter opens
-//   route      a /tag/ page selects Topic tags, a channel selects Channels
+//   route      a /tag/ page selects Tags, a channel selects Channels
 //   empty      no tagged topic: the empty line
 //
 // The /tag/[slug] page is row T5b; until it lands this test adds a blank
@@ -114,20 +115,23 @@ async function open(browser, width, height, seed) {
 
 async function tabsAndOrder(p) {
   const tabs = await p.$$eval('[data-testid=channels-subtabs] [role=tab]', (els) => els.map((el) => el.dataset.testid)).catch(() => [])
-  check('the Channels section carries two tabs, Channels | Topic tags', tabs.join(',') === 'channels-subtab-channels,channels-subtab-tags', tabs)
-  check('the tab list is named', Boolean(await p.$eval('[data-testid=channels-subtabs]', (el) => el.getAttribute('aria-label')).catch(() => '')))
+  check('the Channels section carries two tabs, Channels | Tags', tabs.join(',') === 'channels-subtab-channels,channels-subtab-tags', tabs)
+  const tabName = await p.$eval('[data-testid=channels-subtab-tags]', (el) => el.textContent.trim()).catch(() => '')
+  check('the tags tab reads "Tags" (owner msg 96b28f4b)', tabName === 'Tags', tabName)
+  const listName = await p.$eval('[data-testid=channels-subtabs]', (el) => el.getAttribute('aria-label')).catch(() => '')
+  check('the tab list is named "Channels or tags"', listName === 'Channels or tags', listName)
   check('/ opens on Channels', (await selected(p)).join() === 'channels-subtab-channels')
   const channelRows = await p.$$eval('#channels-subpanel-channels a.nav-item[data-key]', (els) => els.filter((el) => el.getClientRects().length).length)
   check('Channels tab unchanged: the channel rows are listed', channelRows > 0, channelRows)
   check('Channels tab unchanged: the + new channel is there', await shown(p, '[data-testid=create-channel]'))
   check('no tag code built before the tab opens (lazy)', !(await p.$('#channels-subpanel-tags')))
   await p.click('[data-testid=channels-subtab-tags]')
-  check('Topic tags selected after a click', (await until(() => selected(p), (s) => s.join() === 'channels-subtab-tags')).join() === 'channels-subtab-tags')
+  check('Tags selected after a click', (await until(() => selected(p), (s) => s.join() === 'channels-subtab-tags')).join() === 'channels-subtab-tags')
   const first = await until(() => tagOrder(p), (o) => o.length === 3)
   check('newest-first: most used at the top (billing, q4-plan, zeta)', first.join() === 'billing,q4-plan,zeta', first)
   check('each row shows its topic count', (await counts(p)).join() === '3,2,1', await counts(p))
   check('the channel list is hidden', !(await shown(p, '#channels-subpanel-channels')))
-  check('no + new channel on Topic tags (tags are made on a topic)', !(await shown(p, '[data-testid=create-channel]')))
+  check('no + new channel on Tags (tags are made on a topic)', !(await shown(p, '[data-testid=create-channel]')))
   await setOrder(p, 'newest-last')
   const last = await until(() => tagOrder(p), (o) => o[0] === 'zeta')
   check('newest-last: most used at the bottom (zeta, q4-plan, billing)', last.join() === 'zeta,q4-plan,billing', last)
@@ -161,7 +165,7 @@ async function andFilter(p, browser) {
   check('the last tag off leaves the filter for a channel or the lobby', /^\/(channel\/[^/]+|lobby)$/.test(left), left)
   check('that channel page selects the Channels tab', (await until(() => selected(p), (s) => s.join() === 'channels-subtab-channels')).join() === 'channels-subtab-channels')
   await push(p, '/tag/q4-plan')
-  check('a /tag/ page selects the Topic tags tab', (await until(() => selected(p), (s) => s.join() === 'channels-subtab-tags')).join() === 'channels-subtab-tags')
+  check('a /tag/ page selects the Tags tab', (await until(() => selected(p), (s) => s.join() === 'channels-subtab-tags')).join() === 'channels-subtab-tags')
 }
 
 async function keys(p) {
@@ -171,7 +175,7 @@ async function keys(p) {
   await p.keyboard.press('ArrowLeft')
   check('tabs: ArrowLeft moves to Channels, focus follows', (await selected(p)).join() === 'channels-subtab-channels' && (await until(() => focused(p), (f) => f === 'channels-subtab-channels')) === 'channels-subtab-channels')
   await p.keyboard.press('End')
-  check('tabs: End selects Topic tags', (await selected(p)).join() === 'channels-subtab-tags' && (await until(() => focused(p), (f) => f === 'channels-subtab-tags')) === 'channels-subtab-tags')
+  check('tabs: End selects Tags', (await selected(p)).join() === 'channels-subtab-tags' && (await until(() => focused(p), (f) => f === 'channels-subtab-tags')) === 'channels-subtab-tags')
   await p.keyboard.press('Home')
   check('tabs: Home selects Channels', (await selected(p)).join() === 'channels-subtab-channels')
   await p.keyboard.press('ArrowRight')

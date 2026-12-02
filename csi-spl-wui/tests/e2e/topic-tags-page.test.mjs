@@ -24,7 +24,7 @@
 //   empty      /tag/billing,nope: the multi-tag empty line
 //   clear      Clear all leaves the filter for a channel or the lobby
 //   phone      a 1rem (>= 16 px) filter input, 44 px chip x; Back 3 -> 2 (/tag/a,b kept)
-//              -> 1 (the Topic tags list)
+//              -> 1 (the Tags list)
 //
 //   BASE_URL=<generated mock bundle> node tests/e2e/topic-tags-page.test.mjs
 import { createRequire } from 'node:module'
@@ -192,7 +192,7 @@ async function phone(browser) {
   check('390: Back 3 -> 2 keeps /tag/billing,q4-plan', two === '/tag/billing,q4-plan' && (await until(() => level(p), (l) => l === 2)) === 2, [two, await level(p)])
   await tap(p, '[data-testid=mobile-back]')
   const one = await until(() => level(p), (l) => l === 1)
-  check('390: Back 2 -> 1 shows the Topic tags list', one === 1 && (await until(() => seen(p, '#channels-subpanel-tags'), Boolean)), [one, await full(p)])
+  check('390: Back 2 -> 1 shows the Tags list', one === 1 && (await until(() => seen(p, '#channels-subpanel-tags'), Boolean)), [one, await full(p)])
   if (process.env.SHOT_DIR) await p.screenshot({ path: `${process.env.SHOT_DIR}/topic-tags-page-390.png` })
   await p.close()
 }

@@ -1196,6 +1196,19 @@
         "lobby": "Apturiet vienu tēmu, nevis visu vestibilu.",
         "failed": "Neizdevās mainīt apturēšanu. Mēģiniet vēlreiz."
       }
+    },
+    "free": {
+      "free_up": "Atbrīvot resursus",
+      "close_lanes": "Aizvērt līnijas",
+      "freed": "Resursi atbrīvoti: aģenti saglabā savu darbu un apstājas.",
+      "lanes_closed": "Līnijas tiek aizvērtas: tās saglabā savu darbu un apstājas.",
+      "err": {
+        "not_allowed": "Jums nav atļauts atbrīvot šīs tēmas aģentus.",
+        "archived": "Arhivētai tēmai nav aģentu, ko atbrīvot.",
+        "lobby": "Atbrīvojiet vienu tēmu, nevis visu vestibilu.",
+        "paused": "Šī tēma ir apturēta: tās aģenti jau ir atbrīvoti. Vispirms atsāciet to.",
+        "failed": "Neizdevās atbrīvot aģentus. Mēģiniet vēlreiz."
+      }
     }
   },
   "notify": {
@@ -5128,7 +5141,10 @@
       "archived": "Arhivētas: {done} no {total}",
       "deleted": "Dzēstas: {done} no {total}",
       "copied": "Nokopētas saites: {count}",
-      "copy_failed": "Neizdevās nokopēt saites"
+      "copy_failed": "Neizdevās nokopēt saites",
+      "free_up": "Atbrīvot",
+      "freed": "Atbrīvoti resursi: {done} no {total}",
+      "lanes_closed": "Aizvērtas līnijas: {done} no {total}"
     }
   },
   "multicast": {

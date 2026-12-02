@@ -1196,6 +1196,19 @@
         "lobby": "Pristabdykite vieną temą, o ne visą fojė.",
         "failed": "Nepavyko pakeisti pristabdymo. Bandykite dar kartą."
       }
+    },
+    "free": {
+      "free_up": "Atlaisvinti išteklius",
+      "close_lanes": "Uždaryti linijas",
+      "freed": "Ištekliai atlaisvinti: agentai išsaugo savo darbą ir sustoja.",
+      "lanes_closed": "Linijos uždaromos: jos išsaugo savo darbą ir sustoja.",
+      "err": {
+        "not_allowed": "Jums neleidžiama atlaisvinti šios temos agentų.",
+        "archived": "Archyvuotoje temoje nėra agentų, kuriuos būtų galima atlaisvinti.",
+        "lobby": "Atlaisvinkite vieną temą, o ne visą fojė.",
+        "paused": "Ši tema pristabdyta: jos agentai jau atlaisvinti. Pirmiausia ją tęskite.",
+        "failed": "Nepavyko atlaisvinti agentų. Bandykite dar kartą."
+      }
     }
   },
   "notify": {
@@ -5128,7 +5141,10 @@
       "archived": "Archyvuota: {done} iš {total}",
       "deleted": "Ištrinta: {done} iš {total}",
       "copied": "Nukopijuota nuorodų: {count}",
-      "copy_failed": "Nepavyko nukopijuoti nuorodų"
+      "copy_failed": "Nepavyko nukopijuoti nuorodų",
+      "free_up": "Atlaisvinti",
+      "freed": "Atlaisvinta išteklių: {done} iš {total}",
+      "lanes_closed": "Uždaryta linijų: {done} iš {total}"
     }
   },
   "multicast": {

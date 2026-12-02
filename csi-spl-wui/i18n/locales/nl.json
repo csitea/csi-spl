@@ -1196,6 +1196,19 @@
         "lobby": "Pauzeer één onderwerp, niet de hele lobby.",
         "failed": "De pauze kon niet worden gewijzigd. Probeer het opnieuw."
       }
+    },
+    "free": {
+      "free_up": "Middelen vrijmaken",
+      "close_lanes": "Banen sluiten",
+      "freed": "Middelen vrijgemaakt: de agents slaan hun werk op en stoppen.",
+      "lanes_closed": "Banen worden gesloten: ze slaan hun werk op en stoppen.",
+      "err": {
+        "not_allowed": "Je mag de agents van dit onderwerp niet vrijmaken.",
+        "archived": "Een gearchiveerd onderwerp heeft geen agents om vrij te maken.",
+        "lobby": "Maak één onderwerp vrij, niet de hele lobby.",
+        "paused": "Dit onderwerp is gepauzeerd: de agents zijn al vrijgemaakt. Hervat het eerst.",
+        "failed": "De agents konden niet worden vrijgemaakt. Probeer het opnieuw."
+      }
     }
   },
   "notify": {
@@ -5128,7 +5141,10 @@
       "archived": "Gearchiveerd: {done} van {total}",
       "deleted": "Verwijderd: {done} van {total}",
       "copied": "{count} links gekopieerd",
-      "copy_failed": "De links konden niet worden gekopieerd"
+      "copy_failed": "De links konden niet worden gekopieerd",
+      "free_up": "Vrijmaken",
+      "freed": "Middelen vrijgemaakt: {done} van {total}",
+      "lanes_closed": "Banen gesloten: {done} van {total}"
     }
   },
   "multicast": {

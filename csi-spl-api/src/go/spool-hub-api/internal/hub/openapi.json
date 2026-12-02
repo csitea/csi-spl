@@ -21652,6 +21652,102 @@
         ]
       }
     },
+    "/v1/topics/{task_id}/free": {
+      "put": {
+        "operationId": "putTopicsByTaskIdFree",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantHeader"
+          },
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "description": "Optional: all (default) frees every agent working on the topic, its standing seat too (Free up resources); lanes frees its task lanes only (Close lane). An empty body is all.",
+                "properties": {
+                  "scope": {
+                    "enum": [
+                      "all",
+                      "lanes"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "The stored request; a repeat is a new request with a fresh 30-minute window. One notice is posted in the topic; lane_op paused then answers the topic's live lanes and the box tells each one to save and exit, closing it after its drain. Contract: csi-spl-doc/specs/186-multicast-prompt/spec.md §7.1.9.",
+                  "properties": {
+                    "requested_at": {
+                      "format": "date-time",
+                      "type": "string"
+                    },
+                    "requested_by": {
+                      "type": "string"
+                    },
+                    "scope": {
+                      "enum": [
+                        "all",
+                        "lanes"
+                      ],
+                      "type": "string"
+                    },
+                    "task_id": {
+                      "format": "uuid",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "task_id",
+                    "scope",
+                    "requested_at",
+                    "requested_by"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK: the request is stored"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "Conflict: lobby_task (free one of the lobby's topics, not the lobby), topic_archived (unarchive it first) or topic_paused (the pause frees its agents already; resume it first)"
+          }
+        },
+        "summary": "Free up resources or Close lane on a discussion: the pause's doors (lobby 409, read door 404, the workspace's \"Who can archive topics\" policy 403 not_allowed, archived 409), then 409 topic_paused; stores the request and posts one notice in the topic",
+        "tags": [
+          "topics"
+        ]
+      }
+    },
     "/v1/topics/{task_id}/loops": {
       "get": {
         "operationId": "getTopicsByTaskIdLoops",

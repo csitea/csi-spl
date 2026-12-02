@@ -18,6 +18,8 @@
 #      without it gets none; control: a renderer with no vibe target
 #   9. the same for grok: ~/.grok/skills where ~/.grok exists; control: a
 #      renderer with no grok target
+#  10. the same for codex: ~/.codex/skills where ~/.codex exists (spec 193
+#      Q2 A); control: a renderer with no codex target
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -149,5 +151,24 @@ out="$(refresh)"; grep -q "would write $H1/$GEC" <<<"$out" && pass "9. the dry r
 out="$(refresh DRY_RUN=0)"; rc=$?
 [ "$rc" -eq 0 ] && grep -q 'whose body starts with `ACCEPTED`' "$H1/$GEC" && [ ! -e "$H2/.grok" ] \
   && pass "9. a home with ~/.grok gets exit-clean in ~/.grok/skills, one without gets none" || fail "9. grok (rc $rc: $out)"
+
+# 10. codex: ~/.codex/skills where ~/.codex exists (spec 193 Q2 A)
+CEC=.codex/skills/exit-clean/SKILL.md
+mkdir -p "$H1/.codex"
+python3 - "$PROJ_ROOT/src/bash/features/spool-install/install.sh" "$T/nocodex.sh" <<'EOF'
+import sys
+s = open(sys.argv[1]).read()
+k = 'if codex == "1":'
+assert k in s
+open(sys.argv[2], "w").write(s.replace(k, "if False:", 1))
+EOF
+out="$(refresh DRY_RUN=0 SKILLS_REFRESH_INSTALLER="$T/nocodex.sh")"; rc=$?
+[ "$rc" -eq 0 ] && [ ! -e "$H1/$CEC" ] && pass "10. control: a renderer with no codex target leaves ~/.codex/skills absent" || fail "10. control (rc $rc: $out)"
+out="$(refresh)"; grep -q "would write $H1/$CEC" <<<"$out" && pass "10. the dry run names ~/.codex/skills/exit-clean" || fail "10. dry ($out)"
+out="$(refresh DRY_RUN=0)"; rc=$?
+n_sk="$(find "$PROJ_ROOT/src/bash/features/spawn-agents/assets/skills" -mindepth 2 -maxdepth 2 -name SKILL.md | wc -l)"
+n_cs="$(find "$H1/.codex/skills" -mindepth 2 -maxdepth 2 -name SKILL.md 2>/dev/null | wc -l)"
+[ "$rc" -eq 0 ] && grep -q 'whose body starts with `ACCEPTED`' "$H1/$CEC" && ! grep -q '{{' "$H1/$CEC" && [ "$n_cs" = "$n_sk" ] && [ ! -e "$H2/.codex" ] \
+  && pass "10. a home with ~/.codex gets every skill ($n_sk) in ~/.codex/skills, one without gets none" || fail "10. codex (rc $rc: $n_cs/$n_sk $out)"
 
 [ "$fails" -eq 0 ] && echo "ALL PASS" || { echo "$fails FAILED"; exit 1; }

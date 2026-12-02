@@ -86,7 +86,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import WorkspaceDocView from './WorkspaceDocView.vue'
 import WorkspaceGridView from './WorkspaceGridView.vue'
 import WorkspaceDocPrint from './WorkspaceDocPrint.vue'
@@ -188,25 +188,65 @@ function openList(outline: string) {
 
 /** a search hit in another document: open it, then its heading */
 async function openAt(doc: string, item: string) {
+  const prevDoc = docId.value
   const { q: _q, ...rest } = route.query
   await router.replace({ query: { ...rest, doc, view: 'doc' }, hash: '#ws-doc-' + item })
-  await open()
+  await open(doc === prevDoc)
 }
 
-/** open (or reopen) the current document: its head, a fresh session, the view remounted */
-async function open() {
-  const id = docId.value
+const openTarget = computed(() => (state.value === 'ready' && !phoneList.value ? docId.value : ''))
+let openedTarget = ''
+let opening: { target: string, promise: Promise<void> } | null = null
+
+async function runOpen(id: string) {
   session.value = null
   root.value = ''
-  if (!id || phoneList.value) return
+  if (!id || phoneList.value) {
+    openedTarget = ''
+    return
+  }
   const s = createDocSession(client, id)
   const h = await s.run(() => client.head(id))
-  if (!h || id !== docId.value) return
+  if (!h || id !== docId.value || phoneList.value) return
   s.rev.value = h.rev
   root.value = h.root
   session.value = s
   mount.value++
+  openedTarget = id
 }
+
+/** open (or reopen) the current document: its head, a fresh session, the view remounted */
+function open(force = false): Promise<void> {
+  const id = openTarget.value
+  if (!id) {
+    session.value = null
+    root.value = ''
+    openedTarget = ''
+    return Promise.resolve()
+  }
+  if (opening?.target === id) return opening.promise
+  if (!force && openedTarget === id && session.value?.doc === id) return Promise.resolve()
+  const p = runOpen(id).finally(() => {
+    if (opening?.promise === p) opening = null
+  })
+  opening = { target: id, promise: p }
+  return p
+}
+
+watch(
+  () => [openTarget.value, String(route.query.doc || '')] as const,
+  ([target, qDoc], [_prevTarget, prevQDoc]) => {
+    if (!target) {
+      session.value = null
+      root.value = ''
+      openedTarget = ''
+      return
+    }
+    const forceFirstHash = !prevQDoc && qDoc === target && route.hash.length > 1
+    void open(forceFirstHash)
+  },
+  { flush: 'post' },
+)
 
 /* the route is the doc id's one source: open only once the navigation has landed */
 async function pick(id: string) {
@@ -266,7 +306,7 @@ async function refreshDocs() {
 }
 
 function reopen() {
-  void open()
+  void open(true)
 }
 
 async function loadDocs() {

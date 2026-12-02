@@ -1180,6 +1180,19 @@
         "lobby": "Pause one topic, not the whole lobby.",
         "failed": "Could not change the pause. Try again."
       }
+    },
+    "free": {
+      "free_up": "Free up resources",
+      "close_lanes": "Close lanes",
+      "freed": "Resources freed: the agents save their work and stop.",
+      "lanes_closed": "Lanes closing: they save their work and stop.",
+      "err": {
+        "not_allowed": "You may not free the agents of this topic.",
+        "archived": "An archived topic has no agents to free.",
+        "lobby": "Free up one topic, not the whole lobby.",
+        "paused": "This topic is paused: its agents are freed already. Resume it first.",
+        "failed": "Could not free the agents. Try again."
+      }
     }
   },
   "notify": {
@@ -5092,7 +5105,10 @@
       "archived": "Archived: {done} of {total}",
       "deleted": "Deleted: {done} of {total}",
       "copied": "Copied {count} links",
-      "copy_failed": "Could not copy the links"
+      "copy_failed": "Could not copy the links",
+      "free_up": "Free up",
+      "freed": "Resources freed: {done} of {total}",
+      "lanes_closed": "Lanes closed: {done} of {total}"
     }
   },
   "multicast": {

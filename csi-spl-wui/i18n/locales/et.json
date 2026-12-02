@@ -1180,6 +1180,19 @@
         "lobby": "Peata üks teema, mitte kogu fuajee.",
         "failed": "Peatamist ei õnnestunud muuta. Proovi uuesti."
       }
+    },
+    "free": {
+      "free_up": "Vabasta ressursid",
+      "close_lanes": "Sulge rajad",
+      "freed": "Ressursid vabastatud: agendid salvestavad oma töö ja peatuvad.",
+      "lanes_closed": "Rajad suletakse: need salvestavad oma töö ja peatuvad.",
+      "err": {
+        "not_allowed": "Sul ei ole lubatud selle teema agente vabastada.",
+        "archived": "Arhiveeritud teemal pole agente, keda vabastada.",
+        "lobby": "Vabasta üks teema, mitte kogu fuajee.",
+        "paused": "See teema on peatatud: selle agendid on juba vabastatud. Jätka seda kõigepealt.",
+        "failed": "Agente ei õnnestunud vabastada. Proovi uuesti."
+      }
     }
   },
   "notify": {
@@ -5092,7 +5105,10 @@
       "archived": "Arhiveeritud: {done}/{total}",
       "deleted": "Kustutatud: {done}/{total}",
       "copied": "Kopeeriti {count} linki",
-      "copy_failed": "Linke ei õnnestunud kopeerida"
+      "copy_failed": "Linke ei õnnestunud kopeerida",
+      "free_up": "Vabasta",
+      "freed": "Vabastatud ressursid: {done} / {total}",
+      "lanes_closed": "Suletud rajad: {done} / {total}"
     }
   },
   "multicast": {

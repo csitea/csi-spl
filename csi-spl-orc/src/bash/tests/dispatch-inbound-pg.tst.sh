@@ -28,6 +28,10 @@
 #      hum|0|0 and no SILENT; pinned to the desk box (and another) they
 #      count and are SILENT; next to an unpinned channel only the unpinned
 #      channel's posts count
+#  10. SPL-7092: spec 179 pause/resume notices, channel copies (copied_from)
+#      and DM mirrors (mirror_of) are stored unsigned with no box fan-out:
+#      neither _spl_dispatch_subs_read nor _spl_box_wui_pins_read counts them,
+#      while a real post-pin unsigned post still alerts in BOTH checks
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJ_ROOT="$(cd "$HERE/../../.." && pwd)"; APP_ROOT="$(cd "$PROJ_ROOT/.." && pwd)"
@@ -259,6 +263,76 @@ o="$(inbound yb "$h")"
   fail "9b. yb inbound: $o"
 h="$(read_hum yc | grep '^hum|')"
 [[ "$h" == 'hum|2|2' ]] && pass "9c. an unpinned channel's two posts count, the pinned-elsewhere channel's two do not" || fail "9c. yc: $h"
+
+# SPL-7092 (prd 2026-12-01..02, n=8 alerts in 24 h): spec 179 pause/resume
+# notices (hub/topic_pause.go postPauseNotice), channel copies (copied_from)
+# and DM mirrors (mirror_of) are stored unsigned from box-wui with no box
+# fan-out. Neither _spl_dispatch_subs_read nor _spl_box_wui_pins_read may count
+# them, while a real post-pin unsigned post must alert as a GAP in both.
+psql_owner <<'PSQL' >/dev/null || fail "seed SPL-7092 tenants"
+INSERT INTO tenants (tenant_id, root_pubkey) VALUES ('za', decode(repeat('d1', 32), 'hex')),
+  ('zb', decode(repeat('d2', 32), 'hex')), ('zc', decode(repeat('d3', 32), 'hex'));
+INSERT INTO channels (tenant_id, channel_id, name, created_by) VALUES ('za', 'ops', 'ops', 'HUM-1'),
+  ('zb', 'ops', 'ops', 'HUM-1'), ('zc', 'ops', 'ops', 'HUM-1');
+INSERT INTO pins (tenant_id, box_id, pubkey, updated_at) VALUES
+  ('za', 'box-wui', decode(repeat('01', 32), 'hex'), now() - interval '30 minutes'),
+  ('zb', 'box-wui', decode(repeat('01', 32), 'hex'), now() - interval '30 minutes'),
+  ('zc', 'box-wui', decode(repeat('01', 32), 'hex'), now() - interval '30 minutes');
+PSQL
+pn() {
+  m "$1" ops HUM-10 '' "$3"
+  psql_owner -c "UPDATE messages SET body = '$2' WHERE msg_id = '$LAST_ID'" >/dev/null || fail "seed pause notice $*"
+}
+PN_BODY='Agents paused on this discussion by @HUM-10 (2026-12-02 09:02 UTC). Running agents stop cleanly and open issues move to on-hold.'
+RN_BODY='Agents resumed on this discussion by @HUM-10 (2026-12-02 09:03 UTC).'
+# za: only intentionally-unsigned rows after the pin (pause, resume, note_to_self, mirror_of, copied_from)
+pn za "$PN_BODY" 20; pn za "$RN_BODY" 15
+nts za 14
+m za ops HUM-10 '' 13; psql_owner -c "UPDATE messages SET mirror_of = gen_random_uuid() WHERE msg_id = '$LAST_ID'" >/dev/null
+m za ops HUM-10 '' 12; psql_owner -c "UPDATE messages SET copied_from = gen_random_uuid() WHERE msg_id = '$LAST_ID'" >/dev/null
+# zb: pause/resume after pin + 1 real unsigned post BEFORE pin (45 min ago)
+pn zb "$PN_BODY" 20; pn zb "$RN_BODY" 15
+m zb ops HUM-10 '' 45
+# zc: pause notice after pin + 1 real unsigned post AFTER pin (10 min ago)
+pn zc "$PN_BODY" 20
+m zc ops HUM-10 '' 10
+
+h="$(read_hum za | grep '^hum|')"
+[[ "$h" == 'hum|0|0' ]] && pass "10a. pause/resume notices, note_to_self, mirror_of and copied_from: hum|0|0" || fail "10a. za: $h"
+o="$(inbound za "$h")"
+[[ "$o" != *UNSIGNED* && "$o" != *SILENT* ]] && pass "10a. za inbound: no UNSIGNED, no SILENT" || fail "10a. za inbound: $o"
+h="$(read_hum zb | grep '^hum|')"
+[[ "$h" == 'hum|1|0' ]] && pass "10b. zb: only the pre-pin real post counts in posts, 0 unsigned" || fail "10b. zb: $h"
+h="$(read_hum zc | grep '^hum|')"
+[[ "$h" == 'hum|1|1' ]] && pass "10c. zc: pause notice skipped, post-pin real unsigned post counts as hum|1|1" || fail "10c. zc: $h"
+o="$(inbound zc "$h")"
+[[ "$o" == *"UNSIGNED zc 1 of 1 human posts"* ]] && pass "10c. zc inbound: real post-pin unsigned post still alerts UNSIGNED" || fail "10c. zc inbound: $o"
+
+# Verify _spl_box_wui_pins_read + spl_box_wui_pins_table on real Postgres (same runtime role, operator RLS)
+HUB_B64="$(psql_owner -c "SELECT encode(decode(repeat('01', 32), 'hex'), 'base64')")"
+env PROJ_PATH="$PROJ_ROOT" SPL_PROXY_DSN="$RT_DSN" OUT="$T/pins.rows" bash -c '
+  set -uo pipefail
+  do_log() { echo "$*"; }
+  source "$PROJ_PATH/lib/bash/funcs/spl-cloud-cnf.func.sh"
+  source "$PROJ_PATH/src/bash/run/spl-check-box-wui-pins.func.sh"
+  _spl_box_wui_pins_read "$OUT"' 2>&1 || fail "10d. _spl_box_wui_pins_read failed"
+grep -E '^(za|zb|zc)\|' "$T/pins.rows" >"$T/pins.z"
+[[ "$(grep '^za|' "$T/pins.z")" == "za|$HUB_B64||0|0" ]] &&
+  pass "10d. pin check DB read: za has 0 unsigned (pause/resume/self/mirror/copy excluded)" || fail "10d. za row: $(grep '^za|' "$T/pins.z")"
+[[ "$(grep '^zb|' "$T/pins.z")" == "zb|$HUB_B64||1|0" ]] &&
+  pass "10d. pin check DB read: zb has 1 pre-pin unsigned, 0 after-pin" || fail "10d. zb row: $(grep '^zb|' "$T/pins.z")"
+[[ "$(grep '^zc|' "$T/pins.z")" == "zc|$HUB_B64||1|1" ]] &&
+  pass "10d. pin check DB read: zc has 1 unsigned, 1 after-pin" || fail "10d. zc row: $(grep '^zc|' "$T/pins.z")"
+tbl="$(env PROJ_PATH="$PROJ_ROOT" ENV=prd BOX_WUI_PUBKEY="$HUB_B64" PINS_ROWS_FILE="$T/pins.z" bash -c '
+  set -uo pipefail
+  do_log() { echo "$*"; }
+  source "$PROJ_PATH/src/bash/run/spl-check-box-wui-pins.func.sh"
+  do_spl_check_box_wui_pins' 2>&1)"; trc=$?
+[[ $trc -eq 1 ]] &&
+  grep -qE '^\| za \| .* \| 0 \| ok \|$' <<<"$tbl" &&
+  grep -qE '^\| zb \| .* \| 1 \| ok \(the unsigned posts predate the pin\) \|$' <<<"$tbl" &&
+  grep -qE '^\| zc \| .* \| 1 \| GAP 1 unsigned post\(s\) after the pin \|$' <<<"$tbl" &&
+  pass "10e. pin check table: za ok, zb pre-pin ok, zc post-pin GAP (rc 1)" || fail "10e. rc=$trc $tbl"
 
 echo "---"; (( fails == 0 )) && { echo "PASS: all $(basename "$0") assertions"; exit 0; }
 echo "FAIL: $fails assertion(s) in $(basename "$0")"; exit 1

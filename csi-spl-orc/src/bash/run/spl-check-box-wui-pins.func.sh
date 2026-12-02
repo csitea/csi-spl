@@ -19,7 +19,7 @@
 # @param ENV (required) - dev or prd
 # @param PINS_DAYS (optional) - the unsigned-post look-back, default 7
 # @param PINS_ROWS_FILE (optional) - rows instead of the hub DB, one per line:
-# @param   <tenant>|<box-wui pubkey b64 or empty>|<revoked or empty>|<unsigned count>
+# @param   <tenant>|<box-wui pubkey b64 or empty>|<revoked or empty>|<unsigned count>[|<post-pin unsigned count>]
 # @param BOX_WUI_PUBKEY (optional) - the hub's key instead of GET /v1/wui/pubkey
 # @example ENV=prd ./run -a do_spl_check_box_wui_pins
 #------------------------------------------------------------------------------
@@ -58,6 +58,11 @@ spl_hub_wui_pubkey() {
 }
 
 # Read-only, inside spl_via_proxy: one row per tenant (see PINS_ROWS_FILE).
+# Excludes intentionally unsigned box-wui rows (note_to_self, loop prompts,
+# typed_by, channel copies, DM mirrors, #issues/#tasks/#probe, and spec 179
+# pause/resume notices) so the count agrees with _spl_dispatch_subs_read
+# (SPL-7092), and splits out rows at or after a live pin's updated_at so the
+# verdict never claims post-pin unsigned posts predate the pin.
 _spl_box_wui_pins_read() {
   PGOPTIONS='-c default_transaction_read_only=on' spl_pg_env "$SPL_PROXY_DSN" \
     psql -X -q -At -F '|' -v ON_ERROR_STOP=1 -v days="${PINS_DAYS:-7}" >"$1" <<'SQL'
@@ -66,12 +71,24 @@ SET LOCAL app.rls_scope = 'operator';
 SELECT t.tenant_id,
        coalesce(encode(p.pubkey, 'base64'), ''),
        CASE WHEN p.revoked_at IS NOT NULL THEN 'revoked' ELSE '' END,
-       (SELECT count(*) FROM messages m
-         WHERE m.tenant_id = t.tenant_id AND m.from_box = 'box-wui' AND m.env_sig = ''
-           AND m.channel IS NOT NULL AND m.from_id LIKE 'HUM-%'
-           AND m.received_at > now() - make_interval(days => :days))
+       coalesce(u.uns, 0),
+       coalesce(u.after_pin, 0)
   FROM tenants t
   LEFT JOIN pins p ON p.tenant_id = t.tenant_id AND p.box_id = 'box-wui'
+  LEFT JOIN LATERAL (
+    SELECT count(*) AS uns,
+           count(*) FILTER (WHERE p.revoked_at IS NULL AND p.updated_at IS NOT NULL
+                              AND m.received_at >= p.updated_at) AS after_pin
+      FROM messages m
+     WHERE m.tenant_id = t.tenant_id AND m.from_box = 'box-wui' AND m.env_sig = ''
+       AND m.channel IS NOT NULL AND m.channel NOT IN ('issues', 'tasks', 'probe')
+       AND m.from_id LIKE 'HUM-%' AND m.typed_by IS NULL AND m.loop_id IS NULL
+       AND NOT m.note_to_self AND m.copied_from IS NULL AND m.mirror_of IS NULL
+       AND NOT (m.kind = 'note' AND m.to_id = 'ALL-0'
+                AND (m.body LIKE 'Agents paused on this discussion by @% (% UTC)%'
+                  OR m.body LIKE 'Agents resumed on this discussion by @% (% UTC).'))
+       AND m.received_at > now() - make_interval(days => :days)
+  ) u ON true
  ORDER BY 1;
 COMMIT;
 SQL
@@ -79,10 +96,10 @@ SQL
 
 # spl_box_wui_pins_table <hub pubkey>: rows on stdin -> the table; 1 on a GAP.
 spl_box_wui_pins_table() {
-  local hub="$1" t pin rev uns v gaps=0 n=0
+  local hub="$1" t pin rev uns after v gaps=0 n=0
   echo "| workspace | box-wui pin | unsigned human posts (${PINS_DAYS:-7} d) | verdict |"
   echo "|---|---|---|---|"
-  while IFS='|' read -r t pin rev uns; do
+  while IFS='|' read -r t pin rev uns after; do
     [[ -n "$t" ]] || continue
     n=$((n + 1))
     if [[ "$t" == system ]]; then v="exempt (system: no fleet seats)"; pin="${pin:+${pin:0:8}...}"; pin="${pin:-none}"
@@ -90,7 +107,11 @@ spl_box_wui_pins_table() {
     elif [[ -n "$rev" ]]; then v="GAP revoked: do_spl_cloud_pin_box_wui FORCE=1"; pin="${pin:0:8}... revoked"
     elif [[ "$pin" != "$hub" ]]; then v="GAP not the hub's key: do_spl_cloud_pin_box_wui FORCE=1"; pin="${pin:0:8}..."
     else v=ok; pin="${pin:0:8}..."; fi
-    [[ "$v" == ok && "${uns:-0}" -gt 0 ]] && v="ok (the unsigned posts predate the pin)"
+    if [[ "$v" == ok && "${after:-0}" -gt 0 ]]; then
+      v="GAP ${after} unsigned post(s) after the pin"
+    elif [[ "$v" == ok && "${uns:-0}" -gt 0 ]]; then
+      v="ok (the unsigned posts predate the pin)"
+    fi
     [[ "$v" == GAP* ]] && gaps=$((gaps + 1))
     echo "| $t | $pin | ${uns:-0} | $v |"
   done

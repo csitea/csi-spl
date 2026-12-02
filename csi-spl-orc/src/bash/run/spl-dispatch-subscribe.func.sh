@@ -168,16 +168,20 @@ SELECT 'ros|' || r.box_id || '|' || r.agent_id FROM roster r
 -- either (the hub's channel fan-out skips both), so counting them raised a
 -- false UNSIGNED or SILENT (b47-02).
 -- A post in a channel pinned to other boxes only (spec 164, rdb 0246
--- channel_box_pins) reaches only those boxes, never the desk box, so counting
--- it raised a false SILENT (SPL-7000, prd csitea 2026-12-01: a channel pinned
--- to one other box). A channel with no pin row is any box's, the desk's too.
+-- channel_box_pins) reaches only those boxes (SPL-7000). Spec 179 pause/resume
+-- notices (hub/topic_pause.go postPauseNotice), channel copies (copied_from)
+-- and DM mirrors (mirror_of) are stored unsigned with no box fan-out; counting
+-- them raised false UNSIGNED ("no box-wui pin") and SILENT alerts (SPL-7092).
 SELECT 'hum|' || count(*) || '|' || count(*) FILTER (WHERE m.env_sig = '' AND NOT EXISTS (
          SELECT 1 FROM pins p WHERE p.tenant_id = m.tenant_id AND p.box_id = 'box-wui'
             AND p.revoked_at IS NULL AND p.updated_at > m.received_at))
   FROM messages m
  WHERE m.tenant_id = :'tenant' AND m.from_box = 'box-wui' AND m.from_id LIKE 'HUM-%'
    AND m.channel IS NOT NULL AND m.channel NOT IN ('issues', 'tasks', 'probe') AND m.typed_by IS NULL
-   AND m.loop_id IS NULL AND NOT m.note_to_self
+   AND m.loop_id IS NULL AND NOT m.note_to_self AND m.copied_from IS NULL AND m.mirror_of IS NULL
+   AND NOT (m.env_sig = '' AND m.kind = 'note' AND m.to_id = 'ALL-0'
+            AND (m.body LIKE 'Agents paused on this discussion by @% (% UTC)%'
+              OR m.body LIKE 'Agents resumed on this discussion by @% (% UTC).'))
    AND NOT EXISTS (SELECT 1 FROM channels c WHERE c.tenant_id = m.tenant_id
                       AND c.channel_id = m.channel AND c.humans_only_at IS NOT NULL)
    AND NOT (EXISTS (SELECT 1 FROM channel_box_pins b WHERE b.tenant_id = m.tenant_id AND b.channel_id = m.channel)

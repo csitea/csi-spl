@@ -9,6 +9,8 @@
 #   3. any GAP exits 1; all pinned exits 0
 #   4. the system workspace is exempt, never a GAP (spec 158 10.6 item 4,
 #      SPL-5020: no fleet seats, 0 unsigned posts, M21)
+#   5. SPL-7092: optional 5th column (post-pin unsigned count): >0 is a GAP
+#      naming post-pin unsigned posts, 0 stays ok (predate the pin)
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -59,5 +61,16 @@ run PINS_ROWS_FILE="$T/sys"; rc=$?
 [[ $rc -eq 0 ]] && grep -qE '^\| system \| none \| 0 \| exempt \(system: no fleet seats\) \|$' "$T/o" &&
   grep -q '2 workspace(s), 0 gap(s)' "$T/o" &&
   pass "4. the system workspace with no pin is exempt, not a GAP" || fail "4. rc=$rc $(cat "$T/o")"
+
+printf 'afterpin|%s||2|1\n' "$HUB" >"$T/after"
+run PINS_ROWS_FILE="$T/after"; rc=$?
+[[ $rc -eq 1 ]] && grep -qE '^\| afterpin \| 7ginIASz\.\.\. \| 2 \| GAP 1 unsigned post\(s\) after the pin \|$' "$T/o" &&
+  grep -q '1 workspace(s), 1 gap(s)' "$T/o" &&
+  pass "5a. post-pin unsigned posts are a GAP, never claimed to predate the pin" || fail "5a. rc=$rc $(cat "$T/o")"
+printf 'prepin|%s||2|0\n' "$HUB" >"$T/pre"
+run PINS_ROWS_FILE="$T/pre"; rc=$?
+[[ $rc -eq 0 ]] && grep -qE '^\| prepin \| 7ginIASz\.\.\. \| 2 \| ok \(the unsigned posts predate the pin\) \|$' "$T/o" &&
+  grep -q '1 workspace(s), 0 gap(s)' "$T/o" &&
+  pass "5b. pre-pin unsigned posts (5th col 0) stay ok" || fail "5b. rc=$rc $(cat "$T/o")"
 
 (( fails == 0 )) && echo "ALL PASS" || { echo "$fails FAILED"; exit 1; }

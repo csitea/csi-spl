@@ -27,6 +27,10 @@ removed, `@param` and `${VAR:-...}` env vars, the changed files' names),
 greps `csi-spl-doc/` and the root `*.md`, and prints each hit as
 `HIT <id> <file>:<line>: <text>`. Exit 1 = a hit is unaddressed.
 
+It does NOT extract event kinds (`--kind <x>`, a `"kind": "<x>"` value) or
+any other string literal: when your diff adds, renames or drops one, grep
+`csi-spl-doc/` and the root `*.md` for it by hand.
+
 ## 2. Address every hit
 
 Open each `file:line`. Then either:

@@ -14,6 +14,8 @@
 # @description Exit 0 = no unaddressed hit; 1 = an unaddressed hit (FAIL line);
 # @description 2 = the range or repo does not resolve. Not in the pre-push
 # @description hook (spec 193 5.3): the skill runs it before a push.
+# @description Not extracted (spec 193 4.3 lists them): event kinds, and any
+# @description other string literal; grep those by hand.
 # @param DOCS_NONE_RANGE (optional) - git range, default <origin trunk>..HEAD; a single rev checks that one commit
 # @param DOCS_NONE_REPO (optional) - repo to read, default the repo holding this checkout
 # @example ./run -a do_spl_docs_none_check
@@ -31,7 +33,7 @@ do_spl_docs_none_check() {
   [[ "$range" == *..* ]] || range="$range^!"
   tip="${range##*..}"; [[ "$range" == *'^!' ]] && tip="${range%^!}"
   tip="$(li_git "$repo" rev-parse --verify -q "${tip:-HEAD}^{commit}")" &&
-    shas="$(li_git "$repo" rev-list --reverse "$range" 2>/dev/null)" ||
+    shas="$(li_git "$repo" rev-list --reverse "$range")" ||
     { echo "FATAL range $range does not resolve in $repo" >&2; return 2; }
   for s in $shas; do
     spl_dnc_commit "$repo" "$range" "$tip" "$s"
@@ -69,7 +71,8 @@ spl_dnc_code_paths() {
 # changes, one per line, unique, 4 characters or more: the paths' basenames,
 # an action header's `# @param <VAR>` line, and on a +/- line that is not a
 # comment: bash `name()`, Go `func Name`, JS `function name`, a `${VAR:-...}`
-# (also := :? :+) whose VAR holds an underscore.
+# (also := :? :+) whose VAR holds an underscore. Event kinds and other
+# string literals are not extracted (header).
 spl_dnc_idents() {
   local repo="$1" sha="$2" p lines code; shift 2
   lines="$(li_git "$repo" diff-tree -p --no-commit-id --no-renames --root -r "$sha" -- "$@" |

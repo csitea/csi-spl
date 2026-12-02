@@ -16,6 +16,9 @@
 #   8. a range of two commits, one bad: FAIL 1 of 2, rc 1
 #   9. a comment line yields no identifier (its `@param NAME` prose, its
 #      `${VAR:-}`); a code line with a function and a `${VAR:-}` yields both
+#  10. one case per extractor, each id yielded by that extractor alone:
+#      a `# @param` var the body never reads, a Go `func (r) Name(`, a JS
+#      `export function name(` (R7 W2 on 38fdfbd9a)
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -119,5 +122,21 @@ out="$(chk HEAD)"; rc=$?
   pass "9. a code line's function and \${VAR:-} are both identifiers" || fail "9. code line: rc $rc: $out"
 [[ "$out" != *"HIT NAME_X"* && "$out" != *"HIT COMMENT_VAR"* ]] &&
   pass "9. a comment's @param prose and \${VAR:-} are not" || fail "9. comment ids: $out"
+
+# 10. each extractor alone: @param, Go func, JS function
+new_repo 10
+put csi-spl-doc/doc/md/ten.md $'PARAM_ONLY_KNOB\nGoOnlyHandler\njsOnlyHelper'
+g commit -qm docs
+put csi-spl-orc/src/bash/run/ten.func.sh $'# @param PARAM_ONLY_KNOB (optional) - read by a child\nten_run() { :; }'
+put csi-spl-api/src/go/x/ten.go $'package x\nfunc (s *Srv) GoOnlyHandler(w int) error { return nil }'
+put csi-spl-wui/src/utils/ten.mjs $'export function jsOnlyHelper(a) { return a }'
+g commit -qm $'feat(orc): ten\n\nDocs: none (new)'
+out="$(chk HEAD)"; rc=$?
+[[ "$rc" == 1 && "$out" == *"HIT PARAM_ONLY_KNOB csi-spl-doc/doc/md/ten.md:1"* ]] &&
+  pass "10. a # @param var the body never reads is an identifier" || fail "10. @param: rc $rc: $out"
+[[ "$out" == *"HIT GoOnlyHandler csi-spl-doc/doc/md/ten.md:2"* ]] &&
+  pass "10. a Go method func (r) Name( is an identifier" || fail "10. Go func: $out"
+[[ "$out" == *"HIT jsOnlyHelper csi-spl-doc/doc/md/ten.md:3"* ]] &&
+  pass "10. a JS export function name( is an identifier" || fail "10. JS function: $out"
 
 [[ "$fails" == 0 ]] && echo "ALL PASS" || { echo "FAILED: $fails"; exit 1; }

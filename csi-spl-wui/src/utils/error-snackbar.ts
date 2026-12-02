@@ -46,6 +46,8 @@ export interface SnackbarItem {
   text: string
   source: string
   status: number
+  /** the record's code: the hub's refusal token (SPL-7023: a 403 channel_box_mismatch is not "sign in again") */
+  code: string
   count: number
   at: string
   expiresAt: number
@@ -119,6 +121,7 @@ function newRow({ id, key, text, rec, t, ttl }: { id: string, key: string, text:
     text,
     source: String(rec.source || ''),
     status: Number(rec.status) || 0,
+    code: typeof rec.code === 'string' ? rec.code : '',
     count: 1,
     at: String(rec.at || ''),
     lastAt: t,

@@ -25,10 +25,56 @@ export function plainErrorStatus(message, error) {
 }
 
 /**
+ * SPL-7023 (alert SPL-6957): a 403 that is a hub RULE, not the reader's
+ * sign-in. HUM-10 got 13 `403 channel_box_mismatch` refusals in a pinned
+ * channel and the WUI said "Try signing in again". These never say that.
+ */
+const NOT_AUTH_403 = new Set([
+  'channel_box_mismatch', 'box_locked', 'sender_not_allowed', 'topic_archived', 'retired_id', 'unknown_agent',
+])
+
+/**
+ * Refusals whose hub detail IS the sentence the reader needs: it names the
+ * channel and the boxes it runs on ("#<channel> runs only on <boxes>; box
+ * <box> is not one of them", internal/hub/channels.go channelBoxRefusal).
+ */
+const HUB_DETAIL_TOKENS = new Set(['channel_box_mismatch'])
+
+/**
+ * The hub's refusal token: `code` (a journal record's), else the
+ * rejection's `token` (live-ws, the spool client) or `code`. '' = none.
+ * @param {unknown} [error]
+ * @param {unknown} [code]
+ * @returns {string}
+ */
+export function plainErrorToken(error, code) {
+  const e = /** @type {{ token?: unknown, code?: unknown } | null | undefined} */ (error)
+  return [code, e?.token, e?.code].map((v) => (typeof v === 'string' ? v.trim() : '')).find(Boolean) || ''
+}
+
+/**
+ * The hub's own detail, when the refusal is one whose detail tells the
+ * reader what happened (HUB_DETAIL_TOKENS); else ''. Read from the
+ * rejection's `detail`, its message, then `message` (a snackbar row's text);
+ * a bare "spool <status> <token>" is not a detail.
+ * @param {unknown} [error]
+ * @param {unknown} [message]
+ * @param {unknown} [code]
+ * @returns {string}
+ */
+export function plainErrorDetail(error, message, code) {
+  if (!HUB_DETAIL_TOKENS.has(plainErrorToken(error, code))) return ''
+  const e = /** @type {{ detail?: unknown, message?: unknown } | null | undefined} */ (error)
+  return [e?.detail, e?.message, message]
+    .map((v) => (typeof v === 'string' ? v.trim() : ''))
+    .find((v) => v && !/^spool \d{3}\b/.test(v)) || ''
+}
+
+/**
  * The plain_err.<kind> key a failure is told with:
  *   offline = no answer from the server (network, a dropped connection);
  *   slow    = the server or a gateway gave up (408, 503, 504);
- *   denied  = 401 / 403;
+ *   denied  = 401, or a 403 that is not a hub rule (NOT_AUTH_403);
  *   load    = this screen's content could not be read (what = 'load');
  *   other   = anything else.
  * @param {number} status
@@ -41,7 +87,7 @@ export function plainErrorKind(status, message, error, what = 'other') {
   const said = [message, /** @type {{ message?: unknown } | null | undefined} */ (error)?.message]
   if (!status && said.some((m) => OFFLINE_RE.test(String(m || '').trim()))) return 'offline'
   if (status === 408 || status === 503 || status === 504) return 'slow'
-  if (status === 401 || status === 403) return 'denied'
+  if (status === 401 || (status === 403 && !NOT_AUTH_403.has(plainErrorToken(error)))) return 'denied'
   return what === 'load' ? 'load' : 'other'
 }
 

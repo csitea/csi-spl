@@ -13,6 +13,15 @@
 // without tenant.settings sees the choice read-only, with no Save. The
 // client and body half is tests/unit/channel-box-pins.test.mjs.
 //
+// SPL-7023 (alert SPL-6957, case 9): HUM-10's `@<agent> text` in a pinned
+// channel was refused 403 channel_box_mismatch and the WUI said "Try
+// signing in again". Under the mock hook `spool.mock.channel-box-pins` the
+// mock refuses it as the hub does: the omnibox (and a snackbar row, if one
+// shows) says the hub's detail, never "sign in again", and keeps the text.
+// CONTROL: the hook off, the same send goes through. Red control: restore
+// the old 401/403 mapping in plain-error.mjs and the old omnibox message in
+// TopBar.vue, and 9 / 9b fail.
+//
 // Run:
 //   node tests/e2e/tenant-channel-box-pins.test.mjs
 //   BASE_URL=<generated bundle> node tests/e2e/tenant-channel-box-pins.test.mjs
@@ -124,6 +133,37 @@ async function closeDialog(p) {
   await until(() => p.evaluate(() => !document.querySelector('[data-testid=channel-properties]')))
 }
 
+/* SPL-7023: the hub's channelBoxRefusal detail for CLE-11 (box-desk) in #alerts pinned to box-a, box-b */
+const PIN_KEY = 'spool.mock.channel-box-pins'
+const PIN_DETAIL = '#alerts runs only on box-a, box-b; box box-desk is not one of them'
+
+/** `@CLE-11 <word>` from the omnibox in #alerts, with the pin hook on or off; what the reader sees after */
+async function pinRefusedSend(pin, word) {
+  const r = await browser.newPage()
+  r.base = server.base
+  await r.evaluateOnNewDocument((k, v) => {
+    try { if (v) localStorage.setItem(k, v); else localStorage.removeItem(k) } catch { /* about:blank */ }
+  }, PIN_KEY, pin ? JSON.stringify({ alerts: ['box-a', 'box-b'] }) : '')
+  await signIn(r, null)
+  await r.goto(server.base + '/channel/alerts', { waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
+  const ta = 'form.composer.omnibox--global textarea'
+  await r.waitForSelector(ta, { timeout: 15000 })
+  await r.focus(ta)
+  await r.type(ta, `@CLE-11 ${word}`)
+  await sleep(150)
+  await r.click('form.composer.omnibox--global [data-testid=send]')
+  await until(() => r.evaluate(() => Boolean(document.querySelector('[data-test=omnibox-send-error]')) || !document.querySelector('form.composer.omnibox--global textarea')?.value), Boolean, 4000)
+  await sleep(500)
+  const seen = await r.evaluate((denied) => ({
+    error: document.querySelector('[data-test=omnibox-send-error-message]')?.textContent.trim() || '',
+    snack: [...document.querySelectorAll('[data-test=error-snackbar-text-message]')].map((e) => e.textContent.trim()),
+    box: document.querySelector('form.composer.omnibox--global textarea')?.value || '',
+    denied: document.body.innerText.includes(denied),
+  }), en.plain_err.denied)
+  await r.close()
+  return seen
+}
+
 const server = await startServer()
 const browser = await launch()
 try {
@@ -197,6 +237,15 @@ try {
   ok('8 a member without tenant.settings sees the choice read-only', ro?.disabled === true && ro.save === null && ro.readonly === true, ro)
   ok('8b and is told who may change it', (await text(q, '[data-testid=channel-boxes-readonly]')) === P.boxes_readonly)
   await q.close()
+
+  /* ---- 9. a send refused by the pin says the hub's detail (SPL-7023) ---- */
+  const pinned = await pinRefusedSend(true, 'spl7023-pinned')
+  ok('9 the omnibox says the hub detail, naming the channel and its boxes', pinned.error === PIN_DETAIL, pinned)
+  ok('9b nothing on screen says "sign in again"', !pinned.denied, pinned)
+  ok('9c a snackbar row, if one shows, says the detail too', pinned.snack.every((t) => t === PIN_DETAIL), pinned.snack)
+  ok('9d the text stays in the box', pinned.box === '@CLE-11 spl7023-pinned', pinned)
+  const open = await pinRefusedSend(false, 'spl7023-open')
+  ok('9e CONTROL: with no pin the same send goes through, no error', !open.error && open.box === '', open)
 } finally {
   await browser.close()
   await server.stop()

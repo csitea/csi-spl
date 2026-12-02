@@ -54,7 +54,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { debugPanelVisibleFor } from '~/composables/debugAudience.mjs'
 import { useSessionStore } from '~/stores/session'
-import { plainErrorKind, plainErrorStatus } from '~/utils/plain-error.mjs'
+import { plainErrorDetail, plainErrorKind, plainErrorStatus } from '~/utils/plain-error.mjs'
 import { noticeRef } from '~/utils/plain-error-ref.mjs'
 
 const props = withDefaults(defineProps<{
@@ -64,6 +64,8 @@ const props = withDefaults(defineProps<{
   error?: unknown
   /** HTTP status, when the caller knows it (else read from message / error). */
   status?: number
+  /** The hub's refusal token, when the caller has no rejection (a snackbar row's journal code). */
+  code?: string
   /** An id the caller already has (a journal record): nothing is minted. */
   errorId?: string
   /** What failed: `load` = this screen's content, `other` = some action. */
@@ -74,7 +76,7 @@ const props = withDefaults(defineProps<{
   testId?: string
   /** Where a minted reference says it came from, in the journal. */
   source?: string
-}>(), { message: '', error: undefined, status: 0, errorId: '', what: 'load', retry: false, compact: false, testId: 'plain-error', source: 'ui' })
+}>(), { message: '', error: undefined, status: 0, code: '', errorId: '', what: 'load', retry: false, compact: false, testId: 'plain-error', source: 'ui' })
 const emit = defineEmits<{ retry: [] }>()
 
 const { t, te } = useI18n({ useScope: 'global' })
@@ -84,8 +86,13 @@ const notMember = useState<{ tenant: string, home: string, pending?: string }>('
 
 const debug = computed(() => session.state === 'in' && debugPanelVisibleFor(session.claims ?? null))
 const status = computed(() => props.status || plainErrorStatus(props.message, props.error))
-const kind = computed(() => plainErrorKind(status.value, props.message, props.error, props.what))
-const sentence = computed(() => (te('plain_err.retry') ? t(`plain_err.${kind.value}`) : t('error.title_other')))
+/* SPL-7023: the journal code stands in for a rejection the caller did not keep */
+const failure = computed(() => props.error ?? (props.code ? { token: props.code } : undefined))
+const kind = computed(() => plainErrorKind(status.value, props.message, failure.value, props.what))
+/* SPL-7023: a refusal whose hub detail names what happened (403
+   channel_box_mismatch: the channel and its boxes) says that detail */
+const detail = computed(() => plainErrorDetail(failure.value, props.message, props.code))
+const sentence = computed(() => detail.value || (te('plain_err.retry') ? t(`plain_err.${kind.value}`) : t('error.title_other')))
 
 /* one id per distinct failure, after mount (never during a prerender) */
 const refId = ref('')

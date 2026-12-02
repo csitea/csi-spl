@@ -48,6 +48,7 @@
           what="other"
           :message="item.text"
           :status="item.status"
+          :code="item.code"
           :error-id="item.errorId"
           test-id="error-snackbar-text"
         />
@@ -88,6 +89,8 @@ type SnackItem = {
   text: string
   source: string
   status: number
+  /** the journal code: the hub's refusal token (SPL-7023) */
+  code: string
   count: number
   at: string
   expiresAt: number

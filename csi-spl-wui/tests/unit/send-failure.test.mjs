@@ -25,6 +25,27 @@ const src = (rel) => readFileSync(join(WUI, rel), 'utf8')
 const closed = Object.assign(new Error('socket closed'), { token: 'closed' })
 const timeout = Object.assign(new Error('send timed out'), { token: 'timeout' })
 
+describe('a send refused by a channel box pin (SPL-7023, alert SPL-6957)', () => {
+  /* what live-ws's onErrorFrame makes of the hub's error frame */
+  const detail = '#ops runs only on box-a; box box-b is not one of them'
+  const err = Object.assign(new Error(detail), { token: 'channel_box_mismatch', status: 403 })
+  it('the omnibox says the hub detail, never the generic line or "sign in again"', async () => {
+    const { plainErrorDetail } = await import('../../src/utils/plain-error.mjs')
+    assert.equal(plainErrorDetail(err), detail)
+    const bar = src('src/components/TopBar.vue')
+    assert.match(bar, /:message="plainErrorDetail\(sendError\.err\) \|\| t\(sendError\.key, sendFailureParams\(sendError\.err\)\)"/)
+  })
+  it('it is no auto-resend: the pin refuses it again', () => {
+    assert.equal(shouldAutoResend(err), false)
+  })
+  it('the mock refuses it as the hub does, under spool.mock.channel-box-pins', () => {
+    const mock = src('src/utils/spool-client-mock.mjs')
+    assert.match(mock, /storageGetJson\('spool\.mock\.channel-box-pins', null\)/)
+    assert.match(mock, /runs only on \$\{pins\.join\(', '\)\}; box \$\{box\} is not one of them/)
+    assert.match(mock, /if \(isAgentId\(to\) && channel\) mockChannelBoxRefusal\(channel, seatBox\)/)
+  })
+})
+
 describe('classifying a failed send', () => {
   it('SPL-4954: an archived topic is named, the text stays', () => {
     assert.equal(sendFailureKey(Object.assign(new Error('refused'), { token: 'topic_archived' })), 'composer.send_failed_archived')

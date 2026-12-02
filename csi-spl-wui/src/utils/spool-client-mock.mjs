@@ -188,6 +188,21 @@ function seededTotals(rows) {
 }
 
 /**
+ * SPL-7023: the mock twin of the hub's channelBoxRefusal (spec 164 5.1),
+ * under the e2e hook `spool.mock.channel-box-pins` = { <channel>: [box, ...] }:
+ * a send in a pinned channel to an agent seated on another box is 403
+ * channel_box_mismatch with the hub's detail. No hook, no pins: no refusal.
+ */
+function mockChannelBoxRefusal(channel, box) {
+  const hook = storageGetJson('spool.mock.channel-box-pins', null)
+  const ch = normalizeChannelId(channel)
+  const pins = hook && typeof hook === 'object' && Array.isArray(hook[ch]) ? hook[ch].map(String) : []
+  if (!pins.length || !box || pins.includes(box)) return
+  const detail = `#${ch} runs only on ${pins.join(', ')}; box ${box} is not one of them`
+  throw Object.assign(new Error(detail), { status: 403, token: 'channel_box_mismatch', detail })
+}
+
+/**
  * The mock's send: the row the hub's insert would store, appended to the
  * mock messages. `p` is sendMessage's arguments plus its parsed post
  * (to, toBox, kind, body); `uuid` is the client's id maker.
@@ -218,6 +233,7 @@ export function mockSendMessage(state, p, uuid) {
   const seatBox = toBox || Object.keys(state.roster || {}).find((b) => (state.roster[b] || []).includes(to))
   /* spec 025 box owner lock (B8): the hub's 403 box_locked, under the e2e hook `spool.mock.box-lock` */
   if (isAgentId(to)) mockBoxSendRefusal(state.me.id, seatBox)
+  if (isAgentId(to) && channel) mockChannelBoxRefusal(channel, seatBox)
   const row = {
     v: 1,
     msg_id: msg_id || uuid(),

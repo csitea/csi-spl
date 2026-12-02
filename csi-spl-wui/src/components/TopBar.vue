@@ -84,7 +84,7 @@
       <ErrorNotice
         v-if="sendError"
         class="top-bar__send-error"
-        :message="t(sendError.key, sendFailureParams(sendError.err))"
+        :message="plainErrorDetail(sendError.err) || t(sendError.key, sendFailureParams(sendError.err))"
         :error="sendError.err"
         source="omnibox-send"
         test-id="omnibox-send-error"
@@ -187,6 +187,8 @@ import { useEditModeStore } from '~/stores/editMode'
 import { noteTitleOf, omniboxMode, pageNoteLink, shouldLoadOperators } from '~/utils/search.mjs'
 import { slashFocusAction, slashFocusContext } from '~/utils/slash-focus.mjs'
 import { sendFailureKey, sendFailureParams } from '~/utils/send-failure-key.mjs'
+/* SPL-7023 (alert SPL-6957): a 403 channel_box_mismatch says the hub's detail (the channel and its boxes) */
+import { plainErrorDetail } from '~/utils/plain-error.mjs'
 import { retryWith } from '~/utils/offline-queue.mjs'
 import { useChannelStore } from '~/stores/channel'
 import ErrorNotice from '~/components/common/ErrorNotice.vue'

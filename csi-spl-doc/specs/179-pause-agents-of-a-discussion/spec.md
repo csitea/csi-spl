@@ -136,6 +136,9 @@ Every **1 minute** on each box (new box-cron row `paused-seats-free` in `csi-spl
         - If `do_spl_lane_wip_push` succeeds (`0` unbacked-up bytes), it writes the `refs/heads/wip/<branch>` ref into the issue's `onhold` comment / Restart card and runs `tmux-close-window.sh --agent <id> --retire` so no pane stands by forever.
         - Only if `do_spl_lane_wip_push` fails (e.g. unreadable git dir) is the lane kept and reported in **one** deduplicated blocker to `orchestrator`.
 
+
+#### 3.3.3 Free up resources and Close lane reuse this teardown (SPL-7064)
+Spec 186 section 7.1.9: a free-up request (`PUT /v1/topics/{id}/free`, scope `all` or `lanes`) puts the topic's live lanes into the same `lane_op: "paused"` read, with `topic_free_at` / `topic_free_by` / `topic_free_scope` and no `topic_paused_at`; `do_spl_paused_seats_free` frees them with the verdict, free and drain above (reason "resources freed by ...", a `FREED` note in place of `PAUSED`, the same 15-minute backstop) but writes no `paused-lanes.tsv` row: no paused state is kept and nothing resumes.
 ---
 
 ## 4. Resume: How a Topic Is Un-Paused and What Restarts

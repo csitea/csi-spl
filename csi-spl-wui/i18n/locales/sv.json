@@ -1180,6 +1180,19 @@
         "lobby": "Pausa ett ämne, inte hela lobbyn.",
         "failed": "Pausen kunde inte ändras. Försök igen."
       }
+    },
+    "free": {
+      "free_up": "Frigör resurser",
+      "close_lanes": "Stäng banor",
+      "freed": "Resurser frigjorda: agenterna sparar sitt arbete och stannar.",
+      "lanes_closed": "Banorna stängs: de sparar sitt arbete och stannar.",
+      "err": {
+        "not_allowed": "Du får inte frigöra agenterna i det här ämnet.",
+        "archived": "Ett arkiverat ämne har inga agenter att frigöra.",
+        "lobby": "Frigör ett ämne, inte hela lobbyn.",
+        "paused": "Det här ämnet är pausat: dess agenter är redan frigjorda. Återuppta det först.",
+        "failed": "Agenterna kunde inte frigöras. Försök igen."
+      }
     }
   },
   "notify": {
@@ -5013,7 +5026,10 @@
       "archived": "Arkiverade: {done} av {total}",
       "deleted": "Raderade: {done} av {total}",
       "copied": "Kopierade {count} länkar",
-      "copy_failed": "Det gick inte att kopiera länkarna"
+      "copy_failed": "Det gick inte att kopiera länkarna",
+      "free_up": "Frigör",
+      "freed": "Frigjorda resurser: {done} av {total}",
+      "lanes_closed": "Stängda banor: {done} av {total}"
     }
   },
   "multicast": {

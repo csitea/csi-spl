@@ -1180,6 +1180,19 @@
         "lobby": "Wstrzymaj jeden temat, a nie całe lobby.",
         "failed": "Nie udało się zmienić wstrzymania. Spróbuj ponownie."
       }
+    },
+    "free": {
+      "free_up": "Zwolnij zasoby",
+      "close_lanes": "Zamknij linie",
+      "freed": "Zasoby zwolnione: agenci zapisują swoją pracę i zatrzymują się.",
+      "lanes_closed": "Linie są zamykane: zapisują swoją pracę i zatrzymują się.",
+      "err": {
+        "not_allowed": "Nie możesz zwalniać agentów tego tematu.",
+        "archived": "Zarchiwizowany temat nie ma agentów do zwolnienia.",
+        "lobby": "Zwolnij jeden temat, a nie całe lobby.",
+        "paused": "Ten temat jest wstrzymany: jego agenci są już zwolnieni. Najpierw go wznów.",
+        "failed": "Nie udało się zwolnić agentów. Spróbuj ponownie."
+      }
     }
   },
   "notify": {
@@ -5013,7 +5026,10 @@
       "archived": "Zarchiwizowano: {done} z {total}",
       "deleted": "Usunięto: {done} z {total}",
       "copied": "Skopiowano linki: {count}",
-      "copy_failed": "Nie udało się skopiować linków"
+      "copy_failed": "Nie udało się skopiować linków",
+      "free_up": "Zwolnij",
+      "freed": "Zwolnione zasoby: {done} z {total}",
+      "lanes_closed": "Zamknięte linie: {done} z {total}"
     }
   },
   "multicast": {

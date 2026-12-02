@@ -463,6 +463,12 @@ li_end_cmd() {
   printf "cd csi-spl-orc && sudo -u %s env AGENT_ID=%s LANE_ISSUE_OP=end LANE_ISSUE_STATUS=diss LANE_ISSUE_REASON='<why>' DRY_RUN=0 ./run -a do_spl_lane_issue" "$(u="$(li_desk_user)"; printf '%s' "${u:-<box user>}")" "$1"
 }
 
+# li_blocked_cmd ID -> the command that parks a lane's issue whose rest waits
+# outside its brief (a guard, another lane's code, the owner's go; SPL-7070).
+li_blocked_cmd() {
+  printf "cd csi-spl-orc && sudo -u %s env AGENT_ID=%s LANE_ISSUE_OP=end LANE_ISSUE_STATUS=<blocked|onhold> LANE_ISSUE_REASON='<what is left, who unblocks it, the follow-up key>' DRY_RUN=0 ./run -a do_spl_lane_issue" "$(u="$(li_desk_user)"; printf '%s' "${u:-<box user>}")" "$1"
+}
+
 # li_landed_cmd ID -> the command for a lane whose work landed in another
 # repo (no csi-spl commit can close its key): do_spl_lane_issue checks the
 # sha on that repo's origin trunk, then sets the issue done (SPL-2229).

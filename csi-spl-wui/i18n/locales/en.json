@@ -1191,8 +1191,21 @@
         "archived": "An archived topic has no agents to free.",
         "lobby": "Free up one topic, not the whole lobby.",
         "paused": "This topic is paused: its agents are freed already. Resume it first.",
-        "failed": "Could not free the agents. Try again."
-      }
+        "failed": "Could not free the agents. Try again.",
+        "issue_topic": "An issue's discussion is closed together with its issue."
+      },
+      "close": "Close",
+      "discard": "Discard",
+      "closed": "Topic closed: it is archived and its agents save their work and stop.",
+      "discarded": "Topic discarded: its waiting agent requests are cancelled, it is archived and its agents stop."
+    },
+    "close_confirm": {
+      "close_title": "Close the topics ({count})?",
+      "close_body": "They are archived and their agents save their work and stop now. The Archive page restores them.",
+      "close_confirm": "Close {count}",
+      "discard_title": "Discard the topics ({count})?",
+      "discard_body": "Their waiting agent requests are cancelled, then they are closed: archived, and their agents stop. Cancelled requests do not come back.",
+      "discard_confirm": "Discard {count}"
     }
   },
   "notify": {
@@ -5029,7 +5042,9 @@
       "copy_failed": "Could not copy the links",
       "free_up": "Free up",
       "freed": "Resources freed: {done} of {total}",
-      "lanes_closed": "Lanes closed: {done} of {total}"
+      "lanes_closed": "Lanes closed: {done} of {total}",
+      "closed": "Closed: {done} of {total}",
+      "discarded": "Discarded: {done} of {total}"
     }
   },
   "multicast": {

@@ -1169,7 +1169,7 @@
             "type": "string"
           },
           "prompt": {
-            "maxLength": 4000,
+            "maxLength": 8000,
             "type": "string"
           },
           "set_at": {
@@ -21761,7 +21761,7 @@
                     "type": "string"
                   },
                   "prompt": {
-                    "maxLength": 4000,
+                    "maxLength": 8000,
                     "type": "string"
                   },
                   "triggers": {
@@ -22056,7 +22056,7 @@
                     "type": "string"
                   },
                   "prompt": {
-                    "maxLength": 4000,
+                    "maxLength": 8000,
                     "type": "string"
                   },
                   "state": {

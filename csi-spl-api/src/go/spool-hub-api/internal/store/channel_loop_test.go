@@ -179,7 +179,7 @@ func TestChannelLoopAddRefusals(t *testing.T) {
 			want error
 		}{
 			"empty prompt":     {with(func(l *ChannelLoop) { l.Prompt = " " }), ErrBadTopicLoop},
-			"prompt over 4000": {with(func(l *ChannelLoop) { l.Prompt = strings.Repeat("a", TopicLoopPromptMax+1) }), ErrBadTopicLoop},
+			"prompt over 8000": {with(func(l *ChannelLoop) { l.Prompt = strings.Repeat("a", TopicLoopPromptMax+1) }), ErrBadTopicLoop},
 			"unknown trigger":  {with(func(l *ChannelLoop) { l.Triggers = []string{"other"} }), ErrBadTopicLoop},
 			"n, no n":          {with(func(l *ChannelLoop) { l.Triggers = []string{LoopEveryNMinutes} }), ErrBadTopicLoop},
 			"stray keyword":    {with(func(l *ChannelLoop) { l.Keyword = "x" }), ErrBadTopicLoop},

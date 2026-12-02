@@ -58,7 +58,7 @@ func TestTopicLoopAddRefusals(t *testing.T) {
 				want error
 			}{
 				"empty prompt":       {with(func(l *TopicLoop) { l.Prompt = "  \n " }), ErrBadTopicLoop},
-				"prompt over 4000":   {with(func(l *TopicLoop) { l.Prompt = strings.Repeat("ä", TopicLoopPromptMax+1) }), ErrBadTopicLoop},
+				"prompt over 8000":   {with(func(l *TopicLoop) { l.Prompt = strings.Repeat("ä", TopicLoopPromptMax+1) }), ErrBadTopicLoop},
 				"no trigger":         {with(func(l *TopicLoop) { l.Triggers = nil }), ErrBadTopicLoop},
 				"unknown trigger":    {with(func(l *TopicLoop) { l.Triggers = []string{"other_human_post"} }), ErrBadTopicLoop},
 				"dropped by Q11 C":   {with(func(l *TopicLoop) { l.Triggers = []string{"before_human_reply"} }), ErrBadTopicLoop},

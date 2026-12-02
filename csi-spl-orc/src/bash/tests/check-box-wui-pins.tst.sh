@@ -73,4 +73,10 @@ run PINS_ROWS_FILE="$T/pre"; rc=$?
   grep -q '1 workspace(s), 0 gap(s)' "$T/o" &&
   pass "5b. pre-pin unsigned posts (5th col 0) stay ok" || fail "5b. rc=$rc $(cat "$T/o")"
 
+printf 'legacy4|%s||3\n' "$HUB" >"$T/legacy4"
+run PINS_ROWS_FILE="$T/legacy4"; rc=$?
+[[ $rc -eq 0 ]] && grep -qE '^\| legacy4 \| 7ginIASz\.\.\. \| 3 \| ok \(the unsigned posts predate the pin\) \|$' "$T/o" &&
+  grep -q '1 workspace(s), 0 gap(s)' "$T/o" &&
+  pass "5c. legacy 4-column PINS_ROWS_FILE form defaults after_pin to 0 and stays ok" || fail "5c. rc=$rc $(cat "$T/o")"
+
 (( fails == 0 )) && echo "ALL PASS" || { echo "$fails FAILED"; exit 1; }

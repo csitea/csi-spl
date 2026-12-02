@@ -60,12 +60,19 @@ spl_hub_wui_pubkey() {
 # Read-only, inside spl_via_proxy: one row per tenant (see PINS_ROWS_FILE).
 # Excludes intentionally unsigned box-wui rows (note_to_self, loop prompts,
 # typed_by, channel copies, DM mirrors, #issues/#tasks/#probe, and spec 179
-# pause/resume notices) so the count agrees with _spl_dispatch_subs_read
-# (SPL-7092), and splits out rows at or after a live pin's updated_at so the
-# verdict never claims post-pin unsigned posts predate the pin.
+# pause/resume notices via spl_pause_notice_sql; SPL-7092). Workspace-wide
+# (unlike _spl_dispatch_subs_read, no desk-box humans_only_at / channel_box_pins
+# filter: those channels still sign with box-wui when pinned). Splits out rows
+# at or after a live pin's updated_at so the verdict never claims post-pin
+# unsigned posts predate the pin.
 _spl_box_wui_pins_read() {
+  if ! declare -F spl_pause_notice_sql >/dev/null; then
+    # shellcheck source=spl-pause-notice-sql.func.sh
+    source "${PROJ_PATH:?}/src/bash/run/spl-pause-notice-sql.func.sh"
+  fi
   PGOPTIONS='-c default_transaction_read_only=on' spl_pg_env "$SPL_PROXY_DSN" \
-    psql -X -q -At -F '|' -v ON_ERROR_STOP=1 -v days="${PINS_DAYS:-7}" >"$1" <<'SQL'
+    psql -X -q -At -F '|' -v ON_ERROR_STOP=1 -v days="${PINS_DAYS:-7}" \
+    -v pn="$(spl_pause_notice_sql m)" >"$1" <<'SQL'
 BEGIN READ ONLY;
 SET LOCAL app.rls_scope = 'operator';
 SELECT t.tenant_id,
@@ -84,9 +91,7 @@ SELECT t.tenant_id,
        AND m.channel IS NOT NULL AND m.channel NOT IN ('issues', 'tasks', 'probe')
        AND m.from_id LIKE 'HUM-%' AND m.typed_by IS NULL AND m.loop_id IS NULL
        AND NOT m.note_to_self AND m.copied_from IS NULL AND m.mirror_of IS NULL
-       AND NOT (m.kind = 'note' AND m.to_id = 'ALL-0'
-                AND (m.body LIKE 'Agents paused on this discussion by @% (% UTC)%'
-                  OR m.body LIKE 'Agents resumed on this discussion by @% (% UTC).'))
+       AND NOT :pn
        AND m.received_at > now() - make_interval(days => :days)
   ) u ON true
  ORDER BY 1;

@@ -126,9 +126,13 @@ _spl_dispatch_with_subs_all() {
 # SPL_PROXY_DSN set (inside spl_via_proxy). Announce rows on a default channel
 # grant nothing since rdb 0036 and are left out, as ChannelMembers does.
 _spl_dispatch_subs_read() {
+  if ! declare -F spl_pause_notice_sql >/dev/null; then
+    # shellcheck source=spl-pause-notice-sql.func.sh
+    source "${PROJ_PATH:?}/src/bash/run/spl-pause-notice-sql.func.sh"
+  fi
   spl_pg_env "$SPL_PROXY_DSN" psql -X -q -At -v ON_ERROR_STOP=1 -v tenant="$1" -v ods="$(spl_dispatch_od_ids)" \
     -v rs="^$(spl_dispatch_role_rx)\$" -v win="$(spl_dispatch_silence_win)" -v grace="${DISPATCH_SILENCE_GRACE:-5}" \
-    -v box="${DISPATCH_DESK_BOX:-}" <<'SQL'
+    -v box="${DISPATCH_DESK_BOX:-}" -v pn="$(spl_pause_notice_sql m)" <<'SQL'
 BEGIN READ ONLY;
 SET LOCAL app.tenant_id = :'tenant';
 SELECT 'chan|' || c.channel_id FROM channels c
@@ -179,9 +183,7 @@ SELECT 'hum|' || count(*) || '|' || count(*) FILTER (WHERE m.env_sig = '' AND NO
  WHERE m.tenant_id = :'tenant' AND m.from_box = 'box-wui' AND m.from_id LIKE 'HUM-%'
    AND m.channel IS NOT NULL AND m.channel NOT IN ('issues', 'tasks', 'probe') AND m.typed_by IS NULL
    AND m.loop_id IS NULL AND NOT m.note_to_self AND m.copied_from IS NULL AND m.mirror_of IS NULL
-   AND NOT (m.env_sig = '' AND m.kind = 'note' AND m.to_id = 'ALL-0'
-            AND (m.body LIKE 'Agents paused on this discussion by @% (% UTC)%'
-              OR m.body LIKE 'Agents resumed on this discussion by @% (% UTC).'))
+   AND NOT :pn
    AND NOT EXISTS (SELECT 1 FROM channels c WHERE c.tenant_id = m.tenant_id
                       AND c.channel_id = m.channel AND c.humans_only_at IS NOT NULL)
    AND NOT (EXISTS (SELECT 1 FROM channel_box_pins b WHERE b.tenant_id = m.tenant_id AND b.channel_id = m.channel)

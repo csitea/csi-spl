@@ -545,9 +545,11 @@ _spl_sweep_loop_sql() {
 # the pause is listed on the next read. A pause moves the topic into the
 # delta by topic_pauses.paused_at, a resume by its notice's head write.
 _spl_sweep_pause_notice_sql() {
-  printf "(%s.env_sig = '' AND %s.kind = 'note' AND %s.from_box = 'box-wui' AND %s.to_id = 'ALL-0'
-          AND (%s.body LIKE 'Agents paused on this discussion by @%% (%% UTC)%%'
-            OR %s.body LIKE 'Agents resumed on this discussion by @%% (%% UTC).'))" "$1" "$1" "$1" "$1" "$1" "$1"
+  if ! declare -F spl_pause_notice_sql >/dev/null; then
+    # shellcheck source=spl-pause-notice-sql.func.sh
+    source "${PROJ_PATH:?}/src/bash/run/spl-pause-notice-sql.func.sh"
+  fi
+  spl_pause_notice_sql "$1"
 }
 
 # _spl_sweep_private_sql <alias>: true when that message, a topic's last

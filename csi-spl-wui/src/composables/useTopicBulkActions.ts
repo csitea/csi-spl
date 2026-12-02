@@ -3,7 +3,8 @@
  * 0783271e, db6305d6 and 918addfb): the selection bar runs, on every ticked
  * topic, the single-topic menu actions that ask nothing more: Archive,
  * Delete and Copy link. Close, Close lane and Discard have no single-topic
- * action (no menu entry, no hub route), so they have no button either.
+ * action (no menu entry, no hub route) when this bar was built; Close lane
+ * is now the Free up button's Close lanes (spec 186 7.1.9).
  *
  * Archive and Delete are the card menu's calls (useCardTopicActions.ts), one
  * per topic, a few at once (runBulk through useTopicSelect runEach), each
@@ -27,6 +28,12 @@
  * refused. Check report status reads its Qto doc once per run (HUM-10
  * 274e8b18, msg 3edb96f3); a doc that cannot be read posts in no topic and
  * the snackbar says so.
+ *
+ * Spec 186 7.1.9 (SPL-7064; owner msgs 1dc95ac8 and 2f513dab): Free up
+ * resources and Close lanes are one bar button, Free up, whose menu lists
+ * the two (TopicBulkFreeMenu.vue), as the card menu does: one request per
+ * topic (api.setTopicFree, scope all or lanes); a topic the hub refuses
+ * (paused, archived, the policy) stays ticked and is counted.
  */
 import { ref } from 'vue'
 import { useTopicSelect } from '~/composables/useTopicSelect'
@@ -55,6 +62,13 @@ const aiAsk = ref<{ x: number, y: number, answer: (id: string | null) => void } 
 /** The bar's AI actions menu: open while set. */
 export function useTopicBulkAiAsk() {
   return aiAsk
+}
+
+/* the bar asks, the Free up menu answers: the point it opens at and the picked scope (null = closed) */
+const freeAsk = ref<{ x: number, y: number, answer: (scope: 'all' | 'lanes' | null) => void } | null>(null)
+/** The bar's Free up menu (spec 186 7.1.9): open while set. */
+export function useTopicBulkFreeAsk() {
+  return freeAsk
 }
 
 /** The topic's opening card: the hub acts on it alone (spec 041 section 2, useCardTopicActions topicOpenerId). */
@@ -117,6 +131,21 @@ export function useTopicBulkActions() {
   registerAction({ id: 'copy-link', icon: 'copy', labelKey: 'topic_select.bulk.copy_link', local: true, run: (sel) => copyLinks(sel) })
   registerAction({ id: 'delete', icon: 'delete', labelKey: 'topic_select.bulk.delete', local: true, run: () => bulkDelete() })
   registerAction(useTopicBulkAi(api, each, () => store.count))
+  registerAction(useTopicBulkFree(api, each))
+}
+
+/** The Free up button (spec 186 7.1.9): its menu opens under it; a pick asks the hub once per ticked topic. */
+function useTopicBulkFree(api: ReturnType<typeof useSpoolApi>, each: (key: string, fn: (p: TopicPick) => Promise<unknown>) => Promise<boolean>): TopicSelectAction {
+  async function run(): Promise<boolean> {
+    const r = document.querySelector('[data-test=topic-select-act-free]')?.getBoundingClientRect()
+    const scope = await new Promise<'all' | 'lanes' | null>((resolve) => {
+      freeAsk.value = { x: r ? r.left : 0, y: r ? r.bottom : 0, answer: resolve }
+    })
+    freeAsk.value = null
+    if (!scope) return false
+    return each(scope === 'lanes' ? 'topic_select.bulk.lanes_closed' : 'topic_select.bulk.freed', (p) => api.setTopicFree(p.task_id, scope))
+  }
+  return { id: 'free', icon: 'log-out', labelKey: 'topic_select.bulk.free_up', local: true, run }
 }
 
 /** The AI actions button: its menu opens under it; a pick runs on every ticked topic's opening message. */

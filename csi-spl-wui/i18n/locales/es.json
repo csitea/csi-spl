@@ -1196,6 +1196,19 @@
         "lobby": "Pausa un solo tema, no todo el lobby.",
         "failed": "No se pudo cambiar la pausa. Inténtalo de nuevo."
       }
+    },
+    "free": {
+      "free_up": "Liberar recursos",
+      "close_lanes": "Cerrar líneas",
+      "freed": "Recursos liberados: los agentes guardan su trabajo y se detienen.",
+      "lanes_closed": "Cerrando líneas: guardan su trabajo y se detienen.",
+      "err": {
+        "not_allowed": "No puedes liberar los agentes de este tema.",
+        "archived": "Un tema archivado no tiene agentes que liberar.",
+        "lobby": "Libera un solo tema, no todo el lobby.",
+        "paused": "Este tema está en pausa: sus agentes ya están liberados. Reanúdalo primero.",
+        "failed": "No se pudieron liberar los agentes. Inténtalo de nuevo."
+      }
     }
   },
   "notify": {
@@ -5138,7 +5151,10 @@
       "archived": "Archivados: {done} de {total}",
       "deleted": "Eliminados: {done} de {total}",
       "copied": "Se copiaron {count} enlaces",
-      "copy_failed": "No se pudieron copiar los enlaces"
+      "copy_failed": "No se pudieron copiar los enlaces",
+      "free_up": "Liberar",
+      "freed": "Recursos liberados: {done} de {total}",
+      "lanes_closed": "Líneas cerradas: {done} de {total}"
     }
   },
   "multicast": {

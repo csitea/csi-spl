@@ -2589,9 +2589,9 @@ seat_clear
 # to a box at 395%, past the seats' mark 300%, and fell over to another box as
 # c-545 on 2026-12-01 (placer cron.out: "it falls over to <box>"). A seat whose
 # brief has a line-start "Box: <box> ONLY" (ONLY in any case) now never falls
-# over: it holds on its pin with one INFO line. Both paths: the agy seat
-# through spl_spawn_place_pin_hold (41h), the claude one through
-# spl_spawn_place_seat_take (41k). RED CONTROL: the guard reverted, each case
+# over: it holds on its pin with one INFO line. Both vendors, agy and claude,
+# are held by spl_spawn_place_pin_hold before spl_spawn_place_seat_take is
+# reached (tick41h). RED CONTROL: the guard reverted, each case
 # falls over to box-b (output in the SPL-7043 commit body). CONTROL: the data
 # rule alone (Kind: secret, Data: secret, no Box line) names vendors, not a
 # box: the seat falls over to box-b with its own vendor as before.
@@ -2612,6 +2612,19 @@ out="$(tick41h LAUNCH_ID=c-601)"
 grep -qx "claude auto $T $T/briefs/p41q-reviewer.md p41q-reviewer SPAWN_BOX=box-b" "$T/launch.log" && ! grep -q 'no fall-over' <<<"$out" &&
   pass "41q. CONTROL a claude review seat under the data rule (Kind: secret, Data: secret), Box: sat without ONLY: falls over to box-b with claude as before" ||
   fail "41q. data rule only: launch=$(cat "$T/launch.log") | $(hubrow "$K1") | $out"
+seat_clear
+# 41q R7 W1: the Box: ONLY line holds only on the box it names, whole: a seat
+# pinned to sat whose brief says "Box: sa ONLY" (a prefix of sat), "Box: satx
+# ONLY" or "Box: box-b ONLY" (another box) is not held on sat; it falls over as any seat.
+for c in 'Box: sa ONLY|c-602' 'Box: satx ONLY|c-603' 'Box: box-b ONLY|c-604'; do
+  IFS='|' read -r bl lid <<<"$c"
+  seat_clear; fall_q "$K1" claude p41q-reviewer 31 "R7 reviewer for SPL-7043, review only"
+  printf 'Kind: secret\n%s\n' "$bl" >>"$T/briefs/p41q-reviewer.md"
+  out="$(tick41h LAUNCH_ID="$lid")"
+  grep -qx "claude auto $T $T/briefs/p41q-reviewer.md p41q-reviewer SPAWN_BOX=box-b" "$T/launch.log" && ! grep -q 'no fall-over' <<<"$out" &&
+    pass "41q. CONTROL a claude review seat pinned to sat whose brief says '$bl' (another box): not held on sat, falls over to box-b as before" ||
+    fail "41q. $bl on a sat pin: launch=$(cat "$T/launch.log") | $(hubrow "$K1") | $out"
+done
 seat_clear
 
 # SPL-6167 (bug round 33 row 01, rc01): a docs lane placed on an issue it

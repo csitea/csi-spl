@@ -701,7 +701,9 @@ spl_spawn_place_pin_fallover() {  # VENDOR BOX OVF [SLUG]
 
 # 2e. Returns 0, with one INFO line, when the review seat SLUG never falls
 # over from its pin BOX (SPL-7043): its brief has a line-start
-# "Box: <box> ONLY" (ONLY in any case), the dispatcher's word that the work
+# "Box: <box> ONLY" (ONLY in any case) whose <box> is BOX, whole and in any
+# case ("Box: sa ONLY" does not hold a seat on sat; R7 W1), the dispatcher's
+# word that the work
 # must not leave that box (owner HUM-10 2026-10-29: that work stays on its box;
 # ask 5de98e25 fell over to another box as c-545 on 2026-12-01). Else 1. The
 # data rule alone (spl_spawn_place_data_rule: Kind: secret, Data: secret)
@@ -711,7 +713,10 @@ spl_spawn_place_pin_fallover() {  # VENDOR BOX OVF [SLUG]
 spl_spawn_place_pin_stays() {  # SLUG BOX
   local brief
   brief="$(spl_spawn_place_brief "$1")"
-  [[ -n "$brief" ]] && grep -qiE '^Box:[*_ ]*[a-z0-9][a-z0-9-]*[*_ ]+ONLY\b' "$brief" || return 1
+  local boxes
+  [[ -n "$2" && -n "$brief" && -r "$brief" ]] || return 1
+  boxes="$(grep -oiE '^Box:[*_ ]*[a-z0-9][a-z0-9-]*[*_ ]+ONLY\b' "$brief" | sed -E 's/^Box:[*_ ]*([A-Za-z0-9-]+).*/\1/' || true)"
+  grep -Fqx -- "${2,,}" <<<"${boxes,,}" || return 1
   do_log "INFO no fall-over for ${1}: box-only brief ($(grep -m1 -iE '^Box:' "$brief" | cut -c1-40)): holds on $2" >&2
 }
 

@@ -1205,6 +1205,27 @@ async function setTopicPaused(ctx, taskId, paused = true) {
 }
 
 /**
+ * Spec 186 7.1.9 (SPL-7064; owner form 2aa904ee): Close (archive + free up
+ * now) or Discard (decline the topic's open and queued spawn requests, then
+ * Close): PUT /v1/topics/{taskId}/close | discard. Answers {task_id, act,
+ * scope, requested_at, requested_by, declined, archived_at}. 403 not_allowed,
+ * 409 topic_archived / lobby_task / issue_topic.
+ */
+async function closeTopic(ctx, taskId, act = 'close', msgId = '') {
+  const id = String(taskId || '')
+  const a = act === 'discard' ? 'discard' : 'close'
+  if (!id) throw Object.assign(new Error('task_id required'), { status: 400, token: 'bad_json' })
+  const out = ctx.mock
+    ? (await ctx.answers()).mockCloseTopic(ctx.state, id, a)
+    : await ctx.live(`/v1/topics/${encodeURIComponent(id)}/${a}`, { method: 'PUT' })
+  /* the topic is archived: the counts and an open pane follow, as after Archive */
+  if (msgId && typeof globalThis.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+    globalThis.dispatchEvent(new CustomEvent(TOPIC_ARCHIVED_EVENT, { detail: { msgId, archived: true, taskId: id } }))
+  }
+  return out
+}
+
+/**
  * Spec 186 7.1.9 (SPL-7064): Free up resources (scope all) or Close lanes
  * (scope lanes) on a topic: PUT /v1/topics/{taskId}/free. Answers {task_id,
  * scope, requested_at, requested_by}. 403 not_allowed by the archive
@@ -2962,6 +2983,7 @@ export const lazySpoolMethods = {
   archiveTopic: archiveTopicAndTell,
   setTopicPaused,
   setTopicFree,
+  closeTopic,
   listTopicLoops,
   addTopicLoop,
   editTopicLoop,

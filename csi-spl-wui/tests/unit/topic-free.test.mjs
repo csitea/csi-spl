@@ -1,8 +1,8 @@
 // Spec 186 7.1.9 (SPL-7064): Free up resources and Close lanes on a topic
-// card's menu (topic-free.mjs, msg-menu.mjs).
+// card's menu (topic-free.mjs, msg-menu.mjs); Close and Discard after them.
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { FREE_SCOPE, freeDoneKey, freeErrorKey, freeMenuItems } from '../../src/utils/topic-free.mjs'
+import { CLOSE_ACT, FREE_SCOPE, closeDoneKey, closeMenuItems, freeDoneKey, freeErrorKey, freeMenuItems } from '../../src/utils/topic-free.mjs'
 import { PAUSE_WHY } from '../../src/utils/topic-pause.mjs'
 import { msgMenuItems } from '../../src/utils/msg-menu.mjs'
 
@@ -31,5 +31,29 @@ describe('the card menu offers Free up resources and Close lanes', () => {
     assert.equal(freeErrorKey({ token: 'lobby_task' }), 'topic.free.err.lobby')
     assert.equal(freeErrorKey({ token: 'topic_paused' }), 'topic.free.err.paused')
     assert.equal(freeErrorKey(new Error('x')), 'topic.free.err.failed')
+  })
+})
+
+describe('the card menu offers Close and Discard (spec 186 7.1.9 definitions 3-4)', () => {
+  it('after Close lanes on a live topic, and alone while paused (the archive lifts the pause)', () => {
+    const live = msgMenuItems({ loops: true, pause: { paused: false, allowed: true } }).map((i) => i.id)
+    const at = live.indexOf('topic-close-lanes')
+    assert.deepEqual(live.slice(at, at + 3), ['topic-close-lanes', 'topic-close', 'topic-discard'])
+    const held = msgMenuItems({ loops: true, pause: { paused: true, allowed: true } }).map((i) => i.id)
+    const p = held.indexOf('topic-resume')
+    assert.deepEqual(held.slice(p, p + 3), ['topic-resume', 'topic-close', 'topic-discard'])
+  })
+  it('disabled with the pause reason for a viewer the setting does not allow, never hidden', () => {
+    const items = closeMenuItems(false)
+    assert.equal(items.length, 2)
+    for (const it of items) assert.deepEqual([it.disabled, it.hintKey], [true, PAUSE_WHY])
+  })
+  it('each entry names its act, a done one its line, an issue topic its refusal', () => {
+    assert.deepEqual(CLOSE_ACT, { 'topic-close': 'close', 'topic-discard': 'discard' })
+    assert.equal(closeDoneKey('close'), 'topic.free.closed')
+    assert.equal(closeDoneKey('discard'), 'topic.free.discarded')
+    assert.equal(closeDoneKey('close', true), 'topic_select.bulk.closed')
+    assert.equal(closeDoneKey('discard', true), 'topic_select.bulk.discarded')
+    assert.equal(freeErrorKey({ token: 'issue_topic' }), 'topic.free.err.issue_topic')
   })
 })

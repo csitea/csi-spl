@@ -20,7 +20,9 @@
 #   9. a head that adds no id: OK, rc 0; an unknown NUMBERED_ID_CMD: rc 2
 #  10. the trunk already holds C2, section 1.2 and spec 101 (a clean rebase):
 #      the lane adds them again with other lines: COLLISION with the trunk,
-#      rc 1; an edit in place of an existing line is not (red control)
+#      rc 1; an edit in place of an existing line is not (red control);
+#      10b an edit of one of two rows of an id: rc 0; the trunk row edited
+#      and a second row added: rc 1
 #  11. the merge-tree writes nothing into the repo's .git/objects; a
 #      read-only object store still works
 #  12. a shallow clone and a --depth=1 fetch of a colliding ref: NOTE and
@@ -178,6 +180,19 @@ gw "$W" add "$SPEC"; lane edit
 out="$(chk)"; rc=$?
 [[ "$rc" == 0 && "$out" == "OK HEAD adds no numbered id over origin/master" ]] &&
   pass "10. red control: an edit in place is not a collision" || fail "10. control rc $rc: $out"
+# 10b. an id in two tables: rewording one row is an edit; rewording the trunk
+# row and adding a second one is a duplicate
+gw "$W" reset -q --hard origin/master; printf '%s\n' '' '| id | decided |' '|---|---|' '| C2 | decided A |' >>"$W/$SPEC"
+gw "$W" add "$SPEC"; lane two-tables; gw "$W" push -q origin HEAD:master; gw "$W" fetch -q origin
+sed -i 's/| C2 | trunk |/| C2 | updated |/' "$W/$SPEC"; gw "$W" add "$SPEC"; lane edit-one
+out="$(chk)"; rc=$?
+[[ "$rc" == 0 && "$out" == "OK HEAD adds no numbered id over origin/master" ]] &&
+  pass "10b. an edit of one of two rows of an id: no collision" || fail "10b. rc $rc: $out"
+gw "$W" reset -q --hard origin/master; sed -i 's/| C2 | trunk |/| C2 | trunk typo fixed |/' "$W/$SPEC"
+ins "$W" '| C2 | trunk typo fixed |' '| C2 | mine |'; lane edit-and-dup
+out="$(chk)"; rc=$?
+[[ "$rc" == 1 && "$out" == *'MINE case '"$SPEC"' C2 "| C2 | mine |"'* && "$out" == *"COLLISION case $SPEC C2: origin/master adds \"| C2 | trunk |\""* ]] &&
+  pass "10b. the trunk row reworded and a second row added: COLLISION, rc 1" || fail "10b. dup rc $rc: $out"
 
 # 11. read-only: the merge-tree objects stay out of the repo (case 3's shape)
 new_box 11

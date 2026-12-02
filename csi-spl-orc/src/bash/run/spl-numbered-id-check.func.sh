@@ -13,9 +13,10 @@
 # @description head (tip younger than NUMBERED_ID_MAX_AGE_DAYS, not this
 # @description lane's own). Prints `MINE <id>` per id and `COLLISION <id>:
 # @description <ref> adds "<line>"` when another ref adds the same id with
-# @description another line; an id HEAD adds a second, different line for
-# @description while the trunk's line stays (the trunk already holds it, also
-# @description after a clean rebase) is a COLLISION with the trunk. next:
+# @description another line; an id the trunk already holds (also after a
+# @description clean rebase) that HEAD gives more distinct lines than the
+# @description merge base had is a COLLISION with the trunk; the same count
+# @description (an edit in place, also of one of several rows) is not. next:
 # @description prints `TAKEN <id> <ref>` over the trunk, HEAD and those refs
 # @description (spec folders and specs README rows), then `NEXT <id>`.
 # @description Read-only: the merge-tree objects go to a mktemp object dir.
@@ -123,22 +124,19 @@ spl_nic_parse() {
     }'
 }
 
-# spl_nic_added MODE BASE TIP PATH... -> new: the `<id>\t<line>` TIP adds, for
-# an id BASE lacks, or for an id whose BASE line TIP keeps (a duplicate; an
-# id whose BASE line TIP drops is an edit in place). dup: those kept BASE lines.
+# spl_nic_added MODE BASE TIP PATH... -> new: the `<id>\t<line>` TIP adds for
+# an id with more distinct lines in TIP than in BASE (a new id, or a duplicate
+# of a BASE id, also when its BASE line is reworded); an id with as many or
+# fewer lines is an edit in place. dup: the BASE lines of those duplicate ids.
 spl_nic_added() {
   local m="$1" b="$2" t="$3"; shift 3
   awk -F'\t' -v m="$m" '
-    NR == FNR { had[$0] = 1; hid[$1] = hid[$1] SUBSEP $0; next }
-    { tip[$0] = 1; ln[++n] = $0 }
+    NR == FNR { had[$0] = 1; bc[$1]++; bl[$1] = bl[$1] SUBSEP $0; next }
+    { tc[$1]++; id[++n] = $1; ln[n] = $0 }
     END { for (i = 1; i <= n; i++) {
-            l = ln[i]; id = substr(l, 1, index(l, "\t") - 1)
-            if (l in had) continue
-            if (!(id in hid)) { if (m == "new") print l; continue }
-            k = split(substr(hid[id], 2), o, SUBSEP); kept = 0
-            for (j = 1; j <= k; j++) if (o[j] in tip) {
-              kept = 1; if (m == "dup" && !(o[j] in done)) { done[o[j]] = 1; print o[j] } }
-            if (kept && m == "new") print l } }' \
+            if (tc[id[i]] <= bc[id[i]]) continue
+            if (m == "new" && !(ln[i] in had)) print ln[i]
+            if (m == "dup" && (id[i] in bl) && !done[id[i]]++) { k = split(substr(bl[id[i]], 2), o, SUBSEP); for (j = 1; j <= k; j++) print o[j] } } }' \
     <(spl_nic_ids "$b" "$@" csi-spl-doc/specs/README.md) <(spl_nic_ids "$t" "$@" csi-spl-doc/specs/README.md)
 }
 

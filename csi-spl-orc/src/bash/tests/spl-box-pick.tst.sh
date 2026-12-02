@@ -870,6 +870,30 @@ rm -rf "$T/new"
 aged() { fresh; ans 39 200; uk >/dev/null; ans 1 429; sed -i -E "s/^([0-9]+ [0-9]+ )[0-9]+ /\1$(( NOW - $1 )) /" "$KEPT.usage"; rm -f "$KEPT"; uk LANE_QUOTA_USAGE_S=0; }
 [[ -z "$(aged 21700)" ]] && pass "16p. RED CONTROL W2 (FAILs on 28f802950: 39) an answer 6 h old, the asks since refused -> no reading" || fail "16p. W2 old: $(aged 21700)"
 [[ "$(aged 21000)" == "claude:39@$FUT" ]] && pass "16p. CONTROL W2 an answer under 6 h old, the asks since refused -> still 39" || fail "16p. W2 young: $(aged 21000)"
+# 16q. SPL-7097, the 2026-12-02 17:00Z reset: this box's last answer's reset
+# passed and the endpoint was asked 300 s ago, inside its 900 s throttle, so the
+# read says unknown and claude's own mark 99 held every lane. The pick now reads
+# once more before it holds: due past LANE_QUOTA_REREAD_S (60).
+rq() { run LANES="$T/lanes.json" LANE_BOX=box-a SPOOL_VENDOR_CLIS_CMD="echo $ALL" LANE_QUOTA_CMD= LANE_PANES_CMD=true LANE_QUOTA_LOG_DIR="$T/none" \
+  LANE_QUOTA_STATE="$KEPT" LANE_QUOTA_CLAUDE_JSON="$CJ" LANE_QUOTA_CLAUDE_CRED="$T/cred-u1.json" LANE_QUOTA_CLAUDE_PROFILE_CMD="$T/profile" \
+  LANE_QUOTA_CLAUDE_USAGE_CMD="$T/usage" BOX_PICK_KIND=claude BOX_QUOTA_WEEKLY_MAX_PCT_CLAUDE=99 "$@"; }
+reset_passed() { fresh; ans 3 200 "$(date -u -d "@$PAST" +%Y-%m-%dT%H:%M:%S).1+00:00"; uk >/dev/null
+  sed -i -E "s/^[0-9]+ /$(( NOW - 300 )) /" "$KEPT.usage"; rm -f "$T/usage-calls"; ans "$@"; }
+wk "box-a::60" "box-b::60"
+reset_passed 5 200; out="$(rq)"
+[[ "$(pick "$out")" == box-a ]] && grep -q '^BOX box-a .*  claude weekly 5%  <- pick$' <<<"$out" && [[ "$(calls)" == 1 ]] &&
+  pass "16q. RED CONTROL (FAILs on 127e4450c: pick=hold) unknown, the one re-read gives 5 % -> box-a placed, 1 call" || fail "16q. reread 5: $(calls) calls $out"
+reset_passed 5 200; out="$(rq LANE_QUOTA_REREAD_S=900)"
+[[ "$(pick "$out")" == hold && "$(calls)" == 0 ]] &&
+  pass "16q. CONTROL the re-read keeps its own bound: asked 300 s ago, LANE_QUOTA_REREAD_S=900 -> no call, holds" || fail "16q. bound: $(calls) calls $out"
+reset_passed 1 429 '' 3584; out="$(rq)"; out2="$(rq)"
+[[ "$(pick "$out")" == hold && "$(pick "$out2")" == hold && "$(calls)" == 1 ]] &&
+  grep -q '^pick=hold reason=waiting: claude weekly >= 99% or unknown on box-a, box-b \[box-a unknown (no reading); box-b unknown (no reading)\]' <<<"$out" &&
+  pass "16q. unknown, the re-read gives nothing (429) -> holds as before; a second pick asks nothing (its Retry-After): 1 call for two picks" ||
+  fail "16q. reread none: $(calls) calls $out"
+fresh; ans 40 200; uk >/dev/null; sed -i -E "s/^[0-9]+ /$(( NOW - 300 )) /" "$KEPT.usage"; rm -f "$T/usage-calls"; ans 5 200; out="$(rq)"
+[[ "$(pick "$out")" == box-a && "$(calls)" == 0 ]] &&
+  pass "16q. CONTROL a box with a reading is not re-read: 40 % kept, the endpoint not asked" || fail "16q. known: $(calls) calls $out"
 fresh; rm -f "$CJ" "$T"/cred-u*.json "$T/usage" "$T/usage-answer" "$T/profile"
 
 # 16n. a kept reading lapses unless re-read, and says where it came from

@@ -76,6 +76,10 @@
 # @description either ("<kind> weekly unknown, its own mark N%: not picked"):
 # @description every box like that -> `pick=hold reason=waiting: <kind> weekly
 # @description >= N% or unknown on <boxes>`.
+# @description With no reading for THIS box the pick reads once more first
+# @description (SPL-7097): claude's usage endpoint is asked past its 900 s
+# @description throttle, at most every LANE_QUOTA_REREAD_S (60), never before
+# @description its Retry-After; still none -> unknown as above.
 # @description A CORDONED box is never picked (sat alone panel row 01, SPL-2629):
 # @description do_spl_box_cordon's live marker <spool root>/dispatch/cordon/<box>
 # @description (spl-box-cordon.func.sh). Its line says "CORDONED (until <UTC>)";
@@ -97,6 +101,7 @@
 # @param BOX_PICK_REVIEW_SEAT (optional) - 1: a logged review seat, the weekly mark is the review seats', default 0
 # @param BOX_QUOTA_REVIEW_SEAT_MAX_PCT (optional) - overrides cnf env.box.quota.review_seat_max_pct; unset everywhere = weekly_max_pct, no pass
 # @param LANE_QUOTA_LAPSE_S (optional) - s a kept reading with a reset stands with no re-read, default 36000 (0 = until its reset)
+# @param LANE_QUOTA_REREAD_S (optional) - no reading for this box: its one re-read asks claude's usage endpoint if not asked this many s, default 60
 # @param BOX_PICK_CNF (optional) - default <checkout>/csi-spl-cnf/csi-spl/all.env.yaml
 # @param BOX_PICK_DISK_MOUNTS (optional) - the agent data mount candidates, first listed wins, default "/mnt/data /"
 # @param DISK_HEADROOM_BLOCK_PCT (optional) - the disk mark, as the headroom guard reads it, default 85
@@ -172,11 +177,22 @@ spl_box_pick_wkmax() {
 # spl_box_pick_quota ROWS KIND -> KIND's weekly usage per box, {"<box>": pct}
 # (spl_box_quota_from_rows; this box read live, its kept reading included;
 # claude's the ACTIVE login's on a backup login, spl_claude_login_wk, SPL-5695). KIND "" -> {}.
+# No KIND reading for this box: one more read before the pick holds (SPL-7097),
+# claude's usage endpoint asked past its LANE_QUOTA_USAGE_S throttle but at most
+# every LANE_QUOTA_REREAD_S (60) and never before its Retry-After. 2026-12-02:
+# the weekly reset at 17:00Z dropped the main box's reading and its claude lanes
+# held until a seat re-read it by hand (1 %).
 spl_box_pick_quota() {
   [[ -n "${2:-}" ]] || { echo '{}'; return 0; }
+  local q
   declare -F spl_claude_login_wk >/dev/null ||
     source "$(dirname "${BASH_SOURCE[0]}")/../../../lib/bash/funcs/spl-claude-login.func.sh"
-  spl_box_quota_from_rows "$1" "$LANE_BOX_ROW_ID" "${LANE_BOX_ROW_MAX_S:-3600}" "$2" "$LANE_BOX" "$(spl_claude_login_wk "$(spl_box_quota_known)")"
+  q="$(spl_box_quota_from_rows "$1" "$LANE_BOX_ROW_ID" "${LANE_BOX_ROW_MAX_S:-3600}" "$2" "$LANE_BOX" "$(spl_claude_login_wk "$(spl_box_quota_known)")")"
+  if [[ -n "${LANE_BOX:-}" ]] && ! jq -e --arg h "$LANE_BOX" 'has($h)' >/dev/null 2>&1 <<<"$q"; then
+    q="$(spl_box_quota_from_rows "$1" "$LANE_BOX_ROW_ID" "${LANE_BOX_ROW_MAX_S:-3600}" "$2" "$LANE_BOX" \
+      "$(spl_claude_login_wk "$(LANE_QUOTA_USAGE_S="${LANE_QUOTA_REREAD_S:-60}" spl_box_quota_known)")")"
+  fi
+  echo "$q"
 }
 
 # spl_box_pick_quota_why ROWS KIND -> where each box's reading came from and when

@@ -386,6 +386,18 @@ weekliy limit". Built 2026-11-13.
   grok the mark would then stop nothing, so the box line says
   `grok weekly unknown, its own mark 95%: not picked`. With every box like that,
   the result is `pick=hold reason=waiting: grok weekly >= 95% or unknown on ...`.
+- **The box running the pick reads once more before it holds on unknown**
+  (SPL-7097). On 2026-12-02 the claude weekly reset at 17:00Z dropped the
+  main box's reading, and with claude's own mark (99) its claude lanes held
+  as `unknown (no reading)` until a seat re-read it by hand (1 %). Now, with
+  no reading for its own box, the pick reads that box once more, asking
+  claude's usage endpoint past its 900 s throttle, at most every
+  `LANE_QUOTA_REREAD_S` (60) and never before the endpoint's Retry-After.
+  Still no reading: it holds as above. Another box's reading is its BOX-0
+  row, written by that box's own lane-map tick; the pick cannot read it. sat
+  had no reading that evening for its own reasons: its last endpoint ask
+  (19:42Z) got no weekly % and a Retry-After of 3600, and its CLI's cached
+  usage was of 11-23.
 - A logged review seat's mark (`review_seat_max_pct`) is never under the
   vendor's own mark.
 - The `#alerts` weekly line names the mark that applies

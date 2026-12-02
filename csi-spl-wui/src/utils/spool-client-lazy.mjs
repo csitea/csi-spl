@@ -1204,6 +1204,21 @@ async function setTopicPaused(ctx, taskId, paused = true) {
   return out
 }
 
+/**
+ * Spec 186 7.1.9 (SPL-7064): Free up resources (scope all) or Close lanes
+ * (scope lanes) on a topic: PUT /v1/topics/{taskId}/free. Answers {task_id,
+ * scope, requested_at, requested_by}. 403 not_allowed by the archive
+ * setting, 409 topic_archived / lobby_task / topic_paused.
+ */
+async function setTopicFree(ctx, taskId, scope = 'all') {
+  const id = String(taskId || '')
+  const sc = scope === 'lanes' ? 'lanes' : 'all'
+  if (!id) throw Object.assign(new Error('task_id required'), { status: 400, token: 'bad_json' })
+  return ctx.mock
+    ? (await ctx.answers()).mockSetTopicFree(ctx.state, id, sc)
+    : await ctx.live(`/v1/topics/${encodeURIComponent(id)}/free`, { method: 'PUT', headers: JSON_HEAD, body: JSON.stringify({ scope: sc }) })
+}
+
 /*
  * Spec 182 row L3 (SPL-6034): a topic's Discussion loops, the routes of
  * section 7.1.2. The hub (row L2) re-checks the archive policy on every
@@ -2962,6 +2977,7 @@ export const lazySpoolMethods = {
   archiveTopic: archiveTopicAndTell,
   setTopicPaused,
   setTopicPriority,
+  setTopicFree,
   listTopicLoops,
   addTopicLoop,
   editTopicLoop,

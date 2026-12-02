@@ -1196,6 +1196,19 @@
         "lobby": "Pozastavte jednu tému, nie celú vstupnú halu.",
         "failed": "Pozastavenie sa nepodarilo zmeniť. Skúste to znova."
       }
+    },
+    "free": {
+      "free_up": "Uvoľniť zdroje",
+      "close_lanes": "Zatvoriť linky",
+      "freed": "Zdroje uvoľnené: agenti si uložia svoju prácu a zastavia sa.",
+      "lanes_closed": "Linky sa zatvárajú: uložia svoju prácu a zastavia sa.",
+      "err": {
+        "not_allowed": "Nemáte povolené uvoľniť agentov tejto témy.",
+        "archived": "Archivovaná téma nemá žiadnych agentov na uvoľnenie.",
+        "lobby": "Uvoľnite jednu tému, nie celú vstupnú halu.",
+        "paused": "Táto téma je pozastavená: jej agenti sú už uvoľnení. Najprv ju obnovte.",
+        "failed": "Agentov sa nepodarilo uvoľniť. Skúste to znova."
+      }
     }
   },
   "notify": {
@@ -5138,7 +5151,10 @@
       "archived": "Archivované: {done} z {total}",
       "deleted": "Odstránené: {done} z {total}",
       "copied": "Skopírované odkazy: {count}",
-      "copy_failed": "Odkazy sa nepodarilo skopírovať"
+      "copy_failed": "Odkazy sa nepodarilo skopírovať",
+      "free_up": "Uvoľniť",
+      "freed": "Uvoľnené zdroje: {done} z {total}",
+      "lanes_closed": "Zatvorené linky: {done} z {total}"
     }
   },
   "multicast": {

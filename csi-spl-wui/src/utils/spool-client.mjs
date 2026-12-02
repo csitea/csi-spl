@@ -34,6 +34,7 @@ const LAZY_METHODS = [
   'setTopicPaused',
   /* SPL-7333: a write, as setTopicPaused; topicPriorities keeps the read and the note */
   'setTopicPriority',
+  'setTopicFree',
   'memberActivity',
   'revokeTenantInvite',
   'patchTenantUser',

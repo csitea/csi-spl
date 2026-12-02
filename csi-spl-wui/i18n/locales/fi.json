@@ -1196,6 +1196,19 @@
         "lobby": "Tauota yksi aihe, ei koko aulaa.",
         "failed": "Taukoa ei voitu muuttaa. Yritä uudelleen."
       }
+    },
+    "free": {
+      "free_up": "Vapauta resurssit",
+      "close_lanes": "Sulje kaistat",
+      "freed": "Resurssit vapautettu: agentit tallentavat työnsä ja pysähtyvät.",
+      "lanes_closed": "Kaistoja suljetaan: ne tallentavat työnsä ja pysähtyvät.",
+      "err": {
+        "not_allowed": "Et voi vapauttaa tämän aiheen agentteja.",
+        "archived": "Arkistoidulla aiheella ei ole vapautettavia agentteja.",
+        "lobby": "Vapauta yksi aihe, ei koko aulaa.",
+        "paused": "Tämä aihe on tauotettu: sen agentit on jo vapautettu. Jatka sitä ensin.",
+        "failed": "Agenttien vapauttaminen epäonnistui. Yritä uudelleen."
+      }
     }
   },
   "notify": {
@@ -5138,7 +5151,10 @@
       "archived": "Arkistoitu: {done}/{total}",
       "deleted": "Poistettu: {done}/{total}",
       "copied": "Kopioitiin {count} linkkiä",
-      "copy_failed": "Linkkien kopiointi epäonnistui"
+      "copy_failed": "Linkkien kopiointi epäonnistui",
+      "free_up": "Vapauta",
+      "freed": "Vapautetut resurssit: {done} / {total}",
+      "lanes_closed": "Suljetut kaistat: {done} / {total}"
     }
   },
   "multicast": {

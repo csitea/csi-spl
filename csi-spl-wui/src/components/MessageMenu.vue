@@ -118,6 +118,8 @@ const emit = defineEmits<{
   'topic-loops': []
   'topic-pause': []
   'topic-resume': []
+  /* spec 186 7.1.9: Free up resources (all) and Close lanes (lanes) */
+  'topic-free': [scope: 'all' | 'lanes']
   'topic-select': []
 }>()
 
@@ -224,6 +226,8 @@ function choose(id: string) {
   else if (id === 'topic-loops') emit('topic-loops')
   else if (id === 'topic-pause') emit('topic-pause')
   else if (id === 'topic-resume') emit('topic-resume')
+  else if (id === 'topic-free') emit('topic-free', 'all')
+  else if (id === 'topic-close-lanes') emit('topic-free', 'lanes')
   else if (id === 'topic-select') emit('topic-select')
   /* a topic card (its menu carries the topic locks) adds its topic, any other line the message */
   else if (id === 'add-to-note') note.open(msgNoteLink(props.aiMsg as SpoolMessage, { topic: Boolean(props.locks), workspace: note.workspace() }))

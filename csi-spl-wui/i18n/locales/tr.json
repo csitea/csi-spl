@@ -1182,6 +1182,19 @@
         "lobby": "Tüm lobiyi değil, tek bir konuyu duraklatın.",
         "failed": "Duraklatma değiştirilemedi. Yeniden deneyin."
       }
+    },
+    "free": {
+      "free_up": "Kaynakları serbest bırak",
+      "close_lanes": "Hatları kapat",
+      "freed": "Kaynaklar serbest bırakıldı: ajanlar çalışmalarını kaydedip çıkıyor.",
+      "lanes_closed": "Hatlar kapanıyor: çalışmalarını kaydedip çıkıyorlar.",
+      "err": {
+        "not_allowed": "Bu konunun ajanlarını serbest bırakma izniniz yok.",
+        "archived": "Arşivlenmiş bir konunun serbest bırakılacak ajanı yok.",
+        "lobby": "Tüm lobiyi değil, tek bir konuyu serbest bırakın.",
+        "paused": "Bu konu duraklatıldı: ajanları zaten serbest bırakıldı. Önce konuyu yeniden başlatın.",
+        "failed": "Ajanlar serbest bırakılamadı. Yeniden deneyin."
+      }
     }
   },
   "notify": {
@@ -5113,7 +5126,10 @@
       "archived": "Arşivlendi: {done}/{total}",
       "deleted": "Silindi: {done}/{total}",
       "copied": "{count} bağlantı kopyalandı",
-      "copy_failed": "Bağlantılar kopyalanamadı"
+      "copy_failed": "Bağlantılar kopyalanamadı",
+      "free_up": "Serbest bırak",
+      "freed": "Serbest bırakılan kaynaklar: {done} / {total}",
+      "lanes_closed": "Kapatılan hatlar: {done} / {total}"
     }
   },
   "multicast": {

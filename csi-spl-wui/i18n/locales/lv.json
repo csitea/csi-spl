@@ -2309,7 +2309,8 @@
           "not_found": "Šī pieteikšanās beidzās vai tai beidzās laiks. Sāciet vēlreiz.",
           "failed": "Pieteikšanās jūsu mašīnā netika pabeigta ({reason}).",
           "generic": "Pieteikšanās neatbildēja. Mēģiniet vēlreiz."
-        }
+        },
+        "ai_vendors_link": "Pieteikties ar abonementu sadaļā MI piegādātāji"
       }
     },
     "marketing_handover_open": "Publicēt manuāli",
@@ -2400,7 +2401,76 @@
     "cost_alloc_retry": "Mēģināt vēlreiz",
     "cost_alloc_nothing": "Jums nav izmaksu, ko sadalīt.",
     "col_boxes": "Kastes",
-    "boxes_any": "Jebkura kaste"
+    "boxes_any": "Jebkura kaste",
+    "ai_vendors": "MI piegādātāji",
+    "vendor_logins": {
+      "title": "MI piegādātāji",
+      "hint": "Piesakiet katru aģentu piegādātāju katrā šīs darbvietas datorā. Jūs piesakāties vienreiz, un pieteikšanās tiek nokopēta uz citiem datoriem; dators, ko nesasniedz neviens cits, prasa savu pieteikšanos.",
+      "forbidden": "MI piegādātājus pārvalda tikai darbvietas administratori un biznesa īpašnieki.",
+      "no_boxes": "Šajā darbvietā vēl nav neviena datora.",
+      "folded": "netiek lietots: piegādātāja daļa tam piešķir 0",
+      "key_kind": "Šis piegādātājs izmanto API atslēgu, ko iestata sadaļā Aģentu atslēgas.",
+      "key_link": "Atvērt Aģentu atslēgas",
+      "switch_off": "Šim piegādātājam nav ieslēgts.",
+      "login_all": "Pieteikties visos datoros",
+      "switch": "Mainīt kontu",
+      "logout_all": "Atteikties visos datoros",
+      "login": "Pieteikties",
+      "renew": "Atjaunot",
+      "logout": "Atteikties",
+      "switch_title": "Mainīt {kind} kontu?",
+      "switch_yes": "Mainīt kontu",
+      "switch_seats": "Šīs strādājošās vietas tiks restartētas ar jauno kontu: {seats}.",
+      "logout_title": "Atteikties no {kind}?",
+      "logout_yes": "Atteikties",
+      "logout_seats": "Šīs strādājošās vietas apstāsies: {seats}.",
+      "confirm_boxes": "Datori: {boxes}.",
+      "no_seats": "Šajos datoros pašlaik nedarbojas neviena {kind} vieta.",
+      "busy": "Notiek apstrāde…",
+      "word": {
+        "done": "Pieteicies",
+        "waiting": "Gaida kodu",
+        "working": "Notiek apstrāde…",
+        "failed": "Neizdevās ({reason})",
+        "offline": "Bezsaistē",
+        "pending": "Bezsaistē: izpildīs, kad dators atgriezīsies",
+        "rejoin_needed": "Jāpievienojas atkārtoti",
+        "expired": "Beidzies",
+        "limited": "Sasniegts nedēļas limits",
+        "none": "Nav pieteicies"
+      },
+      "here": "pieteikts šeit",
+      "copied_from": "nokopēts no {box}",
+      "copied": "nokopēts no cita datora",
+      "no_relay": "Piesakieties šī datora terminālī.",
+      "plan": "Plāns: {plan}",
+      "expires": "Beidzas {at} (atjaunojas pats)",
+      "weekly": "Nedēļas lietojums: {pct} %",
+      "weekly_unknown": "Nedēļas lietojums: nezināms",
+      "weekly_reset": "atiestatās {at}",
+      "account": "Konts",
+      "label_name": "Šī konta nosaukums",
+      "label_save": "Saglabāt nosaukumu",
+      "audit_title": "Kas ko un kad darīja",
+      "audit_empty": "Vēl nekā.",
+      "audit_row": "{at}: {by}, {kind}, {op} datorā {box}: {result}",
+      "op": {
+        "login": "pieteikšanās",
+        "switch": "konta maiņa",
+        "renew": "atjaunošana",
+        "logout": "atteikšanās",
+        "copy": "kopēšana"
+      },
+      "error": {
+        "signin_relay_off": "Pieteikšanās šim piegādātājam nav ieslēgta.",
+        "box_offline": "Neviens šīs darbvietas dators nav tiešsaistē.",
+        "box_key_not_enrolled": "Šim datoram atkārtoti jāpievienojas, pirms tam var kaut ko nosūtīt.",
+        "bad_label_name": "Nosaukumā ir no 1 līdz 40 burtiem, cipariem, atstarpēm, - vai _.",
+        "act_as_refused": "Ne tad, kad darbojaties kā cits dalībnieks.",
+        "admin_unconfirmed": "Vispirms jums jāapstiprina apstiprinātam administratoram vai biznesa īpašniekam.",
+        "generic": "Centrmezgls neatbildēja. Mēģiniet vēlreiz."
+      }
+    }
   },
   "help": {
     "title": "Palīdzība",

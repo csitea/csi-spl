@@ -2309,7 +2309,8 @@
           "not_found": "Această conectare s-a încheiat sau a expirat. Începe din nou.",
           "failed": "Conectarea pe VM-ul tău nu s-a finalizat ({reason}).",
           "generic": "Conectarea nu a răspuns. Încearcă din nou."
-        }
+        },
+        "ai_vendors_link": "Conectare cu un abonament în Furnizori de IA"
       }
     },
     "marketing_handover_open": "Publică manual",
@@ -2400,7 +2401,76 @@
     "cost_alloc_retry": "Reîncearcă",
     "cost_alloc_nothing": "Nu aveți niciun cost de alocat.",
     "col_boxes": "Boxuri",
-    "boxes_any": "Orice box"
+    "boxes_any": "Orice box",
+    "ai_vendors": "Furnizori de IA",
+    "vendor_logins": {
+      "title": "Furnizori de IA",
+      "hint": "Conectați fiecare furnizor de agenți pe fiecare mașină a acestui spațiu de lucru. Vă conectați o singură dată, iar conectarea este copiată pe celelalte mașini; o mașină la care nu ajunge nicio alta cere propria conectare.",
+      "forbidden": "Doar administratorii și proprietarii afacerii din spațiul de lucru gestionează furnizorii de IA.",
+      "no_boxes": "Acest spațiu de lucru nu are încă nicio mașină.",
+      "folded": "nefolosit: ponderea furnizorului îi dă 0",
+      "key_kind": "Acest furnizor folosește o cheie API, setată în Chei pentru agenți.",
+      "key_link": "Deschide Chei pentru agenți",
+      "switch_off": "Nu este activat pentru acest furnizor.",
+      "login_all": "Conectare pe fiecare mașină",
+      "switch": "Schimbă contul",
+      "logout_all": "Deconectare de pe fiecare mașină",
+      "login": "Conectare",
+      "renew": "Reînnoiește",
+      "logout": "Deconectare",
+      "switch_title": "Schimbați contul {kind}?",
+      "switch_yes": "Schimbă contul",
+      "switch_seats": "Aceste locuri active repornesc cu noul cont: {seats}.",
+      "logout_title": "Deconectați {kind}?",
+      "logout_yes": "Deconectare",
+      "logout_seats": "Aceste locuri active se opresc: {seats}.",
+      "confirm_boxes": "Mașini: {boxes}.",
+      "no_seats": "Niciun loc {kind} nu rulează acum pe aceste mașini.",
+      "busy": "Se lucrează…",
+      "word": {
+        "done": "Conectat",
+        "waiting": "Se așteaptă codul",
+        "working": "Se lucrează…",
+        "failed": "Eșuat ({reason})",
+        "offline": "Deconectat",
+        "pending": "Deconectat: rulează când mașina revine",
+        "rejoin_needed": "Este necesară o nouă alăturare",
+        "expired": "Expirat",
+        "limited": "Limita săptămânală atinsă",
+        "none": "Neconectat"
+      },
+      "here": "conectat aici",
+      "copied_from": "copiat de pe {box}",
+      "copied": "copiat de pe altă mașină",
+      "no_relay": "Conectați-vă din terminalul acestei mașini.",
+      "plan": "Abonament: {plan}",
+      "expires": "Expiră {at} (se reînnoiește singur)",
+      "weekly": "Utilizare săptămânală: {pct} %",
+      "weekly_unknown": "Utilizare săptămânală: necunoscută",
+      "weekly_reset": "se resetează {at}",
+      "account": "Cont",
+      "label_name": "Nume pentru acest cont",
+      "label_save": "Salvează numele",
+      "audit_title": "Cine ce a făcut și când",
+      "audit_empty": "Nimic încă.",
+      "audit_row": "{at}: {by}, {kind}, {op} pe {box}: {result}",
+      "op": {
+        "login": "conectare",
+        "switch": "schimbare de cont",
+        "renew": "reînnoire",
+        "logout": "deconectare",
+        "copy": "copiere"
+      },
+      "error": {
+        "signin_relay_off": "Conectarea nu este activată pentru acest furnizor.",
+        "box_offline": "Nicio mașină a acestui spațiu de lucru nu este online.",
+        "box_key_not_enrolled": "Această mașină trebuie să se alăture din nou înainte să i se poată trimite ceva.",
+        "bad_label_name": "Un nume are între 1 și 40 de litere, cifre, spații, - sau _.",
+        "act_as_refused": "Nu cât timp acționați ca alt membru.",
+        "admin_unconfirmed": "Mai întâi trebuie să vă confirme un administrator sau proprietar al afacerii confirmat.",
+        "generic": "Hubul nu a răspuns. Încercați din nou."
+      }
+    }
   },
   "help": {
     "title": "Ajutor",

@@ -2309,7 +2309,8 @@
           "not_found": "Toto prihlásenie skončilo alebo vypršalo. Začnite znova.",
           "failed": "Prihlásenie na vašom stroji sa nedokončilo ({reason}).",
           "generic": "Prihlásenie neodpovedalo. Skúste to znova."
-        }
+        },
+        "ai_vendors_link": "Prihlásenie s predplatným v časti Dodávatelia AI"
       }
     },
     "marketing_handover_open": "Zverejniť ručne",
@@ -2400,7 +2401,76 @@
     "cost_alloc_retry": "Skúsiť znova",
     "cost_alloc_nothing": "Nemáte žiadny náklad na rozdelenie.",
     "col_boxes": "Boxy",
-    "boxes_any": "Ľubovoľný box"
+    "boxes_any": "Ľubovoľný box",
+    "ai_vendors": "Dodávatelia AI",
+    "vendor_logins": {
+      "title": "Dodávatelia AI",
+      "hint": "Prihláste každého dodávateľa agentov na každom stroji tohto pracovného priestoru. Prihlásite sa raz a prihlásenie sa skopíruje na ostatné stroje; stroj, na ktorý nedosiahne žiadny iný, žiada vlastné prihlásenie.",
+      "forbidden": "Dodávateľov AI spravujú iba administrátori a vlastníci firmy pracovného priestoru.",
+      "no_boxes": "Tento pracovný priestor ešte nemá žiadny stroj.",
+      "folded": "nepoužíva sa: podiel dodávateľa mu dáva 0",
+      "key_kind": "Tento dodávateľ používa kľúč API, ktorý sa nastavuje v časti Kľúče agentov.",
+      "key_link": "Otvoriť Kľúče agentov",
+      "switch_off": "Pre tohto dodávateľa nie je zapnuté.",
+      "login_all": "Prihlásiť na každom stroji",
+      "switch": "Zmeniť účet",
+      "logout_all": "Odhlásiť na každom stroji",
+      "login": "Prihlásiť",
+      "renew": "Obnoviť",
+      "logout": "Odhlásiť",
+      "switch_title": "Zmeniť účet {kind}?",
+      "switch_yes": "Zmeniť účet",
+      "switch_seats": "Tieto bežiace miesta sa reštartujú s novým účtom: {seats}.",
+      "logout_title": "Odhlásiť {kind}?",
+      "logout_yes": "Odhlásiť",
+      "logout_seats": "Tieto bežiace miesta sa zastavia: {seats}.",
+      "confirm_boxes": "Stroje: {boxes}.",
+      "no_seats": "Na týchto strojoch teraz nebeží žiadne miesto {kind}.",
+      "busy": "Pracuje sa…",
+      "word": {
+        "done": "Prihlásené",
+        "waiting": "Čaká sa na kód",
+        "working": "Pracuje sa…",
+        "failed": "Zlyhalo ({reason})",
+        "offline": "Bez pripojenia",
+        "pending": "Bez pripojenia: vykoná sa, keď sa stroj vráti",
+        "rejoin_needed": "Treba sa znova pripojiť",
+        "expired": "Platnosť vypršala",
+        "limited": "Dosiahnutý týždenný limit",
+        "none": "Neprihlásené"
+      },
+      "here": "prihlásené tu",
+      "copied_from": "skopírované z {box}",
+      "copied": "skopírované z iného stroja",
+      "no_relay": "Prihláste sa v termináli tohto stroja.",
+      "plan": "Plán: {plan}",
+      "expires": "Platí do {at} (obnovuje sa samo)",
+      "weekly": "Týždenné využitie: {pct} %",
+      "weekly_unknown": "Týždenné využitie: neznáme",
+      "weekly_reset": "vynuluje sa {at}",
+      "account": "Účet",
+      "label_name": "Názov tohto účtu",
+      "label_save": "Uložiť názov",
+      "audit_title": "Kto čo urobil a kedy",
+      "audit_empty": "Zatiaľ nič.",
+      "audit_row": "{at}: {by}, {kind}, {op} na {box}: {result}",
+      "op": {
+        "login": "prihlásenie",
+        "switch": "zmena účtu",
+        "renew": "obnovenie",
+        "logout": "odhlásenie",
+        "copy": "kopírovanie"
+      },
+      "error": {
+        "signin_relay_off": "Prihlásenie nie je pre tohto dodávateľa zapnuté.",
+        "box_offline": "Žiadny stroj tohto pracovného priestoru nie je online.",
+        "box_key_not_enrolled": "Tento stroj sa musí znova pripojiť, kým mu bude možné niečo poslať.",
+        "bad_label_name": "Názov má 1 až 40 písmen, číslic, medzier, - alebo _.",
+        "act_as_refused": "Nie, kým konáte ako iný člen.",
+        "admin_unconfirmed": "Najprv vás musí potvrdiť potvrdený administrátor alebo vlastník firmy.",
+        "generic": "Hub neodpovedal. Skúste to znova."
+      }
+    }
   },
   "help": {
     "title": "Pomoc",

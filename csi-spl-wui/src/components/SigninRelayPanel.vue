@@ -1,23 +1,14 @@
-<!-- One Agent keys row's subscription sign-in (spec 181 row B11, gap G11;
-     owner Q-5, Q-14 A; spec 159 4.3): the CLI on the workspace's private VM
-     signs in to the person's own subscription, driven from here only. Start
-     asks the hub to start the CLI's own terminal login on the VM; the page
-     polls the relay until the VM reports the vendor's https URL, shows it as
-     a link, and takes the code the vendor shows back in one password field,
-     sent once and cleared at that moment. The hub's switch is per vendor and
-     off until that vendor's written OK (403 signin_relay_off). -->
+<!-- One subscription sign-in in progress (spec 181 row B11, gap G11; owner
+     Q-5, Q-14 A; spec 159 4.3; spec 192 row L6): the AI vendors section
+     (components/AiVendorBoxRow.vue) opens the relay through
+     POST /v1/vendor-logins/{kind} and hands its id here. The panel polls the
+     relay until the box reports the vendor's https URL, shows it as a link,
+     and takes the code the vendor shows back in one password field, sent
+     once and cleared at that moment. Settled: the relay ended, one way or
+     the other, so the page reads the logins again. -->
 <template>
   <div class="sr" data-test="sr" :data-kind="kind" :data-state="state">
-    <p class="muted sr-line">{{ t('tenant_settings.agent_keys.signin.hint') }}</p>
-    <div v-if="!relay || done" class="sr-actions">
-      <button type="button" class="btn" :disabled="busy" data-test="sr-start" @click="start">
-        {{ t('tenant_settings.agent_keys.signin.start') }}
-      </button>
-    </div>
-    <p v-if="relay && state === 'starting'" class="muted sr-line" role="status" data-test="sr-starting">
-      {{ t('tenant_settings.agent_keys.signin.starting') }}
-    </p>
-    <form v-if="relay && url && !done" class="sr-form" @submit.prevent="send">
+    <form v-if="url && !done" class="sr-form" @submit.prevent="send">
       <a :href="url" target="_blank" rel="noopener noreferrer" data-test="sr-link">{{ t('tenant_settings.agent_keys.signin.open_link') }}</a>
       <label class="sr-field">
         <span>{{ t('tenant_settings.agent_keys.signin.code_label') }}</span>
@@ -39,15 +30,15 @@
 import { useSpoolApi } from '~/composables/useSpoolApi'
 import { SIGNIN_RELAY_DONE, normalizeSigninRelay, signinInputOK, signinRelayErrorKey } from '~/utils/signin-relay.mjs'
 
-const props = defineProps<{ kind: string }>()
+const props = defineProps<{ kind: string, relay: string }>()
+const emit = defineEmits<{ settled: [state: string] }>()
 
-type SigninRelayApi = { signinRelay: (op: 'start' | 'get' | 'input' | 'end', id?: string | null, body?: unknown) => Promise<unknown> }
+type SigninRelayApi = { signinRelay: (op: 'get' | 'input' | 'end', id?: string | null, body?: unknown) => Promise<unknown> }
 
 const { t } = useI18n({ useScope: 'global' })
 const api = useSpoolApi() as unknown as SigninRelayApi
 
 const POLL_MS = 2000
-const relay = ref('')
 const state = ref('')
 const url = ref('')
 const code = ref('')
@@ -71,34 +62,22 @@ function fail(e: unknown) {
 async function poll() {
   stop()
   try {
-    const v = normalizeSigninRelay(await api.signinRelay('get', relay.value))
+    const v = normalizeSigninRelay(await api.signinRelay('get', props.relay))
     state.value = v.state
     if (v.url) url.value = v.url
     if (v.state === 'failed') {
       error.value = t('tenant_settings.agent_keys.signin.error.failed', { reason: v.reason || '-' })
+      emit('settled', v.state)
       return
     }
-    if (done.value || (v.state === 'url' && url.value)) return
+    if (done.value) {
+      emit('settled', v.state)
+      return
+    }
+    if (v.state === 'url' && url.value) return
     timer = setTimeout(() => { void poll() }, POLL_MS)
   } catch (e) {
     fail(e)
-  }
-}
-
-async function start() {
-  busy.value = true
-  error.value = ''
-  url.value = ''
-  try {
-    const v = normalizeSigninRelay(await api.signinRelay('start', null, { kind: props.kind }))
-    relay.value = v.relay
-    state.value = v.state
-    void poll()
-  } catch (e) {
-    relay.value = ''
-    fail(e)
-  } finally {
-    busy.value = false
   }
 }
 
@@ -112,7 +91,7 @@ async function send() {
   busy.value = true
   error.value = ''
   try {
-    await api.signinRelay('input', relay.value, { input })
+    await api.signinRelay('input', props.relay, { input })
     state.value = 'input_sent'
     url.value = ''
     void poll()
@@ -127,11 +106,19 @@ async function cancel() {
   stop()
   code.value = ''
   try {
-    await api.signinRelay('end', relay.value)
+    await api.signinRelay('end', props.relay)
   } catch { /* the relay ends at its deadline anyway */ }
   state.value = 'ended'
   url.value = ''
+  emit('settled', 'ended')
 }
+
+watch(() => props.relay, (id) => {
+  state.value = ''
+  url.value = ''
+  error.value = ''
+  if (id) void poll()
+}, { immediate: true })
 
 onBeforeUnmount(stop)
 </script>

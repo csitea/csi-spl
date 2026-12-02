@@ -2309,7 +2309,8 @@
           "not_found": "To logowanie zakończyło się lub wygasło. Zacznij od nowa.",
           "failed": "Logowanie na twojej maszynie nie zakończyło się ({reason}).",
           "generic": "Logowanie nie odpowiedziało. Spróbuj ponownie."
-        }
+        },
+        "ai_vendors_link": "Zaloguj się subskrypcją w sekcji Dostawcy AI"
       }
     },
     "marketing_handover_open": "Opublikuj ręcznie",
@@ -2400,7 +2401,76 @@
     "cost_alloc_retry": "Ponów",
     "cost_alloc_nothing": "Nie masz żadnego kosztu do podziału.",
     "col_boxes": "Boxy",
-    "boxes_any": "Dowolny box"
+    "boxes_any": "Dowolny box",
+    "ai_vendors": "Dostawcy AI",
+    "vendor_logins": {
+      "title": "Dostawcy AI",
+      "hint": "Zaloguj każdego dostawcę agentów na każdej maszynie tego obszaru roboczego. Logujesz się raz, a logowanie jest kopiowane na pozostałe maszyny; maszyna, do której nie dociera żadna inna, prosi o własne logowanie.",
+      "forbidden": "Dostawcami AI zarządzają tylko administratorzy i właściciele firmy obszaru roboczego.",
+      "no_boxes": "Ten obszar roboczy nie ma jeszcze maszyny.",
+      "folded": "nieużywany: udział dostawcy daje mu 0",
+      "key_kind": "Ten dostawca używa klucza API, ustawianego w sekcji Klucze agentów.",
+      "key_link": "Otwórz Klucze agentów",
+      "switch_off": "Nie włączono dla tego dostawcy.",
+      "login_all": "Zaloguj na każdej maszynie",
+      "switch": "Zmień konto",
+      "logout_all": "Wyloguj na każdej maszynie",
+      "login": "Zaloguj",
+      "renew": "Odnów",
+      "logout": "Wyloguj",
+      "switch_title": "Zmienić konto {kind}?",
+      "switch_yes": "Zmień konto",
+      "switch_seats": "Te działające stanowiska uruchomią się ponownie z nowym kontem: {seats}.",
+      "logout_title": "Wylogować {kind}?",
+      "logout_yes": "Wyloguj",
+      "logout_seats": "Te działające stanowiska zatrzymają się: {seats}.",
+      "confirm_boxes": "Maszyny: {boxes}.",
+      "no_seats": "Na tych maszynach nie działa teraz żadne stanowisko {kind}.",
+      "busy": "Trwa działanie…",
+      "word": {
+        "done": "Zalogowano",
+        "waiting": "Czeka na kod",
+        "working": "Trwa działanie…",
+        "failed": "Niepowodzenie ({reason})",
+        "offline": "Bez połączenia",
+        "pending": "Bez połączenia: wykona się, gdy maszyna wróci",
+        "rejoin_needed": "Wymagane ponowne dołączenie",
+        "expired": "Wygasło",
+        "limited": "Osiągnięto limit tygodniowy",
+        "none": "Nie zalogowano"
+      },
+      "here": "zalogowano tutaj",
+      "copied_from": "skopiowano z {box}",
+      "copied": "skopiowano z innej maszyny",
+      "no_relay": "Zaloguj się w terminalu tej maszyny.",
+      "plan": "Abonament: {plan}",
+      "expires": "Wygasa {at} (odnawia się samo)",
+      "weekly": "Użycie tygodniowe: {pct} %",
+      "weekly_unknown": "Użycie tygodniowe: nieznane",
+      "weekly_reset": "reset {at}",
+      "account": "Konto",
+      "label_name": "Nazwa tego konta",
+      "label_save": "Zapisz nazwę",
+      "audit_title": "Kto co zrobił i kiedy",
+      "audit_empty": "Jeszcze nic.",
+      "audit_row": "{at}: {by}, {kind}, {op} na {box}: {result}",
+      "op": {
+        "login": "logowanie",
+        "switch": "zmiana konta",
+        "renew": "odnowienie",
+        "logout": "wylogowanie",
+        "copy": "kopiowanie"
+      },
+      "error": {
+        "signin_relay_off": "Logowanie nie jest włączone dla tego dostawcy.",
+        "box_offline": "Żadna maszyna tego obszaru roboczego nie jest online.",
+        "box_key_not_enrolled": "Ta maszyna musi ponownie dołączyć, zanim będzie można jej cokolwiek wysłać.",
+        "bad_label_name": "Nazwa ma od 1 do 40 liter, cyfr, spacji, - lub _.",
+        "act_as_refused": "Nie podczas działania jako inny członek.",
+        "admin_unconfirmed": "Najpierw musi cię potwierdzić potwierdzony administrator lub właściciel firmy.",
+        "generic": "Hub nie odpowiedział. Spróbuj ponownie."
+      }
+    }
   },
   "help": {
     "title": "Pomoc",

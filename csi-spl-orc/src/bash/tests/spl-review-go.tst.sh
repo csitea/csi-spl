@@ -280,6 +280,13 @@
 #        open / fail), an 8-day-old land not counted, a stale lease is no
 #        bar, nothing sent; RED CONTROL an unknown mode -> rc 1; an empty
 #        log -> all 0
+#    48. the R7 notes of SPL-7012 (SPL-7020): N3 a LANDED row whose OVERDUE
+#        sends all failed leaves the 24 h window -> one WARN and one
+#        `UNRAISED` row, the dry run writes none, a later tick none again;
+#        RED CONTROLS an OVERDUE row or a verdict -> no UNRAISED; N4 an rc 1
+#        line naming POSTLAND whose action is not `refused` -> no verdict;
+#        N2 a FAIL hold binds by sha12 to its one land: the other author's
+#        land is still raised
 #   REVIEW_GO_FUNC points the test at another copy of the action: the red
 #   controls run it against a mutant (see the commit that added this file).
 #------------------------------------------------------------------------------
@@ -2107,6 +2114,51 @@ reset; : >"$LOG"
 run REVIEW_GO_REPORT=postland; rc=$?
 (( rc == 0 )) && grep -qxF "POSTLAND-WEEK since=2026-10-21T12:00:00Z lands=0 in_time=0 late=0 none=0 open=0 fail=0" "$T/out" &&
   pass "47. an empty log: all counts 0" || fail "47. empty rc=$rc out=$(cat "$T/out")"
+
+# --- 48. the R7 notes N2, N3, N4 of SPL-7012 (SPL-7020) ------------------------------------------------------
+unraised() { count "$LOG" "^UNRAISED "; }
+# N3: every OVERDUE send fails until the row leaves the 24 h window (landed 12:30Z, the window ends 10-29 12:30Z)
+reset; land46
+run REVIEW_GO_NOW=2026-10-28T13:31:00Z SEND_RC=1; rc=$?
+run REVIEW_GO_NOW=2026-10-29T12:29:00Z SEND_RC=1; rc2=$?
+(( rc == 0 && rc2 == 0 )) && [[ $(overdue) == 0 && $(unraised) == 0 ]] && pass "48. N3 sends fail inside the window: no OVERDUE, no UNRAISED row yet" ||
+  fail "48. N3 inside rc=$rc/$rc2 log=$(cat "$LOG")"
+run REVIEW_GO_NOW=2026-10-29T12:31:00Z SEND_RC=1 DRY_RUN=1; rc=$?
+(( rc == 0 )) && [[ $(unraised) == 0 ]] && grep -qF "PLAN UNRAISED msg 46000000-0000-4000-8000-000000000001 (c-222 ${D46:0:12}): left the 24 h OVERDUE window" "$T/out" &&
+  pass "48. N3 the dry run prints PLAN UNRAISED and writes nothing" || fail "48. N3 dry rc=$rc log=$(cat "$LOG") out=$(tail -3 "$T/out")"
+: >"$T/s/sent.log"
+run REVIEW_GO_NOW=2026-10-29T12:31:00Z SEND_RC=1; rc=$?
+if (( rc == 0 )) && [[ $(overdue) == 0 && $(unraised) == 1 && $(holds) == 0 ]] &&
+  grep -qxE "UNRAISED [^ ]+ 46000000-0000-4000-8000-000000000001 $TASK c-222 $D46 $M46" "$LOG" &&
+  grep -qF "WARN msg 46000000-0000-4000-8000-000000000001: docs-only land c-222 ${D46:0:12} left the 24 h OVERDUE window with no post-land R7 verdict and no OVERDUE raised" "$T/out"; then
+  pass "48. N3 the row left the window unraised: one WARN, one UNRAISED row, no note"
+else fail "48. N3 unraised rc=$rc log=$(cat "$LOG") out=$(tail -3 "$T/out")"; fi
+run REVIEW_GO_NOW=2026-10-29T12:45:00Z; rc=$?
+(( rc == 0 )) && [[ $(unraised) == 1 ]] && ! grep -qF "WARN msg 46000000-0000-4000-8000-000000000001: docs-only land" "$T/out" &&
+  pass "48. N3 a later tick: no second WARN or UNRAISED row (once per row)" || fail "48. N3 again rc=$rc log=$(cat "$LOG") out=$(tail -3 "$T/out")"
+for kv in "RED CONTROL an OVERDUE row|OVERDUE 2026-10-28T13:31:00Z 46000000-0000-4000-8000-000000000001 $TASK c-222 $D46 $M46" \
+  "RED CONTROL a PASS in time|PASS 2026-10-28T13:10:00Z 46000000-0000-4000-8000-0000000000a1 $TASK c-222 g-111 $M46"; do
+  IFS='|' read -r form row <<<"$kv"
+  reset; land46; printf '%s\n' "$row" >>"$LOG"
+  run REVIEW_GO_NOW=2026-10-29T12:31:00Z; rc=$?
+  (( rc == 0 )) && [[ $(unraised) == 0 && $(holds) == 0 ]] && pass "48. N3 $form, out of the window -> no UNRAISED row" ||
+    fail "48. N3 $form rc=$rc log=$(cat "$LOG")"
+done
+# N4: an rc 1 line naming POSTLAND and the REVIEW FAIL text is a verdict only with action=refused
+reset; land46
+printf '2026-10-28T13:10:00Z review-go 46000000-0000-4000-8000-0000000000a1 action=dedup rc=1 task=%s holder=c-002 note_rc=0 why=REVIEW FAIL from g-111@boxa for %s; it landed docs-only before its R7 (POSTLAND)\n' "$TASK" "${M46:0:12}" >>"$LOG"
+run REVIEW_GO_NOW=2026-10-28T13:31:00Z; rc=$?
+(( rc == 0 )) && [[ $(overdue) == 1 && $(holds) == 1 ]] && pass "48. N4 RED CONTROL an rc 1 POSTLAND line whose action is not refused -> no verdict, raised" ||
+  fail "48. N4 rc=$rc overdue=$(overdue) log=$(cat "$LOG")"
+# N2: a FAIL hold carries no author; its sha12 binds it to the one land of that commit
+D48=$(printf '48%038d' 1) M48=$(printf 'e8%038d' 1)
+reset; land46
+printf 'LANDED 2026-10-28T12:30:00Z 48000000-0000-4000-8000-000000000001 %s c-333 %s %s\n' "$TASK" "$D48" "$M48" >>"$LOG"
+printf '2026-10-28T13:10:00Z review-go 46000000-0000-4000-8000-0000000000a1 action=refused rc=1 task=%s holder=c-002 note_rc=0 why=REVIEW FAIL from g-111@boxa for %s; it landed docs-only before its R7 (POSTLAND): revert it and place a fix lane\n' "$TASK" "${M46:0:12}" >>"$LOG"
+run REVIEW_GO_NOW=2026-10-28T13:31:00Z; rc=$?
+if (( rc == 0 )) && [[ $(overdue) == 1 && $(holds) == 1 ]] && grep -qxE "OVERDUE [^ ]+ 48000000-0000-4000-8000-000000000001 $TASK c-333 $D48 $M48" "$LOG"; then
+  pass "48. N2 a FAIL hold for c-222's sha12: c-222's land has its verdict, c-333's other land is still raised"
+else fail "48. N2 rc=$rc overdue=$(overdue) log=$(cat "$LOG")"; fi
 
 echo "spl-review-go: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

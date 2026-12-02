@@ -131,10 +131,13 @@
 # @description weekly FAIL count: refused rc=1 lines naming POSTLAND over
 # @description POSTLAND rows, target < 5 %). A LANDED row of the last 24 h
 # @description with no verdict (a PASS row for its author on the review or
-# @description the newest master sha, or a refused rc=1 line naming
+# @description the newest master sha, or an `action=refused rc=1` line naming
 # @description POSTLAND and one of them) by the land + 1 h: the holder is told
 # @description once, on the same note path as UNMATCHED (`OVERDUE <ts>
 # @description <msg_id> <task_id> <author_id> <sha> <newest>`; SPL-7012).
+# @description Such a row that leaves the 24 h window with no OVERDUE row
+# @description (every send failed) logs one WARN and `UNRAISED <ts> <msg_id>
+# @description <task_id> <author_id> <sha> <newest>`, once (SPL-7020).
 # @description REVIEW_GO_REPORT=postland reads automation.log only (no lease
 # @description holder needed, nothing sent): per LANDED row of the last 7
 # @description days its verdict and class, then `POSTLAND-WEEK ... lands=<n>
@@ -1269,10 +1272,11 @@ EOF_PY
 # _spl_review_go_verdicts <log> <since epoch>: per LANDED row (`LANDED <ts>
 # <msg_id> <task_id> <author> <sha> <m1>,...,<mk>`, the first per msg_id) at
 # or after <since>: `<msg_id> <task_id> <author> <sha> <newest> <landed
-# epoch> <verdict|-> <verdict epoch|-> <raised 0|1>`. The verdict is the
+# epoch> <verdict|-> <verdict epoch|-> <raised 0|1|2>`. The verdict is the
 # earliest PASS row for the author on the review sha or the newest master
-# sha, or refused rc=1 line naming POSTLAND and `for <sha12>` of either (its
-# REVIEW <verdict> word); raised = an OVERDUE row for its msg_id (SPL-7012).
+# sha, or an `action=refused rc=1` line naming POSTLAND and `for <sha12>` of
+# either (its REVIEW <verdict> word); raised = 1 for an OVERDUE row for its
+# msg_id, 2 for an UNRAISED row and no OVERDUE, else 0 (SPL-7012, SPL-7020).
 _spl_review_go_verdicts() {
   python3 - "$@" <<'EOF_PY'
 import re, sys
@@ -1283,7 +1287,7 @@ def ep(ts):
         return int(datetime.strptime(ts, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp())
     except ValueError:
         return None
-rows, verdicts, raised = {}, [], set()
+rows, verdicts, raised = {}, [], {}
 try:
     lines = open(path, encoding="utf-8", errors="replace").read().splitlines()
 except OSError:
@@ -1295,8 +1299,13 @@ for l in lines:
     elif len(p) == 7 and p[0] == "PASS" and ep(p[1]) is not None:
         verdicts.append((ep(p[1]), "PASS", p[4], p[6]))
     elif len(p) > 2 and p[0] == "OVERDUE":
-        raised.add(p[2])
-    elif len(p) > 4 and p[1] == "review-go" and p[4] == "rc=1" and "POSTLAND" in l and ep(p[0]) is not None:
+        raised[p[2]] = 1
+    elif len(p) > 2 and p[0] == "UNRAISED":
+        raised.setdefault(p[2], 2)
+    elif len(p) > 4 and p[1] == "review-go" and p[3] == "action=refused" and p[4] == "rc=1" and "POSTLAND" in l and ep(p[0]) is not None:
+        # No author check here, unlike a PASS row: the hold row carries none
+        # (its `from` is the reviewer), and none is needed: a sha12 names one
+        # commit, and the LANDED row binds that commit to its one author.
         m = re.search(r" why=REVIEW ([A-Z]+) from \S+ for ([0-9a-f]{12})", l)
         if m:
             verdicts.append((ep(p[0]), m.group(1), "", m.group(2)))
@@ -1305,7 +1314,7 @@ for mid, (task, author, sha, newest, at) in rows.items():
         continue
     hit = sorted(v for v in verdicts if (v[2] == author and v[3] in (sha, newest)) or (not v[2] and v[3] in (sha[:12], newest[:12])))
     v, vat = (hit[0][1], hit[0][0]) if hit else ("-", "-")
-    print(mid, task, author, sha, newest, at, v, vat, 1 if mid in raised else 0)
+    print(mid, task, author, sha, newest, at, v, vat, raised.get(mid, 0))
 EOF_PY
 }
 
@@ -1315,16 +1324,33 @@ EOF_PY
 # the UNMATCHED note path (_spl_review_go_landed_note), then `OVERDUE <ts>
 # <msg_id> <task_id> <author> <sha> <newest>`; a failed send writes no row,
 # so the next run tries again. The minute cron of this action runs it: no
-# new cron (SPL-7012). A dry run prints PLAN OVERDUE.
+# new cron (SPL-7012). A dry run prints PLAN OVERDUE. A row that left the
+# 24 h window (landed 24..48 h ago) with no verdict and no OVERDUE row (every
+# send failed) gets one WARN and an UNRAISED row, so it is seen (SPL-7020).
 _spl_review_go_overdue() {
   local now mid task author sha newest at v vat raised due
   now="$(date -u -d "${REVIEW_GO_NOW:-now}" +%s)"
   while read -r mid task author sha newest at v vat raised; do
-    [[ -n "$mid" && "$v" == - && "$raised" == 0 ]] && (( now > at + 3600 )) || continue
+    [[ -n "$mid" && "$v" == - && "$raised" == 0 ]] || continue
+    if (( at < now - 86400 )); then
+      _spl_review_go_unraised "$2" "$3" "$mid" "$task" "$author" "$sha" "$newest"; continue
+    fi
+    (( now > at + 3600 )) || continue
     due="$(date -u -d "@$((at + 3600))" +%Y-%m-%dT%H:%M:%SZ)"
     _spl_review_go_landed_note "$1" "$2" "$3" OVERDUE "$mid" "$task" "$author" "$sha" "$newest" \
       "has no post-land R7 verdict by its due $due (the land + 1 h). Place or chase the cross-vendor R7 seat on $newest now; a FAIL is a revert plus a fix lane."
-  done < <(_spl_review_go_verdicts "$2" "$((now - 86400))")
+  done < <(_spl_review_go_verdicts "$2" "$((now - 2 * 86400))")
+}
+
+# _spl_review_go_unraised <log> <dry> <msg> <task> <author> <sha> <newest>:
+# the WARN for a LANDED row that left the OVERDUE window unraised, then its
+# `UNRAISED <ts> <msg_id> <task_id> <author> <sha> <newest>` row, so it is
+# logged once. A dry run prints PLAN UNRAISED and writes nothing (SPL-7020).
+_spl_review_go_unraised() {
+  local why="left the 24 h OVERDUE window with no post-land R7 verdict and no OVERDUE raised (its sends failed, or no run reached it): place or chase its R7 seat on $7 by hand"
+  [[ "$2" == 1 ]] && { echo "PLAN UNRAISED msg $3 ($5 ${6:0:12}): $why"; return 0; }
+  do_log "WARN msg $3: docs-only land $5 ${6:0:12} $why"
+  printf 'UNRAISED %s %s %s %s %s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$3" "$4" "$5" "$6" "$7" >>"$1"
 }
 
 # _spl_review_go_iso <epoch|->: the epoch as an ISO UTC stamp, - stays -.

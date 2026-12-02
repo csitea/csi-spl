@@ -1191,8 +1191,21 @@
         "archived": "Arşivlenmiş bir konunun serbest bırakılacak ajanı yok.",
         "lobby": "Tüm lobiyi değil, tek bir konuyu serbest bırakın.",
         "paused": "Bu konu duraklatıldı: ajanları zaten serbest bırakıldı. Önce konuyu yeniden başlatın.",
-        "failed": "Ajanlar serbest bırakılamadı. Yeniden deneyin."
-      }
+        "failed": "Ajanlar serbest bırakılamadı. Yeniden deneyin.",
+        "issue_topic": "Bir konunun tartışması, konunun kendisiyle birlikte sona erer."
+      },
+      "close": "Kapat",
+      "discard": "At",
+      "closed": "Konu kapatıldı: arşivlendi ve ilgili kişiler çalışmalarını kaydedip faaliyetlerini durdurdu.",
+      "discarded": "Konu kapatıldı: bekleyen aracı istekleri iptal edildi, arşivlendi ve aracıları durduruldu."
+    },
+    "close_confirm": {
+      "close_title": "Konuları kapat ( {count} )?",
+      "close_body": "Bunlar arşivlenir ve temsilcileri çalışmalarını kaydeder ve şimdi dururlar. Arşiv sayfası bunları geri yükler.",
+      "close_confirm": "Kapat {count}",
+      "discard_title": "Konuları atalım mı ( {count} )?",
+      "discard_body": "Bekleyen temsilci talepleri iptal edilir, ardından kapatılır: arşivlenir ve temsilcileri durur. İptal edilen talepler geri gelmez.",
+      "discard_confirm": "{count} adet atılacak"
     }
   },
   "notify": {
@@ -5108,7 +5121,9 @@
       "copy_failed": "Bağlantılar kopyalanamadı",
       "free_up": "Serbest bırak",
       "freed": "Serbest bırakılan kaynaklar: {done} / {total}",
-      "lanes_closed": "Kapatılan hatlar: {done} / {total}"
+      "lanes_closed": "Kapatılan hatlar: {done} / {total}",
+      "closed": "Kapatıldı: {done} / {total}",
+      "discarded": "Atılan: {done} / {total}"
     }
   },
   "multicast": {

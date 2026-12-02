@@ -3,7 +3,10 @@
 
 The 3.3 labels are labels.tsv next to this file (one labeller, by hand): msg id prefix, class.
 
-Usage: SPAWN_DIR=<dir with serve.log and briefs/> python3 -I join.py <raw dir> <window end, ISO UTC>
+Usage: SPAWN_DIR=<dir with serve.log and briefs/> python3 -I join.py <raw dir> <window end, ISO UTC> [window start, ISO UTC]
+The window start defaults to START (the v1.0 baseline); with it given (the 14-day
+re-measure of Appendix A.1) the lanes are those spawned in [start, end), the
+baseline labels.tsv lookup is skipped ("labels" is empty) and "window_start" is printed.
 Read-only: reads the raw dir and the spawn dir, writes nothing, prints JSON.
 """
 
@@ -39,12 +42,12 @@ def rows(path, n):
     return out
 
 
-def lanes_from_log(spawn_dir, end):
+def lanes_from_log(spawn_dir, end, start=START):
     """One row per SPAWNED line in the window; kind and issue from the brief's header lines."""
     out = []
     for line in open(os.path.join(spawn_dir, "serve.log")):
         f = line.rstrip("\n").split("\t")
-        if len(f) < 5 or f[1] != "SPAWNED" or not (START <= f[0] < end):
+        if len(f) < 5 or f[1] != "SPAWNED" or not (start <= f[0] < end):
             continue
         m = re.match(r"(\S+) %\S+ (\S+) (\S+)", f[4])
         r = dict(
@@ -261,13 +264,23 @@ def sample(raw, kmap):
 
 
 def main():
-    if len(sys.argv) != 3:
-        sys.exit("usage: join.py <raw dir> <window end, ISO UTC>")
+    if len(sys.argv) not in (3, 4):
+        sys.exit(
+            "usage: join.py <raw dir> <window end, ISO UTC> [window start, ISO UTC]"
+        )
     raw, end = sys.argv[1], sys.argv[2]
+    custom = len(sys.argv) == 4
+    start = sys.argv[3] if custom else START
+    if custom and not (
+        re.fullmatch(r"\d{4}-\d\d-\d\d(T\d\d:\d\d(:\d\d)?Z?)?", start) and start < end
+    ):
+        sys.exit(
+            "FATAL window start must be ISO UTC (2026-12-01T10:00:00Z) and before the end"
+        )
     spawn_dir = os.environ.get("SPAWN_DIR") or sys.exit(
         "FATAL SPAWN_DIR must be set (the spawn dir with serve.log and briefs/)"
     )
-    lanes = lanes_from_log(spawn_dir, end)
+    lanes = lanes_from_log(spawn_dir, end, start)
     out = dict(
         lanes=len(lanes),
         lanes_by_kind=collections.Counter(r["kind"] for r in lanes),
@@ -378,6 +391,10 @@ def main():
             lane_kinds[r["issue"]].add(r["kind"])
     msgs = {d["mid"]: d for v in list(drawn.values()) + list(every.values()) for d in v}
     out["labels"] = []
+    if custom:
+        out["window_start"] = start
+        print(json.dumps(out, indent=1, default=str))
+        return
     for line in open(
         os.path.join(os.path.dirname(os.path.abspath(__file__)), "labels.tsv")
     ):

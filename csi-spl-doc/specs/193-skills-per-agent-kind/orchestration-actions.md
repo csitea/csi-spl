@@ -1,0 +1,123 @@
+# Spec 193 row B7: the three orchestration actions
+
+The orchestration kind gets three `./run` actions, not skills ([spec 193](spec.md)
+section 4.7, owner answer Q4 A: orchestration is code, not intelligence). All
+three live in `csi-spl-orc/src/bash/run/`, each with its test in
+`csi-spl-orc/src/bash/tests/`. O1 and O2 are dry runs unless `DRY_RUN=0`. O3
+only reads.
+
+| action | what it does | test |
+|---|---|---|
+| O1 `do_spl_plan_rows_parallel_place` | places every row of a build plan that can run now, in one sweep | `spl-plan-rows-parallel-place.tst.sh` |
+| O2 `do_spl_owner_ask_sweep_enqueue` | an answered owner message gets an enqueue call or one blocking poll question, never neither | `spl-owner-ask-sweep-enqueue.tst.sh` |
+| O3 `do_spl_brief_header_check` | checks a brief's header lines before its placement is enqueued | `spl-brief-header-check.tst.sh` |
+
+## 1. O1: place a plan's rows in parallel
+
+Run it when a plan gets its GO, and again each time one of its rows lands.
+
+```bash
+cd csi-spl-orc && PLAN_ROWS_FILE=<plan>.tsv ./run -a do_spl_plan_rows_parallel_place
+```
+
+The rows file has one row per line, tab-separated: `row`,
+`vendor:slug`, `class`, `ask_id`, `after` (an issue key, a row name or a
+slug of the plan, or `-`) and `paths` (comma-separated files and dirs the row
+owns). A line starting with `#` is a comment. One malformed line refuses the
+whole file, so a half-read plan is never placed.
+
+Each row, in file order, gets one line:
+
+- `LANDED`: the row's own work is on `origin/master`, judged by its
+  `review/<slug>` branch as `spl-spawn-after.func.sh` judges it. Its paths are
+  free for later rows.
+- `HELD` with what it waits on:
+  - an earlier row of the plan that shares a path (equal, or one under the
+    other);
+  - an `after` that has not landed;
+  - a live lane: `lane-map.sh --check` exit 3 names that lane. Exit 4 (lanes
+    that recorded no files) and exit 5 (`LOCAL-ONLY`) hold the row too,
+    because the fleet rule says neither one is free.
+- `PLACE`: all clear. `DRY_RUN=1` prints the `do_spl_spawn_enqueue` call.
+  `DRY_RUN=0` runs it, so every brief check of the enqueue still applies.
+- `FAILED`: the enqueue refused the row (rc 1). The rows after it still run.
+
+A `TOTAL` line closes the output. The read-only companion is
+`do_spl_spec_rows_unqueued`.
+
+## 2. O2: an owner ask gets an enqueue call or one question
+
+This is the companion of `do_spl_unanswered_sweep`. It reads the answered
+owner messages from `OWNER_ASK_SWEEP_FILE`, one JSON object per line with
+these fields: `msg_id`, `topic`, `body`, `answered`, `ask_state`, `issue`,
+`issue_status`, `issue_labels`, `place`, `class`, and optionally `question`,
+`options` and `panel`. The dispatcher writes this file from its sweep.
+
+```bash
+cd csi-spl-orc && OWNER_ASK_SWEEP_FILE=<file>.jsonl ./run -a do_spl_owner_ask_sweep_enqueue
+```
+
+Each message gets one verdict, checked in this order:
+
+1. `SKIP`: the message is not answered yet, its ask is already queued or
+   placing, its issue is done, diss or archived, or its issue already
+   carries `needs-owner`.
+2. `ASK`: the message has an open question. That is the item's
+   `question`, else the first sentence of the body that ends in `?`. A
+   question wins over a placement. A panel the work-process rules want
+   also gives `ASK`: the item's `panel`, or a body that names a spec, plan
+   or panel. The action prints the one question as a poll form
+   ([how to post](../../doc/help/how-to-post.md) section 7). The options
+   are the item's `options`, else `(Y) Yes` and `(N) No`; a panel question
+   is a single `(GO) Go`. It also prints the issue's
+   `do_spl_issue_needs_owner` call.
+3. `ORDER`: a clear order with a placement and a class. The action prints
+   the `do_spl_ask_put` and `do_spl_spawn_enqueue` calls, in the same sweep.
+4. `DRAFT`: a clear order without a placement or a class. The same two
+   calls are printed with the gaps marked, for the dispatcher to fill in.
+
+`DRY_RUN=0` runs the `ORDER` enqueues and the `ASK` needs-owner calls. The
+action never posts: each poll form goes to stdout, and with
+`OWNER_ASK_SWEEP_OUT` also to `<msg8>.poll.md` in that directory, for the
+dispatcher's desk reply.
+
+## 3. O3: the brief header check
+
+```bash
+cd csi-spl-orc && BRIEF_SLUG=<slug> ./run -a do_spl_brief_header_check
+```
+
+`BRIEF_FILE=<path>` checks a file directly. A brief passes when its header
+has all of these lines, bare or bold (`**Kind:**`):
+
+| field | accepted form |
+|---|---|
+| Issue | `Issue: <KEY>`, an `Issue-Note:` line, or a line saying the spawn files it ("the spawn files it/this") |
+| Epic | `Epic: <KEY>` |
+| Spec | `Spec: csi-spl-doc/specs/<NNN-slug>` |
+| Kind | one of the keys of cnf `env.box.agent_split_by_kind`, read from `csi-spl-cnf/csi-spl/all.env.yaml` on each run and never hard-coded (`BRIEF_HEADER_CNF` overrides the path) |
+| Topic | `Topic:` or `Discussion:` with a full uuid, its 8 hex, `topic <uuid>` or `dispatch-<topic8>` |
+
+A brief that misses any of them is refused with rc 1 and one FATAL line
+naming every missing or malformed field. If the cnf has no kinds, the check
+refuses every brief (it fails closed).
+
+`BRIEF_HEADER_QUEUE=1` runs the same check over the brief of every queued or
+placing row of `do_spl_spawn_queue`. It prints `OK`, `REFUSE` or `SKIP` for
+each row, then a `TOTAL` line. It only measures and returns 0.
+
+## 4. join.py: the window start for the 14-day re-measure
+
+`join.py` takes an optional third argument, the window start (ISO UTC), for
+the re-measure of spec 193 Appendix A.1:
+
+```bash
+SPAWN_DIR=<spawn dir> python3 -I csi-spl-doc/specs/193-skills-per-agent-kind/join.py <raw> "$E" "$S"
+```
+
+With the third argument, the lanes are those spawned in `[S, E)`, the
+baseline `labels.tsv` lookup is skipped (`labels` is empty) and
+`window_start` is printed. With two arguments the output is byte-identical
+to the baseline: `spl-brief-header-check.tst.sh` case 9 checks the sha256
+of the output on a fixture against the one that `join.py` gave at `9af22344e`,
+before the window start was added.

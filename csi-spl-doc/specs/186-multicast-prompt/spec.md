@@ -900,10 +900,10 @@ list of all of the links whhich were selected into the clipboard" (msg
   (`composables/useTopicBulkActions.ts`, called by `TopicSelectBar.vue`).
   Open, Open in channels view and the Export to PDF entries go to one
   topic; Add to note, Edit, Move to channel, Merge into and Discussion
-  loops open a dialog. Close, Close lane and Discard have no single-topic
+  loops open a dialog. Close, Close lane and Discard had no single-topic
   action (no menu entry, no hub route): the owner's poll `6b996ccc`
   (answer 1, msg `1dc95ac8`) gives them to a new lane, for one topic and
-  in bulk.
+  in bulk, with Free up resources (msg `2f513dab`): section 7.1.9.
 - **AI actions** (poll `6b996ccc` answer 2, msg `1dc95ac8`: "Add them to
   the bulk bar"). One bar button, **AI actions**, last, opens the card
   menu's seven (`TopicBulkAiMenu.vue`, `AI_ACTIONS`): seven more buttons
@@ -956,6 +956,75 @@ list of all of the links whhich were selected into the clipboard" (msg
   the mock): the button order, Copy link's clipboard, Archive with one
   refused topic, Delete's Cancel and Delete, AI actions -> Check report
   status posting the Qto doc's text in each topic.
+
+#### 7.1.9 Free up resources, Close lane, Close and Discard (SPL-7064)
+
+Owner HUM-10, t1 `9eef3919`: "basically all of the actions which are on the
+single topic right click menu, which do not require furhter interaction,
+such as, close lane, archive, close, disgard" (msg `0783271e`), "A — New
+lane: build them for one topic and in bulk" (poll `6b996ccc`, msg
+`1dc95ac8`), and "there should be also an explicit - free-up resources,
+which basiclly means that wheterver there is an opened agent it will be
+prompted to stop and save the discussino, but exit immediately and if he
+is not within a reasonable time - killed" (msg `2f513dab`). Definitions 1
+and 2: GO of the dispatch holder (msg `cc8d190f`); 3 and 4 wait for the
+owner's form `2aa904ee`.
+
+1. **Free up resources** (built). Every agent working on the topic is told
+   to save and exit now, and is closed if it has not after a bounded wait.
+   The topic stays open; nothing is paused, nothing resumes.
+   - Hub: `PUT /v1/topics/{task_id}/free`, body `{}` or
+     `{"scope": "all" | "lanes"}` (default `all`), behind the pause's doors
+     (`topic_pause.go`): a member session, billing, notes.send; the lobby
+     409 `lobby_task`; the read door 404; "Who can archive topics" 403
+     `not_allowed`; an archived topic 409 `topic_archived`. Answer 200
+     `{task_id, scope, requested_at, requested_by}`. A repeat stores a new
+     request (a fresh window).
+   - Store: `topic_free_requests` (tenant, task, scope, requested_by,
+     requested_at), one row per topic, overwritten by the next request;
+     RLS as `topic_pauses`. The hub touches no issue.
+   - Box: the read the pause already uses (`spool lane --paused --box`,
+     `lane_op paused`, `box_lane_paused.go`) also answers the live lanes of
+     a topic that is NOT paused and has a request younger than 30 minutes
+     (twice the drain), each row with `topic_free_at`, `topic_free_by`,
+     `topic_free_scope` and no `topic_paused_at`. `do_spl_paused_seats_free`
+     (spec 179 3.3.2) frees them with its own verdict, free and drain: a
+     lane at a safe point ends its issue `onhold` with the reason
+     "resources freed by <by> at <at>" and is closed and retired; a busy or
+     dirty one is snapshotted (`do_spl_lane_wip_push`) and gets ONE note
+     starting `FREED` (the `/exit-clean` gate takes it as it takes
+     `PAUSED`), then after `PAUSED_DRAIN_MAX_MIN` (15) it is snapshotted
+     again and closed; a running push or pre-push is never cut. No
+     `paused-lanes.tsv` row is written, so nothing resumes. Role seats,
+     workspace-wide and multi-topic seats and a lane spawned after the
+     request stay. `tmux-close-window.sh` records such an exit `paused`,
+     never `fail:F3`. Test: `csi-spl-orc/src/bash/tests/spl-paused-seats-free-up.tst.sh`.
+   - Visible: one notice post in the topic, as the pause's (spec 179 6.2).
+   - Order: the box code lands before the hub that answers free rows, so
+     no box reads a free row as a pause (which would write a Resume row).
+2. **Close lane** (built): Free up resources with `scope: "lanes"`: the
+   task and review lanes only; a standing seat of the topic (brief heading
+   `# ... standing ... seat`) is skipped.
+3. **Close** (waits for the owner, form `2aa904ee`). The hub's only closed
+   state is Archive (`topicClosed`, `topic_archived_input.go`; rdb 0282
+   calls the archive "a customer closes a discussion"). A: Close = Archive
+   plus Free up resources now. B: a new visible closed state (badge, posts
+   refused until Reopen) plus Free up resources.
+4. **Discard** (waits for the owner, form `2aa904ee`). Proposed: the
+   topic's open and queued spawn asks (`fleet_asks`, `.discussion` = the
+   topic) are declined with "discussion discarded by <by>", its open
+   linked issues go diss, then Close.
+
+- **Menu**: a topic card, desktop, after Pause agents: **Free up
+  resources** and **Close lanes**, disabled with the pause's reason for a
+  viewer the archive setting does not allow, absent while the topic is
+  paused (the pause already frees it).
+- **Bulk**: one bar button **Agents**, after AI actions, opens a menu with
+  the same two (one button, as AI actions, so the phone's one-row bar
+  fits). A pick runs per topic through `runEach` (`BULK_PARALLEL`); a topic
+  the hub refuses stays ticked and is counted in the result line. Close and
+  Discard join that menu, confirmed once with the count, after the
+  owner's answer.
 
 ## 8. Related specs
 
@@ -1025,6 +1094,7 @@ the shared part; the priority action, its route and its tests are 153's.
 | v0.7 | SPL-6741 | 4.9: the Omnibox's send multicasts to the selection when 2+ are ticked (msg `f0a3b378`) |
 | v0.8 | SPL-6983 | 7.1.8: the bar's Archive, Copy link and Delete (t1 `7058517f`, msgs `0783271e`, `db6305d6`, `918addfb`); AI actions (poll `6b996ccc`, msg `1dc95ac8`) |
 | v0.9 | SPL-7082 | 7.1.8: Check report status replaces Analyse, its prompt read from a Qto doc (t1 `274e8b18`, msgs `6aa1f2b4`, `3edb96f3`, `4fe9c3fe`); its refusal key `feed.msg_menu.ai_prompt_missing` stays out of core, and blank starter headings refuse (R7) |
+| v0.10 | SPL-7064 | 7.1.9: Free up resources and Close lane, one topic and bulk (msgs `2f513dab`, `cc8d190f`); Close and Discard pending (form `2aa904ee`) |
 
 ### 10.1 Changes in v0.6
 

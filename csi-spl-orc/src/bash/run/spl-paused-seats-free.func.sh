@@ -39,6 +39,14 @@
 # @description SPAWN_PLACE=<vendor>:<resume slug> (do_spl_spawn_enqueue), and a
 # @description note to the dispatch lease holder; then the row goes. A hub that
 # @description does not answer frees nothing and resumes nothing (spec 179 7.3).
+# @description Free up resources and Close lane (SPL-7064, spec 186 addendum):
+# @description the hub answers, in the same read, the live lanes of a topic with
+# @description a fresh free-up request (topic_free_at, topic_free_by,
+# @description topic_free_scope all|lanes, no topic_paused_at). They are freed
+# @description by the same verdict, free and drain, with the reason "resources
+# @description freed by <by> at <at>", a FREED note instead of PAUSED, and NO
+# @description paused-lanes.tsv row: nothing resumes, the topic stays open.
+# @description Scope lanes skips a standing seat ("# ... standing ... seat").
 # @description Dry run unless DRY_RUN=0.
 # @param DRY_RUN (optional) - 1 (default) or 0
 # @param SPOOL_ROOT (optional) - default /var/spool-hub
@@ -138,10 +146,14 @@ spl_paused_topic_seed_line() {
 # (busy or dirty) or `skip<TAB>why`. ROW is one lane_op paused row (JSON).
 spl_paused_seat_verdict() {
   local root="$1" row="$2" live="$3" id topic at spawned bound line wt
-  IFS=$'\t' read -r id topic at < <(jq -r '[.agent_id, .topic, (.topic_paused_at // "")] | @tsv' <<<"$row")
+  IFS=$'\t' read -r id topic at < <(jq -r '[.agent_id, .topic, (.topic_paused_at // .topic_free_at // "")] | @tsv' <<<"$row")
+  [[ -n "$at" ]] || { printf 'skip\tthe row carries neither a pause nor a free-up request\n'; return 0; }
   jq -e --arg a "$id" 'index($a) != null' >/dev/null 2>&1 <<<"$live" ||
     { printf 'skip\tits lane row is live, but no window of it runs on this box\n'; return 0; }
   if spl_is_role_seat "$id"; then printf 'skip\ta role seat (001-003) is never freed by a pause\n'; return 0; fi
+  if [[ "$(spl_paused_row_free "$row")" == lanes ]] && grep -qiE '^# .*standing .*seat' "$root/$id/lifetime/brief.md" 2>/dev/null; then
+    printf 'skip\ta standing seat: Close lane frees the task lanes only\n'; return 0
+  fi
   line="$(spl_archived_seat_desks "$id")"
   if spl_archived_seat_workspace_wide "$line"; then
     printf 'skip\tit answers a whole workspace (%s): one paused topic never closes it\n' "$(tr '\n' ' ' <<<"$line" | sed 's/ *$//')"; return 0
@@ -161,6 +173,21 @@ spl_paused_seat_verdict() {
   line="$(spl_paused_seat_busy "$root" "$id" "$wt")"
   [[ -z "$line" ]] || { printf 'drain\tbusy: %s\n' "$line"; return 0; }
   echo free
+}
+
+# spl_paused_row_free ROW -> the row's free-up scope (`all` or `lanes`, SPL-7064:
+# a Free up resources or Close lane request, no pause), nothing for a pause row.
+spl_paused_row_free() {
+  [[ "$(jq -r '.topic_paused_at // ""' <<<"$1")" == "" ]] || return 0
+  jq -r '.topic_free_scope // ""' <<<"$1" | grep -xE 'all|lanes' || true
+}
+
+# spl_paused_row_reason ROW -> the issue end reason: "discussion paused by
+# <by> at <at>", or for a free-up row "resources freed by <by> at <at>".
+spl_paused_row_reason() {
+  local by at
+  IFS=$'\t' read -r by at < <(jq -r '[(.topic_paused_by // .topic_free_by // "?"), (.topic_paused_at // .topic_free_at // "?")] | @tsv' <<<"$1")
+  if [[ -n "$(spl_paused_row_free "$1")" ]]; then echo "resources freed by $by at $at"; else echo "discussion paused by $by at $at"; fi
 }
 
 # spl_paused_same_topic A B: 0 when the two topic ids are one topic: the full
@@ -219,10 +246,10 @@ spl_paused_run() {
 # written; any other is ended through do_spl_lane_issue (spec 179 3.3.2).
 spl_paused_seat_end() {
   local root="$1" row="$2" id held by at key life reason
-  IFS=$'\t' read -r id held by at < <(jq -r '[.agent_id, (.issue_held // false), (.topic_paused_by // "?"), (.topic_paused_at // "?")] | @tsv' <<<"$row")
+  IFS=$'\t' read -r id held by at < <(jq -r '[.agent_id, (.issue_held // false), (.topic_paused_by // .topic_free_by // "?"), (.topic_paused_at // .topic_free_at // "?")] | @tsv' <<<"$row")
   life="$root/$id/lifetime"
   [[ -s "$life/issue" && ! -e "$life/issue-end" ]] || return 0
-  key="$(head -1 "$life/issue")" reason="discussion paused by $by at $at"
+  key="$(head -1 "$life/issue")" reason="$(spl_paused_row_reason "$row")"
   if [[ "$held" == true ]]; then
     printf 'onhold\t%s\t%s\n' "$reason" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$life/issue-end" &&
       do_log "INFO $id: $key is held by the pause: issue-end written, nothing sent to the issue"
@@ -237,7 +264,8 @@ spl_paused_seat_end() {
 # vendor:slug class wip_ref brief_copy. Never twice for one (id, topic, at).
 spl_paused_seat_record() {
   local root="$1" row="$2" wip="${3:--}" id topic at br key kind slug class copy f="$1/dispatch/paused-lanes.tsv"
-  IFS=$'\t' read -r id topic at br < <(jq -r '[.agent_id, .topic, (.topic_paused_at // "?"), (.branch // "")] | @tsv' <<<"$row")
+  [[ -z "$(spl_paused_row_free "$row")" ]] || return 0 # a free-up keeps no resume row (SPL-7064)
+  IFS=$'\t' read -r id topic at br < <(jq -r '[.agent_id, .topic, (.topic_paused_at // .topic_free_at // "?"), (.branch // "")] | @tsv' <<<"$row")
   if awk -F'\t' -v a="$at" -v t="$topic" -v i="$id" '$1 == a && $2 == t && $5 == i { f = 1 } END { exit !f }' "$f" 2>/dev/null; then
     [[ "$wip" == - ]] || spl_paused_row_wip_set "$f" "$at" "$topic" "$id" "$wip"
     return 0
@@ -271,7 +299,7 @@ spl_paused_row_wip() {
 # drained one): issue onhold, the paused-lanes.tsv row, then the close+retire.
 spl_paused_seat_free() {
   local root="$1" row="$2" dry="$3" wip="${4:-}" id topic at close=()
-  IFS=$'\t' read -r id topic at < <(jq -r '[.agent_id, .topic, (.topic_paused_at // "?")] | @tsv' <<<"$row")
+  IFS=$'\t' read -r id topic at < <(jq -r '[.agent_id, .topic, (.topic_paused_at // .topic_free_at // "?")] | @tsv' <<<"$row")
   if ((dry)); then do_log "WOULD free $id (topic $topic, paused $at): issue onhold, tmux-close-window.sh --agent $id --retire"; return 0; fi
   spl_paused_seat_end "$root" "$row" || return 0
   spl_paused_seat_record "$root" "$row" "$wip"
@@ -301,10 +329,11 @@ spl_paused_seat_wip() {
 # a last snapshot, then closed; a failed one is kept, in one blocker.
 spl_paused_seat_drain() {
   local root="$1" row="$2" dry="$3" why="$4" id topic at by key wip age busy
-  IFS=$'\t' read -r id topic at by < <(jq -r '[.agent_id, .topic, (.topic_paused_at // "?"), (.topic_paused_by // "?")] | @tsv' <<<"$row")
+  IFS=$'\t' read -r id topic at by < <(jq -r '[.agent_id, .topic, (.topic_paused_at // .topic_free_at // "?"), (.topic_paused_by // .topic_free_by // "?")] | @tsv' <<<"$row")
+  local row_note=PAUSED; [[ -z "$(spl_paused_row_free "$row")" ]] || row_note=FREED
   key="$id"$'\t'"$topic"$'\t'"$at"
   PAUSED_LAST_MSG_ID=""
-  if ((dry)); then do_log "WOULD snapshot $id and send it PAUSED ($why)"; return 0; fi
+  if ((dry)); then do_log "WOULD snapshot $id and send it $row_note ($why)"; return 0; fi
   if ! spl_paused_seen noted "$key"; then
     wip="$(spl_paused_row_wip "$root" "$id" "$topic" "$at")"
     if [[ -z "$wip" || "$wip" == - ]]; then
@@ -312,14 +341,14 @@ spl_paused_seat_drain() {
       # the Resume row now: a lane that exits itself on PAUSED is re-enqueued too
       spl_paused_seat_record "$root" "$row" "$wip"
     fi
-    spl_paused_note "$id" "$topic" "$at" "$by" && spl_paused_seen noted "$key" add
+    spl_paused_note "$id" "$topic" "$at" "$by" "$(spl_paused_row_free "$row")" && spl_paused_seen noted "$key" add
   fi
   age=$(( $(date +%s) - $(date -d "$at" +%s 2>/dev/null || date +%s) ))
   if (( age < ${PAUSED_DRAIN_MAX_MIN:-15} * 60 )); then
     if spl_paused_seen noted "$key"; then
-      do_log "DRAIN $id (topic $topic, paused $at): $why; PAUSED sent${PAUSED_LAST_MSG_ID:+ (msg_id ${PAUSED_LAST_MSG_ID:0:8})}, waits for its /exit-clean"
+      do_log "DRAIN $id (topic $topic, paused $at): $why; $row_note sent${PAUSED_LAST_MSG_ID:+ (msg_id ${PAUSED_LAST_MSG_ID:0:8})}, waits for its /exit-clean"
     else
-      do_log "DRAIN $id (topic $topic, paused $at): $why; PAUSED NOT sent (retries next run)"
+      do_log "DRAIN $id (topic $topic, paused $at): $why; $row_note NOT sent (retries next run)"
     fi
     return 0
   fi
@@ -376,9 +405,15 @@ spl_paused_send() {
   return 1
 }
 
-# spl_paused_note ID TOPIC AT BY: the one PAUSED note (spec 179 3.3.2 step 3).
+# spl_paused_note ID TOPIC AT BY [SCOPE]: the one PAUSED note (spec 179 3.3.2
+# step 3); with a free-up SCOPE (all|lanes, SPL-7064) the one FREED note.
 spl_paused_note() {
   local reason="discussion paused by $4 at $3"
+  if [[ -n "${5:-}" ]]; then
+    reason="resources freed by $4 at $3"
+    spl_paused_send note "$1" "dispatch-${2:0:8}" "FREED: $4 freed the resources of discussion $2 at $3 ($5). Stop now: finish your current command, commit/push green work (or leave refs/heads/wip/<branch>: do_spl_lane_wip_push ran), update your issue Restart card, run \`AGENT_ID=$1 LANE_ISSUE_OP=end LANE_ISSUE_STATUS=onhold LANE_ISSUE_REASON='$reason' DRY_RUN=0 ./run -a do_spl_lane_issue\`, and run /exit-clean (this FREED passes its gate). Still running ${PAUSED_DRAIN_MAX_MIN:-15} min after the request, your window is closed. Nothing resumes you; the topic stays open."
+    return
+  fi
   spl_paused_send note "$1" "dispatch-${2:0:8}" "PAUSED: discussion $2 was paused by $4 at $3. Do not post in the topic. Finish your current command, commit/push green work (or leave refs/heads/wip/<branch>: do_spl_lane_wip_push ran), update your issue Restart card, run \`AGENT_ID=$1 LANE_ISSUE_OP=end LANE_ISSUE_STATUS=onhold LANE_ISSUE_REASON='$reason' DRY_RUN=0 ./run -a do_spl_lane_issue\`, and run /exit-clean (this PAUSED passes its gate). Resume re-enqueues your work as a fresh lane."
 }
 

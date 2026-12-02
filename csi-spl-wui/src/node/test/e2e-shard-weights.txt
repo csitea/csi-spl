@@ -123,6 +123,8 @@
 # rounds 22..47, 2026-10-16).
 # topic-select-bulk (SPL-6983) is new: 5 s, its one runner line on a generated
 # mock bundle (n=1, 2026-12-01), until a refresh measures CI.
+# workspace-doc-empty-heading-gap (SPL-7059) is new: 8 s, its one local run on a generated
+# mock bundle (n=1, 2026-12-02), until a refresh measures CI.
 tests/e2e/about-page.test.mjs 7
 tests/e2e/act-as.test.mjs 13
 tests/e2e/add-to-note.test.mjs 138
@@ -547,6 +549,7 @@ tests/e2e/users-admin.test.mjs 17
 tests/e2e/version-pop.test.mjs 11
 tests/e2e/version-v-prefix.test.mjs 2
 tests/e2e/workspace-doc-author-outline.test.mjs 2
+tests/e2e/workspace-doc-empty-heading-gap.test.mjs 8
 tests/e2e/workspace-doc-file-card.test.mjs 4
 tests/e2e/workspace-doc-media.test.mjs 3
 tests/e2e/workspace-doc-media-access.test.mjs 1

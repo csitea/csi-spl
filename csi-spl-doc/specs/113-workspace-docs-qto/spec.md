@@ -361,6 +361,13 @@ The nine defects, each with what avoids it here:
 - **Doc view**: an outline numbered 1 / 1.1 / 1.1.1, edited in place.
   Context menu: add sibling / parent / child, move (drag, indent, outdent),
   delete branch, print branch.
+  A heading whose body is empty or only blanks shows no paragraph box at
+  any level, so the next heading follows it closely; a click under the
+  heading or "Add paragraph" opens the box to write (owner HUM-10, t1
+  00936653, msg 8a5d7fc3, SPL-7059). This supersedes d5d136053 for empty
+  bodies: the starter's "Paragraph text" placeholder under 1.1 and 1.1.1
+  now shows only when the box is opened. Test:
+  `csi-spl-wui/tests/e2e/workspace-doc-empty-heading-gap.test.mjs`.
 - **Grid view**: spreadsheet-like rows (outline number, title, body,
   attrs columns), inline edit, filter, sort; structure ops from the row menu.
 - **Print (D-Q2)**: print branch is one subtree read rendered with standard

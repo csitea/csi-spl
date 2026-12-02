@@ -382,8 +382,9 @@ const state = ref<'loading' | 'ready' | 'failed'>('loading')
 const busy = ref(false)
 /* Qto's "open as doc": one branch shown alone ('' = the whole document) */
 const branch = ref('')
-/** paragraph text is optional at every level; level 1 shows none until asked (owner msgs 9debc0df, ab5b890e) */
-const paraShown = (it: DocItem) => it.depth > 1 || Boolean(it.body) || paraOpen.has(it.id)
+/** paragraph text is optional at every level: an empty or blank body shows no box until asked, at any
+    depth, so the next heading follows closely (owner msgs 9debc0df, ab5b890e; 8a5d7fc3, SPL-7059) */
+const paraShown = (it: DocItem) => Boolean(it.body.trim()) || paraOpen.has(it.id)
 const docTitleEl = ref<HTMLElement | null>(null)
 /* the hidden image file picker */
 const fileEl = ref<HTMLInputElement | null>(null)
@@ -799,7 +800,7 @@ defineExpose({ exportDoc, empty })
   font-weight: 700;
   line-height: 1.5;
 }
-/* a level-1 section starts without a paragraph (owner msg 9debc0df); a click under the heading or "Add paragraph" opens one */
+/* a section with no text has no paragraph box (owner msgs 9debc0df, 8a5d7fc3); a click under the heading or "Add paragraph" opens one */
 .wsdoc__body--closed:not(:focus) { block-size: 0.75rem; min-height: 0; padding-block: 0; cursor: text; }
 .wsdoc__body {
   margin-top: 2px;

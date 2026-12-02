@@ -208,8 +208,9 @@ try {
   ok('Esc closes the modal and creates nothing', !afterEsc.open && afterEsc.n === before, { before, afterEsc })
 
   /* a new document never starts from nothing (t1 519a4ee9): its title, then
-     the starter headings 1 / 1.1 / 1.1.1 as placeholders, a paragraph
-     placeholder under levels 2 and 3 only */
+     the starter headings 1 / 1.1 / 1.1.1 as placeholders; an empty heading
+     shows no paragraph box at any level until it is opened (owner msg
+     8a5d7fc3, SPL-7059; it was a placeholder under levels 2 and 3) */
   await newDoc(p, 'E2E outline', 'What the e2e outline is for')
   let got = await outlineIs(p, 'doc', ['1', '1.1', '1.1.1'])
   const starter = await p.evaluate(() => ({
@@ -227,7 +228,7 @@ try {
   ok('the new document opens and its meta description is saved with it', desc === 'What the e2e outline is for', { opened, desc })
   ok('CONTROL: a document made without one has an empty description', bareDesc === '', { bareDesc })
   ok('a new document opens with its title and the starter outline', JSON.stringify(got) === JSON.stringify(['1', '1.1', '1.1.1'])
-    && starter.title === 'E2E outline' && JSON.stringify(starter.rows) === JSON.stringify([['Heading 1', ''], ['Heading 1.1', 'Paragraph text'], ['Heading 1.1.1', 'Paragraph text']]), { got, starter })
+    && starter.title === 'E2E outline' && JSON.stringify(starter.rows) === JSON.stringify([['Heading 1', ''], ['Heading 1.1', ''], ['Heading 1.1.1', '']]), { got, starter })
 
   /* every section action is on the title's right-click, and on Qto's dots */
   const opsOf = () => p.$$eval('[data-testid^="ws-doc-menu-"][role=menuitem]', (l) => l.map((e) => e.dataset.testid.replace('ws-doc-menu-', '')))
@@ -243,7 +244,7 @@ try {
   const labels = await p.$$eval('[data-testid^="ws-doc-menu-"][role=menuitem]', (l) => l.map((e) => e.textContent.trim()))
   await p.keyboard.press('Escape')
   ok('right-click on a title opens the section menu, Add paragraph first on level 1', rightOps[0] === 'add_paragraph' && rightOps.includes('outdent') && rightOps.includes('indent') && rightOps.includes('delete'), rightOps)
-  ok('Qto\'s dots open the same menu; Promote / Demote are the labels', dotOps.includes('add_child') && !dotOps.includes('add_paragraph') && labels.some((l) => l.startsWith('Promote')) && labels.some((l) => l.startsWith('Demote')), { dotOps, labels })
+  ok('Qto\'s dots open the same menu, Add paragraph on an empty level 2 too (SPL-7059); Promote / Demote are the labels', dotOps.includes('add_child') && dotOps.includes('add_paragraph') && labels.some((l) => l.startsWith('Promote')) && labels.some((l) => l.startsWith('Demote')), { dotOps, labels })
 
   /* the starter is the user's to overwrite or remove: delete it, then the empty state */
   await del(p, 'doc', '')

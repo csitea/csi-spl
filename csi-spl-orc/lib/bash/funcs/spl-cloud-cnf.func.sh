@@ -96,14 +96,23 @@ spl_cloud_cnf_locate() {
 
 # spl_box_key <key>: a key of the box config: the environment, else that key
 # in $SPOOL_BOX_ENV, else <live spool root>/box.env (under SPOOL_TEST=1 only a
-# named SPOOL_BOX_ENV), else empty. KEY=VALUE lines, never sourced.
+# named SPOOL_BOX_ENV), else empty. KEY=VALUE or export KEY=VALUE lines, never
+# sourced.
 spl_box_key() {
   local v="${!1:-}" f="${SPOOL_BOX_ENV:-${SPOOL_LIVE_ROOT:-/var/spool-hub}/box.env}" k val
   [[ "${SPOOL_TEST:-}" == 1 && -z "${SPOOL_BOX_ENV:-}" ]] && f=""
   if [[ -z "$v" && -r "$f" ]]; then
     while IFS='=' read -r k val || [[ -n "$k" ]]; do
+      k="${k#"${k%%[![:space:]]*}"}"
+      [[ "$k" == export[[:space:]]* ]] && k="${k#export}"
+      k="${k#"${k%%[![:space:]]*}"}"; k="${k%"${k##*[![:space:]]}"}"
       [[ "$k" == "$1" ]] || continue
-      val="${val%$'\r'}"; val="${val#\"}"; val="${val%\"}"; val="${val#\'}"; val="${val%\'}"
+      val="${val%$'\r'}"; val="${val%%#*}"
+      val="${val#"${val%%[![:space:]]*}"}"; val="${val%"${val##*[![:space:]]}"}"
+      case "$val" in
+        \"*\") [[ ${#val} -ge 2 ]] && val="${val#\"}" && val="${val%\"}" ;;
+        \'*\') [[ ${#val} -ge 2 ]] && val="${val#\'}" && val="${val%\'}" ;;
+      esac
       v="$val"
     done <"$f"
   fi

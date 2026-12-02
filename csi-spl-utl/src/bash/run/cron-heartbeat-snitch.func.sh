@@ -55,8 +55,8 @@
 #     csi-spl-orc/cnf/box-crons/box-crons.manifest when CRON_HB_CRONTAB_FILE is
 #     unset; "none" disables the manifest check).
 #   CRON_HB_MANIFEST_SKIP: comma/space-separated manifest row names intentionally
-#     not installed on this box (default BOX_CRONS_SKIP from env or
-#     $SPOOL_ROOT/box.env).
+#     not installed on this box (beats BOX_CRONS_SKIP; default BOX_CRONS_SKIP
+#     from env or ${SPOOL_LIVE_ROOT:-$SPOOL_ROOT}/box.env via spl_box_key).
 #   CRON_HB_STATE_DIR: state dir (default $SPL_STATE_DIR or ~/.local/state/csi-spl).
 #   CRON_HB_DIR: beat dir (default $CRON_HB_STATE_DIR/heartbeat).
 #   CRON_HB_GRACE_MIN_S: smallest grace in seconds (default 300, so a 1 min job
@@ -417,26 +417,20 @@ _chs_desk_tags() {
 }
 
 # _chs_manifest_skip: comma/space-separated row names opted out for this box
-# (CRON_HB_MANIFEST_SKIP, else BOX_CRONS_SKIP env, else BOX_CRONS_SKIP in box.env).
+# (CRON_HB_MANIFEST_SKIP, else BOX_CRONS_SKIP env, else BOX_CRONS_SKIP in
+# box.env via spl_box_key).
 _chs_manifest_skip() {
-  local raw="" benv="${SPOOL_BOX_ENV:-${SPOOL_ROOT:-/var/spool-hub}/box.env}" k val
   if [[ -n "${CRON_HB_MANIFEST_SKIP+x}" ]]; then
-    raw="$CRON_HB_MANIFEST_SKIP"
+    printf '%s' "$CRON_HB_MANIFEST_SKIP"
   elif [[ -n "${BOX_CRONS_SKIP+x}" ]]; then
-    raw="$BOX_CRONS_SKIP"
-  elif [[ "${SPOOL_TEST:-}" != 1 || -n "${SPOOL_BOX_ENV:-}" ]] \
-    && [[ -n "${SPOOL_BOX_ENV:-}" || -z "${CRON_HB_CRONTAB_FILE:-}" ]] \
-    && [[ -r "$benv" ]]; then
-    while IFS='=' read -r k val || [[ -n "$k" ]]; do
-      k="${k#export }"
-      [[ "$k" == BOX_CRONS_SKIP ]] || continue
-      val="${val%$'\r'}"; val="${val%%#*}"
-      val="${val#"${val%%[![:space:]]*}"}"; val="${val%"${val##*[![:space:]]}"}"
-      val="${val#\"}"; val="${val%\"}"; val="${val#\'}"; val="${val%\'}"
-      raw="$val"
-    done <"$benv"
+    printf '%s' "$BOX_CRONS_SKIP"
+  elif [[ -n "${SPOOL_BOX_ENV:-}" || -z "${CRON_HB_CRONTAB_FILE:-}" ]]; then
+    local cnf_lib
+    cnf_lib="$(dirname "${BASH_SOURCE[0]}")/../../../../csi-spl-orc/lib/bash/funcs/spl-cloud-cnf.func.sh"
+    # shellcheck disable=SC1090
+    declare -F spl_box_key >/dev/null || { [[ -r "$cnf_lib" ]] && source "$cnf_lib"; } || return 0
+    SPOOL_LIVE_ROOT="${SPOOL_LIVE_ROOT:-${SPOOL_ROOT:-/var/spool-hub}}" spl_box_key BOX_CRONS_SKIP
   fi
-  printf '%s' "$raw"
 }
 
 # _chs_missing_manifest: check box-crons.manifest rows against the installed

@@ -274,17 +274,24 @@ send_topic_kind() {  # TASK
   echo "$k"
 }
 
+# One probe, within SPOOL_TOPIC_KIND_PROBE_TIMEOUT s (default: the probe's
+# own per-desk SPOOL_TOPIC_KIND_TIMEOUT, 12, plus 3): a probe that hangs past
+# its own bound (a sudo hop, a desk lookup) exits 124 and the send goes with
+# the WARN line, as for any hub that cannot tell (SPL-7018).
 _send_topic_probe() {  # TASK
+  local lim="${SPOOL_TOPIC_KIND_PROBE_TIMEOUT:-}" t="${SPOOL_TOPIC_KIND_TIMEOUT:-12}"
+  [[ "$t" =~ ^[0-9]+$ ]] || t=12
+  [[ "$lim" =~ ^[1-9][0-9]*$ ]] || lim=$(( t + 3 ))
   if [ -n "${SPOOL_OWNER_TOPIC_CMD:-}" ]; then
     # shellcheck disable=SC2086 # a command line, split on purpose
-    $SPOOL_OWNER_TOPIC_CMD "$1"; return
+    timeout -k 2 "$lim" $SPOOL_OWNER_TOPIC_CMD "$1"; return
   fi
   local probe="$_here/spool-topic-kind.sh" du
   du="$(spool_desk_user)"
   if [ "$(id -un)" = "$du" ]; then
-    bash "$probe" --spool-root "$SPOOL_ROOT" "$1"
+    timeout -k 2 "$lim" bash "$probe" --spool-root "$SPOOL_ROOT" "$1"
   else
-    sudo -n -u "$du" -- bash "$probe" --spool-root "$SPOOL_ROOT" "$1"
+    timeout -k 2 "$lim" sudo -n -u "$du" -- bash "$probe" --spool-root "$SPOOL_ROOT" "$1"
   fi
 }
 

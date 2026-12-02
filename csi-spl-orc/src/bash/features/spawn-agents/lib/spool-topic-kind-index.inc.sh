@@ -117,13 +117,15 @@ _topic_kind_warm_list() {
 # ONE detached refresh run (flock -n on <index>.lock): PROBE_FN TASK prints
 # owner|agent (rc 0), or unknown (0 rows on every live desk; evicts a stale
 # agent entry, never an owner one). Empty output on non-zero rc (hub down,
-# timeout) leaves existing entries alone. Every fd is redirected: a caller's
-# $(...) never waits for it.
+# timeout) leaves existing entries alone. Fds 0-2 are redirected and every
+# other inherited fd is closed (spool_close_fds, SPL-7018): neither a caller's
+# $(...) nor its `2>&1 | ...` pipe waits for it.
 topic_kind_index_refresh_bg() {  # PROBE_FN
   local f probe="$1" k rc t
   f="$(_topic_kind_idx)"
   [ -d "${f%/*}" ] || return 0
   (
+    spool_close_fds
     exec 9>>"$f.lock" || exit 0
     chmod 0664 "$f.lock" 2>/dev/null
     flock -n 9 || exit 0

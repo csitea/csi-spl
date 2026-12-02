@@ -321,6 +321,24 @@ What they do now:
   never touching `owner`).
 - Refusals and their messages are unchanged (the existing guard tests,
   `test-spool-send-wrong-box.sh` and `test-spool-send-owner-topic.sh`).
+- **The send returns in bounded time (SPL-7018).** Two bounds hold the
+  caller's wait, whatever the probe does:
+  - *The probe has a time bound.* Every `spool-topic-kind.sh` run of the
+    guard (on the send path and in the refresh) runs under `timeout`,
+    `SPOOL_TOPIC_KIND_PROBE_TIMEOUT` s (default: the probe's own per-desk
+    `SPOOL_TOPIC_KIND_TIMEOUT`, 12, plus 3 = 15 s). A probe past it exits
+    124: the send goes with the WARN line and the index is not written, as
+    for any hub that cannot tell.
+  - *The detached refreshes hold no fd of the caller.* Both refreshes (lane
+    map and topic kind) are forks, not execs, so they inherited every fd of
+    `spool-send.sh`, among them the copy of stderr bash keeps on fd 10 while
+    it runs `$(send_topic_kind ... 2>/dev/null)`. A caller reading
+    `spool-send.sh ... 2>&1 | tail -1` then waited for the refresh to end:
+    measured by c-001 on 2026-12-01, n=3, the message relayed within seconds
+    and the caller hit its 100..120 s tool timeout, the refresh (PPID 1)
+    holding the caller's pipe on fd 10. Each refresh now closes every fd
+    above 2 first (`spool_close_fds` in `lib/spool-env.inc.sh`) and keeps
+    only its own lock fd 9.
 
 Measured by `spawn-agents/tests/test-spool-send-guard-latency.sh` (stub map and
 probe that block until released): with an expired cache and a stale index
@@ -328,7 +346,13 @@ entry a send makes 0 lane-map reads and 0 probes on the path, and n=20
 same-box sends run at p95 under 300 ms, or under the guard-free control's
 p95 + 500 ms on a loaded box (an additive allowance: a synchronous probe of
 ~1.4 s still fails it). On the parent commit the same test waits on both
-stubs.
+stubs. Its section 6 (SPL-7018) pipes `2>&1 | tail -1` with a probe that
+hangs 40 s: a stale index entry returns in under 10 s (281 ms) with the
+refresh's probe still hanging, and a topic the index does not hold returns
+within the 2 s bound it sets (2,261 ms) with the WARN; both messages are
+delivered. Red controls: without `spool_close_fds` in the refresh the first
+caller waits 15,176 ms (the refresh probe's own bound), without the timeout
+the second waits 41,163 ms.
 
 ## 1. Requirements
 

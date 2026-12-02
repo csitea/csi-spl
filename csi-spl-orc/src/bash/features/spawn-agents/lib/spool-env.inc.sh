@@ -453,6 +453,23 @@ spool_cli_timeout() {  # SECS ARGS...
   GOMAXPROCS="${GOMAXPROCS:-1}" timeout "$secs" "$SPOOL_BIN" "$@"
 }
 
+# Close every fd above 2 of the calling (sub)shell except the KEEP ones. A
+# detached `( ... ) </dev/null >/dev/null 2>&1 &` is a fork, not an exec, so
+# it keeps every other fd of its parent: among them the copy of stderr bash
+# holds on fd 10+ while it runs `$(fn 2>/dev/null)`. A refresh that keeps it
+# holds a caller's `2>&1 | tail -1` pipe open until it ends: spool-send.sh
+# returned in ms and its caller waited minutes (SPL-7018, n=3 on 2026-12-01).
+# Call it first thing in the detached subshell.
+spool_close_fds() {  # [KEEP_FD ...]
+  local p fd k
+  for p in /proc/"$BASHPID"/fd/*; do
+    fd="${p##*/}"
+    [[ "$fd" =~ ^[0-9]+$ ]] && [ "$fd" -gt 2 ] || continue
+    for k in "$@"; do [ "$fd" = "$k" ] && continue 2; done
+    eval "exec $fd>&-"
+  done
+}
+
 spool_env_resolve() {
   # exit, not return: callers source this and run unchecked, so a refusal that
   # returned would fall through to the send it exists to stop.

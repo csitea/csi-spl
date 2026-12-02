@@ -86,13 +86,15 @@ send_box_map_read() {
 }
 
 # ONE detached refresh of the cache: a second one while it runs is a no-op
-# (flock -n), and so is one that finds the cache fresh again. Every fd is
-# redirected: a caller's $(...) never waits for it.
+# (flock -n), and so is one that finds the cache fresh again. Fds 0-2 are
+# redirected and every other inherited fd is closed (spool_close_fds,
+# SPL-7018): no caller's $(...) or pipe waits for it.
 send_box_map_refresh_bg() {
   local c
   c="$(_send_box_cache)"
   [ -d "${c%/*}" ] || return 0
   (
+    spool_close_fds
     exec 9>>"$c.lock" || exit 0
     chmod 0664 "$c.lock" 2>/dev/null
     flock -n 9 || exit 0

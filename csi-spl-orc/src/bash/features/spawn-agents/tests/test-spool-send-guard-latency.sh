@@ -8,6 +8,8 @@
 # The refusals stay: an owner topic in the index, a wrong
 # box (re-read once, on a stale cache only). A FAKE lane map, a FAKE probe,
 # no hub. Red control: the parent commit's scripts wait on both stubs.
+# Section 6 (SPL-7018): a caller piping `2>&1 | ...` gets EOF in under 10 s
+# with a hung probe, on the refresh path and on the bounded probe path.
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.inc.sh"
 # shellcheck source=../../../tests/wait-event.inc.sh
@@ -174,6 +176,52 @@ eq "5. topic_kind_index_del never removes an owner line" owner "$(
   . "$T_FEAT/lib/spool-topic-kind-index.inc.sh"
   topic_kind_index_del "$O" && topic_kind_index_get "$O" | cut -d' ' -f1
 )"
+wait_event 10 env_idle "SPOOL_ROOT=$SPOOL_ROOT"
+
+# ---- 6. a caller that pipes 2>&1 is never held by the guard (SPL-7018) -------
+# c-001 on a fleet box, 2026-12-01, n=3: `spool-send.sh ... 2>&1 | tail -1` hit its 120 s
+# tool timeout after the message was relayed: the detached refresh kept bash's
+# saved stderr (fd 10 of `$(send_topic_kind ... 2>/dev/null)`), the caller's
+# pipe. The stub hangs HANG_S s (a fixture playing a hung probe); the caller
+# must get EOF in under 10 s with the message delivered. Red control: drop
+# spool_close_fds from the refresh (6a) or the timeout from the probe (6b),
+# and the caller waits the whole HANG_S.
+HANG_S=40
+cat >"$T_TMP/probe-hang" <<SH
+#!/usr/bin/env bash
+echo "\$1" >>"$T_TMP/hang.calls"
+for _ in \$(seq $(( HANG_S * 10 ))); do [ -e "$T_TMP/release-hang" ] && break; sleep 0.1; done
+echo agent
+SH
+chmod +x "$T_TMP/probe-hang"
+n_hang() { grep -c . "$T_TMP/hang.calls" 2>/dev/null || true; }
+piped_send() {  # TASK: "<rc of spool-send> <ms until the caller's pipe closed>"; output in piped.out
+  local t0 rc
+  t0="$(ms)"
+  rc="$( { bash "$SS" --from c-370 --to c-346@box-a --kind note --task "$1" --body go --no-poke 2>&1; echo "rc=$?"; } |
+    tee "$T_TMP/piped.out" | tail -1 | sed -n 's/^rc=//p')"
+  echo "$rc $(( $(ms) - t0 ))"
+}
+inbox_n() { find "$SPOOL_ROOT/c-346/inbox" -name '*.json' | wc -l; }
+rm -f "$T_TMP/release-hang" "$T_TMP/hang.calls"
+before="$(inbox_n)"
+printf '%s\tagent\t%s\tseen\n' "$A" $(( $(date +%s) - 900 )) >"$D/topic-kind.idx"
+read -r rc dt < <(SPOOL_OWNER_TOPIC_CMD="$T_TMP/probe-hang" piped_send "$A")
+eq "6a. stale agent entry, hung refresh probe: sent, exit 0" 0 "$rc"
+check "6a. ... the caller's 2>&1 pipe closed in under 10 s (took ${dt} ms, probe hangs ${HANG_S} s)" test "$dt" -lt 10000
+eq "6a. ... one message delivered" $(( before + 1 )) "$(inbox_n)"
+wait_event 5 test -s "$T_TMP/hang.calls"
+eq "6a. ... the topic probed once, by the detached refresh" 1 "$(n_hang)"
+check "6a. ... while that probe still hangs" test ! -e "$T_TMP/release-hang"
+before="$(inbox_n)"
+C=66666666-7777-4888-8999-aaaaaaaaaaaa   # not in the index: probed on the path
+read -r rc dt < <(SPOOL_OWNER_TOPIC_CMD="$T_TMP/probe-hang" SPOOL_TOPIC_KIND_PROBE_TIMEOUT=2 piped_send "$C")
+eq "6b. absent topic, hung probe on the path: sent, exit 0" 0 "$rc"
+check "6b. ... within the 2 s bound plus margin, under 10 s (took ${dt} ms)" test "$dt" -lt 10000
+has "6b. ... with the WARN (no hub answer)" "cannot tell whether ${C} is an owner topic" "$(cat "$T_TMP/piped.out")"
+eq "6b. ... one message delivered" $(( before + 1 )) "$(inbox_n)"
+hasnt "6b. ... and nothing written to the index" "$C" "$(cat "$D/topic-kind.idx")"
+touch "$T_TMP/release-hang"
 wait_event 10 env_idle "SPOOL_ROOT=$SPOOL_ROOT"
 
 t_done

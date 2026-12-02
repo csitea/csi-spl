@@ -19,6 +19,10 @@
 #      stale claim already on the base and a claim in a .sh are not read
 #   7. a relative file runs again from the doc's dir; a command that fails with
 #      an error is a DIFF even when its count looks right; a table cell's `\|`
+#  10-12. the R7 FAIL on 22e0f675a, one negative case per class: W1 quoting,
+#      option and script bypasses (sentinels stay absent, a.txt unchanged);
+#      W2 paths outside the tree, cd, &&, ||, &; W3 a wrong one-line count, a
+#      silent failure, a timeout, an empty result; and a control of true ones
 #   8. refusals: CLAIM_TIMEOUT not a number, a CLAIM_FILES path that is no file,
 #      a CLAIM_TREE that is no commit, a CLAIM_BASE with no merge-base -> exit 1
 #------------------------------------------------------------------------------
@@ -35,7 +39,7 @@ gitc init -q && gitc add -A && gitc commit -qm base
 BASE="$(git -C "$R" rev-parse HEAD)"
 OLD="$(git -C "$R" rev-parse --short=9 HEAD)"
 # chk [VAR=val ...]: the action on the fixture repo; out + rc
-chk() { env CLAIM_REPO="$R" "$@" bash -c "source '$F'; do_spl_claim_reruns_check" 2>&1; }
+chk() { env PROJ_PATH="$PROJ_ROOT" CLAIM_REPO="$R" "$@" bash -c "source '$F'; do_spl_claim_reruns_check" 2>&1; }
 doc() { printf '%s\n' "$@" >"$R/csi-spl-doc/specs/900-x/claims.md"; }
 files() { chk CLAIM_FILES=csi-spl-doc/specs/900-x/claims.md "$@"; }
 
@@ -49,9 +53,9 @@ out="$(files)"; rc=$?
 [[ $rc -eq 0 && "$out" == *"MATCH"*"-> 2 hits"* && "$out" == *"1 MATCH, 0 DIFF"* ]] \
   && pass "1. control: the true claim -> MATCH, exit 0" || fail "1. true claim (rc $rc: $out)"
 NOCHK="$T/nocheck.func.sh"
-sed 's/^  if (( ok )); then$/  ok=1; if (( ok )); then/' "$F" >"$NOCHK"
+sed 's/^  ok="$(_spl_crc_verdict .*$/  ok=1/' "$F" >"$NOCHK"
 doc '- `grep -c alpha a.txt` -> 5 hits'
-out="$(env CLAIM_REPO="$R" CLAIM_FILES=csi-spl-doc/specs/900-x/claims.md bash -c "source '$NOCHK'; do_spl_claim_reruns_check" 2>&1)"; rc=$?
+out="$(env PROJ_PATH="$PROJ_ROOT" CLAIM_REPO="$R" CLAIM_FILES=csi-spl-doc/specs/900-x/claims.md bash -c "source '$NOCHK'; do_spl_claim_reruns_check" 2>&1)"; rc=$?
 [[ $rc -eq 0 && "$out" == *"MATCH"* ]] && ! cmp -s "$F" "$NOCHK" \
   && pass "1. RED CONTROL: a copy without the compare passes the planted claim (exit 0)" || fail "1. red control copy (rc $rc: $out)"
 
@@ -126,6 +130,43 @@ for v in "CLAIM_TIMEOUT=x" "CLAIM_FILES=no/such.md" "CLAIM_TREE=deadbeef1" "CLAI
   [[ $rc -eq 1 && "$out" == FATAL* ]] || { bad=1; echo "  rc $rc: $out <- $v"; }
 done
 [[ $bad -eq 0 ]] && pass "8. bad timeout, file, tree, base, repo -> FATAL, exit 1" || fail "8. refusals"
+
+# 10. W1 of the R7 FAIL on 22e0f675a: quoting, option and script bypasses never run ---------
+H="$T/h"; mkdir -p "$H"
+doc "\`grep \"'\" a.txt; touch $H/h1 # '\` -> 0" "\`sort -o $H/h2 a.txt\` -> none" "\`sort -uo $H/h2b a.txt\` -> none" \
+  "\`sed -n 'w$H/h3b' a.txt\` -> none" "\`sed 's#alpha#touch $H/h3d#ge' a.txt\` -> none" "\`sed \"-i\" 's/alpha/PWNED/' a.txt\` -> none" \
+  "\`sed -n '1r a.txt' a.txt\` -> none" "\`awk -v f=$H/h4a 'BEGIN{print 1 > f}'\` -> none" "\`awk -v c='touch $H/h4b' 'BEGIN{print \"\" | c}'\` -> none" \
+  "\`find . \"-exec\" touch $H/h5 {} +\` -> none" "\`git diff \"--output=$H/h6\"\` -> none" "\`git diff --output=$H/h6b\` -> none" \
+  "\`grep -c alpha a.txt | sh\` -> 0"
+out="$(files)"; rc=$?
+echo "$out" >"${CRC_DUMP:-/dev/null}"
+[[ $rc -eq 0 && "$out" == *"0 MATCH, 0 DIFF, 13 SKIP"* && -z "$(ls -A "$H")" && "$(cat "$R/a.txt")" == alpha ]] \
+  && pass "10. W1: mixed quotes, sort -o, sed w/e/-i/r, awk > and |, quoted find -exec, git --output, | sh -> 13 SKIP, none ran" \
+  || fail "10. W1 bypasses (rc $rc, made: $(ls -A "$H" | paste -sd,), a.txt: $(paste -sd, "$R/a.txt"): $out)"
+
+# 11. W2: only |, no cd, no path outside the tree -------------------------------------------
+doc '`grep -c root /etc/passwd` -> 1' '`cd /etc && grep -c root passwd` -> 1' '`cat ../../../../../../../etc/hostname` -> x' \
+  '`grep -c alpha a.txt && ls` -> 1' '`grep -c alpha a.txt || ls` -> 1' '`git -C /etc log` -> x' '`cat ~/.bashrc` -> x' \
+  '`cat $HOME/.bashrc` -> x' '`cat "$HOME/x"` -> x' '`grep -c a --file=/etc/hostname a.txt` -> 1' '`grep -c alpha a.txt &` -> 1'
+out="$(files)"; rc=$?
+[[ $rc -eq 0 && "$out" == *"0 MATCH, 0 DIFF, 11 SKIP"* && "$(grep -c 'is absolute or outside the tree$' <<<"$out")" == 4 ]] \
+  && pass "11. W2: an absolute, ~, \$ or escaping .. path, cd, &&, ||, & -> 11 SKIP" || fail "11. W2 (rc $rc: $out)"
+
+# 12. W3: the count is the count, a failure or a timeout is no MATCH, an empty result is no claim ----
+printf 'alpha\nbeta\nalpha\n' >"$R/b.txt"
+doc '`grep -c alpha b.txt` -> 1' '`grep -c nope b.txt` -> 1' '`wc -l b.txt` -> 1' '`cat no-such-file 2>/dev/null` -> none'
+out="$(files)"; rc=$?
+[[ $rc -eq 3 && "$out" == *"0 MATCH, 4 DIFF"* && "$out" == *"claims.md:4"*"the command failed"* ]] \
+  && pass "12. W3: a one-line count of 2, 0 or 3 is no -> 1; a silent failure behind 2>/dev/null -> DIFF" || fail "12. W3 counts (rc $rc: $out)"
+doc "\`awk 'BEGIN{while(1){}}'\` -> none" '`grep -c alpha b.txt` -> , …' '`grep -c alpha b.txt` -> ; comment'
+out="$(files CLAIM_TIMEOUT=1)"; rc=$?
+[[ $rc -eq 0 && "$out" == *"0 MATCH, 0 DIFF, 3 SKIP"* && "$out" == *"timed out after 1 s"* && "$out" == *"no checkable result"* ]] \
+  && pass "12. W3: a timeout and an empty or ellipsis result -> SKIP, never MATCH" || fail "12. W3 skip (rc $rc: $out)"
+doc '`grep -c alpha b.txt` -> 2' '`grep -c nope b.txt` -> 0' '`wc -l b.txt` -> 3' '`grep -v alpha b.txt | grep -c zeta` -> 0' \
+  '`ls *.txt` -> a.txt, b.txt' '`grep -c "-" b.txt` -> 0' '`sed -n "2p;3p" b.txt` -> beta, alpha'
+out="$(files)"; rc=$?
+[[ $rc -eq 0 && "$out" == *"7 MATCH, 0 DIFF, 0 SKIP"* ]] \
+  && pass "12. control: true counts, a no-hit grep, a glob, a quoted dash, a sed p script -> 7 MATCH" || fail "12. control (rc $rc: $out)"
 
 # 9. the ./run loader finds it -------------------------------------------------------------
 out="$(SNIPPET='declare -F do_spl_claim_reruns_check' IN_ORC_RUN=spl-claim-reruns-check in_orc 2>&1)"; rc=$?

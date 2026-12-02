@@ -17,7 +17,7 @@ Fold every line, prove each fix, and send the reviewer a delta.
 
 | W/N id | file:line changed | commit | check command -> result |
 |---|---|---|---|
-| W1 | `spec.md:212` | `<sha>` | `` `<grep -c 'the old text' spec.md>` -> 0 `` |
+| W1 | `spec.md:212` | `<sha>` | `` `<command>` -> <result> `` |
 | N2 | none, declined: <why> | - | - |
 
 - Every W row carries a check: a read-only command and the result it gives on

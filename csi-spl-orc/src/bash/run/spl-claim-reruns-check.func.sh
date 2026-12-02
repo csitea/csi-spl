@@ -12,17 +12,24 @@
 # @description line names: a backticked 7..40-hex sha that is a commit (its
 # @description `git archive`, extracted to a temp dir), else CLAIM_TREE, else
 # @description the checkout as it is. File reads see that tree; a git command
-# @description reads the repo and names its own refs. Every pipeline segment
-# @description must be an allow-listed reader (grep, ls, wc, head, tail, cat,
-# @description sort, uniq, cut, tr, find, sed, awk, jq, git log/show/ls-tree/
-# @description ls-files/rev-parse/grep/diff/..., cd); anything else (a ./run
-# @description action, sudo, an env prefix, `$(`, a redirect other than
-# @description `2>/dev/null`) is `SKIP`, never run. The allow-list is a guard,
-# @description not a sandbox. (4) Prints MATCH or DIFF per claim: a result that
-# @description starts with a number N matches an output of N, an output whose
-# @description first word is N, or N non-empty output lines; `none` matches an
-# @description empty output; any other result matches when each of its
-# @description comma-separated items is in the output. (5) Flags a number with
+# @description reads the repo and names its own refs. No shell runs it:
+# @description src/bash/scripts/spl-claim-rerun.py splits it into words, runs
+# @description the stages of a `|` pipeline with no shell and refuses (`SKIP`,
+# @description never run) any other operator (`;`, `&&`, `||`, `&`, `<`, `>`,
+# @description parentheses), `$`, a backtick, a leading `~` or `#`, a path that is
+# @description absolute or leaves the tree, a stage that is no allow-listed
+# @description reader (grep, ls, wc, head, tail, cat, sort, uniq, cut, tr, find,
+# @description sed, awk, jq, git log/show/ls-tree/ls-files/rev-parse/grep/
+# @description diff/...) and a reader's writing or running options (sort -o,
+# @description find -exec, sed -i or a w/e/r script, awk > | system getline,
+# @description git --output/--ext-diff). `2>/dev/null` is dropped; the runner
+# @description keeps stderr. A guard, not a sandbox. A timeout is `SKIP`; a
+# @description stage that exits non-zero (a grep or git grep/diff: above 1) is a
+# @description DIFF. (4) Prints MATCH or DIFF per claim: a result that starts with
+# @description a number N matches a one-line output whose first word is N, else
+# @description N non-empty output lines; `none` matches an empty output; any
+# @description other result matches when each of its comma-separated items is in
+# @description the output, and is `SKIP` when no item is left. (5) Flags a number with
 # @description a count word (`12 files`, `3 of 7`, `53.1 %`) on a line with no
 # @description claim as `UNCHECKED` (no refusal). Exit 3 on any DIFF, 1 on a
 # @description bad parameter, else 0.
@@ -73,9 +80,10 @@ _spl_crc_diff_lines() {
     { echo "FATAL CLAIM_BASE '$base' has no merge-base with HEAD in $repo"; return 1; }
   git -C "$repo" -c core.quotepath=off diff -U0 --no-color --no-ext-diff "$mb" -- '*.md' 'csi-spl-doc/' |
     awk '
-      /^\+\+\+ / { p = substr($0, 5); sub(/^b\//, "", p); next }
+      /^\+\+\+ \/dev\/null/ { p = ""; next }
+      /^\+\+\+ b\// { p = substr($0, 7); next }
       /^@@ / { split($3, a, ","); n = substr(a[1], 2) + 0; next }
-      /^\+/ { printf "%s\x1f%d\x1f%s\n", p, n, substr($0, 2); n++ }'
+      /^\+/ && p != "" { printf "%s\x1f%d\x1f%s\n", p, n, substr($0, 2); n++ }'
   git -C "$repo" -c core.quotepath=off ls-files -z --others --exclude-standard -- '*.md' 'csi-spl-doc/' |
     while IFS= read -r -d '' f; do
       awk -v p="$f" '{ printf "%s\x1f%d\x1f%s\n", p, NR, $0 }' "$repo/$f"
@@ -117,7 +125,7 @@ _spl_crc_bare_number() {
 
 # _spl_crc_line <repo> <tmp> <path> <n> <text> - one verdict line per claim of the line
 _spl_crc_line() {
-  local repo="$1" tmp="$2" path="$3" n="$4" rest="$5" cmd res tree dir why rx
+  local repo="$1" tmp="$2" path="$3" n="$4" rest="$5" cmd res tree dir why rx st
   rx="$(_spl_crc_rx)"
   tree="$(_spl_crc_tree "$repo" "$rest")"
   while [[ "$rest" =~ $rx ]]; do
@@ -127,12 +135,16 @@ _spl_crc_line() {
     res="$(_spl_crc_trim "$res")"
     cmd="${cmd//\\|/|}"
     [[ "$cmd" =~ ^[A-Za-z./~_][^[:space:]]*[[:space:]] ]] || continue
-    if ! why="$(_spl_crc_readonly "$cmd")"; then
+    if ! why="$(_spl_crc_readonly "$repo" "$cmd")"; then
       echo "SKIP $path:$n \`$cmd\`: $why"; continue
     fi
     dir="$(_spl_crc_dir "$repo" "$tmp" "$tree")" || { echo "SKIP $path:$n \`$cmd\`: tree $tree not extracted"; continue; }
-    _spl_crc_rerun "$repo" "$dir" "$(dirname "$path")" "$cmd" "$tmp"
-    _spl_crc_compare "$path:$n" "$cmd" "$res" "$tmp/out" "$tmp/err"
+    st="$(_spl_crc_rerun "$repo" "$dir" "$(dirname "$path")" "$cmd" "$tmp")"
+    case "$st" in
+      timeout) echo "SKIP $path:$n \`$cmd\`: timed out after ${CLAIM_TIMEOUT:-20} s" ;;
+      refused) echo "SKIP $path:$n \`$cmd\`: $(head -1 "$tmp/err")" ;;
+      *) _spl_crc_compare "$path:$n" "$cmd" "$res" "$tmp" "$st" ;;
+    esac
   done
 }
 
@@ -179,117 +191,74 @@ _spl_crc_dir() {
   echo "$tmp/tree-$sha"
 }
 
-# _spl_crc_run <repo> <dir> <cmd> <tmp> - runs it in <dir>: stdout to <tmp>/out, stderr to <tmp>/err; its rc
-_spl_crc_run() {
-  local repo="$1" dir="$2" cmd="$3" tmp="$4" gd=()
-  [[ "$dir" == "$repo" ]] || gd=("GIT_DIR=$(git -C "$repo" rev-parse --absolute-git-dir)")
-  [[ -d "$dir" ]] || { echo "no dir $dir" >"$tmp/err"; : >"$tmp/out"; return 2; }
-  (cd "$dir" && env "${gd[@]}" GIT_PAGER=cat PAGER=cat GIT_OPTIONAL_LOCKS=0 \
-    timeout "${CLAIM_TIMEOUT:-20}" bash -o pipefail -c "$cmd" </dev/null >"$tmp/out" 2>"$tmp/err")
+# _spl_crc_py - the runner: tokenizes with no shell, checks each stage's argv, runs it shell-free
+_spl_crc_py() {
+  printf '%s' "${PROJ_PATH:-$(cd "${BASH_SOURCE[0]%/*}/../../.." && pwd)}/src/bash/scripts/spl-claim-rerun.py"
 }
 
-# _spl_crc_rerun <repo> <dir> <doc dir> <cmd> <tmp> - runs it at the tree's root; a run that fails with
-# an error (rc != 0 and stderr) runs again in the doc's own dir, where `grep -c x spec.md` names its file
-_spl_crc_rerun() {
-  local repo="$1" dir="$2" sub="$3" cmd="$4" tmp="$5"
-  rm -f "$tmp/failed"
-  _spl_crc_run "$repo" "$dir" "$cmd" "$tmp" && return 0
-  [[ -s "$tmp/err" ]] || return 0
-  if [[ "$sub" != "." ]]; then
-    _spl_crc_run "$repo" "$dir/$sub" "$cmd" "$tmp" && return 0
-    [[ -s "$tmp/err" ]] || return 0
-  fi
-  : >"$tmp/failed"
-  return 0
-}
-
-# _spl_crc_readonly <cmd> - true when every pipeline segment is an allow-listed reader; else prints why
+# _spl_crc_readonly <repo> <cmd> - true when every pipeline stage is an allow-listed reader; else prints why
 _spl_crc_readonly() {
-  local cmd="$1" bare seg
-  case "$cmd" in *'$('* | *'<('* | *'>('*) echo 'command substitution is not run'; return 1 ;; esac
-  bare="$(_spl_crc_unquoted "$cmd")"
-  bare="${bare//2>\/dev\/null/}"; bare="${bare//>\/dev\/null/}"
-  [[ "$bare" == *'>'* || "$bare" == *'<'* ]] && { echo 'a redirect is not run'; return 1; }
-  [[ "$bare" =~ (^|[^&])\&([^&]|$) || "$bare" == *';'* ]] && { echo 'only |, && and || join commands'; return 1; }
-  while IFS= read -r seg; do
-    _spl_crc_reader "$seg" "$cmd" || return 1
-  done < <(sed -E 's/\|\||&&|\|/\n/g' <<<"$bare")
-  return 0
+  python3 "$(_spl_crc_py)" check "$1" "$1" "$2"
 }
 
-# _spl_crc_unquoted <cmd> - the command with its quoted spans blanked
-_spl_crc_unquoted() {
-  sed -E "s/'[^']*'/''/g; s/\"([^\"\\\\]|\\\\.)*\"/\"\"/g" <<<"$1"
+# _spl_crc_run <repo> <root> <dir> <cmd> <tmp> - runs it in <dir>: stdout to <tmp>/out, stderr to
+# <tmp>/err; rc 0 clean, 1 failed, 124 timed out, 2 refused
+_spl_crc_run() {
+  local repo="$1" root="$2" dir="$3" cmd="$4" tmp="$5" gd=()
+  [[ "$root" == "$repo" ]] || gd=("GIT_DIR=$(git -C "$repo" rev-parse --absolute-git-dir)")
+  [[ -d "$dir" ]] || { echo "no dir $dir" >"$tmp/err"; : >"$tmp/out"; return 1; }
+  env "${gd[@]}" python3 "$(_spl_crc_py)" run "$root" "$dir" "${CLAIM_TIMEOUT:-20}" "$tmp/out" "$tmp/err" "$cmd"
 }
 
-# _spl_crc_reader <segment, quotes blanked> <whole command> - true when the segment starts with an
-# allow-listed reader; a find, sed or awk is checked on the whole command, its quoted script included
-_spl_crc_reader() {
-  local seg="$1" cmd="$2" w
-  read -r -a w <<<"$seg"
-  (( ${#w[@]} > 0 )) || { echo 'an empty pipeline segment'; return 1; }
-  case "${w[0]}" in
-    head | tail | grep | egrep | fgrep | ls | wc | cat | sort | uniq | cut | tr | comm | nl | tac | \
-      paste | basename | dirname | realpath | readlink | stat | du | jq | cd) return 0 ;;
-    find) [[ "$cmd" =~ [[:space:]]-(delete|exec|execdir|ok|okdir|fprint|fprint0|fprintf|fls)([[:space:]]|$) ]] &&
-      { echo 'find may not write or run'; return 1; }; return 0 ;;
-    sed) _spl_crc_sed "$cmd"; return $? ;;
-    awk) [[ "$cmd" =~ system|getline|\>[[:space:]]*\"|\|[[:space:]]*\" ]] && { echo 'awk may not write or run'; return 1; }; return 0 ;;
-    git) _spl_crc_git "${w[@]:1}"; return $? ;;
-  esac
-  echo "'${w[0]}' is not an allow-listed reader"
-  return 1
-}
-
-# _spl_crc_sed <command> - true for a sed with no in-place edit and no w / W / e command
-_spl_crc_sed() {
-  [[ "$1" =~ [[:space:]](-i|--in-place|-[a-zA-Z]*i) || "$1" =~ [[:space:]\'/\;\}0-9][wWe]([[:space:]]|\'|$) ]] &&
-    { echo 'sed may not write or run'; return 1; }
-  return 0
-}
-
-# _spl_crc_git <args> - true for a read-only git subcommand (after -C <dir> / --no-pager)
-_spl_crc_git() {
-  while (( $# > 0 )); do
-    case "$1" in
-      -C) shift 2 ;;
-      --no-pager) shift ;;
-      log | show | ls-tree | ls-files | rev-parse | grep | diff | cat-file | merge-base | rev-list | blame | \
-        shortlog | describe | for-each-ref | count-objects | name-rev)
-        [[ " $* " == *' --output'* ]] && { echo 'git --output writes'; return 1; }
-        return 0 ;;
-      *) echo "'git $1' is not an allow-listed reader"; return 1 ;;
-    esac
-  done
-  echo 'git with no subcommand'; return 1
-}
-
-# _spl_crc_compare <where> <cmd> <claimed> <out file> <err file> - prints MATCH or DIFF; a run that
-# failed with an error is a DIFF whatever it printed
-_spl_crc_compare() {
-  local where="$1" cmd="$2" want="$3" got n item ok=1 first lines
-  got="$(sed -E 's/\r$//; s/[[:space:]]+$//' "$4")"
-  lines="$(grep -c . <<<"$got")"
-  first="$(head -1 <<<"$got")"
-  if [[ -s "$5" && -e "${5%/*}/failed" ]]; then
-    rm -f "${5%/*}/failed"
-    echo "DIFF $where \`$cmd\` -> $want (the command failed: $(head -1 "$5" | cut -c1-160))"; return 0
+# _spl_crc_rerun <repo> <root> <doc dir> <cmd> <tmp> - runs it at the tree's root; a failed run runs
+# (or was refused for a path) again in the doc's own dir, where `grep -c x spec.md` names its file. Prints ok, failed, timeout or refused
+_spl_crc_rerun() {
+  local repo="$1" root="$2" sub="$3" cmd="$4" tmp="$5" rc
+  _spl_crc_run "$repo" "$root" "$root" "$cmd" "$tmp"; rc=$?
+  if (( rc == 1 || rc == 2 )) && [[ "$sub" != "." ]]; then
+    _spl_crc_run "$repo" "$root" "$root/$sub" "$cmd" "$tmp"; rc=$?
   fi
+  case "$rc" in 0) echo ok ;; 124) echo timeout ;; 2) echo refused ;; *) echo failed ;; esac
+}
+
+# _spl_crc_compare <where> <cmd> <claimed> <tmp> <ok|failed> - prints MATCH, DIFF or SKIP (no
+# checkable result); a run that failed is a DIFF whatever it printed
+_spl_crc_compare() {
+  local where="$1" cmd="$2" want="$3" tmp="$4" got lines ok
+  got="$(sed -E 's/\r$//; s/[[:space:]]+$//' "$tmp/out")"
+  lines="$(grep -c . <<<"$got")"
+  if [[ "$5" == failed ]]; then
+    echo "DIFF $where \`$cmd\` -> $want (the command failed: $(head -1 "$tmp/err" | cut -c1-160))"; return 0
+  fi
+  ok="$(_spl_crc_verdict "$want" "$got" "$lines")"
+  case "$ok" in
+    1) echo "MATCH $where \`$cmd\` -> $want" ;;
+    0) echo "DIFF $where \`$cmd\` -> $want (got $lines line(s): $(head -3 <<<"$got" | paste -sd'|' | cut -c1-160))" ;;
+    *) echo "SKIP $where \`$cmd\`: no checkable result after the arrow" ;;
+  esac
+}
+
+# _spl_crc_verdict <claimed> <output> <non-empty lines> - 1 match, 0 differ, - nothing to check. A
+# number N: a one-line output whose first word is a number must be N, else N non-empty lines
+_spl_crc_verdict() {
+  local want="$1" got="$2" lines="$3" first item n checked=0
+  first="$(head -1 <<<"$got")"; first="${first%%[[:space:]]*}"
   if [[ "$want" =~ ^([0-9]+)([[:space:]]|$) ]]; then
     n="${BASH_REMATCH[1]}"
-    [[ "$got" == "$n" || "${first%%[[:space:]]*}" == "$n" || "$lines" == "$n" ]] || ok=0
-  elif [[ "${want,,}" =~ ^(none|nothing|empty|\(none\)|\(empty\)|no[[:space:]]output)$ ]]; then
-    [[ -z "$got" ]] || ok=0
-  else
-    while IFS= read -r item; do
-      item="$(_spl_crc_trim "$item")"
-      [[ -z "$item" || "$item" == '...' || "$item" == '…' ]] && continue
-      [[ "$got" == *"$item"* ]] || { ok=0; break; }
-    done < <(tr ',' '\n' <<<"$want")
+    if (( lines == 1 )) && [[ "$first" =~ ^[0-9]+$ ]]; then
+      [[ "$first" == "$n" ]] && echo 1 || echo 0
+    else
+      [[ "$lines" == "$n" ]] && echo 1 || echo 0
+    fi; return 0
   fi
-  if (( ok )); then
-    echo "MATCH $where \`$cmd\` -> $want"
-  else
-    echo "DIFF $where \`$cmd\` -> $want (got $lines line(s): $(head -3 <<<"$got" | paste -sd'|' | cut -c1-160))"
+  if [[ "${want,,}" =~ ^(none|nothing|empty|\(none\)|\(empty\)|no[[:space:]]output)$ ]]; then
+    [[ -z "$got" ]] && echo 1 || echo 0; return 0
   fi
+  while IFS= read -r item; do
+    item="$(_spl_crc_trim "$item")"
+    [[ -z "$item" || "$item" == '...' || "$item" == '…' ]] && continue
+    checked=$((checked + 1))
+    [[ "$got" == *"$item"* ]] || { echo 0; return 0; }
+  done < <(tr ',' '\n' <<<"$want")
+  (( checked > 0 )) && echo 1 || echo -
 }

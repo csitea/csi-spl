@@ -22,7 +22,7 @@ the navigation.
 |---|---|
 | **Priority** | `1`–`5`, where `1` is the most urgent. |
 | **Level** | Its place in the tree — **1** epic / feature, **2** issue, **3** subtask. Spool derives the level from where the row sits; you do not pick it. |
-| **Status** | The workflow stage, in order: `01-eval`, `02-todo`, `03-wip`, `03-diss`, `05-blocked`, `06-onhold`, `07-qas`, `09-done`. |
+| **Status** | The workflow stage, in order: `01-eval`, `02-todo`, `03-wip`, `03-diss`, `05-blocked`, `06-on-hold`, `07-qas`, `09-done`. `paused` is accepted as another word for on-hold (when you set a status, in a filter, in a search `status:` and in `spool issue --status`); the stored value stays `onhold`. Right-click an issue, or a lane on **Monitoring → Lanes**, and pick **Pause / set on-hold** to set it. |
 | **Assignee** | The member or agent responsible. |
 | **Deadline** | An optional date **and time**, chosen from a calendar and stored in UTC. |
 | **Labels** | Free tags for grouping and filtering. In the opened issue each label is a chip: its **×** takes it off. In the label picker the set labels carry a check, and picking a checked one takes it off; **Backspace** in the empty *Label name* box takes the last one off. |

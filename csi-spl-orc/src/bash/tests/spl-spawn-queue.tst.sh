@@ -603,8 +603,22 @@ r4="$(listrow "$A4")"
 out="$(on pc do_spl_spawn_queue 2>&1)"
 grep -qE "^1/1 +3 +bug +${A4:0:8} +c-002@box-desk .*claude:hub-pg-split .*SPAWN REQUEST perf5" <<<"$out" &&
   pass "do_spl_spawn_queue: POS, PRIO, CLASS, ask, sender, placement and summary" || fail "queue view: $out"
-grep -qE "^WAIT ${A4:0:8} waiting: claude weekly >= 90% on box-a, box-b \(held 0m ago\)$" <<<"$out" &&
-  pass "do_spl_spawn_queue: the held ask shows why it waits (SPL-2035)" || fail "queue wait: $out"
+grep -qE "^WAIT ${A4:0:8} waiting: claude weekly >= 90% on box-a, box-b \(as of [0-9]{2}:[0-9]{2}Z, held 0m ago\)$" <<<"$out" &&
+  pass "do_spl_spawn_queue: the held ask shows why it waits and when that was read (SPL-2035, SPL-7096)" || fail "queue wait: $out"
+# SPL-7096: a line written 200 min ago ("usage read 4m ago" then) is STALE
+# with its read time and the file's age, never a live reading; the fresh one
+# above reads as before. CONTROL: SPAWN_QUEUE_WAIT_STALE_MIN=300 -> not stale.
+W7096="$T/pc/spool/asks/.place.wait"; cp "$W7096" "$W7096.keep"
+AT7096=$(( $(date +%s) - 12000 ))
+printf '%s\t%s\t%s\n' "$A4" "$AT7096" "no box to start claude on: [box-a 100% usage read 4m ago]" >"$W7096"
+touch -d "@$AT7096" "$W7096"
+out="$(on pc do_spl_spawn_queue SPAWN_QUEUE_SHARE=0 2>&1)"
+grep -qxF "WAIT ${A4:0:8} STALE no box to start claude on: [box-a 100% usage read 4m ago] (as of $(date -u -d "@$AT7096" +%H:%MZ), 200m ago, past the 15m mark: not a live reading; .place.wait written 200m ago)" <<<"$out" &&
+  pass "SPL-7096: a WAIT line held 200 min ago prints STALE with its read time and the file's age" || fail "stale wait: $out"
+out="$(on pc do_spl_spawn_queue SPAWN_QUEUE_SHARE=0 SPAWN_QUEUE_WAIT_STALE_MIN=300 2>&1)"
+grep -qE "^WAIT ${A4:0:8} no box to start claude on: .* \(as of [0-9]{2}:[0-9]{2}Z, held 200m ago\)$" <<<"$out" && ! grep -q STALE <<<"$out" &&
+  pass "SPL-7096 control: under SPAWN_QUEUE_WAIT_STALE_MIN the same line is not stale" || fail "stale control: $out"
+mv -f "$W7096.keep" "$W7096"
 [[ "$(on pc do_spl_spawn_queue SPAWN_QUEUE_FORMAT=json 2>/dev/null | jq -r '.queue[0].position')" == 1 ]] &&
   pass "do_spl_spawn_queue json" || fail "queue json"
 

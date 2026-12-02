@@ -273,7 +273,7 @@ grep -qP "^$P1\t[0-9]+\ttopic aaaaaaaa paused by HUM-10 since 2026-11-30T08:00:0
 n="$(grep -c '^aaaaaaaa$' "$T/paused.log")"
 (( n == 1 )) && pass "2 one pause read of the topic of the two held rows in the tick ($n)" || fail "2 reads of aaaaaaaa: $n | $(cat "$T/paused.log")"
 out="$(on do_spl_spawn_queue PAUSED=aaaaaaaa SPAWN_QUEUE_SHARE=0 2>&1)"
-grep -q "^WAIT ${P1:0:8} topic aaaaaaaa paused by HUM-10 since 2026-11-30T08:00:00Z (held " <<<"$out" && [[ "$(grep -c "^WAIT ${P1:0:8}" <<<"$out")" == 1 ]] &&
+grep -q "^WAIT ${P1:0:8} topic aaaaaaaa paused by HUM-10 since 2026-11-30T08:00:00Z (as of " <<<"$out" && [[ "$(grep -c "^WAIT ${P1:0:8}" <<<"$out")" == 1 ]] &&
   pass "2 do_spl_spawn_queue prints ONE WAIT line naming the pause" || fail "2 queue view: $out"
 put "$P2" dispatch-aaaaaaaa "SPAWN REQUEST p2"
 enq "$P2" p2 PAUSED=aaaaaaaa SPAWN_ALLOW_PAUSED_HOLD=1 >/dev/null 2>&1

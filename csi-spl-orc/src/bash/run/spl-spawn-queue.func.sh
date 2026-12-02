@@ -21,7 +21,9 @@
 # @description (do_spl_spawn_share; the rule: fleet-rules-index.md). A queued
 # @description ask the launcher held gets one WAIT line with its reason
 # @description (do_spl_spawn_place's .place.wait, e.g. "waiting: claude weekly
-# @description >= 90% on box-a, box-b", SPL-2035). A queued ask whose topic is
+# @description >= 90% on box-a, box-b", SPL-2035), the time it was read
+# @description ("as of HH:MMZ") and its age; past SPAWN_QUEUE_WAIT_STALE_MIN
+# @description it reads STALE, not a live reading (SPL-7096). A queued ask whose topic is
 # @description archived gets one WARN line (SPL-5671, the placer's read
 # @description spl_spawn_topic_archived): the placer would decline it at the
 # @description head, so re-raise it on a live task now; reads that fail mark
@@ -41,6 +43,7 @@
 # @param SPAWN_QUEUE_SHARE (optional) - 0 skips the share line (it reads the lane map)
 # @param SPAWN_QUEUE_ARCHIVED (optional) - 0 skips the archive read of the queued rows' topics (one hub read per topic)
 # @param SPAWN_QUEUE_PAUSED (optional) - 0 skips the pause read of the queued rows' topics (one hub read per topic, spec 179)
+# @param SPAWN_QUEUE_WAIT_STALE_MIN (optional) - a WAIT line older than this many minutes is marked STALE, default 15
 # @param ASKS_FLEET ASKS_ENV ASKS_TENANT ASKS_DESK_BOX ASKS_HUB_CMD (optional) - as do_spl_asks_open
 # @example ./run -a do_spl_spawn_queue
 # @example SPAWN_QUEUE_FORMAT=json ./run -a do_spl_spawn_queue
@@ -79,15 +82,26 @@ do_spl_spawn_queue() {
   fi
 }
 
-# One "WAIT <ask8> <why> (held Nm ago)" line per queued ask in ROWS with a
-# reason in <asks dir>/.place.wait (spl_spawn_place_wait).
+# One "WAIT <ask8> <why> (as of HH:MMZ, held Nm ago)" line per queued ask in
+# ROWS with a reason in <asks dir>/.place.wait (spl_spawn_place_wait). The
+# reason was read when the line was written, so an age inside it ("usage read
+# 4m ago") counts from then. A line older than SPAWN_QUEUE_WAIT_STALE_MIN
+# (default 15: the placer retries a held head within its 10 min gap) reads
+# "WAIT <ask8> STALE ...", with the file's age: an old reading, never a live
+# one (SPL-7096: a 4 h old quota hold read as live after the fix).
 spl_spawn_q_waits() {  # ROWS
-  local id at why now
-  now="$(date +%s)"
+  local id at why now f fage stale
+  now="$(date +%s)"; f="$(spool_asks_dir)/.place.wait"
+  stale="${SPAWN_QUEUE_WAIT_STALE_MIN:-15}"; [[ "$stale" =~ ^[0-9]+$ ]] || stale=15
+  fage="$(( (now - $(stat -c %Y "$f" 2>/dev/null || echo "$now")) / 60 ))"
   while IFS=$'\t' read -r id at why; do
     [[ "$at" =~ ^[0-9]+$ ]] && jq -e --arg id "$id" 'any(.[]; .ask_id == $id and .state == "queued")' >/dev/null <<<"$1" || continue
-    echo "WAIT ${id:0:8} $why (held $(( (now - at) / 60 ))m ago)"
-  done <"$(spool_asks_dir)/.place.wait" 2>/dev/null
+    if (( now - at > stale * 60 )); then
+      echo "WAIT ${id:0:8} STALE $why (as of $(date -u -d "@$at" +%H:%MZ), $(( (now - at) / 60 ))m ago, past the ${stale}m mark: not a live reading; .place.wait written ${fage}m ago)"
+    else
+      echo "WAIT ${id:0:8} $why (as of $(date -u -d "@$at" +%H:%MZ), held $(( (now - at) / 60 ))m ago)"
+    fi
+  done <"$f" 2>/dev/null
   return 0
 }
 

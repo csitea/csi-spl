@@ -66,6 +66,7 @@ func (s *Server) routeView(mux *http.ServeMux) {
 	s.routeTopicPriority(mux)                                               // spec 150 B3, topic_priority.go
 	s.routeTopicPause(mux)                                                  // spec 179 B2, topic_pause.go
 	s.routeTopicFree(mux)                                                   // spec 186 7.1.9, topic_free.go
+	s.routeTopicClose(mux)                                                  // spec 186 7.1.9, topic_close.go
 	s.routeTopicLoops(mux)                                                  // spec 182 L2, topic_loop.go
 	s.routeTopicTags(mux)                                                   // spec 196 T3, topic_tags.go
 	s.routeAgentAliases(mux)                                                // spec 061

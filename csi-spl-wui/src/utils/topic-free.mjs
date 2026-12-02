@@ -51,6 +51,7 @@ export function freeErrorKey(err) {
     case 'topic_archived': return 'topic.free.err.archived'
     case 'lobby_task': return 'topic.free.err.lobby'
     case 'topic_paused': return 'topic.free.err.paused'
+    case 'issue_topic': return 'topic.free.err.issue_topic'
     default: return 'topic.free.err.failed'
   }
 }
@@ -63,4 +64,42 @@ export function freeErrorKey(err) {
  */
 export function freeDoneKey(scope) {
   return scope === 'lanes' ? 'topic.free.lanes_closed' : 'topic.free.freed'
+}
+
+/**
+ * Close and Discard (spec 186 7.1.9 definitions 3 and 4; owner form
+ * 2aa904ee, msg be784a9c): PUT /v1/topics/{task_id}/close | discard. Close
+ * archives the topic and frees its agents now; Discard first declines its
+ * open and queued spawn requests. The menu id of each and its act.
+ */
+export const CLOSE_ACT = { 'topic-close': 'close', 'topic-discard': 'discard' }
+
+/**
+ * The card menu's Close and Discard, after Close lanes. Offered while the
+ * topic is paused too (the archive lifts the pause); disabled with the
+ * pause's reason for a viewer the archive setting does not allow.
+ *
+ * @param {boolean} allowed
+ * @returns {{ id: 'topic-close' | 'topic-discard', icon: 'archive' | 'trash', labelKey: string, disabled?: boolean, hintKey?: string }[]}
+ */
+export function closeMenuItems(allowed) {
+  /** @type {{ id: 'topic-close' | 'topic-discard', icon: 'archive' | 'trash', labelKey: string, disabled?: boolean, hintKey?: string }[]} */
+  const items = [
+    { id: 'topic-close', icon: 'archive', labelKey: 'topic.free.close' },
+    { id: 'topic-discard', icon: 'trash', labelKey: 'topic.free.discard' },
+  ]
+  return allowed ? items : items.map((it) => ({ ...it, disabled: true, hintKey: PAUSE_WHY }))
+}
+
+/**
+ * The snackbar key of a done Close or Discard: one topic (card) or the
+ * bar's count.
+ *
+ * @param {'close' | 'discard'} act
+ * @param {boolean} [bulk]
+ * @returns {string}
+ */
+export function closeDoneKey(act, bulk = false) {
+  if (bulk) return act === 'discard' ? 'topic_select.bulk.discarded' : 'topic_select.bulk.closed'
+  return act === 'discard' ? 'topic.free.discarded' : 'topic.free.closed'
 }

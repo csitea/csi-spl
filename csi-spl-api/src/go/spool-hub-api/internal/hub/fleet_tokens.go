@@ -40,6 +40,7 @@ import (
 // of fleetTokenSurgeMinutes consecutive minutes posts one alert into the
 // operator workspace's #alerts, then that lane is quiet for
 // fleetTokenSurgeCoolOff unless it first drops below fleetTokenSurgeRearm.
+// A surge in a lane's first fleetTokenSurgeColdStart does not alert.
 // The hub never creates the channel: without it the alert is logged only.
 
 // Surge alert thresholds (spec 140 4.4.2, owner decision 3 = B).
@@ -48,6 +49,16 @@ const (
 	fleetTokenSurgeRearm   = 30000
 	fleetTokenSurgeMinutes = 3
 	fleetTokenSurgeCoolOff = 30 * time.Minute
+	// fleetTokenSurgeColdStart is the cold-start grace (SPL-7099): a surge
+	// whose first minute is less than this after the lane's first row does
+	// not alert. A starting lane reads its seed, brief and docs uncached
+	// (all 4 alerts of the 30 days to 2026-12-02 were a lane's first 3
+	// minutes); a mid-life surge looks the same, only lane age tells them
+	// apart.
+	fleetTokenSurgeColdStart = 5 * time.Minute
+	// fleetTokenSurgeHistory is how far before a surge the check reads to
+	// find the lane's first row: a lane with no row in it is starting.
+	fleetTokenSurgeHistory = 30 * time.Minute
 	// FleetAlertsChannel is the operator channel the alert goes to: the
 	// default #alerts, where automated notices go (SPL-4700); spec 140 first
 	// named a #fleet-alerts no workspace had, so every alert was dropped
@@ -216,7 +227,7 @@ func (s *Server) checkFleetTokenSurge(ctx context.Context, ft store.FleetTokenSt
 	if len(lanes) == 0 {
 		return
 	}
-	rows, err := ft.ListBuckets(ctx, from.Add(-(fleetTokenSurgeMinutes-1)*time.Minute), "")
+	rows, err := ft.ListBuckets(ctx, from.Add(-(fleetTokenSurgeMinutes-1)*time.Minute-fleetTokenSurgeHistory), "")
 	if err != nil {
 		s.o.Log.Error().Err(err).Msg("fleet tokens surge read")
 		return
@@ -268,7 +279,9 @@ func (s *Server) fleetSurgeDue(box, agent string, rs []store.FleetTokenBucket) (
 }
 
 // latestFleetSurge is the newest run of fleetTokenSurgeMinutes consecutive
-// minutes in rs (one lane, oldest first) each above fleetTokenSurgePerMin.
+// minutes in rs (one lane, oldest first) each above fleetTokenSurgePerMin,
+// unless it starts within fleetTokenSurgeColdStart of the lane's first row
+// rs[0] (then every older run does too).
 func latestFleetSurge(rs []store.FleetTokenBucket) (fleetTokenSurge, bool) {
 	for i := len(rs) - 1; i >= fleetTokenSurgeMinutes-1; i-- {
 		var sg fleetTokenSurge
@@ -281,6 +294,9 @@ func latestFleetSurge(rs []store.FleetTokenBucket) (fleetTokenSurge, bool) {
 				break
 			}
 			sg.minutes[j] = r
+		}
+		if ok && sg.minutes[0].Minute.Sub(rs[0].Minute) < fleetTokenSurgeColdStart {
+			return fleetTokenSurge{}, false
 		}
 		if ok {
 			l := rs[i]

@@ -778,6 +778,7 @@ When an LLM agent enters an infinite loop, recursive rebase cycle, or runaway to
    Cumulative cost in window: €0.48. Last reported task: `<task_id>`. Immediate operator inspection recommended.
    ```
 5. **Throttling & Cool-off**: Once an alert fires for an agent, further alerts for that specific agent are silenced for **30 minutes** unless burn rate drops below 30,000 tokens/min and subsequently surges again.
+6. **Cold-start grace** (SPL-7099): a surge whose first minute is less than **5 minutes** (`fleetTokenSurgeColdStart`) after the lane's first row does not alert. The check reads the lane's rows from **30 minutes** (`fleetTokenSurgeHistory`) before the surge in the same `ListBuckets` call; a lane with no row in them counts as starting. Why: all 4 alerts of the 30 days to 2026-12-02 (prd, a-812, a-912, a-926, a-930) were a lane's first 3 minutes, an agy lane reading its seed, brief and docs uncached, after which each settled to 5k..50k/min. A real mid-life surge (c-210, 2026-11-25) looks the same in fresh tokens, so only lane age tells them apart; the 60k / 3-minute rule and its thresholds are unchanged. A surge that lasts past the grace still alerts, from its first run that starts 5 minutes or more into the lane.
 
 ### 4.5 Weekly limit alert in `#alerts` at 90, 95 and 99 % (SPL-3849)
 

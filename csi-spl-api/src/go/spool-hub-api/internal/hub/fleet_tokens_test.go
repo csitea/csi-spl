@@ -268,6 +268,9 @@ func fleetTokensReadRoute(t *testing.T, r *fleetTokensRig) {
 // lane fell below 30k and surged again, it posts again. RED CONTROL: 65k/min
 // for only 2 minutes, then a drop, posts nothing, and a lane below 60k posts
 // nothing. The workspaces hold only the default channels: no channel is made.
+// SPL-7099: each alerting lane first pushes a quiet row 10 minutes before
+// its surge, past the 5-minute cold-start grace; c-cold, whose first rows
+// are the surge, posts nothing.
 func TestFleetTokenSurgeAlert(t *testing.T) {
 	r := newFleetTokensRig(t)
 	ctx := context.Background()
@@ -303,8 +306,15 @@ func TestFleetTokenSurgeAlert(t *testing.T) {
 	if posted("c-two", 22) || posted("c-two", 21) || posted("c-low", 22) {
 		t.Fatal("RED CONTROL: an alert without 3 minutes above 60k")
 	}
+	for n := 20; n <= 22; n++ {
+		surge("c-cold", n, 90000)
+	}
+	if posted("c-cold", 22) {
+		t.Fatal("an alert on a lane's cold start (its first 3 minutes)")
+	}
 
 	// c-hot: 3 minutes above 60k (minutes 25..27) alerts once.
+	surge("c-hot", 15, 1000)
 	surge("c-hot", 25, 64200)
 	surge("c-hot", 26, 71500)
 	if posted("c-hot", 26) {
@@ -331,6 +341,7 @@ func TestFleetTokenSurgeAlert(t *testing.T) {
 	}
 
 	// c-rearm: alert, fall below 30k, surge again inside 30 min: alerts.
+	surge("c-rearm", 50, 1000)
 	for n := 60; n <= 62; n++ {
 		surge("c-rearm", n, 65000)
 	}
@@ -346,7 +357,7 @@ func TestFleetTokenSurgeAlert(t *testing.T) {
 	// no #fleet-alerts): the alert lands in #alerts, and no channel is made.
 	r2 := newFleetTokensRig(t)
 	r2.offset.Store(r.offset.Load())
-	for n := 70; n <= 72; n++ {
+	for _, n := range []int{60, 70, 71, 72} { // 60: the lane's first row, past the grace
 		r2.offset.Store(int64(min(n).Add(30 * time.Second).Sub(time.Now())))
 		if ack, err := r2.push(t, r2.opBox, tokSample{agent: "c-hot", vendor: "claude", minute: min(n), in: 90000}); err != nil || ack.Inserted != 1 {
 			t.Fatalf("push in a default-channels workspace: %+v %v", ack, err)

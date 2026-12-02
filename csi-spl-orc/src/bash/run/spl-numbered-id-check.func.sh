@@ -13,8 +13,16 @@
 # @description head (tip younger than NUMBERED_ID_MAX_AGE_DAYS, not this
 # @description lane's own). Prints `MINE <id>` per id and `COLLISION <id>:
 # @description <ref> adds "<line>"` when another ref adds the same id with
-# @description another line. next: prints `TAKEN <id> <ref>` over the trunk,
-# @description HEAD and those refs, then `NEXT <id>`. Read-only.
+# @description another line; an id HEAD adds a second, different line for
+# @description while the trunk's line stays (the trunk already holds it, also
+# @description after a clean rebase) is a COLLISION with the trunk. next:
+# @description prints `TAKEN <id> <ref>` over the trunk, HEAD and those refs
+# @description (spec folders and specs README rows), then `NEXT <id>`.
+# @description Read-only: the merge-tree objects go to a mktemp object dir.
+# @description Offline: reads the local refs as of the last fetch, never
+# @description fetches. Shallow: no merge base of the trunk and HEAD = rc 2
+# @description (deepen the fetch); another ref without a merge base is read
+# @description over the trunk tip, with a NOTE.
 # @description Exit 0 = no collision; 1 = a collision; 2 = bad input or repo.
 # @description Not in the pre-push hook (spec 193 5.3): the skill runs it.
 # @param NUMBERED_ID_CMD (optional) - check (default) or next
@@ -28,8 +36,9 @@
 # @example NUMBERED_ID_CMD=next NUMBERED_ID_KIND=spec ./run -a do_spl_numbered_id_check
 #------------------------------------------------------------------------------
 do_spl_numbered_id_check() {
-  local repo="${NUMBERED_ID_REPO:-}" trunk head mb mine tf rf n=0 bad=0 sha name theirs
+  local repo="${NUMBERED_ID_REPO:-}" trunk head mb mine dups tf rf n=0 bad=0 sha name theirs
   local -a paths
+  case "${NUMBERED_ID_MAX_AGE_DAYS:-14}" in *[!0-9]*) echo "FATAL NUMBERED_ID_MAX_AGE_DAYS=$NUMBERED_ID_MAX_AGE_DAYS is not a whole number" >&2; return 2 ;; esac
   [ -n "$repo" ] || repo="$(git -C "$PROJ_PATH" rev-parse --show-toplevel)" || return 2
   SPL_NIC_REPO="$repo"
   trunk="$(spl_nic_trunk)" || { echo "FATAL no origin trunk in $repo" >&2; return 2; }
@@ -39,17 +48,23 @@ do_spl_numbered_id_check() {
     check) ;;
     *) echo "FATAL NUMBERED_ID_CMD=${NUMBERED_ID_CMD:-} is not check or next" >&2; return 2 ;;
   esac
-  mb="$(spl_nic_git merge-base "$trunk" "$head")" || { echo "FATAL no merge base of $trunk and HEAD" >&2; return 2; }
+  mb="$(spl_nic_git merge-base "$trunk" "$head")" ||
+    { echo "FATAL no merge base of $trunk and HEAD (a shallow clone? git fetch --deepen or --unshallow)" >&2; return 2; }
+  [ "$(spl_nic_git rev-parse --is-shallow-repository)" != true ] ||
+    echo "NOTE shallow repo: a ref with no merge base is read over the $trunk tip" >&2
   mapfile -t paths < <(spl_nic_paths "$mb" "$head")
-  mine="$(spl_nic_added "$mb" "$head" "${paths[@]}")"
+  mine="$(spl_nic_added new "$mb" "$head" "${paths[@]}")"
+  dups="$(spl_nic_added dup "$mb" "$head" "${paths[@]}")"
   if [ -z "$mine" ]; then echo "OK HEAD adds no numbered id over $trunk"; return 0; fi
   awk -F'\t' '{ print "MINE " $1 " \"" $2 "\"" }' <<<"$mine"
-  tf="$(mktemp)" && rf="$(mktemp)" || return 2
+  spl_nic_report "$trunk" "$dups" || bad=$((bad + 1))
+  tf="$(mktemp)" || return 2
+  rf="$(mktemp)" || { rm -f "$tf"; return 2; }
   printf '%s\n' "$mine" >"$tf"; spl_nic_refs "$head" >"$rf"
   theirs="$(spl_nic_trunk_side "$tf" "$trunk" "$mb" "$head" "${paths[@]}")" || { rm -f "$tf" "$rf"; return 2; }
   spl_nic_report "$trunk" "$theirs" || bad=$((bad + 1))
   while read -r sha name; do
-    theirs="$(spl_nic_ref_side "$tf" "$trunk" "$head" "$sha" "${paths[@]}")" || continue
+    theirs="$(spl_nic_ref_side "$tf" "$trunk" "$head" "$sha" "$name" "${paths[@]}")" || continue
     n=$((n + 1))
     spl_nic_report "$name" "$theirs" || bad=$((bad + 1))
   done < <({ spl_nic_touching "$trunk" "$head" "$rf" -- "${paths[@]}" csi-spl-doc/specs/README.md
@@ -108,10 +123,22 @@ spl_nic_parse() {
     }'
 }
 
-# spl_nic_added BASE TIP PATH... -> the `<id>\t<line>` of TIP whose id BASE lacks.
+# spl_nic_added MODE BASE TIP PATH... -> new: the `<id>\t<line>` TIP adds, for
+# an id BASE lacks, or for an id whose BASE line TIP keeps (a duplicate; an
+# id whose BASE line TIP drops is an edit in place). dup: those kept BASE lines.
 spl_nic_added() {
-  local b="$1" t="$2"; shift 2
-  awk -F'\t' 'NR == FNR { had[$1] = 1; next } !($1 in had)' \
+  local m="$1" b="$2" t="$3"; shift 3
+  awk -F'\t' -v m="$m" '
+    NR == FNR { had[$0] = 1; hid[$1] = hid[$1] SUBSEP $0; next }
+    { tip[$0] = 1; ln[++n] = $0 }
+    END { for (i = 1; i <= n; i++) {
+            l = ln[i]; id = substr(l, 1, index(l, "\t") - 1)
+            if (l in had) continue
+            if (!(id in hid)) { if (m == "new") print l; continue }
+            k = split(substr(hid[id], 2), o, SUBSEP); kept = 0
+            for (j = 1; j <= k; j++) if (o[j] in tip) {
+              kept = 1; if (m == "dup" && !(o[j] in done)) { done[o[j]] = 1; print o[j] } }
+            if (kept && m == "new") print l } }' \
     <(spl_nic_ids "$b" "$@" csi-spl-doc/specs/README.md) <(spl_nic_ids "$t" "$@" csi-spl-doc/specs/README.md)
 }
 
@@ -127,25 +154,35 @@ spl_nic_theirs() {
 
 # spl_nic_trunk_side MINEFILE TRUNK BASE HEAD PATH... -> the trunk's lines for
 # HEAD's new ids, read from the merged tree (the trunk tip when it conflicts).
+# The merge objects go to a mktemp object dir; the repo's store is only read.
 spl_nic_trunk_side() {
-  local mf="$1" trunk="$2" b="$3" h="$4" out tree; shift 4
-  out="$(spl_nic_git merge-tree --write-tree "$trunk" "$h" 2>&1)"
-  case $? in
-    0) tree="${out%%$'\n'*}" ;;
-    1) echo "NOTE merge-tree $trunk HEAD conflicts: the trunk ids are read from the $trunk tip" >&2; tree="$trunk" ;;
-    *) echo "FATAL merge-tree $trunk HEAD: $out" >&2; return 2 ;;
-  esac
-  spl_nic_theirs "$mf" "$b" "$tree" "$@"
+  local mf="$1" trunk="$2" b="$3" h="$4" out tree od alt rc; shift 4
+  alt="$(spl_nic_git rev-parse --path-format=absolute --git-common-dir)/objects" || return 2
+  od="$(mktemp -d)" || return 2
+  ( export GIT_OBJECT_DIRECTORY="$od" GIT_ALTERNATE_OBJECT_DIRECTORIES="$alt"
+    out="$(spl_nic_git merge-tree --write-tree "$trunk" "$h" 2>&1)"
+    case $? in
+      0) tree="${out%%$'\n'*}" ;;
+      1) echo "NOTE merge-tree $trunk HEAD conflicts: the trunk ids are read from the $trunk tip" >&2; tree="$trunk" ;;
+      *) echo "FATAL merge-tree $trunk HEAD: $out" >&2; exit 2 ;;
+    esac
+    spl_nic_theirs "$mf" "$b" "$tree" "$@" ); rc=$?
+  rm -rf "$od"
+  return "$rc"
 }
 
-# spl_nic_ref_side MINEFILE TRUNK HEAD SHA PATH... -> SHA's lines for HEAD's
-# new ids over its own merge base with the trunk; rc 1 = SHA skipped: it
-# shares a lane commit with HEAD (an older head of this lane).
+# spl_nic_ref_side MINEFILE TRUNK HEAD SHA NAME PATH... -> SHA's lines for
+# HEAD's new ids over its own merge base with the trunk; rc 1 = SHA skipped: it
+# shares a lane commit with HEAD (an older head of this lane). No merge base
+# (a shallow clone or fetch): read over the trunk tip, with a NOTE.
 spl_nic_ref_side() {
-  local mf="$1" trunk="$2" h="$3" r="$4" mbr s; shift 4
-  s="$(spl_nic_git merge-base "$h" "$r")" || return 1
-  spl_nic_git merge-base --is-ancestor "$s" "$trunk" || return 1
-  mbr="$(spl_nic_git merge-base "$trunk" "$r")" || return 1
+  local mf="$1" trunk="$2" h="$3" r="$4" name="$5" mbr s; shift 5
+  if s="$(spl_nic_git merge-base "$h" "$r")"; then
+    spl_nic_git merge-base --is-ancestor "$s" "$trunk" || return 1
+  fi
+  mbr="$(spl_nic_git merge-base "$trunk" "$r")" || {
+    echo "NOTE $name: no merge base with $trunk (a shallow clone or fetch?): its ids are read over the $trunk tip" >&2
+    mbr="$trunk"; }
   spl_nic_theirs "$mf" "$mbr" "$r" "$@"
 }
 
@@ -180,7 +217,7 @@ spl_nic_refs() {
     spl_nic_git worktree list --porcelain | awk -v top="$top" '
       /^worktree / { w = substr($0, 10) } /^HEAD / && w != top { print $2, "worktree:" w }' >"$wt"
     cut -d' ' -f1 "$wt" | spl_nic_git log --stdin --no-walk=unsorted --format='%H %ct' 2>/dev/null |
-      awk 'FILENAME == "-" { ct[$1] = $2; next } { print $1, ($1 in ct ? ct[$1] : 0), $2 }' - "$wt"
+      awk 'FILENAME == "-" { ct[$1] = $2; next } ($1 in ct) { print $1, ct[$1], $2 }' - "$wt"
   } | while read -r sha ct name; do
     [ "$sha" != "$h" ] && [ "${ct:-0}" -ge "$min" ] || continue
     [ -n "$self" ] && case "$name" in origin/review/"$self" | origin/wip/"$self") continue ;; esac
@@ -191,7 +228,8 @@ spl_nic_refs() {
 
 # spl_nic_next TRUNK HEAD -> TAKEN lines and the NEXT free id of
 # NUMBERED_ID_KIND over the trunk, HEAD and every ref of spl_nic_refs: a spec
-# number from each folder a ref's own commits add, a section or row id from
+# number from each folder a ref's own commits add and from the specs README of
+# each ref whose own commits change it, a section or row id from
 # NUMBERED_ID_FILE of each ref whose own commits change it.
 spl_nic_next() {
   local kind="${NUMBERED_ID_KIND:-spec}" f="${NUMBERED_ID_FILE:-}" par="${NUMBERED_ID_PARENT:-}" pat sha name rf
@@ -212,6 +250,9 @@ spl_nic_next() {
         spl_nic_git log --stdin --no-merges --source --format='S %S' --diff-filter=A --name-only -- csi-spl-doc/specs |
         awk 'FILENAME != "-" { nm[$1] = $2; next } /^S / { r = nm[$2]; next }
              match($0, /^csi-spl-doc\/specs\/[0-9][0-9][0-9]-/) { print "spec", substr($0, 19, 3), r }' "$rf" -
+      spl_nic_touching "$1" "$2" "$rf" -- csi-spl-doc/specs/README.md | while read -r sha name; do
+        spl_nic_ids "$sha" csi-spl-doc/specs/README.md | cut -f1 | grep -E "$pat" | sed "s#\$# $name#"
+      done
     else
       spl_nic_touching "$1" "$2" "$rf" -- "$f" | while read -r sha name; do
         spl_nic_ids "$sha" "$f" | cut -f1 | grep -E "$pat" | sed "s#\$# $name#"

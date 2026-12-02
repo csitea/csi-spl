@@ -18,6 +18,15 @@
 #   7. a ref older than NUMBERED_ID_MAX_AGE_DAYS is skipped; 0 = no limit
 #   8. next: spec -> 102, section under 1 -> 1.3, row C -> C3
 #   9. a head that adds no id: OK, rc 0; an unknown NUMBERED_ID_CMD: rc 2
+#  10. the trunk already holds C2, section 1.2 and spec 101 (a clean rebase):
+#      the lane adds them again with other lines: COLLISION with the trunk,
+#      rc 1; an edit in place of an existing line is not (red control)
+#  11. the merge-tree writes nothing into the repo's .git/objects; a
+#      read-only object store still works
+#  12. a shallow clone and a --depth=1 fetch of a colliding ref: NOTE and
+#      COLLISION, rc 1 (it is not skipped silently)
+#  13. next spec also reads a ref's specs README row; a bad
+#      NUMBERED_ID_MAX_AGE_DAYS: rc 2
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -151,5 +160,60 @@ out="$(chk)"; rc=$?
 [[ "$rc" == 0 && "$out" == "OK HEAD adds no numbered id over origin/master" ]] && pass "9. no new id: OK" || fail "9. rc $rc: $out"
 out="$(chk NUMBERED_ID_CMD=bogus)"; rc=$?
 [[ "$rc" == 2 && "$out" == *"is not check or next"* ]] && pass "9. unknown command: rc 2" || fail "9. bogus rc $rc: $out"
+
+# 10. ids the trunk already holds at the merge base (after a clean rebase)
+new_box 10
+put "$X" csi-spl-doc/specs/101-beta/spec.md '# Beta'; ins "$X" '### 1.1 First' '### 1.2 Trunk'
+ins "$X" '| C1 | first |' '| C2 | trunk |'; gw "$X" commit -qm trunk; gw "$X" push -q origin master
+gw "$W" fetch -q origin; gw "$W" rebase -q origin/master
+put "$W" csi-spl-doc/specs/101-gamma/spec.md '# Gamma'; ins "$W" '| B1 | row one |' '### 1.2 Mine'
+ins "$W" '| C2 | trunk |' '| C2 | mine |'; lane mine
+out="$(chk)"; rc=$?
+[[ "$rc" == 1 && "$out" == *'MINE case '"$SPEC"' C2 "| C2 | mine |"'* && "$out" == *"COLLISION case $SPEC C2: origin/master adds \"| C2 | trunk |\""* &&
+   "$out" == *"COLLISION sec $SPEC 1.2: origin/master adds \"### 1.2 Trunk\""* && "$out" == *'COLLISION spec 101: origin/master adds "beta"'* ]] &&
+  pass "10. ids already on the trunk, added again after a rebase: COLLISION, rc 1" || fail "10. rc $rc: $out"
+# its red control: an edit in place (the trunk line gone) is no new id
+gw "$W" reset -q --hard origin/master; sed -i 's/| C2 | trunk |/| C2 | reworded |/; s/### 1.2 Trunk/### 1.2 Retitled/' "$W/$SPEC"
+gw "$W" add "$SPEC"; lane edit
+out="$(chk)"; rc=$?
+[[ "$rc" == 0 && "$out" == "OK HEAD adds no numbered id over origin/master" ]] &&
+  pass "10. red control: an edit in place is not a collision" || fail "10. control rc $rc: $out"
+
+# 11. read-only: the merge-tree objects stay out of the repo (case 3's shape)
+new_box 11
+ins "$X" '### 1.1 First' '### 1.2 Trunk'; gw "$X" commit -qm trunk; gw "$X" push -q origin master
+ins "$W" '| B1 | row one |' '### 1.2 Mine'; lane mine; gw "$W" fetch -q origin
+before="$(find "$W/.git/objects" -type f | sort | md5sum)"
+out="$(chk)"; rc=$?
+after="$(find "$W/.git/objects" -type f | sort | md5sum)"
+[[ "$rc" == 1 && "$before" == "$after" && "$out" == *"COLLISION sec $SPEC 1.2: origin/master adds"* ]] &&
+  pass "11. the merge-tree adds no object to .git/objects" || fail "11. rc $rc objects changed=$([[ "$before" != "$after" ]] && echo yes): $out"
+if [ "$(id -u)" != 0 ]; then
+  chmod -R a-w "$W/.git/objects"; out="$(chk)"; rc=$?; chmod -R u+w "$W/.git/objects"
+  [[ "$rc" == 1 && "$out" != *FATAL* && "$out" == *"COLLISION sec $SPEC 1.2"* ]] &&
+    pass "11. a read-only object store: still COLLISION, no FATAL" || fail "11. read-only rc $rc: $out"
+fi
+
+# 12. a shallow clone and a shallow fetch of a colliding ref
+new_box 12
+gw "$X" commit -q --allow-empty -m trunk-2; gw "$X" push -q origin master
+other review/other; ins "$X" '| C1 | first |' '| C2 | theirs |'; push_other review/other theirs
+W="$T/b12/s"; git clone -q --depth=1 "file://$O" "$W" 2>/dev/null; gw "$W" checkout -q -b c-999-lane-x
+gw "$W" fetch -q --depth=1 origin '+refs/heads/review/*:refs/remotes/origin/review/*'
+ins "$W" '| C1 | first |' '| C2 | mine |'; lane mine
+out="$(chk)"; rc=$?
+[[ "$rc" == 1 && "$out" == *"NOTE shallow repo"* && "$out" == *"NOTE origin/review/other: no merge base"* &&
+   "$out" == *"COLLISION case $SPEC C2: origin/review/other adds \"| C2 | theirs |\""* ]] &&
+  pass "12. a shallow fetch of a colliding ref: NOTE and COLLISION, rc 1" || fail "12. rc $rc: $out"
+
+# 13. next spec reads a specs README row a ref adds; a bad age limit
+new_box 13
+other review/readme; printf '%s\n' '| `101-beta/` | Beta |' >>"$X/csi-spl-doc/specs/README.md"
+gw "$X" add csi-spl-doc/specs/README.md; push_other review/readme readme
+out="$(chk NUMBERED_ID_CMD=next)"; rc=$?
+[[ "$rc" == 0 && "$out" == *"TAKEN 101 origin/review/readme"* && "$out" == *$'\nNEXT 102' ]] &&
+  pass "13. next spec reads a ref's README row: 102" || fail "13. rc $rc: $out"
+out="$(chk NUMBERED_ID_MAX_AGE_DAYS=-1)"; rc=$?
+[[ "$rc" == 2 && "$out" == *"is not a whole number"* ]] && pass "13. a bad NUMBERED_ID_MAX_AGE_DAYS: rc 2" || fail "13. age rc $rc: $out"
 
 [[ "$fails" == 0 ]] && echo "ALL PASS" || { echo "FAILED: $fails"; exit 1; }

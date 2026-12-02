@@ -24,7 +24,8 @@ cd csi-spl-orc && NUMBERED_ID_CMD=next NUMBERED_ID_KIND=row NUMBERED_ID_FILE=csi
 ```
 
 It prints `TAKEN <id> <ref>` for each id in use and `NEXT <id>`. Use the
-NEXT id. FETCH first: it reads the refs as of your last fetch.
+NEXT id. FETCH first: it never fetches (offline), it reads the local refs
+as of your last fetch.
 
 ## 2. Before every review push: check
 
@@ -36,7 +37,13 @@ It lists the ids your branch adds over its merge base (`MINE ...`), reads
 the trunk side from `git merge-tree --write-tree origin/master HEAD`, and the
 other refs (tips under 14 days; `NUMBERED_ID_MAX_AGE_DAYS`). Exit 1 prints
 `COLLISION <id>: <ref> adds "<line>"`: take a NEXT id, renumber every
-mention of yours (the cross-references too), commit, re-run.
+mention of yours (the cross-references too), commit, re-run. An id the
+trunk already holds (also after your rebase) that you add with another line
+collides with the trunk; rewording the trunk's own line does not.
+
+Shallow clone: no merge base of the trunk and HEAD is exit 2 (`git fetch
+--deepen` or `--unshallow`); another ref with no merge base is read over the
+trunk tip and printed as a `NOTE`, never skipped.
 
 ## 3. Green before the push
 

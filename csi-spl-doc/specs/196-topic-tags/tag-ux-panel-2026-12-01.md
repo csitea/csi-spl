@@ -1,6 +1,6 @@
 # Spec 196: tag UX panel, before row T6 (the tag editor)
 
-Version 1.0 (2026-12-02). Issue **SPL-7029**, epic **SPL-23**, spec
+Version 1.1 (2026-12-02; folds R7 c-660 W1, N1, N2, N4, N5, N6). Issue **SPL-7029**, epic **SPL-23**, spec
 [196 topic tags](spec.md) v0.3.2. Discussion: t1 `ec5e6237` (#spool-hub-ui
 "topic tags"). Analysis only: this page changes no code and no decision of
 spec 196. It proposes; the owner decides (section 5).
@@ -57,7 +57,7 @@ What is live (checked, not assumed):
   a one-word `#name` line is already a channel lookup, never a post
   (`wui/utils/search.mjs:198-213`). The composer is not a place to set tags.
 - `#` itself is a channel sign in this UI (`#lobby`,
-  `wui/utils/search.mjs:199`), yet the tag page writes tags as `#billing`
+  `wui/utils/search.mjs:201-204`), yet the tag page writes tags as `#billing`
   (`wui/pages/tag/[slug].vue:17,61,123`). The sidebar uses a tag icon and the
   bare slug (`wui/components/SidebarTopicTags.vue:35-36`); cards do the same
   (`wui/components/MessageCard.vue:324`). One form everywhere: icon plus slug.
@@ -95,8 +95,15 @@ What is live (checked, not assumed):
   billing"); the icon plus slug form of 1.1 avoids it, with the icon
   `aria-hidden` and the chip named "Tag billing".
 - Card shortcuts are Shift + a letter on the selected card; taken today: H R
-  E A O P B U C L N K X T M D (`wui/utils/msg-shortcuts.mjs:49-64`). G is
-  free ("taG"); T is Promote (`:62`).
+  E A O P B U C L N K X T M D (`wui/utils/msg-shortcuts.mjs:49-64`). Two
+  more are taken outside that list: Shift + G is vim "last item" in every
+  panel (`wui/utils/vim-nav.mjs:11,92`, spec 103), J moves in the issue menu
+  (`wui/composables/useIssueKeys.ts:117`) and W closes a pane
+  (`wui/utils/pane-close.ts:42`). No tag-like letter is free (G, T taken).
+  Shift + Y is bound nowhere: `grep -rnE "key === 'Y'|'Y':|key: 'Y'|case 'Y'"`
+  over `wui/` (`.ts`, `.mjs`, `.vue`) -> 0 lines, and no `shiftKey` handler
+  matches a `y`. The panel proposes Shift + Y; T6 re-checks every keydown
+  handler on its own base before it binds it.
 - The editor gate must read all roles: `topicMenuLocks` asks `isModerator`,
   which reads `me.role` only (`wui/utils/topic-menu.mjs:22-25`), while
   `mayEditTopicTags` reads `me.role` and `me.roles`
@@ -168,12 +175,12 @@ T7. Changes spec 196 (adds a row; #3A said no tag admin was required):
 
 | Option | Where | Phone taps | Desktop |
 |---|---|---|---|
-| **A** | **Open topic header, own row 3 (chips, `+ Add tag`) + desktop card menu "Edit tags" + Shift + G on a selected card** | card -> `+ Add tag` -> pick = **3 taps** (new tag: 2 taps + type + Enter) | in the open topic: `+ Add tag` -> pick = **2 clicks**; from a card: right-click -> Edit tags -> pick = **3 clicks**; keyboard: j/k, Shift + G, type, Enter = **0 clicks** |
+| **A** | **Open topic header, own row 3 (chips, `+ Add tag`) + desktop card menu "Edit tags" + Shift + Y on a selected card** | card -> `+ Add tag` -> pick = **3 taps** (new tag: 2 taps + type + Enter) | in the open topic: `+ Add tag` -> pick = **2 clicks**; from a card: right-click -> Edit tags -> pick = **3 clicks**; keyboard: j/k, Shift + Y, type, Enter = **0 clicks** |
 | B | A + "Edit tags" in the phone card sheet (D10 option B) | long-press -> Edit tags -> pick = 3 taps, without leaving the list | as A |
 | C | `#tag` words in the composer | 0 extra taps | collides with the `#channel` lookup (`wui/utils/search.mjs:198-213`); a typo posts a message |
 
 Recommendation **A**. Row 3, not row 2, for the reason in 1.2. Fits T6 as
-written (spec 196 3.2 puts `TopicTagsBar` under row 2); Shift + G adds one
+written (spec 196 3.2 puts `TopicTagsBar` under row 2); Shift + Y adds one
 entry to `MSG_SHORTCUTS` and a T7 help line, no decision changes. D10 stays
 the open spec 196 question: **owner** (question 3).
 
@@ -190,7 +197,13 @@ accents (`cafe` / `café`), separators (`release-notes` / `release_notes` /
 | **B** | **Match like universal search: fold (lower case, accents off as `search.Fold`, `api/search/fold.go:17`), prefix while typing; suggestions = existing tags by use, at most 8, then a last row "Create tag x". When the new slug's near key (folded, `-_.` removed, a final `s`/`es` dropped) equals an existing tag's, the top row is that tag and Enter picks it; creating the new one takes the explicit "Create" row.** | a small client function; plural rule is English-only (other locales just get the fold) |
 | C | B, and the hub refuses a near-duplicate (`409`) | blocks real distinct tags (`ops` / `op`); a hub change |
 
-Recommendation **B**, client-only, inside T6 (no decision changes). The tag
+Recommendation **B**, client-only, inside T6. It changes no spec 196
+decision; the poll asks it as question 2 to confirm the choice between a
+suggestion and a refusal (C is a hub change). The JS fold must keep
+`search.Fold`'s rule (`api/search/fold.go:10-16`: marks off for Latin and
+Greek letters and for `ё` only, ligatures expanded); it needs no dependency
+(`String.prototype.normalize` and `\p{M}`), and T6 adds a parity test that
+runs the Go fold cases through the JS port. The tag
 page's `+ Filter tag` should use the same matcher: a one-file follow-up to
 `wui/pages/tag/[slug].vue:180-183` in the T6 lane (not in T6's file list
 today, so the brief must add it). Pasting `a, b, c` adds three tags (`,` is
@@ -227,7 +240,7 @@ and T7 (the help section; `grep -c tag` on
 | Option | What |
 |---|---|
 | A | Mouse first; Tab reaches the controls |
-| **B** | **WAI-ARIA combobox copied from the tag page; Enter or `,` adds; Escape closes and returns focus to `+ Add tag`; Backspace in an empty input moves focus to the last chip, a second Backspace removes it; after a removal focus goes to the next chip, else the input; every chip remove button named "Remove tag x"; a sr-only `role="status"` line says each add / remove / refusal; Shift + G on a selected card opens the editor** |
+| **B** | **WAI-ARIA combobox copied from the tag page; Enter or `,` adds; Escape closes and returns focus to `+ Add tag`; Backspace in an empty input moves focus to the last chip, a second Backspace removes it; after a removal focus goes to the next chip, else the input; every chip remove button named "Remove tag x"; a sr-only `role="status"` line says each add / remove / refusal; Shift + Y on a selected card opens the editor** |
 | C | B plus a tag palette on a global key (any page) |
 
 Recommendation **B**. Fits T6 and T7 (keyboard help); no decision changes.
@@ -269,8 +282,9 @@ Proposal (one recommendation): a `tag:` operator in the same grammar.
 - AND, OR and `-` come free: `tag:billing tag:q4` is the `/tag/billing,q4`
   set; `tag:billing OR tag:ops` and `-tag:wip` are new. Text and other
   operators combine (`tag:billing from:HUM-10 after:7d`).
-- As-you-type: `tag:bil` matches by prefix while it is the last term, as a
-  bare word does.
+- As-you-type: `tag:bil` would match by prefix while it is the last term.
+  This is new grammar work: today `asYouType` makes only a bare text word a
+  prefix (`last.Op == OpText`, `api/search/grammar.go:832`).
 - The Omnibox offers the workspace's tags as `tag:` values (from the tag
   store, like `values` for closed operators).
 - The `/tag/<a>,<b>` page stays the browse view; its picker uses the same
@@ -292,15 +306,24 @@ This is new hub and WUI work outside rows T1-T7: **needs the owner**
    to the workspace tag rows, not `issue_labels`. Not for v1; recorded so a
    later spec does not build a third list. No poll needed now.
 
-Inside T6 / T7 as written, no owner needed: row 3 in the header (2.2), Shift +
-G (2.2, 2.6), the fold + near-duplicate matcher and paste split (2.3), the
-`locks.tags` source (2.4), the empty-state text and help section (2.5), the
-keyboard and screen-reader rules (2.6), the lazy split and budget reading
-(2.7), phone card chips (below).
+6. Question 2 (near-duplicates) is a confirmation: the recommended A fits
+   T6 and changes no decision; B would add a hub refusal.
 
-Phone card chips (1.2), inside T6: at `max-width: 820px` the card chips are
-display only (the tap opens the topic, where the header chips are 44 px
-links). Spec 196 3.2 says a chip click navigates; that stays on desktop.
+Spec 196 text to amend in the T6 lane, no owner decision (form `115fd5b2`
+#3A says cards show tag chips, not what a tap on one does):
+
+- Phone card chips (1.2): at `max-width: 820px` the card chips are display
+  only (the tap opens the topic, where the header chips are 44 px links).
+  This changes spec 196 3.2 ("Clicking a chip ... navigates to
+  `/tag/<slug>`") and T5b's live behaviour on phones (it lives in
+  `wui/components/MessageCard.vue`, a T6 file). Desktop keeps the click. The
+  T6 brief names it, and the T6 lane amends spec 196 3.2.
+
+Inside T6 / T7 as written, no owner needed: row 3 in the header (2.2), Shift +
+Y (2.2, 2.6), the fold matcher with its Go parity test and the paste split
+(2.3, confirmed by question 2), the `locks.tags` source (2.4), the
+empty-state text and help section (2.5), the keyboard and screen-reader rules
+(2.6), the lazy split and budget reading (2.7).
 
 ## 5. Owner questions (one poll)
 
@@ -318,4 +341,4 @@ links). Spec 196 3.2 says a chip click navigates; that stays on desktop.
    `/search`, with AND / OR / `-`, accents ignored, prefix while typing
    (recommended). B: only the `/tag/` page and its picker.
 
-<!-- version: 1.0 · updated: 2026-12-02 -->
+<!-- version: 1.1 · updated: 2026-12-02 -->

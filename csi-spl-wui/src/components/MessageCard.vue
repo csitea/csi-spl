@@ -517,6 +517,7 @@
       @topic-loops="loopsOpen = true"
       @topic-pause="cardPause.set(true)"
       @topic-resume="cardPause.set(false)"
+      @topic-free="cardFree.run($event)"
       @topic-select="sel.toggle(null, true)"
     />
     <!-- spec 182 L3: Discussion loops…, mounted when picked -->
@@ -579,6 +580,7 @@ import { useMessageMenu } from '~/composables/useMessageMenu'
 import { useAccessStore } from '~/stores/access'
 import { isTopicCard, mayArchiveTopic, mayChangeTopic, paneArchiveOffer, paneArchiveSwipe } from '~/utils/topic-archive.mjs'
 import { useTopicPause } from '~/composables/useTopicPause'
+import { useTopicFree } from '~/composables/useTopicFree'
 import { useDeleteUndo } from '~/composables/useDeleteUndo'
 import { isAiMessage, typedByAuthor } from '~/utils/typed-by.mjs'
 import { canMakeTask as mayMakeTask, canSetKind } from '~/utils/msg-kind.mjs'
@@ -748,6 +750,8 @@ const cardPause = useTopicPause(() => String(props.msg.task_id || ''), () => pro
 const cardPaused = computed(() => props.msg.is_parent !== 0 && Boolean(cardPause.pause.value))
 /* no entry where the hub refuses whoever asks: the lobby task's own card, an archived topic (R7 W1, W2) */
 const menuPause = computed(() => (props.topicMenu && isTopicCard(props.msg) && cardPause.offered.value ? { paused: cardPaused.value, allowed: cardPause.allowed.value } : undefined))
+/* spec 186 7.1.9 (SPL-7064): the same entry gate offers Free up resources and Close lanes */
+const cardFree = useTopicFree(() => String(props.msg.task_id || ''))
 
 /* the template refs: the row, the edit box, and the clip box with its content */
 const rowEl = ref<HTMLElement | null>(null)

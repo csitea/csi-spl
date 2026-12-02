@@ -32,6 +32,7 @@ const LAZY_METHODS = [
   'resetTenantUserPassword',
   'auditClones',
   'setTopicPaused',
+  'setTopicFree',
   'memberActivity',
   'revokeTenantInvite',
   'patchTenantUser',

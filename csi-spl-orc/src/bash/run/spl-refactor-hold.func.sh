@@ -85,16 +85,18 @@ spl_refactor_hold_in() {  # NOW
 
 # SPL_RHOLD_STATE = held or open at RHYTHM_NOW, read once per placer tick. A
 # cnf that cannot be read is open, one WARN: refactor rows are placed as
-# before rather than held forever by a typo.
+# before rather than held forever by a typo. SPL_RHOLD_UNREAD is 1 when the
+# hold could not be read (the cnf, or RHYTHM_NOW is no date), else empty.
 spl_refactor_hold_state() {
   local rc=0
-  SPL_RHOLD_STATE=open
+  SPL_RHOLD_STATE=open SPL_RHOLD_UNREAD=""
   case "${REFACTOR_HOLD_FORCE:-}" in
     held | open) spl_refactor_hold_conf >&2 || true; SPL_RHOLD_STATE="$REFACTOR_HOLD_FORCE"; return 0 ;;
   esac
-  spl_refactor_hold_conf >&2 || { do_log "WARN the refactor workday hold could not be read: refactor rows are placed as before this tick" >&2; return 0; }
+  spl_refactor_hold_conf >&2 || { SPL_RHOLD_UNREAD=1; do_log "WARN the refactor workday hold could not be read: refactor rows are placed as before this tick" >&2; return 0; }
   spl_refactor_hold_in "${RHYTHM_NOW:-now}" >&2 || rc=$?
   ((rc == 0)) && SPL_RHOLD_STATE=held
+  ((rc > 1)) && SPL_RHOLD_UNREAD=1
   return 0
 }
 
@@ -258,11 +260,17 @@ spl_refactor_hold_resume() {  # HOLDER FILE
 # and BRIEF (default <spool>/<ID>/lifetime/brief.md) has a Class: refactor
 # line, it prints the pause note as a seed section; else nothing. Called by
 # spl_lane_rotate_seed and spl_ars_seed_text. The open edge resumes the lane
-# as before: it is a live refactor lane.
+# as before: it is a live refactor lane. The class is the brief's only, not
+# the share's (the placing ask first): the share needs the hub's asks and the
+# holder's queued briefs, which the lane's box may not have (spec 166 B9,
+# its limit). A hold that cannot be read is open (fail-open, as the placer),
+# with ONE WARN on stderr and in the caller's action log (SPL-7021, R7 N4).
 spl_refactor_hold_seed_line() {  # ID [BRIEF]
-  local brief="${2:-${SPOOL_ROOT:-}/$1/lifetime/brief.md}" SPL_RHOLD_STATE=""
+  local brief="${2:-${SPOOL_ROOT:-}/$1/lifetime/brief.md}" SPL_RHOLD_STATE="" SPL_RHOLD_UNREAD=""
   grep -m1 -qiE '^Class: *refactor\b' "$brief" 2>/dev/null || return 0
   spl_refactor_hold_state 2>/dev/null
+  [[ -z "$SPL_RHOLD_UNREAD" ]] ||
+    do_log "WARN the refactor workday hold could not be read: $1's new session starts with no pause note (fail-open, spec 166 B9)" >&2
   [[ "$SPL_RHOLD_STATE" == held ]] || return 0
   printf '\n## Refactor workday hold: you start PAUSED\n\n%s\n' "$(spl_refactor_hold_note pause)"
 }

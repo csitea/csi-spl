@@ -36,8 +36,11 @@
 #      holder sends no resume (the W1 row)
 #   6. a new session (SPL-7017): the hourly rotation's and the watchdog
 #      restart's seed of a refactor lane carry the pause inside the hold;
-#      none at 20:00, on Sat or for a bug / feature lane; RED CONTROL: the
-#      seed hook dropped -> the rotated lane starts unpaused
+#      none at 20:00, on Sat or for a bug / feature lane; the rotation
+#      seed's pause comes before its step 4 (R7 N2); RED CONTROL: the seed
+#      hook dropped -> the rotated lane starts unpaused. A hold cnf that
+#      cannot be read: no pause (fail-open) and ONE WARN on stderr (R7 N4);
+#      RED CONTROL: the WARN dropped -> a silent unpaused seed
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -231,29 +234,34 @@ a="$(VARIANT=fixed line 2026-07-14T06:00Z)"; b="$(VARIANT=fixed line 2026-12-01T
 # The pause note goes once per lane per window; an hourly rotation or a watchdog
 # restart starts a session that never read it (c-134, 2026-12-01). The new
 # session's seed, written on the lane's own box from its brief, carries the pause.
-# seed KIND(rotate|restart) NOW CLASS [VARIANT]: the seed text of c-950
+# seed KIND(rotate|restart) NOW CLASS [VARIANT]: the seed text of c-950; its
+# stderr in $T/sd/err; SEED_CNF (optional) is the RHYTHM_CNF
 seed() {
   local kind="$1" now="$2" cls="$3" variant="${4:-none}"
   rm -rf "$T/sd"; mkdir -p "$T/sd/spool/c-950/lifetime" "$T/sd/home"
   printf '# Lane brief: x\nClass: %s\nKind: simple_coding\n' "$cls" >"$T/sd/spool/c-950/lifetime/brief.md"
   echo handoff >"$T/sd/hand.md"
   env -i PATH="$PATH" HOME="$T/sd/home" SPOOL_ROOT="$T/sd/spool" SPOOL_TEST=1 PROJ_PATH="$PROJ_ROOT" APP_PATH="$T" \
-    RHYTHM_NOW="$now" KIND="$kind" VARIANT="$variant" D="$T/sd" bash -c '
+    RHYTHM_NOW="$now" RHYTHM_CNF="${SEED_CNF:-}" KIND="$kind" VARIANT="$variant" D="$T/sd" bash -c '
     do_log() { echo "LOG $*" >&2; }
     source "$1/src/bash/run/spl-rotate-lib.func.sh"
     source "$1/src/bash/run/spl-lane-rotate.func.sh"
     source "$1/src/bash/run/spl-agent-restart.func.sh"
     [[ "$VARIANT" == nohook ]] && spl_refactor_hold_seed_line() { :; }
+    [[ "$VARIANT" == nowarn ]] && eval "$(declare -f spl_refactor_hold_seed_line | grep -v "could not be read")"
     ROTATE_BOX=box ROTATE_RID=20261201T1447Z-c-950 ROTATE_HANDOFF="$D/hand.md" ROTATE_ACK_TIMEOUT=900
     if [[ "$KIND" == rotate ]]; then spl_lane_rotate_seed c-950 "$D/seed.md"; cat "$D/seed.md"
     else ARS_CAUSE=planned ARS_EV=x ARS_N=2 REBIRTH_MAX=3 TASK_RESTART_MAX=3 \
-      spl_ars_seed_text c-950 rid1 20261201T1447Z "$D/hand.md" "$SPOOL_ROOT/c-950/lifetime/brief.md" 0 1; fi' _ "$PROJ_ROOT" 2>/dev/null
+      spl_ars_seed_text c-950 rid1 20261201T1447Z "$D/hand.md" "$SPOOL_ROOT/c-950/lifetime/brief.md" 0 1; fi' _ "$PROJ_ROOT" 2>"$T/sd/err"
 }
 paused() { grep -c '\*\*REFACTOR WORKDAY HOLD: PAUSE\.\*\*' <<<"$1"; }
 s="$(seed rotate 2026-12-01T13:47Z refactor)"
 [[ "$(paused "$s")" == 1 ]] && grep -q "^## Refactor workday hold: you start PAUSED" <<<"$s" && grep -q "Your task brief, unchanged" <<<"$s" &&
   pass "6 Tue 14:47 CET: the hourly rotation's seed of a refactor lane carries the pause once, its brief steps kept (a new session is paused again)" ||
   fail "6 rotation seed in the hold: $(paused "$s") pause line(s): $s"
+a="$(grep -n "^## Refactor workday hold: you start PAUSED" <<<"$s" | cut -d: -f1)"; b="$(grep -n "^4\. Then continue the task" <<<"$s" | cut -d: -f1)"
+[[ -n "$a" && -n "$b" ]] && ((a < b)) && pass "6 the rotation seed's pause comes before its step 4 \"continue the task\", as the restart seed's before section A (R7 N2)" ||
+  fail "6 rotation seed order: pause at line '$a', step 4 at line '$b'"
 s="$(seed restart 2026-12-01T13:47Z refactor)"
 [[ "$(paused "$s")" == 1 ]] && grep -q "## A. Your brief" <<<"$s" &&
   pass "6 Tue 14:47 CET: the watchdog restart's seed of a refactor lane carries the pause once" || fail "6 restart seed in the hold: $s"
@@ -262,8 +270,21 @@ c="$(paused "$(seed rotate 2026-12-01T13:47Z bug)")"; d="$(paused "$(seed restar
 [[ "$a$b$c$d" == 0000 ]] && pass "6 no pause in the seed at Tue 20:00, on Sat, or of a Class: bug / feature lane inside the hold" ||
   fail "6 pause lines: 20:00 $a, Sat $b, bug $c, feature $d (want 0 each)"
 s="$(seed rotate 2026-12-01T13:47Z refactor nohook)"
-[[ "$(paused "$s")" == 0 ]] && pass "5 RED CONTROL the seed hook dropped: the rotated refactor lane starts unpaused (the 6 rotation case goes red)" ||
-  fail "5 RED CONTROL nohook not seen: $(paused "$s")"
+[[ "$(paused "$s")" == 0 ]] && pass "6 RED CONTROL the seed hook dropped: the rotated refactor lane starts unpaused (the 6 rotation case goes red)" ||
+  fail "6 RED CONTROL nohook not seen: $(paused "$s")"
+# R7 N4: a hold cnf that cannot be read is open (fail-open), with one WARN
+for k in rotate restart; do
+  s="$(SEED_CNF="$T/no-such-cnf.yaml" seed "$k" 2026-12-01T13:47Z refactor)"
+  w="$(grep -c "WARN the refactor workday hold could not be read: c-950's new session starts with no pause note" "$T/sd/err")"
+  [[ "$(paused "$s")" == 0 && "$w" == 1 ]] && pass "6 $k seed, hold cnf unreadable at Tue 14:47 CET: no pause (fail-open) and ONE WARN on stderr (R7 N4)" ||
+    fail "6 $k seed, unreadable cnf: $(paused "$s") pause line(s), $w WARN line(s): $(cat "$T/sd/err")"
+done
+s="$(SEED_CNF="$T/no-such-cnf.yaml" seed rotate 2026-12-01T13:47Z bug)"
+[[ ! -s "$T/sd/err" ]] && pass "6 a Class: bug lane's seed reads no hold, so no WARN either" || fail "6 bug lane WARN: $(cat "$T/sd/err")"
+s="$(SEED_CNF="$T/no-such-cnf.yaml" seed rotate 2026-12-01T13:47Z refactor nowarn)"
+[[ "$(paused "$s")" == 0 ]] && ! grep -q "could not be read" "$T/sd/err" &&
+  pass "6 RED CONTROL the WARN dropped: the unreadable hold leaves a silent unpaused seed (the N4 case goes red)" ||
+  fail "6 RED CONTROL nowarn not seen: $(cat "$T/sd/err")"
 
 echo
 ((fails == 0)) && { echo "spl-refactor-hold: all passed"; exit 0; }

@@ -189,6 +189,12 @@ type Options struct {
 	// peer redials. It bounds how long a retired Cloud Run instance holds a
 	// max_instances slot. 0 = no cap.
 	WSMaxLife time.Duration
+	// UnroutedAfter closes every /v1/ws and /v1/wui/ws socket with 1012
+	// unrouted once no request but the health probe came for this long
+	// (SPOOL_HUB_WS_UNROUTED_AFTER, ws_unrouted.go): Cloud Run routes no more
+	// to the instance, and its sockets would hold a max_instances slot until
+	// their max life. 0 = off.
+	UnroutedAfter time.Duration
 	// BoxRefresh is the Refresh button's wait and limits (spec 071 7.5,
 	// box_refresh.go; cnf SPOOL_HUB_BOX_REFRESH_*); a zero field is its default.
 	BoxRefresh BoxRefreshLimits
@@ -388,6 +394,7 @@ type Server struct {
 	humans       humanIDs
 	online       map[[2]string]int // (tenant, HUM-*) → open browser sockets (presence)
 	closing      bool
+	routedAt     atomic.Int64 // ws_unrouted.go: the last routed request, unix ns
 	cicd         *cicdlogs.Service
 	edge         *edge.Guard
 	keysLim      *edge.Window // keys.go, per-human writes
@@ -479,6 +486,7 @@ func New(o Options) (*Server, error) {
 		edge: edge.NewGuard(o.Edge, o.Log, o.Now), searchRate: edge.NewWindow(time.Minute, o.Now),
 		fileUsage: newFileUsage(o.FileUsageTTL), heads: newHeadShadow(o.TopicHeads, o.TopicHeadsSample),
 	}
+	s.routedAt.Store(o.Now().UnixNano()) // ws_unrouted.go: the watch counts from the start
 	if o.WorkspaceDocs != nil {
 		s.fileUsage.extra = s.docAssetBytes // spec 114 R3: a workspace's pictures count
 	}
@@ -966,6 +974,7 @@ func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 func (s *Server) middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := s.o.Now()
+		s.noteRouted(r) // ws_unrouted.go
 		rid := r.Header.Get("X-Request-ID")
 		if rid == "" {
 			rid = newRequestID()

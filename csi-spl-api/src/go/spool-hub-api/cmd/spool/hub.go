@@ -143,11 +143,7 @@ func cmdServe() int {
 	store.CommittedRetention = hc.CommittedRetention // spec 059 S4, read by Sweep
 	claimOperatorWorkspace(ctx, log, srv)
 	srv.LogHubStarted(ctx) // spec 162 3.3: each start shows in the System log
-	// SPL-2128: each loop runs supervised; a panic restarts that loop, the hub serves on.
-	go hub.Supervise(ctx, log, "sweeper", func(ctx context.Context) { srv.RunSweeper(ctx, SweepInterval) })
-	go hub.Supervise(ctx, log, "relay", func(ctx context.Context) { srv.RunRelay(ctx, hc.QueueRelay) }) // SPL-1004
-	go hub.Supervise(ctx, log, "wake", srv.RunWake)                                                     // spec 059 S1 + S3
-	go hub.Supervise(ctx, log, "blocker-issues", func(ctx context.Context) { srv.RunBlockerIssues(ctx, BlockerInterval) })
+	superviseCore(ctx, log, srv, hc)
 	superviseMarketing(ctx, log, srv)
 	superviseReleases(ctx, log, srv)
 	return serveUntilDone(ctx, hc, log, srv)
@@ -197,6 +193,16 @@ func evlogFlushEvery(v string) time.Duration {
 func superviseReleases(ctx context.Context, log zerolog.Logger, srv *hub.Server) {
 	go hub.Supervise(ctx, log, "deploy-reconcile", srv.RunDeployReconcile) // spec 143 T027, SPL-2788
 	go hub.Supervise(ctx, log, "repo-sync", srv.RunRepoSync)               // releases-projects.md B-6b, SPL-5808
+}
+
+// superviseCore starts the hub's own loops. SPL-2128: each loop runs
+// supervised; a panic restarts that loop, the hub serves on.
+func superviseCore(ctx context.Context, log zerolog.Logger, srv *hub.Server, hc *config.Hub) {
+	go hub.Supervise(ctx, log, "sweeper", func(ctx context.Context) { srv.RunSweeper(ctx, SweepInterval) })
+	go hub.Supervise(ctx, log, "relay", func(ctx context.Context) { srv.RunRelay(ctx, hc.QueueRelay) }) // SPL-1004
+	go hub.Supervise(ctx, log, "wake", srv.RunWake)                                                     // spec 059 S1 + S3
+	go hub.Supervise(ctx, log, "blocker-issues", func(ctx context.Context) { srv.RunBlockerIssues(ctx, BlockerInterval) })
+	go hub.Supervise(ctx, log, "unrouted", srv.RunUnroutedWatch) // SPL-7025: free a slot Cloud Run stopped routing to
 }
 
 // superviseMarketing starts the spec 090 loops, each supervised (SPL-2128);
@@ -440,7 +446,7 @@ func baseOptions(hc *config.Hub, log zerolog.Logger, st store.Store, bs blob.Sto
 			LiveVisitorsMax: hc.EmbedLiveVisitorsMax, ChallengeAfterHits: hc.EmbedChallengeAfterHits,
 			BanAfterHits: hc.EmbedBanAfterHits, HitsWindow: hc.EmbedHitsWindow, BanFor: hc.EmbedBanFor},
 		BoxRefresh:   hub.BoxRefreshLimits{Wait: hc.BoxRefreshWait, MinAge: time.Duration(hc.BoxRefreshMinS) * time.Second, PerHour: hc.BoxRefreshPerH}, // spec 071 7.5
-		PingInterval: hc.WSPingInterval, PingTimeout: hc.WSPingTimeout, WSMaxLife: hc.WSMaxLife,
+		PingInterval: hc.WSPingInterval, PingTimeout: hc.WSPingTimeout, WSMaxLife: hc.WSMaxLife, UnroutedAfter: hc.WSUnroutedAfter,
 		TopicPDF:            topicpdf.HTTPRenderer{URL: hc.PDFURL, Timeout: hc.PDFTimeout},                      // spec 183 7.1.5, 7.1.6
 		CostLabelTranslator: costLabelTranslator(hc), CostLabelsTranslateTimeout: hc.CostLabelsTranslateTimeout, // spec 123 16.6.3
 		ClientIPProbe: hc.ClientIPProbe, MsgVersion: hc.MsgVersion, MarketingWorkspaces: hc.MarketingWorkspaces,

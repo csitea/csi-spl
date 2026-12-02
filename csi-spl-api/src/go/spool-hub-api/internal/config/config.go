@@ -688,6 +688,11 @@ type Hub struct {
 	// max_instances slot for at most this long, not the 3600 s request
 	// timeout. 0 = no cap.
 	WSMaxLife time.Duration `env:"SPOOL_HUB_WS_MAX_LIFE" envDefault:"5m"`
+	// WSUnroutedAfter (SPL-7025, SPL-6957): every socket is closed with 1012
+	// unrouted once no request but the health probe reached the instance for
+	// this long, so an instance Cloud Run no longer routes to frees its
+	// max_instances slot well before the max life. 0 = off.
+	WSUnroutedAfter time.Duration `env:"SPOOL_HUB_WS_UNROUTED_AFTER" envDefault:"60s"`
 	// The Refresh button of Monitoring > Boxes (spec 071 7.5, 8.7.1, row T6):
 	// the hub's wait for the asked boxes' answers (8.3.4: 45 s, a fresh du
 	// included), the age under which a box's newest sample is recent and the
@@ -863,8 +868,8 @@ func (h *Hub) checkLimits() error {
 		return errors.New("hub durations and SPOOL_HUB_QUEUE_MAX_PER_BOX must be positive")
 	}
 	if h.TrustedProxyHops < 0 || h.EdgeWSConnsPerIP < 0 || h.EdgeWSConnsTotal < 0 ||
-		h.EdgeWSHandshakesPerIP < 0 || h.EdgeAuthPerIP < 0 || h.WSPingInterval < 0 || h.WSMaxLife < 0 {
-		return errors.New("SPOOL_HUB_TRUSTED_PROXY_HOPS, SPOOL_HUB_EDGE_*, SPOOL_HUB_WS_PING_INTERVAL and SPOOL_HUB_WS_MAX_LIFE must be zero (off) or positive")
+		h.EdgeWSHandshakesPerIP < 0 || h.EdgeAuthPerIP < 0 || h.WSPingInterval < 0 || h.WSMaxLife < 0 || h.WSUnroutedAfter < 0 {
+		return errors.New("SPOOL_HUB_TRUSTED_PROXY_HOPS, SPOOL_HUB_EDGE_*, SPOOL_HUB_WS_PING_INTERVAL, SPOOL_HUB_WS_MAX_LIFE and SPOOL_HUB_WS_UNROUTED_AFTER must be zero (off) or positive")
 	}
 	if h.EdgeWindow <= 0 || h.HelloTimeout <= 0 || h.WSPingTimeout <= 0 {
 		return errors.New("SPOOL_HUB_EDGE_WINDOW, SPOOL_HUB_HELLO_TIMEOUT and SPOOL_HUB_WS_PING_TIMEOUT must be positive")

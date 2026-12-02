@@ -470,3 +470,59 @@ not taken: the failed launch would still burn a gap slot on every try.
 
 Test: `csi-spl-orc/src/bash/tests/spl-spawn-queue.tst.sh` cases 12d, with its
 control (a refusing box still fails), and 12e.
+
+## An instance Cloud Run no longer routes to frees its slot (SPL-7025, SPL-6957)
+
+From 09:29:14 to 09:31:00Z on 2026-12-01 the prd front end answered 939
+requests 429 (`The request was aborted after waiting too long for an
+available instance`, no instance id). Cloud Run had stopped routing to
+instance ...8e126b72 at 09:26:58 and to ...0e7e6e3e at 09:29:11. Both
+processes lived on, each holding its open sockets, and with
+`hub.cloud_run.max_instances: 2` they held both slots until those sockets
+ended at their max life (`SPOOL_HUB_WS_MAX_LIFE`, 5 min). The pattern is
+SPL-1981's ([incident 2026-10-15](../../doc/md/incident-2026-10-15-prd-hub-no-instance.md)).
+Read from prd Cloud Logging (c-473, tree 6211c7bb3).
+
+After its last routed request such an instance still gets one request: the
+liveness probe, `GET /healthz` every 30 s on Host `127.0.0.1` with no trace
+header (8 such lines on ...8e126b72 from 09:27:16 to 09:30:46, and no other
+new request). Every routed request carries the public host and a trace.
+
+The hub now watches for that (`internal/hub/ws_unrouted.go`):
+
+- every request but the probe (a `GET /healthz` or `/v1/health` on a
+  loopback host) stamps the instance's last routed time;
+- when none came for `SPOOL_HUB_WS_UNROUTED_AFTER` (default `60s`, `0` =
+  off) while sockets are open, every `/v1/ws` and `/v1/wui/ws` socket is
+  closed with 1012 and reason `unrouted`, marked as a roll as at its max life,
+  so presence does not flap (`rotateGrace`, 15 s), and one WARN line
+  `hub unrouted: closing sockets` is written;
+- the peers redial on any close but 4409 and land on a routed instance; an
+  instance with no socket, or one that still gets requests, is not touched.
+
+Why 60 s, measured on the hub's own `http` lines (start = time - dur):
+dev 24 h of 2026-12-01 (n = 55313) and prd 02:00-03:00Z (n = 61183, the
+quietest hour). A routed instance with a socket open saw its next request
+within 25 s, except one quiet prd instance whose gaps reached 120 s
+(12 gaps of 60 s or more in that hour). A wrong close costs one early redial,
+which each socket already makes every 4..5 min at its max life; 60 s frees
+the slot about 3 min sooner than the max life did (...8e126b72: last routed
+09:27:07, held to 09:31:00).
+
+Live check: `cd csi-spl-iac && ENV=<env> SINCE=<t> UNTIL=<t> ./run -a
+do_gcp_hub_unrouted_check` (read-only). It lists per instance its start,
+last routed request, the end of the last request it held, the hold in
+seconds, its unrouted close, `hub draining` and last line, and fails (rc 3)
+when an instance held a request more than `UNROUTED_AFTER_S` +
+`MARGIN_S` (60 + 30) after its last routed one while another instance was
+starting or the front end answered 429. On the 2026-12-01 window
+(09:15-09:35Z, n = 29396) it fails both instances: 232 s and 226 s.
+
+Not changed: `max_instances` (3 needs a bigger Cloud SQL tier: 21 of 22
+connections are budgeted on db-f1-micro), the request timeout, the box pin.
+
+Tests: `internal/hub/ws_unrouted_test.go` (fake clock: a window with only the
+probe closes every socket with 1012 `unrouted`; a routed request inside the
+window resets it; no socket, nothing; control: the watch off keeps the socket
+open) and `csi-spl-iac/src/bash/tests/gcp-hub-unrouted-check.tst.sh` (the
+incident fails, the fixed hub and a quiet instance with nothing waiting pass).

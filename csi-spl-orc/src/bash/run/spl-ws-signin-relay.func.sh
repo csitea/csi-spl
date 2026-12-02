@@ -67,12 +67,12 @@ do_spl_ws_signin_relay() {
   if [[ "$op" =~ ^(start|input|renew)$ ]]; then
     spl_wsr_switch_on "$kind" || { spl_wsr_report failed switch_off; return 3; }
   fi
+  [[ "$op" == status ]] && { spl_wsr_check "$tenant" "$kind" "$dry"; return; }
   if [[ "$kind" != claude ]]; then spl_wsr_kind "$op" "$tenant" "$kind" "$dry"; return; fi
   case "$op" in
     start|renew) spl_wsr_start "$tenant" "$dry" "$op" ;;
     input) spl_wsr_input "$tenant" "$kind" "$dry" ;;
     out) spl_wsr_out "$tenant" "$kind" "$dry" ;;
-    status) spl_wsr_status ;;
   esac
 }
 
@@ -165,6 +165,18 @@ spl_wsr_kind() {
 spl_wsr_after_switch() {
   declare -F do_spl_ws_vendor_restart >/dev/null || return 0
   TENANT_ID="$1" VENDOR_KIND="$2" DRY_RUN="$3" do_spl_ws_vendor_restart >&2 || true
+}
+
+# spl_wsr_check <tenant> <kind> <dry>: the status op of any kind. While its
+# line says signed_in=no, seam 2 runs again, so the logged-out pause is
+# re-set on each check and never runs out silently (spec 192 6.2 item 5).
+spl_wsr_check() {
+  local out rc
+  if [[ "$2" == claude ]]; then out="$(spl_wsr_status)"; else out="$(spl_wsr_kind status "$1" "$2" "$3")"; fi
+  rc=$?
+  [[ "$(tail -n 1 <<<"$out")" == *" signed_in=no"* ]] && spl_wsr_after_switch "$1" "$2" "$3"
+  printf '%s\n' "$out"
+  return "$rc"
 }
 
 # spl_wsr_copy <tenant> <kind> <dry>: seam 3 (row L8), into this user only.

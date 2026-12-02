@@ -21,8 +21,10 @@
 #      signed_out; the after-switch seam (2) runs; a dry run touches nothing
 #   6. (n=3) renew: same account -> signed_in; another -> other_account,
 #      also when it meets a start's open session (reopened, R7 N1)
-#   7. (n=2) status: signed in, label, plan, expiry, weekly % and reset; an
-#      expired login reads expired. R1: no token, email or input in it
+#   7. (n=4) status: signed in, label, plan, expiry, weekly % and reset; an
+#      expired login reads expired. R1: no token, email or input in it.
+#      Signed out, each status re-runs the after-switch seam (2) once, so the
+#      logged-out pause is re-set (spec 192 6.2 item 5); signed in, never
 #   8. (n=2) copy (seam 3): no_copy, else do_spl_ws_login_copy for W's user
 #   9. (n=6) R7: another workspace on a claimed box, a customer W bound to
 #      the fleet agent user, a caller that is not W's user; on an operator
@@ -222,6 +224,16 @@ login "$D" "$D/.claude.json" u-one 1000
 wsr SIGNIN_RELAY_OP=status; rc=$?
 if (( rc == 0 )) && [[ "$(report)" == *" signed_in=expired "*" expires=1 "* ]]; then pass "7 status: an old login reads expired"
 else fail "7 expired: rc=$rc $(report)"; fi
+login "$D" "$D/.claude.json" u-one
+wsr SNIPPET="$RESTART" SIGNIN_RELAY_OP=status DRY_RUN=0; rc=$?
+if (( rc == 0 )) && [[ "$(report)" == *" signed_in=yes "* ]] && [[ "$(grep -c '^restart ' "$T/calls.log")" == 0 ]]; then pass "7 status signed in: the after-switch seam does not run"
+else fail "7 status signed in, seam: rc=$rc $(cat "$T/calls.log")"; fi
+rm -rf "$D"
+wsr SNIPPET="$RESTART" SIGNIN_RELAY_OP=status DRY_RUN=0; rc=$?
+if (( rc == 0 )) && [[ "$(grep -c '^restart ' "$T/calls.log")" == 1 ]] && grep -qx "restart wsa claude 0" "$T/calls.log" &&
+   [[ "$(tail -n 1 "$T/o")" == "SIGNIN_RELAY state=status signed_in=no "* ]]; then
+  pass "7 status signed out: the after-switch seam re-sets the pause once; the status line stays last"
+else fail "7 status signed out, seam: rc=$rc $(cat "$T/o") calls: $(cat "$T/calls.log")"; fi
 
 # ---- 8. copy -----------------------------------------------------------------
 wsr SIGNIN_RELAY_OP=copy DRY_RUN=0; rc=$?

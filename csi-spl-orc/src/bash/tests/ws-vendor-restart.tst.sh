@@ -19,6 +19,10 @@
 #   7. (n=2) the seam: after a sign-out do_spl_ws_signin_relay's
 #      spl_wsr_after_switch runs this action with the bound user
 #   8. (n=1) bad input is refused before anything runs
+#   9. (n=3) the relay's status op (spl_wsr_check): signed out, each check
+#      re-sets the logged-out pause (spec 192 6.2 item 5), for claude and for
+#      a kinds-file kind; signed in, it runs nothing; the status line stays
+#      the last stdout line
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -150,6 +154,31 @@ for a in "TENANT_ID=Bad/slug" "VENDOR_KIND=gpt" "WS_VENDOR_USER=" "DRY_RUN=2"; d
   if (( rc != 1 )) || [[ -s "$T/calls" ]]; then bad=1; echo "  $a: rc=$rc $(cat "$T/o")"; fi
 done
 if (( bad == 0 )); then pass "8 a bad slug, kind, user or DRY_RUN is refused before anything runs"; else fail "8 bad input"; fi
+
+# ---- 9. the relay's status op re-sets the logged-out pause -----------------------
+# chk <kind> <signed_in>: spl_wsr_check with the kind's status stubbed; the
+# login is probed through that same stub (no WS_VENDOR_LOGIN).
+chk() {
+  reset
+  SNIPPET='spl_wsr_status() { echo "SIGNIN_RELAY state=status signed_in='"$2"' account=x"; }
+    spl_wsk_grok() { echo "SIGNIN_RELAY state=status signed_in='"$2"' account=x"; }
+    WSR_USER='"$ME"' spl_wsr_check wsa '"$1"' 0; echo "rc=$?"' \
+    IN_ORC_RUN="spl-ws-claude-signin spl-ws-signin-relay spl-ws-vendor-restart" \
+    in_orc SPOOL_ROOT="$T/spool" WS_VENDOR_SEATS_CMD="cat '$T/seats'" WS_VENDOR_HUB_CMD="$T/bin/hub" \
+    LOGIN_KILL_CMD="$T/bin/kill" LOGIN_RESTORE_CMD="$T/bin/restore" LOGIN_AGENT_HOME="$T/home" \
+    IDENTITY_RESTORE_ADAPTER_DIR="$T/adapters" SPOOL_TENANT=wsa >"$T/o" 2>"$T/e"
+}
+for k in claude grok; do
+  chk "$k" no
+  if grep -qx 'rc=0' "$T/o" && [[ "$(grep -c . "$T/calls")" == 1 ]] && grep -q "^hub fleet-load pause $k .* logged out$" "$T/calls" &&
+     [[ "$(grep -v '^rc=' "$T/o" | tail -n 1)" == "SIGNIN_RELAY state=status signed_in=no account=x" ]]; then
+    pass "9 $k signed out: the status check re-sets the logged-out pause, its line stays last"
+  else fail "9 $k signed out: $(cat "$T/o" "$T/e") calls: $(cat "$T/calls")"; fi
+done
+chk claude yes
+if grep -qx 'rc=0' "$T/o" && [[ ! -s "$T/calls" ]]; then
+  pass "9 signed in: the status check stops no seat and sends nothing"
+else fail "9 signed in: $(cat "$T/o" "$T/e") calls: $(cat "$T/calls")"; fi
 
 echo "---"
 if (( fails == 0 )); then echo "ws-vendor-restart: all checks passed"; exit 0; fi

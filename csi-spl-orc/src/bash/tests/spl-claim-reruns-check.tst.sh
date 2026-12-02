@@ -26,7 +26,8 @@
 #  13. the R7 FAIL on 8e21cd851: W1 a sed [...] delimiter desync (s///e, s///w),
 #      git grep -iO<cmd>, sort --out / --compress abbreviations, uniq - <out>,
 #      awk and jq (no longer readers) -> SKIP, nothing made in the tree; W2 an
-#      attached -f../x, a symlink out, --files0-from, ls /etc/p* -> SKIP; W3 a
+#      attached -f../x, a symlink out, --files0-from (also as --file on sort and
+#      wc, round 3), ls /etc/p*, find -L -> SKIP; W3 a
 #      leading-space count (uniq -c) is its number: -> 1 DIFF, -> 2 MATCH
 #   8. refusals: CLAIM_TIMEOUT not a number, a CLAIM_FILES path that is no file,
 #      a CLAIM_TREE that is no commit, a CLAIM_BASE with no merge-base -> exit 1
@@ -175,7 +176,7 @@ out="$(files)"; rc=$?
   && pass "12. control: true counts, a no-hit grep, a glob, a quoted dash, a sed p script -> 7 MATCH" || fail "12. control (rc $rc: $out)"
 
 # 13. W1-W3 of the R7 FAIL on 8e21cd851 ----------------------------------------------------
-printf 'alpha\n' >"$T/outside.txt"; ln -s /etc/hostname "$R/link.txt"; ln -s /etc/hostname "$R/csi-spl-doc/specs/900-x/link.txt"; printf 'a.txt\0' >"$R/list0"
+printf 'alpha\n' >"$T/outside.txt"; ln -s /etc/hostname "$R/link.txt"; ln -s /etc/hostname "$R/csi-spl-doc/specs/900-x/link.txt"; printf '/etc/hostname\0' >"$R/list0"
 doc "\`sed 's/[a/]/p;s#;touch pwn1 ;#/e;#p' a.txt\` -> none" "\`sed -n 's/[a/]/p;s#x#/w pwn2;#p' a.txt\` -> none" \
   '`git grep "-iOtouch pwn3" alpha` -> none' '`sort --out=pwn4 a.txt` -> none' '`sort --out pwn5 a.txt` -> none' \
   '`sort --compress=sh -S 1 a.txt` -> none' '`cat a.txt | uniq - pwn6` -> none' "\`awk --assign x=1 'BEGIN{system(\"touch pwn7\")}'\` -> none" \
@@ -185,10 +186,11 @@ out="$(files)"; rc=$?
   && pass "13. W1: sed [/] desync e and w, git grep -iO, sort --out/--compress, uniq - <out>, awk, jq -> 9 SKIP, nothing made" \
   || fail "13. W1 (rc $rc, made: $(find "$R" -maxdepth 3 -name 'pwn*' | paste -sd,): $out)"
 doc '`grep -c -f../../../../outside.txt a.txt` -> 1' '`cat link.txt` -> x' '`wc -l --files0-from=list0` -> 1' '`sort --files0=list0` -> alpha' \
-  '`ls /etc/p*` -> x' "\`find . -files0-from list0\` -> x"
+  '`ls /etc/p*` -> x' "\`find . -files0-from list0\` -> x" '`sort --file=list0` -> x' '`wc -l --file=list0` -> 1' \
+  "\`sed 's#alpha#/etc/hostname#;q' a.txt | tr '\\n' '\\0' | sort --file=-\` -> x" '`find -L . -name a.txt` -> a.txt'
 out="$(files)"; rc=$?
-[[ $rc -eq 0 && "$out" == *"0 MATCH, 0 DIFF, 6 SKIP"* ]] \
-  && pass "13. W2: -f../x, a symlink out, --files0-from (and a prefix), ls /etc/p*, find -files0-from -> 6 SKIP" || fail "13. W2 (rc $rc: $out)"
+[[ $rc -eq 0 && "$out" == *"0 MATCH, 0 DIFF, 10 SKIP"* ]] \
+  && pass "13. W2: -f../x, a symlink out, --files0-from (and the prefixes --files0, --file on sort/wc, --file=- in a pipe), ls /etc/p*, find -files0-from, find -L -> 10 SKIP" || fail "13. W2 (rc $rc: $out)"
 python3 "$PROJ_ROOT/src/bash/scripts/spl-claim-rerun.py" run "$R" "$R" 5 "$T/o13" "$T/e13" 'grep -c -f../outside.txt a.txt'; rc=$?
 [[ $rc -eq 2 && ! -s "$T/o13" && "$(cat "$T/e13")" == *"outside the tree"* ]] \
   && pass "13. W2: the runner refuses -f../x at the tree root (rc 2, nothing read)" || fail "13. W2 -f../x (rc $rc: $(cat "$T/e13"))"

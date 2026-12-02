@@ -245,9 +245,10 @@ def inside(root, cwd, arg):
     return True
 
 
-# long options that exist under their own name and also prefix a refused one: an exact name
-# wins in getopt_long and git's parse-options (git diff --text is not --textconv)
-EXACT = {"--text", "--filter", "--file"}
+# git long options that exist under their own name and also prefix a refused one: an exact
+# name wins in git's parse-options (git diff --text is not --textconv). Only names no
+# opt_has reader lacks: sort, wc and du have no --file, so there --file= IS --files0-from
+EXACT = {"--text", "--filter"}
 
 
 def long_is(a, long_opts):
@@ -399,12 +400,12 @@ def check_stage(argv):
         "find": lambda: (
             any(
                 re.fullmatch(
-                    r"-(delete|exec|execdir|ok|okdir|fprint0?|fprintf|fls|files0-from)",
+                    r"-(delete|exec|execdir|ok|okdir|fprint0?|fprintf|fls|files0-from|L|H|follow)",
                     a,
                 )
                 for a in argv
             )
-            and "find may not write or run"
+            and "find may not write, run or follow a symlink (-L, -H, -follow)"
         ),
         "sed": lambda: check_sed(argv),
         "git": lambda: check_git(argv),

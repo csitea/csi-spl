@@ -1736,6 +1736,9 @@
     "filter_assignee": "Assignee",
     "filter_label": "Label",
     "filter_all": "All",
+    "filter_non_archived": "Non-archived",
+    "filter_non_archived_hint": "Only issues that are not archived",
+    "archived_badge": "Archived",
     "filter_me": "Me",
     "filter_unassigned": "No assignee",
     "filter_unread": "Unread",
@@ -1813,7 +1816,8 @@
       "blocked": "blocked - waiting on something or someone; say what in a comment",
       "onhold": "on hold - paused on purpose",
       "qas": "quality assurance",
-      "done": "done"
+      "done": "done",
+      "archived": "archived"
     }
   },
   "markdown": {

@@ -1736,6 +1736,9 @@
     "filter_assignee": "Vastuuhenkilö",
     "filter_label": "Merkki",
     "filter_all": "Kaikki",
+    "filter_non_archived": "Arkistoimattomat",
+    "filter_non_archived_hint": "Vain asiat, joita ei ole arkistoitu",
+    "archived_badge": "Arkistoitu",
     "filter_me": "Minä",
     "filter_unassigned": "Ei vastuuhenkilöä",
     "filter_unread": "Lukemattomat",
@@ -1813,7 +1816,8 @@
       "blocked": "estetty - odottaa jotain tai jotakuta; kerro kommentissa mitä",
       "onhold": "pidossa - tauolla tarkoituksella",
       "qas": "laadunvarmistus",
-      "done": "valmis"
+      "done": "valmis",
+      "archived": "arkistoitu"
     }
   },
   "markdown": {

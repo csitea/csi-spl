@@ -19,7 +19,7 @@ import { join } from 'node:path'
 import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
 import { startServer } from './lib/server.mjs'
-import { CHROME_LAUNCH_ARGS } from './lib/viewport.mjs'
+import { CHROME_LAUNCH_ARGS, applyViewport, setPageViewport } from './lib/viewport.mjs'
 
 const NAV_TIMEOUT = Number(process.env.NAV_TIMEOUT ?? 60000)
 const results = []
@@ -204,6 +204,144 @@ try {
   }))
   ok('V6 signed in, the issues_view claim picks the view (status); List is sent as {"issues_view":"list"} and the claim follows',
     claimView === 8 && after.heads === 0 && after.claim === 'list' && puts.some((x) => JSON.parse(x).issues_view === 'list'), { claimView, after, puts })
+
+  /* SPL-7077 (owner HUM-10, t1 327bbab9): per-epic Status filter adds 10-archived and non-archived; All includes archived */
+  {
+    const actx = await browser.createBrowserContext()
+    const ap = await actx.newPage()
+    ap.on('pageerror', (err) => errors.push(String(err && err.message)))
+    await ap.setViewport({ width: 1440, height: 900 })
+    await ap.goto(server.base + '/issues?epic=SPL-1&view=list', { waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
+    await ap.waitForSelector('[data-test=issues-table]', { visible: true, timeout: NAV_TIMEOUT })
+    const waitKeys = (page, want, sel = '[data-test=issues-row]') =>
+      page.waitForFunction((s, w) => [...document.querySelectorAll(s)].map((el) => el.getAttribute('data-key')).sort().join() === w, { timeout: 8000 }, sel, want.slice().sort().join()).then(() => true, () => false)
+    const addEpicRow = async (title) => {
+      await ap.click('[data-test=issues-new]')
+      await ap.waitForSelector('[data-test=issues-newrow-title]', { visible: true, timeout: 5000 })
+      await ap.type('[data-test=issues-newrow-title]', title)
+      await ap.keyboard.press('Enter')
+      return ap.waitForFunction((want) => {
+        const r = [...document.querySelectorAll('[data-test=issues-row]')].find((x) => x.querySelector('.issues-title')?.textContent.trim() === want)
+        return r ? r.getAttribute('data-key') : false
+      }, { timeout: 8000 }, title).then((h) => h.jsonValue())
+    }
+    const pickSt = async (sel) => {
+      await ap.click('[data-test=issues-filter-status-btn]')
+      await ap.waitForSelector(sel, { visible: true, timeout: 5000 })
+      await ap.click(sel)
+    }
+    await ap.click('[data-test=issues-filter-status-btn]')
+    await ap.waitForSelector('[data-test=issues-filter-status-all]', { visible: true, timeout: 5000 })
+    const ddOpts = await ap.evaluate(() => ({
+      all: Boolean(document.querySelector('[data-test=issues-filter-status-all]')),
+      nonArch: Boolean(document.querySelector('[data-test=issues-filter-status-non-archived]')),
+      last: [...document.querySelectorAll('[data-test=issues-filter-status-opt]')].map((el) => [el.getAttribute('data-value'), el.querySelector('.issues-status-code')?.textContent.trim()]).pop(),
+    }))
+    await ap.click('[data-test=issues-filter-status-all]')
+    ok('A1 per-epic Status filter includes All, Non-archived and 10-archived', ddOpts.all && ddOpts.nonArch && ddOpts.last?.[0] === 'archived' && ddOpts.last?.[1] === '10-archived', ddOpts)
+
+    const liveKey = await addEpicRow('Active epic work')
+    const archKey = await addEpicRow('Archived epic work')
+    await ap.click(row(archKey), { button: 'right' })
+    await ap.waitForSelector('[data-test=issues-ctxmenu-archive]', { visible: true, timeout: 5000 })
+    await ap.click('[data-test=issues-ctxmenu-archive]')
+    await ap.waitForSelector('[data-testid=issues-cascade-confirm]', { visible: true, timeout: 5000 })
+    await ap.click('[data-testid=issues-cascade-confirm]')
+    await ap.waitForFunction(() => !document.querySelector('[data-testid=issues-cascade-confirm]'), { timeout: 8000 })
+    const bothShown = await waitKeys(ap, [liveKey, archKey])
+    const archStyle = await ap.waitForFunction((sel) => {
+      const r = document.querySelector(sel)
+      if (!r || r.getAttribute('data-archived') !== 'true') return false
+      return {
+        opacity: parseFloat(getComputedStyle(r).opacity),
+        pill: r.querySelector('[data-test=issues-row-archived]')?.textContent.trim() || '',
+        stAttr: r.querySelector('[data-test=issues-row-status]')?.getAttribute('data-status'),
+        stText: r.querySelector('[data-test=issues-row-status]')?.textContent.trim(),
+      }
+    }, { timeout: 8000 }, row(archKey)).then((h) => h.jsonValue(), () => null)
+    ok('A2 per-epic All shows live + archived; archived row is muted with pill and 10-archived status',
+      bothShown && Boolean(archStyle) && archStyle.opacity < 0.9 && Boolean(archStyle.pill) && archStyle.stAttr === 'archived' && archStyle.stText === '10-archived', { bothShown, archStyle })
+
+    await pickSt('[data-test=issues-filter-status-opt][data-value="archived"]')
+    const onlyArch = await waitKeys(ap, [archKey])
+    const qArch = await ap.evaluate(() => new URL(window.location.href).searchParams.get('status'))
+    ok('A3 10-archived filter shows only archived issue and sets status=archived', onlyArch && qArch === 'archived', { onlyArch, qArch })
+
+    await pickSt('[data-test=issues-filter-status-non-archived]')
+    const onlyLive = await waitKeys(ap, [liveKey])
+    const qNon = await ap.evaluate(() => new URL(window.location.href).searchParams.get('status'))
+    ok('A4 Non-archived filter shows only live issue and sets status=non-archived', onlyLive && qNon === 'non-archived', { onlyLive, qNon })
+
+    await pickSt('[data-test=issues-filter-status-all]')
+    const backAll = await waitKeys(ap, [liveKey, archKey])
+    await ap.click('[data-test=issues-view][data-value="status"]')
+    await ap.waitForSelector('[data-test=issues-group][data-status="archived"]', { visible: true, timeout: 8000 })
+    const grpInfo = await ap.$eval('[data-test=issues-group][data-status="archived"]', (g) => ({
+      count: g.querySelector('[data-test=issues-group-count]')?.textContent.trim(),
+      hasAdd: Boolean(g.querySelector('[data-test=issues-group-add]')),
+      rows: [...g.querySelectorAll('[data-test=issues-row]')].map((r) => r.getAttribute('data-key')),
+    }))
+    ok('A5 By status per epic has 10-archived group holding archived row with no + button',
+      backAll && grpInfo.count === '1' && !grpInfo.hasAdd && grpInfo.rows.join() === archKey, { backAll, grpInfo })
+
+    await ap.click(`${row(archKey)} .issues-title`)
+    await ap.waitForSelector('[data-test=issues-detail-archived]', { visible: true, timeout: 8000 })
+    const detailText = await ap.$eval('[data-test=issues-detail-archived]', (el) => el.textContent.trim())
+    ok('A6 clicking an archived row opens its modal with 10-archived badge', detailText.includes('10-archived'), { detailText })
+    await ap.keyboard.press('Escape')
+    await ap.waitForFunction(() => !document.querySelector('[data-test=issues-detail]'), { timeout: 5000 })
+
+    await ap.evaluate(() => document.querySelector('#__nuxt').__vue_app__.config.globalProperties.$router.push({ path: '/issues', query: { view: 'list' } }))
+    const globalOnlyLive = await waitKeys(ap, [liveKey])
+    await ap.click('[data-test=issues-filter-status-btn]')
+    await ap.waitForSelector('[data-test=issues-filter-status-all]', { visible: true, timeout: 5000 })
+    const globalDd = await ap.evaluate(() => ({
+      nonArch: Boolean(document.querySelector('[data-test=issues-filter-status-non-archived]')),
+      arch: Boolean(document.querySelector('[data-test=issues-filter-status-opt][data-value="archived"]')),
+    }))
+    await ap.click('[data-test=issues-filter-status-all]')
+    ok('A7 global /issues keeps omitting archived rows and hides 10-archived / non-archived options', globalOnlyLive && !globalDd.nonArch && !globalDd.arch, { globalOnlyLive, globalDd })
+    await actx.close()
+
+    const mctx = await browser.createBrowserContext()
+    const mp = await mctx.newPage()
+    mp.on('pageerror', (err) => errors.push(String(err && err.message)))
+    const phoneVp = { width: 390, height: 844, isMobile: true, hasTouch: true }
+    await setPageViewport(mp, phoneVp)
+    await mp.goto(server.base + '/issues?epic=SPL-1&view=list', { waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
+    await applyViewport(mp, phoneVp)
+    const addMobile = async (title) => {
+      await mp.click('[data-test=issues-new]')
+      await mp.waitForSelector('[data-test=issues-detail-title]', { visible: true, timeout: 5000 })
+      await mp.type('[data-test=issues-detail-title]', title)
+      await mp.click('[data-test=issues-create]')
+      await mp.waitForSelector('[data-test=issues-detail-back]', { visible: true, timeout: 5000 })
+      const key = await mp.$eval('[data-test=issues-detail-key]', (el) => el.textContent.trim())
+      await mp.click('[data-test=issues-detail-back]')
+      await mp.waitForSelector(`[data-test=issues-card][data-key="${key}"]`, { visible: true, timeout: 8000 })
+      return key
+    }
+    const mLive = await addMobile('Phone active')
+    const mArch = await addMobile('Phone archived')
+    await mp.click(`[data-test=issues-card][data-key="${mArch}"]`)
+    await mp.waitForSelector('[data-test=issues-detail-archive]', { visible: true, timeout: 5000 })
+    await mp.click('[data-test=issues-detail-archive]')
+    await mp.waitForSelector('[data-test=issues-detail-back]', { visible: true, timeout: 5000 })
+    await mp.click('[data-test=issues-detail-back]')
+    const phoneBoth = await waitKeys(mp, [mLive, mArch], '[data-test=issues-card]')
+    const cardPill = await mp.waitForFunction((k) => document.querySelector(`[data-test=issues-card][data-key="${k}"] [data-test=issues-card-archived]`)?.textContent.trim() || false, { timeout: 8000 }, mArch).then((h) => h.jsonValue(), () => '')
+    await mp.click('[data-test=issues-filters-open]')
+    await mp.waitForSelector('[data-test=issues-filter-status-m]', { visible: true, timeout: 5000 })
+    const phoneOpts = await mp.evaluate(() => ({
+      nonArch: Boolean(document.querySelector('[data-test=issues-filter-status-m-opt][data-value="non-archived"]')),
+      arch: Boolean(document.querySelector('[data-test=issues-filter-status-m-opt][data-value="archived"]')),
+    }))
+    await mp.click('[data-test=issues-filter-status-m-opt][data-value="archived"]')
+    await mp.click('[data-test=issues-filter-sheet-done]')
+    const phoneOnlyArch = await waitKeys(mp, [mArch], '[data-test=issues-card]')
+    ok('A8 phone per-epic view shows archived card with pill and filters by 10-archived', phoneBoth && Boolean(cardPill) && phoneOpts.nonArch && phoneOpts.arch && phoneOnlyArch, { phoneBoth, cardPill, phoneOpts, phoneOnlyArch })
+    await mctx.close()
+  }
 
   const wide = await p.evaluate(() => ({ sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth }))
   ok('X1 no horizontal page scroll', wide.sw <= wide.cw + 1, wide)

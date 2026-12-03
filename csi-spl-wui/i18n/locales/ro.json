@@ -1736,6 +1736,9 @@
     "filter_assignee": "Responsabil",
     "filter_label": "Etichetă",
     "filter_all": "Toate",
+    "filter_non_archived": "Nearhivate",
+    "filter_non_archived_hint": "Doar problemele care nu sunt arhivate",
+    "archived_badge": "Arhivată",
     "filter_me": "Eu",
     "filter_unassigned": "Fără responsabil",
     "filter_unread": "Necitite",
@@ -1813,7 +1816,8 @@
       "blocked": "blocată - așteaptă ceva sau pe cineva; spune ce într-un comentariu",
       "onhold": "în așteptare - oprită intenționat",
       "qas": "asigurarea calității",
-      "done": "gata"
+      "done": "gata",
+      "archived": "arhivată"
     }
   },
   "markdown": {

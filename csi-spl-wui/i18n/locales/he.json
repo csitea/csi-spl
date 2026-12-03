@@ -1736,6 +1736,9 @@
     "filter_assignee": "אחראי",
     "filter_label": "תווית",
     "filter_all": "הכל",
+    "filter_non_archived": "לא בארכיון",
+    "filter_non_archived_hint": "רק סוגיות שאינן בארכיון",
+    "archived_badge": "בארכיון",
     "filter_me": "אני",
     "filter_unassigned": "בלי אחראי",
     "filter_unread": "לא נקראו",
@@ -1813,7 +1816,8 @@
       "blocked": "חסום - ממתין למשהו או למישהו; כתבו במה בתגובה",
       "onhold": "בהמתנה - הושהה בכוונה",
       "qas": "בקרת איכות",
-      "done": "בוצע"
+      "done": "בוצע",
+      "archived": "בארכיון"
     }
   },
   "markdown": {

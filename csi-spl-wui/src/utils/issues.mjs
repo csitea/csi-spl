@@ -17,11 +17,17 @@ export const isTopKind = (k) => k === 'epic' || k === 'feature'
  *  SPL-966): shown as 01-eval, 02-todo, 03-wip, 03-diss, 05-blocked,
  *  06-onhold, 07-qas, 09-done (issues-v1 §2). */
 export const ISSUE_STATUSES = ['eval', 'todo', 'wip', 'diss', 'blocked', 'onhold', 'qas', 'done']
+/** SPL-7077 (owner HUM-10, t1 327bbab9): per-epic status filter values for archived rows. */
+export const ISSUE_STATUS_ARCHIVED = 'archived'
+export const ISSUE_STATUS_NON_ARCHIVED = 'non-archived'
 /** paused is onhold's alias, never stored (SPL-6895, owner msg 58b65193) */
 const aliasStatus = (s) => (s === 'paused' ? 'onhold' : s)
+const queryStatus = (s) => (s === '10-archived' ? ISSUE_STATUS_ARCHIVED : aliasStatus(s))
 /** a first-set status (before rdb 0054) -> its successor; the alias too */
 const LEGACY_STATUS = { backlog: 'eval', in_progress: 'wip', in_review: 'qas', canceled: 'diss' }
 export const normalizeStatus = (s) => LEGACY_STATUS[s] || aliasStatus(s)
+/** Filter-only normalization: maps 10-archived -> archived, keeps non-archived. */
+export const normalizeFilterStatus = (s) => (s === '10-archived' ? ISSUE_STATUS_ARCHIVED : s === ISSUE_STATUS_NON_ARCHIVED ? ISSUE_STATUS_NON_ARCHIVED : normalizeStatus(s))
 /** prio (rdb 0054, topic d81cbf47): 1 highest .. 5 lowest, 5 for a new issue */
 export const PRIO_DEFAULT = 5
 
@@ -58,6 +64,7 @@ export function normalizeIssue(raw) {
     updated_at: String(r.updated_at || ''),
     completed_at: String(r.completed_at || ''),
     canceled_at: String(r.canceled_at || ''),
+    archived_at: String(r.archived_at || ''),
     /* SPL-1559 (rdb 0184): the viewer has not opened it yet (the hub's
        per-viewer mark on a list or single read; a live frame has none) */
     unopened: r.unopened === true,
@@ -74,7 +81,7 @@ export function normalizeIssue(raw) {
  */
 export function unopenedCandidate(issue, me) {
   const i = issue || {}
-  return !!me && i.assignee === me && i.created_by !== me && !isTopKind(i.kind) && i.status !== 'done' && i.status !== 'diss'
+  return !!me && !i.archived_at && i.assignee === me && i.created_by !== me && !isTopKind(i.kind) && i.status !== 'done' && i.status !== 'diss'
 }
 
 export function normalizeLabel(raw) {
@@ -138,7 +145,7 @@ function hubCell(i, by) {
     case 'created': return ms(i.created_at) || 0
     case 'number': return Number(i.number) || 0
     case 'title': return { s: String(i.title || '').toLowerCase() }
-    case 'status': return ISSUE_STATUSES.indexOf(i.status)
+    case 'status': return i.archived_at ? ISSUE_STATUSES.length : ISSUE_STATUSES.indexOf(i.status)
     case 'assignee': return i.assignee ? { s: i.assignee } : ''
     case 'label': return (i.labels || []).length ? { s: (i.labels || []).slice().sort()[0] } : ''
   }
@@ -168,6 +175,14 @@ export function orderIssues(list, by = 'priority', dir = '') {
   })
 }
 
+function matchStatus(issue, f) {
+  const hasStatus = Array.isArray(f.status) && f.status.length > 0
+  const want = hasStatus ? f.status.map(normalizeFilterStatus) : []
+  if (issue.archived_at) return hasStatus ? want.includes(ISSUE_STATUS_ARCHIVED) : Boolean(f.includeArchived)
+  if (!hasStatus) return true
+  return want.includes(ISSUE_STATUS_NON_ARCHIVED) || want.includes(issue.status)
+}
+
 /**
  * Filters on every attribute (issues-v1 §4). Each set is any-of; an empty
  * set matches everything. assignee accepts 'me' (with `me`) and 'none';
@@ -176,7 +191,7 @@ export function orderIssues(list, by = 'priority', dir = '') {
  * never matches either.
  * @param {ReturnType<typeof normalizeIssue>} issue
  * kind is 'epic' | 'issue'; epic keeps the issues of those epics.
- * @param {{ kind?: string, epic?: string[], status?: string[], priority?: number[], level?: number[], assignee?: string[], reviewer?: string[], label?: string[], deadlineBefore?: string, deadlineAfter?: string }} f
+  * @param {{ kind?: string, epic?: string[], status?: string[], priority?: number[], level?: number[], assignee?: string[], reviewer?: string[], label?: string[], deadlineBefore?: string, deadlineAfter?: string, includeArchived?: boolean }} f
  * @param {string} [me]
  */
 export function matchIssue(issue, f = {}, me = '') {
@@ -184,7 +199,7 @@ export function matchIssue(issue, f = {}, me = '') {
   if (f.kind && !String(f.kind).split(',').includes(issue.kind)) return false
   if (has(f.parent) && !f.parent.map((e) => String(e).toUpperCase()).includes(issue.parent.toUpperCase())) return false
   if (has(f.epic) && (issue.kind === 'epic' || !f.epic.map((e) => String(e).toUpperCase()).includes(issue.epic.toUpperCase()))) return false
-  if (has(f.status) && !f.status.map(normalizeStatus).includes(issue.status)) return false
+  if (!matchStatus(issue, f)) return false
   if (has(f.priority) && !f.priority.map(Number).includes(Number(issue.priority))) return false
   if (has(f.level) && !f.level.map(Number).includes(Number(issue.level))) return false
   if (has(f.assignee)) {
@@ -210,8 +225,9 @@ export function issueQuery(filter = {}, sort = '', page = {}) {
   if (filter.kind) q.set('kind', filter.kind)
   for (const k of ['epic', 'parent', 'status', 'priority', 'level', 'assignee', 'reviewer', 'label']) {
     const v = filter[k]
-    if (Array.isArray(v) && v.length) q.set(k, (k === 'status' ? v.map(aliasStatus) : v).join(','))
+    if (Array.isArray(v) && v.length) q.set(k, (k === 'status' ? v.map(queryStatus) : v).join(','))
   }
+  if (filter.includeArchived) q.set('include_archived', '1')
   if (filter.discussion) q.set('discussion', filter.discussion)
   if (filter.deadlineBefore) q.set('deadline_before', filter.deadlineBefore)
   if (filter.deadlineAfter) q.set('deadline_after', filter.deadlineAfter)
@@ -326,8 +342,10 @@ function mockSummaries(issues) {
 /** The filter matchIssue reads, from the hub's list query (issueQuery's inverse). */
 function mockFilterOf(q) {
   const csv = (k) => (q.get(k) ? q.get(k).split(',') : [])
+  const inc = q.get('include_archived')
   return { kind: q.get('kind') || '', epic: csv('epic'), parent: csv('parent'), status: csv('status'), priority: csv('priority').map(Number), level: csv('level').map(Number),
-    assignee: csv('assignee'), reviewer: csv('reviewer'), label: csv('label'), deadlineBefore: q.get('deadline_before') || '', deadlineAfter: q.get('deadline_after') || '', discussion: q.get('discussion') || '' }
+    assignee: csv('assignee'), reviewer: csv('reviewer'), label: csv('label'), deadlineBefore: q.get('deadline_before') || '', deadlineAfter: q.get('deadline_after') || '', discussion: q.get('discussion') || '',
+    includeArchived: inc === '1' || inc === 'true' || inc === 'yes' }
 }
 
 /* The mock hub's page (hub issues_page.go): the hub's order, the rows after
@@ -533,30 +551,62 @@ function mockUpdate({ issues, labels, log, me, now }, ref, body) {
   if (!closing) return { issues: rows, answer: { issue } }
   /* SPL-1643: its open issues take its status; all of them are archived */
   const gone = new Set([i.key, ...closing.kids])
+  const at = now()
+  const archivedRows = rows.filter((x) => gone.has(x.key)).map((x) => {
+    const u = closing.open.includes(x.key) ? { ...x, status: next.status, updated_by: me, updated_at: at } : x
+    return { ...u, archived_at: at }
+  })
   rows = rows.filter((x) => !gone.has(x.key))
-  return { issues: rows, answer: { issue, archived: true, closed: closing.open, descendants: closing.kids } }
+  return { issues: rows, archived: archivedRows, answer: { issue, archived: true, closed: closing.open, descendants: closing.kids } }
 }
 
 /* SPL-2783: the mock's archive keeps each archived row (with what it took
    along), so unarchive (the phone's Archived · Undo) can bring it back. */
-function mockArchiveStore({ rows, set, drop, view }) {
+function mockArchiveStore({ rows, set, drop, view, now }) {
   const archived = new Map()
   function archive(ref, cascade) {
     const before = rows()
     const answer = drop(ref, cascade)
+    const at = now()
     const gone = new Set([answer.issue.key, ...(answer.descendants || [])])
-    archived.set(answer.issue.key, before.filter((x) => gone.has(x.key)))
-    return answer
+    archived.set(answer.issue.key, before.filter((x) => gone.has(x.key)).map((x) => ({ ...x, archived_at: at })))
+    return { ...answer, issue: { ...answer.issue, archived_at: at } }
+  }
+  function record(key, items) {
+    if (items && items.length) archived.set(key, items)
+  }
+  function listArchived() {
+    const out = []
+    for (const items of archived.values()) out.push(...items)
+    return out
+  }
+  function findArchived(ref) {
+    return mockFind(listArchived(), ref)
   }
   function unarchive(ref) {
     const key = [...archived.keys()].find((k) => k.toLowerCase() === String(ref || '').toLowerCase())
     if (!key) throw mockErr(404, 'not_found')
-    const back = archived.get(key)
+    const back = archived.get(key).map((x) => ({ ...x, archived_at: '' }))
     archived.delete(key)
     set([...rows(), ...back])
     return { issue: view(back.find((x) => x.key === key)), descendants: back.map((x) => x.key).filter((k) => k !== key) }
   }
-  return { archive, unarchive }
+  return { archive, record, listArchived, findArchived, unarchive }
+}
+
+/* The mock hub's GET /v1/view/issues answer, including archived rows when asked (SPL-7077). */
+function mockListAnswer(ctx, query) {
+  const q = new URLSearchParams(query)
+  const f = mockFilterOf(q)
+  const wantArch = f.includeArchived || f.status.map(normalizeFilterStatus).includes(ISSUE_STATUS_ARCHIVED)
+  const pool = wantArch ? [...ctx.issues, ...ctx.archived()] : ctx.issues
+  const matched = pool.map((i) => mockView(pool, i)).map(ctx.mine).filter((i) => matchIssue(i, f, ctx.me))
+  const counts = Object.fromEntries(ISSUE_STATUSES.map((st) => [st, matched.filter((i) => !i.archived_at && i.status === st).length]))
+  if (wantArch) counts[ISSUE_STATUS_ARCHIVED] = matched.filter((i) => Boolean(i.archived_at)).length
+  const { rows, next } = mockPage(matched, q)
+  /* P5-06: like the hub's sheet read, a listed row carries no description; the open issue is get(ref) */
+  return { prefix: 'SPL', statuses: ISSUE_STATUSES.slice(), counts, issues: rows.map((i) => ({ ...i, description: '' })), labels: ctx.labels.slice(), channel: ISSUE_CHANNEL, epics: mockSummaries(ctx.issues),
+    total: matched.length, next_cursor: next, default_discussion: MOCK_DEFAULT_TOPIC, last_number: ctx.last }
 }
 
 /**
@@ -583,23 +633,15 @@ export function createMockIssues({ me = 'HUM-1', now = () => new Date().toISOStr
     return { issue: full(view(next)) }
   }
   const drop = (ref, cascade) => { const r = mockDrop(issues, find(ref), cascade, view); issues = r.issues; return r.answer }
-  const { archive, unarchive } = mockArchiveStore({ rows: () => issues, set: (rows) => { issues = rows }, drop, view })
+  const archStore = mockArchiveStore({ rows: () => issues, set: (rows) => { issues = rows }, drop, view, now })
+  const findAny = (ref, inc) => find(ref) || (inc ? archStore.findArchived(ref) : undefined)
   return {
-    list(query = '') {
-      const q = new URLSearchParams(query)
-      const f = mockFilterOf(q)
-      const matched = issues.map(view).map(mine).filter((i) => matchIssue(i, f, me))
-      const counts = Object.fromEntries(ISSUE_STATUSES.map((s) => [s, matched.filter((i) => i.status === s).length]))
-      const { rows, next } = mockPage(matched, q)
-      /* P5-06: like the hub's sheet read, a listed row carries no description;
-         the open issue is get(ref) */
-      return { prefix: 'SPL', statuses: ISSUE_STATUSES.slice(), counts, issues: rows.map((i) => ({ ...i, description: '' })), labels: labels.slice(), channel: ISSUE_CHANNEL, epics: mockSummaries(issues),
-        total: matched.length, next_cursor: next, default_discussion: MOCK_DEFAULT_TOPIC, last_number: last }
-    },
-    get(ref) {
-      const i = find(ref)
+    list(query = '') { return mockListAnswer({ issues, archived: archStore.listArchived, mine, me, labels, last }, query) },
+    get(ref, { includeArchived = false } = {}) {
+      const i = findAny(ref, includeArchived)
       if (!i) throw mockErr(404, 'not_found')
-      return { issue: full(mine(view(i))) }
+      const pool = includeArchived ? [...issues, ...archStore.listArchived()] : issues
+      return { issue: full(mine(mockView(pool, i))) }
     },
     /* SPL-1593: POST /v1/issues/{ref}/discussions, DELETE .../discussions/{task} */
     link(ref, discussion) { return relink(ref, (i) => mockLinkDiscussion(i, discussion, me, now())) },
@@ -625,12 +667,13 @@ export function createMockIssues({ me = 'HUM-1', now = () => new Date().toISOStr
     update(ref, body = {}) {
       const out = mockUpdate({ issues, labels, log, me, now }, ref, body)
       issues = out.issues
+      if (out.archived) archStore.record(out.answer.issue.key, out.archived)
       return out.answer
     },
-    history(ref) { return mockHistoryOf(find(ref), log) },
+    history(ref, { includeArchived = false } = {}) { return mockHistoryOf(findAny(ref, includeArchived), log) },
     remove(ref, cascade = false) { return drop(ref, cascade) },
-    archive(ref, cascade = false) { return archive(ref, cascade) },
-    unarchive(ref) { return unarchive(ref) },
+    archive(ref, cascade = false) { return archStore.archive(ref, cascade) },
+    unarchive(ref) { return archStore.unarchive(ref) },
     label(body = {}) {
       const l = mockNewLabel(labels, body)
       labels = [...labels, l]

@@ -1736,6 +1736,9 @@
     "filter_assignee": "Исполнитель",
     "filter_label": "Метка",
     "filter_all": "Все",
+    "filter_non_archived": "Не в архиве",
+    "filter_non_archived_hint": "Только заявки, не находящиеся в архиве",
+    "archived_badge": "В архиве",
     "filter_me": "Я",
     "filter_unassigned": "Без исполнителя",
     "filter_unread": "Непрочитанные",
@@ -1813,7 +1816,8 @@
       "blocked": "заблокирована - ждёт чего-то или кого-то; напишите чего в комментарии",
       "onhold": "отложена - приостановлена намеренно",
       "qas": "контроль качества",
-      "done": "готово"
+      "done": "готово",
+      "archived": "в архиве"
     }
   },
   "markdown": {

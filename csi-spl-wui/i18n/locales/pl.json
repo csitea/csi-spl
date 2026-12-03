@@ -1736,6 +1736,9 @@
     "filter_assignee": "Przypisany",
     "filter_label": "Etykieta",
     "filter_all": "Wszystkie",
+    "filter_non_archived": "Niezarchiwizowane",
+    "filter_non_archived_hint": "Tylko zgłoszenia, które nie są zarchiwizowane",
+    "archived_badge": "Zarchiwizowane",
     "filter_me": "Ja",
     "filter_unassigned": "Bez przypisania",
     "filter_unread": "Nieprzeczytane",
@@ -1813,7 +1816,8 @@
       "blocked": "zablokowane - czeka na coś lub kogoś; napisz na co w komentarzu",
       "onhold": "wstrzymane - celowo zatrzymane",
       "qas": "kontrola jakości",
-      "done": "zrobione"
+      "done": "zrobione",
+      "archived": "zarchiwizowane"
     }
   },
   "markdown": {

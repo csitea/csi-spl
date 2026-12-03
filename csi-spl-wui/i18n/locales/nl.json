@@ -1736,6 +1736,9 @@
     "filter_assignee": "Toegewezen aan",
     "filter_label": "Etiket",
     "filter_all": "Alles",
+    "filter_non_archived": "Niet gearchiveerd",
+    "filter_non_archived_hint": "Alleen issues die niet gearchiveerd zijn",
+    "archived_badge": "Gearchiveerd",
     "filter_me": "Ik",
     "filter_unassigned": "Niemand",
     "filter_unread": "Ongelezen",
@@ -1813,7 +1816,8 @@
       "blocked": "geblokkeerd - wacht op iets of iemand; zeg waarop in een opmerking",
       "onhold": "gepauzeerd - bewust stilgezet",
       "qas": "kwaliteitscontrole",
-      "done": "klaar"
+      "done": "klaar",
+      "archived": "gearchiveerd"
     }
   },
   "markdown": {

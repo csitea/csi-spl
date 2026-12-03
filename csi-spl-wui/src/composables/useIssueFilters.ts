@@ -1,6 +1,6 @@
 import type { ComputedRef, Ref } from 'vue'
 import type { Router, RouteLocationNormalizedLoaded } from 'vue-router'
-import { ISSUE_STATUSES, type EpicSummary, type Issue, type IssueFilter } from '~/utils/issues.mjs'
+import { ISSUE_STATUSES, ISSUE_STATUS_ARCHIVED, ISSUE_STATUS_NON_ARCHIVED, type EpicSummary, type Issue, type IssueFilter } from '~/utils/issues.mjs'
 import { NEW_ISSUE_KINDS, isNewIssue } from '~/utils/my-issues-count.mjs'
 import { type IssuesView } from '~/utils/view-prefs.mjs'
 import { controlLabel, groupIssues, hubOrder, localInputToDeadline, nextSort, sortDirKey, sortFromQuery, sortSheet } from '~/utils/issues-view.mjs'
@@ -159,7 +159,8 @@ function storedFolds(): string[] {
   if (!import.meta.client) return []
   try {
     const raw = JSON.parse(localStorage.getItem(FOLD_KEY) || '[]')
-    if (Array.isArray(raw)) return raw.filter((x): x is string => typeof x === 'string' && (ISSUE_STATUSES as readonly string[]).includes(x))
+    const ok: readonly string[] = [...ISSUE_STATUSES, ISSUE_STATUS_ARCHIVED]
+    if (Array.isArray(raw)) return raw.filter((x): x is string => typeof x === 'string' && ok.includes(x))
   } catch { /* none folded */ }
   return []
 }
@@ -191,7 +192,7 @@ function useIssueView(o: IssueFiltersOpts) {
 }
 
 /* the rows the sheet shows: the filters, then the sort, then the view's groups */
-function useIssueRows(o: IssueFiltersOpts, f: { unreadF: Ref<boolean>, sheetSort: Ref<IssueSortState>, serverFilter: () => IssueFilter }) {
+function useIssueRows(o: IssueFiltersOpts, f: { unreadF: Ref<boolean>, perEpicMode: ComputedRef<boolean>, sheetSort: Ref<IssueSortState>, serverFilter: () => IssueFilter }) {
   const unreadIssues = useIssueUnreadOrder() /* SPL-2506: unread issues at the edge new posts go to */
   const { viewNamed, storedView, viewBy, pickView } = useIssueView(o)
   const { folded, toggleFold } = useFolds()
@@ -201,11 +202,15 @@ function useIssueRows(o: IssueFiltersOpts, f: { unreadF: Ref<boolean>, sheetSort
     const rows = unreadIssues(sortSheet(kept, f.sheetSort.value, { name: o.person, labelName: o.labelText }))
     if (viewBy.value !== 'status') return [{ status: '', count: rows.length, issues: rows }]
     /* Linear's "group by status": every status in the workflow order, its
-       count, the sheet's sort inside each group; an empty group stays as a drop target */
-    return ISSUE_STATUSES.map((status) => {
-      const inGroup = rows.filter((i) => i.status === status)
+       count, the sheet's sort inside each group; an empty group stays as a drop target.
+       SPL-7077: per epic, 10-archived is the last group holding archived rows. */
+    const liveGroups = ISSUE_STATUSES.map((status) => {
+      const inGroup = rows.filter((i) => !i.archived_at && i.status === status)
       return { status, count: inGroup.length, issues: inGroup }
     })
+    if (!f.perEpicMode.value) return liveGroups
+    const archived = rows.filter((i) => Boolean(i.archived_at))
+    return [...liveGroups, { status: ISSUE_STATUS_ARCHIVED, count: archived.length, issues: archived }]
   })
   const rowCount = computed(() => groups.value.reduce((n, g) => n + g.count, 0))
   /* the table keeps its header and filter row when nothing matches; the note says so */
@@ -233,6 +238,27 @@ function useForgetUnknown(o: IssueFiltersOpts, f: {
   return forgetUnknown
 }
 
+type RawFilters = { unread: boolean, epic: string, status: string, priority: string, level: string, assignee: string, reviewer: string, label: string, due: string }
+function buildServerFilter(r: RawFilters): IssueFilter {
+  /* SPL-4800: Unread lists every row the badge counts, a subtask too */
+  const f: IssueFilter = { kind: r.unread ? NEW_ISSUE_KINDS : 'issue' }
+  if (r.epic) f.epic = [r.epic]
+  if (r.status) f.status = [r.status]
+  /* SPL-7077: per epic, All and 10-archived read archived rows too; non-archived and other views stay live-only */
+  if (r.epic && !r.unread && (!r.status || r.status === ISSUE_STATUS_ARCHIVED)) f.includeArchived = true
+  if (r.priority !== '') f.priority = [Number(r.priority)]
+  if (r.level !== '') f.level = [Number(r.level)]
+  if (r.assignee) f.assignee = [r.assignee]
+  /* an unread row is always the viewer's: the badge reads the same list */
+  else if (r.unread) f.assignee = ['me']
+  if (r.reviewer) f.reviewer = [r.reviewer]
+  if (r.label) f.label = [r.label]
+  /* one day: issues due on or before its last minute */
+  const before = r.due ? localInputToDeadline(`${r.due}:59`) : ''
+  if (before) f.deadlineBefore = before
+  return f
+}
+
 export function useIssueFilters(o: IssueFiltersOpts) {
   const sort = useSheetSort(o)
   const epic = useEpicFilter(o)
@@ -248,30 +274,17 @@ export function useIssueFilters(o: IssueFiltersOpts) {
   const labelF = ref('')
   const dueF = ref('')
   const filtersOpen = ref(false)
+  /* SPL-7077: per-epic mode offers 10-archived + non-archived and includes archived rows under All */
+  const perEpicMode = computed(() => Boolean(epicF.value && !unreadF.value))
+  const keepArchived = computed(() => perEpicMode.value && (!statusF.value || statusF.value === ISSUE_STATUS_ARCHIVED))
   /* every filter the list reads (the bulk bar drops its selection on a change) */
   const filterRefs = [unreadF, statusF, priorityF, levelF, assigneeF, reviewerF, labelF, dueF, epicF]
   const filtersActive = computed(() => Boolean(unreadF.value || statusF.value || priorityF.value || levelF.value || assigneeF.value || reviewerF.value || labelF.value || dueF.value))
-  function serverFilter(): IssueFilter {
-    /* SPL-4800: Unread lists every row the badge counts, a subtask too */
-    const f: IssueFilter = { kind: unreadF.value ? NEW_ISSUE_KINDS : 'issue' }
-    if (epicF.value) f.epic = [epicF.value]
-    if (statusF.value) f.status = [statusF.value]
-    if (priorityF.value !== '') f.priority = [Number(priorityF.value)]
-    if (levelF.value !== '') f.level = [Number(levelF.value)]
-    if (assigneeF.value) f.assignee = [assigneeF.value]
-    /* an unread row is always the viewer's: the badge reads the same list */
-    else if (unreadF.value) f.assignee = ['me']
-    if (reviewerF.value) f.reviewer = [reviewerF.value]
-    if (labelF.value) f.label = [labelF.value]
-    /* one day: issues due on or before its last minute */
-    const before = dueF.value ? localInputToDeadline(`${dueF.value}:59`) : ''
-    if (before) f.deadlineBefore = before
-    return f
-  }
-  function pickStatus(s: string) {
-    statusF.value = s
-    statusOpen.value = false
-  }
+  const serverFilter = (): IssueFilter => buildServerFilter({
+    unread: unreadF.value, epic: epicF.value, status: statusF.value, priority: priorityF.value,
+    level: levelF.value, assignee: assigneeF.value, reviewer: reviewerF.value, label: labelF.value, due: dueF.value,
+  })
+  function pickStatus(s: string) { statusF.value = s; statusOpen.value = false }
   function clearFilters() {
     sort.sheetSort.value = { col: '', dir: '' }
     unreadF.value = false
@@ -284,18 +297,20 @@ export function useIssueFilters(o: IssueFiltersOpts) {
     labelF.value = ''
     dueF.value = ''
   }
-  const rows = useIssueRows(o, { unreadF, sheetSort: sort.sheetSort, serverFilter })
+  const rows = useIssueRows(o, { unreadF, perEpicMode, sheetSort: sort.sheetSort, serverFilter })
   const assignee = useAssigneeChoices(o, assigneeF)
-  /* an epic chip is the side panel's epic row: ?epic= on the same entry */
   const { setEpic: pickEpic } = useIssueListUrl({
     route: o.route, router: o.router, known: o.storedKnown, meId: o.meId,
     state: { view: rows.viewNamed, sort: sort.sheetSort, unread: unreadF, status: statusF, priority: priorityF, level: levelF, assignee: assigneeF, reviewer: reviewerF, label: labelF, deadline: dueF, folded: rows.folded },
     stored: { view: rows.storedView, sort: () => storedSheetSort(o), fold: storedFolds },
   })
   const forgetUnknown = useForgetUnknown(o, { labelF, assigneeF, epicF, pickEpic, assigneeOptions: assignee.assigneeOptions })
+  watch(perEpicMode, (on) => {
+    if (!on && (statusF.value === ISSUE_STATUS_ARCHIVED || statusF.value === ISSUE_STATUS_NON_ARCHIVED)) statusF.value = ''
+  })
   watch([...filterRefs, sort.serverOrderKey], () => { o.reload() })
   return {
-    ...sort, ...epic, ...assignee, ...rows, pickEpic, forgetUnknown,
+    ...sort, ...epic, ...assignee, ...rows, pickEpic, forgetUnknown, perEpicMode, keepArchived,
     unreadF, statusF, statusOpen, priorityF, levelF, assigneeF, reviewerF, labelF, dueF,
     filtersOpen, filterRefs, filtersActive, serverFilter, pickStatus, clearFilters,
   }

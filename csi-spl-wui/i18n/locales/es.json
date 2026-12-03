@@ -1736,6 +1736,9 @@
     "filter_assignee": "Responsable",
     "filter_label": "Etiqueta",
     "filter_all": "Todas",
+    "filter_non_archived": "No archivadas",
+    "filter_non_archived_hint": "Solo las incidencias que no están archivadas",
+    "archived_badge": "Archivada",
     "filter_me": "Yo",
     "filter_unassigned": "Sin responsable",
     "filter_unread": "No leídas",
@@ -1813,7 +1816,8 @@
       "blocked": "bloqueada - espera algo o a alguien; di qué en un comentario",
       "onhold": "en pausa - detenida a propósito",
       "qas": "control de calidad",
-      "done": "hecho"
+      "done": "hecho",
+      "archived": "archivado"
     }
   },
   "markdown": {

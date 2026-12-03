@@ -272,9 +272,9 @@ declare module '~/utils/spool-client.mjs' {
     fileUrl(fileId: string): string
     bindIssuesMock(factory: (me: string) => unknown): void
     listIssues(opts?: { filter?: import('~/utils/issues.mjs').IssueFilter, sort?: string, dir?: string, limit?: number, cursor?: string }): Promise<import('~/utils/issues.mjs').IssueList>
-    getIssue(ref: string): Promise<{ issue: import('~/utils/issues.mjs').Issue }>
+    getIssue(ref: string, opts?: { includeArchived?: boolean }): Promise<{ issue: import('~/utils/issues.mjs').Issue }>
     /** rdb 0181: one issue's History tab, oldest first. */
-    getIssueHistory(ref: string): Promise<{ key: string, events: import('~/utils/issues.mjs').IssueEvent[] }>
+    getIssueHistory(ref: string, opts?: { includeArchived?: boolean }): Promise<{ key: string, events: import('~/utils/issues.mjs').IssueEvent[] }>
     createIssue(body: import('~/utils/issues.mjs').IssueBody): Promise<{ issue: import('~/utils/issues.mjs').Issue }>
     updateIssue(ref: string, patch: import('~/utils/issues.mjs').IssueBody): Promise<{ issue: import('~/utils/issues.mjs').Issue }>
     deleteIssue(ref: string, opts?: { cascade?: boolean }): Promise<{ issue: import('~/utils/issues.mjs').Issue, descendants?: string[] }>
@@ -1855,6 +1855,8 @@ declare module '~/utils/issues.mjs' {
     updated_at: string
     completed_at: string
     canceled_at: string
+    /** SPL-7077: RFC 3339 when archived ('' on a live issue). */
+    archived_at: string
     /** SPL-1559 (rdb 0184): the viewer has not opened it yet. */
     unopened: boolean
     /** SPL-1593 (rdb 0194): the discussions it links, at least one on the hub. */
@@ -1886,6 +1888,8 @@ declare module '~/utils/issues.mjs' {
     deadlineAfter?: string
     /** spec 153 B5a: the issues linked to this topic (uuid) */
     discussion?: string
+    /** SPL-7077: include archived rows (never deleted ones) in the list */
+    includeArchived?: boolean
   }
   export interface IssueBody {
     title?: string
@@ -1931,9 +1935,12 @@ declare module '~/utils/issues.mjs' {
   }
   export interface IssueGroup { status: IssueStatus, count: number, issues: Issue[] }
   export const ISSUE_STATUSES: IssueStatus[]
+  export const ISSUE_STATUS_ARCHIVED: string
+  export const ISSUE_STATUS_NON_ARCHIVED: string
   export const ISSUE_KINDS: string[]
   export const PRIO_DEFAULT: number
   export function normalizeStatus(s: string): string
+  export function normalizeFilterStatus(s: string): string
   export function isTopKind(kind: string): boolean
   export function normalizeIssue(raw: unknown): Issue
   export function normalizeLabel(raw: unknown): IssueLabel
@@ -1958,7 +1965,7 @@ declare module '~/utils/issues-view.mjs' {
   export function groupIssues(list: import('~/utils/issues.mjs').Issue[], opts?: { sort?: string, filter?: import('~/utils/issues.mjs').IssueFilter, me?: string, hideEmpty?: boolean, by?: 'status' | 'none' }): import('~/utils/issues.mjs').IssueGroup[]
   export function visibleOrder(groups: import('~/utils/issues.mjs').IssueGroup[], collapsed?: Record<string, boolean>): import('~/utils/issues.mjs').Issue[]
   export function stepKey(order: import('~/utils/issues.mjs').Issue[], current: string, delta: number): string
-  export function applyIssueFrame(list: import('~/utils/issues.mjs').Issue[], frame: unknown): import('~/utils/issues.mjs').Issue[]
+  export function applyIssueFrame(list: import('~/utils/issues.mjs').Issue[], frame: unknown, opts?: { keepArchived?: boolean }): import('~/utils/issues.mjs').Issue[]
   export function applyLabelFrame(labels: import('~/utils/issues.mjs').IssueLabel[], frame: unknown): import('~/utils/issues.mjs').IssueLabel[]
   export function deadlineToLocalInput(iso: string, offsetMin?: number): string
   export function localInputToDeadline(value: string, offsetMin?: number): string | null

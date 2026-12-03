@@ -1736,6 +1736,9 @@
     "filter_assignee": "Atbildīgais",
     "filter_label": "Etiķete",
     "filter_all": "Visas",
+    "filter_non_archived": "Nearhivētās",
+    "filter_non_archived_hint": "Tikai problēmas, kas nav arhivētas",
+    "archived_badge": "Arhivēta",
     "filter_me": "Es",
     "filter_unassigned": "Bez atbildīgā",
     "filter_unread": "Nelasītās",
@@ -1813,7 +1816,8 @@
       "blocked": "bloķēts - gaida kaut ko vai kādu; komentārā uzraksti ko",
       "onhold": "aizturēts - apturēts apzināti",
       "qas": "kvalitātes nodrošināšana",
-      "done": "pabeigts"
+      "done": "pabeigts",
+      "archived": "arhivēta"
     }
   },
   "markdown": {

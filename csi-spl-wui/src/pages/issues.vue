@@ -223,12 +223,25 @@
                     data-test="issues-filter-status-btn"
                     :aria-label="t('issues.filter_status')"
                     :aria-expanded="statusOpen ? 'true' : 'false'"
-                    :title="statusF ? t(statusHintKey(statusF)) : undefined"
+                    :title="statusFilterHint(statusF)"
                     @click="statusOpen = !statusOpen"
-                  >{{ statusF ? statusLabel(statusF) : t('issues.filter_all') }}</button>
+                  >{{ statusFilterText(statusF) }}</button>
                   <div v-if="statusOpen" class="issues-status-dd__list" role="listbox">
-                    <button type="button" class="issues-status-dd__opt" data-test="issues-filter-status-all" @click="pickStatus('')">
+                    <button type="button" class="issues-status-dd__opt" data-test="issues-filter-status-all" :aria-selected="statusF === '' ? 'true' : 'false'" @click="pickStatus('')">
                       {{ t('issues.filter_all') }}
+                    </button>
+                    <button
+                      v-if="perEpicMode"
+                      type="button"
+                      class="issues-status-dd__opt"
+                      data-test="issues-filter-status-non-archived"
+                      :data-value="ISSUE_STATUS_NON_ARCHIVED"
+                      :aria-selected="statusF === ISSUE_STATUS_NON_ARCHIVED ? 'true' : 'false'"
+                      :title="t('issues.filter_non_archived_hint')"
+                      @click="pickStatus(ISSUE_STATUS_NON_ARCHIVED)"
+                    >
+                      <span class="issues-status-code">{{ t('issues.filter_non_archived') }}</span>
+                      <span class="issues-status-tip" role="tooltip">{{ t('issues.filter_non_archived_hint') }}</span>
                     </button>
                     <button
                       v-for="s in ISSUE_STATUSES"
@@ -243,6 +256,19 @@
                     >
                       <span class="issues-status-code">{{ statusLabel(s) }}</span>
                       <span class="issues-status-tip" role="tooltip">{{ t(statusHintKey(s)) }}</span>
+                    </button>
+                    <button
+                      v-if="perEpicMode"
+                      type="button"
+                      class="issues-status-dd__opt"
+                      data-test="issues-filter-status-opt"
+                      :data-value="ISSUE_STATUS_ARCHIVED"
+                      :aria-selected="statusF === ISSUE_STATUS_ARCHIVED ? 'true' : 'false'"
+                      :title="t(statusHintKey(ISSUE_STATUS_ARCHIVED))"
+                      @click="pickStatus(ISSUE_STATUS_ARCHIVED)"
+                    >
+                      <span class="issues-status-code">{{ statusLabel(ISSUE_STATUS_ARCHIVED) }}</span>
+                      <span class="issues-status-tip" role="tooltip">{{ t(statusHintKey(ISSUE_STATUS_ARCHIVED)) }}</span>
                     </button>
                   </div>
                 </div>
@@ -388,10 +414,10 @@
             class="issues-group"
             data-test="issues-group"
             :data-status="g.status"
-            :data-drop="dropStatus && dropStatus === g.status ? 'true' : undefined"
-            @dragover="onGroupDragOver($event, g.status)"
-            @dragleave="onGroupDragLeave($event, g.status)"
-            @drop="onGroupDrop($event, g.status)"
+            :data-drop="g.status !== ISSUE_STATUS_ARCHIVED && dropStatus && dropStatus === g.status ? 'true' : undefined"
+            @dragover="g.status !== ISSUE_STATUS_ARCHIVED && onGroupDragOver($event, g.status)"
+            @dragleave="g.status !== ISSUE_STATUS_ARCHIVED && onGroupDragLeave($event, g.status)"
+            @drop="g.status !== ISSUE_STATUS_ARCHIVED && onGroupDrop($event, g.status)"
           >
               <!-- SPL-1028: a status group's header - its glyph, name and count;
                    a click folds it, + files a new issue straight into it -->
@@ -407,11 +433,12 @@
                       @click="toggleFold(g.status)"
                     >
                       <UiIcon :name="folded.includes(g.status) ? 'chevron-down' : 'chevron-up'" :size="14" />
-                      <IssueGlyph :name="statusIcon(g.status)" :size="14" :class="'issues-st issues-st--' + g.status" />
+                      <UiIcon v-if="g.status === ISSUE_STATUS_ARCHIVED" name="archive" :size="14" class="issues-st issues-st--archived" />
+                      <IssueGlyph v-else :name="statusIcon(g.status)" :size="14" :class="'issues-st issues-st--' + g.status" />
                       <span class="issues-status-code">{{ statusLabel(g.status) }}</span>
                       <span class="issues-group__n" data-test="issues-group-count">{{ g.count }}</span>
                     </button>
-                    <button type="button" class="issues-cellbtn" data-test="issues-group-add" :aria-label="t('issues_views.add_in', { name: statusLabel(g.status) })" :title="t('issues_views.add_in', { name: statusLabel(g.status) })" @click="startCreate(g.status)">
+                    <button v-if="g.status !== ISSUE_STATUS_ARCHIVED" type="button" class="issues-cellbtn" data-test="issues-group-add" :aria-label="t('issues_views.add_in', { name: statusLabel(g.status) })" :title="t('issues_views.add_in', { name: statusLabel(g.status) })" @click="startCreate(g.status)">
                       <UiIcon name="plus" :size="14" />
                     </button>
                   </span>
@@ -421,12 +448,13 @@
                 v-for="issue in (g.status && folded.includes(g.status) ? [] : g.issues)"
                 :key="issue.key"
                 class="issues-row"
-                :class="{ 'issues-row--ai': issueByAgent(issue) }"
+                :class="{ 'issues-row--ai': issueByAgent(issue), 'issues-row--archived': Boolean(issue.archived_at) }"
                 role="button"
                 tabindex="0"
-                :draggable="viewBy === 'status' ? 'true' : undefined"
+                :draggable="viewBy === 'status' && !issue.archived_at ? 'true' : undefined"
                 data-test="issues-row"
                 :data-key="issue.key"
+                :data-archived="issue.archived_at ? 'true' : undefined"
                 :data-ai="issueByAgent(issue) ? 'true' : undefined"
                 :data-unopened="issue.unopened ? 'true' : undefined"
                 :data-priority="issue.priority"
@@ -475,14 +503,19 @@
                   <span v-else class="issues-title-cell issues-title-cell--edit">
                     <!-- SPL-1559: a new issue I have not opened carries the unread row's mark -->
                     <span class="issues-title" :title="issue.title"><span v-if="issue.unopened" class="unread-dot issues-unopened-dot" data-test="issues-row-unopened" aria-hidden="true" />{{ issue.title }}</span>
-                    <button type="button" class="issues-title-edit" data-test="issues-row-title-edit" :aria-label="t('issues_crud.edit_title')" :title="t('issues_crud.edit_title')" @click.stop="startTitleEdit(issue)">
+                    <span v-if="issue.archived_at" class="issues-pill issues-archived-pill" data-test="issues-row-archived">{{ t('issues.archived_badge') }}</span>
+                    <button v-if="!issue.archived_at" type="button" class="issues-title-edit" data-test="issues-row-title-edit" :aria-label="t('issues_crud.edit_title')" :title="t('issues_crud.edit_title')" @click.stop="startTitleEdit(issue)">
                       <UiIcon name="pencil" :size="14" />
                     </button>
                     <button v-if="!epicF && issue.epic" type="button" class="issues-pill issues-epic-tag" data-test="issues-row-epic" :title="epicTitleOf(issue.epic)" @click.stop="openMenu('epic', issue, $event)">{{ epicTitleOf(issue.epic) }}</button>
                   </span>
                 </td>
                 <td v-bind="cellAttrs(issue, 'status')">
-                  <button type="button" class="issues-iconbtn issues-row-status" data-test="issues-row-status" :data-status="issue.status" :aria-label="t('issues.filter_status')" :title="t(statusHintKey(issue.status))" @click.stop="openMenu('status', issue, $event)">
+                  <span v-if="issue.archived_at" class="issues-row-status issues-row-status--archived" data-test="issues-row-status" data-status="archived" :title="t(statusHintKey(ISSUE_STATUS_ARCHIVED))">
+                    <UiIcon name="archive" :size="14" class="issues-st issues-st--archived" />
+                    <span class="issues-status-code">{{ statusLabel(ISSUE_STATUS_ARCHIVED) }}</span>
+                  </span>
+                  <button v-else type="button" class="issues-iconbtn issues-row-status" data-test="issues-row-status" :data-status="issue.status" :aria-label="t('issues.filter_status')" :title="t(statusHintKey(issue.status))" @click.stop="openMenu('status', issue, $event)">
                     <IssueGlyph :name="statusIcon(issue.status)" :size="14" :class="'issues-st issues-st--' + issue.status" />
                     <span class="issues-status-code">{{ statusLabel(issue.status) }}</span>
                   </button>
@@ -494,6 +527,7 @@
                     :class="'issues-prio--' + issue.priority"
                     data-test="issues-row-priority"
                     :data-priority="issue.priority"
+                    :disabled="Boolean(issue.archived_at)"
                     :aria-label="t('issues.field_priority')"
                     :value="String(issue.priority)"
                     @keydown.stop
@@ -507,6 +541,7 @@
                     class="issues-cell-select"
                     data-test="issues-row-level"
                     :data-level="issue.level"
+                    :disabled="Boolean(issue.archived_at)"
                     :aria-label="t('issues.field_level')"
                     :title="t(levelKey(issue.level))"
                     :value="String(issue.level)"
@@ -517,7 +552,7 @@
                   </select>
                 </td>
                 <td v-bind="cellAttrs(issue, 'assignee')">
-                  <button type="button" class="issues-person" data-test="issues-row-assignee" :data-assignee="issue.assignee" :aria-label="t('issues.field_assignee')" @click.stop="openMenu('assign', issue, $event)">
+                  <button type="button" class="issues-person" data-test="issues-row-assignee" :data-assignee="issue.assignee" :disabled="Boolean(issue.archived_at)" :aria-label="t('issues.field_assignee')" @click.stop="!issue.archived_at && openMenu('assign', issue, $event)">
                     <SpoolAvatar v-if="issue.assignee" :id="issue.assignee" :box="boxOf(issue.assignee)" :size="20" />
                     <HumanName v-if="issue.assignee" :id="issue.assignee" :box="boxOf(issue.assignee)" />
                     <span v-else class="muted">{{ t('issues.no_assignee') }}</span>
@@ -531,11 +566,11 @@
                 </td>
                 <td v-bind="cellAttrs(issue, 'label')">
                   <span class="issues-pills">
-                    <button v-for="id in issue.labels" :key="id" type="button" class="issues-pill" data-test="issues-row-label" @click.stop="openMenu('label', issue, $event)">
+                    <button v-for="id in issue.labels" :key="id" type="button" class="issues-pill" data-test="issues-row-label" :disabled="Boolean(issue.archived_at)" @click.stop="!issue.archived_at && openMenu('label', issue, $event)">
                       <i class="issues-dot" :style="dotStyle(id)" />{{ labelText(id) }}
                     </button>
                     <!-- an empty Labels cell still opens the picker -->
-                    <button v-if="!issue.labels.length" type="button" class="issues-cellbtn" data-test="issues-row-label-add" :aria-label="t('issues.add_label')" :title="t('issues.add_label')" @click.stop="openMenu('label', issue, $event)">
+                    <button v-if="!issue.labels.length && !issue.archived_at" type="button" class="issues-cellbtn" data-test="issues-row-label-add" :aria-label="t('issues.add_label')" :title="t('issues.add_label')" @click.stop="openMenu('label', issue, $event)">
                       <UiIcon name="plus" :size="14" />
                     </button>
                   </span>
@@ -549,7 +584,7 @@
                     time-test-id="issues-row-deadline-time"
                     @update:model-value="onRowDeadline(issue, $event)"
                   />
-                  <button v-else type="button" class="issues-cellbtn issues-cellbtn--when" data-test="issues-row-deadline" :aria-label="t('issues_crud.set_deadline')" :title="t('issues_crud.set_deadline')" @click="startDeadlineEdit(issue)">
+                  <button v-else type="button" class="issues-cellbtn issues-cellbtn--when" data-test="issues-row-deadline" :disabled="Boolean(issue.archived_at)" :aria-label="t('issues_crud.set_deadline')" :title="t('issues_crud.set_deadline')" @click="!issue.archived_at && startDeadlineEdit(issue)">
                     <time v-if="issue.deadline" class="issues-when" :datetime="issue.deadline">{{ when(issue.deadline) }}</time>
                     <UiIcon v-else name="calendar" :size="14" />
                   </button>
@@ -557,7 +592,7 @@
                 <td v-bind="cellAttrs(issue, 'updated')"><time v-if="issue.updated_at" class="issues-when issues-updated" :datetime="issue.updated_at">{{ when(issue.updated_at) }}</time></td>
                 <!-- SPL-1027 DELETE: a row action and the one destructive confirm (SPL-1001) -->
                 <td class="issues-c-act" v-bind="cellAttrs(issue, 'actions')">
-                  <button type="button" class="issues-iconbtn issues-row-delete" data-test="issues-row-delete" :aria-label="t('issues_crud.delete')" :title="t('issues_crud.delete')" @click.stop="askDelete(issue)">
+                  <button v-if="!issue.archived_at" type="button" class="issues-iconbtn issues-row-delete" data-test="issues-row-delete" :aria-label="t('issues_crud.delete')" :title="t('issues_crud.delete')" @click.stop="askDelete(issue)">
                     <UiIcon name="delete" :size="16" />
                   </button>
                 </td>
@@ -602,10 +637,11 @@
             <button
               type="button"
               class="issues-card"
-              :class="{ 'issues-card--ai': issueByAgent(issue), 'issues-card--swiping': swipe.key === issue.key && swipe.dx !== 0, 'issues-card--settle': swipe.key === issue.key && swipe.settle }"
+              :class="{ 'issues-card--ai': issueByAgent(issue), 'issues-card--archived': Boolean(issue.archived_at), 'issues-card--swiping': swipe.key === issue.key && swipe.dx !== 0, 'issues-card--settle': swipe.key === issue.key && swipe.settle }"
               :style="swipe.key === issue.key && swipe.dx !== 0 ? { '--swipe-dx': `${swipe.dx}px` } : undefined"
               data-test="issues-card"
               :data-key="issue.key"
+              :data-archived="issue.archived_at ? 'true' : undefined"
               :data-ai="issueByAgent(issue) ? 'true' : undefined"
               :data-unopened="issue.unopened ? 'true' : undefined"
               :data-priority="issue.priority"
@@ -619,9 +655,10 @@
             >
               <span class="issues-card__top">
                 <span class="issues-key" data-test="issues-card-key">{{ issue.key }}</span>
-                <span class="issues-card__status" data-test="issues-card-status" :data-status="issue.status">
-                  <IssueGlyph :name="statusIcon(issue.status)" :size="14" :class="'issues-st issues-st--' + issue.status" />
-                  <span class="issues-status-code">{{ statusLabel(issue.status) }}</span>
+                <span class="issues-card__status" data-test="issues-card-status" :data-status="issue.archived_at ? ISSUE_STATUS_ARCHIVED : issue.status">
+                  <UiIcon v-if="issue.archived_at" name="archive" :size="14" class="issues-st issues-st--archived" />
+                  <IssueGlyph v-else :name="statusIcon(issue.status)" :size="14" :class="'issues-st issues-st--' + issue.status" />
+                  <span class="issues-status-code">{{ statusLabel(issue.archived_at ? ISSUE_STATUS_ARCHIVED : issue.status) }}</span>
                 </span>
                 <span class="issues-prio" :class="'issues-prio--' + issue.priority" data-test="issues-card-priority" :aria-label="t('issues.field_priority')">{{ issue.priority }}</span>
                 <time v-if="issue.deadline" class="issues-when issues-card__due" data-test="issues-card-deadline" :datetime="issue.deadline">{{ when(issue.deadline) }}</time>
@@ -634,6 +671,7 @@
                   <span v-else class="muted">{{ t('issues.no_assignee') }}</span>
                 </span>
                 <span v-if="issue.reviewer" class="issues-pill issues-card__rev" data-test="issues-card-reviewer" :data-reviewer="issue.reviewer" :title="t('issues.field_reviewer')">{{ t('issues.reviewer_chip', { who: person(issue.reviewer) }) }}</span>
+                <span v-if="issue.archived_at" class="issues-pill issues-archived-pill" data-test="issues-card-archived">{{ t('issues.archived_badge') }}</span>
                 <span v-if="!epicF && issue.epic" class="issues-pill issues-epic-tag">{{ epicTitleOf(issue.epic) }}</span>
                 <span v-for="id in issue.labels" :key="id" class="issues-pill"><i class="issues-dot" :style="dotStyle(id)" />{{ labelText(id) }}</span>
               </span>
@@ -679,6 +717,17 @@
           <div class="issues-sheet__st">
             <button type="button" role="radio" class="issues-chip" data-test="issues-filter-status-m-opt" data-value="" :aria-checked="statusF ? 'false' : 'true'" @click="statusF = ''">{{ t('issues.filter_all') }}</button>
             <button
+              v-if="perEpicMode"
+              type="button"
+              role="radio"
+              class="issues-chip"
+              data-test="issues-filter-status-m-opt"
+              :data-value="ISSUE_STATUS_NON_ARCHIVED"
+              :aria-checked="statusF === ISSUE_STATUS_NON_ARCHIVED ? 'true' : 'false'"
+              :title="t('issues.filter_non_archived_hint')"
+              @click="statusF = ISSUE_STATUS_NON_ARCHIVED"
+            >{{ t('issues.filter_non_archived') }}</button>
+            <button
               v-for="st in ISSUE_STATUSES"
               :key="'ms' + st"
               type="button"
@@ -690,6 +739,17 @@
               :title="t(statusHintKey(st))"
               @click="statusF = st"
             >{{ statusLabel(st) }}</button>
+            <button
+              v-if="perEpicMode"
+              type="button"
+              role="radio"
+              class="issues-chip"
+              data-test="issues-filter-status-m-opt"
+              :data-value="ISSUE_STATUS_ARCHIVED"
+              :aria-checked="statusF === ISSUE_STATUS_ARCHIVED ? 'true' : 'false'"
+              :title="t(statusHintKey(ISSUE_STATUS_ARCHIVED))"
+              @click="statusF = ISSUE_STATUS_ARCHIVED"
+            >{{ statusLabel(ISSUE_STATUS_ARCHIVED) }}</button>
           </div>
         </div>
         <label class="issues-sheet__f">
@@ -847,7 +907,12 @@
             <!-- Status -->
             <div class="issues-prow">
               <span class="issues-prow__k">{{ t('issues.field_status') }}</span>
-              <button type="button" class="issues-pctl issues-pctl--status" data-test="issues-status" @click="openMenu('status', detailOrDraft(), $event)">
+              <span v-if="detail?.archived_at" class="issues-pval" data-test="issues-detail-archived">
+                <UiIcon name="archive" :size="16" class="issues-st issues-st--archived" />
+                <span class="issues-status-code">{{ statusLabel(ISSUE_STATUS_ARCHIVED) }}</span>
+                <span class="issues-pill issues-archived-pill">{{ t('issues.archived_badge') }}</span>
+              </span>
+              <button v-else type="button" class="issues-pctl issues-pctl--status" data-test="issues-status" @click="openMenu('status', detailOrDraft(), $event)">
                 <IssueGlyph :name="statusIcon(form.status)" :size="16" />
                 <span class="issues-status-host" :title="t(statusHintKey(form.status))">
                   <span class="issues-status-code">{{ statusLabel(form.status) }}</span>
@@ -1047,7 +1112,7 @@
             </div>
           </div>
           <div v-if="talkTab === 'history'" id="issues-talk-panel-history" role="tabpanel" aria-labelledby="issues-talk-tab-history">
-            <LazyIssueHistory :issue-key="form.key" :stamp="historyStamp" :name="person" :label="labelText" />
+            <LazyIssueHistory :issue-key="form.key" :stamp="historyStamp" :name="person" :label="labelText" :archived="Boolean(detail?.archived_at)" />
           </div>
           <div v-else id="issues-talk-panel-discussion" class="issues-talk__panel" role="tabpanel" aria-labelledby="issues-talk-tab-discussion">
           <p v-if="!comments.length" class="muted" data-test="issues-comment-empty">{{ t('issues.comment_empty') }}</p>
@@ -1334,7 +1399,7 @@ import { TALK_TABS, useIssueTalkTabs } from '~/composables/useIssueTalkTabs'
 import { useIssueDisplay } from '~/composables/useIssueDisplay'
 import { useIssueUnopened } from '~/composables/useIssueUnopened'
 import { COLW_MAX, colMin, colWidthClasses, colWidthVars } from '~/utils/issues-colw.mjs'
-import { ISSUE_STATUSES, createMockIssues, isTopKind, issueByAgent, normalizeIssue, normalizeLabel } from '~/utils/issues.mjs'
+import { ISSUE_STATUSES, ISSUE_STATUS_ARCHIVED, ISSUE_STATUS_NON_ARCHIVED, createMockIssues, isTopKind, issueByAgent, normalizeIssue, normalizeLabel } from '~/utils/issues.mjs'
 import { isNewIssue } from '~/utils/my-issues-count.mjs'
 import { epicCloseOpenCount, epicClosedKeys } from '~/utils/issue-epic-close.mjs'
 import { CALENDAR_CHANGED_EVENT } from '~/utils/calendar-reminders.mjs'
@@ -1354,6 +1419,16 @@ const STATUS_ICON: Record<string, string> = {
 }
 function statusIcon(status: string): string {
   return STATUS_ICON[status] || 'status-backlog'
+}
+function statusFilterText(status: string): string {
+  if (!status) return t('issues.filter_all')
+  if (status === ISSUE_STATUS_NON_ARCHIVED) return t('issues.filter_non_archived')
+  return statusLabel(status)
+}
+function statusFilterHint(status: string): string | undefined {
+  if (!status) return undefined
+  if (status === ISSUE_STATUS_NON_ARCHIVED) return t('issues.filter_non_archived_hint')
+  return t(statusHintKey(status))
 }
 
 const { t } = useI18n({ useScope: 'global' })
@@ -1434,7 +1509,7 @@ const phone = computed(() => stack.isMobile.value)
 const {
   sheetSort, sortOpen, sheetColumns, serverOrder, toggleSort, sortChoices, sortValue, sortWords, pickSort, assigneeOptions, assigneeTitle, reviewerOptions,
   epicF, epicTitle, selectedEpic, epicLabel, epicTitleOf, pickEpic, viewBy, pickView, folded, toggleFold, rowCount, shownGroups, flat,
-  unreadF, statusF, statusOpen, priorityF, levelF, assigneeF, reviewerF, labelF, dueF,
+  perEpicMode, keepArchived, unreadF, statusF, statusOpen, priorityF, levelF, assigneeF, reviewerF, labelF, dueF,
   filtersOpen, filterRefs, filtersActive, serverFilter, pickStatus, clearFilters, forgetUnknown,
 } = useIssueFilters({
   route, router, t, storedSort: () => session.claims?.issues_sort, people: () => roster.people, person, epics, reload: () => { void load() },
@@ -1456,7 +1531,7 @@ const { dropStatus, onRowDragStart, onRowDragEnd, onGroupDragOver, onGroupDragLe
   enabled: () => viewBy.value === 'status',
   drop: (key, status) => {
     const issue = issues.value.find((i) => i.key === key)
-    if (issue && issue.status !== status) void save(issue.key, { status })
+    if (issue && !issue.archived_at && status !== ISSUE_STATUS_ARCHIVED && issue.status !== status) void save(issue.key, { status })
   },
 })
 /* resizable columns: composables/useIssueColumnGrips (owner, topic beb4024f) */
@@ -1638,7 +1713,7 @@ function onCreated(created: Issue) {
 
 /* the delete and archive confirms: composables/useIssueActConfirm */
 const { actConfirm, actBusy, actError, askAction, onActConfirmOpen, runAction, actConfirmLabel, actConfirmTitleKey, delTarget, delBusy, delError, askDelete, onDeleteOpen, confirmDelete } = useIssueActConfirm({
-  api, t, issues, subtasks, epics, detail, cursorKey, flat, menu, closeDetail, refreshEpics, errorKey, refusedText, phone, reload: load,
+  api, t, issues, subtasks, epics, detail, cursorKey, flat, menu, closeDetail, refreshEpics, errorKey, refusedText, phone, reload: load, keepArchived,
 })
 /* the open issue's discussion: composables/useIssueComments */
 const {
@@ -1735,7 +1810,7 @@ onMounted(() => {
   useLiveFeed('pane').close()
   offIssue = live.onIssue((f) => {
     const before = issues.value
-    issues.value = applyIssueFrame(issues.value, f)
+    issues.value = applyIssueFrame(issues.value, f, { keepArchived: keepArchived.value })
     void checkUnopened(before, f)
     refreshEpics()
     const fi = (f as { issue?: { parent?: string } }).issue
@@ -2155,7 +2230,12 @@ select.issues-cell-select.issues-prio { display: inline-block; min-width: 3.25re
 .issues-st--done, .issues-st--eval { color: var(--color-ok); }
 .issues-st--diss, .issues-st--todo { color: var(--color-muted); }
 .issues-st--blocked { color: var(--color-danger); } /* the SPL-952 blocker red */
-.issues-st--onhold { color: var(--color-muted); }
+.issues-st--onhold, .issues-st--archived { color: var(--color-muted); }
+/* SPL-7077: archived rows read as muted with a subtle pill */
+.issues-row--archived, .issues-card--archived { opacity: 0.68; }
+.issues-row--archived .issues-title, .issues-card--archived .issues-card__title { color: var(--color-muted); }
+.issues-row-status--archived { color: var(--color-muted); cursor: default; }
+.issues-archived-pill { font-size: 0.75rem; color: var(--color-muted); background: var(--color-bg-2); border-color: var(--color-border); cursor: default; }
 /* SPL-1027: the frame (the phone's aside, or UiDialog's body) scrolls; the
    content is one column, capped for reading in the wide modal */
 .issues-detail {

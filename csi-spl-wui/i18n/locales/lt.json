@@ -1736,6 +1736,9 @@
     "filter_assignee": "Atsakingas",
     "filter_label": "Žyma",
     "filter_all": "Visos",
+    "filter_non_archived": "Nearchyvuotos",
+    "filter_non_archived_hint": "Tik nearchyvuotos problemos",
+    "archived_badge": "Archyvuota",
     "filter_me": "Aš",
     "filter_unassigned": "Be atsakingo",
     "filter_unread": "Neperskaitytos",
@@ -1813,7 +1816,8 @@
       "blocked": "užblokuota - laukia kažko ar kažkieno; komentare parašykite ko",
       "onhold": "sustabdyta - pristabdyta tyčia",
       "qas": "kokybės užtikrinimas",
-      "done": "atlikta"
+      "done": "atlikta",
+      "archived": "archyvuota"
     }
   },
   "markdown": {

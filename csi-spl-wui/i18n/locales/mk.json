@@ -1736,6 +1736,9 @@
     "filter_assignee": "Одговорен",
     "filter_label": "Ознака",
     "filter_all": "Сите",
+    "filter_non_archived": "Неархивирани",
+    "filter_non_archived_hint": "Само проблемите што не се архивирани",
+    "archived_badge": "Архивирано",
     "filter_me": "Јас",
     "filter_unassigned": "Без одговорен",
     "filter_unread": "Непрочитани",
@@ -1813,7 +1816,8 @@
       "blocked": "блокирано - чека нешто или некого; напишете што во коментар",
       "onhold": "на чекање - паузирано намерно",
       "qas": "контрола на квалитет",
-      "done": "готово"
+      "done": "готово",
+      "archived": "архивирано"
     }
   },
   "markdown": {

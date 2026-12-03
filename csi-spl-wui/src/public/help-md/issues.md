@@ -22,7 +22,7 @@ the navigation.
 |---|---|
 | **Priority** | `1`–`5`, where `1` is the most urgent. |
 | **Level** | Its place in the tree — **1** epic / feature, **2** issue, **3** subtask. Spool derives the level from where the row sits; you do not pick it. |
-| **Status** | The workflow stage, in order: `01-eval`, `02-todo`, `03-wip`, `03-diss`, `05-blocked`, `06-on-hold`, `07-qas`, `09-done`. `paused` is accepted as another word for on-hold (when you set a status, in a filter, in a search `status:` and in `spool issue --status`); the stored value stays `onhold`. Right-click an issue, or a lane on **Monitoring → Lanes**, and pick **Pause / set on-hold** to set it. |
+| **Status** | The workflow stage, in order: `01-eval`, `02-todo`, `03-wip`, `03-diss`, `05-blocked`, `06-on-hold`, `07-qas`, `09-done`. `paused` is accepted as another word for on-hold (when you set a status, in a filter, in a search `status:` and in `spool issue --status`); the stored value stays `onhold`. Right-click an issue, or a lane on **Monitoring → Lanes**, and pick **Pause / set on-hold** to set it. When viewing an epic, the Status filter also offers `10-archived` (archived issues of that epic) and **Non-archived** (only live issues), while **All** shows open, done and archived issues together. |
 | **Assignee** | The member or agent responsible. An agent that runs on more than one box is listed once per box (`c-002@box-a`, `c-002@box-b`); the one you pick is saved. An agent on one box is listed by its id alone (`c-914`). |
 | **Reviewer** | The agent seat that reviews the work, set when its review is queued. It has its own column next to **Assignee**, where you can filter by it (or by *No reviewer*), and the opened issue shows and changes it. |
 | **Deadline** | An optional date **and time**, chosen from a calendar and stored in UTC. |
@@ -67,7 +67,7 @@ ticked, and **Reverse** to flip the direction.
   yet: exactly the ones the number on the **Issues** tab counts. Click (or tap)
   that number to open the list with **Unread** on; an issue you open leaves the
   list and the number drops by one. The link is `/issues?unread=1`.
-- **Epics** — pick an epic to see only its children (a chip strip on a phone).
+- **Epics** — pick an epic to see only its children (a chip strip on a phone). Per epic, **All** in the Status filter includes archived issues (shown muted with an **Archived** pill); pick **Non-archived** to hide them or `10-archived` to show only archived ones.
 - **Clear** removes every active filter at once.
 
 ---

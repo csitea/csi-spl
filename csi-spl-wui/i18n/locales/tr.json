@@ -1736,6 +1736,9 @@
     "filter_assignee": "Atanan",
     "filter_label": "Etiket",
     "filter_all": "Tümü",
+    "filter_non_archived": "Arşivlenmemiş",
+    "filter_non_archived_hint": "Yalnızca arşivlenmemiş konular",
+    "archived_badge": "Arşivlendi",
     "filter_me": "Ben",
     "filter_unassigned": "Atanmamış",
     "filter_unread": "Okunmamış",
@@ -1813,7 +1816,8 @@
       "blocked": "engelli - bir şeyi ya da birini bekliyor; neyi bir yorumda yazın",
       "onhold": "beklemede - bilerek duraklatıldı",
       "qas": "kalite güvencesi",
-      "done": "bitti"
+      "done": "bitti",
+      "archived": "arşivlendi"
     }
   },
   "markdown": {

@@ -1736,6 +1736,9 @@
     "filter_assignee": "Виконавець",
     "filter_label": "Мітка",
     "filter_all": "Усі",
+    "filter_non_archived": "Не в архіві",
+    "filter_non_archived_hint": "Лише заявки, які не в архіві",
+    "archived_badge": "В архіві",
     "filter_me": "Я",
     "filter_unassigned": "Без виконавця",
     "filter_unread": "Непрочитані",
@@ -1813,7 +1816,8 @@
       "blocked": "заблоковано - чекає на щось або когось; напишіть на що в коментарі",
       "onhold": "відкладено - призупинено навмисно",
       "qas": "контроль якості",
-      "done": "готово"
+      "done": "готово",
+      "archived": "в архіві"
     }
   },
   "markdown": {

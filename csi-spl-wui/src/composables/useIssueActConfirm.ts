@@ -28,6 +28,8 @@ export type IssueActConfirmOpts = {
   /* SPL-2783: the page's phone check (useMobileStack) and its list re-read */
   phone: Ref<boolean> | ComputedRef<boolean>
   reload: () => Promise<void>
+  /* SPL-7077: per-epic view keeps archived rows visible (marked archived) instead of dropping them */
+  keepArchived?: ComputedRef<boolean>
 }
 type ActConfirm = { target: IssueMenuTarget, action: 'archive' | 'delete', count: number }
 
@@ -136,7 +138,8 @@ function useRunAction(o: IssueActConfirmOpts, s: ActState, probeSubCount: (key: 
     s.actBusy.value = true
     try {
       await withSessionRetry(o.api, () => o.api.archiveIssue(tg.key, { cascade: false }))
-      dropAndMove(o, new Set([tg.key]))
+      if (o.keepArchived?.value) { o.refreshEpics(); void o.reload() }
+      else dropAndMove(o, new Set([tg.key]))
       useArchiveUndo().offerRestore(async () => {
         await withSessionRetry(o.api, () => o.api.unarchiveIssue(tg.key))
         await o.reload()
@@ -160,7 +163,8 @@ function useRunAction(o: IssueActConfirmOpts, s: ActState, probeSubCount: (key: 
       const res = c.action === 'archive'
         ? await withSessionRetry(o.api, () => o.api.archiveIssue(c.target.key, { cascade }))
         : await withSessionRetry(o.api, () => o.api.deleteIssue(c.target.key, { cascade }))
-      dropAndMove(o, new Set<string>([c.target.key, ...((res.descendants as string[] | undefined) || [])]))
+      if (c.action === 'archive' && !c.target.top && o.keepArchived?.value) { o.refreshEpics(); void o.reload() }
+      else dropAndMove(o, new Set<string>([c.target.key, ...((res.descendants as string[] | undefined) || [])]))
       s.actConfirm.value = null
     } catch (e) {
       /* HUM-10: refused for sub-issues it did not know of: the confirm turns

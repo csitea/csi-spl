@@ -2,7 +2,7 @@
 // setable from the URL of it"): what the Issues list's address says, and back.
 // A value it cannot use reads as not named, so a bad link never blanks the page.
 // `epic` and `issue` keep their own writers; every other parameter passes through.
-import { ISSUE_STATUSES, normalizeStatus } from '~/utils/issues.mjs'
+import { ISSUE_STATUSES, ISSUE_STATUS_ARCHIVED, ISSUE_STATUS_NON_ARCHIVED, normalizeFilterStatus } from '~/utils/issues.mjs'
 import { ISSUE_LEVELS, ISSUE_PRIORITIES, sortFromQuery } from '~/utils/issues-view.mjs'
 import { ISSUES_VIEWS, type IssuesView } from '~/utils/view-prefs.mjs'
 import { isNewAgentId } from '~/utils/agent-id.mjs'
@@ -53,19 +53,22 @@ function validReviewer(v: string): string {
  */
 export function listStateFromQuery(q: Record<string, unknown> = {}, me = ''): IssueListQueryState {
   const assignee = one(q.assignee)
+  const hasEpic = Boolean(one(q.epic))
+  const statuses: readonly string[] = hasEpic ? [...ISSUE_STATUSES, ISSUE_STATUS_ARCHIVED, ISSUE_STATUS_NON_ARCHIVED] : ISSUE_STATUSES
+  const folds: readonly string[] = hasEpic ? [...ISSUE_STATUSES, ISSUE_STATUS_ARCHIVED] : ISSUE_STATUSES
   return {
     view: inList(ISSUES_VIEWS, one(q.view)) as IssuesView | '',
     sort: sortFromQuery(q),
     unread: one(q.unread) === '1',
-    /* SPL-6895: ?status=paused is ?status=onhold */
-    status: inList(ISSUE_STATUSES, normalizeStatus(one(q.status))),
+    /* SPL-6895: ?status=paused is ?status=onhold; SPL-7077: archived / 10-archived / non-archived per epic */
+    status: inList(statuses, normalizeFilterStatus(one(q.status))),
     priority: inList(ISSUE_PRIORITIES, one(q.priority)),
     level: inList(ISSUE_LEVELS, one(q.level)),
     assignee: me && assignee === me ? 'me' : assignee,
     reviewer: validReviewer(one(q.reviewer)),
     label: one(q.label),
     deadline: validDeadline(one(q.deadline)),
-    fold: q.fold === undefined ? null : one(q.fold).split(',').filter((s) => (ISSUE_STATUSES as readonly string[]).includes(s)),
+    fold: q.fold === undefined ? null : one(q.fold).split(',').filter((s) => folds.includes(s)),
   }
 }
 
@@ -81,7 +84,8 @@ export function listStateQuery(s: Partial<IssueListQueryState>, base: Record<str
   if (s.unread) q.unread = '1'
   for (const k of ['status', 'priority', 'level', 'reviewer', 'label', 'deadline'] as const) { const v = s[k]; if (v) q[k] = v }
   if (s.assignee) q.assignee = s.assignee === 'me' && me ? me : s.assignee
-  const fold = ISSUE_STATUSES.filter((st) => (s.fold || []).includes(st))
+  const foldList: readonly string[] = base.epic ? [...ISSUE_STATUSES, ISSUE_STATUS_ARCHIVED] : ISSUE_STATUSES
+  const fold = foldList.filter((st) => (s.fold || []).includes(st))
   if (fold.length) q.fold = fold.join(',')
   return q
 }

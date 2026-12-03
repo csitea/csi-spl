@@ -1736,6 +1736,9 @@
     "filter_assignee": "Riešiteľ",
     "filter_label": "Štítok",
     "filter_all": "Všetky",
+    "filter_non_archived": "Nearchivované",
+    "filter_non_archived_hint": "Iba úlohy, ktoré nie sú archivované",
+    "archived_badge": "Archivované",
     "filter_me": "Ja",
     "filter_unassigned": "Bez riešiteľa",
     "filter_unread": "Neprečítané",
@@ -1813,7 +1816,8 @@
       "blocked": "zablokované - čaká na niečo alebo niekoho; napíš na čo v komentári",
       "onhold": "pozastavené - zámerne",
       "qas": "kontrola kvality",
-      "done": "hotovo"
+      "done": "hotovo",
+      "archived": "archivované"
     }
   },
   "markdown": {

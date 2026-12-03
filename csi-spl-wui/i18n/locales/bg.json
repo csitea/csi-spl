@@ -1736,6 +1736,9 @@
     "filter_assignee": "Отговорник",
     "filter_label": "Етикет",
     "filter_all": "Всички",
+    "filter_non_archived": "Неархивирани",
+    "filter_non_archived_hint": "Само делата, които не са архивирани",
+    "archived_badge": "Архивирано",
     "filter_me": "Аз",
     "filter_unassigned": "Без отговорник",
     "filter_unread": "Непрочетени",
@@ -1813,7 +1816,8 @@
       "blocked": "блокирано - чака нещо или някого; напишете какво в коментар",
       "onhold": "на изчакване - спряно нарочно",
       "qas": "контрол на качеството",
-      "done": "готово"
+      "done": "готово",
+      "archived": "архивирано"
     }
   },
   "markdown": {

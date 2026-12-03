@@ -1736,6 +1736,9 @@
     "filter_assignee": "Tilldelad",
     "filter_label": "Etikett",
     "filter_all": "Alla",
+    "filter_non_archived": "Oarkiverade",
+    "filter_non_archived_hint": "Bara ärenden som inte är arkiverade",
+    "archived_badge": "Arkiverad",
     "filter_me": "Jag",
     "filter_unassigned": "Ingen tilldelad",
     "filter_unread": "Olästa",
@@ -1813,7 +1816,8 @@
       "blocked": "blockerad - väntar på något eller någon; skriv vad i en kommentar",
       "onhold": "vilande - pausad med avsikt",
       "qas": "kvalitetssäkring",
-      "done": "klar"
+      "done": "klar",
+      "archived": "arkiverad"
     }
   },
   "markdown": {

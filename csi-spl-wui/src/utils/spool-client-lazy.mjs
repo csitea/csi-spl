@@ -31,10 +31,12 @@ const HUMAN_ID_RE = /^HUM-[0-9]+$/
 function issueQuery(filter = {}, sort = '', page = {}) {
   const q = new URLSearchParams()
   if (filter.kind) q.set('kind', filter.kind)
+  const normSt = (st) => (st === '10-archived' ? 'archived' : st === 'paused' ? 'onhold' : st)
   for (const k of ['epic', 'parent', 'status', 'priority', 'level', 'assignee', 'reviewer', 'label']) {
     const v = filter[k]
-    if (Array.isArray(v) && v.length) q.set(k, v.join(','))
+    if (Array.isArray(v) && v.length) q.set(k, (k === 'status' ? v.map(normSt) : v).join(','))
   }
+  if (filter.includeArchived) q.set('include_archived', '1')
   if (filter.discussion) q.set('discussion', filter.discussion)
   if (filter.deadlineBefore) q.set('deadline_before', filter.deadlineBefore)
   if (filter.deadlineAfter) q.set('deadline_after', filter.deadlineAfter)
@@ -1900,10 +1902,10 @@ async function listIssues(ctx, { filter = {}, sort = '', dir = '', limit = 0, cu
 }
 
 /** issues-v1 §1: one issue by key (SPL-12) → `{ issue }`; 404 not_found. */
-async function getIssue(ctx, ref) {
+async function getIssue(ctx, ref, { includeArchived = false } = {}) {
   const { live, mock, issuesMock } = ctx
-  if (mock) return issuesMock().get(ref)
-  return live(`/v1/view/issues/${encodeURIComponent(String(ref || ''))}`)
+  if (mock) return issuesMock().get(ref, { includeArchived })
+  return live(`/v1/view/issues/${encodeURIComponent(String(ref || ''))}${includeArchived ? '?include_archived=1' : ''}`)
 }
 
 /**
@@ -1911,10 +1913,10 @@ async function getIssue(ctx, ref) {
  * `{ key, events: [{ at, actor, event, field?, old, new, msg_id? }] }`;
  * 404 not_found.
  */
-async function getIssueHistory(ctx, ref) {
+async function getIssueHistory(ctx, ref, { includeArchived = false } = {}) {
   const { live, mock, issuesMock } = ctx
-  if (mock) return issuesMock().history(ref)
-  return live(`/v1/view/issues/${encodeURIComponent(String(ref || ''))}/history`)
+  if (mock) return issuesMock().history(ref, { includeArchived })
+  return live(`/v1/view/issues/${encodeURIComponent(String(ref || ''))}/history${includeArchived ? '?include_archived=1' : ''}`)
 }
 
 /** issues-v1 §3: create → `{ issue }`. Refusals keep their token (bad_issue, unknown_label, bad_assignee, unknown_parent). */

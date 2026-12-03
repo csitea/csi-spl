@@ -1736,6 +1736,9 @@
     "filter_assignee": "Vastutaja",
     "filter_label": "Silt",
     "filter_all": "Kõik",
+    "filter_non_archived": "Arhiveerimata",
+    "filter_non_archived_hint": "Ainult probleemid, mida pole arhiveeritud",
+    "archived_badge": "Arhiveeritud",
     "filter_me": "Mina",
     "filter_unassigned": "Vastutajata",
     "filter_unread": "Lugemata",
@@ -1813,7 +1816,8 @@
       "blocked": "blokeeritud - ootab midagi või kedagi; kirjuta kommentaaris, mida",
       "onhold": "ootel - teadlikult peatatud",
       "qas": "kvaliteedikontroll",
-      "done": "tehtud"
+      "done": "tehtud",
+      "archived": "arhiveeritud"
     }
   },
   "markdown": {

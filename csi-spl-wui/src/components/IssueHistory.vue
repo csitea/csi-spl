@@ -59,6 +59,8 @@ const props = defineProps<{
   name: (id: string) => string
   /** a label id as its name */
   label: (id: string) => string
+  /** SPL-7077: archived issue opened from a per-epic list */
+  archived?: boolean
 }>()
 
 const { t, locale } = useI18n({ useScope: 'global' })
@@ -84,7 +86,7 @@ async function load() {
   const mine = ++seq
   state.value = 'loading'
   try {
-    const data = await api.getIssueHistory(key)
+    const data = await api.getIssueHistory(key, props.archived ? { includeArchived: true } : undefined)
     if (mine !== seq) return
     events.value = Array.isArray(data?.events) ? data.events : []
     state.value = 'ok'

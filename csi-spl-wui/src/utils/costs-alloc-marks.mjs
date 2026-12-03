@@ -19,16 +19,18 @@ export function costsRowMarks(r) {
 
 /**
  * A row's marks in words, { alloc, split } ('' = none): "Allocated: 40 % of
- * <item>" (or "a share of" it), and on Persons and Cloud its split.
+ * <item>" (or "a share of" it) and its split, only on Persons and Cloud: a
+ * Total or Tokens row sums several items (R7 a-097 W1).
  * @param {{ name: string, drill?: string, am?: Array<object> | null }} r
  * @param {{ t: Function, section: string, names: Record<string, string>, display: string }} ctx
  *   `t` the i18n translate, `names` the workspace names by id, `display` the row's shown name
  */
 export function costsMarkTexts(r, { t, section, names, display }) {
+  if (section !== 'persons' && section !== 'cloud') return { alloc: '', split: '' }
   const k = costsRowMarks(r)
   const item = k.allocItem || display
   const alloc = !k.alloc ? '' : k.allocBp ? t('reporting.costs.allocated_of', { pct: costsBpPct(k.allocBp), item }) : t('reporting.costs.allocated_share', { item })
-  const sp = section === 'persons' || section === 'cloud' ? k.split : null
+  const sp = k.split
   const split = !sp ? '' : sp === 'part' ? t('reporting.costs.split_part') : t('reporting.costs.split', { split: costsSplitText(sp, names) })
   return { alloc, split }
 }

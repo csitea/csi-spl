@@ -109,12 +109,12 @@ export function costsCellSum(cells) {
   return { v: vals.reduce((s, c) => s + c.v, 0), left, empty: !has.length, none }
 }
 
-function finishRow(r, currency) {
+function finishRow(r, currency, marked) {
   const cells = r.parts.map((ps) => cellOf(ps, currency))
   const { parts, ...rest } = r
   const flat = parts.flat()
-  /* SPL-5309: a row holding an allocated share or a split keeps its parts as `am`, for costs-alloc-marks.mjs */
-  const am = flat.some((p) => p.source === ALLOCATED_SOURCE || (p.allocation && p.allocation.length)) ? flat : null
+  /* SPL-5309: on Persons and Cloud (`marked`), a row holding an allocated share or a split keeps its parts as `am`, for costs-alloc-marks.mjs */
+  const am = marked && flat.some((p) => p.source === ALLOCATED_SOURCE || (p.allocation && p.allocation.length)) ? flat : null
   return { ...rest, am, cells, total: costsCellSum(cells), hand: flat.some((p) => p.hand) }
 }
 
@@ -143,7 +143,7 @@ export function costsLabelRows(label, months, { currency = 'USD', project = '' }
     }
   })
   if (label === 'total') for (const id of TOTAL_ITEMS.slice(0, 3)) if (!byKey.has(id)) byKey.set(id, { key: id, name: id, parts: list.map(() => []), units: 0, listMicros: 0 })
-  return withShares([...byKey.values()].map((r) => finishRow(r, currency)), label === 'total')
+  return withShares([...byKey.values()].map((r) => finishRow(r, currency, label === 'persons' || label === 'cloud')), label === 'total')
 }
 
 /* a hand-entered cost's own amount, summed while its currency is one (else none) */

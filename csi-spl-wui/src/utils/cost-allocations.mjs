@@ -215,7 +215,8 @@ function mockShares(body) {
     if (!Number.isInteger(s.share_bp) || s.share_bp < 1 || s.share_bp > COST_ALLOC_FULL_BP) throw mockError(400, 'bad_cost_allocation', 'a share must be 1..10000 basis points')
     seen.add(s.workspace_id)
   }
-  return shares
+  /* the hub's order (store sortCostAllocations), so equal splits compare equal (R7 a-097 N3) */
+  return [...shares].sort((a, b) => a.workspace_id.localeCompare(b.workspace_id))
 }
 
 /** The mock's operator GET; 403 to anyone but an operator admin (monitoring-paid.mjs mockGate). */

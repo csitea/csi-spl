@@ -57,6 +57,16 @@ describe('a workspace reads its allocated share', () => {
     assert.equal(costsColumnTotals(rows, ['2026-10']).total.v, 406e6)
   })
 
+  it('Total: a summary row holding a share is not marked, nor loads the marks (R7 a-097 W1)', () => {
+    const t = (k, v) => k + (v ? ' ' + JSON.stringify(v) : '')
+    const rows = labelRows('total', [ws])
+    for (const r of rows) {
+      assert.equal(r.am, null, r.key + ' keeps no marks parts')
+      assert.deepEqual(costsMarkTexts({ ...r, am: r.am || [{ source: 'allocated', share_bp: 6000 }] }, { t, section: 'total', names: {}, display: r.name }), { alloc: '', split: '' })
+    }
+    assert.equal(labelRows('tokens', [ws]).some((r) => r.am), false)
+  })
+
   it('the project drill: the service row is the item, its share said', () => {
     const [row] = costsLabelRows('cloud', [ws], { project: 'example-prd' })
     assert.deepEqual([row.key, row.alloc, row.allocBp], ['Cloud SQL', true, 6000])
@@ -74,6 +84,7 @@ describe('a workspace reads its allocated share', () => {
   it('a share that differs month to month (a person split) is marked without a percentage', () => {
     const m = (bp) => costMonthOf(body('workspace', [], [part('allocated', 'Payroll', 'hr', 5e6, { allocated_source: 'cost_entry', share_bp: bp, group: 'salary' })]))
     const [row] = costsLabelRows('persons', [m(7000), m(3000)])
+    assert.equal(row.alloc, true)
     assert.equal(row.allocBp, 0)
     assert.equal(row.group, 'salary')
   })

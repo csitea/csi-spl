@@ -187,7 +187,7 @@ async function loadDays() {
 onMounted(() => {
   watch(() => [kind.value, project.value, months.value.join(','), pick.value], () => { void loadDays() }, { immediate: true })
   watch(rows, async () => {
-    if (kind.value || !rows.value.some((r) => r.am)) return
+    if (kind.value || (props.section !== 'persons' && props.section !== 'cloud') || !rows.value.some((r) => r.am)) return
     marks.value ||= await import('~/utils/costs-alloc-marks.mjs')
     void loadNames(marks.value)
   }, { immediate: true })

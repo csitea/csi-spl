@@ -104,6 +104,7 @@ import { useMobileStack } from '~/composables/useMobileStack'
 import { useTopicRoute } from '~/composables/useTopicRoute'
 import { useSubmitKey } from '~/composables/useSubmitKey'
 import { formatTagSlugsParam, parseTagSlugsParam, toggleTagSlug } from '~/utils/topic-tags'
+import { tagSuggestions } from '~/utils/tag-match'
 import { withSessionRetry } from '~/utils/live-follow.mjs'
 import type { SpoolMessage, TopicRow } from '~/types/spool'
 
@@ -177,10 +178,9 @@ const query = ref('')
 const listOpen = ref(false)
 const pick = ref(0)
 const full = computed(() => slugs.value.length >= 10)
-const options = computed(() => {
-  const q = query.value.trim().replace(/^#+/, '').toLowerCase()
-  return store.tags.filter((g) => !slugs.value.includes(g.slug) && (!q || g.slug.includes(q)))
-})
+/* row T6 (tag UX panel 2.3): the editor's matcher, folded like the universal
+   search and by prefix, a near-duplicate first (cafe finds café, bugs finds bug) */
+const options = computed(() => tagSuggestions(query.value, store.tags, slugs.value, Math.max(store.tags.length, 1)).rows)
 function onAddKey(e: KeyboardEvent) {
   const n = options.value.length
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {

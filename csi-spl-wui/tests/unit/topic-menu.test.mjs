@@ -9,6 +9,10 @@ import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { topicCardMenuOpts, topicMenuLocks } from '../../src/utils/topic-menu.mjs'
 import { msgMenuItems } from '../../src/utils/msg-menu.mjs'
+import { importTs } from './lib/load-ts.mjs'
+
+/* spec 196 T6: the card passes mayEditTopicTags (useCardMove.ts) as tagsEditable */
+const { mayEditTopicTags } = await importTs('src/utils/topic-tags.ts')
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const WHY = 'feed.msg_menu.why.'
@@ -17,13 +21,15 @@ const member = { role: 'member', tenantOwner: false, topicArchivePolicy: 'everyo
 const admin = { role: 'admin', tenantOwner: false, topicArchivePolicy: 'everyone' }
 
 /** The card menu exactly as MessageCard builds it for this viewer. */
-function menu(msg, viewer, me, { editable = viewer === msg.from, lobby = '' } = {}) {
-  return msgMenuItems(topicCardMenuOpts(msg, viewer, me, { editable, lobbyTaskId: lobby }))
+function menu(msg, viewer, me, { editable = viewer === msg.from, lobby = '', touch = false } = {}) {
+  const tagsEditable = mayEditTopicTags(msg, lobby)
+  return msgMenuItems({ ...topicCardMenuOpts(msg, viewer, me, { editable, lobbyTaskId: lobby, tagsEditable }), touch })
 }
 const ids = (items) => items.map((i) => i.id)
 const off = (items) => items.filter((i) => i.disabled).map((i) => i.id)
-/* spec 182 L3: Discussion loops… sits right before Archive, on the same policy */
-const SHAPE = ['open', 'copy', 'edit', 'move-channel', 'merge-topic', 'topic-loops', 'archive', 'delete-topic']
+/* spec 182 L3: Discussion loops… sits right before Archive, on the same policy;
+   spec 196 T6: Edit tags right after the Move / Merge entries */
+const SHAPE = ['open', 'copy', 'edit', 'move-channel', 'merge-topic', 'edit-tags', 'topic-loops', 'archive', 'delete-topic']
 
 describe('topic card menu: one shape for every viewer (HUM-24)', () => {
   it('the starter, a member and an admin see the same entries in the same order', () => {
@@ -77,9 +83,49 @@ describe('topic card menu: one shape for every viewer (HUM-24)', () => {
   })
 
   it('a reply / not a card: no locks, the menu is unchanged', () => {
-    assert.deepEqual(topicMenuLocks({ ...card, is_parent: 0 }, 'HUM-2', member), { edit: '', move: '', merge: '', archive: '', delete: '', loops: '' })
+    assert.deepEqual(topicMenuLocks({ ...card, is_parent: 0 }, 'HUM-2', member), { edit: '', move: '', merge: '', archive: '', delete: '', loops: '', tags: '' })
     assert.deepEqual(ids(msgMenuItems({ editable: false })), ['open', 'copy'])
     assert.deepEqual(ids(msgMenuItems({ editable: true, locks: {} })), ['open', 'copy', 'edit', 'delete'])
+  })
+
+  /* spec 196 T6 (poll e659ae15 A): any member who can read a channel topic tags it */
+  it('Edit tags: enabled for a member on someone else\'s topic, the starter and an admin', () => {
+    for (const items of [menu(card, 'HUM-2', member), menu(card, 'HUM-1', member), menu(card, 'HUM-3', admin, { editable: true }), menu(card, 'HUM-2', null)]) {
+      const tags = items.find((i) => i.id === 'edit-tags')
+      assert.ok(tags, 'listed')
+      assert.equal(tags.disabled, undefined, 'never locked for not being the author')
+      assert.equal(tags.labelKey, 'feed.msg_menu.edit_tags')
+    }
+  })
+
+  it('Edit tags: a DM, the lobby, an issue discussion and an archived topic show it DISABLED with the place reason, never hidden', () => {
+    const places = [
+      [{ ...card, channel: '' }, ''],
+      [card, 't1'],
+      [{ ...card, channel: 'issues' }, ''],
+      [{ ...card, archived_at: '2026-12-01T00:00:00Z' }, ''],
+    ]
+    for (const [msg, lobby] of places) {
+      const items = menu(msg, 'HUM-1', member, { lobby })
+      assert.deepEqual(ids(items), SHAPE, `${msg.channel || 'dm'} ${lobby}: one shape`)
+      const tags = items.find((i) => i.id === 'edit-tags')
+      assert.equal(tags.disabled, true)
+      assert.equal(tags.hintKey, WHY + 'tags_place')
+      assert.equal(topicMenuLocks(msg, 'HUM-1', member, { lobbyTaskId: lobby, tagsEditable: mayEditTopicTags(msg, lobby) }).tags, WHY + 'tags_place')
+    }
+  })
+
+  it('Edit tags is in the phone sheet too (polls df5386bf B, bdbd5ee3 #3 B), in Open\'s slot (poll 67218e08 OP): no Open, Delete last', () => {
+    const own = ids(menu(card, 'HUM-1', member, { touch: true }))
+    assert.deepEqual(own.slice(0, 3), ['reply', 'react', 'edit-tags'])
+    assert.equal(own.includes('open'), false)
+    assert.equal(own.filter((id) => id === 'edit-tags').length, 1)
+    assert.equal(own.at(-1), 'delete-topic')
+    assert.deepEqual(ids(menu(card, 'HUM-2', member, { touch: true })).slice(0, 3), ['reply', 'react', 'edit-tags'])
+  })
+
+  it('a phone card with no Edit tags entry (a reply) keeps Open', () => {
+    assert.deepEqual(ids(msgMenuItems({ touch: true, editable: true })).slice(0, 3), ['reply', 'react', 'open'])
   })
 
   it('a channel card has no Open-in-channels item; that item is a thread line', () => {
@@ -99,7 +145,7 @@ describe('topic card menu: one shape for every viewer (HUM-24)', () => {
   })
 
   it('every reason exists in all 19 locales, and the Bulgarian ones are translated', () => {
-    const keys = ['edit', 'edit_agent', 'move', 'move_place', 'merge', 'archive_admins', 'archive_starter', 'delete']
+    const keys = ['edit', 'edit_agent', 'move', 'move_place', 'merge', 'archive_admins', 'archive_starter', 'delete', 'tags_place']
     const locales = ['bg', 'el', 'en', 'es', 'et', 'fi', 'he', 'lt', 'lv', 'mk', 'nl', 'pl', 'ro', 'ru', 'sk', 'sr', 'sv', 'tr', 'uk']
     const en = JSON.parse(readFileSync(join(root, 'i18n/locales/en.json'), 'utf8')).feed.msg_menu.why
     for (const l of locales) {

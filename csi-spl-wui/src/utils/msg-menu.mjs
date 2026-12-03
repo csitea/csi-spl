@@ -100,8 +100,17 @@ import { pauseMenuItem } from './topic-pause.mjs'
  * before Discussion loops. Who may is the archive setting too (3.1): a viewer
  * it does not allow sees it disabled with feed.msg_menu.why.pause.
  *
- * @param {{ editable?: boolean, mergePrev?: boolean, mergeNext?: boolean, parent?: boolean, parentKind?: 'dm' | 'channel' | 'issue' | '', topic?: boolean, topicArchive?: boolean, topicDelete?: boolean, touch?: boolean, kind?: boolean, moveChannel?: boolean, moveTopic?: boolean, mergeTopic?: boolean, promoteTopic?: boolean, makeIssue?: boolean, toTask?: boolean, paneArchive?: boolean, hide?: boolean, note?: boolean, pdf?: boolean, topicPdf?: boolean, loops?: boolean, pause?: { paused: boolean, allowed: boolean }, locks?: { edit?: string, move?: string, merge?: string, archive?: string, delete?: string, loops?: string } }} [opts]
- * @returns {{ id: 'reply' | 'react' | 'open' | 'parent' | 'edit' | 'copy' | 'copy-text' | 'kind' | 'merge-prev' | 'merge-next' | 'move-channel' | 'move-topic' | 'merge-topic' | 'promote-topic' | 'make-task' | 'make-issue' | 'hide-flow' | 'add-to-note' | 'export-pdf' | 'export-topic-pdf' | 'topic-pause' | 'topic-resume' | 'topic-loops' | 'delete' | 'archive' | 'delete-topic', icon: 'reply' | 'smile' | 'open' | 'parent' | 'pencil' | 'copy' | 'tag' | 'issues' | 'merge' | 'move' | 'trash' | 'archive' | 'delete' | 'eye-off' | 'notes' | 'file-text' | 'refresh' | 'pause' | 'play', labelKey: string, disabled?: boolean, hintKey?: string }[]}
+ * Spec 196 3.2 (row T6, SPL-7138): `editTags` adds Edit tags on a topic card,
+ * desktop AND phone (owner polls df5386bf B and bdbd5ee3 #3 B: "Phone menu
+ * too"). On the desktop it comes right after the Move / Merge entries; on the
+ * phone sheet it takes Open's slot (owner poll 67218e08: OP = Open), so the
+ * sheet keeps its 44 px close strip at 360x640 (phone-card-menu.test.mjs).
+ * It opens the topic and focuses its tag bar's input. Any member who can read the topic may tag it
+ * (poll e659ae15 A), so `locks.tags` is only the place (a DM, the lobby, an
+ * issue discussion, an archived topic): there it is shown disabled.
+ *
+ * @param {{ editable?: boolean, mergePrev?: boolean, mergeNext?: boolean, parent?: boolean, parentKind?: 'dm' | 'channel' | 'issue' | '', topic?: boolean, topicArchive?: boolean, topicDelete?: boolean, touch?: boolean, kind?: boolean, moveChannel?: boolean, moveTopic?: boolean, mergeTopic?: boolean, promoteTopic?: boolean, makeIssue?: boolean, toTask?: boolean, paneArchive?: boolean, hide?: boolean, note?: boolean, pdf?: boolean, topicPdf?: boolean, loops?: boolean, editTags?: boolean, pause?: { paused: boolean, allowed: boolean }, locks?: { edit?: string, move?: string, merge?: string, archive?: string, delete?: string, loops?: string, tags?: string } }} [opts]
+ * @returns {{ id: 'reply' | 'react' | 'open' | 'parent' | 'edit' | 'copy' | 'copy-text' | 'kind' | 'merge-prev' | 'merge-next' | 'move-channel' | 'move-topic' | 'merge-topic' | 'promote-topic' | 'edit-tags' | 'make-task' | 'make-issue' | 'hide-flow' | 'add-to-note' | 'export-pdf' | 'export-topic-pdf' | 'topic-pause' | 'topic-resume' | 'topic-loops' | 'delete' | 'archive' | 'delete-topic', icon: 'reply' | 'smile' | 'open' | 'parent' | 'pencil' | 'copy' | 'tag' | 'issues' | 'merge' | 'move' | 'trash' | 'archive' | 'delete' | 'eye-off' | 'notes' | 'file-text' | 'refresh' | 'pause' | 'play', labelKey: string, disabled?: boolean, hintKey?: string }[]}
  */
 /** HUM-10 (topic c15b557e): the parent item's words per place */
 const PARENT_LABEL = { dm: 'feed.msg_menu.open_in_dm', channel: 'feed.msg_menu.open_in_channels' }
@@ -128,7 +137,11 @@ export function msgMenuItems(opts = {}) {
     items.push({ id: 'reply', icon: 'reply', labelKey: 'feed.msg_menu.reply' })
     items.push({ id: 'react', icon: 'smile', labelKey: 'feed.emoji.add' })
   }
-  items.push({ id: 'open', icon: 'open', labelKey: 'feed.msg_menu.open' })
+  const tags = { id: 'edit-tags', icon: 'tag', labelKey: 'feed.msg_menu.edit_tags' }
+  /* owner poll 67218e08 (OP): on the phone sheet Edit tags takes Open's slot, so the sheet still fits with its 44 px close strip */
+  const tagsForOpen = touch && Boolean(o.editTags || locks.tags)
+  if (tagsForOpen) gated(o.editTags, tags, locks.tags)
+  else items.push({ id: 'open', icon: 'open', labelKey: 'feed.msg_menu.open' })
   if (o.parent) items.push({ id: 'parent', icon: 'parent', labelKey: parentLabelKey(o.parentKind) })
   if (touch) items.push({ id: 'copy-text', icon: 'copy', labelKey: 'feed.msg_menu.copy_text' })
   items.push(copy)
@@ -164,6 +177,7 @@ export function msgMenuItems(opts = {}) {
   // 8f588edd: a reply can also be PROMOTED into a new topic of its own - the
   // keyboard / touch way to do what the drag into the topics list does.
   if (o.promoteTopic) items.push({ id: 'promote-topic', icon: 'move', labelKey: 'feed.msg_menu.promote_topic' })
+  if (!tagsForOpen) gated(o.editTags, tags, locks.tags)
   if (!touch && o.pause && typeof o.pause === 'object') items.push(pauseMenuItem(Boolean(o.pause.paused), Boolean(o.pause.allowed)))
   if (!touch) gated(o.loops, { id: 'topic-loops', icon: 'refresh', labelKey: 'feed.msg_menu.topic_loops' }, locks.loops)
   if (!touch) archive()

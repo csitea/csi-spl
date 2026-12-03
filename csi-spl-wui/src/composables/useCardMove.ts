@@ -12,6 +12,7 @@ import { computed, onBeforeUnmount, ref, type Ref } from 'vue'
 import { isCardDropTarget, isMergeCardDropTarget, mayMoveMessage, mayMoveTopic, mayPromoteMessage, type MoveDrag } from '~/utils/move.mjs'
 import { createHandleDrag, type HandleDrag } from '~/utils/move-drag'
 import { topicMenuLocks } from '~/utils/topic-menu.mjs'
+import { mayEditTopicTags } from '~/utils/topic-tags'
 import { useMove } from '~/composables/useMove'
 import { useLive } from '~/composables/useLive'
 import { useMobileStack } from '~/composables/useMobileStack'
@@ -50,17 +51,19 @@ export function useCardMoveFlags(props: CardMoveProps, editing: Ref<boolean>, in
     if (inTopicPane.value) return false
     return canMoveTopic.value
   })
+  /* spec 196 T6: Edit tags, for any member who can read a channel topic (e659ae15 A) */
+  const tagsEditable = computed(() => Boolean(props.topicMenu) && mayEditTopicTags(props.msg, lobbyTask.value))
   /* CLE-77891 (HUM-24): a topic card's menu has the same entries for everyone;
      what this viewer may not do is shown disabled with the reason. */
   const menuLocks = computed(() => props.topicMenu && !editing.value
-    ? topicMenuLocks(props.msg, editorId.value, access.me, { editable: Boolean(props.editable), lobbyTaskId: lobbyTask.value })
+    ? topicMenuLocks(props.msg, editorId.value, access.me, { editable: Boolean(props.editable), lobbyTaskId: lobbyTask.value, tagsEditable: tagsEditable.value })
     : undefined)
   const dropTarget = computed(() => Boolean(props.topicMenu) && (isCardDropTarget(move.drag.value, props.msg, lobbyTask.value) || isMergeCardDropTarget(move.drag.value, props.msg, lobbyTask.value)))
   const dropOver = computed(() => {
     const o = move.over.value
     return Boolean(o && o.kind === 'card' && o.ok && o.id === String(props.msg.task_id || ''))
   })
-  return { move, canMoveTopic, canMoveMsg, canPromoteMsg, movable, menuLocks, dropTarget, dropOver }
+  return { move, canMoveTopic, canMoveMsg, canPromoteMsg, movable, menuLocks, tagsEditable, dropTarget, dropOver }
 }
 
 /** `peer.swipeDown` starts the card's swipe from the handle (a thumb's swipe

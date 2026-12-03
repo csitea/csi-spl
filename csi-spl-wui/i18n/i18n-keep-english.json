@@ -60,6 +60,7 @@
     "reporting.taxes.col.type": "nl spells Type like en, the correct word (spec 143 Taxes page, SPL-6438; gct review 20261125T122130Z-51559ecb)",
     "reporting.taxes.col.period": "sv spells Period like en, the correct word (spec 143 Taxes page, SPL-6438; gct review 20261125T122130Z-51559ecb)",
     "operator.ready_step_host": "et spells the readiness step Host like en, the word Cloud Translation returned (SPL-5028, gct review 20261128T230752Z-466756a4)",
-    "operator.ready_step_pin": "et, nl and tr spell the readiness step Pin like en, the word Cloud Translation returned (SPL-5028, gct review 20261128T230752Z-466756a4)"
+    "operator.ready_step_pin": "et, nl and tr spell the readiness step Pin like en, the word Cloud Translation returned (SPL-5028, gct review 20261128T230752Z-466756a4)",
+    "topic_tags.chip_aria": "pl writes the tag chip's name 'Tag {tag}' too: 'tag' is the Polish word every pl tag key uses (sidebar.topic_tags 'Tagi', topic_tags.add 'Dodaj tag'); GCT run 20261203T084905Z-99f43f36 (SPL-7138)"
   }
 }

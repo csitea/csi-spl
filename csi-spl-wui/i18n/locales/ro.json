@@ -653,7 +653,19 @@
     "filter_add": "+ Filtrează după etichetă",
     "filter_remove_aria": "Elimină #{tag} din filtru",
     "filter_clear": "Elimină toate",
-    "channel_link_aria": "Deschide în canalul său, {channel}"
+    "channel_link_aria": "Deschide în canalul său, {channel}",
+    "chip_aria": "Etichetă {tag}",
+    "add": "Adaugă etichetă",
+    "edit": "Editează etichetele",
+    "placeholder": "Adaugă o etichetă…",
+    "remove_aria": "Elimină eticheta {tag}",
+    "suggestions_label": "Sugestii de etichete",
+    "create": "Creează eticheta {tag}",
+    "limit_reached": "Un subiect are cel mult 10 etichete",
+    "error_bad_tag": "Nu este o etichetă: folosește litere, cifre, - _ sau ., cel mult 40 de caractere",
+    "error_forbidden": "Nu poți schimba etichetele aici",
+    "error_archived": "Acest subiect este arhivat: etichetele lui nu se pot schimba",
+    "error_generic": "Eticheta nu a fost salvată. Încearcă din nou."
   },
   "composer": {
     "biz_owner": "proprietarul afacerii",
@@ -830,7 +842,8 @@
         "delete": "Doar cel care a început subiectul, proprietarul spațiului de lucru sau un administrator poate șterge acest subiect",
         "loops_admins": "În acest spațiu de lucru doar proprietarul sau un administrator pot seta bucle ale discuției",
         "loops_starter": "Doar inițiatorul subiectului, proprietarul spațiului de lucru sau un administrator pot seta bucle pentru acest subiect",
-        "pause": "Doar cei care pot arhiva acest subiect pot pune pe pauză sau relua agenții săi"
+        "pause": "Doar cei care pot arhiva acest subiect pot pune pe pauză sau relua agenții săi",
+        "tags_place": "Doar un subiect de canal nearhivat are etichete"
       },
       "ai": {
         "group": "Acțiuni AI",
@@ -846,7 +859,8 @@
       "ai_prompt_missing": "Promptul de verificare a stării nu a putut fi citit din documentul său Qto. Nu s-a publicat nimic.",
       "add_to_note": "Adaugă la notiță",
       "export_pdf": "Exportă în PDF",
-      "topic_loops": "Bucle ale discuției…"
+      "topic_loops": "Bucle ale discuției…",
+      "edit_tags": "Editează etichetele"
     },
     "emoji": {
       "add": "Adaugă emoji",

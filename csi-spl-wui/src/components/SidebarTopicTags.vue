@@ -32,8 +32,8 @@
         @click="onRowClick($event, tag.slug)"
         @keydown="onTagRowKey($event, toggle)"
       >
-        <UiIcon name="tag" :size="16" class="topic-tag-row__icon" />
-        <span class="label">{{ tag.slug }}</span>
+        <!-- row T6 (poll bdbd5ee3 #4 B): a tag reads #name; the # is not read out -->
+        <span class="label"><span aria-hidden="true">#</span>{{ tag.slug }}</span>
         <span class="topic-tag-count" data-testid="topic-tag-count">
           <span aria-hidden="true">{{ tag.count }}</span>
           <span class="sr-only">{{ t('topic_tags.count_aria', { count: tag.count }) }}</span>
@@ -118,7 +118,6 @@ onMounted(() => {
   min-width: 0;
 }
 .topic-tag-row > .nav-item { flex: 1 1 auto; min-width: 0; }
-.topic-tag-row__icon { flex: none; color: var(--color-muted); }
 .topic-tag-count {
   margin-inline-start: auto;
   flex: none;

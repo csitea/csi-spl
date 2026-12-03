@@ -90,6 +90,8 @@ declare module '~/utils/spool-client.mjs' {
     onTopicPause(fn: (taskId: string, pause: { by: string, at: string, reason: string } | null) => void): () => void
     /** spec 179 B6: PUT (pause) or DELETE (resume) /v1/topics/{task_id}/pause */
     setTopicPaused(taskId: string, paused: boolean): Promise<{ task_id: string, paused: boolean, paused_at?: string, paused_by?: string, pause_reason?: string }>
+    /** spec 196 T6: fn(task_id, raw) on each list row or topic read, the held ones first (the tag store) */
+    tapTopicReads(fn: (taskId: string, raw: unknown) => void): void
     /** spec 196 T4: GET /v1/view/topic-tags, most used first */
     listTopicTags(): Promise<import('./spool').TopicTagRow[]>
     /** spec 196 T4: POST /v1/topics/{task_id}/tags */
@@ -910,7 +912,7 @@ declare module '~/utils/msg-ai-actions.mjs' {
 }
 
 declare module '~/utils/msg-menu.mjs' {
-  export function msgMenuItems(opts?: { editable?: boolean, mergePrev?: boolean, mergeNext?: boolean, parent?: boolean, parentKind?: 'dm' | 'channel' | 'issue' | '', topic?: boolean, topicArchive?: boolean, topicDelete?: boolean, touch?: boolean, kind?: boolean, moveChannel?: boolean, moveTopic?: boolean, mergeTopic?: boolean, promoteTopic?: boolean, makeIssue?: boolean, toTask?: boolean, paneArchive?: boolean, hide?: boolean, note?: boolean, pdf?: boolean, topicPdf?: boolean, loops?: boolean, pause?: { paused: boolean, allowed: boolean }, locks?: Partial<import('~/utils/topic-menu.mjs').TopicMenuLocks> }): { id: 'reply' | 'react' | 'open' | 'parent' | 'edit' | 'copy' | 'copy-text' | 'kind' | 'merge-prev' | 'merge-next' | 'move-channel' | 'move-topic' | 'merge-topic' | 'promote-topic' | 'make-task' | 'make-issue' | 'hide-flow' | 'add-to-note' | 'export-pdf' | 'export-topic-pdf' | 'topic-pause' | 'topic-resume' | 'topic-loops' | 'delete' | 'archive' | 'delete-topic', icon: 'reply' | 'smile' | 'open' | 'parent' | 'pencil' | 'copy' | 'tag' | 'issues' | 'merge' | 'move' | 'trash' | 'archive' | 'delete' | 'eye-off' | 'notes' | 'file-text' | 'refresh' | 'pause' | 'play', labelKey: string, disabled?: boolean, hintKey?: string }[]
+  export function msgMenuItems(opts?: { editable?: boolean, mergePrev?: boolean, mergeNext?: boolean, parent?: boolean, parentKind?: 'dm' | 'channel' | 'issue' | '', topic?: boolean, topicArchive?: boolean, topicDelete?: boolean, touch?: boolean, kind?: boolean, moveChannel?: boolean, moveTopic?: boolean, mergeTopic?: boolean, promoteTopic?: boolean, makeIssue?: boolean, toTask?: boolean, paneArchive?: boolean, hide?: boolean, note?: boolean, pdf?: boolean, topicPdf?: boolean, loops?: boolean, editTags?: boolean, pause?: { paused: boolean, allowed: boolean }, locks?: Partial<import('~/utils/topic-menu.mjs').TopicMenuLocks> }): { id: 'reply' | 'react' | 'open' | 'parent' | 'edit' | 'copy' | 'copy-text' | 'kind' | 'merge-prev' | 'merge-next' | 'move-channel' | 'move-topic' | 'merge-topic' | 'promote-topic' | 'edit-tags' | 'make-task' | 'make-issue' | 'hide-flow' | 'add-to-note' | 'export-pdf' | 'export-topic-pdf' | 'topic-pause' | 'topic-resume' | 'topic-loops' | 'delete' | 'archive' | 'delete-topic', icon: 'reply' | 'smile' | 'open' | 'parent' | 'pencil' | 'copy' | 'tag' | 'issues' | 'merge' | 'move' | 'trash' | 'archive' | 'delete' | 'eye-off' | 'notes' | 'file-text' | 'refresh' | 'pause' | 'play', labelKey: string, disabled?: boolean, hintKey?: string }[]
   export function parentLabelKey(kind: string | null | undefined): string
   export function messageLink(msg: unknown, pathFor: (path: string) => string): string
   export function topicPaneLink(msg: unknown, where?: { path?: string, query?: Record<string, unknown>, currentTaskId?: string }): string
@@ -978,8 +980,8 @@ declare module '~/utils/move-mock.mjs' {
 
 declare module '~/utils/topic-menu.mjs' {
   /** CLE-77891: per topic-card entry, '' or the i18n key of why it is disabled */
-  export type TopicMenuLocks = { edit: string, move: string, merge: string, archive: string, delete: string, loops: string }
-  export function topicMenuLocks(msg: unknown, viewerId: string, me: { role?: string | null, tenantOwner?: boolean, topicArchivePolicy?: string } | null, opts?: { editable?: boolean, lobbyTaskId?: string }): TopicMenuLocks
+  export type TopicMenuLocks = { edit: string, move: string, merge: string, archive: string, delete: string, loops: string, tags: string }
+  export function topicMenuLocks(msg: unknown, viewerId: string, me: { role?: string | null, tenantOwner?: boolean, topicArchivePolicy?: string } | null, opts?: { editable?: boolean, lobbyTaskId?: string, tagsEditable?: boolean }): TopicMenuLocks
 }
 
 declare module '~/utils/topic-archive.mjs' {

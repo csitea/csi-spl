@@ -22541,7 +22541,7 @@
             "description": "Conflict: lobby_task (not the lobby), topic_archived (it is closed already) or issue_topic (an issue's discussion is archived with its issue)"
           }
         },
-        "summary": "Discard a discussion: its open and queued spawn asks (fleet_asks of the operator workspace with this discussion; only for the operator workspace's own topic or a caller who owns it) are declined with \"discussion discarded by <by>\", then Close; the doors of Free up (lobby 409, read door 404, \"Who can archive topics\" 403 not_allowed, archived 409) plus issue_topic 409; a paused topic is closed (the archive lifts the pause)",
+        "summary": "Discard a discussion: its open, queued and paused spawn asks (fleet_asks of the operator workspace with this discussion; only for the operator workspace's own topic or a caller who owns it) are declined with \"discussion discarded by <by>\", then Close; the doors of Free up (lobby 409, read door 404, \"Who can archive topics\" 403 not_allowed, archived 409) plus issue_topic 409; a paused topic is closed (the archive lifts the pause)",
         "tags": [
           "topics"
         ]

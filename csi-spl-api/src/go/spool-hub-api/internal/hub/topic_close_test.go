@@ -74,12 +74,13 @@ func archivedAt(t *testing.T, e *env, tid, card string) time.Time {
 	return st.ArchivedAt
 }
 
-// Discard declines the topic's open and queued asks (not an acked one, not
+// Discard declines the topic's open, queued and paused asks (paused: a
+// queued ask parked by the topic's pause, rdb 0346; not an acked one, not
 // another topic's), stores a Free up request (scope all) with its notice,
 // archives the topic and sets its open linked issue diss. Close does the
 // same without touching any ask. HUM-8 owns every workspace here (roleOf),
 // the operator one too, so may decline op's asks (discardOperatorTenant). RED CONTROL: drop the
-// declineDiscussionAsks call in topicClose -> "declined 0, want 2".
+// declineDiscussionAsks call in topicClose -> "declined 0, want 3".
 func TestTopicCloseAndDiscard(t *testing.T) {
 	e, op := closeEnv(t)
 	tid, _ := e.tenant()
@@ -89,14 +90,15 @@ func TestTopicCloseAndDiscard(t *testing.T) {
 	cCard := putCard(t, e, tid, C, "", "HUM-1", hub.WUIBox, 1, now)
 	i := followIssue(t, e, tid, "HUM-1", D)
 	open, queued, acked := putAsk(t, e, op, D), putAsk(t, e, op, D, store.AskQueue), putAsk(t, e, op, D, store.AskAck)
+	parked := putAsk(t, e, op, D, store.AskQueue, store.AskPause)
 	cAsk := putAsk(t, e, op, C)
 
 	code, out := call(t, e, tid, http.MethodPut, closePath(D, "discard"), "HUM-8", nil)
-	if code != http.StatusOK || out["act"] != "discard" || out["declined"] != float64(2) || out["scope"] != "all" || out["archived_at"] == nil {
-		t.Fatalf("discard: %d %v, want declined 2", code, out)
+	if code != http.StatusOK || out["act"] != "discard" || out["declined"] != float64(3) || out["scope"] != "all" || out["archived_at"] == nil {
+		t.Fatalf("discard: %d %v, want declined 3", code, out)
 	}
 	as := askStates(t, e, op)
-	for _, id := range []string{open, queued} {
+	for _, id := range []string{open, queued, parked} {
 		if a := as[id]; a.State != "declined" || !strings.HasPrefix(a.Reason, "discussion discarded by HUM-8") {
 			t.Fatalf("ask %s: %s %q, want declined", id[:8], a.State, a.Reason)
 		}

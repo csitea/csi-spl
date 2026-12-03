@@ -15,7 +15,8 @@
 # @description BOX_SWEEP_JOURNAL_MAX (journal-sweep.sh) and idle runner
 # @description scratch older than BOX_SWEEP_RUNNER_AGE (runner-sweep.sh:
 # @description _work/_temp and _diag/*.log only), the ./run action logs in
-# @description $HOME/var/log older than 72 h, 24 h low, 6 h crit, never an open one
+# @description $HOME/var/log of the running user and of each agent user (as
+# @description that user, sudo -n), older than 72 h, 24 h low, 6 h crit, never an open one
 # @description (run-log-sweep.sh); under disk pressure only (low /
 # @description crit) also idle lane leftovers in /var/tmp (tmp-stale-sweep.sh
 # @description TMP_STALE_ANY=1, a live lane's kept; idle 72 h / 24 h) and the
@@ -34,6 +35,7 @@
 # @param BOX_SWEEP_RUNNER_ROOT (optional) - default /srv/gh-runner
 # @param BOX_SWEEP_RUNNER_AGE (optional) - default 2 (days)
 # @param BOX_SWEEP_RUNLOG_AGE_H (optional) - default 72; LOW_ / CRIT_RUNLOG_AGE_H 24 / 6
+# @param BOX_SWEEP_RUNLOG_USERS (optional) - default the running user, SPOOL_AGENT_USER (else the box config) and the spool-agents members
 # @param BOX_SWEEP_RUNLOG_APPLY (optional) - default 1: the runlogs step gets DRY_RUN; 0: it only plans
 # @param BOX_SWEEP_DOCKER_UNTIL (optional) - default 72h
 # @param BOX_SWEEP_LOW_VARTMP_AGE_H / BOX_SWEEP_CRIT_VARTMP_AGE_H (optional) - 72 / 24

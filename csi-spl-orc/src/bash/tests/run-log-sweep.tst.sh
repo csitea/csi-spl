@@ -16,6 +16,14 @@
 #      crontab) through the REAL sweep and run-log-sweep.sh: an aged planted
 #      log is removed, a log a process holds open is kept; RED CONTROL: the
 #      same row with BOX_SWEEP_RUNLOG_APPLY=0 (the old hold) removes nothing
+#   6. every agent user (SPL-7110: sat's agent user's 12.3 GB were never
+#      pruned): BOX_SWEEP_RUNLOG_USERS="<me> agenta" sweeps agenta's
+#      <home>/var/log AS agenta (fake sudo, fake getent), removes its aged log,
+#      keeps its recent one; RED CONTROL: the running user alone (today's
+#      default) leaves agenta's aged log; the default list is the running
+#      user, SPOOL_AGENT_USER and the spool-agents members, each once; under
+#      SPOOL_TEST=1 it is the running user only; a refused sudo is a WARN and
+#      a FAIL step (rc 1)
 
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -111,6 +119,41 @@ env_off="$(row_env BOX_SWEEP_CRON_RUNLOG_APPLY=0)"
 rm -f "$T/cronlog/box-disk-sweep.lock.last-normal"; plant5 off; out="$(sweep5 "$env_off")"
 grep -q 'BOX_SWEEP_RUNLOG_APPLY=0' <<<"$env_off" && [ "$(ls "$R5" | wc -l)" = 2 ] && grep -q 'removed=2 .*planned' <<<"$out" \
   && pass "5. RED CONTROL: the row with BOX_SWEEP_RUNLOG_APPLY=0 only plans, removes nothing" || fail "5. control ($env_off: $out)"
+
+# 6. every agent user, each as that user
+me="$(id -un)" SL="$T/sudo6.log"
+printf '#!/bin/sh\ncase "$1" in passwd) echo "$2:x:1:1::%s/home6-$2:/bin/sh" ;; group) echo "spool-agents:x:9:agentb,%s" ;; esac\n' "$T" "$me" >"$T/fake-getent"
+printf '#!/bin/sh\n[ "$1" = -u ] || exit 9\necho "as $2" >>%q\nshift 3\nexec "$@"\n' "$SL" >"$T/fake-sudo"
+printf '#!/bin/sh\nexit 1\n' >"$T/no-sudo"; chmod +x "$T/fake-getent" "$T/fake-sudo" "$T/no-sudo"
+plant6() {
+  local u
+  for u in "$me" agenta agentb; do
+    R6="$T/home6-$u/var/log/csi-spl-orc"; rm -rf "$T/home6-$u"; mkdir -p "$R6"
+    mk "$R6/run.sh.20261001_000000.out.log" 1048576; mk "$R6/run.sh.20261203_000000.out.log"
+    touch -d '5 days ago' "$R6/run.sh.20261001_000000.out.log"
+  done
+  : >"$SL"
+}
+aged6() { [ -e "$T/home6-$1/var/log/csi-spl-orc/run.sh.20261001_000000.out.log" ]; }
+sweep6() {
+  env DRY_RUN=0 BOX_SWEEP_STEPS=runlogs BOX_SWEEP_LOCK="$T/s6.lock" BOX_SWEEP_MOUNTS="$T" BOX_SWEEP_NOTE=0 BOX_SWEEP_FREE_PCT=50 \
+    HOME="$T/home6-$me" BOX_SWEEP_GETENT="$T/fake-getent" BOX_SWEEP_SUDO="$T/fake-sudo" "$@" bash "$SW" 2>&1
+}
+plant6; out="$(sweep6 BOX_SWEEP_RUNLOG_USERS="$me")"
+aged6 agenta && ! aged6 "$me" && [ ! -s "$SL" ] \
+  && pass "6. RED CONTROL: the running user alone (today's default) leaves agenta's aged log" || fail "6. control ($out)"
+plant6; out="$(sweep6 BOX_SWEEP_RUNLOG_USERS="$me agenta")"; rc=$?
+[ "$rc" = 0 ] && ! aged6 agenta && ! aged6 "$me" && [ -f "$T/home6-agenta/var/log/csi-spl-orc/run.sh.20261203_000000.out.log" ] \
+  && [ "$(cat "$SL")" = "as agenta" ] && grep -q "INFO runlogs user=agenta roots='$T/home6-agenta/var/log' (as agenta)" <<<"$out" \
+  && pass "6. agenta's aged log is removed as agenta, its recent one kept" || fail "6. agenta (rc $rc, sudo: $(cat "$SL"): $out)"
+plant6; out="$(sweep6 SPOOL_TEST=0 SPOOL_AGENT_USER=agenta)"; rc=$?
+[ "$rc" = 0 ] && ! aged6 agenta && ! aged6 agentb && ! aged6 "$me" && [ "$(cat "$SL")" = "$(printf 'as agenta\nas agentb')" ] \
+  && pass "6. the default list: the running user, SPOOL_AGENT_USER and the spool-agents members, each once" || fail "6. default (rc $rc, sudo: $(cat "$SL"): $out)"
+plant6; out="$(sweep6 SPOOL_AGENT_USER=agenta)"
+aged6 agenta && ! aged6 "$me" && [ ! -s "$SL" ] && pass "6. under SPOOL_TEST=1 the default is the running user only" || fail "6. test default ($out)"
+plant6; out="$(sweep6 BOX_SWEEP_RUNLOG_USERS="$me agenta" BOX_SWEEP_SUDO="$T/no-sudo")"; rc=$?
+[ "$rc" = 1 ] && aged6 agenta && grep -q 'WARN runlogs user=agenta: rc=1' <<<"$out" && grep -q 'FAIL step runlogs rc=1' <<<"$out" \
+  && pass "6. a refused sudo is a WARN and a FAIL step" || fail "6. no sudo (rc $rc: $out)"
 
 echo "run-log-sweep: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

@@ -33,7 +33,10 @@
 #                                       under DRY_RUN=0 since the orchestrator's first
 #                                       live run (2026-10-21T21:54Z, sat: 61800 logs,
 #                                       2420 MB, kept_open=0; SPL-2804);
-#                                       BOX_SWEEP_RUNLOG_APPLY=0 keeps it a plan
+#                                       BOX_SWEEP_RUNLOG_APPLY=0 keeps it a plan;
+#                                       each agent user's own $HOME/var/log too, removed
+#                                       AS that user (sudo -n -u; SPL-7110: sat's agent
+#                                       user held 12.3 GB, 9.6 GB of it over 72 h)
 #   vartmp     tmp-stale-sweep.sh       TMP_STALE_ANY=1 on /var/tmp and /var/tmp/claude (the ROOT disk): any
 #                                       idle lane leftover, a live lane's name kept;
 #                                       low / crit level only, idle 72 h / 24 h
@@ -94,7 +97,14 @@
 #   BOX_SWEEP_JOURNAL_MAX  default 500M (journalctl --vacuum-size)
 #   BOX_SWEEP_RUNNER_ROOT  default /srv/gh-runner
 #   BOX_SWEEP_RUNNER_AGE   default 2 (days); idle runners only
-#   BOX_SWEEP_RUNLOG_ROOTS default "$HOME/var/log" (run-log-sweep.sh's RUN_LOG_SWEEP_ROOTS)
+#   BOX_SWEEP_RUNLOG_ROOTS default "$HOME/var/log" (run-log-sweep.sh's RUN_LOG_SWEEP_ROOTS),
+#                          the running user's roots
+#   BOX_SWEEP_RUNLOG_USERS default the running user, SPOOL_AGENT_USER (env, else the
+#                          box config) and the SPOOL_ROOT_GROUP (spool-agents) members;
+#                          each other user's <home>/var/log is swept as that user
+#                          (sudo -n -u). Under SPOOL_TEST=1 the default is the running user only
+#   BOX_SWEEP_SUDO         the run-as prefix (tests), default "sudo -n"
+#   BOX_SWEEP_GETENT       the passwd / group lookup (tests), default getent
 #   BOX_SWEEP_RUNLOG_AGE_H default 72; BOX_SWEEP_LOW_RUNLOG_AGE_H / _CRIT_RUNLOG_AGE_H 24 / 6
 #   BOX_SWEEP_RUNLOG_APPLY default 1: the runlogs step gets DRY_RUN; 0 = it only plans (off switch)
 #   BOX_SWEEP_DOCKER_UNTIL default 72h (the session age, AGE_DAYS=3)
@@ -156,6 +166,8 @@ runner_root="${BOX_SWEEP_RUNNER_ROOT:-/srv/gh-runner}"
 runner_age="${BOX_SWEEP_RUNNER_AGE:-2}"
 runlog_roots="${BOX_SWEEP_RUNLOG_ROOTS:-$HOME/var/log}" runlog_age="${BOX_SWEEP_RUNLOG_AGE_H:-72}"
 runlog_dry=1; [[ "${BOX_SWEEP_RUNLOG_APPLY:-1}" == 1 ]] && runlog_dry="$dry"
+read -ra sudo_cmd <<<"${BOX_SWEEP_SUDO:-sudo -n}"
+read -ra getent_cmd <<<"${BOX_SWEEP_GETENT:-getent}"
 vartmp_root="${BOX_SWEEP_VARTMP_ROOT:-/var/tmp /var/tmp/claude}" vartmp_age=""
 log_max="${BOX_SWEEP_LOG_MAX:-256M}"
 export SPOOL_ROOT="${SPOOL_ROOT:-/var/spool-hub}"
@@ -181,6 +193,42 @@ free_pct() {
 prev_free() {
   if [[ -n "${BOX_SWEEP_PREV_FREE_PCT:-}" ]]; then echo "$BOX_SWEEP_PREV_FREE_PCT"; return; fi
   [[ -n "$(find "$lock.last-free" -mmin -"$drop_win" 2>/dev/null)" ]] && head -c 8 "$lock.last-free" 2>/dev/null
+}
+
+# runlog_users - the users whose ./run logs the runlogs step sweeps, one per line
+runlog_users() {
+  # shellcheck disable=SC2086 # space-separated user names
+  if [[ -n "${BOX_SWEEP_RUNLOG_USERS+x}" ]]; then printf '%s\n' $BOX_SWEEP_RUNLOG_USERS; return; fi
+  id -un
+  [[ "${SPOOL_TEST:-0}" == 1 ]] && return
+  local au="${SPOOL_AGENT_USER:-}"
+  [[ -n "$au" ]] || au="$(SPOOL_AGENT_USER=; _spool_box_env_load; printf '%s' "${SPOOL_AGENT_USER:-}")"
+  [[ -n "$au" ]] && printf '%s\n' "$au"
+  "${getent_cmd[@]}" group "${SPOOL_ROOT_GROUP:-spool-agents}" 2>/dev/null | awk -F: 'NR==1 { gsub(",", "\n", $4); print $4 }'
+}
+
+# runlogs_step - run-log-sweep.sh over the running user's roots, then over each
+# other user's <home>/var/log AS that user: a file only its owner may remove,
+# and a log is held open by that user's own processes (SPL-7110)
+runlogs_step() {
+  local me u home r rc=0 envs
+  me="$(id -un)"
+  envs=(DRY_RUN="$runlog_dry" RUN_LOG_SWEEP_AGE_H="$runlog_age")
+  while read -r u; do
+    [[ -n "$u" ]] || continue
+    if [[ "$u" == "$me" ]]; then
+      say "INFO runlogs user=$u roots='$runlog_roots'"
+      env "${envs[@]}" RUN_LOG_SWEEP_ROOTS="$runlog_roots" bash "$scripts/run-log-sweep.sh" || rc=1
+      continue
+    fi
+    home="$("${getent_cmd[@]}" passwd "$u" 2>/dev/null | awk -F: 'NR==1 { print $6 }')"
+    [[ -n "$home" ]] || { say "WARN runlogs user=$u: no such user, skipped"; rc=1; continue; }
+    [[ -d "$home/var/log" ]] || { say "INFO runlogs user=$u: no $home/var/log"; continue; }
+    say "INFO runlogs user=$u roots='$home/var/log' (as $u)"
+    "${sudo_cmd[@]}" -u "$u" -H env "${envs[@]}" RUN_LOG_SWEEP_ROOTS="$home/var/log" bash "$scripts/run-log-sweep.sh" </dev/null \
+      || { r=$?; say "WARN runlogs user=$u: rc=$r (no sudo -n to $u, or a failed removal)"; rc=1; }
+  done < <(runlog_users | awk 'NF && !seen[$0]++')
+  return "$rc"
 }
 
 # note <text> - a spool note to the orchestrator; a failed send is a WARN
@@ -279,7 +327,7 @@ for s in $steps; do
     docker)    DRY_RUN="$dry" PRUNE_UNTIL="$until" PRUNE_BUILDER_CAP_PCT="$cap_pct" bash "$scripts/prune-docker-images.sh" ;;
     journal)   DRY_RUN="$dry" BOX_SWEEP_JOURNAL_MAX="$journal_max" bash "$scripts/journal-sweep.sh" ;;
     runners)   DRY_RUN="$dry" BOX_SWEEP_RUNNER_ROOT="$runner_root" BOX_SWEEP_RUNNER_AGE="$runner_age" bash "$scripts/runner-sweep.sh" ;;
-    runlogs)   DRY_RUN="$runlog_dry" RUN_LOG_SWEEP_ROOTS="$runlog_roots" RUN_LOG_SWEEP_AGE_H="$runlog_age" bash "$scripts/run-log-sweep.sh" ;;
+    runlogs)   runlogs_step ;;
     vartmp)    vr=0
                for r in $vartmp_root; do
                  [[ -d "$r" ]] || { say "INFO vartmp: no $r"; continue; }

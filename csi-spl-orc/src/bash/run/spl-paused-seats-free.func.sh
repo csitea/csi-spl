@@ -483,12 +483,14 @@ spl_paused_lane_resume() {
 }
 
 # spl_paused_why OUT: why a ./run of spl_paused_run failed: OUT's first
-# FATAL line (the action's own refusal), else its last line; never the run
-# wrapper's "FATAL Command <action> failed at line N with status M", which
-# says nothing (SPL-7146: an enqueue refused every minute for 25 min logged
-# only that line). That line only when OUT has nothing else.
+# FATAL line (the action's own refusal), else its last line; never one of the
+# run wrapper's two lines (run.sh: "ERROR Action failed with status N", then
+# "FATAL Command '<action>' failed at line N with status M", in full log mode
+# with the time and tags between FATAL and Command), which say nothing
+# (SPL-7146: an enqueue refused every minute for 25 min logged only that
+# line). A wrapper line only when OUT has nothing else.
 spl_paused_why() {
-  local wrap='FATAL Command .?do_[a-z0-9_]+.? failed at line' l
+  local wrap='Action failed with status [0-9]+|Command .?do_[a-z0-9_]+.? failed at line [0-9]+' l
   l="$(awk -v w="$wrap" '/FATAL/ && $0 !~ w { print; exit }' <<<"$1")"
   [[ -n "$l" ]] || l="$(awk -v w="$wrap" '$0 !~ w && NF { l = $0 } END { print l }' <<<"$1")"
   [[ -n "$l" ]] || l="$(tail -1 <<<"$1")"

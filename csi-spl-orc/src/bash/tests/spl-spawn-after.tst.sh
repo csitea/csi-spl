@@ -710,6 +710,15 @@ st17() { rm -f "$T/spool/asks/.place.lanes"; on "spl_asks_init; spl_spawn_after_
 got="$(st17)"
 [[ "$got" == $'held\twaiting on slug-xbox (SPL-9701): not landed on origin/master' ]] &&
   pass "17. its key read from the hub lane row of c-970@box-far: HELD until SPL-9701 lands" || fail "17. held: $got"
+printf '#!/usr/bin/env bash\necho x >>"%s"\nexec "%s"\n' "$T/xbox17.calls" "$T/bin/xbox17-lanes" >"$T/bin/xbox17-count"; chmod +x "$T/bin/xbox17-count"
+: >"$T/xbox17.calls"; rm -f "$T/spool/asks/.place.lanes"
+got="$(on "spl_asks_init; SPAWN_AFTER_READONLY=1 spl_spawn_after_key slug-xbox" SPAWN_AFTER_LANES_CMD="$T/bin/xbox17-count" 2>/dev/null | tail -1)"
+[[ "$got" == SPL-9701 && "$(grep -c . "$T/xbox17.calls")" == 1 ]] &&
+  pass "17. the queue view (read-only, no .place.lanes): the key from ONE lane map read (R7 a-336 N2)" || fail "17. N2: key ${got:-none}, $(grep -c . "$T/xbox17.calls") lane map reads"
+for c in "claude:slug-xbox 0" "slug-xbox 1" ":slug-xbox 1" "claude:slug-xbox-2 1"; do
+  got="$(on "spl_asks_hub_list() { echo '[{\"placement\": \"${c% *}\"}]'; }; spl_spawn_after_hub_row slug-xbox; echo rc=\$?" 2>/dev/null | tail -1)"
+  [[ "$got" == "rc=${c#* }" ]] && pass "17. the hub row placed as '${c% *}': rc ${c#* } (R7 a-336 N1: <vendor>:<slug> only)" || fail "17. N1 '${c% *}': $got"
+done
 got="$(st17 false)"
 [[ "$got" == $'held\twaiting on slug-xbox: its lane has no issue key known on this box, and the hub lane map did not answer' ]] &&
   pass "17. CONTROL the hub lane map silent: HELD, the reason says so" || fail "17. lanes silent: $got"

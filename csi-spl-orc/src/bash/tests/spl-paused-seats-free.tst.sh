@@ -607,6 +607,16 @@ out="$(res14 'spl_paused_why() { tail -1 <<<"$1"; }; ')"
 why14() { SNIPPET='spl_paused_why "$O14"' run O14="$1"; }
 [[ "$(why14 $'[INFO] a\n[WARN] the hub said no\nFATAL Command \'do_spl_ask_put\' failed at line 9 with status 1.')" == '[WARN] the hub said no' ]] &&
   pass "14c no FATAL of its own: the last line before the wrapper's" || fail "14c: $(why14 $'[INFO] a\n[WARN] the hub said no\nFATAL Command \'do_spl_ask_put\' failed at line 9 with status 1.')"
+# R7 a-336 W1: the wrapper's two lines (run.sh), compact and full log mode
+W14=$'[INFO] start\n[WARN] the hub did not take the queue of ask 5ca1ab1e: 503\nERROR Action failed with status 1\nFATAL Command \'do_spl_spawn_enqueue\' failed at line 185 with status 1.'
+[[ "$(why14 "$W14")" == '[WARN] the hub did not take the queue of ask 5ca1ab1e: 503' ]] &&
+  pass "14e no FATAL of its own, both wrapper lines: the WARN before them (R7 W1)" || fail "14e: $(why14 "$W14")"
+W14=$'[INFO] start\n[WARN] the hub said 503\n \u274c [NOK]  [ERROR] 2026-12-03 11:00:00 CET [csi-spl-orc][@box] [42] Action failed with status 1\n \U0001f4a3 [FATAL]  [FATAL] 2026-12-03 11:00:00 CET [csi-spl-orc][@box] [42] Command \'do_spl_ask_put\' failed at line 185 with status 1.'
+[[ "$(why14 "$W14")" == '[WARN] the hub said 503' ]] &&
+  pass "14f full log mode, the time and tags between FATAL and Command: the WARN before them (R7 W1)" || fail "14f: $(why14 "$W14")"
+W14=$'[FATAL] 2026-12-03 11:00:00 CET [x] ask 5ca1ab1e not queued: the reason\n[ERROR] 2026-12-03 11:00:00 CET [x] Action failed with status 1\n[FATAL] 2026-12-03 11:00:00 CET [x] Command \'do_spl_spawn_enqueue\' failed at line 185 with status 1.'
+[[ "$(why14 "$W14")" == *'ask 5ca1ab1e not queued: the reason' ]] &&
+  pass "14g full log mode with the action's own FATAL: that line" || fail "14g: $(why14 "$W14")"
 [[ "$(why14 'FATAL Command do_x failed at line 1 with status 1')" == 'FATAL Command do_x failed at line 1 with status 1' ]] &&
   pass "14d the wrapper's line alone: it is all there is, kept" || fail "14d: $(why14 'FATAL Command do_x failed at line 1 with status 1')"
 

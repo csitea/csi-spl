@@ -127,6 +127,8 @@ const printMedia = ref<Record<string, PrintMedia>>({})
 /* SPL-7119: Export to PDF prints the document alone (no contents list) under a file name of its title */
 const printPdf = ref(false)
 let restoreTitle = ''
+/* removes the listeners that end a print (armAfterPrint) */
+let disarmPrint: (() => void) | null = null
 
 const docId = computed(() => String(route.query.doc || '') || docs.value[0]?.id || '')
 /* the phone's drill-down: no document asked for, the list; ?in= the node on screen */
@@ -289,6 +291,8 @@ async function createDoc(title: string, description: string) {
 }
 
 function afterPrint() {
+  disarmPrint?.()
+  disarmPrint = null
   document.documentElement.classList.remove('ws-doc-printing')
   printItems.value = []
   printSrcs.value = {}
@@ -296,6 +300,21 @@ function afterPrint() {
   printPdf.value = false
   if (restoreTitle) document.title = restoreTitle
   restoreTitle = ''
+}
+
+/*
+ * SPL-7119 (R7 W3, as the feed's SPL-6110 in utils/msg-print-run): a desktop's
+ * print returns when its dialog closes and afterprint ends the print there. A
+ * phone's (a coarse pointer) may return at once and fire afterprint before the
+ * page is laid out for print, which took the block away first: there the block
+ * (print-only, never on screen) and the file-name title stay until the reader
+ * touches the page again, the next print, or the page unmounts.
+ */
+function armAfterPrint() {
+  const phone = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches
+  const events: readonly string[] = phone ? ['pointerdown', 'keydown'] : ['afterprint']
+  for (const e of events) window.addEventListener(e, afterPrint, { capture: true, once: true })
+  disarmPrint = () => { for (const e of events) window.removeEventListener(e, afterPrint, { capture: true }) }
 }
 
 /**
@@ -314,6 +333,7 @@ async function printBranch(item: DocItem | null, o: { pdf?: boolean } = {}) {
     typeof it.attrs?.img_http_path === 'string' ? it.attrs.img_http_path : '', ...picPaths(it.body, s.doc)]).filter(Boolean))]
   const [srcs, media] = await Promise.all([
     Promise.all(paths.map(async (p) => [p, await client.imageSrc(p)])), resolvePrintMedia(client, s.doc, r.items)])
+  afterPrint()
   printSrcs.value = Object.fromEntries(srcs)
   printMedia.value = media
   printItems.value = r.items
@@ -325,7 +345,7 @@ async function printBranch(item: DocItem | null, o: { pdf?: boolean } = {}) {
   }
   await nextTick()
   document.documentElement.classList.add('ws-doc-printing')
-  window.addEventListener('afterprint', afterPrint, { once: true })
+  armAfterPrint()
   window.print()
 }
 
@@ -339,10 +359,7 @@ onMounted(() => {
   }
   void loadDocs()
 })
-onBeforeUnmount(() => {
-  window.removeEventListener('afterprint', afterPrint)
-  document.documentElement.classList.remove('ws-doc-printing')
-})
+onBeforeUnmount(afterPrint)
 
 /* the Qto file tree (WorkspaceDocsLayout, t1 efde25bb) reads the list and drives the page */
 /** the tree moved a section: the open document takes the hub's rev and shows the new order (the grid remounts) */

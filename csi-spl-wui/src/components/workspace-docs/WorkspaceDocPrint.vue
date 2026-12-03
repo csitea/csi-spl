@@ -10,7 +10,8 @@
      at print time, a video, an audio file or any other file prints as the
      download card (caption, type, length), never a player (-doc-print-media).
      SPL-7119: Export to PDF prints with toc=false: the title and the
-     document, no contents list and no page break before it. -->
+     document, no contents list and no page break before it. Either print
+     runs past page 1 and prints white in the dark theme too. -->
 <template>
   <Teleport to="body">
     <article v-if="items.length" class="ws-doc-print" data-test="ws-doc-print">
@@ -78,9 +79,24 @@ const labels = computed<PrintLabels>(() => ({
 <style>
 .ws-doc-print { display: none; }
 @media print {
-  @page { margin: 1.6cm; size: A4; }
+  /* a named page: this print's A4 and margins never reach another print of the WUI */
+  @page ws-doc-print { margin: 1.6cm; size: A4; }
   html.ws-doc-printing body > *:not(.ws-doc-print) { display: none !important; }
-  html.ws-doc-printing .ws-doc-print { display: block; color: black; background: white; font: 11pt/1.45 serif; }
+  html.ws-doc-printing .ws-doc-print { display: block; page: ws-doc-print; color: black; background: white; font: 11pt/1.45 serif; }
+  /* SPL-7119 (R7 W2): the page and its margins are white in either theme, as
+     the feed's export (MessagePrint): the dark theme's color-scheme and body
+     canvas never reach the print */
+  html.ws-doc-printing { color-scheme: light !important; }
+  html.ws-doc-printing, html.ws-doc-printing body { background: white !important; }
+  /* SPL-7119 (R7 W1, as SPL-6023 for the feed): the screen keeps html and body
+     at the viewport's height with overflow hidden (assets/css/base.css), which
+     clipped a long document to page 1; the print block's only ancestors are
+     html and body, so these let it run on */
+  html.ws-doc-printing, html.ws-doc-printing body {
+    overflow: visible !important;
+    height: auto !important;
+    max-height: none !important;
+  }
   /* SPL-7119: the title in the print's black, not the app theme's heading colour (base.css h1) */
   .ws-doc-print__doc { font-size: 18pt; margin: 0 0 12pt; color: inherit; }
   .ws-doc-print__toc { list-style: none; margin: 0; padding: 0; }

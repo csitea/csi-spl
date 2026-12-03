@@ -12,7 +12,12 @@
 # @description so the fleet makes one branch per interval; the holder's seat
 # @description reads the docs. One open branch at a time: while a pushed
 # @description prompts-sys/* branch is not on origin/master (by patch, or its
-# @description files equal there), it logs that branch and does nothing.
+# @description files equal there), it logs that branch and does nothing; the
+# @description remote enforces it across boxes: the branch goes out in one
+# @description atomic push with the claim refs/prompts-sys-claims/<n>, and a
+# @description run that lost that claim pushes nothing. One run per box: flock
+# @description -n on <state dir>/run.lock. A changed file that is deleted,
+# @description empty or only the export's title and stamp refuses the run.
 # @description Else, in its own worktree on origin/master, it exports the map
 # @description rows of csi-spl-doc/doc/md/qto-docs.tsv that are prompt files
 # @description (spec 137 section 10.7) with do_spl_doctree_export_md, re-pins
@@ -45,19 +50,36 @@
 # @example DRY_RUN=0 ./run -a do_spl_prompts_sys_export
 #------------------------------------------------------------------------------
 do_spl_prompts_sys_export() {
-  local dry="${DRY_RUN:-1}" now hours holder id st wt repo open files map stamp branch head rc=0
+  local dry="${DRY_RUN:-1}" now hours holder st fd rc=0
   [[ "$dry" == 0 || "$dry" == 1 ]] || { do_log "FATAL DRY_RUN must be 0 or 1, got: '$dry'"; return 1; }
   SPOOL_ROOT="${SPOOL_ROOT:-/var/spool-hub}"
   now="${PROMPTS_SYS_NOW:-$(date +%s)}"
   hours="$(_spl_pse_interval)" || return 1
   (( hours > 0 )) || { do_log "INFO prompts-sys-export: off (interval_hours 0), nothing done"; return 0; }
   holder="$(_spl_pse_holder "$now")" || return 0
-  id="${holder%@*}"
   st="$(_spl_pse_state_dir)" || return 1
+  # One run per state dir (R7 W2): a second run, dry or not, never touches
+  # the worktree the first one is exporting into.
+  exec {fd}>>"$st/run.lock" || { do_log "FATAL prompts-sys-export: cannot open $st/run.lock"; return 1; }
+  if ! flock -n "$fd"; then
+    exec {fd}>&-
+    do_log "INFO prompts-sys-export: another run holds $st/run.lock, nothing done"
+    return 0
+  fi
+  _spl_pse_main "$dry" "$now" "$hours" "${holder%@*}" "$st" || rc=$?
+  exec {fd}>&-
+  return "$rc"
+}
+
+# The run under the lock: due, fetch, open-branch check, export, guard, push.
+_spl_pse_main() {
+  local dry="$1" now="$2" hours="$3" id="$4" st="$5" wt repo open files map stamp branch head rc=0
   _spl_pse_due "$st" "$now" "$hours" || return 0
   repo="${PROMPTS_SYS_REPO:-$APP_PATH}" wt="$st/wt"
+  # One fetch = one snapshot of the branches and the claims (R7 W2).
   git -C "$repo" fetch -q --prune origin '+refs/heads/master:refs/remotes/origin/master' \
-    '+refs/heads/prompts-sys/*:refs/remotes/origin/prompts-sys/*' ||
+    '+refs/heads/prompts-sys/*:refs/remotes/origin/prompts-sys/*' \
+    '+refs/prompts-sys-claims/*:refs/remotes/origin/prompts-sys-claims/*' ||
     { do_log "FATAL prompts-sys-export: git fetch failed in $repo"; return 1; }
   if open="$(_spl_pse_open_branch "$repo")"; then
     do_log "INFO prompts-sys-export: branch ${open% *} (head ${open#* }) is not landed yet; one open branch at a time, nothing done"
@@ -72,6 +94,7 @@ do_spl_prompts_sys_export() {
   (( rc == 0 )) || { do_log "FATAL prompts-sys-export: the export failed, nothing committed"; return 1; }
   _spl_pse_repin "$wt" || return 1
   files="$(git -C "$wt" status --porcelain --untracked-files=all | cut -c4-)"
+  _spl_pse_bodies "$wt" "$files" || return 1
   if [[ -z "$files" ]]; then
     do_log "OK prompts-sys-export: no change (every prompt file equals its t1 /prompts/sys doc)"
     [[ "$dry" == 1 ]] || printf '%s\n' "$now" >"$st/last-run"
@@ -82,7 +105,12 @@ do_spl_prompts_sys_export() {
     do_log "OK prompts-sys-export: DRY_RUN would push $branch with $(wc -l <<<"$files") file(s): $(paste -sd ' ' <<<"$files")"
     return 0
   fi
-  head="$(_spl_pse_commit_push "$wt" "$branch" "$files")" || return 1
+  head="$(_spl_pse_commit_push "$wt" "$branch" "$files" "$repo")" || rc=$?
+  if (( rc == 2 )); then
+    do_log "INFO prompts-sys-export: a concurrent run claimed the next prompts-sys branch first; $branch not pushed, nothing done"
+    return 0
+  fi
+  (( rc == 0 )) || return 1
   printf '%s\n' "$now" >"$st/last-run"
   _spl_pse_note "$id" "$branch" "$head" "$files"
 }
@@ -200,7 +228,33 @@ _spl_pse_run_export() {
   fi
   (cd "$wt/csi-spl-orc" && env -u PROJ_PATH -u APP_PATH -u ORG_PATH -u BASE_PATH -u VAR_DIR \
     ENV="${PROMPTS_SYS_ENV:-prd}" TENANT_ID="${PROMPTS_SYS_TENANT:-t1}" DESK_AGENT="$seat" QTO_MAP="$map" \
-    ./run -a do_spl_doctree_export_md) >/dev/null 2>&1
+    ./run -a do_spl_doctree_export_md) >"$wt.export.log" 2>&1 && return 0
+  do_log "FATAL prompts-sys-export: do_spl_doctree_export_md failed; its last lines: $(grep -v '^\s*$' "$wt.export.log" | tail -5 | tr '\n' ' ' | cut -c1-600)"
+  return 1
+}
+
+# Every changed file exists and has a body (R7 W1): not deleted, not empty,
+# not blank, not only the export's front matter, "# title" and "> Generated
+# from qto doc" stamp (what compose writes for an empty doc). Else rc 1,
+# nothing is committed.
+_spl_pse_bodies() {
+  local wt="$1" f bad=""
+  while IFS= read -r f; do
+    [[ -n "$f" ]] || continue
+    [[ -s "$wt/$f" ]] && _spl_pse_has_body "$wt/$f" || bad+=" $f"
+  done <<<"$2"
+  [[ -z "$bad" ]] && return 0
+  do_log "FATAL prompts-sys-export: the export left a deleted, empty or stamp-only file, nothing committed:$bad"
+  return 1
+}
+
+_spl_pse_has_body() {
+  awk 'NR == 1 && /^---[[:space:]]*$/ { fm = 1; next }
+       fm { if (/^---[[:space:]]*$/) fm = 0; next }
+       !stamp && /^# / { next }
+       /^> Generated from qto doc `[^`]+`; edit it there\./ { stamp = 1; next }
+       /[^[:space:]]/ { found = 1; exit }
+       END { exit !found }' "$1"
 }
 
 # A changed claude-md fragment changes the rendered CLAUDE.md, so the fixture
@@ -254,10 +308,14 @@ Tech-Why: SPL-7088 step 2: the Qto docs are the masters, exported every interval
 M
 }
 
-# One commit on a detached HEAD, pushed as refs/heads/<branch> (never master).
-# Prints the head sha.
+# One commit on a detached HEAD, pushed as refs/heads/<branch> (never master)
+# together with the claim refs/prompts-sys-claims/<n>, n = 1 + the highest
+# claim of the run's fetch, in ONE atomic push (R7 W2): two runs that both
+# saw no open branch both name the same n, and the remote takes only the
+# first; a run that fetched after it sees its branch open. Prints the head
+# sha; rc 2 = the claim was taken (a lost race), nothing pushed.
 _spl_pse_commit_push() {
-  local wt="$1" branch="$2" files="$3" name email
+  local wt="$1" branch="$2" files="$3" repo="$4" name email n err
   local -a paths
   [[ "$branch" =~ ^prompts-sys/[0-9]{8}T[0-9]{6}Z$ ]] || { do_log "FATAL prompts-sys-export: refuses branch '$branch'" >&2; return 1; }
   name="${PROMPTS_SYS_GIT_NAME:-$(git -C "$wt" config user.name)}" email="${PROMPTS_SYS_GIT_EMAIL:-$(git -C "$wt" config user.email)}"
@@ -266,9 +324,25 @@ _spl_pse_commit_push() {
   git -C "$wt" add -- "${paths[@]}" &&
     git -C "$wt" -c "user.name=$name" -c "user.email=$email" commit -q -m "$(_spl_pse_msg "$branch" "$files")" ||
     { do_log "FATAL prompts-sys-export: the commit failed in $wt" >&2; return 1; }
-  git -C "$wt" push -q origin "HEAD:refs/heads/$branch" >&2 ||
-    { do_log "FATAL prompts-sys-export: the push of $branch failed (the pre-push gate, or the remote); the next run retries" >&2; return 1; }
+  n="$(_spl_pse_next_claim "$repo")"
+  if ! err="$(git -C "$wt" push -q --atomic origin "HEAD:refs/heads/$branch" "HEAD:refs/prompts-sys-claims/$n" 2>&1)"; then
+    printf '%s\n' "$err" >&2
+    if git -C "$wt" ls-remote --exit-code origin "refs/prompts-sys-claims/$n" >/dev/null 2>&1; then
+      do_log "INFO prompts-sys-export: claim refs/prompts-sys-claims/$n is taken (a concurrent run), $branch not pushed" >&2
+      return 2
+    fi
+    do_log "FATAL prompts-sys-export: the push of $branch failed (the pre-push gate, or the remote); the next run retries" >&2
+    return 1
+  fi
   git -C "$wt" rev-parse HEAD
+}
+
+# 1 + the highest claim number the run's fetch saw (1 when there is none).
+_spl_pse_next_claim() {
+  local max
+  max="$(git -C "$1" for-each-ref --format='%(refname:lstrip=4)' 'refs/remotes/origin/prompts-sys-claims/' |
+    grep -E '^[0-9]+$' | sort -n | tail -1)"
+  printf '%s' "$(( ${max:-0} + 1 ))"
 }
 
 # ONE note to the dispatch holder: the branch, its head, the files.

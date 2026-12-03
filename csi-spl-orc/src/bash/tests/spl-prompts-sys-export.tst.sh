@@ -20,6 +20,15 @@
 #      nothing; a standby box does nothing (RED CONTROL: the same lease read on
 #      the holder's box runs); a stale lease does nothing.
 #   7. The manifest row runs the cron script hourly, marked desk; the cnf key.
+#   8. R7 W1: an export that leaves a file empty, blank, stamp-only (front
+#      matter + "# title" + the "> Generated from qto doc" line) or deleted is
+#      refused rc 1: no branch, no note, no stamp. RED CONTROL: without the
+#      guard the stamp-only file is pushed. One body line passes.
+#   9. R7 W2: a held $st/run.lock makes a second (dry) run touch nothing (RED
+#      CONTROL: without the flock it exports). Two runs from two clones race:
+#      both saw no open branch, the later push loses the shared claim
+#      refs/prompts-sys-claims/<n>, ONE branch (RED CONTROL: a claim number
+#      per run lets both push, two branches).
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -147,6 +156,74 @@ clean; out="$(run DRY_RUN=0 PROMPTS_SYS_NOW=$N6 PROMPTS_SYS_BOX=box-b)"
 [ "$(nb)" = 2 ] && pass "6. RED CONTROL: the same lease read on box-b runs and pushes" || fail "6. red control: $out"
 echo "c-002@box-a $((N6 - 181))" >"$T/spool/dispatch/lease"; clean; out="$(run DRY_RUN=0 PROMPTS_SYS_NOW=$N6)"
 [ ! -f "$T/export.log" ] && grep -q "older than 180s" <<<"$out" && pass "6. a stale lease: nothing done" || fail "6. stale: $out"
+
+# A fresh start for 8 and 9: no prompts-sys branch on origin, the docs equal
+# the files again, a fresh state dir per case (never "not due").
+reset_origin() {
+  git -C "$T/origin.git" for-each-ref --format='%(refname)' refs/heads/prompts-sys/ | while read -r r; do git -C "$T/origin.git" update-ref -d "$r"; done
+  git -C "$T/repo" fetch -q --prune origin '+refs/heads/prompts-sys/*:refs/remotes/origin/prompts-sys/*'
+  git -C "$T/origin.git" show "master:$CMD" >"$T/docs/$CMD"; git -C "$T/origin.git" show "master:$RULE" >"$T/docs/$RULE"
+}
+N8=$((N6 + 7200)); lease $N8
+
+# 8. R7 W1: a deleted, empty or stamp-only export is refused, nothing pushed
+STAMP_ONLY="$(printf -- '---\nname: riname\n---\n\n# riname\n\n> Generated from qto doc `aaaa0001`; edit it there. Workspace `t1`.\n\n  \n')"
+for c in empty blank stamp deleted; do
+  reset_origin; clean
+  case $c in
+    empty) : >"$T/docs/$CMD" ;;
+    blank) printf '\n   \n\t\n' >"$T/docs/$CMD" ;;
+    stamp) printf '%s\n' "$STAMP_ONLY" >"$T/docs/$CMD" ;;
+    deleted) ;;
+  esac
+  EX="$T/export"; [ $c = deleted ] && EX="$T/export-del"
+  printf '#!/bin/bash\n"%s" "$@" && rm -f "$1/%s"\n' "$T/export" "$CMD" >"$T/export-del"; chmod +x "$T/export-del"
+  out="$(run DRY_RUN=0 PROMPTS_SYS_NOW=$N8 PROMPTS_SYS_STATE_DIR="$T/state8-$c" PROMPTS_SYS_EXPORT_CMD="$EX")"; rc=$?
+  [ "$rc" = 1 ] && [ "$(nb)" = 0 ] && [ "$(sends)" = 0 ] && [ ! -f "$T/state8-$c/last-run" ] \
+    && grep -q "FATAL prompts-sys-export: the export left a deleted, empty or stamp-only file, nothing committed: $CMD" <<<"$out" \
+    && pass "8. export $c: refused rc 1, no branch, no note" || fail "8. $c (rc=$rc nb=$(nb)): $out"
+done
+reset_origin; clean; printf '%s\n' "$STAMP_ONLY" >"$T/docs/$CMD"
+out="$(SNIP='_spl_pse_bodies() { return 0; }; do_spl_prompts_sys_export' run DRY_RUN=0 PROMPTS_SYS_NOW=$N8 PROMPTS_SYS_STATE_DIR="$T/state8-red")"
+[ "$(nb)" = 1 ] && pass "8. RED CONTROL: without the body guard the stamp-only file is pushed" || fail "8. red control (nb=$(nb)): $out"
+reset_origin; clean; printf '%s\nKeep the id.\n' "$STAMP_ONLY" >"$T/docs/$CMD"
+out="$(run DRY_RUN=0 PROMPTS_SYS_NOW=$N8 PROMPTS_SYS_STATE_DIR="$T/state8-ok")"; rc=$?
+[ "$rc" = 0 ] && [ "$(nb)" = 1 ] && pass "8. the same file with one body line passes the guard and is pushed" || fail "8. body (rc=$rc nb=$(nb)): $out"
+
+# 9. R7 W2: one run per state dir; one open branch across runs, by claim
+reset_origin; clean; printf '# riname\n\nRename it, race.\n' >"$T/docs/$CMD"
+mkdir -p "$T/state9-lock"; exec 9>>"$T/state9-lock/run.lock"
+flock -n 9
+out="$(run PROMPTS_SYS_NOW=$N8 PROMPTS_SYS_STATE_DIR="$T/state9-lock")"; rc=$?
+[ "$rc" = 0 ] && [ ! -f "$T/export.log" ] && grep -q "another run holds $T/state9-lock/run.lock, nothing done" <<<"$out" \
+  && pass "9. a held run.lock: a second (dry) run touches nothing" || fail "9. lock (rc=$rc): $out"
+clean; out="$(SNIP='flock() { return 0; }; do_spl_prompts_sys_export' run PROMPTS_SYS_NOW=$N8 PROMPTS_SYS_STATE_DIR="$T/state9-lock")"
+[ -f "$T/export.log" ] && pass "9. RED CONTROL: without the flock the second run exports into the shared worktree" || fail "9. lock red control: $out"
+exec 9>&-
+
+# Two boxes race: run A fetches and saw no open branch, then (inside its
+# export) run B, another clone and state dir, pushes; A's push must lose.
+git clone -q "$T/origin.git" "$T/repo2"
+cat >"$T/export-race" <<E
+#!/bin/bash
+"$T/export" "\$@" && touch "$T/race.started" && for _ in \$(seq 300); do [ -f "$T/race.go" ] && exit 0; sleep 0.1; done; exit 1
+E
+chmod +x "$T/export-race"
+race() {
+  reset_origin; clean; rm -f "$T/race.started" "$T/race.go"; rm -rf "$T/state9-a" "$T/state9-b"
+  printf '# riname\n\nRename it, race.\n' >"$T/docs/$CMD"
+  SNIP="$1" run DRY_RUN=0 PROMPTS_SYS_NOW=$N8 PROMPTS_SYS_STATE_DIR="$T/state9-a" PROMPTS_SYS_EXPORT_CMD="$T/export-race" >"$T/race.a" &
+  local pa=$!
+  for _ in $(seq 300); do [ -f "$T/race.started" ] && break; sleep 0.1; done
+  SNIP="$1" run DRY_RUN=0 PROMPTS_SYS_NOW=$((N8 + 1)) PROMPTS_SYS_STATE_DIR="$T/state9-b" PROMPTS_SYS_REPO="$T/repo2" >"$T/race.b"
+  RB=$?; touch "$T/race.go"; wait "$pa"; RA=$?
+}
+race do_spl_prompts_sys_export
+[ "$RA" = 0 ] && [ "$RB" = 0 ] && [ "$(nb)" = 1 ] && [ "$(branches)" = "prompts-sys/$(date -u -d "@$((N8 + 1))" +%Y%m%dT%H%M%SZ)" ] \
+  && grep -q "a concurrent run claimed the next prompts-sys branch first" "$T/race.a" && [ ! -f "$T/state9-a/last-run" ] \
+  && pass "9. two racing runs: the later push loses its claim, ONE open branch" || fail "9. race (A=$RA B=$RB nb=$(nb)): $(cat "$T/race.a" "$T/race.b")"
+race '_spl_pse_next_claim() { printf %s "$$"; }; do_spl_prompts_sys_export'
+[ "$(nb)" = 2 ] && pass "9. RED CONTROL: without the shared claim number both runs push, two open branches" || fail "9. race red control (nb=$(nb)): $(cat "$T/race.a" "$T/race.b")"
 
 # 7. the wiring
 MF="$PROJ_ROOT/cnf/box-crons/box-crons.manifest"

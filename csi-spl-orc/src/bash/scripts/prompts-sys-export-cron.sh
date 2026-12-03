@@ -6,7 +6,9 @@
 # prompts-sys/<stamp> branch for review, never to master. Installed by
 # do_install_box_crons as the row prompts-sys-export of
 # cnf/box-crons/box-crons.manifest (`# csi-spl:box-cron:prompts-sys-export`).
-# A cron job reads no profile: the PATH is set here.
+# A cron job reads no profile: the PATH is set here. The timeout (default
+# 1500 s) stays under cron-no-stack.sh's stuck age (1800 s), so a slow run
+# ends before the next tick reads it as a stuck holder (R7 N2).
 #
 # Exit: 0 ran (pushed, no change, or nothing to do here), 1 the action failed
 # (the next tick retries), 2 a refusal (worktree, no ./run).
@@ -23,7 +25,7 @@ esac
 [ -x "$ORC/run" ] || { say "FATAL $ORC/run not found or not executable"; exit 2; }
 
 cd "$ORC" || exit 2
-out="$(env DRY_RUN=0 timeout "${PROMPTS_SYS_CRON_TIMEOUT_S:-2400}" nice -n 10 ./run -a do_spl_prompts_sys_export 2>&1)"
+out="$(env DRY_RUN=0 timeout "${PROMPTS_SYS_CRON_TIMEOUT_S:-1500}" nice -n 10 ./run -a do_spl_prompts_sys_export 2>&1)"
 rc=$?
 while IFS= read -r line; do
   case "$line" in *prompts-sys-export*|*WARN*|*FATAL*) say "$line" ;; esac

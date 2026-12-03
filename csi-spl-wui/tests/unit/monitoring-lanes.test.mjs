@@ -56,6 +56,16 @@ describe('the fleet-lanes body as a view', () => {
     const cells = [...page.matchAll(/v-(?:else-)?if="([^"]*l\.roleSeat[^"]*)"[^>]*data-test="lanes-role-seat">\{\{ t\('monitoring\.lanes\.role_seat'\) \}\}/g)].map((m) => m[1])
     assert.deepEqual(cells, ['l.roleSeat', 'l.issues.length === 0 && l.roleSeat'], 'the topic cell and the issues cell')
   })
+  it('spec 153 3.38 (C51b, SPL-7129): a role seat with its own discussion links it; one with none still reads no link', () => {
+    const d = '7eb7ac4f-5fba-43cc-b8c9-75f4e6223dbe'
+    const v = fleetLanesOf({ lanes: [
+      { agent_id: 'c-002', agent_box: 'box-a', role_seat: true, topic_id: d, topic_title: 'Role seat c-002@box-a - master dispatcher' },
+      { agent_id: 'c-003', agent_box: 'box-a', role_seat: true, topic_id: 'unknown' },
+    ] })
+    assert.deepEqual(laneTopicRef(v.lanes[0], 't1'), { kind: 'topic', workspace_id: 't1', ref: d }, 'the seat links its discussion')
+    assert.equal(v.lanes[0].roleSeat, true, 'and stays a role seat')
+    assert.equal(laneTopicRef(v.lanes[1], 't1'), null, 'unknown is no link')
+  })
   it('spec 153 3.12 (C57): a row keeps its origin issue; none is null, never a guess', () => {
     const v = fleetLanesOf({ lanes: [
       { agent_id: 'c-002', origin_issue: { key: 'SPL-4420', status: 'wip' } },

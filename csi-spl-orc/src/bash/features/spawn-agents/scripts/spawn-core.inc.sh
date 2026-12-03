@@ -403,6 +403,9 @@ _spawn_lane_put() {
   scope="${scope:-$SLUG}"
   [ -n "$REPO" ] && repo="$(basename "$REPO")"
   _spawn_lane_unlinked_warn "$scope" "$topic" "$issue"
+  if [ -z "$topic" ] && spl_is_role_seat "${TITLE:-}"; then
+    _sp_plan lane "role seat: ROLE_SEAT=${TITLE} DRY_RUN=0 ./run -a do_spl_role_seat_discussion (its own discussion, then the put)"
+  fi
   _sp_plan lane "lane-map.sh put --agent ${TITLE} --repo ${repo:-<none>} --branch ${BRANCH:-<none>} --scope '${scope}' --files '${SPAWN_LANE_FILES:-}' --topic '${topic}' --issue '${issue}' --origin-issue '${origin}'"
   _sp_live || return 0
   log="${SPOOL_ROOT}/${TITLE}/lane.log"
@@ -422,6 +425,7 @@ _spawn_lane_put() {
 _SPAWN_LANE_TOPIC_REFUSED='names no single discussion|needs its discussion|topic is required'
 _spawn_lane_put_live() {
   local repo="$1" scope="$2" topic="$3" issue="$4" origin="$5" log="$6" alt=""
+  _spawn_role_seat_discussion "$repo" "$scope" "$topic" "$log" && return 0
   _spawn_lane_put_once "$repo" "$scope" "$topic" "$issue" "$origin" >"$log" 2>&1 && return 0
   grep -qE "$_SPAWN_LANE_TOPIC_REFUSED" "$log" 2>/dev/null && alt="$(_spawn_lane_issue_topic "$issue" "$topic")"
   if [ -n "$alt" ]; then
@@ -430,6 +434,29 @@ _spawn_lane_put_live() {
   fi
   echo "WARN: LANE ROW REFUSED: ${TITLE}: the hub did not write its lane-map row with topic ${topic:-<none>}${alt:+, nor with ${alt}} (${log}: $(tail -1 "$log" 2>/dev/null | cut -c1-200)), so lane-map --check will not see this lane. Name its discussion: SPAWN_LANE_TOPIC=<discussion uuid>." \
     >>"${SPOOL_ROOT}/${TITLE}/lane-unlinked.log" 2>/dev/null || true
+}
+
+# _spawn_role_seat_discussion REPO SCOPE TOPIC LOG: a role seat whose put
+# names no discussion gets its own (spec 153 3.38, SPL-7129; owner HUM-10, t1
+# 7eb7ac4f: "each time a new role seat is seated it will get it's own
+# discussion"): do_spl_role_seat_discussion finds it (the row, then the
+# channel) or posts it, and puts the row with it, the spawn's fields kept.
+# 1 for any other seat, or when that run failed: the plain put follows, and
+# one WARN line goes to <ID>/lane-unlinked.log. SPAWN_ROLE_SEAT_DISCUSSION_CMD
+# (tests) replaces the run; it gets the same env.
+_spawn_role_seat_discussion() {
+  local repo="$1" scope="$2" topic="$3" log="$4" orc
+  [ -z "$topic" ] && spl_is_role_seat "${TITLE:-}" || return 1
+  # shellcheck disable=SC2016 # $1 is the inner shell's, by design
+  local -a run=(bash -c 'cd "$1" && exec ./run -a do_spl_role_seat_discussion' _)
+  orc="$(cd "${_SP_DIR}/../../../../.." 2>/dev/null && pwd)"
+  run+=("$orc")
+  [ -z "${SPAWN_ROLE_SEAT_DISCUSSION_CMD:-}" ] || run=("$SPAWN_ROLE_SEAT_DISCUSSION_CMD")
+  env ROLE_SEAT="$TITLE" LANE_REPO="$repo" LANE_BRANCH="${BRANCH:-}" LANE_SCOPE="$scope" LANE_FILES="${SPAWN_LANE_FILES:-}" DRY_RUN=0 \
+    timeout 120 "${run[@]}" >"$log" 2>&1 && return 0
+  echo "WARN: ROLE SEAT DISCUSSION: ${TITLE}: do_spl_role_seat_discussion failed (${log}: $(tail -1 "$log" 2>/dev/null | cut -c1-200)); its row is put with no discussion. Again: ROLE_SEAT=${TITLE} DRY_RUN=0 ./run -a do_spl_role_seat_discussion (csi-spl-orc)." \
+    >>"${SPOOL_ROOT}/${TITLE}/lane-unlinked.log" 2>/dev/null || true
+  return 1
 }
 
 _spawn_lane_put_once() {  # REPO SCOPE TOPIC ISSUE ORIGIN

@@ -48,6 +48,34 @@ func laneRegRows(t *testing.T, r *fleetTokensRig) map[string]laneRegRow {
 	return out
 }
 
+// C51b (spec 153 3.38, SPL-7129; owner HUM-10, t1 7eb7ac4f, msg 102460bf:
+// "each time a new role seat is seated it will get it's own discussion"): a
+// role seat whose row names its own discussion (do_spl_role_seat_discussion)
+// shows it, titled, as the link of its Discussion cell, and stays a role seat;
+// one seat id on two boxes keeps two discussions. Its issue stays "unknown".
+// Not a red: the view has linked any stored topic since 3.11; this case keeps
+// the seat's link from being blanked by the role-seat branch.
+func TestFleetLanesRoleSeatOwnDiscussion(t *testing.T) {
+	r := newFleetTokensRig(t)
+	now := time.Now()
+	box := r.opBox.id
+	here, there := uid.New(), uid.New()
+	lobbyTopic(t, r.e, r.op, here, "Role seat c-002@"+box+" - master dispatcher\n\nthe seat's discussion")
+	lobbyTopic(t, r.e, r.op, there, "Role seat c-003@"+box+" - failover dispatcher\n\nthe seat's discussion")
+	laneAt(t, r, "c-002", box, here, "", now.Add(-time.Minute))
+	seat := store.FleetLane{Fleet: "main", AgentID: "c-603", AgentBox: box, Scope: "role c-603 (rotation 20261203T0715Z-failover)", Topic: there, State: "live", Files: []string{}}
+	if _, err := r.e.st.PutFleetLane(context.Background(), r.op, seat, box, now.Add(-2*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	rows := laneRegRows(t, r)
+	if l := rows["c-002"]; l.TopicID != here || l.TopicTitle != "Role seat c-002@"+box+" - master dispatcher" || !l.RoleSeat {
+		t.Errorf("C51b c-002: %+v, want its discussion %s titled, role_seat", l, here)
+	}
+	if l := rows["c-603"]; l.TopicID != there || l.TopicTitle == "" || !l.RoleSeat || len(l.Issues) != 0 {
+		t.Errorf("C51b a rotation seat: %+v, want its discussion %s titled, role_seat, no issue", l, there)
+	}
+}
+
 // C50, C50b, C50c: the topic from the lane's own issue. RED CONTROL (master
 // 4cd5b29d2): c-451's topic_id was "" (the row stored none), so the cell was
 // a dash although SPL-1 links the lane's discussion.

@@ -1,5 +1,12 @@
 # 153 Monitoring: the tab row beside the heading, and a live Lanes tab
 
+Addendum (2026-12-03, SPL-7129): section 3.38 "Every role seat has its own
+discussion" changes 3.11's design for role seats: a seat `<id>@<box>` now
+carries a discussion in the channel `system`, made or found by
+`do_spl_role_seat_discussion` whenever the seat is seated, and its Lanes
+row links it instead of "unknown". Owner HUM-10, t1 `7eb7ac4f`, msgs
+`102460bf` and `d27001a8`. Cases C51b, C51c, C51d.
+
 Addendum (2026-11-30, SPL-6836): section 3.33 re-plans the open rows of
 3.22.11 onto the Lanes tab, owner HUM-10, t1 `e3ea5f2a`, msg `3d965dcf`
 ("stop the Queue tab, Lanes is the only view"). Q4 superseded by Q14
@@ -888,7 +895,7 @@ csi-spl-orc; the 3.2 active rule in SQL; n = 1 read; tree `4cd5b29d2`):
 
 | class | rows | why the cell is empty or not a link | fix |
 |---|---|---|---|
-| role seat | 3 (c-001, c-002, c-003) | no topic and no issue by design | the row carries `role_seat`; the page says "Role seat" in both cells (C51) |
+| role seat | 3 (c-001, c-002, c-003) | no topic and no issue by design (until 3.38: since 2026-12-03 each seat `<id>@<box>` has its own discussion, owner msg `102460bf`) | the row carries `role_seat`; the page says "Role seat" in both cells (C51); 3.38: the Discussion cell links the seat's own discussion (C51b) |
 | the topic is another workspace's | 10 (csitea 9, one customer workspace 1) | the title is read in the operator workspace only, so the cell shows the uuid as text, no link (3.3) | not in this row: a cross-workspace link needs the target workspace's host (`tenantHostUrl`); named for its own row |
 | no topic, the issue links one | 1 (c-131: SPL-4438 links `021d4921`) | the brief named the topic in no form the spawn path reads | the view takes the first discussion the lane's own issue links, never the tenant's default one (C50) |
 | no topic, the brief names only its report task's uuid | 1 (c-749: on task `e15a3002-...`) | `_spawn_lane_topic` reads no bare uuid; and this one is a version-5 uuid, `uuid5(NAMESPACE_URL, "spool-task:dispatch-lease-gate-cross-box")` (`spool-fleet-relay.sh`), a relay task's hash of its name, not a discussion (R7 c-287 W1) | the spawn path reads `task `<uuid>`` / `--task <uuid>` as the last source only when the uuid is not version 5 (C52, C52d); c-749's row is left to the issue fallback (C50) |
@@ -938,6 +945,9 @@ Cases:
 - **C51** c-001, g-002 and a row with scope `role <id> (rotation ...)` carry
   `role_seat`; a lane does not, nor one whose scope is "role seats: ..."; the page shows the key in the topic and
   issues cells. (same file; `tests/unit/monitoring-lanes.test.mjs`)
+  Amended by 3.38 (owner HUM-10, t1 `7eb7ac4f`, msgs `102460bf`,
+  `d27001a8`): a role seat now carries its own discussion, so its topic
+  cell links it (C51b); the issues cell still reads the key.
 - **C52** a brief naming its report task as `on task `<uuid>`` or
   `--task <uuid>` puts that uuid as the topic; **C52c** a bare uuid puts
   none; **C52d** a version-5 task uuid puts none.
@@ -3345,6 +3355,59 @@ empty initial `state` and `workspace` filters:
   count shows whenever any filter is active (including at the preset).
 - **Proof:** unit `tests/unit/monitoring-lanes-default-view.test.mjs`, e2e
   `tests/e2e/monitoring-lanes-default-view.test.mjs` at 1440 and 390 px.
+
+### 3.38 Every role seat has its own discussion (SPL-7129)
+
+Owner HUM-10, t1 `#system` topic `7eb7ac4f`, 2026-12-03 07:37-07:38Z, with
+a screenshot of the Lanes page where every role seat row (c-001, c-002 and
+c-003, on each box) read Discussion "unknown", Issues "Role seat":
+
+- msg `102460bf`: "create the discussions for each role seat which are
+  missing in ths one", "so that each time a new role seat is seated it will
+  get it's own discussion", "and we will refine the operation of that role
+  in this discussion as well , create those in this channel".
+- msg `d27001a8`: "this is prio-01 and should by-pass everything else".
+
+This replaces 3.11's "no topic by design" for role seats; their issue
+stays `unknown` (the issues cell still reads "Role seat").
+
+- **One discussion per seat and box.** The lane map keys a row by
+  `<agent_id>@<agent_box>` (`store.FleetLane`), so `c-002@<box-a>` and
+  `c-002@<box-b>` are two seats with two discussions, as the screenshot
+  lists them. The title is `Role seat <id>@<box> - <role>`, the role from
+  [fleet roles](../../doc/md/SPEC-spool-fleet-roles.md) section 1 by the
+  seat number under any vendor letter: 001 orchestrator, 002 master
+  dispatcher, 003 failover dispatcher.
+- **The action** (`cd csi-spl-orc && ROLE_SEAT=<id>[@<box>] ./run -a
+  do_spl_role_seat_discussion`, a dry run unless `DRY_RUN=0`; the box
+  defaults to this machine's desk box): the seat's lane row already names a
+  discussion: kept; else the channel `system` (`ROLE_SEAT_CHANNEL`) has a
+  topic of that title: that one; else it posts it (`do_spl_desk_post`, as
+  the seat itself on this machine's desk). Then it puts the seat's row with
+  that topic (`do_spl_lane_put`), every other field kept. A second run posts
+  and puts nothing. It prints `{seat, box, title, topic, source}`, source
+  `row`, `channel`, `created` or `none` (a dry run that would post).
+- **Every seating calls it.** The one writer of a seat's lane row at seating
+  is `_spawn_lane_put` (spawn-core.inc.sh): the hourly rotation and the
+  failover (`spl_rotate_spawn` -> `spawn-window.sh`) and a fresh spawn of a
+  role id all reach it. For a role seat whose put names no topic it now runs
+  the action with the spawn's repo, branch, scope and files instead of the
+  plain put; if that run fails (the hub down), the plain put follows and
+  one `WARN: ROLE SEAT DISCUSSION` line goes to `<ID>/lane-unlinked.log`, so
+  the next seating tries again. A restart or an identity restore writes no
+  lane row (the row it had, with its topic, stays).
+- **The page** needs no change: a stored topic with its title already links
+  (3.11 `laneTopicRef`); a seat still without one keeps reading `unknown`.
+- **The live seats** get theirs once this lands: the action with
+  `DRY_RUN=0` per seat on each box (the brief's "create those now").
+
+Cases:
+
+| # | case | expected | where | red control |
+|---|---|---|---|---|
+| C51b | a role seat's row names its own discussion (c-002, and a rotation scope's c-603) | `topic_id` it, `topic_title` the post's title, `role_seat` true, no issue; the WUI links it (`laneTopicRef`), `unknown` links nothing | `hub/lanes_registration_test.go` `TestFleetLanesRoleSeatOwnDiscussion`; `tests/unit/monitoring-lanes.test.mjs` | none: green on master `c679b5af0` (the view links any stored topic); it guards the link |
+| C51c | the action: create (no row topic, no titled topic: one post as the seat into `#system`, the row put with it, scope and branch kept); a second run (no post, no put); the row lost it but the channel has it (no post, one put, that seat's topic, not another box's); a dry run (nothing posted or put); a lane id, a bad box, a bad channel refused; the spawn's fields beat the row's | as stated | `csi-spl-orc/src/bash/tests/spl-role-seat-discussion.tst.sh` | master `c679b5af0`: no action, 21 of 25 checks fail |
+| C51d | the seating path: a rotation of c-002 (and g-003) runs the action with the spawn's fields and no plain put; a lane and a seat with a topic put as before; a failed run falls back to the plain put with one WARN; the dry-run plan names it for a seat only | as stated | `spawn-agents/tests/test-spawn-role-seat-discussion.sh` | master `c679b5af0`: 6 of 10 fail (`put <none>`, no call) |
 
 ## 4. Cases
 

@@ -73,6 +73,7 @@ const stack = useMobileStack()
 const FIELD_KEY: Record<string, string> = {
   title: 'issue_history.title', description: 'issues.field_description', status: 'issues.field_status',
   priority: 'issues.field_priority', level: 'issues.field_level', assignee: 'issues.field_assignee',
+  reviewer: 'issues.field_reviewer',
   kind: 'issues.field_kind', parent: 'issues.parent_issue', deadline: 'issues.field_deadline', labels: 'issues.field_labels',
 }
 
@@ -132,7 +133,7 @@ function valueOf(field: string | undefined, v: string | null): string {
   if (v === null || v === '') return t('issue_history.none')
   switch (field) {
     case 'status': return statusLabel(v)
-    case 'assignee': return props.name(v) || v
+    case 'assignee': case 'reviewer': return props.name(v) || v
     case 'labels': return v.split(',').map((l) => props.label(l)).join(', ')
     case 'deadline': return exact(v)
     default: return v

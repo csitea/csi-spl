@@ -1831,6 +1831,8 @@ declare module '~/utils/issues.mjs' {
     priority: number
     level: number
     assignee: string
+    /** SPL-7177 (rdb 0347): the R7 seat that reviews it, `<id>` or `<id>@<box>`; '' = none. */
+    reviewer: string
     labels: string[]
     deadline: string
     parent: string
@@ -1866,6 +1868,8 @@ declare module '~/utils/issues.mjs' {
     priority?: number[]
     level?: number[]
     assignee?: string[]
+    /** SPL-7177: any-of; 'none' = no reviewer */
+    reviewer?: string[]
     label?: string[]
     deadlineBefore?: string
     deadlineAfter?: string
@@ -1879,6 +1883,8 @@ declare module '~/utils/issues.mjs' {
     priority?: number
     level?: number
     assignee?: string
+    /** SPL-7177: an agent id, bare or `<id>@<box>`; '' clears */
+    reviewer?: string
     labels?: string[]
     deadline?: string
     parent?: string

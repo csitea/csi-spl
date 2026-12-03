@@ -118,7 +118,7 @@ try {
     return { nameTexts, underName, ctrlValues, rowCells, rowUnder, sticky, grid, deadline: !!filters.querySelector('[data-test=issues-filter-deadline-date]') }
   })
   ok('2c the list is a sheet: names row, each filter under its column, rows in the same columns, sticky, gridlines',
-    JSON.stringify(sheet.nameTexts) === JSON.stringify(['Key', 'Title', 'Status', 'prio', 'Level', 'Assignee', 'Label', 'Deadline', 'Updated', '']) &&
+    JSON.stringify(sheet.nameTexts) === JSON.stringify(['Key', 'Title', 'Status', 'prio', 'Level', 'Assignee', 'Reviewer', 'Label', 'Deadline', 'Updated', '']) &&
       sheet.underName && sheet.sticky === 'sticky' && sheet.grid === 'solid' && sheet.deadline &&
       !sheet.ctrlValues.some((v) => v.includes(':')), sheet)
   /* owner, topic e00da93b: the closed Assignee control is sized to its value like the others, capped at 13em */
@@ -170,8 +170,9 @@ try {
     const title = row.querySelector('.issues-title')
     return { cells: row.cells.length, under: [...row.cells].every((c, i) => Math.abs(Math.round(c.getBoundingClientRect().left) - cols[i]) <= 1), titleHover: title.getAttribute('title') === title.textContent.trim(), ellipsis: getComputedStyle(title).textOverflow }
   })
-  ok('3a each issue is one row in the same 10 columns (the last: delete); the title ellipsizes with the full text on hover',
-    rowCols.cells === 10 && rowCols.under && rowCols.titleHover && rowCols.ellipsis === 'ellipsis', rowCols)
+  /* SPL-7206: the 11th is Reviewer, after Assignee */
+  ok('3a each issue is one row in the same 11 columns (the last: delete); the title ellipsizes with the full text on hover',
+    rowCols.cells === 11 && rowCols.under && rowCols.titleHover && rowCols.ellipsis === 'ellipsis', rowCols)
   /* owner, topic e00da93b: a header click sorts ▲, then ▼, then back to the default */
   const sortState = () => p.evaluate(() => {
     const th = document.querySelector('[data-test=issues-sort-title]').closest('th')

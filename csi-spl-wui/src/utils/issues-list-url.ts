@@ -5,6 +5,7 @@
 import { ISSUE_STATUSES, normalizeStatus } from '~/utils/issues.mjs'
 import { ISSUE_LEVELS, ISSUE_PRIORITIES, sortFromQuery } from '~/utils/issues-view.mjs'
 import { ISSUES_VIEWS, type IssuesView } from '~/utils/view-prefs.mjs'
+import { isNewAgentId } from '~/utils/agent-id.mjs'
 
 export type IssueListQueryState = {
   view: IssuesView | ''
@@ -14,13 +15,15 @@ export type IssueListQueryState = {
   priority: string
   level: string
   assignee: string
+  /* SPL-7177: an agent id (bare or <id>@<box>) or 'none' */
+  reviewer: string
   label: string
   deadline: string
   fold: string[] | null
 }
 
 /** The parameters listStateQuery owns, as spec 039 names them. */
-export const LIST_PARAMS = ['view', 'sort', 'dir', 'unread', 'status', 'priority', 'level', 'assignee', 'label', 'deadline', 'fold']
+export const LIST_PARAMS = ['view', 'sort', 'dir', 'unread', 'status', 'priority', 'level', 'assignee', 'reviewer', 'label', 'deadline', 'fold']
 
 const one = (v: unknown): string => {
   const raw = Array.isArray(v) ? v[0] : v
@@ -35,6 +38,13 @@ function validDeadline(v: string): string {
   const [y, mo, d, h, mi] = m.slice(1).map(Number) as [number, number, number, number, number]
   const at = new Date(Date.UTC(y, mo - 1, d, h, mi))
   return at.getUTCMonth() === mo - 1 && at.getUTCDate() === d && at.getUTCHours() === h && at.getUTCMinutes() === mi ? v : ''
+}
+
+/** SPL-7177: a reviewer is 'none' or an agent id, bare or <id>@<box> (hub ValidIssueReviewer). */
+function validReviewer(v: string): string {
+  if (v === 'none') return v
+  const [id, box, more] = v.split('@')
+  return isNewAgentId(id) && more === undefined && (box === undefined || /^[a-z0-9][a-z0-9-]{0,31}$/.test(box)) ? v : ''
 }
 
 /**
@@ -52,6 +62,7 @@ export function listStateFromQuery(q: Record<string, unknown> = {}, me = ''): Is
     priority: inList(ISSUE_PRIORITIES, one(q.priority)),
     level: inList(ISSUE_LEVELS, one(q.level)),
     assignee: me && assignee === me ? 'me' : assignee,
+    reviewer: validReviewer(one(q.reviewer)),
     label: one(q.label),
     deadline: validDeadline(one(q.deadline)),
     fold: q.fold === undefined ? null : one(q.fold).split(',').filter((s) => (ISSUE_STATUSES as readonly string[]).includes(s)),
@@ -68,7 +79,7 @@ export function listStateQuery(s: Partial<IssueListQueryState>, base: Record<str
   if (s.view) q.view = s.view
   if (s.sort && s.sort.col) { q.sort = s.sort.col; q.dir = s.sort.dir }
   if (s.unread) q.unread = '1'
-  for (const k of ['status', 'priority', 'level', 'label', 'deadline'] as const) { const v = s[k]; if (v) q[k] = v }
+  for (const k of ['status', 'priority', 'level', 'reviewer', 'label', 'deadline'] as const) { const v = s[k]; if (v) q[k] = v }
   if (s.assignee) q.assignee = s.assignee === 'me' && me ? me : s.assignee
   const fold = ISSUE_STATUSES.filter((st) => (s.fold || []).includes(st))
   if (fold.length) q.fold = fold.join(',')

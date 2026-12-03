@@ -36,7 +36,7 @@ export type IssueDetailFormOpts = {
 function newDraft(): IssueDraft {
   return {
     title: '', description: '', status: 'todo', priority: PRIO_DEFAULT,
-    assignee: '', labels: [], deadlineLocal: '',
+    assignee: '', reviewer: '', labels: [], deadlineLocal: '',
     epic: '', kind: 'issue',
     /* SPL-1593: the discussions the new issue links (topic ids, short ids) */
     discussions: [],
@@ -47,6 +47,7 @@ function newDraft(): IssueDraft {
 function useFormView(o: IssueDetailFormOpts, draft: IssueDraft) {
   const { creating, detail } = o
   const activeAssignee = computed(() => creating.value ? draft.assignee : (detail.value?.assignee || ''))
+  const activeReviewer = computed(() => creating.value ? draft.reviewer : (detail.value?.reviewer || ''))
   const activeLabels = computed(() => creating.value ? draft.labels : (detail.value?.labels || []))
   const form = computed(() => {
     if (creating.value) {
@@ -75,10 +76,10 @@ function useFormView(o: IssueDetailFormOpts, draft: IssueDraft) {
     return normalizeIssue({
       key: draft.title ? 'draft' : '', title: draft.title, description: draft.description,
       status: draft.status, priority: draft.priority, level: isTopKind(draft.kind) ? 1 : 2,
-      assignee: draft.assignee, labels: draft.labels, epic: draft.epic, kind: draft.kind,
+      assignee: draft.assignee, reviewer: draft.reviewer, labels: draft.labels, epic: draft.epic, kind: draft.kind,
     })
   }
-  return { activeAssignee, activeLabels, form, parentDiscussions, detailCalendarHref, detailOverdue, detailOrDraft }
+  return { activeAssignee, activeReviewer, activeLabels, form, parentDiscussions, detailCalendarHref, detailOverdue, detailOrDraft }
 }
 
 /* the title and description inputs */
@@ -175,6 +176,7 @@ function createBody(draft: IssueDraft, title: string): Record<string, unknown> {
   }
   body.discussions = draft.discussions.slice()
   if (draft.assignee) body.assignee = draft.assignee
+  if (draft.reviewer) body.reviewer = draft.reviewer
   if (draft.labels.length) body.labels = draft.labels.slice()
   /* The label and parent forms work on every hub since 0.7.0 (issues-v1 §8:
      the epic label makes an epic, parent is the epic). */

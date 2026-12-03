@@ -223,6 +223,35 @@ describe('SPL-18 three levels (owner 09:08)', async () => {
   })
 })
 
+/* SPL-7177 (rdb 0347): the R7 seat that reviews an issue */
+describe('reviewer', async () => {
+  const { createMockIssues } = await import('../../src/utils/issues.mjs')
+  it('is always a string: the hub value, or empty from an older hub', () => {
+    assert.equal(mk(1, { reviewer: 'a-336@box-z' }).reviewer, 'a-336@box-z')
+    assert.equal(mk(1).reviewer, '')
+  })
+  it('filters any-of, and none keeps the rows with no reviewer', () => {
+    const rows = [mk(1, { reviewer: 'a-336' }), mk(2, { reviewer: 'c-001@sat' }), mk(3)]
+    const keep = (f) => rows.filter((i) => matchIssue(i, f)).map((i) => i.key)
+    assert.deepEqual(keep({ reviewer: ['c-001@sat'] }), ['SPL-2'])
+    assert.deepEqual(keep({ reviewer: ['a-336', 'c-001@sat'] }), ['SPL-1', 'SPL-2'])
+    assert.deepEqual(keep({ reviewer: ['none'] }), ['SPL-3'])
+    assert.deepEqual(keep({ reviewer: [] }), ['SPL-1', 'SPL-2', 'SPL-3'])
+  })
+  it('is the hub query ?reviewer=', () => {
+    assert.equal(issueQuery({ reviewer: ['a-336', 'none'] }), 'reviewer=a-336%2Cnone')
+  })
+  it('the mock hub sets, clears, lists and records it in the history', () => {
+    const hub = createMockIssues({ me: 'HUM-1', now: () => '2026-12-03T09:00:00Z' })
+    const a = hub.create({ ...LINK, title: 'a', reviewer: 'a-336@box-z' }).issue
+    assert.equal(a.reviewer, 'a-336@box-z')
+    assert.deepEqual(hub.list('kind=issue&reviewer=a-336%40box-z').issues.map((i) => i.key), [a.key])
+    assert.equal(hub.update(a.key, { reviewer: '' }).issue.reviewer, '')
+    assert.deepEqual(hub.list('kind=issue&reviewer=none').issues.map((i) => i.key), [a.key])
+    const ev = hub.history(a.key).events.find((e) => e.field === 'reviewer')
+    assert.deepEqual([ev.old, ev.new], ['a-336@box-z', null])
+  })
+})
 describe('the spool-client query copy agrees with issues.mjs (issues-v1 §4)', async () => {
   const { createSpoolClient } = await import('../../src/utils/spool-client.mjs')
   const { issueQuery: q4 } = await import('../../src/utils/issues.mjs')
@@ -233,7 +262,7 @@ describe('the spool-client query copy agrees with issues.mjs (issues-v1 §4)', a
       return { ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => ({ issues: [] }), text: async () => '{}' }
     }
     const c = createSpoolClient({ mock: false, base: 'https://h', fetchFn, token: 'tok' })
-    const filter = { kind: 'issue', epic: ['SPL-1'], parent: ['SPL-3'], status: ['todo'], priority: [1], level: [2], assignee: ['me'], label: ['bug'],
+    const filter = { kind: 'issue', epic: ['SPL-1'], parent: ['SPL-3'], status: ['todo'], priority: [1], level: [2], assignee: ['me'], reviewer: ['a-336@box-z'], label: ['bug'],
       deadlineBefore: '2026-10-01T00:00:00Z', deadlineAfter: '2026-09-01T00:00:00Z', discussion: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' }
     await c.listIssues({ filter, sort: 'level' })
     assert.equal(urls.length, 1)

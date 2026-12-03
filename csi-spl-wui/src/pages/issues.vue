@@ -163,9 +163,11 @@
                 scope="col"
                 :class="c.cls"
                 :data-col="c.col"
-                :aria-sort="sheetSort.col === c.col ? (sheetSort.dir === 'asc' ? 'ascending' : 'descending') : 'none'"
+                :aria-sort="c.plain ? undefined : sheetSort.col === c.col ? (sheetSort.dir === 'asc' ? 'ascending' : 'descending') : 'none'"
               >
+                <span v-if="c.plain" class="issues-colname" :data-test="'issues-colname-' + c.col">{{ c.name }}</span>
                 <SheetSortButton
+                  v-if="!c.plain"
                   :col="c.col"
                   :name="c.name"
                   :sort="sheetSort"
@@ -176,6 +178,7 @@
                 />
                 <!-- owner, topic beb4024f: drag the edge to resize; arrows on focus; double-click = automatic -->
                 <span
+                  v-if="!c.plain"
                   class="issues-col-grip"
                   role="separator"
                   aria-orientation="vertical"
@@ -268,6 +271,17 @@
                   :options="[{ id: '', label: t('issues.filter_all') }, { id: 'me', label: t('issues.filter_me') }, { id: 'none', label: t('issues.filter_unassigned') }, ...assigneeOptions]"
                 />
               </th>
+              <!-- SPL-7177: the R7 seat that reviews the issue -->
+              <th data-col="reviewer">
+                <PersonPicker
+                  v-model="reviewerF"
+                  input-class="issues-filter-reviewer"
+                  test="issues-filter-reviewer"
+                  option-test="issues-filter-reviewer-opt"
+                  :label="t('issues.filter_reviewer')"
+                  :options="[{ id: '', label: t('issues.filter_all') }, { id: 'none', label: t('issues.no_reviewer') }, ...reviewerOptions]"
+                />
+              </th>
               <th data-col="label">
                 <select v-model="labelF" data-test="issues-filter-label" :aria-label="t('issues.filter_label')">
                   <option value="">{{ t('issues.filter_all') }}</option>
@@ -323,6 +337,12 @@
                   <span v-else class="muted">{{ t('issues.no_assignee') }}</span>
                 </button>
               </td>
+              <td data-col="reviewer">
+                <button type="button" class="issues-person" data-test="issues-newrow-reviewer" :aria-label="t('issues.field_reviewer')" @click="openMenu('review', detailOrDraft(), $event)">
+                  <HumanName v-if="draft.reviewer" :id="revId(draft.reviewer)" :box="revBox(draft.reviewer)" />
+                  <span v-else class="muted">{{ t('issues.no_reviewer') }}</span>
+                </button>
+              </td>
               <td data-col="label">
                 <span class="issues-pills">
                   <button v-for="id in draft.labels" :key="id" type="button" class="issues-pill" data-test="issues-newrow-label" @click="openMenu('label', detailOrDraft(), $event)">
@@ -350,12 +370,12 @@
             </tr>
             <!-- SPL-1593: a new issue links at least one discussion -->
             <tr class="issues-newrow issues-newrow--disc" data-test="issues-newrow-discussions">
-              <td colspan="10"><LazyIssueDiscussions v-model="draft.discussions" :default-discussion="defaultDiscussion" /></td>
+              <td colspan="11"><LazyIssueDiscussions v-model="draft.discussions" :default-discussion="defaultDiscussion" /></td>
             </tr>
           </tbody>
           <tbody v-if="(loading && !issues.length) || loadError || !rowCount">
             <tr>
-              <td colspan="10" class="issues-note">
+              <td colspan="11" class="issues-note">
                 <p v-if="loading && !issues.length" class="muted" data-test="issues-loading">{{ t('issues.loading') }}</p>
                 <p v-else-if="loadError" class="issues-error" role="alert" data-test="issues-error">{{ t(loadError) }}</p>
                 <p v-else class="muted" data-test="issues-empty">{{ t('issues.empty') }}</p>
@@ -376,7 +396,7 @@
               <!-- SPL-1028: a status group's header - its glyph, name and count;
                    a click folds it, + files a new issue straight into it -->
               <tr v-if="g.status" class="issues-group__h" data-test="issues-group-h" :data-status="g.status" :data-count="g.count">
-                <th colspan="10" scope="colgroup">
+                <th colspan="11" scope="colgroup">
                   <span class="issues-group__hin">
                     <button
                       type="button"
@@ -503,6 +523,12 @@
                     <span v-else class="muted">{{ t('issues.no_assignee') }}</span>
                   </button>
                 </td>
+                <td v-bind="cellAttrs(issue, 'reviewer')">
+                  <button type="button" class="issues-person" data-test="issues-row-reviewer" :data-reviewer="issue.reviewer" :aria-label="t('issues.field_reviewer')" @click.stop="openMenu('review', issue, $event)">
+                    <HumanName v-if="issue.reviewer" :id="revId(issue.reviewer)" :box="revBox(issue.reviewer)" />
+                    <span v-else class="muted">{{ t('issues.no_reviewer') }}</span>
+                  </button>
+                </td>
                 <td v-bind="cellAttrs(issue, 'label')">
                   <span class="issues-pills">
                     <button v-for="id in issue.labels" :key="id" type="button" class="issues-pill" data-test="issues-row-label" @click.stop="openMenu('label', issue, $event)">
@@ -607,6 +633,7 @@
                   <HumanName v-if="issue.assignee" :id="issue.assignee" :box="boxOf(issue.assignee)" />
                   <span v-else class="muted">{{ t('issues.no_assignee') }}</span>
                 </span>
+                <span v-if="issue.reviewer" class="issues-pill issues-card__rev" data-test="issues-card-reviewer" :data-reviewer="issue.reviewer" :title="t('issues.field_reviewer')">{{ t('issues.reviewer_chip', { who: person(issue.reviewer) }) }}</span>
                 <span v-if="!epicF && issue.epic" class="issues-pill issues-epic-tag">{{ epicTitleOf(issue.epic) }}</span>
                 <span v-for="id in issue.labels" :key="id" class="issues-pill"><i class="issues-dot" :style="dotStyle(id)" />{{ labelText(id) }}</span>
               </span>
@@ -688,6 +715,17 @@
             tall
             :label="t('issues.filter_assignee')"
             :options="[{ id: '', label: t('issues.filter_all') }, { id: 'me', label: t('issues.filter_me') }, { id: 'none', label: t('issues.filter_unassigned') }, ...assigneeOptions]"
+          />
+        </label>
+        <label class="issues-sheet__f">
+          <span>{{ t('issues.filter_reviewer') }}</span>
+          <PersonPicker
+            v-model="reviewerF"
+            test="issues-filter-reviewer"
+            option-test="issues-filter-reviewer-opt"
+            tall
+            :label="t('issues.filter_reviewer')"
+            :options="[{ id: '', label: t('issues.filter_all') }, { id: 'none', label: t('issues.no_reviewer') }, ...reviewerOptions]"
           />
         </label>
         <label class="issues-sheet__f">
@@ -847,6 +885,14 @@
                 <SpoolAvatar v-if="activeAssignee" :id="activeAssignee" :box="boxOf(activeAssignee)" :size="20" />
                 <HumanName v-if="activeAssignee" :id="activeAssignee" :box="boxOf(activeAssignee)" />
                 <span v-else class="issues-pctl__v">{{ t('issues.no_assignee') }}</span>
+              </button>
+            </div>
+            <!-- Reviewer (SPL-7177): the R7 seat, set when the review is queued -->
+            <div class="issues-prow">
+              <span class="issues-prow__k">{{ t('issues.field_reviewer') }}</span>
+              <button type="button" class="issues-pctl" data-test="issues-reviewer" :data-reviewer="activeReviewer" @click="openMenu('review', detailOrDraft(), $event)">
+                <HumanName v-if="activeReviewer" :id="revId(activeReviewer)" :box="revBox(activeReviewer)" />
+                <span v-else class="issues-pctl__v">{{ t('issues.no_reviewer') }}</span>
               </button>
             </div>
             <!-- Kind. Editable while creating (SPL cycle epic/feature/issue).
@@ -1176,7 +1222,7 @@
       v-if="menu"
       class="issues-menu"
       :class="{ 'issues-menu--status': menu.kind === 'status', 'issues-menu--label': menu.kind === 'label', 'issues-menu--parent': parentMenu, 'issues-sheet': phone, 'issues-menu--modal': menuOverModal }"
-      :role="menu.kind === 'assign' || parentMenu ? undefined : 'listbox'"
+      :role="menu.kind === 'assign' || menu.kind === 'review' || parentMenu ? undefined : 'listbox'"
       data-test="issues-menu"
       :data-kind="menu.kind"
       :style="phone ? undefined : menuStyle"
@@ -1194,6 +1240,19 @@
         :label="t('issues.field_assignee')"
         :model-value="menu.bulk ? '' : (issues.find((i) => i.key === menu?.key)?.assignee ?? activeAssignee)"
         :options="[{ id: '', label: t('issues.no_assignee') }, ...assigneeOptions]"
+        @pick="applyMenu"
+        @close="menu = null"
+      />
+      <PersonPicker
+        v-if="menu.kind === 'review'"
+        mode="list"
+        test="issues-reviewer-search"
+        option-test="issues-menu-option"
+        :tall="phone"
+        :autofocus="!phone"
+        :label="t('issues.field_reviewer')"
+        :model-value="issues.find((i) => i.key === menu?.key)?.reviewer ?? activeReviewer"
+        :options="[{ id: '', label: t('issues.no_reviewer') }, ...reviewerOptions]"
         @pick="applyMenu"
         @close="menu = null"
       />
@@ -1361,7 +1420,7 @@ const defaultDiscussion = ref('')
 const epics = useState<EpicSummary[]>('issue-epics', () => [])
 
 /* who a row names, labels, times, levels, refused words: composables/useIssueDisplay */
-const { boxOf, person, labelText, dotStyle, when, levelShort, meId, errorKey, failKey, refusedText } = useIssueDisplay({
+const { boxOf, person, revId, revBox, labelText, dotStyle, when, levelShort, meId, errorKey, failKey, refusedText } = useIssueDisplay({
   roster, people, live, labels, saveReason, t,
 })
 /* SPL-1559: the unopened marks: composables/useIssueUnopened */
@@ -1373,9 +1432,9 @@ const stack = useMobileStack()
 const phone = computed(() => stack.isMobile.value)
 /* the filter row, the sort and their sheets: composables/useIssueFilters */
 const {
-  sheetSort, sortOpen, sheetColumns, serverOrder, toggleSort, sortChoices, sortValue, sortWords, pickSort, assigneeOptions, assigneeTitle,
+  sheetSort, sortOpen, sheetColumns, serverOrder, toggleSort, sortChoices, sortValue, sortWords, pickSort, assigneeOptions, assigneeTitle, reviewerOptions,
   epicF, epicTitle, selectedEpic, epicLabel, epicTitleOf, pickEpic, viewBy, pickView, folded, toggleFold, rowCount, shownGroups, flat,
-  unreadF, statusF, statusOpen, priorityF, levelF, assigneeF, labelF, dueF,
+  unreadF, statusF, statusOpen, priorityF, levelF, assigneeF, reviewerF, labelF, dueF,
   filtersOpen, filterRefs, filtersActive, serverFilter, pickStatus, clearFilters, forgetUnknown,
 } = useIssueFilters({
   route, router, t, storedSort: () => session.claims?.issues_sort, people: () => roster.people, person, epics, reload: () => { void load() },
@@ -1384,7 +1443,7 @@ const {
 })
 /* the issue form's inputs and the new-issue draft: composables/useIssueDetailForm */
 const {
-  draft, activeAssignee, activeLabels, form, parentDiscussions, detailCalendarHref, detailOverdue, detailOrDraft, createIssue, resetDraft,
+  draft, activeAssignee, activeReviewer, activeLabels, form, parentDiscussions, detailCalendarHref, detailOverdue, detailOrDraft, createIssue, resetDraft,
   detailTitleEdit, onDraftInput, onTitle, onDescriptionSubmit, onDescriptionDraft, saveDescription,
   toggleKind, editKind, onDetailPriority, applyDeadline, removeLabel, removeLastLabel,
   subtasks, subtaskOpen, loadSubtasks, onSubtaskCreated, openParent,
@@ -1803,7 +1862,8 @@ onUnmounted(() => {
 .issues-fcell__name { font-size: 0.75rem; color: var(--color-muted); white-space: nowrap; }
 .issues-filters select, .issues-tools select { field-sizing: content; }
 .issues-filters :deep(.person-picker) { align-items: flex-start; }
-.issues-filters :deep(.issues-filter-assignee) {
+.issues-filters :deep(.issues-filter-assignee),
+.issues-filters :deep(.issues-filter-reviewer) {
   field-sizing: content;
   max-width: 13em;
   overflow: hidden;
@@ -1927,6 +1987,7 @@ select.issues-cell-select.issues-prio { display: inline-block; min-width: 3.25re
 .issues-frow select,
 .issues-frow .issues-status-dd__btn,
 .issues-frow :deep(.issues-filter-assignee),
+.issues-frow :deep(.issues-filter-reviewer),
 .issues-frow :deep(.dlp__text),
 .issues-frow :deep(.dlp__open) {
   box-sizing: border-box;

@@ -1,5 +1,9 @@
 // SPL-1132 (owner, prd t1 topic beb4024f): "the columns of the issues grid
-// should be resizeable". In a real browser, mock tenant, 1440 px:
+// should be resizeable". In a real browser, mock tenant, 1600 px (1440 until
+// SPL-7206: with the Reviewer column the eleven columns' floor, Title at its
+// 10rem + epic pill, is 1229 px, wider than the 1173 px sheet of a 1440 px
+// page, so R0's "Title takes the rest" needs a page with a rest; at 1600 the
+// sheet is 1333 px and Title 329 px):
 //   R0  control: no stored width = today's layout (Title takes the rest)
 //   R1  dragging the Status header's edge by +120 px widens exactly that
 //       column; a drag never sorts
@@ -41,7 +45,7 @@ async function launch() {
       return puppeteer.launch({
         executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome',
         headless: true,
-        defaultViewport: { width: 1440, height: 900 },
+        defaultViewport: { width: 1600, height: 900 },
         args: CHROME_LAUNCH_ARGS,
       })
     } catch { /* next */ }

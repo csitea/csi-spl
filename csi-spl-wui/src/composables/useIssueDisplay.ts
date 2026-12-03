@@ -43,6 +43,13 @@ export function useIssueDisplay(o: IssueDisplayOpts) {
   function person(id: string) {
     return id ? shownPerson(id, boxOf(id), o.people.names.value) : ''
   }
+  /* SPL-7177: a reviewer is <id> or <id>@<box>; the id and its box apart */
+  function revId(r: string) {
+    return String(r || '').split('@')[0] || ''
+  }
+  function revBox(r: string) {
+    return String(r || '').split('@')[1] || boxOf(revId(r))
+  }
   function labelText(id: string) {
     return o.labels.value.find((l) => l.id === id)?.name || id
   }
@@ -70,5 +77,5 @@ export function useIssueDisplay(o: IssueDisplayOpts) {
     const reason = String((e as { detail?: string })?.detail || '')
     return key === 'issues.save_failed' && reason ? o.t('issues.save_failed_reason', { reason }) : o.t(key)
   }
-  return { boxOf, person, labelText, dotStyle, when, levelShort, meId, errorKey, failKey, refusedText }
+  return { boxOf, person, revId, revBox, labelText, dotStyle, when, levelShort, meId, errorKey, failKey, refusedText }
 }

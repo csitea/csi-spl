@@ -5,13 +5,13 @@ import { ISSUE_LEVELS, ISSUE_PRIORITIES, applyLabelFrame, levelKey, statusHintKe
 import type { IssuePickerMenu, IssueSave, IssuesApi } from '~/composables/issuesPageTypes'
 
 /**
- * The page's one picker (status, priority, assignee, label, epic, level and
+ * The page's one picker (status, priority, assignee, reviewer, label, epic, level and
  * the level moves), for a row, the open issue, the new-issue draft or every
  * checked row. Moved out of pages/issues.vue (r13-06).
  */
 export type IssueDraft = {
   title: string, description: string, status: string, priority: number,
-  assignee: string, labels: string[], deadlineLocal: string,
+  assignee: string, reviewer: string, labels: string[], deadlineLocal: string,
   epic: string, kind: 'issue' | 'epic' | 'feature', discussions: string[],
 }
 export type IssuePickerOpts = {
@@ -144,6 +144,7 @@ function applyToDraft(draft: IssueDraft, kind: string, value: string) {
   if (kind === 'status') draft.status = value
   else if (kind === 'priority') draft.priority = Number(value)
   else if (kind === 'assign') draft.assignee = value
+  else if (kind === 'review') draft.reviewer = value
   else if (kind === 'epic') draft.epic = value
   else if (kind === 'label') {
     draft.labels = draft.labels.includes(value) ? draft.labels.filter((x) => x !== value) : [...draft.labels, value]
@@ -155,6 +156,7 @@ function pickBody(kind: string, value: string, issue: Issue): Record<string, unk
   if (kind === 'status') body.status = value
   else if (kind === 'priority') body.priority = Number(value)
   else if (kind === 'assign') body.assignee = value
+  else if (kind === 'review') body.reviewer = value
   else if (kind === 'epic') body.parent = value /* issues-v1: parent is the epic; an older hub knows only parent */
   else if (kind === 'move-epic') { body.kind = 'issue'; body.parent = value }
   else if (kind === 'move-parent') { if (issue.level === 1) body.kind = 'issue'; body.parent = value }

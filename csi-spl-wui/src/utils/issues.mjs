@@ -44,6 +44,9 @@ export function normalizeIssue(raw) {
     priority: Number(r.priority) || PRIO_DEFAULT,
     level: Number(r.level) || 0,
     assignee: String(r.assignee || ''),
+    /* SPL-7177 (rdb 0347): the R7 seat that reviews it, an agent id bare or
+       <id>@<box>; '' = none (an older hub sends no field) */
+    reviewer: String(r.reviewer || ''),
     labels,
     deadline: String(r.deadline || ''),
     parent: String(r.parent || ''),
@@ -167,12 +170,13 @@ export function orderIssues(list, by = 'priority', dir = '') {
 
 /**
  * Filters on every attribute (issues-v1 §4). Each set is any-of; an empty
- * set matches everything. assignee accepts 'me' (with `me`) and 'none'.
+ * set matches everything. assignee accepts 'me' (with `me`) and 'none';
+ * reviewer accepts 'none'.
  * deadlineBefore / deadlineAfter are ISO strings; an issue with no deadline
  * never matches either.
  * @param {ReturnType<typeof normalizeIssue>} issue
  * kind is 'epic' | 'issue'; epic keeps the issues of those epics.
- * @param {{ kind?: string, epic?: string[], status?: string[], priority?: number[], level?: number[], assignee?: string[], label?: string[], deadlineBefore?: string, deadlineAfter?: string }} f
+ * @param {{ kind?: string, epic?: string[], status?: string[], priority?: number[], level?: number[], assignee?: string[], reviewer?: string[], label?: string[], deadlineBefore?: string, deadlineAfter?: string }} f
  * @param {string} [me]
  */
 export function matchIssue(issue, f = {}, me = '') {
@@ -187,6 +191,7 @@ export function matchIssue(issue, f = {}, me = '') {
     const want = f.assignee.map((a) => (a === 'me' ? me : a === 'none' ? '' : a))
     if (!want.includes(issue.assignee)) return false
   }
+  if (has(f.reviewer) && !f.reviewer.map((a) => (a === 'none' ? '' : a)).includes(issue.reviewer || '')) return false
   if (has(f.label) && !issue.labels.some((l) => f.label.includes(l))) return false
   /* spec 153 B5a: ?discussion=<topic uuid> keeps the issues linked to that topic */
   if (f.discussion && !(issue.discussions || []).some((d) => d && d.task_id === f.discussion)) return false
@@ -203,7 +208,7 @@ export function matchIssue(issue, f = {}, me = '') {
 export function issueQuery(filter = {}, sort = '', page = {}) {
   const q = new URLSearchParams()
   if (filter.kind) q.set('kind', filter.kind)
-  for (const k of ['epic', 'parent', 'status', 'priority', 'level', 'assignee', 'label']) {
+  for (const k of ['epic', 'parent', 'status', 'priority', 'level', 'assignee', 'reviewer', 'label']) {
     const v = filter[k]
     if (Array.isArray(v) && v.length) q.set(k, (k === 'status' ? v.map(aliasStatus) : v).join(','))
   }
@@ -246,7 +251,7 @@ function mockSubtree(issues, key) {
 /** Issue i with patch b applied by `by`, stamped by `now`. */
 function mockApplyPatch(i, b, by, now) {
   const out = { ...i }
-  for (const k of ['title', 'description', 'status', 'priority', 'assignee', 'labels', 'deadline']) {
+  for (const k of ['title', 'description', 'status', 'priority', 'assignee', 'reviewer', 'labels', 'deadline']) {
     if (b[k] !== undefined && b[k] !== null) out[k] = k === 'labels' ? b[k].slice() : b[k]
   }
   if (b.epic !== undefined || b.parent !== undefined) out.parent = String(b.epic ?? b.parent ?? '')
@@ -322,7 +327,7 @@ function mockSummaries(issues) {
 function mockFilterOf(q) {
   const csv = (k) => (q.get(k) ? q.get(k).split(',') : [])
   return { kind: q.get('kind') || '', epic: csv('epic'), parent: csv('parent'), status: csv('status'), priority: csv('priority').map(Number), level: csv('level').map(Number),
-    assignee: csv('assignee'), label: csv('label'), deadlineBefore: q.get('deadline_before') || '', deadlineAfter: q.get('deadline_after') || '', discussion: q.get('discussion') || '' }
+    assignee: csv('assignee'), reviewer: csv('reviewer'), label: csv('label'), deadlineBefore: q.get('deadline_before') || '', deadlineAfter: q.get('deadline_after') || '', discussion: q.get('discussion') || '' }
 }
 
 /* The mock hub's page (hub issues_page.go): the hub's order, the rows after
@@ -346,7 +351,7 @@ function mockNewIssue(body, n, me, at) {
 
 /** localStorage key: how many issues the mock tenant starts with beyond SPL-1. */
 /* rdb 0181: the fields an issue's History tab names, in the hub trigger's order */
-const HISTORY_FIELDS = ['title', 'description', 'status', 'priority', 'level', 'assignee', 'kind', 'parent', 'deadline', 'labels']
+const HISTORY_FIELDS = ['title', 'description', 'status', 'priority', 'level', 'assignee', 'reviewer', 'kind', 'parent', 'deadline', 'labels']
 
 /** The mock twin of the rdb 0181 trigger: one `changed` event per field that moved. */
 function mockChanges(was, now) {
@@ -395,6 +400,8 @@ const MOCK_SHAPED_MATCH = { status: 'wip', priority: 2, assignee: 'HUM-1', label
 const MOCK_SHAPED_OFF = [{}, { status: 'todo' }, { priority: 3 }, { assignee: MOCK_TEAMMATE }, { labels: [] }, { deadline: '2027-06-01T10:00:00Z' }, { epic: '' }]
 /** localStorage key (spec 170 B2): a JSON list of tasks with deadlines the mock tenant starts with, for the Calendar's To-do view. */
 const MOCK_ISSUES_DUE_KEY = 'spool.mock.issues-due'
+/** localStorage key (SPL-7177): a JSON map issue key -> reviewer the mock tenant starts with, e.g. {"SPL-2":"a-336@box-z"}. */
+const MOCK_ISSUES_REVIEWER_KEY = 'spool.mock.issues-reviewer'
 /** the agent the mock's agent-filed issues come from */
 const MOCK_AGENT = 'c-007'
 
@@ -462,7 +469,17 @@ function mockSeedIssues(me, now) {
     }
   }
   mockDueIssues(issues, me, now)
+  mockReviewers(issues)
   return issues
+}
+
+/* SPL-7177: `spool.mock.issues-reviewer` = { key: reviewer } on the seeded rows */
+function mockReviewers(issues) {
+  let map = {}
+  try { map = JSON.parse(globalThis.localStorage?.getItem(MOCK_ISSUES_REVIEWER_KEY) || '{}') || {} } catch { map = {} }
+  for (const i of issues) {
+    if (typeof map[i.key] === 'string') i.reviewer = map[i.key]
+  }
 }
 
 /* SPL-1027 / SPL-1226: the hub's soft delete (remove) and archive - for the

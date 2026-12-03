@@ -19,7 +19,7 @@ export type IssueCellsOpts = {
   choose: (issue: Issue) => void
 }
 
-const SHEET_COLS = ['key', 'title', 'status', 'priority', 'level', 'assignee', 'label', 'deadline', 'updated', 'actions'] as const
+const SHEET_COLS = ['key', 'title', 'status', 'priority', 'level', 'assignee', 'reviewer', 'label', 'deadline', 'updated', 'actions'] as const
 
 export function useIssueCells(o: IssueCellsOpts) {
   const cursorCol = ref('')
@@ -55,6 +55,7 @@ export function useIssueCells(o: IssueCellsOpts) {
     if (col === 'title') { edits.startTitleEdit(issue); return }
     if (col === 'status') { o.openMenu('status', issue, at); return }
     if (col === 'assignee') { o.openMenu('assign', issue, at); return }
+    if (col === 'reviewer') { o.openMenu('review', issue, at); return }
     if (col === 'label') { o.openMenu('label', issue, at); return }
     if (col === 'deadline') { edits.startDeadlineEdit(issue); return }
     if (col === 'actions') { o.askDelete(issue); return }

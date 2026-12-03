@@ -17,6 +17,8 @@
 # from 44274958796 (n=1; the held-out run also took 8 s).
 # monitoring-landing (spec 153 3.35, SPL-6995) is new: 15 s, its one runner line on a
 # generated mock bundle (n=1, 2026-12-01), until a refresh measures CI.
+# issues-reviewer (spec 039 section Reviewer, SPL-7206) is new: 5 s, its one runner line on a
+# generated mock bundle (n=1, 2026-12-03), until a refresh measures CI.
 # issues-paused-alias (spec 179 section 10, SPL-6895) is new: 19 s, its one runner line on a
 # generated mock bundle (n=1, 2026-12-01), until a refresh measures CI.
 # topic-tags-page (spec 196 row T5b, SPL-6959) is new: 9 s, its one local run on
@@ -288,6 +290,7 @@ tests/e2e/issues-mobile.test.mjs 12
 tests/e2e/issues-open-description.test.mjs 20
 tests/e2e/issues-paused-alias.test.mjs 19
 tests/e2e/issues-phone-overlap.test.mjs 8
+tests/e2e/issues-reviewer.test.mjs 5
 tests/e2e/issues-title-wrap.test.mjs 2
 tests/e2e/issues-unopened.test.mjs 4
 tests/e2e/issues-unread-filter.test.mjs 6

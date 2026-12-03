@@ -21,6 +21,7 @@ export type IssueListState = {
   priority: Ref<string>
   level: Ref<string>
   assignee: Ref<string>
+  reviewer: Ref<string>
   label: Ref<string>
   deadline: Ref<string>
   folded: Ref<string[]>
@@ -51,6 +52,7 @@ function readListState(o: IssueListUrlOpts) {
   st.priority.value = q.priority
   st.level.value = q.level
   st.assignee.value = q.assignee
+  st.reviewer.value = q.reviewer
   st.label.value = q.label
   st.deadline.value = q.deadline
 }
@@ -81,7 +83,7 @@ export function useIssueListUrl(o: IssueListUrlOpts) {
     const view = st.view.value || (o.known() ? o.stored.view() : '')
     const next = listStateQuery({
       view, sort: st.sort.value, unread: st.unread.value, status: st.status.value, priority: st.priority.value, level: st.level.value,
-      assignee: st.assignee.value, label: st.label.value, deadline: st.deadline.value, fold: st.folded.value,
+      assignee: st.assignee.value, reviewer: st.reviewer.value, label: st.label.value, deadline: st.deadline.value, fold: st.folded.value,
     }, base, o.meId())
     if (!writing && epicNext === null && sameQuery(next, base)) { owed = false; return }
     writing++
@@ -124,7 +126,7 @@ export function useIssueListUrl(o: IssueListUrlOpts) {
     }))
     watch(() => o.router.currentRoute.value.query, follow)
     watch(o.known, follow)
-    watch([st.view, st.sort, st.unread, st.status, st.priority, st.level, st.assignee, st.label, st.deadline, st.folded, o.meId], write)
+    watch([st.view, st.sort, st.unread, st.status, st.priority, st.level, st.assignee, st.reviewer, st.label, st.deadline, st.folded, o.meId], write)
     onMounted(write)
   }
   return { setEpic }

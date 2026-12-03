@@ -8,6 +8,7 @@ import type { IssueMenuTarget } from '~/composables/useIssueMenu'
 import { useViewPrefs } from '~/composables/useViewPrefs'
 import { useIssueUnreadOrder } from '~/composables/useIssueUnreadOrder'
 import { useIssueListUrl } from '~/composables/useIssueListUrl'
+import { isNewAgentId } from '~/utils/agent-id.mjs'
 
 /**
  * The Issues page's filter and sort state: the filter row, the phone's
@@ -79,13 +80,16 @@ function useSheetSort(o: IssueFiltersOpts) {
   const { t } = o
   const sheetSort = ref<IssueSortState>({ col: '', dir: '' })
   const sortOpen = ref(false)
-  const sheetColumns = computed(() => [
+  const sheetColumns = computed<{ col: string, name: string, cls: string, plain?: boolean }[]>(() => [
     { col: 'key', name: t('issues_view.col_key'), cls: 'issues-c-key' },
     { col: 'title', name: t('issues_view.col_title'), cls: 'issues-c-title' },
     { col: 'status', name: t('issues.filter_status'), cls: '' },
     { col: 'priority', name: t('issues.filter_priority'), cls: '' },
     { col: 'level', name: t('issues.filter_level'), cls: '' },
     { col: 'assignee', name: t('issues.filter_assignee'), cls: '' },
+    /* SPL-7177: shown, not sorted or resized - the hub's issues_sort and
+       issues_columns name no reviewer column (hub lane) */
+    { col: 'reviewer', name: t('issues.filter_reviewer'), cls: '', plain: true },
     { col: 'label', name: t('issues.filter_label'), cls: '' },
     { col: 'deadline', name: t('issues.field_deadline'), cls: '' },
     { col: 'updated', name: t('issues.sort_updated'), cls: '' },
@@ -100,7 +104,7 @@ function useSheetSort(o: IssueFiltersOpts) {
      words ("Deadline, oldest first") and flipped by Reverse, never listed twice */
   const sortChoices = computed(() => [
     { value: '', label: t('issues_mobile.sort_default') },
-    ...sheetColumns.value.map((c) => ({ value: c.col, label: c.name })),
+    ...sheetColumns.value.filter((c) => !c.plain).map((c) => ({ value: c.col, label: c.name })),
   ])
   const sortValue = computed(() => `${sheetSort.value.col}:${sheetSort.value.dir}`)
   const sortWords = computed(() => {
@@ -136,7 +140,24 @@ function useAssigneeChoices(o: IssueFiltersOpts, assigneeF: Ref<string>) {
     const who = !v ? t('issues.filter_all') : v === 'me' ? t('issues.filter_me') : v === 'none' ? t('issues.filter_unassigned') : (assigneeOptions.value.find((p) => p.id === v)?.label || v)
     return controlLabel(t('issues.filter_assignee'), who)
   })
-  return { assigneeOptions, assigneeTitle }
+  /* SPL-7177: a reviewer is an R7 seat, an agent id (the hub refuses a
+     member): the roster's agents as <id>@<box> where the box is known, and
+     every reviewer the loaded rows name (a queued seat may not be announced) */
+  const reviewerOptions = computed(() => {
+    const seen = new Set<string>()
+    const out: { id: string, label: string }[] = []
+    const add = (id: string) => {
+      if (!id || seen.has(id)) return
+      seen.add(id)
+      out.push({ id, label: o.person(id) })
+    }
+    for (const p of o.people() as { id: string, box?: string }[]) {
+      if (isNewAgentId(p.id)) add(p.box ? `${p.id}@${p.box}` : p.id)
+    }
+    for (const i of o.issues.value) add(i.reviewer)
+    return out
+  })
+  return { assigneeOptions, assigneeTitle, reviewerOptions }
 }
 
 /* folded status groups: a per-browser convenience (localStorage), not a hub setting */
@@ -201,6 +222,24 @@ function useIssueRows(o: IssueFiltersOpts, f: { unreadF: Ref<boolean>, sheetSort
   return { viewNamed, storedView, viewBy, pickView, folded, toggleFold, groups, rowCount, shownGroups, flat }
 }
 
+/* SPL-4648: what the URL names and this workspace does not hold is ignored,
+   as if it was never named (a label id, an epic key, a person) */
+function useForgetUnknown(o: IssueFiltersOpts, f: {
+  labelF: Ref<string>, assigneeF: Ref<string>, epicF: ComputedRef<string>, pickEpic: (key: string) => void
+  assigneeOptions: ComputedRef<{ id: string, label: string }[]>
+}) {
+  function forgetUnknown(labelIds: string[]) {
+    if (f.labelF.value && !labelIds.includes(f.labelF.value)) f.labelF.value = ''
+    if (f.epicF.value && !o.epics.value.some((e) => e.key === f.epicF.value)) f.pickEpic('')
+  }
+  watch([o.peopleKnown, f.assigneeF, o.issues], () => {
+    const v = f.assigneeF.value
+    if (!v || v === 'me' || v === 'none' || !o.peopleKnown()) return
+    if (!f.assigneeOptions.value.some((p) => p.id === v) && !o.issues.value.some((i) => i.assignee === v)) f.assigneeF.value = ''
+  }, { immediate: true })
+  return forgetUnknown
+}
+
 export function useIssueFilters(o: IssueFiltersOpts) {
   const sort = useSheetSort(o)
   const epic = useEpicFilter(o)
@@ -212,12 +251,13 @@ export function useIssueFilters(o: IssueFiltersOpts) {
   const priorityF = ref('')
   const levelF = ref('')
   const assigneeF = ref('')
+  const reviewerF = ref('')
   const labelF = ref('')
   const dueF = ref('')
   const filtersOpen = ref(false)
   /* every filter the list reads (the bulk bar drops its selection on a change) */
-  const filterRefs = [unreadF, statusF, priorityF, levelF, assigneeF, labelF, dueF, epicF]
-  const filtersActive = computed(() => Boolean(unreadF.value || statusF.value || priorityF.value || levelF.value || assigneeF.value || labelF.value || dueF.value))
+  const filterRefs = [unreadF, statusF, priorityF, levelF, assigneeF, reviewerF, labelF, dueF, epicF]
+  const filtersActive = computed(() => Boolean(unreadF.value || statusF.value || priorityF.value || levelF.value || assigneeF.value || reviewerF.value || labelF.value || dueF.value))
   function serverFilter(): IssueFilter {
     /* SPL-4800: Unread lists every row the badge counts, a subtask too */
     const f: IssueFilter = { kind: unreadF.value ? NEW_ISSUE_KINDS : 'issue' }
@@ -228,6 +268,7 @@ export function useIssueFilters(o: IssueFiltersOpts) {
     if (assigneeF.value) f.assignee = [assigneeF.value]
     /* an unread row is always the viewer's: the badge reads the same list */
     else if (unreadF.value) f.assignee = ['me']
+    if (reviewerF.value) f.reviewer = [reviewerF.value]
     if (labelF.value) f.label = [labelF.value]
     /* one day: issues due on or before its last minute */
     const before = dueF.value ? localInputToDeadline(`${dueF.value}:59`) : ''
@@ -246,6 +287,7 @@ export function useIssueFilters(o: IssueFiltersOpts) {
     priorityF.value = ''
     levelF.value = ''
     assigneeF.value = ''
+    reviewerF.value = ''
     labelF.value = ''
     dueF.value = ''
   }
@@ -254,24 +296,14 @@ export function useIssueFilters(o: IssueFiltersOpts) {
   /* an epic chip is the side panel's epic row: ?epic= on the same entry */
   const { setEpic: pickEpic } = useIssueListUrl({
     route: o.route, router: o.router, known: o.storedKnown, meId: o.meId,
-    state: { view: rows.viewNamed, sort: sort.sheetSort, unread: unreadF, status: statusF, priority: priorityF, level: levelF, assignee: assigneeF, label: labelF, deadline: dueF, folded: rows.folded },
+    state: { view: rows.viewNamed, sort: sort.sheetSort, unread: unreadF, status: statusF, priority: priorityF, level: levelF, assignee: assigneeF, reviewer: reviewerF, label: labelF, deadline: dueF, folded: rows.folded },
     stored: { view: rows.storedView, sort: () => storedSheetSort(o), fold: storedFolds },
   })
-  /* SPL-4648: what the URL names and this workspace does not hold is ignored,
-     as if it was never named (a label id, an epic key, a person) */
-  function forgetUnknown(labelIds: string[]) {
-    if (labelF.value && !labelIds.includes(labelF.value)) labelF.value = ''
-    if (epicF.value && !o.epics.value.some((e) => e.key === epicF.value)) pickEpic('')
-  }
-  watch([o.peopleKnown, assigneeF, o.issues], () => {
-    const v = assigneeF.value
-    if (!v || v === 'me' || v === 'none' || !o.peopleKnown()) return
-    if (!assignee.assigneeOptions.value.some((p) => p.id === v) && !o.issues.value.some((i) => i.assignee === v)) assigneeF.value = ''
-  }, { immediate: true })
+  const forgetUnknown = useForgetUnknown(o, { labelF, assigneeF, epicF, pickEpic, assigneeOptions: assignee.assigneeOptions })
   watch([...filterRefs, sort.serverOrderKey], () => { o.reload() })
   return {
     ...sort, ...epic, ...assignee, ...rows, pickEpic, forgetUnknown,
-    unreadF, statusF, statusOpen, priorityF, levelF, assigneeF, labelF, dueF,
+    unreadF, statusF, statusOpen, priorityF, levelF, assigneeF, reviewerF, labelF, dueF,
     filtersOpen, filterRefs, filtersActive, serverFilter, pickStatus, clearFilters,
   }
 }

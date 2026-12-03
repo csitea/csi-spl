@@ -31,7 +31,7 @@ const HUMAN_ID_RE = /^HUM-[0-9]+$/
 function issueQuery(filter = {}, sort = '', page = {}) {
   const q = new URLSearchParams()
   if (filter.kind) q.set('kind', filter.kind)
-  for (const k of ['epic', 'parent', 'status', 'priority', 'level', 'assignee', 'label']) {
+  for (const k of ['epic', 'parent', 'status', 'priority', 'level', 'assignee', 'reviewer', 'label']) {
     const v = filter[k]
     if (Array.isArray(v) && v.length) q.set(k, v.join(','))
   }

@@ -403,25 +403,32 @@ spool_notify_is_fallback() {  # BODY
 }
 
 # Put into VAR the dispatch lease holder as the lease names it (<ID>@<box>),
-# or '' when the box has no dispatch lease (a bare box, a sandbox).
+# or '' when the box has no live dispatch lease: none (a bare box, a sandbox),
+# or one nobody renewed for LEASE_STALE s (R7 W2: a line held for a dead
+# holder reaches nobody). printf '%(%s)T', not $(date): no fork.
 spool_notify_holder_var() {  # VAR
-  local __v="$1" __hd __h=""
+  local __v="$1" __hd __h="" __at="" __now
   spool_notify_dispatch_dir_var __hd
-  [ -r "$__hd/lease" ] && read -r __h _ <"$__hd/lease"
+  [ -r "$__hd/lease" ] && read -r __h __at _ <"$__hd/lease"
   case "$__h" in none|none@*|unknown:*) __h="" ;; esac
+  printf -v __now '%(%s)T' -1
+  [[ "$__at" =~ ^[0-9]+$ ]] && (( __now - __at <= ${LEASE_STALE:-180} )) || __h=""
   printf -v "$__v" '%s' "$__h"
 }
 
 # 0 when the fallback line in BODY must NOT be typed into TO's prompt: there
 # is a dispatch holder, TO is not it (same id on this box), and TO is no seat
-# of TASK. No holder: typed as before, someone must see it.
+# of TASK. No holder: typed as before, someone must see it. This box is
+# SPOOL_BOX_ID, else box.env's desk box or tag; an unknown box is never the
+# lease's (R7 W3: with SPOOL_BOX_ID unset a foreign holder read as this box).
 spool_notify_fallback_held() {  # TO TASK BODY
-  local to="${1:-}" h mine
+  local to="${1:-}" h mine box="${SPOOL_BOX_ID:-${SPOOL_DESK_BOX:-${SPOOL_BOX_TAG:-}}}"
   spool_notify_is_fallback "${3:-}" || return 1
   spool_notify_holder_var h
   [ -n "$h" ] || return 1
   if [ "${h%%@*}" = "$to" ]; then
-    [ "${h#*@}" = "$h" ] || [ -z "${SPOOL_BOX_ID:-}" ] || [ "${h#*@}" = "$SPOOL_BOX_ID" ] && return 1
+    [ "${h#*@}" = "$h" ] && return 1
+    [ -n "$box" ] && [ "${h#*@}" = "$box" ] && return 1
   fi
   spool_notify_seat_topic_var mine "$to"
   ! spool_notify_topic_is "${2:-}" "$mine"
@@ -431,6 +438,11 @@ spool_notify_fallback_held() {  # TO TASK BODY
 # latency budget (CLE-3435) and nothing here fails the delivery. No --task:
 # a send on the owner's topic would show in the owner's thread; the topic id
 # is in the body.
+# The notifier runs inside the hub sidecar (spool hub-run passes its env), so
+# its hub env is cleared first: with SPOOL_HUB_URL set `spool send` goes to
+# the hub, and a send to a holder on this box failed rc=78 (R7 W1). A holder
+# on another box still goes through the hub: spool-fleet-relay.sh reads the
+# sidecar's env itself. spool_close_fds: SPL-7018.
 spool_notify_fallback_forward() {  # TO TASK MSGID BODY
   local to="${1:-}" h d fr ids send="${SPOOL_FALLBACK_SEND:-$SPOOL_FALLBACK_SEND_DEFAULT}"
   spool_notify_holder_var h
@@ -439,7 +451,10 @@ spool_notify_fallback_forward() {  # TO TASK MSGID BODY
   spool_notify_dispatch_dir_var d
   spool_notify_fleet_root_var fr
   spool_notify_frame_ids ids "${2:-}" "${3:-}"
-  ( cd / && SPOOL_ROOT="$fr" setsid bash "$send" --from "$to" --to "$h" --kind note --no-ask \
+  ( spool_close_fds
+    cd / && env -u SPOOL_HUB_URL -u SPOOL_KEYS_DIR -u SPOOL_PINS_DIR -u SPOOL_SUBMIT_SOCKET \
+      -u SPOOL_TENANT -u SPOOL_BOX_ID -u SPOOL_POKE -u SPOOL_FLEET_ROOT \
+      SPOOL_ROOT="$fr" setsid bash "$send" --from "$to" --to "$h" --kind note --no-ask \
       --body "[fallback line held from ${to}'s prompt, SPL-7141${ids}] ${4:-}" \
       </dev/null >>"$d/fallback-forward.out" 2>&1 & ) 2>/dev/null
   return 0

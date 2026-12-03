@@ -200,8 +200,11 @@ see FR-038); e2e (test tenant) 90 of 120. All tenants: 134 of 423 (31.7%).
   into the post's own topic seat or the dispatch lease holder (same id, this
   box). Any other agent is shown it in the notice strip, keeps it in its
   inbox, and the line is sent to the holder's spool inbox (`spool-send.sh`,
-  kind `note`, no `--task`: the topic id is in the body). A box with no
-  dispatch lease types it as before. A probe post's line is a probe line
+  kind `note`, no `--task`: the topic id is in the body; sent with the hub
+  sidecar's env cleared, so a holder on this box gets it by local delivery).
+  A box with no live dispatch lease (none, or not renewed for `LEASE_STALE`
+  s, 180) types it as before. "This box" is `SPOOL_BOX_ID`, else box.env's
+  desk box or tag; an unknown box is never the lease's. A probe post's line is a probe line
   (`spool_notify_is_probe` skips the fallback prefix): shown, never typed,
   never forwarded. Proof: `spawn-agents/tests/test-spool-notify-fallback.sh`;
   the line's shape is pinned by `TestFallbackPokeShapeForNotifier`

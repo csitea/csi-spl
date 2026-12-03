@@ -21,6 +21,7 @@
 
 <script setup lang="ts">
 import { msgMenuItems } from '~/utils/msg-menu.mjs'
+import { FREE_READY_KEY, withFreeItems } from '~/utils/topic-free.mjs'
 import { runAiAction } from '~/utils/msg-ai-run'
 import { useAiMenuGroup } from '~/composables/useAiMenuGroup'
 import { useChannelStore } from '~/stores/channel'
@@ -160,7 +161,10 @@ function withSelect<T extends { id: string }>(list: T[]): (T | typeof SELECT_ITE
   const at = list.findIndex((it) => it.id === 'archive')
   return at < 0 ? [...list, SELECT_ITEM] : [...list.slice(0, at + 1), SELECT_ITEM, ...list.slice(at + 1)]
 }
-const topicItems = computed(() => msgMenuItems({
+const { te } = useI18n({ useScope: 'global' })
+/* spec 186 7.1.9 (SPL-7064): Free up resources, Close lanes, Close and Discard after Pause agents,
+   once their strings are merged (the second catalogue, FREE_READY_KEY) */
+const topicItems = computed(() => withFreeItems(msgMenuItems({
   touch: sheet.value,
   kind: props.kind,
   editable: props.editable,
@@ -185,7 +189,7 @@ const topicItems = computed(() => msgMenuItems({
   loops: props.loops,
   pause: props.pause,
   locks: props.locks,
-}))
+}), te(FREE_READY_KEY) ? props.pause : undefined))
 function withKeys<T extends { id: string }>(list: T[]): (T & { keyHint?: string })[] {
   return keysOn.value ? list.map((it) => ({ ...it, keyHint: shortcutHint(it.id) || undefined })) : list
 }

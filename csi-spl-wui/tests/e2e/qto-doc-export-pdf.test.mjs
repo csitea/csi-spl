@@ -17,10 +17,23 @@
 // title's colour fix the title printed in the dark app theme's heading colour
 // (rgb(244, 248, 255), near white), so "the title prints black" FAILS.
 //
+// R7 send-back (a-219, W1-W3), each seen RED on 08ec5993ad's Vue files:
+//   W1  a 35-section document exports to more than one PDF page and its last
+//       section reaches the PDF (base.css keeps html and body at the
+//       viewport's height with overflow hidden: the print was clipped to
+//       page 1, as the feed's was before SPL-6023)
+//   W2  in the dark app theme the print's html is color-scheme light and its
+//       body white (the dark canvas framed the page and filled below the doc)
+//   W3  on a phone (coarse pointer) the stubbed print fires afterprint inside
+//       the call, as a phone's may: the print block and the file-name title
+//       outlive it, and the next touch ends the print (as the feed's SPL-6110);
+//       leaving the page mid-print gives the title back
+//
 //   BASE_URL=<generated bundle> SHOT_DIR=<dir> node tests/e2e/qto-doc-export-pdf.test.mjs
 import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
 import { writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
 import { startServer } from './lib/server.mjs'
 import { CHROME_LAUNCH_ARGS, applyViewport } from './lib/viewport.mjs'
 import { setDocView } from './lib/ws-docs-head.mjs'
@@ -29,6 +42,8 @@ const NAV_TIMEOUT = Number(process.env.NAV_TIMEOUT ?? 60000)
 const STEP = 15000
 const FOLDER = 'Zebra archive folder'
 const OTHER = 'Quarterly marker notes'
+const LONG = 'Long export probe'
+const LONG_N = 35
 const results = []
 const ok = (name, pass, ev) => {
   results.push({ name, ok: pass })
@@ -74,11 +89,28 @@ async function openDoc(vp) {
   await p.goto(`${server.base}/workspace/docs?doc=${made.id}&view=doc`, { waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
   await applyViewport(p, vp)
   await p.waitForSelector('[data-test=ws-doc-row]', { visible: true, timeout: STEP }).catch(() => null)
-  await p.evaluate(() => {
-    window.__printed = []
-    window.print = () => { window.__printed.push(document.title) }
-  })
+  await stubPrint(p, vp)
   return { p, ...made }
+}
+
+/* the browser's print, stubbed: records the page title; a phone's (touch) fires afterprint inside the call, as a real one may (SPL-6110) */
+async function stubPrint(p, vp) {
+  await p.evaluate((early) => {
+    window.__printed = []
+    window.print = () => {
+      window.__printed.push(document.title)
+      if (early) window.dispatchEvent(new Event('afterprint'))
+    }
+  }, Boolean(vp.hasTouch))
+}
+
+const pdfPages = (buf) => (buf.toString('latin1').match(/\/Type\s*\/Page(?![s\w])/g) || []).length
+
+/* the PDF's text, where poppler's pdftotext is on the box; null where it is not */
+function pdfText(buf) {
+  try {
+    return execFileSync('pdftotext', ['-', '-'], { input: buf, stdio: ['pipe', 'pipe', 'ignore'] }).toString()
+  } catch { return null }
 }
 
 /** the file menu's entry ids, each with its disabled state */
@@ -122,6 +154,10 @@ async function run(vp, tag) {
       brk: Boolean(document.querySelector('[data-test=ws-doc-print-break]')),
       heading: document.querySelector('[data-test=ws-doc-print] h1')?.textContent.trim() ?? '',
       headingColor: (() => { const h = document.querySelector('[data-test=ws-doc-print] h1'); return h ? getComputedStyle(h).color : '' })(),
+      theme: document.documentElement.dataset.theme ?? '',
+      scheme: getComputedStyle(document.documentElement).colorScheme,
+      htmlBg: getComputedStyle(document.documentElement).backgroundColor,
+      bodyBg: getComputedStyle(document.body).backgroundColor,
       items: [...document.querySelectorAll('[data-test=ws-doc-print-item]')].length,
       text: document.body.innerText,
     }
@@ -130,6 +166,8 @@ async function run(vp, tag) {
   ok(`${tag}: the print holds the title and every section, and no contents list`, out.heading === title && sections.length > 0 && out.items >= sections.length && sections.every((s) => out.text.includes(s)) && !out.toc && !out.brk,
     { heading: out.heading, items: out.items, sections: sections.length, toc: out.toc, brk: out.brk })
   ok(`${tag}: the title prints black, not in the app theme's heading colour`, out.headingColor === 'rgb(0, 0, 0)', { color: out.headingColor })
+  ok(`${tag}: W2 in the dark theme the print is light: html color-scheme light, html and body white`, out.theme === 'dark' && out.scheme === 'light'
+    && out.htmlBg === 'rgb(255, 255, 255)' && out.bodyBg === 'rgb(255, 255, 255)', { theme: out.theme, scheme: out.scheme, htmlBg: out.htmlBg, bodyBg: out.bodyBg })
   ok(`${tag}: the printed text holds no folder-tree name`, !out.text.includes(FOLDER) && !out.text.includes(OTHER), { text: out.text.slice(0, 300) })
   await shot(p, `${tag}-pdf`)
   const bytes = Buffer.from(await p.pdf({ format: 'A4', printBackground: false }))
@@ -137,9 +175,19 @@ async function run(vp, tag) {
   const latin = bytes.toString('latin1')
   ok(`${tag}: page.pdf() of the print is a non-empty PDF`, bytes.length > 1500 && latin.startsWith('%PDF-') && /\/Type\s*\/Page\b/.test(latin), { bytes: bytes.length })
   await p.emulateMediaType(null)
-  await p.evaluate(() => window.dispatchEvent(new Event('afterprint')))
-  const back = await p.evaluate(() => ({ title: document.title, cls: document.documentElement.classList.contains('ws-doc-printing'), block: Boolean(document.querySelector('[data-test=ws-doc-print]')) }))
-  ok(`${tag}: after the print the page title is back and the print block is gone`, back.title !== 'handbook' && !back.cls && !back.block, back)
+  const printState = () => p.evaluate(() => ({ title: document.title, cls: document.documentElement.classList.contains('ws-doc-printing'), block: Boolean(document.querySelector('[data-test=ws-doc-print]')) }))
+  if (vp.hasTouch) {
+    /* W3: the phone's print fired afterprint inside the call, before the PDF above was taken */
+    const early = await printState()
+    /* the title is not asserted here: app.vue's head (titleTemplate, the unread count) rewrites
+       document.title whenever it re-renders; the print was called under the file name (above) */
+    ok(`${tag}: W3 the print block and print mode outlive a phone's early afterprint`, early.cls && early.block, early)
+    await p.evaluate(() => window.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })))
+  } else {
+    await p.evaluate(() => window.dispatchEvent(new Event('afterprint')))
+  }
+  const back = await printState()
+  ok(`${tag}: after the print${vp.hasTouch ? ' (the next touch)' : ''} the page title is back and the print block is gone`, back.title !== 'handbook' && !back.cls && !back.block, back)
 
   /* Print keeps its contents list: the PDF's drop is the export's alone */
   await menuEntries(p)
@@ -148,6 +196,7 @@ async function run(vp, tag) {
   const print = await p.evaluate(() => ({ toc: Boolean(document.querySelector('[data-test=ws-doc-print-toc]')), title: window.__printed[1] ?? '' }))
   ok(`${tag}: Print still prints the contents list and leaves the page title`, print.toc && print.title !== 'handbook', print)
   await p.evaluate(() => window.dispatchEvent(new Event('afterprint')))
+  await p.evaluate(() => window.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })))
 
   /* Grid: no Export to PDF */
   await p.keyboard.press('Escape')
@@ -158,11 +207,67 @@ async function run(vp, tag) {
   await p.close()
 }
 
+/** W1: a document longer than one A4 page exports whole; W3: leaving the page mid-print gives the title back */
+async function runLong(vp, tag) {
+  console.log(`-- ${tag} long: ${vp.width} x ${vp.height}`)
+  const p = await browser.newPage()
+  await p.setViewport(vp)
+  await p.goto(server.base + '/workspace/docs', { waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
+  await applyViewport(p, vp)
+  const filler = 'This paragraph fills the page so that the document runs well past one printed A4 page. '.repeat(4).trim()
+  const id = await p.waitForFunction(async (title, n, body) => {
+    const call = window.__wsDocTreeCall
+    if (!call) return null
+    const d = await call('POST', '', { title })
+    let rev = d.rev
+    for (let i = 1; i <= n; i++) {
+      const r = await call('POST', `/${d.id}/items`, { rev, anchor: d.root, where: 'child', ord: i, title: `Section ${i} heading`, body: `${body} (${i})` })
+      rev = r.rev
+    }
+    return d.id
+  }, { timeout: STEP * 4 }, LONG, LONG_N, filler).then((h) => h.jsonValue(), () => '')
+  await p.goto(`${server.base}/workspace/docs?doc=${id}&view=doc`, { waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
+  await applyViewport(p, vp)
+  await p.waitForSelector('[data-test=ws-doc-row]', { visible: true, timeout: STEP }).catch(() => null)
+  await stubPrint(p, vp)
+  await menuEntries(p)
+  await p.click('[data-test=ws-doc-file-menu-export_pdf]').catch(() => null)
+  await p.waitForFunction(() => window.__printed.length === 1, { timeout: STEP }).catch(() => null)
+  await p.emulateMediaType('print')
+  const lay = await p.evaluate(() => {
+    const art = document.querySelector('[data-test=ws-doc-print]')
+    const st = (e) => { const c = getComputedStyle(e); return `${c.height}/${c.maxHeight}/${c.overflow}` }
+    return { items: document.querySelectorAll('[data-test=ws-doc-print-item]').length, artPx: art ? art.getBoundingClientRect().height : 0, html: st(document.documentElement), body: st(document.body) }
+  })
+  const bytes = Buffer.from(await p.pdf({ format: 'A4', printBackground: true }))
+  if (process.env.SHOT_DIR) writeFileSync(`${process.env.SHOT_DIR}/qto-doc-export-pdf-${tag}-long.pdf`, bytes)
+  await p.emulateMediaType(null)
+  const pages = pdfPages(bytes)
+  /* A4 less the 1.6 cm margins, in CSS px (96 per inch): the pages the laid-out document needs at least */
+  const need = Math.floor(lay.artPx / ((29.7 - 3.2) / 2.54 * 96))
+  const text = pdfText(bytes)
+  const last = `Section ${LONG_N} heading`
+  ok(`${tag}: W1 the ${LONG_N}-section document prints every section, html and body not held to the viewport`, lay.items === LONG_N && !lay.html.includes('hidden') && !lay.body.includes('hidden'), lay)
+  ok(`${tag}: W1 the PDF has more than one page, as many as the document's height needs`, pages > 1 && pages >= need, { pages, need, artPx: lay.artPx })
+  ok(`${tag}: W1 the last section reaches the PDF`, text === null ? pages >= need && need > 1 : text.includes(last) && text.includes(`(${LONG_N})`),
+    { by: text === null ? 'page count (no pdftotext)' : 'pdftotext', pages, need })
+
+  /* W3: the page unmounts mid-print (a phone's print stays until the next touch): the title comes back */
+  await p.evaluate(() => document.querySelector('#__nuxt').__vue_app__.config.globalProperties.$router.push('/'))
+  await p.waitForFunction(() => !document.querySelector('[data-test=ws-doc-view]'), { timeout: STEP }).catch(() => null)
+  await new Promise((r) => setTimeout(r, 300))
+  const left = await p.evaluate(() => ({ title: document.title, cls: document.documentElement.classList.contains('ws-doc-printing') }))
+  ok(`${tag}: W3 leaving the page mid-print gives the page title back and ends print mode`, left.title !== 'long-export-probe' && !left.cls, left)
+  await p.close()
+}
+
 const server = await startServer()
 const browser = await launch()
 try {
   await run({ width: 1440, height: 900 }, 'desktop')
   await run({ width: 390, height: 844, isMobile: true, hasTouch: true }, 'phone')
+  await runLong({ width: 1440, height: 900 }, 'desktop')
+  await runLong({ width: 390, height: 844, isMobile: true, hasTouch: true }, 'phone')
 } finally {
   await browser.close()
   await server.stop()

@@ -11,7 +11,7 @@ import (
 // Close and Discard a discussion (spec 186 section 7.1.9 definitions 3 and 4,
 // SPL-7064). The owner (HUM-10, t1 9eef3919, poll 2aa904ee, answer msg
 // be784a9c): Close = A, "Archive + Free up now, no new state"; Discard as
-// proposed: the topic's open and queued spawn asks declined, its open linked
+// proposed: the topic's open, queued and paused spawn asks declined, its open linked
 // issues diss, then Close.
 //
 // PUT /v1/topics/{task_id}/close and PUT /v1/topics/{task_id}/discard, no
@@ -118,7 +118,7 @@ func (s *Server) closeNotIssueDoor(w http.ResponseWriter, r *http.Request, q top
 	return true
 }
 
-// declineDiscussionAsks declines every open or queued ask of the discussion
+// declineDiscussionAsks declines every open, queued or paused ask of the discussion
 // task in the operator workspace (store.DiscardableAsks), by by, and answers
 // how many. No operator workspace, no ask store, or a caller who may not
 // touch op's queue (discardOperatorTenant): 0. An ask another writer closed

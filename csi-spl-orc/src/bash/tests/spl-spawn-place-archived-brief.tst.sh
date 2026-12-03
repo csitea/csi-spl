@@ -248,7 +248,7 @@ enq "$L1" live >/dev/null 2>&1
 [[ "$(state "$A1")" == queued && "$(state "$L1")" == queued ]] || fail "1 setup: $(hubrow "$A1") | $(hubrow "$L1")"
 : >"$T/launch.log"; : >"$T/send.log"; : >"$T/arch.log"
 out="$(tick ARCHIVED=8af34b9c LAUNCH_ID=c-801 2>&1)"
-if [[ "$(state "$A1")" == declined ]] && ! grep -q ' arch( |$)' "$T/launch.log" &&
+if [[ "$(state "$A1")" == declined ]] && ! grep -qE ' arch( |$)' "$T/launch.log" &&
    [[ "$(jq -r .reason <<<"$(hubrow "$A1")")" == "discussion archived: topic $ARC was archived at 2026-11-26T18:51:56Z, so this row is not placed (SPL-4955); parked (SPL-7085)"* ]]; then
   pass "1 a row whose brief's Topic:/Discussion: uuid is archived is not placed: declined, the reason names the topic"
 else fail "1 archived via brief: $out | $(hubrow "$A1") | $(cat "$T/launch.log")"; fi

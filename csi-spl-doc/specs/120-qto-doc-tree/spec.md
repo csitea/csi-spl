@@ -10,8 +10,8 @@ sections 4-9 for the nested set; rc3 (4a171b107) makes every shift one
 `UPDATE`.
 
 **Amendment v1.1 (draft, 2026-12-03, issue SPL-7158):** adds section 12
-(folder as document — a wiki page with children). Signed sections 0-11
-above are unchanged.
+(folder as document — a wiki page with children; owner decisions Q1-Q7
+folded in section 12.6). Signed sections 0-11 above are unchanged.
 
 ## 0. Owner asks (verbatim, HUM-10, t1 topic 91289b0a)
 
@@ -553,8 +553,9 @@ v1.0 differs from rc3 only in this table and the version line.
 
 ## 12. Amendment v1.1 (draft): Folder as document (a wiki page with children)
 
-Status: **v1.1 draft** (2026-12-03, issue SPL-7158, Epic SPL-2398).
-Owner ask (HUM-10, topic `283e1d2c`, msgs `863bfa25`, `caeff238`, `4dd34344`):
+Status: **v1.1 draft — owner decisions Q1-Q7 folded** (2026-12-03, issue SPL-7158).
+Owner ask (HUM-10, topic `283e1d2c`, msgs `863bfa25`, `caeff238`, `4dd34344`,
+polls `53466831` and `d47609e6`, answers `d846e392`, `9e7ab705`, `65ffdbb6`):
 a Qto folder must be viewable and editable as a document, like a wiki page
 with children, so a wiki tree mirrors 1:1 into Qto (blocking the docs-move
 epic; interim convention until this ships: a folder's first child document
@@ -589,26 +590,28 @@ Every citation below was verified on `origin/master` (`042ede1521`).
 #### 12.1.2 Hub store and API (`csi-spl-api/src/go/spool-hub-api/`)
 
 - **Store (`internal/store/`)**:
-  - `workspace_doc_nodes.go`: `DocFolderCreate` (lines 220-240) creates a `kind = 'folder'` row with `doc_id = NULL`. `docNodeParentOf` (lines 122-147, line 140) and `docNodeIsFolder` (lines 304-317, line 313) refuse `kind == "doc"` as parent (`ErrDocNodeParentDoc`). `docNodeSelect` (lines 250-263) filters `AND (n.doc_id IS NULL OR d.id IS NOT NULL)` (line 256) and sorts `ORDER BY 2 DESC, 10 NULLS LAST, 7, 6, 1` (line 262, folders first, then `lft`); `DocNodes` (lines 268-301) copies `d.title`/`d.description` only when `n.Kind == "doc"` (lines 293-295).
+  - `workspace_doc_nodes.go`: `DocFolderCreate` (lines 220-240) creates a `kind = 'folder'` row with `doc_id = NULL`. `docNodeParentOf` (lines 122-147, line 140) and `docNodeIsFolder` (lines 304-317, line 313) refuse `kind == "doc"` as parent (`ErrDocNodeParentDoc`). `docNodeSelect` (lines 250-263) filters `AND (n.doc_id IS NULL OR d.id IS NOT NULL)` (line 256) and sorts `ORDER BY 2 DESC, 10 NULLS LAST, 7, 6, 1` (line 262, where column 2 is `n.kind`, putting `'folder'` before `'doc'` even though `lft` already stores tree order); `DocNodes` (lines 268-301) copies `d.title`/`d.description` only when `n.Kind == "doc"` (lines 293-295).
   - `workspace_doc_node_edit.go`: `DocFolderEdit` (lines 98-116) updates `name`, `title`, `description`. `DocFolderDelete` (lines 121-146) counts `kind = 'folder'` and `kind = 'doc'` in `lft BETWEEN $2 AND $3` (lines 131-136) and refuses `!recursive && (out.Folders > 1 || out.Documents > 0)` (lines 137-139). `docNodeSubtreeDelete` (lines 151-168) deletes `workspace_doc` rows only for `kind = 'doc'` (lines 152-154), then deletes the subtree nodes and closes gap `rgt - lft + 1`.
-  - `workspace_doc_node_move.go`: `DocNodeMoveAt` (lines 109-146) and `docNodeMoveSQL` (lines 68-83) shift `lft`/`rgt` and update `parent_id`/`parent_kind` in one `UPDATE`.
+  - `workspace_doc_node_move.go`: `DocNodeMoveAt` (lines 109-146) and `docNodeMoveSQL` (lines 68-83) shift `lft`/`rgt` and update `parent_id`/`parent_kind` in one `UPDATE`. `docNodeMoveSlot` (lines 151-172) already accepts any child of `parent` as `before`/`after` regardless of `kind`.
   - `workspace_docs.go`: `docCreate` (lines 325-355) inserts `workspace_doc`, its hidden root item, and a `kind = 'doc'` node.
   - `workspace_docs_kinds.go`: `DocDelete` (lines 130-157) + `docNodeGapOpen` (lines 173-186, line 181 looks up `rgt` by `doc_id`) + `docNodeGap.close` (lines 192-200) rely on `ON DELETE CASCADE` from `workspace_doc` and always close a gap of `2`. `DocRename` (lines 111-118, 204-229) updates `workspace_doc.title`.
   - `wsdoc_hub.go` (`DocList`, `DocHeadOf` lines 49-93; `DocSearch` lines 102-125) and `search_docs_postgres.go` (`SearchDocs` lines 95-125) query `workspace_doc` and `workspace_doc_item` directly without filtering on `workspace_doc_node.kind`.
   - `channel_move_docs_postgres.go` (`srcDocNodes`, `dropSrcDocs` lines 87-130) and `csi-spl-orc/src/bash/run/spl-workspace-docs-purge.func.sh` (lines 203-215) both assume every `workspace_doc_node` matched by `doc_id` is a width-2 leaf deleted by `ON DELETE CASCADE`.
 - **Hub API (`internal/hub/`)**:
-  - `wsdoc_tree.go` (`routeDocTree` lines 122-152): mounts `GET/POST /v1/workspace/doctree`, `GET /nodes`, `POST /folders`, `POST /nodes/{node}/move`, `PATCH /folders/{folder}`, `DELETE /folders/{folder}`, `GET/PATCH/DELETE /{doc}`, `PUT /{doc}/lock` (`wsdoc_lock.go:61-88`).
-  - `wsdoc_nodes.go`: `docTreeNode` (lines 21-29) ALREADY carries `Doc string \`json:"doc"\`` (currently `""` for every folder). Handlers: `handleDocTreeNodes` (lines 33-49), `handleDocTreeFolderCreate` (lines 53-79), `handleDocTreeNodeMove` (lines 93-128), `handleDocTreeFolderEdit` (lines 133-161), `handleDocTreeFolderDelete` (lines 167-188).
+  - `wsdoc_tree.go` (`routeDocTree` lines 122-152): mounts `GET/POST /v1/workspace/doctree`, `GET /nodes`, `POST /folders`, `POST /nodes/{node}/move`, `PATCH /folders/{folder}`, `DELETE /folders/{folder}`, `GET/PATCH/DELETE /{doc}`, `PUT /{doc}/lock` (`wsdoc_lock.go:61-88`). Note: `GET /v1/workspace/doctree/nodes/{node}/subtree` and `?order=` were listed in v1.0 section 7 (`:409-411`) but are NOT mounted yet in `routeDocTree` at `042ede1521`.
+  - `wsdoc_nodes.go`: `docTreeNode` (lines 21-29) ALREADY carries `Doc string ` + "`json:"doc"`" + ` (currently `""` for every folder). Handlers: `handleDocTreeNodes` (lines 33-49), `handleDocTreeFolderCreate` (lines 53-79), `handleDocTreeNodeMove` (lines 93-128), `handleDocTreeFolderEdit` (lines 133-161), `handleDocTreeFolderDelete` (lines 167-188).
 
 #### 12.1.3 WUI tree and click handling (`csi-spl-wui/src/`)
 
-- **`components/UiFileTree.vue`**: chevron click (`@click.stop`, lines 50-56, 206-212) emits `toggle`; row click (`@click="onRowClick(i)"`, lines 42, 150-155) emits `select`. Chevron expand/collapse and row selection are already distinct events.
+- **`components/UiFileTree.vue`**: chevron click (`@click.stop`, lines 50-56, 206-212) emits `toggle`; row click (`@click="onRowClick(i)"`, lines 42, 150-155) emits `select`. Chevron expand/collapse and row selection are already distinct events. `FileTreeRow` (lines 71-87) and row attributes (lines 37-40) have no `hasDoc` field or `data-has-doc` attribute yet.
+- **`utils/uiIcons.ts`**: has `folder` (line 434) and `book-open` (line 433), with no dedicated page-folder icon yet.
 - **`components/workspace-docs/QtoFileTree.vue`**:
   - `select(key)` (lines 339-362): on `f:` (line 348) calls `pickFolder(key)` (lines 332-337), which only sets `folder.value`, marks `folderPicked = true`, and expands the folder; it never emits `open`.
   - `toggle(key)` (lines 321-329) expands/collapses `f:` and loads children via `loadNodes`.
   - `drillSelect(key)` (lines 311-319): on a phone, `f:` always drills into children; `WorkspaceDocsPage.vue:29` explicitly hides the `Edit` button when `drillAt.startsWith('f:')`.
   - `MENUS.folder` (lines 384-390) has `New document`, `New folder`, `Rename`, `Copy path`, `Delete`.
 - **`composables/useQtoTreeFolders.ts`**: `folderRow` (lines 183-186) uses `icon: 'folder'`, `expandable: n.child_count > 0`; `folderOfDoc` / `nodeOfDoc` (lines 67-76) match `n.doc === doc` without checking `n.kind`.
+- **`composables/useQtoTreeDrop.ts`**: `canDrop` (line 104) enforces `key.slice(0, 2) !== target.slice(0, 2)`, preventing before/after drops across folders and docs.
 - **`components/workspace-docs/WorkspaceDocNewDialog.vue`** (lines 10-86): in `folder` mode asks only for folder name, with no option to create a page.
 
 ### 12.2 Model options and decision
@@ -618,19 +621,19 @@ Two candidate data models were evaluated against the existing nested-set schema 
 | Dimension | Option A: `folder.doc_id` nullable FK on `kind = 'folder'` | Option B: allow `kind = 'doc'` nodes to have children |
 |---|---|---|
 | **Schema constraints** | Relax `workspace_doc_node_shape` for `kind = 'folder'` so `doc_id` is nullable. Keep `workspace_doc_node_leaf` (D2 guard), `parent_kind IN ('root', 'folder')`, `workspace_doc_node_one_place`, and `workspace_doc_node_folder_name` intact. Guard `workspace_doc_node_doc_fk` against cascading folder deletion (section 12.3). | Must drop `workspace_doc_node_leaf` (losing the D2 width-4 leaf guard), widen `parent_kind` to include `'doc'`, and either maintain two competing container kinds (`folder` and `doc`) or retire `folder` (breaking empty folders, `folder_name` uniqueness, and `/folders/*` routes). |
-| **Nested-set (`lft`/`rgt`)** | **Zero changes** to bounds, shifts, depth check (32), or `workspace_doc_node_ns`. Attaching or detaching a page on an existing folder is a single-row `UPDATE` with **no nested-set shift** (~1 ms vs ~400 ms at 10,000 docs). | Every doc can now have width > 2. Breaks leaf gap-close assumptions (`rgt - 2`) across `DocDelete`, `channel_move_docs_postgres.go`, `spl-workspace-docs-purge.func.sh`, and T3. |
-| **Caps (`doc_count`, `folder_count`)** | A folder-with-page counts as 1 folder (`folder_count <= 1,000`) AND 1 document (`doc_count <= 10,000`). Updating `workspace_doc_node_count` to count `doc_id IS NOT NULL` on `INSERT`, `DELETE`, and `UPDATE OF doc_id` keeps the owner's 10,000-doc cap exact. | `doc_count` counts every doc naturally, but `folder_count` no longer bounds container fanout unless replaced with a child-bearing trigger. |
-| **Move & drag-drop** | Existing `docNodeMoveSQL` (`DocNodeMoveAt`) moves a folder, its attached `doc_id`, and all children in one `UPDATE` unchanged. `canDrop` stays unambiguous: dropping onto a folder puts a node inside it; dropping onto a leaf doc stays a section drop (SPL-1892). | Every doc becomes a valid drop parent (`into`), colliding directly with SPL-1892 section drops onto a doc row (`useQtoTreeDrop.ts:47`) and mixing internal H2/H3 sections with child documents under one expand chevron in `QtoFileTree.vue`. |
+| **Nested-set (`lft`/`rgt`)** | **Zero changes** to bounds, shifts, depth check (32), or `workspace_doc_node_ns`. Attaching or detaching a page on an existing folder is a single-row `UPDATE` with **no nested-set shift** (avoiding the 364-487 ms range-renumbering write measured in section 3 at 10,000 docs). | Every doc can now have width > 2. Breaks leaf gap-close assumptions (`rgt - 2`) across `DocDelete`, `channel_move_docs_postgres.go`, `spl-workspace-docs-purge.func.sh`, and T3. |
+| **Caps (`doc_count`, `folder_count`)** | A folder-with-page counts as 1 folder (`folder_count <= 1,000`) AND 1 document (`doc_count <= 10,000`). Updating `workspace_doc_node_count` (INSERT/DELETE) plus a row-level `AFTER UPDATE OF doc_id` trigger keeps the owner's 10,000-doc cap exact. | `doc_count` counts every doc naturally, but `folder_count` no longer bounds container fanout unless replaced with a child-bearing trigger. |
+| **Move & drag-drop** | Existing `docNodeMoveSQL` (`DocNodeMoveAt`) moves a folder, its attached `doc_id`, and all children in one `UPDATE` unchanged. `canDrop` stays unambiguous: dropping onto a folder puts a node inside it; dropping onto a leaf doc stays a section drop (SPL-1892). Sibling before/after drops work across folders and docs in pure `lft` order (Q7 = A). | Every doc becomes a valid drop parent (`into`), colliding directly with SPL-1892 section drops onto a doc row (`useQtoTreeDrop.ts:47`) and mixing internal H2/H3 sections with child documents under one expand chevron in `QtoFileTree.vue`. |
 | **Delete (non-empty confirm)** | Clear separation: `DELETE /folders/{folder}` checks `child_folders > 0 OR subtree_docs > 0` (including the folder's own `doc_id`) and returns `409 folder_not_empty` unless `?recursive=1`; `DELETE /folders/{folder}/doc` detaches and deletes only the page, keeping the folder and its children. `DELETE /{doc}` refuses a folder's doc with `409 folder_doc_use_folder_route`. | `DELETE /{doc}` must grow its own non-empty confirmation + `?recursive=1` path, duplicating `DELETE /folders/{folder}`, and cannot easily distinguish "delete only the page body while keeping children" from "delete the whole subtree". |
 | **Search** | `DocSearch` (`wsdoc_hub.go:102`) and universal `SearchDocs` (`search_docs_postgres.go:95`) query `workspace_doc` / `workspace_doc_item` directly — folder pages are indexed and searchable with zero SQL changes. | Same for `workspace_doc` / `workspace_doc_item`. |
-| **Permissions & RLS** | `workspace_doc_acl` (`0192`) attaches to the folder `node_id` and inherits down `up.lft <= n.lft AND up.rgt >= n.rgt`, covering both the folder's own page and its descendants with one grant. `docNodeSelect` must guard against `0256` `human_lock` hiding a folder (see below); `PUT /{doc}/lock` refuses locking a folder's page (`403 folder_doc_unlockable`). | Same `workspace_doc_acl` inheritance, but `0256` `human_lock` on a parent `doc` hides the parent node in `docNodeSelect` (`n.doc_id IS NULL OR d.id IS NOT NULL`), stranding every unrestricted child document under it. |
+| **Permissions & RLS** | `workspace_doc_acl` (`0192`) attaches to the folder `node_id` and inherits down `up.lft <= n.lft AND up.rgt >= n.rgt`, covering both the folder's own page and its descendants with one grant. `docNodeSelect` guards against `0256` `human_lock` hiding a folder; `PUT /{doc}/lock` refuses locking a folder's page (`403 folder_doc_unlockable`, Q6 = A). | Same `workspace_doc_acl` inheritance, but `0256` `human_lock` on a parent `doc` hides the parent node in `docNodeSelect` (`n.doc_id IS NULL OR d.id IS NOT NULL`), stranding every unrestricted child document under it. |
 | **Export (`qto -> md -> wiki`)** | Folder `name` provides a guaranteed unique, case-insensitive path segment per parent (`<path>/index.md`), while `doc.title` holds the page heading. `ORDER BY lft` visits every folder-page before all its children. | `doc` nodes carry `name = ''`, so sibling container docs have no unique path segment for deterministic directory export. |
 
 **Decision: Option A (`folder.doc_id` nullable FK on `kind = 'folder'`).**
 
 Option A keeps every v1.0 invariant on `kind = 'doc'` intact, requires zero
-backfill, makes page attach/detach an O(1) shift-free write, keeps the WUI
-tree free of section-vs-child-doc chevron collisions, gives deterministic
+backfill, makes page attach/detach a shift-free single-row write, keeps the
+WUI tree free of section-vs-child-doc chevron collisions, gives deterministic
 unique folder path segments for export, and preserves `workspace_doc_acl`
 subtree inheritance.
 
@@ -651,9 +654,20 @@ subtree inheritance.
    `AND (n.doc_id IS NULL OR d.id IS NOT NULL)` to
    `AND (n.kind = 'folder' OR n.doc_id IS NULL OR d.id IS NOT NULL)` and
    returns `coalesce(d.id::text, '')` as `doc` (so even if a folder's doc
-   were restricted in SQL, the folder and its children remain visible). In
-   addition, `PUT /v1/workspace/doctree/{doc}/lock` refuses `restricted: true`
-   on a folder's page (`403 folder_doc_unlockable`).
+   were restricted in SQL, the folder and its children remain visible). Per
+   owner decision Q6 = A (`9e7ab705`), `PUT /v1/workspace/doctree/{doc}/lock`
+   refuses `restricted: true` on a folder's page (`403 folder_doc_unlockable`).
+4. **Channel move of a folder's page (`channel_move_plan_postgres.go` and
+   `channel_move_docs_postgres.go`).** A folder belongs to its source
+   workspace's directory tree and may hold children from other channels, so
+   a channel move MUST NOT strip the folder's page or close a width-2 gap on
+   a folder row. **Rule:** if any topic-linked document in a channel move
+   batch is attached to a `kind = 'folder'` node, both the plan check
+   (`channel_move_plan_postgres.go`) and the apply step
+   (`channel_move_docs_postgres.go`, defence-in-depth before deleting
+   anything) **refuse the move with named error `folder_doc_in_channel_move`**
+   (naming the folder id and doc id); the operator unlinks the topic or
+   detaches the page before retrying.
 
 ### 12.3 Migration (`csi-spl-rdb/src/sql/postgres/spool-hub/`)
 
@@ -667,7 +681,16 @@ so the next unclaimed number starts at `0347+`).
 Forward-only, one transaction, `SET LOCAL lock_timeout = '5s'`, **deploy-safe
 before the new hub takes traffic** (during `20_hub-build-deploy.yml`, old hub
 revisions continue deleting `kind = 'doc'` rows via `ON DELETE CASCADE`
-without error):
+without error). Note: PostgreSQL 16 forbids transition tables
+(`REFERENCING OLD/NEW TABLE`) on triggers with column lists (`OF doc_id`),
+and dropping `OF doc_id` would recurse on the root `doc_count` update; so
+`doc_id` attach/detach updates use a separate row-level `AFTER UPDATE OF
+doc_id ... FOR EACH ROW WHEN (OLD.doc_id IS DISTINCT FROM NEW.doc_id)`
+trigger. Verified verbatim on `postgres:16-alpine` (16.15) on top of
+`0165_workspace_doc_node.sql`: attach -> `doc_count/folder_count` 1/1,
+non-`doc_id` UPDATE -> 1/1, detach -> 0/1, promote -> 1/1, raw `DELETE FROM
+workspace_doc` on a folder page -> refused (`workspace_doc_node_folder_doc_fk`),
+`DELETE FROM tenants` -> 0 nodes, 0 docs.
 
 ```sql
 SET LOCAL lock_timeout = '5s';
@@ -681,8 +704,8 @@ ALTER TABLE workspace_doc_node ADD CONSTRAINT workspace_doc_node_shape CHECK (
      AND name = '' AND title = '' AND description = '')
 );
 
--- 2. Count every node with doc_id IS NOT NULL toward doc_count (INSERT,
---    DELETE, and UPDATE OF doc_id) so the 10,000 cap includes folder pages.
+-- 2. Count every node with doc_id IS NOT NULL toward doc_count on INSERT
+--    and DELETE so the 10,000 cap includes folder pages.
 CREATE OR REPLACE FUNCTION workspace_doc_node_count() RETURNS trigger
     LANGUAGE plpgsql AS $$
 BEGIN
@@ -696,7 +719,7 @@ BEGIN
                   FROM workspace_doc_node_new GROUP BY tenant_id) c
          WHERE r.tenant_id = c.tenant_id AND r.kind = 'root'
            AND (c.docs > 0 OR c.folders > 0);
-    ELSIF TG_OP = 'DELETE' THEN
+    ELSE
         UPDATE workspace_doc_node r
            SET doc_count    = r.doc_count    - c.docs,
                folder_count = r.folder_count - c.folders
@@ -706,27 +729,38 @@ BEGIN
                   FROM workspace_doc_node_old GROUP BY tenant_id) c
          WHERE r.tenant_id = c.tenant_id AND r.kind = 'root'
            AND (c.docs > 0 OR c.folders > 0);
-    ELSE -- UPDATE OF doc_id (attach or detach a folder page; root lock held)
-        UPDATE workspace_doc_node r
-           SET doc_count = r.doc_count + c.delta
-          FROM (SELECT n.tenant_id,
-                       (count(*) FILTER (WHERE n.doc_id IS NOT NULL AND o.doc_id IS NULL)
-                      - count(*) FILTER (WHERE o.doc_id IS NOT NULL AND n.doc_id IS NULL))::integer AS delta
-                  FROM workspace_doc_node_new n
-                  JOIN workspace_doc_node_old o ON o.id = n.id
-                 GROUP BY n.tenant_id) c
-         WHERE r.tenant_id = c.tenant_id AND r.kind = 'root' AND c.delta <> 0;
     END IF;
     RETURN NULL;
 END $$;
 
-CREATE TRIGGER workspace_doc_node_count_upd
-    AFTER UPDATE OF doc_id ON workspace_doc_node
-    REFERENCING OLD TABLE AS workspace_doc_node_old
-                NEW TABLE AS workspace_doc_node_new
-    FOR EACH STATEMENT EXECUTE FUNCTION workspace_doc_node_count();
+-- 3. Track attach (NULL -> uuid) and detach (uuid -> NULL) on doc_id via a
+--    separate row-level trigger (PostgreSQL forbids transition tables on
+--    triggers with column lists; OF doc_id + WHEN prevents recursion on
+--    root doc_count updates and skips unrelated column updates).
+CREATE FUNCTION workspace_doc_node_count_doc_upd() RETURNS trigger
+    LANGUAGE plpgsql AS $$
+DECLARE
+    v_delta integer := CASE
+        WHEN NEW.doc_id IS NOT NULL AND OLD.doc_id IS NULL THEN 1
+        WHEN OLD.doc_id IS NOT NULL AND NEW.doc_id IS NULL THEN -1
+        ELSE 0
+    END;
+BEGIN
+    IF v_delta <> 0 THEN
+        UPDATE workspace_doc_node
+           SET doc_count = doc_count + v_delta
+         WHERE tenant_id = NEW.tenant_id AND kind = 'root';
+    END IF;
+    RETURN NULL;
+END $$;
 
--- 3. Prevent deleting a workspace_doc while a folder node still points to it
+CREATE TRIGGER workspace_doc_node_count_doc_upd
+    AFTER UPDATE OF doc_id ON workspace_doc_node
+    FOR EACH ROW
+    WHEN (OLD.doc_id IS DISTINCT FROM NEW.doc_id)
+    EXECUTE FUNCTION workspace_doc_node_count_doc_upd();
+
+-- 4. Prevent deleting a workspace_doc while a folder node still points to it
 --    (stops ON DELETE CASCADE from destroying a folder row or corrupting
 --    bounds). Deleting the tenant itself (cascade from tenants) still passes
 --    because the tenants row is already deleted before child cascades run.
@@ -749,7 +783,7 @@ CREATE TRIGGER workspace_doc_guard_folder_delete
     BEFORE DELETE ON workspace_doc
     FOR EACH ROW EXECUTE FUNCTION workspace_doc_guard_folder_delete();
 
--- 4. Parity assertion: root doc_count matches doc_id IS NOT NULL per tenant.
+-- 5. Parity assertion: root doc_count matches doc_id IS NOT NULL per tenant.
 DO $$
 DECLARE
     v_bad text;
@@ -768,14 +802,16 @@ END $$;
 
 #### 12.3.2 Optional follow-up hardening migration (after B2 and B5 are live on dev and prd)
 
-Once every writer (`DocDelete`, `DocFolderDelete`, `channel_move_docs`, and
-`spl-workspace-docs-purge`) deletes `workspace_doc_node` rows (or clears
-`folder.doc_id`) before deleting `workspace_doc`, a second additive migration
-`0NNM_workspace_doc_node_doc_fk_no_action.sql` may replace
+Once every writer (`DocDelete`, `DocFolderDelete`, `channel_move_docs` refusing
+folder docs per invariant #4, and `spl-workspace-docs-purge`) handles
+`workspace_doc_node` before deleting `workspace_doc`, a second additive
+migration `0NNM_workspace_doc_node_doc_fk_no_action.sql` may replace
 `workspace_doc_node_doc_fk` (`ON DELETE CASCADE` -> `ON DELETE NO ACTION`)
 and drop `workspace_doc_guard_folder_delete`, making the FK itself the sole
-guard for both `folder` and `doc` nodes (`NO ACTION` is checked at statement
-end, so `DELETE FROM tenants` continues to cascade cleanly).
+guard for both `folder` and `doc` nodes. Measured on `postgres:16-alpine`
+(16.15): raw `DELETE FROM workspace_doc` is refused with `23503`, while
+`DELETE FROM tenants` cascades cleanly to 0 nodes and 0 docs; B6's test
+(T13b) must assert both on PostgreSQL 16.
 
 #### 12.3.3 Backfill and existing folder behaviour
 
@@ -784,7 +820,9 @@ end, so `DELETE FROM tenants` continues to cascade cleanly).
   `count(*) FILTER (WHERE doc_id IS NOT NULL)`.
 - **Existing folders:** behave identically to today (plain directory: click
   selects and expands, no document shown) until a user attaches a page via
-  **Add page** (`POST /v1/workspace/doctree/folders/{folder}/doc`).
+  **Add page** (`POST /v1/workspace/doctree/folders/{folder}/doc`) or promotes
+  an existing first child document via **Promote first doc to page**
+  (`POST /v1/workspace/doctree/folders/{folder}/promote-doc`, Q3 = A).
 - **RLS:** no new table is added; `workspace_doc_node`, `workspace_doc`,
   `workspace_doc_item`, `workspace_doc_rev_log`, and `workspace_doc_acl`
   keep their existing RLS policies (`0157`, `0165`, `0191`, `0192`, `0256`).
@@ -796,42 +834,52 @@ end, so `DELETE FROM tenants` continues to cascade cleanly).
 All read routes require `docs.read`; all write routes require `docs.write`
 (and `repoDocsWriter` when `?fs=repo`). Existing doc content routes
 (`GET/PATCH /{doc}`, `items`, `children`, `subtree`, `grid`, `images`,
-`media`, `assets`, `topic`) work unchanged on a folder's `doc_id`.
+`media`, `assets`, `topic`) work unchanged on a folder's `doc_id`. Items
+marked **(new in B3)** are new routes or new parameters/fields not present
+on `origin/master` (`042ede1521`).
 
 | Route | Request / Query | Success | Refusals (4xx) |
 |---|---|---|---|
-| `GET /v1/workspace/doctree/nodes` | `?parent=` (none = root), `?order=name\|tree` (default today's folders-first `lft`; `tree` = pure `lft` order) | `200 {parent, nodes: [{id, kind, name, title, description, doc, child_count}]}` — for a folder with a page, `doc` is its `<doc_uuid>`, `title` is `COALESCE(NULLIF(d.title, ''), n.title)`, `description` is `COALESCE(NULLIF(d.description, ''), n.description)`. Plain folder keeps `doc: ""`. | `400 parent_is_document`, `400 bad_query`, `404 not_found` |
-| `GET /v1/workspace/doctree/nodes/{node}/subtree` | `?limit=` (optional, max 11,001) | `200 {nodes: [{id, parent_id, kind, name, title, description, doc, lft, rgt, depth}]}` in strict `ORDER BY lft` (parent-before-child order for export). | `404 not_found` |
-| `POST /v1/workspace/doctree/folders` | `{parent?, name, title?, description?, with_doc?: bool, doc_title?, doc_description?}` | `with_doc` false/absent: `201 {id, kind: "folder", name, parent, doc: ""}`. `with_doc: true`: creates folder + `workspace_doc` + root item in ONE transaction -> `201 {id, kind: "folder", name, parent, doc, root, rev: 1}`. | `400 bad_request` (lengths, or `doc_title`/`doc_description` when `with_doc` is false), `400 parent_is_document`, `404 not_found`, `409 name_taken`, `409 folder_cap_reached`, `409 doc_cap_reached`, `409 depth` |
-| `POST /v1/workspace/doctree/folders/{folder}/doc` | `{title?, description?}` (`title` defaults to `folder.title \|\| folder.name`; `description` defaults to `folder.description`) | Attaches a new `workspace_doc` to an existing plain folder (no nested-set shift) -> `201 {folder, doc, root, rev: 1, title}`. | `400 bad_request`, `404 not_found`, `409 folder_already_has_doc`, `409 doc_cap_reached`, `422 refused` (node is root or doc) |
-| `DELETE /v1/workspace/doctree/folders/{folder}/doc` | `?rev=` (optional doc rev precondition, `0` = none) | Detaches `doc_id = NULL` and deletes `workspace_doc` (items, rev log, media cascade); folder, children, and bounds stay untouched -> `200 {folder, doc, rev, deleted: true}`. | `400 bad_query`, `404 not_found` (missing folder or folder has no page), `412 stale_rev`, `422 refused` (not a folder) |
+| `GET /v1/workspace/doctree/nodes` | `?parent=` (none = root), `?order=tree\|folders-first` **(new in B3)** — default **`tree`** (pure `lft` order, mixing folder-pages and leaf docs per Q7 = A; `folders-first` optional for legacy callers) | `200 {parent, nodes: [{id, kind, name, title, description, doc, child_count}]}` — for a folder with a page, `doc` is its `<doc_uuid>`, `title` is `COALESCE(NULLIF(d.title, ''), n.title)`, `description` is `COALESCE(NULLIF(d.description, ''), n.description)`. Plain folder keeps `doc: ""`. | `400 parent_is_document`, `400 bad_query`, `404 not_found` |
+| `GET /v1/workspace/doctree/nodes/{node}/subtree` **(new in B3)** | `?limit=` (optional, max 11,001; specified in v1.0 §7, not yet mounted in `routeDocTree` at `042ede1521`; required by §12.4.3 exporter) | `200 {nodes: [{id, parent_id, kind, name, title, description, doc, lft, rgt, depth}]}` in strict `ORDER BY lft` (parent-before-child order for export). | `404 not_found` |
+| `POST /v1/workspace/doctree/folders` | `{parent?, name, title?, description?, with_doc?: bool, doc_title?, doc_description?}` (`with_doc`, `doc_title`, `doc_description` **new in B3**) | `with_doc` false/absent: `201 {id, kind: "folder", name, parent, doc: ""}`. `with_doc: true`: creates folder + `workspace_doc` (`title = doc_title \|\| title \|\| name`, synced by default per Q1 = A) + root item in ONE transaction -> `201 {id, kind: "folder", name, parent, doc, root, rev: 1}`. | `400 bad_request` (lengths, or `doc_title`/`doc_description` when `with_doc` is false), `400 parent_is_document`, `404 not_found`, `409 name_taken`, `409 folder_cap_reached`, `409 doc_cap_reached`, `409 depth` |
+| `POST /v1/workspace/doctree/folders/{folder}/doc` **(new in B3)** | `{title?, description?}` (`title` defaults to `folder.title \|\| folder.name`; `description` defaults to `folder.description`) | Attaches a new `workspace_doc` to an existing plain folder (no nested-set shift) -> `201 {folder, doc, root, rev: 1, title}`. | `400 bad_request`, `404 not_found`, `409 folder_already_has_doc`, `409 doc_cap_reached`, `422 refused` (node is root or doc) |
+| `POST /v1/workspace/doctree/folders/{folder}/promote-doc` **(new in B3, Q3 = A)** | `{doc_id?}` (optional; defaults to the folder's first direct `kind = 'doc'` child in `lft` order) | In ONE transaction under the root lock: deletes that child leaf node, closes its width-2 gap, and sets `folder.doc_id = child.doc_id` (net `doc_count` delta = 0; preserves the exact `doc_id`, items, rev log, media, and topic links) -> `200 {folder, doc, removed_node}`. | `404 not_found` (folder missing or no direct child doc), `409 folder_already_has_doc`, `422 refused` (target is not a direct `kind = 'doc'` child, or node is not a folder) |
+| `DELETE /v1/workspace/doctree/folders/{folder}/doc` **(new in B3)** | `?rev=` (optional doc rev precondition, `0` = none) | Detaches `doc_id = NULL` and deletes `workspace_doc` (items, rev log, media cascade); folder, children, and bounds stay untouched -> `200 {folder, doc, rev, deleted: true}`. | `400 bad_query`, `404 not_found` (missing folder or folder has no page), `412 stale_rev`, `422 refused` (not a folder) |
+| `PATCH /v1/workspace/doctree/folders/{folder}` | `{name?, title?, description?}` (updated for Q1 = A) | Updates folder fields. Per **Q1 = A (`d846e392`)**: when `name` changes on a folder with an attached `doc_id` and `old doc.title == old folder.name`, also updates `workspace_doc.title` to the new `name` (in the same tx, bumping `doc.rev`); when `doc.title` was deliberately changed away from `folder.name`, leaves `doc.title` untouched -> `200 {id, name?, doc_title_synced?: bool}`. | `400 bad_request`, `404 not_found`, `409 name_taken`, `422 refused` |
+| `PATCH /v1/workspace/doctree/{doc}` | `{title, rev}` (updated for Q1 = A) | Renames `workspace_doc.title`. Per **Q1 = A (`d846e392`)**: when `doc` is attached to a folder and `old doc.title == folder.name`, also updates `folder.name` if `length(new title) <= 255` and no sibling folder holds `lower(new title)`; otherwise updates `doc.title` only (unlinking them) -> `200 {rev, title, folder_name_synced?: bool}`. | `400 bad_request`, `404 not_found`, `412 stale_rev` |
 | `DELETE /v1/workspace/doctree/folders/{folder}` | `?recursive=1` | Counts `folders` (descendant folders, excluding self), `documents` (all subtree nodes with `doc_id IS NOT NULL`, including the folder's own page), and `has_own_doc`. Deletes all subtree nodes, closes gap `rgt - lft + 1`, then deletes all collected `workspace_doc` rows -> `200 {id, deleted: true, folders, documents}`. | `404 not_found`, `409 folder_not_empty {folders, documents, has_own_doc}` when `!recursive && (folders > 0 \|\| documents > 0)` (including an otherwise-empty folder that has its own page!), `422 refused` |
 | `DELETE /v1/workspace/doctree/{doc}` | `?rev=` | Deletes a `kind = 'doc'` node, closes gap of 2, deletes `workspace_doc` -> `200 {rev, doc, deleted: true}`. | `404 not_found`, `409 folder_doc_use_folder_route` (when `doc` is attached to a folder), `412 stale_rev` |
-| `GET /v1/workspace/doctree/{doc}` | — | Existing `docTreeHead` gains `folder_id` (`""` for a leaf doc, `<folder_node_id>` when attached to a folder). | `404 not_found` |
-| `PUT /v1/workspace/doctree/{doc}/lock` | `{restricted, rev}` | Unchanged for leaf docs. | `403 folder_doc_unlockable` when `restricted: true` and `doc` belongs to a folder |
+| `GET /v1/workspace/doctree/{doc}` | — | Existing `docTreeHead` gains `folder_id` **(new in B3)** (`""` for a leaf doc, `<folder_node_id>` when attached to a folder). | `404 not_found` |
+| `PUT /v1/workspace/doctree/{doc}/lock` | `{restricted, rev}` | Unchanged for leaf docs. | `403 folder_doc_unlockable` when `restricted: true` and `doc` belongs to a folder (Q6 = A) |
 
 **CLI (`csi-spl-api/src/go/spool-hub-api/cmd/spool/doctree.go`):**
 - `spool doctree folder --name n [--parent id] [--with-doc] [--title t] [--description d]`
 - `spool doctree folder-doc-add <folder-id> [--title t] [--description d]`
 - `spool doctree folder-doc-delete <folder-id> [--rev n]`
+- `spool doctree folder-promote <folder-id> [--doc id]` (Q3 = A; also run over the existing interim-convention wiki import once B3 ships)
 
-#### 12.4.2 WUI (`csi-spl-wui/src/components/workspace-docs/` and `composables/`)
+#### 12.4.2 WUI (`csi-spl-wui/src/components/workspace-docs/`, `UiFileTree.vue`, `uiIcons.ts`, and `composables/`)
 
-1. **Clicking vs expanding (`QtoFileTree.vue`, `UiFileTree.vue`, `useQtoTreeFolders.ts`)**:
-   - A folder with `n.doc !== ''` keeps `key: f:<id>`, `kind: 'folder'`, `expandable: n.child_count > 0`, displays a distinct page-folder icon (and `data-has-doc="true"` for tests), and shows `active: true` whenever `props.active === n.doc && !activeItem.value`.
+1. **Clicking vs expanding (`QtoFileTree.vue`, `UiFileTree.vue`, `uiIcons.ts`, `useQtoTreeFolders.ts`)**:
+   - `UiFileTree.vue` adds optional `hasDoc?: boolean` to `FileTreeRow` (lines 71-87) and renders `:data-has-doc="row.hasDoc ? 'true' : undefined"` beside `data-key` / `data-kind` (lines 37-40).
+   - `uiIcons.ts` adds a `folder-doc` glyph (alongside `folder` at line 434) so a folder carrying its own page is visually distinct from a plain folder.
+   - A folder with `n.doc !== ''` keeps `key: f:<id>`, `kind: 'folder'`, `hasDoc: true`, `icon: 'folder-doc'`, `expandable: n.child_count > 0`, and shows `active: true` whenever `props.active === n.doc && !activeItem.value`.
    - Clicking the **chevron** (`@toggle`) expands or collapses its child folders and child documents without changing the open document. Right/Left arrow keys expand/collapse per WAI-ARIA.
    - Clicking the **folder row** (`@select` on `f:<id>`):
      - If `n.doc` is empty (`""`): keeps today's `pickFolder` behaviour (selects current folder for `+ New document` and expands children).
      - If `n.doc` is set: sets `folder.value = n.id`, clears `folderPicked`, and emits `open(n.doc, '')` so the folder's document opens in the right pane; its children remain expandable via the chevron.
+   - **Wiki order & drag-drop (Q7 = A)**: the tree renders each folder's children in the exact pure-`lft` order `/nodes` returns (folder-pages and leaf docs interleaved). `useQtoTreeDrop.ts:104` (`canDrop`) drops the same-kind check so any folder or document can drag `before`/`after` any sibling node in the same parent (still refusing drops of a folder into its own subtree and keeping SPL-1892 section drops scoped to their own document).
    - **Phone drill-down (`<= 820 px`)**: tapping a folder-with-page that has children drills into `?in=f:<id>`, and `WorkspaceDocsPage.vue` shows the header `Edit` button (`ws-docs-drill-open`) whenever the drilled folder has `n.doc` (tapping it opens `n.doc`). Tapping an empty folder-with-page (`child_count === 0`) opens `n.doc` directly.
    - **Reveal (`useQtoTreeFolders.ts`)**: `revealDoc(doc)` distinguishes `n.kind === 'folder' && n.doc === doc` (expands ancestors up to `/`, leaving the folder itself in its current open/closed state) from `n.kind === 'doc' && n.doc === doc`. `folderOfDoc` and `nodeOfDoc` check `n.kind` so drag-and-drop (`useQtoTreeDrop.ts`) treats folder-pages as folders, never leaf docs.
-2. **Create "folder with page" & context menu (`WorkspaceDocNewDialog.vue`, `QtoFileTree.vue`, `useQtoTreeEdits.ts`)**:
-   - The New Folder dialog (`WorkspaceDocNewDialog.vue` with `folder` prop) adds a checkbox **"Create with a page"** (`withDoc`, i18n key across all locales). When checked, it calls `POST /folders` with `with_doc: true`, seeds the starter outline (`seedStarterDoc`), refreshes `nodes` and `docs`, and opens the new folder's page.
+2. **Create "folder with page", promote, & context menu (`WorkspaceDocNewDialog.vue`, `QtoFileTree.vue`, `useQtoTreeEdits.ts`)**:
+   - The New Folder dialog (`WorkspaceDocNewDialog.vue` with `folder` prop) adds a checkbox **"Create with a page"** (`withDoc`, **unchecked by default per Q2 = A**, i18n key across all locales). When checked, it calls `POST /folders` with `with_doc: true`, seeds the starter outline (`seedStarterDoc`), refreshes `nodes` and `docs`, and opens the new folder's page.
    - A folder's context menu (`MENUS.folder`):
-     - Plain folder (`n.doc === ''`): adds **Add page** (`POST /folders/{folder}/doc`, seeds starter outline, opens the page).
+     - Plain folder (`n.doc === ''`): adds **Add page** (`POST /folders/{folder}/doc`, seeds starter outline, opens the page) and, when the folder has at least one direct child document (or `child_count > 0`), **Promote first doc to page** (`POST /folders/{folder}/promote-doc`, refreshes `nodes` and opens the promoted page, Q3 = A).
      - Folder with page (`n.doc !== ''`): adds **Open page**, **Copy link**, **Copy as text**, **Copy as Markdown**, **Open in new tab**, and **Remove page** (confirmed -> `DELETE /folders/{folder}/doc?rev=`, keeps folder and children, updates `nodes` and `docs`).
    - Deleting a folder (`removeFolder`): reads `has_own_doc` from `409 folder_not_empty` so the confirmation dialog states when the folder's own page will also be deleted before sending `?recursive=1`.
-3. **Namespaces and TOC interaction**: see the namespaces spec (separate lane) for how a namespace root and its table-of-contents doc interact with folder-pages in the explorer.
+   - Renaming a folder or its page refreshes both `nodesAt` and `docs` so Q1 = A name/title sync reflects immediately without reload.
+3. **Namespaces and TOC interaction**: see the namespaces spec (separate lane) for how a namespace root and its table-of-contents doc interact with folder-pages in the explorer (Q5 settled by owner `65ffdbb6`: a namespace opens on its outline; folder-as-document is for `kind = 'folder'` nodes).
 
 #### 12.4.3 Export (`qto -> md -> wiki`, docs-move epic)
 
@@ -841,11 +889,11 @@ All read routes require `docs.read`; all write routes require `docs.write`
    - The exported file uses the existing `spool doctree export` + `spl-doctree-md.py compose` pipeline and carries the standard generated-from stamp naming `doc_id`.
    - A plain folder (`doc_id IS NULL`) creates directory `<root>/a/b/` with no `index.md`.
 2. **Markdown / Qto -> Wiki (parent page mapping)**:
-   - The exporter reads `GET /v1/workspace/doctree/nodes/{root}/subtree` in strict `ORDER BY lft` (pre-order depth-first walk: every parent is guaranteed to appear before all of its descendants).
+   - The exporter reads `GET /v1/workspace/doctree/nodes/{root}/subtree` in strict `ORDER BY lft` (pre-order depth-first walk: every parent is guaranteed to appear before all of its descendants, and siblings appear in exact wiki order per Q7 = A).
    - **Folder with page (`kind = 'folder', doc_id IS NOT NULL`)**: creates/updates a **wiki parent page** (title = `doc.title`, body = exported Markdown converted to wiki format) and records its `wiki_page_id`. Every direct child (both child folders and child leaf docs) is published with `parent_id = wiki_page_id`.
    - **Leaf doc (`kind = 'doc'`)**: creates/updates a **wiki leaf page** under its parent folder's `wiki_page_id`.
-   - **Plain folder (`kind = 'folder', doc_id IS NULL`)**: handled per Open Question 4 (either a lightweight container wiki page with children list, or refused at wiki-publish preflight until a page is attached).
-   - **Retiring the interim convention**: once folder-as-document ships, the interim convention (a folder's first child document standing for the folder) is retired; see Open Question 3 for promoting existing interim trees.
+   - **Plain folder (`kind = 'folder', doc_id IS NULL`)**: per **Q4 = A (`9e7ab705`)**, creates/updates a lightweight container wiki page titled with `folder.title || folder.name` containing a children list so child pages preserve their hierarchy.
+   - **Retiring the interim convention (Q3 = A)**: once B3 ships, run `spool doctree folder-promote` over the existing interim-convention wiki import to convert each folder's first child document into the folder's own page, retiring the interim convention.
    - **Publish targets and namespace rules**: see the namespaces spec (separate lane).
 
 ### 12.5 Tests and build rows
@@ -857,11 +905,11 @@ tests run on Chrome against the generated mock bundle (`pnpm run test:e2e`).
 
 | id | layer / file | what it proves (including red controls) |
 |---|---|---|
-| **T12 store** | Postgres (`internal/store/workspace_doc_folder_doc_test.go`, `workspace_doc_node_edit_test.go`, `workspace_docs_kinds_test.go`) | (a) `DocFolderCreate(with_doc=true)` creates folder + doc + root item, increments `doc_count` and `folder_count` by 1, `_ns` clean. (b) `DocFolderDocAttach` sets `doc_id`, increments `doc_count` by 1, leaves `folder_count` and every `lft`/`rgt` identical; second attach returns `ErrDocFolderAlreadyHasDoc`. (c) `DocFolderDocDelete` sets `doc_id = NULL`, deletes doc + items + rev log, decrements `doc_count` by 1, leaves folder + children + bounds identical; stale rev -> `ErrDocStale`. (d) `DocDelete` on a folder's doc returns `ErrDocFolderDocUseFolderRoute` and leaves folder intact. (e) Cap at 10,000 + concurrency race at 9,999 (leaf create vs folder attach -> 1 commit, 1 `ErrDocCapReached`). (f) `DocFolderDelete` without `recursive` on an empty folder WITH a page returns `DocFolderNotEmptyError{Folders: 0, Documents: 1, HasOwnDoc: true}`; recursive delete removes the folder's own doc + descendant folder docs + leaf docs, closes gap, updates both counters. (g) Move folder-with-page left & right preserves `doc_id` and children. (h) **Red control (cascade guard)**: raw `DELETE FROM workspace_doc` on a folder's doc is refused (`workspace_doc_node_folder_doc_fk`); `DELETE FROM tenants` still succeeds cleanly. (i) `0256` `human_lock` resilience: `DocNodes` still returns a folder (with `doc: ""`) even if its doc is hidden by RLS. (j) `0192` `workspace_doc_acl` grant on folder covers folder's own doc and descendants. (k) `DocSearch` and `SearchDocs` return hits from a folder's page. (l) `channel_move_docs` handles a workspace containing folder-with-page rows without corrupting bounds. |
-| **T13 migration** | Postgres (`csi-spl-orc/src/bash/tests/workspace-doc-node.tst.sh`) | Applies `0NNN_workspace_doc_node_folder_doc.sql` onto a tree with existing plain folders and docs; verifies `doc_count` parity assertion passes, existing folders keep `doc_id = NULL`, attach/detach updates `doc_count`, and raw `DELETE FROM workspace_doc` of a folder's doc fails (**red control**). |
-| **T14 hub + CLI** | Go (`internal/hub/wsdoc_folder_doc_test.go`, `cmd/spool/doctree_test.go`) | Every section 12.4.1 route and 4xx code (`400`, `403 folder_doc_unlockable`, `404`, `409 folder_already_has_doc`, `409 folder_not_empty` with `has_own_doc`, `409 folder_doc_use_folder_route`, `409 doc_cap_reached`, `412 stale_rev`, `422`); `docs.read` refused on writes; `GET /{doc}` returns `folder_id`; `GET /nodes` returns `doc` on folder; `GET /nodes/{node}/subtree` returns `lft` order; CLI `--check` and hub round-trip for `folder --with-doc`, `folder-doc-add`, `folder-doc-delete`. |
-| **T15 WUI e2e** | Chrome mock bundle (`csi-spl-wui/tests/e2e/qto-folder-as-doc.test.mjs`) | (a) Clicking a plain folder expands it and does not change the open doc. (b) Clicking a folder-with-page opens its page in the right pane; clicking its chevron expands/collapses children independently. (c) Creating a folder with "Create with a page" creates both and opens the page. (d) Folder context menu "Add page" attaches and opens a page; "Remove page" confirms, detaches it, and preserves children. (e) Deleting an empty folder with a page shows the confirmation naming its own page before `?recursive=1`. (f) Phone viewport (`<= 820 px`): drilling into a folder-with-page shows the header `Edit` button and opens the page. (g) `i18n-parity`, `i18n-no-raw-text`, and `i18n-untranslated` stay green. |
-| **T16 export** | Bash (`csi-spl-orc/src/bash/tests/doctree-export-md.tst.sh`, `spl-workspace-docs-purge.tst.sh`) | Exporting a folder-with-page writes `<dir>/index.md` with children under `<dir>/` in `lft` parent-before-child order; `do_spl_workspace_docs_purge` purges a workspace containing folder-with-page rows cleanly without tripping the cascade guard. |
+| **T12 store** | Postgres (`internal/store/workspace_doc_folder_doc_test.go`, `workspace_doc_node_edit_test.go`, `workspace_docs_kinds_test.go`, `channel_move_docs_postgres_test.go`) | (a) `DocFolderCreate(with_doc=true)` creates folder + doc + root item, increments `doc_count` and `folder_count` by 1, `_ns` clean. (b) `DocFolderDocAttach` sets `doc_id`, increments `doc_count` by 1, leaves `folder_count` and every `lft`/`rgt` identical; second attach returns `ErrDocFolderAlreadyHasDoc`. (c) `DocFolderDocPromote` (Q3 = A) promotes the first direct `kind = 'doc'` child (or specified `doc_id`) onto a plain folder in one tx: removes leaf node, closes width-2 gap, preserves `doc_id` and items, net `doc_count` delta = 0, `_ns` clean; refuses already-has-doc and non-child targets. (d) `DocFolderDocDelete` sets `doc_id = NULL`, deletes doc + items + rev log, decrements `doc_count` by 1, leaves folder + children + bounds identical; stale rev -> `ErrDocStale`. (e) `DocDelete` on a folder's doc returns `ErrDocFolderDocUseFolderRoute` and leaves folder intact. (f) Q1 = A name/title sync: renaming folder updates `doc.title` while matching; renaming doc updates `folder.name` while matching; deliberately setting a different `doc.title` unlinks them. (g) Cap at 10,000 + concurrency race at 9,999 (leaf create vs folder attach -> 1 commit, 1 `ErrDocCapReached`). (h) `DocFolderDelete` without `recursive` on an empty folder WITH a page returns `DocFolderNotEmptyError{Folders: 0, Documents: 1, HasOwnDoc: true}`; recursive delete removes the folder's own doc + descendant folder docs + leaf docs, closes gap, updates both counters. (i) Move folder-with-page left & right preserves `doc_id` and children; `DocNodes` default order returns pure `lft` order mixing folders and docs (Q7 = A). (j) **Red control (cascade guard)**: raw `DELETE FROM workspace_doc` on a folder's doc is refused (`workspace_doc_node_folder_doc_fk`); `DELETE FROM tenants` still succeeds cleanly. (k) `0256` `human_lock` resilience (`DocNodes` still lists folder with `doc: ""`), `0192` `workspace_doc_acl` grant on folder covers folder's own doc and descendants, `DocSearch` and `SearchDocs` hit folder pages. (l) **Channel move rule (invariant #4)**: a channel move whose topic links a folder's own page is refused in both plan and apply with `folder_doc_in_channel_move`, leaving `<SRC>`'s folder, page, children, and bounds unchanged. |
+| **T13 migration** | Postgres (`csi-spl-orc/src/bash/tests/workspace-doc-node.tst.sh`) | Applies the real `0NNN_workspace_doc_node_folder_doc.sql` file on PostgreSQL 16 onto a tree with existing plain folders and docs; asserts `doc_count` parity check passes, existing folders keep `doc_id = NULL`, attach -> `doc_count/folder_count` 1/1, UPDATE of non-`doc_id` columns -> 1/1, detach -> 0/1, promote -> 1/1, raw `DELETE FROM workspace_doc` of a folder's page fails with `workspace_doc_node_folder_doc_fk` and leaves folder intact (**red control**), and `DELETE FROM tenants` cascades to 0 nodes and 0 docs. **T13b (B6)** applies `0NNM_workspace_doc_node_doc_fk_no_action.sql` on PostgreSQL 16 and proves raw `DELETE FROM workspace_doc` fails (`23503`) while `DELETE FROM tenants` cascades cleanly to 0 nodes and 0 docs. |
+| **T14 hub + CLI** | Go (`internal/hub/wsdoc_folder_doc_test.go`, `cmd/spool/doctree_test.go`) | Every section 12.4.1 route and 4xx code (`400`, `403 folder_doc_unlockable`, `404`, `409 folder_already_has_doc`, `409 folder_not_empty` with `has_own_doc`, `409 folder_doc_use_folder_route`, `409 doc_cap_reached`, `412 stale_rev`, `422`); `docs.read` refused on writes; `GET /{doc}` returns `folder_id`; `GET /nodes` defaults to pure `lft` order (`?order=tree|folders-first`) and returns `doc` on folder; `GET /nodes/{node}/subtree` returns `lft` order; `POST /folders/{folder}/promote-doc`; Q1 = A sync on `PATCH /folders/{folder}` and `PATCH /{doc}`; CLI `--check` and hub round-trip for `folder --with-doc`, `folder-doc-add`, `folder-doc-delete`, `folder-promote`. |
+| **T15 WUI e2e** | Chrome mock bundle (`csi-spl-wui/tests/e2e/qto-folder-as-doc.test.mjs`) | (a) Clicking a plain folder expands it and does not change the open doc. (b) Clicking a folder-with-page (`[data-has-doc="true"]`, `folder-doc` icon) opens its page in the right pane; clicking its chevron expands/collapses children independently. (c) New Folder dialog defaults "Create with a page" unchecked (Q2 = A); checking it creates both and opens the page. (d) Folder context menu "Add page" attaches and opens a page; "Promote first doc to page" promotes a plain folder's first child doc (Q3 = A); "Remove page" confirms, detaches it, and preserves children. (e) Deleting an empty folder with a page shows the confirmation naming its own page before `?recursive=1`. (f) Mixed folder/doc order (`lft`) and drag-reorder across a folder and a leaf doc sibling (Q7 = A). (g) Phone viewport (`<= 820 px`): drilling into a folder-with-page shows the header `Edit` button and opens the page. (h) `i18n-parity`, `i18n-no-raw-text`, and `i18n-untranslated` stay green. |
+| **T16 export** | Bash (`csi-spl-orc/src/bash/tests/doctree-export-md.tst.sh`, `spl-workspace-docs-purge.tst.sh`) | Exporting a folder-with-page writes `<dir>/index.md` with children under `<dir>/` in `lft` parent-before-child order (and container stub for plain folders per Q4 = A); `do_spl_workspace_docs_purge` purges a workspace containing folder-with-page rows cleanly without tripping the cascade guard. |
 
 #### 12.5.2 Build rows (disjoint file sets)
 
@@ -872,18 +920,22 @@ bundle in parallel with B3 once the section 12.4.1 contract is settled):
 | Row | Area | Disjoint file set | Depends on | Tests |
 |---|---|---|---|---|
 | **B1** | `rdb` | `csi-spl-rdb/src/sql/postgres/spool-hub/0NNN_workspace_doc_node_folder_doc.sql` (number claimed via `do_rdb_migration_next`), `csi-spl-orc/src/bash/tests/workspace-doc-node.tst.sh` | — | T13 (`PRE_PUSH_TIER=full`) |
-| **B2** | `store` | `csi-spl-api/src/go/spool-hub-api/internal/store/{workspace_doc_nodes.go,workspace_doc_node_edit.go,workspace_docs_kinds.go,wsdoc_hub.go,channel_move_docs_postgres.go,workspace_doc_folder_doc_test.go,workspace_doc_node_edit_test.go,workspace_docs_kinds_test.go}` | B1 | T12 (`PRE_PUSH_TIER=full`) |
+| **B2** | `store` | `csi-spl-api/src/go/spool-hub-api/internal/store/{workspace_docs.go,workspace_doc_nodes.go,workspace_doc_node_edit.go,workspace_docs_kinds.go,wsdoc_hub.go,channel_move_plan_postgres.go,channel_move_docs_postgres.go,workspace_doc_folder_doc_test.go,workspace_doc_node_edit_test.go,workspace_docs_kinds_test.go,channel_move_docs_postgres_test.go}` | B1 | T12 (`PRE_PUSH_TIER=full`) |
 | **B3** | `hub + cli` | `csi-spl-api/src/go/spool-hub-api/internal/hub/{wsdoc_nodes.go,wsdoc_tree.go,wsdoc_lock.go,wsdoc_folder_doc_test.go}`, `csi-spl-api/src/go/spool-hub-api/cmd/spool/{doctree.go,doctree_test.go}` | B2 | T14 |
-| **B4** | `wui` | `csi-spl-wui/src/components/workspace-docs/{-doctree-api.ts,-doctree-mock.ts,QtoFileTree.vue,WorkspaceDocsPage.vue,WorkspaceDocsLayout.vue,WorkspaceDocNewDialog.vue}`, `csi-spl-wui/src/composables/{useQtoTreeFolders.ts,useQtoTreeEdits.ts,useQtoTreeDrop.ts}`, `csi-spl-wui/i18n/locales/*.json`, `csi-spl-wui/tests/e2e/qto-folder-as-doc.test.mjs` | B3 | T15 (`typecheck` + `test:e2e`) |
+| **B4** | `wui` | `csi-spl-wui/src/components/UiFileTree.vue`, `csi-spl-wui/src/utils/uiIcons.ts`, `csi-spl-wui/src/components/workspace-docs/{-doctree-api.ts,-doctree-mock.ts,QtoFileTree.vue,WorkspaceDocsPage.vue,WorkspaceDocsLayout.vue,WorkspaceDocNewDialog.vue}`, `csi-spl-wui/src/composables/{useQtoTreeFolders.ts,useQtoTreeEdits.ts,useQtoTreeDrop.ts}`, `csi-spl-wui/i18n/locales/*.json`, `csi-spl-wui/tests/e2e/qto-folder-as-doc.test.mjs` | B3 | T15 (`typecheck` + `test:e2e`) |
 | **B5** | `orc` | `csi-spl-orc/src/bash/run/{spl-workspace-docs-purge.func.sh,spl-doctree-export-md.func.sh}`, `csi-spl-orc/src/bash/tests/{spl-workspace-docs-purge.tst.sh,doctree-export-md.tst.sh}` | B3 | T16 |
-| **B6** | `rdb` (follow-up, optional) | `csi-spl-rdb/src/sql/postgres/spool-hub/0NNM_workspace_doc_node_doc_fk_no_action.sql` (switches `workspace_doc_node_doc_fk` from `CASCADE` to `NO ACTION` and drops the temporary trigger; runs only after B2 and B5 are deployed on dev and prd) | B2, B5 live on dev & prd | T13 (`PRE_PUSH_TIER=full`) |
+| **B6** | `rdb` (follow-up, optional) | `csi-spl-rdb/src/sql/postgres/spool-hub/0NNM_workspace_doc_node_doc_fk_no_action.sql` (switches `workspace_doc_node_doc_fk` from `CASCADE` to `NO ACTION` and drops `workspace_doc_guard_folder_delete`; runs only after B2 and B5 are deployed on dev and prd) | B2, B5 live on dev & prd | T13b (`PRE_PUSH_TIER=full`) |
 
-### 12.6 Open questions for the owner (v1.1)
+### 12.6 Owner decisions (v1.1 — all 7 settled)
 
-1. **Folder name vs attached page title sync:** A folder has a unique short `name` (tree label / path segment) and its attached `workspace_doc` has a `title` (H1 page heading). When renaming a folder or editing its page title, should they stay **(A)** synced by default when they match, while still allowing a distinct `doc.title` (recommended), **(B)** strictly synced in both directions (subject to sibling uniqueness on `name`), or **(C)** always independent?
-2. **Default for "Create with a page" in the New Folder dialog:** Should the checkbox in the New Folder dialog default to **(A)** unchecked (plain folder unless ticked, preserving today's behaviour) or **(B)** checked (every new folder starts as a wiki-style page with children unless unticked)?
-3. **Migrating trees built under the interim convention:** Should existing folders simply remain plain folders (attach a page manually via right-click -> **Add page**), or should we also ship a one-click **"Promote first document to folder page"** action / CLI helper to convert existing interim-convention folders?
-4. **Plain folders (no page) on wiki export:** When exporting a tree to a wiki where every parent must be a wiki page, should a plain folder (`doc_id IS NULL`) with children **(A)** create a lightweight container wiki page titled with the folder name plus a children list (recommended), or **(B)** fail the wiki export preflight and list the folders that need a page first?
-5. **Interaction with namespaces and per-namespace table of contents** *(see the namespaces spec, separate lane)*: Should a namespace's root node itself also be allowed to carry an editable document, or is the namespace's top-level view always its auto-generated table-of-contents document (leaving folder-as-document for `kind = 'folder'` nodes under the root)?
-6. **Solo-human lock (`restricted_to_human`) on a folder's page:** This draft refuses `PUT /v1/workspace/doctree/{doc}/lock {restricted: true}` on a folder's page (`403 folder_doc_unlockable`) because a folder is a shared structural container for its children. Confirm **(A)** refuse locking a folder's page (recommended), or **(B)** allow locking the page while keeping the folder and its children visible to other members?
-7. **Explorer ordering of folder-pages vs leaf documents:** Keep **(A)** today's folders-first order in the WUI tree (folder-pages grouped with folders above leaf docs; `?order=tree` returns pure `lft` order for exports, recommended for v1.1), or **(B)** switch the explorer to interleaved `lft` order so a wiki parent page can sit between two leaf pages?
+All seven questions were answered by the owner (HUM-10, topic `283e1d2c`,
+polls `53466831` and `d47609e6`, answers `d846e392`, `9e7ab705`, and
+`65ffdbb6`):
+
+1. **Folder name vs attached page title sync:** **DECIDED: A** (`d846e392`; recommended). Folder `name` and attached `doc.title` stay in step by default; renaming either updates the other while they match; setting a deliberately different `doc.title` unlinks them.
+2. **Default for "Create with a page" in the New Folder dialog:** **DECIDED: A** (`9e7ab705`; recommended). Unchecked (OFF) by default: a new folder is plain unless ticked.
+3. **Migrating trees built under the interim convention:** **DECIDED: A** (`9e7ab705`; recommended). Ship the one-click **Promote first document to folder page** action (`POST /folders/{folder}/promote-doc`, WUI menu entry, and CLI `spool doctree folder-promote`) and run it over the existing interim-convention wiki import once B3 ships.
+4. **Plain folders (no page) on wiki export:** **DECIDED: A** (`9e7ab705`; recommended). A plain folder (`doc_id IS NULL`) with children exports as a simple container wiki page (folder name as title + children list).
+5. **Interaction with namespaces and per-namespace table of contents** *(see the namespaces spec, separate lane)*: **DECIDED** (owner `65ffdbb6`; recommended). A namespace opens on its outline/TOC document; folder-as-document applies strictly to `kind = 'folder'` nodes under the root.
+6. **Solo-human lock (`restricted_to_human`) on a folder's page:** **DECIDED: A** (`9e7ab705`; recommended). Refuse `PUT /v1/workspace/doctree/{doc}/lock {restricted: true}` on a folder's page (`403 folder_doc_unlockable`) because a folder is a shared structural container.
+7. **Explorer ordering of folder-pages vs leaf documents:** **DECIDED: A — wiki order (pure `lft`, mixed)** (`9e7ab705`). Folder pages and leaf documents sit interleaved in pure `lft` order (matching the wiki tree 1:1). Because `lft` already stores tree order and folders-first came only from `docNodeSelect`'s `ORDER BY 2 DESC` (`workspace_doc_nodes.go:262`), this is a listing query and WUI drag-drop change only — no data migration or re-import required.

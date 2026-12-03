@@ -512,7 +512,14 @@ func (c *pgCopy) copyDocs() error {
 	if err != nil {
 		return err
 	}
-	if err := c.cpInsert("workspace_doc", map[string]string{"id": "a.new"}, `JOIN cp_ids a ON a.old = x.id`, `true`); err != nil {
+	// The copies go to <DST>'s default namespace (rdb 0349), named here: the
+	// source's namespace_id is another workspace's.
+	dstNS, err := docNamespaceDefault(c.ctx, c.tx, c.req.Dst)
+	if err != nil {
+		return err
+	}
+	if err := c.cpInsert("workspace_doc", map[string]string{"id": "a.new", "namespace_id": "$3::uuid"},
+		`JOIN cp_ids a ON a.old = x.id`, `true`, dstNS); err != nil {
 		return err
 	}
 	if err := c.cpInsert("workspace_doc_item", map[string]string{"id": "a.new", "doc_id": "d.new", "parent_id": cpNew("parent_id")},

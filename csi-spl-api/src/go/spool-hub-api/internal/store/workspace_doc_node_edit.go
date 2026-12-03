@@ -75,6 +75,17 @@ func DocFolderPatchCheck(p DocFolderPatch) (DocFolderPatch, error) {
 	return p, nil
 }
 
+// docNodeFolderLock takes the lock of folder's namespace root and returns
+// that namespace: 404 for no such node (or another workspace's).
+func docNodeFolderLock(ctx context.Context, tx pgx.Tx, tenant, folder string) (string, error) {
+	ns, err := docNodeNamespace(ctx, tx, tenant, folder)
+	if err != nil {
+		return "", err
+	}
+	_, err = docNodeLockRoot(ctx, tx, tenant, ns)
+	return ns, err
+}
+
 // docNodeFolderOf reads a folder's bounds under the root lock: 404 for no
 // such node (or another workspace's), refused for the root or a document.
 func docNodeFolderOf(ctx context.Context, tx pgx.Tx, tenant, folder string) (lft, rgt int, err error) {
@@ -101,7 +112,7 @@ func (s *Postgres) DocFolderEdit(ctx context.Context, tenant, folder string, p D
 		return err
 	}
 	err = s.inTenant(ctx, tenant, func(tx pgx.Tx) error {
-		if _, err := docNodeLockRoot(ctx, tx, tenant); err != nil {
+		if _, err := docNodeFolderLock(ctx, tx, tenant, folder); err != nil {
 			return err
 		}
 		if _, _, err := docNodeFolderOf(ctx, tx, tenant, folder); err != nil {
@@ -120,24 +131,9 @@ func (s *Postgres) DocFolderEdit(ctx context.Context, tenant, folder string, p D
 // the folders and the documents with their items and rev logs.
 func (s *Postgres) DocFolderDelete(ctx context.Context, tenant, folder string, recursive bool) (DocFolderDeleted, error) {
 	var out DocFolderDeleted
-	err := s.inTenant(ctx, tenant, func(tx pgx.Tx) error {
-		if _, err := docNodeLockRoot(ctx, tx, tenant); err != nil {
-			return err
-		}
-		lft, rgt, err := docNodeFolderOf(ctx, tx, tenant, folder)
-		if err != nil {
-			return err
-		}
-		if err := tx.QueryRow(ctx, `SELECT count(*) FILTER (WHERE kind = 'folder')::integer,
-				count(*) FILTER (WHERE kind = 'doc')::integer
-			FROM workspace_doc_node WHERE tenant_id = $1 AND lft BETWEEN $2 AND $3`, tenant, lft, rgt).
-			Scan(&out.Folders, &out.Documents); err != nil {
-			return err
-		}
-		if !recursive && (out.Folders > 1 || out.Documents > 0) {
-			return &DocFolderNotEmptyError{Folders: out.Folders - 1, Documents: out.Documents}
-		}
-		return docNodeSubtreeDelete(ctx, tx, tenant, lft, rgt)
+	err := s.inTenant(ctx, tenant, func(tx pgx.Tx) (err error) {
+		out, err = docFolderDeleteTx(ctx, tx, tenant, folder, recursive)
+		return err
 	})
 	if err != nil {
 		return DocFolderDeleted{}, docNodeErr(err)
@@ -145,17 +141,40 @@ func (s *Postgres) DocFolderDelete(ctx context.Context, tenant, folder string, r
 	return out, nil
 }
 
-// docNodeSubtreeDelete removes (lft, rgt) and everything in it: the
-// documents first (their nodes cascade), then the folders in one statement,
-// then the gap closes in one UPDATE.
-func docNodeSubtreeDelete(ctx context.Context, tx pgx.Tx, tenant string, lft, rgt int) error {
+// docFolderDeleteTx is DocFolderDelete's work in the caller's transaction.
+func docFolderDeleteTx(ctx context.Context, tx pgx.Tx, tenant, folder string, recursive bool) (DocFolderDeleted, error) {
+	var out DocFolderDeleted
+	ns, err := docNodeFolderLock(ctx, tx, tenant, folder)
+	if err != nil {
+		return out, err
+	}
+	lft, rgt, err := docNodeFolderOf(ctx, tx, tenant, folder)
+	if err != nil {
+		return out, err
+	}
+	if err := tx.QueryRow(ctx, `SELECT count(*) FILTER (WHERE kind = 'folder')::integer,
+			count(*) FILTER (WHERE kind = 'doc')::integer
+		FROM workspace_doc_node WHERE tenant_id = $1 AND namespace_id = $4 AND lft BETWEEN $2 AND $3`, tenant, lft, rgt, ns).
+		Scan(&out.Folders, &out.Documents); err != nil {
+		return out, err
+	}
+	if !recursive && (out.Folders > 1 || out.Documents > 0) {
+		return out, &DocFolderNotEmptyError{Folders: out.Folders - 1, Documents: out.Documents}
+	}
+	return out, docNodeSubtreeDelete(ctx, tx, tenant, ns, lft, rgt)
+}
+
+// docNodeSubtreeDelete removes (lft, rgt) of namespace ns and everything in
+// it: the documents first (their nodes cascade), then the folders in one
+// statement, then the gap closes in one UPDATE.
+func docNodeSubtreeDelete(ctx context.Context, tx pgx.Tx, tenant, ns string, lft, rgt int) error {
 	if _, err := tx.Exec(ctx, `DELETE FROM workspace_doc WHERE tenant_id = $1 AND id IN (
 			SELECT doc_id FROM workspace_doc_node
-			 WHERE tenant_id = $1 AND kind = 'doc' AND lft BETWEEN $2 AND $3)`, tenant, lft, rgt); err != nil {
+			 WHERE tenant_id = $1 AND namespace_id = $4 AND kind = 'doc' AND lft BETWEEN $2 AND $3)`, tenant, lft, rgt, ns); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, `DELETE FROM workspace_doc_node WHERE tenant_id = $1 AND lft BETWEEN $2 AND $3`,
-		tenant, lft, rgt); err != nil {
+	if _, err := tx.Exec(ctx, `DELETE FROM workspace_doc_node WHERE tenant_id = $1 AND namespace_id = $4 AND lft BETWEEN $2 AND $3`,
+		tenant, lft, rgt, ns); err != nil {
 		return err
 	}
 	if docNodeEditPlant.noGapClose {
@@ -163,6 +182,6 @@ func docNodeSubtreeDelete(ctx context.Context, tx pgx.Tx, tenant string, lft, rg
 	}
 	_, err := tx.Exec(ctx, `UPDATE workspace_doc_node
 		SET lft = lft - CASE WHEN lft > $2 THEN $3 ELSE 0 END, rgt = rgt - $3
-		WHERE tenant_id = $1 AND rgt > $2`, tenant, rgt, rgt-lft+1)
+		WHERE tenant_id = $1 AND namespace_id = $4 AND rgt > $2`, tenant, rgt, rgt-lft+1, ns)
 	return err
 }

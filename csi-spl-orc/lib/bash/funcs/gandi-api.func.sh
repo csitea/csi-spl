@@ -45,11 +45,18 @@ _gandi_token() {
 
 # $DOMAIN wins; else cnf env.dns.BASE_DOMAIN (the single source).
 _gandi_domain() {
-  local d="${DOMAIN:-}" cnf
+  local d="${DOMAIN:-}"
   if [[ -n "$d" && "$d" != null ]]; then
     printf '%s' "$d"
     return 0
   fi
+  _gandi_base_domain
+}
+
+# cnf env.dns.BASE_DOMAIN only; $DOMAIN never overrides it (the guards
+# compare against it).
+_gandi_base_domain() {
+  local d cnf
   cnf="$(_gandi_cnf_all)"
   [[ -f "$cnf" ]] || { do_log "FATAL missing $cnf (APP_PATH=${APP_PATH:-unset})" >&2; return 1; }
   d=$(yq -r '.env.dns.BASE_DOMAIN // ""' "$cnf")
@@ -58,6 +65,53 @@ _gandi_domain() {
     return 1
   }
   printf '%s' "$d"
+}
+
+# usage: _gandi_guard_name <name> <type> <domain>
+# @ A/AAAA/CNAME: refused on every domain (Gandi parking / webredir).
+# www A/AAAA/CNAME: refused on the cnf base domain, always; on another domain
+# only when GANDI_ALLOW_WWW_DOMAIN names exactly that domain.
+_gandi_guard_name() {
+  local name="$1" type_up domain="$3" base
+  type_up=$(printf '%s' "$2" | tr '[:lower:]' '[:upper:]')
+  case "$type_up" in A|AAAA|CNAME) ;; *) return 0 ;; esac
+  case "$name" in
+    @)
+      do_log "FATAL refusing to change ${type_up} @ on ${domain} (apex stays on Gandi parking)"
+      return 1
+      ;;
+    www)
+      base="$(_gandi_base_domain)" || return 1
+      if [[ "$domain" == "$base" ]]; then
+        do_log "FATAL refusing to change ${type_up} www on the base domain (Gandi webredir; no allow lifts it)"
+        return 1
+      fi
+      if [[ "${GANDI_ALLOW_WWW_DOMAIN:-}" != "$domain" ]]; then
+        do_log "FATAL refusing to change ${type_up} www.${domain}: set GANDI_ALLOW_WWW_DOMAIN=${domain} to allow it"
+        return 1
+      fi
+      do_log "WARNING www.${domain} ${type_up} allowed by GANDI_ALLOW_WWW_DOMAIN"
+      ;;
+  esac
+  return 0
+}
+
+# usage: _gandi_save_rrset <domain> <name>  -> prints the saved file path
+# Saves the GET of every rrset at <name> (the rollback input of
+# do_gandi_restore_dns_record) under GANDI_ROLLBACK_DIR (default
+# $HOME/.gandi/rollback). The file holds records only, never a token.
+_gandi_save_rrset() {
+  local domain="$1" name="$2" dir f out
+  dir="${GANDI_ROLLBACK_DIR:-${HOME}/.gandi/rollback}"
+  ( umask 077; mkdir -p "$dir" ) || return 1
+  f="${dir}/${domain}-${name//\*/_star_}-$(date -u +%Y%m%dT%H%M%SZ)-$$.json"
+  out="$(_gandi_api GET "/livedns/domains/${domain}/records/${name}")" || return 1
+  if ! jq -e 'type == "array"' >/dev/null 2>&1 <<<"$out"; then
+    do_log "FATAL GET ${name}.${domain} did not return a record list: $(jq -rc '.message // .' <<<"$out" 2>/dev/null || echo "$out")" >&2
+    return 1
+  fi
+  ( umask 077; printf '%s\n' "$out" >"$f" ) || return 1
+  printf '%s' "$f"
 }
 
 # usage: _gandi_api <METHOD> <path> [json_body]  (path starts with /)

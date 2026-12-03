@@ -1,16 +1,21 @@
 #!/usr/bin/env bash
 #------------------------------------------------------------------------------
 # @description Upsert one LiveDNS record. MUTATING. Dry-run unless CONFIRM=yes.
-#              REFUSES apex @ A/AAAA/CNAME and www A/AAAA/CNAME (Gandi parking
-#              / webredir). Tenant records are * / dev / *.dev, including the
-#              wildcard A/CNAME/TXT the follow-up allows.
+#              REFUSES apex @ A/AAAA/CNAME on every domain, and www A/AAAA/CNAME
+#              on the cnf base domain always (Gandi parking / webredir). On
+#              another domain www is allowed only when GANDI_ALLOW_WWW_DOMAIN
+#              equals DOMAIN; an upsert that would sit next to a CNAME on www
+#              is refused and names do_gandi_delete_dns_record. Tenant records
+#              are * / dev / *.dev, including the wildcard A/CNAME/TXT.
 # @param RRSET_NAME (required) - relative name (e.g. * or dev)
 # @param RRSET_TYPE (required) - A, CNAME, TXT, ...
 # @param RRSET_VALUES (required) - comma-separated rdata
 # @param RRSET_TTL - optional: seconds (default 300)
 # @param CONFIRM - optional: yes to apply
 # @param DOMAIN - optional: override cnf env.dns.BASE_DOMAIN
+# @param GANDI_ALLOW_WWW_DOMAIN - optional: the one non-base domain whose www A/AAAA/CNAME may change
 # @example RRSET_NAME=* RRSET_TYPE=A RRSET_VALUES=192.0.2.10 ./run -a do_gandi_set_dns_record
+# @example DOMAIN=example.net GANDI_ALLOW_WWW_DOMAIN=example.net RRSET_NAME=www RRSET_TYPE=A RRSET_VALUES=192.0.2.10 ./run -a do_gandi_set_dns_record
 # @arg --domain DOMAIN
 # @arg --rrset-name RRSET_NAME
 # @arg --rrset-type RRSET_TYPE
@@ -27,14 +32,12 @@ do_gandi_set_dns_record() {
   command -v jq >/dev/null 2>&1 || { do_log "FATAL jq is not installed"; return 1; }
 
   type_up=$(printf '%s' "$type" | tr '[:lower:]' '[:upper:]')
-  if [[ "$name" == "@" || "$name" == "www" ]]; then
-    case "$type_up" in
-      A|AAAA|CNAME)
-        do_log "FATAL refusing to change ${type_up} ${name} (Gandi parking / webredir)"
-        do_log "FATAL apex @ stays on Gandi parking; tenant records are * / dev / *.dev"
-        return 1
-        ;;
-    esac
+  _gandi_guard_name "$name" "$type_up" "$domain" || {
+    do_log "FATAL tenant records are * / dev / *.dev"
+    return 1
+  }
+  if [[ "$name" == "www" ]]; then
+    _gandi_www_cname_conflict "$domain" "$type_up" || return 1
   fi
 
   json="$(jq -nc --arg ttl "$ttl" --arg vals "$values" \
@@ -48,4 +51,24 @@ do_gandi_set_dns_record() {
   local out
   out="$(_gandi_api PUT "/livedns/domains/${domain}/records/${name}/${type}" "$json")" || return 1
   do_log "OK record ${type} ${name}.${domain} upserted: $(echo "$out" | jq -rc '.message // .' 2>/dev/null || echo "$out")"
+}
+
+# A CNAME cannot share a name with any other type: reads www's rrsets and
+# refuses (dry run included, so the plan shows it) an upsert that would mix
+# a CNAME with A/AAAA, naming the delete op that clears the way first.
+_gandi_www_cname_conflict() {
+  local domain="$1" type_up="$2" cur clash
+  cur="$(_gandi_api GET "/livedns/domains/${domain}/records/www")" || return 1
+  if [[ "$type_up" == CNAME ]]; then
+    clash="$(jq -r '[.[]? | .rrset_type | select(. != "CNAME")] | join(",")' <<<"$cur" 2>/dev/null)"
+  else
+    clash="$(jq -r '[.[]? | .rrset_type | select(. == "CNAME")] | join(",")' <<<"$cur" 2>/dev/null)"
+  fi
+  [[ -z "$clash" ]] && return 0
+  do_log "FATAL www.${domain} holds ${clash}: a CNAME cannot coexist with another type on one name"
+  local t
+  for t in ${clash//,/ }; do
+    do_log "FATAL first: DOMAIN=${domain} GANDI_ALLOW_WWW_DOMAIN=${domain} RRSET_NAME=www RRSET_TYPE=${t} ./run -a do_gandi_delete_dns_record"
+  done
+  return 1
 }

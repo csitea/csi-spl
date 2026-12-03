@@ -43,6 +43,7 @@ import (
 //	                                             Markdown, the WUI's export rules
 //	doctree asset-put <doc> <path> --file f      a picture under its md-relative path (doctree_assets.go)
 //	doctree asset-get <doc> <path>               it back, as JSON with the bytes in base64
+//	doctree media-put <doc> --file f [--name n]  any file into the doc, kind by type (doctree_media.go)
 //
 // The item kinds of add (the WUI's model: an item is a heading; its body is
 // the paragraph text; its attrs carry one code block and one image):
@@ -75,7 +76,7 @@ const (
 	docTreeAPI      = "/v1/workspace/doctree"
 	docTreeRespMax  = 64 << 20 // a whole document of up to 20,000 items
 	docTreeImageMax = 5 << 20  // hub DocTreeImageMax
-	docTreeUsage    = "usage: spool doctree list|nodes|folder|folder-delete|create|head|read|add|edit|move|delete|rename|export|asset-put|asset-get ..."
+	docTreeUsage    = "usage: spool doctree list|nodes|folder|folder-delete|create|head|read|add|edit|move|delete|rename|export|asset-put|asset-get|media-put ..."
 )
 
 // dtItem is one item as the hub sends it.
@@ -218,6 +219,10 @@ func dtStatusError(status int, body []byte) error {
 		return fmt.Errorf("409: %s (%s)", eb.Error, eb.Detail)
 	case http.StatusUnprocessableEntity:
 		return fmt.Errorf("422: refused (%s)", eb.Detail)
+	case http.StatusUnsupportedMediaType, http.StatusRequestEntityTooLarge:
+		if eb.Error != "" { // the hub's code (denied_type, bad_media, too_large): media-put
+			return fmt.Errorf("%d: %s (%s)", status, eb.Error, eb.Detail)
+		}
 	case http.StatusNotFound:
 		if eb.Error == "workspace_doc_tree_off" {
 			return fmt.Errorf("404: route off (%s)", eb.Detail)

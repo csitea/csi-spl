@@ -13,7 +13,7 @@
 #   5. refused, no spool call: DOCTREE_IN outside the allowed dirs, a /tmp
 #      symlink into the desk state, a --file naming another file, --out
 #   6. DOCTREE_IN is passed as --file, as --path for a picture, and replaces
-#      an explicit --file naming it
+#      an explicit --file naming it; media-put passes through, a writing verb
 #   7. DRY_RUN=1 (the default) writing verbs make no write call, only the
 #      parse-only `doctree --check <verb> ...`; reads run. A verb or flag the
 #      spool refuses fails the dry run (SPL-2545: an unknown --item passed);
@@ -133,6 +133,12 @@ run DOCTREE_ARGS='add 42 --kind picture --caption "a b"' DOCTREE_IN="$IN/body.md
 run DOCTREE_ARGS="edit 42 7 --field body --file $IN/../${IN##*/}/body.md" DOCTREE_IN="$IN/body.md" DRY_RUN=0
 [[ $rc -eq 0 && "$(argv)" == "doctree edit 42 7 --field body --file $IN/body.md" ]] &&
   pass "an explicit --file naming DOCTREE_IN is kept, not doubled" || fail "explicit --file (rc=$rc): $(argv) / $(cat "$T/o")"
+run DOCTREE_ARGS='media-put 42 --name "Brand logo.svg"' DOCTREE_IN="$IN/body.md" DRY_RUN=0
+[[ $rc -eq 0 && "$(argv)" == "doctree media-put 42 --name Brand logo.svg --file $IN/body.md" ]] &&
+  pass "media-put (SPL-7171) passes through: DOCTREE_IN goes in as --file, --name kept whole" || fail "media-put (rc=$rc): $(argv) / $(cat "$T/o")"
+run DOCTREE_ARGS='media-put 42' DOCTREE_IN="$IN/body.md"
+[[ $rc -eq 0 && "$(argv)" == "doctree --check media-put 42 --file $IN/body.md" ]] && grep -q 'OK DRY_RUN nothing was written' "$T/o" &&
+  pass "media-put is a writing verb: DRY_RUN=1 makes only the --check call" || fail "media-put dry (rc=$rc): $(argv) / $(cat "$T/o")"
 
 # --- 7. DRY_RUN ---------------------------------------------------------------------------
 dry_ok=1

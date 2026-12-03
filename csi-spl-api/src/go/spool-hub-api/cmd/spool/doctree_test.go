@@ -26,6 +26,8 @@ type dtHub struct {
 	fs    []string // each request's ?fs=
 	// assets: "<doc>/<path>" -> the picture's Content-Type and bytes (SPL-2201)
 	assets map[string][2]string
+	// media: "<doc>/<filename>" -> the Content-Type and bytes sent (SPL-7171)
+	media map[string][2]string
 }
 
 type dtDocRec struct {
@@ -107,6 +109,10 @@ func (h *dtHub) serve(w http.ResponseWriter, r *http.Request) {
 	parts := strings.Split(strings.Trim(strings.TrimPrefix(r.URL.Path, "/v1/workspace/doctree"), "/"), "/")
 	if len(parts) > 2 && parts[1] == "assets" {
 		h.serveAsset(w, r, parts[0]+"/"+strings.Join(parts[2:], "/"), b)
+		return
+	}
+	if len(parts) == 2 && parts[1] == "media" && r.Method == http.MethodPost {
+		h.serveMedia(w, r, parts[0], b)
 		return
 	}
 	var in map[string]any

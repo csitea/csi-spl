@@ -53,6 +53,8 @@ var docTreeVerbs = []dtVerb{
 		"usage: spool doctree asset-put <doc> <path> --file f"},
 	{"asset-get", dtAssetGet, "print a picture of a document as JSON, its bytes in base64",
 		"usage: spool doctree asset-get <doc> <path>"},
+	{"media-put", dtMediaPut, "store any file in a document (pdf, office, svg, csv, ...); prints its stored name and kind",
+		"usage: spool doctree media-put <doc> --file f [--name n]"},
 }
 
 func dtVerbByName(name string) (dtVerb, bool) {

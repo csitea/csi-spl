@@ -9,7 +9,7 @@ import (
 // TestDocTreeHelpListsTheDispatchTable catches a sixteenth that the help page
 // would miss.
 var dtHelpVerbs = []string{"list", "nodes", "folder", "folder-delete", "move-node", "create", "head", "read",
-	"add", "edit", "move", "delete", "rename", "export", "asset-put", "asset-get"}
+	"add", "edit", "move", "delete", "rename", "export", "asset-put", "asset-get", "media-put"}
 
 // dtHelpPageOK checks one help page: every verb with its usage line, and the
 // four-line example (create, add heading, add para, export).

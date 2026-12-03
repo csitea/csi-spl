@@ -14,6 +14,9 @@ set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.inc.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/../../../tests/wait-event.inc.sh"
 t_sandbox
+# Case 8 runs the real spool-send.sh: this tree's build, never the box's
+# installed spool (a CI runner has none).
+t_spool_bin || { nok "cannot build spool"; t_done; exit 1; }
 SN="$T_SCRIPTS/spool-notify.sh"
 
 . "$T_FEAT/lib/spool-env.inc.sh"

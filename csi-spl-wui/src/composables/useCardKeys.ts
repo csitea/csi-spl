@@ -1,7 +1,8 @@
 /*
  * MessageCard's keyboard (r17-03, split out of the card like r13-01's parts):
  * `e` edits, ArrowUp / ArrowDown walk the selection, Delete / Backspace
- * delete, Enter / Space open the topic, and Shift + letter runs the menu item
+ * delete, Enter / Space open the topic (on a card with a select box Space
+ * ticks it instead, useCardTopicSelect, SPL-7140), and Shift + letter runs the menu item
  * offered by the same flags (composables/useMsgShortcuts.ts). The card decides
  * what its menu offers; these keys run the same handlers.
  */

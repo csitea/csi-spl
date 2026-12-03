@@ -132,6 +132,8 @@
 # generated mock bundle (n=1, 2026-12-02), until a refresh measures CI.
 # qto-doc-sheet (SPL-7178) is new: 23 s, the median of its two runner lines (25, 21 s)
 # on a generated mock bundle (n=2, 2026-12-03), until a refresh measures CI.
+# topic-card-space-select (SPL-7140) is new: 5 s, its one runner line on a
+# generated mock bundle (n=1, 2026-12-03), until a refresh measures CI.
 tests/e2e/about-page.test.mjs 7
 tests/e2e/act-as.test.mjs 13
 tests/e2e/add-to-note.test.mjs 138
@@ -522,6 +524,7 @@ tests/e2e/topic-archive-any-message.test.mjs 21
 tests/e2e/topic-archive-policy.test.mjs 14
 tests/e2e/topic-archived-state.test.mjs 12
 tests/e2e/topic-card-countless-mark.test.mjs 5
+tests/e2e/topic-card-space-select.test.mjs 5
 tests/e2e/topic-list-control.test.mjs 14
 tests/e2e/topic-list-new-end.test.mjs 20
 tests/e2e/topic-loops-dialog.test.mjs 10

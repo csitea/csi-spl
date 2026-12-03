@@ -1,10 +1,10 @@
 # Spec 137 addendum: the per-namespace outline doc
 
-Status: **Draft v0.1** (issue `SPL-7162`; epic `SPL-2398`; author `a-375`; R7 W1–W4 + owner decisions Q0, Q4–Q7 folded; Q1–Q3 open).
+Status: **Draft v0.1** (issue `SPL-7162`; epic `SPL-2398`; author `a-375`; R7 W1–W4 + owner decisions Q0, Q3–Q7 folded; Q1–Q2 open).
 Authority: this file for the per-namespace **outline** document (the special Qto doc that drives a namespace's tree); `namespaces.md` (written in parallel) for the namespace entity itself (separate, nested tree with a title, description, URL slug, and rules); [spec.md](spec.md) for the Qto-only doc editor and unified file system.
 Related (out of scope here): Spec 120 folder-as-document (`SPL-7158`, [120-qto-doc-tree/spec.md](../120-qto-doc-tree/spec.md)); Publish to GitHub ([publish.md](publish.md)).
 Status vocabulary: `../README.md` §2.3. Docs only: this spec builds nothing (`../README.md` §2.4).
-Source: owner `HUM-10`, topic `283e1d2c-c693-4a95-bdcf-4c0fee79efff` (msgs `36b806f4`, `421148b3`, `65ffdbb6`, `e3ec4f48`; naming poll `5b2dc31d` = A, msgs `821448df`, `4d8a7cf5`; outline poll `00b2bc48`, msgs `b101db7c`, `e7fc8468`, `aba00224`).
+Source: owner `HUM-10`, topic `283e1d2c-c693-4a95-bdcf-4c0fee79efff` (msgs `36b806f4`, `421148b3`, `65ffdbb6`, `e3ec4f48`; naming poll `5b2dc31d` = A, msgs `821448df`, `4d8a7cf5`; outline poll `00b2bc48`, msgs `b101db7c`, `e7fc8468`, `aba00224`; sibling-order poll `09e51fe7` Q3 = A, msg `92e0f01f`).
 
 `<BASE_DOMAIN>`, `<workspace>`, `<namespace_slug>`, `<namespace_id>`, `<doc_id>`, `<node_id>`, `<item_id>`, `<wiki_space>`, and `<designated_team_branch>` are placeholders. No estate value, box name, personal name, or wiki space key appears here. Per [spec.md](spec.md), this document uses **workspace** in prose and requirements, and `tenant` / `tenant_id` strictly when citing existing code identifiers, database columns, or RLS GUCs.
 
@@ -202,8 +202,8 @@ Every existing tree/doc mutation keeps the owning namespace's outline doc in loc
 | `DocDelete` / `DocFolderDelete` | Delete matching outline item (and its subtree for recursive folder delete) via `wsDocTx.deleteSubtree`; bump outline doc `rev`. | `{"kind": "tree_sync", "trigger": "node_delete", "node_id": ..., "removed": k}` |
 | `DocCreateRestricted` / `DocLock(on=true)` (`0256`) | Restricted docs are excluded from the shared outline: `DocCreateRestricted` skips outline insertion; locking an existing doc removes its outline item (preserving the node in `workspace_doc_node`); unlocking re-inserts its outline item at its current `lft` rank among non-restricted siblings. | `{"kind": "tree_sync", "trigger": "doc_lock_change", "doc_id": ...}` |
 
-**Sibling ordering rule (folders-first vs unified order — Q3):**
-Today `docNodeSelect` (`workspace_doc_nodes.go:262`) sorts `ORDER BY kind DESC, lft` (folders first, then docs). To make `tree -> outline -> tree = identity` hold cleanly for every user-authored outline, **recommended behavior (Q3 Option A)** is that inside an outline-backed namespace, `DocNodes` sorts siblings purely by **`ORDER BY lft`** (unified order: folders and docs appear in the exact order written in the outline, and `useQtoTreeDrop.ts` permits dropping docs and folders in arbitrary sibling order). If Q3 picks Option B (folders always first), `outline -> tree` refuses any outline that places a doc above a sibling folder (`422 outline_folder_order`).
+**Sibling ordering rule (unified outline order — Q3 = A, DECIDED):**
+Today `docNodeSelect` (`workspace_doc_nodes.go:262`) sorts `ORDER BY kind DESC, lft` (folders first, then docs). The owner decided Q3 = **A** (poll `09e51fe7`, answer `92e0f01f`: "folders and docs mixed, exactly in outline order"): inside an outline-backed namespace, `DocNodes` sorts siblings purely by **`ORDER BY lft`** (unified order: folders and docs appear in the exact order written in the outline), and `useQtoTreeDrop.ts` permits dropping docs and folders in any sibling order. `outline -> tree` therefore accepts a doc placed above a sibling folder, and `tree -> outline -> tree = identity` holds for every tree.
 
 ### 3.3 Direction B: Outline -> Tree (the outline drives the tree, **R4**)
 
@@ -393,12 +393,13 @@ Each row owns a disjoint set of files so independent lanes can build in parallel
 | Q | Question | Decision | Source |
 |---|---|---|---|
 | **Q0** | Name of this document | **outline** ("outline", "outline doc", or "namespace outline doc") | Poll `5b2dc31d` = A (`821448df`, `4d8a7cf5`) |
+| **Q3** | Sibling order inside an outline-backed namespace | **A**: unified outline order, folders and docs mixed exactly in outline order (`DocNodes` `ORDER BY lft`; drag-and-drop allows any sibling order). | Poll `09e51fe7` (`92e0f01f`) |
 | **Q4** | Body / paragraph text under outline headings | **Headings only (overrides A and B)**: holds ONLY the titles of the docs/folders it points to, as headings; NO paragraphs, NO preamble, NO pictures/media, NO code blocks; refuse any non-heading content (**R6**). | Poll `00b2bc48` (`b101db7c`, `e7fc8468`, `aba00224`) |
 | **Q5** | Nesting under a document (before `SPL-7158`) | **A**: refuse nesting under a plain leaf doc (`422 outline_parent_is_doc`) until `SPL-7158` lands, then allow automatically. | Poll `00b2bc48` (`e7fc8468`, `aba00224`) |
 | **Q6** | Wiki export placement of the outline doc | **A**: outline doc is the body of the namespace's parent wiki page under `<designated_team_branch>`, and its depth-1 headings are child pages directly beneath it. | Poll `00b2bc48` (`e7fc8468`, `aba00224`) |
 | **Q7** | Outline doc title vs namespace title | **A**: always in step — renaming either updates the other in the same transaction. | Poll `00b2bc48` (`e7fc8468`, `aba00224`) |
 
-#### 6.3.2 Remaining open questions (Q1–Q3)
+#### 6.3.2 Remaining open questions (Q1–Q2)
 
 1. **Q1 — Removing a heading from the outline doc**: When an author deletes a heading from the outline (in Qto view or Markdown edit) and confirms the prompt, what should happen to the underlying doc or folder?
    - **A (Recommended)**: Move the removed doc/folder to a namespace **Unfiled** (or **Archive**) folder (pinned by `unfiled_folder_id` so it never collides with a user folder) — zero data loss and 100% lossless undo.
@@ -409,10 +410,6 @@ Each row owns a disjoint set of files so independent lanes can build in parallel
    - **A (Recommended for raw Markdown; explicit "+ New doc / + New folder" button in visual editor)**: Refuse bare unlinked headings on raw Markdown save (`422 outline_heading_unlinked`) so typos never spawn stray empty docs; create new docs/folders via explicit add actions (or an explicit "Create missing docs" confirmation).
    - **B**: Automatically create a new empty doc (or folder if it has subheadings) for every unlinked heading on save and bind the heading to it.
 
-3. **Q3 — Sibling order: unified outline order vs folders-first**: Today `QtoFileTree` and `docNodeSelect` (`workspace_doc_nodes.go:262`) list folders above documents. Inside an outline-backed namespace:
-   - **A (Recommended)**: Pure `ORDER BY lft` — docs and folders interleave in the exact order written in the outline, so `tree -> outline -> tree = identity` holds for every tree.
-   - **B**: Keep folders always above docs; refuse (or auto-sort) any outline that places a doc before a sibling folder.
-
 ---
 
 ## 7. Version log
@@ -421,5 +418,6 @@ Each row owns a disjoint set of files so independent lanes can build in parallel
 |---|---|---|---|
 | v0.1.0 | 2026-12-03 | `a-375` | Initial draft (`SPL-7162`): verified current `0165`/`0157` tree storage, store/API ops, and WUI rendering on `origin/master` (`042ede152`); specified namespace outline storage/lifecycle, Qto item & Markdown shape, two-way sync, WUI first-doc routes, wiki/git export, test plan, disjoint build-row table, and open questions Q1..Q7 (with Q0 name resolved as **outline**). |
 | v0.1.1 | 2026-12-03 | `a-375` | Folded R7 review `c-280@sat` findings W1–W4 and notes N2–N5, plus owner poll `00b2bc48` decisions Q4 (`b101db7c`: headings only, no paragraphs/preamble/pictures, refuse non-heading content), Q5=A, Q6=A, and Q7=A (leaving Q1–Q3 open): excluded `doc_kind = 'namespace_outline'` from `docNodeSelect` `UNION ALL` and `wsDocHeadSQL` + defined legacy node-less doc rule (W1); aligned Lock 1 with `0165` tenant root and in-place `[ns_lft, ns_rgt]` subtree renumbering (W2); fixed bidirectional folder `name`/`title` write rule + identity test (W3); anchored `0256`-restricted nodes to their visible predecessor sibling and defined missing-nodes over non-restricted nodes for all callers (W4); added `\` link-label escaping (N2), `unfiled_folder_id` collision guard (N4), and marked namespace URL/API routes as `namespaces.md` dependencies (N5). |
+| v0.1.2 | 2026-12-03 | `c-523` | Folded owner decision Q3 = A (poll `09e51fe7`, answer `92e0f01f`: folders and docs mixed, exactly in outline order): §3.2 sibling ordering rule is now decided (`DocNodes` `ORDER BY lft` in an outline-backed namespace; drag-and-drop allows any sibling order); dropped the Option B `422 outline_folder_order` path; Q3 moved from §6.3.2 to §6.3.1 (Q1–Q2 stay open). |
 
-<!-- version: 0.1.1 · updated: 2026-12-03 · last-edit: 2026-12-03T13:15:00Z -->
+<!-- version: 0.1.2 · updated: 2026-12-03 · last-edit: 2026-12-03T16:52:00Z -->

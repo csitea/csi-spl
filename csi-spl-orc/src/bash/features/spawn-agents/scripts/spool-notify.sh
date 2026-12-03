@@ -88,14 +88,20 @@ spool_valid_id "$TO" || exit 2
 #    post names it (SPEC-spool-fleet-roles 2.1): the rest stay in its inbox.
 #    A topic seat is not offered a channel post of another topic that has a
 #    live seat of its own here, unless the post names it (SPL-5261).
+#
+#    The fallback responder's "unanswered post in ..." line is offered only to
+#    the post's own topic seat or the dispatch lease holder; anyone else is
+#    shown it, and the holder gets it in its spool inbox (SPL-7141).
 rc=0
 probe=0
 quiet=0
 seatq=0
+fbq=0
 spool_notify_is_probe "$BODY" && probe=1
+[ "$probe" = 1 ] || ! spool_notify_fallback_held "$TO" "$TASK" "$BODY" || fbq=1
 spool_notify_orch_quiet "$TO" "$FROM" "$MSGID" "$BODY" && quiet=1
 [ "$quiet" = 1 ] || ! spool_notify_seat_quiet "$TO" "$TASK" "$MSGID" "$BODY" || seatq=1
-if [ "$probe" = 0 ] && [ "$quiet" = 0 ] && [ "$seatq" = 0 ] && [ "${SPOOL_POKE:-1}" != 0 ] && ! spool_poke_muted "$TO"; then
+if [ "$probe" = 0 ] && [ "$fbq" = 0 ] && [ "$quiet" = 0 ] && [ "$seatq" = 0 ] && [ "${SPOOL_POKE:-1}" != 0 ] && ! spool_poke_muted "$TO"; then
   spool_notify_frame _frame "$TO" "$FROM" "$TASK" "$MSGID"
   spool_notify_render _line "$TO" "$KIND" "$FROM" "$TASK" "$MSGID" "${_frame}${BODY}"
   SPOOL_POKE_VIA=sidecar SPOOL_POKE_MSG_ID="$MSGID" spool_notify_poke "$TO" "$_line" "${_frame}${BODY}" "$FROM"
@@ -113,6 +119,11 @@ spool_notify_take_auto "$TO" "$FROM" "$KIND" "$TASK" "$MSGID" "$BODY"
 
 if [ "$probe" = 1 ]; then
   echo "poke: probe line (${SPOOL_PROBE_MARK}) - ${TO} was SHOWN it; its prompt was not touched"
+  exit 0
+fi
+if [ "$fbq" = 1 ]; then
+  spool_notify_fallback_forward "$TO" "$TASK" "$MSGID" "$BODY"
+  echo "poke: fallback held - ${TO} is no seat of ${TASK} and not the dispatch holder; it waits in ${SPOOL_ROOT}/${TO}/inbox/ and goes to the holder's inbox"
   exit 0
 fi
 if [ "$quiet" = 1 ]; then

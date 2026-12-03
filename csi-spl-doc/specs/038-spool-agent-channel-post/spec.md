@@ -193,6 +193,19 @@ see FR-038); e2e (test tenant) 90 of 120. All tenants: 134 of 423 (31.7%).
   CHANNEL=<ch> NO_FALLBACK=1|0`; no test user id is hard-coded anywhere. The
   members answer's `fallback.off` says so, and Properties shows "off for this
   channel".
+- **FR-040** Who is TYPED the line (SPL-7141, 2026-12-02: two `[spool-probe]`
+  posts in #probe typed into two lane panes on one box; 27 owner posts of other
+  topics typed into one lane's pane on another box). The box notifier
+  (`spool-notify.sh`, `spool_notify_fallback_held`) types the FR-033 line only
+  into the post's own topic seat or the dispatch lease holder (same id, this
+  box). Any other agent is shown it in the notice strip, keeps it in its
+  inbox, and the line is sent to the holder's spool inbox (`spool-send.sh`,
+  kind `note`, no `--task`: the topic id is in the body). A box with no
+  dispatch lease types it as before. A probe post's line is a probe line
+  (`spool_notify_is_probe` skips the fallback prefix): shown, never typed,
+  never forwarded. Proof: `spawn-agents/tests/test-spool-notify-fallback.sh`;
+  the line's shape is pinned by `TestFallbackPokeShapeForNotifier`
+  (`internal/hubclient`).
 
 Proof: `internal/hub/fallback_test.go` (memory and Postgres): a channel with no
 agent member, a human post -> the responder's inbox holds it with one fallback

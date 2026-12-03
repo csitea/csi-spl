@@ -2,6 +2,7 @@ package hubclient
 
 import (
 	"errors"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -52,6 +53,21 @@ func TestFallbackPoke(t *testing.T) {
 	ch := FallbackPoke(m, "#ops", "c-008")
 	if !strings.Contains(ch.Body, "(no member agent online)") || ch.To != "c-008" || ch.From != "HUM-1" || ch.Kind != "task" {
 		t.Errorf("channel poke %+v", ch)
+	}
+}
+
+// The box notifier reads this line's shape (spool-notify.inc.sh
+// SPOOL_FALLBACK_RX, SPL-7141): it is held from any seat but the post's own
+// topic seat or the dispatch holder, and a probe post keeps its mark as the
+// first word after the prefix, so it is shown and never typed (SPL-1575).
+func TestFallbackPokeShapeForNotifier(t *testing.T) {
+	rx := regexp.MustCompile(`^unanswered post in (#[^ ]+|DM to [^ ]+) \((no member agent online|agent offline)\): \[spool-probe\] `)
+	m := &msg.Message{V: msg.V1, MsgID: "m-1", TaskID: "t-1", From: "HUM-51", Kind: "task",
+		Body: "  [spool-probe] L1 t mx65f420"}
+	for _, where := range []string{"#probe", "DM to c-007"} {
+		if got := FallbackPoke(m, where, "a-769").Body; !rx.MatchString(got) {
+			t.Errorf("%s: the notifier cannot see the probe mark in %q", where, got)
+		}
 	}
 }
 

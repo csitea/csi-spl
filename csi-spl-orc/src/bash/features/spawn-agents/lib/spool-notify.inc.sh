@@ -124,10 +124,14 @@ SPOOL_PROBE_MARK='[spool-probe]'
 # "[<what> attached: ...]" lines the hub puts in front of a body that carries
 # files (csi-spl-api internal/notify AttachmentNote) are skipped first: the
 # marker is the poster's first word, and attach-live posts files with every
-# probe (SPL-1575, prd 2026-10-12: all 8 were typed into a prompt).
+# probe (SPL-1575, prd 2026-10-12: all 8 were typed into a prompt). The
+# fallback responder's prefix is skipped too: it rings a probe post as
+# "unanswered post in #probe (...): [spool-probe] ..." (SPL-7141, one box
+# 2026-12-02: 2 probe posts typed into 2 lane panes).
 spool_notify_is_probe() {  # BODY
   local b="${1:-}" nl=$'\n' re='^\[(image|file|dir) attached: [^]]*\]$'
   b="${b#"${b%%[![:space:]]*}"}"
+  [[ "$b" =~ $SPOOL_FALLBACK_RX ]] && b="${b:${#BASH_REMATCH[0]}}"
   while [[ "$b" == *"$nl"* && "${b%%"$nl"*}" =~ $re ]]; do
     b="${b#*"$nl"}"
     b="${b#"${b%%[![:space:]]*}"}"
@@ -378,6 +382,67 @@ spool_notify_seat_quiet() {  # TO TASK MSGID BODY
   [ "$?" = 1 ] || return 1
   ! spool_notify_names_seat "$to" "${4:-}" || return 1
   spool_notify_topic_has_seat "$task" "$to"
+}
+
+# ── the fallback responder's line (SPL-997, SPL-7141) ─────────────────────
+# A human post that no member agent heard reaches ONE agent of the box, rung
+# as hubclient.FallbackPoke's "unanswered post in <where> (<why>): <excerpt>".
+# The hub picks that agent from the responder list, else any awake one, and a
+# re-escalation rotates past the last: on a box 2026-12-02 27 owner posts of
+# other topics were typed into one lane's pane (a-971). The line is typed
+# only into the post's own topic seat or the dispatch lease holder; anyone
+# else is shown it, and the holder gets it in its spool inbox.
+SPOOL_FALLBACK_RX='^unanswered post in (#[^ ]+|DM to [^ ]+) \((no member agent online|agent offline)\): '
+
+# What carries the held line to the holder: spool-send.sh next to this lib.
+SPOOL_FALLBACK_SEND_DEFAULT="${BASH_SOURCE[0]%/*}/../scripts/spool-send.sh"
+
+# 0 when BODY is the fallback responder's line.
+spool_notify_is_fallback() {  # BODY
+  [[ "${1:-}" =~ $SPOOL_FALLBACK_RX ]]
+}
+
+# Put into VAR the dispatch lease holder as the lease names it (<ID>@<box>),
+# or '' when the box has no dispatch lease (a bare box, a sandbox).
+spool_notify_holder_var() {  # VAR
+  local __v="$1" __hd __h=""
+  spool_notify_dispatch_dir_var __hd
+  [ -r "$__hd/lease" ] && read -r __h _ <"$__hd/lease"
+  case "$__h" in none|none@*|unknown:*) __h="" ;; esac
+  printf -v "$__v" '%s' "$__h"
+}
+
+# 0 when the fallback line in BODY must NOT be typed into TO's prompt: there
+# is a dispatch holder, TO is not it (same id on this box), and TO is no seat
+# of TASK. No holder: typed as before, someone must see it.
+spool_notify_fallback_held() {  # TO TASK BODY
+  local to="${1:-}" h mine
+  spool_notify_is_fallback "${3:-}" || return 1
+  spool_notify_holder_var h
+  [ -n "$h" ] || return 1
+  if [ "${h%%@*}" = "$to" ]; then
+    [ "${h#*@}" = "$h" ] || [ -z "${SPOOL_BOX_ID:-}" ] || [ "${h#*@}" = "$SPOOL_BOX_ID" ] && return 1
+  fi
+  spool_notify_seat_topic_var mine "$to"
+  ! spool_notify_topic_is "${2:-}" "$mine"
+}
+
+# Send the held line to the dispatch holder, detached: the notifier is on a
+# latency budget (CLE-3435) and nothing here fails the delivery. No --task:
+# a send on the owner's topic would show in the owner's thread; the topic id
+# is in the body.
+spool_notify_fallback_forward() {  # TO TASK MSGID BODY
+  local to="${1:-}" h d fr ids send="${SPOOL_FALLBACK_SEND:-$SPOOL_FALLBACK_SEND_DEFAULT}"
+  spool_notify_holder_var h
+  [ -n "$h" ] && [ -n "$to" ] || return 0
+  [[ "$send" == /* ]] || send="$PWD/$send"
+  spool_notify_dispatch_dir_var d
+  spool_notify_fleet_root_var fr
+  spool_notify_frame_ids ids "${2:-}" "${3:-}"
+  ( cd / && SPOOL_ROOT="$fr" setsid bash "$send" --from "$to" --to "$h" --kind note --no-ask \
+      --body "[fallback line held from ${to}'s prompt, SPL-7141${ids}] ${4:-}" \
+      </dev/null >>"$d/fallback-forward.out" 2>&1 & ) 2>/dev/null
+  return 0
 }
 
 # Put into VAR the id as typed into a prompt: only [A-Za-z0-9._:-], at most

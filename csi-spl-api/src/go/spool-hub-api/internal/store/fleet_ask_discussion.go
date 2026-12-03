@@ -10,7 +10,9 @@ import (
 
 // Discard a discussion (spec 186 7.1.9 definition 4, SPL-7064; owner HUM-10,
 // t1 9eef3919, poll 2aa904ee answer msg be784a9c): its planned work is
-// dropped, so the hub declines every open or queued ask of the discussion.
+// dropped, so the hub declines every open, queued or paused ask of the
+// discussion (paused: a queued ask its topic's pause or archive parked, rdb
+// 0346, SPL-7075).
 // The asks live in the operator workspace, one fleet each; this read names
 // the fleets that hold one, and the hub then lists and declines them with
 // the ask ops it already has (ListFleetAsks, UpdateFleetAsk).
@@ -19,15 +21,15 @@ import (
 // Postgres implement it.
 type AskDiscussionFleets interface {
 	// FleetsWithDiscussionAsks is the fleets of tenant holding an ask in
-	// state open or queued whose discussion is the topic, sorted; none for
+	// state open, queued or paused whose discussion is the topic, sorted; none for
 	// a topic that is not a uuid.
 	FleetsWithDiscussionAsks(ctx context.Context, tenant, discussion string) ([]string, error)
 }
 
-// discardableAsk reports whether a discard declines a: open or queued, and
+// discardableAsk reports whether a discard declines a: open, queued or paused, and
 // not an OD pool job (those carry the holder's fence, spec 134).
 func discardableAsk(a FleetAsk, discussion string) bool {
-	return (a.State == "open" || a.State == askStateQueued) && a.Role != OdRole &&
+	return (a.State == "open" || a.State == askStateQueued || a.State == "paused") && a.Role != OdRole &&
 		discussion != "" && strings.EqualFold(a.Discussion, discussion)
 }
 
@@ -68,7 +70,7 @@ func (s *Postgres) FleetsWithDiscussionAsks(ctx context.Context, tenant, discuss
 	}
 	err := s.inTenant(ctx, tenant, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `SELECT DISTINCT fleet FROM fleet_asks
-			WHERE tenant_id = $1 AND discussion = $2::uuid AND state IN ('open', 'queued') AND role <> $3
+			WHERE tenant_id = $1 AND discussion = $2::uuid AND state IN ('open', 'queued', 'paused') AND role <> $3
 			ORDER BY fleet`, tenant, discussion, OdRole)
 		if err != nil {
 			return err

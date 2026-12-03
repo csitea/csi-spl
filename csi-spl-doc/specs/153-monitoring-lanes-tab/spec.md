@@ -3498,11 +3498,11 @@ screenshot of Monitoring -> Lanes:
   (`FleetLaneIssues`, now called with no topics, so one query reads only
   the rows' own and origin numbers).
 
-Open for the owner (not built here): on a customer workspace's Lanes view
-an operator lane now shows a dash under Issues and Origin, as 3.6 keeps
-operator keys out of a customer's answer. Showing the operator key there
-(as text, no link, no status) would let csitea's view say what each lane
-works on; it reverses 3.6's leak rule (C29), so it needs the owner's word.
+Decided by the owner (HUM-10, poll `e5fbdcb9`, answer A, msg
+`0f5334bf`, 2026-12-03): 3.6's leak rule (C29) stays. On a customer
+workspace's Lanes view an operator lane shows a dash under Issues and
+Origin, as built: operator keys never reach a customer's answer, not
+even as text.
 
 #### 3.39.4 Cases
 

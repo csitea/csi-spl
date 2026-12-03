@@ -391,11 +391,39 @@ n="$(asks)"; out="$(run DRY_RUN=1 ARCHIVED_SEATS_STATE_DIR="$T/state10" ARCHIVED
 # Topic: and Discussion: line (an R7 seat: Ask-Topic: <its review ask>,
 # Topic: <the reviewed topic>), deduplicated, Ask-Topic: first. RED CONTROL:
 # the old reading (Ask-Topic:, else the first other line) gives only bbbbbbbb.
-printf '# R7\n\nTopic: %s\nDiscussion: %s\n**Task:** dispatch-cccccccc\nAsk-Topic: bbbbbbbb-0000-4000-8000-000000000011\nTopic: none\n' \
+printf '# R7\n\nTopic: %s\nDiscussion: %s\n**Task:** dispatch-cccccccc\nAsk-Topic: bbbbbbbb-0000-4000-8000-000000000011\nTopic: none\nTask: dispatch-aaaaaaaa\n' \
   "$ARCH" "$ARCH" >"$T/r7-brief.md"
 b="$(SNIPPET="spl_archived_seat_topics $(printf '%q' "$T/r7-brief.md")" run)"
 [[ "$b" == "bbbbbbbb-0000-4000-8000-000000000011"$'\n'"$ARCH"$'\n'cccccccc ]] &&
-  pass "11a every binding line is read, Ask-Topic: first, no duplicate, a none line adds nothing" || fail "11a: $b"
+  pass "11a every binding line is read, Ask-Topic: first, no duplicate (an 8-hex id of a listed uuid too, N3), a none line adds nothing" || fail "11a: $b"
+
+# 12. SPL-7169 R7 a-285 W1: a `**Topic**:` line (colon outside the bold) whose
+# value is none / n/a binds no topic, as `**Topic:**` does. RED CONTROL: on
+# c12cad82b3 both lines bind their quoted uuid.
+for l in "**Topic**: none live (was $ARCH)" '**Discussion**: n/a (bbbbbbbb-0000-4000-8000-000000000014 archived)' '**Task**: no topic'; do
+  b="$(bind "$l")"
+  [[ -z "$b" ]] && pass "12a '$l' binds no topic" || fail "12a '$l' binds '$b'"
+done
+printf '# R7\n\n**Topic**: none live (was %s)\nAsk-Topic: bbbbbbbb-0000-4000-8000-000000000012\n' "$ARCH" >"$T/w1-brief.md"
+b="$(SNIPPET="spl_archived_seat_topics $(printf '%q' "$T/w1-brief.md")" run)"
+[[ "$b" == bbbbbbbb-0000-4000-8000-000000000012 ]] && pass "12b a none **Topic**: line adds no topic to the list" || fail "12b: $b"
+
+# 13. SPL-7169 R7 a-285 W2: spl_archived_seat_verdict on the multi-line
+# reading, one matcher shared with the pause (full uuid = full uuid, else the
+# 8 hex). RED CONTROL: on c12cad82b3 13d (same 8 hex, another full uuid) reads
+# `free`.
+O13="bbbbbbbb-0000-4000-8000-000000000013"
+brief c-750 $'# R7\n\nTopic: '"$ARCH"$'\nDiscussion: '"$ARCH"$'\nAsk-Topic: '"$O13"
+brief c-751 $'# R7\n\nTopic: cccccccc-0000-4000-8000-000000000013\nAsk-Topic: '"$O13"
+brief c-752 $'# Lane\n\nThe reviewed topic is '"$ARCH"$' (prose only).\n\nAsk-Topic: '"$O13"
+brief c-753 $'# Lane\n\nTopic: aaaaaaaa-ffff-4000-8000-000000000009\nAsk-Topic: '"$O13"
+verdict13() { SNIPPET="spl_archived_seat_verdict $(printf '%q' "$SP") $1 $ARCH '' '[\"c-750\",\"c-751\",\"c-752\",\"c-753\"]'" run; }
+v="$(verdict13 c-750)"; [[ "$v" == free ]] && pass "13a R7 brief, Ask-Topic: <other>, Topic: <archived>: free" || fail "13a: $v"
+v="$(verdict13 c-751)"; [[ "$v" == skip*"not to the archived topic" ]] && pass "13b no line names the archived topic: skip" || fail "13b: $v"
+v="$(verdict13 c-752)"; [[ "$v" == skip*"not to the archived topic" ]] && pass "13c the archived topic in prose only: skip" || fail "13c: $v"
+v="$(verdict13 c-753)"; [[ "$v" == skip*"not to the archived topic" ]] && pass "13d same first 8 hex, another full uuid: skip" || fail "13d: $v"
+o="$(SNIPPET='spl_archived_seat_same_topic AAAAAAAA aaaaaaaa-0000-4000-8000-000000000001 && echo same' run)"
+[[ "$o" == same ]] && pass "13e an 8-hex id matches in any case (N4)" || fail "13e: $o"
 
 echo "spl-archived-seats-free: $fails failure(s)"
 [[ $fails -eq 0 ]]

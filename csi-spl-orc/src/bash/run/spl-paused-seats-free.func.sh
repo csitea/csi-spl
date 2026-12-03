@@ -107,13 +107,6 @@ spl_paused_lane_topics() {
   [[ -z "$t" ]] || printf '%s\n' "$t"
 }
 
-# spl_paused_lane_bound TOPICS TOPIC: 0 when one of TOPICS (lines) is TOPIC.
-spl_paused_lane_bound() {
-  local b
-  while IFS= read -r b; do [[ -n "$b" ]] && spl_paused_same_topic "$b" "$2" && return 0; done <<<"$1"
-  return 1
-}
-
 # spl_paused_lane_why ID [ROOT] -> "topic <t8> paused by <by> since <at>" when
 # ID is no role seat and its brief binds it to a paused topic; 1 otherwise,
 # also when the hub does not answer (the rotation then acts as before; the
@@ -159,7 +152,7 @@ spl_paused_seat_verdict() {
   fi
   bound="$(spl_paused_lane_topics "$root" "$id")"
   [[ -n "$bound" ]] || { printf 'skip\tits brief binds it to no one topic (a multi-topic seat, or the topic in prose only)\n'; return 0; }
-  spl_paused_lane_bound "$bound" "$topic" || { printf 'skip\tits brief binds it to %s, not to the paused topic\n' "$(paste -sd' ' <<<"$bound")"; return 0; }
+  spl_archived_seat_bound "$bound" "$topic" || { printf 'skip\tits brief binds it to %s, not to the paused topic\n' "$(paste -sd' ' <<<"$bound")"; return 0; }
   spawned="$(spl_paused_seat_spawned "$root" "$id")"
   if [[ -n "$at" && -n "$spawned" ]] && (( spawned > $(date -d "$at" +%s 2>/dev/null || echo 0) )); then
     printf 'skip\tit was spawned after the pause (%s): placed on the paused topic on purpose\n' "$at"; return 0
@@ -172,12 +165,6 @@ spl_paused_seat_verdict() {
   line="$(spl_paused_seat_busy "$root" "$id" "$wt")"
   [[ -z "$line" ]] || { printf 'drain\tbusy: %s\n' "$line"; return 0; }
   echo free
-}
-
-# spl_paused_same_topic A B: 0 when the two topic ids are one topic: the full
-# uuid when both are full, else the first 8 hex (a Task: dispatch-<t8> line).
-spl_paused_same_topic() {
-  if [[ ${#1} -ge 36 && ${#2} -ge 36 ]]; then [[ "${1,,}" == "${2,,}" ]]; else [[ "${1:0:8}" == "${2:0:8}" ]]; fi
 }
 
 # spl_paused_seat_spawned ROOT ID -> the epoch of ID's last registry.tsv row

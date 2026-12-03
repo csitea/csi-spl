@@ -1179,9 +1179,16 @@ _pp_timed_out() {  # <label> <part> <secs> <note>
 # process still holding the pipe's write end is then the part's orphan: TERM,
 # KILL after the same grace, and one WARN line names each (the leaking test).
 # A process group would not catch it: `setsid` leaves the group by design.
+# The part runs with RUN_LOG_COMPACT empty, so every ./run inside it decides
+# its log form by its OWN stdout. From a terminal this hook's ./run exports
+# RUN_LOG_COMPACT=0, and a test's `out=$(./run ...)` inherited it: full
+# `[REFUSED] <date> ...` lines in place of the compact `REFUSED ...` its
+# asserts read (iac-cross, customer-box-role-set.tst.sh, 76 FAILs, n=2,
+# SPL-7139). The hook's own log keeps its form: the empty value is set for
+# this call only.
 _pp_capture() {  # <file> <fn> <tree>
   local f="$1" fn="$2" rc=0 tee; shift 2
-  "$fn" "$@" > >(tee "$f") 2>&1 || rc=$?
+  RUN_LOG_COMPACT='' "$fn" "$@" > >(tee "$f") 2>&1 || rc=$?
   tee=$!
   _pp_drain "$tee" || _pp_orphans_reap "$tee"
   wait "$tee" 2>/dev/null || true

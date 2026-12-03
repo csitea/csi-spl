@@ -5,7 +5,8 @@
 # hub is stubbed (spl_desk_issue_run logs its args), so the test proves which
 # calls are made: a brief with no key files one (wip, the lane assigned, the
 # owner's words + the topic link) and records the key; a key is linked; a
-# roster that does not know the lane gets the placing desk as assignee; an end
+# roster that does not know the lane gets NO assignee (never the placing
+# desk, SPL-7172) and a pending file that do_spl_desk_up's seat retries; an end
 # needs a reason; an end as done (SPL-2229) needs a cnf repo whose fetched
 # origin trunk has the sha; a dry run calls nothing and writes nothing.
 # No issue without an epic and a git spec (owner HUM-10, t1 7a98c2d1 msg
@@ -147,10 +148,61 @@ run AGENT_ID=c-123 BRIEF="$T/brief-mt.md" LANE_ISSUE_KEY=SPL-7 LINK_FAIL=1 DRY_R
 run AGENT_ID=c-123 BRIEF="$T/brief.md" LANE_ISSUE_KEY=SPL-7 DRY_RUN=0
 [[ $rc -eq 0 ]] && ! grep -q '^link|' "$T/calls.log" && pass "control: a brief with one topic links nothing more" || fail "one topic (rc=$rc): $(cat "$T/calls.log")"
 
-# The roster does not announce the lane: the placing desk, qualified by its box.
+# SPL-7172: the roster does not announce the lane (bad_assignee): the call
+# again with NO assignee, never the placing desk (red control: the old func
+# assigned c-002@box-a), and lifetime/issue-assignee-pending for the retry.
+PEND="$S/c-123/lifetime/issue-assignee-pending"
 run AGENT_ID=c-123 BRIEF="$T/brief.md" LANE_ISSUE_KEY=SPL-7 ROSTER=0 DRY_RUN=0
-[[ $rc -eq 0 ]] && grep -qx 'update|--ref|SPL-7|--status|wip|--assignee|c-002@box-a|' "$T/calls.log" && grep -q 'does not announce c-123' "$T/o" &&
-  pass "bad_assignee: retried with the placing desk c-002@box-a, said why" || fail "roster fallback (rc=$rc): $(cat "$T/calls.log") / $(cat "$T/o")"
+[[ $rc -eq 0 ]] && grep -qx 'update|--ref|SPL-7|--status|wip|--assignee||' "$T/calls.log" && ! grep -q 'c-002@box-a' "$T/calls.log" &&
+  grep -q 'does not announce c-123' "$T/o" && [[ "$(cat "$PEND" 2>/dev/null)" == $'SPL-7\tt1\tdev' ]] &&
+  pass "bad_assignee: no assignee (never the desk c-002@box-a), said why, the key pending in lifetime/issue-assignee-pending" ||
+  fail "roster fallback (rc=$rc): $(cat "$T/calls.log") / $(cat "$T/o") / $(cat "$PEND" 2>/dev/null)"
+grep -q 'c-002' "$T/calls.log.as" && pass "... the desk still makes the call, it is only not the assignee" || fail "as: $(cat "$T/calls.log.as")"
+run AGENT_ID=c-123 BRIEF="$T/brief.md" ROSTER=0 DRY_RUN=0
+[[ $rc -eq 0 ]] && grep -q '^create|.*|--assignee||$' "$T/calls.log" && ! grep -q 'c-002@box-a' "$T/calls.log" &&
+  [[ "$(cut -f1 "$PEND" 2>/dev/null)" == SPL-42 ]] &&
+  pass "... a filed issue too: created with no assignee, SPL-42 pending" || fail "create no assignee (rc=$rc): $(cat "$T/calls.log") / $(cat "$PEND" 2>/dev/null)"
+
+# LANE_ISSUE_OP=assign retries it (do_spl_desk_up runs it when it seats the lane).
+run AGENT_ID=c-123 LANE_ISSUE_OP=assign ROSTER=0 DRY_RUN=0
+[[ $rc -eq 0 && -s "$PEND" ]] && grep -qx 'update|--ref|SPL-42|--assignee|c-123|' "$T/calls.log" && grep -q 'does not announce c-123 yet' "$T/o" &&
+  pass "assign: still not announced: rc 0, the pending file kept" || fail "assign kept (rc=$rc): $(cat "$T/calls.log") / $(cat "$T/o")"
+run AGENT_ID=c-123 LANE_ISSUE_OP=assign
+[[ $rc -eq 0 && -s "$PEND" && ! -s "$T/calls.log" ]] && grep -q 'would: spool issue update --ref SPL-42 --assignee c-123' "$T/o" &&
+  pass "assign: a dry run prints the update, calls nothing" || fail "assign dry (rc=$rc): $(cat "$T/o")"
+run AGENT_ID=c-123 LANE_ISSUE_OP=assign ENV=prd TENANT_ID=t1 DRY_RUN=0
+[[ $rc -eq 0 && -s "$PEND" && ! -s "$T/calls.log" ]] && grep -q 'SPL-42 of c-123 is in t1 (dev), not t1 (prd)' "$T/o" &&
+  pass "assign: a seat in another env assigns nothing" || fail "assign other env (rc=$rc): $(cat "$T/calls.log") / $(cat "$T/o")"
+run AGENT_ID=c-123 LANE_ISSUE_OP=assign DRY_RUN=0
+[[ $rc -eq 0 && ! -e "$PEND" ]] && grep -qx 'update|--ref|SPL-42|--assignee|c-123|' "$T/calls.log" && grep -q 'OK SPL-42 is assigned to c-123' "$T/o" &&
+  pass "assign: announced now: the lane assigned, the pending file removed" || fail "assign (rc=$rc): $(cat "$T/calls.log") / $(cat "$T/o")"
+run AGENT_ID=c-123 LANE_ISSUE_OP=assign DRY_RUN=0
+[[ $rc -eq 0 && ! -s "$T/calls.log" ]] && grep -q 'c-123 has no pending assignee' "$T/o" &&
+  pass "assign: nothing pending: no hub call" || fail "assign none (rc=$rc): $(cat "$T/calls.log") / $(cat "$T/o")"
+printf 'SPL-7\tt1\tdev\n' >"$PEND"
+run AGENT_ID=c-123 BRIEF="$T/brief.md" LANE_ISSUE_KEY=SPL-7 DRY_RUN=0
+[[ $rc -eq 0 && ! -e "$PEND" ]] && grep -qx 'update|--ref|SPL-7|--status|wip|--assignee|c-123|' "$T/calls.log" &&
+  pass "a placement the hub assigns removes a stale pending file" || fail "stale pending (rc=$rc): $(cat "$T/calls.log")"
+
+# do_spl_desk_up's seat runs the assign for the seated agent, in the seat's
+# tenant and env only; a failed assign is a WARN, never a failed seat.
+seated() {  # PENDING-LINE ASSIGN-RC [VAR=value...]
+  local pl="$1" arc="$2"; shift 2
+  mkdir -p "$T/fl/c-123/lifetime"; rm -f "$T/fl/c-123/lifetime/issue-assignee-pending" "$T/seat.log"
+  [[ -n "$pl" ]] && printf '%s\n' "$pl" >"$T/fl/c-123/lifetime/issue-assignee-pending"
+  SNIPPET='do_spl_lane_issue() { echo "assign|$SPOOL_ROOT|$AGENT_ID|$LANE_ISSUE_OP|$TENANT_ID|$ENV|$DESK_BOX|$DRY_RUN|${DESK_AGENT:-}" >>"$T_SEAT"; return "$ARC"; }
+spl_desk_up_seated t1 box-a c-123 https://wui.invalid' IN_ORC_RUN=spl-desk-up in_orc SPOOL_FLEET_ROOT="$T/fl" T_SEAT="$T/seat.log" ARC="$arc" "$@" >"$T/o" 2>&1; rc=$?
+}
+seated $'SPL-7\tt1\tdev' 0
+[[ $rc -eq 0 && "$(cat "$T/seat.log" 2>/dev/null)" == "assign|$T/fl|c-123|assign|t1|dev|box-a|0|" ]] && grep -q 'OK c-123 is seated on box-a in t1 (dev)' "$T/o" &&
+  pass "desk up: a seated lane with a pending key runs LANE_ISSUE_OP=assign for it" || fail "seated (rc=$rc): $(cat "$T/seat.log" 2>/dev/null) / $(cat "$T/o")"
+seated $'SPL-7\tt1\tdev' 1
+[[ $rc -eq 0 ]] && grep -q 'WARN c-123 is seated, but its pending issue assignee (SPL-7) was not set' "$T/o" &&
+  pass "... a failed assign is a WARN, the seat still rc 0" || fail "seated warn (rc=$rc): $(cat "$T/o")"
+seated $'SPL-7\tcsitea\tdev' 0
+[[ $rc -eq 0 && ! -e "$T/seat.log" ]] && pass "... a seat in another tenant runs no assign" || fail "seated other tenant: $(cat "$T/seat.log" 2>/dev/null)"
+seated '' 0
+[[ $rc -eq 0 && ! -e "$T/seat.log" ]] && grep -q 'OK c-123 is seated' "$T/o" && pass "... nothing pending: no assign" || fail "seated none: $(cat "$T/seat.log" 2>/dev/null) / $(cat "$T/o")"
 
 # SPL-1707: the desk files as an agent its sidecar announces. 2026-10-13 on a satellite box:
 # c-002 on a usage-limit screen (run report "stop"), the lease on box-b, so the

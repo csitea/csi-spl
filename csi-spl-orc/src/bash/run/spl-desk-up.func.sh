@@ -145,8 +145,26 @@ print(json.dumps({"env": env, "tenant": tenant, "hub": hub, "box": box, "agent":
 EOF_PY
   (( announced )) || {
     do_log "FAIL $agent is not announced on $box within ${wait}s: see $d/spool/.hub/hub-run.log"; return 1; }
-  do_log "OK $agent is seated on $box in $tenant ($ENV): a human DMs it at $wui/dm/$agent@$box"
+  spl_desk_up_seated "$tenant" "$box" "$agent" "$wui"
   do_log "OK the terminal leg is $notify (prompt poke for $agent: $poke, box-wide: $boxpoke); the agent answers with: $reply"
+}
+
+# spl_desk_up_seated <tenant> <box> <agent> <wui>: the OK line of a seat, then
+# the agent's pending issue assignee (SPL-7172): a lane the hub could not
+# assign at its placement (not on the roster: bad_assignee) left
+# <fleet root>/<agent>/lifetime/issue-assignee-pending; announced now, the
+# lane is assigned (do_spl_lane_issue LANE_ISSUE_OP=assign). Every seat of
+# every box passes here, and only a seated agent is on the hub's roster.
+# Best effort: a failed assign is a WARN, never a failed seat.
+spl_desk_up_seated() {
+  local fleet="${SPOOL_FLEET_ROOT-${SPL_WS_SPOOL_ROOT:-/var/spool-hub}}" p
+  do_log "OK $3 is seated on $2 in $1 ($ENV): a human DMs it at $4/dm/$3@$2"
+  p="$fleet/$3/lifetime/issue-assignee-pending"
+  [[ -n "$fleet" && -s "$p" ]] || return 0
+  [[ "$(cut -f2,3 "$p" | sed -n 1p)" == "$1"$'\t'"$ENV" ]] || return 0
+  ( TENANT_ID="$1" SPOOL_ROOT="$fleet" AGENT_ID="$3" LANE_ISSUE_OP=assign DESK_AGENT='' DESK_BOX="$2" DRY_RUN=0 do_spl_lane_issue ) ||
+    do_log "WARN $3 is seated, but its pending issue assignee ($(cut -f1 "$p" | sed -n 1p)) was not set: AGENT_ID=$3 LANE_ISSUE_OP=assign DRY_RUN=0 ./run -a do_spl_lane_issue"
+  return 0
 }
 
 # spl_desk_up_caller_ok <desk agent>: 0 unless the caller is a LANE that is

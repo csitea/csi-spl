@@ -97,10 +97,18 @@
 # @description     for the end and the exit gate; the closer closes it on
 # @description     landing in the workspace's repo (ISSUE_CLOSE_WORKSPACE).
 # @description     A Workspace: line with no map row: refused, nothing filed.
+# @description   LANE_ISSUE_OP=assign (SPL-7172; do_spl_desk_up runs it when it
+# @description     seats an agent): a placement the hub refused the lane as
+# @description     assignee (bad_assignee: the hub takes only an agent its
+# @description     roster announces, and a box announces only the agents seated
+# @description     on its desk) filed the issue with NO assignee, never the
+# @description     placing desk, and wrote lifetime/issue-assignee-pending
+# @description     (key, tenant, env). This assigns the lane to that key in that
+# @description     tenant and removes the file; still not announced: kept, rc 0.
 # @description Landing moves the issue on (the landed-fix rule: a commit on
 # @description master that cites the key). Dry run unless DRY_RUN=0.
 # @param AGENT_ID (required) - the lane's spool id, e.g. c-123
-# @param LANE_ISSUE_OP (optional) - place (default) | discussion | end
+# @param LANE_ISSUE_OP (optional) - place (default) | discussion | end | assign
 # @param BRIEF (optional, place) - the brief file; default <spool root>/<id>/lifetime/brief.md
 # @param LANE_ISSUE_KEY (optional, place) - an existing key to link, e.g. SPL-123; default the brief's Issue: line
 # @param LANE_ISSUE_SPEC (place: default the brief's; needed, discussion) - the spec folder, csi-spl-doc/specs/NNN-<slug>, on origin/master
@@ -132,7 +140,7 @@ do_spl_lane_issue() {
   . "$PROJ_PATH/src/bash/features/spawn-agents/lib/lane-issue.inc.sh" || return 1
   local root="${SPOOL_ROOT:-/var/spool-hub}" id="${AGENT_ID:-}" op="${LANE_ISSUE_OP:-place}" dry=1
   [[ "$id" =~ ^[A-Za-z]{1,3}-[0-9]{2,5}$ ]] || { do_log "FATAL AGENT_ID must be a lane's spool id like c-123, got: '$id'"; return 1; }
-  [[ "$op" =~ ^(place|discussion|end)$ ]] || { do_log "FATAL LANE_ISSUE_OP must be place, discussion or end, got: '$op'"; return 1; }
+  [[ "$op" =~ ^(place|discussion|end|assign)$ ]] || { do_log "FATAL LANE_ISSUE_OP must be place, discussion, end or assign, got: '$op'"; return 1; }
   [[ "${LANE_ISSUE_STATUS:-}" == paused ]] && LANE_ISSUE_STATUS=onhold # SPL-6895: paused is onhold's alias, local and remote ends alike
   if spl_dry_run; then :; else local drc=$?; [[ $drc -eq 1 ]] || return 1; dry=0; fi
   SLI_LIFE="$(spl_lane_issue_life "$root" "$id")"
@@ -152,6 +160,7 @@ do_spl_lane_issue() {
     spl_desk_action_hop do_spl_lane_issue "$hop_to" "$TENANT_ID" "$box" "${DESK_AGENT:-}" "${vars[@]}"; return $?
   fi
   spl_lane_issue_desk "$root" "$dry" || return 1
+  [[ "$op" == assign ]] && op=assign_pending
   "spl_lane_issue_$op" "$root" "$id" "$dry"
 }
 
@@ -204,7 +213,7 @@ spl_lane_issue_ws() {
   SLI_WS="" SLI_WS_ROW=""
   case "$op" in
     place) t="$(wr_tenant_of_brief "${BRIEF:-$root/$id/lifetime/brief.md}")" ;;
-    end) [[ -s "$SLI_LIFE/issue-tenant" ]] && t="$(cut -f1 "$SLI_LIFE/issue-tenant" | sed -n 1p)" ;;
+    end|assign) [[ -s "$SLI_LIFE/issue-tenant" ]] && t="$(cut -f1 "$SLI_LIFE/issue-tenant" | sed -n 1p)" ;;
   esac
   [[ -n "$t" ]] || return 0
   row="$(wr_row "$t")" || rc=$?
@@ -289,18 +298,48 @@ spl_lane_issue_hub() {
 
 # spl_lane_issue_assign OP ARGS: the call with --assignee the lane ($id of
 # the caller). The hub takes only agents its roster announces (checkAssignee),
-# and a box may not announce its lanes: then the desk that placed it, and the
-# lane stays named in the description and the placement comment.
+# and a box announces only the agents seated on its desk of that tenant: a
+# lane is seated only when it has a desk role or posts through spool_reply
+# (do_spl_desk_up_all, spool-mcp.sh --seat). Not announced (bad_assignee):
+# the call again with NO assignee, never the placing desk (SPL-7172: 21 wip
+# issues read c-002@<box>), and lifetime/issue-assignee-pending.new (a file:
+# the call runs in a $( ) subshell, where a variable is lost), from which the
+# placement writes lifetime/issue-assignee-pending; do_spl_desk_up assigns the lane once it is
+# seated (LANE_ISSUE_OP=assign). The lane stays named in the description and
+# the placement comment.
 spl_lane_issue_assign() {
   local out rc=0
   (( SLI_DRY )) && { spl_lane_issue_hub "$@" --assignee "$id"; return; }
   out="$(RUN_STDOUT_IS_DATA=1 spl_lane_issue_hub "$@" --assignee "$id" 2>&1)" || rc=$?
   if (( rc != 0 )) && [[ "$out" == *bad_assignee* ]]; then
-    do_log "WARN the hub's roster does not announce $id: assigning $DESK_AGENT@$SLI_BOX, the desk that placed it" >&2
-    rc=0; out="$(RUN_STDOUT_IS_DATA=1 spl_lane_issue_hub "$@" --assignee "$DESK_AGENT@$SLI_BOX" 2>&1)" || rc=$?
+    do_log "WARN the hub's roster does not announce $id (a lane not seated on the $TENANT_ID desk): no assignee for now, $id is assigned when do_spl_desk_up seats it (lifetime/issue-assignee-pending)" >&2
+    mkdir -p "$SLI_LIFE" && echo "$id" >"$SLI_LIFE/issue-assignee-pending.new"
+    rc=0; out="$(RUN_STDOUT_IS_DATA=1 spl_lane_issue_hub "$@" --assignee '' 2>&1)" || rc=$?
   fi
   (( rc == 0 )) || { do_log "FATAL spool issue $1 for $id: $out" >&2; return 1; }
   printf '%s\n' "$out"
+}
+
+# spl_lane_issue_assign_pending ROOT ID DRY (LANE_ISSUE_OP=assign, SPL-7172):
+# the lane's pending assignee, retried. lifetime/issue-assignee-pending holds
+# "<key>\t<tenant>\t<env>" (written by a placement the hub answered
+# bad_assignee). Nothing pending, or another tenant / env: one OK line, no hub
+# call. Still not announced: one INFO line, the file kept, rc 0. Assigned:
+# the file removed. do_spl_desk_up runs it after it seats an agent.
+spl_lane_issue_assign_pending() {
+  local p="$SLI_LIFE/issue-assignee-pending" key ten env out rc=0
+  [[ -s "$p" ]] || { do_log "OK $2 has no pending assignee"; return 0; }
+  IFS=$'\t' read -r key ten env <"$p"
+  [[ "$key" =~ ^${LI_KEY_RE}$ ]] || { do_log "FATAL $p holds no issue key: '$key'"; return 1; }
+  [[ "$ten" == "$TENANT_ID" && "$env" == "$ENV" ]] || { do_log "OK $key of $2 is in $ten ($env), not $TENANT_ID ($ENV): nothing assigned here"; return 0; }
+  SLI_DRY="$3"
+  (( SLI_DRY )) && { spl_lane_issue_hub update --ref "$key" --assignee "$2"; return 0; }
+  out="$(RUN_STDOUT_IS_DATA=1 spl_lane_issue_hub update --ref "$key" --assignee "$2" 2>&1)" || rc=$?
+  if (( rc != 0 )) && [[ "$out" == *bad_assignee* ]]; then
+    do_log "INFO the hub's roster does not announce $2 yet: $key stays unassigned, $p kept"; return 0
+  fi
+  (( rc == 0 )) || { do_log "FATAL spool issue update --ref $key --assignee $2: $out"; return 1; }
+  rm -f "$p"; do_log "OK $key is assigned to $2"
 }
 
 # spl_lane_issue_reviews ID KEY BRIEF (SPL-6294, b40-02): rc 0 when the lane
@@ -326,6 +365,7 @@ spl_lane_issue_reviews() {
 spl_lane_issue_place() {
   local root="$1" id="$2" life="$1/$2/lifetime" brief key topic topic0 title desc out rc=0 st=wip
   SLI_DRY="$3"
+  rm -f "$life/issue-assignee-pending.new"
   brief="${BRIEF:-$life/brief.md}"
   key="${LANE_ISSUE_KEY:-$(li_key_from_brief "$brief")}"
   topic="${LANE_ISSUE_TOPIC:-$(spl_lane_issue_topic "$brief")}"; topic0="$topic"
@@ -369,7 +409,11 @@ spl_lane_issue_place() {
   if (( SLI_DRY )); then do_log "OK DRY_RUN $id -> issue $key ($st); nothing written. Re-run with DRY_RUN=0."; return 0; fi
   mkdir -p "$life" && printf '%s\n' "$key" >"$life/issue" || { do_log "FATAL cannot write $life/issue"; return 1; }
   chmod 0664 "$life/issue" 2>/dev/null
-  rm -f "$life/origin-issue"
+  rm -f "$life/origin-issue" "$life/issue-assignee-pending"
+  if [[ -s "$life/issue-assignee-pending.new" ]]; then
+    printf '%s\t%s\t%s\n' "$key" "$TENANT_ID" "$ENV" >"$life/issue-assignee-pending" && chmod 0664 "$life/issue-assignee-pending" 2>/dev/null
+  fi
+  rm -f "$life/issue-assignee-pending.new"
   [[ -z "$SLI_ORIGIN" ]] || { printf '%s\n' "$SLI_ORIGIN" >"$life/origin-issue" && chmod 0664 "$life/origin-issue" 2>/dev/null; }
   if [[ -n "${SLI_WS:-}" ]]; then
     printf '%s\t%s\n' "$SLI_WS" "$ENV" >"$life/issue-tenant" || { do_log "FATAL cannot write $life/issue-tenant"; return 1; }

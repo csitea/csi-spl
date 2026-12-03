@@ -145,17 +145,17 @@ A `workspace_doc_node` folder row carries both `name` (1..255, case-insensitivel
 ```markdown
 # Engineering Handbook
 
-## [Getting Started](qto:doc/11111111-1111-4111-8111-111111111111)
+## [Getting Started](qto:doc/11111111-1111-4111-8111-000000000001)
 
-## [Architecture](qto:node/22222222-2222-4222-8222-222222222222)
+## [Architecture](qto:node/22222222-2222-4222-8222-000000000002)
 
-### [Service Map](qto:doc/33333333-3333-4333-8333-333333333333)
+### [Service Map](qto:doc/33333333-3333-4333-8333-000000000003)
 
-### [Data Model](qto:doc/44444444-4444-4444-8444-444444444444)
+### [Data Model](qto:doc/44444444-4444-4444-8444-000000000004)
 
-## [Runbooks](qto:node/55555555-5555-4555-8555-555555555555)
+## [Runbooks](qto:node/55555555-5555-4555-8555-000000000005)
 
-### [Incident Response](qto:doc/66666666-6666-4666-8666-666666666666)
+### [Incident Response](qto:doc/66666666-6666-4666-8666-000000000006)
 ```
 
 **Why `qto:doc/<uuid>` / `qto:node/<uuid>` instead of title-based paths?**

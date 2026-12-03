@@ -579,4 +579,25 @@ echo "$P" >"$T/paused"
 out_c="$(SNIPPET='spl_paused_topic_seed_line c-001 "'"$SP"'/c-001/lifetime/brief.md"' run)"
 [[ -z "$out_c" ]] && pass "13d role seat never gets Topic paused seed line" || fail "13d role seat: $out_c"
 
+# 14. SPL-7169: an R7 review seat's Ask-Topic: is its review ask's task, its
+# Topic:/Discussion: the reviewed topic. Bound to any of them, it is drained
+# (a-313 was skipped: "its brief binds it to 61f0fd95"). A brief that names
+# no paused topic on any line is still skipped. RED CONTROL: with the old
+# reading (Ask-Topic:, else the first Task:/Topic:/Discussion: line) 14a skips.
+echo "$P" >"$T/paused"
+O14="bbbbbbbb-0000-4000-8000-000000000014"
+brief c-815 $'# Lane brief: R7 review of row a\n\nTopic: '"$P"$'\nDiscussion: '"$P"$'\nAsk-Topic: '"$O14"
+brief c-816 $'# Lane brief: R7 review elsewhere\n\nTopic: cccccccc-0000-4000-8000-000000000016\nDiscussion: cccccccc-0000-4000-8000-000000000016\nAsk-Topic: '"$O14"
+row14() { jq -nc --arg a "$1" --arg t "$P" --arg at "$AT" '{agent_id: $a, topic: $t, topic_paused_at: $at}'; }
+verdict14() { SNIPPET="spl_paused_seat_verdict $(printf '%q' "$SP") $(printf '%q' "$(row14 "$1")") '[\"c-815\",\"c-816\"]'" run; }
+out="$(verdict14 c-815)"
+[[ "$out" == free ]] && pass "14a R7 seat, Ask-Topic: <ask>, Topic: <paused>: freed at a safe point" || fail "14a c-815: $out"
+out="$(verdict14 c-816)"
+[[ "$out" == skip*"binds it to bbbbbbbb-0000-4000-8000-000000000014 cccccccc-0000-4000-8000-000000000016, not to the paused topic" ]] &&
+  pass "14b a brief naming no paused topic on any line: skipped" || fail "14b c-816: $out"
+out="$(SNIPPET='spl_paused_lane_why c-815' run SPOOL_ROOT="$SP")"
+[[ "$out" == "topic aaaaaaaa paused by HUM-10 since $AT" ]] && pass "14c the rotation/restart check finds the reviewed topic paused" || fail "14c: $out"
+out="$(SNIPPET='spl_paused_lane_why c-816' run SPOOL_ROOT="$SP")"; rc=$?
+[[ $rc -ne 0 && -z "$out" ]] && pass "14d no paused topic on any line: not paused" || fail "14d rc $rc: $out"
+
 [[ $fails -eq 0 ]] && echo "spl-paused-seats-free: all passed" || { echo "spl-paused-seats-free: $fails failure(s)"; exit 1; }

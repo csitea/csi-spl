@@ -9,9 +9,11 @@
 # @description slower fassion"). It asks the hub for the live lanes of THIS box
 # @description whose topic is paused (`spool lane --paused --box <box>`,
 # @description lane_op paused) and judges each one by its own brief, as the
-# @description archive does (spl_archived_seat_binding: the `Ask-Topic:` line,
-# @description else the first `Task:`, `Topic:` or `Discussion:` line; a
-# @description standing seat's heading when it has none). Skipped, a line of
+# @description archive does (spl_archived_seat_topics: bound to the topic of
+# @description any `Ask-Topic:`, `Task:`, `Topic:` or `Discussion:` line, so an
+# @description R7 seat whose Ask-Topic: is its review ask is bound to the topic
+# @description it reviews too, SPL-7169; a standing seat's heading when it has
+# @description none). Skipped, a line of
 # @description the output only: a role seat (001-003), a seat on the desks of a
 # @description whole workspace, a multi-topic standing seat (it binds to no one
 # @description topic), a lane bound to another topic or none, one whose brief
@@ -93,16 +95,23 @@ do_spl_paused_seats_free() {
   do_log "OK $LANE_BOX: $n_free lane(s) $v at a safe point, $n_drain busy or dirty (PAUSED)"
 }
 
-# spl_paused_lane_topic ROOT ID -> the one topic ID's brief binds it to (full
-# uuid or 8 hex), nothing for none. The archive's reading (Ask-Topic:, else
-# Task:/Topic:/Discussion:), plus a single-topic standing seat's heading.
-spl_paused_lane_topic() {
-  local brief="$1/$2/lifetime/brief.md" line
-  declare -F spl_archived_seat_binding >/dev/null 2>&1 || return 0
-  line="$(grep -m1 -E '^Ask-Topic:' "$brief" 2>/dev/null)"
-  [[ -n "$line" ]] || line="$(grep -m1 -E '^[*]*(Task|Topic|Discussion)[*]*:' "$brief" 2>/dev/null)"
-  [[ -n "$line" ]] || line="$(grep -m1 '^# ' "$brief" 2>/dev/null | grep -iE 'standing .*seat' | sed -E 's/^# [^:]*:/Topic:/')"
-  spl_archived_seat_binding "$line"
+# spl_paused_lane_topics ROOT ID -> the topics ID's brief binds it to (full
+# uuid or 8 hex), one per line, nothing for none. The archive's reading
+# (spl_archived_seat_topics: every Ask-Topic:, Task:, Topic: and Discussion:
+# line, SPL-7169), else a single-topic standing seat's heading.
+spl_paused_lane_topics() {
+  local brief="$1/$2/lifetime/brief.md" t
+  declare -F spl_archived_seat_topics >/dev/null 2>&1 || return 0
+  t="$(spl_archived_seat_topics "$brief")"
+  [[ -n "$t" ]] || t="$(spl_archived_seat_binding "$(grep -m1 '^# ' "$brief" 2>/dev/null | grep -iE 'standing .*seat' | sed -E 's/^# [^:]*:/Topic:/')")"
+  [[ -z "$t" ]] || printf '%s\n' "$t"
+}
+
+# spl_paused_lane_bound TOPICS TOPIC: 0 when one of TOPICS (lines) is TOPIC.
+spl_paused_lane_bound() {
+  local b
+  while IFS= read -r b; do [[ -n "$b" ]] && spl_paused_same_topic "$b" "$2" && return 0; done <<<"$1"
+  return 1
 }
 
 # spl_paused_lane_why ID [ROOT] -> "topic <t8> paused by <by> since <at>" when
@@ -114,10 +123,12 @@ spl_paused_lane_why() {
   local id="$1" root="${2:-${SPOOL_ROOT:-/var/spool-hub}}" t p
   declare -F spl_topic_paused >/dev/null 2>&1 || return 1
   spl_is_role_seat "$id" 2>/dev/null && return 1
-  t="$(spl_paused_lane_topic "$root" "$id")"
-  [[ -n "$t" ]] || return 1
-  p="$(spl_topic_paused "$t")" || return 1
-  printf 'topic %s paused by %s since %s\n' "${t:0:8}" "${p%% *}" "${p#* }"
+  while IFS= read -r t; do
+    [[ -n "$t" ]] || continue
+    p="$(spl_topic_paused "$t")" || continue
+    printf 'topic %s paused by %s since %s\n' "${t:0:8}" "${p%% *}" "${p#* }"; return 0
+  done < <(spl_paused_lane_topics "$root" "$id")
+  return 1
 }
 
 # spl_paused_topic_seed_line ID [BRIEF]: rotation / restart seed backstop
@@ -146,9 +157,9 @@ spl_paused_seat_verdict() {
   if spl_archived_seat_workspace_wide "$line"; then
     printf 'skip\tit answers a whole workspace (%s): one paused topic never closes it\n' "$(tr '\n' ' ' <<<"$line" | sed 's/ *$//')"; return 0
   fi
-  bound="$(spl_paused_lane_topic "$root" "$id")"
+  bound="$(spl_paused_lane_topics "$root" "$id")"
   [[ -n "$bound" ]] || { printf 'skip\tits brief binds it to no one topic (a multi-topic seat, or the topic in prose only)\n'; return 0; }
-  spl_paused_same_topic "$bound" "$topic" || { printf 'skip\tits brief binds it to %s, not to the paused topic\n' "$bound"; return 0; }
+  spl_paused_lane_bound "$bound" "$topic" || { printf 'skip\tits brief binds it to %s, not to the paused topic\n' "$(paste -sd' ' <<<"$bound")"; return 0; }
   spawned="$(spl_paused_seat_spawned "$root" "$id")"
   if [[ -n "$at" && -n "$spawned" ]] && (( spawned > $(date -d "$at" +%s 2>/dev/null || echo 0) )); then
     printf 'skip\tit was spawned after the pause (%s): placed on the paused topic on purpose\n' "$at"; return 0

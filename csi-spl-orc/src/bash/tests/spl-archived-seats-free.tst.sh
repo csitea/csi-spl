@@ -387,5 +387,15 @@ n="$(asks)"; out="$(run DRY_RUN=1 ARCHIVED_SEATS_STATE_DIR="$T/state10" ARCHIVED
 [[ "$(asks)" == "$n" && "$out" == *"WOULD send the orchestrator"*"**ASK**"* ]] && pass "10f a dry run prints the ask, sends nothing" ||
   fail "10f: sends $(( $(asks) - n )): $out"
 
+# 11. SPL-7169: spl_archived_seat_topics reads every Ask-Topic:, Task:,
+# Topic: and Discussion: line (an R7 seat: Ask-Topic: <its review ask>,
+# Topic: <the reviewed topic>), deduplicated, Ask-Topic: first. RED CONTROL:
+# the old reading (Ask-Topic:, else the first other line) gives only bbbbbbbb.
+printf '# R7\n\nTopic: %s\nDiscussion: %s\n**Task:** dispatch-cccccccc\nAsk-Topic: bbbbbbbb-0000-4000-8000-000000000011\nTopic: none\n' \
+  "$ARCH" "$ARCH" >"$T/r7-brief.md"
+b="$(SNIPPET="spl_archived_seat_topics $(printf '%q' "$T/r7-brief.md")" run)"
+[[ "$b" == "bbbbbbbb-0000-4000-8000-000000000011"$'\n'"$ARCH"$'\n'cccccccc ]] &&
+  pass "11a every binding line is read, Ask-Topic: first, no duplicate, a none line adds nothing" || fail "11a: $b"
+
 echo "spl-archived-seats-free: $fails failure(s)"
 [[ $fails -eq 0 ]]

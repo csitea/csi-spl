@@ -161,6 +161,7 @@ type Issue struct {
 	UpdatedAt   time.Time
 	CompletedAt *time.Time
 	CanceledAt  *time.Time
+	ArchivedAt  *time.Time
 	// The epic close of SPL-1643, set only on UpdateIssue's answer when the
 	// update closed a level-1 row (ClosesEpic). ClosedWith: the descendants
 	// that were open and now carry the epic's status; ArchivedWith: every
@@ -929,8 +930,11 @@ func (m *memIssues) archiveTreeLocked(tenant string, number int, by string, now 
 	if m.archived[tenant] == nil {
 		m.archived[tenant] = map[int]Issue{}
 	}
+	at := now.UTC().Truncate(time.Microsecond)
 	for _, n := range append([]int{number}, kids...) {
-		m.archived[tenant][n] = m.rows[tenant][n]
+		r := m.rows[tenant][n]
+		r.ArchivedAt = &at
+		m.archived[tenant][n] = r
 		delete(m.rows[tenant], n)
 		m.recordLocked(tenant, n, IssueEvent{At: now, Actor: by, Event: IssueEventArchived})
 	}
@@ -976,6 +980,31 @@ func (s *Memory) ListIssues(_ context.Context, tenant string) ([]Issue, error) {
 	}
 	sort.Slice(out, func(a, b int) bool { return out[a].Number > out[b].Number })
 	return out, nil
+}
+
+// ListIssuesWithArchived is ListIssues plus archived rows (never deleted ones),
+// with ArchivedAt stamped on each archived row (SPL-7077).
+func (s *Memory) ListIssuesWithArchived(_ context.Context, tenant string) ([]Issue, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.iss.init()
+	out := make([]Issue, 0, len(s.iss.rows[tenant])+len(s.iss.archived[tenant]))
+	prefix := s.iss.prefixOf(tenant)
+	for _, r := range s.iss.rows[tenant] {
+		r.Prefix = prefix
+		out = append(out, copyIssue(r))
+	}
+	for _, r := range s.iss.archived[tenant] {
+		r.Prefix = prefix
+		out = append(out, copyIssue(r))
+	}
+	sort.Slice(out, func(a, b int) bool { return out[a].Number > out[b].Number })
+	return out, nil
+}
+
+// ListIssueSheetWithArchived mirrors Postgres's sheet list with archived rows.
+func (s *Memory) ListIssueSheetWithArchived(ctx context.Context, tenant string) ([]Issue, error) {
+	return s.ListIssuesWithArchived(ctx, tenant)
 }
 
 // IssueNumbersByDiscussion returns the numbers of the issues that link topic taskID (on the Memory store).
@@ -1096,6 +1125,7 @@ func (s *Memory) UnarchiveIssue(_ context.Context, tenant string, number int, by
 	for _, n := range append([]int{number}, kids...) {
 		back := s.iss.archived[tenant][n]
 		back.AutoClosed = false
+		back.ArchivedAt = nil
 		s.iss.rows[tenant][n] = back
 		delete(s.iss.archived[tenant], n)
 		s.iss.recordLocked(tenant, n, IssueEvent{At: now, Actor: by, Event: IssueEventUnarchived})

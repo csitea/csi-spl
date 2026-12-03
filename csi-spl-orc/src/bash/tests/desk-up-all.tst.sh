@@ -28,6 +28,8 @@
 #      seated) and keeps a hand mute; do_spl_desk_up_tenants runs that for
 #      every OTHER tenant desk on the box and skips DESK_SKIP_TENANTS, and
 #      the cron script calls it
+#      SPL-7184: a test/readiness desk (rdy-<8 hex>, e2e-<6+>, seed-<name>)
+#      is skipped with a SKIP line; CONTROL: csi-x and a tenant named e2e are not
 #  10. do_spl_desk_up_boxes restarts the stale or dead sidecar of every OTHER
 #      seated desk box (box-rsp, prd 2026-10-02); CONTROL: a box on the current
 #      binary, a reboxed box-desk, a stopped box and the default box are left
@@ -403,6 +405,17 @@ out=$(SNIPPET="$TSTUB; do_spl_desk_up_tenants" in_orc DESK_SKIP_TENANTS=t1 DRY_R
 [[ $rc -eq 0 && "$out" == *"CALL all csi-x only=1 retire=0 hub=0 dry=0"* && "$out" != *"CALL all t1 "* && "$out" != *"CALL all lone "* ]] &&
   pass "do_spl_desk_up_tenants reconciles the other tenant desks, seated-only, and skips t1 and a tenant with no such box" ||
   fail "up_tenants (rc=$rc): $out"
+# SPL-7184: dev 2026-11-30..12-03, the reconcile kept two rdy-<8 hex> desks a
+# readiness e2e left on the box up (and their sidecars restarted) for 3 days
+for x in rdy-87168351 e2e-ab12cd seed-search e2e; do mkdir -p "$T/state/dev/desk/$x/box-desk/spool"; done
+out=$(SNIPPET="$TSTUB; do_spl_desk_up_tenants" in_orc DESK_SKIP_TENANTS=t1 DRY_RUN=0 2>&1); rc=$?
+[[ $rc -eq 0 && "$out" == *"SKIP rdy-87168351: test/readiness desk"* && "$out" == *"SKIP e2e-ab12cd: test/readiness desk"* &&
+   "$out" == *"SKIP seed-search: test/readiness desk"* && "$out" != *"CALL all rdy-"* && "$out" != *"CALL all e2e-"* &&
+   "$out" != *"CALL all seed-"* ]] &&
+  pass "a test/readiness desk (rdy-, e2e-, seed-) is skipped with one SKIP line" || fail "test desks (rc=$rc): $out"
+[[ "$out" == *"CALL all csi-x only=1"* && "$out" == *"CALL all e2e only=1"* && "$out" != *"SKIP e2e:"* ]] &&
+  pass "CONTROL a normal tenant desk, and the workspace named plain e2e, are still reconciled" || fail "CONTROL normal desks: $out"
+rm -rf "$T/state/dev/desk/"{rdy-87168351,e2e-ab12cd,seed-search,e2e}
 out=$(SNIPPET="$TSTUB; do_spl_desk_up_tenants" in_orc 2>&1)
 [[ "$out" == *"CALL all t1 "*"dry=1"* && "$out" == *"CALL all csi-x "*"dry=1"* ]] &&
   pass "CONTROL with no skip list every tenant desk is reconciled, and a dry run stays dry" || fail "CONTROL up_tenants: $out"

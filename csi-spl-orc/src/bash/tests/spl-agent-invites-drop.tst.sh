@@ -11,6 +11,9 @@
 #   4. DESK_TENANT=t2 calls only t2; a bad id or box is refused, no call
 #   5. the real path: the spool binary runs with the desk's keys, box and
 #      workspace (SPOOL_KEYS_DIR, SPOOL_BOX_ID, SPOOL_TENANT, SPOOL_HUB_URL)
+#   6. SPL-7184: a test/readiness desk (rdy-<8 hex>) is neither planned nor
+#      asked (dev 2026-11-30..12-03: 465 dial 404s on two such desks after
+#      their workspaces were deleted); CONTROL: t1 and t2 still are
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -87,5 +90,17 @@ if [[ "$rc" == 0 && "$(cat "$T/calls")" == "t1 box-a prd/desk/t1/box-a/keys http
   grep -q 'DO invites prd/t1/box-a drop c-873 -> removed from: none' "$T/o"; then
   pass "the spool binary runs with the desk's keys, box, workspace and env hub"
 else fail "real path: rc $rc, calls: $(cat "$T/calls"), output: $(cat "$T/o")"; fi
+
+# --- 6. a test/readiness desk is skipped (SPL-7184) -----------------------------
+mkdir -p "$D/dev/desk/rdy-87168351/box-a/keys"
+drop; rc=$?
+if [[ "$rc" == 0 && "$(grep -c 'PLAN invites' "$T/o")" == 3 ]] && ! grep -q rdy- "$T/o"; then
+  pass "the dry run plans no test/readiness desk"
+else fail "dry run with a test desk: rc $rc, output: $(cat "$T/o")"; fi
+drop DRY_RUN=0; rc=$?
+if [[ "$rc" == 0 && "$(cat "$T/calls")" == "$want" ]]; then
+  pass "DRY_RUN=0 never dials a test/readiness desk; CONTROL t1 and t2 are still asked"
+else fail "apply with a test desk: rc $rc, calls: $(cat "$T/calls"), output: $(cat "$T/o")"; fi
+rm -rf "$D/dev/desk/rdy-87168351"
 
 [[ "$fails" == 0 ]]

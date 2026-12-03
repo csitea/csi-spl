@@ -72,9 +72,13 @@ func TestIssueGrammar(t *testing.T) {
 			t.Errorf("%q must be a bad query", bad)
 		}
 	}
-	// CONTROL: a plain query does not search issues (opt-in, round-trip budget)
-	if q, _ := Parse("slow", now); len(q.Types) != len(DefaultTypes) {
+	// SPL-7188: a plain word searches issues (a default section);
+	// CONTROL: an operator-only query does not ("idle:30d" stays topics)
+	if q, _ := Parse("slow", now); !reflect.DeepEqual(q.Types, DefaultTypes) || !typeSet(q.Types)[TypeIssue] {
 		t.Errorf("plain query types %v", q.Types)
+	}
+	if q, _ := Parse("from:CLE-07", now); typeSet(q.Types)[TypeIssue] {
+		t.Errorf("operator-only query searched issues: %v", q.Types)
 	}
 	// CONTROL: unset closed sets refuse every value
 	IssueStatuses, IssuePriorityMax = nil, -1

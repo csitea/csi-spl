@@ -35,7 +35,7 @@ OPTIONS /v1/view/search/universal
 
 ## 2. Grammar v1.9 Extensions (`internal/search`, Wave 2 Row B2)
 
-- Existing `search.DefaultTypes` (9 types) and `GET /v1/view/search` are **unchanged**.
+- Existing `GET /v1/view/search` is **unchanged** by this contract. `search.DefaultTypes` is 10 types since SPL-7188 (owner HUM-10, t1 c5f2991a msg 4d7fa7c3: the search pane found nothing for an issue's exact title): `issue` joined it, searched only for a query with a free-text word, matching the key and title (the description only with `type:issue`).
 - Four universal types added to `internal/search`:
   - `card_msg` (aliases: `card`, `cards`, `card_msgs`) — Level 1 message (`is_parent = 1`).
   - `topic_msg` (aliases: `reply`, `replies`, `topic_msgs`) — Level 2 message (`is_parent = 0`).

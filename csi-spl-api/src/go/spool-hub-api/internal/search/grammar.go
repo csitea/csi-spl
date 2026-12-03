@@ -83,8 +83,11 @@ var Types = []Type{TypeMessage, TypeTopic, TypeFile, TypeRobot, TypeUser, TypeCh
 // 027 P2, TestRoundTripsPerRequest) does not carry. doc is default: the
 // owner asked for a search that includes the Qto documents (SPL-3337), and
 // its section is one batch. contact is default (spec 154 2.3); it reads the
-// store only where the contacts kill switch is on (spec 2.9).
-var DefaultTypes = []Type{TypeMessage, TypeTopic, TypeFile, TypeRobot, TypeUser, TypeChannel, TypeBox, TypeDoc, TypeContact}
+// store only where the contacts kill switch is on (spec 2.9). issue is
+// default for a query with a free-text word (SPL-7188, owner HUM-10 t1
+// c5f2991a: the pane found nothing for an issue's exact title): one list
+// read, matching key and title only; type:issue also reads the description.
+var DefaultTypes = []Type{TypeMessage, TypeTopic, TypeFile, TypeRobot, TypeUser, TypeChannel, TypeBox, TypeIssue, TypeDoc, TypeContact}
 
 // Group is the plural response key of t.
 func (t Type) Group() string {
@@ -755,8 +758,13 @@ func typeSet(ts []Type) map[Type]bool {
 // defaultTypes are the sections searched without a type:. 1.2: an operator
 // that applies only to opt-in types (status: and the other issue fields)
 // names its type, so "status:done" searches issues without a type:issue.
+// SPL-7188: issue is a default section only for a query with a free-text
+// word, so an operator-only query ("idle:30d") keeps its sections.
 func defaultTypes(root *Node) map[Type]bool {
 	cand := typeSet(DefaultTypes)
+	if !hasText(root) {
+		delete(cand, TypeIssue)
+	}
 	implied := map[Type]bool{}
 	walk(root, func(n *Node) {
 		if n.Kind != Leaf {
@@ -779,6 +787,16 @@ func defaultTypes(root *Node) map[Type]bool {
 		return implied
 	}
 	return cand
+}
+
+// hasText reports a free-text word not under a Not.
+func hasText(root *Node) bool {
+	for _, t := range positives(root, false, nil) {
+		if t.Op == OpText {
+			return true
+		}
+	}
+	return false
 }
 
 // narrowTypes keeps the candidate types every operator term applies to; the

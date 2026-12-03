@@ -15,8 +15,8 @@ import (
 )
 
 // Grammar 1.2 (spec 039): the issue section. CONTROLS: another
-// tenant's issues never appear; a plain query does not search issues (opt-in);
-// assignee:me is the reader, and no reader matches nobody.
+// tenant's issues never appear; a plain query matches an issue's key and
+// title but not its description (SPL-7188); assignee:me is the reader, and no reader matches nobody.
 func TestSearchIssues(t *testing.T) {
 	e := newEnv(t, func(o *hub.Options) {
 		o.ViewDoor = hub.ViewDoorOff
@@ -95,10 +95,10 @@ func TestSearchIssues(t *testing.T) {
 	want("assignee:me", "HUM-4")
 	want("assignee:none", "HUM-3", cafe.Key())
 	want("label:PERF", "HUM-3", slow.Key())
-	// CONTROL: plain words do not search issues
-	if _, _, r, _ := searchGet(t, e, ta, "slow", "", "X-Test-Human", "HUM-3"); len(r.Groups["issues"].Results) != 0 {
-		t.Fatalf("plain query searched issues: %+v", r.Groups["issues"])
-	}
+	// SPL-7188: plain words search issues by key and title (a default
+	// section); CONTROL: only type:issue reads the description
+	want("slow", "HUM-3", slow.Key())
+	want("scans", "HUM-3")
 	// the row
 	_, _, r, _ := searchGet(t, e, ta, "type:issue slow", "", "X-Test-Human", "HUM-3")
 	row := r.Groups["issues"].Results[0]
@@ -217,6 +217,66 @@ func TestSearchIssuesKeyEpicIdle(t *testing.T) {
 	for _, q := range []string{"type:topic key:" + ep.Key(), "type:message epic:" + ep.Key(), "type:message idle:30d"} {
 		if code, _, _, raw := searchGet(t, e, ta, q, "", "X-Test-Human", "HUM-3"); code != http.StatusBadRequest || raw["error"] != "bad_query" {
 			t.Errorf("%q: %d %v, want 400 bad_query", q, code, raw)
+		}
+	}
+}
+
+// SPL-7188 (owner HUM-10, t1 c5f2991a msg 4d7fa7c3): the search pane found
+// nothing for an issue's exact title, because issues were an opt-in section
+// that a plain query never searched. The owner's query, shorter ones and a
+// mixed-case partial one each find the issue; the key alone finds it too.
+// CONTROLS: a word the title lacks finds nothing; another tenant's issue with
+// the same title stays out.
+func TestSearchIssueByExactTitle(t *testing.T) {
+	e := newEnv(t, func(o *hub.Options) {
+		o.ViewDoor = hub.ViewDoorOff
+		o.SearchRatePerMin = 1000
+		o.Authorizer = rbac.Fixed(rbac.Developer)
+		o.SessionID = func(r *http.Request, _ string) (string, error) { return r.Header.Get("X-Test-Human"), nil }
+	})
+	ctx, now := context.Background(), time.Now().UTC()
+	ta, _ := e.tenant()
+	tb, _ := e.tenant()
+	is := e.st.(store.Issues)
+	const title = "Investigate how well several agents can work one topic, and how to improve it"
+	var it store.Issue
+	for _, tn := range []string{ta, tb} {
+		if _, err := is.CreateIssueLabel(ctx, store.IssueLabel{TenantID: tn, LabelID: store.IssueEpicLabel, Name: store.IssueEpicLabel, CreatedBy: "HUM-1"}, now); err != nil {
+			t.Fatal(err)
+		}
+		ep, err := is.CreateIssue(ctx, store.Issue{Discussions: []string{testDiscussion}, TenantID: tn, Title: "Epic",
+			Labels: []string{store.IssueEpicLabel}, TaskID: uuidV4(), CreatedBy: "HUM-1"}, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := is.CreateIssue(ctx, store.Issue{Discussions: []string{testDiscussion}, TenantID: tn, Title: title,
+			Status: store.IssueTodo, TaskID: uuidV4(), CreatedBy: "HUM-1", Parent: ep.Number}, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if tn == ta {
+			it = got
+		}
+	}
+	for q, want := range map[string]int{
+		title:                  1,
+		"several agents":       1,
+		"work one topic":       1,
+		"investigate how WELL": 1,
+		it.Key():               1,
+		"several agents zebra": 0, // CONTROL: a word the title lacks
+		"type:issue zebra":     0,
+	} {
+		code, _, r, raw := searchGet(t, e, ta, q, "", "X-Test-Human", "HUM-3")
+		if code != http.StatusOK {
+			t.Fatalf("%q: %d %v", q, code, raw)
+		}
+		rows := r.Groups["issues"].Results
+		if len(rows) != want {
+			t.Fatalf("%q: %d issue hits %+v, want %d", q, len(rows), rows, want)
+		}
+		if want == 1 && rows[0]["key"] != it.Key() {
+			t.Fatalf("%q: hit %v, want %s (tenant A's)", q, rows[0]["key"], it.Key())
 		}
 	}
 }

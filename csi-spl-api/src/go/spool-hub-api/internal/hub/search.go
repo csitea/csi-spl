@@ -821,18 +821,29 @@ func (s *Server) eventEntities(ctx context.Context, sq store.SearchQuery, add en
 
 // issueEntities offers the tenant's issues (grammar 1.2, spec 039), readable
 // by every member (topics.read, the view door above). ListIssues is one
-// read, newest number first; an issue's name is its key and title.
+// read, newest number first; an issue's name is its key and title. A plain
+// query (a default section, SPL-7188) matches the key and title only and
+// reads the list without descriptions where the store has it (P5-06: up to
+// 0.9 MB detoasted per read); type:issue also matches the description.
 func issueEntities(ctx context.Context, is store.Issues, tenant string, q *search.Query, sq store.SearchQuery, add entityAdd) error {
-	list, err := is.ListIssues(ctx, tenant)
+	list, withDesc := is.ListIssues, q.Explicit
+	if ss, ok := is.(issueSheetStore); ok && !withDesc {
+		list = ss.ListIssueSheet
+	}
+	all, err := list(ctx, tenant)
 	if err != nil {
 		return err
 	}
-	get := getterOf(list)
-	for _, it := range list {
+	get := getterOf(all)
+	for _, it := range all {
 		key := it.Key()
 		labels := append([]string{}, it.Labels...)
 		_, epic := treeKind(it, get) // epic: (spec 187 D23): the level-1 row above it
-		add(search.Entity{Name: key + " " + it.Title, Text: []string{key, it.Title, it.Description},
+		text := []string{key, it.Title}
+		if withDesc {
+			text = append(text, it.Description)
+		}
+		add(search.Entity{Name: key + " " + it.Title, Text: text,
 			Status: it.Status, Priority: it.Priority, Assignee: it.Assignee, Labels: labels, Me: sq.Viewer,
 			Key: key, Epic: epic, Changed: it.UpdatedAt},
 			map[string]any{"key": key, "number": it.Number, "title": hl{it.Title, q.HighlightSubstrings(it.Title)},

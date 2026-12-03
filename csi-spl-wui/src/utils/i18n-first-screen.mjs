@@ -66,6 +66,16 @@ export const ON_DEMAND_COMPONENTS = {
   // merged (te()), so a deployed page's first download is unchanged. Never
   // name its keys in a first-screen file: the split would keep them in core
   "components/DevToolbar.vue": "idle",
+  // spec 186 7.1.9 (SPL-7064): the Close / Discard confirm and the snackbar
+  // lines of a done or refused Free up, Close lanes, Close or Discard show
+  // only after a click on a card or bar menu entry (and, for the lines, the
+  // hub's answer); a line or title shown before the idle merge re-renders
+  // once it lands (SPL-4356). Keeps ~0.6 KB of text off ci_home_gzip_kb
+  "components/TopicCloseConfirm.vue": "idle",
+  "utils/topic-free-notice.mjs": "idle",
+  // the card menu adds the four entries once te(FREE_READY_KEY) holds
+  // (MessageMenu.vue); the bar's Free up menu opens only on ticked topics
+  "utils/topic-free.mjs": "idle",
 }
 
 /** True when the route renders a first-screen page (its strings are all in core). */

@@ -15,6 +15,15 @@
 #   3  dry run: nothing posted, nothing put; it says what it would do
 #   4  refusals: a lane id, a bad box, a bad channel
 #   5  the spawn path's fields (LANE_SCOPE, LANE_BRANCH) beat the row's
+#   6  a moved desk (spec 069 8.3.1): the action re-runs as the desk's user
+#      before it reads a topic or posts; only the row fields the caller set go
+#      along (R7 a-299 W1). RED CONTROL: f556bc0f25 never hops: it called the
+#      topic list as the box user (rc 3 on the 0700 root), "6" fails 5 times.
+#   6b the real spl_desk_action_hop (SPL_DESK_AS_CMD a stub that logs): the
+#      seat, box, channel and the set row fields reach the hopped run's env
+#   7  a failing lane map, topic list or post: its FATAL reaches the output
+#      (R7 a-299 W2). RED CONTROL: f556bc0f25 logged it to stdout inside
+#      $(...): the run printed nothing, "7" fails 3 times.
 # RED CONTROL: on master (c679b5af0) there is no such action: every case fails.
 #------------------------------------------------------------------------------
 set -uo pipefail
@@ -58,8 +67,8 @@ topics() { printf '{"topics":[%s],"next":null}\n' "${1:-}" >"$TOPICS"; }
 run() {  # [VAR=value]...: one run of the action; its output
   : >"$CALLS"
   in_orc LANE_FLEET=main LANE_TENANT=t1 LANE_ENV=prd LANE_BOX=box-a LANE_HUB_CMD="$T/hub" \
-    ROLE_SEAT_TOPICS_CMD="$T/topics" ROLE_SEAT_POST_CMD="$T/post" TENANT_ID=t1 "$@" \
-    SNIPPET='do_spl_role_seat_discussion' 2>&1
+    ROLE_SEAT_TOPICS_CMD="$T/topics" ROLE_SEAT_POST_CMD="$T/post" TENANT_ID=t1 \
+    SNIPPET='do_spl_role_seat_discussion' "$@" 2>&1
 }
 check() { if [[ "$2" == *"$3"* ]]; then pass "$1"; else fail "$1: want '$3' in: $2"; fi; }
 nope() { if [[ "$2" != *"$3"* ]]; then pass "$1"; else fail "$1: did not want '$3' in: $2"; fi; }
@@ -112,6 +121,52 @@ check "5 the orchestrator's title" "$(cat "$CALLS")" "Role seat g-001@box-b - or
 check "5 ...the given scope" "$(grep '^put' "$CALLS")" "--scope role g-001 (rotation r2-orch)"
 check "5 ...the given branch" "$(grep '^put' "$CALLS")" "--branch g-001-rotate-2"
 nope "5 ...not the row's (another id's) branch" "$(grep '^put' "$CALLS")" "c-002-rotate-9"
+
+# 6. a moved desk: the hop, before any read of the desk (stubs log it)
+HOPSTUB='spl_desk_action_hop_to() { printf deskuser; }
+spl_desk_action_hop() { local v; echo "hop $1 as $2 ws $3 box $4 agent $5" >>"$CALLS"; shift 5
+  for v in "$@"; do echo "var $v=${!v-<unset>}" >>"$CALLS"; done; }
+'
+row unknown; topics
+out="$(run ROLE_SEAT=c-002@box-b LANE_DESK_BOX=box-a LANE_SCOPE='role c-002 (r3)' DRY_RUN=0 SNIPPET="${HOPSTUB}do_spl_role_seat_discussion")"
+check "6 moved desk: the action re-runs as the desk's user" "$(cat "$CALLS")" "hop do_spl_role_seat_discussion as deskuser ws t1 box box-a agent c-002"
+[[ "$(n_of topics)" == 0 && "$(n_of post)" == 0 && "$(n_of put)" == 0 ]] && pass "6 ...no topic read, post or put as the box user" || fail "6 ...topics $(n_of topics), posts $(n_of post), puts $(n_of put)"
+check "6 ...the seat goes along" "$(cat "$CALLS")" "var ROLE_SEAT=c-002"
+check "6 ...its box" "$(cat "$CALLS")" "var ROLE_SEAT_BOX=box-b"
+check "6 ...the scope the caller set" "$(cat "$CALLS")" "var LANE_SCOPE=role c-002 (r3)"
+nope "6 ...not an unset branch (it would blank the row's)" "$(cat "$CALLS")" "var LANE_BRANCH"
+
+# 6b. the real hop: what the hopped run gets
+cat >"$T/as" <<'EOF2'
+#!/usr/bin/env bash
+printf '%s\n' "$@" >>"$CALLS"
+EOF2
+chmod +x "$T/as"
+row unknown; topics
+out="$(run ROLE_SEAT=c-003@box-b LANE_DESK_BOX=box-a LANE_BRANCH=c-003-rotate-1 SPL_DESK_AS_CMD="$T/as" DRY_RUN=0 \
+  SNIPPET='spl_desk_action_hop_to() { printf deskuser; }; do_spl_role_seat_discussion')"
+got="$(cat "$CALLS")"
+for w in deskuser ROLE_SEAT=c-003 ROLE_SEAT_BOX=box-b ROLE_SEAT_CHANNEL=system ROLE_SEAT_POSTER=c-003 \
+  LANE_BRANCH=c-003-rotate-1 LANE_FLEET=main TENANT_ID=t1 DESK_BOX=box-a DESK_AGENT=c-003 DRY_RUN=0 SPL_DESK_HOPPED=; do
+  check "6b the hopped run gets $w" "$got" "$w"
+done
+nope "6b ...not an unset scope" "$got" "LANE_SCOPE="
+check "6b ...it runs this action" "$got" "do_spl_role_seat_discussion"
+[[ "$(n_of topics)" == 0 && "$(n_of post)" == 0 ]] && pass "6b ...nothing read or posted here" || fail "6b ...topics $(n_of topics), posts $(n_of post)"
+
+# 7. failures say why (the spawn path keeps the last line in lane-unlinked.log)
+cat >"$T/down" <<'EOF2'
+#!/usr/bin/env bash
+echo "hub said 503"; exit 3
+EOF2
+chmod +x "$T/down"
+row unknown; topics
+out="$(run ROLE_SEAT=c-002@box-b ROLE_SEAT_TOPICS_CMD="$T/down" DRY_RUN=0)"
+check "7 a failed topic list prints its FATAL" "$out" "FATAL the topics of #system as c-002 were not read: hub said 503"
+out="$(run ROLE_SEAT=c-002@box-b ROLE_SEAT_POST_CMD="$T/down" DRY_RUN=0)"
+check "7 a failed post prints its FATAL" "$out" "was not posted into #system as c-002: hub said 503"
+out="$(run ROLE_SEAT=c-002@box-b LANE_HUB_CMD="$T/down" DRY_RUN=0)"
+check "7 a lane map that does not answer prints its FATAL" "$out" "FATAL the lane map did not answer"
 
 if (( fails )); then echo "FAILED: $fails"; exit 1; fi
 echo "ALL PASS"

@@ -3387,6 +3387,13 @@ stays `unknown` (the issues cell still reads "Role seat").
   that topic (`do_spl_lane_put`), every other field kept. A second run posts
   and puts nothing. It prints `{seat, box, title, topic, source}`, source
   `row`, `channel`, `created` or `none` (a dry run that would post).
+  A desk that moved under another user's 0700 state root (spec 069
+  8.3.1, `do_spl_desk_move`) is read and signed only as that user: the
+  action then re-runs as that user (`spl_desk_action_hop`, as
+  `do_spl_desk_post` does) before it reads a topic or posts, with only the
+  row fields its caller set (an empty one would blank the row's). Its
+  FATAL lines go to stderr, so a failed run says why in the spawn's
+  `lane-unlinked.log` line (R7 a-299, W1 and W2).
 - **Every seating calls it.** The one writer of a seat's lane row at seating
   is `_spawn_lane_put` (spawn-core.inc.sh): the hourly rotation and the
   failover (`spl_rotate_spawn` -> `spawn-window.sh`) and a fresh spawn of a
@@ -3407,6 +3414,7 @@ Cases:
 |---|---|---|---|---|
 | C51b | a role seat's row names its own discussion (c-002, and a rotation scope's c-603) | `topic_id` it, `topic_title` the post's title, `role_seat` true, no issue; the WUI links it (`laneTopicRef`), `unknown` links nothing | `hub/lanes_registration_test.go` `TestFleetLanesRoleSeatOwnDiscussion`; `tests/unit/monitoring-lanes.test.mjs` | none: green on master `c679b5af0` (the view links any stored topic); it guards the link |
 | C51c | the action: create (no row topic, no titled topic: one post as the seat into `#system`, the row put with it, scope and branch kept); a second run (no post, no put); the row lost it but the channel has it (no post, one put, that seat's topic, not another box's); a dry run (nothing posted or put); a lane id, a bad box, a bad channel refused; the spawn's fields beat the row's | as stated | `csi-spl-orc/src/bash/tests/spl-role-seat-discussion.tst.sh` | master `c679b5af0`: no action, 21 of 25 checks fail |
+| C51e | a moved desk: the action re-runs as the desk's user (`spl_desk_action_hop`) before any topic read, post or put, the seat, box, channel and only the set row fields going along; a failed lane map, topic list or post prints its FATAL | as stated | `csi-spl-orc/src/bash/tests/spl-role-seat-discussion.tst.sh` cases 6, 6b, 7 | `f556bc0f25` (no hop, FATAL on stdout inside `$(...)`): 8 checks of cases 6 and 7 fail |
 | C51d | the seating path: a rotation of c-002 (and g-003) runs the action with the spawn's fields and no plain put; a lane and a seat with a topic put as before; a failed run falls back to the plain put with one WARN; the dry-run plan names it for a seat only | as stated | `spawn-agents/tests/test-spawn-role-seat-discussion.sh` | master `c679b5af0`: 6 of 10 fail (`put <none>`, no call) |
 
 ## 4. Cases

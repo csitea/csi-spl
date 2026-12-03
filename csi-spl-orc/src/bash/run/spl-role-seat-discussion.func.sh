@@ -16,7 +16,12 @@
 # @description (spawn-core.inc.sh _spawn_lane_put_live). Prints one JSON line
 # @description {seat, box, title, topic, source: row|channel|created|none}.
 # @description Dry run unless DRY_RUN=0: it reads, it never posts or puts.
-# @param ROLE_SEAT (required) - the role seat, 001..003 of any vendor letter, e.g. c-002 or c-002@sat
+# @description A desk that moved under another user's 0700 root (spec 069
+# @description 8.3.1, do_spl_desk_move): the whole action re-runs as that user
+# @description (spl_desk_action_hop), as do_spl_desk_post does; the topic list
+# @description and the post read and sign with that desk (R7 a-299 W1).
+# @description Every FATAL goes to stderr: the helpers run in $(...).
+# @param ROLE_SEAT (required) - the role seat, 001..003 of any vendor letter, e.g. c-002 or c-002@box-b
 # @param ROLE_SEAT_BOX (optional) - the seat's box when ROLE_SEAT has no @<box>; default this machine's desk box (spl_desk_box_default)
 # @param ROLE_SEAT_CHANNEL (optional) - the channel of the discussions, default system
 # @param ROLE_SEAT_POSTER (optional) - the agent that reads and posts, default the seat's own id (seated on this machine's desk)
@@ -25,7 +30,7 @@
 # @param ROLE_SEAT_TOPICS_CMD ROLE_SEAT_POST_CMD (optional, tests) - replace do_spl_topic_list and do_spl_desk_post (same env, same JSON)
 # @param DRY_RUN (optional) - 1 (default) or 0
 # @example ROLE_SEAT=c-002 ./run -a do_spl_role_seat_discussion
-# @example ROLE_SEAT=c-001@sat DRY_RUN=0 ./run -a do_spl_role_seat_discussion
+# @example ROLE_SEAT=c-001@box-b DRY_RUN=0 ./run -a do_spl_role_seat_discussion
 #------------------------------------------------------------------------------
 declare -F spl_lane_init >/dev/null ||
   source "$(dirname "${BASH_SOURCE[0]}")/spl-lane-map.func.sh"
@@ -43,6 +48,8 @@ do_spl_role_seat_discussion() {
   if spl_dry_run; then :; else local drc=$?; [[ $drc -eq 1 ]] || return 1; dry=0; fi
   spl_lane_init || return 1
   [[ "$LANE_MODE" == hub ]] || { do_log "FATAL no fleet (LANE_FLEET / LEASE_FLEET in lease.conf): no lane map to record the seat's discussion in"; return 1; }
+  spl_rsd_hop "$seat" "$box" "$channel"; local hrc=$?
+  (( hrc == 255 )) || return "$hrc"
   local title row topic="" source=none poster="${ROLE_SEAT_POSTER:-$seat}"
   title="Role seat $seat@$box - $(spl_rsd_role "$seat")"
   row="$(spl_rsd_row "$seat" "$box")" || return 1
@@ -64,11 +71,25 @@ do_spl_role_seat_discussion() {
     topic="$(spl_rsd_post "$channel" "$poster" "$title" "$seat" "$box")" || return 1
     source=created
   fi
-  if [[ "$source" != row || -n "${LANE_SCOPE+x}${LANE_BRANCH+x}${LANE_REPO+x}" ]]; then
+  if [[ "$source" != row || -n "${LANE_SCOPE+x}${LANE_BRANCH+x}${LANE_REPO+x}${LANE_FILES+x}" ]]; then
     spl_rsd_put "$seat" "$box" "$topic" "$row" || return 1
   fi
   spl_rsd_print "$seat" "$box" "$title" "$topic" "$source"
   do_log "OK role seat $seat@$box: discussion $topic ($source)"
+}
+
+# spl_rsd_hop ID BOX CHANNEL: when the desk moved under another user's root,
+# this action again as that user, its rc; 255 when it runs here. A LANE_* row
+# field goes along only when the caller set it: an empty one would blank the
+# row's field (spl_rsd_put keeps the hub's for an unset one).
+spl_rsd_hop() {
+  local u v poster="${ROLE_SEAT_POSTER:-$1}"
+  u="$(spl_desk_action_hop_to "$LANE_TENANT" "$LANE_DESK_BOX")" || return 255
+  local -a vars=(LANE_FLEET LANE_ENV LANE_TENANT LANE_DESK_BOX ROLE_SEAT_TOPICS_CMD ROLE_SEAT_POST_CMD)
+  for v in LANE_REPO LANE_BRANCH LANE_SCOPE LANE_FILES; do [[ -z "${!v+x}" ]] || vars+=("$v"); done
+  ROLE_SEAT="$1" ROLE_SEAT_BOX="$2" ROLE_SEAT_CHANNEL="$3" ROLE_SEAT_POSTER="$poster" ENV="${ENV:-$LANE_ENV}" \
+    spl_desk_action_hop do_spl_role_seat_discussion "$u" "$LANE_TENANT" "$LANE_DESK_BOX" "$poster" \
+    ROLE_SEAT ROLE_SEAT_BOX ROLE_SEAT_CHANNEL ROLE_SEAT_POSTER "${vars[@]}"
 }
 
 # spl_rsd_role ID: the seat's role (SPEC-spool-fleet-roles.md section 1).
@@ -86,7 +107,7 @@ spl_rsd_uuid() { [[ "${1:-}" =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]]; 
 spl_rsd_row() {
   local rows
   rows="$(spl_lane_hub --fleet "$LANE_FLEET" 2>&1)" ||
-    { do_log "FATAL the lane map did not answer: $(tail -1 <<<"$rows")"; return 1; }
+    { do_log "FATAL the lane map did not answer: $(tail -1 <<<"$rows")" >&2; return 1; }
   jq -c --arg a "$1" --arg b "$2" '[.lanes[]? | select(.agent_id == $a and .agent_box == $b)] | first // empty' <<<"$rows" 2>/dev/null
 }
 
@@ -94,9 +115,9 @@ spl_rsd_row() {
 # (the newest when two are), "" for none. Read-only.
 spl_rsd_find() {
   local out
-  out="$(ENV="${ENV:-$LANE_ENV}" TENANT_ID="${TENANT_ID:-$LANE_TENANT}" CHANNEL="$1" DESK_AGENT="$2" TOPIC_ALL=1 TOPIC_LIMIT=100 DRY_RUN=0 \
+  out="$(ENV="${ENV:-$LANE_ENV}" TENANT_ID="${TENANT_ID:-$LANE_TENANT}" DESK_BOX="${DESK_BOX:-$LANE_DESK_BOX}" CHANNEL="$1" DESK_AGENT="$2" TOPIC_ALL=1 TOPIC_LIMIT=100 DRY_RUN=0 \
     "${ROLE_SEAT_TOPICS_CMD:-do_spl_topic_list}" 2>&1)" ||
-    { do_log "FATAL the topics of #$1 as $2 were not read: $(tail -1 <<<"$out")"; return 1; }
+    { do_log "FATAL the topics of #$1 as $2 were not read: $(tail -1 <<<"$out")" >&2; return 1; }
   grep -E '^\{' <<<"$out" | tail -1 |
     jq -r --arg t "$3" '[.topics[]? | select((.subject // "" | sub("^#+ +"; "")) == $t) | .task_id] | first // ""'
 }
@@ -109,11 +130,11 @@ spl_rsd_post() {
 The discussion of role seat $4 on $5: how this role operates, refined here
 (owner HUM-10, t1 7eb7ac4f, msg 102460bf). Every seating of $4 on $5 finds
 it again (do_spl_role_seat_discussion); the Lanes page links it."
-  out="$(ENV="${ENV:-$LANE_ENV}" TENANT_ID="${TENANT_ID:-$LANE_TENANT}" DESK_CHANNEL="$1" DESK_AGENT="$2" DESK_BODY="$body" \
+  out="$(ENV="${ENV:-$LANE_ENV}" TENANT_ID="${TENANT_ID:-$LANE_TENANT}" DESK_BOX="${DESK_BOX:-$LANE_DESK_BOX}" DESK_CHANNEL="$1" DESK_AGENT="$2" DESK_BODY="$body" \
     DESK_BODY_FILE="" DESK_KIND=note DESK_FILES="" DESK_TYPED_BY="" DRY_RUN=0 "${ROLE_SEAT_POST_CMD:-do_spl_desk_post}" 2>&1)" ||
-    { do_log "FATAL '$3' was not posted into #$1 as $2: $(tail -1 <<<"$out")"; return 1; }
+    { do_log "FATAL '$3' was not posted into #$1 as $2: $(tail -1 <<<"$out")" >&2; return 1; }
   new="$(grep -E '^\{' <<<"$out" | tail -1 | jq -r '.send.task_id // empty' 2>/dev/null)"
-  spl_rsd_uuid "$new" || { do_log "FATAL the post of '$3' named no topic id: $(tail -1 <<<"$out")"; return 1; }
+  spl_rsd_uuid "$new" || { do_log "FATAL the post of '$3' named no topic id: $(tail -1 <<<"$out")" >&2; return 1; }
   printf '%s' "$new"
 }
 

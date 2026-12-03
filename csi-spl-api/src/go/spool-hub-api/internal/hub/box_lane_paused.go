@@ -63,7 +63,7 @@ func (s *Server) lanePaused(ctx context.Context, x *session, f wire.Frame, now t
 	out := laneAnswer{Fleet: f.Fleet, Lanes: []LaneRow{}}
 	seen := map[string]lanePause{}
 	for _, l := range ls {
-		if l.State != "live" || !uuidRe.MatchString(l.Topic) || (want.AgentBox != "" && l.AgentBox != want.AgentBox) {
+		if !store.LaneOpen(l.State) || !uuidRe.MatchString(l.Topic) || (want.AgentBox != "" && l.AgentBox != want.AgentBox) {
 			continue
 		}
 		lp, ok := seen[l.Topic]

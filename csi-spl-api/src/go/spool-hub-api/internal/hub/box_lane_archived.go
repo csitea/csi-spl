@@ -156,7 +156,7 @@ func (s *Server) laneArchived(ctx context.Context, x *session, f wire.Frame, now
 	out := laneAnswer{Fleet: f.Fleet, Lanes: []LaneRow{}}
 	stamp := map[string]time.Time{}
 	for _, l := range ls {
-		if l.State != "live" || !uuidRe.MatchString(l.Topic) || (want.AgentBox != "" && l.AgentBox != want.AgentBox) {
+		if !store.LaneOpen(l.State) || !uuidRe.MatchString(l.Topic) || (want.AgentBox != "" && l.AgentBox != want.AgentBox) {
 			continue
 		}
 		at, seen := stamp[l.Topic]

@@ -149,3 +149,26 @@ func (s *Postgres) PauseTopicAsks(ctx context.Context, askTenant, taskID string,
 	})
 	return int(n), mapFK(err)
 }
+
+// PauseTopicLanes implements TopicPauseStore: moves a topic's live
+// fleet_lanes rows in laneTenant to paused, or its paused rows back to live.
+func (s *Postgres) PauseTopicLanes(ctx context.Context, laneTenant, taskID string, paused bool) (int, error) {
+	if err := checkTenant(laneTenant); err != nil {
+		return 0, err
+	}
+	if !isUUID(taskID) {
+		return 0, ErrBadTopicTask
+	}
+	from, to := LaneLive, LanePaused
+	if !paused {
+		from, to = LanePaused, LaneLive
+	}
+	var n int64
+	err := s.inTenant(ctx, laneTenant, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `UPDATE fleet_lanes SET state = $3
+			WHERE tenant_id = $1 AND state = $2 AND lower(topic) = $4`, laneTenant, from, to, strings.ToLower(taskID))
+		n = tag.RowsAffected()
+		return err
+	})
+	return int(n), mapFK(err)
+}

@@ -73,7 +73,7 @@ type fleetLaneViewJSON struct {
 	LastActive     string `json:"last_active"`
 	// spec 153 3.11: a role seat names no topic and no issue by design
 	RoleSeat bool `json:"role_seat,omitempty"`
-	// spec 153 v1.3 3.8: live | queued; a queued row's wait reason ("" =
+	// spec 153 v1.3 3.8: live | paused (spec 179 3.4) | queued; a queued row's wait reason ("" =
 	// waiting for room); the workspace the row belongs to, the last column
 	State         string `json:"state"`
 	Wait          string `json:"wait,omitempty"`
@@ -288,7 +288,9 @@ func (s *Server) activeLanesBurnt(ctx context.Context, tenant, fleet string, bur
 	active := []store.FleetLane{}
 	for _, l := range ls {
 		b, burnt := burn[[2]string{l.AgentBox, l.AgentID}]
-		if l.State == "live" && laneIDRe.MatchString(l.AgentID) &&
+		if l.State == store.LanePaused && laneIDRe.MatchString(l.AgentID) { // stopped: no burn, no write (spec 179 3.4)
+			active = append(active, l)
+		} else if l.State == store.LaneLive && laneIDRe.MatchString(l.AgentID) &&
 			((burnt && now.Sub(b.Minute) <= fleetLaneBurnFresh) || l.Age <= fleetLaneWriteFresh) {
 			active = append(active, l)
 		}
@@ -305,7 +307,7 @@ func (s *Server) activeLanesBurnt(ctx context.Context, tenant, fleet string, bur
 // fleetLaneRow is one active lane's row before its links: no title, no issues.
 func fleetLaneRow(l store.FleetLane, burn map[[2]string]store.FleetTokenBucket) fleetLaneViewJSON {
 	v := fleetLaneViewJSON{AgentID: l.AgentID, AgentBox: l.AgentBox, Vendor: agentid.Kind(l.AgentID), Scope: l.Scope,
-		State: "live", TopicID: l.Topic, prioTopic: l.Topic, prioKey: l.IssueKey, Issues: []fleetLaneIssueJSON{}, UpdatedAt: l.UpdatedAt.UTC().Format(time.RFC3339), AgeS: int64(l.Age.Seconds()), RoleSeat: laneIsRoleSeat(l)}
+		State: l.State, TopicID: l.Topic, prioTopic: l.Topic, prioKey: l.IssueKey, Issues: []fleetLaneIssueJSON{}, UpdatedAt: l.UpdatedAt.UTC().Format(time.RFC3339), AgeS: int64(l.Age.Seconds()), RoleSeat: laneIsRoleSeat(l)}
 	if b, ok := burn[[2]string{l.AgentBox, l.AgentID}]; ok {
 		v.LastActive = b.Minute.UTC().Format(time.RFC3339)
 		if b.Vendor != "" {

@@ -159,3 +159,28 @@ func (s *Memory) PauseTopicAsks(_ context.Context, askTenant, taskID string, at 
 	}
 	return n, nil
 }
+
+// PauseTopicLanes implements TopicPauseStore.
+func (s *Memory) PauseTopicLanes(_ context.Context, laneTenant, taskID string, paused bool) (int, error) {
+	if err := checkTenant(laneTenant); err != nil {
+		return 0, err
+	}
+	if !isUUID(taskID) {
+		return 0, ErrBadTopicTask
+	}
+	key, from, to := strings.ToLower(taskID), LaneLive, LanePaused
+	if !paused {
+		from, to = LanePaused, LaneLive
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := 0
+	for k, l := range s.lanes {
+		if k[0] == laneTenant && l.State == from && strings.ToLower(l.Topic) == key {
+			l.State = to
+			s.lanes[k] = l
+			n++
+		}
+	}
+	return n, nil
+}

@@ -146,6 +146,7 @@ func (s *Server) pauseTopic(ctx context.Context, d topicPauseDo) (map[string]any
 		return out, nil
 	}
 	s.pauseTopicAsks(ctx, ps, d.task, now, d.paused)
+	s.pauseTopicLanes(ctx, ps, d.tenant, d.task, d.paused)
 	s.o.Log.Info().Str("tenant", d.tenant).Str("task", d.task).Str("by", d.by).Bool("paused", d.paused).
 		Int("issues", len(st.Followed)).Msg("topic pause")
 	if err := s.postPauseNotice(ctx, d, now); err != nil {
@@ -245,6 +246,7 @@ func (s *Server) pauseBeforeArchive(ctx context.Context, tenant string, card sto
 		return
 	}
 	// its asks stay out of the queue: the archive keeps them paused (archiveTopicAsks)
+	s.pauseTopicLanes(ctx, ps, tenant, task, false) // its lanes are live again, for lane_op archived to release
 	s.o.Log.Info().Str("tenant", tenant).Str("task", task).Str("by", by).Int("issues", len(st.Followed)).Msg("archive lifts topic pause")
 	frame := withType(topicPausedFrame, card, map[string]any{"task_id": task, "paused": false, "resumed_by": by, "resumed_at": rfc(now)})
 	s.fanoutTopic(ctx, tenant, card, frame)

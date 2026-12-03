@@ -21,9 +21,12 @@
 # @description topic a brief MENTIONS. So a lane is freed only when its own brief
 # @description (<spool root>/<id>/lifetime/brief.md) has an `Ask-Topic:` line
 # @description (SPL-4955: the placer writes the queue row's topic there, the
-# @description case a brief saying the topic only in prose missed) or else a
-# @description `Task:`, `Topic:` or `Discussion:` line naming that topic (`Task:
-# @description dispatch-<topic8>`, `Topic: [env tenant] <uuid>`). That first line
+# @description case a brief saying the topic only in prose missed), a `Task:`,
+# @description a `Topic:` or a `Discussion:` line naming that topic (`Task:
+# @description dispatch-<topic8>`, `Topic: [env tenant] <uuid>`). Every such
+# @description line is read (SPL-7169: an R7 seat's Ask-Topic: is its review
+# @description ask, its Topic: the reviewed topic); two ids match on the full
+# @description uuid when both are full, else on the 8 hex. A line
 # @description binds to NO topic when its value starts with `none`, `n/a`, `na`
 # @description or `no topic` (any case, `**Topic:** None ...` too), even if it
 # @description quotes a topic8 later on (SPL-5266: "Topic: none live (owner topic
@@ -126,7 +129,7 @@ spl_archived_seat_verdict() {
   if [[ -z "$bound" ]]; then
     printf 'skip\tits brief has no Ask-Topic:/Task:/Topic:/Discussion: line naming the topic: the lane row names it in passing only\n'; return 0
   fi
-  if ! cut -c1-8 <<<"$bound" | grep -xF "${topic:0:8}" >/dev/null; then
+  if ! spl_archived_seat_bound "$bound" "$topic"; then
     printf 'skip\tits brief binds it to %s, not to the archived topic\n' "$(paste -sd' ' <<<"$bound")"; return 0
   fi
   if [[ -n "$at" && -f "$brief" ]] && (( $(stat -c %Y "$brief") > $(date -d "$at" +%s 2>/dev/null || echo 0) )) &&
@@ -221,12 +224,12 @@ spl_archived_seat_workspace_wide() {
 # its first full uuid, else the 8 hex of a dispatch-<topic8> task, else a bare
 # 8-hex short id; nothing for a line that names none (Task: dispatch-r15-01),
 # and nothing for a line whose value starts with the word `none` (any case,
-# markdown bold allowed): "Topic: none live (owner topic 476aff8f archived
+# markdown bold allowed, `**Topic:**` and `**Topic**:`): "Topic: none live (owner topic 476aff8f archived
 # 11-05)" says the lane has NO topic, the topic8 after it is prose (SPL-5266).
 spl_archived_seat_binding() {
   local line="${1:-}" t
   [[ -n "$line" ]] || return 0
-  grep -qiE '^[*]*[A-Za-z-]+:[*[:space:]]*(none|n/a|na|no[[:space:]]+topic)([^A-Za-z0-9_-]|$)' <<<"$line" && return 0
+  grep -qiE '^[*]*[A-Za-z-]+[*]*:[*[:space:]]*(none|n/a|na|no[[:space:]]+topic)([^A-Za-z0-9_-]|$)' <<<"$line" && return 0
   t="$(grep -oE '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}' <<<"$line" | sed -n 1p)"
   [[ -n "$t" ]] || t="$(grep -oE '(^|[^0-9A-Za-z-])dispatch-[0-9a-f]{8}([^0-9A-Za-z-]|$)' <<<"$line" | grep -oE '[0-9a-f]{8}' | sed -n 1p)"
   [[ -n "$t" ]] || t="$(grep -oE '(^|[^0-9A-Za-z-])[0-9a-f]{8}([^0-9A-Za-z-]|$)' <<<"$line" | grep -oE '[0-9a-f]{8}' | sed -n 1p)"
@@ -240,10 +243,28 @@ spl_archived_seat_binding() {
 # seat reports on its review ask's task (Ask-Topic: <ask>) while its Topic:
 # and Discussion: name the reviewed topic (SPL-7169: a-313 was never freed by
 # the pause of its reviewed topic, the Ask-Topic: line alone was read).
+# An 8-hex id whose full uuid is listed too is dropped (one topic, one read).
 spl_archived_seat_topics() {
   local line
-  { grep -E '^Ask-Topic:' "$1"; grep -E '^[*]*(Task|Topic|Discussion)[*]*:' "$1"; } 2>/dev/null |
-    while IFS= read -r line; do spl_archived_seat_binding "$line"; echo; done | awk 'NF && !seen[$0]++'
+  { grep -E '^Ask-Topic:' "$1"; grep -E '^[*]*(Task|Topic|Discussion)[*]*:' "$1"; true; } 2>/dev/null |
+    while IFS= read -r line; do spl_archived_seat_binding "$line"; echo; done |
+    awk 'NF { l[++n] = $0; if (length($0) >= 36) full[substr($0, 1, 8)] = 1 }
+      END { for (i = 1; i <= n; i++) if (!seen[l[i]]++ && !(length(l[i]) < 36 && l[i] in full)) print l[i] }'
+}
+
+# spl_archived_seat_same_topic A B: 0 when the two topic ids are one topic, in
+# any case: the full uuid when both are full, else the first 8 hex (a Task:
+# dispatch-<t8> line). The one matcher of the archive and the pause (SPL-7169).
+spl_archived_seat_same_topic() {
+  local a="${1,,}" b="${2,,}"
+  if [[ ${#a} -ge 36 && ${#b} -ge 36 ]]; then [[ "$a" == "$b" ]]; else [[ "${a:0:8}" == "${b:0:8}" ]]; fi
+}
+
+# spl_archived_seat_bound TOPICS TOPIC: 0 when one of TOPICS (lines) is TOPIC.
+spl_archived_seat_bound() {
+  local b
+  while IFS= read -r b; do [[ -n "$b" ]] && spl_archived_seat_same_topic "$b" "$2" && return 0; done <<<"$1"
+  return 1
 }
 
 # spl_archived_seat_worktree ROOT ID -> the lane's own linked worktree (its

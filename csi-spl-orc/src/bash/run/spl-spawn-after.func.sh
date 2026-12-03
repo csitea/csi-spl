@@ -97,10 +97,13 @@ spl_spawn_after_key() {  # AFTER
     fi
   fi
   if [[ -z "$k" && -z "$brief" && -z "$agent" ]]; then  # SPL-7146: placed by another box, its hub lane row names it
-    local lanes  # read once: the queue view (SPAWN_AFTER_READONLY) keeps no .place.lanes (R7 a-336 N2)
-    if lanes="$(spl_spawn_after_lanes)"; then
-      agent="$(SPAWN_AFTER_LANES_JSON="$lanes" spl_spawn_after_hub_lane "$1")" || rc=$?
-      [[ -z "$agent" ]] || { rc=0; k="$(SPAWN_AFTER_LANES_JSON="$lanes" spl_spawn_after_hub_key "$1" "$agent")" || rc=$?; }
+    # read once: the queue view (SPAWN_AFTER_READONLY) keeps no .place.lanes (R7 a-336 N2). A
+    # shell variable, never exported: the live map is ~380 KB, over the 128 KiB a child's env
+    # var may hold, so an exported one fails every jq with E2BIG (R7 a-336 W2)
+    local _spl_after_lanes
+    if _spl_after_lanes="$(spl_spawn_after_lanes)"; then
+      agent="$(spl_spawn_after_hub_lane "$1")" || rc=$?
+      [[ -z "$agent" ]] || { rc=0; k="$(spl_spawn_after_hub_key "$1" "$agent")" || rc=$?; }
     else rc=2
     fi
   fi
@@ -154,10 +157,11 @@ spl_spawn_after_hub_lane() {  # SLUG
 # miss too (R7 c-044 W2: 2..5 lane-map runs of ~8 s per held row per tick).
 # A hub that did not answer is not kept; SPAWN_AFTER_READONLY=1 (the queue
 # view) keeps nothing either. Seam: SPAWN_AFTER_LANES_CMD prints the lane map
-# JSON (tests). SPAWN_AFTER_LANES_JSON: an answer this caller already read.
+# JSON (tests). _spl_after_lanes: an answer a caller (spl_spawn_after_key)
+# already read, a local of that caller.
 spl_spawn_after_lanes() {
   local f out
-  [[ -z "${SPAWN_AFTER_LANES_JSON:-}" ]] || { printf '%s\n' "$SPAWN_AFTER_LANES_JSON"; return 0; }
+  [[ -z "${_spl_after_lanes:-}" ]] || { printf '%s\n' "$_spl_after_lanes"; return 0; }
   f="$(spool_asks_dir)/.place.lanes"
   if [[ -s "$f" ]] && (( $(date +%s) - $(stat -c %Y "$f" 2>/dev/null || echo 0) < ${SPAWN_AFTER_LANES_MIN:-15} * 60 )); then
     cat "$f"; return 0

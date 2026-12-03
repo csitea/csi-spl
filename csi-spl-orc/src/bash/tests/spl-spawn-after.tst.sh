@@ -715,6 +715,14 @@ printf '#!/usr/bin/env bash\necho x >>"%s"\nexec "%s"\n' "$T/xbox17.calls" "$T/b
 got="$(on "spl_asks_init; SPAWN_AFTER_READONLY=1 spl_spawn_after_key slug-xbox" SPAWN_AFTER_LANES_CMD="$T/bin/xbox17-count" 2>/dev/null | tail -1)"
 [[ "$got" == SPL-9701 && "$(grep -c . "$T/xbox17.calls")" == 1 ]] &&
   pass "17. the queue view (read-only, no .place.lanes): the key from ONE lane map read (R7 a-336 N2)" || fail "17. N2: key ${got:-none}, $(grep -c . "$T/xbox17.calls") lane map reads"
+# R7 a-336 W2: the live lane map is ~380 KB (n=1, 2026-12-03); one over the 128 KiB a child's
+# env var may hold must still give the key (an exported copy made every jq fail with E2BIG)
+python3 -c 'import json; print(json.dumps({"hub": "ok", "lanes": [{"agent_id": "c-%03d" % (i % 900), "agent_box": "box-pad", "branch": "c-pad-%d-%s" % (i, "x" * 60), "issue_key": "SPL-1", "state": "done"} for i in range(2500)] + [{"agent_id": "c-970", "agent_box": "box-far", "branch": "c-970-slug-xbox", "issue_key": "SPL-9701", "state": "wip"}]}))' >"$T/xbox17-big.json"
+printf '#!/usr/bin/env bash\necho x >>"%s"\ncat "%s"\n' "$T/xbox17.calls" "$T/xbox17-big.json" >"$T/bin/xbox17-big"; chmod +x "$T/bin/xbox17-big"
+: >"$T/xbox17.calls"
+got="$(on "spl_asks_init; SPAWN_AFTER_READONLY=1 spl_spawn_after_key slug-xbox" SPAWN_AFTER_LANES_CMD="$T/bin/xbox17-big" 2>&1 | tail -1)"
+(( $(wc -c <"$T/xbox17-big.json") > 140000 )) && [[ "$got" == SPL-9701 && "$(grep -c . "$T/xbox17.calls")" == 1 ]] &&
+  pass "17. a $(wc -c <"$T/xbox17-big.json")-byte lane map: the key, from one read, no E2BIG (R7 a-336 W2)" || fail "17. W2: ${got:-none} ($(grep -c . "$T/xbox17.calls") reads)"
 for c in "claude:slug-xbox 0" "slug-xbox 1" ":slug-xbox 1" "claude:slug-xbox-2 1"; do
   got="$(on "spl_asks_hub_list() { echo '[{\"placement\": \"${c% *}\"}]'; }; spl_spawn_after_hub_row slug-xbox; echo rc=\$?" 2>/dev/null | tail -1)"
   [[ "$got" == "rc=${c#* }" ]] && pass "17. the hub row placed as '${c% *}': rc ${c#* } (R7 a-336 N1: <vendor>:<slug> only)" || fail "17. N1 '${c% *}': $got"

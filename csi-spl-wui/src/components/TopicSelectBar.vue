@@ -121,6 +121,7 @@ onBeforeUnmount(() => {
   bulkDelete.value?.answer(null)
   bulkAi.value?.answer(null)
   bulkFree.value?.answer(null)
+  if (closeAsk.value?.where === 'bar') closeAsk.value.answer(false)
 })
 </script>
 

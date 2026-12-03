@@ -25,8 +25,9 @@
      Delete and AI actions follow Multicast, the single-topic menu actions
      that ask nothing more (useTopicBulkActions.ts); Delete confirms first,
      AI actions opens the menu of the seven.
-     SPL-7064 (spec 186 7.1.9): Free up, last, opens Free up resources and
-     Close lanes (TopicBulkFreeMenu.vue). -->
+     SPL-7064 (spec 186 7.1.9): Free up, last, opens Free up resources,
+     Close lanes, Close and Discard (TopicBulkFreeMenu.vue); the bar mounts
+     the Close / Discard confirm it asks (TopicCloseConfirm.vue). -->
 <template>
   <component :is="inRow ? 'div' : 'header'" class="topic-select" :class="inRow ? 'topic-select--row' : 'feed-header'" role="toolbar" :aria-label="t('topic_select.label')" data-test="topic-select-bar" :data-count="store.count" :data-channels="store.channels">
     <span v-if="channelPage" class="topic-select__list"><LazyTopicListControl /></span>
@@ -78,6 +79,7 @@
     <LazyTopicBulkDeleteDialog v-if="bulkDelete" />
     <LazyTopicBulkAiMenu v-if="bulkAi" />
     <LazyTopicBulkFreeMenu v-if="bulkFree" />
+    <LazyTopicCloseConfirm v-if="closeAsk?.where === 'bar'" />
   </component>
 </template>
 
@@ -85,6 +87,7 @@
 import { useTopicSelect } from '~/composables/useTopicSelect'
 import { useMulticastAction } from '~/composables/useMulticastSend'
 import { useTopicBulkActions, useTopicBulkAiAsk, useTopicBulkDeleteAsk, useTopicBulkFreeAsk } from '~/composables/useTopicBulkActions'
+import { useTopicCloseAsk } from '~/composables/useTopicCloseAsk'
 
 /** inRow: the phone channel header's row 2 (SPL-6815), not a header of its own */
 defineProps<{ phone?: boolean, inRow?: boolean }>()
@@ -97,6 +100,7 @@ useTopicBulkActions()
 const bulkDelete = useTopicBulkDeleteAsk()
 const bulkAi = useTopicBulkAiAsk()
 const bulkFree = useTopicBulkFreeAsk()
+const closeAsk = useTopicCloseAsk()
 /* SPL-6613: a channel's topic list keeps its filter (and the title field) in the bar */
 const route = useRoute()
 const channelPage = computed(() => /\/channel\/[^/]+\/?$/.test(route.path))

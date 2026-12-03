@@ -56,7 +56,8 @@ VALUES ('$t', 'lobby', 'c-002', 'box-desk', NULL), ('$t', 'ops', 'c-002', 'box-d
 INSERT INTO agent_id_aliases (tenant_id, old_id, new_id, kind, box_id) VALUES ('$t', 'CLE-002', 'c-002', 'claude', 'box-desk');
 INSERT INTO fleet_lanes (tenant_id, fleet, agent_id, agent_box, state, writer_box, topic, issue_key)
 VALUES ('$t', 'main', 'c-010', 'box-desk', 'live', 'box-desk', 'unknown', 'unknown'), ('$t', 'main', 'c-011', 'box-desk', 'done', 'box-desk', 'unknown', 'unknown'),
-       ('$t', 'main', 'c-012', 'box-desk', 'live', 'box-desk', 'unknown', 'unknown'), ('$t', 'main', 'c-012', 'hom', 'live', 'hom', 'unknown', 'unknown');
+       ('$t', 'main', 'c-012', 'box-desk', 'live', 'box-desk', 'unknown', 'unknown'), ('$t', 'main', 'c-012', 'hom', 'live', 'hom', 'unknown', 'unknown'),
+       ('$t', 'main', 'c-013', 'box-desk', 'paused', 'box-desk', 'unknown', 'unknown');
 PSQL
 done
 
@@ -73,16 +74,16 @@ q() { psql_owner -c "$1"; }
 
 # 1 --------------------------------------------------------------------------
 step copy t1; rc=$?
-[[ $rc -eq 0 ]] && grep -q "channel_seats 2 aliases 1 live_lanes 1" "$T/out" &&
-  pass "1 copy reports 2 channel seats, 1 alias, 1 live lane moved" || fail "1 copy rc=$rc: $(cat "$T/out")"
+[[ $rc -eq 0 ]] && grep -q "channel_seats 2 aliases 1 live_lanes 2" "$T/out" &&
+  pass "1 copy reports 2 channel seats, 1 alias, 2 open lanes moved (a live one, a paused one: spec 179 3.4)" || fail "1 copy rc=$rc: $(cat "$T/out")"
 [[ "$(q "SELECT count(*) FROM channel_subscriptions WHERE tenant_id='t1' AND box_id='hom' AND backfilled_at IS NOT NULL")" == 2 &&
    "$(q "SELECT count(*) FROM channel_subscriptions WHERE tenant_id='t1' AND box_id='box-desk'")" == 2 ]] &&
   pass "1 channel seats copied with backfilled_at set (no back-fill burst), the old ones kept until retire" || fail "1 seats"
 [[ "$(q "SELECT new_id FROM agent_id_aliases WHERE tenant_id='t1' AND old_id='CLE-002' AND box_id='hom'")" == c-002 ]] &&
   pass "1 the legacy id CLE-002 resolves to c-002 on the new box too" || fail "1 alias"
 [[ "$(q "SELECT string_agg(agent_id || '@' || agent_box || ':' || state, ' ' ORDER BY agent_id, agent_box) FROM fleet_lanes WHERE tenant_id='t1'")" == \
-   "c-010@hom:live c-011@box-desk:done c-012@box-desk:live c-012@hom:live" ]] &&
-  pass "1 the live lane moved, the done lane stayed, an existing new-box row was not overwritten" ||
+   "c-010@hom:live c-011@box-desk:done c-012@box-desk:live c-012@hom:live c-013@hom:paused" ]] &&
+  pass "1 the live and the paused lane moved, the done lane stayed, an existing new-box row was not overwritten" ||
   fail "1 lanes: $(q "SELECT string_agg(agent_id || '@' || agent_box || ':' || state, ' ' ORDER BY agent_id, agent_box) FROM fleet_lanes WHERE tenant_id='t1'")"
 
 # 2 --------------------------------------------------------------------------

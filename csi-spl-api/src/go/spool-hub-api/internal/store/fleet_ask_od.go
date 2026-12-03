@@ -186,6 +186,14 @@ func CheckOdPool(p OdPool) string {
 	return ""
 }
 
+// askPauseReopens: the one op a closed row takes. A declined spawn ask of a
+// paused topic is parked back as paused (spec 179 5.2 row 9, SPL-7075,
+// CSI-144: the queue rows declined by hand on 2026-12-03 rejoin the queue
+// by priority when their topic is unpaused). Never an od row.
+func askPauseReopens(a FleetAsk, u AskUpdate) bool {
+	return u.Op == AskPause && a.State == "declined" && a.Role != OdRole
+}
+
 // askGate decides whether u may apply to a (an open row) before applyAskOp
 // runs; both drivers share it. It is the compare-and-set the book's ack
 // lacked (spec 134 3.3) and the gen fence of the od ops.
@@ -196,7 +204,14 @@ func askGate(a FleetAsk, u AskUpdate, now time.Time) error {
 			return ErrAskRole
 		case AskQueue:
 			return askClassGate(a, u)
+		case AskPause:
+			if a.State != "queued" && a.State != "paused" && a.State != "declined" {
+				return ErrAskRole
+			}
 		case AskAck:
+			if a.State == "paused" {
+				return ErrAskRole
+			}
 			// another holder's live lock: a book ack holds until the tick
 			// releases it (no lock_until), an od lock until lock_until
 			if a.State == "acked" && a.AckedBy != u.By && (a.LockUntil.IsZero() || a.LockUntil.After(now)) {

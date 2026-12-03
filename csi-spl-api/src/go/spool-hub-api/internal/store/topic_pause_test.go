@@ -342,3 +342,129 @@ func followNums(fs []IssueFollow) []int {
 	}
 	return out
 }
+
+func TestPauseTopicAsks(t *testing.T) {
+	ctx := context.Background()
+	t0 := time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)
+	pTask, qTask := uuid4(), uuid4()
+	ids := []string{uuid4(), uuid4(), uuid4(), uuid4(), uuid4()}
+	for name, st := range drivers(t) {
+		t.Run(name, func(t *testing.T) {
+			op := newTenant(t, st)
+			putQ := func(id, role, topic, disc, opKind string, at time.Time) {
+				t.Helper()
+				if _, _, err := st.PutFleetAsk(ctx, op, FleetAsk{Fleet: "main", AskID: id, Role: role, Kind: "task",
+					From: "c-001@box-a", Topic: topic, Discussion: disc, Summary: "ask " + id}, "box-a", at); err != nil {
+					t.Fatal(err)
+				}
+				if opKind == "" {
+					return
+				}
+				if _, err := st.UpdateFleetAsk(ctx, op, AskUpdate{Fleet: "main", AskID: id, Op: opKind,
+					By: "c-001@box-a", Class: "feature"}, "box-a", at); err != nil {
+					t.Fatal(err)
+				}
+			}
+			putQ(ids[0], "orch", "dispatch-"+pTask[:8], pTask, AskQueue, t0)
+			putQ(ids[1], "orch", "dispatch-"+pTask[:8], "", AskQueue, t0.Add(time.Minute))
+			putQ(ids[2], "orch", "dispatch-"+qTask[:8], qTask, AskQueue, t0.Add(2*time.Minute))
+			putQ(ids[3], "orch", "dispatch-"+pTask[:8], pTask, AskAck, t0.Add(3*time.Minute))
+			putQ(ids[4], OdRole, "dispatch-"+pTask[:8], pTask, "", t0.Add(4*time.Minute))
+			if _, err := st.(FleetAskOrder).MoveFleetAsk(ctx, op, AskMove{Fleet: "main", AskID: ids[1], After: ids[0], By: "HUM-1"}, t0.Add(5*time.Minute)); err != nil {
+				t.Fatal(err)
+			}
+			tp := st.(TopicPauseStore)
+			if n, err := tp.PauseTopicAsks(ctx, op, pTask, t0.Add(10*time.Minute), true); err != nil || n != 2 {
+				t.Fatalf("pause moved %d, err=%v, want 2", n, err)
+			}
+			putQ(uuid4(), "orch", "dispatch-"+qTask[:8], qTask, AskQueue, t0.Add(15*time.Minute))
+			tRes := t0.Add(20 * time.Minute)
+			if n, err := tp.PauseTopicAsks(ctx, op, pTask, tRes, false); err != nil || n != 2 {
+				t.Fatalf("resume moved %d, err=%v, want 2", n, err)
+			}
+			as, err := st.ListFleetAsks(ctx, op, "main", "orch", false, tRes)
+			if err != nil {
+				t.Fatal(err)
+			}
+			byID := map[string]FleetAsk{}
+			for _, a := range as {
+				byID[a.AskID] = a
+			}
+			if got := byID[ids[1]]; got.State != "queued" || got.QueueRank != 0 || !got.EnqueuedAt.Equal(tRes) || got.Position <= byID[ids[2]].Position {
+				t.Errorf("resumed ranked ask = %+v (q pos %d)", got, byID[ids[2]].Position)
+			}
+			if byID[ids[3]].State != "acked" {
+				t.Errorf("acked ask state = %q, want acked", byID[ids[3]].State)
+			}
+		})
+	}
+}
+
+// TestPauseTopicAsksDeclinedRequeueByPriority is the shape of the rows
+// declined by hand on 2026-12-03 (SPL-7075, CSI-144): queued asks of a paused
+// topic, declined, are parked back as paused (out of the queue), then the
+// topic's resume re-queues them by priority, not at the end of the queue.
+func TestPauseTopicAsksDeclinedRequeueByPriority(t *testing.T) {
+	ctx := context.Background()
+	t0 := time.Date(2026, 12, 3, 7, 0, 0, 0, time.UTC)
+	pTask, qTask := uuid4(), uuid4()
+	d1, d2, q1, q2, done := uuid4(), uuid4(), uuid4(), uuid4(), uuid4()
+	for name, st := range drivers(t) {
+		t.Run(name, func(t *testing.T) {
+			op := newTenant(t, st)
+			by := "c-001@box-a"
+			upd := func(id, o string, at time.Time) (FleetAsk, error) {
+				return st.UpdateFleetAsk(ctx, op, AskUpdate{Fleet: "main", AskID: id, Op: o, By: by, Class: "feature", Reason: "test"}, "box-a", at)
+			}
+			for i, r := range []struct {
+				id, task string
+				prio     int
+			}{{d1, pTask, 2}, {d2, pTask, 1}, {q1, qTask, 2}, {q2, qTask, 3}, {done, pTask, 2}} {
+				at := t0.Add(time.Duration(i) * time.Minute)
+				if _, _, err := st.PutFleetAsk(ctx, op, FleetAsk{Fleet: "main", AskID: r.id, Role: "orch", Kind: "task",
+					From: by, Topic: "dispatch-" + r.task[:8], Discussion: r.task, Summary: "ask " + r.id}, "box-a", at); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := upd(r.id, AskQueue, at); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := st.(FleetAskOrder).SetFleetAskPriority(ctx, op, AskPrioritySet{Fleet: "main", AskID: r.id, By: "HUM-1", Priority: r.prio}, at); err != nil {
+					t.Fatal(err)
+				}
+			}
+			tDecl := t0.Add(time.Hour)
+			for _, id := range []string{d1, d2} {
+				if a, err := upd(id, AskDecline, tDecl); err != nil || a.State != "declined" {
+					t.Fatalf("decline %s = %+v, err=%v", id, a, err)
+				}
+			}
+			if _, err := upd(done, AskDone, tDecl); err != nil {
+				t.Fatal(err)
+			}
+			tPark := tDecl.Add(time.Minute)
+			for _, id := range []string{d1, d2} {
+				if a, err := upd(id, AskPause, tPark); err != nil || a.State != "paused" || a.Position != 0 || a.Reason != "" {
+					t.Fatalf("park declined %s = %+v, err=%v", id, a, err)
+				}
+			}
+			if _, err := upd(done, AskPause, tPark); !errors.Is(err, ErrConflict) {
+				t.Fatalf("pause done ask err = %v, want ErrConflict", err)
+			}
+			tRes := tPark.Add(time.Hour)
+			if n, err := st.(TopicPauseStore).PauseTopicAsks(ctx, op, pTask, tRes, false); err != nil || n != 2 {
+				t.Fatalf("resume moved %d, err=%v, want 2", n, err)
+			}
+			as, err := st.ListFleetAsks(ctx, op, "main", "orch", false, tRes)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pos := map[string]int{}
+			for _, a := range as {
+				pos[a.AskID] = a.Position
+			}
+			if pos[d2] != 1 || pos[q1] != 2 || pos[d1] != 3 || pos[q2] != 4 {
+				t.Errorf("positions after resume = d2 %d q1 %d d1 %d q2 %d, want 1 2 3 4 (by priority)", pos[d2], pos[q1], pos[d1], pos[q2])
+			}
+		})
+	}
+}

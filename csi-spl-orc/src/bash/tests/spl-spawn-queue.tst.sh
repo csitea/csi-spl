@@ -206,7 +206,7 @@ path = os.path.join(os.environ["HUB_DIR"], kv["fleet"] + ".json")
 rows = json.load(open(path)) if os.path.exists(path) else []
 now = time.time() + float(os.environ.get("HUB_SKEW", "0"))
 iso = lambda t: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t)) if t else ""
-OPEN = ("open", "acked", "queued")
+OPEN = ("open", "acked", "queued", "paused")
 RANK = {"ci": 0, "refactor": 2, "bug": 3, "feature": 4}
 def rank(r): return 1 if r.get("flag") and r.get("class") != "ci" else RANK.get(r.get("class", ""), 5)
 # rdb 0241 + spec 150 B9: the discussion's priority (HUB_PRIOS, {uuid: 1..5}), 3 without one, ranks first
@@ -2942,6 +2942,23 @@ out="$(tick44 PICK44=wk HOLDS_LOG="$T/holds.log")"
   [[ "$(jq -r .hold_reason <<<"$(hubrow "$K1")")" == *"claude weekly 94% >= 90%"* ]] &&
   pass "23f. a full tick that holds a pinned row ends with its holds send: the hub row carries the reason" ||
   fail "23f. tick: holds=$(cat "$T/holds.log") row=$(hubrow "$K1") | $out"
+seat_clear
+
+# 24. spec 179 (SPL-7075, CSI-144): a paused topic's ask (state paused) is out of the queue: no row, no count
+seat_clear
+pin44_q "$K1" claude p24-live "fix live bug, commit and push"
+pin44_q "$K2" claude p24-paused "fix paused bug, commit and push"
+jq --arg i "$K2" 'map(if .ask_id == $i then .state = "paused" else . end)' "$T/hub/main.json" >"$T/h.$$" && mv "$T/h.$$" "$T/hub/main.json"
+q_live="$(on pc 'spl_spawn_q_init && spl_spawn_q_rows' 2>/dev/null | jq -r '[.[].ask_id] | join(",")')"
+[[ "$q_live" == "$K1" ]] &&
+  pass "24a. spl_spawn_q_rows leaves the paused ask out" ||
+  fail "24a. q_live=[$q_live]"
+out="$(on pc do_spl_spawn_queue SPAWN_QUEUE_SHARE=0 SPAWN_QUEUE_ARCHIVED=0 SPAWN_QUEUE_PAUSED=0 2>&1)"
+if ! grep -q "fix paused bug" <<<"$out" && grep -q "fix live bug" <<<"$out" && grep -q "1 queued, 0 placing" <<<"$out"; then
+  pass "24b. do_spl_spawn_queue lists no paused ask and counts it in no column"
+else
+  fail "24b. do_spl_spawn_queue paused output: $out"
+fi
 seat_clear
 
 echo

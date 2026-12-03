@@ -203,7 +203,7 @@ def has_queued_or_placed_ask(spec_rx, slug_row_rx, row_rx, paired_rx, row_id, as
     for ask in asks:
         state = str(ask.get("state") or "").lower()
         reason = str(ask.get("reason") or "")
-        is_queued = state in ("queued", "acked", "placing")
+        is_queued = state in ("queued", "paused", "acked", "placing")
         is_placed = state == "done" and reason.lower().startswith("placed:")
         if not (is_queued or is_placed):
             continue

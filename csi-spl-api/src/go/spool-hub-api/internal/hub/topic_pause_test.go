@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
@@ -414,5 +415,200 @@ func TestTopicArchiveAfterPauseKeepsStatus(t *testing.T) {
 	}
 	if s := status(); s != store.IssueTodo {
 		t.Fatalf("unarchived: issue %s, want todo (it was wip; the pause closed its lane)", s)
+	}
+}
+
+// Spec 179 (SPL-7075, CSI-139, CSI-144): pausing a topic removes each of its
+// queued asks from the spawn queue (state "paused": no position, not in the
+// queue view nor in Monitoring > Lanes); unpausing queues them all over by
+// their priority (enqueued_at = the unpause time, dragged rank cleared). RED
+// CONTROL on origin/master: pausing leaves the asks "queued" in the line.
+func TestTopicPausePausesAndRejoinsQueue(t *testing.T) {
+	now := fixtureAt()
+	_, key, _ := ed25519.GenerateKey(nil)
+	r := newWSLanesRig(t, func(o *hub.Options) {
+		o.WUIKey = key
+		o.Now = func() time.Time { return now }
+	})
+	ctx := context.Background()
+	box := r.opBox.id
+	addAsk := func(topic, disc, summary string, offset time.Duration, queue bool) string {
+		t.Helper()
+		id := uuidV4()
+		at := now.Add(offset)
+		if _, _, err := r.e.st.PutFleetAsk(ctx, r.op, store.FleetAsk{Fleet: "main", AskID: id, Role: "orch", Kind: "task",
+			From: "c-002@" + box, Topic: topic, Discussion: disc, Summary: summary}, box, at); err != nil {
+			t.Fatal(err)
+		}
+		if queue {
+			if _, err := r.e.st.UpdateFleetAsk(ctx, r.op, store.AskUpdate{Fleet: "main", AskID: id, Op: store.AskQueue,
+				By: "c-001@" + box, Placement: "claude:c002-lane-" + id[:8], Class: "feature"}, box, at.Add(time.Second)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return id
+	}
+	ask1 := addAsk(r.t1, r.t1, "w1 paused ask 1", -10*time.Minute, true)
+	ask2 := addAsk("dispatch-"+r.t1[:8], "", "w1 paused ask 2 (dispatch-<t8>)", -9*time.Minute, true)
+	askLive := addAsk(r.t2, r.t2, "w2 live ask", -8*time.Minute, true)
+	askOpen := addAsk(r.t1, r.t1, "w1 open ask (not queued)", -7*time.Minute, false)
+	if _, err := r.e.st.(store.FleetAskOrder).SetFleetAskPriority(ctx, r.op, store.AskPrioritySet{Fleet: "main", AskID: ask1, By: "HUM-1", Priority: 1}, now); err != nil {
+		t.Fatal(err)
+	}
+
+	// Before pause: ask1 is 1/3, ask2 is 2/3, askLive is 3/3.
+	if code, out := call(t, r.e, r.w1, http.MethodPut, pausePath(r.t1), r.w1Admin, nil); code != http.StatusOK {
+		t.Fatalf("pause w1 topic: %d %v", code, out)
+	}
+	listed, err := r.e.st.ListFleetAsks(ctx, r.op, "main", "orch", false, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byID := map[string]store.FleetAsk{}
+	for _, a := range listed {
+		byID[a.AskID] = a
+	}
+	if byID[ask1].State != "paused" || byID[ask1].Position != 0 || byID[ask2].State != "paused" || byID[ask2].Position != 0 {
+		t.Fatalf("after pause: ask1=(%s,pos=%d) ask2=(%s,pos=%d), want state=paused position=0",
+			byID[ask1].State, byID[ask1].Position, byID[ask2].State, byID[ask2].Position)
+	}
+	if byID[askLive].State != "queued" || byID[askLive].Position != 1 || byID[askLive].QueueLen != 1 {
+		t.Fatalf("after pause: askLive=(%s,%d/%d), want queued 1/1", byID[askLive].State, byID[askLive].Position, byID[askLive].QueueLen)
+	}
+	if byID[askOpen].State != "open" {
+		t.Fatalf("after pause: askOpen=%s, want open", byID[askOpen].State)
+	}
+
+	// Removed from the queue: neither the queue view nor the Lanes views list them.
+	code, rawBody := call(t, r.e, r.op, http.MethodGet, fleetLanesPath, r.admin, nil)
+	if code != http.StatusOK {
+		t.Fatalf("fleet-lanes: %d %v", code, rawBody)
+	}
+	rawJSON, _ := json.Marshal(rawBody)
+	var opLanes queuedLanesView
+	if err := json.Unmarshal(rawJSON, &opLanes); err != nil {
+		t.Fatal(err)
+	}
+	laneStates := map[string]string{}
+	for _, l := range opLanes.Lanes {
+		if l.AskID != "" {
+			laneStates[l.AskID] = l.State
+		}
+	}
+	if laneStates[ask1] != "" || laneStates[ask2] != "" || laneStates[askLive] != "queued" {
+		t.Fatalf("fleet-lanes states: %v", laneStates)
+	}
+	qCode, qBody := call(t, r.e, r.op, http.MethodGet, fleetQueuePath, r.admin, nil)
+	if qCode != http.StatusOK {
+		t.Fatalf("fleet-queue: %d %v", qCode, qBody)
+	}
+	qJSON, _ := json.Marshal(qBody)
+	var qv queueView
+	if err := json.Unmarshal(qJSON, &qv); err != nil {
+		t.Fatal(err)
+	}
+	if qv.Total != 1 || len(qv.Rows) != 1 {
+		t.Fatalf("fleet-queue total=%d len=%d, want total=1 len=1", qv.Total, len(qv.Rows))
+	}
+	w1Lanes, _ := wsLanes(t, r, r.w1, r.w1Admin, http.StatusOK)
+	if len(w1Lanes.Lanes) != 0 {
+		t.Fatalf("w1 view/lanes after pause: %+v", w1Lanes.Lanes)
+	}
+
+	// Queue another live ask while r.t1 is paused, then unpause at now+5m.
+	askLater := addAsk(r.t2, r.t2, "w2 later ask", -2*time.Minute, true)
+	unpauseAt := now.Add(5 * time.Minute)
+	now = unpauseAt
+	if code, out := call(t, r.e, r.w1, http.MethodDelete, pausePath(r.t1), r.w1Admin, nil); code != http.StatusOK {
+		t.Fatalf("unpause w1 topic: %d %v", code, out)
+	}
+	listed, err = r.e.st.ListFleetAsks(ctx, r.op, "main", "orch", false, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range listed {
+		byID[a.AskID] = a
+	}
+	if byID[ask1].State != "queued" || !byID[ask1].EnqueuedAt.Equal(unpauseAt) || byID[ask2].State != "queued" || !byID[ask2].EnqueuedAt.Equal(unpauseAt) {
+		t.Fatalf("after unpause: ask1=(%s,%v) ask2=(%s,%v), want queued at %v", byID[ask1].State, byID[ask1].EnqueuedAt, byID[ask2].State, byID[ask2].EnqueuedAt, unpauseAt)
+	}
+	// by priority: ask1 (priority 1) leads the line, ask2 (default 3) follows the older 3 rows
+	if byID[ask1].Position != 1 || byID[askLive].Position != 2 || byID[askLater].Position != 3 || byID[ask2].Position != 4 {
+		t.Fatalf("re-queue order after unpause: live=%d later=%d ask1=%d ask2=%d, want ask1 1, live 2, later 3, ask2 4",
+			byID[askLive].Position, byID[askLater].Position, byID[ask1].Position, byID[ask2].Position)
+	}
+}
+
+// Spec 179 5.2 row 9 (SPL-7075, CSI-144; owner HUM-10, 2026-12-03: "the
+// selected lane MUST NOT be in the queued as the discussion has been
+// archived"): archiving a topic takes its queued asks out of the queue at
+// once, paused or not; the archive of a paused topic lifts the pause but
+// never re-queues them; the unarchive queues them all over by priority.
+// RED CONTROL: a-912's archive path (pauseTopicAsks(..., false) in
+// pauseBeforeArchive, no archiveTopicAsks) leaves the asks queued.
+func TestTopicArchiveTakesAsksOutOfQueue(t *testing.T) {
+	now := fixtureAt()
+	_, key, _ := ed25519.GenerateKey(nil)
+	r := newWSLanesRig(t, func(o *hub.Options) {
+		o.WUIKey = key
+		o.Now = func() time.Time { return now }
+	})
+	ctx := context.Background()
+	box := r.opBox.id
+	addAsk := func(topic, summary string, offset time.Duration, prio int) string {
+		t.Helper()
+		id := uuidV4()
+		at := now.Add(offset)
+		if _, _, err := r.e.st.PutFleetAsk(ctx, r.op, store.FleetAsk{Fleet: "main", AskID: id, Role: "orch", Kind: "task",
+			From: "c-002@" + box, Topic: topic, Discussion: topic, Summary: summary}, box, at); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.e.st.UpdateFleetAsk(ctx, r.op, store.AskUpdate{Fleet: "main", AskID: id, Op: store.AskQueue,
+			By: "c-001@" + box, Placement: "claude:c002-lane-" + id[:8], Class: "feature"}, box, at.Add(time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.e.st.(store.FleetAskOrder).SetFleetAskPriority(ctx, r.op, store.AskPrioritySet{Fleet: "main", AskID: id, By: "HUM-1", Priority: prio}, at.Add(time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	ask1 := addAsk(r.t1, "w1 ask (priority 1)", -10*time.Minute, 1)
+	addAsk(r.t2, "w2 live ask (priority 3)", -8*time.Minute, 3)
+	state := func(step string, wantState string, wantPos int) {
+		t.Helper()
+		as, err := r.e.st.ListFleetAsks(ctx, r.op, "main", "orch", false, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, a := range as {
+			if a.AskID == ask1 && (a.State != wantState || a.Position != wantPos) {
+				t.Fatalf("%s: ask1 = (%s, pos %d), want (%s, pos %d)", step, a.State, a.Position, wantState, wantPos)
+			}
+		}
+	}
+	arch := func(method string) {
+		t.Helper()
+		if code, out := call(t, r.e, r.w1, method, "/v1/messages/"+r.t1+"/archive", r.w1Admin, nil); code != http.StatusOK {
+			t.Fatalf("%s archive: %d %v", method, code, out)
+		}
+	}
+	arch(http.MethodPut)
+	state("archive", "paused", 0)
+	now = now.Add(time.Minute)
+	arch(http.MethodDelete)
+	state("unarchive", "queued", 1)
+	// a paused topic archived: the pause is lifted, the asks stay out
+	if code, out := call(t, r.e, r.w1, http.MethodPut, pausePath(r.t1), r.w1Admin, nil); code != http.StatusOK {
+		t.Fatalf("pause: %d %v", code, out)
+	}
+	state("pause", "paused", 0)
+	now = now.Add(time.Minute)
+	arch(http.MethodPut)
+	state("archive of a paused topic", "paused", 0)
+	now = now.Add(time.Minute)
+	arch(http.MethodDelete)
+	state("unarchive after a paused archive", "queued", 1)
+	if a, err := r.e.st.ListFleetAsks(ctx, r.op, "main", "orch", false, now); err != nil || len(a) != 2 {
+		t.Fatalf("asks = %d, err %v", len(a), err)
 	}
 }

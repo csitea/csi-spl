@@ -219,6 +219,7 @@ func (s *Server) handleArchiveTopic(w http.ResponseWriter, r *http.Request) {
 	if archive {
 		s.pauseTopicLoops(r.Context(), c.t.ID, c.from, c.ownTask)
 	}
+	s.archiveTopicAsks(r.Context(), c.t.ID, c.m, archive)
 	out := archivedBody(c.m, st)
 	s.fanoutTopic(r.Context(), c.t.ID, c.m, withType(topicArchivedFrame, c.m, out))
 	s.pushFlowCountsAll(r.Context(), c.t.ID)

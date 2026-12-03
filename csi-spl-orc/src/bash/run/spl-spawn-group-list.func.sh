@@ -40,7 +40,7 @@ do_spl_spawn_group_list() {
   fi
   [[ "$all" != "[]" ]] || { do_log "INFO no work group${GROUP_EPIC:+ $GROUP_EPIC} in $dir"; return 0; }
   while IFS= read -r st; do
-    jq -r '"GROUP \(.epic) width \(.width): \(.counts.done) done, \(.counts.running) running, \(.counts.open + .counts.queued + .counts.placing) in line, \(.counts.waiting) waiting, \(.counts.closed + .counts.failed) closed or failed (\(.rows | length) rows)"' <<<"$st"
+    jq -r '"GROUP \(.epic) width \(.width): \(.counts.done) done, \(.counts.running) running, \(.counts.open + .counts.queued + .counts.placing) in line\(if (.counts.paused // 0) > 0 then ", \(.counts.paused) paused" else "" end), \(.counts.waiting) waiting, \(.counts.closed + .counts.failed) closed or failed (\(.rows | length) rows)"' <<<"$st"
     jq -r '(["ROW", "STATE", "ISSUE", "CLASS", "PLACEMENT", "ASK", "LANE", "WHY"] | @tsv),
       (.rows[] | [.seq, .state, .issue, .class, .place, .ask_id[0:8], (if .agent == "" then "-" else .agent end), .why] | @tsv)' <<<"$st" |
       column -t -s $'\t' -c 1000 | sed 's/^/  /'

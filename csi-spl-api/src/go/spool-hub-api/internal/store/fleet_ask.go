@@ -97,7 +97,7 @@ type FleetAsk struct {
 // Open reports whether the ask still waits on the orchestrator (an od job:
 // on a seat or a human).
 func (a FleetAsk) Open() bool {
-	return a.State == "open" || a.State == "acked" || a.State == "queued" || a.State == "needs_owner"
+	return a.State == "open" || a.State == "acked" || a.State == "queued" || a.State == "paused" || a.State == "needs_owner"
 }
 
 // AskClosedTTL is how long a closed ask stays readable before a write prunes it.
@@ -112,7 +112,8 @@ const (
 	AskEscalate = "escalate" // open|acked: escalated_at = now (the owner was told)
 	AskRelease  = "release"  // acked -> open: the acquisition lock expired; acked_by stays as the last holder
 	AskDead     = "dead"     // open|acked -> dead: the delivery limit was reached, Reason required
-	AskQueue    = "queue"    // open|acked|queued -> queued: a spawn request waits for room (enqueued_at set once)
+	AskQueue    = "queue"    // open|acked|queued|paused -> queued: a spawn request waits for room (enqueued_at set once, reset from paused)
+	AskPause    = "pause"    // queued|paused|declined -> paused: out of the queue while its topic is paused (spec 179)
 	// role od only (rdb 0183, spec 134 3.3): the holder's ops carry its Gen
 	AskRenew  = "renew"  // acked by By at Gen: lock_until = now + lease_s
 	AskReopen = "reopen" // needs_owner -> open: a human answered
@@ -411,9 +412,9 @@ func CheckFleetAsk(a FleetAsk) string {
 // CheckFleetAskOp names the first thing wrong with an update ("" = fine).
 func CheckFleetAskOp(op, by, reason string) string {
 	switch op {
-	case AskAck, AskDone, AskDecline, AskRaise, AskEscalate, AskRelease, AskDead, AskQueue, AskRenew, AskReopen:
+	case AskAck, AskDone, AskDecline, AskRaise, AskEscalate, AskRelease, AskDead, AskQueue, AskPause, AskRenew, AskReopen:
 	default:
-		return "ask_op must be put, list, ack, done, decline, raise, escalate, release, dead, queue, renew, reopen, enqueue, lock-next or pool"
+		return "ask_op must be put, list, ack, done, decline, raise, escalate, release, dead, queue, pause, renew, reopen, enqueue, lock-next or pool"
 	}
 	switch {
 	case !ValidAskAgent(by):
@@ -461,10 +462,13 @@ func applyAskOp(a *FleetAsk, u AskUpdate, box string, now time.Time) {
 	case AskReopen:
 		a.State = "open"
 	case AskQueue:
-		a.State = "queued"
-		if a.EnqueuedAt.IsZero() {
+		if a.State == "paused" || a.EnqueuedAt.IsZero() {
 			a.EnqueuedAt = now
 		}
+		if a.State == "paused" {
+			a.QueueRank, a.RankBy, a.RankAt, a.HoldReason = 0, "", time.Time{}, ""
+		}
+		a.State = "queued"
 		if u.Placement != "" {
 			a.Placement = u.Placement
 		}
@@ -474,6 +478,8 @@ func applyAskOp(a *FleetAsk, u AskUpdate, box string, now time.Time) {
 		if u.Flag != "" {
 			a.Flag, a.FlagMsg, a.FlagBy, a.FlagAt = u.Flag, u.FlagMsg, u.By, now
 		}
+	case AskPause:
+		a.State, a.HoldReason, a.ClosedBy, a.Reason = "paused", "", "", ""
 	}
 	a.WriterBox = box
 	// the tick's own ops are not the holder's activity: quiet keeps counting
@@ -522,7 +528,7 @@ func (s *Memory) UpdateFleetAsk(_ context.Context, tenant string, u AskUpdate, b
 	if !ok {
 		return FleetAsk{}, ErrNotFound
 	}
-	if !a.Open() {
+	if !a.Open() && !askPauseReopens(a, u) {
 		askTimes(&a, now)
 		return a, ErrConflict
 	}

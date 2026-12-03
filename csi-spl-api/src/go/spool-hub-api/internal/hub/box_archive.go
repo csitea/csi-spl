@@ -111,6 +111,7 @@ func (s *Server) boxArchive(ctx context.Context, x *session, f wire.Frame) (map[
 	if archive {
 		s.pauseTopicLoops(ctx, x.tenant, f.As, task)
 	}
+	s.archiveTopicAsks(ctx, x.tenant, m, archive)
 	out := archivedBody(m, st)
 	s.fanoutTopic(ctx, x.tenant, m, withType(topicArchivedFrame, m, out))
 	s.afterIssueFollow(ctx, x.tenant, f.As, st.Followed) // SPL-5284

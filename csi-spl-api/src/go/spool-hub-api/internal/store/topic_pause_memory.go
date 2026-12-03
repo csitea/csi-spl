@@ -129,3 +129,33 @@ func (s *Memory) AnyTopicPaused(_ context.Context, tenant string, taskIDs ...str
 	}
 	return TopicPause{}, false, nil
 }
+
+// PauseTopicAsks implements TopicPauseStore.
+func (s *Memory) PauseTopicAsks(_ context.Context, askTenant, taskID string, at time.Time, paused bool) (int, error) {
+	if err := checkTenant(askTenant); err != nil {
+		return 0, err
+	}
+	if !isUUID(taskID) {
+		return 0, ErrBadTopicTask
+	}
+	key, at := strings.ToLower(taskID), followAt(at)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := 0
+	for k, a := range s.asks {
+		if k[0] != askTenant || !askMatchesTopic(a, key) {
+			continue
+		}
+		if paused && a.State == "queued" {
+			a.State, a.HoldReason, a.UpdatedAt = "paused", "", at
+			s.asks[k] = a
+			n++
+		} else if !paused && a.State == "paused" {
+			a.State, a.EnqueuedAt, a.UpdatedAt = "queued", at, at
+			a.QueueRank, a.RankBy, a.RankAt, a.HoldReason = 0, "", time.Time{}, ""
+			s.asks[k] = a
+			n++
+		}
+	}
+	return n, nil
+}

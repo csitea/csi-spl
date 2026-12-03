@@ -212,7 +212,7 @@ import json, os, re, sys
 w, cap, root = sys.argv[1], int(sys.argv[2]), sys.argv[3]
 load = lambda n: json.load(open(f"{w}/{n}.json", encoding="utf-8"))
 cands = sorted(load("cands").get("topics") or [], key=lambda t: t.get("last_at") or "")
-live = {"open", "acked", "queued", "placing", "needs_owner"}
+live = {"open", "acked", "queued", "paused", "placing", "needs_owner"}
 asks = [a for a in load("asks").get("asks") or [] if a.get("state") in live]
 lanes = [l for l in load("lanes").get("lanes") or [] if l.get("state", "live") == "live"]
 iss = load("issues"); iss = iss.get("result", iss) if isinstance(iss, dict) else {}

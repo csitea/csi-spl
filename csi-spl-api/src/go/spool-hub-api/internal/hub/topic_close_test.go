@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/csitea/csi-spl/spool-hub-api/internal/hub"
+	"github.com/csitea/csi-spl/spool-hub-api/internal/rbac"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/store"
 )
 
@@ -38,12 +39,12 @@ func putAsk(t *testing.T, e *env, op, discussion string, ops ...string) string {
 	ctx, now := context.Background(), time.Now().UTC()
 	id := uuidV4()
 	if _, _, err := e.st.PutFleetAsk(ctx, op, store.FleetAsk{Fleet: "main", AskID: id, Role: "orch", Kind: "task",
-		From: "c-002@sat", Topic: "dispatch-" + discussion[:8], Summary: "SPAWN REQUEST " + id[:8], Discussion: discussion}, "sat", now); err != nil {
+		From: "c-002@box-a", Topic: "dispatch-" + discussion[:8], Summary: "SPAWN REQUEST " + id[:8], Discussion: discussion}, "box-a", now); err != nil {
 		t.Fatal(err)
 	}
 	for _, o := range ops {
-		u := store.AskUpdate{Fleet: "main", AskID: id, Op: o, By: "c-001@sat", Class: "feature"}
-		if _, err := e.st.UpdateFleetAsk(ctx, op, u, "sat", now); err != nil {
+		u := store.AskUpdate{Fleet: "main", AskID: id, Op: o, By: "c-001@box-a", Class: "feature"}
+		if _, err := e.st.UpdateFleetAsk(ctx, op, u, "box-a", now); err != nil {
 			t.Fatalf("%s: %v", o, err)
 		}
 	}
@@ -76,7 +77,8 @@ func archivedAt(t *testing.T, e *env, tid, card string) time.Time {
 // Discard declines the topic's open and queued asks (not an acked one, not
 // another topic's), stores a Free up request (scope all) with its notice,
 // archives the topic and sets its open linked issue diss. Close does the
-// same without touching any ask. RED CONTROL: drop the
+// same without touching any ask. HUM-8 owns every workspace here (roleOf),
+// the operator one too, so may decline op's asks (discardOperatorTenant). RED CONTROL: drop the
 // declineDiscussionAsks call in topicClose -> "declined 0, want 2".
 func TestTopicCloseAndDiscard(t *testing.T) {
 	e, op := closeEnv(t)
@@ -89,20 +91,20 @@ func TestTopicCloseAndDiscard(t *testing.T) {
 	open, queued, acked := putAsk(t, e, op, D), putAsk(t, e, op, D, store.AskQueue), putAsk(t, e, op, D, store.AskAck)
 	cAsk := putAsk(t, e, op, C)
 
-	code, out := call(t, e, tid, http.MethodPut, closePath(D, "discard"), "HUM-1", nil)
+	code, out := call(t, e, tid, http.MethodPut, closePath(D, "discard"), "HUM-8", nil)
 	if code != http.StatusOK || out["act"] != "discard" || out["declined"] != float64(2) || out["scope"] != "all" || out["archived_at"] == nil {
 		t.Fatalf("discard: %d %v, want declined 2", code, out)
 	}
 	as := askStates(t, e, op)
 	for _, id := range []string{open, queued} {
-		if a := as[id]; a.State != "declined" || !strings.HasPrefix(a.Reason, "discussion discarded by HUM-1") {
+		if a := as[id]; a.State != "declined" || !strings.HasPrefix(a.Reason, "discussion discarded by HUM-8") {
 			t.Fatalf("ask %s: %s %q, want declined", id[:8], a.State, a.Reason)
 		}
 	}
 	if as[acked].State != "acked" || as[cAsk].State != "open" {
 		t.Fatalf("acked %s, other topic's %s: both must stay", as[acked].State, as[cAsk].State)
 	}
-	if f, ok := storedFree(t, e, tid, D); !ok || f.Scope != store.TopicFreeAll || f.RequestedBy != "HUM-1" {
+	if f, ok := storedFree(t, e, tid, D); !ok || f.Scope != store.TopicFreeAll || f.RequestedBy != "HUM-8" {
 		t.Fatalf("free request %+v %v", f, ok)
 	}
 	if archivedAt(t, e, tid, dCard).IsZero() {
@@ -128,6 +130,46 @@ func TestTopicCloseAndDiscard(t *testing.T) {
 	// a second close: the topic is archived
 	if code, out = call(t, e, tid, http.MethodPut, closePath(C, "close"), "HUM-1", nil); code != http.StatusConflict || out["error"] != "topic_archived" {
 		t.Fatalf("second close: %d %v", code, out)
+	}
+}
+
+// R7 W1 of SPL-7064: a Discard declines op's asks only for op's own topic
+// or a member who owns op (priorityOperatorTenant's rule). HUM-8 owns the
+// topic's workspace but not op, HUM-2 is a developer there: their Discard
+// closes the topic and declines nothing; HUM-7, op's owner, declines.
+// RED CONTROL: make discardOperatorTenant answer op without the owner check
+// -> "HUM-8: 200 map[... declined:1 ...], declined want 0".
+func TestTopicDiscardOtherWorkspace(t *testing.T) {
+	op := newTenantID("op")
+	roles := tenantRoles{op: {"HUM-7": rbac.BizOwner}}
+	e := pauseEnv(t, func(o *hub.Options) {
+		o.OperatorTenant = op
+		o.Authorizer = roles
+	})
+	pub, _, _ := ed25519.GenerateKey(nil)
+	if err := e.st.CreateTenant(context.Background(), store.Tenant{ID: op, RootPubKey: pub}); err != nil {
+		t.Fatal(err)
+	}
+	tid, _ := e.tenant()
+	roles[tid] = map[string]string{"HUM-7": rbac.BizOwner, "HUM-8": rbac.BizOwner}
+	now := time.Now().UTC()
+	for _, c := range []struct {
+		as   string
+		want float64
+	}{{"HUM-8", 0}, {"HUM-2", 0}, {"HUM-7", 1}} {
+		D := uuidV4()
+		card := putCard(t, e, tid, D, "", "HUM-1", hub.WUIBox, 1, now)
+		ask := putAsk(t, e, op, D)
+		code, out := call(t, e, tid, http.MethodPut, closePath(D, "discard"), c.as, nil)
+		if code != http.StatusOK || out["declined"] != c.want {
+			t.Fatalf("%s: %d %v, declined want %v", c.as, code, out, c.want)
+		}
+		if st := askStates(t, e, op)[ask].State; (c.want == 0) != (st == "open") {
+			t.Fatalf("%s: op's ask is %s", c.as, st)
+		}
+		if archivedAt(t, e, tid, card).IsZero() {
+			t.Fatalf("%s: the topic must be archived", c.as)
+		}
 	}
 }
 

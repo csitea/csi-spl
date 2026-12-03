@@ -92,7 +92,7 @@ var movedTables = []Entry{
 	{Table: "topic_head_parts", Class: Moved, Set: `task_id = ANY(@tasks) OR channel = @channel`,
 		Refs: `last_msg_id = ANY(@msgs)`, Reason: "M6; Refs: recomputed like topic_heads"},
 	{Table: "topic_priorities", Class: Moved, Set: `task_id = ANY(@tasks)`, Reason: "M6"},
-	{Table: "topic_free_requests", Class: Moved, Set: `task_id = ANY(@tasks)`, Reason: "spec 186 7.1.9 (rdb 0348): a topic's last free-up request moves with it (inert after the hub's window)"},
+	{Table: "topic_free_requests", Class: Moved, Set: `task_id = ANY(@tasks)`, Reason: "spec 186 7.1.9 (rdb 0351): a topic's last free-up request moves with it (inert after the hub's window)"},
 	{Table: "topic_loops", Class: Moved, Set: `task_id = ANY(@tasks)`, Reason: "M6; spec 182 5.1 (rdb 0301): a topic's loops go with it"},
 	{Table: "channel_loops", Class: Moved, Set: `channel_id = @channel`, Reason: "spec 182 9.5 (rdb 0338): a channel's loops go with it"},
 	{Table: "channel_loop_state", Class: Moved, Set: `task_id = ANY(@tasks)`,

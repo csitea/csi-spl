@@ -596,6 +596,10 @@ admin only):
 - A harness whose hook does not emit `UserPromptSubmit` (agy, grok, qwen
   until their ping proves it, 093 7.3) uses conditions 1-4 with `2 x
   stuck_min`.
+- A seat whose footer counts a running background shell (claude's
+  `· N shell(s)`) waits on it and is not stuck: S9 holds for
+  `WD_S9_BG_SHELL_MAX` (7200 s) past the last progress, then fires as before
+  (c-326 2026-12-03, its 56 min suite killed by S9, SPL-7173).
 
 ### 8.2 The action
 

@@ -955,6 +955,20 @@ out="$(run_s s9)"
 echo "$(iso $((T0 - 200))) note" > "$C/input_log"
 out="$(run_s s9)"
 [[ "$out" != *POKE* && "$out" != HIT* ]] && pass "8 control 5: the same file poked after it arrived: no POKE" || fail "8 control 5 poked: '$out'"
+# SPL-7173 (c-326 2026-12-03 12:36Z, n=1): idle at its prompt, a poke
+# refused 10 min ago, the pane frozen, but the footer counts "· 1 shell": its
+# 56 min orc suite ran in the background. S9 waits for the shell, capped.
+s9ctx s9bg; cp "$FX/s9-bg-shell.pane" "$C/pane"; echo "$(iso $((T0 - 600))) refused-note" > "$C/input_log"
+nohit "8 S9 SPL-7173: an idle seat whose footer counts a running background shell is waiting, not stuck" s9
+s9ctx s9bgc 7260 7260 7260; cp "$FX/s9-bg-shell.pane" "$C/pane"
+hb idle 7260 "| .harness = \"claude\" | .turn_since = \"$(iso $((T0 - 7300)))\""
+grep -q '^HIT S9 input=7260s prog=7260s pane=7260s rule=ups shells=1$' <<<"$(run_s s9)" &&
+  pass "8 S9 SPL-7173 control: past WD_S9_BG_SHELL_MAX (7200 s) the same seat is a hit, naming its shells" ||
+  fail "8 S9 SPL-7173 cap control: '$(run_s s9)'"
+s9ctx s9bge; sed '$ s/ · 1 shell$//' "$FX/s9-bg-shell.pane" > "$C/pane"
+grep -q '^HIT S9 input=600s prog=660s pane=600s rule=ups$' <<<"$(run_s s9)" &&
+  pass "8 S9 SPL-7173 control: the shell ended (footer without it, the old 'still running' line kept): a hit" ||
+  fail "8 S9 SPL-7173 ended control: '$(run_s s9)'"
 s9ctx s9w 500 660 500
 nohit "8 S9 control: the poke is 500 s old, inside stuck_min" s9
 s9ctx s9p 600 300 600

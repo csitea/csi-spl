@@ -24,6 +24,8 @@
 # the watchdog to poke it once (no HIT); that poke starts the window. Only
 # once input.log exists: until a sender of this tree has poked the agent, no
 # file reads as unpoked (a box mid-rollout is not poked twice per message).
+# A background shell counted in the footer holds S9 for WD_S9_BG_SHELL_MAX s
+# (7200) past the last progress (SPL-7173).
 # Usage: s9.sh ID PID PANE (WD_CTX set; see lib.inc.sh; reads input_log,
 #        hblog, pane_age besides the shared files)
 #        s9.sh --norm   the screen on stdin, the text condition 4 hashes
@@ -105,7 +107,22 @@ if [[ "$(wd_hb state)" == in-tool ]]; then
   since="$(wd_epoch "$(wd_hb tool_since)")"
   [[ -n "$since" ]] && (( WD_NOW - since <= $(wd_tool_cap "$(wd_hb tool)") )) && exit 0
 fi
+# A turn that ended with a background shell still running waits on that
+# shell; it is not stuck (SPL-7173, c-326 2026-12-03 12:36Z, n=1: restarted
+# while its 56 min orc suite ran, the suite killed). Claude Code's footer
+# counts them ("⏵⏵ bypass permissions on · 1 shell"); the turn's "· 1 shell
+# still running" line is history and is not read. S9 WAITS, up to
+# WD_S9_BG_SHELL_MAX s (7200) past the last progress, then fires as before:
+# the shell's end is what the seat waits on, a notice would only ask the
+# holder to wait too, and the cap still catches a seat that hangs behind it.
+s9_bg_shells() {
+  wd_f pane | grep -v '^[[:space:]]*$' | tail -n 2 |
+    grep -oE '·[[:space:]]*[0-9]+[[:space:]]+shells?[[:space:]]*(·|│|$)' | grep -oE '[0-9]+' | head -1
+  return 0
+}
+bg="$(s9_bg_shells)"
+if [[ -n "$bg" ]]; then (( WD_NOW - ${prog:-$first} >= ${WD_S9_BG_SHELL_MAX:-7200} )) || exit 0; fi
 pa="$(wd_f pane_age)"
 [[ "$pa" =~ ^[0-9]+$ ]] && (( pa + ${WD_S9_SLACK:-60} >= WD_NOW - first )) || exit 0
-echo "HIT S9 input=$((WD_NOW - first))s prog=$([[ -n "$prog" ]] && echo "$((WD_NOW - prog))s" || echo unknown) pane=${pa}s rule=$rule"
+echo "HIT S9 input=$((WD_NOW - first))s prog=$([[ -n "$prog" ]] && echo "$((WD_NOW - prog))s" || echo unknown) pane=${pa}s rule=$rule${bg:+ shells=$bg}"
 exit 0

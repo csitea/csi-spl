@@ -455,7 +455,11 @@ card_done_body() {
 # TOPIC that turned done and landed since the last one, so a topic whose
 # planned work lands hears it without asking; the card alone is an edit of an
 # older message and posts nothing new. A failed post is retried next tick
-# while the issue is inside the window; a DM topic (exit 6) gets none.
+# while the issue is inside the window; a DM topic (exit 6) gets none. A
+# refusal as a duplicate (exit 7, duplicate_to_human, how-to-post.md rule 18)
+# is final: the person already got this text from an agent in the last 24 h,
+# e.g. the same result posted in another topic of that issue, so the issues
+# are marked done and not tried again (SPL-7107: d6c53e6f retried every tick).
 card_done_sync() {
   local lines body msg rc=0 why
   lines="$(card_done_lines "$1")"
@@ -466,6 +470,11 @@ card_done_sync() {
   msg="$(CARD_ERR="$CARD_DIR/.err.$$" card_post "$1" "$body")" || rc=$?
   why="$(grep -m2 FATAL "$CARD_DIR/.err.$$" 2>/dev/null | tr '\n' ' ')"; rm -f "$CARD_DIR/.err.$$" "$body"
   [ "$rc" = 6 ] && return 0
+  if [ "$rc" = 7 ]; then
+    cut -f1 <<<"$lines" >>"$CARD_DIR/$1.done"
+    say "INFO result ${1:0:8} not posted: the person already got this text in the last 24 h (rc 7, duplicate_to_human${why:+: $why}); marked done, not retried: $(cut -f1 <<<"$lines" | tr '\n' ' ')"
+    return 0
+  fi
   if ! [[ "$msg" =~ $CARD_UUID ]]; then
     say "WARN result ${1:0:8} did not post (rc $rc${why:+: $why}); retried next tick"; return 1
   fi

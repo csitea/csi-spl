@@ -31,6 +31,8 @@ grep -qxs "$1" "$CARD_T_DIR/post.dm" && { echo "dm-refused $1" >>"$CARD_T_DIR/ca
 # a result post (SPL-6433) is kept apart from the cards: results.tsv, ids 9...
 if ! grep -q '^\*\*Status card\*\*' "$2"; then
   [ -e "$CARD_T_DIR/result.fail" ] && { echo "FATAL planted refusal" >&2; exit 1; }
+  # the hub's duplicate_to_human (SPL-2584): the desk reply's exit 7, nothing sent
+  [ -e "$CARD_T_DIR/result.dup" ] && { echo "dup-refused $1" >>"$CARD_T_DIR/dup.log"; echo "FATAL nothing was sent: HUM-10 already got this text" >&2; exit 7; }
   id="$(printf '9%07d-0000-4000-8000-%012d' "$(( $(wc -l <"$CARD_T_DIR/results.tsv") + 1 ))" 0)"
   printf '%s\t%s\n' "$id" "$1" >>"$CARD_T_DIR/results.tsv"; cp "$2" "$CARD_T_DIR/last-result.md"
   printf '{"msg_id":"%s","task_id":"%s"}\n' "$id" "$1"; exit 0
@@ -302,6 +304,25 @@ rm -f "$T_TMP/result.fail"
 CARD_LAG_CMD="$B/lagp" tick >/dev/null
 eq "refused result: posted once on the retry" 1 "$(wc -l <"$T_TMP/results.tsv" | tr -d ' ')"
 has "not served yet: the line says not yet" "live on dev: not yet (pending), prd: not yet (pending)." "$(cat "$T_TMP/last-result.md")"
+
+# 13c. SPL-7107, the replay of t1 topic d6c53e6f (12-02 19:02Z-19:32Z): SPL-7068
+#   is an issue of two topics; its result went to the first (8ed88c16) and the
+#   same text to the same person in the second was refused as a duplicate
+#   (desk reply exit 7, nothing sent). The card retried it every tick: 5
+#   refusals in 30 min. Now the refusal is final: .done is written at once,
+#   the INFO names it, the tick exits 0 and no later tick tries it again.
+#   Red control: without the rc 7 branch the second tick tries again.
+export CARD_STATE_DIR="$T_TMP/state13c"; : >"$T_TMP/results.tsv"; : >"$T_TMP/dup.log"
+touch "$T_TMP/result.dup"
+out="$(tick)"; rc=$?
+eq "duplicate result: the tick exits 0" 0 "$rc"
+has "duplicate result: the INFO names the refusal" "INFO result ${T5:0:8} not posted: the person already got this text in the last 24 h (rc 7, duplicate_to_human" "$out"
+hasnt "duplicate result: no retry WARN" "did not post" "$out"
+eq "duplicate result: .done holds the key" SPL-21 "$(cat "$T_TMP/state13c/$T5.done" 2>/dev/null)"
+tick >/dev/null; tick >/dev/null
+eq "duplicate result: tried once, never again" 1 "$(wc -l <"$T_TMP/dup.log" | tr -d ' ')"
+eq "duplicate result: nothing posted" 0 "$(wc -l <"$T_TMP/results.tsv" | tr -d ' ')"
+rm -f "$T_TMP/result.dup"
 
 # 14. SPL-6835, the replay of t1 topic 7132e969 (11-29): the holder told the
 #   owner "everything here is resolved" while 3 spawn asks were in line, and

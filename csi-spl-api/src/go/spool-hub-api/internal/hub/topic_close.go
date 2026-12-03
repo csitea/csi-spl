@@ -65,7 +65,7 @@ func (s *Server) topicClose(w http.ResponseWriter, r *http.Request, act string) 
 	ctx := r.Context()
 	declined := 0
 	if act == topicActDiscard {
-		n, err := s.declineDiscussionAsks(ctx, q.task, q.from)
+		n, err := s.declineDiscussionAsks(ctx, q.t.ID, q.hum, q.task, q.from)
 		if err != nil {
 			s.o.Log.Error().Err(err).Str("task", q.task).Int("declined", n).Msg("topic discard: asks")
 			writeErr(w, http.StatusInternalServerError, "internal", "spawn requests not declined; the topic is unchanged")
@@ -120,15 +120,16 @@ func (s *Server) closeNotIssueDoor(w http.ResponseWriter, r *http.Request, q top
 
 // declineDiscussionAsks declines every open or queued ask of the discussion
 // task in the operator workspace (store.DiscardableAsks), by by, and answers
-// how many. No operator workspace or no ask store: 0. An ask another writer
-// closed first (ErrConflict) or that left the gate (ErrAskHeld, ErrAskRole)
-// is skipped, not an error.
-func (s *Server) declineDiscussionAsks(ctx context.Context, task, by string) (int, error) {
+// how many. No operator workspace, no ask store, or a caller who may not
+// touch op's queue (discardOperatorTenant): 0. An ask another writer closed
+// first (ErrConflict) or that left the gate (ErrAskHeld, ErrAskRole) is
+// skipped, not an error.
+func (s *Server) declineDiscussionAsks(ctx context.Context, tenant, member, task, by string) (int, error) {
 	ds, ok := s.o.Store.(store.AskDiscussionFleets)
 	if !ok {
 		return 0, nil
 	}
-	op, err := s.operatorTenant(ctx)
+	op, err := s.discardOperatorTenant(ctx, tenant, member)
 	if err != nil || op == "" {
 		return 0, err
 	}
@@ -156,4 +157,20 @@ func (s *Server) declineDiscussionAsks(ctx context.Context, task, by string) (in
 	}
 	s.o.Log.Info().Str("task", task).Str("by", by).Int("declined", n).Msg("topic discard: asks declined")
 	return n, nil
+}
+
+// discardOperatorTenant is op, the operator workspace, when the topic is op's
+// own (the caller passed op's archive rule) or member owns op; "" otherwise.
+// It is priorityOperatorTenant's rule (R7 W1 of SPL-7064): a member of
+// another workspace whose topic carries one of op's discussion ids never
+// declines op's spawn asks.
+func (s *Server) discardOperatorTenant(ctx context.Context, tenant, member string) (string, error) {
+	op, err := s.operatorTenant(ctx)
+	if err != nil || op == "" {
+		return "", err
+	}
+	if op != tenant && !s.operatorOwner(ctx, op, member) {
+		return "", nil
+	}
+	return op, nil
 }

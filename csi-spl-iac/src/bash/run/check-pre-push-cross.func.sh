@@ -58,6 +58,7 @@ _PPX_MAP=(
   "workflow-go-mod-verify.tst.sh csi-spl-api/src/go/spool-hub-api/go.mod"
   "rdb-no-store-entities.tst.sh csi-spl-rdb/src/sql"
   "domain-single-source.tst.sh ."
+  "gate-slot.tst.sh csi-spl-orc/src/bash/tests/wait-event.inc.sh csi-spl-orc/src/bash/tests/run-all-tests.sh csi-spl-api/src/bash/tests/run-all-tests.sh csi-spl-cnf/csi-spl/all.env.yaml"
   "no-key-material-in-tree.tst.sh ."
   "hub-version-digits.tst.sh *.version *package.json"
   "hub-version-tag-parity.tst.sh *.version"

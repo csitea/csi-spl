@@ -215,6 +215,13 @@ if (( changed )); then
     echo "=== changed-only: skipped ${#skipped[@]} of ${#all[@]} files, no changed file or function is named in them: ${skipped[*]}"
   fi
 fi
+# SPL-7125: at most cnf env.prepush.gate_slots heavy test gates run at once
+# per box; this run waits for a slot (none on CI, none when GATE_SLOT_SKIP=1,
+# none inside a gate that holds one). The lib is the iac one; a copy of this
+# script outside the tree runs uncapped.
+gs="$dir/../../../../csi-spl-iac/lib/bash/funcs/gate-slot.func.sh"
+# shellcheck disable=SC1090  # the iac lib, found by path at run time
+if [[ -f "$gs" ]]; then . "$gs"; gate_slot_take "orc suite$( (( changed )) && echo ' --changed')"; fi
 fails=0 n=0
 # <start> <end> <cpu s> <file> per test file, for the slowest-N report below.
 times=$(mktemp)

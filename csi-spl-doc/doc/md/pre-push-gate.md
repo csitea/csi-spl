@@ -413,6 +413,38 @@ part that fails with no signal still gets its own verdict, the remaining
 parts still run, and the run ends with one overall verdict line. Test:
 `csi-spl-iac/src/bash/tests/check-pre-push-interrupt.tst.sh`.
 
+### 1.5 Box-wide test-gate slots
+
+At most N heavy test gates run at once per box; the others queue
+(SPL-7125). Measured on one 16-core box, 2026-12-02..03 (box-proc samples
+every 5 min, n=370, a top-40 sample, so a lower bound): two or more lanes
+ran a gate in 130 samples, and the mean load1 rose with them: 24 (no gate),
+36 (1), 50 (2), 59 (3), 87 (4).
+
+- Who waits: `do_check_pre_push` before its first suite part that really
+  runs (api, iac, iac-cross, orc, orc-features, wui, wui-e2e, lint-gosec),
+  holding the slot to the end of the run; and each module's
+  `run-all-tests.sh` (api, iac, orc) run on its own. The cheap parts and a
+  cached verdict never wait, and a part's budget clock starts after the wait.
+- N is cnf `env.prepush.gate_slots` (2); `GATE_SLOTS=<n>` wins, 0 = no cap.
+- No wait on CI (`GITHUB_ACTIONS=true`), with `GATE_SLOT_SKIP=1`, or inside
+  a gate that already holds a slot (`GATE_SLOT_HELD`, so pre-push and the
+  suites it runs share one).
+- A waiting run prints `gate-slot: all <n> test-gate slots of this box are
+  busy, <label> waits` and one line per holder (pid, user, agent, label,
+  since, dir), again whenever the holders change. A slot whose recorded
+  holder is dead is reclaimed (`gate-slot: reclaimed slot <i>`), also when a
+  test orphan still holds its lock.
+- The slots are `/var/tmp/spl-gate-slots/slot.<i>` (`GATE_SLOT_DIR`), shared
+  by every OS user of the box. `GATE_SLOT_WAIT_MAX=<s>` runs uncapped after
+  that long, with a WARN.
+- A push whose hook queues keeps git's ssh session idle longer: start it
+  with the ssh keepalive, or run the gate before the push to warm the cache.
+
+Code: `csi-spl-iac/lib/bash/funcs/gate-slot.func.sh`. Test, with its red
+control (the lib without the lock lets two gates overlap):
+`csi-spl-iac/src/bash/tests/gate-slot.tst.sh`.
+
 <a id="ws-doc-2a614fe9-783d-4d85-bc3f-8d6843822bcf"></a>
 ## 2. Lint parts
 

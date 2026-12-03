@@ -103,6 +103,8 @@
 # @param        override = only the seconds-cheap correctness parts, hygiene + lint-migration
 # @param        (what the hook still runs under SPL_PREPUSH_OVERRIDE=1; PRE_PUSH_LINT=0 cannot drop them)
 # @param PRE_PUSH_PIDFILE (optional) - where the run records its pid for do_stop_pre_push, default ~/.cache/csi-spl/pre-push.<tree-hash>.pid
+# @param GATE_SLOT_SKIP (optional) - 1 = the suite parts take no box-wide test-gate slot (SPL-7125; default:
+# @param        wait for one of GATE_SLOTS, cnf env.prepush.gate_slots; CI never waits): lib/bash/funcs/gate-slot.func.sh
 # @param PRE_PUSH_EXTRA_PATH (optional) - dirs appended to PATH before the tool check, default /usr/local/bin:/usr/bin:/bin:~/.local/bin
 # @example ./run -a do_check_pre_push
 # @example PRE_PUSH_MODE=full PRE_PUSH_TIER=full ./run -a do_check_pre_push
@@ -126,6 +128,11 @@ declare -F _ppx_parts >/dev/null 2>&1 \
   || . "$(dirname "${BASH_SOURCE[0]}")/check-pre-push-cross.func.sh"
 declare -F _pp_part_wui_lang_review >/dev/null 2>&1 \
   || . "$(dirname "${BASH_SOURCE[0]}")/check-pre-push-lang-review.func.sh"
+# The box-wide test-gate slots (SPL-7125); -P: a test tree may symlink src/bash/run.
+declare -F gate_slot_take >/dev/null 2>&1 \
+  || { _pp_gs="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)/../../../lib/bash/funcs/gate-slot.func.sh"
+       # shellcheck disable=SC1090  # the path is built above: gate-slot.func.sh
+       [[ -f "$_pp_gs" ]] && . "$_pp_gs"; unset _pp_gs; }
 
 # Bumped whenever what a part RUNS changes, so an old green cannot vouch for a
 # new gate.
@@ -1099,6 +1106,7 @@ _pp_run() {  # <label> <fn> <tree> <base> [<part>]
       return 0
     fi
   fi
+  _pp_slot "$part" && start="$SECONDS"
   do_log "INFO pre-push: ==> $label"
   local out; out="$(mktemp "${TMPDIR:-/tmp}/csi-spl-pre-push-out.XXXXXX")"
   _pp_capture "$out" "$fn" "$tree" || rc=$?
@@ -1150,6 +1158,16 @@ _pp_run() {  # <label> <fn> <tree> <base> [<part>]
     return 0
   fi
   _pp_compare "$label" "$part" "$el" "$note" "$base" "$bsha" "$tsig" "$bsig"
+}
+
+# SPL-7125: a suite part (and the slow scanner gosec) first waits for a
+# box-wide test-gate slot (lib/bash/funcs/gate-slot.func.sh), held to the end
+# of the run; the cheap parts and a cached verdict never wait. rc 0 when it
+# took or already holds one, so _pp_run starts the part's clock after the wait.
+_pp_slot() {  # <part>
+  case "$1" in api|iac|iac-cross|orc|orc-features|wui|wui-e2e|lint-gosec) ;; *) return 1 ;; esac
+  declare -F gate_slot_take >/dev/null || return 1
+  gate_slot_take "pre-push $1"
 }
 
 # A part that TIMED OUT on the tree is refused, never blamed on the lane
@@ -1423,6 +1441,7 @@ _pp_run_parts() {  # <tree> <base> <only> <changed>
     fi
   done
   _PP_CUR=""
+  declare -F gate_slot_drop >/dev/null && gate_slot_drop
 
   [[ -n "$changed" && "${PRE_PUSH_LINT:-1}" != 0 && "$only" != override ]] && _ppl_typos "$changed" "$tree"
   # spec 065 L11: every pushed commit carries its release note, or the push is
@@ -1480,6 +1499,7 @@ _pp_interrupted() {  # <INT|TERM|HUP> <rc> <tree>
     fi
   done
   _pp_verdict tree INTERRUPTED "$((SECONDS - _PP_T0))" "signal=$sig${_PP_CUR:+ part=$_PP_CUR}"
+  declare -F gate_slot_drop >/dev/null && gate_slot_drop
   _pp_baseline_cleanup "$3"
   _pp_pidfile_drop
   _pp_summary

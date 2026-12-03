@@ -82,6 +82,12 @@ fi
 
 export GOTOOLCHAIN=local
 
+# SPL-7125: wait for a box-wide test-gate slot (csi-spl-iac's gate-slot.func.sh:
+# none on CI, with GATE_SLOT_SKIP=1, or inside a gate that holds one).
+GS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../../../csi-spl-iac/lib/bash/funcs/gate-slot.func.sh"
+# shellcheck disable=SC1090  # the iac lib, found by path at run time
+if [ -f "$GS" ]; then . "$GS"; gate_slot_take "api suite ($part)"; fi
+
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 MOD="$HERE/../../go/spool-hub-api"
 # shellcheck source=../use-go-toolchain.sh

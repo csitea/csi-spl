@@ -243,9 +243,19 @@ export function useCardTopicSelect(o: { on: () => boolean, msg: () => { task_id?
     if (ev?.shiftKey) store.range(pick(), want)
     else store.toggle(pick(), want)
   }
-  /** `x` on the focused card ticks it (as on issues) */
+  /** `x` on the focused card ticks it (as on issues). SPL-7140 (HUM-10 t1
+      488a93a6, msg ba5a6c3f): Space on the card itself ticks it too, the
+      same as a click on its box (Shift + Space a range), and opens nothing;
+      Enter still opens. Space inside a child control stays that control's. */
   function onKey(ev: KeyboardEvent): boolean {
-    if (!o.on() || ev.key !== 'x' || ev.ctrlKey || ev.metaKey || ev.altKey || keyIsElsewhere(ev)) return false
+    if (!o.on() || ev.ctrlKey || ev.metaKey || ev.altKey) return false
+    const space = ev.key === ' ' || ev.key === 'Spacebar'
+    if (space && ev.target === ev.currentTarget) {
+      ev.preventDefault()
+      toggle(ev)
+      return true
+    }
+    if (ev.key !== 'x' || keyIsElsewhere(ev)) return false
     ev.preventDefault()
     toggle(null)
     return true

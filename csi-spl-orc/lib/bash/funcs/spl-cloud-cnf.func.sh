@@ -469,7 +469,7 @@ spl_dry_run() {
 # The WARN goes to stderr: callers such as lane-map.sh --json parse stdout as
 # JSON, and from a tree behind the build it led the document (SPL-3809).
 spl_host_spool() {
-  local build="$APP_PATH/$SPL_ORG_APP-api/src/bash/build.sh" verdict why tmp head
+  local build="$APP_PATH/$SPL_ORG_APP-api/src/bash/build.sh" verdict why head
   SPL_SPOOL="$SPL_STATE_DIR/bin/spool"
   verdict="$(spl_host_spool_verdict "$SPL_SPOOL")"
   why="${verdict#* }"; verdict="${verdict%% *}"
@@ -480,11 +480,29 @@ spl_host_spool() {
   [[ -f "$build" ]] ||
     { do_log "FATAL no spool binary to keep at $SPL_SPOOL and no $build to build one ($APP_PATH has no api tree: a watchdog code snapshot?)"; return 1; }
   mkdir -p "$SPL_STATE_DIR/bin" || return 1
-  tmp="$SPL_SPOOL.build.$$"
-  bash "$build" "$tmp" >/dev/null && mv -f "$tmp" "$SPL_SPOOL" ||
-    { rm -f "$tmp"; do_log "FATAL spool build failed ($build)"; return 1; }
+  spl_host_spool_reap_builds "$SPL_SPOOL"
+  # The build runs in a subshell named by its own pid: its traps remove the tmp
+  # when it is interrupted (^C, timeout, rotation) without touching the
+  # caller's traps, and the reap above spares it while it lives (SPL-7109).
+  ( tmp="$SPL_SPOOL.build.$BASHPID"
+    trap 'rm -f "$tmp"' EXIT; trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
+    bash "$build" "$tmp" >/dev/null && mv -f "$tmp" "$SPL_SPOOL" ) ||
+    { do_log "FATAL spool build failed ($build)"; return 1; }
   head="$(git -C "$APP_PATH" rev-parse HEAD 2>/dev/null)"
   printf '%s %s\n' "${head:-unknown}" "$(spl_host_spool_tree_state)" >"$SPL_SPOOL.src" 2>/dev/null || true
+}
+
+# spl_host_spool_reap_builds <bin> -> removes the <bin>.build.<pid> tmps whose
+# pid is not alive: a build killed by a signal no trap sees (SIGKILL) left
+# them, 71 MB each (24 on one box, 1.6 GB, SPL-7109). A live pid's tmp is a
+# parallel build and stays. /proc, not kill -0: the pid may be another user's.
+spl_host_spool_reap_builds() {
+  local f pid
+  for f in "$1".build.*; do
+    pid="${f##*.build.}"
+    [[ -f "$f" && "$pid" =~ ^[0-9]+$ ]] || continue
+    [[ -d "/proc/$pid" ]] || rm -f "$f"
+  done
 }
 
 # The Go module's paths, relative to $APP_PATH: what the binary is built from.

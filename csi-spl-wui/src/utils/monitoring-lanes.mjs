@@ -143,10 +143,40 @@ export function lanePositionText(lane) {
    row's Prio is the same control, on its topic; the hub's PUT follows the
    topic's priority to its issues, and so to the lane. */
 
-/** Whether the row's prio is a control for this reader: a queued or live row the hub opened, never a role seat. */
+/** Whether the row's prio is a control for this reader: a queued or open row the hub opened, never a role seat. */
 export function lanePrioSettable(lane) {
+  return (laneState(lane) === 'queued' || laneOpen(lane)) && !lane.roleSeat && lane.prioSet === true && !!lane.discussion
+}
+
+/* ---- spec 179 3.4 (SPL-7196; owner HUM-10, t1 8ed88c16: "the status
+   should be paused / on-hold", "available to be changed from the status
+   ... queued and paused are different statuses"; poll f2c4a1ff = A): a
+   lane of a paused discussion reads paused, and its State cell sets
+   paused <-> live through the discussion's Pause / Resume (PUT / DELETE
+   /v1/topics/{id}/pause), never a write of the row: every lane of that
+   discussion follows. */
+
+/** The states a lane's State control offers. */
+export const LANE_SET_STATES = Object.freeze(['live', 'paused'])
+
+/** An open lane: live or paused (not queued, ended or done). */
+export function laneOpen(lane) {
   const st = laneState(lane)
-  return (st === 'queued' || st === 'live') && !lane.roleSeat && lane.prioSet === true && !!lane.discussion
+  return st === 'live' || st === 'paused'
+}
+
+/**
+ * Whether the row's State is a control for this reader: an open lane of a
+ * discussion the hub opened to the reader (prio_set: the same gate as the
+ * pause, the archive policy, spec 179 3.1), never a role seat.
+ */
+export function laneStateSettable(lane) {
+  return laneOpen(lane) && !lane.roleSeat && lane.prioSet === true && !!lane.discussion
+}
+
+/** The open lanes of `discussion` among `lanes`: the ones its Pause or Resume moves. */
+export function laneDiscussionLanes(lanes, discussion) {
+  return discussion ? lanes.filter((l) => l.discussion === discussion && laneOpen(l)).length : 0
 }
 
 /**
@@ -175,7 +205,7 @@ export function lanePrioTitleKey(lane) {
     if (!lane.prioSet && lane.prioLock) return 'monitoring.lanes.prio_lock_' + lane.prioLock
     return QUEUE_PRIO_SOURCES.includes(str(lane.prioritySource)) ? 'monitoring.lanes.prio_source_' + lane.prioritySource : null
   }
-  if (laneState(lane) === 'live' && !lane.prioSet && lane.prioLock) {
+  if (laneOpen(lane) && !lane.prioSet && lane.prioLock) {
     return lane.prioLock === 'no_discussion' ? 'monitoring.lanes.prio_live_lock_no_discussion' : 'monitoring.lanes.prio_lock_' + lane.prioLock
   }
   return lane.prioritySource === 'owner_default' ? 'monitoring.lanes.prio_owner_default' : null
@@ -540,6 +570,7 @@ export function filterLanes(lanes, f, asOf = '') {
     textOf: laneText,
     choiceOf: laneChoice,
     custom: (l, col, q) => {
+      if (col === 'state' && q === 'live') return laneOpen(l) /* 3.4: live keeps the paused lanes too */
       if (col === 'updated') return ageMatches(l, q)
       if (col !== 'active') return undefined
       const s = activeSeconds(l, asOf)
@@ -688,7 +719,7 @@ const LANES_MOCK_WORKSPACE = 'Mock workspace'
  * (no title, its own key only), one with no topic, no issue and no burn.
  * Each row names its workspace (3.8).
  */
-export function mockFleetLanes(store = mockStore(), now = new Date(), prios = {}, ended = LANES_ENDED_DEFAULT) {
+export function mockFleetLanes(store = mockStore(), now = new Date(), prios = {}, ended = LANES_ENDED_DEFAULT, pauses = {}) {
   const get = (k) => { try { return store ? store.getItem(k) : null } catch { return null } }
   if (get(LANES_MOCK_OPERATOR_KEY) !== '1') throw mockRefused('/v1/operator/fleet-lanes', mockForbidden())
   const asOf = new Date(Math.floor(now.getTime() / 1000) * 1000)
@@ -746,6 +777,8 @@ export function mockFleetLanes(store = mockStore(), now = new Date(), prios = {}
   if (mode === 'queue') out.lanes.push(...mockQueuedRows(ago, prios))
   if (mode === 'pipeline') out.lanes.push(...mockEndedRows(ago, Number(ended)))
   if (mode === 'liveprio') out.lanes = mockLivePrioRows(ago, prios)
+  /* spec 179 3.4: the hub stores paused on an open lane of a paused discussion */
+  for (const l of out.lanes) if (l.state === 'live' && l.discussion && pauses && pauses[l.discussion]) l.state = 'paused'
   return out
 }
 

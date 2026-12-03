@@ -89,6 +89,35 @@ describe('ticks, as on issues (utils/issues-bulk.ts)', () => {
     assert.equal(card.ticked.value, false)
     assert.equal(card.onTap(tap), false, 'nothing selected: the tap opens the topic as before')
   })
+  /* SPL-7140 (HUM-10 t1 488a93a6, msg ba5a6c3f): Space on a focused topic
+     card selects it, Enter still opens (useCardKeys emits open-topic only
+     when this onKey did not take the key, MessageCard onCardKey) */
+  it('Space on the focused card ticks and unticks it; Enter is not the select phase\'s', () => {
+    sel.store.setShown(A)
+    const card = mod.useCardTopicSelect({ on: () => true, msg: () => ({ task_id: 'a2', channel: 'alpha' }), title: () => 'Topic a2', phone: () => false })
+    const row = { closest: () => null }
+    let prevented = 0
+    const ev = (key, o = {}) => ({ key, target: row, currentTarget: row, preventDefault() { prevented++ }, ...o })
+    assert.equal(card.onKey(ev(' ')), true, 'Space is taken: the card does not open')
+    assert.equal(card.ticked.value, true)
+    assert.equal(prevented, 1, 'Space does not scroll the list')
+    assert.equal(card.onKey(ev('Spacebar')), true)
+    assert.equal(card.ticked.value, false, 'a second Space unticks')
+    assert.equal(card.onKey(ev('Enter')), false, 'Enter goes on to the card, which opens the topic')
+    assert.equal(card.ticked.value, false)
+    assert.equal(card.onKey(ev(' ', { target: { closest: () => ({}) } })), false, 'Space on a child control stays that control\'s')
+    assert.equal(card.onKey(ev(' ', { ctrlKey: true })), false)
+    const plain = mod.useCardTopicSelect({ on: () => false, msg: () => ({ task_id: 'd1', channel: '' }), title: () => 'DM', phone: () => false })
+    assert.equal(plain.onKey(ev(' ')), false, 'a card with no select box: Space opens as before')
+  })
+  it('Shift + Space ticks the run from the last ticked card, as Shift-click', () => {
+    sel.store.setShown(A)
+    sel.store.toggle(A[0])
+    const card = mod.useCardTopicSelect({ on: () => true, msg: () => ({ task_id: 'a3', channel: 'alpha' }), title: () => 'Topic a3', phone: () => false })
+    const row = { closest: () => null }
+    card.onKey({ key: ' ', shiftKey: true, target: row, currentTarget: row, preventDefault() {} })
+    assert.deepEqual(sel.store.keys, ['a1', 'a2', 'a3'])
+  })
 })
 
 describe('the selection spans channels and filters (H2)', () => {

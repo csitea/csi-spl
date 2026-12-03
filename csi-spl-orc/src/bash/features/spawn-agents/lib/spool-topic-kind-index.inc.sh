@@ -21,8 +21,9 @@
 #           any refresh that gets "unknown" evicts the agent line.
 #   absent  (no entry, no index) the probe runs on the send path as before,
 #           and its definitive answer is written to the index.
-# The detached refresh (flock on <index>.lock) re-probes the stale agent
-# entries, then warms the index with the uuid topics of this box's inbox
+# The detached refresh (flock on <index>.lock) re-probes the topic the send
+# needs, then at most SPOOL_TOPIC_KIND_REFRESH_MAX (default 20) stale agent
+# entries, oldest first, then warms the index with the uuid topics of this box's inbox
 # messages from the last SPOOL_TOPIC_KIND_WARM_MIN minutes (default 1440),
 # at most SPOOL_TOPIC_KIND_WARM_MAX of them (default 40) per run: the topic
 # an agent replies on is mostly one it received. Measured 2026-11-25 on a
@@ -96,9 +97,18 @@ topic_kind_index_del() {  # TASK
   )
 }
 
-# The stale agent entries (past TTL or legacy 3-column without "seen"), one uuid per line.
+# The stale agent entries (past TTL or legacy 3-column without "seen"), one
+# uuid per line, oldest first (a legacy line counts as epoch 0), at most
+# SPOOL_TOPIC_KIND_REFRESH_MAX of them (default 20; 0 probes none) per run
+# (SPL-7168): one probe is ~2 s (n=5, 2026-12-03), so the 726 stale entries a
+# fleet box held made one uncapped run last ~25 min, and the next send started
+# the next one as soon as it ended.
 _topic_kind_stale() {
-  awk -F'\t' -v now="$(date +%s)" -v ttl="$(_topic_kind_ttl)" '$2 == "agent" && ($4 != "seen" || now - $3 >= ttl) { print $1 }' "$(_topic_kind_idx)" 2>/dev/null
+  local max="${SPOOL_TOPIC_KIND_REFRESH_MAX:-20}"
+  [[ "$max" =~ ^[0-9]+$ ]] || max=20
+  [ "$max" -gt 0 ] || return 0
+  awk -F'\t' -v now="$(date +%s)" -v ttl="$(_topic_kind_ttl)" '$2 == "agent" && ($4 != "seen" || now - $3 >= ttl) { print ($4 == "seen" ? $3 + 0 : 0), $1 }' "$(_topic_kind_idx)" 2>/dev/null |
+    sort -n -k1,1 | awk -v m="$max" 'NR <= m { print $2 }'
 }
 
 # At most SPOOL_TOPIC_KIND_WARM_MAX uuid topics of the recent inbox messages
@@ -119,9 +129,10 @@ _topic_kind_warm_list() {
 # agent entry, never an owner one). Empty output on non-zero rc (hub down,
 # timeout) leaves existing entries alone. Fds 0-2 are redirected and every
 # other inherited fd is closed (spool_close_fds, SPL-7018): neither a caller's
-# $(...) nor its `2>&1 | ...` pipe waits for it.
-topic_kind_index_refresh_bg() {  # PROBE_FN
-  local f probe="$1" k rc t
+# $(...) nor its `2>&1 | ...` pipe waits for it. The optional TASK (the topic
+# the send needs) is probed first, outside the stale cap.
+topic_kind_index_refresh_bg() {  # PROBE_FN [TASK]
+  local f probe="$1" need="${2:-}" k rc t
   f="$(_topic_kind_idx)"
   [ -d "${f%/*}" ] || return 0
   (
@@ -136,7 +147,7 @@ topic_kind_index_refresh_bg() {  # PROBE_FN
       elif [ "$k" = unknown ]; then
         topic_kind_index_del "$t"
       fi
-    done < <({ _topic_kind_stale; _topic_kind_warm_list; } | awk '!seen[$0]++')
+    done < <({ [[ "$need" =~ $_TOPIC_KIND_UUID_RX ]] && echo "$need"; _topic_kind_stale; _topic_kind_warm_list; } | awk '!seen[$0]++')
   ) </dev/null >/dev/null 2>&1 &
   disown 2>/dev/null || true
 }

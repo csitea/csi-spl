@@ -302,7 +302,12 @@ What they do now:
   recorded only when at least one live desk saw at least one row of the topic
   and no desk saw a human (`from` or `to` `HUM-*`) or channel (`to: ALL-0`)
   post, answers at any age, and past `SPOOL_TOPIC_KIND_TTL` (600 s) starts ONE
-  detached re-probe. A topic the index does not hold (or no index) is probed on
+  detached re-probe. That run probes the topic the send needs first, then at
+  most `SPOOL_TOPIC_KIND_REFRESH_MAX` (default 20; 0 probes none) other stale
+  `agent` entries, oldest first (SPL-7168): uncapped, a copy of one fleet
+  box's index (1075 entries, 713 stale, 2026-12-03) made one run probe all
+  713, at ~2.1 s a probe (n=5) about 25 min, so a refresh was always running.
+  A topic the index does not hold (or no index) is probed on
   the send path as before and written in only on a definitive `owner` or
   `agent` verdict. The same detached run warms the index with the uuid topics
   of this box's inbox messages of the last 24 h (at most 40 per run): 430 of

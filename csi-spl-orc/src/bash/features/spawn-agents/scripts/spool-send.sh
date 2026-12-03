@@ -261,7 +261,7 @@ send_topic_kind() {  # TASK
   if e="$(topic_kind_index_get "$1")"; then
     k="${e%% *}"
     [ "$k" = agent ] && [ $(( $(date +%s) - ${e##* } )) -ge "$(_topic_kind_ttl)" ] &&
-      topic_kind_index_refresh_bg _send_topic_probe
+      topic_kind_index_refresh_bg _send_topic_probe "$1"
     echo "$k"; return 0
   fi
   k="$(_send_topic_probe "$1")" || { rc=$?; [ -n "$k" ] && echo "$k"; return "$rc"; }

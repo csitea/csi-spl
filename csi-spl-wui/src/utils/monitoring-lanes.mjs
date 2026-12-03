@@ -103,12 +103,13 @@ export function fleetLanesOf(body) {
 
 /**
  * An Issues cell entry's text (spec 153 3.39): the key, or "review of <key>"
- * for the issue a reviewer reviews.
+ * for the issue a reviewer reviews. The page passes `reviewOf`: its key
+ * literal here would pull the string into the first screen (ci_home_gzip_kb).
  * @param {{ key: string, review?: boolean }} issue
- * @param {(key: string, params?: Record<string, unknown>) => string} t
+ * @param {(key: string) => string} reviewOf
  */
-export function laneIssueText(issue, t) {
-  return issue.review ? t('monitoring.lanes.review_of', { key: issue.key }) : issue.key
+export function laneIssueText(issue, reviewOf) {
+  return issue.review ? reviewOf(issue.key) : issue.key
 }
 
 /** The agent as the row names it: id@box (no box: the id alone); a queued row has none yet. */

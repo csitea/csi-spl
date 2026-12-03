@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url'
 import { fleetLanesOf, laneHoldKeys, laneIssueText } from '../../src/utils/monitoring-lanes.mjs'
 
 const WUI = join(dirname(fileURLToPath(import.meta.url)), '../..')
-const t = (key, p) => (key === 'monitoring.lanes.review_of' ? 'review of ' + p.key : key)
+const reviewOf = (key) => 'review of ' + key
 
 describe('C14f: a lane row names its own issue; a reviewer names the issue it reviews', () => {
   const v = fleetLanesOf({ as_of: '2026-12-03T17:00:00Z', fleet: 'main', lanes: [
@@ -31,8 +31,8 @@ describe('C14f: a lane row names its own issue; a reviewer names the issue it re
   })
 
   it('reads "review of <key>" for the reviewed issue, the key for any other', () => {
-    assert.deepEqual(rev.issues.map((i) => laneIssueText(i, t)), ['review of SPL-7', 'SPL-9'])
-    assert.equal(laneIssueText(own.issues[0], t), 'SPL-7')
+    assert.deepEqual(rev.issues.map((i) => laneIssueText(i, reviewOf)), ['review of SPL-7', 'SPL-9'])
+    assert.equal(laneIssueText(own.issues[0], reviewOf), 'SPL-7')
   })
 
   it('a reviewer pause holds its own issue, never the reviewed one', () => {

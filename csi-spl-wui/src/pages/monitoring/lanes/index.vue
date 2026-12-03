@@ -197,8 +197,8 @@
                 <span v-if="l.issues.length === 0 && l.roleSeat" class="muted" data-test="lanes-role-seat">{{ t('monitoring.lanes.role_seat') }}</span>
                 <span v-else-if="l.issues.length === 0" class="muted">{{ DASH }}</span>
                 <template v-for="i in l.issues" :key="i.key">
-                  <NuxtLink v-if="issueTo(i, l).href" class="ln-issue" :to="toOf(issueTo(i, l))" :title="i.status ? statusLabel(i.status) : undefined" :data-review="i.review || undefined" data-test="lanes-issue-link">{{ laneIssueText(i, t) }}</NuxtLink>
-                  <span v-else class="ln-issue" :data-review="i.review || undefined" data-test="lanes-issue">{{ laneIssueText(i, t) }}</span>
+                  <NuxtLink v-if="issueTo(i, l).href" class="ln-issue" :to="toOf(issueTo(i, l))" :title="i.status ? statusLabel(i.status) : undefined" :data-review="i.review || undefined" data-test="lanes-issue-link">{{ issueText(i) }}</NuxtLink>
+                  <span v-else class="ln-issue" :data-review="i.review || undefined" data-test="lanes-issue">{{ issueText(i) }}</span>
                 </template>
               </td>
               <td data-test="lanes-origin">
@@ -287,7 +287,8 @@ const { pageTenant, linkOf } = useLaneLinks()
 const topicTo = (l: LanesView['lanes'][number]) => linkOf(laneTopicRef(l, pageTenant.value))
 const issueTo = (i: { key: string, status: string }, l: LanesView['lanes'][number]) => linkOf(laneIssueRef(i, l, pageTenant.value))
 /** the Issues cell as one line, for its title and the phone card (3.39) */
-const issuesText = (l: LanesView['lanes'][number]) => l.issues.map((i: { key: string, review?: boolean }) => laneIssueText(i, t)).join(', ')
+const issueText = (i: { key: string, review?: boolean }) => laneIssueText(i, (key: string) => t('monitoring.lanes.review_of', { key }))
+const issuesText = (l: LanesView['lanes'][number]) => l.issues.map(issueText).join(', ')
 /** this host: the router's path; another workspace's host: the whole address */
 const toOf = (to: LaneLink) => (to.here ? to.path : to.href)
 /* the fleet route refused this reader (403, s.own): read the workspace's own lanes */

@@ -30,9 +30,13 @@
 # @description work snapshotted to refs/heads/wip/<branch> (do_spl_lane_wip_push)
 # @description and ONE `PAUSED` note from the orch role seat, which lets its
 # @description /exit-clean pass once it ended its issue onhold. One still
-# @description running PAUSED_DRAIN_MAX_MIN after the pause, with no push
-# @description RUNNING, is snapshotted again and closed the same way; a failed
-# @description snapshot keeps it and names it in one blocker to the orchestrator.
+# @description running N minutes after the pause (the paused topic's workspace
+# @description setting pause_stop_after_min, on the hub's row; default 17,
+# @description SPL-7187) is snapshotted again, its agent's process groups are
+# @description STOPPED (SIGTERM, then SIGKILL after PAUSED_STOP_GRACE_S), even
+# @description mid-push or mid-pre-push, and it is closed the same way; a
+# @description failed snapshot stops and closes it too and names the lost work
+# @description in one blocker to the orchestrator.
 # @description Resume: a row of paused-lanes.tsv whose topic the hub reads as
 # @description live again, and whose issue is still open, becomes a resume
 # @description brief <slug>-resume-<ts>.md in the briefs dir (the old brief,
@@ -45,7 +49,10 @@
 # @param DRY_RUN (optional) - 1 (default) or 0
 # @param SPOOL_ROOT (optional) - default /var/spool-hub
 # @param LANE_FLEET / LANE_BOX / LANE_ENV / LANE_TENANT / LANE_DESK_BOX (optional) - as do_spl_lane_map
-# @param PAUSED_DRAIN_MAX_MIN (optional) - minutes after the pause a notified lane is closed anyway, default 15 (1..1440)
+# @param PAUSED_DRAIN_MAX_MIN (optional) - minutes after the pause a lane still running is stopped and closed when the hub's row carries no pause_stop_after_min (an older hub), default 17 (1..1440)
+# @param PAUSED_STOP_GRACE_S (optional) - seconds between the SIGTERM and the SIGKILL of a lane's process groups, default 10 (0..120)
+# @param PAUSED_SEATS_GROUPS_CMD (optional, tests) - replaces the process group lookup: gets `<id>`, prints `<pgid> <user>` lines
+# @param PAUSED_SEATS_KILL_CMD (optional, tests) - replaces the signal: gets `<TERM|CONT|KILL|0> <pgid> <user>`; for 0, rc 0 while the group lives
 # @param PAUSED_DEAD_MAX_MIN (optional) - minutes a lane that ended onhold for the pause may have no window or agent process before ONE blocker, default 30 (1..1440)
 # @param PAUSED_SEATS_FROM (optional) - the PAUSED note's, the ask's and the blocker's sender, default the orch role seat
 # @param PAUSED_SEATS_STATE_DIR (optional) - the dedup keys, default $XDG_STATE_HOME/csi-spl/paused-seats-free
@@ -63,8 +70,11 @@
 do_spl_paused_seats_free() {
   local root="${SPOOL_ROOT:-/var/spool-hub}" dry=1 json live row v n_free=0 n_drain=0
   if spl_dry_run; then :; else local drc=$?; [[ $drc -eq 1 ]] || return 1; dry=0; fi
-  if [[ ! "${PAUSED_DRAIN_MAX_MIN:-15}" =~ ^[1-9][0-9]{0,3}$ ]] || (( ${PAUSED_DRAIN_MAX_MIN:-15} > 1440 )); then
+  if [[ ! "${PAUSED_DRAIN_MAX_MIN:-17}" =~ ^[1-9][0-9]{0,3}$ ]] || (( ${PAUSED_DRAIN_MAX_MIN:-17} > 1440 )); then
     do_log "FATAL PAUSED_DRAIN_MAX_MIN must be 1..1440 minutes, got ${PAUSED_DRAIN_MAX_MIN:-}"; return 1
+  fi
+  if [[ ! "${PAUSED_STOP_GRACE_S:-10}" =~ ^(0|[1-9][0-9]{0,2})$ ]] || (( ${PAUSED_STOP_GRACE_S:-10} > 120 )); then
+    do_log "FATAL PAUSED_STOP_GRACE_S must be 0..120 seconds, got ${PAUSED_STOP_GRACE_S:-}"; return 1
   fi
   if [[ ! "${PAUSED_DEAD_MAX_MIN:-30}" =~ ^[1-9][0-9]{0,3}$ ]] || (( ${PAUSED_DEAD_MAX_MIN:-30} > 1440 )); then
     do_log "FATAL PAUSED_DEAD_MAX_MIN must be 1..1440 minutes, got ${PAUSED_DEAD_MAX_MIN:-}"; return 1
@@ -183,7 +193,9 @@ spl_paused_seat_spawned() {
 }
 
 # spl_paused_seat_gate BUSY -> 0 when the busy reason is a push or a pre-push
-# (ROTATE_LANE_GATE_RE): never cut mid-flight (spec 179 3.3.2 steps 3.1 and 5).
+# (ROTATE_LANE_GATE_RE). The drain no longer waits for one: the stop at the
+# workspace's N minutes cuts it (SPL-7187); kept for the callers that still
+# spare a push in flight.
 spl_paused_seat_gate() {
   [[ "$1" == *'push is RUNNING'* ]] && return 0
   [[ "$1" == running* ]] && grep -qE -- "${ROTATE_LANE_GATE_RE:-do_check_pre_push|git push}" <<<"$1"
@@ -299,11 +311,22 @@ spl_paused_seat_wip() {
   printf 'refs/heads/wip/%s' "${br:-$2}"
 }
 
+# spl_paused_stop_min ROW -> the minutes after the pause a lane still running
+# is stopped: the row's pause_stop_after_min (the paused topic's workspace
+# setting, SPL-7187), else PAUSED_DRAIN_MAX_MIN (an older hub), else 17.
+spl_paused_stop_min() {
+  local n
+  n="$(jq -r '.pause_stop_after_min // empty' <<<"$1" 2>/dev/null)"
+  if [[ "$n" =~ ^[1-9][0-9]{0,3}$ ]] && (( n <= 1440 )); then echo "$n"; return 0; fi
+  echo "${PAUSED_DRAIN_MAX_MIN:-17}"
+}
+
 # spl_paused_seat_drain ROOT ROW DRY WHY: a busy or dirty lane. Once: the
-# snapshot and the PAUSED note. After PAUSED_DRAIN_MAX_MIN, no push running:
-# a last snapshot, then closed; a failed one is kept, in one blocker.
+# snapshot and the PAUSED note. After N minutes (spl_paused_stop_min): a last
+# snapshot, the agent's process stopped even mid-push (spl_paused_seat_stop),
+# then closed; a failed snapshot is stopped and closed too, ONE blocker.
 spl_paused_seat_drain() {
-  local root="$1" row="$2" dry="$3" why="$4" id topic at by key wip age busy
+  local root="$1" row="$2" dry="$3" why="$4" id topic at by key wip age stop
   IFS=$'\t' read -r id topic at by < <(jq -r '[.agent_id, .topic, (.topic_paused_at // "?"), (.topic_paused_by // "?")] | @tsv' <<<"$row")
   key="$id"$'\t'"$topic"$'\t'"$at"
   PAUSED_LAST_MSG_ID=""
@@ -317,30 +340,117 @@ spl_paused_seat_drain() {
     fi
     spl_paused_note "$id" "$topic" "$at" "$by" && spl_paused_seen noted "$key" add
   fi
+  stop="$(spl_paused_stop_min "$row")"
   age=$(( $(date +%s) - $(date -d "$at" +%s 2>/dev/null || date +%s) ))
-  if (( age < ${PAUSED_DRAIN_MAX_MIN:-15} * 60 )); then
+  if (( age < stop * 60 )); then
     if spl_paused_seen noted "$key"; then
-      do_log "DRAIN $id (topic $topic, paused $at): $why; PAUSED sent${PAUSED_LAST_MSG_ID:+ (msg_id ${PAUSED_LAST_MSG_ID:0:8})}, waits for its /exit-clean"
+      do_log "DRAIN $id (topic $topic, paused $at): $why; PAUSED sent${PAUSED_LAST_MSG_ID:+ (msg_id ${PAUSED_LAST_MSG_ID:0:8})}, waits for its /exit-clean or the stop at $stop min"
     else
       do_log "DRAIN $id (topic $topic, paused $at): $why; PAUSED NOT sent (retries next run)"
     fi
     return 0
   fi
-  busy="$(spl_paused_seat_busy "$root" "$id" "$(spl_archived_seat_worktree "$root" "$id")")"
-  ! spl_paused_seat_gate "$busy" || { do_log "DRAIN $id: past ${PAUSED_DRAIN_MAX_MIN:-15} min, but $busy: a push or pre-push is never cut"; return 0; }
+  spl_paused_seat_last_wip "$root" "$row" "$key" "$stop" "$why"
+  spl_paused_seat_stop "$id" "$stop" "$root" "$topic" "$at"
+  spl_paused_seat_free "$root" "$row" 0 "$PAUSED_LAST_WIP"
+}
+
+# spl_paused_seat_last_wip ROOT ROW KEY MIN WHY: PAUSED_LAST_WIP = the lane's
+# wip ref after its last snapshot (taken once per pause), `-` when it has
+# none (a variable, not stdout: the step logs). A failed one
+# keeps the earlier ref, if any, and names the lost work in ONE blocker: the
+# lane is stopped and closed anyway (SPL-7187), its worktree stays listed for
+# the disk sweep (24 h).
+spl_paused_seat_last_wip() {
+  local root="$1" row="$2" key="$3" stop="$4" why="$5" id topic at wip wt counts
+  IFS=$'\t' read -r id topic at < <(jq -r '[.agent_id, .topic, (.topic_paused_at // "?")] | @tsv' <<<"$row")
   wip="$(spl_paused_row_wip "$root" "$id" "$topic" "$at")"
   if spl_paused_seen snapped "$key" && [[ -n "$wip" && "$wip" != - ]]; then
-    do_log "INFO $id: its last snapshot is on $wip already: only its issue end is tried again"
-    spl_paused_seat_free "$root" "$row" 0 "$wip"
+    do_log "INFO $id: its last snapshot is on $wip already: only its stop, issue end and close are tried again"
   elif wip="$(spl_paused_seat_wip "$root" "$id")"; then
     spl_paused_seen snapped "$key" add
     spl_paused_row_wip_set "$root/dispatch/paused-lanes.tsv" "$at" "$topic" "$id" "$wip"
-    do_log "INFO $id: still running ${PAUSED_DRAIN_MAX_MIN:-15} min after the pause; its work is on $wip: closed"
-    spl_paused_seat_free "$root" "$row" 0 "$wip"
-  elif ! spl_paused_seen blocked "$key"; then
-    spl_paused_send blocker orchestrator paused-seats-free "**BLOCKER** paused discussion $topic: lane $id@$LANE_BOX still runs ${PAUSED_DRAIN_MAX_MIN:-15} min after the pause ($why) and its wip snapshot failed, so it is kept. Decide: close it (\`tmux-close-window.sh --agent $id --retire\` on $LANE_BOX) or leave it. Rule: spec 179 3.3.2 step 5." &&
-      spl_paused_seen blocked "$key" add
+    do_log "INFO $id: still running $stop min after the pause ($why); its work is on $wip: stopped and closed"
+  else
+    wip="$(spl_paused_row_wip "$root" "$id" "$topic" "$at")"; [[ -n "$wip" ]] || wip=-
+    wt="$(spl_archived_seat_worktree "$root" "$id")"
+    counts="$(spl_archived_seat_git_counts "$wt" 2>/dev/null)"
+    do_log "WARN $id: its last wip snapshot failed: stopped and closed anyway, lost since ${wip/#-/the pause}: ${counts% *} changed, ${counts#* } unpushed in ${wt:-no worktree}"
+    if ! spl_paused_seen blocked "$key"; then
+      spl_paused_send blocker orchestrator paused-seats-free "**BLOCKER** paused discussion $topic: lane $id@$LANE_BOX still ran $stop min after the pause ($why) and its last wip snapshot failed. It is STOPPED and closed anyway (SPL-7187). Not saved: ${counts% *} changed and ${counts#* } unpushed commit(s) in ${wt:-no worktree} since $( [[ "$wip" == - ]] && echo 'the pause (no snapshot)' || echo "its snapshot $wip"). The worktree is kept until the disk sweep (24 h): recover from it there or let it go. Rule: spec 179 3.3.2 step 5." &&
+        spl_paused_seen blocked "$key" add
+    fi
   fi
+  PAUSED_LAST_WIP="$wip"
+}
+
+# spl_paused_seat_stop ID MIN: the agent's process groups (its vendor CLI's
+# and every descendant's, spl_paused_seat_groups) get SIGTERM, then SIGCONT
+# (a group the Pause click froze takes the TERM), and SIGKILL for any still
+# alive PAUSED_STOP_GRACE_S later. No push or pre-push is waited for: the
+# workspace's time is the limit (owner HUM-10, t1 8ed88c16: "simply sent with
+# a stop process"). Nothing found: nothing signalled.
+spl_paused_seat_stop() {
+  local id="$1" grace="${PAUSED_STOP_GRACE_S:-10}" groups g u left i=0
+  groups="$(spl_paused_seat_groups "$id")"
+  [[ -n "$groups" ]] || { do_log "INFO $id: no agent process left to stop"; return 0; }
+  while read -r g u; do spl_paused_stop_signal TERM "$g" "$u"; spl_paused_stop_signal CONT "$g" "$u"; done <<<"$groups"
+  while :; do
+    left="$(while read -r g u; do spl_paused_stop_signal 0 "$g" "$u" && printf '%s %s\n' "$g" "$u"; done <<<"$groups")"
+    if [[ -z "$left" ]] || (( i >= grace )); then break; fi
+    sleep 1; i=$((i + 1))
+  done
+  [[ -z "$left" ]] || while read -r g u; do spl_paused_stop_signal KILL "$g" "$u"; done <<<"$left"
+  do_log "STOPPED $id ($2 min after the pause): SIGTERM to process group(s) $(cut -d' ' -f1 <<<"$groups" | paste -sd' ')${left:+, SIGKILL to $(cut -d' ' -f1 <<<"$left" | paste -sd' ') after ${grace}s}"
+  [[ -z "${3:-}" ]] || spl_paused_stop_record "$3" "$id" "${4:-}" "${5:-}" "$2"
+}
+
+# spl_paused_stop_record ROOT ID TOPIC AT MIN: the Pause click's record
+# (spl-paused-sigstop.func.sh, `lifetime/paused-sigstop`) of THIS pause becomes
+# `gone`, so a Resume never sends SIGCONT to the stopped lane and the restart
+# path takes it (spec 179 3.3.2 step 5). Another pause's record is left as is.
+spl_paused_stop_record() {
+  local f="$1/$2/lifetime/paused-sigstop" state pid st groups ts topic at
+  [[ -r "$f" ]] || return 0
+  IFS=$'\t' read -r state pid st groups ts topic at _ <"$f"
+  [[ "$topic" == "$3" && "$at" == "$4" && "$state" != gone ]] || return 0
+  { (set -- gone "$pid" "$st" "$groups" "$ts" "$topic" "$at" \
+      "stopped $5 min after the pause at $(date -u +%Y-%m-%dT%H:%M:%SZ) (SPL-7187)"
+    IFS=$'\t'; printf '%s\n' "$*") >"$f.tmp" && mv "$f.tmp" "$f"; } 2>/dev/null ||
+    do_log "WARN $2: its paused-sigstop record $f was not set to gone"
+}
+
+# spl_paused_seat_groups ID -> `<pgid> <user>` per process group of ID's agent:
+# its vendor CLI (spl_rotate_pids, any ROTATE_CLI_KINDS, on SPOOL_AGENT_ID)
+# and every descendant (a tool command may run in a group of its own). Never
+# pgid 0 or 1, never this action's own group. A push worker that detached
+# from the agent (do_spl_push_master) is no descendant and finishes alone.
+spl_paused_seat_groups() {
+  local id="$1" pids self
+  if [[ -n "${PAUSED_SEATS_GROUPS_CMD:-}" ]]; then $PAUSED_SEATS_GROUPS_CMD "$id" 2>/dev/null; return 0; fi
+  pids="$(ROTATE_CLI_KINDS="${ROTATE_CLI_KINDS:-claude grok mistral agy qwen codex}" spl_rotate_pids "$id" 2>/dev/null | paste -sd' ')"
+  [[ -n "$pids" ]] || return 0
+  self="$(ps -o pgid= -p "$$" 2>/dev/null | tr -d ' ')"
+  ps -e -o pid=,ppid=,pgid=,user:32= 2>/dev/null | awk -v roots="$pids" -v self="${self:-0}" '
+    { pp[$1] = $2; pg[$1] = $3; us[$1] = $4; n++; ord[n] = $1 }
+    END {
+      split(roots, r, " "); for (k in r) in_tree[r[k]] = 1
+      do { grew = 0; for (k = 1; k <= n; k++) { p = ord[k]; if (!(p in in_tree) && (pp[p] in in_tree)) { in_tree[p] = 1; grew = 1 } } } while (grew)
+      for (k = 1; k <= n; k++) { p = ord[k]; g = pg[p]
+        if ((p in in_tree) && g > 1 && g != self && !(g in seen)) { seen[g] = 1; print g, us[p] } }
+    }'
+}
+
+# spl_paused_stop_signal SIG PGID USER: SIG (TERM, CONT, KILL) to the whole group,
+# as USER when that is not this user (sudo -n); SIG 0: rc 0 while any process
+# of the group lives (ps, which needs no right to signal it).
+spl_paused_stop_signal() {
+  if [[ -n "${PAUSED_SEATS_KILL_CMD:-}" ]]; then $PAUSED_SEATS_KILL_CMD "$1" "$2" "$3" >/dev/null 2>&1; return; fi
+  [[ "$2" =~ ^[0-9]+$ ]] && (( $2 > 1 )) || return 1
+  if [[ "$1" == 0 ]]; then [[ -n "$(ps -o pid= -g "$2" 2>/dev/null)" ]]; return; fi
+  if [[ -z "$3" || "$3" == "$(id -un)" ]]; then kill -s "$1" -- "-$2" 2>/dev/null; return; fi
+  local u="$3"; [[ ! "$u" =~ ^[0-9]+$ ]] || u="#$u"
+  sudo -n -u "$u" kill -s "$1" -- "-$2" </dev/null 2>/dev/null
 }
 
 # spl_paused_seen KIND KEY [add]: 0 when KEY is in the KIND dedup file; with

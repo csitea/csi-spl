@@ -58,7 +58,8 @@ func liveRows(t *testing.T, r *fleetTokensRig, hum string) map[string]livePrioRo
 }
 
 // liveSeed is four live lanes of the operator workspace: c-661 on an
-// operator topic with a prio-3 issue linking it, the role seat c-002 on
+// operator topic, owning the prio-3 issue that links it (spec 153 3.39: a
+// lane's prio is its own issue's), the role seat c-002 on
 // another operator topic, c-663 with no topic, c-664 on a uuid that is no
 // operator topic.
 type liveSeed struct {
@@ -72,9 +73,9 @@ func newLiveSeed(t *testing.T) liveSeed {
 	q := liveSeed{r: r, talk: uid.New(), seat: uid.New(), far: uid.New()}
 	lobbyTopic(t, r.e, r.op, q.talk, "## Live prio\n\nrow")
 	lobbyTopic(t, r.e, r.op, q.seat, "## Role seat\n\nrow")
-	issueWithPrio(t, r.e, r.op, r.admin, "three", q.talk, 3)
+	key := issueWithPrio(t, r.e, r.op, r.admin, "three", q.talk, 3)
 	now, box := time.Now(), r.opBox.id
-	laneAt(t, r, "c-661", box, q.talk, "", now.Add(-1*time.Minute))
+	laneAt(t, r, "c-661", box, q.talk, key, now.Add(-1*time.Minute))
 	laneAt(t, r, "c-002", box, q.seat, "", now.Add(-2*time.Minute))
 	laneAt(t, r, "c-663", box, "", "", now.Add(-3*time.Minute))
 	laneAt(t, r, "c-664", box, q.far, "", now.Add(-4*time.Minute))
@@ -117,7 +118,7 @@ func TestLanesLivePrioSettable(t *testing.T) {
 // C190, the owner's second sentence: PUT the topic's priority, and the
 // lanes route shows the live lane on that topic at the new value (the PUT
 // follows to the issue linking the topic, spec 150 3.4 item 4, and the
-// lane reads its issues, lanePrio). RED CONTROL: the follow call removed
+// lane reads its own issue, lanePrio). RED CONTROL: the follow call removed
 // from handlePutTopicPriority leaves c-661 at 3.
 func TestLanesLivePrioFollowsTopic(t *testing.T) {
 	q := newLiveSeed(t)

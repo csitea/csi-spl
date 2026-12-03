@@ -261,9 +261,9 @@ func TestFleetLanesViewActiveAndDoor(t *testing.T) {
 	}
 }
 
-// C14, C14b: a lane's issues are its topic's links plus its own key, each
-// once; a topic of another tenant gives no title and no link. RED CONTROL
-// (master): the route did not exist.
+// C14, C14b: a lane's issues are its own key only (spec 153 3.39: SPL-1
+// links its topic and is not c-401's work); a topic of another tenant gives
+// no title and no link. RED CONTROL (master): the route did not exist.
 func TestFleetLanesViewIssuesAndTenant(t *testing.T) {
 	r := newFleetTokensRig(t)
 	now := time.Now()
@@ -291,8 +291,8 @@ func TestFleetLanesViewIssuesAndTenant(t *testing.T) {
 	laneAt(t, r, "c-404", box, "", "OPS-7", now.Add(-4*time.Minute))      // a key of another prefix
 
 	v := getLanes(t, r)
-	if got := issuesOf(t, v, "c-401"); !slices.Equal(got, []string{"SPL-1 wip", "SPL-2 wip"}) && !slices.Equal(got, []string{"SPL-1 eval", "SPL-2 eval"}) {
-		t.Errorf("C14 issues %v, want SPL-1 and SPL-2, each once", got)
+	if got := issuesOf(t, v, "c-401"); len(got) != 1 || !strings.HasPrefix(got[0], "SPL-2 ") {
+		t.Errorf("C14 issues %v, want its own SPL-2 only", got)
 	}
 	if got := issuesOf(t, v, "c-402"); len(got) != 1 || !strings.HasPrefix(got[0], "SPL-1 ") {
 		t.Errorf("C14 twin issues %v, want SPL-1 once", got)

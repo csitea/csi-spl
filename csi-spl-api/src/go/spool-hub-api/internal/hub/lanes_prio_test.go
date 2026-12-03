@@ -116,11 +116,13 @@ func prioOf(t *testing.T, ls map[string]prioLane, agent string) (int, string) {
 	return l.Priority, strings.Join(words, ",")
 }
 
-// C61: the operator route sends each issue's prio and the lane's prio, the
-// highest (lowest number) among its issues; a lane with no issue, or only
-// a key of another prefix, sends the owner's default 3 (3.14 addendum,
-// owner t1 af921177 msg 62051f1a). RED CONTROL (master dd281db78): no
-// lane and no issue carried a priority (every value 0).
+// C61: the operator route sends each issue's prio and the lane's prio, its
+// own issue's (3.39: the issues its topic links are not its work, so they
+// neither show nor count); a lane with no issue, or only a key of another
+// prefix, sends the owner's default 3 (3.14 addendum, owner t1 af921177 msg
+// 62051f1a). RED CONTROL (master dd281db78): no lane and no issue carried a
+// priority (every value 0); (3.3 rule, 0ed2312ec3) c-615 sent 3, its
+// topic's k1 counting, and c-612 listed k1 and k3.
 func TestFleetLanesPrio(t *testing.T) {
 	r := newFleetTokensRig(t)
 	now := time.Now()
@@ -132,16 +134,20 @@ func TestFleetLanesPrio(t *testing.T) {
 	k3 := issueWithPrio(t, r.e, r.op, r.admin, "four", talk, 4)
 
 	laneAt(t, r, "c-611", box, talk, k2, now.Add(-1*time.Minute)) // topic 3 and 4, own key 1
-	laneAt(t, r, "c-612", box, talk, "", now.Add(-2*time.Minute)) // topic 3 and 4
+	laneAt(t, r, "c-612", box, talk, "", now.Add(-2*time.Minute)) // topic 3 and 4, no own key
+	laneAt(t, r, "c-615", box, talk, k3, now.Add(-5*time.Minute)) // topic 3 and 4, own key 4
 	laneAt(t, r, "c-613", box, "", "", now.Add(-3*time.Minute))   // no issue
 	laneAt(t, r, "c-614", box, "", "OPS-7", now.Add(-4*time.Minute))
 
 	ls := prioLanes(t, r.e, r.ws, r.op, fleetLanesPath, r.admin)
-	if p, is := prioOf(t, ls, "c-611"); p != 1 || is != k1+" 3,"+k2+" 1,"+k3+" 4" {
-		t.Errorf("C61 c-611: prio %d, issues %q; want 1 and %s 3,%s 1,%s 4", p, is, k1, k2, k3)
+	if p, is := prioOf(t, ls, "c-611"); p != 1 || is != k2+" 1" {
+		t.Errorf("C61 c-611: prio %d, issues %q; want 1 and %s 1", p, is, k2)
 	}
-	if p, is := prioOf(t, ls, "c-612"); p != 3 || is != k1+" 3,"+k3+" 4" {
-		t.Errorf("C61 c-612: prio %d, issues %q; want 3", p, is)
+	if p, is := prioOf(t, ls, "c-612"); p != 3 || is != "" || ls["c-612"].Source != "owner_default" {
+		t.Errorf("C61 c-612: prio %d %q, issues %q; want 3 owner_default and none", p, ls["c-612"].Source, is)
+	}
+	if p, is := prioOf(t, ls, "c-615"); p != 4 || is != k3+" 4" {
+		t.Errorf("C61 c-615: prio %d, issues %q; want 4 and %s 4, its topic's %s 3 not its work", p, is, k3, k1)
 	}
 	if p, _ := prioOf(t, ls, "c-613"); p != 3 || ls["c-613"].Source != "owner_default" {
 		t.Errorf("C61 no issue: prio %d %q, want 3 owner_default", p, ls["c-613"].Source)
@@ -161,10 +167,10 @@ func issueSetStatus(t *testing.T, e *env, tid, hum, key, status string) {
 
 // C61c: no row is without a prio (spec 153 3.14 addendum; owner HUM-10, t1
 // af921177, msgs 0618e746, 62051f1a and 0b61a92a). A role seat sends 1
-// (role) whatever its issues; a lane whose issues are all archived, done or
-// diss, and a lane with no issue, send 3 (owner_default); a lane with a
-// live prio-2 issue sends 2 (issue), a done prio-1 one beside it not
-// counting. RED CONTROL (master ce035a6cc): the role seat, the archived diss
+// (role) whatever its issues; a lane whose topic's issue is archived diss,
+// a lane with no issue and a lane whose own issue is done send 3
+// (owner_default); a lane owning a live prio-2 issue sends 2 (issue). RED
+// CONTROL (master ce035a6cc): the role seat, the archived diss
 // lane and the no-issue lane each sent no priority (0, ""), and the
 // prio-2 lane sent 1, its done issue counting.
 func TestFleetLanesPrioNeverAbsent(t *testing.T) {
@@ -180,7 +186,7 @@ func TestFleetLanesPrioNeverAbsent(t *testing.T) {
 	if code, out := call(t, r.e, r.op, http.MethodPost, "/v1/issues/"+kg+"/archive", r.admin, nil); code != http.StatusOK {
 		t.Fatalf("archive %s: %d %v", kg, code, out)
 	}
-	issueWithPrio(t, r.e, r.op, r.admin, "two", live, 2)
+	k2 := issueWithPrio(t, r.e, r.op, r.admin, "two", live, 2)
 	kd := issueWithPrio(t, r.e, r.op, r.admin, "done one", live, 1)
 	issueSetStatus(t, r.e, r.op, r.admin, kd, "done")
 	issueWithPrio(t, r.e, r.op, r.admin, "seat five", seat, 5)
@@ -188,7 +194,8 @@ func TestFleetLanesPrioNeverAbsent(t *testing.T) {
 	laneAt(t, r, "c-002", box, seat, "", now.Add(-1*time.Minute))
 	laneAt(t, r, "c-631", box, gone, "", now.Add(-2*time.Minute))
 	laneAt(t, r, "c-632", box, "", "", now.Add(-3*time.Minute))
-	laneAt(t, r, "c-633", box, live, "", now.Add(-4*time.Minute))
+	laneAt(t, r, "c-633", box, live, k2, now.Add(-4*time.Minute))
+	laneAt(t, r, "c-634", box, live, kd, now.Add(-5*time.Minute))
 
 	ls := prioLanes(t, r.e, r.ws, r.op, fleetLanesPath, r.admin)
 	for _, c := range []struct {
@@ -200,6 +207,7 @@ func TestFleetLanesPrioNeverAbsent(t *testing.T) {
 		{"c-631", "only an archived diss issue", 3, "owner_default"},
 		{"c-632", "no issue", 3, "owner_default"},
 		{"c-633", "a live prio-2 issue", 2, "issue"},
+		{"c-634", "a done prio-1 issue", 3, "owner_default"},
 	} {
 		if p, _ := prioOf(t, ls, c.agent); p != c.prio || ls[c.agent].Source != c.src {
 			t.Errorf("C61c %s (%s): prio %d %q, want %d %q", c.agent, c.what, p, ls[c.agent].Source, c.prio, c.src)
@@ -207,17 +215,25 @@ func TestFleetLanesPrioNeverAbsent(t *testing.T) {
 	}
 }
 
-// C61b: the workspace route sends the lane's prio from the issues on its
-// topic; here only w1 has issues, so 2 (the prio is instance-wide, C61d).
-// RED CONTROL (master dd281db78): priority 0.
+// C61b: the workspace route sends the lane's prio, and w1's issues on its
+// topic are not the operator lane's work (3.39): c-621, no own key, lists
+// none and sends 3 owner_default; c-622, its own operator key at prio 1,
+// sends 1 there too (the prio is instance-wide, C61d) and lists none, its
+// key numbering an operator issue. RED CONTROL (master dd281db78):
+// priority 0; (3.3 rule, 0ed2312ec3) c-621 listed w1's two issues at 2.
 func TestWorkspaceLanesPrio(t *testing.T) {
 	r := newWSLanesRig(t)
-	k := issueWithPrio(t, r.e, r.w1, r.w1Admin, "two", r.t1, 2)
+	issueWithPrio(t, r.e, r.w1, r.w1Admin, "two", r.t1, 2)
 	issueWithPrio(t, r.e, r.w1, r.w1Admin, "five", r.t1, 5)
+	ko := issueWithPrio(t, r.e, r.op, r.admin, "op one", store.IssueDiscussionDefault(r.op), 1)
 	laneAt(t, r.fleetTokensRig, "c-621", r.opBox.id, r.t1, "", time.Now().Add(-time.Minute))
+	laneAt(t, r.fleetTokensRig, "c-622", r.opBox.id, r.t1, ko, time.Now().Add(-2*time.Minute))
 	ls := prioLanes(t, r.e, r.ws, r.w1, workspaceLanesPath, r.w1Admin)
-	if p, is := prioOf(t, ls, "c-621"); p != 2 || !strings.HasPrefix(is, k+" 2,") {
-		t.Errorf("C61b w1 lane: prio %d, issues %q; want 2 from %s", p, is, k)
+	if p, is := prioOf(t, ls, "c-621"); p != 3 || is != "" || ls["c-621"].Source != "owner_default" {
+		t.Errorf("C61b w1 lane: prio %d %q, issues %q; want 3 owner_default and none", p, ls["c-621"].Source, is)
+	}
+	if p, is := prioOf(t, ls, "c-622"); p != 1 || is != "" {
+		t.Errorf("C61b w1 lane with its own key: prio %d, issues %q; want 1 and none", p, is)
 	}
 }
 
@@ -225,11 +241,12 @@ func TestWorkspaceLanesPrio(t *testing.T) {
 // af921177, msg 767fa777: "the priority should be global for the WHOLE
 // cloud instance , not a particular workspace !!!"): an operator lane on
 // w1's topic, w1's prio-2 issue linking it and its own operator key at
-// prio 4, sends 2 on the operator route and on w1's; the same lane with no
-// own key sends 2 on both too; a lane whose own operator key is prio 1
-// sends 1 on both, its own key beating w1's topic issue. RED CONTROL
-// (7d83cf863, the prio read in the reader's workspace only): c-651 sent 4
-// on the operator route and 2 on w1's, c-652 3 owner_default and 2.
+// prio 4, sends 4 on the operator route and on w1's (3.39: w1's issue is
+// the discussion's, not its work); the same lane with no own key sends 3
+// owner_default on both; a lane whose own operator key is prio 1 sends 1
+// on both. RED CONTROL (7d83cf863, the prio read in the reader's workspace
+// only): c-651 sent 4 on the operator route and 2 on w1's, c-652 3
+// owner_default and 2.
 func TestLanesPrioInstanceWide(t *testing.T) {
 	r := newWSLanesRig(t)
 	now := time.Now()
@@ -239,12 +256,13 @@ func TestLanesPrioInstanceWide(t *testing.T) {
 	laneAt(t, r.fleetTokensRig, "c-652", r.opBox.id, r.t1, "", now.Add(-2*time.Minute))
 	k1 := issueWithPrio(t, r.e, r.op, r.admin, "op one", store.IssueDiscussionDefault(r.op), 1)
 	laneAt(t, r.fleetTokensRig, "c-653", r.opBox.id, r.t1, k1, now.Add(-3*time.Minute))
-	want := map[string]int{"c-651": 2, "c-652": 2, "c-653": 1}
+	want := map[string]int{"c-651": 4, "c-652": 3, "c-653": 1}
+	src := map[string]string{"c-651": "issue", "c-652": "owner_default", "c-653": "issue"}
 	for _, g := range []struct{ tid, path, hum string }{{r.op, fleetLanesPath, r.admin}, {r.w1, workspaceLanesPath, r.w1Admin}} {
 		ls := prioLanes(t, r.e, r.ws, g.tid, g.path, g.hum)
 		for _, a := range []string{"c-651", "c-652", "c-653"} {
-			if p, _ := prioOf(t, ls, a); p != want[a] || ls[a].Source != "issue" {
-				t.Errorf("C61d %s %s: prio %d %q, want %d issue on every route", g.path, a, p, ls[a].Source, want[a])
+			if p, _ := prioOf(t, ls, a); p != want[a] || ls[a].Source != src[a] {
+				t.Errorf("C61d %s %s: prio %d %q, want %d %s on every route", g.path, a, p, ls[a].Source, want[a], src[a])
 			}
 		}
 	}

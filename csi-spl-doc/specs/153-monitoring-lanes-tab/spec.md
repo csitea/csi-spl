@@ -1,5 +1,12 @@
 # 153 Monitoring: the tab row beside the heading, and a live Lanes tab
 
+Addendum (2026-12-03, SPL-7210): section 3.39 "A lane's Issues are its
+own work" changes 3.3's `issues` and 3.14's prio rule: a row lists the
+lane's own issue (a reviewer's row: "review of <the author's key>"), never
+every issue its topic links, and its prio is that issue's. Owner HUM-10,
+csitea topic `283e1d2c`, 2026-12-03 12:29-12:30Z. Cases C14c-C14f; C14,
+C29, C61, C61b, C61c, C61d, C150-F1 and C190 restated.
+
 Addendum (2026-12-03, SPL-7129): section 3.38 "Every role seat has its own
 discussion" changes 3.11's design for role seats: a seat `<id>@<box>` now
 carries a discussion in the channel `system`, made or found by
@@ -526,7 +533,9 @@ section 3.3 serves the live list only (decision P6).
   cut-offs are hub constants).
 - `issues` = the lane's own issue key (3.4) plus every issue that
   `issue_discussions` links to `topic_id` (one indexed lookup,
-  `issue_discussions_task`), each key once.
+  `issue_discussions_task`), each key once. **Superseded by 3.39**: the
+  lane's own key only (a reviewer: the key it reviews first); the topic's
+  other issues are not listed.
 - **One tenant only.** The view reads the operator tenant's `fleet_lanes`,
   topics and issues, and never another tenant's. A lane whose topic is not
   a topic of the operator tenant (a lane working in a customer workspace)
@@ -1087,7 +1096,8 @@ be possible to sort them by prio"; msg `c78812f2`: "the prio shoud be the
 
 The rule (the dispatch holder's reading, the lane brief):
 
-- **A lane's prio is the prio of its issue.** A lane lists several issues
+- **A lane's prio is the prio of its issue.** (3.39: its OWN issue only;
+  the issues its topic links no longer count.) A lane lists several issues
   (its own key and every issue its topic links, 3.3; a spec 169 lane lists
   7 or more): it shows the highest among them, prio 1 the highest. The
   origin issue (3.12) is where the lane came from, not its work: it does
@@ -3417,6 +3427,97 @@ Cases:
 | C51e | a moved desk: the action re-runs as the desk's user (`spl_desk_action_hop`) before any topic read, post or put, the seat, box, channel and only the set row fields going along; a failed lane map, topic list or post prints its FATAL | as stated | `csi-spl-orc/src/bash/tests/spl-role-seat-discussion.tst.sh` cases 6, 6b, 7 | `f556bc0f25` (no hop, FATAL on stdout inside `$(...)`): 8 checks of cases 6 and 7 fail |
 | C51d | the seating path: a rotation of c-002 (and g-003) runs the action with the spawn's fields and no plain put; a lane and a seat with a topic put as before; a failed run falls back to the plain put with one WARN; the dry-run plan names it for a seat only | as stated | `spawn-agents/tests/test-spawn-role-seat-discussion.sh` | master `c679b5af0`: 6 of 10 fail (`put <none>`, no call) |
 
+### 3.39 A lane's Issues are its own work (SPL-7210)
+
+#### 3.39.1 The owner's words, verbatim
+
+Owner HUM-10, csitea topic `283e1d2c`, 2026-12-03 12:29-12:30Z, on a
+screenshot of Monitoring -> Lanes:
+
+- "the issues do not have assignmens and multiple agents are working on
+  different issues"
+- "now everyone is woriog on almost everything and I cannot track who does
+  what and why , who is performing and how not"
+
+#### 3.39.2 What was measured (origin/master `0ed2312ec3`, n=1 page view)
+
+- The screenshot (read by the topic's seat): every row of topic `283e1d2c`
+  (c-377, a-370, c-280, a-394, c-385) listed CSI-145, CSI-146, CSI-147 and
+  CSI-148 under Issues; a-396 (topic `ef232b15`) listed CSI-146, 147, 149,
+  150; Origin issue was empty on every row.
+- Cause: `laneIssues` (`hub/fleet_lanes_view.go`) listed every issue
+  linked to the lane's topic, when the topic is the reader's, plus the
+  lane's own key: 3.3 as written. Every lane on one discussion therefore
+  showed the same set, whatever it worked on.
+- The CSI keys mean the page read csitea's workspace route
+  (`GET /v1/view/lanes`, 3.6): there an operator lane's own key and origin
+  are blanked (`workspace_lanes_view.go`, they number operator issues), so
+  only the topic's csitea issues were left, and Origin was empty on every
+  row. On the operator route the lane rows of `283e1d2c` carry their own
+  keys (`lane-map.sh list --json --all`, 2026-12-03: c-377 SPL-7164,
+  a-370 SPL-7158, c-385 SPL-7158 with origin SPL-7158, c-280@sat SPL-7162
+  with origin SPL-7162). An author whose brief says "the spawn files it"
+  has no origin by 3.12's rule (never one it files itself): 9 of the 68
+  live lanes carried one that day.
+
+#### 3.39.3 The design
+
+- **Issues = what this lane works on.** `issues` holds the lane's own key
+  (`fleet_lanes.issue_key`), with its status and prio, a key of another
+  prefix as sent. The other issues its topic links are the discussion's,
+  not the lane's work: they are **dropped** from the column, not put
+  behind a disclosure. The Discussion cell already links the topic, whose
+  page shows its linked issues (the topic's issue chips); a second list in
+  the lanes row would again read as "this lane works on these".
+- **A reviewer's row: "review of <key>".** A row whose scope (the brief's
+  heading, 3.4) is an R7 reviewer's (`laneReviewRe`: "R7 REVIEW (agy
+  seat) of SPL-n", "..., R7 reviewer: grok (cross-vendor), code review
+  only", "R7 RE-review: claude"; measured on 3998 brief headings of this
+  box's spawn queue, 1240 match; the 286 of them headed bug, feature,
+  fix, refactor, spec or docs, read by hand, are all reviewers; a lane
+  fixing "R7 notes" or building "the R7 review queue" does not match)
+  first lists the issue it reviews, `review: true`: its origin issue (the
+  author's key it was placed on, 3.12), else its own key. Its own key
+  follows when it differs. The page reads the entry as `review of <key>`
+  (`monitoring.lanes.review_of`, all 19 locales, checked with
+  `do_spl_lang_review_gct`).
+- **Prio (3.14) follows.** A lane's prio is its own issue's while that is
+  live (not done or diss), else its topic's set prio (spec 177 4.2), else
+  the owner's default 3; a role seat stays 1. Still one prio per lane for
+  the whole instance (3.14 addendum): the own key is read in the
+  workspace of its lane row, the topic's set prio in any workspace. The
+  issues a topic links are no longer read for it.
+- **Pause / set on-hold (SPL-6895)** holds the row's open issues the hub
+  answered with a status, never the one a reviewer reviews: that is its
+  author's (`laneHoldKeys`).
+- **The workspace route (3.6).** An operator lane on the workspace's topic
+  lists no issue: its own key numbers an operator issue (kept out, 3.6's
+  rule, C29) and the workspace's issues on the topic are not its work. A
+  workspace's own lane (3.17) lists its own key.
+- **Not changed:** the Origin issue column (3.12) and the store read
+  (`FleetLaneIssues`, now called with no topics, so one query reads only
+  the rows' own and origin numbers).
+
+Open for the owner (not built here): on a customer workspace's Lanes view
+an operator lane now shows a dash under Issues and Origin, as 3.6 keeps
+operator keys out of a customer's answer. Showing the operator key there
+(as text, no link, no status) would let csitea's view say what each lane
+works on; it reverses 3.6's leak rule (C29), so it needs the owner's word.
+
+#### 3.39.4 Cases
+
+| # | case | expected | where | red control |
+|---|---|---|---|---|
+| C14c | operator route: a topic links 4 issues (prio 2..5); c-541 owns the prio-4 one; c-542 (`..., R7 reviewer: grok ...`) placed on it; c-543 (`R7 REVIEW (agy seat) of <it>`, own key the prio-5 one); c-544 fixes "R7 notes" (no reviewer); c-545 owns none | c-541 `[k 4]`; c-542 `[k 4 review]`; c-543 `[k 4 review, k5 5]`; c-544 its own key only; c-545 none | `hub/fleet_lanes_own_issue_test.go` `TestFleetLanesOwnIssueOnly` | `0ed2312ec3`: every row listed the 4, no review flag (12 failures) |
+| C14d | the same rows' prio | c-541 and c-542 4 (own issue), c-544 3, c-545 3 `owner_default` | same test | `0ed2312ec3`: each 2, the topic's highest |
+| C14e | workspace route: w1's topic links 4 w1 issues; w1's own lane c-741 owns one; the operator lane c-546 on it | c-741 its key only; c-546 none | `TestWorkspaceLanesOwnIssueOnly` | `0ed2312ec3`: both listed the 4 |
+| C14f | WUI: the mapper keeps `review` only when true; `laneIssueText` reads `review of <key>`; a reviewer's `laneHoldKeys` omits the reviewed key; every locale has `review_of` with `{key}` | as stated | `tests/unit/monitoring-lanes-own-issue.test.mjs` | `0ed2312ec3`: no `laneIssueText` (the file fails to load) |
+
+Restated, same tests: C14 (own key only), C29 (no issue on w1's view),
+C61 (own key's prio, a new lane c-615 at its own 4), C61b, C61c (a lane
+owning a done prio-1 issue reads 3), C61d (4 / 3 / 1 on both routes),
+C150-F1 and C190 (the lanes own the topic's issue the PUT moves).
+
 ## 4. Cases
 
 Every case is **planned**: none is built. "Master today" was read on
@@ -3448,7 +3549,7 @@ rule" twin, named in its control column.
 | C11b | B3 | a `live` row 3 h old, `agent_box` `sat`, whose agent burned tokens 5 min ago under `box_tag` `sat` | no route | present | Go test on Postgres; twin: the same burn under another `box_tag` leaves the row absent |
 | C12 | B3 | the same as a non-admin member of the operator workspace, and as an admin of another tenant | no route | 403 | Go test |
 | C13 | B3 | a `BOX-0` row and an upper-case `CLE-77` row, both live and fresh | n/a | absent | Go test; twin: a fresh `c-077` row is present |
-| C14 | B3 | a lane whose topic links SPL-1 and whose own key is SPL-2 | n/a | `issues` = SPL-1, SPL-2, each once | Go test; twin: a lane with SPL-1 as both lists it once |
+| C14 | B3 | a lane whose topic links SPL-1 and whose own key is SPL-2 | n/a | `issues` = SPL-1, SPL-2, each once; **3.39: SPL-2 only** | Go test; twin: a lane with SPL-1 as both lists it once |
 | C14b | B3 | a lane whose topic belongs to tenant B | n/a | `topic_title ""`, `issues` = the lane's own key only, no tenant B data | Go test on Postgres; twin: the same topic in the operator tenant is titled |
 | C15 | B4 | `MONITORING_TABS` ids | 4, no lanes | `[..., 'tokens', 'lanes']`, lanes `operatorsOnly` | `monitoring-tabs.test.mjs:25` order assertion |
 | C16 | B4 | `visibleMonitoringTabs({ operator: false })` | no lanes | no lanes (C) | unit test |

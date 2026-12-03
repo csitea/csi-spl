@@ -121,9 +121,11 @@ func TestWorkspaceLanesView(t *testing.T) {
 			t.Errorf("C25 row: %+v", l)
 		}
 	}
-	// C29: issues = w1's issue 1 only; the operator's own key SPL-2 absent.
-	if got := issuesOf(t, v, "c-501"); len(got) != 1 || !strings.HasSuffix(strings.Fields(got[0])[0], "-1") || strings.Fields(got[0])[1] == "" {
-		t.Errorf("C29 issues %v, want w1's key for issue 1 with its status only", got)
+	// C29 (spec 153 3.39): no issues; the operator's own key SPL-2 numbers
+	// an operator issue, and w1's issue 1 links the topic but is not the
+	// lane's work.
+	if got := issuesOf(t, v, "c-501"); len(got) != 0 {
+		t.Errorf("C29 issues %v, want none", got)
 	}
 	for _, leak := range []string{"SPL-2", "SPL-7", "SPL-8", "W2 secret", "confidential", "Operator only", r.t2, r.opTopic, r.privTopic, box, "theirs"} {
 		if strings.Contains(raw, leak) {

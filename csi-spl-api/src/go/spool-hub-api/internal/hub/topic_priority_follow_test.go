@@ -52,7 +52,8 @@ func relayCopy(t *testing.T, e *env, tid, task string) {
 }
 
 // C150-F1: the owner sets a discussion's priority AFTER its lane and issue
-// exist; the PUT moves the issue and the lane shows it at once. An issue on
+// exist; the PUT moves the issue and the lane owning it (spec 153 3.39)
+// shows it at once. An issue on
 // the default discussion only, and a lane on an unset discussion, keep their
 // own. RED CONTROL (master 77463637a): the lane stays at 5.
 func TestTopicPriorityFollowsToIssuesAndLanes(t *testing.T) {
@@ -61,10 +62,10 @@ func TestTopicPriorityFollowsToIssuesAndLanes(t *testing.T) {
 	lobbyTopic(t, r.e, r.op, talk, "## Prio follows\n\nrow")
 	lobbyTopic(t, r.e, r.op, other, "## Unset\n\nrow")
 	k := issueWithPrio(t, r.e, r.op, r.admin, "born of talk", talk, 5)
-	issueWithPrio(t, r.e, r.op, r.admin, "born of other", other, 4)
+	kOther := issueWithPrio(t, r.e, r.op, r.admin, "born of other", other, 4)
 	kDefault := issueWithPrio(t, r.e, r.op, r.admin, "default only", store.IssueDiscussionDefault(r.op), 5)
-	laneAt(t, r, "c-651", r.opBox.id, talk, "", time.Now().Add(-time.Minute))
-	laneAt(t, r, "c-652", r.opBox.id, other, "", time.Now().Add(-2*time.Minute))
+	laneAt(t, r, "c-651", r.opBox.id, talk, k, time.Now().Add(-time.Minute))
+	laneAt(t, r, "c-652", r.opBox.id, other, kOther, time.Now().Add(-2*time.Minute))
 	if p, _ := prioOf(t, prioLanes(t, r.e, r.ws, r.op, fleetLanesPath, r.admin), "c-651"); p != 5 {
 		t.Fatalf("before: lane prio %d, want 5", p)
 	}

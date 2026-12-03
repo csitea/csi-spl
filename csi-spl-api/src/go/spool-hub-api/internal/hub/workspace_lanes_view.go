@@ -26,9 +26,9 @@ import (
 // queuedLanes), then only those whose topic is a topic of W the caller may open (DiscussionStates + canReadTopic
 // in W). A lane failing either is absent, never shown with a blank cell. The
 // answer has 3.3's shape with agent_box "" (a fleet box name is the
-// operator's) and issues = W's issues that issue_discussions links to the
-// topic, with their status; the lane's own key is an operator workspace issue
-// and is left out.
+// operator's) and no issues: the lane's own key is an operator workspace
+// issue and is left out, and W's issues that link the topic are the
+// discussion's, not the lane's work (3.39).
 //
 // W's own lanes follow (spec 153 3.17, SPL-4778, workspace_own_lanes.go):
 // with their box (W's own), W's topic title when the caller may open it,
@@ -105,7 +105,7 @@ func (s *Server) workspaceLanesView(ctx context.Context, tenant, fleet, reader s
 	if err != nil {
 		return out, err
 	}
-	titles, byTopic, status, prefix, err := s.fleetLaneLinks(ctx, tenant, reader, laneLinkRows(append(slices.Clone(onTopic), own.lanes...), queued))
+	titles, status, prefix, err := s.fleetLaneLinks(ctx, tenant, reader, laneLinkRows(append(slices.Clone(onTopic), own.lanes...), queued))
 	if err != nil {
 		return out, err
 	}
@@ -121,7 +121,7 @@ func (s *Server) workspaceLanesView(ctx context.Context, tenant, fleet, reader s
 		}
 		v.TopicChannel = topic.Channel
 		v.TopicTitle, v.Workspace, v.WorkspaceName = topic.Title, tenant, wsName
-		v.Issues = laneIssues("", prefix, true, byTopic[v.TopicID], status)
+		v.Issues = []fleetLaneIssueJSON{} // 3.39: its own key numbers another workspace's issue
 		out.Lanes = append(out.Lanes, v)
 	}
 	for i, l := range onTopic { // ListFleetLanes order: newest write first
@@ -132,11 +132,10 @@ func (s *Server) workspaceLanesView(ctx context.Context, tenant, fleet, reader s
 	}
 	for _, l := range own.lanes { // 3.17: shown with or without a topic of tenant
 		v := fleetLaneRow(l, own.burn)
-		topic, mine := titles[l.Topic]
-		if mine {
+		if topic, mine := titles[l.Topic]; mine {
 			v.TopicTitle, v.TopicChannel = topic.Title, topic.Channel
 		}
-		v.Issues = laneIssues(l.IssueKey, prefix, mine, byTopic[l.Topic], status)
+		v.Issues = laneIssues(l, prefix, status)
 		v.OriginIssue = laneOriginIssue(l.OriginIssue, prefix, status)
 		v.Workspace, v.WorkspaceName, v.prioHome = tenant, wsName, tenant
 		out.Lanes = append(out.Lanes, v)

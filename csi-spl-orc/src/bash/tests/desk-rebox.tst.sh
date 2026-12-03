@@ -121,9 +121,9 @@ out="$(rb retire DRY_RUN=0 2>&1)"; rc=$?
 rb copy DRY_RUN=0 >/dev/null 2>&1
 grep -q "INSERT INTO agent_id_aliases" "$T/sql.log" && grep -q "ON CONFLICT (tenant_id, old_id, box_id) DO NOTHING" "$T/sql.log" &&
   pass "7 copy carries the legacy-id aliases to TO_BOX, idempotent" || fail "7 aliases: $(cat "$T/sql.log")"
-grep -q "UPDATE fleet_lanes f SET agent_box = :'to'" "$T/sql.log" && grep -q "f.state = 'live'" "$T/sql.log" &&
+grep -q "UPDATE fleet_lanes f SET agent_box = :'to'" "$T/sql.log" && grep -q "f.state IN ('live', 'paused')" "$T/sql.log" &&
   grep -q "NOT EXISTS (SELECT 1 FROM fleet_lanes g" "$T/sql.log" &&
-  pass "7 copy moves only LIVE lane rows, never over an existing TO_BOX row" || fail "7 lanes: $(cat "$T/sql.log")"
+  pass "7 copy moves only OPEN lane rows (live, paused: spec 179 3.4), never over an existing TO_BOX row" || fail "7 lanes: $(cat "$T/sql.log")"
 [[ "$(grep -c '^BEGIN;' "$T/sql.log")" == 1 && "$(grep -c '^COMMIT;' "$T/sql.log")" == 1 ]] &&
   pass "7 the copy is still ONE transaction" || fail "7 tx: $(grep -cE '^(BEGIN|COMMIT);' "$T/sql.log")"
 

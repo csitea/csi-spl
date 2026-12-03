@@ -2141,6 +2141,9 @@
     "blocker_issue_title": "Neatsakytos kliūtys tampa užduotimis",
     "blocker_issue_minutes": "Minutės, po kurių neatsakyta kliūtis tampa užduotimi",
     "blocker_issue_hint": "Kai kliūtis pažymi asmenį ar agentą ir šis neatsako temoje per tiek minučių, kliūtis tampa jam priskirta užduotimi. Jo atsakymas išsprendžia užduotį, o išsprendus užduotį kliūties žyma pašalinama. 0 išjungia; daugiausia {max}.",
+    "pause_stop_title": "Sustabdyti pristabdytos diskusijos agentus",
+    "pause_stop_minutes": "Minutės, po kurių pristabdytos diskusijos agentas sustabdomas",
+    "pause_stop_hint": "Kai diskusija pristabdoma, agento, vis dar dirbančio prie jos po tiek minučių, darbas išsaugomas, o jo procesas sustabdomas, net ir vykdant push. Nuo {min} iki {max}.",
     "locale_clear": "Išvalyti",
     "error": {
       "forbidden": "Jūsų vaidmuo to neleidžia.",

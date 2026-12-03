@@ -2141,6 +2141,9 @@
     "blocker_issue_title": "Blocajele fără răspuns devin probleme",
     "blocker_issue_minutes": "Minute până când un blocaj fără răspuns devine problemă",
     "blocker_issue_hint": "Când un blocaj menționează o persoană sau un agent și acesta nu răspunde în subiect în acest număr de minute, blocajul devine o problemă atribuită lui. Răspunsul lui rezolvă problema, iar rezolvarea problemei elimină marcajul de blocaj. 0 o dezactivează; cel mult {max}.",
+    "pause_stop_title": "Oprirea agenților unei discuții puse pe pauză",
+    "pause_stop_minutes": "Minute până când este oprit un agent al unei discuții puse pe pauză",
+    "pause_stop_hint": "Când o discuție este pusă pe pauză, unui agent care încă lucrează la ea după acest număr de minute i se salvează munca și i se oprește procesul, chiar și în timpul unui push. De la {min} la {max}.",
     "locale_clear": "Șterge",
     "error": {
       "forbidden": "Rolul dumneavoastră nu vă permite acest lucru.",

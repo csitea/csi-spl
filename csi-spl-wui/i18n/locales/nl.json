@@ -2141,6 +2141,9 @@
     "blocker_issue_title": "Onbeantwoorde blokkades worden issues",
     "blocker_issue_minutes": "Minuten voordat een onbeantwoorde blokkade een issue wordt",
     "blocker_issue_hint": "Als een blokkade een persoon of agent tagt en die binnen dit aantal minuten niet in het onderwerp antwoordt, wordt het een issue dat aan hen is toegewezen. Hun antwoord lost het issue op, en het oplossen van het issue haalt de blokkademarkering weg. 0 zet het uit; hoogstens {max}.",
+    "pause_stop_title": "Agents van een gepauzeerde discussie stoppen",
+    "pause_stop_minutes": "Minuten voordat een agent van een gepauzeerde discussie wordt gestopt",
+    "pause_stop_hint": "Wanneer een discussie is gepauzeerd, wordt van een agent die er na zoveel minuten nog aan werkt het werk opgeslagen en het proces gestopt, ook tijdens een push. Van {min} tot {max}.",
     "locale_clear": "Wissen",
     "error": {
       "forbidden": "Je rol staat dit niet toe.",

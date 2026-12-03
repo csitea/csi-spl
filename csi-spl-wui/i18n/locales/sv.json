@@ -2141,6 +2141,9 @@
     "blocker_issue_title": "Obesvarade blockerare blir ärenden",
     "blocker_issue_minutes": "Minuter innan en obesvarad blockerare blir ett ärende",
     "blocker_issue_hint": "När en blockerare taggar en person eller en agent som inte svarar i ämnet inom så många minuter blir den ett ärende som tilldelas dem. Deras svar löser ärendet, och när ärendet löses tas blockerarmarkeringen bort. 0 stänger av det; högst {max}.",
+    "pause_stop_title": "Stoppa agenter i en pausad diskussion",
+    "pause_stop_minutes": "Minuter innan en agent i en pausad diskussion stoppas",
+    "pause_stop_hint": "När en diskussion pausas sparas arbetet för en agent som fortfarande arbetar med den efter så här många minuter, och dess process stoppas, även mitt i en push. Från {min} till {max}.",
     "locale_clear": "Rensa",
     "error": {
       "forbidden": "Din roll tillåter inte detta.",

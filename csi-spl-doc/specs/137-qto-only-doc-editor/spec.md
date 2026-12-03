@@ -860,6 +860,21 @@ Owner order (HUM-10, `t1` topic `24e0e5f1`, msg `3a030019`, poll `8d367ac8` answ
 - **Out of scope for git map rows**: seed text assembled inside code and Qto-only prompt docs already stored directly under `t1 /prompts/sys`.
 - **Export delivery**: `do_spl_doctree_export_md` regenerates the `.md` files from `t1 /prompts/sys`; periodic regeneration (two-hour cadence, step 2) reaches the repository on a review branch through the standard gates and push flow.
 
+### 10.8 The periodic export: a review branch every `interval_hours` (SPL-7088 step 2)
+
+Owner (HUM-10, `t1` topic `24e0e5f1`): msg `3a030019` ("generated on a configurable amount of hours"), poll `8d367ac8` answer `S` (the regenerated files reach the fleet on a branch, with checks plus review, through the normal push), poll `095bb496` answer `3=2` ("Every 2 hours").
+
+- **The action**: `cd csi-spl-orc && DRY_RUN=0 ./run -a do_spl_prompts_sys_export` (`csi-spl-orc/src/bash/run/spl-prompts-sys-export.func.sh`). A dry run (the default) exports and names the files and the branch it would push, nothing more.
+- **The interval**: cnf `env.box.prompts_sys_export.interval_hours` in `csi-spl-cnf/csi-spl/all.env.yaml`, default `2`; `0` switches it off. The box cron row `prompts-sys-export` (`csi-spl-orc/cnf/box-crons/box-crons.manifest`, marked `desk`, installed by `do_install_box_crons`) ticks hourly; a tick inside the interval of the last completed run logs "not due".
+- **Where it runs**: only on the box the fresh dispatch lease mirror (`$SPOOL_ROOT/dispatch/lease`, at most 180 s old) names, under the holder's seat, so the fleet makes one branch per interval. It works in its own worktree (`<var app dir>/prompts-sys-export/wt`, detached on `origin/master`), never in the shared checkout or a desk-cron tree.
+- **What it exports**: the `qto-docs.tsv` rows of workspace `t1` whose path lies in one of the five folders of §10.7, through `do_spl_doctree_export_md` (`QTO_MAP` = those rows). When a `claude-md` fragment changed, the spool-install fixture `tests/claude-md-today.fixture.md` is re-pinned in the same commit (the renderer with the test's fixed values, then its personal tail), so `test-claude-config.sh` stays green.
+- **The flow**:
+  1. One open branch at a time: while a pushed `prompts-sys/*` branch is not on `origin/master` (no master commit matches its patch, and its files differ there), the run logs that branch and does nothing.
+  2. No diff: "no change", exit 0, no branch.
+  3. A diff: one commit (explicit pathspecs, the box user's git identity, subject `docs(orc, SPL-7088): regenerate <n> fleet prompt file(s) from t1 /prompts/sys`, a release note) pushed to `prompts-sys/<UTC stamp>`, never to master; the pre-push gate runs its checks on that push.
+  4. One spool note (task `prompts-sys-export`) to the dispatch holder names the branch, its head and the files; the holder queues its R7 review and lands it through the normal push. Once it is on master, the next due run may open the next branch.
+- **Tests**: `csi-spl-orc/src/bash/tests/spl-prompts-sys-export.tst.sh` (no change, a change, an open branch with its red control, a landed branch, the fixture re-pin, the gates with a red control, the wiring).
+
 ---
 
 ## 11. Version log
@@ -874,6 +889,7 @@ Owner order (HUM-10, `t1` topic `24e0e5f1`, msg `3a030019`, poll `8d367ac8` answ
 | v0.3.0 | 2026-10-15 | a-577 | Addendum §10: specs (503 files in 138 specs), agent instructions (~29 files), and our 21 README.md files move to Qto as master; authoring, ticking, and export workflow; import plan with gap handling (G1-G7) and pause rule (owner msg ce0eae22); public repo hidden-workspace gate; test requirements (SPL-2030). |
 | v0.3.1 | 2026-10-30 | c-839 | §9: copy a code block, then scroll to the next step, in the Qto doc view (SPL-4392, owner msgs 4491ddee and 0bd38b1f). |
 | v0.3.2 | 2026-12-03 | a-150 | §10.7: fleet prompt `.md` files master moved to `t1 /prompts/sys` (`rules`, `skills`, `commands`, `briefs`, `agy`) and `qto-docs.tsv` `t1` row form (SPL-7088, owner topic `24e0e5f1`). |
+| v0.3.3 | 2026-12-03 | c-305 | §10.8: the periodic prompt export, `do_spl_prompts_sys_export`, cnf `env.box.prompts_sys_export.interval_hours` (2), box cron `prompts-sys-export`, a `prompts-sys/<stamp>` review branch plus a note to the dispatch holder (SPL-7088 step 2). |
 
-<!-- version: 0.3.2 · updated: 2026-12-03 · last-edit: 2026-12-03T04:50:00Z -->
+<!-- version: 0.3.3 · updated: 2026-12-03 · last-edit: 2026-12-03T10:10:00Z -->
 

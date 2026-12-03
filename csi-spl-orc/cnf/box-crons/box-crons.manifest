@@ -89,3 +89,6 @@ evlog-read         | 43 * * * *         | src/bash/scripts/evlog-read-cron.sh | 
 # TEMPORARY (SPL-7089, owner t1 a344d18a msg 3cb3d632): every 2 h the orch lease holder's box sends the Qto prompt doc
 # "Orchestrator: 2-hourly spawn-queue review" to the holder; replaced by spec 187 scheduled tasks firing a prompt (SPL-2398)
 orch-prompt-tick   | 13 */2 * * *       | src/bash/scripts/orch-prompt-tick-cron.sh | orch-prompt-tick/cron.log | | desk
+# SPL-7088 step 2 (owner t1 24e0e5f1, poll 8d367ac8 S, poll 095bb496 3=2): hourly tick; the action runs every cnf
+# env.box.prompts_sys_export.interval_hours (default 2) on the dispatch holder's box and pushes a prompts-sys/<stamp> review branch
+prompts-sys-export | 37 * * * *         | src/bash/scripts/prompts-sys-export-cron.sh | prompts-sys-export/cron.log | | desk

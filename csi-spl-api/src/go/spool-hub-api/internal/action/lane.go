@@ -108,8 +108,8 @@ func laneList(ctx context.Context, hc *hubclient.Client, in LaneArgs) (json.RawM
 	if in.ListState == "" {
 		return hc.Lane(ctx, "list", in.Fleet, nil)
 	}
-	if in.ListState != "live" && in.ListState != "done" {
-		return nil, fmt.Errorf("lane: --state must be live or done")
+	if in.ListState != store.LaneLive && in.ListState != store.LanePaused && in.ListState != store.LaneDone {
+		return nil, fmt.Errorf("lane: --state must be live, paused or done")
 	}
 	row, err := json.Marshal(map[string]string{"state": in.ListState})
 	if err != nil {

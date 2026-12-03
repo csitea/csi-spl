@@ -79,6 +79,10 @@ type TopicPauseStore interface {
 	// paused when paused is true, or its paused asks back to queued at the
 	// tail of their priority band when paused is false.
 	PauseTopicAsks(ctx context.Context, askTenant, taskID string, at time.Time, paused bool) (int, error)
+	// PauseTopicLanes moves taskID's live fleet_lanes rows in laneTenant to
+	// paused when paused is true, or its paused rows back to live (rdb 0350,
+	// spec 179 3.4). updated_at stays the box's last write.
+	PauseTopicLanes(ctx context.Context, laneTenant, taskID string, paused bool) (int, error)
 }
 
 var (

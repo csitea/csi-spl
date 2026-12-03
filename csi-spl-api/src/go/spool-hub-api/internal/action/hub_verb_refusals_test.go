@@ -67,7 +67,7 @@ func TestLaneRefusals(t *testing.T) {
 		{"bad state", false, bad(func(a *LaneArgs) { a.State = "gone" }), "lane: state must be live or done"},
 		{"bad issue", false, bad(func(a *LaneArgs) { a.Issue = "spl one" }), "lane: issue_key must be an issue key like SPL-12"},
 		{"empty file", false, bad(func(a *LaneArgs) { a.Files = []string{""} }), "lane: each file must be a path of up to 300 bytes"},
-		{"bad list state", false, LaneArgs{Fleet: "csi", ListState: "gone"}, "lane: --state must be live or done"},
+		{"bad list state", false, LaneArgs{Fleet: "csi", ListState: "gone"}, "lane: --state must be live, paused or done"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

@@ -20,8 +20,10 @@ import (
 // session:
 //
 //	lane_op put  - upsert the row of lane.agent_id (spawn: live, exit: done)
-//	lane_op list - every row of the fleet, live first; a lane {"state": "live"}
-//	               (or "done") lists that state's rows only (SPL-4630)
+//	lane_op list - every row of the fleet, open first; a lane {"state": "live"}
+//	               (or "done") lists that state's rows only (SPL-4630); live
+//	               means open, so it lists the paused rows too, and
+//	               {"state": "paused"} lists those only (spec 179 3.4)
 //	lane_op archived - the live rows whose topic is archived (box_lane_archived.go)
 //	lane_op paused - the live rows whose topic is paused (box_lane_paused.go)
 //
@@ -48,7 +50,8 @@ type LaneRow struct {
 	IssueKey string   `json:"issue_key"` // rdb 0221, spec 153 3.4
 	// OriginIssue is the issue the lane came from (rdb 0253, spec 153 3.12)
 	OriginIssue string `json:"origin_issue"`
-	State       string `json:"state"`
+	State       string `json:"state"`      // live | done: a paused lane is live here (laneRow)
+	LaneState   string `json:"lane_state"` // live | paused | done, as stored (rdb 0350)
 	WriterBox   string `json:"writer_box,omitempty"`
 	UpdatedAt   string `json:"updated_at,omitempty"`
 	AgeS        int64  `json:"age_s"`
@@ -80,10 +83,18 @@ type laneAnswer struct {
 	Topics []laneTopicState `json:"topics,omitempty"`
 }
 
+// laneRow is l on the wire. Its state stays live|done for a paused lane:
+// every box reader before rdb 0350 keeps a lane whose state is live (its
+// worktree, its branch, its seat), so a paused one must not read as closed;
+// lane_state carries the stored state (spec 179 3.4).
 func laneRow(l store.FleetLane) LaneRow {
+	state := l.State
+	if store.LaneOpen(state) {
+		state = store.LaneLive
+	}
 	return LaneRow{AgentID: l.AgentID, AgentBox: l.AgentBox, Repo: l.Repo, Branch: l.Branch, Scope: l.Scope,
-		Files: l.Files, Topic: l.Topic, IssueKey: l.IssueKey, OriginIssue: l.OriginIssue, State: l.State, WriterBox: l.WriterBox,
-		UpdatedAt: l.UpdatedAt.UTC().Format(time.RFC3339), AgeS: int64(l.Age.Seconds())}
+		Files: l.Files, Topic: l.Topic, IssueKey: l.IssueKey, OriginIssue: l.OriginIssue, State: state, LaneState: l.State,
+		WriterBox: l.WriterBox, UpdatedAt: l.UpdatedAt.UTC().Format(time.RFC3339), AgeS: int64(l.Age.Seconds())}
 }
 
 // onLane answers a lane frame.
@@ -176,6 +187,7 @@ func (s *Server) boxLane(ctx context.Context, x *session, f wire.Frame) (laneAns
 		if l.Topic, ae = s.laneTopicPut(ctx, x.tenant, l); ae != nil {
 			return laneAnswer{}, ae
 		}
+		l.State = s.lanePutState(ctx, x.tenant, l)
 		got, err := s.o.Store.PutFleetLane(ctx, x.tenant, l, x.box, now)
 		if errors.Is(err, store.ErrLaneUnlinked) { // rdb 0264
 			if sent != "" && l.Topic == "" {
@@ -201,7 +213,7 @@ func (s *Server) boxLane(ctx context.Context, x *session, f wire.Frame) (laneAns
 			return laneAnswer{}, &issueErr{http.StatusInternalServerError, "internal", "lane map unavailable"}
 		}
 		for _, l := range ls {
-			if state == "" || l.State == state {
+			if laneListKeeps(state, l.State) {
 				out.Lanes = append(out.Lanes, laneRow(l))
 			}
 		}
@@ -216,7 +228,7 @@ func (s *Server) boxLane(ctx context.Context, x *session, f wire.Frame) (laneAns
 }
 
 // laneListState is the state a list keeps, "" for every row: the list
-// frame's lane {"state": "live"|"done"}, none for all. Done rows were 88 % of
+// frame's lane {"state": "live"|"paused"|"done"}, none for all. Done rows were 88 % of
 // a fleet's read (SPL-4630, 603 KB on a slow link), so the map asks live.
 func laneListState(raw json.RawMessage) (string, *issueErr) {
 	var in struct {
@@ -228,8 +240,8 @@ func laneListState(raw json.RawMessage) (string, *issueErr) {
 	if err := json.Unmarshal(raw, &in); err != nil {
 		return "", &issueErr{http.StatusBadRequest, "bad_frame", "a list's lane must be an object {state}"}
 	}
-	if in.State != "" && in.State != "live" && in.State != "done" {
-		return "", &issueErr{http.StatusBadRequest, "bad_frame", "a list's state must be live or done"}
+	if in.State != "" && in.State != store.LaneLive && in.State != store.LanePaused && in.State != store.LaneDone {
+		return "", &issueErr{http.StatusBadRequest, "bad_frame", "a list's state must be live, paused or done"}
 	}
 	return in.State, nil
 }

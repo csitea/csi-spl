@@ -83,6 +83,9 @@ do_spl_paused_seats_free() {
     while IFS= read -r row; do
       [[ -n "$row" ]] || continue
       v="$(spl_paused_seat_verdict "$root" "$row" "$live")"
+      # a lane the Pause click stopped (do_spl_paused_sigstop) continues to save and exit
+      [[ "$v" == skip* ]] || spl_paused_sigstop_locked "$(jq -r .agent_id <<<"$row")" \
+        spl_paused_sigcont "$root" "$(jq -r .agent_id <<<"$row")" drain "$dry"
       case "$v" in
         skip*) do_log "INFO $(jq -r .agent_id <<<"$row"): ${v#skip$'\t'}" ;;
         free) n_free=$((n_free + 1)); spl_paused_seat_free "$root" "$row" "$dry" "" ;;
@@ -90,6 +93,7 @@ do_spl_paused_seats_free() {
       esac
     done < <(jq -c '.lanes[]' <<<"$json")
   fi
+  spl_paused_sigcont_live "$root" "$dry" "$json"
   PAUSED_SEATS_LIVE="$live" spl_paused_seats_resume "$root" "$dry"
   v="freed"; ((dry)) && v="to free (dry run)"
   do_log "OK $LANE_BOX: $n_free lane(s) $v at a safe point, $n_drain busy or dirty (PAUSED)"

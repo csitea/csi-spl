@@ -4,7 +4,12 @@
 # this discussion. No need to stand by"): the lanes of THIS box whose
 # discussion is paused end at a safe point (issue onhold, window closed, id
 # retired) or get one PAUSED note; the ones a Resume made live again are
-# re-enqueued as fresh lanes. Every minute from the box user's crontab;
+# re-enqueued as fresh lanes. Each run first starts, in the background, the
+# Pause click's SIGSTOP watcher for the next 55 s (do_spl_paused_sigstop,
+# PAUSED_SIGSTOP_FOR=55, a hub read every PAUSED_SIGSTOP_EVERY=5 s, spec 179
+# 3.3.2 step 0, SPL-7186): a paused lane's agent is suspended within seconds,
+# not at its next breakpoint. Its own lock (PAUSED_SIGSTOP_LOCK) keeps one
+# watcher; PAUSED_SIGSTOP_WATCH=0 turns it off. Every minute from the box user's crontab;
 # installed by do_install_box_crons as the row paused-seats-free of
 # cnf/box-crons/box-crons.manifest (`# csi-spl:box-cron:paused-seats-free`), on
 # every box. A cron job reads no profile: the PATH is set here.
@@ -27,6 +32,17 @@ lock="${PAUSED_SEATS_LOCK:-${XDG_STATE_HOME:-$HOME/.local/state}/csi-spl/paused-
 mkdir -p "$(dirname "$lock")"
 exec 9>"$lock"
 flock -n 9 || { say "OK another paused-seats-free run holds $lock"; exit 0; }
+if [ "${PAUSED_SIGSTOP_WATCH:-1}" = 1 ]; then
+  slock="${PAUSED_SIGSTOP_LOCK:-${XDG_STATE_HOME:-$HOME/.local/state}/csi-spl/paused-sigstop.lock}"
+  slog="${PAUSED_SIGSTOP_LOG:-${XDG_STATE_HOME:-$HOME/.local/state}/csi-spl/paused-sigstop.log}"
+  (
+    exec 9>&- 8>"$slock" </dev/null >>"$slog" 2>&1
+    flock -n 8 || exit 0
+    cd "$ORC" && SPOOL_ROOT="${SPOOL_ROOT:-/var/spool-hub}" DRY_RUN="${PAUSED_SEATS_DRY_RUN:-0}" \
+      PAUSED_SIGSTOP_FOR="${PAUSED_SIGSTOP_FOR:-55}" timeout 120 ./run -a do_spl_paused_sigstop 8>&-
+  ) &
+  say "INFO the SIGSTOP watcher runs in the background (pid $!, log $slog)"
+fi
 say "START paused-seats-free"
 ( cd "$ORC" && SPOOL_ROOT="${SPOOL_ROOT:-/var/spool-hub}" DRY_RUN="${PAUSED_SEATS_DRY_RUN:-0}" timeout 900 ./run -a do_spl_paused_seats_free 9>&- ); rc=$?
 say "STOP paused-seats-free rc=$rc"

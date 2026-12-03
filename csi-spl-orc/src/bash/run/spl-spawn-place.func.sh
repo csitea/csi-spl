@@ -1102,6 +1102,29 @@ spl_spawn_place_row_topics() {  # ROW
     for (i = 1; i <= n; i++) if (!seen[t[i]]++ && !(length(t[i]) == 8 && t[i] in full)) print t[i] }'
 }
 
+# SPL-7213: the topics ROW is checked against for the archive read, one per
+# line: spl_spawn_place_row_topic, then each hub uuid on its placement brief's
+# Topic:, Discussion: and Ask-Topic: lines (bare or bold). A spool task id
+# (dispatch-<x>, a bare 8-hex) on a brief line is not a hub topic and is not
+# read. Ask d715c84f (row topic dispatch-desk-stale-test-desks, no discussion)
+# was placed as c-469 on 2026-12-03 although its brief's topic 8af34b9c was
+# archived on 11-26: the row alone named no topic to read.
+spl_spawn_place_archive_topics() {  # ROW
+  local place brief="" t
+  local -a ts=()
+  t="$(spl_spawn_place_row_topic "$1")"; [[ -z "$t" ]] || ts+=("$t")
+  place="$(jq -r '.placement // ""' <<<"$1")"
+  [[ -z "$place" ]] || brief="$(spl_spawn_place_brief "${place#*:}")"
+  if [[ -n "$brief" ]]; then
+    while IFS= read -r t; do ts+=("$t"); done < <(sed -nE \
+      's/^[*]{0,2}(Ask-Topic|Discussion|Topic)([*]{0,2}:|:[*]{0,2})[[:space:]]*`?([0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})`?([[:space:]].*)?\r?$/\3/p' "$brief")
+  fi
+  (( ${#ts[@]} > 0 )) || return 0
+  printf '%s\n' "${ts[@]}" | awk '{ n++; t[n] = $0 } END {
+    for (i = 1; i <= n; i++) if (length(t[i]) == 36) full[substr(t[i], 1, 8)] = 1
+    for (i = 1; i <= n; i++) if (!seen[t[i]]++ && !(length(t[i]) == 8 && t[i] in full)) print t[i] }'
+}
+
 # The pause of TOPIC (a full or an 8-hex id): the one read of the enqueue,
 # the placer, the queue view and the work groups (spec 179 5.2 rows 4-5, the
 # hub's lane_op paused of row B2). SPAWN_PLACE_PAUSED_CMD <topic> replaces
@@ -1201,20 +1224,21 @@ spl_spawn_place_paused_hold() {  # MARKED ROWS [take]
 # decline the hub refused, or a busy lock, still returns 0 (not placed this
 # tick) and the next tick tries again. A row with no topic and no archived
 # key, a live one or a failed read returns 1 (t1 2e46fcb6: archived 11-01
-# 08:59Z, its queued row 1bd6c305 placed 11-06 23:42Z as c-702).
+# 08:59Z, its queued row 1bd6c305 placed 11-06 23:42Z as c-702). Its topics
+# include its brief's Topic:, Discussion: and Ask-Topic: uuids (SPL-7213,
+# spl_spawn_place_archive_topics).
 spl_spawn_place_drop_archived() {  # HOLDER ROW
-  local topic at id8 why="" bind="" res row rc=0
-  topic="$(spl_spawn_place_row_topic "$2")"
+  local topic at id8 why="" bind="" res row rc
   id8="$(jq -r '.ask_id[0:8]' <<<"$2")"
-  if [[ -n "$topic" ]]; then
-    at="$(spl_spawn_topic_archived "$topic")" || rc=$?
+  while IFS= read -r topic; do
+    rc=0; at="$(spl_spawn_topic_archived "$topic")" || rc=$?
     case "$rc" in
       0) why="discussion archived: topic $topic was archived at $at, so this row is not placed (SPL-4955); parked (SPL-7085): it rejoins the back of its priority band once the topic is put back"
-         bind="topic:$topic" ;;
+         bind="topic:$topic"; break ;;
       2) do_log "WARN ask $id8: the archive state of topic $topic could not be read: placed as before. $at" >&2 ;;
       3) do_log "WARN ask $id8: the spool binary or hub is too old to read the archive state of topic $topic: placed as before" >&2 ;;
     esac
-  fi
+  done < <(spl_spawn_place_archive_topics "$2")
   declare -F spl_park_decline >/dev/null || source "$PROJ_PATH/src/bash/run/spl-archived-queue-park.func.sh"
   if [[ -z "$why" ]]; then
     res="$(spl_park_issue_why "$2")" || return 1

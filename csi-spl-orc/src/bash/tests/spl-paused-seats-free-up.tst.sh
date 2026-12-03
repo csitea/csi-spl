@@ -21,6 +21,10 @@
 # Then the gates: /exit-clean's FREED and tmux-close-window's outcome.
 # RED CONTROL (1e, 2c): spl_paused_row_free answering "a pause row" writes the
 # Resume row and the PAUSED note; scope lanes read as all closes the seat.
+# RED CONTROL (2a, R7 W2): drop the [[ -f ]] guard of spl_paused_row_wip_set
+# and the FREED guard of its drain call -> 2a (awk on a missing tsv, .tmp).
+# RED CONTROL (1c, 2d, R7 W3): the send stub without its msg_id line -> 1c
+# "FREED NOT sent" and 2d "2 sends before, 3 after".
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -100,6 +104,7 @@ cat >"$T/bin/send" <<EOF_SEND
 #!/usr/bin/env bash
 a=(); while [ \$# -gt 0 ]; do case "\$1" in --body) printf '%s\\n' "\$2" >>"$T/bodies"; shift 2 ;; *) a+=("\$1"); shift ;; esac; done
 echo "send \${a[*]}" >>"$LOG"
+echo '{"delivery":"local","msg_id":"11111111-2222-4333-8444-555555555555","task_id":"dispatch-bbbbbbbb","ts":"2026-12-01T10:00:00Z"}'
 EOF_SEND
 chmod +x "$T/bin/"*
 
@@ -122,6 +127,7 @@ out="$(run DRY_RUN=0 PAUSED_DRAIN_MAX_MIN=120)"; rc=$?
   pass "1b Close lane skips the topic's standing seat" || fail "1b c-822: $(grep c-822 <<<"$out") // $(grep c-822 "$LOG")"
 [[ "$(closed c-823)" == 0 && "$(n '^run wip_push c-823$')" == 1 && "$(n '^send --from c-001 --to c-823 --kind note --task dispatch-bbbbbbbb$')" == 1 ]] &&
   grep -q "^FREED: HUM-10 freed the resources of discussion $F at $AT (lanes)\. .*LANE_ISSUE_REASON='resources freed by HUM-10 at $AT'.*/exit-clean.*Nothing resumes you" "$T/bodies" &&
+  grep -q "^DRAIN c-823 (topic $F, freed up $AT): .*; FREED sent (msg_id 11111111)" <<<"$out" && ! grep -q 'FREED NOT sent' <<<"$out" &&
   pass "1c a dirty lane: wip snapshot + ONE FREED note, not closed yet" || fail "1c c-823: $(grep c-823 "$LOG") // $(cat "$T/bodies" 2>&1)"
 [[ "$(closed c-824)" == 0 ]] && grep -q '^INFO c-824: the row carries neither a pause nor a free-up request' <<<"$out" &&
   pass "1d a row with no pause and no free-up: skipped" || fail "1d c-824: $(grep c-824 <<<"$out")"
@@ -135,11 +141,15 @@ grep -qP "\tc-823\t" "$TSV" && grep -q '^PAUSED: ' "$T/bodies" &&
   pass "1e RED CONTROL: without spl_paused_row_free the free-up writes a Resume row and a PAUSED note" || fail "1e: $out // $(cat "$TSV" 2>&1)"
 rm -f "$TSV"
 
-# 2. past the drain limit: the dirty lane is snapshotted again and closed;
-# then scope all frees the standing seat too
+# 2. past the drain limit: the dirty lane is snapshotted again and closed,
+# with no second FREED note (1c recorded it sent) and no paused-lanes.tsv
+# touched (R7 W2, W3 of SPL-7064); then scope all frees the standing seat too
+sends="$(n '^send --from c-001 --to c-823 ')"
 out="$(run DRY_RUN=0 PAUSED_DRAIN_MAX_MIN=15)"
-[[ "$(closed c-823)" == 1 && "$(n '^run wip_push c-823$')" -ge 2 && ! -s "$TSV" ]] &&
-  pass "2a a dirty lane still there after the drain: last snapshot, closed, no row" || fail "2a c-823: $(grep c-823 "$LOG") // $out"
+[[ "$(closed c-823)" == 1 && "$(n '^run wip_push c-823$')" -ge 2 && ! -e "$TSV" && ! -e "$TSV.tmp" ]] && ! grep -q 'cannot open' <<<"$out" &&
+  pass "2a a dirty lane still there after the drain: last snapshot, closed, no row, no .tmp" || fail "2a c-823: $(grep c-823 "$LOG") // $(ls "$SP/dispatch" 2>&1) // $out"
+[[ "$(n '^send --from c-001 --to c-823 ')" == "$sends" ]] &&
+  pass "2d the drain sends no second FREED note" || fail "2d: $sends sends before, $(n '^send --from c-001 --to c-823 ') after"
 # RED CONTROL: scope lanes read as no scope closes the standing seat
 out="$(SNIPPET='spl_paused_row_free() { echo all; }; spl_paused_seat_verdict "$SPOOL_ROOT" "$(jq -nc --arg at "'"$AT"'" --arg t "'"$F"'" "{agent_id: \"c-822\", topic: \$t, topic_free_at: \$at, topic_free_scope: \"lanes\"}")" "[\"c-822\"]"' run)"
 [[ "$out" == free ]] && pass "2c RED CONTROL: without the lanes scope the standing seat would be freed" || fail "2c: $out"

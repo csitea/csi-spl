@@ -340,7 +340,7 @@ if [[ -n "${AFU_TEST_PG_DSN:-}" ]]; then
   SCH="afu_$$"
   psql -X -q "$AFU_TEST_PG_DSN" -v ON_ERROR_STOP=1 >/dev/null <<SQL
 CREATE SCHEMA $SCH; SET search_path = $SCH;
-CREATE TABLE messages (tenant_id text, task_id uuid, channel text, archived_at timestamptz, from_id text, ts timestamptz);
+CREATE TABLE messages (tenant_id text, task_id uuid, channel text, archived_at timestamptz, from_id text, ts timestamptz, body text DEFAULT '');
 CREATE TABLE roster (tenant_id text, box_id text, agent_id text);
 CREATE TABLE issues (tenant_id text, number int, status text, title text, kind text, labels text[], archived_at timestamptz, deleted_at timestamptz);
 CREATE TABLE issue_discussions (tenant_id text, number int, task_id uuid);

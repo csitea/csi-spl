@@ -52,6 +52,10 @@ archived discussion is another lane's work and is not described here.
   id, naming the old topic and listing the declined rows; before SPL-5284 each issue was also
   linked there, then unlinked from the old one. `journal.tsv` keeps old -> new, so a crash between the post and the links never
   posts twice. A post that fails sends one blocker to the orchestrator, and is retried every run.
+  The new discussion's title (its opening line) is `leftover from "<title of the archived
+  discussion>"`, that title being the opening of the archived topic's first message as the WUI
+  shows it, at most 100 characters (owner HUM-10, 2026-12-03; before it: "Left over from an
+  archived discussion").
 - **A held channel gets no follow-up.** Where nothing may post on its own, the code does not:
   a channel with `no-auto-post` in column 7 of the box map `<spool root>/channel-rules.tsv`, every
   channel of a workspace with a `*` row, a sole seat that is not the holder here, a box whose

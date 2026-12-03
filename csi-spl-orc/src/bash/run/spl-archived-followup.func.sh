@@ -434,8 +434,11 @@ spl_afu_post() {
 }
 
 # spl_afu_body ROWS TOPIC: the new discussion's text, at most 40 lines of work.
+# Its title (owner HUM-10, 2026-12-03): leftover from "<the archived discussion's title>",
+# that title being column 11, the opening of its first message as the WUI shows it.
 spl_afu_body() {
-  printf '## Left over from an archived discussion\n\n'
+  local title; title="$(cut -f11 "$1" | sed -n 1p)"
+  printf '## leftover from "%s"\n\n' "${title:-an archived discussion}"
   printf 'Discussion /t/%s was archived at %s with work not finished. It goes on here.\n' "$2" "$(cut -f5 "$1" | sed -n 1p)"
   if grep -q $'^issue\t' "$1"; then
     printf '\n**Issues moved here**\n\n'
@@ -596,10 +599,11 @@ WITH a AS MATERIALIZED (
   HAVING min(archived_at) <= now() - make_interval(mins => :'settle'::int)),
 b AS MATERIALIZED (
   SELECT a.*, coalesce((SELECT string_agg(r.box_id, ',' ORDER BY r.box_id) FROM roster r WHERE r.tenant_id = a.tenant_id AND r.agent_id = :'agent'), '') AS seated,
-         coalesce((SELECT m.from_id FROM messages m WHERE m.tenant_id = a.tenant_id AND m.task_id = a.task_id AND m.from_id LIKE 'HUM-%' ORDER BY m.ts DESC LIMIT 1), '') AS human
+         coalesce((SELECT m.from_id FROM messages m WHERE m.tenant_id = a.tenant_id AND m.task_id = a.task_id AND m.from_id LIKE 'HUM-%' ORDER BY m.ts DESC LIMIT 1), '') AS human,
+         coalesce((SELECT left(btrim(regexp_replace(m.body, '[\s#*]+', ' ', 'g')), 100) FROM messages m WHERE m.tenant_id = a.tenant_id AND m.task_id = a.task_id ORDER BY m.ts LIMIT 1), '') AS title
     FROM a)
 SELECT 'issue', a.tenant_id, a.task_id, coalesce(a.channel, ''), to_char(a.at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
-       coalesce(c.prefix, 'SPL') || '-' || i.number, i.status, translate(i.title, E'\t\n\r', '   '), a.seated, a.human
+       coalesce(c.prefix, 'SPL') || '-' || i.number, i.status, translate(i.title, E'\t\n\r', '   '), a.seated, a.human, a.title
   FROM b a JOIN issue_discussions d ON d.tenant_id = a.tenant_id AND d.task_id = a.task_id
   JOIN issues i ON i.tenant_id = d.tenant_id AND i.number = d.number
   LEFT JOIN issue_counters c ON c.tenant_id = i.tenant_id
@@ -611,7 +615,7 @@ SELECT 'issue', a.tenant_id, a.task_id, coalesce(a.channel, ''), to_char(a.at AT
         AND NOT EXISTS (SELECT 1 FROM messages z WHERE z.tenant_id = o.tenant_id AND z.task_id = o.task_id AND z.archived_at IS NOT NULL))
 UNION ALL
 SELECT 'row', a.tenant_id, a.task_id, coalesce(a.channel, ''), to_char(a.at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
-       left(f.ask_id, 8), f.state, translate(left(f.summary, 300), E'\t\n\r', '   '), a.seated, a.human
+       left(f.ask_id, 8), f.state, translate(left(f.summary, 300), E'\t\n\r', '   '), a.seated, a.human, a.title
   FROM b a JOIN fleet_asks f ON f.discussion::text IN (a.task_id::text, left(a.task_id::text, 8)) OR f.topic IN (a.task_id::text, 'dispatch-' || left(a.task_id::text, 8))
  WHERE f.state = 'declined' AND f.reason LIKE 'discussion archived%' AND f.reason NOT LIKE '%parked (SPL-7085)%' AND f.updated_at > now() - interval '1 hour';
 \\o

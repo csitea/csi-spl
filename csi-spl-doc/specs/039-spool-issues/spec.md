@@ -629,7 +629,8 @@ that reviews it.
     placed agent `<ID>@<box>`.
   - It never writes the desk and never clears: a refused or failed write is
     one line, the reviewer stays, and the queue and the placement go on. The
-    live write is killed after `LI_HUB_TIMEOUT` (default 20) seconds, so a
+    live write is killed after `LI_HUB_TIMEOUT` (default 20) seconds (rc 124,
+    one `timed out after <n>s` line, every time), so a
     stalled hub never stalls the placer's tick. A
     review FAIL changes nothing. A seat whose brief has no `Issue:` line sets
     nothing (one WARN).

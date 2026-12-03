@@ -95,12 +95,15 @@ spl_spawn_reviewer_hub() {  # KEY VALUE: the desk's `spool issue update`
 # timeout(1) cannot run) in its own process group, the whole group killed
 # after SECONDS: rc 124 and "timed out after <n>s". Timed out = the watchdog
 # ran its kill (rc 0), not "the watchdog is gone": it may still be exiting
-# when CMD's wait returns. Job notices go nowhere.
+# when CMD's wait returns, so once its sleep is over it ignores TERM, and
+# our kill of its group cannot turn its rc 0 into 143 (delta R7 of
+# dd41cf994c: 3 in 150 timeouts returned 143 with no line). set +e: a
+# caller's set -e must not leave the watchdog behind. Job notices go nowhere.
 spl_spawn_reviewer_bounded() {
   local t="$1"; shift
-  ( exec 3>&2 2>/dev/null; set -m
+  ( exec 3>&2 2>/dev/null; set -m +e
     ( "$@" ) 2>&3 3>&- & p=$!
-    ( sleep "$t"; kill -TERM -- "-$p" ) >/dev/null 3>&- </dev/null & w=$!
+    ( sleep "$t"; trap '' TERM; kill -TERM -- "-$p" ) >/dev/null 3>&- </dev/null & w=$!
     wait "$p"; rc=$?
     kill -TERM -- "-$w"; wait "$w" && { echo "timed out after ${t}s" >&3; exit 124; }
     exit "$rc" )

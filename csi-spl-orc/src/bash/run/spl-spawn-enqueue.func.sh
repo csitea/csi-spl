@@ -52,8 +52,8 @@
 # @description this placement's lane, which does not exist yet), so the lane
 # @description can /exit-clean without closing KEY. A failed card read leaves
 # @description the brief as it is, with one WARN line.
-# @description An R7 seat (a SPAWN_PLACE slug ending in -reviewer, -r7 or
-# @description -review) sets the reviewer of its brief's `Issue:` key to the
+# @description An R7 seat (a SPAWN_PLACE slug ending in -reviewer or -r7;
+# @description a bare -review is a language review, none) sets the reviewer of its brief's `Issue:` key to the
 # @description slug (SPL-7202, spec 039 section Reviewer); the placement sets
 # @description the agent <ID>@<box>. A refused write leaves the reviewer as it
 # @description was (one line) and the ask is queued anyway.

@@ -166,12 +166,15 @@
 #      mark and on DISK (plain claude 94% >= 90%, seat 96% >= 95%, grok
 #      unknown past its mark, DISK 88% >= 85%; one pick per (vendor, seat));
 #      CONTROLS: a seat at 94% and a clean box place on sat
-#  45. SPL-7202 (spec 039 section Reviewer): an R7 seat (slug -reviewer, -r7,
-#      -review) sets its brief's Issue: key's reviewer to the slug at the
+#  45. SPL-7202 (spec 039 section Reviewer): an R7 seat (slug -reviewer or
+#      -r7) sets its brief's Issue: key's reviewer to the slug at the
 #      enqueue and to <ID>@<box> once placed (do_spl_spawn_placed and the
 #      placer); the hub's bad_reviewer for the slug leaves it, the ask is
 #      queued anyway. CONTROLS: a plain slug and a -panel-seat write nothing,
-#      a seat with no Issue: line writes nothing and still queues
+#      a seat with no Issue: line writes nothing and still queues; 45f a
+#      language -review seat writes nothing; 45g the live write is bounded
+#      (rc 124 on every one of 40 quick timeouts, its children gone), a call
+#      in time keeps its output and rc, and so under the caller's set -e
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -3017,15 +3020,21 @@ out="$(on pc do_spl_spawn_placed ASK_ID="$K1" PLACED_AS=a-348@sat LI_HUB_REVIEWE
   pass "45f. a language -review seat (agy-i18n-review), queued and placed, writes no reviewer" ||
   fail "45f. i18n review: $(cat "$RV") | $(hubrow "$K1") | $out"
 # 45g. (W2): the live write is bounded: a stalled hub call is killed with its children
+# (delta R7 of dd41cf994c): the watchdog exiting while we kill its group made
+# 3 in 150 timeouts rc 143 with no line; 40 quick ones here, every one 124
+# (a stress check: on the old code it went red in 4 of 20 runs, not always)
 s45=$SECONDS
-out="$(on pc 'stall() { sleep 47; echo late; }; spl_spawn_reviewer_bounded 1 stall; echo "rc=$?"' 2>&1)"
-sleep 0.3
-[[ "$out" == $'timed out after 1s\nrc=124' ]] && (( SECONDS - s45 <= 4 )) && ! pgrep -u "$(id -u)" -fx 'sleep 47' >/dev/null &&
-  pass "45g. spl_spawn_reviewer_bounded kills a stalled call and its children after LI_HUB_TIMEOUT: rc 124" ||
-  fail "45g. bounded: [$out] in $((SECONDS - s45))s, sleep 47 left: $(pgrep -u "$(id -u)" -fx 'sleep 47')"
-out="$(on pc 'quick() { echo ok; echo err >&2; return 3; }; spl_spawn_reviewer_bounded 5 quick; echo "rc=$?"' 2>&1)"
-[[ "$out" == $'ok\nerr\nrc=3' ]] &&
-  pass "45g. CONTROL: a call that ends in time keeps its output and its rc, no job notice" ||
+out="$(on pc 'stall() { sleep 47.3127; echo late; }; spl_spawn_reviewer_bounded 1 stall; echo "rc=$?"
+  for i in {1..40}; do o="$(spl_spawn_reviewer_bounded 0.05 stall 2>&1)"; r=$?
+    [[ $r == 124 && "$o" == "timed out after 0.05s" ]] || echo "race $i: rc=$r [$o]"; done' 2>&1)"
+sleep 0.5
+[[ "$out" == $'timed out after 1s\nrc=124' ]] && (( SECONDS - s45 <= 15 )) && ! pgrep -u "$(id -u)" -fx 'sleep 47.3127' >/dev/null &&
+  pass "45g. spl_spawn_reviewer_bounded kills a stalled call and its children after LI_HUB_TIMEOUT: rc 124, 41 of 41" ||
+  fail "45g. bounded: [$out] in $((SECONDS - s45))s, sleep left: $(pgrep -u "$(id -u)" -fx 'sleep 47.3127')"
+out="$(on pc 'quick() { echo ok; echo err >&2; return 3; }; spl_spawn_reviewer_bounded 5 quick; echo "rc=$?"
+  set -e; spl_spawn_reviewer_bounded 5 quick || echo "under set -e rc=$?"' 2>&1)"
+[[ "$out" == $'ok\nerr\nrc=3\nok\nerr\nunder set -e rc=3' ]] &&
+  pass "45g. CONTROL: a call that ends in time keeps its output and its rc, no job notice, under set -e too" ||
   fail "45g. control: [$out]"
 seat_clear
 

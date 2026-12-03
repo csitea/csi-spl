@@ -653,7 +653,19 @@
     "filter_add": "+ Suodata tunnisteella",
     "filter_remove_aria": "Poista #{tag} suodattimesta",
     "filter_clear": "Tyhjennä kaikki",
-    "channel_link_aria": "Avaa sen kanavalla, {channel}"
+    "channel_link_aria": "Avaa sen kanavalla, {channel}",
+    "chip_aria": "Tunniste {tag}",
+    "add": "Lisää tunniste",
+    "edit": "Muokkaa tunnisteita",
+    "placeholder": "Lisää tunniste…",
+    "remove_aria": "Poista tunniste {tag}",
+    "suggestions_label": "Tunnisteehdotukset",
+    "create": "Luo tunniste {tag}",
+    "limit_reached": "Aiheella on enintään 10 tunnistetta",
+    "error_bad_tag": "Ei kelpaa tunnisteeksi: käytä kirjaimia, numeroita, - _ tai ., enintään 40 merkkiä",
+    "error_forbidden": "Et voi muuttaa tunnisteita tässä",
+    "error_archived": "Tämä aihe on arkistoitu: sen tunnisteita ei voi muuttaa",
+    "error_generic": "Tunnistetta ei tallennettu. Yritä uudelleen."
   },
   "composer": {
     "biz_owner": "yrityksen omistaja",
@@ -830,7 +842,8 @@
         "delete": "Vain aiheen aloittaja, työtilan omistaja tai ylläpitäjä voi poistaa tämän aiheen",
         "loops_admins": "Tässä työtilassa vain omistaja tai ylläpitäjä voi asettaa keskustelusilmukoita",
         "loops_starter": "Vain aiheen aloittaja, työtilan omistaja tai ylläpitäjä voi asettaa tämän aiheen keskustelusilmukoita",
-        "pause": "Vain ne, jotka saavat arkistoida tämän aiheen, voivat tauottaa tai jatkaa sen agentteja"
+        "pause": "Vain ne, jotka saavat arkistoida tämän aiheen, voivat tauottaa tai jatkaa sen agentteja",
+        "tags_place": "Tunnisteita on vain kanavan aiheella, jota ei ole arkistoitu"
       },
       "ai": {
         "group": "AI-toiminnot",
@@ -846,7 +859,8 @@
       "ai_prompt_missing": "Tilan tarkistuskehotetta ei voitu lukea sen Qto-dokumentista. Mitään ei lähetetty.",
       "add_to_note": "Lisää muistiinpanoon",
       "export_pdf": "Vie PDF-tiedostoksi",
-      "topic_loops": "Keskustelusilmukat…"
+      "topic_loops": "Keskustelusilmukat…",
+      "edit_tags": "Muokkaa tunnisteita"
     },
     "emoji": {
       "add": "Lisää emoji",

@@ -12,6 +12,9 @@
 //   1  own topic card (the longest menu): every entry whole, Archive moved up
 //   2  someone else's card (locked entries carry a reason line: the tallest)
 //
+// Spec 196 row T6: both menus carry Edit tags (the owner's "Phone menu too")
+// and still fit whole, down to 360x640.
+//
 // Run:
 //   node tests/e2e/phone-card-menu.test.mjs
 //   BASE_URL=<generated bundle> node tests/e2e/phone-card-menu.test.mjs
@@ -136,6 +139,8 @@ function check(tag, m, { archiveMax }) {
   ok(`${tag}: at least ${STRIP}px of dimmed page above the sheet`, m.sheetTop >= STRIP, { sheetTop: m.sheetTop })
   const ai = ids.indexOf('archive')
   ok(`${tag}: Archive at index <= ${archiveMax} (moved up)`, ai >= 0 && ai <= archiveMax, { ai, ids })
+  /* spec 196 T6 (owner polls df5386bf B, bdbd5ee3 #3 B): Edit tags is in the phone sheet too, and the sheet still fits */
+  ok(`${tag}: Edit tags is in the sheet`, ids.includes('edit-tags'), ids)
 }
 
 const srv = await startServer()

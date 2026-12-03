@@ -300,7 +300,8 @@
       </div>
       <!-- spec 196 3.2 / 3.3 (row T5b, form 115fd5b2 #3A): a topic card's
            tags, read-only; a chip opens /tag/<slug> (never the topic). No
-           + here: tags are edited in the open topic's header. On /tag/ the
+           + here: tags are edited in the open topic's header. Row T6
+           (poll bdbd5ee3 #4 B): a tag reads #name, its name "Tag name". On /tag/ the
            card also names its channel, since the list spans channels. -->
       <p v-if="channelPill || cardTags.length" class="msg-tags" data-testid="topic-tag-chips">
         <NuxtLink
@@ -320,8 +321,9 @@
           data-testid="topic-tag-chip"
           :data-tag="tag"
           :to="localePath('/tag/' + encodeURIComponent(tag))"
+          :aria-label="t('topic_tags.chip_aria', { tag })"
           @click.stop
-        ><UiIcon name="tag" :size="12" />{{ tag }}</NuxtLink>
+        >#{{ tag }}</NuxtLink>
       </p>
       <!-- SPL-1024: a card moved to this channel names its home channel, a
            moved reply the topic it came from. Its own line under the author
@@ -485,6 +487,7 @@
       pdf
       :topic-pdf="topicPdf"
       :loops="showTopicLoops"
+      :edit-tags="tagsEditable"
       :pause="menuPause"
       :topic-select="topicSelect"
       :locks="menuLocks"
@@ -515,6 +518,7 @@
       @export-pdf="onExportPdf"
       @export-topic-pdf="onExportTopicPdf"
       @topic-loops="loopsOpen = true"
+      @edit-tags="onMenuEditTags"
       @topic-pause="cardPause.set(true)"
       @topic-resume="cardPause.set(false)"
       @topic-select="sel.toggle(null, true)"
@@ -603,6 +607,7 @@ import { useChannelStore } from '~/stores/channel'
 import { TOPIC_PRIORITY_DEFAULT, topicPriority } from '~/utils/topic-list-order.mjs'
 import { useCardTopicSelect } from '~/composables/useTopicSelect'
 import { useTopicTagsStore } from '~/stores/topic-tags'
+import { requestTagEdit } from '~/composables/useTopicTagEdit'
 import { productPath } from '~/utils/signed-out-redirect.mjs'
 
 import type { FileRef, ReactionUpdate, SpoolMessage } from '~/types/spool'
@@ -867,7 +872,12 @@ function swipeDown(ev: PointerEvent) {
   if (swipeOn.value && !removing.value && !sel.selecting.value) swipe.down(ev)
 }
 const moveFlags = useCardMoveFlags(props, editing, inTopicPane, editorId, access)
-const { move, canMoveTopic, canMoveMsg, canPromoteMsg, movable, menuLocks, dropTarget, dropOver } = moveFlags
+const { move, canMoveTopic, canMoveMsg, canPromoteMsg, movable, menuLocks, tagsEditable, dropTarget, dropOver } = moveFlags
+/* spec 196 T6: Edit tags opens the topic (a middle card) and focuses its tag bar's input */
+function onMenuEditTags() {
+  requestTagEdit(String(props.msg.task_id || ''))
+  if (props.clickable) onMenuOpen()
+}
 const mv = useCardMove({ props, flags: moveFlags, title, pickerOpen }, menu, { swipeDown, cancelRowDrag: () => rowDrag.cancel() })
 const { dragging, movePicker, handle, onHandleDown, onHandleUp, openMovePicker, onPromote } = mv
 const { touchLift, rowDrag } = useCardTouchLift({ rowEl, editing, pickerOpen }, mv, () => { longPress.cancel(); swipe.cancel() }, menu)

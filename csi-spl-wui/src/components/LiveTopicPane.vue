@@ -38,6 +38,10 @@
         <div v-if="pane.taskId" class="prio-slot"><LazyTopicPriorityChooser :task-id="pane.taskId" /></div>
         <span class="clip-slot"><LazyCardClipControl pane="thread" /></span>
       </div>
+      <!-- spec 196 3.2 (row T6): row 3, the topic's tags (#name) and, for every
+           member who can read a channel topic, + Add tag (poll e659ae15 A). Lazy;
+           the slot holds the row from the first frame so the replies do not jump. -->
+      <div v-if="tagRow" class="tags-slot" data-test="topic-head-tags"><LazyTopicTagsBar :task-id="pane.taskId" :editable="tagsEditable" /></div>
     </header>
     <!-- Topic c6994436: newest last puts the new-topic cards under the feed,
          at the newest end of the pane. -->
@@ -94,6 +98,9 @@ import { plainText } from '~/utils/plain-text.mjs'
 import { useMessageEdit } from '~/composables/useMessageEdit'
 import { useViewPrefs } from '~/composables/useViewPrefs'
 import { useTopicPause } from '~/composables/useTopicPause'
+import { useLive } from '~/composables/useLive'
+import { useTopicTagsStore } from '~/stores/topic-tags'
+import { mayEditTopicTags } from '~/utils/topic-tags'
 import type { SpoolMessage } from '~/types/spool'
 
 /* Messages prepend at the top. The newest row is first; an older one sits below it. */
@@ -155,6 +162,17 @@ const openingCard = computed(() => (messageRooted.value ? topic.rootMsg : messag
 const { pause: topicPause } = useTopicPause(() => String(pane.taskId || ''), () => openingCard.value)
 const paused = computed(() => Boolean(topicPause.value))
 
+/* spec 196 3.2 (row T6): the tag row shows when the topic has tags or the
+   viewer may add one: any member who can read a channel topic (e659ae15 A) */
+const tagStore = useTopicTagsStore()
+const lobbyTask = useLive().lobbyTaskId
+const tagsEditable = computed(() => mayEditTopicTags({
+  task_id: String(pane.taskId || ''),
+  channel: openingCard.value?.channel || '',
+  archived_at: pane.archivedAt || '',
+}, lobbyTask.value))
+const tagRow = computed(() => Boolean(pane.taskId) && (tagsEditable.value || (tagStore.tagsByTask[String(pane.taskId)] || []).length > 0))
+
 /* The open topic's own title, selected at the top of this pane. */
 const titleText = computed(() => plainText(topicTitleFromRows(pane.messages, messageRooted.value ? topic.rootMsg : null)))
 const heading = computed(() => (titleText.value ? t('topic.list_title', { text: titleText.value }) : t('topic.title')))
@@ -182,3 +200,16 @@ function close() {
   topic.close()
 }
 </script>
+<style scoped>
+/* spec 196 3.2 (row T6): the tag row under row 2, its own line; on a phone 44 px for its taps */
+.tags-slot {
+  flex: 0 0 100%;
+  min-width: 0;
+  min-height: 22px;
+  padding-inline: 4px;
+}
+@media (max-width: 820px) {
+  .tags-slot { min-height: var(--tap); }
+}
+</style>
+

@@ -38,6 +38,10 @@
         <div v-if="topic.parentTaskId" class="prio-slot"><LazyTopicPriorityChooser :task-id="topic.parentTaskId" /></div>
         <span class="clip-slot"><LazyCardClipControl pane="thread" /></span>
       </div>
+      <!-- spec 196 3.2 (row T6): row 3, the topic's tags (#name) and, for every
+           member who can read a channel topic, + Add tag (poll e659ae15 A). Lazy;
+           the slot holds the row from the first frame so the replies do not jump. -->
+      <div v-if="tagRow" class="tags-slot" data-test="topic-head-tags"><LazyTopicTagsBar :task-id="String(topic.parentTaskId || '')" :editable="tagsEditable" /></div>
     </header>
     <!-- Topic c6994436: newest last puts the new-topic cards under the feed,
          at the newest end of the pane. -->
@@ -105,6 +109,8 @@ import { useViewPrefs } from '~/composables/useViewPrefs'
 import { useMove } from '~/composables/useMove'
 import { useTopicPaneRead } from '~/composables/useTopicPaneRead'
 import { useTopicPause } from '~/composables/useTopicPause'
+import { useTopicTagsStore } from '~/stores/topic-tags'
+import { mayEditTopicTags } from '~/utils/topic-tags'
 import { POLL_ROWS } from '~/utils/poll-fence.mjs'
 import type { ReactionUpdate, SpoolMessage } from '~/types/spool'
 
@@ -131,6 +137,18 @@ useArchivedTopicMark(() => (topic.open && archivedAt.value ? String(topic.parent
 const openingCard = computed(() => topic.rootMsg || oldestRow.value || null)
 const { pause: topicPause } = useTopicPause(() => String(topic.parentTaskId || ''), () => openingCard.value)
 const paused = computed(() => Boolean(topicPause.value))
+
+/* spec 196 3.2 (row T6): the tag row shows when the topic has tags or the
+   viewer may add one: any member who can read a channel topic (e659ae15 A) */
+const tagStore = useTopicTagsStore()
+const lobbyTask = useLive().lobbyTaskId
+const tagsEditable = computed(() => mayEditTopicTags({
+  task_id: String(topic.parentTaskId || ''),
+  /* the opening card when read, else any row: every row of a topic carries its channel */
+  channel: (openingCard.value || paneRows.value[0])?.channel || '',
+  archived_at: archivedAt.value || '',
+}, lobbyTask.value))
+const tagRow = computed(() => Boolean(topic.parentTaskId) && (tagsEditable.value || (tagStore.tagsByTask[String(topic.parentTaskId)] || []).length > 0))
 /* A reply with is_parent 0 lives in the channel store as well as here.
    Keep it on this pane after the send stops being pending. */
 const paneRows = computed(() => {
@@ -235,3 +253,16 @@ if (import.meta.client && !api.mock) {
   onUnmounted(() => { offEdited(); offDeleted(); offReaction() })
 }
 </script>
+<style scoped>
+/* spec 196 3.2 (row T6): the tag row under row 2, its own line; on a phone 44 px for its taps */
+.tags-slot {
+  flex: 0 0 100%;
+  min-width: 0;
+  min-height: 22px;
+  padding-inline: 4px;
+}
+@media (max-width: 820px) {
+  .tags-slot { min-height: var(--tap); }
+}
+</style>
+

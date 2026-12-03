@@ -1,8 +1,9 @@
 // Spec 196 row T4 (SPL-6898): topic tags in the WUI, below the components.
 // - utils/topic-tags.ts: the slug preview (the hub's NormalizeTopicTag), the
 //   multi-tag AND route param (/tag/<a>,<b>, dedupe, cap 10), the +/✓ toggle,
-//   the sidebar order by Message order, and who is OFFERED the editor
-//   (author incl. typed_by, tenant owner, admin in ANY of me.roles; never a DM);
+//   the sidebar order by Message order, and who is OFFERED the editor (row
+//   T6, poll e659ae15 A: any reader of a channel topic; never a DM, the
+//   lobby, an issue discussion, an archived topic or a demo visitor);
 // - the mock client's AND filter and tag writes (spool-client-mock.mjs), and
 //   the live client's `tag=` query and row tags (spool-client.mjs);
 // - stores/topic-tags.ts: counts and the /tag/<a>,<b> list kept live by
@@ -15,7 +16,7 @@ import assert from 'node:assert/strict'
 import { createPinia, defineStore, setActivePinia } from 'pinia'
 import { importTs } from './lib/load-ts.mjs'
 import { importTsStubbed } from './lib/load-ts-stubbed.mjs'
-import { mockAddTopicTag, mockListTopicTags, mockListTopics, mockRemoveTopicTag } from '../../src/utils/spool-client-mock.mjs'
+import { mockAddTopicTag, mockGetTopic as mockGetTopicFn, mockListTopicTags, mockListTopics, mockRemoveTopicTag } from '../../src/utils/spool-client-mock.mjs'
 import { createSpoolClient } from '../../src/utils/spool-client.mjs'
 import { FRAMES } from '../../src/utils/live-ws.mjs'
 import { tabForPath } from '../../src/utils/sidebar-tabs.mjs'
@@ -97,31 +98,22 @@ describe('orderTopicTags: most used at the edge new lines land (spec 196 D5)', (
   })
 })
 
-describe('mayEditTopicTags: author (typed_by) or admin in any role; channel topics only', () => {
+describe('mayEditTopicTags: any member who can read a channel topic (poll e659ae15 A, row T6)', () => {
   const topic = { task_id: 'T1', channel: 'general', from: 'HUM-2' }
-  const dev = { tenantOwner: false, role: 'developer', roles: ['developer'] }
-  it('the author, with or without @box', () => {
-    assert.equal(tt.mayEditTopicTags(topic, 'HUM-2@browser', dev), true)
-    assert.equal(tt.mayEditTopicTags(topic, 'HUM-3', dev), false)
+  it('every reader of a channel topic, author or not: no author and no role check', () => {
+    assert.equal(tt.mayEditTopicTags(topic), true)
+    assert.equal(tt.mayEditTopicTags({ ...topic, from: 'c-004', typed_by: 'HUM-7' }), true)
+    assert.equal(tt.mayEditTopicTags(topic, 'LOBBY'), true)
   })
-  it('a terminal-typed topic is the typing human\'s, not the agent\'s', () => {
-    const typed = { task_id: 'T2', channel: 'general', from: 'c-004', typed_by: 'HUM-7' }
-    assert.equal(tt.mayEditTopicTags(typed, 'HUM-7', dev), true)
-    assert.equal(tt.mayEditTopicTags(typed, 'c-004', dev), false)
-  })
-  it('a developer whose second role is admin, the tenant owner, a biz_owner', () => {
-    assert.equal(tt.mayEditTopicTags(topic, 'HUM-3', { role: 'developer', roles: ['developer', 'admin'] }), true)
-    assert.equal(tt.mayEditTopicTags(topic, 'HUM-3', { role: 'developer', roles: [], tenantOwner: true }), true)
-    assert.equal(tt.mayEditTopicTags(topic, 'HUM-3', { role: 'biz_owner', roles: [] }), true)
-    assert.equal(tt.mayEditTopicTags(topic, 'HUM-3', null), false)
-  })
-  it('never a DM, the lobby, an archived topic or a demo visitor, even for the author', () => {
-    const admin = { role: 'admin', roles: ['admin'] }
-    assert.equal(tt.mayEditTopicTags({ ...topic, channel: null }, 'HUM-2', admin), false)
-    assert.equal(tt.mayEditTopicTags(topic, 'HUM-2', admin, 'T1'), false)
-    assert.equal(tt.mayEditTopicTags({ ...topic, archived_at: '2026-11-30T00:00:00Z' }, 'HUM-2', admin), false)
-    assert.equal(tt.mayEditTopicTags(topic, 'HUM-2', admin, '', true), false)
-    assert.equal(tt.mayEditTopicTags(null, 'HUM-2', admin), false)
+  it('never a DM, the lobby, an issue discussion, an archived topic or a demo visitor', () => {
+    assert.equal(tt.mayEditTopicTags({ ...topic, channel: null }), false)
+    assert.equal(tt.mayEditTopicTags({ ...topic, channel: '' }), false)
+    assert.equal(tt.mayEditTopicTags(topic, 'T1'), false)
+    assert.equal(tt.mayEditTopicTags({ ...topic, channel: 'issues' }), false)
+    assert.equal(tt.mayEditTopicTags({ ...topic, archived_at: '2026-11-30T00:00:00Z' }), false)
+    assert.equal(tt.mayEditTopicTags({ ...topic, archivedAt: '2026-11-30T00:00:00Z' }), false)
+    assert.equal(tt.mayEditTopicTags(topic, '', true), false)
+    assert.equal(tt.mayEditTopicTags(null), false)
   })
 })
 
@@ -180,6 +172,36 @@ describe('the live client: tag= is comma-separated, rows keep their tags', () =>
     assert.deepEqual(await api.listTopicTags(), [{ slug: 'billing', count: 3 }])
     assert.match(urls[1], /\/v1\/view\/topic-tags$/)
   })
+  it('row T6: a list row and a full topic read note the topic\'s tags (topicTagsOf, onTopicTags); an after= poll does not', async () => {
+    const reads = {
+      list: { topics: [{ task_id: 't1', channel: 'general', first_ts: 'x', subject: 's', paused: false, tags: ['billing'] }, { task_id: 't2', channel: 'general', first_ts: 'x', subject: 's', paused: false }], next: null },
+      full: { task_id: 't1', messages: [], next: null, paused: false, tags: ['billing', 'q4'] },
+      poll: { task_id: 't1', messages: [], next: null },
+    }
+    let next = 'list'
+    const fetchFn = async () => new Response(JSON.stringify(reads[next]), { status: 200, headers: { 'content-type': 'application/json' } })
+    const api = createSpoolClient({ fetchFn, mock: false, base: 'https://hub.example.com', token: 'tok' })
+    const heard = []
+    api.onTopicTags((id, tags) => heard.push([id, tags]))
+    await api.listTopics({ channel: 'general' })
+    assert.deepEqual(api.topicTagsOf('t1'), ['billing'])
+    assert.deepEqual(api.topicTagsOf('t2'), [], 'a row without tags is an untagged topic')
+    assert.equal(api.topicTagsOf('t3'), undefined)
+    next = 'full'
+    await api.getTopic('t1', { order: 'desc', limit: 1 })
+    assert.deepEqual(api.topicTagsOf('t1'), ['billing', 'q4'])
+    next = 'poll'
+    await api.getTopic('t1', { after: 'm1' })
+    assert.deepEqual(api.topicTagsOf('t1'), ['billing', 'q4'], 'a poll carries no paused: it says nothing about tags')
+    assert.deepEqual(heard, [['t1', ['billing']], ['t2', []], ['t1', ['billing', 'q4']]])
+  })
+  it('row T6: the mock topic read carries the tags too', () => {
+    const st = mockState()
+    mockAddTopicTag(st, 't2', 'q4')
+    const page = mockGetTopicFn(st, 't2', { order: 'desc', limit: 1 })
+    assert.deepEqual(page.tags, ['billing', 'q4'])
+    assert.equal(mockGetTopicFn(st, 't2', { after: 'x' }).tags, undefined)
+  })
 })
 
 /* ---- the store over a fake client and a fake live socket ---- */
@@ -192,7 +214,9 @@ const fakeApi = {
   async listTopics(opts) { fake.calls.push(['topics', opts.tags.join(',')]); return fake.pages.shift() || { topics: [], next: null } },
   async addTopicTag(task_id, slug) { fake.calls.push(['add', task_id, slug]); return { task_id, tags: ['billing', slug], set_by: 'HUM-1', set_at: 'x' } },
   async removeTopicTag(task_id, slug) { fake.calls.push(['remove', task_id, slug]); return { task_id, tags: [], set_by: 'HUM-1', set_at: 'x' } },
+  onTopicTags(fn) { readSubs.push(fn); return () => {} },
 }
+const readSubs = []
 const storeMod = await importTsStubbed('src/stores/topic-tags.ts', {
   pinia: { defineStore },
   '~/composables/usePageSize': { currentPageSize: () => 30 }, // SPL-6933: the default page
@@ -249,6 +273,16 @@ describe('stores/topic-tags.ts: counts and the AND list stay live', () => {
     assert.deepEqual(fake.calls.at(-1), ['add', 't1', 'q4-plan'])
     await assert.rejects(store.addTag('t1', 'a,b'), (e) => e.token === 'bad_tag')
     assert.deepEqual(fake.calls.at(-1), ['add', 't1', 'q4-plan'])
+  })
+  it('row T6: a topic read notes a topic first seen without a count change, and recounts one whose tags moved', () => {
+    readSubs.at(-1)('t7', ['billing'])
+    assert.deepEqual(store.tagsByTask.t7, ['billing'])
+    assert.deepEqual(store.tags, [{ slug: 'billing', count: 2 }, { slug: 'q4', count: 1 }], 'the list read counted it already')
+    readSubs.at(-1)('t7', ['billing'])
+    assert.deepEqual(store.tags, [{ slug: 'billing', count: 2 }, { slug: 'q4', count: 1 }], 'the same tags again: no change')
+    readSubs.at(-1)('t1', ['billing'])
+    assert.deepEqual(store.tags, [{ slug: 'billing', count: 2 }], 't1 lost q4 while offline: counted once')
+    assert.deepEqual(store.topics.map((t) => t.task_id), ['t9'], 'and it leaves the AND list')
   })
   it('a reconnect reads the tags and the AND list again', async () => {
     fake.calls = []

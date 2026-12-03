@@ -358,9 +358,10 @@ export function createSpoolClient({
   const api = sessionMethods({ tenant, mock, root, configError }, conn, live)
   const prio = topicPriorities(mock, mk, live)
   const pause = topicPauses(mock, mk)
-  /* spec 179 B6: a list row and a topic read note their priority and their pause */
-  const noteTopic = (id, raw) => { pause.note(id, raw); return prio.note(id, raw && raw.priority) }
-  Object.assign(api, topicList(mock, mk, live, noteTopic), topicReads(mock, mk, conn, live, noteTopic), prio.methods, pause.methods, feedReads(api, mock, mk),
+  const tags = topicTagNotes()
+  /* spec 179 B6: a list row and a topic read note their priority and their pause; spec 196 T6: their tags */
+  const noteTopic = (id, raw) => { pause.note(id, raw); tags.note(id, raw); return prio.note(id, raw && raw.priority) }
+  Object.assign(api, topicList(mock, mk, live, noteTopic), topicReads(mock, mk, conn, live, noteTopic), prio.methods, pause.methods, tags.methods, feedReads(api, mock, mk),
     shellReads(mock, mk, live), selectMethods(mock, conn), fileMethods(root))
   api.bindIssuesMock = mk.bindIssuesMock
   /* SPL-2115: uploadFile / downloadFile (lazy half) read these; spec 179 B6: setTopicPaused notes its answer */
@@ -826,6 +827,36 @@ function topicPauses(mock, mk) {
           mockBound = true
           void mk.answers().then((m) => m.mockOnTopicPause(note))
         }
+        return () => { subs.delete(fn) }
+      },
+    },
+  }
+}
+
+/**
+ * Spec 196 row T6: a topic's tags as the last list row or full topic read
+ * gave them (the hub sends `tags` on both, absent when untagged), so the open
+ * topic's tag bar and the cards need no read of their own. Only a read that
+ * also carries `paused` (a list row, a read that is not an after= poll) says
+ * the whole tag list; a poll changes nothing. Writes and `topic_tags` frames
+ * go to the tag store (stores/topic-tags.ts), which listens here too.
+ */
+function topicTagNotes() {
+  const known = new Map()
+  const subs = new Set()
+  function note(taskId, raw) {
+    const id = String(taskId || '')
+    if (!id || !raw || typeof raw !== 'object' || typeof raw.paused !== 'boolean') return
+    const list = Array.isArray(raw.tags) ? raw.tags.map(String) : []
+    known.set(id, list)
+    for (const fn of subs) fn(id, list)
+  }
+  return {
+    note,
+    methods: {
+      topicTagsOf: (taskId) => known.get(String(taskId || '')),
+      onTopicTags(fn) {
+        subs.add(fn)
         return () => { subs.delete(fn) }
       },
     },

@@ -653,7 +653,19 @@
     "filter_add": "+ Filtrera på tagg",
     "filter_remove_aria": "Ta bort #{tag} från filtret",
     "filter_clear": "Rensa alla",
-    "channel_link_aria": "Öppna i dess kanal, {channel}"
+    "channel_link_aria": "Öppna i dess kanal, {channel}",
+    "chip_aria": "Tagg {tag}",
+    "add": "Lägg till tagg",
+    "edit": "Redigera taggar",
+    "placeholder": "Lägg till en tagg…",
+    "remove_aria": "Ta bort taggen {tag}",
+    "suggestions_label": "Taggförslag",
+    "create": "Skapa taggen {tag}",
+    "limit_reached": "Ett ämne har högst 10 taggar",
+    "error_bad_tag": "Inte en tagg: använd bokstäver, siffror, - _ eller ., högst 40 tecken",
+    "error_forbidden": "Du kan inte ändra taggarna här",
+    "error_archived": "Det här ämnet är arkiverat: dess taggar kan inte ändras",
+    "error_generic": "Taggen sparades inte. Försök igen."
   },
   "composer": {
     "biz_owner": "företagsägare",
@@ -830,7 +842,8 @@
         "delete": "Bara den som startade ämnet, arbetsytans ägare eller en administratör kan ta bort det här ämnet",
         "loops_admins": "I den här arbetsytan kan bara ägaren eller en administratör ställa in diskussionsslingor",
         "loops_starter": "Bara den som startade ämnet, arbetsytans ägare eller en administratör kan ställa in diskussionsslingor för det här ämnet",
-        "pause": "Bara de som får arkivera det här ämnet kan pausa eller återuppta dess agenter"
+        "pause": "Bara de som får arkivera det här ämnet kan pausa eller återuppta dess agenter",
+        "tags_place": "Bara ett kanalämne som inte är arkiverat har taggar"
       },
       "ai": {
         "group": "AI-åtgärder",
@@ -846,7 +859,8 @@
       "ai_prompt_missing": "Prompten för statuskontroll kunde inte läsas från sitt Qto-dokument. Inget publicerades.",
       "add_to_note": "Lägg till i anteckning",
       "export_pdf": "Exportera till PDF",
-      "topic_loops": "Diskussionsslingor…"
+      "topic_loops": "Diskussionsslingor…",
+      "edit_tags": "Redigera taggar"
     },
     "emoji": {
       "add": "Lägg till emoji",

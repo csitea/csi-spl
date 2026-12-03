@@ -697,6 +697,46 @@ spool_notify_pick_line() {  # VAR PANE BODY FROM
   return 0
 }
 
+# "n m" when the composer's top border, the last box-drawn line above the
+# last prompt line of the SCREEN, reads "History n/m": Claude Code shows a
+# RECALLED history entry there, an old prompt, never text waiting to be sent.
+# Nothing (rc 1) otherwise. c-326 2026-12-03 12:26Z (n=1): its already
+# answered question sat under "─── History 56/56 ───", every poke was refused
+# as unsent text, and S9 restarted it 10 min later.
+spool_notify_history_pos() {  # SCREEN
+  local pos
+  pos="$(printf '%s\n' "${1:-}" | sed -E $'s/\033\\[[0-9;]*[A-Za-z]//g' | awk '
+    /^[[:space:]]*─/ { b = $0 }
+    /❯|^> / { at = b }
+    END { if (match(at, /History [0-9]+\/[0-9]+/)) { s = substr(at, RSTART + 8, RLENGTH - 8); sub("/", " ", s); print s } }')"
+  [ -n "$pos" ] && printf '%s\n' "$pos"
+}
+
+# rc 0 when PANE showed a recalled history entry and now shows an empty
+# composer: Down steps forward through the history to the draft, as in a
+# shell, at most m-n+1 + SPOOL_NOTIFY_HISTORY_SLACK (20, the rows of a
+# multi-line entry) presses, re-reading the screen after each. A draft the
+# human had typed before recalling comes back and is still refused (rc 1).
+spool_notify_leave_history() {  # PANE
+  local pane="$1" scr pos n m i max last
+  scr="$("${SPOOL_TM[@]}" capture-pane -p -e -t "$pane" 2>/dev/null || true)"
+  pos="$(spool_notify_history_pos "$scr")" || return 1
+  read -r n m <<<"$pos"
+  max=$(( m - n + 1 + ${SPOOL_NOTIFY_HISTORY_SLACK:-20} ))
+  for (( i = 0; i < max; i++ )); do
+    "${SPOOL_TM[@]}" send-keys -t "$pane" Down 2>/dev/null || return 1
+    sleep "${SPOOL_NOTIFY_HISTORY_DELAY:-0.05}"
+    scr="$("${SPOOL_TM[@]}" capture-pane -p -e -t "$pane" 2>/dev/null || true)"
+    spool_notify_history_pos "$scr" >/dev/null && continue
+    last="$(printf '%s\n' "$scr" | grep -E '❯|^> ' | tail -1 || true)"
+    last="$(spool_notify_strip_ghost "$last")"
+    echo "poke: ${pane} showed history entry ${n}/${m}, not unsent text: stepped out of it"
+    spool_notify_has_unsent "$last" && return 1
+    return 0
+  done
+  return 1
+}
+
 # The poke's step 3: rc 0 (and the refusal printed) when TO's PANE holds
 # unsent text, rc 1 when the composer is free.
 spool_notify_refuse_unsent() {  # TO PANE
@@ -712,7 +752,7 @@ spool_notify_refuse_unsent() {  # TO PANE
   last_raw="$("${SPOOL_TM[@]}" capture-pane -p -e -t "$pane" 2>/dev/null \
     | grep -E '❯|^> ' | tail -1 || true)"
   last="$(spool_notify_strip_ghost "$last_raw")"
-  if spool_notify_has_unsent "$last"; then
+  if spool_notify_has_unsent "$last" && ! spool_notify_leave_history "$pane"; then
     echo "poke: REFUSED - ${to} pane ${pane} holds unsent text; the message waits in its inbox"
     return 0
   fi

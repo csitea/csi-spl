@@ -91,6 +91,41 @@ bash "$SN" --to CLE-97 --body x >/dev/null;  eq "unsent typed text: refused, exi
 bash "$SN" --to CLE-91 --body 'second message' >/dev/null
 eq "a pane holding an earlier poke is poked again" 0 "$?"
 
+# SPL-7173 (c-326 2026-12-03, n=1): a RECALLED history entry under Claude
+# Code's "─── History n/m ───" border is an old prompt, not unsent text. The
+# poke steps out of it with Down and delivers; a draft that comes back, or an
+# entry Down does not leave, is still refused. The fake composer draws the
+# recalled entry; Down (ESC [ B) redraws it with the draft, unless it sticks.
+. "$T_REPO/csi-spl-orc/src/bash/tests/wait-event.inc.sh"
+cat > "$T_TMP/recall.sh" <<'RECALL'
+draft="${1:-}" stick="${2:-}"
+printf '─── History 2/2 ───\n❯ an old answered question\n──────\n'
+while IFS= read -rsn1 k; do
+  [ "$k" = $'\033' ] || continue
+  IFS= read -rsn2 r
+  [ "$r" = '[B' ] && [ -z "$stick" ] && printf '\033[H\033[2J──────\n❯ %s\n──────\n' "$draft"
+done
+RECALL
+# Run under its own name: a pane whose tty runs only shells is no agent (exit 7).
+cp "$(command -v bash)" "$T_TMP/fakeagent"
+recall_drawn() { tmux -S "$SPOOL_TMUX_SOCKET" capture-pane -p -t "$1" | grep 'History 2/2' >/dev/null; }
+t_window CLE-71 "$T_TMP/fakeagent $T_TMP/recall.sh" >/dev/null
+wait_event 5 recall_drawn CLE-71
+out="$(bash "$SN" --to CLE-71 --from CLE-90 --body 'after the recall')"
+eq "SPL-7173: a recalled history entry is not unsent text: poked, exit 0" 0 "$?"
+has "SPL-7173: …the poke says it stepped out of the history" "stepped out of it" "$out"
+t_window CLE-72 "$T_TMP/fakeagent $T_TMP/recall.sh 'my own draft'" >/dev/null
+wait_event 5 recall_drawn CLE-72
+bash "$SN" --to CLE-72 --body x >/dev/null
+eq "SPL-7173 control: a typed draft behind the recalled entry is still refused, exit 6" 6 "$?"
+t_window CLE-73 "$T_TMP/fakeagent $T_TMP/recall.sh '' stick" >/dev/null
+wait_event 5 recall_drawn CLE-73
+SPOOL_NOTIFY_HISTORY_SLACK=2 bash "$SN" --to CLE-73 --body x >/dev/null
+eq "SPL-7173 control: an entry Down cannot leave is still refused, exit 6" 6 "$?"
+eq "SPL-7173: the History border alone, no prompt row under it, is no recall" "" "$(spool_notify_history_pos $'─── History 3/9 ───\nplain text')"
+eq "SPL-7173: an ordinary border reads no position" "" "$(spool_notify_history_pos $'──────\n❯ half typed\n──────')"
+eq "SPL-7173: the c-326 border reads its position" "56 56" "$(spool_notify_history_pos $'body\n─── History 56/56 ───\n❯ what is happening\n──────\n  ⏵⏵ bypass permissions on · 1 shell')"
+
 # ---- the hot path stays cheap (CLE-3435) ----------------------------------
 # The notifier is the last hop of a <300 ms delivery budget, and its cost used
 # to grow with the size of the fleet: spool_pane_of forked a `sed` for every

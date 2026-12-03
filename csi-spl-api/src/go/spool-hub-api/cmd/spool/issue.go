@@ -16,15 +16,15 @@ import (
 )
 
 const issueUsage = `usage: spool issue <list|get|moved|prio-sync|inherit-priority|create|update|comment|label|delete|archive|unarchive|link|unlink> --as <AGENT> [flags]
-  list      [--epic SPL-1,..] [--kind epic|issue] [--status s,..] [--priority n,..] [--level n,..] [--assignee id|me|none,..] [--label l,..]
-            [--deadline-before T] [--deadline-after T] [--sort priority|level|deadline|updated|created] [--limit N] [--cursor C]
+  list      [--epic SPL-1,..] [--kind epic|issue] [--status s,..] [--priority n,..] [--level n,..] [--assignee id|me|none,..] [--reviewer id|none,..]
+            [--label l,..] [--deadline-before T] [--deadline-after T] [--sort priority|level|deadline|updated|created] [--limit N] [--cursor C]
   get       --ref SPL-3
   moved     the issue keys a channel move took from this workspace: old_key, dst, new_key, expires_at, live
   prio-sync [--apply] the last prio change wins: a newer issue change sets its discussions, every other open issue takes the highest priority set on its discussions (spec 150 3.4); a dry run without --apply
   inherit-priority --from <archived topic> --to <live topic>  the target takes the source's stored priority; never overwrites one
   create    --title T  --discussions <topic id or /t/ link>,..  --epic SPL-1 | --parent SPL-3 (subtask) | --kind epic|feature
             [--description D | --description-file F] [--status S]
-            [--priority 1-5] [--level 1-3] [--assignee ID] [--labels a,b] [--deadline 2026-10-01T15:00:00Z]
+            [--priority 1-5] [--level 1-3] [--assignee ID] [--reviewer ID] [--labels a,b] [--deadline 2026-10-01T15:00:00Z]
   update    --ref SPL-3 [any create flag; only the flags given change; "" clears]
   comment   --ref SPL-3 --body TEXT | --body-file F
   label     --name N [--color #rrggbb]
@@ -64,7 +64,7 @@ var errIssueFlags = errors.New("bad flags")
 type issueFlags struct {
 	as, ref, title, desc, descFile, status, priority, level, assignee, labels, label, from, to string
 	deadline, parent, epic, kind, before, after, sortBy, body, bodyFile, name, color           string
-	limit, cursor, discussions, discussion                                                     string
+	limit, cursor, discussions, discussion, reviewer                                           string
 	cascade, apply                                                                             bool
 	set                                                                                        map[string]bool // the flags given
 }
@@ -84,6 +84,7 @@ func newIssueFlagSet(op string, f *issueFlags) *flag.FlagSet {
 		{&f.priority, "priority", "prio 1 (highest) .. 5 (lowest) (list: comma list)"},
 		{&f.level, "level", "1 epic or feature, 2 issue, 3 subtask: derived from the tree, only checked (list: comma list)"},
 		{&f.assignee, "assignee", "member HUM-* or agent id; list also takes me and none"},
+		{&f.reviewer, "reviewer", "the R7 seat: agent id or <ID>@<box> (\"\" clears); list: comma list, none = no reviewer"},
 		{&f.labels, "labels", "label ids, comma separated"},
 		{&f.label, "label", "list: label ids, comma separated"},
 		{&f.deadline, "deadline", "RFC 3339 with a zone; empty clears on update"},
@@ -173,7 +174,7 @@ func normalizeStatusList(v string) string {
 func (f *issueFlags) listQuery() string {
 	q := url.Values{}
 	for k, v := range map[string]string{"status": f.status, "priority": f.priority, "level": f.level, "assignee": f.assignee,
-		"label": f.label, "deadline_before": f.before, "deadline_after": f.after, "sort": f.sortBy, "epic": f.epic, "kind": f.kind, "parent": f.parent,
+		"reviewer": f.reviewer, "label": f.label, "deadline_before": f.before, "deadline_after": f.after, "sort": f.sortBy, "epic": f.epic, "kind": f.kind, "parent": f.parent,
 		"limit": f.limit, "cursor": f.cursor} {
 		if v != "" {
 			q.Set(k, v)
@@ -197,7 +198,7 @@ func (f *issueFlags) issueObject(cascade bool) (json.RawMessage, error) {
 		f.desc, f.set["description"] = string(b), true
 	}
 	for key, v := range map[string]string{"title": f.title, "description": f.desc, "status": f.status,
-		"assignee": f.assignee, "deadline": f.deadline, "parent": f.parent, "epic": f.epic, "kind": f.kind} {
+		"assignee": f.assignee, "reviewer": f.reviewer, "deadline": f.deadline, "parent": f.parent, "epic": f.epic, "kind": f.kind} {
 		if f.set[key] {
 			obj[key] = v
 		}

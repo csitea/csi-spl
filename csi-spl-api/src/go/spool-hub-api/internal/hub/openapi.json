@@ -422,6 +422,10 @@
             "minimum": 1,
             "type": "integer"
           },
+          "reviewer": {
+            "description": "SPL-7177 (rdb 0347): the R7 seat that reviews the issue, an agent id or <ID>@<box>; \"\" = none. Set by the actions that queue an R7 seat; earlier reviewers are in the history.",
+            "type": "string"
+          },
           "status": {
             "enum": [
               "eval",
@@ -471,6 +475,7 @@
           "number",
           "parent",
           "priority",
+          "reviewer",
           "status",
           "task_id",
           "title",
@@ -564,6 +569,10 @@
             "maximum": 5,
             "minimum": 0,
             "type": "integer"
+          },
+          "reviewer": {
+            "description": "SPL-7177: an agent id or <ID>@<box> (not a member; the roster is not asked), \"\" clears; else 400 bad_reviewer",
+            "type": "string"
           },
           "status": {
             "type": "string"

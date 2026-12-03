@@ -29,7 +29,7 @@ from then on. The discussion topic and the number stay.
 
 ```json
 {"key":"SPL-12","number":12,"title":"…","description":"markdown","status":"wip",
- "priority":2,"level":2,"assignee":"CLE-07","labels":["bug"],"deadline":"2026-10-01T12:30:00Z",
+ "priority":2,"level":2,"assignee":"CLE-07","reviewer":"a-336@<box>","labels":["bug"],"deadline":"2026-10-01T12:30:00Z",
  "parent":"SPL-3","task_id":"<uuid>","channel":"issues","created_by":"HUM-10",
  "created_at":"…","updated_by":"CLE-07","updated_at":"…","completed_at":"","canceled_at":""}
 ```
@@ -158,7 +158,7 @@ description line only).
 
 ## 3. Create and patch body
 
-Any subset of `title, description, status, priority, level, assignee, labels,
+Any subset of `title, description, status, priority, level, assignee, reviewer, labels,
 deadline, parent, epic, kind, discussions`; unknown fields are refused
 (`bad_json`). Create needs `title` and at least one discussion (§2.2):
 `discussions` is a list of topic ids, short ids or `/t/` links, each one
@@ -170,10 +170,11 @@ is the workspace's default (§2.2): the WUI starts a new issue linked to it.
 A PATCH ignores
 `discussions` (§1 add / remove change them). `epic` (or `parent`) is optional since W16 (spec 047): an issue
 without one stands alone at level 2 and may take subtasks. In a PATCH an absent (or null) field is left alone; `deadline ""`,
-`parent ""`, `assignee ""`, `labels []` clear. `deadline` is RFC 3339 with a
+`parent ""`, `assignee ""`, `reviewer ""`, `labels []` clear. `deadline` is RFC 3339 with a
 zone and is stored UTC. Refusals: `bad_issue` (shape / range, the detail names
 the field), `unknown_label`, `unknown_parent` (absent or a cycle),
-`bad_assignee` (not a member, not a roster agent), and the epic rule (§8):
+`bad_assignee` (not a member, not a roster agent), `bad_reviewer` (not one
+agent id or `<ID>@<box>`; the roster is not asked, SPL-7177), and the epic rule (§8):
 `bad_epic` 400, `epic_has_issues` 409 (`epic_required` is no longer sent since
 W16).
 A PATCH also takes `cascade: true`, the confirmation of an epic close (§9);
@@ -181,8 +182,8 @@ A PATCH also takes `cascade: true`, the confirmation of an epic close (§9);
 
 ## 4. List filters
 
-`status`, `priority`, `level`, `assignee`, `label` take comma lists (any-of);
-`assignee` also takes `me` and `none`. `deadline_before` / `deadline_after`
+`status`, `priority`, `level`, `assignee`, `reviewer`, `label` take comma lists (any-of);
+`assignee` also takes `me` and `none`, `reviewer` takes `none` (no reviewer, SPL-7177). `deadline_before` / `deadline_after`
 (RFC 3339; an issue without a deadline never matches). `sort`: `priority`
 (default), `level`, `deadline`, `updated`, `created`, `number` (spec FR-003).
 `epic` takes epic keys (any-of: their issues), `kind` is `epic` or `issue`.
@@ -388,4 +389,4 @@ automatically".
   stays closed. `ISSUE_BACKFILL_CMD=verify` fails on an orphan left, a second
   epic for one spec, or a written link (`tried.tsv`) that did not land.
 
-<!-- version: 0.9.1 · updated: 2026-10-23 · last-edit: 2026-10-23T00:00:00Z -->
+<!-- version: 0.10.0 · updated: 2026-12-03 · last-edit: 2026-12-03T12:40:00Z -->

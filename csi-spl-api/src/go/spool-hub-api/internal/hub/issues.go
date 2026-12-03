@@ -48,6 +48,7 @@ type issueJSON struct {
 	Priority    int      `json:"priority"`
 	Level       int      `json:"level"`
 	Assignee    string   `json:"assignee"`
+	Reviewer    string   `json:"reviewer"` // SPL-7177, rdb 0347: the R7 seat; "" = none
 	Labels      []string `json:"labels"`
 	Deadline    string   `json:"deadline"`
 	Parent      string   `json:"parent"`
@@ -142,7 +143,7 @@ func toIssueJSON(i store.Issue, get issueGetter) issueJSON {
 		labels = []string{}
 	}
 	return issueJSON{Key: i.Key(), Number: i.Number, Title: i.Title, Description: i.Description, Status: i.Status,
-		Priority: i.Priority, Level: i.Level, Assignee: i.Assignee, Labels: labels, Deadline: optRFC(i.Deadline),
+		Priority: i.Priority, Level: i.Level, Assignee: i.Assignee, Reviewer: i.Reviewer, Labels: labels, Deadline: optRFC(i.Deadline),
 		Parent: parent, Kind: kind, Epic: epic, TaskID: i.TaskID, Channel: IssueChannel, CreatedBy: i.CreatedBy, CreatedAt: rfc(i.CreatedAt),
 		UpdatedBy: i.UpdatedBy, UpdatedAt: rfc(i.UpdatedAt), CompletedAt: optRFC(i.CompletedAt), CanceledAt: optRFC(i.CanceledAt)}
 }
@@ -160,6 +161,7 @@ type issueRequest struct {
 	Priority    *int      `json:"priority"`
 	Level       *int      `json:"level"`
 	Assignee    *string   `json:"assignee"`
+	Reviewer    *string   `json:"reviewer"` // SPL-7177: agent id or <ID>@<box>, "" clears; no roster check
 	Labels      *[]string `json:"labels"`
 	Deadline    *string   `json:"deadline"`
 	Parent      *string   `json:"parent"`
@@ -199,6 +201,13 @@ func (q issueRequest) patch() (store.IssuePatch, *issueErr) {
 	if q.Assignee != nil {
 		a := strings.TrimSpace(*q.Assignee)
 		p.Assignee = &a
+	}
+	if q.Reviewer != nil {
+		r := strings.TrimSpace(*q.Reviewer)
+		if !store.ValidIssueReviewer(r) {
+			return p, &issueErr{http.StatusBadRequest, "bad_reviewer", "reviewer must be an agent id, e.g. a-123 or a-123@<box>"}
+		}
+		p.Reviewer = &r
 	}
 	if q.Deadline != nil {
 		p.DeadlineSet = true
@@ -530,7 +539,8 @@ func (s *Server) fanoutIssue(ctx context.Context, tenant string, frame map[strin
 // issueFilter is the list query. Empty sets match everything.
 type issueFilter struct {
 	status, assignee, label map[string]bool
-	labelAll                bool // spec 097 T17: ?label_match=all needs every label; default any
+	reviewer                map[string]bool // SPL-7177; "none" reads as ""
+	labelAll                bool            // spec 097 T17: ?label_match=all needs every label; default any
 	priority, level         map[int]bool
 	before, after           *time.Time
 	sort, dir               string          // issues_page.go: the order and its direction
@@ -583,6 +593,15 @@ func csvSet(v string) map[string]bool {
 	return out
 }
 
+// noneAsEmpty reads the filter value "none" as the empty field.
+func noneAsEmpty(set map[string]bool) map[string]bool {
+	if set["none"] {
+		delete(set, "none")
+		set[""] = true
+	}
+	return set
+}
+
 func intSet(v string, max int) (map[int]bool, bool) {
 	out := map[int]bool{}
 	for p := range csvSet(v) {
@@ -595,9 +614,9 @@ func intSet(v string, max int) (map[int]bool, bool) {
 	return out, true
 }
 
-// parseIssueFilter reads ?status=&priority=&level=&assignee=&label=&label_match=
+// parseIssueFilter reads ?status=&priority=&level=&assignee=&reviewer=&label=&label_match=
 // &deadline_before=&deadline_after=&sort=&dir=&limit=&cursor=. assignee "me" is the caller,
-// "none" is unassigned.
+// "none" is unassigned; reviewer "none" is no reviewer.
 func parseIssueFilter(v map[string][]string, me string) (issueFilter, *issueErr) {
 	get := func(k string) string {
 		if len(v[k]) == 0 {
@@ -606,7 +625,7 @@ func parseIssueFilter(v map[string][]string, me string) (issueFilter, *issueErr)
 		return v[k][0]
 	}
 	f := issueFilter{status: csvSet(get("status")), label: csvSet(get("label")), assignee: map[string]bool{},
-		labelAll: get("label_match") == "all"}
+		reviewer: noneAsEmpty(csvSet(get("reviewer"))), labelAll: get("label_match") == "all"}
 	if lm := get("label_match"); lm != "" && lm != "any" && lm != "all" {
 		return f, badIssue("label_match must be any or all")
 	}
@@ -685,7 +704,8 @@ func (f issueFilter) match(i store.Issue, get issueGetter) bool {
 		}
 	}
 	if !allows(f.parent, i.Parent) || !allows(f.status, i.Status) || !allows(f.priority, i.Priority) ||
-		!allows(f.level, i.Level) || !allows(f.assignee, i.Assignee) || !f.labelsMatch(i.Labels) {
+		!allows(f.level, i.Level) || !allows(f.assignee, i.Assignee) || !allows(f.reviewer, i.Reviewer) ||
+		!f.labelsMatch(i.Labels) {
 		return false
 	}
 	if f.before != nil && (i.Deadline == nil || !i.Deadline.Before(*f.before)) {

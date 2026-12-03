@@ -71,6 +71,7 @@ Refined the same morning (binding where it differs from the first request):
 | prio | the number 1..5 | the owner's scale, 2026-09-26 (rdb 0054 + 0055); old 0 became 5. A new issue's prio when its create names none: [lane issue and docs](../../doc/md/lane-issue-and-docs.md) section 1.1b (SPL-4725) |
 | level | 1 epic / feature, 2 issue, 3 subtask | the row's place in the tree, derived by the hub (owner 2026-09-26, SPL-949, rdb 0056); was a 0..5 t-shirt estimate |
 | assignee | a member `HUM-*` or a roster agent, or nobody | an id nobody in the tenant can act on is refused |
+| reviewer | one agent id, bare or `<ID>@<box>`, or nobody | the R7 seat that reviews the issue's lane (SPL-7177, rdb 0347): [Reviewer](#reviewer-spl-7177) |
 | labels | the tenant's label catalogue (name + colour), <= 20 per issue | |
 | deadline | date AND time; stored UTC, shown in local time | a calendar + time control |
 | parent | another issue of the tenant | sub-issues; no cycles. UI next |
@@ -597,6 +598,40 @@ keeps the channel it was signed with, so a comment from before the move still
 reads `tasks` in the topic read's `env`; the stored channel, which the read
 door uses, is `issues`, and the WUI treats both as the issue channel.
 
+## Reviewer (SPL-7177)
+
+Owner HUM-10, csitea owner topic 283e1d2c, msg 42d8973b (answer A to poll
+673e4400): "Yes: add a reviewer field to every issue, set when the review is
+queued". The assignee is the lane that builds; the reviewer is the R7 seat
+that reviews it.
+
+- **Stored**: `issues.reviewer` (rdb 0347), NULL = none, read as `""`. One
+  agent id in the new grammar, bare (`a-336`) or `<ID>@<box>`
+  (`a-336@<box>`). A member `HUM-*`, a legacy id or a malformed box is
+  refused: `bad_reviewer` 400 at the hub, `issues_reviewer_check` in the
+  database.
+- **Never a roster check, never a fallback**: the id is stored as given. A
+  queued R7 seat is set before its agent announces, so an id no roster knows
+  yet is accepted; the hub never substitutes the caller or a desk for it (the
+  assignee's `bad_assignee` fallback to the placing desk is not repeated).
+- **Only the current one**: a new round's seat replaces the reviewer; every
+  earlier one is a `changed reviewer old -> new` row of the issue history
+  (rdb 0181's trigger, extended by 0347).
+- **Who sets it**: the actions that queue an R7 seat,
+  `do_spl_spawn_enqueue` with a review placement (a `SPAWN_PLACE` slug
+  ending in `-reviewer`, or a `-panel-seat` seat) and its review-seat GO path
+  (`SPL_SPAWN_REVIEW_SEAT_GO`), through `spool issue update --ref <KEY>
+  --reviewer <ID>@<box>`. That wiring is row 2 of SPL-7177's plan, the WUI
+  column row 3; this row ships the field.
+- **API** ([issues-v1](contracts/issues-v1.md) sections 2 to 4):
+  `reviewer` on every issue object, in the create and patch body (`""`
+  clears), and the list filter `reviewer=<id>,..|none`. `spool issue
+  create|update --reviewer <id>` and `spool issue list --reviewer <id>|none`;
+  the MCP `spool_issue` passes `issue.reviewer` and `query` through.
+- Tests: `internal/store/issue_reviewer_test.go` (memory and Postgres, and
+  the column's CHECK), `internal/hub/issue_reviewer_test.go`,
+  `cmd/spool/issue_test.go` (csi-spl-api/src/go/spool-hub-api).
+
 ## Data
 
 rdb `0047_issues.sql`: `issue_counters`, `issue_labels`, `issues`; RLS in the
@@ -658,4 +693,4 @@ Only the planned keys change; every other byte stays. A plan holding a key
 above the workspace's `last_number` is refused whole (exit 2, SPL-5073). Dry run unless
 `DRY_RUN=0`. Test: `csi-spl-orc/src/bash/tests/spl-issue-ref-rewrite.tst.sh`.
 
-<!-- version: 0.11.2 · updated: 2026-11-25 · last-edit: 2026-11-25T09:50:00Z -->
+<!-- version: 0.12.0 · updated: 2026-12-03 · last-edit: 2026-12-03T12:40:00Z -->

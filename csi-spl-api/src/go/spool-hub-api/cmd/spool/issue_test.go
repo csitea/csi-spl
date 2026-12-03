@@ -59,6 +59,11 @@ func TestParseIssueArgs(t *testing.T) {
 		{"unarchive", []string{"--as", "CLE-1", "--ref", "SPL-3", "--cascade"}, `{"op":"unarchive","as":"CLE-1","ref":"SPL-3","query":"cascade=1"}`},
 		{"archive", []string{"--as", "CLE-1"}, `error: --ref is required`},
 		{"frobnicate", []string{"--as", "CLE-1", "--ref", "SPL-3"}, `{"op":"frobnicate","as":"CLE-1","ref":"SPL-3"}`},
+		// SPL-7177: --reviewer sets, clears ("") and filters (none = no reviewer)
+		{"create", []string{"--as", "c-001", "--title", "T", "--epic", "SPL-1", "--reviewer", "a-336@box-a"},
+			`{"op":"create","as":"c-001","issue":{"epic":"SPL-1","reviewer":"a-336@box-a","title":"T"}}`},
+		{"update", []string{"--as", "c-001", "--ref", "SPL-3", "--reviewer", ""}, `{"op":"update","as":"c-001","ref":"SPL-3","issue":{"reviewer":""}}`},
+		{"list", []string{"--as", "c-001", "--reviewer", "a-336,none"}, `{"op":"list","as":"c-001","query":"reviewer=a-336%2Cnone"}`},
 		{"list", []string{"--nope"}, `error: bad flags`},
 	}
 	for _, c := range cases {

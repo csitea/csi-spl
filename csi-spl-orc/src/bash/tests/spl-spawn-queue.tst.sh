@@ -3003,11 +3003,30 @@ on pc do_spl_spawn_placed ASK_ID="$K1" PLACED_AS=c-347@sat LI_HUB_REVIEWER_CMD="
   pass "45d. CONTROL: a plain slug (queued, placed) and a -panel-seat (queued) write no reviewer" ||
   fail "45d. control: $(cat "$RV") | $(hubrow "$K1") | $(hubrow "$K2")"
 seat_clear; : >"$RV"
-out="$(rv45_q "$K1" r45-none-review)"
+out="$(rv45_q "$K1" r45-none-reviewer)"
 [[ ! -s "$RV" && "$(jq -r .state <<<"$(hubrow "$K1")")" == queued ]] &&
-  grep -q "WARN ask ${K1:0:8}: R7 seat agy:r45-none-review has no brief with an Issue: line here: no reviewer set" <<<"$out" &&
-  pass "45e. a -review seat whose brief has no Issue: line writes nothing, one WARN, still queued" ||
+  grep -q "WARN ask ${K1:0:8}: R7 seat agy:r45-none-reviewer has no brief with an Issue: line here: no reviewer set" <<<"$out" &&
+  pass "45e. a -reviewer seat whose brief has no Issue: line writes nothing, one WARN, still queued" ||
   fail "45e. no key: $(cat "$RV") | $(hubrow "$K1") | $out"
+# 45f. R7 review of 0224ad0cd0 (W1): a bare -review is mostly a language review
+# (38 of 40 dispatch briefs); placed after the R7 it would replace its reviewer
+seat_clear; : >"$RV"
+rv45_q "$K1" r45-notes-agy-i18n-review 'Issue: SPL-80' >/dev/null
+out="$(on pc do_spl_spawn_placed ASK_ID="$K1" PLACED_AS=a-348@sat LI_HUB_REVIEWER_CMD="$T/bin/reviewer" 2>&1)"
+[[ ! -s "$RV" && "$(jq -r .reason <<<"$(hubrow "$K1")")" == "placed: a-348@sat" ]] && ! grep -q 'reviewer' <<<"$out" &&
+  pass "45f. a language -review seat (agy-i18n-review), queued and placed, writes no reviewer" ||
+  fail "45f. i18n review: $(cat "$RV") | $(hubrow "$K1") | $out"
+# 45g. (W2): the live write is bounded: a stalled hub call is killed with its children
+s45=$SECONDS
+out="$(on pc 'stall() { sleep 47; echo late; }; spl_spawn_reviewer_bounded 1 stall; echo "rc=$?"' 2>&1)"
+sleep 0.3
+[[ "$out" == $'timed out after 1s\nrc=124' ]] && (( SECONDS - s45 <= 4 )) && ! pgrep -u "$(id -u)" -fx 'sleep 47' >/dev/null &&
+  pass "45g. spl_spawn_reviewer_bounded kills a stalled call and its children after LI_HUB_TIMEOUT: rc 124" ||
+  fail "45g. bounded: [$out] in $((SECONDS - s45))s, sleep 47 left: $(pgrep -u "$(id -u)" -fx 'sleep 47')"
+out="$(on pc 'quick() { echo ok; echo err >&2; return 3; }; spl_spawn_reviewer_bounded 5 quick; echo "rc=$?"' 2>&1)"
+[[ "$out" == $'ok\nerr\nrc=3' ]] &&
+  pass "45g. CONTROL: a call that ends in time keeps its output and its rc, no job notice" ||
+  fail "45g. control: [$out]"
 seat_clear
 
 echo

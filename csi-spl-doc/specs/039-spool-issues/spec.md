@@ -618,8 +618,8 @@ that reviews it.
   earlier one is a `changed reviewer old -> new` row of the issue history
   (rdb 0181's trigger, extended by 0347).
 - **Who sets it** (SPL-7202, row 2): an R7 seat, a `SPAWN_PLACE` slug
-  ending in `-reviewer`, `-r7` or `-review` (a `-panel-seat` is none: several
-  sit on one issue), sets the reviewer of the key on its brief's `Issue:`
+  ending in `-reviewer` or `-r7` (a bare `-review` is none: most are language
+  reviews; a `-panel-seat` is none: several sit on one issue), sets the reviewer of the key on its brief's `Issue:`
   line, through `spool issue update --ref <KEY> --reviewer <value>` from the
   lease's desk (`spl_spawn_reviewer_set`, `csi-spl-orc/src/bash/run/spl-spawn-placed.func.sh`):
   - `do_spl_spawn_enqueue` writes the seat's slug as a placeholder. The hub
@@ -628,7 +628,9 @@ that reviews it.
   - the placement (the placer's launch and `do_spl_spawn_placed`) writes the
     placed agent `<ID>@<box>`.
   - It never writes the desk and never clears: a refused or failed write is
-    one line, the reviewer stays, and the queue and the placement go on. A
+    one line, the reviewer stays, and the queue and the placement go on. The
+    live write is killed after `LI_HUB_TIMEOUT` (default 20) seconds, so a
+    stalled hub never stalls the placer's tick. A
     review FAIL changes nothing. A seat whose brief has no `Issue:` line sets
     nothing (one WARN).
   The WUI column is row 3; row 1 shipped the field.

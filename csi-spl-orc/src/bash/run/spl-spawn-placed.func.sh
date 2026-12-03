@@ -6,7 +6,7 @@
 # @description line moves up. The placer (do_spl_spawn_place) runs it itself
 # @description for a placement it launched; the orchestrator runs it after
 # @description placing one the placer handed to it. An R7 seat (a placement
-# @description slug ending in -reviewer, -r7 or -review) sets <ID>@<box> as the
+# @description slug ending in -reviewer or -r7) sets <ID>@<box> as the
 # @description reviewer of its brief's `Issue:` key (SPL-7202, spec 039).
 # @param ASK_ID (required) - the ask id, or its first 8 hex digits
 # @param PLACED_AS (required) - the new agent, <ID>@<box>
@@ -39,13 +39,16 @@ spl_spawn_placed_close() {  # ID BY AS
 # msg 42d8973b: "add a reviewer field to every issue, set when the review is
 # queued"): an R7 seat sets the reviewer of the issue its brief's `Issue:`
 # line names, the seat's slug at the enqueue and its agent <ID>@<box> once
-# placed. An R7 seat is a placement whose slug ends in -reviewer, -r7 or
-# -review (a panel seat is no R7 seat: several sit on one issue). Never the
+# placed. An R7 seat is a placement whose slug ends in -reviewer or -r7. A
+# bare -review is none: 38 of the 40 dispatch briefs ending -review with an
+# Issue: line were language reviews (agy-i18n-review, bg-review), and placed
+# after the R7 they would replace its reviewer (R7 review of 0224ad0cd0).
+# A panel seat is none either: several sit on one issue. Never the
 # desk, never a clear: a write the hub refuses (it takes agent ids only, so
 # the slug today, rc bad_reviewer) or a failed write is one line and the
 # reviewer stays as it was; the enqueue and the placement go on either way.
 spl_spawn_reviewer_seat() {  # PLACEMENT -> 0: an R7 seat
-  [[ "${1#*:}" =~ -(reviewer|r7|review)$ ]]
+  [[ "${1#*:}" =~ -(reviewer|r7)$ ]]
 }
 
 spl_spawn_reviewer_set() {  # ID PLACEMENT VALUE
@@ -70,16 +73,35 @@ spl_spawn_reviewer_set() {  # ID PLACEMENT VALUE
 # spl_spawn_reviewer_write KEY VALUE: `spool issue update --ref KEY --reviewer
 # VALUE` through the lease's desk, as spl_spawn_q_issue_get reads. The test
 # seam LI_HUB_REVIEWER_CMD <key> <value> stands in for the hub; under
-# SPOOL_TEST=1 without it nothing is written (rc 1).
+# SPOOL_TEST=1 without it nothing is written (rc 1). Either way the write
+# takes at most LI_HUB_TIMEOUT (default 20) seconds: the spool client has no
+# HTTP timeout, and a stalled hub would stall the placer's tick here.
 spl_spawn_reviewer_write() {  # KEY VALUE
   if [[ -n "${LI_HUB_REVIEWER_CMD:-}" ]]; then
     timeout "${LI_HUB_TIMEOUT:-20}" "$LI_HUB_REVIEWER_CMD" "$1" "$2" </dev/null
     return
   fi
   [[ "${SPOOL_TEST:-}" != 1 ]] || { echo "SPOOL_TEST=1: no hub write" >&2; return 1; }
-  (
-    declare -F spl_lane_issue_desk >/dev/null || source "$PROJ_PATH/src/bash/run/spl-lane-issue.func.sh"
-    spl_lane_issue_desk "${SPOOL_ROOT:-/var/spool-hub}" 0 >&2 || exit 1
-    RUN_STDOUT_IS_DATA=1 spl_desk_issue_run update --ref "$1" --reviewer "$2" </dev/null
-  )
+  spl_spawn_reviewer_bounded "${LI_HUB_TIMEOUT:-20}" spl_spawn_reviewer_hub "$1" "$2" </dev/null
+}
+
+spl_spawn_reviewer_hub() {  # KEY VALUE: the desk's `spool issue update`
+  declare -F spl_lane_issue_desk >/dev/null || source "$PROJ_PATH/src/bash/run/spl-lane-issue.func.sh"
+  spl_lane_issue_desk "${SPOOL_ROOT:-/var/spool-hub}" 0 >&2 || return 1
+  RUN_STDOUT_IS_DATA=1 spl_desk_issue_run update --ref "$1" --reviewer "$2"
+}
+
+# spl_spawn_reviewer_bounded SECONDS CMD...: CMD (a function too, which
+# timeout(1) cannot run) in its own process group, the whole group killed
+# after SECONDS: rc 124 and "timed out after <n>s". Timed out = the watchdog
+# ran its kill (rc 0), not "the watchdog is gone": it may still be exiting
+# when CMD's wait returns. Job notices go nowhere.
+spl_spawn_reviewer_bounded() {
+  local t="$1"; shift
+  ( exec 3>&2 2>/dev/null; set -m
+    ( "$@" ) 2>&3 3>&- & p=$!
+    ( sleep "$t"; kill -TERM -- "-$p" ) >/dev/null 3>&- </dev/null & w=$!
+    wait "$p"; rc=$?
+    kill -TERM -- "-$w"; wait "$w" && { echo "timed out after ${t}s" >&3; exit 124; }
+    exit "$rc" )
 }

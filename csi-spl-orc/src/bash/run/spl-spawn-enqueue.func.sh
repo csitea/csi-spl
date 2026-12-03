@@ -52,6 +52,11 @@
 # @description this placement's lane, which does not exist yet), so the lane
 # @description can /exit-clean without closing KEY. A failed card read leaves
 # @description the brief as it is, with one WARN line.
+# @description An R7 seat (a SPAWN_PLACE slug ending in -reviewer, -r7 or
+# @description -review) sets the reviewer of its brief's `Issue:` key to the
+# @description slug (SPL-7202, spec 039 section Reviewer); the placement sets
+# @description the agent <ID>@<box>. A refused write leaves the reviewer as it
+# @description was (one line) and the ask is queued anyway.
 # @param SPAWN_CLASS (required) - ci (a CI-red fix on trunk), refactor, bug or feature; no default, never guessed
 # @param SPAWN_URGENT (optional) - 1: a bug placed even over its band (owner-reported prd breakage; the dispatcher's call)
 # @param SPAWN_BYPASS (optional) - the owner message id (a UUID) that explicitly asked for this feature outside the bands; ONLY on the owner's ask, recorded and listed by do_spl_spawn_share. The owner's review-seat GO (SPL_SPAWN_REVIEW_SEAT_GO) also takes a review seat of class refactor or bug (SPL-3349), queued as a feature + bypass, the hub's one flag ahead of the bands (SPL-5638); unset on a review seat (a SPAWN_PLACE slug ending in -reviewer, or a -panel-seat panel seat since SPL-6834; no SPAWN_URGENT) it IS that GO (SPL-3762)
@@ -274,6 +279,10 @@ spl_spawn_q_enqueue() {  # ID BY PLACE CLASS URGENT(0|1) BYPASS_MSG
     spl_spawn_share_bypass_record "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$id" "$bymsg" "$by" "$(jq -r '.summary // ""' <<<"$row")" ||
       do_log "WARN the bypass of ask ${id:0:8} is not in the local bypass log" >&2
     do_log "INFO ask ${id:0:8} is a ${what}BYPASS on owner msg ${bymsg:0:8}: recorded, listed by do_spl_spawn_share${seat:+, placed ahead of the bands}" >&2
+  fi
+  if [[ -n "$place" ]]; then  # SPL-7202: an R7 seat's slug, the reviewer until it is placed
+    declare -F spl_spawn_reviewer_set >/dev/null || source "$PROJ_PATH/src/bash/run/spl-spawn-placed.func.sh"
+    spl_spawn_reviewer_set "$id" "$place" "${place#*:}"
   fi
   do_log "OK ask ${id:0:8} queued ($class${flag:+, $flag}): position $(jq -r '.position // 0' <<<"$row") of $(jq -r '.queue_len // 0' <<<"$row")${place:+, placement $place}" >&2
   printf '%s\n' "$row"

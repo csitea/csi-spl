@@ -166,6 +166,12 @@
 #      mark and on DISK (plain claude 94% >= 90%, seat 96% >= 95%, grok
 #      unknown past its mark, DISK 88% >= 85%; one pick per (vendor, seat));
 #      CONTROLS: a seat at 94% and a clean box place on sat
+#  45. SPL-7202 (spec 039 section Reviewer): an R7 seat (slug -reviewer, -r7,
+#      -review) sets its brief's Issue: key's reviewer to the slug at the
+#      enqueue and to <ID>@<box> once placed (do_spl_spawn_placed and the
+#      placer); the hub's bad_reviewer for the slug leaves it, the ask is
+#      queued anyway. CONTROLS: a plain slug and a -panel-seat write nothing,
+#      a seat with no Issue: line writes nothing and still queues
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -2959,6 +2965,49 @@ if ! grep -q "p24-paused" <<<"$out" && grep -q "p24-live" <<<"$out" && grep -q "
 else
   fail "24b. do_spl_spawn_queue paused output: $out"
 fi
+seat_clear
+
+# 45. SPL-7202: an R7 seat sets the reviewer of its Issue: key -----------------
+# the hub stub: one "<key> <value>" line per write; bad_reviewer for what is no agent id
+RV="$T/reviewer.log"
+printf '#!/usr/bin/env bash\necho "$1 $2" >>"%s"\n[[ "$2" =~ ^[a-z]-[0-9]{3,}(@[a-z0-9-]+)?$ ]] && exit 0\necho "hub refused: bad_reviewer (400): reviewer must be an agent id" >&2; exit 1\n' "$RV" >"$T/bin/reviewer"
+chmod +x "$T/bin/reviewer"
+rv45_q() {  # ASK SLUG [ISSUE-LINE]: brief SLUG (with ISSUE-LINE), queued as agy:SLUG
+  printf '# Lane brief: R7 reviewer, review only\nClass: bug\n%s\n%s\n' "${3:-}" "$ES" >"$T/briefs/$2.md"
+  put "$1" c-002@box-desk "dispatch-$2" "SPAWN REQUEST $2"
+  on pc do_spl_spawn_enqueue ASK_ID="$1" SPAWN_CLASS=bug SPAWN_PLACE="agy:$2" LI_HUB_REVIEWER_CMD="$T/bin/reviewer" 2>&1
+}
+seat_clear; : >"$RV"
+out="$(rv45_q "$K1" r45-fix-r7 'Issue: SPL-77')"
+[[ "$(jq -r .state <<<"$(hubrow "$K1")")" == queued ]] && grep -qx 'SPL-77 r45-fix-r7' "$RV" &&
+  grep -q "INFO ask ${K1:0:8}: the hub takes no reviewer 'r45-fix-r7' for SPL-77 (agent ids only): left as it is" <<<"$out" &&
+  pass "45a. an -r7 seat's enqueue writes its slug as SPL-77's reviewer; the hub's bad_reviewer leaves it, the ask is queued" ||
+  fail "45a. enqueue: $(cat "$RV") | $(hubrow "$K1") | $out"
+: >"$RV"
+out="$(on pc do_spl_spawn_placed ASK_ID="${K1:0:8}" PLACED_AS=a-345@sat LI_HUB_REVIEWER_CMD="$T/bin/reviewer" 2>&1)"
+[[ "$(jq -r .reason <<<"$(hubrow "$K1")")" == "placed: a-345@sat" ]] && [[ "$(cat "$RV")" == 'SPL-77 a-345@sat' ]] &&
+  grep -q "INFO ask ${K1:0:8}: SPL-77 reviewer set to a-345@sat (R7 seat agy:r45-fix-r7, SPL-7202)" <<<"$out" &&
+  pass "45b. do_spl_spawn_placed sets SPL-77's reviewer to the placed agent a-345@sat" ||
+  fail "45b. placed: $(cat "$RV") | $(hubrow "$K1") | $out"
+seat_clear; : >"$RV"
+rv45_q "$K1" r45-other-reviewer 'Issue: SPL-78' >/dev/null
+out="$(tick40 WINDOWS=1 LAUNCH_ID=a-346 LI_HUB_REVIEWER_CMD="$T/bin/reviewer")"
+[[ "$(jq -r .reason <<<"$(hubrow "$K1")")" == "placed: a-346@box-desk" ]] && grep -qx 'SPL-78 a-346@box-desk' "$RV" &&
+  pass "45c. the placer's launch of a -reviewer seat sets SPL-78's reviewer to a-346@box-desk" ||
+  fail "45c. placer: $(cat "$RV") | $(hubrow "$K1") | $out"
+seat_clear; : >"$RV"
+rv45_q "$K1" r45-plain-fix 'Issue: SPL-79' >/dev/null
+rv45_q "$K2" r45-x-panel-seat 'Issue: SPL-79' >/dev/null
+on pc do_spl_spawn_placed ASK_ID="$K1" PLACED_AS=c-347@sat LI_HUB_REVIEWER_CMD="$T/bin/reviewer" >/dev/null 2>&1
+[[ ! -s "$RV" && "$(jq -r .reason <<<"$(hubrow "$K1")")" == "placed: c-347@sat" && "$(jq -r .state <<<"$(hubrow "$K2")")" == queued ]] &&
+  pass "45d. CONTROL: a plain slug (queued, placed) and a -panel-seat (queued) write no reviewer" ||
+  fail "45d. control: $(cat "$RV") | $(hubrow "$K1") | $(hubrow "$K2")"
+seat_clear; : >"$RV"
+out="$(rv45_q "$K1" r45-none-review)"
+[[ ! -s "$RV" && "$(jq -r .state <<<"$(hubrow "$K1")")" == queued ]] &&
+  grep -q "WARN ask ${K1:0:8}: R7 seat agy:r45-none-review has no brief with an Issue: line here: no reviewer set" <<<"$out" &&
+  pass "45e. a -review seat whose brief has no Issue: line writes nothing, one WARN, still queued" ||
+  fail "45e. no key: $(cat "$RV") | $(hubrow "$K1") | $out"
 seat_clear
 
 echo

@@ -18,8 +18,14 @@
 #   watcher never stops them again for this pause; c-904 stopped, then its
 #   topic resumed -> continued (resume); c-905 stopped, its pid gone -> no
 #   signal, record `gone` (the restart path takes it).
+# R7 a-343 (FAIL on a810a72af6): c-902 has a linked worktree with an
+# unpushed commit while its push RUNS -> still only its CLI group (W1);
+# c-907 whose PAUSED note is out and c-906 that the minute run released
+# first are never stopped (W2); a failed SIGCONT of c-904's own group keeps
+# it `stopped` and the next pass continues it (W3).
 # RED CONTROL: the same file run on origin/master (no do_spl_paused_sigstop,
-# no drain hook) fails 1b..4b; output in the commit body.
+# no drain hook) fails; on a810a72af6 it fails 1b (W1), 7, 7b (W2) and 4b (W3);
+# output in the commit bodies.
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -40,14 +46,23 @@ proc() {  # PID PPID PGID START: one fake /proc/<pid>/stat (a comm with a space 
   mkdir -p "$T/proc/$1"
   printf '%s (cl aude) S %s %s %s 0 -1 0 0 0 0 0 0 0 0 20 0 1 0 %s 0 0\n' "$1" "$2" "$3" "$3" "$4" >"$T/proc/$1/stat"
 }
-for id in c-901 c-902 c-904 c-905; do brief "$id" $'# Lane\n\nAsk-Topic: '"$P"; done
+for id in c-901 c-902 c-904 c-905 c-906 c-907; do brief "$id" $'# Lane\n\nAsk-Topic: '"$P"; done
 brief c-903 $'# Lane\n\nAsk-Topic: '"$Q"
 brief c-001 $'# Orchestrator\n\nAsk-Topic: '"$P"
-for id in c-901 c-902 c-903 c-001 c-904 c-905; do printf '%s\tclaude\t%%1\t/opt\t20261130T000000Z\n' "$id"; done >"$SP/registry.tsv"
+# c-902: a linked worktree named for it, one commit not on any remote (R7 W1)
+git init -q --bare -b master "$T/origin.git"
+git clone -q "$T/origin.git" "$T/repo" 2>/dev/null
+gr() { git -C "$1" -c user.name=t -c user.email=t@example.com "${@:2}"; }
+gr "$T/repo" commit -q --allow-empty -m base && gr "$T/repo" push -q origin HEAD:master
+gr "$T/repo" worktree add -q -b c-902-br "$T/wt/c-902" master && gr "$T/wt/c-902" commit -q --allow-empty -m pushing
+{
+  for id in c-901 c-903 c-001 c-904 c-905 c-906 c-907; do printf '%s\tclaude\t%%1\t/opt\t20261130T000000Z\n' "$id"; done
+  printf 'c-902\tclaude\t%%1\t%s\t20261130T000000Z\n' "$T/wt/c-902"
+} >"$SP/registry.tsv"
 proc 5001 1 5001 111; proc 5002 5001 5001 112; proc 5003 5001 5003 113; proc 5004 5003 5003 114
 proc 6001 1 6001 115
 proc 5101 1 5101 121; proc 5102 5101 5102 122
-proc 5201 1 5201 131; proc 5301 1 5301 141
+proc 5201 1 5201 131; proc 5301 1 5301 141; proc 5601 1 5601 151; proc 5701 1 5701 161
 printf '%s\n' c-901 c-902 c-903 c-001 >"$T/lanes"
 awk '{ print $1 }' "$T/lanes" >"$T/windows"
 echo c-904 >>"$T/windows"; echo c-905 >>"$T/windows"
@@ -81,10 +96,11 @@ case "$1" in c-902) echo "its push is RUNNING (x/status)" ;; esac
 EOF_BUSY
 cat >"$T/bin/pids" <<'EOF_PIDS'
 #!/usr/bin/env bash
-case "$1" in c-901) echo 5001 ;; c-902) echo 5101 ;; c-904) echo 5201 ;; c-905) echo 5301 ;; c-903) echo 5401 ;; c-001) echo 5501 ;; esac
+case "$1" in c-901) echo 5001 ;; c-902) echo 5101 ;; c-904) echo 5201 ;; c-905) echo 5301 ;; c-906) echo 5601 ;; c-907) echo 5701 ;; c-903) echo 5401 ;; c-001) echo 5501 ;; esac
 EOF_PIDS
 cat >"$T/bin/kill" <<EOF_KILL
 #!/usr/bin/env bash
+if grep -qx "\$1 \$2" "$T/killfail" 2>/dev/null; then echo "killfail \$*" >>"$LOG"; exit 1; fi
 echo "kill \$*" >>"$LOG"
 EOF_KILL
 cat >"$T/bin/close" <<EOF_CLOSE
@@ -128,7 +144,7 @@ grep -vx c-904 "$T/windows" >"$T/w.tmp" && mv "$T/w.tmp" "$T/windows"
 grep -vx c-905 "$T/windows" >"$T/w.tmp" && mv "$T/w.tmp" "$T/windows"
 out="$(run DRY_RUN=0)"; rc=$?
 [[ "$(kills)" == "kill STOP 5001 5001|kill STOP 5003 5001|kill STOP 5101 5101" ]] &&
-  pass "1b SIGSTOP: c-901's CLI group and its tool command's group, c-902's CLI group only; nothing else" || fail "1b (rc $rc): $(kills) // $out"
+  pass "1b SIGSTOP: c-901's CLI group and its tool command's group; c-902 (worktree with an unpushed commit, push RUNNING) its CLI group only, never 5102 (R7 W1); nothing else" || fail "1b (rc $rc): $(kills) // $out"
 [[ "$(rec c-901)" == "stopped"$'\t'"5001"$'\t'"5001,5003"$'\t'"$P"$'\t'"$AT" ]] &&
   pass "1c lifetime/paused-sigstop: state, pid, groups, topic, paused_at" || fail "1c: $(cat "$SP/c-901/lifetime/paused-sigstop" 2>&1)"
 grep -q 'STOPPED c-902 .*group(s) 5101 (a push or pre-push runs: its group not frozen)' <<<"$out" &&
@@ -157,7 +173,11 @@ cont_b="$(grep -n '^kill CONT 5101 5101$' "$LOG" | cut -d: -f1)"; note_b="$(grep
 printf 'c-904\n' >"$T/lanes"; echo c-904 >>"$T/windows"
 : >"$LOG"; out="$(run DRY_RUN=0)"
 [[ "$(kills)" == "kill STOP 5201 5201" ]] && pass "4 c-904 stopped" || fail "4: $(kills) // $out"
-: >"$T/paused"; : >"$LOG"; out="$(run DRY_RUN=0)"
+: >"$T/paused"; echo "CONT 5201" >"$T/killfail"; : >"$LOG"; out="$(run DRY_RUN=0)"
+[[ -z "$(kills)" && "$(cut -f1 "$SP/c-904/lifetime/paused-sigstop")" == stopped ]] && grep -q '^killfail CONT 5201 5201$' "$LOG" &&
+  grep -q 'c-904: its own group 5201 did not continue: kept stopped' <<<"$out" &&
+  pass "4a a failed SIGCONT of the CLI's own group: kept stopped, said in the log (R7 W3)" || fail "4a: $(cat "$LOG") // $out"
+rm -f "$T/killfail"; : >"$LOG"; out="$(run DRY_RUN=0)"
 [[ "$(kills)" == "kill CONT 5201 5201" && "$(cut -f1 "$SP/c-904/lifetime/paused-sigstop")" == cont ]] &&
   grep -q 'CONTINUED c-904 (resume)' <<<"$out" && pass "4b Resume: the stopped lane gets SIGCONT, the record says cont" || fail "4b: $(kills) // $out"
 : >"$LOG"; out="$(SNIPPET=do_spl_paused_seats_free run DRY_RUN=1)"
@@ -168,6 +188,19 @@ printf 'stopped\t5301\t999\t5301\t%s\t%s\t%s\t\n' "$AT" "$P" "$AT" >"$SP/c-905/l
 : >"$LOG"; out="$(run DRY_RUN=0)"
 [[ -z "$(kills)" && "$(cut -f1 "$SP/c-905/lifetime/paused-sigstop")" == gone ]] && grep -q 'c-905: its stopped pid 5301 is gone' <<<"$out" &&
   pass "5 pid gone (start time differs): no signal, record gone" || fail "5: $(kills) // $out"
+
+# 7. R7 W2: a lane whose PAUSED note is out, or that the minute run released first, is never stopped
+echo "$P" >"$T/paused"; printf 'c-907\n' >"$T/lanes"; printf 'c-906\nc-907\n' >"$T/windows"
+mkdir -p "$T/state"; printf 'c-907\t%s\t%s\n' "$P" "$AT" >>"$T/state/noted.box-a"
+: >"$LOG"; out="$(run DRY_RUN=0)"
+[[ -z "$(kills)" && ! -e "$SP/c-907/lifetime/paused-sigstop" ]] && grep -q 'c-907: its PAUSED note is out: it drains, not stopped' <<<"$out" &&
+  pass "7 PAUSED note already sent: the watcher never stops the lane" || fail "7: $(kills) // $out"
+printf 'c-906\n' >"$T/lanes"
+: >"$LOG"; out="$(SNIPPET=do_spl_paused_seats_free run DRY_RUN=0 PAUSED_DRAIN_MAX_MIN=120)"
+[[ "$(cut -f1,6,7 "$SP/c-906/lifetime/paused-sigstop")" == "released"$'\t'"$P"$'\t'"$AT" ]] || fail "7a: $(cat "$SP/c-906/lifetime/paused-sigstop" 2>&1) // $out"
+printf 'c-906\n' >"$T/lanes"; printf 'c-906\n' >"$T/windows"
+: >"$LOG"; out="$(run DRY_RUN=0)"
+[[ -z "$(kills)" ]] && pass "7b the minute run released c-906 first: the watcher's later pass never stops it" || fail "7b: $(kills) // $out"
 
 # 6. bad knobs are refused
 out="$(run DRY_RUN=0 PAUSED_SIGSTOP_EVERY=0)"; rc=$?

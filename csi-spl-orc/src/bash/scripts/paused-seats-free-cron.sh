@@ -35,6 +35,7 @@ flock -n 9 || { say "OK another paused-seats-free run holds $lock"; exit 0; }
 if [ "${PAUSED_SIGSTOP_WATCH:-1}" = 1 ]; then
   slock="${PAUSED_SIGSTOP_LOCK:-${XDG_STATE_HOME:-$HOME/.local/state}/csi-spl/paused-sigstop.lock}"
   slog="${PAUSED_SIGSTOP_LOG:-${XDG_STATE_HOME:-$HOME/.local/state}/csi-spl/paused-sigstop.log}"
+  mkdir -p "$(dirname "$slock")" "$(dirname "$slog")"
   (
     exec 9>&- 8>"$slock" </dev/null >>"$slog" 2>&1
     flock -n 8 || exit 0

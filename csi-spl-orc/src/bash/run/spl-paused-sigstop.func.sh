@@ -75,7 +75,7 @@ spl_paused_sigstop_pass() {
       spl_paused_sigstop_seen "$root" "$id" "$topic" "$at" && continue
       v="$(spl_paused_seat_verdict "$root" "$row" "$live")"
       [[ "$v" == skip* ]] && continue
-      spl_paused_sigstop_locked "$id" spl_paused_sigstop_lane "$root" "$row" "$dry" "${v#drain$'\t'}"
+      spl_paused_sigstop_locked "$id" spl_paused_sigstop_lane "$root" "$row" "$dry"
     done < <(jq -c '.lanes[]' <<<"$json")
   fi
   spl_paused_sigcont_live "$root" "$dry" "$json"
@@ -105,47 +105,76 @@ spl_paused_sigstop_locked() {
   return "$rc"
 }
 
-# spl_paused_sigstop_lane ROOT ROW DRY WHY: SIGSTOP the lane's agent, record
+# spl_paused_sigstop_lane ROOT ROW DRY: SIGSTOP the lane's agent, record
 # it first (no record, no stop: an unrecorded stop would never continue).
 spl_paused_sigstop_lane() {
-  local root="$1" row="$2" dry="$3" why="$4" id topic at pid st groups g f only=""
+  local root="$1" row="$2" dry="$3" id topic at pid st groups g f only=""
   IFS=$'\t' read -r id topic at < <(jq -r '[.agent_id, .topic, (.topic_paused_at // "")] | @tsv' <<<"$row")
   spl_paused_sigstop_seen "$root" "$id" "$topic" "$at" && return 0
+  # the minute run sent its PAUSED note already: the lane drains, never stopped (R7 W2)
+  if spl_paused_seen noted "$id"$'\t'"$topic"$'\t'"$at"; then do_log "INFO $id: its PAUSED note is out: it drains, not stopped"; return 0; fi
   pid="$(spl_paused_sigstop_pid "$id")"
   [[ -n "$pid" ]] || { do_log "WARN $id: no agent process carries SPOOL_AGENT_ID=$id here: nothing to stop"; return 0; }
   st="$(spl_paused_proc_field "$pid" 20)"
-  spl_paused_seat_gate "${why#busy: }" && only=1
+  # the busy read itself (R7 W1): a lane with a worktree that is dirty or
+  # unpushed gets a git-count verdict, never the push or pre-push it runs
+  spl_paused_seat_gate "$(spl_paused_seat_busy "$root" "$id" "$(spl_archived_seat_worktree "$root" "$id")")" && only=1
   groups="$(spl_paused_sigstop_groups "$pid" "$only")"
   [[ -n "$st" && -n "$groups" ]] || { do_log "WARN $id: pid $pid has no readable stat: nothing stopped"; return 0; }
   if ((dry)); then do_log "WOULD SIGSTOP $id (topic ${topic:0:8}, paused $at): pid $pid, group(s) $groups"; return 0; fi
   f="$root/$id/lifetime/paused-sigstop"
-  if ! { printf 'stopped\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$pid" "$st" "$groups" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$topic" "$at" \
-    "${only:+gate in flight: CLI group only}" >"$f.tmp" && mv "$f.tmp" "$f"; } 2>/dev/null; then
+  if ! spl_paused_sigstop_write "$f" stopped "$pid" "$st" "$groups" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$topic" "$at" \
+    "${only:+gate in flight: CLI group only}"; then
     do_log "WARN $id: its record $f was not written: not stopped"; return 0
   fi
   for g in ${groups//,/ }; do spl_paused_signal STOP "$g" "$pid" || do_log "WARN $id: SIGSTOP of group $g failed"; done
   do_log "STOPPED $id (topic ${topic:0:8}, paused $at): pid $pid, group(s) $groups${only:+ (a push or pre-push runs: its group not frozen)}"
 }
 
-# spl_paused_sigcont ROOT ID WHY DRY: a lane this pause stopped continues
-# (WHY: drain, it saves and exits on its PAUSED note; resume, it carries on).
-# Its pid gone (or reused): the record says so, the restart path takes it.
+# spl_paused_sigcont ROOT ID WHY DRY [TOPIC AT]: a lane this pause stopped
+# continues (WHY: drain, it saves and exits on its PAUSED note; resume, it
+# carries on). Its pid gone (or reused): the record says so, the restart path
+# takes it. With TOPIC and AT (the drain) and no record of that pause yet, a
+# `released` record is written, so a watcher pass that comes later never
+# stops a lane already released to its drain or close (R7 W2). A failed
+# SIGCONT of the CLI's own group keeps `stopped` and returns 1: the next pass
+# tries again (R7 W3).
 spl_paused_sigcont() {
-  local root="$1" id="$2" why="$3" dry="${4:-0}" f state pid st groups ts topic at g now
+  local root="$1" id="$2" why="$3" dry="${4:-0}" ptopic="${5:-}" pat="${6:-}" f state pid st groups ts topic at g now own rc=0
   f="$root/$id/lifetime/paused-sigstop"
+  now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  state="$(cut -f1 "$f" 2>/dev/null)"
+  if [[ -n "$ptopic" && "$state" != stopped ]] && ! spl_paused_sigstop_seen "$root" "$id" "$ptopic" "$pat"; then
+    ((dry)) || spl_paused_sigstop_write "$f" released - - - "$now" "$ptopic" "$pat" "$why before any stop" ||
+      do_log "WARN $id: its released record $f was not written"
+    return 0
+  fi
   [[ -r "$f" ]] || return 0
   IFS=$'\t' read -r state pid st groups ts topic at _ <"$f"
   [[ "$state" == stopped ]] || return 0
   if ((dry)); then do_log "WOULD SIGCONT $id ($why): pid $pid, group(s) $groups"; return 0; fi
-  now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   if [[ "$(spl_paused_proc_field "$pid" 20)" != "$st" ]]; then
-    printf 'gone\t%s\t%s\t%s\t%s\t%s\t%s\tpid gone at %s %s\n' "$pid" "$st" "$groups" "$ts" "$topic" "$at" "$now" "$why" >"$f"
+    spl_paused_sigstop_write "$f" gone "$pid" "$st" "$groups" "$ts" "$topic" "$at" "pid gone at $now $why"
     do_log "INFO $id: its stopped pid $pid is gone: nothing to continue, the restart path takes it"; return 0
   fi
+  own="$(spl_paused_proc_field "$pid" 3)"
   groups="$(spl_paused_sigstop_union "$groups" "$(spl_paused_sigstop_groups "$pid" "")")"
-  for g in ${groups//,/ }; do spl_paused_signal CONT "$g" "$pid" || do_log "WARN $id: SIGCONT of group $g failed"; done
-  printf 'cont\t%s\t%s\t%s\t%s\t%s\t%s\t%s at %s\n' "$pid" "$st" "$groups" "$ts" "$topic" "$at" "$why" "$now" >"$f"
+  for g in ${groups//,/ }; do
+    spl_paused_signal CONT "$g" "$pid" && continue
+    do_log "WARN $id: SIGCONT of group $g failed"
+    [[ "$g" != "$own" ]] || rc=1
+  done
+  if ((rc)); then do_log "WARN $id: its own group $own did not continue: kept stopped, the next pass tries again"; return 1; fi
+  spl_paused_sigstop_write "$f" cont "$pid" "$st" "$groups" "$ts" "$topic" "$at" "$why at $now"
   do_log "CONTINUED $id ($why): pid $pid, group(s) $groups"
+}
+
+# spl_paused_sigstop_write FILE FIELDS..: the one-line record, atomically
+# (a temp file, then mv), so a reader outside the lock never sees half (R7 N2).
+spl_paused_sigstop_write() {
+  local f="$1"
+  shift
+  { (IFS=$'\t'; printf '%s\n' "$*") >"$f.tmp" && mv "$f.tmp" "$f"; } 2>/dev/null
 }
 
 # spl_paused_sigcont_live ROOT DRY JSON: every stopped lane whose topic is in
@@ -202,13 +231,15 @@ spl_paused_pgid_self() {
 }
 
 # spl_paused_descendant_groups ROOT PID -> the process group of every
-# descendant of PID (the ppid chain of ROOT/<n>/stat), one per line.
+# descendant of PID (the ppid chain of ROOT/<n>/stat), one per line. One awk,
+# no fork per process (R7 N3).
 spl_paused_descendant_groups() {
-  local root="$1" pid="$2" d s
+  local root="$1" pid="$2" d s n pp pg
   for d in "$root"/[0-9]*/stat; do
     { read -r s <"$d"; } 2>/dev/null || continue
-    s="${s##*) }"
-    printf '%s %s\n' "$(basename "$(dirname "$d")")" "$(awk '{ print $2, $3 }' <<<"$s")"
+    n="${d%/stat}" && n="${n##*/}"
+    read -r _ pp pg _ <<<"${s##*) }"
+    printf '%s %s %s\n' "$n" "$pp" "$pg"
   done | awk -v p="$pid" '{ par[$1] = $2; grp[$1] = $3 }
     END { for (c in par) { x = c; for (i = 0; i < 64 && x in par; i++) { x = par[x]; if (x == p) { print grp[c]; break } } } }'
 }
@@ -219,12 +250,14 @@ spl_paused_sigstop_union() {
 }
 
 # spl_paused_signal STOP|CONT PGID PID: the signal to the whole group, as the
-# owner of PID (the box user may not signal the agent user's processes).
+# owner of PID (the box user may not signal the agent user's processes). No
+# owner read (PID gone): no signal, rc 1 (R7 N1).
 spl_paused_signal() {
   local sig="$1" g="$2" pid="$3" u
   [[ "$g" =~ ^[0-9]+$ ]] && (( g > 1 )) || return 1
   if [[ -n "${PAUSED_SIGSTOP_KILL_CMD:-}" ]]; then $PAUSED_SIGSTOP_KILL_CMD "$sig" "$g" "$pid"; return; fi
   u="$(stat -c %U "${LEASE_PROC_ROOT:-/proc}/$pid" 2>/dev/null)"
-  if [[ -z "$u" || "$u" == "$(id -un)" ]]; then kill -s "$sig" -- "-$g" 2>/dev/null; return; fi
+  [[ -n "$u" ]] || return 1
+  if [[ "$u" == "$(id -un)" ]]; then kill -s "$sig" -- "-$g" 2>/dev/null; return; fi
   sudo -n -u "$u" kill -s "$sig" -- "-$g" </dev/null 2>/dev/null
 }

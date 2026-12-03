@@ -83,9 +83,10 @@ do_spl_paused_seats_free() {
     while IFS= read -r row; do
       [[ -n "$row" ]] || continue
       v="$(spl_paused_seat_verdict "$root" "$row" "$live")"
-      # a lane the Pause click stopped (do_spl_paused_sigstop) continues to save and exit
-      [[ "$v" == skip* ]] || spl_paused_sigstop_locked "$(jq -r .agent_id <<<"$row")" \
-        spl_paused_sigcont "$root" "$(jq -r .agent_id <<<"$row")" drain "$dry"
+      # a lane the Pause click stopped (do_spl_paused_sigstop) continues to save and
+      # exit; one not stopped yet is marked released, never stopped after this (R7 W2)
+      [[ "$v" == skip* ]] || spl_paused_sigstop_locked "$(jq -r .agent_id <<<"$row")" spl_paused_sigcont "$root" \
+        "$(jq -r .agent_id <<<"$row")" drain "$dry" "$(jq -r .topic <<<"$row")" "$(jq -r '.topic_paused_at // ""' <<<"$row")"
       case "$v" in
         skip*) do_log "INFO $(jq -r .agent_id <<<"$row"): ${v#skip$'\t'}" ;;
         free) n_free=$((n_free + 1)); spl_paused_seat_free "$root" "$row" "$dry" "" ;;

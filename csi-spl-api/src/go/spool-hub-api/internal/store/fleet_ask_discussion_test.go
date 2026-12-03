@@ -9,8 +9,10 @@ import (
 )
 
 // TestFleetsWithDiscussionAsks (spec 186 7.1.9 definition 4, SPL-7064): the
-// fleets holding an open or queued ask of a discussion; an acked, a closed
-// or an od ask, another discussion's and another workspace's never count.
+// fleets holding an open, queued or paused ask of a discussion (paused: a
+// queued ask parked by the topic's pause or archive, rdb 0346, SPL-7075);
+// an acked, a closed or an od ask, another discussion's and another
+// workspace's never count.
 func TestFleetsWithDiscussionAsks(t *testing.T) {
 	ctx := context.Background()
 	t0 := time.Date(2026, 12, 2, 15, 0, 0, 0, time.UTC)
@@ -43,6 +45,9 @@ func TestFleetsWithDiscussionAsks(t *testing.T) {
 			}
 			put(tid, "main", "orch", d)                       // open
 			op("west", put(tid, "west", "orch", d), AskQueue) // queued
+			parked := put(tid, "parked", "orch", d)
+			op("parked", parked, AskQueue)
+			op("parked", parked, AskPause)                    // paused with its topic
 			op("acked", put(tid, "acked", "orch", d), AskAck) // acked: not a discard's
 			op("done", put(tid, "done", "orch", d), AskDone)  // closed
 			put(tid, "pool", OdRole, d)                       // an od job
@@ -52,7 +57,7 @@ func TestFleetsWithDiscussionAsks(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if want := []string{"main", "west"}; !slices.Equal(got, want) {
+			if want := []string{"main", "parked", "west"}; !slices.Equal(got, want) {
 				t.Fatalf("fleets %v, want %v", got, want)
 			}
 			as, err := st.ListFleetAsks(ctx, tid, "west", "", false, t0.Add(2*time.Minute))
@@ -61,6 +66,12 @@ func TestFleetsWithDiscussionAsks(t *testing.T) {
 			}
 			if n := len(DiscardableAsks(as, d)); n != 1 {
 				t.Fatalf("west discardable %d, want 1", n)
+			}
+			if as, err = st.ListFleetAsks(ctx, tid, "parked", "", false, t0.Add(2*time.Minute)); err != nil {
+				t.Fatal(err)
+			}
+			if n := len(DiscardableAsks(as, d)); n != 1 {
+				t.Fatalf("parked discardable %d, want 1", n)
 			}
 			if got, err = ds.FleetsWithDiscussionAsks(ctx, tid, "dispatch-12345678"); err != nil || len(got) != 0 {
 				t.Fatalf("a non-uuid discussion: %v %v", got, err)

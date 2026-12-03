@@ -1075,8 +1075,9 @@ answer to form `2aa904ee` (msg `be784a9c`).
    `topic_archived`.
 4. **Discard** (hub built; same answer: as proposed).
    `PUT /v1/topics/{task_id}/discard`: first every ask of the operator
-   workspace whose discussion is the topic, in state open or queued and
-   not an OD pool job (`store.DiscardableAsks`, fleets from
+   workspace whose discussion is the topic, in state open, queued or
+   paused (a queued ask its topic's pause or archive parked, rdb 0346,
+   SPL-7075) and not an OD pool job (`store.DiscardableAsks`, fleets from
    `FleetsWithDiscussionAsks`), is declined with "discussion discarded by
    <by>" (an acked ask, held by its orchestrator, stays; one another
    writer closed first is skipped), then Close. `declined` counts them.
@@ -1180,6 +1181,7 @@ the shared part; the priority action, its route and its tests are 153's.
 | v0.9 | SPL-7082 | 7.1.8: Check report status replaces Analyse, its prompt read from a Qto doc (t1 `274e8b18`, msgs `6aa1f2b4`, `3edb96f3`, `4fe9c3fe`); its refusal key `feed.msg_menu.ai_prompt_missing` stays out of core, and blank starter headings refuse (R7) |
 | v0.10 | SPL-7064 | 7.1.9: Free up resources, Close lane, Close and Discard, one topic and bulk (msgs `2f513dab`, `cc8d190f`; form `2aa904ee`, answer `be784a9c`) |
 | v0.11 | SPL-7064 | 7.1.9: Discard declines the operator workspace's asks only for its own topic or its owner (R7 W1, a-144) |
+| v0.12 | SPL-7064 | 7.1.9: Discard declines a paused ask too (the queued ask its topic's pause or archive parks since rdb 0346, SPL-7075) |
 
 ### 10.1 Changes in v0.6
 

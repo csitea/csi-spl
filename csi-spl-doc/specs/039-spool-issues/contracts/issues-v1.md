@@ -72,7 +72,7 @@ A label: `{"id":"bug","name":"Bug","color":"#ff0000","created_by":"…","created
 row 6). The text comes with the single read `GET /v1/view/issues/{ref}`,
 which the WUI makes before it opens an issue, so an opened issue never shows
 a blank description. Everything else keeps the text: a live frame (§5), the
-agent list (§6), search (`type:issue` matches words in the description; a
+agent list (§6), search (`type:issue`, or an issue-only operator such as `status:wip scans`, matches words in the description; a
 plain query, which searches issues since SPL-7188, matches key and title and
 reads `ListIssueSheet`) and
 the hours export. Postgres reads the narrow projection

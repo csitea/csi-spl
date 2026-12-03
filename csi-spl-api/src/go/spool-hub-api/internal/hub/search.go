@@ -824,9 +824,10 @@ func (s *Server) eventEntities(ctx context.Context, sq store.SearchQuery, add en
 // read, newest number first; an issue's name is its key and title. A plain
 // query (a default section, SPL-7188) matches the key and title only and
 // reads the list without descriptions where the store has it (P5-06: up to
-// 0.9 MB detoasted per read); type:issue also matches the description.
+// 0.9 MB detoasted per read); type:issue, or a query whose operators narrow
+// it to issues alone ("status:wip scans"), also matches the description.
 func issueEntities(ctx context.Context, is store.Issues, tenant string, q *search.Query, sq store.SearchQuery, add entityAdd) error {
-	list, withDesc := is.ListIssues, q.Explicit
+	list, withDesc := is.ListIssues, q.Explicit || q.IssuesOnly()
 	if ss, ok := is.(issueSheetStore); ok && !withDesc {
 		list = ss.ListIssueSheet
 	}

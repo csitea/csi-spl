@@ -317,6 +317,15 @@ type Query struct {
 	Relay bool
 }
 
+// IssuesOnly reports a query that searches issues and nothing else:
+// type:issue, or an issue-field operator that narrowed the sections to
+// issues ("status:wip scans", grammar 1.2). Such a query also matches the
+// issue description; a plain query, where issue is one default section of
+// many (SPL-7188), matches the key and title only.
+func (q *Query) IssuesOnly() bool {
+	return len(q.Types) == 1 && q.Types[0] == TypeIssue
+}
+
 // ---- tokenizer ------------------------------------------------------------------
 
 type tokKind int

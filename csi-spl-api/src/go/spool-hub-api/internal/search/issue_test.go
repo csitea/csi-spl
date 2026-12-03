@@ -86,3 +86,22 @@ func TestIssueGrammar(t *testing.T) {
 		t.Error("status: with no workflow wired must refuse")
 	}
 }
+
+// IssuesOnly decides whether issueEntities reads descriptions (SPL-7188 R7 W1):
+// type:issue or an issue-only operator yes, a plain query (issue among the
+// default sections) or an operator-only query no.
+func TestIssuesOnly(t *testing.T) {
+	issueFixture(t)
+	for q, want := range map[string]bool{
+		"type:issue": true, "type:issue scans": true, "status:wip": true, "status:wip scans": true,
+		"scans": false, "idle:30d": false, "type:issue,message scans": false,
+	} {
+		p, err := Parse(q, now)
+		if err != nil {
+			t.Fatalf("%q: %v", q, err)
+		}
+		if got := p.IssuesOnly(); got != want {
+			t.Errorf("%q: IssuesOnly %v want %v (types %v)", q, got, want, p.Types)
+		}
+	}
+}

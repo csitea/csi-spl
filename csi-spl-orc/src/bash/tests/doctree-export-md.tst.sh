@@ -71,6 +71,11 @@
 #      link off the layout, to another page's folder, or to a missing file is
 #      refused before any spool call, the FATAL naming it. Red on the old
 #      split/import: no asset-put call, nothing written back
+#  23. CSI-152: an imported wiki page (its root's
+#      attrs.wiki.wiki_all_heading_levels) exports with those levels as its
+#      heading marks, the k-th heading outside fences the k-th level; a
+#      heading past the list, a doc without the list and a list with a level
+#      outside 1..6 export as before. Red on the old compose: one level down
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -709,5 +714,45 @@ for bad in '../img/a.png|is not bad.assets/NN-name.ext' 'other.assets/01-a.png|i
     pass "SPL-2201: import refuses the picture '${bad%%|*}', no spool call" ||
     fail "SPL-2201 refuse '${bad%%|*}' (rc=$rc): $(cat "$T/o") / calls: $(cat "$T/calls")"
 done
+
+# --- 23. CSI-152: an imported wiki page gets its wiki heading levels back --------------------------
+# a root with attrs.wiki.wiki_all_heading_levels: the k-th heading outside
+# fences takes the k-th level; a heading past the list (a section the import
+# added) and a doc without the list export as before (one level down)
+cat >"$T/export23.md" <<'EOF_MD'
+Before the sections.
+
+# Alpha
+
+Text.
+
+```md
+# not a heading
+```
+
+## Beta
+
+### Gamma
+
+#### Delta
+
+# Added later
+EOF_MD
+printf '{"title":"Wiki page"}' >"$T/head23.json"
+for c in levels:'{"wiki":{"wiki_all_heading_levels":[1,3,5,2]}}' none:'{}' bad:'{"wiki":{"wiki_all_heading_levels":[2,7]}}'; do
+  python3 -c 'import json,sys; json.dump({"items": [{"id": "r", "attrs": json.loads(sys.argv[2])}] + [{"id": i, "parent": "r", "title": t, "attrs": {"numbered": False}} for i, t in (("a", "Alpha"), ("b", "Beta"), ("g", "Gamma"), ("d", "Delta"), ("l", "Added later"))]}, open(sys.argv[1], "w"))' \
+    "$T/read23.${c%%:*}.json" "${c#*:}"
+  python3 "$PROJ_ROOT/src/bash/run/spl-doctree-md.py" compose "$T/head23.json" "$T/read23.${c%%:*}.json" "$T/export23.md" d1 t1 >"$T/out23.${c%%:*}.md" 2>&1
+done
+grep -E '^#{1,6} ' "$T/out23.levels.md" >"$T/heads23.levels"
+printf '%s\n' '# Wiki page' '# Alpha' '# not a heading' '### Beta' '##### Gamma' '## Delta' '## Added later' >"$T/want23.levels"
+cmp -s "$T/heads23.levels" "$T/want23.levels" && grep -qx '<a id="ws-doc-g"></a>' "$T/out23.levels.md" &&
+  pass "CSI-152: the stored wiki levels [1,3,5,2] are the heading marks; a fenced '#' and a heading past the list keep today's form" ||
+  fail "CSI-152 levels: $(diff "$T/want23.levels" "$T/heads23.levels")"
+grep -E '^#{1,6} ' "$T/out23.none.md" >"$T/heads23.none"
+printf '%s\n' '# Wiki page' '## Alpha' '# not a heading' '### Beta' '#### Gamma' '##### Delta' '## Added later' >"$T/want23.none"
+cmp -s "$T/heads23.none" "$T/want23.none" && cmp -s "$T/out23.none.md" "$T/out23.bad.md" &&
+  pass "CSI-152: a doc without the levels, or with a level outside 1..6, exports as before (one level down)" ||
+  fail "CSI-152 no levels: $(diff "$T/want23.none" "$T/heads23.none"; diff "$T/out23.none.md" "$T/out23.bad.md")"
 
 [[ $fails -eq 0 ]] && echo "ALL PASS" || { echo "$fails FAILED"; exit 1; }

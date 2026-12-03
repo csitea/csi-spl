@@ -49,7 +49,12 @@ never by hand. Five verbs:
       added here when an older spool left it out) with every heading one
       level down (outside code fences), so the sections are '##' under the
       page's '#'. A root with attrs.no_title gets no title line, and with
-      attrs.h1_sections its headings stay as exported ('#'). It ends as
+      attrs.h1_sections its headings stay as exported ('#'). An imported
+      wiki page (its root's attrs.wiki.wiki_all_heading_levels, a list of
+      levels 1..6, CSI-152) gets its wiki heading levels back instead: the
+      k-th heading outside fences is written with the k-th level's '#'s; a
+      heading past the list, or a root without a valid list, is shifted as
+      above. It ends as
       the md did (SPL-1900): the last section's trailing blank lines, or
       no final newline (attrs.tight_end), come from the read, since the
       export reaches compose with its trailing newlines cut; one newline
@@ -351,6 +356,16 @@ def anchored(lines, items):
     return out
 
 
+def wiki_levels(root):
+    """The wiki's heading levels an imported wiki page keeps on its root
+    (attrs.wiki.wiki_all_heading_levels, CSI-147), one per heading in page
+    order; [] when the root has none or one is not a level 1..6 (CSI-152)."""
+    wiki = (root.get("attrs") or {}).get("wiki")
+    got = wiki.get("wiki_all_heading_levels") if isinstance(wiki, dict) else None
+    ok = isinstance(got, list) and all(type(n) is int and 1 <= n <= 6 for n in got)
+    return got if ok else []
+
+
 def compose(head_path, root_path, export_path, doc, workspace):
     head = json.load(open(head_path, encoding="utf-8"))
     items = json.load(open(root_path, encoding="utf-8")).get("items") or []
@@ -370,14 +385,15 @@ def compose(head_path, root_path, export_path, doc, workspace):
     pre = "\n".join(lines[:cut]).strip() or (root.get("body") or "").strip()
     out, fences = [], Fences()
     keep = (root.get("attrs") or {}).get("h1_sections") is True
+    levels, k = wiki_levels(root), 0
     for line in anchored(lines[cut:], items):
-        down = (
-            not keep
-            and not fences.inside(line)
-            and HEAD.match(line)
-            and not line.startswith("######")
-        )
-        out.append("#" + line if down else line)
+        m = None if fences.inside(line) else HEAD.match(line)
+        if m and k < len(levels):
+            out.append("#" * levels[k] + " " + m.group(2))
+        else:
+            down = not keep and m and not line.startswith("######")
+            out.append("#" + line if down else line)
+        k += 1 if m else 0
     parts = []
     fm = (root.get("attrs") or {}).get("front_matter")
     if isinstance(fm, str):

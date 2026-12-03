@@ -18,7 +18,9 @@
 # @description the preamble, the root's body before section 1, SPL-1612), and
 # @description composes: front matter, title, generated-from line (naming the
 # @description doc and its workspace, `system` for a "repo" row), preamble,
-# @description the sections one heading level down, each heading after its
+# @description the sections one heading level down (an imported wiki page:
+# @description the levels its root keeps in attrs.wiki.wiki_all_heading_levels,
+# @description CSI-152), each heading after its
 # @description section anchor line `<a id="ws-doc-<item id>"></a>` (spec 138 G4:
 # @description the WUI's section link lands in the md too; the import drops
 # @description it). The doc's pictures (its root's attrs.assets, spec 137

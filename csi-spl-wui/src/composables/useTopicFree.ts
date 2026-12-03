@@ -9,7 +9,7 @@
 import { useSpoolApi } from '~/composables/useSpoolApi'
 import { useTopicBulkNotice } from '~/composables/useTopicBulkNotice'
 import { noteError } from '~/composables/errorJournal.mjs'
-import { closeDoneKey, freeDoneKey, freeErrorKey } from '~/utils/topic-free.mjs'
+import { closeDoneKey, freeDoneKey, freeErrorKey } from '~/utils/topic-free-notice.mjs'
 import { confirmTopicClose, type TopicCloseAct } from '~/composables/useTopicCloseAsk'
 import { useMessageEdit } from '~/composables/useMessageEdit'
 
@@ -18,8 +18,12 @@ import { useMessageEdit } from '~/composables/useMessageEdit'
  * one request (api.closeTopic); the topic is archived, so its opening card
  * (msgId) leaves the lists as after Archive.
  */
+let cards = 0
+
 export function useTopicFree(taskId: () => string, msgId: () => string = () => '') {
   const api = useSpoolApi()
+  /* this card's name on a Close / Discard ask: the card mounts the confirm (one card may render twice) */
+  const where = `card-${++cards}`
   const { tell } = useTopicBulkNotice()
   const busy = ref(false)
   async function run(scope: 'all' | 'lanes'): Promise<boolean> {
@@ -42,7 +46,7 @@ export function useTopicFree(taskId: () => string, msgId: () => string = () => '
   const { dropEverywhere } = useMessageEdit()
   async function close(act: TopicCloseAct): Promise<boolean> {
     const id = taskId()
-    if (!id || busy.value || !(await confirmTopicClose(act, 1))) return false
+    if (!id || busy.value || !(await confirmTopicClose(act, 1, where))) return false
     busy.value = true
     try {
       await api.closeTopic(id, act, msgId())
@@ -58,5 +62,5 @@ export function useTopicFree(taskId: () => string, msgId: () => string = () => '
       busy.value = false
     }
   }
-  return { busy, run, close }
+  return { busy, run, close, where }
 }

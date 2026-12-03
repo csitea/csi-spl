@@ -11,6 +11,9 @@
 # @description in that workspace (lane_op agent_invites_drop); it refuses any
 # @description other box. Channel history and agent_seats stay.
 # @description agent-id-retire.sh runs it (step 4) as the desk user.
+# @description A test/readiness desk (spl_desk_test_tenant) is skipped: its
+# @description workspace is deleted by its run, and the hub answers its dial
+# @description with 404 (dev 2026-11-30..12-03, SPL-7184).
 # @description Dry run unless DRY_RUN=0: one PLAN line per desk.
 # @param DROP_AGENT_ID (required) - the retired agent id, e.g. c-873
 # @param DESK_BOX (optional) - the desk box id, default spl_desk_box_default
@@ -54,6 +57,7 @@ _spl_aid_env() {
   for d in "$root"/desk/${DESK_TENANT:-*}/"$box"; do
     [[ -d "$d/keys" ]] || continue
     t="${d%/*}"; t="${t##*/}"
+    spl_desk_test_tenant "$t" && continue
     if ((dry)); then do_log "PLAN invites $env/$t/$box drop $id"; continue; fi
     _spl_aid_desk "$env" "$t" "$box" "$id" "$d" || rc=2
   done

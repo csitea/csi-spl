@@ -16,6 +16,11 @@
 # @description stranded socket is the sidecar's own session probe's job). A seat
 # @description muted by hand (.no-poke) stays muted, except an orchestrator or
 # @description dispatcher seat (lease.conf), which is un-muted on every pass.
+# @description A test or readiness workspace's desk (spl_desk_test_tenant: the
+# @description throwaway ids rdy-<8 hex>, e2e-<6+> and seed-<name>) is skipped
+# @description with one SKIP line: its run seats it for its own length, and
+# @description the reconcile kept two dev rdy- desks up for 3 days after their
+# @description workspaces were deleted (SPL-7184).
 # @description Prints one line per tenant. Dry run unless DRY_RUN=0.
 # @param ENV (required) - dev or prd
 # @param DESK_BOX (optional) - default box-desk
@@ -37,6 +42,7 @@ do_spl_desk_up_tenants() {
     dir="${dir%"$box"/spool}"; t="${dir%/}"; t="${t##*/}"
     [[ "$t" =~ ^[a-z0-9][a-z0-9-]{0,31}$ && -d "$dir$box/spool" ]] || continue
     [[ "$skip" == *" $t "* ]] && continue
+    spl_desk_test_tenant "$t" && { do_log "SKIP $t: test/readiness desk"; continue; }
     # SPL-4699: a desk do_spl_desk_move gave to another user is that user's
     # (a stub under this root must not be seated, keyed or offered a pin)
     if mv="$(spl_desk_moved_to "$t" "$box")"; then

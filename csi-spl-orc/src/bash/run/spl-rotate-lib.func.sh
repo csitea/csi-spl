@@ -9,6 +9,8 @@
 #   spl_rotate_role_vendor [FAMILY]         ROTATE_ROLE_VENDOR: the role successor's vendor (claude|grok; agy for dispatch), guarded
 #   spl_rotate_grok_out                     why grok is out: the newest watchdog verdict of all grok seats is its limit (SPL-1820, SPL-2555)
 #   spl_rotate_claude_out                   why claude cannot act: no CLI, its newest verdict a limit, a silent lease (SPL-1869)
+#   spl_rotate_limit_record KIND ID DIALOG  a SPAWN stopped on KIND's limit dialog: lane-rotate/limit.<KIND> (SPL-4590, SPL-7073)
+#   spl_rotate_limit_recorded KIND [FRESH]  that record while fresh and not lifted; the lane and dispatch rotations read it
 #   spl_rotate_grok_why                     why grok cannot take a role seat (lane-mix, its limit, the lease); nothing = it can
 #   spl_rotate_agy_why                      why agy cannot take a dispatch seat (lane-mix: CLI, sign-in, limit; the lease) (SPL-3395)
 #   spl_rotate_vendor_id ID                 the seat id the successor's vendor gives it (SPL-1685), when it differs
@@ -477,6 +479,60 @@ spl_rotate_limit_since() {
   [[ -n "$hit" ]] || return 0
   hit="${hit#HIT S2 }" id="$(basename "$(dirname "$bestf")")"
   echo "$id S2 ${hit%% *} $(( ($(date +%s) - best) / 60 ))m ago: ${hit#* }"
+  return 0
+}
+
+# The limit a SPAWN of this box met on its own new session, for the readers
+# no watchdog verdict reaches yet: one file per vendor, <lease dir>/lane-rotate/
+# limit.<KIND>, written by the lane rotation (SPL-4590) and the dispatch
+# rotation (SPL-7073: 20261202T1445Z-master stopped on claude's 'usage limit'
+# dialog, and 51 s later the same run's failover refresh spawned claude onto
+# it, a second FAIL SPAWN and ask) and read by both.
+spl_rotate_limit_dir() {
+  echo "${ROTATE_LANE_DIR:-${LEASE_DIR:-${SPOOL_ROOT:-/var/spool-hub}/dispatch}/lane-rotate}"
+}
+
+# spl_rotate_limit_record KIND ID DIALOG: a SPAWN of ID stopped on KIND's
+# limit dialog (usage limit, grok weekly limit): "<epoch> <id> <dialog>" in
+# limit.<KIND>; any other dialog records nothing. SPL-4590,
+# 20261030T0555Z-lane-g-523: no grok seat of that box had an S2 limit verdict
+# (the old session still ran and wrote clean ones), so the readers saw nothing
+# and every ROTATE_LANE_RETRY spawned and failed again until the reset.
+spl_rotate_limit_record() {
+  local dir
+  case "$3" in 'grok weekly limit'|'usage limit') ;; *) return 0 ;; esac
+  dir="$(spl_rotate_limit_dir)"
+  mkdir -p "$dir" 2>/dev/null || true
+  echo "$(date +%s) $2 $3" > "$dir/limit.$1" 2>/dev/null || true
+  return 0
+}
+
+# spl_rotate_limit_recorded KIND [FRESH]: "<kind> is on its limit until <UTC>
+# (<id> SPAWN stopped on a '<dialog>' dialog <n>m ago)" for a record under
+# FRESH seconds old (default: claude ROTATE_CLAUDE_LIMIT_FRESH 21600, grok
+# ROTATE_GROK_LIMIT_FRESH 604800, else LANE_MIX_LIMIT_FRESH 21600) and not
+# lifted (spl_lane_rotate_limit_lifted, when the lane rotation is loaded: a
+# KIND seat started after the record runs clean); nothing otherwise. A spent
+# record is removed (DRY_RUN=0).
+spl_rotate_limit_recorded() {
+  local f t="" who="" dialog="" now fresh="${2:-}"
+  f="$(spl_rotate_limit_dir)/limit.$1"
+  [[ -s "$f" ]] || return 0
+  if [[ -z "$fresh" ]]; then
+    case "$1" in
+      claude) fresh="${ROTATE_CLAUDE_LIMIT_FRESH:-21600}" ;;
+      grok) fresh="${ROTATE_GROK_LIMIT_FRESH:-604800}" ;;
+      *) fresh="${LANE_MIX_LIMIT_FRESH:-21600}" ;;
+    esac
+  fi
+  read -r t who dialog < "$f" || true
+  now="$(date +%s)"
+  if [[ ! "$t" =~ ^[0-9]+$ ]] || (( now - t > fresh )) ||
+     { declare -F spl_lane_rotate_limit_lifted >/dev/null && spl_lane_rotate_limit_lifted "$1" "$t"; }; then
+    [[ "${DRY_RUN:-1}" == 1 ]] || rm -f "$f" 2>/dev/null || true
+    return 0
+  fi
+  echo "$1 is on its limit until $(date -u -d "@$(( t + fresh ))" +%FT%TZ) ($who SPAWN stopped on a '$dialog' dialog $(( (now - t) / 60 ))m ago)"
   return 0
 }
 

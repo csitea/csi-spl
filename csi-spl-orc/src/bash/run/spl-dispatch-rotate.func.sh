@@ -372,10 +372,11 @@ spl_disp_standby_say() {
 }
 
 # spl_disp_standby_one RID ROLE ID PID WHY [DECIDED]: one out seat replaced;
-# the guard picking the same dead vendor = no replacement, the reason logged.
+# the guard picking the same dead vendor = no replacement, the reason logged;
+# so is a vendor whose limit a SPAWN of this box met (spl_rotate_limit_recorded).
 # DECIDED=1: the caller asked the guard already (ROTATE_KIND, ROTATE_VENDOR_AT).
 spl_disp_standby_one() {
-  local rid="$1" role="$2" id="$3" pid="$4" why="$5" was pane new rc=0
+  local rid="$1" role="$2" id="$3" pid="$4" why="$5" was pane new rec rc=0
   was="$(spl_disp_seat_vendor "$id")"
   if [[ "${6:-0}" != 1 ]]; then
     ROTATE_VENDOR_AT="$(date +%s)"
@@ -383,6 +384,11 @@ spl_disp_standby_one() {
   fi
   if [[ "$ROTATE_KIND" == "$was" ]]; then
     spl_disp_standby_say "$rid" "$id ($was) is out ($why), but its successor would be $was too ($ROTATE_VENDOR_WHY): no replacement"
+    return 0
+  fi
+  rec="$(spl_rotate_limit_recorded "$ROTATE_KIND")"
+  if [[ -n "$rec" ]]; then
+    spl_disp_standby_say "$rid" "$id ($was) is out ($why), but its successor would be $ROTATE_KIND, and $rec: no replacement"
     return 0
   fi
   pane="$(spl_rotate_pane_of_pid "$pid")"
@@ -449,14 +455,23 @@ spl_disp_standby_refresh() {
 # names its own vendor; another vendor = the standby swap (spl_disp_standby_one,
 # its seat switch). Its own vendor unasked restarted g-002 on grok's weekly
 # limit while the guard said claude (box 1 2026-11-04 13:46:27Z FAIL SPAWN).
+# A vendor whose limit dialog a SPAWN of this box met (spl_rotate_limit_recorded)
+# is not spawned again: STANDBY SKIP, no spawn, no ask (SPL-7073).
 spl_disp_standby_refresh_one() {
-  local rid="$1" role="$2" id="$3" pid="$4" pane="$5" age="$6" rc=0 was
+  local rid="$1" role="$2" id="$3" pid="$4" pane="$5" age="$6" rc=0 was rec
   was="$(spl_disp_seat_vendor "$id")"
   ROTATE_VENDOR_AT="$(date +%s)"
   spl_disp_vendor "$id"
   if [[ "$ROTATE_KIND" != "$was" ]]; then
     spl_disp_standby_one "$rid" "$role" "$id" "$pid" "due at ${age}s, and the guard gives $ROTATE_KIND, not $was ($ROTATE_VENDOR_WHY)" 1
     return $?
+  fi
+  # SPL-7073: the limit dialog an earlier SPAWN of this box met (this run's
+  # master included) has no watchdog verdict yet: no refresh onto it
+  rec="$(spl_rotate_limit_recorded "$ROTATE_KIND")"
+  if [[ -n "$rec" ]]; then
+    spl_disp_standby_say "$rid" "$id ($was) is due at ${age}s, but its successor would be $was too, and $rec: no refresh"
+    return 0
   fi
   ROTATE_VENDOR_WHY="standby refresh: the seat's own vendor ($ROTATE_VENDOR_WHY)"
   if [[ "${DRY_RUN:-1}" == 1 ]]; then
@@ -556,6 +571,8 @@ spl_disp_begin() {  # ROLE RID OLD_PID OLD_PANE
   local id; id="$(spl_rotate_role_id "$1")"
   ROTATE_RID="$2" ROTATE_OLD_PID="$3" ROTATE_OLD_PANE="$4" ROTATE_NEW_PID="" ROTATE_NEW_PANE="" ROTATE_QUIESCE=""
   ROTATE_SWITCH_FROM="" ROTATE_SWITCH_TO=""
+  # the previous seat's dialog is not this seat's: spl_disp_fail records it
+  ROTATE_NEW_DIALOG=""
   spl_rotate_run_mark
   # shellcheck disable=SC2034 # read by spl_rotate_restore (spl-rotate-lib)
   ROTATE_OLD_NAME="$(spl_rotate_tmux display-message -p -t "$4" '#{window_name}' 2>/dev/null || true)"
@@ -912,6 +929,9 @@ spl_disp_fail() {
   spl_disp_unswitch
   reason+="$ROTATE_UNSWITCH_WHY"
   role="$(spl_disp_role)"; id="$(spl_rotate_role_id "$role")"
+  # SPL-7073: a limit dialog on the new session is recorded, so the next
+  # seat's spawn (this run's failover refresh, 51 s later) does not meet it too
+  if [[ "$phase" == SPAWN ]]; then spl_rotate_limit_record "${ROTATE_KIND:-claude}" "$id" "${ROTATE_NEW_DIALOG:-}"; fi
   spl_rotate_restore "$id" "$ROTATE_OLD_PANE" "$ROTATE_NEW_PANE"
   if [[ "$role" == master ]]; then
     spl_disp_release

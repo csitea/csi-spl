@@ -123,6 +123,10 @@
 #      ask. Controls: that pass over, lease on M = FAIL + ask before the 2x
 #      cap; stamps older than the hold = FAIL at the cap. The lease on F once
 #      the hold is gone = FAIL without "M keeps acting"
+#  33. SPL-7073: a standby refresh whose master spawn stops on claude's usage
+#      limit menu records it (lane-rotate/limit.claude): the failover logs
+#      STANDBY SKIP, no spawn, no second ask. Controls: a spent record names
+#      nothing and goes; a Settings Warning records nothing, F is refreshed
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -1527,6 +1531,48 @@ act DRY_RUN=0 BASH_ENV="$T/rm-cas.sh" >"$T/o" 2>&1; rc=$?
   pass "32. the lease names the failover once the hold is gone: no 'c-902 keeps acting' line or alert" ||
   fail "32. late CAS rc=$rc $(cat "$T/o") $(cat "$T/run.log" 2>&1)"
 ! grep -q ERRTRAP "$T/o" && pass "32. no stray failing command under the ERR trap" || fail "32. ERRTRAP: $(grep ERRTRAP "$T/o")"
+
+# --- 33. SPL-7073: the standby refresh records the limit dialog its own spawn met --------------
+# 20261202T1445Z on a standby box: the master's fresh claude session stopped on
+# claude's 'usage limit' menu (FAIL SPAWN + ask), and 51 s later the same run's
+# failover refresh picked claude again: a second FAIL SPAWN and ask, because no
+# watchdog S2 kind=limit verdict existed yet. Fixed: spl_disp_fail records the
+# dialog (lane-rotate/limit.claude, the lane rotation's file) and the refresh
+# reads it: the failover logs STANDBY SKIP, spawns nothing, files no ask.
+umenu() { sbr; rm -rf "$D/lane-rotate"; printf 'What do you want to do?\n❯ 1. Stop and wait for limit to reset\n  2. Switch to usage credits\n' >"$T/tmux/screen.%2902"; }
+nask() { local n; n="$(grep -c '^do_spl_ask_put' "$T/run.log" 2>/dev/null)"; echo "${n:-0}"; }
+umenu; act DRY_RUN=0 >"$T/o" 2>&1; rc=$?
+mrid="$(awk '$3 == "STANDBY" && $4 == "OK" && $2 ~ /-master$/ {print $2}' "$D/rotate.log" | sed -n 1p)"; frid="${mrid%-master}-failover"
+[[ $rc -ne 0 && -n "$mrid" ]] && grep -q " $mrid FAIL FAIL SPAWN: the new session in %2902 is stopped on a 'usage limit' dialog" "$D/rotate.log" &&
+  grep -q '^[0-9]* c-902 usage limit$' "$D/lane-rotate/limit.claude" &&
+  pass "33. the master's fresh session on claude's usage limit menu: FAIL SPAWN, the dialog recorded in lane-rotate/limit.claude" ||
+  fail "33. master rc=$rc: $(cat "$T/o") limit: $(cat "$D/lane-rotate/limit.claude" 2>&1)"
+grep -q " $frid STANDBY SKIP c-903 (claude) is due at 7200s, but its successor would be claude too, and claude is on its limit until [0-9T:-]*Z (c-902 SPAWN stopped on a 'usage limit' dialog 0m ago): no refresh" "$D/rotate.log" &&
+  [[ "$(grep -c '^spawn ' "$T/spawn.log")" == 1 && -d "$T/proc/103" ]] && ! grep -q "^spawn claude c-903 " "$T/spawn.log" &&
+  [[ "$(nask)" == 1 ]] && ! grep -q "ASK_FROM=c-903" "$T/run.log" &&
+  pass "33. the failover: STANDBY SKIP (successor would be claude too), no spawn, no second ask" ||
+  fail "33. failover: spawns=$(grep -c '^spawn ' "$T/spawn.log") asks=$(nask) $(grep -E 'failover' "$D/rotate.log")"
+# the reader: a fresh claude record is named, grok has none; a spent one goes
+mkdir -p "$D/lane-rotate"; echo "$(( $(date +%s) - 60 )) c-902 usage limit" >"$D/lane-rotate/limit.claude"
+printf '%s\n' 'source "$PROJ_ROOT/src/bash/run/spl-rotate-lib.func.sh"' \
+  'LEASE_DIR="$1" spl_rotate_limit_recorded claude' 'LEASE_DIR="$1" spl_rotate_limit_recorded grok' >"$T/rec.sh"
+out="$(PROJ_ROOT="$PROJ_ROOT" bash "$T/rec.sh" "$D" 2>&1)"
+[[ "$out" == "claude is on its limit until "*" (c-902 SPAWN stopped on a 'usage limit' dialog 1m ago)" ]] &&
+  pass "33. spl_rotate_limit_recorded: a fresh claude record is named, grok has none" || fail "33. recorded: '$out'"
+echo "$(( $(date +%s) - 21700 )) c-902 usage limit" >"$D/lane-rotate/limit.claude"
+out="$(PROJ_ROOT="$PROJ_ROOT" DRY_RUN=0 bash "$T/rec.sh" "$D" 2>&1)"
+[[ -z "$out" && ! -e "$D/lane-rotate/limit.claude" ]] &&
+  pass "33. CONTROL: a record past ROTATE_CLAUDE_LIMIT_FRESH (21600s) names nothing and is removed" || fail "33. spent: '$out'"
+# CONTROL: a Settings Warning on the master records nothing; the failover is refreshed
+sbr; rm -rf "$D/lane-rotate"; printf '  Settings Warning\n  ❯ 1. Continue\n    2. Fix with Claude\n' >"$T/tmux/screen.%2902"
+act DRY_RUN=0 >"$T/o" 2>&1; rc=$?
+[[ ! -e "$D/lane-rotate/limit.claude" ]] && grep -q "FAIL FAIL SPAWN: the new session in %2902 is stopped on a 'Settings Warning' dialog" "$D/rotate.log" &&
+  grep -q "^spawn claude c-903 " "$T/spawn.log" && grep -q 'DONE OK standby failover seat refreshed: c-903' "$D/rotate.log" &&
+  pass "33. CONTROL: a Settings Warning on the master records no limit; the failover is refreshed" ||
+  fail "33. control rc=$rc: $(cat "$T/o")"
+rm -rf "$D/lane-rotate"
+! grep -q ERRTRAP "$T/o" && pass "33. no stray failing command under the ERR trap" || fail "33. ERRTRAP: $(grep ERRTRAP "$T/o")"
+
 echo
 (( fails == 0 )) && { echo "dispatch-rotate: all passed"; exit 0; }
 echo "dispatch-rotate: $fails failure(s)"; exit 1

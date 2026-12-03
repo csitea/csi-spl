@@ -235,7 +235,7 @@ spl_lane_rotate_paused() {
 # spl_spawn_place_agy_out (any a- seat's verdict or quota banner), mistral and
 # qwen lane-mix's _spl_lane_mix_limit. The reset is agy's own when it prints
 # one, else the verdict's time plus that reader's window. No reader says so:
-# the limit dialog a SPAWN of this box stopped on (spl_lane_rotate_limit_recorded).
+# the limit dialog a SPAWN of this box stopped on (spl_rotate_limit_recorded).
 spl_lane_rotate_limit() {
   local kind="$2" out fresh="${LANE_MIX_LIMIT_FRESH:-21600}" at=""
   case "$kind" in
@@ -262,35 +262,13 @@ spl_lane_rotate_limit() {
     echo "$kind is on its limit until $(date -u -d "@$at" +%FT%TZ) ($out)"
     return 0
   fi
-  spl_lane_rotate_limit_recorded "$kind" "$fresh"
+  spl_rotate_limit_recorded "$kind" "$fresh"
   return 0
 }
 
-# spl_lane_rotate_limit_record KIND ID DIALOG: a SPAWN of ID stopped on KIND's
-# limit dialog: "<epoch> <id> <dialog>" in lane-rotate/limit.<KIND>. SPL-4590,
-# 20261030T0555Z-lane-g-523: no grok seat of that box had an S2 limit verdict
-# (the old session still ran and wrote clean ones), so the readers saw nothing
-# and every ROTATE_LANE_RETRY spawned and failed again until the reset.
-spl_lane_rotate_limit_record() {
-  case "$3" in 'grok weekly limit'|'usage limit') ;; *) return 0 ;; esac
-  echo "$(date +%s) $2 $3" > "$ROTATE_LANE_DIR/limit.$1" 2>/dev/null || true
-  return 0
-}
-
-# spl_lane_rotate_limit_recorded KIND FRESH: the line for a record under FRESH
-# seconds old and not lifted, nothing otherwise; a spent record is removed.
-spl_lane_rotate_limit_recorded() {
-  local f="$ROTATE_LANE_DIR/limit.$1" t="" who="" dialog="" now
-  [[ -s "$f" ]] || return 0
-  read -r t who dialog < "$f" || true
-  now="$(date +%s)"
-  if [[ ! "$t" =~ ^[0-9]+$ ]] || (( now - t > $2 )) || spl_lane_rotate_limit_lifted "$1" "$t"; then
-    [[ "${DRY_RUN:-1}" == 1 ]] || rm -f "$f" 2>/dev/null || true
-    return 0
-  fi
-  echo "$1 is on its limit until $(date -u -d "@$(( t + $2 ))" +%FT%TZ) ($who SPAWN stopped on a '$dialog' dialog $(( (now - t) / 60 ))m ago)"
-  return 0
-}
+# The record (spl_rotate_limit_record) and its reader (spl_rotate_limit_recorded)
+# live in spl-rotate-lib.func.sh: the dispatch rotation reads the same file
+# (SPL-7073). Its lane-only lift is below.
 
 # spl_lane_rotate_limit_lifted KIND AT: 0 when a live KIND seat of this tick's
 # scan started after AT and its newest verdict, written at least
@@ -941,7 +919,7 @@ spl_lane_rotate_fail() {
   keeps="the old session (pid $ROTATE_OLD_PID) keeps the lane"
   spl_rotate_alive "$ROTATE_OLD_PID" ||
     keeps="the old session (pid $ROTATE_OLD_PID) is gone too: no session carries the lane, the watchdog's restart (S3) owns it"
-  [[ "$phase" == SPAWN ]] && spl_lane_rotate_limit_record "$ROTATE_KIND" "$id" "${ROTATE_NEW_DIALOG:-}"
+  [[ "$phase" == SPAWN ]] && spl_rotate_limit_record "$ROTATE_KIND" "$id" "${ROTATE_NEW_DIALOG:-}"
   spl_rotate_restore "$id" "$ROTATE_OLD_PANE" "$ROTATE_NEW_PANE"
   # the old window was gone before SPAWN renamed it (SPL-2898 fix E): the
   # lane was retired, nothing to tell

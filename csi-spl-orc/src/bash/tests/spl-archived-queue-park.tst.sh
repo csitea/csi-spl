@@ -37,6 +37,14 @@
 #      earlier rows of its band, ahead of the next band.
 #  10. W4: archived-seats-free-cron.sh runs do_spl_archived_queue_park and
 #      exits 1 when it fails.
+#  11. SPL-7212: a key is read in ITS workspace. The same number answers done
+#      + archived in t1 and todo in csitea (the hub reads by number in the
+#      workspace it is asked): a CSI- row whose brief names `Workspace:
+#      csitea` is not parked, nor one that names no workspace, nor one whose
+#      workspace has no map row (one WARN each, never a t1 read); an SPL- row
+#      archived in t1 still parks. RESTORE: a row parked by issue:CSI-n
+#      (today's code) comes back once read in csitea; with no Workspace: line
+#      it stays parked. The placer and the lanes pass read the same way.
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -120,11 +128,15 @@ if grep -qx "$1" "$ARCH_DIR/archived.txt" 2>/dev/null; then echo '{"lanes":[],"t
 STUB
 chmod +x "$T/bin/archived"
 printf '#!/usr/bin/env bash\necho "{\\"lanes\\":[]}"\n' >"$T/bin/live"; chmod +x "$T/bin/live"
-# do_spl_issue_status: $T/issues.tsv rows "<key>\t<status>[\tarchived]"; none = not_found
+# do_spl_issue_status: $T/issues.tsv rows "<key>\t<status>[\tarchived]"; none = not_found.
+# Asked in a workspace (TENANT_ID, li_hub_read's map row), $T/issues.<tenant>.tsv;
+# TENANT_ID is logged to $T/ws.log.
 cat >"$T/bin/istatus" <<'STUB'
 #!/usr/bin/env bash
 grep -qx "$1" "$ARCH_DIR/badkeys.txt" 2>/dev/null && { echo "dial tcp: i/o timeout"; exit 0; }
-row="$(awk -F'\t' -v k="$1" '$1 == k' "$ARCH_DIR/issues.tsv" 2>/dev/null)"
+printf '%s %s\n' "$1" "${TENANT_ID:-lease}" >>"$ARCH_DIR/ws.log"
+f="$ARCH_DIR/issues.tsv"; [ -n "${TENANT_ID:-}" ] && f="$ARCH_DIR/issues.$TENANT_ID.tsv"
+row="$(awk -F'\t' -v k="$1" '$1 == k' "$f" 2>/dev/null)"
 [ -n "$row" ] || { echo "hub refused: not_found (404): no such issue"; exit 0; }
 printf 'issue-status\t%s\n' "$row"
 STUB
@@ -155,7 +167,7 @@ on() {  # <machine> <code> [env...]
     ARCHIVED_PARK_SEND="$T/bin/send" SEND_LOG="$T/send.log" SPAWN_PLACE_BRIEF_DIR="$T/briefs" ARCH_DIR="$T" \
     SPAWN_PLACE_ARCHIVED_CMD="$T/bin/archived" SPAWN_PLACE_PAUSED_CMD="$T/bin/live" LI_HUB_STATUS_CMD="$T/bin/istatus" \
     LANE_PANES_CMD="$T/bin/panes" ARCHIVED_SEATS_DESKS_CMD="$T/bin/desks" ARCHIVED_PARK_STATE_DIR="$T/state/$m" \
-    ARCHIVED_PARK_FROM=c-001 SPOOL_AGENT_ID= REFACTOR_HOLD_FORCE=open \
+    ARCHIVED_PARK_FROM=c-001 SPOOL_AGENT_ID= REFACTOR_HOLD_FORCE=open SPOOL_WORKSPACE_REPOS_MAP="$T/ws-map.tsv" \
     PROJ_PATH="$PROJ_ROOT" APP_PATH="$T" "$@" bash -c '
     set -uo pipefail
     do_log() { echo "$*"; }
@@ -402,6 +414,69 @@ cron() { env CRON_LOG="$T/cron.log" ARCHIVED_SEATS_LOCK="$T/cron.lock" "$@" bash
 [[ "$rc" == 0 ]] && grep -qx do_spl_archived_queue_park "$T/cron.log" && pass "W4 CRON: it runs do_spl_archived_queue_park" || fail "W4 cron run: rc=$rc $(cat "$T/cron.log")"
 : >"$T/cron.log"; cron CRON_FAIL=do_spl_archived_queue_park; rc=$?
 [[ "$rc" == 1 ]] && pass "W4 CRON: a failed park fails the cron (exit 1)" || fail "W4 cron fail: rc=$rc"
+
+# 11. SPL-7212: a key is read in its workspace ----------------------------------
+printf 'csitea\tprd\tcsitea-web\t%s/clone\t-\thttps://example.com\tc-002\tbox-desk\n' "$T" >"$T/ws-map.tsv"
+: >"$T/archived.txt"; : >"$T/unreadable.txt"; : >"$T/badkeys.txt"; : >"$T/send.log"
+# t1 answers by number: its own 152 and 148 are done + archived; csitea's are live
+printf 'CSI-152\tdone\tarchived\nCSI-148\tdone\tarchived\nCSI-147\tdone\tarchived\nSPL-160\twip\tarchived\n' >"$T/issues.tsv"
+printf 'CSI-152\ttodo\nCSI-148\tonhold\n' >"$T/issues.csitea.tsv"
+putws() {  # ID TOPIC SLUG KEY WORKSPACE
+  put "$1" "$2" "$3" "$4"
+  [[ -n "$5" ]] && printf 'Workspace: %s\n' "$5" >>"$T/briefs/$3.md"
+  return 0
+}
+C1=c1c1c1c1-0000-4000-8000-000000007212 C2=c2c2c2c2-0000-4000-8000-000000007212
+C3=c3c3c3c3-0000-4000-8000-000000007212 C4=c4c4c4c4-0000-4000-8000-000000007212
+putws "$C1" c1111111 row-csi152 CSI-152 csitea
+putws "$C2" c2222222 row-csi148 CSI-148 ""
+putws "$C3" c3333333 row-ghost CSI-147 ghost
+putws "$C4" c4444444 row-spl160 SPL-160 ""
+: >"$T/ws.log"
+out="$(park pc DRY_RUN=0 2>&1)"
+[[ "$(jq -r .state <<<"$(hubrow "$C1")")" == queued && -z "$(jline "$C1")" ]] && grep -qx 'CSI-152 csitea' "$T/ws.log" && ! grep -qx 'CSI-152 lease' "$T/ws.log" &&
+  pass "SPL-7212 PARK: a CSI- row of Workspace: csitea is read in csitea (todo) and stays queued, though t1's 152 is archived" ||
+  fail "SPL-7212 csitea row: $out | $(hubrow "$C1") | $(cat "$T/ws.log")"
+[[ "$(jq -r .state <<<"$(hubrow "$C2")")" == queued && -z "$(jline "$C2")" ]] && ! grep -q '^CSI-148 ' "$T/ws.log" &&
+  grep -q "WARN issue CSI-148: not the fleet's prefix (SPL) and no Workspace: names its workspace" <<<"$out" &&
+  pass "SPL-7212 PARK: a CSI- row with no Workspace: line is not read in t1 and not parked (one WARN)" || fail "SPL-7212 no ws: $out | $(hubrow "$C2")"
+[[ "$(jq -r .state <<<"$(hubrow "$C3")")" == queued && -z "$(jline "$C3")" ]] && ! grep -q '^CSI-147 ' "$T/ws.log" &&
+  grep -q "WARN issue CSI-147: its workspace ghost has no valid row in $T/ws-map.tsv" <<<"$out" &&
+  pass "SPL-7212 PARK: a workspace with no map row here is a failed read, not parked (one WARN)" || fail "SPL-7212 ghost: $out | $(hubrow "$C3")"
+[[ "$(jq -r .state <<<"$(hubrow "$C4")")" == declined && "$(jq -r '.state + " " + .bind' <<<"$(jline "$C4")")" == "parked issue:SPL-160" ]] &&
+  grep -qx 'SPL-160 lease' "$T/ws.log" &&
+  pass "SPL-7212 CONTROL: an SPL- row archived in t1 (the lease's read) still parks" || fail "SPL-7212 spl row: $out | $(hubrow "$C4")"
+out="$(drop "$C1")"
+[[ "$(jq -r .state <<<"$(hubrow "$C1")")" == queued ]] && grep -q 'rc=1' <<<"$out" &&
+  pass "SPL-7212 PLACER: its head check reads CSI-152 in csitea and declines nothing" || fail "SPL-7212 placer: $out | $(hubrow "$C1")"
+# a row today's code parked by issue:CSI-n (the a21d9f16 case), with and without Workspace:
+C5=c5c5c5c5-0000-4000-8000-000000007212 C6=c6c6c6c6-0000-4000-8000-000000007212
+putws "$C5" c5555555 row-csi152b CSI-152 csitea
+putws "$C6" c6666666 row-csi148b CSI-148 ""
+for c in "$C5" "$C6"; do
+  k=CSI-152; [[ "$c" == "$C6" ]] && k=CSI-148
+  HUB_DIR="$T/hub" "$T/bin/hub" ask decline --fleet main --id "$c" --by c-001@box-desk --reason "issue archived: $k parked (SPL-7085)" >/dev/null
+  jq -c --arg b "issue:$k" '{ask_id, from, kind: (.kind // "task"), role: (.role // "orch"), topic: (.topic // ""), discussion: (.discussion // ""),
+    summary: (.summary // ""), placement: (.placement // ""), class: (.class // "feature"), flag: "", flag_msg: "", priority: 3,
+    bind: $b, why: "issue archived", parked_at: "2026-12-03T13:22:46Z", state: "parked"}' <<<"$(hubrow "$c")" >>"$T/pc/spool/asks/.parked.jsonl"
+done
+out="$(park pc DRY_RUN=1 2>&1)"
+grep -q "WOULD restore ask ${C5:0:8} (issue:CSI-152)" <<<"$out" && ! grep -q "WOULD restore ask ${C6:0:8}" <<<"$out" &&
+  pass "SPL-7212 RESTORE dry run: the CSI-152 row of Workspace: csitea would come back; the one with no workspace would not" || fail "SPL-7212 restore dry: $out"
+out="$(park pc DRY_RUN=0 2>&1)"
+[[ "$(jq -r .state <<<"$(jline "$C5")")" == restored && "$(jq -r .state <<<"$(hubrow "$(jq -r .new_ask <<<"$(jline "$C5")")")")" == queued ]] &&
+  pass "SPL-7212 RESTORE: a row parked by a workspace key read in t1 comes back by itself" || fail "SPL-7212 restore: $out | $(jline "$C5")"
+[[ "$(jq -r .state <<<"$(jline "$C6")")" == parked ]] && grep -q "ask ${C6:0:8}: the hub state of issue:CSI-148 could not be read: stays parked" <<<"$out" &&
+  pass "SPL-7212 RESTORE: with no workspace to read it in, it stays parked (one WARN), never restored by a t1 read" || fail "SPL-7212 no-ws restore: $out | $(jline "$C6")"
+# lanes: a csitea lane's issue reads in csitea; the same lane with no issue-tenant reads nothing
+R="$T/pc/spool"
+mkdir -p "$R/c-811/lifetime" "$R/c-812/lifetime"
+echo CSI-152 >"$R/c-811/lifetime/issue"; printf 'csitea\tprd\n' >"$R/c-811/lifetime/issue-tenant"
+echo CSI-148 >"$R/c-812/lifetime/issue"
+printf '0 c-811\n0 c-812\n' >"$T/panes.txt"; : >"$T/desks.txt"; : >"$T/send.log"; : >"$T/ws.log"
+out="$(park pc DRY_RUN=0 2>&1)"
+! grep -qE -- '- c-81[12],' "$T/send.log" && grep -qx 'CSI-152 csitea' "$T/ws.log" && grep -q "c-812: the hub state of its issue CSI-148 could not be read: not named" <<<"$out" &&
+  pass "SPL-7212 LANES: a csitea lane's key is read in csitea and not named; one with no workspace is not read in t1" || fail "SPL-7212 lanes: $out | $(cat "$T/send.log") | $(cat "$T/ws.log")"
 
 echo "---"
 if (( fails )); then echo "FAILED: $fails"; exit 1; fi

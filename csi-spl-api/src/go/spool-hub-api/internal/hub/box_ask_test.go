@@ -222,10 +222,77 @@ func TestBoxFleetAskQueuePosition(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "placement") {
 		t.Fatalf("a bad placement: %v", err)
 	}
-	// SPL-7075, CSI-144: a declined spawn ask is parked back as paused through the CLI
+	// SPL-7075, CSI-144, R7 a-341 W1.1: a declined ask with no discussion
+	// stays closed (TestBoxFleetAskParkDeclinedNeedsPausedTopic: the park)
 	askCall(t, sat, action.AskArgs{Fleet: "main", Op: "decline", AskID: a2, By: "c-001@box-c", Reason: "topic paused"})
-	if r := askCall(t, sat, action.AskArgs{Fleet: "main", Op: "pause", AskID: a2, By: "c-001@box-c"}).Asks[0]; r.State != "paused" || r.Position != 0 || r.Reason != "" {
-		t.Fatalf("park declined a2: %+v", r)
+	_, err = action.Ask(context.Background(), sat.cfg, action.AskArgs{Fleet: "main", Op: "pause", AskID: a2, By: "c-001@box-c", Hub: sat.c})
+	if err == nil || !strings.Contains(err.Error(), "paused") {
+		t.Fatalf("park a declined ask with no discussion: %v, want refusal", err)
+	}
+}
+
+// TestBoxFleetAskParkDeclinedNeedsPausedTopic (spec 179 5.2 row 9, SPL-7075,
+// CSI-144, R7 a-341 W1): pause parks a declined spawn ask back as paused
+// only while its discussion topic is paused; a declined ask of a live topic
+// is refused and stays declined, and so is a declined ask that never was in
+// the queue (the store's check). Pausing a queued ask is not gated.
+func TestBoxFleetAskParkDeclinedNeedsPausedTopic(t *testing.T) {
+	e, tid, _, _, home, sat := boxArchiveRig(t)
+	ctx := context.Background()
+	const (
+		pTopic = "c7075001-0000-4000-8000-000000000001"
+		lTopic = "c7075002-0000-4000-8000-000000000002"
+	)
+	for _, task := range []string{pTopic, lTopic} {
+		putCard(t, e, tid, task, "", "HUM-10", hub.WUIBox, 1, time.Now().UTC())
+	}
+	put := func(topic string, queue bool) string {
+		t.Helper()
+		id := uuidV4()
+		askCall(t, home, action.AskArgs{Fleet: "main", Op: "put", AskID: id, Kind: "task", From: "c-002@box-b", Topic: "dispatch-" + topic[:8], Summary: "SPAWN REQUEST"})
+		if queue {
+			askCall(t, sat, action.AskArgs{Fleet: "main", Op: "queue", AskID: id, By: "c-001@box-c", Class: "bug"})
+		}
+		askCall(t, sat, action.AskArgs{Fleet: "main", Op: "decline", AskID: id, By: "c-001@box-c", Reason: "topic paused"})
+		return id
+	}
+	pause := func(id string) error {
+		_, err := action.Ask(ctx, sat.cfg, action.AskArgs{Fleet: "main", Op: "pause", AskID: id, By: "c-001@box-c", Hub: sat.c})
+		return err
+	}
+	state := func(id string) string {
+		as, err := e.st.ListFleetAsks(ctx, tid, "main", "", true, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, a := range as {
+			if a.AskID == id {
+				return a.State
+			}
+		}
+		return ""
+	}
+	p1, p2, l1 := put(pTopic, true), put(pTopic, false), put(lTopic, true)
+	if err := pause(p1); err == nil || !strings.Contains(err.Error(), "paused") || state(p1) != "declined" {
+		t.Fatalf("park before the topic's pause: err=%v state=%s, want refusal, declined", err, state(p1))
+	}
+	if _, err := e.st.(store.TopicPauseStore).SetTopicPaused(ctx, tid, pTopic, "HUM-10", "hold", time.Now(), true); err != nil {
+		t.Fatal(err)
+	}
+	if err := pause(p1); err != nil || state(p1) != "paused" {
+		t.Fatalf("park a declined spawn ask of a paused topic: err=%v state=%s, want paused", err, state(p1))
+	}
+	if err := pause(p2); err == nil || state(p2) != "declined" {
+		t.Fatalf("park a never-queued declined ask: err=%v state=%s, want refusal, declined", err, state(p2))
+	}
+	if err := pause(l1); err == nil || !strings.Contains(err.Error(), "paused") || state(l1) != "declined" {
+		t.Fatalf("park a declined ask of a live topic: err=%v state=%s, want refusal, declined", err, state(l1))
+	}
+	q1 := uuidV4()
+	askCall(t, home, action.AskArgs{Fleet: "main", Op: "put", AskID: q1, Kind: "task", From: "c-002@box-b", Topic: "dispatch-" + lTopic[:8], Summary: "SPAWN REQUEST"})
+	askCall(t, sat, action.AskArgs{Fleet: "main", Op: "queue", AskID: q1, By: "c-001@box-c", Class: "bug"})
+	if err := pause(q1); err != nil || state(q1) != "paused" {
+		t.Fatalf("pause a queued ask of a live topic: err=%v state=%s, want paused (not gated)", err, state(q1))
 	}
 }
 

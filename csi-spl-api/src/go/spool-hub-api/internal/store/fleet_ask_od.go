@@ -189,9 +189,13 @@ func CheckOdPool(p OdPool) string {
 // askPauseReopens: the one op a closed row takes. A declined spawn ask of a
 // paused topic is parked back as paused (spec 179 5.2 row 9, SPL-7075,
 // CSI-144: the queue rows declined by hand on 2026-12-03 rejoin the queue
-// by priority when their topic is unpaused). Never an od row.
+// by priority when their topic is unpaused). Never an od row, and only a
+// row that was a spawn ask in the queue: classed and once enqueued (R7
+// a-341 W1.2), so a declined blocker or escalation never reaches the queue
+// with no class. The topic's pause is the hub's check (askPauseTopicGate).
 func askPauseReopens(a FleetAsk, u AskUpdate) bool {
-	return u.Op == AskPause && a.State == "declined" && a.Role != OdRole
+	return u.Op == AskPause && a.State == "declined" && a.Role != OdRole &&
+		a.Class != "" && !a.EnqueuedAt.IsZero()
 }
 
 // askGate decides whether u may apply to a (an open row) before applyAskOp

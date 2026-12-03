@@ -450,6 +450,19 @@ func TestPauseTopicAsksDeclinedRequeueByPriority(t *testing.T) {
 			if _, err := upd(done, AskPause, tPark); !errors.Is(err, ErrConflict) {
 				t.Fatalf("pause done ask err = %v, want ErrConflict", err)
 			}
+			// R7 a-341 W1.2: a declined ask that never was in the queue (no
+			// class, no enqueued_at: a blocker, an escalation) stays closed
+			blk := uuid4()
+			if _, _, err := st.PutFleetAsk(ctx, op, FleetAsk{Fleet: "main", AskID: blk, Role: "orch", Kind: "blocker",
+				From: by, Topic: "dispatch-" + pTask[:8], Discussion: pTask, Summary: "blocker " + blk}, "box-a", tDecl); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := upd(blk, AskDecline, tDecl); err != nil {
+				t.Fatal(err)
+			}
+			if a, err := upd(blk, AskPause, tPark); !errors.Is(err, ErrConflict) || a.State != "declined" {
+				t.Fatalf("pause never-queued declined ask = %+v, err=%v, want declined + ErrConflict", a, err)
+			}
 			tRes := tPark.Add(time.Hour)
 			if n, err := st.(TopicPauseStore).PauseTopicAsks(ctx, op, pTask, tRes, false); err != nil || n != 2 {
 				t.Fatalf("resume moved %d, err=%v, want 2", n, err)

@@ -392,6 +392,11 @@ func (s *Server) askUpdate(ctx context.Context, x *session, f wire.Frame) (askAn
 	if (in.Class != "" || in.Flag != "") && f.AskOp != store.AskQueue {
 		return askAnswer{}, &issueErr{http.StatusBadRequest, "bad_frame", "class and flag go with a queue op only"}
 	}
+	if f.AskOp == store.AskPause {
+		if ae := s.askPauseTopicGate(ctx, x, f.Fleet, in.AskID); ae != nil {
+			return askAnswer{}, ae
+		}
+	}
 	u := store.AskUpdate{Fleet: f.Fleet, AskID: in.AskID, Op: f.AskOp, By: in.By, Reason: in.Reason, Placement: in.Placement,
 		Class: in.Class, Flag: in.Flag, FlagMsg: in.FlagMsg, Gen: in.Gen, Refuse: in.Refuse}
 	got, err := s.o.Store.UpdateFleetAsk(ctx, x.tenant, u, x.box, s.o.Now())

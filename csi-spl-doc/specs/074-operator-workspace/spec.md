@@ -222,12 +222,13 @@ The owner established a decisive security rule (msg `94071e2e-10a8-45e5-817d-fd5
 
 | Method & Route | Auth & Permission | Request Body | Response & Behaviour |
 |---|---|---|---|
-| `GET /v1/operator/workspaces` | Operator `admin` | - | 200 OK: array of `{id, display_name, billing_status, plan_id, created_at, suspended_at, archived_at, operator}`. |
-| `POST /v1/operator/workspaces` | Operator `admin` | `{id, display_name?, billing_status?, root_pubkey?, first_admin_email?, first_admin_role?, no_mail?}` | 201 Created: answers generated `root_private_key` once; 409 conflict if slug exists. Reuses `CreateTenant` and `PutInvite`. |
-| `GET /v1/operator/workspaces/{id}` | Operator `admin` | - | 200 OK: workspace metadata plus its last 50 `operator_audit` trail entries. |
-| `PATCH /v1/operator/workspaces/{id}` | Operator `admin` | `{display_name?, billing_status?, suspended?, default_locale?, topic_archive_policy?}` | 200 OK: updates configuration; toggles `suspended_at`. Suspended doors return 403 `workspace_suspended`. |
-| `DELETE /v1/operator/workspaces/{id}` | Operator `admin` | - | 200 OK: SOFT delete (sets `suspended_at = now()` and `archived_at = now()`, rows stay). Calling with `?purge` returns 400. |
+| `GET /v1/operator/workspaces` | Operator `admin`, or the operator SA token | - | 200 OK: array of `{id, display_name, billing_status, plan_id, created_at, suspended_at, archived_at, operator}`. |
+| `POST /v1/operator/workspaces` | Operator `admin`, or the operator SA token | `{id, display_name?, billing_status?, root_pubkey?, first_admin_email?, first_admin_role?, no_mail?}` | 201 Created: answers generated `root_private_key` once; 409 conflict if slug exists. Reuses `CreateTenant` and `PutInvite`. |
+| `GET /v1/operator/workspaces/{id}` | Operator `admin`, or the operator SA token | - | 200 OK: workspace metadata plus its last 50 `operator_audit` trail entries. |
+| `PATCH /v1/operator/workspaces/{id}` | Operator `admin`, or the operator SA token | `{display_name?, billing_status?, suspended?, default_locale?, topic_archive_policy?}` | 200 OK: updates configuration; toggles `suspended_at`. Suspended doors return 403 `workspace_suspended`. |
+| `DELETE /v1/operator/workspaces/{id}` | Operator `admin`, or the operator SA token | - | 200 OK: SOFT delete (sets `suspended_at = now()` and `archived_at = now()`, rows stay). Calling with `?purge` returns 400. |
 
+- **Operator service account (T007, hub half; SPL-7120)**: these five routes and `GET /v1/operator/workspaces/{id}/readiness` also take `Authorization: Bearer <Google id token>` of a service account listed in `SPOOL_HUB_OPERATOR_EMAILS`, bound to `SPOOL_HUB_OPERATOR_AUDIENCE`: the same allow-list, audience and verifier as `POST /v1/operator/invites` (`internal/hub/operator_workspaces_sa.go`). A token that fails verification, or names an unlisted identity, gets **401** (`bad_token` / `not_operator`). A request without a Bearer header, and every request while the allow-list is empty, takes the operator admin session path unchanged. The audit row of an SA call names the SA email; a first-admin invite it stores has `invited_by = operator`. The other `/v1/operator/workspaces/{id}/...` routes (agent caps, join tokens, projects, repos, cancel) keep their own auth. Matrix tests: `operator_workspaces_sa_test.go`.
 - **Suspension Door Lock**: A suspended workspace's doors (browser login, box API hello/pins, and WebSocket frames) answer **403 `workspace_suspended`**.
 - **Self-Protection**: The operator workspace cannot suspend or archive itself (`409 conflict`, self-lockout forbidden).
 

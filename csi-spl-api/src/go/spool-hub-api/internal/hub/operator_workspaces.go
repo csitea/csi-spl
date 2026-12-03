@@ -45,10 +45,12 @@ const permOperatorAdmin = "operator.workspaces"
 const operatorAuditLimit = 50
 
 // opActor is the caller of an operator workspace route. tenant is the
-// operator workspace (the caller's active one).
+// operator workspace (the caller's active one); sa marks the operator service
+// account (operatorWorkspaceActor), whose hum is its email.
 type opActor struct {
 	tenant, hum string
 	ws          store.OperatorWorkspaces
+	sa          bool
 }
 
 // operatorTenant is the operator workspace in force (spec 074 phase 1b, owner
@@ -165,7 +167,7 @@ func (s *Server) workspaceJSON(ws store.Workspace, op string) workspaceBody {
 
 // GET /v1/operator/workspaces: every workspace of the instance.
 func (s *Server) handleOperatorWorkspaces(w http.ResponseWriter, r *http.Request) {
-	a, ok := s.operatorActor(w, r)
+	a, ok := s.operatorWorkspaceActor(w, r)
 	if !ok {
 		return
 	}
@@ -203,7 +205,7 @@ func (s *Server) workspaceTarget(w http.ResponseWriter, r *http.Request, a opAct
 
 // GET /v1/operator/workspaces/{id}: one workspace and its operator audit trail.
 func (s *Server) handleOperatorWorkspace(w http.ResponseWriter, r *http.Request) {
-	a, ok := s.operatorActor(w, r)
+	a, ok := s.operatorWorkspaceActor(w, r)
 	if !ok {
 		return
 	}
@@ -284,7 +286,7 @@ func (c *createWorkspaceReq) check() (ed25519.PublicKey, ed25519.PrivateKey, str
 // display_name.status (stored|not_stored) says whether the name was saved;
 // box_wui_pin.status whether the hub pinned its box-wui key (wui_pin.go).
 func (s *Server) handleOperatorWorkspaceCreate(w http.ResponseWriter, r *http.Request) {
-	a, ok := s.operatorActor(w, r)
+	a, ok := s.operatorWorkspaceActor(w, r)
 	if !ok {
 		return
 	}
@@ -384,7 +386,7 @@ func (s *Server) inviteFirstAdmin(r *http.Request, a opActor, req createWorkspac
 	}
 	now := s.o.Now().UTC()
 	in := store.Invite{TenantID: req.ID, Email: req.FirstAdminEmail, Role: rbac.Legacy(req.FirstAdminRole),
-		InvitedBy: a.hum, ExpiresAt: now.Add(inviteTTLDefault)}
+		InvitedBy: a.invitedBy(), ExpiresAt: now.Add(inviteTTLDefault)}
 	if err := h.PutInvite(r.Context(), in, now); err != nil {
 		s.o.Log.Warn().Err(err).Str("tenant", req.ID).Msg("operator.workspace_invite_failed")
 		return map[string]any{"status": "not_stored", "email": req.FirstAdminEmail}
@@ -422,7 +424,7 @@ func (p patchWorkspaceReq) config() (store.TenantConfigPatch, bool) {
 // PATCH /v1/operator/workspaces/{id}: rename, billing, settings, suspend /
 // resume. The operator workspace cannot suspend itself (409 self).
 func (s *Server) handleOperatorWorkspacePatch(w http.ResponseWriter, r *http.Request) {
-	a, ok := s.operatorActor(w, r)
+	a, ok := s.operatorWorkspaceActor(w, r)
 	if !ok {
 		return
 	}
@@ -571,7 +573,7 @@ func (s *Server) setWorkspaceState(w http.ResponseWriter, r *http.Request, a opA
 // Every row stays and PATCH {"suspended":false} brings it back. There is no
 // hard purge: ?purge is refused (400) rather than ignored.
 func (s *Server) handleOperatorWorkspaceDelete(w http.ResponseWriter, r *http.Request) {
-	a, ok := s.operatorActor(w, r)
+	a, ok := s.operatorWorkspaceActor(w, r)
 	if !ok {
 		return
 	}

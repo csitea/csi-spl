@@ -77,7 +77,7 @@ func (s *Server) routeOperatorReadiness(mux *http.ServeMux) {
 
 // GET /v1/operator/workspaces/{id}/readiness
 func (s *Server) handleOperatorReadiness(w http.ResponseWriter, r *http.Request) {
-	a, ok := s.operatorActor(w, r)
+	a, ok := s.operatorWorkspaceActor(w, r)
 	if !ok {
 		return
 	}

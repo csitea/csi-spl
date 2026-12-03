@@ -58,14 +58,23 @@ func (s *Server) operatorAuth(w http.ResponseWriter, r *http.Request) (string, b
 		return "", false
 	}
 	email = strings.ToLower(strings.TrimSpace(email))
-	for _, allowed := range s.o.OperatorEmails {
-		if strings.EqualFold(strings.TrimSpace(allowed), email) {
-			return email, true
-		}
+	if s.operatorAllowed(email) {
+		return email, true
 	}
 	s.o.Log.Warn().Str("email", email).Msg("operator.not_allowlisted")
 	writeErr(w, http.StatusForbidden, "not_operator", "this identity is not an operator of this hub")
 	return "", false
+}
+
+// operatorAllowed reports whether a verified email is in OperatorEmails, the
+// one allow-list of every operator token route.
+func (s *Server) operatorAllowed(email string) bool {
+	for _, allowed := range s.o.OperatorEmails {
+		if strings.EqualFold(strings.TrimSpace(allowed), email) {
+			return true
+		}
+	}
+	return false
 }
 
 // operatorMail sends (or resends) the invite mail through OperatorMailer and

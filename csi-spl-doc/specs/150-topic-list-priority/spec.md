@@ -370,8 +370,11 @@ Every `file:line` in this subsection was read on `origin/master` `7481e6cac`:
   listener of its own; a row holding the keyboard focus stays. A desktop
   hides nothing on a scroll, so the row stays there. The Issues page's
   card-size control, beside an open issue's Discussion | History tabs, goes
-  the same way on the same state; the tabs stay (SPL-7111). Test:
-  `csi-spl-wui/tests/e2e/prio-cardsize-scroll-hide.test.mjs`.
+  the same way on the same state; the tabs stay (SPL-7111). It is hidden
+  with its box kept, as on the History tab, so a tab switch that scrolls the
+  page moves neither the tabs nor the control. Tests:
+  `csi-spl-wui/tests/e2e/prio-cardsize-scroll-hide.test.mjs`,
+  `csi-spl-wui/tests/e2e/issues-crud-modal.test.mjs` (K4).
 - **Sizes (v1.5).** The card-size control (`CardClipControl.vue`) is drawn
   30% lower and narrower than before, in this header and in the
   topic's: cells 26 x 16 px on the desktop (was 33 x 24), 35 x 30 on a phone

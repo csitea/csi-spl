@@ -1033,8 +1033,10 @@ html.pane-dragging * {
      header's row 2 - the priority bar, the topic list's filter and sort,
      the card-size control (SPL-5349) - goes and comes with both bars, the
      same state, and gives its room to the pane. A row holding the keyboard
-     focus stays, so a control never vanishes under the reader. */
-  .spool-shell[data-mobile-strip-hidden="1"] :is(.feed-header__row2, .topic-head__row2):not(:focus-within) { display: none; }
+     focus stays, so a control never vanishes under the reader. SPL-7111:
+     an open issue's card-size control (issues.vue, beside its Discussion |
+     History tabs) goes the same way; the tabs stay. */
+  .spool-shell[data-mobile-strip-hidden="1"] :is(.feed-header__row2, .topic-head__row2, .issues-talk__actions > .card-clip-ctl):not(:focus-within) { display: none; }
   /* a page's own level-3 panel (the open issue) starts under the strip: it
      is placed inside the page, not the screen */
   .spool-shell[data-mobile-section="1"] > .spool-main { position: relative; }

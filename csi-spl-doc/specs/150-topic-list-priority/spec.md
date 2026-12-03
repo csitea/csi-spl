@@ -368,7 +368,9 @@ Every `file:line` in this subsection was read on `origin/master` `7481e6cac`:
   the section strip and the logo bar, on their one state
   (`data-mobile-strip-hidden`, `layouts/default.vue` `stripAway`), no
   listener of its own; a row holding the keyboard focus stays. A desktop
-  hides nothing on a scroll, so the row stays there. Test:
+  hides nothing on a scroll, so the row stays there. The Issues page's
+  card-size control, beside an open issue's Discussion | History tabs, goes
+  the same way on the same state; the tabs stay (SPL-7111). Test:
   `csi-spl-wui/tests/e2e/prio-cardsize-scroll-hide.test.mjs`.
 - **Sizes (v1.5).** The card-size control (`CardClipControl.vue`) is drawn
   30% lower and narrower than before, in this header and in the

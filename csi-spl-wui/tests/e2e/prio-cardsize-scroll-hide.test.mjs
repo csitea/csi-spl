@@ -11,8 +11,11 @@
 // a wheel up paints both again, the row at the same y. A row with keyboard
 // focus inside stays painted while the strip is away. Desktop, 1280 px:
 // nothing hides on a scroll there, so the row stays painted too.
-// Red control: without the main.css rule the row stays painted while the
-// strip is away.
+// Issues page (SPL-7111), phone: an open issue's card-size control beside
+// its Discussion | History tabs goes and comes with the strip; the tabs stay;
+// a focused control stays.
+// Red control: without the main.css rule the row (and the Issues page's
+// control) stays painted while the strip is away.
 //
 //   BASE_URL=<generated mock bundle> node tests/e2e/prio-cardsize-scroll-hide.test.mjs
 import { createRequire } from 'node:module'
@@ -132,6 +135,101 @@ async function phone(browser) {
   await p.close()
 }
 
+/* SPL-7111 (reviewer note N2 on SPL-5380, owner HUM-10 t1 acea0676 msg
+   4449fc9b): the Issues page's card-size control, beside an open issue's
+   Discussion | History tabs, goes and comes with the strip on the same state;
+   the tabs stay. The issue scrolls in its own frame (.issues-detail), so the
+   control may leave the screen by the scroll alone: "shown" reads the CSS
+   (not display:none, not visibility:hidden, a box), not the viewport. */
+const ISSUE = '/issues (an open issue)'
+/* the mock tenant starts with no issue: the phone way in makes one (the
+   + button, a title, Create), Back to the list, then a tap on its card opens
+   it full screen (level 3) with its discussion */
+async function createIssue(p) {
+  await p.goto(`${srv.base}/issues`, { waitUntil: 'networkidle2' }).catch(() => null)
+  await p.waitForSelector('[data-test=issues-new]', { visible: true, timeout: NAV_TIMEOUT })
+  await p.click('[data-test=issues-new]')
+  await p.waitForSelector('[data-test=issues-detail-title]', { visible: true, timeout: 5000 })
+  await p.type('[data-test=issues-detail-title]', 'Card size on a phone')
+  await p.click('[data-test=issues-create]')
+  await p.waitForFunction(() => /^SPL-\d+$/.test(document.querySelector('[data-test=issues-detail-key]')?.textContent.trim() || ''), { timeout: 5000 })
+  const key = await p.$eval('[data-test=issues-detail-key]', (e) => e.textContent.trim())
+  await backToList(p)
+  return key
+}
+async function backToList(p) {
+  await p.click('[data-test=issues-detail-back]')
+  await p.waitForFunction(() => !document.querySelector('[data-test=issues-detail]'), { timeout: 5000 })
+}
+async function openIssue(p, key) {
+  const card = `[data-test=issues-card][data-key="${key}"]`
+  await p.waitForSelector(card, { visible: true, timeout: 5000 })
+  await p.click(card)
+  await p.waitForSelector('[data-test=issues-talk-actions]', { visible: true, timeout: 5000 })
+}
+const readIssue = (p) => p.evaluate(() => {
+  const shown = (el) => {
+    if (!el || !el.getClientRects().length) return false
+    const cs = getComputedStyle(el)
+    const r = el.getBoundingClientRect()
+    return cs.display !== 'none' && cs.visibility !== 'hidden' && r.width > 0 && r.height > 0
+  }
+  const shell = document.querySelector('.spool-shell')
+  const ctl = document.querySelector('[data-test=issues-talk-actions] [data-testid=card-clip-control]')
+  const tabs = document.querySelector('[data-test=issues-talk-tablist]')
+  const frame = document.querySelector('.issues-detail')
+  frame?.setAttribute('data-e2e-scroller', '1')
+  const fr = frame?.getBoundingClientRect()
+  return {
+    hidden: shell?.getAttribute('data-mobile-strip-hidden') ?? null,
+    ctl: shown(ctl),
+    tabs: shown(tabs),
+    /* the tab bar's height: the control going must not move the tabs */
+    bar: Math.round(document.querySelector('.issues-talk__bar')?.getBoundingClientRect().height ?? 0),
+    focusIn: Boolean(ctl?.contains(document.activeElement)),
+    pane: frame && fr.height >= 150 ? { x: Math.round(fr.left + fr.width / 2), y: Math.round(fr.top + fr.height / 2) } : null,
+  }
+})
+
+async function settleIssue(p, max = 10000) {
+  const end = Date.now() + max
+  let prev = ''
+  while (Date.now() < end) {
+    const s = await readIssue(p)
+    const key = JSON.stringify(s)
+    if (s.ctl && s.tabs && s.pane && key === prev) return s
+    prev = key
+    await sleep(200)
+  }
+  return readIssue(p)
+}
+
+async function phoneIssue(browser) {
+  const p = await page(browser, 390, 844, true)
+  const key = await createIssue(p)
+  await openIssue(p, key)
+  const s0 = await settleIssue(p)
+  await pad(p)
+  if (s0.pane) await wheel(p, s0.pane, 600)
+  const down = await readIssue(p)
+  if (s0.pane) await wheel(p, s0.pane, -200)
+  const up = await readIssue(p)
+  ok(`390px ${ISSUE}: before the scroll the card-size control and the tabs are shown`, s0.ctl && s0.tabs && Boolean(s0.pane), s0)
+  ok(`390px ${ISSUE}: wheel down: the strip is away and the card-size control with it; the tabs stay, the bar the same height`, down.hidden === '1' && !down.ctl && down.tabs && down.bar === s0.bar, { before: s0.bar, ...down })
+  ok(`390px ${ISSUE}: wheel up: the strip is back and the card-size control with it`, up.hidden === null && up.ctl && up.tabs, up)
+  /* a control with the keyboard focus never vanishes under the reader;
+     Back and the card again: a route change brings the strip back */
+  await backToList(p)
+  await openIssue(p, key)
+  const f0 = await settleIssue(p)
+  await pad(p)
+  await p.evaluate(() => document.querySelector('[data-test=issues-talk-actions] [data-testid=card-clip-control] input, [data-test=issues-talk-actions] [data-testid=card-clip-control] button')?.focus({ preventScroll: true }))
+  if (f0.pane) await wheel(p, f0.pane, 600)
+  const f1 = await readIssue(p)
+  ok(`390px ${ISSUE}: a focused card-size control stays shown while the strip is away`, f1.hidden === '1' && f1.focusIn && f1.ctl, f1)
+  await p.close()
+}
+
 /* desktop: nothing hides on a scroll, the row neither */
 async function desktop(browser) {
   const p = await page(browser, 1280, 900, false)
@@ -150,7 +248,7 @@ const srv = await startServer()
 const browsers = []
 try {
   /* one browser per viewport: the wheel is real input, a background tab never gets it */
-  await Promise.all([phone, desktop].map(async (run) => {
+  await Promise.all([phone, phoneIssue, desktop].map(async (run) => {
     const browser = await launch()
     browsers.push(browser)
     await run(browser)

@@ -406,10 +406,10 @@ if [[ $rc -eq 0 && "$out" == *"SKIPPED   box-cron:paused-seats-free"* && "$out" 
 else
   fail "20e. box.env export skip (rc=$rc, out=$out)"
 fi
-printf 'BOX_CRONS_SKIP="paused-seats-free" # plain form\n' > "$T/box20-plain.env"
+printf 'BOX_CRONS_SKIP=paused-seats-free # plain unquoted form\n' > "$T/box20-plain.env"
 out=$(CRON_HB_MANIFEST="$MAN20" SPOOL_BOX_ENV="$T/box20-plain.env" run_check 1 2>&1); rc=$?
 if [[ $rc -eq 0 && "$out" == *"SKIPPED   box-cron:paused-seats-free"* && "$out" == *"missing=0"* ]]; then
-  pass "20e2. plain BOX_CRONS_SKIP in box.env skips box-specific row (rc 0, SKIPPED)"
+  pass "20e2. plain unquoted BOX_CRONS_SKIP with inline comment in box.env skips box-specific row (rc 0, SKIPPED)"
 else
   fail "20e2. box.env plain skip (rc=$rc, out=$out)"
 fi

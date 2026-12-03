@@ -314,7 +314,7 @@ echo "* * * * * /bin/bash '/x/paused-seats-free-cron.sh' >> '/x/cron.log' 2>&1 #
 out="$(inst BOX_CRONS_ACTION=check SPOOL_BOX_ENV="$T/box.env" BOX_CRONS_DESK_CRONTAB="$T/fake-desk-crontab")"; rc=$?
 [ "$rc" -eq 0 ] && pass "11c. BOX_CRONS_ACTION=check reads both box and desk crontabs" || fail "11c. check split (rc $rc: $out)"
 # 11d. BOX_CRONS_SKIP (from box.env, both plain and export forms) skips opted-out rows, still fails on non-skipped missing rows
-printf 'BOX_CRONS_SKIP="paused-seats-free" # box-local opt-out\n' >"$T/box11.env"
+printf 'BOX_CRONS_SKIP="paused-seats-free"\n' >"$T/box11.env"
 out="$(inst BOX_CRONS_ACTION=check SPOOL_BOX_ENV="$T/box11.env")"; rc=$?
 [ "$rc" -eq 0 ] && grep -q '^SKIP box-cron:paused-seats-free (BOX_CRONS_SKIP)$' <<<"$out" \
   && grep -q '(1 skipped by BOX_CRONS_SKIP)$' <<<"$out" \
@@ -338,6 +338,30 @@ printf 'BOX_CRONS_SKIP=tax-sync\n' >"$T/root11/box.env"
 out="$(inst BOX_CRONS_ACTION=check SPOOL_TEST=0 SPOOL_BOX_ENV="" SPOOL_LIVE_ROOT="$T/live11" SPOOL_ROOT="$T/root11")"; rc=$?
 [ "$rc" -eq 0 ] && grep -q '^SKIP box-cron:paused-seats-free (BOX_CRONS_SKIP)$' <<<"$out" \
   && pass "11g. BOX_CRONS_ACTION=check prefers SPOOL_LIVE_ROOT over SPOOL_ROOT for box.env" || fail "11g. live root (rc $rc: $out)"
+# 11h. spl_box_key preserves '#' inside quotes and unquoted non-space '#', strips only outside-quote ' #' comments, and matches _spool_box_env_load on shared plain/quoted keys
+cat >"$T/box11-hash.env" <<'EOF_HASH'
+SPOOL_DESK_USER="desk#1"
+SPOOL_FLEET_TENANT='a # b'
+SPOOL_BOX_TAG=tag#1
+SPOOL_Q_COM="desk#1" # trailing comment
+SPOOL_SQ_COM='a # b' # trailing comment
+SPOOL_UQ_COM=desk#1 # trailing comment
+BOX_CRONS_SKIP=paused-seats-free # unquoted opt-out
+SPOOL_EMPTY_COM= # empty before comment
+EOF_HASH
+out="$(env -u SPOOL_DESK_USER -u SPOOL_FLEET_TENANT -u SPOOL_BOX_TAG -u BOX_CRONS_SKIP \
+  SPOOL_TEST=1 SPOOL_BOX_ENV="$T/box11-hash.env" SPOOL_ROOT="$T/root11" \
+  bash -c '
+    source "$1"; source "$2"
+    got="$(spl_box_key SPOOL_DESK_USER)|$(spl_box_key SPOOL_FLEET_TENANT)|$(spl_box_key SPOOL_BOX_TAG)|$(spl_box_key SPOOL_Q_COM)|$(spl_box_key SPOOL_SQ_COM)|$(spl_box_key SPOOL_UQ_COM)|$(spl_box_key BOX_CRONS_SKIP)|$(spl_box_key SPOOL_EMPTY_COM)"
+    _spool_box_env_load
+    load="$SPOOL_DESK_USER|$SPOOL_FLEET_TENANT|$SPOOL_BOX_TAG"
+    printf "%s\n%s\n" "$got" "$load"
+  ' _ "$PROJ_ROOT/lib/bash/funcs/spl-cloud-cnf.func.sh" "$PROJ_ROOT/src/bash/features/spawn-agents/lib/spool-env.inc.sh")"
+want_11h=$'desk#1|a # b|tag#1|desk#1|a # b|desk#1|paused-seats-free|\ndesk#1|a # b|tag#1'
+[ "$out" = "$want_11h" ] \
+  && pass "11h. spl_box_key preserves quoted/non-space '#' and strips only outside-quote ' #' (matches _spool_box_env_load)" \
+  || fail "11h. spl_box_key hash/comment parsing (got: [$out], want: [$want_11h])"
 
 echo "install-box-crons: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

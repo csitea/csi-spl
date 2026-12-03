@@ -40,6 +40,13 @@
 # @description that answers a whole workspace (do_spl_archived_seats_free's
 # @description rule) are skipped. A lane is named once per (id, key).
 # @description A failed or too-old read parks, restores and names nothing (one WARN).
+# @description An issue key is read in ITS workspace (SPL-7212): the brief's
+# @description `Workspace:` line or the lane's lifetime/issue-tenant names it,
+# @description read through its workspace map row (wr_row); a key with the
+# @description fleet's own prefix (cnf env.hub.commit_issue_prefix) reads in
+# @description the lease's. Any other key, or a workspace with no map row
+# @description here, is a failed read: never read by its number in the lease's
+# @description workspace (CSI-152 read as t1's archived 152 parked a live row).
 # @param DRY_RUN (optional) - 1 (default) or 0
 # @param SPOOL_ROOT (optional) - default /var/spool-hub
 # @param ARCHIVED_PARK_LOCK_WAIT (optional) - seconds to wait for the journal lock, default 30
@@ -49,6 +56,8 @@
 # @param ASKS_FLEET ASKS_ENV ASKS_TENANT ASKS_DESK_BOX ASKS_HUB_CMD (optional) - as do_spl_asks_open
 # @param SPAWN_PLACE_ARCHIVED_CMD (optional, tests) - as do_spl_spawn_place: the topic archive read
 # @param LI_HUB_STATUS_CMD (optional, tests) - as lane-issue.inc.sh: gets a key, prints do_spl_issue_status's answer
+# @param ARCHIVED_PARK_FLEET_PREFIX ARCHIVED_PARK_FLEET_TENANT (optional) - the fleet's own issue prefix and workspace, default cnf env.hub.commit_issue_prefix / commit_issue_tenant
+# @param SPOOL_WORKSPACE_REPOS_MAP (optional) - the workspace map, default <spool root>/workspace-repos.tsv
 # @param LANE_PANES_CMD ARCHIVED_SEATS_DESKS_CMD (optional, tests) - as do_spl_archived_seats_free
 # @example ./run -a do_spl_archived_queue_park
 # @example DRY_RUN=0 ./run -a do_spl_archived_queue_park
@@ -122,19 +131,21 @@ spl_park_issue_why() {  # ROW
   declare -F li_key_from_brief >/dev/null || . "$PROJ_PATH/src/bash/features/spawn-agents/lib/lane-issue.inc.sh" >&2 ||
     { do_log "WARN ask $(jq -r '.ask_id[0:8]' <<<"$1"): lane-issue.inc.sh could not be loaded, its issue state is unknown: not parked" >&2; return 2; }
   key="$(li_key_from_brief "$brief")" || return 1
-  case "$(spl_park_key_state "$key")" in
+  case "$(spl_park_key_state "$key" "$(wr_tenant_of_brief "$brief")")" in
     archived|landed) printf 'issue archived: %s is archived on the hub, so this row is not placed; parked (SPL-7085): it rejoins the back of its priority band once the issue is put back\tissue:%s' "$key" "$key" ;;
     failed) do_log "WARN ask $(jq -r '.ask_id[0:8]' <<<"$1"): the hub state of its issue $key could not be read: not parked" >&2; return 2 ;;
     *) return 1 ;;
   esac
 }
 
-# The hub's state of issue KEY: archived, landed (archived with status done:
+# The hub's state of issue KEY in its workspace (spl_park_key_ws; WORKSPACE as
+# named by a brief or a lane): archived, landed (archived with status done:
 # a lane's landing closed it and its epic's auto-close archived the tree,
 # SPL-7106), live, gone (not_found: deleted or never filed) or failed (no
-# answer, or one with no status line).
-spl_park_key_state() {  # KEY
-  local out st
+# answer, one with no status line, or no workspace to read it in).
+spl_park_key_state() {  # KEY [WORKSPACE]
+  local out st LI_WS_ROW="" LI_WS_TENANT=""
+  spl_park_key_ws "$1" "${2:-}" || { echo failed; return 0; }
   out="$(li_hub_read "$1")"
   st="$(li_status_of "$1" <<<"$out")"
   if [[ -z "$st" ]]; then
@@ -146,6 +157,50 @@ spl_park_key_state() {  # KEY
   else
     echo live
   fi
+}
+
+# Sets LI_WS_TENANT and LI_WS_ROW (the caller's locals, for li_hub_read) to
+# KEY's workspace: WORKSPACE when one is named, else the fleet's own for a key
+# of its prefix. The lease's workspace leaves both empty (the lease's read).
+# rc 1, one WARN: another prefix with no workspace named, or a workspace with
+# no valid map row here; the key is never read by its number in the lease's
+# workspace (SPL-7212: CSI-152 answered as t1's 152, done and archived).
+# shellcheck disable=SC2034 # LI_WS_ROW / LI_WS_TENANT: the caller's locals, read by li_hub_read
+spl_park_key_ws() {  # KEY [WORKSPACE]
+  local t="${2:-}" own pre lease rc=0
+  IFS=$'\t' read -r own pre <<<"$(spl_park_fleet_ws)"
+  lease="$(sed -n 's/^LEASE_TENANT=\([A-Za-z0-9_.-]*\)$/\1/p' "${SPOOL_ROOT:-/var/spool-hub}/dispatch/lease.conf" 2>/dev/null | tail -1)"
+  lease="${lease:-$own}"
+  [[ -z "$t" && -n "$pre" && "${1%%-*}" == "$pre" ]] && t="$own"
+  if [[ -z "$t" ]]; then
+    do_log "WARN issue $1: not the fleet's prefix (${pre:-unknown}) and no Workspace: names its workspace: its state is not read" >&2
+    return 1
+  fi
+  [[ "$t" == "$lease" ]] && return 0
+  LI_WS_ROW="$(wr_row "$t")" || rc=$?
+  if (( rc != 0 )); then
+    LI_WS_ROW=""
+    do_log "WARN issue $1: its workspace $t has no valid row in $(wr_map) on this box: its state is not read" >&2
+    return 1
+  fi
+  LI_WS_TENANT="$t"
+}
+
+# "<tenant>\t<prefix>" of the fleet's own issues: ARCHIVED_PARK_FLEET_TENANT /
+# _PREFIX, else the cnf's env.hub.commit_issue_tenant / commit_issue_prefix.
+spl_park_fleet_ws() {
+  local f="$PROJ_PATH/../csi-spl-cnf/csi-spl/prd.env.json" t="${ARCHIVED_PARK_FLEET_TENANT:-}" p="${ARCHIVED_PARK_FLEET_PREFIX:-}"
+  [[ -n "$t" ]] || t="$(jq -r '.env.hub.commit_issue_tenant // ""' "$f" 2>/dev/null)"
+  [[ -n "$p" ]] || p="$(jq -r '.env.hub.commit_issue_prefix // ""' "$f" 2>/dev/null)"
+  printf '%s\t%s\n' "$t" "$p"
+}
+
+# The workspace a parked journal LINE's brief names (its placement), or nothing.
+spl_park_line_ws() {  # LINE
+  local place brief
+  place="$(jq -r '.placement // ""' <<<"$1")"
+  [[ -n "$place" ]] && brief="$(spl_spawn_place_brief "${place#*:}")" && [[ -n "$brief" ]] || return 0
+  wr_tenant_of_brief "$brief" || true
 }
 
 # PARK: each queued row of an archived topic or issue is declined and journaled.
@@ -250,7 +305,7 @@ spl_park_live_again() {  # LINE
     topic:*) spl_spawn_topic_archived "${bind#topic:}" >/dev/null || rc=$?
       (( rc == 0 || rc == 1 )) || do_log "WARN ask $(jq -r '.ask_id[0:8]' <<<"$1"): the archive state of ${bind} could not be read: stays parked" >&2
       (( rc == 1 )) || return 1 ;;
-    issue:*) res="$(spl_park_key_state "${bind#issue:}")"
+    issue:*) res="$(spl_park_key_state "${bind#issue:}" "$(spl_park_line_ws "$1")")"
       [[ "$res" == failed ]] && do_log "WARN ask $(jq -r '.ask_id[0:8]' <<<"$1"): the hub state of ${bind} could not be read: stays parked" >&2
       [[ "$res" == live ]] || return 1 ;;
     *) return 1 ;;
@@ -321,14 +376,15 @@ spl_park_requeue() {  # HOLDER LINE
 # LANES: the live lanes here whose open lane issue is archived, named once
 # per (id, key) in one blocker to the orchestrator; never closed here.
 spl_park_lanes() {  # DRY
-  local root="${SPOOL_ROOT:-/var/spool-hub}" live id key named=""
+  local root="${SPOOL_ROOT:-/var/spool-hub}" live id key ws named=""
   live="$(spl_lane_live_here)"
   [[ "$live" != null ]] || { do_log "INFO no tmux server to read on $LANE_BOX: no lane named"; return 0; }
   while IFS= read -r id; do
     [[ -n "$id" ]] && ! spl_is_role_seat "$id" || continue
     [[ -s "$root/$id/lifetime/issue" && ! -e "$root/$id/lifetime/issue-end" ]] || continue
-    key="$(head -1 "$root/$id/lifetime/issue")"
-    case "$(spl_park_key_state "$key")" in
+    key="$(head -1 "$root/$id/lifetime/issue")" ws=""
+    [[ -s "$root/$id/lifetime/issue-tenant" ]] && ws="$(cut -f1 "$root/$id/lifetime/issue-tenant" | sed -n 1p)"
+    case "$(spl_park_key_state "$key" "$ws")" in
       archived) ;;
       landed) do_log "INFO $id: its issue $key is done and archived by its landing, it waits for its ACCEPTED: not named"; continue ;;
       failed) do_log "WARN $id: the hub state of its issue $key could not be read: not named"; continue ;;

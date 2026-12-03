@@ -527,6 +527,8 @@
       v-model:open="loopsOpen"
       :task-id="String(msg.task_id || '')"
     />
+    <!-- SPL-7064: Close / Discard's confirm, while this card asks it -->
+    <LazyTopicCloseConfirm v-if="closeAsk?.where === cardFree.where" />
     <!-- SPL-1024: Move to channel… / Move to topic…, mounted when picked -->
     <LazyMovePickerDialog
       v-if="movePicker"
@@ -582,6 +584,7 @@ import { useAccessStore } from '~/stores/access'
 import { isTopicCard, mayArchiveTopic, mayChangeTopic, paneArchiveOffer, paneArchiveSwipe } from '~/utils/topic-archive.mjs'
 import { useTopicPause } from '~/composables/useTopicPause'
 import { useTopicFree } from '~/composables/useTopicFree'
+import { useTopicCloseAsk } from '~/composables/useTopicCloseAsk'
 import { useDeleteUndo } from '~/composables/useDeleteUndo'
 import { isAiMessage, typedByAuthor } from '~/utils/typed-by.mjs'
 import { canMakeTask as mayMakeTask, canSetKind } from '~/utils/msg-kind.mjs'
@@ -753,6 +756,7 @@ const cardPaused = computed(() => props.msg.is_parent !== 0 && Boolean(cardPause
 const menuPause = computed(() => (props.topicMenu && isTopicCard(props.msg) && cardPause.offered.value ? { paused: cardPaused.value, allowed: cardPause.allowed.value } : undefined))
 /* spec 186 7.1.9 (SPL-7064): the same entry gate offers Free up resources and Close lanes */
 const cardFree = useTopicFree(() => String(props.msg.task_id || ''), () => String(props.msg.msg_id || ''))
+const closeAsk = useTopicCloseAsk()
 
 /* the template refs: the row, the edit box, and the clip box with its content */
 const rowEl = ref<HTMLElement | null>(null)

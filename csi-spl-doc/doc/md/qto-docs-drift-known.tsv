@@ -1,3 +1,4 @@
 # Known qto doc drift (do_check_qto_doc_drift, SPL-2164): path TAB reason.
 # A file here is a WARN, not a FAIL. Remove its line once it is fixed: the
 # check fails on a line whose file no longer drifts.
+csi-spl-orc/src/bash/features/spool-install/tests/claude-md-today.fixture.md	test fixture concatenating the 10 Qto-exported claude-md/*.md fragments (SPL-7088); not a standalone Qto doc

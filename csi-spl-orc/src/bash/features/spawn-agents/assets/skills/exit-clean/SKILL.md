@@ -8,10 +8,13 @@ description: >
 
 # /exit-clean — finish this agent cleanly
 
+> Generated from qto doc `e8a4ee71-3318-4e0f-913e-3bdc66af00c2`; edit it there. Workspace `t1`. This file is its export: `cd csi-spl-orc && ./run -a do_spl_doctree_export_md` rewrites it.
+
 Order is hard: **commit and push the finished work → report → schedule the
 window close → end the turn (the caller then sends `/exit`, status 0)**. Never force-kill the agent CLI, never
 close the window before `/exit`.
 
+<a id="ws-doc-921bdcc3-dd7d-4599-86a0-cb2a95727956"></a>
 ## 0. When
 
 A lane runs this only after the reviewer's verdict: a spool message on its
@@ -50,6 +53,7 @@ fix: land the commit or the doc change, or end the issue with
 `LANE_ISSUE_OP=end ./run -a do_spl_lane_issue`
 (`csi-spl-doc/doc/md/lane-issue-and-docs.md`). `--rebirth` and `report-only` send with `--reporter --no-gate`.
 
+<a id="ws-doc-1602bf98-1ca6-4266-a4ff-fe850c1d53c7"></a>
 ## 1. Land the work
 
 Start with the read-only discovery: your id, unread spool mail, what git
@@ -80,6 +84,7 @@ too: the lane never had a row (a review-only lane whose task names no
 discussion), so there is nothing to close. Do not retry it with `--topic`: a
 done closes a row, it never mints one (SPL-5344).
 
+<a id="ws-doc-81e59222-9f9c-44be-a3c5-813747d4a03b"></a>
 ## 2. Report
 
 Send the summary to your named reporter (the one your brief or seed says to
@@ -109,6 +114,7 @@ which).
 received (`spool recv`), so the report lands in the topic of whoever accepted
 you; with no ACCEPTED (a human or the rotation ran this), your brief's task.
 
+<a id="ws-doc-f38cfc05-478f-4edf-88ab-7c2c4187014e"></a>
 ## 3. Schedule the window close, then exit
 
 First stop every background shell or job you started that still runs (on
@@ -159,6 +165,7 @@ same id never schedules the close above), and the
 deferred close kills the window after its timeout. The closer runs detached,
 so a harness ending your command (agy) does not stop it.
 
+<a id="ws-doc-1ea4a3ad-0ad3-44df-acf5-5ed38b8a4904"></a>
 ## 4. Arguments
 
 | arg | behaviour |

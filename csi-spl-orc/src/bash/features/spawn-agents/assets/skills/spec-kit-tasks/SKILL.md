@@ -15,13 +15,13 @@ disable-model-invocation: false
 
 # /spec-kit-tasks — generate a dependency-ordered tasks.md from a Spec-Kit feature's design docs
 
-> Generated from qto doc `1c0e4110-a152-4c49-8fcb-a4fd1fd284d2`; edit it there. Workspace `system`. This file is its export: `cd csi-spl-orc && ./run -a do_spl_doctree_export_md` rewrites it.
+> Generated from qto doc `4842176e-9f96-4991-b62c-0f47a19b1c1b`; edit it there. Workspace `t1`. This file is its export: `cd csi-spl-orc && ./run -a do_spl_doctree_export_md` rewrites it.
 
 Produce `tasks.md` for a Spec-Kit feature by reading whatever design artifacts
 already exist and decomposing them into concrete, independently-testable,
 dependency-ordered implementation tasks.
 
-<a id="ws-doc-8b9928df-c7fa-45af-b173-1d4e287c7e65"></a>
+<a id="ws-doc-1f1dc1ef-2c9e-4bab-85ab-5875c97b2cda"></a>
 ## User input
 
 ```text
@@ -32,7 +32,7 @@ Treat `$ARGUMENTS` as an optional feature selector (a `specs/<NNN>-<slug>` path
 or bare slug/number) and/or extra constraints (e.g. "include tests",
 "backend only"). Consider it before proceeding.
 
-<a id="ws-doc-46b6a0f8-6884-4a9f-87dd-56c5dfc40c80"></a>
+<a id="ws-doc-f9305313-6a29-4d2a-a978-58810aebdf89"></a>
 ## 1. Locate the feature directory
 
 1. If `$ARGUMENTS` names a feature dir or slug, resolve it under `specs/`.
@@ -50,7 +50,7 @@ or bare slug/number) and/or extra constraints (e.g. "include tests",
 
 Set `TASKS_FILE = FEATURE_DIR/tasks.md`.
 
-<a id="ws-doc-f7a08fff-2e7c-41dd-82c6-d99d333aa039"></a>
+<a id="ws-doc-aebdf8ad-46ee-4d4d-a675-82e99c7b16da"></a>
 ## 2. Load all available design context
 
 Read every artifact that exists (absence is fine — adapt, don't fail):
@@ -71,7 +71,7 @@ Also read `.specify/memory/constitution.md` when present and respect its gates
 (e.g. env-driven/fail-fast, deterministic output, no secrets) as task
 acceptance criteria.
 
-<a id="ws-doc-51ad6aa9-fe7f-4ca7-9726-a5f0ec70af57"></a>
+<a id="ws-doc-a5b5eaa3-906e-4450-bc9b-fd3a97b48d2a"></a>
 ## 3. Decompose into tasks
 
 Group tasks into phases so that **each user story is an independently testable,
@@ -90,7 +90,7 @@ shippable slice** (P1 alone = MVP):
 4. **Final Phase — Polish / cross-cutting**: docs, end-to-end validation
    against `quickstart.md`, success-criteria verification, cleanup.
 
-<a id="ws-doc-eb7b9742-74ff-4511-ba07-06ef7d56c697"></a>
+<a id="ws-doc-56f207fb-2632-4ef8-abce-6f66c8298cd2"></a>
 ## 4. Task format
 
 One checklist line per task using `[ID] [P?] [Story] Description (file path)`:
@@ -110,7 +110,7 @@ Rules:
 - **Dependencies**: when a task depends on others, say so (`(depends on T0xx)`).
 - Make each task small enough to complete and verify on its own.
 
-<a id="ws-doc-35cf2485-a1fc-4ebd-bed9-701a633db554"></a>
+<a id="ws-doc-9498ef83-47c2-41e3-9871-d10bdedeff8b"></a>
 ## 5. Assemble `tasks.md`
 
 Start from `tasks-template.md` if present; otherwise emit this structure:
@@ -144,7 +144,7 @@ Add a final mapping note tying tasks back to FR-### / SC-### / contracts so
 coverage is auditable. Append a `last-edit:` marker only if the repo's
 conventions (e.g. CLAUDE.md) require it for merges.
 
-<a id="ws-doc-1ea124a1-891a-425d-b2d6-3d276e6a8e10"></a>
+<a id="ws-doc-487ef03d-be31-41e0-9aa3-64f5a04b62a8"></a>
 ## 6. Write, report, and offer next step
 
 - Write `TASKS_FILE`.

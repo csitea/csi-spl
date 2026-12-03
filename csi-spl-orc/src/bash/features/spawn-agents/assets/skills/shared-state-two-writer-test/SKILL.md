@@ -10,11 +10,14 @@ description: >
 
 # shared-state-two-writer-test: two writers, one lock, one red test
 
+> Generated from qto doc `af14622a-d995-4d89-8d65-749bddd1e4d3`; edit it there. Workspace `t1`. This file is its export: `cd csi-spl-orc && ./run -a do_spl_doctree_export_md` rewrites it.
+
 "Race or two writers" was 3 of 45 blocking review findings (spec 193 X2): a
 login lockout counted before it was recorded, outside a transaction; a trim
 that lost another mount's record; a mirror key that did not move
 `updated_at`. Each passed a one-writer test.
 
+<a id="ws-doc-1bd599bd-9b5f-4410-9c7c-4c34cc7bbef4"></a>
 ## 1. Name each read-modify-write
 
 List every place your diff reads a value and writes back something derived
@@ -22,6 +25,7 @@ from it: a counter, a "last seen", a file rewritten from its own content, a
 log trimmed to N lines. Each one goes in the commit body: `RMW <file:line>
 <what> -> <lock>`.
 
+<a id="ws-doc-8d026a10-7c8a-4b72-a54e-6f14a8849b8f"></a>
 ## 2. Make it one step
 
 - Postgres: one transaction; read with `SELECT ... FOR UPDATE`, or write it
@@ -31,6 +35,7 @@ log trimmed to N lines. Each one goes in the commit body: `RMW <file:line>
   file in the same directory, then `mv` it over. A lock on an fd is
   inherited by a child (a tmux server): use a holder process.
 
+<a id="ws-doc-c1c48897-c46c-41eb-aeb0-471d52bc4963"></a>
 ## 3. The two-writer test
 
 - Bash: start both writers with `&`, then `wait`; assert both records are

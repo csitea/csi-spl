@@ -1,3 +1,6 @@
+> Generated from qto doc `2ba24040-dd42-4d60-9b08-e1a712fbe878`; edit it there. Workspace `t1`. This file is its export: `cd csi-spl-orc && ./run -a do_spl_doctree_export_md` rewrites it.
+
+<a id="ws-doc-fa566d80-38af-4e0e-b0e8-0780e4238ccb"></a>
 ## A cross-lane finding states three fields
 
 Standing rule from 2026-08-28, learned the expensive way.

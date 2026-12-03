@@ -2,8 +2,12 @@
 <!-- fragment spool-install/00-title -->
 # Global Claude Code Instructions
 
+> Generated from qto doc `ac9fd82b-7613-4503-ba19-9c66b805f465`; edit it there. Workspace `t1`. This file is its export: `cd csi-spl-orc && ./run -a do_spl_doctree_export_md` rewrites it.
 <!-- /fragment -->
 <!-- fragment spool-install/05-agents-run-as-agent-user -->
+> Generated from qto doc `59ff0f37-38b6-4f3b-bcad-13f68710c529`; edit it there. Workspace `t1`. This file is its export: `cd csi-spl-orc && ./run -a do_spl_doctree_export_md` rewrites it.
+
+<a id="ws-doc-ac7ee01a-6119-4180-a615-282d6c328dbc"></a>
 ## Claude Code instances start as `agent-user` — verify every programmatic start
 
 Standing order from the human, 2026-10-01. **Every Claude Code instance started
@@ -37,6 +41,9 @@ human's own and the agent fleet uses `agent-user`'s.
 
 <!-- /fragment -->
 <!-- fragment spool-install/07-permission-mode-bypass -->
+> Generated from qto doc `65fc715a-d60b-4b15-8b57-882dd8ad32c1`; edit it there. Workspace `t1`. This file is its export: `cd csi-spl-orc && ./run -a do_spl_doctree_export_md` rewrites it.
+
+<a id="ws-doc-b94fee9f-d307-459c-b7eb-bbd244e243e2"></a>
 ## Permission mode — bypass only, everywhere
 
 Standing order from the human, 2026-10-06. **The only permission mode allowed
@@ -68,6 +75,9 @@ This never changes.
   ```
 <!-- /fragment -->
 <!-- fragment spool-install/10-push-and-deploy -->
+> Generated from qto doc `a4d52913-ddb5-4f7f-b2b1-a92ec715d24f`; edit it there. Workspace `t1`. This file is its export: `cd csi-spl-orc && ./run -a do_spl_doctree_export_md` rewrites it.
+
+<a id="ws-doc-88aab076-5848-44e2-941f-2f84675fcf19"></a>
 ## Push trunk and deploy both environments
 
 Standing order from the human. When your work is ready to land:
@@ -80,6 +90,9 @@ Still forbidden: force-push, hard-reset of trunk, deleting trunk.
 
 <!-- /fragment -->
 <!-- fragment spool-install/20-spawn-an-agent -->
+> Generated from qto doc `1939d06d-f995-482e-9461-29e513c2b90a`; edit it there. Workspace `t1`. This file is its export: `cd csi-spl-orc && ./run -a do_spl_doctree_export_md` rewrites it.
+
+<a id="ws-doc-1eee2c87-0df7-49a7-a552-3e879721a124"></a>
 ## Spawn an agent rather than doing another lane's work — up to 40
 
 Standing order from the human. **Whenever spawning an agent is more rational
@@ -162,6 +175,9 @@ have already decided which one.
 
 <!-- /fragment -->
 <!-- fragment spool-install/22-ui-forms-for-user-input -->
+> Generated from qto doc `3a10a5d3-7f7b-4a94-b3fa-f2896c1c3d09`; edit it there. Workspace `t1`. This file is its export: `cd csi-spl-orc && ./run -a do_spl_doctree_export_md` rewrites it.
+
+<a id="ws-doc-de345cf4-3e9f-4531-bb9b-cb1a65e8f51e"></a>
 ## Ask a user for input with a UI form, never in prose
 
 Standing order from the human, 2026-11-20 (HUM-10, t1 topic f4165bc3,
@@ -181,6 +197,9 @@ must provide ui FORMS when asking for input from any iser".
   option of the form; a go is a form too.
 <!-- /fragment -->
 <!-- fragment spool-install/25-stay-in-your-lane -->
+> Generated from qto doc `01898f21-2562-4a5f-9907-086103c40eac`; edit it there. Workspace `t1`. This file is its export: `cd csi-spl-orc && ./run -a do_spl_doctree_export_md` rewrites it.
+
+<a id="ws-doc-93abda71-10d7-4aec-ae00-a5ea78c2711e"></a>
 ## Stay in your own lane
 
 Standing order from the human, 2026-10-09, for every agent and stated
@@ -200,6 +219,9 @@ and does their own work. The Bulgarian saying puts it this way:
   owns it.
 <!-- /fragment -->
 <!-- fragment spool-install/27-lane-issue-and-docs -->
+> Generated from qto doc `9fff85ce-2ad3-466f-9658-988025aeec16`; edit it there. Workspace `t1`. This file is its export: `cd csi-spl-orc && ./run -a do_spl_doctree_export_md` rewrites it.
+
+<a id="ws-doc-a203d259-56ec-4fe0-947d-4e667e1b8944"></a>
 ## Every lane carries an issue; keep it and the docs current
 
 Standing order from the human, 2026-10-12 (t1 5ea2e615): "the discussions to
@@ -235,6 +257,9 @@ is kept up to date as well, just like a regular software project."
 How it is enforced: `csi-spl-doc/doc/md/lane-issue-and-docs.md`.
 <!-- /fragment -->
 <!-- fragment spool-install/28-wiki-designated-team-branch -->
+> Generated from qto doc `cfd2823c-690c-4c59-81d3-3e724bb54207`; edit it there. Workspace `t1`. This file is its export: `cd csi-spl-orc && ./run -a do_spl_doctree_export_md` rewrites it.
+
+<a id="ws-doc-91fa775e-a617-4167-928a-6d94181ffef8"></a>
 ## Never add or move a wiki page outside the owner's designated team branch
 
 Standing order from the human, 2026-11-25 (msg 3d870d38): every agent on every
@@ -256,6 +281,9 @@ for that page.
   creating or moving any wiki page.
 <!-- /fragment -->
 <!-- fragment spool-install/30-cross-lane-findings -->
+> Generated from qto doc `2ba24040-dd42-4d60-9b08-e1a712fbe878`; edit it there. Workspace `t1`. This file is its export: `cd csi-spl-orc && ./run -a do_spl_doctree_export_md` rewrites it.
+
+<a id="ws-doc-fa566d80-38af-4e0e-b0e8-0780e4238ccb"></a>
 ## A cross-lane finding states three fields
 
 Standing rule from 2026-08-28, learned the expensive way.
@@ -307,7 +335,7 @@ absence**. Any confident claim that something is NOT happening has to come from
 somewhere other than such a control.
 
 <!-- /fragment -->
-<!-- spool-install: end claude-md sha256=1fe07ed72ddb31246bf11f73099439348814b544e7c014aa45d30ec8c2cc9174 -->
+<!-- spool-install: end claude-md sha256=39e9fcb3467d9738fd7c384f18c4be49a4c5b056565bcb79c7fc02ae5dafd92d -->
 <!-- fragment org/55-personal -->
 ## Personal rule
 

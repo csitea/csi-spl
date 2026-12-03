@@ -10,11 +10,14 @@ description: >
 
 # numbered-id-claim: take an id nobody else is taking
 
+> Generated from qto doc `78b0ee2b-d012-4798-93ae-1a3293e0d9ce`; edit it there. Workspace `t1`. This file is its export: `cd csi-spl-orc && ./run -a do_spl_doctree_export_md` rewrites it.
+
 Two lanes that each pick "the next number" from trunk pick the same one:
 spec section 3.17 and cases C71-C72 landed twice (spec 193 S2/X1). Trunk
 alone does not show what the other lanes hold; this action also reads every
 origin `review/*` and `wip/*` branch and every live worktree head.
 
+<a id="ws-doc-7f683f1b-56e0-4862-ab4f-2160c9ba5c7b"></a>
 ## 1. Before you write the id: take the next free one
 
 ```bash
@@ -27,6 +30,7 @@ It prints `TAKEN <id> <ref>` for each id in use and `NEXT <id>`. Use the
 NEXT id. FETCH first: it never fetches (offline), it reads the local refs
 as of your last fetch.
 
+<a id="ws-doc-5baaccad-eeb8-4431-bcc4-310da47aa95c"></a>
 ## 2. Before every review push: check
 
 ```bash
@@ -45,6 +49,7 @@ Shallow clone: no merge base of the trunk and HEAD is exit 2 (`git fetch
 --deepen` or `--unshallow`); another ref with no merge base is read over the
 trunk tip and printed as a `NOTE`, never skipped.
 
+<a id="ws-doc-82d76a9c-3f48-4f06-859f-2c91cac4dd25"></a>
 ## 3. Green before the push
 
 Re-run until it prints `OK`, exit 0, and put that line in your R7 request.

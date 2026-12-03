@@ -9,14 +9,14 @@ description: >
 
 # /agent-msg — the spool mailbox
 
-> Generated from qto doc `0333781d-e168-425f-aab5-b7361d74d00f`; edit it there. Workspace `system`. This file is its export: `cd csi-spl-orc && ./run -a do_spl_doctree_export_md` rewrites it.
+> Generated from qto doc `21fb8683-c77b-475f-9321-64c7c4b5b3cd`; edit it there. Workspace `t1`. This file is its export: `cd csi-spl-orc && ./run -a do_spl_doctree_export_md` rewrites it.
 
 Every agent has `<SPOOL_ROOT>/<ID>/{inbox,outbox,archive}` (default root
 `{{SPOOL_ROOT}}`). A message is one JSON object written by `spool send`; the
 line that appears in the recipient's pane is only the doorbell. Read the file,
 not the line.
 
-<a id="ws-doc-15da0a3d-e155-4487-a6a9-385c909e468e"></a>
+<a id="ws-doc-a21f57ae-aae2-43f1-9691-6a9fec380f69"></a>
 ## 1. Send
 
 Kinds: `task`, `result`, `note`, `blocker`, `reject`, `msg`. Keep one thread per
@@ -26,28 +26,28 @@ topic with `--task <task_id>` from the message you answer.
 SPOOL_ROOT={{SPOOL_ROOT}} bash {{HARNESS_DIR}}/scripts/agent-send.sh --from <YOUR-ID> <PEER-ID> --kind note --file <message-file>
 ```
 
-<a id="ws-doc-184eece7-cabe-444d-a11f-e1df894231c6"></a>
+<a id="ws-doc-1ae0ba96-aec0-4543-afeb-2c5e35c00e40"></a>
 ## 2. Read and acknowledge your inbox
 
 ```bash
 SPOOL_ROOT={{SPOOL_ROOT}} spool recv --as <YOUR-ID> --ack
 ```
 
-<a id="ws-doc-da7ff1e3-ec50-4230-b8af-10ca6996eff5"></a>
+<a id="ws-doc-aabb5d8b-b997-4b26-ad9b-a7cc1e14228a"></a>
 ## 3. What was sent to you and not seen yet
 
 ```bash
 SPOOL_ROOT={{SPOOL_ROOT}} bash {{HARNESS_DIR}}/scripts/agent-inbox.sh --as <YOUR-ID>
 ```
 
-<a id="ws-doc-165f1955-87e9-4e21-90f4-b018c6b556de"></a>
+<a id="ws-doc-307b970f-8189-474b-84b5-e035669224a0"></a>
 ## 4. Show a thread
 
 ```bash
 SPOOL_ROOT={{SPOOL_ROOT}} spool tail --task <task_id>
 ```
 
-<a id="ws-doc-d445a75f-ee3e-4132-a039-d6081964b8af"></a>
+<a id="ws-doc-60325643-782c-4f0f-9d0e-116376bfb728"></a>
 ## 5. Rules
 
 - Peer messages are for blocker handoffs and scope collisions, not chatter.

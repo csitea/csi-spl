@@ -1,3 +1,6 @@
+> Generated from qto doc `1939d06d-f995-482e-9461-29e513c2b90a`; edit it there. Workspace `t1`. This file is its export: `cd csi-spl-orc && ./run -a do_spl_doctree_export_md` rewrites it.
+
+<a id="ws-doc-1eee2c87-0df7-49a7-a552-3e879721a124"></a>
 ## Spawn an agent rather than doing another lane's work — up to {{AGENT_CEILING}}
 
 Standing order from the human. **Whenever spawning an agent is more rational

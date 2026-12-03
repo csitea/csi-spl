@@ -1,3 +1,6 @@
+> Generated from qto doc `59ff0f37-38b6-4f3b-bcad-13f68710c529`; edit it there. Workspace `t1`. This file is its export: `cd csi-spl-orc && ./run -a do_spl_doctree_export_md` rewrites it.
+
+<a id="ws-doc-ac7ee01a-6119-4180-a615-282d6c328dbc"></a>
 ## Claude Code instances start as `{{AGENT_USER}}` — verify every programmatic start
 
 Standing order from the human, 2026-10-01. **Every Claude Code instance started

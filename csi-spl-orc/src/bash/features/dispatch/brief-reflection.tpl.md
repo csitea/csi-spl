@@ -1,5 +1,7 @@
 # Lane brief: the night's reflection, night of {NIGHT} (one small task, refactor, from do_spl_reflection_gather)
 
+> Generated from qto doc `4ba957e9-9937-475a-9c05-daadef78d8ec`; edit it there. Workspace `t1`. This file is its export: `cd csi-spl-orc && ./run -a do_spl_doctree_export_md` rewrites it.
+
 Class: refactor
 Kind: specs_and_docs
 Epic: SPL-2129
@@ -12,6 +14,7 @@ to the CURRENT dispatch lease holder (`cd csi-spl-orc && LEASE_CMD=show ./run
 -a do_spl_dispatch_lease`) on task `dispatch-reflection-{NIGHT}`, kind result.
 Never post in an owner topic or a channel.
 
+<a id="ws-doc-ba8e3f78-6d5e-4e23-af77-5282b5dbd573"></a>
 ## Why
 
 Owner HUM-10, t1 msg 421e479a: "internal reflections ...
@@ -19,6 +22,7 @@ shoould be performed each 24h, starting from 20:00 till 07:00 CET". Poll
 d102c775 Q4 A: "A Qto doc page per day in the system workspace, linked from
 the morning owner digest; never git, the repo is public".
 
+<a id="ws-doc-6973220b-1c48-4f5e-b38a-cf90936abdcf"></a>
 ## Origin topics
 
 The live topics of the night's owner messages (section 4 of the gathered
@@ -30,6 +34,7 @@ SPL-5829).
 
 {ORIGIN_TOPICS}
 
+<a id="ws-doc-44037f87-1cf8-4db4-b807-55e25b144998"></a>
 ## Do
 
 0. Link your own issue to every origin topic above, as the discussions it
@@ -82,6 +87,7 @@ SPL-5829).
    Nothing to land: end your issue with `LANE_ISSUE_OP=end` and the page id as
    the reason once the result is sent.
 
+<a id="ws-doc-792db10a-56d9-4d93-af4b-db31c0b8b024"></a>
 ## The gathered file
 
 {GATHER}

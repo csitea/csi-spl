@@ -1,3 +1,6 @@
+> Generated from qto doc `9fff85ce-2ad3-466f-9658-988025aeec16`; edit it there. Workspace `t1`. This file is its export: `cd csi-spl-orc && ./run -a do_spl_doctree_export_md` rewrites it.
+
+<a id="ws-doc-a203d259-56ec-4fe0-947d-4e667e1b8944"></a>
 ## Every lane carries an issue; keep it and the docs current
 
 Standing order from the human, 2026-10-12 (t1 5ea2e615): "the discussions to

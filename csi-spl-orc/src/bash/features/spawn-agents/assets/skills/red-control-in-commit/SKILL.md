@@ -10,10 +10,13 @@ description: >
 
 # red-control-in-commit
 
+> Generated from qto doc `9dc08f1d-9abb-4409-aa32-f92db4d00541`; edit it there. Workspace `t1`. This file is its export: `cd csi-spl-orc && ./run -a do_spl_doctree_export_md` rewrites it.
+
 A test that cannot go red proves nothing. Spec 193 T1: 5 of 45 sampled
 review findings were tests that checked a mock, controls that stayed green,
 or an e2e that ran on after an error.
 
+<a id="ws-doc-0c8c3359-0f63-45ab-93d6-12f6270a127d"></a>
 ## Steps
 
 1. **Plant the defect in a throwaway copy**, never in your tree: revert the
@@ -40,6 +43,7 @@ or an e2e that ran on after an error.
    skip, `passed=0`, a failure or a count left out, or a file no line names,
    is refused like a missing line.
 
+<a id="ws-doc-2a9515ec-9488-4fdf-991f-ac3454647492"></a>
 ## Never
 
 - Never plant the defect in the worktree you commit from.

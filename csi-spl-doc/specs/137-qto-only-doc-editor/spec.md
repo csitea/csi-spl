@@ -844,6 +844,22 @@ Build lanes implementing the migration of specs, agent instructions, and READMEs
      `> Generated from qto doc <doc_id>; edit it there. This file is its export: do_spl_doctree_export_md rewrites it.`
   4. Verify that code fences, headings, tables, citations, indentation, and blank line runs round-trip with zero corruption.
 
+### 10.7 Fleet prompt files: master in `t1` `/prompts/sys` (SPL-7088)
+
+Owner order (HUM-10, `t1` topic `24e0e5f1`, msg `3a030019`, poll `8d367ac8` answer `S`, poll `095bb496` answers `1=A`, `2=M`, `3=2`): every fleet prompt `.md` file has its master Qto document in workspace `t1` under folder `/prompts/sys` (`a96bffcb-c4e3-4128-a97d-271f435c9f37`), superseding the earlier `system` workspace `/agent-instructions` placement in §10.3.3. Existing prompt docs in `system` are copied into `t1 /prompts/sys` and marked `[MOVED to t1 <new-uuid>]` in `system` rather than deleted.
+
+- **Sub-folders under `t1 /prompts/sys`**:
+  - `rules` (`065e4ab7-ff29-4a37-9e53-901f5abfcc09`) — `csi-spl-orc/src/bash/features/spool-install/assets/claude/claude-md/*.md`
+  - `skills` (`ce15bd7c-fef8-4992-a411-e2769208d8a4`) — `csi-spl-orc/src/bash/features/spawn-agents/assets/skills/*/SKILL.md` and `csi-spl-orc/src/bash/features/graft/assets/skills/graft/SKILL.md`
+  - `commands` (`58190113-7a58-4fec-be67-30b5d098c8b2`) — `csi-spl-orc/src/bash/features/spawn-agents/assets/commands/*.md`
+  - `briefs` (`2f402d43-25ef-476d-8633-50c308b16594`) — `csi-spl-orc/src/bash/features/dispatch/brief-*.tpl.md` and `csi-spl-orc/src/bash/features/gc/gc-prompt.md`
+  - `agy` (`0ed0dcc9-fa82-4090-8e68-69a3b29fad61`) — `csi-spl-orc/src/bash/features/spool-install/assets/agy/rules/*.md` and `csi-spl-orc/src/bash/features/graft/assets/agy-rules/graft.md`
+- **Map row form** in `csi-spl-doc/doc/md/qto-docs.tsv`:
+  `<doc-uuid>\t<repo-relative-path>\tt1`
+  The third column is `t1` (listed in `env.docs.repo_export_tenants` of `csi-spl-cnf/csi-spl/all.env.yaml`), and each exported `.md` file carries ``Workspace `t1` `` in its generated-from stamp (`grep -cE '[[:space:]]t1$' csi-spl-doc/doc/md/qto-docs.tsv` -> 50; `grep -c '^[^#]' csi-spl-doc/doc/md/qto-docs.tsv` -> 340).
+- **Out of scope for git map rows**: seed text assembled inside code and Qto-only prompt docs already stored directly under `t1 /prompts/sys`.
+- **Export delivery**: `do_spl_doctree_export_md` regenerates the `.md` files from `t1 /prompts/sys`; periodic regeneration (two-hour cadence, step 2) reaches the repository on a review branch through the standard gates and push flow.
+
 ---
 
 ## 11. Version log
@@ -857,6 +873,7 @@ Build lanes implementing the migration of specs, agent instructions, and READMEs
 | v0.2.3 | 2026-10-14 | c-526 | §5.3: no review step for Publish (owner msg af133e9c); publish.md v0.3.0. |
 | v0.3.0 | 2026-10-15 | a-577 | Addendum §10: specs (503 files in 138 specs), agent instructions (~29 files), and our 21 README.md files move to Qto as master; authoring, ticking, and export workflow; import plan with gap handling (G1-G7) and pause rule (owner msg ce0eae22); public repo hidden-workspace gate; test requirements (SPL-2030). |
 | v0.3.1 | 2026-10-30 | c-839 | §9: copy a code block, then scroll to the next step, in the Qto doc view (SPL-4392, owner msgs 4491ddee and 0bd38b1f). |
+| v0.3.2 | 2026-12-03 | a-150 | §10.7: fleet prompt `.md` files master moved to `t1 /prompts/sys` (`rules`, `skills`, `commands`, `briefs`, `agy`) and `qto-docs.tsv` `t1` row form (SPL-7088, owner topic `24e0e5f1`). |
 
-<!-- version: 0.3.1 · updated: 2026-10-30 · last-edit: 2026-10-30T15:00:00Z -->
+<!-- version: 0.3.2 · updated: 2026-12-03 · last-edit: 2026-12-03T04:50:00Z -->
 

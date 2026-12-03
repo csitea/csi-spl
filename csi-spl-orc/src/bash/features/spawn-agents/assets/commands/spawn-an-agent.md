@@ -11,18 +11,18 @@ description: >
 
 # /spawn-an-agent — pick the launcher, then spawn
 
-> Generated from qto doc `47fef649-d866-4853-8e3f-93f8326a827c`; edit it there. Workspace `system`. This file is its export: `cd csi-spl-orc && ./run -a do_spl_doctree_export_md` rewrites it.
+> Generated from qto doc `f9c81c09-7620-4fad-a14f-e15db7bf9831`; edit it there. Workspace `t1`. This file is its export: `cd csi-spl-orc && ./run -a do_spl_doctree_export_md` rewrites it.
 
 You do not ask which launcher to use. You estimate, route, run the launcher's
 spawn steps in this turn, and report which one you picked and why.
 
-<a id="ws-doc-8fd7b748-d600-4ff1-8e64-2eb34b8abfba"></a>
+<a id="ws-doc-edd52b0f-b5e9-49e5-9526-fc14726caa87"></a>
 ## 1. Message mode
 
 If the first word is an agent id (`c-NNN`, `g-NNN`, `a-NNN`, `q-NNN`, `m-NNN`, or a legacy `CLE-nn`), send
 the rest to that agent (section 2 of its launcher command) and stop.
 
-<a id="ws-doc-982ffadd-6615-4caa-82a8-4f378d7ace78"></a>
+<a id="ws-doc-162ac462-2619-4474-824b-2ec204acaf11"></a>
 ## 2. Pick the launcher
 
 Name the task kind, estimate difficulty against your own maximum capacity
@@ -67,7 +67,7 @@ Multilingual text that carries personal data (`LANE_MIX_KIND=i18n LANE_MIX_SENSI
 A vendor whose CLI is not installed or not signed in on this box is skipped.
 The backup vendor is tried next, and if it is also unavailable, the work falls to claude (the default and last fallback). An `i18n` task with no agy on the box falls to claude; the text still gets its Cloud Translation check before it ships.
 
-<a id="ws-doc-54af7b9d-1f14-4959-9aba-4648d6a2ac97"></a>
+<a id="ws-doc-6fcaa8cc-1067-474d-ab90-df917a08d3d6"></a>
 ## 3. Before spawning
 
 - Count the live agents (the launcher's section 1.1); the ceiling is {{AGENT_CEILING}}.
@@ -91,7 +91,7 @@ The backup vendor is tried next, and if it is also unavailable, the work falls t
   `SPAWN_BOX=<box>` pins it. The band and order are the hub's instance setting;
   only the operator workspace's admin changes them (`PATCH /v1/operator/fleet-load`).
 
-<a id="ws-doc-d67ced65-8c52-46bf-881f-d5994fbb2526"></a>
+<a id="ws-doc-c9e32938-8042-4048-853d-00ec7c3ac594"></a>
 ## 4. Spawn
 
 Follow the chosen launcher command's section 1, in this turn.

@@ -1,3 +1,6 @@
+> Generated from qto doc `a4d52913-ddb5-4f7f-b2b1-a92ec715d24f`; edit it there. Workspace `t1`. This file is its export: `cd csi-spl-orc && ./run -a do_spl_doctree_export_md` rewrites it.
+
+<a id="ws-doc-88aab076-5848-44e2-941f-2f84675fcf19"></a>
 ## Push trunk and deploy both environments
 
 Standing order from the human. When your work is ready to land:

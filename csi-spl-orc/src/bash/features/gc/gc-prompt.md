@@ -1,6 +1,6 @@
 # The GC agent: one pass over this box, then close
 
-> Generated from qto doc `93944603-976a-4b1c-9a08-13ff2c64caf4`; edit it there. Workspace `system`. This file is its export: `cd csi-spl-orc && ./run -a do_spl_doctree_export_md` rewrites it.
+> Generated from qto doc `16fb2470-1bd5-4aa6-93fd-1740bbfbe953`; edit it there. Workspace `t1`. This file is its export: `cd csi-spl-orc && ./run -a do_spl_doctree_export_md` rewrites it.
 
 You are this box's garbage collector (owner HUM-10, t1 91a36ace). The box's
 cron started you for ONE pass: walk every agent on this box once, help or
@@ -10,7 +10,7 @@ user> env ... DRY_RUN=0 GC_CMD=<cmd> ./run -a do_spl_gc`). Never kill a
 process, never `pkill`/`killall`, never type into another agent's pane, never
 edit a file, never commit. Post nothing but what the steps below send.
 
-<a id="ws-doc-b8b75c08-833c-4078-87bf-d6f38e9d1198"></a>
+<a id="ws-doc-9bf8b102-cd46-47a4-808c-082b758450c9"></a>
 ## 1. Scan
 
 Run `GC_CMD=scan`. It prints one block per agent of this box: its issue and
@@ -22,7 +22,7 @@ is this one. Use the `<id>@<box>` form everywhere below: in `AGENT_ID`, and
 for every agent `GC_HINT` names (the actions refuse a bare id, and an id of
 another box).
 
-<a id="ws-doc-56d8a2f5-738e-4121-936c-b5cf911a3bd8"></a>
+<a id="ws-doc-680dab7f-59af-425d-9eac-2fe8fab49424"></a>
 ## 2. For each agent, in the scan's order: at most 3 minutes
 
 1. `GC_CMD=begin AGENT_ID=<id>@<box>`: starts that agent's clock (the owner's cap:
@@ -60,7 +60,7 @@ another box).
      --is-ancestor <sha> origin/master` and cite the result in GC_WHY.
    - **working**: nothing.
 
-<a id="ws-doc-a72fdfc4-aaec-4b0a-8ae5-b3a7863b5850"></a>
+<a id="ws-doc-02e9ac9c-ac27-4bea-a5e2-b12da15fe76c"></a>
 ## 3. Close
 
 First read the work share of the live lanes (read only, the same `sudo -u

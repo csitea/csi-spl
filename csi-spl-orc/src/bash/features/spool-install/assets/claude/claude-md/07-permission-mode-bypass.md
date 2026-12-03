@@ -1,3 +1,6 @@
+> Generated from qto doc `65fc715a-d60b-4b15-8b57-882dd8ad32c1`; edit it there. Workspace `t1`. This file is its export: `cd csi-spl-orc && ./run -a do_spl_doctree_export_md` rewrites it.
+
+<a id="ws-doc-b94fee9f-d307-459c-b7eb-bbd244e243e2"></a>
 ## Permission mode — bypass only, everywhere
 
 Standing order from the human, 2026-10-06. **The only permission mode allowed

@@ -10,7 +10,7 @@ description: >
 
 # /claude-spawn — spawn a Claude Code worker (c-NNN) or message a running one
 
-> Generated from qto doc `98be3ff7-b996-49b4-a917-0d6ca6729fc0`; edit it there. Workspace `system`. This file is its export: `cd csi-spl-orc && ./run -a do_spl_doctree_export_md` rewrites it.
+> Generated from qto doc `9cf6d0b2-7c2b-434d-979b-1124df1d264d`; edit it there. Workspace `t1`. This file is its export: `cd csi-spl-orc && ./run -a do_spl_doctree_export_md` rewrites it.
 
 | Invocation | Mode |
 |---|---|
@@ -18,10 +18,10 @@ description: >
 | `/claude-spawn c-NNN <message...>` | **Message** the running `c-NNN` through the spool |
 | `/claude-spawn` (no args) | Ask what the new session should work on; never spawn empty |
 
-<a id="ws-doc-4886f41d-e165-4e91-be5d-a10ed322dcb2"></a>
+<a id="ws-doc-d3283523-a13c-4b30-8941-929e5a7a690e"></a>
 ## 1. Spawn
 
-<a id="ws-doc-f503ae06-51e1-457e-9ad4-fcafe912ab67"></a>
+<a id="ws-doc-62825861-9b6d-4626-825e-90fc052cad23"></a>
 ### 1.1 Count the live agents first
 
 The ceiling is {{AGENT_CEILING}} agent windows. At or above it, finish the work
@@ -31,7 +31,7 @@ yourself or close a finished agent first, and say which you did.
 tmux -S "${SPOOL_TMUX_SOCKET:-/tmp/tmux-$(id -u)/default}" list-windows -a -F '#{window_name}' | grep -cE '^([A-Za-z0-9][A-Za-z0-9._-]*: )?([acgmoqu]-[0-9]{3}|(CLE|GRK|AGY|QWN)-[0-9]+)'
 ```
 
-<a id="ws-doc-ce968707-9902-4fc3-b2b2-64e83591f350"></a>
+<a id="ws-doc-d0ccab27-5408-4a69-aae6-04eab86c6d30"></a>
 ### 1.2 Write the brief to a file
 
 Put the full task in a markdown file: the scope, the files it must NOT touch
@@ -39,7 +39,7 @@ Put the full task in a markdown file: the scope, the files it must NOT touch
 agent on every machine, which `git worktree list` cannot see - so the new scope
 is disjoint; `--check <path,...>` exits 3 naming the lane that owns one), and how "done" is proven.
 
-<a id="ws-doc-1edf8ad3-d693-43aa-9fd5-f3f2389eaf87"></a>
+<a id="ws-doc-a7f6172d-e802-4ecc-ba8e-123c28b80fd3"></a>
 ### 1.3 Start the window
 
 `spawn-window.sh` allocates the next free `c-NNN`, claims its spool dir in
@@ -74,7 +74,7 @@ succeeds the first time:
 - after the push, check the scanner workflows on that sha
   (`gh run list --commit <sha>`) and fix a red one in the same lane.
 
-<a id="ws-doc-e28d08cb-de6c-4821-bb2b-637179874981"></a>
+<a id="ws-doc-4a03412e-e50b-4e4f-87d3-0235d2c56daf"></a>
 ### 1.4 Prove it is visible
 
 The window is created with `new-window -d`; never `select-window` or
@@ -84,7 +84,7 @@ The window is created with `new-window -d`; never `select-window` or
 tmux -S "${SPOOL_TMUX_SOCKET:-/tmp/tmux-$(id -u)/default}" list-windows -a -F '#{window_name}'
 ```
 
-<a id="ws-doc-8fdb3729-c44a-4d30-9e4e-ba1b72daf8ec"></a>
+<a id="ws-doc-fd67164f-334b-4945-bb3b-0f26369b6dfb"></a>
 ## 2. Message a running c-NNN
 
 `agent-send.sh` reaches the agent through the mailbox it was spawned with
@@ -103,14 +103,14 @@ Reports sent to you, not seen yet:
 SPOOL_ROOT={{SPOOL_ROOT}} bash {{HARNESS_DIR}}/scripts/agent-inbox.sh --as <YOUR-ID>
 ```
 
-<a id="ws-doc-b15e407b-e4f8-4692-8b13-ee050e5e2be6"></a>
+<a id="ws-doc-d0dd8ddc-6e75-4087-8fbf-b460b5af5e1c"></a>
 ## 3. Claude Code specifics
 
 - The session names itself: the seed prompt asks it to run `/rename`.
 - Use this lane for architectural, ambiguous or correctness-critical work,
   and for any work that carries personal data or secrets.
 
-<a id="ws-doc-62996340-365a-44b3-936d-8297c5bba70b"></a>
+<a id="ws-doc-c9c7956a-b9f3-4c3e-a7eb-e7209dd2be34"></a>
 ## 4. Rules that hold for every kind
 
 - One agent, one worktree, one branch. Name the files it must not touch.

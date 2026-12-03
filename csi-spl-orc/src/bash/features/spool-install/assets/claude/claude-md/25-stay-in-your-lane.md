@@ -1,3 +1,6 @@
+> Generated from qto doc `01898f21-2562-4a5f-9907-086103c40eac`; edit it there. Workspace `t1`. This file is its export: `cd csi-spl-orc && ./run -a do_spl_doctree_export_md` rewrites it.
+
+<a id="ws-doc-93abda71-10d7-4aec-ae00-a5ea78c2711e"></a>
 ## Stay in your own lane
 
 Standing order from the human, 2026-10-09, for every agent and stated

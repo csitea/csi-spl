@@ -9,10 +9,13 @@ description: >
 
 # secret-teardown-on-disable: "off" removes what "on" wrote
 
+> Generated from qto doc `e4e9054a-42c2-44c1-935f-7ddd4b2a0139`; edit it there. Workspace `t1`. This file is its export: `cd csi-spl-orc && ./run -a do_spl_doctree_export_md` rewrites it.
+
 One secret lane got three FAIL or SEND-BACK messages for the same W1
 (SPL-4881, spec 193 K2): turning the watchdog off left its token on disk and
 its loop restarting.
 
+<a id="ws-doc-7c483a33-4242-4fb1-9f05-e5d7b3bb515d"></a>
 ## 1. List what "on" writes
 
 Read the enable path and write the inventory down, one line per item:
@@ -27,12 +30,14 @@ Read the enable path and write the inventory down, one line per item:
 
 An item you cannot name here will survive "off".
 
+<a id="ws-doc-1c3002ba-f760-4c23-a6a1-ecdf161f1a9b"></a>
 ## 2. "off" removes each item, and is safe twice
 
 The disable path deletes every row of the inventory, stops the loop by its
 own pid (never `pkill -f` a pattern), and exits 0 when run a second time.
 "Off" that only flips a flag while the token file stays is not off.
 
+<a id="ws-doc-ad13e0db-9686-4eb3-9a5e-afcbf38650d2"></a>
 ## 3. The on-then-off test
 
 Run it in a sandbox (`T=$(mktemp -d)`, `HOME=$T/home`, its own `SPOOL_ROOT`):

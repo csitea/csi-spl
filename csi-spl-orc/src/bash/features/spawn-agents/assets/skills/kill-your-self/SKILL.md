@@ -8,12 +8,15 @@ description: >
 
 # /kill-your-self — finish this agent cleanly
 
+> Generated from qto doc `a9ecb31e-4e92-4d06-8b22-0aff0b627acb`; edit it there. Workspace `t1`. This file is its export: `cd csi-spl-orc && ./run -a do_spl_doctree_export_md` rewrites it.
+
 Order is hard: **commit and push the finished work → report → schedule the
 window close → end the turn (the caller then sends `/exit`, status 0)**. Never force-kill the agent CLI, never
 close the window before `/exit`.
 
 This is an alias of `/exit-clean`; the two follow the same steps.
 
+<a id="ws-doc-d571cc83-4e3a-4a4a-81f5-92e2f56117d9"></a>
 ## 0. When
 
 A lane runs this only after the reviewer's verdict: a spool message on its
@@ -44,6 +47,7 @@ each use is logged in `{{SPOOL_ROOT}}/exit-override.log` for the dispatcher.
 The report send's `--reporter` runs the same gate, so a refused lane has no
 recipient. `--rebirth` and `report-only` send with `--reporter --no-gate`.
 
+<a id="ws-doc-c128bb03-4ddd-4b01-a341-a5dfa84a3bcc"></a>
 ## 1. Land the work
 
 Start with the read-only discovery: your id, unread spool mail, what git
@@ -74,6 +78,7 @@ too: the lane never had a row (a review-only lane whose task names no
 discussion), so there is nothing to close. Do not retry it with `--topic`: a
 done closes a row, it never mints one (SPL-5344).
 
+<a id="ws-doc-b324f378-4ba3-4525-a410-a4a2e1c0b162"></a>
 ## 2. Report
 
 Send the summary to your named reporter (the one your brief or seed says to
@@ -94,6 +99,7 @@ registry row's requester, else `{{ORCHESTRATOR_ID}}` (stderr says which).
 received (`spool recv`), so the report lands in the topic of whoever accepted
 you; with no ACCEPTED (a human or the rotation ran this), your brief's task.
 
+<a id="ws-doc-da4fe77a-d4ad-424e-a851-5796a4cb7dc2"></a>
 ## 3. Schedule the window close, then exit
 
 Pass YOUR OWN id; the helper refuses any window that does not carry it.
@@ -117,6 +123,7 @@ deferred close kills the window after its timeout. On agy the closer types
 status 0 and the window closes then; it runs detached, so agy ending your
 command does not stop it.
 
+<a id="ws-doc-50280a53-0575-4a99-90b3-44d9d35ec2d4"></a>
 ## 4. Arguments
 
 | arg | behaviour |

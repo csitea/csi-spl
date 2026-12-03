@@ -9,9 +9,12 @@ description: >
 
 # e2e-no-swallowed-waits
 
+> Generated from qto doc `1cc1a62f-022d-48d8-a686-1191449844ca`; edit it there. Workspace `t1`. This file is its export: `cd csi-spl-orc && ./run -a do_spl_doctree_export_md` rewrites it.
+
 Spec 193 T3: a swallowed 8 s wait and a pick that only failed on `nuxi dev`
 (SPL-5372), and a test that ran on after `nav()` failed (SPL-5441).
 
+<a id="ws-doc-3c0c2a0b-4b36-4432-abba-e7d34ed22bcd"></a>
 ## Rules
 
 1. **No swallowed wait.** Never `.catch(() => null)`, `.catch(() => {})` or

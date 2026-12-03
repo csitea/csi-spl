@@ -10,11 +10,14 @@ description: >
 
 # route-authz-matrix: every caller, every action, one table
 
+> Generated from qto doc `e48ff05f-2fab-44bd-9de2-fd7117804247`; edit it there. Workspace `t1`. This file is its export: `cd csi-spl-orc && ./run -a do_spl_doctree_export_md` rewrites it.
+
 Three blocking findings of one kind (spec 193 X3): any workspace's channel
 owner could make the operator fleet spawn; the counts and unread of a locked
 box leaked; the WUI sent the view token where the hub accepts only an upload
 token. Each route had a happy-path test.
 
+<a id="ws-doc-0d00fba3-653f-4e99-b81a-e40823e56d4e"></a>
 ## 1. Write the matrix first
 
 One row per caller x action, with the expected answer from the spec:
@@ -30,6 +33,7 @@ One row per caller x action, with the expected answer from the spec:
 "Empty" means an empty list AND counts that leave the hidden rows out:
 a total, an unread badge or a page count must not reveal them.
 
+<a id="ws-doc-f9206b32-7105-4ad9-8657-788fe35155db"></a>
 ## 2. Make it one table-driven test
 
 - Go: one `[]struct{caller, action, want}` table over the real handler and
@@ -39,6 +43,7 @@ a total, an unread badge or a page count must not reveal them.
 - WUI: the e2e test signs in as the second caller and asserts the view
   stays empty; a mocked hub alone does not prove the hub refuses.
 
+<a id="ws-doc-778675f8-3bfb-4fba-9363-d07cb92eaded"></a>
 ## 3. Red control
 
 Drop the check (the workspace filter, the lock test, the token-type test) in

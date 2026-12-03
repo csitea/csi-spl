@@ -4,7 +4,7 @@ trigger: always_on
 
 # A lane exits only after ACCEPTED (agy)
 
-> Generated from qto doc `4c7cc22c-91d1-40ec-a024-ae672166e3ff`; edit it there. Workspace `system`. This file is its export: `cd csi-spl-orc && ./run -a do_spl_doctree_export_md` rewrites it.
+> Generated from qto doc `e07b7660-57b4-4a5c-8134-21b5b3458aac`; edit it there. Workspace `t1`. This file is its export: `cd csi-spl-orc && ./run -a do_spl_doctree_export_md` rewrites it.
 
 Owner, 2026-10-10 (t1 3b755aef, msg 3b4d2cb9): every agent kind closes
 itself with exit clean, "in the loop". For an agy lane the loop is this:

@@ -1,7 +1,7 @@
 #!/bin/bash
 #------------------------------------------------------------------------------
 # @description Remove the review and mutation scratch dirs reviewer seats
-# @description leave in a box user's home (SPL-7105, rows C1 + C2 of the sat
+# @description leave in a box user's home (SPL-7105, rows C1 + C2 of the box
 # @description disk table): a dir directly under $HOME, ~/tmp, ~/.cache or
 # @description ~/scratch whose name is review scratch (rv, rev, review, r7,
 # @description mut, an agent id ...), named for no live lane, idle 24 h, held

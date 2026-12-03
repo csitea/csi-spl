@@ -17,13 +17,19 @@
 #   - the dry run removes nothing and leaves every mtime old; DRY_RUN=0
 #     removes the planned dirs (the worktree through git worktree remove)
 #     and keeps every kept one
+#   - R7 a-092 W1..W6: adjacent ids (c060-a092) and o/u ids are live-owner;
+#     loose files beside a clean clone keep the wrapper dir; an unreadable
+#     subdir keeps the dir; a symlinked .git is kept, a relative gitdir: is
+#     a linked worktree; roots with a trailing slash or under a symlinked
+#     ancestor are canonical; a read-only ignored dir in a linked worktree
+#     is removed whole
 #   - red controls: with each keep check cut from a copy of the script, the
-#     dir it guarded is planned
+#     dir it guarded is planned (W6: the worktree removal fails half way)
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SCRIPT="$HERE/../scripts/home-review-scratch-sweep.sh"
 T="$(mktemp -d)"
-trap 'kill "${hp:-}" 2>/dev/null; chmod -R u+w "$T" 2>/dev/null; rm -rf "$T"' EXIT
+trap 'kill "${hp:-}" "${hp2:-}" 2>/dev/null; chmod -R u+rwx "$T" 2>/dev/null; rm -rf "$T"' EXIT
 fails=0
 pass() { echo "PASS $1"; }
 fail() { echo "FAIL $1"; fails=$((fails + 1)); }
@@ -54,17 +60,30 @@ q "$M" worktree add --detach "$H/rv-locked" origin/review/a; q "$M" worktree loc
 clone "$H/c-501-review" review/a
 clone "$H/g502-rev" review/a
 clone "$H/rv-held" review/a
+clone "$H/tmp/rv-held2" review/a
 clone "$H/rv-recent" review/a
 mkdir -p "$H/rv-nogit"; echo log >"$H/rv-nogit/run.log"
 clone "$H/go" review/a
 q "$M" switch -c lane-x; commit "$M" lx 1; q "$M" tag t-local; q "$M" switch master
 git clone -q "$M" "$H/rv-from-main" 2>/dev/null
+# R7 a-092 W1..W6
+clone "$H/c060-a092-review" review/a
+clone "$H/rv-o123" review/a
+mkdir -p "$H/rv-wrap"; clone "$H/rv-wrap/clean" review/a; echo notes >"$H/rv-wrap/notes.md"
+mkdir -p "$H/rv-unread"; clone "$H/rv-unread/clean" review/a; mkdir -p "$H/rv-unread/hidden"; echo s >"$H/rv-unread/hidden/secret"
+clone "$H/rv-symgit" review/a; mv "$H/rv-symgit/.git" "$T/extgit"; ln -s "$T/extgit" "$H/rv-symgit/.git"
+q "$M" worktree add --detach "$H/rv-relwt" origin/review/a; echo "gitdir: ../../main/.git/worktrees/rv-relwt" >"$H/rv-relwt/.git"
+echo 'ro/' >>"$M/.git/info/exclude"
+q "$M" worktree add --detach "$H/review-ro" origin/review/a; mkdir -p "$H/review-ro/ro"; echo r >"$H/review-ro/ro/f"
+ln -s "$H" "$T/homelink"
 find "$H" -exec touch -h -d '3 days ago' {} +
+chmod 000 "$H/rv-unread/hidden"; chmod 555 "$H/review-ro/ro"
 touch "$H/rv-recent/base" "$H/rv-c100/.git/index" "$H/rv-c100/.git"
 mkdir -p "$T/spool"; printf 'g-502\tgrok\t%%9\t/x\t20261001T000000Z\n' >"$T/spool/registry.tsv"
-echo '{"hub":"ok","lanes":[{"agent_id":"c-501","state":"live"},{"agent_id":"c-100","state":"done"}]}' >"$T/lanes.json"
+echo '{"hub":"ok","lanes":[{"agent_id":"c-501","state":"live"},{"agent_id":"c-100","state":"done"},{"agent_id":"a-092","state":"live"},{"agent_id":"o-123","state":"live"}]}' >"$T/lanes.json"
 echo '{"hub":"down","lanes":[]}' >"$T/lanes-down.json"
 (cd "$H/rv-held" && exec sleep 300) & hp=$!
+(cd "$H/tmp/rv-held2" && exec sleep 300) & hp2=$!
 sleep 0.3
 
 run() { env HOME_SCRATCH_SUDO=0 HOME_SCRATCH_REPO="$M" HOME_SCRATCH_ROOTS="$H $H/tmp $H/scratch" HOME_SCRATCH_LANES="${LANES:-$T/lanes.json}" \
@@ -81,23 +100,34 @@ run HOME_SCRATCH_REPO="$T/broken"
 
 run; rc=$?
 [[ $rc == 0 ]] && pass "2. dry run exits 0" || fail "2. dry run rc=$rc ($(tail -3 "$T/out"))"
-for e in "rv-from-main kind=git:1 proof=on-origin" "rv-c100 kind=git:1 proof=on-origin" "rev-patch kind=git:1 proof=patch-equal:1" "review-wt kind=git:1 proof=on-origin" \
-  "g-600-gocache kind=cache proof=-" "tmp/g-700-review kind=git:1 proof=on-origin" "scratch/rv-s1 kind=git:1 proof=on-origin"; do
+for e in "rv-from-main kind=git:1 proof=on-origin wt=0" "rv-c100 kind=git:1 proof=on-origin wt=0" "rev-patch kind=git:1 proof=patch-equal:1 wt=0" \
+  "review-wt kind=git:1 proof=on-origin wt=1" "g-600-gocache kind=cache proof=- wt=0" "tmp/g-700-review kind=git:1 proof=on-origin wt=0" \
+  "scratch/rv-s1 kind=git:1 proof=on-origin wt=0" "rv-relwt kind=git:1 proof=on-origin wt=1" "review-ro kind=git:1 proof=on-origin wt=1"; do
   has "PLAN remove [0-9]+MB $H/$e$" && pass "2. planned: $e" || fail "2. $e ($(grep "${e%% *}" "$T/out"))"
 done
 for e in "unpushed [0-9a-f]{12} [0-9]+MB $H/rv-unpushed" "dirty [0-9]+MB $H/rv-dirty" "stash [0-9]+MB $H/rv-stash" \
   "locked [0-9]+MB $H/rv-locked" "in-use [0-9]+MB $H/rv-held" "live-owner c-501 [0-9]+MB $H/c-501-review" \
-  "live-owner g-502 [0-9]+MB $H/g502-rev" "recent [0-9]+MB $H/rv-recent" "no-git [0-9]+MB $H/rv-nogit"; do
+  "live-owner g-502 [0-9]+MB $H/g502-rev" "recent [0-9]+MB $H/rv-recent" "no-git [0-9]+MB $H/rv-nogit" \
+  "live-owner a-092 [0-9]+MB $H/c060-a092-review" "live-owner o-123 [0-9]+MB $H/rv-o123" "loose-files [0-9]+MB $H/rv-wrap" \
+  "git-symlink [0-9]+MB $H/rv-symgit"; do
   has "KEEP $e$" && pass "3. KEEP ${e%% *}" || fail "3. KEEP $e ($(grep "${e##* }" "$T/out"))"
 done
 grep -v ' START ' "$T/out" | grep -E " $H/scratch( |$)" >/dev/null && fail "3. a root (~/scratch) got a line of its own" || pass "3. a root (~/scratch) is scanned, never a candidate itself"
 has " $H/go( |$)" && fail "3. a dir whose name is no scratch got a line" || pass "3. a dir whose name is no scratch gets no line"
-has "DONE would-remove=7 " && pass "2. the dry run counts 7" || fail "2. count ($(tail -1 "$T/out"))"
+if [[ "$(id -u)" != 0 ]]; then
+  has "KEEP unreadable [0-9]*MB $H/rv-unread$" && pass "3. KEEP unreadable (W3: a dir find cannot read)" || fail "3. unreadable ($(grep rv-unread "$T/out"))"
+fi
+has "DONE would-remove=9 " && pass "2. the dry run counts 9" || fail "2. count ($(tail -1 "$T/out"))"
 [[ -d "$H/rv-c100" && -d "$H/review-wt" ]] && pass "2. the dry run removed nothing" || fail "2. the dry run removed something"
 run; has "KEEP recent [0-9]+MB $H/rv-c100$" && fail "2. the dry run left a fresh mtime in rv-c100" || pass "2. a second dry run still plans rv-c100 (no mtime left behind)"
 
 run HOME_SCRATCH_NOGIT=1
-has "PLAN remove [0-9]+MB $H/rv-nogit kind=nogit proof=-$" && pass "4. HOME_SCRATCH_NOGIT=1 plans a dir with no git repo" || fail "4. nogit ($(grep rv-nogit "$T/out"))"
+has "PLAN remove [0-9]+MB $H/rv-nogit kind=nogit proof=- wt=0$" && pass "4. HOME_SCRATCH_NOGIT=1 plans a dir with no git repo" || fail "4. nogit ($(grep rv-nogit "$T/out"))"
+# W5: roots with a trailing slash, and under a symlinked ancestor, are canonical
+run HOME_SCRATCH_ROOTS="$H/ $H/scratch/"
+grep -v ' START ' "$T/out" | grep -E " $H/scratch( |$)" >/dev/null && fail "4. W5 a root with a trailing slash got a line" || pass "4. W5 a root with a trailing slash is never a candidate"
+run HOME_SCRATCH_ROOTS="$T/homelink/tmp"
+has "KEEP in-use [0-9]+MB $H/tmp/rv-held2$" && pass "4. W5 a root under a symlink: paths are canonical, the held dir is in-use" || fail "4. W5 symlinked root ($(grep rv-held2 "$T/out"))"
 LANES="$T/lanes-down.json" run
 has "DONE would-remove=0 " && has "KEEP owner-unknown [0-9]+MB $H/rv-c100$" && pass "4. hub silent: every dir is kept (owner-unknown)" || fail "4. hub down ($(grep -E 'rv-c100|DONE' "$T/out"))"
 
@@ -107,7 +137,8 @@ control() {
   local want="${4:-PLAN remove [0-9]+MB $H/$3 }"
   sed -E "$2" "$SCRIPT" >"$T/ctl.sh"
   if cmp -s "$SCRIPT" "$T/ctl.sh"; then fail "5. control $1: pattern matched nothing"; return; fi
-  S="$T/ctl.sh" run
+  # shellcheck disable=SC2086 # CTL_ENV is a list of VAR=value words
+  S="$T/ctl.sh" run ${CTL_ENV:-}
   has "$want" && pass "5. control: without the $1 check, $3: $want" || fail "5. control $1 ($(grep "$3" "$T/out"))"
 }
 control unpushed 's/\[\[ -n "\$pid" && -n "\$\{twin\[\$pid\]:-\}" \]\] \|\|/true ||/' rv-unpushed
@@ -118,19 +149,39 @@ control in-use '/why="in-use"; return; \}$/d' rv-held
 control live-owner '/why="live-owner /d' c-501-review
 control recent '/why="recent"/d' rv-recent
 control main-ref 's/\[\[ -z "\$ref" \|\| -n "\$\{main_ref\[\$ref \$s\]:-\}" \]\] \|\| //' rv-from-main "KEEP unpushed [0-9a-f]{12} [0-9]+MB $H/rv-from-main$"
-control root-skip '/== \*" \$p "\* \]\] && continue/d' scratch "PLAN remove [0-9]+MB $H/scratch kind=git:1"
+control root-skip '/is_root\[\$p\]:-\}" \]\] && continue/d' scratch "PLAN remove [0-9]+MB $H/scratch kind=git:1"
+control w1-adjacent 's/\(\?<!\[a-z0-9\]\)\[acgmoqu\]-\?\[0-9\]\{3\}\(\?!\[0-9\]\)/(^|[^a-z0-9])[acgmoqu]-?[0-9]{3}([^0-9]|$)/' c060-a092-review
+control w1-letters 's/\[acgmoqu\]-\?\[0-9\]\{3\}\(\?!/[acgmq]-?[0-9]{3}(?!/' rv-o123
+control w2-loose '/why="loose-files"/d' rv-wrap
+[[ "$(id -u)" != 0 ]] && control w3-unreadable 's/\{ why="unreadable"; return; \}/true/' rv-unread
+control w4-symlink '/why="git-symlink/d' rv-symgit
+control w4-realpath '/gd="\$\(realpath -m/d' rv-relwt "PLAN remove [0-9]+MB $H/rv-relwt kind=git:1 proof=on-origin wt=0$"
+CTL_ENV="HOME_SCRATCH_ROOTS=$T/homelink/tmp" control w5-canonical 's/w="\$\(readlink -f -- "\$w"\)" \|\| continue/:/' homelink/tmp/rv-held2 "PLAN remove [0-9]+MB $T/homelink/tmp/rv-held2 "
 control no-git 's/\[\[ "\$nogit" == 1 \]\] \|\| why="no-git"/true/' rv-nogit
 
 run DRY_RUN=0; rc=$?
 [[ $rc == 0 ]] && pass "6. real run exits 0" || fail "6. real run rc=$rc ($(tail -3 "$T/out"))"
-gone=1; for d in scratch/rv-s1 rv-from-main rv-c100 rev-patch review-wt g-600-gocache tmp/g-700-review; do [[ -e "$H/$d" ]] && gone=0; done
-(( gone )) && has "REMOVE [0-9]+MB $H/review-wt " && pass "6. the seven planned dirs are removed" || fail "6. not removed ($(ls "$H" "$H/tmp"))"
-grep -qF "$H/review-wt" <<<"$(git -C "$M" worktree list --porcelain)" && fail "6. git still lists review-wt" || pass "6. git no longer lists review-wt (git worktree remove)"
-for d in rv-unpushed rv-dirty rv-stash rv-locked rv-held c-501-review g502-rev rv-recent rv-nogit go; do
+gone=1; for d in rv-relwt review-ro scratch/rv-s1 rv-from-main rv-c100 rev-patch review-wt g-600-gocache tmp/g-700-review; do [[ -e "$H/$d" ]] && gone=0; done
+(( gone )) && has "REMOVE [0-9]+MB $H/review-wt " && pass "6. the nine planned dirs are removed" || fail "6. not removed ($(ls "$H" "$H/tmp"))"
+for d in review-wt rv-relwt review-ro; do
+  grep -qF "$H/$d" <<<"$(git -C "$M" worktree list --porcelain)" && fail "6. git still lists $d" || pass "6. git no longer lists $d (git worktree remove; W4 relative gitdir, W6 read-only ignored dir)"
+done
+for d in c060-a092-review rv-o123 rv-wrap rv-unread rv-symgit rv-unpushed rv-dirty rv-stash rv-locked rv-held c-501-review g502-rev rv-recent rv-nogit go; do
   [[ -d "$H/$d" ]] || fail "6. kept dir $d was removed"
 done
-[[ -f "$H/rv-dirty/untracked" && -f "$H/rv-nogit/run.log" ]] && pass "6. every kept dir is still there" || fail "6. a kept file is lost"
-has "DONE removed=7 " && pass "6. the real run counts 7" || fail "6. count ($(tail -1 "$T/out"))"
+[[ -f "$H/rv-dirty/untracked" && -f "$H/rv-nogit/run.log" && -f "$H/rv-wrap/notes.md" ]] && pass "6. every kept dir is still there" || fail "6. a kept file is lost"
+has "DONE removed=9 " && pass "6. the real run counts 9" || fail "6. count ($(tail -1 "$T/out"))"
+
+# W6 red control: with drop()'s chmod before git worktree remove cut, a
+# read-only ignored dir makes the removal fail half way
+q "$M" worktree add --detach "$H/review-ro2" origin/review/a; mkdir -p "$H/review-ro2/ro"; echo r >"$H/review-ro2/ro/f"
+find "$H/review-ro2" -exec touch -h -d '3 days ago' {} +; chmod 555 "$H/review-ro2/ro"
+sed -E '/^  chmod -R u\+w -- "\$p" 2>\/dev\/null$/d' "$SCRIPT" >"$T/ctl.sh"
+if cmp -s "$SCRIPT" "$T/ctl.sh"; then fail "5. control w6-chmod: pattern matched nothing"
+else
+  S="$T/ctl.sh" run DRY_RUN=0
+  has "WARN could not remove $H/review-ro2" && pass "5. control: without the chmod first, review-ro2 is left half removed (W6)" || fail "5. control w6-chmod ($(grep review-ro2 "$T/out"))"
+fi
 
 echo "home-review-scratch-sweep: ${fails} failure(s)"
 [[ "$fails" -eq 0 ]]

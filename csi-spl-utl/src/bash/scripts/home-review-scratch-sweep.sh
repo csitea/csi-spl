@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # home-review-scratch-sweep.sh - remove the review and mutation scratch dirs
 # that reviewer seats leave in a box user's home (SPL-7105, rows C1 + C2 of
-# the sat disk table of 2026-12-03: 141 dirs, 43 GB at the top of one home,
+# the box disk table of 2026-12-03: 141 dirs, 43 GB at the top of one home,
 # 12.6 GB more in ~/tmp, ~/.cache and ~/scratch). A seat clones or adds a
 # worktree in $HOME instead of /tmp, /var/tmp or the lane worktree root, so
 # no other sweep ever looks there.
@@ -44,7 +44,7 @@
 #   HOME_SCRATCH_LANES     (tests) a file holding lane-map.sh --json output
 #   SPOOL_ROOT             its registry.tsv (default /var/spool-hub)
 #
-# Lines: PLAN remove|REMOVE <MB>MB <path> kind=<cache|nogit|git:<n>> proof=<p>;
+# Lines: PLAN remove|REMOVE <MB>MB <path> kind=<cache|nogit|git:<n>> proof=<p> wt=<linked worktrees>;
 #        KEEP <reason> <MB|->MB <path>; DONE would-remove|removed=<n> (<MB> MB) kept=<n>.
 # Exit: 0 done; 1 a removal failed; 2 usage or a refusal (nothing removed).
 set -uo pipefail
@@ -58,8 +58,19 @@ age_h="${HOME_SCRATCH_AGE_H:-24}"
 twin_d="${HOME_SCRATCH_TWIN_DAYS:-30}"
 repo="${HOME_SCRATCH_REPO:-$self_dir}"
 roots="${HOME_SCRATCH_ROOTS:-$HOME $HOME/tmp $HOME/.cache $HOME/scratch}"
+# W5 (R7 a-092): each root canonical (readlink -f), so /proc paths, which are
+# resolved, and find's output match; a root itself is never a candidate
+root_list=()
+declare -A is_root=()
+read -ra root_words <<<"$roots"
+for w in "${root_words[@]}"; do
+  [[ -d "$w" && ! -L "${w%/}" ]] || continue
+  w="$(readlink -f -- "$w")" || continue
+  [[ -n "${is_root[$w]:-}" ]] && continue
+  is_root["$w"]=1; root_list+=("$w")
+done
 # the default sits in its own quoted word: a } in {1,2} would end ${..:-..} early
-default_re='^(rv|rev|review|reviews|r7|r[0-9]{1,2}-[0-9]{2}|tmp-r7|tmp-review|scratch|mut|crc|[acgmq]-?[0-9]{3})([-._].*)?$'
+default_re='^(rv|rev|review|reviews|r7|r[0-9]{1,2}-[0-9]{2}|tmp-r7|tmp-review|scratch|mut|crc|[acgmoqu]-?[0-9]{3})([-._].*)?$'
 name_re="${HOME_SCRATCH_RE:-$default_re}"
 spool="${SPOOL_ROOT:-/var/spool-hub}"
 lane_map="$self_dir/../../../../csi-spl-orc/src/bash/features/spawn-agents/scripts/lane-map.sh"
@@ -84,7 +95,7 @@ main="$(g "$repo" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)
 main="${main%/.git}"
 [[ "$use_sudo" == 0 || "$(id -u)" == 0 ]] || sudo -n true 2>/dev/null || refuse "no sudo -n: cannot read every process's cwd and fds"
 
-held="$(mktemp)"; trap 'rm -f "$held"' EXIT
+held="$(mktemp)" found="$(mktemp)"; trap 'rm -f "$held" "$found"' EXIT
 scan_held() {
   as_root find /proc -mindepth 2 -maxdepth 3 \( -path '/proc/[0-9]*/cwd' -o -path '/proc/[0-9]*/fd/*' \) \
     -printf '%l\n' 2>/dev/null | sort -u >"$held"
@@ -129,9 +140,10 @@ print("ok", 1)' <<<"$json" 2>/dev/null)
   return 0
 }
 
-# name_ids <name>: every agent id in a name, as c-123 (g416 -> g-416)
+# name_ids <name>: every agent id in a name, as c-123 (g416 -> g-416); the
+# lookarounds consume no delimiter, so adjacent ids (c060-a092) both count
 name_ids() {
-  grep -oiE '(^|[^a-z0-9])[acgmq]-?[0-9]{3}([^0-9]|$)' <<<"$1" | grep -oiE '[acgmq]-?[0-9]{3}' |
+  grep -oiP '(?<![a-z0-9])[acgmoqu]-?[0-9]{3}(?![0-9])' <<<"$1" |
     sed -E 's/^([a-zA-Z])-?/\L\1-/' | sort -u
 }
 
@@ -166,9 +178,13 @@ repo_why() {
   local r="$1" top="$2" gd linked=0 st list sha pid n=0 at=""
   why=""
   [[ "$r" == "$top" ]] || at=":${r#"$top"/}"
+  # W4 (R7 a-092): a symlinked .git points anywhere; a gitdir is compared canonical
+  [[ -L "$r/.git" ]] && { why="git-symlink$at"; return; }
   if [[ -f "$r/.git" ]]; then
     gd="$(sed -n 's/^gitdir: //p' "$r/.git")"
+    [[ -n "$gd" ]] || { why="git-broken$at"; return; }
     [[ "$gd" == /* ]] || gd="$r/$gd"
+    gd="$(realpath -m -- "$gd")"
     if [[ "$gd" == */worktrees/* && "$gd" != "$top"/* ]]; then linked=1
     elif [[ "$gd" != "$top"/* ]]; then why="git-external$at"; return; fi
     [[ -d "$gd" ]] || { why="git-broken$at"; return; }
@@ -189,35 +205,53 @@ repo_why() {
 
 # dir_why <path>: sets why (the KEEP reason, empty when it may go), kind and proof
 dir_why() {
-  local p="$1" b="${1##*/}" id r fresh repos=()
+  local p="$1" b="${1##*/}" id r out rc repos=() prune=()
   why="" kind="" proof="" wts=()
   [[ -L "$p" || ! -d "$p" ]] && { why="not-a-dir"; return; }
   [[ "$b" =~ $name_re ]] || { why="name"; return; }
-  [[ -n "$(find "$p" -xdev ! -user "$me" -print -quit 2>/dev/null)" ]] && { why="not-ours"; return; }
+  # W3 (R7 a-092): a find that hits an unreadable dir exits non-zero; what it
+  # could not read may hold anything, so the dir is kept
+  out="$(find "$p" -xdev ! -user "$me" -print -quit 2>/dev/null)"; rc=$?
+  [[ -n "$out" ]] && { why="not-ours"; return; }
+  (( rc == 0 )) || { why="unreadable"; return; }
   (( lanes_ok )) || { why="owner-unknown"; return; }
   for id in $(name_ids "$b"); do [[ -n "${live_id[$id]:-}" ]] && { why="live-owner $id"; return; }; done
   # a .git dir's own mtime and its index change on a mere git status (index refresh): no activity
-  fresh="$(find "$p" -xdev ! \( -path '*/.git' -o -path '*/.git/index' \) -mmin "-$((age_h * 60))" -print -quit 2>/dev/null)"
-  [[ -n "$fresh" ]] && { why="recent"; return; }
+  out="$(find "$p" -xdev ! \( -path '*/.git' -o -path '*/.git/index' \) -mmin "-$((age_h * 60))" -print -quit 2>/dev/null)"; rc=$?
+  [[ -n "$out" ]] && { why="recent"; return; }
+  (( rc == 0 )) || { why="unreadable"; return; }
   is_held "$p" && { why="in-use"; return; }
   if [[ "$b" =~ -go(cache|tmp)$ ]]; then kind="cache" proof="-"; return; fi
-  while IFS= read -r r; do repos+=("${r%/.git}"); done < <(find "$p" -xdev -name .git -prune -print 2>/dev/null)
+  find "$p" -xdev -name .git -prune -print0 >"$found" 2>/dev/null || { why="unreadable"; return; }
+  while IFS= read -r -d '' r; do repos+=("${r%/.git}"); done <"$found"
   if (( ${#repos[@]} == 0 )); then
     kind="nogit" proof="-"; [[ "$nogit" == 1 ]] || why="no-git"; return
   fi
   kind="git:${#repos[@]}"
+  # W2 (R7 a-092): a dir that is no repo itself keeps any file outside its
+  # repos (notes beside a clean clone), unless HOME_SCRATCH_NOGIT=1
+  if [[ ! -e "$p/.git" && "$nogit" != 1 ]]; then
+    for r in "${repos[@]}"; do prune+=(-path "$r" -o); done
+    out="$(find "$p" -xdev \( "${prune[@]:0:${#prune[@]}-1}" \) -prune -o ! -type d -print -quit 2>/dev/null)"; rc=$?
+    [[ -n "$out" ]] && { why="loose-files"; return; }
+    (( rc == 0 )) || { why="unreadable"; return; }
+  fi
   for r in "${repos[@]}"; do repo_why "$r" "$p"; [[ -n "$why" ]] && return; done
   proof="${proof:-on-origin}"
 }
 
-# drop <path>: linked worktrees through git worktree remove, then the rest
+# drop <path>: everything made writable first (W6, R7 a-092: a read-only
+# ignored dir made git worktree remove fail after it dropped its admin dir),
+# then linked worktrees deepest first through git worktree remove, then the rest
 drop() {
   local p="$1" w c
-  for w in "${wts[@]}"; do
+  [[ -n "$p" && "$p" == /*/* ]] || return 1
+  chmod -R u+w -- "$p" 2>/dev/null
+  while IFS= read -r w; do
+    [[ -n "$w" ]] || continue
     c="$(g "$w" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || return 1
     g "${c%/.git}" worktree remove "$w" >/dev/null 2>&1 || return 1
-  done
-  chmod -R u+w -- "$p" 2>/dev/null
+  done < <(for w in "${wts[@]}"; do printf '%d %s\n' "${#w}" "$w"; done | sort -rn | cut -d' ' -f2-)
   rm -rf --one-file-system -- "$p" && [[ ! -e "$p" ]]
 }
 
@@ -226,19 +260,18 @@ settle() {
   dir_why "$p"
   case "$why" in name|not-a-dir) return ;; not-ours) mb="-" ;; *) mb="$(du -sm -- "$p" 2>/dev/null | cut -f1)"; mb="${mb:-0}" ;; esac
   if [[ -n "$why" ]]; then say "KEEP $why ${mb}MB $p"; n_keep=$((n_keep + 1)); return; fi
-  if [[ "$dry" == 1 ]]; then say "PLAN remove ${mb}MB $p kind=$kind proof=$proof"
+  if [[ "$dry" == 1 ]]; then say "PLAN remove ${mb}MB $p kind=$kind proof=$proof wt=${#wts[@]}"
   elif ! scan_held || is_held "$p"; then say "KEEP in-use ${mb}MB $p (held when its turn came)"; n_keep=$((n_keep + 1)); return
-  elif drop "$p"; then say "REMOVE ${mb}MB $p kind=$kind proof=$proof"
+  elif drop "$p"; then say "REMOVE ${mb}MB $p kind=$kind proof=$proof wt=${#wts[@]}"
   else say "WARN could not remove $p"; fail=1; return; fi
   n_rm=$((n_rm + 1)); mb_rm=$((mb_rm + mb))
 }
 
 load_live || { lanes_ok=0; say "WARN the lane map is unread: every dir is kept"; }
-say "START user=$me roots=$roots age_h=$age_h nogit=$nogit dry_run=$dry"
-for root in $roots; do
-  [[ -d "$root" && ! -L "$root" ]] || continue
+say "START user=$me roots=${root_list[*]} age_h=$age_h nogit=$nogit dry_run=$dry"
+for root in "${root_list[@]}"; do
   while IFS= read -r -d '' p; do
-    [[ " $roots " == *" $p "* ]] && continue  # a root (~/scratch under $HOME) is scanned, never removed whole
+    [[ -n "${is_root[$p]:-}" ]] && continue  # a root (~/scratch under $HOME) is scanned, never removed whole
     settle "$p"
   done < <(find "$root" -mindepth 1 -maxdepth 1 -type d -print0 | sort -z)
 done

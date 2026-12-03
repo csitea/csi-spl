@@ -212,7 +212,9 @@ for line in req:
     rep.write("%s\x1f%s\x1f%s\n" % (f[0], rc, out.getvalue().rstrip("\n"))); rep.flush()
 EOF
 mkfifo "$T/hub.req" "$T/hub.rep"
-python3 -S "$T/bin/hubd.py" "$T/bin/hub.py" "$T/hub.req" "$T/hub.rep" & HUBD=$!
+# --pdeathsig: the stub dies with this shell, even a SIGKILLed one that runs
+# no EXIT trap (SPL-7136, test-stub-leak.tst.sh)
+setpriv --pdeathsig KILL python3 -S "$T/bin/hubd.py" "$T/bin/hub.py" "$T/hub.req" "$T/hub.rep" & HUBD=$!
 read -r -t 10 _ <> "$T/hub.rep" || { echo "FAIL: the hub stub did not start"; exit 1; }
 hubf() {
   local id="$BASHPID.$EPOCHREALTIME" a r IFS=$'\x1f'

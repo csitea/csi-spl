@@ -48,9 +48,11 @@ s = http.server.HTTPServer(("127.0.0.1", 0), H)
 open(portfile, "w").write(str(s.server_address[1]))
 s.serve_forever()
 PY
-python3 "$T/hub.py" "$T/reqs" "$T/port" &
+# --pdeathsig: the stub dies with this shell, even a SIGKILLed one that runs
+# no EXIT trap (SPL-7136, test-stub-leak.tst.sh)
+setpriv --pdeathsig KILL python3 "$T/hub.py" "$T/reqs" "$T/port" &
 hub_pid=$!
-trap 'kill "$hub_pid" 2>/dev/null; rm -rf "$T"' EXIT
+trap '{ kill "$hub_pid"; wait "$hub_pid"; } 2>/dev/null; rm -rf "$T"' EXIT
 for _ in $(seq 1 50); do [[ -s "$T/port" ]] && break; sleep 0.1; done
 [[ -s "$T/port" ]] || { echo "FAIL: the stub hub did not start"; exit 1; }
 HUB="http://127.0.0.1:$(cat "$T/port")"

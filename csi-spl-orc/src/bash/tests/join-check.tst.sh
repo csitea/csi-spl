@@ -116,11 +116,14 @@ HUB_PID=""
 start_hub() {
   [[ -n "$HUB_PID" ]] && kill "$HUB_PID" 2>/dev/null && wait "$HUB_PID" 2>/dev/null
   rm -f "$T/port" "$T/req.log"
-  FAKE_PW="$PW" FAKE_TOK="$TOK" FAKE_MINT_CODE="${1:-}" FAKE_NO_REVOKE="${2:-}" python3 "$T/hub.py" "$T/port" "$T/req.log" &
+  # --pdeathsig: the stub dies with this shell, even a SIGKILLed one that runs
+  # no EXIT trap (SPL-7136, test-stub-leak.tst.sh)
+  FAKE_PW="$PW" FAKE_TOK="$TOK" FAKE_MINT_CODE="${1:-}" FAKE_NO_REVOKE="${2:-}" \
+    setpriv --pdeathsig KILL python3 "$T/hub.py" "$T/port" "$T/req.log" &
   HUB_PID=$!
   for _ in $(seq 50); do [[ -s "$T/port" ]] && break; sleep 0.1; done
 }
-trap '[[ -n "$HUB_PID" ]] && kill "$HUB_PID" 2>/dev/null; chmod -R u+w "$T" 2>/dev/null; rm -rf "$T"' EXIT
+trap '[[ -n "$HUB_PID" ]] && { kill "$HUB_PID"; wait "$HUB_PID"; } 2>/dev/null; chmod -R u+w "$T" 2>/dev/null; rm -rf "$T"' EXIT
 
 act() { # <env assignments...>
   rm -f "$T/fake.log"; : >"$T/req.log"

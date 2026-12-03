@@ -58,13 +58,15 @@ s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
 print(s.server_address[1], flush=True)
 s.serve_forever()
 PY
+# --pdeathsig: the stub dies with this shell, even a SIGKILLed one that runs
+# no EXIT trap (SPL-7136, test-stub-leak.tst.sh)
 start_hub() {
   [[ -n "${HUB_PID:-}" ]] && { kill "$HUB_PID" 2>/dev/null; wait "$HUB_PID" 2>/dev/null; }
-  coproc HUBP { FAKE_LOGIN="${1:-200}" FAKE_VERIFY="${2:-200}" exec python3 -u "$T/hub.py" 2>/dev/null; }
+  coproc HUBP { FAKE_LOGIN="${1:-200}" FAKE_VERIFY="${2:-200}" exec setpriv --pdeathsig KILL python3 -u "$T/hub.py" 2>/dev/null; }
   HUB_PID=$HUBP_PID
   read -r PORT <&"${HUBP[0]}"
 }
-trap '[[ -n "${HUB_PID:-}" ]] && kill "$HUB_PID" 2>/dev/null; rm -rf "$T"' EXIT
+trap '[[ -n "${HUB_PID:-}" ]] && { kill "$HUB_PID"; wait "$HUB_PID"; } 2>/dev/null; rm -rf "$T"' EXIT
 
 # mail <file> <tenant> <login_hint> [delivered-to|none] [message-id]
 # The hint is query-escaped as the hub's url.QueryEscape does (+ -> %2B).

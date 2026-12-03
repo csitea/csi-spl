@@ -83,15 +83,20 @@ open(sys.argv[1], "w").write(str(s.server_port))
 s.serve_forever()
 PY
 printf 'pw\n' >"$T/pw"; chmod 600 "$T/pw"
+# --pdeathsig: the stub dies with this shell, even a SIGKILLed one that runs
+# no EXIT trap; the trap stops the one running when the shell ends mid-probe
+# (SPL-7136, test-stub-leak.tst.sh)
+FAKE_PID=""
+trap '[[ -n "$FAKE_PID" ]] && { kill "$FAKE_PID"; wait "$FAKE_PID"; } 2>/dev/null; rm -rf "$T"' EXIT
 run_fake() { # <cascade 0|1> -> rc of the script; its output in $T/probe.out
-  local port pid _ rc
+  local port _ rc
   rm -f "$T/port"
-  FAKE_CASCADE="$1" python3 "$T/fakehub.py" "$T/port" & pid=$!
+  FAKE_CASCADE="$1" setpriv --pdeathsig KILL python3 "$T/fakehub.py" "$T/port" & FAKE_PID=$!
   for _ in $(seq 1 50); do [[ -s "$T/port" ]] && break; sleep 0.1; done
   port="$(cat "$T/port")"
   PROBE_API="http://127.0.0.1:$port" PROBE_TENANT=t1 PROBE_EMAIL=e2e@example.com PROBE_PW_FILE="$T/pw" \
     M3_STATE_DIR="$T" python3 "$SCRIPT" >"$T/probe.out" 2>&1; rc=$?
-  kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
+  kill "$FAKE_PID" 2>/dev/null; wait "$FAKE_PID" 2>/dev/null; FAKE_PID=""
   return $rc
 }
 run_fake 1; rc=$?

@@ -121,8 +121,10 @@ cat >"$T/spool-pw"
 echo '{"status":"reset"}'
 EOF
 chmod +x "$T/spool"
-python3 "$T/hub.py" "$T" & HUB=$!
-trap 'kill $HUB 2>/dev/null; rm -rf "$T"' EXIT
+# --pdeathsig: the stub dies with this shell, even a SIGKILLed one that runs
+# no EXIT trap (SPL-7136, test-stub-leak.tst.sh)
+setpriv --pdeathsig KILL python3 "$T/hub.py" "$T" & HUB=$!
+trap '{ kill "$HUB"; wait "$HUB"; } 2>/dev/null; rm -rf "$T"' EXIT
 for _ in $(seq 50); do [[ -s "$T/port" ]] && break; sleep 0.1; done
 PY_RESET() { env RESET_API="http://127.0.0.1:$(cat "$T/port")" RESET_EMAIL=probe@example.com RESET_TENANT=t1 RESET_PW_FILE="$F" "$@" \
   python3 "$PROJ_ROOT/src/bash/scripts/dev-password-reset.py"; }

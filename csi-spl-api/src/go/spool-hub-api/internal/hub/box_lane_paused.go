@@ -23,6 +23,9 @@ import (
 //   - each row carries topic_paused_at, topic_paused_by, topic_pause_reason
 //     and issue_held: the row's issue is one the pause put on hold, so the
 //     hub owns its status until Resume and the box writes nothing to it;
+//   - each row carries pause_stop_after_min, the paused topic's workspace
+//     setting (store.PauseStopKey; its default when the read fails): the
+//     minutes after the pause the box stops a lane still running;
 //   - a live, unknown or non-uuid topic answers nothing, so a doubt never
 //     stops a lane.
 // Or the lane object names topic (a full or short id, as the put resolves
@@ -62,6 +65,7 @@ func (s *Server) lanePaused(ctx context.Context, x *session, f wire.Frame, now t
 	}
 	out := laneAnswer{Fleet: f.Fleet, Lanes: []LaneRow{}}
 	seen := map[string]lanePause{}
+	stopAfter := map[string]int{}
 	for _, l := range ls {
 		if l.State != "live" || !uuidRe.MatchString(l.Topic) || (want.AgentBox != "" && l.AgentBox != want.AgentBox) {
 			continue
@@ -81,9 +85,25 @@ func (s *Server) lanePaused(ctx context.Context, x *session, f wire.Frame, now t
 		r.TopicPausedAt, r.TopicPausedBy, r.TopicPauseReason = lp.p.PausedAt.UTC().Format(time.RFC3339), lp.p.PausedBy, lp.p.Reason
 		held := s.laneIssueHeld(ctx, lp, l.Topic, l.IssueKey)
 		r.IssueHeld = &held
+		r.PauseStopAfterMin = s.lanePauseStopAfter(ctx, stopAfter, lp.tenant)
 		out.Lanes = append(out.Lanes, r)
 	}
 	return out, nil
+}
+
+// lanePauseStopAfter is tenant's pause_stop_after_min, read once per answer
+// (memo). A tenant that cannot be read answers the default, so the box still
+// stops the lane, at 17 minutes.
+func (s *Server) lanePauseStopAfter(ctx context.Context, memo map[string]int, tenant string) int {
+	if n, ok := memo[tenant]; ok {
+		return n
+	}
+	n := store.PauseStopMinutesDefault
+	if t, err := s.o.Store.GetTenant(ctx, tenant); err == nil {
+		n = t.Settings.Int(store.PauseStopKey)
+	}
+	memo[tenant] = n
+	return n
 }
 
 // laneOneTopicPaused answers the pause of one topic, none when it is live or

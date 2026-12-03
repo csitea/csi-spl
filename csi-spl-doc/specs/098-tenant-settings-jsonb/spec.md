@@ -175,5 +175,6 @@ column in a later migration once no deployed image reads it.
 |---|---|---|
 | `hours.period`, `hours.freeze_grace_days`, `hours.idle_minutes`, `hours.tz` | spec 107 section 4.2 | `internal/store/hours.go` |
 | `blocker.issue_after_minutes` | int, 3, 0..1440 (0 = off): an unanswered blocker becomes an issue for whoever it tags after N minutes | `internal/store/blocker_issue.go` |
+| `pause_stop_after_min` | int, 17, 1..1440 (never off): the minutes after a discussion is paused that a lane still running on it is snapshotted and its agent process stopped (spec 179 3.3.2 step 5, SPL-7187); every `lane_op paused` row carries the paused topic's workspace value | `internal/store/pause_stop.go` |
 
 The tests register `test.*` / `hubtest.*` keys in their own binaries only.

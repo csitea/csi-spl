@@ -498,6 +498,7 @@ tests/e2e/public-calendar.test.mjs 6
 tests/e2e/pwa-resume-reload.test.mjs 6
 tests/e2e/qto-copy-text-md.test.mjs 10
 tests/e2e/qto-doc-background.test.mjs 10
+tests/e2e/qto-doc-export-pdf.test.mjs 11
 tests/e2e/qto-doc-mobile-layout.test.mjs 18
 tests/e2e/qto-doc-sheet.test.mjs 23
 tests/e2e/qto-doc-title.test.mjs 40

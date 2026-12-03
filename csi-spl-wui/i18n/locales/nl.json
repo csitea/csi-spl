@@ -3627,6 +3627,7 @@
       "cannot_down": "Het staat al als laatste op zijn niveau.",
       "open_branch": "Open deze tak",
       "open_list": "Openen als lijst",
+      "export_pdf": "Exporteren naar PDF",
       "export_md": "Exporteren naar Markdown",
       "export_csv": "Exporteren naar een spreadsheet (CSV)",
       "add_code": "Codeblok toevoegen",

@@ -3627,6 +3627,7 @@
       "cannot_down": "Tas jau ir pēdējais savā līmenī.",
       "open_branch": "Atvērt šo zaru",
       "open_list": "Atvērt kā sarakstu",
+      "export_pdf": "Eksportēt PDF formātā",
       "export_md": "Eksportēt uz Markdown",
       "export_csv": "Eksportēt uz izklājlapu (CSV)",
       "add_code": "Pievienot koda bloku",

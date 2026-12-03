@@ -3627,6 +3627,7 @@
       "cannot_down": "It is already last at its level.",
       "open_branch": "Open this branch",
       "open_list": "Open as list",
+      "export_pdf": "Export to PDF",
       "export_md": "Export to Markdown",
       "export_csv": "Export to a spreadsheet (CSV)",
       "add_code": "Add code block",

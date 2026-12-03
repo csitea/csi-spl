@@ -3627,6 +3627,7 @@
       "cannot_down": "Jis jau paskutinis savo lygyje.",
       "open_branch": "Atidaryti šią šaką",
       "open_list": "Atidaryti kaip sąrašą",
+      "export_pdf": "Eksportuoti į PDF",
       "export_md": "Eksportuoti į Markdown",
       "export_csv": "Eksportuoti į skaičiuoklę (CSV)",
       "add_code": "Pridėti kodo bloką",

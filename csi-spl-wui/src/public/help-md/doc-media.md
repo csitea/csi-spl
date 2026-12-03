@@ -75,8 +75,13 @@ the file at once:
 - Every file of a deleted doc is deleted 7 days after the doc.
 - A doc locked to one person keeps its files.
 
-## Print and Markdown export
+## Print, PDF and Markdown export
 
+- **Export to PDF** (the doc menu, Outline only) prints the open doc alone:
+  its title and every section, with no contents list, never the folder tree
+  on the left or the page around it. Pick **Save as PDF** in the print
+  dialog; the file is named after the doc's title. Pictures and files print
+  as below.
 - **Print document** (and **Print** of one section) prints the doc's
   pictures inline, each with its caption ("Figure N:" for a picture of the
   editor's Insert picture or Add image). A picture read by a 5-minute link

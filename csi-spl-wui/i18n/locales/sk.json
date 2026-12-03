@@ -3627,6 +3627,7 @@
       "cannot_down": "Už je posledná na svojej úrovni.",
       "open_branch": "Otvoriť túto vetvu",
       "open_list": "Otvoriť ako zoznam",
+      "export_pdf": "Exportovať do PDF",
       "export_md": "Exportovať do Markdown",
       "export_csv": "Exportovať do tabuľky (CSV)",
       "add_code": "Pridať blok kódu",

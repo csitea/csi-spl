@@ -3627,6 +3627,7 @@
       "cannot_down": "Већ је последња на свом нивоу.",
       "open_branch": "Отвори ову грану",
       "open_list": "Отвори као листу",
+      "export_pdf": "Извоз у PDF",
       "export_md": "Извези у Markdown",
       "export_csv": "Извези у табелу (CSV)",
       "add_code": "Додај блок кода",

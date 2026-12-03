@@ -3627,6 +3627,7 @@
       "cannot_down": "Zaten kendi düzeyinde son sırada.",
       "open_branch": "Bu dalı aç",
       "open_list": "Liste olarak aç",
+      "export_pdf": "PDF'ye aktar",
       "export_md": "Markdown'a aktar",
       "export_csv": "E-tabloya aktar (CSV)",
       "add_code": "Kod bloğu ekle",

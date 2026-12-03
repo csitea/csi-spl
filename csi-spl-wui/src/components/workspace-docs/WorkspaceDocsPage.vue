@@ -86,7 +86,7 @@
         <WorkspaceGridView v-else :key="'grid' + mount" :session="session" :filter="String(route.query.q || '')" @print="printBranch" />
       </template>
     </div>
-    <WorkspaceDocPrint :title="docTitle" :items="printItems" :doc="session?.doc ?? ''" :srcs="printSrcs" :media="printMedia" />
+    <WorkspaceDocPrint :title="docTitle" :items="printItems" :toc="!printPdf" :doc="session?.doc ?? ''" :srcs="printSrcs" :media="printMedia" />
     <WorkspaceDocNewDialog v-model:open="newOpen" :create="createDoc" />
     <WorkspaceDocBackgroundDialog v-model:open="bgOpen" :model-value="docBg" @update:model-value="pickBg" />
   </div>
@@ -106,6 +106,7 @@ import QtoFileTree from './QtoFileTree.vue'
 import { createDocSession, DocTreeError, seedStarterDoc, useDocTree, useQtoFolder, type DocHead, type DocItem, type DocSession } from './-doctree-api'
 import { picPaths } from './-doc-pics'
 import { resolvePrintMedia, type PrintMedia } from './-doc-print-media'
+import { docFileItems } from './-doc-file-items'
 import { useSpoolApi } from '~/composables/useSpoolApi'
 import { useMobileStack } from '~/composables/useMobileStack'
 import { drillParent } from '~/utils/docs-drill-up.mjs'
@@ -130,6 +131,9 @@ const printItems = ref<DocItem[]>([])
 const printSrcs = ref<Record<string, string>>({})
 /* the printed media files (spec 190 W3): a picture's fresh signed URL, a player's length, asked at print time */
 const printMedia = ref<Record<string, PrintMedia>>({})
+/* SPL-7119: Export to PDF prints the document alone (no contents list) under a file name of its title */
+const printPdf = ref(false)
+let restoreTitle = ''
 
 const docId = computed(() => String(route.query.doc || '') || docs.value[0]?.id || '')
 /* the phone's drill-down: no document asked for, the list; ?in= the node on screen */
@@ -162,22 +166,11 @@ function setView(v: View) {
   void setQuery({ view: v, q: '' })
 }
 
-/* SPL-3233 / SPL-6083: the header's file menu. Print and Export to Markdown
-   (the doc view's, so Outline only), then the views, the current one
-   checked. Owner msg 06a6925f: a PDF export of this document drops in here
-   later as one more entry. */
-const fileItems = computed<PointMenuItem[]>(() => {
-  const empty = view.value === 'doc' && (docView.value?.empty ?? true)
-  return [
-    { id: 'print', icon: 'file-text', labelKey: 'ws_doctree.print_doc', disabled: empty },
-    ...(view.value === 'doc' ? [{ id: 'export_md', icon: 'file-code', labelKey: 'ws_doctree.menu.export_md', disabled: empty } as PointMenuItem] : []),
-    ...(view.value === 'doc' ? [{ id: 'background', icon: 'palette', labelKey: 'ws_doctree.doc_bg.menu' } as PointMenuItem] : []),
-    { id: 'view_doc', icon: view.value === 'doc' ? 'check' : 'list', labelKey: 'ws_doctree.view_doc', groupKey: 'ws_doctree.view_label' },
-    { id: 'view_grid', icon: view.value === 'grid' ? 'check' : 'file-spreadsheet', labelKey: 'ws_doctree.view_grid' },
-  ]
-})
+/* SPL-3233 / SPL-6083 / SPL-7119: the header's file menu (-doc-file-items.ts) */
+const fileItems = computed<PointMenuItem[]>(() => docFileItems(view.value, docView.value?.empty ?? true))
 function chooseFile(id: string) {
   if (id === 'print') void printBranch(null)
+  else if (id === 'export_pdf') void printBranch(null, { pdf: true })
   else if (id === 'export_md') void docView.value?.exportDoc()
   else if (id === 'background') bgOpen.value = true
   else if (id === 'view_doc' || id === 'view_grid') setView(id === 'view_doc' ? 'doc' : 'grid')
@@ -364,10 +357,19 @@ function afterPrint() {
   printItems.value = []
   printSrcs.value = {}
   printMedia.value = {}
+  printPdf.value = false
+  if (restoreTitle) document.title = restoreTitle
+  restoreTitle = ''
 }
 
-/** print (D-Q2): one subtree read (no item = the whole document), the browser's print */
-async function printBranch(item: DocItem | null) {
+/**
+ * print (D-Q2): one subtree read (no item = the whole document), the browser's print.
+ * SPL-7119 `pdf`: Export to PDF, the same print engine as the feed's (spec 005
+ * FR-020): the print block alone, never the explorer tree, the contents pane or
+ * the header, with no contents list, and the page titled with the file name
+ * Save as PDF offers (utils/msg-print printFileName of the document's title)
+ */
+async function printBranch(item: DocItem | null, o: { pdf?: boolean } = {}) {
   const s = session.value
   if (!s) return
   const r = await s.run(() => client.subtree(s.doc, item?.id))
@@ -379,6 +381,12 @@ async function printBranch(item: DocItem | null) {
   printSrcs.value = Object.fromEntries(srcs)
   printMedia.value = media
   printItems.value = r.items
+  printPdf.value = Boolean(o.pdf)
+  if (o.pdf) {
+    const { printFileName } = await import('~/utils/msg-print')
+    if (!restoreTitle) restoreTitle = document.title
+    document.title = printFileName(docTitle.value || t('ws_doctree.untitled'))
+  }
   await nextTick()
   document.documentElement.classList.add('ws-doc-printing')
   window.addEventListener('afterprint', afterPrint, { once: true })

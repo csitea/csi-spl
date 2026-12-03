@@ -3627,6 +3627,7 @@
       "cannot_down": "Den är redan sist på sin nivå.",
       "open_branch": "Öppna den här grenen",
       "open_list": "Öppna som lista",
+      "export_pdf": "Exportera till PDF",
       "export_md": "Exportera till Markdown",
       "export_csv": "Exportera till ett kalkylblad (CSV)",
       "add_code": "Lägg till kodblock",

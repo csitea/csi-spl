@@ -3627,6 +3627,7 @@
       "cannot_down": "Este deja ultimul pe nivelul său.",
       "open_branch": "Deschide această ramură",
       "open_list": "Deschide ca listă",
+      "export_pdf": "Export în format PDF",
       "export_md": "Exportă în Markdown",
       "export_csv": "Exportă într-o foaie de calcul (CSV)",
       "add_code": "Adaugă bloc de cod",

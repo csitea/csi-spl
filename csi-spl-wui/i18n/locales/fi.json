@@ -3627,6 +3627,7 @@
       "cannot_down": "Se on jo tasonsa viimeinen.",
       "open_branch": "Avaa tämä haara",
       "open_list": "Avaa luettelona",
+      "export_pdf": "Vie PDF-muotoon",
       "export_md": "Vie Markdown-muotoon",
       "export_csv": "Vie taulukkolaskentaan (CSV)",
       "add_code": "Lisää koodilohko",

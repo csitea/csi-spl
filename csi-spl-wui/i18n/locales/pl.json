@@ -3627,6 +3627,7 @@
       "cannot_down": "Jest już ostatni na swoim poziomie.",
       "open_branch": "Otwórz tę gałąź",
       "open_list": "Otwórz jako listę",
+      "export_pdf": "Eksportuj do PDF",
       "export_md": "Eksportuj do Markdown",
       "export_csv": "Eksportuj do arkusza kalkulacyjnego (CSV)",
       "add_code": "Dodaj blok kodu",

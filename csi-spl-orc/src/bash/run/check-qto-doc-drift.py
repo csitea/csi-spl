@@ -16,6 +16,10 @@ STAMP = re.compile(
 )
 WS = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
 SKIP = {".git", "node_modules", "tpl-gen", ".output", ".nuxt"}
+# Rule 4 skips a test fixture (SPL-7088 N3): a pinned copy of exports, such
+# as spool-install/tests/claude-md-today.fixture.md, which concatenates the
+# claude-md fragments and so carries their stamps without a map row of its own.
+FIXTURE = re.compile(r"(^|/)tests/(.*/)?[^/]*\.fixture\.md$")
 
 
 def bad_path(rel):
@@ -204,7 +208,7 @@ def main(tree, mapf, knownf, cnf=None):
                 rel, f"its generated-from line names qto doc {ids[0][0]}, the map {doc}"
             )
     for rel, ids in sorted(stamped.items()):
-        if rel not in by_path:
+        if rel not in by_path and not FIXTURE.search(rel):
             fail(
                 rel,
                 f"says generated from qto doc {ids[0][0]}, but no map row names it: add the row or drop the line",

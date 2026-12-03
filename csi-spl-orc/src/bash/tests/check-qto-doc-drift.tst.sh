@@ -25,6 +25,9 @@
 #      (the old form), a stamp and row that disagree, an old two-column row,
 #      a known-drift line trying to waive a workspace FAIL, a missing cnf
 #      and an empty allow list (fail closed); the real map passes (case 1)
+#   9. a test fixture (SPL-7088 N3): a stamped */tests/*.fixture.md with no
+#      map row passes rule 4; CONTROLS, each red: the same stamped file not
+#      named *.fixture.md, and a *.fixture.md outside a tests dir
 #   Nothing outside the throwaway trees is written.
 #------------------------------------------------------------------------------
 set -uo pipefail
@@ -220,6 +223,14 @@ mk_tree "$F"; cnf "$F" '[]'
 expect "8h CONTROL an empty allow list fails closed" 1 "cnf docs.repo_export_tenants is not readable or empty" -- QTO_DRIFT_TREE="$F"
 mk_tree "$F"; cnf "$F" '[system]'
 expect "8i CONTROL the same t1 row is red once t1 leaves the allow list" 1 "FAIL sub/b.md: mapped to workspace t1, which is not in cnf docs.repo_export_tenants (system)" -- QTO_DRIFT_TREE="$F"
+
+# 9. a test fixture
+mk_tree "$F"; mkdir -p "$F/sub/tests"; { stamp "$A" "Doc A"; stamp "$B" "Doc B" t1; } >"$F/sub/tests/today.fixture.md"
+expect "9a a stamped */tests/*.fixture.md with no map row passes" 0 "OK qto doc map: 2 rows, 3 exported md files" -- QTO_DRIFT_TREE="$F"
+mv "$F/sub/tests/today.fixture.md" "$F/sub/tests/today.md"
+expect "9b CONTROL the same stamped file, not a fixture, is still red" 1 "FAIL sub/tests/today.md: says generated from qto doc $A, but no map row names it" -- QTO_DRIFT_TREE="$F"
+mv "$F/sub/tests/today.md" "$F/sub/today.fixture.md"
+expect "9c CONTROL a *.fixture.md outside a tests dir is still red" 1 "FAIL sub/today.fixture.md: says generated from qto doc $A, but no map row names it" -- QTO_DRIFT_TREE="$F"
 
 echo "check-qto-doc-drift: $passes passed, $fails failed"
 (( fails == 0 ))

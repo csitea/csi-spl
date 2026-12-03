@@ -14,7 +14,9 @@
 #       naming ITS map id and ITS row's workspace
 #     4 no md file carries a generated-from line without a map row; in a
 #       git checkout only TRACKED md files are read, so a git-ignored
-#       generated one (a terraform modules/README.md) is not (SPL-2307)
+#       generated one (a terraform modules/README.md) is not (SPL-2307);
+#       a test fixture (*/tests/*.fixture.md, a pinned copy of exports such
+#       as the spool-install CLAUDE.md fixture) is not either (SPL-7088)
 #     5 the known-drift list (QTO_DRIFT_KNOWN) names only files that still
 #       fail 1-4: a fixed one must leave the list (a ratchet)
 #     6 every row's and every stamp's workspace is in cnf

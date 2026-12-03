@@ -36,7 +36,7 @@ clone() { git clone -q "$T/origin.git" "$1" 2>/dev/null; [[ -n "${2:-}" ]] && q 
 
 git init -q --bare -b master "$T/origin.git"
 git clone -q "$T/origin.git" "$T/main" 2>/dev/null
-M="$T/main" H="$T/home"; mkdir -p "$H/tmp"
+M="$T/main" H="$T/home"; mkdir -p "$H/tmp" "$H/scratch"
 commit "$M" base 1; q "$M" push origin master
 q "$M" switch -c review/a; commit "$M" ra 1; q "$M" push origin review/a; q "$M" switch master; q "$M" fetch origin
 
@@ -46,6 +46,7 @@ commit "$M" other 1; q "$M" fetch "$H/rev-patch" HEAD; q "$M" cherry-pick FETCH_
 q "$M" worktree add --detach "$H/review-wt" origin/review/a
 mkdir -p "$H/g-600-gocache/mod/x@v1"; echo c >"$H/g-600-gocache/mod/x@v1/f"; chmod 555 "$H/g-600-gocache/mod/x@v1"
 clone "$H/tmp/g-700-review" review/a
+clone "$H/scratch/rv-s1" review/a
 clone "$H/rv-unpushed"; commit "$H/rv-unpushed" pu 1
 clone "$H/rv-dirty"; echo x >"$H/rv-dirty/untracked"
 clone "$H/rv-stash"; echo y >>"$H/rv-stash/base"; q "$H/rv-stash" stash
@@ -66,7 +67,7 @@ echo '{"hub":"down","lanes":[]}' >"$T/lanes-down.json"
 (cd "$H/rv-held" && exec sleep 300) & hp=$!
 sleep 0.3
 
-run() { env HOME_SCRATCH_SUDO=0 HOME_SCRATCH_REPO="$M" HOME_SCRATCH_ROOTS="$H $H/tmp" HOME_SCRATCH_LANES="${LANES:-$T/lanes.json}" \
+run() { env HOME_SCRATCH_SUDO=0 HOME_SCRATCH_REPO="$M" HOME_SCRATCH_ROOTS="$H $H/tmp $H/scratch" HOME_SCRATCH_LANES="${LANES:-$T/lanes.json}" \
   SPOOL_ROOT="$T/spool" "$@" bash "${S:-$SCRIPT}" >"$T/out" 2>&1; }
 has() { grep -qE -- "$1" "$T/out"; }
 
@@ -81,7 +82,7 @@ run HOME_SCRATCH_REPO="$T/broken"
 run; rc=$?
 [[ $rc == 0 ]] && pass "2. dry run exits 0" || fail "2. dry run rc=$rc ($(tail -3 "$T/out"))"
 for e in "rv-from-main kind=git:1 proof=on-origin" "rv-c100 kind=git:1 proof=on-origin" "rev-patch kind=git:1 proof=patch-equal:1" "review-wt kind=git:1 proof=on-origin" \
-  "g-600-gocache kind=cache proof=-" "tmp/g-700-review kind=git:1 proof=on-origin"; do
+  "g-600-gocache kind=cache proof=-" "tmp/g-700-review kind=git:1 proof=on-origin" "scratch/rv-s1 kind=git:1 proof=on-origin"; do
   has "PLAN remove [0-9]+MB $H/$e$" && pass "2. planned: $e" || fail "2. $e ($(grep "${e%% *}" "$T/out"))"
 done
 for e in "unpushed [0-9a-f]{12} [0-9]+MB $H/rv-unpushed" "dirty [0-9]+MB $H/rv-dirty" "stash [0-9]+MB $H/rv-stash" \
@@ -89,8 +90,9 @@ for e in "unpushed [0-9a-f]{12} [0-9]+MB $H/rv-unpushed" "dirty [0-9]+MB $H/rv-d
   "live-owner g-502 [0-9]+MB $H/g502-rev" "recent [0-9]+MB $H/rv-recent" "no-git [0-9]+MB $H/rv-nogit"; do
   has "KEEP $e$" && pass "3. KEEP ${e%% *}" || fail "3. KEEP $e ($(grep "${e##* }" "$T/out"))"
 done
+grep -v ' START ' "$T/out" | grep -E " $H/scratch( |$)" >/dev/null && fail "3. a root (~/scratch) got a line of its own" || pass "3. a root (~/scratch) is scanned, never a candidate itself"
 has " $H/go( |$)" && fail "3. a dir whose name is no scratch got a line" || pass "3. a dir whose name is no scratch gets no line"
-has "DONE would-remove=6 " && pass "2. the dry run counts 6" || fail "2. count ($(tail -1 "$T/out"))"
+has "DONE would-remove=7 " && pass "2. the dry run counts 7" || fail "2. count ($(tail -1 "$T/out"))"
 [[ -d "$H/rv-c100" && -d "$H/review-wt" ]] && pass "2. the dry run removed nothing" || fail "2. the dry run removed something"
 run; has "KEEP recent [0-9]+MB $H/rv-c100$" && fail "2. the dry run left a fresh mtime in rv-c100" || pass "2. a second dry run still plans rv-c100 (no mtime left behind)"
 
@@ -116,18 +118,19 @@ control in-use '/why="in-use"; return; \}$/d' rv-held
 control live-owner '/why="live-owner /d' c-501-review
 control recent '/why="recent"/d' rv-recent
 control main-ref 's/\[\[ -z "\$ref" \|\| -n "\$\{main_ref\[\$ref \$s\]:-\}" \]\] \|\| //' rv-from-main "KEEP unpushed [0-9a-f]{12} [0-9]+MB $H/rv-from-main$"
+control root-skip '/== \*" \$p "\* \]\] && continue/d' scratch "PLAN remove [0-9]+MB $H/scratch kind=git:1"
 control no-git 's/\[\[ "\$nogit" == 1 \]\] \|\| why="no-git"/true/' rv-nogit
 
 run DRY_RUN=0; rc=$?
 [[ $rc == 0 ]] && pass "6. real run exits 0" || fail "6. real run rc=$rc ($(tail -3 "$T/out"))"
-gone=1; for d in rv-from-main rv-c100 rev-patch review-wt g-600-gocache tmp/g-700-review; do [[ -e "$H/$d" ]] && gone=0; done
-(( gone )) && has "REMOVE [0-9]+MB $H/review-wt " && pass "6. the six planned dirs are removed" || fail "6. not removed ($(ls "$H" "$H/tmp"))"
+gone=1; for d in scratch/rv-s1 rv-from-main rv-c100 rev-patch review-wt g-600-gocache tmp/g-700-review; do [[ -e "$H/$d" ]] && gone=0; done
+(( gone )) && has "REMOVE [0-9]+MB $H/review-wt " && pass "6. the seven planned dirs are removed" || fail "6. not removed ($(ls "$H" "$H/tmp"))"
 grep -qF "$H/review-wt" <<<"$(git -C "$M" worktree list --porcelain)" && fail "6. git still lists review-wt" || pass "6. git no longer lists review-wt (git worktree remove)"
 for d in rv-unpushed rv-dirty rv-stash rv-locked rv-held c-501-review g502-rev rv-recent rv-nogit go; do
   [[ -d "$H/$d" ]] || fail "6. kept dir $d was removed"
 done
 [[ -f "$H/rv-dirty/untracked" && -f "$H/rv-nogit/run.log" ]] && pass "6. every kept dir is still there" || fail "6. a kept file is lost"
-has "DONE removed=6 " && pass "6. the real run counts 6" || fail "6. count ($(tail -1 "$T/out"))"
+has "DONE removed=7 " && pass "6. the real run counts 7" || fail "6. count ($(tail -1 "$T/out"))"
 
 echo "home-review-scratch-sweep: ${fails} failure(s)"
 [[ "$fails" -eq 0 ]]

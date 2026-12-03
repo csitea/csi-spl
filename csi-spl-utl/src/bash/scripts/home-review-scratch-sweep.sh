@@ -237,7 +237,10 @@ load_live || { lanes_ok=0; say "WARN the lane map is unread: every dir is kept";
 say "START user=$me roots=$roots age_h=$age_h nogit=$nogit dry_run=$dry"
 for root in $roots; do
   [[ -d "$root" && ! -L "$root" ]] || continue
-  while IFS= read -r -d '' p; do settle "$p"; done < <(find "$root" -mindepth 1 -maxdepth 1 -type d -print0 | sort -z)
+  while IFS= read -r -d '' p; do
+    [[ " $roots " == *" $p "* ]] && continue  # a root (~/scratch under $HOME) is scanned, never removed whole
+    settle "$p"
+  done < <(find "$root" -mindepth 1 -maxdepth 1 -type d -print0 | sort -z)
 done
 say "DONE $([[ "$dry" == 1 ]] && echo would-remove || echo removed)=$n_rm (${mb_rm} MB) kept=$n_keep dry_run=$dry"
 exit "$fail"

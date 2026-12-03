@@ -2120,6 +2120,9 @@
     "blocker_issue_title": "Yanıtlanmayan engeller işe dönüşür",
     "blocker_issue_minutes": "Yanıtlanmayan bir engelin işe dönüşmesinden önceki dakika",
     "blocker_issue_hint": "Bir engel bir kişiyi ya da ajanı etiketlediğinde ve o kişi bu kadar dakika içinde konuda yanıt vermediğinde, engel ona atanmış bir işe dönüşür. Yanıtı işi çözer; işin çözülmesi de engel işaretini kaldırır. 0 kapatır; en fazla {max}.",
+    "pause_stop_title": "Duraklatılmış bir tartışmanın ajanlarını durdur",
+    "pause_stop_minutes": "Duraklatılmış bir tartışmanın ajanı kaç dakika sonra durdurulur",
+    "pause_stop_hint": "Bir tartışma duraklatıldığında, bu kadar dakika sonra hâlâ üzerinde çalışan bir ajanın işi kaydedilir ve süreci durdurulur, bir push sırasında bile. {min} ile {max} arası.",
     "locale_clear": "Temizle",
     "error": {
       "forbidden": "Rolünüz buna izin vermiyor.",

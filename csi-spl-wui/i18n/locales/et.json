@@ -2120,6 +2120,9 @@
     "blocker_issue_title": "Vastamata takistustest saavad ülesanded",
     "blocker_issue_minutes": "Minutid, mille järel vastamata takistusest saab ülesanne",
     "blocker_issue_hint": "Kui takistus märgib inimest või agenti ja too ei vasta teemas nii mitme minuti jooksul, saab sellest talle määratud ülesanne. Tema vastus lahendab ülesande ja ülesande lahendamine eemaldab takistuse märgi. 0 lülitab selle välja; kõige rohkem {max}.",
+    "pause_stop_title": "Peatatud arutelu agentide seiskamine",
+    "pause_stop_minutes": "Minutid, mille järel peatatud arutelu agent seisatakse",
+    "pause_stop_hint": "Kui arutelu peatatakse, salvestatakse sellega pärast nii mitut minutit veel töötava agendi töö ja tema protsess seisatakse, ka push'i ajal. {min} kuni {max}.",
     "locale_clear": "Tühjenda",
     "error": {
       "forbidden": "Sinu roll ei luba seda.",

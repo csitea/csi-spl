@@ -2120,6 +2120,9 @@
     "blocker_issue_title": "Blokery bez odpowiedzi stają się zadaniami",
     "blocker_issue_minutes": "Minuty, po których bloker bez odpowiedzi staje się zadaniem",
     "blocker_issue_hint": "Gdy bloker oznacza osobę lub agenta, a ta nie odpowie w wątku w ciągu tylu minut, bloker staje się przypisanym do niej zadaniem. Jej odpowiedź rozwiązuje zadanie, a rozwiązanie zadania usuwa oznaczenie blokera. 0 wyłącza tę funkcję; najwyżej {max}.",
+    "pause_stop_title": "Zatrzymywanie agentów wstrzymanej dyskusji",
+    "pause_stop_minutes": "Minuty, po których agent wstrzymanej dyskusji zostaje zatrzymany",
+    "pause_stop_hint": "Gdy dyskusja zostaje wstrzymana, agent, który nadal nad nią pracuje po tylu minutach, ma zapisaną pracę i zatrzymany proces, nawet w trakcie push. Od {min} do {max}.",
     "locale_clear": "Wyczyść",
     "error": {
       "forbidden": "Twoja rola na to nie zezwala.",

@@ -2120,6 +2120,9 @@
     "blocker_issue_title": "Neatbildēti šķēršļi kļūst par uzdevumiem",
     "blocker_issue_minutes": "Minūtes, pēc kurām neatbildēts šķērslis kļūst par uzdevumu",
     "blocker_issue_hint": "Ja šķērslis atzīmē cilvēku vai aģentu un tas neatbild tēmā šajā minūšu skaitā, šķērslis kļūst par viņam piešķirtu uzdevumu. Viņa atbilde atrisina uzdevumu, un uzdevuma atrisināšana noņem šķēršļa atzīmi. 0 to izslēdz; ne vairāk kā {max}.",
+    "pause_stop_title": "Apturēt pauzētas diskusijas aģentus",
+    "pause_stop_minutes": "Minūtes, pēc kurām pauzētas diskusijas aģents tiek apturēts",
+    "pause_stop_hint": "Kad diskusija ir pauzēta, aģentam, kas pie tās joprojām strādā pēc tik minūtēm, darbs tiek saglabāts un process apturēts, pat push laikā. No {min} līdz {max}.",
     "locale_clear": "Notīrīt",
     "error": {
       "forbidden": "Jūsu loma to neatļauj.",

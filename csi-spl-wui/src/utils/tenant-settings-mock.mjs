@@ -23,8 +23,13 @@ function mockErr(status, token) {
 // tests/unit/blocker-issue.test.mjs pins them to blocker-settings.mjs.
 const BLOCKER_KEY_MINUTES = 'blocker.issue_after_minutes'
 const BLOCKER_MINUTES_DEFAULT = 3
-const KV_DEFAULTS = Object.freeze({ [HOURS_KEY_PERIOD]: HOURS_DEFAULTS.period, [HOURS_KEY_GRACE]: HOURS_DEFAULTS.graceDays, [HOURS_KEY_IDLE]: HOURS_DEFAULTS.idleMinutes, [HOURS_KEY_TZ]: HOURS_DEFAULTS.tz, [BLOCKER_KEY_MINUTES]: BLOCKER_MINUTES_DEFAULT })
-const kvValid = (k, v) => (k === BLOCKER_KEY_MINUTES ? Number.isInteger(v) && v >= 0 && v <= 1440 : hoursSettingValid(k, v))
+// The pause stop key (SPL-7187), written out for the same reason;
+// tests/unit/pause-stop-setting.test.mjs pins it to pause-stop-settings.mjs.
+const PAUSE_STOP_KEY = 'pause_stop_after_min'
+const PAUSE_STOP_DEFAULT = 17
+const KV_DEFAULTS = Object.freeze({ [HOURS_KEY_PERIOD]: HOURS_DEFAULTS.period, [HOURS_KEY_GRACE]: HOURS_DEFAULTS.graceDays, [HOURS_KEY_IDLE]: HOURS_DEFAULTS.idleMinutes, [HOURS_KEY_TZ]: HOURS_DEFAULTS.tz, [BLOCKER_KEY_MINUTES]: BLOCKER_MINUTES_DEFAULT, [PAUSE_STOP_KEY]: PAUSE_STOP_DEFAULT })
+const KV_INT_RANGE = Object.freeze({ [BLOCKER_KEY_MINUTES]: [0, 1440], [PAUSE_STOP_KEY]: [1, 1440] })
+const kvValid = (k, v) => (k in KV_INT_RANGE ? Number.isInteger(v) && v >= KV_INT_RANGE[k][0] && v <= KV_INT_RANGE[k][1] : hoursSettingValid(k, v))
 
 /** PATCH {settings}: every key and value checked before any is written (098 section 4); null resets. */
 function patchKv(kv, raw) {

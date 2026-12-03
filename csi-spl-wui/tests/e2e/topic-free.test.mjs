@@ -25,7 +25,8 @@
 //                snackbar reads "Closed: 1 of 1"
 //
 // Red control (SPL-7064), by construction, not run as a separate build:
-// without the two entries in msg-menu.mjs F1..F4 find no menu item, and
+// without withFreeItems (utils/topic-free.mjs) in MessageMenu.vue's topic
+// items F1..F4 find no menu item, and
 // without registerAction(useTopicBulkFree(...)) in useTopicBulkActions.ts B1
 // and B2 find no Free up button.
 //

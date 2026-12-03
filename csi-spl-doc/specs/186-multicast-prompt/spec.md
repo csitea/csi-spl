@@ -618,6 +618,55 @@ multicast to all of hte selected topics". Issue **SPL-6741**.
    none elsewhere; 1 ticked: the normal send), `tests/unit/multicast-send.test.mjs`
    (`sendNow`).
 
+### 4.10 The dialog's draft (FR: saved as the Omnibox's)
+
+Owner HUM-10, t1 #spool-hub-ui topic `cfed7c74` (msg `ab9367fd`,
+2026-12-03): "the multicast text-input must have the same draft saving
+mechanism as in the omnibox". Issue **SPL-7208**. Before it the dialog's
+text lived only in its composer: a close, a reload or the dialog's own
+remount after a refused send lost it (the composer kept drafts only as the
+top-bar box, `useComposerDraft.ts` "Only the top-bar box keeps drafts").
+
+1. **The same mechanism, the same code.** The dialog's `MessageComposer`
+   names its place (`draftPlace`), and `useComposerDraft` keeps it as it
+   keeps the Omnibox's (spec 080 FR-001..FR-004, 088 FR-001, SPL-2143):
+   saved 300 ms after the last key under `spool.drafts` (per member), the
+   "Draft saved" line with Clear, written at once on hide and pagehide
+   (`drafts-flush.client.ts`), pruned at 30 days / newest 50, wiped on
+   sign-out. No second store: `utils/drafts.ts` only learns the place.
+2. **One draft, its own place: `mc:multicast`** (`MULTICAST_DRAFT_PLACE`).
+   It is not tied to the ticked targets: the text is what the person is
+   writing, the selection changes under it (a cross, a new tick, a reload
+   that empties it), and one draft is the simpler rule. Being its own place
+   it never overwrites, nor is overwritten by, an Omnibox draft (`ch:`,
+   `dm:`, `t:`), including the open topic's. A search or pane-switch line
+   is the top bar's only rule; the dialog keeps any text.
+3. **Back** when the dialog is reopened and after a reload: the composer
+   loads the place when it mounts; the check reads that text.
+4. **Through a send.** The composer leaves the dialog while the copies go
+   (4.4), so the dialog keeps the sent text as the draft from then on: a
+   send the final check refuses (back to compose, the text in the box), a
+   copy refused at send (Retry), a close or a reload mid-send all keep it.
+   **Every copy acked drops it** (spec 080 FR-003, a successful send), so
+   the next dialog opens empty. The Omnibox's send with 2+ ticked (4.9)
+   goes the same way once its dialog shows.
+5. **Two composers, two flush sources.** `registerDraftSource` keeps a set,
+   so the dialog's close no longer unregisters the Omnibox's pending save
+   (before, the last registered source replaced the other).
+6. **Tests.** `csi-spl-wui/tests/unit/drafts.test.mjs` (the `mc:multicast`
+   key passes, survives a load, is apart from a `t:` draft; two sources
+   both flushed; a closed source leaves the other),
+   `tests/unit/multicast-send.test.mjs` (the dialog names only
+   `MULTICAST_DRAFT_PLACE`), `tests/e2e/multicast-draft.test.mjs` (1280 and
+   390 px on the mock: type, close, reopen = back; reload = back; a refused
+   send keeps it; an acked send drops it and the next dialog is empty; the
+   Omnibox draft of the open topic unchanged throughout). Red control: the
+   e2e on the base files, 21 of 42 checks fail.
+7. **Help.** The user help on drafts (`doc/help/omnibox-and-navigation.md`
+   section 10) and on Multicast (`doc/help/message-levels-and-topics.md`
+   7.1) are Qto exports: their line on the dialog's draft is a doctree
+   write, not this change.
+
 ## 5. Reused, and the gaps
 
 Reused as is: the composer (inside the Multicast dialog) and its file

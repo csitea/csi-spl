@@ -108,6 +108,8 @@ async function run(browser, base, label, viewport, order) {
   await p.goto(`${base}/channel/alerts`, { waitUntil: 'networkidle2' })
   await p.waitForSelector('.spool-shell', { timeout: NAV_TIMEOUT })
   await until(p, () => Boolean(document.querySelector('#__nuxt')?.__vue_app__?.config.globalProperties.$pinia?._s.get('channel')), null, NAV_TIMEOUT)
+  /* spec 186 4.10: the dialog keeps its text as a draft across opens; each walk starts with none */
+  await p.evaluate(() => localStorage.removeItem('spool.drafts'))
   await setOrder(p, order)
   const name = `${label} ${order || 'never picked'}`
   ok(`${name}: the dialog opens with both targets`, await openDialog(p))

@@ -14,7 +14,8 @@ import (
 // tenant -> event id -> row. official_days has no rows in Memory.
 type memCalendar struct {
 	events map[string]map[string]*CalendarEvent
-	keys   map[string]map[string]string // tenant -> source_key -> event id (rdb 0156, calendar_sync.go)
+	keys   map[string]map[string]string       // tenant -> source_key -> event id (rdb 0156, calendar_sync.go)
+	tags   map[string]map[string]*CalendarTag // tenant -> tag id -> row (rdb 0296, calendar_tags_memory.go)
 }
 
 // cloneCalendarEvent copies e; Props is copied deep (normalizeCalendarProps
@@ -30,6 +31,10 @@ func cloneCalendarEvent(e *CalendarEvent) CalendarEvent {
 	c.IssueKeys = slices.Clone(e.IssueKeys)
 	if c.IssueKeys == nil {
 		c.IssueKeys = []string{}
+	}
+	c.TagIDs = slices.Clone(e.TagIDs)
+	if c.TagIDs == nil {
+		c.TagIDs = []string{}
 	}
 	return c
 }

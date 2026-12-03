@@ -473,6 +473,9 @@ func calendarFollow(ex *CalendarEvent, old, nu *CalendarEvent, delta time.Durati
 	if slices.Equal(ex.IssueKeys, old.IssueKeys) {
 		ex.IssueKeys = slices.Clone(nu.IssueKeys)
 	}
+	if slices.Equal(ex.TagIDs, old.TagIDs) {
+		ex.TagIDs = slices.Clone(nu.TagIDs)
+	}
 	if calendarLead(ex) == calendarLead(old) {
 		ex.RemindAt = time.Time{}
 		if lead := calendarLead(nu); lead >= 0 {

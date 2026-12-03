@@ -177,6 +177,10 @@ type CalendarEvent struct {
 	// IssueKeys are issue keys in this workspace (SPL-12). Empty until set.
 	// The hub checks each key exists; the store checks shape only.
 	IssueKeys []string
+	// TagIDs are the event's tags in order (specs/097 11.3, rdb 0296): the
+	// first colours the edge band. A repeated id is dropped (the first one stays);
+	// never nil once stored. The hub checks each id is a tag of the workspace.
+	TagIDs []string
 }
 
 // CalendarPatch is an update: a nil field is left as it is. A zero *RemindAt
@@ -202,9 +206,11 @@ type CalendarPatch struct {
 	RRule          *string
 	Guests         *[]CalendarGuest
 	// OwnerID empty resets to the creator. IssueKeys replaces the list;
-	// nil leaves it (SPL-4043).
+	// nil leaves it (SPL-4043). TagIDs likewise, in the order given
+	// (specs/097 11.3).
 	OwnerID     *string
 	IssueKeys   *[]string
+	TagIDs      *[]string
 	IfUpdatedAt time.Time
 	Scope       string
 }
@@ -312,6 +318,9 @@ func normalizeCalendarEvent(e *CalendarEvent) error {
 	}
 	if e.OwnerID == "" {
 		e.OwnerID = e.CreatorID
+	}
+	if e.TagIDs, err = normalizeCalendarTagIDs(e.TagIDs); err != nil {
+		return err
 	}
 	if err := validateCalendarEvent(e); err != nil {
 		return err
@@ -460,6 +469,9 @@ func applyCalendarPatch(e *CalendarEvent, p CalendarPatch) {
 	set(&e.OwnerID, p.OwnerID)
 	if p.IssueKeys != nil {
 		e.IssueKeys = slices.Clone(*p.IssueKeys)
+	}
+	if p.TagIDs != nil {
+		e.TagIDs = slices.Clone(*p.TagIDs)
 	}
 }
 

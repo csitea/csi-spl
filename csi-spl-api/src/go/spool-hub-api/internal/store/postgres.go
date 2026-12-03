@@ -48,6 +48,8 @@ type Postgres struct {
 	calKey seatsProbe
 	// calLinks: is rdb 0247's calendar_events.owner_id there yet (calendar_postgres.go)
 	calLinks seatsProbe
+	// calTags: is rdb 0296's calendar_tags (and calendar_events.tag_ids) there yet (calendar_tags_postgres.go)
+	calTags seatsProbe
 	// sig: is rdb 0135 messages.search_sig there yet (search_postgres.go)
 	sig seatsProbe
 	// idx: is rdb 0143 spool_search_candidates there and executable (search_postgres.go)

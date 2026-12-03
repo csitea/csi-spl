@@ -62,6 +62,8 @@ describe('doc background: wiring', () => {
   const sheet = read('-doc-background.css')
   const page = read('WorkspaceDocsPage.vue')
   const dlg = read('WorkspaceDocBackgroundDialog.vue')
+  /* SPL-7119: the menu's entries live in -doc-file-items.ts */
+  const items = read('-doc-file-items.ts')
   it('every theme has its page class and its swatch class', () => {
     for (const { id } of bg.DOC_BGS) {
       if (id !== 'auto') assert.match(sheet, new RegExp(`\\.wsdoc--bg-${id}\\b`), `page class ${id}`)
@@ -74,7 +76,7 @@ describe('doc background: wiring', () => {
   it('the doc view root carries the class, the page menu opens the dialog', () => {
     assert.match(view, /<style src="\.\/-doc-background\.css"><\/style>/)
     assert.match(view, /'wsdoc--bg-' \+ \(background \|\| 'auto'\)/)
-    assert.match(page, /id: 'background', icon: 'palette', labelKey: 'ws_doctree\.doc_bg\.menu'/)
+    assert.match(items, /id: 'background', icon: 'palette', labelKey: 'ws_doctree\.doc_bg\.menu'/)
     assert.match(page, /else if \(id === 'background'\) bgOpen\.value = true/)
     assert.match(page, /:background="docBg"/)
     assert.match(page, /docBg\.value = readDocBg\(\)/)

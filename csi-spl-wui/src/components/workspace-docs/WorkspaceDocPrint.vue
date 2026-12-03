@@ -8,12 +8,14 @@
      resolved by the page before it prints. A file of the media route (spec
      190 row W3, owner Q7 A): a picture prints inline from a signed URL issued
      at print time, a video, an audio file or any other file prints as the
-     download card (caption, type, length), never a player (-doc-print-media). -->
+     download card (caption, type, length), never a player (-doc-print-media).
+     SPL-7119: Export to PDF prints with toc=false: the title and the
+     document, no contents list and no page break before it. -->
 <template>
   <Teleport to="body">
     <article v-if="items.length" class="ws-doc-print" data-test="ws-doc-print">
       <h1 class="ws-doc-print__doc">{{ title }}</h1>
-      <ol class="ws-doc-print__toc" data-test="ws-doc-print-toc">
+      <ol v-if="toc" class="ws-doc-print__toc" data-test="ws-doc-print-toc">
         <li
           v-for="it in items"
           :key="it.id"
@@ -23,7 +25,7 @@
           <span class="ws-doc-print__num">{{ it.outline }}</span> {{ it.title }}
         </li>
       </ol>
-      <div class="ws-doc-print__break" data-test="ws-doc-print-break" />
+      <div v-if="toc" class="ws-doc-print__break" data-test="ws-doc-print-break" />
       <section
         v-for="it in items"
         :key="it.id"
@@ -54,7 +56,7 @@ import { DocPrintBody, printRuns, type PrintLabels, type PrintMedia } from './-d
 
 /* doc: whose picture tokens count; srcs: an image's hub path -> the URL the <img> shows;
    media: a media file's name -> what the page found for it at print time (spec 190 W3) */
-const props = defineProps<{ title: string, items: DocItem[], doc: string, srcs: Record<string, string>, media: Record<string, PrintMedia> }>()
+const props = withDefaults(defineProps<{ title: string, items: DocItem[], doc: string, srcs: Record<string, string>, media: Record<string, PrintMedia>, toc?: boolean }>(), { toc: true })
 const { t } = useI18n({ useScope: 'global' })
 const base = computed(() => Math.min(...props.items.map((it) => it.depth)))
 const figs = computed(() => figureNumbers(props.items, props.doc))
@@ -79,7 +81,8 @@ const labels = computed<PrintLabels>(() => ({
   @page { margin: 1.6cm; size: A4; }
   html.ws-doc-printing body > *:not(.ws-doc-print) { display: none !important; }
   html.ws-doc-printing .ws-doc-print { display: block; color: black; background: white; font: 11pt/1.45 serif; }
-  .ws-doc-print__doc { font-size: 18pt; margin: 0 0 12pt; }
+  /* SPL-7119: the title in the print's black, not the app theme's heading colour (base.css h1) */
+  .ws-doc-print__doc { font-size: 18pt; margin: 0 0 12pt; color: inherit; }
   .ws-doc-print__toc { list-style: none; margin: 0; padding: 0; }
   .ws-doc-print__toc li { margin-inline-start: calc(var(--ws-print-depth, 0) * 12pt); line-height: 1.5; }
   .ws-doc-print__break { break-after: page; }

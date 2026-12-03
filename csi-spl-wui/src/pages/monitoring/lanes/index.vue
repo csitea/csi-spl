@@ -183,7 +183,21 @@
                 <span v-else class="muted">{{ DASH }}</span>
               </td>
               <td data-test="lanes-vendor">{{ l.vendor || DASH }}</td>
-              <td data-test="lanes-state" :data-state="l.state">{{ stateLabel(l.state) }}</td>
+              <td data-test="lanes-state" :data-state="l.state">
+                <!-- spec 179 3.4: an open lane's state is its discussion's Pause / Resume -->
+                <select
+                  v-if="laneStateSettable(l)"
+                  class="ln-state-set"
+                  :value="l.state"
+                  :disabled="stateBusy"
+                  :aria-label="t('monitoring.lanes.state_set_label', { summary: l.scope })"
+                  data-test="lanes-state-set"
+                  @change="askState(l, $event.target as HTMLSelectElement)"
+                >
+                  <option v-for="v in LANE_SET_STATES" :key="v" :value="v">{{ stateLabel(v) }}</option>
+                </select>
+                <template v-else>{{ stateLabel(l.state) }}</template>
+              </td>
               <!-- a phone's card drops an empty cell: a lane's dash would cost it a line (3.25) -->
               <td class="ln-pos" data-test="lanes-position" :data-position="l.position || undefined">{{ lanePositionText(l) || (phone ? '' : DASH) }}</td>
               <td class="ln-cut" :title="l.topicTitle || l.topicId || undefined" data-test="lanes-topic">
@@ -243,13 +257,26 @@
       @choose="chooseHold"
       @close="closeHoldMenu"
     />
+    <UiConfirm
+      :open="Boolean(stateAsk)"
+      :title="t(stateAsk?.paused ? 'monitoring.lanes.state_pause_title' : 'monitoring.lanes.state_resume_title')"
+      testid="lanes-state-confirm"
+      :confirm-label="t(stateAsk?.paused ? 'monitoring.lanes.state_pause_confirm' : 'monitoring.lanes.state_resume_confirm')"
+      :busy-label="t('monitoring.lanes.state_busy')"
+      :busy="stateBusy"
+      :error="stateError"
+      @update:open="cancelState"
+      @confirm="confirmState"
+    >
+      <p>{{ t(stateAsk?.paused ? 'monitoring.lanes.state_pause_body' : 'monitoring.lanes.state_resume_body', { topic: stateAsk?.topic || '', n: stateAsk?.n || 0 }) }}</p>
+    </UiConfirm>
     <LaneDialog
       v-if="opened"
       :open="!!opened"
       :title="laneName(opened)"
       :agent-id="opened.agentId"
       :agent-box="opened.box"
-      :live="opened.state === 'live'"
+      :live="laneOpen(opened)"
       :own="openedOwn"
       :fields="openedFields"
       @close="opened = null"
@@ -264,16 +291,17 @@ import { useAccessStore } from '~/stores/access'
 import { useSessionStore } from '~/stores/session'
 import { gateMe, lanesReadPlan } from '~/utils/read-gates.mjs'
 import { lagSeconds } from '~/utils/monitoring-tokens.mjs'
-import { LANE_AGE_COLUMNS, LANE_AGES, LANE_QUERY, LANE_SHEET_COLUMNS, LANES_DEFAULT_SORT, LANES_ENDED_CHOICES, filterLanes, fleetLanesOf, laneFilterChoices, laneIssueRef, laneIssueText, laneLandedPath, laneName, lanePositionText, lanePrioHeld, lanePrioSettable, lanePrioTitleKey, laneReleasePath, laneRowKey, laneSortShown, laneTopicRef, lanesDefaultFilters, lanesEndedOf, lanesEndedQuery, lanesFiltered, lanesFiltersCustomized, lanesStaleLevel, minutesAgo, nextLaneSort, readLanes, sortLanes, startLanesPoll } from '~/utils/monitoring-lanes.mjs'
+import { LANE_AGE_COLUMNS, LANE_AGES, LANE_QUERY, LANE_SHEET_COLUMNS, LANES_DEFAULT_SORT, LANES_ENDED_CHOICES, filterLanes, fleetLanesOf, laneFilterChoices, laneIssueRef, laneIssueText, laneLandedPath, laneName, lanePositionText, lanePrioHeld, lanePrioSettable, lanePrioTitleKey, LANE_SET_STATES, laneOpen, laneStateSettable, laneReleasePath, laneRowKey, laneSortShown, laneTopicRef, lanesDefaultFilters, lanesEndedOf, lanesEndedQuery, lanesFiltered, lanesFiltersCustomized, lanesStaleLevel, minutesAgo, nextLaneSort, readLanes, sortLanes, startLanesPoll } from '~/utils/monitoring-lanes.mjs'
 import { lanesUrlSpec, plainQuery } from '~/utils/monitoring-lanes-url.mjs'
 import { useSheetListUrl } from '~/composables/useSheetListUrl'
 import { sheetSortLabel } from '~/utils/column-sheet.mjs'
 import { usePhone } from '~/composables/useTouchUi'
 import { useLaneLinks, type LaneLink } from '~/composables/useLaneLinks'
 import { useLaneHold } from '~/composables/useLaneHold'
+import { useLaneState } from '~/composables/useLaneState'
 import { statusLabel } from '~/utils/issues-view.mjs'
 
-type LanesApi = { getFleetLanes: (own?: boolean, ended?: string) => Promise<unknown>, setTopicPriority: (taskId: string, priority: number) => Promise<unknown> }
+type LanesApi = { getFleetLanes: (own?: boolean, ended?: string) => Promise<unknown>, setTopicPriority: (taskId: string, priority: number) => Promise<unknown>, setTopicPaused: (taskId: string, paused: boolean) => Promise<unknown> }
 type LanesView = ReturnType<typeof fleetLanesOf>
 
 const DASH = '—'
@@ -385,9 +413,10 @@ function ageLabel(a: string) {
   if (a === '24h') return t('monitoring.lanes.age_24h')
   return t('monitoring.lanes.age_older')
 }
-/** live / queued in words; a state the page does not know shows as sent */
+/** live / paused / queued in words; a state the page does not know shows as sent */
 function stateLabel(s: string) {
   if (s === 'live') return t('monitoring.lanes.state_live')
+  if (s === 'paused') return t('monitoring.lanes.state_paused')
   if (s === 'queued') return t('monitoring.lanes.state_queued')
   if (s === 'ended') return t('monitoring.lanes.state_ended')
   if (s === 'done') return t('monitoring.lanes.state_done')
@@ -441,6 +470,12 @@ async function setRowPrio(l: LanesView['lanes'][number], el: HTMLSelectElement) 
 const { holdMenu, holdItems, openHoldMenu, closeHoldMenu, chooseHold } = useLaneHold({
   api: () => useSpoolApi() as unknown as { updateIssue: (ref: string, patch: { status: string }) => Promise<unknown> },
   t, note: prioNote, failed: prioFailed, refresh: () => refresh(),
+})
+
+/* spec 179 3.4 (SPL-7196): the State cell's paused <-> live, the discussion's Pause / Resume */
+const { stateAsk, stateBusy, stateError, askState, cancelState, confirmState } = useLaneState({
+  api: () => useSpoolApi() as unknown as LanesApi,
+  t, lanes: () => view.value?.lanes || [], note: prioNote, failed: prioFailed, refresh: () => refresh(),
 })
 
 /** "N min ago" against the answer's as_of; a dash for none */
@@ -599,6 +634,7 @@ onBeforeUnmount(() => {
 .ln-prio--4, .ln-prio--5 { color: var(--color-muted); }
 /* 3.31: a queued row's prio control, the cell's size; the note above the table */
 .ln-prio-set { font: inherit; font-weight: 600; font-variant-numeric: tabular-nums; padding: 0 2px; border: 1px solid var(--color-border); border-radius: var(--radius-xs); background: var(--color-bg); }
+.ln-state-set { font: inherit; padding: 0 2px; border: 1px solid var(--color-border); border-radius: var(--radius-xs); background: var(--color-bg); }
 .ln-prio-note { margin: 0; font-size: 0.875rem; color: var(--color-muted); }
 /* the workspace, the first column (3.36; 3.8: it may wrap, never dropped, phone too) */
 .ln-ws { min-width: 6rem; overflow-wrap: anywhere; }

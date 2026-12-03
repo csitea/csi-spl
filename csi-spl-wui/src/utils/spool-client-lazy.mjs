@@ -2189,7 +2189,7 @@ async function getFleetLanes(ctx, own = false, ended = undefined) {
   const { live, mock } = ctx
   if (mock && own) return mockOwnLanes(await import('./monitoring-lanes.mjs'))
   /* 3.31: the queue mode orders its queued rows by the priorities set in this mock */
-  if (mock) return (await import('./monitoring-lanes.mjs')).mockFleetLanes(undefined, undefined, (ctx.state && ctx.state.priorities) || {}, ended)
+  if (mock) return (await import('./monitoring-lanes.mjs')).mockFleetLanes(undefined, undefined, (ctx.state && ctx.state.priorities) || {}, ended, (ctx.state && ctx.state.pauses) || {})
   if (own) return live('/v1/view/lanes')
   if (!/^[0-9]{1,3}$/.test(String(ended ?? ''))) return live('/v1/operator/fleet-lanes')
   return live('/v1/operator/fleet-lanes?ended=' + ended)

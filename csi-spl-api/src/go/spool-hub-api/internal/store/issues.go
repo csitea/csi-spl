@@ -144,6 +144,13 @@ type Issue struct {
 	Priority    int
 	Level       int
 	Assignee    string
+	// Reviewer (rdb 0347, SPL-7177): the R7 seat that reviews the issue, one
+	// agent id or <ID>@<box>; "" = none (NULL in the row). Only the current
+	// one: earlier rounds are in the issue history. Its setters are the
+	// actions that queue an R7 seat: do_spl_spawn_enqueue with a -reviewer or
+	// -panel-seat placement, and its review-seat GO path
+	// (SPL_SPAWN_REVIEW_SEAT_GO), via spool issue update --reviewer.
+	Reviewer    string
 	Labels      []string
 	Deadline    *time.Time
 	Parent      int
@@ -354,6 +361,7 @@ type IssuePatch struct {
 	Priority    *int
 	Level       *int
 	Assignee    *string
+	Reviewer    *string // "" clears it
 	Labels      *[]string
 	DeadlineSet bool
 	Deadline    *time.Time
@@ -367,7 +375,15 @@ type IssuePatch struct {
 // Empty reports a patch that changes nothing.
 func (p IssuePatch) Empty() bool {
 	return p.Title == nil && p.Description == nil && p.Status == nil && p.Priority == nil && p.Level == nil &&
-		p.Assignee == nil && p.Labels == nil && !p.DeadlineSet && p.Parent == nil && p.Kind == nil
+		p.Assignee == nil && p.Reviewer == nil && p.Labels == nil && !p.DeadlineSet && p.Parent == nil && p.Kind == nil
+}
+
+// ValidIssueReviewer reports "" or one agent id in the new grammar, bare or
+// <ID>@<box> (rdb 0347). A member HUM-* is not a reviewer; the roster is not
+// asked (a queued R7 seat is set before it announces, SPL-7177).
+func ValidIssueReviewer(r string) bool {
+	id, _ := agentid.SplitAtBox(r)
+	return r == "" || (agentid.IsNew(id) && (id == r || agentid.IsAtBox(r)))
 }
 
 // IssueLabel is one row of issue_labels.
@@ -493,6 +509,8 @@ func checkIssue(i *Issue) error {
 		return invalidIssue("level must be %d..%d", IssueLevelMin, IssueLevelMax)
 	case i.Assignee != "" && !agentid.IsParticipant(i.Assignee) && !agentid.IsAtBox(i.Assignee): // spec 061 3.3.1: c-004@<box>
 		return invalidIssue("assignee must be a member or agent id")
+	case !ValidIssueReviewer(i.Reviewer):
+		return invalidIssue("reviewer must be an agent id, e.g. a-123 or a-123@<box>")
 	case i.Parent < 0 || (i.Parent != 0 && i.Parent == i.Number):
 		return invalidIssue("parent must be another issue")
 	case !canonUUIDRe.MatchString(i.TaskID):
@@ -566,6 +584,9 @@ func ApplyIssuePatch(i *Issue, p IssuePatch) {
 	}
 	if p.Assignee != nil {
 		i.Assignee = *p.Assignee
+	}
+	if p.Reviewer != nil {
+		i.Reviewer = *p.Reviewer
 	}
 	if p.Labels != nil {
 		i.Labels = append([]string(nil), (*p.Labels)...)

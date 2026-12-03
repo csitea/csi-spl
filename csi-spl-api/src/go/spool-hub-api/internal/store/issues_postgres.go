@@ -13,17 +13,20 @@ import (
 // Postgres side of rdb 0047. Every statement runs in the tenant scope.
 
 const issueCols = `number, title, description, status, priority, level, assignee, labels, deadline,
-	COALESCE(parent_number, 0), task_id::text, created_by, created_at, updated_by, updated_at, completed_at, canceled_at, kind`
+	COALESCE(parent_number, 0), task_id::text, created_by, created_at, updated_by, updated_at, completed_at, canceled_at, kind,
+	COALESCE(reviewer, '')`
 
 // issueSheetCols is issueCols without description: what the issue sheet
 // paints (perf round 5 P5-06). The open issue is GetIssue's read.
 const issueSheetCols = `number, title, status, priority, level, assignee, labels, deadline,
-	COALESCE(parent_number, 0), task_id::text, created_by, created_at, updated_by, updated_at, completed_at, canceled_at, kind`
+	COALESCE(parent_number, 0), task_id::text, created_by, created_at, updated_by, updated_at, completed_at, canceled_at, kind,
+	COALESCE(reviewer, '')`
 
 func scanIssue(row pgx.Row, tenant, prefix string) (Issue, error) {
 	i := Issue{TenantID: tenant, Prefix: prefix}
 	err := row.Scan(&i.Number, &i.Title, &i.Description, &i.Status, &i.Priority, &i.Level, &i.Assignee, &i.Labels,
-		&i.Deadline, &i.Parent, &i.TaskID, &i.CreatedBy, &i.CreatedAt, &i.UpdatedBy, &i.UpdatedAt, &i.CompletedAt, &i.CanceledAt, &i.Kind)
+		&i.Deadline, &i.Parent, &i.TaskID, &i.CreatedBy, &i.CreatedAt, &i.UpdatedBy, &i.UpdatedAt, &i.CompletedAt, &i.CanceledAt, &i.Kind,
+		&i.Reviewer)
 	return issueRead(i, err)
 }
 
@@ -31,7 +34,8 @@ func scanIssue(row pgx.Row, tenant, prefix string) (Issue, error) {
 func scanIssueSheet(row pgx.Row, tenant, prefix string) (Issue, error) {
 	i := Issue{TenantID: tenant, Prefix: prefix}
 	err := row.Scan(&i.Number, &i.Title, &i.Status, &i.Priority, &i.Level, &i.Assignee, &i.Labels,
-		&i.Deadline, &i.Parent, &i.TaskID, &i.CreatedBy, &i.CreatedAt, &i.UpdatedBy, &i.UpdatedAt, &i.CompletedAt, &i.CanceledAt, &i.Kind)
+		&i.Deadline, &i.Parent, &i.TaskID, &i.CreatedBy, &i.CreatedAt, &i.UpdatedBy, &i.UpdatedAt, &i.CompletedAt, &i.CanceledAt, &i.Kind,
+		&i.Reviewer)
 	return issueRead(i, err)
 }
 
@@ -232,12 +236,12 @@ func insertIssueOn(ctx context.Context, conn *pgx.Conn, in Issue, now time.Time)
 		RETURNING prefix`, in.TenantID)
 	b.Queue(`INSERT INTO issues (tenant_id, number, title, description, status, priority, level,
 			assignee, labels, deadline, parent_number, task_id, created_by, created_at, updated_by, updated_at,
-			completed_at, canceled_at, kind)
+			completed_at, canceled_at, kind, reviewer)
 		VALUES ($1, (SELECT last_number FROM issue_counters WHERE tenant_id = $1), $2, $3, $4, $5, $6, $7, $8, $9, $10,
-			$11, $12, $13, $12, $13, $14, $15, $16)
+			$11, $12, $13, $12, $13, $14, $15, $16, NULLIF($17, ''))
 		RETURNING `+issueCols,
 		in.TenantID, in.Title, in.Description, in.Status, in.Priority, in.Level, in.Assignee, in.Labels,
-		in.Deadline, nullParent(in.Parent), in.TaskID, in.CreatedBy, now, in.CompletedAt, in.CanceledAt, in.Kind)
+		in.Deadline, nullParent(in.Parent), in.TaskID, in.CreatedBy, now, in.CompletedAt, in.CanceledAt, in.Kind, in.Reviewer)
 	b.Queue(flowWatchAssigneeSQL, in.TenantID, in.TaskID, in.Assignee, now)
 	// rdb 0194: the links, before the COMMIT that checks there is one
 	b.Queue(issueDiscussionsInsertSQL, in.TenantID, in.Discussions, in.CreatedBy, now)
@@ -314,13 +318,13 @@ func (s *Postgres) UpdateIssue(ctx context.Context, tenant string, number int, p
 			UPDATE issues SET title = $3, description = $4, status = $5,
 				priority = $6, level = $7, assignee = $8, labels = $9, deadline = $10, parent_number = $11,
 				updated_by = $12, updated_at = $13, completed_at = $14, canceled_at = $15, kind = $16,
-				auto_closed = false,
+				auto_closed = false, reviewer = NULLIF($19, ''),
 				priority_set_at = CASE WHEN $18::boolean AND issues.priority IS DISTINCT FROM $6 THEN $13 ELSE issues.priority_set_at END
 			WHERE tenant_id = $1 AND number = $2
 			RETURNING `+issueCols,
 			tenant, number, cur.Title, cur.Description, cur.Status, cur.Priority, cur.Level, cur.Assignee, cur.Labels,
 			cur.Deadline, nullParent(cur.Parent), cur.UpdatedBy, cur.UpdatedAt, cur.CompletedAt, cur.CanceledAt, cur.Kind, cur.TaskID,
-			p.PriorityOwn), tenant, prefix)
+			p.PriorityOwn, cur.Reviewer), tenant, prefix)
 		switch {
 		case err != nil:
 			return err

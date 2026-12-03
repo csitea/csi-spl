@@ -140,6 +140,7 @@ func issueChanges(was, now Issue) []IssueEvent {
 		{"deadline", deadline(was.Deadline), deadline(now.Deadline), !equalDeadline(was.Deadline, now.Deadline)},
 		{"labels", str(strings.Join(was.Labels, ",")), str(strings.Join(now.Labels, ",")),
 			strings.Join(was.Labels, ",") != strings.Join(now.Labels, ",")},
+		{"reviewer", str(was.Reviewer), str(now.Reviewer), was.Reviewer != now.Reviewer}, // rdb 0347
 	}
 	var out []IssueEvent
 	for _, d := range ds {

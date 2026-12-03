@@ -24,14 +24,17 @@
 # @description >= 90% on box-a, box-b", SPL-2035), the time it was read
 # @description ("as of HH:MMZ") and its age; past SPAWN_QUEUE_WAIT_STALE_MIN
 # @description it reads STALE, not a live reading (SPL-7096). A queued ask whose topic is
-# @description archived gets one WARN line (SPL-5671, the placer's read
-# @description spl_spawn_topic_archived): the placer would decline it at the
+# @description archived gets one WARN line (SPL-5671, the placer's read,
+# @description one `spool lane --archived --topics` call for every queued
+# @description row's topic, SPL-7100; spl_spawn_topic_archived per topic from
+# @description an older hub or binary): the placer would decline it at the
 # @description head, so re-raise it on a live task now; reads that fail mark
 # @description nothing and say so in one WARN line.
 # @description A queued row whose topic is paused (spec 179 5.2 row 5, row
 # @description B4) gets one WAIT line naming the pause: the placer's own
-# @description (.place.wait), else the queue view's read of the topic
-# @description (spl_spawn_q_paused, one per topic); the row stays queued at its
+# @description (.place.wait), else the queue view's read of the topics
+# @description (spl_spawn_q_paused, one `--paused --topics` call for all rows,
+# @description SPL-7100; per topic from an older peer); the row stays queued at its
 # @description place and is placed in its turn after the resume.
 # @description A queued row whose brief waits on a prerequisite (spec 157 4.2,
 # @description SPAWN_AFTER) gets one HELD line naming it and why, or one RELEASED
@@ -41,8 +44,8 @@
 # @description may take a lower row to keep the bands (do_spl_spawn_place).
 # @param SPAWN_QUEUE_FORMAT (optional) - table (default) or json
 # @param SPAWN_QUEUE_SHARE (optional) - 0 skips the share line (it reads the lane map)
-# @param SPAWN_QUEUE_ARCHIVED (optional) - 0 skips the archive read of the queued rows' topics (one hub read per topic)
-# @param SPAWN_QUEUE_PAUSED (optional) - 0 skips the pause read of the queued rows' topics (one hub read per topic, spec 179)
+# @param SPAWN_QUEUE_ARCHIVED (optional) - 0 skips the archive read of the queued rows' topics (one hub read for all of them)
+# @param SPAWN_QUEUE_PAUSED (optional) - 0 skips the pause read of the queued rows' topics (one hub read for all of them, spec 179)
 # @param SPAWN_QUEUE_WAIT_STALE_MIN (optional) - a WAIT line older than this many minutes is marked STALE, default 15
 # @param ASKS_FLEET ASKS_ENV ASKS_TENANT ASKS_DESK_BOX ASKS_HUB_CMD (optional) - as do_spl_asks_open
 # @example ./run -a do_spl_spawn_queue
@@ -108,9 +111,10 @@ spl_spawn_q_waits() {  # ROWS
 # Spec 179 5.2 row 5 (row B4): one "WAIT <ask8> topic <t8> paused by <by>
 # since <at> ..." line per queued ask in ROWS whose topic is paused and whose
 # .place.wait line does not say so yet (spl_spawn_q_waits printed that one):
-# the placer's read, spl_spawn_paused_why, once per topic.
+# the placer's read, spl_spawn_paused_why, after ONE batch read of every
+# row's topics (spl_spawn_paused_fill, SPL-7100).
 spl_spawn_q_paused() {  # ROWS
-  local row id why ts=() f
+  local row id why i f ts=() ids=() tsl=() all=()
   declare -F spl_spawn_paused_why >/dev/null || source "$PROJ_PATH/src/bash/run/spl-spawn-place.func.sh"
   f="$(spool_asks_dir)/.place.wait"
   spl_spawn_paused_reset
@@ -119,24 +123,39 @@ spl_spawn_q_paused() {  # ROWS
     awk -F'\t' -v i="$id" '$1 == i && $3 ~ /^topic [0-9a-f]+ paused by / { f = 1 } END { exit !f }' "$f" 2>/dev/null && continue
     mapfile -t ts < <(spl_spawn_place_row_topics "$row")
     (( ${#ts[@]} > 0 )) || continue
+    ids+=("$id") tsl+=("${ts[*]}") all+=("${ts[@]}")
+  done < <(jq -c '.[] | select(.state == "queued")' <<<"$1")
+  spl_spawn_paused_fill "${all[@]}"
+  for i in "${!ids[@]}"; do
+    read -r -a ts <<<"${tsl[i]}"
     spl_spawn_paused_why listed "${ts[@]}" || continue
     why="$SPL_SPAWN_PAUSED_WHY"
-    echo "WAIT ${id:0:8} $why: held at its place, placed in its turn once the discussion is resumed (spec 179)"
-  done < <(jq -c '.[] | select(.state == "queued")' <<<"$1")
+    echo "WAIT ${ids[i]:0:8} $why: held at its place, placed in its turn once the discussion is resumed (spec 179)"
+  done
   return 0
 }
 
 # SPL-5671: one WARN line per queued ask in ROWS whose topic is archived (the
-# placer's read, spl_spawn_topic_archived, once per topic), so the holder
-# re-raises it before it reaches the head, where the placer declines it. A
-# read that fails marks nothing: one WARN line says how many.
+# placer's read: ONE batch read of every row's topic, spl_spawn_topics_state,
+# SPL-7100; spl_spawn_topic_archived once per topic from an older peer), so
+# the holder re-raises it before it reaches the head, where the placer
+# declines it. A read that fails marks nothing: one WARN line says how many.
 spl_spawn_q_archived() {  # ROWS
-  local row topic at rc failed=0 why=""
+  local row topic at rc i failed=0 why=""
+  local -a rows=() topics=()
   local -A seen=()
   declare -F spl_spawn_topic_archived >/dev/null || source "$PROJ_PATH/src/bash/run/spl-spawn-place.func.sh"
   while IFS= read -r row; do
     topic="$(spl_spawn_place_row_topic "$row")"
-    [[ -n "$topic" ]] || continue
+    [[ -z "$topic" ]] || { rows+=("$row"); topics+=("$topic"); }
+  done < <(jq -c '.[] | select(.state == "queued")' <<<"$1")
+  spl_spawn_topics_state archived "${topics[@]}"
+  for topic in "${topics[@]}"; do  # a failed batch counts as each topic's failed read
+    seen[$topic]="${SPL_SPAWN_TOPICS_MEMO[$topic]-${SPL_SPAWN_TOPICS_MEMO[@down]-}}"
+    [[ -n "${seen[$topic]}" ]] || unset 'seen[$topic]'
+  done
+  for i in "${!rows[@]}"; do
+    row="${rows[i]}" topic="${topics[i]}"
     if [[ -z "${seen[$topic]+x}" ]]; then
       rc=0; at="$(spl_spawn_topic_archived "$topic")" || rc=$?
       seen[$topic]="$rc"$'\t'"$at"
@@ -147,7 +166,7 @@ spl_spawn_q_archived() {  # ROWS
       2) failed=$((failed + 1)); why="$at" ;;
       3) failed=$((failed + 1)); why="the spool binary or hub is too old" ;;
     esac
-  done < <(jq -c '.[] | select(.state == "queued")' <<<"$1")
+  done
   (( failed == 0 )) || do_log "WARN the archive state of $failed queued ask(s) could not be read, so none of them is marked: $why"
   return 0
 }

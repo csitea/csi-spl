@@ -25,6 +25,9 @@
 #      in spl_spawn_place_take: held, not launched
 #   5. work groups: no waiting row of a paused topic is fed (the group's
 #      topic, or the row's brief); the rows behind it take the free slots
+#   6. p24-02 (perf round 24 row 02, SPL-7100): the placer's hold pass over 40
+#      rows and 41 topics makes at most 1 pause read (one --topics call) and
+#      holds the same asks as the per-topic reads (RED CONTROL: 41 reads)
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -347,6 +350,83 @@ out="$(on 'spl_spawn_paused_reset; spl_spawn_group_paused "$ST" >/dev/null; spl_
   fail "5 memo across groups: $out | $(cat "$T/paused.log")"
 out="$(on 'spl_spawn_group_paused "$ST"' ST="$ST" PAUSED= 2>&1)"
 [[ "$(tail -1 <<<"$out")" == '[]' ]] && pass "5 CONTROL: resumed, every waiting row is fed" || fail "5 control: $out"
+
+# p24-02 (SPL-7100) fixture: `spool lane --archived|--paused --topic <id>` and
+# `--topics a,b,...` in one stub (th-route sends `ask` to the hub stub, `lane`
+# here; ASKS_HUB_CMD is the run's LANE_HUB_CMD), one log line per call:
+# "<kind> topic" or "<kind> topics". TH_ARCH / TH_PAUSED: the prefixes read
+# as archived / paused; TH_NOTOPICS=1 an older hub (no topics key);
+# TH_OLDBIN=1 an older binary (refuses --topics, rc 1); TH_DOWN=1 a hub that
+# does not answer (rc 1, every read).
+cat >"$T/bin/topics-hub" <<'STUB'
+#!/usr/bin/env python3
+import json, os, sys
+a = sys.argv[1:]
+kind = "archived" if "--archived" in a else "paused"
+many = "--topics" in a
+open(os.environ["TH_LOG"], "a").write("%s %s\n" % (kind, "topics" if many else "topic"))
+if os.environ.get("TH_DOWN"): print("hub: 503", file=sys.stderr); sys.exit(1)
+if many and os.environ.get("TH_OLDBIN"): print("flag provided but not defined: -topics", file=sys.stderr); sys.exit(1)
+def st(t):
+    hit = lambda ps: any(t.startswith(p) or p.startswith(t) for p in ps.split())
+    o = {"topic": t, "full": t if len(t) == 36 else ""}
+    if kind == "archived" and hit(os.environ.get("TH_ARCH", "")): o["topic_archived_at"] = "2026-11-15T16:22:00Z"
+    if kind == "paused" and hit(os.environ.get("TH_PAUSED", "")):
+        o.update(topic_paused_at="2026-11-30T08:00:00Z", topic_paused_by="HUM-10", topic_pause_reason="no need\tto stand by")
+    return o
+if many:
+    if os.environ.get("TH_NOTOPICS"): print(json.dumps({"fleet": "main", "lanes": []})); sys.exit(0)
+    print(json.dumps({"fleet": "main", "lanes": [], "topics": [st(t) for t in a[a.index("--topics") + 1].split(",")]})); sys.exit(0)
+o = st(a[a.index("--topic") + 1]); o.pop("full"); o.update(fleet="main", lanes=[])
+print(json.dumps(o))
+STUB
+chmod +x "$T/bin/topics-hub"
+# the tests' one-topic hooks over the same stub: today's per-topic path
+printf '#!/usr/bin/env bash\nexec "%s" lane --fleet main --archived --topic "$1"\n' "$T/bin/topics-hub" >"$T/bin/th-arch"
+printf '#!/usr/bin/env bash\nexec "%s" lane --fleet main --paused --topic "$1"\n' "$T/bin/topics-hub" >"$T/bin/th-paused"
+printf '#!/usr/bin/env bash\ncase "$1" in lane) exec "%s" "$@" ;; *) exec "%s" "$@" ;; esac\n' "$T/bin/topics-hub" "$T/bin/hub" >"$T/bin/th-route"
+chmod +x "$T/bin/th-arch" "$T/bin/th-paused" "$T/bin/th-route"
+# 40 queued rows over 41 topics: row 0 on dispatch-71000000 (an 8-hex id,
+# paused), row 1 on a full id whose brief's Topic: line names a second one
+# (paused), row 5's topic archived, the rest live.
+P24_RD=71000000-0000-4000-8000-000000000000
+p24_rows() {
+  jq '(.[] | select(.state == "queued" or .state == "acked")) |= (.state = "dead")' "$T/hub/main.json" >"$T/hub/main.json.new" && mv "$T/hub/main.json.new" "$T/hub/main.json"
+  printf 'Kind: simple_coding\nEpic: SPL-8\nSpec: csi-spl-doc/specs/135-work-process\nTopic: %s\nbrief\n' "$P24_RD" >"$T/briefs/p24two.md"
+  python3 - "$T/hub/main.json" <<'PY'
+import json, sys, time
+p = sys.argv[1]; rows = json.load(open(p)); now = time.time()
+for i in range(40):
+    topic = "dispatch-71000000" if i == 0 else "7100%04x-0000-4000-8000-%012x" % (i, i)
+    rows.append({"ask_id": "71%06x-0000-4000-8000-000000007100" % i, "role": "orch", "kind": "task", "from": "c-002@box-desk",
+                 "topic": topic, "summary": "SPAWN REQUEST p24 %d" % i, "discussion": "", "state": "queued", "class": "feature",
+                 "acked_by": "", "closed_by": "", "reason": "", "raised_n": 0, "placement": "claude:p24two" if i == 1 else "",
+                 "writer_box": "box-desk", "c": now - 100 + i, "u": now - 100 + i, "q": now - 100 + i})
+json.dump(rows, open(p, "w"))
+PY
+  rm -f "$T/pc/spool/asks/.place.wait"
+}
+P24_ENV=("TH_ARCH=71000005" "TH_PAUSED=71000000 $P24_RD")
+# 6. p24-02 (perf round 24 row 02, SPL-7100): the placer's hold pass reads the
+# pause state of every queued row's topics in ONE `spool lane --paused
+# --topics` call, and holds the same asks as today's per-topic reads (the
+# one-topic hook over the same stub). RED CONTROL: on the code before p24-02
+# the pass makes 41 pause reads on this fixture.
+p24_hold() {  # [env...]: the held asks, one per line; the calls in $T/th.log
+  : >"$T/th.log"
+  on 'spl_asks_init; spl_spawn_place_paused_hold "$(spl_spawn_q_rows)" >/dev/null' TH_LOG="$T/th.log" ASKS_HUB_CMD="$T/bin/th-route" "${P24_ENV[@]}" "$@" 2>&1 |
+    sed -nE 's/^INFO hold: ask ([0-9a-f]{8}): .*/\1/p'
+}
+p24_rows
+ref="$(p24_hold SPAWN_PLACE_PAUSED_CMD="$T/bin/th-paused")"
+nref="$(grep -c . "$T/th.log")"
+got="$(p24_hold SPAWN_PLACE_PAUSED_CMD=)"
+n="$(grep -c . "$T/th.log")"
+[[ "$got" == "$ref" && "$(paste -sd' ' <<<"$got")" == "71000000 71000001" ]] && (( n <= 1 && nref == 41 )) &&
+  [[ "$(cat "$T/th.log")" == "paused topics" ]] &&
+  pass "6 p24-02 spl_spawn_place_paused_hold over 40 rows and 41 topics makes $n pause read(s) (per topic: $nref) and holds the same 2 asks" ||
+  fail "6 p24-02 hold: calls $n ($(sort "$T/th.log" | uniq -c | tr '\n' ' ')) ref $nref | got: $got | ref: $ref"
+jq '(.[] | select(.state == "queued" or .state == "acked")) |= (.state = "dead")' "$T/hub/main.json" >"$T/hub/main.json.new" && mv "$T/hub/main.json.new" "$T/hub/main.json"
 
 echo "spl-spawn-paused: $fails failure(s)"
 (( fails == 0 ))

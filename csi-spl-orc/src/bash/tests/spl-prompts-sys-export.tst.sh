@@ -19,7 +19,8 @@
 #   6. Gates: not due inside the interval; interval 0 = off; DRY_RUN=1 pushes
 #      nothing; a standby box does nothing (RED CONTROL: the same lease read on
 #      the holder's box runs); a stale lease does nothing.
-#   7. The manifest row runs the cron script hourly, marked desk; the cnf key.
+#   7. The manifest row runs the cron script hourly, marked desk; the cnf key
+#      ships 0, and a run on the shipped cnf (no env interval) is off.
 #   8. R7 W1: an export that leaves a file empty, blank, stamp-only (front
 #      matter + "# title" + the "> Generated from qto doc" line) or deleted is
 #      refused rc 1: no branch, no note, no stamp. RED CONTROL: without the
@@ -229,8 +230,12 @@ race '_spl_pse_next_claim() { printf %s "$$"; }; do_spl_prompts_sys_export'
 MF="$PROJ_ROOT/cnf/box-crons/box-crons.manifest"
 grep -qE '^prompts-sys-export +\| 37 \* \* \* \* +\| src/bash/scripts/prompts-sys-export-cron.sh +\| prompts-sys-export/cron.log +\| +\| desk$' "$MF" \
   && [ -x "$PROJ_ROOT/src/bash/scripts/prompts-sys-export-cron.sh" ] && pass "7. the manifest row runs the cron script hourly, marked desk" || fail "7. manifest row"
-[ "$(yq -r '.env.box.prompts_sys_export.interval_hours' "$PROJ_ROOT/../csi-spl-cnf/csi-spl/all.env.yaml")" = 2 ] \
-  && pass "7. cnf env.box.prompts_sys_export.interval_hours = 2" || fail "7. cnf key"
+# It ships off (c-001 ruling 6d7ed409): 0 until one supervised run, then 2.
+[ "$(yq -r '.env.box.prompts_sys_export.interval_hours' "$PROJ_ROOT/../csi-spl-cnf/csi-spl/all.env.yaml")" = 0 ] \
+  && pass "7. cnf env.box.prompts_sys_export.interval_hours = 0 (ships off)" || fail "7. cnf key"
+lease $((N6 + 7200)); clean; out="$(run DRY_RUN=0 PROMPTS_SYS_NOW=$((N6 + 7200)) PROMPTS_SYS_INTERVAL_H=)"
+[ ! -f "$T/export.log" ] && [ "$(sends)" = 0 ] && grep -q "off (interval_hours 0)" <<<"$out" \
+  && pass "7. the shipped cnf, no env override: off, no export, no note" || fail "7. shipped cnf off: $out"
 
 [ "$fails" -eq 0 ] && { echo "OK spl-prompts-sys-export"; exit 0; }
 echo "FAILED: $fails"; exit 1

@@ -117,7 +117,7 @@ fi
 # holder to wait too, and the cap still catches a seat that hangs behind it.
 s9_bg_shells() {
   wd_f pane | grep -v '^[[:space:]]*$' | tail -n 2 |
-    grep -oE '·[[:space:]]*[0-9]+[[:space:]]+shells?[[:space:]]*(·|│|$)' | grep -oE '[0-9]+' | head -1
+    grep -oE '·[[:space:]]*[1-9][0-9]*[[:space:]]+shells?[[:space:]]*(·|│|$)' | grep -oE '[0-9]+' | head -1
   return 0
 }
 bg="$(s9_bg_shells)"

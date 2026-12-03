@@ -969,6 +969,10 @@ s9ctx s9bge; sed '$ s/ · 1 shell$//' "$FX/s9-bg-shell.pane" > "$C/pane"
 grep -q '^HIT S9 input=600s prog=660s pane=600s rule=ups$' <<<"$(run_s s9)" &&
   pass "8 S9 SPL-7173 control: the shell ended (footer without it, the old 'still running' line kept): a hit" ||
   fail "8 S9 SPL-7173 ended control: '$(run_s s9)'"
+s9ctx s9bg0; sed '$ s/ · 1 shell$/ · 0 shells/' "$FX/s9-bg-shell.pane" > "$C/pane"
+grep -q '^HIT S9 input=600s prog=660s pane=600s rule=ups$' <<<"$(run_s s9)" &&
+  pass "8 S9 R7 a-440 N1: a footer reading '· 0 shells' holds nothing: a hit" ||
+  fail "8 S9 R7 N1: '$(run_s s9)'"
 s9ctx s9w 500 660 500
 nohit "8 S9 control: the poke is 500 s old, inside stuck_min" s9
 s9ctx s9p 600 300 600

@@ -126,6 +126,40 @@ eq "SPL-7173: the History border alone, no prompt row under it, is no recall" ""
 eq "SPL-7173: an ordinary border reads no position" "" "$(spool_notify_history_pos $'──────\n❯ half typed\n──────')"
 eq "SPL-7173: the c-326 border reads its position" "56 56" "$(spool_notify_history_pos $'body\n─── History 56/56 ───\n❯ what is happening\n──────\n  ⏵⏵ bypass permissions on · 1 shell')"
 
+# R7 a-440 (SPL-7173) on spool_notify_leave_history, with a fake tmux: the
+# first capture is the recalled entry, every later one R7_NEXT.
+r7_tm() {
+  case "$1" in
+    capture-pane)
+      local c; c="$(cat "$T_TMP/r7.n")"; echo $((c + 1)) > "$T_TMP/r7.n"
+      if [ "$c" -eq 0 ]; then printf '%s\n' "$R7_FIRST"; else printf '%s' "$R7_NEXT"; fi ;;
+    send-keys) echo k >> "$T_TMP/r7.keys" ;;
+  esac
+}
+r7_leave() {  # FIRST NEXT: prints "<rc> <Down presses>"
+  # shellcheck disable=SC2034 # SPOOL_TM is read by spool_notify_leave_history (dynamic scope)
+  local rc SPOOL_TM=(r7_tm) R7_FIRST="$1" R7_NEXT="$2"
+  echo 0 > "$T_TMP/r7.n"; : > "$T_TMP/r7.keys"
+  SPOOL_NOTIFY_HISTORY_DELAY=0 spool_notify_leave_history '%r7' >/dev/null
+  rc=$?
+  echo "$rc $(wc -l < "$T_TMP/r7.keys")"
+}
+r7_empty=$'──────\n❯ \n──────'
+eq "R7 W1: no prompt row after Down (empty capture, mid-redraw) fails closed" "1 1" \
+  "$(r7_leave $'─── History 2/2 ───\n❯ old question\n──────' '')"
+eq "R7 W1 control: an empty composer after Down is free" "0 1" \
+  "$(r7_leave $'─── History 2/2 ───\n❯ old question\n──────' "$r7_empty")"
+eq "R7 W2: a History line in scrollback does not carry across grok's ╭ box" "" \
+  "$(spool_notify_history_pos $'─── History 56/56 ───\nquoted\n╭──────╮\n│ ❯ my draft │\n╰──────╯')"
+eq "R7 W2: …nor onto a dialog's cursor row" "" \
+  "$(spool_notify_history_pos $'─── History 56/56 ───\nDo you trust the files in this folder?\n❯ 1. Yes, proceed')"
+eq "R7 W3: leading zeros read base 10 (08/09), no octal abort" "0 1" \
+  "$(r7_leave $'─── History 08/09 ───\n❯ old question\n──────' "$r7_empty")"
+eq "R7 W3: more entries than SPOOL_NOTIFY_HISTORY_MAX (60) is refused, no key sent" "1 0" \
+  "$(r7_leave $'─── History 1/500 ───\n❯ old question\n──────' "$r7_empty")"
+eq "R7 W3: n > m is refused, no key sent" "1 0" \
+  "$(r7_leave $'─── History 9/2 ───\n❯ old question\n──────' "$r7_empty")"
+
 # ---- the hot path stays cheap (CLE-3435) ----------------------------------
 # The notifier is the last hop of a <300 ms delivery budget, and its cost used
 # to grow with the size of the fleet: spool_pane_of forked a `sed` for every

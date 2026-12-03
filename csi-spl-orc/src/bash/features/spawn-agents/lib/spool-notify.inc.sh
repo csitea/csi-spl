@@ -697,17 +697,19 @@ spool_notify_pick_line() {  # VAR PANE BODY FROM
   return 0
 }
 
-# "n m" when the composer's top border, the last box-drawn line above the
-# last prompt line of the SCREEN, reads "History n/m": Claude Code shows a
-# RECALLED history entry there, an old prompt, never text waiting to be sent.
-# Nothing (rc 1) otherwise. c-326 2026-12-03 12:26Z (n=1): its already
-# answered question sat under "─── History 56/56 ───", every poke was refused
-# as unsent text, and S9 restarted it 10 min later.
+# "n m" when the composer's top border, the row DIRECTLY above the last
+# prompt row of the SCREEN, is a "─" border that reads "History n/m": Claude
+# Code shows a RECALLED history entry there, an old prompt, never text
+# waiting to be sent. Nothing (rc 1) otherwise: a History line further up
+# (scrollback) does not carry across grok's "╭───╮" box or a dialog (R7
+# a-440 W2). c-326 2026-12-03 12:26Z (n=1): its already answered question sat
+# under "─── History 56/56 ───", every poke was refused as unsent text, and
+# S9 restarted it 10 min later.
 spool_notify_history_pos() {  # SCREEN
   local pos
   pos="$(printf '%s\n' "${1:-}" | sed -E $'s/\033\\[[0-9;]*[A-Za-z]//g' | awk '
-    /^[[:space:]]*─/ { b = $0 }
-    /❯|^> / { at = b }
+    /❯|^> / { at = (prev ~ /^[[:space:]]*─/) ? prev : "" }
+    { prev = $0 }
     END { if (match(at, /History [0-9]+\/[0-9]+/)) { s = substr(at, RSTART + 8, RLENGTH - 8); sub("/", " ", s); print s } }')"
   [ -n "$pos" ] && printf '%s\n' "$pos"
 }
@@ -717,11 +719,19 @@ spool_notify_history_pos() {  # SCREEN
 # shell, at most m-n+1 + SPOOL_NOTIFY_HISTORY_SLACK (20, the rows of a
 # multi-line entry) presses, re-reading the screen after each. A draft the
 # human had typed before recalling comes back and is still refused (rc 1).
+# Fails CLOSED (rc 1, the poke is refused): a screen with no prompt row after
+# a press (mid-redraw, an empty capture, R7 a-440 W1), n > m, or more than
+# SPOOL_NOTIFY_HISTORY_MAX (60) entries to step through (W3: a screen number
+# never holds the sender for minutes). n and m are read base 10: "08" is
+# eight, not a bash octal error (W3).
 spool_notify_leave_history() {  # PANE
   local pane="$1" scr pos n m i max last
   scr="$("${SPOOL_TM[@]}" capture-pane -p -e -t "$pane" 2>/dev/null || true)"
   pos="$(spool_notify_history_pos "$scr")" || return 1
   read -r n m <<<"$pos"
+  [[ "$n" =~ ^[0-9]{1,6}$ && "$m" =~ ^[0-9]{1,6}$ ]] || return 1
+  n=$(( 10#$n )); m=$(( 10#$m ))
+  (( n <= m && m - n + 1 <= ${SPOOL_NOTIFY_HISTORY_MAX:-60} )) || return 1
   max=$(( m - n + 1 + ${SPOOL_NOTIFY_HISTORY_SLACK:-20} ))
   for (( i = 0; i < max; i++ )); do
     "${SPOOL_TM[@]}" send-keys -t "$pane" Down 2>/dev/null || return 1
@@ -729,9 +739,10 @@ spool_notify_leave_history() {  # PANE
     scr="$("${SPOOL_TM[@]}" capture-pane -p -e -t "$pane" 2>/dev/null || true)"
     spool_notify_history_pos "$scr" >/dev/null && continue
     last="$(printf '%s\n' "$scr" | grep -E '❯|^> ' | tail -1 || true)"
+    [ -n "$last" ] || return 1
     last="$(spool_notify_strip_ghost "$last")"
-    echo "poke: ${pane} showed history entry ${n}/${m}, not unsent text: stepped out of it"
     spool_notify_has_unsent "$last" && return 1
+    echo "poke: ${pane} showed history entry ${n}/${m}, not unsent text: stepped out of it"
     return 0
   done
   return 1

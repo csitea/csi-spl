@@ -1088,6 +1088,16 @@ answer to form `2aa904ee` (msg `be784a9c`).
   paused (the pause already frees it); then **Close** and **Discard**,
   offered while paused too (`topic-free.mjs` `freeMenuItems`,
   `closeMenuItems`). Close and Discard ask once (`TopicCloseConfirm.vue`).
+- **First download**: none of it adds to ci_home_gzip_kb past the bar's
+  button label. `MessageMenu.vue` adds the four entries (`withFreeItems`)
+  once their strings are merged (`FREE_READY_KEY`, the second catalogue,
+  in place a few seconds after load), not `msg-menu.mjs`, so the
+  shortcuts and the palette never offer them; `topic-free.mjs`, the done
+  and refusal lines (`topic-free-notice.mjs`) and the confirm are on
+  demand (`i18n-first-screen.mjs`); the card or the bar that asks mounts
+  the confirm, not the shell. Measured on a mock generate (box node
+  20.20.2, n=1): 360 566 B, against 360 588 to 360 595 B for three cached
+  master bundles; 352.9 KB before this.
 - **Bulk**: one bar button **Free up**, after AI actions, opens a menu with
   the same four (`TopicBulkFreeMenu.vue`; one button, as AI actions, so
   the phone's one-row bar fits). A pick runs per topic through `runEach`

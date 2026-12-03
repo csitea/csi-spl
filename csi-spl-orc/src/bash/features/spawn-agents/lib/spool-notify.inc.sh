@@ -416,20 +416,26 @@ spool_notify_holder_var() {  # VAR
   printf -v "$__v" '%s' "$__h"
 }
 
+# 0 when the lease holder H (<ID>@<box>, or a bare id: one machine) is TO on
+# this box: SPOOL_BOX_ID, else box.env's desk box or tag; an unknown box is
+# never the lease's (R7 W3: with SPOOL_BOX_ID unset a foreign holder read as
+# this box).
+spool_notify_holder_is() {  # TO H
+  local h="${2:-}" box="${SPOOL_BOX_ID:-${SPOOL_DESK_BOX:-${SPOOL_BOX_TAG:-}}}"
+  [ -n "$h" ] && [ "${h%%@*}" = "${1:-}" ] || return 1
+  [ "${h#*@}" = "$h" ] && return 0
+  [ -n "$box" ] && [ "${h#*@}" = "$box" ]
+}
+
 # 0 when the fallback line in BODY must NOT be typed into TO's prompt: there
 # is a dispatch holder, TO is not it (same id on this box), and TO is no seat
-# of TASK. No holder: typed as before, someone must see it. This box is
-# SPOOL_BOX_ID, else box.env's desk box or tag; an unknown box is never the
-# lease's (R7 W3: with SPOOL_BOX_ID unset a foreign holder read as this box).
+# of TASK. No holder: typed as before, someone must see it.
 spool_notify_fallback_held() {  # TO TASK BODY
-  local to="${1:-}" h mine box="${SPOOL_BOX_ID:-${SPOOL_DESK_BOX:-${SPOOL_BOX_TAG:-}}}"
+  local to="${1:-}" h mine
   spool_notify_is_fallback "${3:-}" || return 1
   spool_notify_holder_var h
   [ -n "$h" ] || return 1
-  if [ "${h%%@*}" = "$to" ]; then
-    [ "${h#*@}" = "$h" ] && return 1
-    [ -n "$box" ] && [ "${h#*@}" = "$box" ] && return 1
-  fi
+  ! spool_notify_holder_is "$to" "$h" || return 1
   spool_notify_seat_topic_var mine "$to"
   ! spool_notify_topic_is "${2:-}" "$mine"
 }
@@ -457,6 +463,82 @@ spool_notify_fallback_forward() {  # TO TASK MSGID BODY
       SPOOL_ROOT="$fr" setsid bash "$send" --from "$to" --to "$h" --kind note --no-ask \
       --body "[fallback line held from ${to}'s prompt, SPL-7141${ids}] ${4:-}" \
       </dev/null >>"$d/fallback-forward.out" 2>&1 & ) 2>/dev/null
+  return 0
+}
+
+# ── one held note per owner post, at the holder (SPL-7185) ────────────────
+# Every seat a post falls back to holds the line and sends the holder a note,
+# from whatever box it runs on (measured 2026-12-03: 3 notes for one post,
+# from 2 boxes). The senders cannot see each other; the receiver can: every
+# copy lands in the holder's one inbox, on its box. So the holder's notifier
+# keeps the post msg ids it has seen and drops a repeat, and a note whose
+# topic do_spl_unanswered_ack marked handled after the post. A drop is one
+# line in fallback-dedupe.log and the note moves to the archive, never lost.
+SPOOL_HELD_RX='^\[fallback line held from [^]]*, SPL-7141(, topic ([A-Za-z0-9._:-]+))?, msg ([A-Za-z0-9._:-]+)[],]'
+
+# Claim post MSGID as seen by this box's holder: 0 the first time, 1 after.
+# mkdir is atomic, so two copies arriving at once still let only one in. A
+# new claim prunes the claims of posts older than 7 days (rare: one per post).
+spool_notify_fallback_seen() {  # MSGID
+  local d __id
+  spool_notify_id __id "${1:-}"
+  [ -n "$__id" ] || return 0
+  spool_notify_dispatch_dir_var d
+  mkdir -p "$d/fallback-seen" 2>/dev/null
+  if mkdir "$d/fallback-seen/$__id" 2>/dev/null; then
+    find "$d/fallback-seen" -mindepth 1 -maxdepth 1 -type d -mtime +7 -delete 2>/dev/null
+    return 0
+  fi
+  [ -d "$d/fallback-seen/$__id" ] || return 0
+  return 1
+}
+
+# 0 when TOPIC was acked no-reply at or after post MSGID was received (the
+# unanswered sweep's own rule). The post's time is read from the sweep's row
+# cache (its last msg, cols 5/6, or its first unanswered one, cols 15/14); a
+# post not in it yet is newer than the last sweep, and is let through.
+spool_notify_fallback_acked() {  # TOPIC MSGID
+  local d t="${1:-}" m="${2:-}" pts
+  [ -n "$t" ] && [ -n "$m" ] || return 1
+  spool_notify_dispatch_dir_var d
+  [ -r "$d/unanswered.acks" ] && [ -r "$d/unanswered.rows" ] || return 1
+  pts="$(awk -F'\t' -v m="$m" '$5 == m { print $6; exit } $15 == m && $14 ~ /^[0-9]+$/ { print $14; exit }' \
+    "$d/unanswered.rows" 2>/dev/null)"
+  [[ "$pts" =~ ^[0-9]+$ ]] || return 1
+  awk -F'\t' -v t="$t" -v p="$pts" '$1 ~ /^[0-9]+$/ && $2 != "" && index(t, $2) == 1 && $1 + 0 >= p + 0 { f = 1 } END { exit !f }' \
+    "$d/unanswered.acks" 2>/dev/null
+}
+
+# 0 when BODY is a held note (from an agent) the holder must NOT get: its post
+# was seen here already, or its topic was acked after it. Puts the reason
+# ("repeat" or "acked") into VAR. SPOOL_FALLBACK_DEDUPE=0 turns it off.
+spool_notify_held_drop() {  # VAR FROM BODY
+  local __v="$1" topic msg
+  printf -v "$__v" '%s' ""
+  [ "${SPOOL_FALLBACK_DEDUPE:-1}" != 0 ] || return 1
+  [[ "${3:-}" =~ $SPOOL_HELD_RX ]] || return 1
+  ! spool_notify_is_human "${2:-}" || return 1
+  topic="${BASH_REMATCH[2]}" msg="${BASH_REMATCH[3]}"
+  if spool_notify_fallback_acked "$topic" "$msg"; then
+    printf -v "$__v" '%s' acked; return 0
+  fi
+  spool_notify_fallback_seen "$msg" && return 1
+  printf -v "$__v" '%s' repeat
+}
+
+# Drop held note NOTEID from TO's inbox: one log line, the file to archive/.
+spool_notify_held_dropped() {  # TO NOTEID WHY BODY
+  local d f ts __id
+  spool_notify_dispatch_dir_var d
+  spool_notify_id __id "${2:-}"
+  printf -v ts '%(%Y-%m-%dT%H:%M:%SZ)T' -1
+  for f in "${SPOOL_ROOT%/}/${1}/inbox/"*"--${__id:0:8}.json"; do
+    [ -n "$__id" ] && [ -f "$f" ] || continue
+    mkdir -p "${SPOOL_ROOT%/}/${1}/archive" 2>/dev/null
+    mv -f "$f" "${SPOOL_ROOT%/}/${1}/archive/" 2>/dev/null
+  done
+  printf '%s %s dropped %s note %s: %s]\n' "$ts" "${1:-}" "${3:-}" "${__id:-?}" "${4%%]*}" \
+    >>"$d/fallback-dedupe.log" 2>/dev/null
   return 0
 }
 

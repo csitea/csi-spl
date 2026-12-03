@@ -92,13 +92,29 @@ spool_valid_id "$TO" || exit 2
 #    The fallback responder's "unanswered post in ..." line is offered only to
 #    the post's own topic seat or the dispatch lease holder; anyone else is
 #    shown it, and the holder gets it in its spool inbox (SPL-7141).
+#
+#    The holder gets ONE held note per post (SPL-7185): every seat it fell
+#    back to sends one, from any box, so the holder's notifier drops a note
+#    whose post it has seen (held or typed to it) or whose topic was acked
+#    no-reply after the post. The drop is logged and archived.
 rc=0
 probe=0
 quiet=0
 seatq=0
 fbq=0
+_why=""
+_h=""
 spool_notify_is_probe "$BODY" && probe=1
+if [ "$probe" = 0 ] && spool_notify_held_drop _why "$FROM" "$BODY"; then
+  spool_notify_held_dropped "$TO" "$MSGID" "$_why" "$BODY"
+  echo "poke: fallback note dropped (${_why}) - ${TO} already has this post, or its topic was acked; logged and archived"
+  exit 0
+fi
 [ "$probe" = 1 ] || ! spool_notify_fallback_held "$TO" "$TASK" "$BODY" || fbq=1
+if [ "$probe" = 0 ] && [ "$fbq" = 0 ] && spool_notify_is_fallback "$BODY"; then
+  spool_notify_holder_var _h
+  ! spool_notify_holder_is "$TO" "$_h" || spool_notify_fallback_seen "$MSGID" || :
+fi
 spool_notify_orch_quiet "$TO" "$FROM" "$MSGID" "$BODY" && quiet=1
 [ "$quiet" = 1 ] || ! spool_notify_seat_quiet "$TO" "$TASK" "$MSGID" "$BODY" || seatq=1
 if [ "$probe" = 0 ] && [ "$fbq" = 0 ] && [ "$quiet" = 0 ] && [ "$seatq" = 0 ] && [ "${SPOOL_POKE:-1}" != 0 ] && ! spool_poke_muted "$TO"; then

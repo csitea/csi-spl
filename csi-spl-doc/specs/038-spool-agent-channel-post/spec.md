@@ -209,6 +209,26 @@ see FR-038); e2e (test tenant) 90 of 120. All tenants: 134 of 423 (31.7%).
   never forwarded. Proof: `spawn-agents/tests/test-spool-notify-fallback.sh`;
   the line's shape is pinned by `TestFallbackPokeShapeForNotifier`
   (`internal/hubclient`).
+- **FR-041** ONE held note per post (SPL-7185, 2026-12-03: one owner post in
+  csitea #issues reached the holder as 3 FR-040 notes, from seats on 2 boxes,
+  another as 2, both after the holder had acked their topics no-reply). Each
+  seat holds and sends on its own, so the dedupe is on the RECEIVING side:
+  every copy lands in the holder's one inbox, on its box. The holder's
+  notifier (`spool_notify_held_drop`) drops a held note when its post msg id
+  (the note's `msg <id>`) was seen there already: held earlier, or typed to
+  the holder itself; the claim is an atomic `mkdir` under
+  `<spool root>/dispatch/fallback-seen/`, so copies arriving at once still let
+  one in. It also drops a note whose topic `do_spl_unanswered_ack` marked
+  handled at or after the post, the sweep's own rule: the post's time is read
+  from the sweep's row cache (`dispatch/unanswered.rows`); a post not in it
+  yet is newer than the last sweep and is let through, so a new post in an
+  acked topic arrives again. A drop moves the note to the holder's
+  `archive/` and writes one line to `dispatch/fallback-dedupe.log`; a human's
+  post shaped like a note is never dropped. Not covered: a topic answered
+  since (the notifier holds no record of answers; the sweep reads the hub).
+  `SPOOL_FALLBACK_DEDUPE=0` turns it off. Proof:
+  `spawn-agents/tests/test-spool-notify-fallback-dedupe.sh` (3 seats -> 1
+  note, acked -> 0, a new post -> 1, 4 at once -> 1; red control: off -> 3).
 
 Proof: `internal/hub/fallback_test.go` (memory and Postgres): a channel with no
 agent member, a human post -> the responder's inbox holds it with one fallback

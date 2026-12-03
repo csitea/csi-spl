@@ -218,8 +218,12 @@ seats that role on this box or a rotation holds it, and the hub refuses an
 issue call as an unannounced agent (`from_not_announced`). On 2026-10-13 every
 role seat on a satellite box was on a usage-limit screen while the lease was on another box, and
 every spawn there was refused at this step. The hub takes as assignee only an agent
-its roster announces; a lane it does not know is named in the description and
-the placement comment, and the placing desk is the assignee.
+its roster announces, and a box announces only the agents seated on its desk.
+A lane it does not know (`bad_assignee`) stays unassigned, and the placing desk
+is never the assignee (SPL-7172): the lane id is named in the description and
+the placement comment, `<spool root>/<lane>/lifetime/issue-assignee-pending`
+marks it, and the desk-up seat (`do_spl_desk_up`) retries the assignee when it
+seats the lane (`LANE_ISSUE_OP=assign`).
 
 A respawn of an id (`SPAWN_REUSE_ID=1`: the rotation, a restart) keeps the key
 it has. A lane placed before this rule has no key; its exit is not checked.

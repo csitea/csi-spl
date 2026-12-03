@@ -188,8 +188,10 @@
 # @description         it stays queued at its place, out of the tick's line, so
 # @description         the rows behind it are placed; its .place.wait line reads
 # @description         "topic <t8> paused by <by> since <at>"
-# @description         (spl_spawn_place_paused_hold, one hub read per topic per
-# @description         tick, again right before a launch). The resume lifts
+# @description         (spl_spawn_place_paused_hold: one hub read per tick for
+# @description         the topics of all queued rows, `spool lane --paused
+# @description         --topics`, SPL-7100; one per topic from an older hub or
+# @description         binary; again per topic right before a launch). The resume lifts
 # @description         the hold on the next tick, and the held rows are placed
 # @description         in their queue order. A failed or too-old read places as
 # @description         before, one WARN. Work groups feed no waiting row of a
@@ -1151,6 +1153,74 @@ spl_spawn_topic_paused() {  # TOPIC
   return 1
 }
 
+# Perf round 24 row 02 (SPL-7100): the KIND (archived or paused) state of
+# every TOPIC in ONE `spool lane --<KIND> --topics` call per 200 ids, in place
+# of one process and one hub connection per topic. Fills SPL_SPAWN_TOPICS_MEMO,
+# keyed by the id as given, with "<rc>\t<stdout>" exactly as
+# spl_spawn_topic_<KIND> gives them (archived: 0 + its stamp, or 1; paused:
+# 0 + "<by>\t<at>\t<reason>", or 1). An older peer leaves its ids out, so
+# the pass reads them per topic as before: a hub answer with no topics array,
+# or a binary that refuses --topics (rc 1). A timeout or no readable answer
+# sets @down to "2\t<its last line>", what a failed one-topic read gives. A
+# set SPAWN_PLACE_ARCHIVED_CMD / SPAWN_PLACE_PAUSED_CMD (the tests' one-topic
+# hooks) skips the batch. stderr stays out of the parsed answer.
+spl_spawn_topics_state() {  # KIND TOPIC...
+  local kind="$1" hook out err rc i line id list
+  local -a ids=() chunk=()
+  local -A uniq=()
+  shift
+  declare -gA SPL_SPAWN_TOPICS_MEMO=()
+  hook="SPAWN_PLACE_${kind^^}_CMD"
+  [[ "$kind" =~ ^(archived|paused)$ && -z "${!hook:-}" ]] || return 0
+  for id in "$@"; do [[ -z "$id" || -n "${uniq[$id]+x}" ]] || { uniq[$id]=1; ids+=("$id"); }; done
+  (( ${#ids[@]} > 0 )) || return 0
+  err="$(mktemp)" || return 0
+  for (( i = 0; i < ${#ids[@]}; i += 200 )); do
+    chunk=("${ids[@]:i:200}")
+    printf -v list '%s,' "${chunk[@]}"
+    rc=0; out="$(spl_lane_hub --fleet "$LANE_FLEET" "--$kind" --topics "${list%,}" 2>"$err")" || rc=$?
+    if ! jq -e '.topics | type == "array"' >/dev/null 2>&1 <<<"$out"; then
+      # an older hub (its lane list, no topics) or binary: per topic, as before
+      jq -e '.lanes | type == "array"' >/dev/null 2>&1 <<<"$out" && break
+      (( rc == 1 )) && grep -q 'flag provided but not defined: -topics' "$err" && break
+      line="$(cat - "$err" <<<"$out" | grep -v '^[[:space:]]*$' | tail -1 | cut -c1-160)"
+      SPL_SPAWN_TOPICS_MEMO[@down]="2"$'\t'"$line"
+      break
+    fi
+    while IFS= read -r line; do
+      SPL_SPAWN_TOPICS_MEMO[${line%%$'\t'*}]="${line#*$'\t'}"
+    done < <(spl_spawn_topics_lines "$kind" <<<"$out")
+  done
+  rm -f "$err"
+  return 0
+}
+
+# One "<id>\t<rc>\t<stdout>" line per entry of a topics answer on stdin: the
+# rc and stdout spl_spawn_topic_archived / spl_spawn_topic_paused give it.
+spl_spawn_topics_lines() {  # KIND
+  jq -r --arg k "$1" '.topics[] | select((.topic // "") | test("^[0-9a-f-]{8,36}$"))
+    | if $k == "archived" then
+        if (.topic_archived_at // "") != "" then "\(.topic)\t0\t\(.topic_archived_at)" else "\(.topic)\t1\t" end
+      elif (.topic_paused_at // "") != "" then
+        "\(.topic)\t0\t\(.topic_paused_by // "?")\t\(.topic_paused_at)\t\(.topic_pause_reason // "" | gsub("[\t\r\n]"; " "))"
+      else "\(.topic)\t1\t" end'
+}
+
+# The pause pass's batch (SPL-7100): spl_spawn_topics_state paused TOPICS
+# into SPL_SPAWN_PAUSED_MEMO, which spl_spawn_paused_why reads first. A failed
+# batch is kept as @batch: the pass's first topic not yet read takes it as
+# its own failed read (the same WARN, then @down), so a dead hub costs one
+# timeout per pass, not two.
+spl_spawn_paused_fill() {  # TOPIC...
+  local t
+  [[ -n "${SPL_SPAWN_PAUSED_ON:-}" ]] || spl_spawn_paused_reset
+  spl_spawn_topics_state paused "$@"
+  for t in "${!SPL_SPAWN_TOPICS_MEMO[@]}"; do
+    if [[ "$t" == @down ]]; then SPL_SPAWN_PAUSED_MEMO[@batch]="${SPL_SPAWN_TOPICS_MEMO[$t]}"
+    else SPL_SPAWN_PAUSED_MEMO[$t]="${SPL_SPAWN_TOPICS_MEMO[$t]}"; fi
+  done
+}
+
 # The first paused topic of TOPICS: 0, and SPL_SPAWN_PAUSED_WHY = "topic <t8>
 # paused by <by> since <at>"; 1 = none. Call it in the caller's shell, never
 # in $(...): each topic is read once while SPL_SPAWN_PAUSED_MEMO holds it
@@ -1172,7 +1242,9 @@ spl_spawn_paused_why() {  # WHAT TOPIC...
     [[ -n "$t" ]] || continue
     if [[ -z "${SPL_SPAWN_PAUSED_MEMO[$t]+x}" ]]; then
       [[ -z "${SPL_SPAWN_PAUSED_MEMO[@down]+x}" ]] || continue
-      rc=0; got="$(spl_spawn_topic_paused "$t")" || rc=$?
+      if [[ -n "${SPL_SPAWN_PAUSED_MEMO[@batch]+x}" ]]; then  # the pass's failed batch read (SPL-7100)
+        rc="${SPL_SPAWN_PAUSED_MEMO[@batch]%%$'\t'*}" got="${SPL_SPAWN_PAUSED_MEMO[@batch]#*$'\t'}"
+      else rc=0; got="$(spl_spawn_topic_paused "$t")" || rc=$?; fi
       SPL_SPAWN_PAUSED_MEMO[$t]="$rc"$'\t'"$got"
       case "$rc" in
         2) SPL_SPAWN_PAUSED_MEMO[@down]=2
@@ -1194,23 +1266,29 @@ spl_spawn_paused_why() {  # WHAT TOPIC...
 # so the rows behind it are placed; one INFO line and its .place.wait line
 # ("topic <t8> paused by <by> since <at>", the queue view's WAIT) say why.
 # The resume lifts it: the next tick reads the topic live, its line is
-# dropped and the row is placed in its queue order. One hub read per topic
-# per tick. MODE take (spl_spawn_place_take, right before a launch) reads
-# afresh and prunes no other row's line.
+# dropped and the row is placed in its queue order. One hub read per tick
+# for the topics of all rows (spl_spawn_paused_fill, SPL-7100), per topic
+# from an older peer. MODE take (spl_spawn_place_take, right before a
+# launch) reads its one row afresh, per topic, and prunes no other row's line.
 # Prints ROWS minus the held ones.
 spl_spawn_place_paused_hold() {  # MARKED ROWS [take]
-  local row id why held=() ts=()
+  local row id why i held=() ts=() rows=() tsl=() all=()
   spl_spawn_paused_reset
   while IFS= read -r row; do
     mapfile -t ts < <(spl_spawn_place_row_topics "$row")
     (( ${#ts[@]} > 0 )) || continue
+    rows+=("$row") tsl+=("${ts[*]}") all+=("${ts[@]}")
+  done < <(jq -c --arg m "${2:-}" '.[] | select(.state == "queued" or $m == "take")' <<<"$1")
+  [[ "${2:-}" == take ]] || spl_spawn_paused_fill "${all[@]}"
+  for i in "${!rows[@]}"; do
+    read -r -a ts <<<"${tsl[i]}"
     spl_spawn_paused_why placed "${ts[@]}" || continue
     why="$SPL_SPAWN_PAUSED_WHY"
-    id="$(jq -r '.ask_id' <<<"$row")"
+    id="$(jq -r '.ask_id' <<<"${rows[i]}")"
     spl_spawn_place_wait "$id" "$why"
     do_log "INFO hold: ask ${id:0:8}: $why; it stays queued, never declined, and is placed in its turn once the discussion is resumed (spec 179)" >&2
     held+=("$id")
-  done < <(jq -c --arg m "${2:-}" '.[] | select(.state == "queued" or $m == "take")' <<<"$1")
+  done
   [[ "${2:-}" == take ]] || spl_spawn_place_wait_keep held "$(printf '%s\n' "${held[@]}")" "^topic [0-9a-f]+ paused by "
   jq -c --argjson h "$(spl_spawn_place_json_ids "${held[@]}")" '[.[] | select(.ask_id as $i | $h | index($i) | not)]' <<<"$1"
 }

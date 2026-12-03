@@ -150,6 +150,11 @@
 #      changed, {} when it emptied; a refused send WARNs once per map and is
 #      retried; a full tick ends with the send (CONTROL: before Q3 no holds
 #      call at all)
+#  p24-02 (perf round 24 row 02, SPL-7100): the queue view reads every queued
+#      row's topic states in one --topics call per kind (at most 2 over 40
+#      rows and 41 topics), with the lines of the per-topic hooks; an older
+#      hub or binary falls back to the per-topic reads (81, pinned); a hub
+#      that does not answer costs one call per kind (RED CONTROL: 81 calls)
 #   9. do_spl_spawn_place_install_cron writes ONE line whose PATH has
 #      /usr/local/bin (yq lives there; cron's own PATH is /usr/bin:/bin) and
 #      runs under flock -n; idempotent; remove takes only its line
@@ -3053,6 +3058,102 @@ out="$(on pc 'quick() { echo ok; echo err >&2; return 3; }; spl_spawn_reviewer_b
   pass "45g. CONTROL: a call that ends in time keeps its output and its rc, no job notice, under set -e too" ||
   fail "45g. control: [$out]"
 seat_clear
+# p24-02 (SPL-7100) fixture: `spool lane --archived|--paused --topic <id>` and
+# `--topics a,b,...` in one stub (th-route sends `ask` to the hub stub, `lane`
+# here; ASKS_HUB_CMD is the run's LANE_HUB_CMD), one log line per call:
+# "<kind> topic" or "<kind> topics". TH_ARCH / TH_PAUSED: the prefixes read
+# as archived / paused; TH_NOTOPICS=1 an older hub (no topics key);
+# TH_OLDBIN=1 an older binary (refuses --topics, rc 1); TH_DOWN=1 a hub that
+# does not answer (rc 1, every read).
+cat >"$T/bin/topics-hub" <<'STUB'
+#!/usr/bin/env python3
+import json, os, sys
+a = sys.argv[1:]
+kind = "archived" if "--archived" in a else "paused"
+many = "--topics" in a
+open(os.environ["TH_LOG"], "a").write("%s %s\n" % (kind, "topics" if many else "topic"))
+if os.environ.get("TH_DOWN"): print("hub: 503", file=sys.stderr); sys.exit(1)
+if many and os.environ.get("TH_OLDBIN"): print("flag provided but not defined: -topics", file=sys.stderr); sys.exit(1)
+def st(t):
+    hit = lambda ps: any(t.startswith(p) or p.startswith(t) for p in ps.split())
+    o = {"topic": t, "full": t if len(t) == 36 else ""}
+    if kind == "archived" and hit(os.environ.get("TH_ARCH", "")): o["topic_archived_at"] = "2026-11-15T16:22:00Z"
+    if kind == "paused" and hit(os.environ.get("TH_PAUSED", "")):
+        o.update(topic_paused_at="2026-11-30T08:00:00Z", topic_paused_by="HUM-10", topic_pause_reason="no need\tto stand by")
+    return o
+if many:
+    if os.environ.get("TH_NOTOPICS"): print(json.dumps({"fleet": "main", "lanes": []})); sys.exit(0)
+    print(json.dumps({"fleet": "main", "lanes": [], "topics": [st(t) for t in a[a.index("--topics") + 1].split(",")]})); sys.exit(0)
+o = st(a[a.index("--topic") + 1]); o.pop("full"); o.update(fleet="main", lanes=[])
+print(json.dumps(o))
+STUB
+chmod +x "$T/bin/topics-hub"
+# the tests' one-topic hooks over the same stub: today's per-topic path
+printf '#!/usr/bin/env bash\nexec "%s" lane --fleet main --archived --topic "$1"\n' "$T/bin/topics-hub" >"$T/bin/th-arch"
+printf '#!/usr/bin/env bash\nexec "%s" lane --fleet main --paused --topic "$1"\n' "$T/bin/topics-hub" >"$T/bin/th-paused"
+printf '#!/usr/bin/env bash\ncase "$1" in lane) exec "%s" "$@" ;; *) exec "%s" "$@" ;; esac\n' "$T/bin/topics-hub" "$T/bin/hub" >"$T/bin/th-route"
+chmod +x "$T/bin/th-arch" "$T/bin/th-paused" "$T/bin/th-route"
+# 40 queued rows over 41 topics: row 0 on dispatch-71000000 (an 8-hex id,
+# paused), row 1 on a full id whose brief's Topic: line names a second one
+# (paused), row 5's topic archived, the rest live.
+P24_RD=71000000-0000-4000-8000-000000000000
+p24_rows() {
+  jq '(.[] | select(.state == "queued" or .state == "acked")) |= (.state = "dead")' "$T/hub/main.json" >"$T/hub/main.json.new" && mv "$T/hub/main.json.new" "$T/hub/main.json"
+  printf 'Kind: simple_coding\nEpic: SPL-8\nSpec: csi-spl-doc/specs/135-work-process\nTopic: %s\nbrief\n' "$P24_RD" >"$T/briefs/p24two.md"
+  python3 - "$T/hub/main.json" <<'PY'
+import json, sys, time
+p = sys.argv[1]; rows = json.load(open(p)); now = time.time()
+for i in range(40):
+    topic = "dispatch-71000000" if i == 0 else "7100%04x-0000-4000-8000-%012x" % (i, i)
+    rows.append({"ask_id": "71%06x-0000-4000-8000-000000007100" % i, "role": "orch", "kind": "task", "from": "c-002@box-desk",
+                 "topic": topic, "summary": "SPAWN REQUEST p24 %d" % i, "discussion": "", "state": "queued", "class": "feature",
+                 "acked_by": "", "closed_by": "", "reason": "", "raised_n": 0, "placement": "claude:p24two" if i == 1 else "",
+                 "writer_box": "box-desk", "c": now - 100 + i, "u": now - 100 + i, "q": now - 100 + i})
+json.dump(rows, open(p, "w"))
+PY
+  rm -f "$T/pc/spool/asks/.place.wait"
+}
+P24_ENV=("TH_ARCH=71000005" "TH_PAUSED=71000000 $P24_RD")
+# p24-02 (perf round 24 row 02, SPL-7100): the queue view reads the archive
+# and the pause state of every queued row's topics in ONE `spool lane
+# --topics` call per kind, not one process per topic, with the same WAIT and
+# WARN lines in the same order as today's per-topic reads (the one-topic
+# hooks over the same stub). An older hub (no topics key) or binary (refuses
+# --topics) falls back to today's per-topic reads; a hub that does not answer
+# costs one batch call per kind and the same lines.
+# RED CONTROL: on the code before p24-02 the view makes 81 topic-state calls
+# on this fixture (40 archive + 41 pause reads), far over 2.
+p24_view() {  # [env...]: the WAIT/WARN lines of a share-less view; the calls in $T/th.log
+  : >"$T/th.log"
+  on pc do_spl_spawn_queue SPAWN_QUEUE_SHARE=0 TH_LOG="$T/th.log" ASKS_HUB_CMD="$T/bin/th-route" "${P24_ENV[@]}" "$@" 2>&1 | grep -E '^(WAIT|WARN) '
+}
+p24_rows
+ref="$(p24_view SPAWN_PLACE_ARCHIVED_CMD="$T/bin/th-arch" SPAWN_PLACE_PAUSED_CMD="$T/bin/th-paused")"
+nref="$(grep -c . "$T/th.log")"
+got="$(p24_view SPAWN_PLACE_ARCHIVED_CMD= SPAWN_PLACE_PAUSED_CMD=)"
+ncall="$(grep -c . "$T/th.log")"
+if (( ncall <= 2 )) && ! grep -q ' topic$' "$T/th.log" && [[ "$got" == "$ref" ]] && (( nref == 81 )) &&
+   [[ "$(grep -c '^WAIT 7100000[01] topic 71000000 paused by HUM-10 since 2026-11-30T08:00:00Z: held at its place' <<<"$got")" == 2 ]] &&
+   [[ "$(grep -c '^WARN ask 71000005 (position 6/40): its topic 71000005-0000-4000-8000-000000000005 was archived at 2026-11-15T16:22:00Z' <<<"$got")" == 1 ]] &&
+   [[ "$(grep -c . <<<"$got")" == 3 ]]; then
+  pass "p24-02 the queue view over 40 rows and 41 topics makes $ncall topic-state call(s), one --topics read per kind (today's per-topic hooks: $nref), the same 2 WAIT and 1 WARN lines in the same order"
+else fail "p24-02 batch view: calls $ncall ($(sort "$T/th.log" | uniq -c | tr '\n' ' ')) ref calls $nref | got: $got | ref: $ref"; fi
+for old in TH_NOTOPICS=1 TH_OLDBIN=1; do
+  got="$(p24_view SPAWN_PLACE_ARCHIVED_CMD= SPAWN_PLACE_PAUSED_CMD= "$old")"
+  n="$(grep -c ' topic$' "$T/th.log")"
+  [[ "$got" == "$ref" ]] && (( n == 81 )) && [[ "$(grep -c ' topics$' "$T/th.log")" == 2 ]] &&
+    pass "p24-02 an older peer ($old): one refused batch per kind, then today's per-topic reads (81, pinned) and the same lines" ||
+    fail "p24-02 fallback $old: per-topic $n | $(sort "$T/th.log" | uniq -c | tr '\n' ' ') | got: $got | ref: $ref"
+done
+ref="$(p24_view SPAWN_PLACE_ARCHIVED_CMD="$T/bin/th-arch" SPAWN_PLACE_PAUSED_CMD="$T/bin/th-paused" TH_DOWN=1)"
+nref="$(grep -c . "$T/th.log")"
+got="$(p24_view SPAWN_PLACE_ARCHIVED_CMD= SPAWN_PLACE_PAUSED_CMD= TH_DOWN=1)"
+n="$(grep -c . "$T/th.log")"
+[[ "$got" == "$ref" ]] && (( n == 2 )) && grep -q 'archive state of 40 queued ask(s) could not be read, so none of them is marked: hub: 503' <<<"$got" &&
+  grep -q 'WARN the pause state of topic 71000000 could not be read: listed as before, no other topic read this pass. hub: 503' <<<"$got" &&
+  pass "p24-02 a hub that does not answer: one batch call per kind ($n, today $nref), the same WARN lines, nothing marked" ||
+  fail "p24-02 hub down: calls $n (ref $nref) | got: $got | ref: $ref"
+jq '(.[] | select(.state == "queued" or .state == "acked")) |= (.state = "dead")' "$T/hub/main.json" >"$T/hub/main.json.new" && mv "$T/hub/main.json.new" "$T/hub/main.json"
 
 echo
 (( fails == 0 )) && { echo "PASS: all"; exit 0; }

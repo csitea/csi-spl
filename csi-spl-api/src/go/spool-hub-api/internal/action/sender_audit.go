@@ -21,7 +21,9 @@ import (
 // default is one fixed path and never follows SPOOL_ROOT.
 const SenderAuditEnv = "SPOOL_SENDER_AUDIT"
 
-const senderAuditDefault = "/var/spool-hub/dispatch/sender-audit.jsonl"
+// senderAuditDefault is a var only so a test can point it at its own file
+// (SPL-7220); nothing else assigns it.
+var senderAuditDefault = "/var/spool-hub/dispatch/sender-audit.jsonl"
 
 // senderAuditLine is what a send leaves for do_spl_sender_audit. Chain is the
 // ancestor pids, this process first, and Starts each pid's start time, so a

@@ -146,14 +146,17 @@ func TestAuditSenderMissingDirWritesNothing(t *testing.T) {
 	}
 }
 
+// The default journal is moved into the test's own dir, which exists, so the
+// guard is the only thing that keeps the line out: no other writer can change
+// what this test reads (SPL-7220), and it runs on a box without a fleet root.
 func TestAuditSenderOffUnderGoTest(t *testing.T) {
 	t.Setenv(SenderAuditEnv, "")
+	t.Setenv("SPOOL_TEST", "")
+	live := senderAuditDefault
+	t.Cleanup(func() { senderAuditDefault = live })
+	senderAuditDefault = filepath.Join(t.TempDir(), "sender-audit.jsonl")
+	AuditSender(SendArgs{From: "c-1"}, SendResult{})
 	if _, err := os.Stat(senderAuditDefault); err == nil {
-		before, _ := os.ReadFile(senderAuditDefault)
-		AuditSender(SendArgs{From: "c-1"}, SendResult{})
-		after, _ := os.ReadFile(senderAuditDefault)
-		if len(before) != len(after) {
-			t.Fatal("a go test wrote the live journal")
-		}
+		t.Fatal("a go test wrote the default journal")
 	}
 }

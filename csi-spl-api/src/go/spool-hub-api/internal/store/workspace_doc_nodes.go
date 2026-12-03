@@ -14,13 +14,13 @@ import (
 // The Qto document tree's folders (spec 120 v1.0, step 3: the hub that
 // writes nodes; owner t1 3b8891e0 "+ New folder"). A folder and a document
 // are rows of rdb 0165's workspace_doc_node, ONE nested set per workspace
-// under a hidden root. This file holds the subset the explorer's + buttons
+// namespace (rdb 0349) under a hidden root. This file holds the subset the explorer's + buttons
 // need: create a folder or a document under a parent, and list one folder's
 // children. Move, folder rename and delete are not here (spec 120 section 5).
 //
-// Every structural op locks the workspace's root row FOR UPDATE first (spec 5;
-// a new workspace gets its root (1, 2) lazily, ON CONFLICT DO NOTHING on the
-// one-root index), then appends as the parent's last child with ONE shift
+// Every structural op locks its namespace's root row FOR UPDATE first (spec
+// 5; a new namespace gets its root (1, 2) lazily, ON CONFLICT DO NOTHING on
+// the per-namespace one-root index), then appends as the parent's last child with ONE shift
 // statement (lft and rgt together under CASE: 0165's immediate CHECKs refuse
 // the two-step form). The deferred workspace_doc_node_ns check verifies the
 // set at commit, the counter trigger enforces the caps.
@@ -89,37 +89,33 @@ var docNodePlant struct {
 	noShift bool
 }
 
-// docNodeTable reports whether rdb 0165 is applied: a document create on a
-// database without it writes no node, as before.
-func docNodeTable(ctx context.Context, tx pgx.Tx) (bool, error) {
-	var has bool
-	err := tx.QueryRow(ctx, `SELECT to_regclass('workspace_doc_node') IS NOT NULL`).Scan(&has)
-	return has, err
-}
-
-// docNodeLockRoot creates the workspace's root on first use and takes it FOR
-// UPDATE: the workspace lock every structural op takes first (spec 5).
-func docNodeLockRoot(ctx context.Context, tx pgx.Tx, tenant string) (string, error) {
-	if _, err := tx.Exec(ctx, `INSERT INTO workspace_doc_node (tenant_id, lft, rgt, kind)
-		VALUES ($1, 1, 2, 'root') ON CONFLICT (tenant_id) WHERE kind = 'root' DO NOTHING`, tenant); err != nil {
+// docNodeLockRoot creates the namespace's root on first use and takes it
+// FOR UPDATE: the lock every structural op on that namespace's tree takes
+// first (spec 120 section 5; one nested set per namespace, rdb 0349).
+func docNodeLockRoot(ctx context.Context, tx pgx.Tx, tenant, ns string) (string, error) {
+	if _, err := tx.Exec(ctx, `INSERT INTO workspace_doc_node (tenant_id, namespace_id, lft, rgt, kind)
+		VALUES ($1, $2, 1, 2, 'root') ON CONFLICT (tenant_id, namespace_id) WHERE kind = 'root' DO NOTHING`, tenant, ns); err != nil {
 		return "", err
 	}
 	var root string
 	err := tx.QueryRow(ctx, `SELECT id::text FROM workspace_doc_node
-		WHERE tenant_id = $1 AND kind = 'root' FOR UPDATE`, tenant).Scan(&root)
+		WHERE tenant_id = $1 AND namespace_id = $2 AND kind = 'root' FOR UPDATE`, tenant, ns).Scan(&root)
 	return root, err
 }
 
-// docNodeParent resolves parent ("" = root) under the lock: its id, kind and
-// rgt, and its level (the root is 1).
+// docNodeParent resolves parent ("" = root) under the lock: its id, kind,
+// namespace and rgt, and its level (the root is 1).
 type docNodeParent struct {
 	id    string
 	kind  string
+	ns    string
 	rgt   int
 	level int
 }
 
-func docNodeParentOf(ctx context.Context, tx pgx.Tx, tenant, root, parent string) (docNodeParent, error) {
+// docNodeParentOf reads parent in namespace ns, whose root the caller
+// locked: a node of another namespace is ErrDocNodeCrossNamespace.
+func docNodeParentOf(ctx context.Context, tx pgx.Tx, tenant, ns, root, parent string) (docNodeParent, error) {
 	if parent == "" {
 		parent = root
 	}
@@ -127,15 +123,19 @@ func docNodeParentOf(ctx context.Context, tx pgx.Tx, tenant, root, parent string
 		return docNodeParent{}, ErrDocNodeNotFound
 	}
 	p := docNodeParent{id: parent}
-	err := tx.QueryRow(ctx, `SELECT p.kind, p.rgt,
+	err := tx.QueryRow(ctx, `SELECT p.kind, p.namespace_id::text, p.rgt,
 			(SELECT count(*) FROM workspace_doc_node a
-			  WHERE a.tenant_id = p.tenant_id AND a.lft < p.lft AND a.rgt > p.rgt)::integer + 1
-		FROM workspace_doc_node p WHERE p.tenant_id = $1 AND p.id = $2`, tenant, parent).Scan(&p.kind, &p.rgt, &p.level)
+			  WHERE a.tenant_id = p.tenant_id AND a.namespace_id = p.namespace_id
+			    AND a.lft < p.lft AND a.rgt > p.rgt)::integer + 1
+		FROM workspace_doc_node p WHERE p.tenant_id = $1 AND p.id = $2`, tenant, parent).Scan(&p.kind, &p.ns, &p.rgt, &p.level)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return p, ErrDocNodeNotFound
 	}
 	if err != nil {
 		return p, err
+	}
+	if p.ns != ns {
+		return p, ErrDocNodeCrossNamespace
 	}
 	if p.kind == "doc" {
 		return p, ErrDocNodeParentDoc
@@ -154,12 +154,12 @@ type docNodeNew struct {
 
 // docNodeAppend appends n as parent's last child (spec 5 "create"): ONE
 // shift opens (r, r + 1) at the parent's rgt r, then the insert. The caller
-// holds the root lock. It returns the new node's id.
+// holds the lock of p's namespace root. It returns the new node's id.
 func docNodeAppend(ctx context.Context, tx pgx.Tx, tenant string, p docNodeParent, n docNodeNew) (string, error) {
 	if !docNodePlant.noShift {
 		if _, err := tx.Exec(ctx, `UPDATE workspace_doc_node
 			SET lft = lft + CASE WHEN lft > $2 THEN 2 ELSE 0 END, rgt = rgt + 2
-			WHERE tenant_id = $1 AND rgt >= $2`, tenant, p.rgt); err != nil {
+			WHERE tenant_id = $1 AND namespace_id = $3 AND rgt >= $2`, tenant, p.rgt, p.ns); err != nil {
 			return "", err
 		}
 	}
@@ -169,9 +169,9 @@ func docNodeAppend(ctx context.Context, tx pgx.Tx, tenant string, p docNodeParen
 	}
 	var id string
 	err := tx.QueryRow(ctx, `INSERT INTO workspace_doc_node
-			(tenant_id, lft, rgt, parent_id, parent_kind, kind, name, title, description, doc_id, created_by)
-		VALUES ($1, $2, $2 + 1, $3, $4, $5, $6, $7, $8, $9::uuid, $10) RETURNING id::text`,
-		tenant, p.rgt, p.id, p.kind, n.kind, n.name, n.title, n.description, doc, n.actor).Scan(&id)
+			(tenant_id, namespace_id, lft, rgt, parent_id, parent_kind, kind, name, title, description, doc_id, created_by)
+		VALUES ($1, $11, $2, $2 + 1, $3, $4, $5, $6, $7, $8, $9::uuid, $10) RETURNING id::text`,
+		tenant, p.rgt, p.id, p.kind, n.kind, n.name, n.title, n.description, doc, n.actor, p.ns).Scan(&id)
 	return id, docNodeErr(err)
 }
 
@@ -216,27 +216,37 @@ func DocFolderCheck(f DocFolder) (DocFolder, error) {
 }
 
 // DocFolderCreate makes a folder as the last child of f.Parent ("" = the
-// workspace's root) and returns its node id.
+// root of the workspace's default namespace) and returns its node id.
 func (s *Postgres) DocFolderCreate(ctx context.Context, tenant string, f DocFolder) (string, error) {
 	f, err := DocFolderCheck(f)
 	if err != nil {
 		return "", err
 	}
 	var id string
-	err = s.inTenant(ctx, tenant, func(tx pgx.Tx) error {
-		root, err := docNodeLockRoot(ctx, tx, tenant)
-		if err != nil {
-			return err
-		}
-		p, err := docNodeParentOf(ctx, tx, tenant, root, f.Parent)
-		if err != nil {
-			return err
-		}
-		id, err = docNodeAppend(ctx, tx, tenant, p, docNodeNew{kind: "folder", name: f.Name,
-			title: f.Title, description: f.Description, actor: f.Actor})
+	err = s.inTenant(ctx, tenant, func(tx pgx.Tx) (err error) {
+		id, err = docFolderCreateTx(ctx, tx, tenant, f)
 		return err
 	})
 	return id, docNodeErr(err)
+}
+
+// docFolderCreateTx is DocFolderCreate's work in the caller's transaction,
+// f already checked.
+func docFolderCreateTx(ctx context.Context, tx pgx.Tx, tenant string, f DocFolder) (string, error) {
+	ns, err := docNodePlaceNamespace(ctx, tx, tenant, f.Parent)
+	if err != nil {
+		return "", err
+	}
+	root, err := docNodeLockRoot(ctx, tx, tenant, ns)
+	if err != nil {
+		return "", err
+	}
+	p, err := docNodeParentOf(ctx, tx, tenant, ns, root, f.Parent)
+	if err != nil {
+		return "", err
+	}
+	return docNodeAppend(ctx, tx, tenant, p, docNodeNew{kind: "folder", name: f.Name,
+		title: f.Title, description: f.Description, actor: f.Actor})
 }
 
 // docNodeSelect reads a listing's rows: the folders first, then the
@@ -257,20 +267,30 @@ const docNodeSelect = `SELECT n.id::text, n.kind, n.name, n.title, n.description
 	UNION ALL
 	SELECT '', 'doc', '', '', '', d.id::text, d.title, d.description, 0, NULL
 	FROM workspace_doc d
-	WHERE $3 AND d.tenant_id = $1
+	WHERE $3 AND d.tenant_id = $1 AND d.namespace_id = $5::uuid
 	  AND NOT EXISTS (SELECT 1 FROM workspace_doc_node x WHERE x.doc_id = d.id)
 	ORDER BY 2 DESC, 10 NULLS LAST, 7, 6, 1
 	LIMIT $4`
 
-// DocNodes lists one folder's children (parent "" = the workspace's root),
-// at most DocNodeListMax, and returns the parent's node id ("" while the
-// workspace has no root yet). A parent that is a document is refused.
+// DocNodes lists one folder's children (parent "" = the root of the
+// workspace's default namespace), at most DocNodeListMax, and returns the
+// parent's node id ("" while there is no root yet). A parent that is a
+// document is refused.
 func (s *Postgres) DocNodes(ctx context.Context, tenant, parent string) (string, []DocNode, error) {
 	var out []DocNode
 	err := s.inTenant(ctx, tenant, func(tx pgx.Tx) error {
 		atRoot := parent == ""
+		var ns any
 		if atRoot {
-			err := tx.QueryRow(ctx, `SELECT id::text FROM workspace_doc_node WHERE tenant_id = $1 AND kind = 'root'`, tenant).Scan(&parent)
+			def, err := docNamespaceDefaultRead(ctx, tx, tenant)
+			if err != nil {
+				return err
+			}
+			if def != "" {
+				ns = def
+			}
+			err = tx.QueryRow(ctx, `SELECT id::text FROM workspace_doc_node
+				WHERE tenant_id = $1 AND namespace_id = $2 AND kind = 'root'`, tenant, ns).Scan(&parent)
 			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 				return err
 			}
@@ -281,7 +301,7 @@ func (s *Postgres) DocNodes(ctx context.Context, tenant, parent string) (string,
 		if parent != "" {
 			pid = parent
 		}
-		rows, err := tx.Query(ctx, docNodeSelect, tenant, pid, atRoot, DocNodeListMax)
+		rows, err := tx.Query(ctx, docNodeSelect, tenant, pid, atRoot, DocNodeListMax, ns)
 		if err != nil {
 			return err
 		}

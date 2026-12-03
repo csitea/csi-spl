@@ -302,9 +302,10 @@ func (s *Postgres) DocCreate(ctx context.Context, tenant, title, description, ac
 }
 
 // DocCreateIn is DocCreate with the document's node appended under folder
-// ("" = the workspace's root, spec 120 section 7 "POST gains parent") in the
-// same transaction, the workspace lock taken first (workspace_doc_nodes.go).
-// On a database without rdb 0165 a root create writes no node, as before.
+// ("" = the root of the workspace's default namespace, spec 120 section 7
+// "POST gains parent") in the same transaction, the namespace root's lock
+// taken first (workspace_doc_nodes.go); the document goes to folder's
+// namespace.
 func (s *Postgres) DocCreateIn(ctx context.Context, tenant, folder, title, description, actor string) (string, string, error) {
 	return s.docCreate(ctx, tenant, folder, title, description, actor, nil)
 }
@@ -324,53 +325,58 @@ func (s *Postgres) DocCreateRestricted(ctx context.Context, tenant, folder, titl
 // docCreate is the one create; lockTo is nil (the workspace's) or the human.
 func (s *Postgres) docCreate(ctx context.Context, tenant, folder, title, description, actor string, lockTo any) (string, string, error) {
 	var doc, root string
-	err := s.inTenant(ctx, tenant, func(tx pgx.Tx) error {
-		place, err := docCreatePlace(ctx, tx, tenant, folder)
-		if err != nil {
-			return err
-		}
-		// Two statements, not one CTE: the root's RETURNING must pass rdb
-		// 0256's human_lock, which reads the document, and a statement does
-		// not see a row its own CTE inserted.
-		err = tx.QueryRow(ctx, `INSERT INTO workspace_doc (tenant_id, title, description, rev, created_by, restricted_to_human)
-			VALUES ($1, $2, $4, 0, $3, $5) RETURNING id::text`, tenant, title, actor, description, lockTo).Scan(&doc)
-		if err != nil {
-			return err
-		}
-		err = tx.QueryRow(ctx, `INSERT INTO workspace_doc_item (tenant_id, doc_id, parent_id, ord)
-			VALUES ($1, $2, NULL, 1) RETURNING id::text`, tenant, doc).Scan(&root)
-		if err != nil {
-			return err
-		}
-		if place != nil {
-			if _, err := docNodeAppend(ctx, tx, tenant, *place, docNodeNew{kind: "doc", doc: doc, actor: actor}); err != nil {
-				return err
-			}
-		}
-		d := &wsDocTx{tx: tx, doc: doc, locked: true}
-		_, err = d.bump(ctx, actor, map[string]any{"kind": "create", "item": root})
+	err := s.inTenant(ctx, tenant, func(tx pgx.Tx) (err error) {
+		doc, root, err = docCreateTx(ctx, tx, tenant, docNew{folder: folder, title: title,
+			description: description, actor: actor, lockTo: lockTo})
 		return err
 	})
 	return doc, root, docNodeErr(err)
 }
 
-// docCreatePlace takes the workspace lock and resolves the new document's
-// parent node; nil when rdb 0165 is not applied and folder is "".
-func docCreatePlace(ctx context.Context, tx pgx.Tx, tenant, folder string) (*docNodeParent, error) {
-	has, err := docNodeTable(ctx, tx)
+// docNew is one document to create: under folder ("" = the default
+// namespace's root), lockTo nil (the workspace's) or the human.
+type docNew struct {
+	folder, title, description, actor string
+	lockTo                            any
+}
+
+// docCreateTx is docCreate's work in the caller's transaction.
+func docCreateTx(ctx context.Context, tx pgx.Tx, tenant string, n docNew) (doc, root string, err error) {
+	place, err := docCreatePlace(ctx, tx, tenant, n.folder)
 	if err != nil {
-		return nil, err
+		return "", "", err
 	}
-	if !has {
-		if folder != "" {
-			return nil, ErrDocNodeNotFound
-		}
-		return nil, nil
-	}
-	top, err := docNodeLockRoot(ctx, tx, tenant)
+	// Two statements, not one CTE: the root's RETURNING must pass rdb
+	// 0256's human_lock, which reads the document, and a statement does
+	// not see a row its own CTE inserted.
+	err = tx.QueryRow(ctx, `INSERT INTO workspace_doc (tenant_id, namespace_id, title, description, rev, created_by, restricted_to_human)
+		VALUES ($1, $6, $2, $4, 0, $3, $5) RETURNING id::text`, tenant, n.title, n.actor, n.description, n.lockTo, place.ns).Scan(&doc)
 	if err != nil {
-		return nil, err
+		return "", "", err
 	}
-	p, err := docNodeParentOf(ctx, tx, tenant, top, folder)
-	return &p, err
+	err = tx.QueryRow(ctx, `INSERT INTO workspace_doc_item (tenant_id, doc_id, parent_id, ord)
+		VALUES ($1, $2, NULL, 1) RETURNING id::text`, tenant, doc).Scan(&root)
+	if err != nil {
+		return "", "", err
+	}
+	if _, err := docNodeAppend(ctx, tx, tenant, place, docNodeNew{kind: "doc", doc: doc, actor: n.actor}); err != nil {
+		return "", "", err
+	}
+	d := &wsDocTx{tx: tx, doc: doc, locked: true}
+	_, err = d.bump(ctx, n.actor, map[string]any{"kind": "create", "item": root})
+	return doc, root, err
+}
+
+// docCreatePlace takes the lock of the namespace root the new document goes
+// to (folder's, or the default one for "") and resolves its parent node.
+func docCreatePlace(ctx context.Context, tx pgx.Tx, tenant, folder string) (docNodeParent, error) {
+	ns, err := docNodePlaceNamespace(ctx, tx, tenant, folder)
+	if err != nil {
+		return docNodeParent{}, err
+	}
+	top, err := docNodeLockRoot(ctx, tx, tenant, ns)
+	if err != nil {
+		return docNodeParent{}, err
+	}
+	return docNodeParentOf(ctx, tx, tenant, ns, top, folder)
 }

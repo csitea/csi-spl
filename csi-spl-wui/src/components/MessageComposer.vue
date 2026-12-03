@@ -397,6 +397,8 @@ const props = withDefaults(defineProps<{
   bottom?: boolean
   /** spec 186 4.9: topics ticked when 2+ (TopBar multicasts the send to them), else 0 */
   multicast?: number
+  /** spec 186 4.10: not the top bar's box, its draft is kept under this place (MulticastDialog: `mc:multicast`) */
+  draftPlace?: string
 }>(), { dock: true })
 const emit = defineEmits<{
   send: [text: string, parentTaskId?: string, files?: File[], channelId?: string]

@@ -16,4 +16,6 @@ export interface ComposerProps {
   bottom?: boolean
   /** spec 186 4.9: topics ticked when 2+ (the send multicasts to them), else 0 */
   multicast?: number
+  /** spec 186 4.10: a box that is not the top bar's keeps its draft under this one place (the Multicast dialog's `mc:multicast`) */
+  draftPlace?: string
 }

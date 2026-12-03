@@ -473,13 +473,26 @@ spl_paused_lane_resume() {
   from="${PAUSED_SEATS_FROM:-$(spl_role_seat 1)}"
   out="$(spl_paused_run ASK_ID="$ask" ASK_KIND=task ASK_FROM="$from" ASK_TOPIC="$topic" ASK_DISCUSSION="$topic" \
     ASK_SUMMARY="resume of $id ($key): discussion ${topic:0:8} resumed (spec 179 4.2)" -- do_spl_ask_put)" ||
-    { do_log "WARN $id: the resume ask was not recorded: $(tail -1 <<<"$out" | cut -c1-200)"; return 0; }
+    { do_log "WARN $id: the resume ask was not recorded: $(spl_paused_why "$out" | cut -c1-200)"; return 0; }
   out="$(spl_paused_run ASK_ID="$ask" SPAWN_CLASS="$class" SPAWN_PLACE="${vs%%:*}:$rslug" ASK_BY="$from" ASK_DISCUSSION="$topic" \
-    -- do_spl_spawn_enqueue)" || { do_log "WARN $id: the resume lane was not enqueued: $(tail -1 <<<"$out" | cut -c1-200)"; return 0; }
+    -- do_spl_spawn_enqueue)" || { do_log "WARN $id: the resume lane was not enqueued: $(spl_paused_why "$out" | cut -c1-200)"; return 0; }
   spl_paused_send note "$(spl_paused_holder)" "dispatch-${topic:0:8}" \
     "RESUMED: discussion $topic is live again; lane $id (closed by its pause at $at, issue $key) is re-enqueued as ${vs%%:*}:$rslug (ask ${ask:0:8}, class $class, wip ${wip:--}). Spec 179 4.2 step 3." || true
   spl_paused_row_drop "$root" "$line"
   do_log "RESUMED $id as ${vs%%:*}:$rslug (ask ${ask:0:8}, issue $key)"
+}
+
+# spl_paused_why OUT: why a ./run of spl_paused_run failed: OUT's first
+# FATAL line (the action's own refusal), else its last line; never the run
+# wrapper's "FATAL Command <action> failed at line N with status M", which
+# says nothing (SPL-7146: an enqueue refused every minute for 25 min logged
+# only that line). That line only when OUT has nothing else.
+spl_paused_why() {
+  local wrap='FATAL Command .?do_[a-z0-9_]+.? failed at line' l
+  l="$(awk -v w="$wrap" '/FATAL/ && $0 !~ w { print; exit }' <<<"$1")"
+  [[ -n "$l" ]] || l="$(awk -v w="$wrap" '$0 !~ w && NF { l = $0 } END { print l }' <<<"$1")"
+  [[ -n "$l" ]] || l="$(tail -1 <<<"$1")"
+  printf '%s\n' "$l"
 }
 
 # spl_paused_resume_brief LINE RSLUG: the fresh lane's brief: what it resumes,

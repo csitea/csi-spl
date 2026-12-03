@@ -684,6 +684,48 @@ got="$(np_st row-after-hh)"
 [[ ! -e "$T/spool/asks/.place.slugs" ]] || ! grep -qE '^slug-(np|fh|hh|hs)'$'\t' "$T/spool/asks/.place.slugs" ||
   fail "16. .place.slugs got a row for a hub-found lane: $(grep -E '^slug-(np|fh|hh|hs)' "$T/spool/asks/.place.slugs")"
 
+
+# 17. SPL-7146: a row slug placed by ANOTHER box's placer (its brief and its
+# .place.slugs row live there) is known to the hub's queue, which is the
+# fleet's. RED before the fix: refused at enqueue "no known row slug" (n=14
+# runs on 2026-12-03). Now queued, HELD until its lane's key (the hub lane
+# map) lands, then free. CONTROL an unknown slug is still refused; the hub's
+# queue silent: queued with a WARN, never refused.
+F1=f1f1f1f1-0000-4000-8000-000000009701; F2=f2f2f2f2-0000-4000-8000-000000009702
+HUB_DIR="$T/hub" "$T/bin/hub" ask put --fleet main --id "$F1" --kind task --role orch --from c-001@box-far \
+  --topic 7c0de153-0000-4000-8000-000000003170 --summary "SPAWN REQUEST slug-xbox" >/dev/null
+HUB_DIR="$T/hub" "$T/bin/hub" ask queue --fleet main --id "$F1" --by c-001@box-far --reason "" --placement claude:slug-xbox --class feature >/dev/null
+HUB_DIR="$T/hub" "$T/bin/hub" ask "done" --fleet main --id "$F1" --by c-001@box-far --reason "placed as c-970" >/dev/null
+[[ ! -e "$T/briefs/slug-xbox.md" ]] && ! grep -q '^slug-xbox'$'\t' "$T/spool/asks/.place.slugs" 2>/dev/null || fail "17. setup: slug-xbox must be unknown on this box"
+put "$F2" row-after-far
+out="$(on do_spl_spawn_enqueue ASK_ID="$F2" SPAWN_CLASS=feature SPAWN_PLACE=claude:row-after-far SPAWN_AFTER=slug-xbox 2>&1)"; rc=$?
+(( rc == 0 )) && [[ "$(state "$F2")" == queued ]] && grep -qx 'After: slug-xbox' "$T/briefs/row-after-far.md" &&
+  pass "17. a slug known only to the hub's queue (placed on box-far, closed): queued, its After: line written" || fail "17. hub slug: rc $rc | $out | $(hubrow "$F2")"
+cat >"$T/bin/xbox17-lanes" <<'STUB'
+#!/usr/bin/env bash
+echo '{"hub": "ok", "lanes": [{"agent_id": "c-970", "agent_box": "box-far", "branch": "c-970-slug-xbox", "issue_key": "SPL-9701", "state": "wip"}]}'
+STUB
+chmod +x "$T/bin/xbox17-lanes"
+st17() { rm -f "$T/spool/asks/.place.lanes"; on "spl_asks_init; spl_spawn_after_state $T/briefs/row-after-far.md" SPAWN_AFTER_LANES_CMD="${1:-$T/bin/xbox17-lanes}" 2>/dev/null; }
+got="$(st17)"
+[[ "$got" == $'held\twaiting on slug-xbox (SPL-9701): not landed on origin/master' ]] &&
+  pass "17. its key read from the hub lane row of c-970@box-far: HELD until SPL-9701 lands" || fail "17. held: $got"
+got="$(st17 false)"
+[[ "$got" == $'held\twaiting on slug-xbox: its lane has no issue key known on this box, and the hub lane map did not answer' ]] &&
+  pass "17. CONTROL the hub lane map silent: HELD, the reason says so" || fail "17. lanes silent: $got"
+land "feat(orc, SPL-9701): the far lane's work"
+git -C "$T/app" fetch -q origin
+got="$(st17)"
+[[ "$got" == $'free\tslug-xbox (SPL-9701) landed '* ]] && pass "17. SPL-9701 lands: free" || fail "17. landed: $got"
+F3=f3f3f3f3-0000-4000-8000-000000009703
+put "$F3" row-after-none
+out="$(on do_spl_spawn_enqueue ASK_ID="$F3" SPAWN_CLASS=feature SPAWN_PLACE=claude:row-after-none SPAWN_AFTER=slug-nowhere 2>&1)"; rc=$?
+(( rc != 0 )) && [[ "$(state "$F3")" == open ]] && grep -qF 'slug-nowhere is no known row slug' <<<"$out" && grep -qF "no row placed as <vendor>:slug-nowhere on the hub's queue" <<<"$out" &&
+  pass "17. CONTROL a slug on no box and not on the hub's queue: still refused" || fail "17. unknown: rc $rc | $out"
+out="$(on "spl_asks_init; spl_spawn_after_check slug-nowhere 0 row-x" ASKS_HUB_CMD=false 2>&1)"
+[[ "$out" == *"WARN SPAWN_AFTER slug-nowhere: no brief and no .place.slugs row on this box, and the hub's queue did not answer: queued, held by the placer"* &&
+   "$out" != *"no known row slug"* ]] && pass "17. the hub's queue silent: no refusal, a WARN (the placer holds it)" || fail "17. hub silent: $out"
+
 echo
 (( fails == 0 )) && { echo "PASS: all"; exit 0; }
 echo "FAIL: $fails"

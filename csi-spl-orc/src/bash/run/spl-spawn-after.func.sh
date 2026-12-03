@@ -96,6 +96,10 @@ spl_spawn_after_key() {  # AFTER
       [[ -z "$k" || "${SPAWN_AFTER_READONLY:-0}" == 1 ]] || spl_spawn_after_slug_key "$1" "$agent" "$k"
     fi
   fi
+  if [[ -z "$k" && -z "$brief" && -z "$agent" ]]; then  # SPL-7146: placed by another box, its hub lane row names it
+    agent="$(spl_spawn_after_hub_lane "$1")" || rc=$?
+    [[ -z "$agent" ]] || { rc=0; k="$(spl_spawn_after_hub_key "$1" "$agent")" || rc=$?; }
+  fi
   [[ -z "$k" ]] || printf '%s\n' "$k"
   (( rc != 2 )) || return 2
   return 0
@@ -473,7 +477,7 @@ spl_spawn_after_enqueue() {  # ID PLACE BRIEF
 
 # Why AFTER (with DELAY, on the row SLUG) is refused, or nothing.
 spl_spawn_after_check() {  # AFTER DELAY SLUG
-  local out st
+  local out st rc
   [[ "$2" =~ ^[0-9]+$ ]] && (( $2 <= 1440 )) || { echo "SPAWN_AFTER_DELAY must be whole minutes 0..1440, got '$2'"; return 0; }
   [[ "$1" != "$3" ]] || { echo "SPAWN_AFTER $1 is this row's own slug"; return 0; }
   spl_spawn_after_li
@@ -491,7 +495,25 @@ spl_spawn_after_check() {  # AFTER DELAY SLUG
   spl_spawn_after_is_slug "$1" || { echo "SPAWN_AFTER must be an issue key (SPL-123) or a row slug, got '$1'"; return 0; }
   [[ -z "$(spl_spawn_place_brief "$1")" ]] || return 0
   awk -F'\t' -v s="$1" '$1 == s { f = 1 } END { exit !f }' "$(spool_asks_dir)/.place.slugs" 2>/dev/null && return 0
-  echo "SPAWN_AFTER $1 is no known row slug (no brief $1.md under ${SPAWN_PLACE_BRIEF_DIR:-$SPOOL_ROOT/dispatch/briefs}, never placed from this box)"
+  rc=0; spl_spawn_after_hub_row "$1" || rc=$?
+  (( rc != 0 )) || return 0
+  if (( rc == 2 )); then
+    do_log "WARN SPAWN_AFTER $1: no brief and no .place.slugs row on this box, and the hub's queue did not answer: queued, held by the placer until $1 is known (SPL-7146)" >&2
+    return 0
+  fi
+  echo "SPAWN_AFTER $1 is no known row slug (no brief $1.md under ${SPAWN_PLACE_BRIEF_DIR:-$SPOOL_ROOT/dispatch/briefs}, never placed from this box, no row placed as <vendor>:$1 on the hub's queue)"
+}
+
+# SPL-7146: a row slug placed by another box's placer has its brief and its
+# .place.slugs row on that box only, but its queue row is the fleet's: 0 = the
+# hub's queue (spl_asks_hub_list, the asks read of do_spl_spawn_queue, every
+# state) has or had a row placed as <vendor>:SLUG; rc 1: the hub answered,
+# none; rc 2: it did not answer.
+spl_spawn_after_hub_row() {  # SLUG
+  local out
+  declare -F spl_asks_hub_list >/dev/null || return 2
+  out="$(spl_asks_hub_list)" || return 2
+  jq -e --arg s "$1" 'any(.[]; (.placement // "") | sub("^[^:]*:"; "") == $s)' >/dev/null 2>&1 <<<"$out" || return 1
 }
 
 # Replaces BRIEF's After: and After-Delay: lines with AFTER and DELAY, in

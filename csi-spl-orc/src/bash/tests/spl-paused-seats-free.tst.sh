@@ -579,4 +579,35 @@ echo "$P" >"$T/paused"
 out_c="$(SNIPPET='spl_paused_topic_seed_line c-001 "'"$SP"'/c-001/lifetime/brief.md"' run)"
 [[ -z "$out_c" ]] && pass "13d role seat never gets Topic paused seed line" || fail "13d role seat: $out_c"
 
+# 14. SPL-7146: a resume whose enqueue is refused logs the action's own
+# FATAL reason, not the run wrapper's "FATAL Command ... failed at line N"
+# (n=14 runs on 2026-12-03 logged only that line). RED CONTROL 14b: with
+# the old `tail -1` the warning carries the wrapper's line only.
+cat >"$T/bin/run-enqfail" <<EOF_ENQ
+#!/usr/bin/env bash
+if [ "\$2" = do_spl_spawn_enqueue ]; then
+  echo "[INFO] ask x: checking its brief"
+  echo "[FATAL] ask 5ca1ab1e not queued: SPAWN_AFTER slug-far is no known row slug"
+  echo "FATAL Command 'do_spl_spawn_enqueue' failed at line 185 with status 1."
+  exit 1
+fi
+exec "$T/bin/run" "\$@"
+EOF_ENQ
+chmod +x "$T/bin/run-enqfail"
+: >"$T/paused"
+L14="$AT"$'\t'"$P"$'\t'SPL-9140$'\t't1$'\t'c-940$'\t'claude:c001-s7146-row$'\t'bug$'\t'-$'\t'-
+res14() { SNIPPET="${1:-}"'spl_paused_lane_resume "$S14" 0 "$L14"' run S14="$SP" L14="$L14" PAUSED_SEATS_RUN="$T/bin/run-enqfail"; }
+out="$(res14)"
+[[ "$out" == *"WARN c-940: the resume lane was not enqueued: [FATAL] ask 5ca1ab1e not queued: SPAWN_AFTER slug-far is no known row slug"* &&
+   "$out" != *"not enqueued: FATAL Command"* ]] &&
+  pass "14a a refused resume enqueue: the warning carries the action's own FATAL reason" || fail "14a: $out"
+out="$(res14 'spl_paused_why() { tail -1 <<<"$1"; }; ')"
+[[ "$out" == *"not enqueued: FATAL Command 'do_spl_spawn_enqueue' failed at line 185"* ]] &&
+  pass "14b RED CONTROL: the old last line is the wrapper's, the reason lost" || fail "14b: $out"
+why14() { SNIPPET='spl_paused_why "$O14"' run O14="$1"; }
+[[ "$(why14 $'[INFO] a\n[WARN] the hub said no\nFATAL Command \'do_spl_ask_put\' failed at line 9 with status 1.')" == '[WARN] the hub said no' ]] &&
+  pass "14c no FATAL of its own: the last line before the wrapper's" || fail "14c: $(why14 $'[INFO] a\n[WARN] the hub said no\nFATAL Command \'do_spl_ask_put\' failed at line 9 with status 1.')"
+[[ "$(why14 'FATAL Command do_x failed at line 1 with status 1')" == 'FATAL Command do_x failed at line 1 with status 1' ]] &&
+  pass "14d the wrapper's line alone: it is all there is, kept" || fail "14d: $(why14 'FATAL Command do_x failed at line 1 with status 1')"
+
 [[ $fails -eq 0 ]] && echo "spl-paused-seats-free: all passed" || { echo "spl-paused-seats-free: $fails failure(s)"; exit 1; }

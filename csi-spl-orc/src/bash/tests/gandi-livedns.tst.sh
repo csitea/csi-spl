@@ -15,6 +15,9 @@
 #      CNAME is refused and names the delete op; delete and restore dry-run by
 #      default, call the right method/path with CONFIRM=yes, save the
 #      before-state (no token in it); the restore payload is the rollback
+#   7b. R7 regressions: case / trailing dots normalised before every compare
+#      (W1), www under the base domain refused (N1), a non-array GET fails
+#      the clash check closed (W2), a rollback needs string rrset_values (W3)
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -304,6 +307,91 @@ out=$(run_gandi "$api" do_gandi_restore_dns_record CONFIRM=yes DOMAIN=$OTHER GAN
       RRSET_NAME=www ROLLBACK_JSON='[]' 2>&1); rc=$?
 [[ $rc -ne 0 && ! -s "$api" ]] && pass "restore: an empty rollback is refused before any API call" ||
   fail "restore empty rollback (rc=$rc out=$out api=$(cat "$api"))"
+rm -f "$api" "$api.body"
+
+# --- 7b. R7 send-back regressions (a-362 W1-W3, N1, N3) ----------------------------
+# W1: case and trailing dots never slip past the guard
+expect_refused "W1: RRSET_NAME=WWW on the base domain refused" \
+  do_gandi_set_dns_record CONFIRM=yes RRSET_NAME=WWW RRSET_TYPE=A RRSET_VALUES=192.0.2.10
+expect_refused "W1: RRSET_NAME=www. on the base domain refused" \
+  do_gandi_set_dns_record CONFIRM=yes RRSET_NAME=www. RRSET_TYPE=A RRSET_VALUES=192.0.2.10
+expect_refused "W1: DOMAIN=EXAMPLE.TEST + same allow refused (base domain, other case)" \
+  do_gandi_set_dns_record CONFIRM=yes DOMAIN=EXAMPLE.TEST GANDI_ALLOW_WWW_DOMAIN=EXAMPLE.TEST \
+  RRSET_NAME=www RRSET_TYPE=A RRSET_VALUES=192.0.2.10
+expect_refused "W1: DOMAIN=example.test. + same allow refused (base domain, trailing dot)" \
+  do_gandi_set_dns_record CONFIRM=yes DOMAIN=example.test. GANDI_ALLOW_WWW_DOMAIN=example.test. \
+  RRSET_NAME=www RRSET_TYPE=A RRSET_VALUES=192.0.2.10
+expect_refused "W1: delete Www CNAME on the base domain refused" \
+  do_gandi_delete_dns_record CONFIRM=yes STUB_GET="$WWW_CNAME" RRSET_NAME=Www RRSET_TYPE=CNAME
+expect_refused "W1: delete on DOMAIN=EXAMPLE.TEST. + same allow refused" \
+  do_gandi_delete_dns_record CONFIRM=yes DOMAIN=EXAMPLE.TEST. GANDI_ALLOW_WWW_DOMAIN=EXAMPLE.TEST. \
+  STUB_GET="$WWW_CNAME" RRSET_NAME=www RRSET_TYPE=CNAME
+expect_refused "W1: restore WWW. on the base domain refused" \
+  do_gandi_restore_dns_record CONFIRM=yes GANDI_ALLOW_WWW_DOMAIN=example.test RRSET_NAME=WWW. \
+  ROLLBACK_JSON="$WWW_CNAME"
+expect_refused "N1: www under the base domain (sub.example.test) refused even with the allow" \
+  do_gandi_set_dns_record CONFIRM=yes DOMAIN=sub.example.test GANDI_ALLOW_WWW_DOMAIN=sub.example.test \
+  RRSET_NAME=www RRSET_TYPE=A RRSET_VALUES=192.0.2.10
+api=$(mktemp)
+out=$(run_gandi "$api" do_gandi_set_dns_record CONFIRM=yes DOMAIN=Example.NET. GANDI_ALLOW_WWW_DOMAIN=example.net \
+      RRSET_NAME=WWW. RRSET_TYPE=a RRSET_VALUES=192.0.2.10 2>&1); rc=$?
+if [[ $rc -eq 0 ]] && grep -qx "API PUT /livedns/domains/$OTHER/records/www/A .*" "$api"; then
+  pass "W1: a mixed-case, dotted other domain with the allow is normalised: PUTs records/www/A"
+else
+  fail "W1: normalised other-domain upsert (rc=$rc out=$out api=$(cat "$api"))"
+fi
+rm -f "$api" "$api.body"
+api=$(mktemp)
+out=$(run_gandi "$api" do_gandi_set_dns_record DOMAIN=$OTHER GANDI_ALLOW_WWW_DOMAIN=$OTHER \
+      STUB_GET="$WWW_CNAME" RRSET_NAME=WWW RRSET_TYPE=A RRSET_VALUES=192.0.2.10 2>&1); rc=$?
+if [[ $rc -ne 0 ]] && echo "$out" | grep 'holds CNAME' >/dev/null && ! grep -v '^API GET ' "$api" >/dev/null; then
+  pass "W1: RRSET_NAME=WWW still runs the CNAME clash check"
+else
+  fail "W1: WWW skipped the CNAME clash check (rc=$rc out=$out api=$(cat "$api"))"
+fi
+rm -f "$api" "$api.body"
+
+# W2: a non-array GET (an API error body) fails closed
+api=$(mktemp)
+out=$(run_gandi "$api" do_gandi_set_dns_record CONFIRM=yes DOMAIN=$OTHER GANDI_ALLOW_WWW_DOMAIN=$OTHER \
+      STUB_GET='{"code":403,"message":"Forbidden"}' RRSET_NAME=www RRSET_TYPE=A RRSET_VALUES=192.0.2.10 2>&1); rc=$?
+if [[ $rc -ne 0 ]] && echo "$out" | grep 'cannot be ruled out' >/dev/null && ! grep -v '^API GET ' "$api" >/dev/null; then
+  pass "W2: the www clash check refuses on a non-array GET, no write"
+else
+  fail "W2: clash check failed open (rc=$rc out=$out api=$(cat "$api"))"
+fi
+rm -f "$api" "$api.body"
+
+# W3: a rollback without non-empty string rrset_values is refused before any API call
+for bad in '[{"rrset_name":"www","rrset_type":"A"}]' \
+           '[{"rrset_name":"www","rrset_type":"A","rrset_values":[]}]' \
+           '[{"rrset_name":"www","rrset_type":"A","rrset_values":[1]}]' \
+           '[{"rrset_name":"mail","rrset_type":"A","rrset_values":["192.0.2.10"]}]'; do
+  api=$(mktemp)
+  out=$(run_gandi "$api" do_gandi_restore_dns_record CONFIRM=yes DOMAIN=$OTHER GANDI_ALLOW_WWW_DOMAIN=$OTHER \
+        RRSET_NAME=www ROLLBACK_JSON="$bad" 2>&1); rc=$?
+  [[ $rc -ne 0 && ! -s "$api" ]] && pass "W3: rollback refused: $bad" || fail "W3: rollback accepted: $bad (rc=$rc api=$(cat "$api"))"
+  rm -f "$api" "$api.body"
+done
+api=$(mktemp)
+out=$(run_gandi "$api" do_gandi_restore_dns_record CONFIRM=yes DOMAIN=$OTHER GANDI_ALLOW_WWW_DOMAIN=$OTHER \
+      GANDI_ROLLBACK_DIR="$rbdir" RRSET_NAME=www \
+      ROLLBACK_JSON='[{"rrset_name":"WWW.","rrset_type":"a","rrset_ttl":300,"rrset_values":["192.0.2.10"]}]' 2>&1); rc=$?
+if [[ $rc -eq 0 ]] && [[ "$(jq -c . "$api.body")" == '{"items":[{"rrset_type":"A","rrset_values":["192.0.2.10"],"rrset_ttl":300}]}' ]]; then
+  pass "W3: rollback names compare normalised; types are sent upper case"
+else
+  fail "W3: normalised rollback (rc=$rc out=$out body=$(cat "$api.body" 2>/dev/null))"
+fi
+rm -f "$api" "$api.body"
+
+# N3: the saved before-state is 0600 in a 0700 dir; the rollback hint is complete
+[[ "$(stat -c %a "$saved")" == 600 && "$(stat -c %a "$rbdir")" == 700 ]] &&
+  pass "N3: before-state file 0600, dir 0700" || fail "N3: modes $(stat -c %a "$saved") $(stat -c %a "$rbdir")"
+api=$(mktemp)
+out=$(run_gandi "$api" do_gandi_delete_dns_record DOMAIN=$OTHER GANDI_ALLOW_WWW_DOMAIN=$OTHER \
+      GANDI_ROLLBACK_DIR="$rbdir" STUB_GET="$WWW_CNAME" RRSET_NAME=www RRSET_TYPE=CNAME 2>&1) || true
+echo "$out" | grep -E "Rollback: DOMAIN=$OTHER GANDI_ALLOW_WWW_DOMAIN=$OTHER RRSET_NAME=www ROLLBACK_JSON=/.* ./run -a do_gandi_restore_dns_record" >/dev/null &&
+  pass "N3: the dry-run rollback hint names DOMAIN, the allow and RRSET_NAME" || fail "N3: rollback hint: $out"
 rm -f "$api" "$api.body"
 
 # --- 6. the token never rides curl argv (B16) -------------------------------------

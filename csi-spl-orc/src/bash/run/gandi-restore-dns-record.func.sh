@@ -21,16 +21,20 @@
 do_gandi_restore_dns_record() {
   local domain name rb items t saved out
   domain="$(_gandi_domain)" || return 1
-  name="${RRSET_NAME:?set RRSET_NAME (e.g. www)}"
+  domain="$(_gandi_norm "$domain")"
+  name="$(_gandi_norm "${RRSET_NAME:?set RRSET_NAME (e.g. www)}")"
   rb="${ROLLBACK_JSON:?set ROLLBACK_JSON=<file printed by do_gandi_delete_dns_record>}"
   command -v jq >/dev/null 2>&1 || { do_log "FATAL jq is not installed"; return 1; }
   [[ -f "$rb" ]] && rb="$(cat "$rb")"
   if ! jq -e --arg n "$name" 'type == "array" and length > 0
-        and all(.[]; (.rrset_name // $n) == $n and (.rrset_type | type) == "string")' >/dev/null 2>&1 <<<"$rb"; then
-    do_log "FATAL ROLLBACK_JSON is not a non-empty rrset array of ${name} (an empty name is a delete: use do_gandi_delete_dns_record)"
+        and all(.[]; ((.rrset_name // $n) | ascii_downcase | sub("\\.+$"; "")) == $n
+          and (.rrset_type | type) == "string" and (.rrset_type | length) > 0
+          and (.rrset_values | type) == "array" and (.rrset_values | length) > 0
+          and all(.rrset_values[]; type == "string"))' >/dev/null 2>&1 <<<"$rb"; then
+    do_log "FATAL ROLLBACK_JSON is not a non-empty rrset array of ${name}, each with a type and a non-empty string rrset_values (an empty name is a delete: use do_gandi_delete_dns_record)"
     return 1
   fi
-  items="$(jq -c '{items: [.[] | {rrset_type, rrset_values} + (if .rrset_ttl then {rrset_ttl} else {} end)]}' <<<"$rb")"
+  items="$(jq -c '{items: [.[] | {rrset_type: (.rrset_type | ascii_upcase), rrset_values} + (if .rrset_ttl then {rrset_ttl} else {} end)]}' <<<"$rb")"
   for t in $(jq -r '.[].rrset_type' <<<"$rb"); do
     _gandi_guard_name "$name" "$t" "$domain" || return 1
   done

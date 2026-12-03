@@ -67,13 +67,25 @@ _gandi_base_domain() {
   printf '%s' "$d"
 }
 
+# usage: _gandi_norm <name-or-domain>  -> lower case, trailing dots stripped
+# DNS names compare case-insensitively and a trailing dot is the root: every
+# guard comparison runs on this form, so WWW, www. and EXAMPLE.TEST. match.
+_gandi_norm() {
+  local s="${1,,}"
+  while [[ "$s" == *. ]]; do s="${s%.}"; done
+  printf '%s' "$s"
+}
+
 # usage: _gandi_guard_name <name> <type> <domain>
 # @ A/AAAA/CNAME: refused on every domain (Gandi parking / webredir).
-# www A/AAAA/CNAME: refused on the cnf base domain, always; on another domain
-# only when GANDI_ALLOW_WWW_DOMAIN names exactly that domain.
+# www A/AAAA/CNAME: refused on the cnf base domain and any domain under it,
+# always; on another domain only when GANDI_ALLOW_WWW_DOMAIN names exactly
+# that domain. Names and domains are compared in _gandi_norm form.
 _gandi_guard_name() {
-  local name="$1" type_up domain="$3" base
+  local name type_up domain base allow
+  name="$(_gandi_norm "$1")"
   type_up=$(printf '%s' "$2" | tr '[:lower:]' '[:upper:]')
+  domain="$(_gandi_norm "$3")"
   case "$type_up" in A|AAAA|CNAME) ;; *) return 0 ;; esac
   case "$name" in
     @)
@@ -82,11 +94,13 @@ _gandi_guard_name() {
       ;;
     www)
       base="$(_gandi_base_domain)" || return 1
-      if [[ "$domain" == "$base" ]]; then
-        do_log "FATAL refusing to change ${type_up} www on the base domain (Gandi webredir; no allow lifts it)"
+      base="$(_gandi_norm "$base")"
+      if [[ "$domain" == "$base" || "$domain" == *."$base" ]]; then
+        do_log "FATAL refusing to change ${type_up} www on the base domain or under it (Gandi webredir; no allow lifts it)"
         return 1
       fi
-      if [[ "${GANDI_ALLOW_WWW_DOMAIN:-}" != "$domain" ]]; then
+      allow="$(_gandi_norm "${GANDI_ALLOW_WWW_DOMAIN:-}")"
+      if [[ -z "$allow" || "$allow" != "$domain" ]]; then
         do_log "FATAL refusing to change ${type_up} www.${domain}: set GANDI_ALLOW_WWW_DOMAIN=${domain} to allow it"
         return 1
       fi

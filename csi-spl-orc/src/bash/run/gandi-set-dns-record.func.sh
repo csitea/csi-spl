@@ -25,7 +25,8 @@
 do_gandi_set_dns_record() {
   local domain name type ttl values json type_up
   domain="$(_gandi_domain)" || return 1
-  name="${RRSET_NAME:?set RRSET_NAME (e.g. * or dev)}"
+  domain="$(_gandi_norm "$domain")"
+  name="$(_gandi_norm "${RRSET_NAME:?set RRSET_NAME (e.g. * or dev)}")"
   type="${RRSET_TYPE:?set RRSET_TYPE (e.g. A, CNAME, TXT)}"
   ttl="${RRSET_TTL:-300}"
   values="${RRSET_VALUES:?set RRSET_VALUES=comma,separated}"
@@ -43,14 +44,14 @@ do_gandi_set_dns_record() {
   json="$(jq -nc --arg ttl "$ttl" --arg vals "$values" \
     '{rrset_ttl: ($ttl|tonumber), rrset_values: ($vals|split(",") | map(gsub("^\\s+|\\s+$";"")))}')"
 
-  do_log "WARNING upserting ${type} ${name}.${domain} ttl=${ttl} -> ${values}"
+  do_log "WARNING upserting ${type_up} ${name}.${domain} ttl=${ttl} -> ${values}"
   if [[ "${CONFIRM:-}" != "yes" ]]; then
     do_log "INFO dry-run: re-run with CONFIRM=yes to apply. Payload: ${json}"
     return 0
   fi
   local out
-  out="$(_gandi_api PUT "/livedns/domains/${domain}/records/${name}/${type}" "$json")" || return 1
-  do_log "OK record ${type} ${name}.${domain} upserted: $(echo "$out" | jq -rc '.message // .' 2>/dev/null || echo "$out")"
+  out="$(_gandi_api PUT "/livedns/domains/${domain}/records/${name}/${type_up}" "$json")" || return 1
+  do_log "OK record ${type_up} ${name}.${domain} upserted: $(echo "$out" | jq -rc '.message // .' 2>/dev/null || echo "$out")"
 }
 
 # A CNAME cannot share a name with any other type: reads www's rrsets and
@@ -59,10 +60,14 @@ do_gandi_set_dns_record() {
 _gandi_www_cname_conflict() {
   local domain="$1" type_up="$2" cur clash
   cur="$(_gandi_api GET "/livedns/domains/${domain}/records/www")" || return 1
+  if ! jq -e 'type == "array"' >/dev/null 2>&1 <<<"$cur"; then
+    do_log "FATAL GET www.${domain} did not return a record list, so a CNAME clash cannot be ruled out: $(jq -rc '.message // .' <<<"$cur" 2>/dev/null || echo "$cur")"
+    return 1
+  fi
   if [[ "$type_up" == CNAME ]]; then
-    clash="$(jq -r '[.[]? | .rrset_type | select(. != "CNAME")] | join(",")' <<<"$cur" 2>/dev/null)"
+    clash="$(jq -r '[.[]? | .rrset_type | select(. != "CNAME")] | join(",")' <<<"$cur")"
   else
-    clash="$(jq -r '[.[]? | .rrset_type | select(. == "CNAME")] | join(",")' <<<"$cur" 2>/dev/null)"
+    clash="$(jq -r '[.[]? | .rrset_type | select(. == "CNAME")] | join(",")' <<<"$cur")"
   fi
   [[ -z "$clash" ]] && return 0
   do_log "FATAL www.${domain} holds ${clash}: a CNAME cannot coexist with another type on one name"

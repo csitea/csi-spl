@@ -128,12 +128,16 @@ through the `031` LB. Superseded 2026-09-19: the hub is now reached on the
   zone; the refusal in `do_gandi_set_nameservers` is lifted (`1b78621`).
 - **www on another domain (SPL-7153, c-001 ruling 8415bf5b)**:
   `do_gandi_set_dns_record` refuses `@` A/AAAA/CNAME on every domain and `www`
-  A/AAAA/CNAME on the cnf base domain (`env.dns.BASE_DOMAIN`), always. On any
-  other domain `www` changes only with `GANDI_ALLOW_WWW_DOMAIN=<that DOMAIN>`;
+  A/AAAA/CNAME on the cnf base domain (`env.dns.BASE_DOMAIN`) and any domain
+  under it, always. On any other domain `www` changes only with
+  `GANDI_ALLOW_WWW_DOMAIN=<that DOMAIN>`. Names and domains are compared lower
+  case with trailing dots stripped (`WWW`, `www.`, `EXAMPLE.TEST.` match);
   a `www` A/AAAA over a CNAME (or the reverse) is refused, dry run included,
-  and names the delete to run first. `do_gandi_delete_dns_record`
+  and names the delete to run first; a GET that returns no record list
+  refuses too. `do_gandi_delete_dns_record`
   (`RRSET_NAME`, `RRSET_TYPE`) and `do_gandi_restore_dns_record`
-  (`RRSET_NAME`, `ROLLBACK_JSON`, a PUT of every rrset at the name) carry the
+  (`RRSET_NAME`, `ROLLBACK_JSON`: each rrset with a type and non-empty string
+  `rrset_values`, sent as one PUT of every rrset at the name) carry the
   same guards, are dry runs unless `CONFIRM=yes`, and save the name's
   before-state GET under `GANDI_ROLLBACK_DIR` (default `$HOME/.gandi/rollback`),
   printing the path; that file is the next restore's `ROLLBACK_JSON`. Test:

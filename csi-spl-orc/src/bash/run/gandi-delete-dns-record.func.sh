@@ -19,9 +19,10 @@
 # @arg --rrset-type RRSET_TYPE
 #------------------------------------------------------------------------------
 do_gandi_delete_dns_record() {
-  local domain name type type_up saved out
+  local domain name type type_up saved out rb_cmd
   domain="$(_gandi_domain)" || return 1
-  name="${RRSET_NAME:?set RRSET_NAME (e.g. www or dev)}"
+  domain="$(_gandi_norm "$domain")"
+  name="$(_gandi_norm "${RRSET_NAME:?set RRSET_NAME (e.g. www or dev)}")"
   type="${RRSET_TYPE:?set RRSET_TYPE (e.g. A, CNAME, TXT)}"
   command -v jq >/dev/null 2>&1 || { do_log "FATAL jq is not installed"; return 1; }
   type_up=$(printf '%s' "$type" | tr '[:lower:]' '[:upper:]')
@@ -29,16 +30,17 @@ do_gandi_delete_dns_record() {
 
   saved="$(_gandi_save_rrset "$domain" "$name")" || return 1
   do_log "INFO before-state of ${name}.${domain} saved: ${saved}"
+  rb_cmd="DOMAIN=${domain}${GANDI_ALLOW_WWW_DOMAIN:+ GANDI_ALLOW_WWW_DOMAIN=${GANDI_ALLOW_WWW_DOMAIN}} RRSET_NAME=${name} ROLLBACK_JSON=${saved} ./run -a do_gandi_restore_dns_record"
   if ! jq -e --arg t "$type_up" 'any(.[]; .rrset_type == $t)' "$saved" >/dev/null 2>&1; then
     do_log "INFO ${type_up} ${name}.${domain} does not exist: nothing to delete"
     return 0
   fi
   do_log "WARNING deleting ${type_up} ${name}.${domain}: $(jq -c --arg t "$type_up" '.[] | select(.rrset_type == $t) | .rrset_values' "$saved")"
   if [[ "${CONFIRM:-}" != "yes" ]]; then
-    do_log "INFO dry-run: re-run with CONFIRM=yes to apply. Rollback: ROLLBACK_JSON=${saved} ./run -a do_gandi_restore_dns_record"
+    do_log "INFO dry-run: re-run with CONFIRM=yes to apply. Rollback: ${rb_cmd}"
     return 0
   fi
   out="$(_gandi_api DELETE "/livedns/domains/${domain}/records/${name}/${type_up}")" || return 1
   do_log "OK ${type_up} ${name}.${domain} deleted${out:+: $(jq -rc '.message // .' <<<"$out" 2>/dev/null || echo "$out")}"
-  do_log "INFO rollback: DOMAIN=${domain} RRSET_NAME=${name} ROLLBACK_JSON=${saved} ./run -a do_gandi_restore_dns_record"
+  do_log "INFO rollback: ${rb_cmd}"
 }

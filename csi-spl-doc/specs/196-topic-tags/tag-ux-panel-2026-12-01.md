@@ -1,9 +1,32 @@
 # Spec 196: tag UX panel, before row T6 (the tag editor)
 
-Version 1.1 (2026-12-02; folds R7 c-660 W1, N1, N2, N4, N5, N6). Issue **SPL-7029**, epic **SPL-23**, spec
+Version 1.2 (2026-12-03; adds the owner's answers below, SPL-7113; the v1.1
+text from section 0 on is unchanged). Version 1.1 (2026-12-02; folds R7 c-660 W1, N1, N2, N4, N5, N6). Issue **SPL-7029**, epic **SPL-23**, spec
 [196 topic tags](spec.md) v0.3.2. Discussion: t1 `ec5e6237` (#spool-hub-ui
 "topic tags"). Analysis only: this page changes no code and no decision of
 spec 196. It proposes; the owner decides (section 5).
+
+## Owner answers (2026-12-02, HUM-10, t1 `ec5e6237`)
+
+The owner answered the poll of section 5 (`bdbd5ee3`) and a second poll on
+who may tag (`e659ae15`). Folded into [spec 196](spec.md) v0.4.0 (section
+0.4, rows T3b, T6-T9). Where an answer differs from this page's
+recommendation, the answer wins; the analysis below is kept as it was.
+
+| # | Question (section 5) | Recommended here | Owner's answer (verbatim) | Msg | In spec 196 v0.4.0 |
+|---|---|---|---|---|---|
+| 1 | Manage tags for admins? | A: admin-only list | "Everyone should be able to manage tax, not only the admins." (read: tags) | `529cafff` | Every member renames, merges and deletes tags, within the topics they can read (D11); row T9 |
+| 2 | Near-duplicates | A: suggest the existing tag, explicit "Create" | **A** — Suggest the existing tag first; "Create" is explicit | `1ca8f2d4` | Section 3.2, row T6 (the 2.3 matcher here) |
+| 3 | "Edit tags" on the phone card menu (D10) | A: desktop only | **B** — Phone menu too | `1ca8f2d4` | Phone menu too (also poll `df5386bf` B, msg `d88df9f7`, 2026-11-26); row T6 |
+| 4 | How a tag is written | A: icon + name, no `#` | **B** — #name, as the tag page shows now | `1ca8f2d4` | `#name` on chips, sidebar rows and the `/tag/` title; section 1.1's icon + slug proposal is dropped; row T6 |
+| 5 | Tag search in the universal search | A: `tag:` operator | **A** — A tag: operator in /search | `1ca8f2d4` | Section 3.6, row T8 (section 3 here) |
+| - | Who may add or remove a tag on a topic? (poll `e659ae15`) | - (fixed input here: author and admins, #1B) | **A** — Any member who can see the topic | `508bf438` | Supersedes `dece6b4a` #1B; rows T3b, T6, T7 |
+
+What this changes in the text below, read with the answers: the fixed input
+"author and admins set them (#1B, #6A)" of section 0, the "Spec 196 #1B ...
+is fixed" line of 2.4 (option B still holds for the menu shape, now for
+DM / lobby / archived only) and the empty-state text of 2.5 ("Open a topic you
+started" becomes any topic the member can see) follow `e659ae15` A.
 
 ## 0. Ask and base
 
@@ -341,4 +364,4 @@ empty-state text and help section (2.5), the keyboard and screen-reader rules
    `/search`, with AND / OR / `-`, accents ignored, prefix while typing
    (recommended). B: only the `/tag/` page and its picker.
 
-<!-- version: 1.1 · updated: 2026-12-02 -->
+<!-- version: 1.2 · updated: 2026-12-03 -->

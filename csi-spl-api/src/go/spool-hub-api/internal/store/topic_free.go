@@ -10,7 +10,7 @@ import (
 )
 
 // Free up resources and Close lane on a discussion (spec 186 section 7.1.9,
-// rdb 0345, SPL-7064). The owner (HUM-10, t1 9eef3919, msg 2f513dab):
+// rdb 0348, SPL-7064). The owner (HUM-10, t1 9eef3919, msg 2f513dab):
 // "free-up resources ... whatever there is an opened agent it will be
 // prompted to stop and save the discussion, but exit immediately and if he
 // is not within a reasonable time - killed".
@@ -28,7 +28,7 @@ const (
 )
 
 // ErrBadTopicFree refuses a request with no actor, one longer than rdb
-// 0345's requested_by column, or an unknown scope.
+// 0348's requested_by column, or an unknown scope.
 var ErrBadTopicFree = errors.New("store: a free-up request needs who (1..64 characters) and a scope (all or lanes)")
 
 // TopicFree is one topic_free_requests row. A zero RequestedAt is "none".
@@ -58,7 +58,7 @@ var (
 )
 
 // checkTopicFree validates a request before any write; it answers the task
-// id as rdb 0345 stores it (lower case).
+// id as rdb 0348 stores it (lower case).
 func checkTopicFree(tenant, taskID, scope, by string) (string, error) {
 	if err := checkTenant(tenant); err != nil {
 		return "", err

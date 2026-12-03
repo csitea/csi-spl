@@ -4,7 +4,8 @@
  *
  * A place is where a send would go: `ch:<channel>`, `dm:<peer>`,
  * `t:<task_id>` (a topic reply). A new topic in a channel is the channel's
- * place. Pure and device-neutral: no DOM, no Vue; `store` is any
+ * place. Spec 186 4.10: the Multicast dialog keeps one draft of its own,
+ * `mc:multicast` (MULTICAST_DRAFT_PLACE), whatever topics are ticked. Pure and device-neutral: no DOM, no Vue; `store` is any
  * Storage-shaped object (default localStorage, see prefs.mjs), so the desktop
  * composer and the mobile drafts reuse the same model.
  */
@@ -19,13 +20,16 @@ export const DRAFTS_KEY = 'spool.drafts' as const
 export const DRAFT_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000
 export const DRAFT_MAX_ENTRIES = 50
 
-const PLACE_RE = /^(ch|dm|t):.+$/
+const PLACE_RE = /^(ch|dm|t|mc):.+$/
+
+/** Spec 186 4.10: the Multicast dialog's one draft, apart from every Omnibox place. */
+export const MULTICAST_DRAFT_PLACE = 'mc:multicast' as const
 
 /**
  * The place key of a send target, or '' when it names none.
  * A topic wins over the channel it lives in (the send is a reply there);
  * a peer is a DM; a channel (with or without its `#`) is a new topic there.
- * An already-formed place (`ch:x`, `dm:x`, `t:x`) is returned as is;
+ * An already-formed place (`ch:x`, `dm:x`, `t:x`, `mc:x`) is returned as is;
  * `new:<channel>` is folded into `ch:<channel>`.
  */
 export function draftPlaceOf(target: DraftTarget): string {
@@ -157,31 +161,38 @@ export function clearDrafts(store: Storage | undefined, humanId: unknown, now = 
 
 /*
  * 088 FR-001: a phone freezes the page as soon as the reader switches app or
- * locks the screen, so the composer's 300 ms debounce may never fire. The
- * composer registers a getter of its pending draft; `flushDraft()` writes it
- * at once (drafts-flush.client.ts calls it on hide and on pagehide).
+ * locks the screen, so the composer's 300 ms debounce may never fire. Each
+ * composer that keeps a draft registers a getter of its pending draft;
+ * `flushDraft()` writes them at once (drafts-flush.client.ts calls it on hide
+ * and on pagehide). Spec 186 4.10: the Multicast dialog's composer is a second
+ * source beside the Omnibox's, so its close never unregisters the Omnibox's.
  */
-let draftSource: (() => DraftPending | null | false | undefined) | null = null
+type DraftSource = () => DraftPending | null | false | undefined
+const draftSources = new Set<DraftSource>()
 
 /**
- * Register the composer's pending-draft getter: it returns
+ * Register a composer's pending-draft getter: it returns
  * `{human, place, text}` while a debounced save is pending, else null.
- * One source at a time; the returned function unregisters it.
+ * The returned function unregisters that source only.
  */
-export function registerDraftSource(source: () => DraftPending | null | false | undefined): () => void {
-  draftSource = typeof source === 'function' ? source : null
+export function registerDraftSource(source: DraftSource): () => void {
+  if (typeof source === 'function') draftSources.add(source)
   return () => {
-    if (draftSource === source) draftSource = null
+    draftSources.delete(source)
   }
 }
 
 /**
- * 088 FR-001: write the pending debounced draft now, through saveDraft
+ * 088 FR-001: write every pending debounced draft now, through saveDraft
  * (same format). Nothing registered or nothing pending, nothing written.
- * @returns written
+ * @returns written (any)
  */
 export function flushDraft(store?: Storage, now = Date.now()): boolean {
-  const pending = draftSource?.()
-  if (!pending || typeof pending !== 'object') return false
-  return saveDraft(store, pending.human, pending.place as DraftTarget, pending.text, now)
+  let written = false
+  for (const source of draftSources) {
+    const pending = source()
+    if (!pending || typeof pending !== 'object') continue
+    if (saveDraft(store, pending.human, pending.place as DraftTarget, pending.text, now)) written = true
+  }
+  return written
 }

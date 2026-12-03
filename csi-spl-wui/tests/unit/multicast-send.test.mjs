@@ -353,7 +353,19 @@ describe('the client and the dialog', () => {
     assert.doesNotMatch(tag, /\b(global|omnibox)\b/)
     assert.match(tag, /:busy="!canSend"/)
     assert.match(tag, /@send="onSend"/)
-    assert.doesNotMatch(d, /useChannelStore|saveDraft|drafts/)
+    assert.doesNotMatch(d, /useChannelStore/)
+  })
+
+  it('spec 186 4.10: the dialog keeps its own draft, mc:multicast, and touches no other place', () => {
+    const d = read('src/components/MulticastDialog.vue')
+    const tag = /<MessageComposer[^>]*\/>/.exec(d)?.[0] || ''
+    assert.match(tag, /:draft-place="MULTICAST_DRAFT_PLACE"/)
+    const calls = [...d.matchAll(/\b(saveDraft|clearDraft|clearDrafts|draftText)\(([^\n]*)/g)]
+    assert.ok(calls.length >= 3, 'saves, clears and reads its draft')
+    for (const [call, fn, args] of calls) {
+      assert.notEqual(fn, 'clearDrafts', call)
+      assert.match(args, /\bMULTICAST_DRAFT_PLACE\b/, call)
+    }
   })
 
   it('the bar registers Multicast through the select phase\'s action list', () => {

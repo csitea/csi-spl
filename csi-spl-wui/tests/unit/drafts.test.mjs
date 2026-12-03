@@ -4,7 +4,7 @@ import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { memoryStore } from '../../src/utils/prefs.mjs'
 import { importTs } from './lib/load-ts.mjs'
-const { DRAFTS_KEY, DRAFT_MAX_AGE_MS, DRAFT_MAX_ENTRIES, draftPlaceOf, pruneDrafts, loadDrafts, draftText, saveDraft, clearDraft, clearDrafts, registerDraftSource, flushDraft } = await importTs('src/utils/drafts.ts')
+const { DRAFTS_KEY, DRAFT_MAX_AGE_MS, DRAFT_MAX_ENTRIES, draftPlaceOf, pruneDrafts, loadDrafts, draftText, saveDraft, clearDraft, clearDrafts, registerDraftSource, flushDraft, MULTICAST_DRAFT_PLACE } = await importTs('src/utils/drafts.ts')
 
 const NOW = Date.UTC(2026, 9, 5, 12, 0, 0)
 const DAY = 24 * 60 * 60 * 1000
@@ -24,6 +24,27 @@ describe('draftPlaceOf', () => {
     assert.equal(draftPlaceOf('t:abc-1'), 't:abc-1')
     assert.equal(draftPlaceOf('new:lobby'), 'ch:lobby')
     assert.equal(draftPlaceOf('new:#lobby'), 'ch:lobby')
+  })
+})
+
+describe('the Multicast dialog draft (spec 186 4.10)', () => {
+  it('is one place of its own, mc:multicast, that a load keeps', () => {
+    assert.equal(MULTICAST_DRAFT_PLACE, 'mc:multicast')
+    assert.equal(draftPlaceOf(MULTICAST_DRAFT_PLACE), 'mc:multicast')
+    assert.equal(draftPlaceOf('mc:'), '')
+    const s = memoryStore()
+    assert.ok(saveDraft(s, 'HUM-1', MULTICAST_DRAFT_PLACE, 'to all', NOW))
+    assert.equal(draftText(s, 'HUM-1', MULTICAST_DRAFT_PLACE, NOW), 'to all')
+    assert.deepEqual(Object.keys(loadDrafts(s, 'HUM-1', NOW)), ['mc:multicast'])
+  })
+  it('never overwrites nor is overwritten by the open topic\'s Omnibox draft', () => {
+    const s = memoryStore()
+    saveDraft(s, 'HUM-1', 't:abc-1', 'omnibox', NOW)
+    saveDraft(s, 'HUM-1', MULTICAST_DRAFT_PLACE, 'multicast', NOW + 1)
+    assert.equal(draftText(s, 'HUM-1', 't:abc-1', NOW + 1), 'omnibox')
+    clearDraft(s, 'HUM-1', MULTICAST_DRAFT_PLACE, NOW + 2)
+    assert.equal(draftText(s, 'HUM-1', 't:abc-1', NOW + 2), 'omnibox')
+    assert.equal(draftText(s, 'HUM-1', MULTICAST_DRAFT_PLACE, NOW + 2), '')
   })
 })
 
@@ -147,6 +168,26 @@ describe('flushDraft on hide (088 FR-001, AC2)', () => {
       pending = { human: 'HUM-1', place: 'nowhere', text: 'x' }
       assert.equal(flushDraft(s, NOW), false)
     } finally { off() }
+  })
+  it('two composers pending (the Omnibox and the Multicast dialog): both are written', () => {
+    const s = memoryStore()
+    const offA = registerDraftSource(() => ({ human: 'HUM-1', place: 't:abc-1', text: 'O' }))
+    const offB = registerDraftSource(() => ({ human: 'HUM-1', place: 'mc:multicast', text: 'M' }))
+    try {
+      assert.ok(flushDraft(s, NOW))
+      assert.equal(draftText(s, 'HUM-1', 't:abc-1', NOW), 'O')
+      assert.equal(draftText(s, 'HUM-1', 'mc:multicast', NOW), 'M')
+    } finally { offA(); offB() }
+  })
+  it('the dialog closing does not unregister the Omnibox source registered before it', () => {
+    const s = memoryStore()
+    const offA = registerDraftSource(() => ({ human: 'HUM-1', place: 't:abc-1', text: 'O' }))
+    const offB = registerDraftSource(() => null)
+    offB()
+    try {
+      assert.ok(flushDraft(s, NOW))
+      assert.equal(draftText(s, 'HUM-1', 't:abc-1', NOW), 'O')
+    } finally { offA() }
   })
   it('an old unregister does not drop a newer source', () => {
     const s = memoryStore()

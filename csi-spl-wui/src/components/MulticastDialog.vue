@@ -3,7 +3,11 @@
      grouped by channel, each with its check verdict and a remove cross;
      and the dialog's OWN MessageComposer, above them for newest first and
      below them for newest last (owner, t1 c9b86153) (H5: not the page's, so the
-     page composer and its draft are untouched), whose send it handles. Send
+     page composer and its draft are untouched), whose send it handles. Its
+     text is kept as the Omnibox's is (spec 186 4.10, owner HUM-10, t1
+     cfed7c74 msg ab9367fd): one draft, `mc:multicast`, saved as you type,
+     back on reopen and reload, kept through a send until every copy is
+     acked, dropped then. Send
      is held (busy) until the check says every target is ok (Q9 ALL). Once
      sent, the text stays and each target shows its copy's state; a refused
      copy gets Retry under the same msg_id. Every copy acked: it closes and
@@ -35,7 +39,7 @@
       <template v-if="phase === 'compose'">
         <p class="mc__note" data-test="multicast-send-label">{{ t('multicast.send', { n: count }) }}</p>
         <div class="mc__composer" data-test="multicast-composer" @input="onInput">
-          <MessageComposer :dock="false" :busy="!canSend" :placeholder="t('multicast.send', { n: count })" @send="onSend" @ready="onReady" />
+          <MessageComposer :dock="false" :busy="!canSend" :draft-place="MULTICAST_DRAFT_PLACE" :placeholder="t('multicast.send', { n: count })" @send="onSend" @ready="onReady" />
         </div>
       </template>
       <template v-else>
@@ -52,6 +56,8 @@
 <script setup lang="ts">
 import { useMulticastSend, type McLine } from '~/composables/useMulticastSend'
 import { useViewPrefs } from '~/composables/useViewPrefs'
+import { useSessionStore } from '~/stores/session'
+import { MULTICAST_DRAFT_PLACE, clearDraft, draftText, saveDraft } from '~/utils/drafts'
 
 const { t } = useI18n({ useScope: 'global' })
 const { open, lines, phase, count, canSend, checkError, checkDetail, sentText, body, setBody, remove, send, retry, close } = useMulticastSend()
@@ -62,11 +68,25 @@ const { newestLast } = useViewPrefs()
 const parts = computed(() => (newestLast.value ? ['targets', 'prompt'] : ['prompt', 'targets']))
 /* the dialog composer's own box: a send the final check refused puts the text back */
 const box = ref<{ setText: (s: string) => void } | null>(null)
-/* the composer mounts in compose: the text a refused Omnibox send carried (sendNow) is put in it */
+/* the composer mounts in compose: the text a refused Omnibox send carried (sendNow) is put in it;
+   else the kept draft (4.10) the composer brought back is what the check reads */
 function onReady(b: { setText: (s: string) => void }) {
   box.value = b
   if (body.value) b.setText(body.value)
+  else setBody(draftText(undefined, human(), MULTICAST_DRAFT_PLACE))
 }
+
+/* spec 186 4.10: the composer saves the draft while it is shown; once the text is sent its box is
+   gone, so the sent text is kept here until every copy is acked (a refused copy, a closed dialog
+   or a reload keeps it), and dropped then */
+const session = useSessionStore()
+const human = () => String(session.claims?.hum || '')
+watch(phase, (p) => {
+  if (p !== 'compose' && sentText.value) saveDraft(undefined, human(), MULTICAST_DRAFT_PLACE, sentText.value)
+}, { flush: 'post', immediate: true })
+watch(() => lines.value.length > 0 && lines.value.every((l) => l.state === 'sent'), (acked) => {
+  if (acked) clearDraft(undefined, human(), MULTICAST_DRAFT_PLACE)
+})
 
 const groups = computed(() => {
   const by = new Map<string, McLine[]>()

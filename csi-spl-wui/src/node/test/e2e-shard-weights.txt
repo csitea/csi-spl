@@ -136,6 +136,8 @@
 # on a generated mock bundle (n=2, 2026-12-03), until a refresh measures CI.
 # qto-doc-title (SPL-7215) is new: 40 s, its one runner line on a generated mock bundle
 # (n=1, 2026-12-03), until a refresh measures CI.
+# multicast-draft (spec 186 4.10, SPL-7208) is new: 16 s, its one runner line on a
+# generated mock bundle (n=1, 2026-12-03), until a refresh measures CI.
 tests/e2e/about-page.test.mjs 7
 tests/e2e/act-as.test.mjs 13
 tests/e2e/add-to-note.test.mjs 138
@@ -375,6 +377,7 @@ tests/e2e/multicast-composer-order.test.mjs 21
 tests/e2e/multicast-prompt.test.mjs 27
 tests/e2e/multicast-omnibox.test.mjs 17
 tests/e2e/multicast-phone.test.mjs 10
+tests/e2e/multicast-draft.test.mjs 16
 tests/e2e/names-not-ids.test.mjs 7
 tests/e2e/no-x-scroll.test.mjs 50
 tests/e2e/note-to-self.test.mjs 6

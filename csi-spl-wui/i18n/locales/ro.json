@@ -4070,6 +4070,7 @@
       "ended_none": "Niciuna",
       "ended_hours": "Ultimele {n} ore",
       "role_seat": "Loc de rol",
+      "review_of": "revizuirea {key}",
       "prio_owner_default": "Nicio problemă activă nu stabilește o prioritate: implicitul proprietarului, 3",
       "filter_box": "Mașină",
       "filter_vendor": "Furnizor",

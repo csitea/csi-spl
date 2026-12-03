@@ -64,8 +64,10 @@ export function fleetLanesOf(body) {
     topicTitle: str(l.topic_title),
     /* SPL-4421: the topic's channel, for Monitoring -> Topics; '' until the hub sends it */
     topicChannel: str(l.topic_channel),
+    /* spec 153 3.39: what this lane works on, its own key; a reviewer's row
+       first names the issue it reviews (review: true), the author's */
     issues: (Array.isArray(l.issues) ? l.issues : []).filter((i) => i && typeof i === 'object' && str(i.key))
-      .map((i) => ({ key: str(i.key), status: str(i.status), priority: prio(i.priority) })),
+      .map((i) => ({ key: str(i.key), status: str(i.status), priority: prio(i.priority), review: i.review === true })),
     /* spec 153 3.14: the highest prio among the issues (1 highest); 0 = none
        (a hub before the addendum); the addendum's hub always sends one, with
        its source: issue, role (a role seat's 1) or owner_default (the 3) */
@@ -97,6 +99,16 @@ export function fleetLanesOf(body) {
     release: str(l.release),
   }))
   return { asOf: str(b.as_of), fleet: str(b.fleet), lanes }
+}
+
+/**
+ * An Issues cell entry's text (spec 153 3.39): the key, or "review of <key>"
+ * for the issue a reviewer reviews.
+ * @param {{ key: string, review?: boolean }} issue
+ * @param {(key: string, params?: Record<string, unknown>) => string} t
+ */
+export function laneIssueText(issue, t) {
+  return issue.review ? t('monitoring.lanes.review_of', { key: issue.key }) : issue.key
 }
 
 /** The agent as the row names it: id@box (no box: the id alone); a queued row has none yet. */
@@ -138,9 +150,9 @@ export function lanePrioSettable(lane) {
 
 /**
  * After a set of `n` and the table read again: why the row's prio is not `n`,
- * or null when it is (or the row is gone). A lane's prio is the highest of
- * its live issues (3.14), so another issue may hold it: `key` names the one
- * at the lane's prio, '' when none of its issues carries it.
+ * or null when it is (or the row is gone). A lane's prio is its own issue's
+ * (3.14, 3.39), so that issue may hold it: `key` names the one at the
+ * lane's prio, '' when none of its issues carries it.
  * @param {{ priority?: number, issues?: { key: string, priority?: number }[] } | null | undefined} lane
  * @param {number} n
  * @returns {{ prio: number, key: string } | null}
@@ -271,15 +283,16 @@ const LANE_HOLD_FROM = ['eval', 'todo', 'wip', 'blocked']
  * SPL-6895 (owner msg 255b1d71): the keys a lane's "Pause / set on-hold"
  * moves to onhold: its issues the hub answered with a status (so they are
  * this page's workspace, laneIssueRef) and still open. paused, the alias, is
- * read as onhold and stays.
- * @param {{ issues?: { key: string, status?: string }[] }} lane
+ * read as onhold and stays. The issue a reviewer reviews is its author's
+ * (3.39): a reviewer's pause never holds it.
+ * @param {{ issues?: { key: string, status?: string, review?: boolean }[] }} lane
  * @returns {string[]}
  */
 export function laneHoldKeys(lane) {
   const seen = new Set()
   for (const i of (lane && Array.isArray(lane.issues) ? lane.issues : [])) {
     const key = str(i && i.key).trim()
-    if (KEY_RE.test(key) && LANE_HOLD_FROM.includes(str(i.status))) seen.add(key)
+    if (KEY_RE.test(key) && LANE_HOLD_FROM.includes(str(i.status)) && i.review !== true) seen.add(key)
   }
   return [...seen]
 }

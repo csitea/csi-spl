@@ -192,12 +192,13 @@
                 <span v-else-if="l.roleSeat" class="muted" data-test="lanes-role-seat">{{ t('monitoring.lanes.role_seat') }}</span>
                 <span v-else class="muted">{{ DASH }}</span>
               </td>
-              <td class="ln-issues" :title="l.issues.map((i: { key: string }) => i.key).join(', ') || undefined" data-test="lanes-issues">
+              <!-- 3.39: the lane's own issue; a reviewer's row reads "review of <key>" -->
+              <td class="ln-issues" :title="issuesText(l) || undefined" data-test="lanes-issues">
                 <span v-if="l.issues.length === 0 && l.roleSeat" class="muted" data-test="lanes-role-seat">{{ t('monitoring.lanes.role_seat') }}</span>
                 <span v-else-if="l.issues.length === 0" class="muted">{{ DASH }}</span>
                 <template v-for="i in l.issues" :key="i.key">
-                  <NuxtLink v-if="issueTo(i, l).href" class="ln-issue" :to="toOf(issueTo(i, l))" :title="i.status ? statusLabel(i.status) : undefined" data-test="lanes-issue-link">{{ i.key }}</NuxtLink>
-                  <span v-else class="ln-issue" data-test="lanes-issue">{{ i.key }}</span>
+                  <NuxtLink v-if="issueTo(i, l).href" class="ln-issue" :to="toOf(issueTo(i, l))" :title="i.status ? statusLabel(i.status) : undefined" :data-review="i.review || undefined" data-test="lanes-issue-link">{{ laneIssueText(i, t) }}</NuxtLink>
+                  <span v-else class="ln-issue" :data-review="i.review || undefined" data-test="lanes-issue">{{ laneIssueText(i, t) }}</span>
                 </template>
               </td>
               <td data-test="lanes-origin">
@@ -263,7 +264,7 @@ import { useAccessStore } from '~/stores/access'
 import { useSessionStore } from '~/stores/session'
 import { gateMe, lanesReadPlan } from '~/utils/read-gates.mjs'
 import { lagSeconds } from '~/utils/monitoring-tokens.mjs'
-import { LANE_AGE_COLUMNS, LANE_AGES, LANE_QUERY, LANE_SHEET_COLUMNS, LANES_DEFAULT_SORT, LANES_ENDED_CHOICES, filterLanes, fleetLanesOf, laneFilterChoices, laneIssueRef, laneLandedPath, laneName, lanePositionText, lanePrioHeld, lanePrioSettable, lanePrioTitleKey, laneReleasePath, laneRowKey, laneSortShown, laneTopicRef, lanesDefaultFilters, lanesEndedOf, lanesEndedQuery, lanesFiltered, lanesFiltersCustomized, lanesStaleLevel, minutesAgo, nextLaneSort, readLanes, sortLanes, startLanesPoll } from '~/utils/monitoring-lanes.mjs'
+import { LANE_AGE_COLUMNS, LANE_AGES, LANE_QUERY, LANE_SHEET_COLUMNS, LANES_DEFAULT_SORT, LANES_ENDED_CHOICES, filterLanes, fleetLanesOf, laneFilterChoices, laneIssueRef, laneIssueText, laneLandedPath, laneName, lanePositionText, lanePrioHeld, lanePrioSettable, lanePrioTitleKey, laneReleasePath, laneRowKey, laneSortShown, laneTopicRef, lanesDefaultFilters, lanesEndedOf, lanesEndedQuery, lanesFiltered, lanesFiltersCustomized, lanesStaleLevel, minutesAgo, nextLaneSort, readLanes, sortLanes, startLanesPoll } from '~/utils/monitoring-lanes.mjs'
 import { lanesUrlSpec, plainQuery } from '~/utils/monitoring-lanes-url.mjs'
 import { useSheetListUrl } from '~/composables/useSheetListUrl'
 import { sheetSortLabel } from '~/utils/column-sheet.mjs'
@@ -285,6 +286,8 @@ const phone = usePhone()
 const { pageTenant, linkOf } = useLaneLinks()
 const topicTo = (l: LanesView['lanes'][number]) => linkOf(laneTopicRef(l, pageTenant.value))
 const issueTo = (i: { key: string, status: string }, l: LanesView['lanes'][number]) => linkOf(laneIssueRef(i, l, pageTenant.value))
+/** the Issues cell as one line, for its title and the phone card (3.39) */
+const issuesText = (l: LanesView['lanes'][number]) => l.issues.map((i: { key: string, review?: boolean }) => laneIssueText(i, t)).join(', ')
 /** this host: the router's path; another workspace's host: the whole address */
 const toOf = (to: LaneLink) => (to.here ? to.path : to.href)
 /* the fleet route refused this reader (403, s.own): read the workspace's own lanes */
@@ -533,7 +536,7 @@ const openedFields = computed(() => {
     { test: 'position', label: t('monitoring.lanes.col_position'), value: lanePositionText(l) || DASH },
     { test: 'scope', label: t('monitoring.lanes.col_scope'), value: l.scope || DASH },
     { test: 'topic', label: t('issues.discussion'), value: topic },
-    { test: 'issues', label: t('issues.title'), value: l.issues.map((i: { key: string }) => i.key).join(', ') || DASH },
+    { test: 'issues', label: t('issues.title'), value: issuesText(l) || DASH },
     { test: 'origin', label: t('monitoring.lanes.col_origin_issue'), value: l.originIssue ? l.originIssue.key : DASH },
     { test: 'landed', label: t('monitoring.lanes.col_landed'), value: l.landedSha ? l.landedSha.slice(0, 8) : DASH },
     { test: 'release', label: t('monitoring.lanes.col_release'), value: l.release || DASH },

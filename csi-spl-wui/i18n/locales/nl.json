@@ -4070,6 +4070,7 @@
       "ended_none": "Geen",
       "ended_hours": "Laatste {n} u",
       "role_seat": "Rolplek",
+      "review_of": "beoordeling van {key}",
       "prio_owner_default": "Geen actieve kwestie stelt een prioriteit in: de standaard van de eigenaar, 3",
       "filter_box": "Machine",
       "filter_vendor": "Leverancier",

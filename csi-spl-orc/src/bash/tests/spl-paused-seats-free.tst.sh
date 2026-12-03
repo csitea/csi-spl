@@ -620,4 +620,25 @@ W14=$'[FATAL] 2026-12-03 11:00:00 CET [x] ask 5ca1ab1e not queued: the reason\n[
 [[ "$(why14 'FATAL Command do_x failed at line 1 with status 1')" == 'FATAL Command do_x failed at line 1 with status 1' ]] &&
   pass "14d the wrapper's line alone: it is all there is, kept" || fail "14d: $(why14 'FATAL Command do_x failed at line 1 with status 1')"
 
+# 15. SPL-7169: an R7 review seat's Ask-Topic: is its review ask's task, its
+# Topic:/Discussion: the reviewed topic. Bound to any of them, it is drained
+# (a-313 was skipped: "its brief binds it to 61f0fd95"). A brief that names
+# no paused topic on any line is still skipped. RED CONTROL: with the old
+# reading (Ask-Topic:, else the first Task:/Topic:/Discussion: line) 15a skips.
+echo "$P" >"$T/paused"
+O15="bbbbbbbb-0000-4000-8000-000000000014"
+brief c-815 $'# Lane brief: R7 review of row a\n\nTopic: '"$P"$'\nDiscussion: '"$P"$'\nAsk-Topic: '"$O15"
+brief c-816 $'# Lane brief: R7 review elsewhere\n\nTopic: cccccccc-0000-4000-8000-000000000016\nDiscussion: cccccccc-0000-4000-8000-000000000016\nAsk-Topic: '"$O15"
+row15() { jq -nc --arg a "$1" --arg t "$P" --arg at "$AT" '{agent_id: $a, topic: $t, topic_paused_at: $at}'; }
+verdict15() { SNIPPET="spl_paused_seat_verdict $(printf '%q' "$SP") $(printf '%q' "$(row15 "$1")") '[\"c-815\",\"c-816\"]'" run; }
+out="$(verdict15 c-815)"
+[[ "$out" == free ]] && pass "15a R7 seat, Ask-Topic: <ask>, Topic: <paused>: freed at a safe point" || fail "15a c-815: $out"
+out="$(verdict15 c-816)"
+[[ "$out" == skip*"binds it to bbbbbbbb-0000-4000-8000-000000000014 cccccccc-0000-4000-8000-000000000016, not to the paused topic" ]] &&
+  pass "15b a brief naming no paused topic on any line: skipped" || fail "15b c-816: $out"
+out="$(SNIPPET='spl_paused_lane_why c-815' run SPOOL_ROOT="$SP")"
+[[ "$out" == "topic aaaaaaaa paused by HUM-10 since $AT" ]] && pass "15c the rotation/restart check finds the reviewed topic paused" || fail "15c: $out"
+out="$(SNIPPET='spl_paused_lane_why c-816' run SPOOL_ROOT="$SP")"; rc=$?
+[[ $rc -ne 0 && -z "$out" ]] && pass "15d no paused topic on any line: not paused" || fail "15d rc $rc: $out"
+
 [[ $fails -eq 0 ]] && echo "spl-paused-seats-free: all passed" || { echo "spl-paused-seats-free: $fails failure(s)"; exit 1; }

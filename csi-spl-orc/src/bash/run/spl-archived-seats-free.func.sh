@@ -122,14 +122,12 @@ spl_archived_seat_verdict() {
   if grep -m1 '^# ' "$brief" 2>/dev/null | grep -iE 'standing .*seat' >/dev/null; then
     printf 'skip\tits brief makes it a standing seat: one archived topic never closes it\n'; return 0
   fi
-  line="$(grep -m1 -E '^Ask-Topic:' "$brief" 2>/dev/null)"
-  [[ -n "$line" ]] || line="$(grep -m1 -E '^[*]*(Task|Topic|Discussion):' "$brief" 2>/dev/null)"
-  bound="$(spl_archived_seat_binding "$line")"
+  bound="$(spl_archived_seat_topics "$brief")"
   if [[ -z "$bound" ]]; then
     printf 'skip\tits brief has no Ask-Topic:/Task:/Topic:/Discussion: line naming the topic: the lane row names it in passing only\n'; return 0
   fi
-  if [[ "${bound:0:8}" != "${topic:0:8}" ]]; then
-    printf 'skip\tits brief binds it to %s, not to the archived topic\n' "$bound"; return 0
+  if ! cut -c1-8 <<<"$bound" | grep -xF "${topic:0:8}" >/dev/null; then
+    printf 'skip\tits brief binds it to %s, not to the archived topic\n' "$(paste -sd' ' <<<"$bound")"; return 0
   fi
   if [[ -n "$at" && -f "$brief" ]] && (( $(stat -c %Y "$brief") > $(date -d "$at" +%s 2>/dev/null || echo 0) )) &&
     ! line="$(spl_archived_seat_gc_idle "$root" "$id")"; then
@@ -233,6 +231,19 @@ spl_archived_seat_binding() {
   [[ -n "$t" ]] || t="$(grep -oE '(^|[^0-9A-Za-z-])dispatch-[0-9a-f]{8}([^0-9A-Za-z-]|$)' <<<"$line" | grep -oE '[0-9a-f]{8}' | sed -n 1p)"
   [[ -n "$t" ]] || t="$(grep -oE '(^|[^0-9A-Za-z-])[0-9a-f]{8}([^0-9A-Za-z-]|$)' <<<"$line" | grep -oE '[0-9a-f]{8}' | sed -n 1p)"
   printf '%s' "$t"
+}
+
+# spl_archived_seat_topics BRIEF -> every topic the brief's binding lines
+# name, one per line, first seen first: its `Ask-Topic:` lines, then its
+# `Task:`, `Topic:` and `Discussion:` lines (markdown bold allowed), each read
+# by spl_archived_seat_binding. A seat is bound to each of them: an R7 review
+# seat reports on its review ask's task (Ask-Topic: <ask>) while its Topic:
+# and Discussion: name the reviewed topic (SPL-7169: a-313 was never freed by
+# the pause of its reviewed topic, the Ask-Topic: line alone was read).
+spl_archived_seat_topics() {
+  local line
+  { grep -E '^Ask-Topic:' "$1"; grep -E '^[*]*(Task|Topic|Discussion)[*]*:' "$1"; } 2>/dev/null |
+    while IFS= read -r line; do spl_archived_seat_binding "$line"; echo; done | awk 'NF && !seen[$0]++'
 }
 
 # spl_archived_seat_worktree ROOT ID -> the lane's own linked worktree (its

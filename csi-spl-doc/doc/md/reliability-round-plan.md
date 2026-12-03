@@ -160,8 +160,9 @@ Every proposal is a permanent software or monitoring solution in `csi-spl-utl`, 
 - **What:** Implement `do_fleet_orphan_process_reap` in `csi-spl-utl`:
   - Operates strictly in **report-only advisory mode** (`DRY_RUN=1` permanent).
   - Identifies detached runner processes using **positive provenance**:
-    1. Process environment contains `AGENT_ID` that is present in `registry.retired.tsv`, OR
-    2. Process working directory (`/proc/<pid>/cwd`) points to a removed worktree (`(deleted)`), AND
+    1. Process environment contains `AGENT_ID` or `SPOOL_AGENT_ID` (the variable the lane launcher exports) that is present in `registry.retired.tsv`, OR
+    2. Process working directory (`/proc/<pid>/cwd`) points to a removed worktree (`(deleted)`), OR
+       into the kept worktree `<worktree root>/<id>/...` of a retired, not active id, the process started before that id's latest retire (SPL-7124: the disk guard keeps a retired worktree 24 h, so a detached `nuxt dev` there was missed), AND
     3. Process is NOT on the explicit never-list (`tmux`, `systemd`, `do_spl_watchdog`, runner listeners).
   - Reports findings to the orchestrator; leaves termination to lane lifecycle and harness exit traps.
 - **Why:** 64 PPID 1 processes found on sat; leaked test tmux servers (`/tmp/ppf.*`) and detached badge loops push load average to 21.40. Signals do not reap zombies (`wait(2)`).

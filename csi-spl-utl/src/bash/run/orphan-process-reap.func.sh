@@ -12,13 +12,17 @@
 # @description   Example: cd csi-spl-utl && ./run -a do_fleet_orphan_process_reap
 # @description
 # @description Identifies detached runner processes using positive provenance:
-# @description   1. Process environment contains AGENT_ID that is present in
+# @description   1. Process environment contains AGENT_ID (or SPOOL_AGENT_ID, the
+# @description      variable the lane launcher exports, SPL-7124) that is present in
 # @description      registry.retired.tsv AND NOT currently active in registry.tsv
 # @description      or live tmux window (agent ID reuse guard), and the process
 # @description      did not start after that id's latest retire (a reused id's
 # @description      spawn has no registry row yet, SPL-5060), OR
 # @description   2. Process working directory (/proc/<pid>/cwd) points to a
-# @description      removed worktree (<worktree root>/* (deleted)), AND
+# @description      removed worktree (<worktree root>/* (deleted)), OR
+# @description   2b. It points into the kept worktree <worktree root>/<id>/... of a
+# @description      retired, not active id (the disk guard keeps it 24 h), and the
+# @description      process did not start after that id's latest retire (SPL-7124), AND
 # @description   3. Process is NOT on the explicit never-list:
 # @description      - tmux (server daemon and client panes, matched on comm/argv0)
 # @description      - systemd (system and user daemons, sd-pam)
@@ -231,23 +235,22 @@ orphan_process_started_after_retire() {
   ((boot_s + start_ticks / clk_tck > retired_epoch[$r_ts]))
 }
 
-# Provenance 1: Process environ contains AGENT_ID in registry.retired.tsv (and not active)
-# Reads the p_dirs of orphan_process_dirs; fills candidate_provenance / candidate_agent.
+# Provenance 1: Process environ contains AGENT_ID or SPOOL_AGENT_ID (the lane
+# launcher exports only the latter, SPL-7124) in registry.retired.tsv (and not active)
+# Reads the p_dirs, boot_s, clk_tck of orphan_process_dirs; fills candidate_provenance / candidate_agent.
 orphan_process_environ_candidates() {
-  local env_line p_file p_pid a_id a_clean boot_s clk_tck
-  local -A retired_epoch=()
-  boot_s="$(awk '$1 == "btime" { print $2; exit }' "$proc_dir/stat" 2>/dev/null)"
-  clk_tck="$(getconf CLK_TCK 2>/dev/null)"
-  [[ "$clk_tck" =~ ^[1-9][0-9]*$ ]] || clk_tck=100
+  local env_line p_file p_pid a_id a_clean
   while IFS= read -r env_line; do
     [[ -z "$env_line" ]] && continue
-    p_file="${env_line%%:AGENT_ID=*}"
-    a_id="${env_line#*:AGENT_ID=}"
+    p_file="${env_line%%:*}"
+    a_id="${env_line#*AGENT_ID=}"
     a_id="${a_id%%$'\r'*}"
     a_id="${a_id%%$'\n'*}"
     p_pid="${p_file%/environ}"
     p_pid="${p_pid##*/}"
     [[ "$p_pid" =~ ^[0-9]+$ ]] || continue
+    # One id per pid: AGENT_ID and SPOOL_AGENT_ID name the same lane
+    [[ -n "${candidate_agent[$p_pid]:-}" ]] && continue
     a_clean="${a_id%@*}"
     # Skip if this agent ID belongs to a currently active lane
     [[ -n "${active_agents[$a_clean]:-}" ]] && continue
@@ -257,31 +260,56 @@ orphan_process_environ_candidates() {
       candidate_provenance["$p_pid"]="retired-agent:$a_id"
       candidate_agent["$p_pid"]="$a_id"
     fi
-  done < <(grep -s -z -H '^AGENT_ID=' "${p_dirs[@]/%//environ}" 2>/dev/null | tr '\0' '\n' | grep ':AGENT_ID=')
+  done < <(grep -s -z -H -E '^(SPOOL_)?AGENT_ID=' "${p_dirs[@]/%//environ}" 2>/dev/null | tr '\0' '\n' | grep -E ':(SPOOL_)?AGENT_ID=')
 }
 
-# Provenance 2: Process working directory points to a removed worktree ((deleted))
+# Provenance 2b: cwd in the kept worktree <wt_root>/<id>/... of a retired id (SPL-7124).
+# The disk guard keeps a retired lane's worktree 24 h, so a server it left
+# behind has a cwd that is not (deleted). Reads active_agents, retired_agents;
+# fills candidate_cwd / candidate_agent / candidate_provenance.
+orphan_process_retired_wt_candidate() {
+  local c_pid="$1" c_path="$2" wt_root="$3" w_id
+  [[ "$c_path" == "$wt_root"/* ]] || return 0
+  w_id="${c_path#"$wt_root"/}"
+  w_id="${w_id%%/*}"
+  [[ -n "${retired_agents[$w_id]:-}" && -z "${active_agents[$w_id]:-}" ]] || return 0
+  orphan_process_started_after_retire "$c_pid" "${retired_agents[$w_id]}" && return 0
+  candidate_cwd["$c_pid"]="$c_path"
+  [[ -n "${candidate_agent[$c_pid]:-}" ]] || candidate_agent["$c_pid"]="$w_id"
+  if [[ -n "${candidate_provenance[$c_pid]:-}" ]]; then
+    candidate_provenance["$c_pid"]+=",retired-worktree:$c_path"
+  else
+    candidate_provenance["$c_pid"]="retired-worktree:$c_path"
+  fi
+}
+
+# Provenance 2: Process working directory points to a removed worktree ((deleted)),
+# or (2b) into a retired id's kept worktree.
 # Reads the p_dirs of orphan_process_dirs; fills candidate_cwd / candidate_provenance.
 orphan_process_cwd_candidates() {
   local wt_root="$1"
   local cwd_line c_target link_path c_pid c_clean path_agent
   while IFS= read -r cwd_line; do
-    [[ "$cwd_line" == *" (deleted)"* ]] || continue
+    [[ "$cwd_line" == *" -> "* ]] || continue
     c_target="${cwd_line##*-> }"
     c_target="${c_target#\'}"; c_target="${c_target%\'}"
     c_target="${c_target#\"}"; c_target="${c_target%\"}"
     c_clean="${c_target% (deleted)}"
-
-    # Must point to a worktree path (<wt_root>/* or */csi-spl-wt/* or */wt/[acgmq]-[0-9]*)
-    if [[ "$c_clean" != "$wt_root"/* && "$c_clean" != */csi-spl-wt/* && ! "$c_clean" =~ /wt/([acgmq]-[0-9]+|[^/]+) ]]; then
-      continue
-    fi
-
     link_path="${cwd_line% -> *}"
     link_path="${link_path##* }"
     c_pid="${link_path%/cwd}"
     c_pid="${c_pid##*/}"
     [[ "$c_pid" =~ ^[0-9]+$ ]] || continue
+
+    if [[ "$cwd_line" != *" (deleted)"* ]]; then
+      orphan_process_retired_wt_candidate "$c_pid" "$c_target" "$wt_root"
+      continue
+    fi
+
+    # Must point to a worktree path (<wt_root>/* or */csi-spl-wt/* or */wt/[acgmq]-[0-9]*)
+    if [[ "$c_clean" != "$wt_root"/* && "$c_clean" != */csi-spl-wt/* && ! "$c_clean" =~ /wt/([acgmq]-[0-9]+|[^/]+) ]]; then
+      continue
+    fi
 
     # If the worktree path belongs to an active agent, do not flag
     path_agent=""
@@ -309,6 +337,12 @@ orphan_process_dirs() {
   local p_dirs=("$proc_dir"/[0-9]*)
   shopt -u nullglob
   scanned_pids=${#p_dirs[@]}
+  # Start-time state of orphan_process_started_after_retire, shared by both scans
+  local boot_s clk_tck
+  local -A retired_epoch=()
+  boot_s="$(awk '$1 == "btime" { print $2; exit }' "$proc_dir/stat" 2>/dev/null)"
+  clk_tck="$(getconf CLK_TCK 2>/dev/null)"
+  [[ "$clk_tck" =~ ^[1-9][0-9]*$ ]] || clk_tck=100
 
   if ((scanned_pids > 0)); then
     orphan_process_environ_candidates

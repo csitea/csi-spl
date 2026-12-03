@@ -42,6 +42,12 @@
 #  27. tmux isolation (SPL-5331): the scan's window list comes from the test stub,
 #      so a live window named like a planted retired id cannot hide it
 #  28. A tmux window named for a retired id marks the id active -> not flagged
+#  29. Detached server of a retired lane (SPL-7124): SPOOL_AGENT_ID only (the
+#      launcher's variable, no AGENT_ID), cwd in the kept worktree -> flagged
+#  30. No id in environ, cwd in a retired id's kept worktree -> flagged
+#  31. Live lane: SPOOL_AGENT_ID of an active id, cwd in its worktree -> not flagged
+#  32. Kept worktree of a retired id, process started after the retire, and a
+#      worktree of an id in neither registry -> not flagged
 #------------------------------------------------------------------------------
 set -uo pipefail
 
@@ -145,6 +151,14 @@ plant_proc() {
     ln -s "$cwd" "$pdir/cwd"
   fi
   chmod -R 777 "$pdir"
+}
+
+# plant_proc with SPOOL_AGENT_ID (what the lane launcher exports) instead of AGENT_ID
+plant_spool_proc() {
+  local pid="$1" agent="$5"
+  plant_proc "$1" "$2" "$3" "" "$4" "${6:-1}"
+  [[ -n "$agent" ]] && printf 'SPOOL_AGENT_ID=%s\0PATH=/bin\0' "$agent" >"$PROC/$pid/environ"
+  return 0
 }
 
 clear_procs() {
@@ -600,6 +614,58 @@ if ((rc == 0)) && [[ "$out" == *"orphan-process OK: 0 orphan processes found"* ]
   pass "28. A tmux window named for a retired id keeps its process unflagged"
 else
   fail "28. Window marks active (rc=$rc out=$out)"
+fi
+
+# ---- 29-32. Detached servers of retired lanes (SPL-7124) ---------------------
+# The disk guard keeps a retired lane's worktree 24 h, so its cwd is not
+# (deleted); the launcher exports SPOOL_AGENT_ID, not AGENT_ID.
+printf 'a-916\tagy\t%%1\t/opt/csi/csi-spl-wt/a-916\t20261202T162711Z\t20261202T220325Z\n' >>"$RETIRED_TSV"
+printf 'a-912\tagy\t%%2\t/opt/csi/csi-spl-wt/a-912\t20261202T161713Z\t20261202T225520Z\n' >>"$RETIRED_TSV"
+
+# 29: nuxt dev of a-916, re-homed to init, environ carries SPOOL_AGENT_ID only
+clear_procs
+plant_spool_proc 801 "node" "node nuxi.mjs dev" "/opt/csi/csi-spl-wt/a-916/csi-spl-wui" "a-916" 1
+plant_started 801 "node" "2026-12-02T20:00:00Z"
+out=$(run_check 1 2>&1); rc=$?
+if ((rc == 1)) && [[ "$out" == *"orphan pid=801"*"agent=a-916"*"retired-agent:a-916"* ]]; then
+  pass "29. Detached server with SPOOL_AGENT_ID of a retired lane, cwd in its kept worktree: flagged"
+else
+  fail "29. SPOOL_AGENT_ID retired server (rc=$rc out=$out)"
+fi
+
+# 30: no id in environ at all, cwd in a-912's kept worktree
+clear_procs
+plant_spool_proc 802 "node" "node .output/server/index.mjs" "/opt/csi/csi-spl-wt/a-912/csi-spl-wui" "" 1
+plant_started 802 "node" "2026-12-02T21:00:00Z"
+out=$(run_check 1 2>&1); rc=$?
+if ((rc == 1)) && [[ "$out" == *"orphan pid=802"*"agent=a-912"*"provenance=retired-worktree:/opt/csi/csi-spl-wt/a-912/csi-spl-wui"* ]]; then
+  pass "30. No id in environ, cwd in a retired id's kept worktree: flagged by retired-worktree"
+else
+  fail "30. Retired worktree cwd (rc=$rc out=$out)"
+fi
+
+# 31: live lanes' servers: active id, their own worktrees
+clear_procs
+plant_spool_proc 803 "node" "node nuxi.mjs dev" "/opt/csi/csi-spl-wt/c-500/csi-spl-wui" "c-500" 1
+plant_spool_proc 804 "node" "node .output/server/index.mjs" "/opt/csi/csi-spl-wt/a-779/csi-spl-wui" "" 1
+out=$(run_check 1 2>&1); rc=$?
+if ((rc == 0)) && [[ "$out" == *"orphan-process OK: 0 orphan processes found"* ]]; then
+  pass "31. Live lane servers (active SPOOL_AGENT_ID, live worktree cwd): not flagged"
+else
+  fail "31. Live lane preserved (rc=$rc out=$out)"
+fi
+
+# 32: a reused id's new process in the kept worktree, and an unregistered worktree
+clear_procs
+plant_spool_proc 805 "node" "node nuxi.mjs dev" "/opt/csi/csi-spl-wt/a-916/csi-spl-wui" "" 1
+plant_started 805 "node" "2026-12-02T23:00:00Z"
+plant_spool_proc 806 "node" "node serve.js" "/opt/csi/csi-spl-wt/q-123/csi-spl-wui" "" 1
+out=$(run_check 1 2>&1); rc=$?
+sed -i -e '/^a-916/d' -e '/^a-912/d' "$RETIRED_TSV"
+if ((rc == 0)) && [[ "$out" == *"orphan-process OK: 0 orphan processes found"* ]]; then
+  pass "32. Started after the retire, or an id in neither registry: not flagged"
+else
+  fail "32. Reuse and unknown worktree (rc=$rc out=$out)"
 fi
 
 echo "=========================================="

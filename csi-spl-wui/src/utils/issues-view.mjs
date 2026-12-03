@@ -12,7 +12,7 @@ import { cycleSort } from './sheet-sort.mjs'
 export const ISSUE_PRIORITIES = [1, 2, 3, 4, 5]
 /** The owner's numbered status labels (not translated: they are the owner's
  *  codes); the hover text is issues.status_hint.<id>. */
-export const STATUS_LABEL = { eval: '01-eval', todo: '02-todo', wip: '03-wip', diss: '03-diss', blocked: '05-blocked', onhold: '06-on-hold', qas: '07-qas', done: '09-done' }
+export const STATUS_LABEL = { eval: '01-eval', todo: '02-todo', wip: '03-wip', diss: '03-diss', blocked: '05-blocked', onhold: '06-on-hold', qas: '07-qas', done: '09-done', archived: '10-archived' }
 export const statusLabel = (s) => STATUS_LABEL[s] || String(s || '')
 
 /** Closed control text is always "Name: value", so two controls cannot read the same. */
@@ -156,7 +156,7 @@ export function sortSheet(list, s = { col: '', dir: '' }, { name = (x) => x, lab
     switch (s.col) {
       case 'key': return keyNum(i.key)
       case 'title': return i.title || ''
-      case 'status': return ISSUE_STATUSES.indexOf(i.status)
+      case 'status': return i.archived_at ? ISSUE_STATUSES.length : ISSUE_STATUSES.indexOf(i.status)
       case 'priority': return Number(i.priority) || ''
       case 'level': return Number(i.level) || ''
       case 'assignee': return i.assignee ? name(i.assignee) : ''
@@ -193,18 +193,23 @@ export function stepKey(order, current, delta) {
   return keys[Math.min(keys.length - 1, Math.max(0, at + delta))]
 }
 
+function markArchived(list, keys, at) {
+  return (list || []).map((i) => (keys.has(i.key) ? { ...i, archived_at: i.archived_at || at, unopened: false } : i))
+}
+
 /** An `issue` frame (create / update) merged into the held list, by key; op delete drops it. */
-export function applyIssueFrame(list, frame) {
+export function applyIssueFrame(list, frame, { keepArchived = false } = {}) {
   const f = frame || {}
   if (f.type !== 'issue' || !f.issue) return list
   const next = normalizeIssue(f.issue)
   if (!next.key) return list
   /* SPL-1027 / SPL-1226: the hub's soft delete or archive - the row and every
-     descendant the frame names leave every open tab (op archive hides it as a
-     delete does; the frame's descendants are the cascade of a whole epic). */
+     descendant the frame names leave every open tab unless the per-epic view
+     keeps archived rows visible (SPL-7077); delete always drops them. */
   if (f.op === 'delete' || f.op === 'archive') {
-    const drop = new Set([next.key, ...(Array.isArray(f.descendants) ? f.descendants : [])])
-    return (list || []).filter((i) => !drop.has(i.key))
+    const keys = new Set([next.key, ...(Array.isArray(f.descendants) ? f.descendants : [])])
+    if (f.op === 'archive' && keepArchived) return markArchived(list, keys, next.archived_at || new Date().toISOString())
+    return (list || []).filter((i) => !keys.has(i.key))
   }
   const out = (list || []).slice()
   const at = out.findIndex((i) => i.key === next.key)
@@ -292,7 +297,7 @@ export function saveIssuePane(width, store) {
 /** Overdue: a deadline in the past on an issue that is not done / canceled. */
 export function isOverdue(issue, now = Date.now()) {
   const d = ms(issue && issue.deadline)
-  return !Number.isNaN(d) && d < now && issue.status !== 'done' && issue.status !== 'canceled'
+  return !Number.isNaN(d) && d < now && !issue.archived_at && issue.status !== 'done' && issue.status !== 'canceled'
 }
 
 

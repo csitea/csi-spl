@@ -93,7 +93,8 @@ export function useIssueOpen(o: IssueOpenOpts) {
     const seq = ++chooseSeq
     if (loaded) { show(issue, fromLink); return }
     o.cursorKey.value = issue.key
-    void withSessionRetry(o.api, () => o.api.getIssue(issue.key)).then(
+    const inc = Boolean(issue.archived_at)
+    void withSessionRetry(o.api, () => o.api.getIssue(issue.key, inc ? { includeArchived: true } : undefined)).then(
       (data) => { if (seq === chooseSeq) show(normalizeIssue(data.issue), fromLink) },
       (e) => { if (seq === chooseSeq) o.saveError.value = o.failKey(e) },
     )

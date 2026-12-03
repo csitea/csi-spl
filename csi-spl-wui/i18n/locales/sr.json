@@ -1693,6 +1693,9 @@
     "filter_assignee": "Задужен",
     "filter_label": "Ознака",
     "filter_all": "Сви",
+    "filter_non_archived": "Неархивирани",
+    "filter_non_archived_hint": "Само проблеми који нису архивирани",
+    "archived_badge": "Архивирано",
     "filter_me": "Ја",
     "filter_unassigned": "Без задуженог",
     "filter_unread": "Непрочитани",
@@ -1766,7 +1769,8 @@
       "blocked": "блокирано - чека нешто или некога; напишите шта у коментару",
       "onhold": "на чекању - паузирано намерно",
       "qas": "контрола квалитета",
-      "done": "готово"
+      "done": "готово",
+      "archived": "архивирано"
     }
   },
   "markdown": {

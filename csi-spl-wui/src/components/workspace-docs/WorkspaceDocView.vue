@@ -541,7 +541,8 @@ async function renameDoc() {
   const el = docTitleEl.value
   if (!el) return
   const typed = (el.textContent || '').replace(/\s+/g, ' ').trim()
-  if (typed === props.title) return
+  /* SPL-7215: the field shows the default when the title is unknown; that text left as it was is no rename */
+  if (typed === (props.title || t('ws_doctree.default_doc_title'))) return
   const s = props.session
   const r = await s.run(() => s.client.rename(s.doc, s.rev.value, typed))
   if (!r) {

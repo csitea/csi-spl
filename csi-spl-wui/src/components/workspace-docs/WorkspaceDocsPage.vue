@@ -135,7 +135,11 @@ const phoneList = computed(() => stack.isMobile.value && !route.query.doc)
 const drillAt = computed(() => String(route.query.in || ''))
 const drillTitle = ref('')
 const view = computed<View>(() => (route.query.view === 'grid' ? 'grid' : 'doc'))
-const docTitle = computed(() => docs.value.find((d) => d.id === docId.value)?.title || '')
+/* SPL-7215: the open document's title is its head's, read on open: the list is the
+   hub's 200 most recently changed (docTreeListMax), so an older document is not
+   in it and its title read "Untitled document" (prd csitea: 411 docs) */
+const openHead = ref<{ id: string, title: string }>({ id: '', title: '' })
+const docTitle = computed(() => (openHead.value.id === docId.value ? openHead.value.title : '') || docs.value.find((d) => d.id === docId.value)?.title || '')
 /* SPL-6083: a document on screen (not the phone's list): the header is its bar alone */
 const docOpen = computed(() => Boolean(docId.value) && !phoneList.value)
 /* the + makes a document from the list (a phone) or when there is none yet; with one open, the tree's menus do */
@@ -209,6 +213,7 @@ async function open() {
   const h = await s.run(() => client.head(id))
   if (!h || id !== docId.value) return
   s.rev.value = h.rev
+  openHead.value = { id, title: h.title }
   root.value = h.root
   session.value = s
   mount.value++
@@ -222,7 +227,13 @@ async function pick(id: string) {
 
 /** the doc view renamed the open document: the tree and the print title show the new one, the view stays mounted */
 function renamed(title: string) {
-  docs.value = docs.value.map((d) => (d.id === docId.value ? { ...d, title } : d))
+  retitle(docId.value, title)
+}
+
+/** a document renamed (the doc view, the list, the tree): the list and the open head take the hub's title */
+function retitle(doc: string, title: string, rev?: number) {
+  docs.value = docs.value.map((d) => (d.id === doc ? { ...d, title, ...(rev === undefined ? {} : { rev }) } : d))
+  if (openHead.value.id === doc) openHead.value = { id: doc, title }
 }
 
 /** a phone row with rows under it: the next level, one history entry deeper */
@@ -256,7 +267,7 @@ function openDrilled() {
 
 /** the list's Rename and Delete (its menu) */
 function renamedInList(doc: string, title: string, rev: number) {
-  docs.value = docs.value.map((d) => (d.id === doc ? { ...d, title, rev } : d))
+  retitle(doc, title, rev)
 }
 function deletedInList(doc: string) {
   docs.value = docs.value.filter((d) => d.id !== doc)
@@ -357,7 +368,7 @@ function sayStatus(text: string) {
   docView.value?.say(text)
 }
 
-defineExpose({ docs, docId, session, newOpen, pick, openAt, refreshDocs, docMoved, sayStatus })
+defineExpose({ docs, docId, session, newOpen, pick, openAt, refreshDocs, docMoved, sayStatus, retitle })
 </script>
 
 <style scoped>

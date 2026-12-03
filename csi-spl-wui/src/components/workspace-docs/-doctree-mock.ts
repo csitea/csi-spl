@@ -80,6 +80,17 @@ function head(d: Doc) {
   return { id: d.id, title: d.title, description: d.description, rev: d.rev, items: d.items.size - 1, root: d.root, topic_id: String(root?.attrs.topic_id ?? ''), updated_at: d.updated }
 }
 
+/* the hub's list is its LIST_MAX most recently changed documents (docTreeListMax,
+   wsdoc_tree.go); an older one is only in the tree and its own head (SPL-7215).
+   The mock keeps its own order, it only drops the oldest past the cap */
+const LIST_MAX = 200
+function listed(): Doc[] {
+  const all = [...docs.values()]
+  if (all.length <= LIST_MAX) return all
+  const keep = new Set([...all].sort((a, b) => b.updated.localeCompare(a.updated)).slice(0, LIST_MAX))
+  return all.filter((d) => keep.has(d))
+}
+
 function bump(d: Doc): number {
   d.rev++
   d.updated = new Date().toISOString()
@@ -465,7 +476,7 @@ export function mockDocTree(method: string, path: string, body: Body = {}): Mock
 function route(method: string, path: string, body: Body): MockReply {
   const url = new URL(path || '/', 'http://mock.invalid')
   const [docId, sub = '', id = '', verb = ''] = url.pathname.split('/').filter(Boolean)
-  if (!docId && method === 'GET') return { status: 200, body: { docs: [...docs.values()].map(head) } }
+  if (!docId && method === 'GET') return { status: 200, body: { docs: listed().map(head) } }
   if (docId === 'nodes' && method === 'GET') return nodes(url.searchParams.get('parent') || '')
   if (docId === 'nodes' && method === 'POST' && sub && id === 'move') return moveNode(sub, body)
   if (docId === 'folders' && method === 'POST' && !sub) return makeFolder(body)

@@ -109,7 +109,7 @@ const { collapsed: shut, side, toggle: toggleTree } = useDocsTreeCollapse()
 function renamedFromTree(doc: string, title: string, rev: number) {
   const p = page.value
   if (!p) return
-  p.docs = p.docs.map((d) => (d.id === doc ? { ...d, title, rev } : d))
+  p.retitle(doc, title, rev)
   if (doc === p.docId && p.session) p.session.rev.value = rev
 }
 

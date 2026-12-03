@@ -896,6 +896,7 @@ Owner (HUM-10, `t1` topic `24e0e5f1`): msg `3a030019` ("generated on a configura
 
 See also: [namespace-toc.md](namespace-toc.md) — per-namespace outline doc that drives the namespace tree (draft v0.1, SPL-7162).
 See also: [macros.md](macros.md) — three wiki macros in Qto: heading anchors + `qto:<doc>#id` links, inline TOC (`qto-toc`), and live children / page-tree list (`qto-children`) (Draft v0.1, `SPL-7170`).
+See also: [namespaces.md](namespaces.md) — Qto namespaces: separate, nested document trees with title, description, URL slug and rules (Draft v0.1, SPL-7161).
 
 <!-- version: 0.3.5 · updated: 2026-12-03 · last-edit: 2026-12-03T11:10:00Z -->
 

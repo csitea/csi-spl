@@ -30,11 +30,11 @@ func TestFleetsWithDiscussionAsks(t *testing.T) {
 			}
 			op := func(fleet, id, o string) {
 				t.Helper()
-				u := AskUpdate{Fleet: fleet, AskID: id, Op: o, By: "c-001@sat", Reason: "r"}
+				u := AskUpdate{Fleet: fleet, AskID: id, Op: o, By: "c-001@box-b", Reason: "r"}
 				if o == AskQueue {
 					u.Class = "bug"
 				}
-				if _, err := st.UpdateFleetAsk(ctx, tid, u, "sat", t0.Add(time.Minute)); err != nil {
+				if _, err := st.UpdateFleetAsk(ctx, tid, u, "box-b", t0.Add(time.Minute)); err != nil {
 					t.Fatalf("%s %s: %v", o, id, err)
 				}
 			}

@@ -19,9 +19,19 @@
 #   c-808 brief written after the pause              -> skipped
 #   c-805 bound, uncommitted file                    -> wip push + ONE PAUSED;
 #                                                       closed after the drain
-#   c-806 bound, clean, a pre-push running           -> same
-#   c-809 bound, its push RUNNING                    -> PAUSED, never cut
-#   c-810 bound, dirty, its wip push fails           -> kept, ONE blocker
+#   c-806 bound, clean, a pre-push running           -> same; its workspace stops
+#                                                       at 120 min: still draining
+#   c-809 bound, its push RUNNING                    -> PAUSED, same
+#   c-810 bound, dirty, its wip push fails           -> same
+#   c-812 bound, dirty, no workspace value on its row -> STOPPED and closed at
+#                                                       PAUSED_DRAIN_MAX_MIN (SPL-7187)
+# 16 (SPL-7187): at the workspace's pause_stop_after_min a lane is STOPPED
+# (its process groups TERMed, a stubborn one KILLed) and closed even with a
+# push or a pre-push in flight; a failed last snapshot is stopped and closed
+# too, with ONE blocker naming the lost work. RED CONTROL 16f: with the old
+# "never cut" gate a push in flight is not stopped.
+# No real process is ever signalled: the process groups (PAUSED_SEATS_GROUPS_CMD)
+# and the signal (PAUSED_SEATS_KILL_CMD) are stubs that log.
 # Resume (topic live again): c-801 (todo) and c-805 (onhold) are re-enqueued
 # from paused-lanes.tsv (brief, ask, queue row, the holder's note), c-802
 # (done) is dropped. Then the rotation, the restart and the watchdog
@@ -104,10 +114,10 @@ if [ -n "\$t" ]; then
   exit 0
 fi
 [ -n "\$p" ] || { echo '{"fleet": "main", "lanes": []}'; exit 0; }
-awk '{ print \$1 "\t" (\$2 == "" ? "false" : \$2) "\t" (\$3 == "" || \$3 == "-" ? "" : \$3) }' "$T/lanes" |
+awk '{ print \$1 "\t" (\$2 == "" ? "false" : \$2) "\t" (\$3 == "" || \$3 == "-" ? "" : \$3) "\t" \$4 }' "$T/lanes" |
   jq -R -s -c --arg t "\$p" --arg at "$AT" '{fleet: "main", lanes: [split("\n")[] | select(length > 0) | split("\t")
     | {agent_id: .[0], agent_box: "box-a", topic: \$t, state: "live", branch: .[2], issue_key: "", topic_paused_at: \$at,
-       topic_paused_by: "HUM-10", issue_held: (.[1] == "true")}]}'
+       topic_paused_by: "HUM-10", issue_held: (.[1] == "true"), pause_stop_after_min: (if (.[3] // "") == "" then null else (.[3] | tonumber) end)}]}'
 EOF_HUB
 cat >"$T/bin/panes" <<EOF_PANES
 #!/usr/bin/env bash
@@ -147,13 +157,30 @@ a=(); while [ \$# -gt 0 ]; do case "\$1" in --body) printf '%s\\n' "\$2" >>"$T/b
 echo "send \${a[*]}" >>"$LOG"
 echo '{"delivery":"local","msg_id":"11111111-2222-4333-8444-555555555555","task_id":"dispatch-aaaaaaaa","ts":"2026-12-01T10:00:00Z"}'
 EOF_SEND
+# the agent process groups: $T/pg.<id> holds `<pgid> <user>` lines; a group
+# lives while $T/alive.<pgid> exists; TERM ends it unless $T/stubborn.<pgid>
+cat >"$T/bin/groups" <<EOF_GROUPS
+#!/usr/bin/env bash
+cat "$T/pg.\$1" 2>/dev/null
+EOF_GROUPS
+cat >"$T/bin/kill" <<EOF_KILL
+#!/usr/bin/env bash
+[ "\$1" = 0 ] || echo "kill \$1 \$2 \$3" >>"$LOG"
+case "\$1" in
+  TERM) [ -e "$T/stubborn.\$2" ] || rm -f "$T/alive.\$2" ;;
+  KILL) rm -f "$T/alive.\$2" ;;
+  0) [ -e "$T/alive.\$2" ] ;;
+esac
+EOF_KILL
 chmod +x "$T/bin/"*
+pg() { printf '%s %s\n' "${@:2}" >"$T/pg.$1"; local g; for g in "${@:2}"; do [[ "$g" =~ ^[0-9]+$ ]] && touch "$T/alive.$g"; done; }
 
 run() {
   SNIPPET="${SNIPPET:-do_spl_paused_seats_free}" in_orc SPOOL_ROOT="$SP" LANE_FLEET=main LANE_BOX=box-a LANE_TENANT=t1 \
     LANE_HUB_CMD="$T/bin/hub" LANE_PANES_CMD="$T/bin/panes" ARCHIVED_SEATS_DESKS_CMD="$T/bin/desks" \
     PAUSED_SEATS_CLOSE_CMD="$T/bin/close" PAUSED_SEATS_RUN="$T/bin/run" PAUSED_SEATS_SEND="$T/bin/send" \
-    PAUSED_SEATS_BUSY_CMD="$T/bin/busy" PAUSED_SEATS_FROM=c-001 PAUSED_SEATS_STATE_DIR="$T/state" "$@" 2>&1
+    PAUSED_SEATS_BUSY_CMD="$T/bin/busy" PAUSED_SEATS_FROM=c-001 PAUSED_SEATS_STATE_DIR="$T/state" \
+    PAUSED_SEATS_GROUPS_CMD="$T/bin/groups" PAUSED_SEATS_KILL_CMD="$T/bin/kill" PAUSED_STOP_GRACE_S=0 "$@" 2>&1
 }
 n() { grep -c -- "$1" "$LOG"; }
 closed() { n "^close --agent $1 --retire$"; }
@@ -208,25 +235,27 @@ out="$(run DRY_RUN=0 PAUSED_DRAIN_MAX_MIN=120)"
 [[ "$(n '^close ')" == "$((nc + 1))" && "$(closed c-813)" == 1 && "$(n '^send ')" == "$ns" && "$(grep -c . "$TSV")" == "$((nr + 1))" ]] &&
   pass "3 second run: no second PAUSED or row; c-813 closed once its issue ends" || fail "3: $out"
 
-# 4. past the drain limit: a dirty lane is snapshotted again and closed; a
-# push or a pre-push is never cut (R7 W1); a failed snapshot keeps it, one
-# blocker. c-805 exited itself on PAUSED, as the note asks (R7 W2).
+# 4. past PAUSED_DRAIN_MAX_MIN (15): a lane whose row carries no workspace
+# value (c-812) is snapshotted once more, STOPPED and closed (SPL-7187); the
+# rows of c-806, c-809 and c-810 carry their workspace's 120, so at 60 min
+# they still drain (the row beats the env). c-805 exited itself on PAUSED, as
+# the note asks (R7 W2). The stop itself, a push in flight and a failed
+# snapshot: section 16.
 touch "$T/wipfail.c-810"
 for f in windows lanes; do awk '$1 != "c-805"' "$T/$f" >"$T/x.tmp"; mv "$T/x.tmp" "$T/$f"; done
 awk -F'\t' '$1 != "c-805"' "$SP/registry.tsv" >"$T/x.tmp"; mv "$T/x.tmp" "$SP/registry.tsv"
+awk '$1 ~ /^c-8(06|09|10)$/ { print $1, "false", "-", 120; next } { print }' "$T/lanes" >"$T/x.tmp"; mv "$T/x.tmp" "$T/lanes"
+pg c-812 4812 lane-user; pg c-809 4809 lane-user
 out="$(run DRY_RUN=0 PAUSED_DRAIN_MAX_MIN=15)"
-[[ "$(closed c-812)" == 1 && "$(n '^run wip_push c-812$')" == 2 ]] && grep -qP "\tc-812\t.*\trefs/heads/wip/c-812-br\t" "$TSV" &&
-  pass "4a a dirty lane: closed after the drain, its wip ref in paused-lanes.tsv" || fail "4a c-812: $(grep -- c-812 "$LOG") // $(grep -- c-812 "$TSV")"
-[[ "$(closed c-809)" == 0 && "$out" == *"DRAIN c-809: past 15 min, but its push is RUNNING (x/status): a push or pre-push is never cut"* ]] &&
-  pass "4b a RUNNING push with its commit still unpushed is never cut" || fail "4b c-809: $(grep c-809 <<<"$out")"
-[[ "$(closed c-806)" == 0 && "$out" == *"DRAIN c-806: past 15 min, but running 'do_check_pre_push': a push or pre-push is never cut"* ]] &&
-  pass "4f a lane in its pre-push is never cut" || fail "4f c-806: $(grep c-806 <<<"$out")"
+[[ "$(closed c-812)" == 1 && "$(n '^run wip_push c-812$')" == 2 && "$(n '^kill TERM 4812 lane-user$')" == 1 ]] && grep -qP "\tc-812\t.*\trefs/heads/wip/c-812-br\t" "$TSV" &&
+  grep -q '^STOPPED c-812 (15 min after the pause): SIGTERM to process group(s) 4812$' <<<"$out" &&
+  pass "4a no workspace value on the row: stopped and closed at PAUSED_DRAIN_MAX_MIN, its wip ref in paused-lanes.tsv" || fail "4a c-812: $(grep -E 'c-812|4812' "$LOG") // $(grep c-812 <<<"$out")"
+for id in c-806 c-809 c-810; do
+  [[ "$(closed "$id")" == 0 && "$(n "^kill [A-Z]* 4${id#c-}")" == 0 ]] && grep -q "^DRAIN $id .*waits for its /exit-clean or the stop at 120 min$" <<<"$out" &&
+    pass "4b $id: its row says 120 min: at 60 min it still drains, nothing signalled" || fail "4b $id: $(grep "$id" <<<"$out")"
+done
 [[ "$(closed c-805)" == 0 ]] && grep -qP "\tc-805\t.*\trefs/heads/wip/c-805-br\t" "$TSV" &&
   pass "4g a lane that exited itself on PAUSED keeps its Resume row" || fail "4g c-805: $(grep -P '\tc-805\t' "$TSV")"
-[[ "$(closed c-810)" == 0 && "$(n '^send --from c-001 --to orchestrator --kind blocker --task paused-seats-free$')" == 1 ]] &&
-  grep -q 'lane c-810@box-a still runs' "$T/bodies" && pass "4c a failed snapshot: kept, one blocker to the orchestrator" || fail "4c c-810: $(grep c-810 "$LOG")"
-out="$(run DRY_RUN=0 PAUSED_DRAIN_MAX_MIN=15)"
-[[ "$(n '^send --from c-001 --to orchestrator --kind blocker')" == 1 ]] && pass "4d the blocker is not sent again" || fail "4d: $(grep blocker "$LOG")"
 grep -q '^run ask_put' "$LOG" && fail "4e an ask while the topic is paused" || pass "4e nothing resumed while the topic is paused"
 
 # 5. Resume: the topic is live again. c-809 ended onhold for the pause but
@@ -640,5 +669,68 @@ out="$(SNIPPET='spl_paused_lane_why c-815' run SPOOL_ROOT="$SP")"
 [[ "$out" == "topic aaaaaaaa paused by HUM-10 since $AT" ]] && pass "15c the rotation/restart check finds the reviewed topic paused" || fail "15c: $out"
 out="$(SNIPPET='spl_paused_lane_why c-816' run SPOOL_ROOT="$SP")"; rc=$?
 [[ $rc -ne 0 && -z "$out" ]] && pass "15d no paused topic on any line: not paused" || fail "15d rc $rc: $out"
+
+# 16. SPL-7187 (owner HUM-10, t1 8ed88c16: "after that the agent to be simply
+# sent with a stop process", "let's put 17 minutes", "configurable in the
+# workspace settings level"): the stop time is the row's pause_stop_after_min
+# (the paused topic's workspace); the pause was 60 min ago (the clock).
+#   c-961 push RUNNING, row 30       -> STOPPED (TERM + CONT), then closed
+#   c-962 pre-push, a stubborn group -> the stubborn group KILLed after the grace
+#   c-963 every snapshot fails       -> STOPPED and closed, ONE blocker: lost work
+#   c-964 row 90                     -> at 60 min still drains, nothing signalled
+#   c-965 row 30, env 120            -> STOPPED: the workspace's value wins
+# RED CONTROL 16f: with spl_paused_seat_stop a no-op (the old drain, which
+# never cut a push) c-966 with a push in flight is closed but never signalled.
+S16="$T/spool16" T16="$S16/dispatch/paused-lanes.tsv"
+mkdir -p "$S16"
+for id in c-961 c-962 c-963 c-964 c-965 c-966; do
+  mkdir -p "$S16/$id/lifetime" && printf '# Lane\n\nAsk-Topic: %s\n' "$P" >"$S16/$id/lifetime/brief.md"
+  wt "$id" && echo wip >"$T/wt/$id/wip.txt"
+  printf '%s\tclaude\t%%1\t%s\t20261130T000000Z\n' "$id" "$T/wt/$id" >>"$S16/registry.tsv"
+  pg "$id" "5${id#c-}" lane-user
+done
+pg c-962 5962 lane-user 5972 lane-user; touch "$T/stubborn.5972"
+touch "$T/wipfail.c-963"
+cat >"$T/bin/busy16" <<'EOF_B16'
+#!/usr/bin/env bash
+case "$1" in c-961|c-966) echo "its push is RUNNING (x/status)" ;; c-962) echo "running 'do_check_pre_push'" ;; esac
+EOF_B16
+chmod +x "$T/bin/busy16"
+row16() { jq -nc --arg i "$1" --arg t "$P" --arg at "$AT" --argjson m "$2" '{agent_id: $i, topic: $t, topic_paused_at: $at, topic_paused_by: "HUM-10", branch: ($i + "-br"), pause_stop_after_min: $m}'; }
+drain16() { SNIPPET="${4:-}"'spl_paused_seat_drain "$S16" "$ROW" 0 "$WHY"' run SPOOL_ROOT="$S16" S16="$S16" ROW="$(row16 "$1" "$2")" WHY="$("$T/bin/busy16" "$1")" \
+  PAUSED_SEATS_BUSY_CMD="$T/bin/busy16" PAUSED_DRAIN_MAX_MIN="${3:-15}"; }
+out="$(drain16 c-961 30)"
+if [[ "$(closed c-961)" == 1 && "$(n '^kill TERM 5961 lane-user$')" == 1 && "$(n '^kill CONT 5961 lane-user$')" == 1 && "$(n '^kill KILL 5961')" == 0 ]] &&
+   grep -q '^STOPPED c-961 (30 min after the pause): SIGTERM to process group(s) 5961$' <<<"$out" &&
+   [[ "$(grep -nE '^(run wip_push c-961|kill TERM 5961|run lane_issue c-961|close --agent c-961)' "$LOG" | sed -E 's/^[0-9]+:([a-z]+ [-a-z_A-Z]+).*/\1/' | paste -sd,)" == "run wip_push,run wip_push,kill TERM,close --agent" ]]; then
+  pass "16a a push in flight at the workspace's 30 min: snapshot, SIGTERM + SIGCONT, closed"
+else fail "16a c-961: $out // $(grep -E 'c-961|5961' "$LOG")"; fi
+out="$(drain16 c-962 30 15 'PAUSED_STOP_GRACE_S=0; ')"
+[[ "$(n '^kill TERM 5962 lane-user$')" == 1 && "$(n '^kill TERM 5972 lane-user$')" == 1 && "$(n '^kill KILL 5972 lane-user$')" == 1 && "$(n '^kill KILL 5962')" == 0 && "$(closed c-962)" == 1 ]] &&
+  grep -q '^STOPPED c-962 (30 min after the pause): SIGTERM to process group(s) 5962 5972, SIGKILL to 5972 after 0s$' <<<"$out" &&
+  pass "16b a pre-push in flight: every group TERMed, the one still alive after the grace KILLed" || fail "16b c-962: $out // $(grep -E '59[67]2' "$LOG")"
+nb="$(n '^send --from c-001 --to orchestrator --kind blocker --task paused-seats-free$')"
+out="$(drain16 c-963 30)"
+if [[ "$(closed c-963)" == 1 && "$(n '^kill TERM 5963 lane-user$')" == 1 && "$(n '^send --from c-001 --to orchestrator --kind blocker --task paused-seats-free$')" == "$((nb + 1))" ]] &&
+   grep -q 'lane c-963@box-a still ran 30 min after the pause () and its last wip snapshot failed\. It is STOPPED and closed anyway (SPL-7187)\. Not saved: 1 changed and 0 unpushed commit(s) in .*/wt/c-963 since the pause (no snapshot)\.' "$T/bodies" &&
+   [[ "$(awk -F'\t' '$5 == "c-963" { print $8 }' "$T16")" == - ]]; then
+  pass "16c every snapshot failed: stopped and closed anyway, ONE blocker naming the lost work, row wip -"
+else fail "16c c-963: $out // $(grep -E 'c-963|5963' "$LOG") // $(grep c-963 "$T/bodies")"; fi
+out="$(drain16 c-963 30)"
+[[ "$(n '^send --from c-001 --to orchestrator --kind blocker')" == "$((nb + 1))" ]] && pass "16d the lost-work blocker is not sent again" || fail "16d: $(grep blocker "$LOG")"
+out="$(drain16 c-964 90)"
+[[ "$(closed c-964)" == 0 && "$(n '^kill [A-Z]* 5964')" == 0 ]] && grep -q '^DRAIN c-964 .*the stop at 90 min$' <<<"$out" &&
+  pass "16e the clock: 60 min into a 90 min stop time, still draining, nothing signalled" || fail "16e c-964: $out"
+out="$(drain16 c-965 30 120)"
+[[ "$(closed c-965)" == 1 && "$(n '^kill TERM 5965 lane-user$')" == 1 ]] && pass "16g the workspace's 30 beats PAUSED_DRAIN_MAX_MIN=120" || fail "16g c-965: $out"
+out="$(drain16 c-966 30 15 'spl_paused_seat_stop() { :; }; ')"
+[[ "$(closed c-966)" == 1 && "$(n '^kill [A-Z]* 5966')" == 0 ]] &&
+  pass "16f RED CONTROL: without the stop a push in flight is never signalled (16a goes red)" || fail "16f: $(grep -E '5966|c-966' "$LOG")"
+SNIPPET='spl_paused_stop_min "$R"' run R='{"pause_stop_after_min": 0}' PAUSED_DRAIN_MAX_MIN=20 | grep -x 20 >/dev/null &&
+  SNIPPET='spl_paused_stop_min "$R"' run R='{}' PAUSED_DRAIN_MAX_MIN= | grep -x 17 >/dev/null &&
+  SNIPPET='spl_paused_stop_min "$R"' run R='{"pause_stop_after_min": 1441}' | grep -x 17 >/dev/null &&
+  pass "16h a row value outside 1..1440 is ignored: the env, else 17" || fail "16h"
+out="$(run DRY_RUN=0 PAUSED_STOP_GRACE_S=121)"; rc=$?
+[[ $rc -eq 1 && "$out" == *"FATAL PAUSED_STOP_GRACE_S must be 0..120 seconds, got 121"* ]] && pass "16i a bad PAUSED_STOP_GRACE_S is refused" || fail "16i (rc $rc): $out"
 
 [[ $fails -eq 0 ]] && echo "spl-paused-seats-free: all passed" || { echo "spl-paused-seats-free: $fails failure(s)"; exit 1; }

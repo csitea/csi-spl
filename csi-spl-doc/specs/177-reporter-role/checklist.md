@@ -123,17 +123,20 @@ Run every item below on `:00` rounds (reading `facts.json`; direct drill-down co
   - Trigger `REPORTER_CMD=daily-notes` -> `do_spl_reporter_daily_notes` (`POST /v1/operator/reporter/daily-notes` inside the Go hub).
   - For every active human member (`HUM-<n>` with `humans.day_tasks_reminder` `NULL` or `'on'` in `0252_humans_day_tasks_reminder.sql`) of each enabled workspace, the hub reads today's calendar occurrences (using `tenant_memberships.settings->>'time_zone'` in `0078_membership_settings.sql`, where the member is `owner_id`, `creator_id`, in `calendar_events.mentions`, or a human row in `calendar_guests` from `0139_calendar_full_edit.sql`) and open assigned task issues (`type NOT IN ('epic', 'feature')`, `status NOT IN ('done', 'diss')`), reusing Spec 170 `day-tasks.mjs` (`82822fc4b`).
   - The hub writes (or updates for today) one task-list Note per member in `personal.notes` (`0225_personal_notes.sql`, `0254_note_priority.sql`) with checklist rows (`personal.note_items`) and typed links (`personal.note_links`: `kind='event'` with `day` set, `kind='issue'` with `workspace_id` set), ordered top-to-bottom `P1..P5`, returning aggregate counts only.
+  - In the same step the hub archives the member's previous Reporter note and carries its unticked items whose issue is still open into today's note (owner Q2 = A, Spec 177 section 6.2); a note the member wrote by hand is never archived.
 - **Existing actions / queries on `origin/master`**:
   - Pure task/day-bounds/overdue filter: `csi-spl-wui/src/utils/day-tasks.mjs` (`82822fc4b`, landed).
   - Notes schema & WUI: `csi-spl-rdb/src/sql/postgres/spool-hub/0225_personal_notes.sql`, `0254_note_priority.sql`, `csi-spl-wui/src/components/Note*.vue` (Spec 155 B1–B10 landed).
   - Hub/orc action compiling and writing daily per-member `personal.notes` from calendar + issues: **`no action yet`** (specified in Spec 177 section 6 and build rows `B7`–`B8`).
-- **Report line**: Record one `P4` summary line in `#reports` when daily notes were generated (`workspaces`, `members`, `notes written`), or `P2` if any workspace failed.
+- **Report line**: Record one `P4` summary line in `#reports` when daily notes were generated (`workspaces`, `members`, `notes written`, `notes archived`, `items carried`), or `P2` if any workspace failed.
 
 ---
 
 ## 3. Half-Hour Checklist (`:30` UTC)
 
 The `:30` round is a fast delta pulse (`<= 3 min` wall budget): read `facts.json` and report what **changed**, **crossed a threshold**, or **newly requires owner input** since the `:00` report, plus any unresolved `P1`/`P2` hot item. Skip heavy signature log downloads and skip daily per-member notes.
+
+A quiet `:30` never reaches you: the starter skips the round before any session opens when no `P1..P3` item is hot and none changed since the `:00` (owner Q3 = B, Spec 177 section 1.2 item 4). If you are running a `:30`, `facts.json` `round.p1_p3_hot` or `round.p1_p3_changed` is above `0` (or the `:00` facts were missing): lead with what changed, including `P1..P3` items that cleared since the `:00`.
 
 1. **Orchestrator & dispatch lease pulse** (`facts.json.leases_and_asks`: `do_spl_dispatch_lease` `LEASE_CMD=show`, `ASKS_FORMAT=json do_spl_asks_open`): Report immediately (`P1`, with unstick ```` ```poll ````) if `lease` or `lease.orch` went stale/dead, or if unacked asks crossed `15 min`.
 2. **Newly stuck lanes, failed launches, & P1/P2 queue holds** (`facts.json.lanes_and_queue`: `lane-map.sh`, `GC_CMD=scan do_spl_gc`, `SPAWN_QUEUE_FORMAT=json do_spl_spawn_queue`): Report lanes newly crossing `15 min` silence, any launch failure since `:00`, and `P1`/`P2` asks stuck in queue `>= 15 min`.
@@ -163,4 +166,4 @@ The `:30` round is a fast delta pulse (`<= 3 min` wall budget): read `facts.json
 - Keep at most the **last 10** concise operational observations or checklist refinements here (`YYYY-MM-DDTHH:MMZ (<agent>@sat): <change or note>`).
 - Promote durable check rules into sections 2 or 3 via `REPORTER_CMD=checklist-update` -> `do_spl_desk_doctree` (`DOCTREE_ARGS='edit <doc-uuid> <item-uuid> --field body ...'`), never deleting a required check category without an explicit owner order.
 
-<!-- version: 0.2.0 · updated: 2026-11-15 · last-edit: 2026-11-15T04:55:00Z -->
+<!-- version: 0.3.0 · updated: 2026-12-03 · last-edit: 2026-12-03T02:30:00Z -->

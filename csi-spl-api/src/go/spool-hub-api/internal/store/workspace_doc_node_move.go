@@ -46,10 +46,10 @@ func docNodeMovingOf(ctx context.Context, tx pgx.Tx, tenant, node string) (docNo
 	}
 	err := tx.QueryRow(ctx, `SELECT x.lft, x.rgt, coalesce(x.parent_id::text, ''), x.kind,
 			(SELECT coalesce(max((SELECT count(*) FROM workspace_doc_node a
-				WHERE a.tenant_id = d.tenant_id AND a.lft BETWEEN x.lft AND x.rgt
+				WHERE a.tenant_id = d.tenant_id AND a.namespace_id = d.namespace_id AND a.lft BETWEEN x.lft AND x.rgt
 				  AND a.lft < d.lft AND a.rgt > d.rgt)), 0)::integer + 1
 			   FROM workspace_doc_node d
-			  WHERE d.tenant_id = x.tenant_id AND d.lft BETWEEN x.lft AND x.rgt)
+			  WHERE d.tenant_id = x.tenant_id AND d.namespace_id = x.namespace_id AND d.lft BETWEEN x.lft AND x.rgt)
 		FROM workspace_doc_node x WHERE x.tenant_id = $1 AND x.id = $2`, tenant, node).
 		Scan(&x.lft, &x.rgt, &x.parent, &x.kind, &x.height)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -64,7 +64,7 @@ func docNodeMovingOf(ctx context.Context, tx pgx.Tx, tenant, node string) (docNo
 // docNodeMoveSQL is spec 5's shift for both directions: right when the
 // slot r (the parent's rgt, or a sibling's lft / rgt+1) lies past X
 // ($5 > $3), left otherwise. $2/$3 are X's bounds, $4 the width, $5 r; $6 X's id, $7/$8 its new parent and parent kind; $9
-// is the control plant (true keeps the old parent).
+// is the control plant (true keeps the old parent); $10 the namespace.
 const docNodeMoveSQL = `UPDATE workspace_doc_node SET
 	lft = CASE WHEN $5::integer > $3::integer THEN
 		CASE WHEN lft BETWEEN $2 AND $3 THEN lft + ($5 - $3 - 1) WHEN lft > $3 AND lft < $5 THEN lft - $4 ELSE lft END
@@ -78,15 +78,16 @@ const docNodeMoveSQL = `UPDATE workspace_doc_node SET
 	END,
 	parent_id = CASE WHEN id = $6::uuid AND NOT $9::boolean THEN $7::uuid ELSE parent_id END,
 	parent_kind = CASE WHEN id = $6::uuid AND NOT $9::boolean THEN $8::text ELSE parent_kind END
-	WHERE tenant_id = $1 AND (CASE WHEN $5::integer > $3::integer
+	WHERE tenant_id = $1 AND namespace_id = $10::uuid AND (CASE WHEN $5::integer > $3::integer
 		THEN lft BETWEEN $2 AND $5 - 1 OR rgt BETWEEN $2 AND $5 - 1
 		ELSE lft BETWEEN $5 AND $3 OR rgt BETWEEN $5 AND $3 END)`
 
-// DocNodeMove makes node the last child of parent ("" = the workspace's
-// root). Moving a node under its current parent is a no-op. Refused: the
+// DocNodeMove makes node the last child of parent ("" = the root of the
+// node's namespace). Moving a node under its current parent is a no-op. Refused: the
 // root, a parent inside the node's own subtree (409 move_into_own_subtree),
 // a document as parent, a result deeper than 32 levels, a sibling folder of
-// the same name (409 name_taken).
+// the same name (409 name_taken), a parent in another namespace
+// (ErrDocNodeCrossNamespace, Q4 = A).
 func (s *Postgres) DocNodeMove(ctx context.Context, tenant, node, parent string) error {
 	return s.DocNodeMoveAt(ctx, tenant, DocNodeMoveReq{Node: node, Parent: parent})
 }
@@ -108,41 +109,50 @@ type DocNodeMoveReq struct {
 // before / after node that is not a child of parent (409 not_a_sibling).
 func (s *Postgres) DocNodeMoveAt(ctx context.Context, tenant string, m DocNodeMoveReq) error {
 	err := s.inTenant(ctx, tenant, func(tx pgx.Tx) error {
-		root, err := docNodeLockRoot(ctx, tx, tenant)
-		if err != nil {
-			return err
-		}
-		x, err := docNodeMovingOf(ctx, tx, tenant, m.Node)
-		if err != nil {
-			return err
-		}
-		p, err := docNodeParentOf(ctx, tx, tenant, root, m.Parent)
-		if err != nil && !errors.Is(err, ErrDocNodeTooDeep) { // depth: the subtree's height, below
-			return err
-		}
-		var plft int
-		if err := tx.QueryRow(ctx, `SELECT lft FROM workspace_doc_node WHERE tenant_id = $1 AND id = $2`, tenant, p.id).Scan(&plft); err != nil {
-			return err
-		}
-		if x.lft <= plft && plft <= x.rgt {
-			return ErrDocNodeMoveIntoSelf
-		}
-		at, err := docNodeMoveSlot(ctx, tx, tenant, p, m)
-		if err != nil {
-			return err
-		}
-		placed := m.Before != "" || m.After != ""
-		switch {
-		case p.id == x.parent && (!placed || x.lft <= at && at <= x.rgt+1):
-			return nil
-		case p.id != x.parent && p.level+x.height > docNodeMaxDepth:
-			return ErrDocNodeTooDeep
-		}
-		_, err = tx.Exec(ctx, docNodeMoveSQL, tenant, x.lft, x.rgt, x.rgt-x.lft+1, at,
-			m.Node, p.id, p.kind, docNodeMovePlant.keepParent)
-		return err
+		return docNodeMoveTx(ctx, tx, tenant, m)
 	})
 	return docNodeErr(err)
+}
+
+// docNodeMoveTx is DocNodeMoveAt's work in the caller's transaction.
+func docNodeMoveTx(ctx context.Context, tx pgx.Tx, tenant string, m DocNodeMoveReq) error {
+	ns, err := docNodeNamespace(ctx, tx, tenant, m.Node)
+	if err != nil {
+		return err
+	}
+	root, err := docNodeLockRoot(ctx, tx, tenant, ns)
+	if err != nil {
+		return err
+	}
+	x, err := docNodeMovingOf(ctx, tx, tenant, m.Node)
+	if err != nil {
+		return err
+	}
+	p, err := docNodeParentOf(ctx, tx, tenant, ns, root, m.Parent)
+	if err != nil && !errors.Is(err, ErrDocNodeTooDeep) { // depth: the subtree's height, below
+		return err
+	}
+	var plft int
+	if err := tx.QueryRow(ctx, `SELECT lft FROM workspace_doc_node WHERE tenant_id = $1 AND id = $2`, tenant, p.id).Scan(&plft); err != nil {
+		return err
+	}
+	if x.lft <= plft && plft <= x.rgt {
+		return ErrDocNodeMoveIntoSelf
+	}
+	at, err := docNodeMoveSlot(ctx, tx, tenant, p, m)
+	if err != nil {
+		return err
+	}
+	placed := m.Before != "" || m.After != ""
+	switch {
+	case p.id == x.parent && (!placed || x.lft <= at && at <= x.rgt+1):
+		return nil
+	case p.id != x.parent && p.level+x.height > docNodeMaxDepth:
+		return ErrDocNodeTooDeep
+	}
+	_, err = tx.Exec(ctx, docNodeMoveSQL, tenant, x.lft, x.rgt, x.rgt-x.lft+1, at,
+		m.Node, p.id, p.kind, docNodeMovePlant.keepParent, ns)
+	return err
 }
 
 // docNodeMoveSlot is the bound the node's lft takes, in the numbering before

@@ -17,10 +17,13 @@ import (
 //     gone marks the delete trigger wrote are dropped. The cascade is the only way to remove
 //     a rev log row: the runtime login has no DELETE on it (rdb 0157);
 //  3. <SRC>'s tree closes the gap each doc node left;
-//  4. the rows are inserted under <DST>, each doc node appended to a folder
-//     named for the channel (the same shift as any other create).
+//  4. the rows are inserted under <DST>, in its default namespace (rdb 0349),
+//     each doc node appended to a folder named for the channel (the same
+//     shift as any other create).
 //
-// The commit checks both trees (workspace_doc_node_ns) and the root counters
+// <SRC>'s docs may come from several of its namespaces: each gap closes in
+// its own namespace's tree, the roots locked in namespace id order.
+// The commit checks every tree (workspace_doc_node_ns) and the root counters
 // follow by their own triggers.
 func init() {
 	mvParts["workspace_doc"] = mvPart{copy: mvCopyDocs, del: mvNothing}
@@ -31,8 +34,8 @@ func init() {
 
 // mvDocNode is one doc node of <SRC>'s tree.
 type mvDocNode struct {
-	id, doc, createdBy string
-	lft                int
+	id, doc, createdBy, ns string
+	lft                    int
 }
 
 func mvCopyDocs(m *pgMove, _ MoveTable) error {
@@ -65,6 +68,13 @@ func mvCopyDocs(m *pgMove, _ MoveTable) error {
 	if err := m.dropSrcDocs(nodes); err != nil {
 		return err
 	}
+	dstNS, err := docNamespaceDefault(m.ctx, m.tx, m.req.Dst)
+	if err != nil {
+		return err
+	}
+	if _, err := m.exec(`UPDATE `+stashes["workspace_doc"]+` SET namespace_id = $1::uuid`, dstNS); err != nil {
+		return err
+	}
 	for _, t := range []string{"workspace_doc", "workspace_doc_item", "workspace_doc_rev_log", "workspace_doc_media"} {
 		if m.req.skipCopy[t] {
 			continue
@@ -84,9 +94,18 @@ func mvCopyDocs(m *pgMove, _ MoveTable) error {
 	return err
 }
 
+// srcDocNodes locks the roots of <SRC>'s namespaces that hold the docs, in
+// namespace id order, before it reads their lft: a create, move or delete in
+// those trees waits for the move, so the gaps dropSrcDocs closes stay true.
 func (m *pgMove) srcDocNodes() ([]mvDocNode, error) {
+	if _, err := m.exec(`SELECT 1 FROM workspace_doc_node
+		WHERE tenant_id = $1 AND kind = 'root' AND namespace_id IN (
+			SELECT namespace_id FROM workspace_doc WHERE tenant_id = $1 AND id = ANY($2::uuid[]))
+		ORDER BY namespace_id FOR UPDATE`, m.req.Src, m.b.Docs); err != nil {
+		return nil, err
+	}
 	var out []mvDocNode
-	rows, err := m.tx.Query(m.ctx, `SELECT id::text, doc_id::text, created_by, lft FROM workspace_doc_node
+	rows, err := m.tx.Query(m.ctx, `SELECT id::text, doc_id::text, created_by, namespace_id::text, lft FROM workspace_doc_node
 		WHERE tenant_id = $1 AND doc_id = ANY($2::uuid[]) ORDER BY lft DESC`, m.req.Src, m.b.Docs)
 	if err != nil {
 		return nil, err
@@ -94,7 +113,7 @@ func (m *pgMove) srcDocNodes() ([]mvDocNode, error) {
 	defer rows.Close()
 	for rows.Next() {
 		var n mvDocNode
-		if err := rows.Scan(&n.id, &n.doc, &n.createdBy, &n.lft); err != nil {
+		if err := rows.Scan(&n.id, &n.doc, &n.createdBy, &n.ns, &n.lft); err != nil {
 			return nil, err
 		}
 		out = append(out, n)
@@ -102,12 +121,10 @@ func (m *pgMove) srcDocNodes() ([]mvDocNode, error) {
 	return out, rows.Err()
 }
 
-// dropSrcDocs is steps 2 and 3. nodes come right to left, so one node's shift
-// never moves the bound of the next.
+// dropSrcDocs is steps 2 and 3, under the root locks srcDocNodes took. nodes
+// come right to left, so one node's shift never moves the bound of the next in
+// its namespace.
 func (m *pgMove) dropSrcDocs(nodes []mvDocNode) error {
-	if _, err := docNodeLockRoot(m.ctx, m.tx, m.req.Src); err != nil {
-		return err
-	}
 	n, err := m.exec(`DELETE FROM workspace_doc WHERE tenant_id = $1 AND id = ANY($2::uuid[])`, m.req.Src, m.b.Docs)
 	if err != nil {
 		return err
@@ -122,7 +139,7 @@ func (m *pgMove) dropSrcDocs(nodes []mvDocNode) error {
 	for _, node := range nodes {
 		if _, err := m.exec(`UPDATE workspace_doc_node
 			SET lft = lft - CASE WHEN lft > $2 THEN 2 ELSE 0 END, rgt = rgt - 2
-			WHERE tenant_id = $1 AND rgt > $2`, m.req.Src, node.lft); err != nil {
+			WHERE tenant_id = $1 AND namespace_id = $3::uuid AND rgt > $2`, m.req.Src, node.lft, node.ns); err != nil {
 			return err
 		}
 	}
@@ -130,21 +147,26 @@ func (m *pgMove) dropSrcDocs(nodes []mvDocNode) error {
 }
 
 // placeDocNodes is step 4: under the folder named for the channel, in <DST>'s
-// tree, left to right as they stood, each node keeping its id.
+// tree (its default namespace), left to right as they stood, each node
+// keeping its id.
 func (m *pgMove) placeDocNodes(nodes []mvDocNode) error {
 	if len(nodes) == 0 {
 		return nil
 	}
-	root, err := docNodeLockRoot(m.ctx, m.tx, m.req.Dst)
+	ns, err := docNamespaceDefault(m.ctx, m.tx, m.req.Dst)
 	if err != nil {
 		return err
 	}
-	folder, err := m.channelFolder(root)
+	root, err := docNodeLockRoot(m.ctx, m.tx, m.req.Dst, ns)
+	if err != nil {
+		return err
+	}
+	folder, err := m.channelFolder(ns, root)
 	if err != nil {
 		return err
 	}
 	for i := len(nodes) - 1; i >= 0; i-- {
-		parent, err := docNodeParentOf(m.ctx, m.tx, m.req.Dst, root, folder)
+		parent, err := docNodeParentOf(m.ctx, m.tx, m.req.Dst, ns, root, folder)
 		if err != nil {
 			return err
 		}
@@ -161,8 +183,9 @@ func (m *pgMove) placeDocNodes(nodes []mvDocNode) error {
 }
 
 // channelFolder finds or creates the folder named for the channel directly
-// under <DST>'s root (the sibling name index is case-insensitive).
-func (m *pgMove) channelFolder(root string) (string, error) {
+// under the root of <DST>'s namespace ns (the sibling name index is
+// case-insensitive).
+func (m *pgMove) channelFolder(ns, root string) (string, error) {
 	var ids []string
 	rows, err := m.tx.Query(m.ctx, `SELECT id::text FROM workspace_doc_node
 		WHERE tenant_id = $1 AND parent_id = $2::uuid AND kind = 'folder' AND lower(name) = lower($3)`, m.req.Dst, root, m.req.Channel)
@@ -184,7 +207,7 @@ func (m *pgMove) channelFolder(root string) (string, error) {
 	if len(ids) > 0 {
 		return ids[0], nil
 	}
-	parent, err := docNodeParentOf(m.ctx, m.tx, m.req.Dst, root, "")
+	parent, err := docNodeParentOf(m.ctx, m.tx, m.req.Dst, ns, root, "")
 	if err != nil {
 		return "", err
 	}

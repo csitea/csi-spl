@@ -156,33 +156,39 @@ func (s *Postgres) DocDelete(ctx context.Context, tenant, doc string, rev int64)
 	return res, err
 }
 
-// docNodeGap is a document's place in its workspace's nested set (rdb 0165,
+// docNodeGap is a document's place in its namespace's nested set (rdb 0165,
 // spec 120 section 5 "delete document"): the doc node's rgt, read under the
 // workspace lock. on is false when the doc has no node (0165 not applied, or
 // a document created after it by a hub that writes no node yet): nothing to
 // close.
 type docNodeGap struct {
 	tenant string
+	ns     string
 	rgt0   int64
 	on     bool
 }
 
-// docNodeGapOpen takes the workspace lock (the root node FOR UPDATE, spec 120
-// section 5, before the doc lock) and reads the doc node's rgt. The table
-// check keeps it a no-op on a database without 0165, so this lands before it.
+// docNodeGapOpen takes the lock of the document's namespace root (the root
+// node FOR UPDATE, spec 120 section 5, before the doc lock) and reads the
+// doc node's rgt.
 func docNodeGapOpen(ctx context.Context, tx pgx.Tx, tenant, doc string) (docNodeGap, error) {
-	var has bool
-	if err := tx.QueryRow(ctx, `SELECT to_regclass('workspace_doc_node') IS NOT NULL`).Scan(&has); err != nil || !has {
+	var ns string
+	err := tx.QueryRow(ctx, `SELECT namespace_id::text FROM workspace_doc WHERE tenant_id = $1 AND id = $2`, tenant, doc).Scan(&ns)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return docNodeGap{}, nil
+	}
+	if err != nil {
 		return docNodeGap{}, err
 	}
-	if _, err := tx.Exec(ctx, `SELECT 1 FROM workspace_doc_node WHERE tenant_id = $1 AND kind = 'root' FOR UPDATE`, tenant); err != nil {
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM workspace_doc_node
+		WHERE tenant_id = $1 AND namespace_id = $2 AND kind = 'root' FOR UPDATE`, tenant, ns); err != nil {
 		return docNodeGap{}, err
 	}
 	rgts, err := collectInt64(ctx, tx, `SELECT rgt FROM workspace_doc_node WHERE tenant_id = $1 AND doc_id = $2`, tenant, doc)
 	if err != nil || len(rgts) != 1 {
 		return docNodeGap{}, err
 	}
-	return docNodeGap{tenant: tenant, rgt0: rgts[0], on: true}, nil
+	return docNodeGap{tenant: tenant, ns: ns, rgt0: rgts[0], on: true}, nil
 }
 
 // close shifts every bound right of the deleted leaf (lft, rgt) = (rgt0 - 1,
@@ -195,7 +201,7 @@ func (g docNodeGap) close(ctx context.Context, tx pgx.Tx) error {
 	}
 	_, err := tx.Exec(ctx, `UPDATE workspace_doc_node
 		SET lft = lft - CASE WHEN lft > $2 THEN 2 ELSE 0 END, rgt = rgt - 2
-		WHERE tenant_id = $1 AND rgt > $2`, g.tenant, g.rgt0)
+		WHERE tenant_id = $1 AND namespace_id = $3 AND rgt > $2`, g.tenant, g.rgt0, g.ns)
 	return err
 }
 

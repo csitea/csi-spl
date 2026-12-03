@@ -60,20 +60,42 @@ class RhythmTest(unittest.TestCase):
                 AllEnv.parse_obj(_all_env(reflection_discussion=bad))
             self.assertIn("reflection_discussion", str(cm.exception))
 
-    def test_all_env_yaml_carries_the_refactor_workday_hold(self):
-        # spec 166 row B9: on by default, Monday to Friday, 08 to 20
-        h = AllEnv.parse_raw(ALL_ENV.read_text()).env.rhythm.refactor_workday_hold
+    def test_all_env_yaml_carries_the_work_windows(self):
+        # spec 166 rows B9 and B10: refactor and perf held Mon-Fri 08 to 20,
+        # bug never held
+        w = AllEnv.parse_raw(ALL_ENV.read_text()).env.rhythm.work_windows
+        for c in ("refactor", "perf"):
+            h = w[c]
+            self.assertEqual(
+                (h.enabled, h.start, h.end, h.days), (True, 8, 20, [1, 2, 3, 4, 5]), c
+            )
+        self.assertFalse(w["bug"].enabled)
+
+    def test_absent_work_windows_are_the_default_table(self):
+        w = AllEnv.parse_obj(_all_env()).env.rhythm.work_windows
+        self.assertEqual(sorted(w), ["bug", "perf", "refactor"])
         self.assertEqual(
-            (h.enabled, h.start, h.end, h.days), (True, 8, 20, [1, 2, 3, 4, 5])
+            (w["perf"].enabled, w["perf"].start, w["perf"].end), (True, 8, 20)
+        )
+        self.assertFalse(w["bug"].enabled)
+
+    def test_a_class_window_of_its_own(self):
+        w = AllEnv.parse_obj(
+            _all_env(work_windows={"docs": {"start": 9, "end": 17, "days": [6, 7]}})
+        ).env.rhythm.work_windows
+        self.assertEqual(
+            (w["docs"].start, w["docs"].end, w["docs"].days), (9, 17, [6, 7])
         )
 
-    def test_absent_refactor_workday_hold_is_on(self):
-        h = AllEnv.parse_obj(_all_env()).env.rhythm.refactor_workday_hold
-        self.assertEqual(
-            (h.enabled, h.start, h.end, h.days), (True, 8, 20, [1, 2, 3, 4, 5])
-        )
+    def test_bug_fixes_are_never_held(self):
+        # owner HUM-10, t1 b15f4059: "the bug fixes must run constantly"
+        for bad in ({"bug": {}}, {"bug": {"enabled": True}}):
+            with self.assertRaises(ValidationError, msg=str(bad)) as cm:
+                AllEnv.parse_obj(_all_env(work_windows=bad))
+            self.assertIn("work_windows", str(cm.exception))
+        AllEnv.parse_obj(_all_env(work_windows={"bug": {"enabled": False}}))
 
-    def test_refactor_workday_hold_bad_values_are_refused(self):
+    def test_work_windows_bad_values_are_refused(self):
         for bad in (
             {"start": 20, "end": 8},
             {"start": 8, "end": 8},
@@ -83,8 +105,10 @@ class RhythmTest(unittest.TestCase):
             {"days": []},
         ):
             with self.assertRaises(ValidationError, msg=str(bad)) as cm:
-                AllEnv.parse_obj(_all_env(refactor_workday_hold=bad))
-            self.assertIn("refactor_workday_hold", str(cm.exception))
+                AllEnv.parse_obj(_all_env(work_windows={"refactor": bad}))
+            self.assertIn("work_windows", str(cm.exception))
+        with self.assertRaises(ValidationError):
+            AllEnv.parse_obj(_all_env(work_windows={"Perf Round": {}}))
 
     def test_absent_rhythm_is_the_spec_window(self):
         doc = _all_env()

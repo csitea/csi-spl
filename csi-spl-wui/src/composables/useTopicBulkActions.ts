@@ -47,7 +47,7 @@ import { useTopicBulkNotice } from '~/composables/useTopicBulkNotice'
 import { useChannelStore } from '~/stores/channel'
 import type { TopicPick, TopicSelectAction } from '~/stores/topicSelect'
 import type { AiPrompt } from '~/utils/msg-ai-actions.mjs'
-import { closeDoneKey } from '~/utils/topic-free.mjs'
+import { bulkFreeDoneKey, closeDoneKey } from '~/utils/topic-free-notice.mjs'
 import { confirmTopicClose, type TopicCloseAct } from '~/composables/useTopicCloseAsk'
 
 /** What the Delete confirm answered: delete, archive instead, or cancel (null). */
@@ -157,10 +157,10 @@ function useTopicBulkFree(
     if (!pick) return false
     if (pick === 'close' || pick === 'discard') {
       /* destructive: one confirm with the count (spec 186 7.1.9) */
-      if (!(await confirmTopicClose(pick, count()))) return false
+      if (!(await confirmTopicClose(pick, count(), 'bar'))) return false
       return each(closeDoneKey(pick, true), (p) => closeOne(pick, p))
     }
-    return each(pick === 'lanes' ? 'topic_select.bulk.lanes_closed' : 'topic_select.bulk.freed', (p) => api.setTopicFree(p.task_id, pick))
+    return each(bulkFreeDoneKey(pick), (p) => api.setTopicFree(p.task_id, pick))
   }
   return { id: 'free', icon: 'log-out', labelKey: 'topic_select.bulk.free_up', local: true, run }
 }

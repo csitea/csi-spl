@@ -3,7 +3,7 @@
      (card menu) or the selection bar. Close archives the topics and frees
      their agents now; Discard also declines their open and queued spawn
      requests. It only answers (useTopicCloseAsk.ts); the caller runs the
-     calls. Mounted by the shell while asked. -->
+     calls. Mounted by the card or the bar the ask names (`where`). -->
 <template>
   <UiConfirm
     :open="Boolean(ask)"

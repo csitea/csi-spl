@@ -8,16 +8,40 @@
 // write: PUT /v1/topics/{task_id}/free {"scope": "all" | "lanes"}, with the
 // pause's doors (403 not_allowed by "Who can archive topics", 409
 // lobby_task, topic_archived, topic_paused). This file only decides what to
-// OFFER and how a refusal reads. Pure: the Node tests import it.
+// OFFER; how a done or refused request reads is topic-free-notice.mjs. Pure:
+// the Node tests import it.
 
 import { PAUSE_WHY } from './topic-pause.mjs'
+
+/**
+ * The entries as given, or each disabled with the pause's reason for a
+ * viewer the policy does not allow (never hidden).
+ *
+ * @template T
+ * @param {T[]} items
+ * @param {boolean} allowed
+ * @returns {(T & { disabled?: boolean, hintKey?: string })[]}
+ */
+function offered(items, allowed) {
+  return allowed ? items : items.map((it) => ({ ...it, disabled: true, hintKey: PAUSE_WHY }))
+}
+
+/**
+ * The key whose presence says the entries' strings are merged: this file is
+ * on demand (i18n-first-screen.mjs), so its keys wait in the second
+ * catalogue and the card menu adds the entries only once it holds. Never
+ * name a topic.free key in a first-screen file: the split would keep them
+ * in core (ci_home_gzip_kb).
+ */
+export const FREE_READY_KEY = 'topic.free.free_up'
 
 /** The scope of each menu entry's request. */
 export const FREE_SCOPE = { 'topic-free': 'all', 'topic-close-lanes': 'lanes' }
 
 /**
  * The card menu's two entries after Pause agents (desktop list; the phone
- * sheet is measured to fit whole): Free up resources and Close lanes. None
+ * sheet is measured to fit whole; withFreeItems places them): Free up
+ * resources and Close lanes. None
  * while the topic is paused (the pause frees its agents already; the hub
  * answers 409 topic_paused). A viewer the policy does not allow sees them
  * disabled with the pause's reason, never hidden.
@@ -33,37 +57,7 @@ export function freeMenuItems(paused, allowed) {
     { id: 'topic-free', icon: 'log-out', labelKey: 'topic.free.free_up' },
     { id: 'topic-close-lanes', icon: 'ban', labelKey: 'topic.free.close_lanes' },
   ]
-  return allowed ? items : items.map((it) => ({ ...it, disabled: true, hintKey: PAUSE_WHY }))
-}
-
-/**
- * The i18n key of a refused or failed request: the hub's refusals, else the
- * generic one.
- *
- * @param {unknown} err
- * @returns {string}
- */
-export function freeErrorKey(err) {
-  /* the hub's refusal code (the error's .token field), not a credential */
-  const code = err && typeof err === 'object' ? String(/** @type {{ token?: unknown }} */ (err).token || '') : ''
-  switch (code) {
-    case 'not_allowed': return 'topic.free.err.not_allowed'
-    case 'topic_archived': return 'topic.free.err.archived'
-    case 'lobby_task': return 'topic.free.err.lobby'
-    case 'topic_paused': return 'topic.free.err.paused'
-    case 'issue_topic': return 'topic.free.err.issue_topic'
-    default: return 'topic.free.err.failed'
-  }
-}
-
-/**
- * The snackbar key of a done request.
- *
- * @param {'all' | 'lanes'} scope
- * @returns {string}
- */
-export function freeDoneKey(scope) {
-  return scope === 'lanes' ? 'topic.free.lanes_closed' : 'topic.free.freed'
+  return offered(items, allowed)
 }
 
 /**
@@ -88,18 +82,25 @@ export function closeMenuItems(allowed) {
     { id: 'topic-close', icon: 'archive', labelKey: 'topic.free.close' },
     { id: 'topic-discard', icon: 'trash', labelKey: 'topic.free.discard' },
   ]
-  return allowed ? items : items.map((it) => ({ ...it, disabled: true, hintKey: PAUSE_WHY }))
+  return offered(items, allowed)
 }
 
 /**
- * The snackbar key of a done Close or Discard: one topic (card) or the
- * bar's count.
+ * The card menu with the four entries after Pause agents (Resume agents):
+ * Free up resources and Close lanes, none while paused, then Close and
+ * Discard, offered while paused too. Only a desktop topic card's menu has
+ * that entry (msgMenuItems `pause`), so a list without it is returned as
+ * is. MessageMenu.vue adds them here, not msg-menu.mjs: the shortcuts and
+ * the palette never offer them, and this file stays off the first
+ * download (ci_home_gzip_kb).
  *
- * @param {'close' | 'discard'} act
- * @param {boolean} [bulk]
- * @returns {string}
+ * @template {{ id: string }} T
+ * @param {T[]} items msgMenuItems(...)
+ * @param {{ paused: boolean, allowed: boolean } | undefined} pause
+ * @returns {(T | ReturnType<typeof freeMenuItems>[number] | ReturnType<typeof closeMenuItems>[number])[]}
  */
-export function closeDoneKey(act, bulk = false) {
-  if (bulk) return act === 'discard' ? 'topic_select.bulk.discarded' : 'topic_select.bulk.closed'
-  return act === 'discard' ? 'topic.free.discarded' : 'topic.free.closed'
+export function withFreeItems(items, pause) {
+  const at = items.findIndex((it) => it.id === 'topic-pause' || it.id === 'topic-resume')
+  if (!pause || at < 0) return items
+  return [...items.slice(0, at + 1), ...freeMenuItems(pause.paused, pause.allowed), ...closeMenuItems(pause.allowed), ...items.slice(at + 1)]
 }

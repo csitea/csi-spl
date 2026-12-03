@@ -23,6 +23,15 @@ case "$ORC" in
 esac
 [ -x "$ORC/run" ] || { say "FATAL $ORC/run not found or not executable"; exit 2; }
 
+# spec 166 row B10 (SPL-7147): first the work windows of this box's lanes - a
+# lane whose class is held is closed (handoff kept), one whose window opened is
+# restored - so the rotation below never rotates a lane its window closes. Its
+# own lock: a slow restore makes the next minute's tick skip, not wait.
+( cd "$ORC" && env SPOOL_ROOT="${SPOOL_ROOT:-/var/spool-hub}" DRY_RUN="${LANE_ROTATE_CRON_DRY_RUN:-0}" ./run -a do_spl_work_window_lanes 2>&1 ) |
+  grep -vE '^\[?(INFO|DEBUG)' | grep . || true
+wrc="${PIPESTATUS[0]}"
+[ "$wrc" = 0 ] || say "FAIL work-window tick rc=$wrc (the rotation still runs)"
+
 ( cd "$ORC" && env SPOOL_ROOT="${SPOOL_ROOT:-/var/spool-hub}" DRY_RUN="${LANE_ROTATE_CRON_DRY_RUN:-0}" ROTATE_CMD=auto ./run -a do_spl_lane_rotate 2>&1 ) |
   grep -vE '^\[?(INFO|DEBUG)' | grep . || true
 rc="${PIPESTATUS[0]}"

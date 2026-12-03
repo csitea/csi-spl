@@ -196,17 +196,18 @@
 # @description         in their queue order. A failed or too-old read places as
 # @description         before, one WARN. Work groups feed no waiting row of a
 # @description         paused topic (spl_spawn_group_feed).
-# @description      REFACTOR WORKDAY HOLD (spec 166 row B9, owner HUM-10 t1
-# @description         e4b7878a msgs 2a349537 and 7f37902a): while
-# @description         do_spl_refactor_hold says held (default Mon-Fri 08:00 to
-# @description         20:00 Europe/Berlin) every queued Class: refactor row
-# @description         HOLDS in place, never declined: the rows behind it are
-# @description         placed; its .place.wait line and one "hold reason=..."
-# @description         line a tick say why (spl_spawn_place_refactor_hold).
-# @description         Each live refactor lane gets one pause note and, when
-# @description         the hold ends, one resume note; its session stays up
-# @description         (spl_refactor_hold_lanes). The hourly refactor supply
-# @description         blocker is silent inside the hold.
+# @description      WORK WINDOWS (spec 166 rows B9 and B10, SPL-7147; owner
+# @description         HUM-10 t1 e4b7878a and b15f4059): every queued row
+# @description         whose class do_spl_work_windows says is held now
+# @description         (cnf env.rhythm.work_windows, default refactor and perf
+# @description         Mon-Fri 08:00 to 20:00 Europe/Berlin, bug never) HOLDS
+# @description         in place, never declined: the rows behind it are
+# @description         placed; its .place.wait line names the window and its
+# @description         open edge, one "hold reason=..." line a tick per class
+# @description         (spl_spawn_place_work_window_hold). The running lanes
+# @description         of a held class are closed and restored on their own
+# @description         box (do_spl_work_window_lanes). The hourly refactor
+# @description         supply blocker is silent while refactor is held.
 # @description      CATEGORY (spec 143 4.4, SPL-2790): before a launch (4a) the
 # @description         brief's "Kind:" and "Category: <path>" are recorded on
 # @description         the request (fleet_asks work_kind, category_path) for
@@ -282,7 +283,6 @@
 # @param SPAWN_PLACE_WINDOWS_CMD SPAWN_PLACE_PICK_CMD SPAWN_PLACE_LAUNCH_CMD (optional, tests) - print the window count / the box pick / run the launch
 # @param SPAWN_SHARE_SUPPLY_MIN (optional) - minutes between two supply blockers of one class, default 60
 # @param SPAWN_SUPPLY_LEAD_MIN (optional) - minutes before the night the supply lead asks for its refactor rows, default 120; 0 = no lead
-# @param REFACTOR_HOLD_SCAN_MIN (optional) - minutes between two reads of the live refactor lanes while the refactor workday hold is on, default 5
 # @param SPAWN_SHARE_DISPATCH (optional) - the dispatch lease holder <ID>@<box>; default the lease file <spool root>/dispatch/lease
 # @param SPAWN_SHARE_LANES_CMD (optional, tests) - as do_spl_spawn_share
 # @param SPAWN_PLACE_LOAD_CMD (optional, tests) - prints the lane map's JSON ({load: [...]}) the per-box agy state reads the live boxes and their CLIs from, instead of do_spl_lane_map
@@ -300,8 +300,8 @@ declare -F spl_spawn_group_feed >/dev/null ||
   source "$(dirname "${BASH_SOURCE[0]}")/spl-spawn-group-put.func.sh"
 declare -F spl_spawn_place_after_hold >/dev/null ||
   source "$(dirname "${BASH_SOURCE[0]}")/spl-spawn-after.func.sh"
-declare -F spl_spawn_place_refactor_hold >/dev/null ||
-  source "$(dirname "${BASH_SOURCE[0]}")/spl-refactor-hold.func.sh"
+declare -F spl_spawn_place_work_window_hold >/dev/null ||
+  source "$(dirname "${BASH_SOURCE[0]}")/spl-work-windows.func.sh"
 
 do_spl_spawn_place() {
   spl_asks_init || return 1
@@ -321,14 +321,13 @@ do_spl_spawn_place() {
 # 1-8. One tick under the lock, as the holder HOLDER.
 spl_spawn_place_tick() {  # HOLDER
   local holder="$1" rows head why
-  spl_refactor_hold_state
+  spl_ww_state
   spl_spawn_group_feed "$holder"
   rows="$(spl_spawn_q_rows)" || { do_log "WARN the hub did not answer: nothing placed this tick"; return 0; }
   if spl_spawn_place_stalled "$holder" "$rows"; then
     rows="$(spl_spawn_q_rows)" || return 0
   fi
   spl_spawn_place_supply "$holder" "$rows"
-  spl_refactor_hold_lanes "$holder"
   rows="$(spl_spawn_place_mark "$rows")"
   spl_spawn_place_seat_alarm "$holder" "$rows"
   spl_spawn_after_alarm "$holder" "$rows"
@@ -338,7 +337,7 @@ spl_spawn_place_tick() {  # HOLDER
     return 0
   fi
   rows="$(spl_spawn_place_paused_hold "$rows")"
-  rows="$(spl_spawn_place_refactor_hold "$rows")"
+  rows="$(spl_spawn_place_work_window_hold "$rows")"
   rows="$(spl_spawn_place_agy_hold "$rows")"
   rows="$(spl_spawn_place_away_hold "$rows")"
   rows="$(spl_spawn_place_pin_hold "$rows")"
@@ -438,8 +437,8 @@ spl_spawn_place_supply() {  # HOLDER ROWS
     if [[ "$c" == refactor ]] && night="$(spl_spawn_place_supply_lead "$d")"; then
       spl_spawn_place_supply_lead_send "$1" "$2" "$share" "$night" && continue
     fi
-    # spec 166 row B9: no hourly ask for rows the refactor hold would hold
-    [[ "$c" == refactor ]] && spl_refactor_hold_held && continue
+    # spec 166 rows B9 and B10: no hourly ask for rows the work window would hold
+    [[ "$c" == refactor ]] && spl_ww_held refactor && continue
     line="$(jq -r --arg c "$c" --slurpfile rows <(printf '%s' "$rows") '
       def cls: (.class // "") | if . == "" or . == "ci" then "bug" else . end;
       .by[$c] as $b | (.h24.by[$c].lo // $b.lo) as $lo
@@ -488,7 +487,7 @@ spl_spawn_place_supply_lead_send() {  # HOLDER ROWS SHARE NIGHT
   [[ -n "$line" ]] || return 1
   to="$(spl_spawn_place_dispatch)"
   [[ -n "$to" ]] || { do_log "WARN supply lead: the night of $4 starts within ${SPAWN_SUPPLY_LEAD_MIN:-120} min, $line, and nobody holds the dispatch lease: not told"; return 0; }
-  spl_spawn_q_send "$1" "$to" note spawn-share "**SPAWN SUPPLY LEAD: the night of $4 starts within ${SPAWN_SUPPLY_LEAD_MIN:-120} min (do_spl_rhythm_phase) and $line.** Request the next refactor rows now (a round's planner runs by day, its rows at night: rounds-rulebook.md 1.4) and queue them with \`SPAWN_CLASS=refactor ./run -a do_spl_spawn_enqueue\`, so they are ready when the night starts.$(spl_refactor_hold_held && printf ' Until %02d:00 they wait in the queue (%s).' "$SPL_RHOLD_END" "$SPL_RHOLD_LABEL") The night bands: spec 166 section 3.1; the report: \`./run -a do_spl_spawn_share\`." || return 1
+  spl_spawn_q_send "$1" "$to" note spawn-share "**SPAWN SUPPLY LEAD: the night of $4 starts within ${SPAWN_SUPPLY_LEAD_MIN:-120} min (do_spl_rhythm_phase) and $line.** Request the next refactor rows now (a round's planner runs by day, its rows at night: rounds-rulebook.md 1.4) and queue them with \`SPAWN_CLASS=refactor ./run -a do_spl_spawn_enqueue\`, so they are ready when the night starts.$(spl_ww_held refactor && printf ' Until %s they wait in the queue (%s).' "$(spl_ww_when "$(spl_ww_next_edge refactor "$SPL_WW_NOW")")" "$(spl_ww_label refactor)") The night bands: spec 166 section 3.1; the report: \`./run -a do_spl_spawn_share\`." || return 1
   touch "$d/.share.refactor.last"
   printf '%s\n' "$4" >"$d/.share.refactor.lead"
   do_log "OK supply lead: the night of $4, $line; $to told"

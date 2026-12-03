@@ -86,6 +86,8 @@ declare -F _lc_foot >/dev/null ||
   source "$(dirname "${BASH_SOURCE[0]}")/spl-agent-login-check.func.sh"
 declare -F spl_wd_self_update >/dev/null ||
   source "$(dirname "${BASH_SOURCE[0]}")/spl-wd-self-update.func.sh"
+declare -F spl_work_window_lane_why >/dev/null ||
+  source "$(dirname "${BASH_SOURCE[0]}")/spl-work-windows.func.sh"
 declare -F spl_wd_orch_outcome >/dev/null ||
   source "$(dirname "${BASH_SOURCE[0]}")/spl-wd-orch-outcome.func.sh"
 
@@ -1075,6 +1077,9 @@ spl_wd_skip() {
       echo "rotation: rotate.hold names it"; return 0
     fi
   fi
+  # closed by its work window (spec 166 B10): no situation, takeover or
+  # restart until do_spl_work_window_lanes restores it at the open edge
+  r="$(spl_work_window_lane_why "$id")" && { echo "work window: $r"; return 0; }
   r="$(spl_wd_rotating "$id" "$now")"
   if [[ -n "$r" ]]; then echo "rotation: $r"; return 0; fi
   age="$(cat "$ctx/proc_age" 2>/dev/null || true)"

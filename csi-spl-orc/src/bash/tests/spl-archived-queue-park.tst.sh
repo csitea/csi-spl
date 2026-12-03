@@ -172,7 +172,7 @@ on() {  # <machine> <code> [env...]
     ARCHIVED_PARK_SEND="$T/bin/send" SEND_LOG="$T/send.log" SPAWN_PLACE_BRIEF_DIR="$T/briefs" ARCH_DIR="$T" \
     SPAWN_PLACE_ARCHIVED_CMD="$T/bin/archived" SPAWN_PLACE_PAUSED_CMD="$T/bin/live" LI_HUB_STATUS_CMD="$T/bin/istatus" \
     LANE_PANES_CMD="$T/bin/panes" ARCHIVED_SEATS_DESKS_CMD="$T/bin/desks" ARCHIVED_PARK_STATE_DIR="$T/state/$m" \
-    ARCHIVED_PARK_FROM=c-001 SPOOL_AGENT_ID= REFACTOR_HOLD_FORCE=open SPOOL_WORKSPACE_REPOS_MAP="$T/ws-map.tsv" \
+    ARCHIVED_PARK_FROM=c-001 SPOOL_AGENT_ID= WORK_WINDOW_FORCE=open SPOOL_WORKSPACE_REPOS_MAP="$T/ws-map.tsv" \
     PROJ_PATH="$PROJ_ROOT" APP_PATH="$T" "$@" bash -c '
     set -uo pipefail
     do_log() { echo "$*"; }

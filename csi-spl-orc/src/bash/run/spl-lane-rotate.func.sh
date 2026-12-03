@@ -75,8 +75,8 @@
 #------------------------------------------------------------------------------
 declare -F spl_rotate_conf >/dev/null ||
   source "$(dirname "${BASH_SOURCE[0]}")/spl-rotate-lib.func.sh"
-declare -F spl_refactor_hold_seed_line >/dev/null ||
-  source "$(dirname "${BASH_SOURCE[0]}")/spl-refactor-hold.func.sh"
+declare -F spl_work_window_seed_line >/dev/null ||
+  source "$(dirname "${BASH_SOURCE[0]}")/spl-work-windows.func.sh"
 
 do_spl_lane_rotate() {
   spl_rotate_conf || return 1
@@ -174,6 +174,8 @@ spl_lane_rotate_consider() {
   # a human hold (do_spl_wd_hold): hands off, before any quiesce or kill (SPL-2431)
   why="$(spl_rotate_human_hold "$id")"
   [[ -z "$why" ]] || { spl_lane_rotate_say "$id" "SKIP $why"; return 0; }
+  # its work window closed it (spec 166 B10): no rotation until it is restored
+  why="$(spl_work_window_lane_why "$id")" && { spl_lane_rotate_say "$id" "SKIP $why"; return 0; }
   if spl_lane_rotate_ctx_open "$id"; then
     spl_lane_rotate_paused "$id" && return 0
     (( LR_SLOTS > 0 )) || { spl_lane_rotate_say "$id" "DEFER resume: cap $ROTATE_LANE_CAP"; return 0; }
@@ -1059,7 +1061,7 @@ You are the new $id@$ROTATE_BOX session: same id, same inbox, same worktree and 
 ACK-COMMAND: $ack
    Without the ack within $((ROTATE_ACK_TIMEOUT / 60)) min you are closed and the previous session keeps the task.
 EOF
-  spl_refactor_hold_seed_line "$id" "$brief" >>"$out"  # spec 166 B9: a refactor lane starts paused inside the hold, before step 4
+  spl_work_window_seed_line "$id" "$brief" >>"$out"  # spec 166 B10: a session started inside its class's hold says so, before step 4
   declare -F spl_paused_topic_seed_line >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/spl-paused-seats-free.func.sh"
   spl_paused_topic_seed_line "$id" "$brief" >>"$out"  # SPL-7068 Fix 4: lane-side backstop if the topic paused
   cat >> "$out" <<EOF

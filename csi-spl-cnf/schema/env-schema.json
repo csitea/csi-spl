@@ -143,20 +143,46 @@
           "default": {
             "night_end": 7,
             "night_start": 20,
-            "refactor_workday_hold": {
-              "days": [
-                1,
-                2,
-                3,
-                4,
-                5
-              ],
-              "enabled": true,
-              "end": 20,
-              "start": 8
-            },
             "reflection_discussion": null,
             "timezone": "Europe/Berlin",
+            "work_windows": {
+              "bug": {
+                "days": [
+                  1,
+                  2,
+                  3,
+                  4,
+                  5
+                ],
+                "enabled": false,
+                "end": 20,
+                "start": 8
+              },
+              "perf": {
+                "days": [
+                  1,
+                  2,
+                  3,
+                  4,
+                  5
+                ],
+                "enabled": true,
+                "end": 20,
+                "start": 8
+              },
+              "refactor": {
+                "days": [
+                  1,
+                  2,
+                  3,
+                  4,
+                  5
+                ],
+                "enabled": true,
+                "end": 20,
+                "start": 8
+              }
+            },
             "zombie_idle_days": 7,
             "zombie_max": 500
           },
@@ -424,20 +450,46 @@
           "default": {
             "night_end": 7,
             "night_start": 20,
-            "refactor_workday_hold": {
-              "days": [
-                1,
-                2,
-                3,
-                4,
-                5
-              ],
-              "enabled": true,
-              "end": 20,
-              "start": 8
-            },
             "reflection_discussion": null,
             "timezone": "Europe/Berlin",
+            "work_windows": {
+              "bug": {
+                "days": [
+                  1,
+                  2,
+                  3,
+                  4,
+                  5
+                ],
+                "enabled": false,
+                "end": 20,
+                "start": 8
+              },
+              "perf": {
+                "days": [
+                  1,
+                  2,
+                  3,
+                  4,
+                  5
+                ],
+                "enabled": true,
+                "end": 20,
+                "start": 8
+              },
+              "refactor": {
+                "days": [
+                  1,
+                  2,
+                  3,
+                  4,
+                  5
+                ],
+                "enabled": true,
+                "end": 20,
+                "start": 8
+              }
+            },
             "zombie_idle_days": 7,
             "zombie_max": 500
           },
@@ -544,48 +596,6 @@
       "title": "KindRow",
       "type": "object"
     },
-    "RefactorWorkdayHold": {
-      "description": "spec 166 row B9 (owner HUM-10, t1 e4b7878a msgs 2a349537 and\n7f37902a): on days (ISO, 1 = Monday .. 7 = Sunday) from start:00 up to\nend:00 in env.rhythm.timezone the placer places no Class: refactor row\nand pauses the live refactor lanes (do_spl_refactor_hold). On by\ndefault: Monday to Friday, 08 to 20.",
-      "properties": {
-        "days": {
-          "default": [
-            1,
-            2,
-            3,
-            4,
-            5
-          ],
-          "items": {
-            "maximum": 7,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "title": "Days",
-          "type": "array"
-        },
-        "enabled": {
-          "default": true,
-          "title": "Enabled",
-          "type": "boolean"
-        },
-        "end": {
-          "default": 20,
-          "maximum": 23,
-          "minimum": 0,
-          "title": "End",
-          "type": "integer"
-        },
-        "start": {
-          "default": 8,
-          "maximum": 23,
-          "minimum": 0,
-          "title": "Start",
-          "type": "integer"
-        }
-      },
-      "title": "RefactorWorkdayHold",
-      "type": "object"
-    },
     "Rhythm": {
       "description": "spec 166 row B1: day and night for do_spl_rhythm_phase (night is\nnight_start:00 up to night_end:00 in timezone), and the zombie sweep's\nlimits (section 3.2), and the live topic the nightly reflection lane's\nbrief names (row B8, SPL-5646): a uuid, or absent (the action then stops\nwith one FATAL line).",
       "properties": {
@@ -603,26 +613,6 @@
           "title": "Night Start",
           "type": "integer"
         },
-        "refactor_workday_hold": {
-          "allOf": [
-            {
-              "$ref": "#/definitions/RefactorWorkdayHold"
-            }
-          ],
-          "default": {
-            "days": [
-              1,
-              2,
-              3,
-              4,
-              5
-            ],
-            "enabled": true,
-            "end": 20,
-            "start": 8
-          },
-          "title": "Refactor Workday Hold"
-        },
         "reflection_discussion": {
           "anyOf": [
             {
@@ -639,6 +629,18 @@
           "default": "Europe/Berlin",
           "title": "Timezone",
           "type": "string"
+        },
+        "work_windows": {
+          "additionalProperties": {
+            "$ref": "#/definitions/WorkWindow"
+          },
+          "patternProperties": {
+            "^[a-z][a-z0-9_-]*$": {
+              "$ref": "#/definitions/WorkWindow"
+            }
+          },
+          "title": "Work Windows",
+          "type": "object"
         },
         "zombie_idle_days": {
           "default": 7,
@@ -683,6 +685,48 @@
         "terraform_version"
       ],
       "title": "Versions",
+      "type": "object"
+    },
+    "WorkWindow": {
+      "description": "spec 166 rows B9 and B10 (SPL-7147): the HOLD window of one class of\nwork: on days (ISO, 1 = Monday .. 7 = Sunday) from start:00 up to end:00\nin env.rhythm.timezone its queued rows stay queued and its running lanes\nare closed, then restored at end:00 (do_spl_work_windows,\ndo_spl_work_window_lanes). enabled: false = never held.",
+      "properties": {
+        "days": {
+          "default": [
+            1,
+            2,
+            3,
+            4,
+            5
+          ],
+          "items": {
+            "maximum": 7,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "title": "Days",
+          "type": "array"
+        },
+        "enabled": {
+          "default": true,
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "end": {
+          "default": 20,
+          "maximum": 23,
+          "minimum": 0,
+          "title": "End",
+          "type": "integer"
+        },
+        "start": {
+          "default": 8,
+          "maximum": 23,
+          "minimum": 0,
+          "title": "Start",
+          "type": "integer"
+        }
+      },
+      "title": "WorkWindow",
       "type": "object"
     }
   },

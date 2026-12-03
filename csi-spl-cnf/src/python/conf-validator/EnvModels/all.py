@@ -1,8 +1,8 @@
 # csi-spl ::: all.env.yaml, the settings shared by every env (deep-merged
 # UNDER <env>.env.yaml by do_spl_merged_cnf). It holds THE domain and the hub
 # env-var names; everything env-specific is in <env>.env.yaml.
-from typing import Any, List, Literal, Optional
-from pydantic import BaseModel, conint, constr, root_validator
+from typing import Any, Dict, List, Literal, Optional
+from pydantic import BaseModel, Field, conint, constr, root_validator, validator
 from pydantic_yaml import YamlModel
 
 from .agent_split import Box
@@ -33,12 +33,12 @@ class I18n(BaseModel):
         return values
 
 
-class RefactorWorkdayHold(BaseModel):
-    """spec 166 row B9 (owner HUM-10, t1 e4b7878a msgs 2a349537 and
-    7f37902a): on days (ISO, 1 = Monday .. 7 = Sunday) from start:00 up to
-    end:00 in env.rhythm.timezone the placer places no Class: refactor row
-    and pauses the live refactor lanes (do_spl_refactor_hold). On by
-    default: Monday to Friday, 08 to 20."""
+class WorkWindow(BaseModel):
+    """spec 166 rows B9 and B10 (SPL-7147): the HOLD window of one class of
+    work: on days (ISO, 1 = Monday .. 7 = Sunday) from start:00 up to end:00
+    in env.rhythm.timezone its queued rows stay queued and its running lanes
+    are closed, then restored at end:00 (do_spl_work_windows,
+    do_spl_work_window_lanes). enabled: false = never held."""
 
     enabled: bool = True
     start: conint(ge=0, le=23) = 8
@@ -49,11 +49,19 @@ class RefactorWorkdayHold(BaseModel):
     def start_before_end(cls, values):
         if values["start"] >= values["end"]:
             raise ValueError(
-                f"refactor_workday_hold start {values['start']} must be before end {values['end']}"
+                f"work_windows start {values['start']} must be before end {values['end']}"
             )
         if not values["days"]:
-            raise ValueError("refactor_workday_hold days must name at least one day")
+            raise ValueError("work_windows days must name at least one day")
         return values
+
+
+def _default_work_windows():
+    return {
+        "refactor": WorkWindow(),
+        "perf": WorkWindow(),
+        "bug": WorkWindow(enabled=False),
+    }
 
 
 class Rhythm(BaseModel):
@@ -71,7 +79,18 @@ class Rhythm(BaseModel):
     reflection_discussion: Optional[
         constr(regex=r"^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
     ] = None
-    refactor_workday_hold: RefactorWorkdayHold = RefactorWorkdayHold()
+    work_windows: Dict[constr(regex=r"^[a-z][a-z0-9_-]*$"), WorkWindow] = Field(
+        default_factory=_default_work_windows
+    )
+
+    @validator("work_windows")
+    def bug_is_never_held(cls, v):
+        # owner HUM-10, t1 b15f4059: "the bug fixes must run constantly"
+        if "bug" in v and v["bug"].enabled:
+            raise ValueError(
+                "work_windows.bug must not hold bug fixes (enabled: false)"
+            )
+        return v
 
 
 class Env(YamlModel):

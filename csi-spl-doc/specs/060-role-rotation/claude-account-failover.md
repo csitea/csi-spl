@@ -169,6 +169,18 @@ any answer but ok puts every file back from its `.bak` and exits 1.
 `CRED_VENDOR=claude CRED_SLOT=2` of it with no box, which runs the sync of
 this section unchanged. Test: `csi-spl-orc/src/bash/tests/spl-agent-cred-sync.tst.sh`.
 
+**An owner's go replaces a main login's account: `CRED_REPLACE_ACCOUNT`**
+(SPL-7116, owner HUM-10 t1 f6cd98ad msg 4b6e759e: one box's main claude
+login replaced with another box's account). With `CRED_REPLACE_ACCOUNT=<owner msg id>` (a
+lowercase UUID, else FATAL, exit 1, nothing copied) a claude main target of
+another known account label is replaced, even when the source token expires
+earlier: the owner asked for the account, not the newer token. Two INFO lines
+say so: the msg id with the old and the new label, and the earlier expiry.
+A target credential whose account is unknown stays refused. Every other guard
+holds: temp + `mv` as the agent user, mode 600, the `.bak-cred-<UTC>` copy,
+and the `claude -p` proof that puts both files back when it fails. Without
+the variable the refusal is unchanged (exit 2).
+
 ### 4.4 New seats and rotations start under the backup
 
 - **spawn**: when `login-mode` says `backup`, a claude spawn gets
@@ -285,5 +297,6 @@ What the build changed from the design:
 | 0.3 | 2026-11-16 | built, default-off (holder GO msg d8c3c9e7): section 8, the login-mode line format, `max_copy_age_s` dropped |
 | 0.4 | 2026-11-25 | section 4.3: `do_spl_agent_cred_sync`, the box-to-box login copy of any vendor; the login2 sync is its wrapper (SPL-6487) |
 | 0.5 | 2026-11-25 | section 4.3: R7 a-546 W1-W2: unreadable expiry, unreadable target and an unknown main label refused |
+| 0.6 | 2026-12-03 | section 4.3: `CRED_REPLACE_ACCOUNT=<owner msg id>` replaces a claude main login of another account (SPL-7116) |
 
 <!-- last-edit: 2026-11-16T10:30:00Z — c-560 SPL-5695 -->

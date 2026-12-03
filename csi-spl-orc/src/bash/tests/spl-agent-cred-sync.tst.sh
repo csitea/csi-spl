@@ -23,9 +23,15 @@
 #      REFUSED, exit 2 (its label is unknown), even when the source is newer
 #  12. (R7 N5) a claude proof failure puts back the credential and the
 #      .claude.json; a copy that fails at file 2 puts file 1 back
+#  13. (SPL-7116) CRED_REPLACE_ACCOUNT=<owner msg id>: absent -> the main
+#      refusal byte for byte; not a lowercase UUID -> FATAL, exit 1, nothing
+#      copied; set on a labelled main target -> replaced though older (INFO
+#      lines name the id and both labels), 600, .bak-cred kept; set and the
+#      proof fails -> both files put back; set on an unlabelled target ->
+#      REFUSED, exit 2; DRY_RUN=1 plans only
 #   9. do_spl_agent_login2_sync is the wrapper: CRED_* boxes in the caller's
 #      env do not reach it; no cron row runs do_spl_agent_cred_sync (owner N)
-#   CONTROL (red): cases 1, 2, 3, 4, 5, 10 and 11 each FAIL on a copy of the action with
+#   CONTROL (red): cases 1, 2, 3, 4, 5, 10, 11 and 13 each FAIL on a copy of the action with
 #   that guard taken out
 #------------------------------------------------------------------------------
 set -uo pipefail
@@ -99,6 +105,48 @@ c11_noacct() { local r="$1" out rc
   [[ $rc == 2 && "$out" == *"REFUSED the target's main login names no account"* ]] && grep -q 1800000000000 "$PH/.claude/.credentials.json" &&
     [[ ! -e "$PH/.claude.json" ]] || { echo "  rc=$rc out=$out"; return 1; }
 }
+GO=4b6e759e-0000-4000-8000-00000000c129
+c13_fix() { reset; mkclaude "$HH" .claude 1861920000000 uuid-a .claude.json; mkclaude "$PH" .claude 1893456000000 uuid-b .claude.json
+  cp -p "$PH/.claude/.credentials.json" "$T/c13c"; cp -p "$PH/.claude.json" "$T/c13j"; }
+c13_kept() { cmp -s "$T/c13c" "$PH/.claude/.credentials.json" && cmp -s "$T/c13j" "$PH/.claude.json"; }
+c13_absent() { local r="$1" out rc
+  c13_fix; out="$($r CRED_VENDOR=claude CRED_SRC_BOX=box-a CRED_DST_BOX=box-b DRY_RUN=0)"; rc=$?; ALL+="$out"
+  [[ $rc == 2 ]] && grep -qxF "cred-sync[claude main box-a -> box-b]: REFUSED the target's main login is another account ($(lab uuid-b), the source $(lab uuid-a)): a main login is never written with another label" <<<"$out" &&
+    c13_kept && [[ ! -s "$PLOG" ]] || { echo "  rc=$rc out=$out"; return 1; }
+}
+c13_bad() { local r="$1" out rc v
+  for v in yes "${GO^^}" "$GO " "x$GO"; do
+    c13_fix; out="$($r CRED_VENDOR=claude CRED_SRC_BOX=box-a CRED_DST_BOX=box-b DRY_RUN=0 CRED_REPLACE_ACCOUNT="$v")"; rc=$?; ALL+="$out"
+    [[ $rc == 1 && "$out" == *"FATAL CRED_REPLACE_ACCOUNT must be the owner's msg id, a lowercase UUID: nothing copied"* ]] && c13_kept && [[ ! -s "$PLOG" ]] ||
+      { echo "  '$v' rc=$rc out=$out"; return 1; }
+  done
+}
+c13_swap() { local r="$1" out rc
+  c13_fix; out="$($r CRED_VENDOR=claude CRED_SRC_BOX=box-a CRED_DST_BOX=box-b DRY_RUN=0 CRED_REPLACE_ACCOUNT="$GO")"; rc=$?; ALL+="$out"
+  [[ $rc == 0 ]] && cmp -s "$HH/.claude/.credentials.json" "$PH/.claude/.credentials.json" &&
+    [[ "$(jq -c '[.oauthAccount.accountUuid, (keys | length)]' "$PH/.claude.json")" == '["uuid-a",3]' ]] &&
+    [[ "$(stat -c %a "$PH/.claude/.credentials.json" "$PH/.claude.json" | tr '\n' ' ')" == "600 600 " ]] &&
+    cmp -s "$T/c13c" "$PH"/.claude/.credentials.json.bak-cred-* && cmp -s "$T/c13j" "$PH"/.claude.json.bak-cred-* &&
+    [[ "$out" == *"INFO the owner's go $GO replaces the main login's account $(lab uuid-b) with $(lab uuid-a)"* &&
+       "$out" == *"INFO the source token expires earlier"*"replaced anyway, the owner asked for the account"* &&
+       "$out" == *"replaced the account $(lab uuid-b) with $(lab uuid-a) on the owner's go"*"; the claude -p proof is ok"* &&
+       "$(cat "$PLOG")" == "box-b||$P1 --model haiku" ]] || { echo "  rc=$rc out=$out probe=$(cat "$PLOG")"; return 1; }
+}
+c13_rollback() { local r="$1" out rc
+  c13_fix; out="$($r CRED_VENDOR=claude CRED_SRC_BOX=box-a CRED_DST_BOX=box-b DRY_RUN=0 CRED_REPLACE_ACCOUNT="$GO" FAKE_PROOF_OUT='please run /login')"; rc=$?; ALL+="$out"
+  [[ $rc == 1 && "$out" == *"FAILED the claude -p proof on the target (expired)"*"(restored restored)"* ]] && c13_kept || { echo "  rc=$rc out=$out"; return 1; }
+}
+c13_unknown() { local r="$1" out rc
+  c13_fix; rm "$PH/.claude.json"
+  out="$($r CRED_VENDOR=claude CRED_SRC_BOX=box-a CRED_DST_BOX=box-b DRY_RUN=0 CRED_REPLACE_ACCOUNT="$GO")"; rc=$?; ALL+="$out"
+  [[ $rc == 2 && "$out" == *"REFUSED the target's main login names no account"* ]] && cmp -s "$T/c13c" "$PH/.claude/.credentials.json" &&
+    [[ ! -e "$PH/.claude.json" && ! -s "$PLOG" ]] || { echo "  rc=$rc out=$out"; return 1; }
+}
+c13_dry() { local r="$1" out rc
+  c13_fix; out="$($r CRED_VENDOR=claude CRED_SRC_BOX=box-a CRED_DST_BOX=box-b CRED_REPLACE_ACCOUNT="$GO")"; rc=$?; ALL+="$out"
+  [[ $rc == 0 && "$out" == *"PLAN replaced the account $(lab uuid-b) with $(lab uuid-a) on the owner's go"*"(DRY_RUN)"* ]] && c13_kept && [[ ! -s "$PLOG" ]] &&
+    ! ls "$PH"/.claude.json.bak-cred-* >/dev/null 2>&1 || { echo "  rc=$rc out=$out"; return 1; }
+}
 c5_quiet() { local all="$1"
   [[ -n "$all" && "$all" != *"$SECRET"* && "$all" != *"$T"* && "$all" != *uuid-* && "$all" != *antigravity* && "$all" != *credentials* ]] ||
     { echo "  leaked: $all"; return 1; }
@@ -154,6 +202,13 @@ out="$(run CRED_VENDOR=agy CRED_SRC_BOX=box-a CRED_DST_BOX=box-b DRY_RUN=0)"; rc
 [[ $rc == 1 && "$out" == *"FAILED the copy of file 2"*"(restored kept)"* ]] && grep -q 2029 "$PH/$AT" && grep -q 2029 "$PH/$AS" && [[ ! -s "$PLOG" ]] &&
   pass "12. a copy that fails at file 2: file 1 put back, no proof" || fail "12b. rc=$rc $out"
 
+chk c13_absent run && pass "13. claude main, another account, no CRED_REPLACE_ACCOUNT: the refusal byte for byte, exit 2" || fail "13a. $(cat "$T/msg")"
+chk c13_bad run && pass "13. CRED_REPLACE_ACCOUNT not a lowercase UUID: FATAL, exit 1, nothing copied" || fail "13b. $(cat "$T/msg")"
+chk c13_swap run && pass "13. CRED_REPLACE_ACCOUNT on a labelled main target: replaced though older, INFO id + labels, 600, .bak-cred kept" || fail "13c. $(cat "$T/msg")"
+chk c13_rollback run && pass "13. CRED_REPLACE_ACCOUNT and a failed proof: the credential and the .claude.json put back, exit 1" || fail "13d. $(cat "$T/msg")"
+chk c13_unknown run && pass "13. CRED_REPLACE_ACCOUNT on an unlabelled main target: REFUSED, exit 2" || fail "13e. $(cat "$T/msg")"
+chk c13_dry run && pass "13. CRED_REPLACE_ACCOUNT with DRY_RUN=1: plans the replace, changes nothing" || fail "13f. $(cat "$T/msg")"
+
 chk c5_quiet "$ALL" && pass "5. every output: sha prefixes and labels only, no token, path or account id" || fail "5. $(cat "$T/msg")"
 
 # ---- red controls: a copy of the orc tree whose action lost one guard
@@ -168,6 +223,12 @@ C2="$(broken newer 's/((CS_SEXP > CS_DEXP))/true/')"
 C3="$(broken missing 's/\[\[ "\$sst" =~ \^\[0-9a-f\]{12}\\ \[0-9\]+\$ \]\] ||/true ||/')"
 C4="$(broken restore 's/^_cs_restore() {/_cs_restore() { echo skipped; return; /')"
 C5="$(broken quiet 's/^_cs_say() { echo /_cs_say() { _cs_at "$CS_SRC" fget "${CS_SFILES[0]}" 2>\/dev\/null; echo /')"
+C13A="$(broken swapall 's/-z "\${CS_REPLACE:-}"/-z "x"/')"
+C13B="$(broken uuid 's/\[\[ -z "\$CS_REPLACE" || /[[ -n x || /')"
+C13C="$(broken unlabelled 's/\[\[ "\$CS_DLAB" != none \]\] && swap=1/[[ -n "$CS_REPLACE" ]] \&\& swap=1/')"
+rc13a() { IN_ORC_RUN="spl-agent-cred-sync spl-agent-login2-sync" runner "$C13A" "$@"; }
+rc13b() { IN_ORC_RUN="spl-agent-cred-sync spl-agent-login2-sync" runner "$C13B" "$@"; }
+rc13c() { IN_ORC_RUN="spl-agent-cred-sync spl-agent-login2-sync" runner "$C13C" "$@"; }
 rc1() { IN_ORC_RUN="spl-agent-cred-sync spl-agent-login2-sync" runner "$C1" "$@"; }
 rc10() { IN_ORC_RUN="spl-agent-cred-sync spl-agent-login2-sync" runner "$C10" "$@"; }
 rc11() { IN_ORC_RUN="spl-agent-cred-sync spl-agent-login2-sync" runner "$C11" "$@"; }
@@ -181,6 +242,10 @@ c3_missing rc3 >/dev/null && fail "CONTROL 3: the missing-source refusal taken o
 c4_proof rc4 >/dev/null && fail "CONTROL 4: the restore taken out, case 4 still passes" || pass "CONTROL 4: the restore taken out, case 4 FAILS"
 c10_expiry rc10 >/dev/null && fail "CONTROL 10: the source-expiry refusal taken out, case 10 still passes" || pass "CONTROL 10: the source-expiry refusal taken out, case 10 FAILS"
 c11_noacct rc11 >/dev/null && fail "CONTROL 11: the unknown-label refusal taken out, case 11 still passes" || pass "CONTROL 11: the unknown-label refusal taken out, case 11 FAILS"
+c13_absent rc13a >/dev/null && fail "CONTROL 13a: the owner-go check taken out, case 13a still passes" || pass "CONTROL 13a: the owner-go check taken out, case 13a FAILS"
+c13_bad rc13b >/dev/null && fail "CONTROL 13b: the UUID check taken out, case 13b still passes" || pass "CONTROL 13b: the UUID check taken out, case 13b FAILS"
+c13_unknown rc13c >/dev/null && fail "CONTROL 13e: the override lets an unlabelled target through, case 13e still passes" || pass "CONTROL 13e: the override lets an unlabelled target through, case 13e FAILS"
+c13_rollback rc4 >/dev/null && fail "CONTROL 13d: the restore taken out, case 13d still passes" || pass "CONTROL 13d: the restore taken out, case 13d FAILS"
 ALL=""; c1_newer rc5 >/dev/null
 c5_quiet "$ALL" >/dev/null && fail "CONTROL 5: a file printed, case 5 still passes" || pass "CONTROL 5: a file printed, case 5 FAILS"
 

@@ -20,6 +20,10 @@
 # @description   2. claude by account label (acct-<8 hex>): slot main is never
 # @description      written with another label (REFUSED, exit 2); slot 2 with
 # @description      another label is replaced at once (a stale account).
+# @description      CRED_REPLACE_ACCOUNT=<owner msg id> (SPL-7116, owner HUM-10
+# @description      t1 f6cd98ad msg 4b6e759e) replaces a main login of another
+# @description      known label, even with an older token; one unknown is still
+# @description      REFUSED. Guards 3 and 4 hold for it as for any copy.
 # @description   3. each file temp + mv as the agent user, mode 600, the old
 # @description      one kept as <file>.bak-cred-<UTC>.
 # @description   4. after the copy one headless prompt on the target box as the
@@ -33,6 +37,7 @@
 # @param CRED_SRC_BOX (optional) - the box tag the login is copied from; needed with CRED_DST_BOX
 # @param CRED_DST_BOX (optional) - the box tag the login is copied to
 # @param CRED_SLOT (optional) - the target's slot: main (default), or 2 for claude, its second config folder; the source is always its main login
+# @param CRED_REPLACE_ACCOUNT (optional) - the owner's msg id (a lowercase UUID) whose go replaces a main login of another known account label; not a lowercase UUID = FATAL, exit 1
 # @param CRED_AGENT_USER (optional) - default SPOOL_AGENT_USER (env, else box.env), else this user
 # @param DRY_RUN (optional) - 1 (default) or 0
 # @param CRED_SYNC_CNF (optional) - default <checkout>/<org>-<app>-cnf/<org>-<app>/all.env.yaml
@@ -42,6 +47,7 @@
 # @param CRED_SUDO (optional, tests) - the prefix that runs as the agent user here ("" = none)
 # @example CRED_VENDOR=agy CRED_SRC_BOX=<this box tag> CRED_DST_BOX=<peer tag> ./run -a do_spl_agent_cred_sync
 # @example CRED_VENDOR=claude CRED_SLOT=2 CRED_SRC_BOX=<peer tag> CRED_DST_BOX=<this box tag> DRY_RUN=0 ./run -a do_spl_agent_cred_sync
+# @example CRED_VENDOR=claude CRED_SRC_BOX=<peer tag> CRED_DST_BOX=<this box tag> CRED_REPLACE_ACCOUNT=<owner msg id> ./run -a do_spl_agent_cred_sync
 #------------------------------------------------------------------------------
 # _cs_deps: the login2 sync (its _l2_ helpers), sourced on the first call so
 # the ./run loader keeps this file lazy (spec 027, p8-01)
@@ -56,6 +62,9 @@ do_spl_agent_cred_sync() {
     _l2_sync; return
   fi
   [[ "$dry" == 0 || "$dry" == 1 ]] || { do_log "FATAL DRY_RUN must be 0 or 1, got: '$dry'"; return 1; }
+  CS_REPLACE="${CRED_REPLACE_ACCOUNT:-}"
+  [[ -z "$CS_REPLACE" || "$CS_REPLACE" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] ||
+    { do_log "FATAL CRED_REPLACE_ACCOUNT must be the owner's msg id, a lowercase UUID: nothing copied"; return 1; }
   CS_NAME="$vendor $slot ${CRED_SRC_BOX:-?} -> ${CRED_DST_BOX:-?}"
   _cs_cnf "$vendor" "$slot" || return 2
   _cs_boxes || return 2
@@ -159,15 +168,17 @@ _cs_read() {
 
 # Decide (guards 1 and 2), then copy and prove.
 _cs_sync() {
-  local what main=0 u
+  local what main=0 swap=0 u
   [[ "${CRED_SLOT:-main}" == main ]] && main=1
   _cs_read || return
   u="$(_l2_utc $((CS_SEXP * 1000)))"
   if ((main)) && [[ -n "$CS_SLAB" && "$CS_DLAB" != "$CS_SLAB" ]]; then
-    [[ "$CS_DLAB" != none ]] && { _cs_say "REFUSED the target's main login is another account ($CS_DLAB, the source $CS_SLAB): a main login is never written with another label"; return 2; }
-    [[ "${CS_DNEW[0]}" == 1 ]] || { _cs_say "REFUSED the target's main login names no account: its label is unknown, nothing copied"; return 2; }
+    [[ "$CS_DLAB" != none && -z "${CS_REPLACE:-}" ]] && { _cs_say "REFUSED the target's main login is another account ($CS_DLAB, the source $CS_SLAB): a main login is never written with another label"; return 2; }
+    [[ "$CS_DLAB" != none ]] && swap=1
+    ((swap)) || [[ "${CS_DNEW[0]}" == 1 ]] || { _cs_say "REFUSED the target's main login names no account: its label is unknown, nothing copied"; return 2; }
   fi
-  if ! ((main)) && [[ -n "$CS_SLAB" && "$CS_DLAB" != "$CS_SLAB" ]]; then what="replaced the stale account $CS_DLAB with $CS_SLAB"
+  if ((swap)); then _cs_swap_info; what="replaced the account $CS_DLAB with $CS_SLAB on the owner's go, expires $u"
+  elif ! ((main)) && [[ -n "$CS_SLAB" && "$CS_DLAB" != "$CS_SLAB" ]]; then what="replaced the stale account $CS_DLAB with $CS_SLAB"
   elif ((CS_SAME)); then _cs_say "up to date (${CS_SLAB:+$CS_SLAB, }${CS_SSHA[*]})"; return 0
   elif [[ "${CS_DNEW[0]}" == 1 ]]; then what="copied ${CS_SLAB:+$CS_SLAB }${CS_SSHA[*]}, expires $u"
   elif ((CS_DEXP <= 0)); then _cs_say "REFUSED the target's token names no expiry: newer cannot be told, nothing copied"; return 2
@@ -176,6 +187,13 @@ _cs_sync() {
   fi
   [[ "$CS_DRY" == 1 ]] && { _cs_say "PLAN $what, then the $CS_PROOF -p proof (DRY_RUN)"; return 0; }
   _cs_copy "$what"
+}
+
+# CRED_REPLACE_ACCOUNT: the owner's go named, and an older source token said.
+_cs_swap_info() {
+  _cs_say "INFO the owner's go $CS_REPLACE replaces the main login's account $CS_DLAB with $CS_SLAB"
+  ((CS_DEXP > 0 && CS_SEXP <= CS_DEXP)) || return 0
+  _cs_say "INFO the source token expires earlier ($(_l2_utc $((CS_SEXP * 1000))), the target $(_l2_utc $((CS_DEXP * 1000)))): replaced anyway, the owner asked for the account, not the newer token"
 }
 
 # Guard 3 and 4: every file over, then the proof on the target; not ok = restore.

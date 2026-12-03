@@ -19,6 +19,11 @@
 //   Control: on master bd84050ac there is no tree triangle; the one in that
 //   corner is the messages pane's, and a click blanks the tree AND the
 //   document, as does the remembered collapse: those checks FAIL.
+// 3 the fold shares the /docs tree's flag (R7 a-458 W1): spool.docs-tree-
+//   collapsed holds a JSON boolean (useDocsTreeCollapse), a reload keeps the
+//   fold, a fold here shows on /docs and back, and spool.pane-collapsed is
+//   never written. Control: on 217172dd7e the view wrote "1"/"0", so /docs
+//   read it as open, and the other way round: those checks FAIL.
 //
 //   node tests/e2e/qto-doc-sheet.test.mjs
 //   BASE_URL=<generated bundle> SHOT_DIR=<dir> node tests/e2e/qto-doc-sheet.test.mjs
@@ -180,6 +185,30 @@ try {
   }))
   ok('a messages collapse remembered from the channels view leaves the tree and the document on screen', r.open && g3.doc && g3.tree, g3)
   await r.p.close()
+
+  console.log('-- 3 the fold is the /docs tree\'s own flag (useDocsTreeCollapse): JSON boolean, both ways, reload kept')
+  const PANES = JSON.stringify({ channels: false, topic: true, threads: false })
+  const f = await openDoc({ theme: 'light', vp, store: { 'spool.pane-collapsed': PANES } })
+  /* the triangle's aria-expanded once it reads `want` (the page mounted and read the flag), else what it shows at the timeout */
+  const expanded = (sel, want) => f.p.waitForFunction((q, w) => document.querySelector(q)?.getAttribute('aria-expanded') === w, { timeout: STEP }, sel, want)
+    .catch(() => null).then(() => f.p.$eval(sel, (e) => e.getAttribute('aria-expanded')).catch(() => null))
+  const kept = () => f.p.evaluate(() => ({ tree: localStorage.getItem('spool.docs-tree-collapsed'), panes: localStorage.getItem('spool.pane-collapsed') }))
+  await f.p.click('[data-test=ws-docs-tree-collapse]').catch(() => null)
+  const k1 = await kept()
+  ok('folded here: the flag is the JSON true /docs reads; the messages panes flag is untouched', k1.tree === 'true' && k1.panes === PANES, k1)
+  await f.p.reload({ waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
+  ok('a reload keeps the tree folded', (await expanded('[data-test=ws-docs-tree-collapse]', 'false')) === 'false')
+  await f.p.goto(`${server.base}/docs/README.md`, { waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
+  ok('/docs opens with its tree folded too', (await expanded('[data-test=docs-tree-collapse]', 'false')) === 'false')
+  /* the element's own click: in the mock bundle a mouse click at that corner left /docs's flag unchanged (measured, cause not traced) */
+  await f.p.$eval('[data-test=docs-tree-collapse]', (b) => b.click()).catch(() => null)
+  await expanded('[data-test=docs-tree-collapse]', 'true')
+  const k2 = await kept()
+  ok('unfolded on /docs: the flag is JSON false', k2.tree === 'false', k2)
+  await f.p.goto(`${server.base}/workspace/docs`, { waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
+  ok('back here the tree is open', (await expanded('[data-test=ws-docs-tree-collapse]', 'true')) === 'true')
+  ok('the messages panes flag is still the one the channels view left', (await kept()).panes === PANES)
+  await f.p.close()
 } finally {
   await browser.close()
   await server.stop()

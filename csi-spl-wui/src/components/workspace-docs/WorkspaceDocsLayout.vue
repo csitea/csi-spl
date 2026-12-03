@@ -50,6 +50,7 @@
         class="pane-collapse"
         :class="[`pane-collapse--${side}`, shut ? 'pane-collapse--collapsed pane-collapse--point-end' : 'pane-collapse--point-start']"
         data-test="ws-docs-tree-collapse"
+        aria-controls="qto-file-tree"
         :aria-expanded="shut ? 'false' : 'true'"
         :aria-label="t(shut ? 'ws_doctree.expand' : 'ws_doctree.collapse')"
         :title="t(shut ? 'ws_doctree.expand' : 'ws_doctree.collapse')"
@@ -73,19 +74,18 @@
 </template>
 
 <script setup lang="ts">
-import { computed, defineAsyncComponent, nextTick, onMounted, ref } from 'vue'
+import { computed, defineAsyncComponent, nextTick, ref } from 'vue'
 import WorkspaceDocsPage from './WorkspaceDocsPage.vue'
 import QtoFileTree from './QtoFileTree.vue'
 import { useDocTree } from './-doctree-api'
 import { useDocsTreeWidth } from '~/composables/usePaneWidths'
+import { useDocsTreeCollapse } from '~/composables/useDocsTreeCollapse'
 import { useMsgShortcutsOn } from '~/composables/useMsgShortcuts'
 import { OVERLAY_OPEN } from '~/utils/msg-shortcuts-dom.mjs'
 import { inTypingOrOverlay } from '~/utils/msg-shortcuts.mjs'
 import { inTextField } from '~/utils/pane-close'
 import { qtoShortcutFor } from '~/utils/qto-copy.mjs'
 import { copyWorkspaceDoc, type QtoCopyKind } from './-doctree-copy'
-import { useSessionStore } from '~/stores/session'
-import { collapseSide } from '~/utils/pane-collapse.mjs'
 
 /* T023: the repo doc pane loads when a repo doc is first opened */
 const WorkspaceRepoDoc = defineAsyncComponent(() => import('./WorkspaceRepoDoc.vue'))
@@ -100,20 +100,10 @@ const page = ref<InstanceType<typeof WorkspaceDocsPage> | null>(null)
 const treeView = ref<InstanceType<typeof QtoFileTree> | null>(null)
 const { t } = useI18n({ useScope: 'global' })
 const keysOn = useMsgShortcutsOn()
-const session = useSessionStore()
 
-/* SPL-7178: the tree folded to its strip, kept on this device; the corner
-   follows the close-buttons rule as spec 050's triangles do */
-const TREE_SHUT_KEY = 'spool.docs-tree-collapsed'
-const shut = ref(false)
-const side = computed(() => collapseSide(session.claims?.close_buttons))
-function toggleTree() {
-  shut.value = !shut.value
-  try { localStorage.setItem(TREE_SHUT_KEY, shut.value ? '1' : '0') } catch { /* private mode: not kept */ }
-}
-onMounted(() => {
-  try { shut.value = localStorage.getItem(TREE_SHUT_KEY) === '1' } catch { /* private mode: open */ }
-})
+/* SPL-7178: the tree folded to its strip, the same flag and corner as the
+   /docs tree (useDocsTreeCollapse, SPL-5410): one stored value for both */
+const { collapsed: shut, side, toggle: toggleTree } = useDocsTreeCollapse()
 
 /** the tree's Rename: the list (and the open document's title and rev) take the hub's answer */
 function renamedFromTree(doc: string, title: string, rev: number) {

@@ -156,7 +156,7 @@ WITH a AS (
 SELECT 'aliases ' || count(*) FROM a;
 WITH l AS (
   UPDATE fleet_lanes f SET agent_box = :'to'
-   WHERE f.tenant_id = :'tenant' AND f.agent_box = :'from' AND f.state = 'live'
+   WHERE f.tenant_id = :'tenant' AND f.agent_box = :'from' AND f.state IN ('live', 'paused')
      AND NOT EXISTS (SELECT 1 FROM fleet_lanes g WHERE g.tenant_id = f.tenant_id
                        AND g.fleet = f.fleet AND g.agent_id = f.agent_id AND g.agent_box = :'to')
   RETURNING 1)

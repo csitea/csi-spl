@@ -1024,6 +1024,10 @@ answer to form `2aa904ee` (msg `be784a9c`).
    `FleetsWithDiscussionAsks`), is declined with "discussion discarded by
    <by>" (an acked ask, held by its orchestrator, stays; one another
    writer closed first is skipped), then Close. `declined` counts them.
+   Only the operator workspace's own topic, or a caller who owns the
+   operator workspace, declines its asks (`discardOperatorTenant`, the
+   rule of the priority chooser's operator copy; R7 W1): anyone else's
+   Discard closes the topic with `declined: 0`.
    A store error before the archive answers 500 and archives nothing.
 
 - **Menu**: a topic card, desktop, after Pause agents: **Free up
@@ -1119,6 +1123,7 @@ the shared part; the priority action, its route and its tests are 153's.
 | v0.8 | SPL-6983 | 7.1.8: the bar's Archive, Copy link and Delete (t1 `7058517f`, msgs `0783271e`, `db6305d6`, `918addfb`); AI actions (poll `6b996ccc`, msg `1dc95ac8`) |
 | v0.9 | SPL-7082 | 7.1.8: Check report status replaces Analyse, its prompt read from a Qto doc (t1 `274e8b18`, msgs `6aa1f2b4`, `3edb96f3`, `4fe9c3fe`); its refusal key `feed.msg_menu.ai_prompt_missing` stays out of core, and blank starter headings refuse (R7) |
 | v0.10 | SPL-7064 | 7.1.9: Free up resources, Close lane, Close and Discard, one topic and bulk (msgs `2f513dab`, `cc8d190f`; form `2aa904ee`, answer `be784a9c`) |
+| v0.11 | SPL-7064 | 7.1.9: Discard declines the operator workspace's asks only for its own topic or its owner (R7 W1, a-144) |
 
 ### 10.1 Changes in v0.6
 

@@ -23,6 +23,8 @@
 # generated mock bundle (n=1, 2026-12-02), until a refresh measures CI.
 # issues-paused-alias (spec 179 section 10, SPL-6895) is new: 19 s, its one runner line on a
 # generated mock bundle (n=1, 2026-12-01), until a refresh measures CI.
+# topic-tags-editor (spec 196 row T6, SPL-7138) is new: 16 s, its one local run on
+# a generated mock bundle (run-e2e-tests.mjs timing, n=1, 2026-12-03), until a refresh measures CI.
 # topic-tags-page (spec 196 row T5b, SPL-6959) is new: 9 s, its one local run on
 # a generated mock bundle (run-e2e-tests.mjs timing, n=1, 2026-12-01), until a refresh measures CI.
 # topic-tags-sidebar (spec 196 row T5a, SPL-6936) is new: 16 s, its one local run
@@ -561,6 +563,7 @@ tests/e2e/topic-priority.test.mjs 6
 tests/e2e/topic-select-bulk.test.mjs 5
 tests/e2e/topic-select-phone.test.mjs 13
 tests/e2e/topic-send-target.test.mjs 57
+tests/e2e/topic-tags-editor.test.mjs 16
 tests/e2e/topic-tags-page.test.mjs 9
 tests/e2e/topic-tags-sidebar.test.mjs 16
 tests/e2e/topic-title-filter.test.mjs 11

@@ -653,7 +653,19 @@
     "filter_add": "+ Filtruoti pagal žymą",
     "filter_remove_aria": "Pašalinti #{tag} iš filtro",
     "filter_clear": "Išvalyti viską",
-    "channel_link_aria": "Atidaryti jos kanale, {channel}"
+    "channel_link_aria": "Atidaryti jos kanale, {channel}",
+    "chip_aria": "Žyma {tag}",
+    "add": "Pridėti žymą",
+    "edit": "Redaguoti žymas",
+    "placeholder": "Pridėkite žymą…",
+    "remove_aria": "Pašalinti žymą {tag}",
+    "suggestions_label": "Žymų pasiūlymai",
+    "create": "Sukurti žymą {tag}",
+    "limit_reached": "Tema turi daugiausia 10 žymų",
+    "error_bad_tag": "Tai ne žyma: naudokite raides, skaitmenis, - _ arba ., daugiausia 40 simbolių",
+    "error_forbidden": "Čia negalite keisti žymų",
+    "error_archived": "Ši tema archyvuota: jos žymų keisti negalima",
+    "error_generic": "Žyma neišsaugota. Bandykite dar kartą."
   },
   "composer": {
     "biz_owner": "verslo savininkas",
@@ -832,7 +844,8 @@
         "delete": "Tik temos pradininkas, darbo erdvės savininkas arba administratorius gali ištrinti šią temą",
         "loops_admins": "Šioje darbo erdvėje diskusijos ciklus gali nustatyti tik savininkas arba administratorius",
         "loops_starter": "Šios temos diskusijos ciklus gali nustatyti tik temos pradininkas, darbo erdvės savininkas arba administratorius",
-        "pause": "Šios temos agentus pristabdyti ar tęsti gali tik tie, kam leidžiama ją archyvuoti"
+        "pause": "Šios temos agentus pristabdyti ar tęsti gali tik tie, kam leidžiama ją archyvuoti",
+        "tags_place": "Žymas turi tik nearchyvuota kanalo tema"
       },
       "ai": {
         "group": "DI veiksmai",
@@ -848,7 +861,8 @@
       "ai_prompt_missing": "Būsenos patikros raginimo nepavyko perskaityti iš jo Qto dokumento. Niekas nepaskelbta.",
       "add_to_note": "Pridėti prie užrašo",
       "export_pdf": "Eksportuoti į PDF",
-      "topic_loops": "Diskusijos ciklai…"
+      "topic_loops": "Diskusijos ciklai…",
+      "edit_tags": "Redaguoti žymas"
     },
     "emoji": {
       "add": "Pridėti emoji",

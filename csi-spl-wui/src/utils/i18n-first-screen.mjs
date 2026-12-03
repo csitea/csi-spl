@@ -41,6 +41,9 @@ export const ON_DEMAND_COMPONENTS = {
   // until then it shows as its fence text, so first paint is unchanged
   "components/PollBody.vue": "idle",
   "components/PollForm.vue": "idle",
+  // spec 196 T6: the topic tag bar mounts once te('topic_tags.placeholder') holds
+  // (TopicPane, LiveTopicPane); its editor text stays off ci_home_gzip_kb
+  "components/TopicTagsBar.vue": "idle",
   // SPL-1833: a failed search's plain sentence + Try again; it says the core
   // "Something went wrong" until its own keys are merged
   "components/SearchErrorNotice.vue": "idle",

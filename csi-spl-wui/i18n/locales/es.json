@@ -653,7 +653,19 @@
     "filter_add": "+ Filtrar por etiqueta",
     "filter_remove_aria": "Quitar #{tag} del filtro",
     "filter_clear": "Borrar todo",
-    "channel_link_aria": "Abrir en el canal del tema, {channel}"
+    "channel_link_aria": "Abrir en el canal del tema, {channel}",
+    "chip_aria": "Etiqueta {tag}",
+    "add": "Añadir etiqueta",
+    "edit": "Editar etiquetas",
+    "placeholder": "Añade una etiqueta…",
+    "remove_aria": "Quitar la etiqueta {tag}",
+    "suggestions_label": "Sugerencias de etiquetas",
+    "create": "Crear la etiqueta {tag}",
+    "limit_reached": "Un tema tiene como máximo 10 etiquetas",
+    "error_bad_tag": "No es una etiqueta: usa letras, dígitos, - _ o ., hasta 40 caracteres",
+    "error_forbidden": "No puedes cambiar las etiquetas aquí",
+    "error_archived": "Este tema está archivado: sus etiquetas no pueden cambiar",
+    "error_generic": "La etiqueta no se guardó. Inténtalo de nuevo."
   },
   "composer": {
     "biz_owner": "propietario del negocio",
@@ -832,7 +844,8 @@
         "delete": "Solo quien inició el tema, el propietario del espacio de trabajo o un administrador puede eliminar este tema",
         "loops_admins": "En este espacio de trabajo solo el propietario o un administrador pueden configurar bucles de la conversación",
         "loops_starter": "Solo quien inició el tema, el propietario del espacio de trabajo o un administrador pueden configurar bucles en este tema",
-        "pause": "Solo quienes pueden archivar este tema pueden pausar o reanudar sus agentes"
+        "pause": "Solo quienes pueden archivar este tema pueden pausar o reanudar sus agentes",
+        "tags_place": "Solo un tema de canal no archivado tiene etiquetas"
       },
       "ai": {
         "group": "Acciones de IA",
@@ -848,7 +861,8 @@
       "ai_prompt_missing": "No se pudo leer el prompt de comprobación de estado del documento Qto. No se publicó nada.",
       "add_to_note": "Añadir a una nota",
       "export_pdf": "Exportar a PDF",
-      "topic_loops": "Bucles de la conversación…"
+      "topic_loops": "Bucles de la conversación…",
+      "edit_tags": "Editar etiquetas"
     },
     "emoji": {
       "add": "Añadir emoji",

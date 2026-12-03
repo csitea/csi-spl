@@ -653,7 +653,19 @@
     "filter_add": "+ Etikete göre filtrele",
     "filter_remove_aria": "#{tag} etiketini filtreden kaldır",
     "filter_clear": "Tümünü temizle",
-    "channel_link_aria": "Konunun kanalında aç, {channel}"
+    "channel_link_aria": "Konunun kanalında aç, {channel}",
+    "chip_aria": "Etiket {tag}",
+    "add": "Etiket ekle",
+    "edit": "Etiketleri düzenle",
+    "placeholder": "Bir etiket ekleyin…",
+    "remove_aria": "{tag} etiketini kaldır",
+    "suggestions_label": "Etiket önerileri",
+    "create": "{tag} etiketini oluştur",
+    "limit_reached": "Bir konuda en fazla 10 etiket olur",
+    "error_bad_tag": "Etiket değil: harf, rakam, - _ veya . kullanın, en fazla 40 karakter",
+    "error_forbidden": "Etiketleri burada değiştiremezsiniz",
+    "error_archived": "Bu konu arşivlendi: etiketleri değiştirilemez",
+    "error_generic": "Etiket kaydedilmedi. Yeniden deneyin."
   },
   "composer": {
     "biz_owner": "işletme sahibi",
@@ -832,7 +844,8 @@
         "delete": "Bu konuyu yalnızca konuyu başlatan kişi, çalışma alanı sahibi veya bir yönetici silebilir",
         "loops_admins": "Bu çalışma alanında tartışma döngülerini yalnızca sahip veya bir yönetici ayarlayabilir",
         "loops_starter": "Bu konunun tartışma döngülerini yalnızca konuyu başlatan, çalışma alanı sahibi veya bir yönetici ayarlayabilir",
-        "pause": "Bu konunun ajanlarını yalnızca konuyu arşivleyebilenler duraklatabilir veya yeniden başlatabilir"
+        "pause": "Bu konunun ajanlarını yalnızca konuyu arşivleyebilenler duraklatabilir veya yeniden başlatabilir",
+        "tags_place": "Yalnızca arşivlenmemiş bir kanal konusunun etiketi olur"
       },
       "ai": {
         "group": "Yapay zekâ işlemleri",
@@ -848,7 +861,8 @@
       "ai_prompt_missing": "Durum kontrolü istemi Qto belgesinden okunamadı. Hiçbir şey gönderilmedi.",
       "add_to_note": "Nota ekle",
       "export_pdf": "PDF olarak dışa aktar",
-      "topic_loops": "Tartışma döngüleri…"
+      "topic_loops": "Tartışma döngüleri…",
+      "edit_tags": "Etiketleri düzenle"
     },
     "emoji": {
       "add": "Emoji ekle",

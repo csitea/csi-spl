@@ -95,6 +95,30 @@ function tagSync(s: TagState, reads: Reads) {
       void reads.loadTagged(active).catch(() => {}) // a failed re-read keeps the held cards; a reconnect reads again
     }
   }
+  /**
+   * A topic read or list row says the topic's tags (spec 196 T6, the client's
+   * tapTopicReads; see noteRead): kept for the cards and the tag bar. A topic seen for the
+   * first time changes no count (the list read counted it already); a known
+   * one whose tags differ is a change missed while offline, counted as one.
+   */
+  function noteTags(taskId: string, now: string[]) {
+    const prev = s.tagsByTask.value[taskId]
+    if (!prev) {
+      s.tagsByTask.value[taskId] = now.slice() // one key on the reactive map: a page of rows is not n copies of it
+      return
+    }
+    if (prev.length !== now.length || prev.some((t) => !now.includes(t))) applyTags(taskId, now)
+  }
+  /**
+   * One list row or topic read from the client. Only a read that also carries
+   * `paused` (a list row, a read that is not an after= poll) says the whole
+   * tag list (absent = untagged); a poll says nothing about tags.
+   */
+  function noteRead(taskId: string, raw: unknown) {
+    const r = raw as { paused?: unknown, tags?: unknown } | null
+    if (!taskId || !r || typeof r !== 'object' || typeof r.paused !== 'boolean') return
+    noteTags(String(taskId), Array.isArray(r.tags) ? r.tags.map(String) : [])
+  }
   /** An archived or deleted topic leaves the AND list and the counts. */
   function dropTopic(taskId: string) {
     s.topics.value = s.topics.value.filter((t) => t.task_id !== taskId)
@@ -115,7 +139,7 @@ function tagSync(s: TagState, reads: Reads) {
     if (s.loaded.value) void reads.loadTags().catch(() => {}) // offline again: the next reconnect retries
     if (s.activeTags.value.length) void reads.loadTagged(s.activeTags.value).catch(() => {}) // offline again: the next reconnect retries
   }
-  return { applyTags, dropTopic, onFrame, onReconnected }
+  return { applyTags, noteTags, noteRead, dropTopic, onFrame, onReconnected }
 }
 
 /**
@@ -126,7 +150,8 @@ function tagSync(s: TagState, reads: Reads) {
  * topic's tags and the counts, keeps or adds its card while it carries every
  * active tag and drops it the moment one is missing (form 115fd5b2 #4B);
  * an archived or deleted topic leaves both; a moved topic or a reconnect
- * reads the list again (a stamped read, 304 when unchanged).
+ * reads the list again (a stamped read, 304 when unchanged). Row T6: a
+ * topic read or list row notes the topic's tags too (noteTags).
  */
 export const useTopicTagsStore = defineStore('topic-tags', () => {
   const api = useSpoolApi()
@@ -148,6 +173,8 @@ export const useTopicTagsStore = defineStore('topic-tags', () => {
     return out
   }
 
+  /* spec 196 T6: the topic reads and list rows say each topic's tags (no extra round trip) */
+  api.tapTopicReads?.(sync.noteRead) // a client without it (a test stub) notes nothing
   if (import.meta.client) {
     const live = useLive()
     live.onTopic(sync.onFrame)

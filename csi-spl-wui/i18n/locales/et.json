@@ -653,7 +653,19 @@
     "filter_add": "+ Filtreeri sildi järgi",
     "filter_remove_aria": "Eemalda #{tag} filtrist",
     "filter_clear": "Tühjenda kõik",
-    "channel_link_aria": "Ava selle kanalis, {channel}"
+    "channel_link_aria": "Ava selle kanalis, {channel}",
+    "chip_aria": "Silt {tag}",
+    "add": "Lisa silt",
+    "edit": "Muuda silte",
+    "placeholder": "Lisa silt…",
+    "remove_aria": "Eemalda silt {tag}",
+    "suggestions_label": "Siltide soovitused",
+    "create": "Loo silt {tag}",
+    "limit_reached": "Teemal on kuni 10 silti",
+    "error_bad_tag": "See pole silt: kasuta tähti, numbreid, - _ või ., kuni 40 märki",
+    "error_forbidden": "Sa ei saa siin silte muuta",
+    "error_archived": "See teema on arhiveeritud: selle silte ei saa muuta",
+    "error_generic": "Silti ei salvestatud. Proovi uuesti."
   },
   "composer": {
     "biz_owner": "ettevõtte omanik",
@@ -832,7 +844,8 @@
         "delete": "Ainult teema algataja, tööruumi omanik või administraator saab seda teemat kustutada",
         "loops_admins": "Selles tööruumis saavad arutelu tsükleid seada ainult omanik või administraator",
         "loops_starter": "Selle teema arutelu tsükleid saavad seada ainult teema alustaja, tööruumi omanik või administraator",
-        "pause": "Selle teema agente saavad peatada või jätkata ainult need, kes tohivad teemat arhiveerida"
+        "pause": "Selle teema agente saavad peatada või jätkata ainult need, kes tohivad teemat arhiveerida",
+        "tags_place": "Silte saab ainult arhiveerimata kanali teema"
       },
       "ai": {
         "group": "AI toimingud",
@@ -848,7 +861,8 @@
       "ai_prompt_missing": "Olekukontrolli viipa ei õnnestunud Qto dokumendist lugeda. Midagi ei postitatud.",
       "add_to_note": "Lisa märkmesse",
       "export_pdf": "Ekspordi PDF-ina",
-      "topic_loops": "Arutelu tsüklid…"
+      "topic_loops": "Arutelu tsüklid…",
+      "edit_tags": "Muuda silte"
     },
     "emoji": {
       "add": "Lisa emoji",

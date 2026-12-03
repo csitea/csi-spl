@@ -653,7 +653,19 @@
     "filter_add": "+ Filtruj według tagu",
     "filter_remove_aria": "Usuń #{tag} z filtra",
     "filter_clear": "Wyczyść wszystko",
-    "channel_link_aria": "Otwórz w jego kanale, {channel}"
+    "channel_link_aria": "Otwórz w jego kanale, {channel}",
+    "chip_aria": "Tag {tag}",
+    "add": "Dodaj tag",
+    "edit": "Edytuj tagi",
+    "placeholder": "Dodaj tag…",
+    "remove_aria": "Usuń tag {tag}",
+    "suggestions_label": "Podpowiedzi tagów",
+    "create": "Utwórz tag {tag}",
+    "limit_reached": "Temat ma najwyżej 10 tagów",
+    "error_bad_tag": "To nie jest tag: użyj liter, cyfr, - _ lub ., najwyżej 40 znaków",
+    "error_forbidden": "Nie możesz tu zmieniać tagów",
+    "error_archived": "Ten temat jest zarchiwizowany: jego tagów nie można zmienić",
+    "error_generic": "Tag nie został zapisany. Spróbuj ponownie."
   },
   "composer": {
     "biz_owner": "właściciel firmy",
@@ -832,7 +844,8 @@
         "delete": "Tylko autor tematu, właściciel przestrzeni roboczej lub administrator może usunąć ten temat",
         "loops_admins": "W tej przestrzeni roboczej pętle dyskusji może ustawiać tylko właściciel lub administrator",
         "loops_starter": "Pętle dyskusji w tym temacie może ustawiać tylko autor tematu, właściciel przestrzeni roboczej lub administrator",
-        "pause": "Tylko osoby, które mogą archiwizować ten temat, mogą wstrzymywać lub wznawiać jego agentów"
+        "pause": "Tylko osoby, które mogą archiwizować ten temat, mogą wstrzymywać lub wznawiać jego agentów",
+        "tags_place": "Tagi ma tylko niezarchiwizowany temat kanału"
       },
       "ai": {
         "group": "Akcje AI",
@@ -848,7 +861,8 @@
       "ai_prompt_missing": "Nie udało się odczytać monitu o sprawdzenie statusu z dokumentu Qto. Nic nie zostało opublikowane.",
       "add_to_note": "Dodaj do notatki",
       "export_pdf": "Eksportuj do PDF",
-      "topic_loops": "Pętle dyskusji…"
+      "topic_loops": "Pętle dyskusji…",
+      "edit_tags": "Edytuj tagi"
     },
     "emoji": {
       "add": "Dodaj emoji",

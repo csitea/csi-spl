@@ -653,7 +653,19 @@
     "filter_add": "+ Filter tag",
     "filter_remove_aria": "Remove #{tag} from the filter",
     "filter_clear": "Clear all",
-    "channel_link_aria": "Open in its channel, {channel}"
+    "channel_link_aria": "Open in its channel, {channel}",
+    "chip_aria": "Tag {tag}",
+    "add": "Add tag",
+    "edit": "Edit tags",
+    "placeholder": "Add a tag…",
+    "remove_aria": "Remove tag {tag}",
+    "suggestions_label": "Tag suggestions",
+    "create": "Create tag {tag}",
+    "limit_reached": "A topic has at most 10 tags",
+    "error_bad_tag": "Not a tag: use letters, digits, - _ or ., at most 40 characters",
+    "error_forbidden": "You cannot change the tags here",
+    "error_archived": "This topic is archived: its tags cannot change",
+    "error_generic": "The tag was not saved. Try again."
   },
   "composer": {
     "biz_owner": "business owner",
@@ -832,7 +844,8 @@
         "delete": "Only the topic starter, the workspace owner or an admin can delete this topic",
         "loops_admins": "In this workspace only the owner or an admin can set discussion loops",
         "loops_starter": "Only the topic starter, the workspace owner or an admin can set discussion loops on this topic",
-        "pause": "Only those who may archive this topic can pause or resume its agents"
+        "pause": "Only those who may archive this topic can pause or resume its agents",
+        "tags_place": "Only a channel topic that is not archived has tags"
       },
       "ai": {
         "group": "AI actions",
@@ -848,7 +861,8 @@
       "ai_prompt_missing": "The status check prompt could not be read from its Qto doc. Nothing was posted.",
       "add_to_note": "Add to note",
       "export_pdf": "Export to PDF",
-      "topic_loops": "Discussion loops…"
+      "topic_loops": "Discussion loops…",
+      "edit_tags": "Edit tags"
     },
     "emoji": {
       "add": "Add emoji",

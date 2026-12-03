@@ -653,7 +653,19 @@
     "filter_add": "+ Filtrovať podľa štítka",
     "filter_remove_aria": "Odobrať #{tag} z filtra",
     "filter_clear": "Vymazať všetko",
-    "channel_link_aria": "Otvoriť v jej kanáli, {channel}"
+    "channel_link_aria": "Otvoriť v jej kanáli, {channel}",
+    "chip_aria": "Štítok {tag}",
+    "add": "Pridať štítok",
+    "edit": "Upraviť štítky",
+    "placeholder": "Pridajte štítok…",
+    "remove_aria": "Odstrániť štítok {tag}",
+    "suggestions_label": "Návrhy štítkov",
+    "create": "Vytvoriť štítok {tag}",
+    "limit_reached": "Téma má najviac 10 štítkov",
+    "error_bad_tag": "Toto nie je štítok: použite písmená, číslice, - _ alebo ., najviac 40 znakov",
+    "error_forbidden": "Tu nemôžete meniť štítky",
+    "error_archived": "Táto téma je archivovaná: jej štítky sa nedajú zmeniť",
+    "error_generic": "Štítok sa neuložil. Skúste to znova."
   },
   "composer": {
     "biz_owner": "majiteľ firmy",
@@ -832,7 +844,8 @@
         "delete": "Túto tému môže odstrániť len jej zakladateľ, vlastník pracovného priestoru alebo správca",
         "loops_admins": "V tomto pracovnom priestore môže slučky diskusie nastaviť iba vlastník alebo správca",
         "loops_starter": "Slučky diskusie v tejto téme môže nastaviť iba autor témy, vlastník pracovného priestoru alebo správca",
-        "pause": "Agentov tejto témy môžu pozastaviť alebo obnoviť len tí, ktorí ju môžu archivovať"
+        "pause": "Agentov tejto témy môžu pozastaviť alebo obnoviť len tí, ktorí ju môžu archivovať",
+        "tags_place": "Štítky má iba nearchivovaná téma kanála"
       },
       "ai": {
         "group": "Akcie AI",
@@ -848,7 +861,8 @@
       "ai_prompt_missing": "Výzvu na kontrolu stavu sa nepodarilo načítať z jej dokumentu Qto. Nič nebolo uverejnené.",
       "add_to_note": "Pridať do poznámky",
       "export_pdf": "Exportovať do PDF",
-      "topic_loops": "Slučky diskusie…"
+      "topic_loops": "Slučky diskusie…",
+      "edit_tags": "Upraviť štítky"
     },
     "emoji": {
       "add": "Pridať emoji",

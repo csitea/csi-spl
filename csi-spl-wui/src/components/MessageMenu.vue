@@ -79,6 +79,8 @@ const props = defineProps<{
   topicSelect?: boolean
   /** spec 182 L3: a topic card the archive setting lets the viewer set loops on (Discussion loops…) */
   loops?: boolean
+  /** spec 196 T6: a topic card offers Edit tags (any member who can read a channel topic; desktop and phone) */
+  editTags?: boolean
   /** spec 179 B6: a topic card's Pause / Resume agents (desktop menu only); allowed = the archive setting */
   pause?: { paused: boolean, allowed: boolean }
   /** CLE-77891: a topic card's entries the viewer may not use, shown disabled with the reason */
@@ -116,6 +118,7 @@ const emit = defineEmits<{
   'export-pdf': []
   'export-topic-pdf': []
   'topic-loops': []
+  'edit-tags': []
   'topic-pause': []
   'topic-resume': []
   'topic-select': []
@@ -190,6 +193,7 @@ const topicItems = computed(() => msgMenuItems({
   pdf: props.pdf,
   topicPdf: props.topicPdf,
   loops: props.loops,
+  editTags: props.editTags,
   pause: props.pause,
   locks: props.locks,
 }))
@@ -222,6 +226,7 @@ function choose(id: string) {
   else if (id === 'export-pdf') emit('export-pdf')
   else if (id === 'export-topic-pdf') emit('export-topic-pdf')
   else if (id === 'topic-loops') emit('topic-loops')
+  else if (id === 'edit-tags') emit('edit-tags')
   else if (id === 'topic-pause') emit('topic-pause')
   else if (id === 'topic-resume') emit('topic-resume')
   else if (id === 'topic-select') emit('topic-select')

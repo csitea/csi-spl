@@ -5,7 +5,8 @@
 // slug a tag becomes, reads and writes the multi-tag AND route
 // (/tag/<slug1>,<slug2>, form 115fd5b2 #4B), orders the sidebar list by the
 // reader's Message order, and decides whether to OFFER the tag editor.
-import { typedByAuthor } from '~/utils/typed-by.mjs'
+// The editor's fold + prefix matcher is NOT here: it lives in tag-match.ts,
+// which only the lazy editor and the /tag/ page import (tag UX panel 2.7).
 import { displayOrder } from '~/utils/view-prefs.mjs'
 
 /** A tag is 1..40 runes and at most 128 UTF-8 bytes (store.NormalizeTopicTag). */
@@ -13,9 +14,6 @@ const TOPIC_TAG_MAX_RUNES = 40
 const TOPIC_TAG_MAX_BYTES = 128
 /** At most 10 tags on a topic, and at most 10 in one AND filter (spec 196 2.3, 2.4). */
 const TOPIC_TAGS_MAX = 10
-
-/** Roles, besides the author, that may change any topic's tags (form dece6b4a #1B). */
-const TAG_ADMIN_ROLES: readonly string[] = Object.freeze(['biz_owner', 'admin'])
 
 const LETTER = /\p{L}/u
 const NUMBER = /\p{N}/u
@@ -33,7 +31,7 @@ function trimSpace(s: string): string {
  * Go's strings.ToLower: one rune to one rune (unicode.ToLower), so 'İ' is
  * 'i' (not JS's 'i' + U+0307) and 'Σ' is 'σ' (no final-sigma 'ς').
  */
-function goLower(s: string): string {
+export function goLower(s: string): string {
   let out = ''
   for (const ch of s) out += ch === '\u0130' ? 'i' : ch.toLowerCase()
   return out
@@ -164,39 +162,33 @@ export function orderTopicTags(tags: readonly TopicTagCount[], newestLast: boole
 export interface TagOpener {
   task_id?: string
   channel?: string | null
-  from?: string
-  from_box?: string
-  typed_by?: string
   archived_at?: string
   archivedAt?: string
 }
 
-export interface TagEditorMe {
-  tenantOwner?: boolean
-  role?: string | null
-  roles?: readonly string[]
-}
+/** Channels whose topics carry no tags: the issue discussions (spec 196 D6). */
+const UNTAGGED_CHANNELS: readonly string[] = Object.freeze(['issues'])
 
-/** The opener's channel topic may carry tags: not a DM, not the lobby, not archived. */
-function taggableTopic(opener: TagOpener, lobbyTaskId: string): boolean {
-  if (!opener.channel) return false
+/**
+ * The opener's topic may carry tags (spec 196 D6, form 115fd5b2 #1A): a
+ * channel topic, not a DM, not the lobby task, not an issue discussion,
+ * not archived.
+ */
+function taggableTopic(opener: TagOpener | null | undefined, lobbyTaskId = ''): boolean {
+  if (!opener || !opener.channel) return false
+  if (UNTAGGED_CHANNELS.includes(String(opener.channel).replace(/^#/, '').toLowerCase())) return false
   if (opener.archived_at || opener.archivedAt) return false
   return !(lobbyTaskId && opener.task_id === lobbyTaskId)
 }
 
 /**
- * Whether to offer the tag editor on this topic (spec 196 3.2): the topic's
- * author, who is the human who typed it at an agent's terminal when one did
- * (typed_by, form 115fd5b2 #6A), the tenant owner, or a member holding
- * biz_owner or admin among ALL their roles (me.roles, spec 153). Never on a
- * DM, the lobby, an archived topic or for a demo visitor. The hub re-checks.
+ * Whether to offer the tag editor on this topic (spec 196 3.2, v0.4.0):
+ * every member who can read the topic (poll e659ae15 A, msg 508bf438,
+ * replacing form dece6b4a #1B), so no author and no role check: the opener
+ * reached the viewer through the read door, the hub's only who-check of a
+ * tag write (2.5). Never on a DM, the lobby, an issue discussion, an
+ * archived topic or for a demo visitor. The hub re-checks.
  */
-export function mayEditTopicTags(opener: TagOpener | null | undefined, viewerId: string, me: TagEditorMe | null | undefined, lobbyTaskId = '', demo = false): boolean {
-  if (!opener || demo || !taggableTopic(opener, lobbyTaskId)) return false
-  const self = String(viewerId || '').split('@')[0]
-  const author = typedByAuthor(opener).id.split('@')[0]
-  if (self && author === self) return true
-  if (!me) return false
-  if (me.tenantOwner === true) return true
-  return [me.role, ...(me.roles || [])].some((r) => TAG_ADMIN_ROLES.includes(String(r || '')))
+export function mayEditTopicTags(opener: TagOpener | null | undefined, lobbyTaskId = '', demo = false): boolean {
+  return !demo && taggableTopic(opener, lobbyTaskId)
 }

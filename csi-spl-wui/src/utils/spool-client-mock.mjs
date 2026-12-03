@@ -133,6 +133,9 @@ export function mockGetTopic(state, id, { limit = 200, after, order, before, vie
   /* spec 150 B3: the hub's topic read carries its priority, 3 when nobody set it */
   stamp.priority = mockPriorities(state)[id] || TOPIC_PRIORITY_DEFAULT
   if (!after) Object.assign(stamp, mockPauseFields(state, id))
+  /* spec 196 2.4: the hub's full topic read carries its tags, sorted; absent when untagged */
+  const tags = after ? [] : mockTopicTags(state)[id] || []
+  if (tags.length) stamp.tags = tags.slice().sort()
   if (order !== 'desc') return { task_id: id, messages: all, next: null, ...stamp }
   const desc = all.slice().reverse()
   const start = before ? desc.findIndex((m) => m.msg_id === before) + 1 : 0

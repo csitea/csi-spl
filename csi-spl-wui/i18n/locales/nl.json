@@ -653,7 +653,19 @@
     "filter_add": "+ Filteren op label",
     "filter_remove_aria": "#{tag} uit het filter verwijderen",
     "filter_clear": "Alles wissen",
-    "channel_link_aria": "Openen in het eigen kanaal, {channel}"
+    "channel_link_aria": "Openen in het eigen kanaal, {channel}",
+    "chip_aria": "Label {tag}",
+    "add": "Label toevoegen",
+    "edit": "Labels bewerken",
+    "placeholder": "Voeg een label toe…",
+    "remove_aria": "Label {tag} verwijderen",
+    "suggestions_label": "Labelsuggesties",
+    "create": "Label {tag} maken",
+    "limit_reached": "Een onderwerp heeft maximaal 10 labels",
+    "error_bad_tag": "Geen label: gebruik letters, cijfers, - _ of ., maximaal 40 tekens",
+    "error_forbidden": "Je kunt de labels hier niet wijzigen",
+    "error_archived": "Dit onderwerp is gearchiveerd: de labels kunnen niet meer worden gewijzigd",
+    "error_generic": "Het label is niet opgeslagen. Probeer het opnieuw."
   },
   "composer": {
     "biz_owner": "bedrijfseigenaar",
@@ -832,7 +844,8 @@
         "delete": "Alleen wie het onderwerp startte, de eigenaar van de werkruimte of een beheerder kan dit onderwerp verwijderen",
         "loops_admins": "In deze werkruimte kunnen alleen de eigenaar of een beheerder discussielussen instellen",
         "loops_starter": "Alleen de starter van het onderwerp, de eigenaar van de werkruimte of een beheerder kan discussielussen voor dit onderwerp instellen",
-        "pause": "Alleen wie dit onderwerp mag archiveren, kan de agents ervan pauzeren of hervatten"
+        "pause": "Alleen wie dit onderwerp mag archiveren, kan de agents ervan pauzeren of hervatten",
+        "tags_place": "Alleen een kanaalonderwerp dat niet is gearchiveerd heeft labels"
       },
       "ai": {
         "group": "AI-acties",
@@ -848,7 +861,8 @@
       "ai_prompt_missing": "De prompt voor de statuscontrole kon niet uit het Qto-document worden gelezen. Er is niets geplaatst.",
       "add_to_note": "Aan notitie toevoegen",
       "export_pdf": "Exporteren naar PDF",
-      "topic_loops": "Discussielussen…"
+      "topic_loops": "Discussielussen…",
+      "edit_tags": "Labels bewerken"
     },
     "emoji": {
       "add": "Emoji toevoegen",

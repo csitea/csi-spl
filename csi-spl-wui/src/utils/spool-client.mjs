@@ -359,9 +359,10 @@ export function createSpoolClient({
   const api = sessionMethods({ tenant, mock, root, configError }, conn, live)
   const prio = topicPriorities(mock, mk, live)
   const pause = topicPauses(mock, mk)
-  /* spec 179 B6: a list row and a topic read note their priority and their pause */
-  const noteTopic = (id, raw) => { pause.note(id, raw); return prio.note(id, raw && raw.priority) }
-  Object.assign(api, topicList(mock, mk, live, noteTopic), topicReads(mock, mk, conn, live, noteTopic), prio.methods, pause.methods, feedReads(api, mock, mk),
+  const tags = topicTagTap()
+  /* spec 179 B6: a list row and a topic read note their priority and their pause; spec 196 T6: their tags */
+  const noteTopic = (id, raw) => { pause.note(id, raw); tags.note(id, raw); return prio.note(id, raw && raw.priority) }
+  Object.assign(api, topicList(mock, mk, live, noteTopic), topicReads(mock, mk, conn, live, noteTopic), prio.methods, pause.methods, tags.methods, feedReads(api, mock, mk),
     shellReads(mock, mk, live), selectMethods(mock, conn), fileMethods(root))
   api.bindIssuesMock = mk.bindIssuesMock
   /* SPL-2115: uploadFile / downloadFile (lazy half) read these; spec 179 B6: setTopicPaused notes its answer */
@@ -828,6 +829,27 @@ function topicPauses(mock, mk) {
           void mk.answers().then((m) => m.mockOnTopicPause(note))
         }
         return () => { subs.delete(fn) }
+      },
+    },
+  }
+}
+
+/**
+ * Spec 196 row T6: every list row and topic read goes to the tag store
+ * (stores/topic-tags.ts tapTopicReads), which keeps each topic's tags, so the
+ * open topic's tag bar and the cards need no read of their own. A read before
+ * the store starts is held and handed over when it taps; the store, not this
+ * entry-chunk code, decides what a read says (ci_home_gzip_kb).
+ */
+function topicTagTap() {
+  let tap = null
+  const held = []
+  return {
+    note: (id, raw) => (tap ? tap(id, raw) : held.length < 500 && held.push([id, raw])),
+    methods: {
+      tapTopicReads(fn) {
+        tap = fn
+        for (const [id, raw] of held.splice(0)) fn(id, raw)
       },
     },
   }

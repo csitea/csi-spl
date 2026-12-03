@@ -653,7 +653,19 @@
     "filter_add": "+ Filtrēt pēc birkas",
     "filter_remove_aria": "Noņemt #{tag} no filtra",
     "filter_clear": "Notīrīt visu",
-    "channel_link_aria": "Atvērt tās kanālā, {channel}"
+    "channel_link_aria": "Atvērt tās kanālā, {channel}",
+    "chip_aria": "Birka {tag}",
+    "add": "Pievienot birku",
+    "edit": "Rediģēt birkas",
+    "placeholder": "Pievienojiet birku…",
+    "remove_aria": "Noņemt birku {tag}",
+    "suggestions_label": "Birku ieteikumi",
+    "create": "Izveidot birku {tag}",
+    "limit_reached": "Tēmai ir ne vairāk kā 10 birkas",
+    "error_bad_tag": "Tā nav birka: izmantojiet burtus, ciparus, - _ vai ., ne vairāk kā 40 rakstzīmes",
+    "error_forbidden": "Šeit jūs nevarat mainīt birkas",
+    "error_archived": "Šī tēma ir arhivēta: tās birkas nevar mainīt",
+    "error_generic": "Birka netika saglabāta. Mēģiniet vēlreiz."
   },
   "composer": {
     "biz_owner": "uzņēmuma īpašnieks",
@@ -832,7 +844,8 @@
         "delete": "Tikai tēmas aizsācējs, darbvietas īpašnieks vai administrators var dzēst šo tēmu",
         "loops_admins": "Šajā darbvietā diskusijas ciklus var iestatīt tikai īpašnieks vai administrators",
         "loops_starter": "Šīs tēmas diskusijas ciklus var iestatīt tikai tēmas aizsācējs, darbvietas īpašnieks vai administrators",
-        "pause": "Šīs tēmas aģentus var apturēt vai atsākt tikai tie, kam ir atļauts to arhivēt"
+        "pause": "Šīs tēmas aģentus var apturēt vai atsākt tikai tie, kam ir atļauts to arhivēt",
+        "tags_place": "Birkas ir tikai kanāla tēmai, kas nav arhivēta"
       },
       "ai": {
         "group": "MI darbības",
@@ -848,7 +861,8 @@
       "ai_prompt_missing": "Statusa pārbaudes uzvedni neizdevās nolasīt no tās Qto dokumenta. Nekas netika publicēts.",
       "add_to_note": "Pievienot piezīmei",
       "export_pdf": "Eksportēt uz PDF",
-      "topic_loops": "Diskusijas cikli…"
+      "topic_loops": "Diskusijas cikli…",
+      "edit_tags": "Rediģēt birkas"
     },
     "emoji": {
       "add": "Pievienot emoji",

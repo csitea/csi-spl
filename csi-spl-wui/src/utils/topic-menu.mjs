@@ -12,6 +12,13 @@
 // topicMenuLocks answers, per entry, '' (allowed, or not this menu's to show)
 // or the i18n key of the reason it is disabled. utils/msg-menu.mjs
 // msgMenuItems({ locks }) draws a locked entry disabled with that reason.
+//
+// Spec 196 3.2 (row T6): "Edit tags" follows the same shape. Any member who
+// can read a channel topic may tag it (poll e659ae15 A), so its one reason is
+// the place: a DM, the lobby, an issue discussion or an archived topic
+// (`feed.msg_menu.why.tags_place`). The caller passes `tagsEditable`, the
+// answer of utils/topic-tags.ts mayEditTopicTags (a .ts module this pure
+// .mjs, imported by the Node tests, cannot load itself).
 
 import { isTopicCard, mayArchiveTopic, mayChangeTopic, TOPIC_ADMIN_ROLES } from './topic-archive.mjs'
 import { isMovableTopic, mayMoveTopic } from './move.mjs'
@@ -32,11 +39,11 @@ function isModerator(me) {
  * @param {unknown} msg the topic card
  * @param {string} viewerId
  * @param {{ role?: string | null, tenantOwner?: boolean, topicArchivePolicy?: string } | null} me
- * @param {{ editable?: boolean, lobbyTaskId?: string }} [opts]
- * @returns {{ edit: string, move: string, merge: string, archive: string, delete: string, loops: string }}
+ * @param {{ editable?: boolean, lobbyTaskId?: string, tagsEditable?: boolean }} [opts]
+ * @returns {{ edit: string, move: string, merge: string, archive: string, delete: string, loops: string, tags: string }}
  */
-export function topicMenuLocks(msg, viewerId, me, { editable = false, lobbyTaskId = '' } = {}) {
-  const none = { edit: '', move: '', merge: '', archive: '', delete: '', loops: '' }
+export function topicMenuLocks(msg, viewerId, me, { editable = false, lobbyTaskId = '', tagsEditable = false } = {}) {
+  const none = { edit: '', move: '', merge: '', archive: '', delete: '', loops: '', tags: '' }
   if (!isTopicCard(msg)) return none
   const m = /** @type {Record<string, unknown>} */ (msg)
   const out = { ...none }
@@ -57,6 +64,8 @@ export function topicMenuLocks(msg, viewerId, me, { editable = false, lobbyTaskI
     out.loops = policy === 'admins' ? WHY + 'loops_admins' : WHY + 'loops_starter'
   }
   if (!mayChangeTopic(m, viewerId, me)) out.delete = WHY + 'delete'
+  /* spec 196 T6: no author or role reason (e659ae15 A), only the place */
+  if (!tagsEditable) out.tags = WHY + 'tags_place'
   return out
 }
 
@@ -73,9 +82,9 @@ export function topicMenuLocks(msg, viewerId, me, { editable = false, lobbyTaskI
  * @param {unknown} msg the topic's opening card
  * @param {string} viewerId
  * @param {{ role?: string | null, tenantOwner?: boolean, topicArchivePolicy?: string } | null} me
- * @param {{ editable?: boolean, lobbyTaskId?: string }} [opts]
+ * @param {{ editable?: boolean, lobbyTaskId?: string, tagsEditable?: boolean }} [opts]
  */
-export function topicCardMenuOpts(msg, viewerId, me, { editable = false, lobbyTaskId = '' } = {}) {
+export function topicCardMenuOpts(msg, viewerId, me, { editable = false, lobbyTaskId = '', tagsEditable = false } = {}) {
   const canEdit = Boolean(editable)
   const move = mayMoveTopic(msg, viewerId, me, lobbyTaskId)
   return {
@@ -86,6 +95,7 @@ export function topicCardMenuOpts(msg, viewerId, me, { editable = false, lobbyTa
     loops: mayArchiveTopic(msg, viewerId, me),
     moveChannel: move,
     mergeTopic: move,
-    locks: topicMenuLocks(msg, viewerId, me, { editable: canEdit, lobbyTaskId }),
+    editTags: Boolean(tagsEditable),
+    locks: topicMenuLocks(msg, viewerId, me, { editable: canEdit, lobbyTaskId, tagsEditable }),
   }
 }

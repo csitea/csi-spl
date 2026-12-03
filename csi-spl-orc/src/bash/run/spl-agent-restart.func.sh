@@ -58,7 +58,7 @@
 # @description gets ONE message. Dry run unless DRY_RUN=0.
 # @description Exit: 0 done (or planned), 1 failed, 3 nothing to restart (no hit, done, retired), 4 refused by a guard, a lock or a limit.
 # @param ID (required) - the agent id (<id>@<this box> accepted)
-# @param CAUSE (required) - rebirth | hard-end | S1 | S3 | S4 | S5 | S7 | S9 | reboot | box-down | login-reset | gc (the GC agent: poked on an earlier pass, no progress since; spl-gc.func.sh)
+# @param CAUSE (required) - rebirth | hard-end | S1 | S3 | S4 | S5 | S7 | S9 | reboot | box-down | login-reset | gc (the GC agent: poked on an earlier pass, no progress since; spl-gc.func.sh) | work-window (do_spl_work_window_lanes: a lane its work window closed, restored at the open edge; not counted, as a box event)
 # @param DRY_RUN (optional) - 1 (default): PLAN lines, nothing touched; 0: act
 # @param WD_EVIDENCE (optional) - the watchdog's evidence line (set by do_spl_watchdog)
 # @param RESTART_SLOTS (optional) - lane restarts at once on this box, default 4
@@ -79,11 +79,11 @@ declare -F do_spl_agent_handoff >/dev/null ||
   source "$(dirname "${BASH_SOURCE[0]}")/spl-agent-handoff.func.sh"
 declare -F do_spl_lane_wip_push >/dev/null ||
   source "$(dirname "${BASH_SOURCE[0]}")/spl-lane-wip-push.func.sh"
-declare -F spl_refactor_hold_seed_line >/dev/null ||
-  source "$(dirname "${BASH_SOURCE[0]}")/spl-refactor-hold.func.sh"
+declare -F spl_work_window_seed_line >/dev/null ||
+  source "$(dirname "${BASH_SOURCE[0]}")/spl-work-windows.func.sh"
 
 do_spl_agent_restart() {
-  local ARS_CAUSES="rebirth hard-end S1 S3 S4 S5 S7 S9 reboot box-down login-reset gc"
+  local ARS_CAUSES="rebirth hard-end S1 S3 S4 S5 S7 S9 reboot box-down login-reset gc work-window"
   local id="${ID:-}" cause="${CAUSE:-}" req="${REQ_FROM:-${SPOOL_AGENT_ID:-}}" box=""
   if [[ "$id" == *@* ]]; then box="${id#*@}"; id="${id%@*}"; fi
   [[ "$id" =~ ^[acgqm]-[0-9]{3}$ ]] || { do_log "FATAL ID must be an agent id (c-NNN), got: '${ID:-}'"; return 1; }
@@ -371,7 +371,7 @@ spl_ars_limits() {
 spl_ars_box_event() {
   local at="" un=""
   case "$ARS_CAUSE" in
-    reboot|box-down) echo "cause $ARS_CAUSE"; return 0 ;;
+    reboot|box-down|work-window) echo "cause $ARS_CAUSE"; return 0 ;;
     S3) ;;
     *) return 0 ;;
   esac
@@ -919,7 +919,7 @@ spl_ars_seed_text() {
   echo "1. Section A is your brief: continue it. 2. Section B is the handoff. 3. Then drain your inbox:"
   echo "   SPOOL_ROOT=$SPOOL_ROOT spool recv --as $id"
   if [[ -z "$ARS_SEAT" && -z "${WDT_BOXENV:-}" ]]; then spl_ars_seed_next "$id" "$brief"; fi
-  spl_refactor_hold_seed_line "$id" "$brief"  # spec 166 B9: a refactor lane starts paused inside the hold
+  spl_work_window_seed_line "$id" "$brief"  # spec 166 B10: a session started inside its class's hold says so
   declare -F spl_paused_topic_seed_line >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/spl-paused-seats-free.func.sh"
   spl_paused_topic_seed_line "$id" "$brief"  # SPL-7068 Fix 4: lane-side backstop if the topic paused
   echo

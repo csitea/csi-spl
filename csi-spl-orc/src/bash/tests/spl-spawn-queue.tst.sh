@@ -188,9 +188,9 @@ T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/bin" "$T/hub" "$T/briefs"
 export SPOOL_TEST=1
-# spec 166 row B9: the placer runs at the wall clock here; the refactor
-# workday hold is pinned open (its own test: spl-refactor-hold.tst.sh)
-export REFACTOR_HOLD_FORCE=open
+# spec 166 rows B9 and B10: the placer runs at the wall clock here; the
+# work windows are pinned open (their own test: spl-work-windows.tst.sh)
+export WORK_WINDOW_FORCE=open
 # The specs repo the enqueue's epic+spec check reads (LI_SPEC_REPO): spec 135
 # on origin/master. No issue without an epic and a git spec (owner HUM-10, t1
 # 7a98c2d1 msg 5863d0d6): a placed brief names both.

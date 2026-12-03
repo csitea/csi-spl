@@ -553,7 +553,7 @@ rm -rf "$P12/1099"
 # --topic <Ask-Topic>` and tell the lane "topic paused: snapshot, then /exit-clean".
 echo "$P" >"$T/paused"
 SEED_ROT='ROTATE_BOX=box-a ROTATE_RID=20261202T1400Z-c-811 ROTATE_HANDOFF='"$T"'/h13.md ROTATE_ACK_TIMEOUT=900
-  spl_refactor_hold_seed_line() { :; }
+  spl_work_window_seed_line() { :; }
   spl_lane_rotate_seed c-811 "'"$T"'/seed13.md"; cat "'"$T"'/seed13.md"'
 out="$(SNIPPET="$SEED_ROT" run)"
 a13="$(grep -n '^## Topic paused: snapshot, then /exit-clean' <<<"$out" | cut -d: -f1)"
@@ -562,7 +562,7 @@ if [[ -n "$a13" && -n "$b13" ]] && (( a13 < b13 )) && grep -q 'topic paused: sna
   pass "13a rotation seed injects 'topic paused: snapshot, then /exit-clean' before step 4"
 else fail "13a rotation seed (a=$a13 b=$b13): $out"; fi
 SEED_ARS='ROTATE_BOX=box-a ARS_SEAT="" ARS_CAUSE=planned ARS_EV=x ARS_N=1 REBIRTH_MAX=3 TASK_RESTART_MAX=3
-  spl_refactor_hold_seed_line() { :; }
+  spl_work_window_seed_line() { :; }
   : >"'"$T"'/h13.md"
   spl_ars_seed_text c-811 rid13 20261202T1400Z "'"$T"'/h13.md" "'"$SP"'/c-811/lifetime/brief.md" 0 1'
 out="$(SNIPPET="$SEED_ARS" run)"

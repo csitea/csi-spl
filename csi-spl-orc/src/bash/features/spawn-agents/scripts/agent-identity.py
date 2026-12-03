@@ -1021,6 +1021,17 @@ def cmd_restore_plan(args, proc):
         if i in live_ids:
             print("SKIP\t%s\talready running (pid %s)" % (i, live_ids[i] or "?"))
             continue
+        # Closed by its work window (spec 166 B10, do_spl_work_window_lanes):
+        # the window's open edge restores it from its handoff, never a reboot.
+        held = os.path.join(
+            os.path.dirname(os.path.abspath(args.dir)),
+            i,
+            "lifetime",
+            "work-window-held",
+        )
+        if os.path.isfile(held):
+            print("SKIP\t%s\theld by its work window (%s)" % (i, held))
+            continue
         # Killed by the restart: the record still says alive (no pass ran since
         # the process vanished), or the first pass after the restart flipped it
         # - inside [since, until]. An agent that exited on its own before the

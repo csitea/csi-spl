@@ -94,8 +94,7 @@ func tagStrs(v any) []string {
 func asSlice(v any) []any { s, _ := v.([]any); return s }
 
 // Every refusal of a tag write, in the spec's order (2.5): each code and
-// token, and nothing stored. The 403 not_allowed case is mayTagTopic's red
-// control (TestTopicTagsWho).
+// token, and nothing stored. Who may tag: TestTopicTagsWho.
 func TestTopicTagsRefusals(t *testing.T) {
 	e := tagEnv(t)
 	tid, _ := e.tenant()
@@ -121,7 +120,6 @@ func TestTopicTagsRefusals(t *testing.T) {
 		{"a DM", dm, "HUM-1", "x", http.StatusConflict, "not_a_topic"},
 		{"the lobby", lobby, "HUM-8", "x", http.StatusConflict, "not_a_topic"},
 		{"archived", arch, "HUM-1", "x", http.StatusConflict, "topic_archived"},
-		{"non-author developer", T, "HUM-2", "x", http.StatusForbidden, "not_allowed"},
 		{"bad tag", T, "HUM-1", "a,b", http.StatusBadRequest, "bad_tag"},
 		{"empty tag", T, "HUM-1", " # ", http.StatusBadRequest, "bad_tag"},
 	} {
@@ -150,7 +148,6 @@ func TestTopicTagsRefusals(t *testing.T) {
 		code           int
 		token          string
 	}{
-		{"DELETE non-author", T, "HUM-2", http.StatusForbidden, "not_allowed"},
 		{"DELETE private", priv, "HUM-2", http.StatusNotFound, "not_found"},
 		{"DELETE DM", dm, "HUM-1", http.StatusConflict, "not_a_topic"},
 	} {
@@ -188,50 +185,78 @@ func TestTopicTagsUnauthorized(t *testing.T) {
 	}
 }
 
-// Who may tag (form dece6b4a #1B, 115fd5b2 #6A): the author by from, the
-// human who typed the topic at an agent's terminal (typed_by), the
-// tenant owner, an admin and a developer who also holds admin; never a
-// non-author developer, nor the agent's other members.
-// RED CONTROLS: mayTagTopic returning true -> HUM-2 gets 200, not 403;
-// tagTopicAuthor ignoring card.TypedBy -> HUM-3 gets 403 on the typed topic.
+// Who may tag (poll e659ae15 A, msg 508bf438, replacing form dece6b4a #1B):
+// any member who can read the topic adds a tag, which is stored, and removes
+// it, which is gone: the author, the typed_by author, the tenant owner, an
+// admin, a multi-role admin and a non-author developer alike, in an open
+// channel and, for its members, in a private one.
+// RED CONTROL: the old author-or-admin gate restored in topicTagDoor -> the
+// non-author developer rows get 403 not_allowed, not 200.
 func TestTopicTagsWho(t *testing.T) {
 	e := tagEnv(t)
 	tid, _ := e.tenant()
-	T, typed := uuidV4(), uuidV4()
+	T, typed, priv := uuidV4(), uuidV4(), uuidV4()
 	tagCard(t, e, tid, T, "lobby", "HUM-1", "")
 	tagCard(t, e, tid, typed, "lobby", "CLE-07", "HUM-3")
-	for _, c := range []struct {
-		name, task, as string
-		code           int
-	}{
-		{"author (from)", T, "HUM-1", http.StatusOK},
-		{"terminal typed_by author", typed, "HUM-3", http.StatusOK},
-		{"biz_owner", T, "HUM-8", http.StatusOK},
-		{"admin", T, "HUM-9", http.StatusOK},
-		{"multi-role admin", T, "HUM-5", http.StatusOK},
-		{"non-author developer", T, "HUM-2", http.StatusForbidden},
-		{"non-author developer on the typed topic", typed, "HUM-1", http.StatusForbidden},
+	privateChannel(t, e, tid, "priv", "HUM-1", "HUM-3")
+	tagCard(t, e, tid, priv, "priv", "HUM-1", "")
+	for _, c := range []struct{ name, task, as string }{
+		{"author (from)", T, "HUM-1"},
+		{"terminal typed_by author", typed, "HUM-3"},
+		{"biz_owner", T, "HUM-8"},
+		{"admin", T, "HUM-9"},
+		{"multi-role admin", T, "HUM-5"},
+		{"non-author developer", T, "HUM-2"},
+		{"non-author developer on the typed topic", typed, "HUM-1"},
+		{"non-author member of the private channel", priv, "HUM-3"},
 	} {
 		tag := strings.ReplaceAll(c.name, " ", "-")
 		tag = strings.NewReplacer("(", "", ")", "").Replace(tag)
 		code, out := addTag(t, e, tid, c.task, c.as, tag)
-		if code != c.code {
-			t.Errorf("POST %s as %s: %d %v, want %d", c.name, c.as, code, out, c.code)
+		if code != http.StatusOK || out["added"] != tag || out["task_id"] != c.task || out["set_by"] != c.as || out["set_at"] == "" {
+			t.Errorf("POST %s as %s: %d %v, want 200", c.name, c.as, code, out)
 			continue
 		}
-		if c.code != http.StatusOK {
-			if out["error"] != "not_allowed" {
-				t.Errorf("%s: token %v", c.name, out["error"])
-			}
-			continue
-		}
-		if out["added"] != tag || out["task_id"] != c.task || out["set_by"] != c.as || out["set_at"] == "" {
-			t.Errorf("%s: answer %v", c.name, out)
+		if got := storedTags(t, e, tid, c.task); !reflect.DeepEqual(got, []string{tag}) {
+			t.Errorf("POST %s: stored %v, want [%s]", c.name, got, tag)
 		}
 		code, out = removeTag(t, e, tid, c.task, c.as, tag)
 		if code != http.StatusOK || out["removed"] != tag || len(asSlice(out["tags"])) != 0 {
 			t.Errorf("DELETE %s as %s: %d %v", c.name, c.as, code, out)
 		}
+		if got := storedTags(t, e, tid, c.task); len(got) != 0 {
+			t.Errorf("DELETE %s: still stored %v", c.name, got)
+		}
+	}
+}
+
+// A member who cannot see the topic (a private channel they are not in)
+// neither adds nor removes its tags: 404 not_found, the read path's answer,
+// for a developer and an admin alike, and the tags stay as they were.
+// RED CONTROL: priorityDoor ignoring canReadTopic's may -> HUM-2 gets 200
+// and the tag is stored.
+func TestTopicTagsCannotSee(t *testing.T) {
+	e := tagEnv(t)
+	tid, _ := e.tenant()
+	priv := uuidV4()
+	privateChannel(t, e, tid, "priv", "HUM-1", "HUM-3")
+	tagCard(t, e, tid, priv, "priv", "HUM-1", "")
+	if code, out := addTag(t, e, tid, priv, "HUM-1", "kept"); code != http.StatusOK {
+		t.Fatalf("member POST: %d %v", code, out)
+	}
+	if code, out := call(t, e, tid, http.MethodGet, "/v1/view/topics/"+priv, "HUM-2", nil); code != http.StatusNotFound {
+		t.Fatalf("the read path answers HUM-2 %d %v, want the 404 the writes give", code, out)
+	}
+	for _, as := range []string{"HUM-2", "HUM-9"} {
+		if code, out := addTag(t, e, tid, priv, as, "leak"); code != http.StatusNotFound || out["error"] != "not_found" {
+			t.Errorf("POST as %s: %d %v, want 404 not_found", as, code, out)
+		}
+		if code, out := removeTag(t, e, tid, priv, as, "kept"); code != http.StatusNotFound || out["error"] != "not_found" {
+			t.Errorf("DELETE as %s: %d %v, want 404 not_found", as, code, out)
+		}
+	}
+	if got := storedTags(t, e, tid, priv); !reflect.DeepEqual(got, []string{"kept"}) {
+		t.Fatalf("a refused write changed the tags: %v", got)
 	}
 }
 

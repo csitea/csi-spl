@@ -22492,7 +22492,7 @@
             "description": "Conflict: not_a_topic (a DM or the lobby: channel topics only) or topic_archived"
           }
         },
-        "summary": "Add a tag to a channel topic: the read door (404), channel topics only (409 not_a_topic), the topic's author or a workspace admin (403 not_allowed), at most 10 tags (400 too_many_tags)",
+        "summary": "Add a tag to a channel topic: the read door (404), channel topics only (409 not_a_topic), any member who can read the topic (poll e659ae15 A), at most 10 tags (400 too_many_tags)",
         "tags": [
           "topics"
         ]

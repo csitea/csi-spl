@@ -44,7 +44,7 @@ Paths below: `api/` = `csi-spl-api/src/go/spool-hub-api/`,
 
 | # | Question | Owner's answer (verbatim) | What it decides here |
 |---|---|---|---|
-| 1 | Who may set or remove a topic's tags | **B** - only the topic's author and the workspace admins | Section 2.5: hub enforces `mayTagTopic` (author — including `typed_by` per 0.2 #6 — or `biz_owner` / `TenantOwner`, or `admin` in `a.Roles`); WUI hides/locks editor controls for everyone else |
+| 1 | Who may set or remove a topic's tags | ~~**B** - only the topic's author and the workspace admins~~ **Superseded** 2026-12-02 by poll `e659ae15` (msg `508bf438`): **A** - any member who can see the topic | Section 2.5: the hub's read door (`canReadTopic`, `404` otherwise) is the only who-check of a tag write; `mayTagTopic` is gone (row T3b) |
 | 2 | Where a tag lives | **A** - in one workspace, its channels share one tag list | Section 2.1: `topic_tags` is tenant-scoped (`tenant_id`), unique per workspace; clicking a tag lists matching topics across all visible channels |
 | 3 | How a new tag is made | **A** - typed freely on a topic; it appears in the list once used | Section 2.2, 3.2: no separate tag-admin CRUD required; typing a new tag on a topic upserts it and links it; only tags with visible `count > 0` appear in the list |
 
@@ -344,7 +344,7 @@ Registered via `s.routeTopicTags(mux)` in `routeView` (`api/internal/hub/view.go
 |---|---|---|---|
 | `GET /v1/view/topic-tags` | `stampedView` (`humanTenant`, `rbac.TopicsRead`, `readerChannels`) | none | `{ "tags": [ { "slug": "billing", "count": 7 } ] }` |
 | `GET /v1/view/topics?tag=<slug>[,<slug2>...]&...` | existing `stampedView` (`handleViewTopics`) | query `tag=<slug>[,<slug2>...]` and/or repeated `&tag=` (AND, 1..10 distinct tags; + existing `per_topic`, `limit`, `before`, `since`) | existing `topicsBody`; each `viewTopic` includes `"tags": [...]` when non-empty |
-| `POST /v1/topics/{task_id}/tags` | member session + billing + not demo + `notes.send` + read door + `topicOpenDoor` + **`mayTagTopic`** | `{ "tag": "billing" }` (max body 1 KiB) | `{ "task_id": "<uuid>", "tags": ["billing"], "added": "billing", "set_by": "<id>", "set_at": "<rfc3339>" }` |
+| `POST /v1/topics/{task_id}/tags` | member session + billing + not demo + `notes.send` + read door + `topicOpenDoor` (any member who can read the topic, poll `e659ae15` A) | `{ "tag": "billing" }` (max body 1 KiB) | `{ "task_id": "<uuid>", "tags": ["billing"], "added": "billing", "set_by": "<id>", "set_at": "<rfc3339>" }` |
 | `DELETE /v1/topics/{task_id}/tags/{slug}` | same as `POST` | path `{slug}` | `{ "task_id": "<uuid>", "tags": [], "removed": "billing", "set_by": "<id>", "set_at": "<rfc3339>" }` |
 | `OPTIONS /v1/topics/{task_id}/tags` and `OPTIONS /v1/topics/{task_id}/tags/{slug}` | dedicated `topicTagsPreflight` (`allowOrigin`) | CORS preflight | `204 No Content`, `Access-Control-Allow-Methods: POST, DELETE`, `Access-Control-Allow-Headers: Authorization, Content-Type, X-Locale`, `Max-Age: 7200` |
 
@@ -360,9 +360,10 @@ Registered via `s.routeTopicTags(mux)` in `routeView` (`api/internal/hub/view.go
 | 6 | `task_id` UUID + `canReadTopic` + `openingCard` | `404` | `not_found` (never `403` for unreadable private topics) |
 | 7 | `task == LobbyTaskID` or `card.Channel == ""` (DM — channel topics only, form `115fd5b2` #1A) | `409` | `not_a_topic` |
 | 8 | `topicOpenDoor` (archived topic check, `topic_priority.go:56`) | `409` | `topic_archived` |
-| 9 | **`mayTagTopic(ctx, t.ID, hum, from, card)`** (form `dece6b4a` #1B + form `115fd5b2` #6A): computes `author := tagTopicAuthor(card)` (`card.TypedBy` when non-empty, else `card.FromID`), then calls `s.mayChangeTopic(ctx, t.ID, hum, from, author)` (`from == author` OR `a.TenantOwner` (`biz_owner`) OR `a.Has(rbac.Admin)`). Leaves existing `mayChangeTopic` callers (archive/delete/move/merge/loops) untouched. | `403` | `not_allowed` |
-| 10 | `NormalizeTopicTag` | `400` | `bad_tag` |
-| 11 | Per-topic cap (10 distinct tags, `POST` only) | `400` | `too_many_tags` |
+| 9 | `NormalizeTopicTag` | `400` | `bad_tag` |
+| 10 | Per-topic cap (10 distinct tags, `POST` only) | `400` | `too_many_tags` |
+
+Who may tag (poll `e659ae15` A, msg `508bf438`, replacing form `dece6b4a` #1B; row T3b): any member who passes steps 1-8, i.e. who can read the topic. A member who cannot see it (a private channel they are not in) gets step 6's `404 not_found`, the read path's answer. The former step 9, `mayTagTopic` (author, `typed_by` author, `biz_owner` or admin, else `403 not_allowed`), is removed.
 
 ### 2.6 Live event frame and reconnect catch-up
 

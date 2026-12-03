@@ -25,10 +25,11 @@ import (
 //   - POST /v1/topics/{task_id}/tags {"tag"} and DELETE
 //     /v1/topics/{task_id}/tags/{slug}: the caller rules of a priority set
 //     (topicCaller), the read door (404), 409 not_a_topic on a DM or the
-//     lobby (#1A), 409 topic_archived, then mayTagTopic: the topic's author
-//     (typed_by first, #6A) or a workspace admin (form dece6b4a #1B), 403
-//     not_allowed otherwise. Every open view of the topic gets the live
-//     frame topic_tags through fanoutTopic.
+//     lobby (#1A), 409 topic_archived. Any member who may read the topic
+//     adds or removes its tags (poll e659ae15 A, msg 508bf438, replacing
+//     form dece6b4a #1B): the read door is the only who-check, so a member
+//     who cannot see the topic gets its 404. Every open view of the topic
+//     gets the live frame topic_tags through fanoutTopic.
 
 const topicTagsFrame = "topic_tags"
 
@@ -187,7 +188,9 @@ func (s *Server) handleTopicTagRemove(w http.ResponseWriter, r *http.Request) {
 }
 
 // topicTagDoor is every check of a tag write before the tag itself, in the
-// spec's order (2.5 steps 1-9). false has answered.
+// spec's order (2.5 steps 1-8). Who may tag is who may read the topic (poll
+// e659ae15 A): priorityDoor's canReadTopic, 404 for anyone else, the read
+// path's answer. false has answered.
 func (s *Server) topicTagDoor(w http.ResponseWriter, r *http.Request, q *topicTagReq, what string) bool {
 	if !s.topicCaller(w, r, &q.topicPriorityReq, what) || !s.priorityDoor(w, r, &q.topicPriorityReq) {
 		return false
@@ -196,30 +199,7 @@ func (s *Server) topicTagDoor(w http.ResponseWriter, r *http.Request, q *topicTa
 		writeErr(w, http.StatusConflict, "not_a_topic", "only a channel topic carries tags")
 		return false
 	}
-	if !s.topicOpenDoor(w, r, q.t.ID, q.task, q.card.MsgID) {
-		return false
-	}
-	if !s.mayTagTopic(r.Context(), q.t.ID, q.hum, q.from, q.card) {
-		writeErr(w, http.StatusForbidden, "not_allowed", "only the topic's author or a workspace admin changes its tags")
-		return false
-	}
-	return true
-}
-
-// mayTagTopic is form dece6b4a #1B: the topic's author or a workspace admin
-// (mayChangeTopic), the author as tagTopicAuthor names it.
-func (s *Server) mayTagTopic(ctx context.Context, tenant, hum, from string, card store.EditableMessage) bool {
-	return s.mayChangeTopic(ctx, tenant, hum, from, tagTopicAuthor(card))
-}
-
-// tagTopicAuthor is the member who opened the topic (form 115fd5b2 #6A):
-// the human who typed it at an agent's terminal (typed_by) when one did,
-// else the card's sender.
-func tagTopicAuthor(card store.EditableMessage) string {
-	if card.TypedBy != "" {
-		return card.TypedBy
-	}
-	return card.FromID
+	return s.topicOpenDoor(w, r, q.t.ID, q.task, q.card.MsgID)
 }
 
 // topicTagWriter is AddTopicTag or RemoveTopicTag.

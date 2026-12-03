@@ -1304,8 +1304,8 @@ out="$(g21 BOX_PICK_REVIEW_SEAT=1 BOX_QUOTA_REVIEW_SEAT_MAX_PCT=91)"
 [[ "$(pick "$out")" == hold ]] && grep -q 'waiting: grok weekly >= 95% on' <<<"$out" &&
   pass "21. a review seat's mark is never under the vendor's own (91 -> 95)" || fail "21. seat: $out"
 
-# 21b. grok has no weekly limit (SPL-7137, owner HUM-10 poll 4dac5e51 answer
-#      YES, msg 0cc16829): env.box.quota.vendor_no_weekly_limit lists grok,
+# 21b. grok has no weekly limit (SPL-7137, owner HUM-10 msg cbe8d766: "it
+#      does not have weekly limit"): env.box.quota.vendor_no_weekly_limit lists grok,
 #      so a grok reading never holds a grok lane, an unknown one neither.
 #      2026-12-03: both boxes read grok 100% and every grok lane held.
 CNF21B="$PROJ_ROOT/../csi-spl-cnf/csi-spl/all.env.yaml"

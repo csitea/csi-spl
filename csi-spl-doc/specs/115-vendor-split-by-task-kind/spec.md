@@ -381,17 +381,20 @@ weekliy limit". Built 2026-11-13.
 - cnf `env.box.quota.vendor_weekly_max_pct.<vendor>` (`csi-spl-cnf/csi-spl/all.env.yaml`):
   that vendor's lanes stop at this %, in place of the all-vendor
   `env.box.quota.weekly_max_pct` (90). Set today: `grok: 95`.
-- grok has no weekly limit (owner HUM-10, t1 fc2df9b5 poll 4dac5e51 answer
-  YES, msg 0cc16829; SPL-7137): cnf `env.box.quota.vendor_no_weekly_limit:
-  [grok]`, so `do_spl_box_pick` never holds a grok lane on its weekly reading
-  or on none (`spl_box_quota_unlimited`); its box line says
-  "grok weekly N%, no weekly limit". The 95 above still feeds the rotation,
-  gc and weekly-limit alert readers.
   `BOX_QUOTA_WEEKLY_MAX_PCT_<VENDOR>` (upper case, for example
   `BOX_QUOTA_WEEKLY_MAX_PCT_GROK=97`) overrides the cnf for one run; an env
   value that is not a whole number of at most 3 digits is ignored, and the
   cnf's mark stands. The all-vendor `BOX_QUOTA_WEEKLY_MAX_PCT` overrides
   `weekly_max_pct` the same way.
+- grok has no weekly limit (owner HUM-10 in #alerts t1 0b9474a5, msg
+  cbe8d766: "it does not have weekly limit"; poll 4dac5e51 answer YES, msg
+  0cc16829: both boxes may take grok lanes; SPL-7137): cnf
+  `env.box.quota.vendor_no_weekly_limit: [grok]`, so `do_spl_box_pick` never
+  holds a grok lane on its weekly reading or on none
+  (`spl_box_quota_unlimited`); its box line says "grok weekly N%, no weekly
+  limit". `BOX_QUOTA_WEEKLY_MAX_PCT_GROK` therefore no longer changes the
+  grok pick. The 95 above still feeds the rotation, gc and weekly-limit alert
+  readers.
 - **Both env knobs reach the placer.** `spawn-window.sh` runs the pick as the
   desk user through the pick hop (`sudo -n -u <desk user> env ...`), which
   passes only what it names. It names `BOX_QUOTA_WEEKLY_MAX_PCT` and every

@@ -77,7 +77,7 @@
 # @description every box like that -> `pick=hold reason=waiting: <kind> weekly
 # @description >= N% or unknown on <boxes>`.
 # @description A vendor with no weekly limit, cnf env.box.quota.vendor_no_weekly_limit
-# @description (grok, SPL-7137, owner msg 0cc16829), is never held on its weekly
+# @description (grok, SPL-7137, owner msg cbe8d766), is never held on its weekly
 # @description reading, nor on none: its line says "<kind> weekly N%, no weekly limit".
 # @description With no reading for THIS box the pick reads once more first
 # @description (SPL-7097): claude's usage endpoint is asked past its 900 s

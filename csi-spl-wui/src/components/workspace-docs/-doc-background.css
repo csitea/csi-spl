@@ -4,7 +4,9 @@
    theme redefines the colour tokens on the doc view's root, and the
    document, its contents pane and its inputs all follow; the header bar
    (teleported out) and the menus and dialogs (on <body>) keep the app's. */
-.wsdoc[class*='wsdoc--bg-'] { min-height: 100%; background: var(--color-bg); color: var(--color-fg); }
+/* SPL-7178: start-aligned, so the scroller's grid row no longer holds the
+   sheet at one screen's height while a long document runs on below it */
+.wsdoc[class*='wsdoc--bg-'] { align-self: start; min-height: 100%; background: var(--color-bg); color: var(--color-fg); }
 /* auto, the default: white under a light app theme; the dark theme keeps its page */
 :root[data-theme^='light'] .wsdoc--bg-auto { --color-bg: #ffffff; --color-surface: #ffffff; }
 /* an explicit pick reads the same under every app theme: page and text colours both */

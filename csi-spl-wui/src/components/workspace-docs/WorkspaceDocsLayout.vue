@@ -13,28 +13,53 @@
      takes the keys and resets on a double click like the channel sidebar's,
      on the same clamp; the width is kept on this device (useDocsTreeWidth
      in usePaneWidths). Not drawn at <= 820 px (main.css hides a sidebar
-     divider there), as the tree is not. -->
+     divider there), as the tree is not.
+     SPL-7178 (owner HUM-10, csitea ef232b15, msg ea77c668: "I would expect
+     to be able to hide the left panel and see the whole document in the
+     center"): the tree's own triangle (spec 050's look) in its bottom corner
+     folds it to a strip and back; the page takes the width. The layout's
+     messages triangle is not drawn on this route (layouts/default). -->
 <template>
   <div class="wsdocs-layout" data-test="ws-docs-layout" tabindex="-1" @keydown="onKey">
-    <div id="qto-file-tree" class="wsdocs-layout__tree" :style="{ flexBasis: `${tree.width.value}px` }">
-      <QtoFileTree
-        v-if="page"
-        ref="treeView"
-        :docs="page.docs"
-        :active="repoPath ? '' : page.docId"
-        :rev="page.session?.rev.value ?? 0"
-        :client="client"
-        :repo="repoPath"
-        @repo="openRepo"
-        @open="openFromTree"
-        @moved="(doc, rev) => page?.docMoved(doc, rev)"
-        @renamed="renamedFromTree"
-        @deleted="deletedFromTree"
-        @new-doc="page.newOpen = true"
-        @refresh="page.refreshDocs()"
-      />
+    <div
+      class="wsdocs-layout__tree"
+      :class="{ 'wsdocs-layout__tree--shut': shut }"
+      :style="shut ? undefined : { flexBasis: `${tree.width.value}px` }"
+      data-test="ws-docs-tree"
+    >
+      <div v-show="!shut" id="qto-file-tree" class="wsdocs-layout__scroll">
+        <QtoFileTree
+          v-if="page"
+          ref="treeView"
+          :docs="page.docs"
+          :active="repoPath ? '' : page.docId"
+          :rev="page.session?.rev.value ?? 0"
+          :client="client"
+          :repo="repoPath"
+          @repo="openRepo"
+          @open="openFromTree"
+          @moved="(doc, rev) => page?.docMoved(doc, rev)"
+          @renamed="renamedFromTree"
+          @deleted="deletedFromTree"
+          @new-doc="page.newOpen = true"
+          @refresh="page.refreshDocs()"
+        />
+      </div>
+      <button
+        type="button"
+        class="pane-collapse"
+        :class="[`pane-collapse--${side}`, shut ? 'pane-collapse--collapsed pane-collapse--point-end' : 'pane-collapse--point-start']"
+        data-test="ws-docs-tree-collapse"
+        :aria-expanded="shut ? 'false' : 'true'"
+        :aria-label="t(shut ? 'ws_doctree.expand' : 'ws_doctree.collapse')"
+        :title="t(shut ? 'ws_doctree.expand' : 'ws_doctree.collapse')"
+        @click="toggleTree"
+      >
+        <span class="pane-collapse__tri" aria-hidden="true" />
+      </button>
     </div>
     <PaneDivider
+      v-if="!shut"
       pane="sidebar"
       :value="tree.width.value"
       :min="tree.bounds.value.min"
@@ -48,7 +73,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, defineAsyncComponent, nextTick, ref } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onMounted, ref } from 'vue'
 import WorkspaceDocsPage from './WorkspaceDocsPage.vue'
 import QtoFileTree from './QtoFileTree.vue'
 import { useDocTree } from './-doctree-api'
@@ -59,6 +84,8 @@ import { inTypingOrOverlay } from '~/utils/msg-shortcuts.mjs'
 import { inTextField } from '~/utils/pane-close'
 import { qtoShortcutFor } from '~/utils/qto-copy.mjs'
 import { copyWorkspaceDoc, type QtoCopyKind } from './-doctree-copy'
+import { useSessionStore } from '~/stores/session'
+import { collapseSide } from '~/utils/pane-collapse.mjs'
 
 /* T023: the repo doc pane loads when a repo doc is first opened */
 const WorkspaceRepoDoc = defineAsyncComponent(() => import('./WorkspaceRepoDoc.vue'))
@@ -73,6 +100,20 @@ const page = ref<InstanceType<typeof WorkspaceDocsPage> | null>(null)
 const treeView = ref<InstanceType<typeof QtoFileTree> | null>(null)
 const { t } = useI18n({ useScope: 'global' })
 const keysOn = useMsgShortcutsOn()
+const session = useSessionStore()
+
+/* SPL-7178: the tree folded to its strip, kept on this device; the corner
+   follows the close-buttons rule as spec 050's triangles do */
+const TREE_SHUT_KEY = 'spool.docs-tree-collapsed'
+const shut = ref(false)
+const side = computed(() => collapseSide(session.claims?.close_buttons))
+function toggleTree() {
+  shut.value = !shut.value
+  try { localStorage.setItem(TREE_SHUT_KEY, shut.value ? '1' : '0') } catch { /* private mode: not kept */ }
+}
+onMounted(() => {
+  try { shut.value = localStorage.getItem(TREE_SHUT_KEY) === '1' } catch { /* private mode: open */ }
+})
 
 /** the tree's Rename: the list (and the open document's title and rev) take the hub's answer */
 function renamedFromTree(doc: string, title: string, rev: number) {
@@ -154,15 +195,25 @@ function onKey(ev: KeyboardEvent) {
   height: 100%;
 }
 .wsdocs-layout__tree {
+  position: relative;
+  display: flex;
   flex: 0 0 260px;
   min-width: 0;
   min-height: 0;
-  overflow-x: clip;
-  overflow-y: auto;
   border-inline-end: 1px solid var(--color-border);
   /* the width comes from useDocsTreeWidth (inline flex-basis) */
   background: var(--color-bg);
 }
+/* the tree scrolls inside, so the triangle stays in the bottom corner */
+.wsdocs-layout__scroll {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow-x: clip;
+  overflow-y: auto;
+}
+/* SPL-7178: folded, the tree is spec 050's strip */
+.wsdocs-layout__tree--shut { flex: 0 0 var(--pane-strip-w, 26px); }
 .wsdocs-layout__page { flex: 1 1 auto; }
 @media (max-width: 820px) {
   .wsdocs-layout__tree { display: none; }

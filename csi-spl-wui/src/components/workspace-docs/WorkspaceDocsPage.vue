@@ -43,7 +43,11 @@
         <WorkspaceDocFileMenu v-if="docOpen && session" :items="fileItems" @choose="chooseFile" />
       </div>
     </header>
-    <div class="feed-body wsdocs-body">
+    <!-- SPL-7178 (owner HUM-10, csitea ef232b15, msg 5de11ee4: "it should be
+         only white - no line in the middle of the doc with changing
+         background"): with the document view open the scroller wears the
+         page's theme too, so its colour fills the pane at any scroll -->
+    <div class="feed-body wsdocs-body" :class="sheet ? ['wsdocs-body--sheet', 'wsdoc--bg-' + docBg] : undefined" data-test="ws-docs-body">
       <p v-if="state === 'loading'" class="muted wsdocs-note">{{ t('ws_doctree.loading') }}</p>
       <p v-else-if="state === 'off'" class="muted wsdocs-note" data-test="ws-docs-off">{{ t('ws_doctree.off') }}</p>
       <div v-else-if="state === 'failed'" class="wsdocs-note" role="alert">
@@ -176,6 +180,8 @@ function chooseFile(id: string) {
    read on mount, as the generated page has no localStorage */
 const docBg = ref<DocBg>(DOC_BG_DEFAULT)
 const bgOpen = ref(false)
+/* SPL-7178: the document view on screen: the scroller is its sheet */
+const sheet = computed(() => Boolean(session.value && root.value) && !phoneList.value && view.value === 'doc')
 function pickBg(bg: DocBg) {
   docBg.value = bg
   writeDocBg(bg)
@@ -360,6 +366,8 @@ defineExpose({ docs, docId, session, newOpen, pick, openAt, refreshDocs, docMove
 .wsdocs-head__slot { display: flex; min-width: 0; }
 .wsdocs-head__tools:not(:has(button)) { display: none; }
 .wsdocs-body { display: grid; align-content: start; gap: 8px; }
+/* SPL-7178: the page colour of the doc view's theme (.wsdoc--bg-<id>, -doc-background.css) */
+.wsdocs-body--sheet { background: var(--color-bg); color: var(--color-fg); }
 /* the issues page's + (issues.vue .issues-fab, SPL-978 / SPL-992), same size and look */
 .wsdocs-fab {
   position: relative;

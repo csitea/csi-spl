@@ -38,7 +38,7 @@
         :data-mobile-kbd="kbdFold ? '1' : undefined"
         :data-mobile-strip-hidden="stripAway ? '1' : undefined"
         :data-collapse-channels="collapse.collapsed.channels ? '1' : undefined"
-        :data-collapse-topic="collapse.collapsed.topic ? '1' : undefined"
+        :data-collapse-topic="mainCollapsed ? '1' : undefined"
         :data-collapse-threads="collapse.collapsed.threads ? '1' : undefined"
         :data-filler="filler"
         @pointerdown.capture="paneFocus.noteEvent"
@@ -53,7 +53,7 @@
              strip, which overrides the widths). CLE-35099 owns show*Divider.
              SPL-6675: none while the search panel shrinks the sidebar to its rail. -->
         <PaneDivider
-          v-if="shellIn && showSidebarDivider && !paneRailOnly && !collapse.collapsed.channels && !collapse.collapsed.topic && !searchStore.panelOpen"
+          v-if="shellIn && showSidebarDivider && !paneRailOnly && !collapse.collapsed.channels && !mainCollapsed && !searchStore.panelOpen"
           pane="sidebar"
           :value="displayed.sidebar"
           :min="sidebarBounds.min"
@@ -83,12 +83,15 @@
           />
           <!-- 050: the middle (topic/messages) panel's collapse triangle, in its
                bottom corner. Kept a DIRECT child of .spool-main so the collapse
-               CSS can hide every sibling and leave only this strip. -->
-          <PaneCollapseToggle pane="topic" />
+               CSS can hide every sibling and leave only this strip.
+               SPL-7178: not on /workspace/docs, where the middle pane is the
+               tree and the document: the tree has its own triangle there
+               (WorkspaceDocsLayout), and the document never collapses. -->
+          <PaneCollapseToggle v-if="!docsTreePage" pane="topic" />
         </main>
         </template>
         <PaneDivider
-          v-if="topicPaneOpen && showTopicDivider && !collapse.collapsed.threads && !collapse.collapsed.topic"
+          v-if="topicPaneOpen && showTopicDivider && !collapse.collapsed.threads && !mainCollapsed"
           pane="topic"
           :value="displayed.topic"
           :min="topicBounds.min"
@@ -368,7 +371,12 @@ const section = computed(() => topicPage.value ? NONE : topicSection({ paneTaskI
 const topicPaneOpen = computed(() => section.value !== NONE)
 /* 050: which panel absorbs the slack the fixed/collapsed panels leave, as a
    data-filler attribute the collapse CSS reads. Normally the middle feed. */
-const filler = computed(() => fillerPane(collapse.collapsed, topicPaneOpen.value))
+/* SPL-7178 (owner HUM-10, csitea ef232b15): on /workspace/docs the middle
+   pane holds the tree and the open document, so a remembered collapse of the
+   messages pane never blanks it (the tree collapses on its own there) */
+const docsTreePage = computed(() => productPath(route.path) === '/workspace/docs')
+const mainCollapsed = computed(() => collapse.collapsed.topic && !docsTreePage.value)
+const filler = computed(() => fillerPane({ ...collapse.collapsed, topic: mainCollapsed.value }, topicPaneOpen.value))
 
 /* SPL-989: the phone stack. Level 3 follows either topic store; Back from it
    closes whichever is open, exactly as the pane's own Close does. */

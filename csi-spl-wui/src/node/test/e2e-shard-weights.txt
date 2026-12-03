@@ -29,6 +29,9 @@
 # bundle (`time`, n=1, 2026-12-01), until a refresh measures CI.
 # composer-notice-close (spec 022 section 11, SPL-6905) is new: 18 s, its one local run
 # on a generated mock bundle (`time`, n=1, 2026-11-30), until a refresh measures CI.
+# monitoring-lanes-state-paused (spec 179 3.4, SPL-7196) is new: 7 s, its two
+# runner lines on a generated mock bundle (6 s and 7 s, n=2, 2026-12-03), until a
+# refresh measures CI.
 # monitoring-lanes-default-view (spec 153 3.37, SPL-7079) is new: 9 s, its one
 # runner line on a generated mock bundle (n=1, 2026-12-02), until a refresh
 # measures CI.
@@ -354,6 +357,7 @@ tests/e2e/monitoring-lanes-live-prio.test.mjs 20
 tests/e2e/monitoring-lanes-phone.test.mjs 12
 tests/e2e/monitoring-lanes-pipeline.test.mjs 6
 tests/e2e/monitoring-lanes-queue.test.mjs 13
+tests/e2e/monitoring-lanes-state-paused.test.mjs 7
 tests/e2e/monitoring-lanes-url.test.mjs 18
 tests/e2e/monitoring-takeover.test.mjs 38
 tests/e2e/monitoring-tokens.test.mjs 16

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # prompts-sys-export-cron.sh - do_spl_prompts_sys_export DRY_RUN=0 from the box
 # user's crontab, hourly (SPL-7088 step 2). The action decides whether the run
-# is due (cnf env.box.prompts_sys_export.interval_hours; ships 0 = off) and runs
+# is due (cnf env.box.prompts_sys_export.interval_hours; 2, 0 = off) and runs
 # only on the box the fresh dispatch lease names; a change goes to a
 # prompts-sys/<stamp> branch for review, never to master. Installed by
 # do_install_box_crons as the row prompts-sys-export of

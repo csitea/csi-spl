@@ -230,12 +230,12 @@ race '_spl_pse_next_claim() { printf %s "$$"; }; do_spl_prompts_sys_export'
 MF="$PROJ_ROOT/cnf/box-crons/box-crons.manifest"
 grep -qE '^prompts-sys-export +\| 37 \* \* \* \* +\| src/bash/scripts/prompts-sys-export-cron.sh +\| prompts-sys-export/cron.log +\| +\| desk$' "$MF" \
   && [ -x "$PROJ_ROOT/src/bash/scripts/prompts-sys-export-cron.sh" ] && pass "7. the manifest row runs the cron script hourly, marked desk" || fail "7. manifest row"
-# It ships off (c-001 ruling 6d7ed409): 0 until one supervised run, then 2.
-[ "$(yq -r '.env.box.prompts_sys_export.interval_hours' "$PROJ_ROOT/../csi-spl-cnf/csi-spl/all.env.yaml")" = 0 ] \
-  && pass "7. cnf env.box.prompts_sys_export.interval_hours = 0 (ships off)" || fail "7. cnf key"
-lease $((N6 + 7200)); clean; out="$(run DRY_RUN=0 PROMPTS_SYS_NOW=$((N6 + 7200)) PROMPTS_SYS_INTERVAL_H=)"
-[ ! -f "$T/export.log" ] && [ "$(sends)" = 0 ] && grep -q "off (interval_hours 0)" <<<"$out" \
-  && pass "7. the shipped cnf, no env override: off, no export, no note" || fail "7. shipped cnf off: $out"
+# On, every 2 h (owner go t1 24e0e5f1 msg c89f4d1c, after the supervised run of c-001 ruling 6d7ed409).
+[ "$(yq -r '.env.box.prompts_sys_export.interval_hours' "$PROJ_ROOT/../csi-spl-cnf/csi-spl/all.env.yaml")" = 2 ] \
+  && pass "7. cnf env.box.prompts_sys_export.interval_hours = 2 (on)" || fail "7. cnf key"
+lease $((N6 + 600)); clean; out="$(run DRY_RUN=0 PROMPTS_SYS_NOW=$((N6 + 600)) PROMPTS_SYS_INTERVAL_H=)"
+[ ! -f "$T/export.log" ] && [ "$(sends)" = 0 ] && grep -q "not due (last run 10 min ago, every 2 h)" <<<"$out" \
+  && pass "7. the shipped cnf, no env override: every 2 h" || fail "7. shipped cnf every 2 h: $out"
 
 [ "$fails" -eq 0 ] && { echo "OK spl-prompts-sys-export"; exit 0; }
 echo "FAILED: $fails"; exit 1

@@ -52,6 +52,14 @@ describe('first-screen graph', () => {
     assert.equal(keep.has('feed.msg_menu.ai_prompt_missing'), false)
     assert.equal(keep.has('feed.msg_menu.ai.status'), true)
   })
+  it('keeps Free up, Close lanes, Close and Discard out of core: entries, lines and confirm wait for the second catalogue (SPL-7064)', () => {
+    /* in core they put ci_home_gzip_kb at 352.9 > 352.1; only the bar's button label stays */
+    for (const k of ['topic.free.free_up', 'topic.free.close', 'topic.free.closed', 'topic.free.err.not_allowed', 'topic.free.freed', 'topic_select.bulk.freed', 'topic_select.bulk.closed', 'topic.close_confirm.close_title', 'topic.close_confirm.discard_body']) {
+      assert.equal(keep.has(k), false, k)
+    }
+    assert.equal(keep.has('topic_select.bulk.free_up'), true)
+    assert.ok(!reached.has('utils/topic-free.mjs') && !reached.has('utils/topic-free-notice.mjs'))
+  })
 })
 
 describe('key literals', () => {
@@ -104,7 +112,7 @@ describe('loader gates', () => {
     assert.ok(!isFirstScreenRoute({ name: undefined }))
   })
   it('the Settings modal is mounted only on ?settings=, which the loader awaits', () => {
-    assert.deepEqual(Object.keys(ON_DEMAND_COMPONENTS), ['components/SettingsDialog.vue', 'components/StatusPicker.vue', 'components/ComposerStatusLine.vue', 'components/DemoIntro.vue', 'components/AttachmentRemoveX.vue', 'components/PollBody.vue', 'components/PollForm.vue', 'components/SearchErrorNotice.vue', 'components/PlainErrorNotice.vue', 'components/AwaitReply.vue', 'components/FeedEmpty.vue', 'components/ComposerDraftState.vue', 'components/TabletStrip.vue', 'components/OfflineBanner.vue', 'components/DevToolbar.vue'])
+    assert.deepEqual(Object.keys(ON_DEMAND_COMPONENTS), ['components/SettingsDialog.vue', 'components/StatusPicker.vue', 'components/ComposerStatusLine.vue', 'components/DemoIntro.vue', 'components/AttachmentRemoveX.vue', 'components/PollBody.vue', 'components/PollForm.vue', 'components/SearchErrorNotice.vue', 'components/PlainErrorNotice.vue', 'components/AwaitReply.vue', 'components/FeedEmpty.vue', 'components/ComposerDraftState.vue', 'components/TabletStrip.vue', 'components/OfflineBanner.vue', 'components/DevToolbar.vue', 'components/TopicCloseConfirm.vue', 'utils/topic-free-notice.mjs', 'utils/topic-free.mjs'])
     /* SPL-2149: the offline strip renders only once its strings are merged */
     assert.match(read('src/components/OfflineBanner.vue'), /const ready = computed\(\(\) => te\('offline\.banner\.title'\)\)/)
     /* SPL-2145: the tablet strip's expand button says the core "Channels" until its own string is merged */

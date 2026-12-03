@@ -357,4 +357,6 @@ func (s *Server) routeTeamHours(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/hours/export", s.handleGetHoursExport) // T009, hours_export.go
 	mux.HandleFunc("OPTIONS /v1/hours/export", s.hoursPreflight)
 	s.routeHoursNorm(mux) // FR-41, hours_norm.go
+	// FR-23 T035a, hours_foreman.go; T033 moves it to hours_v2_routes.go
+	s.routeHoursForeman(mux)
 }

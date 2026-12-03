@@ -5799,6 +5799,105 @@
         ]
       }
     },
+    "/v1/hours/crew-entries": {
+      "put": {
+        "operationId": "putHoursCrewEntries",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantHeader"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "description": "A workspace-wide hours.approve holder enters or fixes days of another member of this workspace (the office cut of FR-23). Every row lands proposed with entered_by = the caller; a fix of a row the member approved returns it to proposed. All or none. The caller's own member id is 403 self_entry; a member of another workspace or none is 404. Unknown fields are 400 bad_json. Contract: csi-spl-doc/specs/107-hours-tracking/spec.md FR-23, tasks.md T035a.",
+                "properties": {
+                  "entries": {
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "day": {
+                          "description": "the member's local day, not after their today",
+                          "format": "date",
+                          "type": "string"
+                        },
+                        "minutes": {
+                          "maximum": 1440,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "note": {
+                          "maxLength": 500,
+                          "type": "string"
+                        },
+                        "target": {
+                          "description": "t:<task_id>, ch:<name>, dm:<peer>, cal:<event_id>, job:<job_id> or ws, as PUT /v1/me/hours takes it",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "day",
+                        "target",
+                        "minutes"
+                      ],
+                      "type": "object"
+                    },
+                    "maxItems": 400,
+                    "minItems": 1,
+                    "type": "array"
+                  },
+                  "member": {
+                    "description": "the member (HUM-*) whose days are entered",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "member",
+                  "entries"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "description": "{member_id, entries: [{day, target, kind, minutes, state, note?, entered_by}]}: the written rows as stored.",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK: the rows written. Contract: csi-spl-doc/specs/107-hours-tracking/spec.md FR-23."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "period_frozen: a day is in a frozen or approved period (Return opens it again)"
+          }
+        },
+        "summary": "Enter a member's hours as proposed (hours.approve)",
+        "tags": [
+          "hours"
+        ]
+      }
+    },
     "/v1/hours/export": {
       "get": {
         "operationId": "getHoursExport",

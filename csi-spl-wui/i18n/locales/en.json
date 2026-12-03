@@ -2124,6 +2124,9 @@
     "blocker_issue_title": "Unanswered blockers become issues",
     "blocker_issue_minutes": "Minutes before an unanswered blocker becomes an issue",
     "blocker_issue_hint": "When a blocker tags a person or an agent and they do not answer in its topic within this many minutes, it becomes an issue assigned to them. Their answer resolves the issue, and resolving the issue clears the blocker mark. 0 turns it off; at most {max}.",
+    "pause_stop_title": "Stop agents of a paused discussion",
+    "pause_stop_minutes": "Minutes before an agent of a paused discussion is stopped",
+    "pause_stop_hint": "When a discussion is paused, an agent still working on it after this many minutes has its work saved and its process stopped, even during a push. From {min} to {max}.",
     "locale_clear": "Clear",
     "error": {
       "forbidden": "Your role does not allow this.",

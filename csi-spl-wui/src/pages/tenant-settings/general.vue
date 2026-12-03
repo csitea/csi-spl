@@ -7,7 +7,8 @@
      Publish to LinkedIn list (SPL-1698, MarketingPublish.vue), the
      Facebook Pages and Instagram accounts (spec 090 T035,
      MarketingAccounts.vue), and "blocker to
-     issue after N minutes" (BlockerIssueSetting.vue). The hours keys
+     issue after N minutes" (BlockerIssueSetting.vue) and "stop a paused
+     agent after N minutes" (PauseStopSetting.vue, SPL-7187). The hours keys
      (spec 107) are their own section, hours.vue.
      tenant.settings. -->
 <template>
@@ -75,6 +76,7 @@
       <MarketingLinkedInPages v-if="!loading && !loadError" :key="mktKey" />
     </div>
     <BlockerIssueSetting v-if="!loading && !loadError" />
+    <PauseStopSetting v-if="!loading && !loadError" />
   </SettingsSection>
 </template>
 
@@ -84,6 +86,7 @@ import LocaleCombobox from '~/components/LocaleCombobox.vue'
 import MarketingSwitch from '~/components/MarketingSwitch.vue'
 import MarketingPublish from '~/components/MarketingPublish.vue'
 import BlockerIssueSetting from '~/components/BlockerIssueSetting.vue'
+import PauseStopSetting from '~/components/PauseStopSetting.vue'
 import { useSpoolApi } from '~/composables/useSpoolApi'
 import { useTenantSectionGate } from '~/composables/useTenantSectionGate'
 import { issuePrefixOf, normalizeTenantSettings, tenantSettingsErrorKey, TOPIC_ARCHIVE_POLICY_OPTIONS } from '~/utils/tenant-settings.mjs'

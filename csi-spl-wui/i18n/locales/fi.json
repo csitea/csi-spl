@@ -2124,6 +2124,9 @@
     "blocker_issue_title": "Vastaamattomista esteistä tulee tikettejä",
     "blocker_issue_minutes": "Minuutit, joiden jälkeen vastaamattomasta esteestä tulee tiketti",
     "blocker_issue_hint": "Kun este merkitsee henkilön tai agentin eikä tämä vastaa aiheessa näin monen minuutin kuluessa, esteestä tulee hänelle osoitettu tiketti. Hänen vastauksensa ratkaisee tiketin, ja tiketin ratkaiseminen poistaa estemerkinnän. 0 poistaa toiminnon käytöstä; enintään {max}.",
+    "pause_stop_title": "Pysäytä keskeytetyn keskustelun agentit",
+    "pause_stop_minutes": "Minuutit, joiden jälkeen keskeytetyn keskustelun agentti pysäytetään",
+    "pause_stop_hint": "Kun keskustelu keskeytetään, sen parissa vielä näin monen minuutin jälkeen työskentelevän agentin työ tallennetaan ja sen prosessi pysäytetään, myös pushin aikana. {min}–{max}.",
     "locale_clear": "Tyhjennä",
     "error": {
       "forbidden": "Roolisi ei salli tätä.",

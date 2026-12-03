@@ -212,7 +212,6 @@ spl_paused_row_reason() {
   if [[ -n "$(spl_paused_row_free "$1")" ]]; then echo "resources freed by $by at $at"; else echo "discussion paused by $by at $at"; fi
 }
 
-
 # spl_paused_seat_spawned ROOT ID -> the epoch of ID's last registry.tsv row
 # (column 5, <YYYYmmdd>T<HHMMSS>Z), nothing when there is none. A brief edited
 # after the pause (an appended order) never moves it.

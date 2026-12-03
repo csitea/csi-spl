@@ -1,8 +1,8 @@
 # Spec 137 addendum: Qto namespaces (separate, nested document trees)
 
-Status: **Draft v0.1** (issue SPL-7161, epic SPL-2398; agy `a-394`; awaiting R7 spec review and owner decisions on §8).
+Status: **Decided v0.2** (owner answered Q1..Q7 in §8; issue SPL-7161, epic SPL-2398; agy `a-394`; awaiting R7 spec review pass on this head).
 Authority: this file for Qto namespaces; [spec.md](spec.md) for unified file system architecture; [unified-fs.md](unified-fs.md) for the `system` tenant and `?fs=`; [publish.md](publish.md) for the Publish button. Docs only: this spec builds nothing (`../README.md` §2.4).
-Source: owner HUM-10, topic `283e1d2c-c693-4a95-bdcf-4c0fee79efff` (msgs `d7a574b8`, `14698681`, `905d7ce0`, `b2e02d5c`, `67c91286`; poll `ed89b7e6` answer C `af44de62`; poll `2133daf3` answer A `13349dc8`).
+Source: owner HUM-10, topic `283e1d2c-c693-4a95-bdcf-4c0fee79efff` (msgs `d7a574b8`, `14698681`, `905d7ce0`, `b2e02d5c`, `67c91286`; poll `ed89b7e6` answer C `af44de62`; poll `2133daf3` answer A `13349dc8`; poll `919d4128` answers `c39e75be` + `b3871b3c`).
 
 Placeholders used throughout: `<customer>`, `<team>`, `<customer>/<team>`, `<customer>/<team>-int`, `<workspace>`, `<ns_id>`, `<doc_id>`, `<slug>`, `<env>`. No customer, team, organisation, box, personal name, or wiki space key appears here.
 
@@ -18,12 +18,14 @@ Placeholders used throughout: `<customer>`, `<team>`, `<customer>/<team>`, `<cus
 | `14698681`, `905d7ce0` | Every namespace carries a **title**, a **description**, and a **URL slug**. |
 | `b2e02d5c` | Every namespace carries its own **rules**: **publish target** (e.g. a wiki target, a repo target, or never published), **readers**, and **naming**. |
 | `67c91286`, poll `2133daf3` = A (`13349dc8`) | **Namespaces nest.** Worked example: a `<customer>` namespace holds two child namespaces — `<customer>/<team>` (mirrors and publishes to a wiki) and `<customer>/<team>-int` (internal docs, never published). |
+| poll `919d4128` (`c39e75be` + `b3871b3c`) | Q1=A (only `admin`, `product_owner`, `biz_owner` manage namespaces); Q2=A (children only narrow `readers`); Q3=B (no publish lock — any child may always override `publish`); Q4=A (no cross-namespace doc/folder move in v1); Q5=B (permanent old-slug redirect table); Q6=max depth **7**, max **100** namespaces per workspace (each keeps today's folder/doc caps); Q7=B (nested namespaces under `fs=repo` in v1 too). Full record in §8. |
 
 ### 0.2 Out of scope (sibling lanes, not owned here)
 
 - **Folder-as-document**: specified in `csi-spl-doc/specs/120-qto-doc-tree/` (SPL-7158). Namespaces do not change how folders or documents render inside a tree.
 - **Per-namespace table of contents**: specified in `csi-spl-doc/specs/137-qto-only-doc-editor/namespace-toc.md`. This spec supplies the namespace identity, tree root, and API metadata that the TOC feature reads.
 - **Wiki import/export worker implementation**: how a wiki connector authenticates, transforms pages, or syncs diffs lives in its own connector spec/lanes. This spec defines the namespace-level `publish` rule shape, inheritance, and enforcement boundary.
+- **Cross-namespace move of documents or folders**: deferred past v1 (Q4=A).
 
 ---
 
@@ -40,12 +42,13 @@ Today a workspace has **exactly one** document tree, keyed directly by `tenant_i
 | `0157_workspace_docs.sql:33-42, 84-91` | `workspace_doc (id, tenant_id, title, rev, ...)` with `UNIQUE (tenant_id, id)`, `ENABLE + FORCE ROW LEVEL SECURITY`, `tenant_scope` and `operator_scope`. No namespace column. | Gains `namespace_id NOT NULL` + composite FK `(tenant_id, namespace_id)`. |
 | `0164_workspace_doc_description.sql:8-10` | `workspace_doc.description` (`<= 1000` chars). | Model for `workspace_doc_namespace.description` limit. |
 | `0165_workspace_doc_node.sql:39-80` | `workspace_doc_node`: one nested set per `tenant_id`. `UNIQUE (tenant_id, id, kind)` (:56), `UNIQUE (tenant_id, lft)` (:60), `UNIQUE (tenant_id, rgt)` (:61), `workspace_doc_node_parent_fk (tenant_id, parent_id, parent_kind)` (:71-72), `workspace_doc_node_doc_fk (tenant_id, doc_id)` (:73-74), `workspace_doc_node_one_root ON (tenant_id) WHERE kind = 'root'` (:76), `workspace_doc_node_one_place ON (doc_id)` (:77), `workspace_doc_node_folder_name ON (tenant_id, parent_id, lower(name))` (:78-79), `workspace_doc_node_children ON (tenant_id, parent_id, lft)` (:80). Caps: `doc_count <= 10000`, `folder_count <= 1000` (:69-70). | Every tenant-scoped uniqueness constraint, index, and FK must be scoped to `(tenant_id, namespace_id)` so each namespace holds its own `1..2n` nested set and hidden root. |
-| `0165_workspace_doc_node.sql:94-106` | `workspace_doc_node_fixed()` forbids updating `kind` or `tenant_id`. | Also forbids updating `namespace_id` on normal updates. |
+| `0165_workspace_doc_node.sql:94-106` | `workspace_doc_node_fixed()` forbids updating `kind` or `tenant_id`. | Also forbids updating `namespace_id`. |
 | `0165_workspace_doc_node.sql:114-141` | `workspace_doc_node_count()` aggregates inserted/deleted rows `GROUP BY tenant_id` and updates `WHERE r.tenant_id = c.tenant_id AND r.kind = 'root'`. | Must aggregate `GROUP BY tenant_id, namespace_id` and match `r.namespace_id = c.namespace_id`. |
 | `0165_workspace_doc_node.sql:156-234` | `workspace_doc_node_ns()` keys its statement-stamp guard by `md5(v_tenant)` (:172), locks `WHERE tenant_id = v_tenant AND kind = 'root' FOR UPDATE` (:177), and validates bounds across all rows of `v_tenant` (:190-192) with depth `<= 33` (:208). | Must key by `(v_tenant, v_ns)`, lock that namespace's root, and scan only `WHERE tenant_id = v_tenant AND namespace_id = v_ns`. |
-| `0191_system_doc_tenant.sql:50-66` | Inserts reserved tenant `'system'` (suspended, no host, no channels) and adds permissive `FOR SELECT USING (tenant_id = 'system')` policies on `workspace_doc_node`, `workspace_doc`, `workspace_doc_item`, `workspace_doc_rev_log`. | `workspace_doc_namespace` gets the same `tenant_scope`, `operator_scope`, and permissive `FOR SELECT` for `'system'`. |
+| `0191_system_doc_tenant.sql:50-66` | Inserts reserved tenant `'system'` (suspended, no host, no channels) and adds permissive `FOR SELECT USING (tenant_id = 'system')` policies on `workspace_doc_node`, `workspace_doc`, `workspace_doc_item`, `workspace_doc_rev_log`. | `workspace_doc_namespace` and `workspace_doc_namespace_alias` get the same `tenant_scope`, `operator_scope`, and permissive `FOR SELECT` for `'system'`. |
 | `0192_workspace_doc_acl.sql:58-70` | `workspace_doc_acl_effect()` joins ancestors by `up.tenant_id = n.tenant_id AND up.lft <= n.lft AND up.rgt >= n.rgt` (:65). | **Critical**: without `AND up.namespace_id = n.namespace_id`, overlapping `lft`/`rgt` ranges across namespaces in the same tenant would leak ACL grants between trees. |
 | `0256_workspace_doc_restricted_to_human.sql:48-67` | Adds `workspace_doc.restricted_to_human` and `AS RESTRICTIVE` policy `human_lock` on `workspace_doc`, `workspace_doc_item`, `workspace_doc_rev_log` (not on `workspace_doc_node`, whose bounds stay visible to nested-set maintenance). | Preserved unchanged; stays stricter than namespace `readers`. |
+| `0279_hours_norm.sql:21-27` | Seeds a system-grant RBAC permission (`hours.norm`) to `biz_owner`, `product_owner`, `admin` in `rbac_permissions` and `rbac_role_permissions`. | Exact model for `docs.namespaces` (Q1=A). |
 | `0344_agent_split_kind_reporting.sql` + remote claims | Highest landed migration is `0344`; `git ls-remote origin 'refs/rdb-claims/*'` shows claims through `0346`. | Next unclaimed number at draft time is `0347`; build lane claims via `do_rdb_migration_next` (§5). |
 
 ### 1.2 Hub store, API routes, and CLI (`csi-spl-api/src/go/spool-hub-api/`)
@@ -53,6 +56,7 @@ Today a workspace has **exactly one** document tree, keyed directly by `tenant_i
 - **How `fs=workspace` vs `fs=repo` works today**:
   - `internal/hub/wsdoc_tree.go:92-95, 178-205`: `docTreeCaller()` parses `?fs=` (`""` or `"workspace"` -> caller's verified tenant; `"repo"` -> swaps `tenant = store.SystemTenant` at :202, enforcing `repoDocsWriter` at :196-201 for non-read calls, rejecting any other `fs` with `400 bad_query` at :181-184).
   - `internal/store/system_tenant.go:10`: `const SystemTenant = "system"`.
+  - `internal/rbac/rbac.go:3, 40-41, 64-69`: the hub asks for a permission id at every entry point, never a role name (`TestRBACSeedMatchesDefaults` verifies `rbac.Defaults` matches `rbac_role_permissions`).
   - `cmd/spool/doctree.go:108-116, 153-159`: CLI reads `$SPOOL_DOCTREE_FS` (`""`, `workspace`, `repo`) and appends `?fs=` to every `/v1/workspace/doctree` request.
 - **API routes (`internal/hub/wsdoc_tree.go:122-152`, `internal/hub/wsdoc_nodes.go:33-188`)**:
   - `GET / POST /v1/workspace/doctree` (list/create docs)
@@ -91,7 +95,7 @@ Today a workspace has **exactly one** document tree, keyed directly by `tenant_i
 
 ## 2. Data model and nested-set consequences
 
-### 2.1 `workspace_doc_namespace` table
+### 2.1 `workspace_doc_namespace` and `workspace_doc_namespace_alias` tables
 
 ```sql
 CREATE TABLE workspace_doc_namespace (
@@ -134,20 +138,43 @@ CREATE UNIQUE INDEX workspace_doc_namespace_one_default
 
 CREATE INDEX workspace_doc_namespace_parent
     ON workspace_doc_namespace (tenant_id, parent_id, slug);
+
+-- Permanent old-slug redirect table (owner decision Q5 = B):
+-- maps every retired full slug path (1..7 segments) directly to its target namespace UUID.
+CREATE TABLE workspace_doc_namespace_alias (
+    id           uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id    text        NOT NULL REFERENCES tenants (tenant_id) ON DELETE CASCADE,
+    old_path     text        NOT NULL CHECK (
+        old_path ~ '^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?){0,6}$'
+    ),
+    namespace_id uuid        NOT NULL,
+    created_at   timestamptz NOT NULL DEFAULT now(),
+    CONSTRAINT workspace_doc_namespace_alias_uniq UNIQUE (tenant_id, old_path),
+    CONSTRAINT workspace_doc_namespace_alias_ns_fk FOREIGN KEY (tenant_id, namespace_id)
+        REFERENCES workspace_doc_namespace (tenant_id, id) ON DELETE CASCADE
+);
+
+CREATE INDEX workspace_doc_namespace_alias_ns
+    ON workspace_doc_namespace_alias (tenant_id, namespace_id);
 ```
 
 Key design points:
-- **Slug format**: lowercase ASCII letters, digits, and interior hyphens, 1..63 characters (`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`). Reserved top-level slugs (`default`, `repo`, `new`, `settings`, `search`) are blocked for non-default namespaces so URLs never collide with app routes or `fs=repo`. Sibling uniqueness is enforced per `(tenant_id, parent_id)` — so `<customer-a>/docs` and `<customer-b>/docs` can both exist.
-- **Default namespace**: every workspace has one `is_default = true`, `parent_id IS NULL`, `slug = 'default'` namespace. It cannot be deleted, renamed in slug, or reparented (enforced by trigger + API). Its `title`, `description`, and `rules` may be edited.
-- **Workspace cap**: max **200 namespaces per workspace** (enforced in the store / trigger), keeping ancestor resolution and list queries tiny (`< 1 ms`) without needing a nested set on the namespace table itself.
-- **RLS**: `ENABLE ROW LEVEL SECURITY` + `FORCE ROW LEVEL SECURITY` with `0157`'s fail-closed `tenant_scope`, `operator_scope`, and `0191`'s permissive `FOR SELECT USING (tenant_id = 'system')` policy (`doc_ns_select_repo`).
+- **Slug format**: lowercase ASCII letters, digits, and interior hyphens, 1..63 characters (`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`). Reserved top-level slugs (`default`, `repo`, `new`, `settings`, `search`) are blocked for non-default namespaces so URLs never collide with app routes or `fs=repo` (`/workspace/docs/repo/...`). Sibling uniqueness is enforced per `(tenant_id, parent_id)` — so `<customer-a>/docs` and `<customer-b>/docs` can both exist.
+- **Default namespace**: every workspace (and `system` for `fs=repo`) has one `is_default = true`, `parent_id IS NULL`, `slug = 'default'` namespace. It cannot be deleted, renamed in slug, or reparented (enforced by trigger + API). Its `title`, `description`, and `rules` may be edited.
+- **Workspace cap (Q6)**: max **100 namespaces per workspace** (enforced in the store under a per-tenant advisory/default-namespace lock and guarded by a trigger check). Keeping the cap at 100 ensures ancestor walks, subtree path rewrites, and list queries run in `< 1 ms`.
+- **Permanent old-slug redirects (Q5 = B)**:
+  - Whenever a namespace's `slug` changes (`PATCH`) or its `parent_id` changes (`POST /move`), the store writes `(tenant_id, old_full_path, id)` into `workspace_doc_namespace_alias` in the **same transaction** for the changed namespace **and for every descendant namespace** whose full slug path changed (e.g., renaming `<customer>` to `<customer-v2>` records aliases for `<customer>`, `<customer>/<team>`, and `<customer>/<team>-int`).
+  - **No redirect chains**: every alias points to `namespace_id` (UUID), never to another path string. Resolving an alias joins `workspace_doc_namespace` and computes the target's current canonical `path` in one hop, even after repeated renames or moves.
+  - **Permanent protection & self-reclaim**: creating, renaming, or moving a *different* namespace onto a path held in `workspace_doc_namespace_alias` is refused (`409 slug_reserved_by_redirect`) so permanent redirects never break. Moving or renaming the *same* namespace back to one of its own previous paths succeeds and deletes that redundant self-alias row.
+  - **Delete cleanup**: deleting a namespace cascades (`ON DELETE CASCADE`) to its alias rows so retired paths of a deleted namespace are freed.
+- **RLS**: both `workspace_doc_namespace` and `workspace_doc_namespace_alias` carry `ENABLE ROW LEVEL SECURITY` + `FORCE ROW LEVEL SECURITY` with `0157`'s fail-closed `tenant_scope`, `operator_scope`, and `0191`'s permissive `FOR SELECT USING (tenant_id = 'system')` policy (`doc_ns_select_repo` / `doc_ns_alias_select_repo`).
 
 ### 2.2 Depth limits and cycle prevention
 
-- **Namespace nesting depth**: max **8 levels** (`depth = 1` for a top-level namespace such as `<customer>`, `depth = 2` for `<customer>/<team>`, ..., up to `depth = 8`). Enforced by a deferred constraint trigger `workspace_doc_namespace_tree` (`AFTER INSERT OR UPDATE OF parent_id`) that walks `parent_id` up to `NULL`:
-  - Hitting `NEW.id` or exceeding `v_max = 8` steps raises `check_violation` (`workspace_doc_namespace_tree`), preventing both cycles and depth > 8 even under concurrent reparenting.
-  - Because namespaces are few (<= 200), a bounded `parent_id` walk is simpler and safer than maintaining a second nested set.
-- **Document/folder tree depth inside a namespace**: unchanged at **32 levels under the namespace's hidden root** (`v_depth <= 33` in `workspace_doc_node_ns`, `0165:208`). Namespace nesting depth and intra-namespace folder depth are independent: `<customer>/<team>` still gets the full 32 folder levels inside its own tree.
+- **Namespace nesting depth (Q6)**: max **7 levels** (`depth = 1` for a top-level namespace such as `<customer>`, `depth = 2` for `<customer>/<team>`, ..., up to `depth = 7`). Enforced by a deferred constraint trigger `workspace_doc_namespace_tree` (`AFTER INSERT OR UPDATE OF parent_id`) that walks `parent_id` up to `NULL`:
+  - Hitting `NEW.id` or exceeding `v_max = 7` steps raises `check_violation` (`workspace_doc_namespace_tree`), preventing both cycles and depth > 7 even under concurrent reparenting.
+  - Because namespaces are capped at 100, a bounded `parent_id` walk is simpler and safer than maintaining a second nested set.
+- **Document/folder tree depth inside a namespace (Q6)**: unchanged at **32 levels under the namespace's hidden root** (`v_depth <= 33` in `workspace_doc_node_ns`, `0165:208`). Namespace nesting depth and intra-namespace folder depth are independent: `<customer>/<team>` still gets the full 32 folder levels and full `1,000` folders / `10,000` documents caps inside its own tree.
 
 ### 2.3 Ownership invariant: every node and document belongs to exactly one namespace
 
@@ -174,8 +201,8 @@ Moving from "one nested set per `tenant_id`" to "one nested set per `(tenant_id,
 | `workspace_doc_node_tenant_id` + `parent_fk` | `(tenant_id, id, kind)` | `(tenant_id, namespace_id, id, kind)` | Prevents cross-namespace parent links at the FK layer. |
 | `workspace_doc_node_folder_name` | `(tenant_id, parent_id, lower(name))` | `(tenant_id, namespace_id, parent_id, lower(name))` | Consistent leading prefix for per-namespace lookups. |
 | `workspace_doc_node_children` | `(tenant_id, parent_id, lft)` | `(tenant_id, namespace_id, parent_id, lft)` | Listing a namespace's folder scans only that namespace. |
-| `workspace_doc_node_fixed()` | Refuses changing `kind` or `tenant_id` | Also refuses changing `namespace_id` | A node's bounds are tied to its namespace's root counters and interval. |
-| `workspace_doc_node_count()` | `GROUP BY tenant_id`, updates `r.tenant_id = c.tenant_id` | `GROUP BY tenant_id, namespace_id`, updates `r.tenant_id = c.tenant_id AND r.namespace_id = c.namespace_id` | Each namespace root tracks its own `doc_count` (cap `10,000`) and `folder_count` (cap `1,000`). |
+| `workspace_doc_node_fixed()` | Refuses changing `kind` or `tenant_id` | Also refuses changing `namespace_id` | A node stays in its namespace in v1 (Q4=A); its bounds are tied to its namespace's root counters and interval. |
+| `workspace_doc_node_count()` | `GROUP BY tenant_id`, updates `r.tenant_id = c.tenant_id` | `GROUP BY tenant_id, namespace_id`, updates `r.tenant_id = c.tenant_id AND r.namespace_id = c.namespace_id` | Each namespace root tracks its own `doc_count` (cap `10,000`) and `folder_count` (cap `1,000`) per Q6. |
 | `workspace_doc_node_ns()` | Guard key `md5(v_tenant)`, locks & scans `WHERE tenant_id = v_tenant` | Guard key `md5(v_tenant \|\| '/' \|\| v_ns::text)`, locks & scans `WHERE tenant_id = v_tenant AND namespace_id = v_ns` | Validation and root lock stay O(nodes in one namespace); concurrent edits in `<customer>/<team>` and `<customer>/<team>-int` do not contend on one lock. |
 | `workspace_doc_acl_effect()` (`0192:64-65`) | `up.tenant_id = n.tenant_id AND up.lft <= n.lft AND up.rgt >= n.rgt` | `up.tenant_id = n.tenant_id AND up.namespace_id = n.namespace_id AND up.lft <= n.lft AND up.rgt >= n.rgt` | Prevents ACL leakage between overlapping `(lft, rgt)` intervals in sibling namespaces. |
 | Go store shifts & locks | `WHERE tenant_id = $1 AND ...` in `workspace_doc_nodes.go`, `_node_edit.go`, `_node_move.go`, `workspace_docs_kinds.go`, `channel_move_docs_postgres.go` | `WHERE tenant_id = $1 AND namespace_id = $2 AND ...` | Every shift, gap-close, depth query, and root lock touches only the target namespace. |
@@ -191,23 +218,26 @@ Moving from "one nested set per `tenant_id`" to "one nested set per `(tenant_id,
 |---|---|---|
 | Workspace default namespace | `/workspace/docs` | 100% backwards-compatible with every existing bookmark, sidebar link, and `/docs` redirect (`docs-home.mjs:8-10`). |
 | Document in default namespace | `/workspace/docs?doc=<doc_id>&view=doc#ws-doc-<item_id>` | Unchanged from today. |
-| Top-level namespace | `/workspace/docs/<customer>` | Resolves `slug = '<customer>'` where `parent_id IS NULL`. |
-| Nested namespace | `/workspace/docs/<customer>/<team>` | Walks `parent_id` chain `<customer>` -> `<team>` (up to 8 segments). |
+| Top-level workspace namespace | `/workspace/docs/<customer>` | Resolves `slug = '<customer>'` where `parent_id IS NULL`. |
+| Nested workspace namespace | `/workspace/docs/<customer>/<team>` | Walks `parent_id` chain `<customer>` -> `<team>` (up to 7 segments, Q6). |
 | Sibling internal namespace | `/workspace/docs/<customer>/<team>-int` | Separate tree; same query params `?doc=`, `?view=doc\|grid`, `?q=`, `?in=`, `#ws-doc-<item_id>`. |
 | Document in nested namespace | `/workspace/docs/<customer>/<team>?doc=<doc_id>&view=doc#ws-doc-<item_id>` | Preserves Spec 138 stable `#ws-doc-<item_id>` and `~<8hex>` anchors (`-doc-anchor.ts:10-35`). |
+| Retired / renamed namespace URL (Q5 = B) | `/workspace/docs/<old-customer>/<team>?doc=<doc_id>#ws-doc-<item_id>` | `GET /namespaces/by-path/<old-customer>/<team>` hits `workspace_doc_namespace_alias`, returns current `NamespaceView` with `redirect_from`, and WUI performs `router.replace` to `/workspace/docs/<new-customer>/<team>?doc=<doc_id>#ws-doc-<item_id>` (preserving query + hash). |
 | Legacy doc link (no slug path) | `/workspace/docs?doc=<doc_id>` where `<doc_id>` is in `<customer>/<team>` | `GET /v1/workspace/doctree/{doc}` returns `namespace_id` and `namespace_path` (`"<customer>/<team>"`); WUI calls `router.replace` to `/workspace/docs/<customer>/<team>?doc=<doc_id>...` without losing `#ws-doc-<item_id>`. |
-| Repository branch (`fs=repo`) | `/workspace/docs?repo=<path>` (unchanged in v1) | Reserved top-level slug `repo` leaves `/workspace/docs/repo` available when T023 switches off `/v1/docs/tree.json`. |
+| Repository default namespace (`fs=repo`, Q7 = B) | `/workspace/docs/repo` | Resolves `system` tenant's default namespace (`?fs=repo`). Legacy `/workspace/docs?repo=<path>` stays supported for Spec 075 bucket reads until T023 switches off `tree.json`. |
+| Nested repository namespace (`fs=repo`, Q7 = B) | `/workspace/docs/repo/<slug-1>/<slug-2>` | Walks `system` tenant's nested namespaces (up to 7 segments); old-slug aliases under `system` redirect to `/workspace/docs/repo/<current-path>`. |
 
 ### 3.2 WUI routing and helper changes
 
 1. **Nuxt page split (zero entry-chunk regression)**:
    - Replace `csi-spl-wui/src/pages/workspace/docs.vue` with `csi-spl-wui/src/pages/workspace/docs/index.vue` and `csi-spl-wui/src/pages/workspace/docs/[...ns].vue`. Both are identical 15-line async shells (`defineAsyncComponent(() => import('~/components/workspace-docs/WorkspaceDocsLayout.vue'))`), preserving the 100 B initial-chunk budget (`pages/workspace/docs.vue:4-5`).
    - `firebase.json:108-110` already rewrites `**` -> `/200.html`; no Firebase Hosting change is required.
+   - When the first segment of `[...ns]` is `repo`, `WorkspaceDocsLayout.vue` sets `fs = 'repo'` and resolves the remaining segments (`[]` -> `system` default namespace; `['a', 'b']` -> `by-path/a/b?fs=repo`) per Q7=B.
 2. **Route matchers**:
-   - `csi-spl-wui/src/utils/section-strip.mjs:35`: change `p === '/workspace/docs'` to `p === '/workspace/docs' || p.startsWith('/workspace/docs/')`. Because `topic-pane.mjs:111` calls `railLinkSection(nav.toPath) === 'docs'`, closing the topic pane and highlighting the Docs rail icon both work automatically on nested namespace URLs.
+   - `csi-spl-wui/src/utils/section-strip.mjs:35`: change `p === '/workspace/docs'` to `p === '/workspace/docs' || p.startsWith('/workspace/docs/')`. Because `topic-pane.mjs:111` calls `railLinkSection(nav.toPath) === 'docs'`, closing the topic pane and highlighting the Docs rail icon both work automatically on nested workspace and repo namespace URLs.
    - `csi-spl-wui/src/utils/signed-out-redirect.mjs:64, 73` and `signed-out-redirect-script.mjs:70`: already match `/workspace/docs` and `/workspace/docs/*` (no change needed).
 3. **Link builders**:
-   - `csi-spl-wui/src/components/workspace-docs/-doc-anchor.ts:39-41`: `docLink(resolve, origin, doc, item = '', nsPath = '')` emits `/workspace/docs/${nsPath}` when `nsPath` is non-empty and not `'default'`, else `/workspace/docs`.
+   - `csi-spl-wui/src/components/workspace-docs/-doc-anchor.ts:39-41`: `docLink(resolve, origin, doc, item = '', nsPath = '', fs = 'workspace')` emits `/workspace/docs/repo` or `/workspace/docs/repo/${nsPath}` when `fs === 'repo'`, `/workspace/docs/${nsPath}` for non-default workspace namespaces, and `/workspace/docs` for the workspace default.
    - `csi-spl-wui/src/utils/search-results.mjs:302`: uses `namespace_path` from search hits when present (with `/workspace/docs?doc=...` redirect as fallback).
 4. **Unknown / forbidden namespace path**:
    - If the slug path in `/workspace/docs/<a/b>` answers `404 not_found` or `403 namespace_forbidden` (and `?doc=` is absent), `WorkspaceDocsPage` renders a clear state card with a button back to `/workspace/docs`.
@@ -230,8 +260,7 @@ Each `workspace_doc_namespace.rules` column holds a sparse JSONB object containi
     "target_ref": "<opaque-workspace-or-box-local-target-id>",
     "branch_ref": "<opaque-designated-branch-ref>",
     "path_prefix": "<optional-repo-path-prefix>",
-    "sync": "push" | "mirror",
-    "locked": false
+    "sync": "push" | "mirror"
   },
   "readers": {
     "mode": "workspace" | "allowlist",
@@ -251,8 +280,8 @@ Each `workspace_doc_namespace.rules` column holds a sparse JSONB object containi
 
 | rule | system default | inheritance / override | who enforces & failure mode |
 |---|---|---|---|
-| **`publish`** | `{"mode": "none"}` (never published) | Child inherits parent's `publish` if omitted; setting `publish` on a child replaces parent's `publish` — **unless** an ancestor set `"mode": "none", "locked": true` (see §8 Q3), in which case any attempt to set `mode != "none"` on a descendant is refused (`422 publish_locked_by_ancestor`). Actual wiki credentials, hostnames, space keys, and designated team branch names live ONLY in box-local config or encrypted workspace integration secrets, referenced by `target_ref` / `branch_ref` — never in the public repo. | 1. **Hub publish endpoints** (`publish.md` GitHub Publish, future wiki publish/sync): checks effective `publish`; refuses `mode == "none"` or mismatched target with `403 publish_forbidden`.<br>2. **Box export / sync actions** (`do_spl_doctree_export_md`, wiki-sync workers): queries doc's effective `publish` rule before writing/pushing; exits non-zero (`FATAL`) if `mode == "none"`.<br>3. **WUI**: hides Publish button and displays a "Never published" badge when effective `publish.mode === "none"`. |
-| **`readers`** | `{"mode": "workspace"}` (all members/agents with `docs.read`, Layer 1 RBAC) | **Monotonic narrowing (recommended, §8 Q2)**: if a child omits `readers`, it inherits its parent's effective `readers`. If a child sets `readers`, a caller must satisfy **every** ancestor namespace's `readers` rule **and** the child's own `readers` rule (intersection). Subject syntax reuses `0192_workspace_doc_acl.sql:32-33` (`workspace:*`, `user:<id>`, `agent:<id>`, `role:<name>`). Stricter doc-level controls (`workspace_doc.restricted_to_human` `0256` and explicit `workspace_doc_acl` `deny` `0192`) always remain in force. | 1. **Hub store & SQL helper** `workspace_doc_namespace_readable(tenant, ns_id, subjects)`: evaluated on every doctree read (`DocNodes`, `DocList`, `DocHeadOf`, `DocChildren`, `DocSubtree`, `DocGrid`, `DocSearch`, media/asset reads, and Omnibox `SearchDocs`).<br>2. **API response**: direct namespace/doc calls return `403 namespace_forbidden` (or `404 not_found` when probing an unreadable doc id); `GET /namespaces` and `SearchDocs` omit unreadable namespaces/docs.<br>3. **Write implication**: a caller who cannot read a namespace cannot write to it either (`403 namespace_forbidden`). |
+| **`publish`** | `{"mode": "none"}` (never published) | **Unrestricted child override (Q3 = B)**: child inherits parent's `publish` if omitted; setting `publish` on a child always replaces parent's `publish` (no publish lock). Clear via `publish: null` to inherit again. Actual wiki credentials, hostnames, space keys, and designated team branch names live ONLY in box-local config or encrypted workspace integration secrets, referenced by `target_ref` / `branch_ref` — never in the public repo. | 1. **Hub publish endpoints** (`publish.md` GitHub Publish, future wiki publish/sync): checks effective `publish`; refuses `mode == "none"` or mismatched target with `403 publish_forbidden`.<br>2. **Box export / sync actions** (`do_spl_doctree_export_md`, wiki-sync workers): queries doc's effective `publish` rule before writing/pushing; exits non-zero (`FATAL`) if `mode == "none"`.<br>3. **WUI**: hides Publish button and displays a "Never published" badge when effective `publish.mode === "none"`. |
+| **`readers`** | `{"mode": "workspace"}` (all members/agents with `docs.read`, Layer 1 RBAC) | **Monotonic narrowing only (Q2 = A)**: if a child omits `readers`, it inherits its parent's effective `readers`. If a child sets `readers`, a caller must satisfy **every** ancestor namespace's `readers` rule **and** the child's own `readers` rule (intersection — a child can never widen access beyond its parent). Subject syntax reuses `0192_workspace_doc_acl.sql:32-33` (`workspace:*`, `user:<id>`, `agent:<id>`, `role:<name>`). Stricter doc-level controls (`workspace_doc.restricted_to_human` `0256` and explicit `workspace_doc_acl` `deny` `0192`) always remain in force. | 1. **Hub store & SQL helper** `workspace_doc_namespace_readable(tenant, ns_id, subjects)`: evaluated on every doctree read (`DocNodes`, `DocList`, `DocHeadOf`, `DocChildren`, `DocSubtree`, `DocGrid`, `DocSearch`, media/asset reads, and Omnibox `SearchDocs`).<br>2. **API response**: direct namespace/doc calls return `403 namespace_forbidden` (or `404 not_found` when probing an unreadable doc id); `GET /namespaces` and `SearchDocs` omit unreadable namespaces/docs; alias resolution checks `readers` on the target namespace before returning `redirect_from`.<br>3. **Write implication**: a caller who cannot read a namespace cannot write to it either (`403 namespace_forbidden`). |
 | **`naming`** | No regex, `unique_doc_titles: false`, `max_title_len: 500` (existing `0157`/`0165` limits) | Child inherits parent's `naming` if omitted; setting `naming` on a child replaces the parent's `naming` object (clear via `naming: null` to inherit again). Regex patterns are validated with Go's RE2 `regexp.Compile` on save (max 200 chars, linear-time, no ReDoS). Setting `unique_doc_titles: true` enforces case-insensitive unique document titles across the namespace (matching wikis that require unique page titles per space). Existing docs/folders are NOT broken retroactively when a rule tightens; the rule applies on create and rename. | 1. **Hub write routes**: `POST /v1/workspace/doctree`, `PATCH /v1/workspace/doctree/{doc}`, `POST /v1/workspace/doctree/folders`, `PATCH /v1/workspace/doctree/folders/{folder}` validate against effective `naming`; violations return `422 naming_rule_violation` with `{error, message, hint, rule_source_namespace_id}`.<br>2. **WUI create/rename dialogs**: display effective `naming.hint` proactively and surface `422 naming_rule_violation` inline. |
 
 ### 4.3 Worked example (`<customer>` -> `<customer>/<team>` & `<customer>/<team>-int`)
@@ -260,8 +289,8 @@ Each `workspace_doc_namespace.rules` column holds a sparse JSONB object containi
 | namespace | URL path | own `rules` | effective `publish` | effective `readers` | effective `naming` |
 |---|---|---|---|---|---|
 | `<customer>` (parent, depth 1) | `/workspace/docs/<customer>` | `publish: {mode: "none"}`, `readers: {mode: "allowlist", subjects: ["role:admin", "role:developer"]}` | `none` (own) | `role:admin, role:developer` (own) | system default |
-| `<customer>/<team>` (child, depth 2, wiki-docs) | `/workspace/docs/<customer>/<team>` | `publish: {mode: "wiki", target_ref: "<wiki-target>", branch_ref: "<team-branch>", sync: "mirror"}`, `naming: {unique_doc_titles: true, folder_name_pattern: "^[a-z0-9-]+$", hint: "Unique page titles required by wiki"}` | `wiki` mirror (overridden) | `role:admin, role:developer` (inherited) | `unique_doc_titles: true`, kebab folders (overridden) |
-| `<customer>/<team>-int` (child, depth 2, internal-docs) | `/workspace/docs/<customer>/<team>-int` | `publish: {mode: "none", locked: true}`, `readers: {mode: "allowlist", subjects: ["role:admin"]}` | `none`, locked (overridden) | `role:admin` (narrowed intersection with parent) | system default (inherited) |
+| `<customer>/<team>` (child, depth 2, wiki-docs) | `/workspace/docs/<customer>/<team>` | `publish: {mode: "wiki", target_ref: "<wiki-target>", branch_ref: "<team-branch>", sync: "mirror"}`, `naming: {unique_doc_titles: true, folder_name_pattern: "^[a-z0-9-]+$", hint: "Unique page titles required by wiki"}` | `wiki` mirror (overridden, Q3=B) | `role:admin, role:developer` (inherited) | `unique_doc_titles: true`, kebab folders (overridden) |
+| `<customer>/<team>-int` (child, depth 2, internal-docs) | `/workspace/docs/<customer>/<team>-int` | `publish: {mode: "none"}`, `readers: {mode: "allowlist", subjects: ["role:admin"]}` | `none` (own) | `role:admin` (narrowed intersection with parent, Q2=A) | system default (inherited) |
 
 ---
 
@@ -270,17 +299,18 @@ Each `workspace_doc_namespace.rules` column holds a sparse JSONB object containi
 - **Migration number**: measured on `origin/master` (`a3f777a20`), highest landed file is `0344_agent_split_kind_reporting.sql` and remote claims (`refs/rdb-claims/*`) reach `0346`. The RDB build lane (`NS-1`) MUST claim the next free number with `cd csi-spl-orc && DRY_RUN=0 ./run -a do_rdb_migration_next` (`developer-guide.md` §2.8.3) before creating `<NNNN>_workspace_doc_namespace.sql`.
 - **Properties**: forward-only, additive, idempotent, `SET LOCAL lock_timeout = '5s'`, executed under `app.rls_scope = 'operator'` (the migrator's scope, `0014`).
 - **Step-by-step plan**:
-  1. **Create `workspace_doc_namespace`** (§2.1), its indexes, RLS (`ENABLE` + `FORCE`, `tenant_scope`, `operator_scope`, `doc_ns_select_repo` for `tenant_id = 'system'`), and the `workspace_doc_namespace_tree` cycle/depth<=8 trigger plus default-namespace immutability trigger (refuses DELETE or changing `parent_id`/`slug`/`is_default` on `is_default = true`, except during a cascading tenant delete).
-  2. **Seed default namespaces**: `INSERT INTO workspace_doc_namespace (tenant_id, slug, title, description, is_default) SELECT tenant_id, 'default', CASE WHEN tenant_id = 'system' THEN 'Repository docs' ELSE 'Default' END, '', true FROM tenants ON CONFLICT DO NOTHING;` — covers every existing workspace and `'system'`. (New workspaces created later get their default namespace lazily in `docNamespaceEnsureDefault` inside `docNodeLockRoot` and/or a tenant-seed helper.)
-  3. **Add nullable `namespace_id`**: `ALTER TABLE workspace_doc ADD COLUMN IF NOT EXISTS namespace_id uuid NULL;` and `ALTER TABLE workspace_doc_node ADD COLUMN IF NOT EXISTS namespace_id uuid NULL;`.
-  4. **Backfill all existing rows**: update `workspace_doc` and `workspace_doc_node` setting `namespace_id` to their tenant's `is_default = true` namespace id (`WHERE namespace_id IS NULL`). Existing `lft`, `rgt`, `parent_id`, `doc_count`, `folder_count`, and every document/item/rev-log row stay **byte-for-byte intact**.
-  5. **Rolling-deploy compatibility trigger** (wf 20 applies migrations BEFORE rolling the new hub image): attach a lightweight `BEFORE INSERT` trigger on `workspace_doc` and `workspace_doc_node` that fills `NEW.namespace_id` from the tenant's `is_default = true` namespace whenever `NEW.namespace_id IS NULL`. Old hub pods draining during the deploy window continue creating docs and folders in the default namespace with zero errors.
-  6. **Enforce `NOT NULL` and swap constraints/indexes**:
+  1. **Seed RBAC permission `docs.namespaces` (Q1 = A)**: following `0279_hours_norm.sql:21-27`, insert `'docs.namespaces'` into `rbac_permissions` and grant it to `('biz_owner', 'product_owner', 'admin')` in `rbac_role_permissions` (with `ON CONFLICT DO NOTHING`), matching `rbac.DocsNamespaces` in `internal/rbac/rbac.go` so `TestRBACSeedMatchesDefaults` passes.
+  2. **Create `workspace_doc_namespace` and `workspace_doc_namespace_alias`** (§2.1), their indexes, RLS (`ENABLE` + `FORCE`, `tenant_scope`, `operator_scope`, `doc_ns_select_repo` and `doc_ns_alias_select_repo` for `tenant_id = 'system'`), the `workspace_doc_namespace_tree` cycle / depth<=7 / cap<=100 trigger, and the default-namespace immutability trigger (refuses DELETE or changing `parent_id`/`slug`/`is_default` on `is_default = true`, except during a cascading tenant delete).
+  3. **Seed default namespaces**: `INSERT INTO workspace_doc_namespace (tenant_id, slug, title, description, is_default) SELECT tenant_id, 'default', CASE WHEN tenant_id = 'system' THEN 'Repository docs' ELSE 'Default' END, '', true FROM tenants ON CONFLICT DO NOTHING;` — covers every existing workspace and `'system'`. (New workspaces created later get their default namespace lazily in `docNamespaceEnsureDefault` inside `docNodeLockRoot` and/or a tenant-seed helper.)
+  4. **Add nullable `namespace_id`**: `ALTER TABLE workspace_doc ADD COLUMN IF NOT EXISTS namespace_id uuid NULL;` and `ALTER TABLE workspace_doc_node ADD COLUMN IF NOT EXISTS namespace_id uuid NULL;`.
+  5. **Backfill all existing rows**: update `workspace_doc` and `workspace_doc_node` setting `namespace_id` to their tenant's `is_default = true` namespace id (`WHERE namespace_id IS NULL`). Existing `lft`, `rgt`, `parent_id`, `doc_count`, `folder_count`, and every document/item/rev-log row stay **byte-for-byte intact**.
+  6. **Rolling-deploy compatibility trigger** (wf 20 applies migrations BEFORE rolling the new hub image): attach a lightweight `BEFORE INSERT` trigger on `workspace_doc` and `workspace_doc_node` that fills `NEW.namespace_id` from the tenant's `is_default = true` namespace whenever `NEW.namespace_id IS NULL`. Old hub pods draining during the deploy window continue creating docs and folders in the default namespace with zero errors.
+  7. **Enforce `NOT NULL` and swap constraints/indexes**:
      - `ALTER TABLE workspace_doc ALTER COLUMN namespace_id SET NOT NULL;` + add `UNIQUE (tenant_id, namespace_id, id)` + add FK `(tenant_id, namespace_id) -> workspace_doc_namespace (tenant_id, id) ON DELETE RESTRICT`.
      - `ALTER TABLE workspace_doc_node ALTER COLUMN namespace_id SET NOT NULL;` + drop old tenant-only constraints/indexes (`workspace_doc_node_one_root`, `workspace_doc_node_lft_once`, `workspace_doc_node_rgt_once`, `workspace_doc_node_parent_fk`, `workspace_doc_node_doc_fk`, `workspace_doc_node_tenant_id`, `workspace_doc_node_folder_name`, `workspace_doc_node_children`) and create the `(tenant_id, namespace_id)` replacements of §2.4.
-  7. **Replace functions & add helper**: `CREATE OR REPLACE FUNCTION` for `workspace_doc_node_fixed()`, `workspace_doc_node_count()`, `workspace_doc_node_ns()`, and `workspace_doc_acl_effect()` (`0192`), plus `workspace_doc_namespace_readable(p_tenant text, p_ns uuid, p_subjects text[]) RETURNS boolean`.
-  8. **Post-migration invariant check (`DO $$`)**: fail and roll back the migration if any `workspace_doc` or `workspace_doc_node` has `namespace_id IS NULL`, if any node's `namespace_id` differs from its document's `namespace_id`, or if any tenant's default root `doc_count` disagrees with its `workspace_doc` count.
-- **Channel-move catalogue (`internal/channelmove/catalogue.go`)**: register `workspace_doc_namespace` as `NotChannel` (workspace-level namespace catalogue, matching `issue_labels` and `calendar_tags` at `catalogue.go:211-212`) ordered before `workspace_doc_node` so gate C2 (`catalogue_test.go`) stays green.
+  8. **Replace functions & add helper**: `CREATE OR REPLACE FUNCTION` for `workspace_doc_node_fixed()`, `workspace_doc_node_count()`, `workspace_doc_node_ns()`, and `workspace_doc_acl_effect()` (`0192`), plus `workspace_doc_namespace_readable(p_tenant text, p_ns uuid, p_subjects text[]) RETURNS boolean`.
+  9. **Post-migration invariant check (`DO $$`)**: fail and roll back the migration if any `workspace_doc` or `workspace_doc_node` has `namespace_id IS NULL`, if any node's `namespace_id` differs from its document's `namespace_id`, or if any tenant's default root `doc_count` disagrees with its `workspace_doc` count.
+- **Channel-move catalogue (`internal/channelmove/catalogue.go`)**: register both `workspace_doc_namespace` and `workspace_doc_namespace_alias` as `NotChannel` (workspace-level namespace catalogue, matching `issue_labels` and `calendar_tags` at `catalogue.go:211-212`) ordered before `workspace_doc_node` so gate C2 (`catalogue_test.go`) stays green.
 
 ---
 
@@ -290,15 +320,18 @@ Each `workspace_doc_namespace.rules` column holds a sparse JSONB object containi
 
 All routes live under `/v1/workspace/doctree/namespaces`, pass through `docTreeCaller` (CORS, auth, verified tenant, `?fs=` handling), and reject unknown JSON fields (`readJSONStrict`).
 
+- **Workspace writes (`fs=workspace`, default)**: require `rbac.DocsNamespaces` (`admin`, `product_owner`, `biz_owner`, Q1=A); agents are refused (`403 forbidden`) unless granted explicitly (not in `pure_agent`).
+- **Repository writes (`fs=repo`, Q7=B)**: require `repoDocsWriter` (`wsdoc_tree.go:210-220`: agent or `admin` of the operator workspace); every other caller gets `403 repo_docs_read_only`. All workspaces with `docs.read` may read `fs=repo` namespaces and resolve `fs=repo` aliases.
+
 | method & path | permission | request body / query | success response |
 |---|---|---|---|
 | `GET /v1/workspace/doctree/namespaces` | `docs.read` | optional `?fs=workspace\|repo` | `200`: `{"namespaces": [NamespaceView...]}` — all readable namespaces ordered by `path` (default first). |
-| `GET /v1/workspace/doctree/namespaces/by-path/{path...}` | `docs.read` | `{path}` = `<slug>` or `<slug1>/<slug2>` | `200`: `NamespaceView` for the matched namespace. |
-| `GET /v1/workspace/doctree/namespaces/{ns}` | `docs.read` | `{ns}` = UUID | `200`: `NamespaceView`. |
-| `POST /v1/workspace/doctree/namespaces` | see §8 Q1 (default: admin / PO / biz_owner) | `{"parent_id": "" \| "<uuid>", "slug": "<slug>", "title": "<title>", "description": "<desc>", "rules": {...}}` | `201`: `NamespaceView` (its hidden tree root `(1, 2)` is created lazily or in the same tx). |
-| `PATCH /v1/workspace/doctree/namespaces/{ns}` | see §8 Q1 | any of `{"slug", "title", "description", "rules"}` (in `rules`, explicit `null` for `publish`/`readers`/`naming` clears the override to inherit) | `200`: updated `NamespaceView`. |
-| `POST /v1/workspace/doctree/namespaces/{ns}/move` | see §8 Q1 | `{"parent_id": "" \| "<uuid>"}` (`""` = top-level) | `200`: updated `NamespaceView` with new `path` and `effective_rules`. |
-| `DELETE /v1/workspace/doctree/namespaces/{ns}` | see §8 Q1 | optional `?recursive=1` | `200`: `{"id": "<uuid>", "deleted": true, "child_namespaces": N, "folders": F, "documents": D}`. Without `?recursive=1`, any non-empty namespace (child namespaces, folders, or documents) is refused with `409 namespace_not_empty`. |
+| `GET /v1/workspace/doctree/namespaces/by-path/{path...}` | `docs.read` | `{path}` = `<slug>` or `<slug1>/<slug2>` (1..7 segments), optional `?fs=workspace\|repo` | `200`: `NamespaceView` for the matched namespace. When matched via `workspace_doc_namespace_alias` (Q5=B), includes `"redirect_from": "<old_path>"` and the target's current `path` (only after verifying caller passes target's effective `readers`). |
+| `GET /v1/workspace/doctree/namespaces/{ns}` | `docs.read` | `{ns}` = UUID, optional `?fs=workspace\|repo` | `200`: `NamespaceView`. |
+| `POST /v1/workspace/doctree/namespaces` | `docs.namespaces` (`repoDocsWriter` for `fs=repo`) | `{"parent_id": "" \| "<uuid>", "slug": "<slug>", "title": "<title>", "description": "<desc>", "rules": {...}}` | `201`: `NamespaceView` (its hidden tree root `(1, 2)` is created lazily or in the same tx). |
+| `PATCH /v1/workspace/doctree/namespaces/{ns}` | `docs.namespaces` (`repoDocsWriter` for `fs=repo`) | any of `{"slug", "title", "description", "rules"}` (in `rules`, explicit `null` for `publish`/`readers`/`naming` clears the override to inherit). Changing `slug` atomically records permanent aliases for self + all descendants (Q5=B). | `200`: updated `NamespaceView`. |
+| `POST /v1/workspace/doctree/namespaces/{ns}/move` | `docs.namespaces` (`repoDocsWriter` for `fs=repo`) | `{"parent_id": "" \| "<uuid>"}` (`""` = top-level). Atomically records permanent aliases for self + all descendants (Q5=B). | `200`: updated `NamespaceView` with new `path` and `effective_rules`. |
+| `DELETE /v1/workspace/doctree/namespaces/{ns}` | `docs.namespaces` (`repoDocsWriter` for `fs=repo`) | optional `?recursive=1` | `200`: `{"id": "<uuid>", "deleted": true, "child_namespaces": N, "folders": F, "documents": D}`. Without `?recursive=1`, any non-empty namespace (child namespaces, folders, or documents) is refused with `409 namespace_not_empty`. |
 
 `NamespaceView` wire shape:
 
@@ -308,6 +341,7 @@ All routes live under `/v1/workspace/doctree/namespaces`, pass through `docTreeC
   "parent_id": "<uuid or empty>",
   "slug": "<team>",
   "path": "<customer>/<team>",
+  "redirect_from": "",
   "depth": 2,
   "is_default": false,
   "title": "Team Wiki Docs",
@@ -328,9 +362,9 @@ All routes live under `/v1/workspace/doctree/namespaces`, pass through `docTreeC
 
 ### 6.2 Existing `/v1/workspace/doctree/...` routes with `?ns=`
 
-Every existing doctree route remains backwards-compatible when `?ns=` is omitted (resolves to the workspace's default namespace):
+Every existing doctree route remains backwards-compatible when `?ns=` is omitted (resolves to the workspace's — or for `?fs=repo`, `system`'s — default namespace):
 
-- **`?ns=<uuid-or-slug-path>`** on:
+- **`?ns=<uuid-or-slug-path>`** (works with both `fs=workspace` and `fs=repo`, Q7=B; slug paths resolve through live paths first, then `workspace_doc_namespace_alias`) on:
   - `GET /v1/workspace/doctree?ns=<ns>` — lists documents in that namespace (`?topic=` keeps working; `?ns=*` lists across all readable namespaces when needed for topic-linked docs).
   - `POST /v1/workspace/doctree` — accepts optional `"namespace_id"` in body (or `?ns=`); validates caller read/write access and effective `naming` rule; creates doc and node in that namespace.
   - `GET /v1/workspace/doctree/nodes?ns=<ns>&parent=<node>` — lists children in that namespace's tree (refuses a `parent` node belonging to another namespace with `404 not_found`).
@@ -339,9 +373,10 @@ Every existing doctree route remains backwards-compatible when `?ns=` is omitted
 - **Document-addressed routes** (`GET/PATCH/DELETE /v1/workspace/doctree/{doc}`, `/children`, `/subtree`, `/grid`, `/items`, `/topic`, `/lock`, `/images`, `/media`, `/assets`):
   - Resolve the doc's `namespace_id` from `workspace_doc`, enforce the namespace's effective `readers` rule (and `naming` on `PATCH /{doc}` rename), and return `namespace_id` + `namespace_path` on `docTreeHead` (`wsdoc_tree.go:296-308`).
 - **Node/folder-addressed routes** (`POST /nodes/{node}/move`, `PATCH/DELETE /folders/{folder}`):
-  - Resolve the node's `namespace_id`, enforce `readers` (and `naming` on `PATCH /folders/{folder}` rename), and reject moving a node to a `parent` in a different namespace (`404 not_found`, or see §8 Q4).
+  - Resolve the node's `namespace_id`, enforce `readers` (and `naming` on `PATCH /folders/{folder}` rename).
+  - **No cross-namespace move in v1 (Q4 = A)**: `POST /nodes/{node}/move` refuses a target `parent` that sits in a different namespace (`422 cross_namespace_move_unsupported` if target is readable in another namespace of the same tenant, else `404 not_found`).
 - **CLI (`cmd/spool/doctree.go`)**:
-  - Add `$SPOOL_DOCTREE_NS` / `--ns <slug-path|uuid>` flag (attaching `?ns=` alongside `?fs=` in `dtClient.do` at `doctree.go:153-159`), plus `spool doctree ns list|create|edit|move|delete`.
+  - Add `$SPOOL_DOCTREE_NS` / `--ns <slug-path|uuid>` flag (attaching `?ns=` alongside `?fs=` in `dtClient.do` at `doctree.go:153-159`), plus `spool doctree ns list|create|edit|move|delete` (supporting `SPOOL_DOCTREE_FS=repo` too per Q7=B).
 
 ### 6.3 Error catalogue (4xx)
 
@@ -350,31 +385,33 @@ Every existing doctree route remains backwards-compatible when `?ns=` is omitted
 | `400` | `bad_request` / `bad_query` | Malformed JSON, unknown field, invalid UUID, bad `?fs=` or `?ns=`, invalid regex in `rules.naming`, invalid `rules.readers` subject, title > 500 or description > 1000. |
 | `400` | `invalid_slug` | Slug fails `^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$` or uses a reserved top-level slug (`default`, `repo`, `new`, `settings`, `search`). |
 | `401` | `unauthorized` | Missing or invalid session/token. |
-| `403` | `forbidden` / `namespace_forbidden` | Caller lacks RBAC perm, fails namespace effective `readers`, or writes to a read-only `fs=repo` tree (`repo_docs_read_only`). |
+| `403` | `forbidden` / `namespace_forbidden` | Caller lacks `docs.namespaces` (Q1=A), lacks `docs.read`/`docs.write`, fails namespace effective `readers`, or writes to `fs=repo` without `repoDocsWriter` (`repo_docs_read_only`). |
 | `403` | `publish_forbidden` | Publish attempted on a doc whose namespace has effective `publish.mode == "none"` or mismatched target. |
-| `404` | `not_found` | Namespace ID/path, doc, or node does not exist (or belongs to another tenant). |
+| `404` | `not_found` | Namespace ID/path (and no alias), doc, or node does not exist (or belongs to another tenant). |
 | `409` | `slug_taken` | Sibling namespace under the same parent already uses that slug. |
+| `409` | `slug_reserved_by_redirect` | Target full path is already held by another namespace's permanent old-slug redirect in `workspace_doc_namespace_alias` (Q5=B). |
 | `409` | `namespace_not_empty` | `DELETE /namespaces/{ns}` without `?recursive=1` when `child_namespaces > 0 || folders > 0 || documents > 0`; body includes exact counts `{child_namespaces, folders, documents}`. |
 | `409` | `move_into_own_subtree` | `POST /namespaces/{ns}/move` targets self or a descendant namespace. |
-| `409` | `namespace_depth` | Create or move would put any namespace deeper than level 8. |
-| `409` | `namespace_cap_reached` | Workspace already holds 200 namespaces. |
-| `422` | `default_namespace_protected` | Attempt to delete, reparent, or change slug of the workspace's default namespace. |
-| `422` | `publish_locked_by_ancestor` | Attempt to enable publishing under an ancestor whose `publish` rule has `mode: "none", locked: true`. |
+| `409` | `namespace_depth` | Create or move would put any namespace deeper than level **7** (Q6). |
+| `409` | `namespace_cap_reached` | Workspace already holds **100** namespaces (Q6). |
+| `422` | `default_namespace_protected` | Attempt to delete, reparent, or change slug of the workspace's (or `system`'s) default namespace. |
+| `422` | `cross_namespace_move_unsupported` | `POST /nodes/{node}/move` targets a `parent` in a different namespace (Q4=A). |
 | `422` | `naming_rule_violation` | Doc title or folder name fails effective `naming` regex, length, or `unique_doc_titles`; body includes `{hint, rule_source_namespace_id}`. |
 
 ### 6.4 Web UI behaviour (`csi-spl-wui/`)
 
-1. **List & switch namespaces**:
+1. **List & switch namespaces (workspace and `fs=repo`, Q7 = B)**:
    - At the top of `QtoFileTree.vue` (and at the top level of the phone drill-down in `WorkspaceDocsPage.vue`), a compact **Namespace switcher** displays the active namespace's title, slug path breadcrumb (e.g. `<customer> / <team>`), and rule badges (Publish: Wiki / GitHub / Internal; Restricted readers lock icon).
-   - Opening the switcher shows the workspace's nested namespace tree (indented by `depth`), each row showing its title, description on hover/subline, doc count, and an overflow menu (`New child namespace`, `Edit`, `Move`, `Delete` — `Delete` and `Move` omitted on `Default`).
+   - Opening the switcher shows the workspace's nested namespace tree (indented by `depth`), each row showing its title, description on hover/subline, doc count, and — **only for callers holding `docs.namespaces` (`admin`, `product_owner`, `biz_owner`, Q1=A)** — an overflow menu (`New child namespace`, `Edit`, `Move`, `Delete`; `Delete` and `Move` omitted on `Default`).
    - Selecting a namespace navigates to `/workspace/docs/<path>` (or `/workspace/docs` for `default`), clears cached `nodesAt`/`folderOf`/`folder`, and loads that namespace's tree (`GET /v1/workspace/doctree/nodes?ns=<id>` and `GET /v1/workspace/doctree?ns=<id>`).
-   - The `Repository` row stays visible at the bottom of the desktop tree as today.
+   - If the route hits a retired path (`redirect_from` in `by-path` response, Q5=B), the page replaces the URL with the target namespace's current path (`router.replace`) preserving query params and `#ws-doc-<item>`.
+   - **Repository (`fs=repo`, Q7 = B)**: the switcher also exposes the `Repository` nested namespace tree (`GET /v1/workspace/doctree/namespaces?fs=repo`), navigating to `/workspace/docs/repo` or `/workspace/docs/repo/<path>` (management menu shown only to operator-workspace admins; read-only for everyone else).
 2. **Create & edit namespace (`NamespaceDialog.vue`, lazy-loaded)**:
-   - Fields: Parent namespace (dropdown of namespaces with `depth < 8`, or top-level), Title, Description, URL slug (auto-derived from Title on create until manually edited; inline client-side validation matching the slug regex).
-   - **Rules section** (three collapsible blocks: Publish target, Readers, Naming): each block clearly indicates **"Inherited from `<parent title>`"** vs **"Overridden here"** with a one-click **"Override"** / **"Reset to inherit"** toggle, so a user creating `<customer>/<team>-int` immediately sees it inherits readers from `<customer>` and overrides publish to `Never published`.
+   - Fields: Parent namespace (dropdown of namespaces with `depth < 7`, or top-level), Title, Description, URL slug (auto-derived from Title on create until manually edited; inline client-side validation matching the slug regex).
+   - **Rules section** (three collapsible blocks: Publish target, Readers, Naming): each block clearly indicates **"Inherited from `<parent title>`"** vs **"Overridden here"** with a one-click **"Override"** / **"Reset to inherit"** toggle, so a user creating `<customer>/<team>-int` immediately sees it inherits readers from `<customer>` (and can only narrow them, Q2=A) and overrides publish to `Never published` (no lock toggle, Q3=B).
    - All visible strings use `t('ws_doctree.ns.*')` added across every locale file (`developer-guide.md` §2.7).
 3. **Move namespace**:
-   - Opens a dialog picking the new parent (self, current parent, and descendants disabled; parents where `parent.depth + subtree_height > 8` disabled with explanation) and previewing the resulting URL path before submitting `POST /namespaces/{ns}/move`.
+   - Opens a dialog picking the new parent (self, current parent, and descendants disabled; parents where `parent.depth + subtree_height > 7` disabled with explanation) and previewing the resulting URL path plus a note that the old URL will permanently redirect (Q5=B) before submitting `POST /namespaces/{ns}/move`.
 4. **Delete namespace (refuse non-empty without confirm)**:
    - Clicking **Delete** first calls `DELETE /v1/workspace/doctree/namespaces/{ns}` without `?recursive=1` (matching `useQtoTreeEdits.ts` folder delete flow).
    - If empty (`200`), removes it and switches to its parent (or `Default`).
@@ -392,20 +429,25 @@ Every existing doctree route remains backwards-compatible when `?ns=` is omitted
 Every build lane runs the cheap gate for its tree before pushing, and every rdb/store/hub lane runs on **real PostgreSQL** (`PRE_PUSH_TIER=full ./run -a do_check_pre_push`, `developer-guide.md` §2.12.4) with red controls (§2.12.1):
 
 1. **Store on PostgreSQL (`internal/store/workspace_doc_namespace_test.go`, `rls_test.go`, `channelmove/catalogue_test.go`)**:
-   - `TestRLSCoversEveryTenantTable` passes on `workspace_doc_namespace`; tenantless and cross-tenant reads return 0 rows (red control: dropping policy exposes rows).
+   - `TestRLSCoversEveryTenantTable` passes on both `workspace_doc_namespace` and `workspace_doc_namespace_alias`; tenantless and cross-tenant reads return 0 rows (red control: dropping policy exposes rows).
+   - `TestRBACSeedMatchesDefaults` passes for `rbac.DocsNamespaces` (`admin`, `product_owner`, `biz_owner`, Q1=A).
    - Two namespaces in the same tenant both hold `lft = 1` hidden roots; inserting, moving, and deleting nodes in namespace A never alters bounds or counters in namespace B (red control: removing `namespace_id` filter in shift fails `workspace_doc_node_ns`).
    - `workspace_doc_acl_effect` isolation: a `deny` grant on namespace A root `(1, 10)` returns `NULL` for namespace B node `(2, 3)` (red control: removing `up.namespace_id = n.namespace_id` leaks `deny`).
-   - Cycle refusal, depth > 8 refusal, sibling slug collision (`409 slug_taken`), reserved top-level slug refusal, default namespace delete/reparent refusal.
+   - Cycle refusal, depth > **7** refusal, cap > **100** refusal (Q6), sibling slug collision (`409 slug_taken`), reserved top-level slug refusal, default namespace delete/reparent refusal, cross-namespace node move refusal (Q4=A).
+   - Permanent old-slug redirect table (Q5=B): rename parent `<customer>` -> `<customer-v2>` writes aliases for `<customer>`, `<customer>/<team>`, and `<customer>/<team>-int`; subsequent second rename `<customer-v2>` -> `<customer-v3>` resolves `<customer>/<team>` directly to `<customer-v3>/<team>` in one hop (no chain); another namespace trying to claim `<customer>` gets `409 slug_reserved_by_redirect`; renaming `<customer-v3>` back to `<customer>` succeeds and drops self-alias; deleting namespace cascades its aliases.
+   - `system` (`fs=repo`, Q7=B): nested namespaces created under `system` are readable across workspaces and writable only by operator scope.
    - Migration fidelity: pre-seed 2 tenants with nested folders and documents, run migration, assert 0 NULL `namespace_id`, identical document/item content, matching `doc_count`, and rolling-deploy trigger filling `namespace_id` when omitted on INSERT.
-   - `channelmove/catalogue_test.go` passes C2; `channel_move_docs_postgres_test.go` moves a channel linked to docs in two namespaces and passes `workspace_doc_node_ns` on every affected tree.
+   - `channelmove/catalogue_test.go` passes C2 for both new tables; `channel_move_docs_postgres_test.go` moves a channel linked to docs in two namespaces and passes `workspace_doc_node_ns` on every affected tree.
 2. **Hub API (`internal/hub/wsdoc_namespaces_test.go`, `system_docs_test.go`)**:
-   - CRUD, `by-path` resolution, move (including cycle/depth/slug-collision refusals), delete (`409 namespace_not_empty` with exact `{child_namespaces, folders, documents}`, then `?recursive=1` `200`).
-   - Effective rule inheritance & override across 3 levels (`<customer>` -> `<customer>/<team>` & `<customer>/<team>-int`).
-   - Rule enforcement: `403 namespace_forbidden` on unreadable namespace (and omission from `GET /namespaces`, `DocSearch`, and Omnibox `SearchDocs`), `403 publish_forbidden` on `mode: "none"`, `422 naming_rule_violation` on doc/folder create and rename (including `unique_doc_titles`).
+   - RBAC enforcement (Q1=A): `developer` / `tester` / `agent` receives `403 forbidden` on namespace create/edit/move/delete; `admin`, `product_owner`, `biz_owner` succeed.
+   - CRUD, `by-path` resolution + permanent `redirect_from` (Q5=B, checking `readers` before redirecting), move (cycle/depth>7/slug-collision/alias-collision refusals), delete (`409 namespace_not_empty` with exact `{child_namespaces, folders, documents}`, then `?recursive=1` `200`).
+   - Effective rule inheritance & override across 3 levels (`<customer>` -> `<customer>/<team>` & `<customer>/<team>-int`): monotonic narrowing on `readers` (Q2=A), unrestricted child override on `publish` (Q3=B — child overrides parent's `mode: "none"` to `mode: "wiki"` cleanly).
+   - Rule enforcement: `403 namespace_forbidden` on unreadable namespace (and omission from `GET /namespaces`, `DocSearch`, and Omnibox `SearchDocs`), `403 publish_forbidden` on `mode: "none"`, `422 naming_rule_violation` on doc/folder create and rename (including `unique_doc_titles`), `422 cross_namespace_move_unsupported` on cross-namespace node move (Q4=A).
+   - Nested `fs=repo` namespaces (Q7=B): operator-workspace admin/agent creates nested `fs=repo` namespace, any workspace's member reads it and resolves its aliases, non-operator writes receive `403 repo_docs_read_only`.
    - Backwards compatibility: existing `?fs=workspace` (no `?ns=`) and `?fs=repo` suites stay green unchanged.
 3. **WUI unit + E2E mock bundle (`csi-spl-wui/`)**:
-   - Unit tests (`tests/unit/doc-namespaces.test.mjs`): slug validation/suggestion, effective-rule display helper, `docLink` with `nsPath`, `railLinkSection` and `routeLeavesTopic` on `/workspace/docs/<customer>/<team>`.
-   - E2E in headless Chrome against generated bundle + `-doctree-mock.ts` (`BASE_URL=<generated bundle> node tests/e2e/qto-namespaces.test.mjs`): list nested namespaces, switch to `<customer>/<team>` and verify URL + isolated tree, create child namespace, edit title/description/rules, move namespace, attempt delete of non-empty namespace -> see counts -> type slug -> confirm recursive delete, verify naming-rule inline error, verify mobile drill-down (`390x844`), desktop pane divider, initial-chunk budget, and all three i18n gates (`i18n-parity`, `i18n-no-raw-text`, `i18n-untranslated`).
+   - Unit tests (`tests/unit/doc-namespaces.test.mjs`): slug validation/suggestion, effective-rule display helper, `docLink` with `nsPath` and `fs='repo'`, `railLinkSection` and `routeLeavesTopic` on `/workspace/docs/<customer>/<team>` and `/workspace/docs/repo/<slug>`.
+   - E2E in headless Chrome against generated bundle + `-doctree-mock.ts` (`BASE_URL=<generated bundle> node tests/e2e/qto-namespaces.test.mjs`): list nested namespaces (workspace + `fs=repo`), switch to `<customer>/<team>` and verify URL + isolated tree, create child namespace (depth<=7 enforced), edit title/description/rules, rename slug and visit old URL -> verify redirect to new URL preserving `?doc=` and `#ws-doc-`, move namespace, attempt delete of non-empty namespace -> see counts -> type slug -> confirm recursive delete, verify non-admin member sees no manage actions (Q1=A), verify naming-rule inline error, verify mobile drill-down (`390x844`), desktop pane divider, initial-chunk budget, and all three i18n gates (`i18n-parity`, `i18n-no-raw-text`, `i18n-untranslated`).
 
 ### 7.2 Build-row table (disjoint file sets)
 
@@ -413,44 +455,28 @@ Each row owns a strictly disjoint file set so parallel build lanes never collide
 
 | row | scope | depends on | owned files (disjoint) | proof command |
 |---|---|---|---|---|
-| **NS-1** | RDB migration + channelmove catalogue | — | `csi-spl-rdb/src/sql/postgres/spool-hub/<NNNN>_workspace_doc_namespace.sql`, `csi-spl-api/src/go/spool-hub-api/internal/channelmove/catalogue.go` | `PRE_PUSH_TIER=full ./run -a do_check_pre_push` + `go test ./internal/store -run 'RLSCoversEveryTenantTable'` + `go test ./internal/channelmove/...` |
-| **NS-2** | Postgres store: namespace CRUD, effective rules, namespaced nested-set ops, channel-move per-ns gap close | NS-1 | `csi-spl-api/src/go/spool-hub-api/internal/store/workspace_doc_namespace.go`, `workspace_doc_namespace_test.go`, `workspace_doc_nodes.go`, `workspace_doc_node_edit.go`, `workspace_doc_node_move.go`, `workspace_docs.go`, `workspace_docs_kinds.go`, `wsdoc_hub.go`, `search_docs_postgres.go`, `channel_move_docs_postgres.go` | `go test ./internal/store -run 'WorkspaceDocNamespace\|WorkspaceDocNodes\|WorkspaceDocDelete\|SearchDocs\|ChannelMove'` (on Postgres) |
-| **NS-3** | Hub API routes, `?ns=` wiring, rule enforcement (`publish`, `readers`, `naming`), OpenAPI | NS-2 | `csi-spl-api/src/go/spool-hub-api/internal/hub/wsdoc_namespaces.go`, `wsdoc_namespaces_test.go`, `wsdoc_tree.go`, `wsdoc_nodes.go`, `search.go`, `openapi.json` | `go test ./internal/hub -run 'DocNamespace\|DocTree\|RepoFS\|SearchDocs'` (on Postgres) |
-| **NS-4** | CLI (`spool doctree --ns` / `$SPOOL_DOCTREE_NS` + `ns` subcommands) | NS-3 | `csi-spl-api/src/go/spool-hub-api/cmd/spool/doctree.go`, `doctree_ns.go`, `doctree_ns_test.go`, `doctree_help.go` | `go test ./cmd/spool -run 'DocTree'` |
-| **NS-5** | WUI routing, URL matchers, doctree API client & mock support | NS-3 | `csi-spl-wui/src/pages/workspace/docs/index.vue`, `csi-spl-wui/src/pages/workspace/docs/[...ns].vue` (replacing `pages/workspace/docs.vue`), `csi-spl-wui/src/utils/section-strip.mjs`, `csi-spl-wui/src/utils/search-results.mjs`, `csi-spl-wui/src/components/workspace-docs/-doc-anchor.ts`, `-doctree-api.ts`, `-doctree-mock.ts`, `-doc-namespaces.ts`, `csi-spl-wui/tests/unit/doc-namespaces.test.mjs` | `pnpm run typecheck && pnpm run test:unit` |
-| **NS-6** | WUI namespace switcher, create/edit/move/delete dialogs, naming/publish badges, i18n, Chrome E2E | NS-5 | `csi-spl-wui/src/components/workspace-docs/NamespaceSwitcher.vue`, `NamespaceDialog.vue`, `NamespaceMoveDialog.vue`, `WorkspaceDocsLayout.vue`, `WorkspaceDocsPage.vue`, `QtoFileTree.vue`, `WorkspaceDocNewDialog.vue`, `csi-spl-wui/src/composables/useQtoTreeFolders.ts`, `csi-spl-wui/i18n/locales/*.json`, `csi-spl-wui/tests/e2e/qto-namespaces.test.mjs` | `pnpm run typecheck && pnpm run test:unit && BASE_URL=<bundle> node tests/e2e/qto-namespaces.test.mjs` |
+| **NS-1** | RDB migration (`workspace_doc_namespace`, `workspace_doc_namespace_alias`, `docs.namespaces` RBAC seed) + `rbac.go` constant/defaults + channelmove catalogue | — | `csi-spl-rdb/src/sql/postgres/spool-hub/<NNNN>_workspace_doc_namespace.sql`, `csi-spl-api/src/go/spool-hub-api/internal/rbac/rbac.go`, `csi-spl-api/src/go/spool-hub-api/internal/channelmove/catalogue.go` | `PRE_PUSH_TIER=full ./run -a do_check_pre_push` + `go test ./internal/store -run 'RLSCoversEveryTenantTable\|RBACSeedMatchesDefaults'` + `go test ./internal/channelmove/...` |
+| **NS-2** | Postgres store: namespace CRUD, permanent old-slug alias recording/lookup, effective rules, namespaced nested-set ops, channel-move per-ns gap close | NS-1 | `csi-spl-api/src/go/spool-hub-api/internal/store/workspace_doc_namespace.go`, `workspace_doc_namespace_test.go`, `workspace_doc_nodes.go`, `workspace_doc_node_edit.go`, `workspace_doc_node_move.go`, `workspace_docs.go`, `workspace_docs_kinds.go`, `wsdoc_hub.go`, `search_docs_postgres.go`, `channel_move_docs_postgres.go` | `go test ./internal/store -run 'WorkspaceDocNamespace\|WorkspaceDocNodes\|WorkspaceDocDelete\|SearchDocs\|ChannelMove'` (on Postgres) |
+| **NS-3** | Hub API routes (workspace + `fs=repo`), `?ns=` wiring, `docs.namespaces` RBAC, rule enforcement (`publish`, `readers`, `naming`), OpenAPI | NS-2 | `csi-spl-api/src/go/spool-hub-api/internal/hub/wsdoc_namespaces.go`, `wsdoc_namespaces_test.go`, `wsdoc_tree.go`, `wsdoc_nodes.go`, `search.go`, `openapi.json` | `go test ./internal/hub -run 'DocNamespace\|DocTree\|RepoFS\|SearchDocs'` (on Postgres) |
+| **NS-4** | CLI (`spool doctree --ns` / `$SPOOL_DOCTREE_NS` + `ns` subcommands, workspace + `fs=repo`) | NS-3 | `csi-spl-api/src/go/spool-hub-api/cmd/spool/doctree.go`, `doctree_ns.go`, `doctree_ns_test.go`, `doctree_help.go` | `go test ./cmd/spool -run 'DocTree'` |
+| **NS-5** | WUI routing (`/workspace/docs/[...ns]`, `/workspace/docs/repo/...`), URL matchers, redirect handling, doctree API client & mock support | NS-3 | `csi-spl-wui/src/pages/workspace/docs/index.vue`, `csi-spl-wui/src/pages/workspace/docs/[...ns].vue` (replacing `pages/workspace/docs.vue`), `csi-spl-wui/src/utils/section-strip.mjs`, `csi-spl-wui/src/utils/search-results.mjs`, `csi-spl-wui/src/components/workspace-docs/-doc-anchor.ts`, `-doctree-api.ts`, `-doctree-mock.ts`, `-doc-namespaces.ts`, `csi-spl-wui/tests/unit/doc-namespaces.test.mjs` | `pnpm run typecheck && pnpm run test:unit` |
+| **NS-6** | WUI namespace switcher (workspace + `fs=repo`), create/edit/move/delete dialogs, naming/publish badges, i18n, Chrome E2E | NS-5 | `csi-spl-wui/src/components/workspace-docs/NamespaceSwitcher.vue`, `NamespaceDialog.vue`, `NamespaceMoveDialog.vue`, `WorkspaceDocsLayout.vue`, `WorkspaceDocsPage.vue`, `QtoFileTree.vue`, `WorkspaceDocNewDialog.vue`, `csi-spl-wui/src/composables/useQtoTreeFolders.ts`, `csi-spl-wui/i18n/locales/*.json`, `csi-spl-wui/tests/e2e/qto-namespaces.test.mjs` | `pnpm run typecheck && pnpm run test:unit && BASE_URL=<bundle> node tests/e2e/qto-namespaces.test.mjs` |
 
 ---
 
-## 8. Open questions for the owner
+## 8. Owner decisions (DECIDED — poll `919d4128`, msgs `c39e75be` + `b3871b3c`)
 
-1. **Q1 — Who may create, edit, move, or delete namespaces?**
-   - **Option A (Recommended)**: Workspace `admin`, `product_owner`, and `biz_owner` only (namespaces carry publish targets and reader access rules).
-   - **Option B**: Any member with `docs.write` (same as creating folders today).
+All seven questions were answered by owner HUM-10 in topic `283e1d2c-c693-4a95-bdcf-4c0fee79efff` (poll `919d4128`, msgs `c39e75be` + `b3871b3c`):
 
-2. **Q2 — Can a child namespace widen `readers` beyond its parent?**
-   - **Option A (Recommended)**: No — monotonic narrowing only (a caller must pass every ancestor's `readers` rule as well as the child's).
-   - **Option B**: Yes — a child's `readers` rule replaces its parent's completely (allows a restricted parent to hold a wider-read child).
-
-3. **Q3 — Can a parent namespace lock `publish: none` on all of its descendants?**
-   - **Option A (Recommended)**: Yes — optional `publish.locked: true` flag on `mode: "none"` so an internal parent forbids any child from enabling publishing (while an unlocked parent like `<customer>` still allows `<customer>/<team>` to override to wiki).
-   - **Option B**: No — any child may always override `publish` freely.
-
-4. **Q4 — Moving an existing document or folder across namespaces in v1:**
-   - **Option A (Recommended)**: Not in v1 — documents and folders stay in their namespace; cross-namespace move lands in a follow-up lane (faster delivery today).
-   - **Option B**: Include cross-namespace move in v1 (re-checks target `naming` rule and relocates the node between nested sets).
-
-5. **Q5 — Redirects when a namespace slug is renamed or reparented:**
-   - **Option A (Recommended)**: No slug-alias table in v1 — any `?doc=<uuid>` link automatically redirects to the document's current namespace URL; bare namespace URLs use the new slug path only.
-   - **Option B**: Keep a permanent old-slug redirect table so old `/workspace/docs/<old-slug>` URLs redirect automatically.
-
-6. **Q6 — Maximum namespace nesting depth and per-workspace namespace cap:**
-   - **Option A (Recommended)**: Max depth **8** levels and max **200** namespaces per workspace (each namespace keeps the full 32 folder levels and 10,000-doc / 1,000-folder tree caps).
-   - **Option B**: Different limits (specify).
-
-7. **Q7 — Multiple namespaces under `fs=repo` (`system` tenant) in v1:**
-   - **Option A (Recommended)**: Keep `fs=repo` on its single default namespace in v1 (the schema supports nested repo namespaces later with no extra migration).
-   - **Option B**: Enable nested namespaces under `fs=repo` in v1 as well.
+| # | question | decision | folded where |
+|---|---|---|---|
+| **Q1** | Who may create, edit, move, or delete namespaces? | **A — DECIDED**: Only workspace `admin`, `product_owner`, and `biz_owner` (via RBAC permission `docs.namespaces`, matching `0279_hours_norm.sql`). | §1.1, §5, §6.1, §6.3, §6.4, §7.1, §7.2 |
+| **Q2** | Can a child namespace widen `readers` beyond its parent? | **A — DECIDED**: No — monotonic narrowing only (caller must pass every ancestor's `readers` rule as well as the child's). | §4.2, §4.3, §6.4, §7.1 |
+| **Q3** | Can a parent namespace lock `publish: none` on all of its descendants? | **B — DECIDED**: No publish lock — any child may always override `publish` freely. (`locked` field and `publish_locked_by_ancestor` removed.) | §4.1, §4.2, §4.3, §6.3, §6.4, §7.1 |
+| **Q4** | Moving an existing document or folder across namespaces in v1? | **A — DECIDED**: Not in v1 — documents and folders stay in their namespace (`422 cross_namespace_move_unsupported`); cross-namespace move is a follow-up. | §0.2, §2.4, §6.2, §6.3, §7.1 |
+| **Q5** | Redirects when a namespace slug is renamed or reparented? | **B — DECIDED**: Keep a permanent old-slug redirect table (`workspace_doc_namespace_alias`) mapping every retired full path directly to `namespace_id` (self + descendants on rename/move, one-hop resolution, `409 slug_reserved_by_redirect` protects retired paths). | §2.1, §3.1, §5, §6.1, §6.3, §6.4, §7.1, §7.2 |
+| **Q6** | Maximum namespace nesting depth and per-workspace namespace cap? | **Owner limits — DECIDED**: Max depth **7** levels and max **100** namespaces per workspace; each namespace keeps today's 32 folder levels and 1,000-folder / 10,000-doc caps. | §2.1, §2.2, §2.4, §3.1, §5, §6.1, §6.3, §6.4, §7.1 |
+| **Q7** | Multiple namespaces under `fs=repo` (`system` tenant) in v1? | **B — DECIDED**: Yes — nested namespaces under `fs=repo` ship in v1 too (`/workspace/docs/repo/<slug-path>`, read by all workspaces, managed by `repoDocsWriter`). | §2.1, §3.1, §3.2, §6.1, §6.2, §6.4, §7.1, §7.2 |
 
 ---
 
@@ -459,5 +485,6 @@ Each row owns a strictly disjoint file set so parallel build lanes never collide
 | Version | Date | Author | Description |
 |---|---|---|---|
 | v0.1 | 2026-12-03 | `a-394` | Initial draft (SPL-7161, epic SPL-2398): ground truth on `a3f777a20`, `workspace_doc_namespace` data model and per-namespace nested-set invariants, `/workspace/docs/<slug-path>` URL design, `publish`/`readers`/`naming` rule inheritance and enforcement with worked `<customer>/<team>` and `<customer>/<team>-int` example, forward-only zero-data-loss migration plan, API & WUI contracts, tests, disjoint build-row table, and owner open questions Q1..Q7. |
+| v0.2 | 2026-12-03 | `a-394` | Owner decisions on Q1..Q7 folded (poll `919d4128`, msgs `c39e75be` + `b3871b3c`): `docs.namespaces` RBAC permission (`admin`, `product_owner`, `biz_owner`, Q1=A); monotonic `readers` narrowing locked in (Q2=A); removed publish lock (Q3=B); no cross-namespace node move in v1 (Q4=A); added permanent `workspace_doc_namespace_alias` old-slug redirect table with subtree cascade and one-hop resolution (Q5=B); caps set to max depth 7 and max 100 namespaces per workspace (Q6); enabled nested namespaces under `fs=repo` in v1 (Q7=B). Status updated to Decided v0.2. |
 
-<!-- version: 0.1.0 · updated: 2026-12-03 · last-edit: 2026-12-03T12:12:00Z -->
+<!-- version: 0.2.0 · updated: 2026-12-03 · last-edit: 2026-12-03T12:44:00Z -->

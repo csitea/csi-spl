@@ -894,7 +894,7 @@ Owner (HUM-10, `t1` topic `24e0e5f1`): msg `3a030019` ("generated on a configura
 | v0.3.4 | 2026-12-03 | c-305 | §10.8 (R7 W1, W2): the body guard on exported files, the run lock, the atomic claim `refs/prompts-sys-claims/<n>` that keeps one open branch across boxes (SPL-7088 step 2). |
 | v0.3.3 | 2026-12-03 | c-305 | §10.8: the periodic prompt export, `do_spl_prompts_sys_export`, cnf `env.box.prompts_sys_export.interval_hours` (2), box cron `prompts-sys-export`, a `prompts-sys/<stamp>` review branch plus a note to the dispatch holder (SPL-7088 step 2). |
 
-See also: [namespaces.md](namespaces.md) — Qto namespaces: separate, nested document trees with title, description, URL slug and rules (Decided v0.4, SPL-7161).
+See also: [namespaces.md](namespaces.md) — Qto namespaces: separate, nested document trees with title, description, URL slug and rules (Decided v0.5, SPL-7161).
 
 <!-- version: 0.3.5 · updated: 2026-12-03 · last-edit: 2026-12-03T11:10:00Z -->
 

@@ -60,6 +60,10 @@ type LaneRow struct {
 	TopicPausedBy    string `json:"topic_paused_by,omitempty"`
 	TopicPauseReason string `json:"topic_pause_reason,omitempty"`
 	IssueHeld        *bool  `json:"issue_held,omitempty"`
+	// PauseStopAfterMin is the paused topic's workspace setting
+	// pause_stop_after_min (store/pause_stop.go): the minutes after the pause
+	// the box stops a lane still running. lane_op paused rows only.
+	PauseStopAfterMin int `json:"pause_stop_after_min,omitempty"`
 }
 
 // laneAnswer is the reply object.

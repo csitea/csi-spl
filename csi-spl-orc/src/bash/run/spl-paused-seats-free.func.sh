@@ -167,6 +167,9 @@ spl_paused_seat_verdict() {
   local root="$1" row="$2" live="$3" id topic at spawned bound line wt
   IFS=$'\t' read -r id topic at < <(jq -r '[.agent_id, .topic, (.topic_paused_at // .topic_free_at // "")] | @tsv' <<<"$row")
   [[ -n "$at" ]] || { printf 'skip\tthe row carries neither a pause nor a free-up request\n'; return 0; }
+  if [[ "$(jq -r '.topic_paused_at // ""' <<<"$row")" == "" && -z "$(spl_paused_row_free "$row")" ]]; then
+    printf 'skip\ta free-up request with no valid scope (all|lanes)\n'; return 0
+  fi
   jq -e --arg a "$id" 'index($a) != null' >/dev/null 2>&1 <<<"$live" ||
     { printf 'skip\tits lane row is live, but no window of it runs on this box\n'; return 0; }
   if spl_is_role_seat "$id"; then printf 'skip\ta role seat (001-003) is never freed by a pause\n'; return 0; fi
@@ -299,7 +302,9 @@ spl_paused_seat_record() {
 
 # spl_paused_row_wip_set FILE AT TOPIC ID WIPREF: the row's wip column, when
 # it is `-` (its first snapshot failed), becomes WIPREF (R7 N1 of SPL-6968).
+# No FILE (only free-up rows so far): nothing to set, no .tmp left.
 spl_paused_row_wip_set() {
+  [[ -f "$1" ]] || return 0
   awk -F'\t' -v OFS='\t' -v a="$2" -v t="$3" -v i="$4" -v w="$5" \
     '$1 == a && $2 == t && $5 == i && $8 == "-" { $8 = w } { print }' "$1" >"$1.tmp" && mv "$1.tmp" "$1"
 }
@@ -314,16 +319,17 @@ spl_paused_row_wip() {
 # spl_paused_seat_free ROOT ROW DRY WIPREF: a lane at its safe point (or a
 # drained one): issue onhold, the paused-lanes.tsv row, then the close+retire.
 spl_paused_seat_free() {
-  local root="$1" row="$2" dry="$3" wip="${4:-}" id topic at close=()
+  local root="$1" row="$2" dry="$3" wip="${4:-}" id topic at act=paused close=()
   IFS=$'\t' read -r id topic at < <(jq -r '[.agent_id, .topic, (.topic_paused_at // .topic_free_at // "?")] | @tsv' <<<"$row")
-  if ((dry)); then do_log "WOULD free $id (topic $topic, paused $at): issue onhold, tmux-close-window.sh --agent $id --retire"; return 0; fi
+  [[ -z "$(spl_paused_row_free "$row")" ]] || act="freed up"
+  if ((dry)); then do_log "WOULD free $id (topic $topic, $act $at): issue onhold, tmux-close-window.sh --agent $id --retire"; return 0; fi
   spl_paused_seat_end "$root" "$row" || return 0
   spl_paused_seat_record "$root" "$row" "$wip"
   close=("${PROJ_PATH}/src/bash/features/spawn-agents/scripts/tmux-close-window.sh")
   # shellcheck disable=SC2206 # a command line, split on purpose
   [[ -z "${PAUSED_SEATS_CLOSE_CMD:-}" ]] || close=($PAUSED_SEATS_CLOSE_CMD)
   if SPOOL_ROOT="$root" timeout 300 bash "${close[@]}" --agent "$id" --retire </dev/null; then
-    do_log "FREED $id (topic $topic, paused $at): issue onhold, window closed, id retired"
+    do_log "FREED $id (topic $topic, $act $at): issue onhold, window closed, id retired"
   else
     do_log "WARN $id: tmux-close-window.sh --agent $id --retire failed (rc $?)"
   fi
@@ -357,7 +363,7 @@ spl_paused_stop_min() {
 spl_paused_seat_drain() {
   local root="$1" row="$2" dry="$3" why="$4" id topic at by key wip age stop
   IFS=$'\t' read -r id topic at by < <(jq -r '[.agent_id, .topic, (.topic_paused_at // .topic_free_at // "?"), (.topic_paused_by // .topic_free_by // "?")] | @tsv' <<<"$row")
-  local row_note=PAUSED; [[ -z "$(spl_paused_row_free "$row")" ]] || row_note=FREED
+  local row_note=PAUSED act=paused; [[ -z "$(spl_paused_row_free "$row")" ]] || { row_note=FREED; act="freed up"; }
   key="$id"$'\t'"$topic"$'\t'"$at"
   PAUSED_LAST_MSG_ID=""
   if ((dry)); then do_log "WOULD snapshot $id and send it $row_note ($why)"; return 0; fi
@@ -374,9 +380,9 @@ spl_paused_seat_drain() {
   age=$(( $(date +%s) - $(date -d "$at" +%s 2>/dev/null || date +%s) ))
   if (( age < stop * 60 )); then
     if spl_paused_seen noted "$key"; then
-      do_log "DRAIN $id (topic $topic, paused $at): $why; $row_note sent${PAUSED_LAST_MSG_ID:+ (msg_id ${PAUSED_LAST_MSG_ID:0:8})}, waits for its /exit-clean or the stop at $stop min"
+      do_log "DRAIN $id (topic $topic, $act $at): $why; $row_note sent${PAUSED_LAST_MSG_ID:+ (msg_id ${PAUSED_LAST_MSG_ID:0:8})}, waits for its /exit-clean or the stop at $stop min"
     else
-      do_log "DRAIN $id (topic $topic, paused $at): $why; $row_note NOT sent (retries next run)"
+      do_log "DRAIN $id (topic $topic, $act $at): $why; $row_note NOT sent (retries next run)"
     fi
     return 0
   fi
@@ -392,22 +398,24 @@ spl_paused_seat_drain() {
 # lane is stopped and closed anyway (SPL-7187), its worktree stays listed for
 # the disk sweep (24 h).
 spl_paused_seat_last_wip() {
-  local root="$1" row="$2" key="$3" stop="$4" why="$5" id topic at wip wt counts
-  IFS=$'\t' read -r id topic at < <(jq -r '[.agent_id, .topic, (.topic_paused_at // "?")] | @tsv' <<<"$row")
+  local root="$1" row="$2" key="$3" stop="$4" why="$5" id topic at wip wt counts act=paused since="the pause"
+  IFS=$'\t' read -r id topic at < <(jq -r '[.agent_id, .topic, (.topic_paused_at // .topic_free_at // "?")] | @tsv' <<<"$row")
+  [[ -z "$(spl_paused_row_free "$row")" ]] || { act="freed up"; since="the free-up request"; }
   wip="$(spl_paused_row_wip "$root" "$id" "$topic" "$at")"
   if spl_paused_seen snapped "$key" && [[ -n "$wip" && "$wip" != - ]]; then
     do_log "INFO $id: its last snapshot is on $wip already: only its stop, issue end and close are tried again"
   elif wip="$(spl_paused_seat_wip "$root" "$id")"; then
     spl_paused_seen snapped "$key" add
-    spl_paused_row_wip_set "$root/dispatch/paused-lanes.tsv" "$at" "$topic" "$id" "$wip"
-    do_log "INFO $id: still running $stop min after the pause ($why); its work is on $wip: stopped and closed"
+    # a free-up keeps no resume row (spl_paused_seat_record), so none to set
+    [[ "$act" != paused ]] || spl_paused_row_wip_set "$root/dispatch/paused-lanes.tsv" "$at" "$topic" "$id" "$wip"
+    do_log "INFO $id: still running $stop min after $since ($why); its work is on $wip: stopped and closed"
   else
     wip="$(spl_paused_row_wip "$root" "$id" "$topic" "$at")"; [[ -n "$wip" ]] || wip=-
     wt="$(spl_archived_seat_worktree "$root" "$id")"
     counts="$(spl_archived_seat_git_counts "$wt" 2>/dev/null)"
     do_log "WARN $id: its last wip snapshot failed: stopped and closed anyway, lost since ${wip/#-/the pause}: ${counts% *} changed, ${counts#* } unpushed in ${wt:-no worktree}"
     if ! spl_paused_seen blocked "$key"; then
-      spl_paused_send blocker orchestrator paused-seats-free "**BLOCKER** paused discussion $topic: lane $id@$LANE_BOX still ran $stop min after the pause ($why) and its last wip snapshot failed. It is STOPPED and closed anyway (SPL-7187). Not saved: ${counts% *} changed and ${counts#* } unpushed commit(s) in ${wt:-no worktree} since $( [[ "$wip" == - ]] && echo 'the pause (no snapshot)' || echo "its snapshot $wip"). The worktree is kept until the disk sweep (24 h): recover from it there or let it go. Rule: spec 179 3.3.2 step 5." &&
+      spl_paused_send blocker orchestrator paused-seats-free "**BLOCKER** $act discussion $topic: lane $id@$LANE_BOX still ran $stop min after $since ($why) and its last wip snapshot failed. It is STOPPED and closed anyway (SPL-7187). Not saved: ${counts% *} changed and ${counts#* } unpushed commit(s) in ${wt:-no worktree} since $( [[ "$wip" == - ]] && echo 'the pause (no snapshot)' || echo "its snapshot $wip"). The worktree is kept until the disk sweep (24 h): recover from it there or let it go. Rule: spec 179 3.3.2 step 5." &&
         spl_paused_seen blocked "$key" add
     fi
   fi

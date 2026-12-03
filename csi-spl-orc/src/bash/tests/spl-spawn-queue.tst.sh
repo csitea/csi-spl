@@ -2954,7 +2954,7 @@ q_live="$(on pc 'spl_spawn_q_init && spl_spawn_q_rows' 2>/dev/null | jq -r '[.[]
   pass "24a. spl_spawn_q_rows leaves the paused ask out" ||
   fail "24a. q_live=[$q_live]"
 out="$(on pc do_spl_spawn_queue SPAWN_QUEUE_SHARE=0 SPAWN_QUEUE_ARCHIVED=0 SPAWN_QUEUE_PAUSED=0 2>&1)"
-if ! grep -q "fix paused bug" <<<"$out" && grep -q "fix live bug" <<<"$out" && grep -q "1 queued, 0 placing" <<<"$out"; then
+if ! grep -q "p24-paused" <<<"$out" && grep -q "p24-live" <<<"$out" && grep -q "1 queued, 0 placing" <<<"$out"; then
   pass "24b. do_spl_spawn_queue lists no paused ask and counts it in no column"
 else
   fail "24b. do_spl_spawn_queue paused output: $out"

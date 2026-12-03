@@ -887,7 +887,16 @@ spl_box_quota_vendor_max() {
   return 0
 }
 
-# spl_box_quota_marks CNF KINDS: "kind=mark ..." for each of KINDS (whitespace
+# spl_box_quota_unlimited CNF KIND: true when KIND has no weekly limit, cnf
+# env.box.quota.vendor_no_weekly_limit lists it (SPL-7137, owner HUM-10 poll
+# 4dac5e51 answer YES, msg 0cc16829: grok has no weekly limit). Its reading
+# then never holds a lane of KIND (do_spl_box_pick), whatever its mark.
+spl_box_quota_unlimited() {
+  [[ "${2:-}" =~ ^[a-z]+$ && -r "${1:-}" ]] && command -v yq >/dev/null || return 1
+  [[ "$(yq ".env.box.quota.vendor_no_weekly_limit // [] | contains([\"$2\"])" "$1" 2>/dev/null)" == true ]]
+}
+
+# spl_box_quota_marks CNF KINDS:"kind=mark ..." for each of KINDS (whitespace
 # separated, a repeat once) with its own weekly mark (spl_box_quota_vendor_max),
 # for the awk readers that hold each kind to its own stop: the hold re-read, the
 # lapse and the disagree alarm (SPL-5604, review N2 of SPL-5432). A kind with no

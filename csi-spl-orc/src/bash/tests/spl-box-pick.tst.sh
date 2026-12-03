@@ -1304,6 +1304,31 @@ out="$(g21 BOX_PICK_REVIEW_SEAT=1 BOX_QUOTA_REVIEW_SEAT_MAX_PCT=91)"
 [[ "$(pick "$out")" == hold ]] && grep -q 'waiting: grok weekly >= 95% on' <<<"$out" &&
   pass "21. a review seat's mark is never under the vendor's own (91 -> 95)" || fail "21. seat: $out"
 
+# 21b. grok has no weekly limit (SPL-7137, owner HUM-10 poll 4dac5e51 answer
+#      YES, msg 0cc16829): env.box.quota.vendor_no_weekly_limit lists grok,
+#      so a grok reading never holds a grok lane, an unknown one neither.
+#      2026-12-03: both boxes read grok 100% and every grok lane held.
+CNF21B="$PROJ_ROOT/../csi-spl-cnf/csi-spl/all.env.yaml"
+wk "box-a:grok=100:60" "box-b:grok=100:60"
+out="$(g21 BOX_PICK_CNF="$CNF21B")"
+[[ "$(pick "$out")" == box-a ]] && grep -q '^BOX box-a .*  grok weekly 100%, no weekly limit  <- pick$' <<<"$out" &&
+  pass "21b. RED (holds on 8f7db3371d) the repo cnf: grok 100% on both boxes -> box-a, no weekly limit" || fail "21b. cnf grok 100: $out"
+cp "$T/cnf21.yaml" "$T/cnf21b.yaml"
+printf '      vendor_no_weekly_limit: [grok]\n' >>"$T/cnf21b.yaml"
+out="$(g21 BOX_PICK_CNF="$T/cnf21b.yaml")"
+[[ "$(pick "$out")" == box-a ]] && pass "21b. no weekly limit beats a vendor mark left in the cnf (grok 95)" || fail "21b. over mark: $out"
+wk "box-a::60" "box-b::60"
+out="$(g21 BOX_PICK_CNF="$T/cnf21b.yaml")"
+[[ "$(pick "$out")" == box-a ]] && ! grep -q '^INFO ' <<<"$out" && grep -q '^BOX box-a .*  grok weekly unknown, no weekly limit  <- pick$' <<<"$out" &&
+  pass "21b. no grok reading, no weekly limit -> placed, no unknown INFO" || fail "21b. unknown: $out"
+wk "box-a:claude=100:60" "box-b:claude=40:60"
+out="$(g21 BOX_PICK_CNF="$T/cnf21b.yaml" BOX_PICK_KIND=claude)"
+[[ "$(pick "$out")" == box-b ]] && grep -q '^BOX box-a .*  claude weekly 100% >= 90%: not picked$' <<<"$out" &&
+  pass "21b. CONTROL claude is not on the list: 100% still holds" || fail "21b. claude: $out"
+wk "box-a:claude=100:60" "box-b:claude=100:60"
+out="$(g21 BOX_PICK_CNF="$CNF21B" BOX_PICK_KIND=claude)"
+[[ "$(pick "$out")" == hold ]] && pass "21b. CONTROL the repo cnf: claude 100% on both boxes still holds" || fail "21b. cnf claude: $out"
+
 # 21. the grok reading: its CLI's billing log (spl_box_quota_grok_read)
 gl() {  # TS_AGE_S PCT PERIOD_END_OFFSET_S [TYPE] -> one unified.jsonl billing line
   jq -nc --arg ts "$(date -u -d "-$1 seconds" +%Y-%m-%dT%H:%M:%S.123Z)" --argjson p "$2" \

@@ -338,7 +338,7 @@ func (s *Postgres) ChannelMoveObjectLists(ctx context.Context, tenant string, ms
 func (s *Postgres) ChannelMoveLanes(ctx context.Context, src string, keys []string) ([]ChannelMoveLane, error) {
 	out := []ChannelMoveLane{}
 	err := s.queryTenant(ctx, src, `SELECT agent_id, topic, issue_key FROM fleet_lanes
-		WHERE tenant_id = $1 AND state = 'live' AND issue_key = ANY($2::text[]) ORDER BY 1, 3`,
+		WHERE tenant_id = $1 AND state IN ('live', 'paused') AND issue_key = ANY($2::text[]) ORDER BY 1, 3`,
 		[]any{src, mpNonNil(keys)}, func(r pgx.Rows) error {
 			var l ChannelMoveLane
 			err := r.Scan(&l.Agent, &l.Topic, &l.OldKey)

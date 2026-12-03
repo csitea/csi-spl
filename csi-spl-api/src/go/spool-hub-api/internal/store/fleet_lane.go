@@ -29,11 +29,25 @@ type FleetLane struct {
 	IssueKey string // the lane's own issue (rdb 0221, spec 153 3.4), never "" (rdb 0264); LaneUnknown on an old row
 	// OriginIssue is the issue the lane came from, "" for none (rdb 0253, spec 153 3.12)
 	OriginIssue string
-	State       string // live | done
+	State       string // live | paused | done (paused: the hub's, rdb 0350)
 	WriterBox   string // the box that last wrote it (from the authenticated hello)
 	UpdatedAt   time.Time
 	Age         time.Duration
 }
+
+// The lane states (rdb 0096, 0350). A box writes live or done; the hub
+// stores paused while the lane's topic is paused (spec 179 3.4): its Pause
+// moves the topic's live rows to paused, its Resume moves them back, and a
+// box's live put on a paused topic stores paused. A paused lane is open: it
+// keeps its files, its branch and its seat.
+const (
+	LaneLive   = "live"
+	LanePaused = "paused"
+	LaneDone   = "done"
+)
+
+// LaneOpen is a state of a lane not yet closed: live or paused.
+func LaneOpen(state string) bool { return state == LaneLive || state == LanePaused }
 
 // LaneUnknown is what a lane row's topic or issue_key reads when nobody
 // knows it: rdb 0264 wrote it into every row that had none (owner HUM-10,
@@ -141,8 +155,8 @@ func laneIssuePrio(p int) int {
 // sortLanes is the list order both drivers share.
 func sortLanes(ls []FleetLane) {
 	sort.SliceStable(ls, func(i, j int) bool {
-		if (ls[i].State == "live") != (ls[j].State == "live") {
-			return ls[i].State == "live"
+		if LaneOpen(ls[i].State) != LaneOpen(ls[j].State) {
+			return LaneOpen(ls[i].State)
 		}
 		if !ls[i].UpdatedAt.Equal(ls[j].UpdatedAt) {
 			return ls[i].UpdatedAt.After(ls[j].UpdatedAt)

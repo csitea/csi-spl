@@ -85,10 +85,31 @@ func (c *Client) SendMessageClaims(ctx context.Context, m *msg.Message, explicit
 		return "", err
 	}
 	delivery, err := c.sendNow(ctx, env, m, pending, cl)
-	if toBox == own && err == nil {
-		return wire.DeliveryLocal, nil // mirrored; the local copy is the delivery
+	if toBox == own {
+		if err == nil {
+			return wire.DeliveryLocal, nil // mirrored; the local copy is the delivery
+		}
+		return delivery, err // delivered here already: the outbox copy is true
 	}
+	c.dropRefusedOutbox(m, err)
 	return delivery, err
+}
+
+// dropRefusedOutbox removes m's outbox copy when the hub refused m itself
+// with a 4xx (SPL-7217). The outbox is written before the send, and `spool
+// tail` lists it: prd t1 dbc6f7c7, 2026-12-03, four posts the hub refused
+// (dm_not_blocker, all four in .hub/rejected/) read as delivered in the
+// tail, and the seat posted again. The envelope and its reason stay in
+// rejected/. A refusal that names no msg_id keeps the copy: that error frame
+// may belong to another request while this post was stored (SPL-5644).
+func (c *Client) dropRefusedOutbox(m *msg.Message, err error) {
+	var he *HubError
+	if !errors.As(err, &he) || !he.clientError() || he.MsgID != m.MsgID {
+		return
+	}
+	if rerr := spool.New(c.Cfg).RemoveOutbox(m); rerr != nil {
+		c.Log.Warn().Err(rerr).Str("msg_id", m.MsgID).Msg("the hub refused the post, but its outbox copy could not be removed: spool tail still shows it")
+	}
 }
 
 // SendAnswerMessage sends m as the answer to message answers (spec 068 4.2)
@@ -166,7 +187,9 @@ func (c *Client) SendChannelClaims(ctx context.Context, m *msg.Message, channel 
 	if err != nil {
 		return "", err
 	}
-	return c.sendNow(ctx, env, m, pending, cl)
+	d, err := c.sendNow(ctx, env, m, pending, cl)
+	c.dropRefusedOutbox(m, err)
+	return d, err
 }
 
 // sendNow delivers one already-signed, already-pending envelope.

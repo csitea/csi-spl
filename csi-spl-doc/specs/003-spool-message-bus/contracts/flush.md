@@ -35,6 +35,16 @@ envelope** as pending-flush (`$SPOOL_ROOT/.hub/pending/<msg_id>.json`),
 
 No hub URL: stop after step 2.
 
+If the hub REFUSES the cross-box send with a 4xx whose error frame names this
+`msg_id` (e.g. `dm_not_blocker`, `duplicate_to_human`, `unknown_channel`),
+nothing was stored: the envelope goes to `$SPOOL_ROOT/.hub/rejected/` with its
+`.reason`, and the step 1 `outbox/` copy is removed, so `spool tail` shows only
+what was sent (SPL-7217: prd 2026-12-03, four refused desk posts read as
+delivered in the tail and were posted again). A refusal that names no `msg_id`
+(it may answer another request while this one was stored, SPL-5644), a 5xx and
+an unreachable hub keep the copy. A same-box send keeps it too: its inbox
+write is the delivery.
+
 ## 2. Flush
 
 Walk `$SPOOL_ROOT/.hub/pending/` only, oldest first. Send the stored
@@ -83,4 +93,4 @@ exact signed bytes.
 
 Spec mapping: FR-008, FR-009, FR-010 (`../spec.md`).
 
-<!-- version: 0.4.0 · updated: 2026-10-16 · last-edit: 2026-10-16T12:00:00Z -->
+<!-- version: 0.5.0 · updated: 2026-12-03 · last-edit: 2026-12-03T19:30:00Z -->

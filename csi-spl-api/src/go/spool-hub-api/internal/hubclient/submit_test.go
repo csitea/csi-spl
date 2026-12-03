@@ -47,6 +47,9 @@ type fakeHub struct {
 	oldHub bool
 	// refuse, when set, answers every send with this error token instead.
 	refuse *wire.Frame
+	// refuseAnon sends refuse without the send's msg_id, as the hub's refused
+	// announce did (SPL-5644).
+	refuseAnon bool
 	// reorder, when set, answers each send after a delay that ALTERNATES long,
 	// short. It makes the concurrency control deterministic without assuming
 	// anything about the client: a correct (serialised) client has one request
@@ -106,13 +109,16 @@ func newFakeHub(t *testing.T) *fakeHub {
 			h.typed = append(h.typed, f.TypedBy)
 			h.refs = append(h.refs, f.RefTaskID)
 			h.records = append(h.records, f.RecordOnly)
-			refuse := h.refuse
+			refuse, anon := h.refuse, h.refuseAnon
 			h.mu.Unlock()
 			id := wire.InnerMsgID(f.Env)
 			out := wire.Frame{Type: wire.TSent, MsgID: id, Delivery: wire.DeliverySent}
 			if refuse != nil {
 				out = *refuse
 				out.MsgID = id
+				if anon {
+					out.MsgID = ""
+				}
 			}
 			if d := h.replyDelay(); d > 0 {
 				go func(out wire.Frame, d time.Duration) {

@@ -270,6 +270,16 @@ func (s *Store) WriteOutbox(m *msg.Message) error {
 	return err
 }
 
+// RemoveOutbox drops the copy WriteOutbox wrote of a message the hub refused,
+// so Tail shows only what was sent (SPL-7217). A missing copy is no error.
+func (s *Store) RemoveOutbox(m *msg.Message) error {
+	err := os.Remove(filepath.Join(s.dir(s.seat(m.From), boxOutbox), msg.Filename(m)))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
 // Deliver writes a message that arrived from the hub into the recipient's
 // inbox, unless the same file is already in that inbox or its archive (a hub
 // redelivery is shown once), or the box lock drops it (lockfilter.go, spec

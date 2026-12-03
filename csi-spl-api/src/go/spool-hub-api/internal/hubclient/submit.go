@@ -71,6 +71,9 @@ type submitResponse struct {
 	Error    string `json:"error,omitempty"`
 	Token    string `json:"token,omitempty"`
 	Status   int    `json:"status,omitempty"`
+	// MsgID is HubError.MsgID across the socket; an older sidecar omits it,
+	// and the CLI then keeps its outbox copy (SPL-7217).
+	MsgID string `json:"msg_id,omitempty"`
 }
 
 // errNoSidecar means no submit listener answered; the caller dials instead.
@@ -112,7 +115,7 @@ func (c *Client) submit(ctx context.Context, raw []byte, cl Claims) (string, err
 		return "", fmt.Errorf("%w: submit reply: %w", ErrUnreachable, err)
 	}
 	if resp.Token != "" {
-		return "", &HubError{Token: resp.Token, Status: resp.Status, Detail: resp.Error}
+		return "", &HubError{Token: resp.Token, Status: resp.Status, Detail: resp.Error, MsgID: resp.MsgID}
 	}
 	if resp.Error != "" {
 		return "", fmt.Errorf("%w: sidecar: %s", ErrUnreachable, resp.Error)
@@ -320,7 +323,7 @@ func (s *SubmitServer) handle(ctx context.Context, conn net.Conn) {
 		// Logged here too: the CLI that acts on it may log nowhere anyone reads.
 		s.c.Log.Warn().Str("box", s.c.Cfg.BoxID).Str("to_box", env.ToBox).Int("status", he.Status).
 			Str("token", he.Token).Str("detail", he.Detail).Msg("submit refused by the hub")
-		reply(submitResponse{Error: he.Detail, Token: he.Token, Status: he.Status})
+		reply(submitResponse{Error: he.Detail, Token: he.Token, Status: he.Status, MsgID: he.MsgID})
 	case err != nil:
 		s.c.Log.Warn().Err(err).Str("box", s.c.Cfg.BoxID).Str("to_box", env.ToBox).Msg("submit not sent; the CLI keeps it pending")
 		reply(submitResponse{Error: err.Error()})

@@ -53,6 +53,10 @@ type HubError struct {
 	Token  string
 	Status int
 	Detail string
+	// MsgID is the msg_id the error frame named, "" when it named none (a
+	// refused announce, SPL-5644): only a named refusal proves that THIS
+	// message was not stored (dropRefusedOutbox, SPL-7217).
+	MsgID string
 }
 
 func (e *HubError) Error() string {
@@ -790,7 +794,7 @@ func (s *Session) request(ctx context.Context, f wire.Frame, want string, match 
 		select {
 		case r := <-s.replies:
 			if r.Type == wire.TError && (match == nil || match(r)) {
-				return r, &HubError{Token: r.Error, Status: r.Status, Detail: r.Detail}
+				return r, &HubError{Token: r.Error, Status: r.Status, Detail: r.Detail, MsgID: r.MsgID}
 			}
 			if r.Type == want && (match == nil || match(r)) {
 				return r, nil

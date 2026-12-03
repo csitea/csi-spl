@@ -94,6 +94,8 @@ async function openTab(browser, base, extra = {}) {
   }, `/lobby?topic=${LIVE}`)
   await p.waitForSelector(`${PANE} [data-test=topic-head-row2]`, { timeout: 15000 })
   await p.waitForSelector(MID, { timeout: 15000 })
+  /* the entries' strings are in the second catalogue (merged when idle): the card menu offers them once merged */
+  await p.waitForFunction(() => document.querySelector('#__nuxt').__vue_app__.config.globalProperties.$te('topic.free.free_up'), { timeout: 15000 })
   return p
 }
 

@@ -384,6 +384,7 @@ func (s *Server) changeDiscussion(ctx context.Context, tenant, actor, ref, raw s
 		if _, err := d.LinkIssueDiscussion(ctx, tenant, n, task, actor, s.o.Now()); err != nil {
 			return issueJSON{}, storeIssueErr(err)
 		}
+		s.followIssue(ctx, tenant, n, actor) // SPL-7216: a set topic linked now orders the issue, and so its lane
 	} else if err := d.UnlinkIssueDiscussion(ctx, tenant, n, task); err != nil {
 		if errors.Is(err, store.ErrIssueDiscussionLast) {
 			return issueJSON{}, &issueErr{http.StatusConflict, "last_discussion", "an issue keeps at least one discussion: link another one first"}

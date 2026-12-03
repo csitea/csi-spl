@@ -318,6 +318,31 @@ func (s *Server) followTopicPriority(ctx context.Context, tenant, task, by strin
 	}
 }
 
+// followIssue is the follow for one issue whose links just grew (SPL-7216;
+// owner HUM-10, t1 566c4ff6, msg 0ce4a696: "updating the prio value in the
+// ui of a topic does not set the same value in the lanes listing"): the PUT
+// moves only the issues that link the topic at the time, so an issue linked
+// to an already set topic afterwards (a lane's issue, filed after the owner
+// set the topic) kept its own priority until the 5-min sweep, and its lane
+// showed that one. It reads what the sweep reads (prioSyncWorkspaces), so
+// the two agree, and like the sweep it never moves an issue whose own change
+// is newer. A failure is logged, never the link's: the sweep applies it again.
+func (s *Server) followIssue(ctx context.Context, tenant string, number int, by string) {
+	run := prioRun{tenant: tenant, numbers: []int{number}, by: by, apply: true}
+	if ws, err := s.prioSyncWorkspaces(ctx, tenant); err != nil {
+		s.o.Log.Warn().Err(err).Str("tenant", tenant).Int("issue", number).Msg("issue priority follow: workspaces not read, this one only")
+	} else if len(ws) > 1 {
+		run.lookIn = ws[1:]
+	}
+	res, err := s.followDiscussionPriority(ctx, run)
+	for _, c := range res.Changes {
+		s.o.Log.Info().Str("tenant", tenant).Str("task", c.Topic).Str("issue", c.Key).Int("from", c.From).Int("to", c.To).Msg("issue priority follows its new discussion")
+	}
+	if err != nil {
+		s.o.Log.Error().Err(err).Str("tenant", tenant).Int("issue", number).Msg("issue priority follow on link")
+	}
+}
+
 // followTopicIn applies run to its workspace's issues that link task.
 func (s *Server) followTopicIn(ctx context.Context, run prioRun, task string) error {
 	is, ie := s.issueStore()

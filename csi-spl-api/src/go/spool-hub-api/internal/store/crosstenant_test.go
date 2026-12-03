@@ -555,7 +555,13 @@ func seedTenantAll(t *testing.T, pg *Postgres) crossSeed {
 			VALUES ($1, $2, repeat('a', 64), 'mp4', 'video', 1, $3)`, s.tenant, doc, hum); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, `INSERT INTO workspace_doc_gone (tenant_id, doc_id) VALUES ($1, gen_random_uuid())`, s.tenant)
+		if _, err := tx.Exec(ctx, `INSERT INTO workspace_doc_gone (tenant_id, doc_id) VALUES ($1, gen_random_uuid())`, s.tenant); err != nil {
+			return err
+		}
+		// workspace_doc_namespace (rdb 0349, spec 137 namespaces.md): the doc
+		// insert above made the default namespace; one old-slug redirect to it.
+		_, err := tx.Exec(ctx, `INSERT INTO workspace_doc_namespace_alias (tenant_id, old_path, namespace_id)
+			SELECT $1, 'old-slug', id FROM workspace_doc_namespace WHERE tenant_id = $1 AND is_default`, s.tenant)
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -951,7 +957,8 @@ func countOf(t *testing.T, pg *Postgres, tb, tenant string) int {
 // docs (rdb 0191, 0192, spec 137 T020): the read census does not count them
 // as another tenant's. Writes stay scoped: the write census covers them.
 var systemReadTables = map[string]bool{"workspace_doc": true, "workspace_doc_item": true, "workspace_doc_node": true,
-	"workspace_doc_rev_log": true, "workspace_doc_acl": true}
+	"workspace_doc_rev_log": true, "workspace_doc_acl": true,
+	"workspace_doc_namespace": true, "workspace_doc_namespace_alias": true} // rdb 0349
 
 // appendOnlyTables refuse every UPDATE and DELETE outside their purge
 // (rdb 0131 demo_post_audit), a tenant delete (rdb 0171 usage_events,
@@ -1029,6 +1036,14 @@ func TestCrossTenantEveryTable(t *testing.T) {
 				}
 				return rolledBack
 			})
+			// rdb 0349: a workspace's default namespace is never deleted, so
+			// the unscoped DELETE is refused outright, as an append-only one.
+			if tb == "workspace_doc_namespace" && strings.HasPrefix(w, "DELETE") {
+				if err == nil || errors.Is(err, rolledBack) || !strings.Contains(err.Error(), "workspace_doc_namespace_default") {
+					t.Errorf("%s: %s from A's scope: %v, want the default namespace refusal", tb, w, err)
+				}
+				continue
+			}
 			if appendOnlyTables[tb] { // refused outright: stronger than reaching only A's rows
 				if err == nil || errors.Is(err, rolledBack) || !strings.Contains(err.Error(), "append-only") {
 					t.Errorf("%s: %s from A's scope: %v, want the append-only refusal", tb, w, err)

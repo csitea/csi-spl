@@ -39,6 +39,11 @@ const (
 	// be able to edit docs"); "who edits what" later is a grant change.
 	DocsRead  = "docs.read"
 	DocsWrite = "docs.write"
+	// DocsNamespaces is the permission to create, edit, move and delete the
+	// workspace's Qto doc namespaces (spec 137 namespaces.md Q1 = A, rdb
+	// 0349, SPL-7207): biz_owner, product_owner and admin. A system grant
+	// only, as hours.norm; reading a namespace stays docs.read.
+	DocsNamespaces = "docs.namespaces"
 	// FilesWrite, TopicsManage, SelfKeys and ChannelsEdit close the demo gaps
 	// on data (specs/077 §3.2, rdb 0124): every role but demo_user holds all four.
 	FilesWrite   = "files.write"   // upload and delete files, the WUI upload token
@@ -210,6 +215,7 @@ var Permissions = []PermissionDoc{
 	{AgentsJoin, "mint, list and revoke agent join tokens, and revoke one seat from the WUI"},
 	{DocsRead, "read the workspace docs"},
 	{DocsWrite, "create, edit and delete the workspace docs"},
+	{DocsNamespaces, "create, edit, move and delete the workspace's doc namespaces"},
 	{FilesWrite, "upload and delete files"},
 	{TopicsManage, "move, merge and promote topics; create and edit issues"},
 	{SelfKeys, "add and revoke one's own keys; write one's own event log"},
@@ -275,19 +281,20 @@ var Permissions = []PermissionDoc{
 // product_owner and admin (specs/107 FR-41, SPL-5440). rdb 0294 adds
 // hours.prices to biz_owner alone, pinned there by a CHECK (specs/107 21.5
 // rule 1, SPL-5871). rdb 0325 adds vendor_logins.manage to biz_owner and
-// admin (spec 192 section 2, Q-1 A).
+// admin (spec 192 section 2, Q-1 A). rdb 0349 adds docs.namespaces to
+// biz_owner, product_owner and admin (spec 137 namespaces.md Q1 = A).
 var Defaults = []Role{
 	{ID: BizOwner, TenantOwner: true, Perms: withMember(withAgents(TopicsRead, NotesSend, AgentsCommand, ChannelsManage,
 		MembersInvite, MembersRoles, BillingManage, TenantSettings, KeysManage, AuditRead, MembersImpersonate, DocsRead, DocsWrite,
 		HoursRead, HoursApprove,
 		ChannelsAIAgents, MessagesKind, IssuesBlocker, TopicsChangeOthers, IssuesRemoveOthers, ResultsAccept, ShipApprove,
-		RoadmapPublish, MarketingPublish, EmbedsManage, PermsEdit, EmbedsVisitors, VendorKeysManage, VendorLoginsManage, CostsWrite, HoursNorm, HoursPrices)...)},
+		RoadmapPublish, MarketingPublish, EmbedsManage, PermsEdit, EmbedsVisitors, VendorKeysManage, VendorLoginsManage, CostsWrite, HoursNorm, HoursPrices, DocsNamespaces)...)},
 	{ID: ProductOwner, Perms: withMember(withAgents(TopicsRead, NotesSend, AgentsCommand, ChannelsManage, AuditRead, DocsRead, DocsWrite,
-		ResultsAccept, ShipApprove, HoursNorm)...)},
+		ResultsAccept, ShipApprove, HoursNorm, DocsNamespaces)...)},
 	{ID: Admin, Perms: withMember(withAgents(TopicsRead, NotesSend, AgentsCommand, ChannelsManage,
 		MembersInvite, MembersRoles, TenantSettings, KeysManage, AuditRead, MembersImpersonate, AgentsJoin, DocsRead, DocsWrite,
 		ChannelsAIAgents, MessagesKind, TopicsChangeOthers, IssuesRemoveOthers, ResultsAccept, ShipApprove,
-		RoadmapPublish, PermsEdit, ReportingSQL, EmbedsVisitors, VendorKeysManage, VendorLoginsManage, CostsWrite, HoursNorm)...)},
+		RoadmapPublish, PermsEdit, ReportingSQL, EmbedsVisitors, VendorKeysManage, VendorLoginsManage, CostsWrite, HoursNorm, DocsNamespaces)...)},
 	{ID: Developer, Perms: withMember(withAgents(TopicsRead, NotesSend, AgentsCommand, ChannelsManage, DocsRead, DocsWrite,
 		ResultsAccept, ShipApprove)...)},
 	{ID: Tester, Perms: withMember(TopicsRead, NotesSend, DocsRead, DocsWrite)},

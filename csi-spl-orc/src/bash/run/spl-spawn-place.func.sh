@@ -1646,9 +1646,13 @@ spl_spawn_place_review() {  # BRIEF
 # A record counts from its first sighting (spl_spawn_place_agy_first), and the
 # line says how long ago that was. The S2 verdict names no reset, so its
 # LANE_MIX_LIMIT_FRESH window is only the fallback: a counted banner or quota
-# probe names the exact reset, and that bounds the hold, even when it is past
-# (SPL-7241, 2026-12-03: agy came back at ~22:44Z, a banner and the probe said
-# so, and the S2 window held every agy row until 04:3xZ). The verdict's first
+# probe names the exact reset, and that bounds the hold (a banner's even when
+# it is past; a probe's past reset is no reading) - but only a reset not before
+# the verdict's first sighting, which that reset then explains (SPL-7241,
+# 2026-12-03: agy came back at ~22:44Z, a banner and the probe said so, and the
+# S2 window held every agy row until 04:3xZ). A verdict first seen after a
+# banner's reset is a new limit, and the S2 window holds (R7 W1: a stale banner
+# on a live lane made agy "in" while a fresh S2 said out). The verdict's first
 # sighting is the box's ("agy S2"), not the lane's: a verdict moving on to the
 # next a- lane restarted the 6 h each time.
 spl_spawn_place_agy_out() {
@@ -1676,15 +1680,19 @@ spl_spawn_place_agy_out() {
     at="$(spl_spawn_place_agy_first "Resets in ${line##*Resets in }" "$(stat -c %Y "$f" 2>/dev/null || echo 0)")"
     seen+=("Resets in ${line##*Resets in }")
     (( at > since )) || continue
-    t=$(( at + t )) exact=1
+    t=$(( at + t ))
+    (( t >= s2at )) || continue
+    exact=1
     (( t > best )) && best="$t" bestat="$at" ev="$id banner, Resets in ${line##*Resets in }"
   done
   spl_spawn_place_agy_first_keep "${seen[@]}"
   hit="$(spl_spawn_place_agy_probe "$since" "$now")"
   if [[ -n "$hit" ]]; then
     IFS=$'\t' read -r t line at <<<"$hit"
-    exact=1
-    (( t > best )) && best="$t" bestat="$at" ev="$line"
+    if (( t >= s2at )); then
+      exact=1
+      (( t > best )) && best="$t" bestat="$at" ev="$line"
+    fi
   fi
   (( exact )) || best="$s2" bestat="$s2at" ev="$s2ev"
   (( best > now )) || return 0

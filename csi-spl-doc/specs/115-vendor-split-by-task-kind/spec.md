@@ -253,8 +253,12 @@ live record while this file still read `gemini-weekly 0.000000` until
 
 The S2 verdict names no reset, so its `LANE_MIX_LIMIT_FRESH` window (6 h) is
 only the fallback (SPL-7241): when a counted banner or the quota probe names
-a reset, that reset bounds the hold, even one already past, and the S2 window
-never pushes "until" beyond it. The verdict's first sighting is the box's
+a reset not before the verdict's first sighting, that reset bounds the hold
+(a banner's even when it is past; a probe reading a past reset is no reading)
+and the S2 window never pushes "until" beyond it. A verdict first seen after
+a banner's reset is a new limit, so the S2 window holds (R7 W1: a stale banner
+still on a live lane's screen made agy "in" while a fresh S2 said out). The
+verdict's first sighting is the box's
 (`agy S2` in `agy-limit-seen.tsv`), not the lane's, so a verdict moving to
 the next a- lane does not restart the 6 h. On 2026-12-03 agy came back at
 about 22:44Z, as a banner and the probe said, while every agy row read "out

@@ -1409,10 +1409,21 @@ banner a-701 13m
 out="$(agyout)"
 until_in "$out" 780 && grep -q "(a-701 banner, Resets in 13m" <<<"$out" &&
   pass "SPL-7241 RED CONTROL: S2 + a banner 'Resets in 13m': until now+13m, not now+6h (FAILs before: the S2 window wins)" || fail "S2 + banner: $out"
-touch -d '1 hour ago' "$WD13/ctx.3/a-701/pane"; rm -f "$VP/agy-limit-seen.tsv"
+touch -d '1 hour ago' "$WD13/ctx.3/a-701/pane" "$WD13/ctx.1/a-701/out.s2"; rm -f "$VP/agy-limit-seen.tsv"
 out="$(agyout)"
-[[ -z "$out" ]] && pass "SPL-7241: S2 + a banner whose reset is past: agy in (it came back at the reset)" || fail "S2 + past banner: $out"
-rm -rf "$WD13/ctx.3"; rm -f "$VP/agy-limit-seen.tsv"
+[[ -z "$out" ]] && pass "SPL-7241: S2 + a banner, both first seen 1 h ago, the reset past: agy in (it came back at the reset)" || fail "S2 + past banner: $out"
+# R7 W1 (c-720@sat C1b/C1): a verdict first seen AFTER the banner's reset is a
+# new limit; the stale banner must not make agy "in".
+touch "$WD13/ctx.1/a-701/out.s2"; rm -f "$VP/agy-limit-seen.tsv"
+out="$(agyout)"
+until_in "$out" 21600 && grep -q "(a-701 S2 kind=limit" <<<"$out" &&
+  pass "SPL-7241 RED CONTROL (R7 W1 C1b): a fresh S2 + a banner whose reset passed before it: the S2 window holds (FAILs before: agy in)" || fail "fresh S2 + stale banner: $out"
+rm -rf "$WD13/ctx.1/a-701"; mkdir -p "$WD13/ctx.1/a-702"; echo 'HIT S2 kind=limit pane: quota' >"$WD13/ctx.1/a-702/out.s2"; rm -f "$VP/agy-limit-seen.tsv"
+out="$(agyout)"
+until_in "$out" 21600 && grep -q "(a-702 S2 kind=limit" <<<"$out" &&
+  pass "SPL-7241 RED CONTROL (R7 W1 C1): a fresh S2 on a-702 + a stale banner on a-701: the S2 window holds (FAILs before: agy in)" || fail "fresh S2 a-702 + stale banner a-701: $out"
+rm -rf "$WD13/ctx.3" "$WD13/ctx.1/a-702"; mkdir -p "$WD13/ctx.1/a-701"; echo 'HIT S2 kind=limit pane: quota' >"$WD13/ctx.1/a-701/out.s2"
+rm -f "$VP/agy-limit-seen.tsv"
 printf 'env:\n  box:\n    agent_split:\n      agy_fallback:\n        enabled: false\n        cache_s: 300\n' >"$T/agyfb-off.yaml"
 quota 0.000000 "$(date -u -d '+20 minutes' +%FT%TZ)"
 out="$(agyq "$T/agyfb-off.yaml")"

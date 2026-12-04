@@ -138,6 +138,8 @@
 # (n=1, 2026-12-03), until a refresh measures CI.
 # multicast-draft (spec 186 4.10, SPL-7208) is new: 16 s, its one runner line on a
 # generated mock bundle (n=1, 2026-12-03), until a refresh measures CI.
+# qto-tree-rename-capped (SPL-7249) is new: 13 s, its one runner line on a generated
+# mock bundle (n=1, 2026-12-04), until a refresh measures CI.
 tests/e2e/about-page.test.mjs 7
 tests/e2e/act-as.test.mjs 13
 tests/e2e/add-to-note.test.mjs 138
@@ -454,6 +456,7 @@ tests/e2e/qto-doc-sheet.test.mjs 23
 tests/e2e/qto-doc-title.test.mjs 40
 tests/e2e/qto-mobile-docs-head.test.mjs 20
 tests/e2e/qto-sidebar-entry.test.mjs 23
+tests/e2e/qto-tree-rename-capped.test.mjs 13
 tests/e2e/qto-tree-reorder.test.mjs 31
 tests/e2e/qto-unified-explorer.test.mjs 11
 tests/e2e/rail-docs-label.test.mjs 59

@@ -29,7 +29,7 @@
       "type": "object"
     },
     "Box": {
-      "description": "env.box: agent_split_by_kind and agent_model (spec 184) are modelled; the other keys pass through.",
+      "description": "env.box: agent_split_by_kind, agent_split_review and agent_model (spec 184) are modelled; the other keys pass through.",
       "properties": {
         "agent_model": {
           "anyOf": [
@@ -54,6 +54,16 @@
             }
           ],
           "title": "Agent Split By Kind"
+        },
+        "agent_split_review": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ReviewSplit"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "title": "Box",
@@ -584,6 +594,32 @@
         }
       },
       "title": "RefactorWorkdayHold",
+      "type": "object"
+    },
+    "ReviewSplit": {
+      "additionalProperties": false,
+      "description": "env.box.agent_split_review (spec 115 section 13, SPL-7253): the code\nreviews row and its policy. Mistral sits on no review (owner HUM-10, t1\n91992830, msgs 65a45673 and 591ca574): 0, never the backup.",
+      "properties": {
+        "code_review": {
+          "$ref": "#/definitions/KindRow"
+        },
+        "exception_hours": {
+          "default": 24,
+          "maximum": 168,
+          "minimum": 1,
+          "title": "Exception Hours",
+          "type": "integer"
+        },
+        "same_vendor_fallback": {
+          "default": false,
+          "title": "Same Vendor Fallback",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "code_review"
+      ],
+      "title": "ReviewSplit",
       "type": "object"
     },
     "Rhythm": {

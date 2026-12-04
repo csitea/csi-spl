@@ -140,7 +140,23 @@ export const DEFAULT_SPLIT_KINDS = Object.freeze({
   secret: { weights: { claude: 100, grok: 0, agy: 0, qwen: 0, mistral: 0, codex: 0 }, backup: 'grok' },
   orchestration: { weights: { claude: 100, grok: 0, agy: 0, qwen: 0, mistral: 0, codex: 0 }, backup: 'grok' },
   reporting: { weights: { claude: 0, grok: 0, agy: 100, qwen: 0, mistral: 0, codex: 0 }, backup: 'claude' },
+  code_review: { weights: { claude: 0, grok: 0, agy: 100, qwen: 0, mistral: 0, codex: 0 }, backup: 'claude' },
 })
+
+/* spec 115 section 13 (SPL-7253): Vendor split -> Code reviews. The
+   code_review row (the reviewer shares, the author's own vendor never drawn,
+   and the backup) and the review policy. The defaults are today's rule
+   (owner HUM-10 msg 10ce89de, poll 0ad69890 answer T): agy 100, backup
+   claude, no same-vendor fallback, an exception lasts 24 h. */
+
+/** The code reviews row's kind (store.SplitReviewKind). */
+export const SPLIT_REVIEW_KIND = 'code_review'
+
+/** The review policy of a workspace that has not set it (cnf env.box.agent_split_review). */
+export const DEFAULT_REVIEW_POLICY = Object.freeze({ same_vendor_fallback: false, exception_hours: 24 })
+
+/** An owner's same-vendor exception lasts 1..REVIEW_POLICY_MAX_HOURS hours. */
+export const REVIEW_POLICY_MAX_HOURS = 168
 
 /** The vendor with the strict highest weight, '' on a tie. */
 export function splitMainOf(weights) {
@@ -174,7 +190,43 @@ export function splitKindRule(kind, weights, backup) {
   if (!main) return 'tie'
   if (!AGENT_SPLIT_KINDS.includes(backup) || backup === main) return 'backup'
   if (SPLIT_SECRET_KINDS.includes(kind) && (AGENT_SPLIT_KINDS.some((v) => !SPLIT_SECRET_VENDORS.includes(v) && weights[v] > 0) || !SPLIT_SECRET_VENDORS.includes(backup))) return 'secret'
+  /* mistral sits on no review (owner HUM-10, t1 91992830, msgs 65a45673, 591ca574) */
+  if (kind === SPLIT_REVIEW_KIND && (weights.mistral > 0 || backup === 'mistral')) return 'review_mistral'
   return ''
+}
+
+/** The review policy rule a value breaks ('hours'), or '' when the hub takes it. */
+export function reviewPolicyRule(hours) {
+  return Number.isInteger(hours) && hours >= 1 && hours <= REVIEW_POLICY_MAX_HOURS ? '' : 'hours'
+}
+
+/**
+ * A GET/PATCH /v1/agent-split body → the Code reviews section: its
+ * code_review row (as normalizeAgentSplitKinds reads a row) and its policy.
+ * An absent or broken part reads as its default, unset.
+ */
+export function normalizeCodeReviews(body) {
+  const b = body && typeof body === 'object' ? body : {}
+  const src = (Array.isArray(b.kinds) ? b.kinds : []).find((k) => k && typeof k === 'object' && k.kind === SPLIT_REVIEW_KIND)
+  const row = splitRowOf(SPLIT_REVIEW_KIND, src)
+  const p = b.review_policy && typeof b.review_policy === 'object' ? b.review_policy : null
+  const ok = p && typeof p.same_vendor_fallback === 'boolean' && !reviewPolicyRule(p.exception_hours)
+  const policy = ok
+    ? { sameVendorFallback: p.same_vendor_fallback, exceptionHours: p.exception_hours, set: p.set === true, updatedBy: str(p.updated_by), updatedAt: str(p.updated_at) }
+    : { sameVendorFallback: DEFAULT_REVIEW_POLICY.same_vendor_fallback, exceptionHours: DEFAULT_REVIEW_POLICY.exception_hours, set: false, updatedBy: '', updatedAt: '' }
+  return { row, policy }
+}
+
+/** One kind's row from its body entry; absent or broken → the default, unset. */
+function splitRowOf(kind, src) {
+  const weights = {}
+  for (const v of AGENT_SPLIT_KINDS) weights[v] = src && src.weights && typeof src.weights === 'object' ? src.weights[v] ?? 0 : 0
+  const backup = src ? str(src.backup) : ''
+  if (!src || splitKindRule(kind, weights, backup)) {
+    const d = DEFAULT_SPLIT_KINDS[kind]
+    return { kind, weights: { ...d.weights }, backup: d.backup, main: splitMainOf(d.weights), set: false, updatedBy: '', updatedAt: '' }
+  }
+  return { kind, weights, backup, main: splitMainOf(weights), set: src.set === true, updatedBy: str(src.updated_by), updatedAt: str(src.updated_at) }
 }
 
 /**
@@ -187,17 +239,7 @@ export function normalizeAgentSplitKinds(body) {
   for (const k of Array.isArray(b.kinds) ? b.kinds : []) {
     if (k && typeof k === 'object' && SPLIT_TASK_KINDS.includes(k.kind)) got[k.kind] = k
   }
-  return SPLIT_TASK_KINDS.map((kind) => {
-    const src = got[kind]
-    const weights = {}
-    for (const v of AGENT_SPLIT_KINDS) weights[v] = src && src.weights && typeof src.weights === 'object' ? src.weights[v] ?? 0 : 0
-    const backup = src ? str(src.backup) : ''
-    if (!src || splitKindRule(kind, weights, backup)) {
-      const d = DEFAULT_SPLIT_KINDS[kind]
-      return { kind, weights: { ...d.weights }, backup: d.backup, main: splitMainOf(d.weights), set: false, updatedBy: '', updatedAt: '' }
-    }
-    return { kind, weights, backup, main: splitMainOf(weights), set: src.set === true, updatedBy: str(src.updated_by), updatedAt: str(src.updated_at) }
-  })
+  return SPLIT_TASK_KINDS.map((kind) => splitRowOf(kind, got[kind]))
 }
 
 /* spec 164 row B6 (SPL-5560): a channel's box pins. No pin = any box of the

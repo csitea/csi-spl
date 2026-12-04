@@ -24,6 +24,8 @@
 //   PROVE_RED=no-compare node tests/e2e/tenant-settings.test.mjs
 // (Vendor split per kind: agy 10 in orchestration is saved, so step 8o goes red)
 //   PROVE_RED=agy-secret node tests/e2e/tenant-settings.test.mjs
+// (Code reviews: the owner's numbers are never saved, so step 8o3 goes red)
+//   PROVE_RED=review-no-save node tests/e2e/tenant-settings.test.mjs
 // (Agent takeover: the new order is never saved, so step 8s goes red)
 //   PROVE_RED=takeover-no-save node tests/e2e/tenant-settings.test.mjs
 // (Join tokens: the biz_owner mock is not set, so step 17 goes red)
@@ -350,6 +352,56 @@ try {
   await sleep(100)
   const kinds1 = { simple: await kindRow('simple_coding'), reset: Boolean(await p.$('[data-test=split-kind-simple_coding-reset]')), tests: await kindRow('tests') }
   ok('8o new per-kind weights save and read back', kinds1.simple === `claude=30 grok=10 agy=0 qwen=0 mistral=60 codex=0 backup=${simpleDef.backup}` && kinds1.reset && kinds1.tests === splitRowOf(cnfKinds.tests.weights, cnfKinds.tests.backup), kinds1)
+
+  // spec 115 section 13 (SPL-7253): Vendor split -> Code reviews. Unset it
+  // shows today's rule (owner msg 10ce89de, answer T; cnf
+  // env.box.agent_split_review): agy 100, backup claude, no same-vendor
+  // fallback, 24 h, and Save stays off (saving unchanged sends nothing).
+  // CONTROL: mistral 10 names its rule and keeps Save off. The owner's
+  // numbers (msg 01c4012c: agy 70, grok 30, fallback on) save and read back
+  // after a section change (PROVE_RED=review-no-save skips the click: 8o3
+  // red); Reset brings today's rule back.
+  const reviewRow = () => p.$$eval('[data-test=split-reviews-row] input, [data-test=split-reviews-row] select',
+    (els) => els.map((e) => `${e.getAttribute('data-test').slice(14)}=${e.value}`).join(' '))
+  const reviewState = async () => ({
+    row: await reviewRow(),
+    fallback: await p.$eval('[data-test=split-reviews-fallback]', (e) => e.checked),
+    hours: await p.$eval('[data-test=split-reviews-hours]', (e) => e.value),
+    save: await p.$eval('[data-test=split-reviews-save]', (e) => e.disabled),
+    dflt: Boolean(await p.$('[data-test=split-reviews-default]')),
+    reset: Boolean(await p.$('[data-test=split-reviews-reset]')),
+  })
+  const todayRow = 'claude=0 grok=0 agy=100 qwen=0 mistral=0 codex=0 backup=claude'
+  await p.waitForSelector('[data-test=split-reviews-agy]', { visible: true, timeout: 10000 })
+  const rv0 = await reviewState()
+  ok("8o1 Code reviews shows today's rule, unset, and Save is off", rv0.row === todayRow && !rv0.fallback && rv0.hours === '24' && rv0.save && rv0.dflt && !rv0.reset, rv0)
+  await setNum('[data-test=split-reviews-agy]', '90')
+  await setNum('[data-test=split-reviews-mistral]', '10')
+  await sleep(100)
+  const rvM = { rule: await text(p, '[data-test=split-reviews-main]'), save: await p.$eval('[data-test=split-reviews-save]', (e) => e.disabled) }
+  ok('8o2 CONTROL: mistral 10 names "sits on no review" and keeps Save off', rvM.rule === enLabels.split_rule_review_mistral && rvM.save, rvM)
+  await setNum('[data-test=split-reviews-mistral]', '0')
+  await setNum('[data-test=split-reviews-agy]', '70')
+  await setNum('[data-test=split-reviews-grok]', '30')
+  await p.click('[data-test=split-reviews-fallback]')
+  await sleep(100)
+  if (RED !== 'review-no-save') {
+    await p.click('[data-test=split-reviews-save]')
+    await p.waitForSelector('[data-test=split-reviews-notice]', { visible: true, timeout: 5000 }).catch(() => null)
+  }
+  await p.click('[data-test=tenant-settings-nav-channels]')
+  await p.waitForSelector('[data-test=tenant-channel-row]', { visible: true, timeout: 10000 })
+  await p.click('[data-test=tenant-settings-nav-split]')
+  await p.waitForSelector('[data-test=split-reviews-agy]', { visible: true, timeout: 10000 })
+  await sleep(100)
+  const rv1 = await reviewState()
+  ok("8o3 the owner's numbers and the fallback save and read back", rv1.row === 'claude=0 grok=30 agy=70 qwen=0 mistral=0 codex=0 backup=claude' && rv1.fallback && rv1.hours === '24' && rv1.save && rv1.reset && !rv1.dflt, rv1)
+  if (rv1.reset) {
+    await p.click('[data-test=split-reviews-reset]')
+    await p.waitForSelector('[data-test=split-reviews-default]', { visible: true, timeout: 5000 }).catch(() => null)
+  }
+  const rv2 = await reviewState()
+  ok("8o4 Reset brings today's rule back", rv2.row === todayRow && !rv2.fallback && rv2.hours === '24' && rv2.dflt && !rv2.reset, rv2)
   if (process.env.SPLIT_SHOT) await p.screenshot({ path: process.env.SPLIT_SHOT, fullPage: true })
 
   // 3c. SPL-2115 Agent takeover: per task kind the vendor order and the

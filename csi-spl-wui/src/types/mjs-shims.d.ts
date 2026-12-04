@@ -124,7 +124,7 @@ declare module '~/utils/spool-client.mjs' {
     getAgentSplit(): Promise<unknown>
     /* spec 184 row W1: the boxes' latest live model readings (tenant.settings) */
     getAgentModelReadings(): Promise<unknown>
-    patchAgentSplit(kinds: Record<string, { weights: Record<string, number>, backup: string } | null>): Promise<unknown>
+    patchAgentSplit(kinds: Record<string, { weights: Record<string, number>, backup: string } | null>, reviewPolicy?: { same_vendor_fallback: boolean, exception_hours: number } | null): Promise<unknown>
     /* SPL-2115: the takeover ladder (GET any member, PUT tenant.settings) */
     getTakeoverLadder(): Promise<unknown>
     putTakeoverLadder(kinds: Record<string, { order: string[], max_failures: number } | null>): Promise<unknown>
@@ -1594,6 +1594,12 @@ declare module '~/utils/tenant-settings.mjs' {
   export function splitMainOf(weights: Record<string, number>): string
   export function splitKindRule(kind: string, weights: Record<string, number>, backup: string): string
   export function normalizeAgentSplitKinds(body: unknown): SplitKindRow[]
+  export type ReviewPolicy = { sameVendorFallback: boolean, exceptionHours: number, set: boolean, updatedBy: string, updatedAt: string }
+  export const SPLIT_REVIEW_KIND: string
+  export const DEFAULT_REVIEW_POLICY: Readonly<{ same_vendor_fallback: boolean, exception_hours: number }>
+  export const REVIEW_POLICY_MAX_HOURS: number
+  export function reviewPolicyRule(hours: unknown): string
+  export function normalizeCodeReviews(body: unknown): { row: SplitKindRow, policy: ReviewPolicy }
   export const AGENT_MODEL_RX: RegExp
   export const AGENT_MODEL_KINDS: readonly string[]
   export function agentModelValid(s: unknown): boolean

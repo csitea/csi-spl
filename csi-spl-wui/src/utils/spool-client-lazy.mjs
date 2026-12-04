@@ -554,14 +554,20 @@ async function getAgentModelReadings(ctx) {
   return live('/v1/tenant/agent-model-readings')
 }
 
-/** PATCH /v1/agent-split { kinds: { <kind>: { weights, backup } | null } } → every kind again. */
-async function patchAgentSplit(ctx, kinds = {}) {
+/**
+ * PATCH /v1/agent-split { kinds: { <kind>: { weights, backup } | null },
+ * review_policy?: { same_vendor_fallback, exception_hours } | null } → every
+ * kind and the review policy again (spec 115 section 13: undefined leaves
+ * the policy out, null resets it).
+ */
+async function patchAgentSplit(ctx, kinds = {}, reviewPolicy = undefined) {
   const { live, mock, tenantMock } = ctx
-  if (mock) return (await tenantMock()).patchSplitKinds({ kinds })
+  const body = reviewPolicy === undefined ? { kinds } : { kinds, review_policy: reviewPolicy }
+  if (mock) return (await tenantMock()).patchSplitKinds(body)
   return live('/v1/agent-split', {
     method: 'PATCH',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ kinds }),
+    body: JSON.stringify(body),
   })
 }
 

@@ -23,7 +23,14 @@
 #          three files (part iac-cross, its _PPX_MAP row), not only inside the
 #          3..5 min wui part.
 #
-#          CONTROLS (scratch copies of the three files): a tests row planted
+#          Code reviews (spec 115 section 13, SPL-7253): the cnf row
+#          env.box.agent_split_review.code_review is compared as the kind
+#          code_review (the WUI's DEFAULT_SPLIT_KINDS.code_review, the hub's
+#          row(SplitReviewKind, ...)), and its policy (same_vendor_fallback,
+#          exception_hours) with WUI DEFAULT_REVIEW_POLICY and hub
+#          DefaultReviewPolicy() in csi-spl-api/.../store/review_policy.go.
+#
+#          CONTROLS (scratch copies of the files): a tests row planted
 #          in the cnf alone reds both copies; a drift planted in one
 #          copy names only that copy; a copy whose rows cannot be read, or that
 #          lacks a kind, fails closed.
@@ -36,6 +43,7 @@ fails=0
 CNF=csi-spl-cnf/csi-spl/all.env.yaml
 WUI=csi-spl-wui/src/utils/tenant-settings.mjs
 HUB=csi-spl-api/src/go/spool-hub-api/internal/store/agent_split_kind.go
+HUBP=csi-spl-api/src/go/spool-hub-api/internal/store/review_policy.go
 
 # drift <root> -> one line per disagreement, nothing when the copies equal the
 # cnf: "DRIFT <copy> <kind> cnf=<row> <copy>=<row>", "UNREAD <copy>" when a
@@ -44,9 +52,9 @@ HUB=csi-spl-api/src/go/spool-hub-api/internal/store/agent_split_kind.go
 # "MISSING <copy> <kind> (duplicate)" when a copy lists a kind twice (the hub
 # serves a slice: both rows would reach the WUI).
 drift() {
-  python3 - "$1" "$CNF" "$WUI" "$HUB" <<'PY'
+  python3 - "$1" "$CNF" "$WUI" "$HUB" "$HUBP" <<'PY'
 import re, sys, yaml
-root, cnf_p, wui_p, hub_p = sys.argv[1:5]
+root, cnf_p, wui_p, hub_p, hubp_p = sys.argv[1:6]
 VENDORS = ['claude', 'grok', 'agy', 'qwen', 'mistral', 'codex']
 
 def row(weights, backup):
@@ -57,9 +65,36 @@ def read(p):
     with open(f'{root}/{p}', encoding='utf-8') as f:
         return f.read()
 
+def cnf_box():
+    return ((yaml.safe_load(read(cnf_p)) or {}).get('env') or {}).get('box') or {}
+
 def cnf_rows():
-    kinds = (((yaml.safe_load(read(cnf_p)) or {}).get('env') or {}).get('box') or {}).get('agent_split_by_kind') or {}
+    box = cnf_box()
+    kinds = dict(box.get('agent_split_by_kind') or {})
+    review = (box.get('agent_split_review') or {}).get('code_review')
+    if review:
+        kinds['code_review'] = review
     return {k: row({v: n for v, n in r.items() if v != 'backup'}, r.get('backup', '')) for k, r in kinds.items()}
+
+def policy(fallback, hours):
+    return f'same_vendor_fallback={str(fallback).lower()} exception_hours={hours}'
+
+def cnf_policy():
+    r = cnf_box().get('agent_split_review') or {}
+    if 'same_vendor_fallback' not in r or 'exception_hours' not in r:
+        return None
+    return policy(bool(r['same_vendor_fallback']), int(r['exception_hours']))
+
+def wui_policy():
+    m = re.search(r'^export const DEFAULT_REVIEW_POLICY = Object\.freeze\(\{ same_vendor_fallback: (true|false), exception_hours: (\d+) \}\)', read(wui_p), re.M)
+    return policy(m.group(1) == 'true', int(m.group(2))) if m else None
+
+def hub_policy():
+    m = re.search(r'^func DefaultReviewPolicy\(\) ReviewPolicy \{ return ReviewPolicy\{([^}]*)\} \}', read(hubp_p), re.M)
+    if not m:
+        return None
+    f = dict(re.findall(r'(SameVendorFallback|ExceptionHours): (true|false|\d+)', m.group(1)))
+    return policy(f.get('SameVendorFallback') == 'true', int(f.get('ExceptionHours', 0)))
 
 def wui_rows():
     m = re.search(r'^export const DEFAULT_SPLIT_KINDS = Object\.freeze\(\{\n(.*?)^\}\)', read(wui_p), re.S | re.M)
@@ -76,6 +111,14 @@ def hub_rows():
 cnf = cnf_rows()
 if not cnf:
     print('UNREAD cnf')
+cp = cnf_policy()
+if cp is None:
+    print('UNREAD cnf review policy')
+for name, got in (('wui', wui_policy()), ('hub', hub_policy())):
+    if got is None:
+        print(f'UNREAD {name} review policy')
+    elif cp is not None and got != cp:
+        print(f'DRIFT {name} review_policy cnf={cp.replace(" ", ",")} {name}={got.replace(" ", ",")}')
 for name, pairs in (('wui', wui_rows()), ('hub', hub_rows())):
     if not pairs:
         print(f'UNREAD {name}')
@@ -102,7 +145,7 @@ elif [[ -n "$out" ]]; then
   fail "a compiled copy of env.box.agent_split_by_kind disagrees with $CNF; change the copy, not the cnf (owner decisions, spec 115):"
   sed 's/^/      /' <<<"$out"
 else
-  pass "the wui and hub default rows equal cnf env.box.agent_split_by_kind"
+  pass "the wui and hub default rows equal cnf env.box.agent_split_by_kind and agent_split_review"
 fi
 
 # ---- controls on a scratch copy of the three files --------------------------
@@ -111,7 +154,7 @@ trap 'rm -rf "$scratch"' EXIT
 fresh() {
   rm -rf "${scratch:?}"/*
   local p
-  for p in "$CNF" "$WUI" "$HUB"; do mkdir -p "$scratch/$(dirname "$p")"; cp "$APP_ROOT/$p" "$scratch/$p"; done
+  for p in "$CNF" "$WUI" "$HUB" "$HUBP"; do mkdir -p "$scratch/$(dirname "$p")"; cp "$APP_ROOT/$p" "$scratch/$p"; done
 }
 # set_cnf_row <kind> <flow row>: rewrite one cnf row the way a hand edit does.
 set_cnf_row() {
@@ -170,6 +213,19 @@ if [[ "$got" == "MISSING hub tests (duplicate)" ]]; then
   pass "CONTROL: a hub copy that lists tests twice is MISSING (duplicate)"
 else
   fail "CONTROL: a duplicate kind row was not caught (got: '$got')"
+fi
+
+# CONTROL 6 (spec 115 section 13): the code_review row moves in the cnf
+# alone, and the review policy drifts in the hub copy alone; each is named.
+fresh
+sed -i -E 's/^(\s+code_review:\s*)\{[^}]*\}/\1{ agy: 70, grok: 30, backup: claude }/' "$scratch/$CNF"
+sed -i -E 's/return ReviewPolicy\{ExceptionHours: 24\}/return ReviewPolicy{SameVendorFallback: true, ExceptionHours: 24}/' "$scratch/$HUBP"
+got=$(drift "$scratch")
+if grep -q '^DRIFT wui code_review ' <<<"$got" && grep -q '^DRIFT hub code_review ' <<<"$got" &&
+   grep -q '^DRIFT hub review_policy ' <<<"$got" && [[ $(wc -l <<<"$got") -eq 3 ]]; then
+  pass "CONTROL: a cnf-only code_review change reds both copies, a hub-only policy drift names the hub"
+else
+  fail "CONTROL: a code_review or review policy drift was not named (got: '$got')"
 fi
 
 [[ "$fails" -eq 0 ]] && echo "PASS: all agent-split-one-source.tst.sh assertions"

@@ -65,10 +65,30 @@ class KindRow(BaseModel, extra=Extra.forbid):
         return max(VENDORS, key=lambda v: getattr(self, v))
 
 
+class ReviewSplit(BaseModel, extra=Extra.forbid):
+    """env.box.agent_split_review (spec 115 section 13, SPL-7253): the code
+    reviews row and its policy. Mistral sits on no review (owner HUM-10, t1
+    91992830, msgs 65a45673 and 591ca574): 0, never the backup."""
+
+    code_review: KindRow
+    same_vendor_fallback: bool = False
+    exception_hours: conint(ge=1, le=168) = 24
+
+    @validator("code_review")
+    def mistral_reviews_nothing(cls, row):
+        if row.mistral != 0 or row.backup == "mistral":
+            raise ValueError(
+                "code_review: mistral sits on no review (weight 0, never the backup;"
+                " owner msgs 65a45673, 591ca574)"
+            )
+        return row
+
+
 class Box(BaseModel, extra=Extra.allow):
-    """env.box: agent_split_by_kind and agent_model (spec 184) are modelled; the other keys pass through."""
+    """env.box: agent_split_by_kind, agent_split_review and agent_model (spec 184) are modelled; the other keys pass through."""
 
     agent_split_by_kind: Optional[Dict[str, KindRow]]
+    agent_split_review: Optional[ReviewSplit]
     agent_model: Optional[AgentModel]
 
     @root_validator(skip_on_failure=True)

@@ -72,7 +72,7 @@ ok('orchestration with a qwen backup is refused', splitKindRule('orchestration',
 {
   const m = createMockTenant()
   const kinds = (b) => Object.fromEntries(b.kinds.map((k) => [k.kind, k]))
-  ok('mock: seven kinds, all unset', m.splitKinds().kinds.length === 7 && m.splitKinds().kinds.every((k) => !k.set))
+  ok('mock: the seven kinds and code_review (spec 115 s13), all unset', m.splitKinds().kinds.map((k) => k.kind).join(',') === [...SPLIT_TASK_KINDS, 'code_review'].join(',') && m.splitKinds().kinds.every((k) => !k.set))
   const after = kinds(m.patchSplitKinds({ kinds: { simple_coding: { weights: { mistral: 60, claude: 30, grok: 10 }, backup: 'claude' } } }))
   ok('mock: a PATCH updates the row', after.simple_coding.set && after.simple_coding.weights.mistral === 60 && after.simple_coding.main === 'mistral' && !after.tests.set)
   ok('mock: agy in a coding kind is stored', kinds(m.patchSplitKinds({ kinds: { complex_coding: { weights: { claude: 80, mistral: 10, agy: 10 }, backup: 'agy' } } })).complex_coding.weights.agy === 10)

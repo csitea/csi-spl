@@ -13,7 +13,8 @@ import { previewOf } from '../../src/utils/code-view.mjs'
 import { runsInUnitSuite } from './lib/in-suite.mjs'
 import { setAgentIdNow } from '../../src/utils/agent-id.mjs'
 import { importTs } from './lib/load-ts.mjs'
-const { GO_MIN, toolChecks, spoolRepo, boxHubUrl, connectAgentScript, cursorMcpJson, firstPrompt, keyFileArg, validAgentId, validBoxId } = await importTs('src/utils/connect-agent.ts')
+const { GO_MIN, toolChecks, spoolRepo, boxHubUrl, connectAgentScript, cursorMcpJson, firstPrompt, keyFileArg, validAgentId, validBoxId,
+  seatLine, validJoinToken, channelList, connectMintBody } = await importTs('src/utils/connect-agent.ts')
 
 /* spec 061 FR-004: these ids are legacy (CLE-01); pin the clock before
    LEGACY_ID_UNTIL so this file does not turn red at the deadline on its own */
@@ -94,6 +95,29 @@ ok('no go: one line, go is missing, minimum and where to get it', r.status !== 0
 goAt(GO_MIN); rmStub('git'); r = runChecks()
 ok('no git: one line, git is missing', r.status !== 0 && r.stderr.trim().split('\n').length === 1 && r.stderr.includes('git is missing'), r.stderr)
 rmSync(bin, { recursive: true, force: true })
+
+/* spec 073 4.10 (SPL-7289): the join-token block. The machine joins with a
+   one-use token bound to the box id typed in the panel (never the hostname),
+   the token is in the environment (never argv), and no root key is named. */
+const tok = 'spj1.t1.' + 'A'.repeat(43)
+const j = connectAgentScript({ ...o, keyFile: '', joinToken: tok })
+const jl = j.split('\n')
+ok('the join block is valid bash', bashN(j).status === 0, bashN(j).stderr)
+ok('the join block seats with spool join, the token in the environment, the bound box id',
+  jl.includes(`SPOOL_JOIN_TOKEN='${tok}' spool join --box "$SPOOL_BOX_ID"`) && j.includes("SPOOL_BOX_ID='box-laptop'"))
+ok('CONTROL the root-key block has no spool join, the join block no root key',
+  !s.includes('spool join') && !/hub-pin|root-key|root\.key/.test(j))
+ok('the box id never comes from the hostname', !/hostname/.test(j) && !/hostname/.test(s))
+ok('the join block keeps every other line of the root-key block',
+  JSON.stringify(jl.filter((l) => !l.includes('spool join'))) === JSON.stringify(lines.filter((l) => !l.includes('hub-pin'))))
+ok('seatLine: token -> join, else the root-key pin', seatLine({ joinToken: tok }).startsWith('SPOOL_JOIN_TOKEN=') && seatLine({ keyFile: '~/k' }).includes('--root-key "$HOME/k"'))
+ok('a join token is the hub shape only', validJoinToken(tok) && !validJoinToken('spj1.t1.short') && !validJoinToken("spj1.t1.'$(id)'" + 'A'.repeat(36)) && !validJoinToken(undefined))
+ok('channels: commas or spaces, # dropped, lower case, no repeats', JSON.stringify(channelList(' #Lobby, ops  lobby,')) === '["lobby","ops"]' && JSON.stringify(channelList('')) === '[]')
+ok('channels: a non-slug or more than 20 is refused', channelList('lob by!') === null && channelList('a_b') === null &&
+  channelList(Array.from({ length: 21 }, (_, i) => 'c' + i).join(',')) === null && channelList(Array.from({ length: 20 }, (_, i) => 'c' + i).join(','))?.length === 20)
+ok('the mint body binds the box, the agent and the channels', JSON.stringify(connectMintBody({ agent: 'c-001', box: 'box-a', channels: ['lobby'] })) ===
+  JSON.stringify({ label: 'c-001@box-a', box_id: 'box-a', agent_id: 'c-001', channels: ['lobby'] }))
+ok('the join block fits the card preview', !previewOf(j).truncated, `${j.length} chars, ${jl.length} lines`)
 
 const suite = runsInUnitSuite(import.meta.url)
 ok('pnpm test runs this suite', suite.ok, suite.why)

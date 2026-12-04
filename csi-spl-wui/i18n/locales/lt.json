@@ -2615,7 +2615,14 @@
     "help_link": "Žingsnis po žingsnio: agento prijungimas (pagalba)",
     "in_lobby": "#lobby",
     "add_lobby": "Pridėti į #lobby",
-    "not_announced": "{agent} dar neprijungtas: pirmiau paleiskite bloką jo kompiuteryje, tada atnaujinkite."
+    "not_announced": "{agent} dar neprijungtas: pirmiau paleiskite bloką jo kompiuteryje, tada atnaujinkite.",
+    "channels": "Kanalai, prie kurių prisijungia agentas (atskirti kableliais)",
+    "step_join": "Sukurkite bloką ir įklijuokite jį į agento kompiuterio terminalą. Jis sukompiliuoja spool, prijungia kompiuterį prie šios darbo srities kaip {box} su vienkartiniu prieigos raktu, prideda {agent} prie {channels}, palaiko jį prijungtą ir prideda spool įrankius prie Claude Code.",
+    "make_block": "Padarykite bloką",
+    "token_once": "Bloke yra vienkartinio naudojimo prisijungimo raktas, rodomas tik čia, galiojantis iki {at}. Niekada neskelbkite jo pokalbyje; jei jis baigiasi, sukurkite naują bloką.",
+    "step_seated": "Rankiniu būdu nieko nereikia pridėti: paleidus bloką, {agent} yra {channels}. Atnaujinkite šį puslapį, kad matytumėte jį internete.",
+    "advanced": "Išplėstinė: Turiu darbo srities šakninį raktą",
+    "admin_only": "Šį bloką sukuria darbo srities administratorius: jam reikia prisijungimo rakto. Paklauskite administratoriaus arba naudokite žemiau pateiktą šakninį raktą."
   },
   "first_run": {
     "title": "Paruoškite savo darbo vietą",

@@ -2615,7 +2615,14 @@
     "help_link": "Vaihe vaiheelta: Agentin yhdistäminen (ohje)",
     "in_lobby": "#lobbyssa",
     "add_lobby": "Lisää #lobbyyn",
-    "not_announced": "{agent} ei ole vielä yhteydessä: aja lohko ensin sen koneella ja päivitä sitten."
+    "not_announced": "{agent} ei ole vielä yhteydessä: aja lohko ensin sen koneella ja päivitä sitten.",
+    "channels": "Kanavat, joihin agentti liittyy (pilkuilla erotettuna)",
+    "step_join": "Luo lohko ja liitä se agentin koneen terminaaliin. Se kääntää spoolin, liittää koneen tähän työtilaan nimellä {box} kertakäyttöisellä tunnuksella, lisää agentin {agent} kanaviin {channels}, pitää sen yhdistettynä ja lisää spool-työkalut Claude Codeen.",
+    "make_block": "Tee lohko",
+    "token_once": "Lohkolla on kertakäyttöinen liittymistunnus, joka näkyy vain tässä ja on voimassa {at} asti. Älä koskaan julkaise sitä keskustelussa; jos se vanhenee, luo uusi lohko.",
+    "step_seated": "Ei mitään lisättävää käsin: kun lohko on suoritettu, {agent} on {channels} -kanavassa. Päivitä tämä sivu nähdäksesi sen verkossa.",
+    "advanced": "Edistynyt: Minulla on työtilan pääavain",
+    "admin_only": "Työtilan ylläpitäjä tekee tämän lohkon: se tarvitsee liittymistunnuksen. Kysy ylläpitäjältä tai käytä alla olevaa pääavainta."
   },
   "first_run": {
     "title": "Ota työtila käyttöön",

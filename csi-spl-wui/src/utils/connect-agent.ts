@@ -82,13 +82,30 @@ export function toolChecks(goMin: string = GO_MIN): string[] {
   ]
 }
 
+/** A join token as the hub mints it: spj1.<tenant>.<43 base64url>. */
+export const validJoinToken = (s: unknown): boolean => typeof s === 'string' && /^spj1\.[a-z0-9][a-z0-9-]*\.[A-Za-z0-9_-]{43}$/.test(s)
+
+/**
+ * The line that seats the box (spec 073 4.10, SPL-7289). With a join token:
+ * `spool join` with the token in the environment (never argv) and the box id
+ * the token is bound to, so the machine takes the admin's name, not its
+ * hostname; the hub then adds the agent to the channels the token carries.
+ * Without one: the root-key pin (Advanced).
+ */
+export function seatLine({ keyFile, joinToken }: { keyFile?: string, joinToken?: string }): string {
+  if (joinToken) return `SPOOL_JOIN_TOKEN=${q(joinToken)} spool join --box "$SPOOL_BOX_ID"`
+  return `spool hub-pin --box "$SPOOL_BOX_ID" --pubkey "$(spool keygen)" --root-key ${keyFileArg(keyFile)}`
+}
+
 /**
  * The one block to paste in a terminal (bash or zsh; needs git and Go
  * GO_MIN or newer, checked first).
- * keyFile is where the tenant root key sits on that machine; repo is
- * spoolRepo(). No repo: '' (nothing to clone, the guide hides the block).
+ * joinToken (spec 073 4.10) seats the machine as box and the agent in the
+ * token's channels; else keyFile is where the tenant root key sits on that
+ * machine. repo is spoolRepo(). No repo: '' (nothing to clone, the guide
+ * hides the block).
  */
-export function connectAgentScript({ hubUrl, tenant, box, agent, keyFile, repo }: { hubUrl: string, tenant: string, box: string, agent: string, keyFile: string, repo?: string }): string {
+export function connectAgentScript({ hubUrl, tenant, box, agent, keyFile, joinToken, repo }: { hubUrl: string, tenant: string, box: string, agent: string, keyFile?: string, joinToken?: string, repo?: string }): string {
   const src = spoolRepo(repo)
   if (!src) return ''
   /* one subshell: set -e stops at the first failing line without closing
@@ -105,7 +122,7 @@ export function connectAgentScript({ hubUrl, tenant, box, agent, keyFile, repo }
     'SPOOL_ENV',
     '. ~/.spool/env',
     `mkdir -p "$SPOOL_ROOT/${agent}"`,
-    `spool hub-pin --box "$SPOOL_BOX_ID" --pubkey "$(spool keygen)" --root-key ${keyFileArg(keyFile)}`,
+    seatLine({ keyFile, joinToken }),
     'nohup spool hub-run >~/.spool/hub-run.log 2>&1 &',
     `claude mcp add --scope user spool -- bash -c '. ~/.spool/env && exec spool mcp --as ${agent}'`,
     ')',
@@ -122,4 +139,25 @@ export function cursorMcpJson({ agent }: { agent: string }): string {
 /** The first thing to tell the agent, so it answers what waits for it. */
 export function firstPrompt(agent: string): string {
   return `You are ${agent} on spool. Call spool_recv, answer every message with spool_send (to: its sender, task_id: its task_id, kind: msg), then call spool_recv again.`
+}
+
+/**
+ * The channels the admin typed (spec 073 4.10): split on commas or spaces, a
+ * leading # dropped, lower case, the hub's slug rule, no repeats; at most 20
+ * (rdb 0355). null = something typed is not a channel id.
+ */
+export function channelList(text: unknown): string[] | null {
+  const out: string[] = []
+  for (const raw of String(text ?? '').split(/[\s,]+/)) {
+    const c = raw.replace(/^#/, '').trim().toLowerCase()
+    if (!c) continue
+    if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(c)) return null
+    if (!out.includes(c)) out.push(c)
+  }
+  return out.length <= 20 ? out : null
+}
+
+/** The mint body of the Connect-an-agent block: bound to box, seating agent in channels. */
+export function connectMintBody({ agent, box, channels }: { agent: string, box: string, channels: string[] }): { label: string, box_id: string, agent_id: string, channels: string[] } {
+  return { label: `${agent}@${box}`, box_id: box, agent_id: agent, channels }
 }

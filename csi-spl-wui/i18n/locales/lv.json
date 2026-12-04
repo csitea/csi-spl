@@ -2615,7 +2615,14 @@
     "help_link": "Soli pa solim: aģenta pievienošana (palīdzība)",
     "in_lobby": "#lobby",
     "add_lobby": "Pievienot #lobby",
-    "not_announced": "{agent} vēl nav pievienots: vispirms palaidiet bloku tā datorā, tad atsvaidziniet."
+    "not_announced": "{agent} vēl nav pievienots: vispirms palaidiet bloku tā datorā, tad atsvaidziniet.",
+    "channels": "Kanāli, kuriem aģents pievienojas (atdalīti ar komatiem)",
+    "step_join": "Izveidojiet bloku un pēc tam ielīmējiet to terminālī aģenta datorā. Tas uzbūvē spool, pievieno datoru šai darbvietai kā {box} ar vienreiz lietojamu marķieri, pievieno {agent} kanāliem {channels}, uztur to savienotu un pievieno spool rīkus Claude Code.",
+    "make_block": "Izveidojiet bloku",
+    "token_once": "Blokam ir vienreiz lietojams pievienošanās marķieris, kas parādīts tikai šeit un ir derīgs līdz {at}. Nekad nepublicējiet to tērzēšanā; ja tā derīguma termiņš beidzas, izveidojiet jaunu bloku.",
+    "step_seated": "Manuāli nekas nav jāpievieno: pēc bloka palaišanas {agent} atrodas {channels}. Atsvaidziniet šo lapu, lai to skatītu tiešsaistē.",
+    "advanced": "Papildu: Man ir darbvietas saknes atslēga",
+    "admin_only": "Šo bloku izveido darbvietas administrators: tam ir nepieciešams pievienošanās marķieris. Jautājiet administratoram vai izmantojiet zemāk esošo saknes atslēgu."
   },
   "first_run": {
     "title": "Iestatiet savu darba telpu",

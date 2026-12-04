@@ -38,7 +38,7 @@
         </li>
       </ul>
       <p v-if="lobbyError" class="ts-error" role="alert" data-test="tenant-agent-lobby-error">{{ lobbyError }}</p>
-      <ConnectAgentGuide class="ts-connect" :tenant="tenantId" :hub-url="hubUrl" :open="!seats.length" />
+      <ConnectAgentGuide class="ts-connect" :tenant="tenantId" :hub-url="hubUrl" :open="!seats.length" :may-join="mayJoin" />
       <JoinTokensPanel v-if="mayJoin" :seats="seats" @revoked="dropBox" />
     </template>
   </SettingsSection>

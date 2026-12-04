@@ -2615,7 +2615,14 @@
     "help_link": "Paso a paso: Conectar un agente (ayuda)",
     "in_lobby": "en #lobby",
     "add_lobby": "Añadir a #lobby",
-    "not_announced": "{agent} aún no está conectado: ejecuta primero el bloque en su máquina y recarga."
+    "not_announced": "{agent} aún no está conectado: ejecuta primero el bloque en su máquina y recarga.",
+    "channels": "Canales a los que se une el agente (separados por comas)",
+    "step_join": "Crea el bloque y pégalo en una terminal de la máquina del agente. Este crea el spool, une la máquina a este espacio de trabajo como {box} con un token de un solo uso, agrega {agent} a {channels}, lo mantiene conectado y agrega las herramientas de spool a Claude Code.",
+    "make_block": "Haz el bloque",
+    "token_once": "El bloque contiene un token de acceso de un solo uso, que se muestra solo aquí y es válido hasta {at}. Nunca lo publiques en un chat; si caduca, crea un nuevo bloque.",
+    "step_seated": "No es necesario añadir nada manualmente: una vez ejecutado el bloque, {agent} estará en {channels}. Actualiza esta página para verlo en línea.",
+    "advanced": "Avanzado: Tengo la clave raíz del espacio de trabajo",
+    "admin_only": "Este bloque lo crea un administrador del espacio de trabajo; necesita un token de acceso. Pregunte a un administrador o utilice la clave raíz que aparece a continuación."
   },
   "first_run": {
     "title": "Configura tu espacio de trabajo",

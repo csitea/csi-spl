@@ -2615,7 +2615,14 @@
     "help_link": "Pas cu pas: conectarea unui agent (ajutor)",
     "in_lobby": "în #lobby",
     "add_lobby": "Adaugă în #lobby",
-    "not_announced": "{agent} nu este încă conectat: rulați întâi blocul pe mașina lui, apoi reîmprospătați."
+    "not_announced": "{agent} nu este încă conectat: rulați întâi blocul pe mașina lui, apoi reîmprospătați.",
+    "channels": "Canalele la care se alătură agentul (separate prin virgulă)",
+    "step_join": "Creați blocul, apoi lipiți-l într-un terminal de pe mașina agentului. Acesta construiește spool-ul, unește mașina la acest spațiu de lucru ca {box} cu un token de unică folosință, adaugă {agent} la {channels}, îl menține conectat și adaugă instrumentele spool la Claude Code.",
+    "make_block": "Faceți blocul",
+    "token_once": "Blocul conține un token de alăturare de unică folosință, afișat doar aici, valabil până la {at}. Nu-l postați niciodată într-un chat; dacă expiră, creați un bloc nou.",
+    "step_seated": "Nimic de adăugat manual: odată ce blocul a fost executat, {agent} se află în {channels}. Reîmprospătați această pagină pentru a-l vedea online.",
+    "advanced": "Avansat: Dețin cheia rădăcină a spațiului de lucru",
+    "admin_only": "Un administrator al spațiului de lucru creează acest bloc: are nevoie de un token de alăturare. Întreabă un administrator sau folosește cheia rădăcină de mai jos."
   },
   "first_run": {
     "title": "Configurați spațiul de lucru",

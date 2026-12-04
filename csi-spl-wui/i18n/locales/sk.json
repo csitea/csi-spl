@@ -2615,7 +2615,14 @@
     "help_link": "Krok za krokom: pripojenie agenta (pomoc)",
     "in_lobby": "v #lobby",
     "add_lobby": "Pridať do #lobby",
-    "not_announced": "{agent} ešte nie je pripojený: najprv spustite blok na jeho počítači, potom obnovte."
+    "not_announced": "{agent} ešte nie je pripojený: najprv spustite blok na jeho počítači, potom obnovte.",
+    "channels": "Kanály, ku ktorým sa agent pripája (oddelené čiarkou)",
+    "step_join": "Vytvorí blok a potom ho vloží do terminálu na počítači agenta. Vytvorí spool, pripojí počítač k tomuto pracovnému priestoru ako {box} s jednorazovým tokenom, pridá {agent} do {channels}, udrží ho pripojený a pridá nástroje spool do Claude Code.",
+    "make_block": "Vytvorte blok",
+    "token_once": "Blok obsahuje jednorazový token pripojenia, zobrazený iba tu, platný do {at}. Nikdy ho nezverejňujte v chate; ak jeho platnosť vyprší, vytvorte nový blok.",
+    "step_seated": "Nie je čo pridať ručne: po spustení bloku sa {agent} nachádza v {channels}. Obnovte túto stránku, aby ste ju videli online.",
+    "advanced": "Pokročilé: Držím koreňový kľúč pracovného priestoru",
+    "admin_only": "Tento blok vytvorí správca pracovného priestoru: potrebuje token pripojenia. Spýtajte sa správcu alebo použite koreňový kľúč nižšie."
   },
   "first_run": {
     "title": "Nastavte pracovný priestor",

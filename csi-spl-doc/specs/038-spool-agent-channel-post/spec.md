@@ -216,9 +216,12 @@ see FR-038); e2e (test tenant) 90 of 120. All tenants: 134 of 423 (31.7%).
   every copy lands in the holder's one inbox, on its box. The holder's
   notifier (`spool_notify_held_drop`) drops a held note when its post msg id
   (the note's `msg <id>`) was seen there already: held earlier, or typed to
-  the holder itself; the claim is an atomic `mkdir` under
-  `<spool root>/dispatch/fallback-seen/`, so copies arriving at once still let
-  one in. It also drops a note whose topic `do_spl_unanswered_ack` marked
+  the holder itself; the claim is a dir under
+  `<spool root>/dispatch/fallback-seen/`, tested and made under one lock
+  (`fallback-seen.lock`), so copies arriving at once still let one in
+  (SPL-7273: mkdir's exit code alone named 2 winners of 4 on CI's Ubuntu
+  26.04, whose uutils mkdir exits 0 on a lost race, as in SPL-4671). It
+  also drops a note whose topic `do_spl_unanswered_ack` marked
   handled at or after the post, the sweep's own rule: the post's time is read
   from the sweep's row cache (`dispatch/unanswered.rows`); a post not in it
   yet is newer than the last sweep and is let through, so a new post in an
@@ -228,7 +231,8 @@ see FR-038); e2e (test tenant) 90 of 120. All tenants: 134 of 423 (31.7%).
   since (the notifier holds no record of answers; the sweep reads the hub).
   `SPOOL_FALLBACK_DEDUPE=0` turns it off. Proof:
   `spawn-agents/tests/test-spool-notify-fallback-dedupe.sh` (3 seats -> 1
-  note, acked -> 0, a new post -> 1, 4 at once -> 1; red control: off -> 3).
+  note, acked -> 0, a new post -> 1, 4 at once -> 1, also under a mkdir that
+  exits 0 on a lost race; red control: off -> 3).
 
 Proof: `internal/hub/fallback_test.go` (memory and Postgres): a channel with no
 agent member, a human post -> the responder's inbox holds it with one fallback

@@ -477,20 +477,29 @@ spool_notify_fallback_forward() {  # TO TASK MSGID BODY
 SPOOL_HELD_RX='^\[fallback line held from [^]]*, SPL-7141(, topic ([A-Za-z0-9._:-]+))?, msg ([A-Za-z0-9._:-]+)[],]'
 
 # Claim post MSGID as seen by this box's holder: 0 the first time, 1 after.
-# mkdir is atomic, so two copies arriving at once still let only one in. A
-# new claim prunes the claims of posts older than 7 days (rare: one per post).
+# The test and the create hold one lock (fallback-seen.lock), because mkdir's
+# exit code does not name a winner: uutils mkdir (Ubuntu 26.04's default, the
+# CI runner) exits 0 when it loses the race for a dir another copy just made
+# (SPL-4671), so 2 of 4 copies arriving at once both got through (SPL-7273).
+# The lock lives in a subshell: no fd of it reaches a daemon the notifier
+# starts later. Only "seen" (exit 3) drops: a lock that cannot be taken in
+# 10 s claims unlocked, and one that cannot be opened lets the note through,
+# as an unwritable dir did before. A new claim prunes the claims of posts
+# older than 7 days (rare: one per post).
 spool_notify_fallback_seen() {  # MSGID
   local d __id
   spool_notify_id __id "${1:-}"
   [ -n "$__id" ] || return 0
   spool_notify_dispatch_dir_var d
   mkdir -p "$d/fallback-seen" 2>/dev/null
-  if mkdir "$d/fallback-seen/$__id" 2>/dev/null; then
-    find "$d/fallback-seen" -mindepth 1 -maxdepth 1 -type d -mtime +7 -delete 2>/dev/null
-    return 0
-  fi
-  [ -d "$d/fallback-seen/$__id" ] || return 0
-  return 1
+  ( flock -w 10 8
+    [ -d "$d/fallback-seen/$__id" ] && exit 3
+    mkdir "$d/fallback-seen/$__id"
+    exit 0
+  ) 8>>"$d/fallback-seen.lock" 2>/dev/null
+  [ "$?" != 3 ] || return 1
+  find "$d/fallback-seen" -mindepth 1 -maxdepth 1 -type d -mtime +7 -delete 2>/dev/null
+  return 0
 }
 
 # 0 when TOPIC was acked no-reply at or after post MSGID was received (the

@@ -73,12 +73,26 @@ printf 'csitea\tcsitea\tissues\t%s\t%s\t%s\tHUM-10\tALL-0\thuman\topen\tlive\t-\
 held c-001 "$M4" "$TC" >/dev/null
 eq "...and one the sweep read after the ack: 1 more" 2 "$(inbox)"
 
-# 4. Copies arriving at once: still 1 (the seen mark is an atomic mkdir).
+# 4. Copies arriving at once: still 1 (the seen claim is tested and made
+#    under one lock).
 reset
 M5="a5555555-0000-4000-8000-000000000005"
 for s in c-001 c-002 c-003 c-004; do held "$s" "$M5" "$TA" >/dev/null & done
 wait
 eq "4 copies of one post arriving at once: 1 note" 1 "$(inbox)"
+# SPL-7273: the same under a mkdir that exits 0 when it loses the race, as
+# uutils mkdir does (Ubuntu 26.04's default, the CI runner: this case was
+# red there, 2 notes, on 9d33d6f15). The claim's exit code named 2 winners.
+# The shim waits, so every copy is inside its claim before one creates.
+reset
+_real_mkdir="$(command -v mkdir)"
+mkdir -p "$T_TMP/lax-bin"
+printf '#!/bin/sh\nsleep 0.3\nexec "%s" -p "$@"\n' "$_real_mkdir" >"$T_TMP/lax-bin/mkdir"
+chmod +x "$T_TMP/lax-bin/mkdir"
+M5b="a5555555-0000-4000-8000-00000000005b"
+for s in c-001 c-002 c-003 c-004; do PATH="$T_TMP/lax-bin:$PATH" held "$s" "$M5b" "$TA" >/dev/null & done
+wait
+eq "...also under a mkdir that exits 0 on a lost race (uutils): 1 note" 1 "$(inbox)"
 
 # 5. The holder was typed the post's fallback line itself: a held note of it
 #    is a repeat.

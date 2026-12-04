@@ -218,6 +218,7 @@ spl_wwl_paused() {  # ID
   local d f
   d="$(dirname "${BASH_SOURCE[0]}")"
   for f in spl_topic_paused:spl-topic-pause spl_archived_seat_topics:spl-archived-seats-free spl_paused_lane_why:spl-paused-seats-free; do
+    # shellcheck source=/dev/null # one of the three files named in the loop
     declare -F "${f%%:*}" >/dev/null || source "$d/${f#*:}.func.sh" || return 1
   done
   spl_paused_lane_why "$1"

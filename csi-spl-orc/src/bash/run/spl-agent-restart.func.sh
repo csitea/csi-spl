@@ -83,7 +83,7 @@ declare -F spl_work_window_seed_line >/dev/null ||
   source "$(dirname "${BASH_SOURCE[0]}")/spl-work-windows.func.sh"
 
 do_spl_agent_restart() {
-  local ARS_CAUSES="rebirth hard-end S1 S3 S4 S5 S7 S9 reboot box-down login-reset gc work-window"
+  local ARS_CAUSES="rebirth hard-end S1 S3 S4 S5 S7 S9 reboot box-down login-reset work-window gc"
   local id="${ID:-}" cause="${CAUSE:-}" req="${REQ_FROM:-${SPOOL_AGENT_ID:-}}" box=""
   if [[ "$id" == *@* ]]; then box="${id#*@}"; id="${id%@*}"; fi
   [[ "$id" =~ ^[acgqm]-[0-9]{3}$ ]] || { do_log "FATAL ID must be an agent id (c-NNN), got: '${ID:-}'"; return 1; }

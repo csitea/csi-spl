@@ -26,7 +26,7 @@ msgs a1dabc14 and 428630ce:
 | D1 | each box runs ONE account of its own in the agent user's main Claude folder (`~/.claude`) |
 | D2 | each box's backup is the OTHER box's current account, kept in the agent user's second folder (`CLAUDE2_CONFIG_DIR`, default `~/.claude-2`) |
 | D3 | a box whose own account nears its weekly limit starts new claude work under the backup; it comes back when its own account has quota again |
-| D4 | the owner swaps the accounts by hand (sat weekly, box 1 three times a week). The code never signs in, never logs out and never changes an account |
+| D4 | the owner swaps the accounts by hand (sat weekly, box 1 three times a week). The code never signs in, never logs out and never changes an account. Kept in its sense by [spec 192](../192-agent-login-from-wui/spec.md) 6.2: a person still signs in, in the vendor's own page, and the code only relays that person's input; the place the swap is made moves from the terminal to Settings -> AI vendors (**Switch account**), which writes slot 1 only |
 
 ## 2. What is there today (origin/master 28fdd8879, measured 2026-11-16)
 

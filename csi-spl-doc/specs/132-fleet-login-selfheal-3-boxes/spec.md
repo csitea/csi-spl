@@ -14,6 +14,13 @@ Currently, boxes share one Claude login by copying the token. This practice will
 - Each box independently renews its own token. This relies on the ASSUMPTION that independent tokens per `/login` on one account do not invalidate each other, which the 48h proof step decides.
 - There is no copying of the credential file across boxes.
 
+**Superseded for logins made from the web UI** ([spec 192](../192-agent-login-from-wui/spec.md)
+section 7.1, owner Q-2 B, 2026-11-24): a login made in Settings -> AI
+vendors is signed in once and copied box-to-box over the ssh peer path,
+into the same workspace's OS user on each peer the hub lists as one of the
+workspace's boxes; a box no peer reaches gets its own sign-in. Today's
+refresher copy stays and carries those copies for the fleet agent user.
+
 ## 3. PROOF Step
 Before fully dropping the single-refresher fallback, we must prove that multiple boxes can renew independently on the same account without invalidating one another.
 - **Outages**: The design must beat the outage 17:45Z to 18:16-18:22Z (31 to 37 min, all claude seats on the box) and the 8 needless restarts at 18:31Z. Detection must occur within 1 tick (cron `* * * * *`), with 0 restarts of a seat that is no longer stuck.

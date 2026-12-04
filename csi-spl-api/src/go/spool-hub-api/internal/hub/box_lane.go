@@ -51,7 +51,7 @@ type LaneRow struct {
 	// OriginIssue is the issue the lane came from (rdb 0253, spec 153 3.12)
 	OriginIssue string `json:"origin_issue"`
 	State       string `json:"state"`      // live | done: a paused lane is live here (laneRow)
-	LaneState   string `json:"lane_state"` // live | paused | done, as stored (rdb 0350)
+	LaneState   string `json:"lane_state"` // live | paused | done, as stored (rdb 0354)
 	WriterBox   string `json:"writer_box,omitempty"`
 	UpdatedAt   string `json:"updated_at,omitempty"`
 	AgeS        int64  `json:"age_s"`
@@ -84,7 +84,7 @@ type laneAnswer struct {
 }
 
 // laneRow is l on the wire. Its state stays live|done for a paused lane:
-// every box reader before rdb 0350 keeps a lane whose state is live (its
+// every box reader before rdb 0354 keeps a lane whose state is live (its
 // worktree, its branch, its seat), so a paused one must not read as closed;
 // lane_state carries the stored state (spec 179 3.4).
 func laneRow(l store.FleetLane) LaneRow {

@@ -509,9 +509,10 @@
       :name="archiveTarget.name"
       @done="onChannelArchived"
     />
-    <!-- spec 169 8.5.4 (row T19): Move to workspace, lazy like the confirms above -->
+    <!-- spec 169 8.5.4 (row T19): Move to workspace, lazy like the confirms above;
+         it mounts once its words are merged (te(), ON_DEMAND_COMPONENTS) -->
     <LazyChannelWorkspaceMoveDialog
-      v-if="workspaceMoveTarget.channel_id"
+      v-if="workspaceMoveTarget.channel_id && te('channel_move.title')"
       v-model:open="workspaceMoveOpen"
       :channel-id="workspaceMoveTarget.channel_id"
       :name="workspaceMoveTarget.name"

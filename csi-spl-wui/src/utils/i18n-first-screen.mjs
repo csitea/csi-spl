@@ -23,6 +23,10 @@ export const FIRST_SCREEN_PAGES = {
 export const ON_DEMAND_COMPONENTS = {
   // app.vue mounts it once ?settings=<section> is in the address.
   "components/SettingsDialog.vue": "settings",
+  // SPL-7236: a channel row's Move to workspace dialog; ChannelSidebar mounts
+  // it once te('channel_move.title') holds, after the targets probe answered,
+  // so its ~0.8 KB of text stays off ci_home_gzip_kb
+  "components/ChannelWorkspaceMoveDialog.vue": "idle",
   // spec 096: both render once the second catalogue is merged (te() of their keys)
   "components/StatusPicker.vue": "idle",
   "components/ComposerStatusLine.vue": "idle",

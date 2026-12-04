@@ -598,6 +598,11 @@ func seedTenantAll(t *testing.T, pg *Postgres) crossSeed {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	// tenant_review_policy (rdb 0352, spec 115 section 13, SPL-7253): one
+	// workspace policy row through the store API.
+	if err := pg.SetReviewPolicy(ctx, s.tenant, ReviewPolicy{SameVendorFallback: true, ExceptionHours: 12, UpdatedBy: "HUM-1"}, now); err != nil {
+		t.Fatal(err)
+	}
 	// cost_lines (rdb 0166, spec 123 lane 1): one workspace row. No store
 	// API yet (lane 2), so a raw row under inTenant (cost_lines_rls_test.go).
 	if err := seedCostLine(ctx, pg, s.tenant, "2026-10-01", "hand"); err != nil {

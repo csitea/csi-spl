@@ -41,6 +41,11 @@ func TestCodexSettingsVendor0283(t *testing.T) {
 		}
 		seen[rel] = true
 		hasCodex := strings.Contains(def, "'codex'")
+		// rdb 0352 (SPL-7253): a bar on the one vendor mistral in
+		// code_review, not a vendor list; codex has no place in it.
+		if name == "tenant_agent_split_kind_review_no_mistral" {
+			continue
+		}
 		if name == "tenant_agent_split_kind_secret_vendors" {
 			if hasCodex {
 				t.Errorf("%s.%s names codex: the data rule keeps it out of secret-class work: %s", rel, name, def)

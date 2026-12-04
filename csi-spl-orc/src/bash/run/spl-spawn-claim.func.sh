@@ -1,4 +1,5 @@
 #!/bin/bash
+#------------------------------------------------------------------------------
 # @description Claim a spawn request at the hub before a seat starts for it
 # @description (SPL-7233): every placement path (the placer, a hand placement,
 # @description the far box's spawn-remote --serve) runs it through
@@ -29,6 +30,7 @@
 # @param SPAWN_CLAIM_RECENT_MIN (optional) - how long a placed ask of the slug refuses a new claim, default 60
 # @param ASKS_FLEET ASKS_ENV ASKS_TENANT ASKS_DESK_BOX ASKS_HUB_CMD (optional) - as do_spl_asks_open
 # @example CLAIM_SLUG=c002-bug-x ASK_BY=c-001@box-a ./run -a do_spl_spawn_claim
+#------------------------------------------------------------------------------
 
 do_spl_spawn_claim() {
   local by rows id row

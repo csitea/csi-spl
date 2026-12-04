@@ -73,8 +73,10 @@ type DocNode struct {
 	Children    int
 }
 
-// DocFolder is a new folder's fields; Parent "" is the workspace's root.
+// DocFolder is a new folder's fields; Parent "" is the root of Namespace
+// ("" = the workspace's default namespace).
 type DocFolder struct {
+	Namespace   string
 	Parent      string
 	Name        string
 	Title       string
@@ -233,7 +235,7 @@ func (s *Postgres) DocFolderCreate(ctx context.Context, tenant string, f DocFold
 // docFolderCreateTx is DocFolderCreate's work in the caller's transaction,
 // f already checked.
 func docFolderCreateTx(ctx context.Context, tx pgx.Tx, tenant string, f DocFolder) (string, error) {
-	ns, err := docNodePlaceNamespace(ctx, tx, tenant, f.Parent)
+	ns, err := docNodePlaceNamespace(ctx, tx, tenant, f.Namespace, f.Parent)
 	if err != nil {
 		return "", err
 	}
@@ -277,12 +279,30 @@ const docNodeSelect = `SELECT n.id::text, n.kind, n.name, n.title, n.description
 // parent's node id ("" while there is no root yet). A parent that is a
 // document is refused.
 func (s *Postgres) DocNodes(ctx context.Context, tenant, parent string) (string, []DocNode, error) {
+	return s.DocNodesIn(ctx, tenant, "", parent)
+}
+
+// DocNodesIn is DocNodes in namespace nsID ("" = the default): parent ""
+// is that namespace's root; a parent of another namespace is refused.
+func (s *Postgres) DocNodesIn(ctx context.Context, tenant, nsID, parent string) (string, []DocNode, error) {
 	var out []DocNode
 	err := s.inTenant(ctx, tenant, func(tx pgx.Tx) error {
 		atRoot := parent == ""
 		var ns any
+		if !atRoot && nsID != "" {
+			pns, err := docNodeNamespace(ctx, tx, tenant, parent)
+			if err == nil && pns != nsID {
+				err = ErrDocNodeCrossNamespace
+			}
+			if err != nil {
+				return err
+			}
+		}
 		if atRoot {
 			def, err := docNamespaceDefaultRead(ctx, tx, tenant)
+			if nsID != "" {
+				def, err = nsID, docNamespaceExists(ctx, tx, tenant, nsID)
+			}
 			if err != nil {
 				return err
 			}

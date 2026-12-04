@@ -307,7 +307,14 @@ func (s *Postgres) DocCreate(ctx context.Context, tenant, title, description, ac
 // taken first (workspace_doc_nodes.go); the document goes to folder's
 // namespace.
 func (s *Postgres) DocCreateIn(ctx context.Context, tenant, folder, title, description, actor string) (string, string, error) {
-	return s.docCreate(ctx, tenant, folder, title, description, actor, nil)
+	return s.docCreate(ctx, tenant, docNew{folder: folder, title: title, description: description, actor: actor})
+}
+
+// DocCreateInNamespace is DocCreateIn in namespace ns ("" = the default):
+// folder "" is ns's root, a folder of another namespace is
+// ErrDocNodeCrossNamespace, an unknown ns ErrDocNamespaceNotFound.
+func (s *Postgres) DocCreateInNamespace(ctx context.Context, tenant, ns, folder, title, description, actor string) (string, string, error) {
+	return s.docCreate(ctx, tenant, docNew{namespace: ns, folder: folder, title: title, description: description, actor: actor})
 }
 
 // DocCreateRestricted is DocCreateIn for a document only the context's human
@@ -319,15 +326,14 @@ func (s *Postgres) DocCreateRestricted(ctx context.Context, tenant, folder, titl
 	if hum == "" {
 		return "", "", ErrNoPerson
 	}
-	return s.docCreate(ctx, tenant, folder, title, description, actor, hum)
+	return s.docCreate(ctx, tenant, docNew{folder: folder, title: title, description: description, actor: actor, lockTo: hum})
 }
 
 // docCreate is the one create; lockTo is nil (the workspace's) or the human.
-func (s *Postgres) docCreate(ctx context.Context, tenant, folder, title, description, actor string, lockTo any) (string, string, error) {
+func (s *Postgres) docCreate(ctx context.Context, tenant string, n docNew) (string, string, error) {
 	var doc, root string
 	err := s.inTenant(ctx, tenant, func(tx pgx.Tx) (err error) {
-		doc, root, err = docCreateTx(ctx, tx, tenant, docNew{folder: folder, title: title,
-			description: description, actor: actor, lockTo: lockTo})
+		doc, root, err = docCreateTx(ctx, tx, tenant, n)
 		return err
 	})
 	return doc, root, docNodeErr(err)
@@ -336,13 +342,14 @@ func (s *Postgres) docCreate(ctx context.Context, tenant, folder, title, descrip
 // docNew is one document to create: under folder ("" = the default
 // namespace's root), lockTo nil (the workspace's) or the human.
 type docNew struct {
+	namespace                         string // "" = folder's, or the default
 	folder, title, description, actor string
 	lockTo                            any
 }
 
 // docCreateTx is docCreate's work in the caller's transaction.
 func docCreateTx(ctx context.Context, tx pgx.Tx, tenant string, n docNew) (doc, root string, err error) {
-	place, err := docCreatePlace(ctx, tx, tenant, n.folder)
+	place, err := docCreatePlace(ctx, tx, tenant, n.namespace, n.folder)
 	if err != nil {
 		return "", "", err
 	}
@@ -368,9 +375,10 @@ func docCreateTx(ctx context.Context, tx pgx.Tx, tenant string, n docNew) (doc, 
 }
 
 // docCreatePlace takes the lock of the namespace root the new document goes
-// to (folder's, or the default one for "") and resolves its parent node.
-func docCreatePlace(ctx context.Context, tx pgx.Tx, tenant, folder string) (docNodeParent, error) {
-	ns, err := docNodePlaceNamespace(ctx, tx, tenant, folder)
+// to (folder's, or ns's for "", "" = the default) and resolves its parent
+// node.
+func docCreatePlace(ctx context.Context, tx pgx.Tx, tenant, ns, folder string) (docNodeParent, error) {
+	ns, err := docNodePlaceNamespace(ctx, tx, tenant, ns, folder)
 	if err != nil {
 		return docNodeParent{}, err
 	}

@@ -11,6 +11,11 @@ Read 2026-12-04 from 21:19Z on `origin/master` `6230d11a1` unless stated. Times 
   `d360a5977` was `perf 15 refactor 86 perf-share 14.9% under-20`; both under.
 - Window: `W=$(git log origin/master -1 --format=%cI -E --grep='^docs\(p24-plan')`
   -> `2026-12-01T23:08:17+01:00` (`9f617d60f`, the signed p24 plan).
+  v1.0 (panel N1): after this round's p24 close landed the same command reads
+  `2026-12-04T22:25:07+01:00` (`2289c4744`); the plan uses that W. Slug proof
+  re-read 22:58Z on `1bc67fb6a`: `(p25-` commits 0, `*p25*` /
+  `*perf-round-25*` branches only this round's two review branches, no
+  `perf-round-25*` doc on master.
 - Slug proof, 21:22Z: `git log origin/master --oneline -E --grep='\(p25-' | wc -l` -> `0`;
   `git ls-remote origin 'refs/heads/*p25*' 'refs/heads/*perf-round-25*' | wc -l` -> `0`;
   `ls csi-spl-doc/doc/md/ | grep -c perf-round-25` -> `0`.

@@ -1,4 +1,4 @@
-# Perf round 25 (p25) - shrink the first-screen bundle - plan (2 rows, v0.1)
+# Perf round 25 (p25) - shrink the first-screen bundle - plan (2 rows, v1.0)
 
 Epic: SPL-2402  
 Spec: csi-spl-doc/specs/027-spool-performance  
@@ -27,7 +27,7 @@ T003)". This round is that discussion (b8f68767). Rounds need no owner go (msg
 3d22fcea; rulebook 1.4, 4.2). No mistral row, panel or review seat (developer
 guide 5.1; rulebook 2.7.2).
 
-**Status: v0.1, draft for the panel.** Planner and editor: c-999 (claude).
+**Status: v1.0, the panel's W1-W3 folded; for its signature.** Planner and editor: c-999 (claude).
 Kind `specs_and_docs` has agy as its main vendor; agy is out of quota, so this
 seat is the claude backup, as p21's to p24's were.
 
@@ -37,7 +37,11 @@ is its subject. Inputs 3 to 6 are box-side measurements and holder items, not
 bundle rows (section 6).
 
 **Slug and window (5.3)**, read at 21:22Z on `6230d11a1`. `Window:
-W=2026-12-01T23:08:17+01:00` (the newest `docs(p24-plan` commit, `9f617d60f`).
+W=2026-12-04T22:25:07+01:00` (the newest `docs(p24-plan` commit, `2289c4744`, this
+round's p24 close; v0.1 read `9f617d60f`'s date before that close landed:
+panel N1). Re-read at 22:58Z on `1bc67fb6a`: `(p25-` commits `0`; branches:
+only this round's own `review/c002-perf-round-25-planner` and
+`review/c002-perf-round-25-claude-seat`; `perf-round-25*` docs on master `0`.
 `git log origin/master --oneline -E --grep='\(p25-' | wc -l` -> `0`;
 `git ls-remote origin 'refs/heads/*p25*' 'refs/heads/*perf-round-25*' | wc -l`
 -> `0`; no `perf-round-25*` file under `csi-spl-doc/doc/md/` before this one
@@ -55,7 +59,7 @@ Raw commands and outputs: [perf-round-25/editor.md](perf-round-25/editor.md).
   `perf(p25-<NN>-<slug>, SPL-<n>): ...`, review branch `review/p25-<NN>`
   (rulebook 4.5).
 - **Bytes baseline** = `ci_home_gzip_kb` as gate 10's generate job prints it
-  (the CI runner, node 22.23.5), n>=2 on one WUI tree. On trunk today:
+  (the CI runner, node 22.23.5; the workflow pins `node-version: 22`, which floats, so a row reads the node version from its own gate 10 log, panel N2), n>=2 on one WUI tree. On trunk today:
   **351.7 KB**, n=2 (runs 47412931588 on `ffb5a15d5`, 47419977010 on
   `aae9646dc`), ceiling 352.1 (editor 2). The basis text of
   `perf-budgets.json` still names node 20.20.2; the runner moved to 22.23.5 on
@@ -63,7 +67,8 @@ Raw commands and outputs: [perf-round-25/editor.md](perf-round-25/editor.md).
 - **Paint baseline** = cold `/` until the first lobby message, profile
   `d1440-4g` (the probe's: 1440 x 900, 150 ms RTT, 1.6 Mbps down, CPU 1x), a
   fresh browser context and a cleared cache per round, n=10, on the runner's own
-  bundle (the `wui-mock-bundle` artifact of run 47419977010) served by
+  mock build (`NUXT_PUBLIC_USE_MOCK=1`: the paint of the mock bundle, not of prd, panel N5);
+  the `wui-mock-bundle` artifact of run 47419977010) served by
   `tests/e2e/lib/serve-hosting-h2.mjs` on one box: **p50 7,290 ms** (min 6,852,
   p95 / max 7,569; FCP p50 about 1,890 ms; load / cores 1.61 to 1.71 in every
   round, so a loaded box; editor 3). The brief's `cold / first topic row` no
@@ -117,8 +122,8 @@ Gain per cost, highest first. Both rows edit `perf-budgets.json` and
 
 | # | id | practice | baseline (command, number, n) | expected | sites (file:line) | test + red control (C2) | box | vendor / kind | batch |
 |---|---|---|---|---|---|---|---|---|---|
-| 01 | `perf(p25-01-wui-tenant-nav-labels-off-core)` | The tenant-settings section labels leave the first screen's catalogue. `utils/tenant-settings-nav.ts` keeps what the first screen needs, with no `tenant_settings.*` label literal: the section ids, their permissions, `tenantSettingsVisible`, `tenantSettingsSectionOf`. The labels (the `label` of each section and of `FLEET_LOAD_SECTION`) move to a new module that only the two tenant-settings pages import, and `tenantSettingsSections` (the labelled list) moves with them or takes the labels from it. The four first-screen importers of `tenantSettingsVisible` (`ChannelSidebar.vue:738`, `UserMenu.vue:292`, `usePaletteItems.ts:24`, `pages/lobby.vue:75`) are not edited. `composables/useTenantSectionGate.ts` is not reached from the first screen (editor 5.1) and is not edited. Today the module puts **143 keys** in core that nothing else on the first screen names (the splitter keeps every key a literal is a prefix of, so `'tenant_settings.performance'` keeps `performance_title`, `_hint`, `_window`, ...; editor 5.1). The tenant-settings pages are not first-screen pages, so `i18n-more.client.ts` merges the rest catalogue before they resolve: no key is shown in place of its text | bytes: 351.7 KB, n=2 (section 1); paint: cold `/` -> first lobby message p50 7,290 ms, n=10, loaded box (section 1). The cut: c-565's build on `d360a5977` with `utils/tenant-settings-nav.ts` taken out of the splitter's first-screen set: about **-2,579 B** (cuts 1+2 -4,870 B minus cut 1 -2,291 B, by difference, n=1 each; editor 4). The real change keeps the module's other exports in core, so the lane builds its own | **-2.0 to -2.6 KB** of `ci_home_gzip_kb` (the catalogue chunk); paint not slower (fewer bytes in the closure, no new request). Dropped (4.1) if the lane's own before / after build saves under 0.5 KB | `wui/src/utils/tenant-settings-nav.ts:24-95`; the new labels module (`wui/src/utils/tenant-settings-labels.ts`, name the lane's); `wui/src/pages/tenant-settings.vue:47`; `wui/src/pages/tenant-settings/index.vue:10`. Ceiling: `perf-budgets.json:9,37,42`, `wui/tests/e2e/calendar.test.mjs:38`. Test: `wui/tests/unit/i18n-split.test.mjs` | **`i18n-split.test.mjs`** new case in `first-screen graph`: the graph does not reach the labels module, and `keep` holds no section label key (`keep.has('<each moved label key>') === false`, the keys read from the module itself, so a new section is covered), and no key under a moved label's prefix (e.g. `tenant_settings.performance_title`), while a first-screen key of the same area that stays (the rail's Workspace settings entry) is still in `keep`; the count of `tenant_settings.*` keys in `keep` falls by at least 100 against the parent (143 on `6230d11a1`, editor 5.1). Red: on the parent the labels are in `tenant-settings-nav.ts`, which the graph reaches, so every moved key is in `keep`: the case fails. Bytes: `perf-budget.py bundle` before / after, same box and node, n=2 each side; the lowered ceiling. Also run: the whole `i18n-split.test.mjs`, `tests/unit/` cases that import `tenant-settings-nav` (`grep -l tenant-settings-nav tests/unit`), `tests/e2e/tenant-settings.test.mjs` and `tests/e2e/i18n-split.test.mjs` (the labels render as text on a cold `/tenant-settings` load and after a client route from `/`), `pnpm run typecheck`, and every e2e the pre-push map selects (`WUI_E2E_RANGE=<sha>^..<sha> ./run -a do_check_pre_push_e2e`) | either fleet box with the WUI toolchain | claude / simple_coding | 1 |
-| 02 | `perf(p25-02-wui-operator-mock-module)` | The operator console's mock leaves the first screen. `operatorMockSeed`, `mockOperatorList`, `mockOperatorCreate`, `mockOperatorPatch`, `mockOperatorArchive`, `mockOperatorReadiness` and the mock's readiness fixtures move from `utils/operator-console.mjs` to a new `utils/operator-console-mock.mjs`, which only `utils/spool-client-lazy.mjs` (not in home) and the tests import. `operator-console.mjs` keeps the real code the first screen needs (`stores/operator-pane.ts:16`, `utils/agent-caps.mjs:16`), including `OPERATOR_MOCK_KEY` (a storage key name, used by `agent-caps.mjs`). Same behaviour in mock mode; no production path runs the mock | bytes: 351.7 KB, n=2; paint: cold `/` -> first lobby message p50 7,290 ms, n=10, loaded box (section 1). The cut: c-565's build on `d360a5977`: **-1,228 B** (359,975 -> 358,747 B, n=1; editor 4) | **about -1.2 KB** of `ci_home_gzip_kb`; paint not slower. Dropped (4.1) under 0.5 KB | `wui/src/utils/operator-console.mjs:147-224` and `:330` to the mock fixtures' end; the new `wui/src/utils/operator-console-mock.mjs`; `wui/src/utils/spool-client-lazy.mjs:24` (the import line only); `wui/src/types/operator-console.d.ts` (the moved declarations); `wui/tests/unit/operator-console.test.mjs` (its imports). Ceiling: `perf-budgets.json:9,37,42`, `wui/tests/e2e/calendar.test.mjs:38` | **`operator-console.test.mjs`** new case: `operator-console.mjs`'s source exports no `mock*` function and no `operatorMockSeed`, and imports nothing from `operator-console-mock.mjs` (a source-text count: 0; on the parent 6); the moved functions answer as before (the file's existing mock cases, now importing from the new module). Red: on the parent the count is 6. Bytes: `perf-budget.py bundle` before / after, n=2 each side; the lowered ceiling. Also run: `tests/unit/operator-console.test.mjs`, `tests/unit/agent-caps.test.mjs`, every unit test that imports `spool-client-lazy.mjs` or `operator-console.mjs` (`grep -l`), `tests/e2e/operator-console.test.mjs` (mock mode drives the moved mock), `pnpm run typecheck`, and every e2e the pre-push map selects | either fleet box with the WUI toolchain | claude / simple_coding | **2**: after row 01 lands (R1: the ceiling files); placed within 30 minutes of it (R16) |
+| 01 | `perf(p25-01-wui-tenant-nav-labels-off-core)` | The tenant-settings section labels leave the first screen's catalogue. `utils/tenant-settings-nav.ts` keeps what the first screen needs, with no `tenant_settings.*` label literal: the section ids, their permissions, `tenantSettingsVisible`, `tenantSettingsSectionOf`. The labels (the `label` of each section, of `FLEET_LOAD_SECTION` and of `COST_ALLOC_SECTION`, `tenant-settings-nav.ts:47`; left behind, core keeps `tenant_settings.section_cost_allocation`: 142 keys leave, not 143, panel W2) move to a new module that only the two tenant-settings pages import, and `tenantSettingsSections` (the labelled list) moves with them or takes the labels from it. The four first-screen importers of `tenantSettingsVisible` (`ChannelSidebar.vue:738`, `UserMenu.vue:292`, `usePaletteItems.ts:24`, `pages/lobby.vue:75`) are not edited. `composables/useTenantSectionGate.ts` is not reached from the first screen (editor 5.1) and is not edited. Today the module puts **143 keys** in core that nothing else on the first screen names (the splitter keeps every key a literal is a prefix of, so `'tenant_settings.performance'` keeps `performance_title`, `_hint`, `_window`, ...; editor 5.1). The tenant-settings pages are not first-screen pages, so `i18n-more.client.ts` merges the rest catalogue before they resolve: no key is shown in place of its text | bytes: 351.7 KB, n=2 (section 1); paint: cold `/` -> first lobby message p50 7,290 ms, n=10, loaded box (section 1). The cut: c-565's build on `d360a5977` with `utils/tenant-settings-nav.ts` taken out of the splitter's first-screen set: about **-2,579 B** (cuts 1+2 -4,870 B minus cut 1 -2,291 B, by difference, n=1 each; editor 4). The real change keeps the module's other exports in core, so the lane builds its own | **about -2.6 KB** of `ci_home_gzip_kb` (the catalogue chunk; c-565's -2,579 B, n=1, by difference: the only source, panel N3; the lane's own build sets the number); paint not slower (fewer bytes in the closure, no new request). Dropped (4.1) if the lane's own before / after build saves under 0.5 KB | `wui/src/utils/tenant-settings-nav.ts:24-95`; the new labels module (`wui/src/utils/tenant-settings-labels.ts`, name the lane's); `wui/src/pages/tenant-settings.vue:47`; `wui/src/pages/tenant-settings/index.vue:10`. Tests that pin the labels in `tenant-settings-nav.ts` and go red on the move, edited to read the new module (panel W1): `wui/tests/unit/tenant-settings.test.mjs:47` (`s.label.startsWith`), `wui/tests/unit/takeover-ladder.test.mjs:79` (the takeover entry's source text with its label), `wui/tests/unit/unused-exports.test.mjs:67` (the `FLEET_LOAD_SECTION` path), and, if `tenantSettingsSections` moves, `wui/tests/unit/fleet-load.test.mjs:36` and `wui/tests/unit/hours-norm.test.mjs:13` (their import path). Ceiling: `perf-budgets.json:9,37,42`, `wui/tests/e2e/calendar.test.mjs:38`. Test: `wui/tests/unit/i18n-split.test.mjs` | **`i18n-split.test.mjs`** new case in `first-screen graph`: the graph does not reach the labels module, and `keep` holds no section label key (`keep.has('<each moved label key>') === false`, the keys read from the module itself, so a new section is covered), and no key under a moved label's prefix (e.g. `tenant_settings.performance_title`), while a first-screen key of the same area that stays (the rail's Workspace settings entry) is still in `keep`; the count of `tenant_settings.*` keys in `keep` falls by at least 100 against the parent (143 on `6230d11a1`, editor 5.1). Red: on the parent the labels are in `tenant-settings-nav.ts`, which the graph reaches, so every moved key is in `keep`: the case fails. Bytes: `perf-budget.py bundle` before / after, same box and node, n=2 each side; the lowered ceiling. Also run: the whole `i18n-split.test.mjs`, `tests/unit/` cases that import `tenant-settings-nav` (`grep -l tenant-settings-nav tests/unit`), `tests/e2e/tenant-settings.test.mjs` and `tests/e2e/i18n-split.test.mjs` (the labels render as text on a cold `/tenant-settings` load and after a client route from `/`), `pnpm run typecheck`, and every e2e the pre-push map selects (`WUI_E2E_RANGE=<sha>^..<sha> ./run -a do_check_pre_push_e2e`) | either fleet box with the WUI toolchain | claude / simple_coding | 1 |
+| 02 | `perf(p25-02-wui-operator-mock-module)` | The operator console's mock leaves the first screen. `operatorMockSeed`, `mockOperatorList`, `mockOperatorCreate`, `mockOperatorPatch`, `mockOperatorArchive`, `mockOperatorReadiness`, the mock-only storage keys `OPERATOR_MOCK_STORE_KEY` (`operator-console.mjs:17`) and `OPERATOR_MOCK_READINESS_KEY` (`:331`), and the mock's readiness fixtures move from `utils/operator-console.mjs` to a new `utils/operator-console-mock.mjs`, which only `utils/spool-client-lazy.mjs` (not in home) and the tests import. `operator-console.mjs` keeps the real code the first screen needs (`stores/operator-pane.ts:16`, `utils/agent-caps.mjs:16`), including `OPERATOR_MOCK_KEY` (a storage key name, used by `agent-caps.mjs`). Same behaviour in mock mode; no production path runs the mock | bytes: 351.7 KB, n=2; paint: cold `/` -> first lobby message p50 7,290 ms, n=10, loaded box (section 1). The cut: c-565's build on `d360a5977`: **-1,228 B** (359,975 -> 358,747 B, n=1; editor 4) | **about -1.2 KB** of `ci_home_gzip_kb`; paint not slower. Dropped (4.1) under 0.5 KB | `wui/src/utils/operator-console.mjs:17`, `:147-224` and `:331` to the mock fixtures' end; the new `wui/src/utils/operator-console-mock.mjs`; `wui/src/utils/spool-client-lazy.mjs:24` (the import line only); `wui/src/types/operator-console.d.ts` (the moved declarations); `wui/tests/unit/operator-console.test.mjs` (its imports); `wui/tests/e2e/operator-console.test.mjs:21` (it imports `OPERATOR_MOCK_STORE_KEY` from `operator-console.mjs`: the import splits, `OPERATOR_MOCK_KEY` stays, panel W3). Ceiling: `perf-budgets.json:9,37,42`, `wui/tests/e2e/calendar.test.mjs:38` | **`operator-console.test.mjs`** new case: `operator-console.mjs`'s source exports no `mock*` function, no `operatorMockSeed` and no `OPERATOR_MOCK_STORE_KEY` / `OPERATOR_MOCK_READINESS_KEY`, and imports nothing from `operator-console-mock.mjs` (a source-text count: 0; on the parent 6); the moved functions answer as before (the file's existing mock cases, now importing from the new module). Red: on the parent the count is 6. Bytes: `perf-budget.py bundle` before / after, n=2 each side; the lowered ceiling. Also run: `tests/unit/operator-console.test.mjs`, `tests/unit/agent-caps.test.mjs`, every unit test that imports `spool-client-lazy.mjs` or `operator-console.mjs` (`grep -l`), `tests/e2e/operator-console.test.mjs` (mock mode drives the moved mock), `pnpm run typecheck`, and every e2e the pre-push map selects | either fleet box with the WUI toolchain | claude / simple_coding | **2**: after row 01 lands (R1: the ceiling files); placed within 30 minutes of it (R16) |
 
 <a id="p25-batches"></a>
 
@@ -160,6 +165,14 @@ Read on 2026-12-04, each with its time (editor 6):
   tenant-settings pages, `useTenantSectionGate.ts`, `operator-console.mjs`,
   `operator-console.d.ts` or `operator-console.test.mjs`. These are the
   dependencies of 3.1.
+- **`lane-map.sh --check`** again for v1.0 (panel N6), 22:57:47Z on
+  `1bc67fb6a`, the row files plus the five unit tests of row 01 and the e2e of
+  row 02 -> `WARN 7 path(s) overlap`: `perf-budgets.json` and
+  `calendar.test.mjs` held by c-016 (the ceiling-raise lane, ask `1a4c6507`)
+  and c-495 (rotated); `spool-client-lazy.mjs` and `i18n-split.test.mjs` held
+  by c-073 (SPL-7064, rotated) and `spool-client-lazy.mjs` by c-495. Each
+  shows "no files recorded", so it is not free: the rows wait for these lanes
+  (3.1). No lane holds a file of the panel's W1 / W3 list.
 - **Spawn queue**, 21:41:11Z: 42 rows; near these files only `1a4c6507` (the
   ceiling raise) and `bcfb87f6` (spec 196 T6, held; adds bytes, edits no row
   file).
@@ -188,7 +201,7 @@ Read on 2026-12-04, each with its time (editor 6):
   each, the two bundles interleaved in time (not one after the other), and
   report the load column. The commit body carries both pairs and the ceiling
   arithmetic. A row whose saving is under 0.5 KB, or whose cold `/` -> first
-  lobby message p50 is slower by more than the two runs' spread, is dropped (4.1) with
+  lobby message p50 is slower than the parent's by more than the larger of the two bundles' max - min over their n=10 (the spread, panel N4), is dropped (4.1) with
   its numbers, sent to the holder.
 - **Served numbers**: after the push, gate 10's own `ci_home_gzip_kb` on the
   row's sha (the generate job log) is the bytes after-number; the lane sends
@@ -201,7 +214,7 @@ Read on 2026-12-04, each with its time (editor 6):
   module. The test reads the moved keys from the new module, never a typed
   list.
 - **02**: `OPERATOR_MOCK_KEY` and `browserStore` stay in `operator-console.mjs`
-  (real code reads them); only mock behaviour moves. `spool-client-lazy.mjs`
+  (real code reads them); only mock behaviour and the two mock-only storage keys move (`OPERATOR_MOCK_STORE_KEY`, `OPERATOR_MOCK_READINESS_KEY`), and every importer of them, e2e included, follows (panel W3). `spool-client-lazy.mjs`
   changes its import line only (another lane may hold the file: R3 at
   placement).
 
@@ -248,8 +261,8 @@ Read on 2026-12-04, each with its time (editor 6):
   of `ci_home_gzip_kb` expected (not measured together).
 - Every row aims for one push (1.2) and lands with a counting test, its red
   control and a lower ceiling (4.1, section 1).
-- Status (R6): `git fetch origin master && git log origin/master --since=2026-12-01T23:08:17+01:00 -E --grep='\(p25-' --format='%h %cI %s'`.
-- Review count (2.7.5): `git log origin/master --since=2026-12-01T23:08:17+01:00 -E --grep='\(p25-0[12]' --format=%B | grep -c '^review: '` must reach the row count.
+- Status (R6): `git fetch origin master && git log origin/master --since=2026-12-04T22:25:07+01:00 -E --grep='\(p25-' --format='%h %cI %s'`.
+- Review count (2.7.5): `git log origin/master --since=2026-12-04T22:25:07+01:00 -E --grep='\(p25-0[12]' --format=%B | grep -c '^review: '` must reach the row count.
 
 <a id="p25-changes"></a>
 
@@ -263,6 +276,13 @@ signs and the plan lands on `master`, not from the review branch, as in rounds
 - v0.1 (c-999, 2026-12-04): first draft on `6230d11a1`: 2 rows, both taking
   code or text out of the first-screen closure; bytes read from gate 10 (n=2),
   paint (cold `/` -> first lobby message) on the runner's bundle (n=10).
+- v1.0 (c-999, 2026-12-04): the panel's FAIL on `db38fc632a` folded (c-826,
+  msg 4d56b57a): W1 row 01 names the five unit tests that pin the labels; W2
+  `COST_ALLOC_SECTION` moves too (142 keys); W3 row 02 moves the two mock-only
+  storage keys and edits the e2e import; N1 W is `2289c4744`'s date; N2 node
+  floats; N3 row 01 expects about -2.6 KB, one source; N4 the spread defined;
+  N5 the paint is the mock build's; N6 lane map re-read (3.2); N7 `:331`; N8
+  the seat below.
 
 <a id="p25-consensus"></a>
 
@@ -270,4 +290,5 @@ signs and the plan lands on `master`, not from the review branch, as in rounds
 
 | seat | vendor | plan sha | verdict |
 |---|---|---|---|
-| c-999 (editor) | claude | v0.1 (named to the holder) | author |
+| c-999 (editor) | claude | v0.1 `db38fc632a`, v1.0 (named to the holder) | author |
+| c-826@sat | claude, cross-vendor waiver `1a7c70da` (c-001 ruling `87062280`) | `db38fc632a` | FAIL (W1-W3, N1-N8), msg 4d56b57a; seat file `f031f2064f` |

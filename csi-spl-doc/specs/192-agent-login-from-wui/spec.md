@@ -1,7 +1,7 @@
 # Spec 192: log in, log out and renew each agent vendor's login on a workspace's boxes, from Settings, admins only
 
-**Feature ID**: `192-agent-login-from-wui` · **Status**: Decided v0.3
-(Q-1..Q-5 answered by the owner, section 9) · **Epic**: SPL-2398 · **Issue**: SPL-6374 ·
+**Feature ID**: `192-agent-login-from-wui` · **Status**: Implemented v0.4
+(Q-1..Q-5 answered by the owner, section 9; rows L0-L8 built, section 12) · **Epic**: SPL-2398 · **Issue**: SPL-6374 ·
 **Created**: 2026-11-24 · **Lead**: c-747 · **Placement slug**:
 `c002-agent-login-from-wui-spec` · **Class**: feature
 **Discussion**: t1 topic `4781ca4e-f43b-43f0-a86d-0dc37ea19d0a`
@@ -23,7 +23,8 @@ Builds on, and does not repeat:
   terminal login, one switch per vendor, default off, the input sealed to
   the box and stored nowhere. Built as SPL-6345 on
   `review/c002-s181-b11-signin-relay` (`e614ff9b5` api, `0ebd2d69a` orc,
-  `a83b81c83` wui), **not on master yet**. This spec reuses that relay as
+  `a83b81c83` wui); on master as `61869b56f3` api, `a51a7f1da8` orc,
+  `50dbdaa6d1` wui (row L0). This spec reuses that relay as
   it is (section 4) and does not specify it again.
 - [159 BYO AI keys](../159-byo-ai-keys/spec.md) v0.3: who may manage a
   vendor's credentials (3), what each vendor's terms allow (4.1, 4.2), the
@@ -189,9 +190,9 @@ B11's sidecar passes `DRY_RUN=0`.
 
 | kind | what the CLI does | how the relay drives it | state |
 |---|---|---|---|
-| claude | `claude auth login --claudeai` prints an https URL and waits for a code the person pastes (`spl-ws-claude-signin.func.sh:106`) | the box reports the URL, the WUI shows it as a link (https only, B11's `signinSafeUrl`), the admin pastes the code once, the box types it in | built on the review branch (B11) |
-| grok | a sign-in that writes `~/.grok/auth.json` | **unchecked**: whether it prints a URL + code, a device code, or needs a local browser redirect is not recorded in the repo. Row L4 measures it on a test account first and drives it the same way only if it prints a URL and reads a pasted code or completes on a device code; a local-redirect-only flow is reported `no_relay` and stays at the terminal | open |
-| agy | an OAuth sign-in that writes the marker file of section 3 | **unchecked**, as grok; the same rule | open |
+| claude | `claude auth login --claudeai` prints an https URL and waits for a code the person pastes (`spl-ws-claude-signin.func.sh:106`) | the box reports the URL, the WUI shows it as a link (https only, B11's `signinSafeUrl`), the admin pastes the code once, the box types it in | built (B11, row L0) |
+| grok | a sign-in that writes `~/.grok/auth.json` | **unchecked**: whether it prints a URL + code, a device code, or needs a local browser redirect is not recorded in the repo. Row L4 measures it on a test account first and drives it the same way only if it prints a URL and reads a pasted code or completes on a device code; a local-redirect-only flow is reported `no_relay` and stays at the terminal | built (row L4, `4a1c9bef58`): `grok login --device-auth` prints a device URL with its code and completes when the person confirms it, nothing pasted; renew refused (`no_label`) |
+| agy | an OAuth sign-in that writes the marker file of section 3 | **unchecked**, as grok; the same rule | built (row L4, `4a1c9bef58`): the CLI prints an https URL and reads the pasted code; renew refused (`no_label`) |
 | mistral | no login: an API key | not relayed: the key is set on Agent keys (spec 127, as today: the hub keeps it sealed and leases it to the boxes); AI vendors shows its state per box and links there [Q-5 B] | decided |
 | qwen | no login since 2026-04-15: a provider key in its settings | as mistral [Q-5 B] | decided |
 
@@ -405,8 +406,11 @@ and Q-4; the owner chose B on both.
 A new table `workspace_vendor_login_audit` (tenant_id, kind, box, op
 `login|logout|renew|switch|copy`, actor, at, result word, account label;
 RLS like every tenant table, developer guide 2.6.4). `actor` is the
-member's id (the hub's human id, a uuid), never an email or a display
-name; the page shows the member's name by a join at read time. One row per
+member's id (the hub's human id), never an email or a display
+name; the page shows the member's name by a join at read time. The hub's
+human id is `HUM-<n>`, not a uuid (`humanIDRe = ^HUM-[0-9]+$`,
+`internal/hub/keys.go`, `internal/store/humans.go`): row L2 stores `actor`
+under that check (build plan v1.0, 2.4 N1). One row per
 box per op, written by the hub when the box answers. No column holds a
 token, code, URL or email; the label is a hash prefix, and the admin-given
 label name (5.3) is refused when it is email-shaped. Shown in the section as "who did what,
@@ -432,17 +436,17 @@ when".
 Each row is one small lane with its red control. Paths under `internal/`
 are in `csi-spl-api/src/go/spool-hub-api/`.
 
-| # | lane | task | red control | waits on |
-|---|---|---|---|---|
-| L0 | hub + orc + wui (claude) | land 181 B11 (SPL-6345) | B11's own | its R7 review |
-| L1 | rdb + hub (claude) | `vendor_logins.manage` (rdb migration, number from `do_rdb_migration_next`) to `admin` and `biz_owner` [Q-1 A]; act-as and operator-made refusals as `vendor_keys.manage`; the relay switch per workspace: the operator workspace on for every wired kind, customer workspaces on the per-vendor list (4.1) [Q-3 B] | R2, R4, R6 | L0 |
-| L2 | rdb + hub (claude) | the fan-out: `POST /v1/vendor-logins/{kind}` `{op}` picks the source box, opens its B11 relay, asks it to copy to the peers of `<W>` it reaches, and opens a per-box relay for each box no peer reaches (7.1); `GET /v1/vendor-logins` the state per kind and box (5.3, from box facts); the audit table (10); the offline and new-box copy or notice (7.3) | R1, R3, R5 | L0, L1 |
-| L3 | orc (claude) | box side: `do_spl_ws_signin_relay` runs as the OS user bound to `<W>` on that box (section 2: the fleet agent user for the operator workspace only), ops in, out, renew, status; status as a box fact with the label, expiry, weekly % and reset (5.3), never content | R1, R7, R10 | L0 |
-| L4 | orc (claude) | grok and agy logins on the box side: measure each CLI's flow on a test account, wire it when it prints a URL and reads a pasted code or a device code, else `no_relay` | a `no_relay` kind offered a Log in button -> fails | L3 |
-| L5 | hub + orc (claude) | the pause per workspace and box: `KindPause` keyed by (`<W>`, kind, box), for customer workspaces too; the switch lifts its own entry; a log out sets one; after a switch, every seat of the kind that `<W>` runs on the box restarts at once through `do_spl_agent_identity_restore` (6.2) [Q-4 B] | R8, R9, R10 | L3 |
-| L6 | wui (claude) | the AI vendors section (8), `ai-vendors` in `MOCK_GATED`, no Log in / Switch / Renew for a `no_relay` row, locale texts, language check last (`do_spl_lang_review_gct`); Agent keys links here for sign-ins | the section shown to a member without the permission -> e2e fails; a `no_relay` row with a Log in button -> e2e fails; a code left in any input, page text, Pinia or storage after send -> e2e fails (B11's e2e step) | L2, L4 |
-| L7 | doc (agy) | `csi-spl-wui/src/public/help-md/user-settings.md`: the AI vendors section; the 159 4.3, 132 section 2 and 060 add-on D4 notes as section 13 says | `grep -c 'ai-vendors' csi-spl-wui/src/public/help-md/user-settings.md` -> 0 fails | L6 |
-| L8 | orc (claude) | the box-to-box copy [Q-2 B]: the source box copies the new login from `<W>`'s OS user to `<W>`'s OS user on every peer of `<W>` it reaches (7.1, `agent-login-cred.sh get \| put` with the user resolved per workspace), checked against the hub's pin list; the grok and agy login files added to `agent-login-cred.sh`'s ops | R5, R10 | L3, L4 |
+| # | lane | task | red control | waits on | status (origin/master) |
+|---|---|---|---|---|---|
+| L0 | hub + orc + wui (claude) | land 181 B11 (SPL-6345) | B11's own | its R7 review | landed: `61869b56f3`, `a51a7f1da8`, `50dbdaa6d1` (SPL-6345) |
+| L1 | rdb + hub (claude) | `vendor_logins.manage` (rdb migration, number from `do_rdb_migration_next`) to `admin` and `biz_owner` [Q-1 A]; act-as and operator-made refusals as `vendor_keys.manage`; the relay switch per workspace: the operator workspace on for every wired kind, customer workspaces on the per-vendor list (4.1) [Q-3 B] | R2, R4, R6 | L0 | landed: `20a235b7f0` (SPL-6519) |
+| L2 | rdb + hub (claude) | the fan-out: `POST /v1/vendor-logins/{kind}` `{op}` picks the source box, opens its B11 relay, asks it to copy to the peers of `<W>` it reaches, and opens a per-box relay for each box no peer reaches (7.1); `GET /v1/vendor-logins` the state per kind and box (5.3, from box facts); the audit table (10); the offline and new-box copy or notice (7.3) | R1, R3, R5 | L0, L1 | landed: `69cbdfe80d`, `a6827c7977` (SPL-6950), `7291865a92` (SPL-7007) |
+| L3 | orc (claude) | box side: `do_spl_ws_signin_relay` runs as the OS user bound to `<W>` on that box (section 2: the fleet agent user for the operator workspace only), ops in, out, renew, status; status as a box fact with the label, expiry, weekly % and reset (5.3), never content | R1, R7, R10 | L0 | landed: `c0a2d45362`, `992866d698` (SPL-6656) |
+| L4 | orc (claude) | grok and agy logins on the box side: measure each CLI's flow on a test account, wire it when it prints a URL and reads a pasted code or a device code, else `no_relay` | a `no_relay` kind offered a Log in button -> fails | L3 | landed: `4a1c9bef58` (SPL-6951) |
+| L5 | hub + orc (claude) | the pause per workspace and box: `KindPause` keyed by (`<W>`, kind, box), for customer workspaces too; the switch lifts its own entry; a log out sets one; after a switch, every seat of the kind that `<W>` runs on the box restarts at once through `do_spl_agent_identity_restore` (6.2) [Q-4 B] | R8, R9, R10 | L3 | landed: `dcb511a1ae`, `7ef633d70f`, `60876873db`, `6eeff5865e` (SPL-6981) |
+| L6 | wui (claude) | the AI vendors section (8), `ai-vendors` in `MOCK_GATED`, no Log in / Switch / Renew for a `no_relay` row, locale texts, language check last (`do_spl_lang_review_gct`); Agent keys links here for sign-ins | the section shown to a member without the permission -> e2e fails; a `no_relay` row with a Log in button -> e2e fails; a code left in any input, page text, Pinia or storage after send -> e2e fails (B11's e2e step) | L2, L4 | landed: `93af2ddd4e` (SPL-7060) |
+| L7 | doc (agy) | `csi-spl-wui/src/public/help-md/user-settings.md`: the AI vendors section; the 159 4.3, 132 section 2 and 060 add-on D4 notes as section 13 says | `grep -c 'ai-vendors' csi-spl-wui/src/public/help-md/user-settings.md` -> 0 fails | L6 | this row (SPL-7250): help section 9 AI vendors, the 159, 132 and 060 notes, this column |
+| L8 | orc (claude) | the box-to-box copy [Q-2 B]: the source box copies the new login from `<W>`'s OS user to `<W>`'s OS user on every peer of `<W>` it reaches (7.1, `agent-login-cred.sh get \| put` with the user resolved per workspace), checked against the hub's pin list; the grok and agy login files added to `agent-login-cred.sh`'s ops | R5, R10 | L3, L4 | landed: `d347e43fd8`, `12fc82a033` (SPL-6960) |
 
 ## 13. What this spec changes in other specs
 
@@ -484,3 +488,8 @@ are in `csi-spl-api/src/go/spool-hub-api/`.
   for a `no_relay` row, L6 waits on L4. W5: an email-shaped label name
   refused, the audit actor is the member's id, both planted in R1. N1, N2,
   N3, N8, N9 line cites corrected.
+- v0.4 (2026-12-04, c-819, SPL-7250, row L7): rows L0-L8 built; section
+  12 gains a status column with each row's landed shas; 5.2 records the
+  grok and agy flows row L4 measured; section 10 notes the actor is
+  `HUM-<n>`, not a uuid (build plan 2.4 N1); the 159 4.3, 132 section 2
+  and 060 add-on D4 notes of section 13 are written there.

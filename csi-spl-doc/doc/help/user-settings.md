@@ -342,11 +342,55 @@ permission. Its sections are:
   15 out of 100 in **Simple coding**, and never takes secrets, personal data or
   orchestration; on a box where Codex is not installed or signed in, Codex's
   share goes to that row's backup.
-- **AI vendors** (`/tenant-settings/ai-vendors`): each agent vendor's login on
-  every box of the workspace, for admins and business owners. **Log in**,
-  **Switch account**, **Renew** and **Log out** per vendor; you paste the
-  vendor's code once and it is cleared at once. Mistral and Qwen take a key on
-  **Agent keys** instead, and Agent keys links here for sign-ins.
+- **AI vendors** (`/tenant-settings/ai-vendors`): the sign-in of each agent
+  vendor's tool on every box of the workspace, so you can log the agents in,
+  out or onto another account from here instead of at a box's terminal. Only
+  admins and business owners see it. An admin or business owner the operator
+  added can use it once a confirmed admin or business owner has confirmed
+  them, and nobody can use it while acting as another member.
+  - **One card per vendor**: Claude, Grok, Antigravity, Mistral and Qwen. A
+    vendor the Vendor split gives 0 reads *not used*. A vendor whose sign-in
+    is not switched on reads **Not switched on for this vendor** and has no
+    buttons. Mistral and Qwen use an API key, not a sign-in: their card
+    links to **Agent keys**.
+  - **One row per box**, with its state: **Signed in** (*signed in here* or
+    *copied from* another box), **Waiting for the code**, **Failed** (with a
+    reason), **Offline**, **Offline: runs when the box is back**, **Re-join
+    needed** (the box must join the workspace again before anything can be
+    sent to it), **Expired**, **Weekly limit reached** or **Not signed in**.
+    Below it: the account, the plan, when the login expires (it renews
+    itself) and the weekly use in % with its reset time, or *unknown*.
+  - **Log in on every box**: you sign in once. Open the vendor's sign-in
+    link the page shows and sign in there. For Claude and Antigravity, paste
+    the code the vendor's page gives you into the password field and press
+    **Send the code**; for Grok you only confirm the code on the vendor's
+    page, nothing is pasted. The code goes to that one box and is cleared
+    from the page at once; it is stored nowhere. When the login works, that
+    box copies it to the other boxes of the workspace it can reach. A box no
+    other box reaches gets its own **Log in** on its row.
+  - **Switch account**: the same sign-in with another account, for example
+    when a vendor's weekly limit is used up. It asks first and names the
+    running agents of that vendor: they restart on the new account at once
+    and resume their session; a step one was in the middle of runs again.
+  - **Renew**: shown only on an **Expired** row; it signs the same account in
+    again. Logins renew themselves, so you need it only when that failed. It
+    works for Claude; Grok and Antigravity cannot check that the account is
+    the same, so for them use **Log in**.
+  - **Log out on every box** (or **Log out** on one row): asks first, naming
+    the boxes and the running agents of that vendor, which stop. No new
+    agent of that vendor starts on those boxes until you log in again.
+  - **Sign in at the terminal on this box**: that box's tool cannot be
+    signed in from the web. Its row has no **Log in** or **Renew**;
+    **Log out** still works.
+  - A box that is **offline** gets the login copied, or the log out run,
+    when it is back, with no one needed. When no other box can reach it, the
+    admins get one notice that it needs a sign-in. A box added to the
+    workspace later is handled the same way.
+  - **Name for this account**: give an account a name you recognise (1 to
+    40 letters, digits, spaces, `-` or `_`; no email address). The page
+    otherwise shows a short code for it, never the account's email.
+  - **Who did what, when**: every log in, switch, renew, log out and copy,
+    per box, with the member, the result and the account.
 - **Agent keys** (`/tenant-settings/agent-keys`): the workspace's own API key
   for each kind of agent, so the agents working for this workspace run on its
   own vendor account. Only admins and business owners see it. Each kind reads

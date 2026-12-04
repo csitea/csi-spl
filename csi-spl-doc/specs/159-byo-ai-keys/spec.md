@@ -157,6 +157,14 @@ check. Under 127 Q-1 A, that kind's tasks go to the backup vendor.
   API keys work. It hands the inputs straight to the seat and stores them
   nowhere on the hub: no table, no log. The rule above stands: the hub, the
   WUI and the desk never see the token. Spec 181 row B11 builds it.
+- **Spec 192 (2026-12, AI vendors in Settings) keeps this section.** The
+  relay still carries the person's code sealed to one box, and no token
+  reaches the hub or the WUI. The per-vendor gate (O1, O2, O3) still holds
+  for customer workspaces. It does not hold the operator workspace, the
+  owner's own accounts on the owner's own boxes through the unmodified CLI:
+  that one is on now for every kind with a wired login, claude, grok and
+  agy (192 4.1, Q-3 B; `env.box.signin_relay_kinds`). The sign-ins moved
+  from Agent keys to Settings -> AI vendors (192 section 8).
 
 ### 4.4 Pilot: one customer workspace, `<PILOT>`
 

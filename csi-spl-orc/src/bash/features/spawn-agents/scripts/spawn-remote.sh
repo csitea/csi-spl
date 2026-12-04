@@ -31,7 +31,9 @@
 #   "ask:" carries SPAWN_ASK_ID, the spawn request this placer claimed at the
 #   hub (spawn-window.sh, ASK CLAIM, SPL-7233): the receiver's spawn-window
 #   claims that ask again as the requester (`from`), so an ask another placer
-#   holds or already placed starts nothing there (exit 16, a failed reply).
+#   holds or already placed starts nothing there (exit 16, a failed reply
+#   "reason: spawn-window rc=16: ..."), and this request exits 16 too, so no
+#   caller retries it or starts it elsewhere (R7 W3).
 #
 # SERVE (the receiver, one tick; the box user's crontab runs it every minute,
 # installed by do_spl_spawn_remote_install_cron):
@@ -96,7 +98,8 @@
 # --cancel --box <box> --task <task_id> withdraws a request this sender filed
 # and will not use. The target's --serve then does not spawn it.
 # Exit (request): 0 spawned, 2 usage, 3 the send failed, 4 refused (reject
-# reply, reason on stderr), 5 no reply within --wait (stdout: `task <id>`).
+# reply, reason on stderr), 5 no reply within --wait (stdout: `task <id>`),
+# 16 the far spawn-window refused it as a second placer of its ask (SPL-7233).
 # Exit (cancel): 0 the cancel left, 2 usage, 3 the send failed.
 # Exit (serve): 0 tick done (refusals included), 2 usage, 3 busy (another tick).
 set -uo pipefail
@@ -210,7 +213,9 @@ request() {
       case "$(sed -n 's/^status: //p' <<<"$b" | sed -n 1p)" in
         ok) w="$(sed -n 's/^warn: //p' <<<"$b" | sed -n 1p)"; [ -z "$w" ] || say "$box: $w"
             printf '%s %s\n' "$(sed -n 's/^agent: //p' <<<"$b" | sed -n 1p)" "$(sed -n 's/^pane: //p' <<<"$b" | sed -n 1p)"; return 0 ;;
-        *) say "refused by $box: $(sed -n 's/^reason: //p' <<<"$b" | sed -n 1p)"; exit 4 ;;
+        *) w="$(sed -n 's/^reason: //p' <<<"$b" | sed -n 1p)"; say "refused by $box: $w"
+           case "$w" in "spawn-window rc=16: "*) exit 16 ;; esac
+           exit 4 ;;
       esac
     fi
     [ "$(date +%s)" -lt "$end" ] || { say "no reply from $box within ${wait}s (task $task); it may still come: spool tail --task $task"; printf 'task %s\n' "$task"; exit 5; }

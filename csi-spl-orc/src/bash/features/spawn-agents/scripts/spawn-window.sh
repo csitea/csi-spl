@@ -51,7 +51,8 @@
 # API host (HUB DNS below),
 # 15 the owner-order ledger refused, or the brief its orders go into is not
 # writable (OWNER ORDERS below), 16 another placer holds or already placed
-# this spawn request (ASK CLAIM below).
+# this spawn request (ASK CLAIM below), here or on the box the spawn went to
+# (spawn-remote exit 16: no exit 8 and no start here instead).
 # Only c-001, c-002 and c-003 (any box), or a
 # shell with no agent id, may spawn. The id is the caller's SPOOL_AGENT_ID
 # or MCP_BOT_AGENT_ID, else the window or registry row of $TMUX_PANE, else
@@ -197,13 +198,14 @@ LAUNCHER="$HERE/spawn-$KIND.sh"
 # owner_orders=<n>` (the 8th column: the owner orders copied into the brief,
 # spec 168 B2; every reader reads columns 1-6):
 # outcome `run` on a started lane, `fail:F1` on any other non-zero exit; exit
-# 10 (HOLD) and a dry run write nothing. task_id is LANE_MIX_TASK, else
+# 10 (HOLD), exit 16 (another placer has the ask: no vendor failed) and a dry
+# run write nothing. task_id is LANE_MIX_TASK, else
 # SPAWN_LANE_TOPIC, else "-"; kind is LANE_MIX_KIND. A journal that cannot be
 # written is one WARN, never a changed exit code.
 SW_START="$(date -u +%s)"; SW_JOURNAL_ID=""
 sw_journal() {
   local rc="$1" outcome f id
-  case "$rc" in 0) outcome=run ;; 10) return 0 ;; *) outcome=fail:F1 ;; esac
+  case "$rc" in 0) outcome=run ;; 10|16) return 0 ;; *) outcome=fail:F1 ;; esac
   [ "${SPAWN_DRY_RUN:-0}" != 1 ] || return 0
   id="${SW_JOURNAL_ID:-$TITLE}"; [ "$id" != auto ] || id="auto-$$"
   f="${SPOOL_ROOT}/dispatch/attempts.tsv"
@@ -227,7 +229,7 @@ sw_ask_claim_run() {  # VAR=value...
   if [ "$(id -un)" != "$desk_user" ]; then
     # shellcheck disable=SC2206 # a command prefix, split on purpose
     hop=(${SPAWN_PICK_HOP_CMD:-sudo -n -u} "$desk_user" env HOME="$(_spool_home_of "$desk_user")")
-    for k in ENV LANE_FLEET LANE_ENV LANE_TENANT LANE_DESK_BOX SPOOL_DESK_BOX SPOOL_BOX_ENV SPAWN_CLAIM_RECENT_MIN; do
+    for k in ENV LANE_FLEET LANE_ENV LANE_TENANT LANE_DESK_BOX LANE_BOX SPOOL_DESK_BOX SPOOL_BOX_ENV SPAWN_CLAIM_RECENT_MIN; do
       [ -n "${!k:-}" ] && hop+=("$k=${!k}")
     done
   fi
@@ -486,6 +488,10 @@ if [ -n "$TARGET" ]; then
   fi
   line="$(printf '%s\n' "$out" | grep -E '^[A-Za-z][A-Za-z0-9-]*@[a-z0-9-]+ (%[0-9]+|-)$' | tail -1)"
   if [ "$rc" -eq 0 ] && [ -n "$line" ]; then printf '%s\n' "$line"; SW_JOURNAL_ID="${line%% *}"; exit 0; fi
+  if [ "$rc" -eq 16 ]; then
+    echo "spawn-window: REFUSED ${SW_SLUG:-$TITLE}: the spawn on ${TARGET} was refused there: another placer holds or already placed its ask (hub claim, SPL-7233); nothing was spawned" >&2
+    exit 16
+  fi
   [ -z "${SPAWN_BOX:-}" ] || { echo "spawn-window: the spawn on SPAWN_BOX=${TARGET} did not start (spawn-remote exit ${rc})" >&2; exit 8; }
   SW_REMOTE_BOX="$TARGET" SW_REMOTE_OUT="$out"
   sw_withdraw_remote "$TARGET" "$out"

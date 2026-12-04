@@ -10,7 +10,8 @@
 # @description request served there from another took no claim between them:
 # @description c-483/c-484 and c-517/c-518 started for one ask each.
 # @description The ask is ASK_ID, else the one open ask whose placement slug
-# @description is CLAIM_SLUG (a hand-<box>- pin read both ways); with no open
+# @description is CLAIM_SLUG (a hand-<box>- pin read on both sides: a pin
+# @description matches the bare slug and a pin of another box); with no open
 # @description one, an ask of that slug closed "placed: <ID>@<box>" in the last
 # @description SPAWN_CLAIM_RECENT_MIN minutes refuses (the late second placer).
 # @description One stdout line: "claim ok <ask> prior=<state> by=<ID>@<box>",
@@ -18,6 +19,8 @@
 # @description "claim refused ask <ask8> <why, naming the first placer>".
 # @description CLAIM_RELEASE=1 puts a claimed ask back in line (queue op) after
 # @description a spawn that did not start: "claim released <ask>".
+# @description The refusal reads the spool CLI's "hub refused: <token> (<detail>)"
+# @description (hubclient.HubError) and names the detail whole.
 # @description Exit: 0 ok, none or released; 3 refused; 1 the hub could not judge.
 # @param ASK_ID (optional) - the ask id, or its first 8 hex digits
 # @param CLAIM_SLUG (optional) - the placement slug to find the ask by, when ASK_ID is unset
@@ -56,7 +59,7 @@ spl_spawn_claim_by_slug() {  # ROWS SLUG
   local open recent mins="${SPAWN_CLAIM_RECENT_MIN:-60}"
   [[ "$mins" =~ ^[0-9]+$ ]] || mins=60
   local sel='def slug: (.placement // "" | sub("^[a-z]+:"; "")); def bare: sub("^hand-[a-z0-9]+-|^[a-z0-9]+hand-"; "");
-    [.[] | select((.placement // "") != "" and (slug == $s or (slug | bare) == $s))]'
+    ($s | bare) as $b | [.[] | select((.placement // "") != "" and (slug == $s or ($b != "" and (slug | bare) == $b)))]'
   open="$(jq -r --arg s "$2" "$sel"' | map(select(.state == "open" or .state == "acked" or .state == "queued" or .state == "paused")) | .[].ask_id' <<<"$1")"
   case "$(grep -c . <<<"$open")" in
     1) printf '%s' "$open"; return 0 ;;
@@ -68,7 +71,7 @@ spl_spawn_claim_by_slug() {  # ROWS SLUG
       and ((.updated_at // "" | sub("\\.[0-9]+"; "") | try fromdateiso8601 catch 0) >= $since)))
     | sort_by(.updated_at) | last // empty | "\(.ask_id[0:8]) was already \(.reason) (closed by \(.closed_by // "?") at \(.updated_at))"' <<<"$1")"
   if [[ -n "$recent" ]]; then
-    echo "claim refused ask $recent: not starting a second seat for slug $2"
+    echo "claim refused ask $recent: not starting a second seat for slug $2 (a re-seat of a seat that died: SPAWN_ASK_CLAIM=0)"
     return 3
   fi
   echo "claim none no ask carries slug $2"
@@ -76,19 +79,25 @@ spl_spawn_claim_by_slug() {  # ROWS SLUG
 
 # The ack by BY: the hub's own gate refuses another placer (ask_held) and a
 # closed ask (ask_closed); either is the refusal, naming the first placer.
+# The spool CLI says "hub refused: <token> (<detail>)": the detail is read
+# whole, its own parentheses and colons kept ("already done by X: placed: Y").
 spl_spawn_claim_ack() {  # ID BY PRIOR
-  local out
+  local out detail
   if out="$(spl_asks_hub ack --fleet "$LANE_FLEET" --id "$1" --by "$2" --reason "" 2>&1)"; then
     spl_asks_mirror "$(jq -c '.asks // []' <<<"$out" 2>/dev/null)" >&2
     echo "claim ok $1 prior=$3 by=$2"
     return 0
   fi
+  detail="$(sed -n 's/^.*hub refused: [a-z_]* (\(.*\))[[:space:]]*$/\1/p' <<<"$out" | tail -1 | cut -c1-200)"
   case "$out" in
     *ask_held*)
-      echo "claim refused ask ${1:0:8} is already being placed by $(grep -o 'held by [^ ]*' <<<"$out" | tail -1 | cut -c9-): not starting a second seat"
+      case "$detail" in
+        "held by "*) echo "claim refused ask ${1:0:8} is already being placed by ${detail#held by }: not starting a second seat" ;;
+        *) echo "claim refused ask ${1:0:8}: ${detail:-$(tail -1 <<<"$out" | cut -c1-200)}: not starting a second seat" ;;
+      esac
       return 3 ;;
     *ask_closed*)
-      echo "claim refused ask ${1:0:8} is $(sed -n 's/.*ask_closed[^:]*: //p' <<<"$out" | tail -1 | cut -c1-200): not starting a second seat"
+      echo "claim refused ask ${1:0:8} is ${detail:-closed}: not starting a second seat"
       return 3 ;;
     *ask_op_refused*)
       echo "claim refused ask ${1:0:8}: $(tail -1 <<<"$out" | cut -c1-200)"

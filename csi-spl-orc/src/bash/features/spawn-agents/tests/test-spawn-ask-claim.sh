@@ -18,6 +18,13 @@
 #   5. CONTROL no ask carries the slug (an ad hoc spawn) and no fleet: placed, no claim
 #   6. a claim from the queue whose spawn does not start goes back in line;
 #      the ask the placer held before (the placer's own ack) is left acked
+#   7. a hand-<box>- pin matches both ways: the placer's slug is a pin of a
+#      bare ask slug, or a pin of another box (R7 W1: only the hub side was read)
+#   8. the refusal reads the spool CLI's "hub refused: <token> (<detail>)":
+#      no stray ")", the state and the first placer kept (R7 W2); cases 1-3
+#      read it too
+#   9. a refusal on the far box (spawn-remote exit 16) is exit 16 here: no
+#      exit 8, no start here instead, so no caller retries it (R7 W3)
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.inc.sh"
 t_sandbox
@@ -44,7 +51,8 @@ p = os.environ["HUB_FILE"]; rows = json.load(open(p)) if os.path.exists(p) else 
 OPEN = ("open", "acked", "queued", "paused")
 now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 def answer(sel): print(json.dumps({"fleet": "main", "asks": sel})); sys.exit(0)
-def refuse(code, st, msg): print("hub refused: %s (%d): %s" % (code, st, msg), file=sys.stderr); sys.exit(1)
+# the spool CLI's HubError (csi-spl-api .../hubclient/hubclient.go): "hub refused: <token> (<detail>)"
+def refuse(code, st, msg): print("hub refused: %s (%s)" % (code, msg), file=sys.stderr); sys.exit(1)
 if op == "list": answer([r for r in rows if kv.get("all") or r["state"] in OPEN])
 for r in rows:
     if r["ask_id"] != kv["id"]: continue
@@ -134,5 +142,45 @@ has "6. ... and says so" "ask 44444444 is back in line" "$(cat "$T_TMP/o")"
 sw c-301 seat-two SPOOL_AGENT_ID=c-001 SPAWN_ASK_BY=c-001@box-a
 eq "6. CONTROL an ask this placer held before the spawn (the placer's ack): exit 3" 3 "$RC"
 eq "6. ... stays acked: the placer puts it back itself" "acked c-001@box-a " "$(hub "$A2")"
+
+# ---- 7. a hand-<box>- pin matches both ways (R7 W1) -------------------------------
+hub_reset "$(row "$A1" claude:plain-slug acked c-001@box-b)" "$(row "$A2" claude:hand-boxb-pinned acked c-001@box-b)"
+sw c-331 hand-boxa-plain-slug SPOOL_AGENT_ID=c-001 SPAWN_ASK_BY=c-001@box-a
+eq "7. the placer pins a bare ask slug (hand-boxa-plain-slug): exit 16" 16 "$RC"
+has "7. ... naming the first placer" "ask 11111111 is already being placed by c-001@box-b: not starting" "$(cat "$T_TMP/o")"
+check "7. ... no seat started" no_seat c-331
+sw c-332 hand-boxa-pinned SPOOL_AGENT_ID=c-001 SPAWN_ASK_BY=c-001@box-a
+eq "7. the ask is pinned to another box (hand-boxb-pinned): exit 16" 16 "$RC"
+has "7. ... naming the first placer" "ask 22222222 is already being placed by c-001@box-b: not starting" "$(cat "$T_TMP/o")"
+sw c-333 plain SPOOL_AGENT_ID=c-001 SPAWN_ASK_BY=c-001@box-a
+eq "7. CONTROL a slug that is only a part of the bare one (plain): nothing to claim, exit 0" 0 "$RC"
+
+# ---- 8. the hub's refusal detail, read whole (R7 W2) ------------------------------
+hub_reset "$(row "$A3" claude:seat-gone declined)"
+jq '.[0].closed_by = "c-002@box-a" | .[0].reason = "superseded"' "$HUB_FILE" >"$HUB_FILE.new" && mv "$HUB_FILE.new" "$HUB_FILE"
+sw c-341 "" SPOOL_AGENT_ID=c-001 SPAWN_ASK_BY=c-001@box-b SPAWN_ASK_ID="$A3"
+eq "8. a declined ask: exit 16" 16 "$RC"
+eq "8. ... one REFUSED line with the state, the closer and the reason, no stray )" \
+  "spawn-window: REFUSED c-341: ask 33333333 is already declined by c-002@box-a: superseded: not starting a second seat (hub claim, SPL-7233); nothing was spawned" \
+  "$(grep 'REFUSED' "$T_TMP/o")"
+
+# ---- 9. a refusal on the far box is a refusal here (R7 W3) ------------------------
+cat >"$T_TMP/remote16" <<'EOF'
+#!/usr/bin/env bash
+echo "spawn-remote: refused by box-b: spawn-window rc=16: spawn-window: REFUSED x: ask 11111111 is already being placed by c-001@box-b: not starting a second seat (hub claim, SPL-7233); nothing was spawned" >&2
+exit 16
+EOF
+chmod +x "$T_TMP/remote16"
+hub_reset "$(row "$A4" claude:seat-four queued)"
+sw c-351 seat-four SPOOL_AGENT_ID=c-001 SPAWN_ASK_BY=c-001@box-a SPAWN_BOX=box-b SPAWN_REMOTE_CMD="$T_TMP/remote16"
+eq "9. SPAWN_BOX=box-b, its spawn-window refused (spawn-remote exit 16): exit 16, not 8" 16 "$RC"
+check "9. ... no seat here" no_seat c-351
+has "9. ... one REFUSED line" "spawn-window: REFUSED seat-four: the spawn on box-b was refused there" "$(cat "$T_TMP/o")"
+eq "9. ... the ask this placer took from the queue is back in line" "queued c-001@box-a " "$(hub "$A4")"
+hub_reset "$(row "$A4" claude:seat-four queued)"
+sw auto seat-four SPOOL_AGENT_ID=c-001 SPAWN_ASK_BY=c-001@box-a SPAWN_BOX= SPAWN_BOX_PICK=1 \
+  SPAWN_BOX_PICK_CMD="echo pick=box-b reason=stub" SPAWN_REMOTE_CMD="$T_TMP/remote16"
+eq "9. a picked box refused it: exit 16" 16 "$RC"
+check "9. ... and it is not started here instead" bash -c '! grep -qE "^[a-z]-[0-9]+ %" "$1" && ! grep -q "starting here instead" "$1"' _ "$T_TMP/o"
 
 t_done

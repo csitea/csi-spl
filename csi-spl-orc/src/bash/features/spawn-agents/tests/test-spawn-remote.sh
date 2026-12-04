@@ -44,6 +44,7 @@ cat >"$T_TMP/spawn-window-stub" <<EOF
 printf '%s\n' "\$*" >>"$T_TMP/spawn.calls"
 printf 'topic=%s|scope=%s|files=%s\n' "\${SPAWN_LANE_TOPIC-<unset>}" "\${SPAWN_LANE_SCOPE-<unset>}" "\${SPAWN_LANE_FILES-<unset>}" >"$T_TMP/spawn.env"
 printf 'ask=%s|by=%s\n' "\${SPAWN_ASK_ID-<unset>}" "\${SPAWN_ASK_BY-<unset>}" >"$T_TMP/spawn.ask"
+[ -z "\${FAKE_REFUSE16:-}" ] || { echo "spawn-window: REFUSED ask-slug: ask 9123e196 is already being placed by c-001@home: not starting a second seat (hub claim, SPL-7233); nothing was spawned" >&2; exit 16; }
 [ -z "\${FAKE_UNLINKED:-}" ] || { mkdir -p "\$SPOOL_ROOT/c-009"; echo "WARN: LANE ROW REFUSED: c-009 has no discussion (topic): fake" >>"\$SPOOL_ROOT/c-009/lane-unlinked.log"; }
 [ -n "\${4:-}" ] && cp "\$4" "$T_TMP/spawn.brief" && stat -c %a "\$4" >"$T_TMP/spawn.brief.mode" \\
   && { getfacl -cp "\$4" 2>/dev/null || true; } >"$T_TMP/spawn.brief.acl"
@@ -229,6 +230,12 @@ eq "18. a request with SPAWN_ASK_ID: exit 0" 0 "$(cat "$T_TMP/r18.rc")"
 eq "18. the far launcher claims that ask as the requester" "ask=$AK|by=c-001@sat" "$(cat "$T_TMP/spawn.ask")"
 req_b "$T_TMP/r18b" claude auto "$WORK" "$T_TMP/nolink.md" ask-none
 eq "18. CONTROL no SPAWN_ASK_ID: no ask, the requester still claims (by slug)" "ask=<unset>|by=c-001@sat" "$(cat "$T_TMP/spawn.ask")"
+# R7 W3: the far spawn-window refuses it (exit 16, another placer has the
+# ask): the request exits 16 too, not 4, so spawn-window and the placer
+# neither start it elsewhere nor retry it.
+FAKE_REFUSE16=1 SPAWN_ASK_ID="$AK" req_b "$T_TMP/r18c" claude auto "$WORK" "$T_TMP/nolink.md" ask-slug
+eq "18. the far launcher refused it as a second placer: exit 16" 16 "$(cat "$T_TMP/r18c.rc")"
+has "18. ... with the far box's REFUSED line" "refused by home: spawn-window rc=16: spawn-window: REFUSED ask-slug: ask 9123e196 is already being placed by c-001@home" "$(cat "$T_TMP/r18c.err")"
 out="$(on "$B" sat env SPAWN_ASK_ID=9123e196 bash "$SR" --box home claude auto "$WORK" 2>&1)"; rc=$?
 eq "18. a SPAWN_ASK_ID that is not a full ask uuid: exit 2, nothing sent" 2 "$rc"
 has "18. ... and says why" "bad ask '9123e196'" "$out"
@@ -569,6 +576,12 @@ eq "17. CONTROL request, reply only in archive/: exit 0" 0 "$(cat "$R17/req.rc")
 eq "17. ... stdout is the remote <id>@<box> <pane>" "c-009@home %42" "$(cat "$R17/req")"
 iss17 none "$ar17" "$ok17"
 eq "17. CONTROL issue_reply, reply only in archive/: exit 0" 0 "$(cat "$R17/iss.rc")"
+no16="$(printf 'spawn-reply v1\nstatus: failed\nreason: spawn-window rc=16: spawn-window: REFUSED x: ask 1 is already being placed by c-001@home\n')"
+req17 none "$in17" "$no16"
+eq "17. a failed reply of a far spawn-window exit 16: exit 16 (R7 W3)" 16 "$(cat "$R17/req.rc")"
+no8="$(printf 'spawn-reply v1\nstatus: failed\nreason: spawn-window rc=8: did not start\n')"
+req17 none "$in17" "$no8"
+eq "17. CONTROL a failed reply of any other exit: still 4" 4 "$(cat "$R17/req.rc")"
 for race in none cat-pre; do
   req17 "$race" "$in17" "$no17"
   eq "17. CONTROL request, genuine refused ($race): exit 4" 4 "$(cat "$R17/req.rc")"

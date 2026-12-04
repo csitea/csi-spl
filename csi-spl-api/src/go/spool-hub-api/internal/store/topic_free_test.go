@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// Spec 186 7.1.9 (rdb 0351, SPL-7064): a topic's Free up resources request.
+// Spec 186 7.1.9 (rdb 0353, SPL-7064): a topic's Free up resources request.
 
 // TestTopicFreeRequest: a request is stored with its scope, who and when; a
 // later one overwrites it; another topic and another workspace read none;

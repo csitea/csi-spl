@@ -501,3 +501,34 @@ describe('t1 d5d00918: the list is paged (limit, cursor, dir)', async () => {
     assert.deepEqual(orderIssues(rows, 'priority', 'desc').map((i) => i.key), ['A-3', 'A-1', 'A-4', 'A-2'])
   })
 })
+
+/* SPL-7244 (owner HUM-10, t1 16a2d3e7): an agent two boxes announce is two
+   assignee choices, <id>@<box>; the save sends the picked box (a bare id is
+   ambiguous to the hub, 409); a member stays its bare id */
+describe('assignee choices keep the box', async () => {
+  const { assigneeChoices } = await import('../../src/utils/issue-assignees.mjs')
+  const { peopleRows } = await import('../../src/utils/live-follow-core.mjs')
+  const { createSpoolClient } = await import('../../src/utils/spool-client.mjs')
+  const people = peopleRows({ 'box-a': ['c-002'], 'box-b': ['c-002', 'CLE-07'], 'box-wui': ['HUM-10'] }, [], 'HUM-10')
+  const choices = assigneeChoices(people, (id) => `name:${id}`)
+  it('lists c-002@box-a and c-002@box-b apart, a legacy agent at its box, a member bare', () => {
+    assert.deepEqual(choices.map((c) => c.id).sort(), ['CLE-07@box-b', 'HUM-10', 'c-002@box-a', 'c-002@box-b'])
+    assert.equal(choices.find((c) => c.id === 'c-002@box-a').label, 'name:c-002@box-a')
+  })
+  it('the save of c-002@box-a sends assignee c-002@box-a', async () => {
+    const sent = []
+    const fetchFn = async (url, init) => {
+      sent.push({ url: String(url), method: init && init.method, body: init && init.body })
+      return { ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => ({ issue: {} }), text: async () => '{}' }
+    }
+    const c = createSpoolClient({ mock: false, base: 'https://h', fetchFn, token: 'tok' })
+    const pick = choices.find((x) => x.id.startsWith('c-002@box-a'))
+    await c.updateIssue('SPL-6972', { assignee: pick.id })
+    const patch = sent.find((s) => s.method === 'PATCH')
+    assert.deepEqual(JSON.parse(patch.body), { assignee: 'c-002@box-a' })
+  })
+  it('the filter assignee = c-002@box-a matches an issue stored with it', () => {
+    const rows = [mk(1, { assignee: 'c-002@box-a' }), mk(2, { assignee: 'c-002@box-b' }), mk(3, { assignee: 'HUM-10' })]
+    assert.deepEqual(rows.filter((i) => matchIssue(i, { assignee: ['c-002@box-a'] })).map((i) => i.key), ['SPL-1'])
+  })
+})

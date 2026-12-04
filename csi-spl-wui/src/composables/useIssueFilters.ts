@@ -9,6 +9,7 @@ import { useViewPrefs } from '~/composables/useViewPrefs'
 import { useIssueUnreadOrder } from '~/composables/useIssueUnreadOrder'
 import { useIssueListUrl } from '~/composables/useIssueListUrl'
 import { isNewAgentId } from '~/utils/agent-id.mjs'
+import { assigneeChoices } from '~/utils/issue-assignees.mjs'
 
 /**
  * The Issues page's filter and sort state: the filter row, the phone's
@@ -24,7 +25,7 @@ export type IssueFiltersOpts = {
   t: (key: string, named?: Record<string, unknown>) => string
   /* the person's per-tenant default sort (issues_sort claim, SPL-1181) */
   storedSort: () => IssueSortState | null | undefined
-  people: () => { id: string }[]
+  people: () => { id: string, box?: string }[]
   /* the roster has answered, so an id it does not hold is no one here */
   peopleKnown: () => boolean
   /* the list's stored choices are readable (useIssueListUrl) */
@@ -125,16 +126,8 @@ function useSheetSort(o: IssueFiltersOpts) {
    hover when it is ellipsized */
 function useAssigneeChoices(o: IssueFiltersOpts, assigneeF: Ref<string>) {
   const { t } = o
-  const assigneeOptions = computed(() => {
-    const seen = new Set<string>()
-    const out: { id: string, label: string }[] = []
-    for (const p of o.people()) {
-      if (!p.id || seen.has(p.id)) continue
-      seen.add(p.id)
-      out.push({ id: p.id, label: o.person(p.id) })
-    }
-    return out
-  })
+  /* SPL-7244: an agent is <id>@<box>, so the save names the picked box */
+  const assigneeOptions = computed(() => assigneeChoices(o.people(), o.person))
   const assigneeTitle = computed(() => {
     const v = assigneeF.value
     const who = !v ? t('issues.filter_all') : v === 'me' ? t('issues.filter_me') : v === 'none' ? t('issues.filter_unassigned') : (assigneeOptions.value.find((p) => p.id === v)?.label || v)

@@ -1,4 +1,4 @@
-# Perf round 24 (p24) - one hub read per pass for the topic states - plan (2 rows, v1.0)
+# Perf round 24 (p24) - one hub read per pass for the topic states - plan (2 rows, v1.0, closed)
 
 Epic: SPL-2402  
 Spec: csi-spl-doc/specs/027-spool-performance  
@@ -24,7 +24,7 @@ refactor round 17 (rulebook 1.4, 4.4). Rounds need no owner go (msg 3d22fcea;
 rulebook 1.4, 4.2). No mistral row, panel or review seat (developer guide 5.1;
 rulebook 2.7.2).
 
-**Status: v1.0, signed** (panel PASS by c-463 on `3836983c2`, holder GO msg 1f2c9105; v0.1 failed the panel on W1 to W3, section 8). Planner and editor: c-441 (claude).
+**Status: closed 2026-12-04**, 2 rows landed: p24-01 `cf1d829fc`, p24-02 `0604525f7`; retro [perf-round-24-retro.md](perf-round-24-retro.md). v1.0 signed (panel PASS by c-463 on `3836983c2`, holder GO msg 1f2c9105; v0.1 failed the panel on W1 to W3, section 8). Planner and editor: c-441 (claude).
 Kind `specs_and_docs` has agy as its main vendor; agy's quota is out until
 about 2026-12-08, so this seat is the claude backup, as p21's to p23's were.
 

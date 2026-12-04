@@ -625,8 +625,8 @@ grep -qx -- "send --from CLE-00 --channel spool-hub-devel --kind note --body 0.5
   fail "a channel post named a recipient: $(cat "$T/fake.log")"
 : >"$T/fake.log"
 out=$(SNIPPET="$POST" in_orc FAKE="$T/fakespool" FAKE_LOG="$T/fake.log" TENANT_ID=t1 DESK_AGENT=CLE-00 \
-  DESK_CHANNEL=lobby DESK_BODY='hi' DESK_TYPED_BY=HUM-10 DRY_RUN=0 2>&1); rc=$?
-[[ $rc -eq 0 ]] && grep -qx -- "send --from CLE-00 --channel lobby --kind note --body hi --typed-by HUM-10" "$T/fake.log" &&
+  DESK_CHANNEL=spool-hub-devel DESK_BODY='hi' DESK_TYPED_BY=HUM-10 DRY_RUN=0 2>&1); rc=$?
+[[ $rc -eq 0 ]] && grep -qx -- "send --from CLE-00 --channel spool-hub-devel --kind note --body hi --typed-by HUM-10" "$T/fake.log" &&
   [[ "$out" == *'"typed_by": "HUM-10"'* ]] &&
   pass "DESK_TYPED_BY rides as spool send --typed-by (specs/036) and is printed" ||
   fail "typed post (rc=$rc): $out / $(cat "$T/fake.log")"

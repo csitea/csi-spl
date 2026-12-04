@@ -15,6 +15,10 @@
 #   5. not an ask: a statement about a go, a > quote of the owner, inline
 #      code, plain "should" / "approved" -> sent
 #   6. SPOOL_GO_ASK_OK=1 skips the check
+#   7. SPL-7282: no new topic in the lobby. RED CONTROL: without the channel
+#      guard DESK_CHANNEL=lobby is sent; with it lobby, #Lobby and general are
+#      refused (dry run and real run), nothing reaches the spool, and
+#      spool-hub-devel is sent unchanged
 # No cloud call: the hub seams are stubbed, as in desk-live-proof.tst.sh.
 #------------------------------------------------------------------------------
 set -uo pipefail
@@ -94,6 +98,25 @@ done
 # --- 6. the override ---------------------------------------------------------------------
 post "$ASK" SPOOL_GO_ASK_OK=1; rc=$?
 sent "6. SPOOL_GO_ASK_OK=1 sends it" "$ASK"
+
+# --- 7. no new topic in the lobby (SPL-7282) ---------------------------------------------
+B='A new discussion for issue SPL-1.'
+sed 's/_spl_desk_post_channel_ok "\$channel" \&\& //' "$PROJ_ROOT/src/bash/run/spl-desk-post.func.sh" >"$T/old-post.func.sh"
+if grep -q '_spl_desk_post_channel_ok "\$channel"' "$T/old-post.func.sh"; then fail "7. the control still carries the guard"; else pass "7. the control has no guard"; fi
+PRE="source $T/old-post.func.sh" post "$B" DESK_CHANNEL=lobby; rc=$?
+sent "7. RED CONTROL: without the guard DESK_CHANNEL=lobby is sent" "$B"
+for CH in lobby '#Lobby' general; do
+  for DR in 0 1; do
+    post "$B" DESK_CHANNEL="$CH" DRY_RUN=$DR; rc=$?
+    if (( rc != 0 )) && [[ ! -e "$T/sent" ]] && grep -qF 'is the lobby, only for people new to the workspace' "$T/o" &&
+      grep -qF 'do_spl_desk_reply DESK_TASK=<topic>' "$T/o" && ! grep -q 'DRY_RUN would' "$T/o"; then
+      pass "7. DESK_CHANNEL='$CH' DRY_RUN=$DR is refused, nothing sent"
+    else fail "7. DESK_CHANNEL='$CH' DRY_RUN=$DR (rc=$rc): $(cat "$T/o")"; fi
+  done
+done
+post "$B" DESK_CHANNEL=spool-hub-devel; rc=$?
+sent "7. DESK_CHANNEL=spool-hub-devel is sent unchanged" "$B"
+grep -qF '"channel": "spool-hub-devel"' "$T/o" && pass "7. the channel stays spool-hub-devel" || fail "7. channel: $(cat "$T/o")"
 
 echo "spl-desk-post: $fails failure(s)"
 ((fails == 0))

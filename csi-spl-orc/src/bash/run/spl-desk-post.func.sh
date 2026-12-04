@@ -20,6 +20,8 @@
 # @description A free-text go-ask ("Shall I proceed?") is refused the same way
 # @description unless it names an owner gate; a ```poll form always passes
 # @description (spl_go_ask_check, spawn-agents/lib/go-ask-guard.inc.sh, SPL-2280).
+# @description DESK_CHANNEL lobby (and its alias general) is refused: the lobby is
+# @description for people new to the workspace (SPL-7282).
 # @description Prints one JSON line (env, tenant, box, agent, channel, kind,
 # @description the send result). No secret is read. Dry run unless DRY_RUN=0.
 # @param ENV (required) - dev or prd, or self (a self-hosted hub: do_spl_desk_cnf)
@@ -60,7 +62,7 @@ do_spl_desk_post() {
   spl_desk_validate "$tenant" "$box" "$agent" || return 1
   [[ "$channel" =~ ^[a-z0-9][a-z0-9-]{0,63}$ ]] || { do_log "FATAL DESK_CHANNEL must be a channel id (e.g. spool-hub-devel), got: '${DESK_CHANNEL:-}'"; return 1; }
   [[ -n "$body" ]] || { do_log "FATAL DESK_BODY must carry the post text"; return 1; }
-  _spl_desk_post_kind_ok "$kind" || return 1
+  _spl_desk_post_channel_ok "$channel" && _spl_desk_post_kind_ok "$kind" || return 1
   [[ -z "$typed_by" || "$typed_by" =~ ^HUM-[0-9]+$ ]] || { do_log "FATAL DESK_TYPED_BY must be a HUM-<n> id, got: '$typed_by'"; return 1; }
   local f files=()
   read -r -a files <<<"${DESK_FILES:-}"
@@ -117,6 +119,18 @@ if typed_by:
 print(json.dumps(out, sort_keys=True))
 EOF_PY
   do_log "OK $agent posted a new topic into #$channel ($kind); every other member reads it"
+}
+
+# _spl_desk_post_channel_ok CHANNEL: 1 + FATAL for the lobby (and its alias
+# general): it is for people new to the workspace, so no agent opens a topic
+# there (owner, 2026-12-03, SPL-7282). A reply in an existing lobby topic stays
+# allowed (do_spl_desk_reply).
+_spl_desk_post_channel_ok() {
+  case "$1" in
+    lobby|general)
+      do_log "FATAL #$1 is the lobby, only for people new to the workspace: an agent never opens a topic there. Post in the issue's area channel, or reply in the existing topic: do_spl_desk_reply DESK_TASK=<topic>. Nothing was sent."
+      return 1 ;;
+  esac
 }
 
 # _spl_desk_post_kind_ok KIND: 0 for today's kinds plus the ones that route as

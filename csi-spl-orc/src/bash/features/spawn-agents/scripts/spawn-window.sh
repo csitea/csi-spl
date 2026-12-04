@@ -50,7 +50,8 @@
 # below; codex: or no login, CODEX OFF), 14 this box cannot resolve the hub
 # API host (HUB DNS below),
 # 15 the owner-order ledger refused, or the brief its orders go into is not
-# writable (OWNER ORDERS below).
+# writable (OWNER ORDERS below), 16 another placer holds or already placed
+# this spawn request (ASK CLAIM below).
 # Only c-001, c-002 and c-003 (any box), or a
 # shell with no agent id, may spawn. The id is the caller's SPOOL_AGENT_ID
 # or MCP_BOT_AGENT_ID, else the window or registry row of $TMUX_PANE, else
@@ -158,6 +159,24 @@
 # A NEW named id (not auto) on a cordoned box is
 # refused (exit 10, SPL-4380 W4); a respawn of an id (SPAWN_REUSE_ID=1: the
 # watchdog restart, the rotation) stays on its own box.
+#
+# ASK CLAIM (SPL-7233): a lane of a spawn request starts only once this
+# placer holds the ask at the hub (do_spl_spawn_claim: the hub's ack, which
+# refuses a second placer and a closed ask). The ask is SPAWN_ASK_ID (the
+# placer passes it, spawn-remote carries it to the far box), else the one open
+# ask whose placement slug is SLUG. The placer is SPAWN_ASK_BY, else the
+# requester @ this box. It is claimed before a remote request is filed and
+# again before a local start (the far box's serve, and the fallback here).
+# Another placer holds it, or it was placed (an ask of the slug closed
+# "placed:" in the last SPAWN_CLAIM_RECENT_MIN minutes): one REFUSED line
+# naming that placer, exit 16, nothing claimed or spawned. On 2026-12-03 a
+# hand placement on one box and a request served there took no claim
+# between them: c-483/c-484 and c-517/c-518 started for one ask each. An ask
+# this process claimed out of the queue goes back in line when the spawn
+# does not start (any exit but 0). Only in a fleet, on a real launch of a new
+# id; no slug and no SPAWN_ASK_ID, or a hub that cannot judge (a WARN),
+# launches unclaimed. SPAWN_ASK_CLAIM=0 skips it. Seam: SPAWN_ASK_CLAIM_CMD
+# replaces the action (it gets ASK_ID, CLAIM_SLUG, ASK_BY, CLAIM_RELEASE).
 set -uo pipefail
 
 HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
@@ -194,7 +213,67 @@ sw_journal() {
         "${LANE_MIX_KIND:--}" "$KIND" "$id" "$SW_START" "$outcome" spawn-window "owner_orders=${SW_OWNER_ORDERS:-0}" >&9
     ) 9>>"$f"; } 2>/dev/null || echo "spawn-window: WARN no journal row in $f" >&2
 }
-trap 'sw_journal $?' EXIT
+SW_SLUG="${5:-}" SW_ASK_HELD=""
+# ASK CLAIM (header). The action, as the desk user (its state holds the hub
+# key, as do_spl_box_pick runs), with its env; stdout its "claim ..." line.
+sw_ask_claim_run() {  # VAR=value...
+  local hop=() k desk_user
+  if [ -n "${SPAWN_ASK_CLAIM_CMD:-}" ]; then
+    # shellcheck disable=SC2086 # a command line, split on purpose
+    env "$@" $SPAWN_ASK_CLAIM_CMD 2>&1
+    return
+  fi
+  desk_user="$(spool_desk_user)"
+  if [ "$(id -un)" != "$desk_user" ]; then
+    # shellcheck disable=SC2206 # a command prefix, split on purpose
+    hop=(${SPAWN_PICK_HOP_CMD:-sudo -n -u} "$desk_user" env HOME="$(_spool_home_of "$desk_user")")
+    for k in ENV LANE_FLEET LANE_ENV LANE_TENANT LANE_DESK_BOX SPOOL_DESK_BOX SPOOL_BOX_ENV SPAWN_CLAIM_RECENT_MIN; do
+      [ -n "${!k:-}" ] && hop+=("$k=${!k}")
+    done
+  fi
+  timeout "${SPAWN_ASK_CLAIM_TIMEOUT:-60}" "${hop[@]}" env "SPOOL_ROOT=$SPOOL_ROOT" "$@" \
+    bash "${SPAWN_ORC_RUN:-$HERE/../../../../../run}" -a do_spl_spawn_claim 2>&1
+}
+# 0 claimed or nothing to claim (launch), 16 refused (one REFUSED line).
+sw_ask_claim() {
+  local by out rc=0 line id prior args=()
+  [ "${SPAWN_ASK_CLAIM:-1}" != 0 ] && [ "${SPAWN_DRY_RUN:-0}" != 1 ] && [ "${SPAWN_REUSE_ID:-0}" != 1 ] || return 0
+  [ -n "${SPAWN_ASK_ID:-}${SW_SLUG}" ] || return 0
+  [ -n "${LANE_FLEET:-$(_spool_fleet_conf LEASE_FLEET)}" ] || return 0
+  by="${SPAWN_ASK_BY:-}"
+  if [ -z "$by" ] && [ "${SPAWN_REQUESTER:--}" != - ]; then
+    by="$SPAWN_REQUESTER"; [[ "$by" == *@* ]] || by="$by@$(spool_fleet_box)"
+  fi
+  if [ -n "${SPAWN_ASK_ID:-}" ]; then args=("ASK_ID=$SPAWN_ASK_ID"); else args=("CLAIM_SLUG=$SW_SLUG"); fi
+  [ -z "$by" ] || args+=("ASK_BY=$by")
+  out="$(sw_ask_claim_run "${args[@]}")" || rc=$?
+  line="$(grep -E '^claim (ok|none|refused) ' <<<"$out" | tail -1)"
+  case "$rc:$line" in
+    0:"claim ok "*)
+      read -r _ _ id prior by <<<"$line"
+      prior="${prior#prior=}" by="${by#by=}"
+      export SPAWN_ASK_ID="$id"
+      # held by this process from the queue: back in line if the spawn fails
+      [ "$prior" = acked ] || [ -n "$SW_ASK_HELD" ] || SW_ASK_HELD="$id $by"
+      echo "spawn-window: ask ${id:0:8} claimed by $by (was $prior)" >&2 ;;
+    0:"claim none "*) ;;
+    3:"claim refused "*)
+      echo "spawn-window: REFUSED ${SW_SLUG:-$TITLE}: ${line#claim refused } (hub claim, SPL-7233); nothing was spawned" >&2
+      return 16 ;;
+    *) echo "spawn-window: WARN the ask claim did not judge (exit ${rc}: $(tail -1 <<<"$out" | cut -c1-200)): launching unclaimed" >&2 ;;
+  esac
+  return 0
+}
+# The ask this process claimed out of the queue, back in line (exit != 0).
+sw_ask_release() {
+  [ -n "$SW_ASK_HELD" ] && [ "$1" != 0 ] || return 0
+  local out
+  out="$(sw_ask_claim_run "ASK_ID=${SW_ASK_HELD% *}" "ASK_BY=${SW_ASK_HELD#* }" CLAIM_RELEASE=1)" &&
+    grep -q '^claim released ' <<<"$out" &&
+    echo "spawn-window: ask ${SW_ASK_HELD:0:8} is back in line (the spawn did not start)" >&2
+  return 0
+}
+trap 'rc=$?; sw_ask_release "$rc"; sw_journal "$rc"' EXIT
 # Before a claim, a window, or a remote placement: a lane must not start one.
 SPAWN_REQUESTER="$(spool_spawn_gate)" || exit $?
 export SPAWN_REQUESTER
@@ -398,6 +477,7 @@ if [ -n "$TARGET" ]; then
     printf '%s@%s -\n' "$TITLE" "$TARGET"
     exit 0
   fi
+  sw_ask_claim || exit $?
   if [ -n "${SPAWN_REMOTE_CMD:-}" ]; then
     # shellcheck disable=SC2086 # a command line, split on purpose
     out="$($SPAWN_REMOTE_CMD --box "$TARGET" "$KIND" "$TITLE" "${@:3}")"; rc=$?
@@ -463,6 +543,7 @@ sw_hub_dns() {
   return 0
 }
 sw_hub_dns || exit $?
+sw_ask_claim || exit $?
 
 DRY=0; [ "${SPAWN_DRY_RUN:-0}" = 1 ] && DRY=1
 if [ "$TITLE" = auto ]; then

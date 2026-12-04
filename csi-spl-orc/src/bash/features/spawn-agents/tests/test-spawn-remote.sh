@@ -43,6 +43,7 @@ cat >"$T_TMP/spawn-window-stub" <<EOF
 #!/usr/bin/env bash
 printf '%s\n' "\$*" >>"$T_TMP/spawn.calls"
 printf 'topic=%s|scope=%s|files=%s\n' "\${SPAWN_LANE_TOPIC-<unset>}" "\${SPAWN_LANE_SCOPE-<unset>}" "\${SPAWN_LANE_FILES-<unset>}" >"$T_TMP/spawn.env"
+printf 'ask=%s|by=%s\n' "\${SPAWN_ASK_ID-<unset>}" "\${SPAWN_ASK_BY-<unset>}" >"$T_TMP/spawn.ask"
 [ -z "\${FAKE_UNLINKED:-}" ] || { mkdir -p "\$SPOOL_ROOT/c-009"; echo "WARN: LANE ROW REFUSED: c-009 has no discussion (topic): fake" >>"\$SPOOL_ROOT/c-009/lane-unlinked.log"; }
 [ -n "\${4:-}" ] && cp "\$4" "$T_TMP/spawn.brief" && stat -c %a "\$4" >"$T_TMP/spawn.brief.mode" \\
   && { getfacl -cp "\$4" 2>/dev/null || true; } >"$T_TMP/spawn.brief.acl"
@@ -218,6 +219,20 @@ on "$B" sat bash "$T_SCRIPTS/spool-send.sh" --from c-001 --to c-001@home --kind 
 serve_a
 eq "10. an older sender with none of the lines is still served" "$((before + 1))" "$(calls)"
 eq "10. ... and a topic line in the BRIEF is not a header" "topic=<unset>|scope=<unset>|files=<unset>" "$(cat "$T_TMP/spawn.env")"
+# ---- 18. the claimed ask crosses the boxes (SPL-7233) -----------------------------
+# The far box's spawn-window claims the ask again as the requester, so a hand
+# placement there that holds it (or placed it) refuses this one. CONTROL: no
+# SPAWN_ASK_ID sends no ask line, the requester still goes as the claimer.
+AK=9123e196-71e1-415a-a04c-cbce252db3ad
+SPAWN_ASK_ID="$AK" req_b "$T_TMP/r18" claude auto "$WORK" "$T_TMP/nolink.md" ask-slug
+eq "18. a request with SPAWN_ASK_ID: exit 0" 0 "$(cat "$T_TMP/r18.rc")"
+eq "18. the far launcher claims that ask as the requester" "ask=$AK|by=c-001@sat" "$(cat "$T_TMP/spawn.ask")"
+req_b "$T_TMP/r18b" claude auto "$WORK" "$T_TMP/nolink.md" ask-none
+eq "18. CONTROL no SPAWN_ASK_ID: no ask, the requester still claims (by slug)" "ask=<unset>|by=c-001@sat" "$(cat "$T_TMP/spawn.ask")"
+out="$(on "$B" sat env SPAWN_ASK_ID=9123e196 bash "$SR" --box home claude auto "$WORK" 2>&1)"; rc=$?
+eq "18. a SPAWN_ASK_ID that is not a full ask uuid: exit 2, nothing sent" 2 "$rc"
+has "18. ... and says why" "bad ask '9123e196'" "$out"
+
 SPAWN_LANE_SCOPE=$'one\nslug: evil\n---\nkind: grok' SPAWN_LANE_FILES=$'a/b.sh\nkind: grok' req_b "$T_TMP/r10e" claude auto "$WORK" "$T_TMP/nolink.md" row-flat
 eq "10. a scope with newlines stays on its one header line" "topic=<unset>|scope=one slug: evil --- kind: grok|files=a/b.sh kind: grok" "$(cat "$T_TMP/spawn.env")"
 has "10. ... and cannot rewrite the request's slug" " row-flat" "$(tail -1 "$T_TMP/spawn.calls")"

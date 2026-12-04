@@ -1,0 +1,110 @@
+#!/bin/bash
+# @description Claim a spawn request at the hub before a seat starts for it
+# @description (SPL-7233): every placement path (the placer, a hand placement,
+# @description the far box's spawn-remote --serve) runs it through
+# @description spawn-window.sh, so one ask never starts two seats. The claim
+# @description is the hub's ack: the ask goes acked by ASK_BY ("placing" in
+# @description do_spl_spawn_queue), and the hub refuses an ack by another
+# @description placer while it holds (ask_held) and any op on a closed ask
+# @description (ask_closed). On 2026-12-03 a hand placement on one box and a
+# @description request served there from another took no claim between them:
+# @description c-483/c-484 and c-517/c-518 started for one ask each.
+# @description The ask is ASK_ID, else the one open ask whose placement slug
+# @description is CLAIM_SLUG (a hand-<box>- pin read both ways); with no open
+# @description one, an ask of that slug closed "placed: <ID>@<box>" in the last
+# @description SPAWN_CLAIM_RECENT_MIN minutes refuses (the late second placer).
+# @description One stdout line: "claim ok <ask> prior=<state> by=<ID>@<box>",
+# @description "claim none <why>" (nothing to claim: the spawn goes on) or
+# @description "claim refused ask <ask8> <why, naming the first placer>".
+# @description CLAIM_RELEASE=1 puts a claimed ask back in line (queue op) after
+# @description a spawn that did not start: "claim released <ask>".
+# @description Exit: 0 ok, none or released; 3 refused; 1 the hub could not judge.
+# @param ASK_ID (optional) - the ask id, or its first 8 hex digits
+# @param CLAIM_SLUG (optional) - the placement slug to find the ask by, when ASK_ID is unset
+# @param ASK_BY (optional) - the placer, <ID>@<box>; default this machine's orchestrator
+# @param CLAIM_RELEASE (optional) - 1 = put ASK_ID back in line instead of claiming it, default 0
+# @param SPAWN_CLAIM_RECENT_MIN (optional) - how long a placed ask of the slug refuses a new claim, default 60
+# @param ASKS_FLEET ASKS_ENV ASKS_TENANT ASKS_DESK_BOX ASKS_HUB_CMD (optional) - as do_spl_asks_open
+# @example CLAIM_SLUG=c002-bug-x ASK_BY=c-001@box-a ./run -a do_spl_spawn_claim
+
+do_spl_spawn_claim() {
+  local by rows id row
+  [[ -n "${ASK_ID:-}${CLAIM_SLUG:-}" ]] || { echo "claim none no ask id and no slug"; return 0; }
+  spl_spawn_q_init || return 1
+  by="$(spl_asks_by)" || return 1
+  rows="$(spl_asks_hub_list)" || { do_log "WARN the hub did not answer: ask ${ASK_ID:-of slug $CLAIM_SLUG} not claimed" >&2; return 1; }
+  if [[ -n "${ASK_ID:-}" ]]; then
+    id="$(jq -r --arg w "$ASK_ID" '[.[] | select(.ask_id | startswith($w)) | .ask_id] | unique | if length == 1 then .[0] else "" end' <<<"$rows")"
+    [[ -n "$id" ]] || { echo "claim none no single ask $ASK_ID on the hub"; return 0; }
+  else
+    id="$(spl_spawn_claim_by_slug "$rows" "$CLAIM_SLUG")" || { local rc=$?; printf '%s\n' "$id"; return "$rc"; }
+    [[ "$id" =~ ^[0-9a-f-]{36}$ ]] || { printf '%s\n' "$id"; return 0; }
+  fi
+  row="$(jq -c --arg i "$id" '.[] | select(.ask_id == $i)' <<<"$rows")"
+  if [[ "${CLAIM_RELEASE:-0}" == 1 ]]; then
+    spl_spawn_claim_release "$id" "$by" "$row"
+    return
+  fi
+  spl_spawn_claim_ack "$id" "$by" "$(jq -r '.state' <<<"$row")"
+}
+
+# The one open ask of ROWS whose placement slug is SLUG (its id), else a
+# "claim none" line, or, with no open one and one closed "placed: ..." within
+# SPAWN_CLAIM_RECENT_MIN, a "claim refused" line and rc 3 (the late second
+# placer: the hub row is closed before the lane map shows the seat).
+spl_spawn_claim_by_slug() {  # ROWS SLUG
+  local open recent mins="${SPAWN_CLAIM_RECENT_MIN:-60}"
+  [[ "$mins" =~ ^[0-9]+$ ]] || mins=60
+  local sel='def slug: (.placement // "" | sub("^[a-z]+:"; "")); def bare: sub("^hand-[a-z0-9]+-|^[a-z0-9]+hand-"; "");
+    [.[] | select((.placement // "") != "" and (slug == $s or (slug | bare) == $s))]'
+  open="$(jq -r --arg s "$2" "$sel"' | map(select(.state == "open" or .state == "acked" or .state == "queued" or .state == "paused")) | .[].ask_id' <<<"$1")"
+  case "$(grep -c . <<<"$open")" in
+    1) printf '%s' "$open"; return 0 ;;
+    0) ;;
+    *) echo "claim none several open asks carry slug $2 ($(cut -c1-8 <<<"$open" | tr '\n' ' ')): pass SPAWN_ASK_ID to claim one"; return 0 ;;
+  esac
+  recent="$(jq -r --arg s "$2" --argjson since "$(( $(date -u +%s) - mins * 60 ))" "$sel"' |
+    map(select(.state == "done" and ((.reason // "") | startswith("placed: "))
+      and ((.updated_at // "" | sub("\\.[0-9]+"; "") | try fromdateiso8601 catch 0) >= $since)))
+    | sort_by(.updated_at) | last // empty | "\(.ask_id[0:8]) was already \(.reason) (closed by \(.closed_by // "?") at \(.updated_at))"' <<<"$1")"
+  if [[ -n "$recent" ]]; then
+    echo "claim refused ask $recent: not starting a second seat for slug $2"
+    return 3
+  fi
+  echo "claim none no ask carries slug $2"
+}
+
+# The ack by BY: the hub's own gate refuses another placer (ask_held) and a
+# closed ask (ask_closed); either is the refusal, naming the first placer.
+spl_spawn_claim_ack() {  # ID BY PRIOR
+  local out
+  if out="$(spl_asks_hub ack --fleet "$LANE_FLEET" --id "$1" --by "$2" --reason "" 2>&1)"; then
+    spl_asks_mirror "$(jq -c '.asks // []' <<<"$out" 2>/dev/null)" >&2
+    echo "claim ok $1 prior=$3 by=$2"
+    return 0
+  fi
+  case "$out" in
+    *ask_held*)
+      echo "claim refused ask ${1:0:8} is already being placed by $(grep -o 'held by [^ ]*' <<<"$out" | tail -1 | cut -c9-): not starting a second seat"
+      return 3 ;;
+    *ask_closed*)
+      echo "claim refused ask ${1:0:8} is $(sed -n 's/.*ask_closed[^:]*: //p' <<<"$out" | tail -1 | cut -c1-200): not starting a second seat"
+      return 3 ;;
+    *ask_op_refused*)
+      echo "claim refused ask ${1:0:8}: $(tail -1 <<<"$out" | cut -c1-200)"
+      return 3 ;;
+  esac
+  do_log "WARN the hub did not take the claim of ask ${1:0:8}: $(tail -1 <<<"$out" | cut -c1-200)" >&2
+  return 1
+}
+
+# Back in line after a spawn that did not start, only while BY still holds it:
+# an ask another placer holds now, or one already closed, is left as it is.
+spl_spawn_claim_release() {  # ID BY ROW
+  if [[ "$(jq -r '.state' <<<"$3")" != acked || "$(jq -r '.acked_by // ""' <<<"$3")" != "$2" ]]; then
+    echo "claim none ask ${1:0:8} is not held by $2: left as it is"
+    return 0
+  fi
+  spl_spawn_q_op queue "$1" "$2" >/dev/null || return 1
+  echo "claim released $1"
+}

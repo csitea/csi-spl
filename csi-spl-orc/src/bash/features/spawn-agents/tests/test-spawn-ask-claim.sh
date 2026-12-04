@@ -1,0 +1,138 @@
+#!/usr/bin/env bash
+# test-spawn-ask-claim.sh — SPL-7233: one spawn request never starts two seats.
+# On 2026-12-03 a hand placement on one box and a request served there from
+# another (spawn-remote --serve) took no claim on the ask between them, and
+# both started a seat: c-483/c-484, then c-517/c-518 (c-518 retired 3 s later).
+# spawn-window.sh now claims the ask at the hub first (do_spl_spawn_claim, the
+# hub's ack) and refuses when another placer holds it or already placed it.
+# The real spawn-window and the real ./run action run here; the hub is a stub
+# with the hub's ack gate (store.askGate: an ack by another holder of an acked
+# ask is ask_held, any op on a closed ask is ask_closed).
+#   1. two placers, one ask, found by its slug: the first starts its seat, the
+#      second is REFUSED (exit 16) with one line naming the first placer, and
+#      starts nothing (RED before SPL-7233: both started)
+#   2. the second placer with the ask id (the far box's serve): refused the same way
+#   3. once placed (done "placed: <ID>@<box>"), a late placer by slug or by id
+#      is refused, naming the seat (the lane map and queue lag minutes)
+#   4. CONTROL two different asks both place, each claimed by its placer
+#   5. CONTROL no ask carries the slug (an ad hoc spawn) and no fleet: placed, no claim
+#   6. a claim from the queue whose spawn does not start goes back in line;
+#      the ask the placer held before (the placer's own ack) is left acked
+set -uo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib.inc.sh"
+t_sandbox
+t_tmux
+unset LANE_FLEET SPAWN_BOX SPAWN_REMOTE_CMD SPAWN_PLACE_MAP_CMD SPAWN_DRY_RUN SPAWN_BOX_PICK_CMD SPAWN_ASK_ID SPAWN_ASK_BY \
+  SPAWN_ORC_RUN SPAWN_ISSUE SPAWN_ISSUE_CREATE SPAWN_ISSUE_CMD SPAWN_REUSE_ID SPAWN_LANE_TOPIC SPAWN_ASK_CLAIM SPAWN_ASK_CLAIM_CMD REPORT_TO
+export SPAWN_BOX_PICK=0 SPOOL_BIN=/opt/x/spool SPAWN_START_CHECK=0 SPAWN_BOX=local SPAWN_HUB_DNS_CMD="echo uplink-dns ok stub"
+SW="$T_SCRIPTS/spawn-window.sh"
+mkdir -p "$T_TMP/work" "$T_TMP/hub" "$SPOOL_ROOT/dispatch"
+printf 'LEASE_ORCH=c-001\nLEASE_FLEET=main\n' >"$SPOOL_ROOT/dispatch/lease.conf"
+printf '# Brief\n\n## Task\nDo it.\n' >"$T_TMP/brief.md"
+export ASKS_HUB_CMD="$T_TMP/hub.py" HUB_FILE="$T_TMP/hub/main.json" SPOOL_DESK_BOX=box-a
+
+# The hub stub: list (--all), ack, done, queue on one JSON file, with the
+# hub's gate (csi-spl-api .../store/fleet_ask.go askGate, UpdateFleetAsk).
+cat >"$T_TMP/hub.py" <<'STUB'
+#!/usr/bin/env python3
+import json, os, sys, time
+a = sys.argv[1:]; op = a[1]; kv = {}; i = 2
+while i < len(a):
+    if a[i] == "--all": kv["all"] = True; i += 1
+    else: kv[a[i][2:]] = a[i + 1]; i += 2
+p = os.environ["HUB_FILE"]; rows = json.load(open(p)) if os.path.exists(p) else []
+OPEN = ("open", "acked", "queued", "paused")
+now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+def answer(sel): print(json.dumps({"fleet": "main", "asks": sel})); sys.exit(0)
+def refuse(code, st, msg): print("hub refused: %s (%d): %s" % (code, st, msg), file=sys.stderr); sys.exit(1)
+if op == "list": answer([r for r in rows if kv.get("all") or r["state"] in OPEN])
+for r in rows:
+    if r["ask_id"] != kv["id"]: continue
+    if r["state"] not in OPEN: refuse("ask_closed", 409, "already %s by %s: %s" % (r["state"], r["closed_by"], r["reason"]))
+    if op == "ack":
+        if r["state"] == "acked" and r["acked_by"] != kv["by"]: refuse("ask_held", 409, "held by " + r["acked_by"])
+        r["state"], r["acked_by"] = "acked", kv["by"]
+    elif op == "done": r["state"], r["closed_by"], r["reason"] = "done", kv["by"], kv.get("reason", "")
+    elif op == "queue": r["state"] = "queued"
+    else: refuse("bad_frame", 400, "ask_op")
+    r["updated_at"] = now; json.dump(rows, open(p, "w")); answer([r])
+refuse("unknown_ask", 404, "no such ask in this fleet")
+STUB
+chmod +x "$T_TMP/hub.py"
+A1=11111111-1111-4111-8111-111111111111 A2=22222222-2222-4222-8222-222222222222
+A3=33333333-3333-4333-8333-333333333333 A4=44444444-4444-4444-8444-444444444444
+row() {  # ID PLACEMENT STATE [ACKED_BY]
+  printf '{"ask_id":"%s","role":"orch","kind":"task","from":"c-002@box-a","topic":"dispatch-x","summary":"s","state":"%s","acked_by":"%s","closed_by":"","reason":"","placement":"%s","class":"bug","updated_at":"%s"}' \
+    "$1" "$3" "${4:-}" "$2" "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+}
+hub_reset() { printf '[%s]\n' "$(IFS=,; echo "$*")" >"$HUB_FILE"; }
+hub() { jq -r --arg i "$1" '.[] | select(.ask_id == $i) | "\(.state) \(.acked_by) \(.closed_by)"' "$HUB_FILE"; }
+sw() {  # ID SLUG [ENV...] -> stdout+stderr in $T_TMP/o, rc in $RC
+  local id="$1" slug="$2"; shift 2
+  env LANE_FLEET=main "$@" bash "$SW" claude "$id" "$T_TMP/work" "$T_TMP/brief.md" ${slug:+"$slug"} >"$T_TMP/o" 2>&1; RC=$?
+}
+started() { grep -qE "^$1 %[0-9]+$" "$T_TMP/o"; }
+no_seat() { ! grep -qE "^$1 %" "$T_TMP/o" && ! test -d "$SPOOL_ROOT/$1"; }
+
+# ---- 1. two placers, one ask, by its slug -----------------------------------------
+hub_reset "$(row "$A1" claude:hand-box-a-dup-seat queued)"
+sw c-301 hand-box-a-dup-seat SPOOL_AGENT_ID=c-001 SPAWN_ASK_BY=c-001@box-a
+eq "1. the first placer: exit 0" 0 "$RC"
+check "1. ... its seat c-301 started" started c-301
+eq "1. ... the ask is held by the first placer" "acked c-001@box-a " "$(hub "$A1")"
+sw c-302 hand-box-a-dup-seat SPOOL_AGENT_ID=c-001 SPAWN_ASK_BY=c-001@box-b
+eq "1. the second placer of the same ask: exit 16" 16 "$RC"
+check "1. ... no second seat started" no_seat c-302
+eq "1. ... one REFUSED line, naming the first placer" \
+  "spawn-window: REFUSED hand-box-a-dup-seat: ask 11111111 is already being placed by c-001@box-a: not starting a second seat (hub claim, SPL-7233); nothing was spawned" \
+  "$(grep 'REFUSED' "$T_TMP/o")"
+eq "1. ... and the ask stays the first placer's" "acked c-001@box-a " "$(hub "$A1")"
+
+# ---- 2. the second placer names the ask (the far box's serve) ---------------------
+sw c-303 "" SPOOL_AGENT_ID=c-001 SPAWN_ASK_BY=c-001@box-b SPAWN_ASK_ID="$A1"
+eq "2. the serve's placer with the ask id: exit 16" 16 "$RC"
+has "2. ... naming the first placer" "ask 11111111 is already being placed by c-001@box-a" "$(cat "$T_TMP/o")"
+check "2. ... no seat started" no_seat c-303
+
+# ---- 3. a late placer after the ask was placed ------------------------------------
+"$T_TMP/hub.py" ask "done" --fleet main --id "$A1" --by c-001@box-a --reason "placed: c-301@box-a" >/dev/null
+sw c-304 hand-box-a-dup-seat SPOOL_AGENT_ID=c-001 SPAWN_ASK_BY=c-001@box-b
+eq "3. a late placer by slug: exit 16" 16 "$RC"
+has "3. ... naming the seat" "ask 11111111 was already placed: c-301@box-a (closed by c-001@box-a at" "$(cat "$T_TMP/o")"
+sw c-305 "" SPOOL_AGENT_ID=c-001 SPAWN_ASK_BY=c-001@box-b SPAWN_ASK_ID="$A1"
+eq "3. a late placer by id: exit 16" 16 "$RC"
+has "3. ... naming the seat" "ask 11111111 is already done by c-001@box-a: placed: c-301@box-a" "$(cat "$T_TMP/o")"
+jq '.[0].updated_at = "2026-01-01T00:00:00Z"' "$HUB_FILE" >"$HUB_FILE.new" && mv "$HUB_FILE.new" "$HUB_FILE"
+sw c-306 hand-box-a-dup-seat SPOOL_AGENT_ID=c-001 SPAWN_ASK_BY=c-001@box-b
+eq "3. CONTROL placed before SPAWN_CLAIM_RECENT_MIN (60): the slug is free again (a re-seat), exit 0" 0 "$RC"
+
+# ---- 4. CONTROL two different asks both place -------------------------------------
+hub_reset "$(row "$A2" claude:seat-two queued)" "$(row "$A3" claude:seat-three queued)"
+sw c-311 seat-two SPOOL_AGENT_ID=c-001 SPAWN_ASK_BY=c-001@box-a
+eq "4. CONTROL ask two: exit 0" 0 "$RC"
+check "4. ... c-311 started" started c-311
+sw c-312 seat-three SPOOL_AGENT_ID=c-001 SPAWN_ASK_BY=c-001@box-b
+eq "4. CONTROL ask three, another placer: exit 0" 0 "$RC"
+check "4. ... c-312 started" started c-312
+eq "4. ... each ask held by its own placer" "acked c-001@box-a |acked c-001@box-b " "$(hub "$A2")|$(hub "$A3")"
+
+# ---- 5. CONTROL nothing to claim --------------------------------------------------
+sw c-321 ad-hoc-slug SPOOL_AGENT_ID=c-001 SPAWN_ASK_BY=c-001@box-a
+eq "5. CONTROL no ask carries the slug: exit 0, placed" 0 "$RC"
+check "5. ... c-321 started" started c-321
+rm -f "$SPOOL_ROOT/dispatch/lease.conf"
+sw c-322 seat-two SPOOL_AGENT_ID=c-001 SPAWN_ASK_BY=c-001@box-b LANE_FLEET=
+eq "5. CONTROL no fleet: no claim, placed" 0 "$RC"
+printf 'LEASE_ORCH=c-001\nLEASE_FLEET=main\n' >"$SPOOL_ROOT/dispatch/lease.conf"
+
+# ---- 6. a spawn that does not start gives the claim back --------------------------
+hub_reset "$(row "$A4" claude:seat-four queued)" "$(row "$A2" claude:seat-two acked c-001@box-a)"
+sw c-301 seat-four SPOOL_AGENT_ID=c-001 SPAWN_ASK_BY=c-001@box-a
+eq "6. the id is taken (c-301): exit 3" 3 "$RC"
+eq "6. ... the ask it took from the queue is back in line" "queued c-001@box-a " "$(hub "$A4")"
+has "6. ... and says so" "ask 44444444 is back in line" "$(cat "$T_TMP/o")"
+sw c-301 seat-two SPOOL_AGENT_ID=c-001 SPAWN_ASK_BY=c-001@box-a
+eq "6. CONTROL an ask this placer held before the spawn (the placer's ack): exit 3" 3 "$RC"
+eq "6. ... stays acked: the placer puts it back itself" "acked c-001@box-a " "$(hub "$A2")"
+
+t_done

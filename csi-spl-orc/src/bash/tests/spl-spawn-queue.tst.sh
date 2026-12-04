@@ -325,6 +325,7 @@ echo "$*${SPAWN_BOX:+ SPAWN_BOX=$SPAWN_BOX}" >>"$LAUNCH_LOG"
 echo "$5 SPAWN_LANE_TOPIC=${SPAWN_LANE_TOPIC-<unset>}" >>"$LAUNCH_LOG.env"
 echo "$5 BOX_PICK_REVIEW_SEAT=${BOX_PICK_REVIEW_SEAT-<unset>}" >>"$LAUNCH_LOG.seat"
 echo "$5 BOX_PICK_OVERFLOW=${BOX_PICK_OVERFLOW-<unset>}" >>"$LAUNCH_LOG.ovf"
+echo "$5 SPAWN_ASK_ID=${SPAWN_ASK_ID-<unset>}" >>"$LAUNCH_LOG.ask"
 echo "spawn-window: c-001 asked for $2" >&2
 [ -z "${LAUNCH_ERR:-}" ] || echo "$LAUNCH_ERR" >&2
 if [ -n "${LAUNCH_HOLD_SLUG:-}" ] && [ "$5" = "$LAUNCH_HOLD_SLUG" ]; then
@@ -1092,6 +1093,19 @@ dark_row "$O4" cx1
 out="$(dark_tick LAUNCH_DARK_SLUG= LAUNCH_RC=3)"
 [[ "$(jq -r .state <<<"$(hubrow "$O4")")" == queued ]] && grep -q "the launch of claude:cx1 failed (exit 3): back in line" <<<"$out" &&
   pass "12g. CONTROL: a non-zero exit with no id still fails and goes back in line" || fail "12g. control: $out | $(hubrow "$O4")"
+dk_clean
+# SPL-7233: the placer hands the launcher the ask it holds (SPAWN_ASK_ID, the
+# hub claim of spawn-window.sh), and a launcher refusal because another placer
+# holds or placed it (exit 16) is not put back in line and sends no blocker.
+# CONTROL: the exit 3 above went back in line.
+O16=58585858-0000-4000-8000-000000000016
+printf 'brief text\n%s\n' "$ES" >"$T/briefs/cx16.md"
+dark_row "$O16" cx16
+out="$(dark_tick LAUNCH_DARK_SLUG= LAUNCH_RC=16 "LAUNCH_ERR=spawn-window: REFUSED cx16: ask ${O16:0:8} is already being placed by c-001@sat: not starting a second seat (hub claim, SPL-7233); nothing was spawned")"
+[[ "$(jq -r .state <<<"$(hubrow "$O16")")" == acked ]] && grep -qxF "cx16 SPAWN_ASK_ID=$O16" "$T/launch.log.ask" &&
+  grep -q "ask ${O16:0:8}: not launched, ask ${O16:0:8} is already being placed by c-001@sat" <<<"$out" && ! grep -q "launch of claude:cx16 failed" <<<"$out" &&
+  pass "12g. SPL-7233: the launcher gets SPAWN_ASK_ID; its exit 16 (another placer) is not put back in line" ||
+  fail "12g. SPL-7233: $out | $(hubrow "$O16") | $(cat "$T/launch.log.ask" 2>/dev/null)"
 dk_clean
 printf '# R7 reviewer of SPL-5304\nAuthor: o-208@sat (codex)\nAlso names c-989.\n' >"$T/briefs/cx-reviewer.md"
 out="$(on pc "spl_spawn_place_authors '$T/briefs/cx-reviewer.md'" 2>&1)"

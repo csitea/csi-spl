@@ -139,7 +139,7 @@ const view = computed<View>(() => (route.query.view === 'grid' ? 'grid' : 'doc')
    hub's 200 most recently changed (docTreeListMax), so an older document is not
    in it and its title read "Untitled document" (prd csitea: 411 docs) */
 const openHead = ref<{ id: string, title: string }>({ id: '', title: '' })
-const docTitle = computed(() => (openHead.value.id === docId.value ? openHead.value.title : '') || docs.value.find((d) => d.id === docId.value)?.title || '')
+const docTitle = computed(() => (openHead.value.id === docId.value ? openHead.value.title : ''))
 /* SPL-6083: a document on screen (not the phone's list): the header is its bar alone */
 const docOpen = computed(() => Boolean(docId.value) && !phoneList.value)
 /* the + makes a document from the list (a phone) or when there is none yet; with one open, the tree's menus do */
@@ -207,6 +207,7 @@ async function openAt(doc: string, item: string) {
 async function open() {
   const id = docId.value
   session.value = null
+  openHead.value = { id: '', title: '' }
   root.value = ''
   if (!id || phoneList.value) return
   const s = createDocSession(client, id)
@@ -230,10 +231,16 @@ function renamed(title: string) {
   retitle(docId.value, title)
 }
 
-/** a document renamed (the doc view, the list, the tree): the list and the open head take the hub's title */
+/** a document renamed (the doc view, the list, the tree): the list and the open head take the hub's title.
+    SPL-7215 W1: a document past the 200-doc list is not in it, so the list is read again: the
+    rename made it the newest (updated_at), it joins the list and the tree's folders read again */
 function retitle(doc: string, title: string, rev?: number) {
-  docs.value = docs.value.map((d) => (d.id === doc ? { ...d, title, ...(rev === undefined ? {} : { rev }) } : d))
   if (openHead.value.id === doc) openHead.value = { id: doc, title }
+  if (!docs.value.some((d) => d.id === doc)) {
+    void client.list().then((l) => { docs.value = l }).catch(() => undefined)
+    return
+  }
+  docs.value = docs.value.map((d) => (d.id === doc ? { ...d, title, ...(rev === undefined ? {} : { rev }) } : d))
 }
 
 /** a phone row with rows under it: the next level, one history entry deeper */

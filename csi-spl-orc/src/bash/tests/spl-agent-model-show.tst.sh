@@ -54,7 +54,7 @@ in_orc() {
   local snip="$1"; shift
   : >"$T/calls.log"; : >"$T/stdin"
   env -u CLOUDSDK_CONFIG -u ACCOUNT -u GCP_ACCOUNT -u DRY_RUN -u TENANT_ID \
-    -u STUB_PSQL_OUT -u STUB_PSQL_RC \
+    -u STUB_PSQL_OUT -u STUB_PSQL_RC -u AGENT_MODEL_SHOW \
     HOME="$T/home" PATH="$T/stub:$PATH" STUB_LOG="$T/calls.log" T_STDIN="$T/stdin" \
     PROJ_PATH="$PROJ_ROOT" APP_PATH="$APP_ROOT" SPL_STATE_DIR="$T/state" \
     ENV=dev SNIPPET="$snip" "$@" bash -c '
@@ -115,6 +115,21 @@ done
 in_orc 'do_spl_agent_model_show' TENANT_ID=t1 STUB_PSQL_RC=2 STUB_PSQL_OUT='ERROR: boom'; rc=$?
 [[ $rc -ne 0 ]] && grep -q 'FATAL agent model read of t1 failed' "$T/out" && ! grep -q '^SPAWN_MODEL_MAP=' "$T/out" \
   && pass "3. a failed read prints no line" || fail "3. psql rc: rc=$rc $(cat "$T/out")"
+
+# --- 4. AGENT_MODEL_SHOW=readings: the box readings, read-only (SPL-7284) ------
+in_orc 'do_spl_agent_model_show' TENANT_ID=t1 AGENT_MODEL_SHOW=readings \
+  STUB_PSQL_OUT='READING box=box-a vendor=claude cli=2.1.311 read_at=2026-12-04T22:00:00Z models=3: fable opus sonnet'; rc=$?
+[[ $rc -eq 0 ]] && grep -qx 'READING box=box-a vendor=claude cli=2.1.311 read_at=2026-12-04T22:00:00Z models=3: fable opus sonnet' "$T/out" \
+  && grep -q 'FROM agent_model_reading' "$T/stdin" && grep -q 'BEGIN TRANSACTION READ ONLY;' "$T/stdin" \
+  && grep -q "SET LOCAL app.tenant_id = :'tenant'" "$T/stdin" && ! grep -q 't1' "$T/stdin" \
+  && ! grep -qiE '\b(insert|update|delete|drop|truncate|alter)\b' "$T/stdin" \
+  && grep -q 'PGOPTIONS=-c default_transaction_read_only=on' "$T/calls.log" \
+  && grep -q 'OK agent model readings of t1 .*: 1 reading(s)' "$T/out" \
+  && pass "4. readings: one READING line per row, SELECT only, tenant as -v" || fail "4. readings: rc=$rc $(cat "$T/out") --- $(cat "$T/stdin")"
+in_orc 'do_spl_agent_model_show' TENANT_ID=t1 AGENT_MODEL_SHOW=readings STUB_PSQL_OUT=''; rc=$?
+[[ $rc -eq 0 ]] && grep -q '0 reading(s)' "$T/out" && ! grep -q '^READING' "$T/out" \
+  && pass "4. readings: none reported prints 0 reading(s)" || fail "4. no readings: rc=$rc $(cat "$T/out")"
+refuse "AGENT_MODEL_SHOW=other" TENANT_ID=t1 AGENT_MODEL_SHOW=other
 
 [[ $fails -eq 0 ]] && { echo "ALL PASS"; exit 0; }
 echo "$fails FAILED"; exit 1

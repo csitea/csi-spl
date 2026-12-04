@@ -3,8 +3,9 @@
 Status: **v0.7, built** (2026-11-28): rows M0, C1, L1, L2, L3, L4, L5, A1,
 I1, H1, H2 (with its follow-up H3) and W1 are on master; how to set and
 refresh it: [agent-model-per-kind.md](../../doc/md/agent-model-per-kind.md)
-(row D1). Open: the hub's workspace rows and the box readings are not yet
-wired into a launch or a report (that page, sections 1.3 and 2.1), and
+(row D1). Open: the hub's workspace rows are not yet wired into a launch
+(that page, section 1.3; the box readings are reported since SPL-7284,
+section 2.1), and
 row F3 of section 10 (F4 and F5 done 2026-11-28, SPL-6757: the switch is
 on, owner msg `511002e0`; review seats fall back, owner msg `d3d760e2`). Was: Draft v0.6 (2026-11-27). Lane `c-358` (`claude`, the backup for
 `specs_and_docs`: no agy CLI on this box, agy at quota on the other).
@@ -569,9 +570,10 @@ operations page `csi-spl-doc/doc/md/agent-model-per-kind.md`. Specs 115
 (section 3.4) and 110 (section 2.3) point to it. Found while writing it, not
 changed here (code of other rows):
 
-- Nothing outside tests and docs sets `SPAWN_MODEL_MAP` or calls
-  `spool_agent_models_report`, so a WUI setting reaches no launch and no box
-  sends a reading yet.
+- Nothing outside tests and docs sets `SPAWN_MODEL_MAP`, so a WUI setting
+  reaches no launch. Was also: no box sent a reading; since SPL-7284 every
+  box's token burn cron sends them (once a day, after a CLI update; see
+  [agent-model-per-kind.md](../../doc/md/agent-model-per-kind.md) 2.1).
 - `spool_model_args` (`lib/spool-env.inc.sh`) adds words for claude, grok
   and mistral only; 7.1.3 calls the agy, qwen and codex rows measured, yet a
   workspace model for them is dropped silently (the cnf validator refuses

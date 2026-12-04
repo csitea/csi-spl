@@ -44,6 +44,17 @@ if [ "$TOKEN_BURN_PUSH" = 1 ] && { [ ! -s "$dir/push.env" ] || [ $(( $(date +%s)
   out="$(timeout 120 ./run -a do_spl_token_burn_push_env 2>&1)" || say "WARN do_spl_token_burn_push_env: $(tail -1 <<<"$out")"
 fi
 
+# Spec 184 (SPL-7284): this box's live model lists reach the hub with the
+# settings push.env holds, for the Split page's dropdowns: once a day, after a
+# CLI update, an hour after a failed report. The due check is a few stat
+# calls; only a due report pays for ./run. AGENT_MODELS_REPORT=0 turns it off.
+# shellcheck source=../run/spl-agent-models-report.func.sh
+source "$ORC/src/bash/run/spl-agent-models-report.func.sh"
+if [ "${AGENT_MODELS_REPORT:-1}" = 1 ] && [ -s "$dir/push.env" ] && spl_agent_models_report_due "$dir"; then
+  out="$(timeout 180 env DRY_RUN=0 TOKEN_BURN_STATE_DIR="$dir" ./run -a do_spl_agent_models_report 2>&1)"; rc=$?
+  say "agent-models report rc=$rc: $(grep -E "(^|] )(OK|SKIP|FAIL|FATAL) " <<<"$out" | tr '\n' ' ')"
+fi
+
 i=0
 while [ "$i" -lt "${TOKEN_BURN_TICKS:-2}" ]; do
   [ "$i" -gt 0 ] && sleep "${TOKEN_BURN_TICK_S:-30}"

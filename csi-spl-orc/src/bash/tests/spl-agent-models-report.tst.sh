@@ -1,0 +1,118 @@
+#!/usr/bin/env bash
+#------------------------------------------------------------------------------
+# Purpose: the box reports its live model lists to the hub (spec 184 7.1.5,
+#          SPL-7284). The token burn cron, which runs every minute on every
+#          box, calls do_spl_agent_models_report when it is due; the action
+#          hands each vendor with a list (claude, grok, mistral) to
+#          `spool agent-models report` with the hub settings of push.env, and
+#          skips agy, qwen and codex (exit 4). Due: no stamp, a CLI changed,
+#          a day since the last report, an hour since a failed one. Stub
+#          CLIs, a stub spool, fixture homes: no network, no paid call.
+#          Red control: AGENT_MODELS_CRON names a copy of the cron with the
+#          call removed; section 4 then fails.
+#------------------------------------------------------------------------------
+set -uo pipefail
+TEST_DIR=$(cd "$(dirname "$0")" && pwd)
+PROJ_ROOT=$(cd "$TEST_DIR/../../.." && pwd)
+FUNC="$PROJ_ROOT/src/bash/run/spl-agent-models-report.func.sh"
+CRON="${AGENT_MODELS_CRON:-$PROJ_ROOT/src/bash/scripts/token-burn-collect-cron.sh}"
+T=$(mktemp -d)
+trap 'rm -rf "$T"' EXIT
+fails=0
+pass() { echo "PASS: $1"; }
+fail() { echo "FAIL: $1"; fails=$((fails + 1)); }
+
+H="$T/home" S="$T/state"
+mkdir -p "$H/.local/bin" "$H/.grok" "$H/.vibe" "$S" "$T/bin" "$T/spool"
+cat >"$H/.local/bin/claude" <<'EOF'
+#!/usr/bin/env bash
+case "$1" in
+  --version) echo "2.1.323 (Claude Code)" ;;
+  --help) printf '%s\n' "Options:" "  --model <model>   Model for the session (e.g." "                    'fable', 'opus', or 'sonnet')" "  -n, --name <name>  x" ;;
+esac
+EOF
+printf '#!/usr/bin/env bash\n[[ "$1" == --version ]] && echo "grok 1.0.92"\nexit 0\n' >"$H/.local/bin/grok"
+printf '#!/usr/bin/env bash\n[[ "$1" == --version ]] && echo "vibe 2.26.0"\nexit 0\n' >"$H/.local/bin/vibe"
+chmod +x "$H/.local/bin/"*
+echo '{"models": {"grok-4.7": {}, "grok-4.6": {}}}' >"$H/.grok/models_cache.json"
+printf '[[models]]\nname = "mistral-large-latest"\nalias = "mistral-large"\n' >"$H/.vibe/config.toml"
+# the stub spool logs one line per call: its env, argv and stdin
+cat >"$T/bin/spool" <<'EOF'
+#!/usr/bin/env bash
+printf '%s|%s|%s|%s|%s\n' "$SPOOL_HUB_URL" "$SPOOL_BOX_ID" "$SPOOL_TENANT" "$*" "$(tr '\n' ' ')" >>"$STUB_DIR/spool.log"
+exit "${STUB_SPOOL_RC:-0}"
+EOF
+chmod +x "$T/bin/spool"
+printf 'SPOOL_ROOT=%s\nSPOOL_KEYS_DIR=%s\nSPOOL_BOX_ID=box-a\nSPOOL_HUB_URL=http://127.0.0.1:9\nSPOOL_TENANT=t1\nSPL_SPOOL=%s\n' \
+  "$T/spool" "$T/keys" "$T/bin/spool" >"$S/push.env"
+
+# every run reads the fixture home as the running user, never the box's
+ENVS=(-u CLAUDE_BIN -u GROK_BIN -u MISTRAL_BIN -u DRY_RUN -u AGENT_MODELS_REPORT
+  SPOOL_AGENT_USER="$(id -un)" SPOOL_AGENT_HOME="$H" SPOOL_BOX_ENV="$T/no-box.env" STUB_DIR="$T"
+  TOKEN_BURN_STATE_DIR="$S" PATH="/usr/bin:/bin")
+act() {  # [ENV=...]... -> $T/out, $rc
+  rm -f "$T/spool.log"
+  env "${ENVS[@]}" "$@" bash -c 'do_log() { echo "$*"; }; source "$1"; do_spl_agent_models_report' _ "$FUNC" >"$T/out" 2>&1
+  rc=$?
+}
+due() { env "${ENVS[@]}" bash -c 'source "$1"; spl_agent_models_report_due "$2"' _ "$FUNC" "$S"; }
+
+bash -n "$FUNC" && bash -n "$CRON" && pass "0. action and cron parse" || fail "0. syntax"
+
+# --- 1. the report: each listed vendor, the hub settings of push.env ---------
+act DRY_RUN=0
+h="http://127.0.0.1:9|box-a|t1|agent-models report --vendor"
+want="$(printf '%s\n' "$h claude --cli-version 2.1.323|fable opus sonnet " "$h grok --cli-version 1.0.92|grok-4.7 grok-4.6 " \
+  "$h mistral --cli-version 2.26.0|mistral-large-latest mistral-large ")"
+[[ $rc -eq 0 && "$(cat "$T/spool.log" 2>/dev/null)" == "$want" ]] &&
+  pass "1. claude, grok, mistral reported with vendor, cli version, models and the push.env hub" ||
+  fail "1. rc=$rc log=[$(cat "$T/spool.log" 2>/dev/null)] out=[$(cat "$T/out")]"
+for v in agy qwen codex; do
+  grep -qx "SKIP $v: no list source (exit 4)" "$T/out" && pass "1. $v skipped (exit 4)" || fail "1. $v: $(cat "$T/out")"
+done
+[[ "$(cut -f2 "$S/agent-models.stamp")" == ok ]] && pass "1. a sent report writes an ok stamp" || fail "1. stamp: $(cat "$S/agent-models.stamp")"
+
+act
+[[ $rc -eq 0 && ! -e "$T/spool.log" ]] && grep -q '^PLAN claude cli=2.1.323: 3 model(s)' "$T/out" &&
+  pass "1. the default dry run prints the lists and sends nothing" || fail "1. dry: rc=$rc $(cat "$T/out")"
+act DRY_RUN=0 STUB_SPOOL_RC=1
+[[ $rc -eq 1 && "$(cut -f2 "$S/agent-models.stamp")" == fail ]] && grep -q '^FAIL grok: report exit 1' "$T/out" &&
+  pass "1. a refused report fails the run and stamps fail" || fail "1. refused: rc=$rc $(cat "$T/out")"
+rm -f "$S/push.env.bak"; mv "$S/push.env" "$S/push.env.bak"; act DRY_RUN=0; mv "$S/push.env.bak" "$S/push.env"
+[[ $rc -ne 0 && ! -e "$T/spool.log" ]] && pass "1. no push.env: refused, nothing sent" || fail "1. no push.env: rc=$rc"
+
+# --- 2. when it is due ----------------------------------------------------------
+now=$(date +%s)
+stamp() { printf '%s\t%s\t%s\n' "$1" "$2" "$(env "${ENVS[@]}" bash -c 'source "$1"; _agent_models_report_fp' _ "$FUNC")" >"$S/agent-models.stamp"; }
+rm -f "$S/agent-models.stamp"; due && pass "2. no stamp: due" || fail "2. no stamp: not due"
+stamp "$now" ok; due && fail "2. a fresh ok report: due" || pass "2. a fresh ok report: not due"
+stamp $((now - 86400)) ok; due && pass "2. a day-old report: due" || fail "2. a day-old report: not due"
+stamp $((now - 600)) fail; due && fail "2. a failed report 10 min ago: due" || pass "2. a failed report 10 min ago: not due"
+stamp $((now - 3600)) fail; due && pass "2. a failed report an hour ago: due" || fail "2. failed 1 h: not due"
+stamp "$now" ok; touch -d '+1 minute' "$H/.local/bin/claude"
+due && pass "2. a CLI update (the binary changed): due" || fail "2. CLI update: not due"
+stamp "$now" ok; mv "$H/.local/bin/grok" "$H/.local/bin/grok-1.0.93"; ln -s grok-1.0.93 "$H/.local/bin/grok"
+due && pass "2. a CLI update (the link moved): due" || fail "2. link moved: not due"
+
+# --- 3. never a paid call: only --version and --help reach a CLI -------------
+body="$(sed -n '/^do_spl_agent_models_report() {/,/^}/p' "$FUNC")"
+! grep -qE 'curl|grok models|agy models' <<<"$body" && pass "3. the action names no curl and no list command" || fail "3. paid-call risk in the action"
+
+# --- 4. the hook: the token burn cron sends the report when due --------------
+rm -f "$S/agent-models.stamp" "$T/spool.log"
+cron() {
+  env "${ENVS[@]}" TOKEN_BURN_ALLOW_WORKTREE=1 TOKEN_BURN_TICKS=1 TOKEN_BURN_PUSH=0 TOKEN_BURN_HOMES="$T/empty" \
+    TOKEN_BURN_LIVE_CMD=true SPOOL_ROOT="$T/spool" "$@" bash "$CRON" 2>&1
+}
+out="$(cron)"; rc=$?
+n="$(grep -c 'agent-models report --vendor' "$T/spool.log" 2>/dev/null)"
+[[ $rc -eq 0 && "$n" == 3 ]] && grep -q 'agent-models report rc=0' <<<"$out" &&
+  pass "4. the cron reports claude, grok, mistral when due (3 calls)" || fail "4. cron: rc=$rc calls=${n:-0} $out"
+rm -f "$T/spool.log"; out="$(cron)"
+[[ ! -e "$T/spool.log" ]] && pass "4. the next minute it is not due: no call" || fail "4. reported again: $(cat "$T/spool.log")"
+rm -f "$S/agent-models.stamp"; out="$(cron AGENT_MODELS_REPORT=0)"
+[[ ! -e "$T/spool.log" ]] && pass "4. AGENT_MODELS_REPORT=0: no call" || fail "4. off still reported"
+
+echo
+[[ $fails -eq 0 ]] && { echo "ALL PASS"; exit 0; }
+echo "$fails FAILED"; exit 1

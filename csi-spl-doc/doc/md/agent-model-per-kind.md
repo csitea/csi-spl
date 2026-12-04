@@ -132,11 +132,38 @@ keeps the newest reading per box and vendor (`agent_model_reading`); an
 older one answers `stored false`. The WUI reads them with
 `GET /v1/tenant/agent-model-readings`. A reading is a display, never a gate.
 
-**Not wired yet:** nothing calls `spool_agent_models_report` on its own
-(`git grep -n spool_agent_models_report origin/master -- ':!*/tests/*'
-':!csi-spl-doc'` names its definition and comment only), so no box sends
-readings and each WUI cell says no box has read its vendor yet. A typed
-model still saves.
+**Who sends them** (SPL-7284): every box, from its token burn cron
+(`csi-spl-orc/src/bash/scripts/token-burn-collect-cron.sh`, the box cron row
+`token-burn`, every minute on each box). That job already holds the hub
+settings the report needs, in `<var>/token-burn/push.env`
+(`do_spl_token_burn_push_env`: `SPOOL_HUB_URL`, `SPOOL_BOX_ID`,
+`SPOOL_TENANT`, the desk's keys and spool binary), so no new cron line has
+to be installed on a box. Each minute it asks
+`spl_agent_models_report_due` (a few `stat` calls) and runs
+`do_spl_agent_models_report` (`csi-spl-orc/src/bash/run/spl-agent-models-report.func.sh`)
+when a report is due:
+
+- no report was sent yet, or the last one is a day old;
+- a CLI changed since the last one (its resolved binary or mtime, or the
+  file its list comes from): a CLI update is reported within a minute;
+- the last one failed an hour ago.
+
+The action reads each vendor's list as the agent user (`SPOOL_AGENT_USER`
+of `box.env`, through `sudo -n -u` when the cron runs as another user: the
+mistral config is readable by the agent user alone), sends claude, grok and
+mistral, and skips agy, qwen and codex (exit 4). Its last run is in
+`<var>/token-burn/agent-models.stamp` and one `agent-models report rc=` line
+of `<var>/token-burn/cron.log`. `AGENT_MODELS_REPORT=0` turns the hook off.
+
+By hand, a dry run prints what it would send:
+`cd csi-spl-orc && ./run -a do_spl_agent_models_report`
+(`DRY_RUN=0` sends). What the hub holds:
+`cd csi-spl-orc && ENV=prd TENANT_ID=t1 AGENT_MODEL_SHOW=readings ./run -a do_spl_agent_model_show`
+prints one `READING box=... vendor=... cli=... read_at=... models=<n>: ...`
+line per box and vendor.
+
+A box whose token burn push fails (its push.env names a desk key the cron
+user cannot read) fails this report the same way; the cron line logs it.
 
 ## 3. What happens at a start
 
@@ -189,6 +216,7 @@ model still saves.
 `{lane-rotate,peer-restart,lane-restart}.tst.sh` (rotation and restarts),
 `csi-spl-orc/src/bash/tests/spl-agent-models-list.tst.sh`,
 `csi-spl-orc/src/bash/tests/spl-agent-model-show.tst.sh`,
+`csi-spl-orc/src/bash/tests/spl-agent-models-report.tst.sh` (the report and its cron hook),
 `csi-spl-cnf/src/python/conf-validator/tests/test_agent_model.py`,
 `csi-spl-wui/tests/unit/agent-models.test.mjs` and
 `csi-spl-wui/tests/e2e/agent-models.test.mjs`.

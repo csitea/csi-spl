@@ -87,8 +87,26 @@ spl_spawn_reviewer_write() {  # KEY VALUE
 
 spl_spawn_reviewer_hub() {  # KEY VALUE: the desk's `spool issue update`
   declare -F spl_lane_issue_desk >/dev/null || source "$PROJ_PATH/src/bash/run/spl-lane-issue.func.sh"
+  spl_spawn_reviewer_moved "$1" "$2" && return "$SPAWN_REVIEWER_HOP_RC"
   spl_lane_issue_desk "${SPOOL_ROOT:-/var/spool-hub}" 0 >&2 || return 1
   RUN_STDOUT_IS_DATA=1 spl_desk_issue_run update --ref "$1" --reviewer "$2"
+}
+
+# spl_spawn_reviewer_moved KEY VALUE: 0 when the lease's desk moved and the
+# write just re-ran as its owner (do_spl_issue_reviewer_set), whose rc is in
+# SPAWN_REVIEWER_HOP_RC; 1 when it runs here. Why (SPL-7251): the placer cron
+# runs as the box user and the desk is 0700 under the agent user, so on sat
+# 2026-12-04 every R7 placement of the night said "FATAL no seated desk" and
+# its reviewer stayed empty. The same hop as do_spl_epic_reopen's.
+spl_spawn_reviewer_moved() {  # KEY VALUE
+  # shellcheck disable=SC2034 # ISSUE_REF, ISSUE_REVIEWER: spl_desk_action_hop passes them by name
+  local ENV="${ENV:-}" TENANT_ID="${TENANT_ID:-}" ISSUE_REF="$1" ISSUE_REVIEWER="$2" box hop_to
+  spl_lane_issue_where "${SPOOL_ROOT:-/var/spool-hub}" >/dev/null 2>&1 || return 1
+  box="${DESK_BOX:-$(spl_desk_box_default)}"
+  hop_to="$(spl_desk_action_hop_to "$TENANT_ID" "$box")" || return 1
+  SPAWN_REVIEWER_HOP_RC=0
+  DRY_RUN=0 spl_desk_action_hop do_spl_issue_reviewer_set "$hop_to" "$TENANT_ID" "$box" "${DESK_AGENT:-}" \
+    ISSUE_REF ISSUE_REVIEWER || SPAWN_REVIEWER_HOP_RC=$?
 }
 
 # spl_spawn_reviewer_bounded SECONDS CMD...: CMD (a function too, which

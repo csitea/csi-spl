@@ -634,6 +634,12 @@ that reviews it.
     stalled hub never stalls the placer's tick. A
     review FAIL changes nothing. A seat whose brief has no `Issue:` line sets
     nothing (one WARN).
+  - A desk that moved under another user (spec 069 8.4): the write re-runs
+    once as that desk's owner, `do_spl_issue_reviewer_set` through
+    `spl_desk_action_hop` (SPL-7251), the way the placer's epic reopen does.
+    The placer cron runs as the box user and the desk is 0700 under the
+    agent user, so before it every R7 write there said "FATAL no seated
+    desk" and the reviewer stayed empty.
   The WUI column is row 3; row 1 shipped the field.
 - **API** ([issues-v1](contracts/issues-v1.md) sections 2 to 4):
   `reviewer` on every issue object, in the create and patch body (`""`

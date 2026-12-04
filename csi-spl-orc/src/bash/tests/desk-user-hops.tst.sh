@@ -608,5 +608,65 @@ chmod 755 "$T/hidden14"
 has "14. no sudo rule to the other root: the WARN as today" "no sudo -n rule" "$out2"
 has "14. no sudo rule to the other root: the refusal, rc 1" "rc=1" "$out2"
 
+# 15. An R7 seat's reviewer write (spl_spawn_reviewer_hub, SPL-7202), at the
+# enqueue and at the placement, re-runs as the owner of the moved lease desk
+# through do_spl_issue_reviewer_set (SPL-7251). The placer cron runs as the box
+# user; sat 2026-12-04: every R7 placement of the night said "FATAL no seated
+# desk" and the reviewer stayed empty. RED before: no hop, the write in the caller.
+# rev15 [VAR=value]...: the hub leg of the write, SPL-71 to c-9@box-x
+rev15() {
+  : >"$T/as.log"
+  SNIPPET='do_spl_desk_cnf() { SPL_HUB_URL=https://hub.invalid; }; spl_desk_box_default() { echo box-x; }
+    spl_desk_issue_run() { echo "WROTE-HERE as ${DESK_AGENT:-} $*" >>"$AS_LOG"; }
+    spl_spawn_reviewer_hub SPL-71 c-9@box-x; echo "rc=$?"' \
+    in_orc SPOOL_ROOT="$LI9" SPOOL_DESK_USER= SPOOL_BOX_ENV="$T/box.env.agent" SPOOL_BOX_USER="$BU" \
+    SPL_ORG_APP=t-app SPL_DESK_AS_CMD="$AS6" AS_LOG="$T/as.log" "$@" 2>&1
+}
+for su in "" "$DU"; do
+  w="half-moved"; [ -z "$su" ] || w="switched"
+  out="$(rev15 SPOOL_DESK_USER="$su")"; log="$(cat "$T/as.log")"
+  eq "15. $w: the reviewer write: the lease's desk moved: one hop" "1" "$(hop6)"
+  has "15. $w: the reviewer write: the agent user's HOME" "HOP env HOME=$DH " "$log"
+  has "15. $w: the reviewer write: the hop runs the reviewer action" "$PROJ_ROOT/run -a do_spl_issue_reviewer_set" "$log"
+  has "15. $w: the reviewer write: the hop carries the key" " ISSUE_REF=SPL-71" "$log"
+  has "15. $w: the reviewer write: the hop carries the reviewer" " ISSUE_REVIEWER=c-9@box-x" "$log"
+  has "15. $w: the reviewer write: the workspace from lease.conf goes along" " TENANT_ID=hop-g" "$log"
+  has "15. $w: the reviewer write: the env goes along" " ENV=dev " "$log"
+  has "15. $w: the reviewer write: live" " DRY_RUN=0" "$log"
+  hasnt "15. $w: the reviewer write: nothing written in the caller" "WROTE-HERE" "$log"
+  hasnt "15. $w: the reviewer write: no FATAL in the caller" "no seated desk" "$out"
+  has "15. $w: the reviewer write: rc 0" "rc=0" "$out"
+done
+# the sat defect itself: the agent user's root is 0700, only its sudo sees the desk
+chmod 000 "$T/hidden6"
+out="$(rev15 PATH="$T/stub6:$T/stub:$PATH" AS_HIDDEN="$T/hidden6" AS_SEEN="$DH")"; log="$(cat "$T/as.log")"
+chmod 755 "$T/hidden6"
+has "15. the root not enterable: its sudo finds the desk, the write hops there (RED before SPL-7251: FATAL no seated desk)" "HOP env HOME=$T/hidden6 " "$log"
+hasnt "15. the root not enterable: no FATAL in the caller" "no seated desk" "$out"
+has "15. the reviewer write: the hopped run's rc is the write's rc" "rc=7" "$(rev15 AS_RC=7)"
+out="$(rev15 SPL_DESK_HOPPED="$BU")"
+eq "15. the reviewer write: one hop, never a loop" "0" "$(hop6)"
+out="$(rev15 TENANT_ID=hop-h DESK_AGENT=c-002)"
+eq "15. the reviewer write: the caller's own pinned desk: no hop" "0" "$(hop6)"
+has "15. the reviewer write: the caller's own desk: written here" "WROTE-HERE as c-002 update --ref SPL-71 --reviewer c-9@box-x" "$(cat "$T/as.log")"
+# the action the hop runs: a dry run writes nothing; a live run writes as the desk
+act15() {
+  : >"$T/as.log"
+  SNIPPET='do_spl_desk_cnf() { SPL_HUB_URL=https://hub.invalid; }; spl_desk_box_default() { echo box-x; }
+    spl_desk_issue_run() { echo "WROTE-HERE as ${DESK_AGENT:-} $*" >>"$AS_LOG"; }
+    do_spl_issue_reviewer_set; echo "rc=$?"' \
+    in_orc SPOOL_ROOT="$LI9" TENANT_ID=hop-h DESK_AGENT=c-002 ISSUE_REF=SPL-71 ISSUE_REVIEWER=c-9@box-x \
+    SPOOL_DESK_USER= SPOOL_BOX_ENV="$T/box.env.agent" SPOOL_BOX_USER="$BU" \
+    SPL_ORG_APP=t-app SPL_DESK_AS_CMD="$AS6" AS_LOG="$T/as.log" "$@" 2>&1
+}
+out="$(act15)"
+has "15. do_spl_issue_reviewer_set: a dry run by default, rc 0" "rc=0" "$out"
+has "15. do_spl_issue_reviewer_set: the dry run says what it would do" "DRY_RUN would set the reviewer of SPL-71 to c-9@box-x" "$out"
+eq "15. do_spl_issue_reviewer_set: the dry run writes nothing" "0" "$(grep -c WROTE-HERE "$T/as.log")"
+out="$(act15 DRY_RUN=0)"
+has "15. do_spl_issue_reviewer_set DRY_RUN=0: written as the desk" "WROTE-HERE as c-002 update --ref SPL-71 --reviewer c-9@box-x" "$(cat "$T/as.log")"
+has "15. do_spl_issue_reviewer_set DRY_RUN=0: rc 0" "rc=0" "$out"
+has "15. do_spl_issue_reviewer_set: a bad key is refused" "FATAL ISSUE_REF" "$(act15 ISSUE_REF=nope DRY_RUN=0)"
+
 [[ $fails -eq 0 ]] && echo "ALL PASS" || echo "$fails FAILED"
 exit $((fails > 0))

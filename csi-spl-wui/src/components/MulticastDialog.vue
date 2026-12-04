@@ -81,12 +81,13 @@ function onReady(b: { setText: (s: string) => void }) {
    or a reload keeps it), and dropped then */
 const session = useSessionStore()
 const human = () => String(session.claims?.hum || '')
-watch(phase, (p) => {
-  if (p !== 'compose' && sentText.value) saveDraft(undefined, human(), MULTICAST_DRAFT_PLACE, sentText.value)
+const acked = computed(() => lines.value.length > 0 && lines.value.every((l) => l.state === 'sent'))
+/* one watcher, so the drop always wins: a dialog mounted after every copy is acked (the lazy chunk
+   behind an Omnibox send), or a phase change and the last ack in one flush, never keep the sent text */
+watch([phase, acked], ([p, done]) => {
+  if (done) clearDraft(undefined, human(), MULTICAST_DRAFT_PLACE)
+  else if (p !== 'compose' && sentText.value) saveDraft(undefined, human(), MULTICAST_DRAFT_PLACE, sentText.value)
 }, { flush: 'post', immediate: true })
-watch(() => lines.value.length > 0 && lines.value.every((l) => l.state === 'sent'), (acked) => {
-  if (acked) clearDraft(undefined, human(), MULTICAST_DRAFT_PLACE)
-})
 
 const groups = computed(() => {
   const by = new Map<string, McLine[]>()

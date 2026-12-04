@@ -24,7 +24,8 @@
 # @description      origin/master or on an origin review/* branch (not on
 # @description      origin/master, SPL-6642); one line each: key, title cut to
 # @description      80 chars, the last commit naming it or "none" (owner msg
-# @description      8389d2d8),
+# @description      8389d2d8); a wip epic is left out and counted on one
+# @description      "(N epic(s) left out)" line after the list (SPL-7285),
 # @description into one file under the spool root (REFLECTION_DIR), and queues
 # @description ONE lane (class refactor, kind specs_and_docs) whose brief,
 # @description rendered from features/dispatch/brief-reflection.tpl.md, carries
@@ -292,7 +293,9 @@ spl_reflection_review_msgs() {
 # wip issue that no live lane, no live ask and no commit message (subject or
 # body, on REFLECTION_REF or a review branch) since the cutoff names, lowest
 # key first. A key is named as a whole token, SPL-12 or
-# spl12 (a slug), never as the start of SPL-123.
+# spl12 (a slug), never as the start of SPL-123. A wip epic is never listed:
+# briefs file under spec epics and their child issues carry them (SPL-7285,
+# ruling c-001 d71a1645); one line after the list counts the epics left out.
 spl_reflection_stalled_judge() {
   python3 - "$1" "$2" <<'PY'
 import json, re, sys
@@ -301,6 +304,8 @@ w, cut = sys.argv[1], int(sys.argv[2])
 load = lambda n: json.load(open(f"{w}/{n}.json", encoding="utf-8"))
 iss = load("issues"); iss = iss.get("result", iss) if isinstance(iss, dict) else {}
 issues = [i for i in iss.get("issues") or [] if i.get("status", "wip") == "wip" and i.get("key")]
+epics = sum(1 for i in issues if i.get("kind") == "epic")
+issues = [i for i in issues if i.get("kind") != "epic"]
 lanes = [l for l in load("lanes").get("lanes") or [] if l.get("state", "live") == "live"]
 live = {"open", "acked", "queued", "placing", "needs_owner"}
 asks = [a for a in load("asks").get("asks") or [] if a.get("state") in live]
@@ -332,6 +337,8 @@ for i in sorted(issues, key=lambda i: num(i["key"])):
     n += 1
 if not n:
     print("(none)")
+if epics:
+    print(f"({epics} epic(s) left out)")
 PY
 }
 

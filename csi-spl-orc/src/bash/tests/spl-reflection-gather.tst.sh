@@ -75,6 +75,11 @@
 #      days old, still are. Red control: the review read emptied (master's
 #      judge, REFLECTION_REF only) lists the first. A failed review read is
 #      one "(not read" line and no issue line
+#  16d. section 7 leaves every wip epic out (SPL-7285, ruling c-001
+#      d71a1645): a wip epic with an open todo child and one whose only child
+#      is done are not listed and are counted on one "(2 epic(s) left out)"
+#      line; a plain wip issue is listed as before. Red control: the judge
+#      with its epic lines cut out (master's judge) lists all three
 #  17. the brief lists the night's live origin topics (SPL-5829): the
 #      topics of section 4 newest first, once each, without the backlog
 #      (cnf) topic, an archived one, one whose archive state is unread and a
@@ -462,6 +467,26 @@ grep -qxF -- '- SPL-21: on a review branch, 1 day (last commit none)' <<<"$got" 
 got="$(REFLECTION_REVIEW_FAIL=1 s7c "$FUNC")"
 [[ "$got" == "(not read: git log origin/review/* --not origin/master: fatal: a bad ref)" ]] &&
   pass "16c. a failed review branch read: one (not read line, no issue line" || fail "16c. review read failed: $got"
+
+# --- 16d. section 7 leaves every wip epic out (SPL-7285) ------------------------
+D16='{"issues":[{"key":"SPL-31","kind":"epic","status":"wip","title":"an epic, its todo child SPL-34 open"},{"key":"SPL-32","kind":"epic","status":"wip","title":"an epic, its only child SPL-35 done"},{"key":"SPL-33","kind":"issue","status":"wip","title":"a plain wip issue"}]}'
+s7d() { REFLECTION_REPO="$RV" D16="$D16" bash -c 'do_log() { :; }; source "$0"
+  spl_reflection_wip_read() { printf "%s\n" "$D16"; }
+  spl_reflection_lanes_read() { echo "{\"hub\":\"ok\",\"lanes\":[]}"; }
+  spl_reflection_asks_read() { echo "{\"hub\":\"ok\",\"asks\":[]}"; }
+  spl_reflection_stalled "$(date +%s)" "$1"' "$1" "$T/b16derr"; }
+got="$(s7d "$FUNC")"
+[[ "$got" == "- SPL-33: a plain wip issue (last commit none)
+(2 epic(s) left out)" ]] &&
+  pass "16d. a wip epic with an open child and one with only a done child are left out and counted; a plain wip issue is listed" ||
+  fail "16d. epics: $got"
+mkdir -p "$T/b16d" && cp "$(dirname "$FUNC")"/*.func.sh "$T/b16d/"
+grep -vE '^(epics = |issues = \[i for i in issues if|if epics:|    print\(f"\(\{epics\})' "$FUNC" >"$T/b16d/old.func.sh"
+got="$(s7d "$T/b16d/old.func.sh")"
+[[ "$got" == "- SPL-31: an epic, its todo child SPL-34 open (last commit none)
+- SPL-32: an epic, its only child SPL-35 done (last commit none)
+- SPL-33: a plain wip issue (last commit none)" ]] &&
+  pass "16d. red control: the judge without its epic lines (master's) lists all three" || fail "16d. red control: $got"
 
 # --- 17. the brief lists the live origin topics, never the backlog alone (SPL-5829)
 LIVE_OLD=44444444-0000-4000-8000-000000000004

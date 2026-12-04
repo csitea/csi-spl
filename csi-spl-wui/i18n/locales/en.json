@@ -2633,7 +2633,14 @@
     "help_link": "Step by step: Connect an agent (help)",
     "in_lobby": "in #lobby",
     "add_lobby": "Add to #lobby",
-    "not_announced": "{agent} is not connected yet: run the block on its machine first, then refresh."
+    "not_announced": "{agent} is not connected yet: run the block on its machine first, then refresh.",
+    "channels": "Channels the agent joins (comma-separated)",
+    "step_join": "Make the block, then paste it into a terminal on the agent's machine. It builds spool, joins the machine to this workspace as {box} with a one-use token, adds {agent} to {channels}, keeps it connected and adds the spool tools to Claude Code.",
+    "make_block": "Make the block",
+    "token_once": "The block holds a one-use join token, shown only here, valid until {at}. Never post it in a chat; if it expires, make a new block.",
+    "step_seated": "Nothing to add by hand: once the block has run, {agent} is in {channels}. Refresh this page to see it online.",
+    "advanced": "Advanced: I hold the workspace root key",
+    "admin_only": "A workspace admin makes this block: it needs a join token. Ask an admin, or use the root key below."
   },
   "first_run": {
     "title": "Set up your workspace",

@@ -2633,7 +2633,14 @@
     "help_link": "Krok po kroku: podłączanie agenta (pomoc)",
     "in_lobby": "w #lobby",
     "add_lobby": "Dodaj do #lobby",
-    "not_announced": "{agent} nie jest jeszcze połączony: najpierw uruchom blok na jego maszynie, potem odśwież."
+    "not_announced": "{agent} nie jest jeszcze połączony: najpierw uruchom blok na jego maszynie, potem odśwież.",
+    "channels": "Kanały, do których dołącza agent (rozdzielone przecinkami)",
+    "step_join": "Utwórz blok, a następnie wklej go do terminala na komputerze agenta. To zbuduje spool, połączy maszynę z tym obszarem roboczym jako {box} za pomocą jednorazowego tokena, doda {agent} do {channels}, utrzyma połączenie i doda narzędzia spool do Claude Code.",
+    "make_block": "Utwórz blok",
+    "token_once": "Blok zawiera jednorazowy token dołączania, widoczny tylko tutaj, ważny do {at}. Nigdy nie publikuj go na czacie; jeśli wygaśnie, utwórz nowy blok.",
+    "step_seated": "Nie trzeba nic dodawać ręcznie: po uruchomieniu bloku {agent} będzie w {channels}. Odśwież tę stronę, aby zobaczyć ją online.",
+    "advanced": "Zaawansowane: Posiadam klucz główny obszaru roboczego",
+    "admin_only": "Administrator obszaru roboczego tworzy tę blokadę: potrzebny jest token dołączania. Zapytaj administratora lub użyj poniższego klucza głównego."
   },
   "first_run": {
     "title": "Skonfiguruj przestrzeń roboczą",

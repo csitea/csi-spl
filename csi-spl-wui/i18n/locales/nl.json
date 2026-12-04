@@ -2633,7 +2633,14 @@
     "help_link": "Stap voor stap: een agent koppelen (help)",
     "in_lobby": "in de #lobby",
     "add_lobby": "Toevoegen aan #lobby",
-    "not_announced": "{agent} is nog niet verbonden: voer eerst het blok uit op zijn machine en vernieuw dan."
+    "not_announced": "{agent} is nog niet verbonden: voer eerst het blok uit op zijn machine en vernieuw dan.",
+    "channels": "Kanalen waaraan de agent deelneemt (gescheiden door komma's)",
+    "step_join": "Maak het codeblok aan en plak het vervolgens in een terminal op de machine van de agent. Het bouwt de spool, voegt de machine toe aan deze werkruimte als {box} met een eenmalig token, voegt {agent} toe aan {channels}, houdt de verbinding in stand en voegt de spooltools toe aan Claude Code.",
+    "make_block": "Maak het blok",
+    "token_once": "Dit blok bevat een eenmalig te gebruiken deelnametoken, dat alleen hier wordt weergegeven en geldig is tot {at}. Plaats dit token nooit in een chat; als het verloopt, maak dan een nieuw blok aan.",
+    "step_seated": "U hoeft niets handmatig toe te voegen: zodra het blok is uitgevoerd, bevindt {agent} zich in {channels}. Vernieuw deze pagina om het online te zien.",
+    "advanced": "Geavanceerd: Ik bezit de root-sleutel van de werkruimte",
+    "admin_only": "Een werkruimtebeheerder maakt dit blok aan: hiervoor is een deelnametoken nodig. Vraag een beheerder om hulp of gebruik de onderstaande root-sleutel."
   },
   "first_run": {
     "title": "Richt je werkruimte in",

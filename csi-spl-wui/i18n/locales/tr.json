@@ -2633,7 +2633,14 @@
     "help_link": "Adım adım: ajan bağlama (yardım)",
     "in_lobby": "#lobby'de",
     "add_lobby": "#lobby'ye ekle",
-    "not_announced": "{agent} henüz bağlı değil: önce bloğu onun makinesinde çalıştırın, sonra yenileyin."
+    "not_announced": "{agent} henüz bağlı değil: önce bloğu onun makinesinde çalıştırın, sonra yenileyin.",
+    "channels": "Temsilcinin katıldığı kanallar (virgülle ayrılmış)",
+    "step_join": "Bloğu oluşturun, ardından ajanın makinesindeki bir terminale yapıştırın. Bu işlem, spool'u derler, makineyi tek kullanımlık bir belirteçle {box} olarak bu çalışma alanına ekler, {agent} ajanını {channels} kanallarına ekler, bağlantıyı sürdürür ve spool araçlarını Claude Code'a ekler.",
+    "make_block": "Bloğu yapın",
+    "token_once": "Bu blok, yalnızca burada gösterilen ve {at} tarihine kadar geçerli olan tek kullanımlık bir katılma belirteci içerir. Bunu asla sohbette paylaşmayın; süresi dolarsa yeni bir blok oluşturun.",
+    "step_seated": "Elle eklenecek bir şey yok: blok çalıştırıldıktan sonra, {agent} {channels} kanalında olacaktır. Çevrimiçi olduğunu görmek için bu sayfayı yenileyin.",
+    "advanced": "Gelişmiş: Çalışma alanı kök anahtarını elimde tutuyorum",
+    "admin_only": "Bu bloğu bir çalışma alanı yöneticisi oluşturur: bir katılım belirteci gerektirir. Bir yöneticiye sorun veya aşağıdaki kök anahtarı kullanın."
   },
   "first_run": {
     "title": "Çalışma alanınızı kurun",

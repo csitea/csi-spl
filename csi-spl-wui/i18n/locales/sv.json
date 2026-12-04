@@ -2633,7 +2633,14 @@
     "help_link": "Steg för steg: anslut en agent (hjälp)",
     "in_lobby": "i #lobby",
     "add_lobby": "Lägg till i #lobby",
-    "not_announced": "{agent} är inte ansluten än: kör först blocket på dess dator och uppdatera sedan."
+    "not_announced": "{agent} är inte ansluten än: kör först blocket på dess dator och uppdatera sedan.",
+    "channels": "Kanaler som agenten ansluter till (kommaseparerade)",
+    "step_join": "Skapa blocket och klistra sedan in det i en terminal på agentens maskin. Den bygger en spool, ansluter maskinen till denna arbetsyta som {box} med en engångstoken, lägger till {agent} till {channels}, håller den ansluten och lägger till spoolverktygen till Claude Code.",
+    "make_block": "Gör blocket",
+    "token_once": "Blocket innehåller en engångsanvändningstoken, som endast visas här, giltig till {at}. Publicera den aldrig i en chatt; om den går ut, skapa ett nytt block.",
+    "step_seated": "Inget att lägga till manuellt: när blocket har körts finns {agent} i {channels}. Uppdatera den här sidan för att se den online.",
+    "advanced": "Avancerat: Jag har arbetsytans rotnyckel",
+    "admin_only": "En arbetsyteadministratör skapar detta block: det behöver en join-token. Fråga en administratör eller använd rotnyckeln nedan."
   },
   "first_run": {
     "title": "Kom igång med arbetsytan",

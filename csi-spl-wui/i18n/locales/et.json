@@ -2633,7 +2633,14 @@
     "help_link": "Samm-sammult: Agendi ühendamine (abi)",
     "in_lobby": "#lobby's",
     "add_lobby": "Lisa #lobby",
-    "not_announced": "{agent} pole veel ühendatud: käivita kõigepealt plokk tema masinas, siis värskenda."
+    "not_announced": "{agent} pole veel ühendatud: käivita kõigepealt plokk tema masinas, siis värskenda.",
+    "channels": "Kanalid, millega agent liitub (komaga eraldatud)",
+    "step_join": "Loo plokk ja kleebi see agendi masina terminali. See ehitab spooli, ühendab masina selle tööruumiga kui {box} ühekordselt kasutatava tokeniga, lisab {agent} kanalitesse {channels}, hoiab selle ühendatuna ja lisab spoolitööriistad Claude Code'ile.",
+    "make_block": "Tee plokk",
+    "token_once": "Plokil on ühekordselt kasutatav liitumistoken, mis on näidatud ainult siin ja kehtib kuni {at}. Ära kunagi postita seda vestlusse; kui see aegub, loo uus plokk.",
+    "step_seated": "Midagi käsitsi lisada pole: kui plokk on käivitatud, on {agent} kanalites {channels}. Värskenda seda lehte, et seda võrgus näha.",
+    "advanced": "Täpsemalt: Mul on tööruumi juurvõti",
+    "admin_only": "Selle ploki loob tööruumi administraator: see vajab liitumistokenit. Küsi administraatorilt või kasuta allolevat juurvõtit."
   },
   "first_run": {
     "title": "Seadista oma tööruum",

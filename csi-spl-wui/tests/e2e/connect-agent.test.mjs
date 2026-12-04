@@ -4,6 +4,10 @@
 // The mock tenant has seated agents, so the guide starts closed ("Connect
 // another agent"); editing the agent id rewrites every line; a bad id says so.
 //
+// Spec 073 4.10 (SPL-7289): an admin's guide makes a join-token block
+// bound to the typed box id and carrying the channels (default lobby); the
+// root-key block sits under a closed Advanced disclosure.
+//
 // Control: before W12 the Agents page has no [data-test=connect-agent].
 //
 // Run:
@@ -94,6 +98,26 @@ try {
     const open = await guide.evaluate((d) => d.open)
     ok('with agents seated the guide starts closed', rows > 0 && open === false, { rows, open })
     await p.click('[data-test=connect-agent-summary]')
+    /* spec 073 4.10: the admin's default path is the join block */
+    const chans = await p.$eval('[data-test=connect-agent-channels]', (el) => el.value).catch(() => null)
+    ok('the channels field defaults to lobby', chans === 'lobby', chans)
+    const adv = await p.$eval('[data-test=connect-agent-advanced]', (d) => d.open).catch(() => null)
+    ok('the root-key block is under a closed Advanced', adv === false, adv)
+    ok('no join block before Make the block', !(await p.$('[data-test=connect-agent-join-script]')))
+    await p.click('[data-test=connect-agent-make]')
+    const jsel = '[data-test=connect-agent-join-script] pre, [data-test=connect-agent-join-script] code'
+    await p.waitForSelector(jsel, { visible: true, timeout: 5000 }).catch(() => {})
+    const js = await p.$eval(jsel, (el) => el.textContent || '').catch(() => '')
+    ok('the join block joins as the typed box, token in the environment, no root key',
+      /SPOOL_JOIN_TOKEN='spj1\.mock\.[A-Za-z0-9_-]{43}' spool join --box "\$SPOOL_BOX_ID"/.test(js) && /SPOOL_BOX_ID='box-laptop'/.test(js) && !/hub-pin|root\.key|hostname/.test(js), js.slice(0, 160))
+    ok('it says the token is shown once', Boolean(await p.$('[data-test=connect-agent-token-once]')))
+    await setField(p, '[data-test=connect-agent-box]', 'box-other')
+    ok('editing the box drops the block (its token is bound to the old box)', !(await p.$('[data-test=connect-agent-join-script]')) && Boolean(await p.$('[data-test=connect-agent-make]')))
+    await setField(p, '[data-test=connect-agent-box]', 'box-laptop')
+    await setField(p, '[data-test=connect-agent-channels]', 'lobby, not a channel!')
+    ok('a bad channel list says so', Boolean(await p.$('[data-test=connect-agent-invalid]')))
+    await setField(p, '[data-test=connect-agent-channels]', 'lobby')
+    await p.click('[data-test=connect-agent-advanced] summary')
     await p.waitForSelector('[data-test=connect-agent-script]', { visible: true, timeout: 5000 }).catch(() => {})
     const s = await scriptText(p)
     /* the clone url is cnf env.wui.repo_clone_url; the e2e bundle bakes an example (wf 10) */

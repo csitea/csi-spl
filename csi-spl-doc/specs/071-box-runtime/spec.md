@@ -96,6 +96,19 @@ The next switch on any box runs through `cd csi-spl-iac && GO_VERSION=<X.Y.Z> GO
 - **The hub.** Cloud Run (`20`), not a box process.
 - **Another box.** Each box runs its own `do_spl_pool_ctl` from its own
   checkout, state dir and spool root.
+- **The home review scratch sweep** (`cd csi-spl-utl && ./run -a
+  do_sweep_home_review_scratch`, SPL-7105, SPL-7248, SPL-7288). By hand only,
+  as the home's user, a dry run unless `DRY_RUN=0`; no cron line and no sweep
+  step runs it. It keeps a dir that something outside it points into (`KEEP
+  host-of:<path>`): a linked worktree's `.git` file or an
+  `objects/info/alternates` line found under `HOME_SCRATCH_LINK_ROOTS`. That
+  list defaults to the scan roots plus `/tmp`, `/var/tmp`
+  (`HOME_SCRATCH_TMP_ROOTS`) and the lane worktree root (`SPL_WT_ROOT`); a
+  root that does not exist is skipped, and an explicit
+  `HOME_SCRATCH_LINK_ROOTS` wins. One `find -xdev` per root, with
+  `node_modules` and the objects fan-out and pack dirs pruned. The limit: git
+  keeps no back-pointer for alternates, so a borrower outside every link root
+  is still not seen, and its lender can be planned for removal.
 
 ## 4. `do_spl_pool_ctl` (lane A)
 

@@ -32,6 +32,11 @@
 #     kept (F4); a worktree whose admin dir is gone is planned when its files
 #     equal an origin commit, else kept (F5); MB counts an inode hard-linked
 #     from outside 0 times and one linked twice inside once (F6)
+#   - SPL-7288 (R7 N1 of SPL-7248): the link roots default to the scan roots
+#     plus the temp dirs and the lane worktree root: a lender whose borrower
+#     sits under a temp dir, or under the lane worktree root, outside the scan
+#     roots is KEEP host-of; an explicit HOME_SCRATCH_LINK_ROOTS still wins
+#     (the probe's narrow list plans the lender); a missing root is skipped
 #   - red controls: with each keep check cut from a copy of the script, the
 #     dir it guarded is planned (W6: the worktree removal fails half way)
 set -uo pipefail
@@ -105,6 +110,11 @@ echo x >>"$H/rv-brokenwt2/base"; rm -rf "$M/.git/worktrees/rv-brokenwt" "$M/.git
 clone "$H/rv-hl" review/a; head -c 4194304 /dev/urandom >"$H/rv-hl/.git/big1"; ln "$H/rv-hl/.git/big1" "$H/rv-hl/.git/big2"
 head -c 3145728 /dev/urandom >"$T/extbig"; ln "$T/extbig" "$H/rv-hl/.git/big3"
 ln -s "$H" "$T/homelink"
+# SPL-7288: borrowers outside the scan roots, under a temp dir and the lane worktree root
+# (--shared: no objects of their own, every object read through the alternates)
+mkdir -p "$T/systmp" "$T/wt"
+clone "$H/rev-lender-tmp" review/a; git clone -q --shared "$H/rev-lender-tmp" "$T/systmp/borrower" 2>/dev/null
+clone "$H/rev-lender-wt" review/a; git clone -q --shared "$H/rev-lender-wt" "$T/wt/lane-x" 2>/dev/null
 find "$H" -exec touch -h -d '3 days ago' {} +
 chmod 000 "$H/rv-unread/hidden"; chmod 555 "$H/review-ro/ro"
 touch "$H/rv-recent/base" "$H/rv-c100/.git/index" "$H/rv-c100/.git"
@@ -115,8 +125,9 @@ echo '{"hub":"down","lanes":[]}' >"$T/lanes-down.json"
 (cd "$H/tmp/rv-held2" && exec sleep 300) & hp2=$!
 sleep 0.3
 
+# the link-root default's temp dirs and lane worktree root are the sandbox's (never the box's /tmp)
 run() { env HOME_SCRATCH_SUDO=0 HOME_SCRATCH_REPO="$M" HOME_SCRATCH_ROOTS="$H $H/tmp $H/scratch" HOME_SCRATCH_LANES="${LANES:-$T/lanes.json}" \
-  SPOOL_ROOT="$T/spool" "$@" bash "${S:-$SCRIPT}" >"$T/out" 2>&1; }
+  HOME_SCRATCH_TMP_ROOTS="$T/systmp $T/nope" SPL_WT_ROOT="$T/wt" SPOOL_ROOT="$T/spool" "$@" bash "${S:-$SCRIPT}" >"$T/out" 2>&1; }
 has() { grep -qE -- "$1" "$T/out"; }
 
 run DRY_RUN=2; [[ $? == 2 ]] && has REFUSE && pass "1. a bad DRY_RUN is refused" || fail "1. DRY_RUN=2 ($(cat "$T/out"))"
@@ -144,10 +155,12 @@ for e in "unpushed [0-9a-f]{12} [0-9]+MB $H/rv-unpushed" "dirty [0-9]+MB $H/rv-d
   "git-symlink [0-9]+MB $H/rv-symgit" "loose-files [0-9]+MB $H/rv-box" "dirty [0-9]+MB $H/rv-box/dirty" "no-git [0-9]+MB $H/rv-box/logs" \
   "host-of:$H/rv-guest [0-9]+MB $H/review-host" "dirty [0-9]+MB $H/rv-guest" "host-of:$H/rv-borrower [0-9]+MB $H/rev-lender" \
   "host-of:$T/elsewhere-wt [0-9]+MB $H/review-host2" "unpushed [0-9a-f]{12} own-origin:tpl-gen [0-9]+MB $H/r7-sub2" \
-  "snapshot-differs [0-9]+MB $H/rv-snap-diff" "git-broken-differs [0-9]+MB $H/rv-brokenwt2"; do
+  "snapshot-differs [0-9]+MB $H/rv-snap-diff" "git-broken-differs [0-9]+MB $H/rv-brokenwt2" \
+  "host-of:$T/systmp/borrower [0-9]+MB $H/rev-lender-tmp" "host-of:$T/wt/lane-x [0-9]+MB $H/rev-lender-wt"; do
   has "KEEP $e$" && pass "3. KEEP ${e%% *}" || fail "3. KEEP $e ($(grep "${e##* }" "$T/out"))"
 done
 grep -v ' START ' "$T/out" | grep -E " $H/scratch( |$)" >/dev/null && fail "3. a root (~/scratch) got a line of its own" || pass "3. a root (~/scratch) is scanned, never a candidate itself"
+has " START .* link_roots=$T/wt $H $T/systmp age_h=" && pass "3. SPL-7288 link roots, shortest first: the lane worktree root, the scan roots (nested ones walked once), the temp dirs; a missing one skipped" || fail "3. link roots ($(grep START "$T/out"))"
 has " $H/go( |$)" && fail "3. a dir whose name is no scratch got a line" || pass "3. a dir whose name is no scratch gets no line"
 if [[ "$(id -u)" != 0 ]]; then
   has "KEEP unreadable [0-9]*MB $H/rv-unread$" && pass "3. KEEP unreadable (W3: a dir find cannot read)" || fail "3. unreadable ($(grep rv-unread "$T/out"))"
@@ -159,6 +172,10 @@ run; has "KEEP recent [0-9]+MB $H/rv-c100$" && fail "2. the dry run left a fresh
 
 run HOME_SCRATCH_NOGIT=1
 has "PLAN remove [0-9]+MB $H/rv-nogit kind=nogit proof=- wt=0$" && pass "4. HOME_SCRATCH_NOGIT=1 plans a dir with no git repo" || fail "4. nogit ($(grep rv-nogit "$T/out"))"
+# SPL-7288: an explicit HOME_SCRATCH_LINK_ROOTS wins over the default (c-014's probe: the borrower is not seen)
+run HOME_SCRATCH_LINK_ROOTS="$H"
+has "PLAN remove [0-9]+MB $H/rev-lender-tmp kind=git:1 proof=on-origin wt=0$" && has " START .* link_roots=$H age_h=" &&
+  pass "4. SPL-7288 an explicit HOME_SCRATCH_LINK_ROOTS wins: the home alone does not see the temp-dir borrower" || fail "4. link roots override ($(grep -E 'START|rev-lender-tmp' "$T/out"))"
 # W5: roots with a trailing slash, and under a symlinked ancestor, are canonical
 run HOME_SCRATCH_ROOTS="$H/ $H/scratch/"
 grep -v ' START ' "$T/out" | grep -E " $H/scratch( |$)" >/dev/null && fail "4. W5 a root with a trailing slash got a line" || pass "4. W5 a root with a trailing slash is never a candidate"
@@ -196,6 +213,9 @@ CTL_ENV="HOME_SCRATCH_ROOTS=$T/homelink/tmp" control w5-canonical 's/w="\$\(read
 control no-git 's/\[\[ "\$nogit" == 1 \]\] \|\| why="no-git"/true/' rv-nogit
 # SPL-7248: each new check cut; a keep check's dir is planned, a new proof's dir is kept as before
 control f2-links '/\[\[ -n "\$w" \]\] && \{ why="host-of:\$w"; return 0; \}/d' rev-lender
+# SPL-7288: the link-root default cut back to the scan roots (81ffc9aba): the lenders are planned
+control link-default-tmp 's/\$\(link_default\)/${root_list[*]}/' rev-lender-tmp
+control link-default-wt 's/ "\$wt"$//' rev-lender-wt
 control f2-admin 's/^      why="host-of:\$w"; return 0$/      :/' review-host2
 control f3-own-origin 's/if foreign_url "\$url"; then/if false; then/' r7-sub "KEEP unpushed [0-9a-f]{12}:tpl-gen [0-9]+MB $H/r7-sub$"
 control f4-snapshot 's/if ! g "\$r" rev-parse -q --verify HEAD/if false \&\& ! g "$r" rev-parse -q --verify HEAD/' rv-snap "KEEP dirty [0-9]+MB $H/rv-snap$"
@@ -215,12 +235,13 @@ gone=1; for d in rv-relwt review-ro scratch/rv-s1 rv-from-main rv-c100 rev-patch
 [[ "$(id -u)" != 0 && -e "$H/rv-unread/clean" ]] && gone=0
 (( gone )) && has "REMOVE [0-9]+MB $H/review-wt " && pass "6. the 19 planned dirs are removed" || fail "6. not removed ($(ls "$H" "$H/tmp"))"
 git -C "$H/rv-guest" status --porcelain >/dev/null 2>&1 && [[ -f "$H/rv-guest/untracked" ]] && pass "6. F2 the kept host's dirty worktree still reads" || fail "6. F2 rv-guest orphaned"
+git -C "$T/systmp/borrower" fsck --connectivity-only >/dev/null 2>&1 && git -C "$T/wt/lane-x" fsck --connectivity-only >/dev/null 2>&1 && pass "6. SPL-7288 the temp-dir and worktree-root borrowers still read their objects" || fail "6. SPL-7288 a borrower lost its objects"
 git -C "$H/rev-lender" status >/dev/null 2>&1 && pass "6. F2 the lender is still there" || fail "6. F2 rev-lender gone"
 for d in review-wt rv-relwt review-ro review-wtdel; do
   grep -qF "$H/$d" <<<"$(git -C "$M" worktree list --porcelain)" && fail "6. git still lists $d" || pass "6. git no longer lists $d (git worktree remove; W4 relative gitdir, W6 read-only ignored dir)"
 done
 for d in c060-a092-review rv-o123 rv-wrap rv-unread rv-symgit rv-unpushed rv-dirty rv-stash rv-locked rv-held c-501-review g502-rev rv-recent rv-nogit go \
-  rv-box rv-box/dirty rv-box/logs review-host rv-guest rev-lender review-host2 r7-sub2 rv-snap-diff rv-brokenwt2; do
+  rv-box rv-box/dirty rv-box/logs review-host rv-guest rev-lender review-host2 r7-sub2 rv-snap-diff rv-brokenwt2 rev-lender-tmp rev-lender-wt; do
   [[ -d "$H/$d" ]] || fail "6. kept dir $d was removed"
 done
 [[ -f "$H/rv-dirty/untracked" && -f "$H/rv-nogit/run.log" && -f "$H/rv-wrap/notes.md" ]] && pass "6. every kept dir is still there" || fail "6. a kept file is lost"

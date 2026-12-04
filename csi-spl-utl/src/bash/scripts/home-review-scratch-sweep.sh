@@ -22,7 +22,9 @@
 #   - cache: a name ending in -gocache or -gotmp is a Go cache: no git check;
 #   - host (SPL-7248 F2): nothing outside it points into it: no linked
 #     worktree's .git file and no objects/info/alternates line found under
-#     HOME_SCRATCH_LINK_ROOTS (one find per run), and no worktrees/<name>
+#     HOME_SCRATCH_LINK_ROOTS (one find per link root per run; by default
+#     the scan roots, /tmp, /var/tmp and the lane worktree root, SPL-7288; a
+#     borrower outside every link root is not seen), and no worktrees/<name>
 #     admin dir of a repo in it records a worktree that exists outside it;
 #     else KEEP host-of:<that worktree or borrowing repo>;
 #   - git: every git repo in it (a clone or a linked worktree) reads, is
@@ -65,7 +67,10 @@
 #   HOME_SCRATCH_NOGIT     1 also removes a dir that holds no git repo (0)
 #   HOME_SCRATCH_REPO      a checkout of the repo (default: the one holding this file)
 #   HOME_SCRATCH_LINK_ROOTS dirs searched for .git files and alternates that
-#                          point into a candidate (default: HOME_SCRATCH_ROOTS)
+#                          point into a candidate (default: HOME_SCRATCH_ROOTS,
+#                          HOME_SCRATCH_TMP_ROOTS and the lane worktree root
+#                          SPL_WT_ROOT; a missing one is skipped)
+#   HOME_SCRATCH_TMP_ROOTS the temp dirs of that default (/tmp /var/tmp)
 #   HOME_SCRATCH_SUDO      1 (default) | 0: read /proc with sudo -n
 #   HOME_SCRATCH_LANES     (tests) a file holding lane-map.sh --json output
 #   SPOOL_ROOT             its registry.tsv (default /var/spool-hub)
@@ -95,9 +100,26 @@ for w in "${root_words[@]}"; do
   [[ -n "${is_root[$w]:-}" ]] && continue
   is_root["$w"]=1; root_list+=("$w")
 done
+# link_default (SPL-7288, R7 N1 of SPL-7248): the scan roots plus the temp
+# dirs (HOME_SCRATCH_TMP_ROOTS) and the lane worktree root (SPL_WT_ROOT,
+# spl_run_paths: <main checkout>-wt), where a lane puts a clone that borrows
+# objects (--reference) or a linked worktree. Git keeps no back-pointer for
+# alternates: a borrower outside every link root is still not seen.
+link_default() {
+  local wt="" lib="$self_dir/../../../../csi-spl-orc/lib/bash/funcs/spl-run-paths.func.sh"
+  # shellcheck source=/dev/null
+  [[ -r "$lib" ]] && source "$lib" && spl_run_paths 2>/dev/null && wt="${SPL_WT_ROOT:-}"
+  printf '%s ' "${root_list[@]}" "${HOME_SCRATCH_TMP_ROOTS:-/tmp /var/tmp}" "$wt"
+}
+# link roots canonical, shortest first; one that does not exist, or sits
+# under another link root (its find already walks it), is skipped
 link_roots=()
-read -ra root_words <<<"${HOME_SCRATCH_LINK_ROOTS:-${root_list[*]}}"
-for w in "${root_words[@]}"; do [[ -d "$w" ]] && link_roots+=("$(readlink -f -- "$w")"); done
+read -ra root_words <<<"${HOME_SCRATCH_LINK_ROOTS:-$(link_default)}"
+while IFS= read -r w; do
+  for l in "${link_roots[@]}"; do [[ "$w" == "$l" || "$w" == "$l"/* || "$l" == / ]] && continue 2; done
+  link_roots+=("$w")
+done < <(for w in "${root_words[@]}"; do
+  [[ -d "$w" ]] && w="$(readlink -f -- "$w")" && printf '%d %s\n' "${#w}" "$w"; done | sort -n -k1,1 | cut -d' ' -f2-)
 # the default sits in its own quoted word: a } in {1,2} would end ${..:-..} early
 default_re='^(rv|rev|review|reviews|r7|r[0-9]{1,2}-[0-9]{2}|tmp-r7|tmp-review|scratch|mut|crc|[acgmoqu]-?[0-9]{3})([-._].*)?$'
 name_re="${HOME_SCRATCH_RE:-$default_re}"
@@ -294,8 +316,11 @@ load_links() {
         printf '%s\t%s\n' "$(realpath -m -- "$l")" "$from"
       done <"$f"
     fi
-  done < <( ((${#link_roots[@]})) && find "${link_roots[@]}" -xdev \( -path '*/objects/[0-9a-f][0-9a-f]' -o -path '*/objects/pack' \) -prune \
-    -o \( -name .git -type f -o -path '*/objects/info/alternates' -type f \) -print0 2>/dev/null | sort -zu) >"$links"
+  # one find per link root, -xdev; node_modules and an objects dir's fan-out
+  # and pack dirs pruned (not objects/ whole: objects/info/alternates is the target)
+  done < <(for d in "${link_roots[@]}"; do
+    find "$d" -xdev \( -name node_modules -o -path '*/objects/[0-9a-f][0-9a-f]' -o -path '*/objects/pack' \) -prune \
+      -o \( -name .git -type f -o -path '*/objects/info/alternates' -type f \) -print0 2>/dev/null; done | sort -zu) >"$links"
 }
 
 # host_why <path> [repo...] (F2): rc 0 and why=host-of:<path> when something
@@ -478,7 +503,7 @@ settle() {
 
 load_live || { lanes_ok=0; say "WARN the lane map is unread: every dir is kept"; }
 load_links
-say "START user=$me roots=${root_list[*]} age_h=$age_h nogit=$nogit dry_run=$dry"
+say "START user=$me roots=${root_list[*]} link_roots=${link_roots[*]} age_h=$age_h nogit=$nogit dry_run=$dry"
 for root in "${root_list[@]}"; do
   while IFS= read -r -d '' p; do
     [[ -n "${is_root[$p]:-}" ]] && continue  # a root (~/scratch under $HOME) is scanned, never removed whole

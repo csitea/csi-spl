@@ -523,8 +523,9 @@ func seedTenantAll(t *testing.T, pg *Postgres) crossSeed {
 	// yet (T002), so raw rows under inTenant.
 	if err := pg.inTenant(ctx, s.tenant, func(tx pgx.Tx) error {
 		var doc string
-		if err := tx.QueryRow(ctx, `INSERT INTO workspace_doc (tenant_id, title, rev) VALUES ($1, 'seed', 1) RETURNING id::text`,
-			s.tenant).Scan(&doc); err != nil {
+		ns := testDocNS(ctx, t, tx, s.tenant)
+		if err := tx.QueryRow(ctx, `INSERT INTO workspace_doc (tenant_id, namespace_id, title, rev) VALUES ($1, $2, 'seed', 1) RETURNING id::text`,
+			s.tenant, ns).Scan(&doc); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO workspace_doc_item (tenant_id, doc_id, parent_id, ord) VALUES ($1, $2, NULL, 1)`,
@@ -537,9 +538,9 @@ func seedTenantAll(t *testing.T, pg *Postgres) crossSeed {
 		}
 		// workspace_doc_node (rdb 0165, spec 120): the hidden root (1, 4) and
 		// the doc's node (2, 3). No store API yet, so raw rows.
-		if _, err := tx.Exec(ctx, `WITH r AS (INSERT INTO workspace_doc_node (tenant_id, lft, rgt, kind) VALUES ($1, 1, 4, 'root') RETURNING id)
-			INSERT INTO workspace_doc_node (tenant_id, lft, rgt, parent_id, parent_kind, kind, doc_id) SELECT $1, 2, 3, r.id, 'root', 'doc', $2::uuid FROM r`,
-			s.tenant, doc); err != nil {
+		if _, err := tx.Exec(ctx, `WITH r AS (INSERT INTO workspace_doc_node (tenant_id, namespace_id, lft, rgt, kind) VALUES ($1, $3, 1, 4, 'root') RETURNING id)
+			INSERT INTO workspace_doc_node (tenant_id, namespace_id, lft, rgt, parent_id, parent_kind, kind, doc_id) SELECT $1, $3, 2, 3, r.id, 'root', 'doc', $2::uuid FROM r`,
+			s.tenant, doc, ns); err != nil {
 			return err
 		}
 		// workspace_doc_acl (rdb 0192, spec 137 T021): one grant on the doc's

@@ -90,8 +90,8 @@ func TestWorkspaceDocNodesCreateAndList(t *testing.T) {
 	doc(plans, "roadmap")
 	// a document of an older hub: workspace_doc and its root item, no node
 	err := pg.inTenant(ctx, tid, func(tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `WITH d AS (INSERT INTO workspace_doc (tenant_id, title, rev) VALUES ($1, 'legacy', 1) RETURNING tenant_id, id)
-			INSERT INTO workspace_doc_item (tenant_id, doc_id, parent_id, ord) SELECT tenant_id, id, NULL, 1 FROM d`, tid)
+		_, err := tx.Exec(ctx, `WITH d AS (INSERT INTO workspace_doc (tenant_id, namespace_id, title, rev) VALUES ($1, $2, 'legacy', 1) RETURNING tenant_id, id)
+			INSERT INTO workspace_doc_item (tenant_id, doc_id, parent_id, ord) SELECT tenant_id, id, NULL, 1 FROM d`, tid, testDocNS(ctx, t, tx, tid))
 		return err
 	})
 	if err != nil {

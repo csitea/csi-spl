@@ -365,7 +365,14 @@ function select(key: string) {
 const { canDrop, moveRow } = useQtoTreeDrop({ client: () => props.client, active: () => props.active, folders, kids, revOf, rootOf, load, say, moved: (doc, rev) => emit('moved', doc, rev) })
 
 /* the row edit dialogs (useQtoTreeEdits): folder delete, document delete, rename; the menus below open them */
-const { dropping, deleting, deleteError, deletingTitle, renaming, renameTo, renameError, busy, removeFolder, removeDoc, rename } = useQtoTreeEdits({ client: () => props.client, docs: () => props.docs, folders, t, refresh: () => emit('refresh'), deleted: (doc) => emit('deleted', doc), renamed: (doc, title, rev) => emit('renamed', doc, title, rev) })
+/** a document's title as its row shows it: the list's head, else its folder node's (SPL-7249: the list is the 200 newest) */
+function titleOf(doc: string): string {
+  const listed = props.docs.find((d) => d.id === doc)
+  if (listed) return listed.title
+  for (const list of Object.values(nodesAt.value)) for (const n of list) if (n.doc === doc) return n.title
+  return ''
+}
+const { dropping, deleting, deleteError, deletingTitle, renaming, renameTo, renameError, busy, askRename, removeFolder, removeDoc, rename } = useQtoTreeEdits({ client: () => props.client, titleOf, listed: (doc) => props.docs.some((d) => d.id === doc), folders, t, refresh: () => emit('refresh'), deleted: (doc) => emit('deleted', doc), renamed: (doc, title, rev) => emit('renamed', doc, title, rev) })
 
 /* each row kind's menu (UiPointMenu, the WUI's one menu at a point) */
 type MenuKind = 'doc' | 'folder' | 'section' | 'root'
@@ -447,11 +454,8 @@ async function choose(id: string) {
   else if (id === 'open') select(m.key)
   else if (id === 'edit' && drilling.value) emit('open', doc, '')
   else if (id === 'edit') select(docKey(doc))
-  else if (id === 'rename') {
-    renameTo.value = props.docs.find((d) => d.id === doc)?.title || ''
-    renameError.value = ''
-    renaming.value = m.key
-  } else if (id === 'copy_link') await copied(docHref(doc, item), 'ws_doctree.doc_menu.link_copied')
+  else if (id === 'rename') askRename(m.key, titleOf(doc))
+  else if (id === 'copy_link') await copied(docHref(doc, item), 'ws_doctree.doc_menu.link_copied')
   else if (id === 'copy_text' || id === 'copy_md') await copyDoc(doc, id)
   else if (id === 'new_tab') window.open(docHref(doc, item), '_blank', 'noopener')
   else if (id === 'delete') {
@@ -466,11 +470,8 @@ async function chooseFolder(id: string, node: string) {
     folder.value = node
     if (id === 'new_doc') emit('newDoc')
     else folderOpen.value = true
-  } else if (id === 'rename') {
-    renameTo.value = folderOf.value[node]?.name || ''
-    renameError.value = ''
-    renaming.value = folderKey(node)
-  } else if (id === 'copy_path') await copied(folderPath(node), 'ws_doctree.folder_menu.path_copied')
+  } else if (id === 'rename') askRename(folderKey(node), folderOf.value[node]?.name || '')
+  else if (id === 'copy_path') await copied(folderPath(node), 'ws_doctree.folder_menu.path_copied')
   else if (id === 'delete') {
     deleteError.value = ''
     dropping.value = { node, name: folderOf.value[node]?.name || '' }

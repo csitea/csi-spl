@@ -12,7 +12,9 @@ SRC_DIR  the sources one tick read, each file optional:
          alerts.json  `spool topics --channel alerts --json`: {"topics": [
                       {"task_id", "subject", "last_ts"}]}; a recovery notice
                       (ALERT_ISSUE_IGNORE_RX, default RECOVERY) and the
-                      tick's own fresh-topic post (OWN_POST) are skipped
+                      tick's own fresh-topic post (OWN_POST) and a post
+                      whose subject opens with an issue key (ISSUE_POST)
+                      are skipped
          opener/<task_id>.ndjson  `spool hub-tail --task <id> --json` of
                       each topic `topics` printed: a topic is an alert only
                       when its opening post (the one whose first line is the
@@ -79,6 +81,11 @@ RECOVERY = r"\b(back after|is back|recovered|cleared|resolved)\b"
 # archived (SPL-6720) is no alert either, whatever ALERT_ISSUE_IGNORE_RX says
 OWN_POST = re.compile(r"^alert investigation [A-Z]+-\d+: ", re.I)
 MEMBER = re.compile(r"^HUM-")
+# a post about an issue ("SPL-6707: ...", a dispatcher's relink, SPL-7218) is
+# no alert either: a real alert subject never opens with an issue key; the
+# key may be bold, alone or with the subject ("**SPL-6707**: ...",
+# "**SPL-6707:** ...", "**SPL-6707: ...**")
+ISSUE_POST = re.compile(r"^\**[A-Z]+-\d+\**:\** ")
 GCP_ENV = re.compile(r"^== (\S+) \((\S+)\)$")
 GCP_ROW = re.compile(
     r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}Z) \.\. \S+\s+(.+?)\s+peak=\S+\s*(.*)$"
@@ -161,7 +168,7 @@ def alerts_topics(raw, src_dir=None):
     skip = re.compile(os.environ.get("ALERT_ISSUE_IGNORE_RX") or RECOVERY, re.I)
     for t in page.get("topics") or []:
         subj = t.get("subject") or ""
-        if skip.search(subj) or OWN_POST.search(subj):
+        if skip.search(subj) or OWN_POST.search(subj) or ISSUE_POST.search(subj):
             continue
         a = {
             "src": "alerts",

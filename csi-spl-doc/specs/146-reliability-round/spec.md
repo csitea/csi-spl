@@ -114,7 +114,9 @@ of `ALERT_ISSUE_GCP_ENVS` runs by its own project key (SPL-5164):
   mount + blocks or inodes, a GCP incident env + policy. The WARN and the
   CRITICAL of one mount are one fingerprint. A filed issue's title ends
   `[fp:<8 hex>]`. A recovery notice ("back after", "recovered", "cleared",
-  `ALERT_ISSUE_IGNORE_RX`) is not an alert and files nothing.
+  `ALERT_ISSUE_IGNORE_RX`) is not an alert and files nothing; nor is a post
+  whose subject opens with an issue key (`SPL-6707: ...`, optionally bold), a
+  dispatcher's relink and never an alert (SPL-7218).
 - **Only an agent's post is an alert** (SPL-7365): the topics page carries
   no sender, so the tick reads each fresh #alerts topic with `spool hub-tail`
   (at most `ALERT_ISSUE_OPENER_MAX`, 20, a tick) and the fold finds its

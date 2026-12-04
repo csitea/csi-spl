@@ -445,6 +445,26 @@ openers "$F"
 plan13="$(ALERT_ISSUE_IGNORE_RX='^never$' python3 "$PROJ_ROOT/src/bash/scripts/alert-issue-fold.py" plan "$F" "$F/none.json" "$NOW" "$F/issues.json")"
 [[ "$(jq '.actions | length' <<<"$plan13")" == 0 ]] && pass "13. the fold skips the tick's own 'Alert investigation <KEY>:' post, ALERT_ISSUE_IGNORE_RX set or not" ||
   fail "13. fold: $(jq -c '.actions' <<<"$plan13")"
+# a post whose subject opens with an issue key (a dispatcher's relink, SPL-7218) files nothing; a real alert still files
+jq -n '{topics: [{task_id: "a6e8bf7d-0000-4aaa-8bbb-000000000001", last_ts: "2026-11-02T11:59:00Z", subject: "SPL-6707: prd hub 5xx alert (11-28), triage"},
+  {task_id: "a6e8bf7d-0000-4aaa-8bbb-000000000002", last_ts: "2026-11-02T11:59:00Z", subject: "**SPL-6707: prd hub 5xx alert, triage**"},
+  {task_id: "a6e8bf7d-0000-4aaa-8bbb-000000000004", last_ts: "2026-11-02T11:59:00Z", subject: "**SPL-6707**: prd hub 5xx alert, triage"},
+  {task_id: "a6e8bf7d-0000-4aaa-8bbb-000000000005", last_ts: "2026-11-02T11:59:00Z", subject: "**SPL-6707:** prd hub 5xx alert, triage"}]}' >"$F/alerts.json"
+openers "$F"
+plan13="$(python3 "$PROJ_ROOT/src/bash/scripts/alert-issue-fold.py" plan "$F" "$F/none.json" "$NOW" "$F/issues.json")"
+[[ "$(jq '.actions | length' <<<"$plan13")" == 0 ]] && pass "13. the fold skips an #alerts post whose subject opens with an issue key (SPL-7218)" ||
+  fail "13. issue-key subject: $(jq -c '.actions' <<<"$plan13")"
+jq -n '{topics: [{task_id: "a6e8bf7d-0000-4aaa-8bbb-000000000003", last_ts: "2026-11-02T11:59:00Z", subject: "**ALERT** spool queue on sat: 40 asks wait longer than 30 min"}]}' >"$F/alerts.json"
+openers "$F"
+plan13="$(python3 "$PROJ_ROOT/src/bash/scripts/alert-issue-fold.py" plan "$F" "$F/none.json" "$NOW" "$F/issues.json")"
+[[ "$(jq '[.actions[] | select(.op == "file")] | length' <<<"$plan13")" == 1 ]] && pass "13. the control: a real alert subject still files" ||
+  fail "13. real alert: $(jq -c '.actions' <<<"$plan13")"
+# the key mid-subject is no relink: "**ALERT** SPL-n: ..." still files
+jq -n '{topics: [{task_id: "a6e8bf7d-0000-4aaa-8bbb-000000000006", last_ts: "2026-11-02T11:59:00Z", subject: "**ALERT** SPL-6707: prd hub 5xx rate over 5% for 10 min"}]}' >"$F/alerts.json"
+openers "$F"
+plan13="$(python3 "$PROJ_ROOT/src/bash/scripts/alert-issue-fold.py" plan "$F" "$F/none.json" "$NOW" "$F/issues.json")"
+[[ "$(jq '[.actions[] | select(.op == "file")] | length' <<<"$plan13")" == 1 ]] && pass "13. a key mid-subject ('**ALERT** SPL-n: ...') is no relink: it still files" ||
+  fail "13. mid-subject key: $(jq -c '.actions' <<<"$plan13")"
 
 # 9: the asks tick hook
 hook() {

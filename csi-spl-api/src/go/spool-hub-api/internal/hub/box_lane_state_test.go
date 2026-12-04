@@ -13,7 +13,7 @@ import (
 	"github.com/csitea/csi-spl/spool-hub-api/internal/store"
 )
 
-// Spec 179 3.4 (SPL-7196, rdb 0350; owner HUM-10, t1 8ed88c16: "queued and
+// Spec 179 3.4 (SPL-7196, rdb 0354; owner HUM-10, t1 8ed88c16: "queued and
 // paused are different statuses"): the topic's Pause moves its lanes to the
 // state paused, in the operator workspace where the fleet's lanes are, also
 // for a topic of a customer workspace; a box's live re-put keeps paused; the

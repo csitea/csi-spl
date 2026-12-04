@@ -1,4 +1,4 @@
--- 0350_fleet_lanes_paused.sql - a lane whose topic is paused has its own
+-- 0354_fleet_lanes_paused.sql - a lane whose topic is paused has its own
 -- state, paused (spec 179 section 3.4; SPL-7196, owner HUM-10, t1 8ed88c16:
 -- "the status should be paused / on-hold", "queued and paused are different
 -- statuses"). Forward-only.

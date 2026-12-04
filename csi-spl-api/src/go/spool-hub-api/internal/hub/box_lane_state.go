@@ -6,7 +6,7 @@ import (
 	"github.com/csitea/csi-spl/spool-hub-api/internal/store"
 )
 
-// The paused lane state (spec 179 3.4, rdb 0350, SPL-7196; owner HUM-10,
+// The paused lane state (spec 179 3.4, rdb 0354, SPL-7196; owner HUM-10,
 // t1 8ed88c16: "the status should be paused / on-hold", "queued and paused
 // are different statuses"). The hub writes it, never a box: a box puts live
 // or done (store.CheckFleetLane), and
@@ -38,7 +38,7 @@ func (s *Server) lanePutState(ctx context.Context, tenant string, l store.FleetL
 }
 
 // laneListKeeps: a list asking state keeps a row in got. live means open
-// (a box before rdb 0350 asks live for "not done"), "" every row.
+// (a box before rdb 0354 asks live for "not done"), "" every row.
 func laneListKeeps(state, got string) bool {
 	switch state {
 	case "":

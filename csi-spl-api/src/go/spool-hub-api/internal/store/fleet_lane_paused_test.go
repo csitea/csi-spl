@@ -7,12 +7,12 @@ import (
 	"time"
 )
 
-// Spec 179 3.4 (rdb 0350, SPL-7196): PauseTopicLanes moves the topic's live
+// Spec 179 3.4 (rdb 0354, SPL-7196): PauseTopicLanes moves the topic's live
 // lanes of one workspace to paused and back, matching the topic in any case;
 // a done row, another topic's row and another workspace's row stay as they
 // are; updated_at stays the box's last write; a repeat moves nothing. A box
-// may never write paused itself (CheckFleetLane). On Postgres the rdb 0350
-// CHECK takes the state. RED CONTROL: drop 'paused' from the 0350 CHECK ->
+// may never write paused itself (CheckFleetLane). On Postgres the rdb 0354
+// CHECK takes the state. RED CONTROL: drop 'paused' from the 0354 CHECK ->
 // the Postgres run fails the pause with a check violation.
 func TestPauseTopicLanes(t *testing.T) {
 	ctx := context.Background()

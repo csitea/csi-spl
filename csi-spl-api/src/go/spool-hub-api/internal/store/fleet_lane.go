@@ -29,13 +29,13 @@ type FleetLane struct {
 	IssueKey string // the lane's own issue (rdb 0221, spec 153 3.4), never "" (rdb 0264); LaneUnknown on an old row
 	// OriginIssue is the issue the lane came from, "" for none (rdb 0253, spec 153 3.12)
 	OriginIssue string
-	State       string // live | paused | done (paused: the hub's, rdb 0350)
+	State       string // live | paused | done (paused: the hub's, rdb 0354)
 	WriterBox   string // the box that last wrote it (from the authenticated hello)
 	UpdatedAt   time.Time
 	Age         time.Duration
 }
 
-// The lane states (rdb 0096, 0350). A box writes live or done; the hub
+// The lane states (rdb 0096, 0354). A box writes live or done; the hub
 // stores paused while the lane's topic is paused (spec 179 3.4): its Pause
 // moves the topic's live rows to paused, its Resume moves them back, and a
 // box's live put on a paused topic stores paused. A paused lane is open: it

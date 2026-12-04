@@ -114,7 +114,9 @@ of `ALERT_ISSUE_GCP_ENVS` runs by its own project key (SPL-5164):
   mount + blocks or inodes, a GCP incident env + policy. The WARN and the
   CRITICAL of one mount are one fingerprint. A filed issue's title ends
   `[fp:<8 hex>]`. A recovery notice ("back after", "recovered", "cleared",
-  `ALERT_ISSUE_IGNORE_RX`) is not an alert and files nothing.
+  `ALERT_ISSUE_IGNORE_RX`) is not an alert and files nothing; nor is a post
+  whose subject opens with an issue key (`SPL-6707: ...`, optionally bold), a
+  dispatcher's relink and never an alert (SPL-7218).
 - **Open issue**: one comment with the count; no lane.
 - **No issue**: filed prio 1 (`todo`, epic SPL-2364, this spec), then ONE
   read-only investigator lane: `do_spl_ask_put` + `do_spl_spawn_enqueue

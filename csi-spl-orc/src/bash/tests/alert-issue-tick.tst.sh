@@ -418,6 +418,16 @@ jq -n '{topics: [{task_id: "1886f34f-96c8-49e4-ac70-96c850d91131", last_ts: "202
 plan13="$(ALERT_ISSUE_IGNORE_RX='^never$' python3 "$PROJ_ROOT/src/bash/scripts/alert-issue-fold.py" plan "$F" "$F/none.json" "$NOW" "$F/issues.json")"
 [[ "$(jq '.actions | length' <<<"$plan13")" == 0 ]] && pass "13. the fold skips the tick's own 'Alert investigation <KEY>:' post, ALERT_ISSUE_IGNORE_RX set or not" ||
   fail "13. fold: $(jq -c '.actions' <<<"$plan13")"
+# a post whose subject opens with an issue key (a dispatcher's relink, SPL-7218) files nothing; a real alert still files
+jq -n '{topics: [{task_id: "a6e8bf7d-0000-4aaa-8bbb-000000000001", last_ts: "2026-11-02T11:59:00Z", subject: "SPL-6707: prd hub 5xx alert (11-28), triage"},
+  {task_id: "a6e8bf7d-0000-4aaa-8bbb-000000000002", last_ts: "2026-11-02T11:59:00Z", subject: "**SPL-6707: prd hub 5xx alert, triage**"}]}' >"$F/alerts.json"
+plan13="$(python3 "$PROJ_ROOT/src/bash/scripts/alert-issue-fold.py" plan "$F" "$F/none.json" "$NOW" "$F/issues.json")"
+[[ "$(jq '.actions | length' <<<"$plan13")" == 0 ]] && pass "13. the fold skips an #alerts post whose subject opens with an issue key (SPL-7218)" ||
+  fail "13. issue-key subject: $(jq -c '.actions' <<<"$plan13")"
+jq -n '{topics: [{task_id: "a6e8bf7d-0000-4aaa-8bbb-000000000003", last_ts: "2026-11-02T11:59:00Z", subject: "**ALERT** spool queue on sat: 40 asks wait longer than 30 min"}]}' >"$F/alerts.json"
+plan13="$(python3 "$PROJ_ROOT/src/bash/scripts/alert-issue-fold.py" plan "$F" "$F/none.json" "$NOW" "$F/issues.json")"
+[[ "$(jq '[.actions[] | select(.op == "file")] | length' <<<"$plan13")" == 1 ]] && pass "13. the control: a real alert subject still files" ||
+  fail "13. real alert: $(jq -c '.actions' <<<"$plan13")"
 
 # 9: the asks tick hook
 hook() {

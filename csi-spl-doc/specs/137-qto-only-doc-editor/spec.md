@@ -289,6 +289,8 @@ The Qto nested set tree (`workspace_doc_node`) becomes the file system for the e
         └── q4-deliverables
 ```
 
+The explorer draws a document from its folder node when the hub's list (the 200 most recently changed, `docTreeListMax`) leaves it out; its heading rows hang from the root its subtree read implies (the one parent that read does not hold), so an older document expands like a listed one, with no extra hub read (SPL-7286).
+
 ### 4.2 Tenant segregation via Row-Level Security (RLS)
 
 The owner requires *"proper tenant segregation"* (msg 0e9d17b5). The multi-tenant architecture must guarantee that:

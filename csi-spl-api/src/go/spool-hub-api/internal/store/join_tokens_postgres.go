@@ -13,12 +13,14 @@ import (
 
 // joinRowCols is the select list scanJoinToken reads.
 const joinRowCols = `token_hash, tenant_id, created_by, COALESCE(for_human, ''), label, COALESCE(box_id, ''),
-	created_at, expires_at, consumed_at, COALESCE(consumed_box, ''), revoked_at`
+	created_at, expires_at, consumed_at, COALESCE(consumed_box, ''), revoked_at,
+	COALESCE(agent_id, ''), channels`
 
 func scanJoinToken(row pgx.Row) (JoinToken, error) {
 	var t JoinToken
 	err := row.Scan(&t.Hash, &t.TenantID, &t.CreatedBy, &t.ForHuman, &t.Label, &t.BoxID,
-		&t.CreatedAt, &t.ExpiresAt, &t.ConsumedAt, &t.ConsumedBox, &t.RevokedAt)
+		&t.CreatedAt, &t.ExpiresAt, &t.ConsumedAt, &t.ConsumedBox, &t.RevokedAt,
+		&t.AgentID, &t.Channels)
 	return t, err
 }
 
@@ -32,9 +34,10 @@ func nullable(v string) any {
 
 func (s *Postgres) CreateJoinToken(ctx context.Context, t JoinToken) error {
 	_, err := s.execTenant(ctx, t.TenantID, `INSERT INTO agent_join_tokens
-		(token_hash, tenant_id, created_by, for_human, label, box_id, created_at, expires_at)
-		VALUES ($1, $2, $3, $4, $5, $6, COALESCE($7, now()), $8)`,
-		t.Hash, t.TenantID, t.CreatedBy, nullable(t.ForHuman), t.Label, nullable(t.BoxID), timeOrNil(t.CreatedAt), t.ExpiresAt)
+		(token_hash, tenant_id, created_by, for_human, label, box_id, created_at, expires_at, agent_id, channels)
+		VALUES ($1, $2, $3, $4, $5, $6, COALESCE($7, now()), $8, $9, $10)`,
+		t.Hash, t.TenantID, t.CreatedBy, nullable(t.ForHuman), t.Label, nullable(t.BoxID), timeOrNil(t.CreatedAt), t.ExpiresAt,
+		nullable(t.AgentID), nonNilStrings(t.Channels))
 	if isUniqueViolation(err) {
 		return ErrConflict
 	}

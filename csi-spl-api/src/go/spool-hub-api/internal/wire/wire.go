@@ -1254,6 +1254,17 @@ type JoinRequest struct {
 	BoxX25519 string `json:"box_x25519,omitempty"`
 }
 
+// JoinAnswer is the 200 of POST /v1/pins/join. AgentID and Channels are the
+// seat the token carried (spec 073 4.10): the channels that agent on this box
+// was added to; empty when the token named none.
+type JoinAnswer struct {
+	Tenant   string   `json:"tenant"`
+	BoxID    string   `json:"box_id"`
+	PubKey   string   `json:"pubkey"`
+	AgentID  string   `json:"agent_id,omitempty"`
+	Channels []string `json:"channels"`
+}
+
 // PinRequest is the body of POST /v1/pins.
 type PinRequest struct {
 	BoxID  string `json:"box_id"`

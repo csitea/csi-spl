@@ -330,6 +330,46 @@ After this change:
   `spool mcp --as`, no legacy agent id). The README's "On another machine"
   paragraph is not this guide and is not edited.
 
+### 4.10 The token seats the agent in its channels (SPL-7289)
+
+Owner, HUM-10, csitea #laskut `e2ee43a7`, msg `852a4473` (2026-12-04): "we
+must improve the join proces to add in the onliners the addition of the
+weorkspace and the channels". A box joined with the Connect-an-agent block,
+but its agent heard no channel until a person pressed **Add to #lobby**, and
+the box id came from the machine's hostname while the token was bound to a
+name the admin typed, so one machine had two box names.
+
+Design: **the join token carries the seat**. Nothing new is on the box.
+
+- The mint body takes two more optional fields: `agent_id` (an agent id,
+  spec 061) and `channels` (up to 20 channel ids). `channels` needs
+  `agent_id` and a bound `box_id`. Each channel must be one the minting
+  member may add an agent to, by the same rules as
+  `POST /v1/channels/{channel}/agents`: `channels.edit`, the channel's read
+  door, and the owner or open-invite rule. A refusal is 400
+  `join_token_channel` naming the channel; nothing is minted.
+- They are stored on the token row (rdb `0355`: `agent_id`,
+  `channels text[]`). They are not secret and appear in the token list.
+- On a redeem that seats the box, the hub adds `agent_id` on the redeemed box
+  to each stored channel, as **Add to #lobby** does (`InviteChannelAgent`,
+  origin `invite`), then sends the box the channels' earlier posts. The agent
+  need not have announced yet: the admin bound the box and the agent at mint,
+  so the roster check of the manual route is not needed. A channel deleted
+  since the mint is skipped and logged; the seat stands. The redeem answer
+  lists the channels the agent was added to, and `spool join` prints them.
+- **One box name**: the Connect-an-agent panel mints the token bound to the
+  box id the admin typed, and the generated block writes that same id to
+  `SPOOL_BOX_ID`. The block never derives a box id from the hostname.
+- **No extra secret in the block, no admin key on the box**: the only secret
+  is the one-use join token, passed in the environment (never argv). The
+  root-key block stays, under a closed "Advanced: I hold the tenant root key"
+  disclosure (4.9).
+- The admin picks the channels in the panel; the default is `#lobby`.
+
+Not built here (a follow-up, the "Add a box" installer of post `433d9fc5`):
+a release binary instead of the Go build, a dedicated-box enrol
+(`box_mode_shared`), a boot unit for `hub-run`, desk seats.
+
 ## 5. Requirements
 
 - **FR-001** A member with `agents.join` (the `admin` role only, section 4.7)
@@ -356,6 +396,10 @@ After this change:
 - **FR-008** Ending the `for_human` membership (removal, or `access_until` at
   or before now, section 4.8) revokes that human's open tokens and the seats
   they created. A null `for_human` is not revoked by membership end. *Planned.*
+- **FR-010** A join token minted with `agent_id` and `channels` adds that
+  agent on the redeemed box to those channels in the same redeem; the
+  Connect-an-agent block binds the box id the admin typed (4.10).
+  *Implemented* (SPL-7289).
 - **FR-009** The connect guide's open steps are the join line. The root-key
   line is only inside Advanced (section 4.9). *Planned.*
 
@@ -390,6 +434,7 @@ After this change:
 | AC10 | hub test: a `biz_owner` session (holds `keys.manage`, lacks `agents.join`) gets 403 on mint, list, revoke-token and `DELETE /v1/tenant/agents/pins/{box_id}`; an `admin` session is allowed; root-key `DELETE /v1/pins/{box_id}` still succeeds | FR-001, FR-004, 4.7 |
 | AC11 | hub postgres test: `RemoveMember` of `for_human` revokes the open token and the seated pin (`reason = membership-end`) and closes that box; a `PATCH` that sets `access_until` in the past does the same; the sweeper does it when `access_until` passes with no further write; a token with `for_human` null is untouched; another member's seat stays. Extending `access_until` afterwards does not restore the seat | FR-008 |
 | AC12 | `checkLimits`: `5m` and `24h` pass; `4m59s` and `24h1s` and a non-duration refuse startup. Unset variable loads `1h` | FR-002, 4.1 |
+| AC14 | hub test (memory and postgres): mint with `agent_id` + `channels: [lobby]`, redeem, the agent is a member of `#lobby` on that box with no other call; a channel the minter may not add to is 400 `join_token_channel`; `channels` without `agent_id` or `box_id` is 400 | FR-010 |
 | AC13 | WUI: the open connect-guide steps contain `spool join` and do not contain `root.key`; the Advanced disclosure contains the root-key line and is closed. Help walk-through matches, and `help-sync` plus `help-connect-agent.tst.sh` stay green | FR-009 |
 
 ## 8. Owner decisions
@@ -424,6 +469,7 @@ message; the decision is what is built.
 | version | change | by |
 |---|---|---|
 | v0.1 | first draft from 072 A5 / 037 T005: token shape, store, API, CLI, WUI, requirements, acceptance, Q1-Q4 | c-179 |
+| v0.3 | 4.10: the token seats the agent in its channels; one box name (SPL-7289) | c-833 |
 | v0.2 | Q1-Q4 decided (msg `b30cc1ef`): `agents.join` admin only; cnf TTL `5m`..`24h` default `1h`; membership-end revoke; connect guide Advanced only | g-242 |
 
-<!-- version: 0.2.0 · updated: 2026-10-04 · last-edit: 2026-10-04T18:16:38Z -->
+<!-- version: 0.3.0 · updated: 2026-12-05 · last-edit: 2026-12-05T01:30:00Z -->

@@ -218,3 +218,19 @@ func pinB64(dir, box string) string {
 	}
 	return base64.StdEncoding.EncodeToString(pub)
 }
+
+// Spec 073 4.10: the channels the token seated the agent in come back from
+// the hub and reach JoinResult, so spool join can print them. n = 1.
+// CONTROL: an older hub's answer with no seat is still a join, with none.
+func TestJoinAnswersTheSeat(t *testing.T) {
+	h := newJoinHubStub(t, http.StatusOK, `{"tenant":"t1","box_id":"box-s","agent_id":"c-031","channels":["lobby","ops"]}`)
+	res, err := Join(testkit.NewConfig(t), JoinArgs{HubURL: h.srv.URL, Token: "spj1.t1." + joinSecret, Box: "box-s", WorkspaceBase: joinBase(t, "t1")})
+	if err != nil || res.Agent != "c-031" || strings.Join(res.Channels, ",") != "lobby,ops" {
+		t.Fatalf("join: %+v %v, want c-031 in lobby,ops", res, err)
+	}
+	old := newJoinHubStub(t, http.StatusOK, `{"tenant":"t1","box_id":"box-o"}`)
+	res, err = Join(testkit.NewConfig(t), JoinArgs{HubURL: old.srv.URL, Token: "spj1.t1." + joinSecret, Box: "box-o", WorkspaceBase: joinBase(t, "t1")})
+	if err != nil || res.Agent != "" || len(res.Channels) != 0 {
+		t.Fatalf("CONTROL: an older hub: %+v %v", res, err)
+	}
+}

@@ -165,6 +165,9 @@ type joinMintBody struct {
 	Label    string `json:"label"`
 	BoxID    string `json:"box_id"`
 	ForHuman string `json:"for_human"`
+	// AgentID and Channels: the seat the redeem makes (spec 073 4.10).
+	AgentID  string   `json:"agent_id"`
+	Channels []string `json:"channels"`
 }
 
 type joinTokenJSON struct {
@@ -177,6 +180,8 @@ type joinTokenJSON struct {
 	ExpiresAt   time.Time `json:"expires_at"`
 	State       string    `json:"state"`
 	ConsumedBox string    `json:"consumed_box,omitempty"`
+	AgentID     string    `json:"agent_id,omitempty"`
+	Channels    []string  `json:"channels,omitempty"`
 }
 
 // POST /v1/tenant/agents/join-tokens {label?, box_id?, for_human?}
@@ -194,7 +199,7 @@ func (s *Server) handleJoinMint(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in joinMintBody
-	if !readJSONStrict(w, r, &in, keysMaxBody, "invalid JSON body (only label, box_id, for_human)") || !s.joinWrite(w, a.HumanID) {
+	if !readJSONStrict(w, r, &in, keysMaxBody, "invalid JSON body (only label, box_id, for_human, agent_id, channels)") || !s.joinWrite(w, a.HumanID) {
 		return
 	}
 	in.Label = strings.TrimSpace(in.Label)
@@ -214,6 +219,9 @@ func (s *Server) handleJoinMint(w http.ResponseWriter, r *http.Request) {
 		writeLockRefusal(w, rf)
 		return
 	}
+	if !s.joinSeatCheck(w, r, t.ID, a, &in) {
+		return
+	}
 	if in.ForHuman != "" {
 		if _, err := s.access(r.Context(), in.ForHuman, t.ID); !humanIDRe.MatchString(in.ForHuman) || err != nil {
 			writeErr(w, http.StatusBadRequest, "join_token_member",
@@ -228,7 +236,8 @@ func (s *Server) handleJoinMint(w http.ResponseWriter, r *http.Request) {
 	}
 	now := s.o.Now().UTC()
 	jt := store.JoinToken{Hash: hash, TenantID: t.ID, CreatedBy: a.HumanID, ForHuman: in.ForHuman,
-		Label: in.Label, BoxID: in.BoxID, CreatedAt: now, ExpiresAt: now.Add(s.o.JoinTokenTTL)}
+		Label: in.Label, BoxID: in.BoxID, CreatedAt: now, ExpiresAt: now.Add(s.o.JoinTokenTTL),
+		AgentID: in.AgentID, Channels: in.Channels}
 	if err := js.CreateJoinToken(r.Context(), jt); err != nil {
 		writeErrCause(w, http.StatusInternalServerError, "internal", "join token not stored", err)
 		return
@@ -238,8 +247,19 @@ func (s *Server) handleJoinMint(w http.ResponseWriter, r *http.Request) {
 	s.workspaceEvent(r.Context(), t.ID, boxEvent(store.LogKindJoinMinted, a.HumanID, joinMintedMessage(jt)))
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"id": jt.ID(), "token": token, "expires_at": jt.ExpiresAt, "box_id": in.BoxID, "for_human": in.ForHuman,
-		"join_line": "SPOOL_JOIN_TOKEN=" + token + " spool join " + hubURL(r),
+		"agent_id": in.AgentID, "channels": nonNil(in.Channels), "join_line": joinLine(token, in.BoxID, hubURL(r)),
 	})
+}
+
+// joinLine is the pasteable join line: the token in the environment, never
+// argv, and the bound box id so the box takes the admin's name, not one of
+// its own (spec 073 4.10).
+func joinLine(token, box, hub string) string {
+	l := "SPOOL_JOIN_TOKEN=" + token + " spool join "
+	if box != "" {
+		l += "--box " + box + " "
+	}
+	return l + hub
 }
 
 // joinMintedMessage is the Workspace log text of a mint: the token's id and
@@ -251,6 +271,9 @@ func joinMintedMessage(jt store.JoinToken) string {
 	}
 	if jt.ForHuman != "" {
 		m += " for " + jt.ForHuman
+	}
+	if jt.AgentID != "" && len(jt.Channels) > 0 {
+		m += ", seats " + jt.AgentID + " in " + strings.Join(jt.Channels, ", ")
 	}
 	return m
 }
@@ -281,7 +304,7 @@ func (s *Server) handleJoinList(w http.ResponseWriter, r *http.Request) {
 	for _, jt := range toks {
 		out = append(out, joinTokenJSON{ID: jt.ID(), Label: jt.Label, BoxID: jt.BoxID, ForHuman: jt.ForHuman,
 			CreatedBy: jt.CreatedBy, CreatedAt: jt.CreatedAt.UTC(), ExpiresAt: jt.ExpiresAt.UTC(), State: jt.State(),
-			ConsumedBox: jt.ConsumedBox})
+			ConsumedBox: jt.ConsumedBox, AgentID: jt.AgentID, Channels: jt.Channels})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"tokens": out, "enabled": enabled})
 }
@@ -478,7 +501,9 @@ func (s *Server) joinSeat(w http.ResponseWriter, r *http.Request, jr joinRedeem,
 	s.joinBoxX25519(r.Context(), t.ID, req.BoxID, req.BoxX25519)
 	s.o.Log.Info().Str("tenant", t.ID).Str("join_token", jt.ID()).Str("box_id", req.BoxID).
 		Str("box_mode", req.BoxMode).Bool("box_x25519", req.BoxX25519 != "").Msg("join token redeemed")
-	writeJSON(w, http.StatusOK, map[string]string{"tenant": t.ID, "box_id": req.BoxID, "pubkey": req.PubKey})
+	added := s.joinSeatChannels(r.Context(), t.ID, req.BoxID, jt) // spec 073 4.10
+	writeJSON(w, http.StatusOK, wire.JoinAnswer{Tenant: t.ID, BoxID: req.BoxID, PubKey: req.PubKey,
+		AgentID: jt.AgentID, Channels: added})
 	return true
 }
 

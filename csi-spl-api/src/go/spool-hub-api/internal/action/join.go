@@ -53,6 +53,10 @@ type JoinArgs struct {
 // JoinResult is what a seated box learns: its tenant, box id and public key.
 type JoinResult struct {
 	Tenant, Box, PubKey string
+	// Agent and Channels: the channels the token seated Agent in on this
+	// box (spec 073 4.10); empty when the token named none.
+	Agent    string
+	Channels []string
 }
 
 // ReadJoinToken resolves the token: "-" reads stdin, "" reads $SPOOL_JOIN_TOKEN,
@@ -155,7 +159,8 @@ func Join(cfg *config.Config, in JoinArgs) (JoinResult, error) {
 	if err != nil {
 		return JoinResult{}, err
 	}
-	if err := postJoin(cfg, in, tenant, b); err != nil {
+	ans, err := postJoin(cfg, in, tenant, b)
+	if err != nil {
 		return JoinResult{}, err
 	}
 	// force: this is the box's OWN key, just accepted by the hub. A stale
@@ -164,7 +169,7 @@ func Join(cfg *config.Config, in JoinArgs) (JoinResult, error) {
 	if err := sign.Pin(cfg.PinsDir, in.Box, pub, true); err != nil {
 		return JoinResult{}, fmt.Errorf("seated at the hub, but the local pin: %w", err)
 	}
-	return JoinResult{Tenant: tenant, Box: in.Box, PubKey: pub}, nil
+	return JoinResult{Tenant: tenant, Box: in.Box, PubKey: pub, Agent: ans.AgentID, Channels: ans.Channels}, nil
 }
 
 // deskRecipient is the key desk's X25519 recipient a dedicated join sends
@@ -208,7 +213,7 @@ func boxKey(cfg *config.Config, box string) (ed25519.PrivateKey, error) {
 
 // postJoin POSTs the signed body to /v1/pins/join, naming tenant; a refusal is
 // a HubError carrying the hub's code and message (neither holds the token).
-func postJoin(cfg *config.Config, in JoinArgs, tenant string, body []byte) error {
+func postJoin(cfg *config.Config, in JoinArgs, tenant string, body []byte) (wire.JoinAnswer, error) {
 	hc := hubclient.New(cfg)
 	if in.HTTP != nil {
 		hc.HTTP = in.HTTP
@@ -218,13 +223,13 @@ func postJoin(cfg *config.Config, in JoinArgs, tenant string, body []byte) error
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimSuffix(in.HubURL, "/")+"/v1/pins/join", bytes.NewReader(body))
 	if err != nil {
-		return err
+		return wire.JoinAnswer{}, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set(hubclient.TenantHeader, tenant)
 	resp, err := hc.HTTPClient().Do(req)
 	if err != nil {
-		return fmt.Errorf("%w: %w", hubclient.ErrUnreachable, err)
+		return wire.JoinAnswer{}, fmt.Errorf("%w: %w", hubclient.ErrUnreachable, err)
 	}
 	defer resp.Body.Close()
 	out, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<10))
@@ -234,7 +239,9 @@ func postJoin(cfg *config.Config, in JoinArgs, tenant string, body []byte) error
 		if eb.Error == "" {
 			eb.Error = http.StatusText(resp.StatusCode)
 		}
-		return &hubclient.HubError{Token: eb.Error, Status: resp.StatusCode, Detail: eb.Detail}
+		return wire.JoinAnswer{}, &hubclient.HubError{Token: eb.Error, Status: resp.StatusCode, Detail: eb.Detail}
 	}
-	return nil
+	var ans wire.JoinAnswer
+	json.Unmarshal(out, &ans) //nolint:errcheck // an older hub answers no seat: the pin is what counts
+	return ans, nil
 }

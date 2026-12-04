@@ -40,8 +40,8 @@ func specDoc(t *testing.T, pg *Postgres, tenant string) string {
 	t.Helper()
 	var doc string
 	if err := pg.inTenant(context.Background(), tenant, func(tx pgx.Tx) error {
-		if err := tx.QueryRow(context.Background(), `INSERT INTO workspace_doc (tenant_id, title, rev) VALUES ($1, 'spec 145', 1) RETURNING id::text`,
-			tenant).Scan(&doc); err != nil {
+		if err := tx.QueryRow(context.Background(), `INSERT INTO workspace_doc (tenant_id, namespace_id, title, rev) VALUES ($1, $2, 'spec 145', 1) RETURNING id::text`,
+			tenant, testDocNS(context.Background(), t, tx, tenant)).Scan(&doc); err != nil {
 			return err
 		}
 		_, err := tx.Exec(context.Background(), `INSERT INTO workspace_doc_item (tenant_id, doc_id, parent_id, ord) VALUES ($1, $2, NULL, 1)`, tenant, doc)

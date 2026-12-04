@@ -572,7 +572,8 @@ func seedMovePlanRows(t *testing.T, pg *Postgres, f movePlanFix) (doc string) {
 			VALUES ($1, 'HUM-77', $2, $3, 'approved', 120, 'HUM-1')`, f.src, day.AddDate(0, 0, -3), day.AddDate(0, 0, 3)); err != nil {
 			return err
 		}
-		if err := tx.QueryRow(ctx, `INSERT INTO workspace_doc (tenant_id, title) VALUES ($1, 'plan doc') RETURNING id::text`, f.src).Scan(&doc); err != nil {
+		if err := tx.QueryRow(ctx, `INSERT INTO workspace_doc (tenant_id, namespace_id, title) VALUES ($1, $2, 'plan doc') RETURNING id::text`,
+			f.src, testDocNS(ctx, t, tx, f.src)).Scan(&doc); err != nil {
 			return err
 		}
 		_, err := tx.Exec(ctx, `INSERT INTO workspace_doc_item (tenant_id, doc_id, parent_id, ord) VALUES ($1, $2, NULL, 1)`, f.src, doc)

@@ -91,11 +91,15 @@ func (c *sqlc) docLeaf(stored bool) func(*search.Term) string {
 }
 
 // searchDocsSQL is SearchDocs' statement: the tenant's sections matching q,
-// last edited first, keyset by (updated_at, item id).
-func searchDocsSQL(tenant string, q SearchQuery, stored bool) (string, []any) {
+// last edited first, keyset by (updated_at, item id); ns, when set, keeps
+// the documents of those namespaces only (spec 137 namespaces.md 6.2).
+func searchDocsSQL(tenant string, q SearchQuery, stored bool, ns ...string) (string, []any) {
 	c := &sqlc{}
 	t := c.arg(tenant)
 	where := c.cond(q.Q.Root, c.docLeaf(stored))
+	if len(ns) > 0 {
+		where += " AND d.namespace_id = ANY(" + c.arg(ns) + "::uuid[])"
+	}
 	page := ""
 	if !q.AfterAt.IsZero() {
 		page = " AND (i.updated_at, i.id::text) < (" + c.arg(q.AfterAt) + "::timestamptz, " + c.arg(q.AfterID) + "::text)"
@@ -111,7 +115,17 @@ func searchDocsSQL(tenant string, q SearchQuery, stored bool) (string, []any) {
 // SearchDocs is the doc section's page: one statement in the tenant scope
 // under the search budget.
 func (s *Postgres) SearchDocs(ctx context.Context, tenant string, q SearchQuery) ([]SearchDocRow, error) {
-	sql, args := searchDocsSQL(tenant, q, s.hasDocSearchTSV(ctx))
+	return s.SearchDocsIn(ctx, tenant, q, nil)
+}
+
+// SearchDocsIn is SearchDocs over the documents of namespaces ns only (nil
+// = every namespace; an empty non-nil list matches nothing): the hub passes
+// the namespaces the caller may read (spec 6.2, Q2 = A).
+func (s *Postgres) SearchDocsIn(ctx context.Context, tenant string, q SearchQuery, ns []string) ([]SearchDocRow, error) {
+	if ns != nil && len(ns) == 0 {
+		return []SearchDocRow{}, nil
+	}
+	sql, args := searchDocsSQL(tenant, q, s.hasDocSearchTSV(ctx), ns...)
 	out := []SearchDocRow{}
 	err := s.search(ctx, tenant, q, sql, args, func(rows pgx.Rows) error {
 		var r SearchDocRow

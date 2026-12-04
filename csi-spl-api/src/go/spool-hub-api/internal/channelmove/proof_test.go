@@ -592,7 +592,11 @@ func TestMentionsPostgres(t *testing.T) {
 	s.Binds["docs"] = []string{movedDoc}
 	mustExec(t, ctx, tx, `INSERT INTO channel_move_redirects (src_tenant_id, kind, old_ref, dst_tenant_id, new_ref, move_id)
 		VALUES ($1, 'task', $2, $3, $2, $4)`, pfSrc, pfTask, pfDst, move)
-	mustExec(t, ctx, tx, `INSERT INTO workspace_doc (id, tenant_id, title) VALUES ($1, $3, 'moved'), ($2, $3, 'stays')`, movedDoc, stayDoc, pfSrc)
+	mustExec(t, ctx, tx, `INSERT INTO workspace_doc_namespace (tenant_id, slug, title, is_default) VALUES ($1, 'default', 'Default', true)
+		ON CONFLICT (tenant_id) WHERE is_default DO NOTHING`, pfSrc)
+	mustExec(t, ctx, tx, `INSERT INTO workspace_doc (id, tenant_id, namespace_id, title)
+		SELECT d.id, $3, n.id, d.title FROM (VALUES ($1::uuid, 'moved'), ($2::uuid, 'stays')) d (id, title)
+		JOIN workspace_doc_namespace n ON n.tenant_id = $3 AND n.is_default`, movedDoc, stayDoc, pfSrc)
 	item := func(doc, title, body string) string {
 		var id string
 		if err := tx.QueryRow(ctx, `INSERT INTO workspace_doc_item (tenant_id, doc_id, ord, title, body) VALUES ($1, $2, 1, $3, $4) RETURNING id::text`,

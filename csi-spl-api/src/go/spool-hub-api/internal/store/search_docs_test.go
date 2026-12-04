@@ -258,7 +258,10 @@ func TestDocSearchIndexBackfill(t *testing.T) {
 		`SELECT set_config('app.rls_scope', 'operator', true)`,
 		`ALTER TABLE workspace_doc_item DROP COLUMN search_tsv`,
 		`ALTER TABLE workspace_doc DROP COLUMN search_tsv`,
-		`INSERT INTO workspace_doc (id, tenant_id, title) VALUES ('00000000-0000-4000-8000-0000000000d1', '` + ta + `', 'Old ` + w + `')`,
+		`INSERT INTO workspace_doc_namespace (tenant_id, slug, title, is_default) VALUES ('` + ta + `', 'default', 'Default', true)
+			ON CONFLICT (tenant_id) WHERE is_default DO NOTHING`,
+		`INSERT INTO workspace_doc (id, tenant_id, namespace_id, title) SELECT '00000000-0000-4000-8000-0000000000d1', '` + ta + `', id, 'Old ` + w + `'
+			FROM workspace_doc_namespace WHERE tenant_id = '` + ta + `' AND is_default`,
 		`INSERT INTO workspace_doc_item (tenant_id, doc_id, parent_id, ord, body) VALUES ('` + ta + `', '00000000-0000-4000-8000-0000000000d1', NULL, 1, 'old ` + w + ` body')`,
 		`SET CONSTRAINTS ALL IMMEDIATE`, // the doc's deferred checks fire now: an ALTER refuses pending trigger events
 		string(file),

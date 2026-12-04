@@ -29,8 +29,9 @@ type DocHead struct {
 	RootAttrs json.RawMessage
 	// Restricted is the one human who may read it (rdb 0256,
 	// workspace_doc_lock.go), "" = the workspace's.
-	Restricted string
-	TenantID   string // the owning workspace (spec 114 section 4.4 label)
+	Restricted  string
+	TenantID    string // the owning workspace (spec 114 section 4.4 label)
+	NamespaceID string // its namespace (rdb 0349, spec 137 namespaces.md)
 }
 
 // DocHit is one search match.
@@ -43,22 +44,23 @@ type DocHit struct {
 }
 
 // wsDocHeadSQL reads document heads; $1 = one doc id or NULL, $2 = a topic
-// id or NULL, $3 = the limit, $4 = the tenant (RLS also lets every tenant
+// id or NULL, $3 = the limit, $4 = the tenant, $5 = namespace ids or NULL (RLS also lets every tenant
 // read the system tenant's docs, rdb 0191, and spec 114's share_read will
 // admit docs shared with it: a workspace lists only its own, by this filter).
 const wsDocHeadSQL = `SELECT d.id::text, d.title, d.description, d.rev, coalesce(r.attrs->>'topic_id', ''), d.updated_at,
 		(SELECT count(*) FROM workspace_doc_item i WHERE i.doc_id = d.id), r.id::text, r.rev, r.attrs,
-		coalesce(d.restricted_to_human, ''), d.tenant_id
+		coalesce(d.restricted_to_human, ''), d.tenant_id, d.namespace_id::text
 	FROM workspace_doc d JOIN workspace_doc_item r ON r.doc_id = d.id AND r.parent_id IS NULL
 	WHERE d.tenant_id = $4 AND ($1::uuid IS NULL OR d.id = $1) AND ($2::text IS NULL OR r.attrs->>'topic_id' = $2)
+	  AND ($5::uuid[] IS NULL OR d.namespace_id = ANY($5))
 	ORDER BY d.updated_at DESC, d.id LIMIT $3`
 
-func (s *Postgres) docHeads(ctx context.Context, tenant string, doc, topic any, limit int) ([]DocHead, error) {
+func (s *Postgres) docHeads(ctx context.Context, tenant string, doc, topic any, limit int, ns []string) ([]DocHead, error) {
 	var out []DocHead
-	err := s.queryTenantBatch(ctx, tenant, tenantRead{sql: wsDocHeadSQL, args: []any{doc, topic, limit, tenant},
+	err := s.queryTenantBatch(ctx, tenant, tenantRead{sql: wsDocHeadSQL, args: []any{doc, topic, limit, tenant, ns},
 		each: func(r pgx.Rows) error {
 			var h DocHead
-			err := r.Scan(&h.ID, &h.Title, &h.Desc, &h.Rev, &h.TopicID, &h.UpdatedAt, &h.Items, &h.RootID, &h.RootRev, &h.RootAttrs, &h.Restricted, &h.TenantID)
+			err := r.Scan(&h.ID, &h.Title, &h.Desc, &h.Rev, &h.TopicID, &h.UpdatedAt, &h.Items, &h.RootID, &h.RootRev, &h.RootAttrs, &h.Restricted, &h.TenantID, &h.NamespaceID)
 			out = append(out, h)
 			return err
 		}})
@@ -68,11 +70,20 @@ func (s *Postgres) docHeads(ctx context.Context, tenant string, doc, topic any, 
 // DocList is the tenant's documents (topic "" = all, else those linked to
 // topic), most recently changed first, at most limit.
 func (s *Postgres) DocList(ctx context.Context, tenant, topic string, limit int) ([]DocHead, error) {
+	return s.DocListIn(ctx, tenant, topic, limit, nil)
+}
+
+// DocListIn is DocList over the documents of namespaces ns only (nil =
+// every namespace; an empty non-nil list lists nothing).
+func (s *Postgres) DocListIn(ctx context.Context, tenant, topic string, limit int, ns []string) ([]DocHead, error) {
+	if ns != nil && len(ns) == 0 {
+		return nil, nil
+	}
 	var t any
 	if topic != "" {
 		t = topic
 	}
-	return s.docHeads(ctx, tenant, nil, t, limit)
+	return s.docHeads(ctx, tenant, nil, t, limit, ns)
 }
 
 // DocHeadOf is one document's head. Read it BEFORE a children or subtree
@@ -82,7 +93,7 @@ func (s *Postgres) DocHeadOf(ctx context.Context, tenant, doc string) (DocHead, 
 	if !isUUID(doc) {
 		return DocHead{}, ErrDocNotFound
 	}
-	hs, err := s.docHeads(ctx, tenant, doc, nil, 1)
+	hs, err := s.docHeads(ctx, tenant, doc, nil, 1, nil)
 	if err == nil && len(hs) == 0 {
 		err = ErrDocNotFound
 	}

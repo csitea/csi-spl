@@ -168,6 +168,8 @@ orphan_process_active_ids() {
     while IFS=$'\t' read -r a_row_id _rest; do
       [[ -z "$a_row_id" || "$a_row_id" == \#* ]] && continue
       a_row_id="${a_row_id%@*}"
+      # an "@box" row cleans to an empty id: bash refuses an empty key (SPL-7262)
+      [[ -n "$a_row_id" ]] || continue
       active_agents["$a_row_id"]=1
     done < "$active_tsv"
   fi
@@ -206,6 +208,7 @@ orphan_process_retired_ids() {
     while IFS=$'\t' read -r r_id r_ts; do
       [[ -z "$r_id" || "$r_id" == \#* ]] && continue
       r_id="${r_id%@*}"
+      [[ -n "$r_id" ]] || continue
       # If this agent ID is currently active (reused id with live row/window), it is NOT retired
       [[ -n "${active_agents[$r_id]:-}" ]] && continue
       [[ "$r_ts" =~ ^[0-9]{8}T[0-9]{6}Z$ ]] || r_ts=0
@@ -252,6 +255,8 @@ orphan_process_environ_candidates() {
     # One id per pid: AGENT_ID and SPOOL_AGENT_ID name the same lane
     [[ -n "${candidate_agent[$p_pid]:-}" ]] && continue
     a_clean="${a_id%@*}"
+    # AGENT_ID= with no value, or only "@box": no id, and no empty key (SPL-7262)
+    [[ -n "$a_clean" ]] || continue
     # Skip if this agent ID belongs to a currently active lane
     [[ -n "${active_agents[$a_clean]:-}" ]] && continue
 
@@ -272,6 +277,7 @@ orphan_process_retired_wt_candidate() {
   [[ "$c_path" == "$wt_root"/* ]] || return 0
   w_id="${c_path#"$wt_root"/}"
   w_id="${w_id%%/*}"
+  [[ -n "$w_id" ]] || return 0
   [[ -n "${retired_agents[$w_id]:-}" && -z "${active_agents[$w_id]:-}" ]] || return 0
   orphan_process_started_after_retire "$c_pid" "${retired_agents[$w_id]}" && return 0
   candidate_cwd["$c_pid"]="$c_path"

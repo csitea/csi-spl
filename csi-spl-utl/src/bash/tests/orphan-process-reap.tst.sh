@@ -48,6 +48,9 @@
 #  31. Live lane: SPOOL_AGENT_ID of an active id, cwd in its worktree -> not flagged
 #  32. Kept worktree of a retired id, process started after the retire, and a
 #      worktree of an id in neither registry -> not flagged
+#  33. Empty ids (SPL-7262): AGENT_ID= / SPOOL_AGENT_ID=@box in environ, an
+#      "@box" row in both registries, a cwd of the bare worktree root -> no
+#      "bad array subscript", and a real orphan beside them is still flagged
 #------------------------------------------------------------------------------
 set -uo pipefail
 
@@ -666,6 +669,26 @@ if ((rc == 0)) && [[ "$out" == *"orphan-process OK: 0 orphan processes found"* ]
   pass "32. Started after the retire, or an id in neither registry: not flagged"
 else
   fail "32. Reuse and unknown worktree (rc=$rc out=$out)"
+fi
+
+# ---- 33. Empty ids never index the id maps (SPL-7262) -----------------------
+# An environ AGENT_ID= with no value, or only "@box", cleans to an empty id;
+# bash refuses an empty associative key ("bad array subscript", one box 04:41Z).
+printf '@sat\tclaude\t%%1\t/w\t20261202T080000Z\t20261202T120000Z\n' >>"$RETIRED_TSV"
+printf '@sat\tclaude\t%%1\t/w\t20261202T080000Z\n' >>"$ACTIVE_TSV"
+clear_procs
+plant_proc 901 "node" "node serve.js" "" "/tmp/test" 1
+printf 'AGENT_ID=\0PATH=/bin\0' >"$PROC/901/environ"
+plant_spool_proc 902 "node" "node serve.js" "/tmp/test" "@sat" 1
+plant_proc 903 "node" "node serve.js" "" "$ORPHAN_WT_ROOT/" 1
+plant_proc 904 "node" "node serve.js" "c-004" "/tmp/test" 1
+out=$(run_check 1 2>&1); rc=$?
+sed -i '/^@sat/d' "$RETIRED_TSV" "$ACTIVE_TSV"
+if ((rc == 1)) && [[ "$out" != *"bad array subscript"* && "$out" == *"orphan pid=904"* ]] &&
+  [[ "$out" != *"orphan pid=901"* && "$out" != *"orphan pid=902"* && "$out" != *"orphan pid=903"* ]]; then
+  pass "33. Empty ids (AGENT_ID=, @box rows, bare worktree root): skipped, the real orphan still flagged"
+else
+  fail "33. Empty ids (rc=$rc out=$out)"
 fi
 
 echo "=========================================="

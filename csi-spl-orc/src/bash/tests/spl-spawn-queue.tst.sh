@@ -2656,6 +2656,40 @@ grep -qx "claude auto $T $T/briefs/p41n-reviewer.md p41n-reviewer SPAWN_BOX=box-
   fail "41n. claude seat, agy out on box-b: launch=$(cat "$T/launch.log") | $(hubrow "$K1") | $out"
 rm -rf "$WDM" "$T/pc/spool/dispatch/vendor-probe/agy-limit-seen.tsv"
 seat_clear
+# 41r. SPL-7239 (c-001@sat a04aa8d5, n=2): the fall-over never read the
+# brief's box restriction or data rule. c-433 (ask ad96ff71, an R7 seat whose
+# brief said "Box: <main box> ONLY" and Kind: secret) fell over from it at 311% to
+# sat on 12-03, c-545 (a seat whose brief kept it on its box) on 12-01. A seat whose brief
+# says "Box: <box> ONLY" (any case) or is under the data rule (Kind: secret,
+# Data: secret, Data rule:) holds on its pin, its hold line says why. RED on
+# origin/master 841e57764: each falls over to box-b. CONTROLS: "Box: sat"
+# without ONLY falls over (41k as before); in one tick a box-only seat holds
+# while a plain seat of the same vendor and pin falls over (the per vendor and
+# box fall-over cache is no way around it).
+for c in "Box: sat ONLY (owner order)|its brief says \"Box: sat ONLY\"" "box: **sat** only|its brief says \"box: **sat** only\"" \
+  "Kind: secret|its brief is under the data rule (Kind: secret)" "Data: secret|its brief is under the data rule (Data: secret)" "Data rule: no keys in the brief|its brief is under the data rule (Data rule:)"; do
+  seat_clear; ES="$ES"$'\n'"${c%|*}" fall_q "$K1" claude p41r-reviewer 31 "R7 reviewer for SPL-7239, review only"
+  out="$(tick41h LAUNCH_ID=c-601)"
+  [[ ! -s "$T/launch.log" && "$(jq -r .state <<<"$(hubrow "$K1")")" == queued ]] && ! grep -q 'falls over' <<<"$out" &&
+    grep -qF "ask ${K1:0:8} is pinned to sat: box sat at 296% is past its overflow mark (270%" <<<"$out" &&
+    grep -qF "; no fall-over: ${c#*|}" <<<"$out" &&
+    pass "41r. PROOF a review seat pinned to sat at 296%, box-b with room, brief '${c%|*}': no fall-over, held on sat, the hold line says why" ||
+    fail "41r. ${c%|*}: launch=$(cat "$T/launch.log") | $(hubrow "$K1") | $out"
+done
+seat_clear; ES="$ES"$'\nBox: sat (preferred)' fall_q "$K1" claude p41r-reviewer 31 "R7 reviewer for SPL-7239, review only"
+out="$(tick41h LAUNCH_ID=c-602)"
+grep -qx "claude auto $T $T/briefs/p41r-reviewer.md p41r-reviewer SPAWN_BOX=box-b" "$T/launch.log" && ! grep -q 'no fall-over' <<<"$out" &&
+  pass "41r. CONTROL a brief that says 'Box: sat' without ONLY falls over to box-b as before" ||
+  fail "41r. Box without ONLY: launch=$(cat "$T/launch.log") | $(hubrow "$K1") | $out"
+seat_clear; ES="$ES"$'\nBox: sat ONLY' fall_q "$K1" claude p41r-reviewer 31 "R7 reviewer for SPL-7239, review only"
+fall_q "$K2" claude p41r2-reviewer 31 "R7 reviewer for SPL-7239, review only"
+out="$(tick41h LAUNCH_ID=c-603)"
+grep -q "ask ${K1:0:8} is pinned to sat: .*; no fall-over: its brief says" <<<"$out" &&
+  grep -q "ask ${K2:0:8} is a review seat pinned to sat: .*; it falls over to box-b" <<<"$out" &&
+  [[ "$(jq -r .state <<<"$(hubrow "$K1")")" == queued ]] &&
+  pass "41r. CONTROL in one tick a box-only seat holds on sat while a plain claude seat pinned to sat falls over to box-b" ||
+  fail "41r. mixed tick: launch=$(cat "$T/launch.log") | $(hubrow "$K1") | $(hubrow "$K2") | $out"
+seat_clear
 
 # SPL-6167 (bug round 33 row 01, rc01): a docs lane placed on an issue it
 # does not own shares it. A Kind: specs_and_docs brief with an Issue: key and

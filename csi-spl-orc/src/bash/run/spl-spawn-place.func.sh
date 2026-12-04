@@ -684,10 +684,13 @@ spl_spawn_place_pin_seat_full() {  # BOX VENDOR OVF [PICK_OUT]
 # (spl_spawn_place_agy_state: out, or steer on a closed lane's blocker): it
 # returns 1 and the seat holds on its pin (SPL-6681). do_spl_box_pick does not
 # judge agy quota; before, a-761 and a-822 fell over to the main box, its agy out until
-# 12-03, once a-761's blocker was closed and it read steer.
+# 12-03, once a-761's blocker was closed and it read steer. A seat whose brief
+# keeps it on its box (spl_spawn_place_pin_stays, SPL-7239) never falls over.
 spl_spawn_place_pin_fallover() {  # VENDOR BOX OVF [SLUG]
   local pick st
   [[ -n "$1" ]] || return 1
+  st="$(spl_spawn_place_pin_stays "${4:-}")"
+  [[ -z "$st" ]] || { do_log "INFO no fall-over from $2 for a review seat: $st, so it holds on its pin" >&2; return 1; }
   pick="$(BOX_PICK_KIND="$1" BOX_PICK_REVIEW_SEAT=1 BOX_PICK_OVERFLOW="$3" spl_spawn_place_pick)"
   pick="${pick%% *}"
   [[ "$pick" =~ ^[a-z0-9][a-z0-9-]*$ && "$pick" != hold && "$pick" != nokind && "$pick" != "$2" ]] || return 1
@@ -696,6 +699,25 @@ spl_spawn_place_pin_fallover() {  # VENDOR BOX OVF [SLUG]
     [[ -z "$st" ]] || { do_log "INFO no fall-over from $2 to $pick for an agy seat: $st" >&2; return 1; }
   fi
   printf '%s' "$pick"
+}
+
+# 2e. Why the review seat SLUG never falls over from its pin (SPL-7239), else
+# nothing: its brief restricts its box (a line-start "Box: <box> ONLY", any
+# case) or is under the data rule (spl_spawn_place_data_rule: Kind: secret,
+# Data: secret, Data rule:). Before, c-433 fell over from its box on 12-03
+# though its brief said "Box: <box> ONLY" and Kind: secret (ask ad96ff71).
+spl_spawn_place_pin_stays() {  # SLUG
+  local brief dr
+  [[ -n "$1" ]] || return 0
+  brief="$(spl_spawn_place_brief "$1")"
+  [[ -n "$brief" && -r "$brief" ]] || return 0
+  if grep -qiE '^[-*_ ]*Box:[*_ ]*[a-z0-9][a-z0-9.-]*[*_ ]+only\b' "$brief"; then
+    printf 'its brief says "%s"' "$(grep -m1 -oiE 'Box:[*_ ]*[a-z0-9][a-z0-9.-]*[*_ ]+only' "$brief")"
+    return 0
+  fi
+  declare -F spl_lane_mix_brief_kind >/dev/null || source "$PROJ_PATH/src/bash/run/spl-lane-mix.func.sh"
+  dr="$(spl_spawn_place_data_rule "$brief" "$(spl_lane_mix_brief_kind "$brief")")"
+  [[ -z "$dr" ]] || printf 'its brief is under the data rule (%s)' "$dr"
 }
 
 # 2a. Under the hold WHY, take the first logged review seat of ROWS when it may
@@ -1817,10 +1839,14 @@ spl_spawn_place_away_hold() {  # MARKED ROWS
 # Before, 10 agy R7 seats pinned to sat at 278..547% held up to 238 min while
 # another box had room and agy. Only the overflow hold falls over: a seat whose
 # pin is held for any other reason (weekly, DISK, CORDONED, DEGRADED,
-# RECOVERING, AT CAP) holds on it (R7 W2). Every other pinned row keeps its pin.
+# RECOVERING, AT CAP) holds on it (R7 W2). Nor does a seat whose brief keeps
+# it on its box (spl_spawn_place_pin_stays: Box: <box> ONLY, the data rule;
+# SPL-7239): it holds and its hold line says why. It is judged before the
+# fall-over cache, which is per vendor and box, not per brief. Every other
+# pinned row keeps its pin.
 # Prints ROWS minus the held ones, the fallen-over ones with _b.
 spl_spawn_place_pin_hold() {  # MARKED ROWS
-  local id vendor slug box why kind seat rseat key ak held=() ps=() seats ovf alt to='{}'
+  local id vendor slug box why kind seat rseat key ak held=() ps=() seats ovf alt stay to='{}'
   local -A outs=() alts=()
   seats="$(spl_spawn_place_seats "$1" | jq -r '.[].ask_id')"
   while IFS=$'\t' read -r id vendor slug; do
@@ -1836,7 +1862,10 @@ spl_spawn_place_pin_hold() {  # MARKED ROWS
     key="$kind:$seat"
     [[ -v "outs[$key]" ]] || outs[$key]="$(BOX_PICK_KIND="$kind" BOX_PICK_REVIEW_SEAT="$seat" spl_spawn_place_pick_out)"
     why="$(BOX_PICK_OVERFLOW="$ovf" spl_spawn_place_pin_full "$box" "${outs[$key]}")" || continue
-    if (( rseat == 1 )) && [[ "$why" == *"past its overflow mark"* ]]; then
+    stay=""
+    (( rseat == 0 )) || [[ "$why" != *"past its overflow mark"* ]] || stay="$(spl_spawn_place_pin_stays "$slug")"
+    [[ -z "$stay" ]] || why+="; no fall-over: $stay"
+    if (( rseat == 1 )) && [[ -z "$stay" && "$why" == *"past its overflow mark"* ]]; then
       ak="$vendor:$box"; [[ "$vendor" != mistral ]] || ak+=":$slug"
       [[ -v "alts[$ak]" ]] || alts[$ak]="$(spl_spawn_place_pin_fallover "$vendor" "$box" "$ovf" "$slug")"
       alt="${alts[$ak]}"

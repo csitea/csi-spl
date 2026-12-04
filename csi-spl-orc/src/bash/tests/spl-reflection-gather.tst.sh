@@ -482,6 +482,10 @@ case "\$1" in
 esac
 EOF2
 chmod +x "$T/bin/archived"
+# gather_reads: the archive reads of the gather alone. The enqueue that follows
+# it reads the brief's `Discussion: {DISCUSSION}` (SPL-7234, the placer's
+# spl_spawn_place_archive_topics), the log's last line: left out.
+gather_reads() { sed "\${/^$DISC\$/d}" "$T/archived.log" 2>/dev/null; }
 # origin_of BRIEF: the uuids of its "## Origin topics" section other than the
 # backlog topic, the discussions a lane's issue may link besides the fallback.
 origin_of() { sed -n '/^## Origin topics$/,/^## /p' "$1" | grep -oE '^- [0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' | cut -c3- | grep -vx "$DISC" | tr '\n' ' '; }
@@ -491,8 +495,8 @@ B="$T/briefs/$SLUG.md"
 [[ $rc == 0 && "$(origin_of "$B")" == "$LIVE_NEW $LIVE_OLD " ]] && grep -qx "Discussion: $DISC" "$B" &&
   pass "17. the brief lists the live origin topics newest first, once each; the backlog, an archived, an unread and a relay-hash topic are left out" ||
   fail "17. origin topics: rc=$rc '$(origin_of "$B")' $(sed -n '/^## Origin topics$/,/^## Do$/p' "$B" 2>/dev/null) $(tail -3 "$T/out")"
-! grep -qx "$RELAY" "$T/archived.log" 2>/dev/null && ! grep -qx "$DISC" "$T/archived.log" 2>/dev/null &&
-  pass "17. the backlog and a relay hash are not even read for their archive state" || fail "17. archive reads: $(cat "$T/archived.log")"
+! grep -qx "$RELAY" <(gather_reads) && ! grep -qx "$DISC" <(gather_reads) &&
+  pass "17. the backlog and a relay hash are not even read for their archive state" || fail "17. archive reads: $(gather_reads)"
 grep -qx "(not read: 1 topic(s) whose archive state was not read (no answer, or past the cap of 20 reads): left out)" "$B" &&
   pass "17. an unread archive state is one (not read line even when topics are listed (R7 c-168 W2)" || fail "17. unread line: $(sed -n '/^## Origin topics$/,/^## Do$/p' "$B" 2>/dev/null)"
 grep -q "Never \`$DISC\` alone" "$B" && grep -q 'spool issue link --ref <your key> --discussion <topic>' "$B" &&
@@ -529,10 +533,10 @@ reset; run "$NIGHT_NOW" DRY_RUN=0 SPAWN_PLACE_ARCHIVED_CMD="$T/bin/archived"
 # N1: at most REFLECTION_ORIGIN_MAX archive reads; the rest is counted unread
 cp "$T/owner-origin.tsv" "$T/owner.tsv"
 reset; rm -f "$T/archived.log"; run "$NIGHT_NOW" DRY_RUN=0 SPAWN_PLACE_ARCHIVED_CMD="$T/bin/archived" REFLECTION_ORIGIN_MAX=1
-[[ "$(origin_of "$T/briefs/$SLUG.md")" == "$LIVE_NEW " && "$(wc -l <"$T/archived.log")" == 1 ]] &&
+[[ "$(origin_of "$T/briefs/$SLUG.md")" == "$LIVE_NEW " && "$(gather_reads | wc -l)" == 1 ]] &&
   grep -qx '(not read: 3 topic(s) whose archive state was not read (no answer, or past the cap of 1 reads): left out)' "$T/briefs/$SLUG.md" &&
   pass "17. REFLECTION_ORIGIN_MAX=1: one archive read, the newest live topic listed, the rest counted not read" ||
-  fail "17. cap: '$(origin_of "$T/briefs/$SLUG.md")' reads $(wc -l <"$T/archived.log" 2>/dev/null) $(grep '^(not read' "$T/briefs/$SLUG.md")"
+  fail "17. cap: '$(origin_of "$T/briefs/$SLUG.md")' reads $(gather_reads | wc -l) $(grep '^(not read' "$T/briefs/$SLUG.md")"
 cp "$T/owner.keep" "$T/owner.tsv"
 
 # --- 18. section 6: the zombie log under SPL_VAR_APP_DIR (r65-01) -------------------

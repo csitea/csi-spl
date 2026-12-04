@@ -2296,6 +2296,22 @@ out="$(on pc do_spl_spawn_queue SPAWN_QUEUE_SHARE=0 SPAWN_PLACE_ARCHIVED_CMD="$T
   pass "SPL-5671 a failed read marks nothing in the queue view, one WARN says so" || fail "SPL-5671 queue failed read: $out"
 out="$(on pc do_spl_spawn_queue SPAWN_QUEUE_SHARE=0 SPAWN_QUEUE_ARCHIVED=0 SPAWN_PLACE_ARCHIVED_CMD="$T/bin/archived-j" 2>&1)"
 ! grep -q 'was archived\|archive state' <<<"$out" && pass "SPL-5671 SPAWN_QUEUE_ARCHIVED=0 skips the read" || fail "SPL-5671 skip: $out"
+# SPL-7234: the enqueue reads the placer's topics (spl_spawn_place_archive_topics,
+# SPL-7213): an ask on a live task whose SPAWN_PLACE brief's Topic: uuid is
+# archived is refused; a spool task id on a brief line is not read.
+# RED CONTROL: origin/master before SPL-7234 queues J6.
+J6=56710006-0000-4000-8000-000000000006 J7=56710007-0000-4000-8000-000000000007
+printf '%s\nTopic: %s\n' "$ES" "$JD" >"$T/briefs/arch-brief-topic.md"
+printf '%s\nAsk-Topic: dispatch-aaaaaaaa\n' "$ES" >"$T/briefs/arch-brief-task.md"
+put "$J6" c-002@box-desk dispatch-bbbbbbbb "SPAWN REQUEST, its brief names an archived topic"
+put "$J7" c-002@box-desk dispatch-bbbbbbbb "SPAWN REQUEST, its brief names a task id"
+out="$(on pc do_spl_spawn_enqueue ASK_ID="$J6" SPAWN_CLASS=bug SPAWN_PLACE=claude:arch-brief-topic SPAWN_PLACE_ARCHIVED_CMD="$T/bin/archived-j" 2>&1)"; rc=$?
+(( rc != 0 )) && [[ "$(jq -r .state <<<"$(hubrow "$J6")")" == open ]] &&
+  grep -q "^FATAL ask ${J6:0:8} not queued: its topic $JD was archived at 2026-11-15T16:22:00Z, so the placer would decline it (SPL-4955)" <<<"$out" &&
+  pass "SPL-7234 an ask whose SPAWN_PLACE brief's Topic: uuid is archived is not queued, one FATAL line names it" || fail "SPL-7234 brief topic: rc $rc | $out | $(hubrow "$J6")"
+out="$(on pc do_spl_spawn_enqueue ASK_ID="$J7" SPAWN_CLASS=bug SPAWN_PLACE=claude:arch-brief-task SPAWN_PLACE_ARCHIVED_CMD="$T/bin/archived-j" 2>&1)"; rc=$?
+(( rc == 0 )) && [[ "$(jq -r .state <<<"$(hubrow "$J7")")" == queued ]] && ! grep -q 'archived' <<<"$out" &&
+  pass "SPL-7234 CONTROL: Ask-Topic: dispatch-<t8> on the brief is a task id, not read: queued" || fail "SPL-7234 task id: rc $rc | $out | $(hubrow "$J7")"
 jq '(.[] | select(.state == "queued" or .state == "acked")) |= (.state = "dead")' "$T/hub/main.json" >"$T/hub/main.json.new" && mv "$T/hub/main.json.new" "$T/hub/main.json"
 # 40. SPL-4966 (spec 146, what-broke-20261106 section 7 item 3). A logged review
 # seat's launch carries the review-seat mark, any other row's does not; a seat

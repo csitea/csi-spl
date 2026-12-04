@@ -45,6 +45,11 @@
 #      archived in t1 still parks. RESTORE: a row parked by issue:CSI-n
 #      (today's code) comes back once read in csitea; with no Workspace: line
 #      it stays parked. The placer and the lanes pass read the same way.
+#  12. SPL-7234: a row whose own topic is live but whose brief's Topic: /
+#      Discussion: / Ask-Topic: hub uuid is archived is parked by that topic
+#      (the placer's spl_spawn_place_archive_topics, SPL-7213); a spool task
+#      id on a brief line is not read. RED CONTROL: origin/master before
+#      SPL-7234 reads the row's own topic only and keeps it queued.
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -477,6 +482,28 @@ printf '0 c-811\n0 c-812\n' >"$T/panes.txt"; : >"$T/desks.txt"; : >"$T/send.log"
 out="$(park pc DRY_RUN=0 2>&1)"
 ! grep -qE -- '- c-81[12],' "$T/send.log" && grep -qx 'CSI-152 csitea' "$T/ws.log" && grep -q "c-812: the hub state of its issue CSI-148 could not be read: not named" <<<"$out" &&
   pass "SPL-7212 LANES: a csitea lane's key is read in csitea and not named; one with no workspace is not read in t1" || fail "SPL-7212 lanes: $out | $(cat "$T/send.log") | $(cat "$T/ws.log")"
+
+# 12. SPL-7234: the brief's hub topics are read too ------------------------------
+ARCB=e1e1e1e1-d2e7-4e9a-85b1-9b765c75ca9d
+: >"$T/archived.txt"; : >"$T/unreadable.txt"; : >"$T/send.log"; : >"$T/panes.txt"
+printf 'SPL-180\twip\nSPL-181\twip\n' >>"$T/issues.tsv"
+D1=d1d1d1d1-0000-4000-8000-000000007234 D2=d2d2d2d2-0000-4000-8000-000000007234
+put "$D1" e2e2e2e2 row-brief-disc SPL-180
+printf 'Discussion: %s\n' "$ARCB" >>"$T/briefs/row-brief-disc.md"
+put "$D2" e3e3e3e3 row-brief-task SPL-181
+printf 'Ask-Topic: dispatch-e1e1e1e1\n' >>"$T/briefs/row-brief-task.md"
+printf '%s\ne1e1e1e1\n' "$ARCB" >"$T/archived.txt"
+out="$(park pc DRY_RUN=0 2>&1)"
+r="$(hubrow "$D1")"
+[[ "$(jq -r .state <<<"$r")" == declined && "$(jq -r .reason <<<"$r")" == "discussion archived: topic $ARCB was archived at 2026-12-02T17:10:00Z"*"parked (SPL-7085)"* ]] &&
+  [[ "$(jq -r '.state + " " + .bind' <<<"$(jline "$D1")")" == "parked topic:$ARCB" ]] &&
+  pass "SPL-7234 PARK: a row whose brief's Discussion: uuid is archived is parked by that topic" || fail "SPL-7234 brief topic: $out | $r | $(jline "$D1")"
+[[ "$(jq -r .state <<<"$(hubrow "$D2")")" == queued && -z "$(jline "$D2")" ]] &&
+  pass "SPL-7234 CONTROL: a spool task id on a brief line (Ask-Topic: dispatch-<t8>) is not read: stays queued" || fail "SPL-7234 task id: $out | $(hubrow "$D2")"
+: >"$T/archived.txt"
+out="$(park pc DRY_RUN=0 2>&1)"
+[[ "$(jq -r .state <<<"$(jline "$D1")")" == restored ]] &&
+  pass "SPL-7234 RESTORE: the brief's topic put back -> the row is queued again" || fail "SPL-7234 restore: $out | $(jline "$D1")"
 
 echo "---"
 if (( fails )); then echo "FAILED: $fails"; exit 1; fi

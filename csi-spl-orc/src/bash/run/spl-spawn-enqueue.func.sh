@@ -26,7 +26,9 @@
 # @description same way, with the placer's "lane refused, no discussion" line
 # @description (SPL-5325; the placer's check, spl_spawn_place_no_links).
 # @description An ask whose topic (its discussion, else a hub topic or a
-# @description dispatch-<topic8> task) or ASK_DISCUSSION is archived on the hub
+# @description dispatch-<topic8> task, plus the hub uuids on the SPAWN_PLACE
+# @description brief's Topic:, Discussion: and Ask-Topic: lines, SPL-7234) or
+# @description ASK_DISCUSSION is archived on the hub
 # @description is refused the same way (SPL-5671), with the placer's read
 # @description (spl_spawn_topic_archived): at the head the placer would decline
 # @description it (SPL-4955). Re-raise the request on a live task. A read that
@@ -396,14 +398,16 @@ spl_spawn_q_row() {  # ID
 # archived is refused now, while its sender can re-raise it on a live task, not
 # declined at the head (asks db9ba132, 8b754281, 75457836, e1de40f2, 34ba5041
 # on 2026-11-15/16, each re-raised by hand). A failed or too-old read is one
-# WARN line and the ask queues as before.
+# WARN line and the ask queues as before. SPL-7234: the row's topics are the
+# placer's (spl_spawn_place_archive_topics, SPL-7213), with the SPAWN_PLACE of
+# this enqueue: also the hub uuids on its brief's Topic:, Discussion: and
+# Ask-Topic: lines.
 spl_spawn_q_enqueue_archived() {  # ID
-  local row topic at rc seen=" "
+  local row topic at rc
   declare -F spl_spawn_topic_archived >/dev/null || source "$PROJ_PATH/src/bash/run/spl-spawn-place.func.sh"
   row="$(spl_spawn_q_row "$1")"
-  for topic in "${ASK_DISCUSSION:-}" "$([[ -z "$row" ]] || spl_spawn_place_row_topic "$row")"; do
-    [[ -n "$topic" && "$seen" != *" $topic "* ]] || continue
-    seen+="$topic "
+  row="$(jq -c --arg p "${SPAWN_PLACE:-}" 'if $p != "" then .placement = $p else . end' <<<"${row:-"{}"}")"
+  while IFS= read -r topic; do
     rc=0; at="$(spl_spawn_topic_archived "$topic")" || rc=$?
     case "$rc" in
       0) do_log "FATAL ask ${1:0:8} not queued: its topic $topic was archived at $at, so the placer would decline it (SPL-4955): re-raise the request on a live task (SPL-5671)" >&2
@@ -411,7 +415,7 @@ spl_spawn_q_enqueue_archived() {  # ID
       2) do_log "WARN ask ${1:0:8}: the archive state of topic $topic could not be read: queued as before. $at" >&2 ;;
       3) do_log "WARN ask ${1:0:8}: the spool binary or hub is too old to read the archive state of topic $topic: queued as before" >&2 ;;
     esac
-  done
+  done < <({ [[ -z "${ASK_DISCUSSION:-}" ]] || echo "$ASK_DISCUSSION"; spl_spawn_place_archive_topics "$row"; } | awk 'NF && !seen[$0]++')
   return 0
 }
 

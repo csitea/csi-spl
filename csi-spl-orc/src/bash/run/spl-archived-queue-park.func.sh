@@ -103,17 +103,18 @@ spl_park_journal() {
 # Why ROW must leave the queue and its binding, "<why>\t<topic:T|issue:K>":
 # rc 0 = archived (a definite answer on either binding), 1 = it stays (live,
 # no binding), 2 = a read failed and nothing else archived it (one WARN; a
-# doubt parks and restores nothing).
+# doubt parks and restores nothing). Its topics are the placer's
+# (spl_spawn_place_archive_topics, SPL-7213): the row's own, then the hub
+# uuids on its brief's Topic:, Discussion: and Ask-Topic: lines (SPL-7234).
 spl_park_why() {  # ROW
-  local topic at rc=0 doubt=0
-  topic="$(spl_spawn_place_row_topic "$1")"
-  if [[ -n "$topic" ]]; then
-    at="$(spl_spawn_topic_archived "$topic")" || rc=$?
+  local topic at rc doubt=0
+  while IFS= read -r topic; do
+    rc=0; at="$(spl_spawn_topic_archived "$topic")" || rc=$?
     case "$rc" in
       0) printf 'discussion archived: topic %s was archived at %s, so this row is not placed (SPL-4955); parked (SPL-7085): it rejoins the back of its priority band once the topic is put back\ttopic:%s' "$topic" "$at" "$topic"; return 0 ;;
       2|3) doubt=1; do_log "WARN ask $(jq -r '.ask_id[0:8]' <<<"$1"): the archive state of topic $topic could not be read: not parked" >&2 ;;
     esac
-  fi
+  done < <(spl_spawn_place_archive_topics "$1")
   rc=0; spl_park_issue_why "$1" || rc=$?
   (( rc == 1 && doubt )) && return 2
   return $rc

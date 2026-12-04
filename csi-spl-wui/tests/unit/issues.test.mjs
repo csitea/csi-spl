@@ -511,8 +511,8 @@ describe('assignee choices keep the box', async () => {
   const { createSpoolClient } = await import('../../src/utils/spool-client.mjs')
   const people = peopleRows({ 'box-a': ['c-002'], 'box-b': ['c-002', 'CLE-07'], 'box-wui': ['HUM-10'] }, [], 'HUM-10')
   const choices = assigneeChoices(people, (id) => `name:${id}`)
-  it('lists c-002@box-a and c-002@box-b apart, a legacy agent at its box, a member bare', () => {
-    assert.deepEqual(choices.map((c) => c.id).sort(), ['CLE-07@box-b', 'HUM-10', 'c-002@box-a', 'c-002@box-b'])
+  it('lists c-002@box-a and c-002@box-b apart, a one-box agent bare, a member bare', () => {
+    assert.deepEqual(choices.map((c) => c.id).sort(), ['CLE-07', 'HUM-10', 'c-002@box-a', 'c-002@box-b'])
     assert.equal(choices.find((c) => c.id === 'c-002@box-a').label, 'name:c-002@box-a')
   })
   it('the save of c-002@box-a sends assignee c-002@box-a', async () => {
@@ -530,5 +530,11 @@ describe('assignee choices keep the box', async () => {
   it('the filter assignee = c-002@box-a matches an issue stored with it', () => {
     const rows = [mk(1, { assignee: 'c-002@box-a' }), mk(2, { assignee: 'c-002@box-b' }), mk(3, { assignee: 'HUM-10' })]
     assert.deepEqual(rows.filter((i) => matchIssue(i, { assignee: ['c-002@box-a'] })).map((i) => i.key), ['SPL-1'])
+  })
+  it('a one-box agent stays bare, so the filter keeps the issue a lane stored bare (R7 W1)', () => {
+    const one = assigneeChoices(peopleRows({ 'box-a': ['c-914'], 'box-wui': ['HUM-10'] }, [], 'HUM-10'), (id) => id)
+    assert.deepEqual(one.map((c) => c.id).sort(), ['HUM-10', 'c-914'])
+    const rows = [mk(1, { assignee: 'c-914' }), mk(2, { assignee: 'HUM-10' })]
+    assert.deepEqual(rows.filter((i) => matchIssue(i, { assignee: [one.find((c) => c.id.startsWith('c-914')).id] })).map((i) => i.key), ['SPL-1'])
   })
 })

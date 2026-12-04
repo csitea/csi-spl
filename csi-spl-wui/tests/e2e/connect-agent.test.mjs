@@ -47,7 +47,20 @@ async function setField(p, sel, value) {
   await new Promise((r) => setTimeout(r, 200))
 }
 
-const scriptText = (p) => p.$eval('[data-test=connect-agent-script] pre, [data-test=connect-agent-script] code', (el) => el.textContent || '').catch(() => '')
+/* SPL-7283: the block is longer than the card's 20-line preview (code-view.mjs
+   PREVIEW_LIMIT), so read the WHOLE source from the code dialog, then close it */
+const CV_DLG = '[data-testid=ui-dialog]:has([data-testid=code-viewer-lines])'
+const scriptText = async (p) => {
+  const open = await p.$('[data-test=connect-agent-script] [data-testid=code-open]')
+  if (!open) return ''
+  await open.click()
+  const dlg = await p.waitForSelector(CV_DLG, { visible: true, timeout: 5000 }).catch(() => null)
+  if (!dlg) return ''
+  const text = await dlg.evaluate((d) => [...d.querySelectorAll('.code-line .code-src')].map((r) => r.textContent).join('\n'))
+  await p.keyboard.press('Escape')
+  await p.waitForSelector(CV_DLG, { hidden: true, timeout: 5000 }).catch(() => {})
+  return text
+}
 
 /* spec 061 FR-004: the mock ids are legacy (CLE-01, GRK-7); pin the browser's
    agent-id clock before LEGACY_ID_UNTIL so the run never turns red at it */

@@ -97,7 +97,11 @@ setCommitLinkProvider(null)
 /* no repository literal in the three url users: every piece comes from cnf */
 for (const f of ['src/utils/commit-links.ts', 'src/utils/help.ts', 'src/utils/connect-agent.ts']) {
   const src = readFileSync(new URL('../../' + f, import.meta.url), 'utf8')
-  ok(`${f} names no repository url`, !/https?:\/\/(?!\/)[a-z0-9.-]+\.[a-z]{2,}\//i.test(src))
+  /* SPL-7283: the one url allowed is Go's own download site (go.dev/dl), from
+     which the Connect-an-agent block installs the toolchain go.mod names; it is
+     no repository and no tenant host, so it is not cnf */
+  const rest = f === 'src/utils/connect-agent.ts' ? src.replaceAll('https://go.dev/dl/', '') : src
+  ok(`${f} names no repository url`, !/https?:\/\/(?!\/)[a-z0-9.-]+\.[a-z]{2,}\//i.test(rest))
 }
 
 const suite = runsInUnitSuite(import.meta.url)

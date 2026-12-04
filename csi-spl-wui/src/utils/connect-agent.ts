@@ -59,32 +59,59 @@ function spoolEnv({ hubUrl, tenant, box }: { hubUrl: string, tenant: string, box
 }
 
 /**
- * The oldest Go that builds the spool CLI: the `go` line of
- * csi-spl-api/src/go/spool-hub-api/go.mod (a unit test compares the two).
+ * The check before the clone (SPL-2695): git must be there; a miss stops
+ * the block with one line saying what to install.
  */
-export const GO_MIN = '1.26.10'
-
-/**
- * The tools the block checks before it clones (SPL-2695): a miss stops it
- * with one line naming what is missing, the minimum and where to get it,
- * instead of a bare "go: command not found" after the clone. Two lines, so
- * the block stays inside the card preview (code-view.mjs PREVIEW_LIMIT); the
- * version compare is awk arithmetic, the same on Linux and macOS.
- */
-export function toolChecks(goMin: string = GO_MIN): string[] {
-  const [ma, mi, pa] = goMin.split('.').map(Number)
-  const go = q(`Go ${goMin} or newer`)
+export function toolChecks(): string[] {
   return [
-    'need() { echo "spool: $1; get $2 from $3, then paste the block again" >&2; exit 1; }',
-    `command -v git >/dev/null || need 'git is missing' git git-scm.com; ` +
-    `command -v go >/dev/null || need 'go is missing' ${go} go.dev/dl; ` +
-    `go env GOVERSION | awk -F'[.a-z]+' '{ exit ($2 * 1000000 + $3 * 1000 + $4 < ${ma * 1000000 + mi * 1000 + (pa || 0)}) }' || need "$(go env GOVERSION) is too old" ${go} go.dev/dl`,
+    'need() { echo "spool: $1, then paste the block again" >&2; exit 1; }',
+    'command -v git >/dev/null || need \'install git first (git-scm.com)\'',
   ]
 }
 
 /**
- * The one block to paste in a terminal (bash or zsh; needs git and Go
- * GO_MIN or newer, checked first).
+ * Go for the build (SPL-7283), run inside the cloned spool-hub-api dir. The
+ * version comes from its go.mod (the `go` line is the minimum, the
+ * `toolchain` line the one to install), never from a literal here, so a
+ * go.mod bump needs no WUI change. A Go that is missing or older (a stock
+ * Debian or Ubuntu golang-go; Go before 1.21 cannot even read a three-part
+ * version) is replaced by a user-local one in ~/.local/go from go.dev/dl,
+ * without sudo; ~/.local/go/bin goes on PATH for the rest of the block and
+ * in the shell's rc file. When that fails, one line names the version. The
+ * compare is awk arithmetic, the same on Linux and macOS; a Go with no
+ * GOVERSION at all (before 1.16) counts as too old.
+ */
+export function goEnsure(): string[] {
+  return [
+    'GV=$(awk \'$1 == "go" { print $2 }\' go.mod); GT=$(awk \'$1 == "toolchain" { print substr($2, 3) }\' go.mod); GT=${GT:-$GV}',
+    'export PATH="$HOME/.local/go/bin:$PATH"',
+    'goold() { go env GOVERSION 2>/dev/null | awk -F\'[.a-z]+\' -v n="$GV" \'BEGIN { split(n, m, ".") } { g = $2 * 1000000 + $3 * 1000 + $4 } END { exit !(g < m[1] * 1000000 + m[2] * 1000 + m[3]) }\'; }',
+    'if goold; then',
+    '  case $(uname -m) in x86_64|amd64) GA=amd64 ;; aarch64|arm64) GA=arm64 ;; *) need "install Go $GV or newer from go.dev/dl" ;; esac',
+    '  echo "spool: installing Go $GT into ~/.local/go, for this user only" >&2',
+    '  GU="https://go.dev/dl/go$GT.$(uname -s | tr \'[:upper:]\' \'[:lower:]\')-$GA.tar.gz"',
+    '  rm -rf ~/.local/go; { curl -fsSL "$GU" || wget -qO- "$GU"; } 2>/dev/null | tar -xzf - -C ~/.local 2>/dev/null || true',
+    '  ! goold || need "Go $GT could not be installed into ~/.local/go (it needs curl or wget); install Go $GV or newer from go.dev/dl"',
+    '  RC=~/.$(basename "${SHELL:-bash}")rc; grep -qs \'local/go/bin\' "$RC" || echo \'export PATH="$HOME/.local/go/bin:$PATH"\' >>"$RC"',
+    'fi',
+  ]
+}
+
+/**
+ * The Claude Code step (SPL-7283): with no `claude` on the machine (a Cursor
+ * box, or Claude Code not installed yet) the block skips only this step and
+ * prints the command to run later, instead of stopping on its last line.
+ */
+export function mcpAddStep(agent: string): string[] {
+  return [
+    `MCP="claude mcp add --scope user spool -- bash -c '. ~/.spool/env && exec spool mcp --as ${agent}'"`,
+    'if command -v claude >/dev/null; then eval "$MCP"; else echo "spool: no Claude Code here (claude.com/claude-code); once it is installed, run: $MCP" >&2; fi',
+  ]
+}
+
+/**
+ * The one block to paste in a terminal (bash or zsh; needs git, and installs
+ * Go into ~/.local/go when it is missing or older than go.mod asks).
  * keyFile is where the tenant root key sits on that machine; repo is
  * spoolRepo(). No repo: '' (nothing to clone, the guide hides the block).
  */
@@ -99,7 +126,9 @@ export function connectAgentScript({ hubUrl, tenant, box, agent, keyFile, repo }
     ...toolChecks(),
     'mkdir -p ~/.spool ~/.local/bin',
     `[ -d ~/.spool/src ] || git clone --depth 1 ${q(src)} ~/.spool/src`,
-    '(cd ~/.spool/src/csi-spl-api/src/go/spool-hub-api && go build -o ~/.local/bin/spool ./cmd/spool)',
+    'cd ~/.spool/src/csi-spl-api/src/go/spool-hub-api',
+    ...goEnsure(),
+    'go build -o ~/.local/bin/spool ./cmd/spool',
     "cat > ~/.spool/env <<'SPOOL_ENV'",
     spoolEnv({ hubUrl, tenant, box }),
     'SPOOL_ENV',
@@ -107,7 +136,7 @@ export function connectAgentScript({ hubUrl, tenant, box, agent, keyFile, repo }
     `mkdir -p "$SPOOL_ROOT/${agent}"`,
     `spool hub-pin --box "$SPOOL_BOX_ID" --pubkey "$(spool keygen)" --root-key ${keyFileArg(keyFile)}`,
     'nohup spool hub-run >~/.spool/hub-run.log 2>&1 &',
-    `claude mcp add --scope user spool -- bash -c '. ~/.spool/env && exec spool mcp --as ${agent}'`,
+    ...mcpAddStep(agent),
     ')',
   ].join('\n')
 }

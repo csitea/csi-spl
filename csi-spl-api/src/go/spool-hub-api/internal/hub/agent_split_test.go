@@ -21,13 +21,16 @@ import (
 //     tenant_agent_split_kind_secret_vendors refuses it on Postgres);
 //   - the other section 2 rules are refused the same way;
 //   - a member without tenant.settings is 403;
-//   - reporting (spec 177 B1, rdb 0344): eight kinds; reporting reads agy 100 /
+//   - reporting (spec 177 B1, rdb 0344): reporting reads agy 100 /
 //     claude unset and a PATCH with mistral and codex in it is stored.
+//   - code_review (spec 115 section 13, rdb 0352): nine kinds; code_review
+//     reads agy 100 / claude unset (today's rule); the rest of Code reviews
+//     is agent_split_review_test.go.
 
 func splitKinds(t *testing.T, body map[string]any) map[string]map[string]any {
 	t.Helper()
 	list, ok := body["kinds"].([]any)
-	if !ok || len(list) != 8 {
+	if !ok || len(list) != 9 {
 		t.Fatalf("kinds: %v", body["kinds"])
 	}
 	out := map[string]map[string]any{}
@@ -72,6 +75,7 @@ func TestAgentSplitKinds(t *testing.T) {
 	assertKind(t, ks["secret"], "claude", "grok", false, map[string]float64{"claude": 100})
 	assertKind(t, ks["orchestration"], "claude", "grok", false, map[string]float64{"claude": 100})
 	assertKind(t, ks["reporting"], "agy", "claude", false, map[string]float64{"agy": 100})
+	assertKind(t, ks["code_review"], "agy", "claude", false, map[string]float64{"agy": 100})
 	if v, _ := body["vendors"].([]any); len(v) != 6 {
 		t.Fatalf("vendors: %v", body["vendors"])
 	}

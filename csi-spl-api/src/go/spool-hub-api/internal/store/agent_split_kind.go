@@ -25,10 +25,19 @@ import (
 // and deferred trigger first, so a bad PATCH is a 400 that names the rule;
 // the database stays the last word.
 
-// SplitTaskKinds are the eight task kinds, in the order the WUI shows them.
+// SplitTaskKinds are the nine task kinds, in the order the WUI shows them.
 // The picker's aliases (spec, hard, default) are never stored. reporting
 // (spec 177 5.3, rdb 0344) is the Reporter's round: no code, no secrets.
-var SplitTaskKinds = []string{"specs_and_docs", "tests", "simple_coding", "complex_coding", "i18n", "secret", "orchestration", "reporting"}
+// code_review (SplitReviewKind, spec 115 section 13, rdb 0352) is who
+// reviews code: the WUI shows it in its own Code reviews section.
+var SplitTaskKinds = []string{"specs_and_docs", "tests", "simple_coding", "complex_coding", "i18n", "secret", "orchestration", "reporting", SplitReviewKind}
+
+// SplitReviewKind is the code reviews row (spec 115 section 13, SPL-7253):
+// the shares a reviewer is drawn from, the author's own vendor left out, and
+// the backup when none of them can take it. Mistral sits on no review
+// (owner HUM-10, t1 91992830, msgs 65a45673 and 591ca574): 0, never the
+// backup (rdb 0352).
+const SplitReviewKind = "code_review"
 
 // splitSecretKinds are the secret-class kinds: secret, and orchestration
 // (dispatching and orchestrating sees every lane's data). They may weigh or
@@ -68,7 +77,7 @@ func (k SplitKind) Main() string {
 	return main
 }
 
-// DefaultSplitKinds is the spec 115 section 2 table (cnf
+// DefaultSplitKinds is the spec 115 section 2 table plus the section 13 code_review row (cnf
 // env.box.agent_split_by_kind), in SplitTaskKinds order, each Set false.
 // Mistral writes no code (owner HUM-10 msg 91bf8278, 2026-10-17): 0 and
 // never the backup outside specs_and_docs. agy takes grok's share and backup
@@ -91,6 +100,10 @@ func DefaultSplitKinds() []SplitKind {
 		row("secret", "grok", map[string]int{"claude": 100}),
 		row("orchestration", "grok", map[string]int{"claude": 100}),
 		row("reporting", "claude", map[string]int{"agy": 100}),
+		// today's cross-vendor rule (owner msg 10ce89de, answer T): agy
+		// reviews, claude reviews an agy author (the author's vendor is
+		// never drawn, so it falls to the backup)
+		row("code_review", "claude", map[string]int{"agy": 100}), // SplitReviewKind
 	}
 }
 
@@ -133,6 +146,9 @@ func CheckSplitKind(k SplitKind) error {
 	}
 	if k.Backup == main {
 		return badSplitKind("%s: the backup is the main (%s)", k.Kind, main)
+	}
+	if k.Kind == SplitReviewKind && (k.Weights["mistral"] > 0 || k.Backup == "mistral") {
+		return badSplitKind("%s: mistral sits on no review, as a share or the backup", k.Kind)
 	}
 	if slices.Contains(splitSecretKinds, k.Kind) {
 		for v, w := range k.Weights {

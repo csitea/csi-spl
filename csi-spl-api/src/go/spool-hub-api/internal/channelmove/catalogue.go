@@ -184,7 +184,7 @@ var notChannelTables = concat(
 		"tenant_agent_split_kind", "agent_lifecycle_config", "embed_customers",
 		"demo_bans", "workspace_vendor_keys", "workspace_vendor_key_boxes", "workspace_vendor_key_settings",
 		"workspace_vendor_key_audit", "member_activity", "member_clones", "workspace_use_minutes",
-		"member_hourly_prices", "tenant_agent_model"),
+		"member_hourly_prices", "tenant_agent_model", "tenant_review_policy"),
 	notChannel("spec 192 L2: a workspace's vendor logins per box, their audit and label names; names no spool channel",
 		"workspace_vendor_login_audit", "workspace_vendor_login_labels", "workspace_vendor_login_pending"),
 	notChannel("spec 192 L5: a workspace's agent kind pauses per box; names no spool channel",

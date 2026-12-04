@@ -528,3 +528,106 @@ extra check. What stays: no multilingual text ships without a language check.
   2026-11-21; only the prd hub runtime SA holds an explicit
   `roles/cloudtranslate.user` grant (step 030), the project SAs reach it
   through their project role.
+
+## 13. Code reviews (SPL-7253)
+
+### 13.1 Owner words
+
+Owner HUM-10, t1 c5f2991a (2026-12-04), with a screenshot of Workspace
+settings -> Vendor split:
+
+- msg cc80e1a0: "we need the settings for the code reviews here".
+- msg 01c4012c: "and also specifyid that agy does mainly tham with 70 the
+  rest 30 grok , if either one of them is not aviable they should fall back
+  to claude , we also need the other setting with the fall back for the code
+  review activities".
+- msg 10ce89de, poll 0ad69890 (asked by the dispatch holder c-002): answer 1
+  GO for row R1, answer 2 **T**, "Today's rule first: cross-vendor only, no
+  fallback; change it later on the page". So the defaults reproduce today's
+  rule; the owner's 70 / 30 / claude with the fallback on is what the owner
+  sets on the page when the checks of R2 and R3 read it.
+
+### 13.2 Today's rule, and where it is enforced (origin/master d360a5977)
+
+- Cross-vendor: `csi-spl-orc/src/bash/run/spl-review-go.func.sh` check [2]
+  (the reviewer's id letter differs from the author's) and
+  `spl-review-line-check.func.sh` `_spl_review_line_reviewer` (the vendor
+  is the id letter; the one exception is the agy model fallback, section
+  10 of spec 184); `rounds-rulebook.md` 2.7.2.
+- Mistral sits on no review (owner HUM-10, t1 91992830, msgs 65a45673 and
+  591ca574): `spl_spawn_enqueue_mistral_ok` (enqueue),
+  `spl_lane_mix_review_target` / `spl_lane_mix_mistral_review_off` (lane mix,
+  cnf `env.box.agent_split.mistral_review_allowed`), `spl_spawn_place_swap`
+  -> `spl_spawn_place_review_heir` (placer: agy reviews claude, claude
+  reviews agy).
+- Secret-class reviews: claude or grok, through the placer's data rule
+  (`spl_spawn_place_data_rule`); review-go does not check it.
+- A same-vendor review: only by an owner poll per row, handled by hand.
+
+### 13.3 The section
+
+Workspace settings -> Vendor split -> **Code reviews**, under the per-kind
+table (`csi-spl-wui/src/components/AgentSplitCodeReviews.vue`):
+
+| field | meaning | default (today's rule) |
+|---|---|---|
+| shares out of 100, per vendor | a reviewer is drawn from them with the author's own vendor left out; a secret-class brief draws from claude and grok only | agy 100 |
+| Backup | reviews when no vendor of the shares can (left out as the author's vendor, quota limit, kind off, a pause, refused) | claude |
+| Main | the highest share, shown, not chosen | agy |
+| Same-vendor fallback | the backup may review an author of its own vendor (a claude backup on a claude author); off: the row waits instead | off |
+| Owner exception lasts | how long an owner's per-row exception, a `Same-vendor: <owner msg id>` line in the reviewer brief, holds after that HUM message | 24 h (1..168) |
+
+With the defaults the draw gives exactly today's pairs: a claude, grok,
+codex or qwen author gets agy; an agy author leaves no share, so the backup
+claude reviews; a secret-class brief has no claude or grok share, so the
+backup claude reviews; a claude author never gets the claude backup while
+the fallback is off. Mistral is barred: 0 and never the backup, refused by
+the store, the database, the cnf validator and the page; lifting it is a
+later owner decision, with `mistral_review_allowed`.
+
+Saving the section unchanged changes nothing: Save stays off until a value
+differs from the stored one, and only the changed part (row or policy) is
+sent.
+
+### 13.4 Store and API
+
+- rdb `0352_review_policy.sql`: the kind `code_review` joins
+  `tenant_agent_split_kind` (its kind CHECK and the model kind CHECK widen),
+  `tenant_agent_split_kind_review_no_mistral` binds mistral to 0 and not the
+  backup in it, and the new table `tenant_review_policy` (one row per
+  workspace, tenant RLS) holds `same_vendor_fallback` and
+  `exception_hours`. No row = the default.
+- Store: `SplitReviewKind` in `SplitTaskKinds`, its default row in
+  `DefaultSplitKinds`; `ReviewPolicies` (`review_policy.go`) on Memory and
+  Postgres.
+- Hub: `GET /v1/agent-split` adds `review_policy`; `PATCH` takes `kinds`,
+  `review_policy` or both, checks both before it writes either, and `null`
+  resets either to the default.
+- cnf: `env.box.agent_split_review` (`code_review` row,
+  `same_vendor_fallback`, `exception_hours`), its own key and not a row of
+  `agent_split_by_kind`, so the brief `Kind:` check and `do_spl_lane_mix`
+  see no new kind. `csi-spl-iac/src/bash/tests/agent-split-one-source.tst.sh`
+  holds the hub and WUI copies equal to it.
+
+### 13.5 Rows
+
+| row | scope | state |
+|---|---|---|
+| R1 | rdb, store, hub, cnf, the WUI section, this section; no box behaviour change | this change |
+| R2 | one resolver reads the row and the policy (`do_spl_agent_split_show --kind code_review`, cnf fallback) for the placer's review heir and swap, the enqueue and the lane mix | queued after R1 |
+| R3 | review-go [2] and the review line check accept a same-vendor review only as the configured fallback (the line names it: `fallback: <drawn vendor> out (<why>)` in its read: part) or a valid owner exception; rulebook 2.7.2 | after R2 |
+| R4 | the placer's hold of an agy review while agy is out (`spl_spawn_place_agy_hold`) follows the fallback | after the agy quota lanes (SPL-7232, SPL-7241) land |
+
+### 13.6 Tests
+
+- Store, Memory and Postgres: `TestCodeReviewSplitKind`, `TestReviewPolicy`
+  (`review_policy_test.go`): the defaults, saving unchanged, the owner's
+  numbers, CONTROLs mistral as a share or the backup and hours 0 / 169.
+- Hub: `TestAgentSplitCodeReviews` (`agent_split_review_test.go`); the
+  per-kind test reads nine kinds.
+- cnf: `tests/test_agent_split_review.py` (conf-validator); the env schema
+  export.
+- WUI: `tests/unit/agent-split-code-reviews.test.mjs`; e2e
+  `tenant-settings.test.mjs` steps 8o1..8o4 on the mock bundle
+  (`PROVE_RED=review-no-save` reds 8o3).
+- `agent-split-one-source.tst.sh` CONTROL 6.

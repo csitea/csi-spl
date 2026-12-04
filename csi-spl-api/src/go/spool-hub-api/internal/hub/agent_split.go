@@ -17,8 +17,16 @@ import (
 // --kind prints one kind's row for the picker. tenant.settings, like the
 // five-column split of PATCH /v1/tenant/settings that it replaces.
 //
-//	GET   /v1/agent-split -> {tenant_id, vendors, kinds: [{kind, weights, backup, main, set, updated_by, updated_at}]}
-//	PATCH /v1/agent-split {kinds: {"<kind>": {weights: {"<vendor>": n}, backup} | null}}
+//	GET   /v1/agent-split -> {tenant_id, vendors, kinds: [{kind, weights, backup, main, set, updated_by, updated_at}],
+//	                         review_policy: {same_vendor_fallback, exception_hours, set, updated_by, updated_at}}
+//	PATCH /v1/agent-split {kinds: {"<kind>": {weights: {"<vendor>": n}, backup} | null},
+//	                       review_policy: {same_vendor_fallback, exception_hours} | null}
+//
+// Code reviews (spec 115 section 13, SPL-7253): the kind code_review is the
+// reviewer shares and backup; review_policy is the rest of that section (the
+// same-vendor fallback, the owner exception's hours), null = the default
+// again. A PATCH names kinds, review_policy or both; both are checked before
+// either is written.
 //
 // A kind in the PATCH replaces that kind's row whole (a vendor left out is
 // 0); null drops the workspace's row, so the kind reads as the spec 115
@@ -37,9 +45,24 @@ type splitKindJSON struct {
 }
 
 type agentSplitKindsBody struct {
-	TenantID string          `json:"tenant_id"`
-	Vendors  []string        `json:"vendors"`
-	Kinds    []splitKindJSON `json:"kinds"`
+	TenantID     string            `json:"tenant_id"`
+	Vendors      []string          `json:"vendors"`
+	Kinds        []splitKindJSON   `json:"kinds"`
+	ReviewPolicy *reviewPolicyJSON `json:"review_policy,omitempty"`
+}
+
+type reviewPolicyJSON struct {
+	SameVendorFallback bool       `json:"same_vendor_fallback"`
+	ExceptionHours     int        `json:"exception_hours"`
+	Set                bool       `json:"set"`
+	UpdatedBy          string     `json:"updated_by,omitempty"`
+	UpdatedAt          *time.Time `json:"updated_at,omitempty"`
+}
+
+// reviewPolicyPatchJSON is the PATCH's review_policy.
+type reviewPolicyPatchJSON struct {
+	SameVendorFallback *bool `json:"same_vendor_fallback"`
+	ExceptionHours     *int  `json:"exception_hours"`
 }
 
 // splitKindPatchJSON is one kind of the PATCH.
@@ -71,6 +94,18 @@ func (s *Server) writeSplitKinds(w http.ResponseWriter, r *http.Request, tenant 
 		}
 		out.Kinds = append(out.Kinds, j)
 	}
+	if rp, ok := sk.(store.ReviewPolicies); ok {
+		p, err := rp.ReviewPolicy(r.Context(), tenant)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, "internal", "review policy unavailable")
+			return
+		}
+		out.ReviewPolicy = &reviewPolicyJSON{SameVendorFallback: p.SameVendorFallback, ExceptionHours: p.ExceptionHours, Set: p.Set, UpdatedBy: p.UpdatedBy}
+		if !p.UpdatedAt.IsZero() {
+			at := p.UpdatedAt
+			out.ReviewPolicy.UpdatedAt = &at
+		}
+	}
 	writeJSON(w, http.StatusOK, out)
 }
 
@@ -98,32 +133,117 @@ func (s *Server) handlePatchAgentSplit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Kinds map[string]json.RawMessage `json:"kinds"`
+		Kinds        map[string]json.RawMessage `json:"kinds"`
+		ReviewPolicy json.RawMessage            `json:"review_policy"`
 	}
 	if !decodeMembers(w, r, &body) {
 		return
 	}
-	p, ok := splitKindPatch(w, body.Kinds)
+	pol, ok := reviewPolicyPatch(w, sk, body.ReviewPolicy)
 	if !ok {
 		return
 	}
-	p.By = a.HumanID
-	err := sk.SetSplitKinds(r.Context(), t.ID, p, s.o.Now())
+	if len(body.Kinds) > 0 || pol.rp == nil {
+		if !s.patchSplitKinds(w, r, t.ID, a.HumanID, sk, body.Kinds) {
+			return
+		}
+	}
+	if !s.applyReviewPolicy(w, r, t.ID, a.HumanID, pol) {
+		return
+	}
+	s.writeSplitKinds(w, r, t.ID, sk)
+}
+
+// reviewPolicyEdit is a checked review_policy of a PATCH: rp nil = none named.
+type reviewPolicyEdit struct {
+	rp    store.ReviewPolicies
+	reset bool
+	p     store.ReviewPolicy
+}
+
+// reviewPolicyPatch reads and checks the PATCH's review_policy (null resets
+// it; both fields are required, unknown ones refused). ok=false: it already
+// answered.
+func reviewPolicyPatch(w http.ResponseWriter, sk store.SplitKinds, raw json.RawMessage) (reviewPolicyEdit, bool) {
+	var e reviewPolicyEdit
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return e, true
+	}
+	rp, ok := sk.(store.ReviewPolicies)
+	if !ok {
+		writeErr(w, http.StatusNotImplemented, "unsupported", "this hub's store keeps no review policy")
+		return e, false
+	}
+	e.rp = rp
+	if string(bytes.TrimSpace(raw)) == "null" {
+		e.reset = true
+		return e, true
+	}
+	var in reviewPolicyPatchJSON
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&in); err != nil || in.SameVendorFallback == nil || in.ExceptionHours == nil {
+		writeErr(w, http.StatusBadRequest, "bad_split", "review_policy is {same_vendor_fallback: true|false, exception_hours: whole number 1..168} or null")
+		return e, false
+	}
+	e.p = store.ReviewPolicy{SameVendorFallback: *in.SameVendorFallback, ExceptionHours: *in.ExceptionHours}
+	if err := store.CheckReviewPolicy(e.p); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad_split", strings.TrimPrefix(err.Error(), store.ErrBadReviewPolicy.Error()+": "))
+		return e, false
+	}
+	return e, true
+}
+
+// applyReviewPolicy writes a checked review_policy edit, if any. ok=false:
+// it already answered.
+func (s *Server) applyReviewPolicy(w http.ResponseWriter, r *http.Request, tenant, by string, e reviewPolicyEdit) bool {
+	if e.rp == nil {
+		return true
+	}
+	var err error
+	if e.reset {
+		err = e.rp.ResetReviewPolicy(r.Context(), tenant)
+	} else {
+		e.p.UpdatedBy = by
+		err = e.rp.SetReviewPolicy(r.Context(), tenant, e.p, s.o.Now())
+	}
+	switch {
+	case errors.Is(err, store.ErrBadReviewPolicy):
+		writeErr(w, http.StatusBadRequest, "bad_split", strings.TrimPrefix(err.Error(), store.ErrBadReviewPolicy.Error()+": "))
+		return false
+	case err != nil:
+		writeErr(w, http.StatusInternalServerError, "internal", "review policy not saved")
+		return false
+	}
+	s.o.Log.Info().Str("tenant", tenant).Str("by", by).Bool("reset", e.reset).Bool("same_vendor_fallback", e.p.SameVendorFallback).
+		Int("exception_hours", e.p.ExceptionHours).Msg("tenant.review_policy_changed")
+	return true
+}
+
+// patchSplitKinds checks and writes the PATCH's kinds. ok=false: it already
+// answered.
+func (s *Server) patchSplitKinds(w http.ResponseWriter, r *http.Request, tenant, by string, sk store.SplitKinds, kinds map[string]json.RawMessage) bool {
+	p, ok := splitKindPatch(w, kinds)
+	if !ok {
+		return false
+	}
+	p.By = by
+	err := sk.SetSplitKinds(r.Context(), tenant, p, s.o.Now())
 	switch {
 	case errors.Is(err, store.ErrBadSplitKind):
 		writeErr(w, http.StatusBadRequest, "bad_split", strings.TrimPrefix(err.Error(), store.ErrBadSplitKind.Error()+": "))
-		return
+		return false
 	case err != nil:
 		writeErr(w, http.StatusInternalServerError, "internal", "agent split not saved")
-		return
+		return false
 	}
 	set := make([]string, 0, len(p.Set))
 	for _, k := range p.Set {
 		set = append(set, k.Kind+"="+k.Main()+"/"+k.Backup)
 	}
-	s.o.Log.Info().Str("tenant", t.ID).Str("by", a.HumanID).Strs("set", set).Strs("reset", p.Reset).
+	s.o.Log.Info().Str("tenant", tenant).Str("by", by).Strs("set", set).Strs("reset", p.Reset).
 		Msg("tenant.agent_split_changed")
-	s.writeSplitKinds(w, r, t.ID, sk)
+	return true
 }
 
 // splitKindPatch reads the kinds object: null resets a kind, an object sets

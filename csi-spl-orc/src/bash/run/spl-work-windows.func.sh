@@ -216,8 +216,8 @@ spl_ww_wait_text() {  # CLASS
 # heading (spl_ww_class). Outside the window the lines go and the rows are
 # placed in queue order. Prints ROWS minus the held ones.
 spl_spawn_place_work_window_hold() {  # MARKED ROWS
-  local id cls slug f c seats held=() line
-  local -A cnt=()
+  local id cls slug f c seats held=()
+  local -A cnt=() ids=()
   [[ -n "${SPL_WW_HELD:-}" ]] || spl_ww_state
   if [[ -n "${SPL_WW_HELD// /}" ]]; then
     seats=" $(spl_ww_seat_ids "$1" | tr '\n' ' ') "
@@ -226,12 +226,11 @@ spl_spawn_place_work_window_hold() {  # MARKED ROWS
       f=""; [[ -n "$slug" && "$slug" != */* && "$slug" != *..* ]] && f="$(spl_spawn_place_brief "$slug")"
       if [[ "$seats" == *" $id "* ]]; then c="$(spl_ww_class "$f" "" "$cls")"; else c="$(spl_ww_class "$f" "$cls" "")"; fi
       spl_ww_held "$c" || continue
-      held+=("$id"); cnt[$c]=$(( ${cnt[$c]:-0} + 1 ))
+      held+=("$id"); cnt[$c]=$(( ${cnt[$c]:-0} + 1 )); ids[$c]+="${ids[$c]:+ }${id:0:8}"
       spl_spawn_place_wait "$id" "$(spl_ww_wait_text "$c")"
     done < <(jq -r '.[] | select(.state == "queued") | [.ask_id, (.class // ""), (.placement // "" | sub("^[^:]*:"; ""))] | @tsv' <<<"$1")
     for c in "${!cnt[@]}"; do
-      line="$(printf '%s\n' "${held[@]}" | cut -c1-8 | paste -sd' ' -)"
-      do_log "INFO hold reason=$(spl_ww_label "$c"): ${cnt[$c]} $c row(s) stay queued in place; the rows behind them are placed (spec 166 row B10; held: $line)" >&2
+      do_log "INFO hold reason=$(spl_ww_label "$c"): ${cnt[$c]} $c row(s) stay queued in place; the rows behind them are placed (spec 166 row B10; held: ${ids[$c]})" >&2
     done
   fi
   spl_spawn_place_wait_keep held "$(printf '%s\n' "${held[@]}")" "^(work window |refactor workday hold \\()"

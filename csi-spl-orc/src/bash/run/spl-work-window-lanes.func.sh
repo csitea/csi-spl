@@ -27,9 +27,17 @@
 # @description             starts the next session under the same id in the
 # @description             same worktree from its brief and handoff, in a new
 # @description             window (the held one is closed), and the record
-# @description             goes. A failed restore keeps the record, its
-# @description             tries counted; the 3rd failure sends ONE blocker
-# @description             to the orchestrator, and it is tried again each tick.
+# @description             goes. The restart lists the id itself
+# @description             (WD_BOOT_ID), so a lane whose window and process
+# @description             a reboot took is restored too. A refusal that
+# @description             never changes (rc 3: retired, done, gone) drops
+# @description             the record with no blocker (GONE). Any other
+# @description             failed restore keeps the record, its tries
+# @description             counted; the 3rd failure sends ONE blocker to the
+# @description             orchestrator, and it is tried again each tick.
+# @description   PAUSED  - a lane whose topic the owner paused (spec 179,
+# @description             spl_paused_lane_why) belongs to the pause: never
+# @description             closed here; its record is dropped unrestored.
 # @description A work window table that cannot be read holds nothing: the
 # @description held lanes are restored (fail-open, as the placer).
 # @description One line per decision in <spool>/dispatch/work-window/lanes.log.
@@ -122,6 +130,7 @@ spl_wwl_close() {
   local id="$1" pid="$2" pane="$3" c="$4" now="$5" why e lab rec
   why="$(spl_rotate_human_hold "$id" 2>/dev/null)"
   [[ -z "$why" ]] || { spl_wwl_log "$id" SKIP "$why"; return 0; }
+  if why="$(spl_wwl_paused "$id")"; then spl_wwl_log "$id" SKIP "$why: the pause (spec 179) owns it, not closed"; return 0; fi
   why="$(if [[ -n "${WORK_WINDOW_LANES_GATE_CMD:-}" ]]; then $WORK_WINDOW_LANES_GATE_CMD "$pid"; else spl_lane_rotate_gate "$pid"; fi)"
   if [[ -n "$why" && "$why" != past\ * ]]; then WWL_DEFER=$((WWL_DEFER + 1)); spl_wwl_log "$id" DEFER "gate: $why (closed when it ends)"; return 0; fi
   [[ -n "$pane" && "$pane" != - ]] || { spl_wwl_log "$id" DEFER "pid $pid is in no tmux pane"; WWL_DEFER=$((WWL_DEFER + 1)); return 0; }
@@ -168,14 +177,22 @@ spl_wwl_restore_all() {  # NOW
 }
 
 # RESTORE one lane: ID CLASS NOW. The record goes first (the rotation and
-# the watchdog read it); a failed restart puts it back with tries + 1.
+# the watchdog read it); a paused topic or a refusal that never changes
+# (rc 3) leaves it gone; any other failed restart puts it back, tries + 1.
 spl_wwl_restore() {
-  local id="$1" c="$2" rec="$SPOOL_ROOT/$1/lifetime/work-window-held" keep n rc=0 out
+  local id="$1" c="$2" rec="$SPOOL_ROOT/$1/lifetime/work-window-held" keep n rc=0 out why
+  if why="$(spl_wwl_paused "$id")"; then
+    [[ "${DRY_RUN:-1}" == 1 ]] || rm -f "$rec"
+    spl_wwl_log "$id" SKIP "$why: the pause (spec 179) owns it, not restored, its record dropped"; return 0
+  fi
   if [[ "${DRY_RUN:-1}" == 1 ]]; then spl_wwl_log "$id" PLAN "restore: class ${c:-?} is open now"; return 0; fi
   keep="$(cat "$rec")"; rm -f "$rec"
   out="$(spl_wwl_restart "$id" 2>&1)" || rc=$?
   if (( rc == 0 )); then
     WWL_RESTORED=$((WWL_RESTORED + 1)); spl_wwl_log "$id" RESTORED "class ${c:-?} open: a new session from its handoff (do_spl_agent_restart CAUSE=work-window)"; return 0
+  fi
+  if (( rc == 3 )); then
+    spl_wwl_log "$id" GONE "nothing to restore (rc 3): $(grep -m1 '^REFUSED' <<<"$out" | cut -c1-300); the record dropped, no blocker"; return 0
   fi
   n="$(sed -n '/^tries=/{s///p;q;}' <<<"$keep")"; n=$(( ${n:-0} + 1 ))
   printf '%s\n' "$(grep -v '^tries=' <<<"$keep")" "tries=$n" >"$rec"
@@ -184,11 +201,26 @@ spl_wwl_restore() {
   return 0
 }
 
-# The restart of ID in a subshell, the tick's lock fd closed.
+# The restart of ID in a subshell, the tick's lock fd closed. WD_BOOT_ID
+# lists the id in the restart's gate (spl_wd_boot_listed), as the boot pass
+# does: after a reboot the held lane has no window and no process, and
+# without it the gate refuses "not an agent of this box" (rc 3).
 spl_wwl_restart() {  # ID
   if [[ -n "${WORK_WINDOW_LANES_RESTORE_CMD:-}" ]]; then $WORK_WINDOW_LANES_RESTORE_CMD "$1" {WWL_LOCK}>&-; return; fi
   declare -F do_spl_agent_restart >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/spl-agent-restart.func.sh"
-  ( exec {WWL_LOCK}>&-; ID="$1" CAUSE=work-window DRY_RUN=0 WD_EVIDENCE="" REQ_FROM="" SPOOL_AGENT_ID="" do_spl_agent_restart )
+  ( exec {WWL_LOCK}>&-; ID="$1" CAUSE=work-window DRY_RUN=0 WD_EVIDENCE="" REQ_FROM="" SPOOL_AGENT_ID="" WD_BOOT_ID="$1" do_spl_agent_restart )
+}
+
+# "topic <t8> paused by <by> since <at>" when the owner paused ID's topic
+# (spec 179, spl_paused_lane_why, the check of the rotation and the
+# restart); 1 otherwise, also when the hub does not answer (fail-open).
+spl_wwl_paused() {  # ID
+  local d f
+  d="$(dirname "${BASH_SOURCE[0]}")"
+  for f in spl_topic_paused:spl-topic-pause spl_archived_seat_topics:spl-archived-seats-free spl_paused_lane_why:spl-paused-seats-free; do
+    declare -F "${f%%:*}" >/dev/null || source "$d/${f#*:}.func.sh" || return 1
+  done
+  spl_paused_lane_why "$1"
 }
 
 # ONE blocker to the orchestrator when a held lane failed its 3rd restore.

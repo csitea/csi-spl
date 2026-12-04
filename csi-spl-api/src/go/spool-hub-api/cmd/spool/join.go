@@ -4,6 +4,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/csitea/csi-spl/spool-hub-api/internal/action"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/config"
@@ -50,5 +51,8 @@ func cmdJoin(cfg *config.Config, args []string) int {
 		return fail(fmt.Errorf("join: %w", err))
 	}
 	fmt.Printf("seated %s on %s\n", res.Box, res.Tenant)
+	if res.Agent != "" && len(res.Channels) > 0 {
+		fmt.Printf("%s is in #%s\n", res.Agent, strings.Join(res.Channels, ", #"))
+	}
 	return 0
 }

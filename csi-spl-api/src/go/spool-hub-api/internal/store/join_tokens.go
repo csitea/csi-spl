@@ -27,6 +27,11 @@ type JoinToken struct {
 	ConsumedAt  *time.Time
 	ConsumedBox string
 	RevokedAt   *time.Time
+	// AgentID and Channels are the seat the redeem makes (spec 073 4.10,
+	// rdb 0355): AgentID on the redeemed box joins each channel. "" / nil =
+	// the token seats no agent in any channel.
+	AgentID  string
+	Channels []string
 }
 
 // JoinTokenIDLen is the length of a token's public id: the first hex of its hash.
@@ -129,6 +134,7 @@ func (s *Memory) CreateJoinToken(_ context.Context, t JoinToken) error {
 	if t.CreatedAt.IsZero() {
 		t.CreatedAt = s.now()
 	}
+	t.Channels = append([]string(nil), t.Channels...)
 	s.joins[t.Hash] = &t
 	return nil
 }

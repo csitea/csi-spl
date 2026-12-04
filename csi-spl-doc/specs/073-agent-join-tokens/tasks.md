@@ -89,5 +89,17 @@ its lane, the files it owns and its done check. Status vocabulary:
       (`node src/node/help/sync-help.mjs` in `csi-spl-wui`). Does not edit
       `README.md`. Done: AC13; `help-sync` and
       `csi-spl-iac/src/bash/tests/help-connect-agent.tst.sh` green.
+- [~] T010 **the token seats the agent in its channels** (c-833, SPL-7289,
+      spec 4.10, owner msg `852a4473`). rdb `0355_join_token_channels.sql`
+      (`agent_id`, `channels`); the mint takes `agent_id` + `channels`
+      (checked as `POST /v1/channels/{channel}/agents` would), the redeem adds
+      the agent on the redeemed box to them and answers them, `spool join`
+      prints them, the join line carries `--box`. WUI: Connect an agent mints
+      the block (bound box id, channels default `lobby`), the root-key block
+      under Advanced. Checks: `internal/hub/join_token_channels_test.go`
+      (AC14, red control: no seat at redeem -> FAIL),
+      `internal/action/join_test.go` `TestJoinAnswersTheSeat`,
+      `tests/unit/connect-agent.test.mjs`, `tests/e2e/connect-agent.test.mjs`.
+      Open: the help export to its Qto doc at land, and the live run on dev.
 
-<!-- version: 0.2.2 · updated: 2026-10-13 · last-edit: 2026-10-13T00:00:00Z -->
+<!-- version: 0.2.3 · updated: 2026-12-05 · last-edit: 2026-12-05T01:30:00Z -->

@@ -90,7 +90,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import WorkspaceDocView from './WorkspaceDocView.vue'
 import WorkspaceGridView from './WorkspaceGridView.vue'
 import WorkspaceDocPrint from './WorkspaceDocPrint.vue'
@@ -203,9 +203,24 @@ async function openAt(doc: string, item: string) {
   await open()
 }
 
-/** open (or reopen) the current document: its head, a fresh session, the view remounted */
+/* SPL-7277: the document the last open() was for, and its run while it reads the head */
+let opening: { id: string, run: Promise<void> | null } = { id: '', run: null }
+
+/** open (or reopen) the current document: its head, a fresh session, the view remounted.
+    A second call for the document already opening joins that run. */
 async function open() {
   const id = docId.value
+  if (opening.run && opening.id === id) return opening.run
+  const run = openDoc(id)
+  opening = { id, run }
+  try {
+    await run
+  } finally {
+    if (opening.run === run) opening.run = null
+  }
+}
+
+async function openDoc(id: string) {
   session.value = null
   openHead.value = { id: '', title: '' }
   root.value = ''
@@ -219,6 +234,15 @@ async function open() {
   session.value = s
   mount.value++
 }
+
+/* SPL-7277 (owner HUM-10, csitea 9123e196): the route is the doc id's one source, so
+   the page opens what it names. A ?doc= that changed with no open() after it (a
+   navigation that never reached its open(), Back / Forward) kept the previous
+   document's body under "Untitled document" (docTitle reads only the open head),
+   and every later click on that document's rows took it for the open one */
+watch(docId, (id) => {
+  if (state.value === 'ready' && id !== opening.id) void open()
+})
 
 /* the route is the doc id's one source: open only once the navigation has landed */
 async function pick(id: string) {

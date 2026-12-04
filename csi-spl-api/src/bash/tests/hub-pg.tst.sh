@@ -201,7 +201,19 @@ pg_go_test() { # <db> <dir> <cover tag> [go test selection]: one go test process
   ( cd "$MOD" && SPOOL_TEST_PG_DSN="$pdsn" SPOOL_TEST_SQL_DIR="$SQL_DIR" SPOOL_TEST_PG_RUNTIME_DSN="$(rt_dsn "$db")" \
       SPOOL_TEST_PG_PUBLIC_EXPORT_DSN="$(login_dsn spool_public_export "$db")" \
       SPOOL_TEST_PG_PUBLIC_NAMES_DSN="$(login_dsn spool_public_names "$db")" \
-      CGO_ENABLED=1 go test -race -count=1 -timeout "$GO_TEST_TIMEOUT" "${sel[@]}" "./internal/$dir/" )
+      CGO_ENABLED=1 go test -race -count=1 -timeout "$GO_TEST_TIMEOUT" "${sel[@]}" "./internal/$dir/" 2>&1 ) |
+    tee "$WORK/go-$tag.out"
+}
+# SPL-7270: a go test that hits -timeout panics "panic: test timed out after
+# ..." and exits 1, not 124, so the pre-push gate read a loaded box's timeout
+# as "a NEW failure your commits introduce" (c-606 and a-627, 2026-12-04:
+# store group a at 1201 and 1202 s). The red group's FAIL line then says
+# TIMED OUT and names the knob; the gate (_pp_go_timeout in
+# check-pre-push.func.sh) reads it as timed out, not as a new failure.
+group_fail() { # <kind> <g> <t0> <cover tag>: the red group's FAIL line
+  if grep -q '^panic: test timed out after' "$WORK/go-$4.out" 2>/dev/null; then
+    echo "FAIL - $1 group $2 after $((SECONDS - $3)) s: go test TIMED OUT (-timeout $GO_TEST_TIMEOUT; raise it with SPOOL_TEST_GO_TIMEOUT)"
+  else echo "FAIL - $1 group $2 after $((SECONDS - $3)) s"; fi
 }
 # SPL-5654 (ci50 row 4, T1/S1 of ci-failures-50-2026-11-15.md): each store
 # and hub group runs on its OWN freshly migrated database. On the one package
@@ -240,7 +252,7 @@ store_group() { # <g>: one store group on its own fresh database, its ok/FAIL li
   m="$((SECONDS - t0))"
   if pg_go_test "spool_hub_store_$g" store "store-$g" -run "$(store_pg_group_run "$g")" -skip "$(store_pg_group_skip "$g")"; then
     echo "ok   - store group $g: $((SECONDS - t0)) s, its fresh database $m s of it (timeout $GO_TEST_TIMEOUT)"
-  else echo "FAIL - store group $g after $((SECONDS - t0)) s"; return 1; fi
+  else group_fail store "$g" "$t0" "store-$g"; return 1; fi
 }
 store_groups() { # every store group in the shared pool, each on its own database; a red group does not stop the next
   local g
@@ -253,7 +265,7 @@ hub_group() { # <g>: one hub group on its own fresh database, its ok/FAIL line w
   m="$((SECONDS - t0))"
   if pg_go_test "spool_hub_hub_$g" hub "hub-$g" -run "$(hub_pg_group_run "$g")"; then
     echo "ok   - hub group $g: $((SECONDS - t0)) s, its fresh database $m s of it (timeout $GO_TEST_TIMEOUT)"
-  else echo "FAIL - hub group $g after $((SECONDS - t0)) s"; return 1; fi
+  else group_fail hub "$g" "$t0" "hub-$g"; return 1; fi
 }
 hub_groups() { # every hub group in the shared pool, each on its own database; a red group does not stop the next
   local g

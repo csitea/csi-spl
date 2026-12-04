@@ -9,7 +9,10 @@
 # Asserts: peak == the cap (3 and 1; 8 for a cap above the group count),
 # every group of both lists runs exactly once, one red group fails the gate
 # by its name while the others still run, and a cap that is not a whole
-# number >= 1 is refused. CONTROL (the commit body): run against the
+# number >= 1 is refused. SPL-7270: a group whose go test panicked "test
+# timed out" says TIMED OUT and names SPOOL_TEST_GO_TIMEOUT in its FAIL line
+# (the pre-push gate reads that line); a plain red group (hub b) does not.
+# CONTROL (the commit body): run against the
 # pre-pool hub-pg.tst.sh (HUB_PG_TST=<its path>) it reads peak 2 at cap 3.
 # Usage: bash csi-spl-api/src/bash/tests/hub-pg-pool.tst.sh
 set -uo pipefail
@@ -31,9 +34,9 @@ TOTAL=$((${#STORE_PG_GROUPS[@]} + ${#HUB_PG_GROUPS[@]}))
 # shellcheck disable=SC2034 # read by the functions eval-ed below
 GO_TEST_TIMEOUT=20m
 # The functions under test, verbatim from hub-pg.tst.sh (it refuses to be sourced).
-fns="$(awk '/^(store|hub)_groups?\(\) \{/ { on = 1 } on { print } on && /^\}/ { on = 0 }' "$HUB_PG_TST")"
-if ! grep -q '^store_groups() {' <<<"$fns" || ! grep -q '^hub_groups() {' <<<"$fns"; then
-  echo "FAIL - no store_groups/hub_groups in $HUB_PG_TST"; exit 1
+fns="$(awk '/^((store|hub)_groups?|group_fail)\(\) \{/ { on = 1 } on { print } on && /^\}/ { on = 0 }' "$HUB_PG_TST")"
+if ! grep -q '^store_groups() {' <<<"$fns" || ! grep -q '^hub_groups() {' <<<"$fns" || ! grep -q '^group_fail() {' <<<"$fns"; then
+  echo "FAIL - no store_groups/hub_groups/group_fail in $HUB_PG_TST"; exit 1
 fi
 eval "$fns"
 
@@ -43,7 +46,8 @@ stub_log() { # <line>: append under the lock, so the log order is the event orde
 }
 stub_running() { awk '$1 == "S" { r++ } $1 == "E" { r-- } END { print r + 0 }' "$T/run/log"; }
 stub_started() { grep -c '^S ' "$T/run/log"; }
-pg_go_test() { # <db> <dir> <tag> ...: start, wait for a full pool, end; red for STUB_FAIL
+WORK="$T/run" # group_fail reads the go test output pg_go_test tees to $WORK/go-<tag>.out
+pg_go_test() { # <db> <dir> <tag> ...: start, wait for a full pool, end; red for STUB_FAIL, timed out for STUB_TIMEOUT
   local tag="$3" i
   stub_log "S $tag"
   for ((i = 0; i < STUB_WAIT * 20; i++)); do
@@ -51,6 +55,8 @@ pg_go_test() { # <db> <dir> <tag> ...: start, wait for a full pool, end; red for
     sleep 0.05 # a fixture: the stub plays a group that is still running
   done
   stub_log "E $tag"
+  if [ "$tag" = "${STUB_TIMEOUT:-}" ]; then printf 'panic: test timed out after 20m0s\n\trunning tests:\n' >"$WORK/go-$tag.out"; return 1; fi
+  echo "--- FAIL: TestStub" >"$WORK/go-$tag.out"
   [ "$tag" != "${STUB_FAIL:-}" ]
 }
 
@@ -93,6 +99,12 @@ else fail "red hub b: rc=$rc $out"; fi
 if each_once >/dev/null && [ "$(grep -c '^ok   - ' <<<"$out")" -eq $((TOTAL - 1)) ]; then
   echo "ok   - a red group does not stop the others: the other $((TOTAL - 1)) ran green"
 else fail "red hub b stopped others: $out"; fi
+
+out="$(STUB_TIMEOUT=store-a launch 3)"; rc=$?
+if [ "$rc" -ne 0 ] && grep -q '^FAIL - store group a after [0-9]* s: go test TIMED OUT (-timeout 20m; raise it with SPOOL_TEST_GO_TIMEOUT)$' <<<"$out"; then
+  echo "ok   - a group whose go test timed out (store a) says TIMED OUT and names SPOOL_TEST_GO_TIMEOUT"
+else fail "timed-out store a: rc=$rc $out"; fi
+grep -q 'TIMED OUT' <<<"$(STUB_FAIL=hub-b launch 3)" && fail "a plain red group (hub b) read TIMED OUT"
 
 for bad in 0 x 03 ''; do
   rm -rf "$T/run" && mkdir -p "$T/run"

@@ -377,6 +377,15 @@ count: the part is not re-run on trunk and no base tree is built (p13-01,
 SPL-5779). The verdict never depended on trunk, so that re-check was time
 with no effect: 1,011 s and 2,708 s after the timeout (n=2, 2026-11-16). To
 know whether trunk is red too, run the part on trunk by hand.
+A go test that hits its own `-timeout` gets the same verdict (SPL-7270): Go
+panics `panic: test timed out after <d>` and exits 1, not 124, so before it
+a loaded box's timeout read as "a NEW failure your commits introduce"
+(store group a at 1201 and 1202 s of 20m, n=2, 2026-12-04). The gate reads
+that panic as TIMED OUT when no test FAILed by assertion (`--- FAIL:`); a
+real red beside it is still compared with trunk. The red hub-pg group says
+`FAIL - store group a after <n> s: go test TIMED OUT (-timeout 20m; raise it with SPOOL_TEST_GO_TIMEOUT)`,
+and the note names each such group, its seconds and `SPOOL_TEST_GO_TIMEOUT`
+(`_pp_go_timeout`; test `check-pre-push-go-timeout.tst.sh`).
 Before SPL-5588, only a green trunk got the timed-out verdict; on a red trunk the cut-off
 run went to the signature compare, and one HEAD (5b647ab99, box sat,
 2026-11-14) read `WARN-pre-existing` once and `new=1` 20 min later (n=2).

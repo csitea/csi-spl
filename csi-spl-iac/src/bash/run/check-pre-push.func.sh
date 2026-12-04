@@ -1110,9 +1110,11 @@ _pp_run() {  # <label> <fn> <tree> <base> [<part>]
     do_log "INFO pre-push: PASS $label (${el}s)"
     return 0
   fi
-  local note="rc=$rc" why
+  local note="rc=$rc" why gto=""
   if [[ "$rc" -eq 124 || "$rc" -eq 137 ]]; then
     why="$(_pp_budget_why "$fn")"; note="TIMED OUT after $(_pp_budget "$fn")s${why:+ ($why)}"
+  elif gto="$(_pp_go_timeout "$out")"; then
+    note="$gto"
   fi
   if [[ "$rc" -eq 127 ]]; then
     # command not found: an environment gap, never "pre-existing on trunk"
@@ -1121,7 +1123,7 @@ _pp_run() {  # <label> <fn> <tree> <base> [<part>]
     do_log "FATAL pre-push: FAIL $label -- rc=127, a command it needs is not installed (see the output above)"
     rm -f "$out"; return 0
   fi
-  if [[ "$rc" -eq 124 || "$rc" -eq 137 ]]; then
+  if [[ "$rc" -eq 124 || "$rc" -eq 137 || -n "$gto" ]]; then
     # TIMED OUT: FAIL whatever trunk does (SPL-5588), so trunk is not re-run (p13-01)
     rm -f "$out"; _pp_timed_out "$label" "$part" "$el" "$note"; return 0
   fi
@@ -1150,6 +1152,24 @@ _pp_run() {  # <label> <fn> <tree> <base> [<part>]
     return 0
   fi
   _pp_compare "$label" "$part" "$el" "$note" "$base" "$bsha" "$tsig" "$bsig"
+}
+
+# A go test that hits its -timeout panics "panic: test timed out after <d>"
+# and exits 1, not 124, so a loaded box's timeout read as "a NEW failure your
+# commits introduce" (SPL-7270: c-606 and a-627, 2026-12-04, store group a at
+# 1201 and 1202 s of a 20m -timeout, n=2). Such a part is TIMED OUT, like rc
+# 124. Only when no test FAILed by assertion ('--- FAIL: '): a real red beside
+# it still goes to the trunk compare. The note names the hub-pg groups that
+# timed out (their 'FAIL - <kind> group <g> after <n> s: go test TIMED OUT'
+# line) and SPOOL_TEST_GO_TIMEOUT, the knob that raises the -timeout.
+_pp_go_timeout() {  # <output-file> -> the TIMED OUT note; 1 (no output) when it is no go test timeout
+  local d groups
+  [[ -s "$1" ]] || return 1
+  d="$(sed -n 's/^[[:space:]]*panic: test timed out after \([^ ]*\).*/\1/p' "$1" | sed -n 1p)"
+  [[ -n "$d" ]] || return 1
+  grep -q -e '--- FAIL: ' "$1" && return 1
+  groups="$(sed -n 's/^[[:space:]]*FAIL - \(.* group [^ ]*\) after \([0-9]*\) s: go test TIMED OUT.*/\1 at \2 s/p' "$1" | paste -sd, - | sed 's/,/, /g')"
+  echo "go test TIMED OUT after $d${groups:+ ($groups)}; raise it with SPOOL_TEST_GO_TIMEOUT"
 }
 
 # A part that TIMED OUT on the tree is refused, never blamed on the lane

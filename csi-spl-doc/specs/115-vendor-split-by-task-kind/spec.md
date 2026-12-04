@@ -267,7 +267,15 @@ replaces SPL-4020's "live lane or not" below. A closed lane's blocker still
 steers (SPL-5208): that box is `steer`, in for the every-box-out judgement, but
 a row the pick sends there launches on a box that is in and has room, this box
 first; with none it launches on the steer box and never holds (SPL-4020's
-a-097 case, which SPL-5078's W1 fix had dropped). `spl_lane_rotate_limit` now sees
+a-097 case, which SPL-5078's W1 fix had dropped). A closed lane's blocker
+sent within `LANE_MIX_LIMIT_FRESH` (6 h, the window this box's own limit
+verdict holds) counts as live (SPL-7232): an agy lane that hits the limit at
+its start closes at once, so on 2026-12-03 every blocker from the main box
+came from a closed lane, the box read `steer`, and sat started a-501, a-504,
+a-508, a-466 and later a-598 .. a-695 there, each stopping at once. An
+unpinned agy review seat that passes the CPU overflow hold on the fleet pick
+(`spl_spawn_place_seat_past`) passes only when the picked box's agy is in.
+`spl_lane_rotate_limit` now sees
 this box's agy only. With no row placed as agy or mistral the placer skips this
 judgement, so a tick runs no lane map for it. A row holds only while every
 box is out, and the hold line names each box's reason; otherwise it launches on

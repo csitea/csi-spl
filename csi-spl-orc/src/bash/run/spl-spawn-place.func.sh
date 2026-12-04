@@ -642,7 +642,10 @@ spl_spawn_place_seat_overflow() {
 # seat (R7 W2). Only a seat with no launch box is judged by the fleet pick, and
 # its launch re-runs that pick with the same BOX_PICK_OVERFLOW and
 # BOX_PICK_REVIEW_SEAT. Before, a pinned seat passed on the fleet pick (another
-# box) and launched on its pin (sat): ask adf2ed26.
+# box) and launched on its pin (sat): ask adf2ed26. A seat that launches as
+# agy passes on the fleet pick only when that box's agy is in
+# (spl_spawn_place_agy_not_in, SPL-7232: a-598 passed onto the main box, its
+# agy out).
 spl_spawn_place_seat_past() {  # PLACEMENT WHY [BOX]
   local brief ovf pick why box="${3:-}" vendor=""
   [[ "$2" == "the fleet load target says hold"*"overflow mark"* ]] || return 1
@@ -659,6 +662,8 @@ spl_spawn_place_seat_past() {  # PLACEMENT WHY [BOX]
   fi
   pick="$(BOX_PICK_OVERFLOW="$ovf" BOX_PICK_REVIEW_SEAT=1 spl_spawn_place_pick)"
   [[ -n "$pick" && "$pick" != hold* ]] || return 1
+  why="$(spl_spawn_place_agy_not_in "${1%%:*}" "${pick%% *}" "${1#*:}")"
+  [[ -z "$why" ]] || { do_log "INFO no review-seat pass on ${pick%% *} for an agy seat: $why" >&2; return 1; }
   printf '%s' "$pick"
 }
 
@@ -693,11 +698,17 @@ spl_spawn_place_pin_fallover() {  # VENDOR BOX OVF [SLUG]
   pick="$(BOX_PICK_KIND="$1" BOX_PICK_REVIEW_SEAT=1 BOX_PICK_OVERFLOW="$3" spl_spawn_place_pick)"
   pick="${pick%% *}"
   [[ "$pick" =~ ^[a-z0-9][a-z0-9-]*$ && "$pick" != hold && "$pick" != nokind && "$pick" != "$2" ]] || return 1
-  if [[ "$1" == agy || ( "$1" == mistral && -n "${4:-}" && "$(spl_spawn_place_swap mistral "$(spl_spawn_place_brief "$4")" | cut -f1)" == agy ) ]]; then
-    st="$(awk -F'\t' -v b="$pick" '$1 == b && $2 != "in" { print $3; exit }' <<<"$(spl_spawn_place_agy_state)")"
-    [[ -z "$st" ]] || { do_log "INFO no fall-over from $2 to $pick for an agy seat: $st" >&2; return 1; }
-  fi
+  st="$(spl_spawn_place_agy_not_in "$1" "$pick" "${4:-}")"
+  [[ -z "$st" ]] || { do_log "INFO no fall-over from $2 to $pick for an agy seat: $st" >&2; return 1; }
   printf '%s' "$pick"
+}
+
+# Why BOX takes no row of VENDOR that launches as agy (VENDOR agy, or mistral
+# whose swap for SLUG's brief is agy): its line of spl_spawn_place_agy_state
+# when not in (out, steer, no login). Nothing for any other row or an in box.
+spl_spawn_place_agy_not_in() {  # VENDOR BOX [SLUG]
+  [[ "$1" == agy || ( "$1" == mistral && -n "${3:-}" && "$(spl_spawn_place_swap mistral "$(spl_spawn_place_brief "$3")" | cut -f1)" == agy ) ]] || return 0
+  awk -F'\t' -v b="$2" '$1 == b && $2 != "in" { print $3; exit }' <<<"$(spl_spawn_place_agy_state)"
 }
 
 # 2a. Under the hold WHY, take the first logged review seat of ROWS when it may
@@ -1762,8 +1773,8 @@ spl_spawn_place_agy_all_out() {  # [STATE]
 }
 
 # The other boxes' watchdog limit blockers (SPL-3998) as
-# "<id>\t<box>\t<reset epoch>\t<msg_id8>" lines: reset ahead of NOW, sent
-# after SINCE (epoch, 0 = any), from a box that is not this one.
+# "<id>\t<box>\t<reset epoch>\t<msg_id8>\t<sent epoch>" lines: reset ahead
+# of NOW, sent after SINCE (epoch, 0 = any), from a box that is not this one.
 spl_spawn_place_agy_recs() {  # SINCE NOW
   local here="${ASKS_BOX:-${SPOOL_DESK_BOX:-}}" f files=()
   for f in "$SPOOL_ROOT"/*/inbox/*--watchdog-093-s2-kind-limit-a-*.json "$SPOOL_ROOT"/*/archive/*--watchdog-093-s2-kind-limit-a-*.json; do
@@ -1773,7 +1784,7 @@ spl_spawn_place_agy_recs() {  # SINCE NOW
   jq -r --arg here "$here" --argjson since "$1" --argjson now "$2" '
     (.body // "" | capture("^WATCHDOG \\(093 S2 kind=limit\\): (?<id>a-[0-9]+) is on its usage limit until (?<u>[0-9T:-]+Z).* box (?<b>[a-z0-9-]+),")) as $c
     | select($c.b != $here and ($c.u | fromdate) > $now and ((.ts // "") | try fromdate catch 0) > $since)
-    | "\($c.id)\t\($c.b)\t\($c.u | fromdate)\t\(.msg_id // "" | .[0:8])"' "${files[@]}" 2>/dev/null | sort -u
+    | "\($c.id)\t\($c.b)\t\($c.u | fromdate)\t\(.msg_id // "" | .[0:8])\t\((.ts // "") | try fromdate catch 0)"' "${files[@]}" 2>/dev/null | sort -u
 }
 
 # The other boxes whose agy login is on its limit (SPL-4020), one
@@ -1783,20 +1794,30 @@ spl_spawn_place_agy_recs() {  # SINCE NOW
 # map's JSON, read from its BOX-0 row. A banner from a lane with no window
 # proves nothing either way, and with agy.ok unwritten nothing else would
 # clear it before its reset, so it is "closed": it holds no box, it only
-# steers a row off it (SPL-5208, SPL-4020's a-097). A box with a live blocker
-# is live. No load for that box, or only its lane rows (src rows): liveness
+# steers a row off it (SPL-5208, SPL-4020's a-097). A closed lane's blocker
+# sent within LANE_MIX_LIMIT_FRESH s (default 21600, the window this box's own
+# limit verdict holds) is live too (SPL-7232): an agy lane that stops on the
+# limit at its start closes at once, so every blocker from that box came from
+# a closed lane, the box read steer, and the placer kept starting agy there
+# (2026-12-03: a-501, a-504, a-508, a-466, then a-598 .. a-695 on the main
+# box). SPL-5208's stale banner was days old. A box with a live blocker is
+# live. No load for that box, or only its lane rows (src rows): liveness
 # unknown, live. A probe here proves nothing about another box's login, so
 # agy.ok is not read.
 spl_spawn_place_agy_boxes() {  # LOAD
-  local load="$1" id box u m lv
+  local load="$1" id box u m s lv ev now
   [[ -n "$load" ]] || load='{}'
-  while IFS=$'\t' read -r id box u m; do
+  now="$(date +%s)"
+  while IFS=$'\t' read -r id box u m s; do
     [[ -n "$id" ]] || continue
-    lv=1
-    jq -e --arg b "$box" --arg i "$id" 'any(.load[]?; .box == $b and .src != "rows" and ((.busy_ids // []) | index($i) == null))' <<<"$load" >/dev/null 2>&1 && lv=0
-    printf '%s\t%s\t%s\t%s (%s@%s S2 kind=limit, its watchdog'"'"'s blocker %s)\n' \
-      "$box" "$lv" "$u" "$(date -u -d "@$u" +%FT%TZ)" "$id" "$box" "$m"
-  done <<<"$(spl_spawn_place_agy_recs 0 "$(date +%s)")" | sort -t $'\t' -k1,1 -k2,2nr -k3,3nr |
+    lv=1 ev=""
+    if jq -e --arg b "$box" --arg i "$id" 'any(.load[]?; .box == $b and .src != "rows" and ((.busy_ids // []) | index($i) == null))' <<<"$load" >/dev/null 2>&1; then
+      lv=0
+      (( now - ${s:-0} < ${LANE_MIX_LIMIT_FRESH:-21600} )) && lv=1 ev=", sent $(( (now - s) / 60 ))m ago by a closed lane"
+    fi
+    printf '%s\t%s\t%s\t%s (%s@%s S2 kind=limit, its watchdog'"'"'s blocker %s%s)\n' \
+      "$box" "$lv" "$u" "$(date -u -d "@$u" +%FT%TZ)" "$id" "$box" "$m" "$ev"
+  done <<<"$(spl_spawn_place_agy_recs 0 "$now")" | sort -t $'\t' -k1,1 -k2,2nr -k3,3nr |
     awk -F'\t' '!s[$1]++ { print $1 "\t" $4 "\t" ($2 ? "live" : "closed") }'
 }
 

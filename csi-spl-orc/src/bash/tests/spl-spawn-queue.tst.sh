@@ -85,8 +85,11 @@
 #      pick names this box -> launched here; no blocker -> as before, no
 #      SPAWN_BOX). SPL-5208: sat's blocker from a CLOSED lane still steers a
 #      row to this box when it is in with room; this box full, or this box
-#      out too -> not held, launched on sat (SPL-5078 W1); a row placed as
-#      mistral and swapped to agy runs the lane map too (R7 W4)
+#      out too -> not held, launched on sat (SPL-5078 W1), once that
+#      blocker is older than LANE_MIX_LIMIT_FRESH; a FRESH one from a closed
+#      lane counts as live (SPL-7232): this box full or the row pinned to sat
+#      -> HOLD; a row placed as mistral and swapped to agy runs the lane map
+#      too (R7 W4)
 #  13c. SPL-3024: a row placed directly as agy:<slug> holds while agy is out
 #      of quota, review or not (CONTROL: agy in quota launches it as agy)
 #      SPL-3138: agy back but the row not launched (ceiling full): its agy
@@ -1403,7 +1406,12 @@ out="$(agyr "$(load '["a-958"]')")"
 grep -q "^agy is out of quota until .*(a-860 banner.*; agy on sat is at its quota limit until $(date -u -d "@$(( NOW + 155 * 3600 ))" +%FT%TZ) (a-958@sat S2 kind=limit" <<<"$out" &&
   pass "SPL-3998/SPL-5078: both boxes out: out everywhere, each box's why named" || fail "both out: $out"
 out="$(agyr "$(load '["c-394"]')")"
-[[ -z "$out" ]] && pass "SPL-5078: this box out, the other box's only blocker from a dead lane: that box is in, not out everywhere" || fail "dead lane: $out"
+grep -q "agy on sat is at its quota limit until .*blocker 330da055, sent [0-9]*m ago by a closed lane)" <<<"$out" &&
+  pass "SPL-7232: this box out, the other box's only blocker from a lane closed but sent 1 min ago: out everywhere (FAILs before: nothing)" || fail "fresh dead lane: $out"
+rm -f "$WDM"/*; wdmsg a-958 sat $(( NOW + 155 * 3600 )) $(( NOW - 7 * 3600 ))
+out="$(agyr "$(load '["c-394"]')")"
+[[ -z "$out" ]] && pass "SPL-5078: this box out, the other box's only blocker from a dead lane, 7 h old: that box is in, not out everywhere" || fail "dead lane: $out"
+rm -f "$WDM"/*; wdmsg a-958 sat $(( NOW + 155 * 3600 )) $(( NOW - 60 ))
 out="$(agyr "$(load '["c-394"]' rows)")"
 grep -q "agy on sat is at its quota limit until" <<<"$out" && pass "SPL-5078 control: rows only = liveness unknown: the blocker counts, out everywhere" || fail "rows only: $out"
 out="$(agyr "")"
@@ -1464,6 +1472,45 @@ out="$(agyp "PICK=box-desk reason=below its low mark" LAUNCH_ID=a-542)"
 # be on its limit, so a row the pick sends to sat still goes to a box with no
 # blocker when one is in and has room (SPL-4020, the a-097 case).
 agyc() { on pc do_spl_spawn_place SPAWN_PLACE_LOAD_CMD="$T/bin/load" LOAD_JSON="$(load '["c-394"]')" "$@" 2>&1; }
+# SPL-7232: on 2026-12-03 the main box's agy was out until 12-09, but every
+# agy lane started there stopped at once on the limit and closed, so each
+# blocker came from a closed lane, the box read steer, and sat's placer kept
+# starting agy there (a-501, a-504, a-508, a-466, then a-598 .. a-695). A
+# closed lane's blocker sent within LANE_MIX_LIMIT_FRESH counts as live: the
+# pick names sat, this box full -> HOLD; pinned to sat -> HOLD; this box in
+# with room -> launched here. RED before the fix: the first two launch on sat.
+B1=bbbb0048-0000-4000-8000-000000000048
+put "$B1" c-002@box-desk dispatch-placer-agy-out-target-box "SPAWN REQUEST agy target fresh closed full"
+on pc do_spl_spawn_enqueue ASK_ID="$B1" SPAWN_CLASS=bug SPAWN_PLACE=agy:agy-target >/dev/null 2>&1
+rm -f "$T/pc/spool/asks/.place.last"; : >"$T/launch.log"
+out="$(agyc "PICK=sat reason=below its low mark" "PICK_BOXES=$DESK_FULL" LAUNCH_ID=a-547)"
+[[ "$(jq -r .state <<<"$(hubrow "$B1")")" == queued && ! -s "$T/launch.log" ]] &&
+  grep -q "INFO hold: ask ${B1:0:8}: agy on sat is at its quota limit until $RESET13 (a-958@sat S2 kind=limit, its watchdog's blocker 330da055, sent [0-9]*m ago by a closed lane), and box box-desk at 180% is past its overflow mark" <<<"$out" &&
+  pass "13b4. SPL-7232: the pick names sat, sat's blocker from a lane closed 1 min ago, this box full: HOLD, not launched on sat" ||
+  fail "13b4. fresh closed blocker, here full: $out | $(hubrow "$B1") | $(cat "$T/launch.log")"
+HUB_DIR="$T/hub" "$T/bin/hub" ask "done" --fleet main --id "$B1" --by c-001@box-desk --reason "next case" >/dev/null
+B1=bbbb0049-0000-4000-8000-000000000049
+put "$B1" c-002@box-desk dispatch-placer-agy-out-target-box "SPAWN REQUEST agy pinned to sat fresh closed"
+on pc do_spl_spawn_enqueue ASK_ID="$B1" SPAWN_CLASS=bug SPAWN_PLACE=agy:hand-sat-agy-target >/dev/null 2>&1
+rm -f "$T/pc/spool/asks/.place.last"; : >"$T/launch.log"
+out="$(agyc "PICK=box-desk reason=below its low mark" LAUNCH_ID=a-548)"
+[[ "$(jq -r .state <<<"$(hubrow "$B1")")" == queued && ! -s "$T/launch.log" ]] &&
+  grep -q "INFO hold: ask ${B1:0:8}: agy on sat is at its quota limit until $RESET13 .*sent [0-9]*m ago by a closed lane), and the row is pinned there" <<<"$out" &&
+  pass "13b4. SPL-7232: a row pinned to sat, sat's blocker from a lane closed 1 min ago: HOLD, not launched there" ||
+  fail "13b4. fresh closed blocker, pinned: $out | $(hubrow "$B1") | $(cat "$T/launch.log")"
+HUB_DIR="$T/hub" "$T/bin/hub" ask "done" --fleet main --id "$B1" --by c-001@box-desk --reason "next case" >/dev/null
+B1=bbbb004a-0000-4000-8000-00000000004a
+put "$B1" c-002@box-desk dispatch-placer-agy-out-target-box "SPAWN REQUEST agy target fresh closed free"
+on pc do_spl_spawn_enqueue ASK_ID="$B1" SPAWN_CLASS=bug SPAWN_PLACE=agy:agy-target >/dev/null 2>&1
+rm -f "$T/pc/spool/asks/.place.last"; : >"$T/launch.log"
+out="$(agyc "PICK=sat reason=below its low mark" LAUNCH_ID=a-549)"
+[[ "$(jq -r .reason <<<"$(hubrow "$B1")")" == "placed: a-549@box-desk" ]] &&
+  grep -qx "agy auto $T $T/briefs/agy-target.md agy-target SPAWN_BOX=box-desk" "$T/launch.log" &&
+  pass "13b4. SPL-7232 control: sat's fresh closed blocker, this box in with room: launched on this box" ||
+  fail "13b4. fresh closed blocker, here free: $out | $(hubrow "$B1") | $(cat "$T/launch.log")"
+# SPL-5208's own cases: the closed lane's blocker is 7 h old (past
+# LANE_MIX_LIMIT_FRESH), so it only steers.
+rm -f "$WDM"/*; wdmsg a-958 sat $(( NOW + 155 * 3600 )) $(( NOW - 7 * 3600 ))
 B1=bbbb0045-0000-4000-8000-000000000045
 put "$B1" c-002@box-desk dispatch-placer-agy-out-target-box "SPAWN REQUEST agy target closed"
 on pc do_spl_spawn_enqueue ASK_ID="$B1" SPAWN_CLASS=bug SPAWN_PLACE=agy:agy-target >/dev/null 2>&1
@@ -2660,6 +2707,35 @@ grep -qx "claude auto $T $T/briefs/p41n-reviewer.md p41n-reviewer SPAWN_BOX=box-
   pass "41n. CONTROL a claude review seat pinned to sat at 296%, box-b's agy out: falls over to box-b as before" ||
   fail "41n. claude seat, agy out on box-b: launch=$(cat "$T/launch.log") | $(hubrow "$K1") | $out"
 rm -rf "$WDM" "$T/pc/spool/dispatch/vendor-probe/agy-limit-seen.tsv"
+seat_clear
+# 41q. SPL-7232: an UNPINNED agy review seat passed the CPU overflow hold on the
+# fleet pick, which does not judge agy quota: ask 515c0c50 launched a-598 on
+# the main box (sat's spawn-place cron.out, 2026-12-03: "review seat past the
+# CPU overflow hold ... (pick <main box> ...)", then "placed: a-598@<main
+# box>"), its agy out until 12-09 by a blocker of a lane closed minutes before.
+# Now the pass also needs the picked box's agy in. RED before the fix: launched.
+# CONTROL: box-b's agy in -> passes and launches as before.
+unpin_q() {  # ASK SLUG: an agy review seat, no pin, 31 minutes in line
+  printf '# Lane brief: R7 reviewer for SPL-7232, review only\nClass: bug\n%s\n' "$ES" >"$T/briefs/$2.md"
+  put "$1" c-002@box-desk "dispatch-$2" "SPAWN REQUEST $2"
+  on pc do_spl_spawn_enqueue ASK_ID="$1" SPAWN_CLASS=bug SPAWN_PLACE="agy:$2" >/dev/null 2>&1
+  jq --arg i "$1" --argjson t "$(( $(date +%s) - 31 * 60 ))" 'map(if .ask_id == $i then .q = $t else . end)' "$T/hub/main.json" >"$T/h.$$" && mv "$T/h.$$" "$T/hub/main.json"
+}
+rm -rf "$WDM"; mkdir -p "$WDM"; wdmsg a-958 box-b $(( NOW + 155 * 3600 )) $(( NOW - 60 ))
+seat_clear; unpin_q "$K1" p41q-reviewer
+out="$(tick41h LOAD_JSON="$(loadb '["c-394"]')" LAUNCH_ID=a-600)"
+[[ ! -s "$T/launch.log" && "$(jq -r .state <<<"$(hubrow "$K1")")" == queued ]] &&
+  grep -q "INFO no review-seat pass on box-b for an agy seat: agy on box-b is at its quota limit until .*sent [0-9]*m ago by a closed lane)" <<<"$out" &&
+  ! grep -q "review seat past the CPU overflow hold: ask ${K1:0:8}" <<<"$out" &&
+  pass "41q. PROOF an unpinned agy review seat under the CPU overflow hold, the pick box-b, its agy out (a closed lane's blocker, 1 min old): held, not launched" ||
+  fail "41q. unpinned agy seat, box-b out: launch=$(cat "$T/launch.log") | $(hubrow "$K1") | $out"
+rm -rf "$WDM" "$T/pc/spool/dispatch/vendor-probe/agy-limit-seen.tsv"
+seat_clear; unpin_q "$K1" p41q-reviewer
+out="$(tick41h LOAD_JSON="$(loadb '["c-394"]')" LAUNCH_ID=a-601)"
+grep -qx "agy auto $T $T/briefs/p41q-reviewer.md p41q-reviewer" "$T/launch.log" &&
+  grep -q "review seat past the CPU overflow hold: ask ${K1:0:8} .*(pick box-b" <<<"$out" &&
+  pass "41q. CONTROL the same seat, box-b's agy in: passes the CPU overflow hold and launches as before" ||
+  fail "41q. unpinned agy seat, box-b in: launch=$(cat "$T/launch.log") | $(hubrow "$K1") | $out"
 seat_clear
 
 # SPL-6167 (bug round 33 row 01, rc01): a docs lane placed on an issue it

@@ -1,6 +1,6 @@
 # 071: box runtime - one start/stop action, one deploy action
 
-Status: **draft v0.3** (v0.2: the 4.4 gap is closed by the lease pause; v0.3: section 7, refresh now, SPL-6239, in review). Lane A (c-142) writes this spec and builds
+Status: **built, with open rows** (checked 2026-12-05 on `origin/master` @ `1bc67fb6a`, section 9): sections 4, 5, 7 and 8 are on master; not built are the `pool-serve` row (spec 070 L3), the live measurement of rows T8 / T17 (deferred by the owner) and the live 5.3 run. History: v0.2 closed the 4.4 gap with the lease pause; v0.3 added section 7 (SPL-6239); section 8 is v0.6 (SPL-6318). Lane A (c-142) writes this spec and builds
 `do_spl_pool_ctl` (section 4). Lane B builds `do_spl_box_deploy` (section 5)
 on this contract. Draft 2026-10-03, c-142, on tree `origin/master` @
 `e69fbb44`.
@@ -1414,4 +1414,96 @@ and folded throughout section 8:
    - Dropped completely: no process collection, no `top_cpu`/`top_mem` wire or
      store fields, no process tables in WUI, and no row T18.
 
-<!-- version: 0.6.0 · updated: 2026-11-23 -->
+## 9. Built on origin/master (2026-12-05, `1bc67fb6a`)
+
+Checked by c-056 (SPL-7291, epic SPL-6238) on `origin/master` @ `1bc67fb6a`.
+Docs only: nothing was built or changed for this section. Every `file:line`
+is on that tree. A sha is the commit that added the item
+(`git log --diff-filter=A`) or the commit whose subject names the row
+(`git log origin/master -E --grep='SPL-6239|SPL-6318|SPL-6990'`). The test
+counts are runs on that tree, 2026-12-05, n=1 run each:
+
+- bash, as the box user, `SPOOL_TEST=1`: `spl-pool-ctl.tst.sh` 25 PASS /
+  0 FAIL, `spl-box-deploy.tst.sh` 36 / 0, `desk-cron-trunk.tst.sh` 25 / 0,
+  `box-sample-parity.tst.sh` 5 / 0, `box-du-parity.tst.sh` 15 / 0,
+  `box-stats-cron.tst.sh` 66 / 0, `prune-go-build-cache.tst.sh` 58 / 0,
+  `go-test-trimpath.tst.sh` 5 / 0, `go-cache-throwaway.tst.sh` 2 / 0,
+  `box-go-switch.tst.sh` 12 / 0.
+- Go, `GOFLAGS="-mod=mod -trimpath" go test -count=1 -run 'Box|RosterNetwork|Feature|Hello'`
+  on `internal/wire`, `internal/store`, `internal/hub`, `internal/hubclient`
+  and `cmd/spool`: all five `ok`. Memory store only: the Postgres twins
+  (`PRE_PUSH_TIER=full`) were not run here.
+- WUI unit and e2e tests (rows T9, T15, T16a, T16b): not run here (no
+  generated bundle). They are named from the tree only.
+- Live, read-only, on one box (n=1): `ENV=dev POOL_CMD=status ./run -a do_spl_pool_ctl`
+  and `ENV=dev BOX_DEPLOY_CMD=check ./run -a do_spl_box_deploy` from the
+  main checkout at `1bc67fb6a`; `crontab -l` of the box user.
+
+| item | spec section | state | evidence (file:line, sha, test) | gap |
+|---|---|---|---|---|
+| `do_spl_pool_ctl`, verbs `status` / `start` / `stop` / `restart` / `ensure`, `DRY_RUN=1` default | 4, 4.2 | built | `csi-spl-orc/src/bash/run/spl-pool-ctl.func.sh:62-75` (`44df5bd77`); `spl-pool-ctl.tst.sh` 25/0 | - |
+| rows `desk:*`, `lease`, `peer`, `pool-serve`, `cron:<tag>`; `running` / `stopped` / `missing` | 3.1, 4.1, 4.2 | built | `spl-pool-ctl.func.sh:166-212`; live dev status on one box printed every row kind | - |
+| box rows only when `ENV` is the box env (`LEASE_ENV`, default `prd`) | 4.1 | built | `spl-pool-ctl.func.sh:84`, `:248`, `:281`; live dev status: `lease running fleet (env prd)` untouched by a dev run | - |
+| `stop` writes the env pause marker, `start` removes it; `ensure` honours it | 4.2 | built | `spl-pool-ctl.func.sh:222-244`, `:249-255`, `:282`; `spl-pool-ctl.tst.sh` checks 3 and 9 PASS | - |
+| the lease pause `<spool root>/dispatch/lease.pause` | 4.4 | built | `c99f51e41`; `spl-pool-ctl.func.sh:81`, `:262`, `:283`; `desk-reconcile-cron.sh:404-408`; `desk-cron-trunk.tst.sh` check 10 PASS (4 cases with control), `spl-pool-ctl.tst.sh` checks 3, 8, 9 PASS | - |
+| kill only by own pid file or lock; tmux-pane and cmdline guard | 4.3 | built | `spl-pool-ctl.func.sh:144-162`, `:306-327`; `spl-pool-ctl.tst.sh` check 6 PASS (a pane `spool pool serve` is refused and lives) | - |
+| a prd `start` / `stop` / `restart` needs the owner's go | 4.3 | partly built | rule only: `do_spl_pool_ctl` has no prd guard (`spl-pool-ctl.func.sh:62-75`); `DRY_RUN=1` is the default. I believe, unchecked, that the seeds' prd-go rule is the only control | no code refuses a prd `DRY_RUN=0` without a go |
+| dirty desk checkout recovered into `refs/rescue/desk-cron/<ts>`, never cleaned | 4.5 | built | `8e1895d8d`; `csi-spl-orc/src/bash/scripts/desk-reconcile-cron.sh:286-345`; `desk-cron-trunk.tst.sh` check 11 PASS (6 cases) | - |
+| `pool-serve` row: `spool pool serve`, `do_spl_pool_serve`, `do_spl_pool_serve_install_cron`, `# csi-spl:pool-serve` | 3.1, 3.2, 4.2, 5.2 | not built | `git grep` of both action names on master: no definition; no `pool serve` subcommand in `cmd/spool`; live dev status: `pool-serve missing not built yet (spec 070 L3)`. `do_spl_pool_ctl` and `do_spl_box_deploy` already skip it (`spl-pool-ctl.func.sh:132-141`, `spl-box-deploy.func.sh:244`, `:257`) | owned by spec 070 row L3, not by this spec |
+| `do_spl_box_deploy`, `check` / `install` / `remove`, dry run by default, idempotent | 5 | built | `csi-spl-orc/src/bash/run/spl-box-deploy.func.sh:57-117` (`d858ff827`); `spl-box-deploy.tst.sh` 36/0 (checks 1, 3, 10, 11) | - |
+| no literal host, user or box: box from `spl_desk_box_default`, user `$USER`, fail fast on a missing var | 5 | built | `spl-box-deploy.func.sh:64-69`; check 7 PASS | - |
+| prerequisites: tools on the cron PATH, main checkout, cron checkout, spool root, cnf, per-env key, root key | 5.1 | built | `spl-box-deploy.func.sh:131-197` (`--check-tools` at `:193-197`); checks 4, 5, 6 PASS; live dev `check` printed every PREREQ `ok` (root key `todo`, unset) | - |
+| `BOX_DEPLOY_PKGS=1` installs missing tools with `sudo` | 5.1 | built | `spl-box-deploy.func.sh:138-140`, `:199-220`; I believe, unchecked, that no test runs the package-manager path | no test names it |
+| step 2: the one binary build through `spl_host_spool` | 5.2 | built | `spl-box-deploy.func.sh:222-231`; `spl_host_spool` `csi-spl-orc/lib/bash/funcs/spl-cloud-cnf.func.sh:483`; check 2 PASS (binary built before the crons) | - |
+| step 3: the installers of 3.2, peer crons once `peer/crons.applied` | 5.2 | built | `spl-box-deploy.func.sh:236-245`; check 8 PASS (a failing installer stops the run, named) | the list adds `box-update` (`c8ec112d0`, `do_spl_box_update` `spl-box-update.func.sh:43`), which the 3.2 table does not name |
+| steps 4-5: `POOL_CMD=start`, then `status` non-zero on a stopped row; retired and moved desks dropped (`box_deploy_drop_retired`) | 5.2 | built | `spl-box-deploy.func.sh:353-390` (`2577d0e85`, `7e3ef69db`); checks 9 and 15 PASS | - |
+| `remove`: `POOL_CMD=stop`, each installer's remove; state dir, keys, spool root kept | 5.2 | built | `spl-box-deploy.func.sh:85-88`; check 10 PASS (no `csi-spl:` line left, binary kept) | - |
+| 5.3 stub acceptance: install twice one line per tag; missing tool named; remove leaves no line; worktree refused | 5.3 | built | `spl-box-deploy.tst.sh` checks 2, 3, 4, 5, 10 PASS | - |
+| 5.3 live acceptance: a box with `ENV=dev` shows `POOL_CMD=status` all `running` | 5.3 | not built | no commit body on master records it (`git show -s d858ff827` names the stub test only). Live dev `check` on one box: 3 desk rows running, 2 retired and 2 unpinned stubs dropped, 2 pinned desks stopped, so an install there would exit non-zero | the live run was never recorded |
+| cron table: desk-reconcile (dev, prd), unanswered-sweep, agent-id-reap, orch-rotate, dispatch-rotate, agent-identity-reconcile, agent-boot-restore, box-cron:*, peer crons | 3.2 | built | installers: `spl-desk-install-service.func.sh:101`, `spl-unanswered-sweep-install-cron.func.sh:38`, `spl-agent-id-reap-install-cron.func.sh:24`, `spl-orch-rotate-install-cron.func.sh:31`, `spl-dispatch-rotate-install-cron.func.sh:70`, `spl-agent-identity-install.func.sh:23`, `spl-agent-boot-restore-install-cron.func.sh:45`, `install-box-crons.func.sh:52`, `spl-peer-crons.func.sh:43` (all `csi-spl-orc/src/bash/run/`); every tag but the peer ones is in the measured crontab | the peer crons are not applied on the measured box (`peer missing`): spec 068, not this spec |
+| `weekly-full-scan` cron | 3.2 | built | `csi-spl-iac/src/bash/run/install-weekly-full-scan-cron.func.sh:37`; in the deploy list (`spl-box-deploy.func.sh:243`) | the measured box's crontab has no `# csi-spl:weekly-full-scan` line (`crontab -l \| grep -c weekly-full-scan` -> 0, both agent users); I did not check why |
+| Go build cache prune, busy-cache rule, critical-disk cap | 3.2 | built | `be8193786` (`prune-go-build-cache.func.sh:622`, `setup-go-cache-prune-cron.func.sh:32`), `b7bcbc7e8` (SPL-2986), `803a87f1d` (SPL-3912); `prune-go-build-cache.tst.sh` 58/0; `# csi-spl:go-cache-prune` in the measured crontab | - |
+| api tests run with `-trimpath`; no throwaway `GOMODCACHE` with the shared cache | 3.2 | built | `e692d4ebf` (`go-test-trimpath.tst.sh` 5/0), `369b25d5f` (`go-cache-throwaway.tst.sh` 2/0), `csi-spl-api/src/bash/tests/hub-pg.tst.sh:26` | - |
+| box Go go1.26.10, `do_box_go_switch` | 3.2 | built | `01d485a0c` (`csi-spl-iac/src/bash/run/box-go-switch.func.sh:222`, `box-go-switch.tst.sh` 12/0); `readlink -f /usr/local/go` -> `/usr/local/go1.26.10` on the measured box | - |
+| T1 wire `box_sample`, `box_sample_put`, feature `box_sample` | 7.6.1, 7.9 | built | `38da97302`; `internal/wire/wire.go:157`, `:162`, `:167` | - |
+| T2 Go collector `BoxSampler.Collect`, bash parity | 7.6.3, 7.9 | built | `8604ad411`; `internal/hubclient/box_sample.go`; `box-sample-parity.tst.sh` 5/0 | - |
+| T3 box handler in `readLoop`, guard + one in flight, feature in the hello | 7.6.3, 8.8.2 | built | `e23e1bbc6`; `internal/hubclient/hubclient.go:695`, `box_sample_frame.go`; Go `hubclient` ok | - |
+| T4 NOTIFY channel `spool_box_sample`, `store.BoxSampleWaker` | 7.6.2, 7.9 | built | `2af5387bf`; `internal/store/box_sample_wake.go:20`; Go `store` ok (Memory) | Postgres twin not run here |
+| T5 pending map, frame send, hello catch-up, `box_sample_put` accept | 7.6.2, 7.9 | built | `0ef8bb911`; `internal/hub/ws.go:198`, `box_refresh.go`; Go `hub` ok | - |
+| T6 `POST /v1/tenant/box-stats/refresh`, `tenant.settings`, limits, `ViewBoxes` asked set, cnf | 7.5, 7.6.2, 8.7.1 | built | `c5fa1ded8`; `internal/hub/box_refresh.go:343-344`; `internal/config/config.go:701-703` (45s / 60 / 12); cnf `csi-spl-cnf/csi-spl/all.env.yaml:600-602`; `TestBoxRefreshOneRequestPerBox` `box_refresh_test.go:623`; Go `hub` ok | - |
+| T7 WUI button, age, stale mark | 7.9 | built (as T15) | absorbed into T15 (8.8.2) | - |
+| T8 10 timed clicks on dev, click to render | 7.9 | not built | absorbed into T17 (8.8.2); see T17 | see T17 |
+| T9 summary table, one row per box | 7.4.1, 7.9 | built | `0674db0a5`, `e20037af4`; `csi-spl-wui/src/components/BoxSummaryTable.vue`, `src/utils/box-summary.mjs`, `pages/monitoring/boxes/index.vue:56`; tests `tests/unit/box-summary.test.mjs`, `tests/e2e/box-summary-table.test.mjs` (not run here) | - |
+| T10 migration `0317_box_live_snapshot.sql`, `box_snapshots` + RLS, store | 8.6.2, 8.6.3 | built | `98ea35ea6`; `csi-spl-rdb/src/sql/postgres/spool-hub/0317_box_live_snapshot.sql`; `internal/store/box_stats.go:302-306` (`BoxTopDirsMax`, `BoxCPUCoresMax`, `BoxSnapshotMaxBytes`); Go `store` ok (Memory) | PG / RLS tests not run here |
+| T11 htop header + df agent-root collector, `FeatureBoxLiveV2` | 8.3.1, 8.3.3 | built | `beb97e3d0`; `internal/hubclient/box_header.go`, `box_df.go`; `internal/wire/wire.go:173`; Go `hubclient` ok | - |
+| T12a Go `du` walker, `spool box-stats du-cache` / `sample` | 8.3.2, 8.4.1 | built | `43f637b25`, `fd559ee2b` (R7 W1), test fixes `0812a1c10`, `8cdf638b7`, `6477b3390`; `internal/hubclient/box_du.go`, `box_du_cache.go`; `box-du-parity.tst.sh` 15/0 | - |
+| T12b `do_post_box_stats`: sample/put first, then throttled `du-cache`, legacy strip | 8.4.1 | built | `d632ad6f6`; `csi-spl-orc/src/bash/run/post-box-stats.func.sh:35`; `box-stats-cron.tst.sh` 66/0 | - |
+| T13 hub snapshot upsert, shared-box strip, v2 `recent`, `snapshots` on GET and Refresh, `top_dirs` gate | 8.4.2, 8.7.2 | built | `2cd41248d`; `internal/hub/box_snapshot.go`; Go `hub` ok | - |
+| T13b roster network facts behind the T13 gate, `network_redacted` | 8.8.2 | built | `2a7953559`, `4aa20a78b` (SPL-6990); `internal/hub/box_facts_network.go`, `TestRosterNetworkFactsGate` `box_facts_network_test.go:29`; Go `hub` ok | - |
+| T14 box v2 `box_sample` handler: htop + df first, fresh `du-cache --force`, put on the current socket | 8.4.1 | built | `37055cd96`; `internal/hubclient/box_sample_v2.go`, `box_sample_v2_test.go`; Go `hubclient` ok; `1678a7670` (SPL-6880) gives the sidecar `SPL_VAR_APP_DIR` and `SPL_WT_ROOT` | - |
+| T15 WUI `refreshBoxStats`, `BoxRefreshButton.vue`, upgraded summary table | 7.6.4, 8.5 | built | `b5691c078`, `fc15cf991`; `csi-spl-wui/src/utils/spool-client-lazy.mjs:1006`, `src/types/mjs-shims.d.ts:177`, `index.vue:58`, `[id].vue:95`; `tests/e2e/box-refresh.test.mjs` (not run here) | - |
+| T16a `BoxLiveSnapshot.vue` on the cards and `[id].vue` | 8.5 | built | `d776f4709`, `1a1d3df4c`; `index.vue:94`, `[id].vue:99`; `tests/e2e/box-live-snapshot.test.mjs` (not run here) | - |
+| T16b allocation below the boxes in a collapsed `<details>`, daily free memory, swap and load dropped | 8.5 | built | `0f48fd039`; `index.vue:113-115` | - |
+| T17 help text for Monitoring > Boxes | 8.8.2 | built | `a01aa9b3a`; `csi-spl-doc/doc/help/boxes.md`, `monitoring.md` and the WUI copies | - |
+| T17 live proof: 10 timed Refresh clicks on dev, `df` / `htop` / `du` parity | 8.8.2 | not built | `a01aa9b3a` body: "NOT RUN. No dev box reports to dev (rows=0)"; the owner ruled to skip them until a dev box reports (form `b1a8f297`, 2026-12-01). The shared-box privacy look on prd was done (n=1, PASS) | waits on a dev box that reports box stats |
+| top-process tables (former T18) | 8.10 D2 | dropped | owner poll `1a89fe8b`, D2 = N | - |
+
+### 9.1 What is left
+
+1. **`pool-serve`**: not built, and not this spec's to build. Spec 070
+   row L3 owns `spool pool serve` and its two actions; both actions here
+   already read "not built yet" and skip it. Proposal: drop it from this
+   epic and track it under spec 070.
+2. **T17 / T8 live measurement**: deferred by the owner until a dev box
+   reports. Proposal: a follow-up issue that waits on that event, or the
+   owner drops the measurement.
+3. **5.3 live run**: never recorded, and today it would not pass on the
+   measured box (2 dev desks stopped). Proposal: one ops row that runs
+   `ENV=dev BOX_DEPLOY_CMD=check` on each box and records it, or the owner
+   drops the line.
+4. **4.3 prd go**: a rule, not code. Proposal: keep it as a review-only
+   rule (as the seeds state it), or a small guard in `do_spl_pool_ctl`.
+5. **Spec drift**: the 3.2 table does not list `box-update`; the measured
+   box has no `weekly-full-scan` line. Docs only.
+
+<!-- version: 0.7.0 · updated: 2026-12-05 -->

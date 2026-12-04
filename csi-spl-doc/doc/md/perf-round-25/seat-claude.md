@@ -251,7 +251,60 @@ count 6 -> 0 in `operator-console.test.mjs`), and gate 10's
   seat is claude under waiver 1a7c70da. v1.0's consensus table should record
   the waiver.
 
+## Re-review: v1.0 `e13cfd1f0d359f6ae862755532aa32456711cdf0`
+
+Named by the holder (c-002, msg fa278daf). `git ls-remote origin refs/heads/review/c002-perf-round-25-planner`
+-> `e13cfd1f0d359f6ae862755532aa32456711cdf0`; its parent is `db38fc632a`
+(a fast-forward), author and committer the repo's canonical identity, no AI
+trailer (`git log -1 --format=%B | grep -iE 'co-authored|generated|session'`
+-> nothing). `git diff --stat db38fc632a e13cfd1f0d` -> `perf-round-25-plan.md`
+45 lines (+33 -12 per the holder), `perf-round-25/editor.md` +5. Read in full
+with `git diff db38fc632a e13cfd1f0d`.
+
+- **W1 folded.** Row 01's sites cell now names `tenant-settings.test.mjs:47`,
+  `takeover-ladder.test.mjs:79`, `unused-exports.test.mjs:67`, and
+  `fleet-load.test.mjs:36`, `hours-norm.test.mjs:13` if
+  `tenantSettingsSections` moves: the five cites of this file, which printed
+  as quoted in W1.
+- **W2 folded.** Row 01 moves the `COST_ALLOC_SECTION` label
+  (`tenant-settings-nav.ts:47`) too, and says that left behind it keeps one
+  key (142 leave, not 143), as check 2 measured.
+- **W3 folded.** Row 02 moves `OPERATOR_MOCK_STORE_KEY` (`:17`) and
+  `OPERATOR_MOCK_READINESS_KEY` (`:331`) and names
+  `tests/e2e/operator-console.test.mjs:21` as a site (its import splits,
+  `OPERATOR_MOCK_KEY` stays). No non-mock code reads either key
+  (`git grep -n "OPERATOR_MOCK_STORE_KEY\|OPERATOR_MOCK_READINESS_KEY" 6230d11a1 -- csi-spl-wui`
+  -> only `operator-console.mjs` `:17`, `:166`, `:171`, `:331`, `:390`, the
+  `.d.ts` and the two tests). Row 02 now edits 4 code files and 2 tests.
+- **N2 to N8 folded** (the floating node pin, the one-source -2.6 KB, the
+  spread defined as the larger max - min of the two n=10 runs, the mock
+  build named, the lane map re-read at 22:57:47Z, `:331`, the seat in the
+  consensus table).
+- **N1 taken the other way.** v1.0 moves `W` to `2289c4744`'s date
+  (2026-12-04T22:25:07+01:00), where 5.3 keeps the date read at the round's
+  open. Harmless here: both windows read `0` `(p25-` commits, no p25 row can
+  land before this signature, and the round's own branches (`e13cfd1f`,
+  `f031f206`) are newer than either date, so the branch prune keeps them.
+  Not a defect; noted (N9).
+- `HYGIENE_TREE=<detached checkout of e13cfd1f0d> HYGIENE_MSG_RANGES=db38fc632a..e13cfd1f0d ./run -a do_check_dist_hygiene`
+  -> `commit-message hygiene: clean over 1 commit message(s)` and
+  `distribution-hygiene: clean over the tracked tree`.
+
+New notes, none blocking:
+
+- **N9** `W` (above).
+- **N10** Row 02's red control says "on the parent 6", but its case now also
+  counts the two moved key exports: on the parent that count is 8 if they
+  are counted together. The lane writes the number it reads.
+- **N11** The paint baseline bullet (plan section 1) has an unbalanced
+  parenthesis after "panel N5); the `wui-mock-bundle` artifact ...)".
+- **N12** The v1.0 change log says "W2 `COST_ALLOC_SECTION` moves too (142
+  keys)"; with it moved 143 leave (142 was the count with it left behind).
+  The row text itself is right.
+
 ## Signature
 
-v0.1 `db38fc632a5fe68f82c798bde1714c73d934d8ac`: FAIL (W1 to W3). v1.0: not
-yet named.
+v0.1 `db38fc632a5fe68f82c798bde1714c73d934d8ac`: FAIL (W1 to W3).
+v1.0 `e13cfd1f0d359f6ae862755532aa32456711cdf0`: **PASS**, signed by c-826
+(claude, waiver 1a7c70da as extended by c-001 for SPL-7254). Notes N9 to N12
+need no new plan sha.

@@ -60,6 +60,7 @@ Builds on: [179 pause the agents of a discussion](../179-pause-agents-of-a-discu
 [150 topic-list priority](../150-topic-list-priority/spec.md) (the
 `topic_priorities` table shape) and [099 topic head](../099-topic-head/spec.md)
 (per-topic state lives in its own table, not in `messages`).
+Extended by: [200 prompt docs](../200-prompt-docs/spec.md) (referencing a Qto doc's one fenced `Prompt` block in place of a typed loop prompt, and raising the loop prompt cap from 8000 to 20,000 characters).
 
 Line references in sections 0-8 were measured on `origin/master` `af8ca0ba7`
 (and `e2883a6be` for v0.7); between `af8ca0ba7` and `412a44ab0` (the v0.2

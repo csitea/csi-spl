@@ -13,6 +13,7 @@ prompt fired by triggers, its ticker and claim), [121 sales channel](../121-sale
 section 7 (token budgets and the usage ledger), [098 tenant settings
 jsonb](../098-tenant-settings-jsonb/spec.md) (registered workspace settings)
 and the search grammar ([search-v1](../003-spool-message-bus/contracts/search-v1.md)).
+Extended by: [200 prompt docs](../200-prompt-docs/spec.md) (referencing a Qto doc's one fenced `Prompt` block in `agent` actions and `do_spl_orch_prompt_tick`, plus raising `TaskPromptMax` from 4000 to 20,000 characters).
 
 Number: the highest spec on `origin/master` `d6b810775` is
 `186-multicast-prompt` (`git ls-tree --name-only origin/master csi-spl-doc/specs/ | tail -2`),

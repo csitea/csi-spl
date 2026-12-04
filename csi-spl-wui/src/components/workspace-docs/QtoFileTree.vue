@@ -137,7 +137,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import UiFileTree, { type FileTreeRow } from '~/components/UiFileTree.vue'
 import UiPointMenu, { type PointMenuItem } from '~/components/UiPointMenu.vue'
 import UiDialog from '~/components/UiDialog.vue'
@@ -146,6 +146,7 @@ import { writeClipboard } from '~/utils/clipboard.mjs'
 import { docLink } from './-doc-anchor'
 import WorkspaceDocNewDialog from './WorkspaceDocNewDialog.vue'
 import { type DocHead, type DocItem, type DocNode, type DocTreeClient } from './-doctree-api'
+import { docHeadOf, readRoot } from './-doc-head'
 import { QTO_ROOT as ROOT, docKey, folderKey, itemKey, useQtoTreeFolders } from '~/composables/useQtoTreeFolders'
 import { useQtoTreeDrop } from '~/composables/useQtoTreeDrop'
 import { useQtoTreeRepo } from '~/composables/useQtoTreeRepo'
@@ -161,9 +162,10 @@ const { t } = useI18n({ useScope: 'global' })
    the Repository branch (T023): r: itself, rd:<path> a repo folder, rf:<path> a repo doc */
 /* each loaded document's items grouped by parent, in outline order */
 const kids = ref<Record<string, Map<string, DocItem[]>>>({})
-/* each loaded document's rev and root item, as its subtree read them: a section move's precondition and top level */
+/* each loaded document's rev and root item, as its subtree read them: a section move's precondition and top level;
+   rootOf is reactive: a document past the 200-doc list has no other root, and the tree's head of it reads it (SPL-7286) */
 const revOf: Record<string, number> = {}
-const rootOf: Record<string, string> = {}
+const rootOf = reactive<Record<string, string>>({})
 const activeItem = ref('')
 
 async function load(doc: string) {
@@ -171,11 +173,9 @@ async function load(doc: string) {
     const r = await props.client.subtree(doc)
     const m = new Map<string, DocItem[]>()
     revOf[doc] = r.rev
+    rootOf[doc] = readRoot(r.items)
     for (const it of r.items) {
-      if (!it.parent) {
-        rootOf[doc] = it.id
-        continue
-      }
+      if (!it.parent) continue
       const list = m.get(it.parent) || []
       list.push(it)
       m.set(it.parent, list)
@@ -206,9 +206,21 @@ const folders = useQtoTreeFolders({ client: () => props.client, docs: () => prop
 const { opened, setOpen, nodesAt, folderOf, nodesOff, folder, folderPicked, loadNodes, folderOfDoc, nodeOfDoc, folderRow, rootRow, folderPath, makeFolder, pickRoot } = folders
 const folderOpen = ref(false)
 
-/** a document node as the list's head (the list carries the live title), else as the node says */
+/** a document node as the list's head (the list carries the live title), else as the node says, rooted where its subtree read found */
 function headOf(n: DocNode): DocHead {
-  return props.docs.find((d) => d.id === n.doc) || { id: n.doc, title: n.title, description: n.description, rev: 0, items: 0, root: '', topic_id: '', updated_at: '' }
+  return docHeadOf(props.docs, n, rootOf[n.doc] || '')
+}
+
+/** a document's folder node, as loaded so far */
+function nodeByDoc(doc: string): DocNode | undefined {
+  for (const list of Object.values(nodesAt.value)) for (const n of list) if (n.doc === doc) return n
+  return undefined
+}
+
+/** a document's head by id: the list's, else its folder node's; null when neither has it */
+function headFor(doc: string): DocHead | null {
+  const n = nodeByDoc(doc)
+  return props.docs.find((d) => d.id === doc) || (n ? headOf(n) : null)
 }
 
 const drilling = computed(() => typeof props.drill === 'string')
@@ -216,7 +228,7 @@ const drilling = computed(() => typeof props.drill === 'string')
 /** the phone's node on screen: its document and the parent its rows hang from */
 const drillNode = computed(() => {
   const [kind, doc, item] = (props.drill || '').split(':')
-  const d = props.docs.find((x) => x.id === doc)
+  const d = doc ? headFor(doc) : null
   if (!d) return null
   return { doc: d, parent: kind === 'i' ? item : d.root }
 })
@@ -313,7 +325,7 @@ async function drillSelect(key: string) {
   const [kind, doc, item] = key.split(':')
   if (!kids.value[doc]) await load(doc)
   const m = kids.value[doc]
-  const parent = kind === 'i' ? item : props.docs.find((d) => d.id === doc)?.root
+  const parent = kind === 'i' ? item : headFor(doc)?.root || rootOf[doc]
   if (m && parent && (m.get(parent) || []).length) emit('drill', key)
   else emit('open', doc, kind === 'i' ? item : '')
 }
@@ -367,10 +379,7 @@ const { canDrop, moveRow } = useQtoTreeDrop({ client: () => props.client, active
 /* the row edit dialogs (useQtoTreeEdits): folder delete, document delete, rename; the menus below open them */
 /** a document's title as its row shows it: the list's head, else its folder node's (SPL-7249: the list is the 200 newest) */
 function titleOf(doc: string): string {
-  const listed = props.docs.find((d) => d.id === doc)
-  if (listed) return listed.title
-  for (const list of Object.values(nodesAt.value)) for (const n of list) if (n.doc === doc) return n.title
-  return ''
+  return props.docs.find((d) => d.id === doc)?.title ?? nodeByDoc(doc)?.title ?? ''
 }
 const { dropping, deleting, deleteError, deletingTitle, renaming, renameTo, renameError, busy, askRename, removeFolder, removeDoc, rename } = useQtoTreeEdits({ client: () => props.client, titleOf, listed: (doc) => props.docs.some((d) => d.id === doc), folders, t, refresh: () => emit('refresh'), deleted: (doc) => emit('deleted', doc), renamed: (doc, title, rev) => emit('renamed', doc, title, rev) })
 

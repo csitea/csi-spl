@@ -175,7 +175,6 @@ function withSelect<T extends { id: string }>(list: T[]): (T | typeof SELECT_ITE
   const at = list.findIndex((it) => it.id === 'archive')
   return at < 0 ? [...list, SELECT_ITEM] : [...list.slice(0, at + 1), SELECT_ITEM, ...list.slice(at + 1)]
 }
-const { te } = useI18n({ useScope: 'global' })
 /* spec 186 7.1.9 (SPL-7064): Free up resources, Close lanes, Close and Discard after Pause agents,
    once their strings are merged (the second catalogue, FREE_READY_KEY) */
 const topicItems = computed(() => withFreeItems(msgMenuItems({

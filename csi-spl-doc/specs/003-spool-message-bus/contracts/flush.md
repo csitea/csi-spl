@@ -45,6 +45,14 @@ delivered in the tail and were posted again). A refusal that names no `msg_id`
 an unreachable hub keep the copy. A same-box send keeps it too: its inbox
 write is the delivery.
 
+Whatever is in `rejected/`, the tail reads it as not stored (SPL-7230): a
+copy kept above, or left by a refusal on a later flush (section 2), or by one
+from before SPL-7217. `spool tail` and the MCP `spool_tail` print its line as
+`REFUSED <token>: <body>`, the token from its `.reason` (`local` when the box
+gave up without a hub answer). `--json` (`json=true`) leaves it out, since a
+v:1 line cannot carry the mark. A post the hub has not answered yet (still in
+`pending/`) keeps its plain line.
+
 ## 2. Flush
 
 Walk `$SPOOL_ROOT/.hub/pending/` only, oldest first. Send the stored

@@ -405,27 +405,41 @@ func Get(cfg *config.Config, fileID, dest string, dir bool) (GetResult, error) {
 // A topic with no message this spool can see is an error naming who asked
 // (as, "" = this box) and where (SPL-2105): an empty list read as "the topic
 // is empty" when the topic lived in a workspace this seat has no seat in.
+//
+// A message this box gave up on (its envelope is in .hub/rejected/) was not
+// stored by the hub, though its outbox copy may remain (SPL-7230). Its human
+// line reads "REFUSED <token>:" before the body, so the sender sees it and
+// why; --json leaves it out, as a v:1 line has no field for the mark and its
+// readers take every line as stored.
 func Tail(cfg *config.Config, as, taskID string, asJSON bool) (string, error) {
 	if taskID == "" {
 		return "", fmt.Errorf("--task is required")
 	}
-	msgs, err := spool.New(cfg).Tail(taskID)
+	st := spool.New(cfg)
+	msgs, err := st.Tail(taskID)
 	if err != nil {
 		return "", err
 	}
 	if len(msgs) == 0 {
 		return "", errTailUnseen(cfg, as, taskID)
 	}
+	refused := st.Refused()
 	var b strings.Builder
 	for _, m := range msgs {
-		if asJSON {
+		why, isRefused := refused[m.MsgID]
+		switch {
+		case isRefused && asJSON:
+			continue
+		case isRefused:
+			fmt.Fprintf(&b, "%s  %s -> %s  [%s]  REFUSED %s: %s\n", m.TS, m.From, m.To, m.Kind, why, m.Body)
+		case asJSON:
 			raw, err := msg.Marshal(m)
 			if err != nil {
 				return "", fmt.Errorf("tail %s: encode %s: %w", taskID, m.MsgID, err)
 			}
 			b.Write(raw)
 			b.WriteByte('\n')
-		} else {
+		default:
 			fmt.Fprintf(&b, "%s  %s -> %s  [%s]  %s\n", m.TS, m.From, m.To, m.Kind, m.Body)
 		}
 	}

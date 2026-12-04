@@ -1,0 +1,155 @@
+#!/usr/bin/env bash
+# Box-wide gate slots (SPL-7125): at most N heavy test-gate runs at once on a
+# box, the rest queue. Measured before it (pre-push.log of both box users,
+# 2026-11-27..12-04, n=1676 heavy parts on 282 trees): 3 or more heavy parts
+# ran at once in 33% of the busy minutes, peak 11; the orc part's median went
+# 158 s alone -> 540 s beside two others, wui 101 s -> 175 s. Runs that share
+# the CPU all finish late; queued ones finish one after another.
+#
+# A slot is a file slot-<i> in SPL_GATE_SLOT_DIR, held by an flock on an fd of
+# this shell. The kernel frees it when the holder dies. A child that inherited
+# the fd (a test's daemon left running) keeps the lock past its holder, so the
+# holder records itself in slot-<i>.who (pid, start time, user, agent, since,
+# label) and writes "released" there when done: a locked slot whose .who names
+# a dead or released holder is reclaimed by putting a fresh, already locked
+# file at its path (the orphan keeps the old inode). Every take, reclaim and
+# release runs under one guard flock, so two waiters never take one slot.
+#
+# Re-entrant: a holder exports SPL_GATE_SLOT_HELD, and a run started under it
+# (the orc part runs orc's run-all-tests.sh) takes no second slot.
+# Off: SPL_GATE_SLOTS=0, or CI (GITHUB_ACTIONS=true), or no flock / no slot
+# dir (a WARN): a gate is never blocked by its own throttle. A run that waited
+# SPL_GATE_SLOT_WAIT_MAX seconds goes ahead without a slot, with a WARN.
+#
+# Callers: gate_slot_acquire <label>; ...; gate_slot_release. After the take
+# GATE_SLOT_WAITED holds the seconds spent waiting.
+
+# The slot count: SPL_GATE_SLOTS, else cnf env.prepush.gate_slots, else 2.
+gate_slot_count() {
+  local n="${SPL_GATE_SLOTS:-}" cnf here
+  if [[ -z "$n" ]]; then
+    here="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && cd ../../../.. && pwd)"
+    cnf="${SPL_GATE_SLOT_CNF:-$here/csi-spl-cnf/csi-spl/all.env.yaml}"
+    n="$(awk '
+      /^[^ #]/ { e = ($0 ~ /^env:/); p = 0; next }
+      e && /^  [^ #]/ { p = ($0 ~ /^  prepush:/); next }
+      p && /^    gate_slots:[ ]*[0-9]+[ ]*(#.*)?$/ { print $2; exit }
+    ' "$cnf" 2>/dev/null)"
+  fi
+  [[ "$n" =~ ^[0-9]+$ ]] || n=2
+  echo "$n"
+}
+
+_gs_starttime() {  # <pid> -> /proc stat field 22, empty when the pid is gone
+  local s; s="$(cat "/proc/$1/stat" 2>/dev/null)" || return 1
+  s="${s##*) }"; awk '{ print $20 }' <<<"$s"
+}
+
+# <who-line> -> rc 0 when its holder still runs (same pid AND start time)
+_gs_holder_live() {
+  local pid st _
+  read -r pid st _ <<<"$1"
+  [[ "$pid" =~ ^[1-9][0-9]*$ ]] || return 1
+  [[ "$(_gs_starttime "$pid")" == "$st" ]]
+}
+
+_gs_who_write() {  # <slot file> <line>: atomic, any user may replace it
+  local tmp; tmp="$(mktemp "$1.who.XXXXXX" 2>/dev/null)" || return 1
+  printf '%s\n' "$2" >"$tmp"; chmod 0666 "$tmp" 2>/dev/null || true
+  mv -f "$tmp" "$1.who"
+}
+
+_gs_new_file() {  # <path>: an empty mode-0666 file, to be put there by rename
+  local tmp; tmp="$(mktemp "$1.new.XXXXXX" 2>/dev/null)" || return 1
+  chmod 0666 "$tmp" 2>/dev/null || true; echo "$tmp"
+}
+
+# <slot file> <fd>: record this shell as the holder; sets the caller's state
+_gs_take() {
+  # $BASHPID read here, not inside $(...): there it is the subshell's own pid
+  local me="$BASHPID" who
+  who="$me $(_gs_starttime "$me") ${USER:-$(id -un 2>/dev/null)} ${SPOOL_AGENT_ID:-${AGENT_ID:--}} $(date +%s) $_GS_LABEL"
+  _gs_who_write "$1" "$who" || true
+  GATE_SLOT_FD="$2" GATE_SLOT_FILE="$1"
+  export SPL_GATE_SLOT_HELD="$1"
+}
+
+# One pass over the slots, under the guard. rc 0 when one is taken.
+_gs_try() {  # <dir> <n>
+  local i f fd tmp who
+  for ((i = 1; i <= $2; i++)); do
+    f="$1/slot-$i"
+    if [[ ! -e "$f" ]]; then tmp="$(_gs_new_file "$f")" && mv -n "$tmp" "$f"; rm -f "${tmp:-}"; fi
+    exec {fd}<"$f" 2>/dev/null || continue
+    if flock -n "$fd" && [[ "/dev/fd/$fd" -ef "$f" ]]; then _gs_take "$f" "$fd"; return 0; fi
+    exec {fd}<&-
+  done
+  for ((i = 1; i <= $2; i++)); do
+    f="$1/slot-$i"; who="$(cat "$f.who" 2>/dev/null)"
+    _gs_holder_live "$who" && continue
+    tmp="$(_gs_new_file "$f")" || continue
+    exec {fd}<"$tmp" 2>/dev/null || { rm -f "$tmp"; continue; }
+    flock -n "$fd" || { exec {fd}<&-; rm -f "$tmp"; continue; }
+    mv -f "$tmp" "$f"
+    echo "gate-slot: reclaimed slot $i from a dead or released holder (${who:-no record}): a process it started still held the lock"
+    _gs_take "$f" "$fd"; return 0
+  done
+  return 1
+}
+
+_gs_holders() {  # <dir> <n> -> one "slot <i>: <agent> ... held <s>s" line each
+  local i pid st user agent since label now; now="$(date +%s)"
+  for ((i = 1; i <= $2; i++)); do
+    read -r pid st user agent since label <"$1/slot-$i.who" 2>/dev/null || continue
+    [[ "$pid" =~ ^[1-9][0-9]*$ ]] || continue
+    echo "  slot $i: $agent ($user) pid $pid, ${label:-?}, held $((now - since))s"
+  done
+}
+
+gate_slot_acquire() {  # <label>
+  GATE_SLOT_FD="" GATE_SLOT_FILE="" GATE_SLOT_WAITED=0
+  local _GS_LABEL="${1:-gate}" n dir g t t0="$SECONDS" said=-1 max
+  [[ -n "${SPL_GATE_SLOT_HELD:-}" ]] && return 0
+  [[ "${GITHUB_ACTIONS:-}" == true ]] && return 0
+  n="$(gate_slot_count)"; [[ "$n" -gt 0 ]] || return 0
+  command -v flock >/dev/null 2>&1 || { echo "gate-slot: WARN no flock -- running without a slot"; return 0; }
+  dir="${SPL_GATE_SLOT_DIR:-/var/tmp/csi-spl-gate-slots}"
+  [[ -d "$dir" ]] || { mkdir -p "${dir%/*}" 2>/dev/null; mkdir -m 0777 "$dir" 2>/dev/null; } || true
+  if [[ ! -e "$dir/.guard" ]]; then t="$(_gs_new_file "$dir/.guard")" && mv -n "$t" "$dir/.guard"; rm -f "${t:-}"; fi
+  exec {g}<"$dir/.guard" 2>/dev/null || { echo "gate-slot: WARN cannot open $dir/.guard -- running without a slot"; return 0; }
+  max="${SPL_GATE_SLOT_WAIT_MAX:-3600}"
+  while :; do
+    flock "$g"
+    if _gs_try "$dir" "$n"; then exec {g}<&-; break; fi
+    flock -u "$g"
+    if (( SECONDS - t0 >= max )); then
+      exec {g}<&-
+      echo "gate-slot: WARN waited $((SECONDS - t0))s for one of $n gate slots (SPL_GATE_SLOT_WAIT_MAX) -- running without a slot"
+      GATE_SLOT_WAITED=$((SECONDS - t0)); return 0
+    fi
+    if (( said < 0 || SECONDS - said >= 60 )); then
+      echo "gate-slot: all $n gate slots of this box are busy -- $_GS_LABEL waits ($((SECONDS - t0))s so far):"
+      _gs_holders "$dir" "$n"; said="$SECONDS"
+    fi
+    sleep "${SPL_GATE_SLOT_POLL:-3}"
+  done
+  GATE_SLOT_WAITED=$((SECONDS - t0))
+  (( GATE_SLOT_WAITED > 0 )) && echo "gate-slot: $_GS_LABEL got ${GATE_SLOT_FILE##*/} after ${GATE_SLOT_WAITED}s"
+  return 0
+}
+
+# Frees the slot this shell holds (a no-op when it holds none): marks the
+# .who released first, so a child still holding the fd cannot pin the slot.
+gate_slot_release() {
+  [[ -n "${GATE_SLOT_FD:-}" ]] || return 0
+  local g
+  if exec {g}<"${GATE_SLOT_FILE%/*}/.guard" 2>/dev/null; then
+    flock "$g"
+    _gs_who_write "$GATE_SLOT_FILE" "0 0 released" || true
+    exec {g}<&-
+  fi
+  exec {GATE_SLOT_FD}<&-
+  GATE_SLOT_FD="" GATE_SLOT_FILE=""
+  unset SPL_GATE_SLOT_HELD
+  return 0
+}

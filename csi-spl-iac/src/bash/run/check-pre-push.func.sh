@@ -104,6 +104,8 @@
 # @param        (what the hook still runs under SPL_PREPUSH_OVERRIDE=1; PRE_PUSH_LINT=0 cannot drop them)
 # @param PRE_PUSH_PIDFILE (optional) - where the run records its pid for do_stop_pre_push, default ~/.cache/csi-spl/pre-push.<tree-hash>.pid
 # @param PRE_PUSH_EXTRA_PATH (optional) - dirs appended to PATH before the tool check, default /usr/local/bin:/usr/bin:/bin:~/.local/bin
+# @param SPL_GATE_SLOTS (optional) - heavy test runs at once on this box (SPL-7125), default cnf env.prepush.gate_slots (2); 0 = no cap
+# @param PRE_PUSH_SLOT_PARTS (optional) - the parts that take a gate slot, default api iac iac-cross orc orc-features wui wui-e2e lint-gosec
 # @example ./run -a do_check_pre_push
 # @example PRE_PUSH_MODE=full PRE_PUSH_TIER=full ./run -a do_check_pre_push
 # @example PRE_PUSH_PLAN=1 ./run -a do_check_pre_push
@@ -419,7 +421,29 @@ _pp_verdict() {  # <part> <VERDICT> <secs> [detail]
   local now dir="${_PP_LOG%/*}"
   TZ=UTC printf -v now '%(%FT%TZ)T' -1
   [[ -z "$dir" || "$dir" == "$_PP_LOG" || -d "$dir" ]] || mkdir -p "$dir" 2>/dev/null || true
-  printf '%s\n' "$now $who PART $1 $2 ${3}s tree=$_PP_TOP HEAD=$_PP_HEAD tier=${_PP_TIER:-fast}${4:+ $4}" >>"$_PP_LOG" 2>/dev/null || true
+  local sw=""; [[ "${_PP_SLOT_WAIT:-0}" -gt 0 ]] && sw=" slot-wait=${_PP_SLOT_WAIT}s"
+  printf '%s\n' "$now $who PART $1 $2 ${3}s tree=$_PP_TOP HEAD=$_PP_HEAD tier=${_PP_TIER:-fast}${4:+ $4}$sw" >>"$_PP_LOG" 2>/dev/null || true
+}
+
+# The heavy parts take one of the box's gate slots (SPL-7125,
+# csi-spl-iac/lib/bash/funcs/gate-slot.func.sh): at most N of them run at once
+# on a box, across every tree and user; the rest wait, and a waiting run names
+# the holders. The cheap parts (hygiene, the lint scanners but gosec) never
+# wait. The wait is not part time: the PART line carries it as slot-wait=<s>.
+_PP_SLOT_PARTS="api iac iac-cross orc orc-features wui wui-e2e lint-gosec"
+_pp_slot_take() {  # <part> <tree>
+  _PP_SLOT_WAIT=0
+  [[ -n "$1" && " ${PRE_PUSH_SLOT_PARTS-$_PP_SLOT_PARTS} " == *" $1 "* ]] || return 0
+  if ! declare -F gate_slot_acquire >/dev/null; then
+    # shellcheck source=../../../lib/bash/funcs/gate-slot.func.sh
+    . "$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && cd ../../.. && pwd)/lib/bash/funcs/gate-slot.func.sh"
+  fi
+  gate_slot_acquire "pre-push $1 ${2##*/}"
+  _PP_SLOT_WAIT="${GATE_SLOT_WAITED:-0}"
+}
+_pp_slot_drop() {
+  declare -F gate_slot_release >/dev/null && gate_slot_release
+  _PP_SLOT_WAIT=0
 }
 
 # pnpm is often a user-local install (~/.local/bin) not on the minimal PATH a
@@ -1081,7 +1105,7 @@ _pp_sig_suites() {  # <tree-sig>
 _PP_BASE_ONLY=""
 _pp_run() {  # <label> <fn> <tree> <base> [<part>]
   local label="$1" fn="$2" tree="$3" base="$4" part="${5:-}"
-  local start="$SECONDS" rc=0 key="" missing="" el
+  local key="" missing=""
   if [[ -n "$part" ]]; then
     key="$(_pp_key "$tree" "$part" "$_PP_TIER")"
     if _pp_cache_has "$key"; then
@@ -1099,6 +1123,15 @@ _pp_run() {  # <label> <fn> <tree> <base> [<part>]
       return 0
     fi
   fi
+  # the part's time starts once it holds its slot: a queue wait is no part time
+  _pp_slot_take "$part" "$tree"
+  _pp_run_exec "$label" "$fn" "$tree" "$base" "$part" "$key" "$SECONDS"
+  _pp_slot_drop
+}
+# The part itself, after _pp_run's cache and tool checks: the run, and on a
+# failure the re-check of the same part on the base ref (under the same slot).
+_pp_run_exec() {  # <label> <fn> <tree> <base> <part> <cache key> <start>
+  local label="$1" fn="$2" tree="$3" base="$4" part="$5" key="$6" start="$7" rc=0 el
   do_log "INFO pre-push: ==> $label"
   local out; out="$(mktemp "${TMPDIR:-/tmp}/csi-spl-pre-push-out.XXXXXX")"
   _pp_capture "$out" "$fn" "$tree" || rc=$?

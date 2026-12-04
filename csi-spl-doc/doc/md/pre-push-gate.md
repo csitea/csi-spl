@@ -422,6 +422,25 @@ part that fails with no signal still gets its own verdict, the remaining
 parts still run, and the run ends with one overall verdict line. Test:
 `csi-spl-iac/src/bash/tests/check-pre-push-interrupt.tst.sh`.
 
+At most `env.prepush.gate_slots` (cnf, 2) heavy test runs go at once on a
+box, across every tree and box user (SPL-7125): the heavy parts (`api`,
+`iac`, `iac-cross`, `orc`, `orc-features`, `wui`, `wui-e2e`, `lint-gosec`)
+and a direct run of the iac, orc or api `run-all-tests.sh` each take a slot
+(`csi-spl-iac/lib/bash/funcs/gate-slot.func.sh`, slot files in
+`/var/tmp/csi-spl-gate-slots`), and the rest wait. A waiting run prints
+`gate-slot: all <n> gate slots of this box are busy` and names each holder
+(agent, user, pid, part and tree, held seconds), again every minute. The
+cheap parts never wait, a suite run under a part that holds a slot takes no
+second one, and the wait is not part time: the PART line carries it as
+`slot-wait=<s>`. A slot whose holder died or released while a process it
+started still holds the lock is reclaimed and logged. `SPL_GATE_SLOTS=<n>`
+sets the count for one run, `0` turns it off; CI (`GITHUB_ACTIONS=true`)
+never waits; a run that waited `SPL_GATE_SLOT_WAIT_MAX` seconds (3600) goes
+on without a slot. Measured before it on one box (2026-11-27..12-04, n=1676
+heavy parts): 3 or more at once in 33% of the busy minutes, peak 11; the orc
+part's median was 158 s alone and 540 s beside two others. Test:
+`csi-spl-iac/src/bash/tests/gate-slot.tst.sh`.
+
 <a id="ws-doc-2a614fe9-783d-4d85-bc3f-8d6843822bcf"></a>
 ## 2. Lint parts
 

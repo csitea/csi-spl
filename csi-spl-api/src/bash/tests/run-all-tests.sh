@@ -84,6 +84,15 @@ export GOTOOLCHAIN=local
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 MOD="$HERE/../../go/spool-hub-api"
+# SPL-7125: the suite holds one of the box's gate slots (at most N heavy test
+# runs at once on a box, the rest wait); none under a gate that already holds
+# one (the pre-push api part), none in CI, none with SPL_GATE_SLOTS=0.
+GSLIB="$HERE/../../../../csi-spl-iac/lib/bash/funcs/gate-slot.func.sh"
+if [ -f "$GSLIB" ]; then
+  # shellcheck source=../../../../csi-spl-iac/lib/bash/funcs/gate-slot.func.sh
+  . "$GSLIB"
+  gate_slot_acquire "api suite $(basename "$(cd "$HERE/../../../.." && pwd)")" || true
+fi
 # shellcheck source=../use-go-toolchain.sh
 source "$HERE/../use-go-toolchain.sh"
 spl_export_go_path

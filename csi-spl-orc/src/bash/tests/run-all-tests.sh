@@ -195,6 +195,12 @@ if [[ -n "$shard" ]]; then
   echo "--- shard $shard weight: ${sums[sk - 1]} of $total s"
   all=("${mine[@]}")
 fi
+# SPL-7125: the suite holds one of the box's gate slots (at most N heavy test
+# runs at once on a box, the rest wait); none under a gate that already holds
+# one (the pre-push orc part), none in CI, none with SPL_GATE_SLOTS=0.
+gslib="$dir/../../../../csi-spl-iac/lib/bash/funcs/gate-slot.func.sh"
+# shellcheck source=../../../../csi-spl-iac/lib/bash/funcs/gate-slot.func.sh
+[[ -f "$gslib" ]] && . "$gslib" && gate_slot_acquire "orc suite $(basename "$(cd "$dir/../../../.." && pwd)")"
 list=("${all[@]}")
 if (( changed )); then
   plan=$(bash "$dir/changed-tests.sh")

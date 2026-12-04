@@ -44,6 +44,12 @@ if [[ -z "$njobs" ]]; then
   if [[ "${GITHUB_ACTIONS:-}" == true ]]; then njobs=6; else njobs=4; fi
 fi
 [[ "$njobs" =~ ^[1-9][0-9]*$ ]] || { echo "IAC_TEST_JOBS must be a positive integer (got '$njobs')" >&2; exit 2; }
+# SPL-7125: the suite holds one of the box's gate slots (at most N heavy test
+# runs at once on a box, the rest wait; gate-slot.func.sh); none under a gate
+# that already holds one, none in CI, none with SPL_GATE_SLOTS=0.
+# shellcheck source=../../../lib/bash/funcs/gate-slot.func.sh
+. "$dir/../../../lib/bash/funcs/gate-slot.func.sh"
+gate_slot_acquire "iac suite $(basename "$(cd "$dir/../../../.." && pwd)")"
 fails=0 n=0 slow=0 bad=()
 work="$(mktemp -d)"
 trap 'kill $(jobs -p) 2>/dev/null; rm -rf "$work"' EXIT

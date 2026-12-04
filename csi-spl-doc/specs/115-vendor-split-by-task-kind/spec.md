@@ -251,6 +251,15 @@ and a-902 each stopped at once on the limit; closing them dropped the only
 live record while this file still read `gemini-weekly 0.000000` until
 2026-12-03.
 
+The S2 verdict names no reset, so its `LANE_MIX_LIMIT_FRESH` window (6 h) is
+only the fallback (SPL-7241): when a counted banner or the quota probe names
+a reset, that reset bounds the hold, even one already past, and the S2 window
+never pushes "until" beyond it. The verdict's first sighting is the box's
+(`agy S2` in `agy-limit-seen.tsv`), not the lane's, so a verdict moving to
+the next a- lane does not restart the 6 h. On 2026-12-03 agy came back at
+about 22:44Z, as a banner and the probe said, while every agy row read "out
+of quota until 04:3xZ", pushed later by each new a- lane's verdict.
+
 **Each box is judged alone (SPL-5078, replaces the fleet-wide hold below).**
 On 2026-11-04 every agy row waited on one box's banner while agy answered on
 the other. `spl_spawn_place_agy_state` lists each box in or out: this box by

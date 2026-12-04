@@ -1644,9 +1644,16 @@ spl_spawn_place_review() {  # BRIEF
 # capture and its verdict each pass, so their mtime is no read time: a static
 # banner rolled "until" forward for as long as it stayed on screen (SPL-4965).
 # A record counts from its first sighting (spl_spawn_place_agy_first), and the
-# line says how long ago that was.
+# line says how long ago that was. The S2 verdict names no reset, so its
+# LANE_MIX_LIMIT_FRESH window is only the fallback: a counted banner or quota
+# probe names the exact reset, and that bounds the hold, even when it is past
+# (SPL-7241, 2026-12-03: agy came back at ~22:44Z, a banner and the probe said
+# so, and the S2 window held every agy row until 04:3xZ). The verdict's first
+# sighting is the box's ("agy S2"), not the lane's: a verdict moving on to the
+# next a- lane restarted the 6 h each time.
 spl_spawn_place_agy_out() {
   local wd="${LANE_MIX_WD_DIR:-$SPOOL_ROOT/dispatch/wd}" now f line t best=0 bestat=0 ev="" hit live since=0 id at
+  local s2=0 s2at=0 s2ev="" exact=0
   local -a seen=()
   local ok="${SPAWN_PLACE_PROBE_DIR:-$SPOOL_ROOT/dispatch/vendor-probe}/agy.ok"
   now="$(date +%s)"
@@ -1656,9 +1663,9 @@ spl_spawn_place_agy_out() {
   hit="$(_spl_lane_mix_limit agy "$SPOOL_ROOT" "${LANE_MIX_REGISTRY:-$SPOOL_ROOT/registry.tsv}" "$since" "$live")"
   if [[ -n "$hit" ]]; then
     id="${hit#*$'\t'}" id="${id%% *}"
-    at="$(spl_spawn_place_agy_first "$id S2" "${hit%%$'\t'*}")"
-    seen+=("$id S2")
-    (( at > since )) && bestat="$at" best=$(( at + ${LANE_MIX_LIMIT_FRESH:-21600} )) ev="${hit#*$'\t'}"
+    at="$(spl_spawn_place_agy_first "agy S2" "${hit%%$'\t'*}")"
+    seen+=("agy S2")
+    (( at > since )) && s2at="$at" s2=$(( at + ${LANE_MIX_LIMIT_FRESH:-21600} )) s2ev="${hit#*$'\t'}"
   fi
   for f in "$wd"/ctx*/a-*/pane; do
     id="$(basename "$(dirname "$f")")"
@@ -1669,15 +1676,17 @@ spl_spawn_place_agy_out() {
     at="$(spl_spawn_place_agy_first "Resets in ${line##*Resets in }" "$(stat -c %Y "$f" 2>/dev/null || echo 0)")"
     seen+=("Resets in ${line##*Resets in }")
     (( at > since )) || continue
-    t=$(( at + t ))
+    t=$(( at + t )) exact=1
     (( t > best )) && best="$t" bestat="$at" ev="$id banner, Resets in ${line##*Resets in }"
   done
   spl_spawn_place_agy_first_keep "${seen[@]}"
   hit="$(spl_spawn_place_agy_probe "$since" "$now")"
   if [[ -n "$hit" ]]; then
     IFS=$'\t' read -r t line at <<<"$hit"
+    exact=1
     (( t > best )) && best="$t" bestat="$at" ev="$line"
   fi
+  (( exact )) || best="$s2" bestat="$s2at" ev="$s2ev"
   (( best > now )) || return 0
   (( bestat > 0 )) && ev+=", read $(( (now - bestat) / 60 ))m ago"
   printf 'agy is out of quota until %s (%s)\n' "$(date -u -d "@$best" +%FT%TZ)" "$ev"
@@ -1717,8 +1726,8 @@ spl_spawn_place_agy_probe() {  # SINCE NOW
   printf '%s\t%s\t%s\n' "$best" "$ev" "$at"
 }
 
-# The first sighting of agy limit record KEY (a banner's own text, "<id> S2" for
-# a verdict), else WHEN, recorded: <probe-dir>/agy-limit-seen.tsv, KEY TAB epoch.
+# The first sighting of agy limit record KEY (a banner's own text, "agy S2" for
+# a verdict on any a- lane of this box), else WHEN, recorded: <probe-dir>/agy-limit-seen.tsv, KEY TAB epoch.
 # Best effort: a file that cannot be written answers WHEN, the old behaviour.
 spl_spawn_place_agy_first() {  # KEY WHEN
   local f="${SPAWN_PLACE_PROBE_DIR:-$SPOOL_ROOT/dispatch/vendor-probe}/agy-limit-seen.tsv" at

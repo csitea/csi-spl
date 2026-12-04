@@ -1395,6 +1395,44 @@ out="$(agyq)"
 [[ -z "$out" ]] && pass "SPL-6891: an agy probe that answered after the reading drops it" || fail "probe agy.ok: $out"
 rm -rf "$VP" "$T/agyfb.yaml" "$T/agyfb-off.yaml"
 
+# 13b2c. SPL-7241: the S2 verdict's 6 h window is the fallback when no reset is
+# known. On 2026-12-03 agy's banner and its quota probe both said ~22:44Z, and
+# the S2 window held every agy row until 04:3xZ; each new a- lane's verdict
+# restarted the 6 h (22:06Z "until 04:01Z (a-430 S2)", 22:3xZ "until 04:34Z
+# (a-438 S2)"). An exact reset bounds the hold; the verdict's first sighting is
+# the box's, not the lane's.
+VP="$T/pc/spool/dispatch/vendor-probe"; mkdir -p "$VP" "$WD13/ctx.1/a-701" "$WD13/ctx.3/a-701"
+until_in() { local u; u="$(sed -nE 's/^agy is out of quota until ([0-9TZ:-]+) .*/\1/p' <<<"$1")"; [[ -n "$u" ]] || return 1; u="$(date -u -d "$u" +%s)" || return 1; (( u - $(date +%s) >= $2 - 120 && u - $(date +%s) <= $2 + 120 )); }
+banner() { printf '⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in %s.\n' "$2" >"$WD13/ctx.3/$1/pane"; }
+echo 'HIT S2 kind=limit pane: quota' >"$WD13/ctx.1/a-701/out.s2"
+banner a-701 13m
+out="$(agyout)"
+until_in "$out" 780 && grep -q "(a-701 banner, Resets in 13m" <<<"$out" &&
+  pass "SPL-7241 RED CONTROL: S2 + a banner 'Resets in 13m': until now+13m, not now+6h (FAILs before: the S2 window wins)" || fail "S2 + banner: $out"
+touch -d '1 hour ago' "$WD13/ctx.3/a-701/pane"; rm -f "$VP/agy-limit-seen.tsv"
+out="$(agyout)"
+[[ -z "$out" ]] && pass "SPL-7241: S2 + a banner whose reset is past: agy in (it came back at the reset)" || fail "S2 + past banner: $out"
+rm -rf "$WD13/ctx.3"; rm -f "$VP/agy-limit-seen.tsv"
+printf 'env:\n  box:\n    agent_split:\n      agy_fallback:\n        enabled: false\n        cache_s: 300\n' >"$T/agyfb-off.yaml"
+quota 0.000000 "$(date -u -d '+20 minutes' +%FT%TZ)"
+out="$(agyq "$T/agyfb-off.yaml")"
+until_in "$out" 1200 && grep -q "(quota probe gemini-weekly 0.000000" <<<"$out" &&
+  pass "SPL-7241: S2 + a quota probe naming a reset in 20 min: until that reset" || fail "S2 + probe: $out"
+rm -f "$VP/agy-quota.tsv" "$VP/agy-limit-seen.tsv"
+out="$(agyout)"
+until_in "$out" 21600 && grep -q "(a-701 S2 kind=limit" <<<"$out" &&
+  pass "SPL-7241 control: the S2 verdict alone holds 6 h, as before (SPL-3846 / SPL-4965)" || fail "S2 alone: $out"
+sed -i "s/^\(agy S2\t\).*/\1$(( $(date +%s) - 1800 ))/" "$VP/agy-limit-seen.tsv"
+rm -rf "$WD13/ctx.1/a-701"; mkdir -p "$WD13/ctx.1/a-702"; echo 'HIT S2 kind=limit pane: quota' >"$WD13/ctx.1/a-702/out.s2"
+out="$(agyout)"
+until_in "$out" 19800 && grep -q "(a-702 S2 kind=limit" <<<"$out" &&
+  pass "SPL-7241 RED CONTROL: the verdict moves from a-701 (t0 = 30 min ago) to a-702: until t0+6h, not t0+6h30m (FAILs before: a new key per lane)" || fail "S2 moved: $out"
+rm -rf "$WD13/ctx.1"; mkdir -p "$WD13/ctx.3/a-701"; rm -f "$VP/agy-limit-seen.tsv"
+banner a-701 10m; touch -d '1 hour ago' "$WD13/ctx.3/a-701/pane"
+out="$(agyout)"
+[[ -z "$out" ]] && pass "SPL-7241 control: a banner past its reset and no S2: agy in" || fail "past banner alone: $out"
+rm -rf "$WD13" "$VP" "$T/agyfb-off.yaml"
+
 # 13b3. SPL-3998: a limit on the OTHER box holds too. On 2026-10-28 00:40Z the
 # main box's watchdog sent its S2 kind=limit blockers for a-958 and a-960;
 # sat's agy_out printed nothing and sat launched a-963 there 5 min later. The

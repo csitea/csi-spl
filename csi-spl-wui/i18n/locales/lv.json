@@ -801,6 +801,8 @@
       "open_parent": "Atvērt vecāksadaļu",
       "open_in_dm": "Atvērt tiešo ziņu skatā",
       "open_in_channels": "Atvērt kanālu skatā",
+      "jump_lane": "Pāriet uz līniju",
+      "no_lane": "Šai tēmai nav līnijas",
       "edit": "Rediģēt",
       "copy_link": "Kopēt saiti",
       "delete": "Dzēst",

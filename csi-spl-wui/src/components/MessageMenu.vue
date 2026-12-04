@@ -32,6 +32,9 @@ import { useInModal } from '~/composables/useInModal'
 import { shortcutHint } from '~/utils/msg-shortcuts.mjs'
 import { useAddToNote } from '~/composables/useAddToNote'
 import { msgNoteLink } from '~/utils/add-to-note.mjs'
+import { useTopicLane } from '~/composables/useTopicLane'
+import { JUMP_LANE_KEY, withJumpLane } from '~/utils/topic-lane.mjs'
+import { isTopicCard } from '~/utils/topic-archive.mjs'
 
 const props = defineProps<{
   open: boolean
@@ -118,7 +121,7 @@ const emit = defineEmits<{
   'topic-select': []
 }>()
 
-const { t } = useI18n({ useScope: 'global' })
+const { t, te } = useI18n({ useScope: 'global' })
 /* SPL-6480: inside a UiDialog (an issue's comment) the panel sits over the modal, not behind it */
 const overModal = useInModal()
 /* HUM-10 ae2e5093: each entry's Shift + letter on its right, while the setting is on */
@@ -144,7 +147,15 @@ async function runAi(id: string) {
    menu mounts on open, so the one notes read happens here, never at boot */
 const note = useAddToNote()
 note.probe()
-const items = computed(() => withKeys(ai.items(withSelect(topicItems.value))))
+/* SPL-7228: Jump to lane after Open on a topic card (its menu carries the
+   topic locks), desktop only; the lanes are read on open. Its words are in
+   the second catalogue (utils/i18n-first-screen.mjs), so it is listed once
+   they are merged, never as a raw key (ci_home_gzip_kb unchanged). */
+const laneTopic = props.locks && isTopicCard(props.aiMsg) ? String((props.aiMsg as SpoolMessage).task_id || '') : ''
+const lane = useTopicLane()
+if (laneTopic && !sheet.value) void lane.probe(laneTopic)
+const laneItems = computed(() => withJumpLane(topicItems.value, laneTopic && !sheet.value && te(JUMP_LANE_KEY) ? lane.state.value : ''))
+const items = computed(() => withKeys(ai.items(withSelect(laneItems.value))))
 /* spec 186 4.6 (H4): "Select" ticks this topic card and starts the select
    phase. It heads the desktop menu; on the phone sheet it follows Archive,
    which the owner moved up to the sheet's sixth place (t1 7a6be5a3,
@@ -188,6 +199,7 @@ function withKeys<T extends { id: string }>(list: T[]): (T & { keyHint?: string 
 /* UiPointMenu skips a disabled entry and emits close after this */
 function choose(id: string) {
   if (id === 'open') emit('open')
+  else if (id === 'jump-lane') { if (lane.link.value) void aiDeps.router.push(aiDeps.localePath(lane.link.value)) }
   else if (id === 'parent') emit('parent')
   else if (id === 'edit') emit('edit')
   else if (id === 'copy') emit('copy')

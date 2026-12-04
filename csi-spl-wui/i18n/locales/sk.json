@@ -801,6 +801,8 @@
       "open_parent": "Otvoriť nadradenú sekciu",
       "open_in_dm": "Otvoriť v zobrazení priamych správ",
       "open_in_channels": "Otvoriť v zobrazení kanálov",
+      "jump_lane": "Prejsť na linku",
+      "no_lane": "Pre túto tému nie je linka",
       "edit": "Upraviť",
       "copy_link": "Kopírovať odkaz",
       "delete": "Odstrániť",

@@ -801,6 +801,8 @@
       "open_parent": "Ava ülemjaotis",
       "open_in_dm": "Ava otsesõnumite vaates",
       "open_in_channels": "Ava kanalite vaates",
+      "jump_lane": "Mine rajale",
+      "no_lane": "Sellel teemal pole rada",
       "edit": "Muuda",
       "copy_link": "Kopeeri link",
       "delete": "Kustuta",

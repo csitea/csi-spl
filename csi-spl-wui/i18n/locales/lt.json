@@ -801,6 +801,8 @@
       "open_parent": "Atidaryti pirminę skiltį",
       "open_in_dm": "Atidaryti tiesioginių žinučių rodinyje",
       "open_in_channels": "Atidaryti kanalų rodinyje",
+      "jump_lane": "Eiti į liniją",
+      "no_lane": "Šiai temai linijos nėra",
       "edit": "Redaguoti",
       "copy_link": "Kopijuoti nuorodą",
       "delete": "Ištrinti",

@@ -12,13 +12,16 @@
 #      refactor and perf 07:59 open, 08:00 held, 19:59 held, 20:00 open; Sat
 #      open; bug and feature open at every one; the read action's table
 #      names the next edge (Tue 08:00 -> opens 20:00; Fri 20:00 -> held Mon
-#      08:00); a cnf that holds bug is refused
+#      08:00); a cnf that holds bug is refused; cnf days [6] reads "Sat" and
+#      holds on Saturday only; cnf days [] is refused; the old
+#      do_spl_refactor_hold answers as WORK_CLASS=refactor
 #   2. the placer's line (spl_spawn_place_work_window_hold, then
 #      spl_spawn_place_line) on [refactor, perf (a resume brief: "perf round"
 #      in its nested second heading),
 #      bug (brief heading "perf round", Class: bug), feature]: 07:59 all
 #      placed; 08:00 the refactor and perf rows held in place with their WAIT
-#      lines, one "hold reason=" line per class; 20:00 placed, WAIT lines
+#      lines, one "hold reason=" line per class naming that class's rows
+#      only; 20:00 placed, WAIT lines
 #      gone; per class: a cnf perf window 06-22 holds the perf row at 07:30
 #      CET while the refactor row is placed; cnf refactor enabled: false;
 #      cnf holding bug: refused, one WARN, rows placed as before; the seam
@@ -37,12 +40,22 @@
 #      06-22): refactor restored at 20:00, perf at 22:00; a failed restore
 #      keeps the record, the 3rd failure sends ONE blocker; an unreadable
 #      table restores the held lanes (fail-open); DRY_RUN=1 changes nothing;
-#      boot restore skips a held lane
+#      boot restore skips a held lane; the REAL restart (do_spl_agent_restart
+#      and its gate spl_ars_gate, only spl_ars_run stubbed) of a held lane
+#      a reboot left with no window and no process: restored (WD_BOOT_ID);
+#      a held lane retired during its hold: rc 3, the record dropped (GONE),
+#      no blocker, no retry; a lane whose topic the owner paused (spec 179,
+#      spl_paused_lane_why through TOPIC_PAUSED_CMD): not closed at 08:00,
+#      and a held one paused later is not restored at 20:00, its record
+#      dropped
 #   5. RED CONTROLS (code variants): the window read with a fixed UTC+1
 #      offset -> the summer 08:00 CEST rows / lanes are not held; the perf
 #      heading not read -> the perf row and lane run inside a perf-only
 #      window; the held check dropped from the rotation and the watchdog ->
-#      the held lane is rotated and not skipped
+#      the held lane is rotated and not skipped; the restart without
+#      WD_BOOT_ID -> the rebooted held lane is not restored; rc 3 read as a
+#      failure -> the retired lane's record stays and is retried; the
+#      pause check dropped -> the paused lane is closed
 #   6. a new session's seed (rotation and restart) of a lane of a held class
 #      carries the held note; none at 20:00, on Sat or for bug / feature; an
 #      unreadable table: none and ONE WARN; RED CONTROL: the hook dropped
@@ -71,6 +84,9 @@ VARIANTS='
                ((10#$h >= SPL_WW_START[$k] && 10#$h < SPL_WW_END[$k])); } ;;
       noperf) eval "$(declare -f spl_ww_class | sed "s/perf\[- \]round/NO-SUCH-HEADING/")" ;;
       nocheck) spl_work_window_lane_why() { return 1; } ;;
+      noboot) eval "$(declare -f spl_wwl_restart | sed "s/ WD_BOOT_ID=\"\$1\"//")" ;;
+      norc3) eval "$(declare -f spl_wwl_restore | sed "s/rc == 3/rc == 99/")" ;;
+      nopause) spl_wwl_paused() { return 1; } ;;
     esac'
 
 # One placer shell; the body runs after the sources. Sends go to $T/send.log.
@@ -130,6 +146,16 @@ got="$(run 2026-07-14T06:00Z do_spl_work_windows)"
 grep -qP '^refactor\theld\t.*opens Tue 2026-07-14 20:00 CEST \(18:00Z\)$' <<<"$got" && pass "1 summer: the next edge reads 20:00 CEST (18:00Z)" || fail "1 summer read: $got"
 got="$(run 2026-12-01T07:00Z do_spl_work_windows RHYTHM_CNF="$T/bugon.yaml")"
 grep -q 'FATAL cnf env.rhythm.work_windows.bug holds bug fixes' <<<"$got" && pass "1 a cnf that holds bug fixes is refused" || fail "1 bug window: $got"
+cnf sat '      refactor: {start: 8, end: 20, days: [6]}'
+got="$(run 2026-12-05T11:00Z do_spl_work_windows RHYTHM_CNF="$T/sat.yaml")"; a="$(verdict 2026-12-01T11:00Z refactor RHYTHM_CNF="$T/sat.yaml")"
+grep -qP '^refactor	held	08-20 Sat Europe/Berlin	' <<<"$got" && [[ "$a" == open ]] &&
+  pass "1 cnf days [6]: the window reads '08-20 Sat', held on Sat noon, open on Tue noon" || fail "1 days [6]: Sat '$got', Tue '$a'"
+cnf nodays '      refactor: {start: 8, end: 20, days: []}'
+got="$(run 2026-12-01T07:00Z do_spl_work_windows RHYTHM_CNF="$T/nodays.yaml")"
+grep -q 'FATAL cnf env.rhythm.work_windows.refactor.days must name at least one ISO day' <<<"$got" && pass "1 cnf days [] is refused" || fail "1 days []: $got"
+a="$(run 2026-12-01T07:00Z 'source "$1/src/bash/run/spl-refactor-hold.func.sh"; do_spl_refactor_hold' | grep -xE 'held|open')"
+b="$(run 2026-12-01T19:00Z 'source "$1/src/bash/run/spl-refactor-hold.func.sh"; do_spl_refactor_hold' | grep -xE 'held|open')"
+[[ "$a $b" == "held open" ]] && pass "1 the old do_spl_refactor_hold answers as WORK_CLASS=refactor: held Tue 08:00, open 20:00" || fail "1 do_spl_refactor_hold: '$a' '$b'"
 
 # 2. the placer's line ---------------------------------------------------------------------
 got="$(line 2026-12-01T06:59Z)"
@@ -137,8 +163,9 @@ got="$(line 2026-12-01T06:59Z)"
 got="$(line 2026-12-01T07:00Z)"
 if [[ "$got" == "b1 f1" ]] && [[ "$(waitline r1)" == "$LR: placed from Tue 2026-12-01 20:00 CET (19:00Z)" ]] &&
    [[ "$(waitline p1)" == "$LP: placed from Tue 2026-12-01 20:00 CET (19:00Z)" ]] && [[ -z "$(waitline b1)" ]] &&
-   [[ "$(grep -c "hold reason=$LR" "$T/asks/log")" == 1 && "$(grep -c "hold reason=$LP" "$T/asks/log")" == 1 ]]; then
-  pass "2 Tue 08:00: the refactor and the perf row held in place (WAIT names the window and 20:00), the bug row with a perf heading and the feature row placed, one hold line per class"
+   [[ "$(grep -c "hold reason=$LR" "$T/asks/log")" == 1 && "$(grep -c "hold reason=$LP" "$T/asks/log")" == 1 ]] &&
+   grep -q "hold reason=$LR: .*(spec 166 row B10; held: r1)$" "$T/asks/log" && grep -q "hold reason=$LP: .*(spec 166 row B10; held: p1)$" "$T/asks/log"; then
+  pass "2 Tue 08:00: the refactor and the perf row held in place (WAIT names the window and 20:00), the bug row with a perf heading and the feature row placed, one hold line per class naming its own rows"
 else fail "2 08:00: line '$got', wait r1 '$(waitline r1)' p1 '$(waitline p1)', log $(cat "$T/asks/log")"; fi
 got="$(line 2026-12-01T18:59Z)"
 [[ "$got" == "b1 f1" ]] && pass "2 Tue 19:59: held" || fail "2 19:59: line '$got'"
@@ -321,6 +348,75 @@ printf '{"id":"c-103","alive":true,"session_id":"s3","worktree":"%s","kind":"cla
 out="$(python3 "$PROJ_ROOT/src/bash/features/spawn-agents/scripts/agent-identity.py" --dir "$L/spool/agents" --proc-root "$T/proc" restore-plan --ids "c-100 c-103" </dev/null 2>&1)"
 grep -qP '^SKIP\tc-100\theld by its work window' <<<"$out" && ! grep -qP '^SKIP\tc-103\theld' <<<"$out" &&
   pass "4 a reboot restore skips the held lane (its open edge restores it), not an open one" || fail "4 boot restore: $out"
+reset_l
+
+# the REAL restart (do_spl_agent_restart, its gate spl_ars_gate; spl_ars_run
+# stubbed) of a held lane after a reboot: no window, no process carries it
+R="$T/real"
+rbox() {  # (re)make the rebooted box: c-100 held, an open registry row, nothing running
+  rm -rf "$R"; mkdir -p "$R/bin" "$R/proc" "$R/sit" "$R/wt/c-100" "$R/spool/c-100/lifetime" "$R/spool/c-100/inbox"
+  printf 'SPOOL_AGENT_USER=%s\nSPOOL_BOX_USER=%s\nSPOOL_BOX_TAG=box1\nSPOOL_DESK_BOX=box1\n' "$(id -un)" "$(id -un)" >"$R/spool/box.env"
+  printf '#!/usr/bin/env bash\nexit 0\n' >"$R/bin/ps"; cp "$R/bin/ps" "$R/bin/tmux"
+  printf '#!/usr/bin/env bash\necho "$*" >>"%s/send.log"\n' "$R" >"$R/bin/send"
+  printf '#!/usr/bin/env bash\ncase "${1:-}" in --norm|--scrub) cat ;; esac\nexit 0\n' >"$R/sit/s3.sh"
+  chmod +x "$R/bin/"* "$R/sit/"*
+  printf 'cpu  1 2 3\nbtime %s\nprocesses 1\n' "$(date -d 2026-12-01T12:00Z +%s)" >"$R/proc/stat"
+  printf 'c-100\tclaude\t%%9\t%s\t20261201T0600Z\n' "$R/wt/c-100" >"$R/spool/registry.tsv"
+  printf '# Lane brief: refactor the queue view\nClass: refactor\n' >"$R/spool/c-100/lifetime/brief.md"
+  printf 'class=refactor\nlabel=%s\nheld_at=1\nopens_at=2\npane=%%100\npid=1100\ntries=0\n' "$LR" >"$R/spool/c-100/lifetime/work-window-held"
+}
+rtick() {  # NOW [ENV...]: one tick, the restore through the real do_spl_agent_restart
+  local now="$1"; shift
+  env -i PATH="$PATH" HOME="$R" SPOOL_ROOT="$R/spool" SPOOL_TEST=1 PROJ_PATH="$PROJ_ROOT" APP_PATH="$T" RHYTHM_NOW="$now" DRY_RUN=0 \
+    SPOOL_BOX_ENV="$R/spool/box.env" LEASE_PROC_ROOT="$R/proc" WD_PS_CMD="$R/bin/ps" ROTATE_TMUX="$R/bin/tmux" WD_SITUATIONS="$R/sit" \
+    LEASE_TRANSCRIPT_CMD=true WORK_WINDOW_LANES_SCAN_CMD=true WORK_WINDOW_LANES_STOP_CMD=true WORK_WINDOW_LANES_SEND="$R/bin/send" \
+    RUNLOG="$R/run.log" VARIANT="${VARIANT:-none}" VARIANTS="$VARIANTS" "$@" bash -c '
+    do_log() { printf "%s\n" "$*"; }
+    source "$1/src/bash/run/spl-agent-restart.func.sh"
+    spl_ars_run() { echo "RUN $1" >>"$RUNLOG"; }
+    source "$1/src/bash/run/spl-work-window-lanes.func.sh"
+    source "$1/src/bash/run/spl-work-windows.func.sh"
+    eval "$VARIANTS"
+    do_spl_work_window_lanes' _ "$PROJ_ROOT" 2>&1
+}
+RREC="$R/spool/c-100/lifetime/work-window-held"
+rbox; out="$(rtick 2026-12-01T18:59Z)"; a="$([[ -f "$RREC" ]] && echo kept)"
+out="$(rtick 2026-12-01T19:00Z)"
+[[ "$a" == kept && ! -f "$RREC" && "$(cat "$R/run.log" 2>/dev/null)" == "RUN c-100" ]] && grep -q "c-100 RESTORED" <<<"$out" &&
+  pass "4 a reboot inside the hold (no window, no process): at 19:59 still held, at 20:00 the real restart gate takes c-100 (WD_BOOT_ID) and restores it" ||
+  fail "4 reboot restore: 19:59 '$a', record $([[ -f "$RREC" ]] && cat "$RREC"), runs '$(cat "$R/run.log" 2>/dev/null)': $out"
+rbox; out="$(VARIANT=noboot rtick 2026-12-01T19:00Z)"
+[[ ! -e "$R/run.log" ]] && grep -q "REFUSED c-100: not an agent of this box" <<<"$out" &&
+  pass "5 RED CONTROL the restart without WD_BOOT_ID: the gate refuses c-100 'not an agent of this box', nothing restored (the reboot case goes red)" ||
+  fail "5 RED CONTROL noboot not seen: runs '$(cat "$R/run.log" 2>/dev/null)': $out"
+# retired during its hold: rc 3, the record goes, no blocker, no retry
+rbox; : >"$R/spool/registry.tsv"; printf 'c-100\tclaude\t%%9\t%s\t20261201T0600Z\n' "$R/wt/c-100" >"$R/spool/registry.retired.tsv"
+for m in 00 01 02 03; do rtick "2026-12-01T19:${m}Z" >"$R/out.$m"; done
+[[ ! -f "$RREC" && ! -e "$R/run.log" && ! -e "$R/send.log" ]] && grep -q "c-100 GONE nothing to restore (rc 3): REFUSED c-100: retired" "$R/out.00" &&
+  ! grep -q "c-100 " "$R/out.01" &&
+  pass "4 a held lane retired during its hold: at 20:00 the real gate refuses it (rc 3), the record dropped (GONE), no blocker, nothing tried on the next 3 ticks" ||
+  fail "4 retired: record $([[ -f "$RREC" ]] && cat "$RREC"), sends '$(cat "$R/send.log" 2>/dev/null)': $(cat "$R/out.00")"
+rbox; : >"$R/spool/registry.tsv"; printf 'c-100\tclaude\t%%9\t%s\t20261201T0600Z\n' "$R/wt/c-100" >"$R/spool/registry.retired.tsv"
+for m in 00 01 02; do VARIANT=norc3 rtick "2026-12-01T19:${m}Z" >/dev/null; done
+grep -qx 'tries=3' "$RREC" 2>/dev/null && grep -q "WORK WINDOW RESTORE FAILED" "$R/send.log" 2>/dev/null &&
+  pass "5 RED CONTROL rc 3 read as a failure: the retired lane's record stays (tries=3) and a false blocker goes (the retired case goes red)" ||
+  fail "5 RED CONTROL norc3 not seen: record $(cat "$RREC" 2>/dev/null), sends '$(cat "$R/send.log" 2>/dev/null)'"
+# an owner-paused topic (spec 179): the pause owns the lane
+PT=5a1d0c3e-0000-4000-8000-000000000001
+printf '#!/bin/bash\n[ "${1:0:8}" = "%s" ] && [ -e "%s/paused" ] && { echo "{\\"lanes\\": [], \\"topic_paused_at\\": \\"2026-12-01T06:30:00Z\\", \\"topic_paused_by\\": \\"HUM-10\\"}"; exit 0; }\necho "{\\"lanes\\": []}"\n' "${PT:0:8}" "$L" >"$L/bin/paused"
+chmod +x "$L/bin/paused"
+printf 'Topic: %s\n' "$PT" >>"$L/spool/c-100/lifetime/brief.md"
+reset_l; touch "$L/paused"; out="$(tick 2026-12-01T07:00Z TOPIC_PAUSED_CMD="$L/bin/paused")"
+[[ "$(held $ALL)" == "c-101" && "$(grep -c '^c-100 ' "$L/stop.log")" == 0 ]] && grep -q "c-100 SKIP topic ${PT:0:8} paused by HUM-10 since 2026-12-01T06:30:00Z: the pause (spec 179) owns it, not closed" <<<"$out" &&
+  pass "4 Tue 08:00, c-100's topic paused by the owner: c-100 not closed (the pause owns it), c-101 closed" || fail "4 paused close: held '$(held $ALL)': $out"
+reset_l; touch "$L/paused"; VARIANT=nopause tick 2026-12-01T07:00Z TOPIC_PAUSED_CMD="$L/bin/paused" >/dev/null
+[[ "$(held $ALL)" == "c-100 c-101" ]] && pass "5 RED CONTROL the pause check dropped: the paused lane is closed (the paused case goes red)" || fail "5 RED CONTROL nopause not seen: '$(held $ALL)'"
+reset_l; rm -f "$L/paused"; tick 2026-12-01T07:00Z TOPIC_PAUSED_CMD="$L/bin/paused" >/dev/null; a="$(held $ALL)"
+touch "$L/paused"; out="$(tick 2026-12-01T19:00Z TOPIC_PAUSED_CMD="$L/bin/paused")"
+[[ "$a" == "c-100 c-101" && -z "$(held $ALL)" && "$(cat "$L/restore.log")" == "c-101" ]] && grep -q "c-100 SKIP topic ${PT:0:8} paused .*not restored, its record dropped" <<<"$out" &&
+  pass "4 a held lane whose topic is paused during the hold: at 20:00 not restored, its record dropped; c-101 restored" ||
+  fail "4 paused restore: before '$a', held '$(held $ALL)', restores '$(cat "$L/restore.log" 2>/dev/null)': $out"
+sed -i '/^Topic: /d' "$L/spool/c-100/lifetime/brief.md"; rm -f "$L/paused"
 reset_l
 
 # 6. a new session's seed -------------------------------------------------------------------

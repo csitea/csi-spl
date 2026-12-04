@@ -801,6 +801,8 @@
       "open_parent": "Deschide secțiunea părinte",
       "open_in_dm": "Deschide în vizualizarea mesajelor directe",
       "open_in_channels": "Deschide în vizualizarea canalelor",
+      "jump_lane": "Salt la linie",
+      "no_lane": "Nicio linie pentru acest subiect",
       "edit": "Editează",
       "copy_link": "Copiază linkul",
       "delete": "Șterge",

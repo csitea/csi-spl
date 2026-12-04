@@ -801,6 +801,8 @@
       "open_parent": "Open parent section",
       "open_in_dm": "Open in direct msg view",
       "open_in_channels": "Open in channels view",
+      "jump_lane": "Jump to lane",
+      "no_lane": "No lane for this topic",
       "edit": "Edit",
       "copy_link": "Copy link",
       "delete": "Delete",

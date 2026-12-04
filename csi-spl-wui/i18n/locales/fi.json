@@ -801,6 +801,8 @@
       "open_parent": "Avaa yläosio",
       "open_in_dm": "Avaa yksityisviestinäkymässä",
       "open_in_channels": "Avaa kanavanäkymässä",
+      "jump_lane": "Siirry kaistalle",
+      "no_lane": "Tällä aiheella ei ole kaistaa",
       "edit": "Muokkaa",
       "copy_link": "Kopioi linkki",
       "delete": "Poista",

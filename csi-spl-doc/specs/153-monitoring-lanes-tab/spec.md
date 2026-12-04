@@ -3518,6 +3518,56 @@ C61 (own key's prio, a new lane c-615 at its own 4), C61b, C61c (a lane
 owning a done prio-1 issue reads 3), C61d (4 / 3 / 1 on both routes),
 C150-F1 and C190 (the lanes own the topic's issue the PUT moves).
 
+### 3.40 A topic's menu jumps to its lane (SPL-7228)
+
+Owner HUM-10, t1 `6731a275`, 2026-12-03 18:5xZ, msgs `fa73f592` (with a
+screenshot of a topic's right-click menu) and `b255805e`: "there should be
+the "jump to lane" option in the right click menu of the topics", "which
+will open the lanes view with the lane of the topic selected ( if it
+exists )".
+
+- **The entry.** A topic card's menu (right-click, the `⋯` button,
+  `Shift + R`) lists **Jump to lane** right after **Open** (and **Open in
+  ... view**), on a desktop only: the phone sheet is measured to fit whole
+  (`phone-card-menu.test.mjs`), as for Pause agents and Discussion loops.
+  A reply's menu has no such entry. The menu is `MessageMenu.vue`; the
+  entry, its rule and its read are `csi-spl-wui/src/utils/topic-lane.mjs`.
+- **Which lane.** When the menu opens, the lanes are read once, as this page
+  reads them with no ended lane (3.32): `/v1/view/me` picks the fleet route
+  or the workspace's own (3.6, `readLanes`). A row is the topic's when its
+  topic or its discussion is the topic's task id, or its topic is the spool
+  dispatch task of it (`dispatch-<topic8>`, 3.20). Several: a live lane
+  first, else the first other row with an agent, each in the hub's order
+  (newest write first). A queued request (3.31) has no agent yet, so it
+  names no row `?lane=<id@box>` can select: it is not a lane to jump to.
+  No hub route is added: the rows already carry the topic.
+- **The jump.** The entry opens this page at `?lane=<id@box>` (3.9): every
+  filter cleared (3.37), the row selected and scrolled into view.
+- **No lane: shown disabled.** The entry stays listed for every viewer, as
+  every topic card entry does (CLE-77891), disabled with its reason: "No lane
+  for this topic"; while the read runs "Loading…"; for a reader the lanes
+  are not shown to, the page's own refusal (`monitoring.lanes.forbidden`);
+  a failed read, the page's own error (`monitoring.lanes.error`).
+- **First download unchanged.** `ci_home_gzip_kb` sits at its ceiling and
+  is not raised for features (owner t1 `2b61230c`): `utils/topic-lane.mjs`
+  is on-demand for the catalogue split (`utils/i18n-first-screen.mjs`), so
+  its two new strings (`feed.msg_menu.jump_lane`, `feed.msg_menu.no_lane`)
+  and the lanes page's keys wait in the second catalogue, and the menu
+  lists the entry once `te()` holds them; the lanes and gate code load on
+  the open. Measured on a box generate (node 22.23.5, n=1 each side, the
+  two trees at different paths): 360588 B on trunk `f00023bef`, 360597 B
+  with the entry (+9 B, chunk-name noise), 352.1 KB both; the core key set
+  is the same 1738 keys.
+
+Cases:
+
+| # | case | expected | where | red control |
+|---|---|---|---|---|
+| C52 | a topic with a live lane, right-clicked on a desktop | Jump to lane right after Open, usable; a click lands on this page at `?lane=<id@box>` with that one row selected | `tests/e2e/topic-menu-jump-lane.test.mjs` J1; `tests/unit/topic-lane.test.mjs` | master `f00023bef`: no entry |
+| C53 | a topic with no lane | the entry listed, disabled, "No lane for this topic"; a click goes nowhere | `tests/e2e/topic-menu-jump-lane.test.mjs` J2 | master `f00023bef`: no entry |
+| C54 | the rule: topic id, discussion or `dispatch-<topic8>`; live first; a queued ask never | as stated | `tests/unit/topic-lane.test.mjs` | none: new code |
+| C55 | the first download | the two keys and the lanes page's keys out of the core catalogue | `tests/unit/topic-lane.test.mjs`, `tests/unit/i18n-split.test.mjs` | none |
+
 ## 4. Cases
 
 Every case is **planned**: none is built. "Master today" was read on

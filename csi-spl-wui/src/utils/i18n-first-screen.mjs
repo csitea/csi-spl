@@ -70,6 +70,10 @@ export const ON_DEMAND_COMPONENTS = {
   // merged (te()), so a deployed page's first download is unchanged. Never
   // name its keys in a first-screen file: the split would keep them in core
   "components/DevToolbar.vue": "idle",
+  // SPL-7228: a topic card's Jump to lane (MessageMenu.vue) is listed once
+  // te(JUMP_LANE_KEY) holds, so its words stay off the first
+  // download (ci_home_gzip_kb); name its keys only in this file
+  "utils/topic-lane.mjs": "idle",
 }
 
 /** True when the route renders a first-screen page (its strings are all in core). */

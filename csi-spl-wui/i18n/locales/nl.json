@@ -801,6 +801,8 @@
       "open_parent": "Bovenliggende sectie openen",
       "open_in_dm": "Openen in de weergave directe berichten",
       "open_in_channels": "Openen in de kanaalweergave",
+      "jump_lane": "Naar de baan",
+      "no_lane": "Geen baan voor dit onderwerp",
       "edit": "Bewerken",
       "copy_link": "Link kopiëren",
       "delete": "Verwijderen",

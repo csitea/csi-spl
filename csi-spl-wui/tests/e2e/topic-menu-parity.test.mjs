@@ -106,8 +106,11 @@ async function withPolicy(p, policy, path, role = 'developer') {
 const SHAPE = ['msg-menu-topic-select', 'msg-menu-open', 'msg-menu-copy', 'msg-menu-add-to-note', 'msg-menu-export-pdf', 'msg-menu-export-topic-pdf', 'msg-menu-edit', 'msg-menu-move-channel', 'msg-menu-merge-topic', 'msg-menu-topic-pause', 'msg-menu-topic-loops', 'msg-menu-archive', 'msg-menu-delete-topic']
 /* t1 b6c742f0: a PERSON's card also ends with the AI actions group (never an
    agent's, by the owner's order) - the topic entries are what stays the same */
-const bare = (ids) => ids.filter((i) => !i.startsWith('msg-menu-ai-')).map((i) => i.replace(/:off$/, ''))
-const offs = (ids) => ids.filter((i) => i.endsWith(':off')).map((i) => i.replace(/:off$/, ''))
+/* SPL-7228: Jump to lane is listed once the second catalogue is merged, usable
+   only when the topic has a lane (topic-menu-jump-lane.test.mjs proves it): not
+   part of the per-viewer shape */
+const bare = (ids) => ids.filter((i) => !i.startsWith('msg-menu-ai-') && !i.startsWith('msg-menu-jump-lane')).map((i) => i.replace(/:off$/, ''))
+const offs = (ids) => ids.filter((i) => i.endsWith(':off') && !i.startsWith('msg-menu-jump-lane')).map((i) => i.replace(/:off$/, ''))
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
 const why = (p, id) => p.evaluate((id) => document.querySelector(`[data-testid=msg-menu-${id}]`)?.getAttribute('title') || '', id)
 

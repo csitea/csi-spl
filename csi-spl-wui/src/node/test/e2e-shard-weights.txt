@@ -132,6 +132,8 @@
 # generated mock bundle (n=1, 2026-12-02), until a refresh measures CI.
 # qto-doc-sheet (SPL-7178) is new: 23 s, the median of its two runner lines (25, 21 s)
 # on a generated mock bundle (n=2, 2026-12-03), until a refresh measures CI.
+# topic-menu-jump-lane (SPL-7228) is new: 4 s, its one runner line on a generated
+# mock bundle (n=1, 2026-12-04), until a refresh measures CI.
 tests/e2e/about-page.test.mjs 7
 tests/e2e/act-as.test.mjs 13
 tests/e2e/add-to-note.test.mjs 138
@@ -525,6 +527,7 @@ tests/e2e/topic-card-countless-mark.test.mjs 5
 tests/e2e/topic-list-control.test.mjs 14
 tests/e2e/topic-list-new-end.test.mjs 20
 tests/e2e/topic-loops-dialog.test.mjs 10
+tests/e2e/topic-menu-jump-lane.test.mjs 4
 tests/e2e/topic-menu-open-pane.test.mjs 7
 tests/e2e/topic-menu-parity.test.mjs 15
 tests/e2e/topic-moved-link.test.mjs 134

@@ -801,6 +801,8 @@
       "open_parent": "Öppna överordnad sektion",
       "open_in_dm": "Öppna i vyn för direktmeddelanden",
       "open_in_channels": "Öppna i kanalvyn",
+      "jump_lane": "Gå till banan",
+      "no_lane": "Ingen bana för det här ämnet",
       "edit": "Redigera",
       "copy_link": "Kopiera länk",
       "delete": "Ta bort",

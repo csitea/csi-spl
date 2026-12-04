@@ -649,7 +649,11 @@ top-bar box, `useComposerDraft.ts` "Only the top-bar box keeps drafts").
    copy refused at send (Retry), a close or a reload mid-send all keep it.
    **Every copy acked drops it** (spec 080 FR-003, a successful send), so
    the next dialog opens empty. The Omnibox's send with 2+ ticked (4.9)
-   goes the same way once its dialog shows.
+   goes the same way once its dialog shows. The drop wins: one watcher
+   (`flush: 'post'`, immediate) over the phase and "every copy acked"
+   clears when all are acked and saves only otherwise, so a lazy dialog
+   that mounts after the last ack, or a phase change and the last ack in
+   one flush, never leaves the sent text behind (R7 a-467 W1).
 5. **Two composers, two flush sources.** `registerDraftSource` keeps a set,
    so the dialog's close no longer unregisters the Omnibox's pending save
    (before, the last registered source replaced the other).
@@ -657,7 +661,10 @@ top-bar box, `useComposerDraft.ts` "Only the top-bar box keeps drafts").
    key passes, survives a load, is apart from a `t:` draft; two sources
    both flushed; a closed source leaves the other),
    `tests/unit/multicast-send.test.mjs` (the dialog names only
-   `MULTICAST_DRAFT_PLACE`), `tests/e2e/multicast-draft.test.mjs` (1280 and
+   `MULTICAST_DRAFT_PLACE`), `tests/unit/multicast-draft-watch.test.mjs`
+   (the dialog's watcher block on Vue: mounted already acked, phase and
+   last ack in one flush, a refused copy keeps it; red on the two-watcher
+   block, 2 of 4), `tests/e2e/multicast-draft.test.mjs` (1280 and
    390 px on the mock: type, close, reopen = back; reload = back; a refused
    send keeps it; an acked send drops it and the next dialog is empty; the
    Omnibox draft of the open topic unchanged throughout). Red control: the

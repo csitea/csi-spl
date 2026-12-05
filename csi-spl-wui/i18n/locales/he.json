@@ -1315,6 +1315,7 @@
     "no_results": "אין תוצאות.",
     "results_label": "תוצאות עבור {q}",
     "load_more": "טען עוד",
+    "archived": "הועבר לארכיון",
     "in_dm": "הודעה ישירה",
     "count_messages": "הודעה אחת | {n} הודעות",
     "revoked": "בוטל",

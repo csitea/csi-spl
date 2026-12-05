@@ -122,6 +122,10 @@ const header = (p) => p.evaluate(() => {
     headerH: head ? Math.round(head.getBoundingClientRect().height) : 0,
     titleH: h ? Math.round(h.getBoundingClientRect().height) : 0,
     titleCut: h ? h.scrollHeight > h.clientHeight + 1 || h.scrollWidth > h.clientWidth + 1 : true,
+    tagsH: (() => {
+      const t = head && head.querySelector('[data-test=topic-head-tags]')
+      return t && shown(t) ? Math.round(t.getBoundingClientRect().height) : 0
+    })(),
     row2: (() => {
       const r = head && head.querySelector('.topic-head__row2')
       return r && h ? { h: Math.round(r.getBoundingClientRect().height), under: r.getBoundingClientRect().top >= h.getBoundingClientRect().bottom - 1 } : null
@@ -188,8 +192,9 @@ try {
   for (const id of ROOTS) {
     await openTopic(p, id)
     const hd = await header(p)
-    /* row 1 (the 32 px X or the title) + 4 px row gap + row 2 (18 px) + 2 x 7 px padding + 1 px border */
-    const most = Math.max(32, hd.titleH) + 4 + 18 + 14 + 1
+    /* row 1 (the 32 px X or the title) + 4 px row gap + row 2 (18 px) + 2 x 7 px padding + 1 px border,
+       and spec 196 row T6's tag row (row 3, 26 px) with its 4 px gap when the topic shows it */
+    const most = Math.max(32, hd.titleH) + 4 + 18 + 14 + 1 + (hd.tagsH ? 4 + 26 : 0)
     ok(`5 1440: ${id.slice(0, 8)} the title is whole and row 2 (18 px) is under it; header <= ${most} px (T011, SPL-5349)`,
       hd.headerH > 0 && hd.headerH <= most + 1 && !hd.titleCut && hd.row2?.h === 18 && hd.row2?.under, hd)
     ok(`5 1440: ${id.slice(0, 8)} every header control has an accessible name (T011)`, hd.controls >= 2 && hd.unnamed.length === 0 && hd.radios > 0 && hd.unnamedRadios === 0, hd)

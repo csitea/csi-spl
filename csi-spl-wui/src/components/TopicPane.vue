@@ -255,11 +255,12 @@ if (import.meta.client && !api.mock) {
 }
 </script>
 <style scoped>
-/* spec 196 3.2 (row T6): the tag row under row 2, its own line; on a phone 44 px for its taps */
+/* spec 196 3.2 (row T6): the tag row under row 2, its own line; on a phone 44 px for its taps.
+   26 px is the mounted bar's height (the + Add tag pill), so the header does not grow when it loads. */
 .tags-slot {
   flex: 0 0 100%;
   min-width: 0;
-  min-height: 22px;
+  min-height: 26px;
   padding-inline: 4px;
 }
 @media (max-width: 820px) {

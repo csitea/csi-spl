@@ -217,8 +217,102 @@ once (**Multicast**).
 
 ---
 
+## 8. Topic Tags
+
+A tag is a short word you put on a channel topic, such as `#billing` or
+`#release-notes`, so that topics on the same subject can be found together,
+whatever channel they are in.
+
+### 8.1 How a tag is written
+
+- A tag is shown as `#name` everywhere: on the topic, on its card, in the
+  **Tags** list and on the tag page. A screen reader says "Tag billing".
+- A tag is always lower case. You can type `#Billing` or `Release Notes`; Spool
+  stores `billing` and `release-notes` (spaces become `-`, a leading `#` is
+  dropped).
+- A tag is 1 to 40 characters and never holds a comma. A topic carries at
+  most 10 tags.
+- One workspace has one list of tags: every channel of the workspace shares it.
+
+### 8.2 Who may tag a topic
+
+**Any member who can see the topic** may add a tag to it or remove one. You do
+not have to be its author or a workspace admin. Tags are not offered:
+
+- on a direct message, on the shared lobby topic and on an issue discussion:
+  only a channel topic has tags;
+- on an archived topic: its tags are kept and come back when it is unarchived,
+  but they cannot change while it is archived;
+- to a demo visitor.
+
+### 8.3 Adding and removing tags
+
+- **In the open topic**: the topic's header shows its tags under the title.
+  Click **+ Add tag** and type. The list under the field shows the
+  workspace's tags that match, the most used first, each with how many topics
+  carry it. Matching ignores case and accents (`cafe` finds `café`), and a tag
+  you already have comes first: typing `bugs` while `bug` is in use puts `bug`
+  at the top, and `Enter` picks it. A new tag is made only through the list's
+  last row, **Create tag #x**. Pasting `a, b, c` adds all three.
+- **From a topic card**: the card's menu has **Edit tags**, on a desktop and in
+  the phone's card menu. It opens the topic and puts the cursor in its tag
+  field. Where a topic cannot have tags, the item is shown greyed out with the
+  reason.
+- **Removing**: click the `×` on a tag in the topic's header.
+- Cards in the channel show the topic's tags as small `#name` chips. A click on
+  a chip opens that tag's page; the card itself does not open. Cards have no
+  add button: tags are added in the open topic or through **Edit tags**.
+- Everyone who has the channel open sees a tag change at once, in the cards,
+  the **Tags** list and the tag pages.
+
+### 8.4 The Tags list
+
+The **Channels** section of the left panel has two tabs at its top:
+**Channels** and **Tags**. **Tags** lists the workspace's tags that are on
+topics you can see, each with its count of topics. A tag used only in a
+private channel you are not a member of is not listed, and archived topics are
+not counted.
+
+- **Order**: the most used tag sits at the edge where new messages appear,
+  following **Settings → Behaviour → Message order**: at the top for
+  **Newest first**, at the bottom for **Newest last** (see
+  [User Settings](./user-settings.md)).
+- **Click a tag** to open its page: every topic you can see that carries it,
+  from every channel of the workspace.
+- **Combine tags**: the `+` button beside a tag (or `Ctrl` / `Cmd` + click on
+  the tag) adds it to the open filter; the button then shows `✓`, and a second
+  press removes it again.
+
+### 8.5 The tag page: topics with every chosen tag
+
+The page's address names its tags: `/tag/billing` for one tag,
+`/tag/billing,q4-plan` for two. With several tags the page lists only the
+topics that carry **all** of them (AND), across every channel you can see; the
+title reads `#billing + #q4-plan`. You can share or bookmark the address.
+
+- Each card names its channel (`#channel`); a click on that name opens the
+  topic in its channel. A click on the card opens the topic on the right, where
+  you can read and reply as usual.
+- **The filter bar** under the title shows each chosen tag with a `×` to drop
+  it, a **+ Filter tag** field to add another (it matches the same way as the
+  tag field of a topic), and **Clear all** once two or more tags are chosen.
+  At most 10 tags can be combined.
+- Dropping the last tag leaves the page for the channel you were reading
+  before (or the lobby; on a phone, back to the **Tags** list).
+- The cards follow your **Message order** setting, as in a channel.
+- When a topic loses one of the chosen tags, its card leaves the page at once.
+
+On a phone, the **Tags** list is the first screen, the tag page the second and
+an open topic the third; **Back** walks the same way. Every tag button is a
+full-size touch target and nothing is shown only on hover.
+
+The keys for the tabs, the **Tags** list and the tag fields are in
+[Keyboard Shortcuts](./keyboard-shortcuts.md), section 12.
+
+---
+
 ## Next Steps
 
 To explore rich message interactions, code formatting, and attachments, see [Message Interactions & Formatting](./message-actions-and-formatting.md).
 
-<!-- version: 1.4.0 · updated: 2026-11-28 -->
+<!-- version: 1.5.0 · updated: 2026-12-05 -->

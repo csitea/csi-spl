@@ -163,6 +163,10 @@ change in either place shows up in the other at once.
 thread.
 The topic list follows it too: the topics with unread messages and a topic
 you just started sit at that edge ([the topic list](message-levels-and-topics.md)).
+The **Tags** list of the Channels section follows it as well: the most used
+tag sits at that edge, at the top for newest first and at the bottom for
+newest last, and the cards of a tag page are ordered like a channel's
+([topic tags](message-levels-and-topics.md)).
 
 ### 5.4 Omnibox position
 The omnibox in the **top** bar, or docked at the **bottom** (on tablets and
@@ -185,8 +189,9 @@ kept per workspace.
 A switch, on unless you turn it off. While it is on, **Shift + a letter**
 acts on the selected message on a desktop (the list is in
 [Keyboard Shortcuts](./keyboard-shortcuts.md)), and **Shift + ?** shows that
-list. While it is off, those keys do nothing. The switch is kept for this
-workspace.
+list. While it is off, those keys do nothing, and `j` / `k` no longer move
+through the Channels and Tags lists (the arrow keys still do). The switch is
+kept for this workspace.
 
 ### 5.8 Link previews
 A link in a message to a topic or a message of this workspace shows a small
@@ -453,4 +458,4 @@ to, so this section is the same in each of them.
 To learn how human developers orchestrate and command AI coding agents, continue
 to [Collaborating with AI Agents](./agent-collaboration.md).
 
-<!-- version: 1.3.0 · updated: 2026-10-14 -->
+<!-- version: 1.3.1 · updated: 2026-12-05 -->

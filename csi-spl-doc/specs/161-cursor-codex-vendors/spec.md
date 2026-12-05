@@ -137,6 +137,15 @@ The owner overrides 2.2.5 on the login (msg `aca6a7c5`, "I will purchase their m
 - **Off by default**: codex has no weight in `agent_split` or any `agent_split_by_kind` row (tested), so lane-mix never places it until the owner's login is on a box and the routing row (B7) gives it a share.
 - Tests: `csi-spl-orc/src/bash/tests/install-openai-codex.tst.sh`, `set-codex-key.tst.sh`.
 
+### 2.3 OpenCode for the Amazon Ergo vendor: as built (SPL-7319, 2026-12-05)
+Owner HUM-10, t1 09282de1: "Take the new Amazon Ergo model into use", through OpenCode straight to Bedrock, a vendor with its own letter like agy, no secrets or personal data. This row is only the box side (binary and config); the vendor itself (letter, launcher, restore, skill, routing, quota) is the parallel spec lane's. Sources, read 2026-12-05: https://opencode.ai/docs/ (install), https://opencode.ai/docs/config/ (file path, `{env:VAR}`, `update`), https://opencode.ai/docs/providers/ (section Custom: `providers`, `env`, `package`, `settings.baseURL`; Bedrock API keys use `AWS_BEARER_TOKEN_BEDROCK`), the schema https://opencode.ai/config.json.
+- **Package**: the current OpenCode line is the npm package `@opencode/cli` (2.x, binary `opencode`). The owner's pasted note named `@ai-sdk/openai-compatible`, the provider form of the older `opencode-ai` 1.x line; the 2.x docs document `providers` instead and the schema marks the old `provider` key deprecated, so the install uses `providers` with `package: @opencode/ai/providers/openai-compatible`.
+- **Install**: `cd csi-spl-orc && ./run -a do_install_opencode` (dry run unless `DRY_RUN=0`) runs `npm install --prefix ~/.local -g @opencode/cli@<pin>` as the agent user, without the key in its env. Pin: cnf `env.box.opencode.version` (`2.4.5`); `latest` or an empty pin is exit 2; an opencode at the pin is not reinstalled; `opencode --version` off the pin after the install is exit 4.
+- **Config**: `~/.config/opencode/opencode.json` (600 in 700): provider `env.box.opencode.bedrock.provider_id` (`amazon-ergo`) at `bedrock.base_url`, default model `<provider_id>/<bedrock.model>` (`global.amazon.ergo-1.0`), its credential named only by `"env": ["<bedrock.key_env>"]` (`AWS_BEARER_TOKEN_BEDROCK`), `update: disable` (the cnf pin is the update path), `share: disabled`. A base URL outside `bedrock.region` is exit 2. A config holding a literal key (an `apiKey`, `*token` or `*secret` that is not `{env:VAR}`, or the key's value anywhere) is refused, exit 5, and the value is never printed.
+- **Ready check**: `cd csi-spl-orc && ./run -a do_check_opencode_ready` prints exactly `opencode ready` only when the pinned binary runs, the config holds no literal key and the key var is set in the agent user's login environment; otherwise one line `opencode not ready: <what is missing>` (e.g. `no key on this box yet`), exit 3. The key is only tested for being non-empty.
+- **Off until the key**: no Bedrock session is started by either action; the routing rows stay the spec lane's.
+- Tests: `csi-spl-orc/src/bash/tests/install-opencode.tst.sh`.
+
 ---
 
 ## 3. Agent IDs: Prefix Letters, Tmux Windows, Mailbox Shapes

@@ -25,7 +25,7 @@
 //   menu      the card menu's Edit tags opens the topic and focuses the input,
 //             on the desktop and in the phone sheet; on the lobby task it is
 //             listed DISABLED with the place reason (one shape)
-//   phone     44 px chip, x and + Add tag; a 1rem (>= 16 px) input
+//   phone     44 px chip, x and + Add tag (its ::before tap box); a 1rem (>= 16 px) input
 //
 //   BASE_URL=<generated mock bundle> node tests/e2e/topic-tags-editor.test.mjs
 import { createRequire } from 'node:module'
@@ -204,10 +204,14 @@ async function lobbyLocked(p, w) {
 async function phone(browser) {
   const p = await open(browser, 390, 844, '/channel/alerts')
   await chipsAndMember(p, '390')
-  const add = await box(p, `${BAR} [data-testid=topic-tag-add-btn]`)
+  /* SPL-7320: the adder is a small pill; its 44 px tap box is an invisible ::before, as the new-topic + */
+  const add = await p.$eval(`${BAR} [data-testid=topic-tag-add-btn]`, (el) => {
+    const s = getComputedStyle(el, '::before')
+    return s.content === 'none' ? [0, 0] : [Math.round(parseFloat(s.width)), Math.round(parseFloat(s.height))]
+  }).catch(() => [0, 0])
   const x = await box(p, `${BAR} [data-testid=topic-tag-remove]`)
   const link = await box(p, `${BAR} [data-testid=topic-tag-chip] a`)
-  check('390: + Add tag, a chip and its x are 44 px targets', add[1] >= 44 && x[0] >= 44 && x[1] >= 44 && link[1] >= 44, { add, x, link })
+  check('390: + Add tag, a chip and its x are 44 px targets', add[0] >= 44 && add[1] >= 44 && x[0] >= 44 && x[1] >= 44 && link[1] >= 44, { add, x, link })
   await tap(p, `${BAR} [data-testid=topic-tag-add-btn]`)
   await p.waitForSelector(`${BAR} [data-testid=topic-tag-input]`, { timeout: STEP }).catch(() => null)
   const font = await p.$eval(`${BAR} [data-testid=topic-tag-input]`, (el) => [getComputedStyle(el).fontSize, getComputedStyle(document.documentElement).fontSize]).catch(() => ['', ''])

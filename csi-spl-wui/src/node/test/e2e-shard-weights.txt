@@ -27,6 +27,8 @@
 # generated mock bundle (n=1, 2026-12-02), until a refresh measures CI.
 # issues-paused-alias (spec 179 section 10, SPL-6895) is new: 19 s, its one runner line on a
 # generated mock bundle (n=1, 2026-12-01), until a refresh measures CI.
+# phone-topic-head-compact (spec 150, SPL-7320) is new: 17 s, its one runner line on a
+# generated mock bundle (n=1, 2026-12-05), until a refresh measures CI.
 # topic-tags-editor (spec 196 row T6, SPL-7138) is new: 16 s, its one local run on
 # a generated mock bundle (run-e2e-tests.mjs timing, n=1, 2026-12-03), until a refresh measures CI.
 # topic-tags-page (spec 196 row T5b, SPL-6959) is new: 9 s, its one local run on
@@ -458,6 +460,7 @@ tests/e2e/phone-stack-mount.test.mjs 10
 tests/e2e/phone-stale-login-popstate.test.mjs 10
 tests/e2e/phone-tab-panels.test.mjs 8
 tests/e2e/phone-top-chevron.test.mjs 29
+tests/e2e/phone-topic-head-compact.test.mjs 17
 tests/e2e/phone-topic-header-width.test.mjs 33
 tests/e2e/phone-topic-link.test.mjs 7
 tests/e2e/phone-topics-back-to-channels.test.mjs 30

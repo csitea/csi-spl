@@ -7,13 +7,16 @@
      card, 6.3) it is a button: one tap resumes the agents (DELETE
      /v1/topics/{task_id}/pause), as the Archived label unarchives
      (SPL-1763). Same box either way; the 44 px tap area is an invisible
-     ::after around it. On a topic card it is the label only. -->
+     ::after around it. On a topic card it is the label only. SPL-7320
+     (owner HUM-10, t1 2c9c1224): in the header on a phone the words are
+     for screen readers only, the warn pill and its icon stay; the pane's
+     inline notice says the agents are paused. -->
 <template>
   <span v-if="pause" class="paused-badge-wrap">
     <component
       :is="canResume ? 'button' : 'span'"
       class="paused-badge"
-      :class="{ 'paused-badge--btn': canResume }"
+      :class="{ 'paused-badge--btn': canResume, 'paused-badge--head': header }"
       data-testid="paused-badge"
       :type="canResume ? 'button' : undefined"
       :disabled="canResume && busy ? true : undefined"
@@ -100,6 +103,18 @@ const title = computed(() => {
 .paused-badge--btn:hover { background: color-mix(in srgb, var(--color-warn) 12%, transparent); }
 .paused-badge--btn:focus-visible { outline: 2px solid var(--color-accent, currentColor); outline-offset: 2px; }
 .paused-badge--btn:disabled { cursor: progress; opacity: 0.6; }
+/* SPL-7320: the header's badge is its icon on a phone; the words stay for screen readers */
+@media (max-width: 820px) {
+  .paused-badge--head { padding: 3px 6px; }
+  .paused-badge--head :is(.paused-badge__label, .paused-badge__who) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
 .paused-badge__note {
   margin-inline-start: 6px;
   color: var(--color-danger, var(--color-warn));

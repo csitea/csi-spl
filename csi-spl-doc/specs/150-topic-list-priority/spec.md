@@ -493,6 +493,26 @@ Every `file:line` in this subsection was read on `origin/master` `7481e6cac`:
   the bar at the pane's newest end.) The whole title replaces spec 109
   FR-011's one-line cut title in the right pane and spec 078 T004b's
   four-line clamp (`topic-pane-title-fits.test.mjs` step 5 checks it).
+- **The phone's compact header (SPL-7320, owner HUM-10, t1 `2c9c1224`
+  "mobile view", msgs `e2a819c3`, `bb5adf55`, `24f7aff9`).** "The title
+  should be on top. The pause agent should be just the pause button, no
+  text there. The text needs to be below the title, and the title and the
+  text should not take more than 25% of the screen." On a phone (<= 820 px)
+  row 1 is the Back chevron, the title and the Pause control as its icon
+  alone (`TopicPauseControl.vue`; "Pause agents" stays its name, and the
+  header's Paused badge keeps its words for screen readers only); the
+  title is cut at 3 lines (`main.css`, `.topic-heading__title:not(.is-whole)`),
+  a tap shows it whole and a second tap cuts it again, its `title`
+  attribute always holds it all. Row 2 and the tag row stay under it. The
+  header is at most 25% of the screen height, measured as its own height:
+  the app's top bars above it already take 119 px of a 390 x 844 phone, so
+  its bottom edge cannot be. Measured on a mock bundle: 175 px tall at
+  390 x 844 and at 360 x 780 (the limits 211 and 195); before, 360 x 780
+  read 197 px with the title's 4 lines. The desktop is unchanged. The tag adder
+  (`TopicTagsBar.vue`, phone and desktop) reads "+T", no word ("Add tag" is
+  its name), a pill 1.125rem tall in the new-topic (+) button's fill, text
+  colour, shadow and hover (`FeedHeader.vue` `.feed-header__new-topic`, SPL-6883);
+  on a phone its 44 px tap box is an invisible `::before`.
 - **Size (v1.5).** The bar is the card-size control's size (section 3.1):
   cells 26 x 16 px on the desktop, so 132 x 18; 35 x 30 on a phone, so
   177 x 32 (SPL-5288's phone bar was about 64 x 14, centred). Each value
@@ -1513,6 +1533,7 @@ language rule, global CLAUDE.md "Spawn an agent"): build row B11.
 | C311 | 3 | failed save | the old value comes back and the error line shows | keep the clicked value | same |
 | C312 | 3 | card badge | `P2` on a card set to 2, `P5` at 5; no badge at 3 | badge at 3 too | `csi-spl-wui/tests/e2e/topic-priority-badge.test.mjs` |
 | C314 | 3 | the bar on row 2 (v1.5) | at 360 and 390 px the bar is 177 x 32 px (+-3%; >= 1.5x the v1.4 height, >= 1.8x its width), at 1440 px 132 x 18, as tall as the card-size control (80 x 18 at 1440), bar left and control right on row 2 under the whole title, labelled "prio:"; every value taps and saves, also 15 px above its cell; after a pick "✓ N" is on the bar's line and on neither the bar nor the card-size control, adds no height and is gone by 1000 ms, reduced motion too; at 320 px and for el and he at 320/360 row 2 stays one 44 px line | the v1.4 centred 64 x 14 bar | `csi-spl-wui/tests/e2e/topic-priority-phone.test.mjs` |
+| C422 | 3 | the phone's compact header (SPL-7320) | at 390 x 844 and 360 x 780, with a 100-character title, the header is at most 25% of the screen height; the title is row 1, at most 3 lines (cut at 360; a tap shows it whole, a second cuts it); the Pause button shows no text and is named "Pause agents"; the tag adder reads "T", named "Add tag"; at 1440 Pause agents keeps its text and the tag adder has the new-topic (+) button's fill, text colour, shadow and round ends, less tall than it | before SPL-7320: 197 px at 360 x 780 (a 4-line title), the Pause and tag adder words | `csi-spl-wui/tests/e2e/phone-topic-head-compact.test.mjs` |
 | C313 | 3 | i18n parity + raw text | all 19 locales hold every new key; the raw-text count does not rise | a literal "Priority" in the template | `csi-spl-wui/tests/unit/i18n-parity.test.mjs`, `i18n-no-raw-text.test.mjs` |
 | C401 | 4 | queue order | of two queued asks in one class, the priority 1 ask is position 1 even when queued later | the rank ignores priority | `store/fleet_ask_queue_test.go` |
 | C402 | 4 | no priority = today | asks with no discussion keep the class, EnqueuedAt order | the default ranks first | same |

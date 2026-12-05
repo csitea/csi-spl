@@ -8,7 +8,9 @@
      one-tap Resume. One click pauses (PUT /v1/topics/{task_id}/pause), with
      no reason; the hub writes the notice into the topic (6.2). A refusal
      keeps its line under the button. The tap area is 44 px on a phone,
-     an invisible ::after, so the row does not grow. Never on the lobby task
+     an invisible ::after, so the row does not grow. SPL-7320 (owner HUM-10,
+     t1 2c9c1224: "just the pause button, no text there"): on a phone the
+     button is its icon alone; "Pause agents" stays its name (aria-label). Never on the lobby task
      itself nor an archived topic: the hub refuses both whoever asks
      (pauseOffered; R7 W1, W2). -->
 <template>
@@ -19,10 +21,11 @@
       data-testid="topic-pause-btn"
       :disabled="busy"
       :title="t('topic.pause.hint')"
+      :aria-label="t('topic.pause.pause_agents')"
       @click="set(true)"
     >
       <UiIcon name="pause" :size="12" :stroke-width="2" />
-      <span>{{ t('topic.pause.pause_agents') }}</span>
+      <span class="topic-pause__label">{{ t('topic.pause.pause_agents') }}</span>
     </button>
     <span class="topic-pause__note" :class="{ 'sr-only': !failed }" role="status" data-testid="topic-pause-note">{{ status }}</span>
   </span>
@@ -73,6 +76,11 @@ const shown = computed(() => offered.value && allowed.value && !pause.value)
 .topic-pause__btn:hover { color: var(--color-warn); border-color: var(--color-warn); }
 .topic-pause__btn:focus-visible { outline: 2px solid var(--color-accent, currentColor); outline-offset: 2px; }
 .topic-pause__btn:disabled { cursor: progress; opacity: 0.6; }
+/* SPL-7320: the icon alone on a phone, so the title keeps its row */
+@media (max-width: 820px) {
+  .topic-pause__btn { padding: 3px 6px; }
+  .topic-pause__label { display: none; }
+}
 .topic-pause__note {
   color: var(--color-danger, var(--color-warn));
   font-size: 0.75rem;

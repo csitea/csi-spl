@@ -7,7 +7,10 @@
      top row and Enter picks it, a new tag is made only by the explicit
      "Create tag x" row (bdbd5ee3 #2 A). A write shows at once and is taken
      back, with the reason, when the hub refuses it. The topic card menu's
-     "Edit tags" opens the editor here (composables/useTopicTagEdit.ts). -->
+     "Edit tags" opens the editor here (composables/useTopicTagEdit.ts).
+     SPL-7320 (owner HUM-10, t1 2c9c1224): the adder is a plus and a T, no
+     word ("Add tag" stays its name), a little smaller, in the new-topic
+     button's colour and shape (FeedHeader.vue .feed-header__new-topic). -->
 <template>
   <div class="tag-bar" role="group" :aria-label="t('topic_tags.edit')" data-testid="topic-tags-bar">
     <ul class="tag-bar__chips">
@@ -35,8 +38,9 @@
         data-testid="topic-tag-add-btn"
         :disabled="full"
         :title="full ? t('topic_tags.limit_reached') : t('topic_tags.add')"
+        :aria-label="t('topic_tags.add')"
         @click="openEditor"
-      ><UiIcon name="plus" :size="14" /><span>{{ t('topic_tags.add') }}</span></button>
+      ><UiIcon name="plus" :size="10" :stroke-width="2.5" /><span aria-hidden="true">T</span></button>
       <span v-else class="tag-bar__combo">
         <input
           ref="inputEl"
@@ -304,11 +308,30 @@ watch(tagEditWanted, () => {
   font: inherit;
 }
 .tag-bar__remove { padding: 2px 6px 2px 0; }
+/* SPL-7320: FeedHeader.vue's .feed-header__new-topic fill, text colour,
+   shadow and hover, as a pill 1.125rem tall (the + is 1.25rem); the light
+   themes' text is --color-fg there too (its contrast note, SPL-6883 R7 W1) */
 .tag-bar__add {
-  padding: 2px 8px;
-  border: 1px dashed var(--color-border);
+  position: relative;
+  gap: 1px;
+  height: 1.125rem;
+  padding: 0 6px 0 4px;
   border-radius: var(--radius-pill);
-  font-size: 0.75rem;
+  background: color-mix(in srgb, var(--color-accent) 55%, white);
+  color: var(--color-on-accent);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+  font-size: 0.6875rem;
+  font-weight: 700;
+  line-height: 1;
+  transition: box-shadow 0.15s ease, background-color 0.15s ease;
+}
+.tag-bar__add:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--color-accent) 75%, white);
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.28);
+}
+:root[data-theme^="light"] .tag-bar__add { color: var(--color-fg); }
+@media (prefers-reduced-motion: reduce) {
+  .tag-bar__add { transition: none; }
 }
 .tag-bar__add:disabled { cursor: not-allowed; opacity: 0.5; }
 :is(.tag-bar__link, .tag-bar__remove, .tag-bar__add, .tag-bar__input):focus-visible {
@@ -358,8 +381,17 @@ watch(tagEditWanted, () => {
 /* spec 043: 44 px targets and a 16 px input (no iOS zoom) on a phone */
 @media (max-width: 820px) {
   .tag-bar__link,
-  .tag-bar__remove,
-  .tag-bar__add { min-height: var(--tap); }
+  .tag-bar__remove { min-height: var(--tap); }
+  /* the adder keeps its small pill; its 44 px tap box is an invisible ::before */
+  .tag-bar__add::before {
+    content: '';
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: max(100%, var(--tap, 44px));
+    height: max(100%, var(--tap, 44px));
+    transform: translate(-50%, -50%);
+  }
   .tag-bar__remove { min-width: var(--tap); padding: 0; }
   .tag-bar__link { display: inline-flex; align-items: center; }
   .tag-bar__input { min-height: var(--tap); font-size: 1rem; }

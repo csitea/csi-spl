@@ -1455,6 +1455,17 @@ form.composer.omnibox--called .omnibox-field { animation: omnibox-called-field 1
   .topic-heading__title {
     border: none;
   }
+  /* SPL-7320 (owner HUM-10, t1 2c9c1224: "the title and the text should not
+     take more than 25% of the screen"): the title is cut at 3 lines on a
+     phone; a tap on it shows it whole (.is-whole), its title attribute
+     always holds it all */
+  .topic-heading__title:not(.is-whole) {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
+    overflow: hidden;
+  }
 }
 .msg.selected { border-radius: var(--radius); }
 /* CLE-77812 (owner, topic b005eb90 + a3c2cf08): the SELECTED sidebar row (a

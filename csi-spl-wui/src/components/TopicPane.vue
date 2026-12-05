@@ -19,8 +19,9 @@
       <!-- SPL-989: on a phone the chevron is Back (level 3 -> 2); the X hides -->
       <MobileBack />
       <!-- SPL-1133: the X at the chosen corner (Mac = here, the default) -->
+      <!-- SPL-7320: on a phone the title is cut at 3 lines; a tap shows it whole, a second cuts it again (main.css) -->
       <UiCloseButton side="start" class="icon-btn topic-close" data-test="topic-pane-close" @click="topic.close()" />
-      <strong class="topic-heading__title" :class="{ 'is-archived': archivedAt }" data-test="topic-heading" data-selected="true" aria-current="true" :title="heading"><span v-if="titleText" class="topic-heading__label">{{ t('topic.list_title', { text: '' }) }}</span><span class="topic-heading__text">{{ titleText || t('topic.title') }}</span></strong>
+      <strong class="topic-heading__title" :class="{ 'is-archived': archivedAt, 'is-whole': titleWhole }" data-test="topic-heading" data-selected="true" aria-current="true" :title="heading" @click="titleWhole = !titleWhole"><span v-if="titleText" class="topic-heading__label">{{ t('topic.list_title', { text: '' }) }}</span><span class="topic-heading__text">{{ titleText || t('topic.title') }}</span></strong>
       <ArchivedBadge v-if="archivedAt" :at="archivedAt" :show-when="true" :task-id="topic.parentTaskId || ''" @unarchived="archivedAt = ''" />
       <!-- spec 179 B6: "Agents paused by <who>"; a one-tap Resume for a viewer who may -->
       <LazyPausedBadge v-if="topic.parentTaskId && paused" header :task-id="topic.parentTaskId" :card="openingCard" />
@@ -168,6 +169,9 @@ const titleText = computed(() => {
   return plainText(subject)
 })
 const heading = computed(() => (titleText.value ? t('topic.list_title', { text: titleText.value }) : t('topic.title')))
+/* SPL-7320: the phone's 3-line title shown whole after a tap; cut again for the next topic */
+const titleWhole = ref(false)
+watch(() => topic.parentTaskId, () => { titleWhole.value = false })
 
 /*
  * SPL-1024: a reply of a channel topic may be moved to another topic (drag

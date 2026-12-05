@@ -1,0 +1,212 @@
+// SPL-7320 (owner HUM-10, t1 2c9c1224 "mobile view", msgs e2a819c3,
+// bb5adf55, 24f7aff9): on a phone the open topic's header is compact. "The
+// title should be on top. The pause agent should be just the pause button,
+// no text there. The text needs to be below the title, and the title and
+// the text should not take more than 25% of the screen." The tag adder is
+// "just a simple plus and a T, and not an English word, and a little bit
+// smaller", "the same color and format as the" new-topic (+) button. Real
+// browser, mock tenant, a #lobby topic of HUM-1's with a long opening (the
+// title is its first 100 characters: 3 lines at 390 px, 4 at 360):
+//
+//   phone 390x844, 360x780  the header is at most 25% of the viewport height
+//                   (its own height: the app's top bars above it are 119 px,
+//                   so its bottom cannot be); the title is row 1 (row 2 and
+//                   the tags under it) and at most 3 lines; where it is cut
+//                   (always at 360) a tap shows it whole, a second cuts it;
+//                   the Pause button shows no text
+//                   (its name stays "Pause agents"); the tag adder reads "T"
+//                   and keeps "Add tag" as its name; no sideways scroll
+//   desktop 1440    the title whole, Pause agents with its text (unchanged);
+//                   in a channel (/channel/lobby, where the + shows) the tag
+//                   adder has the new-topic (+) button's fill, text colour,
+//                   shadow and round ends, and is less tall than it
+//
+//   BASE_URL=<generated bundle> node tests/e2e/phone-topic-head-compact.test.mjs
+//   SHOT_DIR=<dir> also writes phone-topic-head-compact-<width>.png
+import { createRequire } from 'node:module'
+import { pathToFileURL } from 'node:url'
+import { join } from 'node:path'
+import { startServer } from './lib/server.mjs'
+import { CHROME_LAUNCH_ARGS } from './lib/viewport.mjs'
+
+const LONG = 'c7c7c7c7-c7c7-4c7c-8c7c-c7c7c7c7c7c7'
+const LONG_CARD = 'd7d7d7d7-d7d7-4d7d-8d7d-d7d7d7d7d7d7'
+const TITLE = 'The topic mobile view has to be rearranged: the title goes on top, the pause agents control is just the pause button with no text, the controls sit under the title, and the title with its controls takes at most a quarter of the screen height on a phone'
+const CLAIMS = { hum: 'HUM-1', email: 'member@example.com', name: 'FirstName LastName', t: 't1' }
+const PANE = '[data-test=topic-section]'
+const NAV = Number(process.env.NAV_TIMEOUT ?? 90000)
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+
+const results = []
+function check(name, pass, ev) {
+  results.push({ name, ok: Boolean(pass) })
+  console.log(`  ${pass ? 'OK  ' : 'FAIL'} ${name}${pass || ev === undefined ? '' : ' ' + JSON.stringify(ev)}`)
+}
+
+async function launch() {
+  const require = createRequire(import.meta.url)
+  const href = pathToFileURL(require.resolve('puppeteer-core')).href
+  const mod = await import(href)
+  const puppeteer = mod.default ?? mod
+  return puppeteer.launch({
+    executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome',
+    headless: true,
+    defaultViewport: null,
+    args: CHROME_LAUNCH_ARGS,
+  })
+}
+
+async function until(p, fn, ms = 8000, arg) {
+  const t0 = Date.now()
+  while (Date.now() - t0 < ms) {
+    if (await p.evaluate(fn, arg).catch(() => false)) return true
+    await sleep(150)
+  }
+  return false
+}
+
+/* the long-titled topic, signed in as its starter (so Pause is offered), open in the topic pane */
+async function openLong(browser, base, width, height, path = `/lobby?topic=${LONG}`) {
+  const p = await browser.newPage()
+  const phone = width < 821
+  await p.setViewport({ width, height, isMobile: phone, hasTouch: phone, deviceScaleFactor: 1 })
+  const row = { msg_id: LONG_CARD, task_id: LONG, ts: '2026-12-05T09:00:00Z', from: 'HUM-1', from_box: 'box-wui', to: '@channel', kind: 'note', body: TITLE, channel: 'lobby', is_parent: 1 }
+  await p.evaluateOnNewDocument((claims, extra) => {
+    window.__errs = []
+    window.addEventListener('error', (e) => window.__errs.push(String(e.message || '')))
+    try {
+      localStorage.setItem('spool.mock.session', JSON.stringify(claims))
+      for (const k of ['spool.mock.archive_policy', 'spool.mock.role', 'spool.mock.paused-topics', 'spool.mock.pause-fault']) localStorage.removeItem(k)
+      localStorage.setItem('spool.mock.extra-messages', extra)
+    } catch { /* about:blank */ }
+  }, CLAIMS, JSON.stringify([row]))
+  await p.goto(`${base}/`, { waitUntil: 'load', timeout: NAV })
+  await p.waitForSelector('[data-testid=sidebar-rail]', { timeout: NAV })
+  await p.evaluate(async (to) => {
+    await document.querySelector('#__nuxt').__vue_app__.config.globalProperties.$router.push(to)
+  }, path)
+  await p.waitForSelector(`${PANE} [data-test=topic-head-row2]`, { timeout: 15000 })
+  await until(p, (t) => (document.querySelector('[data-test=topic-section] [data-test=topic-heading] .topic-heading__text')?.textContent || '').startsWith(t), 15000, TITLE.slice(0, 60))
+  await until(p, (pause) => Boolean((!pause || document.querySelector('[data-test=topic-section] [data-testid=topic-pause-btn]'))
+    && document.querySelector('[data-test=topic-section] [data-testid=topic-tag-add-btn]')?.getAttribute('aria-label') === 'Add tag'
+    && document.querySelector('[data-test=topic-section] [data-testid=card-clip-control]')), 15000, !path.startsWith('/channel/'))
+  await sleep(300)
+  return p
+}
+
+/* page-side: the header's parts, their boxes and the facts the checks read */
+const read = () => {
+  const R = (el) => {
+    if (!el) return null
+    const r = el.getBoundingClientRect()
+    return { l: r.left, t: r.top, r: r.right, b: r.bottom, w: r.width, h: r.height }
+  }
+  const pane = document.querySelector('[data-test=topic-section]')
+  const head = pane.querySelector(':scope > header')
+  const title = head.querySelector('[data-test=topic-heading]')
+  const btn = head.querySelector('[data-testid=topic-pause-btn]')
+  const add = head.querySelector('[data-testid=topic-tag-add-btn]')
+  const ts = getComputedStyle(title)
+  const visibleText = (el) => (el ? el.innerText.replace(/\s+/g, ' ').trim() : '')
+  const cs = (el) => {
+    const s = getComputedStyle(el)
+    return { bg: s.backgroundColor, color: s.color, shadow: s.boxShadow, radius: s.borderRadius, border: s.borderTopStyle }
+  }
+  return {
+    vh: window.innerHeight,
+    head: R(head),
+    title: R(title),
+    titleCut: title.scrollHeight > title.clientHeight + 1,
+    titleLines: Math.round((title.clientHeight - parseFloat(ts.paddingTop) - parseFloat(ts.paddingBottom)) / parseFloat(ts.lineHeight)),
+    row2: R(head.querySelector('[data-test=topic-head-row2]')),
+    tags: R(head.querySelector('[data-test=topic-head-tags]')),
+    pause: R(btn),
+    pauseText: visibleText(btn),
+    pauseName: btn ? btn.getAttribute('aria-label') || '' : '',
+    add: R(add),
+    addText: visibleText(add),
+    addName: add ? add.getAttribute('aria-label') || '' : '',
+    addStyle: add ? cs(add) : null,
+    scroll: document.documentElement.scrollWidth <= window.innerWidth + 1,
+  }
+}
+
+async function shot(p, width) {
+  if (!process.env.SHOT_DIR) return
+  const path = join(process.env.SHOT_DIR, `phone-topic-head-compact-${width}.png`)
+  await p.screenshot({ path })
+  console.log(`SHOT ${path}`)
+}
+
+async function phone(browser, base, width, height) {
+  const tag = `phone ${width}x${height}`
+  const p = await openLong(browser, base, width, height)
+  const s = await p.evaluate(read)
+  console.log(`MEASURE ${tag} head=${JSON.stringify(s.head)} title=${JSON.stringify(s.title)} lines=${s.titleLines} pause=${JSON.stringify(s.pause)} add=${JSON.stringify(s.add)}`)
+  await shot(p, width)
+  check(`${tag}: the header is at most 25% of the screen height`, s.head && s.head.h <= 0.25 * s.vh + 0.5, { head: s.head, limit: 0.25 * s.vh })
+  check(`${tag}: the title is on top: row 2 and the tags are under it`, s.row2.t >= s.title.b - 1 && (!s.tags || s.tags.t >= s.row2.b - 1), { title: s.title, row2: s.row2, tags: s.tags })
+  check(`${tag}: the title takes the row (>= 70% of the screen width)`, s.title.w >= 0.7 * width, s.title)
+  /* 100 characters run to 4 lines at 360 (3 or 4 at 390, by the Pause icon's room): cut there */
+  const cuts = s.titleCut
+  check(`${tag}: the title is at most 3 lines${width < 390 ? ', cut' : ''}`, s.titleLines <= 3 && (width >= 390 || cuts), { cut: s.titleCut, lines: s.titleLines })
+  check(`${tag}: the Pause button shows no text, its name stays "Pause agents"`, s.pause && s.pauseText === '' && s.pauseName === 'Pause agents', { text: s.pauseText, name: s.pauseName })
+  check(`${tag}: the Pause button sits on the title's row`, s.pause && s.pause.t < s.title.b && s.pause.b > s.title.t, { pause: s.pause, title: s.title })
+  check(`${tag}: the tag adder reads "T", its name stays "Add tag"`, s.addText === 'T' && s.addName === 'Add tag', { text: s.addText, name: s.addName })
+  check(`${tag}: no sideways scroll`, s.scroll)
+  if (cuts) {
+    await p.tap(`${PANE} [data-test=topic-heading] .topic-heading__text`)
+    await sleep(300)
+    const open = await p.evaluate(read)
+    check(`${tag}: a tap on the title shows it whole`, !open.titleCut && open.titleLines > 3, { cut: open.titleCut, lines: open.titleLines })
+    await p.tap(`${PANE} [data-test=topic-heading] .topic-heading__text`)
+    await sleep(300)
+    const again = await p.evaluate(read)
+    check(`${tag}: a second tap cuts it at 3 lines again`, again.titleCut && again.titleLines === 3, { cut: again.titleCut, lines: again.titleLines })
+  }
+  const errs = await p.evaluate(() => window.__errs || [])
+  check(`${tag}: no window error`, errs.length === 0, errs)
+  await p.close()
+}
+
+async function desktop(browser, base) {
+  const tag = 'desktop 1440'
+  const p = await openLong(browser, base, 1440, 900)
+  const s = await p.evaluate(read)
+  await shot(p, 1440)
+  check(`${tag}: the title is shown whole`, !s.titleCut, { lines: s.titleLines })
+  check(`${tag}: Pause agents keeps its text`, s.pauseText === 'Pause agents', s.pauseText)
+  check(`${tag}: the tag adder reads "T", its name stays "Add tag"`, s.addText === 'T' && s.addName === 'Add tag', { text: s.addText, name: s.addName })
+  await p.close()
+  const c = await openLong(browser, base, 1440, 900, `/channel/lobby?topic=${LONG}`)
+  const cs = await c.evaluate(read)
+  const plus = await c.evaluate(() => {
+    const e = document.querySelector('[data-test=feed-header-new-topic]')
+    if (!e) return null
+    const s = getComputedStyle(e)
+    return { bg: s.backgroundColor, color: s.color, shadow: s.boxShadow, radius: s.borderRadius, border: s.borderTopStyle, h: e.getBoundingClientRect().height }
+  })
+  const a = cs.addStyle
+  check(`${tag}: the tag adder has the new-topic button's fill, text colour and shadow`, plus && a && a.bg === plus.bg && a.color === plus.color && a.shadow === plus.shadow, { add: a, plus })
+  check(`${tag}: the tag adder has round ends and no border, as the new-topic button`, a && parseFloat(a.radius) >= cs.add.h / 2 && a.border === 'none', { add: a, h: cs.add?.h })
+  check(`${tag}: the tag adder is less tall than the new-topic button`, plus && cs.add && cs.add.h < plus.h, { add: cs.add?.h, plus: plus?.h })
+  await c.close()
+}
+
+const server = await startServer()
+const browser = await launch()
+let code = 0
+try {
+  await phone(browser, server.base, 390, 844)
+  await phone(browser, server.base, 360, 780)
+  await desktop(browser, server.base)
+} catch (e) {
+  console.error(e)
+  code = 1
+} finally {
+  await browser.close()
+  await server.stop()
+}
+const failed = results.filter((r) => !r.ok)
+console.log(`\nphone-topic-head-compact: ${results.length - failed.length}/${results.length} passed`)
+if (failed.length || code) process.exit(1)

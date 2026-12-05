@@ -19,8 +19,9 @@
       <!-- SPL-989: on a phone the chevron is Back (level 3 -> 2); the X hides -->
       <MobileBack />
       <!-- SPL-1133: the X at the chosen corner (Mac = here, the default) -->
+      <!-- SPL-7320: on a phone the title is cut at 3 lines; a tap shows it whole, a second cuts it again (main.css) -->
       <UiCloseButton side="start" class="icon-btn topic-close" data-test="live-topic-close" @click="close()" />
-      <strong class="topic-heading__title" :class="{ 'is-archived': pane.archivedAt }" data-test="topic-heading" data-selected="true" aria-current="true" :title="heading"><span v-if="titleText" class="topic-heading__label">{{ t('topic.list_title', { text: '' }) }}</span><span class="topic-heading__text">{{ titleText || t('topic.title') }}</span></strong>
+      <strong class="topic-heading__title" :class="{ 'is-archived': pane.archivedAt, 'is-whole': titleWhole }" data-test="topic-heading" data-selected="true" aria-current="true" :title="heading" @click="titleWhole = !titleWhole"><span v-if="titleText" class="topic-heading__label">{{ t('topic.list_title', { text: '' }) }}</span><span class="topic-heading__text">{{ titleText || t('topic.title') }}</span></strong>
       <ArchivedBadge v-if="pane.archivedAt" :at="pane.archivedAt" :show-when="true" :task-id="pane.taskId || ''" @unarchived="pane.archivedAt = ''" />
       <!-- spec 179 B6: "Agents paused by <who>"; a one-tap Resume for a viewer who may -->
       <LazyPausedBadge v-if="pane.taskId && paused" header :task-id="pane.taskId" :card="openingCard" />
@@ -177,6 +178,9 @@ const tagRow = computed(() => Boolean(pane.taskId) && (tagsEditable.value || (ta
 /* The open topic's own title, selected at the top of this pane. */
 const titleText = computed(() => plainText(topicTitleFromRows(pane.messages, messageRooted.value ? topic.rootMsg : null)))
 const heading = computed(() => (titleText.value ? t('topic.list_title', { text: titleText.value }) : t('topic.title')))
+/* SPL-7320: the phone's 3-line title shown whole after a tap; cut again for the next topic */
+const titleWhole = ref(false)
+watch(() => pane.taskId, () => { titleWhole.value = false })
 
 /*
  * an edit landed. Which stores hold this row depends on the

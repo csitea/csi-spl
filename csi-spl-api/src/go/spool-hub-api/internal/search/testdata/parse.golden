@@ -69,9 +69,9 @@ error: bad query at 0 ("box:bad_box"): box: must be a box id
 ## channel:tasks
 {"Raw":"channel:tasks","Root":{"Kind":0,"Kids":null,"Term":{"Op":"in","Value":"tasks","Phrase":false,"Prefix":false,"Pos":0,"Raw":"channel:tasks","Enum":"","ID":"","Box":"","Channel":"tasks","DM":false,"FileStreams":false,"Contacts":false,"From":"0001-01-01T00:00:00Z","Until":"0001-01-01T00:00:00Z","Size":0,"Types":null,"Lexemes":null}},"Types":["message","topic","file"],"Explicit":false,"Warnings":null,"Positive":null,"Relay":false}
 ## in:#Bad_Chan
-error: bad query at 0 ("in:#Bad_Chan"): in: must be a channel (#name), dm, file-streams or contacts
+error: bad query at 0 ("in:#Bad_Chan"): in: must be a channel (#name), dm, archive, file-streams or contacts
 ## in:#
-error: bad query at 0 ("in:#"): in: must be a channel (#name), dm, file-streams or contacts
+error: bad query at 0 ("in:#"): in: must be a channel (#name), dm, archive, file-streams or contacts
 ## is:task
 {"Raw":"is:task","Root":{"Kind":0,"Kids":null,"Term":{"Op":"is","Value":"task","Phrase":false,"Prefix":false,"Pos":0,"Raw":"is:task","Enum":"task","ID":"","Box":"","Channel":"","DM":false,"FileStreams":false,"Contacts":false,"From":"0001-01-01T00:00:00Z","Until":"0001-01-01T00:00:00Z","Size":0,"Types":null,"Lexemes":null}},"Types":["message"],"Explicit":false,"Warnings":null,"Positive":null,"Relay":false}
 ## is:TASK
@@ -240,6 +240,28 @@ error: bad query at 0 ("in:contacts"): in:contacts does not apply to any type th
 error: bad query at 13 ("in:contacts"): in:contacts does not apply to type:message
 ## -in:contacts x
 error: bad query at 1 ("in:contacts"): in:contacts cannot be negated
+## in:archive token
+{"Raw":"in:archive token","Root":{"Kind":0,"Kids":null,"Term":{"Op":"","Value":"token","Phrase":false,"Prefix":true,"Pos":11,"Raw":"token","Enum":"","ID":"","Box":"","Channel":"","DM":false,"FileStreams":false,"Contacts":false,"From":"0001-01-01T00:00:00Z","Until":"0001-01-01T00:00:00Z","Size":0,"Types":null,"Lexemes":["token"]}},"Types":["message","topic","file"],"Explicit":false,"Warnings":null,"Positive":[{"Op":"","Value":"token","Phrase":false,"Prefix":true,"Pos":11,"Raw":"token","Enum":"","ID":"","Box":"","Channel":"","DM":false,"FileStreams":false,"Contacts":false,"From":"0001-01-01T00:00:00Z","Until":"0001-01-01T00:00:00Z","Size":0,"Types":null,"Lexemes":["token"]}],"Relay":false,"Archive":true}
+## in:ARCHIVE x
+{"Raw":"in:ARCHIVE x","Root":{"Kind":0,"Kids":null,"Term":{"Op":"","Value":"x","Phrase":false,"Prefix":true,"Pos":11,"Raw":"x","Enum":"","ID":"","Box":"","Channel":"","DM":false,"FileStreams":false,"Contacts":false,"From":"0001-01-01T00:00:00Z","Until":"0001-01-01T00:00:00Z","Size":0,"Types":null,"Lexemes":["x"]}},"Types":["message","topic","file"],"Explicit":false,"Warnings":null,"Positive":[{"Op":"","Value":"x","Phrase":false,"Prefix":true,"Pos":11,"Raw":"x","Enum":"","ID":"","Box":"","Channel":"","DM":false,"FileStreams":false,"Contacts":false,"From":"0001-01-01T00:00:00Z","Until":"0001-01-01T00:00:00Z","Size":0,"Types":null,"Lexemes":["x"]}],"Relay":false,"Archive":true}
+## in:#archive x
+{"Raw":"in:#archive x","Root":{"Kind":1,"Kids":[{"Kind":0,"Kids":null,"Term":{"Op":"in","Value":"#archive","Phrase":false,"Prefix":false,"Pos":0,"Raw":"in:#archive","Enum":"","ID":"","Box":"","Channel":"archive","DM":false,"FileStreams":false,"Contacts":false,"From":"0001-01-01T00:00:00Z","Until":"0001-01-01T00:00:00Z","Size":0,"Types":null,"Lexemes":null}},{"Kind":0,"Kids":null,"Term":{"Op":"","Value":"x","Phrase":false,"Prefix":true,"Pos":12,"Raw":"x","Enum":"","ID":"","Box":"","Channel":"","DM":false,"FileStreams":false,"Contacts":false,"From":"0001-01-01T00:00:00Z","Until":"0001-01-01T00:00:00Z","Size":0,"Types":null,"Lexemes":["x"]}}],"Term":null},"Types":["message","topic","file"],"Explicit":false,"Warnings":null,"Positive":[{"Op":"","Value":"x","Phrase":false,"Prefix":true,"Pos":12,"Raw":"x","Enum":"","ID":"","Box":"","Channel":"","DM":false,"FileStreams":false,"Contacts":false,"From":"0001-01-01T00:00:00Z","Until":"0001-01-01T00:00:00Z","Size":0,"Types":null,"Lexemes":["x"]}],"Relay":false}
+## in:archive in:#lobby x
+{"Raw":"in:archive in:#lobby x","Root":{"Kind":1,"Kids":[{"Kind":0,"Kids":null,"Term":{"Op":"in","Value":"#lobby","Phrase":false,"Prefix":false,"Pos":11,"Raw":"in:#lobby","Enum":"","ID":"","Box":"","Channel":"lobby","DM":false,"FileStreams":false,"Contacts":false,"From":"0001-01-01T00:00:00Z","Until":"0001-01-01T00:00:00Z","Size":0,"Types":null,"Lexemes":null}},{"Kind":0,"Kids":null,"Term":{"Op":"","Value":"x","Phrase":false,"Prefix":true,"Pos":21,"Raw":"x","Enum":"","ID":"","Box":"","Channel":"","DM":false,"FileStreams":false,"Contacts":false,"From":"0001-01-01T00:00:00Z","Until":"0001-01-01T00:00:00Z","Size":0,"Types":null,"Lexemes":["x"]}}],"Term":null},"Types":["message","topic","file"],"Explicit":false,"Warnings":null,"Positive":[{"Op":"","Value":"x","Phrase":false,"Prefix":true,"Pos":21,"Raw":"x","Enum":"","ID":"","Box":"","Channel":"","DM":false,"FileStreams":false,"Contacts":false,"From":"0001-01-01T00:00:00Z","Until":"0001-01-01T00:00:00Z","Size":0,"Types":null,"Lexemes":["x"]}],"Relay":false,"Archive":true}
+## in:archive type:topic x
+{"Raw":"in:archive type:topic x","Root":{"Kind":0,"Kids":null,"Term":{"Op":"","Value":"x","Phrase":false,"Prefix":true,"Pos":22,"Raw":"x","Enum":"","ID":"","Box":"","Channel":"","DM":false,"FileStreams":false,"Contacts":false,"From":"0001-01-01T00:00:00Z","Until":"0001-01-01T00:00:00Z","Size":0,"Types":null,"Lexemes":["x"]}},"Types":["topic"],"Explicit":true,"Warnings":null,"Positive":[{"Op":"","Value":"x","Phrase":false,"Prefix":true,"Pos":22,"Raw":"x","Enum":"","ID":"","Box":"","Channel":"","DM":false,"FileStreams":false,"Contacts":false,"From":"0001-01-01T00:00:00Z","Until":"0001-01-01T00:00:00Z","Size":0,"Types":null,"Lexemes":["x"]}],"Relay":false,"Archive":true}
+## in:archive
+{"Raw":"in:archive","Root":null,"Types":["message","topic","file"],"Explicit":false,"Warnings":null,"Positive":null,"Relay":false,"Archive":true}
+## -in:archive x
+error: bad query at 1 ("in:archive"): in:archive cannot be negated
+## x OR in:archive
+error: bad query at 5 ("in:archive"): in:archive must be a top-level term (not inside OR or parentheses)
+## (in:archive x)
+{"Raw":"(in:archive x)","Root":{"Kind":0,"Kids":null,"Term":{"Op":"","Value":"x","Phrase":false,"Prefix":false,"Pos":12,"Raw":"x","Enum":"","ID":"","Box":"","Channel":"","DM":false,"FileStreams":false,"Contacts":false,"From":"0001-01-01T00:00:00Z","Until":"0001-01-01T00:00:00Z","Size":0,"Types":null,"Lexemes":["x"]}},"Types":["message","topic","file"],"Explicit":false,"Warnings":null,"Positive":[{"Op":"","Value":"x","Phrase":false,"Prefix":false,"Pos":12,"Raw":"x","Enum":"","ID":"","Box":"","Channel":"","DM":false,"FileStreams":false,"Contacts":false,"From":"0001-01-01T00:00:00Z","Until":"0001-01-01T00:00:00Z","Size":0,"Types":null,"Lexemes":["x"]}],"Relay":false,"Archive":true}
+## in:archive type:user
+error: bad query at 0 ("in:archive"): in:archive does not apply to type:user
+## in:archive in:contacts
+error: bad query at 0 ("in:archive"): in:archive does not apply to any type the rest of the query searches
 ## from:
 error: bad query at 0 ("from:"): from: needs a value
 ## title:""

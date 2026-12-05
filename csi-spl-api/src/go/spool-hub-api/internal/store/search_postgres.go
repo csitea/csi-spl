@@ -210,6 +210,18 @@ func (c *sqlc) msgLeaf(t *search.Term) (string, bool) {
 	return "", false
 }
 
+// archivedScopeSQL is the archive filter of a search on alias a: without
+// in:archive archivedHideSQL (archived topics never searched, specs/041);
+// with it the same test turned round, so ONLY rows archivedHideSQL drops
+// are searched (SPL-7280). One predicate, so the two can never disagree.
+func archivedScopeSQL(a, tenant, lobby string, archived bool) string {
+	hide := archivedHideSQL(a, tenant, lobby)
+	if !archived {
+		return hide
+	}
+	return " AND " + strings.TrimPrefix(hide, " AND NOT ")
+}
+
 // relaySQL is search.Relay on the message columns of prefix ("m." or ""):
 // a direct message whose two ends are agents. Constants only, no user text.
 func relaySQL(p string) string {
@@ -452,7 +464,7 @@ func searchMessagesSQL(tenant string, q SearchQuery, sig bool, ids []string) (st
 		priv = `((m.channel IS NULL AND (m.from_id = ` + v + ` OR m.to_id = ` + v + `))
 			OR m.channel = ANY(` + pub + `::text[]) OR m.channel = ANY(` + mine + `::text[]))`
 	}
-	where := "(" + c.sigAll("m", q.Q.Root, c.cond(q.Q.Root, c.messageLeaf), search.OpText) + ")" + archivedHideSQL("m", t, c.arg(q.Lobby)) +
+	where := "(" + c.sigAll("m", q.Q.Root, c.cond(q.Q.Root, c.messageLeaf), search.OpText) + ")" + archivedScopeSQL("m", t, c.arg(q.Lobby), q.Archived) +
 		relayHideSQL(q, "m.")
 	if ids != nil {
 		where += " AND m.msg_id = ANY(" + c.arg(ids) + "::uuid[])"
@@ -496,7 +508,7 @@ func (s *Postgres) SearchFiles(ctx context.Context, tenant string, q SearchQuery
 		priv = `((m.channel IS NULL AND (m.from_id = ` + v + ` OR m.to_id = ` + v + `))
 			OR m.channel = ANY(` + pub + `::text[]) OR m.channel = ANY(` + mine + `::text[]))`
 	}
-	where := "(" + c.cond(q.Q.Root, c.fileLeaf) + ")" + archivedHideSQL("m", t, c.arg(q.Lobby)) + relayHideSQL(q, "m.")
+	where := "(" + c.cond(q.Q.Root, c.fileLeaf) + ")" + archivedScopeSQL("m", t, c.arg(q.Lobby), q.Archived) + relayHideSQL(q, "m.")
 	page := ""
 	if !q.AfterAt.IsZero() {
 		at, id := c.arg(q.AfterAt), c.arg(q.AfterID)
@@ -571,7 +583,7 @@ func searchTopicsSQL(tenant string, q SearchQuery, sig bool, ids []string) (stri
 		door = " AND ((channel IS NULL AND (from_id = " + v + " OR to_id = " + v + "))" +
 			" OR channel = ANY(" + pub + "::text[]) OR channel = ANY(" + mine + "::text[]))"
 	}
-	door += archivedHideSQL("messages", t, c.arg(q.Lobby)) // specs/041
+	door += archivedScopeSQL("messages", t, c.arg(q.Lobby), q.Archived) // specs/041
 	door += relayHideSQL(q, "")
 	door += c.topicCandidates(q.Q.Root, t, now, ids)
 	where := c.cond(q.Q.Root, c.topicLeaf)

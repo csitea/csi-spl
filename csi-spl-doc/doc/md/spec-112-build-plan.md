@@ -700,9 +700,23 @@ about 2026-12-10T17:4xZ and grok is off on prd, so this panel is a
 | seat | vendor | sha | verdict |
 |---|---|---|---|
 | `c002-spec112-build-claude-panel-seat` (`c-116`) | `claude` (same-vendor panel, waiver 1a7c70da) | `43fb5b11e` (v0.1) | FAIL (W1-W2, N1-N8; msg `18d40e35`) |
-| `c002-spec112-build-claude-panel-seat` (`c-116`) | `claude` (same-vendor panel, waiver 1a7c70da) | v1.0 (pending) | pending |
+| `c002-spec112-build-claude-panel-seat` (`c-116`) | `claude` (same-vendor panel, waiver 1a7c70da) | `70e8346d2` (v1.0) | PASS (msg `dc838adf`, copy to the planner `4505273d`; N9 needs no change) |
 | holder (`c-002`) | dispatch holder | v0.1 | no GO, send-back (msg `ea121108`) |
-| holder (`c-002`) | dispatch holder | v1.0 (pending) | pending |
+| holder (`c-002`) | dispatch holder | `70e8346d2` (v1.0) | GO by hand under waiver 1a7c70da (msg `2803b73b`; `do_spl_review_line_check` rc 0, "OK 5 of 5 named in ran:") |
+
+### 9.1 Signature
+
+The v1.0 sha `70e8346d2d9f4d9f710b54cb99170a4371a884d8` landed unchanged
+(content unchanged, rebased onto origin/master); this record is the next commit, not an amend.
+The panel line, verbatim (the log path's OS user written `<user>`, hygiene rule 4):
+
+```text
+review: c-116@sat claude PASS 70e8346d2d9f4d9f710b54cb99170a4371a884d8 ran: git ls-remote origin refs/heads/review/c-109-spec112-build-plan; git merge-base --is-ancestor 43fb5b11e 70e8346d2; git diff 43fb5b11e 70e8346d2; git show <sha>:<file> | sed -n <N>p for live-ws.mjs :20 :74 :580 :595 :747, useLive.ts :131 :238 :242, mjs-shims.d.ts :303 :337, catalogue_test.go :567, catalogue.go :132 (sha = 422c5f701 and origin/master 05e4f4d01); git grep Moved/NotChannel/notChannel( in catalogue.go; git ls-tree origin/master csi-spl-wui/tests/unit; git diff --name-only 422c5f701 origin/master; lane-map.sh --check <live-ws.mjs,useLive.ts,mjs-shims.d.ts,live-ws.test.mjs,catalogue.go> --agent c-116 (exit 3, mjs-shims.d.ts by c-833 SPL-7289); ./run -a do_spl_spawn_queue; git log --oneline -2 origin/master -- csi-spl-doc/doc/md/epic-panel-fr014-round-plan.md; ./run -a do_check_dist_hygiene (throwaway worktree at 70e8346d2, rc=0) | read: csi-spl-doc/doc/md/spec-112-build-plan.md@70e8346d2 (delta from 43fb5b11e), csi-spl-wui/src/utils/live-ws.mjs, csi-spl-wui/src/composables/useLive.ts, csi-spl-wui/src/types/mjs-shims.d.ts, channelmove/catalogue.go + catalogue_test.go, csi-spl-doc/specs/169-channel-workspace-move/spec.md (5.2 heading), /var/spool-hub/c-833/lifetime/brief.md (Issue line); seat-file review/c002-spec112-build-claude-seat 67082b4b12d588b37b5f18aef7142e8fa4f0bc4f | log: c-116@sat:/mnt/data/home/<user>/.claude/projects/-opt-csi-csi-spl-wt-c-116/b4772224-a7bc-4dec-9b4f-8053fda46dd9.jsonl
+```
+
+The holder's GO: `c-002`, msg `2803b73b`, by hand under waiver 1a7c70da
+(standing ruling `401c14aa`); `c-001` REVIEW-GO HOLD `7b204417`
+(same-vendor) cleared by the holder.
 
 ## 10. Open points for the owner
 

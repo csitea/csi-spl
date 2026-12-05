@@ -196,7 +196,7 @@ var Operators = []Operator{
 	{Name: OpFrom, Values: "id", Applies: msgTopicFile, Example: "from:CLE-07", Doc: "sender: agent, agent@box, HUM-n or box"},
 	{Name: OpTo, Values: "id", Applies: msgTopicFile, Example: "to:HUM-3", Doc: "recipient: agent, agent@box, HUM-n or box"},
 	{Name: OpBox, Values: "box", Applies: []Type{TypeMessage, TypeTopic, TypeFile, TypeRobot, TypeBox, TypeFileLine}, Example: "box:box-a", Doc: "sent from or to this box; a robot on it; the box itself; a file stream line of this box"},
-	{Name: OpIn, Aliases: []string{"channel"}, Values: "channel", Applies: []Type{TypeMessage, TypeTopic, TypeFile, TypeFileLine, TypeContact}, Example: "in:#lobby", Doc: "a channel (#name or name), dm for direct messages, file-streams for the box file stream lines (owner or admin; #file-streams is the channel of that name), or contacts for your own contacts (#contacts is the channel of that name)"},
+	{Name: OpIn, Aliases: []string{"channel"}, Values: "channel", Applies: []Type{TypeMessage, TypeTopic, TypeFile, TypeFileLine, TypeContact}, Example: "in:#lobby", Doc: "a channel (#name or name), dm for direct messages, archive for archived topics only (#archive is the channel of that name), file-streams for the box file stream lines (owner or admin; #file-streams is the channel of that name), or contacts for your own contacts (#contacts is the channel of that name)"},
 	{Name: OpIs, Values: "enum", Enum: map[string][]Type{
 		"task": {TypeMessage}, "note": {TypeMessage}, "result": {TypeMessage}, "reject": {TypeMessage},
 		"blocker": {TypeMessage}, "msg": {TypeMessage}, "relay": {TypeMessage},
@@ -260,11 +260,14 @@ type Term struct {
 	FileStreams bool
 	// Contacts: in:contacts (no '#'), the contact section only (spec 154 2.3)
 	Contacts bool
-	From     time.Time // before / after / on lower bound (zero = none)
-	Until    time.Time // exclusive upper bound (zero = none)
-	Size     int64     // larger / smaller; priority: the priority
-	Types    []Type    // type:
-	Lexemes  []string  // text / title: lowercase words (Words of Value)
+	// Archive: in:archive (no '#'), archived topics only (SPL-7280); the
+	// term picks the scope and leaves the tree (Query.Archive)
+	Archive bool      `json:",omitempty"`
+	From    time.Time // before / after / on lower bound (zero = none)
+	Until   time.Time // exclusive upper bound (zero = none)
+	Size    int64     // larger / smaller; priority: the priority
+	Types   []Type    // type:
+	Lexemes []string  // text / title: lowercase words (Words of Value)
 }
 
 // NodeKind is the AST node kind.
@@ -315,6 +318,10 @@ type Query struct {
 	// every other search leaves out (owner, t1 c9beaa77: relayed SPAWN
 	// REQUESTs filled his search). A positive is:relay, from:, to: or topic:.
 	Relay bool
+	// Archive: in:archive was a top-level term (SPL-7280). The message,
+	// topic and file sections then search ONLY archived topics, which every
+	// other search leaves out (specs/041 FR-TA-003); the term is not in Root.
+	Archive bool `json:",omitempty"`
 }
 
 // IssuesOnly reports a query that searches issues and nothing else:
@@ -680,13 +687,22 @@ func (q *Query) finish(root *Node) error {
 	if err != nil {
 		return err
 	}
+	arch, rest, err := splitArchiveTerm(rest)
+	if err != nil {
+		return err
+	}
 	q.Root = mk(And, rest)
-	cand := defaultTypes(q.Root)
+	scope := q.Root // the root plus in:archive, which narrows the sections
+	if arch != nil {
+		q.Archive = true
+		scope = mk(And, append(append([]*Node{}, rest...), &Node{Kind: Leaf, Term: arch}))
+	}
+	cand := defaultTypes(scope)
 	if typeTerm != nil {
 		q.Explicit = true
 		cand = typeSet(typeTerm.Types)
 	}
-	cand, fail := narrowTypes(q.Root, cand)
+	cand, fail := narrowTypes(scope, cand)
 	if fail != nil {
 		d := fail.Raw + " does not apply to any type the rest of the query searches"
 		if typeTerm != nil {
@@ -754,6 +770,31 @@ func splitTypeTerm(root *Node) (*Term, []*Node, error) {
 		return nil, nil, &Error{Pos: bad.Pos, Token: bad.Raw, Detail: "type: must be a top-level term (not negated, not inside OR or parentheses)"}
 	}
 	return typeTerm, rest, nil
+}
+
+// splitArchiveTerm takes the in:archive terms off the top-level conjuncts
+// (SPL-7280): it is a scope, as type: is, so one deeper (inside OR or
+// parentheses) is an error; channelValue already refuses a negated one.
+func splitArchiveTerm(top []*Node) (*Term, []*Node, error) {
+	var arch *Term
+	var rest []*Node
+	for _, n := range top {
+		if n != nil && n.Kind == Leaf && n.Term.Op == OpIn && n.Term.Archive {
+			arch = n.Term
+			continue
+		}
+		rest = append(rest, n)
+	}
+	var bad *Term
+	walk(mk(And, rest), func(n *Node) {
+		if bad == nil && n.Kind == Leaf && n.Term.Op == OpIn && n.Term.Archive {
+			bad = n.Term
+		}
+	})
+	if bad != nil {
+		return nil, nil, &Error{Pos: bad.Pos, Token: bad.Raw, Detail: "in:archive must be a top-level term (not inside OR or parentheses)"}
+	}
+	return arch, rest, nil
 }
 
 func typeSet(ts []Type) map[Type]bool {

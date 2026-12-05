@@ -46,6 +46,9 @@ var goldenQueries = []string{
 	"in:contacts token", "channel:contacts token", "in:#contacts token", "channel:#contacts token", "in:CONTACTS x",
 	"type:contact in:contacts x", "in:contacts from:CLE-07", "in:contacts in:#lobby", "in:contacts in:file-streams",
 	"type:message in:contacts", "-in:contacts x",
+	// in:archive (SPL-7280): a scope off the tree; #archive is the channel
+	"in:archive token", "in:ARCHIVE x", "in:#archive x", "in:archive in:#lobby x", "in:archive type:topic x",
+	"in:archive", "-in:archive x", "x OR in:archive", "(in:archive x)", "in:archive type:user", "in:archive in:contacts",
 	// empty values
 	"from:", `title:""`, "in: x",
 }

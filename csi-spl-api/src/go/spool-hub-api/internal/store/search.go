@@ -41,9 +41,13 @@ type SearchQuery struct {
 	ViewerChannels []string
 	// Lobby is the shared lobby task: archived topics are never searched
 	// (specs/041), and an archived lobby card hides itself, not the lobby.
-	Lobby  string
-	Limit  int
-	Budget time.Duration // Postgres statement_timeout; 0 = none
+	Lobby string
+	// Archived turns the archive filter round (SPL-7280, in:archive): ONLY
+	// archived topics are searched, under the same read door; false = the
+	// filter above, archived topics never searched.
+	Archived bool
+	Limit    int
+	Budget   time.Duration // Postgres statement_timeout; 0 = none
 
 	// ScanOnly is the search index kill switch (SPOOL_HUB_SEARCH_INDEX=off,
 	// spec 100 T006): the message section never calls
@@ -181,7 +185,7 @@ func (s *Memory) SearchMessages(_ context.Context, tenant string, q SearchQuery)
 	var out []SearchMsgRow
 	for i := len(live) - 1; i >= 0; i-- { // newest first
 		m := live[i]
-		if m.LoopID != "" || !q.readable(m) || q.hidesRelay(m) || s.archivedHiddenLocked(tenant, m, q.Lobby) {
+		if m.LoopID != "" || !q.readable(m) || q.hidesRelay(m) || s.archivedHiddenLocked(tenant, m, q.Lobby) != q.Archived {
 			continue
 		}
 		sm := searchMsg(m)
@@ -217,7 +221,7 @@ func (s *Memory) SearchFiles(_ context.Context, tenant string, q SearchQuery) ([
 	var out []SearchFileRow
 	for i := len(live) - 1; i >= 0; i-- {
 		m := live[i]
-		if m.LoopID != "" || !q.readable(m) || q.hidesRelay(m) || s.archivedHiddenLocked(tenant, m, q.Lobby) {
+		if m.LoopID != "" || !q.readable(m) || q.hidesRelay(m) || s.archivedHiddenLocked(tenant, m, q.Lobby) != q.Archived {
 			continue
 		}
 		sm := searchMsg(m)
@@ -250,7 +254,7 @@ func (s *Memory) SearchTopics(_ context.Context, tenant string, q SearchQuery) (
 	msgs := map[string][]search.Msg{}
 	var order []string
 	for _, m := range s.liveLocked(tenant, q.Now) { // oldest first
-		if m.LoopID != "" || !q.readable(m) || q.hidesRelay(m) || s.archivedHiddenLocked(tenant, m, q.Lobby) { // per message, before the aggregate; specs/041
+		if m.LoopID != "" || !q.readable(m) || q.hidesRelay(m) || s.archivedHiddenLocked(tenant, m, q.Lobby) != q.Archived { // per message, before the aggregate; specs/041
 			continue
 		}
 		r := byTask[m.TaskID]

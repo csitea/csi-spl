@@ -106,7 +106,7 @@ describe('retryWith / takeMsgId: Retry reuses the msg_id', () => {
 })
 
 describe('wiring (source)', () => {
-  const channel = src('src/stores/channel.ts')
+  const channel = (src('src/stores/channel.ts') + src('src/stores/channel-send.ts'))
   const topBar = src('src/components/TopBar.vue')
   const live = src('src/stores/live.ts')
 

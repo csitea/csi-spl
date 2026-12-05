@@ -10,7 +10,7 @@
  * response, page it, and resolve a row's target; plus the lde mock matcher.
  */
 
-import { SEARCH_OPERATORS, searchPath } from './search.mjs'
+import { SEARCH_OPERATORS, searchApiQuery, searchPath } from './search.mjs'
 import { parentSection, parentSectionHref } from './parent-section.mjs'
 import { mockCalendarSearchHits } from './calendar-mock.mjs'
 import { calToday } from './calendar-year.mjs'
@@ -446,7 +446,7 @@ export function mockSearch(messages, q, channels = [], archived = []) {
  * `{ status, token, detail, delayMs }` makes the mock search wait `delayMs`,
  * then fail as the hub would, so an e2e drives the real store and page path.
  */
-export async function mockSearchFault() {
+async function mockSearchFault() {
   let f = null
   try { f = JSON.parse(localStorage.getItem('spool.mock.search-fault') || 'null') } catch { f = null }
   if (!f || typeof f !== 'object') return
@@ -454,4 +454,36 @@ export async function mockSearchFault() {
   throw Object.assign(new Error(`spool ${f.status} ${f.token || 'search'}`), {
     status: Number(f.status) || 0, token: String(f.token || ''), detail: String(f.detail || ''),
   })
+}
+
+/** The mock tenant's search answer: its messages and channels (in:archive: its archived topics only, SPL-7280), its Qto documents (spec 100 section 14) and, for in:contacts, its contacts (spec 154 2.3). */
+async function mockSearchAnswer(mk, q) {
+  await mockSearchFault()
+  const res = mockSearch(mk.state.messages, q, mk.state.channels, mk.state.archived)
+  try {
+    const { mockSearchDocs } = await import('../components/workspace-docs/-doctree-mock')
+    const docs = mockSearchDocs(q)
+    if (docs.length) res.groups.docs = { results: docs, next: null }
+  } catch { /* no doctree mock here: no docs group */ }
+  if (/(^|\s)in:contacts(\s|$)/i.test(q)) {
+    const { mockContactHits } = await import('./contacts-client.mjs')
+    res.groups.contacts = { results: mockContactHits(q), next: null }
+  }
+  return res
+}
+
+/**
+ * The spool client's search (spool-client.mjs shellReads), moved here out of
+ * the initial JS (SPL-7333): this module loads on the first search anyway.
+ * `c` is the client's { mock, mk, live }.
+ */
+export async function clientSearch(c, { q = '', cursor = '', limit = 0, sort = '' } = {}) {
+  if (c.mock) return normalizeSearchResponse(await mockSearchAnswer(c.mk, q))
+  return normalizeSearchResponse(await c.live(`/v1/view/search?${searchApiQuery({ q, cursor, limit, sort })}`))
+}
+
+/** The spool client's searchOperators: the grammar's own list (mock), else the hub's (search-v1 §6). */
+export async function clientSearchOperators(c) {
+  if (c.mock) return SEARCH_OPERATORS
+  return normalizeOperators(await c.live('/v1/view/search/operators'))
 }

@@ -102,7 +102,7 @@ describe('stores/live.ts send() never loses a line silently (SPL-964)', () => {
   })
 
   it('channel.sendLive shares the same resend rule', () => {
-    const c = src('src/stores/channel.ts')
+    const c = (src('src/stores/channel.ts') + src('src/stores/channel-send.ts'))
     const live = c.slice(c.indexOf('async function sendLive'))
     assert.match(live.slice(0, live.indexOf('\n  }\n')), /sendWithResend\(\s*\(\)\s*=>\s*client\.send\(frame\)\s*\)/)
   })

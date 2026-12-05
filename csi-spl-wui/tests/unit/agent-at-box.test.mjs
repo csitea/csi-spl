@@ -103,7 +103,7 @@ describe('specs/058: the same id on two boxes is two agents (CLE-77932)', () => 
   })
 
   it('every live send path hands the box to the socket', () => {
-    const channel = src('src/stores/channel.ts')
+    const channel = (src('src/stores/channel.ts') + src('src/stores/channel-send.ts'))
     /* spec 117 FR-4: the /dm peer, or the DM topic's other end from /t/<id> */
     assert.match(channel, /const dmTo = peer\.value \|\| dmPeer \|\| ''/)
     assert.match(channel, /const \[peerId, peerBox\] = dmTo\.split\('@'\)/)

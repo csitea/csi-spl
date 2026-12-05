@@ -45,7 +45,7 @@ const LONG = new Map([
 // most WIDE_CAP. The list may only shrink: split a function's parameters into
 // the struct / object they belong to and delete its line; a NEW wide one fails.
 const WIDE = new Set([
-  'src/stores/channel.ts send',
+  'src/stores/channel-send.ts send',
 ])
 
 const NEST = new Set([

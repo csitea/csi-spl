@@ -67,7 +67,7 @@ describe('which conversation the Omnibox writes into (CLE-3433 / OA-38)', () => 
   })
 
   it('CONTROL: sendLive still mints a new task when there is no parent', () => {
-    assert.match(src('src/stores/channel.ts'), /task_id: parentTaskId \|\| newId\(\)/)
+    assert.match((src('src/stores/channel.ts') + src('src/stores/channel-send.ts')), /task_id: parentTaskId \|\| newId\(\)/)
   })
 
   it('an open right pane replies there; a closed pane on another tab does not', () => {

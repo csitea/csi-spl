@@ -108,7 +108,7 @@ describe('every store path pokes after the store succeeded (K1, K3)', () => {
   const wui = join(dirname(fileURLToPath(import.meta.url)), '../..')
   const src = (f) => readFileSync(join(wui, f), 'utf8')
   it('channel and DM sends: after the ack, the DM peer / dispatch target skipped', () => {
-    const s = src('src/stores/channel.ts')
+    const s = (src('src/stores/channel.ts') + src('src/stores/channel-send.ts'))
     assert.ok(s.lastIndexOf('mentionPoke.poke(') > s.indexOf('await sendWithResend(() => client.send(frame))'))
     assert.match(s, /addressee: asDm \? peerId : \(frame\.to \|\| ''\)/)
   })

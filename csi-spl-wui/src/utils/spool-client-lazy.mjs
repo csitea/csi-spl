@@ -1219,6 +1219,21 @@ function loopsPath(taskId, loopId = '') {
 
 const JSON_HEAD = { 'content-type': 'application/json' }
 
+/**
+ * PUT /v1/topics/{task_id}/priority (spec 150 3.3): 404 off the read door, 403
+ * not_allowed by the archive policy. Moved out of the initial JS (SPL-7333);
+ * the answer is noted for every badge (spool-client.mjs topicPriorities).
+ */
+async function setTopicPriority(ctx, taskId, priority) {
+  const id = String(taskId || '')
+  if (!id) throw Object.assign(new Error('task_id required'), { status: 400, token: 'bad_json' })
+  const out = ctx.mock
+    ? (await ctx.answers()).mockSetTopicPriority(ctx.state, id, priority)
+    : await ctx.live(`/v1/topics/${encodeURIComponent(id)}/priority`, { method: 'PUT', headers: JSON_HEAD, body: JSON.stringify({ priority }) })
+  ctx.notePriority(id, out && out.priority)
+  return out
+}
+
 /*
  * Spec 196 row T4 (SPL-6898): the workspace's topic tags (GET
  * /v1/view/topic-tags: the visible channel topics' counts, most used first)
@@ -2946,6 +2961,7 @@ export const lazySpoolMethods = {
   removeAttachment,
   archiveTopic: archiveTopicAndTell,
   setTopicPaused,
+  setTopicPriority,
   listTopicLoops,
   addTopicLoop,
   editTopicLoop,

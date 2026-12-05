@@ -50,7 +50,7 @@ describe('picture preview', () => {
 
   it('the mock send uploads too, so a mock card has a file_id', () => {
     /* 080 T006: the request is built once (an offline send is held and sent again) */
-    const s = read('src/stores/channel.ts')
+    const s = (read('src/stores/channel.ts') + read('src/stores/channel-send.ts'))
     assert.match(s, /files: await toFileRefs\(files\),\n      msg_id: takeMsgId\(text, newId\(\)\) \|\| undefined,\n    \}/)
     assert.match(s, /const body = await api\.sendMessage\(req\)\n    const row = body/)
   })

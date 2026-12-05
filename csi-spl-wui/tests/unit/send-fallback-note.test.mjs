@@ -44,7 +44,7 @@ describe('a reply to a retired agent seat', () => {
   })
 
   it('both send stores hand the ack to the note, and TopBar shows it as a status, not an error', () => {
-    assert.match(src('src/stores/channel.ts'), /sendNote\.value = sendFallbackNote\(ack\)/)
+    assert.match((src('src/stores/channel.ts') + src('src/stores/channel-send.ts')), /sendNote\.value = sendFallbackNote\(ack\)/)
     assert.match(src('src/stores/live.ts'), /sendNote = sendFallbackNote\(ack\)/)
     const bar = src('src/components/TopBar.vue')
     assert.match(bar, /data-test="omnibox-send-note"/)

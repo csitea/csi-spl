@@ -32,6 +32,8 @@ const LAZY_METHODS = [
   'resetTenantUserPassword',
   'auditClones',
   'setTopicPaused',
+  /* SPL-7333: a write, as setTopicPaused; topicPriorities keeps the read and the note */
+  'setTopicPriority',
   'memberActivity',
   'revokeTenantInvite',
   'patchTenantUser',
@@ -357,7 +359,7 @@ export function createSpoolClient({
   const hubFetch = stampedFetch(fetchFn)
   const live = liveReader({ conn, root, configError, hubFetch }, firstScreenMs, now)
   const api = sessionMethods({ tenant, mock, root, configError }, conn, live)
-  const prio = topicPriorities(mock, mk, live)
+  const prio = topicPriorities(mock, mk)
   const pause = topicPauses(mock, mk)
   const tags = topicTagTap()
   /* spec 179 B6: a list row and a topic read note their priority and their pause; spec 196 T6: their tags */
@@ -366,7 +368,7 @@ export function createSpoolClient({
     shellReads(mock, mk, live), selectMethods(mock, conn), fileMethods(root))
   api.bindIssuesMock = mk.bindIssuesMock
   /* SPL-2115: uploadFile / downloadFile (lazy half) read these; spec 179 B6: setTopicPaused notes its answer */
-  Object.assign(mk, { live, root, configError, conn, hubFetch, notePause: pause.note })
+  Object.assign(mk, { live, root, configError, conn, hubFetch, notePause: pause.note, notePriority: prio.note })
   installLazy(api, mk)
   if (mk.ready) gateMock(api, mk.ready)
   return api
@@ -748,9 +750,10 @@ function topicReads(mock, mk, conn, live, noteTopic) {
  * keeps the last value a topic read, a set or a live `topic_priority` frame
  * gave each topic, and tells its listeners (TopicPriorityChooser), so the
  * chooser needs no read of its own. The mock's frames reach the other tabs
- * of the browser (spool-client-mock.mjs mockOnTopicPriority).
+ * of the browser (spool-client-mock.mjs mockOnTopicPriority). The write,
+ * setTopicPriority, is in the lazy half (SPL-7333).
  */
-function topicPriorities(mock, mk, live) {
+function topicPriorities(mock, mk) {
   const known = new Map()
   const subs = new Set()
   let mockBound = false
@@ -775,20 +778,6 @@ function topicPriorities(mock, mk, live) {
           void mk.answers().then((m) => m.mockOnTopicPriority(note))
         }
         return () => { subs.delete(fn) }
-      },
-      /** PUT /v1/topics/{task_id}/priority (spec 150 3.3): 404 off the read door, 403 not_allowed by the archive policy. */
-      async setTopicPriority(taskId, priority) {
-        const id = String(taskId || '')
-        if (!id) throw Object.assign(new Error('task_id required'), { status: 400, token: 'bad_json' })
-        const out = mock
-          ? (await mk.answers()).mockSetTopicPriority(mk.state, id, priority)
-          : await live(`/v1/topics/${encodeURIComponent(id)}/priority`, {
-            method: 'PUT',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ priority }),
-          })
-        note(id, out && out.priority)
-        return out
       },
     },
   }
@@ -929,23 +918,6 @@ function feedReads(api, mock, mk) {
   }
 }
 
-/** The mock tenant's search answer: its messages and channels (in:archive: its archived topics only, SPL-7280), its Qto documents (spec 100 section 14) and, for in:contacts, its contacts (spec 154 2.3). */
-async function mockSearchAnswer(mk, q) {
-  const { mockSearch, mockSearchFault } = await import('./search-results.mjs')
-  await mockSearchFault()
-  const res = mockSearch(mk.state.messages, q, mk.state.channels, mk.state.archived)
-  try {
-    const { mockSearchDocs } = await import('../components/workspace-docs/-doctree-mock')
-    const docs = mockSearchDocs(q)
-    if (docs.length) res.groups.docs = { results: docs, next: null }
-  } catch { /* no doctree mock here: no docs group */ }
-  if (/(^|\s)in:contacts(\s|$)/i.test(q)) {
-    const { mockContactHits } = await import('./contacts-client.mjs')
-    res.groups.contacts = { results: mockContactHits(q), next: null }
-  }
-  return res
-}
-
 /** Channels, search and the roster: the shell's other first-screen reads. */
 function shellReads(mock, mk, live) {
   return {
@@ -967,24 +939,15 @@ function shellReads(mock, mk, live) {
     /**
      * 022 global search: `GET /v1/view/search?q=<raw>` (search-v1.md, the hub
      * parses the grammar). → normalizeSearchResponse. Mock: the lde matcher.
+     * The result half (search-results.mjs) loads on the first search, never
+     * on the first paint (027 budget), and the request rides it (SPL-7333).
      */
-    async search({ q = '', cursor = '', limit = 0, sort = '' } = {}) {
-      // The result half loads on the first search, never on the first paint (027 budget).
-      const { normalizeSearchResponse } = await import('./search-results.mjs')
-      if (mock) return normalizeSearchResponse(await mockSearchAnswer(mk, q))
-      // 027 budget: the search grammar (search.mjs + its mention autocomplete)
-      // rides the first search, not the initial chunk.
-      const { searchApiQuery } = await import('./search.mjs')
-      return normalizeSearchResponse(await live(`/v1/view/search?${searchApiQuery({ q, cursor, limit, sort })}`))
+    async search(opts = {}) {
+      return (await import('./search-results.mjs')).clientSearch({ mock, mk, live }, opts)
     },
-    /** search-v1 §6 grammar-as-data → the autocomplete catalogue. */
+    /** search-v1 §6 grammar-as-data → the autocomplete catalogue (search-results.mjs, SPL-7333). */
     async searchOperators() {
-      if (mock) {
-        const { SEARCH_OPERATORS } = await import('./search.mjs')
-        return SEARCH_OPERATORS
-      }
-      const { normalizeOperators } = await import('./search-results.mjs')
-      return normalizeOperators(await live('/v1/view/search/operators'))
+      return (await import('./search-results.mjs')).clientSearchOperators({ mock, live })
     },
     async listRoster() {
       // CLE-77794: the People/Agents sections read the per-member detail

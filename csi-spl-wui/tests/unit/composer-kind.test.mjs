@@ -20,12 +20,12 @@ describe('the composer has no kind control', () => {
     assert.equal(existsSync(join(WUI, 'src/utils/composer-kind.mjs')), false)
   })
   it('every send path posts a note', () => {
-    for (const p of ['src/stores/live.ts', 'src/stores/channel.ts', 'src/utils/spool-client.mjs']) {
+    for (const p of ['src/stores/live.ts', 'src/stores/channel.ts', 'src/stores/channel-send.ts', 'src/utils/spool-client.mjs']) {
       const src = read(p)
       assert.equal(src.includes('composerKind'), false, p)
     }
     assert.match(read('src/stores/live.ts'), /const kind = 'note'/)
-    assert.match(read('src/stores/channel.ts'), /kind: 'note'/)
+    assert.match((read('src/stores/channel.ts') + read('src/stores/channel-send.ts')), /kind: 'note'/)
   })
   it('the card badge is still the way to set a kind', () => {
     assert.match(read('src/components/MessageCard.vue'), /<KindBadge [^>]*:msg="msg"/)

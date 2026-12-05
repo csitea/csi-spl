@@ -110,7 +110,7 @@ describe('an empty send never reaches the hub', () => {
   })
 
   it('sendLive refuses it AFTER the mention is parsed, before the frame goes out', () => {
-    const s = src('src/stores/channel.ts')
+    const s = (src('src/stores/channel.ts') + src('src/stores/channel-send.ts'))
     const live = s.slice(s.indexOf('async function sendLive'))
     const guard = live.indexOf('isEmptySend(frame.body, frame.files)')
     assert.ok(guard > 0, 'no empty-send guard in sendLive')
@@ -147,7 +147,7 @@ describe('the send path cannot lose text silently any more', () => {
   })
 
   it('sendLive retries once on a dropped socket, keeping the optimistic row', () => {
-    const s = src('src/stores/channel.ts')
+    const s = (src('src/stores/channel.ts') + src('src/stores/channel-send.ts'))
     /* SPL-964: the one-resend rule lives in send-failure.mjs sendWithResend,
        shared with stores/live.ts; its behaviour is pinned in pane-send-lost.test.mjs */
     assert.match(s, /import \{[^}]*sendWithResend[^}]*\} from '~\/utils\/send-failure\.mjs'/)

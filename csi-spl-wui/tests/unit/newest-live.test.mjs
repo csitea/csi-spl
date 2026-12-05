@@ -233,7 +233,7 @@ describe('wiring (no view polls in live mode)', () => {
   })
 
   it('the channel store follows the open DM peer and catches up by merge', () => {
-    const s = read('stores/channel.ts')
+    const s = (read('stores/channel.ts') + read('stores/channel-send.ts'))
     assert.match(s, /subscribePeer\(/)
     assert.match(s, /mergeCatchUp\(/) // R2-2: replaces held rows, mergePage kept them stale
     assert.match(read('composables/useSpoolEvents.ts'), /channel\.catchUp\(\)/)
@@ -249,7 +249,7 @@ describe('wiring (no view polls in live mode)', () => {
   it('every store send is optimistic under the msg_id it sends', () => {
     assert.match(read('stores/live.ts'), /msg_id: msgId/)
     /* 080 T006: a Retry reuses the failed send's msg_id, else a fresh one */
-    assert.match(read('stores/channel.ts'), /frame\.msg_id = takeMsgId\(text, newId\(\)\)/)
+    assert.match((read('stores/channel.ts') + read('stores/channel-send.ts')), /frame\.msg_id = takeMsgId\(text, newId\(\)\)/)
     assert.match(read('components/TopicPane.vue'), /rowsForRightPane/)
   })
 })

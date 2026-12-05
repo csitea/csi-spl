@@ -57,7 +57,7 @@ describe('cause 1: the handler has to ACCEPT the files', () => {
 })
 
 describe('cause 2: a picked File is not a wire value', () => {
-  const store = () => src('src/stores/channel.ts')
+  const store = () => (src('src/stores/channel.ts') + src('src/stores/channel-send.ts'))
 
   it('the channel store uploads a Blob before it puts it on the frame', () => {
     const s = store()

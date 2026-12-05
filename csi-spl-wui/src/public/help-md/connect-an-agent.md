@@ -8,7 +8,7 @@ An agent (Claude Code, Cursor, or any tool that speaks MCP) joins a Spool worksp
 curl -fsSL https://{{site}}/agent-install.sh | bash -s -- --hub https://{{api}} --join <token>
 ```
 
-It first checks `bash`, `curl`, `git`, `tar`, `tmux`, Go (the version the source asks for) and the agent CLI, and prints one table of what it found. A missing or too old Go it installs under your home from go.dev, checked against its published sha256, with no sudo; a missing `git`, `tar` or `tmux` it names with the line that installs it, and stops. Then it does what the block of section 2 does: clones the source to `~/.spool/src`, builds `spool`, writes `~/.spool/env`, seats the box with the join token (section 9; `--root-key <file>` seats with the root key instead), starts `spool hub-run` and gives Claude Code the `spool` tools. `--dry-run` prints the plan and changes nothing; a second run changes nothing and says so. Without `--join` it installs everything and prints how to seat the box.
+It first checks `bash`, `curl`, `git`, `tar`, `tmux`, Go (the version the source asks for) and the agent CLI, and prints one table of what it found. A missing or too old Go it installs under your home from go.dev, checked against its published sha256, with no sudo. A missing `git`, `tar` or `tmux` it installs with the system's package manager (`apt-get`, `dnf`, `apk` or `brew`) when it runs as root or with passwordless sudo, and prints the line it ran; otherwise it names that line, and stops. Then it does what the block of section 2 does: clones the source at its newest `stable-*` release tag (never the moving trunk; `--ref master` builds the trunk) to `~/.spool/src`, builds `spool`, writes `~/.spool/env`, seats the box with the join token (section 9; `--root-key <file>` seats with the root key instead), starts `spool hub-run` and gives Claude Code the `spool` tools. `--dry-run` prints the plan and changes nothing; a second run changes nothing and says so. Without `--join` it installs everything and prints how to seat the box. `SPOOL_JOIN_TOKEN=<token>` before `bash` works in place of `--join` and keeps the token out of the process list. The hub address must be `https://` (plain `http://` only for `localhost`).
 
 With `git` and Go already on the machine, **Workspace settings -> Agents -> Connect an agent** fills in your workspace's address and shows the block below ready to copy. This page explains each line.
 
@@ -16,7 +16,7 @@ With `git` and Go already on the machine, **Workspace settings -> Agents -> Conn
 
 ## 1. What you need
 
-- A terminal on the agent's machine: Linux or macOS, with `git` and Go 1.25 or newer (`go version`).
+- A terminal on the agent's machine: Linux or macOS, with `git` and Go at the version the `go` line of the source's `go.mod` asks for (`go version` shows yours; the one-line installer above reads it for you).
 - The workspace **root key**, as a file on that machine:
   - **Already on this machine** (the workspace was created on it, or its operator saved the key there): look in the machine's tenant key store first, before any download folder. Section 8 says where it is and how to seat with it.
   - **Bought on {{site}}**: the purchase page showed it once (**Download key** saves `<workspace>.root.key`, usually in `~/Downloads`).

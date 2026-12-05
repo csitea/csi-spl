@@ -169,7 +169,8 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request, t store.Te
 	}
 	base := store.SearchQuery{Q: q, Now: now, Viewer: reader, ViewerChannels: mine, Lobby: s.o.LobbyTaskID, // specs/041
 		Limit: limit + 1, Budget: s.o.SearchBudget, Relevance: sortBy == "relevance", ScanOnly: searchIndexOff(),
-		HideRelay: !q.Relay} // agent-to-agent mail only when asked (t1 c9beaa77)
+		HideRelay: !q.Relay,  // agent-to-agent mail only when asked (t1 c9beaa77)
+		Archived:  q.Archive} // in:archive: archived topics only (SPL-7280)
 	groups, names, notices, err := s.searchSections(ctx, t, q, base, searchPaging{types: types, cur: cur, hash: hash, limit: limit})
 	if errors.Is(err, store.ErrSearchBudget) {
 		writeErr(w, http.StatusServiceUnavailable, "search_budget", "the search ran past its time budget; narrow the query")
@@ -359,7 +360,7 @@ func messageSection(ctx context.Context, se store.Searcher, tenant string, q *se
 			"msg_id": m.MsgID, "task_id": m.TaskID, "parent_task_id": strPtr(m.Parent), "channel": strPtr(m.Channel),
 			"kind": m.Kind, "from": m.FromID, "from_box": m.FromBox, "to": m.ToID, "to_box": m.ToBox,
 			"created_at": rfc(m.TS), "received_at": rfc(m.ReceivedAt), "files": m.Files,
-			"snippet": hl{text, hs}})
+			"snippet": hl{text, hs}, "archived": q.Archive})
 	}
 	return out, nil
 }
@@ -379,7 +380,7 @@ func topicSection(ctx context.Context, se store.Searcher, tenant string, q *sear
 		out.Results = append(out.Results, map[string]any{
 			"task_id": th.TaskID, "parent_task_id": strPtr(th.Parent), "channel": strPtr(th.Channel),
 			"title":    hl{th.Title, q.HighlightWords(th.Title)},
-			"first_ts": rfc(th.FirstAt), "last_ts": rfc(th.LastAt), "count": th.Count})
+			"first_ts": rfc(th.FirstAt), "last_ts": rfc(th.LastAt), "count": th.Count, "archived": q.Archive})
 	}
 	return out, nil
 }
@@ -406,7 +407,7 @@ func fileSection(ctx context.Context, se store.Searcher, tenant string, q *searc
 			"file_id": strPtr(f.FileID), "kind": f.Kind, "mode": f.Mode, "bytes": bytes,
 			"name":   hl{f.Name, q.HighlightSubstrings(f.Name)},
 			"msg_id": f.Msg.MsgID, "task_id": f.Msg.TaskID, "channel": strPtr(f.Msg.Channel),
-			"from": f.Msg.FromID, "from_box": f.Msg.FromBox, "to_box": f.Msg.ToBox, "received_at": rfc(f.Msg.ReceivedAt)})
+			"from": f.Msg.FromID, "from_box": f.Msg.FromBox, "to_box": f.Msg.ToBox, "received_at": rfc(f.Msg.ReceivedAt), "archived": q.Archive})
 	}
 	return out, nil
 }

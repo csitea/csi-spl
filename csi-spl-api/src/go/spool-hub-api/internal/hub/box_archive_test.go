@@ -2,6 +2,7 @@ package hub_test
 
 import (
 	"context"
+	"crypto/ed25519"
 	"encoding/json"
 	"testing"
 	"time"
@@ -79,6 +80,65 @@ func TestBoxArchiveTopic(t *testing.T) {
 	if got := listedTasks(t, e, tid, "HUM-2"); !got[task] {
 		t.Fatalf("unarchived topic not listed: %v", got)
 	}
+}
+
+// Spec 179 5.2 row 9 (SPL-7183): a box's archive takes the topic's queued
+// spawn asks (in the operator workspace) out of the queue, and its
+// unarchive queues them again, as the WUI's archive does (boxArchive shares
+// archiveTopicAsks). An ask of another topic stays queued. RED CONTROL:
+// drop archiveTopicAsks from boxArchive and the archived topic's ask stays
+// queued.
+func TestBoxArchiveTakesAsksOutOfQueue(t *testing.T) {
+	op := newTenantID("op")
+	e := archiveEnv(t, func(o *hub.Options) { o.OperatorTenant = op })
+	pub, _, _ := ed25519.GenerateKey(nil)
+	ctx := context.Background()
+	if err := e.st.CreateTenant(ctx, store.Tenant{ID: op, RootPubKey: pub}); err != nil {
+		t.Fatal(err)
+	}
+	tid, _ := e.tenant()
+	b := e.box(tid, "box-b", "CLE-08")
+	e.pin(tid, b)
+	task, other := uuidV4(), uuidV4()
+	putCard(t, e, tid, task, "", "HUM-1", hub.WUIBox, 1, time.Now().UTC())
+	queue := func(disc string) string {
+		t.Helper()
+		id, at := uuidV4(), time.Now().UTC()
+		if _, _, err := e.st.PutFleetAsk(ctx, op, store.FleetAsk{Fleet: "main", AskID: id, Role: "orch", Kind: "task",
+			From: "c-002@box-b", Topic: disc, Discussion: disc, Summary: "ask of " + disc[:8]}, "box-b", at); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.st.UpdateFleetAsk(ctx, op, store.AskUpdate{Fleet: "main", AskID: id, Op: store.AskQueue,
+			By: "c-001@box-b", Placement: "claude:c002-lane-" + id[:8], Class: "feature"}, "box-b", at); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	archived, kept := queue(task), queue(other)
+	states := func(step string, want map[string]string) {
+		t.Helper()
+		as, err := e.st.ListFleetAsks(ctx, op, "main", "orch", false, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]string{}
+		for _, a := range as {
+			got[a.AskID] = a.State
+		}
+		for id, w := range want {
+			if got[id] != w {
+				t.Fatalf("%s: ask %s = %q, want %q (all %v)", step, id[:8], got[id], w, got)
+			}
+		}
+	}
+	if _, err := action.Archive(ctx, b.cfg, action.ArchiveArgs{TaskID: task, As: "CLE-08", Hub: b.c}); err != nil {
+		t.Fatalf("archive: %v", err)
+	}
+	states("archive", map[string]string{archived: "paused", kept: "queued"})
+	if _, err := action.Archive(ctx, b.cfg, action.ArchiveArgs{TaskID: task, As: "CLE-08", Unarchive: true, Hub: b.c}); err != nil {
+		t.Fatalf("unarchive: %v", err)
+	}
+	states("unarchive", map[string]string{archived: "queued", kept: "queued"})
 }
 
 func TestBoxArchiveRefusals(t *testing.T) {

@@ -301,6 +301,51 @@ func TestScheduledTaskArchivePausesTopicLoops(t *testing.T) {
 	}
 }
 
+// Spec 179 5.2 row 9 (SPL-7183): a scheduled task's archive takes the
+// topic's queued spawn asks out of the queue, as the WUI's archive does
+// (taskArchiveCard shares archiveTopicAsks). An ask of another topic stays
+// queued. RED CONTROL: drop archiveTopicAsks from taskArchiveCard and the
+// archived topic's ask stays queued.
+func TestScheduledTaskArchiveTakesAsksOutOfQueue(t *testing.T) {
+	ctx := context.Background()
+	r := newTaskRig(t)
+	r.s.o.OperatorTenant = r.tid // the asks live in the operator workspace
+	topic := r.post(t, "ops", "", "HUM-1", "archive me")
+	other := r.post(t, "ops", "", "HUM-1", "keep me")
+	queue := func(disc string) string {
+		t.Helper()
+		id, at := uid.New(), r.clock()
+		if _, _, err := r.st.PutFleetAsk(ctx, r.tid, store.FleetAsk{Fleet: "main", AskID: id, Role: "orch", Kind: "task",
+			From: "c-002@box-b", Topic: disc, Discussion: disc, Summary: "ask of " + disc[:8]}, "box-b", at); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.st.UpdateFleetAsk(ctx, r.tid, store.AskUpdate{Fleet: "main", AskID: id, Op: store.AskQueue,
+			By: "c-001@box-b", Placement: "claude:c002-lane-" + id[:8], Class: "feature"}, "box-b", at); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	archived, kept := queue(topic), queue(other)
+	r.run(r.task(t, "HUM-1", "topic", []string{"ops"}, "archive", "archive", store.TaskActionSpec{}))
+	if _, st := r.card(t, topic); st.ArchivedAt.IsZero() {
+		t.Fatal("archive: the topic is not archived")
+	}
+	as, err := r.st.ListFleetAsks(ctx, r.tid, "main", "orch", false, r.clock())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]store.FleetAsk{}
+	for _, a := range as {
+		got[a.AskID] = a
+	}
+	if a := got[archived]; a.State != "paused" || a.Position != 0 {
+		t.Fatalf("the archived topic's ask = (%s, pos %d), want (paused, pos 0)", a.State, a.Position)
+	}
+	if a := got[kept]; a.State != "queued" || a.Position != 1 {
+		t.Fatalf("CONTROL: the live topic's ask = (%s, pos %d), want (queued, pos 1)", a.State, a.Position)
+	}
+}
+
 // Each fixed action changes its object through its route's store path.
 func TestScheduledTaskFixedActionsChangeTheirObjects(t *testing.T) {
 	ctx := context.Background()

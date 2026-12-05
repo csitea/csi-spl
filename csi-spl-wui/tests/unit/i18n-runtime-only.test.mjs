@@ -83,21 +83,22 @@ describe('vue-i18n runtime-only', () => {
     assert.match(split, /generateJSON\(/)
   })
 
-  // SPL-4356: vue-i18n 11's resolver returns on a failed hasOwnProperty before
-  // it reads the key, so a view that rendered a key holds no dependency on it
-  // and a later merge does not render it again ("demo.intro.limit" stayed on
-  // the sign-in page). The browser loader sets the locale root again after
-  // its merge. The first case pins the cause, the second the fix.
-  it('a key merged after a render reaches the view only through a new locale root', async () => {
+  // SPL-4356: vue-i18n 11.4.16's resolver returned on a failed hasOwnProperty
+  // before it read the key, so a view that rendered a key held no dependency
+  // on it and a later merge did not render it again ("demo.intro.limit" stayed
+  // on the sign-in page). vue-i18n 11.4.25 (SPL-7308) tracks the missing key:
+  // the merge alone re-renders. The browser loader still sets the locale root
+  // again after its merge; that re-set stays harmless and is pinned below.
+  it('a key merged after a render reaches the view, and a new locale root still re-renders it', async () => {
     const { reactive, effect } = await import('vue')
     const { resolveValue } = await import('@intlify/core-base')
     const messages = reactive({ en: { demo: { intro: { title: 'Try the demo' } } } })
     const seen = []
     effect(() => { seen.push(resolveValue(messages.en, 'demo.intro.limit')) })
     Object.assign(messages.en.demo.intro, { limit: 'At most {n}' })
-    assert.deepEqual(seen, [null], 'CONTROL: the merge alone re-ran the view; the re-set below is no longer needed')
+    assert.deepEqual(seen, [null, 'At most {n}'], 'CONTROL: the merge alone no longer re-runs the view (the 11.4.16 resolver is back)')
     messages.en = { ...messages.en }
-    assert.deepEqual(seen, [null, 'At most {n}'])
+    assert.deepEqual(seen, [null, 'At most {n}', 'At most {n}'])
     const src = readFileSync(join(WUI, 'src/plugins/i18n-more.client.ts'), 'utf8')
     assert.match(src, /mergeLocaleMessage\(code, m\.default\)\n(?:\s*\/\/.*\n)*\s*i18n\.setLocaleMessage\(code, \{ \.\.\.i18n\.getLocaleMessage\(code\) \}\)/)
   })

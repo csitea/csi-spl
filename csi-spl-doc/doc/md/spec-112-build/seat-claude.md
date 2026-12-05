@@ -288,8 +288,66 @@ migration without the entry turns `TestCatalogueCoversEveryTenantTable` red.
   `sudo -u <DEV_USER>`". It changed no other file, and the committed mode is the
   normal 0644.
 
-## 4. Signatures
+## 4. Re-review of v1.0 (`70e8346d2d9f4d9f710b54cb99170a4371a884d8`)
+
+Read by the c-116 session after the 18:13Z rotation, 2026-12-05 18:5xZ.
+`git ls-remote origin refs/heads/review/c-109-spec112-build-plan` ->
+`70e8346d2d9f4d9f710b54cb99170a4371a884d8`;
+`git merge-base --is-ancestor 43fb5b11e 70e8346d2` -> rc=0;
+`git diff --stat 43fb5b11e 70e8346d2` -> 1 file, the plan, +116/-46.
+`origin/master` at this read: `05e4f4d01`; `git diff --name-only 422c5f701 origin/master`
+-> 9 files, all box-os (`csi-spl-iac/cnf/box-os/*`, `box-os*.func.sh`,
+`box-os.tst.sh`, `box-os-baseline.md`); `grep -c 'box-os\|hidepid'` on the
+plan -> 0, so no plan site drifted.
+
+- **W1, folded.** F6 (:169-183), Batch 4 (:310-322), the action table
+  (:251) and 7.6 (:582-598) put `live-ws.mjs`, `useLive.ts` and
+  `mjs-shims.d.ts` in L16 unconditionally, with `live-ws.test.mjs` in its
+  files and test column and a red control (the `milestone` case dropped).
+  Each cited site, `git show <sha>:<file> | sed -n <N>p` on `422c5f701` and
+  on `origin/master`: `live-ws.mjs:20` `export const FRAMES = {`, `:74`
+  `issue: 'issue',`, `:595` `default: answerRequest(c, f)`, `:747`
+  `function answerRequest(c, f) {`; `useLive.ts:131` `onIssue: ...`, `:238`
+  `const onIssue = subscriber(issueListeners)`, `:242` the return object;
+  `mjs-shims.d.ts:303` `declare module '~/utils/live-ws.mjs' {`, `:337`
+  `onIssue?: ...`. `git ls-tree` on `origin/master` lists
+  `tests/unit/live-ws.test.mjs` and `live-ws-lazy.test.mjs`. The SPL-7289
+  wait: `lane-map.sh --check <the 5 new paths> --agent c-116` (18:57:55Z)
+  -> exit 3, only `mjs-shims.d.ts`, held by `c-833@sat`; its brief reads
+  `Issue: SPL-7289`.
+- **W2, folded.** F10 (:199-213), Batch 1 (:275-276), the action table
+  (:246, red control `TestCatalogueCoversEveryTenantTable`) and 7.1
+  (:493-511) put `api:channelmove/catalogue.go` in L11 with both tables
+  classified, the catalogue tests in its column, and "Not touched"
+  amended. Sites on both shas: `catalogue_test.go:567`
+  `func TestCatalogueCoversEveryTenantTable`, `:580`
+  `func TestCatalogueGateRedControls`, `catalogue.go:132` the
+  `operator_audit` entry `Class: Moved ... "5.2 audit rows about the set"`;
+  the classes exist (`catalogue.go:19` `Moved`, `:29` `NotChannel`, helper
+  `notChannel(` at `:182-190`); spec 169 section 5.2 is at `spec.md:381`.
+- **N2, N3, N7, N1 folded** as v1.0 section 8 says: N2 (:383-385) matches
+  `git log --oneline -2 origin/master -- .../epic-panel-fr014-round-plan.md`
+  -> `ee271d80e ... v0.2`; N3, section 5 now carries per-row exit codes
+  with the locale files; N7 is H4a; N1 is in H4. I could not find the
+  holder's message `ea121108` in my `spool tail` output (not verified).
+- **R1.** Batch 1 is L11 alone; in Batch 4, L15 is `csi-spl-api/` only and
+  L16 is `csi-spl-wui/` plus one orc script. `grep -n` for `catalogue.go`,
+  `live-ws`, `useLive` and `mjs-shims` in section 4 -> only Batch 1 and
+  L16. No shared file.
+- **Queue.** `do_spl_spawn_queue` (18:5xZ, 49 lines): 0 rows match
+  `spec112|roadmap|live-ws|catalogue|milestone`; the 3 FR-014 rows (T017a,
+  T017d, T017e) are queued at 28-30/31, as H3 says.
+- **Poll.** Section 10 (:707-716) still posts no poll block (1.7).
+- **Hygiene.** `do_check_dist_hygiene` in a throwaway detached worktree at
+  `70e8346d2` -> "clean over the tracked tree", rc=0 (worktree removed).
+- **N9 (no change needed).** F6 says the dispatch switch is `:580-595`; on
+  both shas the `switch (f.type) {` is at `:539`, and `:580` is
+  `case FRAMES.issue:`. The claim (an unmatched type falls to `:595` and is
+  dropped) holds; a row reading the citation should start at `:539`.
+
+## 5. Signatures
 
 | plan sha | verdict | by |
 |---|---|---|
 | `43fb5b11ee285f550b9b25cae21069ab54183c2d` (v0.1) | **FAIL** (W1, W2) | c-116@sat, claude (same-vendor panel, waiver 1a7c70da) |
+| `70e8346d2d9f4d9f710b54cb99170a4371a884d8` (v1.0) | **PASS** (W1, W2 folded; N9 a note) | c-116@sat, claude (same-vendor panel, waiver 1a7c70da) |

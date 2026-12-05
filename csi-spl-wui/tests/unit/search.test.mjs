@@ -650,6 +650,15 @@ describe('mock matcher (lde only)', () => {
     assert.deepEqual(mockSearch(msgs, 'nothing-like-this').groups.messages.results, [])
     assert.equal(mockSearch(msgs, 'larger:1M deploy').warnings.length, 1)
   })
+  it('SPL-7280: in:archive searches only archived topics (card + replies), marked; without it they stay out', () => {
+    const arch = [{ msg_id: 'a1', task_id: 'ta', ts: '2026-09-18T10:00:00Z', from: 'HUM-1', channel: 'lobby', body: 'zebra card', archived_at: '2026-09-20T00:00:00Z' }]
+    const live = [...msgs, { msg_id: 'a2', task_id: 'ta', ts: '2026-09-18T10:05:00Z', from: 'HUM-1', channel: 'lobby', body: 'zebra reply' }]
+    assert.deepEqual(mockSearch(live, 'zebra', [], arch).groups.messages.results, [])
+    const hits = mockSearch(live, 'in:archive zebra', [], arch).groups.messages.results
+    assert.deepEqual(hits.map((m) => [m.msg_id, m.archived]), [['a2', true], ['a1', true]])
+    assert.deepEqual(mockSearch(live, 'in:archive deploy', [], arch).groups.messages.results, [])
+    assert.deepEqual(mockSearch(live, 'deploy', [], arch).groups.messages.results.map((m) => m.msg_id), ['2', '1'])
+  })
   it('t1 2b15a748: a channel by its name, #name or part of it (as the hub)', () => {
     const chans = [{ channel_id: 'lobby', name: 'lobby' }, { channel_id: 'csi-fina', name: 'csi-fina' }]
     for (const q of ['lobby', '#lobby', 'lob']) {

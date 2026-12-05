@@ -1315,6 +1315,7 @@
     "no_results": "Ei osumia.",
     "results_label": "Tulokset haulle {q}",
     "load_more": "Lataa lisää",
+    "archived": "arkistoitu",
     "in_dm": "yksityisviesti",
     "count_messages": "{n} viesti | {n} viestiä",
     "revoked": "peruttu",

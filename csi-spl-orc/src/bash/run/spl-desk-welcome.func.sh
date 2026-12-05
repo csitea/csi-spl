@@ -293,10 +293,11 @@ spl_desk_welcome_plan() {
   return 0
 }
 
-# spl_desk_welcome_post <tenant> <box> <bot> <body>: one #lobby post as <bot>.
+# spl_desk_welcome_post <tenant> <box> <bot> <body>: one #lobby post as <bot>,
+# the one new topic do_spl_desk_post lets into #lobby (DESK_LOBBY_WELCOME, SPL-7282).
 spl_desk_welcome_post() {
   ( TENANT_ID="$1" DESK_BOX="$2" DESK_AGENT="$3" DESK_CHANNEL=lobby DESK_KIND=note DESK_BODY="$4" DRY_RUN=0 \
-      DESK_TYPED_BY="" DESK_FILES="" do_spl_desk_post )
+      DESK_TYPED_BY="" DESK_FILES="" DESK_LOBBY_WELCOME=1 do_spl_desk_post )
 }
 
 # spl_desk_welcome_admits "<tenant ...>" <hours>: one JSON line per membership

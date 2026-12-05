@@ -19,6 +19,10 @@
 #      guard DESK_CHANNEL=lobby is sent; with it lobby, #Lobby and general are
 #      refused (dry run and real run), nothing reaches the spool, and
 #      spool-hub-devel is sent unchanged
+#   8. SPL-7282 R7 W1: the greeter's welcome (spl_desk_welcome_post, unstubbed)
+#      still opens its #lobby topic. RED CONTROL: the welcome without
+#      DESK_LOBBY_WELCOME=1 is refused; with it it is sent. The flag frees
+#      lobby only: DESK_LOBBY_WELCOME=1 with general is still refused
 # No cloud call: the hub seams are stubbed, as in desk-live-proof.tst.sh.
 #------------------------------------------------------------------------------
 set -uo pipefail
@@ -117,6 +121,24 @@ done
 post "$B" DESK_CHANNEL=spool-hub-devel; rc=$?
 sent "7. DESK_CHANNEL=spool-hub-devel is sent unchanged" "$B"
 grep -qF '"channel": "spool-hub-devel"' "$T/o" && pass "7. the channel stays spool-hub-devel" || fail "7. channel: $(cat "$T/o")"
+
+# --- 8. the greeter's welcome still reaches #lobby (SPL-7282 R7 W1) ---------------------
+B='Welcome to the workspace, FirstName LastName.'
+welcome() { # [PRE] -> rc; the real spl_desk_welcome_post, hub stubbed
+  rm -f "$T/sent"
+  SNIPPET="$STUBS"$'\n'"${PRE:-}"$'\n'"spl_desk_welcome_post t1 box-desk CLE-00 '$B'" in_orc SENT_BODY="$T/sent" >"$T/o" 2>&1
+}
+sed 's/ DESK_LOBBY_WELCOME=1 / /' "$PROJ_ROOT/src/bash/run/spl-desk-welcome.func.sh" >"$T/old-welcome.func.sh"
+if grep -q 'DESK_LOBBY_WELCOME=1' "$T/old-welcome.func.sh"; then fail "8. the control still sets the flag"; else pass "8. the control sets no flag"; fi
+PRE="source $T/old-welcome.func.sh" welcome; rc=$?
+if (( rc != 0 )) && [[ ! -e "$T/sent" ]] && grep -qF 'is the lobby' "$T/o"; then pass "8. RED CONTROL: the welcome without the flag is refused"
+else fail "8. RED CONTROL (rc=$rc): $(cat "$T/o")"; fi
+welcome; rc=$?
+sent "8. spl_desk_welcome_post opens its #lobby topic" "$B"
+grep -qF '"channel": "lobby"' "$T/o" && pass "8. the welcome goes to lobby" || fail "8. channel: $(cat "$T/o")"
+post "$B" DESK_CHANNEL=general DESK_LOBBY_WELCOME=1; rc=$?
+if (( rc != 0 )) && [[ ! -e "$T/sent" ]] && grep -qF 'is the lobby' "$T/o"; then pass "8. DESK_LOBBY_WELCOME=1 does not free general"
+else fail "8. general with the flag (rc=$rc): $(cat "$T/o")"; fi
 
 echo "spl-desk-post: $fails failure(s)"
 ((fails == 0))

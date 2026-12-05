@@ -42,6 +42,8 @@
 # @param   agent recorded as the typist (specs/036 `spool send --typed-by`). The hub
 # @param   refuses it (typed_by_not_bound) unless do_spl_box_operator_grant bound
 # @param   that human to the box.
+# @param DESK_LOBBY_WELCOME (internal) - 1 only from spl_desk_welcome_post: the
+# @param   greeter's welcome topic is the one new topic #lobby takes (SPL-7282).
 # @param DRY_RUN (optional) - 1 (default) or 0
 # @example ENV=dev TENANT_ID=t1 DESK_AGENT=CLE-00 DESK_CHANNEL=spool-hub-devel DESK_BODY='0.5.6 is out' DRY_RUN=0 ./run -a do_spl_desk_post
 #------------------------------------------------------------------------------
@@ -124,8 +126,11 @@ EOF_PY
 # _spl_desk_post_channel_ok CHANNEL: 1 + FATAL for the lobby (and its alias
 # general): it is for people new to the workspace, so no agent opens a topic
 # there (owner, 2026-12-03, SPL-7282). A reply in an existing lobby topic stays
-# allowed (do_spl_desk_reply).
+# allowed (do_spl_desk_reply). One exception: the greeter's welcome to a person
+# just admitted (spl_desk_welcome_post sets DESK_LOBBY_WELCOME=1; a DESK_* var,
+# so it survives the hop to a moved desk), into lobby only.
 _spl_desk_post_channel_ok() {
+  [[ "${DESK_LOBBY_WELCOME:-}" == 1 && "$1" == lobby ]] && return 0
   case "$1" in
     lobby|general)
       do_log "FATAL #$1 is the lobby, only for people new to the workspace: an agent never opens a topic there. Post in the issue's area channel, or reply in the existing topic: do_spl_desk_reply DESK_TASK=<topic>. Nothing was sent."

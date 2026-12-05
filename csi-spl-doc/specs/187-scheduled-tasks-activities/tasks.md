@@ -18,7 +18,7 @@ SPL-6067.
 | T009 | S9 e2e | T008 | `tests` | not started |
 | T010 | S10 docs | T003-T008, T011, T012 | `specs_and_docs` | not started |
 | T011 | S11 labels on topics and messages | T002 | `complex_coding` | not started |
-| T012 | S12 cron trigger | parser: —; store and runner part: T003 | `simple_coding` | not started |
+| T012 | S12 cron trigger | parser: —; store and runner part: T003 | `simple_coding` | done (parser 4fc040744, SPL-6571; store and runner part S12b, SPL-7343) |
 
 Parallel now: T001, T002 and T012's parser. T011 after T002 (both edit
 grammar 1.7). After T003: T004, T005, T006, T007 and T012's runner part in

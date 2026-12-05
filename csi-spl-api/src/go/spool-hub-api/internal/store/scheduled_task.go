@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -11,6 +12,7 @@ import (
 
 	guuid "github.com/google/uuid"
 
+	"github.com/csitea/csi-spl/spool-hub-api/internal/taskcron"
 	uuid "github.com/csitea/csi-spl/spool-hub-api/internal/uid"
 )
 
@@ -261,7 +263,28 @@ func normTask(t ScheduledTask) (ScheduledTask, error) {
 	if !ok {
 		return ScheduledTask{}, ErrBadTask
 	}
+	if err := checkTaskCron(t.TriggerKind, t.Trigger.Cron); err != nil {
+		return ScheduledTask{}, err
+	}
 	return t, nil
+}
+
+// checkTaskCron: a cron task's expression parses (spec 187 4.2.1, row
+// S12b); a refusal is ErrBadTask naming taskcron's reason ("fields",
+// "range" or "syntax"). The floor and the never-fires checks need the
+// effective instance floor, so the hub's save validator answers them.
+func checkTaskCron(kind, expr string) error {
+	if kind != "cron" {
+		return nil
+	}
+	if _, err := taskcron.Parse(expr); err != nil {
+		var ce taskcron.ErrCron
+		if errors.As(err, &ce) {
+			return fmt.Errorf("%w: cron: %s", ErrBadTask, ce.Reason)
+		}
+		return fmt.Errorf("%w: cron: %v", ErrBadTask, err)
+	}
+	return nil
 }
 
 // checkTaskWhere: at most TaskWhereMax distinct channel slugs.
@@ -295,14 +318,14 @@ func checkTaskZone(tz string) bool {
 }
 
 // checkTaskTrigger: the kind is one of TaskTriggers and its spec sets
-// exactly that kind's fields. cron is refused until row S12b wires
-// taskcron.Parse here (plan 3.1: "a stub that refuses trigger_kind = cron").
+// exactly that kind's fields. A cron expression is then parsed by
+// checkTaskCron (row S12b), which names the reason of a refusal.
 func checkTaskTrigger(kind string, s TaskTriggerSpec) bool {
 	set := map[string]bool{"once": !s.At.IsZero(), "every_n_minutes": s.IntervalMin != 0,
 		"clock": s.AtTime != "", "weekly": len(s.Weekdays) != 0, "monthly": s.MonthDay != 0,
 		"cron": s.Cron != "", "event": s.On != ""}
 	want := map[string][]string{"once": {"once"}, "every_n_minutes": {"every_n_minutes"}, "daily": {"clock"},
-		"weekly": {"clock", "weekly"}, "monthly": {"clock", "monthly"}, "event": {"event"}}
+		"weekly": {"clock", "weekly"}, "monthly": {"clock", "monthly"}, "cron": {"cron"}, "event": {"event"}}
 	keys, ok := want[kind]
 	if !ok {
 		return false
@@ -317,6 +340,8 @@ func checkTaskTrigger(kind string, s TaskTriggerSpec) bool {
 		return set["once"]
 	case "every_n_minutes":
 		return s.IntervalMin >= 1 && s.IntervalMin <= TaskIntervalMax
+	case "cron":
+		return set["cron"] // checkTaskCron: taskcron.Parse, at most TaskCronMax (= taskcron.MaxLen)
 	case "event":
 		return slices.Contains(TaskEvents, s.On)
 	}

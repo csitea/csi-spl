@@ -9,6 +9,7 @@ import (
 
 	"github.com/csitea/csi-spl/spool-hub-api/internal/search"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/store"
+	"github.com/csitea/csi-spl/spool-hub-api/internal/taskcron"
 )
 
 // The runner of scheduled tasks (spec 187 v0.7 sections 4.2, 4.4 and 8.2,
@@ -34,6 +35,9 @@ const scheduledTaskBatch = 100
 
 // scheduledTaskHorizon bounds the days clockNextDue walks.
 const scheduledTaskHorizon = 400
+
+// cronFloorHorizon is how far the save's cron floor walk looks (4.2.1).
+const cronFloorHorizon = 366 * 24 * time.Hour
 
 // taskStore is the store's scheduled tasks, nil when it has none.
 func (s *Server) taskStore() store.ScheduledTaskStore {
@@ -110,8 +114,8 @@ func (s *Server) pauseTask(ctx context.Context, t store.ScheduledTask, reason st
 }
 
 // taskNextDue is t's first due time strictly after after, in t's zone (4.2):
-// zero for an event task, a once task whose time has passed, and a cron
-// task (row S12b computes it with taskcron.Next).
+// zero for an event task and a once task whose time has passed. A cron
+// task's is taskcron.Next in its zone (row S12b), with the DST rule of 4.2.
 func taskNextDue(t store.ScheduledTask, after time.Time) time.Time {
 	sp := t.Trigger
 	switch t.TriggerKind {
@@ -124,8 +128,21 @@ func taskNextDue(t store.ScheduledTask, after time.Time) time.Time {
 		return after.Add(time.Duration(sp.IntervalMin) * time.Minute).UTC().Truncate(time.Second)
 	case "daily", "weekly", "monthly":
 		return clockNextDue(t, after)
+	case "cron":
+		return cronNextDue(t, after)
 	}
 	return time.Time{}
+}
+
+// cronNextDue is the first fire time of t's cron expression strictly after
+// after, in t's zone; zero when it does not parse or never fires.
+func cronNextDue(t store.ScheduledTask, after time.Time) time.Time {
+	sch, err := taskcron.Parse(t.Trigger.Cron)
+	loc, lerr := time.LoadLocation(taskZone(t.TZ))
+	if err != nil || lerr != nil {
+		return time.Time{}
+	}
+	return sch.Next(after, loc).UTC()
 }
 
 // clockNextDue walks the local days from after's and answers the first
@@ -272,12 +289,47 @@ func validateTaskAction(_ context.Context, _ *Server, t store.ScheduledTask, lim
 	return nil
 }
 
-// validateTaskTrigger: every_n_minutes is at least the floor (4.2).
-func validateTaskTrigger(_ context.Context, _ *Server, t store.ScheduledTask, lim taskLimits) error {
-	if t.TriggerKind == "every_n_minutes" && t.Trigger.IntervalMin < lim.MinIntervalMin {
-		return badTask("interval_min", fmt.Sprintf("at least %d minutes", lim.MinIntervalMin))
+// validateTaskTrigger: every_n_minutes is at least the floor (4.2); a
+// cron expression parses and passes the floor walk (4.2.1).
+func validateTaskTrigger(_ context.Context, s *Server, t store.ScheduledTask, lim taskLimits) error {
+	switch t.TriggerKind {
+	case "every_n_minutes":
+		if t.Trigger.IntervalMin < lim.MinIntervalMin {
+			return badTask("interval_min", fmt.Sprintf("at least %d minutes", lim.MinIntervalMin))
+		}
+	case "cron":
+		if reason := cronFloorWalk(t, s.o.Now(), lim.MinIntervalMin); reason != "" {
+			return badTask("cron", reason)
+		}
 	}
 	return nil
+}
+
+// cronFloorWalk answers why t's cron expression is refused at save, or ""
+// (4.2.1): taskcron's "fields", "range" or "syntax"; "never" when it has no
+// fire time in the next 366 days from now in t's zone; "floor" when two
+// consecutive fire times in that walk are closer than floorMin minutes.
+func cronFloorWalk(t store.ScheduledTask, now time.Time, floorMin int) string {
+	sch, err := taskcron.Parse(t.Trigger.Cron)
+	if err != nil {
+		var ce taskcron.ErrCron
+		if errors.As(err, &ce) {
+			return ce.Reason
+		}
+		return taskcron.ReasonSyntax
+	}
+	loc, err := time.LoadLocation(taskZone(t.TZ))
+	if err != nil {
+		return "tz"
+	}
+	gap, ok := sch.MinGap(now, loc, cronFloorHorizon)
+	switch {
+	case !ok:
+		return "never"
+	case gap < time.Duration(floorMin)*time.Minute:
+		return "floor"
+	}
+	return ""
 }
 
 // ---- the 30-day delete chore (4.4) -------------------------------------------

@@ -108,7 +108,7 @@ func TestScheduledTaskRefusals(t *testing.T) {
 			with := func(fn func(x *ScheduledTask)) ScheduledTask { x := f.task(); fn(&x); return x }
 			for why, x := range map[string]ScheduledTask{
 				"trigger kind outside the seven": with(func(x *ScheduledTask) { x.TriggerKind = "hourly" }),
-				"cron until S12b":                with(func(x *ScheduledTask) { x.TriggerKind, x.Trigger = "cron", TaskTriggerSpec{Cron: "*/15 * * * *"} }),
+				"cron with 6 fields":             with(func(x *ScheduledTask) { x.TriggerKind, x.Trigger = "cron", TaskTriggerSpec{Cron: "0 */15 * * * *"} }),
 				"stray trigger field":            with(func(x *ScheduledTask) { x.Trigger.IntervalMin = 15 }),
 				"daily 25:00":                    with(func(x *ScheduledTask) { x.Trigger.AtTime = "25:00" }),
 				"weekly day 8":                   with(func(x *ScheduledTask) { x.TriggerKind, x.Trigger.Weekdays = "weekly", []int{8} }),

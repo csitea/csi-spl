@@ -17,8 +17,13 @@
 #   5. a Go archive whose sha256 differs from the list: rc 6, no Go installed
 #   6. --join seats the box with the token in the env (never argv), starts
 #      hub-run once, adds the claude MCP server once; a re-run keeps all three
-#   7. a new commit upstream: the re-run updates the clone and rebuilds
+#   7. a new commit upstream with no new tag: the re-run changes nothing (the
+#      clone is pinned to the newest stable-* tag, never the trunk); a new
+#      stable-* tag: the re-run updates the clone and rebuilds; --ref master
+#      builds the trunk (opt-in)
 #   8. a too-old Go on PATH: the row says too-old, the installer installs one
+#   9. a source with no stable-* tag: rc 4, it names --ref; a plain http hub
+#      other than localhost: rc 2
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -132,6 +137,8 @@ echo 'package main' >"$MOD/cmd/spool/main.go"
 git -C "$REPO" init -q -b master
 git -C "$REPO" -c user.name=t -c user.email=t@example.com add -A
 git -C "$REPO" -c user.name=t -c user.email=t@example.com commit -qm one
+git -C "$REPO" tag stable-2026-01-01
+TAG1=stable-2026-01-01
 
 # run <home> [args...]: the installer on the tool box + stubs, as a pipe would run it
 run() {
@@ -170,7 +177,7 @@ out=$(run "$T/h2" --dry-run --cli none --hub https://hub.example.com --join spj1
 [ "$rc" = 0 ] && pass "2 rc 0" || fail "2 rc $rc"
 has "$out" "TOOL     STATUS    VERSION" "2 one table"
 has "$out" "go       missing" "2 go missing"
-has "$out" "PLAN clone file://$REPO (master)" "2 plans the clone"
+has "$out" "PLAN clone file://$REPO ($TAG1)" "2 plans the clone of the newest stable-* tag"
 has "$out" "PLAN download the newest stable Go" "2 plans the Go download"
 has "$out" "PLAN seat box" "2 plans the seat"
 has "$out" "Dry run: nothing changed." "2 says nothing changed"
@@ -181,12 +188,14 @@ out=$(run "$T/h3" --cli none --box box-test); rc=$?
 [ "$rc" = 0 ] && pass "3 rc 0" || fail "3 rc $rc"
 has "$out" "go       missing   - (needs >= the go.mod line, read after the clone" "3 go missing, its need read after the clone"
 has "$out" "DONE installed Go 1.99.2 into $T/h3/.local/share/spool/go (sha256 $GOSHA checked)" "3 Go installed, sha256 checked"
-has "$out" "DONE cloned file://$REPO (master)" "3 cloned"
+has "$out" "DONE cloned file://$REPO ($TAG1)" "3 cloned the newest stable-* tag"
 has "$out" "DONE built spool from" "3 built"
 [ -x "$T/h3/.local/bin/spool" ] && pass "3 spool is in ~/.local/bin" || fail "3 no spool"
 grep -qx "export SPOOL_BOX_ID='box-test'" "$T/h3/.spool/env" 2>/dev/null && pass "3 env written" || fail "3 env: $(cat "$T/h3/.spool/env" 2>&1)"
 [ -d "$T/h3/.spool/root/c-001" ] && pass "3 mailbox made" || fail "3 no mailbox"
 has "$out" "SEAT pending" "3 seat pending without a hub and a token"
+has "$out" "1. seat the box: run the same line again" "3 the next step is the seat"
+hasnt "$out" "press Add to #lobby" "3 no Add-to-#lobby step before the seat"
 
 echo "--- 4. the second run changes nothing"
 out=$(run "$T/h3" --cli none); rc=$?
@@ -218,13 +227,23 @@ has "$out" "Nothing changed" "6 re-run changes nothing"
 [ "$(grep -c '^claude mcp add' "$STUB_LOG")" = 1 ] && pass "6 MCP added once" || fail "6 mcp adds"
 has "$out" "spool hub-run is running (pid $PID)" "6 hub-run kept"
 
-echo "--- 7. a new upstream commit: update and rebuild"
+echo "--- 7. upstream moves: a trunk commit is not built, a new stable-* tag is"
 echo '// two' >>"$MOD/cmd/spool/main.go"
 git -C "$REPO" -c user.name=t -c user.email=t@example.com commit -qam two
 out=$(run "$T/h3" --cli none); rc=$?
-[ "$rc" = 0 ] && pass "7 rc 0" || fail "7 rc $rc"
-has "$out" "DONE updated $T/h3/.spool/src to master at $(git -C "$REPO" rev-parse --short=9 HEAD)" "7 updated"
+[ "$rc" = 0 ] && pass "7 trunk commit rc 0" || fail "7 trunk commit rc $rc"
+has "$out" "source $T/h3/.spool/src is current ($TAG1 at" "7 a trunk commit leaves the clone on the tag"
+has "$out" "Nothing changed" "7 a trunk commit changes nothing"
+git -C "$REPO" tag stable-2026-01-02
+out=$(run "$T/h3" --cli none); rc=$?
+[ "$rc" = 0 ] && pass "7 new tag rc 0" || fail "7 new tag rc $rc"
+has "$out" "DONE updated $T/h3/.spool/src to stable-2026-01-02 at $(git -C "$REPO" rev-parse --short=9 HEAD)" "7 updated to the new tag"
 has "$out" "DONE built spool from $(git -C "$REPO" rev-parse --short=9 HEAD)" "7 rebuilt"
+echo '// three' >>"$MOD/cmd/spool/main.go"
+git -C "$REPO" -c user.name=t -c user.email=t@example.com commit -qam three
+out=$(run "$T/h3" --cli none --ref master); rc=$?
+[ "$rc" = 0 ] && pass "7 --ref master rc 0" || fail "7 --ref master rc $rc"
+has "$out" "DONE updated $T/h3/.spool/src to master at $(git -C "$REPO" rev-parse --short=9 HEAD)" "7 --ref master builds the trunk"
 
 echo "--- 8. a too-old Go on PATH"
 goroot "$T/oldgo" 1.20.1
@@ -236,6 +255,20 @@ out=$(env -i HOME="$T/h8" PATH="$STUBS:$T/oldgo/bin:$TOOLS" STUB_LOG="$STUB_LOG"
 [ "$rc" = 0 ] && pass "8 rc 0" || fail "8 rc $rc"
 has "$out" "go       too-old   1.20.1" "8 the row says too-old"
 has "$out" "DONE installed Go 1.99.2" "8 installs a newer Go"
+
+echo "--- 9. no stable-* tag; a plain http hub"
+NOTAG="$T/notag"; git clone -q "file://$REPO" "$NOTAG" && git -C "$NOTAG" tag -l | xargs -r git -C "$NOTAG" tag -d >/dev/null
+out=$(env -i HOME="$T/h9" PATH="$STUBS:$TOOLS" STUB_LOG="$STUB_LOG" LC_ALL=C \
+  SPOOL_AGENT_INSTALL_REPO="file://$NOTAG" SPOOL_AGENT_INSTALL_GO_URL="file://$GOFX" \
+  SPOOL_AGENT_INSTALL_GO_JSON="file://$GOFX/list.json" SPOOL_AGENT_INSTALL_SUDO="$STUBS/sudo" \
+  bash -s -- --cli none --dry-run <"$SCRIPT" 2>&1); rc=$?
+[ "$rc" = 4 ] && pass "9 no stable-* tag rc 4" || fail "9 no stable-* tag rc $rc: $out"
+has "$out" "no stable-* release tag at file://$NOTAG: pass --ref <tag>" "9 it names --ref"
+out=$(run "$T/h9" --cli none --dry-run --hub http://hub.example.com --join spj1.acme.fixture); rc=$?
+[ "$rc" = 2 ] && pass "9 plain http hub rc 2" || fail "9 plain http hub rc $rc"
+has "$out" "is not an https address" "9 says https"
+out=$(run "$T/h9" --cli none --dry-run --hub http://localhost:8080 --join spj1.acme.fixture); rc=$?
+[ "$rc" = 0 ] && pass "9 CONTROL: http://localhost is allowed" || fail "9 CONTROL http://localhost rc $rc: $out"
 
 echo "agent-install: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

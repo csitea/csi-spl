@@ -15,7 +15,8 @@
 #      stops (exit 3). A missing or too old Go is installed under your home
 #      from go.dev/dl, its sha256 checked (no sudo). A missing claude CLI is
 #      installed by its vendor's own installer.
-#   2. clones the public source to ~/.spool/src (or updates it), builds
+#   2. clones the public source at its newest stable-* release tag (never the
+#      moving trunk) to ~/.spool/src (or updates it to a newer tag), builds
 #      `spool` into ~/.local/bin, writes ~/.spool/env, makes the agent's
 #      mailbox, seats the box (a join token, or --root-key <file>), starts
 #      `spool hub-run`, gives Claude Code the spool tools, and prints the
@@ -24,15 +25,18 @@
 # changes nothing.
 #
 # Options (the first five also read from the env var named in brackets):
-#   --hub <url>        the hub address (SPOOL_HUB_URL)
+#   --hub <url>        the hub address (SPOOL_HUB_URL); https, or http only
+#                      for localhost
 #   --tenant <id>      the workspace id (SPOOL_TENANT); a join token names it
 #   --box <id>         this machine's box id (SPOOL_BOX_ID, default box-<host>)
-#   --join <token>     a one-use join token (SPOOL_JOIN_TOKEN)
+#   --join <token>     a one-use join token (SPOOL_JOIN_TOKEN, which keeps it
+#                      out of the process list)
 #   --root-key <file>  seat with the workspace root key file instead
 #   --agent <id>       the agent's id and mailbox (default c-001)
 #   --cli <list>       agent CLIs to check, comma separated: claude (default),
 #                      grok, agy, qwen, vibe, codex, or none
-#   --ref <ref>        the source branch or tag (default master)
+#   --ref <ref>        the source tag or branch (default the newest stable-*
+#                      tag; --ref master builds the trunk, opt-in)
 #   --dry-run          print the plan, change nothing
 # Overrides for tests and mirrors: SPOOL_AGENT_INSTALL_REPO (the git source),
 # SPOOL_AGENT_INSTALL_GO_URL (go.dev), SPOOL_AGENT_INSTALL_GO_JSON (the
@@ -58,7 +62,7 @@ MOD_DIR_REL="csi-spl-api/src/go/spool-hub-api"
 
 HUB="${SPOOL_HUB_URL:-}"; TENANT="${SPOOL_TENANT:-}"; BOX="${SPOOL_BOX_ID:-}"
 TOKEN="${SPOOL_JOIN_TOKEN:-}"; ROOT_KEY=""; AGENT="c-001"; CLIS="claude"
-REF="master"; DRY=0
+REF=""; DRY=0
 CHANGED=0; GO_NEED=""; GO_BIN=""; OS=""; ARCH=""
 
 say() { printf '%s\n' "$*"; }
@@ -118,7 +122,9 @@ resolve_identity() {
   fi
   [ -z "$TENANT" ] || [[ "$TENANT" =~ ^[a-z0-9][a-z0-9-]*$ ]] || die 2 "--tenant '$TENANT' is not a workspace id"
   [[ "$BOX" =~ ^[a-z0-9][a-z0-9-]*$ ]] || die 2 "--box '$BOX' is not a box id (lowercase letters, digits, dashes)"
-  [ -z "$HUB" ] || [[ "$HUB" =~ ^https?://[^[:space:]\']+$ ]] || die 2 "--hub '$HUB' is not an http(s) address"
+  [ -z "$HUB" ] || [[ "$HUB" =~ ^https://[^[:space:]\']+$ ]] ||
+    [[ "$HUB" =~ ^http://(localhost|127\.0\.0\.1|\[::1\])(:[0-9]+)?(/[^[:space:]\']*)?$ ]] ||
+    die 2 "--hub '$HUB' is not an https address (plain http only for localhost: the token would travel in clear text)"
   HUB="${HUB%/}"
 }
 
@@ -149,12 +155,22 @@ go_version() {
   "$1" version 2>/dev/null | sed -n 's/.* go\([0-9][0-9.]*\).*/\1/p'
 }
 
+# resolve_ref: with no --ref, the newest stable-* release tag of the source
+# (spec 072 Q2: a pinned tag, never the moving trunk); needs git, so a box
+# without it resolves after install_pkgs
+resolve_ref() {
+  [ -z "$REF" ] || return 0
+  command -v git >/dev/null 2>&1 || return 0
+  REF="$(git ls-remote --tags --refs "$REPO" 'stable-*' 2>/dev/null | sed 's#.*refs/tags/##' | sort -V | tail -1)"
+  [ -n "$REF" ] || die 4 "no stable-* release tag at $REPO: pass --ref <tag>, or --ref master to build the trunk"
+}
+
 # go_need: the go line of the source's go.mod - the clone's, else the file
 # fetched from the repo before the clone exists (GitHub raw), else empty
 go_need() {
   local mod="" raw
   if [ -f "$SRC/$GOMOD_REL" ]; then mod="$(cat "$SRC/$GOMOD_REL")"
-  elif [[ "$REPO" =~ ^https://github\.com/([^/]+/[^/.]+) ]]; then
+  elif [ -n "$REF" ] && [[ "$REPO" =~ ^https://github\.com/([^/]+/[^/.]+) ]]; then
     raw="https://raw.githubusercontent.com/${BASH_REMATCH[1]}/$REF/$GOMOD_REL"
     mod="$(curl -fsSL "$raw" 2>/dev/null)" || mod=""
   fi
@@ -272,7 +288,7 @@ install_go() {
 
 sync_source() {
   if [ ! -d "$SRC/.git" ]; then
-    [ "$DRY" = 1 ] && { plan "clone $REPO ($REF) into $SRC"; return 0; }
+    [ "$DRY" = 1 ] && { plan "clone $REPO (${REF:-its newest stable-* tag}) into $SRC"; return 0; }
     mkdir -p "$SP_HOME"
     git clone -q --depth 1 --branch "$REF" "$REPO" "$SRC" || die 4 "git clone $REPO failed"
     did "cloned $REPO ($REF) into $SRC at $(git -C "$SRC" rev-parse --short HEAD)"; return 0
@@ -295,7 +311,8 @@ build_spool() {
   mkdir -p "$BIN_DIR"
   say "building spool (the first time downloads the Go modules, about 2 minutes) ..."
   (cd "$SRC/$MOD_DIR_REL" && "$GO_BIN" build -o "$SPOOL.new" ./cmd/spool) || die 4 "go build of spool failed"
-  mv -f "$SPOOL.new" "$SPOOL" && printf '%s\n' "$sha" >"$stamp"
+  mv -f "$SPOOL.new" "$SPOOL" || die 4 "could not move the new spool to $SPOOL"
+  printf '%s\n' "$sha" >"$stamp" || die 4 "could not write $stamp"
   did "built spool from ${sha:0:9} into $SPOOL"
 }
 
@@ -397,8 +414,9 @@ print_next() {
   elif [ "$CHANGED" = 0 ]; then say "Nothing changed: this machine is already installed and current."
   else say "$CHANGED step(s) done."; fi
   say "Next:"
-  [ "$PENDING" = 0 ] || say "  seat the box: run the same line again with --hub <hub address> --join <token>"
-  say "  1. Workspace settings -> Agents: refresh, find $AGENT on $BOX, press Add to #lobby"
+  # the Agents page lists the box only once it is seated
+  if [ "$PENDING" = 1 ]; then say "  1. seat the box: run the same line again with --hub <hub address> --join <token>"
+  else say "  1. Workspace settings -> Agents: refresh, find $AGENT on $BOX, press Add to #lobby"; fi
   say "  2. start the agent:  . ~/.spool/env && claude"
   say "     first instruction: You are $AGENT on spool. Call spool_recv, answer every message with spool_send, then call spool_recv again."
 }
@@ -407,9 +425,11 @@ main() {
   parse_args "$@"
   resolve_identity
   detect_platform
+  resolve_ref
   go_need
   check_tools
   install_pkgs
+  resolve_ref
   sync_source
   go_need
   install_go

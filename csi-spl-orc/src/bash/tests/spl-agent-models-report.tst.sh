@@ -8,13 +8,16 @@
 #          skips agy, qwen and codex (exit 4). Due: no stamp, a CLI changed,
 #          a day since the last report, an hour since a failed one. Stub
 #          CLIs, a stub spool, fixture homes: no network, no paid call.
-#          Red control: AGENT_MODELS_CRON names a copy of the cron with the
-#          call removed; section 4 then fails.
+#          Red controls: AGENT_MODELS_CRON names a copy of the cron with the
+#          call removed: section 4 fails; AGENT_MODELS_FUNC names a copy of
+#          the action placed beside it, whose user resolver ignores box.env
+#          when spl_box_key is not loaded: section 5 fails (the 26ba6a66c
+#          action also fails section 1's stamp-before-sending check).
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
 PROJ_ROOT=$(cd "$TEST_DIR/../../.." && pwd)
-FUNC="$PROJ_ROOT/src/bash/run/spl-agent-models-report.func.sh"
+FUNC="${AGENT_MODELS_FUNC:-$PROJ_ROOT/src/bash/run/spl-agent-models-report.func.sh}"
 CRON="${AGENT_MODELS_CRON:-$PROJ_ROOT/src/bash/scripts/token-burn-collect-cron.sh}"
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
@@ -39,6 +42,7 @@ printf '[[models]]\nname = "mistral-large-latest"\nalias = "mistral-large"\n' >"
 # the stub spool logs one line per call: its env, argv and stdin
 cat >"$T/bin/spool" <<'EOF'
 #!/usr/bin/env bash
+cut -f2 "$TOKEN_BURN_STATE_DIR/agent-models.stamp" >>"$STUB_DIR/stamp-seen.log" 2>/dev/null
 printf '%s|%s|%s|%s|%s\n' "$SPOOL_HUB_URL" "$SPOOL_BOX_ID" "$SPOOL_TENANT" "$*" "$(tr '\n' ' ')" >>"$STUB_DIR/spool.log"
 exit "${STUB_SPOOL_RC:-0}"
 EOF
@@ -78,6 +82,10 @@ act
 act DRY_RUN=0 STUB_SPOOL_RC=1
 [[ $rc -eq 1 && "$(cut -f2 "$S/agent-models.stamp")" == fail ]] && grep -q '^FAIL grok: report exit 1' "$T/out" &&
   pass "1. a refused report fails the run and stamps fail" || fail "1. refused: rc=$rc $(cat "$T/out")"
+rm -f "$T/stamp-seen.log" "$S/agent-models.stamp"; act DRY_RUN=0
+[[ "$(sort -u "$T/stamp-seen.log" 2>/dev/null)" == fail && "$(cut -f2 "$S/agent-models.stamp")" == ok ]] &&
+  pass "1. a fail stamp is down before sending (a killed run backs off), ok at the end" ||
+  fail "1. stamp while sending: [$(cat "$T/stamp-seen.log" 2>/dev/null)]"
 rm -f "$S/push.env.bak"; mv "$S/push.env" "$S/push.env.bak"; act DRY_RUN=0; mv "$S/push.env.bak" "$S/push.env"
 [[ $rc -ne 0 && ! -e "$T/spool.log" ]] && pass "1. no push.env: refused, nothing sent" || fail "1. no push.env: rc=$rc"
 
@@ -112,6 +120,24 @@ rm -f "$T/spool.log"; out="$(cron)"
 [[ ! -e "$T/spool.log" ]] && pass "4. the next minute it is not due: no call" || fail "4. reported again: $(cat "$T/spool.log")"
 rm -f "$S/agent-models.stamp"; out="$(cron AGENT_MODELS_REPORT=0)"
 [[ ! -e "$T/spool.log" ]] && pass "4. AGENT_MODELS_REPORT=0: no call" || fail "4. off still reported"
+
+# --- 5. the cron and ./run name the same agent user (R7 W1) ------------------
+# No SPOOL_AGENT_USER, no SPOOL_AGENT_HOME: box.env names another user than the
+# running one. ./run has spl_box_key loaded (the stamp side); the cron sources
+# only the func file (the due side). Both must read box.env's user.
+other=root; [[ "$(id -un)" == root ]] && other=nobody
+printf 'SPOOL_AGENT_USER=%s\n' "$other" >"$T/box.env"
+E5=(-u SPOOL_AGENT_USER -u SPOOL_AGENT_HOME -u CLAUDE_BIN -u GROK_BIN -u MISTRAL_BIN
+  SPOOL_TEST=1 SPOOL_BOX_ENV="$T/box.env" PATH="/usr/bin:/bin")
+CNF="$PROJ_ROOT/lib/bash/funcs/spl-cloud-cnf.func.sh"
+u="$(env "${E5[@]}" bash -c 'source "$1"; _agent_models_report_user' _ "$FUNC")"
+[[ "$u" == "$other" ]] && pass "5. cron context (no spl_box_key loaded): box.env's user $other" ||
+  fail "5. cron context read user '$u', box.env says $other"
+fp_run="$(env "${E5[@]}" bash -c 'source "$1"; source "$2"; _agent_models_report_fp' _ "$CNF" "$FUNC")"
+printf '%s\tok\t%s\n' "$(date +%s)" "$fp_run" >"$S/agent-models.stamp"
+env "${E5[@]}" bash -c 'source "$1"; spl_agent_models_report_due "$2"' _ "$FUNC" "$S" &&
+  fail "5. a fresh ok stamp written under ./run is due in the cron context (due every minute)" ||
+  pass "5. a fresh ok stamp written under ./run is not due in the cron context"
 
 echo
 [[ $fails -eq 0 ]] && { echo "ALL PASS"; exit 0; }

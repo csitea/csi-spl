@@ -49,6 +49,9 @@ do_spl_agent_models_report() {
     [[ "$k" =~ ^(SPOOL_ROOT|SPOOL_KEYS_DIR|SPOOL_BOX_ID|SPOOL_HUB_URL|SPOOL_TENANT|SPL_SPOOL)$ ]] && hub+=("$k=$val")
   done <"$dir/push.env"
   fp="$(_agent_models_report_fp)"
+  # a fail stamp before sending: a run killed mid-way (the cron's timeout on
+  # a hung hub) still backs off an hour; the end overwrites it
+  [[ "$dry" == 0 ]] && _agent_models_report_stamp "$dir" fail "$fp"
   err="$(mktemp)" || return 1
   for v in $vendors; do
     out="$(_agent_models_report_read "$v" 2>"$err")"; rc=$?
@@ -69,10 +72,16 @@ do_spl_agent_models_report() {
   done
   rm -f "$err"
   [[ "$dry" == 1 ]] && { do_log "OK dry run, nothing sent (DRY_RUN=0 sends)"; return 0; }
-  printf '%s\t%s\t%s\n' "$(date +%s)" "$status" "$fp" >"$dir/agent-models.stamp.$$" &&
-    mv -f "$dir/agent-models.stamp.$$" "$dir/agent-models.stamp"
+  _agent_models_report_stamp "$dir" "$status" "$fp"
   [[ "$status" == ok ]] && { do_log "OK agent model readings reported"; return 0; }
   do_log "FAIL agent model readings: a vendor failed (named above)"; return 1
+}
+
+# _agent_models_report_stamp <state dir> <ok|fail> <fingerprint>: the stamp
+# the due check reads, written whole (tmp + mv)
+_agent_models_report_stamp() {
+  printf '%s\t%s\t%s\n' "$(date +%s)" "$2" "$3" >"$1/agent-models.stamp.$$" &&
+    mv -f "$1/agent-models.stamp.$$" "$1/agent-models.stamp"
 }
 
 # spl_agent_models_report_due <state dir>: exit 0 when a report is due: no
@@ -92,10 +101,19 @@ spl_agent_models_report_due() {
   return 1
 }
 
-# _agent_models_report_user -> the agent user whose CLIs are read
+# _agent_models_report_user -> the agent user whose CLIs are read: the
+# environment, else box.env (spl_box_key), else the running user. It loads
+# spl_box_key itself: the cron's due check and ./run's stamp must name the
+# same user, or the fingerprints never match and the report is due every
+# minute (R7 W1: the cron runs as another user than box.env's).
 _agent_models_report_user() {
   local u="${SPOOL_AGENT_USER:-}"
-  [[ -z "$u" ]] && declare -F spl_box_key >/dev/null && u="$(spl_box_key SPOOL_AGENT_USER)"
+  if [[ -z "$u" ]]; then
+    # shellcheck source=../../../lib/bash/funcs/spl-cloud-cnf.func.sh
+    declare -F spl_box_key >/dev/null ||
+      source "$(dirname "${BASH_SOURCE[0]}")/../../../lib/bash/funcs/spl-cloud-cnf.func.sh"
+    u="$(spl_box_key SPOOL_AGENT_USER)"
+  fi
   printf '%s' "${u:-$(id -un)}"
 }
 

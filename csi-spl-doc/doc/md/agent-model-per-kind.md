@@ -146,11 +146,14 @@ when a report is due:
 - no report was sent yet, or the last one is a day old;
 - a CLI changed since the last one (its resolved binary or mtime, or the
   file its list comes from): a CLI update is reported within a minute;
-- the last one failed an hour ago.
+- the last one failed an hour ago (a run is stamped failed before it
+  sends, so one killed by the cron's 180 s timeout also waits the hour).
 
 The action reads each vendor's list as the agent user (`SPOOL_AGENT_USER`
 of `box.env`, through `sudo -n -u` when the cron runs as another user: the
-mistral config is readable by the agent user alone), sends claude, grok and
+mistral config is readable by the agent user alone; the due check reads the
+same `box.env` user, never the cron user, or the two would never agree and
+the report would be due every minute), sends claude, grok and
 mistral, and skips agy, qwen and codex (exit 4). Its last run is in
 `<var>/token-burn/agent-models.stamp` and one `agent-models report rc=` line
 of `<var>/token-burn/cron.log`. `AGENT_MODELS_REPORT=0` turns the hook off.

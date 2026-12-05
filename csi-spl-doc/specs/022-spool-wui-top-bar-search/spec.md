@@ -242,3 +242,27 @@ user".
   under `mac`, right under `windows`, the X and Esc close it, no reload).
 
 <!-- version: 1.4.0 · updated: 2026-11-30 · last-edit: 2026-11-30T18:30:00Z -->
+
+## 12. Search in archived topics: `in:archive` (SPL-7280, 2026-12-05)
+
+Owner (HUM-10, t1 #spool-hub-bugs 9d2f6fc0): "it should be possible to do
+search with something like `/s in:archive something to search`". `/s` was
+already a search prefix of the omnibox (`parseOmnibox` in
+`csi-spl-wui/src/utils/feed.mjs`); the operator is new.
+
+| operator | example | finds |
+|---|---|---|
+| `in:archive` | `/s in:archive release plan` | ONLY archived topics (spec 041 FR-TA-003): their messages, titles and files. Same read door as any search. `in:#archive` stays the channel named archive. |
+
+- Grammar (`internal/search`): `in:archive` is a scope, like `type:`: it
+  leaves the tree and sets `Query.Archive`. It must be a top-level term (not
+  negated, not inside OR); it narrows the sections to message, topic and
+  file, so `in:archive type:user` is a 400.
+- Store: `SearchQuery.Archived` turns the archive filter round
+  (`archivedScopeSQL`, the Memory check `!= q.Archived`) on the index path
+  and the ScanOnly path alike.
+- Hub: each message, topic and file row of such a search carries
+  `"archived": true`; the WUI row adds "archived" to its place
+  (`search.archived`), and opening it opens the topic's own read.
+- WUI: `archive` is one of the `in:` / `channel:` values the omnibox offers,
+  also on the hub's catalogue (`ensureSearchOperators`).

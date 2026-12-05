@@ -145,6 +145,13 @@ func channelValue(term *Term, lv string, neg bool) string {
 		term.Contacts = true
 		return ""
 	}
+	if lv == "archive" { // reserved, as contacts; #archive is a channel (SPL-7280)
+		if neg { // it picks the scope, as type: picks the sections
+			return "in:archive cannot be negated"
+		}
+		term.Archive = true
+		return ""
+	}
 	c := strings.TrimPrefix(lv, "#")
 	switch {
 	case c == "dm":
@@ -155,7 +162,7 @@ func channelValue(term *Term, lv string, neg bool) string {
 		}
 		term.Channel = c
 	default:
-		return "in: must be a channel (#name), dm, file-streams or contacts"
+		return "in: must be a channel (#name), dm, archive, file-streams or contacts"
 	}
 	return ""
 }

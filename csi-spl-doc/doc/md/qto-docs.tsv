@@ -338,3 +338,5 @@ af14622a-d995-4d89-8d65-749bddd1e4d3	csi-spl-orc/src/bash/features/spawn-agents/
 f8c59802-11df-4bc5-aa8b-0a94cacee670	csi-spl-orc/src/bash/features/spawn-agents/assets/commands/signed-prompt.md	t1
 4ba957e9-9937-475a-9c05-daadef78d8ec	csi-spl-orc/src/bash/features/dispatch/brief-reflection.tpl.md	t1
 9739f5d7-c595-406e-b26f-664b9bc02605	csi-spl-orc/src/bash/features/spool-install/assets/agy/rules/40-git-no-pager.md	t1
+83acea76-a20a-437e-8ac4-3712fc58730d	csi-spl-doc/doc/md/guides/devops/box-health-for-people.md	t1
+a75c180a-8293-4f6b-b732-43f3af20e5e9	csi-spl-doc/doc/md/guides/devops/box-checks-agent-runbook.md	t1

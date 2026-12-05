@@ -86,17 +86,26 @@ runs first: a fleet reader outside the group would read the other user's
 live processes as gone and delete their files. The fstab file is refused
 while a required member lacks the group, and while a workspace OS user
 (cnf `env.box.workspace_user_prefix`) or the CI runner user is in it.
+It is also refused while the census of the measure report (section 2.2)
+reads `out` or `unknown` above 0: a process of a member (by effective uid,
+in the host pid namespace, `(sd-pam)` left out) lacks the gid on its `Gid:`
+/ `Groups:` line. A process keeps the groups it started with, so a run whose
+groups file adds a member stops before the remount: restart that user's
+sessions, then apply the fstab file alone. As a non-root user the census
+cannot read other users' pid namespaces and counts them `unknown`: run the
+dry run as root.
 
-1. As each fleet user, the census of the measure report (section 2.2)
-   reads `out=0`.
-2. Dry run: `cd csi-spl-iac && BOX_CLASS=<class> BOX_OS_FILES=group-spool-agents.tsv,fstab-proc-hidepid.conf ./run -a do_box_os_apply`
+1. The census reads `out=0 unknown=0` (the dry run below prints
+   `REFUSED group spool-agents: census ...` otherwise).
+2. Dry run: `cd csi-spl-iac && sudo env BOX_CLASS=<class> BOX_OS_FILES=group-spool-agents.tsv,fstab-proc-hidepid.conf ./run -a do_box_os_apply`
 3. Given the GO: `cd csi-spl-iac && sudo env BOX_CLASS=<class> BOX_OS_BOX_USER=<box user> BOX_OS_AGENT_USER=<agent user> BOX_OS_FILES=group-spool-agents.tsv,fstab-proc-hidepid.conf DRY_RUN=0 ./run -a do_box_os_apply`
 4. Prove it: `do_box_os_drift` reads `ok mount /proc ...`, and
    `cd csi-spl-orc && ./run -a do_spl_box_seat_check` passes its `hidepid`
    row.
 
 A process keeps the groups it started with: a seat or tmux server started
-before its user joined the group needs a restart (the census finds it).
+before its user joined the group needs a restart (the gate's census finds
+it and refuses the remount until then).
 
 ## 2. The files
 

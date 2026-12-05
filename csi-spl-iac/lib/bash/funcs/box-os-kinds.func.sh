@@ -104,12 +104,38 @@ box_os_files_of_kind() {
   return 0
 }
 
+# box_os_census <user> <gid>: "<in> <out> <unknown>": the processes running
+# as the user (effective uid: a setuid sudo of the user runs as root and sees
+# everything anyway) in the host pid namespace (that of pid 1) that carry the gid (Gid: or Groups:
+# of <root>/proc/<pid>/status), that lack it, and whose namespace could not
+# be read (run as root for none). A process keeps the groups it started with,
+# so a member added to /etc/group is still "out" until its session restarts
+# (hidepid-h4-measure.md 2.2). (sd-pam) is left out, as in the measurement.
+box_os_census() {
+  local r="${BOX_OS_ROOT:-}" uid host d st ns in=0 out=0 unk=0
+  uid="$(awk -F: -v u="$1" '$1 == u { print $3; exit }' "$r/etc/passwd" 2>/dev/null)"
+  [[ -n "$uid" ]] || { echo "0 0 0"; return 0; }
+  host="$(readlink "$r/proc/1/ns/pid" 2>/dev/null)"
+  for d in "$r"/proc/[0-9]*; do
+    st="$(cat "$d/status" 2>/dev/null)" || continue
+    awk -v u="$uid" '$1 == "Uid:" && $3 == u { f = 1 } END { exit !f }' <<<"$st" || continue
+    awk '$1 == "Name:" && $2 == "(sd-pam)" { f = 1 } END { exit !f }' <<<"$st" && continue
+    ns="$(readlink "$d/ns/pid" 2>/dev/null)"
+    if [[ -z "$ns" || -z "$host" ]]; then unk=$((unk + 1)); continue; fi
+    [[ "$ns" == "$host" ]] || continue
+    if awk -v g="$2" '$1 == "Gid:" && ($2 == g || $3 == g) { f = 1 } $1 == "Groups:" { for (i = 2; i <= NF; i++) if ($i == g) f = 1 } END { exit !f }' <<<"$st"
+    then in=$((in + 1)); else out=$((out + 1)); fi
+  done
+  echo "$in $out $unk"
+}
+
 # box_os_group_gate_file <groups file> <group> <class> <members-pending>: the
 # gate's reasons for one groups baseline file; rc 3 with them, 2 when the file
 # does not name the group for this class
 box_os_group_gate_file() {
-  local rnd g m need st cnt rc=0 found=0 out=0 nouser=0
+  local rnd g m need st cnt rc=0 found=0 out=0 nouser=0 gid c ci co cu pin=0 pout=0 punk=0
   rnd="$(mktemp)" || return 1
+  gid="$(box_os_gid "$2")"
   if ! box_os_render "$(box_os_dir)/$1" "$rnd" 2>/dev/null; then
     echo "group $2: $1 has an unset token"; rm -f "$rnd"; return 3
   fi
@@ -117,7 +143,13 @@ box_os_group_gate_file() {
     [[ "$g" == "$2" ]] || continue
     found=1; st="$(box_os_row_state "$m" "$g" "$need")"
     case "$st" in missing) [[ "$4" == 1 ]] || out=$((out + 1)) ;; nouser) nouser=$((nouser + 1)) ;; esac
+    [[ "$st" == ok && -n "$gid" ]] || continue
+    c="$(box_os_census "$m" "$gid")"; read -r ci co cu <<<"$c"
+    pin=$((pin + ci)); pout=$((pout + co)); punk=$((punk + cu))
   done < <(box_os_groups_rows "$rnd" "$3")
+  if (( pout + punk > 0 )); then
+    echo "group $2: census in=$pin out=$pout unknown=$punk: processes of its members lack the gid (started before they joined): restart those sessions (re-login, polkit), then apply the fstab file alone; unknown = a pid namespace this user cannot read: run it as root"; rc=3
+  fi
   [[ "$out" == 0 ]] || { echo "group $2: $out member(s) of $1 not in it (apply $1 first)"; rc=3; }
   [[ "$nouser" == 0 ]] || { echo "group $2: $nouser required member(s) of $1 are no user here"; rc=3; }
   if [[ "$found" == 1 ]]; then
@@ -185,13 +217,16 @@ box_os_live_missing() {
 
 # box_os_fstab_set <line> <mount point>: replace the box's uncommented fstab
 # line(s) of the mount point by line, or append it; the file keeps its mode
+# and owner. Atomic: a temp file in the same dir, then mv
 box_os_fstab_set() {
-  local f="${BOX_OS_ROOT:-}/etc/fstab" t rc
-  t="$(mktemp)" || return 1
-  touch "$f" || { rm -f "$t"; return 1; }
-  awk -v mp="$2" -v l="$1" '
+  local f="${BOX_OS_ROOT:-}/etc/fstab" t
+  touch "$f" || return 1
+  t="$(mktemp "$f.box-os.XXXXXX")" || return 1
+  if awk -v mp="$2" -v l="$1" '
     !/^[[:space:]]*#/ && NF >= 4 && $2 == mp { if (!d) print l; d = 1; next }
-    { print } END { if (!d) print l }' "$f" >"$t" && cat "$t" >"$f"
-  rc=$?
-  rm -f "$t"; return "$rc"
+    { print } END { if (!d) print l }' "$f" >"$t" && chmod --reference="$f" "$t" &&
+    { [[ -n "${BOX_OS_ROOT:-}" ]] || chown --reference="$f" "$t"; } && mv -f "$t" "$f"; then
+    return 0
+  fi
+  rm -f "$t"; return 1
 }

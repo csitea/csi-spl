@@ -338,7 +338,7 @@ _box_os_apply_groups() {
 
 # _box_os_apply_fstab_line <line> <dry> <name> <rendered>: one fstab line:
 # box line + live options; dry 0 writes the line. Sets _BOX_OS_LIVE=1 when
-# the live mount lacks an option; rc 3 when something differs and dry != 0
+# the live mount lacks an option; rc 0, or 1 when the write fails
 _box_os_apply_fstab_line() {
   local mp type opts have live miss ts
   read -r _ mp type opts _ <<<"$1"

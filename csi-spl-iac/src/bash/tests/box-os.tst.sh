@@ -28,12 +28,19 @@
 #             an apply naming fstab first still runs the group first; the gid
 #             is the box's, the other fstab lines stay; drift reads the live
 #             options; the seat check's hidepid probe passes after it
+#         10. W1 (R7 of 5697ddec2): a member that joins in the run but whose
+#             running process lacks the gid stops the remount (the group is
+#             written, the fstab line is not); a process in another pid
+#             namespace, (sd-pam) and a setuid sudo (effective root) are
+#             left out; an unreadable namespace
+#             refuses; after the session restarts, the fstab file applies
 #
 #          CONTROLS: case 7 must go red when one byte of an installed file
 #          changes, when a sysctl is reset and when a token is unset (drift
 #          caught); cases 1 and 3 go red against an apply that ignores
 #          DRY_RUN or BOX_OS_FILES; case 9 goes red without the member gate,
-#          the forbidden gate, the groups-first order or the live check (red
+#          the forbidden gate, the groups-first order or the live check, and
+#          case 10 without the process census (red
 #          runs in the landing commit body).
 #------------------------------------------------------------------------------
 # shellcheck disable=SC2034  # rc, out, sum0, rc1, rc2 are read by expect's eval
@@ -231,6 +238,32 @@ if source "$IAC_DIR/../csi-spl-orc/src/bash/run/spl-box-seat-check.func.sh" 2>/d
   out="$(spl_bsc_probe "$R" 0 2>/dev/null)"
   expect "9 CONTROL the seat check fails without it" '[[ "$out" == *"check=hidepid verdict=fail"* ]]'
 else bad "9 cannot source the seat check"; fi
+
+# 10. W1: the members' running processes carry the gid before the remount
+newroot 10; h4seed
+HNS='pid:[4026531836]'
+# fakeproc <pid> <uid> <groups> <pid ns link> <name>
+fakeproc() {
+  mkdir -p "$R/proc/$1/ns"; ln -sfn "$4" "$R/proc/$1/ns/pid"
+  printf 'Name:\t%s\nUid:\t%s\t%s\t%s\t%s\nGid:\t%s\t%s\t%s\t%s\nGroups:\t%s \n' "$5" "$2" "$2" "$2" "$2" "$2" "$2" "$2" "$2" "$3" >"$R/proc/$1/status"
+}
+fakeproc 1 0 "" "$HNS" systemd
+fakeproc 200 1500 "977 1500" "$HNS" tmux
+fakeproc 201 1501 "1501" "$HNS" claude
+fakeproc 202 1500 "1500" 'pid:[4026532999]' sh
+fakeproc 203 1501 "1501" "$HNS" '(sd-pam)'
+# a sudo of the agent user: real uid 1501, effective root (sees all anyway)
+fakeproc 204 1501 "0" "$HNS" sudo; sed -i 's/^Uid:.*/Uid:\t1501\t0\t0\t0/' "$R/proc/204/status"
+out="$(DRY_RUN=0 BOX_OS_FILES=$GRP,$FST do_box_os_apply 2>&1)"; rc=$?
+expect "10 CONTROL a member joined in this run, its process lacks the gid: rc 3, census out=1" '[[ $rc == 3 && "$out" == *"census in=1 out=1 unknown=0"* ]]'
+expect "10 the group is written, the fstab line and the remount are not" 'grep -q "^spool-agents:x:977:.*agent-user-x" "$R/etc/group" && grep -qx "proc /proc proc defaults 0 0" "$R/etc/fstab" && [[ "$out" != *"after skipped (fake root): mount"* ]]'
+rm -f "$R/proc/201/ns/pid"
+out="$(DRY_RUN=0 BOX_OS_FILES=$FST do_box_os_apply 2>&1)"; rc=$?
+expect "10 CONTROL an unreadable pid namespace refuses" '[[ $rc == 3 && "$out" == *"unknown=1"* ]] && grep -qx "proc /proc proc defaults 0 0" "$R/etc/fstab"'
+fakeproc 201 1501 "977 1501" "$HNS" claude
+out="$(DRY_RUN=0 BOX_OS_FILES=$FST do_box_os_apply 2>&1)"; rc=$?
+expect "10 after the session restart the fstab file applies alone" '[[ $rc == 0 ]] && grep -qx "proc /proc proc defaults,nosuid,nodev,noexec,hidepid=invisible,gid=977 0 0" "$R/etc/fstab"'
+expect "10 the fstab rewrite leaves no temp file" '[[ -z "$(find "$R/etc" -name "fstab.box-os.*")" ]]'
 
 # 8. no class
 rm -f "$SPOOL_BOX_ENV"

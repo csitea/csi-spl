@@ -50,16 +50,28 @@ async function setField(p, sel, value) {
 /* SPL-7283: the block is longer than the card's 20-line preview (code-view.mjs
    PREVIEW_LIMIT), so read the WHOLE source from the code dialog, then close it */
 const CV_DLG = '[data-testid=ui-dialog]:has([data-testid=code-viewer-lines])'
+/* wf 10 run 47486000117: on the CI runner the 2nd open, after the Cursor
+   section expands, got no dialog in 5 s (a mouse click on a shifting layout;
+   n=2 of 2 there, 0 of 2 on a box). So a DOM click, up to 3 tries, and a
+   miss says what the page held instead of a bare '' */
 const scriptText = async (p) => {
-  const open = await p.$('[data-test=connect-agent-script] [data-testid=code-open]')
-  if (!open) return ''
-  await open.click()
-  const dlg = await p.waitForSelector(CV_DLG, { visible: true, timeout: 5000 }).catch(() => null)
-  if (!dlg) return ''
-  const text = await dlg.evaluate((d) => [...d.querySelectorAll('.code-line .code-src')].map((r) => r.textContent).join('\n'))
-  await p.keyboard.press('Escape')
-  await p.waitForSelector(CV_DLG, { hidden: true, timeout: 5000 }).catch(() => {})
-  return text
+  const OPEN = '[data-test=connect-agent-script] [data-testid=code-open]'
+  for (let i = 0; i < 3; i++) {
+    await p.waitForSelector(CV_DLG, { hidden: true, timeout: 5000 }).catch(() => {})
+    const clicked = await p.$eval(OPEN, (b) => { b.click(); return true }).catch(() => false)
+    if (!clicked) { console.log('  note: no code-open button in the block'); return '' }
+    const dlg = await p.waitForSelector(CV_DLG, { visible: true, timeout: 4000 }).catch(() => null)
+    if (!dlg) {
+      const n = await p.$$eval('[data-testid=ui-dialog]', (d) => d.length).catch(() => -1)
+      console.log(`  note: code dialog not open after try ${i + 1} (ui-dialogs: ${n})`)
+      continue
+    }
+    const text = await dlg.evaluate((d) => [...d.querySelectorAll('.code-line .code-src')].map((r) => r.textContent).join('\n'))
+    await p.keyboard.press('Escape')
+    await p.waitForSelector(CV_DLG, { hidden: true, timeout: 5000 }).catch(() => {})
+    return text
+  }
+  return ''
 }
 
 /* spec 061 FR-004: the mock ids are legacy (CLE-01, GRK-7); pin the browser's

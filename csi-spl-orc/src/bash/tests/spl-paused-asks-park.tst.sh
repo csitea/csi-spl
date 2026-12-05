@@ -11,6 +11,9 @@
 #      does not hold is named (rc 1).
 #   3. A re-run parks nothing twice (already paused).
 #   4. No PAUSED_ASKS_FILE: FATAL, rc 1, nothing read.
+#   5. SPL-7183: the file's last line has no newline: its ask is parked all
+#      the same. RED CONTROL: drop `|| [[ -n "$line" ]]` from the read loop
+#      of spl_paused_asks_first_per_line and the last ask stays queued.
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -115,6 +118,14 @@ grep -q "ask ${A1:0:8} is already paused" <<<"$out" && grep -q "0 ask(s) parked"
 out="$(park PAUSED_ASKS_FILE="$T/nope.txt" 2>&1)"; rc=$?
 [[ $rc -eq 1 ]] && grep -q "FATAL PAUSED_ASKS_FILE" <<<"$out" &&
   pass "4. no list file: FATAL rc 1" || fail "4. rc=$rc: $out"
+
+# 5. the last line without its newline
+A7=a7a7a7a7-0000-4000-8000-000000000007
+jq --argjson r "$(row "$A7" queued "$TP")" '. + [$r]' "$T/hub/main.json" >"$T/hub/next.json" && mv "$T/hub/next.json" "$T/hub/main.json"
+printf '# ask\ttopic\n%s\t%s\n%s\t%s' "$A1" "$TP" "$A7" "$TP" >"$T/nonl.txt"
+out="$(park PAUSED_ASKS_FILE="$T/nonl.txt" DRY_RUN=0 2>&1)"
+[[ "$(tail -c 1 "$T/nonl.txt" | od -An -c | tr -d ' ')" != '\n' && "$(st "$A7")" == paused ]] && grep -q "1 ask(s) parked" <<<"$out" &&
+  pass "5. the last line without a newline is read: its ask is parked" || fail "5. A7=$(st "$A7"): $out"
 
 echo "--- $fails failure(s)"
 [[ $fails -eq 0 ]]

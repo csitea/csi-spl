@@ -43,10 +43,13 @@ do_spl_paused_asks_park() {
 }
 
 # The first uuid of each non-comment line of FILE, lower case, once each.
+# The last line counts with or without its newline (SPL-7183).
 spl_paused_asks_first_per_line() {  # FILE
-  grep -v '^[[:space:]]*#' "$1" | while IFS= read -r line; do
+  local line
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    [[ "$line" =~ ^[[:space:]]*# ]] && continue
     grep -oiE '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}' <<<"$line" | sed -n 1p
-  done | tr 'A-F' 'a-f' | awk '!seen[$0]++'
+  done <"$1" | tr 'A-F' 'a-f' | awk '!seen[$0]++'
 }
 
 # Park one ask: 0 = parked (or would be), 1 = failed, 2 = skipped.

@@ -550,6 +550,7 @@ tests/e2e/tenant-measure-no-forced-layout.test.mjs 6
 tests/e2e/tenant-settings.test.mjs 54
 tests/e2e/tenant-switcher.test.mjs 2
 tests/e2e/tenant-text-measure.test.mjs 2
+tests/e2e/thread-arrow-autoscroll.test.mjs 20
 tests/e2e/thread-dock-target.test.mjs 21
 tests/e2e/thread-jump-edit.test.mjs 3
 tests/e2e/thread-jump.test.mjs 7

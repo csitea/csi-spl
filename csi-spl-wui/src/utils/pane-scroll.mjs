@@ -33,3 +33,14 @@ export function openThreadRow(row) {
   if (!row || typeof row.focus !== 'function') return
   row.focus({ preventScroll: true })
 }
+
+/**
+ * SPL-7335: a reply of the topic pane goes to the pane's top (newest first)
+ * or bottom (newest last) edge; pane-edge.mjs is loaded on the first such
+ * step. Any other feed keeps the nearest-edge walk. Used by Up / Down
+ * (msg-shortcuts-dom.mjs) and the vim layer's landing (useVimNavigation.ts).
+ */
+export function stepScroll(scroller, row) {
+  if (!row.closest('aside.topic')) return scrollRowIntoPane(scroller, row)
+  void import('./pane-edge.mjs').then((m) => m.scrollStepIntoPane(scroller, row))
+}

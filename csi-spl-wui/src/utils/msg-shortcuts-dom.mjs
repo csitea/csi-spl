@@ -6,7 +6,7 @@
 import { backJump, listRowFor, parentJump, replyBack } from './msg-shortcuts.mjs'
 import { requestMessageJump } from './msg-jump.mjs'
 import { stepRow } from './row-keys.mjs'
-import { scrollRowIntoPane } from './pane-scroll.mjs'
+import { scrollRowIntoPane, stepScroll } from './pane-scroll.mjs'
 import { scrollerOf } from './scroll-anchor.mjs'
 
 /** A menu, a dialog or a sheet is open: no shortcut fires under it, and
@@ -34,19 +34,19 @@ function feedCards(row) {
   return feed ? [...feed.querySelectorAll('article.msg')].filter((r) => r.closest('[role="feed"]') === feed) : []
 }
 
-/** Select `row`: it takes the focus and its pane scrolls it into view. */
-function selectRow(row) {
+/** Select `row`: it takes the focus and its pane scrolls it into view (`scroll`: how). */
+function selectRow(row, scroll = scrollRowIntoPane) {
   row.focus({ preventScroll: true })
   /* the feed's own scroller, never the document (pane-scroll.mjs) */
   const scroller = scrollerOf(row)
-  if (scroller !== document.scrollingElement && scroller !== document.documentElement) scrollRowIntoPane(scroller, row)
+  if (scroller !== document.scrollingElement && scroller !== document.documentElement) scroll(scroller, row)
 }
 
 /** Move the selection (the focus) `step` messages along `row`'s feed. True when it moved. */
 export function stepFeedSelection(row, step) {
   const next = row ? stepRow(feedCards(row), row, step) : null
   if (!next) return false
-  selectRow(next)
+  selectRow(next, stepScroll)
   return true
 }
 

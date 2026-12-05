@@ -1170,6 +1170,7 @@ declare module '~/utils/unread-landing.mjs' {
 declare module '~/utils/pane-scroll.mjs' {
   export function scrollRowToTop(scroller: HTMLElement, row: Element): void
   export function scrollRowIntoPane(scroller: HTMLElement, row: Element): void
+  export function stepScroll(scroller: HTMLElement, row: Element): void
   export function openThreadRow(row: HTMLElement | null | undefined): void
 }
 

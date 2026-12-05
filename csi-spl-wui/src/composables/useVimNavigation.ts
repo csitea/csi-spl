@@ -23,7 +23,7 @@
 import '~/assets/css/vim-nav.css'
 import { VIM_SEQ_IDLE, vimNavMatch, vimNavOn } from '~/utils/vim-nav.mjs'
 import { activePanelOf, panelEntry, panelItems, panelRoot, resolveNextPanel, visiblePanels, vimStepItem } from '~/utils/vim-panels'
-import { scrollRowIntoPane } from '~/utils/pane-scroll.mjs'
+import { stepScroll } from '~/utils/pane-scroll.mjs'
 import { scrollerOf } from '~/utils/scroll-anchor.mjs'
 import { useVimNav } from '~/stores/vim-nav'
 import type { Router } from 'vue-router'
@@ -57,7 +57,8 @@ function land(el: HTMLElement) {
   el.focus({ preventScroll: true })
   mark(el)
   const scroller = scrollerOf(el)
-  if (scroller !== document.scrollingElement && scroller !== document.documentElement) scrollRowIntoPane(scroller as HTMLElement, el)
+  /* SPL-7335: a reply of the topic pane goes to its top / bottom edge by the reading order */
+  if (scroller !== document.scrollingElement && scroller !== document.documentElement) stepScroll(scroller as HTMLElement, el)
 }
 
 /** The row holding `active` (or being it), else null (the panel root, a heading). */

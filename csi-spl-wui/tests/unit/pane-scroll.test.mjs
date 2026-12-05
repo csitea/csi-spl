@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { openThreadRow, scrollRowIntoPane, scrollRowToTop } from '../../src/utils/pane-scroll.mjs'
+import { edgeDelta, scrollRowToEdge, scrollStepIntoPane, threadEdge } from '../../src/utils/pane-edge.mjs'
 import { channelSidebarSrc } from './lib/channel-sidebar-src.mjs'
 
 const WUI = join(dirname(fileURLToPath(import.meta.url)), '../..')
@@ -154,5 +155,101 @@ describe('a thread is not scrolled', () => {
     assert.doesNotMatch(card, /useSidePane/)
     const anchor = read('src/composables/useScrollAnchor.ts')
     assert.match(anchor, /if \(!enabled\(\)\) return null/)
+  })
+})
+
+/* SPL-7335 (HUM-10, t1 3944bfc5): Up / Down in the topic pane puts the new
+   reply on the pane's top edge (newest first) or bottom edge (newest last). */
+describe('threadEdge: the edge follows the reading order, in the topic pane only', () => {
+  const rowIn = ({ pane, order }) => ({
+    closest(sel) {
+      if (sel === 'aside.topic') return pane ? {} : null
+      if (sel === '.live-rows') return { getAttribute: (a) => (a === 'data-order' ? order ?? null : null) }
+      return null
+    },
+  })
+  it('newest first (no data-order) -> top', () => assert.equal(threadEdge(rowIn({ pane: true })), 'top'))
+  it('newest last -> bottom', () => assert.equal(threadEdge(rowIn({ pane: true, order: 'newest-last' })), 'bottom'))
+  it('outside the topic pane (the middle list) -> none, the nearest-edge walk stays', () => {
+    assert.equal(threadEdge(rowIn({ pane: false, order: 'newest-last' })), '')
+    assert.equal(threadEdge(null), '')
+  })
+})
+
+describe('edgeDelta', () => {
+  const pane = { top: 100, bottom: 700 }
+  it('top: the row top meets the pane top', () => assert.equal(edgeDelta({ top: 450, bottom: 550 }, pane, 'top'), 350))
+  it('bottom: the row bottom meets the pane bottom', () => assert.equal(edgeDelta({ top: 450, bottom: 550 }, pane, 'bottom'), -150))
+  it('bottom, a row below the pane: scrolls down to it', () => assert.equal(edgeDelta({ top: 800, bottom: 900 }, pane, 'bottom'), 200))
+  it('a row taller than the pane aligns its start, in both orders', () => {
+    const tall = { top: 300, bottom: 1000 }
+    assert.equal(edgeDelta(tall, pane, 'top'), 200)
+    assert.equal(edgeDelta(tall, pane, 'bottom'), 200)
+  })
+})
+
+describe('scrollRowToEdge / scrollStepIntoPane', () => {
+  /* a scroller at viewport top 100, 600 px visible; the row at `rowTop` while scrollTop is 0 */
+  function pane({ rowTop, rowH = 100, order, inPane = true }) {
+    const scroller = {
+      scrollTop: 0, clientTop: 0, clientHeight: 600,
+      getBoundingClientRect() { return { top: 100, bottom: 700 } },
+    }
+    const row = {
+      getBoundingClientRect() { return { top: rowTop - scroller.scrollTop, bottom: rowTop + rowH - scroller.scrollTop } },
+      closest(sel) {
+        if (sel === 'aside.topic') return inPane ? {} : null
+        if (sel === '.live-rows') return { getAttribute: () => order ?? null }
+        return null
+      },
+    }
+    return { scroller, row }
+  }
+  it('newest first: an already visible reply still moves to the top edge (the base left it where it was)', () => {
+    const { scroller, row } = pane({ rowTop: 400 })
+    scrollStepIntoPane(scroller, row)
+    assert.equal(row.getBoundingClientRect().top, 100)
+  })
+  it('newest last: an already visible reply moves to the bottom edge', () => {
+    const { scroller, row } = pane({ rowTop: 1200, order: 'newest-last' })
+    scroller.scrollTop = 800
+    scrollStepIntoPane(scroller, row)
+    assert.equal(row.getBoundingClientRect().bottom, 700)
+  })
+  it('the middle list keeps the nearest-edge walk: a visible row does not move', () => {
+    const { scroller, row } = pane({ rowTop: 400, inPane: false })
+    scrollStepIntoPane(scroller, row)
+    assert.equal(scroller.scrollTop, 0)
+  })
+  it('smooth scrollTo unless reduced motion; reduced motion sets scrollTop at once', () => {
+    const calls = []
+    const { scroller, row } = pane({ rowTop: 400 })
+    scroller.scrollTo = (o) => calls.push(o)
+    const had = globalThis.window
+    globalThis.window = { matchMedia: () => ({ matches: false }) }
+    try {
+      scrollRowToEdge(scroller, row, 'top')
+      assert.deepEqual(calls, [{ top: 300, behavior: 'smooth' }])
+      globalThis.window = { matchMedia: () => ({ matches: true }) }
+      scrollRowToEdge(scroller, row, 'top')
+      assert.equal(calls.length, 1)
+      assert.equal(scroller.scrollTop, 300)
+    } finally {
+      if (had === undefined) delete globalThis.window
+      else globalThis.window = had
+    }
+  })
+})
+
+describe('SPL-7335 wiring', () => {
+  it('Up / Down (stepFeedSelection) and the vim landing use stepScroll', () => {
+    assert.match(read('src/utils/msg-shortcuts-dom.mjs'), /selectRow\(next, stepScroll\)/)
+    assert.match(read('src/utils/pane-scroll.mjs'), /import\('\.\/pane-edge\.mjs'\)\.then\(\(m\) => m\.scrollStepIntoPane\(scroller, row\)\)/)
+    assert.match(read('src/composables/useVimNavigation.ts'), /stepScroll\(scroller as HTMLElement, el\)/)
+  })
+  it('the topic pane carries its order, and newest last pins the header at the bottom on desktop', () => {
+    const src = read('src/components/TopicPane.vue')
+    assert.match(src, /:data-order="newestLast \? 'newest-last' : 'newest-first'"/)
+    assert.match(src, /\.topic\[data-order="newest-last"\] > header \{\s*order: 1;/)
   })
 })

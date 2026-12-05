@@ -7,6 +7,7 @@
     data-test="topic-section"
     data-section="channel"
     :data-selected="topic.paneSelected ? 'true' : undefined"
+    :data-order="newestLast ? 'newest-last' : 'newest-first'"
     :aria-label="heading"
     @click="onTopicPaneClick"
   >
@@ -262,6 +263,19 @@ if (import.meta.client && !api.mock) {
 }
 </script>
 <style scoped>
+/* SPL-7335 (HUM-10, t1 3944bfc5, msg ffc5d95d): "the active topic will stay at
+   the top or the bottom based on whether or not the person uses pre-pend or
+   append setting". The header (the topic's text) is outside the replies'
+   scroller, so it stays put while they scroll: at the pane's top for newest
+   first, at its bottom for newest last, the end new replies arrive at. Desktop
+   widths only: a phone keeps its Back row on top. */
+@media (min-width: 821px) {
+  .topic[data-order="newest-last"] > header {
+    order: 1;
+    border-bottom: 0;
+    border-top: 1px solid var(--color-border);
+  }
+}
 /* spec 196 3.2 (row T6): the tag row under row 2, its own line; on a phone 44 px for its taps.
    26 px is the mounted bar's height (the + Add tag pill), so the header does not grow when it loads. */
 .tags-slot {

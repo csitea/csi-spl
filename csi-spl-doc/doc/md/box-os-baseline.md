@@ -41,8 +41,11 @@ cd csi-spl-iac && BOX_PKG=unattended-upgrades BOX_PKG_REASON="box OS baseline H2
 
 The files that name a user or a home carry `${BOX_OS_<NAME>}` tokens; set
 them in the box config (never in git). Today: `BOX_OS_DESK_USER` and
-`BOX_OS_DESK_HOME` (the desk user and its home, for `logrotate-pre-push.conf`).
-An unset token refuses that file, and the drift check reports it.
+`BOX_OS_DESK_HOME` (the desk user and its home, for `logrotate-pre-push.conf`),
+`BOX_OS_BOX_USER` and `BOX_OS_AGENT_USER` (the fleet's box user and agent
+user, for `group-spool-agents.tsv`). An unset token refuses that file, and
+the drift check reports it. `${GID:<group>}` is not set by hand: it is the
+group's number on the box, read at apply time.
 
 ### 1.3 See what would change
 
@@ -70,6 +73,31 @@ cd csi-spl-iac && BOX_CLASS=<class> ./run -a do_box_os_drift
 
 Exit 0 and only `ok` / `n/a` lines: the box matches the baseline.
 
+### 1.6 /proc hidepid (H4): the group first, then the mount
+
+H4 (owner, t1 `fc2df9b5` msg `43f9fe03`: "add the mount line + group to the
+H1 baseline, dry run by default; you apply per box"; measured GO in
+[hidepid-h4-measure.md](../../specs/071-box-runtime/hidepid-h4-measure.md)).
+Two files, one GO per box: `group-spool-agents.tsv` (the box user, the agent
+user and `polkitd` in `spool-agents`) and `fstab-proc-hidepid.conf` (`/proc`
+mounted `hidepid=invisible,gid=<spool-agents gid>`, in `/etc/fstab` and live
+by `mount -o remount`). Whatever order they are named in, the groups file
+runs first: a fleet reader outside the group would read the other user's
+live processes as gone and delete their files. The fstab file is refused
+while a required member lacks the group, and while a workspace OS user
+(cnf `env.box.workspace_user_prefix`) or the CI runner user is in it.
+
+1. As each fleet user, the census of the measure report (section 2.2)
+   reads `out=0`.
+2. Dry run: `cd csi-spl-iac && BOX_CLASS=<class> BOX_OS_FILES=group-spool-agents.tsv,fstab-proc-hidepid.conf ./run -a do_box_os_apply`
+3. Given the GO: `cd csi-spl-iac && sudo env BOX_CLASS=<class> BOX_OS_BOX_USER=<box user> BOX_OS_AGENT_USER=<agent user> BOX_OS_FILES=group-spool-agents.tsv,fstab-proc-hidepid.conf DRY_RUN=0 ./run -a do_box_os_apply`
+4. Prove it: `do_box_os_drift` reads `ok mount /proc ...`, and
+   `cd csi-spl-orc && ./run -a do_spl_box_seat_check` passes its `hidepid`
+   row.
+
+A process keeps the groups it started with: a seat or tmux server started
+before its user joined the group needs a restart (the census finds it).
+
 ## 2. The files
 
 | file | classes | why | target |
@@ -82,9 +110,11 @@ Exit 0 and only `ok` / `n/a` lines: the box matches the baseline.
 | `apt-unattended-origins.conf` | pc, satellite | H2: Debian point updates + security, the satellite box's origins | `/etc/apt/apt.conf.d/52spl-unattended-upgrades` |
 | `logrotate-pre-push.conf` | pc | H10: rotate the desk user's `pre-push.log` | `/etc/logrotate.d/spl-pre-push` |
 | `file-modes.tsv` | pc | H10: the gate-slot dir `2770`, group `spool-agents` | modes only, no file |
+| `group-spool-agents.tsv` | pc, satellite | H4: the box user, the agent user and `polkitd` in `spool-agents` | memberships in `/etc/group` (`usermod -aG`) |
+| `fstab-proc-hidepid.conf` | pc, satellite | H4: `/proc` `hidepid=invisible,gid=<spool-agents gid>` | the `/proc` line of `/etc/fstab`, then `mount -o remount` |
 
-Encrypted swap (R3, H5) and `/proc` hidepid (H4) are their own lanes; each
-adds its file here when it lands.
+Encrypted swap (R3, H5) is its own lane; it adds its file here when it
+lands.
 
 ## 3. The file format
 
@@ -103,7 +133,13 @@ one per line, behind the file's own comment prefix (`#`, or `//` for apt):
 | `@box-os-if-pkg <pkg>` | `n/a` while the package is not installed |
 | `@box-os-sysctl <key>=<value>` | the drift check also reads the live value under `/proc/sys` |
 | `@box-os-kind modes` | a modes table instead of a file: rows of classes, path, octal mode, `user:group` (`-` = not checked), why |
+| `@box-os-kind groups` | a membership table: rows of classes, group, member, need (`required`, or `if-user` = only where that user exists), why. It only adds members; groups kind files run first in an apply |
+| `@box-os-forbid-user <user>`, `@box-os-forbid-prefix-cnf <key>` | (groups) a member that is this user, or starts with the cnf's `env.box.<key>`, refuses the file and every file that requires the group; counted, never named |
+| `@box-os-kind fstab` | fstab lines: each replaces the box's `/etc/fstab` line of its mount point (the rest of the file stays); drift also reads the live options in `/proc/mounts`. The after-commands run when the live mount lacks an option. Fstab kind files run last |
+| `@box-os-requires-group <group>` | (fstab) refused while a required member of the groups files lacks the group, or a forbidden user is in it |
+| `${GID:<group>}` | in any line: the group's number on this box; a missing group refuses the file |
 
 Tests: `csi-spl-iac/src/bash/tests/box-os.tst.sh` (a fake root, no real
-`/etc`). The code: `csi-spl-iac/src/bash/run/box-os-apply.func.sh`,
-`box-os-drift.func.sh` and `csi-spl-iac/lib/bash/funcs/box-os.func.sh`.
+`/etc` or `/proc`). The code: `csi-spl-iac/src/bash/run/box-os-apply.func.sh`,
+`box-os-drift.func.sh`, `csi-spl-iac/lib/bash/funcs/box-os.func.sh` and
+`box-os-kinds.func.sh` (the groups and fstab kinds).

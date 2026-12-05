@@ -11,13 +11,20 @@
 # @description unset ${BOX_OS_*} token or fails its check. Each write backs the
 # @description old file up under <root>/var/lib/csi-spl/box-os/backup/<ts>/ and
 # @description appends one journal line. Idempotent: a second run prints OK.
+# @description Two kinds edit a shared file (SPL-7329, H4): `groups` adds
+# @description members to /etc/group (usermod -aG), `fstab` sets one line per
+# @description mount point in /etc/fstab and remounts live. Groups files run
+# @description first and fstab files last, whatever the order named; an fstab
+# @description file with @box-os-requires-group is refused while a required
+# @description member lacks that group or a forbidden user is in it.
 # @description File format and the bare-box sequence: csi-spl-doc/doc/md/box-os-baseline.md.
 # @param BOX_CLASS (optional) - pc or satellite; default BOX_CLASS in $SPOOL_BOX_ENV
 # @param BOX_OS_FILES (optional) - comma list of baseline file names; default
 # @param        all (dry run); needed with DRY_RUN=0
 # @param DRY_RUN (optional) - 1 (default) prints only; 0 writes (as root)
 # @param BOX_OS_ROOT (optional) - a fake root dir for tests, default none (/);
-# @param        under it owners are neither set nor checked, after-commands not run
+# @param        under it owners are neither set nor checked, after-commands not run,
+# @param        group members are written into <root>/etc/group (no usermod)
 # @param BOX_OS_DIR (optional) - default $PROJ_PATH/cnf/box-os
 # @param AGENT_ID (optional) - recorded in the journal line
 # @example BOX_CLASS=pc ./run -a do_box_os_apply
@@ -175,7 +182,26 @@ _box_os_apply_one() {
   local kind
   [[ -f "$(box_os_dir)/$1" ]] || { echo "== $1: REFUSED no such baseline file in $(box_os_dir)"; return 3; }
   kind="$(box_os_meta "$(box_os_dir)/$1" kind | tail -n1)"
-  if [[ "$kind" == modes ]]; then _box_os_apply_modes "$@"; else _box_os_apply_file "$@"; fi
+  case "$kind" in
+    modes) _box_os_apply_modes "$@" ;;
+    groups) _box_os_apply_groups "$@" ;;
+    fstab) _box_os_apply_fstab "$@" ;;
+    *) _box_os_apply_file "$@" ;;
+  esac
+}
+
+# _box_os_apply_order <name...>: the names, groups kind first, fstab kind last
+# (H4: the members join the group before /proc hides the other users)
+_box_os_apply_order() {
+  local k n kind
+  for k in groups other fstab; do
+    for n in "$@"; do
+      kind="$(box_os_meta "$(box_os_dir)/$n" kind 2>/dev/null | tail -n1)"
+      [[ "$kind" == groups || "$kind" == fstab ]] || kind=other
+      [[ "$kind" == "$k" ]] && printf '%s\n' "$n"
+    done
+  done
+  return 0
 }
 
 # _box_os_apply_preflight <class> <name...>: rc 3 when any named file may not
@@ -198,6 +224,11 @@ do_box_os_apply() {
   [[ -d "$(box_os_dir)" ]] || { echo "ERROR: no baseline dir $(box_os_dir)" >&2; return 1; }
   if [[ -n "${BOX_OS_FILES:-}" ]]; then IFS=',' read -r -a names <<<"$BOX_OS_FILES"
   else mapfile -t names < <(box_os_files); fi
+  mapfile -t names < <(_box_os_apply_order "${names[@]}")
+  _BOX_OS_RUN_GROUPS=0
+  for n in "${names[@]}"; do
+    [[ "$(box_os_meta "$(box_os_dir)/$n" kind 2>/dev/null | tail -n1)" == groups ]] && _BOX_OS_RUN_GROUPS=1
+  done
   if [[ "$dry" == 0 ]]; then
     [[ -n "${BOX_OS_FILES:-}" ]] || { echo "REFUSED: DRY_RUN=0 needs BOX_OS_FILES=<file,...> (one owner GO per file)" >&2; return 3; }
     if [[ -z "${BOX_OS_ROOT:-}" && "$(id -u)" != 0 ]]; then
@@ -213,4 +244,145 @@ do_box_os_apply() {
   [[ "$dry" == 0 ]] && return "$rc"
   [[ "$rc" == 1 ]] && return 1
   return 0
+}
+
+# _box_os_apply_journal <name> <target> <rendered> <ts>: back <target> up under
+# the run's backup dir and append the journal line (shared-file kinds)
+_box_os_apply_journal() {
+  local root="${BOX_OS_ROOT:-}" jr
+  jr="$root/var/lib/csi-spl/box-os/journal.tsv"
+  mkdir -p "${jr%/*}" && printf '%s\t%s\t%s\t%s\t%s\n' "$4" "${AGENT_ID:-${USER:-?}}" "$1" "$2" \
+    "$(sha256sum "$3" | cut -d' ' -f1)" >>"$jr"
+}
+
+# _box_os_apply_backup <target> <ts>: copy <root><target> into the backup dir
+_box_os_apply_backup() {
+  local root="${BOX_OS_ROOT:-}" bak
+  bak="$root/var/lib/csi-spl/box-os/backup/$2"
+  [[ -e "$root$1" ]] || return 0
+  mkdir -p "$bak$(dirname "$1")" && cp -p "$root$1" "$bak$1"
+}
+
+# _box_os_apply_afters <rendered>: run the after-commands (real root only)
+_box_os_apply_afters() {
+  local after
+  while IFS= read -r after; do
+    [[ -n "$after" ]] || continue
+    if [[ -n "${BOX_OS_ROOT:-}" ]]; then echo "  after skipped (fake root): $after"; continue; fi
+    bash -c "$after" || { echo "  after FAILED: $after"; return 1; }
+  done < <(box_os_meta "$1" after)
+  return 0
+}
+
+# _box_os_apply_render <name> <out>: render the baseline file; prints the
+# refusal and rc 3 when a token is unset
+_box_os_apply_render() {
+  local err
+  if ! err="$(box_os_render "$(box_os_dir)/$1" "$2" 2>&1)"; then echo "== $1: REFUSED $err"; return 3; fi
+}
+
+# _box_os_apply_groups_check <raw rows> <rendered> <class>: print one line per
+# row and the forbidden count; sets _BOX_OS_ADD to the rows to add ("g<TAB>m
+# <TAB>raw"); rc 3 on a refusal
+_box_os_apply_groups_check() {
+  local raw=() g m need st i=0 rc=0 cnt seen=" "
+  _BOX_OS_ADD=()
+  mapfile -t raw < <(box_os_groups_rows "$1" "$3" | cut -f2)
+  while IFS=$'\t' read -r g m need; do
+    if [[ "$seen" != *" $g "* ]]; then
+      seen+="$g "
+      [[ -n "$(box_os_gid "$g")" ]] || { echo "  REFUSED group $g does not exist on this box"; rc=3; }
+      cnt="$(box_os_forbidden_count "$2" "$g")"
+      [[ "$cnt" == 0 ]] || { echo "  REFUSED group $g forbidden members: $cnt (a workspace or CI runner user, or an unresolved cnf prefix; remove by hand)"; rc=3; }
+    fi
+    st="$(box_os_row_state "$m" "$g" "$need")"
+    case "$st" in
+      ok) echo "  OK $g member ${raw[i]}" ;;
+      n/a) echo "  n/a $g member ${raw[i]} (no such user)" ;;
+      nouser) echo "  REFUSED $g member ${raw[i]}: no such user"; rc=3 ;;
+      *) echo "  MISSING $g member ${raw[i]}"; _BOX_OS_ADD+=("$g"$'\t'"$m"$'\t'"${raw[i]}") ;;
+    esac
+    i=$((i + 1))
+  done < <(box_os_groups_rows "$2" "$3")
+  return "$rc"
+}
+
+# _box_os_apply_groups <name> <class> <dry>: one groups-kind baseline file
+_box_os_apply_groups() {
+  local rnd row g m r rc=0 ts
+  rnd="$(mktemp)" || return 1
+  _box_os_apply_render "$1" "$rnd" || { rm -f "$rnd"; return 3; }
+  if ! box_os_targets_class "$rnd" "$2"; then
+    rm -f "$rnd"; [[ "$3" == 1 ]] || { echo "== $1: REFUSED not for class $2"; return 3; }
+    echo "== $1: skip (not for class $2)"; return 0
+  fi
+  echo "== $1 (groups)"
+  _box_os_apply_groups_check "$(box_os_dir)/$1" "$rnd" "$2" || rc=3
+  if [[ "${#_BOX_OS_ADD[@]}" == 0 ]]; then rm -f "$rnd"; return "$rc"; fi
+  if [[ "$3" != 0 || "$rc" != 0 ]]; then
+    for row in "${_BOX_OS_ADD[@]}"; do IFS=$'\t' read -r g m r <<<"$row"; echo "  would run: usermod -aG $g $r"; done
+    box_os_meta "$rnd" after | sed 's/^/  would run: /'
+    rm -f "$rnd"; return "$rc"
+  fi
+  ts="$(date -u +%Y%m%dT%H%M%SZ)"
+  _box_os_apply_backup /etc/group "$ts" || { rm -f "$rnd"; return 1; }
+  for row in "${_BOX_OS_ADD[@]}"; do
+    IFS=$'\t' read -r g m r <<<"$row"
+    box_os_group_add "$m" "$g" || { echo "  FAILED: usermod -aG $g $r"; rm -f "$rnd"; return 1; }
+    echo "  applied: $r joined $g"
+  done
+  _box_os_apply_journal "$1" /etc/group "$rnd" "$ts"
+  _box_os_apply_afters "$rnd" || rc=1
+  rm -f "$rnd"; return "$rc"
+}
+
+# _box_os_apply_fstab_line <line> <dry> <name> <rendered>: one fstab line:
+# box line + live options; dry 0 writes the line. Sets _BOX_OS_LIVE=1 when
+# the live mount lacks an option; rc 3 when something differs and dry != 0
+_box_os_apply_fstab_line() {
+  local mp type opts have live miss ts
+  read -r _ mp type opts _ <<<"$1"
+  have="$(box_os_fstab_have "$mp")"
+  live="$(box_os_live_opts "$mp" "$type")"; miss="$(box_os_live_missing "$opts" "$live")"
+  [[ -z "$miss" ]] || _BOX_OS_LIVE=1
+  if [[ "$have" == "$1" ]]; then echo "  fstab $mp: OK"
+  else
+    echo "  fstab $mp: $([[ -n "$have" ]] && echo DRIFT || echo MISSING)"
+    [[ -z "$have" ]] || echo "  - box:      $have"
+    echo "  + baseline: $1"
+  fi
+  if [[ -z "$miss" ]]; then echo "  live $mp: OK ($live)"; else echo "  live $mp: DRIFT lacks $miss (have ${live:-not mounted})"; fi
+  [[ "$have" == "$1" ]] && return 0
+  if [[ "$2" != 0 ]]; then echo "  would run: set the $mp line of /etc/fstab to the baseline line"; return 0; fi
+  ts="$(date -u +%Y%m%dT%H%M%SZ)"
+  _box_os_apply_backup /etc/fstab "$ts" && box_os_fstab_set "$1" "$mp" || return 1
+  _box_os_apply_journal "$3" /etc/fstab "$4" "$ts"
+  echo "  applied: /etc/fstab $mp line"; _BOX_OS_LIVE=1
+}
+
+# _box_os_apply_fstab <name> <class> <dry>: one fstab-kind baseline file; the
+# group gate first (members pending while a groups file runs in the same apply)
+_box_os_apply_fstab() {
+  local rnd g line rc=0 pend=0
+  rnd="$(mktemp)" || return 1
+  _box_os_apply_render "$1" "$rnd" || { rm -f "$rnd"; return 3; }
+  if ! box_os_targets_class "$rnd" "$2"; then
+    rm -f "$rnd"; [[ "$3" == 1 ]] || { echo "== $1: REFUSED not for class $2"; return 3; }
+    echo "== $1: skip (not for class $2)"; return 0
+  fi
+  echo "== $1 (fstab)"
+  [[ "$3" != 0 && "${_BOX_OS_RUN_GROUPS:-0}" == 1 ]] && pend=1
+  for g in $(box_os_meta "$rnd" requires-group); do
+    box_os_group_gate "$g" "$2" "$pend" | sed 's/^/  REFUSED /'
+    [[ "${PIPESTATUS[0]}" == 0 ]] || rc=3
+  done
+  _BOX_OS_LIVE=0
+  while IFS= read -r line; do
+    _box_os_apply_fstab_line "$line" "$([[ "$rc" == 0 ]] && echo "$3" || echo 1)" "$1" "$rnd" || { rm -f "$rnd"; return 1; }
+  done < <(box_os_fstab_lines "$rnd")
+  if [[ "$_BOX_OS_LIVE" == 1 ]]; then
+    if [[ "$3" != 0 || "$rc" != 0 ]]; then box_os_meta "$rnd" after | sed 's/^/  would run: /'
+    else _box_os_apply_afters "$rnd" || rc=1; fi
+  fi
+  rm -f "$rnd"; return "$rc"
 }

@@ -1,0 +1,24 @@
+# Box OS baseline (csi-spl-iac/cnf/box-os, SPL-7323): group memberships.
+# do_box_os_apply adds a missing member (usermod -aG), do_box_os_drift checks
+# them. It only adds: a forbidden member is reported, never removed by it.
+# One row: classes (comma list), group, member (a ${BOX_OS_*} token for a
+# box-local user), need (required, or if-user = only where the user exists), why.
+# @box-os-kind groups
+# @box-os-classes pc satellite
+#
+# H4 (owner, t1 fc2df9b5 msg 43f9fe03: "add the mount line + group to the H1
+# baseline, dry run by default; you apply per box"). Measured in
+# csi-spl-doc/specs/071-box-runtime/hidepid-h4-measure.md (SPL-7328): /proc is
+# mounted hidepid=invisible,gid=<spool-agents> (fstab-proc-hidepid.conf), so a
+# fleet reader outside spool-agents sees no other user's process and reads it
+# as gone. polkitd reads the caller's /proc/<pid>/stat; it is restarted so it
+# carries the group. Never a workspace OS user (the desk start checks refuse a
+# gid= group holding the desk's user) and never the CI runner user.
+# Set BOX_OS_BOX_USER and BOX_OS_AGENT_USER in the env or in the box config.
+# @box-os-forbid-user ghrunner
+# @box-os-forbid-prefix-cnf workspace_user_prefix
+# @box-os-after systemctl try-restart polkit.service
+# classes	group	member	need	why
+pc,satellite	spool-agents	${BOX_OS_BOX_USER}	required	H4 the box user
+pc,satellite	spool-agents	${BOX_OS_AGENT_USER}	required	H4 the agent user
+pc,satellite	spool-agents	polkitd	if-user	H4 polkit reads the caller's /proc

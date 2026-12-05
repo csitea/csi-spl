@@ -5,7 +5,9 @@
 # @description cnf/box-os/, its `@box-os-<key> <value>` header lines (comment
 # @description prefix `#` or `//`), the box class, and the `${BOX_OS_*}` tokens
 # @description that keep users, homes and box names out of git (env first,
-# @description then the box config $SPOOL_BOX_ENV).
+# @description then the box config $SPOOL_BOX_ENV). `${GID:<group>}` is the
+# @description group's number on this box (<root>/etc/group), read at render
+# @description time. The groups and fstab kinds: box-os-kinds.func.sh.
 # @example source lib/bash/funcs/box-os.func.sh; box_os_class
 #------------------------------------------------------------------------------
 
@@ -44,7 +46,8 @@ box_os_files() {
 }
 
 # box_os_render <src> <out>: copy src to out with every ${BOX_OS_<NAME>} token
-# replaced by its value; rc 4 and the token names on stderr when one is unset
+# replaced by its value and every ${GID:<group>} by the group's number; rc 4
+# and the token names on stderr when one is unset or the group does not exist
 box_os_render() {
   local text tok name val miss=""
   text="$(cat "$1"; printf x)" || return 1
@@ -57,6 +60,13 @@ box_os_render() {
     if [[ -z "$val" ]]; then miss+=" $name"; continue; fi
     text="${text//"$tok"/"$val"}"
   done < <(grep -o '\${BOX_OS_[A-Z0-9_]*}' "$1" | sort -u)
+  while read -r tok; do
+    [[ -n "$tok" ]] || continue
+    name="${tok#\$\{}"; name="${name%\}}"
+    val="$(box_os_gid "${name#GID:}")"
+    if [[ -z "$val" ]]; then miss+=" $name"; continue; fi
+    text="${text//"$tok"/"$val"}"
+  done < <(grep -o '\${GID:[a-z0-9_-]*}' "$1" | sort -u)
   if [[ -n "$miss" ]]; then echo "unset token(s):$miss" >&2; return 4; fi
   printf '%s' "$text" >"$2"
 }
@@ -106,6 +116,9 @@ box_os_owner_ok() {
   [[ "$1" == - ]] && return 0
   [[ "$wu" == - || "$wu" == "$hu" ]] && [[ "$wg" == - || "$wg" == "$hg" ]]
 }
+
+# shellcheck source=./box-os-kinds.func.sh
+. "$(dirname "${BASH_SOURCE[0]}")/box-os-kinds.func.sh"
 
 # box_os_check_owner: rc 0 when owners are compared (the real root only; a
 # fake BOX_OS_ROOT of a test is owned by whoever runs it)

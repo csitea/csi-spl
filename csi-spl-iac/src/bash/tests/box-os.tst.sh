@@ -21,11 +21,20 @@
 #             live sysctls set -> every line ok, rc 0; no box-local token
 #             value is printed
 #          8. no BOX_CLASS -> rc 1 for both actions
+#          9. H4 (SPL-7329): the groups + fstab kinds on a fake /etc/group,
+#             /etc/passwd, /etc/fstab and /proc/mounts: dry run changes
+#             nothing; the fstab file alone is refused while a member lacks
+#             spool-agents, and while a workspace or CI runner user is in it;
+#             an apply naming fstab first still runs the group first; the gid
+#             is the box's, the other fstab lines stay; drift reads the live
+#             options; the seat check's hidepid probe passes after it
 #
 #          CONTROLS: case 7 must go red when one byte of an installed file
 #          changes, when a sysctl is reset and when a token is unset (drift
 #          caught); cases 1 and 3 go red against an apply that ignores
-#          DRY_RUN or BOX_OS_FILES (red runs in the landing commit body).
+#          DRY_RUN or BOX_OS_FILES; case 9 goes red without the member gate,
+#          the forbidden gate, the groups-first order or the live check (red
+#          runs in the landing commit body).
 #------------------------------------------------------------------------------
 # shellcheck disable=SC2034  # rc, out, sum0, rc1, rc2 are read by expect's eval
 set -uo pipefail
@@ -51,9 +60,17 @@ cat >"$tmp/stub/logrotate" <<'STUB'
 [[ "${STUB_LR_FAIL:-0}" == 1 ]] && { echo "error: bad config"; exit 1; }
 exit 0
 STUB
-chmod +x "$tmp/stub/dpkg-query" "$tmp/stub/logrotate"
-export PATH="$tmp/stub:$PATH" PROJ_PATH="$IAC_DIR" SPOOL_BOX_ENV="$tmp/box.env"
+# yq: the cnf's env.box.workspace_user_prefix (the forbidden-member prefix)
+cat >"$tmp/stub/yq" <<'STUB'
+#!/usr/bin/env bash
+[[ "$2" == *workspace_user_prefix* ]] && printf '%s\n' "${STUB_WS_PREFIX-ws-}"
+exit 0
+STUB
+chmod +x "$tmp/stub/dpkg-query" "$tmp/stub/logrotate" "$tmp/stub/yq"
+: >"$tmp/cnf.yaml"
+export PATH="$tmp/stub:$PATH" PROJ_PATH="$IAC_DIR" SPOOL_BOX_ENV="$tmp/box.env" BOX_OS_CNF="$tmp/cnf.yaml"
 export BOX_OS_DESK_USER=desk-user-x BOX_OS_DESK_HOME=/home-x/desk-user-x
+export BOX_OS_BOX_USER=box-user-x BOX_OS_AGENT_USER=agent-user-x
 unset BOX_OS_FILES DRY_RUN BOX_OS_DIR AGENT_ID
 printf 'BOX_CLASS=pc\n' >"$SPOOL_BOX_ENV"
 
@@ -63,6 +80,19 @@ expect() { if eval "$2"; then ok "$1"; else bad "$1"; fi; }
 newroot() { R="$tmp/root-$1"; rm -rf "$R"; mkdir -p "$R"; export BOX_OS_ROOT="$R"; }
 nfiles() { find "$1" -type f | wc -l; }
 HARD=/etc/sysctl.d/60-spl-hardening.conf
+# h4seed: a fake /etc/group (spool-agents gid 977 holds only the box user),
+# /etc/passwd, /etc/fstab and a /proc/mounts without hidepid
+h4seed() {
+  mkdir -p "$R/etc" "$R/proc"
+  printf 'root:x:0:\nspool-agents:x:977:box-user-x\npolkitd:x:966:\n' >"$R/etc/group"
+  printf '%s\n' 'root:x:0:0::/root:/bin/sh' 'box-user-x:x:1500:1500::/h:/bin/sh' \
+    'agent-user-x:x:1501:1501::/h:/bin/sh' 'polkitd:x:966:966::/:/bin/false' \
+    'ws-acme:x:1600:1600::/h:/bin/sh' 'ghrunner:x:1700:1700::/h:/bin/sh' >"$R/etc/passwd"
+  printf 'UUID=r / ext4 defaults 0 1\nproc /proc proc defaults 0 0\n' >"$R/etc/fstab"
+  printf 'sysfs /sys sysfs rw 0 0\nproc /proc proc rw,nosuid,nodev,noexec,relatime 0 0\n' >"$R/proc/mounts"
+}
+rootsum() { find "$R" -type f -exec md5sum {} + | sort | md5sum; }
+FST=fstab-proc-hidepid.conf GRP=group-spool-agents.tsv
 
 # 1. dry run
 newroot 1
@@ -127,6 +157,7 @@ newroot 7
 mkdir -p "$R/proc/sys/kernel/yama" "$R/proc/sys/fs" "$R/proc/sys/vm" "$R/var/tmp/csi-spl-gate-slots"
 echo 0 >"$R/proc/sys/kernel/yama/ptrace_scope"; echo 0 >"$R/proc/sys/fs/suid_dumpable"; echo 60 >"$R/proc/sys/vm/swappiness"
 chmod 0777 "$R/var/tmp/csi-spl-gate-slots"
+h4seed
 sum0="$(find "$R" -type f -exec md5sum {} + | sort | md5sum)"
 out="$(STUB_PKGS=unattended-upgrades do_box_os_drift 2>&1)"; rc=$?
 expect "7 bare box rc 3" '[[ $rc == 3 ]]'
@@ -137,9 +168,10 @@ all="$(box_os_files | tr '\n' ',')"
 STUB_PKGS="unattended-upgrades systemd-coredump" DRY_RUN=0 BOX_OS_FILES="${all%,}" do_box_os_apply >/dev/null 2>&1; rc=$?
 expect "7 apply of every pc file rc 0" '[[ $rc == 0 ]]'
 echo 2 >"$R/proc/sys/kernel/yama/ptrace_scope"; echo 10 >"$R/proc/sys/vm/swappiness"
+printf 'proc /proc proc rw,nosuid,nodev,noexec,relatime,hidepid=invisible,gid=977 0 0\n' >"$R/proc/mounts"
 out="$(STUB_PKGS="unattended-upgrades systemd-coredump" do_box_os_drift 2>&1)"; rc=$?
 expect "7 baseline box: rc 0, every line ok" '[[ $rc == 0 && -z "$(grep -v -E "^ok " <<<"$out")" ]]'
-expect "7 no token value printed" '[[ "$out" != *desk-user-x* && "$out" == *"spl-pre-push"* ]]'
+expect "7 no token value printed" '[[ "$out" != *desk-user-x* && "$out" != *box-user-x* && "$out" != *agent-user-x* && "$out" == *"spl-pre-push"* ]]'
 printf '# x\n' >>"$R$HARD"
 out="$(STUB_PKGS="unattended-upgrades systemd-coredump" do_box_os_drift 2>&1)"; rc=$?
 expect "7 CONTROL one changed byte -> drift, rc 3" '[[ $rc == 3 && "$out" == *"drift file $HARD (sysctl-hardening.conf): content"* ]]'
@@ -148,6 +180,57 @@ out="$(STUB_PKGS="unattended-upgrades systemd-coredump" do_box_os_drift 2>&1)"
 expect "7 CONTROL reset sysctl -> drift" '[[ "$out" == *"drift sysctl kernel.yama.ptrace_scope want=2 have=0"* ]]'
 out="$(env -u BOX_OS_DESK_HOME STUB_PKGS=unattended-upgrades bash -c "source '$TEST_DIR/../run/box-os-drift.func.sh'; do_box_os_drift" 2>&1)"; rc=$?
 expect "7 CONTROL unset token -> missing token, rc 3" '[[ $rc == 3 && "$out" == *"missing token BOX_OS_DESK_HOME (logrotate-pre-push.conf)"* ]]'
+
+# 9. H4: groups first, then the /proc mount line
+newroot 9; h4seed
+sum0="$(rootsum)"
+out="$(BOX_OS_FILES=$FST,$GRP do_box_os_apply 2>&1)"; rc=$?
+expect "9 dry run rc 0, nothing changed" '[[ $rc == 0 && "$(rootsum)" == "$sum0" ]]'
+expect "9 dry run shows the member to add, the fstab line and the remount with the box gid" '[[ "$out" == *"MISSING spool-agents member \${BOX_OS_AGENT_USER}"* && "$out" == *"+ baseline: proc /proc proc defaults,nosuid,nodev,noexec,hidepid=invisible,gid=977 0 0"* && "$out" == *"would run: mount -o remount,hidepid=invisible,gid=977 /proc"* ]]'
+expect "9 dry run lists the groups file before the fstab file" '[[ "${out%%"== $FST"*}" == *"== $GRP"* ]]'
+out="$(DRY_RUN=0 BOX_OS_FILES=$FST do_box_os_apply 2>&1)"; rc=$?
+expect "9 CONTROL fstab alone while a member lacks the group: rc 3, nothing written" '[[ $rc == 3 && "$out" == *"not in it (apply $GRP first)"* && "$(rootsum)" == "$sum0" ]]'
+sed -i 's/^spool-agents:x:977:.*/spool-agents:x:977:box-user-x,agent-user-x,polkitd,ws-acme/' "$R/etc/group"; sum1="$(rootsum)"
+out="$(DRY_RUN=0 BOX_OS_FILES=$FST do_box_os_apply 2>&1)"; rc=$?
+expect "9 CONTROL a workspace user in the group: rc 3, nothing written" '[[ $rc == 3 && "$out" == *"forbidden members: 1"* && "$out" != *ws-acme* && "$(rootsum)" == "$sum1" ]]'
+out="$(DRY_RUN=0 BOX_OS_FILES=$GRP do_box_os_apply 2>&1)"; rc=$?
+expect "9 CONTROL the groups file is refused too" '[[ $rc == 3 && "$(rootsum)" == "$sum1" ]]'
+sed -i 's/,ws-acme$/,ghrunner/' "$R/etc/group"
+out="$(DRY_RUN=0 BOX_OS_FILES=$FST do_box_os_apply 2>&1)"; rc=$?
+expect "9 CONTROL the CI runner user in the group: rc 3" '[[ $rc == 3 && "$out" == *"forbidden members: 1"* ]]'
+sed -i 's/,ghrunner$//' "$R/etc/group"; sum1="$(rootsum)"
+out="$(STUB_WS_PREFIX='' DRY_RUN=0 BOX_OS_FILES=$FST do_box_os_apply 2>&1)"; rc=$?
+expect "9 CONTROL an unresolved workspace prefix refuses, nothing written" '[[ $rc == 3 && "$out" == *"forbidden members: unresolved"* && "$(rootsum)" == "$sum1" ]]'
+h4seed
+out="$(DRY_RUN=0 BOX_OS_FILES=$FST,$GRP do_box_os_apply 2>&1)"; rc=$?
+expect "9 apply naming fstab first: rc 0" '[[ $rc == 0 ]]'
+expect "9 CONTROL the group is applied before the fstab line" '[[ "${out%%"applied: /etc/fstab"*}" == *"applied: \${BOX_OS_AGENT_USER} joined spool-agents"* ]]'
+expect "9 members added, polkitd too" 'grep -qx "spool-agents:x:977:box-user-x,agent-user-x,polkitd" "$R/etc/group"'
+expect "9 the /proc line set, the other fstab lines kept" '[[ "$(cat "$R/etc/fstab")" == "UUID=r / ext4 defaults 0 1"$'"'"'\n'"'"'"proc /proc proc defaults,nosuid,nodev,noexec,hidepid=invisible,gid=977 0 0" ]]'
+expect "9 backups + two journal lines" '[[ -f "$(ls -d "$R"/var/lib/csi-spl/box-os/backup/*/etc/fstab | head -n1)" && $(wc -l <"$R/var/lib/csi-spl/box-os/journal.tsv") == 2 ]]'
+expect "9 after-commands skipped on a fake root" '[[ "$out" == *"after skipped (fake root): systemctl try-restart polkit.service"* && "$out" == *"after skipped (fake root): mount -o remount,hidepid=invisible,gid=977 /proc"* ]]'
+out="$(BOX_OS_FILES=$GRP,$FST do_box_os_drift 2>&1)"; rc=$?
+expect "9 CONTROL drift: fstab ok but the live mount lacks hidepid, rc 3" '[[ $rc == 3 && "$out" == *"ok fstab /proc ($FST)"* && "$out" == *"drift mount /proc want=nosuid,nodev,noexec,hidepid=invisible,gid=977 have=rw,nosuid,nodev,noexec,relatime ($FST)"* ]]'
+printf 'proc /proc proc rw,nosuid,nodev,noexec,relatime,gid=977,hidepid=2 0 0\n' >"$R/proc/mounts"
+out="$(do_box_os_drift 2>&1)"
+expect "9 drift after the remount: group + fstab + mount ok (hidepid=2 = invisible)" '[[ -z "$(grep -E "spool-agents|/proc" <<<"$out" | grep -v -E "^(ok|n/a) ")" && "$out" == *"ok mount /proc"* && "$out" == *"ok group spool-agents member polkitd"* && "$out" != *agent-user-x* ]]'
+jl="$(wc -l <"$R/var/lib/csi-spl/box-os/journal.tsv")"
+out="$(DRY_RUN=0 BOX_OS_FILES=$FST,$GRP do_box_os_apply 2>&1)"; rc=$?
+expect "9 second apply: rc 0, nothing new" '[[ $rc == 0 && $(wc -l <"$R/var/lib/csi-spl/box-os/journal.tsv") == "$jl" && "$out" != *applied* && "$out" != *"would run"* ]]'
+sed -i 's/,polkitd$//' "$R/etc/group"
+out="$(do_box_os_drift 2>&1)"; rc=$?
+expect "9 CONTROL a member dropped -> drift, rc 3" '[[ $rc == 3 && "$out" == *"missing group spool-agents member polkitd ($GRP)"* ]]'
+sed -i '/^proc /d' "$R/etc/fstab"
+out="$(do_box_os_drift 2>&1)"
+expect "9 CONTROL the fstab line removed -> missing fstab" '[[ "$out" == *"missing fstab /proc ($FST)"* ]]'
+# shellcheck disable=SC1091
+if source "$IAC_DIR/../csi-spl-orc/src/bash/run/spl-box-seat-check.func.sh" 2>/dev/null; then
+  out="$(spl_bsc_probe "$R" 0 2>/dev/null)"
+  expect "9 the seat check's hidepid probe passes after the apply" '[[ "$out" == *"check=hidepid verdict=pass"* ]]'
+  printf 'proc /proc proc rw,nosuid,relatime 0 0\n' >"$R/proc/mounts"
+  out="$(spl_bsc_probe "$R" 0 2>/dev/null)"
+  expect "9 CONTROL the seat check fails without it" '[[ "$out" == *"check=hidepid verdict=fail"* ]]'
+else bad "9 cannot source the seat check"; fi
 
 # 8. no class
 rm -f "$SPOOL_BOX_ENV"

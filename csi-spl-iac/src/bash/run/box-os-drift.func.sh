@@ -8,6 +8,10 @@
 # @description   ok|drift|missing mode <path as written> want=<mode> [have=<mode user:group>]
 # @description   missing pkg <pkg> (<baseline file>), missing token <NAME> (<baseline file>)
 # @description   n/a file <target> (<pkg> not installed)
+# @description   ok|missing|n/a group <group> member <user as written> (<file>)
+# @description   ok|drift group <group> forbidden=<count> (<file>)
+# @description   ok|drift|missing fstab <mount point> (<file>)
+# @description   ok|drift mount <mount point> want=<opts> have=<opts> (<file>)
 # @description It changes nothing and prints no file content. Exit 0 when all
 # @description is ok, 3 on any drift or missing, 1 on an error. Fix a drift
 # @description with do_box_os_apply (dry run first). For the daily box check.
@@ -75,6 +79,47 @@ _box_os_drift_modes() {
   return "$rc"
 }
 
+# _box_os_drift_groups <name> <raw tsv> <rendered tsv> <class>: one line per
+# member (as written: a token stays a token) and one forbidden count per group
+_box_os_drift_groups() {
+  local raw=() g m need st i=0 rc=0 cnt seen=" "
+  mapfile -t raw < <(box_os_groups_rows "$2" "$4" | cut -f2)
+  while IFS=$'\t' read -r g m need; do
+    if [[ "$seen" != *" $g "* ]]; then
+      seen+="$g "
+      if [[ -z "$(box_os_gid "$g")" ]]; then echo "missing group $g ($1)"; rc=3; fi
+      cnt="$(box_os_forbidden_count "$3" "$g")"
+      if [[ "$cnt" == 0 ]]; then echo "ok group $g forbidden=0 ($1)"
+      else echo "drift group $g forbidden=$cnt ($1)"; rc=3; fi
+    fi
+    st="$(box_os_row_state "$m" "$g" "$need")"
+    case "$st" in
+      ok | n/a) echo "$st group $g member ${raw[i]} ($1)" ;;
+      *) echo "missing group $g member ${raw[i]} ($1)$([[ "$st" == nouser ]] && echo ': no such user')"; rc=3 ;;
+    esac
+    i=$((i + 1))
+  done < <(box_os_groups_rows "$3" "$4")
+  return "$rc"
+}
+
+# _box_os_drift_fstab <name> <rendered>: per line the box's fstab line and the
+# live mount options
+_box_os_drift_fstab() {
+  local line mp type opts have live miss want rc=0
+  while IFS= read -r line; do
+    read -r _ mp type opts _ <<<"$line"
+    have="$(box_os_fstab_have "$mp")"
+    if [[ -z "$have" ]]; then echo "missing fstab $mp ($1)"; rc=3
+    elif [[ "$have" != "$line" ]]; then echo "drift fstab $mp ($1)"; rc=3
+    else echo "ok fstab $mp ($1)"; fi
+    live="$(box_os_live_opts "$mp" "$type")"; miss="$(box_os_live_missing "$opts" "$live")"
+    want="$(tr ',' '\n' <<<"$opts" | grep -vx defaults | paste -sd,)"
+    if [[ -z "$miss" ]]; then echo "ok mount $mp want=$want have=$live ($1)"
+    else echo "drift mount $mp want=$want have=${live:-none} ($1)"; rc=3; fi
+  done < <(box_os_fstab_lines "$2")
+  return "$rc"
+}
+
 # _box_os_drift_one <name> <class>: rc 3 on drift, 2 when not for this class
 _box_os_drift_one() {
   local src rnd err rc=0
@@ -87,11 +132,12 @@ _box_os_drift_one() {
     rm -f "$rnd"; return "$rc"
   fi
   if ! box_os_targets_class "$rnd" "$2"; then rm -f "$rnd"; return 2; fi
-  if [[ "$(box_os_meta "$rnd" kind | tail -n1)" == modes ]]; then
-    _box_os_drift_modes "$1" "$src" "$rnd" "$2" || rc=3
-  else
-    _box_os_drift_file "$1" "$rnd" || rc=3
-  fi
+  case "$(box_os_meta "$rnd" kind | tail -n1)" in
+    modes) _box_os_drift_modes "$1" "$src" "$rnd" "$2" || rc=3 ;;
+    groups) _box_os_drift_groups "$1" "$src" "$rnd" "$2" || rc=3 ;;
+    fstab) _box_os_drift_fstab "$1" "$rnd" || rc=3 ;;
+    *) _box_os_drift_file "$1" "$rnd" || rc=3 ;;
+  esac
   rm -f "$rnd"; return "$rc"
 }
 

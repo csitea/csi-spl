@@ -16,7 +16,7 @@ import (
 )
 
 // Free up resources and Close lane on a discussion (spec 186 section 7.1.9,
-// SPL-7064; the store is rdb 0353). The owner (HUM-10, t1 9eef3919, msg
+// SPL-7064; the store is rdb 0356). The owner (HUM-10, t1 9eef3919, msg
 // 2f513dab): "there should be also an explicit - free-up resources, which
 // basiclly means that wheterver there is an opened agent it will be
 // prompted to stop and save the discussino, but exit immediately and if he

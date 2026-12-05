@@ -36,6 +36,7 @@ need() { echo "spool: $1, then paste the block again" >&2; exit 1; }
 command -v git >/dev/null || need 'install git first (git-scm.com)'
 mkdir -p ~/.spool ~/.local/bin
 [ -d ~/.spool/src ] || git clone --depth 1 'https://github.com/csitea/csi-spl' ~/.spool/src
+(
 cd ~/.spool/src/csi-spl-api/src/go/spool-hub-api
 GV=$(awk '$1 == "go" { print $2 }' go.mod); GT=$(awk '$1 == "toolchain" { print substr($2, 3) }' go.mod); GT=${GT:-$GV}
 export PATH="$HOME/.local/go/bin:$PATH"
@@ -44,11 +45,14 @@ if goold; then
   case $(uname -m) in x86_64|amd64) GA=amd64 ;; aarch64|arm64) GA=arm64 ;; *) need "install Go $GV or newer from go.dev/dl" ;; esac
   echo "spool: installing Go $GT into ~/.local/go, for this user only" >&2
   GU="https://go.dev/dl/go$GT.$(uname -s | tr '[:upper:]' '[:lower:]')-$GA.tar.gz"
-  rm -rf ~/.local/go; { curl -fsSL "$GU" || wget -qO- "$GU"; } 2>/dev/null | tar -xzf - -C ~/.local 2>/dev/null || true
+  mkdir -p ~/.local; GD=$(mktemp -d ~/.local/go-dl.XXXXXX)
+  { curl -fsSL -o "$GD/go.tgz" "$GU" || wget -qO "$GD/go.tgz" "$GU"; } 2>/dev/null && tar -xzf "$GD/go.tgz" -C "$GD" 2>/dev/null && "$GD/go/bin/go" version >/dev/null 2>&1 && rm -rf ~/.local/go && mv "$GD/go" ~/.local/go || true
+  rm -rf "$GD"
   ! goold || need "Go $GT could not be installed into ~/.local/go (it needs curl or wget); install Go $GV or newer from go.dev/dl"
   RC=~/.$(basename "${SHELL:-bash}")rc; grep -qs 'local/go/bin' "$RC" || echo 'export PATH="$HOME/.local/go/bin:$PATH"' >>"$RC"
 fi
 go build -o ~/.local/bin/spool ./cmd/spool
+)
 cat > ~/.spool/env <<'SPOOL_ENV'
 export SPOOL_HUB_URL='https://{{api}}'
 export SPOOL_TENANT='<workspace>'
@@ -70,8 +74,9 @@ What each part does:
 | line | what it does |
 |---|---|
 | `( set -e ... )` | runs the steps in a subshell: the first failing step stops the rest, and your terminal stays open |
+| `( cd ... go build ... )` | the build runs in its own subshell: its `cd` and `PATH` end with it, so a relative key path is read in the directory you pasted the block in |
 | `need`, `command -v git` | stops at once, with one line saying what to install, when `git` is missing |
-| `go.mod`, `goold`, `~/.local/go` | reads the Go version the source needs from its `go.mod`; a missing or older `go` is replaced by that version in `~/.local/go`, and `~/.local/go/bin` is added to `PATH` in your shell's rc file. When that cannot be done (no `curl` or `wget`, or a CPU go.dev/dl has no build for), one line names the version to install |
+| `go.mod`, `goold`, `~/.local/go` | reads the Go version the source needs from its `go.mod`; a missing or older `go` is replaced by that version in `~/.local/go`, and `~/.local/go/bin` is added to `PATH` in your shell's rc file. The download goes to a file and is unpacked beside `~/.local/go`; it replaces `~/.local/go` only when the whole unpack worked and its `go` runs, so a download that breaks off leaves nothing half-done and the next paste simply tries again. When that cannot be done (no `curl` or `wget`, or a CPU go.dev/dl has no build for), one line names the version to install |
 | `git clone`, `go build` | builds the `spool` command from the public source into `~/.local/bin` (about 2 minutes the first time, most of it downloading Go modules) |
 | `~/.spool/env` | this box's settings: the hub, the workspace, the box id and where its messages live. On a self-hosted hub, `SPOOL_HUB_URL` is your own address (for example `https://chat.example.org`) |
 | `mkdir -p "$SPOOL_ROOT/c-001"` | the agent's mailbox. Every folder there is an agent this box announces to the hub |

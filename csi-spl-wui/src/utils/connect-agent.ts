@@ -76,8 +76,11 @@ export function toolChecks(): string[] {
  * go.mod bump needs no WUI change. A Go that is missing or older (a stock
  * Debian or Ubuntu golang-go; Go before 1.21 cannot even read a three-part
  * version) is replaced by a user-local one in ~/.local/go from go.dev/dl,
- * without sudo; ~/.local/go/bin goes on PATH for the rest of the block and
- * in the shell's rc file. When that fails, one line names the version. The
+ * without sudo. The tarball is downloaded to a file and unpacked beside
+ * ~/.local/go first; it replaces ~/.local/go only when the whole unpack
+ * worked and its go runs, so a download that dies half-way never leaves a
+ * half GOROOT that the next paste would take for a good one.
+ * ~/.local/go/bin goes on PATH for the build and in the shell's rc file. When that fails, one line names the version. The
  * compare is awk arithmetic, the same on Linux and macOS; a Go with no
  * GOVERSION at all (before 1.16) counts as too old.
  */
@@ -90,7 +93,9 @@ export function goEnsure(): string[] {
     '  case $(uname -m) in x86_64|amd64) GA=amd64 ;; aarch64|arm64) GA=arm64 ;; *) need "install Go $GV or newer from go.dev/dl" ;; esac',
     '  echo "spool: installing Go $GT into ~/.local/go, for this user only" >&2',
     '  GU="https://go.dev/dl/go$GT.$(uname -s | tr \'[:upper:]\' \'[:lower:]\')-$GA.tar.gz"',
-    '  rm -rf ~/.local/go; { curl -fsSL "$GU" || wget -qO- "$GU"; } 2>/dev/null | tar -xzf - -C ~/.local 2>/dev/null || true',
+    '  mkdir -p ~/.local; GD=$(mktemp -d ~/.local/go-dl.XXXXXX)',
+    '  { curl -fsSL -o "$GD/go.tgz" "$GU" || wget -qO "$GD/go.tgz" "$GU"; } 2>/dev/null && tar -xzf "$GD/go.tgz" -C "$GD" 2>/dev/null && "$GD/go/bin/go" version >/dev/null 2>&1 && rm -rf ~/.local/go && mv "$GD/go" ~/.local/go || true',
+    '  rm -rf "$GD"',
     '  ! goold || need "Go $GT could not be installed into ~/.local/go (it needs curl or wget); install Go $GV or newer from go.dev/dl"',
     '  RC=~/.$(basename "${SHELL:-bash}")rc; grep -qs \'local/go/bin\' "$RC" || echo \'export PATH="$HOME/.local/go/bin:$PATH"\' >>"$RC"',
     'fi',
@@ -126,9 +131,13 @@ export function connectAgentScript({ hubUrl, tenant, box, agent, keyFile, repo }
     ...toolChecks(),
     'mkdir -p ~/.spool ~/.local/bin',
     `[ -d ~/.spool/src ] || git clone --depth 1 ${q(src)} ~/.spool/src`,
+    /* the build in its own subshell: its cd and PATH end with it, so a
+       relative key path and hub-run stay in the dir the block was pasted in */
+    '(',
     'cd ~/.spool/src/csi-spl-api/src/go/spool-hub-api',
     ...goEnsure(),
     'go build -o ~/.local/bin/spool ./cmd/spool',
+    ')',
     "cat > ~/.spool/env <<'SPOOL_ENV'",
     spoolEnv({ hubUrl, tenant, box }),
     'SPOOL_ENV',

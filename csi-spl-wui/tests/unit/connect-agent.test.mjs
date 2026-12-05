@@ -86,27 +86,30 @@ const box = mkdtempSync(join(tmpdir(), 'connect-agent-'))
 const bin = join(box, 'bin'); const home = join(box, 'home'); const mod = join(box, 'mod')
 for (const d of [bin, home, mod]) mkdirSync(d)
 writeFileSync(join(mod, 'go.mod'), goMod)
-for (const t of ['sed', 'awk', 'bash', 'tr', 'basename', 'rm', 'grep', 'mkdir', 'cat', 'chmod']) {
+for (const t of ['sed', 'awk', 'bash', 'tr', 'basename', 'rm', 'grep', 'mkdir', 'cat', 'chmod', 'mktemp', 'mv']) {
   /* the system tool, not a box wrapper of the same name earlier on PATH */
   const w = ['/usr/bin', '/bin'].map((dir) => join(dir, t)).find((f) => existsSync(f)) ?? spawnSync('bash', ['-c', `command -v ${t}`], { encoding: 'utf8' }).stdout.trim()
   symlinkSync(w, join(bin, t))
 }
 const stub = (name, body) => { writeFileSync(join(bin, name), `#!${join(bin, 'bash')}\n${body}\n`); chmodSync(join(bin, name), 0o755) }
 const rmStub = (name) => rmSync(join(bin, name), { force: true })
-const goAt = (v) => stub('go', `[ "$1 $2" = "env GOVERSION" ] && echo go${v}`)
-/* uname as on a Debian amd64 box; curl logs the url it was asked for; tar
-   "unpacks" a go that reports the toolchain version (or nothing, on GOT=) */
+const goAt = (v) => stub('go', `[ "$1 $2" != "env GOVERSION" ] || echo go${v}`)
+/* uname as on a Debian amd64 box; curl (-fsSL -o FILE URL) logs the url it
+   was asked for and writes FILE; tar (-xzf FILE -C DIR) "unpacks" DIR/go
+   with a go that reports the toolchain version (nothing, on GOT=). With
+   TAR_PART it dies after go/bin/go, before go/src, as a download cut
+   mid-stream does: the real tarball has go/bin/go before go/pkg and go/src */
 stub('uname', '[ "$1" = -m ] && echo "${ARCH:-x86_64}" || echo Linux')
-stub('curl', 'echo "$@" >>"$HOME/dl.log"; [ -z "$DL_FAIL" ] && echo tarball')
-stub('tar', `cat >/dev/null; [ -n "$GOT" ] || exit 2; mkdir -p "$HOME/.local/go/bin"; printf '#!${join(bin, 'bash')}\\necho go%s\\n' "$GOT" >"$HOME/.local/go/bin/go"; chmod +x "$HOME/.local/go/bin/go"`)
-const run = (body, env = {}) => {
-  rmSync(home, { recursive: true, force: true }); mkdirSync(home)
+stub('curl', 'echo "${@: -1}" >>"$HOME/dl.log"; [ -z "$DL_FAIL" ] || exit 18; echo tarball >"$3"')
+stub('tar', `[ -n "$GOT" ] || exit 2; mkdir -p "$4/go/bin"; printf '#!${join(bin, 'bash')}\\necho go%s\\n' "$GOT" >"$4/go/bin/go"; chmod +x "$4/go/bin/go"; [ -z "$TAR_PART" ] || exit 2; mkdir -p "$4/go/src"; : >"$4/go/src/ok"`)
+const run = (body, env = {}, keepHome = false) => {
+  if (!keepHome) { rmSync(home, { recursive: true, force: true }); mkdirSync(home) }
   const r = spawnSync(join(bin, 'bash'), ['-c', ['(', 'set -e', ...body, 'echo LINES-PASSED', ')'].join('\n')],
     { encoding: 'utf8', cwd: mod, env: { PATH: bin, HOME: home, SHELL: '/bin/bash', GOT: GT, ...env } })
   const read = (f) => { try { return readFileSync(join(home, f), 'utf8') } catch { return '' } }
   return { ...r, dl: read('dl.log'), rc: read('.bashrc') }
 }
-const goRun = (env) => run([...checks, ...goLines, 'go env GOVERSION'], env)
+const goRun = (env, keepHome, lns = goLines) => run([...checks, ...lns, 'go env GOVERSION'], env, keepHome)
 stub('git', 'exit 0')
 goAt(GV)
 let r = goRun()
@@ -128,6 +131,22 @@ ok('the download fails: one line naming the version, no build', r.status !== 0 &
   r.stderr.trim().split('\n')[1].includes(`Go ${GT} could not be installed`) && r.stderr.includes(`Go ${GV} or newer`), r.stderr)
 r = goRun({ ARCH: 'riscv64' })
 ok('a CPU go.dev/dl has no build for here: one line naming the version', r.status !== 0 && r.stderr.trim().split('\n').length === 1 && r.stderr.includes(`install Go ${GV} or newer`) && r.dl === '', r.stderr)
+/* W1 (R7 c-845): a download cut mid-stream must not leave a half GOROOT.
+   The stand-in for the build: the whole tree is there (go/src/ok) */
+const whole = '[ -f ~/.local/go/src/ok ] || { echo "spool: HALF GOROOT" >&2; exit 1; }'
+const halfRuns = (lns) => {
+  goAt('1.19.8')
+  const r1 = goRun({ TAR_PART: '1' }, false, [...lns, whole])
+  const r2 = goRun({}, true, [...lns, whole])
+  return { r1, r2, left: existsSync(join(home, '.local/go')), tmp: readdirSync(join(home, '.local')).filter((f) => f.startsWith('go-dl.')) }
+}
+let h = halfRuns(goLines)
+ok('a download cut mid-unpack: one line naming the version, no half ~/.local/go, no temp dir left', h.r1.status !== 0 && h.r1.stderr.includes(`Go ${GT} could not be installed`) && !h.r1.stderr.includes('HALF') && h.tmp.length === 0,
+  `${h.r1.stderr} tmp=${h.tmp}`)
+ok('... and the next paste installs the whole Go and builds', h.r2.status === 0 && h.r2.stdout.includes('LINES-PASSED') && h.left, h.r2.stderr)
+const streamed = goLines.map((l) => l.includes('mktemp') ? '  rm -rf ~/.local/go; mkdir -p ~/.local/go-dl.x; GD=~/.local/go-dl.x' : l.includes('tar -xzf') ? '  { curl -fsSL -o "$GD/go.tgz" "$GU"; tar -xzf "$GD/go.tgz" -C ~/.local; } 2>/dev/null || true' : l)
+h = halfRuns(streamed)
+ok('CONTROL unpacking straight into ~/.local leaves a half GOROOT that every later paste keeps', h.r1.stderr.includes('HALF') && h.r2.stderr.includes('HALF') && h.r2.status !== 0, `${h.r1.stderr} | ${h.r2.stderr}`)
 goAt(GV); rmStub('git'); r = goRun()
 ok('no git: one line, install git first', r.status !== 0 && r.stderr.trim().split('\n').length === 1 && r.stderr.includes('install git first'), r.stderr)
 r = run(mcpLines)
@@ -137,6 +156,30 @@ stub('claude', 'printf "%s|" "$@" >"$HOME/claude.log"')
 r = run(mcpLines)
 let cl = ''; try { cl = readFileSync(join(home, 'claude.log'), 'utf8') } catch { /* none */ }
 ok('Claude Code here: mcp add runs with the agent seated', r.status === 0 && cl === 'mcp|add|--scope|user|spool|--|bash|-c|. ~/.spool/env && exec spool mcp --as CLE-01|', cl || r.stderr)
+/* W2 (R7 c-845): the build's cd ends with its subshell, so a relative key
+   path resolves in the dir the block was pasted in. The whole block runs
+   against stubs: git clones nothing (the source dir is made here), go builds
+   nothing, spool hub-pin checks the key file and logs its cwd */
+stub('git', 'exit 0'); goAt(GV)
+stub('spool', 'case $1 in keygen) echo pk ;; hub-pin) pwd >"$HOME/pin.cwd"; while [ $# -gt 0 ]; do [ "$1" != --root-key ] || [ -f "$2" ] || { echo "hub-pin: no file $2" >&2; exit 1; }; shift; done ;; esac')
+stub('nohup', 'exit 0')
+const pasted = join(box, 'Downloads')
+mkdirSync(pasted); writeFileSync(join(pasted, 't1.root.key'), 'k')
+const fullRun = (src) => {
+  rmSync(home, { recursive: true, force: true })
+  const srcDir = join(home, '.spool/src/csi-spl-api/src/go/spool-hub-api')
+  mkdirSync(srcDir, { recursive: true }); writeFileSync(join(srcDir, 'go.mod'), goMod)
+  const r = spawnSync(join(bin, 'bash'), ['-c', src], { encoding: 'utf8', cwd: pasted, env: { PATH: bin, HOME: home, SHELL: '/bin/bash', GOT: GT } })
+  let cwd = ''; try { cwd = readFileSync(join(home, 'pin.cwd'), 'utf8').trim() } catch { /* none */ }
+  return { ...r, cwd }
+}
+const rel = connectAgentScript({ ...o, keyFile: 't1.root.key' })
+r = fullRun(rel)
+ok('a relative key path: found in the dir the block was pasted in', r.status === 0 && r.cwd === pasted, `${r.stderr} cwd=${r.cwd}`)
+const rl = rel.split('\n'); const cdI = rl.indexOf('cd ~/.spool/src/csi-spl-api/src/go/spool-hub-api'); const bI = rl.indexOf('go build -o ~/.local/bin/spool ./cmd/spool')
+ok('the build runs in its own subshell', rl[cdI - 1] === '(' && rl[bI + 1] === ')')
+r = fullRun(rl.filter((_, i) => i !== cdI - 1 && i !== bI + 1).join('\n'))
+ok('CONTROL without that subshell the key is looked for in the source dir', r.status !== 0 && r.stderr.includes('hub-pin: no file t1.root.key'), r.stderr)
 rmSync(box, { recursive: true, force: true })
 
 const suite = runsInUnitSuite(import.meta.url)

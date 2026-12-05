@@ -236,12 +236,13 @@ whatever channel they are in.
 ### 8.1 How a tag is written
 
 - A tag is shown as `#name` everywhere: on the topic, on its card, in the
-  **Tags** list and on the tag page. A screen reader says "Tag billing".
+  **Tags** list and on the tag page. On a topic and its card, a screen reader
+  says "Tag billing".
 - A tag is always lower case. You can type `#Billing` or `Release Notes`; Spool
   stores `billing` and `release-notes` (spaces become `-`, a leading `#` is
   dropped).
-- A tag is 1 to 40 characters and never holds a comma. A topic carries at
-  most 10 tags.
+- A tag is 1 to 40 characters of letters, digits, `-`, `_` and `.` only, so
+  it never holds a comma. A topic carries at most 10 tags.
 - One workspace has one list of tags: every channel of the workspace shares it.
 
 ### 8.2 Who may tag a topic
@@ -252,8 +253,10 @@ not have to be its author or a workspace admin. Tags are not offered:
 - on a direct message, on the shared lobby topic and on an issue discussion:
   only a channel topic has tags;
 - on an archived topic: its tags are kept and come back when it is unarchived,
-  but they cannot change while it is archived;
-- to a demo visitor.
+  but they cannot change while it is archived.
+
+A demo visitor cannot change tags: Spool refuses the change and the tag bar
+says "You cannot change the tags here".
 
 ### 8.3 Adding and removing tags
 

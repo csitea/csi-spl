@@ -415,6 +415,10 @@ type Server struct {
 	relays      signinRelays // signin_relay.go: the live sign-in relays (spec 181 B11), its own lock
 
 	heads *headShadow // view.go: the topic-head shadow's sampler and counters (spec 099)
+
+	// lanePutRace runs between a lane put's pause read and its store
+	// write (box_lane_state.go putLane); nil but in the race test.
+	lanePutRace func()
 }
 
 type uploadToken struct {

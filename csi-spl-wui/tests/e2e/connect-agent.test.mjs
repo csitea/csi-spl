@@ -58,8 +58,8 @@ const CV_DLG = '[data-testid=ui-dialog]:has([data-testid=code-viewer-lines])'
    section expands, got no dialog in 5 s (a mouse click on a shifting layout;
    n=2 of 2 there, 0 of 2 on a box). So a DOM click, up to 3 tries, and a
    miss says what the page held instead of a bare '' */
-const scriptText = async (p) => {
-  const OPEN = '[data-test=connect-agent-script] [data-testid=code-open]'
+const scriptText = async (p, box = 'connect-agent-script') => {
+  const OPEN = `[data-test=${box}] [data-testid=code-open]`
   for (let i = 0; i < 3; i++) {
     await p.waitForSelector(CV_DLG, { hidden: true, timeout: 5000 }).catch(() => {})
     const clicked = await p.$eval(OPEN, (b) => { b.click(); return true }).catch(() => false)
@@ -105,9 +105,10 @@ try {
     ok('the root-key block is under a closed Advanced', adv === false, adv)
     ok('no join block before Make the block', !(await p.$('[data-test=connect-agent-join-script]')))
     await p.click('[data-test=connect-agent-make]')
-    const jsel = '[data-test=connect-agent-join-script] pre, [data-test=connect-agent-join-script] code'
-    await p.waitForSelector(jsel, { visible: true, timeout: 5000 }).catch(() => {})
-    const js = await p.$eval(jsel, (el) => el.textContent || '').catch(() => '')
+    /* the whole block, from the code dialog: since SPL-7283 it is longer
+       than the card preview, which cuts before the join line */
+    await p.waitForSelector('[data-test=connect-agent-join-script] [data-testid=code-open]', { visible: true, timeout: 5000 }).catch(() => {})
+    const js = await scriptText(p, 'connect-agent-join-script')
     ok('the join block joins as the typed box, token in the environment, no root key',
       /SPOOL_JOIN_TOKEN='spj1\.mock\.[A-Za-z0-9_-]{43}' spool join --box "\$SPOOL_BOX_ID"/.test(js) && /SPOOL_BOX_ID='box-laptop'/.test(js) && !/hub-pin|root\.key|hostname/.test(js), js.slice(0, 160))
     ok('it says the token is shown once', Boolean(await p.$('[data-test=connect-agent-token-once]')))

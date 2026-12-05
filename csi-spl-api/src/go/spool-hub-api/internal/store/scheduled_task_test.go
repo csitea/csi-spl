@@ -574,3 +574,98 @@ func TestScheduledRunsChannel0331(t *testing.T) {
 		t.Fatalf("%d workspaces have no #scheduled-runs", n)
 	}
 }
+
+// taskPurger is the hub's optional seam for the 30-day delete chore
+// (internal/hub/scheduled_tasks.go, spec 187 row S3): both stores fill it.
+type taskPurger interface {
+	PurgeDeletedTasks(ctx context.Context, before time.Time) (int, error)
+}
+
+var (
+	_ taskPurger = (*Memory)(nil)
+	_ taskPurger = (*Postgres)(nil)
+)
+
+// purgeTask stores t with one run in run's workspace, then moves it to
+// state ("" leaves it on) at at.
+func (f *taskFix) purgeTask(t ScheduledTask, run, state, reason string, at time.Time) ScheduledTask {
+	f.t.Helper()
+	out := f.create(t)
+	r := TaskRun{TenantID: run, TaskID: out.TaskID, Cause: "purge", Level: out.Level, StartedAt: f.t0}
+	if ok, err := f.ts.StartRun(f.ctx, r); !ok || err != nil {
+		f.t.Fatalf("start run of %q: %v %v", t.Name, ok, err)
+	}
+	if state != "" {
+		if err := f.ts.SetTaskState(f.ctx, t.TenantID, out.TaskID, state, reason, at); err != nil {
+			f.t.Fatalf("state %s of %q: %v", state, t.Name, err)
+		}
+	}
+	return out
+}
+
+// purgeKept reports whether task (of tenant) and its run in run's
+// workspace are both still there (true) or both gone (false); one without
+// the other fails the test.
+func (f *taskFix) purgeKept(tenant, run string, task ScheduledTask) bool {
+	f.t.Helper()
+	_, err := f.ts.GetTask(f.ctx, tenant, task.TaskID)
+	runs, rerr := f.ts.ListRuns(f.ctx, run, task.TaskID, 10)
+	if rerr != nil || (err != nil && !errors.Is(err, ErrNotFound)) {
+		f.t.Fatalf("read %q: %v %v", task.Name, err, rerr)
+	}
+	if (err == nil) != (len(runs) == 1) {
+		f.t.Fatalf("%q: task kept %v but %d runs", task.Name, err == nil, len(runs))
+	}
+	return err == nil
+}
+
+// TestScheduledTaskPurgeDeleted (spec 187 row S1b, SPL-6787): the 30-day
+// chore's store call removes a task deleted before the cut-off, with its
+// runs, of a workspace and of the instance (whose runs sit in the
+// workspace it ran in); a task deleted after the cut-off stays, and an on
+// or paused task never goes, however old. Another workspace's rows that do
+// not qualify are untouched. Red control: drop "deleted_at <" (Postgres)
+// or "UpdatedAt.Before" (Memory) and "deleted, newer" goes.
+func TestScheduledTaskPurgeDeleted(t *testing.T) {
+	for name, s := range drivers(t) {
+		t.Run(name, func(t *testing.T) {
+			f := newTaskFix(t, s)
+			other := newTenant(t, s)
+			day := 24 * time.Hour
+			cut, old, newer, ancient := f.t0.Add(-30*day), f.t0.Add(-40*day), f.t0.Add(-20*day), f.t0.Add(-400*day)
+			named := func(tn, n string) ScheduledTask {
+				x := f.task()
+				x.TenantID, x.Name, x.CreatedAt = tn, n, ancient
+				return x
+			}
+			inst := named("", "instance, deleted old")
+			inst.Level, inst.OwnerID, inst.InstanceTenants = TaskLevelInstance, "HUB-0", []string{f.tn}
+			gone := []ScheduledTask{
+				f.purgeTask(named(f.tn, "deleted, old"), f.tn, TaskDeleted, "", old),
+				f.purgeTask(inst, f.tn, TaskDeleted, "", old),
+			}
+			kept := []ScheduledTask{
+				f.purgeTask(named(f.tn, "deleted, newer"), f.tn, TaskDeleted, "", newer),
+				f.purgeTask(named(f.tn, "on, ancient"), f.tn, "", "", ancient),
+				f.purgeTask(named(f.tn, "paused, ancient"), f.tn, TaskPaused, "by_person", ancient),
+				f.purgeTask(named(other, "other, deleted newer"), other, TaskDeleted, "", newer),
+				f.purgeTask(named(other, "other, on ancient"), other, "", "", ancient),
+			}
+			n, err := s.(taskPurger).PurgeDeletedTasks(f.ctx, cut)
+			if err != nil || n < len(gone) || (name == "memory" && n != len(gone)) {
+				t.Fatalf("purge: %d %v, want %d (Postgres: at least, the database is shared)", n, err, len(gone))
+			}
+			if f.purgeKept(f.tn, f.tn, gone[0]) || f.purgeKept("", f.tn, gone[1]) {
+				t.Fatal("a task deleted before the cut-off, or its run, is still there")
+			}
+			for _, x := range kept {
+				if !f.purgeKept(x.TenantID, x.TenantID, x) {
+					t.Errorf("%s: removed, want kept", x.Name)
+				}
+			}
+			if n, err := s.(taskPurger).PurgeDeletedTasks(f.ctx, cut); err != nil || (name == "memory" && n != 0) {
+				t.Fatalf("second purge: %d %v, want 0 on Memory", n, err)
+			}
+		})
+	}
+}

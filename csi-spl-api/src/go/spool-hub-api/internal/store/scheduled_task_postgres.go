@@ -361,3 +361,29 @@ func (s *Postgres) RunsSince(ctx context.Context, tenant, level string, since ti
 	})
 	return n, err
 }
+
+// taskPurgeSQL removes the tasks in state deleted since before $1 and every
+// run of them, in one statement: a run row carries no foreign key to its
+// task (an instance task's runs sit in the workspaces it ran in), so the
+// second DELETE joins on the task ids the first one returned.
+const taskPurgeSQL = `WITH gone AS (
+		DELETE FROM scheduled_tasks WHERE state = 'deleted' AND deleted_at < $1 RETURNING task_id
+	), runs AS (
+		DELETE FROM scheduled_task_runs r USING gone WHERE r.task_id = gone.task_id
+	)
+	SELECT count(*) FROM gone`
+
+// PurgeDeletedTasks is the store's half of the 30-day delete chore (spec
+// 187 4.4, row S1b), in the operator scope as ClaimDueTasks is: the chore
+// serves every workspace and the instance, whose rows no tenant scope sees
+// (rdb 0331). One transaction; it answers how many tasks it removed.
+func (s *Postgres) PurgeDeletedTasks(ctx context.Context, before time.Time) (int, error) {
+	var n int
+	err := s.asOperator(ctx, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, taskPurgeSQL, before.UTC()).Scan(&n)
+	})
+	if err != nil {
+		return 0, err
+	}
+	return n, nil
+}

@@ -312,3 +312,29 @@ func (s *Memory) RunsSince(_ context.Context, tenant, level string, since time.T
 	}
 	return n, nil
 }
+
+// PurgeDeletedTasks is the store's half of the 30-day delete chore (spec
+// 187 4.4, row S1b): it removes every task, of every workspace and the
+// instance, in state deleted since before before, and every run of those
+// tasks; it answers how many tasks it removed. Memory keeps no deleted_at
+// of its own: a deleted row's UpdatedAt is its deleted_at, because
+// SetTaskState stamps both with one time and nothing else writes a deleted
+// row (applyTaskUpdate refuses it, ClaimDueTasks takes on rows only).
+func (s *Memory) PurgeDeletedTasks(_ context.Context, before time.Time) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tl, gone := s.tasksLocked(), map[string]bool{}
+	for id, t := range tl {
+		if t.State == TaskDeleted && t.UpdatedAt.Before(before) {
+			gone[id] = true
+			delete(tl, id)
+		}
+	}
+	rl := s.taskRunsLocked()
+	for k, r := range rl {
+		if gone[r.TaskID] {
+			delete(rl, k)
+		}
+	}
+	return len(gone), nil
+}

@@ -48,6 +48,12 @@
 #      owner with role admin and a biz_owner are listed; a tester, a developer,
 #      an older post, another workspace are not. Red control: the old
 #      role = 'owner' join lists nobody (SPL-5460)
+#  13b. the generated kinds on the same Postgres (SPL-7311): one owner post of
+#      each generated kind (an AI action prompt, a pause card, a mention
+#      notice, a loop firing with messages.loop_id, a multicast copy with
+#      messages.mc_id) and one typed post, each in its own topic: the SQL
+#      marks the five, section 4 lists the typed one alone and prints the
+#      five counts. Red control: master's SELECT (no gen column) lists all six
 #  14. section 1 counts fail-fast stops apart (SPL-5648): a report with 1 red
 #      and 2 "gate fail-fast: stopped" lines in the window lists the red and
 #      says "2 stopped by fail-fast, not listed". Red control: master listed 3
@@ -114,6 +120,12 @@
 #      a fixture repo with one real revert and one feat commit whose body has
 #      a "Reverted: postgres PASS" line lists exactly the revert. Red control:
 #      master's git log --grep='^Revert' (any message line) lists both
+#  21. section 4 lists only the posts the owner typed (SPL-7311; 2026-12-03:
+#      127 of 227 owner posts generated, 9 of 18 origin topics held only
+#      those): one row of each generated kind and one typed row, six
+#      topics: the typed row alone is listed and is the one origin topic;
+#      one count line per generated kind. Red control: the old SQL's three
+#      columns list all six and make all six origin topics
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -650,6 +662,34 @@ got="$(s2 "$T/reverts-old.func.sh")"
 grep -q -- "--grep='^Revert'" "$T/reverts-old.func.sh" && grep -q "^- $BODY_REV " <<<"$got" && grep -q "^- $REAL_REV " <<<"$got" &&
   pass "20. red control: master's --grep='^Revert' lists both, the body line too" || fail "20. red control: $got"
 
+# --- 21. section 4: typed posts listed, generated ones counted (SPL-7311) ----------
+T_TY=a0000000-0000-4000-8000-0000000000a1; T_AI=a0000000-0000-4000-8000-0000000000a2
+T_PA=a0000000-0000-4000-8000-0000000000a3; T_ME=a0000000-0000-4000-8000-0000000000a4
+T_LO=a0000000-0000-4000-8000-0000000000a5; T_MC=a0000000-0000-4000-8000-0000000000a6
+cp "$T/owner.tsv" "$T/owner.keep"
+printf '%s\t%s\t%s\t%s\n' "$M1" "$T_TY" 2026-01-15T05:00:00Z '' "$M2" "$T_AI" 2026-01-15T06:00:00Z ai_action \
+  "$M2" "$T_PA" 2026-01-15T07:00:00Z pause "$M2" "$T_ME" 2026-01-15T08:00:00Z mention \
+  "$M2" "$T_LO" 2026-01-15T09:00:00Z loop "$M2" "$T_MC" 2026-01-15T10:00:00Z multicast >"$T/owner.tsv"
+s4() { sed -n '/^## 4\./,/^## 5\./p' "$GF"; }
+reset; run "$NIGHT_NOW" DRY_RUN=0 SPAWN_PLACE_ARCHIVED_CMD="$T/bin/archived"
+[[ $rc == 0 && "$(s4 | grep '^- msg ')" == "- msg $M1, topic $T_TY, 2026-01-15T05:00:00Z" ]] &&
+  pass "21. section 4 lists the typed post alone, not the five generated ones" || fail "21. listed: rc=$rc $(s4)"
+[[ "$(s4 | grep '^(generated, ')" == "(generated, not listed: 1 AI action prompt(s))
+(generated, not listed: 1 pause / resume card(s))
+(generated, not listed: 1 mention notice(s))
+(generated, not listed: 1 loop firing(s))
+(generated, not listed: 1 multicast copy(ies))" ]] &&
+  pass "21. one count line per generated kind" || fail "21. counts: $(s4)"
+[[ "$(origin_of "$T/briefs/$SLUG.md")" == "$T_TY " ]] &&
+  pass "21. the typed post's topic is the one origin topic; a topic with only generated posts is none" ||
+  fail "21. origin: '$(origin_of "$T/briefs/$SLUG.md")'"
+cut -f1-3 "$T/owner.tsv" >"$T/owner.old" && cp "$T/owner.old" "$T/owner.tsv"
+reset; run "$NIGHT_NOW" DRY_RUN=0 SPAWN_PLACE_ARCHIVED_CMD="$T/bin/archived"
+[[ "$(s4 | grep -c '^- msg ')" == 6 && "$(origin_of "$T/briefs/$SLUG.md" | wc -w)" == 6 ]] &&
+  pass "21. red control: the old SQL's three columns list all six and make six origin topics" ||
+  fail "21. red control did not go red: $(s4) origin '$(origin_of "$T/briefs/$SLUG.md")'"
+cp "$T/owner.keep" "$T/owner.tsv"
+
 # --- 13. the owner SQL on a REAL Postgres: an admin owner listed, a tester not ------
 # (SPL-5460: prd t1's owner holds role admin, not owner; the old role = 'owner'
 # join listed nobody.) The real rdb migrations, the runtime login (RLS binds).
@@ -713,6 +753,40 @@ SQL
 )"
   grep -q "tm.role = 'owner'" <<<"$old" && [[ -z "$red" ]] &&
     pass "13. red control: the old role = 'owner' join lists nobody on the same rows" || fail "13. red control: '$red' sql: $old"
+  # 13b. SPL-7311: the generated kinds, workspace t3, one topic each
+  q -c "INSERT INTO tenants (tenant_id, root_pubkey) VALUES ('t3', decode(repeat('ad', 32), 'hex'))" >/dev/null &&
+    q -c "INSERT INTO tenant_memberships (tenant_id, human_id, role, admitted_by) VALUES ('t3', 'HUM-10', 'admin', 'operator')" >/dev/null ||
+    fail "13b. seed t3"
+  q >/dev/null <<'SQL' || fail "13b. seed msgs"
+INSERT INTO messages (tenant_id, msg_id, task_id, ts, from_box, from_id, to_box, to_id, kind, body, msg, env_sig, env, received_at, expires_at, loop_id, mc_id)
+SELECT 't3', ('30000000-0000-4000-8000-00000000000' || n)::uuid, ('b0000000-0000-4000-8000-00000000000' || n)::uuid, now(),
+       'box-wui', 'HUM-10', 'box-wui', 'c-001', k, b, '{}'::jsonb, 'sig', '\x00', now() - interval '1 hour', now() + interval '60 days', l::uuid, c::uuid
+  FROM (VALUES
+    (1, 'note', 'a typed post that names **AI action: Spec** and "needs you in" mid-line', NULL, NULL),
+    (2, 'task', '**AI action: Check report status** (ai-action=status): follow the prompt below, read from Qto doc "x".', NULL, 'd0000000-0000-4000-8000-000000000002'),
+    (3, 'note', 'Agents paused on this discussion by @HUM-10 (2026-12-03 19:00 UTC). Running agents stop cleanly.', NULL, NULL),
+    (4, 'note', 'HUM-10 needs you in https://example.com/t/b0000000-0000-4000-8000-000000000001: "look"', NULL, NULL),
+    (5, 'task', 'Loop prompt (background; set by @HUM-10, fired by msg:x): a', 'c0000000-0000-4000-8000-000000000005', NULL),
+    (6, 'note', '# 1. a prompt doc multicast to many topics', NULL, 'd0000000-0000-4000-8000-000000000006')
+  ) AS v(n, k, b, l, c);
+SQL
+  gen_run() { env FUNC="$1" PROJ_PATH="$PROJ_ROOT" SPL_PROXY_DSN="$RT_DSN" bash -c '
+    set -uo pipefail; do_log() { :; }
+    source "$PROJ_PATH/lib/bash/funcs/spl-cloud-cnf.func.sh"; source "$FUNC"
+    spl_reflection_owner_sql t3 "$1" "$2" | spl_reflection_owner_md' _ "$((now - 86400))" "$((now + 60))" 2>"$T/pgerr"; }
+  got="$(gen_run "$FUNC")"
+  [[ "$got" == "- msg 30000000-0000-4000-8000-000000000001, topic b0000000-0000-4000-8000-000000000001, "*"
+(generated, not listed: 1 AI action prompt(s))
+(generated, not listed: 1 pause / resume card(s))
+(generated, not listed: 1 mention notice(s))
+(generated, not listed: 1 loop firing(s))
+(generated, not listed: 1 multicast copy(ies))" && "$(grep -c '^- msg ' <<<"$got")" == 1 ]] &&
+    pass "13b. on Postgres: the five generated kinds (an AI action run as a multicast counts as ai_action) are counted, the typed post alone is listed" ||
+    fail "13b. gen sql: '$got' $(cat "$T/pgerr")"
+  sed -e '/^       CASE WHEN m.loop_id/,/ELSE .* END$/d' -e '/^SELECT m.msg_id/s/),$/)/' "$FUNC" >"$T/gen-old.func.sh"
+  got="$(gen_run "$T/gen-old.func.sh")"
+  ! grep -q 'loop_id IS NOT NULL' "$T/gen-old.func.sh" && [[ "$(grep -c '^- msg ' <<<"$got")" == 6 ]] &&
+    pass "13b. red control: master's SELECT (no gen column) lists all six" || fail "13b. red control: '$got' $(cat "$T/pgerr")"
 fi
 
 echo "---"

@@ -106,7 +106,9 @@ The next switch on any box runs through `cd csi-spl-iac && GO_VERSION=<X.Y.Z> GO
   (`HOME_SCRATCH_TMP_ROOTS`) and the lane worktree root (`SPL_WT_ROOT`); a
   root that does not exist is skipped, and an explicit
   `HOME_SCRATCH_LINK_ROOTS` wins. One `find -xdev` per root, with
-  `node_modules` and the objects fan-out and pack dirs pruned. The limit: git
+  `node_modules` and the objects fan-out and pack dirs pruned; a root nested
+  in another is walked once, unless it is on another device (its own mount,
+  which the outer `-xdev` find never enters), then it is a find start too. The limit: git
   keeps no back-pointer for alternates, so a borrower outside every link root
   is still not seen, and its lender can be planned for removal.
 

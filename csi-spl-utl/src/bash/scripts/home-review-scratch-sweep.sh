@@ -111,12 +111,17 @@ link_default() {
   [[ -r "$lib" ]] && source "$lib" && spl_run_paths 2>/dev/null && wt="${SPL_WT_ROOT:-}"
   printf '%s ' "${root_list[@]}" "${HOME_SCRATCH_TMP_ROOTS:-/tmp /var/tmp}" "$wt"
 }
-# link roots canonical, shortest first; one that does not exist, or sits
-# under another link root (its find already walks it), is skipped
+# link roots canonical, shortest first; one that does not exist is skipped,
+# and one under another link root on the same device (that root's -xdev find
+# already walks it); a nested root on another device (its own mount, which
+# -xdev never enters) stays a find start of its own (W1, R7 c-849)
 link_roots=()
 read -ra root_words <<<"${HOME_SCRATCH_LINK_ROOTS:-$(link_default)}"
 while IFS= read -r w; do
-  for l in "${link_roots[@]}"; do [[ "$w" == "$l" || "$w" == "$l"/* || "$l" == / ]] && continue 2; done
+  for l in "${link_roots[@]}"; do
+    [[ "$w" == "$l" ]] && continue 2
+    [[ "$w" == "$l"/* || "$l" == / ]] && [[ "$(stat -c %d -- "$w")" == "$(stat -c %d -- "$l")" ]] && continue 2
+  done
   link_roots+=("$w")
 done < <(for w in "${root_words[@]}"; do
   [[ -d "$w" ]] && w="$(readlink -f -- "$w")" && printf '%d %s\n' "${#w}" "$w"; done | sort -n -k1,1 | cut -d' ' -f2-)

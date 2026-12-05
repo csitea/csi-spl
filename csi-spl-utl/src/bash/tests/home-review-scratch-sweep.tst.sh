@@ -36,7 +36,9 @@
 #     plus the temp dirs and the lane worktree root: a lender whose borrower
 #     sits under a temp dir, or under the lane worktree root, outside the scan
 #     roots is KEEP host-of; an explicit HOME_SCRATCH_LINK_ROOTS still wins
-#     (the probe's narrow list plans the lender); a missing root is skipped
+#     (the probe's narrow list plans the lender); a missing root is skipped;
+#     a root nested in another is walked once, unless it is on another
+#     device (W1, R7 c-849: -xdev never enters that mount)
 #   - red controls: with each keep check cut from a copy of the script, the
 #     dir it guarded is planned (W6: the worktree removal fails half way)
 set -uo pipefail
@@ -176,6 +178,18 @@ has "PLAN remove [0-9]+MB $H/rv-nogit kind=nogit proof=- wt=0$" && pass "4. HOME
 run HOME_SCRATCH_LINK_ROOTS="$H"
 has "PLAN remove [0-9]+MB $H/rev-lender-tmp kind=git:1 proof=on-origin wt=0$" && has " START .* link_roots=$H age_h=" &&
   pass "4. SPL-7288 an explicit HOME_SCRATCH_LINK_ROOTS wins: the home alone does not see the temp-dir borrower" || fail "4. link roots override ($(grep -E 'START|rev-lender-tmp' "$T/out"))"
+# W1 (R7 c-849 of SPL-7288): a link root nested under another but on its own
+# device (a mount the outer -xdev find never enters) stays a find start; the
+# control puts back 7b190cb3a's dedup (any nested root dropped). Needs a real
+# mount: /dev/shm under /dev; skipped (no PASS) where they share a device
+if [[ -d /dev/shm && "$(stat -c %d /dev)" != "$(stat -c %d /dev/shm)" ]]; then
+  run HOME_SCRATCH_LINK_ROOTS="$H /dev /dev/shm"
+  has " START .* link_roots=/dev /dev/shm $H age_h=" && pass "4. W1 a nested link root on another device (/dev/shm under /dev) stays a find start" || fail "4. W1 nested mount root dropped ($(grep START "$T/out"))"
+  sed -E 's/\[\[ "\$\(stat -c %d -- "\$w"\)" == "\$\(stat -c %d -- "\$l"\)" \]\] && continue 2/continue 2/' "$SCRIPT" >"$T/ctl.sh"
+  if cmp -s "$SCRIPT" "$T/ctl.sh"; then fail "5. control w1-nested-mount: pattern matched nothing"
+  else S="$T/ctl.sh" run HOME_SCRATCH_LINK_ROOTS="$H /dev /dev/shm"
+    has " START .* link_roots=/dev $H age_h=" && pass "5. control: without the W1 device check, /dev/shm is dropped: link_roots=/dev $H" || fail "5. control w1-nested-mount ($(grep START "$T/out"))"; fi
+else echo "SKIP 4. W1 nested mount root: /dev/shm shares /dev's device on this box"; fi
 # W5: roots with a trailing slash, and under a symlinked ancestor, are canonical
 run HOME_SCRATCH_ROOTS="$H/ $H/scratch/"
 grep -v ' START ' "$T/out" | grep -E " $H/scratch( |$)" >/dev/null && fail "4. W5 a root with a trailing slash got a line" || pass "4. W5 a root with a trailing slash is never a candidate"

@@ -929,11 +929,11 @@ function feedReads(api, mock, mk) {
   }
 }
 
-/** The mock tenant's search answer: its messages and channels, its Qto documents (spec 100 section 14) and, for in:contacts, its contacts (spec 154 2.3). */
+/** The mock tenant's search answer: its messages and channels (in:archive: its archived topics only, SPL-7280), its Qto documents (spec 100 section 14) and, for in:contacts, its contacts (spec 154 2.3). */
 async function mockSearchAnswer(mk, q) {
   const { mockSearch, mockSearchFault } = await import('./search-results.mjs')
   await mockSearchFault()
-  const res = mockSearch(mk.state.messages, q, mk.state.channels)
+  const res = mockSearch(mk.state.messages, q, mk.state.channels, mk.state.archived)
   try {
     const { mockSearchDocs } = await import('../components/workspace-docs/-doctree-mock')
     const docs = mockSearchDocs(q)

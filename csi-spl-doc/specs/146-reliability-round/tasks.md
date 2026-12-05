@@ -42,7 +42,7 @@ Docs only: this task list defines the build rows; implementation lanes execute i
 
 ## 4. Schedule: where each check runs (SPL-4064)
 
-Eleven checks are box crons: rows `rel-*` of `csi-spl-orc/cnf/box-crons/box-crons.manifest`, installed in the box user's crontab by `cd csi-spl-orc && DRY_RUN=0 BOX_CRONS_ONLY=<rows> ./run -a do_install_box_crons` from the main checkout, tagged `# csi-spl:box-cron:rel-<row>`, logs under `/var/csi/csi-spl/rel/`. Each row's thin `rel-<row>-cron.sh` calls `csi-spl-orc/src/bash/scripts/reliability-check-cron.sh <row>`, which runs the action from `csi-spl-utl` with `DRY_RUN=0` (one run per row at a time, 300 s cap) and writes the row's beat for row 11. Row 10 is no box job: it runs in `.github/workflows/45_db-backup.yml`.
+Twelve checks are box crons: rows `rel-*` of `csi-spl-orc/cnf/box-crons/box-crons.manifest`, installed in the box user's crontab by `cd csi-spl-orc && DRY_RUN=0 BOX_CRONS_ONLY=<rows> ./run -a do_install_box_crons` from the main checkout, tagged `# csi-spl:box-cron:rel-<row>`, logs under `/var/csi/csi-spl/rel/`. Each row's thin `rel-<row>-cron.sh` calls `csi-spl-orc/src/bash/scripts/reliability-check-cron.sh <row>`, which runs the action from `csi-spl-utl` with `DRY_RUN=0` (one run per row at a time, 300 s cap) and writes the row's beat for row 11. Row 10 is no box job: it runs in `.github/workflows/45_db-backup.yml`.
 
 | Row | Action | Cadence | Where | What `DRY_RUN=0` does |
 |---|---|---|---|---|
@@ -58,5 +58,6 @@ Eleven checks are box crons: rows `rel-*` of `csi-spl-orc/cnf/box-crons/box-cron
 | 10 | `do_cloud_sql_backup_verify` | daily, 03:17 UTC | workflow `45_db-backup.yml` | the red step is the alert |
 | 11 | `do_cron_heartbeat_snitch` | `*/5 * * * *` | box cron `rel-cron-snitch` | note per new silent set |
 | 12 | `do_box_beat_telemetry_check` | `* * * * *` | box cron `rel-box-beat` | own state + note on reconnect after a near-fence |
+| 13 | `do_box_os_daily_check` (SPL-7330, spec 071) | `23 5 * * *` | box cron `rel-box-os` | runs the read-only `do_box_os_drift` (csi-spl-iac) and `do_spl_box_seat_check` (csi-spl-orc, this box); one note per new set of findings, again after 7 days; never applies |
 
-Gate: `csi-spl-orc/src/bash/tests/reliability-checks-cron.tst.sh` installs the real manifest on a fixture crontab and fails when any of the 12 is not scheduled (red control: a dropped row).
+Gate: `csi-spl-orc/src/bash/tests/reliability-checks-cron.tst.sh` installs the real manifest on a fixture crontab and fails when any of the 13 is not scheduled (red control: a dropped row).

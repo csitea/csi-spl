@@ -14,6 +14,14 @@ Every OS setting a fleet box needs beyond the Debian default lives in
 | `do_box_os_apply` | a **dry run** by default: per file, OK or DRIFT / MISSING, the diff and the exact commands. `DRY_RUN=0 BOX_OS_FILES=<file,...>` writes only the files named (one owner GO per file) |
 | `do_box_os_drift` | read-only, one line per setting (`ok` / `drift` / `missing` / `n/a`), exit 3 on any drift: for the daily box check |
 
+The daily box check runs it by itself (SPL-7330): box cron `rel-box-os`
+(`23 5 * * *`, reliability round row 13) runs `cd csi-spl-utl && DRY_RUN=0
+./run -a do_box_os_daily_check`, which runs `do_box_os_drift` and
+`do_spl_box_seat_check` on this box, read-only, and sends the orchestrator
+one note per new set of findings (again after 7 days). It never applies;
+install it once per box with
+`cd csi-spl-orc && DRY_RUN=0 BOX_CRONS_ONLY=rel-box-os ./run -a do_install_box_crons`.
+
 Root changes on a fleet box still need the owner's GO, one per file; the
 dry run output is what the GO is given on.
 

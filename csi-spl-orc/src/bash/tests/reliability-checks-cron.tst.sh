@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 #------------------------------------------------------------------------------
-# Purpose: the 12 checks of the reliability round (spec 146, SPL-4064) are all
-# scheduled: 11 as box crons, installed by do_install_box_crons from the rows
-# rel-* of cnf/box-crons/box-crons.manifest, row 10 in workflow 45.
+# Purpose: the 13 checks of the reliability round (spec 146, SPL-4064; row 13
+# rel-box-os, SPL-7330) are all scheduled: 12 as box crons, installed by
+# do_install_box_crons from the rows rel-* of cnf/box-crons/box-crons.manifest,
+# row 10 in workflow 45.
 #   1. the installer's crontab (the real manifest, a fixture crontab) carries
-#      a `csi-spl:box-cron:rel-*` line whose row maps to each of the 11 box
-#      actions, and 45_db-backup.yml runs the 12th: all 12 covered
+#      a `csi-spl:box-cron:rel-*` line whose row maps to each of the 12 box
+#      actions, and 45_db-backup.yml runs row 10: all 13 covered
 #   2. red control: the same manifest with one rel row dropped -> not covered
 #   3. reliability-check-cron.sh runs the row's action from csi-spl-utl with
 #      DRY_RUN=0, writes the row's beat for the cron snitch, passes rc 1 on
@@ -23,7 +24,8 @@ REPO="$(cd "$PROJ_ROOT/.." && pwd)"
 CHECKS="do_os_systemd_unit_check do_os_reboot_required_check do_net_cert_expiry_check
 do_net_external_api_check do_fleet_tmux_health_guard do_fleet_orphan_process_reap
 do_docker_test_container_prune do_gh_runner_health_check do_os_clock_sync_check
-do_cloud_sql_backup_verify do_cron_heartbeat_snitch do_box_beat_telemetry_check"
+do_cloud_sql_backup_verify do_cron_heartbeat_snitch do_box_beat_telemetry_check
+do_box_os_daily_check"
 WRAP="$PROJ_ROOT/src/bash/scripts/reliability-check-cron.sh"
 
 # every check is a real csi-spl-utl action (a renamed action would leave a
@@ -35,7 +37,7 @@ done
 printf '#!/bin/sh\nif [ "$1" = -l ]; then cat "$CT" 2>/dev/null; else cp "$1" "$CT"; fi\n' >"$T/fake-crontab"; chmod +x "$T/fake-crontab"
 
 # covered <manifest> - install it on an empty fixture crontab; print each of
-# the 12 checks that no installed rel line (via its row script and the
+# the 13 checks that no installed rel line (via its row script and the
 # wrapper's row table) nor workflow 45 runs. Empty output = all covered.
 covered() {
   local man="$1" ct="$T/crontab.$RANDOM" line script row a got=""
@@ -56,14 +58,18 @@ covered() {
 
 MAN="$PROJ_ROOT/cnf/box-crons/box-crons.manifest"
 out="$(covered "$MAN")"
-[ -z "$out" ] && [ "$(grep -c '^rel-' "$MAN")" = 11 ] \
-  && pass "1. the installed crontab carries the 11 box checks and workflow 45 the 12th" \
+[ -z "$out" ] && [ "$(grep -c '^rel-' "$MAN")" = 12 ] \
+  && pass "1. the installed crontab carries the 12 box checks and workflow 45 row 10" \
   || fail "1. not covered: ${out:-none} ($(cat "$T/inst.out"))"
 
 grep -v '^rel-clock-sync ' "$MAN" >"$T/dropped.manifest"
 out="$(covered "$T/dropped.manifest")"
 [ "$out" = do_os_clock_sync_check ] && pass "2. red control: dropping the rel-clock-sync row is caught" \
   || fail "2. red control not caught (got: '$out')"
+grep -v '^rel-box-os ' "$MAN" >"$T/dropped-os.manifest"
+out="$(covered "$T/dropped-os.manifest")"
+[ "$out" = do_box_os_daily_check ] && pass "2. red control: dropping the rel-box-os row (SPL-7330) is caught" \
+  || fail "2. rel-box-os red control not caught (got: '$out')"
 
 # a fake csi-spl-utl: ./run records the action and DRY_RUN; --beat records the beat
 U="$T/utl"; mkdir -p "$U/src/bash/run"

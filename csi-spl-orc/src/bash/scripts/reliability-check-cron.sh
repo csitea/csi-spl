@@ -4,7 +4,8 @@
 # a thin rel-<row>-cron.sh per row of cnf/box-crons/box-crons.manifest calls
 # this script with its row name, so do_install_box_crons installs them as
 # `# csi-spl:box-cron:rel-<row>` lines. Row 10 (do_cloud_sql_backup_verify)
-# is no box job: it runs in the daily workflow 45_db-backup.yml.
+# is no box job: it runs in the daily workflow 45_db-backup.yml. Row 13
+# (rel-box-os, SPL-7330) runs the read-only box OS checks once a day.
 #
 #   reliability-check-cron.sh <row>
 #
@@ -38,6 +39,7 @@ rel_action() {
     clock-sync)       echo do_os_clock_sync_check ;;
     cron-snitch)      echo do_cron_heartbeat_snitch ;;
     box-beat)         echo do_box_beat_telemetry_check ;;
+    box-os)           echo do_box_os_daily_check ;;
     *) return 1 ;;
   esac
 }

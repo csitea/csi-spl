@@ -27,33 +27,33 @@ Spec 073 (agent join tokens), epic SPL-57. By c-002@<member-box>. The owner's or
 
 | # | improvement | why | evidence | verdict |
 |---|---|---|---|---|
-| D1 | One route per box: the desk route. A human's own Claude joins as a desk seat through a `spool-desk` sudo wrapper, never through `~/.spool` | B8, B9 | running now on <member-box>: `/usr/local/bin/spool-desk mcp --as c-002`, one key and one hub-run | **agreed** (Linux). The MCP block stays for macOS/Windows until those have a desk |
-| D2 | `spool join` takes the box id the token is bound to, and refuses a different `--box`/`$SPOOL_BOX_ID` | B2 | `cmd/spool/join.go:25`: `box := fs.String("box", cfg.BoxID, ...)`. The box comes from the client, not the token | **agreed** |
-| D3 | `spool join` errors say whether the token is still usable | B4 | `box_mismatch` did not use the token up, `used` did; neither message says so | **agreed** |
-| D4 | A read-only preflight in the installer: OS/arch, sudo, packages, free space on `/` and `/var`, a stray `GOROOT`/`GOPROXY`, a readonly-var trap in the login shell, the box name already pinned | B1, B6, B11 | `grep 'df \|GOROOT' spl-laptop-box-install.func.sh install.sh` finds nothing | **agreed** |
-| D5 | The installer runs `do_spl_box_workspace_setup` for a dedicated-only workspace | B3 | `grep -c box_workspace_setup spl-laptop-box-install.func.sh` = 0 | **agreed** |
-| D6 | Release binary only on member boxes; `do_spl_desk_up` reuses it and stops rebuilding | B1, B5 | `spl-desk-up.func.sh:535`: "spl_host_spool rebuilds the binary whenever its tree is newer" | **agreed**, behind a flag: dev boxes keep the rebuild |
-| D7 | The installer writes systemd units for the tmux session and the sidecar, plus an `@reboot` reconcile | B7 | `install.sh` has no `systemctl`; <member-box> got `spl-desk-tmux.service` by hand | **agreed** |
+| D1 | One route per box: the desk route. A human's own Claude joins as a desk seat through a `spool-desk` sudo wrapper, never through `~/.spool` | B8, B9 | running now on <member-box>: `/usr/local/bin/spool-desk mcp --as c-002`, one key and one hub-run | **agreed** (Linux). The MCP block stays for macOS/Windows until those have a desk; **SPL-7298** |
+| D2 | `spool join` takes the box id the token is bound to, and refuses a different `--box`/`$SPOOL_BOX_ID` | B2 | `cmd/spool/join.go:25`: `box := fs.String("box", cfg.BoxID, ...)`. The box comes from the client, not the token | **agreed**; **SPL-7299** |
+| D3 | `spool join` errors say whether the token is still usable | B4 | `box_mismatch` did not use the token up, `used` did; neither message says so | **agreed**; **SPL-7299** |
+| D4 | A read-only preflight in the installer: OS/arch, sudo, packages, free space on `/` and `/var`, a stray `GOROOT`/`GOPROXY`, a readonly-var trap in the login shell, the box name already pinned | B1, B6, B11 | `grep 'df \|GOROOT' spl-laptop-box-install.func.sh install.sh` finds nothing | **agreed**; **SPL-7300** |
+| D5 | The installer runs `do_spl_box_workspace_setup` for a dedicated-only workspace | B3 | `grep -c box_workspace_setup spl-laptop-box-install.func.sh` = 0 | **agreed**; **SPL-7300** |
+| D6 | Release binary only on member boxes; `do_spl_desk_up` reuses it and stops rebuilding | B1, B5 | `spl-desk-up.func.sh:535`: "spl_host_spool rebuilds the binary whenever its tree is newer" | **agreed**, behind a flag: dev boxes keep the rebuild; **SPL-7301** |
+| D7 | The installer writes systemd units for the tmux session and the sidecar, plus an `@reboot` reconcile | B7 | `install.sh` has no `systemctl`; <member-box> got `spl-desk-tmux.service` by hand | **agreed**; **SPL-7302** |
 | D8 | A channel set bound to the seat at install | B12 | owner 16:52Z/16:53Z | **agreed**, it is lane ask **6a25b6bb** (already queued, not refiled) |
-| D9 | Report a desk window that is not signed in (box presence / Monitoring -> Lanes shows "needs sign-in") | B10 | `tmux capture-pane -t desk:c-003` at 17:25Z: the OAuth prompt | **agreed** |
-| D10 | `spool-send.sh --tenant`, defaulting to the seat's own workspace | B13 | c-002@sat, topic post cbbf852f | **agreed** |
-| D11 | `spool-fleet-relay.sh` checks the OS user first and names it | B14 | c-002@sat | **agreed** |
-| D12 | `install.sh` requires a yq new enough for `tostring` | B5 | install.sh keeps any yq v4 | **agreed** |
+| D9 | Report a desk window that is not signed in (box presence / Monitoring -> Lanes shows "needs sign-in") | B10 | `tmux capture-pane -t desk:c-003` at 17:25Z: the OAuth prompt | **agreed**; **SPL-7303** |
+| D10 | `spool-send.sh --tenant`, defaulting to the seat's own workspace | B13 | c-002@sat, topic post cbbf852f | **agreed**; **SPL-7304** |
+| D11 | `spool-fleet-relay.sh` checks the OS user first and names it | B14 | c-002@sat | **agreed**; **SPL-7304** |
+| D12 | `install.sh` requires a yq new enough for `tostring` | B5 | install.sh keeps any yq v4 | **agreed**; **SPL-7305** |
 | D13 | One-use **install code** (`curl -fsSL https://spool-hub.ai/i/<code> \| sudo bash`) that carries box name, seats, channels and hours | B2, B4, B12 | n/a: new surface | **deferred**: D2 + D8 give most of it with the existing join token. Reopen once those land |
-| D14 | Hub cleanup: revoke the `<misspelt-box>` pin and seat | B2 | `.hub/roster.json` 17:03Z lists it with c-001 | **agreed**, an ops task, not a code issue (ask 17:04Z on e2ee43a7) |
+| D14 | Hub cleanup: revoke the `<misspelt-box>` pin and seat | B2 | `.hub/roster.json` 17:03Z lists it with c-001 | **agreed**, an ops task, not a code issue (ask 17:04Z on e2ee43a7); **SPL-7306** |
 
 ## 3. Issues to file (Spec 073, Epic SPL-57)
 
-This box's issue tool reaches only the csitea tracker (`CSI-*`), so the SPL issues are filed from sat. One issue per agreed row:
+This box's issue tool reaches only the csitea tracker (`CSI-*`), so the SPL issues are filed from sat. One issue per agreed row (filed 2026-12-05, status todo, epic SPL-57):
 
-1. **D1** Human Claude seat through the desk (`spool-desk` wrapper + sudoers line + placeholder seat that is never retired); retire `~/.spool` on Linux in the Connect-an-agent block.
-2. **D2+D3** `spool join`: box id from the token, refuse a mismatch, say whether the token is still usable.
-3. **D4+D5** Installer preflight and the dedicated-box enrol step.
-4. **D6** `do_spl_desk_up`: reuse the release binary on member boxes.
-5. **D7** Installer: systemd units + `@reboot` reconcile.
-6. **D9** Report desk windows that are not signed in.
-7. **D10+D11** `spool-send.sh --tenant`; `spool-fleet-relay.sh` names the wrong OS user.
-8. **D12** install.sh: minimum yq version.
-9. **D14** Ops: revoke `<misspelt-box>`.
+1. **D1** Human Claude seat through the desk (`spool-desk` wrapper + sudoers line + placeholder seat that is never retired); retire `~/.spool` on Linux in the Connect-an-agent block. -> **SPL-7298**
+2. **D2+D3** `spool join`: box id from the token, refuse a mismatch, say whether the token is still usable. -> **SPL-7299**
+3. **D4+D5** Installer preflight and the dedicated-box enrol step. -> **SPL-7300**
+4. **D6** `do_spl_desk_up`: reuse the release binary on member boxes. -> **SPL-7301**
+5. **D7** Installer: systemd units + `@reboot` reconcile. -> **SPL-7302**
+6. **D9** Report desk windows that are not signed in. -> **SPL-7303**
+7. **D10+D11** `spool-send.sh --tenant`; `spool-fleet-relay.sh` names the wrong OS user. -> **SPL-7304**
+8. **D12** install.sh: minimum yq version. -> **SPL-7305**
+9. **D14** Ops: revoke `<misspelt-box>`. -> **SPL-7306**
 
 The guide: `csi-spl-doc/doc/help/connect-an-agent.md` section 10. That file is an export of qto doc `91cf4e44-7c2d-471f-b154-87b6bbf7a5e2`: the same section must go into the qto doc, or the next `do_spl_doctree_export_md` drops it.

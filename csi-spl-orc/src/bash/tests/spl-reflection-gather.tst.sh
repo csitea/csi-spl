@@ -50,10 +50,13 @@
 #      role = 'owner' join lists nobody (SPL-5460)
 #  13b. the generated kinds on the same Postgres (SPL-7311): one owner post of
 #      each generated kind (an AI action prompt, a pause card, a mention
-#      notice, a loop firing with messages.loop_id, a multicast copy with
+#      notice from a card /t/<task> and one from an issue /issues?issue=<KEY>,
+#      a loop firing with messages.loop_id, a multicast copy with
 #      messages.mc_id) and one typed post, each in its own topic: the SQL
-#      marks the five, section 4 lists the typed one alone and prints the
-#      five counts. Red control: master's SELECT (no gen column) lists all six
+#      marks the six, section 4 lists the typed one alone and prints the
+#      five counts. Red controls: master's SELECT (no gen column) lists all
+#      seven; the first build's /t/-only mention marker (R7 W1) lists the
+#      issue mention as typed
 #  14. section 1 counts fail-fast stops apart (SPL-5648): a report with 1 red
 #      and 2 "gate fail-fast: stopped" lines in the window lists the red and
 #      says "2 stopped by fail-fast, not listed". Red control: master listed 3
@@ -767,7 +770,8 @@ SELECT 't3', ('30000000-0000-4000-8000-00000000000' || n)::uuid, ('b0000000-0000
     (3, 'note', 'Agents paused on this discussion by @HUM-10 (2026-12-03 19:00 UTC). Running agents stop cleanly.', NULL, NULL),
     (4, 'note', 'HUM-10 needs you in https://example.com/t/b0000000-0000-4000-8000-000000000001: "look"', NULL, NULL),
     (5, 'task', 'Loop prompt (background; set by @HUM-10, fired by msg:x): a', 'c0000000-0000-4000-8000-000000000005', NULL),
-    (6, 'note', '# 1. a prompt doc multicast to many topics', NULL, 'd0000000-0000-4000-8000-000000000006')
+    (6, 'note', '# 1. a prompt doc multicast to many topics', NULL, 'd0000000-0000-4000-8000-000000000006'),
+    (7, 'note', 'HUM-10 needs you in https://example.com/issues?issue=SPL-1: "look"', NULL, NULL)
   ) AS v(n, k, b, l, c);
 SQL
   gen_run() { env FUNC="$1" PROJ_PATH="$PROJ_ROOT" SPL_PROXY_DSN="$RT_DSN" bash -c '
@@ -778,15 +782,21 @@ SQL
   [[ "$got" == "- msg 30000000-0000-4000-8000-000000000001, topic b0000000-0000-4000-8000-000000000001, "*"
 (generated, not listed: 1 AI action prompt(s))
 (generated, not listed: 1 pause / resume card(s))
-(generated, not listed: 1 mention notice(s))
+(generated, not listed: 2 mention notice(s))
 (generated, not listed: 1 loop firing(s))
 (generated, not listed: 1 multicast copy(ies))" && "$(grep -c '^- msg ' <<<"$got")" == 1 ]] &&
-    pass "13b. on Postgres: the five generated kinds (an AI action run as a multicast counts as ai_action) are counted, the typed post alone is listed" ||
+    pass "13b. on Postgres: the five generated kinds (an AI action run as a multicast counts as ai_action; a mention from a card and from an issue) are counted, the typed post alone is listed" ||
     fail "13b. gen sql: '$got' $(cat "$T/pgerr")"
   sed -e '/^       CASE WHEN m.loop_id/,/ELSE .* END$/d' -e '/^SELECT m.msg_id/s/),$/)/' "$FUNC" >"$T/gen-old.func.sh"
   got="$(gen_run "$T/gen-old.func.sh")"
-  ! grep -q 'loop_id IS NOT NULL' "$T/gen-old.func.sh" && [[ "$(grep -c '^- msg ' <<<"$got")" == 6 ]] &&
-    pass "13b. red control: master's SELECT (no gen column) lists all six" || fail "13b. red control: '$got' $(cat "$T/pgerr")"
+  ! grep -q 'loop_id IS NOT NULL' "$T/gen-old.func.sh" && [[ "$(grep -c '^- msg ' <<<"$got")" == 7 ]] &&
+    pass "13b. red control: master's SELECT (no gen column) lists all seven" || fail "13b. red control: '$got' $(cat "$T/pgerr")"
+  # R7 W1: the first build's mention marker read only the card link /t/<task>
+  sed -e 's#\\S\*/(t/\[0-9a-fA-F-\]{36}|issues\\?issue=\[A-Za-z0-9%-\]+): "#\\S*/t/[0-9a-fA-F-]{36}: "#' "$FUNC" >"$T/gen-w1.func.sh"
+  got="$(gen_run "$T/gen-w1.func.sh")"
+  ! grep -q 'issues\\?issue=' "$T/gen-w1.func.sh" && grep -q 'needs you in \\S\*/t/' "$T/gen-w1.func.sh" &&
+    grep -q '^- msg 30000000-0000-4000-8000-000000000007,' <<<"$got" && grep -q '(generated, not listed: 1 mention notice(s))' <<<"$got" &&
+    pass "13b. red control: the /t/-only mention marker lists the issue mention as typed" || fail "13b. red control W1: '$got' $(cat "$T/pgerr")"
 fi
 
 echo "---"

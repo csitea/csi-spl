@@ -19,6 +19,8 @@
 # generated mock bundle (n=1, 2026-12-01), until a refresh measures CI.
 # issues-reviewer (spec 039 section Reviewer, SPL-7206) is new: 5 s, its one runner line on a
 # generated mock bundle (n=1, 2026-12-03), until a refresh measures CI.
+# search-archive-panel (spec 022 section 12, SPL-7280) is new: 15 s, NOT measured on a bundle:
+# search-panel's weight (the same panel, fewer steps), until a refresh measures CI.
 # ai-vendors (spec 192 row L6, SPL-7060) is new: 13 s, its one runner line on a
 # generated mock bundle (n=1, 2026-12-02), until a refresh measures CI.
 # issues-paused-alias (spec 179 section 10, SPL-6895) is new: 19 s, its one runner line on a
@@ -493,6 +495,7 @@ tests/e2e/responsible-seat.test.mjs 9
 tests/e2e/roadmap-goals.test.mjs 28
 tests/e2e/roadmap.test.mjs 7
 tests/e2e/row-muted-mark.test.mjs 5
+tests/e2e/search-archive-panel.test.mjs 15
 tests/e2e/search-budget-message.test.mjs 8
 tests/e2e/search-channel-name.test.mjs 10
 tests/e2e/search-help-start.test.mjs 3

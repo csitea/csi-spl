@@ -163,7 +163,7 @@ transaction, after the set is walked in the same transaction (§2).
 |---|---|---|
 | FR-TA-001 | rdb 0065: `messages.archived_at timestamptz NULL`, `archived_by text NULL`, partial index on archived rows; applied dev + prd before any hub reads it | Implemented — `tasks.md` |
 | FR-TA-002 | `PUT /v1/messages/{msg_id}/archive` archives a card, `DELETE …/archive` unarchives; §3.3 gate; `409 not_a_card`, `409 issue_topic` | Implemented — `tasks.md` |
-| FR-TA-003 | archived topics are absent from `/v1/view/topics` lists, the lobby task read and search; the topic's own read still answers | Implemented — `tasks.md` |
+| FR-TA-003 | archived topics are absent from `/v1/view/topics` lists, the lobby task read and search; the topic's own read still answers. Search excludes them UNLESS the query has `in:archive` (SPL-7280), which searches ONLY archived topics, under the same read door (a DM's ends, the reader's channels, the workspace) | Implemented — `tasks.md`; `in:archive`: `internal/store/search_archive_test.go` |
 | FR-TA-004 | `GET /v1/view/archived` lists the archived cards the caller may read, newest archived first, each with its reply count and whether the caller may delete | Implemented — `tasks.md` |
 | FR-TA-005 | `GET /v1/view/messages/{msg_id}/topic` answers the topic size (replies) for the confirm dialog | Implemented — `tasks.md` |
 | FR-TA-006 | `DELETE /v1/messages/{msg_id}/topic` deletes card + children in one transaction; answers the ids removed | Implemented — `tasks.md` |

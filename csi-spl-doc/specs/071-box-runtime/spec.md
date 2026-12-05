@@ -282,6 +282,33 @@ Lane B's test uses stub installers and a stub crontab. It shows that:
 A run on `<pc box>` with `ENV=dev` then shows `POOL_CMD=status` all
 `running`.
 
+### 5.4 OS settings outside the default: encrypted swap (SPL-7324)
+
+Owner HUM-10 (t1 `fc2df9b5`, msgs `b6dfe528`, `95033823`): every OS setting
+that is not the default is kept in this repository, with the script that
+applies it to a bare operating system. The swap setting is one of them (owner
+pick A, msg `7465c43d`): a 4..8 GB swap file under `/mnt/data`, opened as
+plain dm-crypt with a fresh random key from `/dev/urandom` on every boot.
+
+```
+cd csi-spl-utl && ./run -a do_box_swap_encrypted
+cd csi-spl-utl && DRY_RUN=0 BOX_SWAP_GB=8 ./run -a do_box_swap_encrypted
+cd csi-spl-utl && BOX_SWAP_CMD=remove DRY_RUN=0 ./run -a do_box_swap_encrypted
+```
+
+- It writes the file (mode 0600, root), one `/etc/crypttab` line
+  (`<name> <file> /dev/urandom swap,plain,...`) and one `/etc/fstab` line
+  on `/dev/mapper/<name>`, then attaches through `systemd-cryptsetup` and
+  swaps on. A dry run unless `DRY_RUN=0`; a second run changes nothing.
+- It refuses while any active swap is plain, when free space is below the
+  file plus `BOX_SWAP_MARGIN_GB` (4), and when a line of the same name
+  differs. `do_spl_box_seat_check`'s swap row passes only no swap, zram or
+  dm-crypt swap, so plain swap is never the fix.
+- Needs the `systemd-cryptsetup` package (the crypttab generator).
+- Code `csi-spl-utl/src/bash/run/box-swap-encrypted.func.sh`, test
+  `csi-spl-utl/src/bash/tests/box-swap-encrypted.tst.sh` (a fake root; plain
+  swap present is its red control).
+
 ## 6. Lanes
 
 | lane | owns | done when |

@@ -1,4 +1,4 @@
-# Spec 112 section 13 build round - plan v0.1 (10 rows in 7 batches, plus 1 follow-up row)
+# Spec 112 section 13 build round - plan v1.0 (10 rows in 7 batches, plus 1 follow-up row)
 
 Epic: SPL-2396  
 Spec: csi-spl-doc/specs/112-goals-strategy-roadmap (v1.4, tasks.md v1.3)  
@@ -35,19 +35,23 @@ pattern of rulebook 5.1: "a 4th candidate is the first row of the next
 round"). Its brief is in this plan (7.11), so it needs no second planner. When
 it places is note H1 (6.2).
 
-**Status: v0.1, for the same-vendor panel (waiver 1a7c70da) and the dispatch
-holder's GO.** Planner: `c-109` (`claude`, the backup vendor for
+**Status: v1.0, folding the panel seat's FAIL on v0.1 (`c-116`, W1-W2,
+N1-N8; section 9), for its re-review and the dispatch holder's GO.** Planner: `c-109` (`claude`, the backup vendor for
 `specs_and_docs`: agy is out of quota, re-placement ruling of `c-001`,
 2026-12-04 11:5xZ, task `dispatch-unpause-requeue`). Panel seat:
-`c002-spec112-build-claude-panel-seat` (`claude`). v0.1 does not land on
-master until that seat signs PASS and the holder gives GO.
+`c002-spec112-build-claude-panel-seat` (`claude`, seated as `c-116`). The
+plan does not land on master until that seat signs PASS and the holder
+gives GO.
 
-**One sha.** Every file:line read is on **`59c09a5c6`**
+**One sha.** Every file:line read in v0.1 is on **`59c09a5c6`**
 (`59c09a5c6ad19f45a6cb47f49761bdf94bcb8282`, `origin/master` at
 2026-12-05T16:56Z after a fresh fetch), with `git show` / `git grep`, n=1 per
 command. Spec 112's last change on that sha: `git log -1 --format=%h 59c09a5c6
--- csi-spl-doc/specs/112-goals-strategy-roadmap/` -> `802792297` (v1.4). Lane
-map, queue and vendor picks are live state and carry their own times.
+-- csi-spl-doc/specs/112-goals-strategy-roadmap/` -> `802792297` (v1.4). The
+v1.0 folds (F6, F10, the lane map) are read on **`422c5f701`**
+(`origin/master` at 2026-12-05T18:28Z after a fresh fetch); spec 112 is
+unchanged between the two shas. Lane map, queue and vendor picks are live
+state and carry their own times.
 
 No credential path, token, personal name, OS user name, box name or customer
 name appears in this plan or in any proposed row brief.
@@ -162,11 +166,21 @@ built). Reported to the holder as note H6; not this lane's to fix.
   `pct`. L12's shared roll-up computes `pct` with the same rule
   (`2/3 -> 67`) and L16's cards show the hub's `pct`, which must equal
   `epicProgress` of the same counts (a unit case in `roadmap-timeline.test.mjs`).
-- **F6, live `milestone` frame.** No row of tasks.md owns `wui:utils/live-ws.mjs`,
-  whose `FRAMES` map (`:20`) names `issue` (`:74`) but no `milestone`. L16
-  adds `wui:utils/live-ws.mjs` to its files if, at work time, a `milestone`
-  frame does not reach its handler without an entry there. `live-ws` loads in
-  its own chunk, not the initial one (`perf-budgets.json:25`, SPL-6342).
+- **F6, live `milestone` frame (v1.0, panel W1).** No row of tasks.md owns
+  `wui:utils/live-ws.mjs`, whose `FRAMES` map (`:20`) names `issue` (`:74`)
+  but no `milestone`. A frame type with no `case` in its dispatch switch
+  (`:580-595` on `422c5f701`) falls to `default: answerRequest(c, f)`
+  (`:595`, defined `:747`), which drops a frame with no `req_id`, so a
+  `milestone` frame never reaches a handler without a `case`. The handler
+  list is typed twice more: `useLive.ts` (`onIssue` `:131`, `:238`, its
+  return `:242`) and the `~/utils/live-ws.mjs` module declaration in
+  `types/mjs-shims.d.ts` (`:303`, `onIssue?` `:337`); a new `onMilestone`
+  missing from the shim fails `pnpm run typecheck`. So L16 owns all three
+  files, unconditionally (section 4, Batch 4; R3 in 5), and its tests cover
+  them (`live-ws.test.mjs`, 7.6). `live-ws` loads in its own chunk, not the
+  initial one (`perf-budgets.json:25`, SPL-6342). Dropping the separate frame
+  instead (milestone changes ride the `issue` frame) would depart from
+  tasks.md HUB-5 and needs the holder's word; this plan keeps the frame.
 - **F7, calendar OpenAPI.** The `/v1/calendar/events` and `/marks` 200 bodies
   are not filled in `openapi.json` (`:2431`, `:2633`), so L14 adds no
   `openapi.json` edit and the file stays L13's in Batch 3.
@@ -183,6 +197,20 @@ built). Reported to the holder as note H6; not this lane's to fix.
   which loads at first paint; spec 13.4.4 estimates ~40 B raw (an estimate,
   not a reading). L16 and L17 each read `perf-budget.py bundle` on their tree
   before the push and quote the number in the commit body.
+- **F10, the channel-move catalogue (v1.0, panel W2).** Every table with a
+  `tenant_id` column needs an entry in `api:channelmove/catalogue.go`, or
+  `TestCatalogueCoversEveryTenantTable` (`catalogue_test.go:567`, gate C2 of
+  spec 169) fails the build. L11's two new tenant tables, `milestones` and
+  `roadmap_completion_audit`, have none, and v0.1 kept L11 off every
+  non-test Go file. Spec 192 L5 met the same trap (`60876873d`, the fix
+  push). So L11 owns `catalogue.go` and classifies both tables in the same
+  push. Proposed classes, which L11 confirms against the columns it
+  writes: `milestones` is `NotChannel` (a workspace's roadmap; a moved
+  epic's `milestone_id` is cleared by L12, W4); `roadmap_completion_audit`
+  follows the audit rule of spec 169 section 5.2 (`Moved`, its rows about
+  the moved issue numbers, as `operator_audit` at `catalogue.go:132`), or
+  `NotChannel` with its reason if its rows name no channel item. The test
+  enforces an entry, not a class; the R7 seat checks the class.
 
 ## 3. Rows
 
@@ -215,12 +243,12 @@ quota is back. A row an `agy` lane authors gets a `claude` reviewer.
 
 | row | task | what | kind | vendor | R7 reviewer | red control (tasks.md, plus this plan's) | depends on | batch |
 |---|---|---|---|---|---|---|---|---|
-| L11 | RDB-3 | rdb: `milestones` + RLS, epic `start_date`/`end_date`/`milestone_id`, epic `deadline` backfill + `issues_epic_no_deadline_check`, `needs_transfer` + `transfer_*` + CHECKs + index, append-only `roadmap_completion_audit` + RLS, `issue_events_record()` extended (F3) | `complex_coding` | `claude` | `agy` (claude seat under waiver 1a7c70da while agy is out) | drop `tenant_scope` on the audit table -> `TestRLSPoliciesFailClosed` fails; `deadline` or `needs_transfer = true` on an epic, or no append-only trigger -> `milestones_migrate_test.go` fails; `reviewer` dropped from the function -> its case fails (F3) | none | 1 |
+| L11 | RDB-3 | rdb: `milestones` + RLS, epic `start_date`/`end_date`/`milestone_id`, epic `deadline` backfill + `issues_epic_no_deadline_check`, `needs_transfer` + `transfer_*` + CHECKs + index, append-only `roadmap_completion_audit` + RLS, `issue_events_record()` extended (F3), both new tables in the channel-move catalogue (F10) | `complex_coding` | `claude` | `agy` (claude seat under waiver 1a7c70da while agy is out) | drop `tenant_scope` on the audit table -> `TestRLSPoliciesFailClosed` fails; `deadline` or `needs_transfer = true` on an epic, or no append-only trigger -> `milestones_migrate_test.go` fails; `reviewer` dropped from the function -> its case fails (F3); either new table left out of `catalogue.go` -> `TestCatalogueCoversEveryTenantTable` fails (F10) | none | 1 |
 | L12 | STORE-2 | store: milestones CRUD, epic dates, derived `overdue`, shared roll-up (F5), `MarkEpicDone` / `MarkMilestoneDone`, `TransferIssues`, auto-archive (W5), audit rows, channel-move clear (W4) | `complex_coding` | `claude` | as L11 | done epic left unarchived after its last flagged child moves (W5); no audit insert; `kind: "epic"` on a flagged row (W3d); `milestone_id` copied raw on channel move (W4) -> a test fails | L11 live on dev and prd (H2) | 2 |
 | L13 | HUB-5 | hub: milestone, mark-done, transfer, timeline and audit routes, `OPTIONS`, `milestone` / `issue` frames, issue JSON and `epicSummary` fields, filters, W2 `deadline` refusal, Q4 guest guard, Q6 RBAC in `s.updateIssue`, `use_mark_done` guard, `openapi.json`; `routeMilestones` in `server.go` (F4) | `complex_coding` | `claude` | as L11 | no Q6 check on manual epic close (W3a), flag-clearing relink (W3b) or `mark-done` -> the non-creator member test fails; no Q4 guard -> the `channel_guest` timeline test fails; `deadline` allowed on an epic -> the W2 test fails | L12 | 3 |
 | L14 | HUB-6 | hub: calendar read projection of milestones (`target_date`) and open epic `end_date`s (Q5 = A), no `roadmap_url`, no `calendar_events` write, none to `channel_guest`, `demo_user` or the public read | `simple_coding` | `claude` | as L11 | `milestonesIn` off; `roadmap_url` on a DB milestone or epic (W1); an epic `start_date` span; a row copied into `calendar_events`; no `channel_guest` guard -> `calendar_milestones_test.go` fails | L12 | 3 |
 | L15 | CLI-1 | wire + cli + mcp: `wire.TMilestone`, `TIssue` `mark-done` / `transfer`, `spool milestone`, `spool issue` flags and verbs, Q6 on the agent path, `spool_milestone` / `spool_issue` | `simple_coding` | `claude` | as L11 | no `senderRefusal` or no Q6 check on `spool issue update --parent` of a flagged issue (W3c) -> the agent auth test fails; a verb left out of `usage` -> `TestUsageNamesEveryVerb` fails | L13 | 4 |
-| L16 | WUI-4 | wui: `/roadmap` timeline, Issues \| Roadmap switcher, bare `/roadmap` guard, cards, dialogs, transfer drawer, phone agenda, live frames (F6), `roadmap-timeline` perf marker, translated keys (F8) | `complex_coding` | `claude` | as L11 | `RoadmapTimeline.vue` imported from `app.vue` -> `"roadmap-timeline"` in `initial_names()`; signed-out `/roadmap` calling `/v1/roadmap/timeline` -> unit test fails; a card `pct` unequal to `epicProgress` of its counts -> unit case fails (F5) | L13 | 4 |
+| L16 | WUI-4 | wui: `/roadmap` timeline, Issues \| Roadmap switcher, bare `/roadmap` guard, cards, dialogs, transfer drawer, phone agenda, live `milestone` frame in `live-ws.mjs`, `useLive.ts` and `mjs-shims.d.ts` (F6), `roadmap-timeline` perf marker, translated keys (F8) | `complex_coding` | `claude` | as L11 | `RoadmapTimeline.vue` imported from `app.vue` -> `"roadmap-timeline"` in `initial_names()`; signed-out `/roadmap` calling `/v1/roadmap/timeline` -> unit test fails; a card `pct` unequal to `epicProgress` of its counts -> unit case fails (F5); the `milestone` `case` dropped from `live-ws.mjs` -> a `live-ws.test.mjs` case fails (F6) | L13 | 4 |
 | L17 | WUI-7 | wui: Issues-section `/roadmap` entry, Issues-active rail, **To transfer (N)** filter, badge, epic Mark done, flagged Transfer, translated keys (F8) | `complex_coding` | `claude` | as L11 | `tabForPath('/roadmap')` back to `null`, or `'roadmap'` in `RAIL_IDS` -> `sidebar-tabs.test.mjs` fails; no `needs_transfer` filter -> `issue-transfer.test.mjs` fails | L16 (locales) | 5 |
 | L18 | WUI-5 | wui: calendar read-only milestone and epic end-date display, DB milestone apart from synced (W6), no `/roadmap` link (Q2 / W1), "Open issue" on epics, translated keys (F8), `calendar-milestones.test.mjs` in the shard weights | `simple_coding` | `claude` | as L11 | Edit left on a milestone pop-over; a `/roadmap` link on a DB milestone or epic (W1); a DB milestone tagged `data-synced="true"` -> e2e fails | L14, L17 | 6 |
 | L19 | WUI-6 | wui e2e: the timeline, Q2 entry and active rail, Q3 mark-done and transfer flow, desktop and phone, both themes | `tests` | `claude` | as L11 | no `aria-selected="true"` on the Issues rail tab on `/roadmap`; an open child closed by epic mark-done; `?milestone=` ignored -> e2e fails | L18 (shard weights) | 7 |
@@ -244,7 +272,8 @@ No file path is in two rows of one batch. A dependent batch places within
 - **Batch 1: L11.** New `rdb:<NNNN>_milestones_and_epic_dates.sql`;
   `api:store/crosstenant_test.go` (`seedTenantAll` `:30`, `appendOnlyTables`
   `:974`); `api:store/public_export_grants_test.go`; new
-  `api:store/milestones_migrate_test.go`.
+  `api:store/milestones_migrate_test.go`; `api:channelmove/catalogue.go`
+  (F10, v1.0).
 - **Gate H2 between Batch 1 and Batch 2.** L11's push runs workflow 20
   (`do_spl_db_bootstrap` before each env rolls). L12 places only after that
   run is green on dev **and** prd (`gh run list --commit <L11 sha>`;
@@ -280,13 +309,17 @@ No file path is in two rows of one batch. A dependent batch places within
     `RoadmapMarkDoneDialog.vue`, `RoadmapTransferDrawer.vue`; new
     `wui:composables/useRoadmapTimeline.ts`; new `wui:utils/roadmap-timeline.mjs`,
     `roadmap-timeline-api.mjs`, `roadmap-timeline-mock.mjs`;
-    `wui:utils/live-ws.mjs` (only if needed, F6); new
+    `wui:utils/live-ws.mjs`, `wui:composables/useLive.ts`,
+    `wui:types/mjs-shims.d.ts` (F6, v1.0: all three, unconditionally);
+    `csi-spl-wui/tests/unit/live-ws.test.mjs`; new
     `csi-spl-wui/tests/unit/roadmap-timeline.test.mjs`;
     `csi-spl-orc/src/bash/scripts/perf-budget.py` (the `"roadmap-timeline"`
     marker at `:86`); the 19 `csi-spl-wui/i18n/locales/*.json`; new
     `csi-spl-wui/i18n/lang-review/<run id>.json`.
   - **Disjoint:** L15 is `csi-spl-api/` only, L16 `csi-spl-wui/` plus one
-    orc script. None shared.
+    orc script. None shared. No other row of this round writes `live-ws.mjs`,
+    `useLive.ts` or `mjs-shims.d.ts`, and no other row writes `catalogue.go`
+    (L12's channel-move files are `store/channel_move_issues_postgres*.go`).
 - **Batch 5: L17** (after L16: both write the locale files). `wui:utils/sidebar-tabs.mjs`;
   `wui:composables/useSidebarRailOnly.ts`; `wui:pages/issues.vue`;
   `wui:components/IssueEpicsPanel.vue`; `wui:composables/useIssueCtxMenu.ts`;
@@ -310,24 +343,37 @@ No file path is in two rows of one batch. A dependent batch places within
   `csi-spl-doc/specs/089-calendar-section/spec.md`;
   `csi-spl-doc/goals/README.md`. It shares no file with L18, L19 or L20.
 
-## 5. R3: live and queued lanes, read 2026-12-05T16:58-17:00Z
+## 5. R3: live and queued lanes
 
-`lane-map.sh --check <row paths> --agent c-109`, one run per row, 16:58:19Z
-to 16:58:57Z:
+**v1.0 reading, 2026-12-05T18:28:38Z-18:29:45Z** (panel N3; one
+`lane-map.sh --check <row paths> --agent c-109` per row, the row's existing
+paths, the `rdb:` migration directory for L11's new file, and for each WUI
+row the 19 locale files `git ls-tree --name-only origin/master
+csi-spl-wui/i18n/locales/` lists). Exit 4 means only `unknown:` lanes:
+16 lanes on the other box with edits and no files recorded, the same 16 for
+every path (L21's run lists them), so no path of this round is named; the
+placer asks them or reads their briefs at placement (R3).
 
-| row | checked at | result |
-|---|---|---|
-| L11 | 16:58:19Z | exit 3: the `rdb:` directory has a change in `c-833`'s worktree (no files recorded). L11 writes a new file under a claimed number, so a directory change is no file overlap; the placer re-checks the new file's path at placement |
-| L12 | 16:58:23Z | free |
-| L13 | 16:58:27Z | free |
-| L14 | 16:58:30Z | free |
-| L15 | 16:58:33Z | exit 3: `api:wire/wire.go` changed in `c-833`'s worktree (no files recorded) |
-| L16 | 16:58:37Z | exit 3: `i18n/locales/en.json` changed in `c-333`'s and `c-833`'s worktrees |
-| L17 | 16:58:41Z | free |
-| L18 | 16:58:46Z | exit 3: `e2e-shard-weights.txt` changed in `c-333`'s worktree |
-| L19 | 16:58:50Z | exit 3: `e2e-shard-weights.txt`, as L18 |
-| L20 | 16:58:54Z | exit 3: `en.json` and `fi.json` in `c-333`'s and `c-833`'s worktrees |
-| L21 | 16:58:57Z | free |
+| row | checked at | exit | result |
+|---|---|---|---|
+| L11 | 18:28:38Z | 3 | the `rdb:` directory changed in `c-833`'s worktree (no files recorded); `channelmove/catalogue.go` alone (18:29:45Z): not held. L11 writes a new file under a claimed number, so a directory change is no file overlap; the placer re-checks the new path |
+| L12 | 18:28:42Z | 4 | `unknown:` lanes only (above) |
+| L13 | 18:28:47Z | 4 | `unknown:` lanes only |
+| L14 | 18:28:51Z | 4 | `unknown:` lanes only |
+| L15 | 18:28:56Z | 3 | `api:wire/wire.go` changed in `c-833`'s worktree (no files recorded) |
+| L16 | 18:29:01Z | 3 | the locale files changed in `c-333`'s and `c-833`'s worktrees; `types/mjs-shims.d.ts` changed in `c-833`'s (SPL-7289; 18:29:45Z); `live-ws.mjs` and `useLive.ts` not held |
+| L17 | 18:29:06Z | 3 | the locale files, as L16 (v0.1 read "free": its check omitted the locale paths) |
+| L18 | 18:29:11Z | 3 | the locale files, as L16; `e2e-shard-weights.txt` in `c-333`'s |
+| L19 | 18:29:16Z | 3 | `e2e-shard-weights.txt` changed in `c-333`'s worktree |
+| L20 | 18:29:20Z | 3 | the locale files, as L16 |
+| L21 | 18:29:25Z | 4 | `unknown:` lanes only (16) |
+
+v0.1's reading (16:58:19Z-16:58:57Z, on `59c09a5c6`) is kept in git
+history at `43fb5b11e`.
+
+**L16 waits for SPL-7289.** `types/mjs-shims.d.ts` is held by `c-833@sat`
+(SPL-7289) today: L16 places only after that lane lands, then rebases on it
+(holder's ruling on W1, msg `ea121108`).
 
 Every exit 3 today is a lane of another spec that will have landed or ended
 long before Batch 4; the placer re-runs the check per row at placement (R3)
@@ -335,8 +381,8 @@ and waits for, or asks, any lane that still holds a path.
 
 **Spawn queue** (`do_spl_spawn_queue`, 16:59:05Z, 29 rows): no row names a
 spec 112 section 13 file, except the queued **spec 039 FR-014 epic-panel
-round** (`csi-spl-doc/doc/md/epic-panel-fr014-round-plan.md`, signed,
-`ee271d80e`; rows T017a, T017d and T017e queued at positions 26-28 by the
+round** (`csi-spl-doc/doc/md/epic-panel-fr014-round-plan.md`, v0.2 on master at
+`ee271d80e`, its seat's re-review and the holder's GO still pending there; rows T017a, T017d and T017e queued at positions 26-28 by the
 re-queue after the 12-03 pause; `git log 59c09a5c6 --oneline --grep=T017`
 -> 0 lines, none landed). Its later batches write the same files as this
 round:
@@ -406,6 +452,15 @@ keep when it rebases.
 - **H4, R7 placement.** Each row's R7 seat is placed with the row (R4), under
   waiver 1a7c70da while agy is out (3), and stays until the row lands
   (R7 2.7.1). The waiver is cited in every same-vendor review line.
+  Rulebook 2.7.2's text (an agy seat on its claude fallback model) and
+  waiver 1a7c70da (a claude seat, GO by hand) differ; the waiver governs
+  this panel and these rows (holder's ruling, msg `ea121108`); this plan
+  edits no rulebook text.
+- **H4a, the push gate.** The review-line regex of the push gate
+  (`spl-push-master.func.sh:309`) does not match these rows' subjects
+  (`feat(api, SPL-<n>): ... (spec 112 L12)`), so the gate does not hold a
+  row's land on its R7 line; each row lands on the holder's GO after its
+  R7 PASS (panel N7).
 - **H5, issues.** Each row files its own issue at placement under epic
   SPL-2396 with `Spec: csi-spl-doc/specs/112-goals-strategy-roadmap` and
   cites it in its subject scope, e.g. `feat(api, SPL-<n>): ... (spec 112 L12)`.
@@ -435,21 +490,26 @@ and, for an FR-014 pair, the landed sha it rebases on (H3).
 - **Kind:** `complex_coding`. **Vendor:** `claude`. **R7:** `agy` (claude
   seat under waiver 1a7c70da while agy is out). **Batch:** 1.
   `PRE_PUSH_TIER=full`.
-- **Files: ONLY** as section 4, Batch 1; the number from
+- **Files: ONLY** as section 4, Batch 1 (with `api:channelmove/catalogue.go`,
+  F10); the number from
   `cd csi-spl-orc && DRY_RUN=0 ./run -a do_rdb_migration_next`.
 - **Work:** tasks.md RDB-3 as written, with F1 (number), F2 (`:974`) and F3
   (extend the newest `issue_events_record()`); `SET CONSTRAINTS ALL
   IMMEDIATE; SET LOCAL lock_timeout = '5s';` first; the audit table in the
-  0174 shape (`:92-124`); the backfill window note of N2 in the body.
+  0174 shape (`:92-124`); the backfill window note of N2 in the body; both
+  new tables classified in `catalogue.go` with their `Reason` (F10).
 - **Red controls:** the action table's, each seen RED then GREEN in the body.
 - **Test column:** `milestones_migrate_test.go`, `crosstenant_test.go`
   (`TestCrossTenantEveryTable`), `rls_test.go` (`TestRLSCoversEveryTenantTable`),
   `rls_failclosed_test.go` (`TestRLSPoliciesFailClosed`),
   `public_export_grants_test.go` (`TestPublicExportGrantsEqualAllowList`),
-  `issue_history_test.go` (the trigger parity), the migration lint
+  `issue_history_test.go` (the trigger parity),
+  `channelmove/catalogue_test.go` (`TestCatalogueCoversEveryTenantTable`,
+  `TestCatalogueGateRedControls`), the migration lint
   (`lint-migration`), `PRE_PUSH_TIER=full ./run -a do_check_pre_push`.
 - **Done:** landed, then H2 (workflow 20 green on dev and prd).
-- **Not touched:** any non-test Go file, `csi-spl-wui/`, `csi-spl-orc/`.
+- **Not touched:** any non-test Go file except `api:channelmove/catalogue.go`
+  (F10), `csi-spl-wui/`, `csi-spl-orc/`.
 
 ### 7.2 L12 - STORE-2, the store
 
@@ -520,14 +580,21 @@ and, for an FR-014 pair, the landed sha it rebases on (H3).
 ### 7.6 L16 - WUI-4, the timeline
 
 - **Kind:** `complex_coding`. **Vendor:** `claude`. **R7:** as L11.
-  **Batch:** 4, beside L15.
-- **Files: ONLY** as section 4, Batch 4 (L16).
+  **Batch:** 4, beside L15; places only after SPL-7289 (`c-833`, holds
+  `types/mjs-shims.d.ts`) lands (5).
+- **Files: ONLY** as section 4, Batch 4 (L16), with `utils/live-ws.mjs`,
+  `composables/useLive.ts` and `types/mjs-shims.d.ts` (F6).
 - **Work:** tasks.md WUI-4 as written; the API module uses plain `fetch` as
-  `roadmap-goals-api.mjs:38` does; F5, F6, F8, F9; every new component
+  `roadmap-goals-api.mjs:38` does; F5, F6 (a `milestone` entry in `FRAMES`,
+  its `case` in the dispatch switch, `onMilestone` in `useLive.ts` and in
+  the shim); F8, F9; every new component
   loads through `defineAsyncComponent` from `pages/roadmap.vue` only.
 - **Red controls:** the action table's.
 - **Test column:** `tests/unit/roadmap-timeline.test.mjs`,
-  `tests/unit/roadmap.test.mjs`, `tests/unit/roadmap-goals.test.mjs`,
+  `tests/unit/live-ws.test.mjs` (a `milestone` frame reaches `onMilestone`
+  and is not answered as a request; red: its `case` removed),
+  `tests/unit/live-ws-lazy.test.mjs` (`live-ws` stays out of the initial
+  chunk), `tests/unit/roadmap.test.mjs`, `tests/unit/roadmap-goals.test.mjs`,
   `tests/unit/signed-out-member-pages.test.mjs`, `tests/unit/i18n-parity.test.mjs`,
   `i18n-no-raw-text.test.mjs`, `i18n-untranslated.test.mjs`,
   `tests/e2e/roadmap.test.mjs`, `tests/e2e/roadmap-goals.test.mjs`,
@@ -621,6 +688,7 @@ and, for an FR-014 pair, the landed sha it rebases on (H3).
 | version | what |
 |---|---|
 | v0.1 | first plan on `59c09a5c6`: the 11 tasks of tasks.md section 8 as 10 rows in 7 batches plus L21 as the follow-up round's row 01 (rulebook 1.1); findings F1-F9 against tasks.md v1.3; the FR-014 overlap (5, H3); R7 under waiver 1a7c70da while agy is out |
+| v1.0 | folds `c-116`'s FAIL on `43fb5b11e` and the holder's send-back (msg `ea121108`), read on `422c5f701`: W1 -> F6 rewritten, `live-ws.mjs`, `useLive.ts`, `mjs-shims.d.ts` in L16 unconditionally, `live-ws.test.mjs` in its test column, L16 after SPL-7289; W2 -> F10, `catalogue.go` in L11 and Batch 1 with both tables classified, the catalogue tests in L11's column, 7.1 "Not touched" amended; N1 -> H4 notes the waiver governs; N2 -> FR-014 plan named as v0.2 at `ee271d80e`; N3 -> lane map re-run 18:28-18:29Z with the locale files, exit codes recorded; N7 -> H4a. N4-N6 needed no change; N8 is the seat's own note |
 
 ## 9. Panel (same-vendor panel, waiver 1a7c70da)
 
@@ -631,8 +699,10 @@ about 2026-12-10T17:4xZ and grok is off on prd, so this panel is a
 
 | seat | vendor | sha | verdict |
 |---|---|---|---|
-| `c002-spec112-build-claude-panel-seat` | `claude` (same-vendor panel, waiver 1a7c70da) | v0.1 (pending) | pending |
-| holder | dispatch holder | v0.1 (pending) | pending |
+| `c002-spec112-build-claude-panel-seat` (`c-116`) | `claude` (same-vendor panel, waiver 1a7c70da) | `43fb5b11e` (v0.1) | FAIL (W1-W2, N1-N8; msg `18d40e35`) |
+| `c002-spec112-build-claude-panel-seat` (`c-116`) | `claude` (same-vendor panel, waiver 1a7c70da) | v1.0 (pending) | pending |
+| holder (`c-002`) | dispatch holder | v0.1 | no GO, send-back (msg `ea121108`) |
+| holder (`c-002`) | dispatch holder | v1.0 (pending) | pending |
 
 ## 10. Open points for the owner
 

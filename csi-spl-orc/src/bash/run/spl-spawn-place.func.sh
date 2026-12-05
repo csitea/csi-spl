@@ -3,9 +3,11 @@
 # @description The spawn queue's placer, one tick (owner HUM-10, t1 c9beaa77
 # @description msg ca668844: "once resources are free they will be just
 # @description taken"; rdb 0180). It replaces the orchestrator's hand-kept
-# @description queue file and runner loop. Every machine may run it; only the
-# @description machine whose agent holds the orch role acts (the same rule as
-# @description the asks tick). Each tick, in order:
+# @description queue file and runner loop. Every machine may run it; the
+# @description machine whose agent holds the orch role places (the same rule as
+# @description the asks tick), and every other machine places only the rows
+# @description queued from it whose brief is there, past SPAWN_PLACE_HOME_MIN
+# @description (the home placer, SPL-7310; spl_spawn_place_home_by). Each tick, in order:
 # @description   1. STALLED - a request the placer took (acked, "placing") and
 # @description      not closed within SPAWN_PLACE_LOCK_MIN goes back in line at
 # @description      its old place (enqueued_at is set once), before the asks
@@ -270,6 +272,8 @@
 # @param SPAWN_PLACE_HOLD_TRIES (optional) - rows one tick tries while the launcher answers HOLD (SPL-4265), default 5
 # @param SPAWN_PLACE_DARK_RETRY_MIN (optional) - minutes before a box that gave no reply is tried again (SPL-5143), default 30
 # @param SPAWN_PLACE_DARK_ALARM_MIN (optional) - minutes a row waits on a silent box before its one blocker to the holder (SPL-5143), default 120
+# @param SPAWN_PLACE_HOME (optional) - 0: a box that does not hold the orch role places nothing (before SPL-7310); default 1, it places the rows queued from it whose brief is only there (the home placer)
+# @param SPAWN_PLACE_HOME_MIN (optional) - minutes a row queued from this box waits in line before this box, not holding the orch role, places it (the holder's first), default 10
 # @param SPAWN_PLACE_GAP_FLOOR_MIN (optional) - minutes between two placements at least, when the placed lane shows progress, default 3
 # @param TOKEN_BURN_STATE_DIR (optional) - the token burn collector's state dir, whose buckets.tsv shows a lane's progress on this box, default <SPL_VAR_APP_DIR>/token-burn (spl_token_burn_state_dir)
 # @param SPAWN_PLACE_ARCHIVED_CMD (optional, tests) - gets a topic id, prints the hub's `lane --archived --topic` answer
@@ -310,7 +314,15 @@ do_spl_spawn_place() {
   SPAWN_PLACE_SHARE=""
   holder="$(spl_asks_holder)"
   [[ -n "$holder" ]] || { do_log "INFO nobody holds the orch role right now: nothing placed"; return 0; }
-  [[ "${holder##*@}" == "$ASKS_BOX" ]] || { do_log "INFO the orch role is held on ${holder##*@} ($holder): its machine places"; return 0; }
+  if [[ "${holder##*@}" != "$ASKS_BOX" ]]; then
+    local me; me="$(spl_spawn_place_home_by)" ||
+      { do_log "INFO the orch role is held on ${holder##*@} ($holder): its machine places"; return 0; }
+    exec 6>>"$(spool_asks_dir)/.place.lock"
+    flock -n 6 || { do_log "INFO another placer tick is running: skipped"; return 0; }
+    do_log "INFO the orch role is held on ${holder##*@} ($holder): its machine places; here $me places only the rows queued here whose brief is here"
+    spl_spawn_place_tick "$me" home
+    return 0
+  fi
   exec 6>>"$(spool_asks_dir)/.place.lock"
   flock -n 6 || { do_log "INFO another placer tick is running: skipped"; return 0; }
   spl_spawn_place_tick "$holder"
@@ -318,20 +330,66 @@ do_spl_spawn_place() {
   return 0
 }
 
-# 1-8. One tick under the lock, as the holder HOLDER.
-spl_spawn_place_tick() {  # HOLDER
-  local holder="$1" rows head why
+# HOME PLACER (SPL-7310). The holder's box holds a row queued on another box
+# whose brief is not on it (spl_spawn_place_away_hold, "it is placed from
+# <box>"), and before, that box never placed it: its placer returned at once
+# for not holding the role. 9 rows waited 10-18 h on 2026-12-04. Now a box
+# that does not hold the orch role runs the same tick, under its own lock,
+# room, load and vendor checks, on its own rows only (spl_spawn_place_home_rows),
+# as its own orchestrator <ID>@<this box>. It acks before it launches, and the
+# hub refuses an ack of a row another holder acked (ask_held): a row whose
+# brief is on both boxes is placed once, by whichever acks first; the holder
+# gets the first SPAWN_PLACE_HOME_MIN of it. Its holder-only steps (work
+# groups, stalled rows, supply, alarms, the 24 h sample, the holds map) stay
+# the holder's. SPAWN_PLACE_HOME=0 turns it off.
+# Prints <ID>@<this box>; 1 when it is off or this box names no orchestrator.
+spl_spawn_place_home_by() {
+  local me="${LEASE_ORCH:-${SPOOL_ORCHESTRATOR_ID:-}}"
+  [[ "${SPAWN_PLACE_HOME:-1}" != 0 && -n "$me" ]] || return 1
+  me="${me%@*}@$ASKS_BOX"
+  [[ "$me" =~ ^${SPOOL_PARTICIPANT_RX}@[a-z0-9][a-z0-9-]{0,31}$ ]] || return 1
+  printf '%s' "$me"
+}
+
+# The home placer's rows of ROWS (spl_spawn_q_rows): a queued row with a
+# placement, queued from this box (writer_box) at least SPAWN_PLACE_HOME_MIN
+# (10) ago, whose brief is here; a row this placer BY acked.
+spl_spawn_place_home_rows() {  # BY ROWS
+  local id slug mine=()
+  while IFS=$'\t' read -r id slug; do
+    [[ -n "$(spl_spawn_place_brief "$slug")" ]] && mine+=("$id")
+  done < <(jq -r --arg box "$ASKS_BOX" --argjson min "$(( ${SPAWN_PLACE_HOME_MIN:-10} * 60 ))" '.[]
+    | select(.state == "queued" and (.placement // "") != "" and (.writer_box // "") == $box and (.wait_s // 0) >= $min)
+    | "\(.ask_id)\t\(.placement | sub("^[^:]*:"; ""))"' <<<"$2")
+  jq -c --arg by "$1" --argjson m "$(spl_spawn_place_json_ids "${mine[@]}")" \
+    '[.[] | select((.state == "acked" and (.acked_by // "") == $by) or (.ask_id as $i | $m | index($i) != null))]' <<<"$2"
+}
+
+# The rows of this tick: every row for the holder, the home placer's own
+# (spl_spawn_place_home_rows) for HOME.
+spl_spawn_place_rows() {  # HOLDER [home]
+  local rows
+  rows="$(spl_spawn_q_rows)" || return 1
+  if [[ -n "${2:-}" ]]; then spl_spawn_place_home_rows "$1" "$rows"; else printf '%s' "$rows"; fi
+}
+
+# 1-8. One tick under the lock, as the holder HOLDER, or as the home placer
+# (HOME, spl_spawn_place_home_by) on its own rows with no holder-only step.
+spl_spawn_place_tick() {  # HOLDER [home]
+  local holder="$1" home="${2:-}" rows head why
   spl_ww_state
-  spl_spawn_group_feed "$holder"
-  rows="$(spl_spawn_q_rows)" || { do_log "WARN the hub did not answer: nothing placed this tick"; return 0; }
-  if spl_spawn_place_stalled "$holder" "$rows"; then
+  [[ -n "$home" ]] || spl_spawn_group_feed "$holder"
+  rows="$(spl_spawn_place_rows "$holder" "$home")" || { do_log "WARN the hub did not answer: nothing placed this tick"; return 0; }
+  if [[ -z "$home" ]] && spl_spawn_place_stalled "$holder" "$rows"; then
     rows="$(spl_spawn_q_rows)" || return 0
   fi
-  spl_spawn_place_supply "$holder" "$rows"
+  [[ -n "$home" ]] || spl_spawn_place_supply "$holder" "$rows"
   rows="$(spl_spawn_place_mark "$rows")"
-  spl_spawn_place_seat_alarm "$holder" "$rows"
-  spl_spawn_after_alarm "$holder" "$rows"
-  spl_spawn_place_dark_alarm "$holder" "$rows"
+  if [[ -z "$home" ]]; then
+    spl_spawn_place_seat_alarm "$holder" "$rows"
+    spl_spawn_after_alarm "$holder" "$rows"
+    spl_spawn_place_dark_alarm "$holder" "$rows"
+  fi
   if jq -e 'any(.[]; .state == "acked" and ._l and (._h | not))' >/dev/null <<<"$rows"; then
     do_log "INFO placing $(jq -r '[.[] | select(.state == "acked") | .ask_id[0:8]] | join(" ")' <<<"$rows"): one at a time, $(jq '[.[] | select(.state == "queued")] | length' <<<"$rows") queued"
     return 0
@@ -345,7 +403,7 @@ spl_spawn_place_tick() {  # HOLDER
   rows="$(spl_spawn_place_dark_hold "$rows")"
   rows="$(spl_spawn_place_after_hold "$rows")"
   rows="$(spl_spawn_place_line "$rows")"
-  spl_spawn_place_band_sample
+  [[ -n "$home" ]] || spl_spawn_place_band_sample
   head="$(jq -c '.[0] // empty' <<<"$rows")"
   [[ -n "$head" ]] || { do_log "INFO the spawn queue is empty, or holds only asks for the holder while one is with it"; return 0; }
   if why="$(spl_spawn_place_no_room)"; then

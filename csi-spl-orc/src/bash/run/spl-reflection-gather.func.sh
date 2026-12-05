@@ -13,7 +13,11 @@
 # @description   3. lanes that ended without landing (issues ended diss), each
 # @description      with who set the diss when the issue list can tell,
 # @description   4. the owner's messages in the lease's workspace, ids only (a
-# @description      READ ONLY hub DB read as the env's project service account),
+# @description      READ ONLY hub DB read as the env's project service account);
+# @description      only the typed ones are listed, the generated ones (AI
+# @description      action prompts, pause / resume cards, mention notices,
+# @description      loop firings, multicast copies) are one count line per
+# @description      kind (SPL-7311),
 # @description   5. the class share and the last 24 h share (do_spl_spawn_share),
 # @description   6. the zombie count (the last summary line of row B6's log),
 # @description   7. the wip issues that stalled: named by no live lane (the
@@ -197,7 +201,7 @@ spl_reflection_gather_md() {
   if out="$(spl_reflection_ended_read 2>"$err")"; then spl_reflection_ended "$si" "$ui" <<<"$out"; else echo "(not read: the diss issues were not listed: $(spl_reflection_why "$err" "$out"))"; fi
   printf '\n## 4. The owner'"'"'s messages in %s (ids only)\n\n' "${TENANT_ID:-?}"
   if out="$(spl_reflection_owner_msgs "$s" "$u" 2>"$err")"; then
-    awk -F'\t' 'NF >= 3 { printf "- msg %s, topic %s, %s\n", $1, $2, $3; n++ } END { if (!n) print "(none)" }' <<<"$out"
+    spl_reflection_owner_md <<<"$out"
   else
     echo "(not read: the hub DB read failed: $(spl_reflection_why "$err" "$out"))"
   fi
@@ -208,6 +212,23 @@ spl_reflection_gather_md() {
   printf '\n## 7. Stalled wip issues (no live lane, no live ask, no master or review branch commit in 72 h)\n\n'
   spl_reflection_stalled "$u" "$err"
   [[ "$err" == /dev/null ]] || rm -f "$err"
+}
+
+# spl_reflection_owner_md < TSV of spl_reflection_owner_msgs: section 4's
+# lines. A typed post (gen '' or no 4th column) is one "- msg" line; the
+# origin topics and the paste read only those, so a topic with only
+# generated posts is no origin topic (SPL-7311). Each generated kind is one
+# count line, always printed, never listed.
+spl_reflection_owner_md() {
+  awk -F'\t' '
+    NF >= 3 && $4 == "" { printf "- msg %s, topic %s, %s\n", $1, $2, $3; n++; next }
+    NF >= 4 { g[$4]++ }
+    END {
+      if (!n) print "(none typed)"
+      split("ai_action|pause|mention|loop|multicast", k, "|")
+      split("AI action prompt(s)|pause / resume card(s)|mention notice(s)|loop firing(s)|multicast copy(ies)", w, "|")
+      for (i = 1; i <= 5; i++) printf "(generated, not listed: %d %s)\n", g[k[i]] + 0, w[i]
+    }'
 }
 
 # spl_reflection_zombie: section 6, the last summary line of the zombie
@@ -425,11 +446,28 @@ spl_reflection_ended() {
 }
 
 # spl_reflection_owner_msgs <since epoch> <until epoch>: msg_id, task_id,
-# received_at (TSV) of the posts by an owner of TENANT_ID in the window, read
+# received_at, gen (TSV) of the posts by an owner of TENANT_ID in the window, read
 # as the env's project SA in a READ ONLY transaction, in a subshell. An owner
 # is a member whose role set (rdb 0201 tenant_member_roles) holds a tenant-owner
 # role (rbac_roles.tenant_owner, the hub's own test) or admin: the owner runs
 # t1 as admin, not biz_owner (SPL-5460). A tester or developer is left out.
+# gen is '' for a post the owner typed, else the generated kind (SPL-7311:
+# 127 of 227 owner posts of 2026-12-03 were generated, and 9 of 18 origin
+# topics held only those; `kind` is note or task on all of them):
+#   loop       a loop firing: messages.loop_id, the one structured marker
+#              (hub topic_loop_fire.go, rdb 0301; spec 182 5.2)
+#   ai_action  "**AI action: <name>** (ai-action=<key>): ..." (WUI
+#              utils/msg-ai-actions.mjs aiActionPost; "Check report status"
+#              and the bulk menu post it); no structured field: leading text
+#   pause      "Agents paused|resumed on this discussion by @..." (hub
+#              topic_pause.go pauseNoticeText); no structured field
+#   mention    "<ID> needs you in <origin>/t/<task>: \"..." (WUI
+#              utils/mention-poke.mjs pokeBody; the hub's own pokeRe in
+#              store/flow_mentions.go); no structured field
+#   multicast  a copy of a multicast: messages.mc_id (rdb 0321, spec 186
+#              M1), structured; checked last, so an AI action run on many
+#              topics counts as ai_action. 2026-12-02 19:06Z: one status
+#              check prompt multicast to 39 topics, 39 copies, one mc_id
 spl_reflection_owner_msgs() {
   [[ "${TENANT_ID:-}" =~ ^[a-z0-9][a-z0-9-]{0,62}$ ]] || return 1
   (
@@ -443,7 +481,13 @@ spl_reflection_owner_sql() {  # TENANT SINCE UNTIL
     psql -X -q -At -F $'\t' -v ON_ERROR_STOP=1 -v t="$1" -v since="$2" -v until="$3" <<'SQL'
 BEGIN TRANSACTION READ ONLY;
 SET LOCAL app.rls_scope = 'operator';
-SELECT m.msg_id, m.task_id, to_char(m.received_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
+SELECT m.msg_id, m.task_id, to_char(m.received_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+       CASE WHEN m.loop_id IS NOT NULL THEN 'loop'
+            WHEN m.body ~ '^\*\*AI action: [^*]+\*\* \(ai-action=[a-z-]+\): ' THEN 'ai_action'
+            WHEN m.body ~ '^Agents (paused|resumed) on this discussion by @' THEN 'pause'
+            WHEN m.body ~ '^[A-Za-z0-9-]+ needs you in \S*/t/[0-9a-fA-F-]{36}: "' THEN 'mention'
+            WHEN m.mc_id IS NOT NULL THEN 'multicast'
+            ELSE '' END
   FROM messages m
  WHERE m.tenant_id = :'t' AND m.received_at >= to_timestamp(:since) AND m.received_at < to_timestamp(:until)
    AND EXISTS (SELECT 1 FROM tenant_member_roles x JOIN rbac_roles r ON r.role_id = x.role_id

@@ -15,11 +15,20 @@
 # file at its path (the orphan keeps the old inode). Every take, reclaim and
 # release runs under one guard flock, so two waiters never take one slot.
 #
+# Queue order (SPL-7338): a waiter takes a ticket, q-<seq> in the slot dir
+# (its pid, start time, label), and only the oldest live ticket may take a
+# free slot, so a later arrival never passes an earlier one. Before it, every
+# poller raced for the guard and one waited 3294 s while three later runs got
+# slots. A ticket whose waiter is gone (pid or start time differ) is dropped
+# by the next waiter that reads the line, so a dead waiter never blocks it.
+#
 # Re-entrant: a holder exports SPL_GATE_SLOT_HELD, and a run started under it
 # (the orc part runs orc's run-all-tests.sh) takes no second slot.
 # Off: SPL_GATE_SLOTS=0, or CI (GITHUB_ACTIONS=true), or no flock / no slot
 # dir (a WARN): a gate is never blocked by its own throttle. A run that waited
-# SPL_GATE_SLOT_WAIT_MAX seconds goes ahead without a slot, with a WARN.
+# SPL_GATE_SLOT_WAIT_MAX seconds goes ahead without a slot, with a WARN, and
+# exports SPL_GATE_SLOT_HELD=capped so the suite it starts does not queue
+# again inside the part's own timeout (SPL-7338); its release unsets it.
 #
 # Callers: gate_slot_acquire <label>; ...; gate_slot_release. After the take
 # GATE_SLOT_WAITED holds the seconds spent waiting.
@@ -106,9 +115,53 @@ _gs_holders() {  # <dir> <n> -> one "slot <i>: <agent> ... held <s>s" line each
   done
 }
 
+# The waiting line, under the guard. Each ticket q-<seq> holds the who-line
+# of its waiter; seq comes from .seq, so the names sort in arrival order.
+_gs_q_join() {  # <dir> <waiter pid> -> the ticket path on stdout
+  local seq tmp me="$2"
+  seq="$(cat "$1/.seq" 2>/dev/null)"; [[ "$seq" =~ ^[0-9]+$ ]] || seq=0
+  seq=$((seq + 1))
+  tmp="$(_gs_new_file "$1/.seq")" || return 1
+  echo "$seq" >"$tmp"; mv -f "$tmp" "$1/.seq"
+  tmp="$(_gs_new_file "$1/q")" || return 1
+  echo "$me $(_gs_starttime "$me") ${SPOOL_AGENT_ID:-${AGENT_ID:--}} $_GS_LABEL" >"$tmp"
+  mv -f "$tmp" "$1/q-$(printf '%012d' "$seq")" && echo "$1/q-$(printf '%012d' "$seq")"
+}
+# <dir> <my ticket or ""> -> "<ahead> <total>": live tickets older than mine
+# and all live ones; drops the dead ones (their waiter is gone)
+_gs_q_place() {
+  local f ahead=0 total=0 mine=0
+  for f in "$1"/q-[0-9]*; do
+    [[ -e "$f" ]] || continue
+    if [[ "$f" != "$2" ]] && ! _gs_holder_live "$(cat "$f" 2>/dev/null)"; then rm -f "$f"; continue; fi
+    total=$((total + 1))
+    [[ "$f" == "$2" ]] && mine=1
+    (( mine )) || ahead=$((ahead + 1))
+  done
+  echo "$ahead $total"
+}
+
+# One poll under the guard: rc 0 when this waiter took a slot. Only the head
+# of the line (no live ticket ahead) tries; a newcomer with nobody waiting
+# tries before it takes a ticket, so a free box costs no ticket.
+_gs_poll() {  # <dir> <n>; reads and sets the caller's tk, place
+  place="$(_gs_q_place "$1" "$tk")"
+  if [[ "${place%% *}" == 0 ]] && _gs_try "$1" "$2"; then
+    [[ -n "$tk" ]] && rm -f "$tk"; return 0
+  fi
+  if [[ -z "$tk" ]]; then
+    # $BASHPID read out here: inside $(...), even as an argument, it is the
+    # subshell's, which is gone at once
+    local me="$BASHPID"
+    tk="$(_gs_q_join "$1" "$me")" || tk=""
+    place="$(_gs_q_place "$1" "$tk")"
+  fi
+  return 1
+}
+
 gate_slot_acquire() {  # <label>
   GATE_SLOT_FD="" GATE_SLOT_FILE="" GATE_SLOT_WAITED=0
-  local _GS_LABEL="${1:-gate}" n dir g t t0="$SECONDS" said=-1 max
+  local _GS_LABEL="${1:-gate}" n dir g t t0="$SECONDS" said=-1 max tk="" place="0 0"
   [[ -n "${SPL_GATE_SLOT_HELD:-}" ]] && return 0
   [[ "${GITHUB_ACTIONS:-}" == true ]] && return 0
   n="$(gate_slot_count)"; [[ "$n" -gt 0 ]] || return 0
@@ -120,15 +173,18 @@ gate_slot_acquire() {  # <label>
   max="${SPL_GATE_SLOT_WAIT_MAX:-3600}"
   while :; do
     flock "$g"
-    if _gs_try "$dir" "$n"; then exec {g}<&-; break; fi
-    flock -u "$g"
+    if _gs_poll "$dir" "$n"; then exec {g}<&-; break; fi
     if (( SECONDS - t0 >= max )); then
+      [[ -n "$tk" ]] && rm -f "$tk"
       exec {g}<&-
       echo "gate-slot: WARN waited $((SECONDS - t0))s for one of $n gate slots (SPL_GATE_SLOT_WAIT_MAX) -- running without a slot"
-      GATE_SLOT_WAITED=$((SECONDS - t0)); return 0
+      GATE_SLOT_WAITED=$((SECONDS - t0)) _GS_CAPPED=1
+      export SPL_GATE_SLOT_HELD=capped
+      return 0
     fi
+    flock -u "$g"
     if (( said < 0 || SECONDS - said >= 60 )); then
-      echo "gate-slot: all $n gate slots of this box are busy -- $_GS_LABEL waits ($((SECONDS - t0))s so far):"
+      echo "gate-slot: all $n gate slots of this box are busy -- $_GS_LABEL waits ($((SECONDS - t0))s so far, place $((${place%% *} + 1)) of ${place##* } in line):"
       _gs_holders "$dir" "$n"; said="$SECONDS"
     fi
     sleep "${SPL_GATE_SLOT_POLL:-3}"
@@ -141,7 +197,11 @@ gate_slot_acquire() {  # <label>
 # Frees the slot this shell holds (a no-op when it holds none): marks the
 # .who released first, so a child still holding the fd cannot pin the slot.
 gate_slot_release() {
-  [[ -n "${GATE_SLOT_FD:-}" ]] || return 0
+  if [[ -z "${GATE_SLOT_FD:-}" ]]; then
+    # a capped run held no slot; drop its marker so the next part queues
+    [[ -n "${_GS_CAPPED:-}" ]] && { unset SPL_GATE_SLOT_HELD; _GS_CAPPED=""; }
+    return 0
+  fi
   local g
   if exec {g}<"${GATE_SLOT_FILE%/*}/.guard" 2>/dev/null; then
     flock "$g"

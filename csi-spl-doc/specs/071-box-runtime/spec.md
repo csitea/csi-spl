@@ -1563,4 +1563,45 @@ SPL-6238 stays open while its follow-ups SPL-7314 and SPL-7315 are open:
 a lane brief that names a closed epic is refused
 ([lane issue and docs](../../doc/md/lane-issue-and-docs.md) section 0.3).
 
-<!-- version: 0.8.0 · updated: 2026-12-05 -->
+## 10. Box gate slots: waiters are served in arrival order (SPL-7125, SPL-7338)
+
+The box's gate slots (SPL-7125, `csi-spl-iac/lib/bash/funcs/gate-slot.func.sh`;
+the pre-push side: [pre-push gate](../../doc/md/pre-push-gate.md) section 1)
+let at most `env.prepush.gate_slots` heavy test runs go at once on a box.
+The rules for a run that waits:
+
+1. **First come, first served.** A waiter that finds every slot busy, or
+   anyone already waiting, takes a ticket `q-<seq>` in the slot dir (`seq`
+   from `.seq`, so the names sort in arrival order; the file holds the
+   waiter's pid, start time, agent and label). Only the oldest live ticket
+   may take a free slot, under the guard flock. A later waiter never passes
+   an earlier one while it still waits. Measured before it (n=3 waiters, 2
+   boxes, 2026-12-05): one pre-push part waited 3294 s while three later
+   runs got slots first (relayed from the other box, not verified there),
+   two others about 80 min each (measured with `ps` and the `.who` files).
+2. **A dead waiter does not block the line.** A ticket whose pid is gone,
+   or whose start time differs (a reused pid), is dropped by the next waiter
+   that reads the line.
+3. **The wait line says the place.** Every 60 s a waiter prints the holders
+   and `place <k> of <m> in line`.
+4. **The cap ends the wait, once per run.** A run that waited
+   `SPL_GATE_SLOT_WAIT_MAX` seconds (3600) goes on without a slot and
+   exports `SPL_GATE_SLOT_HELD=capped`, so a suite it starts (the part's own
+   `run-all-tests.sh`) does not queue again inside the part's timeout; its
+   release unsets the marker, so the next part queues normally. Before it, a
+   capped pre-push part started its suite, which waited again from 0 s and
+   hit the part's 1800 s budget without running a test (n=2: one pre-push
+   log read on one box; one relayed from the other box, not verified
+   there).
+5. **The part's budget starts once the slot is held.** The pre-push part
+   takes its slot before its timeout starts (`_pp_run` in
+   `csi-spl-iac/src/bash/run/check-pre-push.func.sh`); the wait shows as
+   `slot-wait=<s>` on its PART line.
+
+Unchanged: the slot count and its cnf row, the cap's default, the
+re-entrancy through `SPL_GATE_SLOT_HELD`, `SPL_GATE_SLOTS=0` and CI (no
+slot), the `.who` record. Test: `csi-spl-iac/src/bash/tests/gate-slot.tst.sh`
+cases 7 to 10 (order a, b, c kept in 20 of 20 reps; 0 of 20 with the lib
+before this change).
+
+<!-- version: 0.9.0 · updated: 2026-12-05 -->

@@ -13,9 +13,21 @@
 #   5. the count: SPL_GATE_SLOTS, else cnf env.prepush.gate_slots (the repo's
 #      cnf reads 2), else 2
 #   6. pre-push: a heavy part (orc) takes a slot, a cheap one (hygiene) none
+#   7. queue order (SPL-7338): 1 slot held, waiters a, b, c queued in that
+#      order get it a, b, c in every one of GATE_SLOT_FIFO_N (20) reps; the
+#      wait line names the waiter's place in line
+#   8. a waiter killed while in line does not block the one behind it, and
+#      its ticket is dropped
+#   9. after SPL_GATE_SLOT_WAIT_MAX the run goes on without a slot and a
+#      suite it starts does not queue again inside a 3 s part budget; the
+#      release drops that marker
+#  10. pre-push: a part that waited past its own budget for the slot still
+#      runs (the budget starts once the slot is held)
 #   RED CONTROL: GATE_SLOT_LIB=<a copy whose take skips the flock> -> case 1
-#   reads both gates in at once, FAIL.
+#   reads both gates in at once, FAIL. GATE_SLOT_LIB=<the lib before
+#   SPL-7338> -> 7 and 9 FAIL (no queue order; a nested wait after the cap).
 #------------------------------------------------------------------------------
+# test-timeout: 300
 set -uo pipefail
 unset SPL_GATE_SLOT_HELD SPL_GATE_SLOTS GITHUB_ACTIONS SPL_GATE_SLOT_CNF SPL_GATE_SLOT_WAIT_MAX
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -118,5 +130,88 @@ pp() {  # <part> -> the slot file the part held, or "none"
 [[ "$(pp orc)" == "$T/slots/slot-1" ]] && pass "6: the orc part holds a slot" || fail "6: the orc part held: $(pp orc)"
 [[ "$(pp hygiene)" == none ]] && pass "6: the hygiene part takes none" || fail "6: the hygiene part held: $(pp hygiene)"
 
+
+# 7. queue order (SPL-7338): 1 slot held, waiters A, B, C arrive in that order
+# (each after the one before is in line); the slot goes A, B, C, every time.
+# quick <name> <rep> [VAR=value]...: takes a slot, appends its name to
+# order-<rep>, releases.
+quick() {
+  local name="$1" rep="$2"; shift 2
+  env "$@" SPL_GATE_SLOTS=1 LIB="$LIB" D="$T" N="$name" R="$rep" SPOOL_AGENT_ID="x-$name" bash -c '
+    . "$LIB"
+    gate_slot_acquire "fake $N"
+    echo "$N" >>"$D/order-$R"
+    gate_slot_release' >"$T/$name-$rep.log" 2>&1 &
+  pids+=("$!")
+}
+qlogs() { grep -q -- "$2" "$T/$1.log" 2>/dev/null; }
+ordered() { [[ "$(paste -sd' ' "$T/order-$1" 2>/dev/null)" == "a b c" ]]; }
+done3() { [[ "$(cat "$T/order-$1" 2>/dev/null | wc -l)" == 3 ]]; }
+reps="${GATE_SLOT_FIFO_N:-20}" good=0 badr=""
+for ((r = 1; r <= reps; r++)); do
+  gate "h$r" SPL_GATE_SLOTS=1
+  wait_event 20 has "h$r.in" || { fail "7: rep $r: the holder never got the slot"; break; }
+  for w in a b c; do
+    quick "$w" "$r"
+    wait_event 20 qlogs "$w-$r" 'busy' || fail "7: rep $r: waiter $w never queued: $(cat "$T/$w-$r.log")"
+  done
+  touch "$T/h$r.go"
+  wait_event 30 done3 "$r" || fail "7: rep $r: not every waiter got the slot: $(paste -sd' ' "$T/order-$r" 2>/dev/null)"
+  if ordered "$r"; then good=$((good + 1)); else badr+=" $r:$(paste -sd, "$T/order-$r")"; fi
+done
+[[ "$good" == "$reps" ]] && pass "7: the slot went a, b, c in arrival order in $good of $reps reps" \
+  || fail "7: arrival order kept in $good of $reps reps (out of order:$badr)"
+qlogs b-1 'place 2 of 2 in line' && pass "7: the wait line says the waiter's place (b: place 2 of 2)" \
+  || fail "7: b's wait line has no place in line: $(cat "$T/b-1.log")"
+
+# 8. a dead waiter does not block the line: x queues first, y second, x is
+# killed; y gets the slot when it frees, and x's ticket is gone
+gate dh SPL_GATE_SLOTS=1
+wait_event 20 has dh.in || fail "8: the holder never got the slot"
+gate x SPL_GATE_SLOTS=1; xpid="${pids[-1]}"
+wait_event 20 logs x 'busy' || fail "8: x never queued: $(cat "$T/x.log")"
+gate y SPL_GATE_SLOTS=1
+wait_event 20 logs y 'busy' || fail "8: y never queued: $(cat "$T/y.log")"
+{ kill -9 "$xpid"; wait "$xpid"; } 2>/dev/null
+pid_gone "$xpid" || fail "8: x did not die"
+touch "$T/dh.go"
+wait_event 20 has y.in && pass "8: a dead waiter ahead does not block the next one" || fail "8: y never got the slot: $(cat "$T/y.log")"
+noq() { ! compgen -G "$T/slots/q-[0-9]*" >/dev/null; }
+wait_event 5 noq && pass "8: the dead waiter's ticket was dropped" || fail "8: tickets left: $(ls "$T/slots")"
+touch "$T/y.go"; wait_event 20 has y.out || fail "8: y never ended"
+
+# 9. after the cap (SPL_GATE_SLOT_WAIT_MAX) a run goes on without a slot, and
+# a suite it starts does not wait again inside the part's timeout; release
+# drops the marker, so the next part queues again.
+gate ch SPL_GATE_SLOTS=1
+wait_event 20 has ch.in || fail "9: the holder never got the slot"
+SPL_GATE_SLOTS=1 SPL_GATE_SLOT_WAIT_MAX=4 LIB="$LIB" D="$T" bash -c '
+  . "$LIB"
+  gate_slot_acquire outer
+  echo "held=${SPL_GATE_SLOT_HELD:-unset}"
+  timeout 3 bash -c ". \"\$LIB\"; gate_slot_acquire inner; echo inner-ran" || echo "inner-rc=$?"
+  gate_slot_release
+  echo "after=${SPL_GATE_SLOT_HELD:-unset}"' >"$T/cap.log" 2>&1
+logs cap 'running without a slot' || fail "9: control: the outer run never hit the cap: $(cat "$T/cap.log")"
+logs cap 'inner-ran' && pass "9: the nested suite runs at once after the cap" \
+  || fail "9: the nested suite waited again past a 3 s part budget: $(cat "$T/cap.log")"
+logs cap 'after=unset' && pass "9: release drops the cap marker" || fail "9: the cap marker outlived the release: $(cat "$T/cap.log")"
+
+# 10. pre-push: a part that waited longer than its own budget still runs (the
+# budget starts once the slot is held); the holder plays a slow peer
+SPL_GATE_SLOTS=1 LIB="$LIB" D="$T" SPOOL_AGENT_ID=x-slow bash -c '
+  . "$LIB"; gate_slot_acquire slow; touch "$D/slow.in"; sleep 4; gate_slot_release' >"$T/slow.log" 2>&1 &
+pids+=("$!")
+touch "$T/ch.go"; wait_event 20 has ch.out || fail "9: the holder never ended"
+wait_event 20 has slow.in || fail "10: the slow holder never got the slot"
+SPL_GATE_SLOTS=1 LIB="$LIB" bash -c '. "$0"
+  _pp_slot_take orc /x/tree
+  echo "waited=$_PP_SLOT_WAIT"
+  timeout 2 bash -c ". \"\$LIB\"; gate_slot_acquire \"orc suite\"; echo part-ran" || echo "part-rc=$?"
+  _pp_slot_drop' "$PROJ_ROOT/src/bash/run/check-pre-push.func.sh" >"$T/part.log" 2>&1
+w="$(sed -n 's/^waited=//p' "$T/part.log")"
+[[ "${w:-0}" -ge 2 ]] || fail "10: control: the part waited ${w:-?}s, not past its 2 s budget: $(cat "$T/part.log")"
+logs part 'part-ran' && pass "10: a part that waited ${w}s for its slot still runs inside a 2 s budget" \
+  || fail "10: the part did not run after its wait: $(cat "$T/part.log")"
 [[ "$fails" -eq 0 ]] || { echo "gate-slot: $fails failure(s)"; exit 1; }
 echo "gate-slot: all passed"

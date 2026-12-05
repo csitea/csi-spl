@@ -108,12 +108,15 @@ Ctrl+Z it."
      `LANE_SELF_CHECK_STOP_WAIT` (3 s), then `SIGSTOP`. The record becomes
      `frozen` with the signal that worked. Neither worked: the record stays and
      the next pass tries again. Never pid 0 or 1, never the caller.
-4. **Off until the owner's go.** `LANE_SELF_CHECK_FREEZE` defaults to 0. Then
-   step 3 is one `WOULD FREEZE <id>` log line per record (state `would`), and
-   no signal is sent. The cron row passes `LANE_SELF_CHECK_FREEZE` through, so
-   enabling it fleet-wide is one environment line in the box crontab, set after
-   the owner's go through the dispatch holder. `LANE_SELF_CHECK_DRY_RUN=1` makes
-   the whole run a plan (no note either).
+4. **On in the cron run since the owner's go** (t1 8ed88c16, msg d76783b9,
+   "GO — Go", SPL-7339). The cron script `lane-self-check-cron.sh` passes
+   `LANE_SELF_CHECK_FREEZE=1` to the action unless its environment says
+   otherwise. **Kill switch**: `LANE_SELF_CHECK_FREEZE=0` in the box crontab's
+   environment; step 3 is then one `WOULD FREEZE <id>` log line per record
+   (state `would`), and no signal is sent. The action run by hand
+   (`./run -a do_spl_lane_self_check`) keeps its own default, 0 (off), unless
+   told. `LANE_SELF_CHECK_DRY_RUN=1` makes the whole run a plan (no note
+   either).
 
 ## 11.5 Exempt seats
 
@@ -146,8 +149,9 @@ clock are stubs; the processes are a fake `/proc`. It covers yes, no (done),
 no (paused), unknown (no row, another box's row, hub down), the exempt seats,
 the dry run, one WRAP-UP only, no freeze at 120 s or 299 s, the freeze off by
 default (WOULD once), `SIGTSTP` then `SIGSTOP`, a push in flight, a reused
-pid, `SIGCONT` when the lane is back, and the switches' range checks. Each
-guard has a red control: the test cuts the guard out of a copy of the action
-file and the case that holds it must fail.
+pid, `SIGCONT` when the lane is back, the switches' range checks, and the
+cron script passing the freeze on (1 with no env, 0 with the kill switch).
+Each guard has a red control: the test cuts the guard out of a copy of the
+action file (or of the cron script) and the case that holds it must fail.
 
-<!-- version: 0.1.0 · updated: 2026-12-05 · last-edit: 2026-12-05T15:40:00Z -->
+<!-- version: 0.2.0 · updated: 2026-12-05 · last-edit: 2026-12-05T21:00:00Z -->

@@ -216,5 +216,33 @@ red freeze-off g_freeze_off spl-lane-self-check.func.sh 's/ \|\| \[\[ "\$\{LANE_
 red pid-start-time g_pid_reused spl-lane-self-check.func.sh 's/\[\[ "\$\(spl_paused_proc_field "\$pid" 20\)" != "\$st" \]\]/false/'
 red busy-waits g_busy_waits spl-lane-self-check.func.sh 's/if declare -F spl_paused_seat_busy/if false \&\& declare -F spl_paused_seat_busy/'
 
+# 10. the box cron run freezes by default (owner's go d76783b9, SPL-7339);
+# LANE_SELF_CHECK_FREEZE=0 in its environment is the kill switch. The cron
+# script runs a copy of itself against a stub ./run that records what it got.
+cron_tree() {  # SED: CRON = a fake orc tree holding the cron script (edited by SED, if given) and a stub ./run
+  CRON="$T/cron-orc"; rm -rf "$CRON"; mkdir -p "$CRON/src/bash/scripts"
+  cp "$PROJ_ROOT/src/bash/scripts/lane-self-check-cron.sh" "$CRON/src/bash/scripts/"
+  [[ -n "${1:-}" ]] && sed -i -E "$1" "$CRON/src/bash/scripts/lane-self-check-cron.sh"
+  printf '#!/usr/bin/env bash\necho "freeze=${LANE_SELF_CHECK_FREEZE-unset} dry=${DRY_RUN-unset} action=$2" >>"%s"\n' "$T/cron-run.log" >"$CRON/run"
+  chmod +x "$CRON/run"
+}
+cron_freeze() {  # [ENV...]: the FREEZE value the cron script passed to the action
+  : >"$T/cron-run.log"
+  env -u LANE_SELF_CHECK_FREEZE -u LANE_SELF_CHECK_DRY_RUN LANE_SELF_CHECK_ALLOW_WORKTREE=1 \
+    LANE_SELF_CHECK_LOCK="$T/cron.lock" SPOOL_ROOT="$SP" "$@" \
+    bash "$CRON/src/bash/scripts/lane-self-check-cron.sh" >/dev/null 2>&1
+  sed -n 's/^freeze=\([^ ]*\) dry=0 action=do_spl_lane_self_check$/\1/p' "$T/cron-run.log"
+}
+g_cron_freeze_on() { [[ "$(cron_freeze)" == 1 ]]; }
+cron_tree
+g_cron_freeze_on && pass "10 cron run, no env: LANE_SELF_CHECK_FREEZE=1 to the action" || fail "10: got '$(cron_freeze)'"
+v="$(cron_freeze LANE_SELF_CHECK_FREEZE=0)"
+[[ "$v" == 0 ]] && pass "10 cron run, LANE_SELF_CHECK_FREEZE=0: the kill switch passes 0" || fail "10b: got '$v'"
+cron_tree 's/LANE_SELF_CHECK_FREEZE:-1/LANE_SELF_CHECK_FREEZE:-0/'
+if cmp -s "$CRON/src/bash/scripts/lane-self-check-cron.sh" "$PROJ_ROOT/src/bash/scripts/lane-self-check-cron.sh"; then
+  fail "10 red cron-freeze-on: the cut changed nothing"
+elif g_cron_freeze_on; then fail "10 red cron-freeze-on: still passes with the pre-go default 0"
+else pass "10 red cron-freeze-on: g_cron_freeze_on fails with the pre-go default 0"; fi
+
 echo "spl-lane-self-check.tst.sh: $fails failure(s)"
 exit $(( fails > 0 ))

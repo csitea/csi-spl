@@ -1438,7 +1438,7 @@ declare module '~/utils/search-results.mjs' {
   export function flattenGroups(groups: SearchGroup[]): SearchRow[]
   export function moveIndex(i: number, n: number, key: string): number
   export function searchTarget(row: unknown): { topic: string, focus: string } | { path: string } | { search: string } | { tenant: string } | null
-  export function mockSearch(messages: unknown[], q: string, channels?: unknown[]): unknown
+  export function mockSearch(messages: unknown[], q: string, channels?: unknown[], archived?: unknown[]): unknown
   /** 022 §10: the right menu of a row and its original */
   export function isPlacedRow(row: unknown): boolean
   export function searchRowMenuItems(row: unknown): { id: 'original' | 'here' | 'copy', icon: import('~/utils/uiIcons').UiIconName, labelKey: string }[]

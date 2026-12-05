@@ -83,21 +83,24 @@ describe('vue-i18n runtime-only', () => {
     assert.match(split, /generateJSON\(/)
   })
 
-  // SPL-4356: vue-i18n 11's resolver returns on a failed hasOwnProperty before
-  // it reads the key, so a view that rendered a key holds no dependency on it
-  // and a later merge does not render it again ("demo.intro.limit" stayed on
-  // the sign-in page). The browser loader sets the locale root again after
-  // its merge. The first case pins the cause, the second the fix.
-  it('a key merged after a render reaches the view only through a new locale root', async () => {
+  // SPL-4356: vue-i18n 11.4.16's resolver returned on a failed hasOwnProperty
+  // before it read the key, so a view that rendered a key held no dependency
+  // on it and a later merge did not render it again ("demo.intro.limit" stayed
+  // on the sign-in page). The browser loader sets the locale root again after
+  // its merge. SPL-7332: since vue-i18n 11.4.25 (GHSA-786j-gfwp-vhm5 lift) the
+  // merge alone re-runs the view; the re-set stays as a second, tracked write
+  // and must still deliver the key. The first assert pins the upstream fix,
+  // the second that the re-set still works.
+  it('a key merged after a render reaches the view, and the new locale root still does', async () => {
     const { reactive, effect } = await import('vue')
     const { resolveValue } = await import('@intlify/core-base')
     const messages = reactive({ en: { demo: { intro: { title: 'Try the demo' } } } })
     const seen = []
     effect(() => { seen.push(resolveValue(messages.en, 'demo.intro.limit')) })
     Object.assign(messages.en.demo.intro, { limit: 'At most {n}' })
-    assert.deepEqual(seen, [null], 'CONTROL: the merge alone re-ran the view; the re-set below is no longer needed')
+    assert.deepEqual(seen, [null, 'At most {n}'], 'CONTROL: the merge alone no longer re-ran the view; vue-i18n is below 11.4.25 again')
     messages.en = { ...messages.en }
-    assert.deepEqual(seen, [null, 'At most {n}'])
+    assert.equal(seen.at(-1), 'At most {n}')
     const src = readFileSync(join(WUI, 'src/plugins/i18n-more.client.ts'), 'utf8')
     assert.match(src, /mergeLocaleMessage\(code, m\.default\)\n(?:\s*\/\/.*\n)*\s*i18n\.setLocaleMessage\(code, \{ \.\.\.i18n\.getLocaleMessage\(code\) \}\)/)
   })

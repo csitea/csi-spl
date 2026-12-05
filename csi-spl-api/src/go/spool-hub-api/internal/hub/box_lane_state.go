@@ -55,7 +55,8 @@ func (s *Server) putLane(ctx context.Context, tenant string, l store.FleetLane, 
 			return got, nil
 		}
 		if try >= lanePutTries {
-			s.o.Log.Warn().Str("tenant", tenant).Str("agent", l.AgentID).Str("stored", l.State).Str("pause_asks", st).
+			s.o.Log.Warn().Str("tenant", tenant).Str("fleet", l.Fleet).Str("box", box).Str("agent", l.AgentID).
+				Str("topic", l.Topic).Str("stored", l.State).Str("pause_asks", st).
 				Msg("fleet lane put: the topic pause kept changing")
 			return got, nil
 		}

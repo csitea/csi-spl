@@ -4,9 +4,12 @@ import (
 	"context"
 	"crypto/ed25519"
 	"net/http"
+	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/rs/zerolog"
 
 	"github.com/csitea/csi-spl/spool-hub-api/internal/action"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/hub"
@@ -74,5 +77,55 @@ func TestLanePutRacesTopicPause(t *testing.T) {
 				t.Fatalf("c-727 stored %q after a %s in the gap, want %q", got, tc.method, tc.want)
 			}
 		})
+	}
+}
+
+// SPL-7272 (N2 and W1 of its R7): a pause that flips in every gap stops
+// the put after lanePutTries (3) writes, and the warning names the lane's
+// topic, fleet and box. RED CONTROL: no cap -> the hook runs past 3 and
+// the test fails on the count; the old warning without topic fails on the
+// topic field.
+func TestLanePutCapsAFlippingPause(t *testing.T) {
+	now := fixtureAt()
+	_, key, _ := ed25519.GenerateKey(nil)
+	logs := &syncBuf{}
+	r := newWSLanesRig(t, func(o *hub.Options) {
+		o.WUIKey = key
+		o.Now = func() time.Time { return now }
+		o.Log = zerolog.New(logs)
+	})
+	runs, paused := 0, false
+	r.e.srv.SetLanePutRace(func() {
+		runs++
+		if runs > 10 {
+			return
+		}
+		method := http.MethodPut
+		if paused {
+			method = http.MethodDelete
+		}
+		if code, out := call(t, r.e, r.w1, method, pausePath(r.t1), r.w1Admin, nil); code != http.StatusOK {
+			t.Errorf("%s in gap %d: %d %v", method, runs, code, out)
+		}
+		paused = !paused
+	})
+	laneCall(t, r.opBox, action.LaneArgs{Fleet: "main", Agent: "c-728", Box: r.opBox.id, Topic: r.t1, Issue: "SPL-728"})
+	r.e.srv.SetLanePutRace(nil)
+	if runs != 3 {
+		t.Fatalf("the put wrote %d times against a pause that flips every gap, want 3", runs)
+	}
+	var line string
+	for _, l := range strings.Split(logs.String(), "\n") {
+		if strings.Contains(l, "the topic pause kept changing") {
+			line = l
+		}
+	}
+	if line == "" {
+		t.Fatalf("no cap warning in the log:\n%s", logs.String())
+	}
+	for _, want := range []string{`"topic":"` + r.t1 + `"`, `"fleet":"main"`, `"box":"` + r.opBox.id + `"`, `"agent":"c-728"`} {
+		if !strings.Contains(line, want) {
+			t.Errorf("cap warning lacks %s: %s", want, line)
+		}
 	}
 }

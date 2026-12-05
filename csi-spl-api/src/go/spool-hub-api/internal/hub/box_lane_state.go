@@ -2,6 +2,7 @@ package hub
 
 import (
 	"context"
+	"time"
 
 	"github.com/csitea/csi-spl/spool-hub-api/internal/store"
 )
@@ -15,26 +16,69 @@ import (
 //     (pauseTopicLanes), in the topic's workspace and the operator one,
 //     where the fleet's lanes are;
 //   - a box's live put on a lane whose topic is paused stores paused
-//     (lanePutState), so a re-put never undoes the pause and a put that
-//     raced the click heals on the next one.
+//     (putLane), so a re-put never undoes the pause.
 // The lane's close still writes done. On the box wire a paused row reads
 // state live and lane_state paused (laneRow).
+//
+// A Pause or Resume that lands between a put's pause read and its write
+// (SPL-7272) cannot leave the row in the other state: putLane writes, then
+// reads the pause again, and writes once more until the two agree. Each
+// read is a fresh statement and the pause writes its topic_pauses row
+// before it moves the lanes (pauseTopic), so either the put's last read
+// sees the change, or the change's lane move runs after the put's last
+// write and moves that row. One store transaction would not do it: the
+// pause may be another workspace's (laneTopicPause), out of the put's
+// tenant scope, and under read committed the move's UPDATE does not see a
+// row a concurrent put has not committed yet.
+
+// lanePutTries bounds putLane's writes: a pause that flips on every read
+// keeps the last one, logged.
+const lanePutTries = 3
+
+// putLane stores l with the state its topic's pause asks (lanePutState),
+// verified after the write (above).
+func (s *Server) putLane(ctx context.Context, tenant string, l store.FleetLane, box string, now time.Time) (store.FleetLane, error) {
+	sent := l.State
+	l.State, _ = s.lanePutState(ctx, tenant, l)
+	for try := 1; ; try++ {
+		if s.lanePutRace != nil {
+			s.lanePutRace()
+		}
+		got, err := s.o.Store.PutFleetLane(ctx, tenant, l, box, now)
+		if err != nil {
+			return got, err
+		}
+		again := l
+		again.State = sent
+		st, ok := s.lanePutState(ctx, tenant, again)
+		if !ok || st == l.State {
+			return got, nil
+		}
+		if try >= lanePutTries {
+			s.o.Log.Warn().Str("tenant", tenant).Str("agent", l.AgentID).Str("stored", l.State).Str("pause_asks", st).
+				Msg("fleet lane put: the topic pause kept changing")
+			return got, nil
+		}
+		l.State = st
+	}
+}
 
 // lanePutState is the state a put of l stores: paused for a live put whose
-// topic is paused, l's own otherwise. A pause read that fails keeps l's.
-func (s *Server) lanePutState(ctx context.Context, tenant string, l store.FleetLane) string {
+// topic is paused, l's own otherwise. ok is false when it read no pause:
+// a read that failed keeps l's.
+func (s *Server) lanePutState(ctx context.Context, tenant string, l store.FleetLane) (string, bool) {
 	if l.State != store.LaneLive || !uuidRe.MatchString(l.Topic) {
-		return l.State
+		return l.State, false
 	}
 	lp, err := s.laneTopicPause(ctx, &laneScope{s: s, tenant: tenant, fleet: l.Fleet}, l.Topic)
 	if err != nil {
 		s.o.Log.Warn().Err(err).Str("tenant", tenant).Str("agent", l.AgentID).Msg("fleet lane put: topic pause read")
-		return l.State
+		return l.State, false
 	}
 	if lp.p.Paused() {
-		return store.LanePaused
+		return store.LanePaused, true
 	}
-	return l.State
+	return l.State, true
 }
 
 // laneListKeeps: a list asking state keeps a row in got. live means open

@@ -187,8 +187,7 @@ func (s *Server) boxLane(ctx context.Context, x *session, f wire.Frame) (laneAns
 		if l.Topic, ae = s.laneTopicPut(ctx, x.tenant, l); ae != nil {
 			return laneAnswer{}, ae
 		}
-		l.State = s.lanePutState(ctx, x.tenant, l)
-		got, err := s.o.Store.PutFleetLane(ctx, x.tenant, l, x.box, now)
+		got, err := s.putLane(ctx, x.tenant, l, x.box, now)
 		if errors.Is(err, store.ErrLaneUnlinked) { // rdb 0264
 			if sent != "" && l.Topic == "" {
 				return laneAnswer{}, &issueErr{http.StatusBadRequest, "bad_frame", "topic " + sent + " names no single discussion (rdb 0264: a lane needs one)"}

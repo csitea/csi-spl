@@ -1315,6 +1315,7 @@
     "no_results": "Vasteid pole.",
     "results_label": "Tulemused päringule {q}",
     "load_more": "Laadi veel",
+    "archived": "arhiveeritud",
     "in_dm": "otsesõnum",
     "count_messages": "{n} sõnum | {n} sõnumit",
     "revoked": "tühistatud",

@@ -42,6 +42,11 @@ function badgeOf(r: Record<string, unknown>): string {
   return r.channel ? '#' : '@'
 }
 
+/** A hit from an in:archive search (the hub marks it archived, SPL-7280): its place says so. */
+function withArchived(c: SearchSideItemsOpts, r: Record<string, unknown>, where: string): string {
+  return r.archived === true ? [where, c.t('search.archived')].filter(Boolean).join(' · ') : where
+}
+
 /** The meta of a non-posted hit, as the search page wrote it. */
 function metaOf(c: SearchSideItemsOpts, row: SearchRow): string {
   const { t, te } = c
@@ -69,11 +74,11 @@ function itemOf(c: SearchSideItemsOpts, row: SearchRow): SideHitItem {
   if (r.msg_id && (row.type === 'messages' || row.type === 'files')) base.msgId = String(r.msg_id)
   switch (row.type) {
     case 'messages':
-      return { ...base, badge: badgeOf(r), who: r.from ? { id: String(r.from), box: r.from_box ? String(r.from_box) : '' } : undefined, where: place(c, r.channel), when: when(r.received_at || r.created_at) }
+      return { ...base, badge: badgeOf(r), who: r.from ? { id: String(r.from), box: r.from_box ? String(r.from_box) : '' } : undefined, where: withArchived(c, r, place(c, r.channel)), when: when(r.received_at || r.created_at) }
     case 'topics':
-      return { ...base, badge: badgeOf(r), where: [place(c, r.channel), c.t('search.count_messages', { n: Number(r.count) || 0 }, Number(r.count) || 0)].join(' · '), when: when(r.last_ts) }
+      return { ...base, badge: badgeOf(r), where: withArchived(c, r, [place(c, r.channel), c.t('search.count_messages', { n: Number(r.count) || 0 }, Number(r.count) || 0)].join(' · ')), when: when(r.last_ts) }
     case 'files':
-      return { ...base, badge: '📎', where: label(c, r.from, r.from_box), when: when(r.received_at) }
+      return { ...base, badge: '📎', where: withArchived(c, r, label(c, r.from, r.from_box)), when: when(r.received_at) }
     case 'users': {
       const n = typeof r.display_name === 'string' ? r.display_name.trim() : ''
       return { ...base, who: { id: String(r.id || ''), box: r.box ? String(r.box) : '' }, segs: n ? [{ text: n, mark: false }] : [], where: metaOf(c, row) }

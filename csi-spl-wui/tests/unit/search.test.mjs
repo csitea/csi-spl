@@ -238,7 +238,7 @@ describe('operator autocomplete', () => {
     assert.deepEqual(completeOperators('type:ten').map((c) => c.insert), ['type:tenant '])
     assert.deepEqual(completeOperators('type:ev').map((c) => c.insert), ['type:event '])
     assert.deepEqual(completeOperators('kind:ten').map((c) => c.insert), ['kind:tenant '])
-    assert.deepEqual(completeOperators('channel:').map((c) => c.insert), ['channel:dm ', 'channel:file-streams ', 'channel:contacts '])
+    assert.deepEqual(completeOperators('channel:').map((c) => c.insert), ['channel:dm ', 'channel:archive ', 'channel:file-streams ', 'channel:contacts '])
     assert.deepEqual(completeOperators('type:top').map((c) => c.insert), ['type:topic '])
     assert.deepEqual(completeOperators('has:c').map((c) => c.insert), ['has:attachment ', 'has:code '])
   })
@@ -850,11 +850,29 @@ describe('file stream lines (spec 160 3.6, SPL-3888)', () => {
     assert.deepEqual(normalizeSearchResponse({}).notices, [])
     assert.deepEqual(res().notices, [])
   })
-  it('in: and channel: offer file-streams and contacts beside dm', () => {
+  it('in: and channel: offer archive, file-streams and contacts beside dm', () => {
     for (const op of ['in:', 'channel:']) {
-      assert.deepEqual(SEARCH_OPERATORS.find((o) => o.op === op).values, ['dm', 'file-streams', 'contacts'])
+      assert.deepEqual(SEARCH_OPERATORS.find((o) => o.op === op).values, ['dm', 'archive', 'file-streams', 'contacts'])
     }
     assert.deepEqual(completeOperators('in:con').map((c) => c.insert), ['in:contacts '])
+    assert.deepEqual(completeOperators('in:arc').map((c) => c.insert), ['in:archive '])
+  })
+  it('SPL-7280: the hub catalogue (in: is free text there) still offers in:archive', () => {
+    const live = normalizeOperators({ operators: [{ name: 'in', aliases: ['channel'], values: 'channel', example: 'in:#lobby' }] })
+    assert.equal(live.find((o) => o.op === 'in:').values, undefined, 'CONTROL: the document itself has no values')
+    const ops = ensureSearchOperators(live)
+    for (const op of ['in:', 'channel:']) assert.ok(ops.find((o) => o.op === op).values.includes('archive'), op)
+    assert.deepEqual(completeOperators('in:arc', ops).map((c) => c.insert), ['in:archive '])
+    assert.equal(ensureSearchOperators(ops), ops)
+  })
+  it('SPL-7280: an archived hit keeps the flag, and its place says archived in every locale', () => {
+    const g = normalizeSearchResponse({ groups: { topics: { results: [{ task_id: 'a1', channel: 'lobby', title: { text: 'old plan', highlights: [] }, count: 2, archived: true }] } } }).groups[0]
+    assert.equal(g.items[0].archived, true)
+    assert.match(read('src/composables/useSearchSideItems.ts'), /r\.archived === true \? \[where, c\.t\('search\.archived'\)\]/)
+    for (const f of readdirSync(join(WUI, 'i18n/locales')).filter((x) => x.endsWith('.json'))) {
+      const v = JSON.parse(read('i18n/locales/' + f)).search.archived
+      assert.ok(typeof v === 'string' && v.trim(), f)
+    }
   })
   it('a contact hit is a row of its own and opens the card (spec 154 2.3)', () => {
     const g = normalizeSearchResponse({ groups: { contacts: { results: [{ contact_id: 'k/1', name: { text: 'FirstName LastName', highlights: [[0, 5]] } }], next: null } } }).groups[0]

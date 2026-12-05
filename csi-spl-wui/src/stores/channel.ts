@@ -3,7 +3,7 @@ import { useSpoolApi } from '~/composables/useSpoolApi'
 import { useLive } from '~/composables/useLive'
 import { useMentionPoke } from '~/composables/useMentionPoke'
 import { currentPageSize } from '~/composables/usePageSize'
-import { createSendQueue, isNetworkFailure, isOffline } from '~/utils/offline-queue.mjs'
+import { createSendQueue, isNetworkFailure, isOffline, offlineError, retryWith } from '~/utils/offline-queue.mjs'
 import {
   applyChannelFrame,
   belongsTo,
@@ -29,7 +29,7 @@ import {
 } from '~/utils/channel-feed-core.mjs'
 import { loadCursors, readMap } from '~/utils/read-cursor.mjs'
 import { useNotificationStore } from '~/stores/notification'
-import { withoutMsg } from '~/utils/feed-core.mjs'
+import { pendingRow, withoutMsg } from '~/utils/feed-core.mjs'
 import { applyEdit } from '~/utils/msg-apply.mjs'
 import { applyReactions as patchReactions } from '~/utils/emoji-core.mjs'
 import { withSessionRetry } from '~/utils/live-follow-core.mjs'
@@ -553,14 +553,32 @@ type SendSteps = ReturnType<typeof import('~/stores/channel-send').channelSendSt
 /**
  * SPL-7333: send, sendMulticast and uploadFiles load stores/channel-send.ts
  * with their first call: the store is on the initial script and nothing sends
- * at first paint (027 ci_initial_gzip_kb). A failed chunk load (a deploy in
- * between) rejects that call and is asked again on the next one.
+ * at first paint (027 ci_initial_gzip_kb). A failed chunk load is asked
+ * again on the next call. A send whose chunk did not load (offline before
+ * its prefetch landed, a deploy in between) is held in the outbox queue as a
+ * waiting row and sent under that msg_id once the chunk loads (080 T006).
  */
 function lazySendSteps(s: ChannelState, d: SendDeps) {
   let steps: Promise<SendSteps> | null = null
   const load = () => (steps ||= import('~/stores/channel-send').then((m) => m.channelSendSteps(s, d), (e) => { steps = null; throw e }))
   return {
-    send: async (...a: Parameters<SendSteps['send']>) => (await load()).send(...a),
+    send: async (...a: Parameters<SendSteps['send']>) => {
+      const [text, topicId, , channelId, isParent] = a
+      let st: SendSteps
+      try { st = await load() } catch {
+        const msgId = globalThis.crypto?.randomUUID?.() || `m${Date.now()}`
+        const row = pendingRow({ msg_id: msgId, task_id: topicId || msgId, from: useLive().identity.value, to: '@channel', body: text, channel: channelId || s.active.value, is_parent: isParent === 0 ? 0 : 1 }) as unknown as FeedMessage
+        d.holdForNetwork(msgId, !channelId || channelId === s.active.value ? row : null, { text, topicId, channelId }, async () => {
+          if (isOffline()) throw offlineError()
+          const again = await load()
+          retryWith(msgId, text)
+          await again.send(...a)
+        })
+        if (!isOffline()) void d.queue.drain()
+        return { ...row, waiting: true }
+      }
+      return st.send(...a)
+    },
     sendMulticast: async (a: McSend) => (await load()).sendMulticast(a),
     uploadFiles: async (files?: unknown[]) => (await load()).uploadFiles(files),
   }

@@ -10,6 +10,12 @@
 //         no longer waiting, under the msg_id the waiting row had
 //     CONTROL: before T006 the offline send was stored at once by the mock
 //         (no waiting mark: the first check fails).
+//     SPL-7333 N1: the send path is its own chunk (stores/channel-send.ts),
+//         loaded with the first send. A tab that went offline before that
+//         chunk arrived (every request for it aborted here, from the first
+//         page load) sends a line -> it still waits as one row; back online
+//         with the chunk reachable -> exactly one card, same msg_id.
+//         CONTROL: on 276179c83 that send rejected: no row (first check fails).
 //
 // Run:
 //   pnpm run test:e2e offline-send-queue
@@ -70,6 +76,70 @@ async function network(cdp, offline) {
   await cdp.send('Network.emulateNetworkConditions', { offline, latency: 0, downloadThroughput: -1, uploadThroughput: -1 })
 }
 
+/* the send chunk: by its module path under `nuxi dev`, by a string only
+   stores/channel-send.ts holds in a generated bundle (hashed file names) */
+async function sendChunkUrls(base) {
+  const html = await (await fetch(base + '/channel/feedback')).text()
+  const hrefs = [...new Set([...html.matchAll(/href="([^"]*\/_nuxt\/[^"]+\.js)"/g)].map((m) => new URL(m[1], base).href))]
+  const out = []
+  for (const h of hrefs) if ((await (await fetch(h)).text()).includes('spool.mock.hold-ack')) out.push(h)
+  return out
+}
+
+/** SPL-7333 N1: an offline send whose chunk never loaded still waits, then lands once. */
+async function chunkNeverLoaded(server, browser) {
+  const urls = await sendChunkUrls(server.base)
+  const p = await browser.newPage()
+  const errors = []
+  p.on('pageerror', (e) => errors.push(String(e).slice(0, 200)))
+  await p.setBypassServiceWorker(true)
+  await p.setCacheEnabled(false)
+  let block = true
+  let aborted = 0
+  await p.setRequestInterception(true)
+  p.on('request', (r) => {
+    const hit = urls.includes(r.url().split('?')[0]) || r.url().includes('/stores/channel-send')
+    if (block && hit) { aborted++; return void r.abort('internetdisconnected') }
+    void r.continue()
+  })
+  await p.setViewport({ width: 1440, height: 900 })
+  await p.goto(server.base + '/channel/feedback', { waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
+  await p.evaluate((hum) => {
+    localStorage.removeItem('spool.drafts')
+    localStorage.setItem('spool.mock.session', JSON.stringify({ hum, name: 'Admin', email: 'admin@example.com', t: 'mock' }))
+  }, HUM)
+  await p.reload({ waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
+  await settle(p)
+  const cdp = await p.createCDPSession()
+  await cdp.send('Network.enable')
+  const text = `${TEXT} chunk`
+  await network(cdp, true)
+  await p.waitForFunction(() => navigator.onLine === false, { timeout: 10000 })
+  await p.focus(BOX)
+  await p.type(BOX, text)
+  await p.click('form.composer.omnibox--global [data-testid=send]')
+  await p.waitForFunction((t) => [...document.querySelectorAll('.spool-main article.msg[data-msg-id]')]
+    .some((el) => (el.querySelector('.msg-body')?.textContent || '').trim() === t), { timeout: 10000 }, text).catch(() => null)
+  await sleep(500)
+  const offline = await cards(p, text)
+  if (SHOTS) await p.screenshot({ path: join(SHOTS, 'offline-send-queue-chunk-waiting.png') })
+  ok('N1 offline, send chunk never loaded: the line stays as one row marked "waiting for network"',
+    aborted > 0 && offline.length === 1 && offline[0].waiting === 'network', { aborted, urls: urls.length, offline })
+  block = false
+  await network(cdp, false)
+  await p.waitForFunction((t) => {
+    const hit = [...document.querySelectorAll('.spool-main article.msg[data-msg-id]')]
+      .filter((el) => (el.querySelector('.msg-body')?.textContent || '').trim() === t)
+    return hit.length >= 1 && hit.every((el) => !el.querySelector('[data-test=msg-sending]'))
+  }, { timeout: 15000 }, text).catch(() => null)
+  await sleep(800)
+  const online = await cards(p, text)
+  ok('N1 online, chunk reachable: exactly one message, same msg_id, no longer waiting',
+    online.length === 1 && online[0].waiting === '' && online[0].msgId === (offline[0] && offline[0].msgId), { offline, online })
+  ok('N1 no page error', errors.length === 0, errors)
+  await p.close()
+}
+
 const server = await startServer()
 const browser = await launch()
 try {
@@ -120,6 +190,7 @@ try {
     online.length === 1 && online[0].waiting === '' && online[0].msgId === (offline[0] && offline[0].msgId), { offline, online })
   ok('no page error', errors.length === 0, errors)
   await p.close()
+  await chunkNeverLoaded(server, browser)
 } finally {
   await browser.close()
   await server.stop()

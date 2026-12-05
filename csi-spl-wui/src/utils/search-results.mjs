@@ -384,13 +384,15 @@ export function originalHref(row, opts = {}) {
  * over body, plus `from:` `to:` `in:` `is:`. Anything else is ignored with a
  * warning — the real grammar is the hub's.
  */
-export function mockSearch(messages, q, channels = []) {
+export function mockSearch(messages, q, channels = [], archived = []) {
   const words = []
   const filters = []
   const warnings = []
+  let inArchive = false
   for (const raw of String(q || '').match(/"[^"]*"|\S+/g) || []) {
     const m = raw.match(/^([a-z]+):(.*)$/i)
-    if (m && ['from', 'to', 'in', 'is'].includes(m[1].toLowerCase())) filters.push([m[1].toLowerCase(), m[2].toLowerCase()])
+    if (m && ['in', 'channel'].includes(m[1].toLowerCase()) && m[2].toLowerCase() === 'archive') inArchive = true
+    else if (m && ['from', 'to', 'in', 'is'].includes(m[1].toLowerCase())) filters.push([m[1].toLowerCase(), m[2].toLowerCase()])
     else if (m && SEARCH_OPERATORS.some((o) => o.op === m[1].toLowerCase() + ':')) warnings.push({ token: raw, detail: 'lde mock: operator ignored' })
     else words.push(raw.replace(/^"|"$/g, '').toLowerCase())
   }
@@ -401,8 +403,14 @@ export function mockSearch(messages, q, channels = []) {
     if (v === 'dm') return !msg.channel
     return String(msg.channel || '').toLowerCase() === v.replace(/^#/, '')
   })
+  /* SPL-7280, as the hub: archived topics are out of a search, and in:archive
+     searches only them (their card and its replies), each hit marked archived */
+  const archTasks = new Set((archived || []).map((m) => m && m.task_id).filter(Boolean))
+  const pool = inArchive
+    ? [...(messages || []), ...(archived || [])].filter((m) => m && archTasks.has(m.task_id)).map((m) => ({ ...m, archived: true }))
+    : (messages || []).filter((m) => m && !archTasks.has(m.task_id))
   const results = []
-  for (const msg of messages || []) {
+  for (const msg of pool) {
     const body = String(msg.body || '')
     const low = body.toLowerCase()
     if (!ok(msg) || !words.every((w) => low.includes(w))) continue
@@ -416,7 +424,7 @@ export function mockSearch(messages, q, channels = []) {
   results.sort((a, b) => String(b.ts).localeCompare(String(a.ts)))
   /* the hub's channel section (t1 2b15a748): free words only, over the id,
      the name and `#id` */
-  const chans = filters.length || !words.length ? [] : (channels || []).filter((c) => {
+  const chans = filters.length || inArchive || !words.length ? [] : (channels || []).filter((c) => {
     const id = String((c && (c.channel_id || c.channel)) || '')
     const hay = [id, String((c && c.name) || ''), '#' + id].map((x) => x.toLowerCase())
     return id && words.every((w) => hay.some((h) => h.includes(w)))

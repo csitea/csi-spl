@@ -13,10 +13,12 @@
 //                   so its bottom cannot be); the title is row 1 (row 2 and
 //                   the tags under it) and at most 3 lines; where it is cut
 //                   (always at 360) a tap shows it whole, a second cuts it;
+//                   a keyboard focuses it (a button, aria-expanded), Enter
+//                   shows it whole and Space cuts it (R7 W1);
 //                   the Pause button shows no text
 //                   (its name stays "Pause agents"); the tag adder reads "T"
 //                   and keeps "Add tag" as its name; no sideways scroll
-//   desktop 1440    the title whole, Pause agents with its text (unchanged);
+//   desktop 1440    the title whole and no tab stop, Pause agents with its text (unchanged);
 //                   in a channel (/channel/lobby, where the + shows) the tag
 //                   adder has the new-topic (+) button's fill, text colour,
 //                   shadow and round ends, and is less tall than it
@@ -163,6 +165,20 @@ async function phone(browser, base, width, height) {
     await sleep(300)
     const again = await p.evaluate(read)
     check(`${tag}: a second tap cuts it at 3 lines again`, again.titleCut && again.titleLines === 3, { cut: again.titleCut, lines: again.titleLines })
+    /* R7 W1: a keyboard reaches the toggle: focusable, a button, Enter shows it whole, Space cuts it */
+    const H = `${PANE} [data-test=topic-heading]`
+    await p.focus(H)
+    const kb0 = await p.evaluate((sel) => { const e = document.querySelector(sel); return { focused: document.activeElement === e, role: e.getAttribute('role'), expanded: e.getAttribute('aria-expanded') } }, H)
+    check(`${tag}: the cut title takes keyboard focus as a button, aria-expanded false`, kb0.focused && kb0.role === 'button' && kb0.expanded === 'false', kb0)
+    await p.keyboard.press('Enter')
+    await sleep(300)
+    const kb1 = await p.evaluate(read)
+    const ex1 = await p.$eval(H, (e) => e.getAttribute('aria-expanded'))
+    check(`${tag}: Enter on the focused title shows it whole`, !kb1.titleCut && kb1.titleLines > 3 && ex1 === 'true', { cut: kb1.titleCut, lines: kb1.titleLines, expanded: ex1 })
+    await p.keyboard.press('Space')
+    await sleep(300)
+    const kb2 = await p.evaluate(read)
+    check(`${tag}: Space cuts it at 3 lines again`, kb2.titleCut && kb2.titleLines === 3, { cut: kb2.titleCut, lines: kb2.titleLines })
   }
   const errs = await p.evaluate(() => window.__errs || [])
   check(`${tag}: no window error`, errs.length === 0, errs)
@@ -176,6 +192,8 @@ async function desktop(browser, base) {
   await shot(p, 1440)
   check(`${tag}: the title is shown whole`, !s.titleCut, { lines: s.titleLines })
   check(`${tag}: Pause agents keeps its text`, s.pauseText === 'Pause agents', s.pauseText)
+  const hd = await p.$eval(`${PANE} [data-test=topic-heading]`, (e) => ({ tabindex: e.getAttribute('tabindex'), role: e.getAttribute('role') }))
+  check(`${tag}: the title is no tab stop and no button (nothing to toggle)`, hd.tabindex === null && hd.role === null, hd)
   check(`${tag}: the tag adder reads "T", its name stays "Add tag"`, s.addText === 'T' && s.addName === 'Add tag', { text: s.addText, name: s.addName })
   await p.close()
   const c = await openLong(browser, base, 1440, 900, `/channel/lobby?topic=${LONG}`)

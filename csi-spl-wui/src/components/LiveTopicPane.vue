@@ -19,9 +19,9 @@
       <!-- SPL-989: on a phone the chevron is Back (level 3 -> 2); the X hides -->
       <MobileBack />
       <!-- SPL-1133: the X at the chosen corner (Mac = here, the default) -->
-      <!-- SPL-7320: on a phone the title is cut at 3 lines; a tap shows it whole, a second cuts it again (main.css) -->
+      <!-- SPL-7320: on a phone the title is cut at 3 lines; a tap (or Enter / Space when focused) shows it whole, a second cuts it again (main.css) -->
       <UiCloseButton side="start" class="icon-btn topic-close" data-test="live-topic-close" @click="close()" />
-      <strong class="topic-heading__title" :class="{ 'is-archived': pane.archivedAt, 'is-whole': titleWhole }" data-test="topic-heading" data-selected="true" aria-current="true" :title="heading" @click="titleWhole = !titleWhole"><span v-if="titleText" class="topic-heading__label">{{ t('topic.list_title', { text: '' }) }}</span><span class="topic-heading__text">{{ titleText || t('topic.title') }}</span></strong>
+      <strong class="topic-heading__title" :class="{ 'is-archived': pane.archivedAt, 'is-whole': titleWhole }" data-test="topic-heading" data-selected="true" aria-current="true" :title="heading" :tabindex="phone ? 0 : undefined" :role="phone ? 'button' : undefined" :aria-expanded="phone ? titleWhole : undefined" @click="titleWhole = !titleWhole" @keydown.enter.space.prevent="phone && (titleWhole = !titleWhole)"><span v-if="titleText" class="topic-heading__label">{{ t('topic.list_title', { text: '' }) }}</span><span class="topic-heading__text">{{ titleText || t('topic.title') }}</span></strong>
       <ArchivedBadge v-if="pane.archivedAt" :at="pane.archivedAt" :show-when="true" :task-id="pane.taskId || ''" @unarchived="pane.archivedAt = ''" />
       <!-- spec 179 B6: "Agents paused by <who>"; a one-tap Resume for a viewer who may -->
       <LazyPausedBadge v-if="pane.taskId && paused" header :task-id="pane.taskId" :card="openingCard" />
@@ -100,6 +100,7 @@ import { useMessageEdit } from '~/composables/useMessageEdit'
 import { useViewPrefs } from '~/composables/useViewPrefs'
 import { useTopicPause } from '~/composables/useTopicPause'
 import { useLive } from '~/composables/useLive'
+import { usePhone } from '~/composables/useTouchUi'
 import { useTopicTagsStore } from '~/stores/topic-tags'
 import { mayEditTopicTags } from '~/utils/topic-tags'
 import type { SpoolMessage } from '~/types/spool'
@@ -180,6 +181,8 @@ const titleText = computed(() => plainText(topicTitleFromRows(pane.messages, mes
 const heading = computed(() => (titleText.value ? t('topic.list_title', { text: titleText.value }) : t('topic.title')))
 /* SPL-7320: the phone's 3-line title shown whole after a tap; cut again for the next topic */
 const titleWhole = ref(false)
+/* SPL-7320 R7 W1: a keyboard reaches the toggle on a phone (a focusable button there) */
+const phone = usePhone()
 watch(() => pane.taskId, () => { titleWhole.value = false })
 
 /*

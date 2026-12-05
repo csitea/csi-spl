@@ -198,6 +198,9 @@ var operatorCallers = map[string]string{
 	"HubSetting":    "instance settings (spec 187 5.1, rdb 0331 hub_settings): no tenant column, an operator-only policy; read by the runner and the instance routes (row S6)",
 	"SetHubSetting": "instance settings (spec 187 5.1): written only through the instance routes (row S6: operatorAuth, or a t1 admin via instanceAdminAuth)",
 
+	// spec 187 row S1b (SPL-6787): the store half of S3's 30-day delete chore.
+	"PurgeDeletedTasks": "scheduled task 30-day delete chore (spec 187 4.4, rows S1b/S3, RunSweeper's hub goroutine): removes the tasks deleted before the cut-off, and their runs, of every workspace and the instance; the instance's rows have no tenant_id, so no tenant scope sees them; no route",
+
 	// spec 181 row B14 (SPL-6645): the month-end invoice issuer.
 	"PrivateWorkspaceMembers": "GET /v1/operator/invoices/private-workspaces and POST /v1/operator/invoices/issue (spec 181 B14, Q-20 A; operatorAuth, the env SA): every workspace on the private_vm plan (rdb 0302, or the ONE named workspace) with its human-member count (CountMembers' rule); ids and counts only",
 }

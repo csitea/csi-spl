@@ -1,6 +1,6 @@
 # 071: box runtime - one start/stop action, one deploy action
 
-Status: **built, with open rows** (checked 2026-12-05 on `origin/master` @ `1bc67fb6a`, section 9): sections 4, 5, 7 and 8 are on master; not built are the `pool-serve` row (spec 070 L3), the live measurement of rows T8 / T17 (deferred by the owner) and the live 5.3 run. History: v0.2 closed the 4.4 gap with the lease pause; v0.3 added section 7 (SPL-6239); section 8 is v0.6 (SPL-6318). Lane A (c-142) writes this spec and builds
+Status: **built; every open row decided** (checked 2026-12-05 on `origin/master` @ `1bc67fb6a`, section 9; owner decisions of msg `db31928b`, section 9.1): sections 4, 5, 7 and 8 are on master; the `pool-serve` row moved to spec 070 L3, the live measurement of rows T8 / T17 is follow-up SPL-7314 and the live 5.3 run is follow-up SPL-7315. History: v0.2 closed the 4.4 gap with the lease pause; v0.3 added section 7 (SPL-6239); section 8 is v0.6 (SPL-6318). Lane A (c-142) writes this spec and builds
 `do_spl_pool_ctl` (section 4). Lane B builds `do_spl_box_deploy` (section 5)
 on this contract. Draft 2026-10-03, c-142, on tree `origin/master` @
 `e69fbb44`.
@@ -65,6 +65,7 @@ sidecars, dev runs 1 sidecar. So the native path holds on both boxes.
 | `agent-identity-reconcile` | `* * * * *` | `agent-identity-reconcile.sh --apply` | `do_spl_agent_identity_install` | yes |
 | `agent-boot-restore` | `@reboot` | `agent-boot-restore-cron.sh` | `do_spl_agent_boot_restore_install_cron` | yes |
 | `weekly-full-scan` | `0 17 * * 5` | `weekly-full-scan-cron.sh` (iac) | `do_install_weekly_full_scan_cron` (iac) | yes |
+| `box-update` | `0 0,12 * * *` (`BOX_UPDATE_CRON_SCHEDULE`) | `do_spl_box_update` | `do_spl_box_update_install_cron` (`c8ec112d0`) | not measured |
 | `box-cron:*` (4 rows) | per `cnf/box-crons/box-crons.manifest` | box sessions, graft | `do_install_box_crons` (spec 069) | no |
 | `peer-restart`, `peer-distill`, `peer-ensure` | spec 068 6.2 | the peer crons; they replace the two rotations and the sweep | `do_spl_peer_crons` (`APPLY=1`, owner's go) | no |
 | `pool-serve` | `* * * * *` | `do_spl_pool_serve` | `do_spl_pool_serve_install_cron` (spec 070 L3) | not built |
@@ -160,7 +161,9 @@ ENV=<dev|prd> POOL_CMD=<start|stop|status|restart|ensure> [DRY_RUN=1] ./run -a d
   refused and left alone.
 - **It touches this box only**: the local state dir and the local spool root.
 - **prd**: `status` is read-only. A prd `start`, `stop` or `restart` needs
-  the owner's go. Agents send the exact command to the orchestrator.
+  the owner's go. Agents send the exact command to the orchestrator. This is
+  a rule that reviews enforce, not code: `do_spl_pool_ctl` has no prd guard
+  (owner HUM-10, t1 `c32655b8`, msg `db31928b`, 2026-12-05, answer 4 = A).
 
 ### 4.4 The lease pause (closed in v0.2)
 
@@ -1462,19 +1465,19 @@ counts are runs on that tree, 2026-12-05, n=1 run each:
 | `stop` writes the env pause marker, `start` removes it; `ensure` honours it | 4.2 | built | `spl-pool-ctl.func.sh:222-244`, `:249-255`, `:282`; `spl-pool-ctl.tst.sh` checks 3 and 9 PASS | - |
 | the lease pause `<spool root>/dispatch/lease.pause` | 4.4 | built | `c99f51e41`; `spl-pool-ctl.func.sh:81`, `:262`, `:283`; `desk-reconcile-cron.sh:404-408`; `desk-cron-trunk.tst.sh` check 10 PASS (4 cases with control), `spl-pool-ctl.tst.sh` checks 3, 8, 9 PASS | - |
 | kill only by own pid file or lock; tmux-pane and cmdline guard | 4.3 | built | `spl-pool-ctl.func.sh:144-162`, `:306-327`; `spl-pool-ctl.tst.sh` check 6 PASS (a pane `spool pool serve` is refused and lives) | - |
-| a prd `start` / `stop` / `restart` needs the owner's go | 4.3 | partly built | rule only: `do_spl_pool_ctl` has no prd guard (`spl-pool-ctl.func.sh:62-75`); `DRY_RUN=1` is the default. I believe, unchecked, that the seeds' prd-go rule is the only control | no code refuses a prd `DRY_RUN=0` without a go |
+| a prd `start` / `stop` / `restart` needs the owner's go | 4.3 | dropped as code; a rule reviews enforce | rule only: `do_spl_pool_ctl` has no prd guard (`spl-pool-ctl.func.sh:62-75`); `DRY_RUN=1` is the default. I believe, unchecked, that the seeds' prd-go rule is the only control | none: owner msg `db31928b`, answer 4 = A (9.1 row 4) |
 | dirty desk checkout recovered into `refs/rescue/desk-cron/<ts>`, never cleaned | 4.5 | built | `8e1895d8d`; `csi-spl-orc/src/bash/scripts/desk-reconcile-cron.sh:286-345`; `desk-cron-trunk.tst.sh` check 11 PASS (6 cases) | - |
-| `pool-serve` row: `spool pool serve`, `do_spl_pool_serve`, `do_spl_pool_serve_install_cron`, `# csi-spl:pool-serve` | 3.1, 3.2, 4.2, 5.2 | not built | `git grep` of both action names on master: no definition; no `pool serve` subcommand in `cmd/spool`; live dev status: `pool-serve missing not built yet (spec 070 L3)`. `do_spl_pool_ctl` and `do_spl_box_deploy` already skip it (`spl-pool-ctl.func.sh:132-141`, `spl-box-deploy.func.sh:244`, `:257`) | owned by spec 070 row L3, not by this spec |
+| `pool-serve` row: `spool pool serve`, `do_spl_pool_serve`, `do_spl_pool_serve_install_cron`, `# csi-spl:pool-serve` | 3.1, 3.2, 4.2, 5.2 | not built | `git grep` of both action names on master: no definition; no `pool serve` subcommand in `cmd/spool`; live dev status: `pool-serve missing not built yet (spec 070 L3)`. `do_spl_pool_ctl` and `do_spl_box_deploy` already skip it (`spl-pool-ctl.func.sh:132-141`, `spl-box-deploy.func.sh:244`, `:257`) | moved to spec 070 row L3 (owner msg `db31928b`, answer 1 = A; 9.1 row 1) |
 | `do_spl_box_deploy`, `check` / `install` / `remove`, dry run by default, idempotent | 5 | built | `csi-spl-orc/src/bash/run/spl-box-deploy.func.sh:57-117` (`d858ff827`); `spl-box-deploy.tst.sh` 36/0 (checks 1, 3, 10, 11) | - |
 | no literal host, user or box: box from `spl_desk_box_default`, user `$USER`, fail fast on a missing var | 5 | built | `spl-box-deploy.func.sh:64-69`; check 7 PASS | - |
 | prerequisites: tools on the cron PATH, main checkout, cron checkout, spool root, cnf, per-env key, root key | 5.1 | built | `spl-box-deploy.func.sh:131-197` (`--check-tools` at `:193-197`); checks 4, 5, 6 PASS; live dev `check` printed every PREREQ `ok` (root key `todo`, unset) | - |
 | `BOX_DEPLOY_PKGS=1` installs missing tools with `sudo` | 5.1 | built | `spl-box-deploy.func.sh:138-140`, `:199-220`; I believe, unchecked, that no test runs the package-manager path | no test names it |
 | step 2: the one binary build through `spl_host_spool` | 5.2 | built | `spl-box-deploy.func.sh:222-231`; `spl_host_spool` `csi-spl-orc/lib/bash/funcs/spl-cloud-cnf.func.sh:483`; check 2 PASS (binary built before the crons) | - |
-| step 3: the installers of 3.2, peer crons once `peer/crons.applied` | 5.2 | built | `spl-box-deploy.func.sh:236-245`; check 8 PASS (a failing installer stops the run, named) | the list adds `box-update` (`c8ec112d0`, `do_spl_box_update` `spl-box-update.func.sh:43`), which the 3.2 table does not name |
+| step 3: the installers of 3.2, peer crons once `peer/crons.applied` | 5.2 | built | `spl-box-deploy.func.sh:236-245`; check 8 PASS (a failing installer stops the run, named) | the list adds `box-update` (`c8ec112d0`, `do_spl_box_update` `spl-box-update.func.sh:43`); the 3.2 table names it since v0.8 |
 | steps 4-5: `POOL_CMD=start`, then `status` non-zero on a stopped row; retired and moved desks dropped (`box_deploy_drop_retired`) | 5.2 | built | `spl-box-deploy.func.sh:353-390` (`2577d0e85`, `7e3ef69db`); checks 9 and 15 PASS | - |
 | `remove`: `POOL_CMD=stop`, each installer's remove; state dir, keys, spool root kept | 5.2 | built | `spl-box-deploy.func.sh:85-88`; check 10 PASS (no `csi-spl:` line left, binary kept) | - |
 | 5.3 stub acceptance: install twice one line per tag; missing tool named; remove leaves no line; worktree refused | 5.3 | built | `spl-box-deploy.tst.sh` checks 2, 3, 4, 5, 10 PASS | - |
-| 5.3 live acceptance: a box with `ENV=dev` shows `POOL_CMD=status` all `running` | 5.3 | not built | no commit body on master records it (`git show -s d858ff827` names the stub test only). Live dev `check` on one box: 3 desk rows running, 2 retired and 2 unpinned stubs dropped, 2 pinned desks stopped, so an install there would exit non-zero | the live run was never recorded |
+| 5.3 live acceptance: a box with `ENV=dev` shows `POOL_CMD=status` all `running` | 5.3 | not built | no commit body on master records it (`git show -s d858ff827` names the stub test only). Live dev `check` on one box: 3 desk rows running, 2 retired and 2 unpinned stubs dropped, 2 pinned desks stopped, so an install there would exit non-zero | the live run was never recorded: follow-up SPL-7315 (9.1 row 3) |
 | cron table: desk-reconcile (dev, prd), unanswered-sweep, agent-id-reap, orch-rotate, dispatch-rotate, agent-identity-reconcile, agent-boot-restore, box-cron:*, peer crons | 3.2 | built | installers: `spl-desk-install-service.func.sh:101`, `spl-unanswered-sweep-install-cron.func.sh:38`, `spl-agent-id-reap-install-cron.func.sh:24`, `spl-orch-rotate-install-cron.func.sh:31`, `spl-dispatch-rotate-install-cron.func.sh:70`, `spl-agent-identity-install.func.sh:23`, `spl-agent-boot-restore-install-cron.func.sh:45`, `install-box-crons.func.sh:52`, `spl-peer-crons.func.sh:43` (all `csi-spl-orc/src/bash/run/`); every tag but the peer ones is in the measured crontab | the peer crons are not applied on the measured box (`peer missing`): spec 068, not this spec |
 | `weekly-full-scan` cron | 3.2 | built | `csi-spl-iac/src/bash/run/install-weekly-full-scan-cron.func.sh:37`; in the deploy list (`spl-box-deploy.func.sh:243`) | the measured box's crontab has no `# csi-spl:weekly-full-scan` line (`crontab -l \| grep -c weekly-full-scan` -> 0, both agent users); I did not check why |
 | Go build cache prune, busy-cache rule, critical-disk cap | 3.2 | built | `be8193786` (`prune-go-build-cache.func.sh:622`, `setup-go-cache-prune-cron.func.sh:32`), `b7bcbc7e8` (SPL-2986), `803a87f1d` (SPL-3912); `prune-go-build-cache.tst.sh` 58/0; `# csi-spl:go-cache-prune` in the measured crontab | - |
@@ -1500,25 +1503,35 @@ counts are runs on that tree, 2026-12-05, n=1 run each:
 | T16a `BoxLiveSnapshot.vue` on the cards and `[id].vue` | 8.5 | built | `d776f4709`, `1a1d3df4c`; `index.vue:94`, `[id].vue:99`; `tests/e2e/box-live-snapshot.test.mjs` (not run here) | - |
 | T16b allocation below the boxes in a collapsed `<details>`, daily free memory, swap and load dropped | 8.5 | built | `0f48fd039`; `index.vue:113-115` | - |
 | T17 help text for Monitoring > Boxes | 8.8.2 | built | `a01aa9b3a`; `csi-spl-doc/doc/help/boxes.md`, `monitoring.md` and the WUI copies | - |
-| T17 live proof: 10 timed Refresh clicks on dev, `df` / `htop` / `du` parity | 8.8.2 | not built | `a01aa9b3a` body: "NOT RUN. No dev box reports to dev (rows=0)"; the owner ruled to skip them until a dev box reports (form `b1a8f297`, 2026-12-01). The shared-box privacy look on prd was done (n=1, PASS) | waits on a dev box that reports box stats |
+| T17 live proof: 10 timed Refresh clicks on dev, `df` / `htop` / `du` parity | 8.8.2 | not built | `a01aa9b3a` body: "NOT RUN. No dev box reports to dev (rows=0)"; the owner ruled to skip them until a dev box reports (form `b1a8f297`, 2026-12-01). The shared-box privacy look on prd was done (n=1, PASS) | waits on a dev box that reports box stats: follow-up SPL-7314 (9.1 row 2) |
 | top-process tables (former T18) | 8.10 D2 | dropped | owner poll `1a89fe8b`, D2 = N | - |
 
 ### 9.1 What is left
 
-1. **`pool-serve`**: not built, and not this spec's to build. Spec 070
-   row L3 owns `spool pool serve` and its two actions; both actions here
-   already read "not built yet" and skip it. Proposal: drop it from this
-   epic and track it under spec 070.
-2. **T17 / T8 live measurement**: deferred by the owner until a dev box
-   reports. Proposal: a follow-up issue that waits on that event, or the
-   owner drops the measurement.
-3. **5.3 live run**: never recorded, and today it would not pass on the
-   measured box (2 dev desks stopped). Proposal: one ops row that runs
-   `ENV=dev BOX_DEPLOY_CMD=check` on each box and records it, or the owner
-   drops the line.
-4. **4.3 prd go**: a rule, not code. Proposal: keep it as a review-only
-   rule (as the seeds state it), or a small guard in `do_spl_pool_ctl`.
-5. **Spec drift**: the 3.2 table does not list `box-update`; the measured
-   box has no `weekly-full-scan` line. Docs only.
+Decided by the owner on 2026-12-05 (HUM-10, t1 `c32655b8`, msg `db31928b`,
+poll `74d5cfa5`, answers 1-4 = A). Rows 1-4 are the poll's rows.
 
-<!-- version: 0.7.0 · updated: 2026-12-05 -->
+1. **`pool-serve`**: **moved to spec 070**. Spec 070 row L3
+   ([070 section 9](../070-three-second-response/spec.md#9-lanes)) owns
+   `spool pool serve`, `do_spl_pool_serve` and
+   `do_spl_pool_serve_install_cron`, and says so there. Both actions here
+   already read "not built yet" and skip it.
+2. **T17 / T8 live measurement**: **follow-up SPL-7314** (status todo). It
+   waits until a dev box reports box stats to dev, then runs the 10 timed
+   Refresh clicks and the `df` / `htop` / `du` parity.
+3. **5.3 live run**: **follow-up SPL-7315** (status todo): an ops row that
+   runs the deploy check (`POOL_CMD=status`, with `BOX_DEPLOY_CMD=check`) on
+   each dev box and records the result. Today it would not pass on the
+   measured box (2 dev desks stopped).
+4. **4.3 prd go**: **dropped as code; a rule reviews enforce**. The rule is
+   written in 4.3 (its `prd` bullet) and in every agent seed; no guard is
+   added to `do_spl_pool_ctl`.
+5. **Spec drift** (not a poll row): the 3.2 table lists `box-update` since
+   v0.8. The measured box's missing `weekly-full-scan` line is box state, not
+   a build: the installer is in the deploy list, and the per-box run of
+   SPL-7315 records each box.
+
+Every row is now built, dropped, moved or tracked by a follow-up, so
+SPL-6238 can close.
+
+<!-- version: 0.8.0 · updated: 2026-12-05 -->

@@ -461,13 +461,17 @@ spl_reflection_ended() {
 #              and the bulk menu post it); no structured field: leading text
 #   pause      "Agents paused|resumed on this discussion by @..." (hub
 #              topic_pause.go pauseNoticeText); no structured field
-#   mention    "<ID> needs you in <origin>/t/<task>: \"..." (WUI
+#   mention    "<ID> needs you in <link>: \"..." (WUI
 #              utils/mention-poke.mjs pokeBody; the hub's own pokeRe in
-#              store/flow_mentions.go); no structured field
+#              store/flow_mentions.go); <link> is cardLink <origin>/t/<task>
+#              or, from an issue, issueLink <origin>/issues?issue=<KEY>
+#              (composables/mentionPokeRun.ts); no structured field
 #   multicast  a copy of a multicast: messages.mc_id (rdb 0321, spec 186
 #              M1), structured; checked last, so an AI action run on many
 #              topics counts as ai_action. 2026-12-02 19:06Z: one status
-#              check prompt multicast to 39 topics, 39 copies, one mc_id
+#              check prompt multicast to 39 topics, 39 copies, one mc_id.
+#              Cost: a multicast the owner really typed is counted, never
+#              listed, so its msg ids are not in the reflection
 spl_reflection_owner_msgs() {
   [[ "${TENANT_ID:-}" =~ ^[a-z0-9][a-z0-9-]{0,62}$ ]] || return 1
   (
@@ -485,7 +489,7 @@ SELECT m.msg_id, m.task_id, to_char(m.received_at AT TIME ZONE 'UTC', 'YYYY-MM-D
        CASE WHEN m.loop_id IS NOT NULL THEN 'loop'
             WHEN m.body ~ '^\*\*AI action: [^*]+\*\* \(ai-action=[a-z-]+\): ' THEN 'ai_action'
             WHEN m.body ~ '^Agents (paused|resumed) on this discussion by @' THEN 'pause'
-            WHEN m.body ~ '^[A-Za-z0-9-]+ needs you in \S*/t/[0-9a-fA-F-]{36}: "' THEN 'mention'
+            WHEN m.body ~ '^[A-Za-z0-9-]+ needs you in \S*/(t/[0-9a-fA-F-]{36}|issues\?issue=[A-Za-z0-9%-]+): "' THEN 'mention'
             WHEN m.mc_id IS NOT NULL THEN 'multicast'
             ELSE '' END
   FROM messages m

@@ -52,11 +52,14 @@ function issueOperators() {
   ]
 }
 
+/** The reserved in: / channel: words (#name is a channel): dm, archive (archived topics only, SPL-7280), file-streams, contacts. */
+const IN_VALUES = ['dm', 'archive', 'file-streams', 'contacts']
+
 export const SEARCH_OPERATORS = [
   { op: 'from:', example: 'from:CLE-07' },
   { op: 'to:', example: 'to:HUM-1' },
-  { op: 'in:', example: 'in:#lobby', values: ['dm', 'file-streams', 'contacts'] },
-  { op: 'channel:', example: 'channel:#lobby', values: ['dm', 'file-streams', 'contacts'] },
+  { op: 'in:', example: 'in:#lobby', values: IN_VALUES },
+  { op: 'channel:', example: 'channel:#lobby', values: IN_VALUES },
   { op: 'is:', values: ['task', 'note', 'result', 'reject', 'blocker', 'msg', 'feature', 'bug', 'alert', 'question', 'idea', 'decision', 'docs', 'relay', 'root', 'online', 'offline', 'revoked'] },
   { op: 'has:', values: ['file', 'attachment', 'code'] },
   { op: 'type:', values: TYPE_VALUES },
@@ -79,7 +82,8 @@ export const SEARCH_OPERATORS = [
 /**
  * Hub catalogue plus the operators a document from before this grammar does
  * not list yet: tenant, event and issue (and their aliases) on type: and
- * kind:, kind: and channel: when the document has type: / in:, and the issue
+ * kind:, kind: and channel: when the document has type: / in:, the reserved
+ * in: / channel: words when the document gives them no values, and the issue
  * operators status:, priority:, assignee: and label:. A catalogue that
  * already has them is returned unchanged.
  */
@@ -87,6 +91,10 @@ export function ensureSearchOperators(catalogue = SEARCH_OPERATORS) {
   const src = Array.isArray(catalogue) && catalogue.length ? catalogue : SEARCH_OPERATORS
   let changed = false
   const out = src.map((o) => {
+    if (o && (o.op === 'in:' || o.op === 'channel:') && !Array.isArray(o.values)) { /* the hub's in: is free text: offer the reserved words */
+      changed = true
+      return { ...o, values: IN_VALUES.slice() }
+    }
     if (!o || (o.op !== 'type:' && o.op !== 'kind:') || !Array.isArray(o.values)) return o
     const values = o.values.map(String)
     let add = false
@@ -106,7 +114,7 @@ export function ensureSearchOperators(catalogue = SEARCH_OPERATORS) {
   }
   if (!has('channel:') && has('in:')) {
     const inn = out.find((o) => o.op === 'in:')
-    out.push({ op: 'channel:', example: 'channel:#lobby', values: Array.isArray(inn.values) ? inn.values.slice() : ['dm', 'file-streams', 'contacts'] })
+    out.push({ op: 'channel:', example: 'channel:#lobby', values: Array.isArray(inn.values) ? inn.values.slice() : IN_VALUES.slice() })
     changed = true
   }
   for (const extra of issueOperators()) {

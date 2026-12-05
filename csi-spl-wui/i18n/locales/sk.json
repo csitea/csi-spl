@@ -1315,6 +1315,7 @@
     "no_results": "Žiadne výsledky.",
     "results_label": "Výsledky pre {q}",
     "load_more": "Načítať ďalšie",
+    "archived": "archivované",
     "in_dm": "priama správa",
     "count_messages": "{n} správa | {n} správ",
     "revoked": "zrušený",

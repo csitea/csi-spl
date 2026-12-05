@@ -1,4 +1,4 @@
--- 0353_topic_free_requests.sql - Free up resources and Close lane on a
+-- 0356_topic_free_requests.sql - Free up resources and Close lane on a
 -- discussion (spec 186 section 7.1.9, SPL-7064). Forward-only, idempotent
 -- (a second apply changes nothing).
 --

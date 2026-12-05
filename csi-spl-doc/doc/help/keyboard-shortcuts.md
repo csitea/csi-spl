@@ -166,4 +166,29 @@ In the **Flow** list these keys act on the **selected line**, the same keys the 
 | **`Shift + C`** | Selected Flow line, desktop | Copy link |
 | **`Shift + K`** | Selected Flow line, desktop | Change kind |
 
-<!-- version: 1.2.5 · updated: 2026-10-11 -->
+## 12. Topic tags
+
+The **Channels** section of the left panel has two tabs, **Channels** and **Tags** ([topic tags](./message-levels-and-topics.md)). Tags are set in an open topic's header and combined on the tag page (`/tag/<slug1>,<slug2>`). While **Settings → Behaviour → Keyboard shortcuts** is off, `j` / `k` do nothing in the Tags list and `Enter` on a tag row only opens its page; the other keys always work.
+
+| Shortcut | Context | Action |
+|---|---|---|
+| **`ArrowLeft` / `ArrowRight`** | The Channels / Tags tabs, a tab focused | Switch to the other tab |
+| **`Home` / `End`** | The Channels / Tags tabs, a tab focused | Switch to **Channels** / to **Tags** |
+| **`ArrowDown` / `ArrowUp`** | Tags list, a tag row focused, desktop | Move the focus to the next or previous tag; the tag's page does not open. The list does not wrap at its ends |
+| **`j` / `k`** | Tags list, a tag row focused, desktop | The same as `ArrowDown` / `ArrowUp` |
+| **`Home` / `End`** | Tags list, a tag row focused, desktop | Move the focus to the first or the last tag |
+| **`Enter`** | Tags list, a tag row focused, desktop | Open the tag's page and move the focus into its topics; on the open tag's row, move the focus into its topics |
+| **`Space`** | Tags list, a tag row focused, desktop | Add the tag to the open filter, or remove it (the same as its `+` / `✓` button) |
+| **`Ctrl + click`** / **`Cmd + click`** | A tag in the Tags list, desktop | Add the tag to the open filter, or remove it, instead of opening its page |
+| **`ArrowDown` / `ArrowUp`** | A topic's tag field (**+ Add tag**) | Move through the suggested tags and the **Create tag** row |
+| **`Enter`** or **`,`** | A topic's tag field | Add the highlighted tag (an existing tag comes first; a new tag only from **Create tag**) |
+| **`Escape`** | A topic's tag field | Close the field and return the focus to **+ Add tag** |
+| **`Backspace`** | A topic's tag field, empty | Move the focus to the `×` of the topic's last tag |
+| **`Backspace`** / **`Delete`** | The `×` of a topic's tag focused | Remove that tag |
+| **`ArrowDown` / `ArrowUp`** | The tag page's **+ Filter tag** field | Move through the tags you can add to the filter |
+| **`Enter`** | The tag page's **+ Filter tag** field, its list open | Add the highlighted tag to the filter |
+| **`Escape`** | The tag page's **+ Filter tag** field, its list open | Close the list and clear the field |
+
+A topic card's menu has **Edit tags** (right-click on a desktop, the card menu on a phone): it opens the topic with its tag field ready for typing. No Shift + letter key opens it.
+
+<!-- version: 1.3.0 · updated: 2026-12-05 -->

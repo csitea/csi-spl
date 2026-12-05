@@ -1,0 +1,108 @@
+#!/usr/bin/env bash
+#------------------------------------------------------------------------------
+# @description SPL-7323 (spec 071, the owner's H1): read-only check of this
+# @description box against the box OS baseline of cnf/box-os/. One line per
+# @description setting of this box's class:
+# @description   ok|drift|missing file <target> (<baseline file>)
+# @description   ok|drift|missing sysctl <key> want=<v> have=<v>
+# @description   ok|drift|missing mode <path as written> want=<mode> [have=<mode user:group>]
+# @description   missing pkg <pkg> (<baseline file>), missing token <NAME> (<baseline file>)
+# @description   n/a file <target> (<pkg> not installed)
+# @description It changes nothing and prints no file content. Exit 0 when all
+# @description is ok, 3 on any drift or missing, 1 on an error. Fix a drift
+# @description with do_box_os_apply (dry run first). For the daily box check.
+# @param BOX_CLASS (optional) - pc or satellite; default BOX_CLASS in $SPOOL_BOX_ENV
+# @param BOX_OS_ROOT (optional) - a fake root dir for tests, default none (/);
+# @param        under it owners are not checked
+# @param BOX_OS_DIR (optional) - default $PROJ_PATH/cnf/box-os
+# @example BOX_CLASS=satellite ./run -a do_box_os_drift
+#------------------------------------------------------------------------------
+# shellcheck source=../../../lib/bash/funcs/box-os.func.sh
+. "$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && cd ../../.. && pwd)/lib/bash/funcs/box-os.func.sh"
+
+# _box_os_drift_sysctl <rendered> : one line per @box-os-sysctl key=value; rc 3 on drift
+_box_os_drift_sysctl() {
+  local kv key want have rc=0
+  while IFS= read -r kv; do
+    [[ "$kv" == *=* ]] || continue
+    key="${kv%%=*}" want="${kv#*=}"
+    if [[ ! -r "${BOX_OS_ROOT:-}/proc/sys/${key//./\/}" ]]; then
+      echo "missing sysctl $key want=$want have=absent"; rc=3; continue
+    fi
+    have="$(tr -s '[:space:]' ' ' <"${BOX_OS_ROOT:-}/proc/sys/${key//./\/}")"; have="${have% }"
+    if [[ "$have" == "$want" ]]; then echo "ok sysctl $key want=$want have=$have"
+    else echo "drift sysctl $key want=$want have=$have"; rc=3; fi
+  done < <(box_os_meta "$1" sysctl)
+  return "$rc"
+}
+
+# _box_os_drift_file <name> <rendered>: the file, its package and its sysctl keys
+_box_os_drift_file() {
+  local target dest p mode own st rc=0
+  target="$(box_os_meta "$2" target | tail -n1)"; dest="${BOX_OS_ROOT:-}$target"
+  p="$(box_os_meta "$2" if-pkg | tail -n1)"
+  if [[ -n "$p" ]] && ! box_os_pkg_ok "$p"; then echo "n/a file $target ($p not installed)"; return 0; fi
+  for p in $(box_os_meta "$2" requires-pkg); do
+    box_os_pkg_ok "$p" || { echo "missing pkg $p ($1)"; rc=3; }
+  done
+  if [[ ! -e "$dest" ]]; then echo "missing file $target ($1)"; rc=3
+  else
+    mode="$(box_os_meta "$2" mode | tail -n1)"; own="$(box_os_meta "$2" owner | tail -n1)"
+    st="$(box_os_stat "$dest")"
+    if ! cmp -s "$2" "$dest"; then echo "drift file $target ($1): content"; rc=3
+    elif ! box_os_mode_eq "${mode:-0644}" "${st%% *}"; then echo "drift file $target ($1): mode ${st%% *} want ${mode:-0644}"; rc=3
+    elif [[ -n "$own" ]] && box_os_check_owner && ! box_os_owner_ok "$own" "${st#* }"; then
+      echo "drift file $target ($1): owner ${st#* } want $own"; rc=3
+    else echo "ok file $target ($1)"; fi
+  fi
+  _box_os_drift_sysctl "$2" || rc=3
+  return "$rc"
+}
+
+# _box_os_drift_modes <name> <raw tsv> <rendered tsv> <class>: one line per row;
+# prints each path as written (a token stays a token, nothing box-local leaks)
+_box_os_drift_modes() {
+  local raw=() path mode own st i=0 rc=0
+  mapfile -t raw < <(box_os_modes_rows "$2" "$4" | cut -f1)
+  while IFS=$'\t' read -r path mode own; do
+    st="$(box_os_stat "${BOX_OS_ROOT:-}$path")"
+    if [[ -z "$st" ]]; then echo "missing mode ${raw[i]} want=$mode"; rc=3
+    elif ! box_os_mode_eq "$mode" "${st%% *}"; then echo "drift mode ${raw[i]} want=$mode have=$st"; rc=3
+    elif box_os_check_owner && ! box_os_owner_ok "$own" "${st#* }"; then echo "drift mode ${raw[i]} want=$mode $own have=$st"; rc=3
+    else echo "ok mode ${raw[i]} want=$mode"; fi
+    i=$((i + 1))
+  done < <(box_os_modes_rows "$3" "$4")
+  return "$rc"
+}
+
+# _box_os_drift_one <name> <class>: rc 3 on drift, 2 when not for this class
+_box_os_drift_one() {
+  local src rnd err rc=0
+  src="$(box_os_dir)/$1"; rnd="$(mktemp)" || return 1
+  if ! err="$(box_os_render "$src" "$rnd" 2>&1)"; then
+    # a token is unset: say which, only when the file is for this class
+    if box_os_targets_class "$src" "$2"; then
+      for err in ${err#unset token(s):}; do echo "missing token $err ($1)"; done; rc=3
+    else rc=2; fi
+    rm -f "$rnd"; return "$rc"
+  fi
+  if ! box_os_targets_class "$rnd" "$2"; then rm -f "$rnd"; return 2; fi
+  if [[ "$(box_os_meta "$rnd" kind | tail -n1)" == modes ]]; then
+    _box_os_drift_modes "$1" "$src" "$rnd" "$2" || rc=3
+  else
+    _box_os_drift_file "$1" "$rnd" || rc=3
+  fi
+  rm -f "$rnd"; return "$rc"
+}
+
+do_box_os_drift() {
+  local class n rc=0 one
+  class="$(box_os_class)"
+  [[ -n "$class" ]] || { echo "ERROR: BOX_CLASS must be set (env or ${SPOOL_BOX_ENV:-/var/spool-hub/box.env})" >&2; return 1; }
+  [[ -d "$(box_os_dir)" ]] || { echo "ERROR: no baseline dir $(box_os_dir)" >&2; return 1; }
+  while IFS= read -r n; do
+    _box_os_drift_one "$n" "$class"; one=$?
+    case "$one" in 0 | 2) ;; 3) [[ "$rc" == 1 ]] || rc=3 ;; *) rc=1 ;; esac
+  done < <(box_os_files)
+  return "$rc"
+}

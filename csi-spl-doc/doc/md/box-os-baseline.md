@@ -1,0 +1,101 @@
+# Box OS baseline: the non-default OS settings of a fleet box, in git
+
+SPL-7323, [spec 071](../../specs/071-box-runtime/spec.md), the owner's H1
+(HUM-10, t1 topic `fc2df9b5`, poll answer msg `124c121d`): "Anything which
+is non-default operating system settings, etc., must be, in one way or
+another, saved in the source code of this spool hub." / "And there should be
+a provisioning script on how to apply it to a bare operating system."
+
+Every OS setting a fleet box needs beyond the Debian default lives in
+`csi-spl-iac/cnf/box-os/`, one file per setting area. Two actions use it:
+
+| action | what it does |
+|---|---|
+| `do_box_os_apply` | a **dry run** by default: per file, OK or DRIFT / MISSING, the diff and the exact commands. `DRY_RUN=0 BOX_OS_FILES=<file,...>` writes only the files named (one owner GO per file) |
+| `do_box_os_drift` | read-only, one line per setting (`ok` / `drift` / `missing` / `n/a`), exit 3 on any drift: for the daily box check |
+
+Root changes on a fleet box still need the owner's GO, one per file; the
+dry run output is what the GO is given on.
+
+## 1. Provision a bare box
+
+The one sequence, from the repo checkout on the box. `<class>` is `pc` or
+`satellite` (also read from `BOX_CLASS=` in the box config,
+`/var/spool-hub/box.env`).
+
+### 1.1 Packages the baseline needs
+
+```bash
+cd csi-spl-iac && BOX_PKG=unattended-upgrades BOX_PKG_REASON="box OS baseline H2" AGENT_ID=<id> ./run -a do_box_pkg_install
+```
+
+### 1.2 Box-local values
+
+The files that name a user or a home carry `${BOX_OS_<NAME>}` tokens; set
+them in the box config (never in git). Today: `BOX_OS_DESK_USER` and
+`BOX_OS_DESK_HOME` (the desk user and its home, for `logrotate-pre-push.conf`).
+An unset token refuses that file, and the drift check reports it.
+
+### 1.3 See what would change
+
+```bash
+cd csi-spl-iac && BOX_CLASS=<class> ./run -a do_box_os_apply
+```
+
+### 1.4 Apply the files given a GO
+
+```bash
+cd csi-spl-iac && sudo env BOX_CLASS=<class> BOX_OS_FILES=<file,...> DRY_RUN=0 ./run -a do_box_os_apply
+```
+
+It refuses, and writes nothing, when a named file does not target the
+class, needs a package the box lacks, has an unset token or fails its check.
+Each write backs the old file up under
+`/var/lib/csi-spl/box-os/backup/<ts>/` (undo: copy it back) and appends a
+line to `/var/lib/csi-spl/box-os/journal.tsv`. A second run prints OK.
+
+### 1.5 Prove it
+
+```bash
+cd csi-spl-iac && BOX_CLASS=<class> ./run -a do_box_os_drift
+```
+
+Exit 0 and only `ok` / `n/a` lines: the box matches the baseline.
+
+## 2. The files
+
+| file | classes | why | target |
+|---|---|---|---|
+| `sysctl-hardening.conf` | pc, satellite | H3: `kernel.yama.ptrace_scope=2`, `fs.suid_dumpable=0` (the seat check's ptrace and suid_dumpable) | `/etc/sysctl.d/60-spl-hardening.conf` |
+| `sysctl-vm.conf` | pc | R2: `vm.swappiness=10` | `/etc/sysctl.d/60-swappiness.conf` (the file R2 wrote by hand) |
+| `limits-core.conf` | pc, satellite | H3: hard core limit 0 | `/etc/security/limits.d/60-spl-core.conf` |
+| `coredump.conf` | pc, satellite, only where `systemd-coredump` is installed | H3: `Storage=none` | `/etc/systemd/coredump.conf.d/60-spl-nocore.conf` |
+| `apt-auto-upgrades.conf` | pc, satellite | H2: unattended upgrades on | `/etc/apt/apt.conf.d/20auto-upgrades` |
+| `apt-unattended-origins.conf` | pc, satellite | H2: Debian point updates + security, the satellite box's origins | `/etc/apt/apt.conf.d/52spl-unattended-upgrades` |
+| `logrotate-pre-push.conf` | pc | H10: rotate the desk user's `pre-push.log` | `/etc/logrotate.d/spl-pre-push` |
+| `file-modes.tsv` | pc | H10: the gate-slot dir `2770`, group `spool-agents` | modes only, no file |
+
+Encrypted swap (R3, H5) and `/proc` hidepid (H4) are their own lanes; each
+adds its file here when it lands.
+
+## 3. The file format
+
+A baseline file is installed verbatim (its header comments included), so
+the box copy says where it comes from. Its header carries the directives,
+one per line, behind the file's own comment prefix (`#`, or `//` for apt):
+
+| directive | meaning |
+|---|---|
+| `@box-os-classes <class...>` | the box classes it targets; any other box refuses it |
+| `@box-os-target <abs path>` | where it is installed |
+| `@box-os-mode <octal>`, `@box-os-owner <user:group>` | the installed file's mode and owner |
+| `@box-os-after <command>` | run after the install (e.g. `sysctl -p <target>`) |
+| `@box-os-check <command>` | run on the rendered copy (its target path replaced) before the install; a failure refuses |
+| `@box-os-requires-pkg <pkg>` | refused while the package is not installed; drift says `missing pkg` |
+| `@box-os-if-pkg <pkg>` | `n/a` while the package is not installed |
+| `@box-os-sysctl <key>=<value>` | the drift check also reads the live value under `/proc/sys` |
+| `@box-os-kind modes` | a modes table instead of a file: rows of classes, path, octal mode, `user:group` (`-` = not checked), why |
+
+Tests: `csi-spl-iac/src/bash/tests/box-os.tst.sh` (a fake root, no real
+`/etc`). The code: `csi-spl-iac/src/bash/run/box-os-apply.func.sh`,
+`box-os-drift.func.sh` and `csi-spl-iac/lib/bash/funcs/box-os.func.sh`.

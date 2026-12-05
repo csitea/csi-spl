@@ -1,0 +1,13 @@
+# Box OS baseline (csi-spl-iac/cnf/box-os, SPL-7323): modes of paths the
+# fleet creates. do_box_os_apply sets them (chmod, chgrp), do_box_os_drift
+# checks them. One row: classes (comma list), path, octal mode, user:group
+# ("-" = not checked), why. A path may carry ${BOX_OS_*} tokens (box-local).
+# @box-os-kind modes
+# @box-os-classes pc
+#
+# H10 (owner pick, t1 fc2df9b5 msg 124c121d): the gate-slot dir was 0777, so
+# any box user could delete a slot file. 2770 + group spool-agents keeps it to
+# the fleet users; slot files stay 0666 (gate-slot.func.sh) and inherit the
+# group. CI runners take no slot (GITHUB_ACTIONS), so they need no access.
+# classes	path	mode	owner	why
+pc	/var/tmp/csi-spl-gate-slots	2770	-:spool-agents	H10 gate-slot dir

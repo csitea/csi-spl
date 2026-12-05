@@ -61,9 +61,11 @@ resource "google_sql_database_instance" "hub" {
       start_time                     = "01:00"
     }
 
+    # SPL-7294: the window is per env (cnf), dev's a day before prd's, so a
+    # mandatory Google update lands on dev first (dev leads prd).
     maintenance_window {
-      day  = 7
-      hour = 3
+      day  = var.maintenance_window_day
+      hour = var.maintenance_window_hour
     }
 
     # Query Insights (spec 029 D1, owner go 2026-09-21). WHY: measured on both

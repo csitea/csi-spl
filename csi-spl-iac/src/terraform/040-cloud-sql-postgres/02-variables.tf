@@ -145,3 +145,25 @@ variable "connector_enforcement" {
     error_message = "connector_enforcement must be REQUIRED or NOT_REQUIRED."
   }
 }
+
+variable "maintenance_window_day" {
+  type        = number
+  description = "Day of the weekly maintenance window, 1 (Monday) to 7 (Sunday), UTC. SPL-7294: dev's is a day before prd's, so a mandatory update reaches dev first."
+  default     = 7
+
+  validation {
+    condition     = var.maintenance_window_day >= 1 && var.maintenance_window_day <= 7
+    error_message = "maintenance_window_day must be 1 (Monday) to 7 (Sunday)."
+  }
+}
+
+variable "maintenance_window_hour" {
+  type        = number
+  description = "Start hour (UTC, 0-23) of the weekly maintenance window."
+  default     = 3
+
+  validation {
+    condition     = var.maintenance_window_hour >= 0 && var.maintenance_window_hour <= 23
+    error_message = "maintenance_window_hour must be 0 to 23."
+  }
+}

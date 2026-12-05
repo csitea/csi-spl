@@ -225,6 +225,17 @@ grep -qE '^ *ipv4_enabled *= *true' "$TFD/040-cloud-sql-postgres/03-cloud-sql.tf
   && pass "040 keeps the public IP the proxy clients need" || fail "040 dropped ipv4: wf 20/45/49 and the boxes lose the DB"
 grep -q 'authorized_networks' "$TFD/040-cloud-sql-postgres/03-cloud-sql.tf" \
   && fail "040 declares an authorized network (raw clients on the public IP)" || pass "040 declares no authorized network"
+# SPL-7294: the maintenance window is per env, dev's (Sat 03:00Z) a day
+# before prd's (Sun 03:00Z), so a mandatory Google update patches dev first.
+mw_dev="$(grep -E '^maintenance_window_(day|hour) ' "$APP_ROOT/csi-spl-cnf/csi-spl/dev/tf/040-cloud-sql-postgres.vars.tfvars" | tr -d ' ' | tr '\n' ,)"
+mw_prd="$(grep -E '^maintenance_window_(day|hour) ' "$APP_ROOT/csi-spl-cnf/csi-spl/prd/tf/040-cloud-sql-postgres.vars.tfvars" | tr -d ' ' | tr '\n' ,)"
+[[ "$mw_dev" == "maintenance_window_day=6,maintenance_window_hour=3," ]] \
+  && pass "dev 040 renders the Sat 03:00Z maintenance window" || fail "dev 040 maintenance window is '$mw_dev', not day 6 hour 3 (SPL-7294)"
+[[ "$mw_prd" == "maintenance_window_day=7,maintenance_window_hour=3," ]] \
+  && pass "prd 040 renders the Sun 03:00Z maintenance window" || fail "prd 040 maintenance window is '$mw_prd', not day 7 hour 3 (SPL-7294)"
+grep -qE '^ *day *= *var\.maintenance_window_day' "$TFD/040-cloud-sql-postgres/03-cloud-sql.tf" \
+  && grep -qE '^ *hour *= *var\.maintenance_window_hour' "$TFD/040-cloud-sql-postgres/03-cloud-sql.tf" \
+  && pass "040 wires the maintenance window from cnf" || fail "040 hardcodes the maintenance window (SPL-7294)"
 # CONTROL for the plain-DSN check: the exact-key grep catches a planted DSN
 printf '%s\n' 'environment_variables = {"SPOOL_HUB_DB_DSN_EPOCH": "1", "SPOOL_HUB_DB_DSN": "postgres://x"}' |
   grep -E '^environment_variables ' | grep '"SPOOL_HUB_DB_DSN":' >/dev/null && pass "CONTROL: a planted plain SPOOL_HUB_DB_DSN is caught" \

@@ -17,5 +17,7 @@ query_insights_enabled = true
 query_insights_string_length = 1024
 query_insights_plans_per_minute = 5
 connector_enforcement = "REQUIRED"
+maintenance_window_day = 7
+maintenance_window_hour = 3
 dsn_secret_id = "csi-spl-hub-db-dsn"
 owner_dsn_secret_id = "csi-spl-hub-db-owner-dsn"

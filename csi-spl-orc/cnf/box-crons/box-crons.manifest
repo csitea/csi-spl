@@ -43,6 +43,8 @@ done-claim-check  | */5 * * * *     | src/bash/scripts/done-claim-check-cron.sh 
 archived-seats-free | */5 * * * *   | src/bash/scripts/archived-seats-free-cron.sh            | archived-seats-free/cron.log | | desk
 # spec 179 row B5: a paused discussion's lanes end at a safe point (no need to stand by); its Resume re-enqueues them
 paused-seats-free | * * * * *       | src/bash/scripts/paused-seats-free-cron.sh              | paused-seats-free/cron.log | | desk
+# spec 179 lane-self-check.md (SPL-7331): an agent whose lane row is done gets one WRAP-UP note; its freeze 5 min later is off until the owner's go (LANE_SELF_CHECK_FREEZE=1)
+lane-self-check   | */2 * * * *     | src/bash/scripts/lane-self-check-cron.sh                | lane-self-check/cron.log | | desk
 issue-key-rate    | 53 6 * * 1      | src/bash/scripts/issue-key-rate-cron.sh                 | issue-key-rate/cron.log |
 gc                | * * * * *       | src/bash/scripts/gc-cron.sh                             | gc/cron.log           |
 reverse-tunnel    | * * * * *       | src/bash/scripts/reverse-tunnel-cron.sh                 | reverse-tunnel/cron.log |

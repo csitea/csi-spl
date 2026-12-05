@@ -227,7 +227,9 @@ spl_wwl_paused() {  # ID
 # ONE blocker to the orchestrator when a held lane failed its 3rd restore.
 spl_wwl_blocker() {  # ID N OUT
   local send="${WORK_WINDOW_LANES_SEND:-$(dirname "${BASH_SOURCE[0]}")/../features/spawn-agents/scripts/spool-send.sh}" box
-  box="${SPOOL_BOX_TAG:-$(hostname -s)}"
+  # spl_box_name: the box name from the config, never the hostname (SPL-4201)
+  declare -F spl_box_name >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/../../../lib/bash/funcs/spl-desk-box.func.sh"
+  box="$(spl_box_name)"
   bash "$send" --from "$1" --to orchestrator --kind blocker --task "work-window-$1" \
     --body "**WORK WINDOW RESTORE FAILED: $1@$box.** Its window is open, but $2 restores (do_spl_agent_restart CAUSE=work-window) failed; the lane stays closed (handoff $SPOOL_ROOT/$1/handoff.md, worktree kept) and the tick tries again each minute. Last output: $(tail -n 3 <<<"$3" | tr '\n' ' ' | cut -c1-400). Log: $WWL_LOG (spec 166 row B10)." >/dev/null 2>&1 ||
     spl_wwl_log "$1" WARN "the blocker to the orchestrator was not sent"

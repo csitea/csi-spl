@@ -1315,6 +1315,7 @@
     "no_results": "Geen resultaten.",
     "results_label": "Resultaten voor {q}",
     "load_more": "Meer laden",
+    "archived": "gearchiveerd",
     "in_dm": "direct bericht",
     "count_messages": "{n} bericht | {n} berichten",
     "revoked": "ingetrokken",

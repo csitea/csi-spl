@@ -429,6 +429,8 @@ match (L7).
 | L9 WUI (only if Q11 = b) | stream into a placeholder edited as tokens arrive | e2e: first words in ~1 s |
 | L10 doc | fleet-roles and 068 point here | `do_check_dist_hygiene` |
 
+L3 also tracks spec 071 4.2 / 5.2's `do_spl_pool_serve` and `do_spl_pool_serve_install_cron` (the `pool-serve` row of `do_spl_pool_ctl` and `do_spl_box_deploy`), moved here from spec 071 (owner HUM-10, t1 `c32655b8`, msg `db31928b`, 2026-12-05).
+
 Order: L0 now (it cuts today's 17..20 s). **L1 next, alone**: its numbers
 decide whether S can meet R1 and which model to run. Then L2 + L5 + L6 in
 parallel, then L3 + L4 + L7, then L8. L9 only on Q11 (b). L10 last.

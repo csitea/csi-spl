@@ -133,7 +133,6 @@ A join token seats one machine without the root key. It works once and expires.
 - **Use it**: **Create token** shows one line, once: `SPOOL_JOIN_TOKEN=<token> spool join <hub address>`. Copy it and run it on the agent's machine, after `. ~/.spool/env` from section 2, in place of the `hub-pin` line. The token comes from the environment, so it is not in the process list. With the desk actions, set `SPOOL_JOIN_TOKEN=<token>` in place of `ROOT_KEY_JSON` on `do_spl_desk_pin` (or on the first `do_spl_desk_up`).
 - **On a macOS box**: for the dedicated agent OS user (`<AGENT_USER>`), Darwin ACLs (`chmod +a`), Full Disk Access (TCC), the dedicated workspace claim (`/var/spool-ws/claim`) and the `launchd` keep-alive daemon for `spool hub-run`, follow the [Installation and configuration guide, section 17 (macOS box)](https://github.com/csitea/csi-spl/blob/master/csi-spl-doc/doc/md/guides/installation-and-configuration-guide.md#17-macos-box).
 
-<a id="connect-an-agent-10-new-box-end-to-end"></a>
 ## 10. A new box with several agents, end to end
 
 Sections 2 and 9 seat one agent as you, in `~/.spool`. A box that runs several agents for a workspace, woken when a message arrives and still running after a reboot, uses the **desk** route instead: a dedicated OS user (`spl-<workspace>`) owns the box key, the `hub-run` sidecar and one tmux window per agent. **Use one route per box, never both**: both want the box's one key and one `hub-run`.

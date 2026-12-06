@@ -29,7 +29,7 @@ import (
 type sqlc struct {
 	args []any
 	sig  bool
-	tn   string // the tenant's $n, for a leaf that reads a side table (label:)
+	tn   string // the tenant's $n, for a leaf that reads a side table (label:, tag:)
 }
 
 func (c *sqlc) arg(v any) string {
@@ -326,6 +326,8 @@ func (c *sqlc) topicLeaf(t *search.Term) string {
 		return c.timeRange("t.last_at", t)
 	case search.OpLabel:
 		return c.labelled("topic_labels", "task_id", "t.task_id::uuid", t)
+	case search.OpTag:
+		return "t.task_id::uuid IN (" + c.taggedTasks(t.Value) + ")"
 	}
 	return "false"
 }
@@ -334,6 +336,32 @@ func (c *sqlc) topicLeaf(t *search.Term) string {
 // tenant (its bind parameter): its primary key (spec 179, rdb 0297).
 func topicPausedOn(tenant string) string {
 	return "tp.tenant_id = " + tenant + " AND tp.task_id = t.task_id::uuid"
+}
+
+// taggedTasks is the task ids linked to the tag
+// slug (spec 196 section 8): one probe of topic_tags' (tenant_id, slug) key
+// and topic_tag_links_by_tag.
+func (c *sqlc) taggedTasks(slug string) string {
+	return "SELECT ttl.task_id FROM topic_tag_links ttl JOIN topic_tags tt ON tt.tenant_id = ttl.tenant_id AND tt.tag_id = ttl.tag_id" +
+		" WHERE ttl.tenant_id = " + c.tn + " AND tt.slug = " + c.arg(slug)
+}
+
+// topicTagScope narrows the live rows to the tagged topics when a top-level
+// conjunct is tag: (spec 196 section 8), so a tag: search aggregates only
+// those topics, not every live message of the workspace. The final WHERE
+// still decides.
+func (c *sqlc) topicTagScope(root *search.Node) string {
+	kids := []*search.Node{root}
+	if root != nil && root.Kind == search.And {
+		kids = root.Kids
+	}
+	out := ""
+	for _, k := range kids {
+		if k != nil && k.Kind == search.Leaf && k.Term.Op == search.OpTag {
+			out += " AND task_id IN (" + c.taggedTasks(k.Term.Value) + ")"
+		}
+	}
+	return out
 }
 
 // pgScopeTenantBudget is pgScopeTenant plus a transaction-local
@@ -613,6 +641,7 @@ func searchTopicsSQL(tenant string, q SearchQuery, sig bool, ids []string) (stri
 	door += archivedScopeSQL("messages", t, c.arg(q.Lobby), q.Archived) // specs/041
 	door += relayHideSQL(q, "")
 	door += c.topicCandidates(q.Q.Root, t, now, ids)
+	door += c.topicTagScope(q.Q.Root)
 	where := c.cond(q.Q.Root, c.topicLeaf)
 	page := ""
 	if !q.AfterAt.IsZero() {

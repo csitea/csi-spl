@@ -837,6 +837,10 @@ func issueEntities(ctx context.Context, is store.Issues, tenant string, q *searc
 	if err != nil {
 		return err
 	}
+	tags, err := issueTags(ctx, is, tenant, q, all)
+	if err != nil {
+		return err
+	}
 	get := getterOf(all)
 	for _, it := range all {
 		key := it.Key()
@@ -848,13 +852,39 @@ func issueEntities(ctx context.Context, is store.Issues, tenant string, q *searc
 		}
 		add(search.Entity{Name: key + " " + it.Title, Text: text,
 			Status: it.Status, Priority: it.Priority, Assignee: it.Assignee, Labels: labels, Me: sq.Viewer,
-			Key: key, Epic: epic, Changed: it.UpdatedAt},
+			Key: key, Epic: epic, Changed: it.UpdatedAt, Tags: tags[it.TaskID]},
 			map[string]any{"key": key, "number": it.Number, "title": hl{it.Title, q.HighlightSubstrings(it.Title)},
 				"status": it.Status, "priority": it.Priority, "assignee": strPtr(it.Assignee), "labels": labels,
 				"task_id": strPtr(it.TaskID), "updated_at": rfc(it.UpdatedAt),
 				"paused": it.Status == search.PausedIssueStatus()}) // SPL-7627: on hold
 	}
 	return nil
+}
+
+// issueTags is each issue's workspace tags by its task_id, from the one tag
+// table (spec 196 section 8, rdb 0371: an issue's labels are links on its
+// discussion's task_id, with any tag set on that discussion): one read, and
+// only for a query with a tag: term.
+func issueTags(ctx context.Context, is store.Issues, tenant string, q *search.Query, all []store.Issue) (map[string][]string, error) {
+	ts, ok := is.(store.TopicTagStore)
+	if !ok || !q.HasTag() {
+		return nil, nil
+	}
+	ids := make([]string, 0, len(all))
+	for _, it := range all {
+		ids = append(ids, it.TaskID)
+	}
+	links, err := ts.TopicTagLinks(ctx, tenant, ids)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string][]string, len(links))
+	for task, ls := range links {
+		for _, l := range ls {
+			out[task] = append(out[task], l.Slug)
+		}
+	}
+	return out, nil
 }
 
 // searchEventScan bounds how many of the reader's newest events one search

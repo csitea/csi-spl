@@ -84,6 +84,8 @@ func (p *parser) value(term *Term, o *Operator, v string, neg bool) string {
 		return assigneeValue(term, v, lv)
 	case OpLabel:
 		term.Value = lv
+	case OpTag:
+		return tagValue(term, v)
 	case OpLarger, OpSmaller:
 		return sizeValue(term, o.Name, lv)
 	case OpIdle, OpChanged:
@@ -94,6 +96,19 @@ func (p *parser) value(term *Term, o *Operator, v string, neg bool) string {
 		}
 		term.Value = strings.ToUpper(lv)
 	}
+	return ""
+}
+
+// tagValue: tag: takes one workspace tag, normalised as a tag is stored.
+func tagValue(term *Term, v string) string {
+	if TopicTagNormalize == nil {
+		return "tag: is not available"
+	}
+	slug, err := TopicTagNormalize(v)
+	if err != nil {
+		return "tag: must be a tag: letters, digits, '-', '_' or '.', at most 40"
+	}
+	term.Value = slug
 	return ""
 }
 

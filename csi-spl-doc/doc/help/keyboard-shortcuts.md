@@ -52,6 +52,9 @@ Spool is designed with a **keyboard-first philosophy**, enabling software engine
 | **`Double-Click`** | Any message of yours | Open **In-Place Message Editor** |
 | **`e`** | Focused message of yours | Open **In-Place Message Editor** |
 | **`Enter`** | Focused message card | Open the message's thread context in the **Right Thread Pane** |
+| **`Space`** | Focused topic card of a channel's topic list | Tick or untick the topic, the same as a click on its checkbox; the topic does not open and the focus stays on the card, so the next arrow key moves on. **`Shift + Space`** ticks or unticks a range from the last ticked card. `Enter` still opens the topic |
+| **`x`** | Focused topic card of a channel's topic list | Tick or untick the topic, the same as `Space` |
+| **`Space`** | Focused card with no checkbox (a reply in the topic pane, a direct message, an `issues` card) | Open the topic, the same as `Enter` |
 | **`Enter`** | Editing message | Save changes and update message across workspace |
 | **`Right-Click`** | Message card | Open **Message Actions Context Menu** |
 | **`ArrowDown` / `ArrowUp`** | Message feed | Move focus between message cards in feed |
@@ -191,4 +194,4 @@ The **Channels** section of the left panel has two tabs, **Channels** and **Tags
 
 A topic card's menu has **Edit tags** (right-click on a desktop, the card menu on a phone): it opens the topic with its tag field ready for typing. No Shift + letter key opens it.
 
-<!-- version: 1.3.0 · updated: 2026-12-05 -->
+<!-- version: 1.3.1 · updated: 2026-12-06 -->

@@ -215,8 +215,12 @@ async function landInPlace(id: string): Promise<boolean> {
   try { hash = decodeURIComponent(hash).toLowerCase() } catch { hash = '' }
   /* reached from inside the app, one Back returns to where the link was */
   const inPlace = Boolean(window.history.state && window.history.state.back)
+  /* owner HUM-10 (t1 4e4dc104, msg 22c8a872): a plain click on a Flow line opens
+     it and keeps the Flow; only Enter or Shift+O jump to its place. A Flow line
+     links /t/<task>#<msg>, so an in-app arrival with the Flow shown keeps it. */
+  const keepFlow = inPlace && sidePane.current.value === 'flow'
   try {
-    const out = await openMessage(MSG_ID.test(hash) ? hash : id, { keepList: false, notify: false, replace: true, showPlace: true, inPlace, topicPage: false })
+    const out = await openMessage(MSG_ID.test(hash) ? hash : id, { keepList: keepFlow, notify: false, replace: true, showPlace: !keepFlow, inPlace, topicPage: false })
     return out.ok
   } catch {
     return false

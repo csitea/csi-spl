@@ -33,6 +33,9 @@ export SPOOL_NOW="${SPOOL_NOW:-2026-10-01T00:00:00Z}"
 # again after this line. Exporting these here does not prove every test is
 # hermetic: a test that never sources this file can still read the live box.
 export SPOOL_TEST=1
+# SPL-7374: a watchdog tick asks systemd whether the box is going down; a
+# test never asks the real one (a case that needs `stopping` sets its own)
+export WD_SYSTEM_STATE_CMD="${WD_SYSTEM_STATE_CMD:-echo running}"
 : "${SPOOL_BOX_ENV=}"
 export SPOOL_BOX_ENV
 # SPL-5525: wait_event, the one bounded poll (wait on the event, never sleep N)

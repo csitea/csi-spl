@@ -691,6 +691,19 @@ grep -q 'c-911 HIT S3 .*-> takeover$' <<<"$out3" && grep -qx 'takeover c-911 S3'
 NOW=$((T0 + 90)) wd >/dev/null
 [[ "$(grep -c . "$T/takeovers")" == 1 ]] && pass "4 one takeover per episode" || fail "4 twice: $(cat "$T/takeovers")"
 
+# 4. the box going down (SPL-7374): a bare shell for two ticks while systemd
+# reports `stopping` (the weekly restart's reboot, 2026-12-06 02:36Z, 8 lanes
+# taken over mid power-off): one SKIP line per tick, nothing judged, no
+# takeover, no send; control: the same box running again takes it over
+reset_box; agent c-914 %1 -
+NOW=$T0 out1="$(WD_SYSTEM_STATE_CMD="echo stopping" wd)"; NOW=$((T0 + 30)) out2="$(WD_SYSTEM_STATE_CMD="echo stopping" wd)"; settle
+[[ "$(grep -c 'SKIP shutdown in progress (systemctl is-system-running: stopping)' "$D/wd.log")" == 2 ]] && ! grep -q 'c-914' <<<"$out1$out2" &&
+  [[ ! -s "$T/takeovers" && ! -s "$T/sent" ]] && ! grep -q ' TAKEOVER ' "$D/wd.log" &&
+  pass "4 stopping: 2 ticks of a bare shell, one SKIP line each, no takeover, no send" || fail "4 stopping: $out1 / $out2 / $(cat "$D/wd.log") / $(cat "$T/takeovers" 2>/dev/null)"
+NOW=$((T0 + 60)) wd >/dev/null; NOW=$((T0 + 90)) out="$(wd)"; settle
+grep -q 'c-914 HIT S3 .*-> takeover$' <<<"$out" && grep -qx 'takeover c-914 S3' "$T/takeovers" &&
+  pass "4 control: running again, S3 takes c-914 over on its second tick" || fail "4 stopping control: $out / $(cat "$T/takeovers" 2>/dev/null)"
+
 # 4. S3 (spec 102 4.3, T005): an agent that ran /exit-clean (lifetime/done)
 # and left a bare shell is never taken over (a-479, a-480); control: the
 # same window without the marker is

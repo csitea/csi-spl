@@ -209,6 +209,10 @@ spl_wd_tick() {
   if [[ -e "$SPOOL_ROOT/peer/restart.lock" ]] && ! flock -n "$SPOOL_ROOT/peer/restart.lock" true; then
     WD_BOX_BUSY="a restart holds peer/restart.lock"
   fi
+  if WD_DOWN="$(spl_wd_shutting_down)"; then
+    spl_wd_log "SKIP shutdown in progress ($WD_DOWN): no takeover, no handoff, no job this tick"
+    spl_wd_heartbeat "done"; spl_wd_log_trim; return 0
+  fi
   spl_wd_agents "$tick" > "$tick/agents"; spl_wd_step agents
   spl_wd_fence "$now" "$tick"; spl_wd_step fence
   spl_wd_boot "$now" "$tick"; spl_wd_step boot
@@ -238,6 +242,23 @@ spl_wd_tick() {
   spl_wd_upd_checked "$tick" "$now"; spl_wd_step log
   spl_wd_tick_slow "$now"
   return 0
+}
+
+# spl_wd_shutting_down: prints why and returns 0 while the box goes down
+# (SPL-7374). The weekly box restart's reboot at 02:36:11Z left 8 bare
+# shells; the next tick confirmed S3 and took all 8 over at 02:36:46Z, mid
+# power-off. systemd reports `stopping` from the moment a reboot, poweroff or
+# halt job is queued until the end, whatever started it (box-restart, a
+# human, an upgrade), and the call is one local query. box-restart.out is not
+# used: its snapshot stays open through the boot restore, which must run.
+# Unknown (no systemd, a hung call): not shutting down, the tick runs.
+# WD_SYSTEM_STATE_CMD is the test seam.
+spl_wd_shutting_down() {
+  local st
+  # shellcheck disable=SC2086 # the seam is a command line
+  st="$(timeout "${WD_SYSTEM_STATE_TIMEOUT:-3}" ${WD_SYSTEM_STATE_CMD:-systemctl is-system-running} 2>/dev/null)" || true
+  [[ "$st" == stopping ]] || return 1
+  echo "systemctl is-system-running: stopping"
 }
 
 # spl_wd_resume NOW LAST: a box back from suspend or power loss: every age

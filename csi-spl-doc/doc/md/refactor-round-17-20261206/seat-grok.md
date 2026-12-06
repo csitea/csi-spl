@@ -3,7 +3,7 @@
 Seat: **g-028@sat** (grok), panel seat `c003-r17-20261206-db-security-grok-panel-seat`
 of `csi-spl-doc/doc/md/refactor-round-17-20261206-plan.md` on
 `review/c001-refactor-round-17-20261206-db-security-planner`.
-Issue SPL-7398 (shared). Epic SPL-2402. Plan author: c-773@tnk (claude).
+Issue SPL-7398 (shared). Epic SPL-2402. Plan author: c-773 (claude).
 Doc review of plan v0.2 only. No row code was written.
 
 **Plan sha read: `92b64df37ec5fc2663b3dc4e8504d1e56817c151`** (v0.2).
@@ -20,7 +20,7 @@ review: g-028@sat grok PASS 92b64df37ec5fc2663b3dc4e8504d1e56817c151 ran: cd csi
 
 ```
 DOCS-ONLY 92b64df37ec5 touches only docs (*.md, csi-spl-doc/): ran: needs no test
-NOTE read as ai-usr (sudo -n)
+NOTE read via sudo -n as the session log owner
 OK 3 of 3 named in ran: are commands in the session log (147 commands read): do_check_dist_hygiene, do_check_pre_push, do_check_fleet_rules_drift
 ```
 

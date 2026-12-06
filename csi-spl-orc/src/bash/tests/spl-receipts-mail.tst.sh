@@ -16,6 +16,10 @@
 #   6. a fetched file that does not hash to its file_id is not mailed
 #   7. the box-local cnf file: read when 0600 (the env wins), refused when
 #      not; a bad RECEIPTS_MONTH is refused
+#   8. R7 W1: a mail the relay refuses (curl exit 7) is NOT ledgered and not
+#      posted back; the next run mails it once
+#   9. R7 N1: the netrc carries the password as one quoted token, spaces kept
+#      and " and \ escaped
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -48,7 +52,11 @@ mkdir -p "$T/stub"
 cat >"$T/stub/curl" <<'EOF'
 #!/bin/sh
 echo "curl $*" >>"$STUB_LOG"
-while [ $# -gt 0 ]; do [ "$1" = --upload-file ] && cp "$2" "$MAIL_DIR/mail.$(ls "$MAIL_DIR" | wc -l)"; shift; done
+while [ $# -gt 0 ]; do
+  [ "$1" = --upload-file ] && cp "$2" "$MAIL_DIR/mail.$(ls "$MAIL_DIR" | grep -c '^mail')"
+  [ "$1" = --netrc-file ] && cp "$2" "$MAIL_DIR/netrc"
+  shift
+done
 exit "${CURL_RC:-0}"
 EOF
 chmod +x "$T/stub/curl"
@@ -181,5 +189,35 @@ rm -f "$T/home/.config/csi-spl/receipts-mail.env"
 run RECEIPTS_MONTH=2026-13
 (( rc != 0 )) && grep -q 'RECEIPTS_MONTH must be YYYY-MM' "$T/o" && pass "RECEIPTS_MONTH=2026-13 is refused" ||
   fail "bad month (rc $rc): $(cat "$T/o")"
+
+# --- 8. a refused mail is not ledgered (R7 W1) --------------------------------------
+reset
+run DRY_RUN=0 "${CRED[@]}" CURL_RC=7
+if (( rc != 0 )) && [[ "$(count "$T/calls.log" '^curl')" == 1 && ! -s "$T/ledger.tsv" ]] && ! grep -q '^send' "$T/hub.log" &&
+  grep -q 'FATAL the SMTP relay refused a.pdf' "$T/o"; then
+  pass "a mail the relay refuses (curl exit 7): rc != 0, no ledger row, no post back"
+else
+  fail "refused mail (rc $rc): curl=$(count "$T/calls.log" '^curl') ledger=$(cat "$T/ledger.tsv" 2>/dev/null) $(cat "$T/o")"
+fi
+rm -f "$T/calls.log" "$T/hub.log"
+run DRY_RUN=0 "${CRED[@]}"
+if (( rc == 0 )) && [[ "$(count "$T/calls.log" '^curl')" == 1 && "$(grep -c . "$T/ledger.tsv")" == 1 ]] &&
+  [[ "$(grep -c '^send' "$T/hub.log")" == 1 ]]; then
+  pass "the re-run after the refusal mails it once, ledgers it, posts it back"
+else
+  fail "re-run after refusal (rc $rc): $(cat "$T/o")"
+fi
+
+# --- 9. the netrc password is one quoted token (R7 N1) ------------------------------
+reset
+(umask 077 && printf 'abcd efgh "q\\\n' >"$T/pw")
+run DRY_RUN=0 "${CRED[@]}"
+want='machine smtp.example.com login sender@example.com password "abcd efgh \"q\\"'
+if (( rc == 0 )) && [[ "$(cat "$T/mail/netrc" 2>/dev/null)" == "$want" ]]; then
+  pass "a password with spaces, \" and \\ reaches the netrc as one quoted, escaped token"
+else
+  fail "netrc quoting (rc $rc): got [$(cat "$T/mail/netrc" 2>/dev/null)] want [$want]"
+fi
+(umask 077 && echo 'fixture-pass' >"$T/pw")
 
 exit $((fails > 0))

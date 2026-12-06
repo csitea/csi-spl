@@ -6,7 +6,7 @@
 # @description (no paid call; as the agent user, SPOOL_AGENT_USER of box.env,
 # @description through `sudo -n -u` when it is not the running user), then
 # @description spool_agent_models_report sends the box's PUT on its own upload
-# @description token. agy, qwen and codex have no list source (exit 4): SKIP.
+# @description token. qwen and codex have no list source (exit 4): SKIP.
 # @description The hub settings are the token burn's push.env
 # @description (do_spl_token_burn_push_env): SPOOL_HUB_URL, SPOOL_BOX_ID,
 # @description SPOOL_TENANT, the desk's spool root, keys and spool binary.
@@ -131,7 +131,7 @@ _agent_models_report_fp() {
   local home c b
   _agent_models_report_init || return 1
   home="$(_agent_models_report_home)"
-  for c in CLAUDE_BIN:claude GROK_BIN:grok MISTRAL_BIN:vibe; do
+  for c in CLAUDE_BIN:claude GROK_BIN:grok MISTRAL_BIN:vibe AGY_BIN:agy; do
     b="$(SPOOL_AGENT_HOME="$home" _agent_models_bin "${c%%:*}" "${c#*:}")" && b="$(readlink -f "$(command -v "$b")")"
     printf '%s@%s ' "$b" "$(stat -c %Y "$b" 2>/dev/null)"
   done

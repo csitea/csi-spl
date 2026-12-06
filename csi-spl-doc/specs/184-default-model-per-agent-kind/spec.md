@@ -319,7 +319,7 @@ W1 can start at once (L1, A1, C1, H1, I1, M0 in parallel). Each row lands with i
 | L3 | restore and rotation re-resolve the model from the setting in force, with the live check (Q4 `rot`) | `scripts/restore-core.inc.sh`, `scripts/restore-mistral.sh`, `tests/test-agent-identity-restore*.sh` | L1, A1 | a seat spawned with `sonnet`, the cnf then set to `opus`: its restore line carries `--model 'opus'`; with the setting emptied it carries none | a restore that reads `lifetime/model.txt` instead -> the case fails |
 | L4 | refused model (Q5 `fb`): relaunch once on the CLI default, WARN in the spawn log and the lane journal, `model.txt` = `cli-default` | `lib/start-check.inc.sh` caller in `scripts/spawn-window.sh`, its test | L2 | a stub CLI that exits on `--model x` is relaunched once without it, the WARN is logged once, a second exit is a failed start (no third launch); a model missing from the live list starts without it at once, same WARN | a stub that does not exit -> no relaunch and no WARN, and the test asserts both |
 | L5 | rotation, peer restart and lane restart re-resolve the task kind and run the live check (Q4 `rot`): rotation and peer restart reach L2's `sw_category` respawn read (`SPAWN_REUSE_ID=1`) and L4's live check; rotation, whose `SPAWN_START_CHECK=0` skips L4's quit relaunch, respawns ONCE on the CLI default itself (`spl_rotate_model_quit`); the lane restart's own `claude` line takes the model like a restore (`spl_lane_restart_model`) | `csi-spl-orc/src/bash/run/spl-rotate-lib.func.sh` (`spl_rotate_spawn`), `csi-spl-orc/src/bash/run/spl-lane-restart.func.sh` (`spl_lane_restart_pane_cmd`); tests `csi-spl-orc/src/bash/tests/{lane-rotate,peer-restart,lane-restart}.tst.sh`, `csi-spl-orc/src/bash/tests/model-launch.inc.sh` (new) | L2, L4 | a lane spawned with `Kind: tests` (its `lifetime/category.json`) and cnf `by_kind.tests.claude: opus`, rotated: its launch carries `--model 'opus'` once; peer restart and lane restart the same; a model missing from the live list starts without it with L4's WARN (the rotation no longer skips the check) | drop the `category.json` read -> the rotated launch falls back to `default.claude` and the case fails |
-| A1 | `spool_agent_models VENDOR` (7.1.6), the live read: grok `grok models` (M0 first confirms it makes no paid call; until then the CLI's own cache file), vibe's `[[models]]` names and aliases, claude's `--model` help aliases (G8), M0's answer for agy, qwen, codex; a reading is reported to the hub (`PUT /v1/boxes/{box}/agent-models/{vendor}`, 7.1.5); `do_spl_agent_models_list` prints it by hand | `lib/agent-models.inc.sh` (new; L1 owns `lib/spool-env.inc.sh`, so A1 never edits it), `csi-spl-orc/src/bash/run/spl-agent-models-list.func.sh` (new), `csi-spl-orc/src/bash/tests/spl-agent-models-list.tst.sh` (new) | contract 7.1.6 | stub CLIs and fixture homes give the expected list per vendor; a vendor with no source exits 4; the read never writes the cnf | a model added to the stub's output is missing from the list -> the test fails |
+| A1 | `spool_agent_models VENDOR` (7.1.6), the live read: grok `grok models` (M0 first confirms it makes no paid call; until then the CLI's own cache file), vibe's `[[models]]` names and aliases, claude's `--model` help aliases (G8), agy's `agy models` column 1 (wired by SPL-7375 on the measure of 10.1 item 1; qwen and codex have no source, exit 4); a reading is reported to the hub (`PUT /v1/boxes/{box}/agent-models/{vendor}`, 7.1.5); `do_spl_agent_models_list` prints it by hand | `lib/agent-models.inc.sh` (new; L1 owns `lib/spool-env.inc.sh`, so A1 never edits it), `csi-spl-orc/src/bash/run/spl-agent-models-list.func.sh` (new), `csi-spl-orc/src/bash/tests/spl-agent-models-list.tst.sh` (new) | contract 7.1.6 | stub CLIs and fixture homes give the expected list per vendor; a vendor with no source exits 4; the read never writes the cnf | a model added to the stub's output is missing from the list -> the test fails |
 | I1 | the identity map reads `-m` and `VIBE_ACTIVE_MODEL` | `scripts/agent-identity.py`, `tests/test-agent-identity.sh` | none | `grok -m grok-4.6` and a vibe pid with the env both record their model | revert the `-m` read -> the grok case fails |
 | H1 | hub: `tenant_agent_model` and `agent_model_reading` (7.1.5), store, the tenant settings field, the reading routes `PUT /v1/boxes/{box}/agent-models/{vendor}` and `GET /v1/tenant/agent-model-readings`, `do_spl_agent_model_show` | `csi-spl-rdb/src/sql/postgres/spool-hub/<next>_tenant_agent_model.sql`, `csi-spl-api/src/go/spool-hub-api/internal/store/agent_model.go`, the hub handlers and their tests, `csi-spl-orc/src/bash/run/spl-agent-model-show.func.sh` | contract 7.1.5 | on PostgreSQL (`PRE_PUSH_TIER=full`): a workspace reads only its rows (RLS); an unknown vendor or kind, or a model failing the syntax, is refused; a newer reading replaces the older | drop the RLS policy in a test copy -> the cross-workspace read case fails |
 | H2 | (proposed, the holder queues it after H1) a `spool agent-models report --vendor V --cli-version X` verb (models on stdin) that sends the PUT of 7.1.5 with the box's upload token; then A1's `spool_agent_models_report` calls it and drops curl and `SPOOL_AGENT_MODELS_HUB_TOKEN` | `csi-spl-api/src/go/spool-hub-api/internal/hubclient/` (one method, as `vendor_key_lease.go`), `csi-spl-api/src/go/spool-hub-api/cmd/spool/` (the verb) and their tests | H1 | against a test hub: the verb's reading is stored and read back; a second, older reading answers `stored false` | a verb that sends no bearer -> 401 `door` and the test fails |
@@ -489,7 +489,9 @@ Sources: grok `grok models` (M0 confirms it is a free list call; until then
 the CLI's own `<agent home>/.grok/models_cache.json`), mistral the
 `[[models]]` `name` and `alias` of `<agent home>/.vibe/config.toml`, claude
 the aliases its `--help` names for `--model` (a full claude name passes on
-syntax alone, G8), agy, qwen and codex per M0. It also prints the CLI
+syntax alone, G8), agy column 1 of `agy models` (a list call, not a
+model call: 10.1 item 1, and section 9.7), qwen and codex none (exit 4).
+It also prints the CLI
 version on stderr as `cli=<version>`, which the hub report carries.
 
 ## 8. Not in this spec
@@ -588,6 +590,20 @@ changed here (code of other rows):
 Section 10 is new (lane `c-738`, issue SPL-6661): the agy quota and model
 measurements, the alternative-model fallback's design and its build. 7.1.3:
 the agy value form is now measured (10.1, item 2).
+
+### 9.7 agy's live list wired (SPL-7375)
+
+The owner (HUM-10, t1 `bec13d31`, msg `6d951771`) found the Antigravity
+column of the Split page offering only "CLI default": no box read agy's
+list, as `spool_agent_models` still returned exit 4 for agy. It now reads
+column 1 of `agy models`, as the agent user, bounded by
+`SPOOL_AGENT_MODELS_AGY_TIMEOUT_S` (default 20 s), and the box's report
+sends it. Measured on agy 1.5.25, 2026-12-06: `agy models` n=3, rc 0,
+~1.9 s each, stdin `/dev/null`, no prompt, 20 ids; agy's quota
+(`agy-quota-read.py`) read before and after was the same in all four
+buckets: a list call, not a model call. A spawn and a restore now check
+agy's model against this list (section 4 step 3), as they do for grok and
+mistral. qwen and codex still have no source.
 
 ## 10. agy alternative-model fallback (SPL-6661)
 

@@ -8,7 +8,8 @@
 #       version on stderr as "cli=<version>". Exit 0 with a list, 4 when the
 #       vendor has no list source or the read failed (the caller then skips
 #       the live check), 2 for an unknown vendor. Never a paid call, never
-#       writes the cnf or the agent's home: it reads files and --help only.
+#       writes the cnf or the agent's home: it reads files, --help and agy's
+#       free list command only.
 #   spool_agent_models_report VENDOR CLI_VERSION   (models on stdin)
 #       hands the reading to `spool agent-models report --vendor V
 #       --cli-version X` (spec 184 row H3), which sends the PUT of contract
@@ -27,10 +28,17 @@
 #           it makes no paid call
 #   mistral the [[models]] name and alias of <agent home>/.vibe/config.toml
 #           (vibe 2.26.0); [[mcp_servers]] names are not models
-#   agy, qwen, codex  no source until row M0 measures them: exit 4
+#   agy     column 1 (the id `--model` takes) of `agy models`, which prints
+#           "<id> TAB <display name>" (spec 184 10.1 item 1; re-measured on
+#           1.5.25, 2026-12-06, SPL-7375: n=3 runs, rc 0, ~1.9 s each, stdin
+#           /dev/null, no prompt; agy's quota read before and after was the
+#           same in both pools: a list call, not a model call). Bounded by
+#           SPOOL_AGENT_MODELS_AGY_TIMEOUT_S (default 20): a stalled read
+#           ends as exit 4 and never holds a spawn
+#   qwen, codex  no free list source (row M0): exit 4
 #
 # Env: SPOOL_AGENT_HOME (default the home of SPOOL_AGENT_USER, else $HOME);
-# CLAUDE_BIN GROK_BIN MISTRAL_BIN (default <agent home>/.local/bin/<cli> when
+# CLAUDE_BIN GROK_BIN MISTRAL_BIN AGY_BIN (default <agent home>/.local/bin/<cli> when
 # it exists, else the bare name), as spool_resolve_bins in spool-env.inc.sh.
 
 # A model as contract 7.1.2 allows it on a command line; anything else a CLI
@@ -108,11 +116,20 @@ for m in models if isinstance(models, list) else []:
   echo "cli=$(_agent_models_version "$bin")" >&2
 }
 
+_agent_models_agy() {
+  local bin t="${SPOOL_AGENT_MODELS_AGY_TIMEOUT_S:-20}" out
+  bin="$(_agent_models_bin AGY_BIN agy)" || return 4
+  [[ "$t" =~ ^[0-9]+$ ]] && ((t >= 1)) || t=20
+  out="$(timeout -k 5 "$t" "$bin" models </dev/null 2>/dev/null)" || return 4
+  awk -F'\t' 'NF >= 2 { print $1 }' <<<"$out"
+  echo "cli=$(_agent_models_version "$bin")" >&2
+}
+
 spool_agent_models() {
   local vendor="${1:-}" out
   case "$vendor" in
-    claude | grok | mistral) ;;
-    agy | qwen | codex) return 4 ;;
+    claude | grok | mistral | agy) ;;
+    qwen | codex) return 4 ;;
     *) echo "spool_agent_models: unknown vendor '$vendor'" >&2; return 2 ;;
   esac
   out="$("_agent_models_$vendor")" || return 4

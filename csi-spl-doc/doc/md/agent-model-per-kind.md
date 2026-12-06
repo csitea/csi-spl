@@ -111,7 +111,8 @@ moment it is needed (Q3). `spool_agent_models VENDOR`
 | claude | the aliases its `--help` names for `--model` (`fable`, `opus`, `sonnet` on 2.1.323); a full model name is not listable and passes on syntax alone | 0 |
 | grok | the CLI's own cache `<agent home>/.grok/models_cache.json` (`grok models` is not run: whether it is a free call is unverified) | 0 |
 | mistral | the `[[models]]` `name` and `alias` of `<agent home>/.vibe/config.toml` | 0 |
-| agy, qwen, codex | no source | 4 |
+| agy | column 1 of `agy models` (`<id> TAB <display name>`), the id `--model` takes; a list call, not a model call (measured on 1.5.25, SPL-7375: agy's quota the same before and after); bounded by `SPOOL_AGENT_MODELS_AGY_TIMEOUT_S` (default 20 s), a failed or stalled read exits 4 | 0 |
+| qwen, codex | no source | 4 |
 
 Print what this box offers, by hand:
 
@@ -153,8 +154,9 @@ The action reads each vendor's list as the agent user (`SPOOL_AGENT_USER`
 of `box.env`, through `sudo -n -u` when the cron runs as another user: the
 mistral config is readable by the agent user alone; the due check reads the
 same `box.env` user, never the cron user, or the two would never agree and
-the report would be due every minute), sends claude, grok and
-mistral, and skips agy, qwen and codex (exit 4). Its last run is in
+the report would be due every minute), sends claude, grok, mistral
+and agy, and skips qwen and codex (exit 4); an agy update makes it due as
+a claude, grok or vibe update does. Its last run is in
 `<var>/token-burn/agent-models.stamp` and one `agent-models report rc=` line
 of `<var>/token-burn/cron.log`. `AGENT_MODELS_REPORT=0` turns the hook off.
 

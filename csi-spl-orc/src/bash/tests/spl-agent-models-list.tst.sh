@@ -2,8 +2,9 @@
 #------------------------------------------------------------------------------
 # Purpose: spool_agent_models (spec 184 row A1, contract 7.1.6) reads each
 #          CLI's live list from stub CLIs and fixture homes: claude's --help
-#          aliases, grok's models cache, vibe's [[models]] names and aliases.
-#          agy, qwen, codex and a vendor with no source exit 4, an unknown
+#          aliases, grok's models cache, vibe's [[models]] names and aliases,
+#          column 1 of `agy models` (SPL-7375; a failed or stalled agy read
+#          exits 4). qwen, codex and a vendor with no source exit 4, an unknown
 #          vendor exits 2, "cli=<version>" goes to stderr. The read never
 #          writes the cnf or the home and never runs `grok models`. A model
 #          added to the stub's output is in the list (red control: plant a
@@ -59,6 +60,23 @@ echo "vibe $*" >>"$STUB_LOG"
 [[ "$1" == --version ]] && echo "vibe 2.26.0"
 exit 0
 EOF
+cat >"$H/.local/bin/agy" <<'EOF'
+#!/usr/bin/env bash
+echo "agy $*" >>"$STUB_LOG"
+case "$1" in
+  --version) echo "1.5.25" ;;
+  models)
+    echo "Fetching available models..." >&2
+    [[ -n "${STUB_AGY_SLEEP:-}" ]] && sleep "$STUB_AGY_SLEEP"
+    [[ -n "${STUB_AGY_RC:-}" ]] && exit "$STUB_AGY_RC"
+    printf 'gemini-4-neon-high\tGemini 4 Neon (High)\n'
+    printf 'claude-sonnet-5-5-high\tClaude Sonnet 5.5 (High)\n'
+    printf 'bad id; rm\tBad\n'
+    [[ -n "${STUB_AGY_EXTRA:-}" ]] && printf '%s\tNew\n' "$STUB_AGY_EXTRA"
+    printf 'gpt-oss-120b-medium\tGPT-OSS 120B (Medium)\n' ;;
+esac
+exit 0
+EOF
 chmod +x "$H/.local/bin/"*
 cat >"$H/.grok/models_cache.json" <<'EOF'
 {"fetched_at": "2026-11-21T13:30:13Z", "grok_version": "1.0.92",
@@ -85,14 +103,14 @@ EOF
 lm() {
   local v="$1"; shift
   : >"$T/calls.log"
-  env -u CLAUDE_BIN -u GROK_BIN -u MISTRAL_BIN -u SPOOL_AGENT_USER \
+  env -u CLAUDE_BIN -u GROK_BIN -u MISTRAL_BIN -u AGY_BIN -u SPOOL_AGENT_USER \
     SPOOL_AGENT_HOME="$H" STUB_LOG="$T/calls.log" PATH="$T/empty:/usr/bin:/bin" "$@" \
     bash -c 'source "$1"; spool_agent_models "$2"' _ "$LIB" "$v" >"$T/out" 2>"$T/err"
   rc=$?
 }
 expect() {  # label vendor expected-lines...
   local label="$1" v="$2"; shift 2
-  lm "$v"
+  lm "$v" ${LM_ENV:+"$LM_ENV"}
   if [[ $rc -eq 0 && "$(cat "$T/out")" == "$(printf '%s\n' "$@")" ]]; then pass "$label"
   else fail "$label: rc=$rc out=[$(tr '\n' ' ' <"$T/out")] err=[$(cat "$T/err")]"; fi
 }
@@ -109,6 +127,9 @@ grep -qx 'cli=1.0.92' "$T/err" && pass "1. grok: cli=<version> on stderr" || fai
 expect "1. mistral: [[models]] names and aliases, no mcp server" mistral \
   mistral-large-latest mistral-large mistral-vibe-cli-latest mistral-medium-3.5
 grep -qx 'cli=2.26.0' "$T/err" && pass "1. mistral: cli=<version> on stderr" || fail "1. mistral cli: $(cat "$T/err")"
+expect "1. agy: column 1 of \`agy models\`, a bad id dropped" agy \
+  gemini-4-neon-high claude-sonnet-5-5-high gpt-oss-120b-medium
+grep -qx 'cli=1.5.25' "$T/err" && pass "1. agy: cli=<version> on stderr" || fail "1. agy cli: $(cat "$T/err")"
 
 # --- 2. the done test: a model added to the stub's output is in the list ------
 jq '.models["grok-9-new"] = {"info": {}}' "$H/.grok/models_cache.json" >"$T/c.json" && cp "$T/c.json" "$H/.grok/models_cache.json"
@@ -118,12 +139,17 @@ expect "2. mistral: a model added to config.toml is listed" mistral \
   mistral-large-latest mistral-large mistral-vibe-cli-latest mistral-medium-3.5 devstral-new
 sed -i "s/'sonnet')/'sonnet', or 'haiku')/" "$H/.local/bin/claude"
 expect "2. claude: an alias added to --help is listed" claude fable opus sonnet haiku
+LM_ENV=STUB_AGY_EXTRA=gemini-9-new expect "2. agy: a model added to \`agy models\` is listed" agy \
+  gemini-4-neon-high claude-sonnet-5-5-high gemini-9-new gpt-oss-120b-medium
 home_before="$(cd "$H" && find . -type f -exec sha256sum {} + | sort)"
 
 # --- 3. no source, unknown vendor ---------------------------------------------
-for v in agy qwen codex; do
+for v in qwen codex; do
   lm "$v"; [[ $rc -eq 4 && ! -s "$T/out" ]] && pass "3. $v: no list source, exit 4" || fail "3. $v: rc=$rc"
 done
+lm agy STUB_AGY_RC=1; [[ $rc -eq 4 && ! -s "$T/out" ]] && pass "3. agy: a failed \`agy models\` exits 4" || fail "3. agy failed read: rc=$rc"
+lm agy STUB_AGY_SLEEP=5 SPOOL_AGENT_MODELS_AGY_TIMEOUT_S=1; [[ $rc -eq 4 && ! -s "$T/out" ]] && pass "3. agy: a stalled read ends at the timeout, exit 4" || fail "3. agy stalled: rc=$rc"
+lm agy SPOOL_AGENT_HOME="$T/empty"; [[ $rc -eq 4 ]] && pass "3. agy not installed: exit 4" || fail "3. agy absent: rc=$rc"
 lm gemini; [[ $rc -eq 2 && ! -s "$T/out" ]] && pass "3. unknown vendor: exit 2" || fail "3. unknown: rc=$rc"
 lm ""; [[ $rc -eq 2 ]] && pass "3. empty vendor: exit 2" || fail "3. empty vendor: rc=$rc"
 lm claude SPOOL_AGENT_HOME="$T/empty"; [[ $rc -eq 4 ]] && pass "3. claude not installed: exit 4" || fail "3. claude absent: rc=$rc"
@@ -138,6 +164,9 @@ lm grok SPOOL_AGENT_HOME="$T/h2"; [[ $rc -eq 4 && ! -s "$T/out" ]] && pass "3. a
 lm grok
 others="$(grep -E '^grok' "$T/calls.log" | grep -vx 'grok --version')"
 [[ -z "$others" ]] && pass "4. grok: only --version run, never \`grok models\`" || fail "4. grok was run with more than --version: $others"
+lm agy
+others="$(grep -E '^agy' "$T/calls.log" | grep -vxE 'agy (--version|models)')"
+[[ -z "$others" ]] && pass "4. agy: only --version and the list command run" || fail "4. agy was run with more: $others"
 [[ "$(sha256sum "$CNF" 2>/dev/null)" == "$cnf_before" ]] && pass "4. the cnf is unchanged" || fail "4. the cnf changed"
 [[ "$(cd "$H" && find . -type f -exec sha256sum {} + | sort)" == "$home_before" ]] && pass "4. the agent home is unchanged" || fail "4. the home changed"
 
@@ -145,7 +174,8 @@ others="$(grep -E '^grok' "$T/calls.log" | grep -vx 'grok --version')"
 env SPOOL_AGENT_HOME="$H" STUB_LOG="$T/calls.log" PATH="$T/empty:/usr/bin:/bin" PROJ_PATH="$PROJ_ROOT" \
   bash -c 'source "$1"; do_spl_agent_models_list' _ "$FUNC" >"$T/out" 2>&1; rc=$?
 if [[ $rc -eq 0 ]] && grep -qx 'grok cli=1.0.92' "$T/out" && grep -qx '  grok-9-new' "$T/out" \
-  && grep -qx 'agy no list source (exit 4)' "$T/out" && grep -qx '  devstral-new' "$T/out"; then
+  && grep -qx 'agy cli=1.5.25' "$T/out" && grep -qx '  gpt-oss-120b-medium' "$T/out" \
+  && grep -qx 'qwen no list source (exit 4)' "$T/out" && grep -qx '  devstral-new' "$T/out"; then
   pass "5. do_spl_agent_models_list prints every vendor"
 else fail "5. action: rc=$rc $(cat "$T/out")"; fi
 env AGENT_MODELS_VENDOR=qwen SPOOL_AGENT_HOME="$H" PROJ_PATH="$PROJ_ROOT" \

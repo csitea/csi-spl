@@ -5,8 +5,9 @@
 #   read live (spec 184 row A1, contract 7.1.6; owner Q3 "liv"). One block per
 #   vendor: "<vendor> cli=<version>" then one model per line, or
 #   "<vendor> no list source (exit 4)". Sources: claude's --help aliases, grok's
-#   own models cache, vibe's [[models]] names and aliases; agy, qwen and codex
-#   have none until row M0. A dry print by hand: no paid call, no hub report,
+#   own models cache, vibe's [[models]] names and aliases, agy's `agy models`
+#   ids (a free list call, SPL-7375); qwen and codex
+#   have none (row M0). A dry print by hand: no paid call, no hub report,
 #   nothing written. Library: spawn-agents/lib/agent-models.inc.sh.
 # @param AGENT_MODELS_VENDOR (optional) - claude, grok, mistral, agy, qwen or
 #   codex; default all six. With one vendor the action exits with its code

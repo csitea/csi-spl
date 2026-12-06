@@ -1,6 +1,6 @@
 # Spec 202: Qto docs in several languages, `/<lang>/` URLs, English the default
 
-Version **v0.1** (2026-12-06), draft by lane c-484 (claude; agy, the
+Version **v0.2** (2026-12-06), draft by lane c-484 (claude; agy, the
 specs_and_docs main, is out of weekly quota until about 2026-12-10). Issue
 SPL-7156, epic SPL-2403, parent spec
 [113](../113-workspace-docs-qto/spec.md). Docs only: this spec builds
@@ -17,13 +17,21 @@ form in section 10.
 - 2026-12-05 20:22Z, msg e708ee48, poll 71ef5622 "Start multi-language Qto
   docs (SPL-7156)?": "GO - Go: queue its spec lane"
 
-The scope proposal of c-003 (msg 9014384f, 2026-12-03 11:17Z: languages A/B,
-draft mode C/D) got no owner answer. This spec does not decide it; it is
-carried as questions Q1 and Q2 of section 10. The body of 9014384f was not
-readable from this seat (`spool_tail` on e78be654: "no messages visible to
-c-484 in workspace t1"), so the option wording in Q1 and Q2 is this spec's
-reading of "languages A/B, draft mode C/D"; the dispatch holder checks it
-against 9014384f before posting the form.
+The scope proposal of c-003 (msg 9014384f, 2026-12-03 11:17:40Z) asked two
+questions the owner never answered; the owner's only later answer is the GO
+of poll 71ef5622 above. This spec assumes no answer to either. They are Q1
+and Q2 of section 10, worded verbatim as 9014384f (relayed by the dispatch
+holder c-003, msg f5b5a98f, 2026-12-06):
+
+- "Which languages should a Qto doc support? (A) All 19 WUI languages (B)
+  Only the languages each workspace turns on"
+- "How should a new language version start? (C) Machine draft (Google Cloud
+  Translation), marked until a person confirms it (D) Empty: people write
+  each language by hand"
+
+Every part of this spec that holds only for one answer says so: **[Q1]**
+marks what depends on the language set (a per-workspace switch exists only
+with Q1 = B), **[Q2]** marks what exists only with machine drafts (Q2 = C).
 
 ## 1. Today, measured on `origin/master` `4b561be16`
 
@@ -115,7 +123,7 @@ also picks the document's text.
 - **Translation**: a copy of a source document in one other language.
 - **Workspace language**: `tenants.default_locale`, else cnf
   `env.i18n.default_locale` (`en`). For the spool-hub workspace that is
-  English (section 0). Q4 asks whether a workspace's language or always
+  English (section 0). Q5 asks whether a workspace's language or always
   English is the default.
 - **Reading language**: the language the reader asked for, i.e. the
   `/<lang>/` prefix of the WUI URL (no prefix = the default locale), or
@@ -136,7 +144,7 @@ CREATE TABLE workspace_doc_translation (
     doc_id          uuid        NOT NULL,
     source_rev      bigint      NOT NULL,  -- source workspace_doc.rev when made
     source_item_rev bigint      NOT NULL,  -- highest source item rev when made
-    made_by         text        NOT NULL CHECK (made_by IN ('gct', 'agent', 'human')),
+    made_by         text        NOT NULL CHECK (made_by IN ('gct', 'agent', 'human')),  -- 'gct' only with Q2 = C
     state           text        NOT NULL CHECK (state IN ('draft', 'published')),
     check_run       text        NOT NULL DEFAULT '',  -- the gct run id, section 6.2
     created_at      timestamptz NOT NULL DEFAULT now(),
@@ -150,6 +158,11 @@ CREATE TABLE workspace_doc_translation (
 
 plus `workspace_doc.lang text NULL` (the source language; NULL = the
 workspace language), CHECK on the 19 codes as `0074_tenant_settings.sql:26-28`.
+**[Q1]** With Q1 = B the workspace's turned-on languages are a new tenant
+setting (`tenants.doc_locales text[]`, each one of the 19 codes, set on
+Tenant settings by its admin), and a translation into a language not in it
+is refused; with Q1 = A there is no such setting and every one of the 19
+codes is allowed.
 Tenant RLS ENABLE and FORCE, `tenant_scope` + `operator_scope`, and the
 `system` read policy of `0191`, as every Qto table (spec 113 section 2.2).
 A translation's `lang` is never the source's own language, and a translation
@@ -210,7 +223,7 @@ measures it (stale marks) rather than forbidding it.
 
 `<lang>` is one of the 19 codes of `nuxt.config.ts:256-275`; the router
 already makes every prefix (`router.options.ts:14`), so no new page file is
-needed. The default locale has no prefix (`prefix_except_default`). Q3 asks
+needed. The default locale has no prefix (`prefix_except_default`). Q4 asks
 whether the document follows the UI prefix (recommended) or has its own
 selector.
 
@@ -234,11 +247,12 @@ to the same doc under that prefix.
   its structural ops and edits are the spec 113 section 3.3 ops unchanged.
 - New: `GET /v1/workspace/doctree/{doc}/translations`,
   `POST /v1/workspace/doctree/{doc}/translations/{lang}` (create: a copy of
-  the source's structure with `attrs.translation_of` set, text empty or the
-  machine draft of section 6.1), `PATCH` of the same (`state`), and
-  `DELETE`. Permission: the source's write permission. `400 bad_locale` for
-  a code outside the 19 or equal to the source language;
-  `409 translation_exists`.
+  the source's structure with `attrs.translation_of` set; the text is empty,
+  or **[Q2]** with Q2 = C the machine draft of section 6.1), `PATCH` of the
+  same (`state`), and `DELETE`. Permission: the source's write permission.
+  `400 bad_locale` for a code outside the 19 or equal to the source
+  language, and **[Q1]** with Q1 = B for a code the workspace has not
+  turned on; `409 translation_exists`.
 - `?locale=` on a list, nodes or search call does not change which
   documents are listed; it only picks the title shown (the published
   translation's title).
@@ -280,7 +294,10 @@ to the same doc under that prefix.
 
 - **Human**: creates the translation (section 4.2) and writes it in Qto like
   any document. `made_by = human`.
-- **Machine draft**: a new box action `do_spl_doctree_translate`
+- **Machine draft, [Q2] only with Q2 = C** (with Q2 = D a translation
+  starts empty and people write it, `made_by = human` or `agent`; the
+  action below, row T1 and the `gct` value are not built): a new box action
+  `do_spl_doctree_translate`
   (`DOC=<source id> LANG=<code> ENV=<env>`) reads the source through
   `do_spl_desk_doctree`, sends each section's title and body to Google Cloud
   Translation v3 under the env's project service account (the identity path
@@ -306,8 +323,12 @@ action compares keys today (exact after normalisation: `match` or
 report to `LANG_GCT_OUT_DIR/<run id>.json`, and records the run id in
 `workspace_doc_translation.check_run`. Moving a translation from `draft` to
 `published` is refused without a check run newer than its last edit and
-with no failure row. Whether a machine draft may be published on its check
-alone, or waits for a human, is Q2.
+with no failure row. This check applies to every translation, whoever wrote
+it. **[Q2]** With Q2 = C, 9014384f's C says a machine draft is "marked until
+a person confirms it": the mark ("machine translated, not yet confirmed")
+stays on until a person confirms the translation. Whether readers see a
+marked draft before that, or only its editors do, is Q3 of section 10,
+asked only if the answer to Q2 is C.
 
 ### 6.3 Staleness
 
@@ -317,7 +338,7 @@ alone, or waits for a human, is Q2.
   text edits only the item rev: spec 113 section 5 says why both count).
 - The WUI shows a stale translation with a note ("the original changed
   after this translation") and a link to the source.
-- `do_spl_doctree_translate` on an existing translation re-translates only
+- **[Q2]** `do_spl_doctree_translate` on an existing translation re-translates only
   the sections whose source item rev is newer, adds new sections and marks
   removed ones, through `attrs.translation_of`; a section a human edited
   after the last machine pass is left alone and listed in the report.
@@ -373,14 +394,17 @@ the row in its last column has landed.
 | L2 reads | `internal/store/wsdoc_hub.go` (list excludes translations, head resolves `?locale=`); new `internal/hub/wsdoc_translation.go` + `_test.go`; the route lines of `internal/hub/wsdoc_tree.go:123-151` | a reader denied the source (ACL, namespace readers, `restricted_to_human`) gets `404` on its translation; the list holds the source once; publish without a fresh check run is refused. Red: with the source check removed the read returns 200 | complex_coding | L1 |
 | L3 search | `internal/store/search_docs_postgres.go` + `search_docs_test.go` | a Finnish-only word finds the source id with `lang: fi`; one source matched in two languages is one hit. Red: without the fold, two hits | simple_coding | L2 |
 | W1 WUI read | `csi-spl-wui/src/components/workspace-docs/WorkspaceDocsPage.vue`, `-doctree-api.ts`, `-doc-anchor.ts`, new `DocLangMenu.vue`; `csi-spl-wui/src/utils/search-results.mjs`; `csi-spl-wui/i18n/locales/*.json` (new keys, `Lang-review: gct <run id>`); a new e2e | mock tenant e2e: `/fi/workspace/docs?doc=<src>` shows the Finnish text; with no translation, the source, the note and `lang="en"`; `#ws-doc-<source item>` scrolls to its Finnish section; a copied permalink keeps `/fi/`. Red: the same e2e with `?locale=` not sent fails | complex_coding | L2 |
-| T1 translate action | new `csi-spl-orc/src/bash/run/spl-doctree-translate.func.sh`; new `csi-spl-orc/src/bash/tests/spl-doctree-translate.tst.sh` | with a stub API: code blocks, anchors and `{placeholders}` come back untouched; a second run touches only the changed section. Red: a stub that translates a code block fails the test | secret | L2 |
-| T2 doc check | `csi-spl-orc/src/bash/run/spl-lang-review-gct.func.sh` (doc mode) and its test | a translation whose back translation drops a placeholder is a failure row and its `check_run` is not recorded. Red: the same doc with the placeholder kept passes | secret | T1 |
+| T1 translate action, **[Q2]** only with Q2 = C | new `csi-spl-orc/src/bash/run/spl-doctree-translate.func.sh`; new `csi-spl-orc/src/bash/tests/spl-doctree-translate.tst.sh` | with a stub API: code blocks, anchors and `{placeholders}` come back untouched; a second run touches only the changed section. Red: a stub that translates a code block fails the test | secret | L2 |
+| T2 doc check | `csi-spl-orc/src/bash/run/spl-lang-review-gct.func.sh` (doc mode) and its test | a translation whose back translation drops a placeholder is a failure row and its `check_run` is not recorded. Red: the same doc with the placeholder kept passes | secret | L2 (and T1 with Q2 = C) |
 | X1 md export | `csi-spl-orc/src/bash/run/spl-doctree-export-md.func.sh`, `spl-doctree-md.py`, `csi-spl-orc/src/bash/tests/doctree-export-md.tst.sh` | a row with `fi` in column 4 writes `<stem>.fi.md`; a 3-column row writes output byte-identical to `origin/master`'s. Red: with the column check dropped a 3-column row writes a `.fi.md` | simple_coding | L2 |
 | D1 docs | `csi-spl-doc/doc/help/docs.md` (the readers' help page); this spec's version log | review only | specs_and_docs | W1 |
 
 T1 and T2 are `secret` because they handle the project service account's
 token (the data rule of the global CLAUDE.md). The wiki publisher (section
-7.2) is not a row.
+7.2) is not a row. **[Q1]** With Q1 = B, row L1's migration also adds
+`tenants.doc_locales` and its CHECK, L2 refuses a language not in it, and
+one more row adds the setting to Tenant settings (WUI, `complex_coding`,
+after L2); with Q1 = A none of that is built.
 
 ## 10. Open questions (one form)
 
@@ -388,23 +412,34 @@ The dispatch holder posts this form in t1 e78be654; the first option of each
 question is the recommended one.
 
 ```poll
-Q1 Which languages may a Qto doc be translated into? (c-003's A/B; wording to check against 9014384f)
-(A) All 19 WUI languages (the cnf list), switched on per workspace by its admin
-(B) A short fixed list chosen now, more added later
-Q2 What happens to a machine (Google Translate) draft? (c-003's C/D; wording to check against 9014384f)
-(C) Published once the GCT back-translation check passes, marked "machine translated"
-(D) Stays a draft until a human reads and publishes it
-Q3 How does a reader pick the document's language?
+Q1 Which languages should a Qto doc support?
+(B) Only the languages each workspace turns on
+(A) All 19 WUI languages
+Q2 How should a new language version start?
+(C) Machine draft (Google Cloud Translation), marked until a person confirms it
+(D) Empty: people write each language by hand
+Q3 Only if Q2 is C: who sees a machine draft before a person confirms it?
+(E) Readers too, marked "machine translated, not yet confirmed", once the GCT check passes
+(F) Only its editors, until a person confirms it
+Q4 How does a reader pick the document's language?
 (A) It follows the /<lang>/ prefix of the UI, plus a language menu on the doc
 (B) Its own selector, independent of the UI language
-Q4 What is a document's default (source) language?
+Q5 What is a document's default (source) language?
 (A) The workspace's language (Tenant settings), English when unset
 (B) Always English
-Q5 Are translations exported to md files in git?
+Q6 Are translations exported to md files in git?
 (A) Only the languages listed per row in qto-docs.tsv, none by default
 (B) Never: the md export stays in the source language only
 ```
 
+Q1 and Q2 are 9014384f's two questions, verbatim, with the keys it used; the
+recommended option is listed first (B before A in Q1). Q3 is asked only when
+Q2 is answered C.
+
 ## 11. Version log
 
 - v0.1 (2026-12-06, c-484): first draft, on `origin/master` `4b561be16`.
+- v0.2 (2026-12-06, c-484): send-back of the dispatch holder c-003 (msg
+  f5b5a98f): Q1 and Q2 are 9014384f's questions verbatim, unanswered; the
+  draft publish policy becomes Q3, asked only if Q2 = C; every part that
+  holds for one answer only is marked [Q1] or [Q2].

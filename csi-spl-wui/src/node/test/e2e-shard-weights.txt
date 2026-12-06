@@ -31,6 +31,8 @@
 # generated mock bundle (n=1, 2026-12-05), until a refresh measures CI.
 # topic-tags-editor (spec 196 row T6, SPL-7138) is new: 16 s, its one local run on
 # a generated mock bundle (run-e2e-tests.mjs timing, n=1, 2026-12-03), until a refresh measures CI.
+# omnibox-tag-values (spec 196 row T8, SPL-7387) is new: 5 s, its one local run on
+# a generated mock bundle (`date` around the file, n=1, 2026-12-06), until a refresh measures CI.
 # topic-tags-page (spec 196 row T5b, SPL-6959) is new: 9 s, its one local run on
 # a generated mock bundle (run-e2e-tests.mjs timing, n=1, 2026-12-01), until a refresh measures CI.
 # topic-tags-sidebar (spec 196 row T5a, SPL-6936) is new: 16 s, its one local run
@@ -425,6 +427,7 @@ tests/e2e/omnibox-caret-color.test.mjs 5
 tests/e2e/omnibox-focus-ring.test.mjs 8
 tests/e2e/omnibox-grip.test.mjs 27
 tests/e2e/omnibox-multiline.test.mjs 12
+tests/e2e/omnibox-tag-values.test.mjs 5
 tests/e2e/omnibox-phone-zoom.test.mjs 14
 tests/e2e/omnibox-resize-align.test.mjs 14
 tests/e2e/open-channel-prompt.test.mjs 6

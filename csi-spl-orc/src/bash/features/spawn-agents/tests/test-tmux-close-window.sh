@@ -67,7 +67,12 @@
 #      journal row with source exit-clean: a red CI job the lane caused on its
 #      last landed sha writes fail:F3, a green lane ok, a lane with nothing
 #      landed (no commit of its own, or an unpushed one) fail:F3, a job
-#      already red on the parent ok. The row keeps the spawn row's task, kind,
+#      already red on the parent ok; SPL-7366: a job gate-fail-fast.sh
+#      stopped (its "gate fail-fast: stopped" annotation) is no red of its
+#      own, so a child whose orc shards 1, 2, 4 were stopped for the parent's
+#      known 3/4 red writes ok, while a real new red job still writes fail:F3
+#      (control: the pre-SPL-7366 name-only tcw_red_jobs reads it as fail:F3).
+#      The row keeps the spawn row's task, kind,
 #      vendor and start. gh is a stub, origin a local bare repo: no network.
 #      Control: the writer with the `source` field spliced out turns it red
 #  16. SPL-2095 (m-595, 2026-10-16): a lane's SELF-close (its own pane in the
@@ -592,11 +597,16 @@ s15() {
   "${G15[@]}" -C "$T_TMP/seed15" commit -q --allow-empty -m base && "${G15[@]}" -C "$T_TMP/seed15" push -q origin HEAD:master
   cat >"$T_TMP/bin/gh" <<'EOF'
 #!/usr/bin/env bash
-# gh stub: `run list --commit <sha>` -> runs.<sha>, `api .../runs/<id>/jobs` -> jobs.<id>
+# gh stub: `run list --commit <sha>` -> runs.<sha>, `api .../runs/<id>/jobs` ->
+# jobs.<id> ("<job id>TAB<name>" lines; the name alone for a --jq that asks
+# .name only, as the closer before SPL-7366), `api .../check-runs/<id>/annotations`
+# -> ann.<id> (one message per line)
 echo "gh $*" >>"$GH15/calls"
 case "$1 $2" in
   "run list") while [ $# -gt 0 ]; do [ "$1" = --commit ] && { cat "$GH15/runs.$2" 2>/dev/null; exit 0; }; shift; done ;;
-  api\ *) r="${2#*/runs/}"; cat "$GH15/jobs.${r%%/*}" 2>/dev/null ;;
+  api\ */check-runs/*) r="${2#*/check-runs/}"; cat "$GH15/ann.${r%%/*}" 2>/dev/null ;;
+  api\ *) r="${2#*/runs/}"
+    case "$*" in *'\(.id)'*) cat "$GH15/jobs.${r%%/*}" 2>/dev/null ;; *) cut -f2 "$GH15/jobs.${r%%/*}" 2>/dev/null ;; esac ;;
 esac
 exit 0
 EOF
@@ -620,7 +630,7 @@ EOF
             awk -F'\t' -v id="$1" -v o="$2" 'NF == 7 && $1 == "T15-" id && $2 == "complex_coding" && $3 == "claude" && $5 == 1791600000 && $6 == o && $7 == "exit-clean" { ok = 1 } END { exit !ok }'; }
   close15() { CLE_TMUX_PANE="$2" PATH="$T_TMP/bin:$PATH" GH15="$T_TMP/gh15" bash "${3:-$SUT}" --agent "$1" --defer --timeout 5 >"$T_TMP/o15-$1" 2>&1; }
   P15R="$(lane15 c-441 1)"; echo 9001 >"$T_TMP/gh15/runs.$(sha15 c-441)"; echo 9000 >"$T_TMP/gh15/runs.$(sha15 c-441 '^')"
-  echo csi-spl-orc >"$T_TMP/gh15/jobs.9001"
+  printf '101\tcsi-spl-orc\n' >"$T_TMP/gh15/jobs.9001"
   close15 c-441 "$P15R"; eq "15. --defer of a lane whose red job it caused returns 0" 0 "$?"
   check "15. a red CI job the lane caused writes fail:F3, source exit-clean" row15 c-441 fail:F3
   has "15. ... the output names the red job" "csi-spl-orc" "$(cat "$T_TMP/o15-c-441")"
@@ -630,8 +640,37 @@ EOF
   P15N="$(lane15 c-443 0)"; close15 c-443 "$P15N"; check "15. a lane with no commit of its own writes fail:F3" row15 c-443 fail:F3
   P15U="$(lane15 c-444 unpushed)"; close15 c-444 "$P15U"; check "15. a lane whose work is unpushed (--landed non-zero) writes fail:F3" row15 c-444 fail:F3
   P15P="$(lane15 c-445 1)"; echo 9005 >"$T_TMP/gh15/runs.$(sha15 c-445)"; echo 9004 >"$T_TMP/gh15/runs.$(sha15 c-445 '^')"
-  echo csi-spl-wui >"$T_TMP/gh15/jobs.9005"; echo csi-spl-wui >"$T_TMP/gh15/jobs.9004"
+  printf '105\tcsi-spl-wui\n' >"$T_TMP/gh15/jobs.9005"; printf '104\tcsi-spl-wui\n' >"$T_TMP/gh15/jobs.9004"
   close15 c-445 "$P15P"; check "15. a job already red on the parent (another lane's red) writes ok" row15 c-445 ok
+  # SPL-7366, the 88a4a7172 vs 6ef1835ba shape: the parent's run has orc 3/4
+  # red; the child's has 1/4..4/4 red, where 1, 2, 4 are gate-fail-fast stops
+  # (the annotation their check runs carry), 3/4 the same known red.
+  ff15() {  # ID PARENT_RUN CHILD_RUN [EXTRA "<job id>TAB<name>" red on the child, no stop]
+    local o='orc: hermetic action tests (stubbed gcloud/curl/docker)' j b="${3}0"
+    echo "$2" >"$T_TMP/gh15/runs.$(sha15 "$1" '^')"; echo "$3" >"$T_TMP/gh15/runs.$(sha15 "$1")"
+    printf '%s0\t%s 3/4\n' "$2" "$o" >"$T_TMP/gh15/jobs.$2"
+    printf '%s1\t%s 1/4\n%s2\t%s 2/4\n%s3\t%s 3/4\n%s4\t%s 4/4\n' "$b" "$o" "$b" "$o" "$b" "$o" "$b" "$o" >"$T_TMP/gh15/jobs.$3"
+    [ -z "${4:-}" ] || printf '%s\n' "$4" >>"$T_TMP/gh15/jobs.$3"
+    for j in "$2"0 "$b"1 "$b"2 "$b"3 "$b"4; do echo 'Process completed with exit code 1.' >"$T_TMP/gh15/ann.$j"; done
+    for j in 1 2 4; do echo "gate fail-fast: stopped, so the next gate run starts; red in this run: $o 3/4" >>"$T_TMP/gh15/ann.$b$j"; done
+  }
+  P15F="$(lane15 c-447 1)"; ff15 c-447 9070 9071
+  close15 c-447 "$P15F"; check "15. SPL-7366: child red 1-4/4 with 1, 2, 4 fail-fast stops, parent red 3/4, writes ok" row15 c-447 ok
+  has "15. ... the output says no red job it caused" "no red job it caused" "$(cat "$T_TMP/o15-c-447")"
+  has "15. ... gh was asked for a stopped job's annotations" "check-runs/907101/annotations" "$(cat "$T_TMP/gh15/calls")"
+  P15X="$(lane15 c-448 1)"; ff15 c-448 9080 9081 $'90815\thub: unit tests'
+  close15 c-448 "$P15X"; check "15. SPL-7366: the same shape plus a real new failing job still writes fail:F3" row15 c-448 fail:F3
+  has "15. ... the output names the real new red job" "fail:F3 red on" "$(grep -F 'hub: unit tests' "$T_TMP/o15-c-448")"
+  hasnt "15. ... and not a fail-fast stopped job" "1/4" "$(cat "$T_TMP/o15-c-448")"
+  spliced "$T_TMP/pre15ff"
+  ln -s "$(dirname "$SUT")/git-fetch-fresh.sh" "$T_TMP/pre15ff/scripts/git-fetch-fresh.sh"
+  awk '/^tcw_red_jobs\(\) \{/ { print "tcw_red_jobs() {\n  local wt=\"$1\" sha=\"$2\" rid\n  [[ -n \"$sha\" ]] || return 0\n  (cd \"$wt\" 2>/dev/null || exit 0\n   timeout 30 gh run list --commit \"$sha\" --json databaseId --jq \x27.[].databaseId\x27 2>/dev/null |\n     while read -r rid; do\n       [[ \"$rid\" =~ ^[0-9]+$ ]] || continue\n       timeout 30 gh api \"repos/{owner}/{repo}/actions/runs/$rid/jobs\" --paginate --jq \x27.jobs[] | select(.conclusion==\"failure\") | .name\x27 2>/dev/null\n     done) | sort -u\n}"; skip = 1; next }
+       skip && /^}/ { skip = 0; next } !skip' "$SUT" >"$T_TMP/pre15ff/scripts/tmux-close-window.sh"
+  hasnt "15. control: the fail-fast filter is spliced out" "check-runs" "$(cat "$T_TMP/pre15ff/scripts/tmux-close-window.sh")"
+  P15K="$(lane15 c-449 1)"; ff15 c-449 9090 9091
+  close15 c-449 "$P15K" "$T_TMP/pre15ff/scripts/tmux-close-window.sh"
+  eq "15. control: job names alone read the fail-fast cascade as new red (fail:F3)" red "$(row15 c-449 ok && echo green || echo red)"
+  has "15. control: ... the closer before SPL-7366 names the stopped shards" "2/4" "$(cat "$T_TMP/o15-c-449")"
   spliced "$T_TMP/pre15"
   ln -s "$(dirname "$SUT")/git-fetch-fresh.sh" "$T_TMP/pre15/scripts/git-fetch-fresh.sh"
   sed 's/"\$js" "\$outcome" exit-clean >&9/"$js" "$outcome" >\&9/' "$SUT" >"$T_TMP/pre15/scripts/tmux-close-window.sh"

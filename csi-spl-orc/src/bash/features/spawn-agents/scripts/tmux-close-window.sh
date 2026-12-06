@@ -525,7 +525,8 @@ fi
 # /exit-clean closes the lane's journal row: `fail:F3` when nothing landed
 # (git-fetch-fresh.sh --landed non-zero in the lane's worktree, or no commit
 # of the lane on origin/master) or when its last landed sha has a red CI job
-# (job level, as do_report_ci_gate) that was not already red on the parent;
+# (job level, as do_report_ci_gate; a job gate-fail-fast.sh stopped is no
+# red of its own, SPL-7366) that was not already red on the parent;
 # else `ok`. The row copies task, kind, vendor and start of the lane's last
 # row (the spawn's `run`), source `exit-clean`, appended under the flock of
 # spawn-window.sh's sw_journal. Coded, never judged; a row that cannot be
@@ -546,15 +547,27 @@ tcw_last_landed_sha() {
              awk '$2 ~ /^(commit|cherry-pick)/ || $0 ~ /^[0-9a-f]+ rebase[^:]*\((pick|reword|edit|squash|fixup)\)/ { print $1 }')
 }
 # The names of the failed jobs of every run on a sha, one per line, sorted.
+# A job that gate-fail-fast.sh stopped (its check run carries the annotation
+# "gate fail-fast: stopped, ...") is not counted: it failed no test of its
+# own, it ended because ANOTHER job was red (SPL-7366: 88a4a7172's run had
+# orc shards 1, 2, 4 stopped for the parent's known 3/4 red, read as "new
+# red"). The red job that set off the stop is still counted. An annotations
+# query that fails counts the job, as before.
 tcw_red_jobs() {
-  local wt="$1" sha="$2" rid
+  local wt="$1" sha="$2" rid jid name
   [[ -n "$sha" ]] || return 0
   (cd "$wt" 2>/dev/null || exit 0
    timeout 30 gh run list --commit "$sha" --json databaseId --jq '.[].databaseId' 2>/dev/null |
      while read -r rid; do
        [[ "$rid" =~ ^[0-9]+$ ]] || continue
        timeout 30 gh api "repos/{owner}/{repo}/actions/runs/$rid/jobs" --paginate \
-         --jq '.jobs[] | select(.conclusion=="failure") | .name' 2>/dev/null
+         --jq '.jobs[] | select(.conclusion=="failure") | "\(.id)\t\(.name)"' 2>/dev/null
+     done |
+     while IFS=$'\t' read -r jid name; do
+       [[ "$jid" =~ ^[0-9]+$ && -n "$name" ]] || continue
+       timeout 30 gh api "repos/{owner}/{repo}/check-runs/$jid/annotations" --paginate \
+         --jq '.[].message' 2>/dev/null | grep '^gate fail-fast: stopped' >/dev/null && continue
+       printf '%s\n' "$name"
      done) | sort -u
 }
 # A lane that ended its issue onhold because its discussion was paused (spec

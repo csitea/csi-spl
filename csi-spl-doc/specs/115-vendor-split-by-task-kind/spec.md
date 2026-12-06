@@ -333,7 +333,7 @@ that exists today:
 |---|---|---|
 | F1 spawn fail | `spawn-window.sh` exit code: 11 is START FAIL (a dialog), and any non-zero except 10 | the exit is non-zero and not 10. **Gap:** printed on the spawner's stderr only, not persisted; the build writes the journal row. Exit 10 is HOLD (box load), which says nothing about the vendor. |
 | F2 stuck | the watchdog's single counter `$SPOOL_ROOT/<id>/lifetime/restarts` (`<epoch> <cause>`; S1, S3, S4, S5 and S9 takeovers) and `<id>/lifetime/heldout`, written at `RESTART_MAX_PER_HOUR` (default 3); `do_spl_lane_restart` GATE FAIL "split this task" at `lane_restarts_before_split` (spec 063 R-L2) | the id is held out, or the lane restart refuses at the split count. One takeover alone is the watchdog's recovery, not a failure. |
-| F3 red or nothing landed | CI on the lane's pushed sha (`gh run list --commit <sha>`, job-level as `do_report_ci_gate`); `/exit-clean` writes `<id>/lifetime/done` | at done, the lane's last landed sha has a red job that the lane caused and did not fix, or the lane exits with nothing landed (`git-fetch-fresh.sh --landed` non-zero) |
+| F3 red or nothing landed | CI on the lane's pushed sha (`gh run list --commit <sha>`, job-level as `do_report_ci_gate`; a job `gate-fail-fast.sh` stopped, its check run annotated `gate fail-fast: stopped`, is no red of its own, SPL-7366); `/exit-clean` writes `<id>/lifetime/done` | at done, the lane's last landed sha has a red job that the lane caused and did not fix, or the lane exits with nothing landed (`git-fetch-fresh.sh --landed` non-zero) |
 
 **Not a failed try:** any S2 verdict (`kind=limit`, `kind=auth`,
 `kind=login`). Each one means the vendor is out, which section 5 already

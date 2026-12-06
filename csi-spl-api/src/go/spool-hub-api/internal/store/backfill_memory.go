@@ -69,6 +69,26 @@ func (s *Memory) ChannelBackfill(_ context.Context, tenant, channel string, sinc
 	return out, nil
 }
 
+// RecordBackfillDeliveries is the Postgres statement for the memory store: a
+// sent, acked row per message that has none; an unknown message is refused.
+func (s *Memory) RecordBackfillDeliveries(_ context.Context, tenant, box string, msgIDs []string, now, expires time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, id := range msgIDs {
+		k := [3]string{tenant, id, box}
+		if _, ok := s.deliveries[k]; ok {
+			continue
+		}
+		if _, ok := s.messages[[2]string{tenant, id}]; !ok {
+			return ErrNotFound // Postgres: the messages foreign key
+		}
+		s.seq++
+		s.deliveries[k] = &memDelivery{state: StateSent, receivedAt: now, expiresAt: expires,
+			seq: s.seq, sentAt: now, acked: true}
+	}
+	return nil
+}
+
 func (s *Memory) MarkBackfilled(_ context.Context, tenant, channel, box, agent string, now time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

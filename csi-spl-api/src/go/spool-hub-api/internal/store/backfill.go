@@ -39,6 +39,13 @@ type Backfills interface {
 	// or after it), newest `limit` of them, oldest first. Expired and
 	// archived rows are left out.
 	ChannelBackfill(ctx context.Context, tenantID, channelID string, since, now time.Time, limit int) ([]BackfillMsg, error)
+	// RecordBackfillDeliveries records that box received each message by
+	// back-fill: one delivery row per (msg, box), sent and acked at now,
+	// expiring at expires. A row that exists (queued, sent or expired) is
+	// left alone, so the live path keeps its own. Without it the box's tail
+	// (BoxTaskEnvelopes: what it sent, was sent or was delivered) never
+	// returns a post the box holds only by back-fill (SPL-7368).
+	RecordBackfillDeliveries(ctx context.Context, tenantID, boxID string, msgIDs []string, now, expires time.Time) error
 	// MarkBackfilled stamps the seat as done. A seat that is not pending
 	// (already stamped, removed, or absent) is left alone.
 	MarkBackfilled(ctx context.Context, tenantID, channelID, boxID, agentID string, now time.Time) error

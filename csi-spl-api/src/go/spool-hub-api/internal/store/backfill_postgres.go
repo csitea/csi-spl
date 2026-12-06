@@ -53,6 +53,18 @@ func (s *Postgres) ChannelBackfill(ctx context.Context, tenant, channel string, 
 	return out, err
 }
 
+// RecordBackfillDeliveries writes the back-fill's delivery rows in one
+// statement; ON CONFLICT DO NOTHING keeps a live row as it is.
+func (s *Postgres) RecordBackfillDeliveries(ctx context.Context, tenant, box string, msgIDs []string, now, expires time.Time) error {
+	if len(msgIDs) == 0 {
+		return nil
+	}
+	_, err := s.execTenant(ctx, tenant, `INSERT INTO deliveries (tenant_id, msg_id, to_box, state, received_at, expires_at, sent_at, acked_at)
+		SELECT $1, id, $2, 'sent', $4, $5, $4, $4 FROM unnest($3::uuid[]) AS id
+		ON CONFLICT (tenant_id, msg_id, to_box) DO NOTHING`, tenant, box, msgIDs, now, expires)
+	return err
+}
+
 func (s *Postgres) MarkBackfilled(ctx context.Context, tenant, channel, box, agent string, now time.Time) error {
 	_, err := s.execTenant(ctx, tenant, `UPDATE channel_subscriptions SET backfilled_at = $5
 		WHERE tenant_id = $1 AND channel_id = $2 AND box_id = $3 AND agent_id = $4

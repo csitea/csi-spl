@@ -24,7 +24,11 @@ import (
 // each as a recv frame for that agent alone (Backfill = the channel), then
 // one backfill_end frame that the box turns into a single summary poke. The
 // seat is then stamped (backfilled_at) and never back-filled again, whatever
-// later invites do.
+// later invites do. Before the stamp each row sent gets a delivery row for the
+// box, sent and acked (SPL-7368): the box's tail (BoxTaskEnvelopes) returns
+// what was delivered to it, and a back-filled post was, so a seat invited
+// after a post finds it in a hub-tail too, as it does in its inbox. No box
+// that was not sent the row gets one.
 //
 // What goes: only envelopes whose SIGNED channel tag is this channel. The
 // box accepts a delivery for another box only as a signed channel post
@@ -152,6 +156,7 @@ func (s *Server) backfillSeat(ctx context.Context, bf store.Backfills, x *sessio
 		return
 	}
 	n, topics, newest, withheld, newestHeld := 0, map[string]bool{}, store.BackfillMsg{}, 0, store.BackfillMsg{}
+	var sent []string
 	for _, r := range rows {
 		if !s.backfillable(x, seat, r, lock) {
 			continue
@@ -174,6 +179,12 @@ func (s *Server) backfillSeat(ctx context.Context, bf store.Backfills, x *sessio
 		n++
 		topics[r.TaskID] = true
 		newest = r
+		sent = append(sent, r.MsgID)
+	}
+	// SPL-7368: the box now holds these rows; its tail must return them
+	if err := bf.RecordBackfillDeliveries(ctx, x.tenant, seat.Box, sent, now, now.Add(s.o.QueueTTL)); err != nil {
+		log.Error().Err(err).Msg("back-fill deliveries not recorded; the seat stays pending")
+		return
 	}
 	if n > 0 || withheld > 0 {
 		if n == 0 { // the summary still needs an author and a topic to point at

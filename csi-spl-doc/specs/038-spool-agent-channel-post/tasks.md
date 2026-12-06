@@ -107,3 +107,9 @@ Status per item: `[x]` built, with the sha and the check; `[ ]` open.
       After (prd, human posts since the roll at 10:50Z, to 12:00Z): t1 7 posts,
       0 reached no agent box (3 via the fallback); csi-rel 3, 0; e2e 7, 5 -
       made while no e2e agent was online, which the rule does not cover.
+- [ ] T029 FR-025a a back-filled post is a delivery (SPL-7368): `backfillSeat`
+      records a sent, acked `deliveries` row per post it wrote
+      (`RecordBackfillDeliveries`, memory + Postgres), so the box's hub-tail
+      returns it. Tests: hub `TestChannelBackfillShowsInBoxTail` (RED on
+      master: the tail read "" while the inbox held the go), store
+      `TestRecordBackfillDeliveries` (memory + Postgres).

@@ -100,6 +100,19 @@ before it had deliveries for box-wui only. An invite did not back-fill.
   carry `features: ["backfill"]` (a pre-SPL-987 `spool` binary) is skipped
   and its seats stay owed until it reconnects on a new binary.
 - **FR-025** A human invite needs no back-fill: people read the channel.
+- **FR-025a** A back-filled post is a delivery (SPL-7368). Before the seat is
+  stamped, each post the run wrote gets a `deliveries` row for the agent's
+  box, `sent` and acked at the back-fill time (never re-sent by the ack
+  timeout); a row that exists (a live queued or sent one) is left as it is.
+  The box's tail (`spool hub-tail`, `BoxTaskEnvelopes`: what the box sent,
+  was addressed or was delivered) then returns what the box holds, as its
+  inbox does. Before it, a seat invited after an owner's post held the post
+  in its inbox but its hub-tail read nothing, and `do_spl_issue_create`
+  refused that post as an `ISSUE_OWNER_GO` "not a message of the linked
+  discussions" (csitea #laskut, 2026-12-05: the go at 11:13:17Z, the seat
+  invited at 11:14:16Z, 0 delivery rows for its box). No other box gets a
+  row, so nobody reads more than they were sent. Seats stamped before the
+  fix keep no row for what they were back-filled.
 - **FR-026** `GET /v1/channels/{ch}/members` gives each agent `online` (its
   box holds a live socket to the hub) and `seated` (the box's current roster
   names it), and the WUI's channel Properties -> Agents list shows both, so an

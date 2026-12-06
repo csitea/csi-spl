@@ -180,6 +180,8 @@ var refuseTables = []Entry{
 }
 
 var notChannelTables = concat(
+	notChannel("a member's own topic opens of the last 24 hours (rdb 0358, SPL-7385), for the left panel's Recent tab; not carried: the <SRC> rows age out within 24 h",
+		"topic_visits"),
 	notChannel("the workspace itself, its hosts, billing and settings",
 		"tenants", "tenant_hosts", "tenant_seat_periods", "payment_checkouts", "tenant_agent_caps",
 		"tenant_agent_split_kind", "agent_lifecycle_config", "embed_customers",

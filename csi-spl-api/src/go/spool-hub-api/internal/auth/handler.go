@@ -588,6 +588,9 @@ type sessionResp struct {
 	// PageSize is the paged lists' page size (SPL-6933), per tenant, null
 	// when never picked (the WUI then uses 30).
 	PageSize *int `json:"page_size"`
+	// ListTab is the left panel list tab (SPL-7385), per tenant, null when
+	// never picked (the WUI then opens Channels).
+	ListTab *string `json:"list_tab"`
 	// DiagnosticsEnabled is the human's own "Debug pane" setting,
 	// which shows the WUI diagnostics panel (005 T035). It sits HERE and not
 	// in Session on purpose: Session is what gets signed into the cookie, and
@@ -665,6 +668,7 @@ func (h *Handler) session(w http.ResponseWriter, r *http.Request) {
 		out.SecondCurrency = h.secondCurrency(ctx, s)
 		out.CalendarFilter = h.calendarFilter(ctx, s)
 		out.PageSize = h.pageSize(ctx, s)
+		out.ListTab = h.listTab(ctx, s)
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, out)
@@ -1142,6 +1146,7 @@ type preferencesReq struct {
 	SecondCurrency     json.RawMessage `json:"second_currency"`
 	CalendarFilter     json.RawMessage `json:"calendar_filter"`
 	PageSize           json.RawMessage `json:"page_size"`
+	ListTab            json.RawMessage `json:"list_tab"`
 	FirstName          json.RawMessage `json:"first_name"` // SPL-5707, profile.go
 	LastName           json.RawMessage `json:"last_name"`
 	Phone              json.RawMessage `json:"phone"`
@@ -1231,6 +1236,8 @@ type prefsIn struct {
 	hasCalFilter                                        bool
 	pageSize                                            *int // page_size, nil = null (SPL-6933)
 	hasPageSize                                         bool
+	listTab                                             *string // list_tab, nil = null (SPL-7385)
+	hasListTab                                          bool
 	prof                                                profileIn // first_name, last_name, phone (profile.go)
 }
 
@@ -1274,11 +1281,14 @@ func parsePreferences(req preferencesReq) (p prefsIn, code, detail string) {
 	if p.pageSize, p.hasPageSize, code, detail = parsePageSize(req.PageSize); code != "" {
 		return p, code, detail
 	}
+	if p.listTab, p.hasListTab, code, detail = parseListTab(req.ListTab); code != "" {
+		return p, code, detail
+	}
 	if p.prof, code, detail = parseProfile(req); code != "" {
 		return p, code, detail
 	}
-	if !p.prof.any() && !p.hasLoc && !p.hasDiag && !p.hasName && !p.hasInterests && !p.hasTheme && !p.hasKey && !p.hasRail && len(p.view) == 0 && !p.hasCols && !p.hasSort && !p.hasPanes && !p.hasTZ && !p.hasKbd && !p.hasReading && !p.hasAnims && !p.hasCur && !p.hasCalFilter && !p.hasPageSize {
-		return p, "bad_request", "preferred_locale (a locale code or null), diagnostics_enabled (true or false), display_name, interests (free text or null), preferred_theme (a theme id or null), submit_key (enter, ctrl-enter or null), rail_order (the rail ids or null), message_order (newest-first, newest-last or null), composer_position (top, bottom or null), issues_view (list, status or null), close_buttons (mac, windows or null), link_previews (on, off or null), email_client (gmail, system, outlook-web, outlook, thunderbird or null), phone_app (whatsapp, tel, viber, telegram, signal, teams or null), issues_columns (column -> px or null), issues_sort ({col, dir} or null), pane_sizes (divider -> fraction or null), time_zone (an IANA zone or null), keyboard_shortcuts (true, false or null), hours_reading (true, false or null), await_anims (animation ids or null), second_currency (an ISO 4217 code or null), calendar_filter ({tags, labels} or null), page_size (a whole number from 1 to 999 or null), first_name + last_name or phone (+<country code><number> or null) is required"
+	if !p.prof.any() && !p.hasLoc && !p.hasDiag && !p.hasName && !p.hasInterests && !p.hasTheme && !p.hasKey && !p.hasRail && len(p.view) == 0 && !p.hasCols && !p.hasSort && !p.hasPanes && !p.hasTZ && !p.hasKbd && !p.hasReading && !p.hasAnims && !p.hasCur && !p.hasCalFilter && !p.hasPageSize && !p.hasListTab {
+		return p, "bad_request", "preferred_locale (a locale code or null), diagnostics_enabled (true or false), display_name, interests (free text or null), preferred_theme (a theme id or null), submit_key (enter, ctrl-enter or null), rail_order (the rail ids or null), message_order (newest-first, newest-last or null), composer_position (top, bottom or null), issues_view (list, status or null), close_buttons (mac, windows or null), link_previews (on, off or null), email_client (gmail, system, outlook-web, outlook, thunderbird or null), phone_app (whatsapp, tel, viber, telegram, signal, teams or null), issues_columns (column -> px or null), issues_sort ({col, dir} or null), pane_sizes (divider -> fraction or null), time_zone (an IANA zone or null), keyboard_shortcuts (true, false or null), hours_reading (true, false or null), await_anims (animation ids or null), second_currency (an ISO 4217 code or null), calendar_filter ({tags, labels} or null), page_size (a whole number from 1 to 999 or null), list_tab (channels, tags, recent or null), first_name + last_name or phone (+<country code><number> or null) is required"
 	}
 	code, detail = p.parseScalars(req)
 	return p, code, detail
@@ -1448,7 +1458,7 @@ func (h *Handler) storePreferences(w http.ResponseWriter, r *http.Request, hum s
 	// tenant's membership override, so a change in one tenant never moves the
 	// others (spec 023 addendum). The humans-row writes above stay the global
 	// fallback for a tenant with no override yet and for the sign-in page.
-	// issues_sort, pane_sizes, time_zone, keyboard_shortcuts, hours_reading, await_anims, second_currency, calendar_filter and page_size have no humans column: they live ONLY here.
+	// issues_sort, pane_sizes, time_zone, keyboard_shortcuts, hours_reading, await_anims, second_currency, calendar_filter, page_size and list_tab have no humans column: they live ONLY here.
 	if !h.storeMembershipPrefs(w, r, hum, p, out) {
 		return nil, false
 	}
@@ -1469,8 +1479,8 @@ func (h *Handler) storeMembershipPrefs(w http.ResponseWriter, r *http.Request, h
 	if err != nil || tenant == "" {
 		// No active tenant: the per-tenant-only settings cannot be kept. The WUI
 		// only sends them inside a tenant, so this is the sign-in edge.
-		if p.hasSort || p.hasPanes || p.hasTZ || p.hasKbd || p.hasReading || p.hasAnims || p.hasCur || p.hasCalFilter || p.hasPageSize {
-			h.log.Warn().Str("human_id", hum).Msg("auth.preferences issues_sort/pane_sizes/time_zone/keyboard_shortcuts/hours_reading/await_anims/second_currency/calendar_filter/page_size with no active tenant, not stored")
+		if p.hasSort || p.hasPanes || p.hasTZ || p.hasKbd || p.hasReading || p.hasAnims || p.hasCur || p.hasCalFilter || p.hasPageSize || p.hasListTab {
+			h.log.Warn().Str("human_id", hum).Msg("auth.preferences issues_sort/pane_sizes/time_zone/keyboard_shortcuts/hours_reading/await_anims/second_currency/calendar_filter/page_size/list_tab with no active tenant, not stored")
 		}
 		return true
 	}
@@ -1510,6 +1520,9 @@ func (h *Handler) storeMembershipPrefs(w http.ResponseWriter, r *http.Request, h
 	}
 	if p.hasPageSize {
 		out["page_size"] = nilInt(p.pageSize)
+	}
+	if p.hasListTab {
+		out["list_tab"] = nilStrPtr(p.listTab)
 	}
 	return true
 }
@@ -1566,6 +1579,9 @@ func (p prefsIn) membershipPatch() map[string]any {
 	}
 	if p.hasPageSize {
 		patch["page_size"] = nilInt(p.pageSize)
+	}
+	if p.hasListTab {
+		patch["list_tab"] = nilStrPtr(p.listTab)
 	}
 	return patch
 }

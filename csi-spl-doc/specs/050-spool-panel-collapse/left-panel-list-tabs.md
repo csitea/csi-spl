@@ -1,0 +1,66 @@
+# Left panel list tabs: Channels, Tags, Recent (SPL-7385)
+
+Issue SPL-7385, epic SPL-2403. Owner HUM-10, t1 4aebdaf5 (2026-12-06):
+
+- 11:46Z: "There should be three tabs on the left panel for discussions,
+  channels, tags, and recent. Recent should be defined by the most visited
+  topics that particular user has visited during today's usage."
+- 11:47Z: "Actually, not today's, but the last 24 hours: just the last 24
+  hours' most visited topics."
+- Poll 325d9800, answer **A** (18:36Z, msg db3bcad1): "Three: Channels |
+  Tags | Recent". It replaces an earlier answer B (four tabs with
+  Discussions); the newer answer wins.
+
+## 1. What the reader sees
+
+The head of the Channels list shows three tabs, in the owner's order;
+Channels is the one selected first:
+
+| tab | shows |
+|---|---|
+| Channels | the channel list, as before |
+| Tags | the topic tags, as before (spec 196 3.1) |
+| Recent | the topics this reader opened most in the last 24 hours, most opens first |
+
+- The Direct messages list stays its own rail section, with no tab strip.
+- The tab last picked is remembered per user and per workspace, on the hub
+  (section 2.1), so it follows the reader to another device. A page that names
+  its place (a channel, a tag) still opens its own tab.
+- Recent: each row is a topic title and how often it was opened; a click
+  opens the topic. A topic the reader may no longer read is left out.
+- WAI-ARIA tabs, roving tabindex: Left / Right move between the tabs, Home /
+  End go to the ends. The same strip on a phone and on a desktop.
+
+## 2. The hub
+
+### 2.1 The remembered tab
+
+`list_tab` is a personal preference, per workspace, kept only in the
+membership override (rdb 0078 `tenant_memberships.settings`, like
+`page_size`): `PUT /api/v1/auth/preferences {"list_tab": "<tab>"}` with one of
+`channels`, `tags`, `recent`, or null to clear it. Anything else
+is `400 unsupported_list_tab`. `GET /api/v1/auth/session` and the native login
+answer it, null when never picked (the WUI then opens Channels). Code:
+`csi-spl-api/src/go/spool-hub-api/internal/auth/list_tab.go`.
+
+### 2.2 Topic opens and Recent
+
+rdb 0358 `topic_visits`: one row per open of a topic by a member (tenant,
+member, task uuid, time), with the 0098 RLS shape. A write deletes that
+member's rows older than 24 hours, so the table keeps one day of opens.
+
+- `POST /v1/me/visits {"task_id": "<topic uuid>"}` records one open; a
+  task_id that is not a uuid is `400 bad_task_id`.
+- `GET /v1/me/visits` answers the member's topics of the last 24 hours.
+- Both answer `{"topics": [{"task_id", "visits", "last_at"}]}`: at most 20,
+  most opens first, then the latest open, then the task id.
+
+The WUI records an open when a topic is opened in a pane (the channel and
+direct message pane, the Flow pane, `/t/<topic>`); re-showing the topic
+already open is not a new open. Titles come from `POST /v1/view/previews`,
+whose door leaves out a topic the reader may not read.
+
+Code: `internal/store/topic_visits.go`, `internal/hub/topic_visits.go`.
+Tests: `TestRecentTopicsLast24Hours` (memory and Postgres),
+`TestTopicVisitsDoor`, `TestListTabPreferenceDoor`, `TestParseListTab`,
+`TestPreferencesListTab`.

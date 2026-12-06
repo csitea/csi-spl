@@ -10961,6 +10961,137 @@
         ]
       }
     },
+    "/v1/me/visits": {
+      "get": {
+        "operationId": "getMeVisits",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantHeader"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "topics": {
+                      "items": {
+                        "properties": {
+                          "last_at": {
+                            "format": "date-time",
+                            "type": "string"
+                          },
+                          "task_id": {
+                            "type": "string"
+                          },
+                          "visits": {
+                            "type": "integer"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "topics"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK: the member's most opened topics of the last 24 hours, most opens first. Contract: csi-spl-doc/specs/050-spool-panel-collapse/left-panel-list-tabs.md section 2."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        },
+        "summary": "Read my recent topics",
+        "tags": [
+          "me"
+        ]
+      },
+      "post": {
+        "operationId": "postMeVisits",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantHeader"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "description": "{task_id: <topic uuid>}; a task_id that is not a uuid is 400 bad_task_id. Contract: csi-spl-doc/specs/050-spool-panel-collapse/left-panel-list-tabs.md section 2.",
+                "properties": {
+                  "task_id": {
+                    "format": "uuid",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "task_id"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "topics": {
+                      "items": {
+                        "properties": {
+                          "last_at": {
+                            "format": "date-time",
+                            "type": "string"
+                          },
+                          "task_id": {
+                            "type": "string"
+                          },
+                          "visits": {
+                            "type": "integer"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "topics"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK: the open is counted; the member's recent topics as GET returns them. Contract: csi-spl-doc/specs/050-spool-panel-collapse/left-panel-list-tabs.md section 2."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        },
+        "summary": "Count a topic open",
+        "tags": [
+          "me"
+        ]
+      }
+    },
     "/v1/members": {
       "get": {
         "operationId": "getMembers",

@@ -284,6 +284,10 @@ func seedTenantAll(t *testing.T, pg *Postgres) crossSeed {
 	if err := pg.SaveReadMarks(ctx, s.tenant, hum, map[string]ReadMark{"ch:lobby": {At: now, MsgID: "m"}}, now); err != nil {
 		t.Fatal(err)
 	}
+	// topic_visits (rdb 0358, SPL-7385): one open of the seeded topic.
+	if err := pg.RecordTopicVisit(ctx, s.tenant, hum, s.taskID, now); err != nil {
+		t.Fatal(err)
+	}
 	// flow_watches + flow_events (rdb 0104, spec 062): the seeded member
 	// watches the seeded thread and has one event on the seeded message.
 	if err := pg.inTenant(ctx, s.tenant, func(tx pgx.Tx) error {

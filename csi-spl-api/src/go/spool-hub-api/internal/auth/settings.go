@@ -52,6 +52,9 @@ type HumanSettings struct {
 	// PageSize is the rows a paged list shows and adds per Load more
 	// (SPL-6933), nil when never picked (30). Per tenant only (rdb 0078).
 	PageSize *int
+	// ListTab is the left panel list tab last picked (SPL-7385), nil when
+	// never picked (Channels). Per tenant only (rdb 0078).
+	ListTab *string
 }
 
 // IssuesSort is a person's default sort of the Issues list (CLE-35099): the
@@ -107,6 +110,8 @@ type MembershipSettings struct {
 	CalendarFilter *CalendarFilter `json:"calendar_filter,omitempty"`
 	// PageSize: the paged lists' page size (SPL-6933), nil = 30.
 	PageSize *int `json:"page_size,omitempty"`
+	// ListTab: the left panel list tab (SPL-7385), nil = Channels.
+	ListTab *string `json:"list_tab,omitempty"`
 }
 
 // Overlay returns b with every set field of the per-tenant override o applied
@@ -125,32 +130,7 @@ func (b HumanSettings) Overlay(o MembershipSettings) HumanSettings {
 	if o.RailOrder != nil {
 		b.RailOrder = o.RailOrder
 	}
-	vp := make(map[string]string, len(b.ViewPrefs)+len(ViewPrefs))
-	for k, v := range b.ViewPrefs {
-		vp[k] = v
-	}
-	if o.MessageOrder != nil {
-		vp[PrefMessageOrder] = *o.MessageOrder
-	}
-	if o.ComposerPosition != nil {
-		vp[PrefComposerPosition] = *o.ComposerPosition
-	}
-	if o.IssuesView != nil {
-		vp[PrefIssuesView] = *o.IssuesView
-	}
-	if o.CloseButtons != nil {
-		vp[PrefCloseButtons] = *o.CloseButtons
-	}
-	if o.LinkPreviews != nil {
-		vp[PrefLinkPreviews] = *o.LinkPreviews
-	}
-	if o.EmailClient != nil {
-		vp[PrefEmailClient] = *o.EmailClient
-	}
-	if o.PhoneApp != nil {
-		vp[PrefPhoneApp] = *o.PhoneApp
-	}
-	b.ViewPrefs = vp
+	b.ViewPrefs = overlayViewPrefs(b.ViewPrefs, o)
 	if o.IssueColumns != nil {
 		b.IssueColumns = o.IssueColumns
 	}
@@ -184,7 +164,41 @@ func (b HumanSettings) Overlay(o MembershipSettings) HumanSettings {
 	if o.PageSize != nil {
 		b.PageSize = o.PageSize
 	}
+	if o.ListTab != nil {
+		b.ListTab = o.ListTab
+	}
 	return b
+}
+
+// overlayViewPrefs is a copy of base with o's set view prefs applied (an
+// Overlay step).
+func overlayViewPrefs(base map[string]string, o MembershipSettings) map[string]string {
+	vp := make(map[string]string, len(base)+len(ViewPrefs))
+	for k, v := range base {
+		vp[k] = v
+	}
+	if o.MessageOrder != nil {
+		vp[PrefMessageOrder] = *o.MessageOrder
+	}
+	if o.ComposerPosition != nil {
+		vp[PrefComposerPosition] = *o.ComposerPosition
+	}
+	if o.IssuesView != nil {
+		vp[PrefIssuesView] = *o.IssuesView
+	}
+	if o.CloseButtons != nil {
+		vp[PrefCloseButtons] = *o.CloseButtons
+	}
+	if o.LinkPreviews != nil {
+		vp[PrefLinkPreviews] = *o.LinkPreviews
+	}
+	if o.EmailClient != nil {
+		vp[PrefEmailClient] = *o.EmailClient
+	}
+	if o.PhoneApp != nil {
+		vp[PrefPhoneApp] = *o.PhoneApp
+	}
+	return vp
 }
 
 // MembershipSettingsReader is an optional extension of Preferences: a store

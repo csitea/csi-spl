@@ -9,8 +9,8 @@
 // click; a long press on the phone); (2) its "Open in channels view" lands on
 // /channel/alerts, never on #lobby or the front door; (3) the card is there,
 // selected: an opening card's jump stops at the topic level (HUM-10, topic
-// c15b557e, utils/parent-section-open.mjs). CONTROL: before the jump the
-// page is /t/<topic> with its thread.
+// c15b557e, utils/parent-section-open.mjs). CONTROL: before the jump
+// /t/<topic> has landed in the channel's split view (SPL-7357).
 //
 //   pnpm run test:e2e topic-page-open-in-channels
 //   BASE_URL=<generated bundle> pnpm run test:e2e topic-page-open-in-channels
@@ -103,7 +103,8 @@ try {
     await p.waitForSelector(THREAD_CARD, { visible: true, timeout: NAV_TIMEOUT })
     await sleep(500)
     let f = await facts(p)
-    ok(`${tag}: CONTROL - the page is /t/<topic> with its thread`, f.path.endsWith('/t/' + TOPIC) && f.pane, f)
+    /* SPL-7357: /t/<topic> is no longer a page; it lands in #alerts' split view with the topic open */
+    ok(`${tag}: CONTROL - /t/<topic> lands in #${CHANNEL}'s split view with its thread`, f.path.endsWith('/channel/' + CHANNEL) && f.topic === TOPIC && f.pane, f)
 
     const opened = await openMenu(p, phone)
     ok(`${tag}: 1 the topic's last message opens its menu`, opened, await facts(p))

@@ -11,7 +11,7 @@
 //       (owner 2026-10-05, t1 dc6d5e3f, decision c3f0f2cf retired SPL-996 B)
 //     5 `/search x` -> no chip
 //     6 close the pane, pick a topic with `in:` -> `Reply · <that title>`;
-//       a click on the chip opens it (spec Q3: /t/<task_id>)
+//       a click on the chip opens it (spec Q3; SPL-7357: /channel/<ch>?topic=<id>)
 //     7 Settings bottom position: the chip is in the bottom dock too
 //     CONTROL: before T005 no [data-test=composer-target-chip] existed (2-4, 6,
 //     7 fail); the old line showed only at the bottom and never in the top bar.
@@ -181,9 +181,10 @@ try {
   ok('6 a line that names a topic with in: wears that topic\'s reply chip', Boolean(picked) && c6.text === `Reply · ${picked}`, { picked, ...c6 })
   const before = await p.evaluate(() => location.pathname)
   await p.click('[data-test=composer-target-chip]')
-  const went = await p.waitForFunction(() => /\/t\/[^/]+$/.test(location.pathname), { timeout: 15000 }).then(() => true, () => false)
-  const after = await p.evaluate(() => location.pathname)
-  ok('6 a click on the chip opens that topic (spec Q3)', went && after !== before, { before, after })
+  /* SPL-7357: the topic opens in its channel's split view (/channel/<ch>?topic=<id>), no /t/ page */
+  const went = await p.waitForFunction(() => /^\/channel\/[^/]+$/.test(location.pathname) && Boolean(new URLSearchParams(location.search).get('topic')), { timeout: 15000 }).then(() => true, () => false)
+  const after = await p.evaluate(() => location.pathname + location.search)
+  ok('6 a click on the chip opens that topic in its channel\'s split view (spec Q3, SPL-7357)', went && after !== before, { before, after })
 
   /* 7: the bottom position */
   await p.goto(server.base + '/lobby', { waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })

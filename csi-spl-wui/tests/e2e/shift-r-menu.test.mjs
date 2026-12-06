@@ -226,7 +226,7 @@ try {
      rows (the /t list column and the home list on `/`) went with the Topics
      view (owner HUM-10, t1 e4bfddb1); Shift + R on the thread's card ---- */
   const LIST = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
-  const threadCard = '[data-test=topic-browse-thread] article.msg'
+  const threadCard = '[data-test=topic-section] article.msg'
   await p.goto(`${srv.base}/t/${LIST}`, { waitUntil: 'domcontentloaded' })
   ok('the topic thread has a card, so the shortcut listener is up', await until(p, visible, threadCard, 8000))
   ok('the topic page has no topic-list column', !(await p.$('[data-test=topic-browse-list]')))

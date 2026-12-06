@@ -18,7 +18,8 @@ import { applyViewport, CHROME_LAUNCH_ARGS } from './lib/viewport.mjs'
 
 const NAV_TIMEOUT = Number(process.env.NAV_TIMEOUT ?? 60000)
 /* a reply of HUM-1: a plain message (is_parent 0), so its delete is the message confirm */
-const OWNER_TOPIC = '11111111-1111-4111-8111-111111111111'
+/* SPL-7357: the #lobby topic aaaa... (its opening card is 1111..., mock-data.mjs); /t/<id> now opens an id in its place, and 1111... is that card's msg_id, not a topic */
+const OWNER_TOPIC = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
 const REPLY = '13131313-1313-4313-8313-131313131313'
 const ORIGINAL = 'a reply line, about to be emptied'
 const REPLY_ROW = {

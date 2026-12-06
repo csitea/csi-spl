@@ -307,9 +307,20 @@ async function fromFlow(p, base, phone) {
   }
 }
 
-/* the post read in the Topics view (its topic page) */
+/* the post read in the Topics view (its topic page). SPL-7357: /t/<task> lands
+   in the channel's split view, so wait for that landing and for the pane's
+   card to stop moving, as fromFlow does */
 async function fromTopics(p, base) {
   await goto(p, `${base}/t/${CARRIER_TASK}`)
+  await p.waitForFunction((t) => location.pathname.startsWith('/channel/') && location.search.includes(t), { timeout: 15000 }, CARRIER_TASK)
+  await p.waitForFunction((id) => {
+    const card = document.querySelector(`aside[data-pane=topic] article.msg[data-msg-id="${id}"]`)
+    const r = card && card.getBoundingClientRect()
+    const at = r && r.width > 0 ? `${r.left},${r.top},${r.width},${r.height}` : ''
+    const still = at && at === window.__lovAt && performance.now() - window.__lovSince > 500
+    if (at !== window.__lovAt) { window.__lovAt = at; window.__lovSince = performance.now() }
+    return still
+  }, { timeout: 15000, polling: 100 }, CARRIER)
 }
 
 const srv = await startServer()

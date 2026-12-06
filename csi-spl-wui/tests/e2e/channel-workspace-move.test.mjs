@@ -169,7 +169,7 @@ try {
   await throughConfirm(phone, '390')
   ok('390: a 404 status says it cannot be read here', await shown(phone, '[data-testid=channel-move-status-gone]'))
   const href = await phone.evaluate(() => document.querySelector('[data-testid=channel-move-topic]')?.getAttribute('href') || '')
-  ok("390: and links the GO's topic", href.endsWith(`/t/${TOPIC}`), { href })
+  ok("390: and links the GO's topic", href.endsWith(`/m/${TOPIC}`) /* SPL-7357: opens the split view via /m/, not the old /t/ page */, { href })
   const full = await phone.evaluate(() => {
     const d = document.querySelector('[data-testid=ui-dialog]')?.getBoundingClientRect()
     return d ? { w: Math.round(d.width), vw: innerWidth } : null

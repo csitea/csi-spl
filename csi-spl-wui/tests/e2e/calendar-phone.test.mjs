@@ -140,7 +140,7 @@ try {
         short: [...(s?.querySelectorAll('[data-test=hours-day-row]') || [])].filter((r) => r.getBoundingClientRect().height < 44).length,
       }
     })
-    ok(`sheet ${w}: the discussion first as a link, then meeting and other; total 3:05; no Save`, sheet.type === 'working_hours' && sheet.rows.join() === 'topic,meeting,other' && sheet.link.endsWith('/t/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb') && sheet.total === '3:05' && !sheet.save, sheet)
+    ok(`sheet ${w}: the discussion first as a link, then meeting and other; total 3:05; no Save`, sheet.type === 'working_hours' && sheet.rows.join() === 'topic,meeting,other' && sheet.link.endsWith('/m/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb') /* SPL-7357: split view via /m/ */ && sheet.total === '3:05' && !sheet.save, sheet)
     ok(`phone ${w}: every row in the sheet is >= 44 px tall`, sheet.short === 0, sheet.short)
     ok(`phone ${w}: no sideways scroll with the sheet open`, await sideways(p))
     await shot(p, `${run.vp.width}-${run.theme}-L${run.level}-sheet`)

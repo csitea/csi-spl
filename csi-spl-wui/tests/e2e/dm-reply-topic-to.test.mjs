@@ -188,8 +188,10 @@ try {
      as sent. Today's composer never sends that shape from /t/<task> (n=4
      paths probed 2026-10-09: the thread's X, the flow, channels and phone
      lists all reply into a topic), so the page's own channel store sends
-     it; the "Not sent" line for this token is case 2's */
-  await openTopic(p, server.base, DM_TASK)
+     it; the "Not sent" line for this token is case 2's. SPL-7357: /t/<DM task>
+     now lands in its DM view, whose store holds the peer, so FR-2 runs on the
+     one /t/ page still drawn there: the topic with no channel and no other end */
+  await openTopic(p, server.base, NOBODY_TASK)
   const fr2 = await p.evaluate(async () => {
     const pinia = document.querySelector('#__nuxt').__vue_app__.config.globalProperties.$pinia
     const channel = pinia._s.get('channel')

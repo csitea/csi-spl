@@ -148,7 +148,7 @@ try {
   })
   /* the Topics view (a topic row on / and on the /t list) is gone: t1 e4bfddb1 */
   await p.goto(`${srv.base}/t/${TOPIC}`, { waitUntil: 'networkidle2' })
-  const thread = `.topic-browse__thread article.msg[data-msg-id="${CARD}"]`
+  const thread = `[data-test=topic-section] article.msg[data-msg-id="${CARD}"]`
   ok('topic thread: the card is shown', await until(p, (sel) => Boolean(document.querySelector(sel)), thread, 15000))
   await prove(p, 'topic thread', () => p.evaluate((sel) => {
     const el = document.querySelector(sel)

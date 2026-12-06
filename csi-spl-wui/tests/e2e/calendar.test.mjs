@@ -344,7 +344,7 @@ try {
       }
     })
     ok('T011: the dialog is the Working hours entry of that day', day.type === 'working_hours' && day.day === mon && day.label === 'Working hours', day)
-    ok('T011 (R10): the day\'s discussion first, as a link to its topic', day.rows[0] === 'topic' && day.link.endsWith('/t/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'), day)
+    ok('T011 (R10): the day\'s discussion first, as a link to its topic', day.rows[0] === 'topic' && day.link.endsWith('/m/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb') /* SPL-7357: split view via /m/ */, day)
     ok('T011: the day\'s rows and total (meeting, other), no event Save', day.rows.length === 3 && day.rows.includes('meeting') && day.total === '3:05' && !day.save, day)
     await shot(p, `hours-dialog-${theme}`)
     await p.click('[data-test=calendar-hours-close]')

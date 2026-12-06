@@ -85,9 +85,10 @@ async function clickThrough(p, tag, touch, topic) {
   await p.evaluate(() => { window.__sameDocument = true })
   if (touch) await link.tap()
   else await link.click()
-  const landed = await p.waitForFunction((want) => location.pathname === want, { timeout: 15000 }, `/t/${topic.id}`).then(() => true, () => false)
-  check(`${tag}: the click lands on /t/${topic.id.slice(0, 8)}`, landed, await p.evaluate(() => location.pathname))
-  const shown = await p.waitForFunction((body) => [...document.querySelectorAll('[data-test=topic-browse-thread] article.msg')].some((a) => a.textContent.includes(body)), { timeout: 15000 }, topic.body).then(() => true, () => false)
+  /* SPL-7357: /t/<id> is no longer a page; it forwards to the topic's channel split view */
+  const landed = await p.waitForFunction((want) => location.pathname.startsWith('/channel/') && new URLSearchParams(location.search).get('topic') === want, { timeout: 15000 }, topic.id).then(() => true, () => false)
+  check(`${tag}: the click lands on ${topic.id.slice(0, 8)} in its channel's split view`, landed, await p.evaluate(() => location.pathname + location.search))
+  const shown = await p.waitForFunction((body) => [...document.querySelectorAll('[data-test=topic-section] article.msg')].some((a) => a.textContent.includes(body)), { timeout: 15000 }, topic.body).then(() => true, () => false)
   check(`${tag}: the thread shows that topic's opening message`, shown, topic.body)
   check(`${tag}: no page reload`, await p.evaluate(() => window.__sameDocument === true))
 }

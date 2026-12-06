@@ -236,6 +236,19 @@ test('openMessage: a row that names no place opens its topic page at the message
   assert.deepEqual(router.log, [['push', { path: '/bg/t/' + TASK, hash: '#' + MSG }]])
 })
 
+/* SPL-7357: the /t/ page redirects old links through openMessage; a topic
+   with no place must not push /t/ again (a loop), it answers no_place.
+   CONTROL: without the topicPage guard the router logs a push to /t/. */
+test('openMessage: topicPage false, a row that names no place answers no_place and navigates nowhere', async () => {
+  const router = fakeRouter()
+  const out = await openMessage({ msg_id: MSG, task_id: TASK, channel: null, from: 'HUM-1' }, {
+    self: 'HUM-1', api: fakeApi({}), router, localePath: (p) => p, topicPage: false,
+    openSection: async () => false, mark: () => { throw new Error('must not mark') },
+  })
+  assert.deepEqual(out, { ok: false, reason: 'no_place', msgId: MSG })
+  assert.deepEqual(router.log, [])
+})
+
 test('openMessage failures navigate nowhere and say why', async () => {
   const router = fakeRouter()
   const deps = { self: '', router, localePath: (p) => p, openSection: async () => { throw new Error('must not open') }, mark: () => { throw new Error('must not mark') } }

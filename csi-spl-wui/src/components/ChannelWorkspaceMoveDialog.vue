@@ -106,6 +106,7 @@
 </template>
 
 <script setup lang="ts">
+import { topicPlaceHref } from '~/utils/topic-place-href.mjs'
 import { useSpoolApi, tenantHostUrl } from '~/composables/useSpoolApi'
 import { blockedLines, countRows, moveBody, openMoveId, screenAfterPlan, statusView, stopKind } from '~/utils/channel-workspace-move.mjs'
 
@@ -267,7 +268,8 @@ async function showStatus(moveId: string, topic: string) {
 
 /* the GO's topic is in the operator workspace, the apex tenant (t1) */
 async function topicLink(topic: string) {
-  const path = `/t/${encodeURIComponent(topic)}`
+  /* SPL-7357: the apex host opens it in its channel's split view */
+  const path = topicPlaceHref(topic)
   const apex = String(useRuntimeConfig().public.tenant || '')
   topicHref.value = (apex ? await tenantHostUrl(apex, path) : '') || path
 }

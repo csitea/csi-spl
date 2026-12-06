@@ -168,10 +168,10 @@ Clicking a topic id or a message id in a message opens the place that holds it, 
 | A reply in a channel | The same place, with that reply at the top of the right-hand list. |
 | A topic in a direct message | That direct message, with the topic card selected the same way. |
 | A reply in a direct message | That direct message, with the reply at the top of the right-hand list. |
-| An archived topic or reply | The topic page. A reply is scrolled to that message. |
-| A direct message with no other person | The topic page. |
+| An archived topic or reply | Its channel or direct message, the same way, with the topic marked archived. A reply is scrolled to that message. |
+| A direct message with no other person | The topic on its own page, `/t/<topic id>`. |
 
-The address is `/channel/<name>?topic=<topic id>` for a channel topic, with `#<message id>` added for a reply. A direct message uses `/dm/<person>?topic=<topic id>` the same way. The topic page is `/t/<topic id>`, with `#<message id>` for an archived reply.
+The address is `/channel/<name>?topic=<topic id>` for a channel topic, with `#<message id>` added for a reply. A direct message uses `/dm/<person>?topic=<topic id>` the same way. An older `/t/<topic id>` link, with `#<message id>` for a reply, opens the same place as above.
 
 ---
 

@@ -180,7 +180,8 @@ try {
 
   await p.click('[data-test=calendar-new]')
   ok('a second New opens the dialog', await visible(p, DIALOG))
-  const topic = '11111111-2222-4333-8444-555555555555'
+  /* the mock's #lobby topic (mock-data.mjs), so the link can be followed */
+  const topic = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
   await typeInto(p, '[data-test=calendar-event-title]', 'T014 links')
   await typeInto(p, '[data-test=calendar-event-discussion]', `/t/${topic}`)
   await typeInto(p, '[data-test=calendar-event-issue-input]', 'spl-12')
@@ -197,8 +198,21 @@ try {
     const iss = document.querySelector('[data-test=calendar-popover-issue]')
     const o = document.querySelector('[data-test=calendar-popover-owner]')?.textContent || ''
     const href = (el) => String(el?.getAttribute('href') || '')
-    return href(d).includes('/t/' + id) && href(iss).includes('issue=spl-12') && o.includes('HUM-2')
+    return href(d).includes('/m/' + id) && !href(d).includes('/t/') && href(iss).includes('issue=spl-12') && o.includes('HUM-2')
   }, topic))
+  /* SPL-7357 (owner HUM-10, t1 9b4d1dd4 msg 5416648d: "this open in calendar view is just an
+     extra step"): the Discussion link lands in the topic's channel split view, never on the
+     full /t/ page. CONTROL: before SPL-7357 it went to /t/<id>, the full page. */
+  await p.evaluate(() => {
+    window.__sawTopicPage = false
+    new MutationObserver(() => { if (document.querySelector('[data-test=topic-browse]') || /\/t\//.test(location.pathname)) window.__sawTopicPage = true })
+      .observe(document.body, { childList: true, subtree: true })
+  })
+  await p.click('[data-test=calendar-popover-discussion-link]')
+  const split = await p.waitForFunction((id) => /^\/channel\/[^/]+$/.test(location.pathname) && new URLSearchParams(location.search).get('topic') === id &&
+    document.querySelector('[data-test=topic-section]'), { timeout: 15000 }, topic).then(() => true).catch(() => false)
+  const where = await p.evaluate(() => ({ path: location.pathname + location.search, saw: window.__sawTopicPage }))
+  ok('the Discussion link opens the topic in its channel split view, no topic page between', split && !where.saw, where)
   await p.close()
 } finally {
   await browser.close()

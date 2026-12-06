@@ -1481,7 +1481,7 @@ declare module '~/utils/msg-jump.mjs' {
 
 declare module '~/utils/open-message.mjs' {
 
-  export type OpenMessageReason = 'not_found' | 'deleted' | 'no_access' | 'archived' | 'error'
+  export type OpenMessageReason = 'not_found' | 'deleted' | 'no_access' | 'archived' | 'error' | 'no_place'
   export type OpenMessageResult = { ok: true, kind: string, msgId: string } | { ok: false, reason: OpenMessageReason, msgId: string }
   export const OPEN_FOCUS_MS: number
   export const OPEN_FOCUS_CLASSES: string[]
@@ -1494,7 +1494,7 @@ declare module '~/utils/open-message.mjs' {
   export function placeOf(topicRow: unknown, info: unknown): Record<string, unknown>
   export function markOpened(msgId: string, opts?: { tries?: number, every?: number, hold?: number, doc?: Document }): void
   export function resolveTopic(taskId: string, api: unknown): Promise<{ row: Record<string, unknown> } | { reason: OpenMessageReason }>
-  export function openMessage(ref: string | Record<string, unknown>, deps: { self: string, api: unknown, router: unknown, localePath: (p: string) => string, replace?: boolean, showPlace?: boolean, topicLevel?: boolean, newestLast?: boolean, openSection?: (msg: Record<string, unknown>, deps: { self: string, api: unknown, router: unknown, localePath: (p: string) => string }) => Promise<boolean> }): Promise<OpenMessageResult>
+  export function openMessage(ref: string | Record<string, unknown>, deps: { self: string, api: unknown, router: unknown, localePath: (p: string) => string, replace?: boolean, showPlace?: boolean, topicLevel?: boolean, newestLast?: boolean, topicPage?: boolean, openSection?: (msg: Record<string, unknown>, deps: { self: string, api: unknown, router: unknown, localePath: (p: string) => string }) => Promise<boolean> }): Promise<OpenMessageResult>
 }
 
 declare module '~/utils/slash-focus.mjs' {

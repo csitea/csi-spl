@@ -79,7 +79,7 @@ ok('state: final and returned come from the period', hoursLineState({ open: 3, p
 
 // rows: the day's discussions as links (R10), the rest plain
 const tp = hoursTarget(`t:${HOURS_MOCK_TOPIC}`, { [`t:${HOURS_MOCK_TOPIC}`]: 'Review the scaffold' })
-ok('a topic is a link to the topic', tp.kind === 'topic' && tp.href === `/t/${HOURS_MOCK_TOPIC}` && tp.label === 'Review the scaffold', JSON.stringify(tp))
+ok('a topic is a link to the topic', tp.kind === 'topic' && tp.href === `/m/${HOURS_MOCK_TOPIC}` /* SPL-7357: the split view via /m/, not /t/ */ && tp.label === 'Review the scaffold', JSON.stringify(tp))
 ok('an unknown topic shows its short id', hoursTarget('t:abcdef0123').label === 'abcdef01')
 ok('a channel is #name, no link', hoursTarget('ch:lobby').label === '#lobby' && hoursTarget('ch:lobby').href === '')
 ok('a meeting and "other"', hoursTarget('cal:e1').kind === 'meeting' && hoursTarget('ws').kind === 'other' && hoursTarget('').kind === 'other')

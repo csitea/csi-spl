@@ -48,8 +48,10 @@ export function useOpenMessage() {
    * returns to where the link was; implied by keepList. topicLevel and
    * newestLast: the card menu's own flags for openParentSection, so a Flow
    * line's Open in channels view lands as the card's does (SPL-6781).
+   * topicPage false (SPL-7357, the /t/ redirect): a topic with no channel
+   * and no DM answers no_place instead of pushing /t/<task_id>.
    */
-  async function openMessage(ref: MessageRef, opts: { keepList?: boolean, notify?: boolean, replace?: boolean, showPlace?: boolean, inPlace?: boolean, topicLevel?: boolean, newestLast?: boolean } = {}): Promise<OpenMessageResult> {
+  async function openMessage(ref: MessageRef, opts: { keepList?: boolean, notify?: boolean, replace?: boolean, showPlace?: boolean, inPlace?: boolean, topicLevel?: boolean, newestLast?: boolean, topicPage?: boolean } = {}): Promise<OpenMessageResult> {
     const m = await import('~/utils/open-message.mjs')
     const self = String(access.me?.humanId || live.identity.value || roster.me?.id || '')
     const release = opts.keepList === false ? () => {} : sidePane.holdList()
@@ -57,7 +59,7 @@ export function useOpenMessage() {
     if (opts.keepList !== false || opts.inPlace) stack.landInPlace()
     let out: OpenMessageResult
     try {
-      out = await m.openMessage(ref, { self, api, router, localePath, replace: opts.replace, showPlace: opts.showPlace, topicLevel: opts.topicLevel, newestLast: opts.newestLast })
+      out = await m.openMessage(ref, { self, api, router, localePath, replace: opts.replace, showPlace: opts.showPlace, topicLevel: opts.topicLevel, newestLast: opts.newestLast, topicPage: opts.topicPage })
     } finally {
       await nextTick()
       release()

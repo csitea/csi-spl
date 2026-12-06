@@ -44,6 +44,8 @@
         <span class="clip-slot"><LazyCardClipControl pane="thread" /></span>
       </div>
     </header>
+    <!-- SPL-7357 (owner HUM-10, t1 9b4d1dd4): the topic's issues as chips, above the head as on the old /t/ page (order: -1); lazy, so the initial chunk does not grow -->
+    <LazyTopicIssueChips :task-id="String(topic.parentTaskId || '')" />
     <!-- Topic c6994436: newest last puts the new-topic cards under the feed,
          at the newest end of the pane. -->
     <BornTopics v-if="!newestLast" />

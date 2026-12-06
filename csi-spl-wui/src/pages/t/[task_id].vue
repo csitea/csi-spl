@@ -1,5 +1,10 @@
-<!-- /t/<task_id>: one topic on its own page, the thread alone. Every copied
-     link and a topic with no channel and no DM open here (open-message.mjs).
+<!-- /t/<task_id>: the landing of old topic links (bookmarks, permalinks,
+     posts, release notes). SPL-7357 (owner HUM-10, t1 9b4d1dd4, msg 49f84867:
+     "we need to remove this view"): it is no longer a destination. It opens
+     the topic in its channel's split view (a DM topic in its DM), replacing
+     itself, as /m/<task_id> does (utils/open-message.mjs). It shows the thread
+     itself only for a topic with no channel and no DM, or one whose read the
+     hub refused (the view-token door, a moved channel): the old page below.
      Owner HUM-10 (t1 e4bfddb1, msg a78e06c8: "Remove the whole topics
      view"): the Topics list that sat beside the thread is gone; the shell's
      left panel (Channels) is beside it instead. -->
@@ -12,11 +17,10 @@
     <div class="topic-browse__thread" data-test="topic-browse-thread">
       <!-- t1 e4bfddb1: the door prompt came from the removed Topics list's
            load; a member whose session does not open the door gets it here -->
-      <ViewTokenForm v-if="door" :detail="door.detail" @saved="onDoor" />
+      <p v-if="redirecting" class="muted topic-browse__opening" data-test="topic-redirecting" aria-live="polite">{{ t('open_message.opening') }}</p>
+      <ViewTokenForm v-else-if="door" :detail="door.detail" @saved="onDoor" />
       <template v-else><TopicPane /></template>
-      <!-- spec 153 B5b: the issues linked to this topic, drawn above the thread (its own order: -1);
-           lazy (initial chunk) and never behind its own v-if (insertBefore) -->
-      <LazyTopicIssueChips :task-id="taskId" />
+      <!-- spec 153 B5b: the topic's issue chips are TopicPane's own since SPL-7357 (the split view shows them) -->
     </div>
   </div>
 </template>
@@ -30,6 +34,7 @@ import { useSpoolApi } from '~/composables/useSpoolApi'
 import { useMobileStack } from '~/composables/useMobileStack'
 import { useSidePane } from '~/composables/useSidePane'
 import { useMessageEdit } from '~/composables/useMessageEdit'
+import { useOpenMessage } from '~/composables/useOpenMessage'
 import { isParentFlag, omniboxReplyTaskId, startsNewTopic, topicPageOpen } from '~/utils/omnibox-topic.mjs'
 import { openingCardId } from '~/utils/topic-archive.mjs'
 import { dmPeerOf } from '~/utils/channel-feed.mjs'
@@ -53,6 +58,10 @@ const shortId = computed(() => taskId.value.slice(0, 8))
 const sending = ref(false)
 /** view-v1 section 2: the hub's 401 view_door for this topic, or null */
 const door = ref<{ detail: string } | null>(null)
+/** SPL-7357: true while the page looks for the topic's channel or DM to open it there */
+const redirecting = ref(true)
+const { openMessage } = useOpenMessage()
+const MSG_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 /* a phone: the thread is the right panel (level 3); Back leaves the page */
 stack.rightPanel(() => stack.isMobile.value && topic.open, () => topic.close())
@@ -199,9 +208,29 @@ useOmniboxTarget({
   busy: () => sending.value,
 })
 
+/* SPL-7357: open the topic (or the message the link's #<msg_id> names) in
+   its channel's or DM's split view, replacing this page. true when it left. */
+async function landInPlace(id: string): Promise<boolean> {
+  let hash = String(route.hash || '').replace(/^#/, '')
+  try { hash = decodeURIComponent(hash).toLowerCase() } catch { hash = '' }
+  /* reached from inside the app, one Back returns to where the link was */
+  const inPlace = Boolean(window.history.state && window.history.state.back)
+  try {
+    const out = await openMessage(MSG_ID.test(hash) ? hash : id, { keepList: false, notify: false, replace: true, showPlace: true, inPlace, topicPage: false })
+    return out.ok
+  } catch {
+    return false
+  }
+}
+
 if (import.meta.client) {
   watch(taskId, async (id) => {
-    if (id) await showTopic(id)
+    if (!id) return
+    redirecting.value = true
+    if (await landInPlace(id)) return
+    if (taskId.value !== id) return
+    redirecting.value = false
+    await showTopic(id)
   }, { immediate: true })
 }
 

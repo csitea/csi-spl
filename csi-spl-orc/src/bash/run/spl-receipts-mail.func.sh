@@ -271,7 +271,7 @@ for line in open(tail, encoding="utf-8"):
 text = re.sub(r"[\x00-\x08\x0b-\x1f\x7f]", "", body).strip()
 first = " ".join(text.splitlines()[0].replace("*", "").split()) if text else ""
 print("Receipt: " + (first[:120] or name))
-print()
+print("")
 if text:
     print(text)
     print()

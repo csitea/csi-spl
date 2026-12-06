@@ -54,6 +54,13 @@
 # @description stayed 13G over its 8G cap and /mnt/data reached 93%; a hand
 # @description run at 61 freed 2.41 GB. A CRIT line names the level, and the
 # @description busy cap PLAN line the cut-off (idle_min) and the use %.
+# @description The busy size cap's cut-off follows the running jobs: 60 min +
+# @description the oldest running go job's age + GO_CACHE_BUSY_MARGIN_MIN, from
+# @description 61 up to GO_CACHE_BUSY_MIN_AGE_MIN (no readable age: the latter).
+# @description Safe: a job used an entry no earlier than its start, and markUsed
+# @description keeps a used entry's mtime within the hour. Why: sat 2026-12-06,
+# @description some go job always ran and 15.4 GB came in 75 min; the 180 cut
+# @description let the cap take 591 MB of 15.9 GB excess (24G against 8G).
 # @description GO_CACHE_GATE=1 (the cron) decides PER CACHE: a cache is
 # @description pruned on the hourly minute (GO_CACHE_HOURLY_MINUTE, default 0)
 # @description or when the filesystem that holds THAT cache is at or over
@@ -74,6 +81,8 @@
 # @param GO_CACHE_MAX_AGE_MIN (optional) - age in minutes, default 1440
 # @param GO_CACHE_BUSY_MIN_AGE_MIN (optional) - minutes, default 180, over
 # @param   60: while its user runs go, only entries older than this go
+# @param GO_CACHE_BUSY_MARGIN_MIN (optional) - minutes, default 10, added to
+# @param   60 + the oldest running go job's age for the busy size cap
 # @param GO_CACHE_CAP_GB (optional) - whole gigabytes (1024^3), default 8;
 # @param   0 disables the size cap. The sweep's other marks are env defaults,
 # @param   not cnf, so the default lives here.
@@ -268,6 +277,7 @@ go_cache_check_inputs() {
     do_log "FATAL GO_CACHE_BUSY_MIN_AGE_MIN must be whole minutes over 60 (Go refreshes a used entry's mtime only once it is an hour old), got: '${GO_CACHE_BUSY_MIN_AGE_MIN}'"
     return 1
   fi
+  [[ "${GO_CACHE_BUSY_MARGIN_MIN:-10}" =~ ^[0-9]+$ ]] || { do_log "FATAL GO_CACHE_BUSY_MARGIN_MIN must be whole minutes, got: '${GO_CACHE_BUSY_MARGIN_MIN}'"; return 1; }
   [[ "$capgb" =~ ^[0-9]+$ ]] || { do_log "FATAL GO_CACHE_CAP_GB must be a whole number of gigabytes, got: '$capgb'"; return 1; }
   [[ "$thr" =~ ^[0-9]+$ ]] && (( thr <= 100 )) || { do_log "FATAL GO_CACHE_PRUNE_AT_PCT must be 0..100, got: '$thr'"; return 1; }
   [[ "$hour" =~ ^[0-9]+$ ]] && (( 10#$hour <= 59 )) || { do_log "FATAL GO_CACHE_HOURLY_MINUTE must be 0..59, got: '$hour'"; return 1; }
@@ -327,7 +337,31 @@ go_cache_go_busy() {
 # runs a Go build right now, so only idle entries may be deleted.
 go_cache_keep_busy() {
   go_cache_go_busy "$1" || return 1
-  do_log "KEEP busy user=$1 path=$2: a go build, test, vet or lint of that user is running; only entries untouched for over ${GO_CACHE_BUSY_MIN_AGE_MIN:-180} min are deleted"
+  do_log "KEEP busy user=$1 path=$2: a go build, test, vet or lint of that user is running; only idle entries are deleted (the age step: untouched for over ${GO_CACHE_BUSY_MIN_AGE_MIN:-180} min; the size cap: its PLAN idle_min=)"
+}
+
+# go_cache_busy_cut <user>: "<cut-min> <oldest-s>", the busy size cap's idle
+# cut-off. An entry a running go job used has an mtime at most 60 min older
+# than that use (markUsed), and the use is after the job started, so it is
+# at most 60 + (the job's age) minutes old now. The cut is 60 + the oldest
+# running go job's age (whole minutes, up) + GO_CACHE_BUSY_MARGIN_MIN, no
+# lower than GO_CACHE_BUSY_FLOOR_MIN, no higher than GO_CACHE_BUSY_MIN_AGE_MIN.
+# No readable age (oldest-s "?"): GO_CACHE_BUSY_MIN_AGE_MIN.
+go_cache_busy_cut() {
+  local u="$1" et prog _ old=-1 min cut
+  min=$(( 10#${GO_CACHE_BUSY_MIN_AGE_MIN:-180} ))
+  while read -r et prog _; do
+    [[ "$et" =~ ^[0-9]+$ && "${prog##*/}" =~ ^(go|compile|link|asm|cgo|vet|golangci-lint|gosec|staticcheck|govulncheck)$ ]] || continue
+    (( 10#$et > old )) && old=$(( 10#$et ))
+  done < <(ps -u "$u" -o etimes=,args= 2>/dev/null || true)
+  if (( old < 0 )); then
+    printf '%s ?\n' "$min"
+    return 0
+  fi
+  cut=$(( 60 + (old + 59) / 60 + 10#${GO_CACHE_BUSY_MARGIN_MIN:-10} ))
+  (( cut < GO_CACHE_BUSY_FLOOR_MIN )) && cut=$GO_CACHE_BUSY_FLOOR_MIN
+  (( cut > min )) && cut=$min
+  printf '%s %s\n' "$cut" "$old"
 }
 
 # go_cache_idle_list <user> <dir> <min>: "<epoch>\t<bytes>\t<path>" per file
@@ -384,14 +418,16 @@ go_cache_rm_idle() {
 # line). Adds to removed_files / removed_bytes. 1 when a list or a delete fails.
 go_cache_prune_busy() {
   local u="$1" d="$2" age="$3" dry="$4" pct="$5" min gb cap total list cutage agel capl="" excess an ab cn=0 cs=0
-  local crit cmin
+  local crit cmin oldest
   min=$(( 10#${GO_CACHE_BUSY_MIN_AGE_MIN:-180} ))
-  cmin=$min
+  read -r cmin oldest <<<"$(go_cache_busy_cut "$u")"
+  [[ "$cmin" =~ ^[0-9]+$ ]] || cmin=$min
   crit="$(spl_box_disk_marks | cut -d' ' -f2)"
   (( age > min )) || age=$min
   gb="${GO_CACHE_CAP_GB:-8}"
   cap=$(( gb * 1024 * 1024 * 1024 ))
-  list="$(go_cache_idle_list "$u" "$d" "$min")" || { do_log "FATAL cannot list idle cache entries in $d; nothing deleted there"; return 1; }
+  (( cmin < min )) && do_log "INFO user=$u oldest running go job ${oldest}s: the size cap takes entries idle over $cmin min (60 + its age + ${GO_CACHE_BUSY_MARGIN_MIN:-10} margin), not $min"
+  list="$(go_cache_idle_list "$u" "$d" "$cmin")" || { do_log "FATAL cannot list idle cache entries in $d; nothing deleted there"; return 1; }
   cutage=$(( $(date +%s) - age * 60 ))
   agel="$(awk -F '\t' -v c="$cutage" 'NF >= 3 && $1 < c' <<<"$list")"
   read -r an ab <<<"$(awk -F '\t' 'NF >= 3 { n++; b += $2 } END { printf "%d %d\n", n + 0, b + 0 }' <<<"$agel")"
@@ -401,9 +437,9 @@ go_cache_prune_busy() {
     [[ "$total" =~ ^[0-9]+$ ]] || return 1
     excess=$(( total - ab - cap ))
     if (( excess > 0 )); then
-      if (( pct >= crit && GO_CACHE_BUSY_FLOOR_MIN < min )); then
+      if (( pct >= crit && GO_CACHE_BUSY_FLOOR_MIN < cmin )); then
+        do_log "CRIT user=$u path=$d fs_used_pct=$pct crit_pct=$crit: over the ${gb}G cap on a critical disk, the size cap takes entries idle over $GO_CACHE_BUSY_FLOOR_MIN min (not $cmin)"
         cmin=$GO_CACHE_BUSY_FLOOR_MIN
-        do_log "CRIT user=$u path=$d fs_used_pct=$pct crit_pct=$crit: over the ${gb}G cap on a critical disk, the size cap takes entries idle over $cmin min (not $min)"
         list="$(go_cache_idle_list "$u" "$d" "$cmin")" || { do_log "FATAL cannot list idle cache entries in $d; nothing deleted there"; return 1; }
       fi
       capl="$(awk -F '\t' -v c="$cutage" -v excess="$excess" 'NF >= 3 && $1 >= c && s < excess { s += $2; print }' <<<"$list")"

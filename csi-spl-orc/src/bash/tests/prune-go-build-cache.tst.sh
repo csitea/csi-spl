@@ -35,6 +35,11 @@
 #  10. busy, over the cap AND its filesystem at or over the headroom guard's
 #      crit mark: the size cap takes entries idle over 61 min (not 180);
 #      CONTROL: the same cache on a roomy disk keeps the 180-min cut-off.
+#  13. busy, over the cap, a roomy disk, the oldest running go job 382 s old:
+#      the size cap's cut-off is 60 + 7 + 10 = 77 min, so entries idle 90-120
+#      min go oldest-first to <= 1 GiB and one idle 30 min stays (gopls, 99999
+#      s, is not a go job). CONTROL: no readable job age, or a job older than
+#      the busy margin allows, keeps the 180-min cut-off and deletes nothing.
 #   The gate (hourly minute, or filesystem at/over the percent) and the cron
 #   line are covered with the same fixtures. No real cache, crontab or sudo:
 #   df, sudo and getent are stubs, and SPOOL_TEST=1 refuses live discovery.
@@ -58,6 +63,7 @@ if [ -n "${GO_PS_COUNT:-}" ]; then
   n=$(( $(cat "$GO_PS_COUNT" 2>/dev/null || echo 0) + 1 ))
   echo "$n" >"$GO_PS_COUNT"
 fi
+case "$*" in *etimes=*) [ -n "${GO_PS_ETIMES_FILE:-}" ] && cat "$GO_PS_ETIMES_FILE"; exit 0 ;; esac
 [ "$n" -ge "${GO_PS_BUSY_FROM:-0}" ] && [ -n "${GO_PS_ARGS_FILE:-}" ] && cat "$GO_PS_ARGS_FILE"
 exit 0
 STUB
@@ -695,6 +701,55 @@ out="$(run_prune "$S10" 1 "PATH=$T/stub:$PATH FAKE_FULL=$T/full GO_CACHE_MAX_AGE
 [[ $rc -eq 0 && -f "$S10/00/p" && -f "$S10/00/q" && "$out" == *'files=3 bytes=1200000000 cap_gb=1 dry_run=1 busy=1 idle_min=61'* ]] &&
   pass "10. DRY_RUN on a critical disk plans the 61-min cut and deletes nothing" ||
   fail "10. crit dry (rc=$rc): $out"
+
+# 13. busy on a roomy disk: the cap's cut-off follows the oldest go job ------
+# sat 2026-12-06: 15.4 GB written in the 75 min after a reboot while some go
+# job always ran; with the fixed 180-min cut-off the cap took 591 MB of 15.9
+# GB excess and the cache sat at 24 GB against 8. Sparse 400000000-byte files
+# idle o 120, p 100, q 90, s 30 min, t fresh: 2000000031 bytes, 926258207
+# over 1 GiB. The oldest go job is 382 s old (7 min up): cut 60 + 7 + 10 = 77.
+mk_cut() {
+  local d="$1"
+  rm -rf "$d"; mkdir -p "$d/00" "$d/ff"
+  printf 'cached build artifacts\n' >"$d/README"
+  truncate -s 400000000 "$d/00/o" "$d/00/p" "$d/ff/q" "$d/ff/s" "$d/ff/t"
+  touch -d '120 minutes ago' "$d/00/o"
+  touch -d '100 minutes ago' "$d/00/p"
+  touch -d '90 minutes ago' "$d/ff/q"
+  touch -d '30 minutes ago' "$d/ff/s"
+  touch -d '1 minute ago' "$d/ff/t"
+}
+printf '%s\n' "  382 /usr/local/go/bin/go test -race ./..." "99999 /opt/go/bin/gopls serve" \
+  "   26 /usr/local/go1.26.10/pkg/tool/linux_amd64/compile -o x" "  500 vim go.mod" >"$T/ps-et-6min"
+printf '%s\n' " 9000 /usr/local/go/bin/go run ./cmd/hub" >"$T/ps-et-150min"
+S13="$T/roomy/busy-cut"
+mk_cut "$S13"
+out="$(run_prune "$S13" 0 "PATH=$T/stub:$PATH FAKE_FULL=$T/full GO_CACHE_MAX_AGE_MIN=420 GO_CACHE_CAP_GB=1 GO_PS_ARGS_FILE=$T/ps-go-test GO_PS_ETIMES_FILE=$T/ps-et-6min")"; rc=$?
+sz="$(du -sb "$S13" | awk 'NR==1 { print $1 }')"
+if [[ $rc -eq 0 && ! -e "$S13/00/o" && ! -e "$S13/00/p" && ! -e "$S13/ff/q" && -f "$S13/ff/s" && -f "$S13/ff/t" ]] && (( sz <= CAPB )) \
+  && [[ "$out" == *'KEEP busy'* && "$out" == *'oldest running go job 382s'*'idle over 77 min'* \
+  && "$out" == *'files=3 bytes=1200000000 cap_gb=1 dry_run=0 busy=1 idle_min=77 fs_used_pct=23'* && "$out" != *'stays over'* ]]; then
+  pass "13. busy on a 23% disk, oldest go job 382 s: the cap takes entries idle over 77 min to <= 1 GiB; one idle 30 min stays"
+else
+  fail "13. busy cut-off from the oldest go job (rc=$rc du=$sz): $out"
+fi
+
+mk_cut "$S13"
+out="$(run_prune "$S13" 0 "PATH=$T/stub:$PATH FAKE_FULL=$T/full GO_CACHE_MAX_AGE_MIN=420 GO_CACHE_CAP_GB=1 GO_PS_ARGS_FILE=$T/ps-go-test")"; rc=$?
+[[ $rc -eq 0 && -f "$S13/00/o" && -f "$S13/ff/q" && "$out" == *'idle_min=180 fs_used_pct=23'* && "$out" == *'stays over the 1G cap while busy'* ]] &&
+  pass "13. CONTROL: no readable go job age keeps the 180-min cut-off and deletes nothing" ||
+  fail "13. no job age control (rc=$rc): $out"
+
+mk_cut "$S13"
+out="$(run_prune "$S13" 0 "PATH=$T/stub:$PATH FAKE_FULL=$T/full GO_CACHE_MAX_AGE_MIN=420 GO_CACHE_CAP_GB=1 GO_PS_ARGS_FILE=$T/ps-go-test GO_PS_ETIMES_FILE=$T/ps-et-150min")"; rc=$?
+[[ $rc -eq 0 && -f "$S13/00/o" && "$out" == *'idle_min=180 fs_used_pct=23'* && "$out" != *'oldest running go job'* ]] &&
+  pass "13. CONTROL: a go job running 150 min caps the cut-off at GO_CACHE_BUSY_MIN_AGE_MIN (180), nothing deleted" ||
+  fail "13. long job control (rc=$rc): $out"
+
+out="$(run_prune "$S13" 0 "GO_CACHE_BUSY_MARGIN_MIN=x")"; rc=$?
+[[ $rc -ne 0 && -f "$S13/00/o" && "$out" == FATAL*GO_CACHE_BUSY_MARGIN_MIN* ]] &&
+  pass "13. a busy margin that is not whole minutes is refused" ||
+  fail "13. margin x (rc=$rc): $out"
 
 # 11. no GO_CACHE_LOCK_FILE: the lock is $SPL_VAR_APP_DIR/go-cache-prune/prune.lock.
 # A stub flock that exits 1 without locking: no real lock is ever held.

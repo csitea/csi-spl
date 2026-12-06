@@ -6,7 +6,8 @@
 // In a real browser on the mock tenant, desktop (1440 px) and phone (390 px):
 //   1 SPL-1 (the mock seed links a live topic and a deleted one) shows both in
 //     the Discussions section, below the comment box (SPL-5710), the live one by its title
-//   2 a click on the live one opens its topic (/t/<id>, the thread on screen)
+//   2 a click on the live one opens its topic in its channel's split view
+//     (/channel/<ch>?topic=<id>, the thread on screen; SPL-7357)
 //   3 a click on the deleted one opens the "no longer exists" note in the panel,
 //     the page stays on SPL-1; Close shuts it
 //   4 (desktop) a new issue starts linked to the workspace's default
@@ -15,9 +16,14 @@
 //   6 (spec 153 C23, SPL-3354) the topic SPL-1 links shows a chip "SPL-1" to
 //     /issues?issue=SPL-1, with its aria-label
 //   7 (C24) a topic no issue links shows no chip and no empty chip row
+//   8 (SPL-7357, owner HUM-10 t1 9b4d1dd4) an old /t/<id> link lands in the
+//     channel's split view (replaced, not a 404, not the full page), and the
+//     chips of 6 sit in that split pane, above the topic's title
 // CONTROL: before SPL-1593 the issue view had no [data-test=issue-discussions]
 // and no "no longer exists" note, so 1-4 fail. Before SPL-3354 the topic page
-// had no [data-test=topic-issue-chip], so 6 fails; with the chips but without
+// had no [data-test=topic-issue-chip], so 6 fails. Before SPL-7357 /t/<id>
+// was the full page with the chips outside the split pane, so 2 and 8 fail;
+// with the chips but without
 // the `discussion` filter (origin/master's issues.mjs) every topic lists every
 // issue, so 7 fails.
 //
@@ -113,8 +119,9 @@ try {
       rows[1][1] === 'gone' && await belowComposer(p), rows)
 
     const clicked = await clickRow(p, 'live')
-    const topic = await p.waitForFunction((id) => location.pathname.endsWith(`/t/${id}`) && document.querySelector('[data-test=topic-browse]'),
-      { timeout: 10000 }, LIVE).then(() => true).catch(() => false)
+    const topic = await p.waitForFunction((id) => /\/channel\/[^/]+$/.test(location.pathname) && new URLSearchParams(location.search).get('topic') === id &&
+      document.querySelector('[data-test=topic-section]') && !document.querySelector('[data-test=topic-browse]'),
+    { timeout: 10000 }, LIVE).then(() => true).catch(() => false)
     ok(`2 ${W}: a click on the live discussion opens its topic`, clicked && topic, await p.evaluate(() => location.pathname))
 
     await openSpl1(p, server.base)
@@ -153,9 +160,19 @@ try {
     const spl1 = chips.find((c) => c.key === 'SPL-1')
     ok(`6 ${W}: the topic SPL-1 links shows the chip SPL-1 to /issues?issue=SPL-1, with its aria-label`,
       Boolean(spl1) && /\/issues\?issue=SPL-1$/.test(spl1.href) && /^Linked issue SPL-1: \S+/.test(spl1.aria), chips)
+    const landed = await p.evaluate((sel) => {
+      const row = document.querySelector(sel)
+      const pane = row && row.closest('[data-test=topic-section]')
+      const head = pane && pane.querySelector('[data-test=topic-heading]')
+      const above = Boolean(row && head && row.getBoundingClientRect().bottom <= head.getBoundingClientRect().top + 1)
+      return { path: location.pathname, topic: new URLSearchParams(location.search).get('topic'), inPane: Boolean(pane), above,
+        page: Boolean(document.querySelector('[data-test=topic-browse]')), back: history.length }
+    }, CHIPS)
+    ok(`8 ${W}: /t/<id> lands in the channel's split view, the chips in that pane above the title`,
+      /^\/channel\/[^/]+$/.test(landed.path) && landed.topic === LIVE && landed.inPane && landed.above && !landed.page, landed)
 
     await p.goto(`${server.base}/t/${UNLINKED}`, { waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
-    const shown = await p.waitForFunction(() => document.querySelector('[data-test=topic-browse]'), { timeout: NAV_TIMEOUT }).then(() => true).catch(() => false)
+    const shown = await p.waitForFunction(() => document.querySelector('[data-test=topic-section]'), { timeout: NAV_TIMEOUT }).then(() => true).catch(() => false)
     /* the chips read after mount: give that read its time before counting none */
     await new Promise((r) => setTimeout(r, 1500))
     const none = await p.evaluate((a, b) => ({ row: document.querySelectorAll(a).length, chip: document.querySelectorAll(b).length }), CHIPS, CHIP)

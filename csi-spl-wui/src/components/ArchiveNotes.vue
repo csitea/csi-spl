@@ -93,6 +93,7 @@
 </template>
 
 <script setup lang="ts">
+import { topicPlaceHref } from '~/utils/topic-place-href.mjs'
 import { useNotesStore } from '~/stores/notes'
 import type { NoteSummary } from '~/stores/notes'
 import { notePriority } from '~/utils/note-order.mjs'
@@ -141,7 +142,7 @@ async function unarchive(id: string) {
 }
 
 /* 2.10 (SPL-5255), as on /notes: Delete and Archive act at once, then the Undo snackbar */
-const acts = useNoteActions({ onOpenTopic: (taskId) => { void router.push(localePath('/t/' + taskId)) } })
+const acts = useNoteActions({ onOpenTopic: (taskId) => { void router.push(topicPlaceHref(taskId, {}, localePath)) } })
 const toastView = computed(() => (acts.toast.value ? noteToastView(acts.toast.value) : noteToastView({ kind: 'failed', id: '', seq: 0 })))
 function onDelete(id: string) {
   if (openId.value === id) close()

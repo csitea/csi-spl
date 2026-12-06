@@ -34,8 +34,10 @@ describe('discussionRef reads what a member pastes', () => {
 
 describe('a link opens its topic, a deleted one the "no longer exists" note in place', () => {
   it('live and archived open /t/<id>', () => {
-    assert.equal(discussionPath({ task_id: LIVE, state: 'live' }), `/t/${LIVE}`)
-    assert.equal(discussionPath({ task_id: LIVE, state: 'archived' }), `/t/${LIVE}`)
+    /* SPL-7357: the split view, never the old /t/ page; no channel known: /m/ resolves it */
+    assert.equal(discussionPath({ task_id: LIVE, state: 'live' }), `/m/${LIVE}`)
+    assert.equal(discussionPath({ task_id: LIVE, state: 'archived' }), `/m/${LIVE}`)
+    assert.equal(discussionPath({ task_id: LIVE, state: 'live', channel: 'ops' }), `/channel/ops?topic=${LIVE}`)
   })
   it('no route of its own for a deleted one: a route record ships in the initial JS (ci_initial_gzip_kb)', () => {
     assert.ok(!existsSync(join(WUI, 'src/pages/discussion-gone.vue')))
@@ -116,8 +118,11 @@ describe('topic issue chips (spec 153 B5b)', () => {
     assert.deepEqual(m.list(issueQuery({ discussion: DEFAULT })).issues, [])
     assert.ok(m.list('').issues.length >= 1, 'no filter = every issue')
   })
-  it('the topic page mounts the chips lazily, no :style, and the keys exist', () => {
-    assert.match(src('src/pages/t/[task_id].vue'), /<LazyTopicIssueChips :task-id="taskId" \/>/)
+  /* SPL-7357 (owner HUM-10, t1 9b4d1dd4): the channel split view shows them; the
+     /t/ page only redirects, and a placeless topic there draws TopicPane, so once */
+  it('the split pane (TopicPane) mounts the chips lazily, no :style, and the keys exist', () => {
+    assert.match(src('src/components/TopicPane.vue'), /<LazyTopicIssueChips :task-id="String\(topic\.parentTaskId \|\| ''\)" \/>/)
+    assert.doesNotMatch(src('src/pages/t/[task_id].vue'), /<LazyTopicIssueChips/)
     const chips = src('src/components/TopicIssueChips.vue')
     assert.doesNotMatch(chips, /:style=/)
     assert.match(chips, /filter: \{ discussion: id \}/)
@@ -142,7 +147,7 @@ describe('a link to another workspace (SPL-5126)', () => {
   })
   it('a readable foreign link opens on the host of its own workspace, none with tenant hosts off', () => {
     const d = { task_id: LIVE, workspace: 'originws' }
-    assert.equal(foreignDiscussionHref(d, 'https://app.example.com', 'apexws'), `https://originws.app.example.com/t/${LIVE}`)
+    assert.equal(foreignDiscussionHref(d, 'https://app.example.com', 'apexws'), `https://originws.app.example.com/m/${LIVE}`) /* SPL-7357: /m/ resolves the place there */
     assert.equal(foreignDiscussionHref(d, '', 'apexws'), '')
     assert.equal(foreignDiscussionHref({ task_id: LIVE, workspace: '' }, 'https://app.example.com', 'apexws'), '')
   })

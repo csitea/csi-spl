@@ -66,6 +66,7 @@
 </template>
 
 <script setup lang="ts">
+import { topicPlaceHref } from '~/utils/topic-place-href.mjs'
 import type { CalendarItem } from '~/utils/calendar-mock.mjs'
 import { calAddDays } from '~/utils/calendar-year.mjs'
 import { isoClock, isoDate, isoDateTime } from '~/utils/date-iso.mjs'
@@ -87,7 +88,8 @@ const router = useRouter()
 const issueTo = computed(() => localePath(issuePageHref(props.event?.issue_key || props.event?.id || '')))
 const topicTo = computed(() => {
   const id = calDiscussionRef(props.event?.topic_id)
-  return id ? localePath('/t/' + id) : ''
+  /* SPL-7357 (owner msg 5416648d: "just an extra step"): straight to the topic's split view */
+  return id ? topicPlaceHref(id, {}, localePath) : ''
 })
 const issueLinks = computed(() => {
   const keys = Array.isArray(props.event?.issue_keys) ? props.event.issue_keys : []

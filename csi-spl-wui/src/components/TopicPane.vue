@@ -44,6 +44,8 @@
            the slot holds the row from the first frame so the replies do not jump. -->
       <div v-if="tagRow && te('topic_tags.placeholder')" class="tags-slot" data-test="topic-head-tags"><LazyTopicTagsBar :task-id="String(topic.parentTaskId || '')" :editable="tagsEditable" /></div>
     </header>
+    <!-- SPL-7357 (owner HUM-10, t1 9b4d1dd4): the topic's issues as chips, above the head as on the old /t/ page (order: -1); lazy, so the initial chunk does not grow -->
+    <LazyTopicIssueChips :task-id="String(topic.parentTaskId || '')" />
     <!-- Topic c6994436: newest last puts the new-topic cards under the feed,
          at the newest end of the pane. -->
     <BornTopics v-if="!newestLast" />

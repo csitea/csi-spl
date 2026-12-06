@@ -12,6 +12,7 @@
  */
 import { isoDateTimeIn } from './date-iso-zone.mjs'
 import { hoursNormOf } from './hours-norm.mjs'
+import { topicPlaceHref } from './topic-place-href.mjs'
 
 /** The dialog's entry type (the dialog's own, not a hub event kind). */
 export const HOURS_ENTRY_TYPE = 'working_hours'
@@ -157,7 +158,7 @@ export function hoursTarget(target, names = {}) {
   if (!m) return { kind: 'other', id: '', label: known, href: '' }
   const id = m[2]
   switch (m[1]) {
-    case 't': return { kind: 'topic', id, label: known || id.slice(0, 8), href: `/t/${encodeURIComponent(id)}` }
+    case 't': return { kind: 'topic', id, label: known || id.slice(0, 8), href: topicPlaceHref(id) }
     case 'ch': return { kind: 'channel', id, label: known || `#${id}`, href: '' }
     case 'dm': return { kind: 'dm', id, label: known || id, href: '' }
     default: return { kind: 'meeting', id, label: known, href: '' }

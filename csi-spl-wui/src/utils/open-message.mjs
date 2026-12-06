@@ -236,6 +236,7 @@ export function markOpened(msgId, {
  * @param {string | Record<string, any>} ref a msg_id, or the row (Flow entry, search hit)
  * @param {{ self: string, api: any, router: any, localePath: (p: string) => string, replace?: boolean,
  *           showPlace?: boolean, topicLevel?: boolean, newestLast?: boolean (passed to openSection),
+ *           topicPage?: boolean (false: a row with no channel or DM answers no_place, not /t/),
  *           openSection?: (msg: any, deps: any) => Promise<boolean>, mark?: (id: string) => void }} deps
  * @returns {Promise<{ ok: true, kind: string, msgId: string } | { ok: false, reason: string, msgId: string }>}
  */
@@ -266,6 +267,9 @@ export async function openMessage(ref, deps) {
     /* a DM row naming only the reader: its topic page, at the message */
     const task = String(row.parent_task_id || row.task_id || '')
     if (!task) return { ok: false, reason: 'not_found', msgId }
+    /* SPL-7357: the topic page itself asks (it redirects old /t/ links): no
+       place, so it shows the thread itself rather than push itself again */
+    if (deps.topicPage === false) return { ok: false, reason: 'no_place', msgId }
     await router.push({ path: deps.localePath('/t/' + encodeURIComponent(task)), hash: '#' + msgId })
     kind = 'topic'
   }

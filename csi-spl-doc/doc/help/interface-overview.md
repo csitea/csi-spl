@@ -49,8 +49,10 @@ How the three panes share a wide screen:
 - **Lines stay readable.** A message card is at most about 100 characters
   wide, so on a wide screen a line does not run across the whole pane; the
   card's buttons sit at the end of the card. Code blocks wrap inside it.
-- **A topic's own address.** `/t/<topic>` shows that topic's thread in the
-  wide pane, with the Channels list on the left.
+- **A topic's own address.** `/t/<topic>` opens that topic in its channel,
+  in the right pane beside the channel's messages (a direct-message topic in
+  its direct message). Only a topic with no channel and no other person
+  still shows on its own there.
 
 ---
 
@@ -158,6 +160,7 @@ When you click on a message or its **Replies** button in the Middle Pane, the Ri
 
 - **Width**: The pane opens at 40 % of the space right of the left pane (about 470 px at 1440 px, 660 px at 1920 px), or at the width you last dragged it to in this section. See [§6](#6-draggable-pane-dividers).
 - **Header**: Displays the topic's title (derived from the opening message) and a close button (`✕`). On a wide screen a long title wraps onto up to four lines instead of being cut off; the close button and the card controls stay on the first row. On a phone the title keeps one line.
+- **Linked issues**: Above the title, the issues linked to this topic show as small chips (`SPL-12 wip`). A click opens that issue. A topic no issue links shows no chip row.
 - **Pinned Root Card**: The Level 1 message that started this topic remains pinned at the top for constant context.
 - **Live Thread Replies**: Displays all Level 2 replies in reverse-prepend order, complete with avatars, relative age timestamps (e.g. `sent 2m ago`), syntax-highlighted code, and attachments.
 - **Closing the Pane**: Clicking the close button (`✕`) collapses Pane 3 and expands the Middle Pane to fill the remaining space. On a phone the browser Back (or a right swipe) closes it.

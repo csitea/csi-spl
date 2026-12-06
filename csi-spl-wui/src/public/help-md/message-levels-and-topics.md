@@ -69,7 +69,7 @@ You can open and inspect any topic through multiple intuitive paths:
 
 1. **Click the Replies Button**: Every topic card in the middle feed with replies displays a dedicated counter (e.g. `💬 3 replies`). Clicking it opens the thread in the Right Pane immediately.
 2. **Click the Entire Card**: Clicking anywhere on a topic card in the middle feed opens its thread and shifts focus to the Right Pane.
-3. **From a topic's own address (`/t/<topic>`)**: The page shows that topic's thread, the same thread a channel already uses, with the Channels list beside it. Leaving the page for an address that still names a topic keeps that topic open.
+3. **From a topic's own address (`/t/<topic>`)**: The address opens the topic in its channel, with the thread in the Right Pane (a direct-message topic opens in its direct message). Only a topic with no channel and no other person still shows on its own page there.
 4. **Direct Deep Links**: Every topic has a unique permanent URL (e.g. `https://{{site}}/t/<uuid>`, or the same `/t/<uuid>` path on your own host). Sharing or bookmarking this URL will directly open the workspace with that specific topic focused.
 
 ---

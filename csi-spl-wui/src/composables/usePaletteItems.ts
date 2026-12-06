@@ -29,6 +29,7 @@ import { contactsList } from '~/utils/contacts-client.mjs'
 import { withSessionRetry } from '~/utils/live-follow.mjs'
 import type { UiIconName } from '~/utils/uiIcons'
 import type { TopicRow } from '~/types/spool'
+import { topicPlaceHref } from '~/utils/topic-place-href.mjs'
 import { useTheme } from '~/composables/useTheme'
 import { useAuthClient } from '~/composables/useAuthClient'
 import { paletteCard } from '~/composables/useMsgShortcuts'
@@ -94,7 +95,7 @@ function personRows(peers: readonly { id: string, box: string, label: string }[]
 }
 
 function topicRows(list: readonly TopicRow[]): PaletteGoItem[] {
-  return list.map((row) => ({ id: 'topic:' + row.task_id, group: 'topics', label: row.subject || row.task_id, keywords: [row.task_id], icon: 'list', to: '/t/' + row.task_id }))
+  return list.map((row) => ({ id: 'topic:' + row.task_id, group: 'topics', label: row.subject || row.task_id, keywords: [row.task_id], icon: 'list', to: topicPlaceHref(row.task_id, { channel: String(row.channel || '') }) }))
 }
 
 /** The workspace docs, then the repo's (075: /docs/ws/<path>, /docs/<path>). */

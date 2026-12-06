@@ -303,3 +303,123 @@ then `cd csi-spl-iac && HYGIENE_TREE=<scratch>/clone-905a HYGIENE_MSG_RANGES=3b9
 | plan sha | verdict | seat |
 |---|---|---|
 | `905a1f5fa0a1014de154ccf506dac8939dbc9dc3` (v0.1) | FAIL (W1-W5) | `c-519`, `claude` (same-vendor panel, waiver 1a7c70da) |
+| `772ed7254fe809e629d6fb3820ec82e2c2170343` (v1.0) | FAIL (V1-V2) | `c-519`, `claude` (same-vendor panel, waiver 1a7c70da) |
+
+## 12. Delta review of v1.0 (`772ed725`)
+
+Plan read: v1.0 on branch `review/c-499-spec195-build-plan-v1` at
+**`772ed7254fe809e629d6fb3820ec82e2c2170343`** (`git ls-remote origin
+refs/heads/review/c-499-spec195-build-plan-v1` -> that sha, 2026-12-06T06:3xZ).
+Parent `0e76a0a7a` on `f74dea19a`. `git range-diff 905a1f5fa~1..905a1f5fa
+0e76a0a7a~1..0e76a0a7a` -> `1: 905a1f5fa0 = 1: 0e76a0a7a9` (the v0.1 text
+reviewed above, unchanged). Delta: `git diff 0e76a0a7a 772ed7254 -- <plan>`
+(+246 -120, 1 file). From here on "plan:N" is line N of the plan at
+`772ed725`, each checked with `git show 772ed7254:<plan> | sed -n Np`.
+
+### 12.1 Verdict on 772ed725: FAIL
+
+W1-W5 and N1-N7 are all closed (12.2). Two new defects: V1 is an order gap
+that v0.1 already had (T6 in batch 2, T4 in batch 3) and this seat missed
+there; V2 is two row-brief pointers the batch move left stale. Both fixes
+are a few lines. This seat signs the sha that folds them in.
+
+### 12.2 The v0.1 findings, closed
+
+- **W1:** plan:166 (T2's set: `mirror_of`, `copied_from`, `fwd_of`, the
+  poll's answers), plan:552-557 (the same-act test and its red control),
+  P3c plan:399-404. The stale line is gone: plan:682-684 now says forwards
+  are in. `git merge-base --is-ancestor 6d2523f2d f74dea19a` -> rc 0.
+- **W2:** T6 to batch 4, after T2 and T3 served (plan:170, plan:274-277,
+  P3b plan:393-398, plan:569-571, plan:673-674); the T2-to-T3 window guard
+  is named (plan:245-250) and carried into every brief's Never list
+  (plan:450-451). V1 below widens this gate.
+- **W3:** T4 lists `memory.go` (plan:280-281) and follows T3 (plan:169,
+  P3a plan:388-392). `memory.go:19` -> `type Memory struct {`, `:37` ->
+  `asks ... // rdb 0097 fleet_asks`, on `3b9ece70e` and `f74dea19a`.
+- **W4:** T11 push 1 is split into 1a and 1b (plan:164-165, plan:223-226,
+  plan:332-339). `lane-map.sh --check <wui-live-ws.md> --agent c-519` ->
+  rc 3, `owned by c-502 c-502-c002-s185-f7-docs-help`;
+  `--check <view-v1.md,http-v1.md,fastpath-v1.md>` -> rc 4, no owner.
+- **W5:** plan:292-294 and plan:581-582 name
+  `csi-spl-wui/i18n/lang-review/`; `spl-lang-review-gct.func.sh:42` reads
+  the same on both shas.
+- **N1-N7:** seat id `c-519` (plan:38, plan:707); deploy migrates first
+  (plan:186-191: `20_hub-build-deploy.yml:59` -> `- 'csi-spl-rdb/src/sql/postgres/spool-hub/**'`,
+  `:718` -> `# SPL-1194: apply the schema BEFORE rolling the new revision`);
+  `rlsTables` follow-up (plan:199-204; `rls_test.go:113` ->
+  `func TestRLSCoversEveryTenantTable`, `:108` -> `"workspace_kind_pauses",`);
+  test columns for T7 and T11 (plan:530-533, plan:631-633); test files per
+  row (2.2); vendor column binds (plan:138-141); no target box per row
+  (plan:702).
+
+### 12.3 Checks on v1.0
+
+- **Paths.** 38 existing paths the delta names (e.g.
+  `store/view_topics_head.go`, `hub/ws.go`, `hub/hub_hello_test.go`,
+  `wire/v2_test.go`, `orc:run/spl-asks-tick.func.sh`,
+  `wui:utils/live-ws.mjs`, `wui:public/help-md/message-actions-and-formatting.md`)
+  -> `git cat-file -e f74dea19a:<path>`, none missing. 23 files the plan calls
+  new (e.g. `hub/revoke.go`, `hub/hello_revoke_drain_test.go`,
+  `wui:components/RevokeDialog.vue`) -> none exists.
+- **file:line.** 20 sites re-read on `3b9ece70e` and `f74dea19a` (memory.go
+  19/37/498/523/545, rls_test.go 107-108/113, the workflow 59/718-727,
+  lang-review 42, spawn-place 1398/1432, wire.go 310, hubclient.go 706,
+  sweep 627, msg-menu 128/162, lang-review check 17, help md 71,
+  spool-env 108-112): identical on both.
+- **R1.** Batch 1: T1 one new rdb file, T9 another; T5 `wire/`,
+  `hubclient/`, `spool/`, two spawn scripts and `test-agent-hook.sh`; T9
+  `fleet_ask*`, `box_ask.go`, `action/ask.go`, `cmd:ask.go`, three orc
+  files; T11 four `.md`. Batch 3: T3 `csi-spl-api/` only, T10
+  `csi-spl-orc/` only. Batch 4: T4 `csi-spl-api/`, T6 `csi-spl-wui/`.
+  Batch 5: T7 one e2e file, T11 two help files. No path in two rows of one
+  batch. `memory.go` sits in T2 (2), T3 (3) and T4 (4): one per batch.
+- **R3** (06:3xZ, `lane-map.sh --check <paths> --agent c-519`): T2's
+  `openapi.json` and T6's `en.json`, `MessageCard.vue`, `spool-client.mjs`
+  -> rc 3, `c-073 c-073-c001-spl7064-land-c837-branch`; T11 1b -> rc 3,
+  c-502; T1, T5, T9, T11 1a -> rc 4, 8 lanes (`c-107`, `c-150`, `c-213`,
+  `c-267`, `c-310`, `c-323`, `c-458`, `c-884`; the plan's 05:53Z list had 7,
+  `c-323` is new). `git log origin/master --grep=SPL-7064` -> only
+  `ebb1a8c189` (a mention, not a land). SPL-7333's `7c696da6c`,
+  `80a352246`, `6ce5d5f06` are ancestors of `origin/master`.
+  `./run -a do_spl_spawn_queue` -> 30 lines, `grep -ciE '195|revoke'` -> 0.
+  The plan's 2.3 holds.
+- **Form.** `parsePoll` (`csi-spl-wui/src/utils/poll.mjs`) on the block at
+  plan:720-728 -> 2 questions, keys `ABC` and `AB`; `pollProblems` -> `[]`;
+  first option is the recommended one (plan:718).
+- **Hygiene.** `HYGIENE_TREE=<clone at 772ed725> ./run -a do_check_dist_hygiene`
+  -> `distribution-hygiene: clean`, rc 0.
+
+### 12.4 Defects
+
+- **V1. T6 can go live before T4, and a revoke in that window never
+  reaches the boxes.** The `box_revokes` rows are "written first ...
+  `queued`" at revoke time (spec:363-364), and in this plan T4 writes them:
+  T4 is the `box_revokes` store and the fan-out (plan:169), with "one call
+  into the fan-out and the notice" in `hub/revoke.go` (plan:286); T2's row
+  (plan:166) writes none (`sed -n 166p | grep -c box_revokes` -> 0). T6's
+  gate is T2 and T3 served (plan:170, plan:274-277, plan:569-571,
+  plan:673-674), not T4. So between T6 served and T4 served, an admin's
+  revoke hides the text in the hub but queues no `revoke` frame and stores
+  no `REVOKED` notice. The copies already in agents' local `inbox/` and
+  `archive/` stay readable by `spool recv` / `tail`, and nothing catches up
+  once T4 deploys: it queues rows only for new revokes. That breaks the
+  owner's Q6 (spec:59), the reason for W2. It also breaks T12's check
+  ("`spool recv` ... do not show it") for any card revoked in the window.
+  v0.1 had the same gap (T6 batch 2, T4 batch 3); this seat missed it there.
+  Fix: T6 places after T2, T3 **and T4** are served on dev and prd. It may
+  still code in batch 4 beside T4 (the files are disjoint), with only its
+  push waiting for `do_check_deploy_lag` on T4's sha. Alternatively T4
+  drains revokes made before it deployed. Say which in plan:170, 2.2 batch
+  4, P3b, 3.6 and the 5.2 checklist. T5 need not gate T6: a box without
+  the cap keeps its rows `queued` and is flagged (spec:368-369).
+- **V2. Two row briefs point at the wrong 2.2 bullet.** plan:572 (3.6, T6)
+  -> `- **Files:** 2.2 batch 2, T6.`, but T6's file list is under batch 4
+  (plan:287-296), and batch 2 holds only T2. plan:521 (3.4, T11) -> `2.2
+  batch 1 and batch 4, T11.`, but push 2 is batch 5 (plan:303-306). R4
+  copies the 2.2 bullet into the brief, so the T6 brief would point at T2's
+  file list. Fix: `batch 4, T6` and `batch 1 and batch 5, T11`.
+
+### 12.5 Notes
+
+- **M1.** The exit-4 list has moved again (12.3, R3). Re-read it at
+  placement, as plan:350-352 already says.

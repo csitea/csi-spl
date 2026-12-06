@@ -15,6 +15,8 @@
 #                           (under the 800-char paste fold, SPL-4737)
 #   SPOOL_NOTIFY_ENTER_DELAY  seconds between typing the line and Enter,
 #                           the TUI's paste debounce             default 0.3
+#   SPOOL_NOTIFY_LOCK_WAIT  seconds a poke waits for its pane's lock
+#                           (SPL-7370); past it nothing is typed  default 5
 #   SPOOL_POKE_STYLE        auto (default) | body | line. What a TUI prompt is
 #                           given: `body` = the sender's message VERBATIM, the
 #                           way a human types into a chat box (owner,
@@ -945,8 +947,56 @@ spool_notify_poke_ring() {  # TO LINE [BODY] [FROM]
 
   spool_notify_pick_line line "$pane" "$body" "$from"
 
-  spool_notify_refuse_unsent "$to" "$pane" && return 6
+  # Check, type and Enter under the pane's lock (SPL-7370): rc 6 = unsent
+  # text in the composer, or the lock stayed busy; either way the message
+  # waits in the inbox and the caller queues the line for a retry.
+  spool_notify_ring_locked "$to" "$pane" "$line" || return 6
 
+  echo "poke: ${pane} (${to})${SPOOL_POKE_LONG:+ - long post (${SPOOL_POKE_LONG} chars): the poke line, read in full with spool recv}"
+  return 0
+}
+
+# ── the per-pane lock (SPL-7370, specs/028 contracts/poke-line.md) ─────────
+# Two pokers ringing one pane at once (the desk sidecar's post poke and a
+# local spool-send) both saw an empty composer, then dribbled their
+# send-keys -l characters into it together: the garbled line sat there as
+# unsent text and every later poke was REFUSED until the watchdog took over
+# (c-365 2026-12-05, g-223 2026-11-15). So the composer check, the
+# typing and the Enter run under ONE flock per tmux pane id, in
+# <SPOOL_ROOT>/.poke-lock/ (the spool root's group ACL lets every poker user
+# open it). A lock still busy after SPOOL_NOTIFY_LOCK_WAIT seconds (default 5)
+# types nothing: the message stays in the inbox, the line is printed HELD.
+# The lock lives in a subshell, so no fd of it reaches a daemon the notifier
+# starts later (the retry daemon, the fallback forward).
+spool_notify_pane_lock_var() {  # VAR PANE
+  local __lv="$1" key="${2//[^A-Za-z0-9._-]/_}" d="${SPOOL_ROOT:-}/.poke-lock"
+  [ -d "$d" ] || mkdir -p "$d" 2>/dev/null
+  printf -v "$__lv" '%s/pane-%s.lock' "$d" "${key:-none}"
+}
+
+# rc 0 when LINE was typed and entered (a keystroke tmux refused is not
+# checked, as before), 1 when nothing was typed: the composer held unsent
+# text (that refusal printed) or the pane's lock was not had (HELD printed).
+spool_notify_ring_locked() {  # TO PANE LINE
+  local to="$1" pane="$2" line="$3" f rc
+  spool_notify_pane_lock_var f "$pane"
+  if ! { : >>"$f"; } 2>/dev/null; then
+    echo "poke: HELD - ${to} pane ${pane}: its poke lock ${f} cannot be opened; nothing typed, the message waits in its inbox"
+    return 1
+  fi
+  ( flock -w "${SPOOL_NOTIFY_LOCK_WAIT:-5}" 9 || exit 8
+    spool_notify_refuse_unsent "$to" "$pane" && exit 6
+    spool_notify_type_line "$to" "$pane" "$line"
+    exit 0
+  ) 9>>"$f"
+  rc=$?
+  [ "$rc" = 8 ] && echo "poke: HELD - ${to} pane ${pane}: another poke held its lock past ${SPOOL_NOTIFY_LOCK_WAIT:-5}s; nothing typed, the message waits in its inbox"
+  [ "$rc" = 0 ]
+}
+
+# Type LINE into TO's PANE and Enter it. Called only under the pane's lock.
+spool_notify_type_line() {  # TO PANE LINE
+  local to="$1" pane="$2" line="$3"
   # The message is already on the box websocket. A human body is pasted as
   # one bracketed paste and Enter is sent immediately: there is no notice-file
   # wait and no 0.3s debounce in front of it. send-keys -l dribbles characters
@@ -972,7 +1022,6 @@ spool_notify_poke_ring() {  # TO LINE [BODY] [FROM]
       && sleep "${SPOOL_NOTIFY_ENTER_DELAY:-0.3}" \
       && "${SPOOL_TM[@]}" send-keys -t "$pane" Enter
   fi
-  echo "poke: ${pane} (${to})${SPOOL_POKE_LONG:+ - long post (${SPOOL_POKE_LONG} chars): the poke line, read in full with spool recv}"
   return 0
 }
 

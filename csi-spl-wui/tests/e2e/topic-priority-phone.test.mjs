@@ -33,12 +33,9 @@ import { CHROME_LAUNCH_ARGS } from './lib/viewport.mjs'
 const LIVE = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
 const CLAIMS = { hum: 'HUM-1', email: 'member@example.com', name: 'FirstName LastName', t: 't1' }
 const CHOOSER = '[data-test=topic-section] [data-testid=topic-priority]'
-const CLIP = '[data-test=topic-section] [data-testid=card-clip-control]'
-/* the SPL-5288 phone bar, measured on a39fd1e02 with this file's probe */
-const SPL5288_PHONE = { w: 63.9, h: 13.8 }
-/* option A as mocked: cells 35 x 30 (phone), 26 x 16 (desktop), 1 px border */
-const PHONE = { w: 177, h: 32 }
-const DESKTOP = { w: 132, h: 18 }
+const SELECT = `${CHOOSER} select[data-testid=topic-priority-select]`
+/* NotePriorityChooser stays a 1..5 radio bar (SPL-5349); TopicPriorityChooser is a dropdown (SPL-7386) */
+const PHONE_NOTE = { w: 177, h: 32 }
 const DESKTOP_CLIP = { w: 80, h: 18 }
 const TOL = 0.03
 
@@ -82,39 +79,48 @@ async function openTopic(p, lang = '') {
   await p.evaluate(async (to) => {
     await document.querySelector('#__nuxt').__vue_app__.config.globalProperties.$router.push(to)
   }, `${lang ? '/' + lang : ''}/lobby?topic=${LIVE}`)
-  await p.waitForSelector(`${CHOOSER} input[type=radio]`, { timeout: 15000 })
+  await p.waitForSelector(SELECT, { timeout: 15000 })
   await sleep(400)
 }
 
-/* the drawn bar, its row, its label, and each value's cell and radio */
+/* the priority control (dropdown on topic, radio bar on note), its row, label, +T and clip */
 const shape = (sel) => {
   const c = document.querySelector(sel)
   if (!c) return null
   const R = (e) => { const r = e.getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom, w: r.width, h: r.height } }
-  const g = R(c.querySelector('[role=radiogroup]'))
+  const ctl = c.querySelector('select[data-testid=topic-priority-select]') || c.querySelector('[role=radiogroup]')
+  const g = R(ctl)
   const row = R(c.closest('.topic-head__row2') || c.parentElement)
   const label = c.querySelector('[id$=-label]')
+  const add = document.querySelector('[data-test=topic-section] [data-testid=topic-tag-add-btn]')
   const clip = document.querySelector('[data-test=topic-section] [data-testid=card-clip-control]')
   const title = document.querySelector('[data-test=topic-section] [data-test=topic-heading]')
+  const isSelect = ctl.tagName === 'SELECT'
   return {
     bar: g,
+    isSelect,
+    options: isSelect ? [...ctl.options].map((o) => o.value) : [],
     row,
+    add: add ? R(add) : null,
     clip: clip ? R(clip) : null,
     title: title ? { ...R(title), cut: title.scrollWidth > title.clientWidth + 1 || title.scrollHeight > title.clientHeight + 1 } : null,
     head: (() => { const h = document.querySelector('[data-test=topic-section] > header'); return h ? R(h) : null })(),
     labelBox: label ? R(label) : null,
     label: label ? label.textContent.trim() : '',
     labelLeftOfBar: label ? R(label).r <= g.l + 1 : false,
-    cells: [...c.querySelectorAll('label')].map((e) => R(e)),
-    radios: [...c.querySelectorAll('input[type=radio]')].map((e) => R(e)),
-    checkedValue: c.querySelector('input[type=radio]:checked')?.value || '',
+    cells: isSelect ? [] : [...c.querySelectorAll('label')].map((e) => R(e)),
+    radios: isSelect ? [] : [...c.querySelectorAll('input[type=radio]')].map((e) => R(e)),
+    checkedValue: isSelect ? ctl.value : (c.querySelector('input[type=radio]:checked')?.value || ''),
   }
 }
 
 const near = (v, want) => Math.abs(v - want) <= want * TOL
 /* two boxes share pixels (either text direction) */
 const meets = (a, b) => Boolean(a && b) && a.l < b.r && b.l < a.r && a.t < b.b && b.t < a.b
-const checked = (p, sel) => p.$eval(sel, (c) => c.querySelector('input[type=radio]:checked')?.value || '')
+const checked = (p, sel) => p.$eval(sel, (c) => {
+  const s = c.querySelector('select[data-testid=topic-priority-select]')
+  return s ? s.value : (c.querySelector('input[type=radio]:checked')?.value || '')
+})
 
 /* every point of the grid dx -4/0/+4, dy -21/-15/0/+15/+21 around each value's
    drawn centre that does NOT hit that value's radio: a round radio is
@@ -138,14 +144,17 @@ async function tapValue(p, sel, n, dy = 0) {
   await p.touchscreen.tap(c.l + c.w / 2, c.t + c.h / 2 + dy)
 }
 
-/* row 1 = the whole title; row 2 = the bar at the left, the card-size
-   control at the right, both the same height */
+/* row 1 = title; row 2 = +T (when shown), prio label + dropdown, card-size control at the right */
 function rowChecks(tag, s) {
   check(`${tag}: the title is shown whole (not cut)`, s.title && !s.title.cut, s.title)
   check(`${tag}: row 2 is under the title`, s.title && s.row.t >= s.title.b - 1, { row: s.row.t, titleBottom: s.title?.b })
-  check(`${tag}: the bar starts row 2 (label at its left edge, +-12 px)`, s.labelBox && s.labelBox.l - s.row.l <= 12, { row: s.row.l, label: s.labelBox?.l })
-  check(`${tag}: the card-size control ends row 2, right of the bar`, s.clip && s.clip.l > s.bar.r && s.row.r - s.clip.r <= 12, { clip: s.clip, row: s.row })
-  check(`${tag}: the bar is as tall as the card-size control (+-1 px), on one line`,
+  if (s.add) {
+    check(`${tag}: +T sits left of the prio label on row 2`, s.labelBox && s.add.r <= s.labelBox.l + 1 && Math.abs((s.add.t + s.add.b) / 2 - (s.bar.t + s.bar.b) / 2) <= 4, { add: s.add, label: s.labelBox, bar: s.bar })
+  } else {
+    check(`${tag}: the prio label starts row 2 (+-12 px)`, s.labelBox && s.labelBox.l - s.row.l <= 12, { row: s.row.l, label: s.labelBox?.l })
+  }
+  check(`${tag}: the card-size control ends row 2, right of the dropdown`, s.clip && s.clip.l > s.bar.r && s.row.r - s.clip.r <= 12, { clip: s.clip, row: s.row })
+  check(`${tag}: the dropdown is as tall as the card-size control (+-1 px), on one line`,
     s.clip && Math.abs(s.clip.h - s.bar.h) <= 1 && Math.abs((s.clip.t + s.clip.b) / 2 - (s.bar.t + s.bar.b) / 2) <= 2, { bar: s.bar.h, clip: s.clip?.h })
 }
 
@@ -156,13 +165,13 @@ async function okChecks(p, tag, pick) {
     const t2 = `${tag} (${motion} motion)`
     await p.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: motion }])
     const before = await p.evaluate(shape, CHOOSER)
-    const target = before.cells.findIndex((c, i) => i + 1 !== Number(before.checkedValue)) + 1
+    const target = [1, 2, 3, 4, 5].find((n) => n !== Number(before.checkedValue))
     const t0 = Date.now()
     await pick(target)
     const seen = await p.waitForSelector(OK, { timeout: 900 }).then(() => true, () => false)
     const ok = seen ? await p.evaluate((sel, chooser) => {
       const o = document.querySelector(sel).getBoundingClientRect()
-      const g = document.querySelector(`${chooser} [role=radiogroup]`).getBoundingClientRect()
+      const g = document.querySelector(`${chooser} select[data-testid=topic-priority-select]`).getBoundingClientRect()
       const h = document.querySelector('[data-test=topic-section] > header').getBoundingClientRect().height
       const c = document.querySelector('[data-test=topic-section] [data-testid=card-clip-control]')?.getBoundingClientRect()
       const B = (r) => r && { l: r.left, t: r.top, r: r.right, b: r.bottom }
@@ -190,32 +199,22 @@ async function phoneTopic(browser, base, width) {
   const p = await openPage(browser, base, width)
   await openTopic(p)
   const s = await p.evaluate(shape, CHOOSER)
-  const ev = { w: s.bar.w, h: s.bar.h, want: PHONE }
-  if (width >= 360) {
-    check(`${tag}: the bar is drawn ${PHONE.w} x ${PHONE.h} px (+-3%)`, near(s.bar.w, PHONE.w) && near(s.bar.h, PHONE.h), ev)
-    check(`${tag}: the bar is >= 1.5x the SPL-5288 height and >= 1.8x its width`, s.bar.h >= 1.5 * SPL5288_PHONE.h && s.bar.w >= 1.8 * SPL5288_PHONE.w, ev)
-  } else {
-    check(`${tag}: the bar is ${PHONE.h} px tall (+-3%), its cells narrower`, near(s.bar.h, PHONE.h) && s.bar.w < PHONE.w, ev)
-  }
+  check(`${tag}: prio is a <select> dropdown with options 1..5 (SPL-7386)`, s.isSelect && s.options.join() === '1,2,3,4,5', s)
   check(`${tag}: row 2 is one 44 px line`, s.row.h <= 44.5, s.row)
   rowChecks(tag, s)
-  check(`${tag}: the label reads "prio:", left of the bar`, s.label === 'prio:' && s.labelLeftOfBar, { label: s.label, left: s.labelLeftOfBar })
-  check(`${tag}: each value's radio is a 44 px tall target`, s.radios.every((r) => r.h >= 44), s.radios.map((r) => r.h))
-  const missT = await p.evaluate(missedHits, CHOOSER)
-  check(`${tag}: each value is hit at dx +-4, dy +-21 around its centre`, missT.length === 0, missT)
+  check(`${tag}: the label reads "prio:", left of the dropdown`, s.label === 'prio:' && s.labelLeftOfBar, { label: s.label, left: s.labelLeftOfBar })
+  const font = await p.$eval(SELECT, (el) => [getComputedStyle(el).fontSize, getComputedStyle(document.documentElement).fontSize])
+  check(`${tag}: the dropdown font is 1rem and >= 16 px (no iOS zoom)`, font[0] === font[1] && parseFloat(font[0]) >= 16, font)
   if (process.env.SHOT_DIR) await p.screenshot({ path: `${process.env.SHOT_DIR}/topic-priority-phone-${width}-before.png`, clip: { x: 0, y: 0, width, height: 360 } })
-  await okChecks(p, tag, (n) => tapValue(p, CHOOSER, n))
+  await okChecks(p, tag, (n) => p.select(SELECT, String(n)))
   for (const n of [1, 4, 5, 3]) {
-    await tapValue(p, CHOOSER, n)
+    await p.select(SELECT, String(n))
     const ok = await p.waitForFunction((sel, n) => {
       const el = document.querySelector(sel)
       return el?.getAttribute('data-priority') === String(n) && new RegExp(`Priority set to ${n}\\.`).test(el.textContent || '')
     }, { timeout: 8000 }, CHOOSER, n).then(() => true, () => false)
-    check(`${tag}: a tap on ${n} checks it and saves`, ok && (await checked(p, CHOOSER)) === String(n), await checked(p, CHOOSER))
+    check(`${tag}: picking ${n} selects it and saves`, ok && (await checked(p, CHOOSER)) === String(n), await checked(p, CHOOSER))
   }
-  await tapValue(p, CHOOSER, 2, -15)
-  const above = await p.waitForFunction((sel) => document.querySelector(sel)?.getAttribute('data-priority') === '2', { timeout: 8000 }, CHOOSER).then(() => true, () => false)
-  check(`${tag}: a tap 15 px above the drawn 2 still takes 2`, above, await checked(p, CHOOSER))
   check(`${tag}: no sideways scroll`, await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1))
   if (process.env.SHOT_DIR) await p.screenshot({ path: `${process.env.SHOT_DIR}/topic-priority-phone-${width}.png` })
   const errs = (await p.evaluate(() => window.__errs || [])).filter((e) => !/dynamically imported module/.test(e))
@@ -243,8 +242,8 @@ async function phoneNote(browser, base, width) {
   await p.waitForSelector(`${sel} input[type=radio]`, { timeout: 15000 })
   await sleep(400)
   const s = await p.evaluate(shape, sel)
-  const ev = { w: s.bar.w, h: s.bar.h, want: PHONE }
-  check(`${tag}: the bar is drawn ${PHONE.w} x ${PHONE.h} px (+-3%), as the topic's`, near(s.bar.w, PHONE.w) && near(s.bar.h, PHONE.h), ev)
+  const ev = { w: s.bar.w, h: s.bar.h, want: PHONE_NOTE }
+  check(`${tag}: the note bar is drawn ${PHONE_NOTE.w} x ${PHONE_NOTE.h} px (+-3%)`, near(s.bar.w, PHONE_NOTE.w) && near(s.bar.h, PHONE_NOTE.h), ev)
   check(`${tag}: each value's radio is a 44 px tall target`, s.radios.every((r) => r.h >= 44), s.radios.map((r) => r.h))
   const missN = await p.evaluate(missedHits, sel)
   check(`${tag}: each value is hit at dx +-4, dy +-21 around its centre`, missN.length === 0, missN)
@@ -262,11 +261,11 @@ async function desktop(browser, base, width) {
   const p = await openPage(browser, base, width)
   await openTopic(p)
   const s = await p.evaluate(shape, CHOOSER)
-  check(`${tag}: the bar is drawn ${DESKTOP.w} x ${DESKTOP.h} px (+-3%)`, near(s.bar.w, DESKTOP.w) && near(s.bar.h, DESKTOP.h), { w: s.bar.w, h: s.bar.h })
+  check(`${tag}: prio is a <select> dropdown (18 px tall, options 1..5)`, s.isSelect && s.options.join() === '1,2,3,4,5' && near(s.bar.h, DESKTOP_CLIP.h), { isSelect: s.isSelect, options: s.options, h: s.bar.h })
   check(`${tag}: the card-size control is ${DESKTOP_CLIP.w} x ${DESKTOP_CLIP.h} px (+-3%)`, s.clip && near(s.clip.w, DESKTOP_CLIP.w) && near(s.clip.h, DESKTOP_CLIP.h), s.clip)
   rowChecks(tag, s)
   check(`${tag}: the label reads "prio:"`, s.label === 'prio:', s.label)
-  await okChecks(p, tag, (n) => p.click(`${CHOOSER} [data-testid=topic-priority-${n}]`))
+  await okChecks(p, tag, (n) => p.select(SELECT, String(n)))
   await p.close()
 }
 

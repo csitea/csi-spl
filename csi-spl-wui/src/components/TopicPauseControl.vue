@@ -52,8 +52,8 @@ const shown = computed(() => offered.value && allowed.value && !pause.value)
   position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 1px 8px;
+  gap: 3px;
+  padding: 1px 4px;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-pill);
   background: transparent;
@@ -76,9 +76,9 @@ const shown = computed(() => offered.value && allowed.value && !pause.value)
 .topic-pause__btn:hover { color: var(--color-warn); border-color: var(--color-warn); }
 .topic-pause__btn:focus-visible { outline: 2px solid var(--color-accent, currentColor); outline-offset: 2px; }
 .topic-pause__btn:disabled { cursor: progress; opacity: 0.6; }
-/* SPL-7320: the icon alone on a phone, so the title keeps its row */
+/* SPL-7320 / SPL-7386: icon alone on a phone with half the horizontal white space so the title runs closer */
 @media (max-width: 820px) {
-  .topic-pause__btn { padding: 3px 6px; }
+  .topic-pause__btn { padding: 3px 3px; }
   .topic-pause__label { display: none; }
 }
 .topic-pause__note {

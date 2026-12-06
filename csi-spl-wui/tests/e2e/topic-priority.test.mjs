@@ -57,13 +57,13 @@ async function until(p, fn, ms = 8000, arg) {
   return false
 }
 
-/* The chooser as the reader sees it: the checked radio, the data value, the note line. */
+/* The chooser as the reader sees it: the selected dropdown value, the data value, the note line. */
 const read = (sel) => {
   const el = document.querySelector(sel)
   if (!el) return null
-  const on = el.querySelector('input[type=radio]:checked')
+  const dd = el.querySelector('select[data-testid=topic-priority-select]')
   const note = el.querySelector('[data-testid=topic-priority-note]')
-  return { checked: on ? on.value : '', data: el.getAttribute('data-priority') || '', note: note ? note.textContent.trim() : '' }
+  return { checked: dd ? dd.value : '', data: el.getAttribute('data-priority') || '', note: note ? note.textContent.trim() : '' }
 }
 
 /* A tab signed in to the mock, with the fixture topic open in the topic pane. */
@@ -81,7 +81,7 @@ async function openTab(browser, base, width) {
   await p.evaluate(async (to) => {
     await document.querySelector('#__nuxt').__vue_app__.config.globalProperties.$router.push(to)
   }, `/lobby?topic=${LIVE}`)
-  await p.waitForSelector(`${CHOOSER} input[type=radio]`, { timeout: 15000 })
+  await p.waitForSelector(`${CHOOSER} select[data-testid=topic-priority-select]`, { timeout: 15000 })
   return p
 }
 
@@ -99,11 +99,11 @@ const place = (pane) => {
   return { chooserTop: Math.round(cb.top), chooserBottom: Math.round(cb.bottom), rootTop: Math.round(rb.top), rootBottom: Math.round(rb.bottom) }
 }
 
-/* the acting tab in front (a hidden headless page does not paint), then a
-   click on the radio itself, as a pointer on its label gives */
+/* the acting tab in front (a hidden headless page does not paint), then pick
+   the priority from the native <select> dropdown (SPL-7386) */
 async function clickValue(p, n) {
   await p.bringToFront()
-  await p.evaluate((sel) => document.querySelector(sel)?.click(), `${CHOOSER} [data-testid=topic-priority-${n}]`)
+  await p.select(`${CHOOSER} select[data-testid=topic-priority-select]`, String(n))
 }
 
 async function run(browser, base, width) {
@@ -119,10 +119,10 @@ async function run(browser, base, width) {
   await clickValue(a, 1)
   const savedA = await until(a, (sel) => {
     const el = document.querySelector(sel)
-    return el && el.querySelector('input[type=radio]:checked')?.value === '1' && /Priority set to 1/.test(el.textContent || '')
+    return el && el.querySelector('select[data-testid=topic-priority-select]')?.value === '1' && /Priority set to 1/.test(el.textContent || '')
   }, 8000, CHOOSER)
   check(`${tag}: C309 tab A: 1 checked and "Priority set to 1."`, savedA, await a.evaluate(read, CHOOSER))
-  const seenB = await until(b, (sel) => document.querySelector(sel)?.querySelector('input[type=radio]:checked')?.value === '1', 8000, CHOOSER)
+  const seenB = await until(b, (sel) => document.querySelector(sel)?.querySelector('select[data-testid=topic-priority-select]')?.value === '1', 8000, CHOOSER)
   const sameRoot = await b.evaluate((sel) => window.__root === document.querySelector(sel), `${PANE} [data-test=topic-root]`)
   check(`${tag}: C309 tab B shows 1 from the live frame, no reload (same topic-root node)`, seenB && sameRoot, { b: await b.evaluate(read, CHOOSER), sameRoot })
 

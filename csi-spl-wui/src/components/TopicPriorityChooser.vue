@@ -1,40 +1,35 @@
-<!-- Spec 150 row B7 (owner HUM-10, t1 0344254d msg f5ed1396: "some kind of
-     small row of 1..5 radio buttons whith default 3 and one would have to
-     click on 1 to make the prio 1"): the open topic's priority, one row of
-     native radios in one named group (Tab lands on the group, the arrows
-     move), the current value checked. A click saves at once; a failed save
-     puts the old value back and says why. The value comes from the client
-     (topicPriorityOf: the pane's own topic read, a set, a `topic_priority`
-     frame), so the chooser does no read of its own.
-     SPL-5349 (owner HUM-10, t1 2fafde5c, option A of the mocks): the bar sits
-     on the topic header's second row, left, at the card-size control's size;
-     a saved pick is a short "✓ N" right of the bar that fades out in under
-     1 s and takes no room; screen readers hear the whole sentence. A failed
-     save keeps its line, so the reason stays readable. Where the check would
-     touch the next control of the row (a 360 px phone: the card-size
-     control, R7 c-235 W1), it is drawn in the label's place instead. -->
+<!-- Spec 150 row B7 / SPL-7386 (owner HUM-10, 2026-12-06: "The prio must be a
+     Dropbox", "There should be only one row. On the first row, there should be
+     the plus tag button, then it should be the prio label; and the prio dropbox
+     control, and then, on the rightmost part, the how many rows per view
+     control"): the open topic's priority as a native <select> dropdown (1..5,
+     default 3). A change saves at once; a failed save puts the old value back
+     and says why. The value comes from the client (topicPriorityOf: the pane's
+     own topic read, a set, a `topic_priority` frame), so the chooser does no
+     read of its own.
+     A saved pick flashes "✓ N" right of the dropdown for under 1 s (in the
+     label's place if it would touch another control or leave the window);
+     screen readers hear the whole sentence. A failed save keeps its line. -->
 <template>
   <div ref="rootEl" class="topic-prio" :class="{ 'topic-prio--ok-at-label': okAtLabel }" data-testid="topic-priority" :data-priority="value" :title="t('topic.priority.hint')">
-    <span :id="labelId" class="topic-prio__label">{{ t('topic.priority.short') }}</span>
-    <div class="topic-prio__group" role="radiogroup" :aria-labelledby="labelId">
-      <label
+    <label :id="labelId" :for="selectId" class="topic-prio__label">{{ t('topic.priority.short') }}</label>
+    <select
+      :id="selectId"
+      ref="selectEl"
+      class="topic-prio__select"
+      data-testid="topic-priority-select"
+      :value="value"
+      :disabled="saving"
+      :aria-labelledby="labelId"
+      @change="onChange"
+    >
+      <option
         v-for="n in LEVELS"
         :key="n"
-        class="topic-prio__opt"
-        :class="{ 'topic-prio__opt--on': value === n }"
-      >
-        <input
-          type="radio"
-          :name="name"
-          :value="n"
-          :checked="value === n"
-          :disabled="saving"
-          :data-testid="`topic-priority-${n}`"
-          @change="choose(n)"
-        />
-        <span>{{ n }}</span>
-      </label>
-    </div>
+        :value="n"
+        :data-testid="`topic-priority-${n}`"
+      >{{ n }}</option>
+    </select>
     <span v-if="okShown" :key="okAtLabel ? 'at-label' : 'right'" ref="okEl" class="topic-prio__ok" :class="{ 'topic-prio__ok--at-label': okAtLabel }" aria-hidden="true" data-testid="topic-priority-ok">{{ okValue }}</span>
     <span class="topic-prio__note" :class="{ 'topic-prio__note--err': failed, 'sr-only': !failed }" role="status" data-testid="topic-priority-note">{{ note }}</span>
   </div>
@@ -50,16 +45,16 @@ const LEVELS = [1, 2, 3, 4, 5]
 const props = defineProps<{ taskId: string }>()
 const { t } = useI18n({ useScope: 'global' })
 const api = useSpoolApi()
-/* one radio group per control on the page */
 const name = `topic-prio-${useId()}`
 const labelId = `${name}-label`
+const selectId = `${name}-select`
 const value = ref<number>(TOPIC_PRIORITY_DEFAULT)
 const saving = ref(false)
 const failed = ref(false)
 const note = ref('')
 /* the visible "✓ N": shown on a saved pick, gone under 1 s (CSS fades it) */
 const meets = (a: DOMRect, b: DOMRect) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
-/* right of the bar, unless it would meet another control of the row (the
+/* right of the select, unless it would meet another control of the row (the
    chooser's slot's siblings) or leave the window: then over the label */
 function okCollides(): boolean {
   const ok = okEl.value?.getBoundingClientRect()
@@ -73,6 +68,7 @@ const okShown = ref(false)
 const okValue = ref(0)
 const okAtLabel = ref(false)
 const rootEl = ref<HTMLElement | null>(null)
+const selectEl = ref<HTMLSelectElement | null>(null)
 const okEl = ref<HTMLElement | null>(null)
 let okTimer: ReturnType<typeof setTimeout> | undefined
 function flashOk(n: number) {
@@ -82,7 +78,7 @@ function flashOk(n: number) {
   nextTick(() => {
     okAtLabel.value = false
     okShown.value = true
-    /* measured before the frame is painted: the check never shows over the control */
+    /* measured before the frame is painted: the check never shows over another control */
     nextTick(() => { okAtLabel.value = okCollides() })
     okTimer = setTimeout(() => { okShown.value = false; okAtLabel.value = false }, OK_MS)
   })
@@ -108,6 +104,11 @@ if (import.meta.client && !api.mock) {
   onUnmounted(offFrame)
 }
 
+function onChange(e: Event) {
+  const n = Number((e.target as HTMLSelectElement).value)
+  void choose(n)
+}
+
 async function choose(n: number) {
   const old = value.value
   if (n === old || saving.value) return
@@ -120,6 +121,7 @@ async function choose(n: number) {
     flashOk(n)
   } catch (e) {
     value.value = old
+    if (selectEl.value) selectEl.value.value = String(old)
     failed.value = true
     okShown.value = false
     note.value = t('topic.priority.failed', { token: String((e as { token?: string })?.token || (e as { status?: number })?.status || '') })
@@ -130,8 +132,8 @@ async function choose(n: number) {
 </script>
 
 <style scoped>
-/* SPL-5349: the size of the card-size control (CardClipControl), cells
-   26 x 16 px on the desktop and 35 x 30 on a phone */
+/* SPL-7386: compact prio dropdown on row 2, 18 px on desktop and 32 px on a
+   phone to align with CardClipControl and keep row 2 one line on 320+ px */
 .topic-prio {
   position: relative;
   display: flex;
@@ -139,57 +141,32 @@ async function choose(n: number) {
   gap: 4px 6px;
   min-width: 0;
   font-size: 0.75rem;
-  /* the label no taller than the bar: the header row keeps its height
-     when the lazy chooser mounts */
   line-height: 1;
   color: var(--color-muted);
 }
-/* one line: a long label ("προτερ:", "öncelik:") narrows the cells instead
-   of pushing the bar under it (R7 c-235 N1); a failed save's reason takes a
-   line of its own */
 .topic-prio:has(> .topic-prio__note--err) { flex-wrap: wrap; }
 .topic-prio__label { flex-shrink: 0; white-space: nowrap; }
-.topic-prio__group {
-  display: inline-flex;
-  min-width: 0;
-  font-size: 0.75rem;
-  line-height: 1;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-pill);
-}
-.topic-prio__opt {
-  position: relative;
+.topic-prio__select {
   box-sizing: border-box;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: 0 1 auto;
-  width: 26px;
-  min-width: 26px;
-  height: 16px;
-  cursor: pointer;
-}
-.topic-prio__opt:first-child { border-start-start-radius: var(--radius-pill); border-end-start-radius: var(--radius-pill); }
-.topic-prio__opt:last-child { border-start-end-radius: var(--radius-pill); border-end-end-radius: var(--radius-pill); }
-.topic-prio__opt + .topic-prio__opt { border-inline-start: 1px solid var(--color-border); }
-.topic-prio__opt--on {
-  background: var(--color-selected);
+  height: 18px;
+  min-width: 2.5rem;
+  padding: 0 4px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg);
   color: var(--color-fg);
+  font-family: inherit;
+  font-size: 0.75rem;
   font-weight: 600;
-}
-/* the radio stays in the tab order and the accessibility tree, drawn by its label */
-.topic-prio__opt input {
-  position: absolute;
-  inset: 0;
-  margin: 0;
-  opacity: 0;
+  line-height: 1;
   cursor: pointer;
 }
-.topic-prio__opt:has(input:focus-visible) {
+.topic-prio__select:focus-visible {
   outline: var(--focus-ring-w) solid var(--focus-ring);
-  outline-offset: calc(-1 * var(--focus-ring-w));
+  outline-offset: 1px;
 }
-/* right of the bar, out of the flow: no row height, nothing jumps */
+.topic-prio__select:disabled { cursor: progress; opacity: 0.6; }
+/* right of the dropdown, out of the flow: no row height, nothing jumps */
 .topic-prio__ok {
   position: absolute;
   inset-inline-start: 100%;
@@ -199,10 +176,6 @@ async function choose(n: number) {
   color: var(--color-ok);
   animation: topic-prio-ok 750ms ease-in forwards;
 }
-/* in the label's place: the label steps aside while the check stands there;
-   it still names the group (aria-labelledby reads a hidden element too) */
-/* a new element (keyed): Chrome kept the old place of a restyled one on a
-   second pick under reduced motion (measured) */
 .topic-prio__ok--at-label {
   inset-inline-start: 0;
   margin-inline-start: 0;
@@ -217,20 +190,14 @@ async function choose(n: number) {
   .topic-prio__ok { animation: none; }
 }
 .topic-prio__note--err { flex-basis: 100%; color: var(--color-danger); }
-/* on a phone each value keeps a 44 px tall target: its radio, invisible,
-   stands out of the drawn cell */
+/* phone: 32 px tall matching CardClipControl, 1rem font prevents iOS zoom */
 @media (max-width: 820px) {
   .topic-prio { font-size: 0.8125rem; }
-  .topic-prio__group { font-size: 0.875rem; }
-  .topic-prio__opt { width: 35px; height: 30px; }
-  /* near-square: a 50% round radio is hit-tested as an ellipse, 4-6 px wide
-     near its top and bottom (R7 c-611, W1); the smallest token radius */
-  .topic-prio__opt input {
-    inset: 50% 0 auto;
-    height: var(--tap);
-    transform: translateY(-50%);
-    appearance: none;
-    border-radius: var(--radius-xs);
+  .topic-prio__select {
+    height: 32px;
+    min-width: 2.75rem;
+    padding: 0 6px;
+    font-size: 1rem;
   }
 }
 </style>

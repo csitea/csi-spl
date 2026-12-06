@@ -31,18 +31,15 @@
            title, so the title does not narrow when it mounts (phone-topic-header-width) -->
       <TopicPauseControl v-if="pane.taskId && !paused" :task-id="pane.taskId" :card="openingCard" :archived-at="pane.archivedAt" />
       <UiCloseButton side="end" class="icon-btn topic-close" data-test="live-topic-close" @click="close()" />
-      <!-- SPL-5349 (owner HUM-10, t1 2fafde5c, option A): row 2 under the full
-           title - the topic's priority left (spec 150 B7), the replies' height
-           control right. SPL-2807: each slot holds its lazy control's box, so
-           nothing jumps when it mounts. -->
+      <!-- SPL-5349 / SPL-7386: ONE control row under the title: left to right,
+           the +T tags toggle/save button, the prio label + dropdown, and the
+           replies' rows-per-view control at the far right. Tags stay hidden
+           until +T is clicked (then wrap onto a line inside row 2). -->
       <div class="topic-head__row2" data-test="topic-head-row2">
+        <div v-if="tagRow && te('topic_tags.placeholder')" class="tags-slot" data-test="topic-head-tags"><LazyTopicTagsBar :task-id="pane.taskId" :editable="tagsEditable" /></div>
         <div v-if="pane.taskId" class="prio-slot"><LazyTopicPriorityChooser :task-id="pane.taskId" /></div>
         <span class="clip-slot"><LazyCardClipControl pane="thread" /></span>
       </div>
-      <!-- spec 196 3.2 (row T6): row 3, the topic's tags (#name) and, for every
-           member who can read a channel topic, + Add tag (poll e659ae15 A). Lazy;
-           the slot holds the row from the first frame so the replies do not jump. -->
-      <div v-if="tagRow && te('topic_tags.placeholder')" class="tags-slot" data-test="topic-head-tags"><LazyTopicTagsBar :task-id="pane.taskId" :editable="tagsEditable" /></div>
     </header>
     <!-- Topic c6994436: newest last puts the new-topic cards under the feed,
          at the newest end of the pane. -->
@@ -209,16 +206,8 @@ function close() {
 }
 </script>
 <style scoped>
-/* spec 196 3.2 (row T6): the tag row under row 2, its own line; on a phone 44 px for its taps.
-   26 px is the mounted bar's height (the + Add tag pill), so the header does not grow when it loads. */
-.tags-slot {
-  flex: 0 0 100%;
-  min-width: 0;
-  min-height: 26px;
-  padding-inline: 4px;
-}
-@media (max-width: 820px) {
-  .tags-slot { min-height: var(--tap); }
-}
+/* SPL-7386: the lazy tag bar's holder adds no box of its own; its +T button
+   sits at the left of row 2 and its chips/input wrap under row 2 only when opened. */
+.tags-slot { display: contents; }
 </style>
 

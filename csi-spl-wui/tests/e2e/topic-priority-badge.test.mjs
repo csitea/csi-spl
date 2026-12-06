@@ -87,16 +87,16 @@ async function openTab(browser, base, width) {
   await p.evaluate(async (to) => {
     await document.querySelector('#__nuxt').__vue_app__.config.globalProperties.$router.push(to)
   }, `/lobby?topic=${LIVE}`)
-  await p.waitForSelector(`${CHOOSER} input[type=radio]`, { timeout: 15000 })
+  await p.waitForSelector(`${CHOOSER} select[data-testid=topic-priority-select]`, { timeout: 15000 })
   await p.waitForSelector(CARD, { timeout: 15000 })
   return p
 }
 
-/* the acting tab in front (a hidden headless page does not paint), then a
-   click on the radio itself, as a pointer on its label gives */
+/* the acting tab in front (a hidden headless page does not paint), then pick
+   the priority from the native <select> dropdown (SPL-7386) */
 async function clickValue(p, n) {
   await p.bringToFront()
-  await p.evaluate((sel) => document.querySelector(sel)?.click(), `${CHOOSER} [data-testid=topic-priority-${n}]`)
+  await p.select(`${CHOOSER} select[data-testid=topic-priority-select]`, String(n))
 }
 
 async function run(browser, base, width) {

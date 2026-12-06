@@ -103,9 +103,9 @@ const title = computed(() => {
 .paused-badge--btn:hover { background: color-mix(in srgb, var(--color-warn) 12%, transparent); }
 .paused-badge--btn:focus-visible { outline: 2px solid var(--color-accent, currentColor); outline-offset: 2px; }
 .paused-badge--btn:disabled { cursor: progress; opacity: 0.6; }
-/* SPL-7320: the header's badge is its icon on a phone; the words stay for screen readers */
+/* SPL-7320 / SPL-7386: the header's badge is its icon on a phone with tight horizontal padding */
 @media (max-width: 820px) {
-  .paused-badge--head { padding: 3px 6px; }
+  .paused-badge--head { padding: 3px 3px; }
   .paused-badge--head :is(.paused-badge__label, .paused-badge__who) {
     position: absolute;
     width: 1px;

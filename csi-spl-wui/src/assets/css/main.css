@@ -812,9 +812,10 @@ html.pane-dragging * {
 .topic header > .icon-btn { flex-shrink: 0; }
 .topic-head__row2 {
   display: flex;
+  flex-wrap: wrap;
   flex: 0 0 100%;
   align-items: center;
-  gap: 8px;
+  gap: 4px 8px;
   min-width: 0;
   padding-inline: 4px;
 }
@@ -822,8 +823,10 @@ html.pane-dragging * {
    title on a cold open; its slot holds the control's box from the first
    frame (CardClipControl.vue: three cells 26 x 16 px, 35 x 30 on a phone,
    plus their borders), so nothing jumps. On a phone the row stays 44 px
-   tall for the taps the cells keep. */
+   tall for the taps the cells keep. SPL-7386: order puts +T left (0),
+   prio dropdown next (1), rows-per-view far right (2), expanded tags below (10). */
 .topic-head__row2 > .clip-slot {
+  order: 2;
   display: inline-flex;
   flex-shrink: 0;
   margin-inline-start: auto;
@@ -831,14 +834,13 @@ html.pane-dragging * {
   min-height: 18px;
 }
 @media (max-width: 820px) {
-  .topic-head__row2 { min-height: var(--tap); }
+  .topic-head__row2 { min-height: var(--tap); gap: 4px 10px; }
   .topic-head__row2 > .clip-slot {
     min-width: calc(3 * 35px + 4px);
     min-height: 32px;
   }
 }
-/* the priority bar gives way (its cells narrow) before the row wraps */
-.topic-head__row2 > .prio-slot { min-width: 0; }
+.topic-head__row2 > .prio-slot { order: 1; display: flex; align-items: center; min-width: 0; }
 /* spec 179 B6: the topic pane's inline notice while its agents are paused
    (TopicPane, LiveTopicPane) */
 .topic-pause-notice {
@@ -1082,7 +1084,8 @@ html.pane-dragging * {
   .mobile-back { min-width: var(--tap); min-height: var(--tap); flex-shrink: 0; }
   .topic header > .icon-btn { min-width: var(--tap); min-height: var(--tap); }
   .topic header > .topic-close { display: none; }
-  .topic header { padding: 4px 8px 4px 4px; }
+  /* SPL-7386: halve horizontal white space around the phone Pause button so the title runs closer */
+  .topic header { gap: 4px 4px; padding: 4px 4px 4px 4px; }
   .feed-header { padding: 4px 12px 4px 4px; gap: 6px; min-height: calc(var(--tap) + 8px); }
   .spool-shell[data-mobile-section-page="1"] .monitoring-tabrow { display: flex; align-items: flex-end; gap: 4px; min-width: 0; padding: 0 16px; box-shadow: inset 0 -1px 0 var(--color-border); } /* spec 153 (SPL-3157): the header dissolves here (CLE-77886 above, no heading), so the bar is its own row again, its own bottom line under the underline; 3.16 (SPL-4730): a tab's actions at its right end */
   .spool-shell[data-mobile-section-page="1"] .monitoring-tabs { flex: 1 1 auto; margin: 0; padding: 4px 0 0; }
@@ -1454,6 +1457,7 @@ form.composer.omnibox--called .omnibox-field { animation: omnibox-called-field 1
 @media (max-width: 820px) {
   .topic-heading__title {
     border: none;
+    padding: 2px 4px;
   }
   /* SPL-7320 (owner HUM-10, t1 2c9c1224: "the title and the text should not
      take more than 25% of the screen"): the title is cut at 3 lines on a

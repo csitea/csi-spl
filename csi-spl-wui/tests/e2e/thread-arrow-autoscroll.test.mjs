@@ -112,6 +112,28 @@ const settled = (p) => p.evaluate(() => new Promise((res) => {
   requestAnimationFrame(f)
 }))
 
+/** Starts recording the pane scroller's scrollTop on each scroll event (R7 W1
+ * on 8d812545f: a smooth step must animate, not jump in one frame). */
+const recordScroll = (p) => p.evaluate(() => {
+  const sc = document.querySelector('aside.topic .feed-body')
+  window.__stepScroll = sc ? [sc.scrollTop] : []
+  if (sc && !sc.__recording) {
+    sc.__recording = true
+    sc.addEventListener('scroll', () => window.__stepScroll?.push(sc.scrollTop), { passive: true })
+  }
+})
+
+/** The recorded step: its start, end, and whether it passed a value at least
+ * 2 px strictly between them. */
+const stepPath = (p) => p.evaluate(() => {
+  const v = window.__stepScroll || []
+  const from = v[0] ?? 0
+  const to = v[v.length - 1] ?? 0
+  const lo = Math.min(from, to) + 2
+  const hi = Math.max(from, to) - 2
+  return { from: Math.round(from), to: Math.round(to), n: v.length, between: v.some((x) => x > lo && x < hi) }
+})
+
 async function openTopic(p, order, closeButtons) {
   await p.evaluateOnNewDocument((extra, order, closeButtons) => {
     try {
@@ -170,17 +192,24 @@ async function walk(order, motion, closeButtons = 'mac') {
   const steps = []
   let prev = first
   for (const key of ['ArrowDown', 'ArrowDown', 'j', 'ArrowDown', 'ArrowDown', 'ArrowUp', 'k']) {
+    await recordScroll(page)
     await page.keyboard.press(key)
     await page.waitForFunction((was) => (document.activeElement?.closest?.('article.msg')?.getAttribute('data-msg-id') || was) !== was, { timeout: 5000 }, prev).catch(() => {})
     const calm = await settled(page)
     const m = await measure(page)
     prev = m?.id || prev
-    steps.push({ key, calm, ...m, edge: calm && onEdge(m, order) })
+    const path = await stepPath(page)
+    steps.push({ key, calm, ...m, edge: calm && onEdge(m, order), path })
   }
   const moved = new Set(steps.map((s) => s.id)).size >= 5
   ok(`${label}: Down / j moved the selection along the feed`, moved, steps.map((s) => s.id?.slice(-2)))
   ok(`${label}: after every key the selected reply sits on the pane's ${order === 'newest-first' ? 'top' : 'bottom'} edge`,
     moved && steps.every((s) => s.edge), steps.map(({ key, calm, top, bottom, atTop, atEnd }) => ({ key, calm, top, bottom, atTop, atEnd })))
+  if (motion === 'smooth') {
+    const long = steps.filter((s) => Math.abs(s.path.to - s.path.from) > 40)
+    ok(`${label}: each step that scrolls more than 40 px animates through the values between (R7 W1 on 8d812545f)`,
+      long.length > 0 && long.every((s) => s.path.between), steps.map(({ key, path }) => ({ key, ...path })))
+  }
   ok(`${label}: no page errors (R7 W2)`, errors.length === 0, errors)
   await page.close()
 }

@@ -72,6 +72,10 @@ export function scrollRowToEdge(scroller, row, edge, instant = false) {
 const EDGE_SETTLE_MS = 500
 /** The longest a step watches, in ms (a long smooth scroll still on its way). */
 const EDGE_CAP_MS = 1500
+/** A smooth scroll that moved and then stood still this many frames has stopped. */
+const EDGE_STILL_FRAMES = 2
+/** A smooth scroll that has not moved this long after it was asked, in ms, never started. */
+const EDGE_START_MS = 200
 
 /** `row`'s place in `scroller`'s content (independent of the scroll position). */
 const contentTop = (scroller, row) => row.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop
@@ -86,7 +90,10 @@ let settling = 0
  * the edge: each frame in which the reply's place in the content moved
  * aligns it again. A smooth scroll that stopped short (R7 N1, c-216: 2 of 8
  * smooth runs left the reply 1664 px off the pane, the scroller standing
- * still) is finished at once. The watch ends when the reply is on its edge
+ * still) is finished at once: stalled means it moved and then stood still
+ * for EDGE_STILL_FRAMES frames, or never started EDGE_START_MS after it was
+ * asked (R7 W1 on 8d812545f: Chrome starts a smooth scroll a few frames
+ * late, so a first still frame is not a stall). The watch ends when the reply is on its edge
  * and EDGE_SETTLE_MS have passed, at EDGE_CAP_MS, or at the next step; while
  * it runs the scroller carries data-edge-settling (the e2e waits on it).
  */
@@ -99,6 +106,15 @@ export function scrollStepIntoPane(scroller, row) {
   const t0 = Date.now()
   let at = contentTop(scroller, row)
   let was = scroller.scrollTop
+  let asked = t0
+  let moved = false
+  let stillFor = 0
+  const align = (instant) => {
+    scrollRowToEdge(scroller, row, edge, instant)
+    asked = Date.now()
+    moved = false
+    stillFor = 0
+  }
   scroller.setAttribute('data-edge-settling', '1')
   const done = () => { if (mine === settling) scroller.removeAttribute('data-edge-settling') }
   const tick = () => {
@@ -108,9 +124,11 @@ export function scrollStepIntoPane(scroller, row) {
     const off = Math.abs(edgeGap(scroller, row, edge)) >= 1
     if ((!off && age > EDGE_SETTLE_MS) || age > EDGE_CAP_MS) return done()
     const now = contentTop(scroller, row)
-    const still = Math.abs(scroller.scrollTop - was) < 0.5
-    if (off && Math.abs(now - at) >= 1) scrollRowToEdge(scroller, row, edge)
-    else if (off && still) scrollRowToEdge(scroller, row, edge, true)
+    if (Math.abs(scroller.scrollTop - was) < 0.5) stillFor++
+    else { moved = true; stillFor = 0 }
+    const stalled = stillFor >= EDGE_STILL_FRAMES && (moved || Date.now() - asked > EDGE_START_MS)
+    if (off && Math.abs(now - at) >= 1) align(false)
+    else if (off && stalled) align(true)
     at = now
     was = scroller.scrollTop
     requestAnimationFrame(tick)

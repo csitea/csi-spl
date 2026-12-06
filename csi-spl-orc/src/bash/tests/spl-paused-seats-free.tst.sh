@@ -41,6 +41,9 @@
 # snapshot (red 8b); a lane that ended onhold but whose window is gone gets
 # ONE blocker after PAUSED_DEAD_MAX_MIN (red 9b); a live non-claude lane is
 # alive (red 9e); a bad PAUSED_DEAD_MAX_MIN is refused (9g).
+# 17 (SPL-7358): a lane restarted by the watchdog after the pause (a second
+# registry row of the same id) is judged, never skipped as placed after the
+# pause; a lane whose FIRST row is after the pause still is (red 17c).
 # RED CONTROL (10b, 10e, 10h): with spl_lane_rotate_paused /
 # spl_paused_lane_why answering "not paused" the rotation starts a successor,
 # the restart gate and the takeover go on.
@@ -750,5 +753,29 @@ SNIPPET='spl_paused_stop_min "$R"' run R='{"pause_stop_after_min": 0}' PAUSED_DR
   pass "16h a row value outside 1..1440 is ignored: the env, else 17" || fail "16h"
 out="$(run DRY_RUN=0 PAUSED_STOP_GRACE_S=121)"; rc=$?
 [[ $rc -eq 1 && "$out" == *"FATAL PAUSED_STOP_GRACE_S must be 0..120 seconds, got 121"* ]] && pass "16i a bad PAUSED_STOP_GRACE_S is refused" || fail "16i (rc $rc): $out"
+
+# 17 (SPL-7358): a watchdog restart is not a placement. c-971 was placed
+# before the pause and restarted by the watchdog 4 min after it (a second
+# registry row of the same id, as c-693 2026-12-04 08:28Z / 08:32Z): it
+# is judged as a lane of the paused topic (free here, clean and idle), never
+# skipped as "spawned after the pause". c-972 placed after the pause (its
+# first row after it): still skipped. RED CONTROL 17c: the old reading of
+# the LAST row skips c-971.
+S17="$T/spool17"; mkdir -p "$S17"
+RS="$(date -u -d "$AT 4 min" +%Y%m%dT%H%M%SZ)"
+for id in c-971 c-972; do
+  mkdir -p "$S17/$id/lifetime" && printf '# Lane\n\nAsk-Topic: %s\n' "$P" >"$S17/$id/lifetime/brief.md"
+  wt "$id"
+done
+{ printf 'c-971\tclaude\t%%1\t%s\t20261130T000000Z\tc-001\n' "$T/wt/c-971"
+  printf 'c-971\tclaude\t%%2\t%s\t%s\t-\n' "$T/wt/c-971" "$RS"
+  printf 'c-972\tclaude\t%%3\t%s\t%s\tc-001\n' "$T/wt/c-972" "$RS"; } >"$S17/registry.tsv"
+verdict17() { SNIPPET="${2:-}"'spl_paused_seat_verdict "$S17" "$ROW" "[\"c-971\",\"c-972\"]"' run S17="$S17" ROW="$(row2 "$1")"; }
+out="$(verdict17 c-971)"
+[[ "$out" == free ]] && pass "17a placed before the pause, restarted 4 min after it: judged (free), not skipped as spawned after the pause" || fail "17a c-971: $out"
+out="$(verdict17 c-972)"
+[[ "$out" == skip*"spawned after the pause"* ]] && pass "17b placed after the pause: skipped, placed on the paused topic on purpose" || fail "17b c-972: $out"
+out="$(verdict17 c-971 'spl_paused_seat_spawned() { local t; t="$(awk -F"\t" -v a="$2" '"'"'$1 == a { t = $5 } END { print t }'"'"' "$1/registry.tsv")"; [[ "$t" =~ ^([0-9]{8})T([0-9]{2})([0-9]{2})([0-9]{2})Z$ ]] && date -u -d "${BASH_REMATCH[1]} ${BASH_REMATCH[2]}:${BASH_REMATCH[3]}:${BASH_REMATCH[4]}" +%s; }; ')"
+[[ "$out" == skip*"spawned after the pause"* ]] && pass "17c RED CONTROL: the last registry row reads the restart as a placement (skipped)" || fail "17c: $out"
 
 [[ $fails -eq 0 ]] && echo "spl-paused-seats-free: all passed" || { echo "spl-paused-seats-free: $fails failure(s)"; exit 1; }

@@ -40,6 +40,8 @@
 #   5. the guards of 6.2 at tick level, each with its control: a human client
 #      active, do_spl_wd_hold (and MIN=0 lifting it), an id under rotation,
 #      a fresh session in its grace, a box back from a 2 h gap
+#   6p. SPL-7358: a lane of a paused discussion is never restarted (S3, S9),
+#      logged once; control: the topic live, it is (6q); red control 6r
 #   6. the limits of 102 6.1: ONE counter <id>/lifetime/restarts (the restart
 #      writes it, the stub here too); three restarts per id per hour, the
 #      fourth is not done, the id is held out (no expiry: still held 2 h
@@ -883,6 +885,7 @@ lim() {
 }
 # cnt N: wait (60 s at most) until N takeovers of c-931 finished (its takeovers.done lines)
 done_is() { [[ "$(grep -cx c-931 "$T/takeovers.done" 2>/dev/null)" == "$1" ]]; }
+done_is_id() { [[ "$(grep -cx "$1" "$T/takeovers.done" 2>/dev/null)" == "$2" ]]; }
 cnt() { wait_event 60 done_is "$1"; }
 r1="$(lim "$T0")"; cnt 1; r2="$(lim $((T0 + 600)))"; cnt 2; r3="$(lim $((T0 + 900)))"; cnt 3; r4="$(lim $((T0 + 1200)))"; settle
 [[ "$r1" == rc=0 && "$r2" == rc=0 && "$r3" == rc=0 ]] && pass "6 control: three restarts in an hour run (the third is under the limit)" || fail "6 first three: $r1 / $r2 / $r3"
@@ -897,6 +900,38 @@ TICK=2000 NOW=$T0 wd >/dev/null; out="$(TICK=2000 NOW=$((T0 + 30)) wd)"
 grep -q 'would takeover (held out after 2 takeovers' <<<"$out" && pass "6 a takeover's own hold (do_spl_wd_takeover) bars it for an hour" || fail "6 legacy gate: $out"
 out="$(TICK=2000 NOW=$((T0 + 3630)) wd)"
 grep -q 'c-931 HIT S3 .*-> takeover$' <<<"$out" && pass "6 control: an hour later that hold has expired" || fail "6 legacy control: $out"
+
+# 6p (SPL-7358): a lane whose discussion the owner paused is never restarted,
+# whatever the code (c-693 2026-12-04: S3 at 08:32Z, 4 min after the
+# 08:28Z pause; c-752: S9 at 20:22Z): logged once, the pause's
+# do_spl_paused_seats_free closes it. Control 6q: the topic live again, the
+# restart runs. RED CONTROL 6r: without the check the paused lane restarts.
+PT="aaaaaaaa-0000-4000-8000-000000000a01"
+cat > "$T/bin/topic-paused" <<'EOF_TP'
+#!/usr/bin/env bash
+if [ -e "$T/topic.paused" ]; then echo '{"lanes":[],"topic_paused_at":"2026-12-04T08:28:00Z","topic_paused_by":"HUM-10"}'
+else echo '{"lanes":[]}'; fi
+EOF_TP
+chmod +x "$T/bin/topic-paused"
+ptk() {  # LEASE_NOW CODE [SNIPPET]
+  env PROJ_PATH="$PROJ_ROOT" SPOOL_ROOT="$S" SPOOL_BOX_ENV="$S/box.env" WD_SEND="$T/bin/send" \
+    WD_TAKEOVER_CMD="$T/bin/takeover" TOPIC_PAUSED_CMD="$T/bin/topic-paused" LEASE_NOW="$1" CODE="$2" SNIP="${3:-}" bash -c '
+    do_log() { :; }; source "$PROJ_PATH/src/bash/run/spl-watchdog.func.sh"; spl_wd_init >/dev/null; eval "$SNIP"
+    spl_wd_takeover c-935 "$CODE" "evidence"; echo "rc=$?"'
+}
+settle; reset_box; mkdir -p "$S/c-935/lifetime"; printf '# Lane\n\nAsk-Topic: %s\n' "$PT" > "$S/c-935/lifetime/brief.md"
+touch "$T/topic.paused"
+r1="$(ptk "$T0" S3)"; r2="$(ptk $((T0 + 90)) S3)"; r3="$(ptk $((T0 + 120)) S9)"
+[[ "$r1" == *"paused: topic aaaaaaaa paused by HUM-10 since 2026-12-04T08:28:00Z: not restarted, the pause closes it"*"rc=1" && "$r3" == *"paused: "*"rc=1" ]] &&
+  [[ ! -s "$T/takeovers" && "$(grep -c ' PAUSED-NO-RESTART c-935 S3: ' "$D/wd.log")" == 1 && "$(grep -c ' PAUSED-NO-RESTART c-935 S9: ' "$D/wd.log")" == 1 ]] &&
+  pass "6p a paused lane: S3 and S9 restart nothing, logged once per code" || fail "6p: $r1 / $r2 / $r3 / $(cat "$T/takeovers" 2>/dev/null) / $(grep c-935 "$D/wd.log")"
+rm -f "$T/topic.paused"
+r4="$(ptk $((T0 + 150)) S3)"; wait_event 60 done_is_id c-935 1
+[[ "$r4" == rc=0 && "$(grep -c '^takeover c-935 S3$' "$T/takeovers")" == 1 ]] && pass "6q control: the topic live again, the S3 restart runs" || fail "6q: $r4 / $(cat "$T/takeovers" 2>/dev/null)"
+touch "$T/topic.paused"
+r5="$(ptk $((T0 + 200)) S9 'spl_wd_paused_refuse() { return 1; }')"; wait_event 60 done_is_id c-935 2
+[[ "$r5" == rc=0 && "$(grep -c '^takeover c-935 S9$' "$T/takeovers")" == 1 ]] && pass "6r RED CONTROL: without the check the paused lane is restarted (S9)" || fail "6r: $r5 / $(cat "$T/takeovers" 2>/dev/null)"
+rm -f "$T/topic.paused"; settle
 
 # 7. FR-014: a script that never ends costs the tick its timeout only
 reset_box; agent c-941 %1 -; agent c-942 %2 -

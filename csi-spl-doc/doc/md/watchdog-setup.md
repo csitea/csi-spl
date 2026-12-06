@@ -326,6 +326,7 @@ When troubleshooting watchdog anomalies, follow this step-by-step diagnostic che
 | **All 3 watchdogs dead** | `ls /var/spool-hub/dispatch/wd/run.*.pid` | Crontab starter restarts all 3 within 60 s; manual: `./run -a do_spl_wd_inst_start` |
 | **Crontab line missing** | `WD_CRON_ACTION=check ./run -a do_spl_wd_ensure_install_cron` | Watchdogs self-heal on next tick; manual: `DRY_RUN=0 ./run -a do_spl_wd_ensure_install_cron` |
 | **Cron daemon dead** | Check age of `/var/spool-hub/dispatch/wd/starter.last` | Watchdogs send Section 11.2 alert; admin restarts cron: `sudo systemctl restart cron` |
+| **A lane of a paused discussion is down and not restarted** | `grep 'PAUSED-NO-RESTART <id>' /var/spool-hub/dispatch/wd.log` | By design (spec 179, SPL-7358): no takeover (S3, S9 or any code) restarts a lane whose topic the owner paused; `do_spl_paused_seats_free` closes it. The owner's Resume re-enqueues it |
 | **Hub reports wd_count: 0** | Hub admin alert or `box_beats` query | Check if box is reachable, check local watchdog PIDs and network connectivity |
 | **Update failed / halted** | Inspect `/var/spool-hub/dispatch/wd/code/` links | Instance 1 auto-rolls back to `good`; investigate error log in `update.lock` |
 

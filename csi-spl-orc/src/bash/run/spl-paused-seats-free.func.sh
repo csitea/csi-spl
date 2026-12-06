@@ -212,12 +212,16 @@ spl_paused_row_reason() {
   if [[ -n "$(spl_paused_row_free "$1")" ]]; then echo "resources freed by $by at $at"; else echo "discussion paused by $by at $at"; fi
 }
 
-# spl_paused_seat_spawned ROOT ID -> the epoch of ID's last registry.tsv row
-# (column 5, <YYYYmmdd>T<HHMMSS>Z), nothing when there is none. A brief edited
-# after the pause (an appended order) never moves it.
+# spl_paused_seat_spawned ROOT ID -> the epoch of ID's FIRST registry.tsv row
+# (column 5, <YYYYmmdd>T<HHMMSS>Z): its placement; nothing when there is none.
+# A respawn of the same id (a watchdog restart, a rotation, a restore) appends
+# a row of its own and never moves it (SPL-7358: the last row read c-693's
+# 08:32Z S3 restart as a placement after its topic's 08:28Z pause); a retired
+# id's rows leave registry.tsv (agent-id-retire.sh), so a reused id starts
+# over. A brief edited after the pause (an appended order) never moves it.
 spl_paused_seat_spawned() {
   local t
-  t="$(awk -F'\t' -v a="$2" '$1 == a { t = $5 } END { print t }' "$1/registry.tsv" 2>/dev/null)"
+  t="$(awk -F'\t' -v a="$2" '$1 == a { print $5; exit }' "$1/registry.tsv" 2>/dev/null)"
   [[ "$t" =~ ^([0-9]{8})T([0-9]{2})([0-9]{2})([0-9]{2})Z$ ]] || return 0
   date -u -d "${BASH_REMATCH[1]} ${BASH_REMATCH[2]}:${BASH_REMATCH[3]}:${BASH_REMATCH[4]}" +%s 2>/dev/null
 }

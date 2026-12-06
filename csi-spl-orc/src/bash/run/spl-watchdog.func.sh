@@ -1699,6 +1699,7 @@ spl_wd_takeover() {
   if [[ -e "$WD_DIR/held" && ! -e "$WD_DIR/fenced" ]]; then echo "held: the hub answers but acks no beat; this box starts nothing (SPL-2529)"; return 1; fi
   if spl_wd_box_fenced; then echo "fenced: this box starts nothing (spec 102 10.2)"; return 1; fi
   now="$(spl_lease_now)"
+  if spl_wd_paused_refuse "$id" "$code" "$now"; then return 1; fi
   if [[ "$code" != reboot ]]; then
     local wb; wb="$(spl_wd_boot_pending "$id" "$now")"
     if [[ -n "$wb" ]]; then echo "$wb"; return 1; fi
@@ -1724,6 +1725,23 @@ spl_wd_takeover() {
   # shellcheck disable=SC2086 # a command line, split on purpose
   ( ID="$id" CAUSE="$cause" REASON="$code" WD_EVIDENCE="$ev" setsid ${WD_TAKEOVER_CMD:-$ROTATE_RUN -a do_spl_agent_restart} \
       >> "$WD_DIR/restart.$id.out" 2>&1 < /dev/null 6>&- 7>&- 8>&- 9>&- & )
+  return 0
+}
+
+# spl_wd_paused_refuse ID CODE NOW: rc 0 (and why, on stdout) when ID's
+# discussion is paused: no restart of any cause, the pause's
+# do_spl_paused_seats_free closes the lane (spec 179 5.2 row 6, SPL-7358:
+# c-693 2026-12-04 08:32Z S3 and c-752 20:22Z S9 were restarted on a
+# paused topic). Logged once per id and code. The hub silent: rc 1, the
+# restart runs as before (the same fail-open as the rotation's check).
+spl_wd_paused_refuse() {
+  local id="$1" code="$2" now="$3" why f
+  declare -F spl_wwl_paused >/dev/null ||
+    source "$(dirname "${BASH_SOURCE[0]}")/spl-work-window-lanes.func.sh" || return 1
+  why="$(spl_wwl_paused "$id")" || return 1
+  f="$WD_DIR/$id.ep.$code.paused"
+  [[ -e "$f" ]] || { echo "$now" > "$f"; spl_wd_log "PAUSED-NO-RESTART $id $code: $why; the pause (do_spl_paused_seats_free) closes it"; }
+  echo "paused: $why: not restarted, the pause closes it (spec 179)"
   return 0
 }
 

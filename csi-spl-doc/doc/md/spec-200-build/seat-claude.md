@@ -354,4 +354,51 @@ on `origin/master` `715ae9331`, 2026-12-06T00:1xZ -> rc 0, 8 `ok` lines,
 3 `allowed` lines (the owner-approved cnf keys), last line
 `INFO distribution-hygiene: clean over the tracked tree of <this worktree>`.
 
-<!-- version: 0.1.0 · updated: 2026-12-06 · last-edit: 2026-12-06T00:20:00Z -->
+## 11. Delta re-review of v1.0 `ca8e7e130`: PASS, signed
+
+Plan read: `csi-spl-doc/doc/md/spec-200-build-plan.md` v1.0 on branch
+`review/c-203-spec200-build-plan-v1` at
+**`ca8e7e13092b0fc4fdf5f6e5af902b595d0d61bf`** (`git fetch origin
+review/c-203-spec200-build-plan-v1` -> that sha, 2026-12-06T01:0xZ), three
+commits on `origin/master` `27b6d6b14`; `origin/master` was still
+`27b6d6b14` at review time. Delta read:
+`git diff 024ef976b ca8e7e130 -- csi-spl-doc/doc/md/spec-200-build-plan.md`.
+The cherry-picked seat file is the same as this seat's own:
+`git diff --stat 7e6189415 024ef976b -- csi-spl-doc/doc/md/spec-200-build/`
+-> empty.
+
+| finding | v1.0 | check |
+|---|---|---|
+| W1 | PD-8 After PD-3, PD-4, NS-3, NS-4; OQ2 A says NS-3 and NS-4 | `git show ca8e7e130:<namespaces.md> \| sed -n 562,563p` -> NS-3 "Hub API routes ... OpenAPI", NS-4 "CLI (`spool doctree --ns` ...)". Folded |
+| W2 | 2.3 lists NS-3 x PD-3, NS-4 x PD-4, NS-5 x PD-5, NS-6 x PD-5, "whichever places first"; `After:` lines in 3.3-3.5 | NS-5 row (`:564`) names `-doctree-mock.ts`; NS-6 row (`:565`) names `csi-spl-wui/i18n/locales/*.json`. Folded |
+| W3 | PD-2 After SPL-7343 (c-213); SPL-6787 met | `git merge-base --is-ancestor 27b6d6b14 origin/master` -> rc 0; `git log --oneline origin/master --grep=SPL-7343 \| wc -l` -> `0` (still open, so the `After:` is needed). Folded |
+| W4 | PD-8 self-check through `spool doctree prompt` (PD-4 -> PD-3 -> `promptdoc.Extract`), `.tst.sh` stubs `spool`, no Go file; PD-4 in PD-8's After | consistent with NS-4 adding `--ns` and PD-4 adding `prompt`. Folded |
+| W5 | one live dev proof in PD-4 (3.4): a doc-linked loop fires with the block only and `doc:<id>@rev<N>`, read back; a broken doc skips the fire with no cap used; dev only | folded for the loop; the tick half is N7 |
+
+Notes on v1.0 (none blocks the signature):
+
+- **N3 answered.** Both counts are right for their pattern:
+  `git show ca8e7e130:<loop_prompt_cap_test.go> | grep -c '8000\|8001'` ->
+  `20`; `grep -cE '\b800[01]\b'` -> `18`. The two extra lines are `:16` and
+  `:18`, the name `TestLoopPromptCap8000`, which PD-2 renames anyway.
+- **N4 answered.** The added test files exist on `ca8e7e130`
+  (`git cat-file -t` -> `blob` for `hub/topic_loop_window_test.go`,
+  `hub/crosstenant_test.go`, `store/topic_loop_window_test.go`,
+  `store/crosstenant_test.go`, `store/channel_move_tasks_postgres_test.go`).
+- **N6 answered** in 3.2.
+- **N1** still not measured, by the planner or by this seat.
+- **N7 (new).** W5 asked for one orchestrator tick's sent body to be read
+  back too. v1.0's live proof covers the loop fire only; PD-4's tick change
+  is proven offline (`spl-orch-prompt-tick.tst.sh`). The holder can add one
+  line to the PD-4 brief: after the tick runs on dev, read its sent message
+  back and show it holds the `Prompt` block only.
+- **N8 (new).** Plan section 4 cites NS-6 at `namespaces.md:566`; the row
+  is `:565` (`:566` is blank). The rows range `:557-566` in 2.3 is fine.
+- The form: `pollProblems` -> `[]`, `parsePoll` -> 7 questions (node with
+  `csi-spl-wui/src/utils/poll.mjs` on the v1.0 section 6).
+
+**Signature:** seat `c-226`, vendor `claude` (same-vendor, waiver
+`1a7c70da`), **PASS** on spec 200 build plan v1.0
+`ca8e7e13092b0fc4fdf5f6e5af902b595d0d61bf`.
+
+<!-- version: 1.0.0 · updated: 2026-12-06 · last-edit: 2026-12-06T01:05:00Z -->

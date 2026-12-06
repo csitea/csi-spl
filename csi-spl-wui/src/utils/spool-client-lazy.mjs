@@ -21,6 +21,7 @@ import { mockArchivePolicy, mockMeGet, mockRefused } from './act-as-mock.mjs'
 import { mockLookupIds } from './id-lookup.mjs'
 import { mockFleetRead, mockFleetWrite } from './fleet-load.mjs'
 import { mockPreviews } from './link-preview-lookup.mjs'
+import { mockRecentVisits, mockRecordVisit, visitTaskId } from './recent-topics.mjs'
 import { mockOperatorArchive, mockOperatorCreate, mockOperatorList, mockOperatorPatch, mockOperatorReadiness } from './operator-console.mjs'
 
 const HUMAN_ID_RE = /^HUM-[0-9]+$/
@@ -2121,6 +2122,31 @@ async function markFlow(ctx, marks) {
 }
 
 /**
+ * SPL-7385: one open of a topic by this reader (POST /v1/me/visits, rdb
+ * 0363); the hub answers the reader's Recent list, as recentTopics does.
+ * An id that is not a topic uuid is no open: null, nothing sent.
+ */
+async function recordTopicVisit(ctx, taskId) {
+  const { live, mock } = ctx
+  const id = visitTaskId(taskId)
+  if (!id) return null
+  if (mock) return mockRecordVisit(id)
+  return live('/v1/me/visits', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ task_id: id }),
+    keepalive: true,
+  })
+}
+
+/** SPL-7385: the reader's topics opened most in the last 24 hours (GET /v1/me/visits). */
+async function recentTopics(ctx) {
+  const { live, mock } = ctx
+  if (mock) return mockRecentVisits()
+  return live('/v1/me/visits')
+}
+
+/**
  * HUM-10 (topic cd357c76): the ids quoted in one body, resolved by the hub
  * (view-v1 §4.6, POST /v1/view/ids). The mock answers from every mock row.
  */
@@ -2911,6 +2937,8 @@ export const lazySpoolMethods = {
   previewLinks,
   listFlow,
   markFlow,
+  recordTopicVisit,
+  recentTopics,
   setChannelOrder,
   removeMember,
   listTenantUsers,

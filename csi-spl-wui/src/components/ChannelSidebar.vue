@@ -301,34 +301,28 @@
            title is now its two tabs, Channels | Topic tags (WAI-ARIA tabs,
            roving tabindex); each tab keeps the help the title gave -->
       <div class="channels-subtabs-wrap" data-testid="sidebar-help-channels">
-        <div class="channels-subtabs" role="tablist" :aria-label="t('sidebar.channels_tabs_label')" data-testid="channels-subtabs" @keydown="onSubTabKey">
+        <!-- SPL-7385 (owner t1 4aebdaf5, poll 325d9800 answer A): Channels | Tags | Recent -->
+        <div class="channels-subtabs" role="tablist" :aria-label="t('sidebar.channels_tabs_label')" data-testid="channels-subtabs">
           <button
-            id="channels-subtab-channels"
+            v-for="lt in listTabs"
+            :id="'channels-subtab-' + lt.id"
+            :key="lt.id"
             type="button"
             role="tab"
             class="channels-subtab"
-            data-testid="channels-subtab-channels"
-            aria-controls="channels-subpanel-channels"
-            aria-describedby="sidebar-help-channels-tip"
-            :aria-selected="channelsSub === 'channels'"
-            :tabindex="channelsSub === 'channels' ? 0 : -1"
-            @click="channelsSub = 'channels'"
-          >{{ t('sidebar.channels') }}</button>
-          <button
-            id="channels-subtab-tags"
-            type="button"
-            role="tab"
-            class="channels-subtab"
-            data-testid="channels-subtab-tags"
-            aria-controls="channels-subpanel-tags"
-            aria-describedby="sidebar-help-tags-tip"
-            :aria-selected="channelsSub === 'tags'"
-            :tabindex="channelsSub === 'tags' ? 0 : -1"
-            @click="channelsSub = 'tags'"
-          >{{ t('sidebar.topic_tags') }}</button>
+            :data-testid="'channels-subtab-' + lt.id"
+            :aria-controls="'channels-subpanel-' + lt.id"
+            :aria-describedby="'sidebar-help-' + lt.id + '-tip'"
+            :aria-selected="channelsSub === lt.id"
+            :tabindex="channelsSub === lt.id ? 0 : -1"
+            :title="t(lt.labelKey)"
+            @click="pickListTab(lt.id)"
+            @keydown="onListTabKey"
+          >{{ t(lt.labelKey) }}</button>
         </div>
         <span id="sidebar-help-channels-tip" class="sidebar-help__tip" role="tooltip">{{ t('sidebar.help.channels') }}</span>
         <span id="sidebar-help-tags-tip" class="sidebar-help__tip" role="tooltip">{{ t('sidebar.help.topic_tags') }}</span>
+        <span id="sidebar-help-recent-tip" class="sidebar-help__tip" role="tooltip">{{ t('sidebar.help.recent') }}</span>
       </div>
       <!-- tags are made on a topic (form dece6b4a #3A), never here -->
       <button
@@ -419,6 +413,8 @@
     </div>
     <!-- spec 196 3.1: lazy, so / and /lobby load no tag code (built on first open, then kept) -->
     <LazySidebarTopicTags v-if="tagsSubBuilt" v-show="channelsSub === 'tags'" />
+    <!-- SPL-7385: Recent, lazy as Tags (built on first open, then kept) -->
+    <LazySidebarRecentTopics v-if="recentSubBuilt" v-show="channelsSub === 'recent'" />
     <!-- The new-channel dialog: title + description, one place, nothing in the
          list until it is created (013 FR-017 - UiDialog owns focus trap,
          Escape, backdrop and restored focus; this owns only the fields). -->
@@ -750,6 +746,7 @@ import { useSidebarRowKeys } from '~/composables/useSidebarRowKeys'
 import { useSidebarRailOnly } from '~/composables/useSidebarRailOnly'
 import { useSidebarRailTabKeys } from '~/composables/useSidebarRailTabKeys'
 import { useSidebarRailNav } from '~/composables/useSidebarRailNav'
+import { useSidebarListTabs, type ChannelsSub } from '~/composables/useSidebarListTabs'
 import { useFlowMemberRoute } from '~/composables/useFlowMemberRoute'
 import { useSidebarVersion } from '~/composables/useSidebarVersion'
 import type { UiIconName } from '~/utils/uiIcons'
@@ -846,7 +843,6 @@ onBeforeUnmount(() => setLinkOpenHook(null))
 /* spec 196 3.1 (row T5a): the Channels section's sub-tab. A /tag/ page
    shows Topic tags, a channel shows Channels; any other page keeps the
    reader's pick. On a phone at level 1 the list is the screen: Back keeps it. */
-type ChannelsSub = 'channels' | 'tags'
 function subTabFor(path: string): ChannelsSub | null {
   const p = productPath(path)
   if (p === '/tag' || p.startsWith('/tag/')) return 'tags'
@@ -854,25 +850,21 @@ function subTabFor(path: string): ChannelsSub | null {
 }
 const channelsSub = ref<ChannelsSub>(subTabFor(route.path) || 'channels')
 const tagsSubBuilt = ref(channelsSub.value === 'tags')
-watch(channelsSub, (open) => { if (open === 'tags') tagsSubBuilt.value = true })
+const recentSubBuilt = ref(false)
+watch(channelsSub, (open) => {
+  if (open === 'tags') tagsSubBuilt.value = true
+  if (open === 'recent') recentSubBuilt.value = true
+}, { immediate: true })
 function followSubTab(path: string) {
   const next = subTabFor(path)
   if (next) channelsSub.value = next
 }
 watch(() => route.path, (path, prev) => {
   if (prev !== undefined && mobileStack.isMobile.value && mobileStack.level.value === 1) return
+  /* SPL-7385: the front door's redirect (/ -> /lobby) keeps the remembered list tab */
+  if (prev !== undefined && productPath(prev) === '/') return
   followSubTab(path)
 })
-/* WAI-ARIA tabs: either arrow moves to the other tab (two of them), Home / End the ends */
-function onSubTabKey(e: KeyboardEvent) {
-  if (e.ctrlKey || e.metaKey || e.altKey) return
-  const other: ChannelsSub = channelsSub.value === 'channels' ? 'tags' : 'channels'
-  const to = ({ ArrowLeft: other, ArrowRight: other, Home: 'channels', End: 'tags' } as Record<string, ChannelsSub>)[e.key]
-  if (!to) return
-  e.preventDefault()
-  channelsSub.value = to
-  void nextTick(() => document.getElementById('channels-subtab-' + to)?.focus())
-}
 const channel = useChannelStore()
 const roster = useRosterStore()
 const session = useSessionStore()
@@ -943,6 +935,8 @@ const onRailLink = computed(() => stripOnly.value && Boolean(railLinkSection(rou
 const { selectTab, railClick, onCountClick } = useSidebarRailNav({ tab, holdFlow, stripOnly, onRailLink, helpRailOnly, docsRailOnly })
 /* spec 103 T006: Enter, the arrows, Home and End on a rail tab (useSidebarRailTabKeys) */
 const { onTabKey } = useSidebarRailTabKeys({ phone, tab, rail, railClick, selectTab })
+/* SPL-7385: the three list tabs over the Channels list (useSidebarListTabs) */
+const { listTabs, pickListTab, onListTabKey } = useSidebarListTabs({ tab, channelsSub, railClick })
 /* spec 130 section 3.1: ?flow=<id> opens the Flow tab on that member's Flow */
 useFlowMemberRoute(() => { void selectTab('flow') })
 function railOn(id: SideTab) {
@@ -1351,7 +1345,8 @@ function askMoveChannel(id: string, targets: { slug: string, name: string }[]) {
 .channels-subtab[aria-selected="true"] { background: var(--color-selected); font-weight: 600; }
 .channels-subtab:focus-visible { outline: var(--focus-ring-w) solid var(--focus-ring); outline-offset: calc(-1 * var(--focus-ring-w)); }
 .channels-subtabs-wrap:has(#channels-subtab-channels:is(:hover, :focus-visible)) #sidebar-help-channels-tip,
-.channels-subtabs-wrap:has(#channels-subtab-tags:is(:hover, :focus-visible)) #sidebar-help-tags-tip { opacity: 1; visibility: visible; }
+.channels-subtabs-wrap:has(#channels-subtab-tags:is(:hover, :focus-visible)) #sidebar-help-tags-tip,
+.channels-subtabs-wrap:has(#channels-subtab-recent:is(:hover, :focus-visible)) #sidebar-help-recent-tip { opacity: 1; visibility: visible; }
 @media (max-width: 820px) {
   .channels-subtab { min-height: var(--tap); }
 }

@@ -541,7 +541,10 @@
     "tenant_hint_switch": "Välj en annan arbetsyta här för att byta till den.",
     "tenant_switch_failed": "Det gick inte att byta arbetsyta. Försök igen.",
     "channels": "Kanaler",
-    "channels_tabs_label": "Kanaler eller taggar",
+    "channels_tabs_label": "Kanaler, taggar eller senaste",
+    "recent": "Senaste",
+    "recent_empty": "Du har inte öppnat något ämne de senaste 24 timmarna.",
+    "recent_visits": "Öppningar de senaste 24 timmarna: {n}",
     "topic_tags": "Taggar",
     "direct_messages": "Direktmeddelanden",
     "messages": "Meddelanden",
@@ -580,7 +583,8 @@
       "topic_tags": "Taggar som satts på ämnen i den här arbetsytan, sorterade efter användning. Klicka på en tagg för att se dess ämnen från alla kanaler. Knappen + bredvid en tagg lägger till den i filtret, så att bara ämnen med alla valda taggar visas; Ctrl eller Cmd + klick gör samma sak.",
       "direct_messages": "Klicka en person eller en bot för att öppna samtalet. Menyn kan blockera, tysta eller fästa, och en administratör kan också ta bort. Dra en rad för att sätta ordningen; någon ny stannar under raderna du ordnade.",
       "agents": "Klicka på en agent för att se vad det är — Claude, Antigravity, Grok eller Qwen — vilken box den kör på och om den är online. Dra sektionsikonen för att bestämma var Agenter ligger.",
-      "boxes": "Klicka på en box för att se vilka som finns på den — personerna och agenterna — och om den är online. Dra sektionens ikon för att ange var Boxes placeras."
+      "boxes": "Klicka på en box för att se vilka som finns på den — personerna och agenterna — och om den är online. Dra sektionens ikon för att ange var Boxes placeras.",
+      "recent": "Ämnena du öppnade oftast de senaste 24 timmarna, de mest öppnade först. Klicka på ett ämne för att öppna det."
     },
     "row_muted": "{name} är tystad i den här webbläsaren: klicka för att slå på ljudet",
     "row_menu": {

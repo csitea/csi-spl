@@ -541,7 +541,10 @@
     "tenant_hint_switch": "Tu vyberte iný pracovný priestor a prepnite sa naň.",
     "tenant_switch_failed": "Pracovný priestor sa nepodarilo zmeniť. Skúste to znova.",
     "channels": "Kanály",
-    "channels_tabs_label": "Kanály alebo štítky",
+    "channels_tabs_label": "Kanály, štítky alebo nedávne",
+    "recent": "Nedávne",
+    "recent_empty": "Za posledných 24 hodín ste neotvorili žiadnu tému.",
+    "recent_visits": "Otvorenia za posledných 24 hodín: {n}",
     "topic_tags": "Štítky",
     "direct_messages": "Priame správy",
     "messages": "Správy",
@@ -580,7 +583,8 @@
       "topic_tags": "Štítky priradené témam v tomto pracovnom priestore, zoradené podľa použitia. Kliknutím na štítok zobrazíte jeho témy zo všetkých kanálov. Tlačidlo + vedľa štítka ho pridá do filtra, takže sa zobrazia len témy so všetkými vybranými štítkami; Ctrl alebo Cmd + kliknutie urobí to isté.",
       "direct_messages": "Kliknite osobu alebo bota, aby ste otvorili rozhovor. Menu môže blokovať, stíšiť alebo pripnúť a správca môže aj odstrániť. Potiahnite riadok, aby ste nastavili poradie; niekto nový zostane pod usporiadanými riadkami.",
       "agents": "Kliknite na agenta, aby ste videli, čo to je — Claude, Antigravity, Grok alebo Qwen — na ktorom boxe beží a či je online. Potiahnutím ikony sekcie určíte, kde je sekcia Agenti.",
-      "boxes": "Kliknite na box, aby ste videli, kto je na ňom — ľudia a agenti — a či je online. Potiahnutím ikony sekcie určíte, kde sa Boxes nachádza."
+      "boxes": "Kliknite na box, aby ste videli, kto je na ňom — ľudia a agenti — a či je online. Potiahnutím ikony sekcie určíte, kde sa Boxes nachádza.",
+      "recent": "Témy, ktoré ste za posledných 24 hodín otvárali najčastejšie, najčastejšie otvárané ako prvé. Kliknutím na tému ju otvoríte."
     },
     "row_muted": "{name} je v tomto prehliadači stlmený: kliknutím zrušíte stlmenie",
     "row_menu": {

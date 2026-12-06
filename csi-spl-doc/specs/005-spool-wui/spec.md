@@ -360,8 +360,59 @@ opening it.
   (its long case: 41 posts, more than a pane first reads, all print from the channel
   card menu on more than one page, each post's link in the PDF),
   `tests/e2e/phone-export-pdf.test.mjs`.
+- **FR-021** — Planned (spec 185 `../185-message-forward/spec.md` v0.3, build plan
+  `../../doc/md/spec-185-forward-build-plan.md` v1.0, rows F1–F7): **Forward** a message
+  card into another existing topic of the same workspace. Owner HUM-10, t1 topic
+  `82dc7a90`, msg `078700fb` ("add the "forward" action to each msg reply including those
+  which are not written to and from the user of the system"), form `1d2011df` answered
+  in msg `61389b91` (Q1–Q7).
+  1. **Menu entry.** Every card of the desktop menu, a topic's opening card and every
+     reply, whoever wrote it or was addressed, lists "Forward…" right after Copy link
+     (before Hide from flow, Add to note, Export to PDF); no keyboard shortcut. The
+     phone's long-press sheet does not list it (Q7, like Export to PDF at first). A
+     viewer who may not post (`notes.send`), or has neither a channel to post in nor a
+     DM peer, sees it greyed with the reason "No topic you can post in"
+     (`feed.forward.none`, the `locks` pattern of `utils/msg-menu.mjs`).
+  2. **Picker.** A dialog "Forward to a topic" (`feed.forward.title`), one list of
+     existing topics only (Q3: never a new topic), newest first, filtered by one query:
+     the topics of every channel the viewer may post in (`#channel` as hint; the lobby
+     and `issues` left out) and the viewer's DM topics (the peer's name as hint, Q5). The
+     source's own topic is not offered. When no other topic is there the list shows
+     `feed.forward.none`.
+  3. **Wider audience, one confirm (Q5).** When the source is a DM or in a members-only
+     channel and the target is another place (another DM peer, another channel, or a
+     public one), the dialog asks once: "People who cannot see the original will see
+     this card." (`feed.forward.widen`). Another topic of the same members-only channel
+     or with the same DM peer does not ask; a source in a public channel never asks.
+     The WUI decides it from the two places it already holds; the hub does not re-ask.
+  4. **Send.** One wui-live-ws `send` frame with `forward_of` = the source's `msg_id`,
+     the target's `task_id` (and `channel`, absent for a DM topic), a client-minted
+     `msg_id` and `is_parent: 0`, and no `body`, `files`, `to`, `to_box` or `mc_id`
+     (`../003-spool-message-bus/contracts/wui-live-ws.md` §4). The source's reader door
+     is checked by the hub (`forward_not_found`), the target topic too
+     (`forward_no_topic`), then every rule of an ordinary reply in that topic. On a
+     refusal the dialog stays open and shows the reason; on the ack a toast says
+     "Forwarded to {topic}" (`feed.forward.done`).
+  5. **What arrives.** A plain copy (Q1): a new card of the forwarder, kind `note`,
+     with the source's body and files as they were at the moment of the forward (a
+     snapshot: a later edit or delete of the original does not change it). No
+     "Forwarded from" header, no link back, nothing written into the source topic. It
+     reaches the target's agents and people as any reply there (Q6); an @mention in the
+     forwarded text dispatches no work and writes no mention note, and an owner's
+     priority word in it sets no priority.
+  6. **Files stay shared (Q2).** The hub keeps the root card's `msg_id` on the forward
+     (`messages.fwd_of`, hub-only, never on a view row or frame); when the original's
+     author removes a file with its X, it leaves every forward of that card too,
+     forwards of forwards included.
+  7. **Keys.** `feed.msg_menu.forward`, `feed.forward.title`, `feed.forward.widen`,
+     `feed.forward.done`, `feed.forward.none`, plus the confirm button and refusal
+     texts (build plan note N4), in every locale file, checked by Google Cloud
+     Translation (`do_spl_lang_review_gct`).
+  Check (Planned, rows F3 and F6): `node --test tests/unit/msg-menu.test.mjs` (Forward on
+  every desktop card, absent from the touch list), the picker and widening unit test,
+  `tests/e2e/msg-forward.test.mjs`.
 - **FR-022** — Planned (spec 186 `../186-multicast-prompt/spec.md` v0.6, build plan
-  `../../doc/md/spec-186-build-plan.md` v1.0; FR-021 is reserved for spec 185 F7):
+  `../../doc/md/spec-186-build-plan.md` v1.0):
   shared topic **select phase** and **Multicast** send, across channels of one
   workspace, on desktop and phone. Owner HUM-10, t1 topic `032d8010`, msgs
   `f7782824`, `5fdfff6c`, `656b2576`, `4b3833e7`, addendum `ae2caeb2` (t1 `906c1b28`),
@@ -484,4 +535,4 @@ Named here, not specified.
   `localStorage` (aligns with 003 OQ-CH2 (a) client-held); **(b)** hub-synced
   per-human cursors (needs HUMANS 0006; later).
 
-<!-- version: 1.15.0 · updated: 2026-11-24 · last-edit: 2026-11-24T11:58:00Z -->
+<!-- version: 1.16.0 · updated: 2026-12-06 · last-edit: 2026-12-06T04:10:00Z -->

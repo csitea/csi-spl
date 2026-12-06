@@ -57,6 +57,7 @@ Every message row features a dedicated action menu. You can access it by clickin
 | **Edit Message** | Enters inline editing mode (available on your own messages). | `Double-Click` / `e` / `Shift + E` |
 | **Copy Link to Message** | Copies a permanent direct deep-link URL to your clipboard. | `Shift + C` |
 | **Copy text** | Copies the message text. On a phone this is on the menu. It has no key: `Shift + C` copies the link. | — |
+| **Forward…** | On a desktop, posts a copy of the message, its text and files, as your own new reply in another existing topic of this workspace. Pick the topic from one list: the topics of the channels you may post in, and your direct messages. When people who cannot see the original would see the copy, it asks you once to confirm. The copy is a plain message: no "forwarded" label and no link back, and an @mention in it starts no work. When the original's author removes a file, it leaves the copy too. Greyed, with the reason, when you have no topic to post in. Not on the phone menu. | — |
 | **Reply** | Starts a reply. On a phone the menu begins with Reply, then **Add emoji**. | — |
 | **Change kind** | On a phone, when you may re-type the message, sets its kind. On a desktop the kind badge does this, and the key does it too. | `Shift + K` |
 | **Merge with Previous** | Combines this message into the preceding message in the same thread. | — |
@@ -248,4 +249,4 @@ When messages include attached files or artifacts:
 
 To learn how to search across messages, files, and channels, continue to [Global Search Engine](./global-search.md).
 
-<!-- version: 1.2.1 · updated: 2026-12-02 -->
+<!-- version: 1.2.2 · updated: 2026-12-06 -->

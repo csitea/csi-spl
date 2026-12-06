@@ -3,15 +3,16 @@
 - **Seat:** `a-966` (`agy`, **cross-vendor** review of `claude` author `c-499`; waiver `1a7c70da` lapsed after owner HUM-10's ~16:25Z post naming both `agy` and `grok` available, `c-003` ruling ask `1f4fa741`)
 - **Issue:** `SPL-6608` (Epic `SPL-21`, Spec `csi-spl-doc/specs/195-message-revoke` v0.3)
 - **Target branch:** `review/c-499-spec195-build-plan-v1`
-- **Target sha:** `758e4dc74cdca2d54cf277f3f1014b11f15bebe9` (plan v1.1; 3 commits on `f74dea19a453ebad781bde7803307bcbf2afaf22`, not on `origin/master` `6622ff476977b36727ce68611e6a4c629f47cfee`)
-- **Reviewed at:** `2026-12-06T17:35Z`
-- **Verdict:** **FAIL** on `758e4dc74cdca2d54cf277f3f1014b11f15bebe9` (W1–W3; notes N1–N3)
+- **Target sha:** `135f332a53c45b71d27aec03f3fed92a32b0fe21` (plan v1.2, fast-forward of v1.1 `758e4dc74cdca2d54cf277f3f1014b11f15bebe9`; 4 commits on `f74dea19a453ebad781bde7803307bcbf2afaf22`, not on `origin/master` `aec74973b6d51f3a165dd31fe36242bce71fe665`)
+- **Reviewed at:** `2026-12-06T17:35Z` (v1.1 FAIL), `2026-12-06T18:38Z` (v1.2 PASS)
+- **Verdict:** **PASS (signed)** on `135f332a53c45b71d27aec03f3fed92a32b0fe21` (W1–W3 closed; N1–N3 folded in)
 
 ## Summary of verdicts
 
 | plan version | sha | verdict | open defects |
 |---|---|---|---|
 | v1.1 | `758e4dc74cdca2d54cf277f3f1014b11f15bebe9` | **FAIL** | W1, W2, W3 |
+| v1.2 | `135f332a53c45b71d27aec03f3fed92a32b0fe21` | **PASS (signed)** | none (W1–W3 closed; N1–N3 folded in) |
 
 ## Checks (each with command and observed output)
 
@@ -153,3 +154,45 @@
 - **N1 — Live R3 snapshot moved (`c-310` now exit 3 on `T6`):** At `2026-12-06T17:30-17:35Z`, `c-310` (`c-310-c002-wui-drop-topic-page-issue-chips-in-split`, previously in the exit-4 list at line 347) holds `csi-spl-wui/src/components/MessageCard.vue`, `TopicPane.vue`, and `types/mjs-shims.d.ts` (`rc=3`). `T6` waits for `c-310` as well as `c-073` (`SPL-7064`) if still live at batch 4 placement (section 5 item 1 already mandates `lane-map.sh --check` before each batch).
 - **N2 — `refs/rdb-claims/*` moved to `0357`:** `git ls-remote origin 'refs/rdb-claims/*' | tail -1` is now `0357` (plan line 67 saw `0356`), so today's next unclaimed migration is `0358+`. Plan N1 (lines 435–436) already requires `T1` and `T9` to claim via `do_rdb_migration_next` at work time.
 - **N3 — `T11` push 2 post-land R7 e2e selection:** `T11` push 2 writes `csi-spl-wui/src/public/help-md/message-actions-and-formatting.md` (a regular `.md` file, so `do_spl_review_go` accepts it as `docs-only` at `spl-review-go.func.sh:1047-1050` and `:1070`). Because the path is under `csi-spl-wui/`, the post-land R7 `do_spl_review_line_check` (`spl-review-line-check.func.sh:243`) will check `do_check_pre_push_e2e` for any selected e2e files; the `T11` brief or R7 seat should keep that in mind when running the post-land check.
+
+## Delta review — plan v1.2 (`135f332a53c45b71d27aec03f3fed92a32b0fe21`) — PASS
+
+- **Target:** `135f332a53c45b71d27aec03f3fed92a32b0fe21` on `refs/heads/review/c-499-spec195-build-plan-v1` (verified via `git ls-remote origin`).
+- **Fast-forward & diff:** `git merge-base --is-ancestor 758e4dc74cdca2d54cf277f3f1014b11f15bebe9 135f332a53c45b71d27aec03f3fed92a32b0fe21` -> rc 0; `git show --stat 135f332a53` -> `csi-spl-doc/doc/md/spec-195-build-plan.md | 188 +++++++++++++++++++-----------` (`1 file changed, 119 insertions(+), 69 deletions(-)`).
+
+### Resolution of v1.1 defects (`W1`–`W3`) and notes (`N1`–`N3`)
+
+- **W1 (CLOSED):** `git show 135f332a53:csi-spl-doc/doc/md/spec-195-build-plan.md | grep -niE 'waiver|same-vendor|agy.*out|out of quota|grok|c-519|fallback'` returns only historical pre-16:25Z notes, the lapsed-waiver explanation, and `fallback_postgres.go`/`fallback_memory.go` filenames. Status (lines 32–44), section 2 vendor & R7 rules (lines 144–175), table 2.1 (lines 177–192), all briefs 3.1–3.10, and section 9 Panel (lines 763–778) are updated consistently (`T11` on `agy` / backup `claude`; every `claude`-authored change row R7 = `agy` with no `claude` waiver fallback; cross-vendor `agy` seat `a-966` recorded; `c-519` v1.1 PASS `ecbd1bbe3` verified via `git ls-remote origin '*spec195*'` and marked as not carrying the plan alone after the 16:25Z lapse).
+- **W2 (CLOSED):** `T2` adds `api:store/view.go`, `api:store/view_postgres.go`, `api:hub/view.go` plus test files `api:store/view_test.go` and `api:hub/view_test.go` across section 1.2 (lines 124–126), section 2.2 batch 2 (lines 260–270), and section 3.5 test column (lines 616–618). Zero R1 overlap (batch 2 has only `T2`).
+- **W3 (CLOSED):** `T6` adds `wui:utils/view-api-core.mjs`, `wui:components/MessageMenu.vue`, `wui:types/mjs-shims.d.ts`, `wui:types/spool.ts`, `wui:composables/useCardMove.ts`, `wui:components/TopicPane.vue`, `wui:composables/useSpoolEvents.ts`, and `wui:stores/channel.ts` across section 1.2 (lines 127–130) and section 2.2 batch 4 (lines 320–330). Zero R1 overlap with `T4` (`csi-spl-api/` only).
+- **N1 (FOLDED IN):** Section 2.3 (lines 395–404) and section 5 item 2 (line 726) record both box reads (`c-310` on `MessageCard.vue`, `TopicPane.vue`, `mjs-shims.d.ts` and `c-073` on `MessageCard.vue`, `MessageMenu.vue`, `mjs-shims.d.ts`) and serialise `T6` after both.
+- **N2 (FOLDED IN):** Section 1.1 (lines 76–80) records the 17:41Z claim high-water mark (`0358`, next `0359+`) and keeps dynamic claiming via `do_rdb_migration_next` at work time.
+- **N3 (FOLDED IN):** Section 2.2 batch 5 (lines 344–347) and section 3.4 test column (lines 586–590) document the `docs-only` status of `T11` push 2 plus the post-land `WUI_E2E_RANGE=<sha>^..<sha> ./run -a do_check_pre_push_e2e` check on its synced `csi-spl-wui/` copy.
+
+### Re-verified checks on v1.2 (`135f332a53`) and `origin/master` (`aec74973b6`)
+
+- **Cited `file:line` accuracy:**
+  - `git diff --name-only 6622ff476 origin/master` -> only `csi-spl-wui/src/utils/pane-edge.mjs`, `csi-spl-wui/tests/e2e/calendar-phone-month.test.mjs`, `csi-spl-wui/tests/unit/pane-scroll.test.mjs` (0 overlap with all 127 prior sites).
+  - `git log --oneline 3b9ece70e..origin/master -- csi-spl-doc/specs/195-message-revoke` -> empty (0 commits).
+  - Verified all 35 newly-cited v1.2 `file:line` entries with `git show <sha>:<path>` on both `6622ff476` and `origin/master` (`aec74973b6`): `V12_SITES_CHECKED=35 DRIFTED_ON_MASTER=0` (including `spool.ts:115` -> `archived_at?: string` on `TopicRow`).
+- **R1 batch disjointness:**
+  - `Batch 1: 30 files, duplicates=0 []`
+  - `Batch 2: 27 files, duplicates=0 []`
+  - `Batch 3: 23 files, duplicates=0 []`
+  - `Batch 4: 33 files, duplicates=0 []`
+  - `Batch 5: 3 files, duplicates=0 []`
+- **Live checks (`2026-12-06T18:35-18:37Z`):**
+  - `ENV=prd ./run -a do_spl_hub_agent_kinds` -> `prd instance agent kinds: off [qwen], paused []`.
+  - `LANE_MIX_KIND=<kind> ./run -a do_spl_lane_mix` -> `complex_coding` `pick=claude`, `simple_coding` `pick=agy` (`main=claude backup=agy`), `tests` `pick=claude`, `specs_and_docs` `pick=agy` (`main=agy backup=claude`), `i18n` `pick=agy` (GCT required).
+  - `./run -a do_spl_spawn_queue` -> `10 queued, 1 placing (fleet main)`; none names spec 195 or revoke (`SPL-7064` still unlanded).
+  - `lane-map.sh --check` on `T2` new view paths -> `rc=4` (16 remote unknown lanes, no local exit-3 collision); on `T6` full paths -> `rc=3` (`c-310` on `MessageCard.vue`, `TopicPane.vue`, `types/mjs-shims.d.ts`, consistent with section 2.3 and section 5).
+  - `git ls-remote origin 'refs/rdb-claims/*' | tail -1` -> `0359` (non-blocking note: claims advanced from `0358` to `0359`; `T1` and `T9` still claim dynamically via `do_rdb_migration_next` at work time, next `0360+`).
+- **Poll block:** `poll.mjs` check on `135f332a53` -> `pollProblems: []`, `questions: 2 keys: ["A","B","C","A","B"] maxKeyLen: 1`.
+- **Hygiene, lint, and pre-push gate at `135f332a53` (throwaway clone):**
+  - `cd csi-spl-iac && ./run -a do_check_dist_hygiene` -> rc 0 (`distribution-hygiene: clean over the tracked tree`).
+  - `cd csi-spl-iac && ./run -a do_check_pre_push_lint` -> rc 0 (`lint-mdlinks`, `lint-trufflehog`, `lint-gitleaks` all PASS).
+  - `cd csi-spl-iac && nice -n 19 ./run -a do_check_pre_push` -> rc 0 (`all parts PASSED -- safe to push`: `distribution-hygiene`, `stale-tree`, `owner-orders`, `commit-links`, `lint-mdlinks`, `lint-trufflehog`, `lint-gitleaks`, `csi-spl-iac` cross-tests 3/3, `typos` 0, `release-note` 4 commits).
+
+### Signature
+
+- **Signed:** `a-966` (`agy`, cross-vendor panel seat) — **PASS** on `135f332a53c45b71d27aec03f3fed92a32b0fe21` (`2026-12-06T18:38Z`).

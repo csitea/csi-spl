@@ -1,4 +1,4 @@
-# Spec 200 build round - plan v0.1 (8 rows, 5 batches)
+# Spec 200 build round - plan v1.0 (8 rows, 5 batches)
 
 Epic: SPL-2398  
 Spec: csi-spl-doc/specs/200-prompt-docs (Draft v0.1, `f00023bef`)  
@@ -29,7 +29,8 @@ brief per row. It writes no code and edits no spec file. Spec 200 is still
 Draft v0.1 with five open questions; they are in section 6, one form, with
 two new ones.
 
-**Status: v0.1, draft for the panel review; not signed.** Planner: `c-203`
+**Status: v1.0, the claude seat's W1-W5 folded (section 4); for the
+seat's signature and the holder's GO.** Planner: `c-203`
 (`claude`, the backup for `specs_and_docs`: per the brief, `agy` is out of
 weekly quota to about 2026-12-10; this planner did not measure that). Panel:
 same-vendor under waiver `1a7c70da` (c-001 msg `401c14aa`) unless `agy` is
@@ -105,7 +106,8 @@ moved, all of PD-5 (`git diff --numstat`): `wui:i18n/locales/en.json` +123/-6,
   turns this hub test red, and at 20,000 four-byte runes the POST body
   (80,000 B) is over the hub's 64 KiB reader (`api:hub/topic_loop.go:306`).
   So PD-2 owns that test and that one reader line (section 2.4, D1).
-- `api:store/loop_prompt_cap_test.go` (20 lines between `:11` and `:75`),
+- `api:store/loop_prompt_cap_test.go` (`git show origin/master:<file> | grep -c '8000\|8001'` -> 20,
+  lines `:11` to `:75`),
   `api:store/topic_loop_test.go:61`, `api:store/channel_loop_test.go:182`,
   `api:store/scheduled_task_test.go:126` (`TaskPromptMax`): PD-2.
 - `api:hub/topic_loop_fire_test.go:116` has no literal 8000: its helper
@@ -148,13 +150,13 @@ on prd.
 | row | what | kind | vendor | R7 reviewer | red control | depends on | batch |
 |---|---|---|---|---|---|---|---|
 | PD-1 | `api:promptdoc`: `ParseLink` (7 link forms, refusals) and `Extract` (one `Prompt` heading, one block, caps as arguments) | `simple_coding` | `claude` (backup `agy`) | `agy` (`claude` waiver while `agy` is out) | drop the 2-block refusal -> the 1 fence + 1 `attrs.src` case returns a prompt instead of `prompt_multiple_blocks` and fails | none | 1 |
-| PD-2 | rdb + store: 20,000 chars / 60 KiB, `prompt_doc_id` + `prompt_doc_fs` on topic and channel loops (XOR CHECK), `TaskActionSpec.PromptDocID/FS`, `TaskPromptMax` 20,000; hub body reader 256 KiB and the hub cap test (D1) | `complex_coding` | `claude` (backup `agy`) | `agy` (`claude` waiver while `agy` is out) | `0340` CHECK left at 8000 -> 20,000-rune insert fails; XOR CHECK dropped -> a row with both `prompt` and `prompt_doc_id` inserts and the test fails | OQ1, OQ4, OQ5; c-152's SPL-6787 landed; serialised with queued S12b | 1 |
-| PD-3 | hub: `readPromptDoc`, `GET /v1/workspace/doctree/{doc}/prompt`, `prompt_doc` on loop routes, fire-time read, OpenAPI | `complex_coding` | `claude` (backup `agy`) | `agy` (`claude` waiver while `agy` is out) | `store.WithHuman` inside `readPromptDoc` -> locked-doc test leaks the prompt and fails; read after `CountTopicLoopFire` -> broken-doc test burns the hourly cap and fails | PD-1, PD-2; serialised with queued S7 (`openapi.json`) | 2 |
-| PD-4 | `spool doctree prompt <doc>`, `do_spl_desk_doctree prompt`, `do_spl_orch_prompt_tick` reads the block only | `simple_coding` | `claude` (backup `agy`) | `agy` (`claude` waiver while `agy` is out) | tick reverted to `DOCTREE_ARGS="export $doc"` -> the test that wants the `prompt` verb fails | PD-3 served on dev and prd; Q7 (doc `be6e6b23` wrapped first) | 3 |
-| PD-5 | WUI `PromptSourceField.vue` + `prompt-doc.mjs`, loop dialog doc mode, 20,000 cap, mock `/prompt`, 19 locales + GCT | `simple_coding` (+ `do_spl_lang_review_gct`) | `claude` (never `mistral`) | `agy` (`claude` waiver while `agy` is out) | cap back at 8000 -> `topic-loops.test.mjs` 20,000 case fails; a raw string in `PromptSourceField.vue` -> `i18n-no-raw-text.test.mjs` fails | PD-3; c-136's SPL-7333 landed | 3 |
+| PD-2 | rdb + store: 20,000 chars / 60 KiB, `prompt_doc_id` + `prompt_doc_fs` on topic and channel loops (XOR CHECK), `TaskActionSpec.PromptDocID/FS`, `TaskPromptMax` 20,000; hub body reader 256 KiB and the hub cap test (D1) | `complex_coding` | `claude` (backup `agy`) | `agy` (`claude` waiver while `agy` is out) | `0340` CHECK left at 8000 -> 20,000-rune insert fails; XOR CHECK dropped -> a row with both `prompt` and `prompt_doc_id` inserts and the test fails | OQ1, OQ4, OQ5; SPL-6787 landed (`27b6d6b14`); After SPL-7343 (S12b, c-213) | 1 |
+| PD-3 | hub: `readPromptDoc`, `GET /v1/workspace/doctree/{doc}/prompt`, `prompt_doc` on loop routes, fire-time read, OpenAPI | `complex_coding` | `claude` (backup `agy`) | `agy` (`claude` waiver while `agy` is out) | `store.WithHuman` inside `readPromptDoc` -> locked-doc test leaks the prompt and fails; read after `CountTopicLoopFire` -> broken-doc test burns the hourly cap and fails | PD-1, PD-2; serialised with queued S7 and spec 137 NS-3 (`openapi.json`, `wsdoc_tree.go`) | 2 |
+| PD-4 | `spool doctree prompt <doc>`, `do_spl_desk_doctree prompt`, `do_spl_orch_prompt_tick` reads the block only | `simple_coding` | `claude` (backup `agy`) | `agy` (`claude` waiver while `agy` is out) | tick reverted to `DOCTREE_ARGS="export $doc"` -> the test that wants the `prompt` verb fails | PD-3 served on dev and prd; serialised with spec 137 NS-4 (`doctree.go`, `doctree_help.go`); Q7 | 3 |
+| PD-5 | WUI `PromptSourceField.vue` + `prompt-doc.mjs`, loop dialog doc mode, 20,000 cap, mock `/prompt`, 19 locales + GCT | `simple_coding` (+ `do_spl_lang_review_gct`) | `claude` (never `mistral`) | `agy` (`claude` waiver while `agy` is out) | cap back at 8000 -> `topic-loops.test.mjs` 20,000 case fails; a raw string in `PromptSourceField.vue` -> `i18n-no-raw-text.test.mjs` fails | PD-3; c-136's SPL-7333 landed; serialised with spec 137 NS-5 (`-doctree-mock.ts`) and NS-6 (locales) | 3 |
 | PD-6 | WUI Check report status reads `GET .../prompt` | `simple_coding` | `claude` (never `mistral`) | `agy` (`claude` waiver while `agy` is out) | return the whole doc markdown -> the assertion that the human notes are absent fails | PD-3, PD-5 (`-doctree-mock.ts`); OQ3, Q6 | 4 |
 | PD-7 | WUI e2e: loop dialog with a doc link, refusals inline, switch modes | `tests` | `claude` (backup `agy`) | `agy` (`claude` waiver while `agy` is out) | drop the error render in `PromptSourceField.vue` -> the invalid-doc e2e fails | PD-5 | 4 |
-| PD-8 | `/prompts` namespace seed action + starter library + help page | `simple_coding` (+ docs) | `claude` (never `mistral`: `sync-help.mjs` writes `wui:`) | `agy` (`claude` waiver while `agy` is out) | break one seeded doc to 2 fences -> the seed self-check fails | PD-3; spec 137 NS-2 part 2 on master; OQ2 | 5 |
+| PD-8 | `/prompts` namespace seed action + starter library + help page | `simple_coding` (+ docs) | `claude` (never `mistral`: `sync-help.mjs` writes `wui:`) | `agy` (`claude` waiver while `agy` is out) | break one seeded doc to 2 fences -> the seed self-check fails | PD-3, PD-4; spec 137 NS-3 and NS-4 on master; OQ2 | 5 |
 
 Row count: **8** (rulebook 1.1 cap 10). Rows live in any batch: at most **2**.
 
@@ -200,7 +202,7 @@ No file path appears in two rows of one batch. A dependent batch places within
     `wui:tests/e2e/prompt-docs.test.mjs`.
   - **Disjoint check:** PD-6 and PD-7 share no path. PD-6 reads
     `-doctree-mock.ts` as PD-5 left it and does not edit it.
-- **Batch 5: PD-8** (after PD-3, spec 137 NS-2 part 2 and OQ2).
+- **Batch 5: PD-8** (after PD-3, PD-4, spec 137 NS-3 and NS-4, and OQ2).
   - new `orc:src/bash/run/spl-prompts-seed.func.sh`, new
     `orc:src/bash/tests/spl-prompts-seed.tst.sh`, new
     `orc:src/bash/run/assets/spl-prompts-seed/*.md` (the starter docs of spec
@@ -209,7 +211,7 @@ No file path appears in two rows of one batch. A dependent batch places within
     `wui:src/public/help-md/*` (ONLY via `node src/node/help/sync-help.mjs`);
     `csi-spl-doc/specs/200-prompt-docs/spec.md` (row status and landed shas).
 
-### 2.3 R3: live and queued lanes, read 2026-12-05T22:42-22:50Z
+### 2.3 R3: live and queued lanes, read 2026-12-05T22:42-22:50Z (v1.0 updates 2026-12-06T00:4xZ)
 
 `lane-map.sh --check <row paths> --agent c-203`, run per row PD-1 to PD-8
 (the paths of section 2.2, with `rdb:0357_...` for PD-2), and once more for
@@ -220,7 +222,9 @@ the paths D2-D4 added:
   Its branch (`git diff --stat origin/master...HEAD` in its worktree) changes
   `api:store/scheduled_task_memory.go`, `scheduled_task_postgres.go`,
   `scheduled_task_test.go`, `operator_scope_test.go` and spec 187; its head
-  `2f96ad880` is an R7 W1 fix. **PD-2 carries `After: SPL-6787`.**
+  `2f96ad880` is an R7 W1 fix. **v1.0: SPL-6787 landed** (`27b6d6b14`,
+  `git merge-base --is-ancestor 27b6d6b14 origin/master` -> rc 0), so that
+  `After:` is met.
 - **Exit 3, PD-5:** `wui:src/utils/spool-client.mjs` and
   `spool-client-lazy.mjs` are owned by **c-136**
   (`c-136-c002-ci-spl7332-initial-js-winback`; its commits cite SPL-7333),
@@ -239,8 +243,10 @@ the paths D2-D4 added:
   - **S12b** (`ask 9825da02`, `c002-s187-s12b-cron-store-runner`): its brief
     `:12` names `api:store/scheduled_task.go` and `api:hub/scheduled_tasks.go`;
     the test that pins "cron until S12b" is `api:store/scheduled_task_test.go:111`.
-    Shares two files with PD-2: **serialised**. Whichever places first, the
-    other carries `After:` it.
+    Shares two files with PD-2: **serialised**. **v1.0: placed** as
+    **c-213** (`c-213-c002-s187-s12b-cron-store-runner`, SPL-7343); its
+    `c004f9746` changes `scheduled_task.go` and `scheduled_task_test.go`.
+    **PD-2 carries `After: SPL-7343`.**
   - **S7** (`ask 5d1e2ceb`, `c002-s187-s7-workspace-task-routes`): new
     `/v1/tasks` routes. `TestOpenAPIRoutes` (`api:hub/openapi_routes_test.go:314`)
     fails on a route with no operation (`TestOpenAPIRoutesRouteWithoutOperation`,
@@ -249,11 +255,21 @@ the paths D2-D4 added:
   - **S4** (`ask 8bd50226`): `api:hub/wui.go`, `ws.go`, `issues.go`.
     Disjoint from every row.
   - No other queued row names a file of this round (spec 182 channel-loop
-    routes C2a/C2b and spec 137 NS-2 part 2 / NS-3 are not queued).
-- **Not queued, would collide:** spec 137 NS-2 part 2 (namespace CRUD,
-  `namespaces.md` section 6.1, routes under `/v1/workspace/doctree/namespaces`
-  through `docTreeCaller`) would register in `routeDocTree`
-  (`api:hub/wsdoc_tree.go:122`). If it places before PD-3 lands, serialise.
+    routes C2a/C2b are not queued).
+- **Spec 137 namespace rows (v1.0, seat W1/W2).** The rows table is
+  `specs/137-qto-only-doc-editor/namespaces.md:557-566`. NS-2 part 2 (store,
+  `:559`) is live as **c-992** (SPL-7207); its files are all `api:store/`
+  and `api:channelmove/` namespace files, disjoint from every row here. The
+  namespace routes `POST /v1/workspace/doctree/namespaces` are **NS-3**
+  (`:562`, after NS-1b), not NS-2. NS-3 to NS-6 are not placed and share
+  files with this round:
+  - **NS-3** (`hub/wsdoc_tree.go`, `hub/openapi.json`) with **PD-3**;
+  - **NS-4** (`cmd/spool/doctree.go`, `doctree_help.go`) with **PD-4**;
+  - **NS-5** (`workspace-docs/-doctree-mock.ts`) with **PD-5**;
+  - **NS-6** (`wui:i18n/locales/*.json`) with **PD-5**.
+  Each pair is **serialised: whichever places first, the other carries
+  `After:` it** (the S12b / S7 rule above). PD-8 needs NS-3 (the routes) and
+  NS-4 (`spool doctree --ns`) on master to seed `/prompts`.
 
 ### 2.4 Plan changes to spec 200 section 7 (planner, no spec edit)
 
@@ -330,8 +346,8 @@ commit subject scope, e.g. `feat(api, SPL-<n>): ... (spec 200 PD-1)`.
 ### 3.2 PD-2 - rdb + store: 20,000 cap and `prompt_doc_id`
 
 - **Kind:** `complex_coding`. **Vendor:** `claude`. **R7:** `agy` (`claude`
-  waiver while `agy` is out). **Batch:** 1. **After:** SPL-6787 (c-152) and,
-  if placed first, S12b (`ask 9825da02`). **Waits on:** OQ1 (the caps), OQ4
+  waiver while `agy` is out). **Batch:** 1. **After:** SPL-7343 (S12b,
+  c-213; SPL-6787 already landed, `27b6d6b14`). **Waits on:** OQ1 (the caps), OQ4
   (whether `prompt_doc_fs` exists), OQ5 (B adds a failure counter).
   `PRE_PUSH_TIER=full` (rdb migration).
 - **Files:** section 2.2 batch 1 PD-2.
@@ -340,7 +356,8 @@ commit subject scope, e.g. `feat(api, SPL-<n>): ... (spec 200 PD-1)`.
   `PromptDocID` edit (topic `:135-136`, channel `:266`); `TaskActionSpec`
   (`:107`) fields, `checkTaskAction` XOR and kind detection (`:346`),
   `TaskPromptMax` 20,000 + `TaskPromptMaxBytes`; the hub reader `:306` to
-  `256<<10`; `TestTopicLoopPrompt8000PostsWhole` becomes the 20,000 test of
+  `256<<10` (`:306` only; `:471`, the loop-order route, keeps `64<<10`);
+  `TestTopicLoopPrompt8000PostsWhole` becomes the 20,000 test of
   spec 5.2's note (20,000 `"ä"` + a 600-rune emoji quote under
   `msg.MaxBodyBytes`; 16,000 emoji refused at save).
 - **Done and red controls:** spec 7 PD-2; red: `0340` CHECK at 8000 ->
@@ -348,17 +365,19 @@ commit subject scope, e.g. `feat(api, SPL-<n>): ... (spec 200 PD-1)`.
   row inserts and the test fails.
 - **Test column (R2):** `go test ./internal/store/...` (Memory and Postgres:
   `loop_prompt_cap_test.go`, `topic_loop_test.go`, `channel_loop_test.go`,
-  `scheduled_task_test.go`, `rls_test.go`); `go test ./internal/hub/...`
-  (`topic_loop_prompt_cap_test.go`, `topic_loop_test.go`,
-  `topic_loop_fire_test.go`, `scheduled_tasks_test.go`, which build on these
-  store types); `PRE_PUSH_TIER=full ./run -a do_check_pre_push`.
+  `scheduled_task_test.go`, `rls_test.go`, `topic_loop_window_test.go`,
+  `crosstenant_test.go`, `channel_move_tasks_postgres_test.go`);
+  `go test ./internal/hub/...` (`topic_loop_prompt_cap_test.go`,
+  `topic_loop_test.go`, `topic_loop_fire_test.go`, `topic_loop_window_test.go`,
+  `crosstenant_test.go`, `scheduled_tasks_test.go`, which build on these store
+  types); `PRE_PUSH_TIER=full ./run -a do_check_pre_push`.
 - **Not touched:** `api:hub/` beyond its two files, `cmd:`, `orc:`, `wui:`.
 
 ### 3.3 PD-3 - hub reader, route, loop save and fire, OpenAPI
 
 - **Kind:** `complex_coding`. **Vendor:** `claude`. **R7:** `agy` (`claude`
   waiver while `agy` is out). **Batch:** 2. **After:** PD-1, PD-2 and, if
-  placed first, S7 (`ask 5d1e2ceb`) and spec 137 NS-2 part 2.
+  placed first, S7 (`ask 5d1e2ceb`) and spec 137 NS-3.
 - **Files:** section 2.2 batch 2.
 - **Work:** spec 3.2-3.3 (`readPromptDoc`, never `store.WithHuman` except the
   one 403-vs-404 check on a human route; the route behind
@@ -382,7 +401,7 @@ commit subject scope, e.g. `feat(api, SPL-<n>): ... (spec 200 PD-1)`.
 
 - **Kind:** `simple_coding`. **Vendor:** `claude`. **R7:** `agy` (`claude`
   waiver while `agy` is out). **Batch:** 3. **After:** PD-3 landed and served
-  on prd. **Waits on:** Q7.
+  on prd and, if placed first, spec 137 NS-4. **Waits on:** Q7.
 - **Files:** section 2.2 batch 3 PD-4.
 - **Work:** `spool doctree prompt <doc>` prints `.prompt` only and the 422
   reason on stderr; `prompt` joins the read verbs at
@@ -393,17 +412,28 @@ commit subject scope, e.g. `feat(api, SPL-<n>): ... (spec 200 PD-1)`.
   `## Prompt` heading with one fenced block (Q7).
 - **Done and red control:** spec 7 PD-4; red: tick back on `export` -> the
   test that wants the `prompt` verb fails.
+- **Live proof on dev (seat W5; the round's one live check, every other done
+  is a unit or offline e2e test):** after the push is deployed to dev, on a
+  dev test topic: link a topic loop to a dev doc that holds one `Prompt`
+  heading with one block plus human notes outside it; wait for one fire;
+  read the fired message back (`spool tail --task <topic>` or
+  `GET /v1/topics/<topic>/messages`) and show its body is the block only,
+  with provenance `doc:<id>@rev<N>`; then break the doc to two fences and
+  show the next fire is skipped with the error on the loop row and no hourly
+  cap used (OQ5 A). The lane deletes the test loop after. dev only, never prd.
 - **Test column (R2):** `go test ./cmd/spool/...` (`doctree_test.go`,
   `doctree_help_test.go`); `bash csi-spl-orc/src/bash/tests/desk-doctree.tst.sh`;
   `bash csi-spl-orc/src/bash/tests/spl-orch-prompt-tick.tst.sh`;
-  `cd csi-spl-iac && ./run -a do_check_pre_push`.
+  `cd csi-spl-iac && ./run -a do_check_pre_push`; the live proof above,
+  its read-back pasted in the result.
 - **Not touched:** `api:hub/`, `api:store/`, `wui:`.
 
 ### 3.5 PD-5 - WUI prompt source control, 20,000 cap, 19 locales
 
 - **Kind:** `simple_coding` + `do_spl_lang_review_gct`. **Vendor:** `claude`
   (never `mistral`). **R7:** `agy` (`claude` waiver while `agy` is out).
-  **Batch:** 3. **After:** PD-3 and SPL-7333 (c-136).
+  **Batch:** 3. **After:** PD-3 and SPL-7333 (c-136) and, if placed first,
+  spec 137 NS-5 and NS-6.
 - **Files:** section 2.2 batch 3 PD-5.
 - **Work:** spec 4.3: `PromptSourceField.vue` (Write prompt / Qto doc link,
   debounced preview through `GET .../prompt`, refusal inline with
@@ -461,13 +491,17 @@ commit subject scope, e.g. `feat(api, SPL-<n>): ... (spec 200 PD-1)`.
 
 - **Kind:** `simple_coding` with its docs. **Vendor:** `claude` (never
   `mistral`). **R7:** `agy` (`claude` waiver while `agy` is out).
-  **Batch:** 5. **After:** PD-3 and spec 137 NS-2 part 2 (namespace CRUD; on
-  `ec2f3050e` only part 1, `8a442b5c3`, is on master). **Waits on:** OQ2.
+  **Batch:** 5. **After:** PD-3, PD-4 and spec 137 NS-3 (the namespace
+  routes, `namespaces.md:562`) and NS-4 (`spool doctree --ns`, `:563`); on
+  `ec2f3050e` only NS-2 part 1, `8a442b5c3`, is on master. **Waits on:** OQ2.
 - **Files:** section 2.2 batch 5.
 - **Work:** `do_spl_prompts_seed` (a dry run unless `DRY_RUN=0`; prd only on
   the owner's go, N4) creates `/prompts` with the spec 6.1 rules and the
-  starter docs, idempotent; every seeded doc passes `promptdoc.Extract` with
-  one block; user help for prompt docs; spec 200 row statuses.
+  starter docs through `spool doctree --ns prompts` (NS-4), idempotent; its
+  self-check reads every seeded doc back with `spool doctree prompt <doc>`
+  (PD-4, which calls PD-3's `GET .../prompt` and so `promptdoc.Extract`) and
+  fails on any refusal; the `.tst.sh` stubs `spool` (offline). PD-8 adds no
+  Go file. User help for prompt docs; spec 200 row statuses.
 - **Done and red control:** spec 7 PD-8; red: one seeded doc with 2 fences ->
   the seed self-check fails.
 - **Test column (R2):** `bash csi-spl-orc/src/bash/tests/spl-prompts-seed.tst.sh`;
@@ -480,14 +514,36 @@ commit subject scope, e.g. `feat(api, SPL-<n>): ... (spec 200 PD-1)`.
 
 | seat | vendor | sha | verdict |
 |---|---|---|---|
-| panel | per the holder (same-vendor under waiver `1a7c70da` unless `agy` is back) | v0.1 (this commit) | pending |
-| holder | dispatch holder | v0.1 | pending |
+| panel | `claude` seat c-226 (same-vendor, waiver `1a7c70da`) | v0.1 `194b3be4c` | FAIL, W1-W5 + N1-N6 (`csi-spl-doc/doc/md/spec-200-build/seat-claude.md`, seat `7e6189415`) |
+| panel | `claude` seat c-226 | v1.0 (this commit) | pending signature |
+| holder | dispatch holder | v1.0 | pending GO |
+
+Seat findings on v0.1 and what v1.0 does:
+
+- **W1** PD-8 waits on NS-3 (routes, `namespaces.md:562`) and NS-4 (`:563`),
+  not NS-2 part 2: fixed in 2.1, 2.2, 2.3, 3.8.
+- **W2** NS-3/NS-4/NS-5 share files with PD-3/PD-4/PD-5: added to 2.3 with
+  the "whichever places first" rule, and `After:` lines in 3.3-3.5. Beyond
+  the seat: NS-6 owns `wui:i18n/locales/*.json`, which PD-5 also edits
+  (`namespaces.md:566`); added too.
+- **W3** S12b placed as c-213, SPL-7343: PD-2 `After: SPL-7343` (2.1, 2.3,
+  3.2). SPL-6787 landed (`27b6d6b14`): that `After:` is met.
+- **W4** PD-8's self-check reads through `spool doctree prompt` (PD-4); PD-4
+  added to PD-8's `After:`; PD-8 still adds no `api:` file (3.8).
+- **W5** one live dev proof in PD-4 (3.4): a doc-linked loop fires with only
+  the block and `doc:<id>@rev<N>`, read back; a broken doc skips the fire.
+- **N1** agy quota: still not measured by this planner. **N2** noted; `:469`
+  holds. **N3** `git show origin/master:csi-spl-api/src/go/spool-hub-api/internal/store/loop_prompt_cap_test.go | grep -c '8000\|8001'` -> 20, so
+  the plan keeps 20 (the seat's 18 likely counted another pattern). **N4**
+  the three test files added to PD-2's column. **N5** noted: R7 GO by hand
+  under the waiver. **N6** PD-2 changes `:306` only, said in 3.2.
 
 ## 5. Versions
 
 | version | what |
 |---|---|
 | v0.1 | first plan on `ec2f3050e`: 8 rows in 5 batches; D1-D5 file moves and site corrections; PD-2 after SPL-6787 (c-152), PD-5 after SPL-7333 (c-136); PD-2 / S12b and PD-3 / S7 serialised; OQ1-OQ5 plus Q6-Q7 in one form |
+| v1.0 | seat c-226 W1-W5 folded: PD-8 after NS-3, NS-4 and PD-4; NS-3..NS-6 serialised with PD-3..PD-5; PD-2 after SPL-7343 (SPL-6787 landed); PD-8 self-check via `spool doctree prompt`; one live dev proof in PD-4; N3/N4/N6 answered. Re-read on `origin/master` `27b6d6b14` |
 
 ## 6. Owner questions (one form)
 
@@ -507,7 +563,7 @@ OQ1 Upper bound for typed and extracted prompts?
 (B) 32,000 characters, still 60 KiB
 (C) Also raise the message body limit from 64 KiB to 128 KiB, after a box spool rollout
 OQ2 Seed the /prompts namespace where?
-(A) Every new and existing workspace, once spec 137 NS-2 lands, with the generic starter docs
+(A) Every new and existing workspace, once spec 137 NS-3 and NS-4 land, with the generic starter docs
 (B) t1 first; other workspaces create /prompts on demand
 OQ3 Move Check report status to the Prompt block reader now (row PD-6)?
 (A) Yes, row PD-6
@@ -526,4 +582,4 @@ Q7 Who wraps the orchestrator prompt doc be6e6b23 in one Prompt heading and one 
 (B) The owner, by hand
 ```
 
-<!-- version: 0.1.0 · updated: 2026-12-05 · last-edit: 2026-12-05T23:10:00Z -->
+<!-- version: 1.0.0 · updated: 2026-12-06 · last-edit: 2026-12-06T00:50:00Z -->

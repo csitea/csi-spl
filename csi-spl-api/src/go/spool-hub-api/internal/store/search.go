@@ -24,6 +24,7 @@ func init() {
 	search.IssueStatusNormalize = NormalizeIssueStatus
 	search.IssuePriorityMin = IssuePriorityMin
 	search.IssuePriorityMax = IssuePriorityMax
+	search.TopicTagNormalize = NormalizeTopicTag
 }
 
 // ErrSearchBudget is a search statement that ran past its time budget
@@ -271,9 +272,11 @@ func (s *Memory) SearchTopics(_ context.Context, tenant string, q SearchQuery) (
 		msgs[m.TaskID] = append(msgs[m.TaskID], searchMsg(m))
 	}
 	var out []SearchTopicRow
+	tt := s.topicTagsLocked()
 	for _, id := range order {
 		r := byTask[id]
-		th := search.Topic{TaskID: id, Parent: r.Parent, Channel: r.Channel, Title: r.Title, LastAt: r.LastAt, Msgs: msgs[id]}
+		th := search.Topic{TaskID: id, Parent: r.Parent, Channel: r.Channel, Title: r.Title, LastAt: r.LastAt, Msgs: msgs[id],
+			Tags: tt.slugs(tenant, id)}
 		if !search.MatchTopic(q.Q.Root, th) || !q.older(r.LastAt, r.TaskID) {
 			continue
 		}

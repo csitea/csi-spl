@@ -784,6 +784,7 @@ func (s *Memory) CreateIssue(_ context.Context, in Issue, now time.Time) (Issue,
 		s.iss.rows[in.TenantID] = map[int]Issue{}
 	}
 	s.iss.rows[in.TenantID][in.Number] = copyIssue(in)
+	s.syncIssueTagsLocked(in.TenantID, in.TaskID, nil, in.Labels, in.CreatedBy, now)
 	links := make([]IssueDiscussion, 0, len(ds))
 	for _, d := range ds {
 		links = append(links, IssueDiscussion{TaskID: d, LinkedBy: in.CreatedBy, LinkedAt: now})
@@ -832,6 +833,7 @@ func (s *Memory) UpdateIssue(_ context.Context, tenant string, number int, p Iss
 	}
 	row.Prefix = s.iss.prefixOf(tenant)
 	s.iss.rows[tenant][number] = copyIssue(row)
+	s.syncIssueTagsLocked(tenant, row.TaskID, old.Labels, row.Labels, by, now)
 	s.iss.recordLocked(tenant, number, issueChanges(old, row)...)
 	if p.PriorityOwn && old.Priority != row.Priority {
 		s.iss.stampPriorityLocked(tenant, number, now)

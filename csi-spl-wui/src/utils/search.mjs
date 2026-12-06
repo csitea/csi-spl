@@ -52,6 +52,11 @@ function issueOperators() {
   ]
 }
 
+/** tag: (grammar 1.9, spec 196 section 8): one workspace tag on any kind,
+    topics, discussions and issues. Its values are the workspace's tags,
+    which the caller passes to completeOperators (the tag store). */
+const TAG_OPERATOR = { op: 'tag:', example: 'tag:billing' }
+
 /** The reserved in: / channel: words (#name is a channel): dm, archive (archived topics only, SPL-7280), file-streams, contacts. */
 const IN_VALUES = ['dm', 'archive', 'file-streams', 'contacts']
 
@@ -73,6 +78,7 @@ export const SEARCH_OPERATORS = [
   { op: 'subject:', example: 'subject:migration' },
   { op: 'name:', example: 'name:ops' },
   ...issueOperators(),
+  TAG_OPERATOR,
   { op: 'filename:', example: 'filename:"q3 report"' },
   { op: 'ext:', example: 'ext:pdf' },
   { op: 'larger:', example: 'larger:1M' },
@@ -83,9 +89,9 @@ export const SEARCH_OPERATORS = [
  * Hub catalogue plus the operators a document from before this grammar does
  * not list yet: tenant, event and issue (and their aliases) on type: and
  * kind:, kind: and channel: when the document has type: / in:, the reserved
- * in: / channel: words when the document gives them no values, and the issue
- * operators status:, priority:, assignee: and label:. A catalogue that
- * already has them is returned unchanged.
+ * in: / channel: words when the document gives them no values, the issue
+ * operators status:, priority:, assignee: and label:, and tag:. A catalogue
+ * that already has them is returned unchanged.
  */
 export function ensureSearchOperators(catalogue = SEARCH_OPERATORS) {
   const src = Array.isArray(catalogue) && catalogue.length ? catalogue : SEARCH_OPERATORS
@@ -117,8 +123,8 @@ export function ensureSearchOperators(catalogue = SEARCH_OPERATORS) {
     out.push({ op: 'channel:', example: 'channel:#lobby', values: Array.isArray(inn.values) ? inn.values.slice() : IN_VALUES.slice() })
     changed = true
   }
-  for (const extra of issueOperators()) {
-    if (!has(extra.op)) { out.push(extra); changed = true }
+  for (const extra of [...issueOperators(), TAG_OPERATOR]) {
+    if (!has(extra.op)) { out.push({ ...extra }); changed = true }
   }
   return changed ? out : src
 }
@@ -317,10 +323,11 @@ export function operatorTokenAt(text, caret) {
  * filename: and has:file. A finished closed value (`is:task`) offers nothing.
  * `from:` is open: `roster` is the peer list, matched by filterRosterMentions
  * (contains on the id and the label). Each hit inserts the bare id,
- * `from:CLE-3994 `. A miss invents nothing. `to:` stays closed.
+ * `from:CLE-3994 `. A miss invents nothing. `to:` stays closed. `tag:`
+ * offers `tags`, the workspace's tag slugs (spec 196 section 8).
  * → [{ insert, label }]
  */
-export function completeOperators(token, catalogue = SEARCH_OPERATORS, roster = []) {
+export function completeOperators(token, catalogue = SEARCH_OPERATORS, roster = [], tags = []) {
   const t = String(token || '').toLowerCase()
   if (!t) return []
   const colon = t.indexOf(':')
@@ -340,8 +347,9 @@ export function completeOperators(token, catalogue = SEARCH_OPERATORS, roster = 
     }
     return out
   }
-  const op = catalogue.find((o) => o.op === t.slice(0, colon + 1))
+  let op = catalogue.find((o) => o.op === t.slice(0, colon + 1))
   if (op && op.op === 'from:') return fromRosterCompletions(t.slice(colon + 1), roster)
+  if (op && op.op === 'tag:' && !op.values) op = { ...op, values: (Array.isArray(tags) ? tags : []).map(String) }
   if (!op || !op.values) return []
   const v = t.slice(colon + 1)
   return op.values

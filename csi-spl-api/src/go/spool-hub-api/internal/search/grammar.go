@@ -20,8 +20,10 @@ import (
 // 154 row B5, SPL-4197): type:contact, the reader's own contacts. 1.7 (spec
 // 100 section 15, SPL-6251): type:calendar, the workspace's calendar entries.
 // 1.8 (spec 187 row S2, SPL-6568): idle: and changed: on topics and issues;
-// key: and epic: on issues (spec 187 D23).
-const Version = "1.8"
+// key: and epic: on issues (spec 187 D23). 1.9 (spec 196 section 8,
+// SPL-7387): tag:, a workspace tag on any object kind (topics, discussions,
+// issues).
+const Version = "1.9"
 
 // Limits (search-v1 §1, §2.1).
 const (
@@ -156,6 +158,8 @@ const (
 	OpChanged = "changed"
 	OpKey     = "key"
 	OpEpic    = "epic"
+	// 1.9 (spec 196 section 8): tag: is global, one tag list for every kind.
+	OpTag = "tag"
 )
 
 // IssueStatuses and IssuePriorityMax are the issue workflow's closed sets.
@@ -170,6 +174,9 @@ var (
 	// (store.NormalizeIssueStatus: in_progress -> wip ...), so a query typed
 	// with the old names keeps working. nil = as typed.
 	IssueStatusNormalize func(string) string
+	// TopicTagNormalize is store.NormalizeTopicTag (spec 196 2.3): tag:#Q4
+	// is the tag q4. nil: tag: refuses every value.
+	TopicTagNormalize func(string) (string, error)
 )
 
 // Operator is one row of the operator table (search-v1 §3.2, §6).
@@ -226,6 +233,7 @@ var Operators = []Operator{
 	{Name: OpChanged, Values: "age", Applies: []Type{TypeTopic, TypeIssue}, Example: "changed:7d", Doc: "changed within this long (24h, 7d, 2w): a topic with a message since, an issue changed since; the inverse of idle:"},
 	{Name: OpKey, Values: "issue", Applies: []Type{TypeIssue}, Example: "key:SPL-7", Doc: "exactly this issue, by its key (key:SPL-7 is not SPL-70)"},
 	{Name: OpEpic, Values: "issue", Applies: []Type{TypeIssue}, Example: "epic:SPL-17", Doc: "the issues and subtasks under this level-1 row (an epic or feature), not the row itself (key: finds it)"},
+	{Name: OpTag, Values: "tag", Applies: []Type{TypeTopic, TypeIssue}, Example: "tag:billing", Doc: "a workspace tag (#billing or billing), on any kind: the topics and discussions, and the issues, that carry it"},
 }
 
 var opByName = func() map[string]*Operator {
@@ -809,10 +817,11 @@ func typeSet(ts []Type) map[Type]bool {
 // that applies only to opt-in types (status: and the other issue fields)
 // names its type, so "status:done" searches issues without a type:issue.
 // SPL-7188: issue is a default section only for a query with a free-text
-// word, so an operator-only query ("idle:30d") keeps its sections.
+// word, so an operator-only query ("idle:30d") keeps its sections; a tag:
+// term searches issues too (spec 196 section 8: tags are global).
 func defaultTypes(root *Node) map[Type]bool {
 	cand := typeSet(DefaultTypes)
-	if !hasText(root) {
+	if !hasText(root) && !hasTag(root) {
 		delete(cand, TypeIssue)
 	}
 	implied := map[Type]bool{}
@@ -837,6 +846,20 @@ func defaultTypes(root *Node) map[Type]bool {
 		return implied
 	}
 	return cand
+}
+
+// HasTag reports a tag: term in q: a section that matches tag: in the hub
+// reads the tags only then (no round trip on any other search).
+func (q *Query) HasTag() bool { return hasTag(q.Root) }
+
+// hasTag reports a tag: term anywhere (negated too: -tag:wip still asks
+// every kind a tag can be on).
+func hasTag(root *Node) bool {
+	found := false
+	walk(root, func(n *Node) {
+		found = found || (n.Kind == Leaf && n.Term.Op == OpTag)
+	})
+	return found
 }
 
 // hasText reports a free-text word not under a Not.

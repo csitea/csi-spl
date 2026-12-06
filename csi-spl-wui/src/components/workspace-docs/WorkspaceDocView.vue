@@ -967,6 +967,14 @@ defineExpose({ exportDoc, empty, say })
     box-shadow: var(--focus-3d);
   }
 }
+/* SPL-7384 (owner HUM-10, t1 f516f9d9): on a phone the left white space is
+   twice the right (28 px vs 14 px on the doc and paragraph box, 36 px vs 18 px
+   with the 1 px border and inner padding), while the section dots stay on screen */
+@media (max-width: 820px) {
+  .wsdoc__doc { padding-inline: 28px 14px; }
+  .wsdoc__dots { width: 22px; margin-inline-start: -24px; }
+  .wsdoc__para, .wsdoc__body { padding-inline: 7px 3px; }
+}
 </style>
 
 <!-- SPL-6139: the page background themes; not scoped, the default keys on the app theme on <html> -->

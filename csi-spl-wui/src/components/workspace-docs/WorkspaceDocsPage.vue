@@ -24,11 +24,14 @@
            the explorer tree's / and folder menus make a document, its rows
            open one. The heading stays for screen readers. The list (a phone,
            or no document yet) keeps all of it. -->
-      <h2 data-test="ws-docs-heading" :class="{ 'sr-only': docOpen }">{{ phoneList && drillTitle ? drillTitle : t('ws_doctree.title') }}</h2>
-      <!-- a drilled level opens as a document too: the menu's Edit (a folder level is no document) -->
-      <button v-if="phoneList && drillAt && !drillAt.startsWith('f:')" type="button" class="btn ghost" data-test="ws-docs-drill-open" @click="openDrilled">
-        {{ t('ws_doctree.doc_menu.edit') }}
-      </button>
+      <!-- SPL-7384 (owner HUM-10, t1 f516f9d9): no Edit button on mobile;
+           the title sits next to Back (5 mm / 19 px after it) and a double-tap
+           or double-click on a drilled doc/section title opens it for editing -->
+      <h2
+        data-test="ws-docs-heading"
+        :class="{ 'sr-only': docOpen, 'wsdocs-head__drill-title': drillEditable }"
+        @click="onHeadingClick"
+      >{{ phoneList && drillTitle ? drillTitle : t('ws_doctree.title') }}</h2>
       <!-- owner t1 889e15d9: a new document is made through the + and its
            modal, the issues page's pattern (SPL-978 round +; SPL-992 on a
            phone it floats bottom right) -->
@@ -291,9 +294,22 @@ async function openFromList(doc: string, item: string) {
   await open()
 }
 
+const drillEditable = computed(() => Boolean(phoneList.value && drillAt.value && !drillAt.value.startsWith('f:')))
+const DBL_TAP_MS = 350
+let headingTapAt = 0
 function openDrilled() {
   const [kind, doc, item] = drillAt.value.split(':')
   if (doc) void openFromList(doc, kind === 'i' ? item : '')
+}
+function onHeadingClick(ev: MouseEvent) {
+  if (!drillEditable.value) return
+  const now = performance.now()
+  if (ev.detail >= 2 || (headingTapAt > 0 && now - headingTapAt <= DBL_TAP_MS)) {
+    headingTapAt = 0
+    openDrilled()
+    return
+  }
+  headingTapAt = now
 }
 
 /** the list's Rename and Delete (its menu) */
@@ -451,8 +467,14 @@ defineExpose({ docs, docId, session, newOpen, pick, openAt, refreshDocs, docMove
   /* a document open: one strip (<= 46 px), no wrap: the Back chevron, then
      the contents toggle and the file menu (two 44 px taps) at the end
      (SPL-3233, SPL-6083). The heading is for screen readers only. */
+  /* SPL-7384: drill-down title sits on the top row, ~5 mm (19 px) after Back */
+  .wsdocs-head:not(.wsdocs-head--doc) { flex-wrap: nowrap; gap: 19px; }
+  .wsdocs-head:not(.wsdocs-head--doc) h2 { flex: 1 1 0; min-width: 0; }
+  .wsdocs-head__drill-title { touch-action: manipulation; }
   .wsdocs-head--doc { flex-wrap: nowrap; min-height: 45px; padding-block: 0; gap: 8px; }
   .wsdocs-head--doc .wsdocs-head__tools { flex: 0 0 auto; gap: 0; }
+  /* SPL-7384: the open doc sheet owns its 2:1 left/right white space (WorkspaceDocView) */
+  .wsdocs-body--sheet { padding-inline: 0; }
 }
 .wsdocs-note { padding: 12px 16px; }
 .wsdocs-stale {

@@ -143,6 +143,8 @@
 # mock bundle (n=1, 2026-12-01), until a refresh measures CI.
 # qto-copy-text-md (spec 113, SPL-7067) is new: 10 s, its one runner line on a
 # generated mock bundle (n=1, 2026-12-02), until a refresh measures CI.
+# qto-doc-mobile-layout (SPL-7384) is new: 18 s, its one runner line on a
+# generated mock bundle (n=1, 2026-12-06), until a refresh measures CI.
 # qto-doc-sheet (SPL-7178) is new: 23 s, the median of its two runner lines (25, 21 s)
 # on a generated mock bundle (n=2, 2026-12-03), until a refresh measures CI.
 # qto-doc-title (SPL-7215) is new: 40 s, its one runner line on a generated mock bundle
@@ -476,6 +478,7 @@ tests/e2e/public-calendar.test.mjs 6
 tests/e2e/pwa-resume-reload.test.mjs 6
 tests/e2e/qto-copy-text-md.test.mjs 10
 tests/e2e/qto-doc-background.test.mjs 10
+tests/e2e/qto-doc-mobile-layout.test.mjs 18
 tests/e2e/qto-doc-sheet.test.mjs 23
 tests/e2e/qto-doc-title.test.mjs 40
 tests/e2e/qto-mobile-docs-head.test.mjs 20

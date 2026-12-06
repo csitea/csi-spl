@@ -38,9 +38,9 @@ describe('the + control next to the Channels heading', () => {
 
   it('is a real button in the heading row, not a field in the channel list', () => {
     /* SPL-5268: the phone's top chevron (MobileBack top) may lead the row.
-       Spec 196 row T5a (SPL-6936): the heading is now the Channels | Topic
-       tags tab list, its first tab named Channels */
-    assert.match(sidebar, /<div class="sidebar-head">\s*(?:<!--[\s\S]*?-->\s*)?(?:<MobileBack top \/>\s*)?(?:<!--[\s\S]*?-->\s*)?<div class="channels-subtabs-wrap"[^>]*>\s*<div class="channels-subtabs" role="tablist"[^>]*>\s*<button[^>]*role="tab"[^>]*>\{\{ t\('sidebar\.channels'\) \}\}<\/button>/)
+       Spec 196 row T5a (SPL-6936): the heading is now a tab list; SPL-7385
+       (owner t1 4aebdaf5, poll 325d9800 A): its tabs are Channels | Tags | Recent */
+    assert.match(sidebar, /<div class="sidebar-head">\s*(?:<!--[\s\S]*?-->\s*)?(?:<MobileBack top \/>\s*)?(?:<!--[\s\S]*?-->\s*)?<div class="channels-subtabs-wrap"[^>]*>\s*(?:<!--[\s\S]*?-->\s*)?<div class="channels-subtabs" role="tablist"[^>]*>\s*<button\s+v-for="lt in listTabs"[^>]*role="tab"[^>]*>\{\{ t\(lt\.labelKey\) \}\}<\/button>/)
     assert.match(sidebar, /type="button"[\s\S]{0,200}data-testid="create-channel"/)
     assert.match(sidebar, /<UiIcon name="plus"/)
     /* the old always-open row is gone from the markup AND from the stylesheet */

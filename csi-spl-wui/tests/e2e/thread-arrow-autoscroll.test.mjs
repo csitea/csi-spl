@@ -117,6 +117,7 @@ const settled = (p) => p.evaluate(() => new Promise((res) => {
 const recordScroll = (p) => p.evaluate(() => {
   const sc = document.querySelector('aside.topic .feed-body')
   window.__stepScroll = sc ? [sc.scrollTop] : []
+  window.__edgeTrace = []
   if (sc && !sc.__recording) {
     sc.__recording = true
     sc.addEventListener('scroll', () => window.__stepScroll?.push(sc.scrollTop), { passive: true })
@@ -199,6 +200,7 @@ async function walk(order, motion, closeButtons = 'mac') {
     const m = await measure(page)
     prev = m?.id || prev
     const path = await stepPath(page)
+    if (motion === 'smooth') console.log(`TRACE ${label} ${key}`, JSON.stringify({ scroll: await page.evaluate(() => (window.__stepScroll || []).map(Math.round)), edge: await page.evaluate(() => window.__edgeTrace) }).slice(0, 3000))
     steps.push({ key, calm, ...m, edge: calm && onEdge(m, order), path })
   }
   const moved = new Set(steps.map((s) => s.id)).size >= 5

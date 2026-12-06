@@ -107,6 +107,7 @@ export function scrollStepIntoPane(scroller, row) {
   const edge = threadEdge(row)
   if (!edge) return scrollRowIntoPane(scroller, row)
   scrollRowToEdge(scroller, row, edge)
+  if (globalThis.__edgeTrace) globalThis.__edgeTrace.push(['start', scroller.scrollTop, edge, reduceMotion()])
   if (typeof requestAnimationFrame !== 'function') return
   const mine = ++settling
   const t0 = Date.now()
@@ -134,8 +135,10 @@ export function scrollStepIntoPane(scroller, row) {
     if (Math.abs(scroller.scrollTop - was) < 0.5) stillFor++
     else { moved = true; stillFor = 0; lastMove = Date.now() }
     const stalled = stillFor >= EDGE_STILL_FRAMES && Date.now() - lastMove > (moved ? EDGE_STILL_MS : EDGE_START_MS)
-    if (off && Math.abs(now - at) >= 1) align(false)
-    else if (off && stalled) align(true)
+    const act = off && Math.abs(now - at) >= 1 ? 'realign' : off && stalled ? 'snap' : '-'
+    if (globalThis.__edgeTrace) globalThis.__edgeTrace.push([age, Math.round(scroller.scrollTop), Math.round(now - at), Math.round(edgeGap(scroller, row, edge)), act])
+    if (act === 'realign') align(false)
+    else if (act === 'snap') align(true)
     at = now
     was = scroller.scrollTop
     requestAnimationFrame(tick)

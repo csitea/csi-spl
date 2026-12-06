@@ -275,6 +275,15 @@ if (import.meta.client && !api.mock) {
     border-bottom: 0;
     border-top: 1px solid var(--color-border);
   }
+  /* R7 W1 (c-216 on 0cd027540): at the pane's bottom the header's last row (the
+     tags, or row 2) shares the band of the collapse triangle (.pane-collapse:
+     inset-block-end 10px, 24px, 4px in from the start or end corner, the side
+     by the Win/Mac close_buttons rule). Its inline padding keeps the row's
+     controls (+ Add tag) clear of it on either side, so a click on them never
+     collapses the pane. */
+  .topic[data-order="newest-last"] > header > :is(.topic-head__row2, .tags-slot):last-child {
+    padding-inline: calc(4px + 24px + 4px);
+  }
 }
 /* spec 196 3.2 (row T6): the tag row under row 2, its own line; on a phone 44 px for its taps.
    26 px is the mounted bar's height (the + Add tag pill), so the header does not grow when it loads. */

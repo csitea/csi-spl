@@ -239,6 +239,49 @@ describe('scrollRowToEdge / scrollStepIntoPane', () => {
       else globalThis.window = had
     }
   })
+  it('at the scroller\'s end it asks for no more than the scroller can still move', () => {
+    const { scroller, row } = pane({ rowTop: 400 })
+    scroller.scrollHeight = 800
+    scroller.scrollTop = 150
+    const calls = []
+    scroller.scrollTo = (o) => calls.push(o)
+    scrollRowToEdge(scroller, row, 'top', true)
+    assert.equal(scroller.scrollTop, 200)
+    scrollRowToEdge(scroller, row, 'top')
+    assert.equal(calls.length, 0)
+  })
+  it('R7 N1: a smooth scroll that stopped short is finished at once; data-edge-settling marks the watch', () => {
+    const { scroller, row } = pane({ rowTop: 2000, order: 'newest-last' })
+    scroller.scrollHeight = 4000
+    scroller.scrollTop = 3400
+    row.isConnected = true
+    const attrs = new Map()
+    scroller.setAttribute = (k, v) => attrs.set(k, v)
+    scroller.removeAttribute = (k) => attrs.delete(k)
+    /* the smooth scroll is cancelled (another writer): scrollTo does nothing */
+    scroller.scrollTo = () => {}
+    const frames = []
+    const hadW = globalThis.window
+    const hadR = globalThis.requestAnimationFrame
+    globalThis.window = { matchMedia: () => ({ matches: false }) }
+    globalThis.requestAnimationFrame = (f) => frames.push(f)
+    const now = Date.now
+    let t = 1000
+    Date.now = () => t
+    try {
+      scrollStepIntoPane(scroller, row)
+      assert.equal(attrs.get('data-edge-settling'), '1')
+      for (let i = 0; i < 200 && frames.length; i++) { t += 16; frames.shift()() }
+      assert.equal(row.getBoundingClientRect().bottom, 700)
+      assert.equal(attrs.has('data-edge-settling'), false)
+    } finally {
+      Date.now = now
+      if (hadW === undefined) delete globalThis.window
+      else globalThis.window = hadW
+      if (hadR === undefined) delete globalThis.requestAnimationFrame
+      else globalThis.requestAnimationFrame = hadR
+    }
+  })
 })
 
 describe('SPL-7335 wiring', () => {
@@ -251,5 +294,7 @@ describe('SPL-7335 wiring', () => {
     const src = read('src/components/TopicPane.vue')
     assert.match(src, /:data-order="newestLast \? 'newest-last' : 'newest-first'"/)
     assert.match(src, /\.topic\[data-order="newest-last"\] > header \{\s*order: 1;/)
+    /* R7 W1: the bottom row keeps clear of the collapse triangle on either side */
+    assert.match(src, /> header > :is\(\.topic-head__row2, \.tags-slot\):last-child \{\s*padding-inline: calc\(4px \+ 24px \+ 4px\);/)
   })
 })

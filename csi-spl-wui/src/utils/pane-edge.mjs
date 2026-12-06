@@ -40,24 +40,38 @@ const reduceMotion = () => typeof window !== 'undefined' && typeof window.matchM
   && window.matchMedia('(prefers-reduced-motion: reduce)').matches
 
 /**
- * Scroll `scroller` (only it, never the document) so `row` sits on `edge`
- * of its visible box (inside its border). Smooth unless the reader asked
- * for reduced motion.
+ * How far `scroller` still has to move so `row` sits on `edge` of its visible
+ * box (inside its border), clamped to what the scroller can still scroll: 0
+ * when the reply is on its edge, or the scroller is at its end that way.
  */
-export function scrollRowToEdge(scroller, row, edge) {
-  if (!scroller || !row) return
+function edgeGap(scroller, row, edge) {
   const s = scroller.getBoundingClientRect()
   const top = s.top + (scroller.clientTop || 0)
   const bottom = scroller.clientHeight ? top + scroller.clientHeight : s.bottom
   const delta = edgeDelta(row.getBoundingClientRect(), { top, bottom }, edge)
-  if (!delta) return
-  const to = scroller.scrollTop + delta
-  if (typeof scroller.scrollTo === 'function' && !reduceMotion()) scroller.scrollTo({ top: to, behavior: 'smooth' })
+  const max = Math.max(0, (scroller.scrollHeight || 0) - (scroller.clientHeight || 0))
+  const to = scroller.scrollHeight ? Math.max(0, Math.min(max, scroller.scrollTop + delta)) : scroller.scrollTop + delta
+  return to - scroller.scrollTop
+}
+
+/**
+ * Scroll `scroller` (only it, never the document) so `row` sits on `edge`
+ * of its visible box. Smooth unless the reader asked for reduced motion or
+ * `instant`.
+ */
+export function scrollRowToEdge(scroller, row, edge, instant = false) {
+  if (!scroller || !row) return
+  const gap = edgeGap(scroller, row, edge)
+  if (Math.abs(gap) < 1) return
+  const to = scroller.scrollTop + gap
+  if (!instant && typeof scroller.scrollTo === 'function' && !reduceMotion()) scroller.scrollTo({ top: to, behavior: 'smooth' })
   else scroller.scrollTop = to
 }
 
 /** How long a step keeps the reply on its edge while the cards around it settle, in ms. */
 const EDGE_SETTLE_MS = 500
+/** The longest a step watches, in ms (a long smooth scroll still on its way). */
+const EDGE_CAP_MS = 1500
 
 /** `row`'s place in `scroller`'s content (independent of the scroll position). */
 const contentTop = (scroller, row) => row.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop
@@ -69,8 +83,12 @@ let settling = 0
  * any other feed brings it just inside. The cards re-render after the key
  * (measured on the mock: the card that lost the selection is 88 px for a few
  * frames, then 164 px again), so a box read once lands the reply 76 px off
- * the edge. For EDGE_SETTLE_MS after the key, each frame in which the reply's
- * place in the content moved aligns it again; the next step ends the watch.
+ * the edge: each frame in which the reply's place in the content moved
+ * aligns it again. A smooth scroll that stopped short (R7 N1, c-216: 2 of 8
+ * smooth runs left the reply 1664 px off the pane, the scroller standing
+ * still) is finished at once. The watch ends when the reply is on its edge
+ * and EDGE_SETTLE_MS have passed, at EDGE_CAP_MS, or at the next step; while
+ * it runs the scroller carries data-edge-settling (the e2e waits on it).
  */
 export function scrollStepIntoPane(scroller, row) {
   const edge = threadEdge(row)
@@ -80,13 +98,21 @@ export function scrollStepIntoPane(scroller, row) {
   const mine = ++settling
   const t0 = Date.now()
   let at = contentTop(scroller, row)
+  let was = scroller.scrollTop
+  scroller.setAttribute('data-edge-settling', '1')
+  const done = () => { if (mine === settling) scroller.removeAttribute('data-edge-settling') }
   const tick = () => {
-    if (mine !== settling || !row.isConnected || Date.now() - t0 > EDGE_SETTLE_MS) return
+    if (mine !== settling) return
+    if (!row.isConnected) return done()
+    const age = Date.now() - t0
+    const off = Math.abs(edgeGap(scroller, row, edge)) >= 1
+    if ((!off && age > EDGE_SETTLE_MS) || age > EDGE_CAP_MS) return done()
     const now = contentTop(scroller, row)
-    if (Math.abs(now - at) >= 1) {
-      at = now
-      scrollRowToEdge(scroller, row, edge)
-    }
+    const still = Math.abs(scroller.scrollTop - was) < 0.5
+    if (off && Math.abs(now - at) >= 1) scrollRowToEdge(scroller, row, edge)
+    else if (off && still) scrollRowToEdge(scroller, row, edge, true)
+    at = now
+    was = scroller.scrollTop
     requestAnimationFrame(tick)
   }
   requestAnimationFrame(tick)

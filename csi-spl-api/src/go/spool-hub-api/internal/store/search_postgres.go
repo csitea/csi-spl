@@ -29,6 +29,7 @@ import (
 type sqlc struct {
 	args []any
 	sig  bool
+	tn   string // the tenant's $n, for a leaf that reads a side table (tag:)
 }
 
 func (c *sqlc) arg(v any) string {
@@ -309,8 +310,36 @@ func (c *sqlc) topicLeaf(t *search.Term) string {
 	case search.OpBefore, search.OpAfter, search.OpOn, search.OpIdle, search.OpChanged:
 		// idle: is an Until (no message since), changed: a From (spec 187 S2)
 		return c.timeRange("t.last_at", t)
+	case search.OpTag:
+		return "t.task_id::uuid IN (" + c.taggedTasks(t.Value) + ")"
 	}
 	return "false"
+}
+
+// taggedTasks is the task ids linked to the tag
+// slug (spec 196 section 8): one probe of topic_tags' (tenant_id, slug) key
+// and topic_tag_links_by_tag.
+func (c *sqlc) taggedTasks(slug string) string {
+	return "SELECT ttl.task_id FROM topic_tag_links ttl JOIN topic_tags tt ON tt.tenant_id = ttl.tenant_id AND tt.tag_id = ttl.tag_id" +
+		" WHERE ttl.tenant_id = " + c.tn + " AND tt.slug = " + c.arg(slug)
+}
+
+// topicTagScope narrows the live rows to the tagged topics when a top-level
+// conjunct is tag: (spec 196 section 8), so a tag: search aggregates only
+// those topics, not every live message of the workspace. The final WHERE
+// still decides.
+func (c *sqlc) topicTagScope(root *search.Node) string {
+	kids := []*search.Node{root}
+	if root != nil && root.Kind == search.And {
+		kids = root.Kids
+	}
+	out := ""
+	for _, k := range kids {
+		if k != nil && k.Kind == search.Leaf && k.Term.Op == search.OpTag {
+			out += " AND task_id IN (" + c.taggedTasks(k.Term.Value) + ")"
+		}
+	}
+	return out
 }
 
 // pgScopeTenantBudget is pgScopeTenant plus a transaction-local
@@ -572,6 +601,7 @@ func (s *Postgres) SearchTopics(ctx context.Context, tenant string, q SearchQuer
 func searchTopicsSQL(tenant string, q SearchQuery, sig bool, ids []string) (string, []any) {
 	c := &sqlc{sig: sig}
 	t, now := c.arg(tenant), c.arg(q.Now)
+	c.tn = t
 	// The read door per MESSAGE, before the aggregate: a topic's
 	// title, parties, kinds and count come only from rows the viewer may read,
 	// and a topic with none of them is not there. It was decided on the whole
@@ -586,6 +616,7 @@ func searchTopicsSQL(tenant string, q SearchQuery, sig bool, ids []string) (stri
 	door += archivedScopeSQL("messages", t, c.arg(q.Lobby), q.Archived) // specs/041
 	door += relayHideSQL(q, "")
 	door += c.topicCandidates(q.Q.Root, t, now, ids)
+	door += c.topicTagScope(q.Q.Root)
 	where := c.cond(q.Q.Root, c.topicLeaf)
 	page := ""
 	if !q.AfterAt.IsZero() {

@@ -37,6 +37,7 @@ type Topic struct {
 	TaskID, Parent, Channel, Title string
 	LastAt                         time.Time
 	Msgs                           []Msg
+	Tags                           []string // its workspace tags (tag:, spec 196 section 8)
 }
 
 // Entity is a robot, user, channel, box, tenant or event.
@@ -60,6 +61,8 @@ type Entity struct {
 	// changed:).
 	Key, Epic string
 	Changed   time.Time
+	// 1.9 (spec 196 section 8): the issue's workspace tags (tag:).
+	Tags []string
 }
 
 // Eval evaluates n with leaf deciding each term; a nil n matches.
@@ -187,9 +190,21 @@ func MatchTopic(n *Node, th Topic) bool {
 			return th.TaskID == t.Value
 		case OpBefore, OpAfter, OpOn, OpIdle, OpChanged:
 			return inRange(th.LastAt, t)
+		case OpTag:
+			return hasSlug(th.Tags, t.Value)
 		}
 		return false
 	})
+}
+
+// hasSlug: tag: values and stored tags are both normalised slugs.
+func hasSlug(tags []string, slug string) bool {
+	for _, x := range tags {
+		if x == slug {
+			return true
+		}
+	}
+	return false
 }
 
 // MatchEntity reports whether e matches n.
@@ -236,6 +251,8 @@ func MatchEntity(n *Node, e Entity) bool {
 				}
 			}
 			return false
+		case OpTag:
+			return hasSlug(e.Tags, t.Value)
 		case OpIs:
 			switch t.Enum {
 			case "online":

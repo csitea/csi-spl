@@ -310,7 +310,7 @@ describe('operator autocomplete', () => {
   })
   it('the composer passes the roster into from: completions', () => {
     const src = messageComposerSrc()
-    assert.match(src, /completeOperators\(opTok\.value\.token, props\.operators, roster\.peers\)/)
+    assert.match(src, /completeOperators\(opTok\.value\.token, props\.operators, roster\.peers, tagValues\.value\)/)
     assert.match(src, /data-test="search-syntax-help"/)
     assert.match(src, /OP_PICKER_CAP/)
     assert.match(read('src/components/SearchPanelHelp.vue'), /data-test="search-operator-help"/)
@@ -932,5 +932,25 @@ describe('calendar hits (spec 100 section 15, SPL-6251)', () => {
       const d = JSON.parse(readFileSync(join(WUI, 'i18n/locales', f), 'utf8'))
       assert.equal(d.search.group.calendars, d.calendar.title, f)
     }
+  })
+})
+
+// Spec 196 section 8 (SPL-7387, grammar 1.9): tag: is global, and the
+// omnibox offers the workspace's tags after it. CONTROLS: a tag: token
+// without tags offers nothing (no invented value); a finished tag offers
+// nothing; an older hub catalogue without tag: gets it added.
+describe('tag: in the omnibox', () => {
+  const tags = ['billing', 'bills-q4', 'ops']
+  it('offers the workspace tags after tag:', () => {
+    assert.deepEqual(completeOperators('tag:bil', SEARCH_OPERATORS, [], tags).map((c) => c.insert), ['tag:billing ', 'tag:bills-q4 '])
+    assert.deepEqual(completeOperators('tag:', SEARCH_OPERATORS, [], tags).map((c) => c.label), ['tag:billing', 'tag:bills-q4', 'tag:ops'])
+    assert.deepEqual(completeOperators('tag:billing', SEARCH_OPERATORS, [], tags), [])
+    assert.deepEqual(completeOperators('tag:bil', SEARCH_OPERATORS, []), [])
+  })
+  it('lists tag: itself', () => {
+    assert.ok(SEARCH_OPERATORS.some((o) => o.op === 'tag:' && o.example === 'tag:billing'))
+    assert.ok(completeOperators('ta').some((c) => c.insert === 'tag:'))
+    const older = [{ op: 'from:', example: 'from:CLE-07' }]
+    assert.ok(ensureSearchOperators(older).some((o) => o.op === 'tag:'))
   })
 })

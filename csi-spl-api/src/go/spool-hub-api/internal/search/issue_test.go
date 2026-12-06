@@ -1,7 +1,9 @@
 package search
 
 import (
+	"errors"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -22,6 +24,17 @@ func issueFixture(t *testing.T) {
 		return s
 	}
 	IssuePriorityMin, IssuePriorityMax = 1, 5
+	// tag: (1.9): store hands NormalizeTopicTag over; this stand-in folds
+	// '#' and case and refuses a ',' (store/global_tags_test.go pins it)
+	tn := TopicTagNormalize
+	t.Cleanup(func() { TopicTagNormalize = tn })
+	TopicTagNormalize = func(raw string) (string, error) {
+		v := strings.ToLower(strings.TrimLeft(strings.TrimSpace(raw), "#"))
+		if v == "" || strings.ContainsAny(v, ", ") {
+			return "", errors.New("bad tag")
+		}
+		return v, nil
+	}
 }
 
 func TestIssueGrammar(t *testing.T) {

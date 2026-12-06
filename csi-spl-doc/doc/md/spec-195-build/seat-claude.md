@@ -304,6 +304,7 @@ then `cd csi-spl-iac && HYGIENE_TREE=<scratch>/clone-905a HYGIENE_MSG_RANGES=3b9
 |---|---|---|
 | `905a1f5fa0a1014de154ccf506dac8939dbc9dc3` (v0.1) | FAIL (W1-W5) | `c-519`, `claude` (same-vendor panel, waiver 1a7c70da) |
 | `772ed7254fe809e629d6fb3820ec82e2c2170343` (v1.0) | FAIL (V1-V2) | `c-519`, `claude` (same-vendor panel, waiver 1a7c70da) |
+| `758e4dc74cdca2d54cf277f3f1014b11f15bebe9` (v1.1) | **PASS** (signed, section 13) | `c-519`, `claude` (same-vendor panel, waiver 1a7c70da) |
 
 ## 12. Delta review of v1.0 (`772ed725`)
 
@@ -423,3 +424,62 @@ are a few lines. This seat signs the sha that folds them in.
 
 - **M1.** The exit-4 list has moved again (12.3, R3). Re-read it at
   placement, as plan:350-352 already says.
+
+## 13. Delta review of v1.1 (`758e4dc7`)
+
+Plan read: v1.1 on branch `review/c-499-spec195-build-plan-v1` at
+**`758e4dc74cdca2d54cf277f3f1014b11f15bebe9`** (`git ls-remote origin
+refs/heads/review/c-499-spec195-build-plan-v1` -> that sha at
+2026-12-06T07:3xZ and again at 16:18Z). `git merge-base --is-ancestor
+772ed7254 758e4dc74` -> rc 0; `git log 772ed7254..758e4dc74` -> one
+commit, author and committer the repo's canonical address (the leak-gate grep), no trailer.
+`git diff --stat 772ed7254 758e4dc74` -> 1 file, +38 -24. From here on
+"plan:N" is line N of the plan at `758e4dc7`, each checked with
+`git show 758e4dc74:<plan> | sed -n Np`.
+
+### 13.1 Verdict on 758e4dc7: PASS
+
+V1 and V2 are closed, M1 is noted, and the delta adds no defect. This
+seat signs `758e4dc74cdca2d54cf277f3f1014b11f15bebe9` (section 11).
+
+### 13.2 The v1.0 findings, closed
+
+- **V1:** T6's gate is now T2, T3 **and T4** served on dev and prd. T6
+  codes beside T4 and only its push waits. It reads that way in the 2.1
+  row (plan:173), 2.2 batch 4 (plan:277-281, `do_check_deploy_lag` "on
+  each of the three shas"), the T2-to-T3 window guard (plan:251), P3b
+  (plan:398-409, with the reason: only T4 writes `box_revokes` at revoke
+  time, spec:363-364), 3.6 After (plan:580-583), section 5 item 2
+  (plan:685-686) and section 7 (plan:703). The other fix (T4 drains
+  earlier revokes) is declined at plan:407-409: it needs a backfill from
+  `message_revocations` that the spec does not describe. This seat offered
+  the two as alternatives and accepts that reason. `grep -nE 'T2 and T3
+  (are )?served|batch 2, T6|batch 1 and batch 4'` on the v1.1 plan -> only
+  plan:714, the v1.0 row of the section 8 history.
+- **V2:** plan:532 -> `- **Files:** 2.2 batch 1 and batch 5, T11.`;
+  plan:584 -> `- **Files:** 2.2 batch 4, T6.`
+- **M1:** plan:356-357 records the 8 exit-4 lanes (`c-323` new) and the
+  re-read at placement.
+
+### 13.3 Checks on v1.1
+
+- **Spec drift.** `git log --oneline f74dea19a..origin/master --
+  csi-spl-doc/specs/195-message-revoke | wc -l` -> 0 (`origin/master`
+  `2e275a34a6` at 07:3xZ, `4b561be16d` at 16:18Z).
+- **Paths, R1, R3.** The `+`/`-` lines of the delta name one file,
+  `RevokeDialog.vue`, already in the T6 row (`git diff -U0 772ed7254
+  758e4dc74 | grep -E '^[+-][^+-]'`, then a path grep -> that one name).
+  No row's file list changed, so the R1 and R3 results of 12.3 stand; the
+  exit-4 list is re-read at placement (plan:356-357).
+- **Form.** `parsePoll` and `pollProblems`
+  (`csi-spl-wui/src/utils/poll.mjs`) on the block at plan:734-742 -> 2
+  questions, keys `ABC` and `AB`; `pollProblems` -> `[]`; plan:732 says
+  the first option of each is the recommended one.
+- **Hygiene.** `HYGIENE_TREE=<clone at 758e4dc7> ./run -a
+  do_check_dist_hygiene` -> `distribution-hygiene: clean`, rc 0.
+
+### 13.4 Notes
+
+- **M2.** The planner's report cites the T6 row as plan:170; at
+  `758e4dc7` it is plan:173 (v1.1 added 3 lines at plan:49-51). The plan
+  does not cite its own line numbers, so nothing needs to change.

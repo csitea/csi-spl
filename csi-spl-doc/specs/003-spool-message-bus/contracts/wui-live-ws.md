@@ -83,7 +83,7 @@ WS  ws(s)://<tenant>.<fqdn>/v1/wui/ws        lde: ws://t1.localhost:58080/v1/wui
 | `subscribe` | `peer` (v0.5) | DM follow: `peer` = `<agent-id>` or `<agent-id>@<box-id>` (else `400 bad_frame`). The socket gets every message stored **with no channel** whose `from` or `to` is that peer (and its box, when given) — new DM roots included. A socket with a member session gets only the ones it is party to (`from` or `to` is its own id), the same rule as `view-v1` §4.3 `dm=true`. Reply `subscribed {peer}` |
 | `subscribe` | `all: true` (v0.5) | thread-list follow: every message stored in the tenant; a DM (no channel) only when the socket's own id is its `from` or `to`. Reply `subscribed {all:true}` |
 | `unsubscribe` | `task_id` \| `channel` \| `peer` \| `all` | idempotent. No reply |
-| `send` | `msg_id?`, `task_id`, `kind?`, `body`, `files?`, `to?`, `channel?`, `parent_task_id?`, `is_parent?`, `mc_id?` | §4 (`mc_id`: spec 186 M2) |
+| `send` | `msg_id?`, `task_id`, `kind?`, `body`, `files?`, `to?`, `channel?`, `parent_task_id?`, `is_parent?`, `mc_id?`, `forward_of?` | §4 (`mc_id`: spec 186 M2; `forward_of` Planned, spec 185 F2) |
 | `topic_select` | `req_id`, `action`, `task_ids?`, `patterns?` | §4.1 (Planned, spec 186 M4): resolve ticked topics and title patterns on the hub |
 | `multicast_check` | `req_id`, `task_ids`, `files?`, `body` | §4.1 (Planned, spec 186 M4): read-only dry run for a multicast send |
 
@@ -175,6 +175,44 @@ Presence example (v0.3):
       `402 unpaid`, `missing_file`, token budget, demo checks) applies per copy
       unchanged. Resending an already-stored `msg_id` re-acks and is never
       refused by the quota or by `topic_archived`.
+
+- `forward_of` (Planned, spec 185 §7.1.1 / §7.1.3, F2; FR-021 of
+  `../../005-spool-wui/spec.md`): the `msg_id` of a card to forward, a UUID.
+  The hub stores a NEW reply in the existing topic `task_id` whose body and
+  files are the source's, verbatim, at that moment (a snapshot), with
+  `kind: note` and `from` = the forwarder; a plain copy, nothing on the view
+  row or the `message` frame says it is a forward. The source's root `msg_id`
+  is kept on the `messages` row as the hub-only column `fwd_of` (never inside
+  the v:1 object), so the author's attachment X also removes the file from
+  every forward of that card. The `to` of the stored message comes only from
+  the target topic's reply routing: an @mention in the forwarded body
+  dispatches no agent, and the after-store notes that read the body as the
+  sender's own words (the non-member and agents-humans-only mention notes, the
+  owner's priority word) are skipped. Absent = an ordinary send, unchanged.
+
+  ```json
+  { "type": "send", "msg_id": "<uuid, client-minted>",
+    "task_id": "<the target topic's task_id: an existing topic>",
+    "forward_of": "<the source's msg_id>", "is_parent": 0,
+    "channel": "<the target topic's channel; absent for a DM topic>" }
+  ```
+
+  - **Refusals for `forward_of`**:
+    - Not a UUID; or sent with a non-empty `body` or `files`, with
+      `is_parent` != 0, with `to` or `to_box` (the reply's `to` comes only
+      from the target's routing), or with `mc_id` -> `400 bad_json`.
+    - `forward_not_found` (404): the source is missing, or the forwarder may
+      not read it (`canReadMessage` and the topic door `canReadTopic`, the box
+      owner lock included), or it is hidden for the forwarder. One token and
+      detail for every case: it never reveals whether the card exists.
+    - `forward_no_topic` (404): `task_id` holds no topic the forwarder may
+      read (`canReadTopic`); without it an unknown `task_id` would open a new
+      topic, and a forward goes only into an existing one (spec 185 Q3). A DM
+      topic is a valid target.
+    - Then every existing `wuiSend` refusal applies to the target unchanged
+      (`topic_archived`, `unknown_channel`, `forbidden`, `402 unpaid`,
+      `429 quota`, `missing_file`). A resend of an already-stored `msg_id`
+      re-acks (the duplicate rule above); the `ack` is the ordinary one.
 
 ### 4.1 Multicast select and pre-check frames (Planned, spec 186 §7.1.2, M4)
 
@@ -295,6 +333,7 @@ list (first page), merged by `task_id` (v0.5).
 `unknown_tenant`, `multicast_no_topic` (404, spec 186 §7.1.1: a `send` with
 `mc_id`; also a `multicast_checked` target token), and Planned (spec 186 §7.1):
 `topic_select_bad_pattern` (400, reply token), `multicast_none` (reply token,
-`ok: false`).
+`ok: false`), and Planned (spec 185 §7.1.1, a `send` with `forward_of`):
+`forward_not_found` (404), `forward_no_topic` (404).
 
-<!-- version: 0.10.2 · updated: 2026-11-26 · last-edit: 2026-11-26T06:10:00Z -->
+<!-- version: 0.11.0 · updated: 2026-12-06 · last-edit: 2026-12-06T04:15:00Z -->

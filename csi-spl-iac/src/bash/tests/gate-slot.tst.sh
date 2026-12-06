@@ -64,7 +64,8 @@ gate b SPL_GATE_SLOTS=1
 if wait_event 20 logs b 'busy'; then
   if has b.in; then fail "1: gate b got in while gate a held the only slot"
   else pass "1: gate b waits while gate a holds the only slot"; fi
-  logs b 'slot 1: x-a' && pass "1: the wait line names the holder (x-a)" \
+  # the holder lines follow the "busy" line in a separate write: wait for them
+  wait_event 20 logs b 'slot 1: x-a' && pass "1: the wait line names the holder (x-a)" \
     || fail "1: the wait line does not name the holder: $(cat "$T/b.log")"
 else
   fail "1: gate b never waited (both in at once?): a.in=$(has a.in && echo y) b.in=$(has b.in && echo y)"

@@ -541,7 +541,10 @@
     "tenant_hint_switch": "Valitse tästä toinen työtila vaihtaaksesi siihen.",
     "tenant_switch_failed": "Työtilan vaihto epäonnistui. Yritä uudelleen.",
     "channels": "Kanavat",
-    "channels_tabs_label": "Kanavat tai tunnisteet",
+    "channels_tabs_label": "Kanavat, tunnisteet tai viimeisimmät",
+    "recent": "Viimeisimmät",
+    "recent_empty": "Et ole avannut yhtään aihetta viimeisen 24 tunnin aikana.",
+    "recent_visits": "Avauksia viimeisen 24 tunnin aikana: {n}",
     "topic_tags": "Tunnisteet",
     "direct_messages": "Yksityisviestit",
     "messages": "Viestit",
@@ -580,7 +583,8 @@
       "topic_tags": "Tämän työtilan aiheisiin lisätyt tunnisteet käyttömäärän mukaan järjestettyinä. Napsauta tunnistetta nähdäksesi sen aiheet kaikilta kanavilta. Tunnisteen vieressä oleva + lisää sen suodattimeen, jolloin näytetään vain aiheet, joilla on kaikki valitut tunnisteet; Ctrl- tai Cmd-napsautus tekee saman.",
       "direct_messages": "Avaa keskustelu napsauttamalla henkilöä tai bottia. Valikko voi estää, mykistää tai kiinnittää, ja ylläpitäjä voi myös poistaa. Vedä riviä, niin järjestys säilyy; uusi tulokas jää järjestämiesi rivien alle.",
       "agents": "Napsauta agenttia nähdäksesi mikä se on — Claude, Antigravity, Grok vai Qwen — millä boxilla se on ja onko se linjoilla. Vedä osion kuvaketta asettaaksesi Agentit-osion paikan.",
-      "boxes": "Napsauta boxia nähdäksesi, ketkä ovat siinä — ihmiset ja agentit — ja onko se verkossa. Vedä osion kuvaketta asettaaksesi, missä Boxes on."
+      "boxes": "Napsauta boxia nähdäksesi, ketkä ovat siinä — ihmiset ja agentit — ja onko se verkossa. Vedä osion kuvaketta asettaaksesi, missä Boxes on.",
+      "recent": "Aiheet, jotka avasit useimmin viimeisen 24 tunnin aikana, useimmin avatut ensin. Avaa aihe napsauttamalla sitä."
     },
     "row_muted": "{name} on mykistetty tässä selaimessa: poista mykistys napsauttamalla",
     "row_menu": {

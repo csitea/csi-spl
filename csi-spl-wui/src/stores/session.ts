@@ -68,6 +68,8 @@ export interface SessionClaims {
   calendar_filter?: CalendarFilter | null
   /** SPL-6933 "Page size": the rows a paged list shows and adds per Load more, 1..999, per workspace; null = never picked (30). */
   page_size?: number | null
+  /** SPL-7385 The left panel list tab last picked, per workspace; null = never picked (Channels). */
+  list_tab?: 'channels' | 'tags' | 'recent' | null
 }
 
 /** Spec 097 11.8.2: the hub's auth.CalendarFilter, at most 20 of each list. */
@@ -220,12 +222,16 @@ function claimMirrors(claims: Ref<SessionClaims | null>) {
   return { setPreferredLocale, setDiagnosticsEnabled, setName, setPreferredTheme, setSubmitKey, setRailOrder, setViewPref, setIssuesColumns, setIssuesSort, setPaneSizes, setTimeZone, setKeyboardShortcuts, setHoursReading }
 }
 
-/* SPL-6933: mirror the page size (optimistic; reverted on a failed save); null = never picked (30). */
+/* SPL-6933: mirror the page size (optimistic; reverted on a failed save); null = never picked (30).
+   SPL-7385: and the left panel list tab, saved on each pick. */
 function pageSizeMirror(claims: Ref<SessionClaims | null>) {
   function setPageSize(size: number | null) {
     if (claims.value) claims.value = { ...claims.value, page_size: size }
   }
-  return { setPageSize }
+  function setListTab(tab: SessionClaims['list_tab']) {
+    if (claims.value) claims.value = { ...claims.value, list_tab: tab }
+  }
+  return { setPageSize, setListTab }
 }
 
 /* Spec 097 11.8.2 (row T16): mirror the remembered Calendar filter after its save, without another probe; null forgets it. */

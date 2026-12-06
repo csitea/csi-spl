@@ -311,6 +311,10 @@ declare module '~/utils/spool-client.mjs' {
     }>
     /** spec 062 §2.4: write f:seen / f:<msg_id> read marks. */
     markFlow(marks: Record<string, { ts: string, id?: string }>): Promise<unknown>
+    /** SPL-7385: one topic open (POST /v1/me/visits); answers the Recent list. */
+    recordTopicVisit(taskId: string): Promise<unknown>
+    /** SPL-7385: the reader's topics opened most in the last 24 hours (GET /v1/me/visits). */
+    recentTopics(): Promise<unknown>
   }
 }
 

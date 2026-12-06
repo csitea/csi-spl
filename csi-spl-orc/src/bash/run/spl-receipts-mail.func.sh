@@ -124,7 +124,8 @@ _spl_rcpt_load_cnf() {
   local f="$1" k v
   [[ -e "$f" ]] || return 0
   [[ -f "$f" && -r "$f" ]] || { do_log "FATAL RECEIPTS_CNF_FILE is not a readable file: $f"; return 1; }
-  [[ "$(stat -c %a "$f")" == 600 ]] || { do_log "FATAL $f must be mode 0600 (it names addresses)"; return 1; }
+  [[ "$(stat -c %a "$f")" == 600 && "$(stat -c %U "$f")" == "$(id -un)" ]] ||
+    { do_log "FATAL $f must be mode 0600 and owned by $(id -un) (it names addresses)"; return 1; }
   while IFS='=' read -r k v; do
     [[ "$k" =~ ^(TENANT_ID|RECEIPTS_CHANNEL|DESK_AGENT|DESK_BOX|RECEIPTS_LEDGER|RECEIPTS_MAIL_TO|RECEIPTS_MAIL_FROM|RECEIPTS_SMTP_HOST|RECEIPTS_SMTP_PORT|RECEIPTS_SMTP_USER|RECEIPTS_SMTP_PASSWORD_FILE)$ ]] || continue
     v="${v%\"}"; v="${v#\"}"; v="${v%\'}"; v="${v#\'}"
@@ -146,7 +147,8 @@ _spl_rcpt_mail_ready() {
   [[ "${RECEIPTS_SMTP_PORT:-587}" =~ ^[1-9][0-9]{0,4}$ ]] || miss+=("RECEIPTS_SMTP_PORT(not a port)")
   if [[ -n "$pw" ]]; then
     if [[ ! -f "$pw" || ! -s "$pw" ]]; then miss+=("RECEIPTS_SMTP_PASSWORD_FILE(missing or empty)")
-    elif [[ "$(stat -c %a "$pw")" != 600 ]]; then miss+=("RECEIPTS_SMTP_PASSWORD_FILE(not mode 0600)"); fi
+    elif [[ "$(stat -c %a "$pw")" != 600 ]]; then miss+=("RECEIPTS_SMTP_PASSWORD_FILE(not mode 0600)")
+    elif [[ "$(stat -c %U "$pw")" != "$(id -un)" ]]; then miss+=("RECEIPTS_SMTP_PASSWORD_FILE(not owned by $(id -un))"); fi
   fi
   (( ${#miss[@]} == 0 )) && return 0
   if (( dry )); then
@@ -309,11 +311,14 @@ _spl_rcpt_type() {
 }
 
 # _spl_rcpt_smtp <w>: $w/msg over SMTP with STARTTLS required. The password
-# travels via a 0600 scratch netrc only: never argv, stdout or a log.
+# travels via a 0600 scratch netrc only: never argv, stdout or a log. It is a
+# quoted netrc token (\ and " escaped), so an app password shown in groups
+# with spaces is read whole.
 _spl_rcpt_smtp() {
-  local w="$1" host="$RECEIPTS_SMTP_HOST" port="${RECEIPTS_SMTP_PORT:-587}" rc=0
-  (umask 077 && printf 'machine %s login %s password %s\n' "$host" "$RECEIPTS_SMTP_USER" \
-    "$(tr -d '\r\n' <"$RECEIPTS_SMTP_PASSWORD_FILE")" >"$w/netrc") || return 1
+  local w="$1" host="$RECEIPTS_SMTP_HOST" port="${RECEIPTS_SMTP_PORT:-587}" rc=0 pw
+  pw="$(tr -d '\r\n' <"$RECEIPTS_SMTP_PASSWORD_FILE")"
+  pw="${pw//\\/\\\\}"; pw="${pw//\"/\\\"}"
+  (umask 077 && printf 'machine %s login %s password "%s"\n' "$host" "$RECEIPTS_SMTP_USER" "$pw" >"$w/netrc") || return 1
   curl --silent --show-error --fail --ssl-reqd --max-time 120 --url "smtp://$host:$port" --netrc-file "$w/netrc" \
     --mail-from "$RECEIPTS_MAIL_FROM" --mail-rcpt "$RECEIPTS_MAIL_TO" --upload-file "$w/msg" >"$w/smtp.out" 2>&1 || rc=$?
   shred -u "$w/netrc" 2>/dev/null || rm -f "$w/netrc"

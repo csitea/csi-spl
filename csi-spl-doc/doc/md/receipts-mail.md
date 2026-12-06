@@ -38,8 +38,9 @@ it in a log line or a post.
 
 Every setting can be an env var; the rest come from
 `RECEIPTS_CNF_FILE` (default `$HOME/.config/csi-spl/receipts-mail.env`),
-`KEY=value` lines, mode `0600`, owned by the user who runs the action, never in
-git. The env wins over the file.
+`KEY=value` lines, mode `0600`, owned by the user who runs the action (both
+are checked: anything else is refused), never in git. The env wins over the
+file.
 
 | key | what |
 |---|---|
@@ -52,7 +53,7 @@ git. The env wins over the file.
 | `RECEIPTS_SMTP_HOST` | the SMTP submission host of that sender's mail provider |
 | `RECEIPTS_SMTP_PORT` | default `587` (STARTTLS required) |
 | `RECEIPTS_SMTP_USER` | the SMTP login, usually the sender address |
-| `RECEIPTS_SMTP_PASSWORD_FILE` | a mode `0600` file holding the SMTP password (an app password) and nothing else |
+| `RECEIPTS_SMTP_PASSWORD_FILE` | a mode `0600` file, owned by the run user, holding the SMTP password (an app password; spaces are kept) and nothing else |
 | `RECEIPTS_LEDGER` | default `$HOME/.local/state/csi-spl/receipts-mail.tsv` |
 
 With `DRY_RUN=0` a missing or loose setting is a FATAL before any hub call;
@@ -72,9 +73,23 @@ From `csi-spl-orc`, as the user who owns the desk and the configuration:
    list back into the topic.
 3. A past month: add `RECEIPTS_MONTH=YYYY-MM`.
 
+The default month is the current UTC month. A receipt attached in last
+month's topic after that month's last run is mailed only by a run with
+`RECEIPTS_MONTH=<last month>`: on the first run of a new month, run the
+previous month once too.
+
 The ledger makes a re-run safe: a file already mailed is skipped. A run that
 fails part way stops at the failing file; the next run continues there. Two
 runs at once: the second is refused (a lock beside the ledger).
+
+- A mail the relay refuses gets no ledger row, so the next run sends it.
+- If the relay accepted a mail but the connection failed before curl saw
+  the answer, the run treats it as refused and the next run sends that file
+  again: SMTP cannot tell the two apart. The inbox may then hold one
+  duplicate.
+- If the mails went out but the post back into the topic failed, the ledger
+  already holds them, so no later run posts that list again. The run ends
+  with a FATAL naming the cause; the ledger rows (section 4) are the record.
 
 ## 4. The ledger
 
@@ -86,7 +101,8 @@ outside git, mode `0600`.
 
 `csi-spl-orc/src/bash/tests/spl-receipts-mail.tst.sh` (hub and SMTP stubbed,
 no real mail): the dry run mails nothing, the same sha posted twice is mailed
-once, a second run mails nothing, a missing credential fails before any hub
-call, the month topic is picked by name and a new month is opened, bytes that
+once, a second run mails nothing, a mail the relay refuses is not ledgered
+and the next run sends it, a missing credential fails before any hub call, the
+password reaches curl as one quoted token, the month topic is picked by name and a new month is opened, bytes that
 do not match their sha256 are not mailed, and the configuration file's mode
 and precedence.

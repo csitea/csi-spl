@@ -541,7 +541,10 @@
     "tenant_hint_switch": "Izvēlieties šeit citu darbvietu, lai pārslēgtos uz to.",
     "tenant_switch_failed": "Neizdevās nomainīt darbvietu. Mēģiniet vēlreiz.",
     "channels": "Kanāli",
-    "channels_tabs_label": "Kanāli vai birkas",
+    "channels_tabs_label": "Kanāli, birkas vai nesenie",
+    "recent": "Nesenie",
+    "recent_empty": "Pēdējo 24 stundu laikā neesat atvēris nevienu tēmu.",
+    "recent_visits": "Atvēršanas reizes pēdējās 24 stundās: {n}",
     "topic_tags": "Birkas",
     "direct_messages": "Tiešās ziņas",
     "messages": "Ziņas",
@@ -580,7 +583,8 @@
       "topic_tags": "Šīs darbvietas tēmām piešķirtās birkas, sakārtotas pēc lietojuma. Noklikšķiniet uz birkas, lai redzētu tās tēmas no visiem kanāliem. Poga + blakus birkai pievieno to filtram, tāpēc tiek rādītas tikai tēmas ar visām izvēlētajām birkām; Ctrl vai Cmd + klikšķis dara to pašu.",
       "direct_messages": "Noklikšķiniet personu vai botu, lai atvērtu sarunu. Izvēlne var bloķēt, apklusināt vai piespraust, un administrators var arī noņemt. Velciet rindu, lai iestatītu secību; jauns cilvēks paliek zem sakārtotajām rindām.",
       "agents": "Noklikšķiniet uz aģenta, lai redzētu, kas tas ir — Claude, Antigravity, Grok vai Qwen — uz kura box tas darbojas un vai ir tiešsaistē. Velciet sadaļas ikonu, lai noteiktu, kur atrodas Aģenti.",
-      "boxes": "Noklikšķiniet uz box, lai redzētu, kas uz tā ir — cilvēki un aģenti — un vai tas ir tiešsaistē. Velciet sadaļas ikonu, lai norādītu, kur atrodas Boxes."
+      "boxes": "Noklikšķiniet uz box, lai redzētu, kas uz tā ir — cilvēki un aģenti — un vai tas ir tiešsaistē. Velciet sadaļas ikonu, lai norādītu, kur atrodas Boxes.",
+      "recent": "Tēmas, kuras pēdējo 24 stundu laikā atvērāt visbiežāk, biežāk atvērtās vispirms. Noklikšķiniet uz tēmas, lai to atvērtu."
     },
     "row_muted": "{name} šajā pārlūkā ir izslēgta skaņa: noklikšķiniet, lai ieslēgtu skaņu",
     "row_menu": {

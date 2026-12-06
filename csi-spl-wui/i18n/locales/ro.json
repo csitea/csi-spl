@@ -541,7 +541,10 @@
     "tenant_hint_switch": "Alege aici alt spațiu de lucru ca să treci la el.",
     "tenant_switch_failed": "Spațiul de lucru nu a putut fi schimbat. Încercați din nou.",
     "channels": "Canale",
-    "channels_tabs_label": "Canale sau etichete",
+    "channels_tabs_label": "Canale, etichete sau recente",
+    "recent": "Recente",
+    "recent_empty": "Nu ați deschis niciun subiect în ultimele 24 de ore.",
+    "recent_visits": "Deschideri în ultimele 24 de ore: {n}",
     "topic_tags": "Etichete",
     "direct_messages": "Mesaje directe",
     "messages": "Mesaje",
@@ -580,7 +583,8 @@
       "topic_tags": "Etichete puse pe subiectele din acest spațiu de lucru, ordonate după utilizare. Faceți clic pe o etichetă pentru a vedea subiectele ei din toate canalele. Butonul + de lângă o etichetă o adaugă la filtru, astfel încât sunt afișate doar subiectele care au toate etichetele alese; Ctrl sau Cmd + clic face același lucru.",
       "direct_messages": "Faceți clic pe o persoană sau un bot ca să deschideți conversația. Meniul poate bloca, amuți sau fixa, iar un administrator poate și elimina. Trageți un rând ca să fixați ordinea; cineva nou rămâne sub rândurile aranjate.",
       "agents": "Dă clic pe un agent pentru a vedea ce este — Claude, Antigravity, Grok sau Qwen — pe ce box rulează și dacă este online. Trage pictograma secțiunii pentru a stabili unde stă Agenți.",
-      "boxes": "Faceți clic pe un box pentru a vedea cine este pe el — persoanele și agenții — și dacă este online. Trageți pictograma secțiunii pentru a stabili unde stă Boxes."
+      "boxes": "Faceți clic pe un box pentru a vedea cine este pe el — persoanele și agenții — și dacă este online. Trageți pictograma secțiunii pentru a stabili unde stă Boxes.",
+      "recent": "Subiectele pe care le-ați deschis cel mai des în ultimele 24 de ore, cele mai deschise primele. Faceți clic pe unul pentru a-l deschide."
     },
     "row_muted": "{name} este dezactivat sonor în acest browser: dați clic pentru a activa sunetul",
     "row_menu": {

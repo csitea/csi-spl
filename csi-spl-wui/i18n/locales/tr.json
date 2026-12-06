@@ -541,7 +541,10 @@
     "tenant_hint_switch": "Buradan başka bir çalışma alanı seçerek ona geçin.",
     "tenant_switch_failed": "Çalışma alanı değiştirilemedi. Tekrar deneyin.",
     "channels": "Kanallar",
-    "channels_tabs_label": "Kanallar veya etiketler",
+    "channels_tabs_label": "Kanallar, etiketler veya son açılanlar",
+    "recent": "Son açılanlar",
+    "recent_empty": "Son 24 saatte hiçbir konu açmadınız.",
+    "recent_visits": "Son 24 saatteki açılış sayısı: {n}",
     "topic_tags": "Etiketler",
     "direct_messages": "Doğrudan mesajlar",
     "messages": "Mesajlar",
@@ -580,7 +583,8 @@
       "topic_tags": "Bu çalışma alanındaki konulara eklenen etiketler, kullanıma göre sıralanır. Bir etiketin tüm kanallardaki konularını görmek için ona tıklayın. Etiketin yanındaki + onu filtreye ekler; böylece yalnızca seçilen tüm etiketleri taşıyan konular listelenir. Ctrl veya Cmd + tıklama da aynısını yapar.",
       "direct_messages": "Konuşmayı açmak için bir kişiye veya bota tıklayın. Menü engelleyebilir, sessize alabilir veya sabitleyebilir; bir yönetici kaldırabilir de. Sırayı belirlemek için bir satırı sürükleyin; yeni biri düzenlediğiniz satırların altında kalır.",
       "agents": "Ne olduğunu görmek için bir ajana tıklayın — Claude, Antigravity, Grok ya da Qwen — hangi box üzerinde çalıştığını ve çevrimiçi olup olmadığını. Ajanlar bölümünün yerini ayarlamak için bölüm simgesini sürükleyin.",
-      "boxes": "Üzerinde kimlerin olduğunu — kişileri ve ajanları — ve çevrimiçi olup olmadığını görmek için bir box'a tıklayın. Boxes'ın nerede duracağını ayarlamak için bölüm simgesini sürükleyin."
+      "boxes": "Üzerinde kimlerin olduğunu — kişileri ve ajanları — ve çevrimiçi olup olmadığını görmek için bir box'a tıklayın. Boxes'ın nerede duracağını ayarlamak için bölüm simgesini sürükleyin.",
+      "recent": "Son 24 saatte en sık açtığınız konular, en çok açılanlar önce. Açmak için bir konuya tıklayın."
     },
     "row_muted": "{name} bu tarayıcıda sessize alındı: sesi açmak için tıklayın",
     "row_menu": {

@@ -7,6 +7,7 @@ import { usePaneCollapse } from '~/stores/pane-collapse'
 import { useNotificationStore } from '~/stores/notification'
 import { useChannelStore } from '~/stores/channel'
 import { currentPageSize } from '~/composables/usePageSize'
+import { noteTopicVisit } from '~/utils/topic-visit'
 import { matchesSearch, mergeById, newestFirst, pendingRow, rootAndReplies, windowed, withoutMsg } from '~/utils/feed.mjs'
 import { catchUp, isDoor, withSessionRetry } from '~/utils/live-follow.mjs'
 import { channelView, parseMention } from '~/utils/channel-feed.mjs'
@@ -224,6 +225,8 @@ async function open(s: Live, id: string, opts: OpenOpts = {}) {
   if (id !== taskId.value) s.seenAtOpen.value = useNotificationStore().topicRead[id]
   /* SPL-2430: the right pane's "new" divider, from the mark before this open */
   if (key === 'pane' && id !== taskId.value) useNotificationStore().enterTopic(id)
+  /* SPL-7385: an open in the right pane counts for the Recent tab (a re-read of the topic on screen does not) */
+  if (key === 'pane' && id !== taskId.value) noteTopicVisit(id)
   /* the lobby's room task is opened by the page, not by the reader: only the right pane's store moves the reader */
   if (key === 'pane') usePaneFocus().openedTopic()
   /* SPL-6889: an opened topic is never left in a collapsed strip. Only a NEW

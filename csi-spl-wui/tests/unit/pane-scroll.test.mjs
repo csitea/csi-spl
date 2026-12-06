@@ -282,6 +282,50 @@ describe('scrollRowToEdge / scrollStepIntoPane', () => {
       else globalThis.requestAnimationFrame = hadR
     }
   })
+  it('wf 10 47672496774: a smooth scroll cancelled by another writer is asked again, not jumped to its end', () => {
+    const { scroller, row } = pane({ rowTop: 0, order: 'newest-last' })
+    scroller.scrollHeight = 2400
+    scroller.scrollTop = 1745
+    row.isConnected = true
+    scroller.setAttribute = () => {}
+    scroller.removeAttribute = () => {}
+    const asks = []
+    scroller.scrollTo = (o) => asks.push(o.top)
+    const frames = []
+    const hadW = globalThis.window
+    const hadR = globalThis.requestAnimationFrame
+    globalThis.window = { matchMedia: () => ({ matches: false }) }
+    globalThis.requestAnimationFrame = (f) => frames.push(f)
+    const now = Date.now
+    let t = 1000
+    Date.now = () => t
+    try {
+      scrollStepIntoPane(scroller, row)
+      assert.equal(asks.length, 1)
+      /* the trace: the feed's bottom pin writes 1760 in the first frame, which
+         cancels the smooth scroll; it stands there until it is asked again */
+      const glide = [1400, 1000, 600, 200, 0]
+      let g = -1
+      let jumped = ''
+      for (let i = 0; i < 200 && frames.length; i++) {
+        t += 16
+        if (i === 0) scroller.scrollTop = 1760
+        else if (asks.length > 1 && g < glide.length - 1) scroller.scrollTop = glide[++g]
+        const set = scroller.scrollTop
+        frames.shift()()
+        if (!jumped && scroller.scrollTop !== set) jumped = `frame ${i}: ${set} -> ${scroller.scrollTop}`
+      }
+      assert.equal(jumped, '', `the watch wrote scrollTop at once (${jumped})`)
+      assert.equal(asks.length, 2)
+      assert.equal(scroller.scrollTop, 0)
+    } finally {
+      Date.now = now
+      if (hadW === undefined) delete globalThis.window
+      else globalThis.window = hadW
+      if (hadR === undefined) delete globalThis.requestAnimationFrame
+      else globalThis.requestAnimationFrame = hadR
+    }
+  })
   it('wf 10 47616892096: a smooth scroll that pauses a few frames mid-way is not jumped to its end', () => {
     const { scroller, row } = pane({ rowTop: 0, order: 'newest-last' })
     scroller.scrollHeight = 2400

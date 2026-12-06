@@ -80,6 +80,12 @@ const EDGE_STILL_FRAMES = 2
 const EDGE_STILL_MS = 150
 /** A smooth scroll that has not moved this long after it was asked, in ms, never started. */
 const EDGE_START_MS = 300
+/** A stalled smooth scroll is asked again this many times before it is
+ * finished at once: another writer's scrollTop (the newest-last feed keeping
+ * its bottom as a card grows: 1745 -> 1760 in the first frame, traced on a
+ * hosted runner, wf 10 run 47672496774) cancels a smooth scroll in Chrome,
+ * and snapping it then made the step jump instead of glide. */
+const EDGE_SMOOTH_RETRIES = 1
 
 /** `row`'s place in `scroller`'s content (independent of the scroll position). */
 const contentTop = (scroller, row) => row.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop
@@ -96,7 +102,9 @@ let settling = 0
  * smooth runs left the reply 1664 px off the pane, the scroller standing
  * still) is finished at once: stalled means it moved and then stood still
  * for EDGE_STILL_FRAMES frames and EDGE_STILL_MS, or never started
- * EDGE_START_MS after it was asked (R7 W1 on 8d812545f: Chrome starts a
+ * EDGE_START_MS after it was asked; it is asked again smoothly
+ * EDGE_SMOOTH_RETRIES times (another writer cancels a smooth scroll) and
+ * only then finished at once (R7 W1 on 8d812545f: Chrome starts a
  * smooth scroll a few frames late, so a first still frame is not a stall;
  * on a slow CI runner it also pauses a few frames mid-way, so frames alone
  * are not a stall either). The watch ends when the reply is on its edge
@@ -114,6 +122,8 @@ export function scrollStepIntoPane(scroller, row) {
   let was = scroller.scrollTop
   let moved = false
   let stillFor = 0
+  /* smooth asks left after a stall before one is finished at once */
+  let retries = EDGE_SMOOTH_RETRIES
   /* when the scroller last moved, or the scroll was last asked */
   let lastMove = t0
   const align = (instant) => {
@@ -135,7 +145,7 @@ export function scrollStepIntoPane(scroller, row) {
     else { moved = true; stillFor = 0; lastMove = Date.now() }
     const stalled = stillFor >= EDGE_STILL_FRAMES && Date.now() - lastMove > (moved ? EDGE_STILL_MS : EDGE_START_MS)
     if (off && Math.abs(now - at) >= 1) align(false)
-    else if (off && stalled) align(true)
+    else if (off && stalled) align(retries-- <= 0)
     at = now
     was = scroller.scrollTop
     requestAnimationFrame(tick)

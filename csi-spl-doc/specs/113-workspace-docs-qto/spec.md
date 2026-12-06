@@ -8,6 +8,7 @@ v1.0 by c-621: folds the 24 changes of review seats 2-5 (all "agree with
 changes"; where each landed: section 11) and the owner's answers to Q1 and
 Q2 (section 0). The panel agrees, so the build starts (owner rule 10-05).
 Build tasks: [tasks.md](tasks.md).
+Several languages (`/<lang>/` URLs, English the default): [spec 202](../202-qto-docs-multilang/spec.md).
 
 ## 0. Owner asks and decisions (verbatim, HUM-10, t1 topic d85e7d3c-d584-4114-9bb6-7496de8ee8e0)
 

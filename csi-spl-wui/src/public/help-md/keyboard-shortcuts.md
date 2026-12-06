@@ -47,9 +47,9 @@ Spool is designed with a **keyboard-first philosophy**, enabling software engine
 | **`Double-Click`** | Any message of yours | Open **In-Place Message Editor** |
 | **`e`** | Focused message of yours | Open **In-Place Message Editor** |
 | **`Enter`** | Focused message card | Open the message's thread context in the **Right Thread Pane** |
-| **`Space`** | Focused topic card of a channel's topic list | Tick or untick the topic, the same as a click on its checkbox; the topic does not open and the focus stays on the card, so the next arrow key moves on. **`Shift + Space`** ticks or unticks a range from the last ticked card. `Enter` still opens the topic |
-| **`x`** | Focused topic card of a channel's topic list | Tick or untick the topic, the same as `Space` |
-| **`Space`** | Focused card with no checkbox (a reply in the topic pane, a direct message, an `issues` card) | Open the topic, the same as `Enter` |
+| **`Space`** | Focused topic card of a channel's topic list, the lobby or a tag page | Tick or untick the topic, the same as a click on its checkbox; the topic does not open and the focus stays on the card, so the next arrow key moves on. **`Shift + Space`** ticks or unticks a range from the last ticked card. `Enter` still opens the topic |
+| **`x`** | Focused topic card of a channel's topic list, the lobby or a tag page | Tick or untick the topic, as `Space` does but with no range (`Shift + x` ticks one card); it also works with the focus inside the card, except in a field, a dialog or a menu |
+| **`Space`** | Focused card with no checkbox (a direct message, an `issues` card) | Open the topic, the same as `Enter` |
 | **`Enter`** | Editing message | Save changes and update message across workspace |
 | **`Right-Click`** | Message card | Open **Message Actions Context Menu** |
 | **`ArrowDown` / `ArrowUp`** | Message feed | Move focus between message cards in feed |

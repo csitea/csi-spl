@@ -1,6 +1,6 @@
 # Spec 192: log in, log out and renew each agent vendor's login on a workspace's boxes, from Settings, admins only
 
-**Feature ID**: `192-agent-login-from-wui` · **Status**: Implemented v0.4
+**Feature ID**: `192-agent-login-from-wui` · **Status**: Implemented v0.5
 (Q-1..Q-5 answered by the owner, section 9; rows L0-L8 built, section 12) · **Epic**: SPL-2398 · **Issue**: SPL-6374 ·
 **Created**: 2026-11-24 · **Lead**: c-747 · **Placement slug**:
 `c002-agent-login-from-wui-spec` · **Class**: feature
@@ -191,8 +191,8 @@ B11's sidecar passes `DRY_RUN=0`.
 | kind | what the CLI does | how the relay drives it | state |
 |---|---|---|---|
 | claude | `claude auth login --claudeai` prints an https URL and waits for a code the person pastes (`spl-ws-claude-signin.func.sh:106`) | the box reports the URL, the WUI shows it as a link (https only, B11's `signinSafeUrl`), the admin pastes the code once, the box types it in | built (B11, row L0) |
-| grok | a sign-in that writes `~/.grok/auth.json` | **unchecked**: whether it prints a URL + code, a device code, or needs a local browser redirect is not recorded in the repo. Row L4 measures it on a test account first and drives it the same way only if it prints a URL and reads a pasted code or completes on a device code; a local-redirect-only flow is reported `no_relay` and stays at the terminal | built (row L4, `4a1c9bef58`): `grok login --device-auth` prints a device URL with its code and completes when the person confirms it, nothing pasted; renew refused (`no_label`) |
-| agy | an OAuth sign-in that writes the marker file of section 3 | **unchecked**, as grok; the same rule | built (row L4, `4a1c9bef58`): the CLI prints an https URL and reads the pasted code; renew refused (`no_label`) |
+| grok | `grok login --device-auth` prints an https device URL with its code and completes when the person confirms that code in the browser; nothing is pasted (measured by row L4, grok 1.0.96, n=1, `spl-ws-signin-kinds.func.sh:9`) | the box drives it as flow `device` and reports the URL; the WUI shows the link and the same code field as claude. Gap: the relay panel (`SigninRelayPanel.vue`) has no device step and the hub's input route refuses an empty input (`handleSigninRelayInput`, `signinInputOK`), so from the web the relay stays at state `url` (follow-up F1, section 12) | box side built (row L4, `4a1c9bef58`); web sign-in not complete (F1); renew refused (`no_label`) |
+| agy | an OAuth sign-in that writes the marker file of section 3: the bare CLI offers Google OAuth, prints an https URL and asks for the authorization code (measured by row L4, agy 1.5.20, n=1, `spl-ws-signin-kinds.func.sh:12`) | as claude: flow `paste`, the admin pastes the code once | built (row L4, `4a1c9bef58`); renew refused (`no_label`) |
 | mistral | no login: an API key | not relayed: the key is set on Agent keys (spec 127, as today: the hub keeps it sealed and leases it to the boxes); AI vendors shows its state per box and links there [Q-5 B] | decided |
 | qwen | no login since 2026-04-15: a provider key in its settings | as mistral [Q-5 B] | decided |
 
@@ -448,6 +448,16 @@ are in `csi-spl-api/src/go/spool-hub-api/`.
 | L7 | doc (agy) | `csi-spl-wui/src/public/help-md/user-settings.md`: the AI vendors section; the 159 4.3, 132 section 2 and 060 add-on D4 notes as section 13 says | `grep -c 'ai-vendors' csi-spl-wui/src/public/help-md/user-settings.md` -> 0 fails | L6 | this row (SPL-7250): help section 9 AI vendors, the 159, 132 and 060 notes, this column |
 | L8 | orc (claude) | the box-to-box copy [Q-2 B]: the source box copies the new login from `<W>`'s OS user to `<W>`'s OS user on every peer of `<W>` it reaches (7.1, `agent-login-cred.sh get \| put` with the user resolved per workspace), checked against the hub's pin list; the grok and agy login files added to `agent-login-cred.sh`'s ops | R5, R10 | L3, L4 | landed: `d347e43fd8`, `12fc82a033` (SPL-6960) |
 
+Follow-up, outside rows L0-L8:
+
+- **F1** (not built): a Grok sign-in from the web. Grok's CLI completes on
+  a device code with nothing pasted (5.2), but the relay panel offers only
+  the code field and the hub refuses an empty input, so the relay waits at
+  state `url`. Needs a device step in the panel (show
+  the code, no field, poll until `signed_in`) and its hub side; a wui + hub
+  lane of its own. Until then the help page says to sign Grok in at the
+  box's terminal. Found by the R7 review of row L7 (msg `82b3a7e2`).
+
 ## 13. What this spec changes in other specs
 
 - **159 4.3** ("the hub, the WUI and the desk never see the token"):
@@ -493,3 +503,9 @@ are in `csi-spl-api/src/go/spool-hub-api/`.
   grok and agy flows row L4 measured; section 10 notes the actor is
   `HUM-<n>`, not a uuid (build plan 2.4 N1); the 159 4.3, 132 section 2
   and 060 add-on D4 notes of section 13 are written there.
+- v0.5 (2026-12-06, c-473, SPL-7250, row L7 R7 send-back `504b3671`):
+  5.2 grok and agy rows say what row L4 measured, no `unchecked` left; the
+  grok row records that the web sign-in cannot complete (no device step in
+  the panel, the hub refuses an empty input) as follow-up F1 in section
+  12; the help page documents the real Log out (one row logs out at once,
+  no confirm; every box asks first) and the Grok gap.

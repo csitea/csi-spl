@@ -354,20 +354,24 @@ permission. Its sections are:
     buttons. Mistral and Qwen use an API key, not a sign-in: their card
     links to **Agent keys**.
   - **One row per box**, with its state: **Signed in** (*signed in here* or
-    *copied from* another box), **Waiting for the code**, **Failed** (with a
-    reason), **Offline**, **Offline: runs when the box is back**, **Re-join
+    *copied from* another box), **Waiting for the code**, **Working…**,
+    **Failed** (with a reason), **Offline**, **Offline: runs when the box is back**, **Re-join
     needed** (the box must join the workspace again before anything can be
     sent to it), **Expired**, **Weekly limit reached** or **Not signed in**.
     Below it: the account, the plan, when the login expires (it renews
     itself) and the weekly use in % with its reset time, or *unknown*.
   - **Log in on every box**: you sign in once. Open the vendor's sign-in
-    link the page shows and sign in there. For Claude and Antigravity, paste
-    the code the vendor's page gives you into the password field and press
-    **Send the code**; for Grok you only confirm the code on the vendor's
-    page, nothing is pasted. The code goes to that one box and is cleared
-    from the page at once; it is stored nowhere. When the login works, that
-    box copies it to the other boxes of the workspace it can reach. A box no
+    page with the link the page shows and sign in there. Paste the code the
+    vendor's page gives you into **Code from the vendor's page** and press
+    **Send the code**. The code goes to that one box and is cleared from the
+    page at once; it is stored nowhere. When the login works, that box
+    copies it to the other boxes of the workspace it can reach. A box no
     other box reaches gets its own **Log in** on its row.
+  - **Grok**: Grok's sign-in gives you no code to paste; you only confirm a
+    code on Grok's page. This page cannot finish that sign-in yet: it waits
+    for a code, and the row stays on **Waiting for the code**. Until it
+    can, sign Grok in at the box's terminal and press **Cancel** on the
+    page.
   - **Switch account**: the same sign-in with another account, for example
     when a vendor's weekly limit is used up. It asks first and names the
     running agents of that vendor: they restart on the new account at once
@@ -376,9 +380,10 @@ permission. Its sections are:
     again. Logins renew themselves, so you need it only when that failed. It
     works for Claude; Grok and Antigravity cannot check that the account is
     the same, so for them use **Log in**.
-  - **Log out on every box** (or **Log out** on one row): asks first, naming
-    the boxes and the running agents of that vendor, which stop. No new
-    agent of that vendor starts on those boxes until you log in again.
+  - **Log out on every box**: asks first, naming the boxes and the running
+    agents of that vendor, which stop. **Log out** on one box's row does not
+    ask: it logs that box out at once. Either way, no new agent of that
+    vendor starts on those boxes until you log in again.
   - **Sign in at the terminal on this box**: that box's tool cannot be
     signed in from the web. Its row has no **Log in** or **Renew**;
     **Log out** still works.

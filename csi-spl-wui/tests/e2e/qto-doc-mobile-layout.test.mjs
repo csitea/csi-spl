@@ -1,0 +1,297 @@
+// SPL-7384 (owner HUM-10, t1 topic f516f9d9): mobile layout (<= 820 px) of
+// the Qto doc view (/workspace/docs), five points:
+//
+// 1. Drill-down header: the document title sits on the top row next to the
+//    Back button, about 5 mm (~19 px) after it, never wrapping below Back.
+// 2. No Edit button on mobile (no ws-docs-drill-open); a double-tap /
+//    double-click on a section row (or the drilled title) opens the document
+//    for editing, while a single tap on a parent section still drills into it.
+// 3. The subsection list starts about 5 mm (~19 px) from the left edge
+//    (moved left from the ~50 px blank chevron indent).
+// 4. Scrolling the Qto doc on mobile (both the subsection list and the open
+//    document) keeps the top bar and the section strip (Docs, Archive, Help,
+//    Settings, ...) visible.
+// 5. Open doc body: left white space is twice the right white space (28 px vs
+//    14 px on the doc container and paragraph box, 36 px vs 18 px on the
+//    table/text inside), with the section dots still on screen and no
+//    horizontal overflow. Desktop (> 820 px) stays unchanged.
+//
+// Control on master 6622ff4769: all five points FAIL on mobile (the long title
+// wraps below Back, the Edit button is present, double-tap on a parent section
+// drills instead of opening the doc, leaf subsections sit at ~50 px from the
+// left edge, wheel-down hides both bars, and doc padding is 44 px / 8 px).
+//
+//   node tests/e2e/qto-doc-mobile-layout.test.mjs
+//   BASE_URL=<generated bundle> node tests/e2e/qto-doc-mobile-layout.test.mjs
+import { createRequire } from 'node:module'
+import { pathToFileURL } from 'node:url'
+import { startServer } from './lib/server.mjs'
+import { CHROME_LAUNCH_ARGS, applyViewport } from './lib/viewport.mjs'
+
+const NAV_TIMEOUT = Number(process.env.NAV_TIMEOUT ?? 60000)
+const STEP = 15000
+const LONG_TITLE = 'Secret rotation: initial plan of actions'
+const results = []
+const ok = (name, pass, ev) => {
+  results.push({ name, ok: pass })
+  console.log(`  ${pass ? 'OK  ' : 'FAIL'} ${name}${ev === undefined ? '' : ' ' + JSON.stringify(ev)}`)
+}
+const pause = (ms) => new Promise((r) => setTimeout(r, ms))
+const shot = (p, name) => (process.env.SHOT_DIR ? p.screenshot({ path: `${process.env.SHOT_DIR}/qto-mobile-layout-${name}.png` }) : null)
+
+async function launch() {
+  const require = createRequire(import.meta.url)
+  for (const spec of [process.env.PUPPETEER_CORE, 'puppeteer-core'].filter(Boolean)) {
+    try {
+      const href = spec.startsWith('/') ? pathToFileURL(spec).href : pathToFileURL(require.resolve(spec)).href
+      const mod = await import(href)
+      const puppeteer = mod.default ?? mod
+      return puppeteer.launch({
+        executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome',
+        headless: true,
+        defaultViewport: { width: 1280, height: 800 },
+        args: CHROME_LAUNCH_ARGS,
+      })
+    } catch { /* next */ }
+  }
+  throw new Error('puppeteer-core not resolvable: set PUPPETEER_CORE')
+}
+
+async function seedLongDoc(p) {
+  await p.goto(server.base + '/workspace/docs', { waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
+  await p.waitForFunction(() => typeof window.__wsDocTreeCall === 'function', { timeout: NAV_TIMEOUT })
+  const hub = (m, x, b) => p.evaluate((m, x, b) => window.__wsDocTreeCall(m, x, b), m, x, b)
+  const made = await hub('POST', '', { title: LONG_TITLE })
+  let head = await hub('GET', '/' + made.id)
+  const intro = await hub('POST', `/${made.id}/items`, {
+    rev: head.rev, anchor: head.root, where: 'child', ord: 1,
+    title: 'Introduction', body: '| Term | Description |\n|---|---|\n| Alpha | Synthetic table cell for width measurement. |\n| Beta | Second row for left/right padding verification. |',
+  })
+  head = await hub('GET', '/' + made.id)
+  await hub('POST', `/${made.id}/items`, { rev: head.rev, anchor: intro.item, where: 'child', ord: 1, title: 'Scope', body: 'Scope body text.' })
+  head = await hub('GET', '/' + made.id)
+  await hub('POST', `/${made.id}/items`, { rev: head.rev, anchor: intro.item, where: 'child', ord: 2, title: 'Audience', body: 'Audience body text.' })
+  head = await hub('GET', '/' + made.id)
+  for (let i = 2; i <= 23; i++) {
+    const title = i === 2 ? 'Principles' : `Section ${i}`
+    await hub('POST', `/${made.id}/items`, {
+      rev: head.rev, anchor: head.root, where: 'child', ord: i,
+      title, body: `Synthetic paragraph for ${title}. `.repeat(16),
+    })
+    head = await hub('GET', '/' + made.id)
+  }
+  return { id: made.id, introId: intro.item }
+}
+
+const readBars = (p) => p.evaluate(() => {
+  const paints = (el) => {
+    if (!el) return false
+    const r = el.getBoundingClientRect()
+    const cs = getComputedStyle(el)
+    if (cs.display === 'none' || cs.visibility === 'hidden' || !(r.width > 0 && r.height > 0) || r.bottom <= 0) return false
+    const hit = document.elementFromPoint(Math.min(r.left + r.width / 2, innerWidth - 1), r.top + r.height / 2)
+    return Boolean(hit) && (el.contains(hit) || hit.contains(el))
+  }
+  const bar = document.querySelector('.app-frame > header.top-bar')
+  const strip = document.querySelector('[data-testid=sidebar-rail]')
+  const shell = document.querySelector('.spool-shell')
+  const sc = document.querySelector('[data-test=ws-docs-page] .wsdocs-body')
+  return {
+    barsHidden: document.querySelector('.app-frame')?.getAttribute('data-mobile-bars-hidden') ?? null,
+    stripHidden: shell?.getAttribute('data-mobile-strip-hidden') ?? null,
+    barPainted: paints(bar),
+    stripPainted: paints(strip),
+    stripTop: strip ? Math.round(strip.getBoundingClientRect().top) : null,
+    scrollTop: sc ? Math.round(sc.scrollTop) : 0,
+    scrollMax: sc ? Math.round(sc.scrollHeight - sc.clientHeight) : 0,
+    scroller: sc ? (() => { const r = sc.getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) } })() : null,
+  }
+})
+
+async function wheelDown(p, at, dy = 600) {
+  await p.mouse.move(at.x, at.y)
+  for (let i = 0; i < 3; i++) { await p.mouse.wheel({ deltaY: dy / 3 }); await pause(60) }
+  await p.waitForFunction(() => (document.querySelector('[data-test=ws-docs-page] .wsdocs-body')?.scrollTop ?? 0) > 80, { timeout: STEP }).catch(() => null)
+  await pause(300)
+}
+
+async function doubleTapRow(p, name) {
+  const pt = await p.evaluate((name) => {
+    const row = [...document.querySelectorAll('[data-test=ws-docs-page] [data-test=file-tree-row]')].find((el) => el.textContent.trim() === name)
+    if (!row) return null
+    const r = row.getBoundingClientRect()
+    return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }
+  }, name)
+  if (!pt) return false
+  await p.touchscreen.tap(pt.x, pt.y)
+  await pause(80)
+  await p.touchscreen.tap(pt.x, pt.y)
+  return true
+}
+
+async function checkPhone(browser, vp) {
+  const tag = `${vp.width}x${vp.height}`
+  console.log(`-- ${tag} phone`)
+  const p = await browser.newPage()
+  await p.setViewport(vp)
+  await p.evaluateOnNewDocument(() => {
+    localStorage.setItem('spool.mock.session', JSON.stringify({ hum: 'HUM-1', email: 'member@example.com', name: 'FirstName LastName', t: 't1' }))
+  })
+  const { id, introId } = await seedLongDoc(p)
+
+  /* Screen A: drilled into the document (?in=d:<id>) */
+  await p.goto(`${server.base}/workspace/docs?in=d:${id}`, { waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
+  await applyViewport(p, vp)
+  await p.waitForFunction((want) => document.querySelector('[data-test=ws-docs-heading]')?.textContent?.trim() === want
+    && document.querySelectorAll('[data-test=ws-docs-page] [data-test=file-tree-row]').length >= 20, { timeout: STEP }, LONG_TITLE).catch(() => null)
+
+  const drill = await p.evaluate(() => {
+    const back = document.querySelector('[data-test=ws-docs-page] [data-testid=mobile-back]')
+    const h2 = document.querySelector('[data-test=ws-docs-heading]')
+    const editBtn = document.querySelector('[data-test=ws-docs-drill-open]')
+    const anyEditBtn = [...document.querySelectorAll('[data-test=ws-docs-page] .wsdocs-head button')]
+      .filter((b) => b.getBoundingClientRect().width > 0 && /^edit$/i.test(b.textContent.trim())).length
+    const leaf = [...document.querySelectorAll('[data-test=ws-docs-page] [data-test=file-tree-row]')].find((el) => el.textContent.trim() === 'Principles')
+    const icon = leaf?.querySelector('.ftree__icon')
+    const bb = back?.getBoundingClientRect()
+    const hb = h2?.getBoundingClientRect()
+    const ib = icon?.getBoundingClientRect()
+    return {
+      back: bb ? { left: Math.round(bb.left), right: Math.round(bb.right), top: Math.round(bb.top), bottom: Math.round(bb.bottom) } : null,
+      h2: hb ? { left: Math.round(hb.left), right: Math.round(hb.right), top: Math.round(hb.top), bottom: Math.round(hb.bottom) } : null,
+      gap: bb && hb ? Math.round(hb.left - bb.right) : null,
+      sameRow: Boolean(bb && hb && hb.left >= bb.right - 1 && hb.top < bb.bottom - 4),
+      editBtn: Boolean(editBtn) || anyEditBtn > 0,
+      leafIconLeft: ib ? Math.round(ib.left) : null,
+      xOverflow: document.documentElement.scrollWidth - window.innerWidth,
+    }
+  })
+  await shot(p, `${vp.width}-drill`)
+  ok(`${tag} [P1]: title sits next to Back on the top row, ~5 mm (17..21 px) after it`,
+    drill.sameRow && drill.gap !== null && drill.gap >= 17 && drill.gap <= 21 && drill.xOverflow <= 0, drill)
+  ok(`${tag} [P2]: no Edit button exists on mobile`, !drill.editBtn, { editBtn: drill.editBtn })
+  ok(`${tag} [P3]: subsection list starts ~5 mm (16..22 px) from the left edge`,
+    drill.leafIconLeft !== null && drill.leafIconLeft >= 16 && drill.leafIconLeft <= 22, { leafIconLeft: drill.leafIconLeft })
+
+  /* P4 on Screen A: scroll subsection list down -> top bar and section strip stay visible */
+  const b0 = await readBars(p)
+  if (b0.scroller) await wheelDown(p, b0.scroller, 600)
+  const b1 = await readBars(p)
+  ok(`${tag} [P4 drill]: scrolling subsection list keeps top bar and section strip visible`,
+    b1.scrollTop > 80 && b1.barsHidden === null && b1.stripHidden === null && b1.barPainted && b1.stripPainted, { before: b0, after: b1 })
+
+  /* P2 interaction: reload doc drill level at scrollTop 0, single tap drills; double-tap opens */
+  await p.goto(`${server.base}/workspace/docs?in=d:${id}`, { waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
+  await applyViewport(p, vp)
+  await p.waitForFunction(() => [...document.querySelectorAll('[data-test=ws-docs-page] [data-test=file-tree-row]')].some((e) => e.textContent.trim() === 'Introduction'), { timeout: STEP }).catch(() => null)
+  const introRow = await p.evaluateHandle(() => [...document.querySelectorAll('[data-test=ws-docs-page] [data-test=file-tree-row]')].find((el) => el.textContent.trim() === 'Introduction') || null)
+  if (await introRow.evaluate((el) => Boolean(el))) await introRow.tap()
+  const drilled = await p.waitForFunction(() => new URL(location.href).searchParams.get('in')?.startsWith('i:')
+    && [...document.querySelectorAll('[data-test=ws-docs-page] [data-test=file-tree-row]')].map((e) => e.textContent.trim()).join('|') === 'Scope|Audience', { timeout: STEP }).then(() => true, () => false)
+  ok(`${tag} [P2]: single tap on parent section still drills into subsections`, drilled, p.url())
+  ok(`${tag} [P2]: drilled subsection level also has no Edit button`, !(await p.$('[data-test=ws-docs-drill-open]')))
+
+  /* Double-tap on the drilled title opens the document for editing */
+  const h2Pt = await p.$eval('[data-test=ws-docs-heading]', (el) => {
+    const r = el.getBoundingClientRect()
+    return { x: Math.round(r.left + Math.min(40, r.width / 2)), y: Math.round(r.top + r.height / 2) }
+  })
+  await p.touchscreen.tap(h2Pt.x, h2Pt.y)
+  await pause(80)
+  await p.touchscreen.tap(h2Pt.x, h2Pt.y)
+  const titleOpened = await p.waitForSelector('[data-test=ws-doc-view]', { visible: true, timeout: STEP }).then(() => true, () => false)
+  ok(`${tag} [P2]: double-tap on drilled title opens the document for editing`, titleOpened && new URL(p.url()).searchParams.get('doc') === id, p.url())
+
+  /* Back to doc drill level, then double-tap on parent section row opens the doc at that section */
+  await p.goto(`${server.base}/workspace/docs?in=d:${id}`, { waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
+  await applyViewport(p, vp)
+  await p.waitForFunction(() => [...document.querySelectorAll('[data-test=ws-docs-page] [data-test=file-tree-row]')].some((e) => e.textContent.trim() === 'Introduction'), { timeout: STEP }).catch(() => null)
+  await doubleTapRow(p, 'Introduction')
+  const rowOpened = await p.waitForSelector('[data-test=ws-doc-view]', { visible: true, timeout: STEP }).then(() => true, () => false)
+  ok(`${tag} [P2]: double-tap on parent section row opens doc for editing at that section`,
+    rowOpened && new URL(p.url()).searchParams.get('doc') === id && p.url().includes(`#ws-doc-${introId}`), p.url())
+
+  /* Screen B: open doc (?doc=<id>&view=doc) */
+  await p.goto(`${server.base}/workspace/docs?doc=${id}&view=doc`, { waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
+  await applyViewport(p, vp)
+  await p.waitForSelector('[data-test=ws-doc-para] table', { visible: true, timeout: STEP }).catch(() => null)
+
+  const docGeo = await p.evaluate(() => {
+    const doc = document.querySelector('[data-test=ws-doc-doc]')
+    const para = document.querySelector('[data-test=ws-doc-para]')
+    const tbl = document.querySelector('[data-test=ws-doc-para] .md-table')
+    const dots = document.querySelector('[data-test=ws-doc-menu-btn]')
+    const cs = doc ? getComputedStyle(doc) : null
+    const pr = para?.getBoundingClientRect()
+    const tr = tbl?.getBoundingClientRect()
+    const dr = dots?.getBoundingClientRect()
+    return {
+      padL: cs ? Math.round(parseFloat(cs.paddingLeft)) : null,
+      padR: cs ? Math.round(parseFloat(cs.paddingRight)) : null,
+      paraL: pr ? Math.round(pr.left) : null,
+      paraR: pr ? Math.round(window.innerWidth - pr.right) : null,
+      tblL: tr ? Math.round(tr.left) : null,
+      tblR: tr ? Math.round(window.innerWidth - tr.right) : null,
+      dotsL: dr ? Math.round(dr.left) : null,
+      xOverflow: document.documentElement.scrollWidth - window.innerWidth,
+    }
+  })
+  await shot(p, `${vp.width}-doc`)
+  ok(`${tag} [P5]: doc body left padding is twice its right padding`,
+    docGeo.padL !== null && docGeo.padR > 0 && Math.abs(docGeo.padL - 2 * docGeo.padR) <= 1, docGeo)
+  ok(`${tag} [P5]: paragraph and table left white space is twice right white space, dots on screen, no x-overflow`,
+    docGeo.paraL !== null && docGeo.paraR > 0 && Math.abs(docGeo.paraL - 2 * docGeo.paraR) <= 1
+    && docGeo.tblL !== null && docGeo.tblR > 0 && Math.abs(docGeo.tblL - 2 * docGeo.tblR) <= 2
+    && docGeo.dotsL !== null && docGeo.dotsL >= 0 && docGeo.xOverflow <= 0, docGeo)
+
+  /* P4 on Screen B: scroll open doc down -> top bar and section strip stay visible */
+  const d0 = await readBars(p)
+  if (d0.scroller) await wheelDown(p, d0.scroller, 800)
+  const d1 = await readBars(p)
+  await shot(p, `${vp.width}-doc-scrolled`)
+  ok(`${tag} [P4 doc]: scrolling open doc keeps top bar and section strip visible`,
+    d1.scrollTop > 80 && d1.barsHidden === null && d1.stripHidden === null && d1.barPainted && d1.stripPainted, { before: d0, after: d1 })
+
+  await p.close()
+}
+
+async function checkDesktop(browser) {
+  console.log('-- 1280x800 desktop unchanged')
+  const p = await browser.newPage()
+  await p.setViewport({ width: 1280, height: 800 })
+  const { id } = await seedLongDoc(p)
+  await p.goto(`${server.base}/workspace/docs?doc=${id}&view=doc`, { waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
+  await p.waitForSelector('[data-test=ws-doc-doc]', { visible: true, timeout: STEP }).catch(() => null)
+  const desk = await p.evaluate(() => {
+    const doc = document.querySelector('[data-test=ws-doc-doc]')
+    const cs = doc ? getComputedStyle(doc) : null
+    const tree = document.querySelector('#qto-file-tree [data-test=qto-file-tree]')
+    return {
+      padL: cs ? Math.round(parseFloat(cs.paddingLeft)) : null,
+      padR: cs ? Math.round(parseFloat(cs.paddingRight)) : null,
+      treeShown: Boolean(tree && tree.getBoundingClientRect().width > 0),
+    }
+  })
+  ok('1280x800 desktop: side tree shown and doc padding stays symmetric',
+    desk.treeShown && desk.padL !== null && Math.abs(desk.padL - desk.padR) <= 1, desk)
+  await p.close()
+}
+
+const server = await startServer()
+const browser = await launch()
+try {
+  for (const vp of [
+    { width: 390, height: 844, isMobile: true, hasTouch: true },
+    { width: 412, height: 915, isMobile: true, hasTouch: true },
+  ]) {
+    await checkPhone(browser, vp)
+  }
+  await checkDesktop(browser)
+} finally {
+  await browser.close()
+  await server.stop()
+}
+
+const failed = results.filter((r) => !r.ok).length
+console.log(failed ? `qto-doc-mobile-layout: ${failed}/${results.length} FAILED` : `qto-doc-mobile-layout: all ${results.length} passed`)
+process.exit(failed ? 1 : 0)

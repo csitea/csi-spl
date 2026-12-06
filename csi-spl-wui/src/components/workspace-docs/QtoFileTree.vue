@@ -72,7 +72,7 @@
      overwrites. `moved` tells the page, so the open document shows the
      new order and numbers. -->
 <template>
-  <nav class="qto-tree" data-test="qto-file-tree" :aria-label="t('ws_doctree.title')">
+  <nav class="qto-tree" :class="{ 'qto-tree--sub': Boolean(props.drill && !props.drill.startsWith('f:')) }" data-test="qto-file-tree" :aria-label="t('ws_doctree.title')">
     <WorkspaceDocNewDialog v-model:open="folderOpen" folder :create="makeFolder" />
     <UiFileTree :rows="rows" :label="t('ws_doctree.title')" :can-drop="canDrop" @toggle="toggle" @select="select" @menu="openMenu" @move="moveRow" @lift="menu = null" />
     <UiPointMenu
@@ -267,8 +267,18 @@ const drillTitle = computed(() => {
   for (let it = byId.get(n.parent); it; it = byId.get(it.parent)) names.unshift(itemName(it))
   return [docName(n.doc), ...names].join(' / ')
 })
+/* SPL-7384: on mobile drill-down a double-tap / double-click on a doc or
+   section row opens it for editing; a single tap still drills when it has kids */
+const DRILL_DBL_MS = 300
+let drillTap: { key: string, at: number, timer: ReturnType<typeof setTimeout> } | null = null
+function clearDrillTap() {
+  if (!drillTap) return
+  clearTimeout(drillTap.timer)
+  drillTap = null
+}
 watch(drillTitle, (v) => emit('title', v), { immediate: true })
 watch(() => props.drill, (key) => {
+  clearDrillTap()
   if (typeof key !== 'string') return
   if (key.startsWith('f:')) {
     folder.value = key.slice(2)
@@ -319,6 +329,23 @@ const rows = computed<FileTreeRow[]>(() => {
   return [...out, ...tail]
 })
 
+function drillTapRow(key: string) {
+  if (key.startsWith('f:')) return void emit('drill', key)
+  const [kind, doc, item] = key.split(':')
+  const now = performance.now()
+  if (drillTap && drillTap.key === key && now - drillTap.at <= DRILL_DBL_MS) {
+    clearDrillTap()
+    emit('open', doc, kind === 'i' ? item : '')
+    return
+  }
+  clearDrillTap()
+  const timer = setTimeout(() => {
+    drillTap = null
+    void drillSelect(key)
+  }, DRILL_DBL_MS)
+  drillTap = { key, at: now, timer }
+}
+
 /** a phone row: one with rows under it drills, any other opens */
 async function drillSelect(key: string) {
   if (key.startsWith('f:')) return void emit('drill', key)
@@ -332,7 +359,7 @@ async function drillSelect(key: string) {
 
 function toggle(key: string) {
   if (key === ROOT) return setOpen(ROOT, !opened.value.has(ROOT))
-  if (drilling.value) return void drillSelect(key)
+  if (drilling.value) return void drillTapRow(key)
   if (key === REPO || key.startsWith('rd:')) return toggleRepo(key)
   const on = !opened.value.has(key)
   setOpen(key, on)
@@ -350,7 +377,7 @@ function pickFolder(key: string) {
 
 function select(key: string) {
   if (key === ROOT) return drilling.value ? toggle(ROOT) : pickRoot()
-  if (drilling.value) return void drillSelect(key)
+  if (drilling.value) return void drillTapRow(key)
   if (key === REPO || key.startsWith('rd:')) return toggleRepo(key)
   if (key.startsWith('rf:')) {
     folderPicked.value = false
@@ -426,6 +453,7 @@ let statusTimer: ReturnType<typeof setTimeout> | undefined
 const router = useRouter()
 
 function openMenu(key: string, x: number, y: number) {
+  clearDrillTap()
   const kind = KINDS[key.split(':')[0]]
   if (kind) menu.value = { kind, key, x, y }
 }
@@ -503,6 +531,7 @@ watch(() => props.rev, () => {
   if (props.active) timer = setTimeout(() => { void load(props.active) }, 400)
 })
 onBeforeUnmount(() => {
+  clearDrillTap()
   clearTimeout(timer)
   clearTimeout(statusTimer)
 })
@@ -524,4 +553,13 @@ defineExpose({ say })
 }
 .qto-rename__error { margin: 0; color: var(--color-danger); }
 .qto-rename__actions { display: flex; justify-content: flex-end; gap: 8px; }
+/* SPL-7384 (owner HUM-10, t1 f516f9d9): on mobile drill-down move the
+   subsection list left to ~5 mm (~19 px: .feed-body 6 px + row 13 px) from
+   the edge by dropping the 32 px blank chevron slot on non-expandable rows */
+@media (max-width: 820px) {
+  .qto-tree--sub { padding-inline: 0 4px; }
+  .qto-tree--sub :deep(.ftree__row) { padding-inline-start: 13px; touch-action: manipulation; }
+  .qto-tree--sub :deep(.ftree__chev) { width: 16px; }
+  .qto-tree--sub :deep(.ftree__chev:not([data-test="file-tree-toggle"])) { display: none; }
+}
 </style>

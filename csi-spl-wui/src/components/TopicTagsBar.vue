@@ -1,18 +1,31 @@
-<!-- Spec 196 3.2 (row T6, SPL-7138): the open topic's tags, row 3 of the
-     topic header (TopicPane, LiveTopicPane; lazy, like the priority bar).
-     Each tag reads #name and opens /tag/<slug> (poll bdbd5ee3 #4 B). Every
-     member who can read the topic adds and removes tags (poll e659ae15 A):
-     "+ Add tag" opens a combobox whose matcher folds like the universal
-     search (utils/tag-match.ts); an existing or near-duplicate tag is the
-     top row and Enter picks it, a new tag is made only by the explicit
-     "Create tag x" row (bdbd5ee3 #2 A). A write shows at once and is taken
-     back, with the reason, when the hub refuses it. The topic card menu's
-     "Edit tags" opens the editor here (composables/useTopicTagEdit.ts).
-     SPL-7320 (owner HUM-10, t1 2c9c1224): the adder is a plus and a T, no
-     word ("Add tag" stays its name), a little smaller, in the new-topic
-     button's colour and shape (FeedHeader.vue .feed-header__new-topic). -->
+<!-- Spec 196 3.2 (row T6, SPL-7138) + SPL-7320 + SPL-7386: the open topic's
+     tags toggle/save button (+T) sits at the left of row 2 (.topic-head__row2),
+     beside the prio dropdown and the rows-per-view control. Tags are hidden by
+     default; clicking +T toggles them shown/hidden (order 10, full width under
+     row 2). When the new-tag input holds text, clicking +T saves that tag and
+     keeps the tags shown. Each tag reads #name and opens /tag/<slug>. The topic
+     card menu's "Edit tags" opens the tags and focuses the input. -->
 <template>
-  <div class="tag-bar" role="group" :aria-label="t('topic_tags.edit')" data-testid="topic-tags-bar">
+  <button
+    ref="addEl"
+    type="button"
+    class="tag-bar__add"
+    :class="{ 'tag-bar__add--open': open }"
+    data-testid="topic-tag-add-btn"
+    :aria-expanded="open ? 'true' : 'false'"
+    :aria-controls="panelId"
+    :title="full && editable ? t('topic_tags.limit_reached') : t('topic_tags.add')"
+    :aria-label="t('topic_tags.add')"
+    @click="onPlusClick"
+  ><UiIcon name="plus" :size="10" :stroke-width="2.5" /><span aria-hidden="true">T</span></button>
+  <div
+    v-if="open"
+    :id="panelId"
+    class="tag-bar"
+    role="group"
+    :aria-label="t('topic_tags.edit')"
+    data-testid="topic-tags-bar"
+  >
     <ul class="tag-bar__chips">
       <li v-for="(tag, i) in shown" :key="tag" class="tag-bar__chip" data-testid="topic-tag-chip" :data-tag="tag" :data-pending="isPending(tag) ? 'true' : undefined">
         <NuxtLink class="tag-bar__link" :to="localePath('/tag/' + encodeURIComponent(tag))" :aria-label="t('topic_tags.chip_aria', { tag })">#{{ tag }}</NuxtLink>
@@ -29,65 +42,53 @@
         ><UiIcon name="x" :size="12" /></button>
       </li>
     </ul>
-    <template v-if="editable">
-      <button
-        v-if="!editing"
-        ref="addEl"
-        type="button"
-        class="tag-bar__add"
-        data-testid="topic-tag-add-btn"
-        :disabled="full"
-        :title="full ? t('topic_tags.limit_reached') : t('topic_tags.add')"
-        :aria-label="t('topic_tags.add')"
-        @click="openEditor"
-      ><UiIcon name="plus" :size="10" :stroke-width="2.5" /><span aria-hidden="true">T</span></button>
-      <span v-else class="tag-bar__combo">
-        <input
-          ref="inputEl"
-          v-model="query"
-          class="tag-bar__input"
-          data-testid="topic-tag-input"
-          type="text"
-          role="combobox"
-          aria-autocomplete="list"
-          :aria-expanded="listOpen ? 'true' : 'false'"
-          :aria-controls="listId"
-          :aria-activedescendant="listOpen ? optionId(active) : undefined"
-          :aria-label="t('topic_tags.placeholder')"
-          :placeholder="t('topic_tags.placeholder')"
-          maxlength="40"
-          autocomplete="off"
-          enterkeyhint="done"
-          @input="onInput"
-          @keydown="onInputKey"
-          @paste="onPaste"
-          @blur="onBlur"
-        >
-        <ul v-if="listOpen" :id="listId" class="tag-bar__options" role="listbox" :aria-label="t('topic_tags.suggestions_label')" data-testid="topic-tag-options">
-          <li
-            v-for="(o, i) in hints.rows"
-            :id="optionId(i)"
-            :key="o.slug"
-            role="option"
-            class="tag-bar__option"
-            data-testid="topic-tag-option"
-            :data-tag="o.slug"
-            :aria-selected="i === active ? 'true' : 'false'"
-            @mousedown.prevent="pick(i)"
-          >#{{ o.slug }} <span class="tag-bar__n" aria-hidden="true">{{ o.count }}</span></li>
-          <li
-            v-if="hints.create"
-            :id="optionId(hints.rows.length)"
-            role="option"
-            class="tag-bar__option tag-bar__option--create"
-            data-testid="topic-tag-create"
-            :data-tag="hints.create"
-            :aria-selected="active === hints.rows.length ? 'true' : 'false'"
-            @mousedown.prevent="pick(hints.rows.length)"
-          >{{ t('topic_tags.create', { tag: '#' + hints.create }) }}</li>
-        </ul>
-      </span>
-    </template>
+    <span v-if="editable && !full" class="tag-bar__combo">
+      <input
+        ref="inputEl"
+        v-model="query"
+        class="tag-bar__input"
+        data-testid="topic-tag-input"
+        type="text"
+        role="combobox"
+        aria-autocomplete="list"
+        :aria-expanded="listOpen ? 'true' : 'false'"
+        :aria-controls="listId"
+        :aria-activedescendant="listOpen ? optionId(active) : undefined"
+        :aria-label="t('topic_tags.placeholder')"
+        :placeholder="t('topic_tags.placeholder')"
+        maxlength="40"
+        autocomplete="off"
+        enterkeyhint="done"
+        @click="onInput"
+        @input="onInput"
+        @keydown="onInputKey"
+        @paste="onPaste"
+        @blur="onBlur"
+      >
+      <ul v-if="listOpen" :id="listId" class="tag-bar__options" role="listbox" :aria-label="t('topic_tags.suggestions_label')" data-testid="topic-tag-options">
+        <li
+          v-for="(o, i) in hints.rows"
+          :id="optionId(i)"
+          :key="o.slug"
+          role="option"
+          class="tag-bar__option"
+          data-testid="topic-tag-option"
+          :data-tag="o.slug"
+          :aria-selected="i === active ? 'true' : 'false'"
+          @mousedown.prevent="pick(i)"
+        >#{{ o.slug }} <span class="tag-bar__n" aria-hidden="true">{{ o.count }}</span></li>
+        <li
+          v-if="hints.create"
+          :id="optionId(hints.rows.length)"
+          role="option"
+          class="tag-bar__option tag-bar__option--create"
+          data-testid="topic-tag-create"
+          :data-tag="hints.create"
+          :aria-selected="active === hints.rows.length ? 'true' : 'false'"
+          @mousedown.prevent="pick(hints.rows.length)"
+        >{{ t('topic_tags.create', { tag: '#' + hints.create }) }}</li>
+      </ul>
+    </span>
     <span class="tag-bar__note" :class="{ 'sr-only': !note }" role="status" data-testid="topic-tag-note">{{ note }}</span>
   </div>
 </template>
@@ -113,7 +114,9 @@ const props = defineProps<{ taskId: string, editable: boolean }>()
 const { t } = useI18n({ useScope: 'global' })
 const localePath = useLocalePath()
 const store = useTopicTagsStore()
-const listId = `topic-tag-options-${useId()}`
+const uid = useId()
+const panelId = `topic-tags-panel-${uid}`
+const listId = `topic-tag-options-${uid}`
 const optionId = (i: number) => `${listId}-${i}`
 
 /* the topic's tags as the hub last said them; a write shows at once (adding / removing) */
@@ -127,10 +130,10 @@ watch(() => props.taskId, () => {
   adding.value = []
   removing.value = []
   note.value = ''
-  closeEditor(false)
+  closePanel(false)
 }, { immediate: false })
 
-const editing = ref(false)
+const open = ref(false)
 const listOpen = ref(false)
 const query = ref('')
 const active = ref(0)
@@ -140,19 +143,34 @@ const inputEl = ref<HTMLInputElement | null>(null)
 const removeEls = ref<(HTMLButtonElement | null)[]>([])
 const hints = computed(() => tagSuggestions(query.value, store.tags, shown.value))
 
-function openEditor() {
-  if (full.value) return
-  editing.value = true
-  listOpen.value = true
+function openPanel() {
+  open.value = true
+  listOpen.value = false
   active.value = hints.value.active
+  if (props.editable && full.value) note.value = t('topic_tags.limit_reached')
   if (!store.loaded) void store.loadTags().catch(() => {}) // no list: the Create row still works
-  void nextTick(() => inputEl.value?.focus())
+  if (props.editable && !full.value) void nextTick(() => inputEl.value?.focus())
 }
-function closeEditor(refocus: boolean) {
-  editing.value = false
+function closePanel(refocus: boolean) {
+  open.value = false
   listOpen.value = false
   query.value = ''
+  note.value = ''
   if (refocus) void nextTick(() => addEl.value?.focus())
+}
+/** SPL-7386: +T opens tags when hidden, saves the typed tag when open with text, else hides tags. */
+function onPlusClick() {
+  if (!open.value) {
+    openPanel()
+    return
+  }
+  if (props.editable && query.value.trim()) {
+    commit()
+    listOpen.value = false
+    void nextTick(() => inputEl.value?.focus())
+    return
+  }
+  closePanel(false)
 }
 function onInput() {
   listOpen.value = true
@@ -160,7 +178,6 @@ function onInput() {
 }
 function onBlur() {
   listOpen.value = false
-  if (!query.value.trim()) closeEditor(false)
 }
 
 /** The hub's refusal (or a dropped connection) as the line the bar shows. */
@@ -210,7 +227,7 @@ function pick(i: number) {
   if (slug) void add(slug)
   else note.value = t('topic_tags.error_bad_tag')
 }
-/** Enter or ',': the active row, or the typed tag's refusal when there is nothing to pick. */
+/** Enter, ',' or clicking +T with text: the active row, or the typed tag's refusal. */
 function commit() {
   const h = hints.value
   if (!query.value.trim()) return
@@ -237,7 +254,7 @@ function onInputKey(e: KeyboardEvent) {
   } else if (e.key === 'Escape') {
     e.preventDefault()
     e.stopPropagation()
-    closeEditor(true)
+    closePanel(true)
   } else if (e.key === 'Backspace' && !query.value && shown.value.length) {
     e.preventDefault()
     removeEls.value[shown.value.length - 1]?.focus()
@@ -259,17 +276,22 @@ function onPaste(e: ClipboardEvent) {
 
 /* the card menu's "Edit tags" (useTopicTagEdit): asked before or after this bar mounted */
 watch(tagEditWanted, () => {
-  if (props.editable && takeTagEdit(props.taskId)) openEditor()
+  if (props.editable && takeTagEdit(props.taskId)) openPanel()
 }, { immediate: true })
 </script>
 
 <style scoped>
+/* SPL-7386: the expanded tags bar wraps onto its own full-width line under
+   the row 2 controls only when opened; hidden by default. */
 .tag-bar {
+  order: 10;
+  flex: 0 0 100%;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 6px;
   min-width: 0;
+  padding-top: 2px;
 }
 .tag-bar__chips {
   display: contents;
@@ -308,13 +330,15 @@ watch(tagEditWanted, () => {
   font: inherit;
 }
 .tag-bar__remove { padding: 2px 6px 2px 0; }
-/* SPL-7320: FeedHeader.vue's .feed-header__new-topic fill, text colour,
-   shadow and hover, as a pill 1.125rem tall (the + is 1.25rem); the light
-   themes' text is --color-fg there too (its contrast note, SPL-6883 R7 W1) */
+/* SPL-7320 / SPL-7386: FeedHeader.vue's .feed-header__new-topic fill, text
+   colour, shadow and hover, as a compact pill at the left of row 2 (order 0);
+   1rem matches the 18 px desktop row 2 height so mounting causes zero shift. */
 .tag-bar__add {
+  order: 0;
+  flex-shrink: 0;
   position: relative;
   gap: 1px;
-  height: 1.125rem;
+  height: 1rem;
   padding: 0 6px 0 4px;
   border-radius: var(--radius-pill);
   background: color-mix(in srgb, var(--color-accent) 55%, white);
@@ -325,7 +349,8 @@ watch(tagEditWanted, () => {
   line-height: 1;
   transition: box-shadow 0.15s ease, background-color 0.15s ease;
 }
-.tag-bar__add:hover:not(:disabled) {
+.tag-bar__add:hover:not(:disabled),
+.tag-bar__add--open {
   background: color-mix(in srgb, var(--color-accent) 75%, white);
   box-shadow: 0 2px 4px rgba(0, 0, 0, 0.28);
 }

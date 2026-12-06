@@ -483,16 +483,20 @@ Every `file:line` in this subsection was read on `origin/master` `7481e6cac`:
 
 **WUI.**
 
-- `wui/components/TopicPriorityChooser.vue`: one row, a native radio group
-  1..5, the current value checked. A click saves at once; a failed save puts
-  the old value back and says why (`topic.priority.failed`).
-- **Where (v1.5, SPL-5349).** In `TopicPane.vue` and `LiveTopicPane.vue`
-  the topic header has two rows: row 1 the full title (it wraps, never cut),
-  row 2 (`.topic-head__row2`) the bar at the left and the replies'
-  card-size control at the right, in both Message orders. (v1.0-v1.4 put
-  the bar at the pane's newest end.) The whole title replaces spec 109
-  FR-011's one-line cut title in the right pane and spec 078 T004b's
-  four-line clamp (`topic-pane-title-fits.test.mjs` step 5 checks it).
+- `wui/components/TopicPriorityChooser.vue`: a native `<select>` dropdown
+  (`data-testid="topic-priority-select"`, options `1`..`5`, default `3`;
+  SPL-7386, owner HUM-10, 2026-12-06, t1 `4192be46`: "The prio must be a
+  Dropbox", replacing the v1.5 1..5 radio row). A change saves at once; a
+  failed save puts the old value back and says why (`topic.priority.failed`).
+- **Where (v1.5, SPL-5349; one-row bar SPL-7386).** In `TopicPane.vue` and
+  `LiveTopicPane.vue` the topic header has row 1 (title + Pause control) and
+  ONE control row under it (`.topic-head__row2`): left to right, the `+T`
+  tags toggle/save button (`TopicTagsBar.vue`), the `prio:` label and prio
+  dropdown (`TopicPriorityChooser.vue`), and at the far right the replies'
+  rows-per-view control (`CardClipControl.vue`), in both Message orders.
+  Tags stay hidden until `+T` is clicked. On mobile (`<= 820 px`), the Pause
+  agents button and its surrounding header gap/padding use half the previous
+  horizontal white space so the title runs closer to it (SPL-7386).
 - **The phone's compact header (SPL-7320, owner HUM-10, t1 `2c9c1224`
   "mobile view", msgs `e2a819c3`, `bb5adf55`, `24f7aff9`).** "The title
   should be on top. The pause agent should be just the pause button, no

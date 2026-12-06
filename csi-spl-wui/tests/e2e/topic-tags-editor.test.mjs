@@ -71,6 +71,7 @@ async function until(read, want, ms = STEP) {
   return v
 }
 
+const ADD = 'aside[data-pane=topic] [data-testid=topic-tag-add-btn]'
 const BAR = 'aside[data-pane=topic] [data-testid=topic-tags-bar]'
 const path = (p) => p.evaluate(() => decodeURIComponent(location.pathname))
 const push = (p, to) => p.evaluate((to) => document.querySelector('#__nuxt').__vue_app__.config.globalProperties.$router.push(to), to)
@@ -108,30 +109,44 @@ async function open(browser, width, height, to) {
   return p
 }
 
-/** The topic ffff... open in the right pane, its tag bar shown. */
+/** The topic ffff... open in the right pane, its +T toggle button shown on row 2. */
 async function openTopic(p) {
   await push(p, `/channel/alerts?topic=${F}`)
-  return Boolean(await p.waitForSelector(BAR, { visible: true, timeout: STEP }).catch(() => null))
+  return Boolean(await p.waitForSelector(ADD, { visible: true, timeout: STEP }).catch(() => null))
 }
 
 async function chipsAndMember(p, w) {
-  check(`${w}: the topic opens with its tag bar`, await openTopic(p))
+  check(`${w}: the topic opens with its +T button on row 2`, await openTopic(p))
   const card = await until(() => p.$eval(`.spool-main article.msg[data-msg-id="${F_MSG}"] [data-testid=topic-tag-chip]`, (el) => [el.textContent.trim(), el.getAttribute('aria-label')]).catch(() => []), (v) => v.length)
   check(`${w}: the card chip reads #billing, named "Tag billing"`, card[0] === '#billing' && card[1] === 'Tag billing', card)
+  const hiddenByDefault = !(await p.$(BAR)) && (await p.$eval(ADD, (el) => el.getAttribute('aria-expanded')).catch(() => '')) === 'false'
+  check(`${w}: tags are hidden by default until +T is clicked (SPL-7386)`, hiddenByDefault)
+  await tap(p, ADD)
+  await p.waitForSelector(BAR, { visible: true, timeout: STEP }).catch(() => null)
   const head = await p.$eval(`${BAR} [data-testid=topic-tag-chip] a`, (el) => [el.textContent.trim(), el.getAttribute('aria-label')]).catch(() => [])
-  check(`${w}: the header chip reads #billing, named "Tag billing"`, head[0] === '#billing' && head[1] === 'Tag billing', head)
-  check(`${w}: a non-author developer sees + Add tag (e659ae15 A)`, Boolean(await p.$(`${BAR} [data-testid=topic-tag-add-btn]`)))
-  check(`${w}: ... and each chip's x`, (await p.$$(`${BAR} [data-testid=topic-tag-remove]`)).length === 1)
+  check(`${w}: clicking +T reveals the header chip #billing, named "Tag billing"`, head[0] === '#billing' && head[1] === 'Tag billing', head)
+  check(`${w}: a non-author developer sees +T open (aria-expanded=true) and each chip's x`, (await p.$eval(ADD, (el) => el.getAttribute('aria-expanded'))) === 'true' && (await p.$$(`${BAR} [data-testid=topic-tag-remove]`)).length === 1)
+  /* SPL-7386: clicking +T with empty input hides tags again */
+  await tap(p, ADD)
+  check(`${w}: clicking +T with empty input hides tags again`, (await until(() => p.$(BAR).then((el) => !el), Boolean)) && (await p.$eval(ADD, (el) => el.getAttribute('aria-expanded'))) === 'false')
 }
 
 async function nearAndCreate(p, w) {
-  await tap(p, `${BAR} [data-testid=topic-tag-add-btn]`)
-  check(`${w}: + Add tag opens the combobox and focuses it`, (await until(() => focused(p), (f) => f === 'topic-tag-input')) === 'topic-tag-input')
+  await tap(p, ADD)
+  check(`${w}: +T opens the tags bar and focuses the combobox`, (await until(() => focused(p), (f) => f === 'topic-tag-input')) === 'topic-tag-input')
+  /* SPL-7386: typing text and clicking +T saves that tag and keeps tags shown */
+  await p.keyboard.type('plus-save')
+  await tap(p, ADD)
+  const plusSaved = await until(() => store(p, (s, id) => [...(s.tagsByTask[id] || [])], F), (t) => t.includes('plus-save'))
+  check(`${w}: clicking +T with text in the input saves the tag and keeps tags shown`, plusSaved.includes('plus-save') && Boolean(await p.$(BAR)), plusSaved)
+  await p.click(`${BAR} [data-testid=topic-tag-chip][data-tag=plus-save] [data-testid=topic-tag-remove]`)
+  await until(() => store(p, (s, id) => [...(s.tagsByTask[id] || [])], F), (t) => !t.includes('plus-save'))
+  await p.focus(`${BAR} [data-testid=topic-tag-input]`)
   await p.keyboard.type('cafe')
   check(`${w}: cafe finds café (folded)`, (await until(() => options(p), (o) => o.includes('café'))).includes('café'), await options(p))
   await p.keyboard.press('Escape')
   check(`${w}: Escape closes it, focus back on + Add tag`, (await until(() => focused(p), (f) => f === 'topic-tag-add-btn')) === 'topic-tag-add-btn' && !(await p.$(`${BAR} [data-testid=topic-tag-input]`)))
-  await tap(p, `${BAR} [data-testid=topic-tag-add-btn]`)
+  await tap(p, ADD)
   await until(() => focused(p), (f) => f === 'topic-tag-input')
   await p.keyboard.type('bugs')
   const top = await until(() => options(p), (o) => o.length > 0)
@@ -204,16 +219,16 @@ async function lobbyLocked(p, w) {
 async function phone(browser) {
   const p = await open(browser, 390, 844, '/channel/alerts')
   await chipsAndMember(p, '390')
-  /* SPL-7320: the adder is a small pill; its 44 px tap box is an invisible ::before, as the new-topic + */
-  const add = await p.$eval(`${BAR} [data-testid=topic-tag-add-btn]`, (el) => {
+  /* SPL-7320 / SPL-7386: open tags via +T, check 44 px targets and save via +T on phone */
+  const add = await p.$eval(ADD, (el) => {
     const s = getComputedStyle(el, '::before')
     return s.content === 'none' ? [0, 0] : [Math.round(parseFloat(s.width)), Math.round(parseFloat(s.height))]
   }).catch(() => [0, 0])
+  await tap(p, ADD)
+  await p.waitForSelector(`${BAR} [data-testid=topic-tag-input]`, { timeout: STEP }).catch(() => null)
   const x = await box(p, `${BAR} [data-testid=topic-tag-remove]`)
   const link = await box(p, `${BAR} [data-testid=topic-tag-chip] a`)
   check('390: + Add tag, a chip and its x are 44 px targets', add[0] >= 44 && add[1] >= 44 && x[0] >= 44 && x[1] >= 44 && link[1] >= 44, { add, x, link })
-  await tap(p, `${BAR} [data-testid=topic-tag-add-btn]`)
-  await p.waitForSelector(`${BAR} [data-testid=topic-tag-input]`, { timeout: STEP }).catch(() => null)
   const font = await p.$eval(`${BAR} [data-testid=topic-tag-input]`, (el) => [getComputedStyle(el).fontSize, getComputedStyle(document.documentElement).fontSize]).catch(() => ['', ''])
   check('390: the tag input is 1rem and at least 16 px (no iOS zoom)', font[0] === font[1] && parseFloat(font[0]) >= 16, font)
   await p.keyboard.type('ops')

@@ -108,7 +108,12 @@ const read = () => {
   const title = head.querySelector('[data-test=topic-heading]')
   const btn = head.querySelector('[data-testid=topic-pause-btn]')
   const add = head.querySelector('[data-testid=topic-tag-add-btn]')
+  const prioLabel = head.querySelector('[data-testid=topic-priority] [id$=-label]')
+  const prioSelect = head.querySelector('[data-testid=topic-priority-select]')
+  const clip = head.querySelector('[data-testid=card-clip-control]')
   const ts = getComputedStyle(title)
+  const bs = btn ? getComputedStyle(btn) : null
+  const hs = getComputedStyle(head)
   const visibleText = (el) => (el ? el.innerText.replace(/\s+/g, ' ').trim() : '')
   const cs = (el) => {
     const s = getComputedStyle(el)
@@ -121,8 +126,15 @@ const read = () => {
     titleCut: title.scrollHeight > title.clientHeight + 1,
     titleLines: Math.round((title.clientHeight - parseFloat(ts.paddingTop) - parseFloat(ts.paddingBottom)) / parseFloat(ts.lineHeight)),
     row2: R(head.querySelector('[data-test=topic-head-row2]')),
-    tags: R(head.querySelector('[data-test=topic-head-tags]')),
+    tags: R(head.querySelector('[data-testid=topic-tags-bar]')),
+    prioLabel: R(prioLabel),
+    prioSelect: R(prioSelect),
+    clip: R(clip),
     pause: R(btn),
+    pausePadX: bs ? parseFloat(bs.paddingLeft) + parseFloat(bs.paddingRight) : null,
+    titlePadR: parseFloat(ts.paddingRight),
+    headGapX: parseFloat(hs.columnGap) || 0,
+    headPadR: parseFloat(hs.paddingRight),
     pauseText: visibleText(btn),
     pauseName: btn ? btn.getAttribute('aria-label') || '' : '',
     add: R(add),
@@ -147,13 +159,22 @@ async function phone(browser, base, width, height) {
   console.log(`MEASURE ${tag} head=${JSON.stringify(s.head)} title=${JSON.stringify(s.title)} lines=${s.titleLines} pause=${JSON.stringify(s.pause)} add=${JSON.stringify(s.add)}`)
   await shot(p, width)
   check(`${tag}: the header is at most 25% of the screen height`, s.head && s.head.h <= 0.25 * s.vh + 0.5, { head: s.head, limit: 0.25 * s.vh })
-  check(`${tag}: the title is on top: row 2 and the tags are under it`, s.row2.t >= s.title.b - 1 && (!s.tags || s.tags.t >= s.row2.b - 1), { title: s.title, row2: s.row2, tags: s.tags })
+  check(`${tag}: the title is on top, one control row under it, tags hidden by default (SPL-7386)`, s.row2.t >= s.title.b - 1 && !s.tags, { title: s.title, row2: s.row2, tags: s.tags })
+  const sameRow = (a, b) => Boolean(a && b) && Math.abs((a.t + a.b) / 2 - (b.t + b.b) / 2) <= 4
+  check(`${tag}: row 2 is ONE row left to right: +T, prio label, prio dropdown, rows-per-view (SPL-7386)`,
+    sameRow(s.add, s.prioSelect) && sameRow(s.prioSelect, s.clip) && s.add.r <= s.prioLabel.l + 1 && s.prioLabel.r <= s.prioSelect.l + 1 && s.prioSelect.r <= s.clip.l + 1 && s.row2.r - s.clip.r <= 12,
+    { add: s.add, prioLabel: s.prioLabel, prioSelect: s.prioSelect, clip: s.clip, row2: s.row2 })
   check(`${tag}: the title takes the row (>= 70% of the screen width)`, s.title.w >= 0.7 * width, s.title)
   /* 100 characters run to 4 lines at 360 (3 or 4 at 390, by the Pause icon's room): cut there */
   const cuts = s.titleCut
   check(`${tag}: the title is at most 3 lines${width < 390 ? ', cut' : ''}`, s.titleLines <= 3 && (width >= 390 || cuts), { cut: s.titleCut, lines: s.titleLines })
   check(`${tag}: the Pause button shows no text, its name stays "Pause agents"`, s.pause && s.pauseText === '' && s.pauseName === 'Pause agents', { text: s.pauseText, name: s.pauseName })
   check(`${tag}: the Pause button sits on the title's row`, s.pause && s.pause.t < s.title.b && s.pause.b > s.title.t, { pause: s.pause, title: s.title })
+  /* SPL-7386: Pause horizontal whitespace halved on mobile (was padX 12, titlePadR+gap 16, headPadR 8 = 36 px; now <= 18 px) */
+  const pauseWs = (s.titlePadR || 0) + (s.headGapX || 0) + (s.pausePadX || 0) + (s.headPadR || 0)
+  check(`${tag}: Pause horizontal white space is at most half the old 36 px (<= 18 px, padX <= 6, title-to-pause <= 8)`,
+    s.pause && s.pausePadX <= 6.5 && (s.titlePadR + s.headGapX) <= 8.5 && pauseWs <= 18.5,
+    { pausePadX: s.pausePadX, titlePadR: s.titlePadR, headGapX: s.headGapX, headPadR: s.headPadR, pauseWs })
   check(`${tag}: the tag adder reads "T", its name stays "Add tag"`, s.addText === 'T' && s.addName === 'Add tag', { text: s.addText, name: s.addName })
   check(`${tag}: no sideways scroll`, s.scroll)
   if (cuts) {

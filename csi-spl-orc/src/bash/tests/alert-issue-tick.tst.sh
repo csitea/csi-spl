@@ -48,6 +48,12 @@
 #       fails: no ask closed, "NOT re-raised" in the ERROR line and the note.
 #       Another refusal, or a live discussion: rc 0, no note; the fold never
 #       reads the fresh-topic post as an alert (SPL-6720)
+#   14. only an agent's post in #alerts is an alert (SPL-7365, the b622b060
+#       shape of 2026-12-05): a member's (HUM-10) post files no issue and no
+#       lane, and is not read again; a topic whose opening post was not read
+#       (only replies came back) files nothing and is read again; a real
+#       alert of the same tick still files. RED CONTROL: the same subject
+#       with an agent's opener files.
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -118,11 +124,31 @@ esac
 EOF
 chmod +x "$T/run"
 
+# The opener stub (the hub-tail of one #alerts topic): an agent's post whose
+# first line is the topic's subject in $S/alerts.json; $T/hum.<id> makes it a
+# member's (HUM-10) post, $T/reply.<id> a read with only an agent's reply.
+cat >"$T/opener" <<EOF
+#!/bin/bash
+if [ -f "$T/reply.\$1" ]; then
+  echo '{"from":"c-002","ts":"2026-11-02T11:00:00Z","kind":"blocker","body":"**Nothing is running for this topic** (a reply)"}'; exit 0
+fi
+who=c-001; [ -f "$T/hum.\$1" ] && who=HUM-10
+jq -c --arg id "\$1" --arg who "\$who" '.topics[] | select(.task_id == \$id) |
+  {from: \$who, ts: .last_ts, kind: "note", task_id: .task_id, body: (.subject + "\n\ndetail")}' "$S/alerts.json"
+EOF
+chmod +x "$T/opener"
+# the opener files of a fold-only dir, as the tick writes them
+openers() {  # DIR [WHO]
+  mkdir -p "$1/opener"
+  jq -c --arg who "${2:-c-001}" '.topics[] | {task_id, from: $who, ts: .last_ts, body: .subject}' "$1/alerts.json" |
+    while IFS= read -r l; do printf '%s\n' "$l" >"$1/opener/$(jq -r .task_id <<<"$l").ndjson"; done
+}
+
 tick() {
   SNIPPET='do_spl_alert_issue_tick' in_orc SPOOL_ROOT="$SP" ALERT_ISSUE_NOW="${AT:-$NOW}" ALERT_ISSUE_BOX=sat \
     ALERT_ISSUE_HOLDER=c-001@sat ALERT_ISSUE_RUN="$T/run" DESK_AGENT=c-001 ALERT_ISSUE_FIRST_SINCE_S=43200 ALERT_ISSUE_GIT_DIR="${GITD:-$T/nogit}" \
     ALERT_ISSUE_ALERTS_CMD="cat $S/alerts.json" ALERT_ISSUE_DISK_CMD="cat $S/disk.ndjson" \
-    ALERT_ISSUE_GCP_CMD="cat $S/gcp.txt" ALERT_ISSUE_DISCUSSION="$DISC" "$@" 2>&1
+    ALERT_ISSUE_GCP_CMD="cat $S/gcp.txt" ALERT_ISSUE_OPENER_CMD="$T/opener" ALERT_ISSUE_DISCUSSION="$DISC" "$@" 2>&1
 }
 reset() { rm -rf "$SP/dispatch/alert-issue" "$T/calls.log" "$T/desc.log" "$T/n" "$T/create.fail" "$T"/status.* "$SP/dispatch/briefs"/*; }
 count() { grep -c "^$1 " "$T/calls.log" 2>/dev/null; }
@@ -150,7 +176,7 @@ cat >"$F/alerts.json" <<'EOJ'
 {"task_id":"0b9e4c1a-2222-4aaa-8bbb-000000000003","subject":"Box box-b back after 30 healthy min","last_ts":"2026-11-04T09:00:00Z"}
 ]}
 EOJ
-echo '{}' >"$F/issues.json"
+echo '{}' >"$F/issues.json"; openers "$F"
 fo="$(python3 "$PROJ_ROOT/src/bash/scripts/alert-issue-fold.py" plan "$F" "$F/none.json" 1793800000 "$F/issues.json")"
 [[ "$(jq '.actions | length' <<<"$fo")" == 1 && "$(jq '.actions[0].n' <<<"$fo")" == 2 ]] &&
   pass "1b. two NO-LOCAL-AGENT alerts with other (detail): one fingerprint, n=2; the 'back after' notice files nothing" ||
@@ -415,6 +441,7 @@ out="$(tick DRY_RUN=0 ALERT_ISSUE_SEND="$T/send")"; rc=$?
 F="$T/fold13"; mkdir -p "$F"; echo '{}' >"$F/issues.json"
 jq -n '{topics: [{task_id: "1886f34f-96c8-49e4-ac70-96c850d91131", last_ts: "2026-11-02T11:59:00Z",
   subject: "Alert investigation SPL-101: the lane of this alert runs on this topic, the alert discussion is archived (SPL-6720). Alert: DISK HEADROOM sat (u): CRITICAL /mnt/data"}]}' >"$F/alerts.json"
+openers "$F"
 plan13="$(ALERT_ISSUE_IGNORE_RX='^never$' python3 "$PROJ_ROOT/src/bash/scripts/alert-issue-fold.py" plan "$F" "$F/none.json" "$NOW" "$F/issues.json")"
 [[ "$(jq '.actions | length' <<<"$plan13")" == 0 ]] && pass "13. the fold skips the tick's own 'Alert investigation <KEY>:' post, ALERT_ISSUE_IGNORE_RX set or not" ||
   fail "13. fold: $(jq -c '.actions' <<<"$plan13")"
@@ -475,5 +502,44 @@ out="$(gcp 2>&1)"
   pass "12. the inherited pins are dropped: every env, each by its own key" || fail "12. pins: $out"
 out="$(gcp ALERT_ISSUE_GCP_ENVS=prd 2>&1)"
 [[ "$out" == *"envs=[prd]"* ]] && pass "12. ALERT_ISSUE_GCP_ENVS still names the envs" || fail "12. envs: $out"
+
+# 14: a member's post in #alerts is no alert (SPL-7365). The b622b060 subject
+# of 2026-12-05 (fp:8533a6d7), a real alert beside it in the same tick.
+HUMT=b622b060-9589-4625-87ea-ee7234d3c466 REPT=b622b060-9589-4625-87ea-ee7234d3c467
+reset; rm -f "$T"/hum.* "$T"/reply.*; : >"$S/disk.ndjson"; : >"$S/gcp.txt"
+jq --arg h "$HUMT" --arg r "$REPT" '.topics = [.topics[3],
+  {task_id: $h, subject: "close any lane associated with discussion , close this topic and archive it", last_ts: "2026-11-02T11:50:00Z"},
+  {task_id: $r, subject: "close any lane associated with discussion , close this topic and archive it", last_ts: "2026-11-02T11:51:00Z"}]' \
+  "$T/alerts.keep" >"$S/alerts.json"
+touch "$T/hum.$HUMT" "$T/reply.$REPT"
+out="$(tick DRY_RUN=0)"
+[[ "$(count do_spl_issue_create)" == 1 && "$(count do_spl_spawn_enqueue)" == 1 && "$(count do_spl_ask_put)" == 1 ]] &&
+  grep -q "^do_spl_issue_create .* disc=0b9e4c1a-1111-4aaa-8bbb-000000000004 " "$T/calls.log" &&
+  ! grep -q "$HUMT\|$REPT" "$T/calls.log" &&
+  pass "14. a HUM-10 post in #alerts: no issue, no ask, no lane; the real alert of the same tick still files (1 issue, 1 lane)" ||
+  fail "14. member post: $(cat "$T/calls.log" 2>/dev/null) $out"
+grep -q "INFO #alerts topic $HUMT skipped: a member HUM-10 post, not an alert" <<<"$out" &&
+  grep -q "INFO #alerts topic $REPT skipped: its opening post was not read" <<<"$out" &&
+  pass "14. the log names each skipped topic and why (a member's post; an opener not read)" || fail "14. skip lines: $out"
+[[ "$(jq --arg h "alerts:$HUMT" '.seen | has($h)' "$ST")" == true && "$(jq --arg r "alerts:$REPT" '.seen | has($r)' "$ST")" == false ]] &&
+  pass "14. the member's topic is seen (never read again), the unread one is not (read again next tick)" ||
+  fail "14. seen: $(jq -c .seen "$ST")"
+rm -f "$SP/dispatch/alert-issue/state.json" "$T/calls.log"; : >"$T/opener.log"
+printf '#!/bin/bash\necho "$1" >>"%s"\nexec "%s" "$1"\n' "$T/opener.log" "$T/opener" >"$T/opener-log"; chmod +x "$T/opener-log"
+out="$(tick DRY_RUN=0 ALERT_ISSUE_OPENER_CMD="$T/opener-log" ALERT_ISSUE_OPENER_MAX=2)"
+[[ "$(wc -l <"$T/opener.log")" == 2 ]] && pass "14. ALERT_ISSUE_OPENER_MAX caps the topic reads a tick (2 of 3)" ||
+  fail "14. opener reads: $(cat "$T/opener.log")"
+# RED CONTROL: the very same subject, opened by an agent, IS an alert
+reset; rm -f "$T"/hum.* "$T"/reply.*
+out="$(tick DRY_RUN=0)"
+[[ "$(count do_spl_issue_create)" == 2 ]] && grep -q "^do_spl_issue_create .* disc=$HUMT " "$T/calls.log" &&
+  pass "14. RED CONTROL: the same subject with an agent's opener files (the skip is the sender, not the text)" ||
+  fail "14. RED CONTROL: $(cat "$T/calls.log" 2>/dev/null) $out"
+F="$T/fold14"; mkdir -p "$F"; echo '{}' >"$F/issues.json"; jq '.topics = [.topics[1]]' "$S/alerts.json" >"$F/alerts.json"
+openers "$F" HUM-10
+p14="$(python3 "$PROJ_ROOT/src/bash/scripts/alert-issue-fold.py" plan "$F" "$F/none.json" "$NOW" "$F/issues.json")"
+[[ "$(jq '.actions | length' <<<"$p14")" == 0 && "$(jq -r '.skipped[0].topic' <<<"$p14")" == "$HUMT" ]] &&
+  pass "14. the fold alone: a HUM-10 opener, 0 actions, the topic in skipped" || fail "14. fold: $p14"
+rm -f "$T"/hum.* "$T"/reply.*; cp "$T/alerts.keep" "$S/alerts.json"; cp "$T/disk.keep" "$S/disk.ndjson"
 
 [[ $fails -eq 0 ]] && echo "ALL PASS" || { echo "FAILURES: $fails"; exit 1; }

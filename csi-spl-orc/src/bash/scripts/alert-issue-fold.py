@@ -4,6 +4,7 @@ with no model (SPL-4828, spec 146 "An alert files its issue"; owner HUM-10, t1 6
 84726fdc "BUILD", on the c-002 proposal f520f8bb). Pure: it reads files and
 prints JSON, it calls nothing. do_spl_alert_issue_tick does the I/O.
 
+  alert-issue-fold.py topics SRC_DIR STATE
   alert-issue-fold.py keys SRC_DIR STATE
   alert-issue-fold.py plan SRC_DIR STATE NOW ISSUES
 
@@ -12,6 +13,11 @@ SRC_DIR  the sources one tick read, each file optional:
                       {"task_id", "subject", "last_ts"}]}; a recovery notice
                       (ALERT_ISSUE_IGNORE_RX, default RECOVERY) and the
                       tick's own fresh-topic post (OWN_POST) are skipped
+         opener/<task_id>.ndjson  `spool hub-tail --task <id> --json` of
+                      each topic `topics` printed: a topic is an alert only
+                      when its opening post (the one whose first line is the
+                      subject) is there and an agent's, never a member's
+                      (HUM-*): the topics page carries no sender (SPL-7365)
          disk.ndjson  `spool tail --task disk-headroom --json`: v:1 notes
          gcp.txt      `do_gcp_list_alert_incidents` output ("== <env> (..)",
                       then "<start> .. <end>  <policy>  peak=<v>  <res>")
@@ -23,6 +29,9 @@ ISSUES   {"<key>": {"status": "<hub status>", "fixed_at": <epoch|null>},
           "hub_lanes": {"<fp hash>": <epoch of its last lane>}}: what the
          tick read for the lines `keys` printed
 
+topics prints the task id of each #alerts topic this state has not seen, in
+the window, one per line: the topics whose opener the tick reads.
+
 keys prints one "key <SPL-n>" line per issue whose status the plan needs,
 and "hub 1" when an alert has no issue in the state: the tick then reads the
 hub's prio 1 issues of EVERY status for a "fp:<hash>" title (the tick also
@@ -31,7 +40,10 @@ this box). A done one goes the done path and a lane recorded in an issue's
 description ("alert-lane-at: <epoch>") counts toward both caps, so the
 fleet files once and keeps one lane budget over a lease move.
 
-plan prints {"actions": [...], "state": {...}}, one action per fingerprint:
+plan prints {"actions": [...], "skipped": [...], "state": {...}}, one action
+per fingerprint. "skipped" ({"topic", "why"}) names each fresh #alerts topic
+that is no alert: its opener is a member's (HUM-*; then seen, never read
+again) or was not read (read again next tick). Per fingerprint:
   comment  its issue is open: one comment with the count, no lane
   file     no issue: file it prio 1; "lane" says whether one lane is enqueued
   reopen   its issue is done and an alert came after the fix landed
@@ -66,6 +78,7 @@ RECOVERY = r"\b(back after|is back|recovered|cleared|resolved)\b"
 # the tick's own post that opens a fresh topic for a lane whose discussion is
 # archived (SPL-6720) is no alert either, whatever ALERT_ISSUE_IGNORE_RX says
 OWN_POST = re.compile(r"^alert investigation [A-Z]+-\d+: ", re.I)
+MEMBER = re.compile(r"^HUM-")
 GCP_ENV = re.compile(r"^== (\S+) \((\S+)\)$")
 GCP_ROW = re.compile(
     r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}Z) \.\. \S+\s+(.+?)\s+peak=\S+\s*(.*)$"
@@ -108,7 +121,38 @@ def read(path):
         return ""
 
 
-def alerts_topics(raw):
+def squash(text):
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def opener(src_dir, task_id, subject):
+    """The sender of the topic's opening post in its hub-tail read
+    (SRC_DIR/opener/<task_id>.ndjson): the first post whose first line is the
+    subject (the hub's subject is that line, cut at 140 characters). "" when
+    the read is missing or holds no such post (one the hub no longer serves
+    to this box)."""
+    if not UUID.fullmatch(task_id or ""):
+        return ""
+    want = squash(subject)[:60]
+    posts = []
+    for line in read(os.path.join(src_dir, "opener", task_id + ".ndjson")).splitlines():
+        try:
+            m = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(m, dict):
+            posts.append(m)
+    for m in sorted(posts, key=lambda m: str(m.get("ts", ""))):
+        first = squash(str(m.get("body") or "").split("\n")[0])
+        if want and first.startswith(want):
+            return str(m.get("from") or "")
+    return ""
+
+
+def alerts_topics(raw, src_dir=None):
+    """The #alerts topics that are alerts. With SRC_DIR, each carries its
+    opener's verdict in "no": "" for an agent's post; a member's post in
+    #alerts (HUM-*), or one whose opener was not read, is no alert (SPL-7365)."""
     try:
         page = json.loads(raw) if raw.strip() else {}
     except ValueError:
@@ -119,16 +163,22 @@ def alerts_topics(raw):
         subj = t.get("subject") or ""
         if skip.search(subj) or OWN_POST.search(subj):
             continue
-        out.append(
-            {
-                "src": "alerts",
-                "ref": "alerts:" + t["task_id"],
-                "at": epoch(t["last_ts"]),
-                "text": subj,
-                "fp": "alerts|" + norm(subj),
-                "topic": t["task_id"],
-            }
-        )
+        a = {
+            "src": "alerts",
+            "ref": "alerts:" + t["task_id"],
+            "at": epoch(t["last_ts"]),
+            "text": subj,
+            "fp": "alerts|" + norm(subj),
+            "topic": t["task_id"],
+            "no": "",
+        }
+        if src_dir is not None:
+            who = opener(src_dir, t["task_id"], subj)
+            if not who:
+                a["no"] = "unread"
+            elif MEMBER.match(who):
+                a["no"] = "member " + who
+        out.append(a)
     return out
 
 
@@ -179,11 +229,14 @@ def gcp_incidents(raw):
 
 
 def collect(src_dir):
+    """Every source's alerts; an #alerts topic that is no alert (its "no")
+    stays in, for plan to skip and name."""
+
     def j(name):
         return read(os.path.join(src_dir, name))
 
     return (
-        alerts_topics(j("alerts.json"))
+        alerts_topics(j("alerts.json"), src_dir)
         + disk_notes(j("disk.ndjson"))
         + gcp_incidents(j("gcp.txt"))
     )
@@ -209,12 +262,18 @@ def since(src_dir):
         return 0
 
 
-def fresh(alerts, st, start=0):
-    """The alerts this state has not seen, from START on, per fingerprint hash."""
+def fresh(alerts, st, start=0, skipped=None):
+    """The alerts this state has not seen, from START on, per fingerprint
+    hash. A fresh #alerts topic that is no alert goes to SKIPPED instead."""
     groups = {}
     for a in sorted(alerts, key=lambda a: a["at"]):
-        if a["ref"] not in st["seen"] and a["at"] >= start:
-            groups.setdefault(fp_hash(a["fp"]), []).append(a)
+        if a["ref"] in st["seen"] or a["at"] < start:
+            continue
+        if a.get("no"):
+            if skipped is not None:
+                skipped.append(a)
+            continue
+        groups.setdefault(fp_hash(a["fp"]), []).append(a)
     return groups
 
 
@@ -317,16 +376,35 @@ def plan(src_dir, state_path, now, issues_path):
     issues = json.loads(read(issues_path) or "{}")
     st["lanes"] = [t for t in st["lanes"] if now - t < DAY_S]
     seed_lanes(st, issues, now)
-    actions = []
-    for h, group in fresh(collect(src_dir), st, since(src_dir)).items():
+    actions, no = [], []
+    for h, group in fresh(collect(src_dir), st, since(src_dir), no).items():
         actions.append(decide(h, group, st, issues, now))
         for a in group:
             st["seen"][a["ref"]] = a["at"]
+    skipped = []
+    for a in no:
+        if a["no"] == "unread":
+            why = "its opening post was not read: no sender, read again next tick"
+        else:
+            # a member's post never turns into an alert: seen, not read again
+            st["seen"][a["ref"]] = a["at"]
+            why = "a %s post, not an alert" % a["no"]
+        skipped.append({"topic": a["topic"], "why": why})
     st["seen"] = {r: t for r, t in st["seen"].items() if now - t < SEEN_KEEP_S}
     st["last_tick"] = now
     # the next window starts here; the tick moves it back when an action failed
     st["window_from"] = now
-    return {"actions": actions, "state": st}
+    return {"actions": actions, "skipped": skipped, "state": st}
+
+
+def topics(src_dir, state_path):
+    """The fresh #alerts topics, before the opener check: the tick reads each
+    one's posts into SRC_DIR/opener/ before keys and plan."""
+    st = load_state(state_path)
+    found = alerts_topics(read(os.path.join(src_dir, "alerts.json")))
+    for group in fresh(found, st, since(src_dir)).values():
+        for a in group:
+            print(a["topic"])
 
 
 def keys(src_dir, state_path):
@@ -345,6 +423,9 @@ def keys(src_dir, state_path):
 
 
 def main(argv):
+    if len(argv) == 3 and argv[0] == "topics":
+        topics(argv[1], argv[2])
+        return 0
     if len(argv) == 3 and argv[0] == "keys":
         keys(argv[1], argv[2])
         return 0

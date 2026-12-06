@@ -115,6 +115,17 @@ of `ALERT_ISSUE_GCP_ENVS` runs by its own project key (SPL-5164):
   CRITICAL of one mount are one fingerprint. A filed issue's title ends
   `[fp:<8 hex>]`. A recovery notice ("back after", "recovered", "cleared",
   `ALERT_ISSUE_IGNORE_RX`) is not an alert and files nothing.
+- **Only an agent's post is an alert** (SPL-7365): the topics page carries
+  no sender, so the tick reads each fresh #alerts topic with `spool hub-tail`
+  (at most `ALERT_ISSUE_OPENER_MAX`, 20, a tick) and the fold finds its
+  opening post, the one whose first line is the topic's subject. A member's
+  (`HUM-*`) post there is no alert: no issue, no lane, and it is not read
+  again. A topic whose opening post was not read (the hub no longer serves it
+  to this box, only replies came back) files nothing and is read again next
+  tick. Replies never count: the subject is always the opener's. Each
+  skipped topic is one `INFO #alerts topic <id> skipped: <why>` line. Why: on
+  2026-12-05 the owner's "close any lane ... archive it" post in #alerts was
+  filed as a prio 1 alert issue with a lane (SPL-7316, topic b622b060).
 - **Open issue**: one comment with the count; no lane.
 - **No issue**: filed prio 1 (`todo`, epic SPL-2364, this spec), then ONE
   read-only investigator lane: `do_spl_ask_put` + `do_spl_spawn_enqueue

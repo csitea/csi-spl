@@ -7,7 +7,11 @@
 # @description three sources since the last tick: the #alerts topics (`spool
 # @description topics --channel alerts`, as the orch holder through this
 # @description box's desk), do_gcp_list_alert_incidents (csi-spl-iac) and the
-# @description disk notes (task disk-headroom of the local spool). The fold
+# @description disk notes (task disk-headroom of the local spool). An #alerts
+# @description topic is an alert only when its opening post, read with `spool
+# @description hub-tail`, is an agent's: a member's (HUM-*) post there files
+# @description nothing, nor does a topic whose opener was not read (SPL-7365).
+# @description The fold
 # @description (src/bash/scripts/alert-issue-fold.py) gives each alert a
 # @description fingerprint: its text with digits, times, ids and the severity
 # @description word stripped, plus the box (a disk note: box + mount + blocks
@@ -55,6 +59,8 @@
 # @param ALERT_ISSUE_HOLDER (optional) - the orch holder <ID>@<box> (the asks tick passes it); default lease.orch
 # @param ALERT_ISSUE_BOX (optional) - this machine's box id, default spl_desk_box_default
 # @param ALERT_ISSUE_ALERTS_CMD ALERT_ISSUE_DISK_CMD ALERT_ISSUE_GCP_CMD (optional, tests) - replace a source read: print its raw output
+# @param ALERT_ISSUE_OPENER_CMD (optional, tests) - replaces the read of one #alerts topic's posts: called with the task id, prints hub-tail NDJSON
+# @param ALERT_ISSUE_OPENER_MAX (optional) - the #alerts topics whose posts one tick reads, default 20
 # @param ALERT_ISSUE_RUN (optional, tests) - replaces ./run for the issue, ask, post and enqueue actions
 # @param ALERT_ISSUE_SEND (optional, tests) - replaces spool-send.sh for the archived-discussion note
 # @param ALERT_ISSUE_GIT_DIR (optional) - the checkout whose origin/master proves a fix, default the repo of this tree
@@ -180,6 +186,7 @@ spl_ai_read_sources() {
   # a 15 min overlap for a post the hub synced late; the seen refs dedupe it
   printf '%s\n' "$(( last - 900 ))" >"$src/since"
   spl_ai_src alerts "$src/alerts.json" "${ALERT_ISSUE_ALERTS_CMD:-spl_ai_read_alerts}"
+  spl_ai_read_openers "$src" "$2"
   spl_ai_src disk "$src/disk.ndjson" "${ALERT_ISSUE_DISK_CMD:-spl_ai_read_disk}"
   [[ "${ALERT_ISSUE_GCP:-1}" == 1 ]] &&
     AI_SINCE="${since_m}m" spl_ai_src gcp "$src/gcp.txt" "${ALERT_ISSUE_GCP_CMD:-spl_ai_read_gcp}"
@@ -203,6 +210,27 @@ spl_ai_read_alerts() {
   declare -F spl_asks_init >/dev/null || return 1
   ( spl_asks_init >/dev/null 2>&1 && [[ "$LANE_MODE" == hub ]] &&
       spl_lane_spool topics --as "${AI_HOLDER%@*}" --channel alerts --limit 100 --json )
+}
+
+# The posts of each fresh #alerts topic, SRC/opener/<id>.ndjson: the topics
+# page carries no sender, and only an agent's post is an alert, never a
+# member's (SPL-7365). At most ALERT_ISSUE_OPENER_MAX (20) reads a tick; a
+# topic not read is no alert this tick and is read again on the next.
+spl_ai_read_openers() {  # SRC STATE
+  local id n=0
+  mkdir -p "$1/opener" || return 0
+  while read -r id; do
+    [[ "$id" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] || continue
+    (( n++ < ${ALERT_ISSUE_OPENER_MAX:-20} )) || break
+    spl_ai_src "opener $id" "$1/opener/$id.ndjson" "${ALERT_ISSUE_OPENER_CMD:-spl_ai_read_opener} $id"
+  done < <(python3 "$PROJ_PATH/src/bash/scripts/alert-issue-fold.py" topics "$1" "$2" 2>/dev/null)
+  return 0
+}
+
+spl_ai_read_opener() {  # TASK_ID
+  declare -F spl_asks_init >/dev/null || return 1
+  ( spl_asks_init >/dev/null 2>&1 && [[ "$LANE_MODE" == hub ]] &&
+      spl_lane_spool hub-tail --task "$1" --json )
 }
 
 spl_ai_read_disk() {
@@ -525,5 +553,7 @@ spl_ai_summary() {
     + "\([.actions[] | select(.op == "file")] | length) new, \([.actions[] | select(.op == "comment")] | length) repeat, "
     + "\([.actions[] | select(.op == "reopen")] | length) reopen, \([.actions[] | select(.op == "hold")] | length) held, "
     + "\([.actions[] | select(.lane)] | length) lane(s); \(.state.lanes | length) lane(s) in 24 h"' <<<"$1" |
+    while IFS= read -r l; do do_log "INFO $l"; done
+  jq -r '(.skipped // [])[] | "#alerts topic \(.topic) skipped: \(.why)"' <<<"$1" |
     while IFS= read -r l; do do_log "INFO $l"; done
 }

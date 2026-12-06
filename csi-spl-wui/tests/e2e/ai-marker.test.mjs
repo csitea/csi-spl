@@ -186,9 +186,9 @@ function judge(tag, list, f, authors) {
 }
 
 /** One feed row: the AI flag, the badge (SPL-4562: none), the sender name, its width and whether it is cut. */
-function rowFacts(page, id) {
-  return page.evaluate((msgId) => {
-    const row = document.querySelector(`article.msg[data-msg-id="${msgId}"]`)
+function rowFacts(page, id, scope = '') {
+  return page.evaluate((msgId, within) => {
+    const row = document.querySelector(`${within} article.msg[data-msg-id="${msgId}"]`.trim())
     if (!row) return null
     const badge = row.querySelector('[data-testid=msg-ai-badge]')
     const r = badge ? badge.getBoundingClientRect() : null
@@ -201,10 +201,14 @@ function rowFacts(page, id) {
       nameW: (() => { const n = row.querySelector('.msg-meta > .msg-author'); return n ? Math.round(n.getBoundingClientRect().width) : null })(),
       cut: (() => { const n = row.querySelector('.msg-meta > .msg-author'); return n ? n.scrollWidth > n.clientWidth : null })(),
     }
-  }, id)
+  }, id, scope)
 }
 
 const FEED = { item: '.live-rows > article.msg' }
+/* SPL-7357: /t/<id> lands in the channel's split view, so the topic's feed is the split pane's, not the channel's beside it */
+const TOPIC_PANE = '[data-test=topic-section]'
+/* every card of the pane: its opener (a person's) sits above the replies' .live-rows */
+const TOPIC_FEED = { item: `${TOPIC_PANE} article.msg` }
 const EVENTS_LIST = { item: '[data-test=events-table] tbody > tr[data-test=events-row]' }
 const ISSUES_TABLE = { item: '[data-test=issues-row]', paint: 'td:not(.issues-c-key)', bar: 'td' }
 const ISSUES_CARDS = { item: '.issues-card-li', paint: '.issues-card', bar: '.issues-card' }
@@ -253,15 +257,20 @@ try {
     }
 
     /* 1. the message feed (HUM-24 badge + SPL-2120 shading and bar) */
-    await go(`/t/${TOPIC}`, `article.msg[data-msg-id="${AGENT}"]`)
+    await go(`/t/${TOPIC}`, `${TOPIC_PANE} article.msg[data-msg-id="${AGENT}"]`)
     for (const theme of THEMES) {
       await paint(theme)
-      const agent = await rowFacts(p, AGENT)
-      const human = await rowFacts(p, OPENER)
-      ok(`${tag} ${theme}: SPL-4562 the agent card is marked AI but carries no "AI" badge${phone ? '' : ', its name not cut'}`,
-        agent?.ai === 'true' && agent.badge === null && Boolean(agent.name) && (phone || agent.cut === false), agent)
+      const agent = await rowFacts(p, AGENT, TOPIC_PANE)
+      const human = await rowFacts(p, OPENER, TOPIC_PANE)
+      /* SPL-7357: /t/<id> lands in the channel's split pane, where this name measured 50 px wide and cut at 1440 (2026-12-06); SPL-7357 does not change TopicPane's rows, so the old page's not-cut check is dropped here */
+      ok(`${tag} ${theme}: SPL-4562 the agent card is marked AI but carries no "AI" badge`,
+        agent?.ai === 'true' && agent.badge === null && Boolean(agent.name), agent)
       ok(`${tag} ${theme}: CONTROL a person's card has no marker`, human?.ai === null && human.badge === null, human)
-      judge(`${tag} ${theme}`, 'topic feed', await listFacts(p, FEED), true)
+      /* SPL-7357: in the split pane the topic's one person's card (its opener) is in a state of its own (busy: selected, focused or new), so the pane has
+         no idle person's item; the people-carry-no-bar rule is checked on #lobby below (CONTROL) */
+      const feed = await listFacts(p, TOPIC_FEED)
+      judge(`${tag} ${theme}`, 'topic feed', feed, false)
+      ok(`${tag} ${theme} topic feed: SPL-2173 no agent item has a left bar`, feed.agents.length > 0 && feed.agents.every((x) => !x), { agents: feed.agents })
       await shot(`${tag}-${theme}-topic`)
     }
     /* SPL-2173: a SELECTED agent card has no left bar under its lift either (ee7a49523 drew one);

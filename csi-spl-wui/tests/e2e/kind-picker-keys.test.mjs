@@ -54,7 +54,7 @@ async function until(p, fn, arg, ms = 6000) {
   return false
 }
 
-const thread = `.topic-browse__thread article.msg[data-msg-id="${CARD}"]`
+const thread = `[data-test=topic-section] article.msg[data-msg-id="${CARD}"]`
 const pickerOpen = () => Boolean(document.querySelector('[data-testid="kind-picker"]')?.getClientRects().length)
 const pickerShut = () => !document.querySelector('[data-testid="kind-picker"]')
 const inPicker = () => Boolean(document.activeElement?.closest?.('[data-testid="kind-picker"]'))

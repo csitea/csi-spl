@@ -116,14 +116,15 @@ try {
     const want = `about #lobby / ${TOPIC_TITLE.slice(0, 47)}…`
     ok(`${tag} DM: headed "${want}"`, Boolean(dm) && dm.ref === TOPIC && dm.refText === want && dm.refShown, dm)
     ok(`${tag} DM: the full title is on hover`, Boolean(dm) && dm.tip === `about #lobby / ${TOPIC_TITLE}`, dm?.tip)
-    ok(`${tag} DM: the header links to the topic`, Boolean(dm && dm.href) && dm.href.endsWith(`/t/${TOPIC}`), dm?.href)
+    ok(`${tag} DM: the header links to the topic`, Boolean(dm && dm.href) && dm.href.endsWith(`/m/${TOPIC}`) /* SPL-7357: split view via /m/ */, dm?.href)
     const plain = await markersOf(p, PLAIN_DM)
     ok(`${tag} CONTROL DM: a DM without ref_task_id has no header`, Boolean(plain) && plain.ref === null && plain.refText === null, plain)
     await shot('dm')
     await p.click(`${card(REF_DM)} [data-testid=msg-dm-ref] a`)
-    const went = await p.waitForFunction((t) => location.pathname.endsWith(`/t/${t}`), { timeout: NAV_TIMEOUT }, TOPIC)
+    /* SPL-7357: /m/<topic> resolves to the topic's channel split view */
+    const went = await p.waitForFunction((t) => location.pathname.startsWith('/channel/') && new URLSearchParams(location.search).get('topic') === t, { timeout: NAV_TIMEOUT }, TOPIC)
       .then(() => true).catch(() => false)
-    ok(`${tag} DM: the header link opens the topic`, went, await p.evaluate(() => location.pathname))
+    ok(`${tag} DM: the header link opens the topic in its channel's split view`, went, await p.evaluate(() => location.pathname + location.search))
 
     /* rule 4: the channel copy of a person's DM answer says "via DM" */
     await open(`/t/${TOPIC}`, MIRROR)

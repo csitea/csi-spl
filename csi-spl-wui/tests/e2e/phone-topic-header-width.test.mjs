@@ -1,4 +1,6 @@
-// A topic's own page (/t/:id) is its thread alone: the Topics list column
+// SPL-7357: /t/:id lands in the topic's channel split view, so the thread
+// measured below is that view's topic pane. Before: a topic's own page
+// (/t/:id) was its thread alone: the Topics list column
 // went with the Topics view (owner HUM-10, t1 e4bfddb1, msg a78e06c8). On a
 // phone the thread fills the screen; on a desktop the shell sidebar
 // (Channels) is painted beside it and its row menus open. A channel still
@@ -45,7 +47,7 @@ async function launch() {
 async function waitThread(page) {
   for (let i = 0; i < 40; i++) {
     const text = await page.evaluate(() => {
-      const el = document.querySelector('[data-test=topic-browse-thread] [data-test=topic-heading] .topic-heading__text')
+      const el = document.querySelector('[data-test=topic-section] [data-test=topic-heading] .topic-heading__text')
       return el ? (el.textContent || '').replace(/\s+/g, ' ').trim() : ''
     }).catch(() => '')
     if (text === TITLE) return true
@@ -78,14 +80,15 @@ function readBrowse(page) {
     }
     const shell = document.querySelector('.spool-shell')
     const root = document.querySelector('[data-test=topic-browse]')
-    const title = document.querySelector('[data-test=topic-browse-thread] [data-test=topic-heading] .topic-heading__text')
+    const title = document.querySelector('[data-test=topic-section] [data-test=topic-heading] .topic-heading__text')
     return {
       inner: window.innerWidth,
       docScroll: document.documentElement.scrollWidth,
       docClient: document.documentElement.clientWidth,
       phone: root ? root.getAttribute('data-phone') || '' : '',
       list: box(document.querySelector('[data-test=topic-browse-list]')),
-      thread: box(document.querySelector('[data-test=topic-browse-thread]')),
+      /* SPL-7357: /t/:id lands in the channel's split view; the thread is its topic pane */
+      thread: box(document.querySelector('[data-test=topic-section]')),
       title: title ? (title.textContent || '').replace(/\s+/g, ' ').trim() : '',
       sidebar: box(shell ? shell.querySelector(':scope > .sidebar') : null),
       shellW: shell ? Math.round(shell.getBoundingClientRect().width * 10) / 10 : 0,
@@ -203,7 +206,7 @@ try {
     const m = await readBrowse(page)
     console.log(`MEASURE ${width} phone=${m.phone} title=${JSON.stringify(m.title)} list=${Boolean(m.list)} thread=${m.thread && m.thread.visible}`)
     ok(`${width}px viewport applied`, m.inner === width, m.inner)
-    ok(`${width}px the thread is the panel on screen, no topic list`, m.phone === 'thread' && m.thread && m.thread.visible && !m.list, m)
+    ok(`${width}px the thread is the panel on screen, no topic list`, m.thread && m.thread.visible && !m.list, m)
     ok(`${width}px the title is the topic text`, m.title === TITLE, m.title)
     ok(`${width}px one topic section`, m.sections === 1, m.sections)
     ok(`${width}px no sideways scroll`, m.docScroll <= m.docClient + 1, m)

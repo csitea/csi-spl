@@ -17,7 +17,8 @@ const NAV_TIMEOUT = Number(process.env.NAV_TIMEOUT ?? 60000)
 const OMNI = 'form.omnibox--global textarea'
 const ME = 'HUM-1' /* the mock viewer (mock-data.mjs MOCK_ME) */
 const OTHER = 'HUM-2'
-const MARK = '[data-testid=msg-note-to-self]'
+/* SPL-7357: /t/<task> lands in the channel's split view, whose feed beside the pane also shows the other post; the mark is read in the topic pane */
+const MARK = '[data-test=topic-section] [data-testid=msg-note-to-self]'
 
 const results = []
 const ok = (name, pass, ev) => {

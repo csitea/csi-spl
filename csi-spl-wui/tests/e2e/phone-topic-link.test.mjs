@@ -5,7 +5,7 @@
 // Back must return to the post the reader tapped it in. Also: the same link
 // on desktop, and the /t/<id> URL typed into a phone's address bar.
 // HUM-10 (t1 36ea84a6): a link opens the topic in its channel view, not the
-// Topics view; a URL typed into the address bar is no link and keeps /t/.
+// Topics view; since SPL-7357 a /t/ URL typed into the address bar lands there too.
 //
 // Run: BASE_URL=<generated mock bundle> node tests/e2e/phone-topic-link.test.mjs
 // (starts `nuxi dev` with the mock tenant when BASE_URL is unset)
@@ -119,8 +119,9 @@ try {
   ok(`${at} Back returns to the post the link was tapped in`, s.path.includes(`topic=${FROM}`) && s.level === '3' && s.pane && !s.main, s)
 
   await phone.goto(`${srv.base}/t/${TO}`, { waitUntil: 'networkidle2' })
-  s = await until(() => state(phone), (v) => v.page || v.main)
-  ok(`${at} the /t/ link typed into the address bar opens the topic`, s.page && s.main, s)
+  /* SPL-7357: /t/<id> is no page any more; typed, it lands where a tap does, the topic in its channel view */
+  s = await until(() => state(phone), (v) => v.path.startsWith(`/channel/lobby?topic=${TO}`) && v.pane)
+  ok(`${at} the /t/ link typed into the address bar opens the topic in its channel`, s.path.startsWith(`/channel/lobby?topic=${TO}`) && s.level === '3' && s.pane && !s.main, s)
   await phone.close()
 
   const desk = await browser.newPage()

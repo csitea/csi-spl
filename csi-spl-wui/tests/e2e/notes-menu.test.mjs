@@ -16,7 +16,7 @@
 //      the note back and no DELETE was sent (the store's remove() never ran)
 //   M4 Turn into a discussion: a new topic in the lobby whose first post is
 //      the note's text; the note stays in the list and gains a topic link to
-//      it; the snackbar's Open goes to /t/<that topic>
+//      it; the snackbar's Open goes to <that topic> in its channel's split view (SPL-7357)
 //   M5 the open note: its More button (and, at 1440 px, a right-click on the
 //      note outside its text boxes) opens the same menu; Archive from there
 //      closes the note and shows the snackbar
@@ -142,9 +142,11 @@ async function discuss(p, tag, touch) {
   })
   check(`${tag} M4: a topic link labelled with the note's title`, link?.kind === 'topic' && link?.label === 'Release checklist' && Boolean(link?.ref), link)
   await p.click('[data-testid=notes-discuss-toast-undo]')
-  await p.waitForFunction((id) => location.pathname.endsWith('/t/' + id), { timeout: 15000 }, link?.ref || 'none').catch(() => {})
-  const path = await p.evaluate(() => location.pathname)
-  check(`${tag} M4: Open goes to that topic`, Boolean(link?.ref) && path.endsWith('/t/' + link.ref), path)
+  /* SPL-7357: Open goes to the topic's channel split view (/channel/<ch>?topic=<id>), not the old /t/ page */
+  const inSplit = (id) => location.pathname.startsWith('/channel/') && new URLSearchParams(location.search).get('topic') === id
+  await p.waitForFunction(inSplit, { timeout: 15000 }, link?.ref || 'none').catch(() => {})
+  const path = await p.evaluate(() => location.pathname + location.search)
+  check(`${tag} M4: Open goes to that topic in its channel's split view`, Boolean(link?.ref) && await p.evaluate(inSplit, link.ref), path)
   const shown = await p.waitForFunction(() => document.body.innerText.includes('Tests green'), { timeout: 15000 }).then(() => true, () => false)
   check(`${tag} M4: its first post holds the note's text and checklist`, shown)
   await go(p, '/notes')

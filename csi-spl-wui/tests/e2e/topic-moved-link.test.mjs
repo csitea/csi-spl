@@ -23,7 +23,8 @@ import { CHROME_LAUNCH_ARGS, setPageViewport } from './lib/viewport.mjs'
 
 const NAV_TIMEOUT = Number(process.env.NAV_TIMEOUT ?? 60000)
 const SIZES = [{ width: 390, height: 844 }, { width: 1440, height: 900 }]
-const TASK = '7a7a7a7a-7a7a-4a7a-8a7a-7a7a7a7a7a7a'
+/* SPL-7357: not a mock message id (7a7a... is one, mock-data.mjs): /t/<id> first tries to open the id in its channel or DM, so a colliding id landed in that DM */
+const TASK = '7c7c7c7c-7c7c-4c7c-8c7c-7c7c7c7c7c7c'
 const DST = 'https://dst.example.com'
 const LINK = `${DST}/t/${TASK}`
 const LANDED = 'moved-topic-landed'

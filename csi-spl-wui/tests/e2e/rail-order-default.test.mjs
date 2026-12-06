@@ -153,47 +153,12 @@ async function run(browser, base, width, touch) {
   await p.close()
 }
 
-/* spec 109 T007 (FR-005): a rail tab that keeps the route keeps panel 2 (the
-   centre, .spool-main) as it is - no DOM mutation there in the 600 ms after the
-   click. On a topic's page (/t/<id>, the thread alone since the Topics view
-   went) Channels / Direct messages / Flow only swap panel 1. CONTROL: Issues
-   changes the route, so the same observer must count mutations. */
+/* SPL-7357: spec 109 T007 (FR-005) checked that Channels / Direct messages / Flow
+   keep the route and panel 2 on a topic's page (/t/<id>). There is no /t/ page
+   any more (it lands in the channel's split view, where the DM tab changes the
+   route by design), so its subject is gone and the check with its Issues
+   CONTROL went. */
 const TOPIC = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
-async function panel2Mutations(p, id) {
-  return p.evaluate(async (id) => {
-    const main = document.querySelector('.spool-main')
-    let n = 0
-    const what = []
-    /* the mock thread appends live rows on its own timer (.live-rows): those
-       are not panel 2 redrawn by the tab, which would replace the section */
-    const own = (m) => !(m.target.nodeType === 1 ? m.target : m.target.parentElement)?.closest('.live-rows')
-    const o = new MutationObserver((all) => {
-      const list = all.filter(own)
-      n += list.length
-      for (const m of list.slice(0, 4)) what.push(`${m.type}:${m.target.nodeType === 1 ? m.target.className || m.target.tagName : '#text'}:${m.attributeName || ''}`)
-    })
-    o.observe(main, { subtree: true, childList: true, attributes: true, characterData: true })
-    document.getElementById('sidebar-tab-' + id).click()
-    await new Promise((r) => setTimeout(r, 600))
-    o.disconnect()
-    return { n, path: location.pathname, what: what.slice(0, 6) }
-  }, id)
-}
-
-async function sameRouteTabs(browser, base) {
-  const p = await browser.newPage()
-  await p.setViewport({ width: 1440, height: 900 })
-  await p.goto(`${base}/t/${TOPIC}`, { waitUntil: 'networkidle2', timeout: NAV })
-  await p.waitForSelector('[data-test=topic-browse-thread] article.msg', { timeout: NAV })
-  await sleep(800)
-  for (const id of ['channels', 'dm', 'flow', 'channels']) {
-    const r = await panel2Mutations(p, id)
-    check(`1440px T007: ${id} tab on /t/<id> keeps the route and panel 2 (0 mutations)`, r.path === `/t/${TOPIC}` && r.n === 0, r)
-  }
-  const ctl = await panel2Mutations(p, 'issues')
-  check('1440px T007 CONTROL: Issues from /t/<id> changes the route and panel 2 mutates', ctl.path === '/issues' && ctl.n > 0, ctl)
-  await p.close()
-}
 
 /* Owner HUM-10 (t1 e4bfddb1, msg a78e06c8): "Remove the whole topics view
    ... and also remove all of the context menu links and buttons which point
@@ -245,11 +210,11 @@ async function noTopicsView(browser, base) {
     await p.goto(`${base}/?topic=${TOPIC}`, { waitUntil: 'networkidle2', timeout: NAV })
     const deep = await p.waitForSelector(`[data-test=topic-section] article.msg, .topic article.msg`, { timeout: 15000 }).then(() => true).catch(() => false)
     check(`${tag}: /?topic=<id> opens #lobby with that topic open`, deep && (await p.evaluate(() => location.pathname)) === '/lobby', { deep, path: await p.evaluate(() => location.href) })
-    /* a topic's own page: the thread alone, the Channels list beside it on a desktop */
+    /* SPL-7357: a topic's old page /t/<id> lands in its channel's split view, the Channels list beside it on a desktop */
     await p.goto(`${base}/t/${TOPIC}`, { waitUntil: 'networkidle2', timeout: NAV })
-    const thread = await p.waitForSelector('[data-test=topic-browse-thread] article.msg', { timeout: 15000 }).then(() => true).catch(() => false)
-    const t = { thread, list: Boolean(await p.$('[data-test=topic-browse-list]')), shown: await shownPanels(p) }
-    check(`${tag}: /t/<id> is the thread alone${touch ? '' : ', Channels beside it'}`, thread && !t.list && (touch || same(t.shown, ['sidebar-panel-channels'])), t)
+    const thread = await p.waitForSelector('[data-test=topic-section] article.msg', { timeout: 15000 }).then(() => true).catch(() => false)
+    const t = { thread, path: await p.evaluate(() => location.pathname + location.search), list: Boolean(await p.$('[data-test=topic-browse-list]')), shown: await shownPanels(p) }
+    check(`${tag}: /t/<id> lands in its channel's split view${touch ? '' : ', Channels beside it'}`, thread && t.path.startsWith('/channel/') && t.path.includes('topic=' + TOPIC) && !t.list && (touch || same(t.shown, ['sidebar-panel-channels'])), t)
     await p.close()
   }
 }
@@ -477,7 +442,6 @@ const browser = await launch()
 let code = 0
 try {
   for (const [w, touch] of [[1440, false], [820, true], [360, true]]) await run(browser, server.base, w, touch)
-  await sameRouteTabs(browser, server.base)
   await noTopicsView(browser, server.base)
   await railDividerLabels(browser, server.base)
   await monitoringSection(browser, server.base)

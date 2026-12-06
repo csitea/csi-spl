@@ -24,7 +24,7 @@ const EXTRA = [
   { v: 1, msg_id: TASK, task_id: TASK, ts: '2026-09-18T11:00:00Z', from: 'GRK-03', from_box: 'box-a', to: '@channel', to_box: 'box-wui', kind: 'note', body: 'the door topic opener', channel: 'alerts', parent_task_id: null, files: [] },
 ]
 const DOOR = '[data-testid=view-door]'
-const CARD = `[data-test=topic-browse-thread] .msg[data-msg-id="${TASK}"]`
+const CARD = `[data-test=topic-section] .msg[data-msg-id="${TASK}"]`
 
 const results = []
 const ok = (name, pass, ev) => {

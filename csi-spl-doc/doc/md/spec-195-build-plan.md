@@ -1,4 +1,4 @@
-# Spec 195 build round - plan v0.1 (12 rows: 10 change rows, 1 folded, 1 live proof; 4 batches)
+# Spec 195 build round - plan v1.0 (12 rows: 10 change rows, 1 folded, 1 live proof; 5 batches)
 
 Epic: SPL-21  
 Spec: csi-spl-doc/specs/195-message-revoke (v0.3)  
@@ -22,19 +22,20 @@ Owner HUM-10, by pointer:
   The rulebook wins over this plan.
 
 **What this round is.** Spec 195 section 7 names twelve build rows, T1-T12.
-This plan re-measures each row's sites on one sha, orders the rows into four
+This plan re-measures each row's sites on one sha, orders the rows into five
 batches of disjoint files (R1), names each row's kind, author vendor, R7
 reviewer, red control and test column (R2), orders the rows after the live
 lanes that hold their files (R3), and proposes one brief per row. It writes
 no code and edits no spec file. Two points need the owner (section 10, one
 form): the 10-row cap (T8 folded into T6) and the prd live proof T12.
 
-**Status: v0.1, for the panel seat and the holder's GO; no row starts before
-the owner has this plan.** Planner: `c-499` (`claude`, the backup for
+**Status: v1.0, the panel seat's v0.1 findings W1-W5 and N1-N7 folded in
+(section 8), for the seat's signature and the holder's GO; no row starts
+before the owner has this plan.** Planner: `c-499` (`claude`, the backup for
 `specs_and_docs`: `agy` is out of quota, c-001's ruling of 2026-12-04 says to
 about 2026-12-10T17:4xZ; this planner did not measure the quota). Panel:
 **same-vendor panel, waiver 1a7c70da** (claude planner, claude seat
-`c-897`, slug `c002-spec195-build-claude-panel-seat`); `grok` is off on prd.
+`c-519`, which replaced `c-897` before any review); `grok` is off on prd.
 
 **One sha.** Every file:line below is read on **`3b9ece70e`**
 (`3b9ece70e188b40126784ad634336d66f93d84b6`, `origin/master` after a fresh
@@ -43,6 +44,9 @@ command. `git merge-base --is-ancestor de1db7f52 3b9ece70e` -> rc 0 (spec 195
 v0.3 is on trunk) and `git log --oneline de1db7f52..3b9ece70e --
 csi-spl-doc/specs/195-message-revoke | wc -l` -> 0 (no newer spec edit).
 Lane map, queue and vendor mix are live state and carry their own time.
+v1.0 re-reads only what the seat's findings touch, on `origin/master`
+`f74dea19a` (2026-12-06T05:5xZ); the seat found all 110 cited file:lines
+unchanged between `3b9ece70e` and `a04fe497b` (its check 4).
 
 No credential path, key, host, box name, OS user, customer or personal name
 appears in this plan or in any proposed row brief.
@@ -79,7 +83,8 @@ means unchanged.
 | `api:store/topic_archive_postgres.go` | `DeleteTopic` `:160` (the set D6 reuses), `archivedHideSQL` `:408` | `archivedHideSQL` was `search_postgres.go:454` | T2 |
 | `api:store/store.go` | `type Store interface` `:235`, `TaskEnvelopes` `:282`, `BoxTaskEnvelopes` `:288` | - | T2, T4 |
 | `api:store/postgres.go` | `QueuedFor` `:614`, `QueuedForBoxes` `:641`, `TaskEnvelopes` `:661`, `BoxTaskEnvelopes` `:675` | `:609,636,656,670` | T3 |
-| `api:store/memory.go` | `QueuedFor` `:498`, `TaskEnvelopes` `:523`, `BoxTaskEnvelopes` `:545` | not named | T2, T3 |
+| `api:store/memory.go` | `type Memory struct` `:19` (every memory map is a field of it, e.g. `asks` `:37`), `QueuedFor` `:498`, `TaskEnvelopes` `:523`, `BoxTaskEnvelopes` `:545` | not named | T2, T3, T4 |
+| `api:store/` `mirror_of`, `copied_from`, `fwd_of` | `messages.fwd_of` is on trunk since `6d2523f2d` (spec 185 F1, SPL-6780; `git merge-base --is-ancestor 6d2523f2d f74dea19a` -> rc 0); no Go code writes it yet | spec 5.2 rows "copies", "forwards", "answers to a revoked poll"; 6.1 (a) | T2 |
 | `api:store/backfill_postgres.go`, `backfill_memory.go` | `ChannelBackfill` `:32`, `:35` | - | T3 |
 | `api:store/fallback_postgres.go`, `fallback_memory.go` | `UnheardPosts` / `UnansweredPosts` / `ReescalatablePosts` `:106,136,160`; memory `:100,129,169` | - | T3 |
 | `api:store/live_acks.go` | `NackedPosts` Postgres `:84`, Memory `:151` | `:81` | T3 |
@@ -130,6 +135,11 @@ Live picks, `LANE_MIX_KIND=<kind> ./run -a do_spl_lane_mix` (csi-spl-orc,
 | `specs_and_docs` | `agy` | `agy` / `claude` | T11 | `agy` out of quota: `claude`; never `mistral` (T11's help push runs `sync-help.mjs`, which writes `csi-spl-wui/`, developer guide 5.1) |
 | `i18n` | `agy` | `agy` / `claude` | T8 (folded into T6, Q1) | the required language check is Google Cloud Translation, `do_spl_lang_review_gct`, not an agy review |
 
+**The vendor column of 2.1 binds** (seat N6). The cnf mix also draws
+`codex` (15 in `simple_coding` and `tests`) and `mistral` (15 in
+`specs_and_docs`); the placer places each row on the vendor this plan names
+(`SPAWN_PLACE=claude:<slug>`), never on a mix draw.
+
 `prd paused []` at 03:52Z does not prove `agy` has quota: the hub's pause
 list and the weekly quota are different reads. The placer re-reads both at
 placement.
@@ -151,113 +161,156 @@ after its own gate and gets its R7 seat after the land (2.7.3,
 | T1 | rdb: `messages.revoked_at/revoked_by/revoke_id` + 2 partial indexes, `message_revocations` (append-only, reason 1..200), `box_revokes`, `tenants.message_revoke_policy` | `simple_coding` | `claude` (backup `agy`) | `agy` (fallback / `claude` waiver while `agy` is out) | drop one table's `FORCE ROW LEVEL SECURITY` -> `TestRLSCoversEveryTenantTable` fails; a 0-char reason insert succeeds -> the CHECK test fails | none | 1 |
 | T5 | box: `caps: ["revoke"]` on the hello, the `revoke` / `revoke_ack` wire types, the sidecar's move to `revoked/<subdir>/` and ack; `recv`, `tail`, the hook and `agent-inbox.sh` skip `revoked/` | `complex_coding` | `claude` (backup `agy`) | `agy` (fallback / `claude` waiver) | remove the move -> the `recv` test prints the text; flatten the subdir -> the archive copy is found under `revoked/inbox/` and the test fails | the 4.3 contract | 1 |
 | T9 | source ids (G8): `Source-Msg:` in placed briefs, `fleet_asks.source_msg_ids` (rdb + store + hub + `spool ask`), recorded on the lane issue | `complex_coding` | `claude` (backup `agy`) | `agy` (fallback / `claude` waiver) | drop the line write -> the brief test fails; drop the column write -> the ask round-trip test reads `[]` and fails | none; re-check `spl-spawn-place.func.sh` at placement (2.3) | 1 |
-| T11 | docs, push 1: contracts `wui-live-ws.md`, `view-v1.md`, `http-v1.md`, the box wire contract (`caps`, `revoke`, `revoke_ack`) | `specs_and_docs` | `claude` (`agy` out) | docs-only, R7 after the land (2.7.3) | break one new anchor -> `lint-mdlinks` fails | the 4.3 contract | 1 |
-| T2 | hub: `PUT …/revoke`, `GET …/revoke/effects`, preflights, `405` on `DELETE`, the door + `message_revoke_policy`, `message_revocations`, hub-side walker (6.1 a), `message_revoked` / `topic_revoked`, `ViewChanges` kind `revoke`, people-facing blanking, `openapi.json` | `complex_coding` | `claude` (backup `agy`) | `agy` (fallback / `claude` waiver) | remove the reason check -> the empty-reason test gets `200`; remove one reader's blanking -> its test prints the text | T1, T9 landed; SPL-7064 (c-073) landed (`openapi.json`) | 2 |
-| T6 | WUI: Revoke… / Revoke topic… (desktop menu and long-press sheet), `RevokeDialog.vue` (reason required, effects), revoked card and topic row, frames, reconnect, 19 locales + **T8's GCT check** | `complex_coding` | `claude` (never `mistral`) | `agy` (fallback / `claude` waiver) | drop the `locks` gate -> the locked-viewer assertion fails; enable Revoke with an empty reason -> the dialog test fails | T11 push 1 landed; SPL-7064 (c-073) and SPL-7333 (c-136) landed (`MessageCard.vue`, `spool-client*.mjs`, locales) | 2 |
+| T11 | docs, push 1a: contracts `view-v1.md`, `http-v1.md`, the box wire contract `fastpath-v1.md` (`caps`, `revoke`, `revoke_ack`) | `specs_and_docs` | `claude` (`agy` out) | docs-only, R7 after the land (2.7.3) | break one new anchor -> `lint-mdlinks` fails | the 4.3 contract | 1 |
+| T11 | docs, push 1b: contract `wui-live-ws.md` (the `message_revoked` / `topic_revoked` frames) | `specs_and_docs` | `claude` (`agy` out) | docs-only, R7 after the land | as 1a | c-502 (`c-502-c002-s185-f7-docs-help`) landed or freed the file (W4, 2.3) | 1 (placed when free) |
+| T2 | hub: `PUT …/revoke`, `GET …/revoke/effects`, preflights, `405` on `DELETE`, the door + `message_revoke_policy`, `message_revocations`, hub-side walker (6.1 a) **with the same-act set (`mirror_of`, `copied_from`, `fwd_of`, the poll's answers)**, `message_revoked` / `topic_revoked`, `ViewChanges` kind `revoke`, people-facing blanking, `openapi.json` | `complex_coding` | `claude` (backup `agy`) | `agy` (fallback / `claude` waiver) | remove the reason check -> the empty-reason test gets `200`; remove one reader's blanking -> its test prints the text; drop the `fwd_of` (or `mirror_of`, `copied_from`, poll-answer) hop -> that row's same-act test finds it unrevoked | T1, T9 landed; SPL-7064 (c-073) landed (`openapi.json`) | 2 |
 | T3 | hub: every box-facing reader of 5.1 skips or blanks revoked rows (Postgres and memory), plus the reader guard test | `complex_coding` | `claude` (backup `agy`) | `agy` (fallback / `claude` waiver) | each reader's test fails with its filter removed; the guard fails on a new unlisted `m.body` / `m.env` reader | T1, T2 landed (the memory `revoked` fields, P3) | 3 |
-| T4 | hub: `box_revokes` store, `revoke` fan-out to boxes with the cap, drain on hello, `revoke_ack` -> `sent`, the stored `REVOKED` notice | `complex_coding` | `claude` (backup `agy`) | `agy` (fallback / `claude` waiver) | a box without the cap gets a frame -> the test fails; the notice body grepped for the revoked text -> found, fails | T2, T5 landed | 3 |
-| T7 | WUI e2e `msg-revoke.test.mjs` | `tests` | `claude` (backup `agy`) | `agy` (fallback / `claude` waiver) | remove the Revoke entry -> the e2e fails | T6 landed | 3 |
 | T10 | orc: box-side walker `do_spl_revoke_effects` (6.1 b), outcomes (6.2), placer refusal, sweep + asks drop, seed rule | `complex_coding` | `claude` (backup `agy`) | `agy` (fallback / `claude` waiver) | a revoked ask still offered by the tick -> fails; a lane stopped before the owner's answer -> fails | T2, T9 landed; T4 for the frame on a live box (not for its tests) | 3 |
-| T11 | docs, push 2: the card menu help (Revoke…, Revoke topic…, the revoked card), `sync-help.mjs` copy | `specs_and_docs` | `claude` (`agy` out) | docs-only, R7 after the land | `sync-help.mjs --check` rc 1 when the copy is left out | T6 served on dev and prd | 4 |
-| T8 | i18n final language check (GCT) | `i18n` | in T6 (Q1 A) | in T6's R7 | in T6: a new key left English in a non-en locale -> `i18n-untranslated.test.mjs` fails | T6 | 2 (in T6) |
-| T12 | live proof, dev then prd `e2e` tenant | `tests` (a run) | `claude` | the holder reads the run report | the same run before T3 is served shows the text | T2-T7 served on dev and prd; the owner's GO (Q2) | 4 |
+| T4 | hub: `box_revokes` store (its map on `Memory`, `memory.go`), `revoke` fan-out to boxes with the cap, drain on hello, `revoke_ack` -> `sent`, the stored `REVOKED` notice | `complex_coding` | `claude` (backup `agy`) | `agy` (fallback / `claude` waiver) | a box without the cap gets a frame -> the test fails; the notice body grepped for the revoked text -> found, fails | T2, T5 landed; **T3 landed** (`memory.go`, W3) | 4 |
+| T6 | WUI: Revoke… / Revoke topic… (desktop menu and long-press sheet), `RevokeDialog.vue` (reason required, effects), revoked card and topic row, frames, reconnect, 19 locales + **T8's GCT check** | `complex_coding` | `claude` (never `mistral`) | `agy` (fallback / `claude` waiver) | drop the `locks` gate -> the locked-viewer assertion fails; enable Revoke with an empty reason -> the dialog test fails | **T2 and T3 served on dev and prd** (W2); T11 push 1a and 1b landed; SPL-7064 (c-073) landed; SPL-7333 re-read at placement (2.3) | 4 |
+| T8 | i18n final language check (GCT) | `i18n` | in T6 (Q1 A) | in T6's R7 | in T6: a new key left English in a non-en locale -> `i18n-untranslated.test.mjs` fails | T6 | 4 (in T6) |
+| T7 | WUI e2e `msg-revoke.test.mjs` | `tests` | `claude` (backup `agy`) | `agy` (fallback / `claude` waiver) | remove the Revoke entry -> the e2e fails | T6 landed | 5 |
+| T11 | docs, push 2: the card menu help (Revoke…, Revoke topic…, the revoked card), `sync-help.mjs` copy | `specs_and_docs` | `claude` (`agy` out) | docs-only, R7 after the land | `sync-help.mjs --check` rc 1 when the copy is left out | T6 served on dev and prd | 5 |
+| T12 | live proof, dev then prd `e2e` tenant | `tests` (a run) | `claude` | the holder reads the run report | the same run before T3 is served shows the text | T2-T7 served on dev and prd; the owner's GO (Q2) | 5 (last) |
 
 Change rows: **10** (T1-T7, T9, T10, T11), within rulebook 1.1's cap of 10;
 T8 is a step of T6 and T12 is a run, not a change (Q1). Rows live at once:
-at most 4 (batches 1 and 3). Pushes per row (1.2): T11 takes 2 (contracts,
-then help), every other row aims at 1.
+at most 4 (batch 1). Pushes per row (1.2): T11 takes 3 (contracts 1a, the
+WUI frames contract 1b once c-502 frees it, then the help), within "up to
+3"; every other row aims at 1.
 
 ### 2.2 Batches and disjoint files (R1, R16)
 
-No file path appears in two rows of one batch. A dependent batch places
-within 30 minutes of its prerequisite landing (R16).
+No file path appears in two rows of one batch, test files included (seat
+N5: every row names its test files). A dependent batch places within 30
+minutes of its prerequisite landing (R16). **The hub deploy migrates each
+env before it rolls the new revision** (seat N2):
+`.github/workflows/20_hub-build-deploy.yml:718-727` applies the schema on dev
+and on prd before each env's roll, and `:59` triggers the deploy on a
+migration alone. So "T1 landed" is enough for T2, T3, T4 and T9's hub side;
+nobody waits on a separate migration check.
 
-- **Batch 1: T1, T5, T9, T11 push 1** (spec section 7: "T1, T5, T9 and T11
-  can start together").
+- **Batch 1: T1, T5, T9, T11 push 1a** (spec section 7: "T1, T5, T9 and T11
+  can start together"); **T11 push 1b** places when c-502 frees
+  `wui-live-ws.md` (W4, 2.3), in batch 1 or later, before T6.
   - **T1:** new `csi-spl-rdb/src/sql/postgres/spool-hub/<NNNN>_messages_revoked.sql`
     only. `TestRLSCoversEveryTenantTable` (`api:store/rls_test.go:113`) finds
     every `tenant_id` table itself, so T1 runs it and does not edit it
-    (c-073 holds `rls_test.go`, 2.3).
+    (c-073 holds `rls_test.go`, 2.3). Follow-up (seat N3): the reverse check
+    reads the `rlsTables` list (`rls_test.go`, e.g. rdb 0341
+    `workspace_kind_pauses` `:107-108`), so the new tables
+    (`message_revocations`, `box_revokes`) go into that list in a one-line
+    commit once SPL-7064 lands; the holder places it with T2 (T2 already
+    runs `rls_test.go`) or as its own tiny row.
   - **T5:** `api:wire/wire.go` (`Caps []string` on `Frame`, next to
     `MsgVersions` `:310`); new `api:wire/revoke.go` (`TRevoke`,
-    `TRevokeAck`, `CapRevoke`, the frame fields of 4.3) + test;
-    `api:hubclient/hubclient.go` (announce the cap, `case wire.TRevoke` in
-    `readLoop`, ack); new `api:hubclient/revoke.go` + test;
-    `api:spool/spool.go` (the move, `Recv` / `Tail` skip `revoked/`) + its
-    test; `spawn:scripts/spool-agent-hook.sh`, `spawn:scripts/agent-inbox.sh`,
-    `spawn:tests/test-agent-hook.sh`.
+    `TRevokeAck`, `CapRevoke`, the frame fields of 4.3) + new
+    `api:wire/revoke_test.go`; `api:hubclient/hubclient.go` (announce the
+    cap, `case wire.TRevoke` in `readLoop`, ack); new
+    `api:hubclient/revoke.go` + new `revoke_test.go`; `api:spool/spool.go`
+    (the move, `Recv` / `Tail` skip `revoked/`) + new
+    `api:spool/revoked_test.go`; `spawn:scripts/spool-agent-hook.sh`,
+    `spawn:scripts/agent-inbox.sh`, `spawn:tests/test-agent-hook.sh`.
   - **T9:** new `csi-spl-rdb/src/sql/postgres/spool-hub/<NNNN>_fleet_asks_source_msg_ids.sql`;
-    `api:store/fleet_ask.go`, `fleet_ask_postgres.go` + tests;
-    `api:hub/box_ask.go`; `api:action/ask.go`; `cmd:ask.go` (`--source-msg`);
+    `api:store/fleet_ask.go`, `fleet_ask_postgres.go` + new
+    `api:store/fleet_ask_source_msg_test.go`; `api:hub/box_ask.go`;
+    `api:action/ask.go`; `cmd:ask.go` (`--source-msg`);
     `orc:run/spl-spawn-place.func.sh` (`Source-Msg:` next to
     `spl_spawn_place_ask_topic` `:1432`); `spawn:lib/spool-asks.inc.sh`;
-    `orc:run/spl-lane-issue.func.sh`; `orc:tests/spl-spawn-place-archived-brief.tst.sh`
-    (or a new `spl-spawn-place-source-msg.tst.sh`), `orc:tests/asks.tst.sh`,
+    `orc:run/spl-lane-issue.func.sh`; new
+    `orc:tests/spl-spawn-place-source-msg.tst.sh`, `orc:tests/asks.tst.sh`,
     `orc:tests/spl-lane-issue.tst.sh`.
-  - **T11 push 1:** `csi-spl-doc/specs/003-spool-message-bus/contracts/wui-live-ws.md`,
-    `view-v1.md`, `http-v1.md`, `csi-spl-doc/specs/030-spool-wire-fastpath/contracts/fastpath-v1.md`.
+  - **T11 push 1a:** `csi-spl-doc/specs/003-spool-message-bus/contracts/view-v1.md`,
+    `http-v1.md`, `csi-spl-doc/specs/030-spool-wire-fastpath/contracts/fastpath-v1.md`.
+  - **T11 push 1b:** `csi-spl-doc/specs/003-spool-message-bus/contracts/wui-live-ws.md`
+    only.
   - **Disjoint check:** T1 one new rdb file; T9 another new rdb file plus
     `fleet_ask*`, `box_ask.go`, `action/ask.go`, `cmd:ask.go` and three orc
-    files; T5 `wire/`, `hubclient/`, `spool/spool.go` and two spawn scripts;
-    T11 four `.md` files. Zero overlap.
-- **Batch 2: T2, T6 (T8 inside T6)** (after T1, T9 and T11 push 1 land, and
-  after SPL-7064 and, for T6, SPL-7333; 2.3).
+    files; T5 `wire/`, `hubclient/`, `spool/` and two spawn scripts; T11
+    four `.md` files over two pushes. Zero overlap.
+- **Batch 2: T2** (after T1 and T9 land, and after SPL-7064; 2.3).
   - **T2:** new `api:hub/revoke.go`, `revoke_test.go`, `revoke_walk.go`
-    (6.1 a) + test; `api:hub/server.go` (routes next to `:605-609`);
-    `api:hub/openapi.json`; `api:store/store.go` (interface);
-    new `api:store/revoke.go`, `revoke_postgres.go`, `revoke_memory.go` +
-    tests (the write, the log, `deliveries` -> `expired`);
-    `api:store/memory.go` (the `revoked` fields on the memory message);
-    `api:store/view_changes_postgres.go`, `view_changes.go`,
-    `view_topics_head.go`, `link_preview.go`, `issue_discussions.go`,
-    `embed_visitor_messages.go`, `search_postgres.go`, `search.go` + their
-    tests.
+    (6.1 a, with the same-act set, W1) + new `revoke_walk_test.go`;
+    `api:hub/server.go` (routes next to `:605-609`); `api:hub/openapi.json`;
+    `api:store/store.go` (interface); new `api:store/revoke.go`,
+    `revoke_postgres.go`, `revoke_memory.go` + new `revoke_test.go`,
+    `revoke_postgres_test.go` (the write, the log, `deliveries` ->
+    `expired`, the same-act hops); `api:store/memory.go` (the `revoked`
+    fields on the memory message); `api:store/view_changes_postgres.go`,
+    `view_changes.go`, `view_topics_head.go`, `link_preview.go`,
+    `issue_discussions.go`, `embed_visitor_messages.go`, `search_postgres.go`,
+    `search.go`; their existing tests run, not edited (e.g.
+    `view_topics_head_test.go`, `issue_discussions_test.go`); the new
+    blanking cases go in new `api:store/revoked_people_readers_test.go`.
+  - **The window between T2 and T3** (W2): once T2 is served, `PUT …/revoke`
+    exists while the box-facing readers still hand the text to agents. The
+    guard is that nothing calls it: no WUI entry exists until T6, and T6
+    places only after T3 is served on dev and prd; the round's briefs
+    forbid a manual revoke on dev or prd before then (T12 waits too). T2's
+    commit body says so.
+  - One row only: T2 touches `memory.go`, `store.go` and `openapi.json`,
+    which T3 or T4 also need.
+- **Batch 3: T3, T10** (T3 after T2 lands; T10 after T2 and T9).
+  - **T3:** `api:store/postgres.go`, `memory.go` (the reader bodies only:
+    `QueuedFor` `:498`, `TaskEnvelopes` `:523`, `BoxTaskEnvelopes` `:545`),
+    `backfill_postgres.go`, `backfill_memory.go`, `fallback_postgres.go`,
+    `fallback_memory.go`, `live_acks.go`, `replay_postgres.go`,
+    `replay_memory.go`, `flow_fold.go`, `blocker_issue.go`;
+    `api:hub/flow_fold.go`, `topics_agent.go`, `topic_export.go`; new
+    `api:store/revoked_box_readers_test.go` (one test per store reader, both
+    stores), new `api:hub/revoked_box_readers_test.go` (flow fold, topics
+    agent, topic export), new `api:store/revoked_readers_guard_test.go`.
+    Existing tests it runs, not edits: `store/queued_set_test.go`,
+    `hub/backfill_test.go`, `hub/blocker_issue_test.go`, `hub/flow_test.go`,
+    `hub/topic_export_test.go`, `store/topic_export_test.go`.
+  - **T10:** new `orc:run/spl-revoke-effects.func.sh` + new
+    `orc:tests/spl-revoke-effects.tst.sh`; `orc:run/spl-unanswered-sweep.func.sh`;
+    `orc:run/spl-asks-tick.func.sh`; `orc:run/spl-spawn-place.func.sh` (the
+    refusal next to `spl_spawn_place_drop_archived` `:1398`); new
+    `spawn:assets/seed-revoke-rule.txt`; `spawn:lib/spool-env.inc.sh` (read it,
+    as `:108-112` reads the truth rule); new `spawn:tests/test-seed-revoke-rule.sh`.
+  - **Disjoint check:** T3 `csi-spl-api/` only, T10 `csi-spl-orc/` only.
+    Zero overlap.
+- **Batch 4: T4, T6 (T8 inside T6)** (T4 after T3 lands, W3; T6 after T2 and
+  T3 are served on dev and prd, W2, `cd csi-spl-orc && SHA=<sha>
+  ENV=<env> ./run -a do_check_deploy_lag` on each sha, and after T11 push
+  1a and 1b land).
+  - **T4:** new `api:store/box_revokes.go`, `box_revokes_postgres.go`,
+    `box_revokes_memory.go` + new `box_revokes_test.go`;
+    `api:store/memory.go` (the `boxRevokes` map on `type Memory struct`
+    `:19`, as `asks` `:37`; W3); `api:store/store.go` (interface);
+    `api:hub/ws.go` (fan-out, drain after `QueuedFor` on hello,
+    `revoke_ack`); new `api:hub/revoke_box.go`, `revoke_notice.go` + new
+    `revoke_box_test.go`, `revoke_notice_test.go`, new
+    `api:hub/hello_revoke_drain_test.go` (not `hub_hello_test.go`);
+    `api:hub/revoke.go` (one call into the fan-out and the notice).
   - **T6:** `wui:utils/msg-menu.mjs`, `wui:utils/topic-menu.mjs`,
     `wui:components/MessageCard.vue`, new `wui:components/RevokeDialog.vue`,
     `wui:composables/useCardTopicActions.ts`, `wui:utils/live-ws.mjs`,
     `wui:composables/useLive.ts`, `wui:stores/live.ts`,
     `wui:utils/spool-client.mjs`, `spool-client-mock.mjs`,
     `spool-client-lazy.mjs`, the 19 `csi-spl-wui/i18n/locales/*.json`, new
-    `csi-spl-doc/lang-review/<run>.json` (T8), `tests/unit/msg-menu.test.mjs`,
-    new `tests/unit/revoke-dialog.test.mjs`, new
-    `tests/unit/revoked-card.test.mjs`.
-  - **Disjoint check:** T2 `csi-spl-api/` only; T6 `csi-spl-wui/` and one
-    new `csi-spl-doc/lang-review/` file. Zero overlap.
-- **Batch 3: T3, T4, T7, T10** (T3 and T4 after T2; T4 also after T5; T7
-  after T6; T10 after T2 and T9).
-  - **T3:** `api:store/postgres.go`, `memory.go` (the reader bodies only:
-    `QueuedFor` `:498`, `TaskEnvelopes` `:523`, `BoxTaskEnvelopes` `:545`),
-    `backfill_postgres.go`, `backfill_memory.go`, `fallback_postgres.go`,
-    `fallback_memory.go`, `live_acks.go`, `replay_postgres.go`,
-    `replay_memory.go`, `flow_fold.go`, `blocker_issue.go`;
-    `api:hub/flow_fold.go`, `topics_agent.go`, `topic_export.go`; their
-    tests; new `api:store/revoked_readers_guard_test.go`.
-  - **T4:** new `api:store/box_revokes.go`, `box_revokes_postgres.go`,
-    `box_revokes_memory.go` + test; `api:store/store.go` (interface);
-    `api:hub/ws.go` (fan-out, drain after `QueuedFor` on hello, `revoke_ack`);
-    new `api:hub/revoke_box.go`, `revoke_notice.go` + tests;
-    `api:hub/revoke.go` (one call into the fan-out and the notice).
+    `csi-spl-wui/i18n/lang-review/<run id>.json` (T8; the action's default
+    out dir, `spl-lang-review-gct.func.sh:42`, W5),
+    `tests/unit/msg-menu.test.mjs`, new `tests/unit/revoke-dialog.test.mjs`,
+    new `tests/unit/revoked-card.test.mjs`.
+  - **Disjoint check:** T4 `csi-spl-api/` only; T6 `csi-spl-wui/` only.
+    Zero overlap.
+- **Batch 5: T7, T11 push 2, then T12** (T7 after T6 lands; T11 push 2
+  after T6 is served on dev and prd; T12 after T2-T7 are served on dev and
+  prd and the owner's GO, Q2).
   - **T7:** new `csi-spl-wui/tests/e2e/msg-revoke.test.mjs`.
-  - **T10:** new `orc:run/spl-revoke-effects.func.sh` + new
-    `orc:tests/spl-revoke-effects.tst.sh`; `orc:run/spl-unanswered-sweep.func.sh`;
-    `orc:run/spl-asks-tick.func.sh`; `orc:run/spl-spawn-place.func.sh` (the
-    refusal next to `spl_spawn_place_drop_archived` `:1398`); new
-    `spawn:assets/seed-revoke-rule.txt`; `spawn:lib/spool-env.inc.sh` (read it,
-    as `:108-112` reads the truth rule); a seed test under `spawn:tests/`.
-  - **Disjoint check:** T3 and T4 both live in `api:` but share no file:
-    `store.go` is T4's only (T3 changes no signature), `memory.go` is T3's
-    only (T4's store is new files), `revoke.go` is T4's only in this batch.
-    T7 one new e2e file; T10 `csi-spl-orc/` only. Zero overlap.
-- **Batch 4: T11 push 2, T12** (T11 push 2 after T6 is served on dev and
-  prd; T12 after T2-T7 are served on dev and prd and the owner's GO, Q2).
   - **T11 push 2:** `csi-spl-doc/doc/help/message-actions-and-formatting.md`
     (section 2 rows for Revoke… and Revoke topic…, the revoked card, the
     long-press sheet line `:71`); `wui:public/help-md/message-actions-and-formatting.md`
     only through `cd csi-spl-wui && node src/node/help/sync-help.mjs`.
   - **T12:** no file (a run); its report goes to the holder on the round's
     task.
+  - **Disjoint check:** T7 one new `csi-spl-wui/tests/e2e/` file; T11 push 2
+    one help file and its synced copy under `csi-spl-wui/src/public/`. Zero
+    overlap.
 
-### 2.3 R3: live and queued lanes, read 2026-12-06T03:52-03:56Z
+### 2.3 R3: live and queued lanes, read 2026-12-06T03:52-03:56Z, re-read 05:53-05:56Z (v1.0)
 
 `lane-map.sh --check <row paths> --agent c-499`, one run per row with the
 paths of 2.2 (`rdb:0357_...` standing in for the new migrations):
@@ -271,16 +324,32 @@ paths of 2.2 (`rdb:0357_...` standing in for the new migrations):
   `wui:utils/spool-client.mjs`, `spool-client-mock.mjs`,
   `spool-client-lazy.mjs`, `csi-spl-doc/doc/help/message-actions-and-formatting.md`
   and rdb claim `0356`. Placement: T1 is clear (it does not edit
-  `rls_test.go`); **T2 and T6 wait for SPL-7064 to land** (they are batch 2
-  anyway); T11 push 1 is clear (contracts only); T11 push 2 is batch 4.
-- **Exit 4, every row:** 9 live lanes on another fleet box record no files
-  (`c-107`, `c-136`, `c-150`, `c-213`, `c-244`, `c-265`, `c-267`, `c-458`,
-  `c-884`). One is known to touch a row's files: **c-136**
-  (`c-136-c002-ci-spl7332-initial-js-winback`, SPL-7333) held
-  `wui:utils/spool-client.mjs` and `spool-client-lazy.mjs` at 2026-12-05
-  22:4xZ ([spec 200 plan](spec-200-build-plan.md) 2.3; not re-read here).
-  **T6 also waits for SPL-7333.** Exit 4 is not free: the placer re-runs the
-  check per row (R3) and asks any lane still at exit 4.
+  `rls_test.go`); **T2 and T6 wait for SPL-7064 to land** (batches 2 and
+  4); T11 push 2 is batch 5. Re-read at v1.0 (05:53Z, rc 3 on T2's
+  `openapi.json` and T6's `en.json`, `MessageCard.vue`, `spool-client.mjs`,
+  T11 push 2's help file): c-073 still holds them; `git log origin/master
+  --grep=SPL-7064` -> no landing commit (one mention, `ebb1a8c18`).
+- **Exit 3, T11 push 1 (W4, seat 04:3xZ, re-read 05:5xZ):** **c-502**
+  (`c-502-c002-s185-f7-docs-help`) holds
+  `specs/003-spool-message-bus/contracts/wui-live-ws.md` ("changed in its
+  worktree; no files recorded"); the other three contracts name no rc-3
+  owner. So T11 push 1 splits: **1a** (`view-v1.md`, `http-v1.md`,
+  `fastpath-v1.md`) is batch 1; **1b** (`wui-live-ws.md` alone) waits for
+  c-502 to land or free it, and T6, which codes against those frames,
+  waits for 1b.
+- **Exit 4, every row:** live lanes on another fleet box that record no
+  files. 9 at 03:52Z (`c-107`, `c-136`, `c-150`, `c-213`, `c-244`, `c-265`,
+  `c-267`, `c-458`, `c-884`), 11 at the seat's 04:3xZ read (plus `c-292`,
+  `c-333`), 7 at 05:53Z (`c-107`, `c-150`, `c-213`, `c-267`, `c-310`,
+  `c-458`, `c-884`): the list moves by the hour. One was known to touch a
+  row's files: **c-136** (`c-136-c002-ci-spl7332-initial-js-winback`,
+  SPL-7333) held `wui:utils/spool-client.mjs` and `spool-client-lazy.mjs` at
+  2026-12-05 22:4xZ ([spec 200 plan](spec-200-build-plan.md) 2.3). At
+  05:53Z c-136 is not in the list, and SPL-7333 commits are on
+  `origin/master` (`7c696da6c`, `80a352246`, `6ce5d5f06`); whether that
+  lane is finished is not read here, so the placer re-reads SPL-7333 before
+  T6 (batch 4). Exit 4 is not free: the placer re-runs the check per row
+  (R3) and asks any lane still at exit 4.
 - **s153 Q3 and `spl-spawn-place.func.sh` (the brief's 15:0xZ reading).**
   s153 Q3 has landed: `4609bb49e` (`feat(api, SPL-6596): ... (spec 153 Q3)`,
   2026-11-26) is on `3b9ece70e`, and `lane-map.sh --check
@@ -295,7 +364,8 @@ paths of 2.2 (`rdb:0357_...` standing in for the new migrations):
   [spec 200 plan](spec-200-build-plan.md) (not landed rows) puts its PD-3 on
   `openapi.json` and PD-5 on the locales and `spool-client-mock`, after spec
   137 NS-3 / NS-6 on the same files; the placer serialises T2 and T6 with
-  whichever of them places first (R1 across rounds, rulebook 4.2).
+  whichever of them places first (R1 across rounds, rulebook 4.2). Re-read
+  at v1.0: 05:56Z, rc 0, 29 lines, `grep -ciE '195|revoke'` -> 0.
 
 ### 2.4 Plan changes to spec 195 section 7 (planner, no spec edit)
 
@@ -308,13 +378,30 @@ paths of 2.2 (`rdb:0357_...` standing in for the new migrations):
 - **P2. T5 owns the wire types; T4 consumes them.** The hello is a
   `wire.Frame` (`MsgVersions` `wire.go:310`), and the box must announce
   `caps` and parse `revoke` before the hub sends one. T5 starts in batch 1,
-  T4 in batch 3, so T5 writes `Caps` and new `wire/revoke.go`; the spec's T4
+  T4 in batch 4, so T5 writes `Caps` and new `wire/revoke.go`; the spec's T4
   "files: `api/internal/wire`" moves to T5. T4 codes against T5's types.
 - **P3. T3 after T2 (the spec says T1 only).** T3's readers have memory twins
   (`memory.go:498,523,545`, `backfill_memory.go`, `fallback_memory.go`,
   `replay_memory.go`, `live_acks.go:151`, `blocker_issue.go:407`), and the
   memory message gets its `revoked` fields from T2's revoke write. Ordering
   T3 after T2 keeps `memory.go` in one row per batch.
+- **P3a. T4 after T3 (W3; the spec says T2 only).** Every memory store keeps
+  its map as a field of `type Memory struct` (`memory.go:19`, e.g. `asks`
+  `:37`), so T4's `box_revokes_memory.go` needs a field there too. T4 lists
+  `memory.go` and places in batch 4, after T3 has landed; T3 and T4 never
+  share a batch.
+- **P3b. T6 after T2 and T3 are served on dev and prd (W2; the spec says
+  T2 for the WUI).** A served T6 shows "Revoke…" to admins. Before T2 is
+  served the call fails; after T2 but before T3 is served every box-facing
+  reader of 5.1 still hands the revoked text to agents, against the owner's
+  Q6 ("Revoke the text now", spec:59). T6 therefore places after both are
+  served (`do_check_deploy_lag` per sha), in batch 4; T7 moves to batch 5.
+- **P3c. The same-act set is in T2 (W1).** Spec 5.2 revokes `copied_from`
+  copies, `mirror_of` DM mirrors and a revoked poll's answers with the
+  source, and forwards once spec 185 F1 has its `fwd_of` column; 6.1 (a)
+  traces them. F1 is on trunk (`6d2523f2d`, an ancestor of `f74dea19a`), so
+  forwards are in this round. No Go code writes `fwd_of` yet, so T2's
+  forward test inserts the row itself.
 - **P4. T2 after T9.** The hub walker (6.1 a) traces asks by
   `fleet_asks.source_msg_ids`, which T9 adds; without it T2 could trace by
   topic only.
@@ -323,9 +410,11 @@ paths of 2.2 (`rdb:0357_...` standing in for the new migrations):
   `Lang-review: gct <run id>` is the form it takes
   (`check-pre-push-lang-review.func.sh:17`). T6 therefore cannot push its 19
   locales without running `do_spl_lang_review_gct` itself, which is T8.
-- **P6. T11 in two pushes.** The contracts follow 4.3 and land first, so T6
-  codes against them; the user help describes a menu entry and must not go
-  live before T6 is served. Push 2 is batch 4.
+- **P6. T11 in three pushes.** The contracts follow 4.3 and land first, so
+  T6 codes against them: push 1a (three contracts) in batch 1, push 1b
+  (`wui-live-ws.md`, held by c-502, W4) when that file is free and before
+  T6. The user help describes a menu entry and must not go live before T6
+  is served: push 2 is batch 5.
 - **P7. T12 touches prd** (a revoke in the prd `e2e` tenant, and the proof
   box's sidecar on a T5 build): the owner's GO, Q2 (spec D7; repo
   CLAUDE.md).
@@ -358,7 +447,8 @@ its action-table row verbatim and its 2.2 bullet (R4), its R7 seat,
 "re-measure every cited file:line on `origin/master` at work time", its red
 control(s) seen RED then GREEN in the commit body (C2), its test column
 (R2), release-note trailers (`csi-spl-doc/doc/help/release-notes.md`), and
-the standing Never list (no file outside `Files: ONLY`, no prd writes, no
+the standing Never list (no revoke call on dev or prd before T6 places,
+2.2 batch 2; no file outside `Files: ONLY`, no prd writes, no
 installs, no keys, no owner-topic posts, public-repo hygiene, the repo's
 commit identity with no AI trailers, explicit pathspecs, no force-push).
 Each row files its own issue at placement under epic SPL-21 and cites it in
@@ -427,31 +517,47 @@ its commit subject scope, e.g. `feat(api, SPL-<n>): ... (spec 195 T2)`.
 
 - **Kind:** `specs_and_docs`. **Vendor:** `claude` (`agy` out; never
   `mistral`). **R7:** docs-only, after the land (2.7.3). **Batch:** 1 (push
-  1), 4 (push 2).
+  1a; push 1b when c-502 frees `wui-live-ws.md`, before T6), 5 (push 2).
 - **Files:** 2.2 batch 1 and batch 4, T11.
-- **Work:** push 1 writes every field, route, preflight, frame, error and
-  delta kind of 4.3 into the three spool contracts and the box wire
-  contract; push 2 adds the menu rows and the revoked-card text to the help
+- **Work:** push 1a writes every field, route, preflight, error and delta
+  kind of 4.3 into `view-v1.md`, `http-v1.md` and the box wire contract;
+  push 1b the `message_revoked` / `topic_revoked` frames into
+  `wui-live-ws.md`; push 2 adds the menu rows and the revoked-card text to the help
   and runs `sync-help.mjs`.
 - **Done and red control:** `lint-mdlinks` green (red: one broken new
-  anchor); push 2: `node src/node/help/sync-help.mjs --check` rc 0,
-  `tests/unit/help-sync.test.mjs`, `do_check_dist_hygiene`.
+  anchor); push 2: `node src/node/help/sync-help.mjs --check` rc 0 (red: the
+  copy left out -> rc 1).
+- **Test column:** pushes 1a and 1b: `cd csi-spl-iac && ./run -a
+  do_check_pre_push_lint` (`lint-mdlinks`), `do_check_dist_hygiene`; push 2:
+  also `csi-spl-wui/tests/unit/help-sync.test.mjs` and `sync-help.mjs
+  --check` (seat N4).
 
 ### 3.5 T2 - hub: endpoints, door, log, walker, frames, blanking
 
 - **Kind:** `complex_coding`. **Vendor:** `claude`. **R7:** `agy` (fallback /
   `claude` waiver). **Batch:** 2. **After:** T1, T9, SPL-7064.
-  `PRE_PUSH_TIER=full`.
+  `PRE_PUSH_TIER=full`. Runs `rls_test.go`; adds the N3 `rlsTables`
+  follow-up if the holder places it here (2.2 batch 1, T1).
 - **Files:** 2.2 batch 2, T2.
 - **Work:** spec 4.1-4.3 hub side and 6.1 (a): the door (author for an own
   browser-sent card under `message_revoke_policy`; tenant owner and `admin`
   for any card; `mayChangeTopic` for a topic; N3), `400 reason_required` /
   `reason_too_long`, `409 already_revoked` / `not_a_card`, `400 bad_scope`,
-  `405` on `DELETE`, one `revoke_id` over the D6 set, `deliveries` of the
-  rows set `expired`, the WUI frames, `ViewChanges` kind `revoke`, the view
+  `405` on `DELETE`, one `revoke_id` over the D6 set **and the same-act set
+  of spec 5.2 / 6.1 (a)**: `mirror_of` DM mirrors, `copied_from` copies,
+  `fwd_of` forwards (one hop by the column, P3c) and the answers to a
+  revoked poll, all revoked with the source under the same `revoke_id` and
+  listed by `GET …/revoke/effects`; `deliveries` of the rows set `expired`, the WUI frames, `ViewChanges` kind `revoke`, the view
   rows' `revoked` object and the blanking in every people-facing reader.
-- **Done and red controls:** spec T2's done test and red controls.
-- **Test column:** the new `revoke*_test.go`, the `view_changes*`,
+- **Done and red controls:** spec T2's done test and red controls, plus the
+  same-act test: revoke a source card that has a mirror, a copy, a forward
+  and (for a poll) an answer -> each of the four rows carries the source's
+  `revoke_id` and its text is blanked; red: drop one hop (`fwd_of`,
+  `mirror_of`, `copied_from` or the poll answers) -> that row's case reads
+  it unrevoked and fails. The commit body names the T2-to-T3 window guard
+  (2.2 batch 2).
+- **Test column:** the new `revoke*_test.go` (the same-act cases in
+  `revoke_walk_test.go`), `revoked_people_readers_test.go`, the `view_changes*`,
   `link_preview*`, `issue_discussions*`, `embed_visitor_messages*` and
   `search*` tests, `api:hub/openapi_routes_test.go`,
   `api:store/rls_test.go`, `bash csi-spl-api/src/bash/tests/run-all-tests.sh`,
@@ -460,8 +566,9 @@ its commit subject scope, e.g. `feat(api, SPL-<n>): ... (spec 195 T2)`.
 ### 3.6 T6 - WUI: menus, dialog, revoked rendering, frames, 19 locales, GCT (T8)
 
 - **Kind:** `complex_coding`. **Vendor:** `claude` (never `mistral`). **R7:**
-  `agy` (fallback / `claude` waiver). **Batch:** 2. **After:** T11 push 1,
-  SPL-7064, SPL-7333.
+  `agy` (fallback / `claude` waiver). **Batch:** 4. **After:** T2 and T3
+  served on dev and prd (`do_check_deploy_lag` on each sha, P3b), T11 push
+  1a and 1b, SPL-7064; SPL-7333 re-read at placement.
 - **Files:** 2.2 batch 2, T6.
 - **Work:** spec 4.2 and T6; "Revoke…" after Edit (`msg-menu.mjs:128`),
   "Revoke topic…" next to Archive (`:162`) and in `topic-menu.mjs`; both on
@@ -471,7 +578,8 @@ its commit subject scope, e.g. `feat(api, SPL-<n>): ... (spec 195 T2)`.
   locales; then **T8**: `cd csi-spl-orc && ENV=dev ./run -a
   do_spl_lang_review_gct` on the new keys, fold its references, run it again
   on the final text, commit its report and the `Lang-review: gct <run id>`
-  line.
+  line. The report goes to `csi-spl-wui/i18n/lang-review/<run id>.json`
+  (the action's default, `spl-lang-review-gct.func.sh:42`, W5).
 - **Done and red controls:** spec T6's and T8's.
 - **Test column:** `tests/unit/msg-menu.test.mjs`, the two new unit tests,
   `tests/unit/i18n-*`, `cleancode`, `unused-exports`, `font-size`,
@@ -489,31 +597,40 @@ its commit subject scope, e.g. `feat(api, SPL-<n>): ... (spec 195 T2)`.
   `messages.body` or `messages.env` (spec 3.2's `git grep`) and fails on one
   not in its reviewed list.
 - **Done and red controls:** spec T3's.
-- **Test column:** one test per reader, the guard, `bash
-  csi-spl-api/src/bash/tests/run-all-tests.sh`, `PRE_PUSH_TIER=full`.
+- **Test column:** new `api:store/revoked_box_readers_test.go` and
+  `api:hub/revoked_box_readers_test.go` (one case per reader, both stores),
+  new `api:store/revoked_readers_guard_test.go`; the existing reader tests
+  it runs (2.2 batch 3); `bash csi-spl-api/src/bash/tests/run-all-tests.sh`,
+  `PRE_PUSH_TIER=full` (seat N5).
 
 ### 3.8 T4 - hub: box queue, the `revoke` frame, drain, ack, the notice
 
 - **Kind:** `complex_coding`. **Vendor:** `claude`. **R7:** `agy` (fallback /
-  `claude` waiver). **Batch:** 3. **After:** T2, T5. `PRE_PUSH_TIER=full`.
-- **Files:** 2.2 batch 3, T4.
+  `claude` waiver). **Batch:** 4. **After:** T2, T5, **T3** (`memory.go`,
+  P3a). `PRE_PUSH_TIER=full`.
+- **Files:** 2.2 batch 4, T4.
 - **Work:** spec 4.3 "Box frames" and 5.4: `box_revokes` rows `queued` for
   every box holding a delivery or an end; sent at once to a connected box
   whose session announced `revoke`; drained after `QueuedFor` on hello;
   `revoke_ack` -> `sent`; the `note` notice `REVOKED <msg_id>` (or
   `REVOKED-TOPIC <task_id>`) stored on the task, never quoting the text.
 - **Done and red controls:** spec T4's.
-- **Test column:** the new `box_revokes*`, `revoke_box*` and
-  `revoke_notice*` tests, the `ws` hello tests, `bash
+- **Test column:** new `api:store/box_revokes_test.go`,
+  `api:hub/revoke_box_test.go`, `revoke_notice_test.go` and
+  `hello_revoke_drain_test.go` (the drain on hello; the existing
+  `hub_hello_test.go` runs, not edited; seat N5), `bash
   csi-spl-api/src/bash/tests/run-all-tests.sh`, `PRE_PUSH_TIER=full`.
 
 ### 3.9 T7 - WUI e2e
 
 - **Kind:** `tests`. **Vendor:** `claude`. **R7:** `agy` (fallback /
-  `claude` waiver). **Batch:** 3. **After:** T6.
+  `claude` waiver). **Batch:** 5. **After:** T6.
 - **Files:** new `csi-spl-wui/tests/e2e/msg-revoke.test.mjs`.
 - **Done and red control:** spec T7's, on the generated bundle, mock-served
   (`BASE_URL=<bundle> pnpm run test:e2e msg-revoke`).
+- **Test column:** `csi-spl-wui/tests/e2e/msg-revoke.test.mjs` itself, and
+  `cd csi-spl-iac && WUI_E2E_RANGE=<sha>^..<sha> ./run -a
+  do_check_pre_push_e2e` (seat N4).
 
 ### 3.10 T10 - orc: the box-side walker, outcomes, placer refusal, seed rule
 
@@ -550,8 +667,11 @@ prd). The report quotes each command and its output (R12).
 
 1. Before each batch: `lane-map.sh --check <row paths>` per row (R3);
    `git log origin/master --grep='spec 195 T<n>'` empty (R4).
-2. Batch 2 waits for SPL-7064 (c-073) and, for T6, SPL-7333; each read by
-   its landing commit with `git merge-base --is-ancestor <sha> origin/master`.
+2. Batch 2 (T2) and T6 wait for SPL-7064 (c-073); T6 also re-reads
+   SPL-7333 and waits for T11 push 1b (c-502, W4); each read by its
+   landing commit with `git merge-base --is-ancestor <sha> origin/master`.
+   T4 waits for T3 to land (P3a); T6 for T2 and T3 served on dev and prd
+   (P3b, `do_check_deploy_lag`).
 3. Each brief names its R7 seat (section 2), and T12's brief carries the
    owner's GO message id.
 4. Status by git only (R6): `git log origin/master --grep='spec 195 T'
@@ -560,13 +680,17 @@ prd). The report quotes each command and its output (R12).
 ## 6. Not in this round
 
 Spec 195 section 9 (reverts, rollbacks, transcript rewrites, agent revokes,
-unrevoke). Forwards follow only after spec 185 F1 lands (spec 5.2).
+unrevoke). Forwards are in this round: spec 185 F1's `fwd_of` is on trunk
+(P3c, T2).
 
 ## 7. Risks
 
 - `spl-spawn-place.func.sh`, `openapi.json`, the locales and
   `spool-client*.mjs` are edited by many lanes; a batch may wait for one
   (2.3).
+- Five batches, two of them gated on "served on dev and prd" (T6 after T3,
+  T11 push 2 and T12 after T6): the round is longer than v0.1's four, the
+  price of never showing Revoke before the readers skip revoked rows.
 - T5 and T4 deploy on different paths (box binary vs Cloud Run hub); the
   cap gate (N2) keeps a mixed fleet safe.
 
@@ -575,17 +699,19 @@ unrevoke). Forwards follow only after spec 185 F1 lands (spec 5.2).
 | version | what |
 |---|---|
 | v0.1 | first plan, on `3b9ece70e`: 12 rows (10 change rows, T8 in T6, T12 a run) in 4 batches; plan changes P1-P7; R3 at 03:52-03:56Z; two owner questions |
+| v1.0 | seat `c-519` FAIL on v0.1 (`905a1f5fa`, seat file `c00e369e9`) folded in. W1: T2 revokes the same-act set (`mirror_of`, `copied_from`, `fwd_of`, poll answers), stale section 6 line dropped (P3c). W2: T6 after T2 and T3 served on dev and prd, batch 4, the T2-to-T3 window guard named (P3b). W3: T4 lists `memory.go`, after T3, batch 4 (P3a). W4: T11 push 1 split, 1b (`wui-live-ws.md`) waits for c-502, T6 waits for 1b; R3 re-read 05:53-05:56Z. W5: T8 report under `csi-spl-wui/i18n/lang-review/`. N1 seat id; N2 deploy migrates first (2.2); N3 `rlsTables` follow-up (T1 / T2); N4 test columns for T7, T11; N5 test files named per row; N6 the vendor column binds; N7 no target box per row, as the spec 192 plan (the holder picks the box at placement). 5 batches |
 
 ## 9. Panel
 
 Same-vendor panel, waiver 1a7c70da: `claude` planner `c-499`, `claude` seat
-`c-897` (`c002-spec195-build-claude-panel-seat`); `agy` out of quota, `grok`
-off on prd, `mistral` on no review seat.
+`c-519` (it replaced `c-897`, which left the fleet before it reviewed); `agy`
+out of quota, `grok` off on prd, `mistral` on no review seat.
 
 | seat | vendor | sha | verdict |
 |---|---|---|---|
-| `c-897` | `claude` (same-vendor panel, waiver 1a7c70da) | v0.1 (pending) | pending |
-| holder | dispatch holder | v0.1 (pending) | pending |
+| `c-519` | `claude` (same-vendor panel, waiver 1a7c70da) | v0.1 `905a1f5fa0a1014de154ccf506dac8939dbc9dc3` | FAIL (W1-W5; seat file `review/c002-spec195-build-claude-seat` `c00e369e9`) |
+| `c-519` | `claude` (same-vendor panel, waiver 1a7c70da) | v1.0 (pending) | pending |
+| holder | dispatch holder | v1.0 (pending) | pending |
 
 ## 10. Open points for the owner
 

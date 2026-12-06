@@ -72,10 +72,14 @@ export function scrollRowToEdge(scroller, row, edge, instant = false) {
 const EDGE_SETTLE_MS = 500
 /** The longest a step watches, in ms (a long smooth scroll still on its way). */
 const EDGE_CAP_MS = 1500
-/** A smooth scroll that moved and then stood still this many frames has stopped. */
+/** A smooth scroll that moved and then stood still this many frames has stopped... */
 const EDGE_STILL_FRAMES = 2
+/** ...and this long since its last move, in ms: on a busy machine the
+ * compositor runs the smooth scroll while scrollTop stands still for a few
+ * frames (wf 10 run 47616892096: a 1745 px step jumped after one frame). */
+const EDGE_STILL_MS = 150
 /** A smooth scroll that has not moved this long after it was asked, in ms, never started. */
-const EDGE_START_MS = 200
+const EDGE_START_MS = 300
 
 /** `row`'s place in `scroller`'s content (independent of the scroll position). */
 const contentTop = (scroller, row) => row.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop
@@ -91,9 +95,11 @@ let settling = 0
  * aligns it again. A smooth scroll that stopped short (R7 N1, c-216: 2 of 8
  * smooth runs left the reply 1664 px off the pane, the scroller standing
  * still) is finished at once: stalled means it moved and then stood still
- * for EDGE_STILL_FRAMES frames, or never started EDGE_START_MS after it was
- * asked (R7 W1 on 8d812545f: Chrome starts a smooth scroll a few frames
- * late, so a first still frame is not a stall). The watch ends when the reply is on its edge
+ * for EDGE_STILL_FRAMES frames and EDGE_STILL_MS, or never started
+ * EDGE_START_MS after it was asked (R7 W1 on 8d812545f: Chrome starts a
+ * smooth scroll a few frames late, so a first still frame is not a stall;
+ * on a slow CI runner it also pauses a few frames mid-way, so frames alone
+ * are not a stall either). The watch ends when the reply is on its edge
  * and EDGE_SETTLE_MS have passed, at EDGE_CAP_MS, or at the next step; while
  * it runs the scroller carries data-edge-settling (the e2e waits on it).
  */
@@ -106,12 +112,13 @@ export function scrollStepIntoPane(scroller, row) {
   const t0 = Date.now()
   let at = contentTop(scroller, row)
   let was = scroller.scrollTop
-  let asked = t0
   let moved = false
   let stillFor = 0
+  /* when the scroller last moved, or the scroll was last asked */
+  let lastMove = t0
   const align = (instant) => {
     scrollRowToEdge(scroller, row, edge, instant)
-    asked = Date.now()
+    lastMove = Date.now()
     moved = false
     stillFor = 0
   }
@@ -125,8 +132,8 @@ export function scrollStepIntoPane(scroller, row) {
     if ((!off && age > EDGE_SETTLE_MS) || age > EDGE_CAP_MS) return done()
     const now = contentTop(scroller, row)
     if (Math.abs(scroller.scrollTop - was) < 0.5) stillFor++
-    else { moved = true; stillFor = 0 }
-    const stalled = stillFor >= EDGE_STILL_FRAMES && (moved || Date.now() - asked > EDGE_START_MS)
+    else { moved = true; stillFor = 0; lastMove = Date.now() }
+    const stalled = stillFor >= EDGE_STILL_FRAMES && Date.now() - lastMove > (moved ? EDGE_STILL_MS : EDGE_START_MS)
     if (off && Math.abs(now - at) >= 1) align(false)
     else if (off && stalled) align(true)
     at = now

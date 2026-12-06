@@ -320,6 +320,28 @@ async function tapCell(p, iso) {
   return waitRoot(p, 'data-day', iso)
 }
 
+/** SPL-7335 (wf 10 run 47616892096): a tap on a day of another month mounts
+ * that month's page (its grid, the week strip, its events), so the day's cell
+ * moves while they settle; a tap read off it in that window lands a row away
+ * (2026-09-22 for 2026-09-29). Resolves when `iso`'s cell is the selected,
+ * tappable one (tabindex 0) and its box held still for 5 frames; false at 3 s. */
+const steadyCell = (p, iso) => p.evaluate((sel) => new Promise((res) => {
+  let last = ''
+  let same = 0
+  const t0 = performance.now()
+  const f = () => {
+    const el = document.querySelector(sel)
+    const r = el?.getBoundingClientRect()
+    const key = el && el.getAttribute('tabindex') === '0' ? [r.top, r.left, r.width, r.height].join() : ''
+    same = key && key === last ? same + 1 : 0
+    last = key
+    if (same >= 5) res(true)
+    else if (performance.now() - t0 > 3000) res(false)
+    else requestAnimationFrame(f)
+  }
+  requestAnimationFrame(f)
+}), cell(iso))
+
 const server = await startServer()
 const browser = await launch()
 const PHONES = [{ width: 360, height: 780 }, { width: 390, height: 844 }, { width: 820, height: 1180 }]
@@ -442,6 +464,7 @@ try {
 
     /* a second tap on the selected day opens Day */
     ok(`${w}: a tap selects a day of the previous / next month`, await tapCell(p, ALLDAY), await rootAttr(p, 'data-day'))
+    ok(`${w}: the selected day of the other month is tappable and still before the second tap`, await steadyCell(p, ALLDAY), ALLDAY)
     await p.click(cell(ALLDAY))
     ok(`FR-003 ${w}: a second tap on the selected day opens Day`, (await waitRoot(p, 'data-view', 'day')) && (await rootAttr(p, 'data-day')) === ALLDAY, { view: await rootAttr(p, 'data-view'), day: await rootAttr(p, 'data-day') })
     await p.click(`${ROOT} [data-test=calphone-view-month]`)

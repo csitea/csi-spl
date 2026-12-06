@@ -553,13 +553,15 @@ defineExpose({ say })
 }
 .qto-rename__error { margin: 0; color: var(--color-danger); }
 .qto-rename__actions { display: flex; justify-content: flex-end; gap: 8px; }
-/* SPL-7384 (owner HUM-10, t1 f516f9d9): on mobile drill-down move the
-   subsection list left to ~5 mm (~19 px: .feed-body 6 px + row 13 px) from
-   the edge by dropping the 32 px blank chevron slot on non-expandable rows */
+/* SPL-7384 (owner HUM-10, t1 f516f9d9): on mobile drill-down align every
+   subsection row (with or without children) at ~5 mm (~19 px: .feed-body 6 px
+   + row 13 px) from the start edge; expandable rows place their chevron at
+   the trailing edge so parent and leaf icons share the same column */
 @media (max-width: 820px) {
   .qto-tree--sub { padding-inline: 0 4px; }
   .qto-tree--sub :deep(.ftree__row) { padding-inline-start: 13px; touch-action: manipulation; }
-  .qto-tree--sub :deep(.ftree__chev) { width: 16px; }
+  .qto-tree--sub :deep(.ftree__name) { flex: 1 1 auto; }
+  .qto-tree--sub :deep(.ftree__chev) { order: 1; }
   .qto-tree--sub :deep(.ftree__chev:not([data-test="file-tree-toggle"])) { display: none; }
 }
 </style>

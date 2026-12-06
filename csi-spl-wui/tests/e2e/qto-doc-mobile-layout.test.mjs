@@ -6,8 +6,9 @@
 // 2. No Edit button on mobile (no ws-docs-drill-open); a double-tap /
 //    double-click on a section row (or the drilled title) opens the document
 //    for editing, while a single tap on a parent section still drills into it.
-// 3. The subsection list starts about 5 mm (~19 px) from the left edge
-//    (moved left from the ~50 px blank chevron indent).
+// 3. The subsection list starts about 5 mm (~19 px) from the left edge for
+//    every row (both parent rows with subsections and leaf rows, aligned on
+//    the same icon column; parent chevrons sit at the trailing edge).
 // 4. Scrolling the Qto doc on mobile (both the subsection list and the open
 //    document) keeps the top bar and the section strip (Docs, Archive, Help,
 //    Settings, ...) visible.
@@ -68,9 +69,13 @@ async function seedLongDoc(p) {
     title: 'Introduction', body: '| Term | Description |\n|---|---|\n| Alpha | Synthetic table cell for width measurement. |\n| Beta | Second row for left/right padding verification. |',
   })
   head = await hub('GET', '/' + made.id)
-  await hub('POST', `/${made.id}/items`, { rev: head.rev, anchor: intro.item, where: 'child', ord: 1, title: 'Scope', body: 'Scope body text.' })
+  const scope = await hub('POST', `/${made.id}/items`, { rev: head.rev, anchor: intro.item, where: 'child', ord: 1, title: 'Scope', body: 'Scope body text.' })
   head = await hub('GET', '/' + made.id)
-  await hub('POST', `/${made.id}/items`, { rev: head.rev, anchor: intro.item, where: 'child', ord: 2, title: 'Audience', body: 'Audience body text.' })
+  await hub('POST', `/${made.id}/items`, { rev: head.rev, anchor: scope.item, where: 'child', ord: 1, title: 'In scope', body: 'In scope detail.' })
+  head = await hub('GET', '/' + made.id)
+  const audience = await hub('POST', `/${made.id}/items`, { rev: head.rev, anchor: intro.item, where: 'child', ord: 2, title: 'Audience', body: 'Audience body text.' })
+  head = await hub('GET', '/' + made.id)
+  await hub('POST', `/${made.id}/items`, { rev: head.rev, anchor: audience.item, where: 'child', ord: 1, title: 'Operators', body: 'Operators detail.' })
   head = await hub('GET', '/' + made.id)
   for (let i = 2; i <= 23; i++) {
     const title = i === 2 ? 'Principles' : `Section ${i}`
@@ -151,18 +156,34 @@ async function checkPhone(browser, vp) {
     const editBtn = document.querySelector('[data-test=ws-docs-drill-open]')
     const anyEditBtn = [...document.querySelectorAll('[data-test=ws-docs-page] .wsdocs-head button')]
       .filter((b) => b.getBoundingClientRect().width > 0 && /^edit$/i.test(b.textContent.trim())).length
-    const leaf = [...document.querySelectorAll('[data-test=ws-docs-page] [data-test=file-tree-row]')].find((el) => el.textContent.trim() === 'Principles')
-    const icon = leaf?.querySelector('.ftree__icon')
+    const rows = [...document.querySelectorAll('[data-test=ws-docs-page] [data-test=file-tree-row]')]
+    const parent = rows.find((el) => el.textContent.trim() === 'Introduction')
+    const leaf = rows.find((el) => el.textContent.trim() === 'Principles')
+    const parentIcon = parent?.querySelector('.ftree__icon')
+    const parentChev = parent?.querySelector('[data-test=file-tree-toggle]')
+    const leafIcon = leaf?.querySelector('.ftree__icon')
     const bb = back?.getBoundingClientRect()
     const hb = h2?.getBoundingClientRect()
-    const ib = icon?.getBoundingClientRect()
+    const pib = parentIcon?.getBoundingClientRect()
+    const pcb = parentChev?.getBoundingClientRect()
+    const ib = leafIcon?.getBoundingClientRect()
+    const siblingIconLefts = rows.slice(0, 6).map((el) => {
+      const r = el.querySelector('.ftree__icon')?.getBoundingClientRect()
+      return r ? Math.round(r.left) : null
+    }).filter((x) => x !== null)
+    const iconSpread = siblingIconLefts.length >= 2 ? Math.max(...siblingIconLefts) - Math.min(...siblingIconLefts) : null
     return {
       back: bb ? { left: Math.round(bb.left), right: Math.round(bb.right), top: Math.round(bb.top), bottom: Math.round(bb.bottom) } : null,
       h2: hb ? { left: Math.round(hb.left), right: Math.round(hb.right), top: Math.round(hb.top), bottom: Math.round(hb.bottom) } : null,
       gap: bb && hb ? Math.round(hb.left - bb.right) : null,
       sameRow: Boolean(bb && hb && hb.left >= bb.right - 1 && hb.top < bb.bottom - 4),
       editBtn: Boolean(editBtn) || anyEditBtn > 0,
+      parentIconLeft: pib ? Math.round(pib.left) : null,
+      parentChev: pcb ? { left: Math.round(pcb.left), right: Math.round(pcb.right), width: Math.round(pcb.width) } : null,
+      parentChevTrailing: Boolean(pib && pcb && pcb.width > 0 && pcb.left > pib.right && pcb.right <= window.innerWidth),
       leafIconLeft: ib ? Math.round(ib.left) : null,
+      siblingIconLefts,
+      iconSpread,
       xOverflow: document.documentElement.scrollWidth - window.innerWidth,
     }
   })
@@ -170,8 +191,13 @@ async function checkPhone(browser, vp) {
   ok(`${tag} [P1]: title sits next to Back on the top row, ~5 mm (17..21 px) after it`,
     drill.sameRow && drill.gap !== null && drill.gap >= 17 && drill.gap <= 21 && drill.xOverflow <= 0, drill)
   ok(`${tag} [P2]: no Edit button exists on mobile`, !drill.editBtn, { editBtn: drill.editBtn })
-  ok(`${tag} [P3]: subsection list starts ~5 mm (16..22 px) from the left edge`,
+  ok(`${tag} [P3]: leaf subsection row starts ~5 mm (16..22 px) from the left edge`,
     drill.leafIconLeft !== null && drill.leafIconLeft >= 16 && drill.leafIconLeft <= 22, { leafIconLeft: drill.leafIconLeft })
+  ok(`${tag} [P3]: parent subsection row starts ~5 mm (16..22 px) and aligns with leaf siblings`,
+    drill.parentIconLeft !== null && drill.parentIconLeft >= 16 && drill.parentIconLeft <= 22
+    && drill.iconSpread !== null && drill.iconSpread <= 1
+    && drill.parentChevTrailing,
+    { parentIconLeft: drill.parentIconLeft, leafIconLeft: drill.leafIconLeft, iconSpread: drill.iconSpread, parentChev: drill.parentChev, siblingIconLefts: drill.siblingIconLefts })
 
   /* P4 on Screen A: scroll subsection list down -> top bar and section strip stay visible */
   const b0 = await readBars(p)
@@ -190,6 +216,26 @@ async function checkPhone(browser, vp) {
     && [...document.querySelectorAll('[data-test=ws-docs-page] [data-test=file-tree-row]')].map((e) => e.textContent.trim()).join('|') === 'Scope|Audience', { timeout: STEP }).then(() => true, () => false)
   ok(`${tag} [P2]: single tap on parent section still drills into subsections`, drilled, p.url())
   ok(`${tag} [P2]: drilled subsection level also has no Edit button`, !(await p.$('[data-test=ws-docs-drill-open]')))
+
+  const subParents = await p.evaluate(() => {
+    const rows = [...document.querySelectorAll('[data-test=ws-docs-page] [data-test=file-tree-row]')]
+    const items = rows.map((el) => {
+      const ir = el.querySelector('.ftree__icon')?.getBoundingClientRect()
+      const cr = el.querySelector('[data-test=file-tree-toggle]')?.getBoundingClientRect()
+      return {
+        name: el.textContent.trim(),
+        iconLeft: ir ? Math.round(ir.left) : null,
+        chevTrailing: Boolean(ir && cr && cr.width > 0 && cr.left > ir.right && cr.right <= window.innerWidth),
+      }
+    })
+    const lefts = items.map((x) => x.iconLeft).filter((x) => x !== null)
+    return { items, spread: lefts.length >= 2 ? Math.max(...lefts) - Math.min(...lefts) : null }
+  })
+  ok(`${tag} [P3]: all-parent subsection level starts ~5 mm (16..22 px) and keeps icons aligned`,
+    subParents.items.length === 2
+    && subParents.items.every((x) => x.iconLeft !== null && x.iconLeft >= 16 && x.iconLeft <= 22 && x.chevTrailing)
+    && subParents.spread !== null && subParents.spread <= 1,
+    subParents)
 
   /* Double-tap on the drilled title opens the document for editing */
   const h2Pt = await p.$eval('[data-test=ws-docs-heading]', (el) => {

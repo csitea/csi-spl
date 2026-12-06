@@ -670,6 +670,7 @@ func (s *Server) wuiAfterStore(ctx context.Context, c *wuiConn, rt wuiRouted, en
 	s.createPrioSet(ctx, c, m, rt.createPrio)                       // SPL-6145; the prio word is retired (SPL-6622)
 	s.ownerPauseWord(ctx, c, rt, m)                                 // spec 179 3.2 layer B1, owner_pause_word.go
 	s.topicLoopHuman(ctx, c.tenant, rt, m)                          // spec 182 4.2 step 1, topic_loop_fire.go
+	s.taskEventPost(ctx, c.tenant, m, isParent)                     // spec 187 4.2, scheduled_task_events.go
 	if rt.createPrio == 0 && !rt.noteToSelf && isParent == 1 {
 		s.channelDefaultNewTopic(ctx, c.tenant, rt.channel, m.TaskID, m.MsgID) // spec 150 v1.8 B18: the token wins over the channel default
 	}

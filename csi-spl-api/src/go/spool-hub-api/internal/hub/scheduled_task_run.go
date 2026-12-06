@@ -39,7 +39,9 @@ import (
 //     id only (D14); a run that matched nothing posts nothing;
 //  7. the run row closed; 5 failed runs in a row pause the task `failing`.
 //
-// The chain check of 4.2.2 is row S4's: runTask records chain as given.
+// The chain check of 4.2.2 (row S4, scheduled_task_events.go) is the
+// first refusal: a run whose chain holds its own task or is already
+// MaxChainDepth long is written `skipped` `chain_self` / `chain_depth`.
 // The result post is stored with insertRow, never through a send path, so
 // it fires no task and no loop (6.1).
 
@@ -90,7 +92,8 @@ type taskRunCtx struct {
 
 // runTask runs one claimed or event-fired task in one workspace for one
 // cause; obj is the event's object, nil for a schedule; chain is the
-// event's chain (nil for a schedule). It never panics the ticker and
+// event's chain (nil for a schedule), checked against 4.2.2 before
+// anything else. It never panics the ticker and
 // always returns the run row it wrote.
 func (s *Server) runTask(ctx context.Context, t store.ScheduledTask, tenant, cause string, obj *taskObject, chain []string) (r store.TaskRun) {
 	now := s.o.Now().UTC()
@@ -106,7 +109,10 @@ func (s *Server) runTask(ctx context.Context, t store.ScheduledTask, tenant, cau
 			s.finishTaskRun(ctx, t, &r)
 		}
 	}()
-	refusal, rerr := s.taskRunRefusal(ctx, t, tenant, now)
+	refusal, rerr := s.taskChainCheck(ctx, t, tenant, chain) // 4.2.2, row S4
+	if refusal == "" && rerr == nil {
+		refusal, rerr = s.taskRunRefusal(ctx, t, tenant, now)
+	}
 	started, err := ts.StartRun(ctx, r)
 	if err != nil || !started {
 		if err != nil {

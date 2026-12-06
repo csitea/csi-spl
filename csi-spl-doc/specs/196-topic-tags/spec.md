@@ -675,4 +675,65 @@ goes to v1.2 with an "Owner answers" section at its top.
 | **N5** grammar version pin, golden | Folded with W1 (`hub/search_test.go`, `search-v1.md`; `parse.golden` only if an AST changes) | 3.6, 5 (T8) |
 | **N6** T9 row menu; split | The row menu is named as new; T9 stays one row (the reviewer called the split optional) | 5 (T9) |
 
-<!-- version: 0.4.1 · updated: 2026-12-03 · last-edit: 2026-12-03T02:40:00Z -->
+## 8. DELTA v0.5: global tags (SPL-7387)
+
+Owner HUM-10, t1 `da6aac64` (2026-12-06, 07:39..07:40Z): "Tags should be
+global." ... "we have tags also on the issues. Those should be combined into
+one structure, one table structure." ... "the search should be able to find
+any of the documents by using the tag:tag -name function in the search
+omnibox." Qto doc tags: "for now, do not add this UI and functionality"
+(a separate discussion, opened by c-002).
+
+### 8.1 One table
+
+- The one structure is rdb 0328's: `topic_tags` is the workspace's tag list,
+  `topic_tag_links` one row per (object, tag). An object is named by its
+  `task_id`: a topic and a discussion are topics, and an issue is named by
+  its discussion's `task_id` (`issues.task_id`, unique per workspace), so an
+  issue's tags and its discussion's tags are one set.
+- rdb `0371_global_tags.sql` (forward-only, idempotent):
+  `issue_label_tag_slug(label)` maps a label id to the tag slug (a run of `-`
+  folded, a trailing `-` trimmed); the backfill links every label of every
+  issue row (live, archived, deleted) and refuses the file when any
+  (issue, label) pair is left without a link; the `issue_tags_sync` trigger
+  (`AFTER INSERT OR DELETE OR UPDATE OF labels, tenant_id, task_id ON
+  issues`) keeps the links equal to `issues.labels` on every later write,
+  whatever writes it. A dropped label unlinks, and its tag is pruned under
+  the 2.3 lock order when nothing links it. The Memory store's twin is
+  `syncIssueTagsLocked` (`store/topic_tags.go`), called by `CreateIssue` and
+  `UpdateIssue`.
+- Kept as they are: `issues.labels` and `issue_labels` (name, colour). The
+  issue pages, `label:` and the label catalogue read them unchanged; the
+  links are the cross-kind index `tag:` reads. Retiring `issues.labels` as a
+  store of its own is a later row, not this one.
+- Also kept: `topic_labels` / `message_labels` (rdb 0361, spec 187 D19,
+  grammar 1.9 `label:`), which put a label of the issue label catalogue on a
+  topic or a message. `label:` reads those rows; `tag:` reads the tag links.
+  Folding the two is not this row.
+- A Qto document joins later (`object` = the document id, then a `kind`
+  column). Nothing for it now.
+
+### 8.2 `tag:` in the search (grammar 1.11)
+
+- `tag:` (`search.OpTag`), `Applies: topic, issue`; the value goes through
+  `store.NormalizeTopicTag` by the hook `search.TopicTagNormalize` (3.6).
+  With no `type:`, a `tag:` term searches topics AND issues (an
+  operator-only query otherwise keeps issues out, SPL-7188).
+- Topics: `topicLeaf` matches `t.task_id` in the tag's links; a top-level
+  `tag:` also narrows the live rows to the tagged tasks before the
+  aggregate. Memory: `search.Topic.Tags`.
+- Issues: the hub's issue section reads the issues' links with one
+  `TopicTagLinks` call, only when the query has a `tag:` term
+  (`Query.HasTag`); `search.Entity.Tags`.
+- WUI: `tag:` is in the fallback catalogue and `ensureSearchOperators`;
+  after `tag:` the omnibox offers the workspace's tags from the tag store
+  (read once, on the first `tag:` token). Not done: a prefix match while
+  typing (3.6), and tags carried only by issues are not offered (the
+  `/v1/view/topic-tags` counts skip issue discussions, 2.4).
+- Tests: `store/global_tags_test.go` (memory + Postgres: the trigger, the
+  backfill run twice, `tag:` on topics), `search/tag_test.go`,
+  `hub/search_tag_test.go` (one `tag:billing` finds the topic and the issue;
+  red on `origin/master`: `tag:` there is an unknown operator searched as
+  text), `wui tests/unit/search.test.mjs`.
+
+<!-- version: 0.5.1 · updated: 2026-12-11 · last-edit: 2026-12-11T12:00:00Z -->

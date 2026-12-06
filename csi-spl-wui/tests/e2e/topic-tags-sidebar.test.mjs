@@ -1,6 +1,7 @@
 // Spec 196 row T5a (SPL-6936; owner HUM-10, t1 ec5e6237): the Channels
-// section of the left panel is two tabs, Channels | Tags (owner msg
-// 96b28f4b: the label is "Tags", not "Topic tags"). The Tags list is the
+// section of the left panel is tabs, Channels | Tags (owner msg
+// 96b28f4b: the label is "Tags", not "Topic tags"); SPL-7385 (owner t1
+// 4aebdaf5, poll 325d9800 A) adds Recent: Channels | Tags | Recent. The Tags list is the
 // workspace's used tags, ordered by use and by the reader's
 // Message order (D5: most used at the top for newest-first, at the bottom
 // for newest-last, DOM order = reading order). A row opens /tag/<slug>; its
@@ -115,11 +116,11 @@ async function open(browser, width, height, seed) {
 
 async function tabsAndOrder(p) {
   const tabs = await p.$$eval('[data-testid=channels-subtabs] [role=tab]', (els) => els.map((el) => el.dataset.testid)).catch(() => [])
-  check('the Channels section carries two tabs, Channels | Tags', tabs.join(',') === 'channels-subtab-channels,channels-subtab-tags', tabs)
+  check('the Channels section carries three tabs, Channels | Tags | Recent', tabs.join(',') === 'channels-subtab-channels,channels-subtab-tags,channels-subtab-recent', tabs)
   const tabName = await p.$eval('[data-testid=channels-subtab-tags]', (el) => el.textContent.trim()).catch(() => '')
   check('the tags tab reads "Tags" (owner msg 96b28f4b)', tabName === 'Tags', tabName)
   const listName = await p.$eval('[data-testid=channels-subtabs]', (el) => el.getAttribute('aria-label')).catch(() => '')
-  check('the tab list is named "Channels or tags"', listName === 'Channels or tags', listName)
+  check('the tab list is named "Channels, tags or recent"', listName === 'Channels, tags or recent', listName)
   check('/ opens on Channels', (await selected(p)).join() === 'channels-subtab-channels')
   const channelRows = await p.$$eval('#channels-subpanel-channels a.nav-item[data-key]', (els) => els.filter((el) => el.getClientRects().length).length)
   check('Channels tab unchanged: the channel rows are listed', channelRows > 0, channelRows)
@@ -175,11 +176,12 @@ async function keys(p) {
   await p.keyboard.press('ArrowLeft')
   check('tabs: ArrowLeft moves to Channels, focus follows', (await selected(p)).join() === 'channels-subtab-channels' && (await until(() => focused(p), (f) => f === 'channels-subtab-channels')) === 'channels-subtab-channels')
   await p.keyboard.press('End')
-  check('tabs: End selects Tags', (await selected(p)).join() === 'channels-subtab-tags' && (await until(() => focused(p), (f) => f === 'channels-subtab-tags')) === 'channels-subtab-tags')
+  check('tabs: End selects Recent', (await selected(p)).join() === 'channels-subtab-recent' && (await until(() => focused(p), (f) => f === 'channels-subtab-recent')) === 'channels-subtab-recent')
   await p.keyboard.press('Home')
   check('tabs: Home selects Channels', (await selected(p)).join() === 'channels-subtab-channels')
   await p.keyboard.press('ArrowRight')
-  check('tabs: only the selected tab is in the Tab order', await p.$$eval('[data-testid=channels-subtabs] [role=tab]', (els) => els.map((el) => el.tabIndex).join()) === '-1,0')
+  check('tabs: ArrowRight selects Tags', (await selected(p)).join() === 'channels-subtab-tags')
+  check('tabs: only the selected tab is in the Tab order', await p.$$eval('[data-testid=channels-subtabs] [role=tab]', (els) => els.map((el) => el.tabIndex).join()) === '-1,0,-1')
   await until(() => tagOrder(p), (o) => o.length === 3)
   await p.focus(rowOf('billing'))
   const from = await path(p)
@@ -201,7 +203,7 @@ async function keys(p) {
 async function phone(browser) {
   const p = await open(browser, 390, 740, TAGS)
   const tabBox = await p.$$eval('[data-testid=channels-subtabs] [role=tab]', (els) => els.map((el) => Math.round(el.getBoundingClientRect().height)))
-  check('390: both tabs are 44 px targets', tabBox.length === 2 && tabBox.every((h) => h >= 44), tabBox)
+  check('390: the three tabs are 44 px targets', tabBox.length === 3 && tabBox.every((h) => h >= 44), tabBox)
   await p.tap('[data-testid=channels-subtab-tags]')
   const order = await until(() => tagOrder(p), (o) => o.length === 3)
   check('390: the tag list shows, most used first', order.join() === 'billing,q4-plan,zeta', order)

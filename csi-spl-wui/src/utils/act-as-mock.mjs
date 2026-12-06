@@ -45,6 +45,18 @@ export function mockSessionAnswer(store) {
   return claims ? { state: 'in', claims } : { state: 'unknown', claims: null }
 }
 
+/**
+ * SPL-7385: the mock's PUT /preferences for a per-tenant claim: merged into
+ * the opt-in mock session, so the next probe (a reload) answers it. No
+ * session: nothing to keep, ok false (as a live 401).
+ */
+export function mockSaveClaims(patch, store) {
+  const claims = mockSessionGet(store)
+  if (!claims) return { ok: false, status: 401, data: null }
+  storageSetJson(MOCK_SESSION_KEY, { ...claims, ...patch }, store)
+  return { ok: true, status: 200, data: patch }
+}
+
 /** Clear the opt-in mock session (the mock's stand-in for a real sign-out). */
 export function mockSessionClear(store) {
   try {

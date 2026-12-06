@@ -164,6 +164,9 @@ const LAZY_METHODS = [
   'createIssueLabel',
   'listFlow',
   'markFlow',
+  /* SPL-7385: the left panel's Recent tab (GET/POST /v1/me/visits) */
+  'recordTopicVisit',
+  'recentTopics',
   'listPins',
   'getChannelBoxPins',
   'setChannelBoxPins',

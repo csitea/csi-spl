@@ -33,6 +33,8 @@
 # a generated mock bundle (run-e2e-tests.mjs timing, n=1, 2026-12-03), until a refresh measures CI.
 # topic-tags-page (spec 196 row T5b, SPL-6959) is new: 9 s, its one local run on
 # a generated mock bundle (run-e2e-tests.mjs timing, n=1, 2026-12-01), until a refresh measures CI.
+# left-panel-list-tabs (spec 050, SPL-7385) is new: 26 s, its one runner line on a
+# generated mock bundle (n=1, 2026-12-06), until a refresh measures CI.
 # topic-tags-sidebar (spec 196 row T5a, SPL-6936) is new: 16 s, its one local run
 # on a generated mock bundle (`time`, n=1, 2026-12-01), until a refresh measures CI.
 # page-size (SPL-6933) is new: 13 s, its one local run on a generated mock
@@ -336,6 +338,7 @@ tests/e2e/keyboard-lang-switch.test.mjs 9
 tests/e2e/kind-key-focus.test.mjs 4
 tests/e2e/kind-picker-keys.test.mjs 2
 tests/e2e/last-data-clock.test.mjs 14
+tests/e2e/left-panel-list-tabs.test.mjs 26
 tests/e2e/link-preview-font.test.mjs 2
 tests/e2e/link-preview.test.mjs 19
 tests/e2e/links-open-channel-view.test.mjs 91

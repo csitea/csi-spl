@@ -64,3 +64,16 @@ Code: `internal/store/topic_visits.go`, `internal/hub/topic_visits.go`.
 Tests: `TestRecentTopicsLast24Hours` (memory and Postgres),
 `TestTopicVisitsDoor`, `TestListTabPreferenceDoor`, `TestParseListTab`,
 `TestPreferencesListTab`.
+
+## 3. The WUI
+
+- The strip: `csi-spl-wui/src/components/ChannelSidebar.vue` (the Channels
+  head), its state and keys `src/composables/useSidebarListTabs.ts`; the tab
+  names and the mock's ranking `src/utils/recent-topics.mjs`.
+- Recent: `src/components/SidebarRecentTopics.vue`, mounted the first time
+  the tab opens (as Tags); its rows `src/composables/useRecentTopics.ts`.
+- Tests: `tests/unit/recent-topics.test.mjs`; e2e
+  `tests/e2e/left-panel-list-tabs.test.mjs` (1440 px and a 390 px phone: the
+  three tabs in order, Recent's ranking and its 24 hour cut, a row opens its
+  topic and counts, the picked tab survives a reload) and
+  `tests/e2e/topic-tags-sidebar.test.mjs` (the strip's keys).

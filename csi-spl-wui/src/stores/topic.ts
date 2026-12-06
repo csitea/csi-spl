@@ -7,6 +7,7 @@ import { useNotificationStore } from '~/stores/notification'
 import { usePaneFocus } from '~/stores/pane-focus'
 import { usePaneCollapse } from '~/stores/pane-collapse'
 import { useSpoolApi } from '~/composables/useSpoolApi'
+import { noteTopicVisit } from '~/composables/useRecentTopics'
 import type { SpoolMessage } from '~/types/spool'
 
 /** Which topic the pane shows (utils/topic-open.mjs topicTargetFor). */
@@ -100,6 +101,8 @@ function openActions(s: TopicState, channel: ReturnType<typeof useChannelStore>)
        SPL-2430: the pane's "new" divider keeps the mark the open found. */
     if (next.taskId) useNotificationStore().enterTopic(next.taskId)
     if (next.taskId) void readOpened(next.taskId, channel.repliesFor(next.taskId))
+    /* SPL-7385: an open counts for the Recent tab; a re-open of the topic on screen does not */
+    if (next.taskId && !reopen) void noteTopicVisit(next.taskId)
   }
 
   /** The channel / DM pane by task id (the pre-CLE-3427 entry point). */

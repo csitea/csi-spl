@@ -15,7 +15,9 @@
 # @description is a member of the topic's channel on it, SPL-3965); starter: only
 # @description a topic the desk box opened; admins: never a box (use the WUI).
 # @description An issue's discussion is archived with its issue (issue_topic),
-# @description and the lobby card by card from the WUI.
+# @description and the lobby card by card from the WUI. A topic whose opening
+# @description card is past retention (its later replies may still list it)
+# @description answers not_found to every box and to the WUI (SPL-7367).
 # @description Prints one JSON line (env, tenant, box, agent, mode, the hub's
 # @description answer: msg_id, task_id, archived, archived_at, archived_by).
 # @description Dry run unless DRY_RUN=0.
@@ -65,7 +67,7 @@ do_spl_topic_archive() {
     [[ "$out" == *issue_topic* ]] &&
       do_log "FATAL $topic is an issue's discussion: it is archived with its issue (the issue dialog's Archive), not here"
     [[ "$out" == *not_found* ]] &&
-      do_log "FATAL no topic $topic that $box reads in $tenant: absent, past retention, or its opening card was never delivered to the desk and $agent is no member of its channel on $box (invite $agent to the channel, or archive it in the WUI)"
+      do_log "FATAL no topic $topic that $box reads in $tenant. Most often its opening card is past retention (7 days) while later replies still list it: neither a box nor the WUI archives a topic without its card, and it leaves the lists when those replies expire (SPL-7367). Else it is absent, or its opening card was never delivered to the desk and $agent is no member of its channel on $box (invite $agent to the channel, or archive it in the WUI)"
     [[ "$out" == *not_allowed* ]] &&
       do_log "FATAL the workspace setting \"Who can archive topics\" does not let $box $mode $topic: use the WUI as an owner / admin"
     [[ "$out" == *'bad_frame'*'unknown frame type'* ]] &&

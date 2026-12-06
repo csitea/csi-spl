@@ -68,6 +68,17 @@ Two additions the same evening (relayed by CLE-001):
   Gmail glyph) opens `/archive`: every archived card of the tenant the viewer may read,
   newest archived first, each with **Unarchive**. There is no **Delete** here: the owner's
   order above refuses it on an archived topic, so a person unarchives first (SPL-4993).
+- **A card past retention cannot be archived** (SPL-7367, measured on prd t1
+  2026-12-06). The flag lives on the card row, so a topic whose card has expired
+  (7 days) answers `404 not_found` to the browser and to a box (`do_spl_topic_archive`),
+  even while later replies still list it; it leaves the lists when those replies expire.
+  The 9 #alerts topics the owner asked on 11-28 to archive, tried from desks on 12-05,
+  were refused this way: 3 had only replies left (no `is_parent = 1` row), 6 had no
+  row left at all. Desk membership was not the cause: the box route answers
+  `not_found` when `TaskCard` finds no live card (`hub/box_archive.go`, the first
+  `not_found`), before its read door is asked, and 2 siblings of the same batch were
+  archived on 11-28 while their cards were live (the dispatch holder's record).
+  Archiving a topic with no card is a rule change this spec does not make.
 - **Restored** by **Unarchive** (the card menu in the Archive view, or the row button),
   which clears both columns.
 

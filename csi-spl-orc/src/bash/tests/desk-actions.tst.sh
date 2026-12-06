@@ -1093,6 +1093,13 @@ for tok in "issue_topic:archived with its issue" "not_allowed:Who can archive to
     TOPIC=$ARC_TOPIC DRY_RUN=0 2>&1); rc=$?
   [[ $rc -ne 0 && "$out" == *"${tok#*:}"* ]] && pass "a ${tok%%:*} refusal is named" || fail "${tok%%:*} refusal (rc=$rc): $out"
 done
+# SPL-7367: a not_found names the retention cause first (a card past 7 days,
+# replies still listing the topic), so no seat invites agents to a channel
+# or reaches for a WUI archive that refuses the same topic.
+out=$(SNIPPET="$ARC" in_orc FAKE="$T/fakearchive" FAKE_LOG="$T/archive.log" FAKE_REFUSE=not_found TENANT_ID=t1 DESK_AGENT=CLE-00 \
+  TOPIC=$ARC_TOPIC DRY_RUN=0 2>&1); rc=$?
+[[ $rc -ne 0 && "$out" == *"opening card is past retention"*"neither a box nor the WUI"* ]] &&
+  pass "a not_found refusal names the card past retention first (SPL-7367)" || fail "not_found retention cause (rc=$rc): $out"
 
 # --- 13. the reaction leg (CLE-77895) ----------------------------------------------
 RX_TOPIC=b2c3fbad-c8df-42d3-8233-2d7e8d5a0c2f

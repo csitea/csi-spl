@@ -197,6 +197,14 @@ spl_wd_tick() {
   # shellcheck disable=SC2034 # read by spl_wd_peers (spl-wd-peers.func.sh)
   WD_HB_OK=1
   spl_wd_heartbeat start
+  WD_BOX_BUSY=""
+  if [[ -e "$SPOOL_ROOT/peer/restart.lock" ]] && ! flock -n "$SPOOL_ROOT/peer/restart.lock" true; then
+    WD_BOX_BUSY="a restart holds peer/restart.lock"
+  fi
+  if WD_DOWN="$(spl_wd_shutting_down)"; then
+    spl_wd_log "SKIP shutdown in progress ($WD_DOWN): no takeover, no handoff, no job, no peer check, no self-update this tick"
+    spl_wd_heartbeat "done"; spl_wd_log_trim; return 0
+  fi
   # peers only from a judge that wrote its heartbeat and did not just resume (10.4.2)
   [[ "$last" =~ ^[0-9]+$ ]] || last="$now"
   spl_wd_peers "$now" "$(( now - last ))"; spl_wd_step peers
@@ -205,14 +213,6 @@ spl_wd_tick() {
   rm -rf "$tick" && mkdir -p "$tick"
   spl_wd_ps > "$tick/ps"; spl_wd_step ps
   spl_wd_tmux_lists "$tick"; spl_wd_step tmux
-  WD_BOX_BUSY=""
-  if [[ -e "$SPOOL_ROOT/peer/restart.lock" ]] && ! flock -n "$SPOOL_ROOT/peer/restart.lock" true; then
-    WD_BOX_BUSY="a restart holds peer/restart.lock"
-  fi
-  if WD_DOWN="$(spl_wd_shutting_down)"; then
-    spl_wd_log "SKIP shutdown in progress ($WD_DOWN): no takeover, no handoff, no job this tick"
-    spl_wd_heartbeat "done"; spl_wd_log_trim; return 0
-  fi
   spl_wd_agents "$tick" > "$tick/agents"; spl_wd_step agents
   spl_wd_fence "$now" "$tick"; spl_wd_step fence
   spl_wd_boot "$now" "$tick"; spl_wd_step boot

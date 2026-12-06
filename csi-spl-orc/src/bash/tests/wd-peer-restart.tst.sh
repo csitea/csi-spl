@@ -174,6 +174,18 @@ out="$(judge 1)"
 [[ "$(cnt RESTART "$W/peers.log")" == 0 ]] && kill -0 "$f2" "$f3" 2>/dev/null &&
   pass "2 a slow tick (started 120 s ago, progress 20 s ago) and progress 170 s ago -> 0 kills" || fail "2 slow: $out / $(cat "$W/peers.log" 2>/dev/null)"
 
+# ---- 3. the box going down (SPL-7374): a stopping tick checks no peer --------------
+# the hung peer of case 3 below, but systemd reports `stopping`: the tick
+# returns before spl_wd_peers, so no TERM, no KILL, no restart, and its one
+# SKIP line; case 3 is the control (same peer, running: restarted)
+reset_box; fake_peer 2 200 200 term; fake_peer 3 10
+f2="$(pidof_inst 2)"
+out="$(judge 1 WD_SYSTEM_STATE_CMD="echo stopping")"
+kill -0 "$f2" 2>/dev/null && [[ "$(cnt 'instance 2' "$W/peers.log")" == 0 ]] &&
+  [[ "$(cnt 'SKIP shutdown in progress' "$D/wd.log")" == 1 ]] &&
+  pass "3 stopping: the hung peer 2 is not checked (no TERM, no restart), one SKIP line" ||
+  fail "3 stopping: alive=$(kill -0 "$f2" 2>/dev/null && echo yes || echo no) out=$out peers=$(cat "$W/peers.log" 2>/dev/null) wd=$(cat "$D/wd.log" 2>/dev/null)"
+
 # ---- 3. hung peer: TERM, wait, KILL, restart -------------------------------------
 reset_box; fake_peer 2 200 200 term; fake_peer 3 10
 f2="$(pidof_inst 2)"; ino="$(stat -c %i "$W/run.2.lock")"

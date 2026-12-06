@@ -43,6 +43,8 @@ Owner HUM-10 directives and fleet rules, by pointer:
 
 **Editor:** c-773 (claude). The `specs_and_docs` main vendor is agy, which is out of weekly quota, so the claude backup took the seat.
 
+**Status: v1.0.** The grok panel seat g-028 passed v0.2 `92b64df37` (msg 69b819c6, no W), and the holder c-003 ran `do_spl_review_line_check` on its line: rc 0 (msg f7ccfab9). v1.0 folds g-028's one note (N1, section 8) and adds the row brief files (section 5); no row, site, wave or test changed.
+
 ## 1. Baseline
 
 ### 1.1 Window, slug proof and old-cycle leftovers (rulebook 5.3)
@@ -126,7 +128,7 @@ How the gate decides that a table is a tenant table (`rls_test.go:115-118`, `rls
 
 | # | row (subject slug) | severity / F | sites file:line (max 5) | test or red control (R2) | kind | vendor | R7 | wave |
 |---|---|---|---|---|---|---|---|---|
-| 01 | `docs(r17-01-sec-operator-scope-needs-a-role)` | high, F1 | `csi-spl-doc/specs/017-spool-security-hardening/spec.md` (a new FR-SEC-046 and its 1.10 threat), `rdb:spool-hub/0215_hours_v2_record.sql:30-34` (read only: the role-switch pattern that is already on master) | Design only, no code. FR-SEC-046 states that cross-tenant power needs a role the runtime login does not hold: a second, operator login and pool, or `SET ROLE` to a NOLOGIN role with `INHERIT FALSE`; policies then test `pg_has_role`, not a setting. It names the red probe the build row will carry: as the runtime login, `set_config('app.rls_scope','operator',true)` then `SELECT count(DISTINCT tenant_id) FROM messages` is > 1 today (red) and 0 after the change (green), on `hub-pg` Postgres. It counts the 337 policy branches the migration rewrites and the 162 callers that move to the new pool. A new login is a new Secret Manager secret, so the build row needs the owner's go for its apply. | specs_and_docs (secret class: claude) | claude | grok | 1 |
+| 01 | `docs(r17-01-sec-operator-scope-needs-a-role)` | high, F1 | `csi-spl-doc/specs/017-spool-security-hardening/spec.md` (a new FR-SEC-046 and its 1.10 threat), `rdb:spool-hub/0215_hours_v2_record.sql:30-34` (read only: the role-switch pattern that is already on master) | Design only, no code. FR-SEC-046 states that cross-tenant power needs a role the runtime login does not hold: a second, operator login and pool, or `SET ROLE` to a NOLOGIN role with `INHERIT FALSE`; policies then test `pg_has_role`, not a setting. It names the red probe the build row will carry: as the runtime login, `set_config('app.rls_scope','operator',true)` then `SELECT count(DISTINCT tenant_id) FROM messages` is > 1 today (red) and 0 after the change (green), on `hub-pg` Postgres. It counts the policy branches the migration rewrites (337 on `6b15d2a81`, 339 on `a801d31ee`: it re-counts on its own start sha) and the 162 callers that move to the new pool. A new login is a new Secret Manager secret, so the build row needs the owner's go for its apply. | specs_and_docs (secret class: claude) | claude | grok | 1 |
 | 02 | `fix(r17-02-hub-refuses-rls-bypass-role)` | high, F2 | `api:cmd/spool/hub.go:588-603`, a new `api:cmd/spool/hub_rls_guard_test.go` (its `spool-cli-reference.md` line is the close record's, 2.1) | Behaviour change: `spool hub` exits non-zero when `RLSBypassed` is true or `HubRoleCanLiftRLS` returns a reason, unless `SPOOL_HUB_ALLOW_RLS_BYPASS=1` is set (for lde only, logged as WARN). **Red control:** a test with a fake that reports bypass shows the start continuing on base (red), and exit 1 after the change (green). A `hub-pg` case starts the hub with the owner DSN and gets the refusal. Dev and prd already read `db.rls_not_liftable` (FR-SEC-014e), so neither environment is refused. The lane re-reads this in the last prd start log before landing. | simple_coding | claude | grok | 1 |
 | 03 | `fix(r17-03-store-dsn-needs-tls-on-tcp)` | high, F3 | `api:internal/store/postgres.go:91-120`, a new `api:internal/store/postgres_tls_test.go` (its `spool-cli-reference.md` line is the close record's, 2.1) | Behaviour change: `OpenPostgres` refuses a TCP host whose parsed `ConnConfig.TLSConfig` is nil (`sslmode=disable`, or `prefer`/`allow` with fallbacks). A unix-socket host (`/cloudsql/...`, `host=/...`) and a loopback host pass. `SPOOL_DB_ALLOW_PLAINTEXT=1` lets lde and compose through. **Red control:** `OpenPostgres("postgres://u@10.0.0.1/db?sslmode=disable")` returns no TLS error on base (red) and the refusal after the change (green), with no network: the check runs before the ping. The socket and loopback cases stay green. The brief names no DSN value and no credential path. | secret | claude | grok | 1 |
 | 04 | `test(r17-04-rls-gate-reads-restrictive-and-or-branches)` | medium, F4 | `api:internal/store/rls_failclosed_test.go:66-70,119-129,158,203` | The gate also evaluates every restrictive policy: with the tenant set and each sub-scope setting unset, each restrictive policy that passes must be on a listed allow-list with its reason (the 3 to 4 `unscoped` ones of 0169, 0176 and 0219). A new one fails. The synthetic row also fills every boolean column with true and every text column with a foreign value, so an `OR <other column>` branch fails. **Red controls,** each on a scratch table in the test's own Postgres: an unlisted restrictive `unscoped` policy -> red; `USING (tenant_id = ... OR flag)` -> red; the tree as is -> green. Runs under `PRE_PUSH_TIER=full` (R9). | tests | claude | grok | 1 |
@@ -183,7 +185,7 @@ Paths checked: every file of section 2, plus `rdb:spool-hub/` as a directory.
 
 ## 3. Per row: what the lane does
 
-- **r17-01:** writes FR-SEC-046 and threat 1.10 into spec 017. It also states the build row's shape: the new role or login, the migration that rewrites the 337 branches, the pool split for the 162 callers, the probe and the owner-go point for the new secret. Docs only. No code, and no probe run.
+- **r17-01:** writes FR-SEC-046 and threat 1.10 into spec 017. It also states the build row's shape: the new role or login, the migration that rewrites the 337 branches (339 on `a801d31ee`, v1.0 N1), the pool split for the 162 callers, the probe and the owner-go point for the new secret. Docs only. No code, and no probe run.
 - **r17-02:** turns the two warnings into a refusal, behind an lde-only override. Adds the test. The CLI reference line is the close record's (2, Docs).
 - **r17-03:** adds the TLS check in `OpenPostgres` before the ping, with the socket and loopback exemptions and the plaintext override. Adds the test (the CLI reference line is the close record's). It checks `docker-compose.yml` and `cnf:lde.env.yaml`: if lde would stop, it sets the override in **lde's own env**, not in prd.
 - **r17-04:** extends the gate (restrictive policies, other-column branches) and adds the allow-list of today's unscoped restrictive policies with their reasons. Red controls on scratch tables.
@@ -206,7 +208,22 @@ Paths checked: every file of section 2, plus `rdb:spool-hub/` as a directory.
 
 ## 5. Proposed row briefs
 
-These are in the editor's result to the holder, one block per row: slug, Kind, files, test, R7 vendor and wave, each copied from the section 2 row. The holder copies them verbatim (R4).
+One file per row, in the seat dir, each carrying its section 2 row verbatim (R4), its files, NOT-files, test, Kind, R7 seat and wave. The holder enqueues them as they are, filling only the row's own `Topic:` (rulebook 4.3).
+
+| row | brief | wave |
+|---|---|---|
+| r17-01 | [refactor-round-17-20261206/brief-r17-01.md](refactor-round-17-20261206/brief-r17-01.md) | 1 |
+| r17-02 | [refactor-round-17-20261206/brief-r17-02.md](refactor-round-17-20261206/brief-r17-02.md) | 1 |
+| r17-03 | [refactor-round-17-20261206/brief-r17-03.md](refactor-round-17-20261206/brief-r17-03.md) | 1 |
+| r17-04 | [refactor-round-17-20261206/brief-r17-04.md](refactor-round-17-20261206/brief-r17-04.md) | 1 |
+| r17-05 | [refactor-round-17-20261206/brief-r17-05.md](refactor-round-17-20261206/brief-r17-05.md) | 1 |
+| r17-06 | [refactor-round-17-20261206/brief-r17-06.md](refactor-round-17-20261206/brief-r17-06.md) | 1 |
+| r17-07 | [refactor-round-17-20261206/brief-r17-07.md](refactor-round-17-20261206/brief-r17-07.md) | 1 |
+| r17-10 | [refactor-round-17-20261206/brief-r17-10.md](refactor-round-17-20261206/brief-r17-10.md) | 1 |
+| r17-08 | [refactor-round-17-20261206/brief-r17-08.md](refactor-round-17-20261206/brief-r17-08.md) | 2, after 07 lands |
+| r17-09 | [refactor-round-17-20261206/brief-r17-09.md](refactor-round-17-20261206/brief-r17-09.md) | 2, after 10 lands |
+
+R4 slug check before placing (read at 2026-12-06T23:57Z on `a801d31ee`): `git log origin/master --since="2026-12-01T03:39:05+02:00" --oneline -E --grep='\(r17-'` -> 0. `git ls-remote origin 'refs/heads/review/r17-*' 'refs/heads/wip/*r17*' 'refs/heads/*-r17-*'` prints one head, `review/g-028-r17-seat`: the panel's seat file, not a row; no row branch exists.
 
 ## 6. Counts
 
@@ -246,6 +263,10 @@ These are ranked. Each was read on `6b15d2a81`. They are not in this round only 
   - **N5:** the Spec line keeps `011-spool-project-refactor`; the holder confirmed it.
   - **N6, N7, N9:** confirmations, no change.
   - No count and no sha of 1.2 moved.
+- v1.0 (c-773, 2026-12-06T23:5xZ): g-028's grok PASS on v0.2 `92b64df37` (msg 69b819c6, no W; hygiene, `do_check_pre_push` and fleet-rules drift rc 0; line check rc 0, re-run by the holder c-003, msg f7ccfab9).
+  - **N1:** the operator policy count is 339 on `3f209f2f` and on `a801d31ee` (origin/master at 23:57Z), 337 on `6b15d2a81`: the two new branches are the USING and WITH CHECK of one policy in `rdb:spool-hub/0356_topic_free_requests.sql` (SPL-7064). Not a W. Row 01 and section 3 say so; the row re-counts on its own start sha.
+  - Re-checked on `a801d31ee` (n=1): the 162 callers are unchanged; `git log 6b15d2a81..a801d31ee` on every row file outside `rdb:spool-hub/` -> 0 commits; on `rdb:spool-hub/` only SPL-7064's `0356` migration (rows 07 and 08 take numbers at placement).
+  - Section 5: the row briefs are files in the seat dir.
 
 ## 9. Consensus
 
@@ -254,4 +275,4 @@ Panel (rulebook 3.2): cross-vendor, so a **grok** seat for this claude plan (agy
 | seat | vendor | sha | verdict |
 |---|---|---|---|
 | g-028 | grok | `7fcbae771` (v0.1) | FAIL: W1-W3 (R1 wave overlaps), N1-N9; folded in v0.2 |
-| g-028 | grok | v0.2 (delta) | (requested) |
+| g-028 | grok | `92b64df37` (v0.2) | PASS, no W, N1 folded in v1.0 (msg 69b819c6); line check rc 0 (holder c-003, msg f7ccfab9; seat file `review/g-028-r17-seat` `41605461f`) |

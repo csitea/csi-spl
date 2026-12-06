@@ -1,9 +1,11 @@
 /**
  * Tenant settings (SPL-1037, specs/046): the sections and the entry gate.
  * One entry per child route of pages/tenant-settings.vue, in nav order;
- * `label` is a catalogue key and `perm` the permission the hub checks on
- * that section's routes. Kept tiny: the sidebar and the avatar menu import
- * it into the initial chunk.
+ * `perm` is the permission the hub checks on that section's routes. Kept
+ * tiny: the sidebar and the avatar menu import it into the initial chunk.
+ * The nav labels live in tenant-settings-labels.ts, which only the settings
+ * page imports: a label key literal here would put every key it
+ * prefixes in the first screen's catalogue (perf round 25 row 01).
  *
  * Like tenant-users.mjs this gate does NOT fail open: the entry and a
  * section show only when /v1/view/me listed the permission. The hub
@@ -21,30 +23,30 @@
  */
 
 /** `also`: other permissions that open the section too (any one of them) */
-export type TenantSection = { id: string, label: string, perm: string, also?: string[] }
+export type TenantSection = { id: string, perm: string, also?: string[] }
 export type TenantSectionsOpts = { mock?: boolean, fleetLoad?: boolean, costAlloc?: boolean }
 type TenantMe = { permissions?: string[] | null } | null | undefined
 
 export const TENANT_SETTINGS_SECTIONS: TenantSection[] = [
-  { id: 'members', label: 'tenant_settings.members', perm: 'members.invite' },
-  { id: 'agents', label: 'tenant_settings.agents', perm: 'tenant.settings' },
-  { id: 'split', label: 'tenant_settings.split', perm: 'tenant.settings' },
+  { id: 'members', perm: 'members.invite' },
+  { id: 'agents', perm: 'tenant.settings' },
+  { id: 'split', perm: 'tenant.settings' },
   // spec 192 section 8: each vendor's login on every box, biz owners and admins
-  { id: 'ai-vendors', label: 'tenant_settings.ai_vendors', perm: 'vendor_logins.manage' },
-  { id: 'agent-keys', label: 'tenant_settings.agent_keys_nav', perm: 'vendor_keys.manage' },
-  { id: 'takeover', label: 'tenant_settings.takeover', perm: 'tenant.settings' },
-  { id: 'channels', label: 'tenant_settings.channels', perm: 'tenant.settings' },
-  { id: 'general', label: 'tenant_settings.general', perm: 'tenant.settings' },
-  { id: 'posts', label: 'tenant_settings.posts', perm: 'tenant.settings' },
+  { id: 'ai-vendors', perm: 'vendor_logins.manage' },
+  { id: 'agent-keys', perm: 'vendor_keys.manage' },
+  { id: 'takeover', perm: 'tenant.settings' },
+  { id: 'channels', perm: 'tenant.settings' },
+  { id: 'general', perm: 'tenant.settings' },
+  { id: 'posts', perm: 'tenant.settings' },
   // spec 107 FR-41: hours.norm (the product owner) opens Hours for the average field alone
-  { id: 'hours', label: 'tenant_settings.hours', perm: 'tenant.settings', also: ['hours.norm'] },
-  { id: 'performance', label: 'tenant_settings.performance', perm: 'tenant.settings' },
+  { id: 'hours', perm: 'tenant.settings', also: ['hours.norm'] },
+  { id: 'performance', perm: 'tenant.settings' },
 ]
 
 /** Shown only when the fleet-load probe succeeded. Not a me() permission. */
-export const FLEET_LOAD_SECTION = { id: 'fleet-load', label: 'tenant_settings.fleet_load' }
+export const FLEET_LOAD_SECTION = { id: 'fleet-load' }
 /** Shown only when the cost-allocation probe found a door. Not a me() permission. */
-const COST_ALLOC_SECTION = { id: 'cost-allocation', label: 'tenant_settings.section_cost_allocation' }
+const COST_ALLOC_SECTION = { id: 'cost-allocation' }
 
 /**
  * Sections the mock gates like the hub when an e2e plays a role

@@ -16,6 +16,7 @@ import {
   SRC, LOCALES_DIR, compiledModule, firstScreenFiles, keysNamedBy, leafKeys, splitCatalogue,
 } from '../../src/node/i18n/split-catalogue.mjs'
 import { FIRST_SCREEN_PAGES, ON_DEMAND_COMPONENTS, isFirstScreenRoute } from '../../src/utils/i18n-first-screen.mjs'
+import { importTs } from './lib/load-ts.mjs'
 
 const WUI = join(dirname(fileURLToPath(import.meta.url)), '../..')
 const read = (p) => readFileSync(join(WUI, p), 'utf8')
@@ -59,6 +60,22 @@ describe('first-screen graph', () => {
     }
     assert.equal(keep.has('topic_select.bulk.free_up'), true)
     assert.ok(!reached.has('utils/topic-free.mjs') && !reached.has('utils/topic-free-notice.mjs'))
+  })
+  it('keeps the Tenant settings section labels out of core: only the settings page reads them (p25-01)', async () => {
+    /* in tenant-settings-nav.ts, which the rail and the avatar menu import, the labels kept 143
+       tenant_settings.* keys in core through the prefix rule ('...performance' keeps performance_title) */
+    const { TENANT_SECTION_LABELS } = await importTs('src/utils/tenant-settings-labels.ts')
+    const moved = Object.values(TENANT_SECTION_LABELS)
+    assert.ok(moved.length >= 13, String(moved.length))
+    assert.ok(!reached.has('utils/tenant-settings-labels.ts'))
+    assert.ok(reached.has('utils/tenant-settings-nav.ts'))
+    for (const k of moved) assert.equal(keep.has(k), false, k)
+    assert.equal(keep.has('tenant_settings.performance_title'), false)
+    assert.equal(keep.has('tenant_settings.title'), true, 'the rail and the menu name Workspace settings themselves')
+    const labels = join(SRC, 'utils/tenant-settings-labels.ts')
+    const added = [...keysNamedBy([...files, labels], en)].filter((k) => !keep.has(k))
+    assert.ok(added.length >= 100, `the labels would put ${added.length} keys in core`)
+    assert.ok(added.every((k) => k.startsWith('tenant_settings.')), added.find((k) => !k.startsWith('tenant_settings.')))
   })
 })
 

@@ -75,8 +75,9 @@ ok('null resets the kind', !normalizeTakeoverLadder(m1.get())[2].set)
 // --- the page wiring -------------------------------------------------------
 const page = readFileSync(new URL('../../src/pages/tenant-settings/takeover.vue', import.meta.url), 'utf8')
 const nav = readFileSync(new URL('../../src/utils/tenant-settings-nav.ts', import.meta.url), 'utf8')
+const labels = readFileSync(new URL('../../src/utils/tenant-settings-labels.ts', import.meta.url), 'utf8')
 ok('the page reads and writes through the client', page.includes('api.getTakeoverLadder()') && page.includes('api.putTakeoverLadder('))
-ok('the nav lists the section for tenant.settings', nav.includes("{ id: 'takeover', label: 'tenant_settings.takeover', perm: 'tenant.settings' }"))
+ok('the nav lists the section for tenant.settings', nav.includes("{ id: 'takeover', perm: 'tenant.settings' }") && labels.includes("takeover: 'tenant_settings.takeover'"))
 
 if (failed) {
   console.log(`takeover-ladder: ${failed} FAILED`)

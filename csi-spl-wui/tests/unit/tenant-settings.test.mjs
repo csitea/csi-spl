@@ -6,6 +6,7 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { issuePrefixOf, marketingSaysWhy, moveItem, normalizeTenantChannels, normalizeTenantSettings, tenantSettingsErrorKey, TOPIC_ARCHIVE_POLICY_OPTIONS, validResponderId } from '../../src/utils/tenant-settings.mjs'
 import { importTs } from './lib/load-ts.mjs'
 const { TENANT_SETTINGS_SECTIONS, tenantSettingsSectionOf, tenantSettingsSections, tenantSettingsVisible } = await importTs('src/utils/tenant-settings-nav.ts')
+const { TENANT_SECTION_LABELS } = await importTs('src/utils/tenant-settings-labels.ts')
 import { createMockTenant } from '../../src/utils/tenant-settings-mock.mjs'
 import { mockPerfSummary, normalizePerfSummary, perfCompareRows, perfSummaryQuery } from '../../src/utils/perf-summary.mjs'
 import { normalizeMe } from '../../src/utils/access.mjs'
@@ -44,7 +45,9 @@ ok('066 L7 CONTROL: no tenant.settings, no Performance', !ids(normalizeMe({ perm
   !ids(dev).split(',').includes('performance'))
 ok('066 L7: the Performance path is a section', tenantSettingsSectionOf('/fi/tenant-settings/performance') === 'performance')
 ok('mock plays the admin', tenantSettingsVisible(null, { mock: true }))
-ok('every section names a permission', TENANT_SETTINGS_SECTIONS.every((s) => s.perm && s.label.startsWith('tenant_settings.')))
+ok('every section names a permission', TENANT_SETTINGS_SECTIONS.every((s) => s.perm))
+/* p25-01: the labels moved to tenant-settings-labels.ts, off the first screen */
+ok('every section, Fleet load and Cost allocation have a nav label key', [...TENANT_SETTINGS_SECTIONS.map((s) => s.id), 'fleet-load', 'cost-allocation'].every((id) => TENANT_SECTION_LABELS[id]?.startsWith('tenant_settings.')))
 
 ok('section of a path', tenantSettingsSectionOf('/tenant-settings/general') === 'general')
 ok('section of a locale path', tenantSettingsSectionOf('/fi/tenant-settings/channels/?x=1') === 'channels')

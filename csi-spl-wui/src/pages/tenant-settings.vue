@@ -27,7 +27,7 @@
                 :class="{ 'settings-nav__link--active': active === s.id }"
                 :aria-current="active === s.id ? 'page' : undefined"
                 :data-test="'tenant-settings-nav-' + s.id"
-              >{{ t(s.label) }}<UiIcon v-if="stack.isMobile.value" name="chevron-left" :size="18" class="settings-nav__chev" /></NuxtLink>
+              >{{ t(TENANT_SECTION_LABELS[s.id]) }}<UiIcon v-if="stack.isMobile.value" name="chevron-left" :size="18" class="settings-nav__chev" /></NuxtLink>
             </li>
           </ul>
         </nav>
@@ -45,6 +45,7 @@ import { useMobileStack } from '~/composables/useMobileStack'
 import { useAccessStore } from '~/stores/access'
 import { useSpoolApi } from '~/composables/useSpoolApi'
 import { tenantSettingsSections, tenantSettingsSectionOf } from '~/utils/tenant-settings-nav'
+import { TENANT_SECTION_LABELS } from '~/utils/tenant-settings-labels'
 import { fleetLoadReadable } from '~/utils/fleet-load.mjs'
 
 const session = useSessionStore()
@@ -105,7 +106,7 @@ const stack = useMobileStack()
 /* on a phone the open section names the page; the desktop keeps "Settings" */
 const heading = computed(() => {
   const s = stack.isMobile.value && sections.value.find((x) => x.id === active.value)
-  return s ? t(s.label) : t('tenant_settings.title')
+  return s ? t(TENANT_SECTION_LABELS[s.id]) : t('tenant_settings.title')
 })
 /* a section open on a phone is level 3; Back from a deep link, which has
    no list entry below it in history, replaces the section with the list.

@@ -46,6 +46,11 @@ prd t1 `#spool-hub-devel`, topic `3aba968b-b791-4cf3-a398-80d15bcc4962`, 2026-09
     `<origin>/issues?issue=<KEY>` for an issue.
   - `<excerpt>` is the first 200 characters of the text, one line (newlines -> spaces).
   - The body is English on purpose: agents parse it, and it is content, not UI chrome.
+  - The hub reads both link forms back when it stores the DM (spec 062 section 2.3,
+    `internal/store/flow_mentions.go` `PokeTask` and `PokeIssue`): a poke to a member who
+    already has a Flow `mention` in the linked task folds into it, one entry. An issue link
+    (SPL-7376) links the issue's discussion task, where its comments are stored, when the
+    workspace has that issue under that key prefix; an unknown key is a `poke` of its own.
 - **K2** For an agent that DM is an ordinary DM to that agent: the hub dispatches it to the
   agent's box, the desk writes it to the inbox, and the pane is poked (spec 028). Only
   the owner's per-agent `.no-poke` mutes it, as for every other DM.
@@ -144,4 +149,4 @@ account; controls: self + agent is delivered, an unlinked outsider gets K7),
   section 3a's note to self.
 - The message card header (CLE-35016), the submit-key helper (CLE-35017).
 
-<!-- version: 0.3.0 · updated: 2026-11-12 -->
+<!-- version: 0.3.1 · updated: 2026-12-06 -->

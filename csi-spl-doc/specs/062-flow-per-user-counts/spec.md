@@ -150,6 +150,10 @@ existing channel mute keeps working for alerts.
 A poke DM is recognised by the hub when it is stored. Its body matches
 `^<ID> needs you in <url>/t/<task_id>: "` (the `pokeBody` shape), and it was
 sent by the author of a line in `<task_id>` that mentions the poke's `to`.
+An issue comment's poke links the issue instead,
+`^<ID> needs you in <url>/issues?issue=<KEY>: "` (SPL-7376): its `<task_id>`
+is that issue's discussion task, where the comment is stored, when the
+workspace has the issue under that key prefix.
 Such a DM becomes a `poke` event linked to that mention. The Flow shows ONE
 entry ("FirstName LastName tagged you in #chan") and counts it once. For
 an AGENT, the poke DM is still delivered exactly as today: its desk and pane

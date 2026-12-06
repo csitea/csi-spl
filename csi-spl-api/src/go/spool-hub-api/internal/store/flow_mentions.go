@@ -2,6 +2,7 @@ package store
 
 import (
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/csitea/csi-spl/spool-hub-api/internal/agentid"
@@ -163,6 +164,25 @@ func PokeTask(body string) string {
 		return strings.ToLower(m[1])
 	}
 	return ""
+}
+
+// pokeIssueRe is the WUI poke DM of an issue comment (spec 042 K1,
+// mention-poke.mjs issueLink): `<ID> needs you in <origin>/issues?issue=<KEY>: "`.
+var pokeIssueRe = regexp.MustCompile(`^[A-Za-z0-9-]+ needs you in \S*/issues\?issue=([A-Z][A-Z0-9]{0,9})-([1-9][0-9]{0,8}): "`)
+
+// PokeIssue is the issue key (prefix, number) a poke DM body links to,
+// ("", 0) when body is not one. The insert folds it into the mention on that
+// issue's discussion task (SPL-7376).
+func PokeIssue(body string) (string, int) {
+	m := pokeIssueRe.FindStringSubmatch(body)
+	if m == nil {
+		return "", 0
+	}
+	n, err := strconv.Atoi(m[2])
+	if err != nil {
+		return "", 0
+	}
+	return m[1], n
 }
 
 // flowMentions is the members body mentions, each once, never author: the

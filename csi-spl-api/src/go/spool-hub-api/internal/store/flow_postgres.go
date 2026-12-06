@@ -17,7 +17,7 @@ import (
 // cov_at (rdb 0137: spool_flow_place_key, the line's received_at), which the
 // messages trigger keeps current on a move or merge. Parameters: the
 // insert's ($1 tenant, $2 msg_id, $3 task_id, $4 channel, $6 from_box, $7
-// from_id, $16 received_at, $17 expires_at) and seven of its own from $n
+// from_id, $16 received_at, $17 expires_at) and nine of its own from $n
 // (flowInsertArgs): the author seat ("" = an agent), the members mentioned,
 // the task a poke DM links to (NULL = not a poke), whether the channel is
 // public, the `to` as a member key, the agent author as <id>@<box> and the
@@ -27,7 +27,10 @@ import (
 // goes to the mentioned members and its `to` (1) and the thread's watchers
 // (4), behind the channel's read door; a DM goes to its `to` only (1 when
 // it mentions them, 2 when it is a poke, else 3). A poke whose `to` has a
-// mention in the linked task folds into it: no row. A blocker line and a
+// mention in the linked task folds into it: no row. An issue-link poke
+// (SPL-7376, the two last parameters: its key's prefix, NULL = none, and
+// number) links the discussion task of that issue, when the tenant has it
+// under that prefix. A blocker line and a
 // line that carries `accepts` label every event blocked / ready (spec 130
 // section 4). An agent (<id>@<box>, spec 130 section 5) takes rank 1 of a
 // channel line, behind its channel_subscriptions door, and a DM to it that
@@ -37,13 +40,16 @@ func flowInsertCTE(n int) string {
 	p := func(i int, typ string) string { return fmt.Sprintf("$%d::%s", n+i, typ) }
 	a, ms, pk, pub := p(0, "text"), p(1, "text[]"), p(2, "uuid"), p(3, "bool")
 	to, snd, lbl := p(4, "text"), p(5, "text"), p(6, "text")
+	ipx, inum := p(7, "text"), p(8, "int")
+	fold := `coalesce(` + pk + `, (SELECT i.task_id FROM issues i WHERE i.tenant_id = $1 AND i.number = ` + inum + `
+				AND ` + ipx + ` = coalesce((SELECT ic.prefix FROM issue_counters ic WHERE ic.tenant_id = $1), '` + IssuePrefixDefault + `')))`
 	agent := `c.member_id ` + flowAgentSQL
 	return `,
 	flow_cand AS (
 		SELECT c.member_id, min(c.rnk) AS rnk FROM (
 			SELECT unnest(` + ms + `) AS member_id, 1 AS rnk WHERE $4::text IS NOT NULL
 			UNION ALL SELECT ` + to + `, 1 WHERE $4::text IS NOT NULL
-			UNION ALL SELECT ` + to + `, CASE WHEN ` + to + ` = ANY(` + ms + `) THEN 1 WHEN ` + pk + ` IS NOT NULL THEN 2 ELSE 3 END WHERE $4::text IS NULL
+			UNION ALL SELECT ` + to + `, CASE WHEN ` + to + ` = ANY(` + ms + `) THEN 1 WHEN ` + pk + ` IS NOT NULL OR ` + ipx + ` IS NOT NULL THEN 2 ELSE 3 END WHERE $4::text IS NULL
 			UNION ALL SELECT w.member_id, 4 FROM flow_watches w WHERE w.tenant_id = $1 AND w.task_id = $3 AND $4::text IS NOT NULL
 		) c
 		WHERE c.member_id <> ` + a + ` AND c.member_id <> ` + snd + ` AND (c.member_id ~ '^(HUM|GST)-[0-9]+$'
@@ -63,21 +69,24 @@ func flowInsertCTE(n int) string {
 		SELECT $1, f.member_id, $2, $3, coalesce(` + lbl + `, (ARRAY['mention', 'poke', 'dm', 'reply'])[f.rnk]), $16, $17,
 			spool_flow_place_key($4::text, $7::text, $6::text), $16 FROM flow_cand f
 		WHERE EXISTS (SELECT 1 FROM ins) AND NOT (f.rnk = 2 AND EXISTS (SELECT 1 FROM flow_events x
-			WHERE x.tenant_id = $1 AND x.member_id = f.member_id AND x.task_id = ` + pk + ` AND x.kind = 'mention'))
+			WHERE x.tenant_id = $1 AND x.member_id = f.member_id AND x.task_id = ` + fold + ` AND x.kind = 'mention'))
 		ON CONFLICT DO NOTHING)`
 }
 
-// flowInsertArgs are flowInsertCTE's seven parameters for m.
+// flowInsertArgs are flowInsertCTE's nine parameters for m.
 func flowInsertArgs(m Message) []any {
 	t := flowTargetsOf(m)
-	var poke, label any
+	var poke, label, pokeKey any
 	if t.poke != "" {
 		poke = t.poke
 	}
 	if t.label != "" {
 		label = t.label
 	}
-	return []any{t.author, t.mentions, poke, t.public, t.to, t.sender, label}
+	if t.pokeKey != "" {
+		pokeKey = t.pokeKey
+	}
+	return []any{t.author, t.mentions, poke, t.public, t.to, t.sender, label, pokeKey, t.pokeNum}
 }
 
 // flowDoorSQL is the read door on event e of message m for e's member:

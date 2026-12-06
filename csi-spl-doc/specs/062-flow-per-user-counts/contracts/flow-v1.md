@@ -15,7 +15,7 @@ It refines spec 062 sections 3.2 and 4.2; where they differ, this file wins.
 | kind | when |
 |---|---|
 | `mention` | the body names `@X` / `@X@<box>` (the WUI `MENTION_RE` grammar), or a channel line's `to` is X |
-| `poke` | a poke DM to X (`<ID> needs you in <url>/t/<task_id>: "...`) when X has no `mention` event in `<task_id>` yet; with one, the poke folds in and writes **no** event |
+| `poke` | a poke DM to X (`<ID> needs you in <url>/t/<task_id>: "...`, or `<url>/issues?issue=<KEY>` for the issue's discussion task, SPL-7376) when X has no `mention` event in `<task_id>` yet; with one, the poke folds in and writes **no** event |
 | `dm` | a DM whose `to` is X |
 | `reply` | a line in a thread X watches (X posted in it, was mentioned in it, or was its `to`) |
 

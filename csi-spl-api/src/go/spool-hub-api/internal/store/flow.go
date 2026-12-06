@@ -180,6 +180,8 @@ type flowTargets struct {
 	mentions []string
 	to       string
 	poke     string
+	pokeKey  string // an issue-link poke's prefix (SPL-7376), "" when none
+	pokeNum  int    // and its issue number
 	label    string // FlowBlocked, FlowReady or ""
 	public   bool   // a channel every member reads (no channel_humans door)
 }
@@ -196,6 +198,7 @@ func flowTargetsOf(m Message) flowTargets {
 	}
 	if m.Channel == "" {
 		t.poke = PokeTask(m.Body)
+		t.pokeKey, t.pokeNum = PokeIssue(m.Body)
 	}
 	return t
 }
@@ -291,7 +294,7 @@ func (s *Memory) flowRankLocked(m Message, t flowTargets) map[string]int {
 		r := 3
 		if slices.Contains(t.mentions, m.ToID) {
 			r = 1
-		} else if t.poke != "" {
+		} else if t.poke != "" || t.pokeKey != "" {
 			r = 2
 		}
 		pick(t.to, r)
@@ -310,11 +313,15 @@ func (s *Memory) flowRecordLocked(m Message, t flowTargets, rank map[string]int)
 	if t.author != "" {
 		watch(t.author)
 	}
+	poke := t.poke
+	if t.pokeKey != "" {
+		poke = s.issuePokeTaskLocked(m.TenantID, t.pokeKey, t.pokeNum)
+	}
 	for member, r := range rank {
 		if r < 4 && IsFlowMember(member) {
 			watch(member)
 		}
-		if r == 2 && s.flowMentionedInLocked(m.TenantID, member, t.poke) {
+		if r == 2 && poke != "" && s.flowMentionedInLocked(m.TenantID, member, poke) {
 			continue // the poke folds into its mention (spec 062 2.3, Q5)
 		}
 		kind := t.label
@@ -338,6 +345,21 @@ func (s *Memory) agentInChannelLocked(tenant, channel, key string) bool {
 	}
 	_, invited := s.ch.invited[k]
 	return invited || slices.Contains(s.ch.subs[[2]string{tenant, box}][channel], id)
+}
+
+// issuePokeTaskLocked is the discussion task of issue <prefix>-<number> of
+// tenant (live, archived or deleted, as Postgres keeps every row), "" when
+// the tenant has no such issue or another prefix (SPL-7376).
+func (s *Memory) issuePokeTaskLocked(tenant, prefix string, number int) string {
+	if prefix != s.iss.prefixOf(tenant) {
+		return ""
+	}
+	for _, rows := range []map[string]map[int]Issue{s.iss.rows, s.iss.archived, s.iss.gone} {
+		if r, ok := rows[tenant][number]; ok {
+			return strings.ToLower(r.TaskID)
+		}
+	}
+	return ""
 }
 
 func (s *Memory) flowMentionedInLocked(tenant, member, task string) bool {

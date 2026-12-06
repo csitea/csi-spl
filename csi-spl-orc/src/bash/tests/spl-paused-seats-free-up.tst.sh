@@ -25,6 +25,7 @@
 # and the FREED guard of its drain call -> 2a (awk on a missing tsv, .tmp).
 # RED CONTROL (1c, 2d, R7 W3): the send stub without its msg_id line -> 1c
 # "FREED NOT sent" and 2d "2 sends before, 3 after".
+# RED CONTROL (2e): the FREED note's default back to 15 -> 2e.
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -126,7 +127,7 @@ out="$(run DRY_RUN=0 PAUSED_DRAIN_MAX_MIN=120)"; rc=$?
 [[ "$(closed c-822)" == 0 ]] && grep -q '^INFO c-822: a standing seat: Close lane frees the task lanes only' <<<"$out" &&
   pass "1b Close lane skips the topic's standing seat" || fail "1b c-822: $(grep c-822 <<<"$out") // $(grep c-822 "$LOG")"
 [[ "$(closed c-823)" == 0 && "$(n '^run wip_push c-823$')" == 1 && "$(n '^send --from c-001 --to c-823 --kind note --task dispatch-bbbbbbbb$')" == 1 ]] &&
-  grep -q "^FREED: HUM-10 freed the resources of discussion $F at $AT (lanes)\. .*LANE_ISSUE_REASON='resources freed by HUM-10 at $AT'.*/exit-clean.*Nothing resumes you" "$T/bodies" &&
+  grep -q "^FREED: HUM-10 freed the resources of discussion $F at $AT (lanes)\. .*LANE_ISSUE_REASON='resources freed by HUM-10 at $AT'.*/exit-clean.*Still running 120 min after the request.*Nothing resumes you" "$T/bodies" &&
   grep -q "^DRAIN c-823 (topic $F, freed up $AT): .*; FREED sent (msg_id 11111111)" <<<"$out" && ! grep -q 'FREED NOT sent' <<<"$out" &&
   pass "1c a dirty lane: wip snapshot + ONE FREED note, not closed yet" || fail "1c c-823: $(grep c-823 "$LOG") // $(cat "$T/bodies" 2>&1)"
 [[ "$(closed c-824)" == 0 ]] && grep -q '^INFO c-824: the row carries neither a pause nor a free-up request' <<<"$out" &&
@@ -157,6 +158,12 @@ echo all >"$T/scope"
 out="$(run DRY_RUN=0 PAUSED_DRAIN_MAX_MIN=15)"
 [[ "$(closed c-822)" == 1 && "$(n '^run lane_issue c-822 end onhold resources freed by HUM-10')" == 1 ]] &&
   pass "2b Free up resources (scope all) frees the single-topic standing seat" || fail "2b c-822: $(grep c-822 "$LOG") // $out"
+# the FREED note names the stop spl_paused_stop_min makes for a free-up row
+# (no pause_stop_after_min): PAUSED_DRAIN_MAX_MIN, else 17 (holder c-002@sat
+# msg 08815591; it said 15)
+out="$(SNIPPET='spl_paused_note c-825 "'"$F"'" "'"$AT"'" HUM-10 all' run PAUSED_DRAIN_MAX_MIN=)"
+grep -q '^FREED: .*Still running 17 min after the request' <<<"$(tail -n 1 "$T/bodies")" &&
+  pass "2e the FREED note's stop defaults to 17 min, as spl_paused_stop_min" || fail "2e: $out // $(tail -n 1 "$T/bodies")"
 
 # 3. the exit gates: a FREED note passes /exit-clean as PAUSED does, and the
 # close records "paused", never fail:F3

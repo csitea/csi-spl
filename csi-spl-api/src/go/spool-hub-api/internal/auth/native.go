@@ -455,6 +455,8 @@ type loginResp struct {
 	CalendarFilter *CalendarFilter `json:"calendar_filter"`
 	// PageSize as GET /session answers it (SPL-6933), null when unset.
 	PageSize *int `json:"page_size"`
+	// ListTab as GET /session answers it (SPL-7385), null when unset.
+	ListTab *string `json:"list_tab"`
 }
 
 func (n *native) handleLogin(w http.ResponseWriter, r *http.Request) {
@@ -657,7 +659,8 @@ func (n *native) loginAnswer(ctx context.Context, sess Session, redirect string)
 		IssuesColumns: n.h.issueColumns(ctx, sess), IssuesSort: n.h.issuesSort(ctx, sess), IssuesEpicsSort: n.h.issuesEpicsSort(ctx, sess), PaneSizes: n.h.paneSizes(ctx, sess),
 		TimeZone: n.h.timeZone(ctx, sess), KeyboardShortcuts: n.h.keyboardShortcuts(ctx, sess),
 		HoursReading: n.h.hoursReading(ctx, sess), AwaitAnims: n.h.awaitAnims(ctx, sess), SecondCurrency: n.h.secondCurrency(ctx, sess),
-		CalendarFilter: n.h.calendarFilter(ctx, sess), PageSize: n.h.pageSize(ctx, sess)}
+		CalendarFilter: n.h.calendarFilter(ctx, sess), PageSize: n.h.pageSize(ctx, sess),
+		ListTab: n.h.listTab(ctx, sess)}
 }
 
 type emailReq struct {

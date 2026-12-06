@@ -84,6 +84,38 @@ describe('createSendQueue: held sends go again on drain', () => {
     await Promise.all([q.drain(), q.drain()])
     assert.equal(calls, 1)
   })
+
+  /* SPL-7333 W1 (c-373 delta R7 on d75143cd4): a held resend whose send
+     answered `waiting` has held the SAME msg_id again (channel-send
+     waitForNetwork) and resolved. That new hold stays for the next drain. */
+  it('a resend that held its msg_id again keeps the new hold, and it goes once on the next drain', async () => {
+    const sent = []
+    const q = createSendQueue({ stillOffline: () => true })
+    q.hold('m1', async () => {
+      q.hold('m1', async () => { sent.push('m1') })
+      return { waiting: true }
+    })
+    await q.drain()
+    assert.equal(q.has('m1'), true, 'the re-hold is not deleted')
+    assert.deepEqual(sent, [])
+    await q.drain()
+    assert.deepEqual(sent, ['m1'])
+    assert.equal(q.size, 0)
+  })
+
+  it('the lazy resend throws offline on `waiting`: held while offline, reported once with Retry when not', async () => {
+    for (const offline of [true, false]) {
+      const failed = []
+      const q = createSendQueue({ stillOffline: () => offline, onFail: (id) => failed.push(id) })
+      q.hold('m1', async () => {
+        q.hold('m1', async () => {})
+        throw offlineError()
+      })
+      await q.drain()
+      assert.equal(q.has('m1'), offline)
+      assert.deepEqual(failed, offline ? [] : ['m1'])
+    }
+  })
 })
 
 describe('retryWith / takeMsgId: Retry reuses the msg_id', () => {

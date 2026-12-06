@@ -54,6 +54,10 @@ describe('the channel store\'s send path is out of the initial JS (SPL-7333)', (
     assert.doesNotMatch(store, /(?<![.\w])channelSendSteps\(/)
   })
 
+  it('the lazy resend throws offline when the send answered `waiting` (SPL-7333 W1)', () => {
+    assert.match(store, /\(await again\.send\(\.\.\.a\) as \{ waiting\?: boolean \}\)\.waiting\) throw offlineError\(\)/)
+  })
+
   it('the store still exposes send, sendMulticast and uploadFiles', () => {
     for (const name of ['send', 'sendMulticast', 'uploadFiles']) assert.match(store, new RegExp(`\\b${name}: async \\(`), name)
   })

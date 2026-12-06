@@ -572,7 +572,9 @@ function lazySendSteps(s: ChannelState, d: SendDeps) {
           if (isOffline()) throw offlineError()
           const again = await load()
           retryWith(msgId, text)
-          await again.send(...a)
+          /* SPL-7333 W1: a send that answered `waiting` held this msg_id
+             again; it stays held (and its text kept) for the next reconnect */
+          if ((await again.send(...a) as { waiting?: boolean }).waiting) throw offlineError()
         })
         if (!isOffline()) void d.queue.drain()
         return { ...row, waiting: true }

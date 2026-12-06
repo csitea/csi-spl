@@ -60,6 +60,9 @@ export function createSendQueue({ stillOffline = (err) => isNetworkFailure(err, 
     for (const [msgId, resend] of [...held]) {
       try {
         await resend()
+        /* SPL-7333 W1: a resend that held its msg_id again (the send answered
+           `waiting`) left a new hold: keep it for the next reconnect */
+        if (held.get(msgId) !== resend) break
         held.delete(msgId)
       } catch (err) {
         if (stillOffline(err)) break

@@ -211,6 +211,7 @@ attachment without `bytes`, or a directory) matches neither.
 | `key:` | an issue key, `<PREFIX>-<n>` | issue | exactly that issue, case-insensitive (`key:SPL-7` is not `SPL-70`) (grammar 1.8, spec 187 D23) |
 | `epic:` | an issue key, `<PREFIX>-<n>` | issue | the issues and subtasks whose level-1 row (epic or feature) is that key; never the row itself, which `key:` reaches (grammar 1.8, spec 187 D23) |
 | `label:` | a label id of the workspace's label catalogue (the issue labels) | message, thread, issue | the object carries that label, case-insensitive: an issue its `labels`, a thread or a message a row of `topic_labels` / `message_labels` (rdb 0361). A query whose only operator is `label:` searches issues too (grammar 1.9, spec 187 D19, row S11) |
+| `tag:` | a workspace tag (`#Billing` = `billing`, spec 196 2.3) | thread, issue | the topics and discussions, and the issues, that carry the tag in the one tag table (rdb 0371); with no `type:` it searches topics AND issues (grammar 1.11, spec 196 section 8) |
 
 Agent-to-agent mail (`is:relay`, mostly the fleet's cross-box relay) is left
 out of the message, thread and file sections unless the query asks for it: a

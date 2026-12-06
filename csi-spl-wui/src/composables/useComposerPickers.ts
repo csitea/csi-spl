@@ -67,6 +67,25 @@ function listKey(ev: KeyboardEvent, n: number, idx: Ref<number>, on: { scroll: (
   return true
 }
 
+type TopicTagsStore = ReturnType<typeof import('~/stores/topic-tags').useTopicTagsStore>
+
+/** The workspace's tag slugs for a `tag:` value (spec 196 section 8): the
+    tag store's list, read once when a `tag:` token first needs it. The store
+    is imported then, so its chunk stays off the first download
+    (ci_home_gzip_kb). */
+function useTagValues(opTok: Ref<{ token: string } | null>) {
+  const tags = shallowRef<TopicTagsStore | null>(null)
+  const wants = computed(() => Boolean(opTok.value && opTok.value.token.toLowerCase().startsWith('tag:')))
+  watch(wants, async (on) => {
+    if (!on || tags.value) return
+    const store = (await import('~/stores/topic-tags')).useTopicTagsStore()
+    tags.value = store
+    // Offline or refused: no values; the tag: operator itself still works.
+    if (!store.loaded) await store.loadTags().catch(() => {})
+  })
+  return computed(() => (wants.value && tags.value ? tags.value.tags.map((x) => x.slug) : []))
+}
+
 function useOpPicker(o: PickerOpts) {
   const { props } = o
   const roster = useRosterStore()
@@ -76,7 +95,8 @@ function useOpPicker(o: PickerOpts) {
   const caretAt = ref(0)
   const opClosed = ref(false)
   const opTok = computed(() => (o.searchMode.value ? operatorTokenAt(o.text.value, caretAt.value) : null))
-  const opCandidates = computed(() => (opTok.value ? completeOperators(opTok.value.token, props.operators, roster.peers).slice(0, OP_PICKER_CAP) : []))
+  const tagValues = useTagValues(opTok)
+  const opCandidates = computed(() => (opTok.value ? completeOperators(opTok.value.token, props.operators, roster.peers, tagValues.value).slice(0, OP_PICKER_CAP) : []))
   const opPickerOpen = computed(() => !opClosed.value && opCandidates.value.length > 0)
   function pickOp(insert: string) {
     const tok = opTok.value

@@ -203,6 +203,49 @@ func (tt *memTopicTags) prune(tenant string, slugs []string) {
 	}
 }
 
+// syncIssueTagsLocked is the memory twin of rdb 0371's issue_tags_sync
+// (spec 196 section 8): an issue's labels are links on its task_id in the
+// one tag table. The slugs was had and now has not are unlinked (the tag
+// pruned when nothing links it), now's are linked; no cap (an issue holds up
+// to IssueLabelsMax). The caller holds s.mu.
+func (s *Memory) syncIssueTagsLocked(tenant, task string, was, now []string, by string, at time.Time) {
+	tt, k := s.topicTagsLocked(), [2]string{tenant, task}
+	keep := map[string]bool{}
+	for _, slug := range issueLabelSlugs(now) {
+		keep[slug] = true
+		if _, ok := tt.tags[[2]string{tenant, slug}]; !ok {
+			tt.tags[[2]string{tenant, slug}] = uuid.New()
+		}
+		if tt.links[k] == nil {
+			tt.links[k] = map[string]TopicTagLink{}
+		}
+		if _, ok := tt.links[k][slug]; !ok {
+			tt.links[k][slug] = TopicTagLink{Slug: slug, AddedBy: by, AddedAt: at.UTC()}
+		}
+	}
+	var gone []string
+	for _, slug := range issueLabelSlugs(was) {
+		if _, ok := tt.links[k][slug]; ok && !keep[slug] {
+			delete(tt.links[k], slug)
+			gone = append(gone, slug)
+		}
+	}
+	tt.prune(tenant, gone)
+}
+
+// issueLabelSlugs is rdb 0371's issue_label_tag_slug over labels: a label id
+// is already a lower-case slug, which the tag rule may still fold (a run of
+// '-'); one that does not normalise is no tag.
+func issueLabelSlugs(labels []string) []string {
+	out := make([]string, 0, len(labels))
+	for _, l := range labels {
+		if slug, err := NormalizeTopicTag(l); err == nil {
+			out = append(out, slug)
+		}
+	}
+	return out
+}
+
 // AddTopicTag implements TopicTagStore.
 func (s *Memory) AddTopicTag(_ context.Context, tenant, taskID, raw, by string, at time.Time) (TopicTagChange, error) {
 	task, slug, err := checkTopicTag(tenant, taskID, raw)

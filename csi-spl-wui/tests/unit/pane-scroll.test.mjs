@@ -282,6 +282,48 @@ describe('scrollRowToEdge / scrollStepIntoPane', () => {
       else globalThis.requestAnimationFrame = hadR
     }
   })
+  it('wf 10 47616892096: a smooth scroll that pauses a few frames mid-way is not jumped to its end', () => {
+    const { scroller, row } = pane({ rowTop: 0, order: 'newest-last' })
+    scroller.scrollHeight = 2400
+    scroller.scrollTop = 1745
+    row.isConnected = true
+    scroller.setAttribute = () => {}
+    scroller.removeAttribute = () => {}
+    let target = null
+    scroller.scrollTo = (o) => { target = o.top }
+    const frames = []
+    const hadW = globalThis.window
+    const hadR = globalThis.requestAnimationFrame
+    globalThis.window = { matchMedia: () => ({ matches: false }) }
+    globalThis.requestAnimationFrame = (f) => frames.push(f)
+    const now = Date.now
+    let t = 1000
+    Date.now = () => t
+    const seen = [scroller.scrollTop]
+    try {
+      scrollStepIntoPane(scroller, row)
+      assert.equal(target, 0)
+      /* the compositor's animation as the main thread sees it: one move, 3 still frames, then on */
+      const path = [1700, 1700, 1700, 1700, 1400, 1000, 600, 200, 0]
+      let jumped = -1
+      for (let i = 0; i < 200 && frames.length; i++) {
+        t += 16
+        if (i < path.length && jumped < 0) scroller.scrollTop = path[i]
+        seen.push(scroller.scrollTop)
+        frames.shift()()
+        /* the watch wrote scrollTop itself: the instant finish */
+        if (i < path.length && jumped < 0 && scroller.scrollTop !== path[i]) jumped = i
+      }
+      assert.equal(jumped, -1, `jumped at frame ${jumped} instead of animating: ${seen.slice(0, 10)}`)
+      assert.equal(scroller.scrollTop, 0)
+    } finally {
+      Date.now = now
+      if (hadW === undefined) delete globalThis.window
+      else globalThis.window = hadW
+      if (hadR === undefined) delete globalThis.requestAnimationFrame
+      else globalThis.requestAnimationFrame = hadR
+    }
+  })
 })
 
 describe('SPL-7335 wiring', () => {

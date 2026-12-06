@@ -13,7 +13,7 @@ SPL-6067.
 | T004 | S4 event triggers + chains | T003 | `complex_coding` | not started |
 | T005 | S5 agent action + caps | T003 | `complex_coding` | not started |
 | T006 | S6 two levels (`t1` admins, default caps) | T001, T003 | `complex_coding` | not started |
-| T007 | S7 workspace routes | T001, T003 | `simple_coding` | not started |
+| T007 | S7 workspace routes | T001, T003 | `simple_coding` | done (SPL-7344) |
 | T008 | S8 wui (then agy for the locales) | T007, T011, T012 | `simple_coding`, `i18n` | not started |
 | T009 | S9 e2e | T008 | `tests` | not started |
 | T010 | S10 docs | T003-T008, T011, T012 | `specs_and_docs` | not started |

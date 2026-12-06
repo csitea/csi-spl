@@ -103,6 +103,13 @@ DELETE /v1/members/invites                        revoke an invite              
 PUT    /v1/members/{human_id}/role                set a role                                       025
 DELETE /v1/members/{human_id}                     remove a member                                  025
 POST   /v1/members/{human_id}/password-reset      mail a reset link, sign out (t1 ea0af569)        025
+GET    /v1/tasks                                  scheduled tasks; ?channel= ?topic= ?issue= ?epic=  187 S7, 9.1.5
+POST   /v1/tasks                                  create (admin any; member D17/D24, else 403)     187 S7, 4.5
+GET    /v1/tasks/preview                          live match count, writes nothing                 187 S7, 4.3
+PUT    /v1/tasks/{id}                             edit, pause, resume                              187 S7, 4.4
+DELETE /v1/tasks/{id}                             soft delete (30 days)                            187 S7, 4.4
+POST   /v1/tasks/{id}/run                         run now, as the owner                            187 S7, 4.6
+GET    /v1/tasks/{id}/runs                        run history, newest first                        187 S7, 4.6
 OPTIONS (preflight for each browser route above)  CORS, allow-listed origins only                  003 FR-021
 ```
 

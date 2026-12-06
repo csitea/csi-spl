@@ -1012,6 +1012,198 @@
         },
         "type": "object"
       },
+      "ScheduledTask": {
+        "description": "A workspace scheduled task, the 8.1 columns in snake_case (spec 187 9.1.5). Contract: csi-spl-doc/specs/187-scheduled-tasks-activities/spec.md 4 and 9.1.1.",
+        "properties": {
+          "action_kind": {
+            "enum": [
+              "move",
+              "archive",
+              "label",
+              "set_priority",
+              "notify",
+              "agent"
+            ],
+            "type": "string"
+          },
+          "action_spec": {
+            "description": "only the fields of action_kind (9.1.1 TaskActionSpec)",
+            "type": "object"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "created_by": {
+            "type": "string"
+          },
+          "fail_streak": {
+            "type": "integer"
+          },
+          "level": {
+            "description": "workspace",
+            "type": "string"
+          },
+          "max_objects": {
+            "maximum": 500,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "name": {
+            "maxLength": 120,
+            "type": "string"
+          },
+          "next_due_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "owner_id": {
+            "description": "the member it acts as (4.5)",
+            "type": "string"
+          },
+          "paused_reason": {
+            "type": "string"
+          },
+          "scope_object": {
+            "enum": [
+              "channel",
+              "topic",
+              "message",
+              "issue"
+            ],
+            "type": "string"
+          },
+          "scope_query": {
+            "description": "a search-grammar query (search-v1.md)",
+            "type": "string"
+          },
+          "scope_where": {
+            "description": "channel ids; [] = every channel",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "type": "array"
+          },
+          "state": {
+            "enum": [
+              "on",
+              "paused"
+            ],
+            "type": "string"
+          },
+          "task_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "template": {
+            "type": "string"
+          },
+          "trigger_kind": {
+            "enum": [
+              "once",
+              "every_n_minutes",
+              "daily",
+              "weekly",
+              "monthly",
+              "cron",
+              "event"
+            ],
+            "type": "string"
+          },
+          "trigger_spec": {
+            "description": "only the fields of trigger_kind (9.1.1 TaskTriggerSpec)",
+            "type": "object"
+          },
+          "tz": {
+            "description": "IANA zone",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "ScheduledTaskRun": {
+        "description": "One run of a scheduled task (spec 187 4.6, 9.1.5).",
+        "properties": {
+          "acted": {
+            "type": "integer"
+          },
+          "agent_id": {
+            "type": "string"
+          },
+          "cause": {
+            "type": "string"
+          },
+          "chain": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "ended_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "error": {
+            "type": "string"
+          },
+          "failures": {
+            "items": {
+              "properties": {
+                "object": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "level": {
+            "type": "string"
+          },
+          "matched": {
+            "type": "integer"
+          },
+          "outcome": {
+            "enum": [
+              "running",
+              "ok",
+              "partial",
+              "failed",
+              "skipped"
+            ],
+            "type": "string"
+          },
+          "result_msg_id": {
+            "type": "string"
+          },
+          "run_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "started_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "task_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "tokens": {
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
       "TeamHours": {
         "description": "Every member's approved entries and period states of one workspace period; never a raw minute, a rejected row or a suggestion (spec 1.7). Contract: csi-spl-doc/specs/107-hours-tracking/spec.md §4.3, §4.4, §6.3.",
         "properties": {
@@ -20073,6 +20265,590 @@
         "summary": "Set or reset kinds of the takeover ladder {kinds: {<kind>: {order, max_failures} | null}} (SPL-2115); tenant.settings",
         "tags": [
           "tenant"
+        ]
+      }
+    },
+    "/v1/tasks": {
+      "get": {
+        "operationId": "getTasks",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantHeader"
+          },
+          {
+            "description": "tasks whose scope_where names this channel",
+            "in": "query",
+            "name": "channel",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "tasks whose query holds a positive topic:<task_id> leaf",
+            "in": "query",
+            "name": "topic",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "tasks whose query holds a positive key:<KEY> leaf",
+            "in": "query",
+            "name": "issue",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "tasks whose query holds a positive epic:<KEY> leaf",
+            "in": "query",
+            "name": "epic",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "tasks": {
+                      "items": {
+                        "$ref": "#/components/schemas/ScheduledTask"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "501": {
+            "description": "Not implemented: the hub's store keeps no scheduled tasks"
+          }
+        },
+        "summary": "List the workspace's scheduled tasks (every member reads them); the dialog filters of D21 and D23",
+        "tags": [
+          "tasks"
+        ]
+      },
+      "post": {
+        "operationId": "postTasks",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantHeader"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "description": "The editable fields of a ScheduledTask; state on or paused. Read-only fields sent back are ignored. Contract: csi-spl-doc/specs/187-scheduled-tasks-activities/spec.md 9.1.5.",
+                "properties": {
+                  "action_kind": {
+                    "enum": [
+                      "move",
+                      "archive",
+                      "label",
+                      "set_priority",
+                      "notify",
+                      "agent"
+                    ],
+                    "type": "string"
+                  },
+                  "action_spec": {
+                    "description": "only the fields of action_kind (9.1.1 TaskActionSpec)",
+                    "type": "object"
+                  },
+                  "max_objects": {
+                    "maximum": 500,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "name": {
+                    "maxLength": 120,
+                    "type": "string"
+                  },
+                  "scope_object": {
+                    "enum": [
+                      "channel",
+                      "topic",
+                      "message",
+                      "issue"
+                    ],
+                    "type": "string"
+                  },
+                  "scope_query": {
+                    "description": "a search-grammar query (search-v1.md)",
+                    "type": "string"
+                  },
+                  "scope_where": {
+                    "description": "channel ids; [] = every channel",
+                    "items": {
+                      "type": "string"
+                    },
+                    "maxItems": 50,
+                    "type": "array"
+                  },
+                  "state": {
+                    "enum": [
+                      "on",
+                      "paused"
+                    ],
+                    "type": "string"
+                  },
+                  "template": {
+                    "type": "string"
+                  },
+                  "trigger_kind": {
+                    "enum": [
+                      "once",
+                      "every_n_minutes",
+                      "daily",
+                      "weekly",
+                      "monthly",
+                      "cron",
+                      "event"
+                    ],
+                    "type": "string"
+                  },
+                  "trigger_spec": {
+                    "description": "only the fields of trigger_kind (9.1.1 TaskTriggerSpec)",
+                    "type": "object"
+                  },
+                  "tz": {
+                    "description": "IANA zone",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "scope_object",
+                  "trigger_kind",
+                  "trigger_spec",
+                  "action_kind",
+                  "action_spec"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduledTask"
+                }
+              }
+            },
+            "description": "Created"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "description": "cap_reached: the workspace keeps 100 tasks"
+          },
+          "501": {
+            "description": "Not implemented: the hub's store keeps no scheduled tasks"
+          }
+        },
+        "summary": "Create a scheduled task owned by the caller: an admin any; a member only a bound scope (D24) over their own objects (D17), never object channel (D3)",
+        "tags": [
+          "tasks"
+        ]
+      }
+    },
+    "/v1/tasks/preview": {
+      "get": {
+        "operationId": "getTasksPreview",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantHeader"
+          },
+          {
+            "description": "channel, topic, message or issue",
+            "in": "query",
+            "name": "object",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "comma list of channel ids; empty = every channel",
+            "in": "query",
+            "name": "where",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "the search-grammar conditions",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "count": {
+                      "type": "integer"
+                    },
+                    "more": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "501": {
+            "description": "Not implemented: the hub's store keeps no scheduled tasks"
+          }
+        },
+        "summary": "How many objects a scope matches now, read as the caller (a member counts only their own objects); writes nothing",
+        "tags": [
+          "tasks"
+        ]
+      }
+    },
+    "/v1/tasks/{id}": {
+      "delete": {
+        "operationId": "deleteTasksById",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantHeader"
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "501": {
+            "description": "Not implemented: the hub's store keeps no scheduled tasks"
+          }
+        },
+        "summary": "Delete a task (soft: kept 30 days): an admin any, a member their own",
+        "tags": [
+          "tasks"
+        ]
+      },
+      "put": {
+        "operationId": "putTasksById",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantHeader"
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "description": "The editable fields of a ScheduledTask; state on or paused. Read-only fields sent back are ignored. Contract: csi-spl-doc/specs/187-scheduled-tasks-activities/spec.md 9.1.5.",
+                "properties": {
+                  "action_kind": {
+                    "enum": [
+                      "move",
+                      "archive",
+                      "label",
+                      "set_priority",
+                      "notify",
+                      "agent"
+                    ],
+                    "type": "string"
+                  },
+                  "action_spec": {
+                    "description": "only the fields of action_kind (9.1.1 TaskActionSpec)",
+                    "type": "object"
+                  },
+                  "max_objects": {
+                    "maximum": 500,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "name": {
+                    "maxLength": 120,
+                    "type": "string"
+                  },
+                  "scope_object": {
+                    "enum": [
+                      "channel",
+                      "topic",
+                      "message",
+                      "issue"
+                    ],
+                    "type": "string"
+                  },
+                  "scope_query": {
+                    "description": "a search-grammar query (search-v1.md)",
+                    "type": "string"
+                  },
+                  "scope_where": {
+                    "description": "channel ids; [] = every channel",
+                    "items": {
+                      "type": "string"
+                    },
+                    "maxItems": 50,
+                    "type": "array"
+                  },
+                  "state": {
+                    "enum": [
+                      "on",
+                      "paused"
+                    ],
+                    "type": "string"
+                  },
+                  "template": {
+                    "type": "string"
+                  },
+                  "trigger_kind": {
+                    "enum": [
+                      "once",
+                      "every_n_minutes",
+                      "daily",
+                      "weekly",
+                      "monthly",
+                      "cron",
+                      "event"
+                    ],
+                    "type": "string"
+                  },
+                  "trigger_spec": {
+                    "description": "only the fields of trigger_kind (9.1.1 TaskTriggerSpec)",
+                    "type": "object"
+                  },
+                  "tz": {
+                    "description": "IANA zone",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "scope_object",
+                  "trigger_kind",
+                  "trigger_spec",
+                  "action_kind",
+                  "action_spec"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduledTask"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "501": {
+            "description": "Not implemented: the hub's store keeps no scheduled tasks"
+          }
+        },
+        "summary": "Edit, pause (state paused) or resume (state on) a task: an admin any, a member their own; an admin's edit takes the task over",
+        "tags": [
+          "tasks"
+        ]
+      }
+    },
+    "/v1/tasks/{id}/run": {
+      "post": {
+        "operationId": "postTasksByIdRun",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantHeader"
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduledTaskRun"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "501": {
+            "description": "Not implemented: the hub's store keeps no scheduled tasks"
+          }
+        },
+        "summary": "Run a task once now, as its owner; answers the run",
+        "tags": [
+          "tasks"
+        ]
+      }
+    },
+    "/v1/tasks/{id}/runs": {
+      "get": {
+        "operationId": "getTasksByIdRuns",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantHeader"
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "runs": {
+                      "items": {
+                        "$ref": "#/components/schemas/ScheduledTaskRun"
+                      },
+                      "type": "array"
+                    },
+                    "task_id": {
+                      "format": "uuid",
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "501": {
+            "description": "Not implemented: the hub's store keeps no scheduled tasks"
+          }
+        },
+        "summary": "A task's runs, newest first (every member reads them)",
+        "tags": [
+          "tasks"
         ]
       }
     },

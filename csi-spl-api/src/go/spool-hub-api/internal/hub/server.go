@@ -673,6 +673,7 @@ func (s *Server) routeSections(mux *http.ServeMux) {
 	s.routeOperatorReadiness(mux)
 	s.routeWorkspaceCancel(mux)  // spec 181 B9: POST /v1/operator/workspaces/{id}/cancel, workspace_cancel.go
 	s.routeOperatorInvoices(mux) // spec 181 B13: the overdue invoices and mark paid, operator_invoices.go
+	s.routeTasks(mux)            // spec 187 S7: /v1/tasks, the workspace scheduled tasks, tasks_routes.go
 }
 
 // handleVersion is public, like /healthz: the deploy acceptance check (T037),

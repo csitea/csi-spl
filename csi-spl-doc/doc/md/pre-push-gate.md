@@ -123,7 +123,18 @@ header says `# pre-push-tier: slow` (terraform validate, tpl-gen renders).
   file or a function it defines, plus the always-run list
   (`run-all-tests.sh --changed`; the map is
   `csi-spl-orc/src/bash/tests/changed-tests.sh`, the list its
-  `ORC_TEST_ALWAYS`). It is selected by `csi-spl-orc` and by the iac
+  `ORC_TEST_ALWAYS`). The default always-run list is
+  `require-cloud-env`, `run-eager-files` and the cheap whole-tree guards,
+  which scan every orc shell file and name none, so no touched or new file
+  selects them: `box-name-from-cnf`, `func-name-unique`,
+  `no-legacy-id-default`, `enc-dirs-untouched`, `no-literal-paths` and
+  `lease-conf-write` (each under 2 s, n=3 at load ~60; SPL-7369: a new
+  orc file broke `box-name-from-cnf` and wf 10 was red 6 h 40 min on
+  2026-12-05, 9 runs). The slower guards stay in CI:
+  `run-loader-convention` (17 s), `desk-agent-ids` (28 s),
+  `qto-private-index` (12 s), `check-qto-doc-drift` (13 s) and
+  `check-fleet-rules-drift` (112 s; the hygiene part runs the drift
+  check). It is selected by `csi-spl-orc` and by the iac
   paths an orc test reads by a name no key carries: the map's outside rows
   (`ext`, printed by `changed-tests.sh --ext-paths`), today
   `csi-spl-iac/src/terraform/030-cloud-run-hub` (`tf-030-import-existing-cloud-run.tst.sh`,

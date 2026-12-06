@@ -45,6 +45,12 @@
 #      terraform step no row covers is still ignored; ctrl: the importer
 #      script (an orc file) selects the test by its name; --ext-paths lists
 #      the 030 step dir (the pre-push gate selects the orc part by it)
+#  15. (SPL-7369) a change set holding only a NEW orc src/bash/run/*.func.sh
+#      gets, with the default always-run list, a plan that includes the
+#      whole-tree guard box-name-from-cnf.tst.sh (it scans every orc shell
+#      file and names none); so does the always-only plan the pre-push part
+#      asks for on a `full` answer. RED CONTROL: the list before SPL-7369
+#      (require-cloud-env + run-eager-files) leaves it out
 #------------------------------------------------------------------------------
 set -uo pipefail
 # the map reads these: a caller's (the pre-push orc part, rc01) must not steer the cases
@@ -200,6 +206,25 @@ p14=$(plan14 csi-spl-orc/src/bash/scripts/tf-030-import-existing-cloud-run.sh)
   && pass "14 ctrl: the importer (orc) selects the test" || fail "14 ctrl" "$p14"
 grep -qx csi-spl-iac/src/terraform/030-cloud-run-hub <<<"$(bash "$D/changed-tests.sh" --ext-paths)" \
   && pass "14 --ext-paths lists the step-030 dir" || fail "14 --ext-paths" "$(bash "$D/changed-tests.sh" --ext-paths)"
+g reset -q --hard master; g clean -qfd
+# 15
+mkdir -p "$O/src/bash/run"
+printf '#!/usr/bin/env bash\n# every orc shell file: no hostname read\necho ran-box\n' >"$D/box-name-from-cnf.tst.sh"
+printf '#!/usr/bin/env bash\n# sources spl-new-lanes.func.sh\necho ran-lanes\n' >"$D/spl-new-lanes.tst.sh"
+g add -A; g commit -qm 'the hostname guard, a test of the new file'
+new15=csi-spl-orc/src/bash/run/spl-new-lanes.func.sh
+printf 'spl_new_lanes() { :; }\n' >"$R/$new15"
+p15=$( (cd "$R" && ORC_TEST_BASE=master ORC_TEST_FILES="$new15" bash "$D/changed-tests.sh") )
+grep -qx "$(printf 'run\tbox-name-from-cnf.tst.sh\talways-run')" <<<"$p15" \
+  && grep -qx "$(printf 'run\tspl-new-lanes.tst.sh\tnames %s' "$new15")" <<<"$p15" \
+  && pass "15 test: a new orc run file's plan includes box-name-from-cnf.tst.sh" || fail "15 test" "$p15"
+p15=$( (cd "$R" && ORC_TEST_BASE=master ORC_TEST_FILES=pre-push-always-run-only bash "$D/changed-tests.sh") )
+grep -qx "$(printf 'run\tbox-name-from-cnf.tst.sh\talways-run')" <<<"$p15" \
+  && pass "15 the always-only plan (a \`full\` answer in the pre-push part) includes it" || fail "15 always-only" "$p15"
+p15=$( (cd "$R" && ORC_TEST_BASE=master ORC_TEST_FILES="$new15" \
+  ORC_TEST_ALWAYS='require-cloud-env.tst.sh run-eager-files.tst.sh' bash "$D/changed-tests.sh") )
+! grep -q 'box-name-from-cnf' <<<"$p15" && grep -q 'spl-new-lanes.tst.sh' <<<"$p15" \
+  && pass "15 RED CONTROL: the list before SPL-7369 leaves box-name-from-cnf.tst.sh out" || fail "15 red control" "$p15"
 g reset -q --hard master; g clean -qfd
 # 8
 printf 'do_foo() { echo foo4; }\n' >"$O/lib/bash/funcs/foo.func.sh"

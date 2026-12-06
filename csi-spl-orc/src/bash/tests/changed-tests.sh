@@ -38,7 +38,16 @@
 # test before the push; 17 of 150 orc commits, SPL-5606).
 # The always-run tests (ORC_TEST_ALWAYS, space separated) join any selection:
 # require-cloud-env.tst.sh and run-eager-files.tst.sh (3 s), which measures
-# the whole ./run index and so names no file a map could select it by.
+# the whole ./run index and so names no file a map could select it by, and
+# the cheap whole-tree guards (SPL-7369): each scans every orc shell file and
+# names none, so a NEW file never selects it. box-name-from-cnf.tst.sh met
+# spl-work-window-lanes.func.sh only in CI, and wf 10 was red 6 h 40 min
+# (2026-12-05, 9 runs). Kept under 2 s each (n=3, load ~60): box-name-from-cnf
+# 0.6 s, func-name-unique 0.3, no-legacy-id-default 0.2, enc-dirs-untouched
+# 1.4, no-literal-paths 1.3, lease-conf-write 1.9. Left to CI (too slow):
+# run-loader-convention 17 s, desk-agent-ids 28 s, qto-private-index 12 s,
+# check-qto-doc-drift 13 s, check-fleet-rules-drift 112 s (the pre-push
+# hygiene part runs the drift check itself).
 # A test that reaches the changed file only through another file is NOT
 # selected: CI and the default mode still run the whole suite.
 # ORC_TEST_FILES (repo paths, space or newline separated) replaces the git
@@ -69,7 +78,10 @@ if [[ "${1:-}" == --ext-paths ]]; then
 fi
 dir=$(cd "$(dirname "$0")" && pwd)
 base_ref="${ORC_TEST_BASE:-origin/master}"
-always="${ORC_TEST_ALWAYS-require-cloud-env.tst.sh run-eager-files.tst.sh}"
+always_default="require-cloud-env.tst.sh run-eager-files.tst.sh"
+always_default+=" box-name-from-cnf.tst.sh func-name-unique.tst.sh no-legacy-id-default.tst.sh"
+always_default+=" enc-dirs-untouched.tst.sh no-literal-paths.tst.sh lease-conf-write.tst.sh"
+always="${ORC_TEST_ALWAYS-$always_default}"
 # the action dispatcher every ./run -a test goes through: a change there is
 # a change to every action
 shared=' run src/bash/run/run.sh '

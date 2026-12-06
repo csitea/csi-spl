@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 	"sort"
+	"sync"
 	"time"
 )
 
@@ -20,8 +21,15 @@ var memTasks = map[*Memory]map[string]ScheduledTask{}
 // memTaskRuns is one Memory store's scheduled_task_runs, (tenant, run id) -> row.
 var memTaskRuns = map[*Memory]map[[2]string]TaskRun{}
 
+// memTaskMaps guards the two package maps above: each store's s.mu guards
+// its own rows only, and two stores (two tests, or event runs started off
+// the request path, spec 187 row S4) reach the outer maps at once.
+var memTaskMaps sync.Mutex
+
 // tasksLocked is s's task rows, made on first use. The caller holds s.mu.
 func (s *Memory) tasksLocked() map[string]ScheduledTask {
+	memTaskMaps.Lock()
+	defer memTaskMaps.Unlock()
 	if memTasks[s] == nil {
 		memTasks[s] = map[string]ScheduledTask{}
 	}
@@ -30,6 +38,8 @@ func (s *Memory) tasksLocked() map[string]ScheduledTask {
 
 // taskRunsLocked is s's run rows, made on first use. The caller holds s.mu.
 func (s *Memory) taskRunsLocked() map[[2]string]TaskRun {
+	memTaskMaps.Lock()
+	defer memTaskMaps.Unlock()
 	if memTaskRuns[s] == nil {
 		memTaskRuns[s] = map[[2]string]TaskRun{}
 	}

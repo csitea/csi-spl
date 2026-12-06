@@ -183,6 +183,17 @@ func TestTasksRoutesWriteRights(t *testing.T) {
 	}
 }
 
+// Every task path the WUI calls cross-origin answers a preflight (204), the
+// run history included.
+func TestTasksRoutesPreflight(t *testing.T) {
+	r := newTaskRouteRig(t)
+	for _, p := range []string{"/v1/tasks", "/v1/tasks/preview", "/v1/tasks/x", "/v1/tasks/x/run", "/v1/tasks/x/runs"} {
+		if code, _ := r.call(t, "", "OPTIONS", p, nil); code != 204 {
+			t.Errorf("OPTIONS %s: %d, want 204", p, code)
+		}
+	}
+}
+
 func withState(b map[string]any, state string) map[string]any {
 	b["state"] = state
 	return b

@@ -67,6 +67,7 @@ func (s *Server) routeTasks(mux *http.ServeMux) {
 	mux.HandleFunc("OPTIONS /v1/tasks", s.tasksPreflight)
 	mux.HandleFunc("OPTIONS /v1/tasks/{id}", s.tasksPreflight)
 	mux.HandleFunc("OPTIONS /v1/tasks/{id}/run", s.tasksPreflight)
+	mux.HandleFunc("OPTIONS /v1/tasks/{id}/runs", s.tasksPreflight)
 }
 
 func (s *Server) tasksPreflight(w http.ResponseWriter, r *http.Request) {
@@ -351,7 +352,11 @@ func (s *Server) handleTaskCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	all, err := q.ts.ListTasks(r.Context(), q.t.ID)
-	if err == nil && len(all) >= taskMaxPerWorkspace {
+	if err != nil {
+		writeErrCause(w, http.StatusInternalServerError, "internal", "scheduled tasks unavailable", err)
+		return
+	}
+	if len(all) >= taskMaxPerWorkspace {
 		writeErr(w, http.StatusConflict, "cap_reached", "a workspace keeps at most "+strconv.Itoa(taskMaxPerWorkspace)+" tasks")
 		return
 	}

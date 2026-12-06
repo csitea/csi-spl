@@ -10,7 +10,7 @@ SPL-6067.
 | T001 | S1 rdb + store | — | `complex_coding` | done (d8b847017, SPL-6560) |
 | T002 | S2 grammar `idle:` / `changed:` | — | `simple_coding` | done (6a8907804, SPL-6568) |
 | T003 | S3 hub runner + fixed actions | T001 | `complex_coding` | done (f585499ae, SPL-6784) |
-| T004 | S4 event triggers + chains | T003 | `complex_coding` | not started |
+| T004 | S4 event triggers + chains | T003 | `complex_coding` | done (SPL-7346) |
 | T005 | S5 agent action + caps | T003 | `complex_coding` | not started |
 | T006 | S6 two levels (`t1` admins, default caps) | T001, T003 | `complex_coding` | not started |
 | T007 | S7 workspace routes | T001, T003 | `simple_coding` | done (SPL-7344) |

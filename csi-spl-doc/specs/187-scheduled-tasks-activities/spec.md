@@ -1,6 +1,6 @@
 # Spec 187: Scheduled Tasks and Activities
 
-Status: **Decided v0.9** (2026-11-27). Lanes `c-150` (v0.1, v0.2),
+Status: **Decided v0.10** (2026-12-06). Lanes `c-150` (v0.1, v0.2),
 `c-660` (v0.3) and `c-074` (v0.4 the build plan's form, v0.5 its review,
 v0.6 the owner's answer to Q1b, v0.7 to Q1c), `claude`, backup for
 `specs_and_docs` (agy held by the placer). Questions answered: 1.1.2 to
@@ -896,7 +896,11 @@ An event task runs steps 2 to 5 from its hook (4.2), after the chain check
 or an issue write never waits on a task. A per-workspace "has event tasks"
 bit in memory, refreshed on every task write, keeps a workspace with none at
 zero extra probes (spec 182 4.2 step 6); `TestRoundTripsPerRequest` proves
-it.
+it. An event whose object the task's scope does not match in memory (4.1)
+starts no run: it writes no history row and counts against no cap. A run's
+cause is the object's id; for `issue_changed` it is the issue key, its
+change time and a digest of the fields a scope reads, so each change runs a
+task once (row S4, `api/hub/scheduled_task_events.go`).
 
 ## 9. Build order
 
@@ -1264,3 +1268,7 @@ and D24. No question is open.
 - v0.9 (2026-11-27, lane `c-879`, SPL-6683; the R7 note N1 of SPL-6659):
   the S1 DDL of 8.1 and `TaskPauseReasons` of 9.1.1 list `channel_moved`,
   as the code and rdb `0333` do. Text only.
+- v0.10 (2026-12-06, lane `c-267`, SPL-7346, row S4): 8.2 says what row
+  S4 built and 9.1 left open: an event the scope does not match starts no
+  run (no history row, no cap count), and an `issue_changed` run's cause
+  (key, change time, field digest). No contract of 9.1 changes.

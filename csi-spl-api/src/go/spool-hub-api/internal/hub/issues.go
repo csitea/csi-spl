@@ -421,6 +421,7 @@ func (s *Server) createIssueOn(ctx context.Context, tenant, actor, task string, 
 		j.Discussions[k] = issueDiscussionJSON{TaskID: d, LinkedBy: actor, LinkedAt: rfc(out.CreatedAt)}
 	}
 	s.fanoutIssue(ctx, tenant, map[string]any{"type": issueFrame, "op": "create", "issue": j})
+	s.taskEventIssue(ctx, tenant, "issue_new", out) // spec 187 4.2, scheduled_task_events.go
 	return out, nil
 }
 
@@ -478,6 +479,7 @@ func (s *Server) updateIssue(ctx context.Context, tenant, actor string, number i
 		s.spreadIssuePriority(ctx, tenant, number, actor) // topic_priority_spread.go: its discussions, their issues, the lanes
 	}
 	s.topicLoopIssue(ctx, tenant, actor, out, loopBefore) // spec 182 4.2 step 12, topic_loop_fire.go
+	s.taskEventIssue(ctx, tenant, "issue_changed", out)   // spec 187 4.2, scheduled_task_events.go
 	return out, nil
 }
 

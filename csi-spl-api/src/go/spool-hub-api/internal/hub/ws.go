@@ -739,8 +739,15 @@ func (s *Server) onSend(ctx context.Context, x *session, f wire.Frame) {
 	s.meterTurn(ctx, x.tenant, env.Channel, m.From, id, f)
 	x.write(ctx, wire.Frame{Type: wire.TSent, MsgID: id, TaskID: m.TaskID, TS: m.TS, ToBox: env.ToBox, Delivery: r.delivery}) //nolint:errcheck
 	if r.inserted {                                                                                                           // spec 182 4.2 steps 2 and 4, after the sent frame (topic_loop_fire.go)
-		s.topicLoopAgent(ctx, x.tenant, env, m)
+		s.boxSendStored(ctx, x.tenant, env, m, level)
 	}
+}
+
+// boxSendStored is a stored box send's event hooks, one call per feature
+// (spec 187 D9): the loops of spec 182, then the event tasks of spec 187.
+func (s *Server) boxSendStored(ctx context.Context, tenant string, env *wire.Envelope, m *msg.Message, level int) {
+	s.topicLoopAgent(ctx, tenant, env, m)  // spec 182 4.2 steps 2 and 4, topic_loop_fire.go
+	s.taskEventPost(ctx, tenant, m, level) // spec 187 4.2, scheduled_task_events.go
 }
 
 // frameRefusal is an error frame's token, status and detail.

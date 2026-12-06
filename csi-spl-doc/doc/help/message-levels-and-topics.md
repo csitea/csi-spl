@@ -154,9 +154,12 @@ once (**Multicast**).
   the checkbox at its left edge, halfway down the card and never on the
   sender's icon (on a one-line card, just below the icon); once one topic is
   ticked, every card shows its checkbox. A click toggles a topic,
-  **Shift-click** selects a range from the last ticked card, **`x`** on a
-  focused card toggles it, and **`Esc`** clears the selection. The card's menu
-  also has **Select** as its first item.
+  **Shift-click** selects a range from the last ticked card, **`Space`** or
+  **`x`** on a focused card toggles it (**`Shift + Space`** a range), and
+  **`Esc`** clears the selection. `Space` only ticks: the topic does not open
+  and the focus stays on the card, so you can walk the list with the arrow
+  keys and tick as you go; **`Enter`** opens the topic. The card's menu also
+  has **Select** as its first item.
 - **Ticking topics (phone)**: long-pressing or swiping right on a topic card
   opens its menu, with a **Select** item right after **Archive**. In
   **Monitoring → Topics**, each own-workspace card shows its checkbox directly.
@@ -329,4 +332,4 @@ The keys for the tabs, the **Tags** list and the tag fields are in
 
 To explore rich message interactions, code formatting, and attachments, see [Message Interactions & Formatting](./message-actions-and-formatting.md).
 
-<!-- version: 1.5.0 · updated: 2026-12-05 -->
+<!-- version: 1.5.1 · updated: 2026-12-06 -->

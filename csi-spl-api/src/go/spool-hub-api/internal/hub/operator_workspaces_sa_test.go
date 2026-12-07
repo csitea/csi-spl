@@ -12,7 +12,10 @@ import (
 
 	"crypto/ed25519"
 
+	"github.com/rs/zerolog"
+
 	"github.com/csitea/csi-spl/spool-hub-api/internal/hub"
+	"github.com/csitea/csi-spl/spool-hub-api/internal/mail"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/rbac"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/store"
 )
@@ -262,4 +265,25 @@ func getWS(t *testing.T, e *env, id string) store.Workspace {
 		t.Fatal(err)
 	}
 	return ws
+}
+
+// F6 (refactor round 17, row 06): a verified service account that is not on
+// the allow-list is logged as email_digest = mail.Digest(email), never the
+// address. RED CONTROL: on the base the line wrote Str("email", email), and
+// opLogLine fails on the '@'.
+func TestOperatorWorkspacesSANotAllowlistedLogsDigest(t *testing.T) {
+	var calls atomic.Int32
+	l := &logBuf{}
+	e := rbacEnv(t, func(o *hub.Options) {
+		o.Log = zerolog.New(l)
+		o.OperatorEmails, o.OperatorAudience, o.OperatorVerify = []string{operatorSA}, opWSAud, opWSVerify(&calls)
+	})
+	tid, _ := e.tenant()
+	if code, body := opWSCall(t, e, tid, http.MethodGet, opPath, "unlisted", "", nil); code != http.StatusUnauthorized {
+		t.Fatalf("SA not listed: %d %v", code, body)
+	}
+	line := opLogLine(t, l.String(), "operator.workspace_not_allowlisted")
+	if want := mail.Digest(opWSTokens["unlisted"].email); line["email_digest"] != want {
+		t.Fatalf("email_digest = %v, want %s", line["email_digest"], want)
+	}
 }

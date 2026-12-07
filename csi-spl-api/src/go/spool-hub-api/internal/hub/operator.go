@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/csitea/csi-spl/spool-hub-api/internal/invitemail"
+	"github.com/csitea/csi-spl/spool-hub-api/internal/mail"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/msg"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/rbac"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/store"
@@ -61,7 +62,7 @@ func (s *Server) operatorAuth(w http.ResponseWriter, r *http.Request) (string, b
 	if s.operatorAllowed(email) {
 		return email, true
 	}
-	s.o.Log.Warn().Str("email", email).Msg("operator.not_allowlisted")
+	s.o.Log.Warn().Str("email_digest", mail.Digest(email)).Msg("operator.not_allowlisted")
 	writeErr(w, http.StatusForbidden, "not_operator", "this identity is not an operator of this hub")
 	return "", false
 }

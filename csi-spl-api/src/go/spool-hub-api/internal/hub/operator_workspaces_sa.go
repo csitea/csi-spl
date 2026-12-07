@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/csitea/csi-spl/spool-hub-api/internal/mail"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/store"
 )
 
@@ -36,7 +37,7 @@ func (s *Server) operatorWorkspaceActor(w http.ResponseWriter, r *http.Request) 
 	}
 	email = strings.ToLower(strings.TrimSpace(email))
 	if !s.operatorAllowed(email) {
-		s.o.Log.Warn().Str("email", email).Msg("operator.workspace_not_allowlisted")
+		s.o.Log.Warn().Str("email_digest", mail.Digest(email)).Msg("operator.workspace_not_allowlisted")
 		writeErr(w, http.StatusUnauthorized, "not_operator", "this identity is not an operator of this hub")
 		return opActor{}, false
 	}

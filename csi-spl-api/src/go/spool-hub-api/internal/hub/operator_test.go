@@ -8,11 +8,15 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strings"
 	"sync"
 	"testing"
 
+	"github.com/rs/zerolog"
+
 	"github.com/csitea/csi-spl/spool-hub-api/internal/hub"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/invitemail"
+	"github.com/csitea/csi-spl/spool-hub-api/internal/mail"
 )
 
 // A stand-in for the env's service-account email (never a real one).
@@ -145,5 +149,46 @@ func TestOperatorRoutesDisabled(t *testing.T) {
 	if code, _ := opCall(t, e, tid, http.MethodPost, "/v1/operator/invites", "good",
 		map[string]any{"tenant": tid, "email": "x@example.com"}); code != http.StatusNotFound {
 		t.Fatalf("disabled: %d", code)
+	}
+}
+
+// opLogLine is the one log line whose message is msg, decoded. The raw line
+// must carry no '@': the refused identity is logged as its mail.Digest only.
+func opLogLine(t *testing.T, logs, msg string) map[string]any {
+	t.Helper()
+	for _, raw := range strings.Split(strings.TrimSpace(logs), "\n") {
+		line := map[string]any{}
+		if json.Unmarshal([]byte(raw), &line) != nil || line["message"] != msg {
+			continue
+		}
+		if strings.Contains(raw, "@") {
+			t.Fatalf("%s logs an address: %s", msg, raw)
+		}
+		return line
+	}
+	t.Fatalf("no %s line in:\n%s", msg, logs)
+	return nil
+}
+
+// F6 (refactor round 17, row 06): a verified identity that is not on the
+// allow-list is logged as email_digest = mail.Digest(email), never the
+// address. RED CONTROL: on the base the line wrote Str("email", email), and
+// opLogLine fails on the '@'.
+func TestOperatorNotAllowlistedLogsDigest(t *testing.T) {
+	const intruder = "intruder@example-dev.iam.gserviceaccount.com"
+	l := &logBuf{}
+	e := rbacEnv(t, func(o *hub.Options) {
+		o.Log = zerolog.New(l)
+		o.OperatorEmails = []string{operatorSA}
+		o.OperatorVerify = func(context.Context, string, string) (string, error) { return intruder, nil }
+	})
+	tid, _ := e.tenant()
+	if code, _ := opCall(t, e, tid, http.MethodPost, "/v1/operator/invites", "other-sa",
+		map[string]any{"tenant": tid, "email": "x@example.com"}); code != http.StatusForbidden {
+		t.Fatalf("non-operator identity: %d", code)
+	}
+	line := opLogLine(t, l.String(), "operator.not_allowlisted")
+	if line["email_digest"] != mail.Digest(intruder) {
+		t.Fatalf("email_digest = %v, want %s", line["email_digest"], mail.Digest(intruder))
 	}
 }

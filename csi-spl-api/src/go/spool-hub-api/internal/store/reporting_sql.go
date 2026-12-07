@@ -103,8 +103,9 @@ func (e *ReportingSQLRefusal) Error() string {
 	return "function " + e.Name + " is not open to the SQL tab"
 }
 
-// ReportingSQLQueryError is Postgres's own refusal of the admin's text
-// (syntax, unknown column, a bad cast): its message is safe to show.
+// ReportingSQLQueryError is Postgres's own refusal of the admin's text: a
+// 42xxx message (syntax, unknown column) is the author's own and is shown; a
+// 22xxx or 0Axxx one (a bad cast, a division) is replaced by its SQLSTATE.
 type ReportingSQLQueryError struct{ Code, SQLState, Message string }
 
 // Error is Postgres's message.
@@ -196,8 +197,11 @@ func reportingSQLErr(err error) error {
 		return &ReportingSQLQueryError{Code: "syntax_error", SQLState: pe.Code, Message: pe.Message}
 	case pe.Code == "42P02": // undefined_parameter: $1 in the text
 		return &ReportingSQLQueryError{Code: "syntax_error", SQLState: pe.Code, Message: "parameters ($1) are not supported"}
-	case strings.HasPrefix(pe.Code, "42") || strings.HasPrefix(pe.Code, "22") || strings.HasPrefix(pe.Code, "0A"):
+	case strings.HasPrefix(pe.Code, "42"):
 		return &ReportingSQLQueryError{Code: "query_error", SQLState: pe.Code, Message: pe.Message}
+	case strings.HasPrefix(pe.Code, "22") || strings.HasPrefix(pe.Code, "0A"):
+		// A data exception's message can echo a stored value (SPL-7408).
+		return &ReportingSQLQueryError{Code: "query_error", SQLState: pe.Code, Message: "the query failed on a value (SQLSTATE " + pe.Code + ")"}
 	}
 	return err
 }

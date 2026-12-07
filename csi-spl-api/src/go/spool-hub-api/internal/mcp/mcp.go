@@ -30,6 +30,7 @@ import (
 	"github.com/csitea/csi-spl/spool-hub-api/internal/action"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/config"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/quiesce"
+	"github.com/csitea/csi-spl/spool-hub-api/internal/wire"
 )
 
 // PutFileIn is the input of spool_put_file.
@@ -416,7 +417,8 @@ func text(s string) *sdk.CallToolResult {
 	return &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: s}}}
 }
 
-// toolErr renders err as the CLI's stderr line plus the exit code it maps to.
+// toolErr renders err as the CLI's stderr line plus the exit code it maps to;
+// a Postgres error shows only its SQLSTATE (wire.PublicError).
 func toolErr(err error) error {
-	return fmt.Errorf("spool: %w (exit %d)", err, action.ExitCode(err))
+	return fmt.Errorf("spool: %w (exit %d)", wire.PublicError(err), action.ExitCode(err))
 }

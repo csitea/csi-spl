@@ -286,6 +286,7 @@
 # @param SPAWN_PLACE_TMUX_SOCKET (optional) - the box user's tmux socket, default /tmp/tmux-<uid>/default
 # @param SPAWN_PLACE_WINDOWS_CMD SPAWN_PLACE_PICK_CMD SPAWN_PLACE_LAUNCH_CMD (optional, tests) - print the window count / the box pick / run the launch
 # @param SPAWN_SHARE_SUPPLY_MIN (optional) - minutes between two supply blockers of one class, default 60
+# @param SPAWN_SHARE_HELD_REPEAT_MIN (optional) - minutes between two supply blockers of one class naming the same held rows (After:), default 360
 # @param SPAWN_SUPPLY_LEAD_MIN (optional) - minutes before the night the supply lead asks for its refactor rows, default 120; 0 = no lead
 # @param SPAWN_SHARE_DISPATCH (optional) - the dispatch lease holder <ID>@<box>; default the lease file <spool root>/dispatch/lease
 # @param SPAWN_SHARE_LANES_CMD (optional, tests) - as do_spl_spawn_share
@@ -479,9 +480,12 @@ spl_spawn_place_line() {  # MARKED ROWS
 # lead's (spl_spawn_place_supply_lead). Inside the refactor workday hold
 # (spec 166 row B9) the hourly refactor blocker stays silent: the placer would
 # hold the rows it asks for; the lead still announces the evening. Leaves the
-# share it read in SPAWN_PLACE_SHARE.
+# share it read in SPAWN_PLACE_SHARE. Held rows of the class are named in the
+# line ("no unheld <c> row is queued; held: <ask8> after <target>, ..."), and
+# while the held set equals the one the last blocker named (<asks dir>/.share.<c>.held)
+# it repeats only every SPAWN_SHARE_HELD_REPEAT_MIN (SPL-7372).
 spl_spawn_place_supply() {  # HOLDER ROWS
-  local d c due=() gap=$(( ${SPAWN_SHARE_SUPPLY_MIN:-60} * 60 )) now share to line night rows
+  local d c due=() gap=$(( ${SPAWN_SHARE_SUPPLY_MIN:-60} * 60 )) now share to line night rows held ids
   d="$(spool_asks_dir)"; now="$(date +%s)"
   for c in refactor bug; do
     (( now - $(stat -c %Y "$d/.share.$c.last" 2>/dev/null || echo 0) >= gap )) && due+=("$c")
@@ -497,19 +501,46 @@ spl_spawn_place_supply() {  # HOLDER ROWS
     fi
     # spec 166 rows B9 and B10: no hourly ask for rows the work window would hold
     [[ "$c" == refactor ]] && spl_ww_held refactor && continue
-    line="$(jq -r --arg c "$c" --slurpfile rows <(printf '%s' "$rows") '
+    held="$(spl_spawn_place_supply_held "$2" "$rows" "$c")"; ids="$(cut -f1 <<<"$held" | paste -sd' ')"
+    line="$(jq -r --arg c "$c" --arg h "$(awk -F'\t' 'NF { printf "%s%s after %s", (n++ ? ", " : ""), substr($1, 1, 8), $2 }' <<<"$held")" --slurpfile rows <(printf '%s' "$rows") '
       def cls: (.class // "") | if . == "" or . == "ci" then "bug" else . end;
       .by[$c] as $b | (.h24.by[$c].lo // $b.lo) as $lo
       | select($b.pct < $lo and ([$rows[0][] | select(.state == "queued" and cls == $c)] | length) == 0)
-      | "\($c) share \($b.pct)% < \($lo)% (\($b.n) of \(.known) live lanes with a class) and no \($c) row is queued"' <<<"$share")"
+      | "\($c) share \($b.pct)% < \($lo)% (\($b.n) of \(.known) live lanes with a class) and "
+        + if $h == "" then "no \($c) row is queued" else "no unheld \($c) row is queued; held: \($h)" end' <<<"$share")"
     [[ -n "$line" ]] || continue
+    spl_spawn_place_supply_quiet "$d" "$c" "$ids" "$now" && { do_log "INFO supply: $line; told within SPAWN_SHARE_HELD_REPEAT_MIN, same held set: not repeated"; continue; }
     to="$(spl_spawn_place_dispatch)"
     [[ -n "$to" ]] || { do_log "WARN $line, and nobody holds the dispatch lease: not told"; continue; }
     if spl_spawn_q_send "$1" "$to" note spawn-share "**SPAWN SHARE: $line.** Request the next $c rows (a $c round / its rows) and queue them with \`SPAWN_CLASS=$c ./run -a do_spl_spawn_enqueue\`. The bands: fleet-rules-index.md (owner msg 8cb6cc7d); the report: \`./run -a do_spl_spawn_share\`."; then
       touch "$d/.share.$c.last"
+      if [[ -n "$ids" ]]; then printf '%s\n' "$ids" >"$d/.share.$c.held"; else rm -f "$d/.share.$c.held"; fi
       do_log "OK supply: $line; $to told"
     fi
   done
+}
+
+# The queued rows of CLASS in ROWS that their After: line holds (not in
+# UNHELD, spl_spawn_after_unheld), one "<ask_id>\t<After: target>" per line,
+# by ask id.
+spl_spawn_place_supply_held() {  # ROWS UNHELD CLASS
+  local id place
+  while IFS=$'\t' read -r id place; do
+    printf '%s\t%s\n' "$id" "$(spl_spawn_after_of "$(spl_spawn_place_brief "${place#*:}")" | cut -f1)"
+  done < <(jq -r --arg c "$3" --slurpfile u <(printf '%s' "$2") '
+      def cls: (.class // "") | if . == "" or . == "ci" then "bug" else . end;
+      [$u[0][].ask_id] as $k
+      | .[] | select(.state == "queued" and (.placement // "") != "" and cls == $c and (.ask_id as $i | $k | index($i) | not))
+      | "\(.ask_id)\t\(.placement)"' <<<"$1" | sort)
+}
+
+# 0 = stay silent: the last supply blocker of CLASS named this same nonempty
+# held set IDS (<asks dir>/.share.<c>.held) less than SPAWN_SHARE_HELD_REPEAT_MIN
+# (default 360) minutes before NOW. A new or released held row, or none, is told
+# at the SPAWN_SHARE_SUPPLY_MIN cadence.
+spl_spawn_place_supply_quiet() {  # ASKS_DIR CLASS IDS NOW
+  [[ -n "$3" && "$(cat "$1/.share.$2.held" 2>/dev/null)" == "$3" ]] || return 1
+  (( $4 - $(stat -c %Y "$1/.share.$2.last" 2>/dev/null || echo 0) < ${SPAWN_SHARE_HELD_REPEAT_MIN:-360} * 60 ))
 }
 
 # 0b. The supply lead (spec 166 row B3, section 4.3): prints the night's

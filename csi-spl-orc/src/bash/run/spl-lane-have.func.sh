@@ -10,7 +10,8 @@
 # @description `LANE <id> yes|no|unknown <state> <why>`.
 # @description yes (exit 0): an open row of <id> on this box whose stored state
 # @description is live, or a seat with a standing role (state `exempt`: role
-# @description seat 001..003, an id lease.conf names, a desk seat, a brief that
+# @description seat 001..003, an id lease.conf names, a desk seat that answers a
+# @description whole workspace (not a lane's own one desk mailbox), a brief that
 # @description opens `# Seat brief`). no (exit 3): its open row is paused, or
 # @description its only rows are done (closed or retired). unknown (exit 1):
 # @description no fleet, the hub did not answer, its open row is another
@@ -68,15 +69,18 @@ spl_lane_have_eval() {
 
 # spl_lane_have_exempt ROOT ID -> why ID is a seat with a standing role
 # (rc 0); nothing and rc 1 for a lane: a role seat (001..003), an id the
-# lease.conf names (LEASE_MASTER / FAILOVER / ORCH), a desk seat (a mailbox
-# on a workspace desk, spl_archived_seat_desks), or a standing seat (its
-# brief opens `# Seat brief`).
+# lease.conf names (LEASE_MASTER / FAILOVER / ORCH), a desk seat (it answers
+# a whole workspace: mailboxes on the desks of 2+ workspaces or on another
+# box's desk, spl_archived_seat_workspace_wide), or a standing seat (its
+# brief opens `# Seat brief`). One mailbox on its workspace's desk of this
+# box is every plain lane's, never a seat (SPL-7371: it exempted 14 of 21
+# live lanes on one box).
 spl_lane_have_exempt() {
   local root="$1" id="$2"
   declare -F spl_is_role_seat >/dev/null || source "$PROJ_PATH/src/bash/features/spawn-agents/lib/spool-env.inc.sh"
   if spl_is_role_seat "$id"; then echo "a role seat (001..003)"; return 0; fi
   if grep -qE "^LEASE_(MASTER|FAILOVER|ORCH)=${id}\$" "$root/dispatch/lease.conf" 2>/dev/null; then echo "an id lease.conf names"; return 0; fi
-  if [[ -n "$(spl_archived_seat_desks "$id" 2>/dev/null | sed -n 1p)" ]]; then echo "a desk seat"; return 0; fi
+  if spl_archived_seat_workspace_wide "$(spl_archived_seat_desks "$id" 2>/dev/null)"; then echo "a desk seat (it answers a whole workspace)"; return 0; fi
   if grep -qiE '^#+[[:space:]]*seat brief' <<<"$(head -n 1 "$root/$id/lifetime/brief.md" 2>/dev/null)"; then
     echo "a standing seat (# Seat brief)"; return 0
   fi

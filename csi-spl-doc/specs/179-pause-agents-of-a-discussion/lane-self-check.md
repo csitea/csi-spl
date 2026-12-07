@@ -125,8 +125,15 @@ These read `yes exempt` and are never noted or frozen, whatever their rows say:
 1. a role seat, `001..003` of any vendor letter (`spl_is_role_seat`);
 2. an id that `lease.conf` names as `LEASE_MASTER`, `LEASE_FAILOVER` or
    `LEASE_ORCH`;
-3. a desk seat: the id has a mailbox on a workspace desk
-   (`spl_archived_seat_desks`, the archive and pause paths' read);
+3. a desk seat: the id answers a whole workspace, i.e. it has mailboxes on
+   the desks of 2 or more workspaces, or on another box's desk
+   (`spl_archived_seat_desks` read through `spl_archived_seat_workspace_wide`,
+   the same test the archive, pause and park paths use). One mailbox on its
+   own workspace's desk of this box is NOT a desk seat: every plain lane gets
+   one when it posts in a topic (SPL-7371, measured 2026-12-07 on one box,
+   tree b2b1514339: 14 of 21 live non-role windows read `exempt a desk
+   seat`, build and review lanes among them, so the freeze never reached
+   them);
 4. a standing seat: its `lifetime/brief.md` opens with `# Seat brief`.
 
 ## 11.6 How a frozen agent is resumed or closed
@@ -147,6 +154,8 @@ These read `yes exempt` and are never noted or frozen, whatever their rows say:
 tmux, the desks, the busy read, the pid lookup, the sender, the signal and the
 clock are stubs; the processes are a fake `/proc`. It covers yes, no (done),
 no (paused), unknown (no row, another box's row, hub down), the exempt seats,
+a lane with one desk mailbox (not exempt: `no` with a done row, `unknown`
+with no row; SPL-7371),
 the dry run, one WRAP-UP only, no freeze at 120 s or 299 s, the freeze off by
 default (WOULD once), `SIGTSTP` then `SIGSTOP`, a push in flight, a reused
 pid, `SIGCONT` when the lane is back, the switches' range checks, and the
@@ -154,4 +163,4 @@ cron script passing the freeze on (1 with no env, 0 with the kill switch).
 Each guard has a red control: the test cuts the guard out of a copy of the
 action file (or of the cron script) and the case that holds it must fail.
 
-<!-- version: 0.2.0 · updated: 2026-12-05 · last-edit: 2026-12-05T21:00:00Z -->
+<!-- version: 0.3.0 · updated: 2026-12-07 · last-edit: 2026-12-07T01:25:00Z -->

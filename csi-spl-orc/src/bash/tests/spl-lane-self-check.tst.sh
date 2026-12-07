@@ -16,7 +16,11 @@
 #   c-905 done row, push RUNNING -> WRAP-UP; the freeze waits
 #   c-906 done row, ignores SIGTSTP -> SIGSTOP
 #   c-907 live row on box-b -> unknown: untouched
-#   c-001 role seat, c-950 desk seat, c-951 `# Seat brief`, each with a done row -> exempt
+#   c-001 role seat, c-950 desk seat (desks of 2 workspaces), c-951 `# Seat brief`,
+#     each with a done row -> exempt
+#   c-952 done row, ONE mailbox on its workspace's desk of box-a (every plain
+#     lane has it) -> no: not a desk seat (SPL-7371)
+#   c-953 no row, the same one mailbox -> unknown, not exempt (SPL-7371)
 # RED CONTROLS: each guard is cut out of a copy of the action file (sed) and
 # the case that holds it must then fail (section 9); the cut that a case does
 # not notice fails this test.
@@ -42,7 +46,7 @@ fresh() {
   rm -rf "$SP" "$T/proc" "$T/ignore-tstp" "$T/hubfail"
   mkdir -p "$SP/dispatch" "$T/proc"
   printf 'LEASE_ORCH=c-001\nLEASE_MASTER=c-002\nLEASE_FLEET=main\n' >"$SP/dispatch/lease.conf"
-  for id in c-901 c-902 c-903 c-904 c-905 c-906 c-907 c-001 c-950; do
+  for id in c-901 c-902 c-903 c-904 c-905 c-906 c-907 c-001 c-950 c-952 c-953; do
     mkdir -p "$SP/$id/lifetime"; printf '# Lane brief: x\n\nTopic: none\n' >"$SP/$id/lifetime/brief.md"
   done
   mkdir -p "$SP/c-951/lifetime"; printf '# Seat brief: c-951, workspace t1\n' >"$SP/c-951/lifetime/brief.md"
@@ -50,6 +54,7 @@ fresh() {
     row c-901 box-a "done" "done"; row c-902 box-a live live; row c-903 box-a live paused
     row c-905 box-a "done" "done"; row c-906 box-a "done" "done"; row c-907 box-b live live
     row c-001 box-a "done" "done"; row c-950 box-a "done" "done"; row c-951 box-a "done" "done"
+    row c-952 box-a "done" "done"
     row c-999 box-b live live
   } | jq -s -c '{fleet: "main", lanes: .}' >"$T/hub.json"
   printf '%s\n' c-901 c-902 c-903 c-904 c-905 c-906 c-907 c-001 c-950 c-951 >"$T/windows"
@@ -71,7 +76,7 @@ sed 's/^/0 /' "$T/windows"
 EOF_PANES
 cat >"$T/bin/desks" <<'EOF_DESKS'
 #!/usr/bin/env bash
-case "$1" in c-950) echo t1/box-a ;; esac
+case "$1" in c-950) printf 't1/box-a\nt2/box-a\n' ;; c-952|c-953) echo t1/box-a ;; esac
 EOF_DESKS
 cat >"$T/bin/busy" <<'EOF_BUSY'
 #!/usr/bin/env bash
@@ -118,6 +123,9 @@ g_unknown_never_no() {  # no row, another box, a hub that did not answer: never 
   fresh; touch "$T/hubfail"; at 0 >/dev/null; [[ -z "$(sends)" ]]
 }
 g_paused_untouched() { fresh; at 0 >/dev/null; [[ " $(sends) " != *" c-903 "* && ! -e "$SP/c-903/lifetime/lane-self-check" ]]; }
+g_desk_lane_noted() {  # c-952, a lane with one desk mailbox and a done row: its WRAP-UP; c-950 none (SPL-7371)
+  fresh; echo c-952 >>"$T/windows"; proc 5052 152; at 0 >/dev/null; local s; s=" $(sends) "; [[ "$s" == *" c-952 "* && "$s" != *" c-950 "* ]]
+}
 g_exempt() { fresh; at 0 >/dev/null; local s; s=" $(sends) "; [[ "$s" != *" c-001 "* && "$s" != *" c-950 "* && "$s" != *" c-951 "* ]]; }
 g_no_freeze_before() {  # 120 s and 299 s after the first no, freeze on: no signal
   fresh; at 0 >/dev/null; at 120 LANE_SELF_CHECK_FREEZE=1 >/dev/null; at 299 LANE_SELF_CHECK_FREEZE=1 >/dev/null; [[ -z "$(kills)" ]]
@@ -140,6 +148,8 @@ chk_have c-907 1 "LANE c-907 unknown - its open row is on box box-b, not box-a"
 chk_have c-001 0 "LANE c-001 yes exempt a role seat"
 chk_have c-002 0 "LANE c-002 yes exempt a role seat"
 chk_have c-950 0 "LANE c-950 yes exempt a desk seat"
+chk_have c-952 3 "LANE c-952 no done its lane row was closed"
+chk_have c-953 1 "LANE c-953 unknown - the hub holds no row for it"
 chk_have c-951 0 "LANE c-951 yes exempt a standing seat"
 touch "$T/hubfail"; chk_have c-902 1 "LANE c-902 unknown - the hub did not answer"; rm -f "$T/hubfail"
 out="$(have nobody)"; rc=$?
@@ -164,6 +174,7 @@ grep -q '^send --from c-001 --to c-901 --kind note --task lane-check-c-901$' "$L
 g_unknown_never_no && pass "3 unknown (no row, another box's row, hub down): never a WRAP-UP" || fail "3 unknown: $(cat "$LOG")"
 g_paused_untouched && pass "3 paused: the pause path owns it, untouched" || fail "3 paused: $(cat "$LOG")"
 g_exempt && pass "3 exempt seats (role, desk, # Seat brief): untouched" || fail "3 exempt: $(cat "$LOG")"
+g_desk_lane_noted && pass "3 a lane's own desk mailbox is no desk seat: c-952 gets its WRAP-UP" || fail "3 desk lane: $(cat "$LOG")"
 
 # 4. no freeze before 5 min; the freeze off (default) is a WOULD line, once
 g_no_freeze_before && pass "4 no signal at 120 s or 299 s" || fail "4 early: $(kills)"
@@ -211,6 +222,7 @@ red() {  # NAME GUARD FILE SED
 red no-row-is-unknown g_unknown_never_no spl-lane-have.func.sh 's/(holds no row for it.*); return 1$/\1; return 3/'
 red paused-skipped g_paused_untouched spl-lane-self-check.func.sh 's/if \[\[ "\$st" == paused \]\]/if false/'
 red exempt-seats g_exempt spl-lane-have.func.sh 's/if why="\$\(spl_lane_have_exempt "\$root" "\$id"\)"/if false/'
+red desk-seat-is-wide g_desk_lane_noted spl-lane-have.func.sh 's/if spl_archived_seat_workspace_wide "\$\(spl_archived_seat_desks "\$id" 2>\/dev\/null\)"/if [[ -n "$(spl_archived_seat_desks "$id" 2>\/dev\/null | sed -n 1p)" ]]/'
 red wait-5-min g_no_freeze_before spl-lane-self-check.func.sh 's/if \(\( now - first < /if (( 0 \&\& now - first < /'
 red freeze-off g_freeze_off spl-lane-self-check.func.sh 's/ \|\| \[\[ "\$\{LANE_SELF_CHECK_FREEZE:-0\}" != 1 \]\]//'
 red pid-start-time g_pid_reused spl-lane-self-check.func.sh 's/\[\[ "\$\(spl_paused_proc_field "\$pid" 20\)" != "\$st" \]\]/false/'

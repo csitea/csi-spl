@@ -25,7 +25,8 @@ import (
 // scope, action and interval checks; S12b adds the cron floor walk), and
 // afterTaskWrite, the hooks run after a create, an update or a delete (S4
 // registers its "has event tasks" refresh). The routes (S7, S6) call both;
-// each row registers from its own file.
+// each row registers from its own file. The tick also ends the agent runs
+// that waited past tasks.agent_run_timeout_min (row S5).
 
 // scheduledTaskEvery is the runner's tick (the gcalSyncEvery shape).
 const scheduledTaskEvery = 60 * time.Second
@@ -70,6 +71,7 @@ func (s *Server) ScheduledTaskTickOnce(ctx context.Context) int {
 		return 0
 	}
 	now := s.o.Now().UTC()
+	s.taskAgentTimeouts(ctx, now) // row S5: agent runs with no answer in time end no_answer
 	due, err := ts.ClaimDueTasks(ctx, now, func(t store.ScheduledTask) time.Time { return taskNextDue(t, now) }, scheduledTaskBatch)
 	if err != nil {
 		s.o.Log.Warn().Err(err).Msg("scheduled task: claim")

@@ -123,6 +123,30 @@ estate, establishing actionable hardening requirements to elevate `csi-spl` to a
   tenant.
 - **Remediation Requirement:** FR-SEC-033 … FR-SEC-045 below; each fix carries a test that is red on the old code.
 
+### 1.10 The Operator Scope Is a Setting the Runtime Login Can Set (refactor round 17, F1, SPL-7405)
+- **Condition:** Every tenant policy has a second branch, `OR current_setting('app.rls_scope', true) = 'operator'`
+  (FR-SEC-013), and the store opens it with `set_config('app.rls_scope', 'operator', true)`
+  (`internal/store/rls.go` `pgScopeOperator`). `set_config` is an ordinary function: any session may call it, inside
+  any statement, so the runtime login `spool_hub_rt` holds the cross-tenant scope as fully as the code paths that are
+  meant to. The schema says so itself (rdb `0215_hours_v2_record.sql:32-33`: "No custom setting is a guard: any
+  session can set_config one"). FR-SEC-014(d) names the callers, but its gate only lists who calls `asOperator` in
+  Go; nothing in Postgres stops another statement from opening the scope.
+- **Threat:** RLS stops a forgotten `WHERE`, but not a statement an attacker can shape. Any path that lets a caller
+  influence the SQL the runtime login runs reads and writes every workspace's rows (messages, members, the
+  personal-realm rows), and the policies cannot tell it from the retention sweep. Two narrower scopes of the same
+  class exist: `'netvisor_ingest'` and `'tax_ingest'`.
+- **Measured** on `12e9543c9` (n=1 per command, static reads of the tree, nothing run against a database):
+  - `cat csi-spl-rdb/src/sql/postgres/spool-hub/*.sql | grep -c "app.rls_scope', true) = 'operator'"` -> **339**
+    branches in 120 files (337 on `6b15d2a81`, the round 17 plan's sha). Plus 2 `'netvisor_ingest'` and 1
+    `'tax_ingest'`.
+  - `grep -cE '^\s+"[A-Za-z]+":' internal/store/operator_scope_test.go` -> **162** named operator callers; the same
+    list without a reason that says "no route", "goroutine", "CLI" or "ticker" -> **101**, so most are reachable from
+    a request path.
+  - `asOperatorInTx` (an operator read inside an open tenant transaction, spec 108 3.1) -> **2** callers
+    (`join_tokens_postgres.go`, `file_streams_postgres.go`).
+- **Remediation Requirement:** (FR-SEC-046) Cross-tenant power is a role the runtime login does not hold, and the
+  policies test that role, never a setting.
+
 ---
 
 ## 2. Functional Requirements (FR-SEC)
@@ -354,6 +378,54 @@ estate, establishing actionable hardening requirements to elevate `csi-spl` to a
   /api/v1/auth/logout` takes no Origin check (cross-site sign-out); (d) no per-member rate limit on message edit /
   delete / reactions / channel create; (e) password change and reset do not revoke other sessions (known OQ-N2).
 
+- **FR-SEC-046 (The operator scope needs a role, not a setting) — refactor round 17 row r17-01, 2026-12-07,
+  SPL-7405, threat 1.10:**
+  (a) **The rule.** A statement run by the runtime login (`spool_hub_rt`) MUST NOT see or write another workspace's
+  rows, whatever settings it sets. Cross-tenant power belongs to a role that the runtime login neither is nor can
+  become, and every policy branch that grants it tests the role (`current_user = <role>`, or `pg_has_role` on it),
+  never `current_setting('app.rls_scope', …)`. The runtime login therefore holds no membership in that role, with
+  or without INHERIT. The narrower `'netvisor_ingest'` and `'tax_ingest'` scopes follow the same rule.
+  (b) **The shape: a second login and its own pool.** A new LOGIN role, `spool_hub_op` (NOSUPERUSER, NOBYPASSRLS,
+  NOCREATEROLE, NOCREATEDB, no membership in the owner or the runtime role), is created by the schema owner in
+  `csi-spl-rdb/src/sql/postgres/spool-hub-roles/`, the way `runtime-role.sql` creates the runtime (the creator holds
+  ADMIN on it, never the reverse), with the same DML grants. The hub opens a second `pgxpool` from a second DSN:
+  `asOperator`, `asOperatorSnapshot` and `asOperatorQuery` take their connection from it, while `inTenant` and every
+  tenant path keep the runtime pool. The two pools are sized separately (cnf, spec 027 T010).
+  (c) **Why not `SET ROLE` alone.** A NOLOGIN role granted to the runtime login `WITH INHERIT FALSE, SET TRUE` (the
+  rdb 0168 / 0215 pruner shape) keeps the role's privileges out of the runtime login's own statements, but the login
+  can still switch to it, so a shaped statement could too. That is the gap of today, moved from a setting to a
+  membership. `SET ROLE` is therefore allowed only inside a `SECURITY DEFINER` function owned by that role that runs
+  ONE fixed query (the 0215 `hours_changes_prune` shape), never as a scope the caller opens.
+  (d) **The two in-transaction callers.** `asOperatorInTx` reads cross-tenant inside an open tenant transaction, on
+  the same connection, so a second pool cannot serve it. Each of its 2 callers becomes either a (c) function,
+  owned by a NOLOGIN role and EXECUTE-granted to the runtime login, or a read moved out of the transaction onto the
+  operator pool, whichever keeps its spec 108 3.1 guarantee.
+  (e) **The migration.** One forward-only migration (number from `do_rdb_migration_next`) recreates every policy that
+  carries an `app.rls_scope` branch with the role test of (a). It reads the policies from `pg_policies` at migration
+  time, never from a hand list, and reports how many it rewrote; the textual count on the build row's own start sha
+  is the floor (339 operator, 2 `netvisor_ingest`, 1 `tax_ingest` on `12e9543c9`). After it, no `pg_policies.qual`
+  or `with_check` mentions `app.rls_scope`. `spool migrate` runs as the schema owner, which `FORCE` keeps under the
+  policies, so the role test admits the owner too.
+  (f) **The callers.** All 162 names in `operatorCallers` move to the operator pool or to a (c) function, and
+  `TestOperatorScopeCallers` lists each by the path it now takes; a new caller fails the gate until it is listed. The
+  store no longer sends `pgScopeOperator`: a grep for `set_config('app.rls_scope'` in non-test Go is 0.
+  (g) **The red probe** (the build row carries it, on `hub-pg` Postgres under `PRE_PUSH_TIER=full`, with two seeded
+  tenants as in FR-SEC-015, never against a live database). Connected as the runtime login,
+  `SELECT set_config('app.rls_scope','operator',true)` then `SELECT count(DISTINCT tenant_id) FROM messages` is
+  > 1 on the base (red) and 0 after the change (green). `SET ROLE spool_hub_op` and
+  `SELECT set_config('role', 'spool_hub_op', true)` as the runtime login are refused. Connected as the operator
+  login, the same count is the seeded tenant count (the sweep still works). Both outputs go in the build row's
+  commit body.
+  (h) **Owner go.** The operator login's DSN is a new Secret Manager secret beside the runtime and owner DSN secrets
+  of step `040-cloud-sql-postgres` (`dsn_secret_id`, `owner_dsn_secret_id`), and the hub's Cloud Run service reads
+  it. Creating the role on dev and prd, the secret and its version, and the Cloud Run env change are GCP mutations:
+  the build row stops at a reviewed `make do-tf-plan` for dev and prd and needs the owner's go for each apply. It
+  lands after r17-10, the round 17 row that owns step 040's files in Wave 1. Rollout order: role and secret first,
+  the hub image with both pools second, the policy migration last, so no deploy runs a hub that cannot reach its
+  rows.
+  *Status:* **Planned** — design only (r17-01: docs, no code, no probe run). The build row is not filed yet; the
+  round 17 close record names its key.
+
 ## 3. Non-Functional Requirements (NFR-SEC)
 
 - **NFR-SEC-001 (Audit Trail Integrity):** Administrative actions (tenant creation, box pinning, key revocation,
@@ -364,4 +436,4 @@ estate, establishing actionable hardening requirements to elevate `csi-spl` to a
   distroless base images with read-only root filesystems where possible.
 - **NFR-SEC-004 (Fix-Time SLAs & Post-Disclosure Monitoring):** Vulnerability remediation fix-time SLAs by severity (critical 72 h, high 14 d) and post-disclosure monitoring are governed by [SECURITY.md](../../../SECURITY.md).
 
-<!-- version: 1.4.1 · updated: 2026-09-25 · last-edit: 2026-09-25T21:27:59Z -->
+<!-- version: 1.5.0 · updated: 2026-12-07 · last-edit: 2026-12-07T00:11:03Z -->

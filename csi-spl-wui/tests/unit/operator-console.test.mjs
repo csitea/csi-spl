@@ -6,14 +6,7 @@
 import { readFileSync } from 'node:fs'
 import {
   OPERATOR_MOCK_KEY,
-  OPERATOR_MOCK_READINESS_KEY,
-  OPERATOR_MOCK_STORE_KEY,
   filterOperatorWorkspaces,
-  mockOperatorArchive,
-  mockOperatorCreate,
-  mockOperatorList,
-  mockOperatorPatch,
-  mockOperatorReadiness,
   READINESS_DETAIL_KEYS,
   READINESS_SEATS_COUNT_KEY,
   normalizeOperatorReadiness,
@@ -28,6 +21,15 @@ import {
   operatorWorkspaceStatus,
   replaceOperatorWorkspace,
 } from '../../src/utils/operator-console.mjs'
+import {
+  OPERATOR_MOCK_READINESS_KEY,
+  OPERATOR_MOCK_STORE_KEY,
+  mockOperatorArchive,
+  mockOperatorCreate,
+  mockOperatorList,
+  mockOperatorPatch,
+  mockOperatorReadiness,
+} from '../../src/utils/operator-console-mock.mjs'
 import { runsInUnitSuite } from './lib/in-suite.mjs'
 
 let failed = 0
@@ -130,6 +132,13 @@ ok('the pane shows a readiness line', /data-test="operator-readiness"/.test(pane
 const opcSrc = readFileSync(new URL('../../src/utils/operator-console.mjs', import.meta.url), 'utf8')
 ok('readiness normalizer is exported', /export function normalizeOperatorReadiness/.test(opcSrc))
 ok('readiness stuck is exported', /export function readinessStuck/.test(opcSrc))
+
+/* perf round 25 row 02: the mock hub stays off the first screen. operator-console.mjs
+   is in the first-screen closure (operator-pane.ts, agent-caps.mjs); the mock lives in
+   operator-console-mock.mjs, which only spool-client-lazy.mjs and the tests import. */
+const mockInCore = (opcSrc.match(/^export (?:async )?(?:function|const) (?:mock\w*|operatorMockSeed|OPERATOR_MOCK_STORE_KEY|OPERATOR_MOCK_READINESS_KEY)\b/gm) || []).length
+  + (opcSrc.match(/from '\.\/operator-console-mock\.mjs'/g) || []).length
+ok('the mock hub is not in operator-console.mjs (count 0)', mockInCore === 0, `count ${mockInCore}`)
 
 const ordered = normalizeOperatorReadiness({
   workspace: 't1',

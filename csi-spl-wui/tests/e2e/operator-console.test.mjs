@@ -18,7 +18,8 @@ import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
 import { startServer } from './lib/server.mjs'
 import { CHROME_LAUNCH_ARGS } from './lib/viewport.mjs'
-import { OPERATOR_MOCK_KEY, OPERATOR_MOCK_STORE_KEY } from '../../src/utils/operator-console.mjs'
+import { OPERATOR_MOCK_KEY } from '../../src/utils/operator-console.mjs'
+import { OPERATOR_MOCK_STORE_KEY } from '../../src/utils/operator-console-mock.mjs'
 import { THEME_KEY } from '../../src/utils/theme.mjs'
 
 const NAV_TIMEOUT = Number(process.env.NAV_TIMEOUT ?? 60000)

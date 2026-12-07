@@ -21,7 +21,7 @@ import { mockArchivePolicy, mockMeGet, mockRefused } from './act-as-mock.mjs'
 import { mockLookupIds } from './id-lookup.mjs'
 import { mockFleetRead, mockFleetWrite } from './fleet-load.mjs'
 import { mockPreviews } from './link-preview-lookup.mjs'
-import { mockOperatorArchive, mockOperatorCreate, mockOperatorList, mockOperatorPatch, mockOperatorReadiness } from './operator-console.mjs'
+import { mockOperatorArchive, mockOperatorCreate, mockOperatorList, mockOperatorPatch, mockOperatorReadiness } from './operator-console-mock.mjs'
 
 const HUMAN_ID_RE = /^HUM-[0-9]+$/
 

@@ -39,6 +39,10 @@ import (
 //     id only (D14); a run that matched nothing posts nothing;
 //  7. the run row closed; 5 failed runs in a row pause the task `failing`.
 //
+// An agent task (row S5, scheduled_task_agent.go) leaves step 5 to one
+// prompt to one agent; its run stays running until the agent's answer or
+// the timeout closes it, which posts the result and keeps the streak.
+//
 // The chain check of 4.2.2 (row S4, scheduled_task_events.go) is the
 // first refusal: a run whose chain holds its own task or is already
 // MaxChainDepth long is written `skipped` `chain_self` / `chain_depth`.
@@ -129,7 +133,9 @@ func (s *Server) runTask(ctx context.Context, t store.ScheduledTask, tenant, cau
 	default:
 		s.runTaskBody(ctx, t, tenant, obj, &r)
 	}
-	s.finishTaskRun(ctx, t, &r)
+	if r.Outcome != "running" { // an agent run waits for its answer or its timeout (row S5)
+		s.finishTaskRun(ctx, t, &r)
+	}
 	return r
 }
 
@@ -150,6 +156,10 @@ func (s *Server) runTaskBody(ctx context.Context, t store.ScheduledTask, tenant 
 	r.Matched = len(objs)
 	if len(objs) == 0 {
 		r.Outcome = "ok"
+		return
+	}
+	if t.ActionKind == "agent" {
+		s.taskAgentRun(ctx, rc, objs, more, r) // row S5: one prompt to one agent (scheduled_task_agent.go)
 		return
 	}
 	actx := context.WithValue(ctx, taskChainKey{}, append(slices.Clone(r.Chain), t.TaskID))

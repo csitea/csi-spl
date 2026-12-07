@@ -24,6 +24,9 @@ import (
 //     and topic_new when the post is the opening card of its task id;
 //   - createIssueOn: issue_new; updateIssue: issue_changed.
 //
+// The same hook hands an agent's post in an agent task's topic to row S5's
+// taskAgentReplyPost, which closes that run with the answer.
+//
 // Never a trigger: a HUB-0 note, a loop prompt (spec 182 5.2), a post in
 // #scheduled-runs (6.1) and a post in no channel (4.1: a DM is no scope).
 //
@@ -217,6 +220,7 @@ func (s *Server) taskEventFire(ctx context.Context, tasks []store.ScheduledTask,
 // opened its topic (a channel-level post that is the opening card of its
 // task id).
 func (s *Server) taskEventPost(ctx context.Context, tenant string, m *msg.Message, isParent int) {
+	s.taskAgentReplyPost(tenant, m) // row S5: an agent's answer closes its run (scheduled_task_agent.go)
 	ts := s.taskStore()
 	if ts == nil || !isLoopTrigger(m) || loopIDOf(ctx) != "" {
 		return

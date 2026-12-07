@@ -1076,6 +1076,41 @@ its deleted tasks).
 PurgeDeletedTasks(ctx context.Context, before time.Time) (int, error)
 ```
 
+Row S5 adds the store half of an agent run the same way, outside
+`ScheduledTaskStore`: the optional interface `store.TaskAgentRuns`
+(`api/store/scheduled_task_agent.go`, both stores), reached by a type
+assertion from `api/hub/scheduled_task_agent.go`. A store without it runs no
+agent action: such a run ends `failed` `no_agent`.
+
+```go
+type TaskAgentRuns interface {
+	// The running run (TenantID, RunID) takes Matched, Acted and AgentID and
+	// stays running with no end time; ErrNotFound once it is not running.
+	RunDispatched(ctx context.Context, r TaskRun) error
+	// FinishRun for a run still running: false, nil when another caller
+	// closed it first, so the answer and the timeout close a run once.
+	CloseAgentRun(ctx context.Context, r TaskRun) (bool, error)
+	// The running runs with an agent that started before before, every
+	// workspace (operator scope), oldest first: the timeout sweep's read.
+	RunningAgentRuns(ctx context.Context, before time.Time, limit int) ([]TaskRun, error)
+	// The D7 token cap's use: the sum of the runs' tokens of one level since
+	// since, scoped as RunsSince (D16).
+	TaskTokensSince(ctx context.Context, tenant, level string, since time.Time) (int64, error)
+}
+```
+
+How S5 reads the ledger (5.3 item 4): when the agent's answer closes a run,
+the hub copies the tokens of the turn it closed (`usage_events` rows of
+turn `<prompt msg_id>:<agent>`, written by `meterTurn` before the post's
+hooks run) into the run's `tokens`; the cap is the sum of this month's (UTC)
+runs. An unanswered run (`no_answer`) has no turn and counts 0. The token
+refusal is `skipped` with the error `cap: tokens` (it starts with `cap`),
+and pauses the task `cap`. Not built by S5: the resume of a task paused
+`cap` when the month rolls over (no row names it; until then a person
+resumes it), and the instance-level 80 % notice in the instance
+workspace's channel (its workspace is S6's configuration; until then the
+hub logs `alert=scheduled_tasks_tokens_low`).
+
 #### 9.1.2 Hub (S3 builds it; S4, S5, S6 call it)
 
 ```go

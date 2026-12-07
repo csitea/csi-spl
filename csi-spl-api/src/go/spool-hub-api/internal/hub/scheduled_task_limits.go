@@ -65,5 +65,8 @@ func (s *Server) taskRunRefusal(ctx context.Context, t store.ScheduledTask, tena
 	if n >= lim.RunsPerDay {
 		return "cap", nil
 	}
+	if t.ActionKind == "agent" {
+		return s.taskTokenRefusal(ctx, t, tenant, scope, level, lim, now) // row S5, scheduled_task_agent.go
+	}
 	return "", nil
 }

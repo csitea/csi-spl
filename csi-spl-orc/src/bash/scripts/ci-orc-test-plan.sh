@@ -38,12 +38,16 @@
 #   3. a path outside csi-spl-orc that no orc test names (changed-tests.sh
 #      ignores it): a test that names one of its parent dirs (two levels or
 #      deeper, e.g. csi-spl-api/src/go/spool-hub-api) joins the plan.
-#   4. the TREE GUARDS (ORC_PLAN_TREE_GUARDS) join every mapped plan: tests
-#      that scan the whole tree, so no file key reaches them. Measured
-#      2026-11-21..27: qto-private-index.tst.sh went red on a doc line
-#      (bug-round-52-plan.md) in 2 push gates whose plan would have left it
-#      out. The list is by hand (~61 s of weight): a guard missing from it
-#      runs on the next full run only.
+#   4. the TREE GUARDS join every mapped plan: tests that scan the whole
+#      tree, so no file key reaches them. The cheap ones are changed-tests.sh's
+#      always-run list (`changed-tests.sh --always`, shared with the pre-push
+#      orc part, SPL-7369/SPL-7404: box-name-from-cnf, func-name-unique,
+#      no-legacy-id-default, enc-dirs-untouched, no-literal-paths,
+#      lease-conf-write); the slow ones the pre-push leaves to CI are
+#      ORC_PLAN_TREE_GUARDS. Measured 2026-11-21..27: qto-private-index.tst.sh
+#      went red on a doc line (bug-round-52-plan.md) in 2 push gates whose
+#      plan would have left it out. A guard missing from both lists runs on
+#      the next full run only.
 #
 # FAILS SAFE to the full suite (orc_plan=): a base or head that is not a
 # 40-hex sha, a base git cannot read or that is not an ancestor; the
@@ -65,8 +69,10 @@ orc=$(cd "$here/../../.." && pwd)
 tests="$orc/src/bash/tests"
 SHARDS=4
 max_deps="${ORC_PLAN_MAX_DEPS:-30}"
-always="${ORC_TEST_ALWAYS-require-cloud-env.tst.sh run-eager-files.tst.sh}"
-always+=" ${ORC_PLAN_TREE_GUARDS-qto-private-index.tst.sh no-literal-paths.tst.sh func-name-unique.tst.sh check-fleet-rules-drift.tst.sh check-qto-doc-drift.tst.sh}"
+# the pre-push always-run list (changed-tests.sh --always, its one home: the
+# cheap whole-tree guards of SPL-7369 ride it), plus the slow tree guards
+always=$(bash "$tests/changed-tests.sh" --always)
+always+=" ${ORC_PLAN_TREE_GUARDS-qto-private-index.tst.sh check-fleet-rules-drift.tst.sh check-qto-doc-drift.tst.sh}"
 
 full() { echo "orc_plan="; echo "ci-orc-test-plan: full suite: $1" >&2; exit 0; }
 

@@ -7,7 +7,8 @@
 #   1. an orc push changing one action runs only its mapped .tst.sh (plus
 #      ORC_TEST_ALWAYS) on 1 shard; a changed helper also runs the tests of
 #      the action that calls it (its dependent); a heavier pick packs 2 shards.
-#      The tree guards (qto-private-index.tst.sh ...) join every mapped plan.
+#      The tree guards (qto-private-index.tst.sh ...) join every mapped plan,
+#      the cheap ones read from changed-tests.sh --always (box-name-from-cnf).
 #   2. a lib/ change (csi-spl-orc/lib, a feature's lib), a test helper, the
 #      shard weights or the plan itself runs all 4 shards (orc_plan=).
 #   3. the C4 shape: an orc test that reads a pin of another tree by its dir
@@ -21,8 +22,8 @@
 #      push or a dispatch with a 40-hex express_base; orc-suite takes its
 #      matrix, name, ORC_TEST_SHARD and ORC_TEST_ONLY from it, 4 shards by
 #      default.
-#   Controls: the plan without its dependents step, its lib rule or its
-#   outside-dir step,
+#   Controls: the plan without its dependents step, its lib rule, its
+#   outside-dir step or its shared always-run list,
 #   and a wf 10 with a literal matrix, each fail the check that names them.
 #------------------------------------------------------------------------------
 set -uo pipefail
@@ -74,7 +75,7 @@ mk run-eager-files.tst.sh 'true'
 for i in 1 2 3; do mk "filler-$i.tst.sh" 'true'; done
 # total 10 x 10 + 400 + 150 - 20 = 630 s; one full-run shard = 158 s
 printf '* 10\nheavy.tst.sh 400\nmedium.tst.sh 150\n' >"$R/$o/tests/orc-shard-weights.txt"
-git -C "$R" init -q -b master && printf 'nodeps.sh\nnodir.sh\nnolib.sh\n' >>"$R/.git/info/exclude"
+git -C "$R" init -q -b master && printf 'nodeps.sh\nnodir.sh\nnolib.sh\nnoshared.sh\n' >>"$R/.git/info/exclude"
 git -C "$R" add -A && git -C "$R" commit -qm base
 B=$(git -C "$R" rev-parse HEAD)
 
@@ -128,6 +129,24 @@ got=$(files_of "$(plan "$B" "$h")")
 got=$(cd "$R" && ORC_PLAN_TREE_GUARDS="" bash "$o/scripts/ci-orc-test-plan.sh" "$B" "$h" 2>/dev/null | sed -n 's/.*"files":"\([^"]*\)".*/\1/p')
 [[ " $got " != *" qto-private-index.tst.sh "* ]] && pass "CONTROL: with no tree guards the plan leaves qto-private-index.tst.sh out (caught above)" \
   || fail "CONTROL: the tree-guard control did not bite" "got '$got'"
+# the cheap whole-tree guards come from changed-tests.sh --always, the list
+# the pre-push orc part runs (SPL-7369): wf 10 was red 6 h 40 min on
+# box-name-from-cnf.tst.sh, which CI's own hand list left out (SPL-7404)
+mk box-name-from-cnf.tst.sh 'true'
+git -C "$R" add -A && git -C "$R" commit -qm guard2 && B=$(git -C "$R" rev-parse HEAD)
+h=$(change "$o/run/foo-bar.func.sh" '# a comment')
+got=$(files_of "$(plan "$B" "$h")")
+[[ "$got" == "box-name-from-cnf.tst.sh foo-bar.tst.sh qto-private-index.tst.sh $ALW" ]] \
+  && pass "1. a pre-push always-run guard (box-name-from-cnf.tst.sh) joins a mapped plan" \
+  || fail "1. shared always-run list" "got '$got' ($(cat "$T/why"))"
+sed 's|^always=$(bash "$tests/changed-tests.sh" --always)$|always="'"$ALW"'"|' \
+  "$R/$o/scripts/ci-orc-test-plan.sh" >"$R/$o/scripts/noshared.sh"
+got=$(files_of "$(plan "$R/$o/scripts/noshared.sh" "$B" "$h")")
+[[ -n "$got" && " $got " != *" box-name-from-cnf.tst.sh "* ]] \
+  && pass "CONTROL: a plan with its own hand list leaves box-name-from-cnf.tst.sh out (caught above)" \
+  || fail "CONTROL: the shared-list control did not bite" "got '$got'"
+git -C "$R" checkout -q --detach "$B" && git -C "$R" rm -q "$o/tests/box-name-from-cnf.tst.sh" \
+  && git -C "$R" commit -qm unguard2 && B=$(git -C "$R" rev-parse HEAD)
 
 # --- 2. a shared lib, a test helper, the weights, the plan: all 4 shards -----
 for p in csi-spl-orc/lib/bash/shared.func.sh "$o/features/x/lib/feat.inc.sh" "$o/tests/wait-thing.inc.sh" \

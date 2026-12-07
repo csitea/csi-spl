@@ -167,11 +167,14 @@ header says `# pre-push-tier: slow` (terraform validate, tpl-gen renders).
   tests of the orc files that name a changed orc file (its dependents, one
   level, at most 30), and, for a file outside `csi-spl-orc` that no orc test
   names, the tests that name one of its parent dirs; and every mapped plan
-  runs the tree guards (`ORC_PLAN_TREE_GUARDS`: `qto-private-index`,
-  `no-literal-paths`, `func-name-unique`, `check-fleet-rules-drift`,
-  `check-qto-doc-drift`), tests that scan the whole tree, which no file
-  key reaches. That list is kept by hand: a guard missing from it runs on
-  the full run only. n is the planned
+  runs the tree guards, tests that scan the whole tree, which no file key
+  reaches: the cheap ones are this part's default always-run list, read
+  from `changed-tests.sh --always` (one list for the pre-push and CI,
+  SPL-7404: CI's own copy had missed `box-name-from-cnf`,
+  `enc-dirs-untouched`, `no-legacy-id-default` and `lease-conf-write`),
+  and the slow ones the pre-push leaves to CI are `ORC_PLAN_TREE_GUARDS`
+  (`qto-private-index`, `check-fleet-rules-drift`, `check-qto-doc-drift`).
+  A guard missing from both runs on the full run only. n is the planned
   seconds (`orc-shard-weights.txt`) over one full-run shard's, rounded up,
   1..3. The full suite on 4 shards runs on the scheduled run, a dispatch
   without a 40-hex `express_base`, a pull request and wf 13, and on a push

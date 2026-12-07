@@ -82,6 +82,8 @@ always_default="require-cloud-env.tst.sh run-eager-files.tst.sh"
 always_default+=" box-name-from-cnf.tst.sh func-name-unique.tst.sh no-legacy-id-default.tst.sh"
 always_default+=" enc-dirs-untouched.tst.sh no-literal-paths.tst.sh lease-conf-write.tst.sh"
 always="${ORC_TEST_ALWAYS-$always_default}"
+# --always: that list, the one home CI's mapped plan (ci-orc-test-plan.sh) reads
+[[ "${1:-}" == --always ]] && { echo "$always"; exit 0; }
 # the action dispatcher every ./run -a test goes through: a change there is
 # a change to every action
 shared=' run src/bash/run/run.sh '

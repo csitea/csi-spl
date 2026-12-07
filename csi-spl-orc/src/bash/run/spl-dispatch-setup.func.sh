@@ -80,8 +80,10 @@ declare -F spl_lease_conf_write >/dev/null ||
   source "$(dirname "${BASH_SOURCE[0]}")/../../../lib/bash/funcs/spl-lease-conf.func.sh"
 
 do_spl_dispatch_setup() {
-  spl_dispatch_cnf || return 1
   local rc
+  spl_dispatch_cnf; rc=$?
+  (( rc == 3 )) && { spl_dispatch_setup_hop "$SPL_DISPATCH_HOP_USER"; return $?; }
+  (( rc == 0 )) || return 1
   spl_dispatch_setup_steps; rc=$?
   rm -rf "$SPL_DISPATCH_TMP"
   return $rc
@@ -277,8 +279,47 @@ spl_dispatch_cnf() {
   DISPATCH_STATE_DIR="${SPL_STATE_DIR:-$HOME/.local/share/$org_app/cloud/$ENV}"
   DISPATCH_DESK_BOX="${DESK_BOX:-$(spl_desk_box_default)}"
   [[ -n "${DISPATCH_TENANTS:-}" ]] || DISPATCH_TENANTS="$(spl_dispatch_desk_tenants "$DISPATCH_STATE_DIR" "$DISPATCH_DESK_BOX")"
-  [[ -n "${DISPATCH_TENANTS:-}" ]] || { do_log "FATAL no workspace: set DISPATCH_TENANTS (none pinned under $DISPATCH_STATE_DIR/desk)"; return 1; }
+  if [[ -z "${DISPATCH_TENANTS:-}" ]]; then
+    SPL_DISPATCH_HOP_USER="$(spl_dispatch_hop_to)" && {
+      do_log "INFO no workspace pinned under $DISPATCH_STATE_DIR/desk, and $SPL_DISPATCH_HOP_USER's desk root is closed to $(id -un): the action re-runs as $SPL_DISPATCH_HOP_USER"
+      return 3
+    }
+    do_log "FATAL no workspace: set DISPATCH_TENANTS (none pinned under $DISPATCH_STATE_DIR/desk)"; return 1
+  fi
   SPL_DISPATCH_TMP="$(mktemp -d)" || return 1
+}
+
+# spl_dispatch_hop_to: the desk user (DISPATCH_DESK_USER, spl_desk_user, else
+# the agent user of the box env) whose state root this user cannot enter, 0;
+# 1 when there is none, or the run already hopped, or SPL_STATE_DIR is set.
+# Why (SPL-7424): on sat the desks moved to the agent user (0700), and the
+# rotation's HEAL runs this setup as the box user: spl_desk_glob skipped the
+# closed root, "FATAL no workspace" 379 times from 2026-11-14 to 2026-12-07,
+# and a dead c-002 was never respawned. Under SPOOL_TEST=1 only a test's own
+# SPL_DESK_AS_CMD hops (spl_desk_action_hop_to's rule).
+spl_dispatch_hop_to() {
+  local u r
+  [[ -z "${SPL_DESK_HOPPED:-}" && -z "${SPL_STATE_DIR:-}" ]] || return 1
+  [[ "${SPOOL_TEST:-}" != 1 || -n "${SPL_DESK_AS_CMD:-}" ]] || return 1
+  u="${DISPATCH_DESK_USER:-$(spl_desk_user)}"; u="${u:-$(spl_box_key SPOOL_AGENT_USER)}"
+  [[ -n "$u" && "$u" != "$(id -un)" ]] || return 1
+  r="$(SPOOL_DESK_USER="$u" spl_desk_state_root "$ENV" 2>/dev/null)" || return 1
+  spl_desk_root_enterable "$r/desk" && return 1
+  printf '%s' "$u"
+}
+
+# spl_dispatch_setup_hop <user>: do_spl_dispatch_setup once more as <user>,
+# with its HOME (so its state dir), as spl_desk_action_hop does for a desk
+# action; returns that run's rc. sudo drops the environment, so the caller's
+# exported DISPATCH_*, LEASE_* and box inputs go along by name; the values
+# spl_dispatch_cnf derived here (the state dir, this user's ids) do not.
+spl_dispatch_setup_hop() {
+  local u="$1" v
+  local -a as=() vars=()
+  read -r -a as <<<"${SPL_DESK_AS_CMD:-sudo -n -u}"
+  while read -r v; do vars+=("$v=${!v}"); done < <(compgen -e | grep -E '^(DISPATCH_|LEASE_|DESK_BOX$|SPOOL_(ROOT|BOX_ENV|BOX_USER|DESK_BOX)$)')
+  "${as[@]}" "$u" -- env HOME="$(getent passwd "$u" | cut -d: -f6)" "${vars[@]}" ENV="$ENV" DRY_RUN="${DRY_RUN:-1}" \
+    SPL_DESK_HOPPED="$(id -un)" "$PROJ_PATH/run" -a do_spl_dispatch_setup 9>&-
 }
 
 # spl_dispatch_desk_tenants <state dir> <desk box>: the workspaces with a

@@ -766,6 +766,18 @@ hopped actions (SPL-5824: on 2026-11-17 a **Live** post with `LIVE_REPO` set
 hopped without it and was refused "none of the body's hex words is a commit").
 Test: `desk-user-hops.tst.sh` cases 6 and 7.
 
+`do_spl_dispatch_setup` hops the same way (SPL-7424). When no workspace is
+pinned for this desk box in any root the caller can enter, `SPL_STATE_DIR`
+and `DISPATCH_TENANTS` are unset, and the desk user (`DISPATCH_DESK_USER`,
+else `SPOOL_DESK_USER`, else `SPOOL_AGENT_USER`) is another user whose state
+root the caller cannot enter, the action re-runs once as that user with its
+HOME (`spl_dispatch_setup_hop`), passing the caller's exported `DISPATCH_*`
+and `LEASE_*` by name. Why: the dispatcher rotation's HEAL runs the setup as
+`<box-user>` from cron; after sat's desks moved to `<agent-user>` (0700) it
+ended "FATAL no workspace" on every run from 2026-11-14 (379 HEAL FAIL lines
+by 2026-12-07), so a dead master dispatcher was never respawned. Test:
+`csi-spl-orc/src/bash/tests/dispatch-setup-check.tst.sh` case 13.
+
 A post with nowhere to go is refused (SPL-5115): when the caller's copy is an
 unpinned stub with no live sidecar and no pinned copy can be hopped to,
 `do_spl_desk_reply` and `do_spl_desk_post` (so `do_spl_fleet_notice` too) end

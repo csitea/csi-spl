@@ -561,5 +561,38 @@ grep -qF 'do_spl_take' "$R-wt/c-002/.claude/settings.local.json" && ! grep -q '{
   pass "11. the settings allow do_spl_take, the brief renders {TAKE_CMD}" || fail "11. take: $(grep -c take "$S/dispatch/briefs/brief-dispatcher-c-002.md")"
 setup DISPATCH_STEPS='3;5' >"$T/o" 2>&1 && fail "11. accepted DISPATCH_STEPS='3;5'" || pass "11. a malformed DISPATCH_STEPS is refused"
 
+# --- 13. the desk user's root is closed to the runner (SPL-7424) ---------------------------------
+# sat: the rotation's HEAL runs setup as the box user; the desks moved to the
+# agent user (0700). The runner's HOME has no pin, so the setup re-runs once
+# as the desk user with its HOME. sudo is SPL_DESK_AS_CMD (a stub that logs),
+# getent a stub over the sandbox desk user.
+RH="$T/run-home" DH="$T/desk-home" DU=t-desk-user ME="$(id -un)"
+DROOT="$DH/.local/share/csi-spl/cloud/prd"
+mkdir -p "$RH" "$DROOT/desk/w1/box-desk" "$T/bin13"; touch "$DROOT/desk/w1/box-desk/pinned"; : >"$T/box.env13"
+printf '#!/bin/sh\n[ "$1" = passwd ] && [ "$2" = %s ] && echo "%s:x:5002:5002::%s:/bin/sh" && exit 0\nexit 2\n' "$DU" "$DU" "$DH" >"$T/bin13/getent"
+printf '#!/bin/sh\necho "AS $*" >>"%s"\n' "$T/as.log" >"$T/as"
+chmod +x "$T/bin13/getent" "$T/as"
+desk_setup() {
+  setup SPL_STATE_DIR= HOME="$RH" PATH="$T/bin13:$T/bin:$PATH" SPOOL_DESK_USER="$DU" SPOOL_BOX_ENV="$T/box.env13" \
+    SPL_DESK_AS_CMD="$T/as" DISPATCH_MASTER=c-002 "$@"
+}
+chmod 000 "$DROOT"
+rm -f "$T/as.log"; desk_setup >"$T/o" 2>&1; rc=$?
+as="$(cat "$T/as.log" 2>/dev/null)"
+[[ $rc -eq 0 && "$as" == "AS $DU -- env HOME=$DH "*" DISPATCH_MASTER=c-002 "*"SPL_DESK_HOPPED=$ME $PROJ_ROOT/run -a do_spl_dispatch_setup" &&
+   "$as" != *DISPATCH_STATE_DIR=* && "$as" == *" ENV=prd DRY_RUN=1 "* ]] &&
+  pass "13. a closed desk root: setup re-runs once as the desk user with its HOME (RED before SPL-7424: FATAL no workspace)" ||
+  fail "13. hop: rc=$rc as='$as' $(cat "$T/o")"
+rm -f "$T/as.log"; desk_setup SPL_DESK_HOPPED="$ME" >"$T/o" 2>&1; rc=$?
+[[ $rc -ne 0 && ! -e "$T/as.log" ]] && grep -q 'FATAL no workspace' "$T/o" &&
+  pass "13. a run already hopped never hops again (FATAL as before)" || fail "13. second hop: rc=$rc $(cat "$T/as.log" 2>/dev/null) $(cat "$T/o")"
+chmod 755 "$DROOT"
+rm -f "$T/as.log"; desk_setup >"$T/o" 2>&1; rc=$?
+[[ $rc -eq 0 && ! -e "$T/as.log" ]] && grep -q 'PLAN desk do_spl_desk_up ENV=prd TENANT_ID=w1 ' "$T/o" &&
+  pass "13. the desk root open to the runner: its pins are read here, no hop" || fail "13. open root: rc=$rc $(cat "$T/o")"
+rm -f "$T/as.log"; desk_setup HOME="$DH" SPL_DESK_HOPPED="$ME" >"$T/o" 2>&1; rc=$?
+[[ $rc -eq 0 ]] && grep -q 'PLAN desk do_spl_desk_up ENV=prd TENANT_ID=w1 ' "$T/o" &&
+  pass "13. the hopped run (the desk user's HOME) finds the pinned workspace" || fail "13. hopped run: rc=$rc $(cat "$T/o")"
+
 echo "dispatch-setup-check: $fails failure(s)"
 [[ $fails -eq 0 ]]

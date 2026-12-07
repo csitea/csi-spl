@@ -480,11 +480,15 @@ jobs:
       # 4-6 min before its hub (the hub runs a longer suite and deploys only
       # on an image-tag bump), and for good when the hub job failed. Wait for
       # THIS env's hub to report >= the repo .version; refuse after 30 min.
+      # SPL-7414: past the 9.9.9 wrap that floor passes every hub, so the wait
+      # also needs the hub's served commit (/version .commit) to carry this
+      # commit's hub inputs (hub-deploy-guard.sh changed, as 20 deploys on).
       - name: Wait for the hub this WUI needs (hub /version >= .version)
         if: steps.ver.outputs.stale != 'true'
         env:
           HUB_URL: https://${{ steps.cfg.outputs.api_fqdn }}
           WANT_VERSION: ${{ steps.cfg.outputs.want_version }}
+          SHA: ${{ github.sha }}
           TIMEOUT_S: '1800'
         # .version is a cycle-1 floor: past the 9.9.9 wrap the hub shows
         # 1.0.x of cycle 2, LATER than it (c-316: every WUI deploy waited

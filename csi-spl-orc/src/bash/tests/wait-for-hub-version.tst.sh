@@ -8,6 +8,8 @@
 #          CONTROL (c-316): past the 9.9.9 wrap (cycle 2) hub 1.0.8 against
 #          the cycle-1 floor 1.1.3 must PASS, and the workflow must feed the
 #          cycle in.
+#          CONTROL (SPL-7414): with SHA, a hub whose served commit lacks the
+#          hub inputs of SHA must be REFUSED, though the floor passes it.
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -58,12 +60,56 @@ rm -f "$tmp/version"
 [[ $(HUB_URL="file://$tmp" WANT_VERSION=v1.1 bash "$S" >/dev/null 2>&1; echo $?) == 2 ]] && pass "bad WANT_VERSION -> exit 2" || fail "bad WANT_VERSION accepted"
 [[ $(WANT_VERSION=1.1.0 bash "$S" >/dev/null 2>&1; echo $?) == 2 ]] && pass "no HUB_URL -> exit 2 (no default)" || fail "missing HUB_URL accepted"
 
+# SPL-7414 (2026-12-05, f981904fd9): past the wrap the floor passes every hub,
+# so a WUI that saves a new hub field went live on the old hub. With
+# SHA the hub's served commit (/version .commit) must carry SHA's hub inputs.
+repo="$tmp/repo"
+g() { git -C "$repo" -c user.name=t -c user.email=t@example.com "$@"; }
+commit() {  # <path> -> the new commit's sha
+  mkdir -p "$repo/$(dirname "$1")"; echo "$RANDOM" >>"$repo/$1"
+  g add -A >/dev/null && g commit -qm "$1" && g rev-parse HEAD
+}
+git init -q "$repo"
+c0=$(commit csi-spl-wui/app.vue)
+c1=$(commit csi-spl-api/src/go/spool-hub-api/internal/hub/field.go)
+c2=$(commit csi-spl-wui/form.vue)
+c3=$(commit csi-spl-api/src/go/spool-hub-api/internal/hub/field_test.go)
+c4=$(commit csi-spl-rdb/src/sql/postgres/spool-hub/0001_x.sql)
+hub_on() { printf '{"commit":"%s","version":"%s"}\n' "$2" "$1" >"$tmp/version"; }
+runsha() { HUB_URL="file://$tmp" WANT_VERSION=1.1.3 RELEASE_CYCLE=2 SHA="$1" APP_PATH="$repo" TIMEOUT_S="${2:-0}" INTERVAL_S=1 bash "$S" >"$tmp/out" 2>&1; echo $?; }
+
+hub_on 6.6.9 "$c0"
+[[ $(RELEASE_CYCLE=2 run 1.1.3) == 0 ]] && pass "floor only (no SHA): hub on the older ${c0:0:7} passes, as before" || fail "floor-only path changed: $(cat "$tmp/out")"
+[[ $(runsha "$c1") == 1 ]] && pass "CONTROL SPL-7414: hub on ${c0:0:7}, WUI ${c1:0:7} changed the hub -> refused" || fail "CONTROL SPL-7414: a WUI ahead of its hub's API was let through: $(cat "$tmp/out")"
+grep -q 'NOT deploying the WUI ahead of its hub' "$tmp/out" && grep -q 'hub inputs' "$tmp/out" && pass "the refusal names the hub inputs" || fail "refusal text: $(cat "$tmp/out")"
+[[ $(runsha "$c2") == 1 ]] && pass "hub on ${c0:0:7}, WUI-only ${c2:0:7} on top of an undeployed hub change -> refused" || fail "range c0..c2 holds a hub change, let through"
+hub_on 6.6.9 "$c1"
+[[ $(runsha "$c1") == 0 ]] && pass "hub on the WUI's own commit -> deploy" || fail "hub on the same commit refused: $(cat "$tmp/out")"
+[[ $(runsha "$c2") == 0 ]] && pass "no hub input between hub ${c1:0:7} and WUI ${c2:0:7} -> deploy" || fail "WUI-only range refused: $(cat "$tmp/out")"
+[[ $(runsha "$c3") == 0 ]] && pass "a Go test-only change is no hub input -> deploy" || fail "test-only range refused: $(cat "$tmp/out")"
+[[ $(runsha "$c4") == 1 ]] && pass "a hub DDL change the hub does not serve -> refused" || fail "DDL range let through"
+hub_on 6.6.9 "$c4"
+[[ $(runsha "$c1") == 0 ]] && pass "a newer hub (${c4:0:7} contains ${c1:0:7}) -> deploy" || fail "newer hub refused: $(cat "$tmp/out")"
+hub_on 6.6.9 "$(printf 'f%.0s' {1..40})"
+[[ $(runsha "$c1") == 1 ]] && grep -q 'does not know' "$tmp/out" && pass "a served commit the repo does not know -> refused" || fail "unknown served commit: $(cat "$tmp/out")"
+hub_on 6.6.9 ""
+[[ $(runsha "$c1") == 1 ]] && pass "a /version with no commit -> refused" || fail "no commit let through"
+g checkout -q -b side "$c0" && cs=$(commit csi-spl-wui/side.vue) && g checkout -q -
+hub_on 6.6.9 "$cs"
+[[ $(runsha "$c2") == 1 ]] && grep -q 'not on the line' "$tmp/out" && pass "a served commit off the WUI's line -> refused" || fail "off-line served commit: $(cat "$tmp/out")"
+hub_on 6.6.9 "$c0"
+( sleep 2; hub_on 6.6.9 "$c1" ) &
+[[ $(runsha "$c1" 20) == 0 ]] && pass "the hub rolls to the WUI's commit while waiting -> deploy" || fail "did not see the hub roll: $(cat "$tmp/out")"
+wait
+[[ $(runsha abc) == 2 ]] && pass "bad SHA -> exit 2" || fail "bad SHA accepted"
+
 # the workflow runs the guard, with the repo .version, BEFORE firebase deploy
 g=$(grep -n 'wait-for-hub-version.sh' "$WF" | sed -n 1p | cut -d: -f1)
 d=$(grep -n 'firebase-tools@13 deploy' "$WF" | sed -n 1p | cut -d: -f1)
 [[ -n "$g" && -n "$d" && "$g" -lt "$d" ]] && pass "30_wui-build-deploy.yml waits for the hub before firebase deploy" || fail "workflow 30 does not run the guard before the deploy"
 grep -q 'WANT_VERSION: \${{ steps.cfg.outputs.want_version }}' "$WF" && pass "the guard reads the repo .version via cnf step" || fail "workflow 30 guard is not fed the repo .version"
 
+grep -A1 'WANT_VERSION: \${{ steps.cfg.outputs.want_version }}' "$WF" | grep 'SHA: \${{ github.sha }}' >/dev/null && pass "the guard is fed this commit (SHA)" || fail "workflow 30 guard is not fed the commit: the floor alone passes every hub"
 grep -q 'RELEASE_CYCLE="$(spl_release_cycle_now .)" bash csi-spl-orc/src/bash/scripts/wait-for-hub-version.sh' "$WF" && pass "the guard is fed the release cycle of the v-tags" || fail "workflow 30 guard is not cycle-aware (every WUI deploy refused past the 9.9.9 wrap)"
 
 echo "---"; (( fails == 0 )) && echo "wait-for-hub-version: all passed" || { echo "wait-for-hub-version: $fails failed"; exit 1; }

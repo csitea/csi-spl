@@ -322,6 +322,16 @@ tested *estate* recovery; A has neither.
 3. `SECURITY.md`: "Only the latest commit on master receives security fixes.
    Self-hosters should rebuild from it (`git pull && docker compose up --build -d`)".
    No CHANGELOG, no release notes, no stable channel (`ls | grep -i change` -> none).
+4. WUI and hub order (SPL-7414, 2026-12-07): workflow 30 deploys a WUI only
+   once that env's hub carries what the commit needs. The step "Wait for the
+   hub this WUI needs" (`csi-spl-orc/src/bash/scripts/wait-for-hub-version.sh`)
+   reads the hub's `GET /version` and passes when its `commit` contains the
+   WUI's commit, or when no hub input (`hub-deploy-guard.sh changed`, the
+   paths workflow 20 deploys on) lies between them; otherwise it waits and
+   refuses after 30 min. The `.version` floor alone stopped nothing after the
+   9.9.9 wrap: on 2026-12-05 f981904fd9 put a form that saves a new hub field
+   live at 19:24Z on the old hub; its hub run failed at 19:51Z. Test:
+   `csi-spl-orc/src/bash/tests/wait-for-hub-version.tst.sh`.
 
 For a self-hoster that is unsupportable: they can only track a trunk that
 moves ~5 tags an hour and applies migrations they cannot roll back. Proposal:

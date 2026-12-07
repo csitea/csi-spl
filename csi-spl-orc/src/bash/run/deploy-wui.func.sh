@@ -162,7 +162,7 @@ _deploy_wui_steps() {
   local cycle
   cycle="$(source "$wt/csi-spl-orc/lib/bash/funcs/spl-release-version.func.sh" && spl_release_cycle_now "$wt")" || cycle=1
   (cd "$wt" && HUB_URL="https://$(_deploy_wui_val "$cfg" api_fqdn)" WANT_VERSION="$(tr -d '[:space:]' <.version)" \
-    TIMEOUT_S="${HUB_WAIT_S:-1800}" RELEASE_CYCLE="$cycle" bash csi-spl-orc/src/bash/scripts/wait-for-hub-version.sh) ||
+    SHA="$sha" TIMEOUT_S="${HUB_WAIT_S:-1800}" RELEASE_CYCLE="$cycle" bash csi-spl-orc/src/bash/scripts/wait-for-hub-version.sh) ||
     { do_log "FATAL the $ENV hub is older than this WUI needs: deploy the hub first (do_deploy_hub)"; return 1; }
 
   local fbcfg rc=0

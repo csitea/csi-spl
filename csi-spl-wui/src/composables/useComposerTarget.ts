@@ -1,7 +1,6 @@
 // r13-03: where the composer's next post goes, as the box shows it - the
 // mode (glyph, accent, GO words) and the target chip - moved out of
 // MessageComposer.vue.
-import { topicPlaceHref } from '~/utils/topic-place-href.mjs'
 import type { Ref } from 'vue'
 import { useOmniboxStore } from '~/stores/omnibox'
 import { chipLabel, composerModeLabel, composerSendKey, dockTargetHint } from '~/utils/omnibox-topic.mjs'
@@ -82,7 +81,9 @@ function useOpenChip(at: () => string, inputEl: Ref<HTMLTextAreaElement | null>)
     const name = encodeURIComponent(open.slice(open.indexOf(':') + 1))
     if (open.startsWith('t:')) {
       const id = open.slice(2)
-      if (chipRoute.query.topic !== id && chipRoute.params.task_id !== id) void navigateTo(topicPlaceHref(id, {}, chipLocalePath))
+      /* SPL-7357: what topicPlaceHref(id) gives with no channel known, /m/<id>,
+         written out so the composer (first screen) does not pull the helper in */
+      if (chipRoute.query.topic !== id && chipRoute.params.task_id !== id) void navigateTo(chipLocalePath('/m/' + name))
     } else if (open === 'ch:lobby') void navigateTo(chipLocalePath('/lobby'))
     else if (open.startsWith('ch:')) void navigateTo(chipLocalePath('/channel/' + name))
     else if (open.startsWith('dm:')) void navigateTo(chipLocalePath('/dm/' + name))

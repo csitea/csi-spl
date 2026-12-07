@@ -13,6 +13,10 @@
 #          the action placed beside it, whose user resolver ignores box.env
 #          when spl_box_key is not loaded: section 5 fails (the 26ba6a66c
 #          action also fails section 1's stamp-before-sending check).
+#          SPL-7447: AGENT_MODELS_FUNC=<origin/master 2aa2c392cd's action>
+#          fails section 6 (a grok start that rewrites its cache, same ids,
+#          made the report due: sent every 2-4 min) and section 7 (a run
+#          that cannot read the desk's keys printed "the hub refused").
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -26,7 +30,7 @@ pass() { echo "PASS: $1"; }
 fail() { echo "FAIL: $1"; fails=$((fails + 1)); }
 
 H="$T/home" S="$T/state"
-mkdir -p "$H/.local/bin" "$H/.grok" "$H/.vibe" "$S" "$T/bin" "$T/spool"
+mkdir -p "$H/.local/bin" "$H/.grok" "$H/.vibe" "$S" "$T/bin" "$T/spool" "$T/keys"
 cat >"$H/.local/bin/claude" <<'EOF'
 #!/usr/bin/env bash
 case "$1" in
@@ -138,6 +142,28 @@ printf '%s\tok\t%s\n' "$(date +%s)" "$fp_run" >"$S/agent-models.stamp"
 env "${E5[@]}" bash -c 'source "$1"; spl_agent_models_report_due "$2"' _ "$FUNC" "$S" &&
   fail "5. a fresh ok stamp written under ./run is due in the cron context (due every minute)" ||
   pass "5. a fresh ok stamp written under ./run is not due in the cron context"
+
+# --- 6. a grok start rewrites its cache: due only when the ids change --------
+stamp "$now" ok
+echo '{"fetched_at": "2026-12-07T17:23:14Z", "models": {"grok-4.7": {"info": 1}, "grok-4.6": {}}}' >"$H/.grok/models_cache.json"
+touch -d '+2 minutes' "$H/.grok/models_cache.json"
+due && fail "6. grok rewrote its cache with the same ids (a seat start): due (reported every few minutes)" ||
+  pass "6. grok rewrote its cache with the same ids (a seat start): not due"
+echo '{"models": {"grok-4.8": {}, "grok-4.7": {}, "grok-4.6": {}}}' >"$H/.grok/models_cache.json"
+due && pass "6. grok's cache names a new model: due" || fail "6. a new grok model: not due"
+
+# --- 7. a run that cannot read the desk's keys says so, sends nothing --------
+chmod 000 "$T/keys"
+if [[ -r "$T/keys" ]]; then
+  pass "7. SKIP: the running user reads a 000 dir (root)"
+else
+  act DRY_RUN=0
+  [[ $rc -eq 1 && ! -e "$T/spool.log" ]] && grep -q "^FAIL grok: $(id -un) cannot read the desk's keys or run its spool binary (push.env; owner $(id -un))" "$T/out" &&
+    ! grep -q 'hub refused' "$T/out" &&
+    pass "7. unreadable desk keys: FAIL names the user and the keys' owner, not \"the hub refused\"; nothing sent" ||
+    fail "7. unreadable keys: rc=$rc log=[$(cat "$T/spool.log" 2>/dev/null)] out=[$(cat "$T/out")]"
+fi
+chmod 700 "$T/keys"
 
 echo
 [[ $fails -eq 0 ]] && { echo "ALL PASS"; exit 0; }

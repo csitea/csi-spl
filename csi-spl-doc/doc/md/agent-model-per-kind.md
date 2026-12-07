@@ -145,8 +145,12 @@ to be installed on a box. Each minute it asks
 when a report is due:
 
 - no report was sent yet, or the last one is a day old;
-- a CLI changed since the last one (its resolved binary or mtime, or the
-  file its list comes from): a CLI update is reported within a minute;
+- a CLI changed since the last one (its resolved binary or mtime, the
+  model ids in grok's cache, or the mtime of mistral's config): a CLI
+  update is reported within a minute. Grok's cache counts by its ids, not
+  its mtime: grok rewrites the file (`fetched_at`) at every start, so on a
+  box with grok seats the mtime made the report due every 2-4 minutes
+  (SPL-7447, cron.log 2026-12-07);
 - the last one failed an hour ago (a run is stamped failed before it
   sends, so one killed by the cron's 180 s timeout also waits the hour).
 
@@ -169,6 +173,24 @@ line per box and vendor.
 
 A box whose token burn push fails (its push.env names a desk key the cron
 user cannot read) fails this report the same way; the cron line logs it.
+
+The desk's keys and spool binary live in the desk user's home, mode 0700.
+A run by another user (say the box owner by hand from a worktree, while
+the desk is the agent user's) sends as the keys dir's owner through
+`sudo -n -u`; when it
+cannot, each vendor prints `FAIL <vendor>: <user> cannot read the desk's
+keys or run its spool binary (push.env; owner <desk user>)` and nothing is
+sent. Before SPL-7447 that case read "the hub refused or did not answer":
+`env` could not run the spool binary (exit 126), the hub was never asked.
+
+The dev hub holds no reading (`ENV=dev TENANT_ID=t1
+AGENT_MODEL_SHOW=readings` printed 0, 2026-12-07; prd 8): the report goes
+to the hub of push.env, the fleet's hub (prd), and the box measured has no
+seated t1 dev desk to report on (no `pinned` file). So on dev the Split
+page's model selects offer only "CLI default", for every vendor,
+Antigravity included.
+Feeding dev needs a seated dev desk (`do_spl_desk_up`, the owner's or the
+orchestrator's call) and a second report target; it is not done.
 
 ## 3. What happens at a start
 

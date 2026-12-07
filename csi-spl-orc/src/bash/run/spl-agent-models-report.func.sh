@@ -61,12 +61,11 @@ do_spl_agent_models_report() {
     if [[ "$dry" == 1 ]]; then
       echo "PLAN $v cli=$cli: $(grep -c . <<<"$out") model(s): $(tr '\n' ' ' <<<"$out")"; continue
     fi
-    # the report reads the hub env and SPOOL_BIN; push.env names the binary SPL_SPOOL
-    env "${hub[@]}" bash -c 'export SPOOL_BIN="$SPL_SPOOL"; source "$1"; spool_agent_models_report "$2" "$3"' \
-      _ "$SPOOL_AGENT_MODELS_LIB" "$v" "$cli" <<<"$out"; rc=$?
+    _agent_models_report_send "$v" "$cli" "${hub[@]}" <<<"$out"; rc=$?
     case "$rc" in
       0) echo "OK $v cli=$cli: $(grep -c . <<<"$out") model(s) sent" ;;
       3) echo "FAIL $v: report off (exit 3: no hub env, or the hub has no reading route)"; status=fail ;;
+      126) echo "FAIL $v: $(id -un) cannot read the desk's keys or run its spool binary (push.env; owner $(_agent_models_report_desk_user "${hub[@]}")): run the action as that user"; status=fail ;;
       *) echo "FAIL $v: report exit $rc (the hub refused or did not answer)"; status=fail ;;
     esac
   done
@@ -75,6 +74,37 @@ do_spl_agent_models_report() {
   _agent_models_report_stamp "$dir" "$status" "$fp"
   [[ "$status" == ok ]] && { do_log "OK agent model readings reported"; return 0; }
   do_log "FAIL agent model readings: a vendor failed (named above)"; return 1
+}
+
+# _agent_models_report_desk_user <KEY=VAL>... -> the owner of push.env's
+# SPOOL_KEYS_DIR: the desk user whose upload token the report sends on
+_agent_models_report_desk_user() {
+  local kv keys=""
+  for kv in "$@"; do [[ "$kv" == SPOOL_KEYS_DIR=* ]] && keys="${kv#*=}"; done
+  stat -c %U "$keys" 2>/dev/null || echo '?'
+}
+
+# _agent_models_report_send <vendor> <cli> <KEY=VAL>... (models on stdin):
+# spool_agent_models_report with push.env's hub settings. The desk's keys and
+# spool binary live in the desk user's 0700 home (SPL-7447: a by-hand run as
+# another user got exit 126 from env, read as "the hub refused"): when the
+# running user cannot read them, the send runs as the keys dir's owner
+# through sudo -n; when that is not possible either, exit 126.
+_agent_models_report_send() {
+  local v="$1" cli="$2" kv keys="" bin="" u
+  shift 2
+  for kv in "$@"; do
+    case "$kv" in SPOOL_KEYS_DIR=*) keys="${kv#*=}" ;; SPL_SPOOL=*) bin="${kv#*=}" ;; esac
+  done
+  local -a as=()
+  if ! { [[ -r "$keys" && -x "$keys" ]] && [[ -z "$bin" || -x "$bin" ]]; }; then
+    u="$(_agent_models_report_desk_user "$@")"
+    [[ "$u" != '?' && "$u" != "$(id -un)" ]] && sudo -n -u "$u" true 2>/dev/null || return 126
+    as=(sudo -n -u "$u")
+  fi
+  # the report reads the hub env and SPOOL_BIN; push.env names the binary SPL_SPOOL
+  "${as[@]}" env "$@" bash -c 'export SPOOL_BIN="$SPL_SPOOL"; source "$1"; spool_agent_models_report "$2" "$3"' \
+    _ "$SPOOL_AGENT_MODELS_LIB" "$v" "$cli"
 }
 
 # _agent_models_report_stamp <state dir> <ok|fail> <fingerprint>: the stamp
@@ -125,8 +155,11 @@ _agent_models_report_home() {
 }
 
 # _agent_models_report_fp -> one line that changes when a CLI is updated: per
-# CLI its resolved binary and mtime, and the mtime of the file its list comes
-# from (an unreadable one reads as empty, the same every minute).
+# CLI its resolved binary and mtime, the hash of the model ids in grok's cache
+# and the mtime of mistral's config (an unreadable one reads as empty, the
+# same every minute). Grok's cache by its ids, never its mtime: grok rewrites
+# it (fetched_at) at every start, so its mtime made the report due every
+# 2-4 minutes on a box with grok seats (SPL-7447).
 _agent_models_report_fp() {
   local home c b
   _agent_models_report_init || return 1
@@ -135,7 +168,9 @@ _agent_models_report_fp() {
     b="$(SPOOL_AGENT_HOME="$home" _agent_models_bin "${c%%:*}" "${c#*:}")" && b="$(readlink -f "$(command -v "$b")")"
     printf '%s@%s ' "$b" "$(stat -c %Y "$b" 2>/dev/null)"
   done
-  stat -c %Y "$home/.grok/models_cache.json" "$home/.vibe/config.toml" 2>/dev/null | tr '\n' ' '
+  printf 'grok-ids@%s ' "$(jq -r '.models | if type == "object" then keys[] else empty end' \
+    "$home/.grok/models_cache.json" 2>/dev/null | md5sum | cut -c1-12)"
+  stat -c %Y "$home/.vibe/config.toml" 2>/dev/null | tr '\n' ' '
 }
 
 # _agent_models_report_read <vendor>: spool_agent_models as the agent user

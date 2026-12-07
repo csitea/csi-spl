@@ -199,6 +199,7 @@ var operatorCallers = map[string]string{
 	"SetHubSetting": "instance settings (spec 187 5.1): written only through the instance routes (row S6: operatorAuth, or a t1 admin via instanceAdminAuth)",
 
 	// spec 187 row S1b (SPL-6787): the store half of S3's 30-day delete chore.
+	"RunningAgentRuns":  "scheduled task agent-run timeout sweep (spec 187 4.6, row S5, the ticker goroutine): reads the agent runs still running past tasks.agent_run_timeout_min in every workspace, to end them no_answer; no route",
 	"PurgeDeletedTasks": "scheduled task 30-day delete chore (spec 187 4.4, rows S1b/S3, RunSweeper's hub goroutine): removes the tasks deleted before the cut-off, and their runs, of every workspace and the instance; the instance's rows have no tenant_id, so no tenant scope sees them; no route",
 
 	// spec 181 row B14 (SPL-6645): the month-end invoice issuer.

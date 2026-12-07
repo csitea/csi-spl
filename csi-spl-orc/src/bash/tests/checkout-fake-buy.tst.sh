@@ -75,7 +75,9 @@ serve() { # <label> <fake:true|false> <log>
   # took the next one for the second hub: that range overlaps the Linux
   # ephemeral range 32768..60999, where the kernel hands out the source port of
   # every outbound connection, and "the next one" was never checked at all.
-  SPOOL_HUB_ENV=lde SPOOL_HUB_DB_DSN="$DSN" SPOOL_HUB_FILES_DIR="$T/files-$1" SPOOL_HUB_TENANT_HOST_PATTERN='{tenant}.lde.localhost' \
+  # r17-02: $DSN is the container superuser, so the hub needs the lde-only
+  # SPOOL_HUB_ALLOW_RLS_BYPASS=1 to start on it.
+  SPOOL_HUB_ENV=lde SPOOL_HUB_ALLOW_RLS_BYPASS=1 SPOOL_HUB_DB_DSN="$DSN" SPOOL_HUB_FILES_DIR="$T/files-$1" SPOOL_HUB_TENANT_HOST_PATTERN='{tenant}.lde.localhost' \
     SPOOL_HUB_LISTEN_ADDR="127.0.0.1:0" SPOOL_HUB_ENABLE_FAKE_PAY="$2" SPOOL_HUB_PAYMENT_PLAN_CENTS=2000 \
     SPOOL_HUB_PAYMENT_PUBLIC_SCHEME=http SPOOL_HUB_PAYMENT_CLAIM_URL=http://localhost:3000/checkout/claim \
     SPOOL_HUB_MAIL_TRANSPORT=log "$BIN" serve >"$3" 2>&1 &

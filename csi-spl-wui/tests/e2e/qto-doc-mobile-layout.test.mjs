@@ -78,7 +78,7 @@ async function seedLongDoc(p) {
   await hub('POST', `/${made.id}/items`, { rev: head.rev, anchor: audience.item, where: 'child', ord: 1, title: 'Operators', body: 'Operators detail.' })
   head = await hub('GET', '/' + made.id)
   for (let i = 2; i <= 23; i++) {
-    const title = i === 2 ? 'Principles' : `Section ${i}`
+    const title = i === 2 ? 'Principles' : i === 3 ? 'Operational rotation runbook and long-title overflow verification for mobile lists' : `Section ${i}`
     await hub('POST', `/${made.id}/items`, {
       rev: head.rev, anchor: head.root, where: 'child', ord: i,
       title, body: `Synthetic paragraph for ${title}. `.repeat(16),
@@ -156,6 +156,8 @@ async function checkPhone(browser, vp) {
     const editBtn = document.querySelector('[data-test=ws-docs-drill-open]')
     const anyEditBtn = [...document.querySelectorAll('[data-test=ws-docs-page] .wsdocs-head button')]
       .filter((b) => b.getBoundingClientRect().width > 0 && /^edit$/i.test(b.textContent.trim())).length
+    const nav = document.querySelector('[data-test=ws-docs-page] .qto-tree--sub')
+    const nb = nav?.getBoundingClientRect()
     const rows = [...document.querySelectorAll('[data-test=ws-docs-page] [data-test=file-tree-row]')]
     const parent = rows.find((el) => el.textContent.trim() === 'Introduction')
     const leaf = rows.find((el) => el.textContent.trim() === 'Principles')
@@ -178,6 +180,8 @@ async function checkPhone(browser, vp) {
       gap: bb && hb ? Math.round(hb.left - bb.right) : null,
       sameRow: Boolean(bb && hb && hb.left >= bb.right - 1 && hb.top < bb.bottom - 4),
       editBtn: Boolean(editBtn) || anyEditBtn > 0,
+      navWidth: nb ? Math.round(nb.width) : null,
+      navFits: Boolean(nb && nb.width > 0 && nb.width <= window.innerWidth),
       parentIconLeft: pib ? Math.round(pib.left) : null,
       parentChev: pcb ? { left: Math.round(pcb.left), right: Math.round(pcb.right), width: Math.round(pcb.width) } : null,
       parentChevTrailing: Boolean(pib && pcb && pcb.width > 0 && pcb.left > pib.right && pcb.right <= window.innerWidth),
@@ -193,11 +197,12 @@ async function checkPhone(browser, vp) {
   ok(`${tag} [P2]: no Edit button exists on mobile`, !drill.editBtn, { editBtn: drill.editBtn })
   ok(`${tag} [P3]: leaf subsection row starts ~5 mm (16..22 px) from the left edge`,
     drill.leafIconLeft !== null && drill.leafIconLeft >= 16 && drill.leafIconLeft <= 22, { leafIconLeft: drill.leafIconLeft })
-  ok(`${tag} [P3]: parent subsection row starts ~5 mm (16..22 px) and aligns with leaf siblings`,
+  ok(`${tag} [P3]: parent subsection row starts ~5 mm (16..22 px), aligns with leaf siblings, chevron on screen, nav fits viewport`,
     drill.parentIconLeft !== null && drill.parentIconLeft >= 16 && drill.parentIconLeft <= 22
     && drill.iconSpread !== null && drill.iconSpread <= 1
-    && drill.parentChevTrailing,
-    { parentIconLeft: drill.parentIconLeft, leafIconLeft: drill.leafIconLeft, iconSpread: drill.iconSpread, parentChev: drill.parentChev, siblingIconLefts: drill.siblingIconLefts })
+    && drill.parentChevTrailing
+    && drill.navFits,
+    { navWidth: drill.navWidth, parentIconLeft: drill.parentIconLeft, leafIconLeft: drill.leafIconLeft, iconSpread: drill.iconSpread, parentChev: drill.parentChev, siblingIconLefts: drill.siblingIconLefts })
 
   /* P4 on Screen A: scroll subsection list down -> top bar and section strip stay visible */
   const b0 = await readBars(p)
@@ -327,6 +332,7 @@ const server = await startServer()
 const browser = await launch()
 try {
   for (const vp of [
+    { width: 360, height: 780, isMobile: true, hasTouch: true },
     { width: 390, height: 844, isMobile: true, hasTouch: true },
     { width: 412, height: 915, isMobile: true, hasTouch: true },
   ]) {

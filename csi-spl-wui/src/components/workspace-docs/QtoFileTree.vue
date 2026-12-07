@@ -558,7 +558,7 @@ defineExpose({ say })
    + row 13 px) from the start edge; expandable rows place their chevron at
    the trailing edge so parent and leaf icons share the same column */
 @media (max-width: 820px) {
-  .qto-tree--sub { padding-inline: 0 4px; }
+  .qto-tree--sub { min-width: 0; padding-inline: 0 4px; }
   .qto-tree--sub :deep(.ftree__row) { padding-inline-start: 13px; touch-action: manipulation; }
   .qto-tree--sub :deep(.ftree__name) { flex: 1 1 auto; }
   .qto-tree--sub :deep(.ftree__chev) { order: 1; }

@@ -50,6 +50,7 @@ type LoopCtx = {
   on: Ref<boolean>
   centred: { v: boolean }
   quiet: { v: boolean }
+  hold: { v: boolean }
 }
 
 /** do the real controls overflow the row (their span, without the copies) */
@@ -106,8 +107,6 @@ function readSnap(box: HTMLElement, selected: string): Snap {
   const b = box.getBoundingClientRect()
   const sel = box.querySelector<HTMLElement>(selected)
   const r = sel?.getBoundingClientRect()
-  const first = items[0]
-  const twin = box.querySelector<HTMLElement>('[data-loop="after"] > *')
   return {
     span: rects.length ? spanOf(rects) : 0,
     gap: Number.isFinite(gap) ? gap : 0,
@@ -116,7 +115,7 @@ function readSnap(box: HTMLElement, selected: string): Snap {
     pos: rtl ? scrollLeft + max : scrollLeft,
     delta: r ? (r.left + r.width / 2) - (b.left + box.clientWidth / 2) : 0,
     fully: r ? r.left >= b.left && r.right <= b.right : true,
-    set: first && twin ? Math.abs(twin.getBoundingClientRect().left - first.getBoundingClientRect().left) : 0,
+    set: setWidth(box),
     scrollLeft,
     hasItems: items.length > 0,
     hasSel: Boolean(sel),
@@ -200,9 +199,26 @@ async function place(ctx: LoopCtx, force: boolean) {
     }
     return
   }
-  const write = loopScrollWrite({ ...snap, force }, loopPosition)
+  const write = ctx.hold.v ? null : loopScrollWrite({ ...snap, force }, loopPosition)
   if (write != null) writeScroll(box, onStripGrid(write, step), snap.scrollLeft, ctx.quiet)
   showStrip(box)
+}
+
+/*
+ * SPL-7434 (owner HUM-10, t1 cc717229, msg c10c76e3): "Going with the back
+ * button resets the topmost roller ... The roller should stay where it is."
+ * A history step (Back, Forward, the phone's swipe back: a popstate) holds
+ * the strip's scroll: the section it lands on is not brought into view,
+ * however its route, level or size change. The next touch or click lets go,
+ * so a tap or a link still brings its section's control in. The first-screen
+ * budget is full: keep this small.
+ */
+function holdOnBack(hold: { v: boolean }) {
+  const on = () => { hold.v = true }
+  const off = () => { hold.v = false }
+  addEventListener('popstate', on)
+  addEventListener('pointerdown', off, true)
+  return () => { removeEventListener('popstate', on); removeEventListener('pointerdown', off, true) }
 }
 
 export function useLoopStrip(el: Ref<HTMLElement | null>, opts: LoopOpts) {
@@ -210,8 +226,10 @@ export function useLoopStrip(el: Ref<HTMLElement | null>, opts: LoopOpts) {
   let ro: ResizeObserver | null = null
   const centred = { v: false }
   const quiet = { v: false }
-  const ctx: LoopCtx = { el, opts, on, centred, quiet }
+  const hold = { v: false }
+  const ctx: LoopCtx = { el, opts, on, centred, quiet, hold }
   const onScroll = () => wrap(ctx)
+  let unhold = () => {}
 
   onMounted(() => {
     const box = el.value
@@ -221,6 +239,7 @@ export function useLoopStrip(el: Ref<HTMLElement | null>, opts: LoopOpts) {
     /* inserting the copies must not make the browser anchor-scroll under us */
     box.style.overflowAnchor = 'none'
     box.addEventListener('scroll', onScroll, { passive: true })
+    unhold = holdOnBack(hold)
     if (typeof ResizeObserver !== 'function') { void place(ctx, true); return }
     ro = new ResizeObserver(() => { void place(ctx, !centred.v) })
     ro.observe(box)
@@ -228,6 +247,7 @@ export function useLoopStrip(el: Ref<HTMLElement | null>, opts: LoopOpts) {
   onBeforeUnmount(() => {
     el.value?.removeEventListener('scroll', onScroll)
     ro?.disconnect()
+    unhold()
   })
   watch([opts.enabled, opts.watchKey], () => { void nextTick(() => place(ctx, false)) })
 

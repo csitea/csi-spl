@@ -534,6 +534,7 @@ tests/e2e/search-panel.test.mjs 15
 tests/e2e/section-closes-pane.test.mjs 15
 tests/e2e/section-exit.test.mjs 21
 tests/e2e/section-search.test.mjs 17
+tests/e2e/section-strip-back-keeps-scroll.test.mjs 19
 tests/e2e/section-strip-every-level.test.mjs 135
 tests/e2e/section-strip-kbd-fold.test.mjs 7
 tests/e2e/section-strip-mobile.test.mjs 54

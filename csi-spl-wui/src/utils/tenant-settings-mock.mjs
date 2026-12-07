@@ -117,6 +117,9 @@ function mockAgentModels() {
     { box: 'box-a', vendor: 'claude', cli_version: '2.1.323', models: ['fable', 'opus', 'sonnet'], read_at: '2026-11-27T17:30:00Z' },
     { box: 'box-a', vendor: 'grok', cli_version: '1.0.89', models: ['grok-4.7', 'grok-4.7-build-fast', 'grok-4.6', 'grok-4.5'], read_at: '2026-11-27T17:31:00Z' },
     { box: 'box-b', vendor: 'grok', cli_version: '1.0.92', models: ['grok-4.7', 'grok-4.6'], read_at: '2026-11-27T18:02:00Z' },
+    /* SPL-7447: every vendor with a list source has a reading; agy's (Google Antigravity) holds Google and Anthropic ids */
+    { box: 'box-a', vendor: 'mistral', cli_version: '2.26.0', models: ['mistral-large-latest', 'mistral-large', 'mistral-vibe-cli-latest', 'mistral-medium-3.5'], read_at: '2026-11-27T17:32:00Z' },
+    { box: 'box-a', vendor: 'agy', cli_version: '1.5.25', models: ['gemini-4-neon-high', 'gemini-4-carbon-medium', 'gemini-pro-orchestrator', 'claude-opus-5-5-high', 'claude-sonnet-5-5-medium'], read_at: '2026-11-27T17:33:00Z' },
   ]
   return {
     agentModels: () => Object.keys(cells).sort().map((key) => {

@@ -124,6 +124,22 @@ try {
     lists === 0 && grokLine === 'Grok: models read 2026-11-27 18:02 UTC on box-b, CLI 1.0.92' &&
     codexLine === 'Codex: no box has read its models yet', { grok: grok.options, claude: claude.options, codex: codex.options, lists, grokLine, codexLine })
 
+  // 2b. SPL-7447 (owner HUM-10, t1 bec13d31): every vendor with a list source shows its models in every kind's
+  // select: claude (Anthropic aliases), grok, mistral and agy (Google Antigravity: Google and Anthropic ids)
+  const want = {
+    claude: ',fable,opus,sonnet',
+    grok: ',grok-4.7,grok-4.6',
+    mistral: ',mistral-large-latest,mistral-large,mistral-vibe-cli-latest,mistral-medium-3.5',
+    agy: ',gemini-4-neon-high,gemini-4-carbon-medium,gemini-pro-orchestrator,claude-opus-5-5-high,claude-sonnet-5-5-medium',
+  }
+  for (const [v, opts] of Object.entries(want)) {
+    const got = []
+    for (const k of ['all', 'specs_and_docs', 'complex_coding', 'orchestration']) got.push((await cellState(p, cell(k, v))).options.join())
+    const line = await text(p, `[data-test=agent-model-reading-${v}]`)
+    ok(`2b ${v}: every kind's select lists its models, and its reading line names a box`,
+      got.every((o) => o === opts) && line.includes('box-') && !line.includes('no box'), { got: got[0], line })
+  }
+
   // 3. CONTROL: a select cannot produce a bad model; the guard still marks a planted "a b", names the rule and keeps Save off
   await chooseUnread(p, cell('all', 'claude'), 'a b')
   await p.waitForSelector('[data-test=agent-models-bad]', { visible: true, timeout: 5000 }).catch(() => null)

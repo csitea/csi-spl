@@ -80,6 +80,10 @@ ok('4 a quote, a semicolon and 81 characters are refused', !agentModelValid("so'
   ok('13d mock: "" and null drop a cell', dropped.map((c) => c.vendor + '/' + c.kind).join() === 'grok/tests', JSON.stringify(dropped))
   const rd = agentModelReadingsOf(m.modelReadings())
   ok('13e mock: the readings name claude and grok, grok from its newer box', rd.claude?.models.includes('sonnet') && rd.grok?.box === 'box-b' && !rd.codex, JSON.stringify(rd))
+  /* SPL-7447: every vendor with a list source (claude, grok, mistral, agy) has its models; agy's hold Google and Anthropic ids */
+  ok('13f mock: mistral and agy readings carry their models, agy both Google and Anthropic ids',
+    rd.mistral?.models.join() === 'mistral-large-latest,mistral-large,mistral-vibe-cli-latest,mistral-medium-3.5' &&
+    rd.agy?.models.some((m) => m.startsWith('gemini-')) && rd.agy?.models.some((m) => m.startsWith('claude-')), JSON.stringify({ mistral: rd.mistral, agy: rd.agy }))
 }
 
 // --- the page wiring -----------------------------------------------------------

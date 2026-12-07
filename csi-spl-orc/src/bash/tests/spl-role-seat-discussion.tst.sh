@@ -24,6 +24,10 @@
 #   7  a failing lane map, topic list or post: its FATAL reaches the output
 #      (R7 a-299 W2). RED CONTROL: f556bc0f25 logged it to stdout inside
 #      $(...): the run printed nothing, "7" fails 3 times.
+#   8  SPL-7422: the row names an ask's topic (a spawn left it there): it is
+#      not kept; the channel's discussion replaces it (8), or a new one is
+#      posted (8b). RED CONTROL: on master (79642b49e4) the row's topic is kept
+#      (source row, no put): 8 and 8b fail 5 times.
 # RED CONTROL: on master (c679b5af0) there is no such action: every case fails.
 #------------------------------------------------------------------------------
 set -uo pipefail
@@ -167,6 +171,21 @@ out="$(run ROLE_SEAT=c-002@box-b ROLE_SEAT_POST_CMD="$T/down" DRY_RUN=0)"
 check "7 a failed post prints its FATAL" "$out" "was not posted into #system as c-002: hub said 503"
 out="$(run ROLE_SEAT=c-002@box-b LANE_HUB_CMD="$T/down" DRY_RUN=0)"
 check "7 a lane map that does not answer prints its FATAL" "$out" "FATAL the lane map did not answer"
+
+# 8. the row names an ask's topic (c-001@sat: an alert, c-003@sat: an owner ask)
+ASK="5c7de21b-8fc9-4fc4-987a-89f1b2f4842e"
+row "$ASK"
+topics "{\"task_id\":\"$ASK\",\"subject\":\"What is the status of this one?\"},{\"task_id\":\"$NEW\",\"subject\":\"Role seat c-002@box-b - master dispatcher\"}"
+out="$(run ROLE_SEAT=c-002@box-b DRY_RUN=0)"
+check "8 an ask's topic on the row: the seat's discussion replaces it" "$out" "\"topic\":\"$NEW\""
+check "8 ...source channel, not row" "$out" '"source":"channel"'
+check "8 ...the row is put with the seat's discussion" "$(grep '^put' "$CALLS")" "--topic $NEW"
+nope "8 ...never the ask's" "$(grep '^put' "$CALLS")" "$ASK"
+# 8b. ...and no discussion yet: a new one, never the ask's
+row "$ASK"; topics "{\"task_id\":\"$ASK\",\"subject\":\"What is the status of this one?\"}"
+out="$(run ROLE_SEAT=c-002@box-b DRY_RUN=0)"
+check "8b no discussion yet: one is posted" "$out" '"source":"created"'
+check "8b ...the row is put with it" "$(grep '^put' "$CALLS")" "--topic $NEW"
 
 if (( fails )); then echo "FAILED: $fails"; exit 1; fi
 echo "ALL PASS"

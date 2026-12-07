@@ -1,5 +1,10 @@
 # 153 Monitoring: the tab row beside the heading, and a live Lanes tab
 
+Addendum (2026-12-07, SPL-7422): section 3.38 "Never an ask's topic": a
+role seat's lane row names only its own discussion; the spawn drops any
+topic it read for a role seat, and `do_spl_role_seat_discussion` keeps the
+row's topic only when it is the seat's titled discussion. Cases C51f, C51g.
+
 Addendum (2026-12-03, SPL-7210): section 3.39 "A lane's Issues are its
 own work" changes 3.3's `issues` and 3.14's prio rule: a row lists the
 lane's own issue (a reviewer's row: "review of <the author's key>"), never
@@ -3390,8 +3395,9 @@ stays `unknown` (the issues cell still reads "Role seat").
   dispatcher, 003 failover dispatcher.
 - **The action** (`cd csi-spl-orc && ROLE_SEAT=<id>[@<box>] ./run -a
   do_spl_role_seat_discussion`, a dry run unless `DRY_RUN=0`; the box
-  defaults to this machine's desk box): the seat's lane row already names a
-  discussion: kept; else the channel `system` (`ROLE_SEAT_CHANNEL`) has a
+  defaults to this machine's desk box): the seat's lane row already names
+  its discussion (a topic of that title in the channel): kept; any other
+  topic on the row is never kept (SPL-7422, below); else the channel `system` (`ROLE_SEAT_CHANNEL`) has a
   topic of that title: that one; else it posts it (`do_spl_desk_post`, as
   the seat itself on this machine's desk). Then it puts the seat's row with
   that topic (`do_spl_lane_put`), every other field kept. A second run posts
@@ -3413,6 +3419,18 @@ stays `unknown` (the issues cell still reads "Role seat").
   one `WARN: ROLE SEAT DISCUSSION` line goes to `<ID>/lane-unlinked.log`, so
   the next seating tries again. A restart or an identity restore writes no
   lane row (the row it had, with its topic, stays).
+- **Never an ask's topic** (SPL-7422, 2026-12-07). The owner asked twice
+  to "kill the lanes" of archived t1 topics `5c7de21b` (an owner ask) and
+  `43b2034b` (a NO-LOCAL-AGENT alert): the only rows naming them were the
+  role seats c-003@sat and c-001@sat. The action kept whatever topic the
+  row held ("source":"row" in both seats' `lane.log`), and the spawn passed
+  any topic it read (`SPAWN_LANE_TOPIC`, `LANE_ISSUE_TOPIC`, the seed's
+  "topic <uuid>" open-take lines) straight to the plain put. Now
+  `_spawn_lane_put` drops every such topic for a role seat, so every
+  seating runs the action, and the action keeps the row's topic only when
+  the channel has it under the seat's title; else it finds or posts the
+  seat's own and puts the row with it (one INFO line names the topic
+  replaced). The next seating heals a row left wrong.
 - **The page** needs no change: a stored topic with its title already links
   (3.11 `laneTopicRef`); a seat still without one keeps reading `unknown`.
 - **The live seats** get theirs once this lands: the action with
@@ -3425,7 +3443,9 @@ Cases:
 | C51b | a role seat's row names its own discussion (c-002, and a rotation scope's c-603) | `topic_id` it, `topic_title` the post's title, `role_seat` true, no issue; the WUI links it (`laneTopicRef`), `unknown` links nothing | `hub/lanes_registration_test.go` `TestFleetLanesRoleSeatOwnDiscussion`; `tests/unit/monitoring-lanes.test.mjs` | none: green on master `c679b5af0` (the view links any stored topic); it guards the link |
 | C51c | the action: create (no row topic, no titled topic: one post as the seat into `#system`, the row put with it, scope and branch kept); a second run (no post, no put); the row lost it but the channel has it (no post, one put, that seat's topic, not another box's); a dry run (nothing posted or put); a lane id, a bad box, a bad channel refused; the spawn's fields beat the row's | as stated | `csi-spl-orc/src/bash/tests/spl-role-seat-discussion.tst.sh` | master `c679b5af0`: no action, 21 of 25 checks fail |
 | C51e | a moved desk: the action re-runs as the desk's user (`spl_desk_action_hop`) before any topic read, post or put, the seat, box, channel and only the set row fields going along; a failed lane map, topic list or post prints its FATAL | as stated | `csi-spl-orc/src/bash/tests/spl-role-seat-discussion.tst.sh` cases 6, 6b, 7 | `f556bc0f25` (no hop, FATAL on stdout inside `$(...)`): 8 checks of cases 6 and 7 fail |
-| C51d | the seating path: a rotation of c-002 (and g-003) runs the action with the spawn's fields and no plain put; a lane and a seat with a topic put as before; a failed run falls back to the plain put with one WARN; the dry-run plan names it for a seat only | as stated | `spawn-agents/tests/test-spawn-role-seat-discussion.sh` | master `c679b5af0`: 6 of 10 fail (`put <none>`, no call) |
+| C51f | the row names an ask's topic (SPL-7422): the channel's discussion replaces it (source `channel`, one put with it, never the ask's), or a new one is posted (source `created`) | as stated | `csi-spl-orc/src/bash/tests/spl-role-seat-discussion.tst.sh` case 8, 8b | master `79642b49e4`: the row's topic kept, 5 checks fail |
+| C51g | a role seat takes no topic from the spawn (SPL-7422): `SPAWN_LANE_TOPIC` set, or a rotation seed with an open take's "topic <uuid>" line: the action runs (planned), that topic is never put; a lane with the same seed still takes it | as stated | `spawn-agents/tests/test-spawn-role-seat-discussion.sh` cases 3, 3b | master `79642b49e4`: 3 checks fail (`put <ask topic>`) |
+| C51d | the seating path: a rotation of c-002 (and g-003) runs the action with the spawn's fields and no plain put; a lane puts as before (a seat with a topic: C51g); a failed run falls back to the plain put with one WARN; the dry-run plan names it for a seat only | as stated | `spawn-agents/tests/test-spawn-role-seat-discussion.sh` | master `c679b5af0`: 6 of 10 fail (`put <none>`, no call) |
 
 ### 3.39 A lane's Issues are its own work (SPL-7210)
 

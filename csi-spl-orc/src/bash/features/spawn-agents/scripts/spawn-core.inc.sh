@@ -370,8 +370,8 @@ _spawn_lane_unlinked_warn() {  # SCOPE TOPIC ISSUE
 # hub refuses the hash of a task that is no topic (dispatch-refactor-r27): the
 # seat then has no row (SPL-5144). It can also be a real topic, so only a
 # discussion the brief names outright (_spawn_lane_named_topic) beats it, never
-# a stray `dispatch-<8hex>` or a report task.
-# The origin issue is
+# a stray `dispatch-<8hex>` or a report task. A role seat drops all of them:
+# its row names its own discussion (SPL-7422). The origin issue is
 # lifetime/origin-issue (spec 153 3.12, do_spl_lane_issue wrote it).
 _spawn_lane_put() {
   local scope="${SPAWN_LANE_SCOPE:-}" repo="" log
@@ -386,6 +386,11 @@ _spawn_lane_put() {
   [ -n "$topic" ] || topic="$(_spawn_lane_topic "${SPOOL_ROOT:-}/${TITLE:-}/lifetime/brief.md")"
   [ -n "$topic" ] || topic="$(_spawn_lane_relay_hash "$BRIEF")"
   [ -n "$topic" ] || topic="$(_spawn_lane_relay_hash "${SPOOL_ROOT:-}/${TITLE:-}/lifetime/brief.md")"
+  # A role seat's row names its own discussion only (_spawn_role_seat_discussion),
+  # never one read above: a rotation seed lists open takes ("topic <uuid>"), and
+  # the env can carry an ask's (SPL-7422: c-001@sat and c-003@sat showed as
+  # lanes of an alert and an owner ask the owner had archived).
+  if spl_is_role_seat "${TITLE:-}"; then topic=""; fi
   if [ -n "$BRIEF" ] && . "${_SP_DIR}/../lib/lane-issue.inc.sh" 2>/dev/null; then
     issue="$(li_key_of_agent "$SPOOL_ROOT" "$TITLE")"
     [ -n "$issue" ] || issue="${SPAWN_ISSUE:-$(li_key_from_brief "$BRIEF")}"

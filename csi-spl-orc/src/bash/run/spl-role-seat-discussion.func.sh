@@ -4,7 +4,10 @@
 # @description SPL-7129; owner HUM-10, t1 7eb7ac4f, msgs 102460bf and d27001a8:
 # @description "each time a new role seat is seated it will get it's own
 # @description discussion"). Idempotent, in this order:
-# @description   1. the seat's lane-map row already names a discussion: kept;
+# @description   1. the seat's lane-map row already names its discussion (a
+# @description      topic of the channel with the title below): kept. Any
+# @description      other topic on the row (an ask's or an alert's a spawn
+# @description      left there, SPL-7422) is never kept: 2 or 3 replace it;
 # @description   2. the channel (default `system`) has a topic titled
 # @description      "Role seat <id>@<box> - <role>": that one;
 # @description   3. else it posts that topic (do_spl_desk_post, as the seat
@@ -50,15 +53,18 @@ do_spl_role_seat_discussion() {
   [[ "$LANE_MODE" == hub ]] || { do_log "FATAL no fleet (LANE_FLEET / LEASE_FLEET in lease.conf): no lane map to record the seat's discussion in"; return 1; }
   spl_rsd_hop "$seat" "$box" "$channel"; local hrc=$?
   (( hrc == 255 )) || return "$hrc"
-  local title row topic="" source=none poster="${ROLE_SEAT_POSTER:-$seat}"
+  local title row was topic="" source=none poster="${ROLE_SEAT_POSTER:-$seat}"
   title="Role seat $seat@$box - $(spl_rsd_role "$seat")"
   row="$(spl_rsd_row "$seat" "$box")" || return 1
-  topic="$(jq -r '.topic // ""' <<<"${row:-{\}}")"
-  if spl_rsd_uuid "$topic"; then
+  was="$(jq -r '.topic // ""' <<<"${row:-{\}}")"
+  topic="$(spl_rsd_find "$channel" "$poster" "$title" "$was")" || return 1
+  if [[ -n "$topic" && "$topic" == "$was" ]]; then
     source=row
-  else
-    topic="$(spl_rsd_find "$channel" "$poster" "$title")" || return 1
-    [[ -n "$topic" ]] && source=channel
+  elif [[ -n "$topic" ]]; then
+    source=channel
+  fi
+  if spl_rsd_uuid "$was" && [[ "$source" != row ]]; then
+    do_log "INFO the row of $seat@$box names $was, which is not its discussion '$title': replaced (SPL-7422)" >&2
   fi
   if (( dry )); then
     [[ "$source" == none ]] && do_log "INFO DRY_RUN would post '$title' into #$channel as $poster"
@@ -111,15 +117,17 @@ spl_rsd_row() {
   jq -c --arg a "$1" --arg b "$2" '[.lanes[]? | select(.agent_id == $a and .agent_box == $b)] | first // empty' <<<"$rows" 2>/dev/null
 }
 
-# spl_rsd_find CHANNEL POSTER TITLE: the id of CHANNEL's topic titled TITLE
-# (the newest when two are), "" for none. Read-only.
+# spl_rsd_find CHANNEL POSTER TITLE [ROW_TOPIC]: the id of CHANNEL's topic
+# titled TITLE: ROW_TOPIC when it is one of them, else the newest; "" for
+# none. Read-only.
 spl_rsd_find() {
   local out
   out="$(ENV="${ENV:-$LANE_ENV}" TENANT_ID="${TENANT_ID:-$LANE_TENANT}" DESK_BOX="${DESK_BOX:-$LANE_DESK_BOX}" CHANNEL="$1" DESK_AGENT="$2" TOPIC_ALL=1 TOPIC_LIMIT=100 DRY_RUN=0 \
     "${ROLE_SEAT_TOPICS_CMD:-do_spl_topic_list}" 2>&1)" ||
     { do_log "FATAL the topics of #$1 as $2 were not read: $(tail -1 <<<"$out")" >&2; return 1; }
   grep -E '^\{' <<<"$out" | tail -1 |
-    jq -r --arg t "$3" '[.topics[]? | select((.subject // "" | sub("^#+ +"; "")) == $t) | .task_id] | first // ""'
+    jq -r --arg t "$3" --arg row "${4:-}" '[.topics[]? | select((.subject // "" | sub("^#+ +"; "")) == $t) | .task_id]
+      | (map(select(. == $row)) | first) // first // ""'
 }
 
 # spl_rsd_post CHANNEL POSTER TITLE ID BOX: posts the seat's discussion, prints its id.

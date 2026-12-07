@@ -9,6 +9,10 @@
 # puts as before; a failed run falls back to the plain put with one WARN.
 # RED CONTROL: on master (c679b5af0) the spawn never calls the action: case 1
 # shows the plain put of an empty topic and no call.
+# SPL-7422: a role seat takes no topic from the spawn (case 3: SPAWN_LANE_TOPIC;
+# case 3b: a rotation seed listing an open take, "- topic <uuid>, ..."): the
+# action runs, and the ask's topic is never put. RED CONTROL: on master
+# (79642b49e4) cases 3 and 3b put the ask's topic, no action call: 3 fails.
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.inc.sh"
 t_sandbox
@@ -62,8 +66,20 @@ has "g-003 too" "rsd g-003 dry=0" "$(put g-003 'role g-003 (rotation r9-failover
 
 # 2. a lane: the plain put only
 eq "a lane never runs it" "put $D" "$(put c-274 'a lane' "$D")"
-# 3. a role seat whose put names its discussion: the plain put only
-eq "a seat with a topic puts it as before" "put $D" "$(put c-001 'role c-001 (rotation r9-orch)' "$D")"
+# 3. a role seat with a topic from the spawn (an ask's): the action, never that topic
+eq "a seat with a spawn topic runs the action, no put of that topic" \
+  "rsd c-001 dry=0 scope=role c-001 (rotation r9-orch) branch=c-001-rotate-3 repo=csi-spl" \
+  "$(put c-001 'role c-001 (rotation r9-orch)' "$D")"
+# 3b. a rotation seed naming an open take's topic (spl_rotate_open_takes_md)
+SEED="$T_TMP/seed.md"
+printf '# Brief: you are the orchestrator c-001@box-a (rotation r9-orch)\n\n- topic %s, workspace t1, deskuser, taken 2026-12-07T09:00Z: plan\n' "$D" >"$SEED"
+FAKE_CALLS="$T_TMP/calls-seed"; : >"$FAKE_CALLS"; mkdir -p "$SPOOL_ROOT/c-001/lifetime"; : >"$SPOOL_ROOT/c-001/lane.log"
+TITLE=c-001 BRIEF="$SEED" BRANCH=c-001-rotate-3 REPO=/x/csi-spl SLUG=x SPAWN_DRY_RUN=1 _SP_DIR="$FAKE/scripts" \
+  SPAWN_LANE_SCOPE='role c-001 (rotation r9-orch)' _spawn_lane_put >"$T_TMP/plan-seed" 2>/dev/null
+hasnt "a rotation seed's open take is not the seat's topic" "--topic '$D'" "$(cat "$T_TMP/plan-seed")"
+has "...the seat's own discussion is planned instead" "ROLE_SEAT=c-001 DRY_RUN=0 ./run -a do_spl_role_seat_discussion" "$(cat "$T_TMP/plan-seed")"
+has "...a lane with the same seed still takes it" "--topic '$D'" \
+  "$(TITLE=c-274 BRIEF="$SEED" BRANCH=c-274-x REPO=/x/csi-spl SLUG=x SPAWN_DRY_RUN=1 _SP_DIR="$FAKE/scripts" SPAWN_LANE_SCOPE='a lane' _spawn_lane_put 2>/dev/null)"
 
 # 4. the action failed (hub down): the plain put follows, one WARN line
 RSD_FAIL=1

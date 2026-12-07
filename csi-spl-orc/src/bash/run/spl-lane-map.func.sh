@@ -57,6 +57,7 @@
 # @param LANE_ALERT_GAP_S (optional) - an open alert record with no post id is posted again after this many seconds, default 900
 # @param LANE_ALERT_DIR (optional) - where the alert's per-box stamp lives, default <spool root>/dispatch
 # @param LANE_ALERT_AGENT (optional) - the alert's author, default lease.conf LEASE_ORCH
+# @param LANE_ALERT_CLEAR_TRIES (optional) - failed edits of an open alert to Cleared before its record is dropped, default 5
 # @param LANE_ALERT_CMD (optional, tests) - replaces the #alerts post and its clear: LANE_ALERT_OP=post|clear, LANE_ALERT_MSG, the text on stdin
 # @param LANE_BOX_ROW_S (optional) - rewrite this box's BOX-0 load row when it is this old, default 300 s
 # @param LANE_BOX_ROW_MAX_S (optional) - a box's BOX-0 row older than this is not read, default 3600 s
@@ -359,31 +360,74 @@ spl_lane_alert_msg_put() {
 }
 
 # The hub answered: an open lane-map alert of this box is edited in place to
-# say it cleared and how long it was open, then its record goes. A post still
-# pending (no id yet, younger than its timeout) keeps the record for a later
-# read; one never posted just goes. The edit runs in the background.
+# say it cleared and how long it was open. A post still pending (no id yet,
+# younger than its timeout) keeps the record for a later read; one never
+# posted just goes. The record goes only once the edit succeeded
+# (spl_lane_alert_clear_try): a post the hub does not hold yet (its delivery
+# was still pending, SPL-7415) or any other failed edit keeps it for the next
+# read. The edit runs in the background, one at a time (<record>.clearing).
 spl_lane_hub_up_clear() {
-  local dir="${LANE_ALERT_DIR:-${SPOOL_ROOT:-/var/spool-hub}/dispatch}" f at="" msg="" by="" text="" body now
+  local dir="${LANE_ALERT_DIR:-${SPOOL_ROOT:-/var/spool-hub}/dispatch}" f at="" msg="" by="" text="" body now t
   f="$dir/lane-map.hub-down.$LANE_BOX"
   [[ -s "$f" ]] || return 0
   { IFS= read -r at; IFS= read -r msg; IFS= read -r by; IFS= read -r text; } <"$f"
   [[ "$at" =~ ^[0-9]+$ ]] || at=0
-  now="$(date +%s)"
-  if [[ -z "$msg" && -n "$text" ]] && (( now - at < ${LANE_ALERT_TIMEOUT:-120} + 30 )); then
+  now="$(date +%s)" t=$(( ${LANE_ALERT_TIMEOUT:-120} + 30 ))
+  if [[ -z "$msg" && -n "$text" ]] && (( now - at < t )); then
     do_log "INFO the lane-map alert of $LANE_BOX is still being posted: cleared on a later read"
     return 0
   fi
-  rm -f "$f"
-  [[ -n "$msg" && "$msg" != unposted ]] || { do_log "INFO the hub answers again; the lane-map alert of $LANE_BOX had no post to clear"; return 0; }
+  if [[ -z "$msg" || "$msg" == unposted ]]; then
+    rm -f "$f" "$f.clear-tries"
+    do_log "INFO the hub answers again; the lane-map alert of $LANE_BOX had no post to clear"
+    return 0
+  fi
+  if [[ -e "$f.clearing" ]] && (( now - $(stat -c %Y "$f.clearing" 2>/dev/null || echo 0) < t )); then
+    do_log "INFO the clear of the lane-map alert of $LANE_BOX (post $msg) is still running"
+    return 0
+  fi
   body="Cleared $(date -u +%Y-%m-%dT%H:%M:%SZ) after $(( (now - at) / 60 )) min open, nothing to do. Was: $text"
   if [[ -n "${LANE_ALERT_CMD:-}" ]]; then
-    # shellcheck disable=SC2086 # a command line, split on purpose
-    LANE_ALERT_OP=clear LANE_ALERT_MSG="$msg" $LANE_ALERT_CMD <<<"$body" >/dev/null 2>&1 || do_log "WARN the lane-map alert clear command failed"
+    spl_lane_alert_clear_try "$f" "$msg" "$by" "$body"
   else
-    ( ENV="$LANE_ENV" TENANT_ID="$LANE_TENANT" DESK_BOX="$LANE_DESK_BOX" DESK_AGENT="$by" MSG_ID="$msg" DESK_BODY="$body" DRY_RUN=0 \
-        timeout "${LANE_ALERT_TIMEOUT:-120}" "${PROJ_PATH:-.}/run" -a do_spl_desk_edit </dev/null >>"$dir/lane-map.hub-down.out" 2>&1 7>&- 8>&- & ) 2>/dev/null
+    ( spl_lane_alert_clear_try "$f" "$msg" "$by" "$body" >>"$dir/lane-map.hub-down.out" 2>&1 7>&- 8>&- & ) 2>/dev/null
+    do_log "INFO the hub answers again: the lane-map alert of $LANE_BOX (post $msg) is being edited to Cleared"
   fi
-  do_log "OK the lane-map alert of $LANE_BOX cleared (post $msg edited, no new post)"
+}
+
+# spl_lane_alert_clear_try <record> <post id> <author> <body>: one edit of the
+# post to Cleared. Done: the record goes. Failed: the record stays and the
+# next hub read tries again; after LANE_ALERT_CLEAR_TRIES (default 5) failed
+# tries it goes with one WARN. A record that moved on to another post in
+# between is left alone.
+spl_lane_alert_clear_try() {
+  local f="$1" rc=0 cur="" n
+  : >"$f.clearing" 2>/dev/null
+  if [[ -n "${LANE_ALERT_CMD:-}" ]]; then
+    # shellcheck disable=SC2086 # a command line, split on purpose
+    LANE_ALERT_OP=clear LANE_ALERT_MSG="$2" $LANE_ALERT_CMD <<<"$4" >/dev/null 2>&1 || rc=$?
+  else
+    ENV="$LANE_ENV" TENANT_ID="$LANE_TENANT" DESK_BOX="$LANE_DESK_BOX" DESK_AGENT="$3" MSG_ID="$2" DESK_BODY="$4" DRY_RUN=0 \
+      timeout "${LANE_ALERT_TIMEOUT:-120}" "${PROJ_PATH:-.}/run" -a do_spl_desk_edit </dev/null || rc=$?
+  fi
+  rm -f "$f.clearing"
+  [[ -r "$f" ]] && { IFS= read -r cur; IFS= read -r cur; } <"$f"
+  [[ "$cur" == "$2" ]] || return 0
+  if (( rc == 0 )); then
+    rm -f "$f" "$f.clear-tries"
+    do_log "OK the lane-map alert of $LANE_BOX cleared (post $2 edited, no new post)"
+    return 0
+  fi
+  n="$(cat "$f.clear-tries" 2>/dev/null)"
+  [[ "$n" =~ ^[0-9]+$ ]] || n=0
+  n=$(( n + 1 ))
+  if (( n >= ${LANE_ALERT_CLEAR_TRIES:-5} )); then
+    rm -f "$f" "$f.clear-tries"
+    do_log "WARN the lane-map alert clear of post $2 failed $n times (rc $rc): given up, the record goes and the post still says ALERT"
+    return 0
+  fi
+  echo "$n" >"$f.clear-tries"
+  do_log "WARN the lane-map alert clear of post $2 failed (rc $rc, try $n of ${LANE_ALERT_CLEAR_TRIES:-5}): the record stays, the next hub read tries again"
 }
 
 # `spool lane <args>` as this machine's desk box, under a timeout.

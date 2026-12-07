@@ -623,6 +623,38 @@ on pc do_spl_lane_map "${F[@]}" "${A[@]}" HUB_DOWN=1 >/dev/null
 [[ "$(grep -c '^\*\*ALERT' "$T/alerts")" -eq 4 ]] &&
   pass "an epoch-only stamp from before (no post id) 15 min old is posted again" || fail "old stamp: $(cat "$T/alerts")"
 rm -rf "$T/alert-dir"
+# a clear whose edit fails keeps the record (SPL-7415): 2026-12-07 02:36Z the
+# post answered "delivery": "pending", the hub held it only at 02:39:34Z, and
+# the first clear at 02:38Z got `not_found (no such message)`. The stub
+# fails its first clear that way, then edits. RED on the action before it:
+# the record went on the first read, the second read cleared nothing.
+cat >"$T/bin/alert-flaky" <<'STUB'
+#!/usr/bin/env bash
+if [[ "$LANE_ALERT_OP" == post ]]; then cat >>"$1"; echo 010be633-26c9-418b-b1bd-dd25f69b15e6; exit 0; fi
+if [[ ! -e "$1.failed" ]]; then : >"$1.failed"; echo "hub refused: not_found (no such message)" >&2; exit 1; fi
+cat >>"$1"
+STUB
+chmod +x "$T/bin/alert-flaky"
+rm -rf "$T/alerts-flaky"* "$T/alert-dir-flaky"
+FL=(LANE_ALERT_CMD="$T/bin/alert-flaky $T/alerts-flaky" LANE_ALERT_DIR="$T/alert-dir-flaky")
+rec="$T/alert-dir-flaky/lane-map.hub-down.box-desk"
+on pc do_spl_lane_map "${F[@]}" "${FL[@]}" HUB_DOWN=1 >/dev/null 2>&1
+out="$(on pc do_spl_lane_map "${F[@]}" "${FL[@]}" 2>&1)"
+[[ -e "$T/alerts-flaky.failed" && -s "$rec" && "$(sed -n 2p "$rec")" == 010be633-26c9-418b-b1bd-dd25f69b15e6 && "$(grep -c '^Cleared' "$T/alerts-flaky")" -eq 0 &&
+  "$out" == *"clear of post 010be633-26c9-418b-b1bd-dd25f69b15e6 failed (rc 1, try 1 of 5): the record stays"* ]] &&
+  pass "a clear the hub refuses (not_found, the post was still pending): the record survives the first read" || fail "flaky clear 1: rec=$(cat "$rec" 2>/dev/null) out=$out"
+on pc do_spl_lane_map "${F[@]}" "${FL[@]}" >/dev/null 2>&1
+[[ ! -e "$rec" && ! -e "$rec.clear-tries" && "$(grep -c '^Cleared .* min open, nothing to do. Was: \*\*ALERT\*\* lane map on box-desk' "$T/alerts-flaky")" -eq 1 ]] &&
+  pass "the next hub read edits the post to Cleared and only then drops the record" || fail "flaky clear 2: rec=$(cat "$rec" 2>/dev/null) alerts=$(cat "$T/alerts-flaky")"
+rm -f "$T/alerts-flaky"* && : >"$T/alerts-flaky.failed"
+FL2=(LANE_ALERT_CMD="false" LANE_ALERT_DIR="$T/alert-dir-flaky" LANE_ALERT_CLEAR_TRIES=2)
+printf '%s\n%s\n%s\n%s\n' "$(date +%s)" 010be633-26c9-418b-b1bd-dd25f69b15e6 c-001 "**ALERT** x" >"$rec"
+on pc do_spl_lane_map "${F[@]}" "${FL2[@]}" >/dev/null 2>&1
+s1=$([[ -s "$rec" ]] && echo kept || echo gone)
+out="$(on pc do_spl_lane_map "${F[@]}" "${FL2[@]}" 2>&1)"
+[[ "$s1" == kept && ! -e "$rec" && ! -e "$rec.clear-tries" && "$out" == *"failed 2 times (rc 1): given up"* ]] &&
+  pass "the retries are capped: LANE_ALERT_CLEAR_TRIES=2 failed clears, one WARN, the record goes" || fail "clear cap: s1=$s1 rec=$(cat "$rec" 2>/dev/null) out=$out"
+rm -rf "$T/alert-dir-flaky" "$T/alerts-flaky"*
 rm -f "$T/hub/reads"
 s0=$SECONDS
 out="$(on pc do_spl_lane_map "${F[@]}" "${A[@]}" HUB_DOWN=1 LANE_HUB_TRIES=9 LANE_HUB_BACKOFF=1 LANE_HUB_BUDGET=3)"

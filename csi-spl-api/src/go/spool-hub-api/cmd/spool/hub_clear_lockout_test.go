@@ -29,7 +29,10 @@ func TestHubClearLockoutRefusals(t *testing.T) {
 
 // With SPOOL_TEST_PG_DSN: the clear drops the address's counted failures
 // from every client address, leaves another address's, and the verdict
-// carries the count, never the email.
+// carries the count, never the email. The rows hold the address as a keyed
+// hash (rdb 0360, r17-07), so the CLI needs the hub's session key in its
+// environment (do_spl_native_lockout_clear passes it); without it the clear
+// refuses and clears nothing.
 func TestHubClearLockoutPostgres(t *testing.T) {
 	dsn, sqlDir := os.Getenv("SPOOL_TEST_PG_DSN"), os.Getenv("SPOOL_TEST_SQL_DIR")
 	if dsn == "" || sqlDir == "" {
@@ -44,6 +47,7 @@ func TestHubClearLockoutPostgres(t *testing.T) {
 	if _, err := store.Migrate(ctx, pg.Pool(), sqlDir); err != nil {
 		t.Fatal(err)
 	}
+	t.Setenv("SPOOL_HUB_AUTH_SESSION_KEY", strings.Repeat("c", 32))
 	stamp := time.Now().UnixNano()
 	email, other := fmt.Sprintf("locked-%d@example.com", stamp), fmt.Sprintf("free-%d@example.com", stamp)
 	cs := auth.PgCredStore{Pool: pg.Pool()}
@@ -53,6 +57,11 @@ func TestHubClearLockoutPostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	t.Setenv("SPOOL_HUB_AUTH_SESSION_KEY", "")
+	if rc, out, _ := captureRun(t, []string{"hub-clear-lockout", "--email", email, "--db", dsn}); rc != 1 || strings.Contains(out, "cleared") {
+		t.Fatalf("no session key: rc %d out %q, want a refusal", rc, out)
+	}
+	t.Setenv("SPOOL_HUB_AUTH_SESSION_KEY", strings.Repeat("c", 32))
 	rc, out, errOut := captureRun(t, []string{"hub-clear-lockout", "--email", strings.ToUpper(email), "--db", dsn})
 	if rc != 0 || !strings.Contains(out, `"cleared":3`) || strings.Contains(out, email) {
 		t.Fatalf("rc %d out %q err %q", rc, out, errOut)

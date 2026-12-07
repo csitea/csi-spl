@@ -16,6 +16,8 @@
 //                   control (R7 c-235 W1: at 360 it is drawn in the label's
 //                   place), adds no height, and is gone by 1000 ms (also with
 //                   reduced motion)
+//   phone 320..390  the topic's dropdown (SPL-7386) is a 44 px tall tap target
+//                   (SPL-7412) and drawn as tall as the card-size control
 //   phone 320       the same, the cells narrower: row 2 stays one 44 px line
 //   el, he 320/360  the longest labels ("προτερ:", RTL "עדיפות:"): row 2 one
 //                   line, the bar never under the control, no sideways scroll
@@ -90,6 +92,10 @@ const shape = (sel) => {
   const R = (e) => { const r = e.getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom, w: r.width, h: r.height } }
   const ctl = c.querySelector('select[data-testid=topic-priority-select]') || c.querySelector('[role=radiogroup]')
   const g = R(ctl)
+  /* drawn box: a transparent border is a tap target, not drawn (SPL-7412) */
+  const cs = getComputedStyle(ctl)
+  const clear = (side) => cs[`border${side}Color`] === 'rgba(0, 0, 0, 0)' ? parseFloat(cs[`border${side}Width`]) : 0
+  const drawn = { ...g, t: g.t + clear('Top'), b: g.b - clear('Bottom'), h: g.h - clear('Top') - clear('Bottom') }
   const row = R(c.closest('.topic-head__row2') || c.parentElement)
   const label = c.querySelector('[id$=-label]')
   const add = document.querySelector('[data-test=topic-section] [data-testid=topic-tag-add-btn]')
@@ -98,6 +104,7 @@ const shape = (sel) => {
   const isSelect = ctl.tagName === 'SELECT'
   return {
     bar: g,
+    drawn,
     isSelect,
     options: isSelect ? [...ctl.options].map((o) => o.value) : [],
     row,
@@ -154,8 +161,8 @@ function rowChecks(tag, s) {
     check(`${tag}: the prio label starts row 2 (+-12 px)`, s.labelBox && s.labelBox.l - s.row.l <= 12, { row: s.row.l, label: s.labelBox?.l })
   }
   check(`${tag}: the card-size control ends row 2, right of the dropdown`, s.clip && s.clip.l > s.bar.r && s.row.r - s.clip.r <= 12, { clip: s.clip, row: s.row })
-  check(`${tag}: the dropdown is as tall as the card-size control (+-1 px), on one line`,
-    s.clip && Math.abs(s.clip.h - s.bar.h) <= 1 && Math.abs((s.clip.t + s.clip.b) / 2 - (s.bar.t + s.bar.b) / 2) <= 2, { bar: s.bar.h, clip: s.clip?.h })
+  check(`${tag}: the dropdown is drawn as tall as the card-size control (+-1 px), on one line`,
+    s.clip && Math.abs(s.clip.h - s.drawn.h) <= 1 && Math.abs((s.clip.t + s.clip.b) / 2 - (s.drawn.t + s.drawn.b) / 2) <= 2, { drawn: s.drawn.h, clip: s.clip?.h })
 }
 
 /* "✓ N" right of the bar after a pick: no added height, gone by 1000 ms */
@@ -201,6 +208,13 @@ async function phoneTopic(browser, base, width) {
   const s = await p.evaluate(shape, CHOOSER)
   check(`${tag}: prio is a <select> dropdown with options 1..5 (SPL-7386)`, s.isSelect && s.options.join() === '1,2,3,4,5', s)
   check(`${tag}: row 2 is one 44 px line`, s.row.h <= 44.5, s.row)
+  console.log(`  INFO ${tag}: dropdown box ${s.bar.w.toFixed(1)} x ${s.bar.h.toFixed(1)} px (drawn ${s.drawn.h.toFixed(1)}), card-size control ${s.clip?.h.toFixed(1)} px tall`)
+  check(`${tag}: the dropdown is a 44 px tall tap target (SPL-7412)`, s.bar.h >= 44, s.bar)
+  const hits = await p.$eval(SELECT, (el) => {
+    const r = el.getBoundingClientRect()
+    return [-20, 0, 20].map((dy) => document.elementFromPoint(r.left + r.width / 2, (r.top + r.bottom) / 2 + dy) === el)
+  })
+  check(`${tag}: a tap 20 px above or below the dropdown's centre hits it`, hits.every(Boolean), hits)
   rowChecks(tag, s)
   check(`${tag}: the label reads "prio:", left of the dropdown`, s.label === 'prio:' && s.labelLeftOfBar, { label: s.label, left: s.labelLeftOfBar })
   const font = await p.$eval(SELECT, (el) => [getComputedStyle(el).fontSize, getComputedStyle(document.documentElement).fontSize])

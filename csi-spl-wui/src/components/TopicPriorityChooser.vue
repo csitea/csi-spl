@@ -133,7 +133,8 @@ async function choose(n: number) {
 
 <style scoped>
 /* SPL-7386: compact prio dropdown on row 2, 18 px on desktop and 32 px on a
-   phone to align with CardClipControl and keep row 2 one line on 320+ px */
+   phone (drawn; a 44 px target, SPL-7412) to align with CardClipControl and
+   keep row 2 one line on 320+ px */
 .topic-prio {
   position: relative;
   display: flex;
@@ -190,14 +191,25 @@ async function choose(n: number) {
   .topic-prio__ok { animation: none; }
 }
 .topic-prio__note--err { flex-basis: 100%; color: var(--color-danger); }
-/* phone: 32 px tall matching CardClipControl, 1rem font prevents iOS zoom */
+/* phone: drawn 32 px tall matching CardClipControl, 1rem font prevents iOS
+   zoom. SPL-7412: the tap target is 44 px (--tap) like CardClipControl's:
+   transparent top and bottom borders take the box to 44 px and stay
+   undrawn, the 1 px edge is an inset shadow on the padding box, and the
+   vertical radius grows by the border so the drawn corners stay 8 px */
 @media (max-width: 820px) {
   .topic-prio { font-size: 0.8125rem; }
   .topic-prio__select {
-    height: 32px;
+    --topic-prio-pad-y: calc((var(--tap) - 32px) / 2);
+    height: var(--tap);
     min-width: 2.75rem;
-    padding: 0 6px;
+    padding: 0 7px;
+    border-width: var(--topic-prio-pad-y) 0;
+    border-color: transparent;
+    border-radius: var(--radius-sm) / calc(var(--radius-sm) + var(--topic-prio-pad-y));
+    background-clip: padding-box;
+    box-shadow: inset 0 0 0 1px var(--color-border);
     font-size: 1rem;
   }
+  .topic-prio__select:focus-visible { outline-offset: calc(1px - var(--topic-prio-pad-y)); }
 }
 </style>

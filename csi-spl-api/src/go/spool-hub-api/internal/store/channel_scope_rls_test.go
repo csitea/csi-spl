@@ -27,6 +27,7 @@ var channelScopeTables = []struct{ name, chanCol, msgCol string }{
 	{"channel_subscriptions", "channel_id", ""}, {"topic_head_parts", "channel", ""}, {"embed_visitors", "channel_id", ""},
 	{"message_reactions", "", "msg_id"}, {"message_revisions", "", "msg_id"}, {"message_kind_changes", "", "msg_id"},
 	{"message_moderation", "", "msg_id"}, {"message_answers", "", "answers"},
+	{"message_labels", "", "msg_id"}, // rdb 0361, spec 187 S11
 }
 
 // channelScopeExempt: the tables that name a channel or a message but are
@@ -95,6 +96,8 @@ func seedScopeFix(t *testing.T, pg *Postgres) scopeFix {
 		must(pg.InviteChannelAgent(ctx, c.tenant, c.ch, "box-a", "CLE-07", now))
 		must(seedEmbedVisitor(ctx, pg, c.tenant, c.ch))
 	}
+	labelCatalogue(t, pg, f.a, "scope") // message_labels (rdb 0361): one label per message
+	labelCatalogue(t, pg, f.b, "scope")
 	for _, c := range []struct{ label, tenant, ch string }{
 		{"visit", f.a, f.visit}, {"other", f.a, f.other}, {"dm", f.a, ""},
 		{"lobby", f.a, "lobby"}, {"tasks", f.a, "tasks"}, {"alerts", f.a, "alerts"}, {"b", f.b, f.visit},
@@ -110,6 +113,7 @@ func seedScopeFix(t *testing.T, pg *Postgres) scopeFix {
 		must(err)
 		must(pg.AddReaction(ctx, c.tenant, m.MsgID, "HUM-1", "👍", now.Add(time.Second)))
 		must(pg.SetHidden(ctx, c.tenant, m.MsgID, false, "HUM-1", now.Add(time.Second)))
+		must(pg.AddMessageLabel(ctx, c.tenant, m.MsgID, "scope", "HUM-1", now.Add(time.Second)))
 		must(pg.asOperator(ctx, func(tx pgx.Tx) error { // message_answers: the row ClaimAnswer writes
 			_, err := tx.Exec(ctx, `INSERT INTO message_answers (tenant_id, answers, answer_msg_id, seat, gen) VALUES ($1, $2, $3, 'CLE-07@box-a', 0)`,
 				c.tenant, m.MsgID, uuid4())

@@ -12552,6 +12552,104 @@
         ]
       }
     },
+    "/v1/messages/{msg_id}/labels/{label_id}": {
+      "delete": {
+        "description": "Needs issues.edit and the message's read door (404 when the caller cannot read it). Contract: csi-spl-doc/specs/187-scheduled-tasks-activities/spec.md §4.3.1, §9.1.5.",
+        "operationId": "deleteMessagesByMsgIdLabelsByLabelId",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantHeader"
+          },
+          {
+            "in": "path",
+            "name": "msg_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "a label_id of the workspace's label catalogue (the issue labels)",
+            "in": "path",
+            "name": "label_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Removed (a label the message does not carry: nothing to do)"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "summary": "Remove a label from a message",
+        "tags": [
+          "messages"
+        ]
+      },
+      "put": {
+        "description": "Needs issues.edit and the message's read door (404 when the caller cannot read it). 400 bad_label: the label is not in the workspace's catalogue, or the message carries 20 already. Contract: csi-spl-doc/specs/187-scheduled-tasks-activities/spec.md §4.3.1, §9.1.5.",
+        "operationId": "putMessagesByMsgIdLabelsByLabelId",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantHeader"
+          },
+          {
+            "in": "path",
+            "name": "msg_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "a label_id of the workspace's label catalogue (the issue labels)",
+            "in": "path",
+            "name": "label_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Added (a label the message carries already is left as it is)"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "summary": "Add a label to a message",
+        "tags": [
+          "messages"
+        ]
+      }
+    },
     "/v1/messages/{msg_id}/merge": {
       "post": {
         "operationId": "postMessagesByMsgIdMerge",
@@ -22704,6 +22802,104 @@
           }
         },
         "summary": "Free up resources or Close lane on a discussion: the pause's doors (lobby 409, read door 404, the workspace's \"Who can archive topics\" policy 403 not_allowed, archived 409), then 409 topic_paused; stores the request and posts one notice in the topic",
+        "tags": [
+          "topics"
+        ]
+      }
+    },
+    "/v1/topics/{task_id}/labels/{label_id}": {
+      "delete": {
+        "description": "Needs issues.edit and the topic's read door (404 when the caller cannot read it). Contract: csi-spl-doc/specs/187-scheduled-tasks-activities/spec.md §4.3.1, §9.1.5.",
+        "operationId": "deleteTopicsByTaskIdLabelsByLabelId",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantHeader"
+          },
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "a label_id of the workspace's label catalogue (the issue labels)",
+            "in": "path",
+            "name": "label_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Removed (a label the topic does not carry: nothing to do)"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "summary": "Remove a label from a topic",
+        "tags": [
+          "topics"
+        ]
+      },
+      "put": {
+        "description": "Needs issues.edit and the topic's read door (404 when the caller cannot read it). 400 bad_label: the label is not in the workspace's catalogue, or the topic carries 20 already. Contract: csi-spl-doc/specs/187-scheduled-tasks-activities/spec.md §4.3.1, §9.1.5.",
+        "operationId": "putTopicsByTaskIdLabelsByLabelId",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantHeader"
+          },
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "a label_id of the workspace's label catalogue (the issue labels)",
+            "in": "path",
+            "name": "label_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Added (a label the topic carries already is left as it is)"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "summary": "Add a label to a topic",
         "tags": [
           "topics"
         ]

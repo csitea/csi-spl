@@ -583,7 +583,10 @@ func TestScheduledTaskSeams(t *testing.T) {
 		}},
 		{"a second type:", "scope_query", func(t *store.ScheduledTask) { t.ScopeQuery = "type:message foo" }},
 		{"move on a topic", "action_kind", func(t *store.ScheduledTask) { t.ActionKind = "move" }},
-		{"label on a topic (S11)", "action_kind", func(t *store.ScheduledTask) { t.ActionKind = "label" }},
+		{"label on a topic (S11, built)", "", func(t *store.ScheduledTask) { t.ActionKind, t.Action.Label = "label", "bug" }},
+		{"label on a channel", "action_kind", func(t *store.ScheduledTask) {
+			t.ActionKind, t.Action.Label, t.ScopeObject = "label", "bug", "channel"
+		}},
 		{"agent (S5)", "action_kind", func(t *store.ScheduledTask) { t.ActionKind = "agent" }},
 		{"an issue in one channel", "scope_where", func(t *store.ScheduledTask) { t.ScopeObject, t.ScopeWhere = "issue", []string{"ops"} }},
 		{"under the floor", "interval_min", func(t *store.ScheduledTask) { t.Trigger.IntervalMin = 5 }},

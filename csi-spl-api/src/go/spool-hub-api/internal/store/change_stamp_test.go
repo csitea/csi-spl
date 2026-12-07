@@ -27,6 +27,7 @@ var stampTables = []string{
 	"topic_loops",                   // rdb 0301, spec 182 L1
 	"topic_tags", "topic_tag_links", // rdb 0328, spec 196 T1
 	"channel_loops", "channel_loop_state", // rdb 0338, spec 182 C1
+	"topic_labels", "message_labels", // rdb 0361, spec 187 S11
 }
 
 // stampGlobalTables have no tenant_id: a write moves every tenant's stamp.

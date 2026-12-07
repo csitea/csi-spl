@@ -189,6 +189,7 @@ func (s *Memory) SearchMessages(_ context.Context, tenant string, q SearchQuery)
 			continue
 		}
 		sm := searchMsg(m)
+		sm.Labels = s.objLabelsOfLocked(messageLabelKind, tenant, m.MsgID)
 		if !search.MatchMsg(q.Q.Root, sm) {
 			continue
 		}
@@ -273,7 +274,8 @@ func (s *Memory) SearchTopics(_ context.Context, tenant string, q SearchQuery) (
 	var out []SearchTopicRow
 	for _, id := range order {
 		r := byTask[id]
-		th := search.Topic{TaskID: id, Parent: r.Parent, Channel: r.Channel, Title: r.Title, LastAt: r.LastAt, Msgs: msgs[id]}
+		th := search.Topic{TaskID: id, Parent: r.Parent, Channel: r.Channel, Title: r.Title, LastAt: r.LastAt, Msgs: msgs[id],
+			Labels: s.objLabelsOfLocked(topicLabelKind, tenant, id)}
 		if !search.MatchTopic(q.Q.Root, th) || !q.older(r.LastAt, r.TaskID) {
 			continue
 		}

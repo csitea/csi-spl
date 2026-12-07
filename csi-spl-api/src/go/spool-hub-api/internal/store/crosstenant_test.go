@@ -223,7 +223,16 @@ func seedTenantAll(t *testing.T, pg *Postgres) crossSeed {
 		t.Fatal(err)
 	}
 	// issue_labels, issues, issue_counters (rdb 0047): one labelled issue.
-	if _, err := pg.CreateIssueLabel(ctx, IssueLabel{TenantID: s.tenant, Name: "bug", CreatedBy: hum}, now); err != nil {
+	bug, err := pg.CreateIssueLabel(ctx, IssueLabel{TenantID: s.tenant, Name: "bug", CreatedBy: hum}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// topic_labels, message_labels (rdb 0361, spec 187 S11): the same label
+	// on the seeded topic and its message, through the store API.
+	if err := pg.AddTopicLabel(ctx, s.tenant, s.taskID, bug.LabelID, hum, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := pg.AddMessageLabel(ctx, s.tenant, s.msgID, bug.LabelID, hum, now); err != nil {
 		t.Fatal(err)
 	}
 	iss, err := pg.CreateIssue(ctx, Issue{Discussions: []string{uuid4()}, TenantID: s.tenant, Title: "issue " + s.tenant, Labels: []string{"bug"},

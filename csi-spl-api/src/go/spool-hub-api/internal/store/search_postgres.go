@@ -29,6 +29,7 @@ import (
 type sqlc struct {
 	args []any
 	sig  bool
+	tn   string // the tenant's $n, for a leaf that reads a side table (label:)
 }
 
 func (c *sqlc) arg(v any) string {
@@ -256,8 +257,19 @@ func (c *sqlc) messageLeaf(t *search.Term) string {
 			return "left(m.body, 3) = '```' OR strpos(m.body, E'\\n```') > 0"
 		}
 		return "jsonb_array_length(m.files) > 0"
+	case search.OpLabel:
+		return c.labelled("message_labels", "msg_id", "m.msg_id", t)
 	}
 	return "false"
+}
+
+// labelled is label: on alias col (spec 187 4.3.1, D19): an EXISTS on the
+// object's label table, a probe of its primary key (tenant, id, label).
+// table and idCol are constants; the label is a bind parameter, lower-cased
+// as issue_labels.label_id is (rdb 0047's CHECK).
+func (c *sqlc) labelled(table, idCol, col string, t *search.Term) string {
+	return "EXISTS (SELECT 1 FROM " + table + " ol WHERE ol.tenant_id = " + c.tn + " AND ol." + idCol + " = " + col +
+		" AND ol.label_id = lower(" + c.arg(t.Value) + "::text))"
 }
 
 func (c *sqlc) fileLeaf(t *search.Term) string {
@@ -309,6 +321,8 @@ func (c *sqlc) topicLeaf(t *search.Term) string {
 	case search.OpBefore, search.OpAfter, search.OpOn, search.OpIdle, search.OpChanged:
 		// idle: is an Until (no message since), changed: a From (spec 187 S2)
 		return c.timeRange("t.last_at", t)
+	case search.OpLabel:
+		return c.labelled("topic_labels", "task_id", "t.task_id::uuid", t)
 	}
 	return "false"
 }
@@ -452,6 +466,7 @@ func (s *Postgres) SearchMessages(ctx context.Context, tenant string, q SearchQu
 func searchMessagesSQL(tenant string, q SearchQuery, sig bool, ids []string) (string, []any) {
 	c := &sqlc{sig: sig}
 	t, now := c.arg(tenant), c.arg(q.Now)
+	c.tn = t
 	priv := "true"
 	if q.Viewer != "" {
 		v := c.arg(q.Viewer)
@@ -572,6 +587,7 @@ func (s *Postgres) SearchTopics(ctx context.Context, tenant string, q SearchQuer
 func searchTopicsSQL(tenant string, q SearchQuery, sig bool, ids []string) (string, []any) {
 	c := &sqlc{sig: sig}
 	t, now := c.arg(tenant), c.arg(q.Now)
+	c.tn = t
 	// The read door per MESSAGE, before the aggregate: a topic's
 	// title, parties, kinds and count come only from rows the viewer may read,
 	// and a topic with none of them is not there. It was decided on the whole

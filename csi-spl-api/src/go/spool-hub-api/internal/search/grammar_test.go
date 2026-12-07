@@ -404,3 +404,36 @@ func TestIdleChangedKeyEpic(t *testing.T) {
 		}
 	}
 }
+
+// Grammar 1.9 (spec 187 row S11, D19): label: applies to messages and topics
+// too, from the one label catalogue; MatchMsg and MatchTopic read the
+// object's labels in any case; a label-only query still searches issues.
+// RED CONTROL: leave TypeMessage out of label:'s Applies and
+// "type:message label:urgent" is refused ("does not apply to").
+func TestLabelOnTopicsAndMessages(t *testing.T) {
+	for _, q := range []string{"type:message label:urgent", "type:topic label:urgent", "type:issue label:urgent"} {
+		if _, err := Parse(q, now); err != nil {
+			t.Errorf("%q: %v, want it parsed", q, err)
+		}
+	}
+	q, err := Parse("label:Urgent", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []Type{TypeMessage, TypeTopic, TypeIssue}; !reflect.DeepEqual(q.Types, want) {
+		t.Errorf("label:Urgent searches %v, want %v", q.Types, want)
+	}
+	m, other := mTask, mTask
+	m.Labels = []string{"bug", "urgent"}
+	th, bare := Topic{TaskID: task1, Labels: []string{"urgent"}}, Topic{TaskID: task1}
+	if !MatchMsg(q.Root, m) || MatchMsg(q.Root, other) {
+		t.Errorf("MatchMsg: labelled %v, bare %v; want true, false", MatchMsg(q.Root, m), MatchMsg(q.Root, other))
+	}
+	if !MatchTopic(q.Root, th) || MatchTopic(q.Root, bare) {
+		t.Errorf("MatchTopic: labelled %v, bare %v; want true, false", MatchTopic(q.Root, th), MatchTopic(q.Root, bare))
+	}
+	// CONTROL: a type label: does not reach is still refused.
+	if _, err := Parse("type:file label:urgent", now); err == nil {
+		t.Error(`"type:file label:urgent": parsed, want refused`)
+	}
+}

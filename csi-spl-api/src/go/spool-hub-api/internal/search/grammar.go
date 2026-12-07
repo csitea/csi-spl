@@ -20,8 +20,10 @@ import (
 // 154 row B5, SPL-4197): type:contact, the reader's own contacts. 1.7 (spec
 // 100 section 15, SPL-6251): type:calendar, the workspace's calendar entries.
 // 1.8 (spec 187 row S2, SPL-6568): idle: and changed: on topics and issues;
-// key: and epic: on issues (spec 187 D23).
-const Version = "1.8"
+// key: and epic: on issues (spec 187 D23). 1.9 (spec 187 row S11,
+// SPL-7443): label: on topics and messages too, from the one label
+// catalogue (spec 187 D19).
+const Version = "1.9"
 
 // Limits (search-v1 §1, §2.1).
 const (
@@ -221,7 +223,7 @@ var Operators = []Operator{
 	{Name: OpStatus, Values: "status", Applies: []Type{TypeIssue}, Example: "status:wip", Doc: "issue status: one of the workflow's names (older names such as in_progress still work; paused = onhold)"},
 	{Name: OpPriority, Aliases: []string{"prio"}, Values: "priority", Applies: []Type{TypeIssue}, Example: "prio:1", Doc: "issue priority, a number (prio=1 works too)"},
 	{Name: OpAssignee, Values: "id", Applies: []Type{TypeIssue}, Example: "assignee:me", Doc: "issue assignee: a member or agent id, me, or none"},
-	{Name: OpLabel, Values: "text", Applies: []Type{TypeIssue}, Example: "label:bug", Doc: "issue label"},
+	{Name: OpLabel, Values: "text", Applies: []Type{TypeMessage, TypeTopic, TypeIssue}, Example: "label:bug", Doc: "a label of the workspace's one label catalogue, on an issue, a topic or a message"},
 	{Name: OpIdle, Values: "age", Applies: []Type{TypeTopic, TypeIssue}, Example: "idle:30d", Doc: "nothing new for this long (24h, 7d, 2w): a topic with no message since, an issue not changed since"},
 	{Name: OpChanged, Values: "age", Applies: []Type{TypeTopic, TypeIssue}, Example: "changed:7d", Doc: "changed within this long (24h, 7d, 2w): a topic with a message since, an issue changed since; the inverse of idle:"},
 	{Name: OpKey, Values: "issue", Applies: []Type{TypeIssue}, Example: "key:SPL-7", Doc: "exactly this issue, by its key (key:SPL-7 is not SPL-70)"},
@@ -812,7 +814,7 @@ func typeSet(ts []Type) map[Type]bool {
 // word, so an operator-only query ("idle:30d") keeps its sections.
 func defaultTypes(root *Node) map[Type]bool {
 	cand := typeSet(DefaultTypes)
-	if !hasText(root) {
+	if !hasText(root) && !hasLabelTerm(root) {
 		delete(cand, TypeIssue)
 	}
 	implied := map[Type]bool{}
@@ -837,6 +839,17 @@ func defaultTypes(root *Node) map[Type]bool {
 		return implied
 	}
 	return cand
+}
+
+// hasLabelTerm reports a label: term anywhere (negated too): label: reaches
+// issues, topics and messages alike (1.9, spec 187 D19), so a label-only
+// query keeps the issue section it searched before 1.9.
+func hasLabelTerm(root *Node) bool {
+	found := false
+	walk(root, func(n *Node) {
+		found = found || (n.Kind == Leaf && n.Term.Op == OpLabel)
+	})
+	return found
 }
 
 // hasText reports a free-text word not under a Not.

@@ -29,7 +29,7 @@ type taskAction struct {
 var taskActions = map[string]taskAction{
 	"move":         {objects: []string{"message"}, apply: taskMove},
 	"archive":      {objects: []string{"message", "topic", "issue", "channel"}, apply: taskArchive},
-	"label":        {objects: []string{"issue"}, apply: taskLabel},
+	"label":        {objects: []string{"issue", "topic", "message"}, apply: taskLabel},
 	"set_priority": {objects: []string{"topic", "issue"}, apply: taskSetPriority},
 	"notify":       {objects: []string{"message", "topic", "issue", "channel"}, apply: taskNotify},
 }
@@ -196,9 +196,13 @@ func (s *Server) taskMayEditIssue(ctx context.Context, rc taskRunCtx) bool {
 	return rc.actor.viewer == "" || s.allowed(ctx, rc.actor.viewer, rc.tenant, rbac.IssuesEdit)
 }
 
-// taskLabel adds the action's label to an issue (updateIssue; topics and
-// messages are row S11's). An issue that has it already is left as it is.
+// taskLabel adds the action's label to an issue (updateIssue), a topic or
+// a message (row S11's label store, taskObjectLabel in object_labels.go).
+// An object that has it already is left as it is.
 func taskLabel(ctx context.Context, s *Server, rc taskRunCtx, o *taskObject) error {
+	if o.Kind == "topic" || o.Kind == "message" {
+		return taskObjectLabel(ctx, s, rc, o)
+	}
 	if o.issue == nil {
 		return errTaskNoIssues
 	}

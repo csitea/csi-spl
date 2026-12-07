@@ -17,7 +17,7 @@ SPL-6067.
 | T008 | S8 wui (then agy for the locales) | T007, T011, T012 | `simple_coding`, `i18n` | not started |
 | T009 | S9 e2e | T008 | `tests` | not started |
 | T010 | S10 docs | T003-T008, T011, T012 | `specs_and_docs` | not started |
-| T011 | S11 labels on topics and messages | T002 | `complex_coding` | not started |
+| T011 | S11 labels on topics and messages | T002 | `complex_coding` | done (SPL-7443; grammar 1.9, rdb 0361) |
 | T012 | S12 cron trigger | parser: —; store and runner part: T003 | `simple_coding` | done (parser 4fc040744, SPL-6571; store and runner part S12b, SPL-7343) |
 
 Parallel now: T001, T002 and T012's parser. T011 after T002 (both edit

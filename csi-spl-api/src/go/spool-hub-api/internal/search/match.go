@@ -20,7 +20,8 @@ type Msg struct {
 	FromID, FromBox       string
 	ToID, ToBox           string
 	ReceivedAt            time.Time
-	Files                 int // attachments carried
+	Files                 int      // attachments carried
+	Labels                []string // its label_ids (label:, spec 187 D19)
 }
 
 // File is one attachment of a stored message.
@@ -37,6 +38,7 @@ type Topic struct {
 	TaskID, Parent, Channel, Title string
 	LastAt                         time.Time
 	Msgs                           []Msg
+	Labels                         []string // its label_ids (label:, spec 187 D19)
 }
 
 // Entity is a robot, user, channel, box, tenant or event.
@@ -116,9 +118,22 @@ func MatchMsg(n *Node, m Msg) bool {
 			return m.TaskID == t.Value
 		case OpBefore, OpAfter, OpOn:
 			return inRange(m.ReceivedAt, t)
+		case OpLabel:
+			return hasLabel(m.Labels, t.Value)
 		}
 		return false
 	})
+}
+
+// hasLabel: one of labels is value, in any case (an issue_labels.label_id
+// is a lower-case slug).
+func hasLabel(labels []string, value string) bool {
+	for _, l := range labels {
+		if strings.EqualFold(l, value) {
+			return true
+		}
+	}
+	return false
 }
 
 // AgentEnd reports whether id is an agent: not a member (HUM-), a guest
@@ -187,6 +202,8 @@ func MatchTopic(n *Node, th Topic) bool {
 			return th.TaskID == t.Value
 		case OpBefore, OpAfter, OpOn, OpIdle, OpChanged:
 			return inRange(th.LastAt, t)
+		case OpLabel:
+			return hasLabel(th.Labels, t.Value)
 		}
 		return false
 	})
@@ -230,12 +247,7 @@ func MatchEntity(n *Node, e Entity) bool {
 			}
 			return strings.EqualFold(e.Assignee, t.ID)
 		case OpLabel:
-			for _, l := range e.Labels {
-				if strings.EqualFold(l, t.Value) {
-					return true
-				}
-			}
-			return false
+			return hasLabel(e.Labels, t.Value)
 		case OpIs:
 			switch t.Enum {
 			case "online":

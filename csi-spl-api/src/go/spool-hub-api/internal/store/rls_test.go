@@ -108,6 +108,8 @@ var rlsTables = []string{
 	"workspace_kind_pauses",
 	// rdb 0356, spec 186 7.1.9 (SPL-7064): a topic's Free up resources request
 	"topic_free_requests",
+	// rdb 0361, spec 187 S11 (SPL-7443): labels on topics and messages
+	"topic_labels", "message_labels",
 }
 
 // TestRLSCoversEveryTenantTable: a table that gains a tenant_id column must

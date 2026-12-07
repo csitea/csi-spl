@@ -50,8 +50,9 @@ func TestIssueGrammar(t *testing.T) {
 		{"assignee:me", []Type{TypeIssue}, true, false},
 		{"assignee:none", []Type{TypeIssue}, false, true},
 		{"assignee:hum-3", []Type{TypeIssue}, true, false},
-		{"label:search", []Type{TypeIssue}, true, false},
-		{"label:bug", []Type{TypeIssue}, false, false},
+		// 1.9 (spec 187 D19): label: also reaches topics and messages
+		{"label:search", []Type{TypeMessage, TypeTopic, TypeIssue}, true, false},
+		{"label:bug", []Type{TypeMessage, TypeTopic, TypeIssue}, false, false},
 	}
 	for _, c := range cases {
 		q, err := Parse(c.q, now)

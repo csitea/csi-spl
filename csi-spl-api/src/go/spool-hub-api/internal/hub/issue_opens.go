@@ -20,7 +20,7 @@ import (
 // issueUnopened: i is still to do (not done, not discarded, not a level-1
 // row), assigned to viewer, not created by viewer, and viewer never opened it.
 func issueUnopened(i store.Issue, viewer string, opened map[int]bool) bool {
-	if viewer == "" || i.Assignee != viewer || i.CreatedBy == viewer || i.IsEpic() {
+	if viewer == "" || i.Assignee != viewer || i.CreatedBy == viewer || i.IsEpic() || i.ArchivedAt != nil || i.Archived {
 		return false
 	}
 	if i.Status == store.IssueDone || i.Status == store.IssueDiss {

@@ -62,6 +62,7 @@ type issueJSON struct {
 	UpdatedAt   string   `json:"updated_at"`
 	CompletedAt string   `json:"completed_at"`
 	CanceledAt  string   `json:"canceled_at"`
+	ArchivedAt  string   `json:"archived_at,omitempty"`
 	// Unopened (SPL-1559, rdb 0184): the viewer has not opened this issue
 	// yet. Set on a member's list and single-issue reads; a tenant-wide
 	// issue frame leaves it out (it is per viewer).
@@ -145,7 +146,7 @@ func toIssueJSON(i store.Issue, get issueGetter) issueJSON {
 	return issueJSON{Key: i.Key(), Number: i.Number, Title: i.Title, Description: i.Description, Status: i.Status,
 		Priority: i.Priority, Level: i.Level, Assignee: i.Assignee, Reviewer: i.Reviewer, Labels: labels, Deadline: optRFC(i.Deadline),
 		Parent: parent, Kind: kind, Epic: epic, TaskID: i.TaskID, Channel: IssueChannel, CreatedBy: i.CreatedBy, CreatedAt: rfc(i.CreatedAt),
-		UpdatedBy: i.UpdatedBy, UpdatedAt: rfc(i.UpdatedAt), CompletedAt: optRFC(i.CompletedAt), CanceledAt: optRFC(i.CanceledAt)}
+		UpdatedBy: i.UpdatedBy, UpdatedAt: rfc(i.UpdatedAt), CompletedAt: optRFC(i.CompletedAt), CanceledAt: optRFC(i.CanceledAt), ArchivedAt: optRFC(i.ArchivedAt)}
 }
 
 func toLabelJSON(l store.IssueLabel) issueLabelJSON {
@@ -464,7 +465,11 @@ func (s *Server) updateIssue(ctx context.Context, tenant, actor string, number i
 		}
 		return store.Issue{}, ie
 	}
-	if out.ClosedArchived { // SPL-1643: the tabs drop the epic and its issues
+	if out.ClosedArchived { // SPL-1643: the tabs drop (or mark archived per epic, SPL-7077) the epic and its issues
+		if out.ArchivedAt == nil {
+			at := out.UpdatedAt.UTC()
+			out.ArchivedAt = &at
+		}
 		s.fanoutIssue(ctx, tenant, map[string]any{"type": issueFrame, "op": "archive", "issue": toIssueJSON(out, s.storeGetter(ctx, tenant)),
 			"descendants": descendantKeys(out.Prefix, out.ArchivedWith)})
 	} else {
@@ -554,12 +559,19 @@ type issueFilter struct {
 	viewer                  string          // SPL-1559: the member whose unopened marks the list carries; "" = none
 	sheet                   bool            // P5-06: the browser's sheet, read without descriptions
 	discussion              string          // spec 153 3.5: only issues linking this topic; "" = any
+	includeArchived         bool            // SPL-7077: include archived rows (never deleted ones)
 }
 
 // issueSheetStore reads the list without descriptions (P5-06): the sheet
 // paints none, and the open issue is the by-number read.
 type issueSheetStore interface {
 	ListIssueSheet(ctx context.Context, tenant string) ([]store.Issue, error)
+}
+
+// issueArchivedStore lists live + archived rows (never deleted ones, SPL-7077).
+type issueArchivedStore interface {
+	ListIssuesWithArchived(ctx context.Context, tenant string) ([]store.Issue, error)
+	ListIssueSheetWithArchived(ctx context.Context, tenant string) ([]store.Issue, error)
 }
 
 // issueCounterStore reads the highest number the tenant handed out
@@ -616,6 +628,36 @@ func intSet(v string, max int) (map[int]bool, bool) {
 	return out, true
 }
 
+// normalizeStatus maps a first-set name (in_progress, ...) and 10-archived
+// to the status the store keeps, then checks each one; archived and
+// non-archived are the SPL-7077 pseudo statuses, and archived turns
+// include_archived on.
+func (f *issueFilter) normalizeStatus() *issueErr {
+	for st := range f.status {
+		if st == "10-archived" {
+			delete(f.status, st)
+			f.status["archived"] = true
+			continue
+		}
+		if n := store.NormalizeIssueStatus(st); n != st {
+			delete(f.status, st)
+			f.status[n] = true
+		}
+	}
+	for s := range f.status {
+		if s == "archived" || s == "non-archived" {
+			continue
+		}
+		if !store.ValidIssueStatus(s) {
+			return badIssue("status must be one of " + strings.Join(store.IssueStatuses, ", ") + ", archived, non-archived")
+		}
+	}
+	if f.status["archived"] {
+		f.includeArchived = true
+	}
+	return nil
+}
+
 // parseIssueFilter reads ?status=&priority=&level=&assignee=&reviewer=&label=&label_match=
 // &deadline_before=&deadline_after=&sort=&dir=&limit=&cursor=. assignee "me" is the caller,
 // "none" is unassigned; reviewer "none" is no reviewer.
@@ -627,20 +669,13 @@ func parseIssueFilter(v map[string][]string, me string) (issueFilter, *issueErr)
 		return v[k][0]
 	}
 	f := issueFilter{status: csvSet(get("status")), label: csvSet(get("label")), assignee: map[string]bool{},
-		reviewer: noneAsEmpty(csvSet(get("reviewer"))), labelAll: get("label_match") == "all"}
+		reviewer: noneAsEmpty(csvSet(get("reviewer"))), labelAll: get("label_match") == "all",
+		includeArchived: cascadeValue(get("include_archived"))}
 	if lm := get("label_match"); lm != "" && lm != "any" && lm != "all" {
 		return f, badIssue("label_match must be any or all")
 	}
-	for st := range f.status { // a first-set name (in_progress, ...) still filters
-		if n := store.NormalizeIssueStatus(st); n != st {
-			delete(f.status, st)
-			f.status[n] = true
-		}
-	}
-	for s := range f.status {
-		if !store.ValidIssueStatus(s) {
-			return f, badIssue("status must be one of " + strings.Join(store.IssueStatuses, ", "))
-		}
+	if ie := f.normalizeStatus(); ie != nil {
+		return f, ie
 	}
 	for a := range csvSet(get("assignee")) {
 		switch a {
@@ -705,7 +740,7 @@ func (f issueFilter) match(i store.Issue, get issueGetter) bool {
 			return false
 		}
 	}
-	if !allows(f.parent, i.Parent) || !allows(f.status, i.Status) || !allows(f.priority, i.Priority) ||
+	if !allows(f.parent, i.Parent) || !f.matchStatus(i) || !allows(f.priority, i.Priority) ||
 		!allows(f.level, i.Level) || !allows(f.assignee, i.Assignee) || !allows(f.reviewer, i.Reviewer) ||
 		!f.labelsMatch(i.Labels) {
 		return false
@@ -717,6 +752,23 @@ func (f issueFilter) match(i store.Issue, get issueGetter) bool {
 		return false
 	}
 	return true
+}
+
+// matchStatus matches live and archived rows against f.status (SPL-7077):
+// an archived row's filter status is "archived" (10-archived); it never matches
+// a workflow status or "non-archived", and matches an empty filter only when
+// includeArchived is set.
+func (f issueFilter) matchStatus(i store.Issue) bool {
+	if i.ArchivedAt != nil {
+		if len(f.status) > 0 {
+			return f.status["archived"]
+		}
+		return f.includeArchived
+	}
+	if len(f.status) == 0 {
+		return true
+	}
+	return f.status["non-archived"] || f.status[i.Status]
 }
 
 // allows: an empty filter set allows every value, a non-empty one only its own.
@@ -757,6 +809,49 @@ func allowsAll[K comparable](set map[K]bool, vs []K) bool {
 	return true
 }
 
+// issueLister picks the store read for f: live rows, or live + archived
+// ones (SPL-7077), each as full rows or as the sheet without descriptions.
+func issueLister(is store.Issues, f issueFilter) func(context.Context, string) ([]store.Issue, error) {
+	if f.includeArchived {
+		if as, ok := is.(issueArchivedStore); ok {
+			if f.sheet {
+				return as.ListIssueSheetWithArchived
+			}
+			return as.ListIssuesWithArchived
+		}
+		return is.ListIssues
+	}
+	if ss, ok := is.(issueSheetStore); ok && f.sheet {
+		return ss.ListIssueSheet
+	}
+	return is.ListIssues
+}
+
+// keepAndCount keeps the rows f matches (and, with ?discussion=, that link
+// the topic) and counts them per status; an archived row counts as
+// "archived" (SPL-7077), a key present only when f includes archived rows.
+func (f issueFilter) keepAndCount(all []store.Issue, get issueGetter, linked map[int]bool) ([]store.Issue, map[string]int) {
+	kept := make([]store.Issue, 0, len(all))
+	counts := map[string]int{}
+	for _, st := range store.IssueStatuses {
+		counts[st] = 0
+	}
+	if f.includeArchived {
+		counts["archived"] = 0
+	}
+	for _, i := range all {
+		if (linked == nil || linked[i.Number]) && f.match(i, get) {
+			kept = append(kept, i)
+			if i.ArchivedAt != nil {
+				counts["archived"]++
+			} else {
+				counts[i.Status]++
+			}
+		}
+	}
+	return kept, counts
+}
+
 // listIssues is the one list path (browser and agent). A page is f.limit
 // rows (0 = the whole list), in the order of issues_page.go.
 func (s *Server) listIssues(ctx context.Context, tenant string, f issueFilter) (map[string]any, *issueErr) {
@@ -764,11 +859,7 @@ func (s *Server) listIssues(ctx context.Context, tenant string, f issueFilter) (
 	if ie != nil {
 		return nil, ie
 	}
-	list := is.ListIssues
-	if ss, ok := is.(issueSheetStore); ok && f.sheet {
-		list = ss.ListIssueSheet
-	}
-	all, err := list(ctx, tenant)
+	all, err := issueLister(is, f)(ctx, tenant)
 	if err != nil {
 		s.o.Log.Error().Err(err).Str("tenant", tenant).Msg("issue list")
 		return nil, &issueErr{http.StatusInternalServerError, "internal", "issues unavailable"}
@@ -794,18 +885,8 @@ func (s *Server) listIssues(ctx context.Context, tenant string, f issueFilter) (
 			linked[n] = true
 		}
 	}
-	kept := make([]store.Issue, 0, len(all))
-	counts := map[string]int{}
-	for _, st := range store.IssueStatuses {
-		counts[st] = 0
-	}
 	get := getterOf(all)
-	for _, i := range all {
-		if (linked == nil || linked[i.Number]) && f.match(i, get) {
-			kept = append(kept, i)
-			counts[i.Status]++
-		}
-	}
+	kept, counts := f.keepAndCount(all, get, linked)
 	page, next := pageIssues(kept, f, f.limit)
 	opened, ie := s.issuesOpenedBy(ctx, tenant, f.viewer)
 	if ie != nil {
@@ -859,7 +940,7 @@ func epicSummaries(all []store.Issue) []epicSummary {
 	by := map[int]*epicSummary{}
 	out := []*epicSummary{}
 	for _, i := range all {
-		if !i.IsEpic() {
+		if !i.IsEpic() || i.ArchivedAt != nil {
 			continue
 		}
 		e := &epicSummary{Key: i.Key(), Kind: i.Kind, Number: i.Number, Title: i.Title, Status: i.Status, Counts: map[string]int{}}
@@ -871,7 +952,7 @@ func epicSummaries(all []store.Issue) []epicSummary {
 	}
 	for _, i := range all {
 		e := by[i.Parent]
-		if i.IsEpic() || e == nil {
+		if i.IsEpic() || i.ArchivedAt != nil || e == nil {
 			continue
 		}
 		e.Total++
@@ -949,12 +1030,28 @@ func (s *Server) handleViewIssue(w http.ResponseWriter, r *http.Request, t store
 		writeErr(w, http.StatusNotFound, "not_found", "no such issue")
 		return
 	}
-	i, err := is.GetIssue(r.Context(), t.ID, n)
+	incArch := cascadeValue(r.URL.Query().Get("include_archived"))
+	var (
+		i   store.Issue
+		err error
+	)
+	if incArch {
+		i, err = is.GetIssueAnyState(r.Context(), t.ID, n)
+	} else {
+		i, err = is.GetIssue(r.Context(), t.ID, n)
+	}
 	if ie := storeIssueErr(err); ie != nil {
 		writeIssueErr(w, ie)
 		return
 	}
-	out := toIssueJSON(i, s.storeGetter(r.Context(), t.ID))
+	get := s.storeGetter(r.Context(), t.ID)
+	if incArch && (i.ArchivedAt != nil || i.Archived) {
+		get = func(p int) (store.Issue, bool) {
+			pi, perr := is.GetIssueAnyState(r.Context(), t.ID, p)
+			return pi, p != 0 && perr == nil
+		}
+	}
+	out := toIssueJSON(i, get)
 	hum, _ := s.memberID(r, t.ID)
 	s.withFullDiscussions(r.Context(), t.ID, hum, s.originMemberOf(r), &out)
 	if hum != "" {
@@ -1162,7 +1259,8 @@ func (s *Server) handleArchiveIssue(w http.ResponseWriter, r *http.Request) {
 		writeForbidden(w, rbac.TenantSettings, "only the member who created "+cur.Key()+" or an admin may archive it")
 		return
 	}
-	out, kids, err := is.ArchiveIssue(r.Context(), t.ID, n, actor, s.o.Now(), cascadeParam(r))
+	now := s.o.Now().UTC()
+	out, kids, err := is.ArchiveIssue(r.Context(), t.ID, n, actor, now, cascadeParam(r))
 	if ie := storeIssueErr(err); ie != nil {
 		if ie.status == http.StatusInternalServerError {
 			s.o.Log.Error().Err(err).Str("tenant", t.ID).Int("number", n).Msg("issue archive")
@@ -1170,6 +1268,7 @@ func (s *Server) handleArchiveIssue(w http.ResponseWriter, r *http.Request) {
 		writeIssueErr(w, ie)
 		return
 	}
+	out.ArchivedAt = &now
 	body := toIssueJSON(out, s.storeGetter(r.Context(), t.ID))
 	keys := descendantKeys(out.Prefix, kids)
 	s.fanoutIssue(r.Context(), t.ID, map[string]any{"type": issueFrame, "op": "archive", "issue": body, "descendants": keys})
@@ -1212,6 +1311,7 @@ func (s *Server) handleUnarchiveIssue(w http.ResponseWriter, r *http.Request) {
 		writeIssueErr(w, ie)
 		return
 	}
+	out.ArchivedAt = nil
 	body := toIssueJSON(out, s.storeGetter(r.Context(), t.ID))
 	keys := descendantKeys(out.Prefix, kids)
 	s.fanoutIssue(r.Context(), t.ID, map[string]any{"type": issueFrame, "op": "create", "issue": body, "descendants": keys})

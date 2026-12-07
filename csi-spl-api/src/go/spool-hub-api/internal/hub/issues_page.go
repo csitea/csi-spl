@@ -49,8 +49,12 @@ type issueCursor struct {
 }
 
 func encodeIssueCursor(by, dir string, i store.Issue) string {
+	st := i.Status
+	if i.ArchivedAt != nil {
+		st = "archived"
+	}
 	raw, _ := json.Marshal(issueCursor{Sort: by, Dir: dir, Number: i.Number, Priority: i.Priority, Level: i.Level,
-		Deadline: i.Deadline, Updated: i.UpdatedAt, Created: i.CreatedAt, Title: i.Title, Status: i.Status,
+		Deadline: i.Deadline, Updated: i.UpdatedAt, Created: i.CreatedAt, Title: i.Title, Status: st,
 		Assignee: i.Assignee, Label: firstLabel(i)})
 	return base64.RawURLEncoding.EncodeToString(raw)
 }
@@ -141,6 +145,9 @@ func cellOf(i store.Issue, by string) issueCell {
 	case "title":
 		return issueCell{s: strings.ToLower(i.Title)}
 	case "status":
+		if i.ArchivedAt != nil {
+			return issueCell{n: int64(len(store.IssueStatuses))}
+		}
 		return issueCell{n: int64(statusRank(i.Status))}
 	case "assignee":
 		return issueCell{empty: i.Assignee == "", s: i.Assignee}

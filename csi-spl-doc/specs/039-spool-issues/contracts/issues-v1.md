@@ -8,7 +8,7 @@ agents use their own socket (§6). Errors are `{error, detail}`.
 | method | path | permission | answer |
 |---|---|---|---|
 | GET | `/v1/view/issues?<filters>` | topics.read | 200 `{prefix, statuses, counts, issues, labels, channel, default_discussion}` |
-| GET | `/v1/view/issues/{ref}` | topics.read | 200 `{issue}`; 404 `not_found` |
+| GET | `/v1/view/issues/{ref}` | topics.read | 200 `{issue}`; 404 `not_found`; `?include_archived=1` also answers an archived issue (§4.1) |
 | POST | `/v1/issues` | notes.send | 201 `{issue}` |
 | PATCH | `/v1/issues/{ref}` | notes.send | 200 `{issue}`; 404 `not_found` |
 | DELETE | `/v1/issues/{ref}` | notes.send + (creator, or `tenant.settings`) | 200 `{issue}` (the row as deleted); 404 `not_found`; 403 `forbidden`; 409 `issue_has_children` |
@@ -52,6 +52,9 @@ from then on. The discussion topic and the number stay.
 - `kind`: `epic` (carries the reserved label `epic`) or `issue`; `epic`: the
   parent epic's key on an issue, `""` on an epic (`parent` is the same key)
 - unset `deadline`, `parent`, `completed_at`, `canceled_at` read `""`
+- `archived_at` (SPL-7077): only on an archived row, which only a read with
+  `include_archived=1` or `status=archived` returns (§4.1); left out on a
+  live row
 - `task_id` + `channel`: the discussion topic. Post a comment as an ordinary
   browser `send` with this `task_id`, `channel` `issues`, `is_parent` 0.
   `issues` is a reserved channel id, not a channel (spec §Discussion space,
@@ -191,6 +194,25 @@ A PATCH also takes `cascade: true`, the confirmation of an epic close (§9);
 `epic` takes epic keys (any-of: their issues), `kind` is `epic` or `issue`.
 `counts` is per status over the filtered set, with every status present.
 `epics` is the §8 summary over EVERY issue of the tenant.
+
+### 4.1 Archived rows: `include_archived` (SPL-7077, spec FR-015)
+
+- A list without `include_archived` and without an archive status answers
+  as before: live rows only. Every client that does not ask is unchanged.
+- `include_archived=1` (also `true`, `yes`) adds the tenant's archived rows,
+  each with `archived_at`; a deleted row is never returned.
+- `status` also takes `archived` (written `10-archived` too: only archived
+  rows; it implies `include_archived`) and `non-archived` (only live rows,
+  of any status). A workflow status (`wip`, ...) matches live rows only,
+  whatever an archived row's stored status was.
+- With archived rows asked, `counts` adds `archived` (the archived rows of
+  the filtered set; they count in no workflow status); `sort=status` puts
+  them after `done`. `epics` stays over live rows only.
+- `GET /v1/view/issues/{ref}?include_archived=1` and its `/history` answer
+  an archived issue (with `archived_at`, never `unopened`); a deleted one
+  stays 404.
+- An `op: "archive"` frame's `issue` carries `archived_at`; an unarchive
+  answer and its `create` frame leave it out.
 
 ## 5. Live frames on `/v1/wui/ws`
 

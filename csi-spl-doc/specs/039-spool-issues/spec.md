@@ -184,7 +184,7 @@ Refined the same morning (binding where it differs from the first request):
   | `view` | `list`, `status` | List or By status (a phone keeps its card list) |
   | `sort`, `dir` | a sheet column; `asc`, `desc` | the sheet's sort |
   | `unread` | `1` | Unread (the viewer's own unread issues) |
-  | `status` | a status | the Status filter |
+  | `status` | a status; with `epic` also `10-archived`, `non-archived` (FR-015) | the Status filter |
   | `priority` | `1`..`5` | the Priority filter |
   | `level` | `1`..`3` | the Level filter |
   | `assignee` | a person id, `me`, `none` | the Assignee filter |
@@ -545,6 +545,58 @@ no place to set an order): reorder in the panel.
 priority, how to drag, sort and filter. It is the export of a qto doc: the
 change is made there and exported (T017h).
 
+
+## Archived issues per epic (FR-015, SPL-7077)
+
+Owner HUM-10, t1 327bbab9, 2026-12-02:
+
+> add the status=10-archived , when one is in the issues section and
+> traverses the epics in this view prio-05 (msg 88e82603)
+
+> and the All by default should mean to show also the archived issues , per
+> epic (msg b768c82c)
+
+> but there should be a filter called - non-archived , to show only the
+> non-carchived issues per epic (msg 4ae67a4d)
+
+- **Per epic only.** With an epic picked (`?epic=`, not Unread), desktop list,
+  By status and the phone's filter sheet, the Status filter reads:
+  **All** (the default: the epic's open, done AND archived issues),
+  **Non-archived** (only its issues that are not archived: the All of every
+  other view), `01-eval` .. `09-done` (live rows of that status only) and
+  `10-archived` (only its archived issues). Without an epic the filter,
+  the list and the tab stay as they were: no archived row, no new option;
+  a `status=archived` or `non-archived` left over from an epic is dropped.
+- **An archived row reads as archived**: muted, with an **Archived** pill,
+  its status shown `10-archived`, never unopened, never overdue; its cells
+  are read-only (no inline edit, no drag, no delete button). By status
+  per epic adds a last group `10-archived` (it folds like the others; it is
+  neither a drop target nor a + to file into). Sorting by status puts it after
+  `09-done`.
+- **Live frames.** Per epic, under All or `10-archived`, an `op: "archive"`
+  frame marks the row and its descendants archived in place instead of
+  dropping them; every other view drops them as before. A delete always
+  drops.
+- **URL (FR-013).** `status=10-archived` (read as `archived`) and
+  `status=non-archived` are kept only with `epic`; `fold` may name
+  `archived` with `epic`.
+- **The hub** answers it with `include_archived=1` and the `archived` /
+  `non-archived` status values (contract `contracts/issues-v1.md` section
+  4.1). A list call without them answers as before, so every other client
+  (the agents' `spool issue`, the calendar, search, hours) is unchanged.
+  Deleted rows are never listed. The epic summary (`epics`, FR-014) stays
+  over live rows only.
+- **The mock hub** (`utils/issues.mjs`) follows the same rule.
+- Code: `csi-spl-api/src/go/spool-hub-api/internal/hub/issues.go`
+  (`matchStatus`, `listIssues`), `internal/store/issues_postgres.go`
+  (`ListIssuesWithArchived`, `ListIssueSheetWithArchived`),
+  `csi-spl-wui/src/composables/useIssueFilters.ts` (`buildServerFilter`,
+  `perEpicMode`), `utils/issues.mjs`, `utils/issues-view.mjs`
+  (`applyIssueFrame`), `utils/issues-list-url.ts`, `pages/issues.vue`.
+  Tests: `internal/hub/issues_archived_test.go`,
+  `internal/store/issues_archived_test.go` (memory and PostgreSQL),
+  `csi-spl-wui/tests/unit/issues-archived-filter.test.mjs`,
+  `tests/e2e/issues-views.test.mjs`.
 
 ## MVP now / next
 

@@ -10,6 +10,10 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { importTs, importTsPatched } from './lib/load-ts.mjs'
 import { getErrors, noteError, resetErrorJournal } from '../../src/composables/errorJournal.mjs'
+// error-journal.client.ts writes a vue record only once its lazy import of
+// the trail helper resolves: loaded here first, that import is a cache hit,
+// not a disk read that outlasts settle() on a loaded box (SPL-7416).
+import '../../src/utils/vue-error-trail.mjs'
 
 const { APP_UPDATED_NOTE, createChunkNoteFilter } = await importTs('src/utils/chunk-note.ts')
 
@@ -101,21 +105,27 @@ describe('the note follows chunk-reload\'s reload decision (behaviour)', () => {
   })
   Object.defineProperty(globalThis, 'navigator', { configurable: true, get: () => ({ onLine: online }) })
 
-  /** One page load: a fresh window, both plugins set up afresh, their hooks returned. */
-  async function pageLoads() {
+  /**
+   * One page load: a fresh window, both plugins set up afresh, their hooks
+   * returned. `reloadedMsAgo` stamps chunk-reload's key that long before the
+   * plugins read it, after the imports: on a loaded box the imports alone
+   * outlast the 10 s guard (SPL-7416).
+   */
+  async function pageLoads(reloadedMsAgo) {
     win = new EventTarget()
     win.location = { reload: () => reloads.push(Date.now()) }
     globalThis.window = win
     const { default: chunkReload } = await importTs('src/plugins/chunk-reload.client.ts')
     const { default: journal } = await importTsPatched('src/plugins/error-journal.client.ts',
       "from '@/composables/errorJournal.mjs'", "from '~/composables/errorJournal.mjs'; import.meta.client = true")
+    if (reloadedMsAgo !== undefined) store.set(KEY, String(Date.now() - reloadedMsAgo))
     const hooks = {}
     const nuxtApp = { hook: (name, fn) => { hooks[name] = fn } }
     chunkReload(nuxtApp)
     journal(nuxtApp)
     return hooks
   }
-  const pageLoad = async () => (await pageLoads())['vue:error']
+  const pageLoad = async (reloadedMsAgo) => (await pageLoads(reloadedMsAgo))['vue:error']
   /** A chunk failure no caller caught, as the browser dispatches it. */
   function rejection(reason) {
     const ev = new Event('unhandledrejection', { cancelable: true })
@@ -157,8 +167,7 @@ describe('the note follows chunk-reload\'s reload decision (behaviour)', () => {
   })
 
   it('W1: a chunk failure inside the 10 s guard after a reload does not reload, so it stays an error', async () => {
-    store.set(KEY, String(Date.now() - 3000))
-    const vueError = await pageLoad()
+    const vueError = await pageLoad(3000)
     preloadError()
     vueError(CHUNK, null, '')
     await settle()
@@ -208,8 +217,7 @@ describe('the note follows chunk-reload\'s reload decision (behaviour)', () => {
   })
 
   it('F1 CONTROL: inside the 10 s guard every source keeps its error', async () => {
-    store.set(KEY, String(Date.now() - 3000))
-    const hooks = await pageLoads()
+    const hooks = await pageLoads(3000)
     /* three failures, three objects: the journal merges one object's records */
     const chunk = () => new TypeError(CHUNK.message)
     hooks['app:error'](chunk())

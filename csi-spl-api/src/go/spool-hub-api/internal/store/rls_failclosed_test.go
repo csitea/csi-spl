@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -19,7 +20,9 @@ import (
 // level security, at least one policy that scopes it to app.tenant_id, and no
 // policy that lets a statement without a tenant read a tenant's row or write
 // any row. A new table (RBAC, search, keys, M2/M4, ...) that forgets any of
-// that turns this red.
+// that turns this red. Every restrictive policy that still passes with the
+// tenant set and its sub-scope setting unset must be in unscopedRestrictive
+// with its reason (r17-04).
 //
 // One kind of policy is not a tenant statement's policy and is left out: a
 // FOR SELECT policy TO roles that are all confined - NOLOGIN, not superuser,
@@ -61,6 +64,7 @@ func tenantPolicyGaps(ctx context.Context, dsn string, setup func(pgx.Tx) error)
 		name      string
 		on, force bool
 		policies  []policyRow
+		fill      map[string]any // every other text column foreign, every boolean true
 	}
 	var tables []*table
 	rows, err := tx.Query(ctx, `SELECT c.relname, c.relrowsecurity, c.relforcerowsecurity
@@ -110,15 +114,31 @@ func tenantPolicyGaps(ctx context.Context, dsn string, setup func(pgx.Tx) error)
 		if err := prow.Err(); err != nil {
 			return nil, err
 		}
+		if tb.fill, err = otherColumnFill(ctx, tx, tb.name); err != nil {
+			return nil, err
+		}
+	}
+	fills := map[string]map[string]any{}
+	for _, tb := range tables {
+		fills[tb.name] = tb.fill
 	}
 
 	// eval evaluates expr for one synthetic row of tb (tenant_id = tenant, or
-	// NULL when tenant is nil) under the current settings. An error is not
-	// read as "not TRUE": it is returned, and becomes a gap.
+	// NULL when tenant is nil; every other text column a foreign value and
+	// every boolean true, so an OR <other column> branch is TRUE) under the
+	// current settings. An error is not read as "not TRUE": it is returned,
+	// and becomes a gap.
 	eval := func(tb, expr string, tenant *string) (bool, error) {
-		row := `{"tenant_id": null}`
+		rec := map[string]any{"tenant_id": nil}
+		for k, v := range fills[tb] {
+			rec[k] = v
+		}
 		if tenant != nil {
-			row = fmt.Sprintf(`{"tenant_id": %q}`, *tenant)
+			rec["tenant_id"] = *tenant
+		}
+		row, err := json.Marshal(rec)
+		if err != nil {
+			return false, err
 		}
 		id := pgx.Identifier{tb}.Sanitize()
 		var ok bool
@@ -126,7 +146,7 @@ func tenantPolicyGaps(ctx context.Context, dsn string, setup func(pgx.Tx) error)
 		if err != nil {
 			return false, err
 		}
-		err = sp.QueryRow(ctx, `SELECT COALESCE((`+expr+`), false) FROM (SELECT (jsonb_populate_record(NULL::`+id+`, $1::jsonb)).*) AS `+id, row).Scan(&ok)
+		err = sp.QueryRow(ctx, `SELECT COALESCE((`+expr+`), false) FROM (SELECT (jsonb_populate_record(NULL::`+id+`, $1::jsonb)).*) AS `+id, string(row)).Scan(&ok)
 		if err != nil {
 			sp.Rollback(ctx) //nolint:errcheck
 			return false, err
@@ -237,7 +257,124 @@ func tenantPolicyGaps(ctx context.Context, dsn string, setup func(pgx.Tx) error)
 			gaps = append(gaps, fmt.Sprintf("%s: no tenant policy on app.tenant_id (tenant reads own=%v, writes own=%v; policies %d)", tb.name, reads, writes, len(tb.policies)))
 		}
 	}
+	// 3. A restrictive policy narrows a tenant statement to a sub-scope
+	// (channel, member, agent, human). With the tenant set and every
+	// sub-scope setting unset, one that still passes narrows nothing: a
+	// request path that forgets its sub-scope sees the whole workspace. Each
+	// such policy is listed in unscopedRestrictive with its reason; a new one
+	// is a gap, and so is a listed one that no longer passes.
+	passes := map[string]bool{}
+	for _, tb := range tables {
+		for _, p := range tb.policies {
+			if p.permissive {
+				continue
+			}
+			key := tb.name + "." + p.name
+			for _, expr := range []string{p.using, checkExpr(p)} {
+				if expr == "" || passes[key] {
+					continue
+				}
+				ok, err := eval(tb.name, expr, str("t-gate-x"))
+				if err != nil {
+					gaps = append(gaps, fmt.Sprintf("%s: restrictive policy does not evaluate: %v", key, err))
+					break
+				}
+				passes[key] = ok
+			}
+			if passes[key] && unscopedRestrictive[key] == "" {
+				gaps = append(gaps, fmt.Sprintf("%s: restrictive policy passes with tenant t-gate-x and every sub-scope setting unset: scope it, or list it in unscopedRestrictive with its reason", key))
+			}
+		}
+	}
+	for key := range unscopedRestrictive {
+		if !passes[key] {
+			gaps = append(gaps, fmt.Sprintf("%s: listed in unscopedRestrictive but no restrictive policy of that name passes unscoped: drop the line", key))
+		}
+	}
 	return gaps, nil
+}
+
+// unscopedRestrictive lists each restrictive policy that passes for a tenant
+// statement whose sub-scope setting is unset, with the reason that is safe.
+// Keyed per table, so a new table that copies an unscoped guard is listed by
+// hand, never inherited.
+var unscopedRestrictive = map[string]string{
+	"channels.channel_scope":              whyChannelScope,
+	"channel_humans.channel_scope":        whyChannelScope,
+	"channel_subscriptions.channel_scope": whyChannelScope,
+	"embed_visitors.channel_scope":        whyChannelScope,
+	"messages.channel_scope":              whyChannelScope,
+	"topic_head_parts.channel_scope":      whyChannelScope,
+	"message_answers.channel_scope":       whyChannelScope,
+	"message_kind_changes.channel_scope":  whyChannelScope,
+	"message_moderation.channel_scope":    whyChannelScope,
+	"message_reactions.channel_scope":     whyChannelScope,
+	"message_revisions.channel_scope":     whyChannelScope,
+
+	"hours_entries.member_scope":        whyMemberScope,
+	"hours_entry_spans.member_scope":    whyMemberScope,
+	"hours_minutes.member_scope":        whyMemberScope,
+	"member_hourly_prices.member_scope": whyMemberScope,
+
+	"messages.agent_scope":             whyAgentScope,
+	"deliveries.agent_scope":           whyAgentScope,
+	"dedicated_agents.agent_scope":     whyAgentScope,
+	"dedicated_agents.agent_no_insert": whyAgentScope,
+	"dedicated_agents.agent_no_update": whyAgentScope,
+	"dedicated_agents.agent_no_delete": whyAgentScope,
+
+	"channels.public_export_no_visitors":           whyPublicExport,
+	"messages.public_export_no_visitors":           whyPublicExport,
+	"tenant_memberships.public_export_no_visitors": whyPublicExport,
+
+	"workspace_doc_item.human_lock":    whyDocChildLock,
+	"workspace_doc_rev_log.human_lock": whyDocChildLock,
+}
+
+const (
+	whyChannelScope = "rdb 0169: app.channel_scope unset is a member request, which reads every channel of its workspace; " +
+		"a visitor request runs only in inChannel, which sets it (TestEmbedVisitorPathNeverInTenant)"
+	whyMemberScope = "rdb 0176, 0295: app.member_id unset is the biz owner's or the time accountant's list, which reads every member; " +
+		"inMember and memberBatch set it and refuse an empty member (ErrNoMember)"
+	whyAgentScope = "rdb 0219: app.agent_id unset is a human, staff or operator session; no running hub sets it yet " +
+		"(dedicated_postgres.go), so the guard is dormant and tenant_scope still binds"
+	whyPublicExport = "rdb 0172: binds spool_public_export only and narrows on the row (visitor channel, channel_guest role), " +
+		"never on a setting: it passes for the gate's non-visitor row"
+	whyDocChildLock = "rdb 0256: WITH CHECK (true), a create writes the document and its root item in one statement; " +
+		"the read side follows workspace_doc's own human_lock through the IN"
+)
+
+// gateForeign is the value of every text column but tenant_id in the gate's
+// synthetic row: no setting the gate makes ever equals it.
+const gateForeign = "t-gate-foreign"
+
+// otherColumnFill maps every text column of table but tenant_id to
+// gateForeign and every boolean column to true.
+func otherColumnFill(ctx context.Context, tx pgx.Tx, table string) (map[string]any, error) {
+	// text and unbounded varchar only: a char(3) or varchar(n) column would
+	// refuse the foreign value, and the gate would read that as a gap
+	rows, err := tx.Query(ctx, `SELECT a.attname, a.atttypid = 'bool'::regtype
+		FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+		WHERE n.nspname = current_schema() AND c.relname = $1 AND a.attnum > 0 AND NOT a.attisdropped
+		  AND a.attname <> 'tenant_id'
+		  AND (a.atttypid IN ('bool'::regtype, 'text'::regtype) OR (a.atttypid = 'varchar'::regtype AND a.atttypmod = -1))`, table)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	fill := map[string]any{}
+	for rows.Next() {
+		var col string
+		var isBool bool
+		if err := rows.Scan(&col, &isBool); err != nil {
+			return nil, err
+		}
+		fill[col] = gateForeign
+		if isBool {
+			fill[col] = true
+		}
+	}
+	return fill, rows.Err()
 }
 
 func show(s *string) string {
@@ -305,6 +442,26 @@ func TestRLSGateControl(t *testing.T) {
 			CREATE ROLE scratch_gate_reader NOLOGIN;
 			CREATE POLICY wide ON scratch_gate TO scratch_gate_reader USING (true)`,
 			`scratch_gate.wide: tenant unset: USING is TRUE for a row with tenant_id ""`},
+		// r17-04: an OR on another column. The synthetic row sets every
+		// boolean true and every text column to a foreign value.
+		{"OR a boolean column", `CREATE TABLE scratch_gate (tenant_id text NOT NULL, flag boolean NOT NULL DEFAULT false);
+			ALTER TABLE scratch_gate ENABLE ROW LEVEL SECURITY; ALTER TABLE scratch_gate FORCE ROW LEVEL SECURITY;
+			CREATE POLICY tenant_scope ON scratch_gate USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '') OR flag)`,
+			`scratch_gate.tenant_scope: tenant unset: USING is TRUE for a row with tenant_id ""`},
+		{"OR a text column", `CREATE TABLE scratch_gate (tenant_id text NOT NULL, note text);
+			ALTER TABLE scratch_gate ENABLE ROW LEVEL SECURITY; ALTER TABLE scratch_gate FORCE ROW LEVEL SECURITY;
+			CREATE POLICY tenant_scope ON scratch_gate USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '') OR note IS NOT NULL)`,
+			`scratch_gate.tenant_scope: tenant unset: USING is TRUE for a row with tenant_id ""`},
+		// r17-04: rdb 0169's unscoped restrictive guard on a table that is not
+		// in unscopedRestrictive.
+		{"unlisted unscoped restrictive", goodGate + `;
+			ALTER TABLE scratch_gate ADD COLUMN channel text;
+			CREATE POLICY channel_scope ON scratch_gate AS RESTRICTIVE
+				USING (CASE WHEN NULLIF(current_setting('app.channel_scope', true), '') IS NULL THEN 1 END IS NOT NULL
+				       OR channel = current_setting('app.channel_scope', true))`,
+			"scratch_gate.channel_scope: restrictive policy passes with tenant t-gate-x and every sub-scope setting unset"},
+		{"listed restrictive dropped", `DROP POLICY member_scope ON hours_minutes`,
+			"hours_minutes.member_scope: listed in unscopedRestrictive but no restrictive policy of that name passes unscoped"},
 	}
 	for _, c := range cases {
 		gaps, err := tenantPolicyGaps(ctx, dsn, func(tx pgx.Tx) error {
@@ -319,10 +476,14 @@ func TestRLSGateControl(t *testing.T) {
 		}
 	}
 	// And the good forms pass: the gate is not red for everything. The second
-	// is rdb 0143's: FOR SELECT USING (true) TO a confined NOLOGIN role.
+	// is rdb 0143's: FOR SELECT USING (true) TO a confined NOLOGIN role. The
+	// third a restrictive sub-scope that narrows when its setting is unset.
 	for _, ddl := range []string{goodGate, goodGate + `;
 		CREATE ROLE scratch_gate_reader NOLOGIN;
-		CREATE POLICY wide ON scratch_gate FOR SELECT TO scratch_gate_reader USING (true)`} {
+		CREATE POLICY wide ON scratch_gate FOR SELECT TO scratch_gate_reader USING (true)`, goodGate + `;
+		ALTER TABLE scratch_gate ADD COLUMN channel text, ADD COLUMN flag boolean;
+		CREATE POLICY channel_scope ON scratch_gate AS RESTRICTIVE
+			USING (channel = NULLIF(current_setting('app.channel_scope', true), ''))`} {
 		gaps, err := tenantPolicyGaps(ctx, dsn, func(tx pgx.Tx) error {
 			_, err := tx.Exec(ctx, ddl)
 			return err

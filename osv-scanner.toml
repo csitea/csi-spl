@@ -74,6 +74,14 @@
 #    nitropack build tooling) moved to 11.0.10 by the pnpm override
 #    minimatch@>=10.0.0 <11.0.1. Removed from package.json
 #    pnpm.auditConfig.ignoreGhsas too.
+#  - vue-i18n 11.4.22 (npm, GHSA-mp7h-j8pr-w35w, high, published 2026-12-04
+#    21:24Z, SPL-7421): a false positive of the OSV data, the class of the
+#    nuxt entries above. GitHub's record (read 2026-12-07) lists no fix for
+#    >= 7.0.0 < 9.0.0, fixed 11.4.14 for >= 9.0.0 <= 11.4.13; the OSV record
+#    (modified 2026-12-05T18:48Z) carries the first range as introduced 7.0.0
+#    with no upper bound, so every vue-i18n >= 7 matches. pnpm audit (GitHub
+#    data) does not list it. Remove when api.osv.dev lists an upper bound for
+#    the 7.0.0 range, or osv-scanner names the ignore unused.
 
 # SPL-2908: the three nuxt 3.21.11 advisories that reddened workflow 70 on 2026-10-22.
 [[IgnoredVulns]]
@@ -101,3 +109,9 @@ reason = "nuxt + @nuxt/nitro-server 4.6.4 since SPL-5070, outside the advisory: 
 id = "GHSA-96x6-fvhx-49hg" # SPL-5804
 ignoreUntil = 2026-12-30
 reason = "nuxt 4.6.4 since SPL-5070, outside the advisory: GitHub's own record (gh api /advisories/GHSA-96x6-fvhx-49hg) bounds the unpatched 3.x range at < 4.0.0 and lists 4.x fixed in 4.6.4, but the OSV record drops that 3.x upper bound (introduced 3.0.0, no fixed), so osv-scanner 2.6.0 matches every later version. A false positive of the OSV data, pnpm audit (workflow 15) does not list it. Remove when osv-scanner names the ignore unused."
+
+# SPL-7421: vue-i18n GHSA-mp7h-j8pr-w35w, an OSV data defect (header bullet).
+[[IgnoredVulns]]
+id = "GHSA-mp7h-j8pr-w35w" # SPL-7421
+ignoreUntil = 2027-01-05
+reason = "vue-i18n 11.4.22 since SPL-7332, outside the advisory: GitHub's own record (gh api /advisories/GHSA-mp7h-j8pr-w35w, published 2026-12-04T21:24Z, read 2026-12-07) bounds the ranges at >= 7.0.0 < 9.0.0 (no fix) and >= 9.0.0 <= 11.4.13 (fixed 11.4.14), but the OSV record (api.osv.dev, modified 2026-12-05T18:48Z) carries the first range as introduced 7.0.0 with no upper bound, so osv-scanner 2.6.0 matches every vue-i18n >= 7. A false positive of the OSV data, pnpm audit (workflow 15) does not list it. Remove when api.osv.dev lists an upper bound for the 7.0.0 range, or osv-scanner names the ignore unused."

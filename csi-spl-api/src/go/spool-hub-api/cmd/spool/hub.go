@@ -309,7 +309,9 @@ func hubOptions(ctx context.Context, hc *config.Hub, log zerolog.Logger, st stor
 	opts.UploadTokenKey = auth.UploadTokenKey(ac) // SPL-1815: any instance checks the upload token
 	opts.InviteIDKey = auth.InviteIDKey(ac)       // SPL-5706: invite ids keyed, same on every instance
 	logCookiePosture(log, ac, nc)
-	logRLSPosture(ctx, log, st)
+	if err := checkRLSPosture(ctx, log, st, hc.Env, os.Getenv(allowRLSBypassEnv) == "1"); err != nil {
+		return opts, err
+	}
 	opts.Auth = auth.New(ac, log, authOptions(hc, log, st, bs, originTenant))
 	log.Info().Str("default_locale", hc.DefaultLocale).Msg("i18n")
 	if err := enableNativeSignIn(opts.Auth, nc, st, log); err != nil {
@@ -577,19 +579,35 @@ func logCookiePosture(log zerolog.Logger, ac *auth.Config, nc *auth.NativeConfig
 	}
 }
 
-// logRLSPosture says whether tenant row level security binds this hub's
-// database role (017 FR-SEC-013/014). It only logs; a memory store is silent.
-func logRLSPosture(ctx context.Context, log zerolog.Logger, st store.Store) {
-	pg, ok := st.(*store.Postgres)
+// allowRLSBypassEnv lets an lde hub start on a role that row level security
+// does not bind (017 FR-SEC-013/014, r17-02). Any other env ignores it.
+const allowRLSBypassEnv = "SPOOL_HUB_ALLOW_RLS_BYPASS"
+
+// rlsProber is what the start guard reads from the Postgres store; a fake
+// in the tests.
+type rlsProber interface {
+	RLSBypassed(ctx context.Context) (bool, error)
+	HubRoleCanLiftRLS(ctx context.Context) ([]string, error)
+}
+
+// checkRLSPosture says whether tenant row level security binds this hub's
+// database role (017 FR-SEC-013/014) and refuses the start when it does not:
+// a superuser or BYPASSRLS role, or one that could lift FORCE itself. Only an
+// lde hub with SPOOL_HUB_ALLOW_RLS_BYPASS=1 goes on, with a warning. A probe
+// that fails only warns; a store that is not Postgres is silent.
+func checkRLSPosture(ctx context.Context, log zerolog.Logger, st any, env string, allow bool) error {
+	pg, ok := st.(rlsProber)
 	if !ok {
-		return
+		return nil
 	}
+	var refuse []string
 	// rdb 0014 row level security binds only a role that is neither
 	// superuser nor BYPASSRLS; say which one this hub got.
 	if by, err := pg.RLSBypassed(ctx); err != nil {
 		log.Warn().Err(err).Msg("db.rls_role_unknown")
 	} else if by {
 		log.Warn().Str("severity", "WARNING").Msg("db.rls_bypassed: the hub role is superuser or BYPASSRLS, tenant RLS policies do not apply")
+		refuse = append(refuse, "the hub role is superuser or BYPASSRLS")
 	} else {
 		log.Info().Msg("db.rls_role_bound: the hub role is subject to row level security")
 	}
@@ -599,9 +617,20 @@ func logRLSPosture(ctx context.Context, log zerolog.Logger, st store.Store) {
 	} else if len(why) > 0 {
 		log.Warn().Str("severity", "WARNING").Int("paths", len(why)).Str("first", why[0]).
 			Msg("db.rls_liftable: the hub role could switch tenant row level security off (it should not own the tables)")
+		refuse = append(refuse, "the hub role could switch it off: "+why[0])
 	} else {
 		log.Info().Msg("db.rls_not_liftable: the hub role cannot switch row level security off")
 	}
+	if len(refuse) == 0 {
+		return nil
+	}
+	if allow && env == config.LocalDevEnv {
+		log.Warn().Str("severity", "WARNING").Str("env", env).
+			Msg("db.rls_bypass_allowed: " + allowRLSBypassEnv + "=1 on lde, starting on a role row level security does not bind")
+		return nil
+	}
+	return fmt.Errorf("tenant row level security does not bind the hub's database role (%s): connect as the runtime login, not the owner or a superuser (%s=1 is honoured on lde only, this env is %q)",
+		strings.Join(refuse, "; "), allowRLSBypassEnv, env)
 }
 
 // sessionRevoker is the store's per-human session cut-offs; nil when it

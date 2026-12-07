@@ -2,7 +2,11 @@ package auth
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"os"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -13,7 +17,45 @@ import (
 
 // PgCredStore is the CredStore on rdb 0009 (password_credentials,
 // email_verification_tokens, password_reset_tokens).
-type PgCredStore struct{ Pool *pgxpool.Pool }
+//
+// LoginKey keys the hash of native_login_failures' subject and client_ip
+// (rdb 0360): each is stored as hmac-sha256(LoginKey, value) hex, so the
+// table holds no email and no address. Nil: derived from
+// SPOOL_HUB_AUTH_SESSION_KEY, the secret every hub instance shares; with
+// neither, the login-failure calls refuse rather than store plaintext.
+type PgCredStore struct {
+	Pool     *pgxpool.Pool
+	LoginKey []byte
+}
+
+const labelLoginFailures = "spool-auth-login-failures-v1"
+
+var errLoginKeyUnset = errors.New("auth: native_login_failures needs SPOOL_HUB_AUTH_SESSION_KEY (at least 32 bytes) to hash its subject and client_ip")
+
+func (p PgCredStore) loginKey() ([]byte, error) {
+	if len(p.LoginKey) > 0 {
+		return p.LoginKey, nil
+	}
+	k := os.Getenv("SPOOL_HUB_AUTH_SESSION_KEY")
+	if len(k) < minSessionKeyLen || isPlaceholder(k) {
+		return nil, errLoginKeyUnset
+	}
+	return subkey(k, labelLoginFailures), nil
+}
+
+// loginHashes is the stored form of a subject and a client address.
+func (p PgCredStore) loginHashes(subject, ip string) (string, string, error) {
+	key, err := p.loginKey()
+	if err != nil {
+		return "", "", err
+	}
+	h := func(v string) string {
+		m := hmac.New(sha256.New, key)
+		m.Write([]byte(v))
+		return hex.EncodeToString(m.Sum(nil))
+	}
+	return h(subject), h(ip), nil
+}
 
 // localeOrEmpty keeps rdb 0017's CHECK from ever refusing a register: an
 // unsupported value is stored as NULL.
@@ -197,8 +239,12 @@ func (p PgCredStore) TouchLogin(ctx context.Context, subject string, now time.Ti
 	return err
 }
 
-// LoginFailures counts in rdb 0311 native_login_failures (FR-006b).
+// LoginFailures counts in rdb 0311 native_login_failures (FR-006b), by the
+// hashed subject and address (rdb 0360).
 func (p PgCredStore) LoginFailures(ctx context.Context, subject, ip string, since time.Time) (fromIP, all int, err error) {
+	if subject, ip, err = p.loginHashes(subject, ip); err != nil {
+		return 0, 0, err
+	}
 	err = p.Pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE client_ip = $2), count(*)
 		FROM native_login_failures WHERE subject = $1 AND failed_at >= $3`, subject, ip, since).Scan(&fromIP, &all)
 	return fromIP, all, err
@@ -210,6 +256,10 @@ func (p PgCredStore) LoginFailures(ctx context.Context, subject, ip string, sinc
 // The prune of every row older than since rides in the same transaction,
 // so the table holds at most one window of attempts.
 func (p PgCredStore) ClaimLoginAttempt(ctx context.Context, subject, ip string, now, since time.Time, perIP, perAll int) (bool, error) {
+	subject, ip, err := p.loginHashes(subject, ip)
+	if err != nil {
+		return false, err
+	}
 	tx, err := p.Pool.Begin(ctx)
 	if err != nil {
 		return false, err
@@ -239,14 +289,22 @@ func (p PgCredStore) ClaimLoginAttempt(ctx context.Context, subject, ip string, 
 // ReleaseLoginAttempt deletes one row the claim inserted (rows with the
 // same subject, address and instant are interchangeable).
 func (p PgCredStore) ReleaseLoginAttempt(ctx context.Context, subject, ip string, at time.Time) error {
-	_, err := p.Pool.Exec(ctx, `DELETE FROM native_login_failures WHERE ctid = (
+	subject, ip, err := p.loginHashes(subject, ip)
+	if err != nil {
+		return err
+	}
+	_, err = p.Pool.Exec(ctx, `DELETE FROM native_login_failures WHERE ctid = (
 		SELECT ctid FROM native_login_failures
 		 WHERE subject = $1 AND client_ip = $2 AND failed_at = $3 LIMIT 1)`, subject, ip, at)
 	return err
 }
 
-// ClearLoginFailures deletes the subject's rows of rdb 0311.
+// ClearLoginFailures deletes the subject's rows of rdb 0311 (by its hash).
 func (p PgCredStore) ClearLoginFailures(ctx context.Context, subject string) (int, error) {
+	subject, _, err := p.loginHashes(subject, "")
+	if err != nil {
+		return 0, err
+	}
 	tag, err := p.Pool.Exec(ctx, `DELETE FROM native_login_failures WHERE subject = $1`, subject)
 	return int(tag.RowsAffected()), err
 }

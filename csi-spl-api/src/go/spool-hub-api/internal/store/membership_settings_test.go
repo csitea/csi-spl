@@ -174,6 +174,28 @@ func TestMembershipSettings(t *testing.T) {
 				t.Fatalf("page_size clear: %v %v", got.PageSize, err)
 			}
 
+			// spec 039 FR-014 (SPL-7363): the epic panel's sort is its own
+			// {col, dir} key of the same override; a null clears it.
+			if err := ms.SetMembershipSettings(ctx, a, t1, map[string]any{"issues_epics_sort": auth.IssuesSort{Col: "manual", Dir: "desc"}}); err != nil {
+				t.Fatal(err)
+			}
+			if got, err = ms.MembershipSettings(ctx, a, t1); err != nil || got.IssuesEpicsSort == nil ||
+				*got.IssuesEpicsSort != (auth.IssuesSort{Col: "manual", Dir: "desc"}) || got.IssuesSort == nil {
+				t.Fatalf("issues_epics_sort stored: %+v %+v %v", got.IssuesEpicsSort, got.IssuesSort, err)
+			}
+			if over := base.Overlay(got); over.IssuesEpicsSort == nil || over.IssuesEpicsSort.Col != "manual" {
+				t.Fatalf("issues_epics_sort overlay: %+v", over.IssuesEpicsSort)
+			}
+			if o, err := ms.MembershipSettings(ctx, a, t2); err != nil || o.IssuesEpicsSort != nil {
+				t.Fatalf("issues_epics_sort leaked to another tenant: %+v %v", o.IssuesEpicsSort, err)
+			}
+			if err := ms.SetMembershipSettings(ctx, a, t1, map[string]any{"issues_epics_sort": nil}); err != nil {
+				t.Fatal(err)
+			}
+			if got, err = ms.MembershipSettings(ctx, a, t1); err != nil || got.IssuesEpicsSort != nil || got.IssuesSort == nil {
+				t.Fatalf("issues_epics_sort clear: %+v %v", got.IssuesEpicsSort, err)
+			}
+
 			// No membership: write is ErrNotFound.
 			if err := ms.SetMembershipSettings(ctx, b, t2, map[string]any{"preferred_theme": "dark"}); !errors.Is(err, ErrNotFound) {
 				t.Fatalf("write with no membership: %v", err)

@@ -1212,3 +1212,120 @@ func calendarFilterHandler(t *testing.T, hooks store.AuthHooks) *auth.Handler {
 	}
 	return h
 }
+
+// spec 039 FR-014 (SPL-7363, plan row T017d): issues_epics_sort is the Issues
+// left panel's epic sort, kept per workspace in the membership override like
+// calendar_filter: {col: manual|title|priority|updated|created, dir: asc|desc}
+// or null; anything else is 400 unsupported_issues_epics_sort, and the session
+// claim answers the stored value (memory and Postgres stores).
+func TestPreferencesIssuesEpicsSort(t *testing.T) {
+	for name, st := range fenceStores(t) {
+		t.Run(name, func(t *testing.T) { issuesEpicsSortCase(t, st) })
+	}
+}
+
+func issuesEpicsSortCase(t *testing.T, st fenceStore) {
+	ctx, now := context.Background(), time.Now()
+	id := func() string {
+		b := make([]byte, 4)
+		rand.Read(b) //nolint:errcheck
+		return hex.EncodeToString(b)
+	}
+	wsA, wsB := "t"+id(), "t"+id()
+	for _, tid := range []string{wsA, wsB} {
+		pub, _, _ := ed25519.GenerateKey(nil)
+		if err := st.CreateTenant(ctx, store.Tenant{ID: tid, RootPubKey: pub}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hooks := store.AuthHooks{H: st, Policy: store.AdmitPolicy{BootstrapOwner: true}}
+	h := calendarFilterHandler(t, hooks)
+	who := auth.Identity{Provider: "google", Subject: "eps-" + id()}
+	who.Email = who.Subject + "@example.com"
+	cookie := func(tenant string) *http.Cookie {
+		t.Helper()
+		hum, err := hooks.Register(ctx, who, tenant)
+		if err != nil {
+			t.Fatalf("register %q: %v", tenant, err)
+		}
+		return auth.MintSessionCookie(h, auth.Session{V: 1, Provider: who.Provider, Subject: who.Subject,
+			Email: who.Email, HumanID: hum, Tenant: tenant, IssuedAt: now.Unix(), Exp: now.Add(time.Hour).Unix()})
+	}
+	claim := func(ck *http.Cookie) string {
+		t.Helper()
+		code, body := fenceCall(h, ck, http.MethodGet, "/api/v1/auth/session", "")
+		var out map[string]json.RawMessage
+		if code != http.StatusOK || json.Unmarshal([]byte(body), &out) != nil {
+			t.Fatalf("session: %d %s", code, body)
+		}
+		if v, ok := out["issues_epics_sort"]; ok {
+			return string(v)
+		}
+		t.Fatalf("session has no issues_epics_sort claim: %s", body)
+		return ""
+	}
+	put := func(ck *http.Cookie, body string) (int, string) {
+		return fenceCall(h, ck, http.MethodPut, "/api/v1/auth/preferences", body)
+	}
+	ckA, ckB := cookie(wsA), cookie(wsB)
+	if got := claim(ckA); got != "null" {
+		t.Fatalf("never picked: %s, want null (manual)", got)
+	}
+	for _, col := range auth.IssuesEpicsSortColumns {
+		for _, dir := range auth.IssuesSortDirs {
+			want := `{"col":"` + col + `","dir":"` + dir + `"}`
+			if code, body := put(ckA, `{"issues_epics_sort":`+want+`}`); code != http.StatusOK || !strings.Contains(body, `"issues_epics_sort":`+want) {
+				t.Fatalf("put %s: %d %s", want, code, body)
+			}
+			if got := claim(ckA); got != want {
+				t.Fatalf("session after %s: %s", want, got)
+			}
+		}
+	}
+	const kept = `{"col":"priority","dir":"asc"}`
+	if code, body := put(ckA, `{"issues_epics_sort":`+kept+`}`); code != http.StatusOK {
+		t.Fatalf("put kept: %d %s", code, body)
+	}
+	if got := claim(ckB); got != "null" {
+		t.Fatalf("A's epic sort leaked into workspace B: %s", got)
+	}
+	// The C2 red control: "rank" is no epic sort.
+	for _, bad := range []string{`{"col":"rank","dir":"asc"}`, `{"col":"key","dir":"asc"}`, `{"col":"manual","dir":"up"}`,
+		`{"col":"manual"}`, `{"col":"title","dir":"asc","x":1}`, `{"col":"Title","dir":"asc"}`, `[]`, `"manual"`, `{}`} {
+		code, body := put(ckA, `{"issues_epics_sort":`+bad+`}`)
+		if code != http.StatusBadRequest || !strings.Contains(body, `"unsupported_issues_epics_sort"`) {
+			t.Errorf("%s: %d %s, want 400 unsupported_issues_epics_sort", bad, code, body)
+		}
+	}
+	if got := claim(ckA); got != kept {
+		t.Fatalf("a refused put changed A: %s", got)
+	}
+	// It is its own key: issues_sort does not move it, nor it issues_sort.
+	if code, body := put(ckA, `{"issues_sort":{"col":"key","dir":"desc"}}`); code != http.StatusOK || strings.Contains(body, "issues_epics_sort") {
+		t.Fatalf("put issues_sort: %d %s", code, body)
+	}
+	if got := claim(ckA); got != kept {
+		t.Fatalf("issues_sort moved issues_epics_sort: %s", got)
+	}
+	// null forgets it (back to manual), in A only.
+	if code, body := put(ckA, `{"issues_epics_sort":null}`); code != http.StatusOK || !strings.Contains(body, `"issues_epics_sort":null`) {
+		t.Fatalf("clear: %d %s", code, body)
+	}
+	if got := claim(ckA); got != "null" {
+		t.Fatalf("session after null: %s", got)
+	}
+}
+
+// The native login answer carries the issues_epics_sort claim too (null when
+// never picked), like GET /session.
+func TestPreferencesIssuesEpicsSortNativeLogin(t *testing.T) {
+	r, _ := newPRig(t, "", true)
+	r.signedIn(t, browser(t), "person@example.com")
+	got := r.post(t, browser(t), "login", map[string]string{"email": "person@example.com", "password": pwA, "tenant": "acme"})
+	if got.code != http.StatusOK {
+		t.Fatalf("login: %d %s", got.code, got.raw)
+	}
+	if v, ok := got.body["issues_epics_sort"]; !ok || v != nil {
+		t.Fatalf("login answer must carry issues_epics_sort null: %s", got.raw)
+	}
+}

@@ -563,6 +563,9 @@ type sessionResp struct {
 	// IssuesSort is the Issues list default sort (CLE-35099), null when never
 	// picked (the WUI then sorts priority ascending, 1 at the top).
 	IssuesSort *IssuesSort `json:"issues_sort"`
+	// IssuesEpicsSort is the Issues left panel's epic sort (spec 039 FR-014),
+	// per tenant, null when never picked (the WUI then keeps the manual order).
+	IssuesEpicsSort *IssuesSort `json:"issues_epics_sort"`
 	// PaneSizes is the two vertical dividers' widths as fractions of the
 	// window (CLE-35099, SPL-1182), flat or per view (spec 078 FR-007), null
 	// when never dragged (default layout).
@@ -657,6 +660,7 @@ func (h *Handler) session(w http.ResponseWriter, r *http.Request) {
 		out.PhoneApp = h.viewPref(ctx, s, PrefPhoneApp)
 		out.IssuesColumns = h.issueColumns(ctx, s)
 		out.IssuesSort = h.issuesSort(ctx, s)
+		out.IssuesEpicsSort = h.issuesEpicsSort(ctx, s)
 		out.PaneSizes = h.paneSizes(ctx, s)
 		out.TimeZone = h.timeZone(ctx, s)
 		out.KeyboardShortcuts = h.keyboardShortcuts(ctx, s)
@@ -1134,6 +1138,7 @@ type preferencesReq struct {
 	PhoneApp           json.RawMessage `json:"phone_app"`
 	IssuesColumns      json.RawMessage `json:"issues_columns"`
 	IssuesSort         json.RawMessage `json:"issues_sort"`
+	IssuesEpicsSort    json.RawMessage `json:"issues_epics_sort"`
 	PaneSizes          json.RawMessage `json:"pane_sizes"`
 	TimeZone           json.RawMessage `json:"time_zone"`
 	KeyboardShortcuts  json.RawMessage `json:"keyboard_shortcuts"`
@@ -1231,6 +1236,8 @@ type prefsIn struct {
 	hasCalFilter                                        bool
 	pageSize                                            *int // page_size, nil = null (SPL-6933)
 	hasPageSize                                         bool
+	epicsSort                                           *IssuesSort // issues_epics_sort, nil = null (spec 039 FR-014)
+	hasEpicsSort                                        bool
 	prof                                                profileIn // first_name, last_name, phone (profile.go)
 }
 
@@ -1248,6 +1255,9 @@ func parsePreferences(req preferencesReq) (p prefsIn, code, detail string) {
 		return p, code, detail
 	}
 	if p.sort, p.hasSort, code, detail = parseIssuesSort(req.IssuesSort); code != "" {
+		return p, code, detail
+	}
+	if p.epicsSort, p.hasEpicsSort, code, detail = parseIssuesEpicsSort(req.IssuesEpicsSort); code != "" {
 		return p, code, detail
 	}
 	if p.panes, p.hasPanes, code, detail = parsePaneSizes(req.PaneSizes); code != "" {
@@ -1277,8 +1287,8 @@ func parsePreferences(req preferencesReq) (p prefsIn, code, detail string) {
 	if p.prof, code, detail = parseProfile(req); code != "" {
 		return p, code, detail
 	}
-	if !p.prof.any() && !p.hasLoc && !p.hasDiag && !p.hasName && !p.hasInterests && !p.hasTheme && !p.hasKey && !p.hasRail && len(p.view) == 0 && !p.hasCols && !p.hasSort && !p.hasPanes && !p.hasTZ && !p.hasKbd && !p.hasReading && !p.hasAnims && !p.hasCur && !p.hasCalFilter && !p.hasPageSize {
-		return p, "bad_request", "preferred_locale (a locale code or null), diagnostics_enabled (true or false), display_name, interests (free text or null), preferred_theme (a theme id or null), submit_key (enter, ctrl-enter or null), rail_order (the rail ids or null), message_order (newest-first, newest-last or null), composer_position (top, bottom or null), issues_view (list, status or null), close_buttons (mac, windows or null), link_previews (on, off or null), email_client (gmail, system, outlook-web, outlook, thunderbird or null), phone_app (whatsapp, tel, viber, telegram, signal, teams or null), issues_columns (column -> px or null), issues_sort ({col, dir} or null), pane_sizes (divider -> fraction or null), time_zone (an IANA zone or null), keyboard_shortcuts (true, false or null), hours_reading (true, false or null), await_anims (animation ids or null), second_currency (an ISO 4217 code or null), calendar_filter ({tags, labels} or null), page_size (a whole number from 1 to 999 or null), first_name + last_name or phone (+<country code><number> or null) is required"
+	if !p.prof.any() && !p.hasLoc && !p.hasDiag && !p.hasName && !p.hasInterests && !p.hasTheme && !p.hasKey && !p.hasRail && len(p.view) == 0 && !p.hasCols && !p.hasSort && !p.hasPanes && !p.hasTZ && !p.hasKbd && !p.hasReading && !p.hasAnims && !p.hasCur && !p.hasCalFilter && !p.hasPageSize && !p.hasEpicsSort {
+		return p, "bad_request", "preferred_locale (a locale code or null), diagnostics_enabled (true or false), display_name, interests (free text or null), preferred_theme (a theme id or null), submit_key (enter, ctrl-enter or null), rail_order (the rail ids or null), message_order (newest-first, newest-last or null), composer_position (top, bottom or null), issues_view (list, status or null), close_buttons (mac, windows or null), link_previews (on, off or null), email_client (gmail, system, outlook-web, outlook, thunderbird or null), phone_app (whatsapp, tel, viber, telegram, signal, teams or null), issues_columns (column -> px or null), issues_sort ({col, dir} or null), issues_epics_sort ({col, dir} or null), pane_sizes (divider -> fraction or null), time_zone (an IANA zone or null), keyboard_shortcuts (true, false or null), hours_reading (true, false or null), await_anims (animation ids or null), second_currency (an ISO 4217 code or null), calendar_filter ({tags, labels} or null), page_size (a whole number from 1 to 999 or null), first_name + last_name or phone (+<country code><number> or null) is required"
 	}
 	code, detail = p.parseScalars(req)
 	return p, code, detail
@@ -1448,7 +1458,7 @@ func (h *Handler) storePreferences(w http.ResponseWriter, r *http.Request, hum s
 	// tenant's membership override, so a change in one tenant never moves the
 	// others (spec 023 addendum). The humans-row writes above stay the global
 	// fallback for a tenant with no override yet and for the sign-in page.
-	// issues_sort, pane_sizes, time_zone, keyboard_shortcuts, hours_reading, await_anims, second_currency, calendar_filter and page_size have no humans column: they live ONLY here.
+	// issues_sort, issues_epics_sort, pane_sizes, time_zone, keyboard_shortcuts, hours_reading, await_anims, second_currency, calendar_filter and page_size have no humans column: they live ONLY here.
 	if !h.storeMembershipPrefs(w, r, hum, p, out) {
 		return nil, false
 	}
@@ -1469,8 +1479,8 @@ func (h *Handler) storeMembershipPrefs(w http.ResponseWriter, r *http.Request, h
 	if err != nil || tenant == "" {
 		// No active tenant: the per-tenant-only settings cannot be kept. The WUI
 		// only sends them inside a tenant, so this is the sign-in edge.
-		if p.hasSort || p.hasPanes || p.hasTZ || p.hasKbd || p.hasReading || p.hasAnims || p.hasCur || p.hasCalFilter || p.hasPageSize {
-			h.log.Warn().Str("human_id", hum).Msg("auth.preferences issues_sort/pane_sizes/time_zone/keyboard_shortcuts/hours_reading/await_anims/second_currency/calendar_filter/page_size with no active tenant, not stored")
+		if p.hasSort || p.hasPanes || p.hasTZ || p.hasKbd || p.hasReading || p.hasAnims || p.hasCur || p.hasCalFilter || p.hasPageSize || p.hasEpicsSort {
+			h.log.Warn().Str("human_id", hum).Msg("auth.preferences issues_sort/issues_epics_sort/pane_sizes/time_zone/keyboard_shortcuts/hours_reading/await_anims/second_currency/calendar_filter/page_size with no active tenant, not stored")
 		}
 		return true
 	}
@@ -1486,6 +1496,9 @@ func (h *Handler) storeMembershipPrefs(w http.ResponseWriter, r *http.Request, h
 	h.log.Info().Str("human_id", hum).Str("tenant", tenant).Int("keys", len(patch)).Msg("auth.preferences_set_tenant")
 	if p.hasSort {
 		out["issues_sort"] = p.sort
+	}
+	if p.hasEpicsSort {
+		out["issues_epics_sort"] = p.epicsSort
 	}
 	if p.hasPanes {
 		out["pane_sizes"] = p.panes
@@ -1542,6 +1555,9 @@ func (p prefsIn) membershipPatch() map[string]any {
 	}
 	if p.hasSort {
 		patch["issues_sort"] = nilSort(p.sort)
+	}
+	if p.hasEpicsSort {
+		patch["issues_epics_sort"] = nilSort(p.epicsSort)
 	}
 	if p.hasPanes {
 		patch["pane_sizes"] = nilRaw(p.panes)

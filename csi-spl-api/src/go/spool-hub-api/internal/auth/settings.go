@@ -27,6 +27,9 @@ type HumanSettings struct {
 	// IssuesSort is the Issues list default sort (CLE-35099), nil when never
 	// picked (the product default is then priority ascending).
 	IssuesSort *IssuesSort
+	// IssuesEpicsSort is the Issues left panel's epic sort (spec 039 FR-014),
+	// nil when never picked (the panel then keeps the manual drag order).
+	IssuesEpicsSort *IssuesSort
 	// PaneSizes is the two vertical dividers' widths as fractions of the
 	// window (CLE-35099, SPL-1182), flat or per view (spec 078 FR-007), kept
 	// as the WUI sent it; nil when never dragged.
@@ -71,22 +74,24 @@ type IssuesSort struct {
 // decoded form of the settings jsonb column; display_name and the avatar are
 // NOT here (they stay per human).
 type MembershipSettings struct {
-	Locale           *string         `json:"preferred_locale,omitempty"`
-	Theme            *string         `json:"preferred_theme,omitempty"`
-	SubmitKey        *string         `json:"submit_key,omitempty"`
-	RailOrder        []string        `json:"rail_order,omitempty"`
-	MessageOrder     *string         `json:"message_order,omitempty"`
-	ComposerPosition *string         `json:"composer_position,omitempty"`
-	IssuesView       *string         `json:"issues_view,omitempty"`
-	CloseButtons     *string         `json:"close_buttons,omitempty"`
-	LinkPreviews     *string         `json:"link_previews,omitempty"`
-	EmailClient      *string         `json:"email_client,omitempty"`
-	PhoneApp         *string         `json:"phone_app,omitempty"`
-	IssueColumns     map[string]int  `json:"issues_columns,omitempty"`
-	Diagnostics      *bool           `json:"diagnostics_enabled,omitempty"`
-	IssuesSort       *IssuesSort     `json:"issues_sort,omitempty"`
-	PaneSizes        json.RawMessage `json:"pane_sizes,omitempty"`
-	TimeZone         *string         `json:"time_zone,omitempty"`
+	Locale           *string        `json:"preferred_locale,omitempty"`
+	Theme            *string        `json:"preferred_theme,omitempty"`
+	SubmitKey        *string        `json:"submit_key,omitempty"`
+	RailOrder        []string       `json:"rail_order,omitempty"`
+	MessageOrder     *string        `json:"message_order,omitempty"`
+	ComposerPosition *string        `json:"composer_position,omitempty"`
+	IssuesView       *string        `json:"issues_view,omitempty"`
+	CloseButtons     *string        `json:"close_buttons,omitempty"`
+	LinkPreviews     *string        `json:"link_previews,omitempty"`
+	EmailClient      *string        `json:"email_client,omitempty"`
+	PhoneApp         *string        `json:"phone_app,omitempty"`
+	IssueColumns     map[string]int `json:"issues_columns,omitempty"`
+	Diagnostics      *bool          `json:"diagnostics_enabled,omitempty"`
+	IssuesSort       *IssuesSort    `json:"issues_sort,omitempty"`
+	// IssuesEpicsSort: the epic panel's sort (spec 039 FR-014), nil = manual.
+	IssuesEpicsSort *IssuesSort     `json:"issues_epics_sort,omitempty"`
+	PaneSizes       json.RawMessage `json:"pane_sizes,omitempty"`
+	TimeZone        *string         `json:"time_zone,omitempty"`
 	// KeyboardShortcuts: HUM-10 ae2e5093, nil = on.
 	KeyboardShortcuts *bool `json:"keyboard_shortcuts,omitempty"`
 	// HoursReading: "Count my reading time" (spec 107 section 1.2), nil = on.
@@ -125,32 +130,7 @@ func (b HumanSettings) Overlay(o MembershipSettings) HumanSettings {
 	if o.RailOrder != nil {
 		b.RailOrder = o.RailOrder
 	}
-	vp := make(map[string]string, len(b.ViewPrefs)+len(ViewPrefs))
-	for k, v := range b.ViewPrefs {
-		vp[k] = v
-	}
-	if o.MessageOrder != nil {
-		vp[PrefMessageOrder] = *o.MessageOrder
-	}
-	if o.ComposerPosition != nil {
-		vp[PrefComposerPosition] = *o.ComposerPosition
-	}
-	if o.IssuesView != nil {
-		vp[PrefIssuesView] = *o.IssuesView
-	}
-	if o.CloseButtons != nil {
-		vp[PrefCloseButtons] = *o.CloseButtons
-	}
-	if o.LinkPreviews != nil {
-		vp[PrefLinkPreviews] = *o.LinkPreviews
-	}
-	if o.EmailClient != nil {
-		vp[PrefEmailClient] = *o.EmailClient
-	}
-	if o.PhoneApp != nil {
-		vp[PrefPhoneApp] = *o.PhoneApp
-	}
-	b.ViewPrefs = vp
+	b.ViewPrefs = overlayViewPrefs(b.ViewPrefs, o)
 	if o.IssueColumns != nil {
 		b.IssueColumns = o.IssueColumns
 	}
@@ -159,6 +139,9 @@ func (b HumanSettings) Overlay(o MembershipSettings) HumanSettings {
 	}
 	if o.IssuesSort != nil {
 		b.IssuesSort = o.IssuesSort
+	}
+	if o.IssuesEpicsSort != nil {
+		b.IssuesEpicsSort = o.IssuesEpicsSort
 	}
 	if o.PaneSizes != nil {
 		b.PaneSizes = o.PaneSizes
@@ -185,6 +168,37 @@ func (b HumanSettings) Overlay(o MembershipSettings) HumanSettings {
 		b.PageSize = o.PageSize
 	}
 	return b
+}
+
+// overlayViewPrefs is Overlay's view-preference step: a copy of base with
+// the membership's set view preferences laid over it.
+func overlayViewPrefs(base map[string]string, o MembershipSettings) map[string]string {
+	vp := make(map[string]string, len(base)+len(ViewPrefs))
+	for k, v := range base {
+		vp[k] = v
+	}
+	if o.MessageOrder != nil {
+		vp[PrefMessageOrder] = *o.MessageOrder
+	}
+	if o.ComposerPosition != nil {
+		vp[PrefComposerPosition] = *o.ComposerPosition
+	}
+	if o.IssuesView != nil {
+		vp[PrefIssuesView] = *o.IssuesView
+	}
+	if o.CloseButtons != nil {
+		vp[PrefCloseButtons] = *o.CloseButtons
+	}
+	if o.LinkPreviews != nil {
+		vp[PrefLinkPreviews] = *o.LinkPreviews
+	}
+	if o.EmailClient != nil {
+		vp[PrefEmailClient] = *o.EmailClient
+	}
+	if o.PhoneApp != nil {
+		vp[PrefPhoneApp] = *o.PhoneApp
+	}
+	return vp
 }
 
 // MembershipSettingsReader is an optional extension of Preferences: a store

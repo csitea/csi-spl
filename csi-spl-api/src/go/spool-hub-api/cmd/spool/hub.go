@@ -581,7 +581,7 @@ func logCookiePosture(log zerolog.Logger, ac *auth.Config, nc *auth.NativeConfig
 
 // allowRLSBypassEnv lets an lde hub start on a role that row level security
 // does not bind (017 FR-SEC-013/014, r17-02). Any other env ignores it.
-const allowRLSBypassEnv = "SPOOL_HUB_ALLOW_RLS_BYPASS"
+const allowRLSBypassEnv = "SPOOL_HUB_ALLOW_RLS_BYPASS" // #nosec G101 -- an env-var name, not a secret
 
 // rlsProber is what the start guard reads from the Postgres store; a fake
 // in the tests.

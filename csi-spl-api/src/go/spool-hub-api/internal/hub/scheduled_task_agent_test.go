@@ -46,11 +46,26 @@ func (r *taskRig) agentBox(t *testing.T, box string, seen time.Time, agents ...s
 	}
 }
 
-// agentTask saves an agent task over the topics of #ops naming agent.
+// agentTask saves an agent task over the topics of #ops naming agent; it is
+// deleted when the test ends.
 func (r *taskRig) agentTask(t *testing.T, agent string) store.ScheduledTask {
 	t.Helper()
-	return r.task(t, "HUM-1", "topic", []string{"ops"}, "", "agent",
-		store.TaskActionSpec{Prompt: "Summarise these topics.", Agent: agent})
+	return r.dropAtEnd(t, r.task(t, "HUM-1", "topic", []string{"ops"}, "", "agent",
+		store.TaskActionSpec{Prompt: "Summarise these topics.", Agent: agent}))
+}
+
+// dropAtEnd deletes tk when the test ends. On Postgres every test shares one
+// database and a tick claims the due tasks of every workspace, so a task left
+// active is claimed by a later test's tick (TestScheduledTaskMissedTickRunsOnce
+// then counts it).
+func (r *taskRig) dropAtEnd(t *testing.T, tk store.ScheduledTask) store.ScheduledTask {
+	t.Helper()
+	t.Cleanup(func() {
+		if err := r.ts.SetTaskState(context.Background(), r.tid, tk.TaskID, store.TaskDeleted, "", r.clock()); err != nil {
+			t.Errorf("delete %s at the test end: %v", tk.TaskID, err)
+		}
+	})
+	return tk
 }
 
 // runOf is tk's run runID as stored.
@@ -204,7 +219,7 @@ func TestScheduledTaskAgentTokenCap(t *testing.T) {
 	r.agentBox(t, "box-a", r.clock(), "c-001")
 	r.post(t, "ops", "", "HUM-2", "a topic")
 	tk := r.agentTask(t, "")
-	fixed := r.task(t, "HUM-1", "topic", []string{"ops"}, "", "notify", store.TaskActionSpec{Mention: []string{"HUM-2"}})
+	fixed := r.dropAtEnd(t, r.task(t, "HUM-1", "topic", []string{"ops"}, "", "notify", store.TaskActionSpec{Mention: []string{"HUM-2"}}))
 	r.seedRuns(t, tk, 1, store.TaskTokensPerMonthDefault)
 	if run := r.run(tk); run.Outcome != "skipped" || run.Error != "cap: tokens" {
 		t.Fatalf("agent run at 100 %%: %+v", run)

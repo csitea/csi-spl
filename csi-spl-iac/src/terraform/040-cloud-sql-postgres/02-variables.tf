@@ -137,12 +137,35 @@ variable "query_insights_plans_per_minute" {
 
 variable "connector_enforcement" {
   type        = string
-  description = "REQUIRED: only Cloud SQL connectors (the Auth Proxy, Cloud Run's /cloudsql socket, the language connectors) may connect; NOT_REQUIRED: an authorized network could also admit raw clients (there are none). SPL-2161; cnf per env, dev first."
-  default     = "NOT_REQUIRED"
+  description = "REQUIRED: only Cloud SQL connectors (the Auth Proxy, Cloud Run's /cloudsql socket, the language connectors) may connect; NOT_REQUIRED: an authorized network could also admit raw clients (there are none). SPL-2161; cnf per env, dev first. r17-10 (SPL-7411): the default is REQUIRED, so a cnf that drops the key still requires connectors."
+  default     = "REQUIRED"
 
   validation {
     condition     = contains(["REQUIRED", "NOT_REQUIRED"], var.connector_enforcement)
     error_message = "connector_enforcement must be REQUIRED or NOT_REQUIRED."
+  }
+}
+
+variable "database_flags" {
+  type        = map(string)
+  description = "Cloud SQL database flags (cnf steps.040-cloud-sql-postgres.database_flags). r17-10 (SPL-7411): pgaudit logs DDL and role changes only (pgaudit.log=ddl,role); cloudsql.iam_authentication=on readies IAM database users. pgaudit.log is an allow-list (ddl, role, none): the classes that log values (read, write, function, misc, misc_set, all) and log_statement all or mod are refused: they would put query values and PII in the logs."
+  default = {
+    "cloudsql.enable_pgaudit"     = "on"
+    "pgaudit.log"                 = "ddl,role"
+    "cloudsql.iam_authentication" = "on"
+  }
+
+  validation {
+    condition = alltrue([
+      for c in split(",", lower(replace(lookup(var.database_flags, "pgaudit.log", "none"), " ", ""))) :
+      contains(["ddl", "role", "none"], c)
+    ])
+    error_message = "pgaudit.log may name only ddl, role or none: read, write, function, misc, misc_set and all would log query values and PII (r17-10, SPL-7411)."
+  }
+
+  validation {
+    condition     = !contains(["all", "mod"], lower(lookup(var.database_flags, "log_statement", "none")))
+    error_message = "log_statement all or mod would log query values and PII; leave it unset (r17-10, SPL-7411)."
   }
 }
 

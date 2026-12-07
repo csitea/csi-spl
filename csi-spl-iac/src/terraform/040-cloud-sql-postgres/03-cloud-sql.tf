@@ -61,6 +61,20 @@ resource "google_sql_database_instance" "hub" {
       start_time                     = "01:00"
     }
 
+    # r17-10 (SPL-7411): pgaudit writes DDL and role changes (CREATE, ALTER,
+    # DROP, GRANT, REVOKE, CREATE ROLE) to Cloud Logging, so a schema or
+    # privilege change on the hub's DB leaves a trail. Never read, write or
+    # log_statement=all: those log query values and PII (02-variables.tf
+    # refuses them). cloudsql.iam_authentication readies IAM database users.
+    # The flags come from cnf; the apply waits for the owner's go.
+    dynamic "database_flags" {
+      for_each = var.database_flags
+      content {
+        name  = database_flags.key
+        value = database_flags.value
+      }
+    }
+
     # SPL-7294: the window is per env (cnf), dev's a day before prd's, so a
     # mandatory Google update lands on dev first (dev leads prd).
     maintenance_window {

@@ -509,7 +509,10 @@ spl_spawn_place_supply() {  # HOLDER ROWS
       | "\($c) share \($b.pct)% < \($lo)% (\($b.n) of \(.known) live lanes with a class) and "
         + if $h == "" then "no \($c) row is queued" else "no unheld \($c) row is queued; held: \($h)" end' <<<"$share")"
     [[ -n "$line" ]] || continue
-    spl_spawn_place_supply_quiet "$d" "$c" "$ids" "$now" && { do_log "INFO supply: $line; told within SPAWN_SHARE_HELD_REPEAT_MIN, same held set: not repeated"; continue; }
+    if spl_spawn_place_supply_quiet "$d" "$c" "$ids" "$now"; then
+      touch "$d/.share.$c.last"  # the next check waits SPAWN_SHARE_SUPPLY_MIN (R7 W1)
+      do_log "INFO supply: $line; told within SPAWN_SHARE_HELD_REPEAT_MIN, same held set: not repeated"; continue
+    fi
     to="$(spl_spawn_place_dispatch)"
     [[ -n "$to" ]] || { do_log "WARN $line, and nobody holds the dispatch lease: not told"; continue; }
     if spl_spawn_q_send "$1" "$to" note spawn-share "**SPAWN SHARE: $line.** Request the next $c rows (a $c round / its rows) and queue them with \`SPAWN_CLASS=$c ./run -a do_spl_spawn_enqueue\`. The bands: fleet-rules-index.md (owner msg 8cb6cc7d); the report: \`./run -a do_spl_spawn_share\`."; then
@@ -535,12 +538,14 @@ spl_spawn_place_supply_held() {  # ROWS UNHELD CLASS
 }
 
 # 0 = stay silent: the last supply blocker of CLASS named this same nonempty
-# held set IDS (<asks dir>/.share.<c>.held) less than SPAWN_SHARE_HELD_REPEAT_MIN
-# (default 360) minutes before NOW. A new or released held row, or none, is told
-# at the SPAWN_SHARE_SUPPLY_MIN cadence.
+# held set IDS (<asks dir>/.share.<c>.held, written only by a send, so its
+# mtime is that send's time) less than SPAWN_SHARE_HELD_REPEAT_MIN (default
+# 360) minutes before NOW. A new or released held row, or none, is told at the
+# SPAWN_SHARE_SUPPLY_MIN cadence. The caller touches .share.<c>.last on a quiet
+# skip, so the share is not read again every tick (R7 W1).
 spl_spawn_place_supply_quiet() {  # ASKS_DIR CLASS IDS NOW
   [[ -n "$3" && "$(cat "$1/.share.$2.held" 2>/dev/null)" == "$3" ]] || return 1
-  (( $4 - $(stat -c %Y "$1/.share.$2.last" 2>/dev/null || echo 0) < ${SPAWN_SHARE_HELD_REPEAT_MIN:-360} * 60 ))
+  (( $4 - $(stat -c %Y "$1/.share.$2.held" 2>/dev/null || echo 0) < ${SPAWN_SHARE_HELD_REPEAT_MIN:-360} * 60 ))
 }
 
 # 0b. The supply lead (spec 166 row B3, section 4.3): prints the night's

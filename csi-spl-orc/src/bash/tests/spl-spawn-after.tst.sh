@@ -40,8 +40,9 @@
 #      line, two ticks: no review-seat alarm (an intended hold)
 #   9. N2: the only queued bug row is held by After:, bug under its floor:
 #      the supply blocker fires (a held row is no supply), naming the held
-#      rows; 9b..9d SPL-7372: the same held set repeats only every
-#      SPAWN_SHARE_HELD_REPEAT_MIN, a changed set at the hourly cadence
+#      rows; 9b..9e SPL-7372: the same held set repeats only every
+#      SPAWN_SHARE_HELD_REPEAT_MIN, a changed set at the hourly cadence,
+#      and a quiet skip does not re-read the share on the next tick
 #  10. W1: a prerequisite that ends diss after the enqueue, and an After:
 #      line with an unknown key hand-copied into a queued brief: ONE
 #      blocker each to the dispatch holder with the close command, not
@@ -461,21 +462,31 @@ grep -q 'spawn-share \*\*SPAWN SHARE: bug share 0% < 20% (0 of 10 live lanes wit
 # inside SPAWN_SHARE_HELD_REPEAT_MIN): silent. RED on the function before it: a second blocker.
 supply9() {  # [env...]
   # shellcheck disable=SC2016 # runs in the child shell
-  on 'spl_asks_init; spl_spawn_share() { printf "%s" "$SHARE"; }; spl_spawn_place_supply c-001@box-desk "$(spl_spawn_q_rows)"' SHARE="$SHARE" "$@" 2>&1
+  on 'spl_asks_init; spl_spawn_share() { echo entered >>"$SHARE_LOG"; printf "%s" "$SHARE"; }; spl_spawn_place_supply c-001@box-desk "$(spl_spawn_q_rows)"' SHARE="$SHARE" SHARE_LOG="$T/share.log" "$@" 2>&1
 }
+shares() { grep -c entered "$T/share.log" 2>/dev/null; }
 touch -d '-120 min' "$T/spool/asks/.share.bug.last"
 out="$(supply9)"
 [[ "$(sent 'SPAWN SHARE: bug')" == 1 ]] && grep -q 'same held set: not repeated' <<<"$out" &&
   pass "9b. SPL-7372: the same held rows 2 h later, inside SPAWN_SHARE_HELD_REPEAT_MIN 360: no second blocker" ||
   fail "9b. $(sent 'SPAWN SHARE: bug') blockers | $out | $(cat "$T/send.log")"
+# 9e. R7 W1 of SPL-7372: the quiet skip stamps .share.bug.last, so the next tick a
+# minute later does not read the share again. RED on 1360ae04cf: entered again.
+touch "$T/spool/asks/.share.refactor.last"  # only bug can be due
+n="$(shares)"; supply9 >/dev/null
+[[ "$(shares)" == "$n" && "$(sent 'SPAWN SHARE: bug')" == 1 ]] &&
+  pass "9e. SPL-7372 R7 W1: the tick after a quiet skip does not re-read the share (spl_spawn_share not entered)" ||
+  fail "9e. spl_spawn_share entered $(( $(shares) - n )) time(s) after the quiet skip"
 # 9c. A held set that changed since the last blocker (a row released or new): the hourly cadence.
 printf '%s\n' "$A8 $A12" >"$T/spool/asks/.share.bug.held"
+touch -d '-120 min' "$T/spool/asks/.share.bug.last"
 out="$(supply9)"
 [[ "$(sent 'SPAWN SHARE: bug')" == 2 && "$(cat "$T/spool/asks/.share.bug.held")" == "$A12" ]] &&
   pass "9c. SPL-7372: a changed held set past SPAWN_SHARE_SUPPLY_MIN: the blocker fires, the new set is stored" ||
   fail "9c. $(sent 'SPAWN SHARE: bug') blockers | $out | $(cat "$T/spool/asks/.share.bug.held")"
-# 9d. The same held set past SPAWN_SHARE_HELD_REPEAT_MIN: told again.
-touch -d '-120 min' "$T/spool/asks/.share.bug.last"
+# 9d. The same held set past SPAWN_SHARE_HELD_REPEAT_MIN (since the send that
+# stored it, the .held stamp): told again.
+touch -d '-120 min' "$T/spool/asks/.share.bug.last" "$T/spool/asks/.share.bug.held"
 supply9 SPAWN_SHARE_HELD_REPEAT_MIN=90 >/dev/null
 [[ "$(sent 'SPAWN SHARE: bug')" == 3 ]] && pass "9d. SPL-7372: the same held set past SPAWN_SHARE_HELD_REPEAT_MIN: told again" ||
   fail "9d. $(sent 'SPAWN SHARE: bug') blockers | $(cat "$T/send.log")"

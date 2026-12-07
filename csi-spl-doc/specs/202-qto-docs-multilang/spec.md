@@ -15,7 +15,7 @@ the build rows are in section 9.
 - 11:16Z: "and the default will be english , which is the default language
   for the spool-hub 's spool-hub workspace"
 - 2026-12-05 20:22Z, msg e708ee48, poll 71ef5622 "Start multi-language Qto
-  docs (SPL-7156)?": "GO - Go: queue its spec lane"
+  docs (SPL-7156)?": "GO — Go: queue its spec lane"
 
 The two questions of c-003's scope proposal (msg 9014384f, 2026-12-03
 11:17:40Z) are Q1 and Q2 of section 10, worded verbatim.
@@ -41,7 +41,7 @@ The owner's answers, verbatim:
 |---|---|---|
 | Q1 | B | a workspace turns languages on (`tenants.doc_locales`, Tenant settings); a translation into a language not turned on is refused (sections 3.1, 4.2, rows L1, L2, S1, W2) |
 | Q2 | C | a new translation starts as a Google Cloud Translation draft, marked until a person confirms it (sections 6.1, 6.2, rows T1, T2) |
-| Q3 | E | readers see a machine draft once its GCT check passes, marked "machine translated, not yet confirmed" (section 6.2) |
+| Q3 | E | readers see a published machine translation once its GCT check passes, marked "machine translated, not yet confirmed" (section 6.2) |
 | Q4 | A | the document's language is the UI's `/<lang>/` prefix, plus a language menu on the doc (section 4.1, row W1) |
 | Q5 | A | a document's source language is the workspace's language (Tenant settings), English when unset (sections 2, 5) |
 | Q6 | A | the md export writes only the languages listed per row in `qto-docs.tsv`, none by default (section 7.1, row X1) |
@@ -413,8 +413,8 @@ every translation, whoever wrote it.
 
 - **Publish** (`state = published`) is refused (`409 check_stale`) unless
   `check_rev` and `check_item_rev` equal the translation's current ones,
-  i.e. the check read the text as it is now. So readers see a machine draft
-  only once its GCT check passed (Q3 = E).
+  i.e. the check read the text as it is now. So readers see a published
+  machine translation only once its GCT check passed (Q3 = E).
 - An edit of a published translation keeps it published; its next check
   runs on the next `do_spl_doctree_translate` or by hand. (Unpublishing on
   every edit would hide a whole translation for a typo fix.)
@@ -518,7 +518,7 @@ section 0.1; each question below names its answer.
 |---|---|---|---|
 | Q1 | Which languages should a Qto doc support? | (B) Only the languages each workspace turns on; (A) All 19 WUI languages | **B** (msg dc72b0d0) |
 | Q2 | How should a new language version start? | (C) Machine draft (Google Cloud Translation), marked until a person confirms it; (D) Empty: people write each language by hand | **C** (msg dc72b0d0) |
-| Q3 | Only if Q2 is C: who sees a machine draft before a person confirms it? | (E) Readers too, marked "machine translated, not yet confirmed", once the GCT check passes; (F) Only its editors, until a person confirms it | **E** (msg b7565ddd) |
+| Q3 | Only if Q2 is C (it is, see Q2): who sees a machine draft before a person confirms it? | (E) Readers too, marked "machine translated, not yet confirmed", once the GCT check passes; (F) Only its editors, until a person confirms it | **E** (msg b7565ddd) |
 | Q4 | How does a reader pick the document's language? | (A) It follows the /<lang>/ prefix of the UI, plus a language menu on the doc; (B) Its own selector, independent of the UI language | **A** (msg dc72b0d0) |
 | Q5 | What is a document's default (source) language? | (A) The workspace's language (Tenant settings), English when unset; (B) Always English | **A** (msg b7565ddd) |
 | Q6 | Are translations exported to md files in git? | (A) Only the languages listed per row in qto-docs.tsv, none by default; (B) Never: the md export stays in the source language only | **A** (msg dc72b0d0) |

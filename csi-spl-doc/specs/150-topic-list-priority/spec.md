@@ -488,6 +488,10 @@ Every `file:line` in this subsection was read on `origin/master` `7481e6cac`:
   SPL-7386, owner HUM-10, 2026-12-06, t1 `4192be46`: "The prio must be a
   Dropbox", replacing the v1.5 1..5 radio row). A change saves at once; a
   failed save puts the old value back and says why (`topic.priority.failed`).
+  On a phone (`<= 820 px`) the dropdown is drawn 32 px tall, as the
+  rows-per-view control is, and its box is a 44 px tap target (SPL-7412):
+  transparent top and bottom borders, undrawn, the way that control's
+  invisible radios stand out of its cells.
 - **Where (v1.5, SPL-5349; one-row bar SPL-7386).** In `TopicPane.vue` and
   `LiveTopicPane.vue` the topic header has row 1 (title + Pause control) and
   ONE control row under it (`.topic-head__row2`): left to right, the `+T`

@@ -444,10 +444,29 @@
       <p v-if="editing" :id="editHintId" class="muted msg-edit-hint">
         {{ saving ? t('feed.edit.saving') : t('feed.edit.hint') }}
       </p>
-      <!-- SPL-5057: a way out that needs no Esc key (a phone has none) -->
+      <!-- SPL-5057: a way out that needs no Esc key (a phone has none).
+           SPL-7361 (owner HUM-10, t1 1b0cc8ad, msg f44c1cb7): icons, not
+           text, the two of about the same size: the card toolbar's square
+           icon-btn, its name on aria-label and title -->
       <div v-if="editing" class="msg-edit-actions">
-        <button type="button" class="btn ghost" data-test="msg-edit-cancel" :disabled="saving" @click.stop="cancelEdit">{{ t('common.cancel') }}</button>
-        <button type="button" class="btn" data-test="msg-edit-save" :disabled="saving" @click.stop="save">{{ t('docs.ws.save') }}</button>
+        <button
+          type="button"
+          class="icon-btn"
+          data-test="msg-edit-cancel"
+          :aria-label="t('common.cancel')"
+          :title="t('common.cancel')"
+          :disabled="saving"
+          @click.stop="cancelEdit"
+        ><UiIcon name="x" :size="16" /></button>
+        <button
+          type="button"
+          class="icon-btn icon-btn--accent"
+          data-test="msg-edit-save"
+          :aria-label="t('docs.ws.save')"
+          :title="t('docs.ws.save')"
+          :disabled="saving"
+          @click.stop="save"
+        ><UiIcon name="check" :size="16" /></button>
       </div>
       <p v-if="editError" class="msg-edit-error" role="alert" data-test="msg-edit-error">
         <UiIcon name="alert-triangle" :size="14" />
@@ -926,6 +945,7 @@ onMounted(() => {
 
 <style scoped>
 .msg-edit-actions { display: flex; justify-content: flex-end; gap: 6px; margin-top: 4px; }
+.msg-edit-actions .icon-btn:disabled { opacity: 0.5; cursor: default; }
 /* spec 186 (row M3): the select box sits at the card's left, in the avatar's
    column, centred on the card's height (owner HUM-10, t1 a1329bac, msg
    9ffbd794): never on the sender avatar. A card too short for its centre to
@@ -1374,6 +1394,10 @@ onMounted(() => {
   .msg-actions .icon-btn[data-testid="msg-emoji-btn"] {
     width: var(--tap); height: var(--tap); min-width: var(--tap); min-height: var(--tap);
     margin-block: -6px; margin-inline-start: -13px; flex: 0 0 auto;
+  }
+  /* SPL-7361: the editor's Cancel and Save, one 44 px square each on a phone */
+  .msg-edit-actions .icon-btn {
+    width: var(--tap); height: var(--tap); min-width: var(--tap); min-height: var(--tap);
   }
   /* SPL-1007 (owner, topic 70c82b54, "twice as small", "right next to the
      set emoji icon"): the chips are drawn inside Add emoji - a 22 px pill

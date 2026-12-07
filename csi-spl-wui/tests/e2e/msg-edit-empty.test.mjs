@@ -4,12 +4,17 @@
 // the browser's: a visible Cancel that keeps the original text, and a Save on
 // an empty box that asks to delete the message. Nothing is deleted unasked.
 //
+// SPL-7361 (owner HUM-10, t1 1b0cc8ad, msg f44c1cb7): "this buttons should
+// be with icons and not text - abou the same size". Section 0 proves Cancel
+// and Save are icon-only, carry their names, and are the same square within
+// 2 px, at desktop 1440 and phone 390 (there at least the 44 px tap target).
+//
 // Run:
 //   BASE_URL=<generated bundle> pnpm run test:e2e msg-edit-empty
 import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
 import { startServer } from './lib/server.mjs'
-import { setPageViewport, CHROME_LAUNCH_ARGS } from './lib/viewport.mjs'
+import { applyViewport, CHROME_LAUNCH_ARGS } from './lib/viewport.mjs'
 
 const NAV_TIMEOUT = Number(process.env.NAV_TIMEOUT ?? 60000)
 /* a reply of HUM-1: a plain message (is_parent 0), so its delete is the message confirm */
@@ -28,6 +33,9 @@ const BOX = `${ROW} [data-test=msg-edit-box]`
 const CANCEL = `${ROW} [data-test=msg-edit-cancel]`
 const SAVE = `${ROW} [data-test=msg-edit-save]`
 const DIALOG = '[data-testid=msg-delete-confirm]'
+const DESKTOP = { name: 'desktop 1440x900', width: 1440, height: 900 }
+const PHONE = { name: 'phone 390x844', width: 390, height: 844 }
+const TAP_MIN = 44
 
 const results = []
 const ok = (name, pass, ev) => {
@@ -86,12 +94,54 @@ async function openAndEmpty(p) {
   return until(() => read(p), (s) => s.value === '')
 }
 
+/** Cancel and Save as a person sees them: visible text, name, icon, box. */
+const readButtons = (p) => p.evaluate((sels) => sels.map((sel) => {
+  const b = document.querySelector(sel)
+  if (!b) return null
+  const r = b.getBoundingClientRect()
+  return {
+    text: (b.innerText || '').trim(),
+    name: (b.getAttribute('aria-label') || '').trim(),
+    title: (b.getAttribute('title') || '').trim(),
+    icon: Boolean(b.querySelector('svg')),
+    w: Math.round(r.width * 10) / 10,
+    h: Math.round(r.height * 10) / 10,
+  }
+}), [CANCEL, SAVE])
+
+/** Section 0 at one viewport: open the editor, check both buttons, close it. */
+async function proveIconButtons(p, vp) {
+  await applyViewport(p, vp)
+  /* a change of isMobile reloads the page: wait for the row to come back */
+  await p.waitForSelector(ROW, { timeout: NAV_TIMEOUT })
+  await p.evaluate((ROW) => document.querySelector(ROW)?.scrollIntoView({ block: 'center' }), ROW)
+  await p.evaluate((ROW) => document.querySelector(ROW)?.focus(), ROW)
+  await p.keyboard.press('e')
+  await p.waitForSelector(SAVE, { timeout: 5000 })
+  const [c, v] = await readButtons(p)
+  const tag = `${vp.width}:`
+  ok(`${tag} Cancel and Save are shown`, Boolean(c && v), { c, v })
+  if (c && v) {
+    ok(`${tag} Cancel is icon-only`, c.icon && c.text === '', c)
+    ok(`${tag} Save is icon-only`, v.icon && v.text === '', v)
+    ok(`${tag} both have an accessible name and a title`, Boolean(c.name && v.name && c.title && v.title), { c: c.name, v: v.name })
+    const dw = Math.abs(c.w - v.w)
+    const dh = Math.abs(c.h - v.h)
+    ok(`${tag} same size within 2 px`, dw <= 2 && dh <= 2, { c: [c.w, c.h], v: [v.w, v.h] })
+    if (vp.width < 821) {
+      ok(`${tag} each is at least the ${TAP_MIN} px tap target`, Math.min(c.w, c.h, v.w, v.h) >= TAP_MIN, { c: [c.w, c.h], v: [v.w, v.h] })
+    }
+  }
+  await p.keyboard.press('Escape')
+  await until(() => read(p), (s) => !s.editing)
+}
+
 const srv = await startServer()
 const browser = await launch()
 try {
   const page = await browser.newPage()
   page.setDefaultNavigationTimeout(NAV_TIMEOUT)
-  await setPageViewport(page, { name: 'desktop 1280x800', width: 1280, height: 800 })
+  await applyViewport(page, DESKTOP)
   await page.evaluateOnNewDocument((row, s) => {
     try {
       localStorage.setItem('spool.mock.extra-messages', JSON.stringify([row]))
@@ -99,6 +149,12 @@ try {
     } catch { /* about:blank */ }
   }, REPLY_ROW, MOCK_SESSION)
   await page.goto(`${srv.base}/t/${OWNER_TOPIC}`, { waitUntil: 'networkidle2' })
+  await page.waitForSelector(ROW, { timeout: NAV_TIMEOUT })
+
+  /* ---- 0. SPL-7361: Cancel and Save are same-size icon buttons -------- */
+  await proveIconButtons(page, DESKTOP)
+  await proveIconButtons(page, PHONE)
+  await applyViewport(page, DESKTOP)
   await page.waitForSelector(ROW, { timeout: NAV_TIMEOUT })
 
   /* ---- 1. Escape on an emptied box ------------------------------------ */

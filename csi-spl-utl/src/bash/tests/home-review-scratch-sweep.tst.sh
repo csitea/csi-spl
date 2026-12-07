@@ -123,9 +123,16 @@ touch "$H/rv-recent/base" "$H/rv-c100/.git/index" "$H/rv-c100/.git"
 mkdir -p "$T/spool"; printf 'g-502\tgrok\t%%9\t/x\t20261001T000000Z\n' >"$T/spool/registry.tsv"
 echo '{"hub":"ok","lanes":[{"agent_id":"c-501","state":"live"},{"agent_id":"c-100","state":"done"},{"agent_id":"a-092","state":"live"},{"agent_id":"o-123","state":"live"}]}' >"$T/lanes.json"
 echo '{"hub":"down","lanes":[]}' >"$T/lanes-down.json"
-(cd "$H/rv-held" && exec sleep 300) & hp=$!
-(cd "$H/tmp/rv-held2" && exec sleep 300) & hp2=$!
-sleep 0.3
+# the in-use holders live as long as this test (tail --pid=$$ ends with it, even
+# on a SIGKILL; the EXIT trap kills them first), never a wall-clock budget: a
+# 300 s holder ended before step 6 on a loaded box (SPL-7448). Wait on the
+# event, both cwds set, not a nap
+(cd "$H/rv-held" && exec tail --pid=$$ -f /dev/null) & hp=$!
+(cd "$H/tmp/rv-held2" && exec tail --pid=$$ -f /dev/null) & hp2=$!
+for _ in $(seq 600); do
+  [[ "$(readlink "/proc/$hp/cwd")" == "$(readlink -f "$H/rv-held")" && "$(readlink "/proc/$hp2/cwd")" == "$(readlink -f "$H/tmp/rv-held2")" ]] && break
+  sleep 0.1
+done
 
 # the link-root default's temp dirs and lane worktree root are the sandbox's (never the box's /tmp)
 run() { env HOME_SCRATCH_SUDO=0 HOME_SCRATCH_REPO="$M" HOME_SCRATCH_ROOTS="$H $H/tmp $H/scratch" HOME_SCRATCH_LANES="${LANES:-$T/lanes.json}" \

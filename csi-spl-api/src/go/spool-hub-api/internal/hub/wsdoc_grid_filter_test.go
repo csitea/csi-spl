@@ -86,7 +86,7 @@ func TestWorkspaceDocGridPickers(t *testing.T) {
 	if _, ok := mustCall(t, e, tid, http.MethodGet, grid, as, nil, 200)["facets"]; ok {
 		t.Fatalf("a grid read without facets= carries facets")
 	}
-	for _, q := range []string{"level=0", "level=x", "a.bad%20key=x", "a.status=a&a.status=b",
+	for _, q := range []string{"level=0", "level=x", "level=01", "level=%2B1", "level=-1", "level=1.0", "level=1e1", "a.bad%20key=x", "a.status=a&a.status=b",
 		"facets=" + strings.Repeat("k,", 10) + "k", "facets=" + url.QueryEscape("a b")} {
 		mustCall(t, e, tid, http.MethodGet, grid+q, as, nil, 400)
 	}

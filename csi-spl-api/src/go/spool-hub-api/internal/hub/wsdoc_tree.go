@@ -540,10 +540,21 @@ var docTreeSortKeys = map[string]func(a, b *store.DocItem) int{
 
 // docTreeAttr is one attrs value as text ("" when absent).
 func docTreeAttr(it *store.DocItem, key string) string {
+	return docTreeAttrOf(docTreeAttrs(it), key)
+}
+
+// docTreeAttrs is the item's attrs object, read once for every key a grid
+// filter, picker or facet asks of it; nil when it is not one.
+func docTreeAttrs(it *store.DocItem) map[string]any {
 	var m map[string]any
 	if json.Unmarshal(it.Attrs, &m) != nil {
-		return ""
+		return nil
 	}
+	return m
+}
+
+// docTreeAttrOf is docTreeAttr on attrs already read by docTreeAttrs.
+func docTreeAttrOf(m map[string]any, key string) string {
 	switch v := m[key].(type) {
 	case nil:
 		return ""
@@ -600,12 +611,9 @@ var docTreeColText = map[string]func(it *store.DocItem) string{
 var docTreeSpaces = regexp.MustCompile(`\s+`)
 
 // docTreeMeta is the item's attrs, one "key: value" line each in key order;
-// an empty value is left out, a non-string value is its JSON.
+// an empty or blank value is left out, a non-string value is its JSON.
 func docTreeMeta(it *store.DocItem) string {
-	var m map[string]any
-	if json.Unmarshal(it.Attrs, &m) != nil {
-		return ""
-	}
+	m := docTreeAttrs(it)
 	keys := make([]string, 0, len(m))
 	for k := range m {
 		keys = append(keys, k)
@@ -613,11 +621,11 @@ func docTreeMeta(it *store.DocItem) string {
 	slices.Sort(keys)
 	lines := make([]string, 0, len(keys))
 	for _, k := range keys {
-		v := docTreeAttr(it, k)
+		v := strings.TrimSpace(docTreeSpaces.ReplaceAllString(docTreeAttrOf(m, k), " "))
 		if v == "" {
 			continue
 		}
-		lines = append(lines, k+": "+strings.TrimSpace(docTreeSpaces.ReplaceAllString(v, " ")))
+		lines = append(lines, k+": "+v)
 	}
 	return strings.Join(lines, "\n")
 }
@@ -678,6 +686,13 @@ func docTreeColFilter(items []store.DocItem, cols map[string]string) []store.Doc
 // docTreeKeyRx is an attrs key a picker filters or lists (a.<key>, facets).
 var docTreeKeyRx = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)
 
+// docTreeLevelRx is a level= picker value: a depth, digits with no sign,
+// point or leading zero (01 and +1 are refused, not matched against nothing).
+var docTreeLevelRx = regexp.MustCompile(`^[1-9][0-9]*$`)
+
+// docTreeDigitsRx is a facet value the facet order reads as a number.
+var docTreeDigitsRx = regexp.MustCompile(`^[0-9]+$`)
+
 // docTreeFacetsMax caps the facets one grid read lists, docTreeFacetValuesMax
 // the distinct values each one returns.
 const (
@@ -699,7 +714,7 @@ func docTreePicks(v map[string][]string) (map[string]string, bool) {
 			return nil, false
 		}
 		val := strings.TrimSpace(vals[0])
-		if n, err := strconv.Atoi(val); k == "level" && val != "" && (err != nil || n < 1) {
+		if k == "level" && val != "" && !docTreeLevelRx.MatchString(val) {
 			return nil, false
 		}
 		if val != "" {
@@ -709,12 +724,13 @@ func docTreePicks(v map[string][]string) (map[string]string, bool) {
 	return out, true
 }
 
-// docTreePickOf is the item's value under a picker key, folded for docTreePicks.
-func docTreePickOf(it *store.DocItem, k string) string {
+// docTreePickOf is the item's value under a picker key, folded for
+// docTreePicks; m is the item's attrs (docTreeAttrs).
+func docTreePickOf(it *store.DocItem, m map[string]any, k string) string {
 	if k == "level" {
 		return strconv.Itoa(it.Depth)
 	}
-	return strings.ToLower(strings.TrimSpace(docTreeAttr(it, strings.TrimPrefix(k, "a."))))
+	return strings.ToLower(strings.TrimSpace(docTreeAttrOf(m, strings.TrimPrefix(k, "a."))))
 }
 
 // docTreePick keeps the items that hold every picked value; the order is kept.
@@ -725,8 +741,9 @@ func docTreePick(items []store.DocItem, picks map[string]string) []store.DocItem
 	out := items[:0:0]
 	for i := range items {
 		keep := true
+		m := docTreeAttrs(&items[i])
 		for k, want := range picks {
-			if docTreePickOf(&items[i], k) != want {
+			if docTreePickOf(&items[i], m, k) != want {
 				keep = false
 				break
 			}
@@ -758,36 +775,58 @@ func docTreeFacetKeys(raw string) ([]string, bool) {
 }
 
 // docTreeFacets lists, per key, the distinct non-empty values the whole
-// document holds (level: the depths), sorted, at most docTreeFacetValuesMax.
+// document holds (level: the depths), sorted: the first docTreeFacetValuesMax
+// in document order, a value told apart from another only by case once.
 func docTreeFacets(items []store.DocItem, keys []string) map[string][]string {
 	out := make(map[string][]string, len(keys))
+	seen := make(map[string]map[string]bool, len(keys))
 	for _, k := range keys {
-		seen := map[string]bool{}
-		vals := []string{}
-		for i := range items {
+		out[k] = []string{}
+		seen[k] = map[string]bool{}
+	}
+	for i := range items {
+		m := docTreeAttrs(&items[i])
+		for _, k := range keys {
 			v := strconv.Itoa(items[i].Depth)
 			if k != "level" {
-				v = strings.TrimSpace(docTreeAttr(&items[i], k))
+				v = strings.TrimSpace(docTreeAttrOf(m, k))
 			}
-			if v != "" && !seen[strings.ToLower(v)] && len(vals) < docTreeFacetValuesMax {
-				seen[strings.ToLower(v)] = true
-				vals = append(vals, v)
+			if v != "" && !seen[k][strings.ToLower(v)] && len(out[k]) < docTreeFacetValuesMax {
+				seen[k][strings.ToLower(v)] = true
+				out[k] = append(out[k], v)
 			}
 		}
-		slices.SortFunc(vals, docTreeFacetOrder)
-		out[k] = vals
+	}
+	for _, k := range keys {
+		slices.SortFunc(out[k], docTreeFacetOrder)
 	}
 	return out
 }
 
-// docTreeFacetOrder sorts numbers by value, then text without case.
+// docTreeFacetOrder is a total order: numbers (digits only) first, by value
+// then by their text ("01" before "1"); then text without case, then by its
+// bytes. A number of any length compares without overflow.
 func docTreeFacetOrder(a, b string) int {
-	na, ea := strconv.Atoi(a)
-	nb, eb := strconv.Atoi(b)
-	if ea == nil && eb == nil {
-		return cmp.Compare(na, nb)
+	da, db := docTreeDigitsRx.MatchString(a), docTreeDigitsRx.MatchString(b)
+	switch {
+	case da && db:
+		ta, tb := strings.TrimLeft(a, "0"), strings.TrimLeft(b, "0")
+		if c := cmp.Compare(len(ta), len(tb)); c != 0 {
+			return c
+		}
+		if c := strings.Compare(ta, tb); c != 0 {
+			return c
+		}
+	case da:
+		return -1
+	case db:
+		return 1
+	default:
+		if c := strings.Compare(strings.ToLower(a), strings.ToLower(b)); c != 0 {
+			return c
+		}
 	}
-	return strings.Compare(strings.ToLower(a), strings.ToLower(b))
+	return strings.Compare(a, b)
 }
 
 // handleDocTreeGrid is the grid view: the whole document in document order

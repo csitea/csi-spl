@@ -60,7 +60,9 @@ func TestWorkspaceDocNodeMove(t *testing.T) {
 
 // TestWorkspaceDocNodeMoveAt (owner t1 1a9a14b6, msg 32d5ea87: re-order the
 // files within a folder): before / after a sibling re-orders the top level
-// and /nodes lists the new order, folders first. CONTROL: the order before
+// and /nodes lists the new order, folders and documents mixed (spec 137
+// Q3 = A, SPL-7489: a document moved before a folder lists before it).
+// CONTROL: the order before
 // each move differs from the one after it, and the same before with the
 // wrong parent is 409 not_a_sibling while with its own parent it is 200.
 func TestWorkspaceDocNodeMoveAt(t *testing.T) {
@@ -98,6 +100,10 @@ func TestWorkspaceDocNodeMoveAt(t *testing.T) {
 	move(ids["c"], map[string]any{"parent": "", "after": ids["b"]}, 200)
 	if got := list(); got != "folder:f(0), doc:a(0), doc:b(0), doc:c(0)" {
 		t.Fatalf("c after b: %q", got)
+	}
+	move(ids["a"], map[string]any{"parent": "", "before": folder}, 200)
+	if got := list(); got != "doc:a(0), folder:f(0), doc:b(0), doc:c(0)" {
+		t.Fatalf("a before the folder: %q", got)
 	}
 	move(ids["b"], map[string]any{"parent": "", "before": ids["a"], "after": ids["c"]}, 400)
 	other, _ := e.tenant()

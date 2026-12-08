@@ -27617,7 +27617,7 @@
         ],
         "responses": {
           "200": {
-            "description": "one folder's children, folders first then documents, each by name, at most 200: {parent, nodes: [{id, kind, name, title, description, doc, child_count}]}"
+            "description": "one folder's children, folders and documents mixed in the folder's own order, at most 200: {parent, nodes: [{id, kind, name, title, description, doc, child_count}]}"
           },
           "400": {
             "$ref": "#/components/responses/BadRequest"

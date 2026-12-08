@@ -251,10 +251,12 @@ func docFolderCreateTx(ctx context.Context, tx pgx.Tx, tenant string, f DocFolde
 		title: f.Title, description: f.Description, actor: f.Actor})
 }
 
-// docNodeSelect reads a listing's rows: the folders first, then the
-// documents (the file system view, spec 5 "order"), each in the folder's
-// own order, its bounds (the re-order of DocNodeMoveAt, owner t1 1a9a14b6
-// msg 32d5ea87); a document an older hub made without a node goes last,
+// docNodeSelect reads a listing's rows: folders and documents mixed, in the
+// folder's own order, its bounds (the re-order of DocNodeMoveAt, owner t1
+// 1a9a14b6 msg 32d5ea87; "folders and docs mixed, exactly in outline order",
+// spec 137 namespace-toc Q3 = A, poll 09e51fe7, SPL-7489: a wiki page tree
+// keeps its interleaved sibling order); a document an older hub made without
+// a node goes last,
 // by title. A document node whose document the reader cannot see (rdb
 // 0256's human_lock: another human's restricted document) is not listed and
 // not counted: the node table has no such policy (its nested set needs every
@@ -271,7 +273,7 @@ const docNodeSelect = `SELECT n.id::text, n.kind, n.name, n.title, n.description
 	FROM workspace_doc d
 	WHERE $3 AND d.tenant_id = $1 AND d.namespace_id = $5::uuid
 	  AND NOT EXISTS (SELECT 1 FROM workspace_doc_node x WHERE x.doc_id = d.id)
-	ORDER BY 2 DESC, 10 NULLS LAST, 7, 6, 1
+	ORDER BY 10 NULLS LAST, 2 DESC, 7, 6, 1
 	LIMIT $4`
 
 // DocNodes lists one folder's children (parent "" = the root of the

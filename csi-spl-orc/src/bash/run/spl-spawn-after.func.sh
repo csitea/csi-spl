@@ -63,12 +63,23 @@ spl_spawn_after_is_slug() { [[ "$1" =~ ^[a-z0-9][a-z0-9._-]{0,63}$ ]]; }
 
 # The brief's prerequisite, "<after>\t<delay minutes>", or nothing for none.
 spl_spawn_after_of() {  # BRIEF
-  local after delay
+  spl_spawn_after_of_r "$1"
+  [[ -z "$REPLY" ]] || printf '%s\n' "$REPLY"
+}
+
+# REPLY = spl_spawn_after_of's line without its newline, or "". The last
+# After: and After-Delay: lines win, as the sed | tail -1 it replaces read
+# them. Builtins only (SPL-7555): it runs per row, several times a tick.
+spl_spawn_after_of_r() {  # BRIEF
+  local after="" delay="" l
+  REPLY=""
   [[ -n "$1" && -r "$1" ]] || return 0
-  after="$(sed -nE 's/^After:[[:space:]]*([^[:space:]]+)[[:space:]]*$/\1/p' "$1" | tail -1)"
+  while IFS= read -r l || [[ -n "$l" ]]; do
+    if [[ "$l" =~ ^After:[[:space:]]*([^[:space:]]+)[[:space:]]*$ ]]; then after="${BASH_REMATCH[1]}"
+    elif [[ "$l" =~ ^After-Delay:[[:space:]]*([0-9]+)[[:space:]]*$ ]]; then delay="${BASH_REMATCH[1]}"; fi
+  done <"$1"
   [[ -n "$after" ]] || return 0
-  delay="$(sed -nE 's/^After-Delay:[[:space:]]*([0-9]+)[[:space:]]*$/\1/p' "$1" | tail -1)"
-  printf '%s\t%s\n' "$after" "${delay:-0}"
+  REPLY="$after"$'\t'"${delay:-0}"
 }
 
 # The lane-issue helpers (li_landed, li_key_from_brief, li_hub_read).
@@ -83,7 +94,7 @@ spl_spawn_after_key() {  # AFTER
   local brief f k="" agent rc=0
   spl_spawn_after_is_key "$1" && { printf '%s\n' "$1"; return 0; }
   spl_spawn_after_li
-  brief="$(spl_spawn_place_brief "$1")"
+  spl_spawn_place_brief_r "$1"; brief="$REPLY"
   [[ -z "$brief" ]] || k="$(li_key_from_brief "$brief")"
   f="$(spool_asks_dir)/.place.slugs"
   if [[ -z "$k" && -r "$f" ]]; then
@@ -194,10 +205,10 @@ spl_spawn_after_dir() { printf '%s' "${SPAWN_AFTER_GIT_DIR:-$APP_PATH}"; }
 
 # The epoch KEY landed on origin/master (its oldest closing commit), or exit 1.
 spl_spawn_after_landed() {  # KEY
-  local dir h
+  local dir h="" l
   spl_spawn_after_li
   dir="$(spl_spawn_after_dir)"
-  h="$(li_landed "$dir" "$1" | tail -1)"
+  while IFS= read -r l; do h="$l"; done < <(li_landed "$dir" "$1")
   [[ -n "$h" ]] || return 1
   li_git "$dir" log -1 --format=%ct "$h"
 }
@@ -235,7 +246,7 @@ spl_spawn_after_row_landed() {  # SLUG
 # its delay), else "held\t<why>"; one line.
 spl_spawn_after_state() {  # BRIEF
   local spec after delay key at rc=0
-  spec="$(spl_spawn_after_of "$1")"
+  spl_spawn_after_of_r "$1"; spec="$REPLY"
   [[ -n "$spec" ]] || { printf 'free\tno After: line\n'; return 0; }
   after="${spec%%$'\t'*}"; delay="${spec#*$'\t'}"
   if ! spl_spawn_after_is_key "$after"; then
@@ -295,7 +306,7 @@ spl_spawn_after_state() {  # BRIEF
 spl_spawn_after_shared_landed() {  # SLUG KEY
   local brief head agent id life dir h at=0 ct found=0 rc=0
   local -a own=()
-  brief="$(spl_spawn_place_brief "$1")"
+  spl_spawn_place_brief_r "$1"; brief="$REPLY"
   [[ -n "$brief" ]] && grep -qiE '^[-*_ >]*Issue[- ]Role[*_ ]*:[*_` ]*shared([^A-Za-z]|$)' "$brief" 2>/dev/null || return 3
   agent="$(awk -F'\t' -v s="$1" '$1 == s { a = $2 } END { print a }' "$(spool_asks_dir)/.place.slugs" 2>/dev/null)"
   if [[ -z "$agent" ]]; then
@@ -349,9 +360,10 @@ spl_spawn_after_fetch() {
 spl_spawn_place_after_hold() {  # MARKED ROWS
   local id slug brief st held=() fetched=0
   while IFS=$'\t' read -r id slug; do
-    brief="$(spl_spawn_place_brief "$slug")"
-    [[ -n "$(spl_spawn_after_of "$brief")" ]] || continue
+    spl_spawn_place_brief_r "$slug"; brief="$REPLY"
+    spl_spawn_after_of_r "$brief"; [[ -n "$REPLY" ]] || continue
     (( fetched )) || { spl_spawn_after_fetch; fetched=1; }
+    spl_spawn_after_li  # here, not once per $(...) below (SPL-7555)
     st="$(spl_spawn_after_state "$brief")"
     if [[ "$st" == held$'\t'* ]]; then
       spl_spawn_place_wait "$id" "held: ${st#held$'\t'}"
@@ -369,8 +381,9 @@ spl_spawn_place_after_hold() {  # MARKED ROWS
 # right now: an intended hold, judged on the last fetched trunk.
 spl_spawn_after_held() {  # PLACEMENT
   local brief
-  brief="$(spl_spawn_place_brief "${1#*:}")"
-  [[ -n "$(spl_spawn_after_of "$brief")" ]] || return 1
+  spl_spawn_place_brief_r "${1#*:}"; brief="$REPLY"
+  spl_spawn_after_of_r "$brief"; [[ -n "$REPLY" ]] || return 1
+  spl_spawn_after_li
   [[ "$(spl_spawn_after_state "$brief")" == held$'\t'* ]]
 }
 
@@ -423,9 +436,10 @@ spl_spawn_after_alarm() {  # HOLDER MARKED_ROWS
   (( now - $(stat -c %Y "$f.check" 2>/dev/null || echo 0) >= ${SPAWN_AFTER_CHECK_MIN:-15} * 60 )) && check=1
   lim=$(( $(spl_spawn_after_alarm_min) * 60 ))
   while IFS=$'\t' read -r id slug wait; do
-    brief="$(spl_spawn_place_brief "$slug")"
-    after="$(spl_spawn_after_of "$brief")"; after="${after%%$'\t'*}"
+    spl_spawn_place_brief_r "$slug"; brief="$REPLY"
+    spl_spawn_after_of_r "$brief"; after="${REPLY%%$'\t'*}"
     [[ -n "$after" ]] || continue
+    spl_spawn_after_li
     if (( check )) && ! grep -qx "$id"$'\t'dead "$f"; then
       why="$(spl_spawn_after_dead "$after")"
       if [[ -n "$why" ]]; then
@@ -469,7 +483,7 @@ spl_spawn_after_enqueue() {  # ID PLACE BRIEF
   local after="${SPAWN_AFTER:-}" delay="${SPAWN_AFTER_DELAY:-}" spec why
   if [[ -z "$after" ]]; then
     [[ -z "$delay" ]] || { do_log "FATAL SPAWN_AFTER_DELAY needs SPAWN_AFTER: ask not queued" >&2; return 1; }
-    spec="$(spl_spawn_after_of "$3")"
+    spl_spawn_after_of_r "$3"; spec="$REPLY"
     [[ -n "$spec" ]] || return 0
     after="${spec%%$'\t'*}"; delay="${spec#*$'\t'}"
   fi
@@ -502,7 +516,7 @@ spl_spawn_after_check() {  # AFTER DELAY SLUG
     return 0
   fi
   spl_spawn_after_is_slug "$1" || { echo "SPAWN_AFTER must be an issue key (SPL-123) or a row slug, got '$1'"; return 0; }
-  [[ -z "$(spl_spawn_place_brief "$1")" ]] || return 0
+  spl_spawn_place_brief_r "$1"; [[ -z "$REPLY" ]] || return 0
   awk -F'\t' -v s="$1" '$1 == s { f = 1 } END { exit !f }' "$(spool_asks_dir)/.place.slugs" 2>/dev/null && return 0
   rc=0; spl_spawn_after_hub_row "$1" || rc=$?
   (( rc != 0 )) || return 0
@@ -549,9 +563,10 @@ spl_spawn_q_afters() {  # ROWS
   local -A seen=()
   declare -F spl_spawn_place_brief >/dev/null || source "$PROJ_PATH/src/bash/run/spl-spawn-place.func.sh"
   while IFS=$'\t' read -r id slug; do
-    brief="$(spl_spawn_place_brief "$slug")"
-    spec="$(spl_spawn_after_of "$brief")"
+    spl_spawn_place_brief_r "$slug"; brief="$REPLY"
+    spl_spawn_after_of_r "$brief"; spec="$REPLY"
     [[ -n "$spec" ]] || continue
+    spl_spawn_after_li
     [[ -n "${seen[$spec]+x}" ]] || seen["$spec"]="$(spl_spawn_after_state "$brief")"
     st="${seen[$spec]}"
     word=RELEASED; [[ "$st" == held$'\t'* ]] && word=HELD

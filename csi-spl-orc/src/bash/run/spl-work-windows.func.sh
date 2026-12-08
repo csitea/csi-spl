@@ -165,12 +165,34 @@ spl_ww_next_edge() {  # CLASS NOW
 # fo rthe perf round as well"); bug stays bug ("the bug fixes must not be in
 # this rule").
 spl_ww_class() {  # BRIEF PRIMARY FALLBACK
-  local c="$2"
-  [[ -n "$c" ]] || c="$(grep -m1 -iE '^Class: *[a-z]' "$1" 2>/dev/null | sed -E 's/^[Cc]lass: *([A-Za-z][A-Za-z0-9_-]*).*/\1/' | tr 'A-Z' 'a-z')"
+  spl_ww_class_r "$@"
+  printf '%s\n' "$REPLY"
+}
+
+# REPLY = spl_ww_class's class. Builtins only, one read of BRIEF (SPL-7555):
+# the work-window hold runs it per queued row; before, a grep | sed | tr and a
+# grep | grep each. The Class: line is matched as grep -i matched it, its word
+# cut as the sed cut it (a line it does not cut stays whole) and lowercased as
+# tr 'A-Z' 'a-z' did.
+spl_ww_class_r() {  # BRIEF PRIMARY FALLBACK
+  local c="$2" l cl="" perf="" nc=0
+  if [[ -f "$1" && -r "$1" ]]; then
+    shopt -q nocasematch && nc=1
+    shopt -s nocasematch
+    while IFS= read -r l || [[ -n "$l" ]]; do
+      [[ -z "$cl" && "$l" =~ ^Class:\ *[a-z] ]] && cl="$l"
+      [[ "$l" == '# '* && "$l" =~ perf[-\ ]round ]] && perf=1
+    done <"$1"
+    (( nc )) || shopt -u nocasematch
+    [[ ! "$cl" =~ ^[Cc]lass:\ *([A-Za-z][A-Za-z0-9_-]*) ]] || cl="${BASH_REMATCH[1]}"
+    # tr 'A-Z' 'a-z' lowered ASCII only; ${,,} follows the locale
+    if [[ "$cl" == *[![:ascii:]]* ]]; then cl="$(tr 'A-Z' 'a-z' <<<"$cl")"; else cl="${cl,,}"; fi
+  fi
+  [[ -n "$c" ]] || c="$cl"
   [[ -n "$c" ]] || c="$3"
-  [[ "$c" == bug ]] && { echo bug; return 0; }
-  grep '^# ' "$1" 2>/dev/null | grep -iE 'perf[- ]round' >/dev/null && { echo perf; return 0; }
-  printf '%s\n' "$c"
+  if [[ "$c" == bug ]]; then REPLY=bug
+  elif [[ -n "$perf" ]]; then REPLY=perf
+  else REPLY="$c"; fi
 }
 
 # SPL_WW_HELD = " <class> ... " held at RHYTHM_NOW, read once per tick
@@ -223,8 +245,9 @@ spl_spawn_place_work_window_hold() {  # MARKED ROWS
     seats=" $(spl_ww_seat_ids "$1" | tr '\n' ' ') "
     while IFS=$'\t' read -r id cls slug; do
       [[ -n "$id" ]] || continue
-      f=""; [[ -n "$slug" && "$slug" != */* && "$slug" != *..* ]] && f="$(spl_spawn_place_brief "$slug")"
-      if [[ "$seats" == *" $id "* ]]; then c="$(spl_ww_class "$f" "" "$cls")"; else c="$(spl_ww_class "$f" "$cls" "")"; fi
+      f=""; [[ -n "$slug" && "$slug" != */* && "$slug" != *..* ]] && { spl_spawn_place_brief_r "$slug"; f="$REPLY"; }
+      if [[ "$seats" == *" $id "* ]]; then spl_ww_class_r "$f" "" "$cls"; else spl_ww_class_r "$f" "$cls" ""; fi
+      c="$REPLY"
       spl_ww_held "$c" || continue
       held+=("$id"); cnt[$c]=$(( ${cnt[$c]:-0} + 1 )); ids[$c]+="${ids[$c]:+ }${id:0:8}"
       spl_spawn_place_wait "$id" "$(spl_ww_wait_text "$c")"

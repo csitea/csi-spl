@@ -358,7 +358,7 @@ spl_spawn_place_home_by() {
 spl_spawn_place_home_rows() {  # BY ROWS
   local id slug mine=()
   while IFS=$'\t' read -r id slug; do
-    [[ -n "$(spl_spawn_place_brief "$slug")" ]] && mine+=("$id")
+    spl_spawn_place_brief_r "$slug"; [[ -n "$REPLY" ]] && mine+=("$id")
   done < <(jq -r --arg box "$ASKS_BOX" --argjson min "$(( ${SPAWN_PLACE_HOME_MIN:-10} * 60 ))" '.[]
     | select(.state == "queued" and (.placement // "") != "" and (.writer_box // "") == $box and (.wait_s // 0) >= $min)
     | "\(.ask_id)\t\(.placement | sub("^[^:]*:"; ""))"' <<<"$2")
@@ -444,7 +444,7 @@ spl_spawn_place_mark() {  # ROWS
   spl_spawn_place_wait_keep queued "$(jq -r '.[].ask_id' <<<"$1")"
   f="$(spool_asks_dir)/.place.handed"
   while IFS=$'\t' read -r id slug; do
-    [[ -n "$(spl_spawn_place_brief "$slug")" ]] && launchable+=("$id")
+    spl_spawn_place_brief_r "$slug"; [[ -n "$REPLY" ]] && launchable+=("$id")
   done < <(jq -r '.[] | select((.placement // "") != "") | "\(.ask_id)\t\(.placement | sub("^[^:]*:"; ""))"' <<<"$1")
   [[ -r "$f" ]] && mapfile -t handed < <(grep -xF -f <(jq -r '.[].ask_id' <<<"$1") "$f" | sort -u)
   if { (( ${#handed[@]} == 0 )) || printf '%s\n' "${handed[@]}"; } >"$f.$$"; then mv -f "$f.$$" "$f"; else rm -f "$f.$$"; fi
@@ -529,7 +529,8 @@ spl_spawn_place_supply() {  # HOLDER ROWS
 spl_spawn_place_supply_held() {  # ROWS UNHELD CLASS
   local id place
   while IFS=$'\t' read -r id place; do
-    printf '%s\t%s\n' "$id" "$(spl_spawn_after_of "$(spl_spawn_place_brief "${place#*:}")" | cut -f1)"
+    spl_spawn_place_brief_r "${place#*:}"; spl_spawn_after_of_r "$REPLY"
+    printf '%s\t%s\n' "$id" "${REPLY%%$'\t'*}"
   done < <(jq -r --arg c "$3" --slurpfile u <(printf '%s' "$2") '
       def cls: (.class // "") | if . == "" or . == "ci" then "bug" else . end;
       [$u[0][].ask_id] as $k
@@ -742,7 +743,7 @@ spl_spawn_place_seat_overflow() {
 spl_spawn_place_seat_past() {  # PLACEMENT WHY [BOX]
   local brief ovf pick why box="${3:-}" vendor=""
   [[ "$2" == "the fleet load target says hold"*"overflow mark"* ]] || return 1
-  brief="$(spl_spawn_place_brief "${1#*:}")"
+  spl_spawn_place_brief_r "${1#*:}"; brief="$REPLY"
   [[ -n "$brief" ]] && spl_spawn_place_seat_pass "$brief" || return 1
   ovf="$(spl_spawn_place_seat_overflow)" || return 1
   [[ -n "$box" ]] || box="$(spl_spawn_place_slug "${1#*:}" | sed -n 1p)"
@@ -815,7 +816,7 @@ spl_spawn_place_agy_not_in() {  # VENDOR BOX [SLUG]
 spl_spawn_place_pin_stays() {  # SLUG
   local brief dr
   [[ -n "$1" ]] || return 0
-  brief="$(spl_spawn_place_brief "$1")"
+  spl_spawn_place_brief_r "$1"; brief="$REPLY"
   [[ -n "$brief" && -r "$brief" ]] || return 0
   if grep -qiE '^[-*_ ]*Box:[*_ ]*[a-z0-9][a-z0-9.-]*[*_ ]+only\b' "$brief"; then
     printf 'its brief says "%s"' "$(grep -m1 -oiE 'Box:[*_ ]*[a-z0-9][a-z0-9.-]*[*_ ]+only' "$brief")"
@@ -872,7 +873,7 @@ spl_spawn_place_hold_class() {  # WHY
 spl_spawn_place_seat_what() {  # PLACEMENT
   local brief key head author="" out
   [[ -n "${SPOOL_AGENT_ID_NEW_RX:-}" ]] || source "$(dirname "${BASH_SOURCE[0]}")/../features/spawn-agents/lib/spool-env.inc.sh"
-  brief="$(spl_spawn_place_brief "${1#*:}")"
+  spl_spawn_place_brief_r "${1#*:}"; brief="$REPLY"
   if [[ -z "$brief" || ! -r "$brief" ]]; then
     out="reviews: brief not on this box"
   else
@@ -1148,7 +1149,7 @@ spl_spawn_place_take() {  # HOLDER HEAD
   id="$(jq -r '.ask_id' <<<"$2")"
   place="$(jq -r '.placement // ""' <<<"$2")"
   mapfile -t ps < <(spl_spawn_place_slug "${place#*:}")
-  brief="$(spl_spawn_place_brief "${place#*:}")"
+  spl_spawn_place_brief_r "${place#*:}"; brief="$REPLY"
   [[ -z "$place" || -z "$brief" ]] || closed="$(spl_spawn_place_epic_closed "$brief")"
   [[ "$closed" != *$'\t'auto-closed ]] || closed="$(spl_spawn_place_reopen "$brief" "${place#*:}" "${closed%$'\t'auto-closed}")"
   [[ -n "$closed" || -z "$place" || -z "$brief" ]] || closed="$(spl_spawn_place_no_links "$2" "$brief")"
@@ -1215,19 +1216,8 @@ spl_spawn_topic_archived() {  # TOPIC
 # id, or dispatch-<topic8>). An 8-hex id that a listed full id starts with is
 # left out: one read per topic.
 spl_spawn_place_row_topics() {  # ROW
-  local place brief="" t
-  local -a ts=()
-  t="$(spl_spawn_place_row_topic "$1")"; [[ -z "$t" ]] || ts+=("$t")
-  place="$(jq -r '.placement // ""' <<<"$1")"
-  [[ -z "$place" ]] || brief="$(spl_spawn_place_brief "${place#*:}")"
-  if [[ -n "$brief" ]]; then
-    while IFS= read -r t; do ts+=("$t"); done < <(sed -nE \
-      's/^[*]{0,2}(Ask-Topic|Discussion|Topic|Task)([*]{0,2}:|:[*]{0,2})[[:space:]]*`?(dispatch-)?([0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9a-f]{8})`?([[:space:]].*)?\r?$/\4/p' "$brief")
-  fi
-  (( ${#ts[@]} > 0 )) || return 0
-  printf '%s\n' "${ts[@]}" | awk '{ n++; t[n] = $0 } END {
-    for (i = 1; i <= n; i++) if (length(t[i]) == 36) full[substr(t[i], 1, 8)] = 1
-    for (i = 1; i <= n; i++) if (!seen[t[i]]++ && !(length(t[i]) == 8 && t[i] in full)) print t[i] }'
+  spl_spawn_place_topics_r pause "$1"
+  (( ${#SPL_ROW_TOPICS[@]} == 0 )) || printf '%s\n' "${SPL_ROW_TOPICS[@]}"
 }
 
 # SPL-7213: the topics ROW is checked against for the archive read, one per
@@ -1238,19 +1228,42 @@ spl_spawn_place_row_topics() {  # ROW
 # was placed as c-469 on 2026-12-03 although its brief's topic 8af34b9c was
 # archived on 11-26: the row alone named no topic to read.
 spl_spawn_place_archive_topics() {  # ROW
-  local place brief="" t
+  spl_spawn_place_topics_r archive "$1"
+  (( ${#SPL_ROW_TOPICS[@]} == 0 )) || printf '%s\n' "${SPL_ROW_TOPICS[@]}"
+}
+
+# SPL_ROW_TOPICS = the topics of ROW, as spl_spawn_place_row_topics (MODE
+# pause) or spl_spawn_place_archive_topics (MODE archive) print them, one per
+# element. One jq and builtins, in the caller's shell (SPL-7555): before, three
+# jq, the brief's lookup, a sed and an awk per row and pass.
+spl_spawn_place_topics_r() {  # MODE ROW
+  local out d t p l g=4 rx
   local -a ts=()
-  t="$(spl_spawn_place_row_topic "$1")"; [[ -z "$t" ]] || ts+=("$t")
-  place="$(jq -r '.placement // ""' <<<"$1")"
-  [[ -z "$place" ]] || brief="$(spl_spawn_place_brief "${place#*:}")"
-  if [[ -n "$brief" ]]; then
-    while IFS= read -r t; do ts+=("$t"); done < <(sed -nE \
-      's/^[*]{0,2}(Ask-Topic|Discussion|Topic)([*]{0,2}:|:[*]{0,2})[[:space:]]*`?([0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})`?([[:space:]].*)?\r?$/\3/p' "$brief")
+  local -A full=() tseen=()
+  SPL_ROW_TOPICS=()
+  rx='^[*]{0,2}(Ask-Topic|Discussion|Topic|Task)([*]{0,2}:|:[*]{0,2})[[:space:]]*`?(dispatch-)?([0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9a-f]{8})`?([[:space:]].*)?'$'\r''?$'
+  [[ "$1" == pause ]] || { g=3
+    rx='^[*]{0,2}(Ask-Topic|Discussion|Topic)([*]{0,2}:|:[*]{0,2})[[:space:]]*`?([0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})`?([[:space:]].*)?'$'\r''?$'; }
+  out="$(jq -r '[.discussion // "", .topic // "", .placement // ""] | map(tostring) | join("\u001f")' <<<"$2" 2>/dev/null)"
+  d="${out%%$'\x1f'*}"; out="${out#*$'\x1f'}"; t="${out%%$'\x1f'*}"; p="${out#*$'\x1f'}"
+  if [[ "$d" =~ ^[0-9a-f]{8}((-[0-9a-f]{4}){3}-[0-9a-f]{12})?$ ]]; then ts+=("$d")
+  elif [[ "$t" =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]]; then ts+=("$t")
+  elif [[ "$t" =~ ^dispatch-([0-9a-f]{8})$ ]]; then ts+=("${BASH_REMATCH[1]}")
   fi
-  (( ${#ts[@]} > 0 )) || return 0
-  printf '%s\n' "${ts[@]}" | awk '{ n++; t[n] = $0 } END {
-    for (i = 1; i <= n; i++) if (length(t[i]) == 36) full[substr(t[i], 1, 8)] = 1
-    for (i = 1; i <= n; i++) if (!seen[t[i]]++ && !(length(t[i]) == 8 && t[i] in full)) print t[i] }'
+  REPLY=""; [[ -z "$p" ]] || spl_spawn_place_brief_r "${p#*:}"
+  if [[ -n "$REPLY" ]]; then
+    while IFS= read -r l || [[ -n "$l" ]]; do
+      [[ "$l" =~ $rx ]] && ts+=("${BASH_REMATCH[g]}")
+    done <"$REPLY"
+  fi
+  for t in "${ts[@]}"; do (( ${#t} != 36 )) || full[${t:0:8}]=1; done
+  for t in "${ts[@]}"; do
+    [[ -z "${tseen[$t]+x}" ]] || continue
+    tseen[$t]=1
+    (( ${#t} == 8 )) && [[ -n "${full[$t]+x}" ]] && continue
+    SPL_ROW_TOPICS+=("$t")
+  done
+  return 0
 }
 
 # The pause of TOPIC (a full or an 8-hex id): the one read of the enqueue,
@@ -1401,7 +1414,7 @@ spl_spawn_place_paused_hold() {  # MARKED ROWS [take]
   local row id why i held=() ts=() rows=() tsl=() all=()
   spl_spawn_paused_reset
   while IFS= read -r row; do
-    mapfile -t ts < <(spl_spawn_place_row_topics "$row")
+    spl_spawn_place_topics_r pause "$row"; ts=("${SPL_ROW_TOPICS[@]}")
     (( ${#ts[@]} > 0 )) || continue
     rows+=("$row") tsl+=("${ts[*]}") all+=("${ts[@]}")
   done < <(jq -c --arg m "${2:-}" '.[] | select(.state == "queued" or $m == "take")' <<<"$1")
@@ -1652,7 +1665,7 @@ spl_spawn_place_seat_slug() {  # PLACEMENT [KIND]
   [[ "$s" == *-reviewer ]] && return 0
   [[ "$s" == *-panel-seat* ]] || return 1
   declare -F spl_lane_mix_review_target >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/spl-lane-mix.func.sh"
-  [[ "$s" == */* || "$s" == *..* ]] || brief="$(SPOOL_ROOT="${SPOOL_ROOT:-}" spl_spawn_place_brief "$s")"
+  [[ "$s" == */* || "$s" == *..* ]] || { SPOOL_ROOT="${SPOOL_ROOT:-}" spl_spawn_place_brief_r "$s"; brief="$REPLY"; }
   [[ -n "$kind" ]] || kind="$(spl_lane_mix_brief_kind "$brief")"
   [[ "$(spl_lane_mix_review_target "${brief:-$s.md}" "$kind")" == "panel seat "* ]]
 }
@@ -1982,7 +1995,7 @@ spl_spawn_place_agy_live() {
 spl_spawn_place_agy_hold() {  # MARKED ROWS
   local out="" id vendor slug brief why held=()
   while IFS=$'\t' read -r id vendor slug; do
-    brief="$(spl_spawn_place_brief "$slug")"
+    spl_spawn_place_brief_r "$slug"; brief="$REPLY"
     [[ -n "$brief" ]] || continue
     if [[ "$vendor" == agy ]]; then
       why="placed as agy"
@@ -2100,7 +2113,7 @@ spl_spawn_place_pin_hold() {  # MARKED ROWS
 spl_spawn_place_pin_seat() {  # SEAT_IDS ID SLUG
   local brief
   grep -qxF -e "$2" <<<"$1" || return 1
-  brief="$(spl_spawn_place_brief "$3")"
+  spl_spawn_place_brief_r "$3"; brief="$REPLY"
   [[ -n "$brief" ]] && spl_spawn_place_seat_pass "$brief"
 }
 
@@ -2135,7 +2148,7 @@ spl_spawn_place_agy_box_hold() {  # MARKED ROWS
   alt="$(spl_spawn_place_agy_alt "$st" in)" altout="$alt"
   [[ -n "$altout" ]] || altout="$(spl_spawn_place_agy_alt "$st" steer)"
   while IFS=$'\t' read -r id vendor slug fb; do
-    brief="$(spl_spawn_place_brief "$slug")"
+    spl_spawn_place_brief_r "$slug"; brief="$REPLY"
     [[ -n "$brief" ]] || continue
     if [[ "$vendor" == mistral ]]; then
       [[ "$(spl_spawn_place_swap mistral "$brief" | cut -f1)" == agy ]] || continue
@@ -2182,11 +2195,21 @@ spl_spawn_place_agy_alt() {  # STATE WHICH
 # The brief file of SLUG on this box, or nothing; a hand-pinned SLUG falls
 # back to its slug without the hand prefix.
 spl_spawn_place_brief() {  # SLUG
-  local d="${SPAWN_PLACE_BRIEF_DIR:-$SPOOL_ROOT/dispatch/briefs}" f c
+  spl_spawn_place_brief_r "$1"
+  [[ -z "$REPLY" ]] || printf '%s' "$REPLY"
+  return 0
+}
+
+# REPLY = spl_spawn_place_brief's file of SLUG, or "". Builtins only, in the
+# caller's shell: the per-row loops of a tick call it (SPL-7555; before, each
+# row cost a $(...), a pipe and a tail).
+spl_spawn_place_brief_r() {  # SLUG
+  local d="${SPAWN_PLACE_BRIEF_DIR:-$SPOOL_ROOT/dispatch/briefs}" f c="$1"
+  REPLY=""
   [[ -n "$1" ]] || return 0
-  c="$(spl_spawn_place_slug "$1" | tail -1)"
+  [[ "$1" =~ ^hand-([a-z0-9]+)-(.+)$ || "$1" =~ ^([a-z0-9]+)hand-(.+)$ ]] && c="${BASH_REMATCH[2]}"
   for f in "$d/$1.md" "$d/c001-$1.md" "$d/$c.md" "$d/c001-$c.md"; do
-    [[ -s "$f" ]] && { printf '%s' "$f"; return 0; }
+    [[ -s "$f" ]] && { REPLY="$f"; return 0; }
   done
   return 0
 }
@@ -2369,9 +2392,11 @@ spl_spawn_place_dark_alarm() {  # HOLDER MARKED ROWS
 # Why ASK_ID waits, kept for the queue view: one "<ask_id>\t<epoch>\t<why>"
 # line per ask in <asks dir>/.place.wait; WHY "" drops the ask's line.
 spl_spawn_place_wait() {  # ASK_ID WHY
-  local f tmp
+  local f tmp l
   f="$(spool_asks_dir)/.place.wait"; tmp="$f.$$"
-  { grep -v "^$1"$'\t' "$f" 2>/dev/null; [[ -z "$2" ]] || printf '%s\t%s\t%s\n' "$1" "$(date +%s)" "$2"; } >"$tmp"
+  # builtins but the mv: it runs once per held row (SPL-7555)
+  { if [[ -r "$f" ]]; then while IFS= read -r l || [[ -n "$l" ]]; do [[ "$l" == "$1"$'\t'* ]] || printf '%s\n' "$l"; done <"$f"; fi
+    [[ -z "$2" ]] || printf '%s\t%(%s)T\t%s\n' "$1" -1 "$2"; } >"$tmp"
   mv -f "$tmp" "$f" 2>/dev/null || rm -f "$tmp"
 }
 

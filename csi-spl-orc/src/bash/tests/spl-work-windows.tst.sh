@@ -86,7 +86,7 @@ VARIANTS='
       fixed) spl_ww_in() { local d h k="$1"; [[ -n "${SPL_WW_ON[$k]+x}" ]] && ((SPL_WW_ON[$k])) || return 1
                read -r d h < <(TZ=UTC-1 date -d "@$2" "+%u %H"); [[ " ${SPL_WW_DAYS[$k]} " == *" $d "* ]] &&
                ((10#$h >= SPL_WW_START[$k] && 10#$h < SPL_WW_END[$k])); } ;;
-      noperf) eval "$(declare -f spl_ww_class | sed "s/perf\[- \]round/NO-SUCH-HEADING/")" ;;
+      noperf) eval "$(declare -f spl_ww_class_r | sed "s/perf\[-\\\\ \]round/NO-SUCH-HEADING/")" ;;
       nocheck) spl_work_window_lane_why() { return 1; } ;;
       noboot) eval "$(declare -f spl_wwl_restart | sed "s/ WD_BOOT_ID=\"\$1\"//")" ;;
       norc3) eval "$(declare -f spl_wwl_restore | sed "s/rc == 3/rc == 99/")" ;;

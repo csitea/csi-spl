@@ -113,3 +113,9 @@ Status per item: `[x]` built, with the sha and the check; `[ ]` open.
       returns it. Tests: hub `TestChannelBackfillShowsInBoxTail` (RED on
       master: the tail read "" while the inbox held the go), store
       `TestRecordBackfillDeliveries` (memory + Postgres).
+- [ ] T030 FR-025b repair of the seats stamped before T029 (SPL-7540):
+      `do_spl_backfill_delivery_repair` (csi-spl-orc), DRY_RUN=1 default.
+      Test `spl-backfill-delivery-repair.tst.sh`: stubbed psql + the real
+      migrated schema on a throwaway Postgres 16 (non-superuser owner, RLS
+      binds). Open: dev DRY_RUN=0 after the land; prd DRY_RUN=0 on the
+      owner's go.

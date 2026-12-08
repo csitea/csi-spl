@@ -112,7 +112,24 @@ before it had deliveries for box-wui only. An invite did not back-fill.
   discussions" (csitea #laskut, 2026-12-05: the go at 11:13:17Z, the seat
   invited at 11:14:16Z, 0 delivery rows for its box). No other box gets a
   row, so nobody reads more than they were sent. Seats stamped before the
-  fix keep no row for what they were back-filled.
+  fix got no row from the hub; `do_spl_backfill_delivery_repair` (FR-025b)
+  writes them.
+- **FR-025b** The repair of the seats stamped before FR-025a (SPL-7540):
+  `cd csi-spl-orc && ENV=<env> ./run -a do_spl_backfill_delivery_repair`
+  replays the back-fill rule at each seat's own stamp T: an invited seat
+  really back-filled (`backfilled_at` after `subscribed_at`; rdb 0066 stamped
+  the older seats with `subscribed_at` and sent them nothing) and stamped
+  before `STAMPED_BEFORE` (default 2026-12-07T23:58:00Z, FR-025a live in dev
+  and prd); the channel's signed rows received up to T, alive at T, not
+  archived, of a topic active in the window before T, the newest
+  `BACKFILL_MAX` of them; of those only an envelope whose signed channel tag
+  is the seat's channel and that is still alive. A box with a box lock is
+  skipped (counted as `locked_seats`); a row the box sent or was addressed
+  needs none. The row is FR-025a's: `sent`, acked at T, `ON CONFLICT DO
+  NOTHING`, so a second run inserts 0. `DRY_RUN=1` (default) prints
+  `workspace|seats|locked_seats|missing` read only; `DRY_RUN=0` writes in one
+  statement and prints `workspace|inserted`. Neither prints a message id or
+  body. A prd `DRY_RUN=0` runs only on the owner's go.
 - **FR-026** `GET /v1/channels/{ch}/members` gives each agent `online` (its
   box holds a live socket to the hub) and `seated` (the box's current roster
   names it), and the WUI's channel Properties -> Agents list shows both, so an

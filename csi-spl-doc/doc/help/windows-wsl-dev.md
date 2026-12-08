@@ -11,7 +11,7 @@ Each step is one command. Copy one line, paste it, press Enter, read the output,
 ### 1.1 What you get
 
 - Debian running in WSL 2 on Windows with `systemd` enabled.
-- Git, Go (matching `csi-spl-api/src/go/spool-hub-api/go.mod`), Node.js 22 LTS + `pnpm`, Docker Engine with Compose v2 (or Podman), and PostgreSQL for the Go store and hub test suites.
+- Git, Go (matching `csi-spl-api/src/go/spool-hub-api/go.mod`), Node.js 22 LTS + `pnpm`, Docker Engine with Compose v2, and PostgreSQL for the Go store and hub test suites.
 - A clone of `https://github.com/csitea/csi-spl` inside the Linux filesystem (`~/csi-spl`).
 - The local dev stack (`./run -a do_dev_mode_up`), the WUI dev server (`pnpm dev`), the hub API binary (`spool`), and the local test and pre-push gates.
 
@@ -91,7 +91,13 @@ getent hosts github.com || echo NO-DNS
 
 ### 3.4 HTTPS reachability
 
-If `curl` is not installed yet on a fresh Debian image, run section 4.1 and 4.2 first, or install `curl ca-certificates` now.
+If `curl` is not installed yet on a fresh Debian image, install `curl` and `ca-certificates` first:
+
+```bash
+apt-get update && apt-get install -y curl ca-certificates
+```
+
+Then check that HTTPS reaches GitHub:
 
 ```bash
 curl -sS -o /dev/null -w '%{http_code}\n' https://github.com
@@ -201,7 +207,7 @@ usermod -aG sudo <DEV_USER>
 
 ### 4.4 Enable systemd and set the default user
 
-Docker Engine and PostgreSQL rely on `systemd` inside WSL 2.
+Docker Engine and PostgreSQL rely on `systemd` inside WSL 2. The command below overwrites `/etc/wsl.conf`, which is absent or empty on a fresh Debian install. If you already customised `/etc/wsl.conf` (for example `[network]` or `[automount]` settings), inspect it first (`cat /etc/wsl.conf`) and merge the `[boot]` and `[user]` sections in an editor instead of overwriting the file.
 
 ```bash
 printf '[boot]\nsystemd=true\n\n[user]\ndefault=%s\n' '<DEV_USER>' > /etc/wsl.conf
@@ -287,9 +293,9 @@ sudo corepack enable && corepack prepare pnpm@9.15.4 --activate
 node -v && pnpm -v
 ```
 
-### 5.4 Install Docker Engine with Compose v2 (or Podman)
+### 5.4 Install Docker Engine with Compose v2
 
-`./run -a do_dev_mode_up` checks `docker info` and `docker compose version >= 2.20.0`. Pick **one** of the three options below.
+`./run -a do_dev_mode_up` checks `docker info` and `docker compose version >= 2.20.0`. Pick **one** of the two options below.
 
 #### 5.4.1 Option A: Docker Engine inside Debian (recommended when you do not run Docker Desktop)
 
@@ -337,15 +343,9 @@ Skip 5.4.1. In Docker Desktop on Windows open **Settings -> Resources -> WSL Int
 docker info >/dev/null && docker compose version
 ```
 
-#### 5.4.3 Option C: Podman instead of Docker Engine
+#### 5.4.3 Note on Podman
 
-If you prefer rootless Podman for container workloads:
-
-```bash
-sudo apt-get install -y podman podman-docker podman-compose && systemctl --user enable --now podman.socket
-```
-
-Note: `./run -a do_dev_mode_up` validates `docker compose version >= 2.20.0` (Docker Compose v2 plugin) in `csi-spl-orc/src/bash/scripts/dev-preflight.sh`. With Podman, either also install `docker-compose-plugin` pointed at `DOCKER_HOST=unix://$XDG_RUNTIME_DIR/podman/podman.sock`, or use Option A or B for the one-command Compose stack.
+`./run -a do_dev_mode_up` validates `docker compose version >= 2.20.0` (Docker Compose v2 plugin) in `csi-spl-orc/src/bash/scripts/dev-preflight.sh`, so Podman with `podman-compose` alone does not satisfy it. Use Option A or Option B for the one-command local dev stack; if you run Podman for other workloads, you must also install `docker-compose-plugin` pointed at `DOCKER_HOST=unix://$XDG_RUNTIME_DIR/podman/podman.sock`.
 
 ### 5.5 Install PostgreSQL for the local test DB
 
@@ -369,10 +369,20 @@ You do not need the system PostgreSQL service running for the Go test suites (th
 
 ### 5.6 Install yq (required by `./run` actions and hygiene checks)
 
-`do_check_dist_hygiene` and several `csi-spl-orc` / `csi-spl-iac` actions read YAML config with Mike Farah's Go `yq` v4.
+`do_check_dist_hygiene` and several `csi-spl-orc` / `csi-spl-iac` actions read YAML config with Mike Farah's Go `yq` v4. This step pins `v4.43.1` and verifies its SHA-256 checksum from the release's `checksums` file.
+
+#### 5.6.1 Download yq v4.43.1 and verify its SHA-256 checksum
+
+Expect `/tmp/yq: OK`.
 
 ```bash
-YQ_ARCH=$(dpkg --print-architecture); curl -fsSL "https://github.com/mikefarah/yq/releases/latest/download/yq_linux_${YQ_ARCH}" -o /tmp/yq && sudo install -m 0755 /tmp/yq /usr/local/bin/yq && rm -f /tmp/yq && yq --version
+YQ_VER=v4.43.1; YQ_ARCH=$(dpkg --print-architecture); case "$YQ_ARCH" in amd64) YQ_SHA=cfbbb9ba72c9402ef4ab9d8f843439693dfb380927921740e51706d90869c7e1 ;; arm64) YQ_SHA=a8186efb079673293289f8c31ee252b0d533c7bb8b1ada6a778ddd5ec0f325b6 ;; *) echo "unsupported arch: $YQ_ARCH" >&2; exit 1 ;; esac; curl -fsSL "https://github.com/mikefarah/yq/releases/download/${YQ_VER}/yq_linux_${YQ_ARCH}" -o /tmp/yq && printf '%s  /tmp/yq\n' "$YQ_SHA" | sha256sum -c -
+```
+
+#### 5.6.2 Install yq and check
+
+```bash
+sudo install -m 0755 /tmp/yq /usr/local/bin/yq && rm -f /tmp/yq && yq --version
 ```
 
 ## 6. Clone the repository and acknowledge the developer guide
@@ -464,13 +474,9 @@ By default in dev mode, `NUXT_PUBLIC_USE_MOCK=1` runs against the in-browser moc
 cd ~/csi-spl/csi-spl-wui && pnpm dev
 ```
 
-### 8.3 Start the Nuxt dev server against a live local hub
+### 8.3 Developing against a live local hub or local sign-in
 
-If your local hub stack is running on `http://localhost:8080` (from section 7.2) or on `http://127.0.0.1:58080`, point `pnpm dev` at it with `NUXT_PUBLIC_USE_MOCK=0` and `NUXT_DEV_AUTH_PROXY`:
-
-```bash
-cd ~/csi-spl/csi-spl-wui && NUXT_PUBLIC_USE_MOCK=0 NUXT_PUBLIC_API_BASE=http://localhost:8080 NUXT_DEV_AUTH_PROXY=http://localhost:8080 pnpm dev
-```
+The Docker Compose stack from section 7 configures hub CORS (`SPOOL_HUB_VIEW_CORS_ORIGINS`) and sign-in redirects (`SPOOL_HUB_AUTH_APP_URL`) for `http://localhost:8080`, so use `http://localhost:8080` directly when working against that stack. To test the sign-in flow on `http://localhost:3000` with `pnpm dev` and `NUXT_DEV_AUTH_PROXY`, follow the `auth-demo` recipe in [csi-spl-wui/README.md](https://github.com/csitea/csi-spl/blob/master/csi-spl-wui/README.md).
 
 ### 8.4 Run WUI typecheck and unit tests
 

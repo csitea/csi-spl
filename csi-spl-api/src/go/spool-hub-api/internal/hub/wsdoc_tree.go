@@ -34,7 +34,7 @@ import (
 //	DELETE /v1/workspace/doctree/{doc}            ?rev= : delete the document, its items and rev log
 //	GET    /v1/workspace/doctree/{doc}/children   ?parent= (none = top level): the lazy unit
 //	GET    /v1/workspace/doctree/{doc}/subtree    ?item= (none = whole doc): print branch
-//	GET    /v1/workspace/doctree/{doc}/grid       ?q= &f.<col>= &sort= &desc=1: the whole doc, filtered and sorted
+//	GET    /v1/workspace/doctree/{doc}/grid       ?q= &f.<col>= &level= &a.<key>= &facets= &sort= &desc=1: the whole doc, filtered and sorted
 //	POST   /v1/workspace/doctree/{doc}/items      add {rev, anchor, where, ord, title, body, attrs}
 //	POST   /v1/workspace/doctree/{doc}/items/{item}/move   {rev, parent, ord}
 //	DELETE /v1/workspace/doctree/{doc}/items/{item}        ?rev= : delete the subtree
@@ -675,9 +675,125 @@ func docTreeColFilter(items []store.DocItem, cols map[string]string) []store.Doc
 	return out
 }
 
+// docTreeKeyRx is an attrs key a picker filters or lists (a.<key>, facets).
+var docTreeKeyRx = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)
+
+// docTreeFacetsMax caps the facets one grid read lists, docTreeFacetValuesMax
+// the distinct values each one returns.
+const (
+	docTreeFacetsMax      = 10
+	docTreeFacetValuesMax = 200
+)
+
+// docTreePicks reads the grid's value pickers: level=<n> keeps that depth,
+// a.<key>=<value> the items whose attrs value equals it (any case). The
+// result maps "level" or "a.<key>" to the folded value; false on a bad one.
+func docTreePicks(v map[string][]string) (map[string]string, bool) {
+	out := map[string]string{}
+	for k, vals := range v {
+		key, isAttr := strings.CutPrefix(k, "a.")
+		if k != "level" && !isAttr {
+			continue
+		}
+		if len(vals) != 1 || utf8.RuneCountInString(vals[0]) > docTreeQueryMax || (isAttr && !docTreeKeyRx.MatchString(key)) {
+			return nil, false
+		}
+		val := strings.TrimSpace(vals[0])
+		if n, err := strconv.Atoi(val); k == "level" && val != "" && (err != nil || n < 1) {
+			return nil, false
+		}
+		if val != "" {
+			out[k] = strings.ToLower(val)
+		}
+	}
+	return out, true
+}
+
+// docTreePickOf is the item's value under a picker key, folded for docTreePicks.
+func docTreePickOf(it *store.DocItem, k string) string {
+	if k == "level" {
+		return strconv.Itoa(it.Depth)
+	}
+	return strings.ToLower(strings.TrimSpace(docTreeAttr(it, strings.TrimPrefix(k, "a."))))
+}
+
+// docTreePick keeps the items that hold every picked value; the order is kept.
+func docTreePick(items []store.DocItem, picks map[string]string) []store.DocItem {
+	if len(picks) == 0 {
+		return items
+	}
+	out := items[:0:0]
+	for i := range items {
+		keep := true
+		for k, want := range picks {
+			if docTreePickOf(&items[i], k) != want {
+				keep = false
+				break
+			}
+		}
+		if keep {
+			out = append(out, items[i])
+		}
+	}
+	return out
+}
+
+// docTreeFacetKeys reads facets=<key>,...: "level" or attrs keys; false on a
+// bad key or more than docTreeFacetsMax.
+func docTreeFacetKeys(raw string) ([]string, bool) {
+	if strings.TrimSpace(raw) == "" {
+		return nil, true
+	}
+	keys := strings.Split(raw, ",")
+	if len(keys) > docTreeFacetsMax {
+		return nil, false
+	}
+	for i, k := range keys {
+		keys[i] = strings.TrimSpace(k)
+		if !docTreeKeyRx.MatchString(keys[i]) {
+			return nil, false
+		}
+	}
+	return keys, true
+}
+
+// docTreeFacets lists, per key, the distinct non-empty values the whole
+// document holds (level: the depths), sorted, at most docTreeFacetValuesMax.
+func docTreeFacets(items []store.DocItem, keys []string) map[string][]string {
+	out := make(map[string][]string, len(keys))
+	for _, k := range keys {
+		seen := map[string]bool{}
+		vals := []string{}
+		for i := range items {
+			v := strconv.Itoa(items[i].Depth)
+			if k != "level" {
+				v = strings.TrimSpace(docTreeAttr(&items[i], k))
+			}
+			if v != "" && !seen[strings.ToLower(v)] && len(vals) < docTreeFacetValuesMax {
+				seen[strings.ToLower(v)] = true
+				vals = append(vals, v)
+			}
+		}
+		slices.SortFunc(vals, docTreeFacetOrder)
+		out[k] = vals
+	}
+	return out
+}
+
+// docTreeFacetOrder sorts numbers by value, then text without case.
+func docTreeFacetOrder(a, b string) int {
+	na, ea := strconv.Atoi(a)
+	nb, eb := strconv.Atoi(b)
+	if ea == nil && eb == nil {
+		return cmp.Compare(na, nb)
+	}
+	return strings.Compare(strings.ToLower(a), strings.ToLower(b))
+}
+
 // handleDocTreeGrid is the grid view: the whole document in document order
-// (the outline), filtered by q and by the per-column f.<col> (all must hold),
-// and sorted by one column, ties kept in
+// (the outline), filtered by q, the per-column f.<col> and the pickers
+// level / a.<key> (all must hold), and sorted by one column; facets= lists
+// the values the whole document holds for the pickers, ties kept in
 // document order. 413 above DocTreeMaxItems.
 func (s *Server) handleDocTreeGrid(w http.ResponseWriter, r *http.Request) {
 	c, ok := s.docTreeCaller(w, r, rbac.DocsRead)
@@ -695,15 +811,18 @@ func (s *Server) handleDocTreeGrid(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cols, ok := docTreeColFilters(v)
-	if !ok {
-		writeErr(w, http.StatusBadRequest, "bad_query", "f.<col> is one value of at most 200 characters; col is outline, level, title, body or meta")
+	picks, okPick := docTreePicks(v)
+	facetKeys, okFacet := docTreeFacetKeys(v.Get("facets"))
+	if !ok || !okPick || !okFacet {
+		writeErr(w, http.StatusBadRequest, "bad_query", "f.<col> (outline, level, title, body, meta), level=<n>, a.<key> each one value of at most 200 characters; facets at most 10 keys")
 		return
 	}
 	h, items, ok := docTreeWhole(w, r, c, "")
 	if !ok {
 		return
 	}
-	items = docTreeColFilter(docTreeFilter(items, v.Get("q")), cols)
+	facets := docTreeFacets(items, facetKeys)
+	items = docTreePick(docTreeColFilter(docTreeFilter(items, v.Get("q")), cols), picks)
 	desc := v.Get("desc") == "1"
 	switch {
 	case less != nil && desc:
@@ -713,8 +832,11 @@ func (s *Server) handleDocTreeGrid(w http.ResponseWriter, r *http.Request) {
 	case desc:
 		slices.Reverse(items)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"doc": h.ID, "rev": h.Rev, "total": len(items),
-		"items": docTreeItems(items)})
+	out := map[string]any{"doc": h.ID, "rev": h.Rev, "total": len(items), "items": docTreeItems(items)}
+	if facetKeys != nil {
+		out["facets"] = facets
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (s *Server) handleDocTreeSearch(w http.ResponseWriter, r *http.Request) {

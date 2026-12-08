@@ -88,7 +88,8 @@ phase 2). T002's tests gate everything after it. T000b is independent.
   - Done: `pnpm run typecheck` and the e2e drive add/move/delete in both views and read the same outline back; a 412 shows a reload prompt. Control: the initial-chunk budget test fails on an initial JS delta > 100 B (9g).
   - Vendor: claude; agy reviews the locale text last. Box: Chrome, or CI on the mock bundle.
 - [ ] **T006a**: grid column filters (SPL-7509; owner HUM-10, csitea #laskut a221b6c4 msgs b0ebc9e9, ca837bad; t1 05778bc9 msgs e511963a, 2eb1ee05). The grid read takes `f.<col>=<text>` for `outline`, `level`, `title`, `body` and `meta`: a case-insensitive contains, every filter and `q` must hold. Meta is the item's attrs as `key: value` lines; a space around the colon does not count, so `status:open` finds `status: open`. An unknown column, a repeated one or a text over 200 characters is a 400.
-  - Hub: `docTreeColFilters` / `docTreeColFilter` in `csi-spl-api/src/go/spool-hub-api/internal/hub/wsdoc_tree.go`; test `wsdoc_grid_filter_test.go` (Postgres).
+  - Value pickers (owner poll answer C, csitea #laskut bad383ac msg ac776216): `level=<n>` and `a.<key>=<value>` keep the rows whose value equals the pick (any case); `facets=<key>,...` (`level` or attrs keys, at most 10) lists the distinct values the whole document holds, sorted, so a picker offers only values present.
+  - Hub: `docTreeColFilters` / `docTreeColFilter`, `docTreePicks` / `docTreePick`, `docTreeFacets` in `csi-spl-api/src/go/spool-hub-api/internal/hub/wsdoc_tree.go`; test `wsdoc_grid_filter_test.go` (Postgres).
   - WUI: a filter row under the grid's column names and the phone Filters sheet, reusing the column sheet of the Event log / Issues listing; follows the owner's poll answer in csitea #laskut bad383ac.
 - [ ] **T007**: spool `doc-read`, `doc-write`, `doc-list` verbs and their MCP tools, `doc-write` through T002's ops.
   - Depends: T004.

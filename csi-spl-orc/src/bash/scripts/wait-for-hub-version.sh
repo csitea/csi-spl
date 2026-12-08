@@ -23,6 +23,15 @@
 # hub input (hub-deploy-guard.sh changed, the definition workflow 20 deploys
 # on). A served commit off SHA's line, or unknown, keeps it waiting.
 #
+# SPL-7520 (2026-12-08, run 48069535682): when workflow 20 HOLDS the hub roll
+# (the 2-hour hold, SPL-5641) the hub cannot catch up inside this wait, so a
+# push-guarded run (HUB_HOLD=1) that finds the hub behind and held does not
+# wait 30 min and fail: it prints one notice, writes held=true to
+# $GITHUB_OUTPUT and exits 0, and workflow 30 skips the WUI deploy. Workflow
+# 21's catch-up rolls the hub once the window has passed, then this WUI. The
+# hold is workflow 20's own math (hub-deploy-coalesce.sh hold-version on the
+# served /version; on prd also dev's). Not held -> wait and refuse as before.
+#
 # Env:
 #   HUB_URL      - required: the env's hub base (https://<api_fqdn>); any
 #                  scheme curl reads, so the test serves file://
@@ -39,8 +48,15 @@
 #   APP_PATH     - optional: the repo root (default: git top level of $PWD)
 #   TIMEOUT_S    - optional, default 1800
 #   INTERVAL_S   - optional, default 20
-# Exit: 0 hub is new enough, 1 timed out (hub behind or unreachable),
-#       2 bad input.
+#   HUB_HOLD     - optional, default 0: 1 = a push-guarded run (a push, or a
+#                  dispatch of "all"), which workflow 20's hold applies to
+#   DEV_HUB_URL  - optional: dev's hub base, read on the prd leg (workflow 20
+#                  holds prd while dev is held)
+#   HUB_DEPLOY_COALESCE_MIN - optional, default 120: the hold window in
+#                  minutes, as workflow 20 reads it (0 = no hold)
+#   GITHUB_OUTPUT - optional: held=true|false is appended to it
+# Exit: 0 hub is new enough, or behind and held (held=true: do not deploy),
+#       1 timed out (hub behind or unreachable), 2 bad input.
 #------------------------------------------------------------------------------
 set -uo pipefail
 
@@ -51,7 +67,10 @@ interval_s="${INTERVAL_S:-20}"
 cycle="${RELEASE_CYCLE:-1}"
 sha="${SHA:-}"
 app="${APP_PATH:-$(git rev-parse --show-toplevel 2>/dev/null)}"
+hold_on="${HUB_HOLD:-0}"
+dev_hub="${DEV_HUB_URL:-}"
 guard="$(dirname "$0")/hub-deploy-guard.sh"
+coalesce="$(dirname "$0")/hub-deploy-coalesce.sh"
 semver='^[0-9]+\.[0-9]+\.[0-9]+$'
 
 [[ -n "$hub" ]] || { echo "::error::HUB_URL must be set (no default)"; exit 2; }
@@ -74,9 +93,10 @@ version_ge() {
   return 0
 }
 
-hub_info() {  # -> "<version> <commit>", either may be empty
-  curl -fsS --max-time 10 "${hub%/}/version" 2>/dev/null |
-    python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("version",""), d.get("commit",""))' 2>/dev/null
+hub_body() { curl -fsS --max-time 10 "${1%/}/version" 2>/dev/null; }
+
+hub_fields() {  # stdin: a /version body -> "<version> <commit>", either may be empty
+  python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("version",""), d.get("commit",""))' 2>/dev/null
 }
 
 is_commit() { git -C "$app" cat-file -e "$1^{commit}" 2>/dev/null; }
@@ -102,10 +122,29 @@ hub_carries() {
   return 1
 }
 
+# hub_held: 0 when workflow 20 holds this env's hub roll (SPL-5641), with
+# the seconds left in $held_s. Only a push-guarded run is held, as in 20.
+held_s=0
+hub_held() {
+  local h d
+  [[ "$hold_on" == 1 ]] || return 1
+  h="$(bash "$coalesce" hold-version <<<"$body" 2>/dev/null)" || h=0
+  [[ "$h" =~ ^[0-9]+$ ]] || h=0
+  if [[ -n "$dev_hub" ]]; then
+    d="$(hub_body "$dev_hub" | bash "$coalesce" hold-version 2>/dev/null)" || d=0
+    [[ "$d" =~ ^[0-9]+$ ]] && ((d > h)) && h=$d
+  fi
+  held_s=$h
+  ((h > 0))
+}
+
+output() { [[ -n "${GITHUB_OUTPUT:-}" ]] && echo "held=$1" >>"$GITHUB_OUTPUT"; return 0; }
+
 start=$(date +%s)
 got=""
 while :; do
-  read -r got served <<<"$(hub_info)"
+  body="$(hub_body "$hub")"
+  read -r got served <<<"$(hub_fields <<<"$body")"
   why="need >= ${want}"
   if [[ "$got" =~ $semver ]] && version_ge "$got" "$want" && hub_carries "${served:-}"; then
     [[ -n "$sha" ]] && echo "ok - hub ${hub%/} serves ${served:0:8}, which carries the hub inputs of ${sha:0:8}"
@@ -114,6 +153,14 @@ while :; do
     else
       echo "ok - hub ${hub%/} runs ${got} >= ${want}: the WUI may go live"
     fi
+    output false
+    exit 0
+  fi
+  # a reachable hub that is behind and held cannot roll inside this wait
+  if [[ "$got" =~ $semver ]] && hub_held; then
+    until_ts="$(date -u -d "@$(( $(date +%s) + held_s ))" +%FT%TZ)"
+    echo "::notice::hub ${hub%/} runs '${got}' (${why}) and workflow 20 holds its roll until ${until_ts} (SPL-5641): NOT deploying the WUI ahead of its hub; skipped, green. Workflow 21's catch-up rolls the hub after the hold, then this WUI."
+    output true
     exit 0
   fi
   elapsed=$(( $(date +%s) - start ))

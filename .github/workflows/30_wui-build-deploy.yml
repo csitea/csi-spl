@@ -258,6 +258,10 @@ jobs:
           PY
           # CLE-35057: the hub bakes the repo .version into GET /version
           echo "want_version=$(tr -d '[:space:]' < .version)" >> "$GITHUB_OUTPUT"
+          # SPL-7520: the prd leg also reads dev's hub hold, as workflow 20 does
+          if [[ "$ENV" == prd ]]; then
+            echo "dev_api_fqdn=$(jq -r '.env.dns.api_fqdn // ""' csi-spl-cnf/csi-spl/dev.env.json)" >> "$GITHUB_OUTPUT"
+          fi
           cat "$GITHUB_OUTPUT"
 
       - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
@@ -483,13 +487,22 @@ jobs:
       # SPL-7414: past the 9.9.9 wrap that floor passes every hub, so the wait
       # also needs the hub's served commit (/version .commit) to carry this
       # commit's hub inputs (hub-deploy-guard.sh changed, as 20 deploys on).
+      # SPL-7520: a push-guarded run (push, or "all") whose hub is behind and
+      # HELD by 20's 2-hour hold (SPL-5641; on prd also dev's) cannot see the
+      # hub roll inside 30 min: it writes held=true and stays green, every
+      # deploy step below skips, and 21's catch-up rolls the hub, then the WUI.
       - name: Wait for the hub this WUI needs (hub /version >= .version)
+        id: hubwait
         if: steps.ver.outputs.stale != 'true'
         env:
           HUB_URL: https://${{ steps.cfg.outputs.api_fqdn }}
           WANT_VERSION: ${{ steps.cfg.outputs.want_version }}
           SHA: ${{ github.sha }}
           TIMEOUT_S: '1800'
+          EVENT: ${{ github.event_name }}
+          INPUT_ENV: ${{ github.event.inputs.environment }}
+          DEV_API_FQDN: ${{ steps.cfg.outputs.dev_api_fqdn }}
+          HUB_DEPLOY_COALESCE_MIN: ${{ vars.HUB_DEPLOY_COALESCE_MIN || '120' }}
         # .version is a cycle-1 floor: past the 9.9.9 wrap the hub shows
         # 1.0.x of cycle 2, LATER than it (c-316: every WUI deploy waited
         # 1800 s and failed on hub 1.0.8 vs floor 1.1.3). The mint step above
@@ -497,6 +510,9 @@ jobs:
         run: |
           set -euo pipefail
           source csi-spl-orc/lib/bash/funcs/spl-release-version.func.sh
+          HUB_HOLD=0
+          if [[ "$EVENT" == push || "$INPUT_ENV" == all ]]; then HUB_HOLD=1; fi
+          export HUB_HOLD DEV_HUB_URL="${DEV_API_FQDN:+https://$DEV_API_FQDN}"
           RELEASE_CYCLE="$(spl_release_cycle_now .)" bash csi-spl-orc/src/bash/scripts/wait-for-hub-version.sh
 
       # spec 111 T006b: the pictures the blog index names, from the env's
@@ -504,7 +520,7 @@ jobs:
       # 300 KB, name = <post-id>(-og).webp; a bad file fails the deploy and is
       # named). As the project key; the WIF path copies no pictures yet.
       - name: Copy the blog pictures (do_copy_blog_media)
-        if: steps.ver.outputs.stale != 'true' && steps.auth_key.outcome == 'success'
+        if: steps.ver.outputs.stale != 'true' && steps.hubwait.outputs.held != 'true' && steps.auth_key.outcome == 'success'
         env:
           ENV: ${{ matrix.environment }}
           BLOG_MEDIA_OUT: ${{ github.workspace }}/csi-spl-wui/.output/public
@@ -520,7 +536,7 @@ jobs:
       # action (a deliberate rollback included) and is not, as in 20.
       - name: Forward-only guard (never an older commit over the served one)
         id: fwd
-        if: steps.ver.outputs.stale != 'true'
+        if: steps.ver.outputs.stale != 'true' && steps.hubwait.outputs.held != 'true'
         env:
           EVENT: ${{ github.event_name }}
           INPUT_ENV: ${{ github.event.inputs.environment }}

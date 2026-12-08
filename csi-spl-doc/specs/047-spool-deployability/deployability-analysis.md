@@ -330,7 +330,11 @@ tested *estate* recovery; A has neither.
    paths workflow 20 deploys on) lies between them; otherwise it waits and
    refuses after 30 min. The `.version` floor alone stopped nothing after the
    9.9.9 wrap: on 2026-12-05 f981904fd9 put a form that saves a new hub field
-   live at 19:24Z on the old hub; its hub run failed at 19:51Z. Test:
+   live at 19:24Z on the old hub; its hub run failed at 19:51Z. When
+   workflow 20 holds the hub roll (the 2-hour hold, SPL-5641; on prd also
+   dev's), a push or "all" run whose hub is behind skips the WUI deploy green
+   with one notice instead of failing after 30 min, and workflow 21's
+   catch-up rolls the hub, then the WUI (SPL-7520, run 48069535682). Test:
    `csi-spl-orc/src/bash/tests/wait-for-hub-version.tst.sh`.
 
 For a self-hoster that is unsupportable: they can only track a trunk that

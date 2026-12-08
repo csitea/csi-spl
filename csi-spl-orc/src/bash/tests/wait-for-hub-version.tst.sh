@@ -103,6 +103,35 @@ hub_on 6.6.9 "$c0"
 wait
 [[ $(runsha abc) == 2 ]] && pass "bad SHA -> exit 2" || fail "bad SHA accepted"
 
+# SPL-7520 (run 48069535682): workflow 20 holds the hub roll for 2 h
+# (SPL-5641), so a push-guarded WUI run whose hub is behind AND held skips the
+# deploy green (held=true), instead of waiting 30 min and failing.
+young=$(date -u -d '-10 min' +%FT%TZ); old=$(date -u -d '-3 hour' +%FT%TZ)
+hub_built() {  # <dir> <commit> <built_at>
+  mkdir -p "$1"; printf '{"built_at":"%s","commit":"%s","version":"6.6.9"}\n' "$3" "$2" >"$1/version"
+}
+runhold() {  # [VAR=val ...] <sha> -> rc; the run's $GITHUB_OUTPUT in $tmp/gho
+  : >"$tmp/gho"
+  env HUB_URL="file://$tmp" WANT_VERSION=1.1.3 RELEASE_CYCLE=2 APP_PATH="$repo" TIMEOUT_S=0 INTERVAL_S=1 \
+    GITHUB_OUTPUT="$tmp/gho" HUB_HOLD=1 "${@:1:$#-1}" SHA="${!#}" bash "$S" >"$tmp/out" 2>&1; echo $?
+}
+hub_built "$tmp" "$c0" "$young"
+[[ $(runhold "$c1") == 0 ]] && grep -qx 'held=true' "$tmp/gho" \
+  && pass "CONTROL SPL-7520: hub on ${c0:0:7} behind ${c1:0:7} and held -> skip, green, held=true" \
+  || fail "CONTROL SPL-7520: a held hub behind the WUI failed the run: $(cat "$tmp/out") [$(cat "$tmp/gho")]"
+grep -q 'holds its roll until' "$tmp/out" && grep -q 'NOT deploying the WUI ahead of its hub' "$tmp/out" \
+  && pass "the skip notice names the hold and its end" || fail "skip text: $(cat "$tmp/out")"
+[[ $(runhold HUB_HOLD=0 "$c1") == 1 ]] && pass "not a push-guarded run (HUB_HOLD=0): held hub behind -> still refused" || fail "HUB_HOLD=0 skipped: $(cat "$tmp/out")"
+[[ $(runhold HUB_DEPLOY_COALESCE_MIN=0 "$c1") == 1 ]] && pass "hold off (HUB_DEPLOY_COALESCE_MIN=0): hub behind -> refused" || fail "hold 0 skipped: $(cat "$tmp/out")"
+hub_built "$tmp" "$c0" "$old"
+[[ $(runhold "$c1") == 1 ]] && ! grep -q 'held=true' "$tmp/gho" && pass "not held (served build 3 h old), hub behind -> refused as SPL-7414" || fail "an unheld hub behind was skipped: $(cat "$tmp/out")"
+hub_built "$tmp" "$c1" "$young"
+[[ $(runhold "$c1") == 0 ]] && grep -qx 'held=false' "$tmp/gho" && pass "hub current, though young -> deploy (held=false)" || fail "a current hub did not deploy: $(cat "$tmp/out") [$(cat "$tmp/gho")]"
+hub_built "$tmp" "$c0" "$old"; hub_built "$tmp/dev" "$c0" "$young"
+[[ $(runhold DEV_HUB_URL="file://$tmp/dev" "$c1") == 0 ]] && grep -qx 'held=true' "$tmp/gho" && pass "prd leg: prd hub behind, dev held -> skip, as 20 holds prd" || fail "prd leg ignored dev's hold: $(cat "$tmp/out")"
+rm -f "$tmp/version"
+[[ $(runhold DEV_HUB_URL="file://$tmp/dev" "$c1") == 1 ]] && pass "an unreachable hub is not 'held' -> refused" || fail "unreachable hub skipped: $(cat "$tmp/out")"
+
 # the workflow runs the guard, with the repo .version, BEFORE firebase deploy
 g=$(grep -n 'wait-for-hub-version.sh' "$WF" | sed -n 1p | cut -d: -f1)
 d=$(grep -n 'firebase-tools@13 deploy' "$WF" | sed -n 1p | cut -d: -f1)
@@ -111,5 +140,18 @@ grep -q 'WANT_VERSION: \${{ steps.cfg.outputs.want_version }}' "$WF" && pass "th
 
 grep -A1 'WANT_VERSION: \${{ steps.cfg.outputs.want_version }}' "$WF" | grep 'SHA: \${{ github.sha }}' >/dev/null && pass "the guard is fed this commit (SHA)" || fail "workflow 30 guard is not fed the commit: the floor alone passes every hub"
 grep -q 'RELEASE_CYCLE="$(spl_release_cycle_now .)" bash csi-spl-orc/src/bash/scripts/wait-for-hub-version.sh' "$WF" && pass "the guard is fed the release cycle of the v-tags" || fail "workflow 30 guard is not cycle-aware (every WUI deploy refused past the 9.9.9 wrap)"
+# SPL-7520: the wait knows a push-guarded run and wf 20's window, and a held
+# hub stops every later deploy step (they all need the forward guard's ok)
+step() { python3 - "$WF" "$1" <<'PY2'
+import sys, yaml
+st = next(s for s in yaml.safe_load(open(sys.argv[1]))["jobs"]["deploy"]["steps"] if s.get("id") == sys.argv[2])
+print(st.get("if", "")); print(yaml.safe_dump(st.get("env", {}))); print(st.get("run", ""))
+PY2
+}
+w=$(step hubwait)
+grep -q 'HUB_HOLD=1' <<<"$w" && grep -q 'HUB_DEPLOY_COALESCE_MIN: ${{ vars.HUB_DEPLOY_COALESCE_MIN' <<<"$w" && grep -q 'DEV_HUB_URL=' <<<"$w" \
+  && pass "workflow 30's hub wait (id hubwait) reads the hold as 20 does" || fail "workflow 30's hub wait does not read 20's hold"
+grep -q "steps.hubwait.outputs.held != 'true'" <<<"$(step fwd | sed -n 1p)" && pass "a held hub skips the forward guard, so firebase deploy and the probes skip" || fail "workflow 30 deploys though the hub is held"
+[[ $(grep -c "steps.fwd.outputs.ok == 'true'" "$WF") -ge 1 ]] && grep -q "if: steps.ver.outputs.stale != 'true' && steps.fwd.outputs.ok == 'true'" "$WF" && pass "firebase deploy needs the forward guard's ok" || fail "firebase deploy is not gated on the forward guard"
 
 echo "---"; (( fails == 0 )) && echo "wait-for-hub-version: all passed" || { echo "wait-for-hub-version: $fails failed"; exit 1; }

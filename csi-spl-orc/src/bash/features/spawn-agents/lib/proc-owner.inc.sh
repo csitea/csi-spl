@@ -39,14 +39,17 @@ spool_proc_env_get() {  # ROOT VAR PID...
   {
     [ ${#own[@]} -gt 0 ] && grep -zH -m1 "^${var}=" "${own[@]}" 2>/dev/null
     if [ ${#hop[@]} -gt 0 ] && mode="$(_spool_hop_mode "$root")"; then
-      local -A by=()
+      local -A by=() name=()
       if [ "$mode" = force ]; then
         by[test]="$(printf '%s\n' "${hop[@]}")"
       else
         me="$(id -u)"
         while read -r uid path; do
           [ "$uid" = "$me" ] && continue
-          user="$(getent passwd "$uid" | cut -d: -f1)"
+          # one getent per owner, not per process (SPL-7556: 17 agents of one
+          # owner cost 17 getent + cut a lane-rotate tick)
+          [ -n "${name[$uid]+x}" ] || name[$uid]="$(getent passwd "$uid" | cut -d: -f1)"
+          user="${name[$uid]}"
           [ -n "$user" ] && by[$user]+="$path"$'\n'
         done < <(stat -c '%u %n' "${hop[@]}" 2>/dev/null)
       fi

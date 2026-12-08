@@ -208,8 +208,8 @@ try {
   ok('Esc closes the modal and creates nothing', !afterEsc.open && afterEsc.n === before, { before, afterEsc })
 
   /* a new document never starts from nothing (t1 519a4ee9): its title, then
-     the starter headings 1 / 1.1 / 1.1.1 as placeholders, a paragraph
-     placeholder under levels 2 and 3 only */
+     the starter headings 1 / 1.1 / 1.1.1 as placeholders; an empty paragraph
+     shows no "Paragraph text" in read view, only while it is edited (SPL-7497) */
   await newDoc(p, 'E2E outline', 'What the e2e outline is for')
   let got = await outlineIs(p, 'doc', ['1', '1.1', '1.1.1'])
   const starter = await p.evaluate(() => ({
@@ -227,7 +227,17 @@ try {
   ok('the new document opens and its meta description is saved with it', desc === 'What the e2e outline is for', { opened, desc })
   ok('CONTROL: a document made without one has an empty description', bareDesc === '', { bareDesc })
   ok('a new document opens with its title and the starter outline', JSON.stringify(got) === JSON.stringify(['1', '1.1', '1.1.1'])
-    && starter.title === 'E2E outline' && JSON.stringify(starter.rows) === JSON.stringify([['Heading 1', ''], ['Heading 1.1', 'Paragraph text'], ['Heading 1.1.1', 'Paragraph text']]), { got, starter })
+    && starter.title === 'E2E outline' && JSON.stringify(starter.rows) === JSON.stringify([['Heading 1', ''], ['Heading 1.1', ''], ['Heading 1.1.1', '']]), { got, starter })
+  /* the placeholder comes back while the text is edited, and goes on leaving it.
+     The CONTROL: the same box read before the focus had none (starter.rows above) */
+  const subRow = '[data-test=ws-doc-row][data-outline="1.1"]'
+  const holderOf = () => p.$eval(`${subRow} [data-test=ws-doc-text]`, (e) => e.placeholder).catch(() => null)
+  await editBody(p, subRow)
+  const editingHolder = await holderOf()
+  await p.$eval(`${subRow} [data-test=ws-doc-text]`, (e) => e.blur())
+  await p.waitForFunction((sel) => document.querySelector(sel)?.placeholder === '', { timeout: STEP }, `${subRow} [data-test=ws-doc-text]`).catch(() => null)
+  const leftHolder = await holderOf()
+  ok('an empty sub-heading text shows "Paragraph text" only while edited (SPL-7497)', editingHolder === 'Paragraph text' && leftHolder === '', { editingHolder, leftHolder })
 
   /* every section action is on the title's right-click, and on Qto's dots */
   const opsOf = () => p.$$eval('[data-testid^="ws-doc-menu-"][role=menuitem]', (l) => l.map((e) => e.dataset.testid.replace('ws-doc-menu-', '')))

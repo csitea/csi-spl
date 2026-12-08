@@ -188,7 +188,7 @@
             data-test="ws-doc-text"
             rows="1"
             :value="it.body"
-            :placeholder="paraShown(it) ? t('ws_doctree.body_placeholder') : ''"
+            :placeholder="paraEditing.has(it.id) ? t('ws_doctree.body_placeholder') : ''"
             @focus="paraOpen.add(it.id); paraEditing.add(it.id); paraFocus = it.id"
             :aria-label="t('ws_doctree.edit_body') + ' ' + it.outline"
             @input="grow($event.target as HTMLTextAreaElement)"
@@ -832,7 +832,8 @@ defineExpose({ exportDoc, empty, say })
   min-height: 2rem;
 }
 .wsdoc__title:hover, .wsdoc__body:hover, .wsdoc__title:focus, .wsdoc__body:focus { border-color: var(--color-border-strong); }
-/* an empty title or text shows its placeholder (Heading 1.1, Paragraph text), typed over in place */
+/* an empty title shows its placeholder (Heading 1.1), typed over in place; an empty text shows
+   "Paragraph text" only while it is edited, never in read view (SPL-7497) */
 .wsdoc__title::placeholder, .wsdoc__body::placeholder { color: var(--color-muted); opacity: 1; font-style: italic; }
 .wsdoc__src-view {
   margin: 6px 0;

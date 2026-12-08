@@ -653,7 +653,10 @@ resource, and its age would have come from each machine's own clock.
   | 2. the orchestrator is **stuck**: idle while its oldest unread inbox message is over 10 min old | the holder's machine, every tick: the orch candidate is dropped (`stuck pid=<n>: oldest unread <s>s > 600s, idle <s>s` in `NO-LOCAL-AGENT`) | the same: no renewal, the standby takes over 180 s later |
 
   *Unread* = an inbox message (`<root>/<orch id>/inbox/*.json`) that arrived
-  after the agent's last activity. *Last activity* = the newest write of a
+  after the agent's last activity and rang its pane: a `poke` row in
+  `<root>/<orch id>/lifetime/poke-ledger.tsv` names it, or any poke row came
+  after it (SPL-7518: a `--no-poke` alert waits for the next `spool recv`
+  by design and never makes a seat stuck). *Last activity* = the newest write of a
   transcript in the agent's project dir (`<HOME>/.claude/projects/<cwd>/*.jsonl`,
   every prompt, tool call and tool result). A grok seat's last activity is
   its own session (`<HOME>/.grok/sessions/<cwd, url-encoded>/<sid>/updates.jsonl`,

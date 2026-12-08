@@ -147,6 +147,14 @@
 #      bench + back posts per episode = 1 (was 2); a 40 s blip posts nothing;
 #      ONE escalation line at 60 min down. CONTROLS: an edit that fails posts
 #      the back line; LEASE_ALERT_ESCALATE_S=0 never escalates.
+#  36. a message that never rang the pane is no stuck seat (SPL-7518,
+#      2026-12-07 06:40Z c-001@sat: a utl alert sent with --no-poke waited
+#      for the next `spool recv` by design, the seat was judged stuck after
+#      600 s and the lease failed over): an idle seat with an UNPOKED unread
+#      700 s old is not stuck. CONTROL: the same message with a poke row in
+#      lifetime/poke-ledger.tsv is stuck, and so is it when that row has
+#      rotated into poke-ledger.tsv.1, or when the pane was rung after it
+#      arrived by a poke that names no id (the watchdog's --poke-only).
 #  Fixtures only in a mktemp root: the test refuses to run where its roots
 #  could reach the live /var/spool-hub.
 #------------------------------------------------------------------------------
@@ -436,7 +444,12 @@ chmod +x "$T/bin/act" "$T/bin/owner"
 T15=(LEASE_ACTIVITY_CMD="$T/bin/act" LEASE_OWNER_CMD="$T/bin/owner")
 idle() { printf '✻ Brewed for 16s\n❯ x\n────\n  ⏵⏵ auto mode on\n' >"$T/pane/$1"; }
 busy() { printf '✢ Compiling… (%ss · ↓ 214 tokens)\n❯ \n────\n  ⏵⏵ auto mode on\n' "${2:-40}" >"$T/pane/$1"; }
-msg() { mkdir -p "$T/$1/spool/$2/inbox"; touch -d "@$3" "$T/$1/spool/$2/inbox/$3--$2--m.json"; }
+# msg <box> <id> <epoch> [nopoke]: an inbox message, named like a real one
+# (its msg id's first 8 hex last) and, unless nopoke, its poke-ledger row
+msg() { local h; h="$(printf '%08x' "$3")"; mkdir -p "$T/$1/spool/$2/inbox" "$T/$1/spool/$2/lifetime"
+  touch -d "@$3" "$T/$1/spool/$2/inbox/$3--$2--m-$h.json"
+  [[ "${4:-}" == nopoke ]] || printf 'poke\t%s000\t%s\t%s-0000-4000-8000-000000000000\t-\t-\t0\tsend\t-\n' "$3" "$2" "$h" \
+    >>"$T/$1/spool/$2/lifetime/poke-ledger.tsv"; }
 dms() { grep -c '^Orchestrator failover' "$T/owner-dm" 2>/dev/null || true; }
 [[ "$T/pc/spool" != /var/spool-hub* && "$T/sat/spool" != /var/spool-hub* ]] || { echo "FAIL: 15. a fixture root is the live spool"; exit 1; }
 idle 100; echo 30000 >"$T/act/100"
@@ -1491,6 +1504,32 @@ r35; t35 2000 "$VBAD"; t35 2300 "$VBAD"; t35 3800 "$VBACK" EDIT_FAIL=1
 # CONTROL: LEASE_ALERT_ESCALATE_S=0 never escalates
 r35; t35 2000 "$VBAD" LEASE_ALERT_ESCALATE_S=0; t35 2300 "$VBAD" LEASE_ALERT_ESCALATE_S=0; t35 9000 "$VBAD" LEASE_ALERT_ESCALATE_S=0
 [[ "$(n35 post)" == 1 ]] && pass "35. CONTROL: LEASE_ALERT_ESCALATE_S=0: 2 h down, the bench post only" || fail "35. no escalation: $(cat "$T/alerts35" 2>&1)"
+
+# --- 36. a message that never rang the pane is no stuck seat (SPL-7518) -------
+N=1792000000; L36="$T/pc/spool/c-001/lifetime/poke-ledger.tsv"
+rm -rf "$T/pc/spool/c-001"; mkdir -p "$T/act"; echo $((N - 2000)) >"$T/act/360"; idle 360
+printf '#!/bin/sh\nexec cat "%s/act/$1"\n' "$T" >"$T/bin/act36"; chmod +x "$T/bin/act36"
+T36=(LEASE_ACTIVITY_CMD="$T/bin/act36" LEASE_NOW="$N")
+msg pc c-001 $((N - 700)) nopoke
+got="$(unit spl_fleet_stuck "c-001 360" "${T36[@]}")"
+[[ -z "$got" ]] && pass "36. an idle seat with an UNPOKED unread 700 s old (a --no-poke note) is not stuck" ||
+  fail "36. unpoked: '$got'"
+msg pc c-001 $((N - 700))
+got="$(unit spl_fleet_stuck "c-001 360" "${T36[@]}")"
+[[ "$got" == "oldest unread 700s > 600s, idle 2000s" ]] &&
+  pass "36. CONTROL: the same message with a poke row is stuck ($got)" || fail "36. poked: '$got'"
+mv "$L36" "$L36.1"
+got="$(unit spl_fleet_stuck "c-001 360" "${T36[@]}")"
+[[ "$got" == "oldest unread 700s > 600s, idle 2000s" ]] &&
+  pass "36. CONTROL: its poke row rotated into poke-ledger.tsv.1 still counts" || fail "36. rotated: '$got'"
+rm -f "$L36.1"; printf 'poke\t%s000\tc-001\t-\t-\t-\t6\tsend\t-\n' $((N - 710)) >"$L36"
+got="$(unit spl_fleet_stuck "c-001 360" "${T36[@]}")"
+[[ -z "$got" ]] && pass "36. an id-less ring BEFORE the message arrived does not count" || fail "36. ring before: '$got'"
+printf 'poke\t%s000\tc-001\t-\t-\t-\t6\tsend\t-\n' $((N - 580)) >>"$L36"
+got="$(unit spl_fleet_stuck "c-001 360" "${T36[@]}")"
+[[ "$got" == "oldest unread 700s > 600s, idle 2000s" ]] &&
+  pass "36. CONTROL: an id-less ring (--poke-only, even refused) AFTER it arrived counts" || fail "36. ring after: '$got'"
+rm -rf "$T/pc/spool/c-001"; rm -f "$T/pane/360" "$T/act/360"
 
 echo
 (( fails == 0 )) && { echo "PASS: all fleet-lease.tst.sh assertions"; exit 0; }

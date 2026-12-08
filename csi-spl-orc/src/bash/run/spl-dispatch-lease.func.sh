@@ -2286,7 +2286,12 @@ spl_fleet_intermittent() { [[ ",${LEASE_INTERMITTENT:-}," == *",$1,"* ]]; }
 #   call writes nothing to the transcript but shows the spinner (a frozen
 #   spinner is spl_lease_stall's case, not this one);
 # - a message read and handled earlier is older than the last activity, so an
-#   inbox nobody archives never counts against an agent that is working.
+#   inbox nobody archives never counts against an agent that is working;
+# - only a message that rang the pane counts (SPL-7518): one with a `poke` row
+#   for its msg id in <id>/lifetime/poke-ledger.tsv (or .1), or any poke row
+#   written after it arrived (a --poke-only ring of the watchdog or the peer
+#   poll names no id). An unpoked one (a --no-poke alert) waits for the next
+#   `spool recv` by design.
 # Prints why when stuck. Fails OPEN: no transcript or no pane = not stuck.
 # The stuck orchestrator is no candidate, so its machine stops renewing and the
 # standby machine takes over by rule 1 (silent > LEASE_STALE).
@@ -2295,8 +2300,7 @@ spl_fleet_stuck() {
   [[ "$max" =~ ^[0-9]+$ ]] && (( max > 0 )) || return 0
   act="$(spl_lease_activity "$pid" 2>/dev/null)"
   [[ "$act" =~ ^[0-9]+$ ]] || return 0
-  oldest="$(find "${SPOOL_ROOT:-/var/spool-hub}/$id/inbox" -maxdepth 1 -type f -name '*.json' -newermt "@$act" \
-    -printf '%T@\n' 2>/dev/null | sort -n | sed -n 1p)"
+  oldest="$(spl_fleet_poked_unread "$id" "$act" | sort -n | sed -n 1p)"
   oldest="${oldest%.*}"
   [[ "$oldest" =~ ^[0-9]+$ ]] || return 0
   now="$(spl_lease_now)"
@@ -2305,6 +2309,23 @@ spl_fleet_stuck() {
   grep -v '^[[:space:]]*$' <<<"$text" | tail -n "${LEASE_PANE_TAIL:-12}" |
     grep -E -- '…[[:space:]]*\([0-9][^)]*\)|….*\[stop\][[:space:]]*$' >/dev/null && return 0
   echo "oldest unread $((now - oldest))s > ${max}s, idle $((now - act))s"
+}
+
+# The mtimes of <id>'s inbox messages newer than <act> that rang its pane: a
+# `poke` row of the ledger (event ts_ms to msg_id ..., spool_ledger_row, any
+# rc) names its id (the file name ends in the id's first 8 hex) or was written
+# after it arrived. An unreadable ledger rings nothing, so the judge fails
+# open. The ledger (up to 2 MiB) is read only when such a message exists.
+spl_fleet_poked_unread() {
+  local d="${SPOOL_ROOT:-/var/spool-hub}/$1" files
+  files="$(find "$d/inbox" -maxdepth 1 -type f -name '*.json' -newermt "@$2" -printf 'F %T@ %f\n' 2>/dev/null)"
+  [[ -n "$files" ]] || return 0
+  { cat "$d/lifetime/poke-ledger.tsv.1" "$d/lifetime/poke-ledger.tsv" 2>/dev/null |
+      awk -F'\t' '$1 == "poke" { printf "P %s %.3f\n", (length($4) >= 8 ? substr($4, 1, 8) : "-"), $2 / 1000 }'
+    printf '%s\n' "$files"
+  } | awk '$1 == "P" { p[$2] = 1; if ($3 + 0 > last) last = $3 + 0; next }
+      { f = $0; sub(/^F [^ ]+ /, "", f); sub(/\.json$/, "", f); n = split(f, a, "-")
+        if ((a[n] in p) || last >= $2 + 0) print $2 }'
 }
 
 # The epoch of <pid>'s last ACTIVITY: the newest transcript entry that proves

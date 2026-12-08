@@ -86,12 +86,16 @@ func badSlotSets(n func(int) *int) map[string][]FleetLoadSlot {
 
 // InSlot: at 09:00 UTC the day slot (no values of its own) is the single
 // band; at 21:00 and at 03:00 (over midnight) the night band; the minute a
-// slot ends belongs to the next; no slots = the single band, Slot "".
+// slot ends belongs to the next, its last second (seconds are ignored) to
+// the slot it is in; no slots = the single band, Slot "".
 func TestFleetLoadInSlot(t *testing.T) {
 	n := func(v int) *int { return &v }
 	base := FleetLoadStored{Low: n(70), High: n(80), Boxes: map[string]BoxBand{"box-s": {Low: 70, High: 90}}, Slots: dayNight(n)}.Effective()
 	at := func(hhmm string) time.Time {
-		tm, _ := time.Parse(time.RFC3339, "2026-12-08T"+hhmm+":00Z")
+		if len(hhmm) == 5 {
+			hhmm += ":00"
+		}
+		tm, _ := time.Parse(time.RFC3339, "2026-12-08T"+hhmm+"Z")
 		return tm
 	}
 	for _, c := range []struct {
@@ -100,6 +104,8 @@ func TestFleetLoadInSlot(t *testing.T) {
 	}{
 		{"09:00", "day", 70, 80, DefaultRunnerCPUPct, 90},
 		{"19:59", "day", 70, 80, DefaultRunnerCPUPct, 90},
+		{"19:59:59", "day", 70, 80, DefaultRunnerCPUPct, 90},
+		{"07:59:59", "night", 80, 95, 90, 98},
 		{"20:00", "night", 80, 95, 90, 98},
 		{"21:00", "night", 80, 95, 90, 98},
 		{"03:00", "night", 80, 95, 90, 98},

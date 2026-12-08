@@ -15366,7 +15366,7 @@
         ],
         "responses": {
           "200": {
-            "description": "OK: the target in force (low, high, box_order, boxes, agent_kinds_off, agent_kinds_paused, runner_cpu_pct, ci_overflow, runner_cpus), source, the stored row (null = default) and the defaults"
+            "description": "OK: the target in force (low, high, box_order, boxes, agent_kinds_off, agent_kinds_paused, agent_kind_box_pauses, runner_cpu_pct, ci_overflow, runner_cpus, slots: the bands per time slot of the day, [{name, from, to, low?, high?, runner_cpu_pct?, runner_cpus?, boxes?}] in UTC, [] = none; slot: the name of the slot in force now on the hub's clock, \"\" = none; the top fields are the single band, the values the card edits), source, the stored row (null = default) and the defaults"
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -15394,6 +15394,20 @@
               "schema": {
                 "description": "The instance's fleet load target; an absent field is left, a JSON null resets it to the default. Every field is checked by the hub (400 bad_setting).",
                 "properties": {
+                  "agent_kind_box_pauses": {
+                    "additionalProperties": {
+                      "additionalProperties": {
+                        "enum": [
+                          null
+                        ],
+                        "nullable": true
+                      },
+                      "type": "object"
+                    },
+                    "description": "{kind: {box: null}} lifts that kind's pause on one box (rdb 0341); a box sets one (fleet_load_pause)",
+                    "nullable": true,
+                    "type": "object"
+                  },
                   "agent_kinds_off": {
                     "items": {
                       "enum": [
@@ -15509,6 +15523,103 @@
                     "minimum": 0,
                     "nullable": true,
                     "type": "integer"
+                  },
+                  "slots": {
+                    "description": "the bands per time slot of the day, UTC (rdb 0362, spec 074 section 14): none, or 2..6 slots with distinct names that tile the day, every minute in exactly one slot; a value a slot leaves out is the single band's (the top fields). A PATCH replaces the whole list; null or [] resets it to no slots; an absent slots changes nothing. The card writes a day slot 08:00-20:00 and a night slot 20:00-08:00",
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "boxes": {
+                          "additionalProperties": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "aim": {
+                                "description": "the level the box pick aims to keep this box at, low <= aim <= high; absent = high (t1 f456ecd5)",
+                                "maximum": 100,
+                                "minimum": 1,
+                                "type": "integer"
+                              },
+                              "high": {
+                                "maximum": 100,
+                                "minimum": 2,
+                                "type": "integer"
+                              },
+                              "low": {
+                                "maximum": 99,
+                                "minimum": 1,
+                                "type": "integer"
+                              },
+                              "runner_cpu_pct": {
+                                "maximum": 100,
+                                "minimum": 1,
+                                "type": "integer"
+                              },
+                              "runner_cpus": {
+                                "description": "this box's CI runner cores; 0 = the fleet's runner_cpus (rdb 0185)",
+                                "maximum": 256,
+                                "minimum": 0,
+                                "type": "integer"
+                              }
+                            },
+                            "required": [
+                              "low",
+                              "high"
+                            ],
+                            "type": "object"
+                          },
+                          "description": "this slot's per-box bands; absent or empty = the single band's boxes",
+                          "type": "object"
+                        },
+                        "from": {
+                          "description": "\"HH:MM\" UTC, the slot's first minute (inclusive)",
+                          "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                          "type": "string"
+                        },
+                        "high": {
+                          "description": "this slot's high; absent = the single band's",
+                          "maximum": 100,
+                          "minimum": 2,
+                          "type": "integer"
+                        },
+                        "low": {
+                          "description": "this slot's low; absent = the single band's; low < high on the values in force in the slot",
+                          "maximum": 99,
+                          "minimum": 1,
+                          "type": "integer"
+                        },
+                        "name": {
+                          "description": "the slot's name, e.g. day or night",
+                          "pattern": "^[a-z][a-z0-9-]{0,15}$",
+                          "type": "string"
+                        },
+                        "runner_cpu_pct": {
+                          "description": "this slot's runner CPU cap; absent = the single band's",
+                          "maximum": 100,
+                          "minimum": 1,
+                          "type": "integer"
+                        },
+                        "runner_cpus": {
+                          "description": "this slot's CI runner cores; absent = the single band's",
+                          "maximum": 256,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "to": {
+                          "description": "\"HH:MM\" UTC, the next slot's from (exclusive); a to before its from runs over midnight",
+                          "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "from",
+                        "to"
+                      ],
+                      "type": "object"
+                    },
+                    "maxItems": 6,
+                    "nullable": true,
+                    "type": "array"
                   }
                 },
                 "type": "object"
@@ -15519,7 +15630,7 @@
         },
         "responses": {
           "200": {
-            "description": "OK: the target in force (low, high, box_order, boxes, agent_kinds_off, agent_kinds_paused, runner_cpu_pct, ci_overflow, runner_cpus), source, the stored row (null = default) and the defaults"
+            "description": "OK: the target in force (low, high, box_order, boxes, agent_kinds_off, agent_kinds_paused, agent_kind_box_pauses, runner_cpu_pct, ci_overflow, runner_cpus, slots: the bands per time slot of the day, [{name, from, to, low?, high?, runner_cpu_pct?, runner_cpus?, boxes?}] in UTC, [] = none; slot: the name of the slot in force now on the hub's clock, \"\" = none; the top fields are the single band, the values the card edits), source, the stored row (null = default) and the defaults"
           },
           "400": {
             "$ref": "#/components/responses/BadRequest"

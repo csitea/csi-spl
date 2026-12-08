@@ -321,6 +321,20 @@ codex's idle screen (`›` composer, `? for shortcuts`) counts as started.
 bash csi-spl-orc/src/bash/features/spawn-agents/tests/test-trust-codex.sh
 ```
 
+### 3.9.6 A start failure of a spawn request stops its window
+
+A start parked on a dialog (login, trust, usage limit: START FAIL, exit 11)
+keeps its window for a human on a hand spawn. A spawn request's start
+(`SPAWN_ASK_ID` set, the queue's placer) goes back in line instead, so
+spawn-window kills that window by its own pane id, releases the id and
+prints no `<ID> <PANE>` line; the placer logs the stop once. Before this
+(2026-12-08, SPL-7510) the parked sessions came up when the login returned
+and four lanes ran one brief.
+
+```bash
+bash csi-spl-orc/src/bash/features/spawn-agents/tests/test-spawn-window-start-fail-stop.sh
+```
+
 ### 3.10 The identity map: one record per agent
 
 The map in `$SPOOL_ROOT/agents/` holds one `<ID>.json` per agent and an

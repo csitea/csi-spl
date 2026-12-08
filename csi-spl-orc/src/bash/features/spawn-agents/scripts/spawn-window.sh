@@ -29,7 +29,10 @@
 # composer or its "? for shortcuts" footer, SPL-5300). A known dialog on it (Settings
 # Warning, trust prompt, auth/login, usage limit, auto-mode offer) = exit 11
 # at once, "<ID> <PANE>" still printed and the dialog named on stderr; the
-# window stays for a human and nothing is typed into it. No box in time, the
+# window stays for a human and nothing is typed into it. A spawn request's
+# start (SPAWN_ASK_ID set) instead has its window killed by its pane id and
+# the claim released, no "<ID> <PANE>" line: the ask goes back in line, so a
+# live session would run the brief a second time (SPL-7510). No box in time, the
 # pane still alive: one WARN, exit 0, the window kept for a human. The pane
 # ended or tmux went away (SPL-2627): exit 4 like a pane gone before its
 # seed, no "<ID> <PANE>" line (it is printed after the check), the window
@@ -872,6 +875,19 @@ if { [ "$KIND" = claude ] || [ "$KIND" = codex ]; } && [ "${SPAWN_START_CHECK:-1
     echo "spawn-window: ${TITLE} ${pane}: ${why} (start check); the claim on ${TITLE} is released" >&2
     exit 4
   fi
+fi
+
+# A START FAIL of a spawn request (SPAWN_ASK_ID) puts the ask back in line
+# (sw_ask_release, or the placer's re-queue): its session is stopped here, by
+# the pane id this run holds, before the re-place. Left alive, it came up once
+# the dialog's cause was fixed and ran the brief beside the re-placed lane
+# (SPL-7510, 2026-12-08: four lanes ran one brief after a login outage). The
+# claim is released like a pane gone before its seed; no "<ID> <PANE>" line.
+if [ "$rc" -eq 3 ] && [ -n "${SPAWN_ASK_ID:-}" ]; then
+  "${SPOOL_TM[@]}" kill-window -t "$pane" 2>/dev/null || true
+  sw_release_claim
+  echo "spawn-window: START FAIL ${TITLE} ${pane}: the session is stopped on a '${why}' dialog; nothing was answered: fix its cause$(spool_start_hint "$why"); its window is stopped so ask ${SPAWN_ASK_ID:0:8} is placed once (SPL-7510)" >&2
+  exit 11
 fi
 
 printf '%s %s\n' "$TITLE" "$pane"

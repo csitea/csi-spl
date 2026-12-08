@@ -2298,8 +2298,16 @@ spl_spawn_place_launch() {  # HOLDER ROW VENDOR SLUG BRIEF [PIN]
     do_log "INFO hold: ask ${id:0:8}: no box to start $3 on: $why; it stays queued, the next row goes this tick"
     return 10
   fi
-  do_log "WARN ask ${id:0:8}: the launch of $3:$4 failed (exit $rc): back in line"
+  spl_spawn_place_stopped_note "$id" "$out"; do_log "WARN ask ${id:0:8}: the launch of $3:$4 failed (exit $rc): back in line"
   spl_spawn_q_send "$holder" "$holder" blocker spawn-queue "**SPAWN QUEUE: the launch of ask ${id:0:8} ($3:$4) failed** (spawn-window exit $rc); it is back at position 1 and the placer retries it in ${SPAWN_PLACE_GAP_MIN:-10} min. Last lines: $(tail -3 <<<"$out" | tr '\n' ' ' | cut -c1-400)" || true
+}
+
+# 4a, exit 11 of a spawn request: spawn-window stopped the START FAIL session
+# by its pane id before this re-place (SPL-7510); one INFO line names it.
+spl_spawn_place_stopped_note() {  # ASK_ID OUT
+  local w
+  w="$(sed -n 's/^spawn-window: START FAIL \([^ ]* [^:]*\): .*placed once (SPL-7510)$/\1/p' <<<"$2" | tail -1)"
+  [[ -z "$w" ]] || do_log "INFO ask ${1:0:8}: the launcher stopped its START FAIL session $w before the re-place (SPL-7510)"
 }
 
 # 4a, exit 0 and no id: the launcher printed no agent id the placer reads. A zero

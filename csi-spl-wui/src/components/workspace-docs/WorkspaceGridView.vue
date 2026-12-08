@@ -4,9 +4,11 @@
      in place as one text edit under the item's rev; the row menu runs the
      same structural ops as the doc view. A 412 sets the session stale.
      Level is the item's depth ("1.1" = 2, the hub's depth sort) and meta its
-     own attrs as key: value lines, both read-only (t1 504fe47d); on a phone
-     the meta column is hidden, level stays narrow. Rows alternate by their
-     visible position in `rows` (SPL-7507), so a sort or a filter re-shades.
+     own attrs as key: value lines (t1 504fe47d); level is read-only, meta is
+     edited in place like a text cell (SPL-7512, -grid-meta.ts: one attrs
+     edit, an emptied line drops its key); on a phone the meta column is
+     hidden, level stays narrow. Rows alternate by their visible position in
+     `rows` (SPL-7507), so a sort or a filter re-shades.
      SPL-7509 (owner HUM-10, csitea #laskut bad383ac, poll answer C): a filter
      row under the column names (SheetFilterField, as Monitoring's sheets): a
      contains text box for Number, Title, Text and Meta, a Level select; and a
@@ -106,7 +108,26 @@
               >{{ it[f] || (f === 'title' ? t('ws_doctree.untitled') : '') }}</button>
             </td>
             <td class="wsgrid__metacol">
-              <div class="wsgrid__meta" data-test="ws-grid-meta" :title="metaOf(it)">{{ metaOf(it) }}</div>
+              <textarea
+                v-if="cell && cell.id === it.id && cell.field === 'meta'"
+                ref="cellInput"
+                v-model="draft"
+                class="wsgrid__input"
+                rows="3"
+                data-test="ws-grid-input-meta"
+                :aria-label="t('ws_doctree.col_meta')"
+                @keydown.enter.exact.prevent="commit(it)"
+                @keydown.esc.prevent="cell = null"
+                @blur="commit(it)"
+              />
+              <button
+                v-else
+                type="button"
+                class="wsgrid__text wsgrid__meta"
+                data-test="ws-grid-meta"
+                :title="metaText(it.attrs) || t('ws_doctree.edit_cell')"
+                @click="startEdit(it, 'meta')"
+              >{{ metaText(it.attrs) }}</button>
             </td>
             <td class="wsgrid__act">
               <button
@@ -167,9 +188,10 @@ import SheetFilterField, { type SheetHeadColumn } from '~/components/SheetFilter
 import SheetPhoneBar from '~/components/SheetPhoneBar.vue'
 import { usePhone } from '~/composables/useTouchUi'
 import {
-  docMenuItems, editDocItem, removeDocItem, runDocOp, moveTarget,
+  docMenuItems, editDocAttrs, editDocItem, removeDocItem, runDocOp, moveTarget,
   type DocItem, type DocMenuId, type DocSession, type DocShape,
 } from './-doctree-api'
+import { metaEdits, metaText } from './-grid-meta'
 
 const COLS = ['outline', 'level', 'title', 'body'] as const
 const FIELDS = ['title', 'body'] as const
@@ -194,7 +216,9 @@ const filter = ref(props.filter ?? '')
 const sort = ref<Col>('outline')
 const desc = ref(false)
 const busy = ref(false)
-const cell = ref<{ id: string, field: Field } | null>(null)
+/* a cell edited in place: a text field, or the meta lines (SPL-7512) */
+type CellField = Field | 'meta'
+const cell = ref<{ id: string, field: CellField } | null>(null)
 const draft = ref('')
 const cellInput = ref<HTMLTextAreaElement[] | HTMLTextAreaElement | null>(null)
 const menu = ref<{ x: number, y: number, item: DocItem, shape: DocShape } | null>(null)
@@ -254,14 +278,6 @@ async function load(): Promise<boolean> {
   if (plain()) whole.value = r.items
   s.rev.value = r.rev
   return true
-}
-
-/** the item's own attrs, one "key: value" line each; an empty value is left out */
-function metaOf(it: DocItem): string {
-  return Object.entries(it.attrs ?? {})
-    .filter(([, v]) => v !== null && v !== undefined && v !== '')
-    .map(([k, v]) => `${k}: ${(typeof v === 'string' ? v : JSON.stringify(v)).replace(/\s+/g, ' ').trim()}`)
-    .join('\n')
 }
 
 async function shapeOf(it: DocItem): Promise<DocShape | null> {
@@ -356,9 +372,9 @@ async function confirmDelete() {
   }
 }
 
-function startEdit(it: DocItem, field: Field) {
+function startEdit(it: DocItem, field: CellField) {
   cell.value = { id: it.id, field }
-  draft.value = it[field]
+  draft.value = field === 'meta' ? metaText(it.attrs) : it[field]
   void nextTick(() => {
     const el = Array.isArray(cellInput.value) ? cellInput.value[0] : cellInput.value
     el?.focus()
@@ -370,7 +386,8 @@ async function commit(it: DocItem) {
   const c = cell.value
   if (!c || c.id !== it.id) return
   cell.value = null
-  await editDocItem(props.session, it, c.field, c.field === 'title' ? draft.value.trim() : draft.value)
+  if (c.field === 'meta') await editDocAttrs(props.session, it, metaEdits(it.attrs, draft.value))
+  else await editDocItem(props.session, it, c.field, c.field === 'title' ? draft.value.trim() : draft.value)
 }
 
 onMounted(async () => {
@@ -411,18 +428,6 @@ onBeforeUnmount(() => clearTimeout(filterTimer))
   .wsgrid__table th:nth-child(2) { width: 3.25rem; }
 }
 .wsgrid__head { display: inline-block; padding: 6px 4px; font-weight: 600; }
-.wsgrid__meta {
-  padding: 6px 4px;
-  color: var(--color-muted);
-  font-size: 0.875rem;
-  white-space: pre-line;
-  overflow-wrap: anywhere;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 4;
-  line-clamp: 4;
-  overflow: hidden;
-}
 .wsgrid__sort { display: inline-flex; align-items: center; gap: 4px; background: none; border: 0; padding: 6px 4px; font: inherit; font-weight: 600; color: var(--color-fg); cursor: pointer; }
 .wsgrid__num { color: var(--color-muted); font-variant-numeric: tabular-nums; padding-top: 8px !important; }
 .wsgrid__text {
@@ -441,6 +446,19 @@ onBeforeUnmount(() => clearTimeout(filterTimer))
   border-radius: var(--radius-sm);
 }
 .wsgrid__text:hover { background: var(--color-selected); }
+/* the meta cell is a .wsgrid__text button (SPL-7512): muted, clamped lines */
+.wsgrid__text.wsgrid__meta {
+  padding: 6px 4px;
+  color: var(--color-muted);
+  font-size: 0.875rem;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  line-clamp: 4;
+  overflow: hidden;
+}
 .wsgrid__input {
   width: 100%;
   box-sizing: border-box;

@@ -365,7 +365,10 @@ The nine defects, each with what avoids it here:
 - **Grid view**: spreadsheet-like rows (outline number, title, body,
   attrs columns), inline edit, filter, sort; structure ops from the row menu.
   Rows alternate in shade by their visible position, so every sort and filter
-  re-stripes from the first row shown (SPL-7507).
+  re-stripes from the first row shown (SPL-7507). The Meta column (the
+  item's attrs as `key: value` lines) is edited in place like a text cell:
+  Enter saves it as one attrs edit, Escape cancels, a removed or emptied
+  line drops its key, an unchanged line keeps its stored value (SPL-7512).
 - **Print (D-Q2)**: print branch is one subtree read rendered with standard
   print CSS by the browser; no server-side renderer and nothing new on the
   integrity path.

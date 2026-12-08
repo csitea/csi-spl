@@ -34,7 +34,7 @@ import (
 //	DELETE /v1/workspace/doctree/{doc}            ?rev= : delete the document, its items and rev log
 //	GET    /v1/workspace/doctree/{doc}/children   ?parent= (none = top level): the lazy unit
 //	GET    /v1/workspace/doctree/{doc}/subtree    ?item= (none = whole doc): print branch
-//	GET    /v1/workspace/doctree/{doc}/grid       ?q= &sort= &desc=1: the whole doc, filtered and sorted
+//	GET    /v1/workspace/doctree/{doc}/grid       ?q= &f.<col>= &sort= &desc=1: the whole doc, filtered and sorted
 //	POST   /v1/workspace/doctree/{doc}/items      add {rev, anchor, where, ord, title, body, attrs}
 //	POST   /v1/workspace/doctree/{doc}/items/{item}/move   {rev, parent, ord}
 //	DELETE /v1/workspace/doctree/{doc}/items/{item}        ?rev= : delete the subtree
@@ -587,8 +587,97 @@ func docTreeFilter(items []store.DocItem, q string) []store.DocItem {
 	return out
 }
 
+// docTreeColText is one grid column's text as the per-column filter reads
+// it; meta is the item's attrs as "key: value" lines (the WUI's Meta cell).
+var docTreeColText = map[string]func(it *store.DocItem) string{
+	"outline": func(it *store.DocItem) string { return it.Outline },
+	"level":   func(it *store.DocItem) string { return strconv.Itoa(it.Depth) },
+	"title":   func(it *store.DocItem) string { return it.Title },
+	"body":    func(it *store.DocItem) string { return it.Body },
+	"meta":    docTreeMeta,
+}
+
+var docTreeSpaces = regexp.MustCompile(`\s+`)
+
+// docTreeMeta is the item's attrs, one "key: value" line each in key order;
+// an empty value is left out, a non-string value is its JSON.
+func docTreeMeta(it *store.DocItem) string {
+	var m map[string]any
+	if json.Unmarshal(it.Attrs, &m) != nil {
+		return ""
+	}
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	lines := make([]string, 0, len(keys))
+	for _, k := range keys {
+		v := docTreeAttr(it, k)
+		if v == "" {
+			continue
+		}
+		lines = append(lines, k+": "+strings.TrimSpace(docTreeSpaces.ReplaceAllString(v, " ")))
+	}
+	return strings.Join(lines, "\n")
+}
+
+// docTreeFold is s as the column filter compares it: lower case, with no
+// space around a colon, so "status:open" finds the meta line "status: open".
+func docTreeFold(s string) string {
+	s = strings.ToLower(s)
+	for _, sp := range []string{" :", ": "} {
+		for strings.Contains(s, sp) {
+			s = strings.ReplaceAll(s, sp, ":")
+		}
+	}
+	return s
+}
+
+// docTreeColFilters reads the grid's per-column filters, f.<col>=<text>:
+// the non-blank ones, folded; false on an unknown column or an over-long text.
+func docTreeColFilters(v map[string][]string) (map[string]string, bool) {
+	out := map[string]string{}
+	for k, vals := range v {
+		col, ok := strings.CutPrefix(k, "f.")
+		if !ok {
+			continue
+		}
+		if docTreeColText[col] == nil || len(vals) != 1 || utf8.RuneCountInString(vals[0]) > docTreeQueryMax {
+			return nil, false
+		}
+		if q := strings.TrimSpace(vals[0]); q != "" {
+			out[col] = docTreeFold(q)
+		}
+	}
+	return out, true
+}
+
+// docTreeColFilter keeps the items whose every filtered column contains its
+// text (case-insensitive); the order is kept.
+func docTreeColFilter(items []store.DocItem, cols map[string]string) []store.DocItem {
+	if len(cols) == 0 {
+		return items
+	}
+	out := items[:0:0]
+	for i := range items {
+		keep := true
+		for col, q := range cols {
+			if !strings.Contains(docTreeFold(docTreeColText[col](&items[i])), q) {
+				keep = false
+				break
+			}
+		}
+		if keep {
+			out = append(out, items[i])
+		}
+	}
+	return out
+}
+
 // handleDocTreeGrid is the grid view: the whole document in document order
-// (the outline), filtered by q and sorted by one column, ties kept in
+// (the outline), filtered by q and by the per-column f.<col> (all must hold),
+// and sorted by one column, ties kept in
 // document order. 413 above DocTreeMaxItems.
 func (s *Server) handleDocTreeGrid(w http.ResponseWriter, r *http.Request) {
 	c, ok := s.docTreeCaller(w, r, rbac.DocsRead)
@@ -605,11 +694,16 @@ func (s *Server) handleDocTreeGrid(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "bad_query", "q is at most 200 characters")
 		return
 	}
+	cols, ok := docTreeColFilters(v)
+	if !ok {
+		writeErr(w, http.StatusBadRequest, "bad_query", "f.<col> is one value of at most 200 characters; col is outline, level, title, body or meta")
+		return
+	}
 	h, items, ok := docTreeWhole(w, r, c, "")
 	if !ok {
 		return
 	}
-	items = docTreeFilter(items, v.Get("q"))
+	items = docTreeColFilter(docTreeFilter(items, v.Get("q")), cols)
 	desc := v.Get("desc") == "1"
 	switch {
 	case less != nil && desc:

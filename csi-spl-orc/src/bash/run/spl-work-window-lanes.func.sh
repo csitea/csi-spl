@@ -98,13 +98,20 @@ spl_wwl_log() {
   do_log "$([[ "$2" == WARN || "$2" == FAIL ]] && echo WARN || echo INFO) work window: $1 $2 $3"
 }
 
-# The held records of this box's spool: one "<id>" per line.
+# The held records of this box's spool: one "<id>" per line, each lane ONCE
+# (SPL-7535). A spool dir can have two names: the dir <id>@<box> and the
+# symlink <id> -> <id>@<box>, or a role alias CLE-001 -> c-001 (two boxes);
+# the glob matches the record through both, and the second pass restarted a
+# just-restored lane. Grouped by the real dir, the name kept is one without
+# "@" (the agent id), then one that is not a symlink, then the first.
 spl_wwl_records() {
-  local f
+  local f d r
   for f in "$SPOOL_ROOT"/*/lifetime/work-window-held; do
     [[ -f "$f" ]] || continue
-    f="${f%/lifetime/work-window-held}"; printf '%s\n' "${f##*/}"
-  done
+    d="${f%/lifetime/work-window-held}"
+    r="$(readlink -f "$d" 2>/dev/null)" || r="$d"
+    printf '%s\t%d%d\t%s\n' "${r:-$d}" "$([[ "${d##*/}" == *@* ]] && echo 1 || echo 0)" "$([[ -L "$d" ]] && echo 1 || echo 0)" "${d##*/}"
+  done | sort -t$'\t' -k1,1 -k2,2 -s | awk -F'\t' '!s[$1]++ { print $3 }'
 }
 
 # CLOSE every live agent of this box whose class is held at NOW.
@@ -186,7 +193,13 @@ spl_wwl_restore() {
     spl_wwl_log "$id" SKIP "$why: the pause (spec 179) owns it, not restored, its record dropped"; return 0
   fi
   if [[ "${DRY_RUN:-1}" == 1 ]]; then spl_wwl_log "$id" PLAN "restore: class ${c:-?} is open now"; return 0; fi
-  keep="$(cat "$rec")"; rm -f "$rec"
+  # a record with no class was never written by a close: a write-back of a
+  # refused restart (SPL-7535); restarting on it replaces a live session
+  if [[ -z "$c" ]]; then
+    rm -f "$rec"; spl_wwl_log "$id" WARN "its held record has no class (not written by a close): not restored, the record dropped"; return 0
+  fi
+  keep="$(cat "$rec" 2>/dev/null)" && [[ -n "$keep" ]] || { spl_wwl_log "$id" SKIP "its held record is gone (restored under another name this tick)"; return 0; }
+  rm -f "$rec"
   out="$(spl_wwl_restart "$id" 2>&1)" || rc=$?
   if (( rc == 0 )); then
     WWL_RESTORED=$((WWL_RESTORED + 1)); spl_wwl_log "$id" RESTORED "class ${c:-?} open: a new session from its handoff (do_spl_agent_restart CAUSE=work-window)"; return 0

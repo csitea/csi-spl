@@ -47,7 +47,10 @@
 #      no blocker, no retry; a lane whose topic the owner paused (spec 179,
 #      spl_paused_lane_why through TOPIC_PAUSED_CMD): not closed at 08:00,
 #      and a held one paused later is not restored at 20:00, its record
-#      dropped
+#      dropped; a lane under two names (<id> -> <id>@<box>, CLE-111 ->
+#      c-111; SPL-7535) restored ONCE under its id, the restart stub
+#      refusing a second start (start grace, rc 4): no FAIL or WARN, no record
+#      left; a record with no class restarts nothing, dropped with one WARN
 #   5. RED CONTROLS (code variants): the window read with a fixed UTC+1
 #      offset -> the summer 08:00 CEST rows / lanes are not held; the perf
 #      heading not read -> the perf row and lane run inside a perf-only
@@ -55,7 +58,8 @@
 #      the held lane is rotated and not skipped; the restart without
 #      WD_BOOT_ID -> the rebooted held lane is not restored; rc 3 read as a
 #      failure -> the retired lane's record stays and is retried; the
-#      pause check dropped -> the paused lane is closed
+#      pause check dropped -> the paused lane is closed; each name of a
+#      symlinked spool dir listed -> the second name logs a WARN / FAIL
 #   6. a new session's seed (rotation and restart) of a lane of a held class
 #      carries the held note; none at 20:00, on Sat or for bug / feature; an
 #      unreadable table: none and ONE WARN; RED CONTROL: the hook dropped
@@ -87,6 +91,8 @@ VARIANTS='
       noboot) eval "$(declare -f spl_wwl_restart | sed "s/ WD_BOOT_ID=\"\$1\"//")" ;;
       norc3) eval "$(declare -f spl_wwl_restore | sed "s/rc == 3/rc == 99/")" ;;
       nopause) spl_wwl_paused() { return 1; } ;;
+      nodedupe) spl_wwl_records() { local f; for f in "$SPOOL_ROOT"/*/lifetime/work-window-held; do [[ -f "$f" ]] || continue
+                  f="${f%/lifetime/work-window-held}"; printf "%s\n" "${f##*/}"; done; } ;;
     esac'
 
 # One placer shell; the body runs after the sources. Sends go to $T/send.log.
@@ -336,6 +342,41 @@ for m in 00 01 02 03; do tick "2026-12-01T19:${m}Z" >/dev/null; done
   fail "4 failed restore: held '$(held $ALL)', $(cat "$L/spool/c-100/lifetime/work-window-held"), sends $(cat "$L/send.log" 2>/dev/null)"
 rm -f "$L/restore.fail"; tick 2026-12-01T19:05Z >/dev/null
 [[ -z "$(held $ALL)" ]] && pass "4 the restore works on a later tick: the records gone" || fail "4 later restore: '$(held $ALL)'"
+# one lane under two names (SPL-7535): the real dir <id>@<box> and the
+# symlink <id> -> <id>@<box>, as on one box; a role alias CLE-111 -> c-111, as
+# on another. The restart stub refuses a lane restarted seconds ago (the start
+# grace, rc 4), as do_spl_agent_restart did on 2026-12-07 19:00Z.
+printf '#!/bin/bash\ni="${1%%%%@*}"; grep -qx "$i" "%s/restore.log" 2>/dev/null && { echo "$1" >>"%s/restore.log"; echo "REFUSED $1: start grace: session 15s old"; exit 4; }\necho "$i" >>"%s/restore.log"\n' "$L" "$L" "$L" >"$L/bin/restore-grace"
+chmod +x "$L/bin/restore-grace"
+dupl() {  # make c-110@box1 + c-110 -> c-110@box1 and c-111 + CLE-111 -> c-111, both held (refactor)
+  local d
+  rm -rf "$L/spool/c-110" "$L/spool/c-110@box1" "$L/spool/c-111" "$L/spool/CLE-111"
+  mkdir -p "$L/spool/c-110@box1/lifetime" "$L/spool/c-111/lifetime"
+  ln -s c-110@box1 "$L/spool/c-110"; ln -s c-111 "$L/spool/CLE-111"
+  for d in c-110@box1 c-111; do printf 'class=refactor\nlabel=%s\ntries=0\n' "$LR" >"$L/spool/$d/lifetime/work-window-held"; done
+}
+dupdrop() { rm -rf "$L/spool/c-110" "$L/spool/c-110@box1" "$L/spool/c-111" "$L/spool/CLE-111"; }
+for n in 1 2; do
+  reset_l; dupl
+  out="$(tick 2026-12-01T19:00Z WORK_WINDOW_LANES_RESTORE_CMD="$L/bin/restore-grace")"; a="$(sort "$L/restore.log" | paste -sd' ')"
+  tick 2026-12-01T19:01Z WORK_WINDOW_LANES_RESTORE_CMD="$L/bin/restore-grace" >/dev/null; b="$(sort "$L/restore.log" | paste -sd' ')"
+  left="$(ls "$L"/spool/c-11[01]*/lifetime/work-window-held 2>/dev/null)"
+  if [[ "$a" == "c-110 c-111" && "$b" == "$a" && -z "$left" ]] && ! grep -qE ' (FAIL|WARN) ' "$L/spool/dispatch/work-window/lanes.log" &&
+     [[ "$(grep -c ' RESTORED ' "$L/spool/dispatch/work-window/lanes.log")" == 2 ]] && grep -q 'held=0' <<<"$out"; then
+    pass "4 run $n: a lane under two names (c-110 -> c-110@box1, CLE-111 -> c-111) is restored ONCE per edge under its id, no FAIL or WARN, no record left, none on the next tick"
+  else fail "4 run $n two names: restores '$a' then '$b', left '$left': $(cat "$L/spool/dispatch/work-window/lanes.log")"; fi
+done
+reset_l; dupl; VARIANT=nodedupe tick 2026-12-01T19:00Z WORK_WINDOW_LANES_RESTORE_CMD="$L/bin/restore-grace" >/dev/null
+[[ "$(grep -cE ' (FAIL|WARN) ' "$L/spool/dispatch/work-window/lanes.log")" -ge 1 ]] &&
+  pass "5 RED CONTROL each name listed (the glob, no dedupe): the second name of each lane logs a WARN or FAIL (the two-names case goes red)" ||
+  fail "5 RED CONTROL nodedupe not seen: $(cat "$L/spool/dispatch/work-window/lanes.log" 2>/dev/null)"
+# a record with no class (left by the double count before the fix) restarts nothing: dropped, one WARN
+reset_l; dupl; printf 'tries=1\n' >"$L/spool/c-110@box1/lifetime/work-window-held"; rm -f "$L/spool/c-111/lifetime/work-window-held"
+out="$(tick 2026-12-01T19:00Z WORK_WINDOW_LANES_RESTORE_CMD="$L/bin/restore-grace")"
+[[ ! -e "$L/restore.log" && ! -e "$L/spool/c-110@box1/lifetime/work-window-held" ]] && grep -q 'c-110 WARN .*no class' "$L/spool/dispatch/work-window/lanes.log" &&
+  pass "4 a held record with no class: no restart (it would replace a live session), the record dropped, one WARN" ||
+  fail "4 no-class record: restores '$(cat "$L/restore.log" 2>/dev/null)': $(cat "$L/spool/dispatch/work-window/lanes.log" 2>/dev/null)"
+dupdrop
 # an unreadable table: no close, the held lanes restored (fail-open)
 reset_l; tick 2026-12-01T07:00Z >/dev/null; out="$(tick 2026-12-01T08:00Z RHYTHM_CNF="$T/bugon.yaml")"
 [[ -z "$(held $ALL)" ]] && grep -q "could not be read: no lane is closed, the held ones are restored" <<<"$out" &&

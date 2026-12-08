@@ -115,6 +115,7 @@ Status values:
 | 40 | hand SQL read of tenant_memberships through the proxy | CLE-3372 | t1-bootstrap-owner-taken-by-e2e.md | `do_spl_db_query` | **harvested** 071f750 |
 | 41 | `make do-tf-plan` over all 13 steps × 2 envs | CLE-3356 | `CLE-3356/outbox/.plan-all.sh` | `do_tf_sweep_steps` (DRY_RUN=1 default, STEPS defaults to every step) | **harvested** 071f750 |
 | 42 | a project's apex and www A records moved to a new IP (a ramp-down; asked 2026-12-01, before any hand run) | c-291 | SPL-6406 | `DNS_ZONE=<zone> DNS_ZONE_PROJECT=<project> FQDN=<name> IP=<ipv4> ./run -a do_gcp_dns_set_a` (iac), one run per name. It REPLACES the A rrset with the one IP (creates it if absent; `do_provision_firebase_dns` unions, so the old IP would stay), as the zone project's SA in a throwaway gcloud config, then reads it back. A dry run unless `DRY_RUN=0`. Test `gcp-dns-set-a.tst.sh` | **harvested** SPL-6406 |
+| 43 | the org's Essential Contacts (Technical, Security, Suspension, Legal), asked by Google for 2026-12-09, before any hand run | c-670 | SPL-7504 | `ENV=prd ./run -a do_gcp_essential_contacts_list` (iac, read-only) and `ESSENTIAL_CONTACT_EMAIL=<address> ./run -a do_gcp_essential_contacts_set`: section 2.2 | **harvested** SPL-7504 |
 
 These were proposed but never run: the dev 019 site delete + `state rm`
 (cancelled by the owner), and a zone-scoped `dns.admin` grant.
@@ -129,6 +130,30 @@ These were proposed but never run: the dev 019 site delete + `state rm`
   Fixed in both repos: `state pull` to a timestamped 0600 backup first (a
   failed or empty pull aborts), the lock is kept unless `FORCE=1`, and it is a
   dry run unless `DRY_RUN=0`.
+
+### 2.2 GCP Essential Contacts at the org (SPL-7504)
+
+Google mails the org's Technical and Security contacts about outages and
+security notices; Suspension and Legal are set with them. Two iac actions,
+both as the per-env project SA (`ENV`, default `prd`) in a private gcloud
+config, `--account` on every call, never the owner account. The org is cnf
+`env.gcp.gcp_org_id` (`GCP_ORG_ID` overrides). The address is
+`ESSENTIAL_CONTACT_EMAIL`, given at run time only, never in git.
+
+- `do_gcp_essential_contacts_list`: read-only; prints id, email,
+  categories, language and validation state.
+- `do_gcp_essential_contacts_set`: a dry run unless `DRY_RUN=0`. When
+  `essentialcontacts.googleapis.com` is off on the SA's own project (the
+  API's consumer) it enables it and stops; the next run reads the contacts.
+  A contact for the address is updated to the union of its categories and
+  the four (none dropped), never duplicated; one that has all four is left
+  as it is; two contacts for the address are refused.
+- The SA needs `roles/essentialcontacts.admin` on the org. It cannot grant
+  that to itself: on PERMISSION_DENIED both actions print the one
+  `gcloud organizations add-iam-policy-binding` command an org admin runs.
+
+Test: `csi-spl-iac/src/bash/tests/gcp-essential-contacts.tst.sh` (gcloud
+stubbed).
 
 ## 3. The scratch files, which were left in place
 

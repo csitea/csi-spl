@@ -216,68 +216,10 @@
               </th>
               <th data-col="title" />
               <th data-col="status">
-                <div class="issues-status-dd" data-test="issues-filter-status">
-                  <button
-                    type="button"
-                    class="issues-status-dd__btn"
-                    data-test="issues-filter-status-btn"
-                    :aria-label="t('issues.filter_status')"
-                    :aria-expanded="statusOpen ? 'true' : 'false'"
-                    :title="statusFilterHint(statusF)"
-                    @click="statusOpen = !statusOpen"
-                  >{{ statusFilterText(statusF) }}</button>
-                  <div v-if="statusOpen" class="issues-status-dd__list" role="listbox">
-                    <button type="button" class="issues-status-dd__opt" data-test="issues-filter-status-all" :aria-selected="statusF === '' ? 'true' : 'false'" @click="pickStatus('')">
-                      {{ t('issues.filter_all') }}
-                    </button>
-                    <button
-                      v-if="perEpicMode"
-                      type="button"
-                      class="issues-status-dd__opt"
-                      data-test="issues-filter-status-non-archived"
-                      :data-value="ISSUE_STATUS_NON_ARCHIVED"
-                      :aria-selected="statusF === ISSUE_STATUS_NON_ARCHIVED ? 'true' : 'false'"
-                      :title="t('issues.filter_non_archived_hint')"
-                      @click="pickStatus(ISSUE_STATUS_NON_ARCHIVED)"
-                    >
-                      <span class="issues-status-code">{{ t('issues.filter_non_archived') }}</span>
-                      <span class="issues-status-tip" role="tooltip">{{ t('issues.filter_non_archived_hint') }}</span>
-                    </button>
-                    <button
-                      v-for="s in ISSUE_STATUSES"
-                      :key="s"
-                      type="button"
-                      class="issues-status-dd__opt"
-                      data-test="issues-filter-status-opt"
-                      :data-value="s"
-                      :aria-selected="statusF === s ? 'true' : 'false'"
-                      :title="t(statusHintKey(s))"
-                      @click="pickStatus(s)"
-                    >
-                      <span class="issues-status-code">{{ statusLabel(s) }}</span>
-                      <span class="issues-status-tip" role="tooltip">{{ t(statusHintKey(s)) }}</span>
-                    </button>
-                    <button
-                      v-if="perEpicMode"
-                      type="button"
-                      class="issues-status-dd__opt"
-                      data-test="issues-filter-status-opt"
-                      :data-value="ISSUE_STATUS_ARCHIVED"
-                      :aria-selected="statusF === ISSUE_STATUS_ARCHIVED ? 'true' : 'false'"
-                      :title="t(statusHintKey(ISSUE_STATUS_ARCHIVED))"
-                      @click="pickStatus(ISSUE_STATUS_ARCHIVED)"
-                    >
-                      <span class="issues-status-code">{{ statusLabel(ISSUE_STATUS_ARCHIVED) }}</span>
-                      <span class="issues-status-tip" role="tooltip">{{ t(statusHintKey(ISSUE_STATUS_ARCHIVED)) }}</span>
-                    </button>
-                  </div>
-                </div>
+                <IssueFilterStatus :status="statusF" mode="row" :per-epic="perEpicMode" :open="statusOpen" @toggle="statusOpen = !statusOpen" @pick="pickStatus" />
               </th>
               <th data-col="priority">
-                <select v-model="priorityF" data-test="issues-filter-priority" :aria-label="t('issues.filter_priority')">
-                  <option value="">{{ t('issues.filter_all') }}</option>
-                  <option v-for="n in ISSUE_PRIORITIES" :key="n" :value="String(n)">{{ n }}</option>
-                </select>
+                <IssueFilterPriority v-model="priorityF" />
               </th>
               <th data-col="level">
                 <select v-model="levelF" data-test="issues-filter-level" :aria-label="t('issues.filter_level')">
@@ -286,16 +228,7 @@
                 </select>
               </th>
               <th data-col="assignee">
-                <!-- SPL-2213: a keyboard drop box - type, Up / Down, Enter -->
-                <PersonPicker
-                  v-model="assigneeF"
-                  input-class="issues-filter-assignee"
-                  test="issues-filter-assignee"
-                  option-test="issues-filter-assignee-opt"
-                  :label="t('issues.filter_assignee')"
-                  :title="assigneeTitle"
-                  :options="[{ id: '', label: t('issues.filter_all') }, { id: 'me', label: t('issues.filter_me') }, { id: 'none', label: t('issues.filter_unassigned') }, ...assigneeOptions]"
-                />
+                <IssueFilterAssignee v-model="assigneeF" mode="row" :people="assigneeOptions" :title="assigneeTitle" />
               </th>
               <!-- SPL-7177: the R7 seat that reviews the issue -->
               <th data-col="reviewer">
@@ -309,14 +242,11 @@
                 />
               </th>
               <th data-col="label">
-                <select v-model="labelF" data-test="issues-filter-label" :aria-label="t('issues.filter_label')">
-                  <option value="">{{ t('issues.filter_all') }}</option>
-                  <option v-for="l in labels" :key="l.id" :value="l.id">{{ l.name }}</option>
-                </select>
+                <IssueFilterLabel v-model="labelF" :labels="labels" />
               </th>
               <!-- owner, topic 778ad161: the calendar control, YYYY-MM-DD HH:MM; due on or before that minute -->
               <th data-col="deadline" role="group" :aria-label="t('issues.field_deadline')" data-test="issues-filter-deadline">
-                <DeadlinePicker v-model="dueF" :label="t('issues.field_deadline')" test-id="issues-filter-deadline-date" time-test-id="issues-filter-deadline-time" default-time="23:59" />
+                <IssueFilterDeadline v-model="dueF" />
               </th>
               <th data-col="updated" />
               <th class="issues-c-act" />
@@ -711,53 +641,10 @@
             <button type="button" class="issues-chip" data-test="issues-filter-unread-m" :aria-pressed="unreadF ? 'true' : 'false'" :title="t('issues.filter_unread_hint')" @click="unreadF = !unreadF">{{ t('issues.filter_unread') }}</button>
           </div>
         </div>
-        <!-- the status filter keeps its hints (topic e00da93b): one tappable row per status -->
-        <div class="issues-sheet__f" role="radiogroup" :aria-label="t('issues.filter_status')" data-test="issues-filter-status-m">
-          <span>{{ t('issues.filter_status') }}</span>
-          <div class="issues-sheet__st">
-            <button type="button" role="radio" class="issues-chip" data-test="issues-filter-status-m-opt" data-value="" :aria-checked="statusF ? 'false' : 'true'" @click="statusF = ''">{{ t('issues.filter_all') }}</button>
-            <button
-              v-if="perEpicMode"
-              type="button"
-              role="radio"
-              class="issues-chip"
-              data-test="issues-filter-status-m-opt"
-              :data-value="ISSUE_STATUS_NON_ARCHIVED"
-              :aria-checked="statusF === ISSUE_STATUS_NON_ARCHIVED ? 'true' : 'false'"
-              :title="t('issues.filter_non_archived_hint')"
-              @click="statusF = ISSUE_STATUS_NON_ARCHIVED"
-            >{{ t('issues.filter_non_archived') }}</button>
-            <button
-              v-for="st in ISSUE_STATUSES"
-              :key="'ms' + st"
-              type="button"
-              role="radio"
-              class="issues-chip"
-              data-test="issues-filter-status-m-opt"
-              :data-value="st"
-              :aria-checked="statusF === st ? 'true' : 'false'"
-              :title="t(statusHintKey(st))"
-              @click="statusF = st"
-            >{{ statusLabel(st) }}</button>
-            <button
-              v-if="perEpicMode"
-              type="button"
-              role="radio"
-              class="issues-chip"
-              data-test="issues-filter-status-m-opt"
-              :data-value="ISSUE_STATUS_ARCHIVED"
-              :aria-checked="statusF === ISSUE_STATUS_ARCHIVED ? 'true' : 'false'"
-              :title="t(statusHintKey(ISSUE_STATUS_ARCHIVED))"
-              @click="statusF = ISSUE_STATUS_ARCHIVED"
-            >{{ statusLabel(ISSUE_STATUS_ARCHIVED) }}</button>
-          </div>
-        </div>
+        <IssueFilterStatus :status="statusF" mode="sheet" :per-epic="perEpicMode" @pick="statusF = $event" />
         <label class="issues-sheet__f">
           <span>{{ t('issues.filter_priority') }}</span>
-          <select v-model="priorityF" data-test="issues-filter-priority" :aria-label="t('issues.filter_priority')">
-            <option value="">{{ t('issues.filter_all') }}</option>
-            <option v-for="n in ISSUE_PRIORITIES" :key="'mp' + n" :value="String(n)">{{ n }}</option>
-          </select>
+          <IssueFilterPriority v-model="priorityF" />
         </label>
         <label class="issues-sheet__f">
           <span>{{ t('issues.filter_level') }}</span>
@@ -768,14 +655,7 @@
         </label>
         <label class="issues-sheet__f">
           <span>{{ t('issues.filter_assignee') }}</span>
-          <PersonPicker
-            v-model="assigneeF"
-            test="issues-filter-assignee"
-            option-test="issues-filter-assignee-opt"
-            tall
-            :label="t('issues.filter_assignee')"
-            :options="[{ id: '', label: t('issues.filter_all') }, { id: 'me', label: t('issues.filter_me') }, { id: 'none', label: t('issues.filter_unassigned') }, ...assigneeOptions]"
-          />
+          <IssueFilterAssignee v-model="assigneeF" mode="sheet" :people="assigneeOptions" />
         </label>
         <label class="issues-sheet__f">
           <span>{{ t('issues.filter_reviewer') }}</span>
@@ -790,14 +670,11 @@
         </label>
         <label class="issues-sheet__f">
           <span>{{ t('issues.filter_label') }}</span>
-          <select v-model="labelF" data-test="issues-filter-label" :aria-label="t('issues.filter_label')">
-            <option value="">{{ t('issues.filter_all') }}</option>
-            <option v-for="l in labels" :key="'mlb' + l.id" :value="l.id">{{ l.name }}</option>
-          </select>
+          <IssueFilterLabel v-model="labelF" :labels="labels" />
         </label>
         <div class="issues-sheet__f" role="group" :aria-label="t('issues.field_deadline')" data-test="issues-filter-deadline">
           <span>{{ t('issues.field_deadline') }}</span>
-          <DeadlinePicker v-model="dueF" :label="t('issues.field_deadline')" test-id="issues-filter-deadline-date" time-test-id="issues-filter-deadline-time" default-time="23:59" />
+          <IssueFilterDeadline v-model="dueF" />
         </div>
         <div class="issues-sheet__foot">
           <button type="button" class="btn ghost" data-test="issues-filter-clear" @click="clearFilters">{{ t('issues.filter_clear') }}</button>
@@ -1399,7 +1276,7 @@ import { TALK_TABS, useIssueTalkTabs } from '~/composables/useIssueTalkTabs'
 import { useIssueDisplay } from '~/composables/useIssueDisplay'
 import { useIssueUnopened } from '~/composables/useIssueUnopened'
 import { COLW_MAX, colMin, colWidthClasses, colWidthVars } from '~/utils/issues-colw.mjs'
-import { ISSUE_STATUSES, ISSUE_STATUS_ARCHIVED, ISSUE_STATUS_NON_ARCHIVED, createMockIssues, isTopKind, issueByAgent, normalizeIssue, normalizeLabel } from '~/utils/issues.mjs'
+import { ISSUE_STATUS_ARCHIVED, createMockIssues, isTopKind, issueByAgent, normalizeIssue, normalizeLabel } from '~/utils/issues.mjs'
 import { isNewIssue } from '~/utils/my-issues-count.mjs'
 import { epicCloseOpenCount, epicClosedKeys } from '~/utils/issue-epic-close.mjs'
 import { CALENDAR_CHANGED_EVENT } from '~/utils/calendar-reminders.mjs'
@@ -1419,16 +1296,6 @@ const STATUS_ICON: Record<string, string> = {
 }
 function statusIcon(status: string): string {
   return STATUS_ICON[status] || 'status-backlog'
-}
-function statusFilterText(status: string): string {
-  if (!status) return t('issues.filter_all')
-  if (status === ISSUE_STATUS_NON_ARCHIVED) return t('issues.filter_non_archived')
-  return statusLabel(status)
-}
-function statusFilterHint(status: string): string | undefined {
-  if (!status) return undefined
-  if (status === ISSUE_STATUS_NON_ARCHIVED) return t('issues.filter_non_archived_hint')
-  return t(statusHintKey(status))
 }
 
 const { t } = useI18n({ useScope: 'global' })
@@ -1919,7 +1786,7 @@ onUnmounted(() => {
 .issues-filters select,
 .issues-filters input,
 .issues-tools select,
-.issues-status-dd__btn {
+:deep(.issues-status-dd__btn) {
   max-width: 100%;
   min-width: 0;
   background: var(--color-bg-2);
@@ -1962,12 +1829,12 @@ select.issues-cell-select.issues-prio { display: inline-block; min-width: 3.25re
 .issues-prop--select { display: inline-flex; align-items: center; gap: 6px; cursor: default; }
 .issues-row-status { display: inline-flex; align-items: center; gap: 4px; font-size: 0.75rem; white-space: nowrap; }
 .issues-status-dd { position: relative; }
-.issues-status-dd__btn { cursor: pointer; text-align: start; }
+:deep(.issues-status-dd__btn) { cursor: pointer; text-align: start; }
 /* the Status filter reads as the same control as the selects beside it
    (topic e00da93b); row 07: the selects draw the same chevron, so the four
    arrows sit on one line */
 .issues-frow select,
-.issues-frow .issues-status-dd__btn {
+.issues-frow :deep(.issues-status-dd__btn) {
   appearance: none;
   padding-inline-end: 22px;
   background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%);
@@ -1975,7 +1842,7 @@ select.issues-cell-select.issues-prio { display: inline-block; min-width: 3.25re
   background-size: 4px 4px, 4px 4px;
   background-repeat: no-repeat;
 }
-.issues-status-dd__list {
+:deep(.issues-status-dd__list) {
   position: absolute;
   z-index: 25;
   top: calc(100% + 4px);
@@ -1987,10 +1854,10 @@ select.issues-cell-select.issues-prio { display: inline-block; min-width: 3.25re
   padding: 4px;
   box-shadow: var(--focus-3d);
 }
-.issues-status-dd__opt,
+:deep(.issues-status-dd__opt),
 .issues-menu__opt,
 .issues-status-host { position: relative; }
-.issues-status-dd__opt {
+:deep(.issues-status-dd__opt) {
   display: block;
   width: 100%;
   text-align: start;
@@ -2001,8 +1868,9 @@ select.issues-cell-select.issues-prio { display: inline-block; min-width: 3.25re
   padding: 4px 8px;
   cursor: pointer;
 }
-.issues-status-dd__opt[aria-selected="true"] { background: var(--color-selected); }
-.issues-status-tip {
+:deep(.issues-status-dd__opt[aria-selected="true"]) { background: var(--color-selected); }
+.issues-status-tip,
+:deep(.issues-status-tip) {
   display: none;
   position: absolute;
   left: calc(100% + 6px);
@@ -2020,8 +1888,8 @@ select.issues-cell-select.issues-prio { display: inline-block; min-width: 3.25re
   border-radius: var(--radius-sm);
   box-shadow: var(--focus-3d);
 }
-.issues-status-dd__opt:hover > .issues-status-tip,
-.issues-status-dd__opt:focus-visible > .issues-status-tip,
+:deep(.issues-status-dd__opt:hover > .issues-status-tip),
+:deep(.issues-status-dd__opt:focus-visible > .issues-status-tip),
 .issues-menu__opt:hover > .issues-status-tip,
 .issues-menu__opt:focus-visible > .issues-status-tip,
 .issues-status-host:hover > .issues-status-tip,
@@ -2060,7 +1928,7 @@ select.issues-cell-select.issues-prio { display: inline-block; min-width: 3.25re
    and its calendar button 44 - on one top edge */
 .issues-frow { --frow-h: 36px; }
 .issues-frow select,
-.issues-frow .issues-status-dd__btn,
+.issues-frow :deep(.issues-status-dd__btn),
 .issues-frow :deep(.issues-filter-assignee),
 .issues-frow :deep(.issues-filter-reviewer),
 .issues-frow :deep(.dlp__text),
@@ -2568,7 +2436,8 @@ select.issues-pctl { appearance: auto; }
     overscroll-behavior-x: contain;
     scrollbar-width: none;
   }
-  .issues-chip {
+  .issues-chip,
+  :deep(.issues-chip) {
     flex: 0 0 auto;
     max-width: 14rem;
     min-height: var(--tap, 44px);
@@ -2584,8 +2453,9 @@ select.issues-pctl { appearance: auto; }
     white-space: nowrap;
     cursor: pointer;
   }
-  .issues-sheet__st { display: flex; flex-wrap: wrap; gap: 8px; }
-  .issues-chip[aria-pressed="true"], .issues-chip[aria-checked="true"] { background: var(--color-selected); border-color: var(--color-accent); }
+  .issues-sheet__st,
+  :deep(.issues-sheet__st) { display: flex; flex-wrap: wrap; gap: 8px; }
+  .issues-chip[aria-pressed="true"], .issues-chip[aria-checked="true"], :deep(.issues-chip[aria-checked="true"]) { background: var(--color-selected); border-color: var(--color-accent); }
   /* the strip's chips draw their pill on ::before; the filter sheet's chips keep theirs */
   .issues-chips .issues-chip { position: relative; z-index: 0; border: 0; background: transparent; }
   .issues-chips .issues-chip::before { content: ''; position: absolute; inset: 5px 0; z-index: -1; border: 1px solid var(--color-border); border-radius: var(--radius-pill); }

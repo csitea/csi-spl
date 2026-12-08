@@ -85,6 +85,14 @@ refused() { # <label> <needle> <env assignments...>
 }
 refused "a tenant with a quote"      "TENANT_ID must be a tenant slug" "TENANT_IDS=ws-a' or '1'='1"
 refused "an upper-case tenant"       "TENANT_ID must be a tenant slug" 'TENANT_IDS=ws-a,WS_B'
+refused "an unmatched quote"         "TENANT_ID must be a tenant slug" "TENANT_IDS=ws-a'"
+refused "paired quotes"              "TENANT_ID must be a tenant slug" "TENANT_IDS='ws-a'"
+refused "a comma only"               "TENANT_ID must be a tenant slug" 'TENANT_IDS=,'
+refused "an empty item"              "TENANT_ID must be a tenant slug" 'TENANT_IDS=ws-a,,ws-b'
+refused "blanks only"                "TENANT_IDS names no workspace"   'TENANT_IDS= '
+# a glob is never expanded: run in a dir whose file 'run' r* would match
+mkdir -p "$T/globdir" && : >"$T/globdir/run"
+cd "$T/globdir" || exit 1; refused "a glob" "TENANT_ID must be a tenant slug" 'TENANT_IDS=r*'; cd - >/dev/null || exit 1
 refused "a date without a zone"      "STAMPED_BEFORE must be"          'STAMPED_BEFORE=2026-12-07 23:58'
 refused "a window of 0 hours"        "BACKFILL_WINDOW_HOURS must be"   'BACKFILL_WINDOW_HOURS=0'
 refused "a window with a unit"       "BACKFILL_WINDOW_HOURS must be"   'BACKFILL_WINDOW_HOURS=168h'

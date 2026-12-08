@@ -428,4 +428,24 @@ func TestBoxLockFleetLoadPaths(t *testing.T) {
 		t.Fatalf("admin reads the fleet load: %d %v, want box_order [box-a]", code, out["box_order"])
 	}
 	locked("admin re-orders over a stored box-own", map[string]any{"box_order": []string{"box-a"}})
+	// rdb 0362: a slot's per-box band is the same box's band: a PATCH that
+	// names box-own in a slot is refused; a stored one is hidden from the read.
+	night := func(box string) []map[string]any {
+		return []map[string]any{{"name": "day", "from": "08:00", "to": "20:00"},
+			{"name": "night", "from": "20:00", "to": "08:00", "boxes": map[string]any{box: map[string]any{"low": 10, "high": 20}}}}
+	}
+	locked("admin bands box-own at night", map[string]any{"slots": night("box-own")})
+	if _, err := fl.SetFleetLoad(ctx, op, store.FleetLoadPatch{SlotsSet: true, Slots: []store.FleetLoadSlot{{Name: "day", From: "08:00", To: "20:00"},
+		{Name: "night", From: "20:00", To: "08:00", Boxes: map[string]store.BoxBand{"box-own": {Low: 10, High: 20}, "box-a": {Low: 10, High: 20}}}}}); err != nil {
+		t.Fatal(err)
+	}
+	_, out = call(t, e, op, http.MethodGet, fleetLoadPath, admin, nil)
+	sl, _ := out["slots"].([]any)
+	if len(sl) != 2 || sl[1].(map[string]any)["boxes"].(map[string]any)["box-own"] != nil || sl[1].(map[string]any)["boxes"].(map[string]any)["box-a"] == nil {
+		t.Fatalf("admin reads the night slot: %v, want box-a's band and not box-own's", out["slots"])
+	}
+	if st, _ := fl.FleetLoadOf(ctx, op); len(st.Slots[1].Boxes) != 2 {
+		t.Fatalf("the hidden read changed the stored slots: %+v", st.Slots)
+	}
+	locked("admin re-slots over a stored box-own", map[string]any{"slots": night("box-a")})
 }

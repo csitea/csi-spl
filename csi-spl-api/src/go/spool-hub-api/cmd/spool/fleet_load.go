@@ -15,7 +15,7 @@ import (
 // 0118), over the authenticated hello like `spool lane`:
 //
 //	fleet-load get                            {low, high, box_order, boxes, agent_kinds_off, agent_kinds_paused,
-//	                                          runner_cpu_pct, ci_overflow, runner_cpus, source} as JSON
+//	                                          runner_cpu_pct, ci_overflow, runner_cpus, slots, slot, source} as JSON
 //	fleet-load pause <kind> <until> [reason]  pause an agent kind on this box until <until> (RFC 3339)
 //	fleet-load unpause <kind> [<restarted> [<skipped>]]
 //	                                          lift this box's pause of the kind; restarted is the
@@ -36,6 +36,12 @@ import (
 // the box runners; runner_cpus is the cores they may take, 0..256, default
 // 0 = the box's cnf share; a box's own is boxes.<box>.runner_cpus (jq:
 // .boxes[$box].runner_cpus // .runner_cpus).
+//
+// slots (rdb 0362, spec 074 section 14) are the bands per time slot of the
+// day, UTC. The hub answers this read with the band IN FORCE: low, high,
+// boxes, runner_cpu_pct and runner_cpus are those of the slot that holds the
+// hub's clock (its own values over the single band), and slot names it ("" =
+// no slots); a box reader needs no clock of its own.
 //
 // Only the operator workspace's admin changes the target, through
 // PATCH /v1/operator/fleet-load; a box only reports a pause (a lane of that

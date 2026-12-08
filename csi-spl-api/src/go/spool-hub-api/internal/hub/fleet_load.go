@@ -29,7 +29,7 @@ import (
 //
 //	GET   /v1/operator/fleet-load   the target in force, what is stored, the defaults
 //	PATCH /v1/operator/fleet-load   {low?, high?, box_order?, boxes?, agent_kinds_off?, agent_kinds_paused?,
-//	                                 runner_cpu_pct?, ci_overflow?, runner_cpus?, ordered_by?, ordered_via?};
+//	                                 runner_cpu_pct?, ci_overflow?, runner_cpus?, slots?, ordered_by?, ordered_via?};
 //	                                 null resets one to the default
 //
 // boxes (rdb 0134, owner HUM-10 t1 29b19f85: "target hw load per box") is
@@ -59,6 +59,16 @@ import (
 // fleet-wide only; runner_cpus is the cores those runners may take, 0..256,
 // default 0 = no count (the box's cnf share), fleet-wide and per box
 // (boxes.<box>.runner_cpus), read as .boxes[<box>].runner_cpus // .runner_cpus.
+//
+// slots (rdb 0362, spec 074 section 14; owner HUM-10, t1 39155c5f msg
+// 400721ab: "at least 2 time slots from 08:00 till 20:00 and from 20:00 till
+// 08:00") is [{name, from, to, low?, high?, runner_cpu_pct?, runner_cpus?,
+// boxes?}], "HH:MM" UTC, tiling the day; a value a slot leaves out is the
+// single band's. A PATCH replaces the list; null or [] resets it. The admin
+// door answers the single band at the top and slot = the slot in force now;
+// the box door (fleet_load_get) answers the band IN FORCE: the slot's values
+// laid over the single band (store.FleetLoad.InSlot), so every box reader
+// takes the band of the current slot with no change of its own.
 //
 // Box side, over the authenticated hello on a one-shot role=cli session (the
 // `spool lane` path), any box of any workspace of the instance, read only:
@@ -119,9 +129,14 @@ func adminFleetLoadBody(f store.FleetLoadStored) fleetLoadBody {
 	return fleetLoadBody{FleetLoad: f.Effective(), Source: "hub", Stored: &f, Defaults: &d}
 }
 
-// live is b with only the pauses still running at now, in force and stored.
+// live is b with only the pauses still running at now, in force and stored,
+// and Slot naming the slot that holds now.
+
 func (b fleetLoadBody) live(now time.Time) fleetLoadBody {
 	b.FleetLoad = b.FleetLoad.LivePauses(now)
+	if sl, ok := store.SlotAt(b.Slots, now); ok {
+		b.Slot = sl.Name
+	}
 	if b.Stored != nil {
 		st := *b.Stored
 		st.Paused = b.FleetLoad.Paused
@@ -190,13 +205,14 @@ type fleetLoadPatchReq struct {
 	CPUPct    json.RawMessage `json:"runner_cpu_pct"`
 	Overflow  json.RawMessage `json:"ci_overflow"`
 	CPUs      json.RawMessage `json:"runner_cpus"`
+	Slots     json.RawMessage `json:"slots"` // rdb 0362
 	// OrderedBy / OrderedVia: who ordered a change and who carried it, for
 	// the record (a HUM-* id; an agent or channel, at most 64 characters).
 	OrderedBy  string `json:"ordered_by"`
 	OrderedVia string `json:"ordered_via"`
 }
 
-const badFleetLoad = "low is 1..99 and high 2..100 (% of cores) with low < high; box_order is distinct box ids ([a-z0-9-], up to 32 each), at most 32; boxes maps up to 32 box ids to {low, high, aim?} with the same ranges and low <= aim <= high; agent_kinds_off is distinct kinds of claude, grok, agy, qwen, mistral, codex, never all six; agent_kinds_paused maps a kind to null (lift its pause on every box); agent_kind_box_pauses maps a kind to {box: null} (lift one box's); runner_cpu_pct is 1..100 (% of cores), fleet-wide or per box in boxes; ci_overflow is true or false; runner_cpus is 0..256 (cores, 0 = the cnf share), fleet-wide or per box in boxes"
+const badFleetLoad = "low is 1..99 and high 2..100 (% of cores) with low < high; box_order is distinct box ids ([a-z0-9-], up to 32 each), at most 32; boxes maps up to 32 box ids to {low, high, aim?} with the same ranges and low <= aim <= high; agent_kinds_off is distinct kinds of claude, grok, agy, qwen, mistral, codex, never all six; agent_kinds_paused maps a kind to null (lift its pause on every box); agent_kind_box_pauses maps a kind to {box: null} (lift one box's); runner_cpu_pct is 1..100 (% of cores), fleet-wide or per box in boxes; ci_overflow is true or false; runner_cpus is 0..256 (cores, 0 = the cnf share), fleet-wide or per box in boxes; slots is 2..6 distinct {name, from, to} (\"HH:MM\" UTC) that tile the day without overlap, each with optional low, high, runner_cpu_pct, runner_cpus and boxes in the same ranges, low < high in each slot"
 
 // patch turns the request into a store patch; ok=false: a field is not
 // its JSON type.
@@ -248,6 +264,12 @@ func (q fleetLoadPatchReq) patch() (store.FleetLoadPatch, bool) {
 	if q.CPUs != nil {
 		p.RunnerCPUsSet = true
 		if !isNull(q.CPUs) && json.Unmarshal(q.CPUs, &p.RunnerCPUs) != nil {
+			return p, false
+		}
+	}
+	if q.Slots != nil {
+		p.SlotsSet = true
+		if !isNull(q.Slots) && !decodeSlots(q.Slots, &p.Slots) {
 			return p, false
 		}
 	}
@@ -408,7 +430,7 @@ func (s *Server) handlePatchFleetLoad(w http.ResponseWriter, r *http.Request) {
 	detail := map[string]any{"setting": "fleet_load",
 		"low": e.Low, "high": e.High, "box_order": strings.Join(e.BoxOrder, ","), "boxes": boxBandsAudit(e.Boxes),
 		"agent_kinds_off": strings.Join(e.AgentKindsOff, ","), "agent_kinds_paused": pausesAudit(e.Paused), "runner_cpu_pct": e.RunnerCPUPct,
-		"ci_overflow": e.CIOverflow, "runner_cpus": e.RunnerCPUs, "ordered_by": q.OrderedBy, "ordered_via": q.OrderedVia}
+		"ci_overflow": e.CIOverflow, "runner_cpus": e.RunnerCPUs, "slots": slotsAudit(e.Slots), "ordered_by": q.OrderedBy, "ordered_via": q.OrderedVia}
 	if a != nil {
 		s.opAudit(r, *a, tenant, store.AuditUpdate, detail)
 	} else {
@@ -484,7 +506,7 @@ func (s *Server) fleetLoadInForce(ctx context.Context, x *session) (fleetLoadBod
 			s.o.Log.Error().Err(err).Str("tenant", op).Msg("fleet load target (box)")
 			return fleetLoadBody{}, &issueErr{http.StatusInternalServerError, "internal", "fleet load target unavailable"}
 		}
-		out = fleetLoadBody{FleetLoad: f.Effective(), Source: "hub"}
+		out = fleetLoadBody{FleetLoad: f.Effective().InSlot(s.o.Now()), Source: "hub"}
 	}
 	if x.tenant != op {
 		own, err := fl.FleetLoadOf(ctx, x.tenant)

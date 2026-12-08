@@ -113,6 +113,12 @@ type FleetLoad struct {
 	// RunnerCPUs (rdb 0185): the cores the CI box runners may take; 0 = the
 	// box's cnf share.
 	RunnerCPUs int `json:"runner_cpus"`
+	// Slots (rdb 0362): the bands per time slot of the day; never null.
+	Slots []FleetLoadSlot `json:"slots"`
+	// Slot is the name of the slot that holds the time of the answer; ""
+	// when none does. On the box door (fleet_load_get) the fields above are
+	// that slot's band (InSlot); on the admin door they are the single band.
+	Slot string `json:"slot"`
 }
 
 // FleetLoadStored is what the row holds; nil = unset (the default).
@@ -128,6 +134,7 @@ type FleetLoadStored struct {
 	RunnerCPUPct  *int                 `json:"runner_cpu_pct"`        // nil = unset (rdb 0152)
 	CIOverflow    *bool                `json:"ci_overflow"`           // nil = unset (rdb 0185)
 	RunnerCPUs    *int                 `json:"runner_cpus"`           // nil = unset (rdb 0185)
+	Slots         []FleetLoadSlot      `json:"slots"`                 // nil = no slots (rdb 0362)
 }
 
 // FleetLoadPatch changes the fields whose Set flag is true; a nil value
@@ -143,6 +150,8 @@ type FleetLoadStored struct {
 type FleetLoadPatch struct {
 	LowSet, HighSet, OrderSet, BoxesSet, KindsOffSet, RunnerCPUSet bool
 	CIOverflowSet, RunnerCPUsSet                                   bool // rdb 0185
+	SlotsSet                                                       bool // rdb 0362: Slots replaces them all
+	Slots                                                          []FleetLoadSlot
 	Low, High, RunnerCPUPct, RunnerCPUs                            *int
 	CIOverflow                                                     *bool
 	BoxOrder                                                       []string
@@ -168,7 +177,8 @@ const MaxRunnerCPUs = 256
 // overflow on and no runner core count (the cnf share).
 func DefaultFleetLoad() FleetLoad {
 	return FleetLoad{Low: 50, High: 75, BoxOrder: []string{}, Boxes: map[string]BoxBand{},
-		AgentKindsOff: []string{}, Paused: map[string]KindPause{}, BoxPauses: KindBoxPauses{}, RunnerCPUPct: DefaultRunnerCPUPct, CIOverflow: true}
+		AgentKindsOff: []string{}, Paused: map[string]KindPause{}, BoxPauses: KindBoxPauses{}, RunnerCPUPct: DefaultRunnerCPUPct, CIOverflow: true,
+		Slots: []FleetLoadSlot{}}
 }
 
 // ErrBadFleetLoad: a mark outside the rdb checks, low >= high, a box order
@@ -211,6 +221,9 @@ func (f FleetLoadStored) Effective() FleetLoad {
 	}
 	if f.RunnerCPUs != nil {
 		out.RunnerCPUs = *f.RunnerCPUs
+	}
+	if f.Slots != nil {
+		out.Slots = cloneSlots(f.Slots)
 	}
 	return out
 }
@@ -286,6 +299,12 @@ func (f FleetLoadStored) apply(p FleetLoadPatch) FleetLoadStored {
 	}
 	if p.RunnerCPUsSet {
 		f.RunnerCPUs = p.RunnerCPUs
+	}
+	if p.SlotsSet {
+		f.Slots = cloneSlots(p.Slots)
+		if len(f.Slots) == 0 {
+			f.Slots = nil
+		}
 	}
 	if len(p.Pauses) > 0 {
 		f.Paused = mergePauses(f.Paused, p.Pauses, p.Now)
@@ -423,16 +442,29 @@ func CheckFleetLoad(f FleetLoadStored) error {
 		}
 		seen[b] = true
 	}
-	if len(f.Boxes) > MaxFleetBoxes {
+	if err := checkBoxBands(f.Boxes); err != nil {
+		return err
+	}
+	if err := checkSlots(f); err != nil {
+		return err
+	}
+	return checkAgentKinds(f)
+}
+
+// checkBoxBands: at most MaxFleetBoxes per-box bands, each a box id with
+// both marks in range and low < high, an aim 0 (none) or low..high, a runner
+// CPU cap 0 (the fleet's) or 1..100 and a runner core count 0..MaxRunnerCPUs.
+func checkBoxBands(m map[string]BoxBand) error {
+	if len(m) > MaxFleetBoxes {
 		return ErrBadFleetLoad
 	}
-	for b, band := range f.Boxes {
+	for b, band := range m {
 		if !FleetNameRe.MatchString(b) || band.Low < 1 || band.Low > 99 || band.High < 2 || band.High > 100 || band.Low >= band.High ||
 			(band.Aim != 0 && (band.Aim < band.Low || band.Aim > band.High)) || band.RunnerCPUPct < 0 || band.RunnerCPUPct > 100 || band.RunnerCPUs < 0 || band.RunnerCPUs > MaxRunnerCPUs {
 			return ErrBadFleetLoad
 		}
 	}
-	return checkAgentKinds(f)
+	return nil
 }
 
 // checkAgentKinds: the kinds off are distinct known kinds and not every one
@@ -526,13 +558,13 @@ func (s *Memory) SetFleetLoad(_ context.Context, tenant string, p FleetLoadPatch
 // ---- Postgres ---------------------------------------------------------------
 
 const fleetLoadCols = `fleet_load_low, fleet_load_high, fleet_box_order, fleet_box_bands,
-	fleet_agent_kinds_off, fleet_agent_kinds_paused, fleet_runner_cpu_pct, fleet_ci_overflow, fleet_runner_cpus`
+	fleet_agent_kinds_off, fleet_agent_kinds_paused, fleet_runner_cpu_pct, fleet_ci_overflow, fleet_runner_cpus, fleet_load_slots`
 
 func scanFleetLoad(row pgx.Row) (FleetLoadStored, error) {
 	var f FleetLoadStored
 	var low, high, cpu, cpus *int16
-	var bands, paused []byte
-	if err := row.Scan(&low, &high, &f.BoxOrder, &bands, &f.AgentKindsOff, &paused, &cpu, &f.CIOverflow, &cpus); err != nil {
+	var bands, paused, slots []byte
+	if err := row.Scan(&low, &high, &f.BoxOrder, &bands, &f.AgentKindsOff, &paused, &cpu, &f.CIOverflow, &cpus, &slots); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return FleetLoadStored{}, ErrNotFound
 		}
@@ -561,6 +593,11 @@ func scanFleetLoad(row pgx.Row) (FleetLoadStored, error) {
 	}
 	if paused != nil {
 		if err := json.Unmarshal(paused, &f.Paused); err != nil {
+			return FleetLoadStored{}, err
+		}
+	}
+	if slots != nil {
+		if err := json.Unmarshal(slots, &f.Slots); err != nil {
 			return FleetLoadStored{}, err
 		}
 	}
@@ -648,7 +685,12 @@ func (s *Postgres) SetFleetLoad(ctx context.Context, tenant string, p FleetLoadP
 		if err := CheckFleetLoad(next); err != nil {
 			return err
 		}
-		var bands, paused []byte
+		var bands, paused, slots []byte
+		if next.Slots != nil {
+			if slots, err = json.Marshal(next.Slots); err != nil {
+				return err
+			}
+		}
 		if next.Boxes != nil {
 			if bands, err = json.Marshal(next.Boxes); err != nil {
 				return err
@@ -666,9 +708,9 @@ func (s *Postgres) SetFleetLoad(ctx context.Context, tenant string, p FleetLoadP
 		}
 		_, err = tx.Exec(ctx, `UPDATE tenants SET fleet_load_low = $2, fleet_load_high = $3, fleet_box_order = $4,
 			fleet_box_bands = $5::jsonb, fleet_agent_kinds_off = $6, fleet_agent_kinds_paused = $7::jsonb,
-			fleet_runner_cpu_pct = $8, fleet_ci_overflow = $9, fleet_runner_cpus = $10
+			fleet_runner_cpu_pct = $8, fleet_ci_overflow = $9, fleet_runner_cpus = $10, fleet_load_slots = $11::jsonb
 			WHERE tenant_id = $1`, tenant, next.Low, next.High, next.BoxOrder, bands, next.AgentKindsOff, paused,
-			next.RunnerCPUPct, next.CIOverflow, next.RunnerCPUs)
+			next.RunnerCPUPct, next.CIOverflow, next.RunnerCPUs, slots)
 		return err
 	})
 	if err != nil {

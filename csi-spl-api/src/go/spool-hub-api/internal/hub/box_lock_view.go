@@ -416,13 +416,13 @@ func (s *Server) lockKeepFleetLoad(ctx context.Context, tenant, hum string, f st
 		return f, err
 	}
 	if f.Boxes != nil {
-		kept := make(map[string]store.BoxBand, len(f.Boxes))
-		for b, band := range f.Boxes {
-			if !v.hides(b) {
-				kept[b] = band
-			}
+		f.Boxes = v.keepBands(f.Boxes)
+	}
+	f.Slots = slices.Clone(f.Slots) // never write the store's own slice
+	for i := range f.Slots {        // rdb 0362: a slot's per-box bands, as the single band's
+		if f.Slots[i].Boxes != nil {
+			f.Slots[i].Boxes = v.keepBands(f.Slots[i].Boxes)
 		}
-		f.Boxes = kept
 	}
 	if f.BoxOrder != nil {
 		kept := make([]string, 0, len(f.BoxOrder))
@@ -436,11 +436,22 @@ func (s *Server) lockKeepFleetLoad(ctx context.Context, tenant, hum string, f st
 	return f, nil
 }
 
+// keepBands is m without the bands of the boxes v hides.
+func (v lockView) keepBands(m map[string]store.BoxBand) map[string]store.BoxBand {
+	kept := make(map[string]store.BoxBand, len(m))
+	for b, band := range m {
+		if !v.hides(b) {
+			kept[b] = band
+		}
+	}
+	return kept
+}
+
 // fleetLoadLockRefusal is path 10b's write: a patch of the per-box bands or
 // the box order is refused when the stored or the new value names a box
 // locked to someone else (either would change that box's place or band).
 func (s *Server) fleetLoadLockRefusal(ctx context.Context, fl store.FleetLoadTarget, tenant, hum string, p store.FleetLoadPatch) *frameRefusal {
-	if !p.BoxesSet && !p.OrderSet {
+	if !p.BoxesSet && !p.OrderSet && !p.SlotsSet {
 		return nil
 	}
 	v, err := s.lockViewFor(ctx, tenant, hum)
@@ -465,6 +476,13 @@ func (s *Server) fleetLoadLockRefusal(ctx context.Context, fl store.FleetLoadTar
 	}
 	if p.OrderSet {
 		named = append(append(named, p.BoxOrder...), stored.BoxOrder...)
+	}
+	if p.SlotsSet { // rdb 0362: a slot's per-box bands, new and stored
+		for _, sl := range append(slices.Clone(p.Slots), stored.Slots...) {
+			for b := range sl.Boxes {
+				named = append(named, b)
+			}
+		}
 	}
 	for _, b := range named {
 		if v.hides(b) {

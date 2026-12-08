@@ -365,6 +365,7 @@ The owner resolved each of the five architectural questions in prd workspace `t1
 | v0.5 | Folded owner decisions (HUM-10 msg 5d2e5ab5): (D1) operator workspace stored in DB (`tenants.is_operator`), reversing v8.5.6 cnf lookup; (D2) confirmed path per workspace (`/w/<workspace>/...`); (D3) 30-day grace period for legacy DNS; (D4) confirmed zero-trust privacy (metadata/members only, no channels/topics); (D5) queued agent messages preserved during suspension until retention expiry. Marked FR-001 Changed (Phase 1b). | a-209 |
 | v0.6 | §12 (SPL-2192, c-287): the operator routes move to the operator-only roles `devops` and `operator` (025 §10), one `operator.*` permission per operation, the DevOps vs Operator table and its poll, D4 narrowed to metadata only for these roles. FR-004, FR-012, FR-016 amended by §12 (Planned). | c-287 |
 | v0.7 | §13 (SPL-3876, c-436): a per-box band carries an aim, low <= aim <= high, the level the box pick aims to keep that box at; the fleet load card labels every per-box box and shows the aim. | c-436 |
+| v0.8 | §14 (SPL-7496, c-579): the fleet band and the per-box bands per time slot of the day, a day slot 08:00-20:00 and a night slot 20:00-08:00 on the UTC clock; a slot's empty value is the single band's; the hub answers each box the band of the slot in force. | c-579 |
 
 ---
 
@@ -515,4 +516,53 @@ low and high.
    `cd csi-spl-orc && ENV=<env> BOX=<box> BAND=<low>..<high> AIM=<n>
    ORDERED_BY=HUM-<n> DRY_RUN=0 ./run -a do_spl_hub_box_band`.
 
-<!-- version: 0.7.0 · updated: 2026-10-27 · last-edit: 2026-10-27T19:30:00Z -->
+## 14. Fleet load bands per time slot (SPL-7496)
+
+Owner HUM-10, t1 a71d8e63 msg ec440d26 (on Workspace settings -> Fleet load,
+"Per-box bands"): "add time slots for the fleed load bands here"; t1 39155c5f
+msg 400721ab: "it should be possible to have at least 2 time slopts from
+08:00 till 20:00 and from 20:00 till 08:00 as daily and nightly time stlots
+with the same ui as the cureent single one".
+
+1. **What a slot holds.** A slot is `{name, from, to}` plus any of the band
+   values of the single band: `low`, `high`, `runner_cpu_pct`,
+   `runner_cpus` and `boxes` (the per-box bands, each with its aim, cap and
+   cores as §13). A value the slot leaves out is the single band's, so a
+   workspace with no slots, or a slot with no values, behaves exactly as
+   before. Box order, CI overflow and the agent types are not per slot.
+2. **The clock is UTC.** `from` and `to` are `"HH:MM"` UTC, `from`
+   inclusive, `to` exclusive; a slot whose `to` is before its `from` runs
+   over midnight. Why UTC: the boxes, the hub, cron and every log of the
+   fleet run on UTC, and UTC has no daylight-saving jump, so a 12-hour slot
+   stays 12 hours all year and a box and the hub can never disagree on the
+   hour. The owner's screenshot clock (Europe/Helsinki) is UTC+2 in winter
+   and UTC+3 in summer: day 08:00-20:00 UTC is 10:00-22:00 there in winter.
+   The card prints "UTC" on each slot.
+3. **The rules** (`store.CheckFleetLoad`; anything else is `400 bad_setting`
+   and leaves the row): none, or 2..6 slots; distinct names
+   (`[a-z][a-z0-9-]{0,15}`); the slots tile the day, every minute in exactly
+   one slot (sorted by `from`, each `to` is the next `from`, the last `to`
+   the first `from`); each own value in the single band's range; low < high
+   on the values in force in each slot; low <= aim <= high on each per-box
+   band.
+4. **Stored and served.** rdb 0362 `tenants.fleet_load_slots` (jsonb, NULL =
+   no slots), the operator workspace's row like every fleet load setting.
+   `GET` / `PATCH /v1/operator/fleet-load` carry `slots` additively (a PATCH
+   replaces the list; `null` or `[]` resets it; an old client that sends no
+   `slots` changes nothing) and `slot`, the name of the slot in force now. The
+   admin door's top fields stay the single band, the values the card edits.
+   The box door (`lane_op fleet_load_get`, `spool fleet-load get`) answers the
+   band IN FORCE: the slot's own values laid over the single band, on the
+   hub's clock. Every box reader (`do_spl_box_pick` and the placer
+   `do_spl_spawn_place` through it, `do_apply_gh_runner_cpu_budget`,
+   `spl_ci_overflow_settings` / `do_route_ci_overflow`) takes the current
+   slot's band with no clock of its own; the box pick prints the slot.
+5. **The card.** Workspace settings -> Fleet load shows "Day, 08:00-20:00
+   UTC" over the band fields it always had (the single band) and "Night,
+   20:00-08:00 UTC" with the same fields (low, high, runner CPU cap, CI
+   runner CPUs, per-box bands), each empty = the day's value; the slot in
+   force is marked "In force now"; one Save. A night with no value of its own
+   saves no slots. The Boxes view's band (`BoxLoadBand.vue`) and
+   `do_spl_hub_box_band` keep setting the single (day) band.
+
+<!-- version: 0.8.0 · updated: 2026-12-08 · last-edit: 2026-12-08T10:30:00Z -->

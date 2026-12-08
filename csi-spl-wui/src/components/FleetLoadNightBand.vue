@@ -2,7 +2,7 @@
      band fields as the day band of FleetLoadCard.vue (low, high, runner CPU
      cap, CI runner CPUs, per-box bands), each empty = the day's value. The
      card owns the draft and the one Save; this component edits its
-     v-model:night. The box suggestions are the card's datalist tenant-fleet-suggest. -->
+     v-model:night (a prop and an update:night emit, no defineModel). The box suggestions are the card's datalist tenant-fleet-suggest. -->
 <template>
   <fieldset class="fl-field fl-slot" data-test="tenant-fleet-night">
     <legend>
@@ -91,15 +91,22 @@ import type { FleetBoxBand, FleetNight } from '~/utils/fleet-load.mjs'
 type Mark = 'low' | 'high' | 'runnerCpuPct' | 'runnerCpus'
 type BandKey = 'low' | 'aim' | 'high' | 'runnerCpuPct' | 'runnerCpus'
 
-const night = defineModel<FleetNight>('night', { required: true })
 const props = defineProps<{
+  night: FleetNight
   /** what an empty field falls back to: the day band as edited */
   fallback: Record<Mark, number | string>
   saving: boolean
   /** the night slot is the one in force now */
   now: boolean
 }>()
-const emit = defineEmits<{ error: [string] }>()
+const emit = defineEmits<{ error: [string], 'update:night': [FleetNight] }>()
+/* v-model:night by hand: defineModel pulls Vue's useModel into the vendor
+   chunk every page loads (+0.4 KB gzip on `/`, ci_home_gzip_kb); this is the
+   only component that used it. */
+const night = computed<FleetNight>({
+  get: () => props.night,
+  set: (v) => emit('update:night', v),
+})
 
 const { t } = useI18n({ useScope: 'global' })
 const bandBox = ref('')

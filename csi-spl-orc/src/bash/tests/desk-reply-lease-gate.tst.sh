@@ -31,6 +31,12 @@
 #      standby seat answered first); the seat the post addressed (@id, DM)
 #      replies; its own earlier answer, an RSP-* post or a newer human post
 #      do not refuse; the orch lease holder is refused; no lease file: none
+#  11. SPL-7544 (c-001 finding 5cb9010c): a seat placed on the topic
+#      (brief Topic: <uuid> / Discussion: <8 hex>) answers the owner's newest
+#      post after an orchestrator take line and relay, and so does a second
+#      seat placed on it; a role seat's post is no lane seat's answer; an
+#      unrelated seat after the topic's seat and a role seat after a role
+#      seat are still refused
 #   9. SPL-4444 (topic 63674838): this box's tail holds no agent post
 #      but the hub counts one from another box (hub-tail --agent-count) ->
 #      sent, in a sole-seat channel too; a count of 0 -> refused; a count
@@ -288,6 +294,35 @@ lease ""
 reply c-003 TAIL="$RACE"
 ok_sent && pass "no lease file: no second-seat gate" || fail "no-lease box gated: $(show)"
 lease c-002@box-a c-001@box-b
+
+# --- 11. the topic's own seats; a role seat's take line or relay (SPL-7544) -----------
+# c-001 finding 5cb9010c: in a customer channel topic with two seats placed on it the
+# orchestrator's take line (and every relay after it) counted as THE answer,
+# so both seats were refused, even for owner posts newer than the take line.
+for a in c-640 c-641 c-642; do mkdir -p "$R/$a/lifetime" "$T/state/dev/desk/t1/box-desk/spool/$a"; done
+printf '# Lane brief\nTopic: %s\n' "$TK" >"$R/c-640/lifetime/brief.md"
+printf '# Lane brief\nDiscussion: %s (t1; context only)\n' "${TK:0:8}" >"$R/c-641/lifetime/brief.md"
+printf '# Lane brief\nTopic: 55555555-5555-4555-8555-555555555555\n' >"$R/c-642/lifetime/brief.md"
+SEATS="$(hp h-20 2026-12-08T08:12:00Z 'two of you, go')"$'\n'"$(ap t-20 2026-12-08T08:13:06Z c-001)"
+SEATS="$SEATS"$'\n'"$(hp h-21 2026-12-08T08:15:00Z 'and the export?')"$'\n'"$(ap t-21 2026-12-08T08:15:10Z c-001@box-a)"
+reply c-640 TAIL="$SEATS"
+ok_sent && pass "a take line, a newer owner post and a relay by the orchestrator: the topic's own seat (Topic:) replies" ||
+  fail "own seat refused after a role seat's take/relay: $(show)"
+reply c-641 TAIL="$SEATS"$'\n'"$(ap a-21 2026-12-08T08:15:30Z c-640)"
+ok_sent && pass "two seats placed on one topic: the second (Discussion: <8 hex>) answers the owner's newest post too" ||
+  fail "second own seat refused: $(show)"
+reply c-640 TAIL="$SEATS"$'\n'"$(ap a-22 2026-12-08T08:15:30Z c-641)"
+ok_sent && pass "two seats placed on one topic: the first answers after the second" || fail "first own seat refused: $(show)"
+reply c-642 TAIL="$SEATS"
+ok_sent && pass "a role seat's take line or relay is no seat's answer for a lane seat of another topic" ||
+  fail "role-seat relay refused a lane seat: $(show)"
+reply c-642 TAIL="$SEATS"$'\n'"$(ap a-21 2026-12-08T08:15:30Z c-640)"
+[[ "$(cat "$T/rc")" == 10 && "$(sent)" == 0 ]] && grep -q 'c-640 already answered human post h-21' "$T/o" &&
+  pass "CONTROL (SPL-5932 kept): an unrelated seat answering a post the topic's seat answered is refused" ||
+  fail "unrelated second seat not refused: $(show)"
+reply c-003 TAIL="$SEATS"
+[[ "$(cat "$T/rc")" == 10 ]] && grep -q 'c-001@box-a already answered human post h-21' "$T/o" &&
+  pass "CONTROL: between role seats a take/relay still counts (c-003 after c-001)" || fail "role seat passed after a role seat: $(show)"
 
 echo
 if (( fails > 0 )); then echo "FAILED: $fails"; exit 1; fi

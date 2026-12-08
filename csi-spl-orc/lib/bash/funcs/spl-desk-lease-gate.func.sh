@@ -101,7 +101,13 @@ spl_desk_lease_gate() {
 # right now (<lease dir>/lease, read as rule 1 above) or that human post is
 # a DM to <agent> or names @<agent>. Its own earlier post, a responder's
 # (RSP-*) and a guest's (GST-*) are no other seat's. No lease file, or a
-# lease naming no holder: no gate, as above. A topic this box cannot read:
+# lease naming no holder: no gate, as above. SPL-7544 (c-001 finding
+# 5cb9010c, a customer channel topic with two seats placed on it, 4 refusals): a seat
+# placed on the topic (its brief's `Topic:` / `Discussion:` line names it,
+# spl_desk_seat_on_topic) is never a second seat there, and for a seat that
+# is not a role seat a post by a role seat (SPL_ROLE_SEAT_RX, the
+# orchestrator's take line or relay) is no seat's answer; between the role
+# seats themselves the SPL-5932 rule stands. A topic this box cannot read:
 # a WARN and the reply goes (the hub is then unlikely to take the send).
 # The tail holds only what this desk box sent or was sent: a seat's answer
 # made from another machine's box is not seen. Under SPOOL_TEST=1 there is no
@@ -114,6 +120,7 @@ spl_desk_second_seat_gate() {
   read -r holder _ < "$dir/lease"
   [[ -z "$holder" || "$holder" == none* ]] && return 0
   spl_desk_lease_is "$agent" "$holder" "$dir" && return 0
+  spl_desk_seat_on_topic "${SPOOL_ROOT:-/var/spool-hub}/$agent/lifetime/brief.md" "$task" && return 0
   if ! out="$(spl_desk_spool "$d" "$box" "$tenant" "$hub" -- hub-tail --task "$task" --json 2>&1)"; then
     do_log "WARN the second-seat gate cannot read topic $task, not checked (SPL-5932): $(head -c 200 <<<"$out")"
     return 0
@@ -124,14 +131,28 @@ spl_desk_second_seat_gate() {
   return 10
 }
 
+# spl_desk_seat_on_topic <brief> <task>: 0 when a `Topic:` or `Discussion:`
+# line of the seat's brief names topic <task> (its full id, or its first 8
+# hex right after the colon), as the spawn places a seat on a topic.
+spl_desk_seat_on_topic() {
+  local brief="$1" task="$2"
+  [[ -r "$brief" && "$task" =~ ^[0-9a-f]{8}(-|$) ]] || return 1
+  sed -nE 's/^[-*_ >]*([Tt]opic|[Dd]iscussion)[*_ ]*:[*_` ]*//p' "$brief" |
+    awk -v t="$task" -v h="${task:0:8}" 'index($0, t) || $0 ~ "^" h "([^0-9A-Za-z-]|$)" { f = 1 } END { exit !f }'
+}
+
 # spl_desk_second_seat_verdict <agent>, the topic's hub-tail NDJSON on stdin:
 # "<human msg_id>\t<seat>\t<seat msg_id>" when another seat posted after the
 # newest HUM-* post and that post neither is a DM to <agent> nor names
 # @<agent>; exit 1 (nothing printed) otherwise. Order: ts, then tail order.
+# When <agent> is no role seat, a role seat's post (a take line, a relay) is
+# not counted (SPL-7544).
 spl_desk_second_seat_verdict() {
   python3 -c '
 import json, re, sys
 agent = sys.argv[1]
+role = re.compile(r"^(" + sys.argv[2] + r"|(CLE|GRK|AGY|QWN)-00[1-3])(@.*)?$")
+skip_roles = not role.match(agent)
 named = re.compile(r"(^|[^A-Za-z0-9_-])@" + re.escape(agent) + r"([^A-Za-z0-9_-]|$)")
 rows = []
 for i, line in enumerate(sys.stdin):
@@ -152,9 +173,11 @@ for _, _, m in rows[last + 1:]:
     frm = str(m["from"])
     if frm.startswith(("HUM-", "RSP-", "GST-")) or frm.split("@")[0] == agent:
         continue
+    if skip_roles and role.match(frm):
+        continue
     print("\t".join([str(hum.get("msg_id", "")), frm, str(m.get("msg_id", ""))]))
     sys.exit(0)
-sys.exit(1)' "$1"
+sys.exit(1)' "$1" "${SPL_ROLE_SEAT_RX:-[acgmoqu]-00[1-3]}"
 }
 
 # _spl_desk_lease_tail: the topic into the caller's tail, ch_known and

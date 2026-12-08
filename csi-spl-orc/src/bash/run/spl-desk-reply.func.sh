@@ -102,7 +102,9 @@
 # @description seat neither holds the dispatch lease right now nor was addressed
 # @description by that post (a DM, @<id>): one human post, one seat's answer
 # @description (SPL-5932, spl_desk_second_seat_gate in
-# @description lib/bash/funcs/spl-desk-lease-gate.func.sh).
+# @description lib/bash/funcs/spl-desk-lease-gate.func.sh). A seat whose brief's
+# @description Topic:/Discussion: line names the topic is never refused there,
+# @description and a role seat's take line or relay refuses no lane seat (SPL-7544).
 # @description A reply is refused (exit 9, nothing sent) when the topic's newest
 # @description human post since the last agent post is addressed to people
 # @description only: its to_id is a HUM-*, or it is a channel post that

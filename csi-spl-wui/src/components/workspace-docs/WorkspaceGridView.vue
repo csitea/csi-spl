@@ -5,7 +5,8 @@
      same structural ops as the doc view. A 412 sets the session stale.
      Level is the item's depth ("1.1" = 2, the hub's depth sort) and meta its
      own attrs as key: value lines, both read-only (t1 504fe47d); on a phone
-     the meta column is hidden, level stays narrow. -->
+     the meta column is hidden, level stays narrow. Rows alternate by their
+     visible position in `rows` (SPL-7507), so a sort or a filter re-stripes. -->
 <template>
   <div class="wsgrid" data-test="ws-grid-view">
     <div class="wsgrid__tools">
@@ -40,8 +41,10 @@
         </thead>
         <tbody>
           <tr
-            v-for="it in rows"
+            v-for="(it, i) in rows"
             :key="it.id"
+            class="wsgrid__row"
+            :class="{ 'wsgrid__row--alt': i % 2 === 1 }"
             data-test="ws-grid-row"
             :data-id="it.id"
             :data-outline="it.outline"
@@ -369,4 +372,9 @@ onBeforeUnmount(() => clearTimeout(filterTimer))
   resize: vertical;
 }
 .wsgrid__act { text-align: end; }
+/* SPL-7507: zebra rows by visible position (the v-for index), never by item:
+   the hub's sorted or filtered `rows` re-stripe from the first row shown.
+   --color-row-alt is a translucent veil per theme family, so hover
+   (--color-selected) and the edit box (--color-bg) still read over it. */
+.wsgrid__row--alt { background: var(--color-row-alt); }
 </style>

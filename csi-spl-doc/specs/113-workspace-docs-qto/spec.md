@@ -364,6 +364,8 @@ The nine defects, each with what avoids it here:
   delete branch, print branch.
 - **Grid view**: spreadsheet-like rows (outline number, title, body,
   attrs columns), inline edit, filter, sort; structure ops from the row menu.
+  Rows alternate in shade by their visible position, so every sort and filter
+  re-stripes from the first row shown (SPL-7507).
 - **Print (D-Q2)**: print branch is one subtree read rendered with standard
   print CSS by the browser; no server-side renderer and nothing new on the
   integrity path.

@@ -6,7 +6,14 @@
      Level is the item's depth ("1.1" = 2, the hub's depth sort) and meta its
      own attrs as key: value lines, both read-only (t1 504fe47d); on a phone
      the meta column is hidden, level stays narrow. Rows alternate by their
-     visible position in `rows` (SPL-7507), so a sort or a filter re-shades. -->
+     visible position in `rows` (SPL-7507), so a sort or a filter re-shades.
+     SPL-7509 (owner HUM-10, csitea #laskut bad383ac, poll answer C): a filter
+     row under the column names (SheetFilterField, as Monitoring's sheets): a
+     contains text box for Number, Title, Text and Meta, a Level select; and a
+     value select per Meta key status, category and tag, offered only while
+     the document holds values for it (the hub's facets). The hub narrows
+     (f.<col>, level, a.<key>); on a phone SheetPhoneBar's Filters sheet holds
+     the same fields. -->
 <template>
   <div class="wsgrid" data-test="ws-grid-view">
     <div class="wsgrid__tools">
@@ -21,8 +28,26 @@
           :aria-label="t('ws_doctree.filter')"
         >
       </label>
+      <label v-for="c in pickCols" v-show="!phone" :key="c.col" class="wsgrid__pick">
+        <span>{{ c.label }}</span>
+        <SheetFilterField :column="c" :value="picks[c.col] || ''" prefix="ws-grid-pick" @filter="setFilter" />
+      </label>
+      <button v-if="filtersOn && !phone" type="button" class="btn ghost" data-test="ws-grid-filter-clear" @click="clearFilters">{{ t('issues.filter_clear') }}</button>
       <span class="muted" data-test="ws-grid-total">{{ t('ws_doctree.grid_total', { n: rows.length }) }}</span>
     </div>
+    <SheetPhoneBar
+      v-if="phone"
+      :columns="phoneCols"
+      :sort-cols="[...COLS]"
+      :sort="{ col: sort, dir: desc ? 'desc' : 'asc' }"
+      :filters="{ ...cols, ...picks }"
+      prefix="ws-grid"
+      :sort-words="sortWords"
+      :filters-on="filtersOn"
+      @sort="(c: string) => sortBy(c as Col)"
+      @filter="setFilter"
+      @clear="clearFilters"
+    />
     <p v-if="state === 'loading'" class="wsgrid__note muted">{{ t('ws_doctree.loading') }}</p>
     <p v-else-if="state === 'failed'" class="wsgrid__note" role="alert">{{ t('ws_doctree.load_failed') }}</p>
     <div v-else class="wsgrid__scroll">
@@ -37,6 +62,12 @@
             </th>
             <th scope="col" class="wsgrid__metacol" data-test="ws-grid-col-meta"><span class="wsgrid__head">{{ t('ws_doctree.col_meta') }}</span></th>
             <th scope="col"><span class="sr-only">{{ t('ws_doctree.actions') }}</span></th>
+          </tr>
+          <tr v-if="!phone" class="wsgrid__frow" data-test="ws-grid-filters">
+            <th v-for="c in colFilters" :key="'f-' + c.col" :class="c.cls">
+              <SheetFilterField :column="c" :value="cols[c.col] ?? picks[c.col] ?? ''" prefix="ws-grid" @filter="setFilter" />
+            </th>
+            <th />
           </tr>
         </thead>
         <tbody>
@@ -92,7 +123,7 @@
           </tr>
         </tbody>
       </table>
-      <p v-if="!rows.length && filter.trim()" class="wsgrid__note muted" data-test="ws-grid-none">{{ t('ws_doctree.grid_none') }}</p>
+      <p v-if="!rows.length && filtersOn" class="wsgrid__note muted" data-test="ws-grid-none">{{ t('ws_doctree.grid_none') }}</p>
       <div v-else-if="!rows.length" class="wsgrid__note">
         <button type="button" class="btn" data-test="ws-grid-add-first" :disabled="busy" @click="addFirst">
           <UiIcon name="plus" :size="16" /><span>{{ t('ws_doctree.add_first') }}</span>
@@ -132,6 +163,9 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import UiPointMenu from '~/components/UiPointMenu.vue'
 import UiConfirm from '~/components/UiConfirm.vue'
+import SheetFilterField, { type SheetHeadColumn } from '~/components/SheetFilterField.vue'
+import SheetPhoneBar from '~/components/SheetPhoneBar.vue'
+import { usePhone } from '~/composables/useTouchUi'
 import {
   docMenuItems, editDocItem, removeDocItem, runDocOp, moveTarget,
   type DocItem, type DocMenuId, type DocSession, type DocShape,
@@ -141,6 +175,10 @@ const COLS = ['outline', 'level', 'title', 'body'] as const
 const FIELDS = ['title', 'body'] as const
 type Col = typeof COLS[number]
 type Field = typeof FIELDS[number]
+/* the contains filters (f.<col>) and the value pickers (level, a.<key>); facets asks the hub which values each picker may offer */
+const TEXT_COLS = ['outline', 'title', 'body', 'meta'] as const
+const PICK_KEYS = ['status', 'category', 'tag'] as const
+const FACETS = ['level', ...PICK_KEYS]
 
 const props = defineProps<{ session: DocSession, filter?: string }>()
 const emit = defineEmits<{ print: [item: DocItem] }>()
@@ -161,18 +199,58 @@ const draft = ref('')
 const cellInput = ref<HTMLTextAreaElement[] | HTMLTextAreaElement | null>(null)
 const menu = ref<{ x: number, y: number, item: DocItem, shape: DocShape } | null>(null)
 const doomed = ref<DocItem | null>(null)
+const phone = usePhone()
+const cols = ref<Record<string, string>>(Object.fromEntries(TEXT_COLS.map((c) => [c, ''])))
+const picks = ref<Record<string, string>>(Object.fromEntries(FACETS.map((k) => [k, ''])))
+const facets = ref<Record<string, string[]>>({})
 let seq = 0
 let filterTimer: ReturnType<typeof setTimeout> | undefined
 
-const plain = () => !filter.value.trim() && sort.value === 'outline' && !desc.value
+const filtersOn = computed(() => [filter.value, ...Object.values(cols.value), ...Object.values(picks.value)].some((v) => v.trim()))
+const plain = () => !filtersOn.value && sort.value === 'outline' && !desc.value
+
+const choices = (k: string) => (facets.value[k] ?? []).map((v) => ({ value: v, label: v }))
+/* the filter row, one cell per column in the table's order */
+const colFilters = computed<SheetHeadColumn[]>(() => [
+  { col: 'outline', label: t('ws_doctree.col_outline'), kind: 'text' },
+  { col: 'level', label: t('ws_doctree.col_level'), kind: 'choice', choices: choices('level') },
+  { col: 'title', label: t('ws_doctree.col_title'), kind: 'text' },
+  { col: 'body', label: t('ws_doctree.col_body'), kind: 'text' },
+  { col: 'meta', label: t('ws_doctree.col_meta'), kind: 'text', cls: 'wsgrid__metacol' },
+])
+/* a Meta key's picker shows while the document holds a value for it, or while it is set */
+const pickCols = computed<SheetHeadColumn[]>(() => PICK_KEYS
+  .filter((k) => choices(k).length || picks.value[k])
+  .map((k) => ({ col: k, label: k, kind: 'choice', choices: choices(k) })))
+const phoneCols = computed(() => [...colFilters.value.map(({ cls: _, ...c }) => c), ...pickCols.value])
+const sortWords = computed(() => t('issues_mobile.sort_now', {
+  col: t('ws_doctree.col_' + sort.value),
+  dir: t(`issues_mobile.dir_${sort.value === 'outline' || sort.value === 'level' ? 'num' : 'text'}_${desc.value ? 'desc' : 'asc'}`),
+}))
+
+function setFilter(col: string, v: string) {
+  if (col in cols.value) cols.value[col] = v
+  else {
+    picks.value[col] = v
+    void load()
+  }
+}
+function clearFilters() {
+  filter.value = ''
+  for (const k of Object.keys(cols.value)) cols.value[k] = ''
+  for (const k of Object.keys(picks.value)) picks.value[k] = ''
+  void load()
+}
 
 async function load(): Promise<boolean> {
   const s = props.session
   const mine = ++seq
-  const r = await s.run(() => s.client.grid(s.doc, filter.value, sort.value === 'level' ? 'depth' : sort.value, desc.value))
+  const f = { cols: cols.value, picks: picks.value, facets: FACETS }
+  const r = await s.run(() => s.client.grid(s.doc, filter.value, sort.value === 'level' ? 'depth' : sort.value, desc.value, f))
   if (mine !== seq) return true
   if (!r) return false
   rows.value = r.items
+  if (r.facets) facets.value = r.facets
   if (plain()) whole.value = r.items
   s.rev.value = r.rev
   return true
@@ -208,10 +286,10 @@ function sortBy(c: Col) {
   void load()
 }
 
-watch(filter, () => {
+watch([filter, cols], () => {
   clearTimeout(filterTimer)
   filterTimer = setTimeout(() => void load(), 250)
-})
+}, { deep: true })
 
 const menuItems = computed(() => {
   const m = menu.value
@@ -315,6 +393,9 @@ onBeforeUnmount(() => clearTimeout(filterTimer))
   max-width: 24rem;
 }
 .wsgrid__filter input { flex: 1; min-width: 0; border: 0; background: none; color: var(--color-fg); font: inherit; outline: none; }
+.wsgrid__pick { display: inline-flex; align-items: center; gap: 6px; font-size: 0.8125rem; color: var(--color-muted); }
+.wsgrid__pick :deep(.sheet-filter) { width: auto; min-width: 7rem; }
+.wsgrid__frow th { padding: 2px 4px 6px; font-weight: 400; }
 .wsgrid__note { padding: 12px 16px; }
 .wsgrid__scroll { overflow-x: auto; }
 .wsgrid__table { width: 100%; border-collapse: collapse; table-layout: fixed; }

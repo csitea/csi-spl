@@ -27,7 +27,7 @@
       </header>
       <p class="sheet-sort-now" :data-test="prefix + '-sort-now'">{{ sortWords }}</p>
       <button
-        v-for="c in columns"
+        v-for="c in sortable"
         :key="c.col"
         type="button"
         class="sheet-sort-opt"
@@ -61,7 +61,7 @@ import { sheetSortMark } from '~/utils/column-sheet.mjs'
 import { useMobileStack } from '~/composables/useMobileStack'
 import type { SheetHeadColumn } from '~/components/SheetFilterField.vue'
 
-defineProps<{
+const props = defineProps<{
   columns: SheetHeadColumn[]
   sort: { col: string, dir: string }
   filters: Record<string, string>
@@ -70,11 +70,14 @@ defineProps<{
   /* "<column>, <direction>" in words (utils/column-sheet.mjs sheetSortLabel) */
   sortWords: string
   filtersOn: boolean
+  /* the columns the Sort sheet lists; unset = every column (the Qto grid filters more than it sorts) */
+  sortCols?: string[]
 }>()
 const emit = defineEmits<{ sort: [col: string], filter: [col: string, value: string], clear: [] }>()
 const { t } = useI18n({ useScope: 'global' })
 const stack = useMobileStack()
 
+const sortable = computed(() => (props.sortCols ? props.columns.filter((c) => props.sortCols!.includes(c.col)) : props.columns))
 const sortOpen = ref(false)
 const filtersOpen = ref(false)
 /* SPL-994: each sheet is the top level while open. Back closes it first. */

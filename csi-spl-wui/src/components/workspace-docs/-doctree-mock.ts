@@ -436,11 +436,15 @@ const SORTS: Record<string, (a: Wire, b: Wire) => number> = {
 const fold = (s: string) => s.toLowerCase().replace(/ *: */g, ':')
 const META_SPACES = /\s+/g
 const attrText = (v: unknown) => (v === null || v === undefined ? '' : typeof v === 'string' ? v : JSON.stringify(v))
+/** the item's own attrs value under key ('' = none): never one Object.prototype lends (toString) */
+const attrOf = (r: Wire, k: string) => (Object.hasOwn(r.attrs, k) ? attrText(r.attrs[k]) : '')
+/** the hub's rune count, not UTF-16 units */
+const runes = (s: string) => [...s].length
 function metaText(r: Wire): string {
   return Object.keys(r.attrs).sort()
-    .map((k) => [k, r.attrs[k]] as const)
-    .filter(([, v]) => v !== null && v !== undefined && v !== '')
-    .map(([k, v]) => `${k}: ${attrText(v).replace(META_SPACES, ' ').trim()}`)
+    .map((k) => [k, attrText(r.attrs[k]).replace(META_SPACES, ' ').trim()] as const)
+    .filter(([, v]) => v !== '')
+    .map(([k, v]) => `${k}: ${v}`)
     .join('\n')
 }
 const COL_TEXT: Record<string, (r: Wire) => string> = {
@@ -451,9 +455,9 @@ const COL_TEXT: Record<string, (r: Wire) => string> = {
 function colFilter(rows: Wire[], q: URLSearchParams): Wire[] | null {
   for (const k of new Set(q.keys())) {
     if (!k.startsWith('f.')) continue
-    const text = COL_TEXT[k.slice(2)]
+    const text = Object.hasOwn(COL_TEXT, k.slice(2)) ? COL_TEXT[k.slice(2)] : undefined
     const vals = q.getAll(k)
-    if (!text || vals.length !== 1 || vals[0].length > 200) return null
+    if (!text || vals.length !== 1 || runes(vals[0]) > 200) return null
     const needle = fold(vals[0].trim())
     if (needle) rows = rows.filter((r) => fold(text(r)).includes(needle))
   }
@@ -461,31 +465,53 @@ function colFilter(rows: Wire[], q: URLSearchParams): Wire[] | null {
 }
 
 const KEY_RX = /^[A-Za-z0-9_.-]{1,64}$/
-const pickOf = (r: Wire, k: string) => (k === 'level' ? String(r.depth) : attrText(r.attrs[k.slice(2)]).trim().toLowerCase())
+/* the hub's docTreeLevelRx (a depth: no sign, point or leading zero) and docTreeDigitsRx */
+const LEVEL_RX = /^[1-9][0-9]*$/
+const DIGITS_RX = /^[0-9]+$/
+const FACET_VALUES_MAX = 200
+const pickOf = (r: Wire, k: string) => (k === 'level' ? String(r.depth) : attrOf(r, k.slice(2)).trim().toLowerCase())
 
 /** the hub's level= and a.<key>= pickers: an equal value, any case; null = a 400 */
 function pick(rows: Wire[], q: URLSearchParams): Wire[] | null {
   for (const k of new Set(q.keys())) {
     if (k !== 'level' && !k.startsWith('a.')) continue
     const vals = q.getAll(k)
-    const want = (vals[0] ?? '').trim().toLowerCase()
-    if (vals.length !== 1 || want.length > 200 || (k !== 'level' && !KEY_RX.test(k.slice(2)))) return null
-    if (k === 'level' && want && !(Number.isInteger(Number(want)) && Number(want) >= 1)) return null
+    if (vals.length !== 1 || runes(vals[0]) > 200 || (k !== 'level' && !KEY_RX.test(k.slice(2)))) return null
+    const want = vals[0].trim().toLowerCase()
+    if (k === 'level' && want && !LEVEL_RX.test(want)) return null
     if (want) rows = rows.filter((r) => pickOf(r, k) === want)
   }
   return rows
 }
 
-/** the hub's facets=: per key, the whole document's distinct values, numbers by value, text without case */
+const byText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
+/** the hub's docTreeFacetOrder, a total order: numbers first, by value then text ("01" before "1"); then text without case, then as is */
+export function facetOrder(a: string, b: string): number {
+  const da = DIGITS_RX.test(a)
+  const db = DIGITS_RX.test(b)
+  if (da !== db) return da ? -1 : 1
+  if (da) {
+    const ta = a.replace(/^0+/, '')
+    const tb = b.replace(/^0+/, '')
+    const c = ta.length - tb.length || byText(ta, tb)
+    if (c) return Math.sign(c)
+  } else {
+    const c = byText(a.toLowerCase(), b.toLowerCase())
+    if (c) return c
+  }
+  return byText(a, b)
+}
+
+/** the hub's facets=: per key, the first 200 distinct values in document order (one per case-folded value), sorted by facetOrder */
 function facets(rows: Wire[], keys: string[]): Record<string, string[]> {
   const out: Record<string, string[]> = {}
   for (const k of keys) {
     const seen = new Map<string, string>()
     for (const r of rows) {
-      const v = k === 'level' ? String(r.depth) : attrText(r.attrs[k]).trim()
-      if (v && !seen.has(v.toLowerCase())) seen.set(v.toLowerCase(), v)
+      const v = k === 'level' ? String(r.depth) : attrOf(r, k).trim()
+      if (v && !seen.has(v.toLowerCase()) && seen.size < FACET_VALUES_MAX) seen.set(v.toLowerCase(), v)
     }
-    out[k] = [...seen.values()].sort((a, b) => (/^\d+$/.test(a) && /^\d+$/.test(b) ? Number(a) - Number(b) : a.toLowerCase() < b.toLowerCase() ? -1 : a.toLowerCase() > b.toLowerCase() ? 1 : 0))
+    out[k] = [...seen.values()].sort(facetOrder)
   }
   return out
 }

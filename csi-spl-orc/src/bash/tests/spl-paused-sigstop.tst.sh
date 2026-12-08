@@ -23,6 +23,10 @@
 # c-907 whose PAUSED note is out and c-906 that the minute run released
 # first are never stopped (W2); a failed SIGCONT of c-904's own group keeps
 # it `stopped` and the next pass continues it (W3).
+# SPL-7529: c-908 bound to P, its CLI 5801 a child of `su --pty` 5800 ->
+# never stopped (su undoes the stop and leaves its terminal cooked), record
+# `skipped`; a second pass logs nothing new; the drain continues nothing;
+# a `su` without --pty above c-909's CLI does not count (it is stopped).
 # RED CONTROL: the same file run on origin/master (no do_spl_paused_sigstop,
 # no drain hook) fails; on a810a72af6 it fails 1b (W1), 7, 7b (W2) and 4b (W3);
 # output in the commit bodies.
@@ -46,7 +50,7 @@ proc() {  # PID PPID PGID START: one fake /proc/<pid>/stat (a comm with a space 
   mkdir -p "$T/proc/$1"
   printf '%s (cl aude) S %s %s %s 0 -1 0 0 0 0 0 0 0 0 20 0 1 0 %s 0 0\n' "$1" "$2" "$3" "$3" "$4" >"$T/proc/$1/stat"
 }
-for id in c-901 c-902 c-904 c-905 c-906 c-907; do brief "$id" $'# Lane\n\nAsk-Topic: '"$P"; done
+for id in c-901 c-902 c-904 c-905 c-906 c-907 c-908 c-909; do brief "$id" $'# Lane\n\nAsk-Topic: '"$P"; done
 brief c-903 $'# Lane\n\nAsk-Topic: '"$Q"
 brief c-001 $'# Orchestrator\n\nAsk-Topic: '"$P"
 # c-902: a linked worktree named for it, one commit not on any remote (R7 W1)
@@ -56,12 +60,17 @@ gr() { git -C "$1" -c user.name=t -c user.email=t@example.com "${@:2}"; }
 gr "$T/repo" commit -q --allow-empty -m base && gr "$T/repo" push -q origin HEAD:master
 gr "$T/repo" worktree add -q -b c-902-br "$T/wt/c-902" master && gr "$T/wt/c-902" commit -q --allow-empty -m pushing
 {
-  for id in c-901 c-903 c-001 c-904 c-905 c-906 c-907; do printf '%s\tclaude\t%%1\t/opt\t20261130T000000Z\n' "$id"; done
+  for id in c-901 c-903 c-001 c-904 c-905 c-906 c-907 c-908 c-909; do printf '%s\tclaude\t%%1\t/opt\t20261130T000000Z\n' "$id"; done
   printf 'c-902\tclaude\t%%1\t%s\t20261130T000000Z\n' "$T/wt/c-902"
 } >"$SP/registry.tsv"
 proc 5001 1 5001 111; proc 5002 5001 5001 112; proc 5003 5001 5003 113; proc 5004 5003 5003 114
 proc 6001 1 6001 115
 proc 5101 1 5101 121; proc 5102 5101 5102 122
+cmdline() { mkdir -p "$T/proc/$1"; printf '%s\0' "${@:2}" >"$T/proc/$1/cmdline"; }
+proc 5799 1 5799 170; cmdline 5799 sudo su --pty - agent -c cli
+proc 5800 5799 5800 171; cmdline 5800 /usr/bin/su --pty - agent -c cli
+proc 5801 5800 5801 172; proc 5802 5801 5801 173
+proc 5900 1 5900 180; cmdline 5900 su - agent -c cli; proc 5901 5900 5901 181
 proc 5201 1 5201 131; proc 5301 1 5301 141; proc 5601 1 5601 151; proc 5701 1 5701 161
 printf '%s\n' c-901 c-902 c-903 c-001 >"$T/lanes"
 awk '{ print $1 }' "$T/lanes" >"$T/windows"
@@ -96,7 +105,7 @@ case "$1" in c-902) echo "its push is RUNNING (x/status)" ;; esac
 EOF_BUSY
 cat >"$T/bin/pids" <<'EOF_PIDS'
 #!/usr/bin/env bash
-case "$1" in c-901) echo 5001 ;; c-902) echo 5101 ;; c-904) echo 5201 ;; c-905) echo 5301 ;; c-906) echo 5601 ;; c-907) echo 5701 ;; c-903) echo 5401 ;; c-001) echo 5501 ;; esac
+case "$1" in c-901) echo 5001 ;; c-902) echo 5101 ;; c-904) echo 5201 ;; c-905) echo 5301 ;; c-906) echo 5601 ;; c-907) echo 5701 ;; c-908) echo 5801 ;; c-909) echo 5901 ;; c-903) echo 5401 ;; c-001) echo 5501 ;; esac
 EOF_PIDS
 cat >"$T/bin/kill" <<EOF_KILL
 #!/usr/bin/env bash
@@ -201,6 +210,22 @@ printf 'c-906\n' >"$T/lanes"
 printf 'c-906\n' >"$T/lanes"; printf 'c-906\n' >"$T/windows"
 : >"$LOG"; out="$(run DRY_RUN=0)"
 [[ -z "$(kills)" ]] && pass "7b the minute run released c-906 first: the watcher's later pass never stops it" || fail "7b: $(kills) // $out"
+
+# 8. SPL-7529: a CLI under su --pty is never stopped; plain su is
+printf 'c-908\nc-909\n' >"$T/lanes"; printf 'c-908\nc-909\n' >"$T/windows"
+: >"$LOG"; out="$(run DRY_RUN=1)"
+[[ -z "$(kills)" && ! -e "$SP/c-908/lifetime/paused-sigstop" ]] && grep -q 'WOULD SKIP c-908: pid 5801 runs under su --pty (pid 5800)' <<<"$out" &&
+  pass "8 dry run: a CLI under su --pty is planned as skipped, nothing written" || fail "8: $(kills) // $out"
+: >"$LOG"; out="$(run DRY_RUN=0)"
+[[ "$(kills)" == "kill STOP 5901 5901" && "$(rec c-908)" == "skipped"$'\t'"5801"$'\t'"-"$'\t'"$P"$'\t'"$AT" ]] &&
+  grep -q 'SKIPPED c-908 (topic bbbbbbbb, paused '"$AT"'): pid 5801 runs under su --pty (pid 5800)' <<<"$out" &&
+  pass "8a c-908 (su --pty parent) never SIGSTOPped, record skipped; c-909 (su without --pty) stopped" || fail "8a: $(kills) // $(rec c-908) // $out"
+: >"$LOG"; out="$(run DRY_RUN=0)"
+[[ -z "$(kills)" ]] && ! grep -q 'SKIPPED c-908' <<<"$out" && pass "8b one pause skips a lane once" || fail "8b: $(kills) // $out"
+printf 'c-908\n' >"$T/lanes"; printf 'c-908\n' >"$T/windows"
+: >"$LOG"; out="$(SNIPPET=do_spl_paused_seats_free run DRY_RUN=0 PAUSED_DRAIN_MAX_MIN=120)"
+! grep -q '^kill ' "$LOG" && [[ "$(cut -f1 "$SP/c-908/lifetime/paused-sigstop")" == skipped ]] &&
+  pass "8c the drain continues nothing for a skipped lane, its record stays skipped" || fail "8c: $(cat "$LOG") // $out"
 
 # 6. bad knobs are refused
 out="$(run DRY_RUN=0 PAUSED_SIGSTOP_EVERY=0)"; rc=$?

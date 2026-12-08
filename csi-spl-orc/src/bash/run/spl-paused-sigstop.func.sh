@@ -23,6 +23,10 @@
 # @description B5 drain of do_spl_paused_seats_free (the lane saves and exits on
 # @description its PAUSED note) and the Resume of the topic (the lane carries
 # @description on). A pid that died is left to the existing restart path.
+# @description A CLI under `su --pty` (the su-dash seat) is never stopped
+# @description (SPL-7529): the stop does not hold or freezes su and sudo, and
+# @description leaves a terminal cooked, so a later Ctrl-C kills the seat; its
+# @description record says `skipped` and the lane drains on its PAUSED note.
 # @description The standing run is paused-seats-free-cron.sh, which starts it
 # @description each minute with PAUSED_SIGSTOP_FOR=55. Dry run unless DRY_RUN=0.
 # @param DRY_RUN (optional) - 1 (default) or 0
@@ -116,6 +120,7 @@ spl_paused_sigstop_lane() {
   pid="$(spl_paused_sigstop_pid "$id")"
   [[ -n "$pid" ]] || { do_log "WARN $id: no agent process carries SPOOL_AGENT_ID=$id here: nothing to stop"; return 0; }
   st="$(spl_paused_proc_field "$pid" 20)"
+  spl_paused_sigstop_skip_su_pty "$root" "$id" "$pid" "$st" "$topic" "$at" "$dry" && return 0
   # the busy read itself (R7 W1): a lane with a worktree that is dirty or
   # unpushed gets a git-count verdict, never the push or pre-push it runs
   spl_paused_seat_gate "$(spl_paused_seat_busy "$root" "$id" "$(spl_archived_seat_worktree "$root" "$id")")" && only=1
@@ -129,6 +134,41 @@ spl_paused_sigstop_lane() {
   fi
   for g in ${groups//,/ }; do spl_paused_signal STOP "$g" "$pid" || do_log "WARN $id: SIGSTOP of group $g failed"; done
   do_log "STOPPED $id (topic ${topic:0:8}, paused $at): pid $pid, group(s) $groups${only:+ (a push or pre-push runs: its group not frozen)}"
+}
+
+# spl_paused_sigstop_skip_su_pty ROOT ID PID ST TOPIC AT DRY: 0 when PID runs
+# under `su --pty` and so is never stopped (SPL-7529), its record `skipped`;
+# the lane drains on its PAUSED note instead. Measured on throwaway
+# sudo -> su --pty chains: a SIGSTOP of the CLI's group makes su stop itself;
+# then either sudo's monitor continues su within ~1 ms and su continues the
+# CLI (not paused at all, its group siblings such as its MCP servers stay
+# frozen, su's own terminal left cooked: isig icanon echo), or, sudo run by a
+# non-interactive bash as on a seat, sudo stops its parent's group too, the
+# pane's terminal is left cooked and su, sudo and that bash stay stopped
+# after the SIGCONT. Either way a poke's Enter never reaches the CLI and a
+# Ctrl-C becomes a SIGINT that kills the seat.
+spl_paused_sigstop_skip_su_pty() {
+  local root="$1" id="$2" pid="$3" st="$4" topic="$5" at="$6" dry="$7" su
+  su="$(spl_paused_su_pty_ancestor "$pid")"
+  [[ -n "$su" ]] || return 1
+  if ((dry)); then do_log "WOULD SKIP $id: pid $pid runs under su --pty (pid $su): never SIGSTOPped, it drains on its PAUSED note"; return 0; fi
+  spl_paused_sigstop_write "$root/$id/lifetime/paused-sigstop" skipped "$pid" "$st" - "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    "$topic" "$at" "su --pty pid $su: a SIGSTOP would not hold and would leave its tty cooked" ||
+    do_log "WARN $id: its skipped record was not written"
+  do_log "SKIPPED $id (topic ${topic:0:8}, paused $at): pid $pid runs under su --pty (pid $su): not stopped, it drains on its PAUSED note"
+}
+
+# spl_paused_su_pty_ancestor PID -> the pid of the nearest ancestor of PID
+# that is `su` with --pty (or -P), nothing when none (16 levels at most).
+spl_paused_su_pty_ancestor() {
+  local p="$1" root="${LEASE_PROC_ROOT:-/proc}" i a x
+  for ((i = 0; i < 16; i++)); do
+    p="$(spl_paused_proc_field "$p" 2)"
+    [[ "$p" =~ ^[0-9]+$ ]] && (( p > 1 )) || return 0
+    mapfile -d '' -t a 2>/dev/null <"$root/$p/cmdline" || continue
+    [[ "${a[0]:-}" == su || "${a[0]:-}" == */su ]] || continue
+    for x in "${a[@]:1}"; do [[ "$x" == --pty || "$x" == -P ]] && { echo "$p"; return 0; }; done
+  done
 }
 
 # spl_paused_sigcont ROOT ID WHY DRY [TOPIC AT]: a lane this pause stopped

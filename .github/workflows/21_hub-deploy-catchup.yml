@@ -101,6 +101,14 @@ jobs:
           hub=false; wui=false
           grep -qE '^(dev|prd) hub lagging ' <<<"$all" && hub=true
           grep -qE '^(dev|prd) wui lagging ' <<<"$all" && wui=true
+          # SPL-7520: hub before WUI. While a hub is lagging or pending (in 20's
+          # 2-hour hold, or rolling), 30 cannot deploy (its hub wait skips or
+          # times out), so the WUI is dispatched only on the tick its hubs are
+          # current: no wasted 30 every 15 min of a hold, and no 30 racing 20.
+          if [[ "$wui" == true ]] && grep -qE '^(dev|prd) hub (lagging|pending) ' <<<"$all"; then
+            wui=false
+            echo "::notice::wui lags, but a hub is lagging or pending -- 20 first; 30 is dispatched once the hubs are current"
+          fi
           { echo "hub=$hub"; echo "wui=$wui"; echo "sha=$sha"; } >> "$GITHUB_OUTPUT"
           { echo "## Deploy catch-up at ${sha:0:8} (grace ${GRACE_MINUTES}m)"; echo
             echo '```'; echo "$all"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

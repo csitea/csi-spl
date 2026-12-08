@@ -154,6 +154,22 @@ nw="$(python3 -c 'import sys,yaml; print(yaml.safe_load(open(sys.argv[1]))["jobs
 [[ "$nw" == *"needs.plan.result == 'success'"*"'cancelled'"* ]] && pass "30 newest: a plan the hosted pool never ran counts as cancelled (dispatches), not skipped" \
   || fail "30 newest: DEPLOY_RESULT '$nw' reads a starved plan as skipped"
 
+# SPL-7520: 21 dispatches 30 only once the hubs are current (hub before WUI)
+lagstep="$(step_run "$W/21_hub-deploy-catchup.yml" catchup "do_check_deploy_lag (dev + prd")"
+# lag_case <dev hub state> <prd hub state> -> "hub=<b> wui=<b>" (both WUIs lagging)
+lag_case() {
+  rm -rf "$T/lw"; mkdir -p "$T/lw/csi-spl-orc"
+  git -C "$T/lw" init -q && git -C "$T/lw" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m x
+  printf '#!/usr/bin/env bash\ncase "$ENV" in dev) h=%s ;; prd) h=%s ;; esac\necho "$ENV hub $h n=1"\necho "$ENV wui lagging n=1 age=52m"\n' "$1" "$2" >"$T/lw/csi-spl-orc/run"
+  chmod +x "$T/lw/csi-spl-orc/run"; : >"$T/lw/out"
+  (cd "$T/lw" && GITHUB_OUTPUT="$T/lw/out" GITHUB_STEP_SUMMARY=/dev/null bash -c "$lagstep" >/dev/null 2>&1)
+  echo "$(grep '^hub=' "$T/lw/out") $(grep '^wui=' "$T/lw/out")"
+}
+[[ "$(lag_case current current)" == "hub=false wui=true" ]] && pass "21: hubs current, WUI lagging -> dispatches 30" || fail "21: hubs current -> $(lag_case current current)"
+[[ "$(lag_case pending current)" == "hub=false wui=false" ]] && pass "CONTROL SPL-7520: 21: dev hub pending (held) -> holds 30 back" || fail "CONTROL SPL-7520: 21 dispatched 30 during a hub hold: $(lag_case pending current)"
+[[ "$(lag_case current lagging)" == "hub=true wui=false" ]] && pass "CONTROL SPL-7520: 21: prd hub lagging -> dispatches 20 only, 30 waits for it" || fail "CONTROL SPL-7520: 21 raced 30 against 20: $(lag_case current lagging)"
+[[ "$(lag_case unknown current)" == "hub=false wui=true" ]] && pass "21: an unreadable hub is no hub lag -> 30 still dispatched" || fail "21: unknown hub -> $(lag_case unknown current)"
+
 catch="$(step_run "$W/21_hub-deploy-catchup.yml" catchup "Dispatch the lagging deploys")"
 # catch_case <list json> [<run id> <jobs json>]... -> what 21 dispatched for the hub
 catch_case() {

@@ -334,8 +334,12 @@ tested *estate* recovery; A has neither.
    workflow 20 holds the hub roll (the 2-hour hold, SPL-5641; on prd also
    dev's), a push or "all" run whose hub is behind skips the WUI deploy green
    with one notice instead of failing after 30 min, and workflow 21's
-   catch-up rolls the hub, then the WUI (SPL-7520, run 48069535682). Test:
-   `csi-spl-orc/src/bash/tests/wait-for-hub-version.tst.sh`.
+   catch-up rolls the hub, then the WUI (SPL-7520, run 48069535682): 21
+   holds the WUI dispatch while a hub is lagging or pending. Only a hub
+   provably behind (it serves an ancestor without the commit's hub inputs)
+   counts as held. Tests:
+   `csi-spl-orc/src/bash/tests/wait-for-hub-version.tst.sh`,
+   `csi-spl-iac/src/bash/tests/deploy-overlap-gate.tst.sh`.
 
 For a self-hoster that is unsupportable: they can only track a trunk that
 moves ~5 tags an hour and applies migrations they cannot roll back. Proposal:

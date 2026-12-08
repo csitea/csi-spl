@@ -122,8 +122,9 @@ human-to-human gate (exit 9), and it is independent of the first-reply rules:
   channel match, 1 of them fails. With the old gate (no hub count), 5 of the
   7 SPL-4444 cases fail. With the second-seat call removed, 4 of the 11
   SPL-5932 cases fail: the non-holder's answer is sent. On the SPL-5932
-  gate alone, 5 of the 6 SPL-7544 cases fail; without the `Topic:` /
-  `Discussion:` rule, 2 of them (the two seats placed on one topic). On
+  gate alone, 6 of the 14 SPL-7544 cases fail; without the `Topic:` /
+  `Discussion:` rule, 3 of them (the seats placed on the topic, after a
+  relay). On
   the first SPL-7544 gate (1c63261ea1, R7 a-722 FAIL), 6 of the 7 R7
   controls fail: the role seat's real answer and 5 brief lines that do not
   place a seat.

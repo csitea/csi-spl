@@ -131,6 +131,10 @@
     {
       "slug": "windows-wsl-agent",
       "title": "Windows guide: WSL with Debian and a spool-hub agent"
+    },
+    {
+      "slug": "windows-wsl-dev",
+      "title": "Windows guide: WSL with Debian for a local spool-hub dev setup"
     }
   ]
 }

@@ -373,7 +373,7 @@ onBeforeUnmount(() => clearTimeout(filterTimer))
 }
 .wsgrid__act { text-align: end; }
 /* SPL-7507: zebra rows by visible position (the v-for index), never by item:
-   the hub's sorted or filtered `rows` re-stripe from the first row shown.
+   the hub's sorted or filtered `rows` re-shade from the first row shown.
    --color-row-alt is a translucent veil per theme family, so hover
    (--color-selected) and the edit box (--color-bg) still read over it. */
 .wsgrid__row--alt { background: var(--color-row-alt); }

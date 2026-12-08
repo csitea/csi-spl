@@ -1,6 +1,6 @@
 // SPL-7507 (owner HUM-10, t1 05778bc9, msg db394e71): the Qto grid view's body
 // rows alternate (zebra stripes) by their VISIBLE position, so a column sort
-// (ascending and descending) and a filter re-stripe from the first row shown.
+// (ascending and descending) and a filter re-shade from the first row shown.
 // Seeds a six-item document through the mock hub, opens it as ?view=grid and
 // reads each visible row's computed background after every step: row 1, 3, 5
 // share one shade, row 2, 4, 6 the other, and the two shades differ. Desktop

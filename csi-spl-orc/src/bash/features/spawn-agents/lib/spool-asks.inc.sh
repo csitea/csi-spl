@@ -29,9 +29,12 @@
 #                                     ask (blocker/task to the orchestrator, or
 #                                     --ask <kind>); prints nothing otherwise
 #   spool_ask_summary <body>          the body's first line, cleaned, <= 200 bytes
+#   spool_ask_topic_ok <topic>        exit 0 when the hub takes it as an ask
+#                                     topic; else says why on stderr, exit 1
 #   spool_ask_journal_open <id> <kind> <from> <to> <topic> <summary> [<deadline>] [<discussion>]
 #                                     record a NEW open ask (an existing id is
-#                                     left alone: a replay changes nothing)
+#                                     left alone: a replay changes nothing); a
+#                                     topic the hub would refuse is exit 2
 #   spool_ask_journal_set <id> <jq object> <op> <by>
 #                                     merge fields into an ask, log the event
 #   spool_ask_journal_get <id>        print the record (exit 1 when absent)
@@ -92,9 +95,21 @@ _spool_ask_write() {  # ID
   ( umask 002; cat >"$tmp" ) && mv -f "$tmp" "$f"
 }
 
+# The hub's rule for an ask topic (LaneTopicRe, csi-spl-api store/fleet_lane.go):
+# a task id of [A-Za-z0-9_-], 1..64 chars, or none. SPL-7536: a 65-char topic
+# was journaled, then refused by every hub put, and the sync said only "1 not
+# on the hub yet"; refusing it here makes the sender shorten it at once.
+SPOOL_ASK_TOPIC_RULE='a task id of [A-Za-z0-9_-], up to 64 chars'
+spool_ask_topic_ok() {  # TOPIC
+  [[ "$1" =~ ^([A-Za-z0-9_-]{1,64})?$ ]] && return 0
+  echo "spool-asks: FATAL the ask topic '$1' is ${#1} chars and the hub refuses it: an ask topic must be ${SPOOL_ASK_TOPIC_RULE}; shorten --task" >&2
+  return 1
+}
+
 spool_ask_journal_open() {  # ID KIND FROM TO TOPIC SUMMARY [DEADLINE] [DISCUSSION]
   local id="$1" f now
   [[ "$id" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] || { echo "spool-asks: bad ask id '$id'" >&2; return 2; }
+  spool_ask_topic_ok "$5" || return 2
   command -v jq >/dev/null || { echo "spool-asks: jq is missing; ask $id not journaled" >&2; return 3; }
   spool_asks_dir >/dev/null || { echo "spool-asks: cannot make the journal dir" >&2; return 3; }
   f="$(_spool_ask_file "$id")"

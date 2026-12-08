@@ -511,6 +511,18 @@ if [ "$POKE_ONLY" -eq 0 ]; then
       fi
     fi
   fi
+  # ---- an ask's topic is one the hub takes (SPL-7536) -------------------------
+  # Only a send that becomes an ask is checked, and only when its topic breaks
+  # the hub's rule: the normal path costs no orchestrator lookup.
+  if [ -n "$TASK" ] && [ "$FROM" != "$TO" ] && ! spool_ask_topic_ok "$TASK" 2>/dev/null; then
+    _af="$ASK_KIND"
+    [ "$PEERS" -eq 1 ] && [ -z "$_af" ] && case "$KIND" in blocker|task) _af="$KIND" ;; esac
+    if [ -n "$(spool_ask_wanted "$TO" "$KIND" "$_af" "$NO_ASK")" ]; then
+      spool_ask_topic_ok "$TASK"
+      echo "ERROR: this ${KIND} is an ask; its --task is ${#TASK} chars, the hub takes ${SPOOL_ASK_TOPIC_RULE}. Nothing was sent." >&2
+      exit 2
+    fi
+  fi
   # ---- owner orders ride a task hand-off (spec 168 section 4, B2) -----------
   # A task handed over by message only, with no spawn, gets the same copy-in
   # as a brief: a body with a `Repo:` line has the owner's orders on its paths

@@ -61,6 +61,12 @@
 #      and `spool ask put --discussion`, also when the hub was down at the put;
 #      a bad id is refused; no discussion = no flag (CONTROL), so a box with an
 #      older spool binary keeps syncing; another machine's mirror keeps it
+#  18. SPL-7536: the hub stub refuses a put whose topic breaks the hub's rule
+#      (LaneTopicRe: [A-Za-z0-9_-], up to 64). A journal ask it refuses is
+#      named by id with the hub's reason (CONTROL on master: the count only)
+#      and kept for the retry; spool-send.sh refuses a 65-char ask topic
+#      before anything is sent, a 64-char one goes; do_spl_ask_put refuses
+#      it too; a note on that topic is no ask and still goes
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -80,7 +86,7 @@ export SPOOL_TEST=1
 # times; the writing box is the caller's SPOOL_DESK_BOX.
 cat >"$T/bin/hub" <<'STUB'
 #!/usr/bin/env python3
-import json, os, sys, time
+import json, os, re, sys, time
 if os.environ.get("HUB_DOWN") == "1":
     print("dial: connection refused", file=sys.stderr); sys.exit(1)
 a = sys.argv[1:]
@@ -107,6 +113,8 @@ if op == "list":
     print(json.dumps({"fleet": kv["fleet"], "created": False, "asks": [out(r) for r in sel]})); sys.exit(0)
 if op == "put":
     open(os.path.join(os.environ["HUB_DIR"], "put-args.log"), "a").write(" ".join(a[2:]) + "\n")
+    if not re.fullmatch(r"[A-Za-z0-9_-]{0,64}", kv.get("topic", "")):  # the hub's LaneTopicRe (SPL-7536)
+        print("hub refused: bad_frame (400): topic must be a task id ([A-Za-z0-9_-], up to 64)", file=sys.stderr); sys.exit(1)
     for r in rows:
         if r["ask_id"] == kv["id"]:
             if kv.get("discussion") and not r.get("discussion"): r["discussion"] = kv["discussion"]; save()  # fills NULL, never overwrites (spec 150 B10b)
@@ -834,6 +842,45 @@ on dn do_spl_asks_open >/dev/null 2>&1
 [[ "$(jrn dn "$Q2" | jq -r .discussion)" == "$DISC" ]] &&
   pass "17. a discussion filled on the hub after dn mirrored the ask reaches dn's journal" ||
   fail "17. mirror fill: dn $(jrn dn "$Q2") hub $(disc_row "$Q2")"
+
+# 18. SPL-7536: a hub refusal is named; an ask topic over 64 is refused at the send
+mkdir -p "$T/tr/spool/dispatch" "$T/tr/spool/c-001/inbox" "$T/tr/spool/c-929/inbox"
+printf 'LEASE_ORCH=c-001\nLEASE_FLEET=topic\n' >"$T/tr/spool/dispatch/lease.conf"
+T64="dispatch-r7-hand-sat-c003-spl7454-first-screen-floor-agy-reviewe"   # 64 chars
+T65="${T64}r"                                                            # 65 chars, the 2026-12-08 case
+TR1=7536aaaa-0000-4000-8000-000000000001
+# a journal entry an older box wrote with the long topic (the case of c-001 msg eb408000)
+mkdir -p "$T/tr/spool/asks"
+jq -n -c --arg id "$TR1" --arg t "$T65" '{ask_id:$id, role:"orch", kind:"task", from:"c-003@sat", to:"c-001", topic:$t, summary:"QUEUE r7",
+  deadline_at:"", discussion:"", state:"open", acked_by:"", closed_by:"", reason:"", raised_n:0,
+  created_at:"2026-12-08T02:20:00Z", updated_at:"2026-12-08T02:20:00Z", synced:false}' >"$T/tr/spool/asks/$TR1.json"
+out="$(on tr do_spl_asks_open 2>&1)"
+[[ "$out" == *"WARN ask ${TR1:0:8} not on the hub: hub refused: bad_frame (400): topic must be a task id ([A-Za-z0-9_-], up to 64)"* ]] &&
+  pass "18. a journal ask the hub refuses is named by id with the hub's reason" ||
+  fail "18. no per-ask refusal line: $(grep -i 'not on the hub' <<<"$out")"
+[[ "$(jrn tr "$TR1" | jq -r .synced)" == false && "$out" == *"1 journal ask(s) not on the hub yet"* ]] &&
+  pass "18. the refused ask stays in the journal for the retry, and the count is still said" ||
+  fail "18. retry lost: $(jrn tr "$TR1")"
+
+rc=0; out="$(send tr --from c-929 --to orchestrator --kind task --task "$T65" --body 'QUEUE long topic' 2>&1)" || rc=$?
+n_in="$(find "$T/tr/spool/c-001/inbox" -name '*.json' | wc -l)"
+n_j="$(grep -l -- "\"$T65\"" "$T/tr/spool/asks/"*.json 2>/dev/null | grep -vc "$TR1")"
+[[ $rc == 2 && "$out" == *"is 65 chars"* && "$out" == *"up to 64"* && "$out" == *"Nothing was sent"* && $n_in == 0 && $n_j == 0 ]] &&
+  pass "18. spool-send.sh refuses a 65-char ask topic with its length and the rule; nothing sent, nothing journaled" ||
+  fail "18. 65-char ask: rc $rc inbox $n_in journal $n_j: $out"
+
+rc=0; out="$(send tr --from c-929 --to orchestrator --kind task --task "$T64" --body 'QUEUE 64 topic' 2>&1)" || rc=$?
+id64="$(msgid "$out")"
+[[ $rc == 0 && -n "$id64" && "$(jrn tr "$id64" | jq -r .topic)" == "$T64" ]] &&
+  pass "18. a 64-char ask topic is sent and journaled" || fail "18. 64-char ask: rc $rc id $id64: $out"
+
+rc=0; out="$(send tr --from c-929 --to orchestrator --kind note --task "$T65" --body 'fyi long topic' 2>&1)" || rc=$?
+[[ $rc == 0 && "$(find "$T/tr/spool/c-001/inbox" -name '*.json' | wc -l)" == 2 ]] &&
+  pass "18. CONTROL: a note on a 65-char topic is no ask and still goes" || fail "18. note on long topic: rc $rc: $out"
+
+rc=0; out="$(on tr do_spl_ask_put ASK_ID=7536aaaa-0000-4000-8000-000000000002 ASK_KIND=task ASK_FROM=c-929 ASK_TOPIC="$T65" ASK_SUMMARY=x 2>&1)" || rc=$?
+[[ $rc != 0 && "$out" == *"is 65 chars"* && -z "$(jrn tr 7536aaaa-0000-4000-8000-000000000002)" ]] &&
+  pass "18. do_spl_ask_put refuses a 65-char topic before the journal" || fail "18. ask_put long topic: rc $rc: $out"
 
 echo
 if (( fails > 0 )); then echo "asks.tst.sh: $fails FAILED"; exit 1; fi

@@ -122,9 +122,17 @@ spl_asks_put_rec() {  # RECORD-JSON
     --summary "$(jq -r '.summary' <<<"$1")" --deadline "$(jq -r '.deadline_at // ""' <<<"$1")" ${disc:+--discussion "$disc"}
 }
 
+# The hub's own words for a refusal: its last non-empty output line, one line.
+spl_asks_hub_reason() {  # OUTPUT
+  local r
+  r="$(printf '%s\n' "$1" | sed '/^[[:space:]]*$/d' | tail -n 1 | tr -d '\000-\037\177' | cut -c1-300)"
+  printf '%s' "${r:-(no answer text)}"
+}
+
 # Push every journal entry the hub has not got (synced false): a new ask is
 # put, a later state is replayed as its op. A 409 (closed elsewhere) takes the
-# hub's row. Best effort: what fails stays unsynced for the next tick.
+# hub's row. Best effort: what fails stays unsynced for the next tick, and is
+# named with the hub's reason (SPL-7536: a count alone hid a topic refusal).
 spl_asks_sync_pending() {
   [[ "$LANE_MODE" == hub ]] || return 0
   local rec id state by out n=0 bad=0
@@ -132,6 +140,7 @@ spl_asks_sync_pending() {
     [[ -n "$rec" ]] || continue
     id="$(jq -r '.ask_id' <<<"$rec")"; state="$(jq -r '.state' <<<"$rec")"
     if ! out="$(spl_asks_put_rec "$rec" 2>&1)"; then
+      do_log "WARN ask ${id:0:8} not on the hub: $(spl_asks_hub_reason "$out")"
       bad=$((bad + 1)); continue
     fi
     if [[ "$state" != open ]]; then
@@ -140,6 +149,7 @@ spl_asks_sync_pending() {
       case "$state" in acked) op=ack ;; declined) op=decline ;; esac
       if ! out="$(spl_asks_hub "$op" --fleet "$LANE_FLEET" --id "$id" --by "${by:-${ASKS_BY:-$(spl_role_seat 1)}}" --reason "$(jq -r '.reason' <<<"$rec")" 2>&1)" &&
          ! grep -q 'ask_closed' <<<"$out"; then
+        do_log "WARN ask ${id:0:8} not on the hub ($op): $(spl_asks_hub_reason "$out")"
         bad=$((bad + 1)); continue
       fi
     fi

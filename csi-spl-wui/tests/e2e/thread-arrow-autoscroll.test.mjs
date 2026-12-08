@@ -67,7 +67,11 @@ async function launch() {
 
 const PANE_FEED = '.topic [role="feed"] article.msg'
 
-/** The selected (focused) reply's box against its scroller's box, and the header's place. */
+/** The selected (focused) reply's box against its scroller's visible box, and the header's place.
+ * The visible box is the one pane-edge.mjs aligns to: inside the scroller's
+ * border (clientTop + clientHeight). The topic scroller has a 1 px bottom
+ * border, so its border box read a reply on the edge as 1..2 px off
+ * (SPL-7534: 735.06 - 733.53 = 1.53 -> 2). */
 const measure = (p) => p.evaluate(() => {
   const el = document.activeElement?.closest?.('article.msg')
   const sc = el?.closest('.feed-body')
@@ -77,8 +81,8 @@ const measure = (p) => p.evaluate(() => {
   const head = document.querySelector('aside.topic > header')?.getBoundingClientRect()
   return {
     id: el.getAttribute('data-msg-id'),
-    top: Math.round(r.top - s.top),
-    bottom: Math.round(s.bottom - r.bottom),
+    top: Math.round(r.top - (s.top + sc.clientTop)),
+    bottom: Math.round(s.top + sc.clientTop + sc.clientHeight - r.bottom),
     atTop: sc.scrollTop <= 1,
     atEnd: sc.scrollTop + sc.clientHeight >= sc.scrollHeight - 1,
     headAbove: head ? head.bottom <= s.top + 1 : null,

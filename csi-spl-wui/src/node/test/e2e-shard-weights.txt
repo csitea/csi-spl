@@ -585,6 +585,7 @@ tests/e2e/topic-menu-open-pane.test.mjs 7
 tests/e2e/topic-menu-parity.test.mjs 15
 tests/e2e/topic-moved-link.test.mjs 134
 tests/e2e/topic-page-open-in-channels.test.mjs 12
+tests/e2e/topic-pane-close-x.test.mjs 36
 tests/e2e/topic-pane-locale-live.test.mjs 5
 tests/e2e/topic-pane-single.test.mjs 16
 tests/e2e/topic-pane-title-fits.test.mjs 18

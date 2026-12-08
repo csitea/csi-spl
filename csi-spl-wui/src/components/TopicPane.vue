@@ -281,6 +281,29 @@ if (import.meta.client && !api.mock) {
   .topic[data-order="newest-last"] > header > :is(.topic-head__row2, .tags-slot):last-child {
     padding-inline: calc(4px + 24px + 4px);
   }
+  /* SPL-7534 (HUM-24, csitea msg b879959c: "the X for closing discussions is
+     gone"): the header pinned at the bottom took the close X with it, so the
+     pane's top had none and the X at the bottom read as the composer's. The X
+     stays in the header's DOM (Tab order, aria-label, title, Enter / Space
+     unchanged) but is drawn in the pane's top corner, on the Win/Mac side;
+     the replies' list starts with a band of the header's top padding plus the
+     X for it. The band is the list's own top padding, not the pane's, so the
+     list keeps its height and a reply aligned to its bottom edge stays there
+     (thread-arrow-autoscroll); a reply scrolled under the X passes behind it. */
+  .topic[data-order="newest-last"] > .feed-body {
+    padding-block-start: calc(12px + 32px + 4px);
+  }
+  .topic[data-order="newest-last"] > header > .topic-close {
+    position: absolute;
+    inset-block-start: 12px;
+    z-index: 5;
+    background: var(--color-surface);
+  }
+  .topic[data-order="newest-last"] > header > .topic-close:is(:hover, :focus-visible) {
+    background: var(--color-surface-hover);
+  }
+  .topic[data-order="newest-last"] > header > .topic-close[data-close-side="start"] { inset-inline-start: 14px; }
+  .topic[data-order="newest-last"] > header > .topic-close[data-close-side="end"] { inset-inline-end: 14px; }
 }
 /* SPL-7386: the lazy tag bar's holder adds no box of its own; its +T button
    sits at the left of row 2 and its chips/input wrap under row 2 only when opened. */

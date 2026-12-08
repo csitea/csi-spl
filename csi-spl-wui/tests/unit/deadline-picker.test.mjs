@@ -63,12 +63,15 @@ describe('the calendar month', () => {
 describe('the issues page uses the picker, not a native date input', () => {
   const page = read('pages/issues.vue')
   const picker = read('components/DeadlinePicker.vue')
+  /* T017e (SPL-7364): the filter row and the phone sheet mount it through components/IssueFilterDeadline.vue */
+  const filter = read('components/IssueFilterDeadline.vue')
   it('the filter row and the issue form both mount DeadlinePicker', () => {
-    assert.match(page, /<DeadlinePicker[^>]*test-id="issues-filter-deadline-date"/)
+    assert.match(page, /<IssueFilterDeadline\b/)
+    assert.match(filter, /<DeadlinePicker[^>]*test-id="issues-filter-deadline-date"/)
     assert.match(page, /<DeadlinePicker[^>]*test-id="issues-deadline"/)
   })
   it('no type=date / datetime-local anywhere in the WUI source', () => {
-    assert.doesNotMatch(page + picker, /type="(date|datetime-local)"/)
+    assert.doesNotMatch(page + picker + filter, /type="(date|datetime-local)"/)
   })
   it('the picker shows YYYY-MM-DD HH:MM and has a month grid and a time list', () => {
     assert.match(picker, /placeholder="YYYY-MM-DD HH:MM"/)

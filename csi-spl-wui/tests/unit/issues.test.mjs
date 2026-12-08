@@ -312,9 +312,11 @@ describe('the owner statuses and prio 1..5 (rdb 0054, topics f2c32da2 + d81cbf47
     assert.deepEqual(S.map(statusLabel), ['01-eval', '02-todo', '03-wip', '03-diss', '05-blocked', '06-on-hold', '07-qas', '09-done'])
     assert.equal(statusHintKey('wip'), 'issues.status_hint.wip')
     const page = readFileSync(new URL('../../src/pages/issues.vue', import.meta.url), 'utf8')
-    assert.match(page, /data-test="issues-filter-status-opt"/)
-    assert.match(page, /class="issues-status-tip"/)
-    assert.equal(page.includes('<option v-for="s in ISSUE_STATUSES"'), false)
+    /* T017e (SPL-7364): the Status filter is components/IssueFilterStatus.vue */
+    const statusFilter = readFileSync(new URL('../../src/components/IssueFilterStatus.vue', import.meta.url), 'utf8')
+    assert.match(statusFilter, /data-test="issues-filter-status-opt"/)
+    assert.match(statusFilter, /class="issues-status-tip"/)
+    assert.equal((page + statusFilter).includes('<option v-for="s in ISSUE_STATUSES"'), false)
   })
   it('a first-set status still reads as its successor', () => {
     assert.deepEqual(['backlog', 'in_progress', 'in_review', 'canceled', 'todo'].map(normalizeStatus), ['eval', 'wip', 'qas', 'diss', 'todo'])
@@ -364,12 +366,17 @@ describe('filter row labels', () => {
     for (const k of ['issues_view.col_key', 'issues_view.col_title', 'issues.filter_status', 'issues.filter_priority', 'issues.filter_level', 'issues.filter_assignee', 'issues.filter_label', 'issues.field_deadline', 'issues.sort_updated']) {
       assert.ok(cols.includes(`t('${k}')`), k)
     }
-    const filters = head.slice(head.indexOf('issues-frow'))
+    /* T017e (SPL-7364): five of the row's controls are components/IssueFilter*.vue, mounted in the row */
+    const row = head.slice(head.indexOf('issues-frow'))
+    const parts = ['IssueFilterStatus', 'IssueFilterPriority', 'IssueFilterAssignee', 'IssueFilterLabel', 'IssueFilterDeadline']
+      .filter((c) => row.includes('<' + c + ' '))
+      .map((c) => readFileSync(new URL(`../../src/components/${c}.vue`, import.meta.url), 'utf8'))
+    const filters = row + parts.join('')
     for (const d of ['issues-filter-status-btn', 'issues-filter-priority', 'issues-filter-level', 'issues-filter-assignee', 'issues-filter-label', 'issues-filter-deadline-date']) {
       assert.ok(filters.includes(d), d)
     }
-    assert.equal(head.includes('controlLabel('), false, 'no Name: prefix inside a control')
-    assert.equal(/\}\}: \{\{/.test(head), false, 'no Name: prefix inside a control')
+    assert.equal((head + parts.join('')).includes('controlLabel('), false, 'no Name: prefix inside a control')
+    assert.equal(/\}\}: \{\{/.test(head + parts.join('')), false, 'no Name: prefix inside a control')
     assert.match(src, /data-test="issues-filter-deadline"/)
     assert.equal(src.includes('issues-filter-from'), false)
     assert.equal(src.includes('issues-filter-until'), false)

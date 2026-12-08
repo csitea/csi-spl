@@ -170,10 +170,11 @@ describe('issues column widths', () => {
     const css = readFileSync(join(SRC, 'pages/issues.vue'), 'utf8').split('<style')[1] || ''
     assert.match(css, /\.issues-frow \{ --frow-h: 36px; \}/)
     const rule = css.match(/((?:\.issues-frow [^{,]+,\s*)+\.issues-frow [^{,]+)\{([^}]*)\}/g)?.find((r) => /height: var\(--frow-h\)/.test(r)) || ''
-    for (const sel of ['select', '.issues-status-dd__btn', ':deep(.issues-filter-assignee)', ':deep(.dlp__text)', ':deep(.dlp__open)']) {
+    /* T017e (SPL-7364): the Status drop box is components/IssueFilterStatus.vue, so the page styles its button through :deep */
+    for (const sel of ['select', ':deep(.issues-status-dd__btn)', ':deep(.issues-filter-assignee)', ':deep(.dlp__text)', ':deep(.dlp__open)']) {
       assert.ok(rule.includes('.issues-frow ' + sel), `${sel} gets the 36 px height`)
     }
     assert.match(rule, /box-sizing: border-box;[\s\S]*min-height: var\(--frow-h\)/)
-    assert.match(css, /\.issues-frow select,\s*\.issues-frow \.issues-status-dd__btn \{\s*appearance: none;/)
+    assert.match(css, /\.issues-frow select,\s*\.issues-frow :deep\(\.issues-status-dd__btn\) \{\s*appearance: none;/)
   })
 })

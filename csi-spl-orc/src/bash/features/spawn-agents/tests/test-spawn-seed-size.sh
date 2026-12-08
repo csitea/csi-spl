@@ -102,7 +102,10 @@ for k in claude grok agy qwen mistral; do
   # 9235: +100 for the lane-map exit 5 ('LOCAL-ONLY:' is not free, SPL-2180 follow-up; mistral 9205)
   # 9385: +150 for the one-topic line (TOPIC_RULE, SPL-3937, owner t1 ca9124fa msg 0172e83e; mistral 9353)
   # 9500: +115 for the release-note line (INTEGRATION (2), SPL-6387 spec 065 L11, holder msg bdf8c84f; mistral 9475)
-  check "$k: seed is at most 9500 bytes at the live paths (got $n)" [ "$n" -le 9500 ]
+  # 9700: +200 for the BLOCKED line (owner HUM-10 ask 55f9c253, SPL-7494; mistral 9680)
+  check "$k: seed is at most 9700 bytes at the live paths (got $n)" [ "$n" -le 9700 ]
+  # Every vendor's seed asks for the BLOCKED line (SPL-7494), in its shared spool block.
+  has "$k: the seed asks for the BLOCKED line" "'BLOCKED BY <X> IN <channel / discussion / issue>, BECAUSE <explanation>'; send the same line --to orchestrator." "$prompt"
   has "$k: the sized seed carries STEP 0" "STEP 0, before any edit" "$prompt"
   hasnt "$k: the sized seed carries no checkout path" "$T_ROOT/" "$norm"
   for r in 1 2 3 4 5 6 7 8 a b c d e; do

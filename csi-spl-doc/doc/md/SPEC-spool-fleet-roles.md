@@ -35,6 +35,17 @@ the parameter's letter. Test: `spawn-agents/tests/test-role-seat-vendor-param.sh
 | `c-003` | failover dispatcher | the same as `c-002`, but only while it holds the lease (section 4) | dispatches while on standby |
 | `c-NNN` | lane agents | one brief each: build, test, land, prove live, report to `c-001` | route other lanes' traffic |
 
+**Nobody stays blocked over 4 h** (owner HUM-10, 2026-12-08, ask 55f9c253,
+SPL-7494). Every agent, all vendors, the moment it is blocked posts in its
+discussion, kind `blocker`, exactly
+`BLOCKED BY <X> IN <channel / discussion / issue>, BECAUSE <explanation>`
+and sends the same line to the orchestrator (the seed says so:
+`spawn-agents/scripts/spawn-core.inc.sh`, `_sp_blocked`; guard
+`spawn-agents/tests/test-spawn-seed-size.sh`). The orchestrator collects those
+lines and follows each one up until it is unblocked, so no agent stays blocked
+over 4 h; its rotation seed carries the duty
+(`csi-spl-orc/src/bash/run/spl-orch-rotate.func.sh`).
+
 Every agent runs on the current default model, in the one permission mode the
 fleet allows: its one home is
 `csi-spl-orc/src/bash/features/spool-install/assets/claude/claude-md/07-permission-mode-bypass.md`

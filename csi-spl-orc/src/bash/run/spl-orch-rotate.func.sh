@@ -683,6 +683,8 @@ ACK-COMMAND: $ack
 5. Standing rules: agents run as the agent user only; one agent = one small
    task; the memory files named in the handoff section 9.
 6. The orchestrator never runs terraform itself: $ROTATE_SPEC section 1.4.
+7. BLOCKED lines: collect every agent's 'BLOCKED BY <X> IN <...>, BECAUSE <...>'
+   line; nobody stays blocked over 4 h: $ROTATE_SPEC section 1.
 
 $(spl_rotate_open_takes_seed)
 EOF

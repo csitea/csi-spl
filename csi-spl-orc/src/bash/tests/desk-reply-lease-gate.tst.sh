@@ -303,7 +303,7 @@ lease c-002@box-a c-001@box-b
 # R7 a-722 (msg 334c26ad): only a top-level Topic:/Discussion: line whose
 # value starts with the topic places a seat, and for a seat not placed there
 # only a role seat's take line is skipped, never its real answer.
-for a in c-640 c-641 c-642 c-643; do mkdir -p "$R/$a/lifetime" "$T/state/dev/desk/t1/box-desk/spool/$a"; done
+for a in c-640 c-641 c-642 c-643 c-644; do mkdir -p "$R/$a/lifetime" "$T/state/dev/desk/t1/box-desk/spool/$a"; done
 printf '# Lane brief\nTopic: %s\n' "$TK" >"$R/c-640/lifetime/brief.md"
 printf '# Lane brief\n**Discussion:** `%s` (t1; context only)\n' "${TK:0:8}" >"$R/c-641/lifetime/brief.md"
 printf '# Lane brief\nTopic: 55555555-5555-4555-8555-555555555555\n' >"$R/c-642/lifetime/brief.md"
@@ -319,6 +319,10 @@ ok_sent && pass "two seats placed on one topic: the second (**Discussion:** \`<8
   fail "second own seat refused: $(show)"
 reply c-640 TAIL="$RELAY"$'\n'"$(ap a-22 2026-12-08T08:15:30Z c-641)"
 ok_sent && pass "two seats placed on one topic: the first answers after the second" || fail "first own seat refused: $(show)"
+printf '# Lane brief\nTopic:\t%s\n' "$TK" >"$R/c-644/lifetime/brief.md"
+reply c-644 TAIL="$RELAY"
+ok_sent && pass "a tab after Topic: places the seat too (R7 N1, as the sibling brief readers)" ||
+  fail "Topic:<tab><id> did not place c-644: $(show)"
 reply c-642 TAIL="$SEATS"
 ok_sent && pass "a role seat's take line is no seat's answer for a lane seat of another topic" ||
   fail "role-seat take line refused a lane seat: $(show)"

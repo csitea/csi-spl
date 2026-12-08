@@ -140,7 +140,7 @@ spl_desk_second_seat_gate() {
 spl_desk_seat_on_topic() {
   local brief="$1" task="$2"
   [[ -r "$brief" && "$task" =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]] || return 1
-  sed -nE 's/^[*_]{0,2}([Tt]opic|[Dd]iscussion)[*_]{0,2}:[*_` ]*([0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9a-f]{8})([^0-9A-Za-z_-].*)?\r?$/\2/p' "$brief" |
+  sed -nE 's/^[*_]{0,2}([Tt]opic|[Dd]iscussion)[*_]{0,2}:[*_`[:blank:]]*([0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9a-f]{8})([^0-9A-Za-z_-].*)?\r?$/\2/p' "$brief" |
     awk -v t="$task" -v h="${task:0:8}" '$0 == t || $0 == h { f = 1 } END { exit !f }'
 }
 

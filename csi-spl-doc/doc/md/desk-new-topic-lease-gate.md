@@ -116,18 +116,19 @@ human-to-human gate (exit 9), and it is independent of the first-reply rules:
   (`spl_desk_lease_gate`), one call in `do_spl_desk_reply` right after the
   conversation is chosen; the second-seat check
   (`spl_desk_second_seat_gate`, section 2.1) is the next call.
-- Test: `csi-spl-orc/src/bash/tests/desk-reply-lease-gate.tst.sh`. 58 cases.
+- Test: `csi-spl-orc/src/bash/tests/desk-reply-lease-gate.tst.sh`. 59 cases.
   With the gate call removed, 7 of the first 16 fail. With the sole-seat
   block removed, 6 of the 11 SPL-3542 cases fail. With the old tenant-only
   channel match, 1 of them fails. With the old gate (no hub count), 5 of the
   7 SPL-4444 cases fail. With the second-seat call removed, 4 of the 11
   SPL-5932 cases fail: the non-holder's answer is sent. On the SPL-5932
-  gate alone, 6 of the 14 SPL-7544 cases fail; without the `Topic:` /
+  gate alone, 6 of the first 13 SPL-7544 cases fail; without the `Topic:` /
   `Discussion:` rule, 3 of them (the seats placed on the topic, after a
   relay). On
   the first SPL-7544 gate (1c63261ea1, R7 a-722 FAIL), 6 of the 7 R7
   controls fail: the role seat's real answer and 5 brief lines that do not
-  place a seat.
+  place a seat. With a space-only class after the colon (R7 N1), the
+  `Topic:<tab><id>` case fails: 1 of the 14.
 - The hub count: `onTailCount` in `csi-spl-api/src/go/spool-hub-api/internal/hub/ws.go`
   (an `agent_count` tail frame), the client's `Session.AgentCount`, and the
   `hub-tail --agent-count` flag. Its test is `internal/hub/agent_count_test.go`.

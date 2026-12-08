@@ -936,18 +936,42 @@ spl_rotate_alive() {
   spl_rotate_cli "${LEASE_PROC_ROOT:-/proc}/$1" "$comm"
 }
 
+# spl_rotate_stat PID: 0 + ROTATE_STAT_PPID and ROTATE_STAT_START (its start
+# in clock ticks since boot; empty on a short line) from <proc>/<PID>/stat,
+# read in this shell: no fork (SPL-7556, a lane-rotate tick
+# forked an awk per pid and per pane hop). The fields after the LAST ") ", as
+# awk's greedy sub(/^.*\) /, "") cut them: a comm may hold ") ". 1 when gone.
+spl_rotate_stat() {
+  local line=""
+  local -a fld=()
+  ROTATE_STAT_PPID="" ROTATE_STAT_START=""
+  { IFS= read -r line < "${LEASE_PROC_ROOT:-/proc}/$1/stat"; } 2>/dev/null || [[ -n "$line" ]] || return 1
+  read -ra fld <<<"${line##*) }"
+  ROTATE_STAT_PPID="${fld[1]:-}" ROTATE_STAT_START="${fld[19]:-}"
+}
+
+# spl_rotate_now_up: ROTATE_NOW_UP = whole seconds since boot (<proc>/uptime,
+# else /proc/uptime), read in this shell; empty when neither reads.
+spl_rotate_now_up() {
+  local up=""
+  { read -r up _ < "${LEASE_PROC_ROOT:-/proc}/uptime"; } 2>/dev/null || { read -r up _ < /proc/uptime; } 2>/dev/null || true
+  ROTATE_NOW_UP="${up%%.*}"
+}
+
+# spl_rotate_clk_tck: ROTATE_CLK_TCK, getconf CLK_TCK once per shell.
+spl_rotate_clk_tck() { [[ -n "${ROTATE_CLK_TCK:-}" ]] || ROTATE_CLK_TCK="$(getconf CLK_TCK)"; }
+
 # spl_rotate_start PID: its start time in clock ticks since boot; empty when it is gone.
 spl_rotate_start() {
-  awk '{sub(/^.*\) /, ""); print $20}' "${LEASE_PROC_ROOT:-/proc}/$1/stat" 2>/dev/null || true
+  spl_rotate_stat "$1" || return 0
+  echo "$ROTATE_STAT_START"
 }
 
 # spl_rotate_age PID: its age in seconds; empty when it is gone.
 spl_rotate_age() {
-  local start now root="${LEASE_PROC_ROOT:-/proc}"
-  start="$(awk '{sub(/^.*\) /, ""); print $20}' "$root/$1/stat" 2>/dev/null || true)"
-  [[ "$start" =~ ^[0-9]+$ ]] || return 0
-  now="$(awk '{print int($1)}' "$root/uptime" 2>/dev/null || awk '{print int($1)}' /proc/uptime)"
-  echo $(( now - start / $(getconf CLK_TCK) ))
+  spl_rotate_stat "$1" && [[ "$ROTATE_STAT_START" =~ ^[0-9]+$ ]] || return 0
+  spl_rotate_now_up; spl_rotate_clk_tck
+  echo $(( ROTATE_NOW_UP - ROTATE_STAT_START / ROTATE_CLK_TCK ))
 }
 
 # spl_rotate_booted_after RID: 0 + why when the box booted after rotation
@@ -965,7 +989,7 @@ spl_rotate_booted_after() {
 }
 
 # spl_rotate_uptime: seconds since boot (FR-052).
-spl_rotate_uptime() { awk '{print int($1)}' "${LEASE_PROC_ROOT:-/proc}/uptime" 2>/dev/null || awk '{print int($1)}' /proc/uptime; }
+spl_rotate_uptime() { spl_rotate_now_up; echo "$ROTATE_NOW_UP"; }
 
 # spl_rotate_user PID: the user that runs it; empty when it is gone.
 spl_rotate_user() {
@@ -977,12 +1001,36 @@ spl_rotate_user() {
 
 # spl_rotate_pane_of_pid PID: the tmux pane whose process tree holds it; empty when none.
 spl_rotate_pane_of_pid() {
-  local p="$1" panes pane
+  local panes
+  local -A ROTATE_PANE_MAP=()
   panes="$(spl_rotate_tmux list-panes -a -F '#{pane_pid} #{pane_id}' 2>/dev/null)" || return 0
-  for _ in $(seq 1 64); do
-    pane="$(awk -v p="$p" '$1 == p {print $2; exit}' <<<"$panes")"
-    [[ -n "$pane" ]] && { echo "$pane"; return 0; }
-    p="$(awk '{sub(/^.*\) /, ""); print $2}' "${LEASE_PROC_ROOT:-/proc}/$p/stat" 2>/dev/null || true)"
+  spl_rotate_pane_map <<<"$panes"
+  spl_rotate_pane_find "$1"
+  [[ -z "$ROTATE_PANE_FOUND" ]] || echo "$ROTATE_PANE_FOUND"
+  return 0
+}
+
+# spl_rotate_pane_map: "<pane pid> <pane id>" lines on stdin into the caller's
+# ROTATE_PANE_MAP (local -A), the first line per pid kept.
+spl_rotate_pane_map() {
+  local p q
+  while read -r p q _; do
+    [[ -n "$p" && -z "${ROTATE_PANE_MAP[$p]+x}" ]] && ROTATE_PANE_MAP[$p]="$q"
+  done
+  return 0
+}
+
+# spl_rotate_pane_find PID: ROTATE_PANE_FOUND = the pane of ROTATE_PANE_MAP
+# whose process is PID or its nearest ancestor (64 hops at most), else empty.
+# No fork: the parents are read by spl_rotate_stat (SPL-7556).
+spl_rotate_pane_find() {
+  local p="$1" i
+  ROTATE_PANE_FOUND=""
+  for (( i = 0; i < 64; i++ )); do
+    [[ -n "$p" ]] || return 0
+    [[ -n "${ROTATE_PANE_MAP[$p]+x}" ]] && { ROTATE_PANE_FOUND="${ROTATE_PANE_MAP[$p]}"; return 0; }
+    spl_rotate_stat "$p" || ROTATE_STAT_PPID=""
+    p="$ROTATE_STAT_PPID"
     [[ "$p" =~ ^[0-9]+$ ]] && (( p > 1 )) || return 0
   done
   return 0
@@ -1053,8 +1101,10 @@ spl_rotate_idle() {
 # (default: now), nothing otherwise; an expired or garbage hold is no hold.
 # The GC and lane rotation read it here (SPL-2431).
 spl_rotate_human_hold() {
-  local h now="${2:-$(date +%s)}"
-  h="$(cat "$SPOOL_ROOT/$1/.human-hold" 2>/dev/null || true)"
+  local h="" now="${2:-$EPOCHSECONDS}"
+  # the whole file, trailing newlines cut, as $(cat) read it, with no fork
+  { IFS= read -r -d '' h < "$SPOOL_ROOT/$1/.human-hold"; } 2>/dev/null || true
+  h="${h%"${h##*[!$'\n']}"}"
   if [[ "$h" =~ ^[0-9]+$ ]] && (( h > now )); then echo "human hold for $(( (h - now + 59) / 60 )) min"; fi
   return 0
 }

@@ -168,15 +168,18 @@ spl_lane_rotate_tick() {
 
 # spl_lane_rotate_consider ID KIND PID AGE PANE N: one agent's decision.
 spl_lane_rotate_consider() {
-  local id="$1" kind="$2" pid="$3" age="$4" pane="$5" n="$6" why forced=0 at gate
-  why="$(awk -v i="$id" '$1 == i {print $2; exit}' <<<"$LR_ROLE_ROT")"
+  local id="$1" kind="$2" pid="$3" age="$4" pane="$5" n="$6" why="" forced=0 at gate r w
+  # the rid of the first role rotation acting on ID, read in this shell (SPL-7556)
+  while read -r r w _; do [[ "$r" == "$id" ]] && { why="$w"; break; }; done <<<"$LR_ROLE_ROT"
   [[ -z "$why" ]] || { spl_lane_rotate_say "$id" "SKIP role seat: the role rotation $why acts on $id"; return 0; }
   [[ "$LR_ROLES" == *" $id "* || "$LR_INFLIGHT" == *" $id "* ]] && return 0
   # a human hold (do_spl_wd_hold): hands off, before any quiesce or kill (SPL-2431)
   why="$(spl_rotate_human_hold "$id")"
   [[ -z "$why" ]] || { spl_lane_rotate_say "$id" "SKIP $why"; return 0; }
-  # its work window closed it (spec 166 B10): no rotation until it is restored
-  why="$(spl_work_window_lane_why "$id")" && { spl_lane_rotate_say "$id" "SKIP $why"; return 0; }
+  # its work window closed it (spec 166 B10): no rotation until it is restored;
+  # no held record, no subshell (spl_work_window_lane_why returns 1 there too)
+  [[ -f "$SPOOL_ROOT/$id/lifetime/work-window-held" ]] && why="$(spl_work_window_lane_why "$id")" &&
+    { spl_lane_rotate_say "$id" "SKIP $why"; return 0; }
   if spl_lane_rotate_ctx_open "$id"; then
     spl_lane_rotate_paused "$id" && return 0
     (( LR_SLOTS > 0 )) || { spl_lane_rotate_say "$id" "DEFER resume: cap $ROTATE_LANE_CAP"; return 0; }
@@ -301,7 +304,7 @@ spl_lane_rotate_limit_lifted() {
 spl_lane_rotate_say() {
   local f="$ROTATE_LANE_DIR/why.$1" key last=""
   [[ "$2" == DEFER* ]] && LR_DEFER=$((LR_DEFER + 1))
-  key="$(tr -d '0-9' <<<"$2")"
+  key="${2//[0-9]/}"; key="${key%"${key##*[!$'\n']}"}"
   [[ -r "$f" ]] && { read -r last < "$f" || true; } 2>/dev/null
   [[ "$key" == "$last" ]] || echo "$(date -u +%FT%TZ) $1 $2"
   [[ "${DRY_RUN:-1}" == 1 ]] && return 0
@@ -314,9 +317,13 @@ spl_lane_rotate_say() {
 # CLI process on this box whose environment carries SPOOL_AGENT_ID. A pid that
 # exits mid-scan has no age (spl_rotate_age prints nothing): it gets no row, as
 # an empty field would shift the row's later fields into age (SPL-5848).
+# SPL-7556: one tmux pane list, one uptime and one CLK_TCK per scan, and each
+# pid's stat, environ and ancestors read in this shell: the scan forked ~12
+# times per agent (an awk per pane hop), ~1200 forks a tick for 17 agents.
 spl_lane_rotate_scan() {
-  local root="${LEASE_PROC_ROOT:-/proc}" d pid comm k id age
-  local -A kind=() idof=()
+  local root="${LEASE_PROC_ROOT:-/proc}" d pid comm k id age e panes
+  # shellcheck disable=SC2034 # ROTATE_PANE_MAP: filled and read by spl_rotate_pane_map / spl_rotate_pane_find
+  local -A kind=() idof=() ROTATE_PANE_MAP=()
   local -a hop=()
   for d in "$root"/[0-9]*; do
     pid="${d##*/}"; comm=""; { read -r comm < "$d/comm"; } 2>/dev/null || true
@@ -326,18 +333,28 @@ spl_lane_rotate_scan() {
     done
     [[ -n "${kind[$pid]:-}" ]] || continue
     if [[ -r "$d/environ" ]]; then
-      id="$(tr '\0' '\n' 2>/dev/null < "$d/environ" | sed -n 's/^SPOOL_AGENT_ID=//p' | sed -n 1p)"
+      # the first SPOOL_AGENT_ID= entry, up to a line break (as tr '\0' '\n' | sed read it)
+      id=""
+      while IFS= read -r -d '' e || [[ -n "$e" ]]; do
+        [[ "$e" == *$'\n'SPOOL_AGENT_ID=* && "$e" != SPOOL_AGENT_ID=* ]] && e="SPOOL_AGENT_ID=${e#*$'\n'SPOOL_AGENT_ID=}"
+        [[ "$e" == SPOOL_AGENT_ID=* ]] && { id="${e#SPOOL_AGENT_ID=}"; id="${id%%$'\n'*}"; break; }
+      done 2>/dev/null < "$d/environ"
       [[ -n "$id" ]] && idof[$pid]="$id"
     else hop+=("$pid"); fi
   done
   if (( ${#hop[@]} )) && declare -F spool_proc_env_get >/dev/null; then
     while read -r pid id; do [[ -n "$id" ]] && idof[$pid]="$id"; done < <(spool_proc_env_get "$root" SPOOL_AGENT_ID "${hop[@]}")
   fi
+  (( ${#idof[@]} )) || return 0
+  panes="$(spl_rotate_tmux list-panes -a -F '#{pane_pid} #{pane_id}' 2>/dev/null)" && spl_rotate_pane_map <<<"$panes"
+  spl_rotate_now_up; spl_rotate_clk_tck
   for pid in "${!idof[@]}"; do
     spl_is_agent_id "${idof[$pid]}" || continue
-    age="$(spl_rotate_age "$pid")"
-    [[ -n "$age" ]] || continue
-    echo "${idof[$pid]} ${kind[$pid]} $pid $age $(spl_rotate_pane_of_pid "$pid" | grep . || echo -)"
+    # spl_rotate_age and spl_rotate_pane_of_pid, in this shell
+    spl_rotate_stat "$pid" && [[ "$ROTATE_STAT_START" =~ ^[0-9]+$ ]] || continue
+    age=$(( ROTATE_NOW_UP - ROTATE_STAT_START / ROTATE_CLK_TCK ))
+    spl_rotate_pane_find "$pid"
+    echo "${idof[$pid]} ${kind[$pid]} $pid $age ${ROTATE_PANE_FOUND:--}"
   done
   return 0
 }
@@ -461,8 +478,12 @@ spl_lane_rotate_run_sweep() {
 
 # 0 when ID's last rotation was left mid-way (its ctx not final).
 spl_lane_rotate_ctx_open() {
-  local ph=""
-  ph="$(sed -n 's/^ROTATE_PHASE=//p' "$SPOOL_ROOT/$1/lifetime/rotate.lane.ctx" 2>/dev/null || true)"
+  local ph="" l
+  # every ROTATE_PHASE= line, as $(sed -n 's/^ROTATE_PHASE=//p') read them, in this shell
+  while IFS= read -r l || [[ -n "$l" ]]; do
+    [[ "$l" == ROTATE_PHASE=* ]] && ph+="${l#ROTATE_PHASE=}"$'\n'
+  done 2>/dev/null < "$SPOOL_ROOT/$1/lifetime/rotate.lane.ctx"
+  ph="${ph%"${ph##*[!$'\n']}"}"
   [[ -n "$ph" && ! "$ph" =~ ^(DONE|FAIL|ABORT)$ ]]
 }
 
@@ -614,17 +635,34 @@ spl_lane_rotate_child_match() {
     p="${q[0]}"; q=("${q[@]:1}")
     for d in ${kids[$p]:-}; do
       # NULs and line breaks to spaces: a multi-line command (a heredoc, a bash -c
-      # script) stays one rotate.log line (SPL-2841)
-      cl="$(tr '\0\n\r' '   ' 2>/dev/null < "$root/$d/cmdline" || true)"
+      # script) stays one rotate.log line (SPL-2841). Read and matched in this
+      # shell, not a tr and two grep per descendant (SPL-7556)
+      spl_lane_rotate_cmdline "$root/$d/cmdline"; cl="$REPLY"
       # skip long-lived MCP server children and their subtrees (SPL-7068)
-      if [[ -n "$ign" ]] && grep -qE -- "$ign" <<<"$cl"; then continue; fi
+      if [[ -n "$ign" && "$cl" =~ $ign ]]; then continue; fi
       # with "all", a match's own subtree is not searched: a bash subshell of a
       # gate carries the gate's command line and a younger start (R7 W1 c-162)
-      grep -qE -- "$2" <<<"$cl" && { echo "$d $(cut -c1-120 <<<"$cl")"; [[ "${3:-}" == all ]] || return 0; continue; }
+      [[ "$cl" =~ $2 ]] && { spl_lane_rotate_cut120 "$cl"; echo "$d $REPLY"; [[ "${3:-}" == all ]] || return 0; continue; }
       q+=("$d")
     done
   done
   return 0
+}
+
+# spl_lane_rotate_cmdline FILE: REPLY = FILE with each NUL, line feed and
+# carriage return a space, as tr '\0\n\r' '   ' wrote it; empty when unread.
+spl_lane_rotate_cmdline() {
+  local a=""
+  REPLY=""
+  while IFS= read -r -d '' a; do REPLY+="$a "; done 2>/dev/null < "$1"
+  REPLY+="$a"
+  REPLY="${REPLY//[$'\n\r']/ }"
+}
+
+# spl_lane_rotate_cut120 TEXT: REPLY = its first 120 bytes, as cut -c1-120 cut it.
+spl_lane_rotate_cut120() {
+  local LC_ALL=C
+  REPLY="${1:0:120}"
 }
 
 # Commits in WORKDIR that origin/<trunk> does not hold (0 for no git checkout).

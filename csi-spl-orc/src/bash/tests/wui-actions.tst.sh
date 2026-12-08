@@ -48,15 +48,14 @@ lo_ln=$(grep -n '"/api/v1/marketing/linkedin-org/callback"' "$R" | sed -n 1p | c
 [[ -f "$APP_ROOT/csi-spl-wui/package.json" ]] && pass "csi-spl-wui/package.json exists" || fail "missing WUI package.json"
 grep -q '"@pinia/nuxt"' "$APP_ROOT/csi-spl-wui/package.json" && pass "WUI depends on Pinia" || fail "Pinia missing"
 grep -q 'nuxt generate' "$APP_ROOT/csi-spl-wui/package.json" && pass "WUI has generate script" || fail "generate script"
-# no shop pages in the WUI tree. The card vendor may be named ONLY by the
-# copied card step (006 T021w) and its unit test: the allow-list and its
-# CONTROLS live in csi-spl-api/src/bash/tests/no-payment-vendor-wui.tst.sh.
-# `.output*` also skips `.output.ppe-keep`, the bundle the pre-push wui-e2e
-# part parks there while this suite may scan the same tree.
+# no shop pages in the WUI tree. The payment-vendor word rule has ONE home,
+# csi-spl-api/src/bash/tests/no-payment-vendor-wui.tst.sh (its pattern, its
+# allow-list for the copied card step, 006 T021w, and its CONTROLS); the
+# pre-push wui-vendor part runs the same script, so both gates give one
+# verdict (SPL-7539). `.output*` also skips `.output.ppe-keep`, the bundle the
+# pre-push wui-e2e part parks there while this suite may scan the same tree.
 if grep -rqiE 'wordpress|recaptcha|add.to.basket' "$APP_ROOT/csi-spl-wui" \
      --exclude-dir=node_modules --exclude-dir=.nuxt --exclude-dir='.output*' 2>/dev/null ||
-   grep -rqiE 'stripe' "$APP_ROOT/csi-spl-wui" --exclude-dir=node_modules --exclude-dir=.nuxt --exclude-dir='.output*' \
-     --exclude=card-element.mjs --exclude=card-element.test.mjs 2>/dev/null ||
    ! bash "$APP_ROOT/csi-spl-api/src/bash/tests/no-payment-vendor-wui.tst.sh" >/dev/null 2>&1; then
   fail "WUI tree still mentions shop entities"
 else

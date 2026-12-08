@@ -11,6 +11,12 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 WUI="$(cd "$HERE/../../../../csi-spl-wui" && pwd)"
 ALLOWED=(src/utils/card-element.mjs tests/unit/card-element.test.mjs)
+# Word-bounded on purpose (SPL-7539): the vendor names are also parts of
+# ordinary words, "striped" / "zebra stripes" in a grid comment and the Swedish
+# "nycklarna" (the keys) in i18n/locales/sv.json. A substring match flags them;
+# a name used as a word ("Stripe sdk", "js.stripe.com", "PayPal button") is
+# still caught. This script is the rule's ONE home: the pre-push wui-vendor
+# part and csi-spl-orc's wui-actions.tst.sh both run it.
 VENDOR_RE='\bstripe\b|\bpaypal\b|\bpaytrail\b|\bklarna\b|\bvipps\b'
 
 # hits <root> -> vendor-name hits outside the allowed files. Skips generated
@@ -66,6 +72,14 @@ echo "Stripe" >"$T/.output.ppe-keep/src/utils/card-element.mjs"
 [ -z "$(hits "$T")$(misplaced "$T")" ] || { echo "FAIL - control: the parked bundle .output.ppe-keep was flagged"; fail=1; }
 mkdir -p "$T/src/output"; echo "Stripe" >"$T/src/output/notes.vue"
 [ -n "$(hits "$T")" ] || { echo "FAIL - control: the .output* skip hid a source dir named output"; fail=1; }
+rm -r "$T/src/output"
+# word-bounded (SPL-7539): a vendor name inside an ordinary word is allowed,
+# the same name standing as a word is caught (its red control)
+printf '%s\n' "<!-- rows alternate (zebra stripes), re-striped on sort -->" >"$T/src/pages/grid.vue"
+printf '%s\n' '"unconfirmed": "Du kan se nycklarna"' >"$T/src/pages/sv.json"
+[ -z "$(hits "$T")" ] || { echo "FAIL - control: a vendor name inside an ordinary word (striped, nycklarna) was flagged"; fail=1; }
+echo "<!-- load the stripe sdk -->" >"$T/src/pages/grid.vue"
+[ -n "$(hits "$T")" ] || { echo "FAIL - control: a vendor name standing as a word in a comment was NOT caught"; fail=1; }
 
 [ "$fail" -eq 0 ] || exit 1
 echo "ok   - no payment vendor name in csi-spl-wui outside the card step (controls ok)"

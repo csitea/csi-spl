@@ -376,7 +376,7 @@ You do not need the system PostgreSQL service running for the Go test suites (th
 Expect `/tmp/yq: OK`.
 
 ```bash
-YQ_VER=v4.43.1; YQ_ARCH=$(dpkg --print-architecture); case "$YQ_ARCH" in amd64) YQ_SHA=cfbbb9ba72c9402ef4ab9d8f843439693dfb380927921740e51706d90869c7e1 ;; arm64) YQ_SHA=a8186efb079673293289f8c31ee252b0d533c7bb8b1ada6a778ddd5ec0f325b6 ;; *) echo "unsupported arch: $YQ_ARCH" >&2; exit 1 ;; esac; curl -fsSL "https://github.com/mikefarah/yq/releases/download/${YQ_VER}/yq_linux_${YQ_ARCH}" -o /tmp/yq && printf '%s  /tmp/yq\n' "$YQ_SHA" | sha256sum -c -
+YQ_VER=v4.43.1; YQ_ARCH=$(dpkg --print-architecture); case "$YQ_ARCH" in amd64) YQ_SHA=cfbbb9ba72c9402ef4ab9d8f843439693dfb380927921740e51706d90869c7e1 ;; arm64) YQ_SHA=a8186efb079673293289f8c31ee252b0d533c7bb8b1ada6a778ddd5ec0f325b6 ;; *) echo "unsupported arch: $YQ_ARCH" >&2; false ;; esac && curl -fsSL "https://github.com/mikefarah/yq/releases/download/${YQ_VER}/yq_linux_${YQ_ARCH}" -o /tmp/yq && printf '%s  /tmp/yq\n' "$YQ_SHA" | sha256sum -c -
 ```
 
 #### 5.6.2 Install yq and check

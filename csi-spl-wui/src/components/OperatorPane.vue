@@ -165,7 +165,7 @@
           <form v-if="capsFor === w.id" class="op-caps" data-test="operator-caps" @submit.prevent="saveCaps(w)">
             <p class="muted">{{ t('operator.caps_hint') }}</p>
             <label v-for="v in AGENT_CAP_VENDORS" :key="v" class="op-field">
-              <span>{{ t('tenant_settings.split_' + v) }}</span>
+              <span>{{ t(AGENT_CAP_VENDOR_LABELS[v]) }}</span>
               <input
                 v-model="capsDraft[v]"
                 type="number"
@@ -210,7 +210,7 @@ import {
   replaceOperatorWorkspace,
 } from '~/utils/operator-console.mjs'
 import type { OperatorWorkspace } from '~/utils/operator-console.mjs'
-import { AGENT_CAP_VENDORS, agentCapsDraft, agentCapsPutBody, normalizeAgentCaps } from '~/utils/agent-caps.mjs'
+import { AGENT_CAP_VENDORS, AGENT_CAP_VENDOR_LABELS, agentCapsDraft, agentCapsPutBody, normalizeAgentCaps } from '~/utils/agent-caps.mjs'
 
 type OperatorApi = {
   listOperatorWorkspaces: () => Promise<unknown>

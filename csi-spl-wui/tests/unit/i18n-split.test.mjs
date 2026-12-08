@@ -77,6 +77,22 @@ describe('first-screen graph', () => {
     assert.ok(added.length >= 100, `the labels would put ${added.length} keys in core`)
     assert.ok(added.every((k) => k.startsWith('tenant_settings.')), added.find((k) => !k.startsWith('tenant_settings.')))
   })
+  it('keeps the agent split texts out of core: the operator caps form names only the vendor labels (SPL-7457)', async () => {
+    /* OperatorPane.vue built each vendor label as a prefix plus the vendor, so the prefix rule
+       kept all 34 tenant_settings.split_* keys (the Agent split page's texts) in core */
+    const { AGENT_CAP_VENDORS, AGENT_CAP_VENDOR_LABELS } = await import('../../src/utils/agent-caps.mjs')
+    assert.ok(reached.has('components/OperatorPane.vue'))
+    const leaves = new Set(leafKeys(en))
+    for (const v of AGENT_CAP_VENDORS) {
+      const k = AGENT_CAP_VENDOR_LABELS[v]
+      assert.equal(k, `tenant_settings.split_${v}`)
+      assert.ok(leaves.has(k), k)
+      assert.equal(keep.has(k), true, k)
+    }
+    const inCore = [...leaves].filter((k) => k.startsWith('tenant_settings.split_') && keep.has(k))
+    assert.equal(inCore.length, AGENT_CAP_VENDORS.length, inCore.join(' '))
+    assert.equal(keep.has('tenant_settings.split_kinds_title'), false)
+  })
 })
 
 describe('key literals', () => {

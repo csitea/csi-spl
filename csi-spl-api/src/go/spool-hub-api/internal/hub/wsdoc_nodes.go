@@ -16,7 +16,7 @@ import (
 // and the outcomes are wsdoc_tree.go's (docTreeCaller, docTreeFail).
 
 // docTreeNode is one listed node on the wire. id is "" for a document an
-// older hub made without a node (it lists at the top); doc is a document's
+// older hub made without a node (it lists last); doc is a document's
 // id, "" for a folder.
 type docTreeNode struct {
 	ID          string `json:"id"`
@@ -29,7 +29,8 @@ type docTreeNode struct {
 }
 
 // handleDocTreeNodes lists ?parent= (none = the workspace's root): the
-// folders first, then the documents, each by name, at most 200.
+// folders and documents mixed in the folder's own order (lft; SPL-7489),
+// a document without a node last, at most 200.
 func (s *Server) handleDocTreeNodes(w http.ResponseWriter, r *http.Request) {
 	c, ok := s.docTreeCaller(w, r, rbac.DocsRead)
 	if !ok {

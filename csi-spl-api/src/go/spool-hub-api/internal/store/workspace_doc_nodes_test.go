@@ -62,7 +62,7 @@ func nodeNames(ns []DocNode) string {
 // TestWorkspaceDocNodesCreateAndList: folders and documents land where they
 // were created, folders and documents mixed in the order made (the folder's
 // order, DocNodeMoveAt; spec 137 Q3 = A, SPL-7489); a document made by an
-// older hub (no node) still lists at the top, after them; the refusals carry
+// older hub (no node) lists last, after them; the refusals carry
 // their own errors.
 func TestWorkspaceDocNodesCreateAndList(t *testing.T) {
 	pg, tid := wsNodesPG(t)

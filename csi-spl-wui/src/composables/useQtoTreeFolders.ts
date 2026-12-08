@@ -1,7 +1,8 @@
 /*
  * The Qto file tree's folders and their expansion (QtoFileTree, split out in
  * r14-03). Spec 120 (owner t1 3b8891e0): the tree's top level is the hub's
- * /nodes, folders first; a folder row expands into its own /nodes. The `/`
+ * /nodes, in the hub's order (folders and documents mixed, SPL-7489); a
+ * folder row expands into its own /nodes. The `/`
  * row (owner t1 f6bec016) holds the top level and starts open. `opened`
  * holds every expanded row key of the tree, folders and documents alike.
  * A hub without /nodes (an older hub, a mock without folders) keeps the

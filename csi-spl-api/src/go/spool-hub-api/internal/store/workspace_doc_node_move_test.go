@@ -189,7 +189,7 @@ func TestWorkspaceDocNodeMoveDepth(t *testing.T) {
 // files within a folder): a node before or after a sibling, left and right
 // in its own folder, a folder with its subtree, into another folder at a
 // place, out again; a place it holds is a no-op; the listing follows the
-// order, folders first. CONTROL: SPOOL_TEST_WSDOC_MOVE_AT_PLANT=placelast
+// order, folders and documents mixed. CONTROL: SPOOL_TEST_WSDOC_MOVE_AT_PLANT=placelast
 // drops the place (every placed move lands last); the run must go red.
 //
 //	go test ./internal/store -run WorkspaceDocNodeMoveAt -v

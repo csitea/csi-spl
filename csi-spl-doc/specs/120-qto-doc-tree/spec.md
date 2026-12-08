@@ -346,7 +346,8 @@ optional place, `{parent, before}` or `{parent, after}` naming a child of
 its `rgt` (after), by the same one-`UPDATE` shift. A place under the node's
 own parent only re-orders it; a place it already holds is a no-op. `/nodes`
 now lists folders first, then documents, each in `lft` order (a document of
-an older hub, without a node, last, by title), so a new node shows last and a
+an older hub, without a node, last, by title; since SPL-7489, 2026-12-08,
+folders and documents are mixed in `lft` order, spec 137 Q3 = A), so a new node shows last and a
 re-order survives a reload. The explorer drags a row onto the gap between two
 siblings, or onto a folder to move it in; Alt+Up / Alt+Down move the focused
 row within its folder.

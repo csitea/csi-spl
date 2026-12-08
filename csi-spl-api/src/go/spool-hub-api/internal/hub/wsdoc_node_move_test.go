@@ -111,5 +111,5 @@ func TestWorkspaceDocNodeMoveAt(t *testing.T) {
 	if out := mustCall(t, e, other, http.MethodPost, docTreeAPI+"/nodes/"+ids["b"]+"/move", bs, map[string]any{"parent": "", "before": ids["a"]}, 404); dtStr(out, "error") != "not_found" {
 		t.Fatalf("another workspace's node: %v", out)
 	}
-	t.Logf("2 re-orders listed in order; refusals 409 not_a_sibling, 400 both places, 404 another workspace")
+	t.Logf("3 re-orders listed in order, a document before a folder; refusals 409 not_a_sibling, 400 both places, 404 another workspace")
 }

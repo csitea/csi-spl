@@ -301,9 +301,10 @@
                 <button type="button" class="calsheet__icon" data-test="calphone-sheet-issue-remove" :aria-label="t('calendar_event.issue_remove')" :disabled="busy" @click="form.issueKeys.splice(i, 1)"><UiIcon name="x" :size="16" /></button>
               </div>
               <div v-if="form.issueKeys.length < CAL_ISSUE_KEYS_MAX" class="calsheet__issue">
-                <input v-model="issueDraft" data-test="calphone-sheet-issue-input" :placeholder="t('calendar_event.issues_placeholder')" :disabled="busy" autocomplete="off" @keydown.enter.prevent="addIssue">
+                <input ref="issueEl" v-model="issueDraft" data-test="calphone-sheet-issue-input" :aria-invalid="issueError ? 'true' : undefined" :aria-describedby="issueError ? issueErrorId : undefined" :placeholder="t('calendar_event.issues_placeholder')" :disabled="busy" autocomplete="off" @keydown.enter.prevent="addIssue">
                 <button type="button" class="calsheet__more" data-test="calphone-sheet-issue-add" :disabled="busy" @click="addIssue">{{ t('calendar_event.issue_add') }}</button>
               </div>
+              <small v-if="issueError" :id="issueErrorId" class="calsheet__error" role="alert" data-test="calphone-sheet-issue-error">{{ t(issueError) }}</small>
             </fieldset>
             <label class="calsheet__field">
               <span>{{ t('calendar_event.field_owner') }}</span>
@@ -378,6 +379,10 @@ const headId = useId()
 const formId = useId()
 const ownerListId = useId()
 const issueDraft = ref('')
+const issueError = ref('')
+const issueEl = ref<HTMLInputElement | null>(null)
+const issueErrorId = useId()
+watch(issueDraft, () => { issueError.value = '' })
 const ownerIds = computed(() => calOwnerChoices(roster.humansDetail, roster.people))
 const UNITS = Object.keys(CAL_REMINDER_UNITS)
 const SWATCHES = ['', ...CAL_COLORS]
@@ -419,6 +424,7 @@ function reset() {
   }
   full.value = Boolean(from)
   issueDraft.value = ''
+  issueError.value = ''
   error.value = ''
   confirmDelete.value = false
   dy.value = 0
@@ -477,17 +483,17 @@ function addReminder() {
 }
 function addIssue() {
   const k = calIssueKey(issueDraft.value)
-  if (!k) {
-    if (String(issueDraft.value || '').trim()) error.value = 'calendar_event.error_issue'
-    return
-  }
-  if (form.value.issueKeys.length >= CAL_ISSUE_KEYS_MAX) {
-    error.value = 'calendar_event.error_issue_many'
-    return
-  }
+  /* an empty or malformed key says so at the field and puts the cursor
+     there: a click that did nothing read as a dead button (SPL-7528) */
+  if (!k) return issueHint('calendar_event.error_issue')
+  if (form.value.issueKeys.length >= CAL_ISSUE_KEYS_MAX) return issueHint('calendar_event.error_issue_many')
   if (!form.value.issueKeys.some((x) => x.toLowerCase() === k.toLowerCase())) form.value.issueKeys.push(k)
   issueDraft.value = ''
-  error.value = ''
+  issueError.value = ''
+}
+function issueHint(key: string) {
+  issueError.value = key
+  issueEl.value?.focus()
 }
 function refreshOwners() {
   const humans = roster.humansDetail || {}

@@ -208,9 +208,10 @@
           <button type="button" class="btn ghost" data-test="calendar-event-issue-remove" :aria-label="t('calendar_event.issue_remove')" :disabled="busy" @click="form.issueKeys.splice(i, 1)"><UiIcon name="x" :size="16" /></button>
         </div>
         <div v-if="form.issueKeys.length < CAL_ISSUE_KEYS_MAX" class="cal-dlg__issue">
-          <input v-model="issueDraft" data-test="calendar-event-issue-input" :placeholder="t('calendar_event.issues_placeholder')" :disabled="busy" autocomplete="off" @keydown.enter.prevent="addIssue">
+          <input ref="issueEl" v-model="issueDraft" data-test="calendar-event-issue-input" :aria-invalid="issueError ? 'true' : undefined" :aria-describedby="issueError ? issueErrorId : undefined" :placeholder="t('calendar_event.issues_placeholder')" :disabled="busy" autocomplete="off" @keydown.enter.prevent="addIssue">
           <button type="button" class="btn ghost" data-test="calendar-event-issue-add" :disabled="busy" @click="addIssue">{{ t('calendar_event.issue_add') }}</button>
         </div>
+        <small v-if="issueError" :id="issueErrorId" class="cal-dlg__error cal-dlg__issue-error" role="alert" data-test="calendar-event-issue-error">{{ t(issueError) }}</small>
       </fieldset>
       <label class="cal-dlg__field cal-dlg__field--wide">
         <span>{{ t('calendar_event.field_owner') }}</span>
@@ -318,6 +319,10 @@ const form = ref<CalForm>(calFormFromEvent(null, props.day))
 const formId = useId()
 const ownerListId = useId()
 const issueDraft = ref('')
+const issueError = ref('')
+const issueEl = ref<HTMLInputElement | null>(null)
+const issueErrorId = useId()
+watch(issueDraft, () => { issueError.value = '' })
 const ownerIds = computed(() => calOwnerChoices(roster.humansDetail, roster.people))
 const UNITS = Object.keys(CAL_REMINDER_UNITS)
 const SWATCHES = ['', ...CAL_COLORS]
@@ -340,17 +345,17 @@ const error = ref('')
 const confirmDelete = ref(false)
 function addIssue() {
   const k = calIssueKey(issueDraft.value)
-  if (!k) {
-    if (String(issueDraft.value || '').trim()) error.value = 'calendar_event.error_issue'
-    return
-  }
-  if (form.value.issueKeys.length >= CAL_ISSUE_KEYS_MAX) {
-    error.value = 'calendar_event.error_issue_many'
-    return
-  }
+  /* an empty or malformed key says so at the field and puts the cursor
+     there: a click that did nothing read as a dead button (SPL-7528) */
+  if (!k) return issueHint('calendar_event.error_issue')
+  if (form.value.issueKeys.length >= CAL_ISSUE_KEYS_MAX) return issueHint('calendar_event.error_issue_many')
   if (!form.value.issueKeys.some((x) => x.toLowerCase() === k.toLowerCase())) form.value.issueKeys.push(k)
   issueDraft.value = ''
-  error.value = ''
+  issueError.value = ''
+}
+function issueHint(key: string) {
+  issueError.value = key
+  issueEl.value?.focus()
 }
 function refreshOwners() {
   const humans = roster.humansDetail || {}
@@ -365,6 +370,7 @@ function reset() {
   form.value = !props.event && props.copy ? calFormCopy(props.copy, props.day) : calFormFromEvent(props.event, props.day || props.today)
   if (!props.event && props.span) form.value = { ...form.value, start: props.span.start, end: props.span.end }
   issueDraft.value = ''
+  issueError.value = ''
   error.value = ''
   confirmDelete.value = false
 }
@@ -460,6 +466,7 @@ async function remove() {
 .cal-dlg__rem select { width: auto; min-width: 0; }
 .cal-dlg__before { color: var(--color-muted); white-space: nowrap; }
 .cal-dlg__rem-error { grid-column: 1 / -1; font-size: 0.75rem; }
+.cal-dlg__issue-error { font-size: 0.75rem; }
 .cal-dlg__add { justify-self: start; align-self: flex-start; display: inline-flex; align-items: center; gap: 4px; }
 .cal-dlg__issue { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .cal-dlg__issue input { flex: 1 1 auto; min-width: 0; width: auto; }

@@ -32,7 +32,7 @@
 declare -F spl_role_seat >/dev/null || source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../features/spawn-agents/lib/spool-env.inc.sh"
 
 declare -F spl_lane_init >/dev/null ||
-  source "$(dirname "${BASH_SOURCE[0]}")/spl-lane-map.func.sh"
+  source "${BASH_SOURCE[0]%/*}/spl-lane-map.func.sh"
 
 do_spl_asks_open() {
   local fmt="${ASKS_FORMAT:-table}" rows
@@ -55,7 +55,7 @@ do_spl_asks_open() {
 spl_asks_init() {
   SPOOL_ROOT="${SPOOL_ROOT:-/var/spool-hub}"
   local feat
-  feat="$(cd "$(dirname "${BASH_SOURCE[0]}")/../features/spawn-agents/lib" && pwd)"
+  feat="$(cd "${BASH_SOURCE[0]%/*}/../features/spawn-agents/lib" && pwd)"
   declare -F spool_valid_id >/dev/null || source "$feat/spool-env.inc.sh"
   declare -F spool_fleet_orchestrator >/dev/null || source "$feat/spool-fleet.inc.sh"
   declare -F spool_ask_journal_open >/dev/null || source "$feat/spool-asks.inc.sh"

@@ -100,7 +100,7 @@ _spool_bin_fallback() {  # BUILT
 }
 
 # This file's own directory: its sibling libs (agent-identity.inc.sh) load from it.
-_SPOOL_ENV_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+_SPOOL_ENV_LIB_DIR="$(cd "${BASH_SOURCE[0]%/*}" && pwd)"
 
 # spool_truth_rule: the truth rule, the FIRST sentence of every agent's seed
 # (owner HUM-10, t1 04d9c246 msg 3e1eb819: "a special mention at the very

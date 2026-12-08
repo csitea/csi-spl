@@ -30,7 +30,7 @@
 # @example ./run -a do_spl_agent_settings_check
 #------------------------------------------------------------------------------
 # spl_role_seat: the role seat ids in their live vendor letter (SPL-1695)
-declare -F spl_role_seat >/dev/null || source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../features/spawn-agents/lib/spool-env.inc.sh"
+declare -F spl_role_seat >/dev/null || { _sasc_f="$(readlink -f "${BASH_SOURCE[0]}")"; source "${_sasc_f%/*}/../features/spawn-agents/lib/spool-env.inc.sh"; }
 do_spl_agent_settings_check() {
   do_require_bin python3 || return 1
   local feat users u f rc=0 line

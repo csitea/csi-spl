@@ -412,7 +412,7 @@ _frd_pause_rule() {  # <tree>
 # comes from this checkout and reads the tree under check. Any non-zero exit is
 # red: a difference, a refusal (no guide, a lost marker) or an exporter that
 # did not load. The caller's DRY_RUN and EXPORT_CS_* never reach it.
-_FRD_EXPORTER="$(dirname "${BASH_SOURCE[0]}")/spl-export-constitution-coding-standards.func.sh"
+_FRD_EXPORTER="${BASH_SOURCE[0]%/*}/spl-export-constitution-coding-standards.func.sh"
 _frd_constitution() {  # <tree>
   local t="$1" out rc=0
   out="$(

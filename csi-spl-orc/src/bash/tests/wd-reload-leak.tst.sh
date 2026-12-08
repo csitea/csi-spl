@@ -32,7 +32,7 @@ mkdir -p "$W/code"
 # shellcheck disable=SC2016 # the literal line, not an expansion
 if grep -qF 'exec {RUN_TEE_OUT_FD}> >(do_run_log_tee $main_log_dir/${RUN_UNIT:-run.sh}.$ts.out.log)' "$PROJ_ROOT/run" &&
    grep -qF 'exec {RUN_TEE_ERR_FD}> >(exec {RUN_TEE_OUT_FD}>&- && do_run_log_tee $main_log_dir/${RUN_UNIT:-run.sh}.$ts.err.log >&2)' "$PROJ_ROOT/run" &&
-   grep -qF 'tee >(do_mask_private_keys >"$1")' "$PROJ_ROOT/run" &&
+   grep -qF 'exec sed -u -n -E -e p "${RUN_MASK_SED[@]}" -e "w $1"' "$PROJ_ROOT/run" &&
    grep -qF 'exec >&$RUN_TEE_OUT_FD 2>&$RUN_TEE_ERR_FD {RUN_TEE_OUT_FD}>&- {RUN_TEE_ERR_FD}>&-' "$PROJ_ROOT/run" &&
    grep -qxF '  main_exec "$@"' "$PROJ_ROOT/run"; then
   pass "0 ./run still starts every action under the two tee process substitutions"
@@ -70,11 +70,12 @@ main_exec() {
     sleep 0.1
   done
 }
-# ./run's masked log tee (SPL-3614); the mask itself does not matter here
-do_mask_private_keys() { cat; }
+# ./run's masked log tee (SPL-3614; one sed since SPL-7426); the mask itself
+# does not matter here
+do_mask_private_keys_sed() { RUN_MASK_SED=(); }
 do_run_log_tee() {
-  tee >(do_mask_private_keys >"$1")
-  wait $! 2>/dev/null || true
+  do_mask_private_keys_sed
+  exec sed -u -n -E -e p "${RUN_MASK_SED[@]}" -e "w $1"
 }
 main() {
   ts="$CODE"

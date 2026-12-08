@@ -1,0 +1,165 @@
+#!/usr/bin/env bash
+#------------------------------------------------------------------------------
+# Purpose: the per-box CPU guard (SPL-7426; owner HUM-10 2026-12-08: "this box
+# must not overreach more than 80 %"): src/bash/scripts/cpu-guard-cron.sh and
+# the one switch it sets in src/bash/scripts/cron-no-stack.sh. Hermetic: a
+# stubbed /proc/stat, a scratch guard dir, cordon dir, box.env and cnf, a stub
+# spool-send that only counts.
+#   1. under the band: OK, no switch, no cordon, no note
+#   2. over the band: the switch lists the cnf's shed_jobs, a by=cpu-guard
+#      cordon, ONE note to the orchestrator
+#   3. still over: no second note, the cordon is renewed
+#   4. between high - hysteresis and high: still shed (no flapping)
+#   5. under high - hysteresis: UNDO: switch and cordon gone, one note
+#   6. someone else's cordon is never written over nor lifted
+#   7. the band: none = unguarded; box.env SPOOL_BOX_CPU_HIGH_PCT; the cnf
+#      high_pct_by_box; the env wins; a bad band exits 2; DRY_RUN=1 changes
+#      nothing, its own sample included
+#   8. cron-no-stack.sh: a named job is shed (SHED line, exit 0, not run), by
+#      its own path or as `/bin/bash <script>`; an unnamed job runs; the guard
+#      itself is never shed; no switch file: the job runs
+#   9. a steady tick (under the band, cnf cached) execs none of the counted
+#      commands: its one sample is a bash read of /proc/stat
+#  10. a tick under CPU_GUARD_MIN_GAP_S (30) after the last sample gives no
+#      verdict and keeps that sample (a hand run seconds after the cron's)
+#------------------------------------------------------------------------------
+set -uo pipefail
+TEST_DIR=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=test-lib.inc.sh
+source "$TEST_DIR/test-lib.inc.sh"
+fails=0
+G="$PROJ_ROOT/src/bash/scripts/cpu-guard-cron.sh"
+CNS="$PROJ_ROOT/src/bash/scripts/cron-no-stack.sh"
+[ -f "$G" ] || { fail "no $G"; echo "FAIL: 1 cpu-guard.tst.sh assertion(s)"; exit 1; }
+
+cnf="$T/cnf"; mkdir -p "$cnf"
+cat >"$cnf/all.env.yaml" <<'EOF'
+env:
+  box:
+    cpu_guard:
+      high_pct_by_box: {}
+      hysteresis_pct: 10
+      cordon_min: 10
+      shed_jobs: [job-a-cron.sh, job-b-cron.sh]
+EOF
+printf 'env:\n  box:\n    cpu_guard:\n      high_pct_by_box: {boxc: 60}\n' >"$cnf/prd.env.yaml"
+cat >"$T/send.sh" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$SEND_LOG"
+EOF
+: >"$T/send.log"
+
+# tick NAME USER% SYS% [env...]: one guard tick of box NAME after a minute at
+# USER% user and SYS% system; the stat file only grows, as /proc/stat does
+# (its counters live in a file: a tick often runs inside $( )).
+tick() {
+  local b="$1" us="$2" sy="$3"; shift 3
+  local u=0 s=0 i=0
+  [ -f "$T/$b.cnt" ] && read -r u s i <"$T/$b.cnt"
+  u=$((u + us)); s=$((s + sy)); i=$((i + 100 - us - sy)); echo "$u $s $i" >"$T/$b.cnt"
+  printf 'cpu  %s 0 %s %s 0 0 0 0 0 0\ncpu0 1 1 1 1 0 0 0 0 0 0\n' "$u" "$s" "$i" >"$T/$b.stat"
+  env SPOOL_ROOT="$T/spool-$b" CPU_GUARD_DIR="$T/g-$b" CPU_GUARD_STAT="$T/$b.stat" \
+    CPU_GUARD_CNF_DIR="$cnf" CPU_GUARD_ENV=prd CPU_GUARD_CORDON_DIR="$T/cordon" \
+    SPOOL_BOX_ENV="$T/$b.box.env" SPOOL_DESK_BOX="$b" CPU_GUARD_ALERT_SEND_BIN="$T/send.sh" \
+    CPU_GUARD_ALERT_FROM=c-999 SEND_LOG="$T/send.log" CPU_GUARD_MIN_GAP_S=0 "$@" bash "$G" 2>&1
+}
+notes() { local n=0 l; while IFS= read -r l; do [[ "$l" == *"--task cpu-guard-$1 "* ]] && n=$((n + 1)); done <"$T/send.log"; echo "$n"; }
+
+# --- 1..5: box boxa, band 80 from the env ------------------------------------
+B=boxa; H=(CPU_GUARD_HIGH_PCT=80)
+tick $B 10 10 "${H[@]}" >/dev/null   # the first sample
+out="$(tick $B 30 20 "${H[@]}")"
+[[ "$out" == *"OK boxa us+sy 50% <= 80% (env)"* && ! -e "$T/g-$B/shed" && ! -e "$T/cordon/$B" && "$(notes $B)" == 0 ]] &&
+  pass "1 under the band: OK, no switch, no cordon, no note" || fail "1 under the band: $out"
+
+out="$(tick $B 60 30 "${H[@]}")"
+mapfile -t L <"$T/g-$B/shed" 2>/dev/null
+[[ "$out" == *"SHED boxa us+sy 90% > 80% (env)"* && "${L[0]:-}" == "# by=cpu-guard box=boxa"* &&
+   "${L[1]:-}" == job-a-cron.sh && "${L[2]:-}" == job-b-cron.sh && ${#L[@]} == 3 ]] &&
+  pass "2 over the band: the switch lists the cnf's shed_jobs" || fail "2 the switch: $out / ${L[*]:-no file}"
+read -r c1 <"$T/cordon/$B" 2>/dev/null || c1=""
+[[ "$c1" =~ ^until=([0-9]+)\ at=.*\ by=cpu-guard\ min=10$ ]] && u1="${BASH_REMATCH[1]}" &&
+  pass "2 over the band: a by=cpu-guard cordon of 10 min" || { u1=0; fail "2 the cordon: '$c1'"; }
+[[ "$(notes $B)" == 1 ]] && grep -q -- "--to orchestrator --kind note" "$T/send.log" &&
+  pass "2 over the band: one note to the orchestrator" || fail "2 notes: $(notes $B) ($(cat "$T/send.log"))"
+
+sed -i "1s/until=[0-9]*/until=$((u1 - 5))/" "$T/cordon/$B"
+out="$(tick $B 70 25 "${H[@]}")"
+read -r c2 <"$T/cordon/$B"
+[[ "$out" == *"still shed"* && "$(notes $B)" == 1 && "$c2" =~ ^until=([0-9]+) && ${BASH_REMATCH[1]} -ge $u1 ]] &&
+  pass "3 still over: no second note, the cordon is renewed" || fail "3 still over: $out / notes $(notes $B) / $c2"
+
+out="$(tick $B 50 25 "${H[@]}")"
+[[ "$out" == *"75% not under 70% yet: still shed"* && -e "$T/g-$B/shed" && "$(notes $B)" == 1 ]] &&
+  pass "4 at 75 % (between 70 and 80): still shed" || fail "4 no flapping: $out"
+
+out="$(tick $B 40 20 "${H[@]}")"
+[[ "$out" == *"UNDO us+sy 60% < 70%"* && ! -e "$T/g-$B/shed" && ! -e "$T/cordon/$B" && "$(notes $B)" == 2 ]] &&
+  pass "5 under 70 %: UNDO, switch and cordon gone, one note" || fail "5 undo: $out / notes $(notes $B)"
+
+# --- 6: someone else's cordon -------------------------------------------------
+B=boxb; H=(CPU_GUARD_HIGH_PCT=80); mkdir -p "$T/cordon"
+printf 'until=%s at=x by=c-001 min=240\n' "$((EPOCHSECONDS + 9999))" >"$T/cordon/$B"
+cp "$T/cordon/$B" "$T/other"
+tick $B 10 10 "${H[@]}" >/dev/null; tick $B 80 15 "${H[@]}" >/dev/null; tick $B 10 10 "${H[@]}" >/dev/null
+cmp -s "$T/cordon/$B" "$T/other" && [[ ! -e "$T/g-$B/shed" ]] &&
+  pass "6 a cordon set by someone else is kept through shed and undo" || fail "6 the other cordon: $(cat "$T/cordon/$B" 2>&1)"
+
+# --- 7: where the band comes from ---------------------------------------------
+B=boxn
+tick $B 10 10 >/dev/null; out="$(tick $B 90 9)"
+[[ "$out" == *"unguarded (no band"* && ! -e "$T/g-$B/shed" ]] && pass "7 no band: unguarded at 99 %" || fail "7 no band: $out"
+B=boxenv; printf 'SPOOL_DESK_BOX=boxenv\nSPOOL_BOX_CPU_HIGH_PCT="70"\n' >"$T/$B.box.env"
+tick $B 10 10 >/dev/null; out="$(tick $B 60 15)"
+[[ "$out" == *"75% > 70% (box.env)"* && -e "$T/g-$B/shed" ]] && pass "7 box.env SPOOL_BOX_CPU_HIGH_PCT is the band" || fail "7 box.env: $out"
+out="$(tick $B 60 15 CPU_GUARD_HIGH_PCT=90)"
+[[ "$out" == *"UNDO"* ]] && pass "7 the env band wins over box.env (75 % < 80 %: undone)" || fail "7 env wins: $out"
+B=boxc
+tick $B 10 10 >/dev/null; out="$(tick $B 50 15)"
+[[ "$out" == *"65% > 60% (cnf)"* ]] && pass "7 the cnf's high_pct_by_box.<box> is the band" || fail "7 cnf: $out"
+B=boxd; tick $B 10 10 >/dev/null; out="$(tick $B 50 15 CPU_GUARD_HIGH_PCT=abc)"; rc=$?
+[[ "$out" == *"FATAL a band must be 1..100"* ]] && pass "7 a bad band is refused" || fail "7 bad band (rc $rc): $out"
+B=boxr; tick $B 10 10 >/dev/null; cp "$T/g-$B/stat" "$T/s0"
+out="$(tick $B 80 15 CPU_GUARD_HIGH_PCT=80 DRY_RUN=1)"
+[[ "$out" == *"WOULD SHED"* && ! -e "$T/g-$B/shed" && ! -e "$T/cordon/$B" ]] && cmp -s "$T/g-$B/stat" "$T/s0" &&
+  pass "7 DRY_RUN=1 says WOULD SHED and writes nothing, its sample included" || fail "7 dry run: $out"
+
+# --- 8: the switch in cron-no-stack.sh ----------------------------------------
+sw="$T/switch"; printf '# by=cpu-guard\njob-a-cron.sh\ncpu-guard-cron.sh\n' >"$sw"
+for j in job-a-cron.sh job-b-cron.sh cpu-guard-cron.sh; do printf '#!/usr/bin/env bash\necho RAN %s\n' "$j" >"$T/$j"; chmod +x "$T/$j"; done
+cns() { env SPOOL_ROOT="$T/spool-cns" CRON_NO_STACK_SHED_FILE="$sw" CRON_NO_STACK_ALERT_SEND_BIN=none bash "$CNS" "$T/locks/$1.lock" "${@:2}" 2>&1; }
+out="$(cns a "$T/job-a-cron.sh")"; rc=$?
+[[ $rc == 0 && "$out" == *"SHED job-a-cron.sh"* && "$out" != *RAN* ]] && pass "8 a job the switch names is shed: SHED, exit 0, not run" || fail "8 shed by path (rc $rc): $out"
+out="$(cns a2 /bin/bash "$T/job-a-cron.sh")"
+[[ "$out" == *"SHED job-a-cron.sh"* && "$out" != *RAN* ]] && pass "8 also as \`/bin/bash <script>\` (the box-cron line)" || fail "8 shed as bash arg: $out"
+out="$(cns b /bin/bash "$T/job-b-cron.sh")"
+[[ "$out" == *"RAN job-b-cron.sh"* ]] && pass "8 a job the switch does not name runs" || fail "8 unnamed job: $out"
+out="$(cns g /bin/bash "$T/cpu-guard-cron.sh")"
+[[ "$out" == *"RAN cpu-guard-cron.sh"* ]] && pass "8 the guard itself is never shed" || fail "8 guard shed: $out"
+rm -f "$sw"; out="$(cns a3 "$T/job-a-cron.sh")"
+[[ "$out" == *"RAN job-a-cron.sh"* ]] && pass "8 no switch file: the job runs" || fail "8 no switch: $out"
+
+# --- 9: the fork cost of a steady tick ----------------------------------------
+shims="$T/shims"; mkdir -p "$shims"; : >"$T/shim.log"
+for b in cat date sed awk grep head tail cut mkdir mv rm yq hostname stat; do
+  r="$(command -v "$b")" || continue
+  printf '#!/bin/sh\necho %s >>"%s"\nexec %s "$@"\n' "$b" "$T/shim.log" "$r" >"$shims/$b"; chmod +x "$shims/$b"
+done
+B=boxsteady; H=(CPU_GUARD_HIGH_PCT=80)
+tick $B 10 10 "${H[@]}" >/dev/null; tick $B 20 10 "${H[@]}" >/dev/null
+: >"$T/shim.log"; out="$(tick $B 20 10 "${H[@]}" PATH="$shims:$PATH")"
+PATH="$shims:$PATH" date >/dev/null
+n=0; while IFS= read -r l; do n=$((n + 1)); done <"$T/shim.log"
+[[ "$out" == *"OK boxsteady us+sy 30%"* && "$n" == 1 ]] &&
+  pass "9 a steady tick execs none of the counted commands (control: the date after it is counted)" ||
+  fail "9 a steady tick exec'd $((n - 1)) counted command(s): $(tr '\n' ' ' <"$T/shim.log") / $out"
+
+# --- 10: a tick too soon after the last one -----------------------------------
+B=boxt; H=(CPU_GUARD_HIGH_PCT=80)
+tick $B 10 10 "${H[@]}" >/dev/null; cp "$T/g-$B/stat" "$T/t0"
+out="$(tick $B 95 5 "${H[@]}" CPU_GUARD_MIN_GAP_S=30)"
+[[ "$out" == *"(< 30 s): no verdict this tick, it is kept"* && ! -e "$T/g-$B/shed" ]] && cmp -s "$T/g-$B/stat" "$T/t0" &&
+  pass "10 a tick under 30 s after the last sample: no verdict, the sample kept" || fail "10 too soon: $out"
+
+[[ $fails -eq 0 ]] && echo "PASS: all cpu-guard.tst.sh assertions" || echo "FAIL: $fails cpu-guard.tst.sh assertion(s)"
+exit $((fails > 0))

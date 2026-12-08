@@ -43,7 +43,7 @@
 # @example NET_BEAT_CMD=check NET_BEAT_SINCE=2026-10-20T10:00:00Z ./run -a do_net_beat_continuity
 #------------------------------------------------------------------------------
 
-NBC_ASSET="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../features/net/assets/etc/NetworkManager/dispatcher.d/no-wait.d/50-beat-poke.sh"
+NBC_ASSET="$(cd "${BASH_SOURCE[0]%/*}" && pwd)/../features/net/assets/etc/NetworkManager/dispatcher.d/no-wait.d/50-beat-poke.sh"
 NBC_REL=etc/NetworkManager/dispatcher.d
 NBC_LINK_TO=no-wait.d/50-beat-poke.sh
 

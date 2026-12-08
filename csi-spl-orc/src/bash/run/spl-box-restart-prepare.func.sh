@@ -22,8 +22,8 @@
 # Test seams: LEASE_PROC_ROOT (/proc), BOX_RESTART_PS_CMD (ps), BOX_RESTART_SEND
 # (spool-send.sh), BOX_RESTART_NOW (the snapshot's UTC stamp).
 declare -F spool_proc_env_get >/dev/null ||
-  source "$(dirname "${BASH_SOURCE[0]}")/../features/spawn-agents/lib/proc-owner.inc.sh"
-SPL_BRS_RUN_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  source "${BASH_SOURCE[0]%/*}/../features/spawn-agents/lib/proc-owner.inc.sh"
+SPL_BRS_RUN_DIR="$(cd "${BASH_SOURCE[0]%/*}" && pwd)"
 
 do_spl_box_restart_prepare() {
   local dry="${DRY_RUN:-1}" root="${SPOOL_ROOT:-/var/spool-hub}" utc snap dir rc=0
@@ -63,7 +63,7 @@ spl_brs_desk() {
 
 # spl_brs_desk_dir -> the desk-cron checkout: BOX_RESTART_DESK, else derived
 # from this tree (SPL_DESK_DIR, spl_run_paths; no literal path, SPL-5527).
-declare -F spl_run_paths >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/../../../lib/bash/funcs/spl-run-paths.func.sh"
+declare -F spl_run_paths >/dev/null || source "${BASH_SOURCE[0]%/*}/../../../lib/bash/funcs/spl-run-paths.func.sh"
 spl_brs_desk_dir() {
   spl_run_paths >/dev/null 2>&1 || true
   printf '%s\n' "${BOX_RESTART_DESK:-${SPL_DESK_DIR:-}}"

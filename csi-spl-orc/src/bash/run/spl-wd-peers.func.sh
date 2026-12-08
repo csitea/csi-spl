@@ -29,12 +29,12 @@
 # @example ./run -a do_spl_wd_peers
 #------------------------------------------------------------------------------
 declare -F spl_wd_inst_start >/dev/null ||
-  source "$(dirname "${BASH_SOURCE[0]}")/spl-wd-inst-start.func.sh"
+  source "${BASH_SOURCE[0]%/*}/spl-wd-inst-start.func.sh"
 
-SPL_WD_PEERS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SPL_WD_PEERS_DIR="$(cd "${BASH_SOURCE[0]%/*}" && pwd)"
 
 # spl_box_name: the box name from the config, never the hostname (SPL-4201)
-declare -F spl_box_name >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/../../../lib/bash/funcs/spl-desk-box.func.sh"
+declare -F spl_box_name >/dev/null || source "${BASH_SOURCE[0]%/*}/../../../lib/bash/funcs/spl-desk-box.func.sh"
 
 do_spl_wd_peers() {
   local dir now i

@@ -46,7 +46,7 @@
 # @param ASKS_FLEET ASKS_ENV ASKS_TENANT ASKS_DESK_BOX ASKS_HUB_CMD (optional) - as do_spl_asks_open
 # @example GROUP_EPIC=SPL-2151 GROUP_WIDTH=2 GROUP_ROWS=/tmp/spl-2151.rows ./run -a do_spl_spawn_group_put
 
-SPL_SPAWN_GROUP_RUN_DIR="$(dirname "${BASH_SOURCE[0]}")"
+SPL_SPAWN_GROUP_RUN_DIR="${BASH_SOURCE[0]%/*}"
 
 # The lane map and issue readers live in the stall check.
 spl_spawn_group_need_stall() {

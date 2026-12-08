@@ -103,3 +103,75 @@ second start exits at once with rc 0 and one SKIP line, the first finishes,
 one job ran. The red control cuts the wrapper out of the same line and sees
 two jobs at once. It also checks the exit code passes through, a daemon left
 behind holds no lock, and a re-install keeps the lock.
+
+## 4. The CPU guard sheds the every-minute crons (SPL-7426)
+
+Owner HUM-10, 2026-12-08: "this box must not overreach more than 80 %". The
+hub's fleet load band only gates NEW lanes (`do_spl_box_pick`); nothing shed
+load that was already running. Measured on the satellite box, 2026-12-08
+(ftrace `sched_process_fork`, 60 s, n=1): 2301 forks/s, of them 314/s under
+cron, 732/s two `do_spl_watchdog` loops, 285/s two `do_spl_dispatch_lease`
+loops, the rest agent lanes and their tests.
+
+### 4.1 The guard
+
+The box-cron row `cpu-guard` runs
+`csi-spl-orc/src/bash/scripts/cpu-guard-cron.sh` every minute (through this
+wrapper, which never sheds it):
+
+1. One sample: the `cpu` line of `/proc/stat`, read with a bash builtin,
+   against the one the last tick saved in `$SPOOL_ROOT/.cpu-guard/stat`.
+   us+sy % of that minute = (user + nice + system + irq + softirq) of all
+   the jiffies. A steady tick execs nothing.
+2. The band, the first one set: `CPU_GUARD_HIGH_PCT` (env), the box's own
+   `box.env` `SPOOL_BOX_CPU_HIGH_PCT`, the cnf
+   `env.box.cpu_guard.high_pct_by_box.<box>` (`<env>.env.yaml` over
+   `all.env.yaml`, cached until a cnf file changes). A box id is estate
+   data, so a box that may not be named in this public repo sets its band in
+   its `box.env`. A box with none is unguarded.
+3. Over the high mark: SHED. It writes the switch
+   `$SPOOL_ROOT/.cpu-guard/shed` (`CRON_NO_STACK_SHED_FILE`), one job per
+   line from cnf `env.box.cpu_guard.shed_jobs`; cordons the box
+   (`dispatch/cordon/<box>`, `by=cpu-guard`, `cordon_min` minutes, renewed
+   every minute while shed; a cordon someone else set is kept); sends one
+   note to the orchestrator (task `cpu-guard-<box>`).
+4. Under high - `hysteresis_pct` (10): UNDO. The switch goes, its own cordon
+   is lifted, one note. Between the two marks it stays as it is.
+
+`DRY_RUN=1 bash cpu-guard-cron.sh` says what it would do and writes nothing.
+Its log: `<state dir>/cpu-guard/cron.log`, one `OK`, `SHED` or `UNDO` line a
+minute.
+
+### 4.2 The switch
+
+While the switch file exists, this wrapper reads it (builtins, before the
+lock) and a job it names, by the basename of its script (also for
+`/bin/bash '<script>'`), does not start: one line `SHED <job>: the box is over
+its CPU band` to the line's own log, exit 0. The log stays fresh, so the
+heartbeat snitch does not read a shed job as silent. No file: one test, no
+fork. The cordon is the marker `do_spl_box_cordon` writes: it holds new
+lanes on the box whose placer reads it (the orch holder's).
+
+### 4.3 The fork cost of every `./run`
+
+Each every-minute cron runs one or more `./run`. Its bootstrap forked 66
+times (29 execs) before its action; now 31 (10), n=5 each, ftrace on the
+satellite box:
+
+- the log tee is one `sed` per stream (`p` raw to stdout, the masks, `w`
+  masked to the log), exec'd in its process substitution: was tee, its
+  `>( )` and sed;
+- the eager orc func files read `${BASH_SOURCE[0]%/*}`, not
+  `$(dirname ...)`;
+- no `mkdir -p` of a dir that is there; `printf '%()T'` for the log stamp;
+  `$HOSTNAME` for `hostname -s`.
+
+### 4.4 Tests
+
+`csi-spl-orc/src/bash/tests/cpu-guard.tst.sh`: a stubbed `/proc/stat` under
+and over the band, the hysteresis, someone else's cordon, where the band
+comes from, the dry run, the switch on and off in this wrapper, and a steady
+tick that execs nothing. `run-fork-budget.tst.sh`: counting shims on PATH, a
+warm `./run` of orc, iac and utl execs no tee, no date, no hostname, no
+mkdir, at most 2 sed, and (orc) no dirname. Both were red on the tree before
+SPL-7426.

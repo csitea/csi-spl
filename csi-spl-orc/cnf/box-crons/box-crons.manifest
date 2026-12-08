@@ -70,6 +70,9 @@ zombie-topics     | */15 * * * *    | src/bash/scripts/zombie-topics-cron.sh    
 reflection        | */15 * * * *    | src/bash/scripts/reflection-cron.sh                     | reflection/cron.log   | | desk
 # SPL-4988 (spec 065 L15): a master commit older than the limit has no release note row; posts from the dispatch holder's box
 release-notes-lag-alarm | */15 * * * * | src/bash/scripts/release-notes-lag-alarm-cron.sh | release-notes-lag-alarm/cron.log | | desk
+# SPL-7426 (owner HUM-10 2026-12-08: a box must not overreach its CPU band): over its band high the every-minute crons of
+# cnf env.box.cpu_guard.shed_jobs skip (the switch cron-no-stack.sh reads), the box is cordoned, one note; undone below
+cpu-guard           | * * * * *          | src/bash/scripts/cpu-guard-cron.sh | cpu-guard/cron.log |
 # reliability round (spec 146, SPL-4064): one row per box check; row 10 runs
 # in workflow 45_db-backup.yml. Cadences: csi-spl-doc/specs/146-reliability-round/tasks.md section 4.
 rel-systemd-unit    | */5 * * * *        | src/bash/scripts/rel-systemd-unit-cron.sh | rel/systemd-unit.log |

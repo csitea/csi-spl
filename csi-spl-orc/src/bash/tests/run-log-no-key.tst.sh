@@ -78,7 +78,7 @@ done
 
 # --- control: the same orc probe, the mask replaced by cat, leaks ------------
 d="$(probe_tree csi-spl-orc control)"
-sed -i 's/^do_mask_private_keys() {$/do_mask_private_keys() { cat; return; }\n_unused_mask() {/' "$d/src/bash/run/run.sh"
+sed -i 's/^do_mask_private_keys_sed() {$/do_mask_private_keys_sed() { RUN_MASK_SED=(); return; }\n_unused_mask() {/' "$d/src/bash/run/run.sh"
 key="$(fake_key)"; h="$T/home-control"; mkdir -p "$h"
 (cd "$d" && HOME="$h" VAR_DIR="$T/var-control" PROBE_KEY="$key" ./run -a do_key_probe </dev/null >/dev/null 2>&1)
 logs_hold "$h" "$key" && pass "CONTROL an unmasked tee leaks the key into the log" ||

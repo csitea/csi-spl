@@ -33,13 +33,22 @@
 #   CRON_NO_STACK_ALERT_TASK: spool task id (default "cron-no-stack").
 #   CRON_NO_STACK_ALERT_SEND_BIN: spool-send.sh or a compatible tool (default
 #     the orc spool-send.sh next to this script); "none" sends nothing.
+#   CRON_NO_STACK_SHED_FILE: the CPU guard's switch (default
+#     $SPOOL_ROOT/.cpu-guard/shed). While it exists, a job it names (one per
+#     line, the basename of the job's script; `#` lines are comments) is not
+#     run: one SHED line, exit 0. cpu-guard-cron.sh writes it while the box is
+#     over its CPU band and removes it below (SPL-7426); it never sheds itself.
+#     No file: one test, no fork.
 #
-# Exit: <command>'s code, 0 on a skip, 2 usage (no lock or command, no flock,
+# Exit: <command>'s code, 0 on a skip or a shed, 2 usage (no lock or command, no flock,
 # the lock file cannot be opened), 3 the holder is stuck.
 set -uo pipefail
 
 # spl_box_name: the box name from the config, never the hostname (SPL-4201)
-_box_lib="$(dirname "$0")/../../../lib/bash/funcs/spl-desk-box.func.sh"
+# Parameter expansion, not dirname/basename/date/mkdir/rm on the run path:
+# every frequent cron line starts here, each fork counts (SPL-7426).
+_here="${0%/*}"; [ "$_here" = "$0" ] && _here=.
+_box_lib="$_here/../../../lib/bash/funcs/spl-desk-box.func.sh"
 # shellcheck source=/dev/null
 [ -r "$_box_lib" ] && source "$_box_lib"
 box() { if declare -F spl_box_name >/dev/null; then spl_box_name; else hostname -s; fi; }
@@ -66,7 +75,7 @@ alert_from() {
 alert_stuck() {
   local rec="$1" body="$2" marker="$lock.stuck"
   [ "$(cat "$marker" 2>/dev/null)" = "$rec" ] && { say "INFO the alert for this stuck holder was sent already ($marker)"; return 0; }
-  local send="${CRON_NO_STACK_ALERT_SEND_BIN:-$(dirname "$0")/../features/spawn-agents/scripts/spool-send.sh}"
+  local send="${CRON_NO_STACK_ALERT_SEND_BIN:-$_here/../features/spawn-agents/scripts/spool-send.sh}"
   [ "$send" = none ] && return 0
   [ -f "$send" ] || { say "WARN no spool-send.sh at $send: stuck alert not sent"; return 0; }
   local from; from="$(alert_from)" || { say "WARN no agent id to send the stuck alert from (CRON_NO_STACK_ALERT_FROM, SPOOL_AGENT_ID, LEASE_ORCH of $SPOOL_ROOT/dispatch/lease.conf): not sent"; return 0; }
@@ -84,8 +93,19 @@ alert_stuck() {
 [ "$#" -ge 2 ] || { say "FATAL usage: cron-no-stack.sh <lock file> <command> [args...]"; exit 2; }
 lock="$1"; shift
 case "$lock" in /*) ;; *) say "FATAL the lock file must be an absolute path, got: '$lock'"; exit 2 ;; esac
+# The CPU guard's one switch (SPL-7426): a shed job does not start at all.
+shed_file="${CRON_NO_STACK_SHED_FILE:-$SPOOL_ROOT/.cpu-guard/shed}"
+if [ -f "$shed_file" ]; then
+  job="${1##*/}"
+  case "$job" in bash | sh) job="${2:-}"; job="${job##*/}" ;; esac
+  if [ "$job" != cpu-guard-cron.sh ]; then
+    while IFS= read -r l || [ -n "$l" ]; do
+      [ "$l" = "$job" ] && { say "SHED $job: the box is over its CPU band ($shed_file): this start exits"; exit 0; }
+    done <"$shed_file"
+  fi
+fi
 command -v flock >/dev/null 2>&1 || { say "FATAL flock is not installed: $1 not run"; exit 2; }
-mkdir -p "$(dirname "$lock")" 2>/dev/null
+[ -d "${lock%/*}" ] || mkdir -p "${lock%/*}" 2>/dev/null
 exec 9>>"$lock" || { say "FATAL cannot open the lock file $lock: $1 not run"; exit 2; }
 if ! flock -n 9; then
   rec="$(head -n 1 "$lock" 2>/dev/null)"
@@ -99,17 +119,17 @@ if ! flock -n 9; then
   [[ "$max" =~ ^[0-9]{1,9}$ ]] || max=1800
   max=$(( 10#$max ))
   if [[ "$hstart" =~ ^[0-9]+$ ]]; then
-    age=$(( $(date +%s) - hstart ))
+    age=$(( EPOCHSECONDS - hstart ))
     if [ "$age" -gt "$max" ]; then
-      msg="STUCK ${hjob:-?} held $age s by pid ${hpid:-?} on $(box) (max $max s): $lock; this start of $(basename "$1") exits 3"
+      msg="STUCK ${hjob:-?} held $age s by pid ${hpid:-?} on $(box) (max $max s): $lock; this start of ${1##*/} exits 3"
       say "$msg"
       alert_stuck "$rec" "$msg"
       exit 3
     fi
   fi
-  say "SKIP an earlier run of ${hjob:-$(basename "$1")} (pid ${hpid:-?}) still holds $lock: this start exits"
+  say "SKIP an earlier run of ${hjob:-${1##*/}} (pid ${hpid:-?}) still holds $lock: this start exits"
   exit 0
 fi
-rm -f "$lock.stuck"
-printf 'pid=%s start=%s job=%s\n' "$$" "$(date +%s)" "$(basename "$1")" >"$lock"
+[ ! -e "$lock.stuck" ] || rm -f "$lock.stuck"
+printf 'pid=%s start=%s job=%s\n' "$$" "$EPOCHSECONDS" "${1##*/}" >"$lock"
 CRON_NO_STACK_LOCK="$lock" "$@" 9>&-

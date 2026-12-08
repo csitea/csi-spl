@@ -409,9 +409,9 @@ main() {
   do_detect_log_mode
   [[ "${RUN_STDOUT_IS_DATA:-0}" == "1" || "$RUN_LOG_COMPACT" == "1" ]] || do_flush_screen
   do_set_vars "$@"
-  ts=$(date "+%Y%m%d_%H%M%S")
+  printf -v ts '%(%Y%m%d_%H%M%S)T' -1
   main_log_dir=~/var/log/${PROJ:-run.sh}/
-  mkdir -p $main_log_dir
+  [[ -d $main_log_dir ]] || mkdir -p $main_log_dir
   # The two tees are named fds with known pids, so the exit can wait for them:
   # an unwaited tee could copy the last stdout line after ./run returned, and a
   # caller doing `./run ... >f; grep f` read f too early (SPL-2820). Each fd
@@ -432,27 +432,39 @@ main() {
 }
 
 # do_run_log_tee <log>: the tee of main. stdin goes to stdout unchanged and to
-# <log> with private key values masked (do_mask_private_keys): an action that
-# prints a secret once on stdout, as do_spl_tenant_create prints the tenant
-# root private key, must not leave it in a group-readable run log (SPL-3614).
-# Waits for the masking writer, so the log is complete when this tee ends.
+# <log> with private key values masked (do_mask_private_keys_sed): an action
+# that prints a secret once on stdout, as do_spl_tenant_create prints the
+# tenant root private key, must not leave it in a group-readable run log
+# (SPL-3614). ONE sed does both (p: the raw line to stdout; the masks; w: the
+# masked line to <log>) and replaces this subshell (exec): 1 fork per stream,
+# was 4 (tee, its >( ) and sed), so 6 fewer per ./run (SPL-7426, the every-
+# minute crons' fork cost). sed flushes a w file after every line, so the log
+# is complete when this process ends.
 do_run_log_tee() {
-  tee >(do_mask_private_keys >"$1")
-  wait $! 2>/dev/null || true
+  do_mask_private_keys_sed
+  exec sed -u -n -E -e p "${RUN_MASK_SED[@]}" -e "w $1"
 }
 
-# do_mask_private_keys: a stdin-to-stdout filter that replaces the value of a
-# "..private_key": "<v>" JSON field (or ..privateKey, any case; a \" or \\ in
-# <v> stays inside it), a ..PRIVATE_KEY=<v> assignment and a PEM PRIVATE KEY
-# block (one line or many) with <redacted>. A mask hides only the
-# shapes it names: an action prints a secret in one of them, or not at all.
+# do_mask_private_keys_sed: sets RUN_MASK_SED, the masks as sed -E -e args.
+# They replace the value of a "..private_key": "<v>" JSON field (or
+# ..privateKey, any case; a \" or \\ in <v> stays inside it), a
+# ..PRIVATE_KEY=<v> assignment and a PEM PRIVATE KEY block (one line or many)
+# with <redacted>; the lines inside a many-line block are dropped. A mask
+# hides only the shapes it names: an action prints a secret in one of them,
+# or not at all.
+do_mask_private_keys_sed() {
+  RUN_MASK_SED=(
+    -e 's/("[A-Za-z0-9_]*private_?key"[[:space:]]*:[[:space:]]*")([^"\\]|\\.)*"/\1<redacted>"/gI'
+    -e 's/([A-Za-z0-9_]*private_?key=)[^[:space:]"]+/\1<redacted>/gI'
+    -e 's/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*-----END [A-Z0-9 ]*PRIVATE KEY-----/<redacted private key>/g'
+    -e '/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/,/-----END [A-Z0-9 ]*PRIVATE KEY-----/{/-----END [A-Z0-9 ]*PRIVATE KEY-----/!d;s/.*/<redacted private key>/;}'
+  )
+}
+
+# do_mask_private_keys: the same masks as a stdin-to-stdout filter.
 do_mask_private_keys() {
-  sed -u -E \
-    -e 's/("[A-Za-z0-9_]*private_?key"[[:space:]]*:[[:space:]]*")([^"\\]|\\.)*"/\1<redacted>"/gI' \
-    -e 's/([A-Za-z0-9_]*private_?key=)[^[:space:]"]+/\1<redacted>/gI' \
-    -e 's/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*-----END [A-Z0-9 ]*PRIVATE KEY-----/<redacted private key>/g' \
-    -e '/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/,/-----END [A-Z0-9 ]*PRIVATE KEY-----/c\
-<redacted private key>'
+  do_mask_private_keys_sed
+  sed -u -E "${RUN_MASK_SED[@]}"
 }
 
 # do_wait_tees: the EXIT trap of main, so an `exit` from error_handler or an
@@ -681,16 +693,16 @@ _do_log_resolve_dir() {
     local _log_dir
     if [[ -n "${LOG_DIR:-}" ]]; then
       _log_dir="$LOG_DIR"
-      mkdir -p "$_log_dir" 2>/dev/null || true
+      [[ -d "$_log_dir" ]] || mkdir -p "$_log_dir" 2>/dev/null || true
     elif [[ -n "${PROJ:-}" && -n "${ORG:-}" && -n "${APP:-}" ]]; then
       _log_dir="${VAR_DIR:-/var}/${ORG}/${APP}/${PROJ}/dat/log/bash"
-      if ! mkdir -p "$_log_dir" 2>/dev/null; then
+      if [[ ! -d "$_log_dir" ]] && ! mkdir -p "$_log_dir" 2>/dev/null; then
         _log_dir="${PROJ_PATH:-$(pwd)}/dat/log/bash"
-        mkdir -p "$_log_dir" 2>/dev/null || true
+        [[ -d "$_log_dir" ]] || mkdir -p "$_log_dir" 2>/dev/null || true
       fi
     else
       _log_dir="${PROJ_PATH:-$(pwd)}/dat/log/bash"
-      mkdir -p "$_log_dir" 2>/dev/null || true
+      [[ -d "$_log_dir" ]] || mkdir -p "$_log_dir" 2>/dev/null || true
     fi
     log_dir="$_log_dir"
     export LOG_DIR="$log_dir"
@@ -708,7 +720,7 @@ _do_log_resolve_file() {
   if [[ "${_do_log_off:-}" != "$log_dir" ]] &&
     [[ ! -w "$log_dir" || ( -e "$log_file" && ! -w "$log_file" ) ]]; then
     local _log_fb="${TMPDIR:-/tmp}/run-log-${EUID}"
-    if [[ "$log_dir" != "$_log_fb" ]] && mkdir -p "$_log_fb" 2>/dev/null && [[ -w "$_log_fb" ]]; then
+    if [[ "$log_dir" != "$_log_fb" ]] && { [[ -d "$_log_fb" ]] || mkdir -p "$_log_fb" 2>/dev/null; } && [[ -w "$_log_fb" ]]; then
       echo "WARN log $log_file is not writable, logging to $_log_fb" >&2
       export LOG_DIR="$_log_fb" && _do_log_dir_ready="$_log_fb" && log_dir="$_log_fb"
       log_file="$log_dir/${PROJ:-run}.${_do_log_day}.log"
@@ -836,7 +848,7 @@ do_set_vars_paths_bash() {
   declare -gx APP_PATH="$(cd "${unit_run_dir:-}/../../../.." && pwd)" && export APP_PATH
   declare -gx ORG_PATH="$(cd "${unit_run_dir:-}/../../../../.." && pwd)" && export ORG_PATH
   declare -gx BASE_PATH="$(cd "${unit_run_dir:-}/../../../../../.." && pwd)" && export BASE_PATH
-  declare -gx HOST_NAME="$(hostname -s)" && export HOST_NAME
+  declare -gx HOST_NAME="${HOSTNAME%%.*}" && export HOST_NAME
 }
 
 do_set_vars() {

@@ -28,9 +28,9 @@
 # spl_role_seat: the role seat ids in their live vendor letter (SPL-1695)
 declare -F spl_role_seat >/dev/null || source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../features/spawn-agents/lib/spool-env.inc.sh"
 declare -F spl_lease_detach >/dev/null ||
-  source "$(dirname "${BASH_SOURCE[0]}")/spl-dispatch-lease.func.sh"
+  source "${BASH_SOURCE[0]%/*}/spl-dispatch-lease.func.sh"
 
-SPL_WD_ENSURE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SPL_WD_ENSURE_DIR="$(cd "${BASH_SOURCE[0]%/*}" && pwd)"
 
 # The watchdog dir. Seats are not required and are not read here.
 spl_wd_ensure_init() {

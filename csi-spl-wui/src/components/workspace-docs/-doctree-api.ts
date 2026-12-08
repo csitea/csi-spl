@@ -15,7 +15,9 @@ export { DOC_MEDIA_DENY, DOC_MEDIA_MAX, DOC_MEDIA_TYPES, docMediaCheck, docMedia
 export type DocHead = { id: string, title: string, description?: string, rev: number, items: number, root: string, topic_id: string, updated_at: string }
 export type DocItem = { id: string, parent: string, ord: number, outline: string, depth: number, title: string, body: string, attrs: Record<string, unknown>, rev: number }
 export type DocChildren = { doc: string, rev: number, parent: string, path: number[], outline: string, items: DocItem[] }
-export type DocGrid = { doc: string, rev: number, total: number, items: DocItem[] }
+export type DocGrid = { doc: string, rev: number, total: number, items: DocItem[], facets?: Record<string, string[]> }
+/** the grid's narrowing (SPL-7509): cols = contains per column (f.<col>), picks = equal values (level, a.<key>), facets = the keys whose present values to list */
+export type GridFilters = { cols?: Record<string, string>, picks?: Record<string, string>, facets?: string[] }
 /** one row of the Qto tree (spec 120): a folder, or a document (doc = its id; id '' = a document an older hub made without a node) */
 export type DocNode = { id: string, kind: 'folder' | 'doc', name: string, title: string, description: string, doc: string, child_count: number }
 export type DocHit = { doc: string, item: string, title: string, rank: number }
@@ -218,9 +220,13 @@ export function useDocTree() {
     children: (doc: string, parent = '') => call<DocChildren>('GET', `/${enc(doc)}/children${parent ? '?parent=' + enc(parent) : ''}`),
     /** the item and everything under it, in document order; no item = the whole document (the doc view, print) */
     subtree: (doc: string, item = '') => call<{ rev: number, items: DocItem[] }>('GET', `/${enc(doc)}/subtree${item ? '?item=' + enc(item) : ''}`),
-    grid: (doc: string, q: string, sort: string, desc: boolean) => {
+    /** f: the column filters, value pickers and facets (GridFilters); a blank filter or pick is left out */
+    grid: (doc: string, q: string, sort: string, desc: boolean, f: GridFilters = {}) => {
       const p = new URLSearchParams()
       if (q.trim()) p.set('q', q.trim())
+      for (const [c, v] of Object.entries(f.cols ?? {})) if (v.trim()) p.set('f.' + c, v.trim())
+      for (const [k, v] of Object.entries(f.picks ?? {})) if (v.trim()) p.set(k === 'level' ? k : 'a.' + k, v.trim())
+      if (f.facets?.length) p.set('facets', f.facets.join(','))
       if (sort !== 'outline') p.set('sort', sort)
       if (desc) p.set('desc', '1')
       const qs = p.toString()

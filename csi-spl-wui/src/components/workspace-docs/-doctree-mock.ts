@@ -432,17 +432,83 @@ const SORTS: Record<string, (a: Wire, b: Wire) => number> = {
   depth: (a, b) => a.depth - b.depth,
 }
 
+/** the hub's column filter text: lower case, no space around a colon (status:open finds "status: open") */
+const fold = (s: string) => s.toLowerCase().replace(/ *: */g, ':')
+const META_SPACES = /\s+/g
+const attrText = (v: unknown) => (v === null || v === undefined ? '' : typeof v === 'string' ? v : JSON.stringify(v))
+function metaText(r: Wire): string {
+  return Object.keys(r.attrs).sort()
+    .map((k) => [k, r.attrs[k]] as const)
+    .filter(([, v]) => v !== null && v !== undefined && v !== '')
+    .map(([k, v]) => `${k}: ${attrText(v).replace(META_SPACES, ' ').trim()}`)
+    .join('\n')
+}
+const COL_TEXT: Record<string, (r: Wire) => string> = {
+  outline: (r) => r.outline, level: (r) => String(r.depth), title: (r) => r.title, body: (r) => r.body, meta: metaText,
+}
+
+/** the hub's f.<col> filters: each a case-insensitive contains, all must hold; null = a 400 */
+function colFilter(rows: Wire[], q: URLSearchParams): Wire[] | null {
+  for (const k of new Set(q.keys())) {
+    if (!k.startsWith('f.')) continue
+    const text = COL_TEXT[k.slice(2)]
+    const vals = q.getAll(k)
+    if (!text || vals.length !== 1 || vals[0].length > 200) return null
+    const needle = fold(vals[0].trim())
+    if (needle) rows = rows.filter((r) => fold(text(r)).includes(needle))
+  }
+  return rows
+}
+
+const KEY_RX = /^[A-Za-z0-9_.-]{1,64}$/
+const pickOf = (r: Wire, k: string) => (k === 'level' ? String(r.depth) : attrText(r.attrs[k.slice(2)]).trim().toLowerCase())
+
+/** the hub's level= and a.<key>= pickers: an equal value, any case; null = a 400 */
+function pick(rows: Wire[], q: URLSearchParams): Wire[] | null {
+  for (const k of new Set(q.keys())) {
+    if (k !== 'level' && !k.startsWith('a.')) continue
+    const vals = q.getAll(k)
+    const want = (vals[0] ?? '').trim().toLowerCase()
+    if (vals.length !== 1 || want.length > 200 || (k !== 'level' && !KEY_RX.test(k.slice(2)))) return null
+    if (k === 'level' && want && !(Number.isInteger(Number(want)) && Number(want) >= 1)) return null
+    if (want) rows = rows.filter((r) => pickOf(r, k) === want)
+  }
+  return rows
+}
+
+/** the hub's facets=: per key, the whole document's distinct values, numbers by value, text without case */
+function facets(rows: Wire[], keys: string[]): Record<string, string[]> {
+  const out: Record<string, string[]> = {}
+  for (const k of keys) {
+    const seen = new Map<string, string>()
+    for (const r of rows) {
+      const v = k === 'level' ? String(r.depth) : attrText(r.attrs[k]).trim()
+      if (v && !seen.has(v.toLowerCase())) seen.set(v.toLowerCase(), v)
+    }
+    out[k] = [...seen.values()].sort((a, b) => (/^\d+$/.test(a) && /^\d+$/.test(b) ? Number(a) - Number(b) : a.toLowerCase() < b.toLowerCase() ? -1 : a.toLowerCase() > b.toLowerCase() ? 1 : 0))
+  }
+  return out
+}
+
 function grid(d: Doc, q: URLSearchParams): MockReply {
   const sort = q.get('sort') || 'outline'
   const cmp = SORTS[sort]
   if (sort !== 'outline' && !cmp) return fail(400, 'bad_query', 'sort is outline, title, body, rev, depth or attr:<key>')
   const needle = (q.get('q') || '').trim().toLowerCase()
   let rows = subtree(d, d.root).slice(1).map((it) => wire(d, it))
+  const raw = (q.get('facets') || '').trim()
+  const keys = raw ? raw.split(',').map((k) => k.trim()) : []
+  if (keys.length > 10 || keys.some((k) => !KEY_RX.test(k))) return fail(400, 'bad_query', 'facets at most 10 keys')
+  const present = facets(rows, keys)
   if (needle) rows = rows.filter((r) => r.title.toLowerCase().includes(needle) || r.body.toLowerCase().includes(needle) || r.outline.startsWith(needle))
+  const cut = colFilter(rows, q)
+  const picked = cut && pick(cut, q)
+  if (!picked) return fail(400, 'bad_query', 'f.<col>, level=<n> and a.<key> are each one value of at most 200 characters')
+  rows = picked
   const desc = q.get('desc') === '1'
   if (cmp) rows = rows.map((r, i) => ({ r, i })).sort((a, b) => (desc ? cmp(b.r, a.r) : cmp(a.r, b.r)) || a.i - b.i).map((x) => x.r)
   else if (desc) rows.reverse()
-  return { status: 200, body: { doc: d.id, rev: d.rev, total: rows.length, items: rows } }
+  return { status: 200, body: { doc: d.id, rev: d.rev, total: rows.length, items: rows, ...(keys.length ? { facets: present } : {}) } }
 }
 
 function reads(d: Doc, sub: string, q: URLSearchParams): MockReply {

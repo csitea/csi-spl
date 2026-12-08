@@ -54,6 +54,12 @@ cat > "$T/bin/send" <<'EOF'
 #!/usr/bin/env bash
 echo "send $*" >> "$T/sent"; sleep "${SEND_SLEEP:-0}"
 EOF
+# the pane tty's stty -a (ROTATE_TTY_MODE): raw, as the CLI sets it, so the
+# S6 re-poke may send its C-c (a cooked tty gets none: wd-situations 11)
+cat > "$T/bin/ttymode" <<'EOF'
+#!/usr/bin/env bash
+echo 'speed 38400 baud; line = 0; -isig -icanon -echo'
+EOF
 # the restart: logs, the ONE counter, whether the T003 id lock is free and
 # whether it carries a judge lock fd; a rotate.log line in flight
 cat > "$T/bin/takeover" <<'EOF'
@@ -102,7 +108,7 @@ reset_box() {
   mkdir -p "$D" "$T/proc"; : > "$T/ps"; : > "$T/tmux/panes"
 }
 wd_env=(PROJ_PATH="$PROJ_ROOT" SPOOL_ROOT="$S" SPOOL_BOX_ENV="$S/box.env" LEASE_PROC_ROOT="$T/proc"
-  WD_PS_CMD="$T/bin/ps" ROTATE_TMUX="$T/bin/tmux" WD_SEND="$T/bin/send" WD_TAKEOVER_CMD="$T/bin/takeover"
+  WD_PS_CMD="$T/bin/ps" ROTATE_TMUX="$T/bin/tmux" ROTATE_TTY_MODE="$T/bin/ttymode" WD_SEND="$T/bin/send" WD_TAKEOVER_CMD="$T/bin/takeover"
   WD_SITUATIONS="$T/sit" LEASE_TRANSCRIPT_CMD=true)
 # wd <inst>: one tick of instance <inst> ("" = the 093 loop) under ./run's set -E + ERR trap
 wd() {

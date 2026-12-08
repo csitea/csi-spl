@@ -861,6 +861,25 @@ spl_rotate_tmux() {
   "${b[@]}" "${SPOOL_TM[@]}" "$@"
 }
 
+# spl_rotate_tty_raw PANE: 0 only when PANE's tty reads -isig (raw, as the
+# CLI sets it), the one state where C-c reaches the CLI as a key. On a cooked
+# tty (isig) the line discipline turns C-c into SIGINT to the foreground
+# process: under su --pty that is su, which ends the seat ("Session
+# terminated, killing shell..."; c-893 2026-12-08, SPL-7423 d2ff81e4). An
+# unreadable tty is not raw. ROTATE_TTY_MODE (tests): a command given PANE
+# that prints the stty -a text in place of reading #{pane_tty}.
+spl_rotate_tty_raw() {
+  local tty mode
+  if [[ -n "${ROTATE_TTY_MODE:-}" ]]; then
+    mode="$("$ROTATE_TTY_MODE" "$1" 2>/dev/null)" || return 1
+  else
+    tty="$(spl_rotate_tmux display-message -p -t "$1" '#{pane_tty}' 2>/dev/null)" || return 1
+    [[ "$tty" == /dev/* ]] || return 1
+    mode="$(timeout -k 1 3 stty -a -F "$tty" 2>/dev/null)" || return 1
+  fi
+  [[ " ${mode//[$'\n;']/ } " == *" -isig "* ]]
+}
+
 # spl_rotate_cli DIR COMM: 0 when the process in DIR (<proc>/<pid>) is the
 # CLI of ROTATE_KIND (default claude: its comm). Another kind is read as
 # agent-identity's kind_of does: argv[0], or argv[1] behind a node/python
@@ -1887,10 +1906,14 @@ spl_rotate_capture_e() { spl_rotate_tmux capture-pane -p -e -t "$1" 2>/dev/null;
 # a multi-row poke back into the box and /exit-clean was sent appended to it.
 # C-c empties every row, and is sent only to a box that holds text: on an
 # empty box it arms "Press Ctrl-C again to exit" (both measured 2026-10-02).
+# And only on a raw tty (spl_rotate_tty_raw): on a cooked one C-c is SIGINT
+# to su --pty and ends the seat, so nothing is sent or typed, 1, and
+# ROTATE_INPUT_READ says why (the callers log it).
 spl_rotate_type() {
   local pane="$1" cmd="$2"
   ROTATE_INPUT_READ="$(spl_rotate_input "$pane")" || { ROTATE_INPUT_READ="(no input box)"; return 1; }
   if [[ -n "$ROTATE_INPUT_READ" ]]; then
+    spl_rotate_tty_raw "$pane" || { ROTATE_INPUT_READ="(tty not raw: no C-c) $ROTATE_INPUT_READ"; return 1; }
     spl_rotate_tmux send-keys -t "$pane" C-c 2>/dev/null || true
     sleep 1
     ROTATE_INPUT_READ="$(spl_rotate_input "$pane")" || { ROTATE_INPUT_READ="(no input box)"; return 1; }

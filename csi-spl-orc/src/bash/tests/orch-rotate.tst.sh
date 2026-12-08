@@ -309,11 +309,17 @@ if [[ -n "${ROTATE_TEST_STRAY:-}" ]]; then
 fi
 do_spl_orch_rotate
 EOF
+# the pane tty's stty -a (ROTATE_TTY_MODE): tty.<pane> when set, else raw as
+# the CLI sets it
+cat >"$T/bin/ttymode" <<'EOF'
+#!/usr/bin/env bash
+cat "$T/tmux/tty.$1" 2>/dev/null || echo 'speed 38400 baud; line = 0; -isig -icanon -echo'
+EOF
 chmod +x "$T/bin/"*
 
 export T UP TCK PROJ_PATH="$PROJ_ROOT" SPOOL_ROOT="$S" SPOOL_BOX_ENV="$S/box.env" SPOOL_TEST=1 SPOOL_DESK_BOX=box-desk \
   LANE_QUOTA_CMD=true \
-  LEASE_PROC_ROOT="$T/proc" ROTATE_TMUX="$T/bin/tmux" ROTATE_SPAWN="$T/bin/spawn" ROTATE_RUN="$T/bin/run" ROTATE_KILL="$T/bin/kill" \
+  LEASE_PROC_ROOT="$T/proc" ROTATE_TMUX="$T/bin/tmux" ROTATE_TTY_MODE="$T/bin/ttymode" ROTATE_SPAWN="$T/bin/spawn" ROTATE_RUN="$T/bin/run" ROTATE_KILL="$T/bin/kill" \
   ROTATE_SEND="$T/bin/send" ROTATE_AI="$T/bin/ai" ROTATE_HOLD_DIR="$T/hold" ROTATE_MEMORY_DIR="$T/mem" ROTATE_TRANSCRIPT="$T/transcript.jsonl" \
   ROTATE_AS_AGENT_DIRECT=1 ROTATE_POLL=1 ROTATE_IDLE_SEC=0 ROTATE_IDLE_GRACE=2 ROTATE_ESC_WAIT=2 ROTATE_START_WAIT=4 \
   ROTATE_ACK_TIMEOUT=6 ROTATE_EXIT_WAIT=2 ROTATE_TERM_WAIT=2 ROTATE_NEW_EXIT_WAIT=2 OLD_ID=c-900
@@ -543,6 +549,18 @@ act DRY_RUN=0 >"$T/o" 2>&1; rc=$?
   ! grep -qE '^(keys %2 C-c|armed %2)$' "$T/tmux/log" && ! grep -qE 'RETIRE WAIT (try|pid)' "$T/o" &&
   pass "11. control: an empty box (ghost text only) gets no C-c, submits exactly /exit-clean no-close" ||
   fail "11. control rc=$rc $(grep -E '^(submit|keys %2 C-|armed)' "$T/tmux/log") $(grep RETIRE "$T/o")"
+# the pending input on a COOKED pane tty (isig: su --pty left so after a
+# SIGSTOP, c-893 2026-12-08, SPL-7530): C-c there is SIGINT to su, which ends
+# the seat. No C-c, nothing typed, no Enter; the log says why, then SIGTERM.
+world; touch "$T/tmux/escape-stops.%2"
+printf 'SPOOL c-002: poke line one\npoke line two' >"$T/tmux/queued.%2"
+echo 'speed 38400 baud; line = 0; isig icanon iexten echo' >"$T/tmux/tty.%2"
+act DRY_RUN=0 >"$T/o" 2>&1; rc=$?
+[[ $rc -eq 0 && "$(ctx ROTATE_PHASE)" == DONE ]] && ! grep -q '^keys %2 C-c' "$T/tmux/log" && ! grep -q '^submit %2' "$T/tmux/log" &&
+  grep -q "RETIRE WAIT try 1: input box of %2 reads '(tty not raw: no C-c) SPOOL c-002: poke line one|poke line two', not '/exit-clean no-close'" "$T/o" &&
+  grep -q '^kill -TERM 1001$' "$T/kill.log" &&
+  pass "11. a pending input on a cooked tty (isig): no C-c, no Enter, logged, SIGTERM" ||
+  fail "11. cooked rc=$rc $(grep -E '^(submit|keys %2 C-)' "$T/tmux/log") $(grep RETIRE "$T/o")"
 world; touch "$T/tmux/nobox.%2"
 act DRY_RUN=0 >"$T/o" 2>&1; rc=$?
 [[ $rc -eq 0 && "$(ctx ROTATE_PHASE)" == DONE ]] && ! grep -q '^submit %2' "$T/tmux/log" &&

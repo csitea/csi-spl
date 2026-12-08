@@ -564,6 +564,12 @@ cat > "$T/bin/send" <<'EOF'
 #!/usr/bin/env bash
 echo "send $*" >> "$T/sent"
 EOF
+# the pane tty's stty -a (ROTATE_TTY_MODE): tty.<pane> when set, else raw as
+# the CLI sets it
+cat > "$T/bin/ttymode" <<'EOF'
+#!/usr/bin/env bash
+cat "$T/tmux/tty.$1" 2>/dev/null || echo 'speed 38400 baud; line = 0; -isig -icanon -echo'
+EOF
 # the takeover: sleeps $T/takeover.slow s (default WD_TST_TAKEOVER_SLOW, 0),
 # then its writes; the last line, takeovers.done, is the signal settle() waits
 # on. WD_TST_TAKEOVER_SLOW=3 bash wd-situations.tst.sh: every takeover slow
@@ -606,7 +612,7 @@ transcript_stub
 # again (SPL-5341). A case that tests the timeout sets its own.
 wd() {
   env PROJ_PATH="$PROJ_ROOT" SPOOL_ROOT="$S" SPOOL_BOX_ENV="$S/box.env" LEASE_PROC_ROOT="$T/proc" \
-    WD_PS_CMD="$T/bin/ps" ROTATE_TMUX="$T/bin/tmux" WD_SEND="$T/bin/send" WD_TAKEOVER_CMD="$T/bin/takeover" \
+    WD_PS_CMD="$T/bin/ps" ROTATE_TMUX="$T/bin/tmux" ROTATE_TTY_MODE="$T/bin/ttymode" WD_SEND="$T/bin/send" WD_TAKEOVER_CMD="$T/bin/takeover" \
     LEASE_TRANSCRIPT_CMD="$T/bin/tr" LEASE_NOW="${NOW:-$T0}" WD_TICKS=1 WD_TICK="${TICK:-100}" DRY_RUN="${DRY:-0}" \
     WD_SCRIPT_TIMEOUT="${WD_SCRIPT_TIMEOUT:-60}" bash -c '
     set -E; trap "echo ERR-TRAP: \$BASH_COMMAND; exit 9" ERR
@@ -1377,6 +1383,15 @@ at $((LR + 190)) >/dev/null
 reset_box; limit_pane 'resets 1:50am (Europe/Helsinki)'; agent c-981 %1 4081 claude 3600 "$T/limit.pane"; echo 'half a line' > "$T/tmux/input.%1"
 for n in $L0 $((L0 + 30)) $((LR + 130)); do out="$(at "$n")"; done
 [[ "$(wakes c-981)" == 1 ]] && grep -qx 'keys %1 C-c' "$T/tmux/log" && pass "11 a box holding text: C-c, then the wake" || fail "11 repoke: $out / $(cat "$T/tmux/log" 2>/dev/null)"
+# the same on a COOKED pane tty (isig: su --pty left so after a SIGSTOP,
+# c-893 2026-12-08, SPL-7530): C-c there is SIGINT to su, which ends the
+# seat. No key, no ring, the message stays; the verdict says why.
+reset_box; limit_pane 'resets 1:50am (Europe/Helsinki)'; agent c-984 %1 4084 claude 3600 "$T/limit.pane"; echo 'half a line' > "$T/tmux/input.%1"
+echo 'speed 38400 baud; line = 0; isig icanon iexten echo' > "$T/tmux/tty.%1"
+for n in $L0 $((L0 + 30)) $((LR + 130)); do out="$(at "$n")"; done
+rm -f "$T/tmux/tty.%1"
+[[ "$(wakes c-984)" == 0 ]] && ! grep -q C-c "$T/tmux/log" 2>/dev/null && grep -q 'c-984 HIT S2 .*wake not done: pane %1 tty is not raw' <<<"$out" &&
+  pass "11 a box holding text on a cooked tty (isig): no C-c, no ring, the verdict says why" || fail "11 cooked repoke: $out / $(cat "$T/tmux/log" 2>/dev/null)"
 # (c) an unreadable reset: a bounded back-off (WD_LIMIT_BACKOFF, 3600 s from
 # the episode's first tick), then the ONE wake; one wd.log line names the text
 reset_box; limit_pane 'resets 1:50am (Mars/Base)'; agent c-982 %1 4082 claude 3600 "$T/limit.pane"

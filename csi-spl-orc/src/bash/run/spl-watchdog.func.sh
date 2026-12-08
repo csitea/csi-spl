@@ -1698,7 +1698,16 @@ spl_wd_ring() {
 }
 
 # S6: empty the whole box (C-c: every row, spl_rotate_type's rule), then ring.
-spl_wd_repoke() { spl_wd_key "$2" C-c && spl_wd_ring "$1"; }
+# Only on a raw pane tty (spl_rotate_tty_raw): on a cooked one C-c is SIGINT
+# to su --pty and ends the seat (c-893 2026-12-08). Then no key, no ring, the
+# message stays in the inbox, and 1 with the reason (spl_wd_once retries).
+spl_wd_repoke() {
+  if ! spl_rotate_tty_raw "$2"; then
+    echo "pane ${2:-none} tty is not raw (isig set, or unreadable): no C-c, no ring, the message stays in the inbox"
+    return 1
+  fi
+  spl_wd_key "$2" C-c && spl_wd_ring "$1"
+}
 
 # spl_wd_send TO KIND ID BODY: a spool message on task wd-<id>. spool-send.sh
 # 1-9 = delivered (only the poke did not ring); 10+ or 2 = not delivered.

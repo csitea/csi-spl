@@ -225,6 +225,9 @@ try {
         return r ? r.getAttribute('data-key') : false
       }, { timeout: 8000 }, title).then((h) => h.jsonValue())
     }
+    /* the router replace lands after the list re-renders: wait for the address, not one read of it */
+    const waitStatusQ = (want) => ap.waitForFunction((w) => new URL(window.location.href).searchParams.get('status') === w, { timeout: 8000 }, want)
+      .then(() => want, () => ap.evaluate(() => new URL(window.location.href).searchParams.get('status')))
     const pickSt = async (sel) => {
       await ap.click('[data-test=issues-filter-status-btn]')
       await ap.waitForSelector(sel, { visible: true, timeout: 5000 })
@@ -264,12 +267,12 @@ try {
 
     await pickSt('[data-test=issues-filter-status-opt][data-value="archived"]')
     const onlyArch = await waitKeys(ap, [archKey])
-    const qArch = await ap.evaluate(() => new URL(window.location.href).searchParams.get('status'))
+    const qArch = await waitStatusQ('archived')
     ok('A3 10-archived filter shows only archived issue and sets status=archived', onlyArch && qArch === 'archived', { onlyArch, qArch })
 
     await pickSt('[data-test=issues-filter-status-non-archived]')
     const onlyLive = await waitKeys(ap, [liveKey])
-    const qNon = await ap.evaluate(() => new URL(window.location.href).searchParams.get('status'))
+    const qNon = await waitStatusQ('non-archived')
     ok('A4 Non-archived filter shows only live issue and sets status=non-archived', onlyLive && qNon === 'non-archived', { onlyLive, qNon })
 
     await pickSt('[data-test=issues-filter-status-all]')

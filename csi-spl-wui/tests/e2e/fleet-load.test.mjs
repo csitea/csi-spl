@@ -1,4 +1,4 @@
-// Fleet load (rdb 0118, per-box bands rdb 0134 with their labels and aim SPL-3876, agent types rdb 0149, CI overflow rdb 0185) in a real browser, against
+// Fleet load (rdb 0118, per-box bands rdb 0134 with their labels and aim SPL-3876, agent types rdb 0149, CI overflow rdb 0185, day / night slots rdb 0362) in a real browser, against
 // the mock bundle. Also the same per-box band set from the Boxes view
 // (/monitoring/boxes/<id>, t1 05e0fa03).
 //
@@ -418,6 +418,52 @@ try {
   const ovReset = await storedRow()
   ok('34 reset stores neither: overflow back on, runner CPUs back to 0', ovReset.ci_overflow == null && ovReset.runner_cpus == null &&
     (await p.$eval('[data-test=tenant-fleet-overflow]', (e) => e.checked)), ovReset)
+
+  // rdb 0362 (spec 074 section 14, t1 39155c5f msg 400721ab): a day slot
+  // 08:00-20:00 UTC (the band fields above) and a night slot 20:00-08:00 UTC
+  // with the same fields, each empty = the day's; one Save.
+  await p.waitForSelector('[data-test=tenant-fleet-night]', { visible: true, timeout: NAV_TIMEOUT })
+  const slotHeads = { day: await text(p, '[data-test=tenant-fleet-day]'), night: await text(p, '[data-test=tenant-fleet-night] legend') }
+  ok('40 the card shows the Day 08:00–20:00 UTC and Night 20:00–08:00 UTC slots',
+    /08:00–20:00 UTC/.test(slotHeads.day) && /20:00–08:00 UTC/.test(slotHeads.night), slotHeads)
+  const dayHigh = await value(p, '[data-test=tenant-fleet-high]')
+  await setField(p, '[data-test=tenant-fleet-night-low]', dayHigh)
+  await p.click('[data-test=tenant-fleet-save]')
+  await p.waitForSelector('[data-test=tenant-fleet-form-error]', { visible: true, timeout: NAV_TIMEOUT })
+  ok('41 CONTROL: a night low at the day high (no night high) is refused in the form, nothing stored',
+    (await storedRow()).slots == null, { dayHigh, row: await storedRow() })
+  await setField(p, '[data-test=tenant-fleet-night-low]', '80')
+  await setField(p, '[data-test=tenant-fleet-night-high]', '95')
+  await setField(p, '[data-test=tenant-fleet-night-band-input]', 'box-n')
+  await p.click('[data-test=tenant-fleet-night-band-add]')
+  await p.waitForSelector('[data-test=tenant-fleet-night-band][data-box=box-n]', { timeout: NAV_TIMEOUT })
+  await setField(p, '[data-test=tenant-fleet-night-band][data-box=box-n] [data-test=tenant-fleet-night-band-high]', '98')
+  await p.click('[data-test=tenant-fleet-save]')
+  await p.waitForSelector('[data-test=tenant-fleet-notice]', { visible: true, timeout: NAV_TIMEOUT })
+  await p.reload({ waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
+  await p.waitForSelector('[data-test=tenant-fleet-night-band][data-box=box-n]', { timeout: NAV_TIMEOUT })
+  const nightKept = {
+    low: await value(p, '[data-test=tenant-fleet-night-low]'),
+    high: await value(p, '[data-test=tenant-fleet-night-high]'),
+    cpu: await value(p, '[data-test=tenant-fleet-night-cpu]'),
+    boxHigh: await value(p, '[data-test=tenant-fleet-night-band][data-box=box-n] [data-test=tenant-fleet-night-band-high]'),
+    dayHigh: await value(p, '[data-test=tenant-fleet-high]'),
+    row: await storedRow(),
+  }
+  ok('42 the night 80..95 and box-n\'s night band survive a reload; the day band is untouched; the hub row has day and night',
+    nightKept.low === '80' && nightKept.high === '95' && nightKept.cpu === '' && nightKept.boxHigh === '98' && nightKept.dayHigh === dayHigh &&
+    JSON.stringify(nightKept.row.slots) === JSON.stringify([{ name: 'day', from: '08:00', to: '20:00' },
+      { name: 'night', from: '20:00', to: '08:00', low: 80, high: 95, boxes: { 'box-n': { low: 80, high: 98 } } }]), nightKept)
+  const nightPhone = await p.evaluate(() => {
+    const el = document.querySelector('[data-test=tenant-fleet-night]')
+    return el ? Math.round(el.scrollWidth - el.clientWidth) : 99
+  })
+  ok('43 the night slot fits the card width', nightPhone <= 1, nightPhone)
+  for (const f of ['low', 'high']) await setField(p, `[data-test=tenant-fleet-night-${f}]`, '')
+  await p.click('[data-test=tenant-fleet-night-band][data-box=box-n] [data-test=tenant-fleet-night-band-remove]')
+  await p.click('[data-test=tenant-fleet-save]')
+  await p.waitForFunction((k) => (JSON.parse(localStorage.getItem(k) || '{}').slots ?? null) === null, { timeout: NAV_TIMEOUT }, FLEET_STORE_KEY)
+  ok('44 a night with no value of its own stores no slots (the day band all day)', (await storedRow()).slots == null)
 
   await openBox()
   await p.evaluate((op) => localStorage.removeItem(op), FLEET_OPERATOR_KEY)

@@ -16,7 +16,12 @@
      box pick aims to keep that box at.
      CI overflow (rdb 0185): one on/off for CI overflowing to the box runners,
      and the cores those runners may take (0 = the cnf share), fleet-wide and
-     a band's own where set (empty = the fleet's). -->
+     a band's own where set (empty = the fleet's).
+     Time slots (rdb 0362, spec 074 section 14): the band fields above the
+     night section are the day slot, 08:00-20:00 UTC, which is also the band
+     of any time without a slot; FleetLoadNightBand.vue is the night slot,
+     20:00-08:00 UTC, each field empty = the day's. Box order, CI overflow
+     and agent types are the same day and night. One Save sends it all. -->
 <template>
   <div data-test="tenant-fleet-root" :data-state="state">
     <p v-if="state === 'loading'" class="muted">{{ t('common.loading') }}</p>
@@ -28,6 +33,10 @@
       data-test="tenant-settings-fleet-load"
     >
       <p class="muted fl-hint">{{ t('tenant_settings.fleet_load_hint') }}</p>
+      <p class="fl-slot-h" data-test="tenant-fleet-day">
+        {{ t('tenant_settings.fleet_load_slot_day', { from: FLEET_DAY_FROM, to: FLEET_NIGHT_FROM }) }}
+        <small v-if="view.slot !== 'night'" class="fl-now" data-test="tenant-fleet-day-now">{{ t('tenant_settings.fleet_load_slot_now') }}</small>
+      </p>
       <div class="fl-field">
         <label for="tenant-fleet-low">{{ t('tenant_settings.fleet_load_low') }}</label>
         <input
@@ -94,27 +103,6 @@
         </button>
       </div>
 
-      <div class="fl-field" data-test="tenant-fleet-overflow-field">
-        <label class="fl-kind__switch">
-          <input
-            type="checkbox"
-            role="switch"
-            :checked="overflow"
-            :disabled="saving"
-            data-test="tenant-fleet-overflow"
-            :data-using-default="overflowUsesDefault ? '1' : '0'"
-            @change="editOverflow(($event.target as HTMLInputElement).checked)"
-          >
-          <span>{{ t('tenant_settings.fleet_load_ci_overflow') }}</span>
-          <span class="muted">{{ overflow ? t('tenant_settings.fleet_load_kind_on') : t('tenant_settings.fleet_load_kind_off') }}</span>
-        </label>
-        <small class="muted">{{ t('tenant_settings.fleet_load_ci_overflow_hint') }}</small>
-        <small v-if="overflowUsesDefault" class="muted" data-test="tenant-fleet-overflow-using">{{ t('tenant_settings.fleet_load_using_default') }}</small>
-        <button type="button" class="btn ghost" :disabled="saving || overflowUsesDefault" data-test="tenant-fleet-overflow-reset" @click="resetToDefault('overflow')">
-          {{ t('tenant_settings.fleet_load_reset') }}
-        </button>
-      </div>
-
       <div class="fl-field">
         <label for="tenant-fleet-cpus">{{ t('tenant_settings.fleet_load_runner_cpus') }}</label>
         <small class="muted">{{ t('tenant_settings.fleet_load_runner_cpus_hint') }}</small>
@@ -136,76 +124,6 @@
         <button type="button" class="btn ghost" :disabled="saving || cpusUseDefault" data-test="tenant-fleet-cpus-reset" @click="resetToDefault('cpus')">
           {{ t('tenant_settings.fleet_load_reset') }}
         </button>
-      </div>
-
-      <div class="fl-field">
-        <span id="tenant-fleet-boxes-label">{{ t('tenant_settings.fleet_load_boxes') }}</span>
-        <small class="muted">{{ t('tenant_settings.fleet_load_boxes_hint') }}</small>
-        <small class="muted" data-test="tenant-fleet-order-default">{{ t('tenant_settings.fleet_load_boxes_default') }}</small>
-        <small v-if="orderUsesDefault" class="muted" data-test="tenant-fleet-order-using">{{ t('tenant_settings.fleet_load_using_default') }}</small>
-        <ol v-if="boxes.length" class="fl-list" data-test="tenant-fleet-boxes" aria-labelledby="tenant-fleet-boxes-label">
-          <li v-for="(id, i) in boxes" :key="id" class="fl-row" data-test="tenant-fleet-box" :data-box="id">
-            <span class="fl-row__n">{{ i + 1 }}.</span>
-            <code class="fl-row__id">{{ id }}</code>
-            <button
-              type="button"
-              class="icon-btn"
-              :disabled="i === 0 || saving"
-              :title="t('tenant_settings.move_up')"
-              :aria-label="t('tenant_settings.move_up') + ' ' + id"
-              data-test="tenant-fleet-up"
-              @click="move(i, -1)"
-            >
-              <UiIcon name="chevron-up" :size="16" />
-            </button>
-            <button
-              type="button"
-              class="icon-btn"
-              :disabled="i === boxes.length - 1 || saving"
-              :title="t('tenant_settings.move_down')"
-              :aria-label="t('tenant_settings.move_down') + ' ' + id"
-              data-test="tenant-fleet-down"
-              @click="move(i, 1)"
-            >
-              <UiIcon name="chevron-down" :size="16" />
-            </button>
-            <button
-              type="button"
-              class="icon-btn"
-              :disabled="saving"
-              :title="t('tenant_settings.remove')"
-              :aria-label="t('tenant_settings.remove') + ' ' + id"
-              data-test="tenant-fleet-remove"
-              @click="removeAt(i)"
-            >
-              <UiIcon name="x" :size="16" />
-            </button>
-          </li>
-        </ol>
-        <p v-else class="muted" data-test="tenant-fleet-boxes-empty">{{ t('tenant_settings.fleet_load_boxes_empty') }}</p>
-        <div class="fl-add">
-          <input
-            v-model="candidate"
-            type="text"
-            list="tenant-fleet-suggest"
-            maxlength="32"
-            autocomplete="off"
-            spellcheck="false"
-            :placeholder="t('tenant_settings.fleet_load_box_placeholder')"
-            :aria-label="t('tenant_settings.fleet_load_box_placeholder')"
-            data-test="tenant-fleet-input"
-            @keydown.enter.prevent="addBox"
-          >
-          <datalist id="tenant-fleet-suggest">
-            <option v-for="id in offer" :key="id" :value="id" />
-          </datalist>
-          <button type="button" class="btn ghost" :disabled="saving || !candidate.trim()" data-test="tenant-fleet-add" @click="addBox">
-            {{ t('tenant_settings.add') }}
-          </button>
-          <button type="button" class="btn ghost" :disabled="saving || orderUsesDefault" data-test="tenant-fleet-order-reset" @click="resetToDefault('order')">
-            {{ t('tenant_settings.fleet_load_reset') }}
-          </button>
-        </div>
       </div>
 
       <div class="fl-field">
@@ -332,6 +250,106 @@
         </div>
       </div>
 
+      <FleetLoadNightBand
+        v-model:night="night"
+        :fallback="nightFallback"
+        :saving="saving"
+        :now="view.slot === 'night'"
+        @error="formError = $event"
+      />
+
+      <p class="muted fl-shared" data-test="tenant-fleet-shared">{{ t('tenant_settings.fleet_load_slot_shared') }}</p>
+      <div class="fl-field" data-test="tenant-fleet-overflow-field">
+        <label class="fl-kind__switch">
+          <input
+            type="checkbox"
+            role="switch"
+            :checked="overflow"
+            :disabled="saving"
+            data-test="tenant-fleet-overflow"
+            :data-using-default="overflowUsesDefault ? '1' : '0'"
+            @change="editOverflow(($event.target as HTMLInputElement).checked)"
+          >
+          <span>{{ t('tenant_settings.fleet_load_ci_overflow') }}</span>
+          <span class="muted">{{ overflow ? t('tenant_settings.fleet_load_kind_on') : t('tenant_settings.fleet_load_kind_off') }}</span>
+        </label>
+        <small class="muted">{{ t('tenant_settings.fleet_load_ci_overflow_hint') }}</small>
+        <small v-if="overflowUsesDefault" class="muted" data-test="tenant-fleet-overflow-using">{{ t('tenant_settings.fleet_load_using_default') }}</small>
+        <button type="button" class="btn ghost" :disabled="saving || overflowUsesDefault" data-test="tenant-fleet-overflow-reset" @click="resetToDefault('overflow')">
+          {{ t('tenant_settings.fleet_load_reset') }}
+        </button>
+      </div>
+
+      <div class="fl-field">
+        <span id="tenant-fleet-boxes-label">{{ t('tenant_settings.fleet_load_boxes') }}</span>
+        <small class="muted">{{ t('tenant_settings.fleet_load_boxes_hint') }}</small>
+        <small class="muted" data-test="tenant-fleet-order-default">{{ t('tenant_settings.fleet_load_boxes_default') }}</small>
+        <small v-if="orderUsesDefault" class="muted" data-test="tenant-fleet-order-using">{{ t('tenant_settings.fleet_load_using_default') }}</small>
+        <ol v-if="boxes.length" class="fl-list" data-test="tenant-fleet-boxes" aria-labelledby="tenant-fleet-boxes-label">
+          <li v-for="(id, i) in boxes" :key="id" class="fl-row" data-test="tenant-fleet-box" :data-box="id">
+            <span class="fl-row__n">{{ i + 1 }}.</span>
+            <code class="fl-row__id">{{ id }}</code>
+            <button
+              type="button"
+              class="icon-btn"
+              :disabled="i === 0 || saving"
+              :title="t('tenant_settings.move_up')"
+              :aria-label="t('tenant_settings.move_up') + ' ' + id"
+              data-test="tenant-fleet-up"
+              @click="move(i, -1)"
+            >
+              <UiIcon name="chevron-up" :size="16" />
+            </button>
+            <button
+              type="button"
+              class="icon-btn"
+              :disabled="i === boxes.length - 1 || saving"
+              :title="t('tenant_settings.move_down')"
+              :aria-label="t('tenant_settings.move_down') + ' ' + id"
+              data-test="tenant-fleet-down"
+              @click="move(i, 1)"
+            >
+              <UiIcon name="chevron-down" :size="16" />
+            </button>
+            <button
+              type="button"
+              class="icon-btn"
+              :disabled="saving"
+              :title="t('tenant_settings.remove')"
+              :aria-label="t('tenant_settings.remove') + ' ' + id"
+              data-test="tenant-fleet-remove"
+              @click="removeAt(i)"
+            >
+              <UiIcon name="x" :size="16" />
+            </button>
+          </li>
+        </ol>
+        <p v-else class="muted" data-test="tenant-fleet-boxes-empty">{{ t('tenant_settings.fleet_load_boxes_empty') }}</p>
+        <div class="fl-add">
+          <input
+            v-model="candidate"
+            type="text"
+            list="tenant-fleet-suggest"
+            maxlength="32"
+            autocomplete="off"
+            spellcheck="false"
+            :placeholder="t('tenant_settings.fleet_load_box_placeholder')"
+            :aria-label="t('tenant_settings.fleet_load_box_placeholder')"
+            data-test="tenant-fleet-input"
+            @keydown.enter.prevent="addBox"
+          >
+          <datalist id="tenant-fleet-suggest">
+            <option v-for="id in offer" :key="id" :value="id" />
+          </datalist>
+          <button type="button" class="btn ghost" :disabled="saving || !candidate.trim()" data-test="tenant-fleet-add" @click="addBox">
+            {{ t('tenant_settings.add') }}
+          </button>
+          <button type="button" class="btn ghost" :disabled="saving || orderUsesDefault" data-test="tenant-fleet-order-reset" @click="resetToDefault('order')">
+            {{ t('tenant_settings.fleet_load_reset') }}
+          </button>
+        </div>
+      </div>
+
       <fieldset class="fl-field fl-kinds" data-test="tenant-fleet-kinds">
         <legend>{{ t('tenant_settings.fleet_load_kinds') }}</legend>
         <small class="muted">{{ t('tenant_settings.fleet_load_kinds_hint') }}</small>
@@ -388,6 +406,8 @@
 
 <script setup lang="ts">
 import SettingsSection from '~/components/SettingsSection.vue'
+import FleetLoadNightBand from '~/components/FleetLoadNightBand.vue'
+import { FLEET_DAY_FROM, FLEET_NIGHT_FROM, fleetNightOf } from '~/utils/fleet-load-slots.mjs'
 import { useSpoolApi } from '~/composables/useSpoolApi'
 import { useSessionStore } from '~/stores/session'
 import { useAccessStore } from '~/stores/access'
@@ -407,10 +427,11 @@ import {
   fleetLoadReadable,
   fleetLoadPatchBody,
   fleetLoadStatusDetail,
+  fleetNightOk,
   normalizeFleetLoad,
   suggestFleetBoxes,
 } from '~/utils/fleet-load.mjs'
-import type { FleetBoxBand, FleetKindPause, FleetLoadView } from '~/utils/fleet-load.mjs'
+import type { FleetBoxBand, FleetKindPause, FleetLoadView, FleetNight } from '~/utils/fleet-load.mjs'
 
 type FleetApi = {
   mock: boolean
@@ -449,6 +470,7 @@ const candidate = ref('')
 const suggestions = ref<string[]>([])
 const notice = ref('')
 const formError = ref('')
+const night = ref<FleetNight>(fleetNightOf([]))
 
 const kindsOn = computed(() => FLEET_AGENT_KINDS.length - kindsOff.value.length)
 const kindOn = (k: string) => !kindsOff.value.includes(k)
@@ -460,6 +482,8 @@ function when(iso: string) {
 
 const offer = computed(() => suggestions.value.filter((id) => !boxes.value.includes(id)))
 
+/* what an empty night field falls back to: the day band as edited */
+const nightFallback = computed(() => ({ low: low.value, high: high.value, runnerCpuPct: fleetCpu.value, runnerCpus: fleetCpus.value }))
 /* what an empty per-box core count falls back to: the fleet's as edited */
 const fleetCpus = computed(() => (cpus.value === '' ? view.value?.runnerCpus ?? '' : cpus.value))
 /* what an empty per-box cap falls back to: the fleet cap as edited */
@@ -488,6 +512,7 @@ function draft() {
     resetOverflow: resetOverflow.value,
     runnerCpus: cpus.value,
     resetCpus: resetCpus.value,
+    night: night.value,
   }
 }
 
@@ -509,6 +534,7 @@ function take(next: FleetLoadView) {
   resetOverflow.value = false
   cpus.value = next.runnerCpus
   resetCpus.value = false
+  night.value = { ...next.night, boxes: next.night.boxes.map((b) => ({ ...b })) }
 }
 
 function toggleKind(k: string, on: boolean) {
@@ -572,6 +598,10 @@ async function save() {
     formError.value = t('tenant_settings.fleet_load_band_bad')
     return
   }
+  if (!fleetNightOk(night.value, nightFallback.value)) {
+    formError.value = t('tenant_settings.fleet_load_slot_bad')
+    return
+  }
   formError.value = ''
   let detail = ''
   let ran = false
@@ -631,6 +661,9 @@ watch(() => session.state, (st) => {
 
 <style scoped>
 .fl-hint { margin: 0 0 12px; }
+.fl-slot-h { margin: 0 0 8px; font-weight: 600; }
+.fl-now { margin-left: 8px; color: var(--color-ok); font-weight: 400; }
+.fl-shared { margin: 0 0 12px; }
 .fl-field { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; margin-bottom: 14px; }
 .fl-field input[type="number"],
 .fl-add input {

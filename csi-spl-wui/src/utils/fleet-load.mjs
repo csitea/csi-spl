@@ -18,10 +18,13 @@
  * SPL-3876 (owner HUM-10, t1 f456ecd5 msg 61cd77e7): a band may carry an
  * `aim`, low <= aim <= high, the level the box pick aims to keep that box at;
  * absent = high. Every boxes PATCH carries each band's aim back.
+ * rdb 0362: `slots` are the bands per time slot of the day, UTC
+ * (fleet-load-slots.mjs); `slot` names the one in force.
  * Node tests import this file; the settings card does too.
  */
 
 import { storageGetJson } from './prefs.mjs'
+import { fleetNightOf, fleetSlotAt, fleetSlotsOk, fleetSlotsPatch } from './fleet-load-slots.mjs'
 
 export const FLEET_OPERATOR_KEY = 'spool.mock.fleet_operator'
 export const FLEET_STORE_KEY = 'spool.mock.fleet_load'
@@ -41,7 +44,7 @@ export const FLEET_RUNNER_CPUS_MAX = 256
 /** The agent kinds a box can start (store.AgentKinds), in the hub's order. */
 export const FLEET_AGENT_KINDS = ['claude', 'grok', 'agy', 'qwen', 'mistral', 'codex']
 /** The hub's 400 bad_setting detail (internal/hub/fleet_load.go). */
-export const FLEET_BAD_SETTING = 'low is 1..99 and high 2..100 (% of cores) with low < high; box_order is distinct box ids ([a-z0-9-], up to 32 each), at most 32; boxes maps up to 32 box ids to {low, high} with the same ranges; agent_kinds_off is distinct kinds of claude, grok, agy, qwen, mistral, codex, never all six; agent_kinds_paused maps a kind to null (lift its pause); runner_cpu_pct is 1..100 (% of cores), fleet-wide or per box in boxes; ci_overflow is true or false; runner_cpus is 0..256 (cores, 0 = the cnf share), fleet-wide or per box in boxes'
+export const FLEET_BAD_SETTING = 'low is 1..99 and high 2..100 (% of cores) with low < high; box_order is distinct box ids ([a-z0-9-], up to 32 each), at most 32; boxes maps up to 32 box ids to {low, high} with the same ranges; agent_kinds_off is distinct kinds of claude, grok, agy, qwen, mistral, codex, never all six; agent_kinds_paused maps a kind to null (lift its pause); runner_cpu_pct is 1..100 (% of cores), fleet-wide or per box in boxes; ci_overflow is true or false; runner_cpus is 0..256 (cores, 0 = the cnf share), fleet-wide or per box in boxes; slots is 2..6 distinct {name, from, to} ("HH:MM" UTC) that tile the day without overlap, each with optional low, high, runner_cpu_pct, runner_cpus and boxes in the same ranges, low < high in each slot'
 
 export function validFleetBox(id) {
   return FLEET_BOX_RE.test(String(id || ''))
@@ -189,7 +192,9 @@ export function normalizeFleetLoad(body) {
     runnerCpuPct: s.runner_cpu_pct == null ? null : intOrNull(s.runner_cpu_pct),
     ciOverflow: typeof s.ci_overflow === 'boolean' ? s.ci_overflow : null,
     runnerCpus: s.runner_cpus == null ? null : intOrNull(s.runner_cpus),
+    slots: Array.isArray(s.slots) ? s.slots : null,
   }
+  const slots = Array.isArray(b.slots) ? b.slots : (stored.slots || [])
   const boxOrder = Array.isArray(b.box_order)
     ? boxList(b.box_order)
     : (stored.boxOrder ? stored.boxOrder.slice() : defaults.boxOrder.slice())
@@ -204,6 +209,9 @@ export function normalizeFleetLoad(body) {
     ciOverflow: typeof b.ci_overflow === 'boolean' ? b.ci_overflow : (stored.ciOverflow ?? defaults.ciOverflow),
     runnerCpus: intOrNull(b.runner_cpus) ?? (stored.runnerCpus ?? defaults.runnerCpus),
     source: typeof b.source === 'string' ? b.source : '',
+    slots,
+    slot: typeof b.slot === 'string' ? b.slot : '',
+    night: fleetNightOf(slots),
     stored,
     defaults,
   }
@@ -238,7 +246,27 @@ export function fleetLoadPatchBody(saved, draft) {
   }
   const lift = fleetKindList(draft.lift).filter((k) => (saved.paused || []).some((p) => p.kind === k))
   if (lift.length) body.agent_kinds_paused = Object.fromEntries(lift.map((k) => [k, null]))
+  if (draft.night) {
+    const slots = fleetSlotsPatch(saved.slots, draft.night)
+    if (slots !== undefined) body.slots = slots
+  }
   return body
+}
+
+/**
+ * True when the night slot's draft is good (rdb 0362): each own value in its
+ * range, low < high on the values in force at night (its own, else the
+ * day's `fallback`), each own per-box band as fleetBandOk.
+ */
+export function fleetNightOk(night, fallback) {
+  const n = night || {}
+  const own = (k) => n[k] !== '' && n[k] != null
+  const low = Number(own('low') ? n.low : fallback.low)
+  const high = Number(own('high') ? n.high : fallback.high)
+  if (!Number.isInteger(low) || !Number.isInteger(high) || low < 1 || low > 99 || high < 2 || high > 100 || low >= high) return false
+  if (own('runnerCpuPct') && !fleetCpuOk(Number(n.runnerCpuPct))) return false
+  if (own('runnerCpus') && !fleetCpusOk(Number(n.runnerCpus))) return false
+  return (Array.isArray(n.boxes) ? n.boxes : []).every((b) => fleetBandOk(b))
 }
 
 /** True when the kinds off leave at least one kind on (the hub refuses all four). */
@@ -367,6 +395,7 @@ export function fleetStoredOk(stored) {
     if (!Array.isArray(off) || fleetKindList(off).length !== off.length || !fleetKindsOk(off)) return false
   }
   const bands = stored.boxes
+  if (!fleetSlotsOk(stored.slots, { low: eLow, high: eHigh })) return false
   if (bands == null) return true
   if (!Array.isArray(bands) || bands.length > FLEET_BOX_MAX) return false
   return bands.every(fleetBandOk)
@@ -419,6 +448,7 @@ function fleetStoredCopy(stored) {
     runnerCpuPct: s.runnerCpuPct != null ? s.runnerCpuPct : null,
     ciOverflow: typeof s.ciOverflow === 'boolean' ? s.ciOverflow : null,
     runnerCpus: s.runnerCpus != null ? s.runnerCpus : null,
+    slots: Array.isArray(s.slots) ? s.slots.slice() : null,
   }
 }
 
@@ -458,6 +488,10 @@ export function applyFleetPatch(stored, patch) {
       next.kindsOff = ks.length === 0 ? null : ks
     } else return null
   }
+  if (hasKey(p, 'slots')) {
+    if (p.slots !== null && !Array.isArray(p.slots)) return null
+    next.slots = p.slots && p.slots.length ? p.slots.map((x) => ({ ...x })) : null
+  }
   if (hasKey(p, 'agent_kinds_paused') && p.agent_kinds_paused !== null) {
     const m = p.agent_kinds_paused
     if (!m || typeof m !== 'object' || Array.isArray(m)) return null
@@ -485,6 +519,8 @@ function fleetBody(stored) {
     runner_cpu_pct: stored.runnerCpuPct == null ? FLEET_DEFAULT_RUNNER_CPU : stored.runnerCpuPct,
     ci_overflow: stored.ciOverflow == null ? FLEET_DEFAULT_CI_OVERFLOW : stored.ciOverflow,
     runner_cpus: stored.runnerCpus == null ? FLEET_DEFAULT_RUNNER_CPUS : stored.runnerCpus,
+    slots: stored.slots == null ? [] : stored.slots.slice(),
+    slot: fleetSlotAt(stored.slots, new Date()),
     source: 'hub',
     stored: {
       low: stored.low,
@@ -496,6 +532,7 @@ function fleetBody(stored) {
       runner_cpu_pct: stored.runnerCpuPct,
       ci_overflow: stored.ciOverflow,
       runner_cpus: stored.runnerCpus,
+      slots: stored.slots == null ? null : stored.slots.slice(),
     },
     defaults: {
       low: FLEET_DEFAULT_LOW,
@@ -507,6 +544,7 @@ function fleetBody(stored) {
       runner_cpu_pct: FLEET_DEFAULT_RUNNER_CPU,
       ci_overflow: FLEET_DEFAULT_CI_OVERFLOW,
       runner_cpus: FLEET_DEFAULT_RUNNER_CPUS,
+      slots: [],
     },
   }
 }
@@ -523,7 +561,7 @@ function browserStore() {
 function readStored(store) {
   /* keep the "no store" guard: storageGetJson would fall back to localStorage */
   const p = store && typeof store.getItem === 'function' ? storageGetJson(FLEET_STORE_KEY, null, store) : null
-  if (!p || typeof p !== 'object') return { low: null, high: null, boxOrder: null, boxes: null, kindsOff: null, paused: null, runnerCpuPct: null, ciOverflow: null, runnerCpus: null }
+  if (!p || typeof p !== 'object') return { low: null, high: null, boxOrder: null, boxes: null, kindsOff: null, paused: null, runnerCpuPct: null, ciOverflow: null, runnerCpus: null, slots: null }
   return {
     low: p.low == null ? null : Number(p.low),
     high: p.high == null ? null : Number(p.high),
@@ -535,6 +573,7 @@ function readStored(store) {
     runnerCpuPct: p.runner_cpu_pct == null ? null : Number(p.runner_cpu_pct),
     ciOverflow: typeof p.ci_overflow === 'boolean' ? p.ci_overflow : null,
     runnerCpus: p.runner_cpus == null ? null : Number(p.runner_cpus),
+    slots: Array.isArray(p.slots) ? p.slots : null,
   }
 }
 
@@ -576,6 +615,7 @@ export function mockFleetWrite(patch, store) {
     runner_cpu_pct: next.runnerCpuPct,
     ci_overflow: next.ciOverflow,
     runner_cpus: next.runnerCpus,
+    slots: next.slots,
   }))
   return fleetBody(next)
 }

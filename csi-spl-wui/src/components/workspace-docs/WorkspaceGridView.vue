@@ -6,7 +6,7 @@
      Level is the item's depth ("1.1" = 2, the hub's depth sort) and meta its
      own attrs as key: value lines, both read-only (t1 504fe47d); on a phone
      the meta column is hidden, level stays narrow. Rows alternate by their
-     visible position in `rows` (SPL-7507), so a sort or a filter re-stripes. -->
+     visible position in `rows` (SPL-7507), so a sort or a filter re-shades. -->
 <template>
   <div class="wsgrid" data-test="ws-grid-view">
     <div class="wsgrid__tools">

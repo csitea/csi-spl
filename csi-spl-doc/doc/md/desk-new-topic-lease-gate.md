@@ -69,15 +69,19 @@ human-to-human gate (exit 9), and it is independent of the first-reply rules:
   (`GST-*`) post are no other seat's answer. A newer human post opens the
   topic again.
 - A seat placed on the topic is never a second seat there (SPL-7544): its
-  brief (`<spool root>/<id>/lifetime/brief.md`) has a `Topic:` or
-  `Discussion:` line naming the topic (the full id, or its first 8 hex right
-  after the colon). Two seats placed on one topic may each answer.
+  brief (`<spool root>/<id>/lifetime/brief.md`) has a top-level `Topic:` or
+  `Discussion:` line (markdown bold allowed) whose value starts with the
+  topic's full id, or with its first 8 hex as a whole word. Two seats placed
+  on one topic may each answer. A quoted (`> `) or bulleted (`- `) line, a
+  `none` value, an id further on the line or another id with the same 8 hex
+  places no seat.
 - For a seat that is not a role seat (`SPL_ROLE_SEAT_RX`, `[acgmoqu]-00[1-3]`),
-  a role seat's post (the orchestrator's take line, a relay) is no seat's
-  answer. Between role seats it still counts. Why: c-001 finding
-  5cb9010c, 2026-12-08: in a customer channel topic with two seats placed on it, the
-  orchestrator's take line and each relay after it refused both seats 4
-  times, for owner posts newer than the take line too.
+  a role seat's take line (`Taken by ...: ... I post the result here.`) is no
+  seat's answer; a role seat's real answer is. Between role seats a take
+  line still counts. Why: c-001 finding 5cb9010c, 2026-12-08: in a customer
+  channel topic with two seats placed on it, the orchestrator's take line and
+  each relay after it refused both seats 4 times, for owner posts newer than
+  the take line too.
 - No lease file, or a lease that names no holder: no check, as above. A
   topic the box cannot read: a WARN, and the reply goes.
 - The read is the seat's own desk box (`hub-tail --json`), so another
@@ -112,14 +116,17 @@ human-to-human gate (exit 9), and it is independent of the first-reply rules:
   (`spl_desk_lease_gate`), one call in `do_spl_desk_reply` right after the
   conversation is chosen; the second-seat check
   (`spl_desk_second_seat_gate`, section 2.1) is the next call.
-- Test: `csi-spl-orc/src/bash/tests/desk-reply-lease-gate.tst.sh`. 51 cases.
+- Test: `csi-spl-orc/src/bash/tests/desk-reply-lease-gate.tst.sh`. 58 cases.
   With the gate call removed, 7 of the first 16 fail. With the sole-seat
   block removed, 6 of the 11 SPL-3542 cases fail. With the old tenant-only
   channel match, 1 of them fails. With the old gate (no hub count), 5 of the
   7 SPL-4444 cases fail. With the second-seat call removed, 4 of the 11
   SPL-5932 cases fail: the non-holder's answer is sent. On the SPL-5932
   gate alone, 5 of the 6 SPL-7544 cases fail; without the `Topic:` /
-  `Discussion:` rule, 2 of them (the two seats placed on one topic).
+  `Discussion:` rule, 2 of them (the two seats placed on one topic). On
+  the first SPL-7544 gate (1c63261ea1, R7 a-722 FAIL), 6 of the 7 R7
+  controls fail: the role seat's real answer and 5 brief lines that do not
+  place a seat.
 - The hub count: `onTailCount` in `csi-spl-api/src/go/spool-hub-api/internal/hub/ws.go`
   (an `agent_count` tail frame), the client's `Session.AgentCount`, and the
   `hub-tail --agent-count` flag. Its test is `internal/hub/agent_count_test.go`.

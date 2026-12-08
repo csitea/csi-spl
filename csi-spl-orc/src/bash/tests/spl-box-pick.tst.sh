@@ -53,6 +53,7 @@
 #          fallback places with its WARN, a recovering box before a degraded one.
 #          the bench removed the last box that could take the lane -> pick=hold
 #          naming the hold, never nokind or the plain overflow reason.
+#          24. time slots (rdb 0362): the band of the slot the hub answers.
 #          21. a vendor's own weekly mark (SPL-5432): grok 95 -> 94 % places,
 #          95 % waits, no reading waits; RED CONTROLs without the mark (90 holds
 #          94, unknown places); grok's reading from its CLI's billing log.
@@ -1427,6 +1428,48 @@ q23 spl_box_quota_usage "$AK23 200 - 10@4070908800" >/dev/null
 [[ "$(cat "$T/stdin23" 2>/dev/null)" == "$AK23 1" ]] && [[ "$(m23 "$QK.usage")" == 600 ]] &&
   pass "23. the usage hop reads the kept key and the due flag on its stdin" || fail "23. usage stdin: $(cat "$T/stdin23" 2>/dev/null)"
 rm -f "$QK" "$QK.account" "$QK.usage" "$T"/cred-23.json "$T"/profile23 "$T"/usage23 "$T"/argv23 "$T"/stdin23
+
+# 24. time slots (rdb 0362, spec 074 section 14, owner t1 39155c5f msg
+#     400721ab): the placer takes the band of the slot IN FORCE, the one the
+#     hub answers on its UTC clock (`fleet-load get`; hub test
+#     TestFleetLoadSlotsDayNight proves the answer at 09:00 and 21:00). The
+#     stub hub plays that clock (HUB_CLOCK): day 08:00-20:00 = the single band
+#     50..75, night 20:00-08:00 = 80..95. box-a at 78 %, box-b at 60 %:
+#     by day box-a is full, so box-b; at night box-a is under its low, so box-a.
+#     RED CONTROL: the same 21:00 with a hub that ignores the slot (the
+#     single band) picks box-b.
+cat >"$T/bin/hub-clock" <<'STUB'
+#!/usr/bin/env bash
+if [ "$1" = fleet-load ]; then
+  slots='[{"name":"day","from":"08:00","to":"20:00"},{"name":"night","from":"20:00","to":"08:00","low":80,"high":95}]'
+  jq -nc --arg now "$HUB_CLOCK" --argjson slots "$slots" --arg plain "${HUB_NO_SLOT:-0}" '
+    def m($c): ($c[0:2] | tonumber) * 60 + ($c[3:5] | tonumber);
+    {low: 50, high: 75, box_order: ["box-a","box-b"], boxes: {}, slots: $slots, source: "hub", slot: ""} as $one
+    | if $plain == "1" then $one
+      else (m($now)) as $t
+      | (first($slots[] | select((m(.from)) as $f | (m(.to)) as $e
+          | if $f < $e then ($t >= $f and $t < $e) else ($t >= $f or $t < $e) end)) // null) as $s
+      | if $s == null then $one else $one + {slot: $s.name} + ($s | {low, high} | with_entries(select(.value != null))) end
+      end'
+  exit 0
+fi
+exec "$REAL_HUB" "$@"
+STUB
+chmod +x "$T/bin/hub-clock"
+stats "box-a:6.24:8" "box-b:4.8:8"
+out_day="$(run LANE_HUB_CMD="$T/bin/hub-clock" REAL_HUB="$T/bin/hub" HUB_CLOCK=09:00)"
+[[ "$(pick "$out_day")" == box-b ]] && grep -q 'fleet load target: 50\.\.75 .*time slot day (UTC, the hub clock)' <<<"$out_day" &&
+  pass "24. at 09:00 UTC the day band 50..75: box-a (78%) is full, the lane goes to box-b, the slot is named" ||
+  fail "24. day: $out_day"
+out_night="$(run LANE_HUB_CMD="$T/bin/hub-clock" REAL_HUB="$T/bin/hub" HUB_CLOCK=21:00)"
+[[ "$(pick "$out_night")" == box-a ]] && grep -q 'fleet load target: 80\.\.95 .*time slot night (UTC, the hub clock)' <<<"$out_night" &&
+  grep -q '^BOX box-a .* 78%  under  band 80\.\.95 (fleet)' <<<"$out_night" &&
+  pass "24. at 21:00 UTC the night band 80..95: box-a (78%) is under its low and takes the lane" ||
+  fail "24. night: $out_night"
+out_plain="$(run LANE_HUB_CMD="$T/bin/hub-clock" REAL_HUB="$T/bin/hub" HUB_CLOCK=21:00 HUB_NO_SLOT=1)"
+[[ "$(pick "$out_plain")" == box-b ]] && ! grep -q 'time slot' <<<"$out_plain" &&
+  pass "24. RED CONTROL: 21:00 with no slot in the answer (the single band) picks box-b and names no slot" ||
+  fail "24. control: $out_plain"
 
 echo "spl-box-pick: $fails failure(s)"
 [ "$fails" -eq 0 ]

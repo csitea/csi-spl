@@ -19,7 +19,10 @@
 # @description past its min, and the lanes split in the proportion of the bands
 # @description the admin set. The bands and the order are the hub's instance
 # @description setting (`spool fleet-load get`; only the operator workspace's
-# @description admin changes them). A hub that does not answer -> the defaults
+# @description admin changes them). With time slots (rdb 0362, spec 074 14) the
+# @description hub answers the band of the slot in force on its UTC clock
+# @description (day 08:00-20:00, night 20:00-08:00) and names it in `slot`; the
+# @description pick takes that band as it is and prints the slot. A hub that does not answer -> the defaults
 # @description 50 / 75 and the cnf seed order env.box.fleet_load.box_order, with a
 # @description WARN. A hub order that is empty -> the cnf seed. A box seen in the
 # @description samples but in neither order comes after them, by name. The load
@@ -313,7 +316,7 @@ spl_box_pick_decide() {
        // ([$seen[] | select(.pct < .band.high * $over / 100)] | min_by(.pct / .band.high) | if . == null then null else . + {why: "over"} end)
        // null) as $pick
     | [$open[] | select(.sick and (.down | not) and (.capped | not) and (.nokind | not) and (.wkover | not) and .pct < .band.high * $over / 100)] as $benched
-    | "fleet load target: \($t.low)..\($t.high) % of cores (source \($t.source // "hub")), \(($t.boxes // {}) | length) per-box band(s), order \($boxes | join(" ")) (\($ord.src)), samples \($since)",
+    | "fleet load target: \($t.low)..\($t.high) % of cores (source \($t.source // "hub")), \(($t.boxes // {}) | length) per-box band(s), order \($boxes | join(" ")) (\($ord.src)), samples \($since)\(if ($t.slot // "") != "" then ", time slot \($t.slot) (UTC, the hub clock)" else "" end)",
       ($rows[] | if .miss then "WARN box \(.box): no load sample in the last \($since), skipped"
         else "BOX \(.box)  load5 \(.load5)  cpus \(.cpus)  \(.pct | floor)%  \(.state)  band \(.band.low)..\(.band.high)\(if .band.aim < .band.high then " aim \(.band.aim)" else "" end) (\(.band.src))\(if .cord then "  CORDONED (until \(.until | todate))" else "" end)\(if .dfull then "  DISK \(.disk.mount) \(.disk.pct)% >= \($dmax)%: not picked" else "" end)\(if .down then "  DEGRADED (\(.why))" elif .sick then "  RECOVERING (\(.why))" else "" end)\(if .jobs > 0 then "  ci busy: \(.jobs) jobs, cap \($cc.max_agents) (agents \(.agents // "?"))\(if .capped then ", AT CAP: not picked" else "" end)" else "" end)\(if .nokind then "  no \($kind) CLI: not picked" else "" end)\(
           if $kind == "" or .nokind then "" elif $wmax == null then "  \($kind) weekly \(if .wk == null then "unknown" else "\(.wk)%" end), no weekly limit" elif .wk == null and $ws then "  \($kind) weekly \(unk(.box)), its own mark \($wmax)%: not picked" elif .wk == null then "  \($kind) weekly \(unk(.box))" elif .wkover then "  \($kind) weekly \(.wk)% >= \($wmax)%: not picked" else "  \($kind) weekly \(.wk)%" end)\(if $pick != null and .box == $pick.box then "  <- pick" else "" end)" end),

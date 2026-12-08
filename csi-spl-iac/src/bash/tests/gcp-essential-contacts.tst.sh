@@ -9,6 +9,7 @@
 #   5. set, contact lacks some: update to the union, nothing dropped, no create.
 #   6. set, contact has all four: no write (idempotent).
 #   7. refusals: no address, bad DRY_RUN, two contacts for the address, no org.
+#   8. set, create/update denied: rc 1 and the same org-admin grant line as list.
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -37,6 +38,8 @@ case "\$*" in
     [[ -n "\${STUB_LIST_ERR:-}" ]] && { echo "\${STUB_LIST_ERR}" >&2; exit 1; }
     [[ -n "\${STUB_WARN:-}" ]] && echo "WARNING: \${STUB_WARN}" >&2
     printf '%s' "\${STUB_CONTACTS:-[]}" ;;
+  *"essential-contacts create"*|*"essential-contacts update"*)
+    [[ -n "\${STUB_WRITE_ERR:-}" ]] && { echo "\${STUB_WRITE_ERR}" >&2; exit 1; } ;;
 esac
 exit 0
 STUB
@@ -114,5 +117,14 @@ two="$(c1 "$ADDR" '[]' | sed 's/]$//'),$(c1 "$ADDR" '[]' | sed 's/^\[//')"
 if STUB_CONTACTS="$two" ESSENTIAL_CONTACT_EMAIL=$ADDR DRY_RUN=0 do_gcp_essential_contacts_set >/dev/null 2>&1; then fail "two contacts were accepted"; else pass "two contacts for the address are refused"; fi
 [[ "$(writes)" == 0 ]] && pass "two contacts: nothing written" || fail "wrote: $(cat "$T/gcloud.log")"
 if GCP_ORG_ID='' do_gcp_essential_contacts_list >/dev/null 2>&1; then fail "no org id was accepted"; else pass "no org id is refused"; fi
+
+# --- 8. set, write denied -----------------------------------------------------
+GRANT="add-iam-policy-binding 111222333 --member=serviceAccount:$SA --role=roles/essentialcontacts.admin --account=<org-admin>"
+out=$(STUB_WRITE_ERR='PERMISSION_DENIED: denied' ESSENTIAL_CONTACT_EMAIL=$ADDR DRY_RUN=0 do_gcp_essential_contacts_set 2>&1); rc=$?
+(( rc == 1 )) && grep -q 'FATAL creating the contact.*PERMISSION_DENIED' <<<"$out" && grep -qF "$GRANT" <<<"$out" \
+  && pass "create denied: rc 1, the gcloud error and the org-admin grant line" || fail "create denied: rc=$rc out=$out"
+out=$(STUB_WRITE_ERR='PERMISSION_DENIED: denied' STUB_CONTACTS="$(c1 "$ADDR" '["BILLING"]')" ESSENTIAL_CONTACT_EMAIL=$ADDR DRY_RUN=0 do_gcp_essential_contacts_set 2>&1); rc=$?
+(( rc == 1 )) && grep -q 'FATAL updating the contact 7.*PERMISSION_DENIED' <<<"$out" && grep -qF "$GRANT" <<<"$out" \
+  && pass "update denied: rc 1, the gcloud error and the org-admin grant line" || fail "update denied: rc=$rc out=$out"
 
 (( fails == 0 )) && echo "PASS: all" || { echo "FAIL: $fails assertion(s) in $(basename "$0")"; exit 1; }

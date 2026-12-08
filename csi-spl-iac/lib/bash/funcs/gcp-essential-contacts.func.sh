@@ -40,10 +40,21 @@ do_gcp_essential_contacts_json() {
   out="$(cat "${errf}")${out}"
   rm -f "${errf}"
   do_log "ERROR gcloud essential-contacts list --organization=${EC_ORG} failed as ${GCP_ACCOUNT} (rc=${rc}): ${out}" >&2
+  do_gcp_essential_contacts_hint "${out}"
+  return 1
+}
+
+#------------------------------------------------------------------------------
+# @description Given a failed gcloud call's output, log what unblocks it on
+# @description stderr: the API enable, or the one org-admin grant the owner
+# @description runs. Logs nothing for any other error.
+# @example do_gcp_essential_contacts_hint "${out}"
+#------------------------------------------------------------------------------
+do_gcp_essential_contacts_hint() {
+  local out="$1"
   if [[ "${out}" == *SERVICE_DISABLED* || "${out}" == *"has not been used in project"* ]]; then
     do_log "INFO the Essential Contacts API is off on ${PROJ_ID} (or was enabled minutes ago: wait, then retry): ENV=${ENV} DRY_RUN=0 ./run -a do_gcp_essential_contacts_set enables it" >&2
   elif [[ "${out}" == *PERMISSION_DENIED* || "${out}" == *"does not have permission"* ]]; then
     do_log "INFO ${GCP_ACCOUNT} lacks the org role. An org admin (the owner) runs once: gcloud organizations add-iam-policy-binding ${EC_ORG} --member=serviceAccount:${GCP_ACCOUNT} --role=roles/essentialcontacts.admin --account=<org-admin>" >&2
   fi
-  return 1
 }

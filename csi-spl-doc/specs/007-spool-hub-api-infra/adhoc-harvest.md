@@ -149,7 +149,8 @@ config, `--account` on every call, never the owner account. The org is cnf
   the four (none dropped), never duplicated; one that has all four is left
   as it is; two contacts for the address are refused.
 - The SA needs `roles/essentialcontacts.admin` on the org. It cannot grant
-  that to itself: on PERMISSION_DENIED both actions print the one
+  that to itself: on PERMISSION_DENIED, when reading the contacts or when
+  creating or updating one, both actions print the one
   `gcloud organizations add-iam-policy-binding` command an org admin runs.
 
 Test: `csi-spl-iac/src/bash/tests/gcp-essential-contacts.tst.sh` (gcloud

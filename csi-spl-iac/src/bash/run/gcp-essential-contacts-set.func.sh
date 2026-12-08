@@ -67,7 +67,7 @@ _do_gcp_essential_contacts_api_on() {
 }
 
 _do_gcp_essential_contacts_create() {
-  local email="$1" dry_run="$2" cats lang="${ESSENTIAL_CONTACT_LANGUAGE:-en}"
+  local email="$1" dry_run="$2" cats out lang="${ESSENTIAL_CONTACT_LANGUAGE:-en}"
   cats=$(jq -r 'map(ascii_downcase) | join(",")' <<<"${_EC_WANT}")
   local cmd=(gcloud essential-contacts create --email="${email}" --notification-categories="${cats}" --language="${lang}" --organization="${EC_ORG}" --account="${GCP_ACCOUNT}")
   if [[ "${dry_run}" == 1 ]]; then
@@ -75,12 +75,16 @@ _do_gcp_essential_contacts_create() {
     do_log "OK DRY_RUN complete: nothing was created. Re-run with DRY_RUN=0 to create."
     return 0
   fi
-  "${cmd[@]}" >/dev/null || { do_log "FATAL creating the contact ${email} on ${EC_ORG} failed"; return 1; }
+  out=$("${cmd[@]}" 2>&1 >/dev/null) || {
+    do_log "FATAL creating the contact ${email} on ${EC_ORG} failed: ${out}"
+    do_gcp_essential_contacts_hint "${out}"
+    return 1
+  }
   do_log "OK created ${email} on ${EC_ORG} for ${cats}"
 }
 
 _do_gcp_essential_contacts_update() {
-  local contact="$1" dry_run="$2" id missing cats
+  local contact="$1" dry_run="$2" id missing cats out
   id=$(jq -r '.name | split("/") | last' <<<"${contact}")
   missing=$(jq -r --argjson w "${_EC_WANT}" '$w - (.notificationCategorySubscriptions // []) | join(",")' <<<"${contact}")
   if [[ -z "${missing}" ]]; then
@@ -94,6 +98,10 @@ _do_gcp_essential_contacts_update() {
     do_log "OK DRY_RUN complete: nothing was updated. Re-run with DRY_RUN=0 to update."
     return 0
   fi
-  "${cmd[@]}" >/dev/null || { do_log "FATAL updating the contact ${id} on ${EC_ORG} failed"; return 1; }
+  out=$("${cmd[@]}" 2>&1 >/dev/null) || {
+    do_log "FATAL updating the contact ${id} on ${EC_ORG} failed: ${out}"
+    do_gcp_essential_contacts_hint "${out}"
+    return 1
+  }
   do_log "OK updated contact ${id} on ${EC_ORG}: added ${missing}, now ${cats}"
 }

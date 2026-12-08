@@ -898,6 +898,7 @@ Owner (HUM-10, `t1` topic `24e0e5f1`): msg `3a030019` ("generated on a configura
 | v0.3.3 | 2026-12-03 | c-305 | §10.8: the periodic prompt export, `do_spl_prompts_sys_export`, cnf `env.box.prompts_sys_export.interval_hours` (2), box cron `prompts-sys-export`, a `prompts-sys/<stamp>` review branch plus a note to the dispatch holder (SPL-7088 step 2). |
 
 See also: [namespace-toc.md](namespace-toc.md) — per-namespace outline doc that drives the namespace tree (draft v0.1, SPL-7162).
+See also: [wiki-map.md](wiki-map.md) — the wiki publish map built from the Qto tree on every run, `do_spl_doctree_wiki_map` (v0.1, `SPL-7511` piece 2).
 See also: [macros.md](macros.md) — three wiki macros in Qto: heading anchors + `qto:<doc>#id` links, inline TOC (`qto-toc`), and live children / page-tree list (`qto-children`) (Draft v0.1, `SPL-7170`).
 See also: [namespaces.md](namespaces.md) — Qto namespaces: separate, nested document trees with title, description, URL slug and rules (Decided v0.5, SPL-7161).
 

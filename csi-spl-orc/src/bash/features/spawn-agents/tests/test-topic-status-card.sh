@@ -8,7 +8,8 @@
 #   card; a failed edit is retried, never re-posted; a card whose author
 #   left after the lease moved is re-posted ONCE by the new holder; a topic
 #   where only a spawn ask moved gets its card too, edited as the ask lands
-#   (SPL-5542).
+#   (SPL-5542); a night-reflection issue is left out of every card, and a
+#   topic where only one moved gets none (SPL-7538).
 # The hub is a stub: hub.tsv holds one row per message (msg id, topic, body
 # sha); post appends a row, edit rewrites the row of its id.
 set -uo pipefail
@@ -377,6 +378,40 @@ has "topic unreadable: never resolved" "Not resolved" "$out"
 unset CARD_TAIL_CMD
 eq "--topic needs --print" 64 "$(bash "$R" --once --topic "$T6" >/dev/null 2>&1; echo $?)"
 eq "--topic needs a uuid" 64 "$(bash "$R" --print --topic 7132e969 >/dev/null 2>&1; echo $?)"
+
+# 15. SPL-7538, the replay of t1 topics 91992830 and 7653cb85 (12-07/08): a
+#   night-reflection lane links its issue to every origin topic of the night
+#   and ends diss; the card listed 7 such rows in 91992830, and 7653cb85,
+#   closed by the owner, got a NEW card when one of them ended. A topic with
+#   a reflection issue and a normal one shows the normal row only; a topic
+#   where only a reflection issue moved gets no post. Red control (the
+#   commit body): the old card_rows listed the reflection row and posted in
+#   the closed topic; in-test control: the same issue under a normal title is
+#   listed, so the title is what leaves it out.
+export CARD_STATE_DIR="$T_TMP/state15"; : >"$L"; : >"$T_TMP/results.tsv"
+T7=77777777-0000-4000-8000-777777777777; T8=88888888-0000-4000-8000-888888888888
+RT="Lane brief: the night's reflection, night of 2026-10-15 (one small task, refactor, from do_spl_reflection_gather)"
+put15() {  # TITLE_OF_SPL-42
+  printf '{"result":{"default_discussion":"%s","issues":[%s,%s]}}\n' "$DEF" \
+    "$(issue SPL-41 wip "$T7" 2026-10-16T03:00:00Z 'Lane brief: bug - real work')" \
+    "$(issue SPL-42 diss "$T7" 2026-10-16T03:30:00Z "$1" | sed "s/}]}\$/},{\"task_id\":\"$T8\"}]}/")" >"$T_TMP/src/issues.json"
+}
+printf '{"lanes":[]}\n' >"$T_TMP/src/lanes.json"; printf '{"asks":[]}\n' >"$T_TMP/src/asks.json"
+printf '{"queue":[]}\n' >"$T_TMP/src/queue.json"
+put15 "$RT"
+out="$(tick)"; rc=$?
+eq "reflection: the tick exits 0" 0 "$rc"
+eq "reflection: one card, in the topic with real work" "post $T7 by c-002" "$(cat "$L")"
+hasnt "reflection-only topic: no post" "$T8" "$(cat "$L" "$H")"
+card="$(tick --print)"
+has "reflection: the normal row is shown" "| SPL-41 | Lane brief: bug - real work | wip |" "$card"
+hasnt "reflection: the reflection row is left out" "SPL-42" "$card"
+hasnt "reflection: not counted as hidden either" "older done/diss" "$card"
+hasnt "reflection: --topic leaves it out too" "SPL-42" "$(CARD_TAIL_CMD=false tick --print --topic "$T7")"
+put15 'Lane brief: bug - a normal diss'; : >"$L"
+card="$(tick --print)"
+has "control: a normal title is listed" "| SPL-42 | Lane brief: bug - a normal diss | diss |" "$card"
+has "control: its only topic gets a card" "## $T8" "$card"
 
 eq "usage is refused" 64 "$(bash "$R" --bogus >/dev/null 2>&1; echo $?)"
 t_done

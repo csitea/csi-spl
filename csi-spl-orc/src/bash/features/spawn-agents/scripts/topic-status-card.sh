@@ -8,7 +8,9 @@
 #   1. reads the tenant's issues (do_spl_issue_list, every status, kind issue)
 #      and keeps the topics (rdb 0194 discussions) where one of them moved in
 #      the last CARD_WINDOW_H hours; the tenant's default discussion is left
-#      out (every unlinked issue lands there); a topic where only a spawn ask
+#      out (every unlinked issue lands there), and so are the night-reflection
+#      issues (SPL-7538: linked to every origin topic of the night, they always
+#      end diss and filled the owner's cards); a topic where only a spawn ask
 #      moved is kept too (SPL-5542: the asks book, do_spl_asks_open ASKS_ALL=1,
 #      kind task, its rdb 0241 discussion; a topic carried over with an ask and
 #      no issue had no card and the owner asked for its status 3 days later);
@@ -310,13 +312,23 @@ card_body() {
     | "| - | \(.summary // "" | gsub("[\t\n|]"; " ") | .[0:60]) | queued | - | \(if .state == "acked" then "placing" else "\(.position)/\(.queue_len)" end) | - | - | - |"' <<<"$CARD_QUEUE"
 }
 
+# CARD_REFLECTION_RX: the title of a night-reflection lane's issue (SPL-7538).
+# Such a lane links its issue to every origin topic of the night and always
+# ends diss; it is no work of the topic. The title is the one mark the issue
+# list carries: the lane issue is titled with its brief's heading (spl-lane-
+# issue.func.sh), which brief-reflection.tpl.md fixes; the label is only the
+# class (refactor, shared by every refactor brief) and the reflection-<night>
+# slug is not stored on the issue.
+CARD_REFLECTION_RX="^Lane brief: the night.s reflection"
+
 # card_rows ISSUES_JSON ASK_TOPICS_JSON -> [{topic,key,status,title}]: every
 # issue of a topic where one issue (or a spawn ask: ASK_TOPICS_JSON) moved
-# inside the window, the default discussion left out.
+# inside the window, the default discussion and the night-reflection issues
+# left out: a topic where only such an issue moved gets no card change.
 card_rows() {
   local now="${CARD_NOW:-$(date +%s)}" win="${CARD_WINDOW_H:-24}"
-  jq -c --argjson since "$(( now - win * 3600 ))" --argjson asked "${2:-[]}" '.result as $r
-    | [$r.issues[]? | select((.kind // "issue") == "issue") | . as $i
+  jq -c --argjson since "$(( now - win * 3600 ))" --argjson asked "${2:-[]}" --arg rx "$CARD_REFLECTION_RX" '.result as $r
+    | [$r.issues[]? | select((.kind // "issue") == "issue" and ((.title // "") | test($rx) | not)) | . as $i
        | (.discussions // [])[] | select(.task_id != ($r.default_discussion // ""))
        | {topic: .task_id, key: $i.key, status: $i.status, title: ($i.title // "" | gsub("[\t\n|]"; " ")),
           at: (($i.updated_at // "") | sub("\\.[0-9]+"; "") | (fromdateiso8601? // 0))}]

@@ -341,6 +341,26 @@ func TestLoadHubMemberCardNameOnlyWorkspaces(t *testing.T) {
 	}
 }
 
+// Spec 187 5.1 (D10): the instance admins are t1's unless the env names
+// another workspace; unset or empty is t1, a non-tenant id refuses boot.
+func TestLoadHubInstanceAdminWorkspace(t *testing.T) {
+	setHubBase(t)
+	for _, v := range []string{"", "t1"} {
+		t.Setenv("SPOOL_HUB_INSTANCE_ADMIN_WORKSPACE", v)
+		if h, err := LoadHub(); err != nil || h.InstanceAdminWorkspace != "t1" {
+			t.Fatalf("%q: %q %v, want t1", v, h.InstanceAdminWorkspace, err)
+		}
+	}
+	t.Setenv("SPOOL_HUB_INSTANCE_ADMIN_WORKSPACE", "w9")
+	if h, err := LoadHub(); err != nil || h.InstanceAdminWorkspace != "w9" {
+		t.Fatalf("w9: %q %v", h.InstanceAdminWorkspace, err)
+	}
+	t.Setenv("SPOOL_HUB_INSTANCE_ADMIN_WORKSPACE", "Not A Tenant")
+	if _, err := LoadHub(); err == nil {
+		t.Fatal("a non-tenant id was accepted")
+	}
+}
+
 // 027 T010: the pool size is config with a default that fits Cloud SQL
 // db-f1-micro, and a nonsense size refuses boot.
 func TestLoadHubDBPool(t *testing.T) {

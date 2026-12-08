@@ -79,7 +79,7 @@ func (s *Server) ScheduledTaskTickOnce(ctx context.Context) int {
 	}
 	for _, t := range due {
 		cause := t.NextDueAt.UTC().Format(time.RFC3339)
-		for _, tenant := range taskTenants(t) {
+		for _, tenant := range s.taskTenants(ctx, t) {
 			s.runTask(ctx, t, tenant, cause, nil, nil)
 		}
 		if t.TriggerKind == "once" {
@@ -91,12 +91,31 @@ func (s *Server) ScheduledTaskTickOnce(ctx context.Context) int {
 
 // taskTenants are the workspaces one run of t covers: its own, or for an
 // instance task the listed ones (D4). An instance task that lists none runs
-// in every workspace; row S6 builds that walk, so until then it runs nowhere.
-func taskTenants(t store.ScheduledTask) []string {
+// in every live workspace (row S6): the store's workspace list, suspended
+// and archived ones left out; a store with no list runs it nowhere.
+func (s *Server) taskTenants(ctx context.Context, t store.ScheduledTask) []string {
 	if t.TenantID != "" {
 		return []string{t.TenantID}
 	}
-	return t.InstanceTenants
+	if len(t.InstanceTenants) > 0 {
+		return t.InstanceTenants
+	}
+	ws, ok := s.o.Store.(store.OperatorWorkspaces)
+	if !ok {
+		return nil
+	}
+	list, err := ws.ListWorkspaces(ctx)
+	if err != nil {
+		s.o.Log.Warn().Err(err).Str("task", t.TaskID).Msg("scheduled task: the workspaces of an instance task")
+		return nil
+	}
+	var out []string
+	for _, w := range list {
+		if w.SuspendedAt.IsZero() && w.ArchivedAt.IsZero() {
+			out = append(out, w.ID)
+		}
+	}
+	return out
 }
 
 // pauseTask pauses t with reason (4.4); a failure is logged, the run stands.

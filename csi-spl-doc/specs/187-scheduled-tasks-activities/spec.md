@@ -1,6 +1,6 @@
 # Spec 187: Scheduled Tasks and Activities
 
-Status: **Decided v0.10** (2026-12-06). Lanes `c-150` (v0.1, v0.2),
+Status: **Decided v0.11** (2026-12-08). Lanes `c-150` (v0.1, v0.2),
 `c-660` (v0.3) and `c-074` (v0.4 the build plan's form, v0.5 its review,
 v0.6 the owner's answer to Q1b, v0.7 to Q1c), `claude`, backup for
 `specs_and_docs` (agy held by the placer). Questions answered: 1.1.2 to
@@ -560,7 +560,13 @@ The instance holds:
 
 Stored in one new table, `hub_settings` (8.1): key, JSON value, set by, set
 at. It has no tenant column: only the instance routes and the runner read
-it. The routes, each behind either door: `GET` / `PUT
+it. One row per key of the table above (row S6); the per-workspace
+overrides are the one key `tasks.overrides`, a JSON object `{workspace:
+{runs_per_day, tokens_per_month}}` (a workspace id may hold a dash, which a
+key may not). A key never set, or a stored value its check refuses, reads
+as its default. `PUT /v1/operator/task-settings` takes `{"settings": {key:
+value | null}}`, checks every value before it writes any, and writes the
+default for `null`. The routes, each behind either door: `GET` / `PUT
 /v1/operator/task-settings`, `GET` / `POST /v1/operator/tasks`, `PUT` /
 `DELETE /v1/operator/tasks/{id}`, `GET /v1/operator/task-runs`.
 
@@ -576,6 +582,13 @@ Workspace admins configure, as registered workspace settings (spec 098,
 | `tasks.runs_per_day` | the instance's value | may be set LOWER, never higher |
 | `tasks.tokens_per_month` | the instance's value | the same |
 | `tasks.allowed_actions` | the instance's set | a subset of it |
+
+Row S6: `tasks.runs_per_day` and `tasks.tokens_per_month` are stored as 0
+= "the instance's value"; `tasks.allowed_actions` is a comma list, empty =
+the instance's set. `PATCH /v1/tenant/settings` refuses a cap above the
+instance's cap for that workspace, and an action the instance switched off,
+with `400 bad_setting`. The workspace's `tasks.enabled` stops its own tasks
+only: an instance task obeys the instance's settings (5.3 items 1 and 6).
 
 ### 5.3 Which wins
 
@@ -1307,3 +1320,14 @@ and D24. No question is open.
   S4 built and 9.1 left open: an event the scope does not match starts no
   run (no history row, no cap count), and an `issue_changed` run's cause
   (key, change time, field digest). No contract of 9.1 changes.
+- v0.11 (2026-12-08, lane `c-586`, SPL-7515, row S6): 5.1 says how the
+  instance keys are stored (one `hub_settings` row per key, the overrides
+  in `tasks.overrides`) and the shape of `PUT /v1/operator/task-settings`;
+  5.2 says how the workspace keys read "the instance's value" and that an
+  instance task obeys the instance's settings only. Not built by S6, each
+  outside its files: `POST /v1/tasks` still counts against the constant
+  100 (`tasks_routes.go`), not `tasks.max_per_workspace`; the instance's
+  80 % token notice is still the log line (`scheduled_task_agent.go`); an
+  instance task keeps no fail streak (`scheduled_task_run.go`
+  `finishTaskRun`); nothing purges runs by `tasks.history_days` yet. No
+  contract of 9.1 changes.

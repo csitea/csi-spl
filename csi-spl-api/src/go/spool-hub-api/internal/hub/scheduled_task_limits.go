@@ -2,16 +2,16 @@ package hub
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/csitea/csi-spl/spool-hub-api/internal/store"
 )
 
-// The effective limits of spec 187 5.3 (row S3: the instance defaults of
-// 5.1 and the run cap; row S6 extends this file with the instance's
-// hub_settings, its per-workspace overrides and the workspace level of
-// 5.2, plan 2.4 N4 a). The token cap is row S5's: only an agent run spends
-// tokens (N4 b).
+// The effective limits of spec 187 5.3 (row S3: the run cap; row S6,
+// SPL-7515: the instance's hub_settings, its per-workspace overrides and
+// the workspace level of 5.2, scheduled_task_settings.go). The token cap is
+// row S5's: only an agent run spends tokens (plan 2.4 N4 b).
 
 // taskLimits are the settings of 5.3 in force for one workspace.
 type taskLimits struct {
@@ -28,15 +28,44 @@ type taskLimits struct {
 const taskMinIntervalDefault = 15
 
 // taskEffective answers the effective settings of 5.3 for tenant ("" = the
-// instance's own, D16). Until row S6 they are the 5.1 defaults everywhere.
-func (s *Server) taskEffective(_ context.Context, _ string) (taskLimits, error) {
-	actions := make(map[string]bool, len(store.TaskActions))
-	for _, a := range store.TaskActions {
-		actions[a] = true
+// instance's own, D16): instance off beats everything (item 1), a cap is
+// the lower of the instance's (its override, else its default) and the
+// workspace's own (item 2; the workspace's 0 = the instance's), an action
+// is allowed only where both levels allow it (item 3).
+func (s *Server) taskEffective(ctx context.Context, tenant string) (taskLimits, error) {
+	iv, err := s.taskInstance(ctx)
+	if err != nil {
+		return taskLimits{}, err
 	}
-	return taskLimits{Enabled: true, MembersMayCreate: true, RunsPerDay: store.TaskRunsPerDayDefault,
-		TokensPerMonth: store.TaskTokensPerMonthDefault, Actions: actions,
-		MinIntervalMin: taskMinIntervalDefault, MaxChainDepth: store.TaskChainMax}, nil
+	lim := taskLimits{Enabled: iv.flag(taskKeyEnabled), MembersMayCreate: true, Actions: map[string]bool{},
+		MinIntervalMin: int(iv.num(taskKeyMinInterval)), MaxChainDepth: int(iv.num(taskKeyMaxChain))}
+	for _, a := range iv.actions() {
+		lim.Actions[a] = true
+	}
+	if tenant == "" {
+		lim.RunsPerDay, lim.TokensPerMonth = int(iv.num(taskKeyInstRuns)), iv.num(taskKeyInstQuota)
+		return lim, nil
+	}
+	ws, err := s.taskWorkspaceSettings(ctx, tenant)
+	if err != nil {
+		return taskLimits{}, err
+	}
+	runs, tokens := iv.caps(tenant)
+	if n := int64(ws.Int(taskWSKeyRuns)); n > 0 && n < runs {
+		runs = n
+	}
+	if n := int64(ws.Int(taskWSKeyQuota)); n > 0 && n < tokens {
+		tokens = n
+	}
+	lim.Enabled = lim.Enabled && ws.Bool(taskWSKeyEnabled)
+	lim.MembersMayCreate = ws.Bool(taskWSKeyMembers)
+	lim.RunsPerDay, lim.TokensPerMonth = int(runs), tokens
+	if own, _ := taskActionList(ws.String(taskWSKeyActions)); own != nil {
+		for a := range lim.Actions {
+			lim.Actions[a] = slices.Contains(own, a)
+		}
+	}
+	return lim, nil
 }
 
 // taskRunRefusal is why a run of t in tenant may not act (5.3 items 1, 3

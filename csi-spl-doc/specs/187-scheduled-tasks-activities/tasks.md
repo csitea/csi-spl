@@ -12,7 +12,7 @@ SPL-6067.
 | T003 | S3 hub runner + fixed actions | T001 | `complex_coding` | done (f585499ae, SPL-6784) |
 | T004 | S4 event triggers + chains | T003 | `complex_coding` | done (SPL-7346) |
 | T005 | S5 agent action + caps | T003 | `complex_coding` | done (SPL-7446; store `TaskAgentRuns`, 9.1.1) |
-| T006 | S6 two levels (`t1` admins, default caps) | T001, T003 | `complex_coding` | not started |
+| T006 | S6 two levels (`t1` admins, default caps) | T001, T003 | `complex_coding` | done (SPL-7515) |
 | T007 | S7 workspace routes | T001, T003 | `simple_coding` | done (SPL-7344) |
 | T008 | S8 wui (then agy for the locales) | T007, T011, T012 | `simple_coding`, `i18n` | not started |
 | T009 | S9 e2e | T008 | `tests` | not started |

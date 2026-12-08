@@ -140,7 +140,7 @@ func (s *Server) handlePatchTenantSettings(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	kv, ok := settingsPatch(w, body.Settings)
-	if !ok {
+	if !ok || kv != nil && !s.taskSettingsPatchOK(w, r, t.ID, *kv) { // spec 187 5.2: a workspace only lowers a cap
 		return
 	}
 	var list []string

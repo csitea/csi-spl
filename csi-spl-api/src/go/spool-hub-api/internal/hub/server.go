@@ -296,6 +296,10 @@ type Options struct {
 	// member_card.go); config defaults it to t1. Empty = the address in
 	// every workspace but the demo.
 	MemberCardNameOnlyWorkspaces []string
+	// InstanceAdminWorkspace is the workspace whose admins are the instance
+	// admins of scheduled tasks (spec 187 5.1, D10; operator_tasks.go);
+	// config defaults it to t1. Empty = t1.
+	InstanceAdminWorkspace string
 	// DemoMaxStay is how long a demo seat lasts (specs/077 FR-005,
 	// demo_stay.go); <= 0 = store.DefaultDemoMaxStay. GET /v1/demo shows it
 	// and the stay sweep gives a seat admitted before T009 that end.
@@ -674,6 +678,7 @@ func (s *Server) routeSections(mux *http.ServeMux) {
 	s.routeWorkspaceCancel(mux)  // spec 181 B9: POST /v1/operator/workspaces/{id}/cancel, workspace_cancel.go
 	s.routeOperatorInvoices(mux) // spec 181 B13: the overdue invoices and mark paid, operator_invoices.go
 	s.routeTasks(mux)            // spec 187 S7: /v1/tasks, the workspace scheduled tasks, tasks_routes.go
+	s.routeOperatorTasks(mux)    // spec 187 S6: /v1/operator/task*, the instance level, operator_tasks.go
 	s.routeObjectLabels(mux)     // spec 187 S11: PUT/DELETE /v1/{topics,messages}/{id}/labels/{label_id}, object_labels.go
 }
 

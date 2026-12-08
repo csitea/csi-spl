@@ -17827,6 +17827,569 @@
         "x-role": "operator"
       }
     },
+    "/v1/operator/task-runs": {
+      "get": {
+        "operationId": "getOperatorTaskRuns",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantHeader"
+          },
+          {
+            "description": "one instance task's id",
+            "in": "query",
+            "name": "task",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "runs": {
+                      "items": {
+                        "allOf": [
+                          {
+                            "$ref": "#/components/schemas/ScheduledTaskRun"
+                          },
+                          {
+                            "properties": {
+                              "tenant": {
+                                "description": "the workspace the run ran in",
+                                "type": "string"
+                              }
+                            },
+                            "type": "object"
+                          }
+                        ]
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "501": {
+            "description": "Not implemented: the hub's store keeps no scheduled tasks"
+          }
+        },
+        "summary": "The runs of the instance tasks (or of one, task=) in every workspace each runs in, newest first. Either door (spec 187 5.1, D10): the env's service account (Bearer id token) or a session of an admin of the instance-admin workspace (t1 by default); anyone else 403 not_allowed.",
+        "tags": [
+          "operator"
+        ],
+        "x-role": "operator"
+      }
+    },
+    "/v1/operator/task-settings": {
+      "get": {
+        "operationId": "getOperatorTaskSettings",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantHeader"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "settings": {
+                      "additionalProperties": true,
+                      "description": "every 5.1 key with the value in force: tasks.enabled, tasks.runs_per_day.default, tasks.tokens_per_month.default, tasks.overrides ({workspace: {runs_per_day, tokens_per_month}}), tasks.instance.runs_per_day, tasks.instance.tokens_per_month, tasks.max_per_workspace, tasks.min_interval_min, tasks.max_chain_depth, tasks.allowed_actions, tasks.agent_run_timeout_min, tasks.history_days",
+                      "type": "object"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "501": {
+            "description": "Not implemented: the hub's store keeps no scheduled tasks"
+          }
+        },
+        "summary": "The instance's scheduled-task settings in force (spec 187 5.1). Either door (spec 187 5.1, D10): the env's service account (Bearer id token) or a session of an admin of the instance-admin workspace (t1 by default); anyone else 403 not_allowed.",
+        "tags": [
+          "operator"
+        ],
+        "x-role": "operator"
+      },
+      "put": {
+        "operationId": "putOperatorTaskSettings",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantHeader"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "settings": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "settings"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "settings": {
+                      "additionalProperties": true,
+                      "description": "every 5.1 key with the value in force: tasks.enabled, tasks.runs_per_day.default, tasks.tokens_per_month.default, tasks.overrides ({workspace: {runs_per_day, tokens_per_month}}), tasks.instance.runs_per_day, tasks.instance.tokens_per_month, tasks.max_per_workspace, tasks.min_interval_min, tasks.max_chain_depth, tasks.allowed_actions, tasks.agent_run_timeout_min, tasks.history_days",
+                      "type": "object"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "501": {
+            "description": "Not implemented: the hub's store keeps no scheduled tasks"
+          }
+        },
+        "summary": "Set some instance scheduled-task settings; each value is checked before any is written, null writes the default, tasks.overrides is replaced whole. Either door (spec 187 5.1, D10): the env's service account (Bearer id token) or a session of an admin of the instance-admin workspace (t1 by default); anyone else 403 not_allowed.",
+        "tags": [
+          "operator"
+        ],
+        "x-role": "operator"
+      }
+    },
+    "/v1/operator/tasks": {
+      "get": {
+        "operationId": "getOperatorTasks",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantHeader"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "tasks": {
+                      "items": {
+                        "$ref": "#/components/schemas/ScheduledTask"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "501": {
+            "description": "Not implemented: the hub's store keeps no scheduled tasks"
+          }
+        },
+        "summary": "The instance's scheduled tasks (deleted ones left out), each with its tenants. Either door (spec 187 5.1, D10): the env's service account (Bearer id token) or a session of an admin of the instance-admin workspace (t1 by default); anyone else 403 not_allowed.",
+        "tags": [
+          "operator"
+        ],
+        "x-role": "operator"
+      },
+      "post": {
+        "operationId": "postOperatorTasks",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantHeader"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "description": "An instance task: the fields of a workspace task plus tenants, the workspaces it runs in (empty = every live workspace). Contract: csi-spl-doc/specs/187-scheduled-tasks-activities/spec.md 5.1.",
+                "properties": {
+                  "action_kind": {
+                    "enum": [
+                      "move",
+                      "archive",
+                      "label",
+                      "set_priority",
+                      "notify",
+                      "agent"
+                    ],
+                    "type": "string"
+                  },
+                  "action_spec": {
+                    "description": "only the fields of action_kind (9.1.1 TaskActionSpec)",
+                    "type": "object"
+                  },
+                  "max_objects": {
+                    "maximum": 500,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "name": {
+                    "maxLength": 120,
+                    "type": "string"
+                  },
+                  "scope_object": {
+                    "enum": [
+                      "channel",
+                      "topic",
+                      "message",
+                      "issue"
+                    ],
+                    "type": "string"
+                  },
+                  "scope_query": {
+                    "description": "a search-grammar query (search-v1.md)",
+                    "type": "string"
+                  },
+                  "scope_where": {
+                    "description": "channel ids; [] = every channel",
+                    "items": {
+                      "type": "string"
+                    },
+                    "maxItems": 50,
+                    "type": "array"
+                  },
+                  "state": {
+                    "enum": [
+                      "on",
+                      "paused"
+                    ],
+                    "type": "string"
+                  },
+                  "template": {
+                    "type": "string"
+                  },
+                  "tenants": {
+                    "description": "workspace ids, at most 50; empty = every live workspace; on PUT, left out keeps them",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "trigger_kind": {
+                    "enum": [
+                      "once",
+                      "every_n_minutes",
+                      "daily",
+                      "weekly",
+                      "monthly",
+                      "cron",
+                      "event"
+                    ],
+                    "type": "string"
+                  },
+                  "trigger_spec": {
+                    "description": "only the fields of trigger_kind (9.1.1 TaskTriggerSpec)",
+                    "type": "object"
+                  },
+                  "tz": {
+                    "description": "IANA zone",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "scope_object",
+                  "trigger_kind",
+                  "trigger_spec",
+                  "action_kind",
+                  "action_spec"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduledTask"
+                }
+              }
+            },
+            "description": "Created"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "description": "cap_reached: tasks.max_per_workspace instance tasks"
+          },
+          "501": {
+            "description": "Not implemented: the hub's store keeps no scheduled tasks"
+          }
+        },
+        "summary": "Create an instance task: it acts as HUB-0 with a workspace admin's rights in each of its workspaces; its runs count against the instance's caps only (D16). Either door (spec 187 5.1, D10): the env's service account (Bearer id token) or a session of an admin of the instance-admin workspace (t1 by default); anyone else 403 not_allowed.",
+        "tags": [
+          "operator"
+        ],
+        "x-role": "operator"
+      }
+    },
+    "/v1/operator/tasks/{id}": {
+      "delete": {
+        "operationId": "deleteOperatorTasksById",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantHeader"
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "501": {
+            "description": "Not implemented: the hub's store keeps no scheduled tasks"
+          }
+        },
+        "summary": "Delete an instance task (soft: kept 30 days). Either door (spec 187 5.1, D10): the env's service account (Bearer id token) or a session of an admin of the instance-admin workspace (t1 by default); anyone else 403 not_allowed.",
+        "tags": [
+          "operator"
+        ],
+        "x-role": "operator"
+      },
+      "put": {
+        "operationId": "putOperatorTasksById",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantHeader"
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "description": "An instance task: the fields of a workspace task plus tenants, the workspaces it runs in (empty = every live workspace). Contract: csi-spl-doc/specs/187-scheduled-tasks-activities/spec.md 5.1.",
+                "properties": {
+                  "action_kind": {
+                    "enum": [
+                      "move",
+                      "archive",
+                      "label",
+                      "set_priority",
+                      "notify",
+                      "agent"
+                    ],
+                    "type": "string"
+                  },
+                  "action_spec": {
+                    "description": "only the fields of action_kind (9.1.1 TaskActionSpec)",
+                    "type": "object"
+                  },
+                  "max_objects": {
+                    "maximum": 500,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "name": {
+                    "maxLength": 120,
+                    "type": "string"
+                  },
+                  "scope_object": {
+                    "enum": [
+                      "channel",
+                      "topic",
+                      "message",
+                      "issue"
+                    ],
+                    "type": "string"
+                  },
+                  "scope_query": {
+                    "description": "a search-grammar query (search-v1.md)",
+                    "type": "string"
+                  },
+                  "scope_where": {
+                    "description": "channel ids; [] = every channel",
+                    "items": {
+                      "type": "string"
+                    },
+                    "maxItems": 50,
+                    "type": "array"
+                  },
+                  "state": {
+                    "enum": [
+                      "on",
+                      "paused"
+                    ],
+                    "type": "string"
+                  },
+                  "template": {
+                    "type": "string"
+                  },
+                  "tenants": {
+                    "description": "workspace ids, at most 50; empty = every live workspace; on PUT, left out keeps them",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "trigger_kind": {
+                    "enum": [
+                      "once",
+                      "every_n_minutes",
+                      "daily",
+                      "weekly",
+                      "monthly",
+                      "cron",
+                      "event"
+                    ],
+                    "type": "string"
+                  },
+                  "trigger_spec": {
+                    "description": "only the fields of trigger_kind (9.1.1 TaskTriggerSpec)",
+                    "type": "object"
+                  },
+                  "tz": {
+                    "description": "IANA zone",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "scope_object",
+                  "trigger_kind",
+                  "trigger_spec",
+                  "action_kind",
+                  "action_spec"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduledTask"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "501": {
+            "description": "Not implemented: the hub's store keeps no scheduled tasks"
+          }
+        },
+        "summary": "Edit, pause or resume an instance task. Either door (spec 187 5.1, D10): the env's service account (Bearer id token) or a session of an admin of the instance-admin workspace (t1 by default); anyone else 403 not_allowed.",
+        "tags": [
+          "operator"
+        ],
+        "x-role": "operator"
+      }
+    },
     "/v1/operator/tax/snapshots": {
       "post": {
         "description": "Spec 143 taxes-tab.md S2/S4 (SPL-6438): the main-box tax index sync (do_spl_tax_sync) as the env's operator service account (Bearer id token), into the tax workspace only (cnf SPOOL_HUB_TAX_WORKSPACE: csitea; 403 tax_workspace_only when the Host or X-Spool-Tenant names another, the operator workspace included; 404 when the hub names none). An unknown field (a file name, an amount) is 400. Snapshots of a tax year older than 26 weeks before the newest are pruned, the two newest kept. Answers carry counts only.",

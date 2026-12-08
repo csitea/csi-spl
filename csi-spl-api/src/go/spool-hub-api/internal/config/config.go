@@ -573,6 +573,11 @@ type Hub struct {
 	// Unset or empty = t1: this library reads an empty value as the default,
 	// so the safe side never needs a cnf or terraform apply.
 	MemberCardNameOnlyWorkspaces []string `env:"SPOOL_HUB_MEMBER_CARD_NAME_ONLY_WORKSPACES" envSeparator:"," envDefault:"t1"`
+	// InstanceAdminWorkspace is the workspace whose admins (a role holding
+	// tenant.settings) are the instance admins of scheduled tasks (spec 187
+	// 5.1, D10: "the admin of the t1 - aka the spool-hub main workspace").
+	// Unset or empty = t1, the same way as above.
+	InstanceAdminWorkspace string `env:"SPOOL_HUB_INSTANCE_ADMIN_WORKSPACE" envDefault:"t1"`
 	// The pictures of contacts (spec 154 11.4, cnf contacts, read by B16): the
 	// most a person keeps, and the https hosts a picture may be fetched from,
 	// none until the owner step S2.
@@ -816,7 +821,7 @@ func LoadHub() (*Hub, error) {
 	if h.Port != "" {
 		h.ListenAddr = ":" + h.Port
 	}
-	for _, check := range []func() error{h.checkStorage, h.checkLimits, h.checkViews, h.checkWUIKey, h.checkLeak} {
+	for _, check := range []func() error{h.checkStorage, h.checkLimits, h.checkViews, h.checkInstanceAdmin, h.checkWUIKey, h.checkLeak} {
 		if err := check(); err != nil {
 			return nil, err
 		}
@@ -972,6 +977,15 @@ func (h *Hub) checkViews() error {
 		if err := checkOrigin(o); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// checkInstanceAdmin: the instance-admin workspace (spec 187 5.1, D10) is a
+// tenant id.
+func (h *Hub) checkInstanceAdmin() error {
+	if !tenantIDRe.MatchString(h.InstanceAdminWorkspace) {
+		return fmt.Errorf("SPOOL_HUB_INSTANCE_ADMIN_WORKSPACE %q must be a tenant id", h.InstanceAdminWorkspace)
 	}
 	return nil
 }

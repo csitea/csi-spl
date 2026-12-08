@@ -459,6 +459,7 @@ func baseOptions(hc *config.Hub, log zerolog.Logger, st store.Store, bs blob.Sto
 		ContactsPhotos: hub.ContactsPhotoConfig{Hosts: hc.ContactsPhotoHosts, // spec 154 11.4 B16
 			MaxPerPerson: hc.ContactsPhotoMaxPerPerson},
 		MemberCardNameOnlyWorkspaces: hc.MemberCardNameOnlyWorkspaces, // spec 154 12.4
+		InstanceAdminWorkspace:       hc.InstanceAdminWorkspace,       // spec 187 5.1 (D10)
 		FileStreamLimits: store.FileStreamLimits{PerBox: hc.FileStreamsPerBox, MaxWorkspaces: hc.FileStreamsMaxWorkspaces, // spec 160 3.7
 			MaxLines: hc.FileStreamsMaxLinesPerWorkspace, MaxBytes: hc.FileStreamsMaxBytesPerWorkspace,
 			RatePerMin: hc.FileStreamsRatePerMin, Retention: hc.FileStreamsRetention,

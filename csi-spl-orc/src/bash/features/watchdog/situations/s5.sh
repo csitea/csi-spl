@@ -6,8 +6,10 @@
 # are 8 turns, not a loop (SPL-5335). No turn_since, or a ts it cannot read:
 # the call counts.
 # Usage: s5.sh ID PID PANE (WD_CTX set; see lib.inc.sh)
+# the scripts dir with no dirname fork (SPL-7550); "." for a bare name, as dirname
+if [[ "$0" == */* ]]; then WD_SDIR="${0%/*}"; else WD_SDIR=.; fi
 # shellcheck source=lib.inc.sh
-. "$(dirname "$0")/lib.inc.sh"
+. "${WD_SDIR:-/}/lib.inc.sh"
 [[ -n "$WD_PID" ]] && wd_has heartbeat || exit 0
 jq -r --argjson n "${WD_LOOP_N:-5}" '
   def ep: try (sub("\\.[0-9]+"; "") | fromdateiso8601) catch null;

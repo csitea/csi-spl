@@ -25,8 +25,10 @@
 # of the same id (g-523 main box 2026-10-29, n=1: the stale pane %2166 judged, the
 # live grok of %2178 called no harness, a second grok spawned; SPL-4248).
 # Usage: s3.sh ID PID PANE (WD_CTX set; see lib.inc.sh)
+# the scripts dir with no dirname fork (SPL-7550); "." for a bare name, as dirname
+if [[ "$0" == */* ]]; then WD_SDIR="${0%/*}"; else WD_SDIR=.; fi
 # shellcheck source=lib.inc.sh
-. "$(dirname "$0")/lib.inc.sh"
+. "${WD_SDIR:-/}/lib.inc.sh"
 [[ -z "$WD_PID" || -n "$WD_PANE" ]] || exit 0
 wd_has rundir_gone && exit 0
 done_ts="$(wd_f "done")" start="$(wd_f session_start)"

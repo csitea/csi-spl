@@ -5,8 +5,10 @@
 # Not a stuck agent: a broken or missing hook. The watchdog reads progress
 # from the transcript for it (wd_progress) and reports the GAP once.
 # Usage: s8.sh ID PID PANE (WD_CTX set; see lib.inc.sh)
+# the scripts dir with no dirname fork (SPL-7550); "." for a bare name, as dirname
+if [[ "$0" == */* ]]; then WD_SDIR="${0%/*}"; else WD_SDIR=.; fi
 # shellcheck source=lib.inc.sh
-. "$(dirname "$0")/lib.inc.sh"
+. "${WD_SDIR:-/}/lib.inc.sh"
 max="${WD_HOOK_SILENT:-300}"
 [[ -n "$WD_PID" ]] || exit 0
 t="$(wd_transcript_progress)"

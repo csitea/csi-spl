@@ -402,12 +402,22 @@ EOF
 
 # 0 when <line> contains <re> and the rest of the line has no letters:
 # a dialog line, not a sentence that mentions the same words. Prints the match.
+# Bash's own ERE, case-folded: the watchdog's S7 calls it per screen line and
+# per regex, and a grep + sed + subshell each time made a third of the
+# watchdog's forks (SPL-7550). The same match as `grep -oiE -m1`, except that
+# grep -o skips an empty match and looks on: that case still asks grep.
 spl_lease_modal_line() {
-  local re="$1" line="$2" shown rest
-  shown="$(grep -oiE -m1 -- "$re" <<<"$line" | sed -n 1p)" || true
+  local re="$1" line="$2" shown="" rest hit=0 nc=0
+  shopt -q nocasematch && nc=1
+  shopt -s nocasematch
+  if [[ "$line" =~ $re ]]; then hit=1; shown="${BASH_REMATCH[0]}"; fi
+  (( nc )) || shopt -u nocasematch
+  if (( hit )) && [[ -z "$shown" ]]; then
+    shown="$(grep -oiE -m1 -- "$re" <<<"$line" | sed -n 1p)" || true
+  fi
   [[ -n "$shown" ]] || return 1
   rest="${line/"$shown"/}"
-  if grep -q '[[:alpha:]]' <<<"$rest"; then
+  if [[ "$rest" =~ [[:alpha:]] ]]; then
     return 1
   fi
   printf '%s\n' "$shown"

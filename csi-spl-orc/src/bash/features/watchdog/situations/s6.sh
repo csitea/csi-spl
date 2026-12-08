@@ -6,8 +6,10 @@
 # (starts with ": 'SPOOL "): only that one is cleared and re-poked. A box
 # holding only a prompt glyph (agy's ">") is empty.
 # Usage: s6.sh ID PID PANE (WD_CTX set; see lib.inc.sh)
+# the scripts dir with no dirname fork (SPL-7550); "." for a bare name, as dirname
+if [[ "$0" == */* ]]; then WD_SDIR="${0%/*}"; else WD_SDIR=.; fi
 # shellcheck source=lib.inc.sh
-. "$(dirname "$0")/lib.inc.sh"
+. "${WD_SDIR:-/}/lib.inc.sh"
 max="${WD_INPUT_MAX:-120}"
 [[ -n "$WD_PID" ]] && wd_has input || exit 0
 # an empty agy / grok prompt reads back as its bare prompt glyph: no text

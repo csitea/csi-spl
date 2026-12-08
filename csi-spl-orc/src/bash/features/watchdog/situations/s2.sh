@@ -14,8 +14,10 @@
 # the heartbeat's api_error (the resume prompt's UserPromptSubmit re-reads
 # that old entry) and the pane's old banner are that same old error.
 # Usage: s2.sh ID PID PANE (WD_CTX set; see lib.inc.sh)
+# the scripts dir with no dirname fork (SPL-7550); "." for a bare name, as dirname
+if [[ "$0" == */* ]]; then WD_SDIR="${0%/*}"; else WD_SDIR=.; fi
 # shellcheck source=lib.inc.sh
-. "$(dirname "$0")/lib.inc.sh"
+. "${WD_SDIR:-/}/lib.inc.sh"
 kind() {
   if grep -qiE -- "$WD_AUTH_RE" <<<"$1"; then echo auth
   elif grep -qiE 'limit|quota' <<<"$1"; then echo limit

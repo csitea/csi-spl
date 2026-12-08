@@ -9,8 +9,10 @@
 # Not vibe's self.sleep: a deliberate idle wait, not a hung call (m-801@sat
 # 2026-10-11, n=2: restarted every 16 min); S1 still catches unread mail.
 # Usage: s4.sh ID PID PANE (WD_CTX set; see lib.inc.sh)
+# the scripts dir with no dirname fork (SPL-7550); "." for a bare name, as dirname
+if [[ "$0" == */* ]]; then WD_SDIR="${0%/*}"; else WD_SDIR=.; fi
 # shellcheck source=lib.inc.sh
-. "$(dirname "$0")/lib.inc.sh"
+. "${WD_SDIR:-/}/lib.inc.sh"
 [[ -n "$WD_PID" && "$(wd_hb state)" == in-tool ]] || exit 0
 tool="$(wd_hb tool)"
 [[ "$tool" != self.sleep ]] || exit 0

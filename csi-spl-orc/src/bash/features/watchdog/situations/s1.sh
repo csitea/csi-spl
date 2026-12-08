@@ -27,8 +27,10 @@
 # job; it prints "S1 IDLE <why>" instead, which is no HIT. A job in its inbox
 # hits as before.
 # Usage: s1.sh ID PID PANE (WD_CTX set; see lib.inc.sh)
+# the scripts dir with no dirname fork (SPL-7550); "." for a bare name, as dirname
+if [[ "$0" == */* ]]; then WD_SDIR="${0%/*}"; else WD_SDIR=.; fi
 # shellcheck source=lib.inc.sh
-. "$(dirname "$0")/lib.inc.sh"
+. "${WD_SDIR:-/}/lib.inc.sh"
 wait_max="${WD_JOB_WAIT:-120}"
 wd_fresh && exit 0
 # A hit that a running tool holds: the HELD line, and no HIT.

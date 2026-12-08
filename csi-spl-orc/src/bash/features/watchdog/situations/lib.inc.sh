@@ -64,7 +64,10 @@ WD_HARNESS_COMM_RE='claude|grok|agy|qwen|vibe|Vibe CLI|node|bun'
 
 wd_f() { cat "$WD_CTX/$1" 2>/dev/null; }
 wd_has() { [[ -s "$WD_CTX/$1" ]]; }
-WD_NOW="$(wd_f now)"
+# $(wd_f now) with no fork (SPL-7550): the whole file, its trailing newlines cut
+WD_NOW=""
+{ IFS= read -r -d '' WD_NOW < "$WD_CTX/now"; } 2>/dev/null
+WD_NOW="${WD_NOW%"${WD_NOW##*[!$'\n']}"}"
 [[ "$WD_NOW" =~ ^[0-9]+$ ]] || WD_NOW="$(date +%s)"
 
 # An ISO time as an epoch; nothing when it is empty or unreadable.

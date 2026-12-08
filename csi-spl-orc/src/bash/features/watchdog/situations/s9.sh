@@ -46,8 +46,10 @@ if [[ "${1:-}" == --scrub ]]; then
     -e 's/(Bearer[[:space:]]+)[A-Za-z0-9_.=-]{8,}/\1[scrubbed]/g'
   exit 0
 fi
+# the scripts dir with no dirname fork (SPL-7550); "." for a bare name, as dirname
+if [[ "$0" == */* ]]; then WD_SDIR="${0%/*}"; else WD_SDIR=.; fi
 # shellcheck source=lib.inc.sh
-. "$(dirname "$0")/lib.inc.sh"
+. "${WD_SDIR:-/}/lib.inc.sh"
 [[ -n "$WD_PID" ]] || exit 0
 stuck=$(( ${WD_STUCK_MIN:-10} * 60 ))
 

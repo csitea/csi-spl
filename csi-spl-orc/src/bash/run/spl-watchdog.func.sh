@@ -917,13 +917,14 @@ spl_wd_judged() { printf '%s %s\n' "$2" "${WD_INST:-0}" > "$WD_DIR/$1.judged"; }
 # dead seat is S3's gone pane, and a waiting inbox (S1) or a stale login
 # (S2) of a seat that is not running on this box is no reason to start one.
 spl_wd_run_scripts() {
-  local id="$1" pid="$2" pane="$3" ctx="$4" s
+  local id="$1" pid="$2" pane="$3" ctx="$4" s n
   local -a sp=()
   for s in "$WD_SITUATIONS"/s[0-9]*.sh; do
     [[ -f "$s" ]] || continue
     [[ -z "$pid$pane" && "${s##*/}" != s3.sh ]] && continue
+    n="${s##*/}"; n="${n%.sh}"
     ( WD_CTX="$ctx" timeout -k 1 "$WD_SCRIPT_TIMEOUT" bash "$s" "$id" "${pid:--}" "${pane:--}" \
-        > "$ctx/out.$(basename "$s" .sh)" 2>/dev/null 6>&- 7>&- 9>&- || true ) &
+        > "$ctx/out.$n" 2>/dev/null 6>&- 7>&- 9>&- || true ) &
     sp+=("$!")
   done
   if (( ${#sp[@]} )); then wait "${sp[@]}" 2>/dev/null || true; fi
@@ -1142,6 +1143,21 @@ spl_wd_rotating() {
 # S6 carry their own age).
 spl_wd_need() { case "$1" in S2|S3|S8) echo 2 ;; *) echo 1 ;; esac; }
 
+# spl_wd_confirmed FILE: WD_CONF[<code>] = the evidence of the first
+# "<code>\t<evidence>[\t...]" line per code (awk -F'\t' $1, $2), read once
+# per agent instead of two awk per code (SPL-7550).
+spl_wd_confirmed() {
+  local l c
+  declare -gA WD_CONF=()
+  [[ -f "$1" && -r "$1" ]] || return 0
+  while IFS= read -r l || [[ -n "$l" ]]; do
+    c="${l%%$'\t'*}"
+    [[ -n "$c" && -z "${WD_CONF[$c]+x}" ]] || continue
+    if [[ "$l" == *$'\t'* ]]; then l="${l#*$'\t'}"; WD_CONF[$c]="${l%%$'\t'*}"; else WD_CONF[$c]=""; fi
+  done < "$1"
+  return 0
+}
+
 # Debounce, verdict file, act; prints the rest of the agent's verdict line.
 # A pending S2 holds S9 for its tick: S2 never restarts (093 8.1), but it
 # confirms in 2 ticks and S9 in 1, so the restart came first (c-205
@@ -1165,11 +1181,11 @@ spl_wd_judge() {
   mv -f "$WD_DIR/$id.hits.new.$BASHPID" "$WD_DIR/$id.hits"
   spl_wd_episodes_end "$id" "$ctx/hits"
   spl_wd_limit_dead "$id" "$now" "$ctx"
+  spl_wd_confirmed "$ctx/confirmed"
   for code in $WD_ORDER; do
     [[ "$code" == S9 && -n "$s2pend" ]] && continue
-    ev="$(awk -F'\t' -v c="$code" '$1 == c {print $2; exit}' "$ctx/confirmed" 2>/dev/null || true)"
-    if awk -F'\t' -v c="$code" '$1 == c {f = 1} END {exit !f}' "$ctx/confirmed" 2>/dev/null; then
-      main="$code"; mainev="$ev"; break
+    if [[ -n "${WD_CONF[$code]+x}" ]]; then
+      main="$code"; mainev="${WD_CONF[$code]}"; break
     fi
   done
   if [[ -n "$main" ]]; then
@@ -1180,7 +1196,7 @@ spl_wd_judge() {
     spl_wd_verdict "$id" OK "$now"
     printf 'OK'
   fi
-  ev="$(awk -F'\t' '$1 == "S8" {print $2; exit}' "$ctx/confirmed" 2>/dev/null || true)"
+  ev="${WD_CONF[S8]:-}"
   if [[ -n "$ev" ]]; then
     act="$(spl_wd_act "$id" S8 "$ev" "$pane" "$now" "$ctx")"
     extra=" (S8 $ev${act:+ -> $act})"

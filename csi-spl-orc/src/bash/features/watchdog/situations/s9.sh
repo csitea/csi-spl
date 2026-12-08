@@ -12,7 +12,8 @@
 #      <id>/lifetime/input.log ("<ts> <kind>", written by every poke sender;
 #      "refused-<kind>" when the sender refused it because the screen reads as
 #      unsent text, as a select dialog's "❯ 1. ..." row does) after the last
-#      UserPromptSubmit (heartbeat turn_since + heartbeat.log). A refused line
+#      UserPromptSubmit (heartbeat turn_since + heartbeat.log), give or take
+#      WD_S9_UPS_SLACK s (5) for a typed line, stamped after its keystroke. A refused line
 #      stops counting once progress followed it and no unread file as old
 #      as it is left (its message was read; a dialog makes no progress)
 # A harness whose hook emits no UserPromptSubmit (heartbeat harness is not
@@ -81,12 +82,22 @@ unread="$(wd_f inbox | awk -v me="$WD_ID" '$4 != me && $4 !~ ("^" me "@") { prin
 s9_handled() {  # s9_handled EPOCH: a refused poke at EPOCH was taken in
   [[ -n "$prog" ]] && (( prog > $1 )) && { [[ -z "$unread" ]] || (( unread > $1 )); }
 }
-counted="$( { wd_f input_log | awk '$2 !~ /^refused-/' | s9_epochs
+# A typed poke's line is written AFTER its keystroke and Enter (spool-send.sh),
+# so a model that takes the prompt at once logs its UserPromptSubmit up to a
+# few s BEFORE the stamp: a typed input within WD_S9_UPS_SLACK s (5) after the
+# base was taken (SPL-7531, c-105 2026-12-07T18:09:35Z, n=1: UPS 17:59:01Z,
+# stamp 17:59:02Z, answered and idle, restarted). A refused line typed nothing,
+# so it gets no slack; rule 2x's base is progress, as before.
+slack=0
+if [[ "$rule" == ups && "$base" -gt 0 ]]; then
+  slack="${WD_S9_UPS_SLACK:-5}"; [[ "$slack" =~ ^[0-9]+$ ]] || slack=5
+fi
+counted="$( { wd_f input_log | awk '$2 !~ /^refused-/' | s9_epochs | awk -v b="$((base + slack))" '$1 > b'
   wd_f input_log | awk -v re="$S9_ISO" '$1 ~ re && $2 ~ /^refused-/ { print $1 }' | while read -r ts; do
     e="$(date -u -d "$ts" +%s 2>/dev/null)" || continue
     s9_handled "$e" || echo "$e"
-  done; } )"
-first="$(awk -v b="$base" '$1 > b' <<<"$counted" | sort -n | head -1)"
+  done | awk -v b="$base" '$1 > b'; } )"
+first="$(sort -n <<<"$counted" | awk 'NF' | head -1)"
 
 if [[ -z "$first" ]]; then
   # nothing typed waits for the model: an unpoked unread file gets ONE poke

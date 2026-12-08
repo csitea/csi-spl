@@ -989,6 +989,20 @@ s9ctx s9c2; hb idle 660 "| .harness = \"claude\" | .turn_since = \"$(iso $((T0 -
 nohit "8 control 2: a UserPromptSubmit after the poke (heartbeat turn_since)" s9
 s9ctx s9c2l; echo "$(iso $((T0 - 590))) UserPromptSubmit working" > "$C/hblog"
 nohit "8 control 2: a UserPromptSubmit after the poke (heartbeat.log)" s9
+# SPL-7531 (c-105, restarted by S9 at 2026-12-07T18:09:35Z, n=1): the poke's
+# input.log line is written AFTER its keystroke, so a model that takes the
+# prompt at once logs its UserPromptSubmit at or before the stamp. An input
+# within WD_S9_UPS_SLACK s (5) after the last UserPromptSubmit was taken.
+for s9d in 1 0; do
+  s9ctx "s9ups$s9d" $((628 - s9d)) 616 625; echo "$(iso $((T0 - 628))) UserPromptSubmit working" > "$C/hblog"
+  nohit "8 S9 SPL-7531: a UserPromptSubmit ${s9d} s before the poke's stamp took it (no later progress, pane frozen 11 min)" s9
+done
+s9ctx s9upsc 618 616 625; echo "$(iso $((T0 - 628))) UserPromptSubmit working" > "$C/hblog"
+grep -q '^HIT S9 input=618s ' <<<"$(run_s s9)" && pass "8 S9 SPL-7531 control: a poke 10 s after the last UserPromptSubmit (past the slack) still hits" ||
+  fail "8 S9 SPL-7531 control: '$(run_s s9)'"
+s9ctx s9upsr 627 660 625; echo "$(iso $((T0 - 628))) UserPromptSubmit working" > "$C/hblog"
+echo "$(iso $((T0 - 627))) refused-note" > "$C/input_log"
+hit "8 S9 SPL-7531 control: a REFUSED poke 1 s after the last UserPromptSubmit (no progress after it) typed nothing, gets no slack: still a hit" s9
 s9ctx s9c3 600 660 300
 nohit "8 control 3: the pane body changed after the poke (pane_age 300 s)" s9
 ctx s9c4; cp "$FX/idle.pane" "$C/pane"; hb idle 10800 '| .harness = "claude"'; echo 10800 > "$C/pane_age"

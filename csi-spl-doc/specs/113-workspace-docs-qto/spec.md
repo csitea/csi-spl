@@ -369,6 +369,9 @@ The nine defects, each with what avoids it here:
   item's attrs as `key: value` lines) is edited in place like a text cell:
   Enter saves it as one attrs edit, Escape cancels, a removed or emptied
   line drops its key, an unchanged line keeps its stored value (SPL-7512).
+  A key is any text before the first colon, `constructor` or `toString`
+  included; a `__proto__` line is ignored. If the edit cannot be worked out,
+  the editor stays open with the typed text and the error shows.
 - **Print (D-Q2)**: print branch is one subtree read rendered with standard
   print CSS by the browser; no server-side renderer and nothing new on the
   integrity path.

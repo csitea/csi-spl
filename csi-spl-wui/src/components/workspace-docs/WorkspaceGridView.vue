@@ -385,9 +385,23 @@ function startEdit(it: DocItem, field: CellField) {
 async function commit(it: DocItem) {
   const c = cell.value
   if (!c || c.id !== it.id) return
+  /* the meta edit is worked out while the editor is still open: if it
+     cannot be, the editor stays with the typed text and the error shows,
+     so the edit is never dropped unseen (SPL-7512 R7 W1) */
+  if (c.field === 'meta') {
+    let set: Record<string, string>
+    try {
+      set = metaEdits(it.attrs, draft.value)
+    } catch {
+      props.session.error.value = 'ws_doctree.err_failed'
+      return
+    }
+    cell.value = null
+    await editDocAttrs(props.session, it, set)
+    return
+  }
   cell.value = null
-  if (c.field === 'meta') await editDocAttrs(props.session, it, metaEdits(it.attrs, draft.value))
-  else await editDocItem(props.session, it, c.field, c.field === 'title' ? draft.value.trim() : draft.value)
+  await editDocItem(props.session, it, c.field, c.field === 'title' ? draft.value.trim() : draft.value)
 }
 
 onMounted(async () => {

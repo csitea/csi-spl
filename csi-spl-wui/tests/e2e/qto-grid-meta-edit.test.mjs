@@ -5,7 +5,8 @@
 // attrs (the op reached the mock), the view is remounted (Outline, then Grid)
 // and the cell shows the lines read back. A second edit changes one line and
 // removes the other, Escape leaves an edit unsaved, and emptying the cell
-// drops every key. RED on a read-only Meta cell (no input opens).
+// drops every key, and a "constructor" line does not lose the edit. RED on a
+// read-only Meta cell (no input opens).
 //
 //   BASE_URL=<generated bundle> node tests/e2e/qto-grid-meta-edit.test.mjs
 import { createRequire } from 'node:module'
@@ -133,6 +134,13 @@ async function run(browser, base) {
   await remount(p)
   const shown4 = await cellIs(p, '')
   ok('an emptied cell removes the meta', JSON.stringify(s4.Invoice) === '{}' && shown4 === '', { s4, shown4 })
+
+  // R7 W1: a line named like an Object.prototype member ("constructor") must
+  // not throw and silently drop the whole edit (RED on 71a91a1bda: {}).
+  await editMeta(p, ['status: done', 'constructor'])
+  const s5 = await stored(p, doc)
+  const err5 = await p.$('[data-test=ws-docs-error]').then((e) => !!e)
+  ok('a "constructor" line keeps the rest of the edit', JSON.stringify(s5.Invoice) === '{"status":"done"}' && !err5, { s5, err5 })
   await p.close()
 }
 

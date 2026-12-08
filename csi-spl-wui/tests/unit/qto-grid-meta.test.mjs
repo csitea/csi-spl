@@ -42,4 +42,15 @@ describe('metaEdits', () => {
     assert.deepEqual(metaEdits(attrs, metaText(attrs)), {})
     assert.deepEqual(metaEdits(attrs, 'status: wip\ntag:'), {})
   })
+  it('a key named like an Object.prototype member is a plain new key, never a crash', () => {
+    assert.deepEqual(metaEdits({ status: 'wip' }, 'status: done\nconstructor'), { status: 'done' })
+    assert.deepEqual(metaEdits({}, 'toString: foo\nvalueOf: 1\nhasOwnProperty: x'), { toString: 'foo', valueOf: '1', hasOwnProperty: 'x' })
+    assert.deepEqual(metaEdits({ constructor: 'kept' }, 'constructor: kept'), {})
+  })
+  it('a "__proto__" line is ignored, never set', () => {
+    assert.deepEqual([...parseMeta('__proto__: x\nstatus: a')], [['status', 'a']])
+    const set = metaEdits({ status: 'a' }, '__proto__: x\nstatus: a')
+    assert.deepEqual(Object.keys(set), [])
+    assert.equal(Object.getPrototypeOf(set), Object.prototype)
+  })
 })

@@ -7,7 +7,7 @@
 
 /** one attrs value as its one-line cell text */
 function valueText(v: unknown): string {
-  return (typeof v === 'string' ? v : JSON.stringify(v)).replace(/\s+/g, ' ').trim()
+  return (typeof v === 'string' ? v : JSON.stringify(v) ?? String(v)).replace(/\s+/g, ' ').trim()
 }
 
 const shown = (v: unknown) => v !== null && v !== undefined && v !== ''
@@ -22,13 +22,14 @@ export function metaText(attrs: Record<string, unknown> | null | undefined): str
 
 /** the cell text as key -> value: "key: value" or "key:value" per line, split
     on the first colon, both sides trimmed; a later line wins over an earlier
-    one; a blank line or one with no key before a colon is skipped */
+    one; a blank line, one with no key before a colon, and a "__proto__" key
+    (an attrs object cannot hold it as its own key) are skipped */
 export function parseMeta(text: string): Map<string, string> {
   const out = new Map<string, string>()
   for (const line of text.split('\n')) {
     const at = line.indexOf(':')
     const key = (at < 0 ? line : line.slice(0, at)).trim()
-    if (!key) continue
+    if (!key || key === '__proto__') continue
     out.set(key, at < 0 ? '' : line.slice(at + 1).trim())
   }
   return out
@@ -45,7 +46,8 @@ export function metaEdits(attrs: Record<string, unknown> | null | undefined, tex
     if (shown(v) && !after.has(k)) set[k] = ''
   }
   for (const [k, v] of after) {
-    const old = before[k]
+    // own keys only: a typed "constructor" or "toString" must not read Object.prototype
+    const old = Object.prototype.hasOwnProperty.call(before, k) ? before[k] : undefined
     if (shown(old) && valueText(old) === v) continue
     if (!shown(old) && v === '') continue
     set[k] = v

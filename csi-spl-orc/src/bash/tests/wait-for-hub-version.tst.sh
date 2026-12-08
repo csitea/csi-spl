@@ -131,6 +131,29 @@ hub_built "$tmp" "$c0" "$old"; hub_built "$tmp/dev" "$c0" "$young"
 [[ $(runhold DEV_HUB_URL="file://$tmp/dev" "$c1") == 0 ]] && grep -qx 'held=true' "$tmp/gho" && pass "prd leg: prd hub behind, dev held -> skip, as 20 holds prd" || fail "prd leg ignored dev's hold: $(cat "$tmp/out")"
 rm -f "$tmp/version"
 [[ $(runhold DEV_HUB_URL="file://$tmp/dev" "$c1") == 1 ]] && pass "an unreachable hub is not 'held' -> refused" || fail "unreachable hub skipped: $(cat "$tmp/out")"
+# R7 W1 (a-716): only a hub PROVABLY behind (a known ancestor of SHA without
+# its hub inputs) may count as held; a broken or foreign /version never skips
+nogho() { ! grep -q 'held=true' "$tmp/gho"; }
+hub_built "$tmp" "" "$young"
+[[ $(runhold "$c1") == 1 ]] && nogho && pass "held window, /version with no commit -> refused, not skipped" || fail "no-commit /version spoofed held: $(cat "$tmp/out")"
+hub_built "$tmp" "$(printf 'f%.0s' {1..40})" "$young"
+[[ $(runhold "$c1") == 1 ]] && nogho && pass "held window, unknown served commit -> refused, not skipped" || fail "unknown commit spoofed held: $(cat "$tmp/out")"
+hub_built "$tmp" "$cs" "$young"
+[[ $(runhold "$c2") == 1 ]] && nogho && pass "held window, off-line served commit -> refused, not skipped" || fail "off-line commit spoofed held: $(cat "$tmp/out")"
+printf '{"commit":"%s","version":"6.6.9"}\n' "$cs" >"$tmp/version"; hub_built "$tmp/dev" "$c0" "$young"
+[[ $(runhold DEV_HUB_URL="file://$tmp/dev" "$c2") == 1 ]] && nogho && pass "prd off-line, dev held -> refused, not skipped" || fail "prd off-line spoofed held by dev: $(cat "$tmp/out")"
+mkdir -p "$tmp/badguard"; cp "$S" "$tmp/badguard/"; cp "$(dirname "$S")/hub-deploy-coalesce.sh" "$tmp/badguard/"
+printf '#!/usr/bin/env bash\nexit 2\n' >"$tmp/badguard/hub-deploy-guard.sh"
+hub_built "$tmp" "$c0" "$young"; : >"$tmp/gho"
+rc=$(HUB_URL="file://$tmp" WANT_VERSION=1.1.3 RELEASE_CYCLE=2 APP_PATH="$repo" TIMEOUT_S=0 INTERVAL_S=1 GITHUB_OUTPUT="$tmp/gho" HUB_HOLD=1 SHA="$c1" bash "$tmp/badguard/wait-for-hub-version.sh" >"$tmp/out" 2>&1; echo $?)
+[[ $rc == 1 ]] && nogho && pass "held window, guard cannot compare (rc 2) -> refused, not skipped" || fail "guard error spoofed held: $(cat "$tmp/out")"
+hub_at_built() { printf '{"built_at":"%s","commit":"%s","version":"%s"}\n' "$young" "$2" "$1" >"$tmp/version"; }
+hub_at_built 1.1.0 "$c0"; : >"$tmp/gho"
+rc=$(HUB_URL="file://$tmp" WANT_VERSION=1.1.3 APP_PATH="$repo" TIMEOUT_S=0 INTERVAL_S=1 GITHUB_OUTPUT="$tmp/gho" HUB_HOLD=1 SHA="$c1" bash "$S" >"$tmp/out" 2>&1; echo $?)
+[[ $rc == 0 ]] && grep -qx 'held=true' "$tmp/gho" && pass "cycle 1: hub 1.1.0 < 1.1.3 on an ancestor, held -> skip" || fail "cycle-1 floor miss on an ancestor not held: $(cat "$tmp/out")"
+hub_at_built 1.1.0 "$cs"; : >"$tmp/gho"
+rc=$(HUB_URL="file://$tmp" WANT_VERSION=1.1.3 APP_PATH="$repo" TIMEOUT_S=0 INTERVAL_S=1 GITHUB_OUTPUT="$tmp/gho" HUB_HOLD=1 SHA="$c2" bash "$S" >"$tmp/out" 2>&1; echo $?)
+[[ $rc == 1 ]] && nogho && pass "cycle 1: floor miss on an off-line commit, held window -> refused" || fail "cycle-1 off-line spoofed held: $(cat "$tmp/out")"
 
 # the workflow runs the guard, with the repo .version, BEFORE firebase deploy
 g=$(grep -n 'wait-for-hub-version.sh' "$WF" | sed -n 1p | cut -d: -f1)

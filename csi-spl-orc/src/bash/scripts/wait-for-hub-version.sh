@@ -93,7 +93,7 @@ version_ge() {
   return 0
 }
 
-hub_body() { curl -fsS --max-time 10 "${1%/}/version" 2>/dev/null; }
+hub_body() { curl -fsS --max-time 10 -H 'Cache-Control: no-cache' "${1%/}/version" 2>/dev/null; }
 
 hub_fields() {  # stdin: a /version body -> "<version> <commit>", either may be empty
   python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("version",""), d.get("commit",""))' 2>/dev/null
@@ -103,7 +103,11 @@ is_commit() { git -C "$app" cat-file -e "$1^{commit}" 2>/dev/null; }
 
 # hub_carries <served>: 0 the hub serves every hub input SHA has, else 1 with
 # the reason in $why. A served commit pushed after this checkout is fetched.
+# behind=1 only when the hub is provably BEHIND: it serves an ancestor of SHA
+# that lacks SHA's hub inputs. A missing, unknown or off-line commit, or a
+# guard that cannot compare, is not "behind" and never counts as held.
 why=""
+behind=0
 hub_carries() {
   local served="$1" rc
   [[ -z "$sha" ]] && return 0
@@ -117,6 +121,7 @@ hub_carries() {
   fi
   APP_PATH="$app" bash "$guard" changed "$served" "$sha" >/dev/null 2>&1; rc=$?
   ((rc == 1)) && return 0
+  ((rc == 0)) && behind=1
   why="it serves ${served:0:8}, without the hub inputs ${served:0:8}..${sha:0:8} changed"
   ((rc == 2)) && why="hub-deploy-guard.sh could not compare ${served:0:8}..${sha:0:8}"
   return 1
@@ -145,7 +150,15 @@ got=""
 while :; do
   body="$(hub_body "$hub")"
   read -r got served <<<"$(hub_fields <<<"$body")"
-  why="need >= ${want}"
+  why="need >= ${want}"; behind=0
+  if [[ "$got" =~ $semver ]] && ! version_ge "$got" "$want"; then
+    # below the floor: behind when there is no SHA to place, or the served
+    # commit is a known ancestor of SHA
+    if [[ -z "$sha" ]] || { [[ "${served:-}" =~ ^[0-9a-f]{40}$ ]] && is_commit "$served" &&
+         git -C "$app" merge-base --is-ancestor "$served" "$sha"; }; then
+      behind=1
+    fi
+  fi
   if [[ "$got" =~ $semver ]] && version_ge "$got" "$want" && hub_carries "${served:-}"; then
     [[ -n "$sha" ]] && echo "ok - hub ${hub%/} serves ${served:0:8}, which carries the hub inputs of ${sha:0:8}"
     if ((cycle > 1)); then
@@ -156,8 +169,8 @@ while :; do
     output false
     exit 0
   fi
-  # a reachable hub that is behind and held cannot roll inside this wait
-  if [[ "$got" =~ $semver ]] && hub_held; then
+  # a hub that is provably behind and held cannot roll inside this wait
+  if ((behind)) && hub_held; then
     until_ts="$(date -u -d "@$(( $(date +%s) + held_s ))" +%FT%TZ)"
     echo "::notice::hub ${hub%/} runs '${got}' (${why}) and workflow 20 holds its roll until ${until_ts} (SPL-5641): NOT deploying the WUI ahead of its hub; skipped, green. Workflow 21's catch-up rolls the hub after the hold, then this WUI."
     output true

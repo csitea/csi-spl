@@ -87,9 +87,14 @@ refused "a tenant with a quote"      "TENANT_ID must be a tenant slug" "TENANT_I
 refused "an upper-case tenant"       "TENANT_ID must be a tenant slug" 'TENANT_IDS=ws-a,WS_B'
 refused "an unmatched quote"         "TENANT_ID must be a tenant slug" "TENANT_IDS=ws-a'"
 refused "paired quotes"              "TENANT_ID must be a tenant slug" "TENANT_IDS='ws-a'"
-refused "a comma only"               "TENANT_ID must be a tenant slug" 'TENANT_IDS=,'
+refused "a comma only"               "TENANT_IDS ends in an empty item" 'TENANT_IDS=,'
 refused "an empty item"              "TENANT_ID must be a tenant slug" 'TENANT_IDS=ws-a,,ws-b'
 refused "blanks only"                "TENANT_IDS names no workspace"   'TENANT_IDS= '
+refused "a bad item on line 2"       "TENANT_IDS must be one line"     $'TENANT_IDS=ws-a\nINVALID!'
+refused "two lines of good items"    "TENANT_IDS must be one line"     $'TENANT_IDS=ws-a\nws-b'
+refused "a leading newline"          "TENANT_IDS must be one line"     $'TENANT_IDS=\nws-a'
+refused "a trailing comma"           "TENANT_IDS ends in an empty item" 'TENANT_IDS=ws-a,'
+refused "a trailing comma and blank" "TENANT_IDS ends in an empty item" 'TENANT_IDS=ws-a, '
 # a glob is never expanded: run in a dir whose file 'run' r* would match
 mkdir -p "$T/globdir" && : >"$T/globdir/run"
 cd "$T/globdir" || exit 1; refused "a glob" "TENANT_ID must be a tenant slug" 'TENANT_IDS=r*'; cd - >/dev/null || exit 1

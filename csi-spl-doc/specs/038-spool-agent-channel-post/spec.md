@@ -130,9 +130,10 @@ before it had deliveries for box-wui only. An invite did not back-fill.
   `workspace|seats|locked_seats|missing` read only; `DRY_RUN=0` writes in one
   statement and prints `workspace|inserted`. Neither prints a message id or
   body. A prd `DRY_RUN=0` runs only on the owner's go. `TENANT_IDS`
-  (comma- or space-separated) is split in bash, never quote-parsed or
-  globbed; a set value that names no workspace, or holds an empty or
-  non-slug item, is refused, never widened to every workspace.
+  (one line, comma- or space-separated) is split in bash, never
+  quote-parsed or globbed; a set value that spans lines, names no
+  workspace, or holds an empty (leading, inner or trailing) or non-slug
+  item, is refused, never narrowed or widened to every workspace.
 - **FR-026** `GET /v1/channels/{ch}/members` gives each agent `online` (its
   box holds a live socket to the hub) and `seated` (the box's current roster
   names it), and the WUI's channel Properties -> Agents list shows both, so an

@@ -48,14 +48,17 @@ do_spl_backfill_delivery_repair() {
   local dry=1 t tenants before="${STAMPED_BEFORE:-2026-12-07T23:58:00Z}"
   local window="${BACKFILL_WINDOW_HOURS:-168}" max="${BACKFILL_MAX:-200}"
   local -a tlist=()
-  # Pure bash split (no quote parsing, no globbing); a set TENANT_IDS that
-  # yields no workspace fails closed rather than widening to every workspace.
+  # Pure bash split (no quote parsing, no globbing) of one line; a set
+  # TENANT_IDS with a newline, ending in a comma (an empty last item) or
+  # naming no workspace fails closed rather than narrowing or widening.
   if [[ -n "${TENANT_IDS:-}" ]]; then
-    IFS=$', \t\n' read -r -a tlist <<<"$TENANT_IDS"
+    [[ "$TENANT_IDS" != *$'\n'* ]] || { do_log "FATAL TENANT_IDS must be one line, got: '$TENANT_IDS'"; return 1; }
+    [[ ! "$TENANT_IDS" =~ ,[[:space:]]*$ ]] || { do_log "FATAL TENANT_IDS ends in an empty item, got: '$TENANT_IDS'"; return 1; }
+    IFS=$', \t' read -r -a tlist <<<"$TENANT_IDS"
     (( ${#tlist[@]} )) || { do_log "FATAL TENANT_IDS names no workspace, got: '$TENANT_IDS'"; return 1; }
     for t in "${tlist[@]}"; do spl_require_tenant_slug "$t" || return 1; done
   fi
-  tenants="${tlist[*]}"
+  printf -v tenants '%s ' "${tlist[@]}"; tenants="${tenants% }"
   [[ "$before" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] ||
     { do_log "FATAL STAMPED_BEFORE must be YYYY-MM-DDTHH:MM:SSZ, got: '$before'"; return 1; }
   [[ "$window" =~ ^[1-9][0-9]{0,4}$ ]] || { do_log "FATAL BACKFILL_WINDOW_HOURS must be a whole number of hours, got: '$window'"; return 1; }

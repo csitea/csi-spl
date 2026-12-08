@@ -256,14 +256,17 @@ export function fleetLoadPatchBody(saved, draft) {
 /**
  * True when the night slot's draft is good (rdb 0362): each own value in its
  * range, low < high on the values in force at night (its own, else the
- * day's `fallback`), each own per-box band as fleetBandOk.
+ * day's `fallback`) when the night sets a mark, each own per-box band as
+ * fleetBandOk. A night with no mark leaves the day band to the day check.
  */
 export function fleetNightOk(night, fallback) {
   const n = night || {}
   const own = (k) => n[k] !== '' && n[k] != null
   const low = Number(own('low') ? n.low : fallback.low)
   const high = Number(own('high') ? n.high : fallback.high)
-  if (!Number.isInteger(low) || !Number.isInteger(high) || low < 1 || low > 99 || high < 2 || high > 100 || low >= high) return false
+  /* no night mark of its own: the marks are the day's, which the day fields and the hub judge */
+  if ((own('low') || own('high')) &&
+    (!Number.isInteger(low) || !Number.isInteger(high) || low < 1 || low > 99 || high < 2 || high > 100 || low >= high)) return false
   if (own('runnerCpuPct') && !fleetCpuOk(Number(n.runnerCpuPct))) return false
   if (own('runnerCpus') && !fleetCpusOk(Number(n.runnerCpus))) return false
   return (Array.isArray(n.boxes) ? n.boxes : []).every((b) => fleetBandOk(b))

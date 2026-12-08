@@ -65,6 +65,8 @@ ok('CONTROL check: a gap, an overlap, one slot, a duplicate name, a bad clock an
 
 ok('card check: night own values in range, low < high on the values in force', fleetNightOk(night, { low: 50, high: 75 }) &&
   fleetNightOk(empty, { low: 50, high: 75 }))
+ok('card check: a night with no mark of its own leaves a bad day band (80 / 70) to the day check and the hub (e2e case 5)',
+  fleetNightOk(empty, { low: 80, high: 70 }))
 ok('CONTROL card check: night low 80 over the day high 75 with no night high is refused; a bad night band too',
   !fleetNightOk({ ...empty, low: 80 }, { low: 50, high: 75 }) &&
   !fleetNightOk({ ...empty, boxes: [{ box: 'box-s', low: 90, high: 80 }] }, { low: 50, high: 75 }) &&

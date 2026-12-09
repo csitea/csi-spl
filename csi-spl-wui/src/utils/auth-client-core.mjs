@@ -398,22 +398,6 @@ function pageSizeMethods(post) {
 }
 
 /**
- * SPL-7385: the left panel list tab last picked, per tenant (rdb 0078):
- * channels, tags or recent; anything else clears it. The e2e
- * mock keeps it in its opt-in session claims, so a reload reads it back.
- */
-function listTabMethods(post, mock) {
-  return {
-    // Resolves (never throws), with post()'s { ok, status, data, error, ... }.
-    async saveListTab(tab) {
-      const v = ['channels', 'tags', 'recent'].includes(tab) ? tab : null
-      if (mock) return (await mockModule()).mockSaveClaims({ list_tab: v })
-      return post('/preferences', { list_tab: v }, 'PUT')
-    },
-  }
-}
-
-/**
  * SPL-5707 (spec 154 section 12.5): the person's own first name, last name
  * and phone, read and saved through the auth door.
  */
@@ -468,7 +452,6 @@ export function createAuthClient({ fetchFn = globalThis.fetch, base = '', locale
     ...profileMethods(post, call, mock),
     ...layoutPreferenceMethods(post),
     ...pageSizeMethods(post),
-    ...listTabMethods(post, mock),
     /**
      * specs/026 §6: make `tenant` the session's active tenant (the hub
      * re-issues the cookie). 200 → `data` is the new session; 403

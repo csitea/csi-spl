@@ -21,7 +21,7 @@ import { mockArchivePolicy, mockMeGet, mockRefused } from './act-as-mock.mjs'
 import { mockLookupIds } from './id-lookup.mjs'
 import { mockFleetRead, mockFleetWrite } from './fleet-load.mjs'
 import { mockPreviews } from './link-preview-lookup.mjs'
-import { mockRecentVisits, mockRecordVisit, visitTaskId } from './recent-topics.mjs'
+import { mockRecentVisits, mockRecordVisit, recentRowsOf, visitTaskId } from './recent-topics.mjs'
 import { mockOperatorArchive, mockOperatorCreate, mockOperatorList, mockOperatorPatch, mockOperatorReadiness } from './operator-console.mjs'
 
 const HUMAN_ID_RE = /^HUM-[0-9]+$/
@@ -2100,7 +2100,7 @@ async function setObjectLabel(ctx, kind, id, labelId, on) {
  * scheduled tasks over the first screen's budget (R7 g-885 W1, ci_initial
  * and ci_home_gzip_kb).
  */
-const TASK_OPS = { list: listTasks, save: saveTask, delete: deleteTask, run: runTaskNow, runs: listTaskRuns, preview: previewTask, instance: instanceTasks, label: setObjectLabel }
+const TASK_OPS = { list: listTasks, save: saveTask, delete: deleteTask, run: runTaskNow, runs: listTaskRuns, preview: previewTask, instance: instanceTasks, label: setObjectLabel, visit: recordTopicVisit, recent: recentTopics }
 async function tasks(ctx, op, ...args) {
   const fn = Object.hasOwn(TASK_OPS, op) ? TASK_OPS[op] : null
   if (!fn) throw Object.assign(new Error(`unknown task op ${op}`), { status: 400, token: 'bad_json' })
@@ -2229,20 +2229,24 @@ async function recordTopicVisit(ctx, taskId) {
   const { live, mock } = ctx
   const id = visitTaskId(taskId)
   if (!id) return null
-  if (mock) return mockRecordVisit(id)
-  return live('/v1/me/visits', {
+  if (mock) return recentRowsOf(mockRecordVisit(id))
+  return recentRowsOf(await live('/v1/me/visits', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ task_id: id }),
     keepalive: true,
-  })
+  }))
 }
 
-/** SPL-7385: the reader's topics opened most in the last 24 hours (GET /v1/me/visits). */
+/**
+ * SPL-7385: the reader's topics opened most in the last 24 hours (GET /v1/me/visits).
+ * Both visit ops answer the rows (recentRowsOf) so recent-topics.mjs is imported
+ * here alone and rides this chunk: a chunk of its own costs the entry chunk a
+ * preload name (perf-budgets.json ci_initial_gzip_kb).
+ */
 async function recentTopics(ctx) {
   const { live, mock } = ctx
-  if (mock) return mockRecentVisits()
-  return live('/v1/me/visits')
+  return recentRowsOf(mock ? mockRecentVisits() : await live('/v1/me/visits'))
 }
 
 /**
@@ -3036,8 +3040,6 @@ export const lazySpoolMethods = {
   previewLinks,
   listFlow,
   markFlow,
-  recordTopicVisit,
-  recentTopics,
   setChannelOrder,
   removeMember,
   listTenantUsers,

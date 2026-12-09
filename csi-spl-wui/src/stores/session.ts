@@ -222,16 +222,12 @@ function claimMirrors(claims: Ref<SessionClaims | null>) {
   return { setPreferredLocale, setDiagnosticsEnabled, setName, setPreferredTheme, setSubmitKey, setRailOrder, setViewPref, setIssuesColumns, setIssuesSort, setPaneSizes, setTimeZone, setKeyboardShortcuts, setHoursReading }
 }
 
-/* SPL-6933: mirror the page size (optimistic; reverted on a failed save); null = never picked (30).
-   SPL-7385: and the left panel list tab, saved on each pick. */
+/* SPL-6933: mirror the page size (optimistic; reverted on a failed save); null = never picked (30). */
 function pageSizeMirror(claims: Ref<SessionClaims | null>) {
   function setPageSize(size: number | null) {
     if (claims.value) claims.value = { ...claims.value, page_size: size }
   }
-  function setListTab(tab: SessionClaims['list_tab']) {
-    if (claims.value) claims.value = { ...claims.value, list_tab: tab }
-  }
-  return { setPageSize, setListTab }
+  return { setPageSize }
 }
 
 /* Spec 097 11.8.2 (row T16): mirror the remembered Calendar filter after its save, without another probe; null forgets it. */

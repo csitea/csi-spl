@@ -24,7 +24,6 @@ type PerTenantPrefSaves = {
   saveKeyboardShortcuts(on: boolean | null): ReturnType<AuthClient['saveIssueColumns']>
   saveHoursReading(on: boolean | null): ReturnType<AuthClient['saveIssueColumns']>
   savePageSize(size: number | null): ReturnType<AuthClient['saveIssueColumns']>
-  saveListTab(tab: string | null): ReturnType<AuthClient['saveIssueColumns']>
   saveAwaitAnims(ids: readonly string[] | null): ReturnType<AuthClient['saveIssueColumns']>
   // specs/054: same reason — vue-tsc drops these from the big literal's inferred
   // type; declare them so the call sites type. Keep in sync with auth-client.mjs.

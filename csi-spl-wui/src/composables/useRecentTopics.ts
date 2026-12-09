@@ -1,4 +1,3 @@
-import { recentRowsOf } from '~/utils/recent-topics.mjs'
 import { visitAnswer } from '~/utils/topic-visit'
 
 /*
@@ -12,7 +11,8 @@ export type RecentRow = { task_id: string, visits: number, last_at: string }
 const rows = ref<RecentRow[]>([])
 const loaded = ref(false)
 function take(data: unknown) {
-  rows.value = recentRowsOf(data) as RecentRow[]
+  /* the lazy client answers the rows already (spool-client-lazy.mjs recentRowsOf) */
+  rows.value = Array.isArray(data) ? data as RecentRow[] : []
   loaded.value = true
 }
 
@@ -23,7 +23,7 @@ watch(visitAnswer, (d) => { if (d) take(d) })
 export function useRecentTopics() {
   async function load() {
     try {
-      take(await useSpoolApi().recentTopics())
+      take(await useSpoolApi().tasks('recent'))
     } catch {
       loaded.value = true
     }

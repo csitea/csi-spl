@@ -55,10 +55,13 @@ SPOOL_ROOT={{SPOOL_ROOT}} SPOOL_ORCHESTRATOR_ID={{ORCHESTRATOR_ID}} bash {{HARNE
 A pre-numbered seat (spec 061 section 8): `SPAWN_ID_FIXED=a-333` in front, or a
 line `Agent-Id: a-333` in the brief (a queued row needs nothing else, a
 `hand-<box>-` pin included), starts THAT id instead of the next free one. It is
-refused (exit 3) while it is live on any box, with the box named, and when
+refused (exit 3) while it is live on any box, with the box named, while
+another box holds its hub claim (it is starting there), and when
 this box retired it in the last 7 days or a dead one left its spool dir here,
 unless the line says `Agent-Id: a-333 reuse` (or `SPAWN_ID_REUSE=1`). The
-ids in cnf `env.box.fixed_agent_ids` are never handed out as a next free id.
+ids in cnf `env.box.fixed_agent_ids` are never handed out as a next free id. The ids
+000 and 001..003 (role seats) are never fixed ids; on another box (`SPAWN_BOX`)
+the id travels in the brief, so it needs one.
 
 `SPAWN_DRY_RUN=1` in front prints the plan and changes nothing. A working dir
 that is not a git checkout runs in place, with no worktree.

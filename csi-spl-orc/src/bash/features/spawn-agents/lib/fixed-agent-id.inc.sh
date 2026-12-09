@@ -24,6 +24,13 @@
 _FAI_LIB_DIR="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
 FAI_ID_RX='^[acgmoq]-[0-9]{3}$'
 
+# 0 when ID may be a fixed id: [acgmoq]-NNN, but never 000 (no agent id,
+# spl_is_agent_id) nor a role seat 001..003 (spl_is_role_seat: lane-map done
+# and agent-id-retire never close one, so a fixed seat there could not end).
+fai_id_ok() {  # ID
+  [[ "${1:-}" =~ $FAI_ID_RX ]] && [[ ! "${1#?-}" =~ ^00[0-3]$ ]]
+}
+
 # The fixed ids the cnf reserves, one per line; nothing when the file, yq or
 # the key is missing (a failed read never stops a spawn: it only reserves less).
 fai_reserved() {
@@ -34,7 +41,7 @@ fai_reserved() {
       yq -r '.env.box.fixed_agent_ids // [] | .[]' "$cnf" 2>/dev/null
     fi
   } | while IFS= read -r id; do
-    [[ "$id" =~ $FAI_ID_RX ]] && printf '%s\n' "$id"
+    fai_id_ok "$id" && printf '%s\n' "$id"
   done | sort -u
   return 0
 }
@@ -47,7 +54,7 @@ fai_from_brief() {  # BRIEF
   line="$(grep -m1 -E '^Agent-Id:' "$1" 2>/dev/null)" || return 0
   line="$(printf '%s' "${line#Agent-Id:}" | tr '\t' ' ' | sed -E 's/^ +//; s/ +$//; s/ +/ /g')"
   id="${line%% *}"; rest=""; [ "$id" = "$line" ] || rest="${line#* }"
-  [[ "$id" =~ $FAI_ID_RX ]] || { echo "fixed-agent-id: the brief's Agent-Id '${line}' is not an agent id ([acgmoq]-NNN)" >&2; return 2; }
+  fai_id_ok "$id" || { echo "fixed-agent-id: the brief's Agent-Id '${line}' is not a fixed agent id ([acgmoq]-NNN, not 000 nor a role seat 001..003)" >&2; return 2; }
   case "$rest" in
     "")    printf '%s\n' "$id" ;;
     reuse) printf '%s reuse\n' "$id" ;;
@@ -63,7 +70,7 @@ fai_wanted() {  # BRIEF
   [ "${b#* }" = reuse ] && [ "$b" != "${b%% *}" ] && reuse=1
   [ "${SPAWN_ID_REUSE:-0}" = 1 ] && reuse=1
   if [ -n "$id" ]; then
-    [[ "$id" =~ $FAI_ID_RX ]] || { echo "fixed-agent-id: SPAWN_ID_FIXED '${id}' is not an agent id ([acgmoq]-NNN)" >&2; return 2; }
+    fai_id_ok "$id" || { echo "fixed-agent-id: SPAWN_ID_FIXED '${id}' is not a fixed agent id ([acgmoq]-NNN, not 000 nor a role seat 001..003)" >&2; return 2; }
     [ -z "$b" ] || [ "${b%% *}" = "$id" ] ||
       { echo "fixed-agent-id: SPAWN_ID_FIXED=${id} but the brief says Agent-Id: ${b%% *}" >&2; return 2; }
   else

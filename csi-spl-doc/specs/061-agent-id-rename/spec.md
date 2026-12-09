@@ -324,13 +324,19 @@ seat of a channel, pinned to one box.
 ### 8.1 Asking for one
 
 A spawn names the id in one of two ways; the id keeps the grammar of
-section 2 (a vendor letter, a dash, three digits) and its letter must match
-the vendor that starts it.
+section 2 (a vendor letter, a dash, three digits), never `000` nor a role
+seat number `001`..`003` (section 3: no lane map row, no retire), and its
+letter must match the vendor that starts it. The letter is checked first,
+before tmux, the hub or a far box is asked.
 
 | where | form |
 |---|---|
 | the launcher's env | `SPAWN_ID_FIXED=c-333 spawn-window.sh claude auto <repo> <brief> <slug>` |
 | the brief | a line `Agent-Id: c-333` (the queue placer and `spawn-remote.sh` carry the brief, so a queued row and a `hand-<box>-` pin need nothing else) |
+
+The env does not cross to another box. A spawn placed on `SPAWN_BOX` sends the
+far box a copy of the brief whose one `Agent-Id:` line carries the id (and
+`reuse`, from either source); with no brief to carry it, exit 2.
 
 `spawn-window.sh` then uses that id in place of the next free number. It
 starts like a named TITLE: on this box, or on `SPAWN_BOX` (the `hand-<box>-`
@@ -343,10 +349,16 @@ letter is not the id's: exit 2.
 1. It is live on ANY box: a live lane row of the fleet lane map, a live pane
    in a box's load row (busy, seat or clean ids), or a window here. The
    message names the box. In a fleet, a lane map the hub did not answer
-   cannot prove the id is free, so that refuses too.
+   cannot prove the id is free, so that refuses too. A window here counts
+   by its own id only (`spool_id_of_window_var`), never by a mention in
+   another window's title.
 2. This box retired it less than `SPAWN_ID_REUSE_DAYS` (default 7) days ago
    (`registry.retired.tsv`, column 6).
 3. A dead holder left its spool dir on this box.
+
+4. Another box claimed it at the hub less than `FIXED_ID_HOLD_S` (900) s ago,
+   or won the claim first (section 8.4). A hub that cannot judge the claim
+   refuses too.
 
 `Agent-Id: c-333 reuse` (or `SPAWN_ID_REUSE=1`) lifts 2 and 3. For 3 the
 spool dir is kept as it is, mail and all, and not claimed again; a failed
@@ -362,6 +374,24 @@ start never removes it.
 - A respawn (`SPAWN_REUSE_ID=1`: the watchdog restart, the rotation) keeps its
   id and skips every check above, so a live seat is restarted on its own id.
 
+### 8.4 The hub claim: one box starts it
+
+The checks of 8.2 read; the lane map shows a seat only once it runs. Two
+boxes resolving `c-333` in that window both read "live on no box" (R7 a-122
+reproduced two live `c-333`). So the box that starts it first claims it:
+`do_spl_fixed_id_claim` writes the fleet lease row `fixed-<id>` (rdb 0094)
+by the hub's compare-and-set on gen, holder `<id>@<box>`, reason `claim`.
+Of two writers of one gen exactly one wins; the other is refused, exit 3,
+naming the winner. A row of another box younger than `FIXED_ID_HOLD_S`
+refuses without a write; an older one is stale (the seat is in the lane map
+by then) and is taken over. The same box may claim again (its own windows
+are checked here). The hub has no lease delete: a claim ends by age, not by
+a retire. No fleet (one box): no claim, the local id claim is the lock. The
+hub routes only the roles `orch` and `dispatch` (`role_group.go`), so a
+`fixed-*` row changes no channel routing. A dry run prints the claim as a
+PLAN line.
+
 Code: `csi-spl-orc/src/bash/features/spawn-agents/lib/fixed-agent-id.inc.sh`,
-`spawn-window.sh` (FIXED ID), `next-agent-id.sh` (rule 7). Test:
+`spawn-window.sh` (FIXED ID), `next-agent-id.sh` (rule 7),
+`csi-spl-orc/src/bash/run/spl-fixed-id-claim.func.sh` (the claim). Test:
 `spawn-agents/tests/test-spawn-fixed-id.sh`.

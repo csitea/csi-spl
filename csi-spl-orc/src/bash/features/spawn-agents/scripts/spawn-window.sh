@@ -223,24 +223,27 @@ sw_journal() {
 SW_SLUG="${5:-}" SW_ASK_HELD=""
 # ASK CLAIM (header). The action, as the desk user (its state holds the hub
 # key, as do_spl_box_pick runs), with its env; stdout its "claim ..." line.
-sw_ask_claim_run() {  # VAR=value...
-  local hop=() k desk_user
-  if [ -n "${SPAWN_ASK_CLAIM_CMD:-}" ]; then
+# ACTION run as the desk user (the hub key), or SEAM (tests) in its place.
+sw_desk_run() {  # ACTION SEAM VAR=value...
+  local action="$1" seam="$2" hop=() k desk_user
+  shift 2
+  if [ -n "$seam" ]; then
     # shellcheck disable=SC2086 # a command line, split on purpose
-    env "$@" $SPAWN_ASK_CLAIM_CMD 2>&1
+    env "$@" $seam 2>&1
     return
   fi
   desk_user="$(spool_desk_user)"
   if [ "$(id -un)" != "$desk_user" ]; then
     # shellcheck disable=SC2206 # a command prefix, split on purpose
     hop=(${SPAWN_PICK_HOP_CMD:-sudo -n -u} "$desk_user" env HOME="$(_spool_home_of "$desk_user")")
-    for k in ENV LANE_FLEET LANE_ENV LANE_TENANT LANE_DESK_BOX LANE_BOX SPOOL_DESK_BOX SPOOL_BOX_ENV SPAWN_CLAIM_RECENT_MIN; do
+    for k in ENV LANE_FLEET LANE_ENV LANE_TENANT LANE_DESK_BOX LANE_BOX SPOOL_DESK_BOX SPOOL_BOX_ENV SPAWN_CLAIM_RECENT_MIN FIXED_ID_HOLD_S; do
       [ -n "${!k:-}" ] && hop+=("$k=${!k}")
     done
   fi
   timeout "${SPAWN_ASK_CLAIM_TIMEOUT:-60}" "${hop[@]}" env "SPOOL_ROOT=$SPOOL_ROOT" "$@" \
-    bash "${SPAWN_ORC_RUN:-$HERE/../../../../../run}" -a do_spl_spawn_claim 2>&1
+    bash "${SPAWN_ORC_RUN:-$HERE/../../../../../run}" -a "$action" 2>&1
 }
+sw_ask_claim_run() { sw_desk_run do_spl_spawn_claim "${SPAWN_ASK_CLAIM_CMD:-}" "$@"; }
 # 0 claimed or nothing to claim (launch), 16 refused (one REFUSED line).
 sw_ask_claim() {
   local by out rc=0 line id prior args=()
@@ -280,7 +283,7 @@ sw_ask_release() {
     echo "spawn-window: ask ${SW_ASK_HELD:0:8} is back in line (the spawn did not start)" >&2
   return 0
 }
-trap 'rc=$?; sw_ask_release "$rc"; sw_journal "$rc"' EXIT
+trap 'rc=$?; [ -z "${SW_FIXED_CARRY:-}" ] || rm -f "$SW_FIXED_CARRY"; sw_ask_release "$rc"; sw_journal "$rc"' EXIT
 # Before a claim, a window, or a remote placement: a lane must not start one.
 SPAWN_REQUESTER="$(spool_spawn_gate)" || exit $?
 export SPAWN_REQUESTER
@@ -488,6 +491,17 @@ place_box() {
 # shellcheck source=../lib/fixed-agent-id.inc.sh
 . "$HERE/../lib/fixed-agent-id.inc.sh"
 SW_FIXED="" SW_FIXED_REUSE=0 SW_FIXED_KEPT=0
+# 0 when a window here belongs to ID: its OWN id (spool_id_of_window_var), not
+# a mention in another window's title ("c-049 > fix-c-333-bug", R7 W1).
+sw_fixed_window_here() {  # ID
+  local w wid
+  spool_tmux_argv
+  while IFS= read -r w; do
+    spool_id_of_window_var wid "$w"
+    [ "$wid" != "$1" ] || return 0
+  done < <("${SPOOL_TM[@]}" list-windows -a -F '#{window_name}' 2>/dev/null)
+  return 1
+}
 sw_fixed_resolve() {  # BRIEF
   local want id box
   [ "${SPAWN_REUSE_ID:-0}" != 1 ] || return 0
@@ -498,9 +512,13 @@ sw_fixed_resolve() {  # BRIEF
     echo "spawn-window: REFUSED ${TITLE}: the fixed id asked for is ${id} (SPAWN_ID_FIXED or the brief's Agent-Id line); nothing was spawned" >&2
     return 2
   fi
+  # The vendor letter first (R7 W2): before tmux, the hub or a far box.
+  if [ "$(spl_kind_of_agent_id "$id")" != "$KIND" ]; then
+    echo "spawn-window: REFUSED ${id}: it is not a ${KIND} id (its letter is $(spl_kind_of_agent_id "$id")); nothing was spawned" >&2
+    return 2
+  fi
   TITLE="$id" SW_FIXED="$id"
-  spool_tmux_argv
-  if "${SPOOL_TM[@]}" list-windows -a -F '#{window_name}' 2>/dev/null | grep -E "(^|[^a-z0-9])${id}([^0-9]|\$)" >/dev/null; then
+  if sw_fixed_window_here "$id"; then
     box="$(spool_fleet_box)"
   else
     sw_load_map
@@ -533,6 +551,44 @@ sw_fixed_local() {
   fi
   return 1
 }
+# The hub claim (R7 N1): the lease row fixed-<id> by compare-and-set, so of
+# two boxes starting it at once one wins (do_spl_fixed_id_claim). No fleet:
+# one box, the local claim is the lock. A hub that cannot judge refuses.
+# 0 claimed (or no fleet, or a dry run: a PLAN line, unless the seam
+# SPAWN_FIXED_CLAIM_CMD stands in for the hub), 3 refused (one REFUSED line).
+sw_fixed_claim() {
+  local fleet out rc=0 line
+  fleet="${LANE_FLEET:-$(_spool_fleet_conf LEASE_FLEET)}"
+  [ -n "$fleet" ] || return 0
+  if [ "${SPAWN_DRY_RUN:-0}" = 1 ] && [ -z "${SPAWN_FIXED_CLAIM_CMD:-}" ]; then
+    printf 'PLAN %-10s %s\n' fixed "claim hub lease fixed-${SW_FIXED} for ${SW_FIXED}@$(spool_fleet_box)"
+    return 0
+  fi
+  out="$(sw_desk_run do_spl_fixed_id_claim "${SPAWN_FIXED_CLAIM_CMD:-}" "FIXED_ID=$SW_FIXED" "FIXED_BOX=$(spool_fleet_box)" "LEASE_FLEET=$fleet")" || rc=$?
+  line="$(grep -E '^fixed (ok|refused|unknown) ' <<<"$out" | tail -1)"
+  case "$rc:$line" in
+    0:"fixed ok "*) echo "spawn-window: fixed id ${SW_FIXED} claimed at the hub (${line#fixed ok "$SW_FIXED" })" >&2; return 0 ;;
+    3:"fixed refused "*) echo "spawn-window: REFUSED ${SW_FIXED}: ${line#fixed refused "$SW_FIXED" } (hub claim fixed-${SW_FIXED}); nothing was spawned" >&2; return 3 ;;
+  esac
+  echo "spawn-window: REFUSED ${SW_FIXED}: the hub claim did not judge (exit ${rc}: $(tail -1 <<<"${line:-$out}" | cut -c1-200)), so nothing proves no other box starts it now; try again; nothing was spawned" >&2
+  return 3
+}
+# The brief a far box gets for a fixed id (R7 W4): SPAWN_ID_FIXED and
+# SPAWN_ID_REUSE are this box's env and do not cross spawn-remote.sh, so the
+# id (and "reuse") ride in the brief's Agent-Id line, the one the far box's
+# spawn-window reads. Prints the temp file; rc 2 with no brief to carry it.
+sw_fixed_carry() {  # BRIEF
+  local f r=""
+  [ -n "${1:-}" ] && [ -r "$1" ] || {
+    echo "spawn-window: REFUSED ${SW_FIXED}: a fixed id placed on another box needs a brief (its Agent-Id line carries the id there); nothing was spawned" >&2
+    return 2
+  }
+  f="$(mktemp)" || return 2
+  [ "$SW_FIXED_REUSE" != 1 ] || r=" reuse"
+  { grep -v '^Agent-Id:' "$1"; printf 'Agent-Id: %s%s\n' "$SW_FIXED" "$r"; } > "$f"
+  printf '%s' "$f"
+}
+SW_FIXED_CARRY=""
 sw_fixed_resolve "${4:-}" || exit $?
 TARGET="$(place_box)" || exit $?
 # codex: its own check below (CODEX OFF) names it, login included.
@@ -541,18 +597,27 @@ if [ -z "$TARGET" ] && [ "$KIND" != codex ] && sw_lacks_kind "$(spool_fleet_box)
 fi
 if [ -n "$TARGET" ]; then
   echo "spawn-window: placing ${TITLE} on ${TARGET} (${SPAWN_BOX:+SPAWN_BOX}${SPAWN_BOX:-fewest busy agents, then most free memory}), not on $(spool_fleet_box)" >&2
+  if [ -n "$SW_FIXED" ] && { [ -z "${4:-}" ] || [ ! -r "${4:-}" ]; }; then
+    sw_fixed_carry "${4:-}" >/dev/null; exit 2
+  fi
   if [ "${SPAWN_DRY_RUN:-0}" = 1 ] && [ -z "${SPAWN_REMOTE_CMD:-}" ]; then
     printf 'PLAN %-10s %s\n' place "$TARGET" remote "spawn-remote.sh --box $TARGET $KIND $TITLE ${*:3}"
     printf '%s@%s -\n' "$TITLE" "$TARGET"
     exit 0
   fi
+  rargs=("${@:3}")
+  if [ -n "$SW_FIXED" ]; then
+    rargs[1]="$(sw_fixed_carry "${4:-}")" || exit 2
+    SW_FIXED_CARRY="${rargs[1]}"
+  fi
   sw_ask_claim || exit $?
   if [ -n "${SPAWN_REMOTE_CMD:-}" ]; then
     # shellcheck disable=SC2086 # a command line, split on purpose
-    out="$($SPAWN_REMOTE_CMD --box "$TARGET" "$KIND" "$TITLE" "${@:3}")"; rc=$?
+    out="$($SPAWN_REMOTE_CMD --box "$TARGET" "$KIND" "$TITLE" "${rargs[@]}")"; rc=$?
   else
-    out="$(bash "$HERE/spawn-remote.sh" --box "$TARGET" "$KIND" "$TITLE" "${@:3}")"; rc=$?
+    out="$(bash "$HERE/spawn-remote.sh" --box "$TARGET" "$KIND" "$TITLE" "${rargs[@]}")"; rc=$?
   fi
+  [ -z "$SW_FIXED_CARRY" ] || rm -f "$SW_FIXED_CARRY"
   line="$(printf '%s\n' "$out" | grep -E '^[A-Za-z][A-Za-z0-9-]*@[a-z0-9-]+ (%[0-9]+|-)$' | tail -1)"
   if [ "$rc" -eq 0 ] && [ -n "$line" ]; then printf '%s\n' "$line"; SW_JOURNAL_ID="${line%% *}"; exit 0; fi
   if [ "$rc" -eq 16 ]; then
@@ -634,6 +699,7 @@ else
     { echo "spawn-window: ${TITLE} is not a ${KIND} id" >&2; exit 2; }
   fixed_rc=0; [ -z "$SW_FIXED" ] || sw_fixed_local || fixed_rc=$?
   [ "$fixed_rc" != 3 ] || exit 3
+  [ -z "$SW_FIXED" ] || sw_fixed_claim || exit 3
   if [ "$fixed_rc" = 1 ]; then
     if [ "$DRY" = 1 ]; then
       printf 'PLAN %-10s %s\n' fixed "reuse ${SPOOL_ROOT}/${TITLE} (no claim; its mail stays)"

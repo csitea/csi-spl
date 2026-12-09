@@ -176,18 +176,23 @@ fi
 _pp_gate() {  # <PRE_PUSH_ONLY> <PRE_PUSH_SKIP_PASSED>
   ( cd "$top/csi-spl-iac" && env -u GIT_DIR -u GIT_INDEX_FILE -u GIT_WORK_TREE -u GIT_OBJECT_DIRECTORY \
       -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_QUARANTINE_PATH -u GIT_COMMON_DIR -u GIT_PREFIX \
+      -u SPL_PUSH_MASTER_CARRY -u SPL_PUSH_MASTER_RUN PRE_PUSH_CARRY_RUN="${_pp_run:-}" \
       PRE_PUSH_ONLY="$1" PRE_PUSH_MODE="${SPL_PREPUSH_MODE:-fast}" PRE_PUSH_TIER="${SPL_PREPUSH_TIER:-fast}" \
       PRE_PUSH_LOG="$_pp_log" PRE_PUSH_CACHE="$_pp_log_dir/pre-push.parts.green" \
       PRE_PUSH_PASS="$_pp_log_dir/pre-push.tree.pass" PRE_PUSH_SKIP_PASSED="$2" \
       PRE_PUSH_CARRY_PARTS="${_pp_carry:-}" ./run -a do_check_pre_push )
 }
-# The fast path (SPL-7579): do_spl_push_master's own MARKED push after a gate
-# that passed lost to a master move on disjoint paths names the parts whose
-# green verdict carries (_spl_push_master_carry); the gate marks the slot ones
-# PASS-carried and re-runs the cheap ones. Any other push carries nothing: a
-# caller's PRE_PUSH_CARRY_PARTS never reaches the gate (_pp_gate sets it).
-_pp_carry=""
-if declare -F _spl_push_master_carry >/dev/null; then
+# The fast path (SPL-7579): do_spl_push_master's own MARKED push carries its
+# run id (every try) and, after a gate that passed lost to a master move on
+# disjoint paths, the parts whose green verdict carries; both come from the
+# worker's env, never a file (_spl_push_master_run_id, _spl_push_master_carry).
+# The gate carries a slot part only when it recorded a pass of it under that
+# run id on the same lane patch-ids, and re-runs the cheap ones. Any other
+# push carries nothing: a caller's PRE_PUSH_CARRY_* never reaches the gate
+# (_pp_gate sets them).
+_pp_carry="" _pp_run=""
+if declare -F _spl_push_master_carry >/dev/null && declare -F _spl_push_master_run_id >/dev/null; then
+  _pp_run="$(_spl_push_master_run_id)"
   _pp_carry="$(_spl_push_master_carry)"
   [ -n "$_pp_carry" ] && _pp_logline "CARRY $PWD HEAD=$head remote=$_pp_remote -- fast path: master moved on paths disjoint from the lane's; carried parts: $_pp_carry"
 fi

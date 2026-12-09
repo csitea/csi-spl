@@ -127,7 +127,14 @@
 #      (iv) the guards hold: a wrong identity on the retried tree -> REFUSED
 #      WRONG-IDENTITY, no second push; a carry file on an unmarked push (no
 #      worker lock) reads empty. Red before the fix: no fast_tries line, every
-#      carry empty
+#      carry empty. (v) W1 g-022's probe B: a forged mark (token + held lock)
+#      with a planted carry file reads no carry and no run id; the push's env
+#      carry is read; (i) also checks one run id on both pushes. (vi) N3: 4
+#      moves in a row -> 1 full + 3 fast tries, then the 5th re-gates in full
+#  23. _spl_push_master_fast_ok after a clean rebase (W2, W3): CONTROL a
+#      product-only master move -> YES; the lane's path with other bytes ->
+#      NO (patch-ids); master changed a workflow, cnf, an orc test, a lint
+#      config or a manifest -> NO (what the gate reads)
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -609,16 +616,17 @@ mode="$1"; T=@T@; O=@O@; FPW=@FPW@
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR GIT_PREFIX GIT_QUARANTINE_PATH
 . @ORC@/src/bash/run/spl-push-master.func.sh
 echo "carry=$(_spl_push_master_carry 2>/dev/null)" >>"$T/fp.carry"
+echo "run=$(_spl_push_master_run_id 2>/dev/null)" >>"$T/fp.run"
 n=$(( $(cat "$T/fp.n" 2>/dev/null || echo 0) + 1 )); echo "$n" >"$T/fp.n"
 echo "PRE_PUSH_PLAN mode=fast tier=fast parts=hygiene stale-tree orc orc-features"
 # a part's own test prints a gate plan of its own after the real one (the anchor takes the first)
 echo "PRE_PUSH_PLAN mode=fast tier=fast parts=nested-test-plan"
 if [ "$mode" = fp-fail ] && [ "$n" = 1 ]; then echo "pre-push: REFUSED -- the deploy-gate failed above."
 else echo "INFO pre-push: all parts PASSED -- safe to push"; fi
-[ "$n" = 1 ] || exit 0
+if [ "$mode" = fp-spend ]; then [ "$n" -le 4 ] || exit 0; else [ "$n" = 1 ] || exit 0; fi
 git -C "$O" pull -q --rebase origin master 2>/dev/null
 if [ "$mode" = fp-overlap ]; then sed -i '5s/.*/master-5/' "$O/shared.txt"; git -C "$O" add shared.txt
-else f="o-fp-$(date +%s%N).txt"; echo x >"$O/$f"; git -C "$O" add "$f"; fi
+else f="csi-spl-doc/o-fp-$(date +%s%N).txt"; mkdir -p "$O/csi-spl-doc"; echo x >"$O/$f"; git -C "$O" add "$f"; fi
 git -C "$O" -c user.name=lane -c user.email=lane@example.com commit -qm "other fp $mode"
 git -C "$O" push -q origin HEAD:master || { echo "STUB: the other push failed"; exit 1; }
 [ "$mode" = fp-guard ] && git -C "$FPW" -c user.name=x -c user.email=wrong@example.com commit -q --amend --no-edit --reset-author
@@ -627,7 +635,10 @@ FPEOF
 sed -i "s|@T@|$T|; s|@O@|$O|; s|@FPW@|$FPW|; s|@ORC@|$(cd "$TEST_DIR/../../.." && pwd)|" "$T/fp-hook.sh"; chmod +x "$T/fp-hook.sh"
 sed -i 's|^esac$|  fp-*) exec "'"$T"'/fp-hook.sh" "$mode" ;;\nesac|' "$T/hooks/pre-push"
 git -C "$O" switch -q master; git -C "$O" pull -q --rebase origin master 2>/dev/null
-printf 'l1\nl2\nl3\nl4\nl5\n' >"$O/shared.txt"; git -C "$O" add shared.txt && git -C "$O" "${G[@]}" commit -qm shared && git -C "$O" push -q origin HEAD:master
+# the gate's own files: the worker asks the rebased tree's gate what it reads (_pp_gate_reads)
+IAC_RUN="$(cd "$TEST_DIR/../../../../csi-spl-iac/src/bash/run" && pwd)"
+mkdir -p "$O/csi-spl-iac/src/bash/run"; cp "$IAC_RUN"/check-pre-push*.func.sh "$IAC_RUN/check-release-note.func.sh" "$O/csi-spl-iac/src/bash/run/"
+printf 'l1\nl2\nl3\nl4\nl5\n' >"$O/shared.txt"; git -C "$O" add shared.txt csi-spl-iac && git -C "$O" "${G[@]}" commit -qm shared && git -C "$O" push -q origin HEAD:master
 git -C "$L" fetch -q origin && git -C "$L" worktree add -q -b fp-lane "$FPW" origin/master 2>/dev/null
 fp() {  # <mode> <commit name> [env...] - one fast-path push from $FPW; sets v vrc sha
   local mode="$1" name="$2"; shift 2
@@ -635,7 +646,7 @@ fp() {  # <mode> <commit name> [env...] - one fast-path push from $FPW; sets v v
   if [ "$name" = shared ]; then sed -i '1s/.*/lane-1/' "$FPW/shared.txt"; git -C "$FPW" add shared.txt
   else printf '%s\n' "$name" >"$FPW/$name.txt"; git -C "$FPW" add "$name.txt"; fi
   git -C "$FPW" "${G[@]}" commit -qm "docs(x): $name"
-  echo "$mode" >"$T/hook.mode"; rm -f "$T/fp.n" "$T/fp.carry" "$FPS/status"
+  echo "$mode" >"$T/hook.mode"; rm -f "$T/fp.n" "$T/fp.carry" "$T/fp.run" "$FPS/status"
   sha="$(git -C "$FPW" rev-parse HEAD)"
   run PUSH_WORKTREE="$FPW" PUSH_STATE_DIR="$FPS" PUSH_GIT_EMAIL="$EM" "$@" >/dev/null
   v="$(PUSH_STATE_DIR="$FPS" run PUSH_WORKTREE="$FPW" PUSH_STATE_DIR="$FPS" PUSH_CMD=status)"; vrc=$?
@@ -648,8 +659,9 @@ fp fp-disjoint fp1
 [ "$vrc" -eq 0 ] && grep -q '^PUSHED ' <<<"$v" && grep -qx 'tries=2' <<<"$v" && grep -qx 'fast_tries=1' <<<"$v" && head_on \
   && [ "$(sed -n 1p "$T/fp.carry")" = "carry=" ] && [ "$(carry2)" = "carry=hygiene stale-tree orc orc-features" ] \
   && grep -q 'fast path: YES, disjoint: lane fp1.txt' "$FPS/log" \
+  && [ "$(sort -u "$T/fp.run" | wc -l)" = 1 ] && grep -qxE 'run=[0-9a-f]{32}' "$T/fp.run" \
   && pass "22. (i) master moved on disjoint paths after a PASS -> the retry carries the gated parts, PUSHED, fast_tries=1" \
-  || fail "22. (i) disjoint (rc $vrc: $v | log: $(tail -n 12 "$FPS/log") | carry: $(cat "$T/fp.carry" 2>/dev/null) | $(grep 'fast path' "$FPS/log"))"
+  || fail "22. (i) disjoint (rc $vrc: $v | log: $(tail -n 12 "$FPS/log") | carry: $(cat "$T/fp.carry" 2>/dev/null) | run: $(cat "$T/fp.run" 2>/dev/null) | $(grep 'fast path' "$FPS/log"))"
 # (ii)
 fp fp-overlap shared
 [ "$vrc" -eq 0 ] && grep -q '^PUSHED ' <<<"$v" && grep -qx 'tries=2' <<<"$v" && grep -qx 'fast_tries=0' <<<"$v" && head_on \
@@ -673,7 +685,58 @@ fp fp-guard fp4
 mkdir -p "$T/fp-unmarked"; echo tok >"$T/fp-unmarked/push.token"; echo 'parts=orc orc-features' >"$T/fp-unmarked/carry"
 got="$(SPL_PUSH_MASTER_TOKEN=tok SPL_PUSH_MASTER_STATE="$T/fp-unmarked" bash -c '. "$1"; _spl_push_master_carry' _ "$TEST_DIR/../run/spl-push-master.func.sh")"
 [ -z "$got" ] && pass "22. (iv) a carry file on an unmarked push (no worker lock) reads empty" || fail "22. (iv) unmarked carry read '$got'"
+# (v) W1, g-022's probe B: a forged mark (token + the held lock) with a planted
+# carry file and no carry in the push's env reads NO carry; the env's does
+mkdir -p "$T/fp-forged"; echo tok >"$T/fp-forged/push.token"; echo 'parts=api iac iac-cross orc orc-features wui wui-e2e lint-gosec' >"$T/fp-forged/carry"
+forged() { flock "$T/fp-forged/lock" env SPL_PUSH_MASTER_TOKEN=tok SPL_PUSH_MASTER_STATE="$T/fp-forged" "$@" \
+  bash -c '. "$1"; echo "$(_spl_push_master_carry)|$(_spl_push_master_run_id)"' _ "$TEST_DIR/../run/spl-push-master.func.sh" 2>/dev/null; }
+got="$(forged)"
+[ "$got" = "|" ] && pass "22. (v) W1 a forged mark + a planted carry file -> no carry, no run id (the gate runs every part)" \
+  || fail "22. (v) W1 forged mark read '$got'"
+got="$(forged SPL_PUSH_MASTER_CARRY='orc x;y' SPL_PUSH_MASTER_RUN=ab12zz)"
+[ "$got" = "orc xy|ab12" ] && pass "22. (v) the marked push's own env carry and run id are read (sanitized); the gate verifies them (check-pre-push-carry.tst.sh 6)" \
+  || fail "22. (v) env carry read '$got'"
+# (vi) N3: master moves during 4 pushes in a row: 1 full + 3 fast tries, then
+# the budget is spent and the 5th try re-gates in full (no carry)
+fp fp-spend fp6
+[ "$vrc" -eq 0 ] && grep -qx 'tries=5' <<<"$v" && grep -qx 'fast_tries=3' <<<"$v" && head_on \
+  && [ "$(cut -c1-6 "$T/fp.carry" | paste -sd' ' -)" = "carry= carry= carry= carry= carry=" ] \
+  && [ "$(grep -c '^carry=hygiene stale-tree orc orc-features$' "$T/fp.carry")" = 3 ] && [ "$(sed -n 5p "$T/fp.carry")" = "carry=" ] \
+  && grep -q 'fast path: NO, 3 of 3 fast tries spent: full re-gate' "$FPS/log" \
+  && pass "22. (vi) N3 three fast tries spent -> the 5th try is a full re-gate, PUSHED, fast_tries=3" \
+  || fail "22. (vi) N3 spend (rc $vrc: $v | carry: $(cat "$T/fp.carry" 2>/dev/null | paste -sd'|' -) | $(grep 'fast path' "$FPS/log" | tail -n 4))"
 git -C "$O" pull -q --rebase origin master 2>/dev/null
+
+# 23 _spl_push_master_fast_ok after a clean rebase (SPL-7579, g-022 W2 W3):
+# the anchor gated csi-spl-orc/src/bash/run/lane.func.sh; master then moved
+U="$T/fastok"; mkdir -p "$U/csi-spl-iac/src/bash/run" "$U/csi-spl-orc/src/bash/run"
+git -C "$U" "${G[@]}" init -q
+cp "$IAC_RUN"/check-pre-push*.func.sh "$IAC_RUN/check-release-note.func.sh" "$U/csi-spl-iac/src/bash/run/"
+printf 'a1\na2\na3\na4\na5\n' >"$U/csi-spl-orc/src/bash/run/lane.func.sh"
+git -C "$U" add -A && git -C "$U" "${G[@]}" commit -qm seed && git -C "$U" branch -q base0
+fastok() {  # <master path> [bytes] - rc of fast_ok after master adds <path> and the lane rebases on it; log in $T/fastok.log
+  local mp="$1" bytes="${2:-lane-1}" a pids
+  git -C "$U" checkout -q -B lane base0; sed -i "1s/.*/lane-1/" "$U/csi-spl-orc/src/bash/run/lane.func.sh"
+  git -C "$U" "${G[@]}" commit -qam "lane"; a="$(git -C "$U" rev-parse HEAD)"
+  pids="$(cd "$U" && bash -c '. "$1"; _spl_push_master_patch_ids "$2"' _ "$TEST_DIR/../run/spl-push-master.func.sh" "base0..$a" 2>/dev/null)"
+  [ "$bytes" = lane-1 ] || { sed -i "1s/.*/$bytes/" "$U/csi-spl-orc/src/bash/run/lane.func.sh"; git -C "$U" "${G[@]}" commit -q --amend -am "lane"; }
+  git -C "$U" checkout -q -B m base0; mkdir -p "$U/$(dirname "$mp")"; echo m >>"$U/$mp"
+  git -C "$U" add -A && git -C "$U" "${G[@]}" commit -qm "master moved"
+  git -C "$U" checkout -q lane && git -C "$U" "${G[@]}" rebase -q m || return 9
+  (cd "$U" && bash -c '. "$1"; _spl_push_master_fast_ok base0 "$2" m "$3" "hygiene orc orc-features"' _ "$TEST_DIR/../run/spl-push-master.func.sh" "$a" "$pids") >"$T/fastok.log" 2>&1
+}
+fastok csi-spl-doc/doc/md/x.md; rc=$?
+[ "$rc" -eq 0 ] && grep -q 'fast path: YES' "$T/fastok.log" && pass "23. CONTROL master moved on a product file only -> fast path YES" \
+  || fail "23. control (rc $rc: $(cat "$T/fastok.log"))"
+fastok csi-spl-doc/doc/md/x.md lane-1-other-bytes; rc=$?
+[ "$rc" -eq 1 ] && grep -q "fast path: NO, the lane's patch-ids after the rebase differ" "$T/fastok.log" \
+  && pass "23. W2 the same path names with other bytes after a clean rebase -> full re-gate" \
+  || fail "23. W2 (rc $rc: $(cat "$T/fastok.log"))"
+for mp in .github/workflows/10_ci-quality.yml csi-spl-cnf/csi-spl/dev.env.yaml csi-spl-orc/src/bash/tests/spl-push-master.tst.sh csi-spl-iac/.shellcheckrc csi-spl-wui/package.json; do
+  fastok "$mp"; rc=$?
+  [ "$rc" -eq 1 ] && grep -q "fast path: NO, master changed what the gate reads ($mp)" "$T/fastok.log" \
+    && pass "23. W3 master changed $mp -> full re-gate" || fail "23. W3 $mp (rc $rc: $(cat "$T/fastok.log"))"
+done
 
 echo "spl-push-master: $fails failure(s)"
 [ "$fails" -eq 0 ]

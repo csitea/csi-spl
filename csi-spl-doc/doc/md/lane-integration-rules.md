@@ -168,23 +168,39 @@ heavy part's green verdict is keyed on its whole dir and almost every master
 commit touches `csi-spl-orc`.
 
 So the worker keeps the try whose gate PASSED and lost only to a master move
-as its anchor: the sha, its base and the parts the gate planned
-(`PRE_PUSH_PLAN`). After the next clean rebase it compares the paths the lane
+as its anchor: the sha, its base, the parts the gate planned
+(`PRE_PUSH_PLAN`) and the lane's patch-ids (`git patch-id --stable` of each
+lane commit). After the next clean rebase it compares the paths the lane
 changes (anchor base...anchor sha) with the paths master gained (anchor
 base..new base). The fast path is taken only when:
 
 - the two sets are disjoint;
-- the lane's paths after the rebase are the gated tree's;
-- master changed none of the gate's own code (the `check-pre-push*`,
-  `check-release-note` and `gate-slot` files, the pre-push hook, the push
-  action itself);
+- the lane's paths AND patch-ids after the rebase are the gated tree's (a
+  clean rebase that changed the lane's bytes re-gates in full);
+- master changed nothing the gate READS as a checker, by the gate's own list
+  (`_pp_gate_reads` in `check-pre-push.func.sh`): the gate's code, the
+  lint scanners' definitions (`_ppl_own`), `.github/**`, `csi-spl-cnf/**`
+  and the root scanner configs (the iac part's inputs), any path outside a
+  `csi-spl-*` module, any dotfile (`.shellcheckrc` and the other lint
+  configs), the manifests (`package.json`, `pnpm-lock.yaml`, `go.mod`,
+  `go.sum`), the pre-push hook, the push action, and the tests of every
+  carried slot part (a `tests/` or `test/` dir, `*.tst.sh`, `*_test.go`,
+  `*.test.*`, `*.spec.*` under that part's inputs);
 - fewer than `PUSH_FAST_RETRIES` (default 3; 0 turns it off) fast tries were
   spent. Each fast try adds one try to the `PUSH_RETRIES` budget.
 
-The worker then pushes with `<state>/carry` naming the anchor's parts. The
-hook reads that file only on the worker's own marked push
-(`_spl_push_master_carry`) and hands it to the gate as `PRE_PUSH_CARRY_PARTS`.
-The gate logs the parts that take a gate slot as `PASS-carried` and runs
+The worker then pushes with the anchor's parts in that one push's env
+(`SPL_PUSH_MASTER_CARRY`), never in a file. Every push of the worker also
+carries its run id (`SPL_PUSH_MASTER_RUN`), a random nonce the worker holds
+in memory only. The hook reads both only on the worker's own marked push
+(`_spl_push_master_carry`, `_spl_push_master_run_id`) and hands them to the
+gate as `PRE_PUSH_CARRY_PARTS` and `PRE_PUSH_CARRY_RUN`. The gate takes no
+carry on trust: a whole pass records each planned part under the run id,
+the lane's patch-ids and the gate code's hash (`pre-push.carry.pass`, written
+only by the gate's own success path), and a carried part with no such record
+runs, the log saying `carry REFUSED`. A planted carry file, a forged mark
+with no gate pass, or changed lane bytes therefore carry nothing. The gate
+logs the verified parts that take a gate slot as `PASS-carried` and runs
 every other part: hygiene, stale-tree, owner-orders, commit-links, the lint
 parts, the release note. Every guard of the worker (identity, R7 review line,
 0 commits ahead) and of the hook (non-fast-forward, owner orders, hand push,
@@ -198,8 +214,10 @@ What it trades: a heavy part is not re-run against master's new commits when
 those touch only other files. Two disjoint changes that break each other
 inside one part's tests then reach trunk, and CI workflow 10 (the full suites
 on every push) is the net that catches them. Tests:
-`csi-spl-orc/src/bash/tests/spl-push-master.tst.sh` case 22 (the worker) and
-`csi-spl-iac/src/bash/tests/check-pre-push-carry.tst.sh` (the gate).
+`csi-spl-orc/src/bash/tests/spl-push-master.tst.sh` cases 22 and 23 (the
+worker: the forged mark, the 3 fast tries spent, the patch-ids, the gate
+inputs) and `csi-spl-iac/src/bash/tests/check-pre-push-carry.tst.sh` (the
+gate: the recorded pass, the refused carries, `_pp_gate_reads`).
 
 <a id="ws-doc-642ef755-72a7-427e-a9b1-bff8249747bb"></a>
 ## 4. Refresh the main source (rule 5)

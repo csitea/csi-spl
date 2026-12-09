@@ -24,7 +24,8 @@
 # @description up to PUSH_RETRIES times. It ends by writing ONE status file:
 # @description THE FAST PATH (SPL-7579, the comment above _spl_push_master_gate_passed): after a try whose gate
 # @description PASSED lost the push to a master move, a rebase over master paths DISJOINT from the lane's
-# @description pushes with <state>/carry: the gate re-runs its cheap parts and marks its slot parts PASS-carried.
+# @description pushes with the carry in its env: the gate re-runs its cheap parts and marks PASS-carried the slot
+# @description parts it recorded passing under this worker's run id on the same lane patch-ids.
 # @description `PUSHED <sha>` only when <sha> is on <remote>/<branch> after a fresh
 # @description fetch (+ `landed_rc=` of `git-fetch-fresh.sh --landed`), else GAVE-UP;
 # @description a HEAD that moved during the push is logged whatever the verdict;
@@ -384,26 +385,33 @@ _spl_push_master_marked() {
 # long as the push. <sha> defaults to HEAD only for callers that test the hook.
 # The destination is a full refname: git refuses a sha pushed to a short name
 # that is not on the remote yet ("not a full refname", SPL-4317).
-# [<carry parts>]: the fast path's <state>/carry (`parts=<list>`), which the
-# hook reads only on this marked push and only while it runs (SPL-7579).
+# [<carry parts>] [<run id>] (SPL-7579): the fast path's carried parts and the
+# worker's in-memory run id, handed to this one push through its env only
+# (never a file a hand push could plant); the gate records its passes under
+# the run id and carries a part only on such a record.
 _spl_push_master_git_push() {
   local tok rc
   tok="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
   printf '%s\n' "$tok" >"$PUSH_STATE/push.token"
-  rm -f "$PUSH_STATE/carry"
-  [[ -n "${5:-}" ]] && printf 'parts=%s\n' "$5" >"$PUSH_STATE/carry"
-  SPL_PUSH_MASTER_TOKEN="$tok" SPL_PUSH_MASTER_STATE="$PUSH_STATE" git push "$1" "${4:-HEAD}:refs/heads/${2#refs/heads/}" >"$3" 2>&1; rc=$?
-  rm -f "$PUSH_STATE/push.token" "$PUSH_STATE/carry"
+  SPL_PUSH_MASTER_TOKEN="$tok" SPL_PUSH_MASTER_STATE="$PUSH_STATE" SPL_PUSH_MASTER_CARRY="${5:-}" SPL_PUSH_MASTER_RUN="${6:-}" \
+    git push "$1" "${4:-HEAD}:refs/heads/${2#refs/heads/}" >"$3" 2>&1; rc=$?
+  rm -f "$PUSH_STATE/push.token"
   return "$rc"
 }
 
-# _spl_push_master_carry - prints the carried parts of the worker's own push:
-# the `parts=` line of <SPL_PUSH_MASTER_STATE>/carry, only when the push is
-# marked (_spl_push_master_marked); nothing otherwise. The pre-push hook
-# hands it to the gate as PRE_PUSH_CARRY_PARTS (SPL-7579).
+# _spl_push_master_carry / _spl_push_master_run_id - the carried parts and the
+# run id of the worker's own push (SPL_PUSH_MASTER_CARRY / _RUN, set by
+# _spl_push_master_git_push), only when the push is marked
+# (_spl_push_master_marked); nothing otherwise. The pre-push hook hands them
+# to the gate as PRE_PUSH_CARRY_PARTS / PRE_PUSH_CARRY_RUN; the gate verifies
+# the carry against its own pass record (_pp_carry_check), never trusts it.
 _spl_push_master_carry() {
   _spl_push_master_marked || return 0
-  sed -n '/^parts=/{s/^parts=//p;q}' "$SPL_PUSH_MASTER_STATE/carry" 2>/dev/null | tr -cd 'a-z0-9 -'
+  printf '%s' "${SPL_PUSH_MASTER_CARRY:-}" | tr -cd 'a-z0-9 -'
+}
+_spl_push_master_run_id() {
+  _spl_push_master_marked || return 0
+  printf '%s' "${SPL_PUSH_MASTER_RUN:-}" | tr -cd '0-9a-f'
 }
 
 # _spl_push_master_head_moved <sha> - 0 (and logs it) when HEAD is no longer
@@ -441,17 +449,21 @@ _spl_push_master_fetch() {
 # heavy parts' green cache is keyed on a whole dir (all of csi-spl-orc), so
 # any master commit there missed it. So: once a try's gate PASSED on the lane's
 # tree and the push was refused only because master moved, the worker keeps
-# that try as its ANCHOR (sha, base, planned parts). On the next try, after a
-# clean rebase, it compares the paths the lane changes (anchor base...anchor
-# sha) with the paths master gained (anchor base..new base). DISJOINT, the
-# lane's own diff unchanged by the rebase, and no gate code among master's
-# paths: it pushes with <state>/carry naming the anchor's parts; the hook
-# reads that file on the worker's own marked push only, and the gate marks
-# those of them that take a gate slot PASS-carried, re-running every cheap
-# part (hygiene, stale-tree, owner-orders, commit-links, lint-*, release
-# note). At most PUSH_FAST_RETRIES such tries, each on top of the full
-# tries. Overlap, a gate code change, or the budget spent: the full re-gate,
-# as before. A gate that FAILED never makes an anchor.
+# that try as its ANCHOR (sha, base, planned parts, the lane's patch-ids). On
+# the next try, after a clean rebase, it compares the paths the lane changes
+# (anchor base...anchor sha) with the paths master gained (anchor base..new
+# base). DISJOINT, the lane's paths AND patch-ids unchanged by the rebase, and
+# nothing among master's paths that the gate reads (_pp_gate_reads: its code,
+# lint configs, workflows, cnf, manifests, the carried parts' tests): it
+# pushes with the anchor's parts in that push's env (SPL_PUSH_MASTER_CARRY,
+# never a file); the hook reads it on the worker's own marked push only, and
+# the gate marks PASS-carried those slot parts it recorded passing under this
+# worker's in-memory run id (SPL_PUSH_MASTER_RUN, on every push) on the same
+# patch-ids and gate code, re-running every cheap part (hygiene, stale-tree,
+# owner-orders, commit-links, lint-*, release note) and any part without that
+# record. At most PUSH_FAST_RETRIES such tries, each on top of the full
+# tries. Overlap, changed bytes, a gate input change, or the budget spent:
+# the full re-gate, as before. A gate that FAILED never makes an anchor.
 
 # _spl_push_master_gate_passed <push output> - 0 when the gate ran in this
 # push and its last verdict was a pass (_spl_push_master_failed's rule) and a
@@ -470,24 +482,46 @@ _spl_push_master_plan_parts() {
   grep -m 1 '^PRE_PUSH_PLAN .*parts=' "$1" | sed 's/.*parts=//'
 }
 
-# _spl_push_master_fast_ok <anchor base> <anchor sha> <new base> - 0 when the
-# fast path may push the rebased HEAD (see above); logs the paths compared
-# and the decision either way.
+# _spl_push_master_patch_ids <range> - the patch-ids (git patch-id --stable)
+# of the range's commits, oldest first, on one line: the lane's BYTES, which a
+# clean rebase keeps and any change to the lane's own diff does not. The gate
+# keys its carry record on the same list (_pp_lane_pids, check-pre-push).
+_spl_push_master_patch_ids() {
+  git -c diff.noprefix=false log --reverse --no-color --no-ext-diff --no-renames -p "$1" 2>/dev/null \
+    | git patch-id --stable 2>/dev/null | cut -d' ' -f1 | paste -sd' ' -
+}
+
+# _spl_push_master_gate_reads <carried parts> - master's paths on stdin; prints
+# those the gate READS as a checker (its code, the lint configs, workflows,
+# cnf, manifests, the carried parts' tests), from the gate's own list
+# (_pp_gate_reads in the rebased tree's check-pre-push.func.sh, sourced in a
+# subshell). A tree whose gate cannot answer prints a line: fail closed.
+_spl_push_master_gate_reads() {
+  local top f
+  top="$(git rev-parse --show-toplevel 2>/dev/null)"; f="$top/csi-spl-iac/src/bash/run/check-pre-push.func.sh"
+  ( # shellcheck source=/dev/null
+    . "$f" >/dev/null 2>&1 && declare -F _pp_gate_reads >/dev/null && _pp_gate_reads "$top" "$1" ) \
+    || echo "(the gate's input list cannot be read from $f)"
+}
+
+# _spl_push_master_fast_ok <anchor base> <anchor sha> <new base> <anchor
+# patch-ids> <anchor parts> - 0 when the fast path may push the rebased HEAD
+# (see above); logs the paths compared and the decision either way.
 _spl_push_master_fast_ok() {
-  # Master paths that change the gate itself: a move that touches one re-gates
-  # fully. Local, not a top-level constant: the run.sh index keeps this file lazy.
-  local gate_rx='^(csi-spl-iac/src/bash/run/(check-pre-push|check-release-note)[^/]*|csi-spl-iac/lib/bash/funcs/gate-slot[^/]*|csi-spl-orc/src/bash/features/spawn-agents/hooks/pre-push|csi-spl-orc/src/bash/run/spl-push-master\.func\.sh)$'
-  local lane now mast both gate
+  local lane now mast both gate pids
   lane="$(git diff --name-only --no-renames "$1...$2" 2>/dev/null | sort -u)"
   now="$(git diff --name-only --no-renames "$3...HEAD" 2>/dev/null | sort -u)"
   mast="$(git diff --name-only --no-renames "$1" "$3" 2>/dev/null | sort -u)"
   echo "$(date -u +%TZ) fast path: lane paths $(grep -c . <<<"$lane") (${2:0:12} vs ${1:0:12}), master gained $(grep -c . <<<"$mast") (${1:0:12}..${3:0:12})"
   [[ -n "$lane" && "$lane" == "$now" ]] ||
     { echo "$(date -u +%TZ) fast path: NO, the lane's paths after the rebase differ from the gated tree's: full re-gate"; return 1; }
+  pids="$(_spl_push_master_patch_ids "$3..HEAD")"
+  [[ -n "$4" && "$pids" == "$4" ]] ||
+    { echo "$(date -u +%TZ) fast path: NO, the lane's patch-ids after the rebase differ from those the gate passed (${4:0:12} -> ${pids:0:12}): full re-gate"; return 1; }
   both="$(comm -12 <(printf '%s\n' "$lane") <(printf '%s\n' "$mast") | grep .)" &&
     { echo "$(date -u +%TZ) fast path: NO, overlap on $(head -n 5 <<<"$both" | paste -sd' ' -): full re-gate"; return 1; }
-  gate="$(grep -E "$gate_rx" <<<"$mast")" &&
-    { echo "$(date -u +%TZ) fast path: NO, master changed the gate ($(head -n 3 <<<"$gate" | paste -sd' ' -)): full re-gate"; return 1; }
+  gate="$(_spl_push_master_gate_reads "$5" <<<"$mast" | grep .)" &&
+    { echo "$(date -u +%TZ) fast path: NO, master changed what the gate reads ($(head -n 3 <<<"$gate" | paste -sd' ' -)): full re-gate"; return 1; }
   echo "$(date -u +%TZ) fast path: YES, disjoint: lane $(head -n 5 <<<"$lane" | paste -sd' ' -) | master $(head -n 5 <<<"$mast" | paste -sd' ' -)"
   return 0
 }
@@ -536,10 +570,11 @@ fast_tries=$4"; return 0
 
 _spl_push_master_worker() {
   local remote="${PUSH_REMOTE:-origin}" branch="${PUSH_BRANCH:-master}" max="${PUSH_RETRIES:-4}"
-  local fmax="${PUSH_FAST_RETRIES:-3}" fast=0 a_sha="" a_base="" a_parts="" carry
+  local fmax="${PUSH_FAST_RETRIES:-3}" fast=0 a_sha="" a_base="" a_parts="" a_pids="" carry run
   local try=0 out="$PUSH_STATE/push.out" sha base onto rc
   local -a G=(-c "user.name=$PUSH_NAME" -c "user.email=$PUSH_EMAIL") force
   [[ "$fmax" =~ ^[0-9]{1,2}$ ]] || fmax=3
+  run="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"  # in memory only: the gate keys its carry record on it
   # The hook must see the env of a hand push: no override, and no AGENT_ID
   # (SPL-1583: the lane's id leaked into the orc tests the hook runs). The
   # caller already picked the state dir from AGENT_ID. Nor the PUSH_* knobs,
@@ -568,7 +603,7 @@ _spl_push_master_worker() {
     rc=0; _spl_push_master_prepare "$onto" || rc=$?
     (( rc == 0 )) || { (( rc == 5 )) && return 0; return 1; }
     sha="$(git rev-parse HEAD)" base="$(git rev-parse "$onto")" carry=""
-    if [[ -n "$a_sha" ]] && (( fast < fmax )) && _spl_push_master_fast_ok "$a_base" "$a_sha" "$base"; then
+    if [[ -n "$a_sha" ]] && (( fast < fmax )) && _spl_push_master_fast_ok "$a_base" "$a_sha" "$base" "$a_pids" "$a_parts"; then
       fast=$((fast + 1)) carry="$a_parts"
       echo "$(date -u +%TZ) fast path $fast/$fmax: the gate re-runs its cheap parts, carries the slot parts of: $carry"
     elif [[ -n "$a_sha" ]]; then
@@ -576,7 +611,7 @@ _spl_push_master_worker() {
       a_sha=""
     fi
     echo "$(date -u +%TZ) try $try/$((max + fast)): push $sha -> $remote $branch"
-    rc=0; _spl_push_master_git_push "$remote" "$branch" "$out" "$sha" "$carry" || rc=$?
+    rc=0; _spl_push_master_git_push "$remote" "$branch" "$out" "$sha" "$carry" "$run" || rc=$?
     (( rc == 0 )) && { _spl_push_master_landed "$base" "$sha" "$try" "$fast"; return; }
     _spl_push_master_follow
     cat "$out"
@@ -584,7 +619,7 @@ _spl_push_master_worker() {
     _spl_push_master_moved "$out" || { _spl_push_master_end "$(_spl_push_master_failed "$sha" "$rc" "$out")" "$out"; return 1; }
     # a full gate that passed on this tree anchors the fast path; a carried try never does
     if [[ -z "$carry" ]] && _spl_push_master_gate_passed "$out"; then
-      a_sha="$sha" a_base="$base" a_parts="$(_spl_push_master_plan_parts "$out")"
+      a_sha="$sha" a_base="$base" a_parts="$(_spl_push_master_plan_parts "$out")" a_pids="$(_spl_push_master_patch_ids "$base..$sha")"
       echo "$(date -u +%TZ) fast path: anchor ${sha:0:12} on ${base:0:12}, gated parts: $a_parts"
     fi
     echo "$(date -u +%TZ) try $try/$((max + fast)): $remote/$branch moved during the push; rebase and retry"

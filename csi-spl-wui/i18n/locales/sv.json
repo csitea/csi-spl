@@ -5480,7 +5480,7 @@
       "mention": "Ange medlemmar att nämna eller välj att nämna ansvariga.",
       "prompt": "Skriv instruktionen (högst 4000 tecken).",
       "member_channel": "Endast en administratör kan skapa en uppgift för kanaler.",
-      "member_unbound_issue": "Koppla uppgiften till ett ärende (key:) eller en epic (epic:).",
+      "member_unbound_issue": "Koppla uppgiften till ett ärende (key:) eller ett episkt mål (epic:).",
       "member_unbound_where": "Ange kanalerna: endast en administratör kan skapa en uppgift för alla kanaler.",
       "hub_bad_task": "Hubben avvisade ett fält i uppgiften.",
       "hub_bad_query": "Hubben avvisade sökfrågan.",

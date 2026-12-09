@@ -45,7 +45,7 @@ Box: <box2> ONLY for the R7 agy seat (the box where agy has quota; `hand-<box2>-
 1. Re-measure first: re-read the F row above on the `origin/master` you start from; say in your result if a count or line moved.
 2. The red control RED on the base, then GREEN after the change, both shown in the commit body (R2).
 3. One logical change. Subject `test(r19-06-python-function-line-cap, SPL-<row issue>): ...`; release note per csi-spl-doc/doc/help/release-notes.md. R9 (rulebook 2.9, a gate lane): before the first push run the test column under `PRE_PUSH_TIER=full` and once with every `PRE_PUSH_*` unset; say so in the body. The panel ruled yes on extending the 75-line cap to Python (a-270@<box2>). `Docs: none (the guide line is folded into the round's one guide edit, plan section 3)`.
-4. Push `review/r19-06` and send the R7 seat that sha; land on master only with its PASS and the holder's GO (`do_spl_push_master`, rebase, no force).
+4. Push `wip/<your id>-r19-06` (not `review/`: holder rule c-003 msg 942a721f, the pre-push hook skips the gate on `wip/*`) and send the R7 seat that sha; land on master only with its PASS and the holder's GO (`do_spl_push_master`, rebase, no force).
 5. Gates: `cd csi-spl-iac && ./run -a do_check_pre_push`, and every test the row's test column names.
 
 ## Never

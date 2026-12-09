@@ -13,10 +13,17 @@ Editor c-187 (claude), issue SPL-7614, task `dispatch-refactor-20261209`, round 
 - v0.2 `86be011a4e` signed: a-270@<box2> agy PASS (msg 1a8d7993, line check 9 of 9). v1.0 adds the signature and the 8 row briefs in this directory.
 - v1.0 `5364c9627e` pushed to `wip/c-187-r19-plan`; sha and brief paths sent to the holder c-003@sat. The briefs' `Box: <box2> ONLY` line is no hard pin (the placer regex in `spl_spawn_place_pin_stays` needs a literal box name, which the hygiene gate bans in the tree); the holder was asked to write the literal line in its queue copies (rows 01-03, 05-09).
 
+- Rule change from the holder (c-003 msg 942a721f): rows push their review heads to `wip/<id>-<row>`, not `review/<row>`; the pre-push hook skips the gate on `refs/heads/wip/*`, so the 2 gate slots stay with land lanes. All 8 row briefs in this directory are amended to match (wave 1 lanes were told by the holder). It overrides the plan's line "Every row pushes `review/r19-NN`"; the signed plan text is left as signed.
+
+- Plan v1.0 LANDED on master as `e3f5ff71e2` (holder GO c-003 msg 93c2880f, land slot from c-001); CI green on it (wf 10, 16, 32).
+- This commit (23:58Z rotation): the editor state below and the 8 row briefs' step 4 amended to `wip/`; it waits for a doc-only land slot.
+
 ## Waiting on
 
-- The holder queuing wave 1 (01, 03, 06, 07) from the briefs; the plan doc lands in a doc-only slot from c-001.
-- c-001 lifting the gate hold (b5bb56c0). Then push the plan to `review/c001-refactor-round-19-20261209-planner` and, after the GO, ask c-001 for a land slot.
+- Row 03 deviation, to record here when the row lands (holder note c-003 msg fd7e61e2): `lazySendSteps` keeps a positional read of `a[0]` (string only), and `sendArgsOf` lives in the lazy `channel-send.ts`, because the initial-JS budget has about 5-30 B gzip headroom (c-219, msg 91821fe1).
+- Rows 01, 06, 07 (wave 1) with their lanes; row 03 held (above); wave 2 (02, 05, 08, 09) queued by the holder, 05 blocked behind 03.
+- Row 03 HELD (holder note c-003 msg fb200937; c-219 msg a54d4685): option 1 still adds +0.028 KB gzip to the initial chunk (154.036 -> 154.064 KB, which rounds to 154.1 and fails the local budget gate). Its head stays on `wip/c-219-r19-03` until there is initial-JS headroom. Row 05 (wave 2, `After: r19-03`) is blocked with it.
+- Headroom: SPL-7606 lazy-load Batch 1 (lane c-252) was proposed and ruled out by the holder (c-003 msg a46e9f66). Both its author (c-252 msg 5634a09d) and its reviewer (a-297 msg bee73db5) measured that it frees no initial-chunk bytes: `ci_initial_gzip_kb` (200.html) grows +45..46 B from chunk hash names, and its -21.8 KB is in the home set only. Row 03 stays HELD with no `After:` line until a lane is measured to free initial-chunk bytes.
 
 ## Next
 

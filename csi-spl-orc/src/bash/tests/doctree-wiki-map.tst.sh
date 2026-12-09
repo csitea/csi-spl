@@ -8,7 +8,8 @@
 #            F1: [doc B (page 2)], doc C (page 3, its wiki parent is 1)
 #   1. the action exists (red before it landed)
 #   2. a publish_pages row per page: page id, title, version, the parent and
-#      position from the folder listing; the root page keeps its wiki parent
+#      position from the folder listing, the wiki parent (wiki_parent_id);
+#      the root page keeps its wiki parent
 #   3. a doc added in Qto with no wiki page (E) is in new_pages, with its
 #      parent and position: the map is the tree, not a snapshot
 #   4. moved: page 3 sits under page 2 in Qto, under page 1 on the wiki
@@ -20,6 +21,9 @@
 #   8. QTO_WIKI_OUT inside the repository: refused, no hub call
 #   9. the map reads back with doc-hub's guard grammar: one flow mapping per
 #      line, strings JSON-quoted, version an int
+#  10. the map says master: qto, and each row keeps its wiki parent at the
+#      last sync (wiki_parent_id): doc-hub then writes Qto's title and
+#      parent, and tells a wiki move from a Qto one (piece 3)
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -66,10 +70,10 @@ pass "do_spl_doctree_wiki_map exists"
 
 # 2
 [[ $rc -eq 0 ]] || fail "the run failed (rc=$rc): $(tail -5 "$T/o")"
-[[ "$(row 1)" == '  - { md: "1.md", page_id: "1", title: "Root page", version: 3, parent_id: "0", position: 0, doc: "docA" }' &&
-  "$(row 2)" == '  - { md: "2.md", page_id: "2", title: "Page two", version: 5, parent_id: "1", position: 0, doc: "docB" }' &&
-  "$(row 3)" == '  - { md: "3.md", page_id: "3", title: "Page \"three\"", version: 1, parent_id: "2", position: 0, doc: "docC" }' &&
-  "$(row 4)" == '  - { md: "4.md", page_id: "4", title: "Page four", version: 2, parent_id: "1", position: 1, doc: "docD" }' ]] &&
+[[ "$(row 1)" == '  - { md: "1.md", page_id: "1", title: "Root page", version: 3, parent_id: "0", position: 0, doc: "docA", wiki_parent_id: "0" }' &&
+  "$(row 2)" == '  - { md: "2.md", page_id: "2", title: "Page two", version: 5, parent_id: "1", position: 0, doc: "docB", wiki_parent_id: "1" }' &&
+  "$(row 3)" == '  - { md: "3.md", page_id: "3", title: "Page \"three\"", version: 1, parent_id: "2", position: 0, doc: "docC", wiki_parent_id: "1" }' &&
+  "$(row 4)" == '  - { md: "4.md", page_id: "4", title: "Page four", version: 2, parent_id: "1", position: 1, doc: "docD", wiki_parent_id: "1" }' ]] &&
   pass "a publish_pages row per page, parent and position from the Qto listing" || fail "publish_pages rows: $(cat "$T/out/map.yaml")"
 
 # 3
@@ -128,6 +132,10 @@ rows = [dict((k, json.loads(v) if v.startswith('"') else int(v)) for k, v in PAI
 assert len(rows) == 5, rows
 assert rows[2]["title"] == 'Page "three"' and rows[2]["version"] == 1, rows[2]
 PY
+
+# 10
+[[ "$(grep -n '^master:' "$T/out/map.yaml")" == "$(($(grep -n '^publish_pages:' "$T/out/map.yaml" | cut -d: -f1) - 1)):master: qto" ]] &&
+  pass "the map says master: qto, on the line above publish_pages" || fail "master key: $(cat "$T/out/map.yaml")"
 
 echo "doctree-wiki-map: $fails failure(s)"
 ((fails == 0))

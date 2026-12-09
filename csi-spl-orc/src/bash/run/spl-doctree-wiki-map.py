@@ -14,14 +14,17 @@ move or a re-order in Qto is what the map says.
       "docs": {<doc id>: {"title": t, "wiki": <attrs.wiki or null>}}}, a node
       as `spool doctree nodes` lists it ({kind, id, doc}). Prints one JSON
       object: pages (a doc with a wiki page id: md, page_id, title, version,
-      parent_id, position, doc), new (a doc with none: md, title, parent_id,
+      parent_id, position, doc, wiki_parent_id = its attrs.wiki.parent_id,
+      the wiki's parent at the last sync), new (a doc with none: md, title, parent_id,
       parent_doc, position, doc), moved (a page whose Qto parent is not its
       attrs.wiki.parent_id) and problems (a folder whose first node is not a
       doc, a page id on two docs, a page without a version: each such page
       is left out of pages, never guessed).
   yaml <rows.json>
-      The publish map's publish_pages and new_pages blocks, one flow mapping
-      per line (the format doc-hub's confluence_publish_map_guard.py reads).
+      The publish map's master: qto key and its publish_pages and new_pages
+      blocks, one flow mapping per line (the format doc-hub's
+      confluence_publish_map_guard.py reads). master: qto makes doc-hub write
+      each row's title and parent to the wiki (piece 3).
 """
 
 import json
@@ -113,8 +116,6 @@ def rows(tree):
         for p in keep
         if p["parent_id"] != p["wiki_parent_id"]
     ]
-    for p in keep:
-        del p["wiki_parent_id"]
     return {"pages": keep, "new": new, "moved": moved, "problems": problems}
 
 
@@ -127,7 +128,7 @@ def flow(row):
 
 
 def yaml(r):
-    out = ["publish_pages:"] + [flow(p) for p in r["pages"]]
+    out = ["master: qto", "publish_pages:"] + [flow(p) for p in r["pages"]]
     out += ["new_pages:"] + [flow(p) for p in r["new"]]
     return "\n".join(out) + "\n"
 

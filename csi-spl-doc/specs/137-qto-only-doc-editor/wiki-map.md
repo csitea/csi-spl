@@ -1,6 +1,6 @@
 # Spec 137 addendum: the wiki publish map, built from the Qto tree
 
-Status: **v0.1** (2026-12-08; lane `c-578`; issue `SPL-7511` piece 2; epic `SPL-2398`).
+Status: **v0.2** (2026-12-09; lane `c-578`; issue `SPL-7511` pieces 2 and 3; epic `SPL-2398`).
 Authority: this file for `do_spl_doctree_wiki_map`; [spec.md](spec.md) for the Qto editor; [macros.md](macros.md) for the index macros (piece 1).
 
 Every page id, folder id and title below is a placeholder; no customer or estate data appears here.
@@ -32,12 +32,17 @@ From that, per page:
 | `title` | the doc's Qto title (a Qto rename is a wiki rename, piece 3) |
 | `parent_id` | the page that owns the folder it is listed in (not `attrs.wiki.parent_id`) |
 | `position` | its index among its folder's children (piece 4) |
+| `wiki_parent_id` | the doc's `attrs.wiki.parent_id`: the wiki's parent at the last sync (piece 3) |
 
 ## 4. Outputs
 
-- `map.yaml`: `publish_pages` (one row per page: `md`, `page_id`, `title`, `version`, `parent_id`, `position`, `doc`) and `new_pages` (a Qto doc with no wiki page yet: its parent page and doc, position, doc), one flow mapping per line, the format doc-hub's publish-map guard reads. Its header line says which folder built it and when.
+- `map.yaml`: the top key `master: qto`, then `publish_pages` (one row per page: `md`, `page_id`, `title`, `version`, `parent_id`, `position`, `doc`, `wiki_parent_id`) and `new_pages` (a Qto doc with no wiki page yet: its parent page and doc, position, doc), one flow mapping per line, the format doc-hub's publish-map guard reads. Its header line says which folder built it and when.
 - `rows.json`: the same rows plus `moved` (a page whose Qto parent is not its `attrs.wiki.parent_id`) and `problems`.
 - `tree.json`: the folder listings and each doc's title and `attrs.wiki`, as read.
+
+### 4.1 What `master: qto` does in doc-hub (piece 3)
+
+doc-hub's `do_confluence_post_md` reads a `master: qto` map as Qto being the master of each page's title and parent: it writes the row's `title` (a Qto rename renames the wiki page) and sends the row's `parent_id` as the page's ancestor when the wiki's parent is another page (a Qto move moves it, only under a page the map holds). The wiki's version and `wiki_parent_id` are what tell a change made on the wiki; such a page is refused, never overwritten. A map without the key keeps doc-hub's old rule. The doc-hub side: its `doc-hub-orc/doc/md/shell-actions/confluence-post-md.md`.
 
 ## 5. Refusals
 
@@ -60,3 +65,4 @@ Found by comparing that map with the write log of the pages re-written on the wi
 | version | date | who | change |
 |---|---|---|---|
 | v0.1 | 2026-12-08 | c-578 | first version: `do_spl_doctree_wiki_map` (SPL-7511 piece 2). |
+| v0.2 | 2026-12-09 | c-578 | the map says `master: qto` and each row keeps `wiki_parent_id`, so doc-hub writes a Qto rename or move to the wiki (SPL-7511 piece 3). |

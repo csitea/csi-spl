@@ -7,10 +7,10 @@
 # @description children in order (a doc, or the folder a child with children
 # @description owns). Each imported page's doc keeps its wiki page id and synced
 # @description version on its root (attrs.wiki). It only reads Qto, and writes
-# @description QTO_WIKI_OUT only: map.yaml (doc-hub's publish map: a
-# @description publish_pages row per page with md, page_id, title, version,
-# @description parent_id, position and doc; a new_pages row per doc with no
-# @description wiki page yet), rows.json (also "moved": a page whose Qto parent
+# @description QTO_WIKI_OUT only: map.yaml (doc-hub's publish map, master: qto:
+# @description a publish_pages row per page with md, page_id, title, version,
+# @description parent_id, position, doc and wiki_parent_id; a new_pages row per
+# @description doc with no wiki page yet), rows.json (also "moved": a page whose Qto parent
 # @description is not its wiki parent, and "problems"), and md/<page id>.md (or
 # @description md/new/<doc id>.md) with its pictures, the export of
 # @description do_spl_doctree_export_md. A page in "problems" (its folder's

@@ -775,22 +775,35 @@ func (f issueFilter) matchStatus(i store.Issue) bool {
 func allows[K comparable](set map[K]bool, v K) bool { return len(set) == 0 || set[v] }
 
 // assigneeAllows is allows for the assignee (SPL-7275): an agent id is stored
-// bare (c-198) or box-qualified (c-198@sat), so a bare filter matches the id
+// bare (c-198) or box-qualified (c-198@box-a), so a bare filter matches the id
 // on any box, and a qualified filter also matches the bare-stored id; it never
-// matches the same id on another box.
+// matches the same id on another box. A malformed id (empty, empty id or box,
+// two '@') matches only itself.
 func assigneeAllows(set map[string]bool, v string) bool {
 	if allows(set, v) {
 		return true
 	}
-	if bare, _, qualified := strings.Cut(v, "@"); qualified {
-		return set[bare]
+	vBare, vBox, ok := assigneeSplit(v)
+	if !ok {
+		return false
 	}
 	for a := range set {
-		if bare, _, ok := strings.Cut(a, "@"); ok && v != "" && bare == v {
+		if aBare, aBox, ok := assigneeSplit(a); ok && aBare == vBare && (aBox == "" || vBox == "") {
 			return true
 		}
 	}
 	return false
+}
+
+// assigneeSplit splits an assignee id at its '@'. ok is false for an empty id,
+// an '@' with an empty id or box, or more than one '@'; the WUI's
+// assigneeSplit (utils/issues.mjs) applies the same rule.
+func assigneeSplit(id string) (bare, box string, ok bool) {
+	bare, box, qualified := strings.Cut(id, "@")
+	if bare == "" || (qualified && (box == "" || strings.Contains(box, "@"))) {
+		return "", "", false
+	}
+	return bare, box, true
 }
 
 // allowsAny: an empty set allows everything, a non-empty one needs one of vs in it.

@@ -184,18 +184,32 @@ function matchStatus(issue, f) {
 }
 
 /**
- * SPL-7275: an agent id is stored bare (c-198) or box-qualified (c-198@sat).
+ * SPL-7275: an agent id splits at its '@' into [bare, box]; null for an empty
+ * id, an '@' with an empty id or box, or more than one '@'. The hub's
+ * assigneeSplit (internal/hub/issues.go) applies the same rule.
+ * @param {string} id
+ * @returns {[string, string] | null}
+ */
+function assigneeSplit(id) {
+  const parts = id.split('@')
+  if (parts.length > 2 || !parts[0] || (parts.length === 2 && !parts[1])) return null
+  return [parts[0], parts[1] ?? '']
+}
+
+/**
+ * SPL-7275: an agent id is stored bare (c-198) or box-qualified (c-198@box-a).
  * A bare filter matches the id on any box; a qualified filter matches that
- * box and the bare-stored id, never the same id on another box.
+ * box and the bare-stored id, never the same id on another box. A malformed
+ * id matches only itself.
  * @param {string} want
  * @param {string} got
  */
 function assigneeMatches(want, got) {
   const w = String(want ?? ''), g = String(got ?? '')
   if (w === g) return true
-  if (!w || !g) return false
-  const [wb, wbox] = w.split('@'), [gb, gbox] = g.split('@')
-  return wb === gb && (!wbox || !gbox)
+  const ws = assigneeSplit(w), gs = assigneeSplit(g)
+  if (!ws || !gs) return false
+  return ws[0] === gs[0] && (!ws[1] || !gs[1])
 }
 
 /**

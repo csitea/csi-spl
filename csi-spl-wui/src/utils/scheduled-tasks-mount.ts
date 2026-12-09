@@ -1,18 +1,18 @@
 /*
  * Spec 187 6.2 (row S8, SPL-7559): mounts the one Scheduled tasks dialog,
  * once, into its own node with the app's context (the shape of
- * useAddToNote.ts). Only composables/useScheduledTasksDialog.ts imports
- * it, dynamically, on the first open: the dialog's chunk list stays off
- * the first screen (R7 W1).
+ * useAddToNote.ts). composables/useScheduledTasksDialog.ts imports this
+ * module on the first open; it imports the dialog in turn, so the dialog's
+ * chunk list (its preload map) lives here, off the first screen (R7 W1).
  */
 import { h, render, type AppContext } from 'vue'
 import type { TaskScope } from '~/utils/scheduled-tasks'
-import ScheduledTasksDialog from '~/components/ScheduledTasksDialog.vue'
 
-export function mountTasksDialog(ctx: AppContext): { show(scope: TaskScope): void } {
+export async function mountTasksDialog(ctx: AppContext): Promise<{ show(scope: TaskScope): void }> {
+  const m = await import('~/components/ScheduledTasksDialog.vue')
   const host = document.createElement('div')
   document.body.appendChild(host)
-  const vnode = h(ScheduledTasksDialog)
+  const vnode = h(m.default)
   vnode.appContext = ctx
   render(vnode, host)
   return vnode.component!.exposed as unknown as { show(scope: TaskScope): void }

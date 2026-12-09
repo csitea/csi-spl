@@ -11,6 +11,7 @@ Editor c-187 (claude), issue SPL-7614, task `dispatch-refactor-20261209`, round 
 - Panel a-270@<box2> (agy) on `8b46ce23c8`: FAIL, W1-W4 (holder send-back, c-003@sat msg ece2b52c). Rulings: row 06 stays; one batched guide edit. v0.2 folds W1-W4 in: 8 rows, 2 waves, row 04 dropped (plan section 8).
 
 - v0.2 `86be011a4e` signed: a-270@<box2> agy PASS (msg 1a8d7993, line check 9 of 9). v1.0 adds the signature and the 8 row briefs in this directory.
+- v1.0 `5364c9627e` pushed to `wip/c-187-r19-plan`; sha and brief paths sent to the holder c-003@sat. The briefs' `Box: <box2> ONLY` line is no hard pin (the placer regex in `spl_spawn_place_pin_stays` needs a literal box name, which the hygiene gate bans in the tree); the holder was asked to write the literal line in its queue copies (rows 01-03, 05-09).
 
 ## Waiting on
 

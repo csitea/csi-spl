@@ -1,7 +1,4 @@
 #!/bin/bash
-# shellcheck source=../../../lib/bash/funcs/gcp-temp-sdk-config.func.sh
-declare -F spl_gcp_temp_sdk_config >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/../../../lib/bash/funcs/gcp-temp-sdk-config.func.sh"
-
 #------------------------------------------------------------------------------
 # @description delete a GCP project (30-day grace period, can be undeleted)
 # @param ENV (required) - target environment
@@ -10,6 +7,8 @@ declare -F spl_gcp_temp_sdk_config >/dev/null || source "$(dirname "${BASH_SOURC
 # @example ENV=prd ./run -a do_gcp_project_delete
 # @example ENV=dev GCP_PROJECT=custom-project-id ./run -a do_gcp_project_delete
 #------------------------------------------------------------------------------
+# shellcheck source=../../../lib/bash/funcs/gcp-temp-sdk-config.func.sh
+declare -F spl_gcp_temp_sdk_config >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/../../../lib/bash/funcs/gcp-temp-sdk-config.func.sh"
 # The steps below read the caller's locals by bash dynamic scope (no global):
 #   GCP_PROJECT FORCE GCLOUD GSUTIL KEY_FILE   (do_gcp_project_delete)
 #   account                                    (filled by _gcpprojdel_authenticate)

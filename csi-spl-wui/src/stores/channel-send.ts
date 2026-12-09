@@ -23,6 +23,17 @@ type SentFrame = {
   showHere: boolean, asDm: boolean, peerId: string, channelNow: string | null, from: string,
 }
 
+/** r19-03: send's arguments by name; the store's send takes this object as its first argument. */
+export type SendArgs = { text: string, parentTaskId?: string, files?: unknown[], channelId?: string, isParent?: number, dmPeer?: string }
+/** send's arguments as passed: one SendArgs, or the positional form (text first). */
+type SendCall = [arg: string | SendArgs, parentTaskId?: string, files?: unknown[], channelId?: string, isParent?: number, dmPeer?: string]
+
+/** r19-03: either form of send's arguments as one SendArgs. */
+export function sendArgsOf(a: SendCall): SendArgs {
+  const [arg, parentTaskId, files, channelId, isParent, dmPeer] = a
+  return typeof arg === 'string' ? { text: arg, parentTaskId, files, channelId, isParent, dmPeer } : arg
+}
+
 function newId() {
   return globalThis.crypto && globalThis.crypto.randomUUID ? globalThis.crypto.randomUUID() : ''
 }
@@ -77,9 +88,15 @@ function mockAckHold(): Promise<void> | null {
 function sendSteps(s: ChannelState, d: Deps & ReturnType<typeof liveSendSteps>) {
   const { api, active, peer, messages, mentionPoke } = s
   const { holdForNetwork, toFileRefs, repliesFor, sendLive, noteFresh } = d
+  /* r19-03: one SendArgs object as the first argument, or the positional
+     form; read by name from here on, on the mock path and the live path */
+  async function send(arg: string | SendArgs, parentTaskId?: string, files?: unknown[], channelId?: string, isParent?: number, dmPeer?: string) {
+    return sendOne(sendArgsOf([arg, parentTaskId, files, channelId, isParent, dmPeer]))
+  }
   /* spec 117 FR-4: `dmPeer` is the other end of a DM topic answered from
      /t/<task_id>, where the store holds no peer; it is sent as on /dm */
-  async function send(text: string, parentTaskId?: string, files?: unknown[], channelId?: string, isParent?: number, dmPeer?: string) {
+  async function sendOne(a: SendArgs) {
+    const { text, parentTaskId, files, channelId, isParent, dmPeer } = a
     if (!api.mock) return sendLive({ text, parentTaskId, files, channelId, isParent, dmPeer, msgId: undefined, mcId: undefined })
     const req = {
       channel: channelId || active.value,

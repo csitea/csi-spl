@@ -180,7 +180,10 @@ async function post(qi = -1) {
   state.value = ''
   const release = holdPlace(qi)
   try {
-    const row = await channel.send(text, String(m.task_id), [], m.channel ? String(m.channel) : undefined, 0, m.channel ? undefined : (dmPeerOf(m, me.value) || undefined)) as Partial<SpoolMessage> | undefined
+    const row = await channel.send({
+      text, parentTaskId: String(m.task_id), files: [], channelId: m.channel ? String(m.channel) : undefined, isParent: 0,
+      dmPeer: m.channel ? undefined : (dmPeerOf(m, me.value) || undefined),
+    }) as Partial<SpoolMessage> | undefined
     state.value = 'sent'
     sentRows.value = [...sentRows.value, { msg_id: String(row?.msg_id || ''), from: me.value, ts: String(row?.ts || ''), body: text } as SpoolMessage]
     if (!pending.value) dirty.value = false

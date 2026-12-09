@@ -563,7 +563,10 @@ function lazySendSteps(s: ChannelState, d: SendDeps) {
   const load = () => (steps ||= import('~/stores/channel-send').then((m) => m.channelSendSteps(s, d), (e) => { steps = null; throw e }))
   return {
     send: async (...a: Parameters<SendSteps['send']>) => {
-      const [text, topicId, , channelId, isParent] = a
+      /* r19-03: a[0] is the text (read by position) or one SendArgs (read by
+         name); sendArgsOf stays in channel-send.ts, off the initial JS (027) */
+      const [arg, ...rest] = a
+      const [text, topicId, , channelId, isParent] = typeof arg === 'string' ? [arg, ...rest] : [arg.text, arg.parentTaskId, , arg.channelId, arg.isParent]
       let st: SendSteps
       try { st = await load() } catch {
         const msgId = globalThis.crypto?.randomUUID?.() || `m${Date.now()}`

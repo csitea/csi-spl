@@ -177,7 +177,6 @@ var demoAllowed = map[string]bool{
 	"POST /v1/view/previews":                            true,
 	"POST /v1/workspace/doctree/{doc}/media/{name}/url": true, // a read: signs a GET under docs.read (spec 190 H2)
 	"POST /v1/perf/samples":                             true, // anonymous WUI perf ingest
-	"POST /v1/perf/ui-counts":                           true, // SPL-7607: allow-listed open counts, the demo workspace's own rows
 }
 
 // demoOutOfReach is every mutating route a browser session never reaches:

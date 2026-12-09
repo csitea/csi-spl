@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"math"
 	"net/http"
 	"strconv"
@@ -143,6 +144,9 @@ func decodeUICounts(w http.ResponseWriter, r *http.Request) (map[string]int, str
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&body); err != nil {
 		return nil, "body must be {counts: {key: n}}: " + err.Error()
+	}
+	if dec.Decode(&struct{}{}) != io.EOF {
+		return nil, "body must be one JSON object"
 	}
 	if why := store.CheckUIFeatureCounts(body.Counts); why != "" {
 		return nil, why

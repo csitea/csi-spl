@@ -1,5 +1,6 @@
 -- 0365_wui_ui_feature_counts.sql - the WUI usage counter (SPL-7607, spec 027
--- lazy-load study row L0). Forward-only.
+-- lazy-load study row L0). Forward-only; re-applies cleanly (IF NOT EXISTS,
+-- DROP POLICY IF EXISTS), like 0356 and 0361.
 --
 -- Owner, poll 227a22c7 (A): the next lazy-load round ranks the rarely used
 -- parts of the web UI by real opens, not by code reachability. One row per
@@ -22,7 +23,7 @@
 -- spool-hub-roles/runtime-grants.sql, like every table since 017.
 -- DEPLOY ORDER: apply BEFORE the hub that writes this table.
 
-CREATE TABLE wui_ui_feature_counts (
+CREATE TABLE IF NOT EXISTS wui_ui_feature_counts (
     tenant_id   text   NOT NULL REFERENCES tenants (tenant_id) ON DELETE CASCADE,
     day         date   NOT NULL,
     feature_key text   NOT NULL CHECK (feature_key ~ '^(dialog|panel|action|composer|route):[a-z0-9_]{1,40}$'),
@@ -30,14 +31,16 @@ CREATE TABLE wui_ui_feature_counts (
     PRIMARY KEY (tenant_id, day, feature_key)
 );
 -- The retention prune: every workspace at once.
-CREATE INDEX wui_ui_feature_counts_day ON wui_ui_feature_counts (day);
+CREATE INDEX IF NOT EXISTS wui_ui_feature_counts_day ON wui_ui_feature_counts (day);
 
 -- RLS in the 0106 shape, with the empty-setting guard (NULLIF).
 ALTER TABLE wui_ui_feature_counts ENABLE ROW LEVEL SECURITY;
 ALTER TABLE wui_ui_feature_counts FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS tenant_scope ON wui_ui_feature_counts;
 CREATE POLICY tenant_scope ON wui_ui_feature_counts
     USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), ''))
     WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), ''));
+DROP POLICY IF EXISTS operator_scope ON wui_ui_feature_counts;
 CREATE POLICY operator_scope ON wui_ui_feature_counts
     USING (current_setting('app.rls_scope', true) = 'operator')
     WITH CHECK (current_setting('app.rls_scope', true) = 'operator');

@@ -20,6 +20,9 @@ import (
 func postUICounts(t *testing.T, e *env, tid, as string, body any) int {
 	t.Helper()
 	raw, _ := json.Marshal(body)
+	if str, ok := body.(string); ok { // a raw body, sent as is
+		raw = []byte(str)
+	}
 	req, _ := http.NewRequest(http.MethodPost, e.url(tid)+"/v1/perf/ui-counts", bytes.NewReader(raw))
 	req.Header.Set("Content-Type", "text/plain;charset=UTF-8")
 	if as != "" {
@@ -81,6 +84,7 @@ func TestUICountsRejectsUnknownKey(t *testing.T) {
 		"extra field":    map[string]any{"counts": map[string]int{"route:home": 1}, "user_id": "h-1"},
 		"message text":   map[string]any{"counts": map[string]int{"route:home": 1}, "text": "hello"},
 		"not an object":  []int{1},
+		"trailing value": `{"counts":{"route:home":1}} {"user_id":"h-1"}`,
 	} {
 		if code := postUICounts(t, e, tid, dev, body); code != http.StatusBadRequest {
 			t.Errorf("%s: %d, want 400", name, code)

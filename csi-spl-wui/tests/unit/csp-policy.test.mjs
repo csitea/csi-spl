@@ -339,14 +339,22 @@ for (const env of ['dev', 'prd']) {
 
     it("the worker's script, and only it, gets script-src 'self' 'wasm-unsafe-eval' and nothing else", () => {
       const rules = doc.hosting.headers.filter((b) => /wasm-unsafe-eval/.test(cspOf(b) ?? ''))
-      assert.deepEqual(rules.map((b) => b.source), ['**/_nuxt/graphviz-worker-*.js'])
+      assert.deepEqual(rules.map((b) => b.source), ['/_nuxt/graphviz-worker-*.js'])
       const p = parse(cspOf(rules[0]))
       assert.deepEqual([...p.entries()], [['default-src', "'none'"], ['script-src', "'self' 'wasm-unsafe-eval'"]])
     })
 
     it('the worker rule comes after `**`, so its policy replaces that one for the worker', () => {
       const at = (src) => doc.hosting.headers.findIndex((b) => b.source === src)
-      assert.ok(at('**/_nuxt/graphviz-worker-*.js') > at('**'))
+      assert.ok(at('/_nuxt/graphviz-worker-*.js') > at('**'))
+    })
+
+    /* SPL-7596 R7 W1: a prefixed path is not under /_nuxt/, so the `**` rewrite answers it
+       with the HTML shell; that shell must keep the page policy, not the worker's */
+    it('the worker rule is anchored at /_nuxt/: no `**/` prefix, so /foo/_nuxt/graphviz-worker-x.js keeps the page policy', () => {
+      const rules = doc.hosting.headers.filter((b) => /wasm-unsafe-eval/.test(cspOf(b) ?? ''))
+      for (const r of rules) assert.ok(r.source.startsWith('/_nuxt/'), r.source)
+      assert.ok(doc.hosting.rewrites.some((r) => r.source === '/_nuxt/**'), 'the /_nuxt/** rewrite answers a missing worker')
     })
   })
 }

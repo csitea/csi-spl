@@ -265,7 +265,10 @@ csp = "; ".join([
 # relaxation). Nothing else may run or load there. Its rule comes after `**`
 # in the headers list, so its Content-Security-Policy replaces that rule's
 # for this path (the later matching rule wins); the other `**` headers stay.
-GRAPHVIZ_WORKER_GLOB = "**/_nuxt/graphviz-worker-*.js"
+# Anchored at /_nuxt/ like the stale-build rewrite below (R7 W1): with a
+# leading `**/`, a made-up /<prefix>/_nuxt/graphviz-worker-x.js would get the
+# HTML shell from the `**` rewrite AND this policy, dropping frame-ancestors.
+GRAPHVIZ_WORKER_GLOB = "/_nuxt/graphviz-worker-*.js"
 graphviz_worker_csp = "; ".join([
     "default-src 'none'",
     "script-src 'self' 'wasm-unsafe-eval'",

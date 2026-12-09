@@ -51,23 +51,36 @@ const ATTRS = new Set([
   'text-anchor', 'text-decoration', 'dominant-baseline', 'opacity', 'offset',
   'stop-color', 'stop-opacity', 'gradientunits', 'gradienttransform',
   'preserveaspectratio', 'clip-path', 'xmlns', 'xmlns:xlink', 'version',
-  'href', 'xlink:href', 'xlink:title', 'target', 'baseline-shift',
+  'href', 'xlink:href', 'xlink:title', 'baseline-shift',
 ])
+
+const SVG_NS = 'http://www.w3.org/2000/svg'
+/* the one value each namespace declaration may carry */
+const NS_VALUE: Record<string, string> = { 'xmlns': SVG_NS, 'xmlns:xlink': 'http://www.w3.org/1999/xlink' }
+/* attributes that are plain text, never read as CSS: a backslash there is literal */
+const TEXT_ATTRS = new Set(['xlink:title'])
 
 /* a value that can run or fetch something: javascript:, data:, url(...) to another document */
 const BAD_VALUE = /(?:javascript|vbscript|data)\s*:|url\s*\(\s*['"]?\s*(?!#)/i
+/* a CSS escape: `u\72 l(` is url( to the browser, so a presentation value
+   with a backslash goes (R7 W2); Graphviz never writes one there */
+const CSS_ESCAPE = /\\/
 
 /**
  * Sanitise a parsed SVG tree in place and say what went. `el` is a DOM
  * Element (or anything with tagName, attributes, children, removeAttribute
- * and remove). Drops every element not in TAGS (script, foreignObject,
+ * and remove). Drops every element outside the SVG namespace (an XHTML <a>
+ * smuggled in by xmlns), every element not in TAGS (script, foreignObject,
  * style, image, use ...) with its subtree, every attribute not in ATTRS (all
- * on* handlers, style), any value that can run code or load a resource, and
+ * on* handlers, style), any value that can run code or load a resource
+ * (a CSS backslash escape included), an xmlns that is not SVG's, and
  * every link that is not an in-page #fragment (no external href).
  */
 /** what sanitizeSvgTree touches of a DOM Element */
 export type SvgNode = {
   tagName: string
+  /** a DOM node's namespace; when present it must be SVG's */
+  namespaceURI?: string | null
   attributes: ArrayLike<{ name: string, value: string }> & Iterable<{ name: string, value: string }>
   children: ArrayLike<SvgNode> & Iterable<SvgNode>
   removeAttribute(name: string): void
@@ -78,7 +91,8 @@ export function sanitizeSvgTree(el: SvgNode): string[] {
   const dropped: string[] = []
   const walk = (node: SvgNode) => {
     const tag = String(node.tagName || '').toLowerCase()
-    if (!TAGS.has(tag)) {
+    const foreign = node.namespaceURI !== undefined && node.namespaceURI !== SVG_NS
+    if (!TAGS.has(tag) || foreign) {
       dropped.push(tag)
       node.remove()
       return
@@ -87,7 +101,9 @@ export function sanitizeSvgTree(el: SvgNode): string[] {
       const name = String(a.name).toLowerCase()
       const value = String(a.value ?? '')
       const link = name === 'href' || name === 'xlink:href'
-      if (!ATTRS.has(name) || BAD_VALUE.test(value) || (link && !value.startsWith('#'))) {
+      const nsBad = name in NS_VALUE && value !== NS_VALUE[name]
+      const escaped = !TEXT_ATTRS.has(name) && CSS_ESCAPE.test(value)
+      if (!ATTRS.has(name) || BAD_VALUE.test(value) || escaped || nsBad || (link && !value.startsWith('#'))) {
         dropped.push(`@${name}`)
         node.removeAttribute(a.name)
       }
@@ -97,6 +113,9 @@ export function sanitizeSvgTree(el: SvgNode): string[] {
   walk(el)
   return dropped
 }
+
+/** The largest dot source drawn (characters): a bigger one fails with an error, no layout (R7 W3). */
+export const MAX_DOT_CHARS = 64 * 1024
 
 /** The class the rendered SVG carries, for the enlarge viewer (SPL-7594) to target. */
 export const DIAGRAM_CLASS = 'qto-diagram'

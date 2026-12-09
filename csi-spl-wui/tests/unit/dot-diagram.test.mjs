@@ -15,6 +15,7 @@ import { markdownTree } from '../../src/utils/markdown.mjs'
 import { importTs } from './lib/load-ts.mjs'
 
 const { DIAGRAM_CLASS, dotErrorText, dotSourceOf, hasDotBlock, isDotLang, sanitizeSvgTree } = await importTs('src/utils/dot-diagram.ts')
+const client = await importTs('src/workers/graphviz-client.ts')
 
 const WUI = join(dirname(fileURLToPath(import.meta.url)), '../..')
 const read = (p) => readFileSync(join(WUI, p), 'utf8')
@@ -60,9 +61,10 @@ describe('dot block detection', () => {
 })
 
 /* a stand-in for a DOM Element: what sanitizeSvgTree touches */
-function el(tag, attrs = {}, children = []) {
+function el(tag, attrs = {}, children = [], ns) {
   const node = {
     tagName: tag,
+    ...(ns === undefined ? {} : { namespaceURI: ns }),
     attributes: Object.entries(attrs).map(([name, value]) => ({ name, value })),
     children: [],
     parent: null,
@@ -121,6 +123,50 @@ describe('SVG sanitiser', () => {
     assert.deepEqual(attrsOf(svg), ['a@href=#node1', 'a@xlink:title=a'])
   })
 
+  /* SPL-7596 R7 W2: a CSS escape in a presentation attribute is still a url() to Chrome */
+  it('a backslash-escaped url( in fill or clip-path goes', () => {
+    const svg = el('svg', {}, [
+      el('rect', { fill: 'u\\72 l(http://127.0.0.1/leak1.svg#a)', stroke: 'black' }),
+      el('rect', { 'clip-path': '\\75 rl(http://127.0.0.1/leak2.svg#a)' }),
+      el('rect', { fill: 'url(#l_0)' }),
+    ])
+    sanitizeSvgTree(svg)
+    assert.deepEqual(attrsOf(svg), ['rect@stroke=black', 'rect@fill=url(#l_0)'])
+  })
+
+  it('a node title keeps its literal backslash (not CSS)', () => {
+    const svg = el('svg', {}, [el('a', { href: '#n', 'xlink:title': 'C:\\tmp' }, [])])
+    sanitizeSvgTree(svg)
+    assert.deepEqual(attrsOf(svg), ['a@href=#n', 'a@xlink:title=C:\\tmp'])
+  })
+
+  /* SPL-7596 R7 W2: an element of another namespace (XHTML) is not an SVG element */
+  it('an element outside the SVG namespace goes, with its subtree', () => {
+    const SVG = 'http://www.w3.org/2000/svg'
+    const svg = el('svg', {}, [
+      el('a', { href: '#ok' }, [el('text', {}, [], SVG)], 'http://www.w3.org/1999/xhtml'),
+      el('rect', { x: '1' }, [], SVG),
+    ], SVG)
+    const gone = sanitizeSvgTree(svg)
+    assert.deepEqual(tags(svg), ['svg', 'rect'])
+    assert.ok(gone.includes('a'))
+  })
+
+  it('xmlns and xmlns:xlink keep only their SVG and XLink values', () => {
+    const svg = el('svg', { xmlns: 'http://www.w3.org/1999/xhtml', 'xmlns:xlink': 'http://example.com/x' }, [
+      el('g', { xmlns: 'http://www.w3.org/2000/svg', 'xmlns:xlink': 'http://www.w3.org/1999/xlink' }),
+    ])
+    sanitizeSvgTree(svg)
+    assert.deepEqual(attrsOf(svg), ['g@xmlns=http://www.w3.org/2000/svg', 'g@xmlns:xlink=http://www.w3.org/1999/xlink'])
+  })
+
+  /* SPL-7596 R7 N2: links are in-page #fragments, so a target has nothing to open */
+  it('a target attribute goes', () => {
+    const svg = el('svg', {}, [el('a', { href: '#n', target: '_blank' }, [])])
+    sanitizeSvgTree(svg)
+    assert.deepEqual(attrsOf(svg), ['a@href=#n'])
+  })
+
   it('a root that is not an svg is removed whole', () => {
     const root = el('html', {}, [el('svg')])
     const gone = sanitizeSvgTree(root)
@@ -136,6 +182,59 @@ describe('error text', () => {
     assert.equal(dotErrorText([], 'Could not draw'), 'Could not draw')
     assert.equal(dotErrorText(null, 'Could not draw'), 'Could not draw')
     assert.equal(dotErrorText([{ message: '   ' }], 'Could not draw'), 'Could not draw')
+  })
+})
+
+/* SPL-7596 R7 W3: a huge or slow graph fails cleanly and never holds the worker */
+describe('graphviz client: size cap and layout timeout', () => {
+  /* a stand-in Worker: answers when `reply` says so, records terminate() */
+  function fakeWorkers(reply) {
+    const made = []
+    const make = () => {
+      const w = {
+        terminated: false,
+        onmessage: null,
+        onerror: null,
+        postMessage(m) { const r = reply(m); if (r) setTimeout(() => w.onmessage?.({ data: r }), 0) },
+        terminate() { w.terminated = true },
+      }
+      made.push(w)
+      return w
+    }
+    return { made, make }
+  }
+
+  it('a source over the cap fails at once with an error and starts no worker', async () => {
+    const { made, make } = fakeWorkers(() => null)
+    const layout = client.createLayout(make, { timeoutMs: 1000 })
+    const r = await layout('digraph { ' + 'a -> b; '.repeat(client.MAX_DOT_CHARS / 8 + 1) + '}')
+    assert.equal(r.ok, false)
+    assert.match(r.errors[0].message, /too large/)
+    assert.equal(made.length, 0)
+  })
+
+  it('a layout past its time fails, the hung worker is terminated, and the next draw starts a new one', async () => {
+    let answer = false
+    const { made, make } = fakeWorkers((m) => (answer ? { id: m.id, ok: true, svg: '<svg/>' } : null))
+    const layout = client.createLayout(make, { timeoutMs: 30 })
+    const r = await layout('digraph { a -> b }')
+    assert.equal(r.ok, false)
+    assert.match(r.errors[0].message, /took longer than/)
+    assert.equal(made[0].terminated, true)
+    answer = true
+    const again = await layout('digraph { a -> b }')
+    assert.deepEqual(again, { id: again.id, ok: true, svg: '<svg/>' })
+    assert.equal(made.length, 2)
+  })
+
+  it('an answer in time comes back as it is, on one shared worker', async () => {
+    const { made, make } = fakeWorkers((m) => ({ id: m.id, ok: true, svg: `<svg id="${m.id}"/>` }))
+    const layout = client.createLayout(make, { timeoutMs: 1000 })
+    const [a, b] = await Promise.all([layout('graph{a}'), layout('graph{b}')])
+    assert.equal(a.ok && b.ok, true)
+    assert.notEqual(a.svg, b.svg)
+    assert.equal(made.length, 1)
+    assert.equal(made[0].terminated, false)
   })
 })
 
@@ -173,6 +272,11 @@ describe('wiring', () => {
     assert.match(comp, /sanitizeSvgTree\(root\)/)
     assert.match(comp, /classList\.add\(DIAGRAM_CLASS\)/)
     assert.doesNotMatch(comp, /v-html=|\.innerHTML/)
+  })
+
+  /* SPL-7596 R7 N3: the error line's prefix is the label; the text after it never repeats it */
+  it('the error text never falls back to the error label', () => {
+    assert.doesNotMatch(comp, /dotErrorText\([^)]*label\('ws_doctree\.diagram_error'\)/)
   })
 
   it('a failed draw shows the source and the error text', () => {

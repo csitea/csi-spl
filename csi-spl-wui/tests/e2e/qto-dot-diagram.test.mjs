@@ -39,7 +39,7 @@ const PUBLIC_DIR = process.env.PUBLIC_DIR ?? join(WUI, '.output/public')
 const CSP_ENV = process.env.CSP_ENV ?? 'dev'
 const NAV_TIMEOUT = Number(process.env.NAV_TIMEOUT ?? 60000)
 const STEP = 30000
-const WORKER_GLOB = '**/_nuxt/graphviz-worker-*.js'
+const WORKER_GLOB = '/_nuxt/graphviz-worker-*.js'
 const results = []
 const ok = (name, pass, ev) => {
   results.push({ name, ok: Boolean(pass) })
@@ -181,6 +181,19 @@ if (!existsSync(join(PUBLIC_DIR, '200.html'))) throw new Error(`no bundle at ${P
 const rules = renderedRules()
 const workerRules = rules.filter((r) => r.source === WORKER_GLOB)
 ok('the Hosting render has the Graphviz worker rule', workerRules.length === 1, rules.map((r) => r.source))
+/* SPL-7596 R7 W1: a prefixed path is answered with the HTML shell, which keeps the page policy */
+{
+  const csp = (path) => headersFor(rules, path)['Content-Security-Policy'] ?? ''
+  const prefixed = csp('/foo/_nuxt/graphviz-worker-x.js')
+  ok('a prefixed /foo/_nuxt/graphviz-worker-x.js keeps the page policy (no wasm-unsafe-eval, frame-ancestors kept)',
+    !/wasm-unsafe-eval/.test(prefixed) && /frame-ancestors 'none'/.test(prefixed), prefixed)
+  ok('the real /_nuxt/graphviz-worker-x.js gets the worker policy', /wasm-unsafe-eval/.test(csp('/_nuxt/graphviz-worker-x.js')))
+}
+/* SPL-7596 R7 W4: the 490 KB gzip engine is never prefetched by the first screen */
+for (const f of ['index.html', '200.html']) {
+  const html = readFileSync(join(PUBLIC_DIR, f), 'utf8')
+  ok(`${f} prefetches no Graphviz worker`, !/graphviz-worker/.test(html), (html.match(/<link[^>]*graphviz-worker[^>]*>/g) ?? []))
+}
 const server = await serve(rules)
 const control = await serve(rules.filter((r) => r.source !== WORKER_GLOB))
 const base = `http://127.0.0.1:${server.address().port}`

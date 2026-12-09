@@ -746,9 +746,15 @@ export default defineNuxtConfig({
     // module (utils/*-mock.mjs, mock-*.mjs): a live build never loads one, so
     // its prefetch is pure waste (5 requests, 12.5 KB of prd's cold first
     // load, do_spl_wui_perf_first_load_net). Mock mode loads it on first use.
+    // Nor the Graphviz worker of a Qto diagram (SPL-7596 R7 W4): 490 KB gzip
+    // of WASM that only a doc with a ```dot block starts; the home page's
+    // MarkdownBlock reaches it through DotDiagram, so Nuxt would hint it.
     "build:manifest"(manifest) {
       for (const [src, chunk] of Object.entries(manifest)) {
         if (isMockOnlyModule(src)) chunk.prefetch = false
+      }
+      for (const [src, chunk] of Object.entries(manifest)) {
+        if (/graphviz-worker/.test(src) || /graphviz-worker/.test(chunk.file ?? "")) chunk.prefetch = false
       }
     },
   },

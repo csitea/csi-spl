@@ -975,6 +975,13 @@ source library". There was none (no graphviz, viz.js or mermaid in
   dedicated worker per page (`src/workers/graphviz-worker.ts`, built as
   `/_nuxt/graphviz-worker-<hash>.js`) on the first diagram. The worker gets
   the dot text and answers SVG text or Graphviz's errors.
+- Nothing prefetches the worker: `nuxt.config.ts` `build:manifest` sets
+  `prefetch = false` on its chunk (R7 W4), so the 490 KB gzip engine is
+  fetched only when a doc draws a diagram, never at idle on the home page.
+- A big or slow graph never holds the other diagrams (R7 W3): a source
+  over 64 KiB (`MAX_DOT_CHARS`) fails at once with an error and its
+  source, no layout; a layout past 15 s (`LAYOUT_TIMEOUT_MS`) fails, its
+  worker is terminated, and the next diagram starts a fresh one.
 - Measured on the mock bundle of this lane (`pnpm run generate`, box node):
   the worker is 1 406 200 bytes raw, 489 820 gzip (the WASM is inside it);
   the diagram component chunk is prefetched only (not in the home set).
@@ -987,7 +994,10 @@ pages' policy does not get it (dispatch `c-003`, msg `eeffb898`: no
 site-wide relaxation for a feature only some docs use). A dedicated worker
 runs under the policy delivered with its own script, so
 `csi-spl-orc/src/bash/scripts/render-wui-firebase-json.sh` adds one header
-rule after `**`, for `**/_nuxt/graphviz-worker-*.js` only:
+rule after `**`, for `/_nuxt/graphviz-worker-*.js` only. The glob is
+anchored at `/_nuxt/` like the stale-build rewrite (R7 W1): a made-up
+`/<prefix>/_nuxt/graphviz-worker-x.js` is answered with the HTML shell by
+the `**` rewrite, and that shell keeps the pages' policy.
 
 `default-src 'none'; script-src 'self' 'wasm-unsafe-eval'`
 
@@ -1003,7 +1013,11 @@ The page parses the worker's SVG text with `DOMParser`, then
 elements and attributes Graphviz draws with: no `script`, `foreignObject`,
 `style`, `image`, `use` or animation element, no `on*` handler or `style`
 attribute, no `javascript:` / `data:` value or `url()` to another document,
-and no link that is not an in-page `#fragment`. The node is attached with
+no CSS backslash escape in a presentation value (`u\72 l(` is `url(` to
+the browser; only the plain-text `xlink:title` may hold a backslash), no
+element outside the SVG namespace and no `xmlns` / `xmlns:xlink` with
+another value (R7 W2), no `target`, and no link that is not an in-page
+`#fragment`. The node is attached with
 DOM calls, never `v-html`.
 
 ### 10.6 Tests
@@ -1011,12 +1025,15 @@ DOM calls, never `v-html`.
 - `csi-spl-wui/tests/unit/dot-diagram.test.mjs`: the fence tag, the block
   detection on `markdown.mjs`'s tree, the sanitiser, the error text, the
   wiring (lazy component, Graphviz only in the worker).
-- `csi-spl-wui/tests/unit/csp-policy.test.mjs`: the worker-only rule.
+- `csi-spl-wui/tests/unit/dot-diagram.test.mjs` also: the size cap and the
+  layout timeout of `graphviz-client.ts`, on a stand-in worker.
+- `csi-spl-wui/tests/unit/csp-policy.test.mjs`: the worker-only rule, anchored.
 - `csi-spl-wui/tests/e2e/qto-dot-diagram.test.mjs` on the generated bundle,
   served with the Hosting render's headers applied per path: a doc without
   a block starts no worker; a valid block draws `svg.qto-diagram` with its
   nodes and nothing unsafe; a broken block shows the error and the source;
-  no CSP violation. Control: with the worker rule left out, the worker runs
+  no CSP violation; a prefixed worker path keeps the pages' policy;
+  `index.html` and `200.html` prefetch no worker. Control: with the worker rule left out, the worker runs
   under the pages' policy, WebAssembly is refused, and the block shows its
   source and an error.
 

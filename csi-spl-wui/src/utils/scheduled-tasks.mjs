@@ -377,9 +377,8 @@ export function taskOutcomeKey(outcome) {
 /** The hub's refusal (9.1.5) as a message key; `field` names a bad_task's field. */
 export function taskErrorKey(err) {
   const e = err && typeof err === 'object' ? err : {}
-  const token = String(e.token || e.error || '')
-  if (token === 'bad_task') return 'tasks.err.hub_bad_task'
-  if (['bad_query', 'bad_label', 'not_allowed', 'cap_reached', 'not_found', 'bad_setting'].includes(token)) return `tasks.err.hub_${token}`
+  const code = String(e.token || e.error || '')
+  if (['bad_task', 'bad_query', 'bad_label', 'not_allowed', 'cap_reached', 'not_found', 'bad_setting'].includes(code)) return `tasks.err.hub_${code}`
   return 'tasks.err.hub_failed'
 }
 

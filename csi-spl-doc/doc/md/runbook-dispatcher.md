@@ -267,9 +267,10 @@ The night's reflection (spec 166 row B8, SPL-4894) is box cron row `reflection` 
 ## 7 The data rule
 
 Owner rule (2026-10-08, msg 803c3b38, spec 110 D2), extended by the owner on
-2026-10-11 (t1 `ee1e58d5`, msgs 26117740 and 474f32a0): work that carries
+2026-10-11 (t1 `ee1e58d5`, msgs 26117740 and 474f32a0) and on 2026-12-09
+(t1 `bc110159`, msgs 6bc5e849 and b846aec4: agy): work that carries
 **personal data or secrets** (credentials, keys, customer data) goes to a
-**claude or grok** lane (or mistral, as before), **never to qwen or agy**. The
+**claude, grok or agy** lane (or mistral, as before), **never to qwen**. The
 rule's one home is the global rule `20-spawn-an-agent.md`
 ([fleet-rules-index.md](fleet-rules-index.md) section 2); where this page and
 that file disagree, the home wins.

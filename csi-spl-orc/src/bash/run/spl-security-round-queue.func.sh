@@ -5,7 +5,7 @@
 # @description answer msg 3271f95a, "Friday, as a week-end check"). One run
 # @description for the round of SECURITY_ROUND_DATE (default today, UTC):
 # @description   1. VENDORS - do_spl_lane_mix, kind secret (the data rule:
-# @description      claude, grok or mistral only). Seat 1 takes its pick; seat 2
+# @description      claude, grok, mistral or agy only). Seat 1 takes its pick; seat 2
 # @description      a different vendor when one is available (the row's backup
 # @description      first, then claude, grok, mistral), else the same one.
 # @description      A seat is a review: mistral sits on neither while cnf
@@ -70,7 +70,7 @@ do_spl_security_round_queue() {
   from="$(spl_spawn_place_dispatch)"; from="${from:-$holder}"
   [[ -n "$from" ]] || { do_log "FATAL neither the dispatch nor the orch lease names a holder: nobody to send the asks from"; return 1; }
   read -r v1 v2 <<<"$(spl_security_round_vendors "$day")"
-  [[ -n "$v1" ]] || { do_log "FATAL the lane mix holds kind secret (no claude, grok or mistral free): round $day not queued"; return 1; }
+  [[ -n "$v1" ]] || { do_log "FATAL the lane mix holds kind secret (no claude, grok, mistral or agy free): round $day not queued"; return 1; }
   for seat in 1 2; do
     vendor="$v1"; [[ "$seat" == 2 ]] && vendor="${v2:-$v1}"
     spl_security_round_seat "$day" "$seat" "$vendor" "$tpl" "$from" "$holder" && n=$((n + 1))

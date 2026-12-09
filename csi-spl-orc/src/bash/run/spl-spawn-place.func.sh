@@ -125,7 +125,8 @@
 # @description         REVIEW RULE (owner HUM-10, t1 91992830, 2026-11-24): while
 # @description         cnf env.box.agent_split.mistral_review_allowed is not true
 # @description         no review or panel seat stays mistral: it launches as agy,
-# @description         claude for an agy author or a data-rule brief
+# @description         claude for an agy author (a data-rule brief too since
+# @description         agy may take secrets, SPL-7604)
 # @description         (spl_lane_mix_review_target, spl_spawn_place_review_heir)
 # @description      AGY OUT (SPL-3018): while agy is out on every box (this
 # @description         box: agy's banner in the watchdog's pane capture, or an
@@ -1601,7 +1602,8 @@ spl_spawn_place_reopen() {  # BRIEF SLUG WHY [COMMENT]
 # row swaps to agy when its brief's kind is specs_and_docs or i18n (agy is the
 # main of both, and a review stays cross-vendor to a claude author, SPL-2942),
 # else to claude. A brief under the data rule (spl_spawn_place_data_rule,
-# SPL-3627) swaps to claude only, never agy or qwen. A review seat
+# SPL-3627) swaps the same way since agy may take secrets (SPL-7604; owner
+# HUM-10, t1 bc110159, msgs 6bc5e849, b846aec4), never to qwen. A review seat
 # (spl_spawn_place_review_seat) writes no code, so neither rule swaps it,
 # whatever its brief's kind or paths: the coding rule since SPL-3776 (a Kind:
 # secret brief read as coding put a claude reviewer on a claude author), the
@@ -1621,7 +1623,7 @@ spl_spawn_place_reopen() {  # BRIEF SLUG WHY [COMMENT]
 # env.box.agent_split.mistral_review_allowed is not true: it launches as its
 # cross-vendor heir (spl_spawn_place_review_heir).
 spl_spawn_place_swap() {  # VENDOR BRIEF
-  local why kind to=claude dr au cnf="${SPAWN_PLACE_CNF:-$APP_PATH/csi-spl-cnf/csi-spl/all.env.yaml}"
+  local why kind to=claude au cnf="${SPAWN_PLACE_CNF:-$APP_PATH/csi-spl-cnf/csi-spl/all.env.yaml}"
   [[ "$1" == mistral ]] || { printf '%s\t\n' "$1"; return 0; }
   declare -F spl_lane_mix_mistral_ui_off >/dev/null || source "$PROJ_PATH/src/bash/run/spl-lane-mix.func.sh"
   kind="$(spl_lane_mix_brief_kind "$2")"
@@ -1635,25 +1637,17 @@ spl_spawn_place_swap() {  # VENDOR BRIEF
   why="$(spl_lane_mix_mistral_ui_off "$cnf" "$2" "")"
   [[ -n "$why" ]] || why="$(spl_lane_mix_mistral_code_off "$cnf" "$kind")"
   [[ -n "$why" ]] || { printf '%s\t\n' "$1"; return 0; }
-  dr="$(spl_spawn_place_data_rule "$2" "$kind")"
-  if [[ -n "$dr" ]]; then
-    why="$why; the brief is under the data rule ($dr): claude, never agy or qwen"
-  else
-    case "$kind" in specs_and_docs|i18n) to=agy ;; esac
-  fi
+  case "$kind" in specs_and_docs|i18n) to=agy ;; esac
   printf '%s\t%s\n' "$to" "$why"
 }
 
 # The cross-vendor heir of a review seat mistral may not take, "<vendor>\t<why>":
 # agy reviews claude, claude reviews agy (rounds-rulebook 2.7.2). claude when
-# an author lane (spl_spawn_place_authors) is agy or the brief is under the
-# data rule (spl_spawn_place_data_rule: never agy), else agy.
+# an author lane (spl_spawn_place_authors) is agy, else agy (a data-rule
+# brief too: agy may take secrets, SPL-7604).
 spl_spawn_place_review_heir() {  # BRIEF KIND WHY
-  local dr why="$3"
-  dr="$(spl_spawn_place_data_rule "$1" "$2")"
-  if [[ -n "$dr" ]]; then
-    printf 'claude\t%s; the brief is under the data rule (%s): claude, never agy or qwen\n' "$why" "$dr"
-  elif [[ $'\n'"$(spl_spawn_place_authors "$1" | cut -f1)"$'\n' == *$'\n'agy$'\n'* ]]; then
+  local why="$3"
+  if [[ $'\n'"$(spl_spawn_place_authors "$1" | cut -f1)"$'\n' == *$'\n'agy$'\n'* ]]; then
     printf 'claude\t%s; an author is agy, so claude reviews\n' "$why"
   else
     printf 'agy\t%s; agy reviews\n' "$why"
@@ -1710,7 +1704,7 @@ spl_spawn_place_authors() {  # BRIEF
 }
 
 # Why the brief is under the data rule (personal data or secrets: claude,
-# grok or mistral only, never agy or qwen; global CLAUDE.md "Spawn an agent"),
+# grok, mistral or agy only, never qwen; global CLAUDE.md "Spawn an agent"),
 # else nothing: its "Kind:" is secret (KIND), a line-start "Data: secret"
 # (the marker a dispatcher writes, guide-how-to-be-a-dispatcher.md), or the
 # words "Data rule:" anywhere (the prose ask c581963b carried, SPL-3627).

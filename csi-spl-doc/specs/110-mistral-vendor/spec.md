@@ -38,7 +38,10 @@ settings screen.
 the (a) that all three review seats had picked:
 
 - **D2 (Q1 = b).** Mistral lanes may take personal-data and secret work
-  (section 6).
+  (section 6). Amended 2026-12-09 (owner HUM-10, t1 bc110159, msgs
+  6bc5e849, b846aec4, SPL-7604): agy may take it too, as main or backup of
+  the `secret` and `orchestration` rows; qwen still never (spec 115
+  section 2).
 - **D3 (Q2 = b).** Team plan, bought yearly (msg 1b27e902), with one seat
   per box (sections 2.3 and 5).
 - **D4 (Q3 = b).** The share moves NOW. T013 follows T001 + T003 + T013a,

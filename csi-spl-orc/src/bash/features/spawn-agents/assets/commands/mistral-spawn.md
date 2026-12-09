@@ -90,7 +90,7 @@ SPOOL_ROOT={{SPOOL_ROOT}} bash {{HARNESS_DIR}}/scripts/agent-inbox.sh --as <YOUR
 - The CLI is `vibe` (PyPI `mistral-vibe`), installed for the agent user by
   `./run -a do_install_mistral_vibe` at the cnf pin
   `env.box.mistral_vibe.version` (spec 110 section 2.2).
-- mistral may take personal-data and secret work, as claude and grok do
+- mistral may take personal-data and secret work, as claude, grok and agy do
   (spec 110 D2; the data rule in `/spawn-an-agent`). `do_spl_lane_mix` routes
   `LANE_MIX_KIND=secret` by its cnf row; picking mistral outside that row is
   this command, chosen by hand.

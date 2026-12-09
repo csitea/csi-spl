@@ -42,8 +42,9 @@
 # @description without that field is read the old way, agent_kinds_paused.
 # @description Data rule: the secret-class kinds, secret and orchestration
 # @description (dispatching and orchestrating, owner msgs a1e5c678, ff1baf01),
-# @description go to claude, grok or mistral only (owner msgs 803c3b38,
-# @description 26117740, 474f32a0), never agy or qwen;
+# @description go to claude, grok, mistral or agy only (owner msgs 803c3b38,
+# @description 26117740, 474f32a0; agy: t1 bc110159, msgs 6bc5e849, b846aec4),
+# @description never qwen or codex;
 # @description none left -> pick=hold. Language
 # @description rule (owner msg 36b3ff7f): i18n goes to agy; served by anyone
 # @description else the pick carries flag=needs_gct_lang_review: the text ships
@@ -220,8 +221,8 @@ _spl_lane_mix_target() {
 
 # _spl_lane_mix_row_check -> _LM_MAIN, or a FATAL for a row that breaks the
 # spec 115 section 2 rules: whole numbers summing to 100, one strict maximum
-# (the main), a known backup other than the main, only claude, grok or
-# mistral in secret and orchestration (agy may code: owner msg dc673043;
+# (the main), a known backup other than the main, only claude, grok, mistral
+# or agy in secret and orchestration (agy: owner msgs 6bc5e849, b846aec4;
 # codex takes no secret-class work: owner msg 1fe6abcf, spec 161 5.1)
 _spl_lane_mix_row_check() {
   local v sum=0 top=-1 ties=0 at="agent_split_by_kind.$_LM_KIND ($_LM_ROW)"
@@ -238,8 +239,8 @@ _spl_lane_mix_row_check() {
     do_log "FATAL $at backup must be a vendor other than the main $_LM_MAIN, got '$_LM_BACKUP'"; return 1; }
   case "$_LM_KIND" in
     secret|orchestration)
-      (( _LM_TGT[agy] + _LM_TGT[qwen] + _LM_TGT[codex] == 0 )) && [[ "$_LM_BACKUP" =~ ^(claude|grok|mistral)$ ]] || {
-        do_log "FATAL $at: the data rule allows claude, grok or mistral only, agy=${_LM_TGT[agy]} qwen=${_LM_TGT[qwen]} codex=${_LM_TGT[codex]} backup=$_LM_BACKUP"; return 1; } ;;
+      (( _LM_TGT[qwen] + _LM_TGT[codex] == 0 )) && [[ "$_LM_BACKUP" =~ ^(claude|grok|mistral|agy)$ ]] || {
+        do_log "FATAL $at: the data rule allows claude, grok, mistral or agy only, qwen=${_LM_TGT[qwen]} codex=${_LM_TGT[codex]} backup=$_LM_BACKUP"; return 1; } ;;
   esac
   return 0
 }
@@ -476,21 +477,24 @@ _spl_lane_mix_want() {
 
 # _spl_lane_mix_secret -> the pick line under the data rule (global CLAUDE.md
 # "Spawn an agent", spec 110 D2, spec 115 section 5): secrets and personal
-# data go to claude, grok or mistral only, in every path; none of them left ->
-# hold, never agy or qwen. Sensitive i18n text (spec 115 T9, owner Q2 "2b")
-# carries flag=needs_masked_agy_review: agy reviews only the masked copy
+# data go to claude, grok, mistral or agy only (agy: owner HUM-10, t1
+# bc110159, msgs 6bc5e849, b846aec4), in every path; none of them left ->
+# hold, never qwen or codex. Sensitive i18n text (spec 115 T9, owner Q2 "2b")
+# drafted by another vendor carries flag=needs_masked_agy_review: agy reviews
+# only the masked copy
 _spl_lane_mix_secret() {
   local flag=""
-  _spl_lane_mix_choose "$_LM_MAIN" "claude grok mistral"
-  if [[ "${_LM_KIND_WAS:-}" == i18n && "$_LM_CHOICE" != hold ]]; then
+  _spl_lane_mix_choose "$_LM_MAIN" "claude grok mistral agy"
+  if [[ "${_LM_KIND_WAS:-}" == i18n && "$_LM_CHOICE" != hold && "$_LM_CHOICE" != agy ]]; then
     flag=needs_masked_agy_review
     _LM_CHOICE_WHY+="; i18n text: agy reviews only the masked copy (do_spl_i18n_mask), never the original"
   fi
   case "$_LM_CHOICE" in
-    claude) _spl_lane_mix_pick claude "data rule: secrets or personal data go to claude, grok or mistral only; $_LM_CHOICE_WHY" "$flag" ;;
-    grok) _spl_lane_mix_pick grok "data rule: secrets or personal data go to claude, grok or mistral only; $_LM_CHOICE_WHY" "$flag" ;;
-    mistral) _spl_lane_mix_pick mistral "data rule: secrets or personal data go to claude, grok or mistral only; $_LM_CHOICE_WHY" "$flag" ;;
-    *) _spl_lane_mix_pick hold "data rule: secrets or personal data go to claude, grok or mistral only, and none may take it; $_LM_CHOICE_WHY: queue the work and send a blocker to the orchestrator" ;;
+    claude) _spl_lane_mix_pick claude "data rule: secrets or personal data go to claude, grok, mistral or agy only; $_LM_CHOICE_WHY" "$flag" ;;
+    grok) _spl_lane_mix_pick grok "data rule: secrets or personal data go to claude, grok, mistral or agy only; $_LM_CHOICE_WHY" "$flag" ;;
+    mistral) _spl_lane_mix_pick mistral "data rule: secrets or personal data go to claude, grok, mistral or agy only; $_LM_CHOICE_WHY" "$flag" ;;
+    agy) _spl_lane_mix_pick agy "data rule: secrets or personal data go to claude, grok, mistral or agy only; $_LM_CHOICE_WHY" "$flag" ;;
+    *) _spl_lane_mix_pick hold "data rule: secrets or personal data go to claude, grok, mistral or agy only, and none may take it; $_LM_CHOICE_WHY: queue the work and send a blocker to the orchestrator" ;;
   esac
 }
 

@@ -91,9 +91,14 @@ Rules on the table, enforced by the cnf validator and the hub PATCH:
   table (`csi-spl-wui/src/utils/tenant-settings.mjs` `splitKindRule`). The
   hub's `DefaultSplitKinds` and the WUI's `DEFAULT_SPLIT_KINDS` are the cnf
   rows (a WUI unit test compares every kind with cnf).
-- In the secret-class kinds, `secret` and `orchestration`, only claude, grok
-  and mistral may be non-zero or the backup (the data rule; grok added
-  2026-10-11, owner msgs 26117740, 474f32a0).
+- In the secret-class kinds, `secret` and `orchestration`, only claude, grok,
+  mistral and agy may be non-zero or the backup (the data rule; grok added
+  2026-10-11, owner msgs 26117740, 474f32a0; agy added 2026-12-09, owner
+  HUM-10, t1 bc110159, msgs 6bc5e849, b846aec4, SPL-7604: rdb 0364, hub
+  `store.splitSecretVendors`, WUI `splitKindRule`, conf-validator
+  `SECRET_VENDORS`, `do_spl_lane_mix`, `do_spl_spawn_enqueue`). qwen and
+  codex never. The defaults do not move: both rows stay claude 100, backup
+  grok.
 - **Multilingual personal data** (an `i18n` task that is also `secret`): claude or mistral drafts the text under the data rule, then agy reviews a masked copy. The masking is a coded step with a test, and what counts as personal data for the mask must be named or listed as a build-time detail.
 
 Old kind names stay as aliases, so no caller breaks: `spec`, `review` and

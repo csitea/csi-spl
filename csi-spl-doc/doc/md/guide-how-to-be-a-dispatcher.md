@@ -174,7 +174,7 @@ launches.
    ([fleet-rules-index.md](fleet-rules-index.md) section 2, row "spawn
    queue: work classes and bands").
 4. **The vendor** comes from the kind: `do_spl_lane_mix` picks it. Personal
-   data or secrets go to claude, grok or mistral only, never agy or qwen
+   data or secrets go to claude, grok, mistral or agy only, never qwen
    ([runbook-dispatcher.md](runbook-dispatcher.md) section 7).
 5. **Enqueue** with `SPAWN_PLACE=<vendor>:<slug>`, so the placer launches it
    itself. Without it the placer hands the row to the orchestrator for a hand placement.
@@ -348,4 +348,4 @@ a backtick inside `--body "..."` runs as a command.
 3. **Drill**: hold the lease for a short, watched window; the orchestrator
    grades the practice against this page.
 4. **Never** take work that carries personal data or secrets: those lanes
-   and answers are claude, grok or mistral only (section 6, step 4).
+   and answers are claude, grok, mistral or agy only (section 6, step 4).

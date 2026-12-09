@@ -592,7 +592,7 @@ PY
 }
 
 # spl_reflection_vendor: the lane mix's pick for specs_and_docs on data that
-# may be private (claude, grok or mistral only), or nothing.
+# may be private (claude, grok, mistral or agy only; agy: SPL-7604), or nothing.
 spl_reflection_vendor() {
   local out v
   if [[ -n "${REFLECTION_MIX_CMD:-}" ]]; then
@@ -602,7 +602,7 @@ spl_reflection_vendor() {
     out="$(LANE_MIX_KIND=specs_and_docs LANE_MIX_SENSITIVE=1 timeout 60 bash "$PROJ_PATH/run" -a do_spl_lane_mix 2>&1)"
   fi
   v="$(sed -nE 's/^pick=([a-z]+)( .*)?$/\1/p' <<<"$out" | tail -1)"
-  [[ "$v" =~ ^(claude|grok|mistral)$ ]] && printf '%s' "$v"
+  [[ "$v" =~ ^(claude|grok|mistral|agy)$ ]] && printf '%s' "$v"
   return 0
 }
 
@@ -621,7 +621,7 @@ spl_reflection_queue() {
   dir="${SPAWN_PLACE_BRIEF_DIR:-$3/dispatch/briefs}"
   spl_spawn_q_init || return 1
   vendor="$(spl_reflection_vendor)"
-  [[ -n "$vendor" ]] || { do_log "WARN reflection: the lane mix gave no vendor for private data (claude, grok or mistral): not queued"; return 1; }
+  [[ -n "$vendor" ]] || { do_log "WARN reflection: the lane mix gave no vendor for private data (claude, grok, mistral or agy): not queued"; return 1; }
   { mkdir -p "$dir" && install -m 0660 "$2" "$dir/$slug.md"; } || { do_log "WARN reflection: the brief $dir/$slug.md was not written: not queued"; return 1; }
   id="$(spl_reflection_ask_id "$night")"
   from="$(spl_spawn_place_dispatch)"; from="${from:-$(spl_asks_holder)}"

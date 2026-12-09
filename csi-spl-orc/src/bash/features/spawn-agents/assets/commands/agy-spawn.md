@@ -101,8 +101,9 @@ SPOOL_ROOT={{SPOOL_ROOT}} bash {{HARNESS_DIR}}/scripts/agent-inbox.sh --as <YOUR
 - agy paints on the NORMAL screen: the launcher marks its pane so a notice is
   never typed over its UI; messages reach it through its inbox and strip.
 - agy cannot name a session: the window name (riname) is the one a human reads.
-- Work that carries personal data or secrets never goes to agy (the data rule
-  in `/spawn-an-agent`).
+- agy may take personal-data and secret work, as claude, grok and mistral do
+  (owner HUM-10, t1 bc110159, msgs 6bc5e849, b846aec4; the data rule in
+  `/spawn-an-agent`); an a-NNN brief still never names a credential path.
 
 <a id="ws-doc-18ec1ac3-41e9-4c2a-a1d3-734b0090169f"></a>
 ## 4. Rules that hold for every kind

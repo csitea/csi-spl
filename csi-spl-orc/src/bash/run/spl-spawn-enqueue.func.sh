@@ -54,6 +54,11 @@
 # @description this placement's lane, which does not exist yet), so the lane
 # @description can /exit-clean without closing KEY. A failed card read leaves
 # @description the brief as it is, with one WARN line.
+# @description The data rule (SPL-7604; owner HUM-10, t1 bc110159, msgs
+# @description 6bc5e849, b846aec4): a SPAWN_PLACE of qwen or codex whose kind
+# @description is secret or orchestration, or whose brief is under the data
+# @description rule (spl_spawn_place_data_rule), is refused (one FATAL line,
+# @description nothing queued); claude, grok, mistral and agy may take it.
 # @description An R7 seat (a SPAWN_PLACE slug ending in -reviewer or -r7;
 # @description a bare -review is a language review, none) sets the reviewer of its brief's `Issue:` key to the
 # @description slug (SPL-7202, spec 039 section Reviewer); the placement sets
@@ -238,6 +243,7 @@ spl_spawn_q_enqueue() {  # ID BY PLACE CLASS URGENT(0|1) BYPASS_MSG
   [[ -z "$place" || "$place" =~ ^[a-z]{2,16}:[a-z0-9][a-z0-9._-]{0,63}$ ]] ||
     { do_log "FATAL SPAWN_PLACE must be <vendor>:<slug> (lowercase), got '$place'" >&2; return 1; }
   spl_spawn_enqueue_mistral_ok "$place" >&2 || return 1
+  spl_spawn_enqueue_data_rule_ok "$place" >&2 || return 1
   [[ "$class" =~ ^(ci|refactor|bug|feature)$ ]] ||
     { do_log "FATAL SPAWN_CLASS must be ci, refactor, bug or feature (got '$class'; no default: classify the request)" >&2; return 1; }
   declare -F spl_spawn_after_enqueue >/dev/null || source "$PROJ_PATH/src/bash/run/spl-spawn-after.func.sh"
@@ -474,6 +480,26 @@ spl_spawn_q_enqueue_reopen() {  # BRIEF SLUG WHY
   return 0
 }
 
+# spl_spawn_enqueue_data_rule_ok <placement> -> refuses (one FATAL line) a
+# placement of a vendor outside the data rule (claude, grok, mistral, agy;
+# agy since owner HUM-10, t1 bc110159, msgs 6bc5e849, b846aec4) whose kind
+# (SPAWN_KIND else the brief's "Kind:") is secret-class or whose brief carries
+# a data-rule marker (spl_spawn_place_data_rule)
+spl_spawn_enqueue_data_rule_ok() {
+  local v="${1%%:*}" kind="${SPAWN_KIND:-}" brief dr
+  [[ -n "$1" ]] || return 0
+  case "$v" in claude|grok|mistral|agy) return 0 ;; esac
+  declare -F spl_lane_mix_brief_kind >/dev/null || source "$PROJ_PATH/src/bash/run/spl-lane-mix.func.sh"
+  declare -F spl_spawn_place_brief >/dev/null || source "$PROJ_PATH/src/bash/run/spl-spawn-place.func.sh"
+  brief="$(spl_spawn_place_brief "${1#*:}")"
+  [[ -n "$kind" ]] || kind="$(spl_lane_mix_brief_kind "$brief")"
+  if [[ "$kind" == orchestration ]]; then dr="Kind: orchestration"
+  else dr="$(spl_spawn_place_data_rule "$brief" "$kind")"; fi
+  [[ -z "$dr" ]] && return 0
+  do_log "FATAL SPAWN_PLACE=$1 refused: the brief is under the data rule ($dr): claude, grok, mistral or agy only; place it as claude:${1#*:}"
+  return 1
+}
+
 # spl_spawn_enqueue_mistral_ok <placement> -> refuses (one FATAL line) a
 # mistral placement that is a review seat (spl_lane_mix_review_target: its
 # kind, SPAWN_KIND else the brief's "Kind:", or its slug; owner HUM-10 t1
@@ -488,7 +514,7 @@ spl_spawn_enqueue_mistral_ok() {
   [[ -n "$kind" ]] || kind="$(spl_lane_mix_brief_kind "$brief")"
   why="$(spl_lane_mix_mistral_review_off "$cnf" "$brief" "$kind")"
   if [[ -n "$why" ]]; then
-    do_log "FATAL SPAWN_PLACE=$1 refused: $why; place it as agy:${1#mistral:} (claude:${1#mistral:} for an agy author or a data-rule brief)"
+    do_log "FATAL SPAWN_PLACE=$1 refused: $why; place it as agy:${1#mistral:} (claude:${1#mistral:} for an agy author)"
     return 1
   fi
   why="$(spl_lane_mix_mistral_code_off "$cnf" "$kind")"

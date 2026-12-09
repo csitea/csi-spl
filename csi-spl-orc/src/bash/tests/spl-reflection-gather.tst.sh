@@ -360,9 +360,9 @@ grep -qxF '(not read: the diss issues were not listed: 💣 [FATAL] no desk for 
   pass "9b. section 3: a do_log FATAL on stdout (no stderr) is the reason, colours stripped" || fail "9b. stdout reason: $(grep -F 'not read' "$GF" 2>/dev/null | cat -v)"
 
 # --- 10. no vendor fit for private data ---------------------------------------------
-reset; run "$NIGHT_NOW" DRY_RUN=0 PICK=agy
+reset; run "$NIGHT_NOW" DRY_RUN=0 PICK=qwen
 [[ $rc != 0 && ! -e "$T/stamp" ]] && ! grep -q '^qop\|^hub' "$T/calls.log" && grep -q 'no vendor for private data' "$T/out" &&
-  pass "10. the mix picks agy for private data: not queued, rc $rc, no stamp" || fail "10. vendor: rc=$rc $(cat "$T/out")"
+  pass "10. the mix picks qwen for private data: not queued, rc $rc, no stamp (agy may take it since SPL-7604)" || fail "10. vendor: rc=$rc $(cat "$T/out")"
 
 # --- 11. the cron row ---------------------------------------------------------------
 MF="$PROJ_ROOT/cnf/box-crons/box-crons.manifest"

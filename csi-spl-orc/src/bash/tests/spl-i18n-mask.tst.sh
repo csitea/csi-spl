@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 #------------------------------------------------------------------------------
 # Purpose: the masked copy of spec 115 (T9, owner Q2 "2b"). An i18n task with
-#          LANE_MIX_SENSITIVE=1 is secret: claude, grok or mistral drafts it,
-#          and the pick carries flag=needs_masked_agy_review. do_spl_i18n_mask
+#          LANE_MIX_SENSITIVE=1 is secret: claude, grok, mistral or agy drafts
+#          it; drafted by another vendor than agy, the pick carries
+#          flag=needs_masked_agy_review. do_spl_i18n_mask
 #          writes agy/, the copy agy reviews, with emails, phones and the
 #          listed names and workspace names replaced by tokens; map.tsv (0600,
 #          outside agy/) takes them back with do_spl_i18n_unmask. The copy is

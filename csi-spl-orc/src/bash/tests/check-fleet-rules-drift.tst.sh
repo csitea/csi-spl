@@ -123,11 +123,11 @@ plant; sed -i 's/Agent ceiling: 40/Agent ceiling: 41/' "$T/p/CLAUDE.md"
 run "$T/p"; rc=$?; control "5 ceiling-number" "ceiling-number: install.sh=40 y4-claude-config.sh=40 CLAUDE.md=41"
 
 # 6. data-rule: two pins disagree.
-plant; sed -i 's/data-rule-vendors: claude grok mistral/data-rule-vendors: claude qwen/' "$T/p/$CMDS/spawn-an-agent.md"
+plant; sed -i 's/data-rule-vendors: claude grok mistral agy/data-rule-vendors: claude qwen/' "$T/p/$CMDS/spawn-an-agent.md"
 run "$T/p"; rc=$?; control "6 data-rule pins" "data-rule: $CMDS/spawn-an-agent.md:[0-9]* pins 'claude qwen'"
 
 # 6b. data-rule: both pins agree, but the prose under them never names a pinned vendor.
-plant; sed -i 's/data-rule-vendors: claude grok mistral/data-rule-vendors: claude grok mistral zvendor/' "$T/p/$FRAG/20-spawn-an-agent.md" "$T/p/$CMDS/spawn-an-agent.md"
+plant; sed -i 's/data-rule-vendors: claude grok mistral agy/data-rule-vendors: claude grok mistral agy zvendor/' "$T/p/$FRAG/20-spawn-an-agent.md" "$T/p/$CMDS/spawn-an-agent.md"
 run "$T/p"; rc=$?; control "6b data-rule prose" "data-rule: $FRAG/20-spawn-an-agent.md:[0-9]* pins zvendor, the prose under the pin never names it"
 
 # 7. data-rule: the home lost its pin.

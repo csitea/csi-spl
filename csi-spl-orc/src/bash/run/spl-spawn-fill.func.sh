@@ -28,7 +28,7 @@
 # @description      complex_coding: an unattended issue needs judgement). Data
 # @description      rule: an issue whose text names a secret or personal data
 # @description      asks the mix with LANE_MIX_SENSITIVE=1 and is skipped unless
-# @description      the pick is claude, grok or mistral
+# @description      the pick is claude, grok, mistral or agy (agy: SPL-7604)
 # @description   6. QUEUE - the lane's discussion: the first topic the issue
 # @description      links other than the tenant default (t1 backlog topic, which
 # @description      the commit-links gate never counts); with none, a new hub
@@ -282,7 +282,7 @@ spl_spawn_fill_vendor() {  # SENSITIVE(true|false)
   fi
   v="$(sed -nE 's/^pick=([a-z]+)( .*)?$/\1/p' <<<"$out" | tail -1)"
   [[ -n "$v" && "$v" != hold ]] || return 0
-  [[ "$sens" == 0 || "$v" =~ ^(claude|grok|mistral)$ ]] || return 0
+  [[ "$sens" == 0 || "$v" =~ ^(claude|grok|mistral|agy)$ ]] || return 0
   printf '%s' "$v"
 }
 
@@ -300,7 +300,7 @@ spl_spawn_fill_queue() {  # CHOSEN PICK HOLDER SWITCH
   while IFS= read -r row; do
     key="$(jq -r .key <<<"$row")"; class="$(jq -r .class <<<"$row")"
     vendor="$(spl_spawn_fill_vendor "$(jq -r .sensitive <<<"$row")")"
-    [[ -n "$vendor" ]] || { do_log "INFO skip $key: no vendor ($(jq -r 'if .sensitive then "it names a secret: claude, grok or mistral only, none free" else "the lane mix says hold" end' <<<"$row"))"; continue; }
+    [[ -n "$vendor" ]] || { do_log "INFO skip $key: no vendor ($(jq -r 'if .sensitive then "it names a secret: claude, grok, mistral or agy only, none free" else "the lane mix says hold" end' <<<"$row"))"; continue; }
     slug="fill-${key,,}"; id="$(spl_spawn_fill_ask_id "$key")"
     if [[ "${DRY_RUN:-1}" == 1 ]]; then
       do_log "PLAN would queue $key ($class, $(jq -r '"\(.status), priority \(.priority)"' <<<"$row")) as $vendor:$slug, ask ${id:0:8}, from $from: $(jq -r '.title' <<<"$row" | cut -c1-90)"

@@ -208,7 +208,7 @@ The crons run from `<CHECKOUT>-desk-cron` (`/opt/csi/csi-spl-desk-cron`), a seco
 <a id="ws-doc-49a57b61-24fc-48f4-b53a-9cab5d5e9cf9"></a>
 # 5 Credentials: what and where
 
-Never copy a secret value or a key file into a doc, a post, a commit or a log. This section names each credential and where it lives; the values are handed over out of band. The data rule: only claude, grok or mistral lanes may handle them ([fleet rules index](https://github.com/csitea/csi-spl/blob/master/csi-spl-doc/doc/md/fleet-rules-index.md)).
+Never copy a secret value or a key file into a doc, a post, a commit or a log. This section names each credential and where it lives; the values are handed over out of band. The data rule: only claude, grok, mistral or agy lanes may handle them ([fleet rules index](https://github.com/csitea/csi-spl/blob/master/csi-spl-doc/doc/md/fleet-rules-index.md)).
 
 <a id="ws-doc-39719404-4513-42cd-b3ee-8e20dbc0778a"></a>
 ## 5.1 The table

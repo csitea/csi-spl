@@ -12,7 +12,8 @@
 #   3. the choice: bug OVER its band is never taken; todo before eval; the
 #      skips (needs-owner, blocker, epic kind, no bug/feature label, a human
 #      assignee, a live lane's assignee, a live lane's own key, a key an ask
-#      names); a secret-naming issue whose mix pick is agy is skipped
+#      names); a secret-naming issue whose mix pick is qwen is skipped (an
+#      agy pick goes since SPL-7604, owner msgs 6bc5e849, b846aec4)
 #   4. how many: ceil(low% * cpus / 100 - load5) / cores per lane, capped by
 #      SPAWN_FILL_MAX (default 1)
 #   5. bug UNDER its band comes before feature
@@ -110,7 +111,7 @@ chmod +x "$T/bin/send"
 {
   printf '#!/usr/bin/env bash\necho "{\\"lanes\\": ${LANES:-[]}}"\n' >"$T/bin/lanes"
   printf '#!/usr/bin/env bash\necho "BOX box-desk  load5 ${LOAD5:-4.43}  cpus 16  ${PCT:-27}%%  under  band 50..85 (box)  <- pick"\necho "pick=${PICK:-box-desk reason=box-desk is the first box in order below its low mark (27%% < 50%%)}"\n' >"$T/bin/pick"
-  printf '#!/usr/bin/env bash\necho "$LANE_MIX_KIND $LANE_MIX_SENSITIVE" >>"$MIX_LOG"\nif [ "$LANE_MIX_SENSITIVE" = 1 ]; then echo "pick=${MIX_SECRET:-agy} launcher=/x-spawn"; else echo "pick=claude launcher=/claude-spawn kind=$LANE_MIX_KIND reason=main"; fi\n' >"$T/bin/mix"
+  printf '#!/usr/bin/env bash\necho "$LANE_MIX_KIND $LANE_MIX_SENSITIVE" >>"$MIX_LOG"\nif [ "$LANE_MIX_SENSITIVE" = 1 ]; then echo "pick=${MIX_SECRET:-qwen} launcher=/x-spawn"; else echo "pick=claude launcher=/claude-spawn kind=$LANE_MIX_KIND reason=main"; fi\n' >"$T/bin/mix"
   printf '#!/usr/bin/env bash\ncat "%s/issues.json"\n' "$T" >"$T/bin/issues"
 }
 chmod +x "$T/bin/lanes" "$T/bin/pick" "$T/bin/mix" "$T/bin/issues"
@@ -179,7 +180,7 @@ plans="$(grep -oE '^PLAN would queue SPL-[0-9]+' <<<"$out" | awk '{print $4}' | 
 grep -q 'classes in order: feature (' <<<"$out" && ! grep -q 'SPL-1 ' <<<"$(grep PLAN <<<"$out")" &&
   pass "bug OVER its band (3 of 5 live lanes) is never queued; feature (UNDER) is" || fail "bands: $out"
 grep -q 'INFO skip SPL-10: no vendor (it names a secret' <<<"$out" && grep -q 'complex_coding 1' "$T/mix.log" &&
-  pass "data rule: an issue naming an api key asks the mix sensitive; an agy pick is skipped" || fail "secret: $out | $(cat "$T/mix.log")"
+  pass "data rule: an issue naming an api key asks the mix sensitive; a qwen pick is skipped" || fail "secret: $out | $(cat "$T/mix.log")"
 for k in 4:needs-owner 5:live-assignee 6:human-assignee 7:epic 8:no-label 9:named-by-an-ask 11:a-live-lane-key 12:blocker; do
   grep -q "PLAN would queue SPL-${k%%:*} " <<<"$out" && fail "SPL-${k%%:*} (${k#*:}) was planned"
 done
@@ -187,6 +188,9 @@ pass "skips: needs-owner, a live lane's assignee, HUM-*, epic, no bug/feature la
 out="$(fill SPAWN_FILL_MAX=10 MIX_SECRET=mistral)"
 grep -q 'PLAN would queue SPL-10 (feature, todo, priority 1) as mistral:fill-spl-10' <<<"$out" &&
   pass "data rule: the same issue goes when the sensitive pick is mistral" || fail "secret mistral: $out"
+out="$(fill SPAWN_FILL_MAX=10 MIX_SECRET=agy)"
+grep -q 'PLAN would queue SPL-10 (feature, todo, priority 1) as agy:fill-spl-10' <<<"$out" &&
+  pass "data rule: the same issue goes when the sensitive pick is agy (SPL-7604)" || fail "secret agy: $out"
 
 # 4. how many ---------------------------------------------------------------------
 n1="$(fill MIX_SECRET=claude | grep -c '^PLAN')"; n2="$(fill SPAWN_FILL_MAX=10 SPAWN_FILL_CORES_PER_LANE=4 MIX_SECRET=claude | grep -c '^PLAN')"

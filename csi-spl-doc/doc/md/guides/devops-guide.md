@@ -528,7 +528,7 @@ Each is a dry run without `DRY_RUN=0`. None was run for this section.
 grep -rl root_private_key ~/var/log/csi-spl-orc
 ```
 
-- **Posts, messages, issues, prompts, transcripts.** A spool message is kept in inboxes, outboxes and the hub. An agent's transcript is kept on disk and nobody reviews it for secrets. Give an agent the action to run and the file's path, never the content. Kind secret: only claude, grok or mistral lanes handle key files, never agy or qwen (global CLAUDE.md, "Spawn an agent", the data rule).
+- **Posts, messages, issues, prompts, transcripts.** A spool message is kept in inboxes, outboxes and the hub. An agent's transcript is kept on disk and nobody reviews it for secrets. Give an agent the action to run and the file's path, never the content. Kind secret: only claude, grok, mistral or agy lanes handle key files, never qwen (global CLAUDE.md, "Spawn an agent", the data rule).
 - **Terraform state.** Terraform never creates or reads a root key.
 
 <a id="ws-doc-3f27a139-90c1-4925-9ca9-e78760d922e8"></a>

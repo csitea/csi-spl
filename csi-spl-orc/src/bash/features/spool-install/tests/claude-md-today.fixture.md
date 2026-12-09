@@ -120,17 +120,18 @@ Coding: never mistral, as main or backup, in tests, simple_coding, complex_codin
 Reviews: never mistral, as main or backup, on any review seat: plan or spec panel, R7 code review, doc review, consensus or debate seat (owner 2026-11-24, t1 91992830, msgs 65a45673 and 591ca574: "remove mistral from the review for all"); agy reviews claude, claude reviews agy. A `SPAWN_PLACE=mistral:` review seat is refused. Docs-writing lanes may still go to mistral.
 Slow seats: a review, panel or any other multi-seat step goes on without a seat that has not reported N minutes after the last other seat reported, and disregards its later input; any agent kind, any activity; a human seat is never cut (owner, t1 6b15f850, msgs 02353059 and 240d9834). N is the workspace setting Settings -> General, Slow-seat cut-off (minutes). Home: `fleet-rules-index.md` section 2, spec 198.
 
-<!-- fleet-pin data-rule-vendors: claude grok mistral -->
+<!-- fleet-pin data-rule-vendors: claude grok mistral agy -->
 **Data rule, overrides kind** (owner, 2026-10-08, msg 803c3b38, spec 110
-D2; grok added 2026-10-11, msgs 26117740 and 474f32a0): work that carries
+D2; grok added 2026-10-11, msgs 26117740 and 474f32a0; agy added
+2026-12-09, t1 bc110159, msgs 6bc5e849 and b846aec4): work that carries
 personal data or secrets (credentials, keys, customer data) goes only to
-`/claude-spawn`, `/grok-spawn` or `/mistral-spawn`, never to qwen (its
-endpoints are run by a Chinese provider) or agy, and a brief for those lanes
-never names a credential path. `do_spl_lane_mix` routes `LANE_MIX_KIND=secret`
-by its cnf row (`env.box.agent_split_by_kind.secret`), where claude, grok or
-mistral may be the main or the backup. `LANE_MIX_KIND=orchestration`
-(dispatching and orchestrating, owner 2026-10-11, msgs a1e5c678 and
-ff1baf01) is secret-class the same way.
+`/claude-spawn`, `/grok-spawn`, `/mistral-spawn` or `/agy-spawn`, never to
+qwen (its endpoints are run by a Chinese provider), and a brief for those
+lanes never names a credential path. `do_spl_lane_mix` routes
+`LANE_MIX_KIND=secret` by its cnf row (`env.box.agent_split_by_kind.secret`),
+where claude, grok, mistral or agy may be the main or the backup.
+`LANE_MIX_KIND=orchestration` (dispatching and orchestrating, owner
+2026-10-11, msgs a1e5c678 and ff1baf01) is secret-class the same way.
 
 <!-- fleet-pin language-rule-final: gct -->
 **Language rule, owner 2026-11-21** (HUM-10, csi-rel c36682ea, msg 36b3ff7f:

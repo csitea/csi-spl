@@ -90,8 +90,8 @@ SPOOL_ROOT={{SPOOL_ROOT}} bash {{HARNESS_DIR}}/scripts/agent-inbox.sh --as <YOUR
 - grok's TUI binds `Ctrl+J`. If that is your tmux prefix, reach the fleet by a
   status-bar click, `F12 w` or `Ctrl-Alt-Left/Right` (assets/tmux-agent-status.conf).
 - grok cannot name a session: the window name (riname) is the one a human reads.
-- grok may take personal-data and secret work, as claude and mistral do (owner
-  msgs 26117740, 474f32a0; the data rule in `/spawn-an-agent`); a g-NNN brief
+- grok may take personal-data and secret work, as claude, mistral and agy do
+  (owner msgs 26117740, 474f32a0; the data rule in `/spawn-an-agent`); a g-NNN brief
   still never names a credential path.
 
 <a id="ws-doc-9ae707cd-31e3-4831-bf3f-a99d0bdeff83"></a>

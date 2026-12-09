@@ -248,7 +248,7 @@ spl_rotate_grok_why() {
 
 # spl_rotate_agy_why: why agy cannot take a dispatch seat, nothing when it
 # can (SPL-3395): do_spl_lane_mix with an agy=100 row of a kind agy may take
-# (specs_and_docs: orchestration refuses agy by the data rule), whose skip
+# (specs_and_docs, a kind agy has always taken), whose skip
 # reason names no agy CLI, no sign-in or a fresh limit verdict; and a fleet
 # lease that counts an agy holder (spl_rotate_lease_sees).
 spl_rotate_agy_why() {

@@ -65,7 +65,7 @@
 #      review of a claude author stays cross-vendor) (CONTROL: a docs brief
 #      naming no csi-spl-wui/ stays mistral); SPL-3627: a brief under the
 #      data rule ("Data: secret", or the prose "Data rule:") launches
-#      claude, never agy or qwen (CONTROL: the SPL-2942 brief, no marker, agy)
+#      agy like any docs brief since SPL-7604, never qwen
 #  13b. SPL-3018: the agy swap target out of quota (agy's banner in the
 #      watchdog's pane capture, or an S2 kind=limit verdict on an a- lane): a
 #      review row holds, queued, and blocks no other row; a non-review docs
@@ -1180,9 +1180,11 @@ out="$(on pc do_spl_spawn_place LAUNCH_ID=m-504 2>&1)"
 grep -q "^mistral auto $T $T/briefs/docs-x.md docs-x$" "$T/launch.log" &&
   pass "control: a mistral placement with a docs brief stays mistral" || fail "docs placement: $out | $(cat "$T/launch.log")"
 # SPL-3627 (ask c581963b): a data-rule brief (a "Data: secret" line, or the
-# prose "Data rule:" the c003 reviewer brief carried) swaps to claude, never
-# agy or qwen, even as a specs_and_docs WUI review. The SPL-2942 case above
-# (no marker) is its control: it still launches agy.
+# prose "Data rule:" the c003 reviewer brief carried) swapped to claude, never
+# agy or qwen. Since SPL-7604 (owner HUM-10, t1 bc110159, msgs 6bc5e849,
+# b846aec4) agy takes secret work too, so it swaps like any specs_and_docs
+# WUI review: to agy, never qwen. The SPL-2942 case above (no marker) is the
+# same path.
 D1=bcbcbcbc-0000-4000-8000-000000000001; D2=bdbdbdbd-0000-4000-8000-000000000002
 printf 'Kind: specs_and_docs\nData: secret\nR7 review; files csi-spl-wui/src/utils/search.mjs\n%s\n' "$ES" >"$T/briefs/ui-data.md"
 printf 'Kind: specs_and_docs\nYou review. Data rule: claude, grok or mistral review it, never agy or qwen.\n5. `git grep -n "in:" -- csi-spl-wui/src/utils/search.mjs`\n%s\n' "$ES" >"$T/briefs/ui-data-prose.md"
@@ -1192,9 +1194,9 @@ for d in "$D1 ui-data c-509" "$D2 ui-data-prose c-510"; do
   on pc do_spl_spawn_enqueue ASK_ID="$did" SPAWN_CLASS=bug SPAWN_PLACE="mistral:$dslug" >/dev/null 2>&1
   rm -f "$T/pc/spool/asks/.place.last"; : >"$T/launch.log"
   out="$(on pc do_spl_spawn_place LAUNCH_ID="$dlid" 2>&1)"
-  grep -q "^claude auto $T $T/briefs/$dslug.md $dslug$" "$T/launch.log" && ! grep -qE '^(agy|qwen) ' "$T/launch.log" &&
-    grep -q "placed as mistral, launched as claude: mistral takes no UI work.*; the brief is under the data rule" <<<"$out" &&
-    pass "SPL-3627: a mistral data-rule brief ($dslug, specs_and_docs, names csi-spl-wui/) launches claude, never agy or qwen" ||
+  grep -q "^agy auto $T $T/briefs/$dslug.md $dslug$" "$T/launch.log" && ! grep -qE '^(claude|qwen) ' "$T/launch.log" &&
+    grep -q "placed as mistral, launched as agy: mistral takes no UI work" <<<"$out" && ! grep -q "never agy" <<<"$out" &&
+    pass "SPL-7604: a mistral data-rule brief ($dslug, specs_and_docs, names csi-spl-wui/) launches agy, never qwen" ||
     fail "data rule $dslug: $out | $(cat "$T/launch.log")"
 done
 # SPL-3776 (ask 47d75020): a mistral review seat (slug ending -reviewer) on a
@@ -2946,8 +2948,9 @@ out="$(q6181 nonl)" && [[ "$(grep -ciE 'Issue[- ]Role' "$b")" == 1 ]] &&
 # -reviewer / -review / -panel-seat-<vendor>-<n> / -panel-<vendor> slug) is
 # refused at enqueue, n = the shapes queued. RED CONTROL: the same placements
 # with mistral_review_allowed true all queue. A review row queued before the
-# rule launches its cross-vendor heir: agy for a claude author, claude for an
-# agy author or a data-rule brief, never mistral.
+# rule launches its cross-vendor heir: agy for a claude author (a data-rule
+# brief too since SPL-7604: agy may take secrets), claude for an agy author,
+# never mistral.
 jq '(.[] | select(.state == "queued")) |= (.state = "dead")' "$T/hub/main.json" >"$T/hub/main.json.new" && mv "$T/hub/main.json.new" "$T/hub/main.json"
 printf 'Kind: review\nAuthor: c-741@box-desk\nReview the plan.\n%s\n' "$ES" >"$T/briefs/rv42-kind-review.md"
 printf 'Kind: reviews\nAuthor: c-741@box-desk\nReview the plan.\n%s\n' "$ES" >"$T/briefs/rv42-kind-reviews.md"
@@ -2978,7 +2981,7 @@ out="$(on pc do_spl_spawn_enqueue ASK_ID="$id" SPAWN_CLASS=bug SPAWN_PLACE=mistr
 [[ $rc -eq 0 && "$(jq -r .state <<<"$(hubrow "$id")")" == queued ]] && pass "42. a mistral docs-writing lane (no review) still queues" || fail "42. docs lane: rc=$rc $out"
 jq '(.[] | select(.state == "queued")) |= (.state = "dead")' "$T/hub/main.json" >"$T/hub/main.json.new" && mv "$T/hub/main.json.new" "$T/hub/main.json"
 i42=16
-for r in "rv42-spl9-mistral-reviewer a-751 agy" "rv42-s9-plan-panel-seat-mistral-2 a-752 agy" "rv42-agy-author-reviewer c-753 claude" "rv42-sec-reviewer c-754 claude"; do
+for r in "rv42-spl9-mistral-reviewer a-751 agy" "rv42-s9-plan-panel-seat-mistral-2 a-752 agy" "rv42-agy-author-reviewer c-753 claude" "rv42-sec-reviewer a-754 agy"; do
   read -r sl lid want <<<"$r"
   i42=$((i42 + 1)); id="$(printf '42%06x-0000-4000-8000-%012d' "$i42" "$i42")"
   put "$id" c-002@box-desk "dispatch-91992830-$sl" "SPAWN REQUEST $sl"
@@ -2991,6 +2994,32 @@ for r in "rv42-spl9-mistral-reviewer a-751 agy" "rv42-s9-plan-panel-seat-mistral
     pass "42. a mistral review row queued before the rule ($sl) launches $want, never mistral" ||
     fail "42. heir $sl: want $want: $out | $(cat "$T/launch.log") | $(hubrow "$id")"
 done
+
+# 42b. SPL-7604 (owner HUM-10, t1 bc110159, msgs 6bc5e849, b846aec4): the data
+# rule at enqueue. A placement whose kind is secret or orchestration, or whose
+# brief carries a data-rule marker, queues as claude, grok, mistral or agy;
+# as qwen or codex it is refused (one FATAL line naming the rule, the ask
+# stays open). RED on the parent: no qwen placement was refused.
+printf 'Kind: secret\nRotate the key handling.\n%s\n' "$ES" >"$T/briefs/dr42-sec.md"
+printf 'Kind: orchestration\nDispatch the queue.\n%s\n' "$ES" >"$T/briefs/dr42-orch.md"
+printf 'Kind: specs_and_docs\nData: secret\nDocument the key rotation.\n%s\n' "$ES" >"$T/briefs/dr42-data.md"
+i42=40 bad42=""
+for r in "agy:dr42-sec queued" "agy:dr42-orch queued" "agy:dr42-data queued" "claude:dr42-sec queued" \
+         "qwen:dr42-sec refused" "qwen:dr42-orch refused" "qwen:dr42-data refused" "codex:dr42-sec refused"; do
+  read -r pl want <<<"$r"
+  i42=$((i42 + 1)); id="$(printf '42%06x-0000-4000-8000-%012d' "$i42" "$i42")"
+  put "$id" c-002@box-desk "dispatch-spl7604-${pl//:/-}" "SPAWN REQUEST $pl"
+  out="$(on pc do_spl_spawn_enqueue ASK_ID="$id" SPAWN_CLASS=bug SPAWN_PLACE="$pl" 2>&1)"; rc=$?
+  st="$(jq -r .state <<<"$(hubrow "$id")")"
+  case "$want" in
+    queued) [[ $rc -eq 0 && "$st" == queued ]] || bad42+=" [$pl rc=$rc state=$st]" ;;
+    refused) [[ $rc -ne 0 && "$st" == open ]] && grep -q "FATAL SPAWN_PLACE=$pl refused: the brief is under the data rule (.*): claude, grok, mistral or agy only; place it as claude:${pl#*:}" <<<"$out" ||
+               bad42+=" [$pl rc=$rc state=$st $out]" ;;
+  esac
+done
+[[ -z "$bad42" ]] && pass "42b. data rule at enqueue: agy (and claude) placements of secret, orchestration and Data: secret briefs queue; qwen and codex are refused" ||
+  fail "42b. data rule at enqueue:$bad42"
+jq '(.[] | select(.state == "queued")) |= (.state = "dead")' "$T/hub/main.json" >"$T/hub/main.json.new" && mv "$T/hub/main.json.new" "$T/hub/main.json"
 
 # 43. SPL-6521 (c-001 msg c8f572be): a logged review seat PINNED to a box
 # (hand-<box>-...-reviewer) held at the box's overflow mark (200% of its high)

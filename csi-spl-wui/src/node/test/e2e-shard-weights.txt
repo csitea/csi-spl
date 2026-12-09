@@ -17,6 +17,8 @@
 # from 44274958796 (n=1; the held-out run also took 8 s).
 # on-demand-words-wait (SPL-7577) is new: 14 s, its one runner line on a
 # generated mock bundle (n=1, 2026-12-09, the pre-push e2e part), until a refresh measures CI.
+# scheduled-tasks (spec 187 S9, SPL-7603) is new: 8 s, its one runner line on a
+# generated mock bundle (n=1, 2026-12-09, the pre-push e2e part), until a refresh measures CI.
 # pause-stop-setting (spec 179 3.3.2 step 5, SPL-7187) is new: 13 s, its one runner line on a
 # generated mock bundle (n=1, 2026-12-03), until a refresh measures CI.
 # monitoring-landing (spec 153 3.35, SPL-6995) is new: 15 s, its one runner line on a
@@ -532,6 +534,7 @@ tests/e2e/responsible-seat.test.mjs 9
 tests/e2e/roadmap-goals.test.mjs 28
 tests/e2e/roadmap.test.mjs 7
 tests/e2e/row-muted-mark.test.mjs 5
+tests/e2e/scheduled-tasks.test.mjs 8
 tests/e2e/search-archive-panel.test.mjs 15
 tests/e2e/search-budget-message.test.mjs 8
 tests/e2e/search-channel-name.test.mjs 10

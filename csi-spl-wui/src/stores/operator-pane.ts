@@ -13,7 +13,7 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import { useSpoolApi } from '~/composables/useSpoolApi'
-import { normalizeOperatorWorkspaces, operatorConsoleVisible } from '~/utils/operator-console.mjs'
+import { normalizeOperatorWorkspaces, operatorConsoleVisible } from '~/utils/operator-probe-core.mjs'
 import type { OperatorWorkspace } from '~/utils/operator-console.mjs'
 
 type OperatorApi = { listOperatorWorkspaces: () => Promise<unknown> }

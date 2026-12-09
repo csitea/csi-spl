@@ -33,6 +33,8 @@ describe('first screen static closure (SPL-7606)', () => {
     ['composables/useMsgShortcuts.ts', 'the layout needs only the Shift + ? flag'],
     ['utils/code-blocks.mjs', 'the composer and the message edit need only the fence helpers (code-fence-core.mjs), not the body renderer'],
     ['utils/code-view.mjs', 'the composer needs only the send limit (code-fence-core.mjs), not the highlighter tokens'],
+    ['utils/operator-console.mjs', 'the rail store needs only the probe (operator-probe-core.mjs), not the console'],
+    ['utils/reporting-costs.mjs', 'the phone section strip needs only the Costs paths (reporting-costs-paths.mjs), not the period and currency code'],
   ]) {
     it(`keeps ${mod} off the first download: ${why}`, () => {
       assert.ok(!home.has(mod), `${mod} is back in the static closure of /`)

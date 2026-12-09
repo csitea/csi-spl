@@ -145,6 +145,10 @@ type wuiIn struct {
 	Patterns []string `json:"patterns,omitempty"`
 	// Spec 186 7.1.1: a multicast copy's shared id (wuiMulticast).
 	McID string `json:"mc_id,omitempty"`
+	// Spec 185 7.1.1: the msg_id of the card a send forwards (wui_forward.go).
+	ForwardOf string `json:"forward_of,omitempty"`
+	// fwdFiles is a forward's files, copied from the source (forwardFill).
+	fwdFiles []msg.Attachment
 }
 
 type wuiErr struct {
@@ -582,7 +586,7 @@ func uiParent(v *int) (int, bool) {
 // wuiSend builds the v:1 object for a browser send and stores it through the
 // shared commit path (messages + deliveries rows).
 func (s *Server) wuiSend(ctx context.Context, c *wuiConn, f wuiIn) {
-	task, id, isParent, rf := s.wuiSendIDs(ctx, c, f) // wuiIDs, then spec 186's multicast step (wui_multicast.go)
+	ctx, f, task, id, isParent, rf := s.wuiSendFwd(ctx, c, f) // wuiIDs, spec 186's multicast step, spec 185's forward (wui_forward.go)
 	if rf != nil {
 		s.wuiRefuse(ctx, c, f, rf)
 		return
@@ -625,7 +629,7 @@ func (s *Server) wuiSend(ctx context.Context, c *wuiConn, f wuiIn) {
 		s.wuiRefuse(ctx, c, f, rf)
 		return
 	}
-	rt.createPrio = s.createPrioCut(ctx, c, m) // SPL-6145, topic_create_prio.go: before the envelope signs the body
+	rt.createPrio = s.wuiPrioCut(ctx, c, m, rt) // SPL-6145, topic_create_prio.go: before the envelope signs the body
 	env, tok, status, detail := s.wuiEnvelope(ctx, c.tenant, m, rt.signing, rt.channel, f.ParentTaskID)
 	if tok != "" {
 		s.wuiRefuse(ctx, c, f, &frameRefusal{tok, status, detail})
@@ -665,12 +669,14 @@ func (s *Server) wuiAfterStore(ctx context.Context, c *wuiConn, rt wuiRouted, en
 	if !rt.noteToSelf {
 		s.fallback(ctx, c.tenant, rt.channel, env, m)
 	}
-	s.noteMentionNonMembers(ctx, c.tenant, rt.channel, c.member, m) // SPL-2419
-	s.noteMentionAgentsHumansOnly(ctx, c.tenant, rt.channel, m)     // SPL-2423
-	s.createPrioSet(ctx, c, m, rt.createPrio)                       // SPL-6145; the prio word is retired (SPL-6622)
-	s.ownerPauseWord(ctx, c, rt, m)                                 // spec 179 3.2 layer B1, owner_pause_word.go
-	s.topicLoopHuman(ctx, c.tenant, rt, m)                          // spec 182 4.2 step 1, topic_loop_fire.go
-	s.taskEventPost(ctx, c.tenant, m, isParent)                     // spec 187 4.2, scheduled_task_events.go
+	if !rt.forward { // spec 185 7.1.3: a forward's body is not the forwarder's words
+		s.noteMentionNonMembers(ctx, c.tenant, rt.channel, c.member, m) // SPL-2419
+		s.noteMentionAgentsHumansOnly(ctx, c.tenant, rt.channel, m)     // SPL-2423
+		s.createPrioSet(ctx, c, m, rt.createPrio)                       // SPL-6145; the prio word is retired (SPL-6622)
+		s.ownerPauseWord(ctx, c, rt, m)                                 // spec 179 3.2 layer B1, owner_pause_word.go
+	}
+	s.topicLoopHuman(ctx, c.tenant, rt, m)      // spec 182 4.2 step 1, topic_loop_fire.go
+	s.taskEventPost(ctx, c.tenant, m, isParent) // spec 187 4.2, scheduled_task_events.go
 	if rt.createPrio == 0 && !rt.noteToSelf && isParent == 1 {
 		s.channelDefaultNewTopic(ctx, c.tenant, rt.channel, m.TaskID, m.MsgID) // spec 150 v1.8 B18: the token wins over the channel default
 	}
@@ -728,7 +734,7 @@ func (s *Server) wuiMessage(ctx context.Context, c *wuiConn, f wuiIn, task, to s
 		return nil, &frameRefusal{"internal", http.StatusInternalServerError, "message lookup failed"}
 	}
 	m := &msg.Message{V: s.writeVersion(), MsgID: f.MsgID, TaskID: task, TS: ts.UTC().Format(time.RFC3339),
-		From: c.from, To: to, Kind: wuiKind(f.Kind), Body: f.Body, Files: wuiAttachments(f.Files)}
+		From: c.from, To: to, Kind: wuiKind(f.Kind), Body: f.Body, Files: f.attachments()}
 	if err := m.Validate(); err != nil {
 		return nil, &frameRefusal{"bad_json", http.StatusBadRequest, err.Error()}
 	}
@@ -749,6 +755,8 @@ type wuiRouted struct {
 	noteToSelf bool
 	// createPrio: the priority a new topic's first post ends with (topic_create_prio.go); 0 = none
 	createPrio int
+	// forward: the post is a forward (wui_forward.go): its body is not the poster's words
+	forward bool
 }
 
 // wuiRoute checks the channel / parent tags and the poster's rights and
@@ -764,7 +772,7 @@ type wuiRouted struct {
 // identity rule as a dispatch (014 §3 step 1): a signed-in member, never a
 // door-off anonymous socket.
 func (s *Server) wuiRoute(ctx context.Context, c *wuiConn, f wuiIn, m *msg.Message, isParent int, agent string) (wuiRouted, *frameRefusal) {
-	var rt wuiRouted
+	rt := wuiRouted{forward: f.ForwardOf != ""}
 	if rf := frameRefusalOf(s.checkTags(ctx, c.tenant, f.Channel, f.ParentTaskID, m.TaskID)); rf != nil {
 		return rt, rf
 	}
@@ -781,7 +789,7 @@ func (s *Server) wuiRoute(ctx context.Context, c *wuiConn, f wuiIn, m *msg.Messa
 	if agent != "" && s.channelHumansOnly(ctx, c.tenant, rt.channel) { // SPL-2423: an @agent there is a plain post
 		agent, m.To = "", BroadcastID
 	}
-	if rt.noteToSelf = isNoteToSelf(c.member, m.To, m.Body, s.linkedSet(ctx, c.member)); rt.noteToSelf && agent != "" { // spec 042: no agent answers
+	if rt.noteToSelf = !rt.forward && isNoteToSelf(c.member, m.To, m.Body, s.linkedSet(ctx, c.member)); rt.noteToSelf && agent != "" { // spec 042; spec 185 H3
 		agent, m.To = "", BroadcastID
 	}
 	if rf := frameRefusalOf(s.wuiMayPost(ctx, c, rt.channel, f.Channel, agent)); rf != nil {
@@ -911,7 +919,7 @@ func (s *Server) wuiMayPost(ctx context.Context, c *wuiConn, channel, asked, age
 // the topic, is not refused: it posts to the topic (retired_reply.go, fb).
 func (s *Server) wuiRecipient(ctx context.Context, tenant, task string, f wuiIn) (to, agent string, fb *replyFallback, rf *frameRefusal) {
 	to = f.To
-	if s.o.WUIDispatch {
+	if s.o.WUIDispatch && f.ForwardOf == "" { // spec 185 Q6: a forwarded @mention dispatches no work
 		if agent = dispatchAgent(to, f.Body); agent != "" {
 			to = agent
 		}

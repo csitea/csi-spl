@@ -50,8 +50,8 @@ var hoursPostCTE = `,
 		FROM ins` + hoursPostConflict + `)`
 
 var (
-	insertMessageOnlyHours = fmt.Sprintf(insertMessageSQL, flowInsertCTE(26)+hoursPostCTE)
-	insertMessageSentHours = fmt.Sprintf(insertMessageSQL, insertMessageSentDel+flowInsertCTE(27)+hoursPostCTE)
+	insertMessageOnlyHours = fmt.Sprintf(insertMessageSQL, flowInsertCTE(insertMessageCols+1)+hoursPostCTE)
+	insertMessageSentHours = fmt.Sprintf(insertMessageSQL, insertMessageSentDel+flowInsertCTE(insertMessageCols+2)+hoursPostCTE)
 )
 
 // insertMessageStmt is insertMessageArgs plus, for a member's post on a

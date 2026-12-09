@@ -52,6 +52,10 @@ type EditableMessage struct {
 	// copy. A copy is unsigned too, and no one wrote it in this workspace: a
 	// reader that takes the row as someone's word checks this first.
 	CopiedFrom string
+	// FwdOf is messages.fwd_of (rdb 0335, spec 185 7.1.2): the root msg_id
+	// this row forwards, "" = not a forward. A forward of it stores FwdOf
+	// when set, else MsgID, so a chain never walks.
+	FwdOf      string
 	TS         time.Time
 	ReceivedAt time.Time
 	// EditedAt / EditedBy describe the LATEST edit; zero / "" = never edited.
@@ -131,7 +135,7 @@ func (s *Memory) GetEditable(_ context.Context, tenant, msgID string, now time.T
 		Body: m.Body, Msg: m.Msg, Env: m.Env, EnvSig: m.EnvSig, TS: m.TS, ReceivedAt: m.ReceivedAt,
 		EditedAt: m.EditedAt, EditedBy: m.EditedBy, Deliveries: []ViewDelivery{},
 		KindSetAt: m.KindSetAt, KindSetBy: m.KindSetBy, Move: viewMove(m), CopiedFrom: m.CopiedFrom,
-		TypedBy: m.TypedBy,
+		TypedBy: m.TypedBy, FwdOf: m.FwdOf,
 	}
 	if revs := s.revisions[[2]string{tenant, msgID}]; len(revs) > 0 {
 		out.Revision = revs[len(revs)-1].Revision

@@ -197,6 +197,11 @@ type Message struct {
 	// multicast id every copy of one multicast shares, "" = NULL = any other
 	// row. Hub metadata: never in the v:1 object, a view row or a frame.
 	McID string
+	// FwdOf is messages.fwd_of (rdb 0335, spec 185 7.1.2): the ROOT msg_id a
+	// forward copies (the source's own fwd_of when it is itself a forward),
+	// "" = NULL = not a forward. Hub metadata, as McID: never in the v:1
+	// object, a view row or a frame (Q1).
+	FwdOf string
 }
 
 // parentBit keeps is_parent inside the column check (0 or 1).

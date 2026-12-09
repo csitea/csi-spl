@@ -1,9 +1,13 @@
 package store
 
 import (
+	"bytes"
 	"context"
+	"net/url"
 	"strings"
 	"testing"
+
+	"github.com/rs/zerolog"
 )
 
 // TestOpenPostgresRequiresTLSOnTCP (r17-03, 017 F3): a DSN that may reach a
@@ -51,6 +55,53 @@ func TestOpenPostgresRequiresTLSOnTCP(t *testing.T) {
 			}
 			if got := strings.Contains(err.Error(), "without TLS"); got != c.refused {
 				t.Fatalf("refused=%v, want %v: %v", got, c.refused, err)
+			}
+		})
+	}
+}
+
+// TestPlaintextOverrideWarns (r17-03, R7 W1): each time the override lets a
+// TCP host through without TLS, OpenPostgres logs a WARNING that names the
+// host and never the password; a socket or loopback host, or a refused DSN,
+// logs nothing.
+func TestPlaintextOverrideWarns(t *testing.T) {
+	pw := "pw" + strings.Repeat("7", 6) // built at run time: no DSN literal with a password
+	far := (&url.URL{Scheme: "postgres", User: url.UserPassword("u", pw), Host: "10.0.0.1:5432", Path: "/db", RawQuery: "sslmode=disable"}).String()
+	cases := []struct {
+		name, dsn, allow string
+		warns            bool
+	}{
+		{"override, far tcp host", far, "1", true},
+		{"override, second host of a list", "postgres://u@127.0.0.1,10.0.0.2/db?sslmode=disable", "1", true},
+		{"override, unix socket", "postgres://u@/db?host=/cloudsql/p:r:i", "1", false},
+		{"override, loopback", "postgres://u@127.0.0.1/db?sslmode=disable", "1", false},
+		{"override, tcp with tls", "postgres://u@10.0.0.1/db?sslmode=require", "1", false},
+		{"no override, refused", far, "", false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			was := plaintextLog
+			plaintextLog = zerolog.New(&buf)
+			t.Cleanup(func() { plaintextLog = was })
+			t.Setenv("SPOOL_HUB_DB_ALLOW_PLAINTEXT", c.allow)
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			if st, err := OpenPostgres(ctx, c.dsn); st != nil || err == nil {
+				t.Fatalf("OpenPostgres on a cancelled context: store=%v err=%v", st != nil, err)
+			}
+			line := buf.String()
+			if got := strings.Contains(line, "db.plaintext_allowed"); got != c.warns {
+				t.Fatalf("warned=%v, want %v: %q", got, c.warns, line)
+			}
+			if !c.warns {
+				return
+			}
+			if !strings.Contains(line, `"severity":"WARNING"`) || !strings.Contains(line, `"host":"10.0.0.`) {
+				t.Fatalf("warning lacks severity or host: %q", line)
+			}
+			if strings.Contains(line, pw) || strings.Contains(line, "postgres://") {
+				t.Fatalf("warning carries the DSN or its password: %q", line)
 			}
 		})
 	}

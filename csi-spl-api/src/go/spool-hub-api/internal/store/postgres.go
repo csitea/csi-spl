@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/rs/zerolog"
 
 	"github.com/csitea/csi-spl/spool-hub-api/internal/billing"
 )
@@ -97,7 +98,7 @@ func OpenPostgres(ctx context.Context, dsn string, limits ...PoolLimits) (*Postg
 	if err != nil {
 		return nil, fmt.Errorf("open postgres: %w", err)
 	}
-	if err := requireTLS(cfg.ConnConfig.Config, os.Getenv(allowPlaintextEnv) == "1"); err != nil {
+	if err := requireTLS(cfg.ConnConfig.Config, os.Getenv(allowPlaintextEnv) == "1", plaintextLog); err != nil {
 		return nil, fmt.Errorf("open postgres: %w", err)
 	}
 	for _, l := range limits {
@@ -134,17 +135,25 @@ const allowPlaintextEnv = "SPOOL_HUB_DB_ALLOW_PLAINTEXT" // #nosec G101 -- an en
 // the clear (sslmode=disable, or prefer/allow falling back to no TLS).
 var ErrPlaintextDSN = errors.New("the DSN may reach a TCP host without TLS")
 
+// plaintextLog carries the warning of a plaintext TCP host let through by
+// allowPlaintextEnv: a JSON line on stderr with the severity Cloud Logging
+// reads, like the hub's RLS-bypass warning. A test swaps it to read the line.
+var plaintextLog = zerolog.New(os.Stderr).With().Timestamp().Str("service", "spool").Logger()
+
 // requireTLS refuses a config whose primary or fallback attempt reaches a TCP
 // host with no TLS (r17-03, 017 F3). A unix socket (the Cloud Run /cloudsql
-// connector, a test's socket dir) and a loopback host pass, as does any host
-// when allowPlaintext is set.
-func requireTLS(cfg pgconn.Config, allowPlaintext bool) error {
-	if allowPlaintext {
-		return nil
-	}
+// connector, a test's socket dir) and a loopback host pass. When
+// allowPlaintext is set any host passes, and each plaintext TCP host is
+// logged on log as a warning (the host only, never the DSN).
+func requireTLS(cfg pgconn.Config, allowPlaintext bool, log zerolog.Logger) error {
 	tries := append([]*pgconn.FallbackConfig{{Host: cfg.Host, Port: cfg.Port, TLSConfig: cfg.TLSConfig}}, cfg.Fallbacks...)
 	for _, f := range tries {
 		if f.TLSConfig != nil || localHost(f.Host, f.Port) {
+			continue
+		}
+		if allowPlaintext {
+			log.Warn().Str("severity", "WARNING").Str("host", f.Host).Uint16("port", f.Port).
+				Msgf("db.plaintext_allowed: %s=1 lets the DSN reach a TCP host without TLS", allowPlaintextEnv)
 			continue
 		}
 		return fmt.Errorf("%w (host %s): set sslmode=require or stricter, or %s=1 on lde and compose only",

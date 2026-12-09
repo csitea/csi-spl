@@ -34,119 +34,12 @@ import { phoneBlocks } from './contact-links.mjs'
 import { activeCommitLinker } from './commit-link-hook.mjs'
 import { activeDocPathLinker } from './doc-path-hook.mjs'
 import { activeIssueLinker } from './issue-link-hook.mjs'
+import { fenceWidth, normalizeNewlines, tokenize, wikiRegions } from './code-fence-core.mjs'
 
-const LANG_RE = /^([A-Za-z0-9_+#.-]{1,24})\n/
-
-function runAt(s, i) {
-  let n = 0
-  while (s[i + n] === '`') n++
-  return n
-}
-
-/** CRLF and lone CR as LF. */
-export function normalizeNewlines(src) {
-  return String(src ?? '').replace(/\r\n?/g, '\n')
-}
-
-/** The first run of >= `min` backticks at or after `from`, or null. */
-function findCloser(s, from, min) {
-  let i = from
-  while (i < s.length) {
-    const at = s.indexOf('`', i)
-    if (at < 0) return null
-    const n = runAt(s, at)
-    if (n >= min) return { at, n }
-    i = at + n
-  }
-  return null
-}
-
-/** Inline span closer: a run of exactly `n` backticks before the end of the line. */
-function findInlineCloser(s, from, n) {
-  const eol = s.indexOf('\n', from)
-  const end = eol < 0 ? s.length : eol
-  let i = from
-  while (i < end) {
-    const at = s.indexOf('`', i)
-    if (at < 0 || at >= end) return -1
-    const r = runAt(s, at)
-    if (r === n) return at
-    i = at + r
-  }
-  return -1
-}
-
-/**
- * Tokenise a body into top-level segments:
- *   { type: 'text', text }          plain text (bold / mentions still to split)
- *   { type: 'inline', text }        `inline code`
- *   { type: 'code', text, lang, closed }   a fenced block
- * `openAnywhere` (the composer) treats an unclosed fence opened mid-line as
- * open too.
- */
-export function tokenize(src, { openAnywhere = false } = {}) {
-  const s = normalizeNewlines(src)
-  const out = []
-  let buf = ''
-  const flush = () => {
-    if (buf) out.push({ type: 'text', text: buf })
-    buf = ''
-  }
-  let i = 0
-  while (i < s.length) {
-    if (s[i] !== '`') {
-      const next = s.indexOf('`', i)
-      const end = next < 0 ? s.length : next
-      buf += s.slice(i, end)
-      i = end
-      continue
-    }
-    const n = runAt(s, i)
-    if (n >= 3) {
-      let body = i + n
-      let lang = ''
-      const m = LANG_RE.exec(s.slice(body, body + 26))
-      if (m) {
-        lang = m[1]
-        body += m[0].length
-      } else if (s[body] === '\n') {
-        body += 1
-      }
-      const close = findCloser(s, body, n)
-      const lineStart = i === 0 || s[i - 1] === '\n'
-      if (close) {
-        // a longer closing run keeps its extra backticks as content
-        let text = s.slice(body, close.at) + '`'.repeat(close.n - n)
-        if (text.endsWith('\n')) text = text.slice(0, -1)
-        flush()
-        out.push({ type: 'code', text, lang, closed: true })
-        i = close.at + close.n
-        if (s[i] === '\n') i += 1
-        continue
-      }
-      if (lineStart || openAnywhere) {
-        flush()
-        out.push({ type: 'code', text: s.slice(body), lang, closed: false })
-        i = s.length
-        continue
-      }
-      buf += s.slice(i, i + n)
-      i += n
-      continue
-    }
-    const close = findInlineCloser(s, i + n, n)
-    if (close > i + n) {
-      flush()
-      out.push({ type: 'inline', text: s.slice(i + n, close) })
-      i = close + n
-      continue
-    }
-    buf += s.slice(i, i + n)
-    i += n
-  }
-  flush()
-  return out
-}
+// SPL-7606: the tokenizer and the composer's fence helpers live in
+// code-fence-core.mjs (the composer imports them there, without this
+// renderer); named here too for every other importer.
+export { closeOpenFence, exitFence, fenceStateAt, normalizeNewlines, tokenize, wikiRegions } from './code-fence-core.mjs'
 
 /*
  * Links. Only plain text is scanned: ``` blocks and `inline code`
@@ -254,8 +147,6 @@ function trimPara(p) {
  *         or { type: 'link', text, href }
  * Every `text` is a raw string for text interpolation — never HTML.
  */
-const WIKI_OPEN_RE = /^\{\{wiki\}\}[ \t]*$/i
-const WIKI_CLOSE_RE = /^\{\{\/wiki\}\}[ \t]*$/i
 const WIKI_RE = new RegExp(
   String.raw`\[([^\]\n]{1,200})\]\(([^)\s]+)\)|\*\*([^*\n]+)\*\*|(?<![\w*])\*([^*\n]+)\*(?!\*)|(?<![\w])_([^_\n]+)_(?![\w])|@(${MENTION_ID_SRC})|` + `(${URL_SRC})|(${EMAIL_SRC})`,
   'g',
@@ -295,58 +186,6 @@ function wikiParts(text) {
     else parts.push(...wikiRich(t.text))
   }
   return parts.filter((p) => p.text !== '')
-}
-
-function fenceWidth(line) {
-  const m = /^(```+)/.exec(line)
-  return m ? m[1].length : 0
-}
-
-/** Plain runs and closed {{wiki}} regions. An unclosed opener stays plain. */
-export function wikiRegions(src) {
-  const lines = normalizeNewlines(src).split('\n')
-  const regions = []
-  let plain = []
-  let wiki = null
-  let opener = ''
-  let fence = 0
-  const pushPlain = () => {
-    if (!plain.length) return
-    regions.push({ type: 'plain', text: plain.join('\n') })
-    plain = []
-  }
-  for (const line of lines) {
-    if (wiki) {
-      if (fence) {
-        wiki.push(line)
-        if (line.startsWith('`'.repeat(fence))) fence = 0
-        continue
-      }
-      const width = fenceWidth(line)
-      if (width) {
-        fence = width
-        wiki.push(line)
-        continue
-      }
-      if (WIKI_CLOSE_RE.test(line)) {
-        regions.push({ type: 'wiki', text: wiki.join('\n') })
-        wiki = null
-        continue
-      }
-      wiki.push(line)
-      continue
-    }
-    if (WIKI_OPEN_RE.test(line)) {
-      pushPlain()
-      opener = line
-      wiki = []
-      continue
-    }
-    plain.push(line)
-  }
-  if (wiki) plain.push(opener, ...wiki)
-  pushPlain()
-  return regions
 }
 
 function wikiBlocks(src) {
@@ -529,19 +368,6 @@ export function bodyToHtml(src, origin) {
 /* ---------- composer state ---------- */
 
 /**
- * Is the caret inside an open ``` block? The composer is Slack's: typing ```
- * opens a block anywhere, typing ``` again closes it.
- * Returns { inCode, lang }.
- */
-export function fenceStateAt(text, caret) {
-  const s = String(text ?? '')
-  const toks = tokenize(s.slice(0, caret ?? s.length), { openAnywhere: true })
-  const last = toks[toks.length - 1]
-  if (last && last.type === 'code' && !last.closed) return { inCode: true, lang: last.lang }
-  return { inCode: false, lang: '' }
-}
-
-/**
  * What Enter does in the message composer.
  *
  * Owner, 2026-09-23: a bare Enter always inserts a newline, inside a ```
@@ -558,32 +384,6 @@ export function fenceStateAt(text, caret) {
  */
 export function enterAction({ mod = false } = {}) {
   return mod ? 'send' : 'newline'
-}
-
-/**
- * Close the block the caret is in (Esc, Slack's exit): a closing fence on
- * its own line at the caret, the caret after it. Returns { text, cursor }.
- */
-export function exitFence(text, caret) {
-  const s = String(text ?? '')
-  const c = caret ?? s.length
-  const head = s.slice(0, c)
-  const tail = s.slice(c)
-  const pre = head === '' || head.endsWith('\n') ? '' : '\n'
-  const post = tail.startsWith('\n') ? '' : '\n'
-  const insert = pre + '```' + post
-  return { text: head + insert + tail, cursor: c + insert.length }
-}
-
-/** On send: close a block the author left open, so the wire always balances. */
-export function closeOpenFence(text) {
-  const s = String(text ?? '')
-  if (!fenceStateAt(s, s.length).inCode) return s
-  // a one-line block closes on its line (```x``` — Slack's own form), so the
-  // closer never turns its only word into a language label
-  const opener = s.lastIndexOf('```')
-  if (!s.slice(opener).includes('\n')) return s + '```'
-  return s + (s.endsWith('\n') ? '' : '\n') + '```'
 }
 
 /* ---------- markdown without a fence (SPL-975) ---------- */

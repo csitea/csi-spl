@@ -51,7 +51,7 @@
  * here invents a field name: `edited_at` / `edited_by` / `revision` and the
  * client-side author predicate are that document's, quoted where they are used.
  */
-import { closeOpenFence } from './code-blocks.mjs'
+import { closeOpenFence } from './code-fence-core.mjs'
 import { emptySendError, isEmptySend } from './send-failure.mjs'
 import { sendFailureKey } from './send-failure-key.mjs'
 import { BROWSER_BOX } from './view-api.mjs'

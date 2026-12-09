@@ -36,7 +36,7 @@
  * human actually is when a panel re-roots underneath them.
  */
 import { computed, nextTick, ref, watch, type Ref } from 'vue'
-import { fenceStateAt } from '~/utils/code-blocks.mjs'
+import { fenceStateAt } from '~/utils/code-fence-core.mjs'
 import { beginEdit, commitEdit, editFailureKey, editKeyAction, withDraft } from '~/utils/msg-edit.mjs'
 import { useMentionPicker } from '~/composables/useMentionPicker'
 import { useMentionPoke, type PokeWhere } from '~/composables/useMentionPoke'

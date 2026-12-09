@@ -315,6 +315,9 @@ func (c *sqlc) topicLeaf(t *search.Term) string {
 		}
 		return "t.channel = " + c.arg(t.Channel)
 	case search.OpIs:
+		if t.Enum == "paused" { // SPL-7627: a topic_pauses row, one primary key probe
+			return "EXISTS (SELECT 1 FROM topic_pauses tp WHERE " + topicPausedOn(c.tn) + ")"
+		}
 		return "t.parent = ''"
 	case search.OpTopic:
 		return "t.task_id = " + c.arg(t.Value)
@@ -325,6 +328,12 @@ func (c *sqlc) topicLeaf(t *search.Term) string {
 		return c.labelled("topic_labels", "task_id", "t.task_id::uuid", t)
 	}
 	return "false"
+}
+
+// topicPausedOn is the topic_pauses tp row of the aggregate's topic t in
+// tenant (its bind parameter): its primary key (spec 179, rdb 0297).
+func topicPausedOn(tenant string) string {
+	return "tp.tenant_id = " + tenant + " AND tp.task_id = t.task_id::uuid"
 }
 
 // pgScopeTenantBudget is pgScopeTenant plus a transaction-local
@@ -572,10 +581,12 @@ func (s *Postgres) SearchTopics(ctx context.Context, tenant string, q SearchQuer
 	var out []SearchTopicRow
 	err = s.search(ctx, tenant, q, sql, args, func(rows pgx.Rows) error {
 		var r SearchTopicRow
+		var pausedAt *time.Time
 		if err := rows.Scan(&r.TaskID, &r.Channel, &r.Parent, &r.Title, &r.FirstAt, &r.LastAt, &r.Count,
-			&r.Kinds, &r.Parties, &r.FirstMsg); err != nil {
+			&r.Kinds, &r.Parties, &r.FirstMsg, &pausedAt); err != nil {
 			return err
 		}
+		r.Pause = topicPauseOf(r.TaskID, TopicPause{TenantID: tenant}, pausedAt)
 		out = append(out, r)
 		return nil
 	})
@@ -623,7 +634,8 @@ func searchTopicsSQL(tenant string, q SearchQuery, sig bool, ids []string) (stri
 				(array_agg(msg` + first + `)[1] AS first_msg
 			FROM live GROUP BY task_id
 		)
-		SELECT task_id, channel, parent, title, first_at, last_at, n, kinds, parties, first_msg FROM t
+		SELECT task_id, channel, parent, title, first_at, last_at, n, kinds, parties, first_msg,
+			(SELECT tp.paused_at FROM topic_pauses tp WHERE ` + topicPausedOn(t) + `) AS paused_at FROM t
 		WHERE ` + where + page + `
 		ORDER BY last_at DESC, task_id DESC
 		LIMIT ` + c.arg(pgLimit(q.Limit))

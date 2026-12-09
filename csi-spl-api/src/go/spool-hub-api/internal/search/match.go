@@ -39,6 +39,7 @@ type Topic struct {
 	LastAt                         time.Time
 	Msgs                           []Msg
 	Labels                         []string // its label_ids (label:, spec 187 D19)
+	Paused                         bool     // a topic_pauses row holds it (is:paused, SPL-7627)
 }
 
 // Entity is a robot, user, channel, box, tenant or event.
@@ -197,6 +198,9 @@ func MatchTopic(n *Node, th Topic) bool {
 		case OpIn:
 			return inChannel(th.Channel, t)
 		case OpIs:
+			if t.Enum == "paused" {
+				return th.Paused
+			}
 			return t.Enum == "root" && th.Parent == ""
 		case OpTopic:
 			return th.TaskID == t.Value
@@ -256,6 +260,8 @@ func MatchEntity(n *Node, e Entity) bool {
 				return !e.Online
 			case "revoked":
 				return e.Revoked
+			case "paused":
+				return e.Type == TypeIssue && e.Status == PausedIssueStatus()
 			}
 		}
 		return false

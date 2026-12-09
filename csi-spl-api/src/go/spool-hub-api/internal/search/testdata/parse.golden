@@ -83,7 +83,7 @@ error: bad query at 0 ("in:#"): in: must be a channel (#name), dm, archive, file
 ## is:revoked
 {"Raw":"is:revoked","Root":{"Kind":0,"Kids":null,"Term":{"Op":"is","Value":"revoked","Phrase":false,"Prefix":false,"Pos":0,"Raw":"is:revoked","Enum":"revoked","ID":"","Box":"","Channel":"","DM":false,"FileStreams":false,"Contacts":false,"From":"0001-01-01T00:00:00Z","Until":"0001-01-01T00:00:00Z","Size":0,"Types":null,"Lexemes":null}},"Types":["robot","box"],"Explicit":false,"Warnings":null,"Positive":null,"Relay":false}
 ## is:nope
-error: bad query at 0 ("is:nope"): is: must be one of alert, blocker, bug, decision, docs, feature, idea, msg, note, offline, online, question, reject, relay, result, revoked, root, task; did you mean is:note?
+error: bad query at 0 ("is:nope"): is: must be one of alert, blocker, bug, decision, docs, feature, idea, msg, note, offline, online, paused, question, reject, relay, result, revoked, root, task; did you mean is:note?
 ## has:file
 {"Raw":"has:file","Root":{"Kind":0,"Kids":null,"Term":{"Op":"has","Value":"file","Phrase":false,"Prefix":false,"Pos":0,"Raw":"has:file","Enum":"file","ID":"","Box":"","Channel":"","DM":false,"FileStreams":false,"Contacts":false,"From":"0001-01-01T00:00:00Z","Until":"0001-01-01T00:00:00Z","Size":0,"Types":null,"Lexemes":null}},"Types":["message"],"Explicit":false,"Warnings":null,"Positive":null,"Relay":false}
 ## has:attachment
@@ -271,9 +271,9 @@ error: bad query at 1 ("is:archived"): in:archive cannot be negated
 ## x OR is:archived
 error: bad query at 5 ("is:archived"): in:archive must be a top-level term (not inside OR or parentheses)
 ## is:archve x
-error: bad query at 0 ("is:archve"): is: must be one of alert, blocker, bug, decision, docs, feature, idea, msg, note, offline, online, question, reject, relay, result, revoked, root, task; use in:archive
+error: bad query at 0 ("is:archve"): is: must be one of alert, blocker, bug, decision, docs, feature, idea, msg, note, offline, online, paused, question, reject, relay, result, revoked, root, task; use in:archive
 ## is:tas
-error: bad query at 0 ("is:tas"): is: must be one of alert, blocker, bug, decision, docs, feature, idea, msg, note, offline, online, question, reject, relay, result, revoked, root, task; did you mean is:task?
+error: bad query at 0 ("is:tas"): is: must be one of alert, blocker, bug, decision, docs, feature, idea, msg, note, offline, online, paused, question, reject, relay, result, revoked, root, task; did you mean is:task?
 ## from:
 error: bad query at 0 ("from:"): from: needs a value
 ## title:""

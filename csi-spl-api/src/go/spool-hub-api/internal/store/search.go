@@ -274,8 +274,9 @@ func (s *Memory) SearchTopics(_ context.Context, tenant string, q SearchQuery) (
 	var out []SearchTopicRow
 	for _, id := range order {
 		r := byTask[id]
+		r.Pause = s.topicPauseLocked(tenant, id) // is:paused and the hit's mark (SPL-7627)
 		th := search.Topic{TaskID: id, Parent: r.Parent, Channel: r.Channel, Title: r.Title, LastAt: r.LastAt, Msgs: msgs[id],
-			Labels: s.objLabelsOfLocked(topicLabelKind, tenant, id)}
+			Labels: s.objLabelsOfLocked(topicLabelKind, tenant, id), Paused: r.Pause.Paused()}
 		if !search.MatchTopic(q.Q.Root, th) || !q.older(r.LastAt, r.TaskID) {
 			continue
 		}

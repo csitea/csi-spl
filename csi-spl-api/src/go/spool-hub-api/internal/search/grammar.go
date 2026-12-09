@@ -22,8 +22,9 @@ import (
 // 1.8 (spec 187 row S2, SPL-6568): idle: and changed: on topics and issues;
 // key: and epic: on issues (spec 187 D23). 1.9 (spec 187 row S11,
 // SPL-7443): label: on topics and messages too, from the one label
-// catalogue (spec 187 D19).
-const Version = "1.9"
+// catalogue (spec 187 D19). 1.10 (SPL-7627): is:paused, the paused topics
+// and the on-hold issues.
+const Version = "1.10"
 
 // Limits (search-v1 §1, §2.1).
 const (
@@ -206,7 +207,8 @@ var Operators = []Operator{
 		"feature": {TypeMessage}, "bug": {TypeMessage}, "alert": {TypeMessage}, "question": {TypeMessage},
 		"idea": {TypeMessage}, "decision": {TypeMessage}, "docs": {TypeMessage},
 		"root": {TypeTopic}, "online": presence, "offline": presence, "revoked": {TypeRobot, TypeBox},
-	}, Applies: []Type{TypeMessage, TypeTopic, TypeRobot, TypeUser, TypeBox}, Example: "is:task", Doc: "message kind, root topic, presence or revoked pin; is:relay: agent-to-agent mail, which a search leaves out unless it asks (is:relay, from:, to: or topic:)"},
+		"paused": {TypeTopic, TypeIssue}, // SPL-7627: a paused topic, an on-hold issue
+	}, Applies: []Type{TypeMessage, TypeTopic, TypeRobot, TypeUser, TypeBox, TypeIssue}, Example: "is:task", Doc: "message kind, root topic, presence or revoked pin; is:paused: paused topics and on-hold issues; is:relay: agent-to-agent mail, which a search leaves out unless it asks (is:relay, from:, to: or topic:)"},
 	{Name: OpHas, Values: "enum", Enum: map[string][]Type{
 		"file": {TypeMessage}, "attachment": {TypeMessage}, "code": {TypeMessage},
 	}, Applies: []Type{TypeMessage}, Example: "has:file", Doc: "messages with attachments or a fenced code block"},
@@ -814,7 +816,7 @@ func typeSet(ts []Type) map[Type]bool {
 // word, so an operator-only query ("idle:30d") keeps its sections.
 func defaultTypes(root *Node) map[Type]bool {
 	cand := typeSet(DefaultTypes)
-	if !hasText(root) && !hasLabelTerm(root) {
+	if !hasText(root) && !hasLabelTerm(root) && !hasIsPaused(root) {
 		delete(cand, TypeIssue)
 	}
 	implied := map[Type]bool{}

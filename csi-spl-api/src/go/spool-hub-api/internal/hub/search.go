@@ -380,7 +380,8 @@ func topicSection(ctx context.Context, se store.Searcher, tenant string, q *sear
 		out.Results = append(out.Results, map[string]any{
 			"task_id": th.TaskID, "parent_task_id": strPtr(th.Parent), "channel": strPtr(th.Channel),
 			"title":    hl{th.Title, q.HighlightWords(th.Title)},
-			"first_ts": rfc(th.FirstAt), "last_ts": rfc(th.LastAt), "count": th.Count, "archived": q.Archive})
+			"first_ts": rfc(th.FirstAt), "last_ts": rfc(th.LastAt), "count": th.Count, "archived": q.Archive,
+			"paused": th.Pause.Paused()}) // SPL-7627: the hit says it is paused
 	}
 	return out, nil
 }
@@ -850,7 +851,8 @@ func issueEntities(ctx context.Context, is store.Issues, tenant string, q *searc
 			Key: key, Epic: epic, Changed: it.UpdatedAt},
 			map[string]any{"key": key, "number": it.Number, "title": hl{it.Title, q.HighlightSubstrings(it.Title)},
 				"status": it.Status, "priority": it.Priority, "assignee": strPtr(it.Assignee), "labels": labels,
-				"task_id": strPtr(it.TaskID), "updated_at": rfc(it.UpdatedAt)})
+				"task_id": strPtr(it.TaskID), "updated_at": rfc(it.UpdatedAt),
+				"paused": it.Status == search.PausedIssueStatus()}) // SPL-7627: on hold
 	}
 	return nil
 }

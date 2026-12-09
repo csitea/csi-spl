@@ -196,6 +196,7 @@ attachment without `bytes`, or a directory) matches neither.
 | `is:` | `root` | thread | `parent_task_id` is null |
 | `is:` | `online`, `offline` | robot, user, box | presence now (a live box socket; a human's open browser socket) |
 | `is:` | `revoked` | robot, box | the box pin is revoked |
+| `is:` | `paused` | thread, issue | a thread a `topic_pauses` row holds (spec 179), an issue whose status is `onhold` (`paused` is its input alias); each hit carries `"paused": true`. A query whose only operator is `is:paused` searches issues too (grammar 1.10, SPL-7627) |
 | `has:` | `file` [`attachment`] | message | `files[]` is not empty |
 | `has:` | `code` | message | the body has a fenced code block (a line starting with ```` ``` ````, CLE-3407) |
 | `thread:` | `<task_id>` (UUID) | message, thread, file | `task_id` = value |
@@ -299,10 +300,11 @@ whole word, case-insensitively. To open it: `GET /v1/view/topics/{task_id}`.
 ```json
 { "task_id": "…", "parent_task_id": null, "channel": "tasks",
   "title": { "text": "Migrate the hub to 0017", "highlights": [[0, 7]] },
-  "first_ts": "…", "last_ts": "…", "count": 4 }
+  "first_ts": "…", "last_ts": "…", "count": 4, "paused": false }
 ```
 
 Same fields and meaning as view-v1 §4.3 (`title.text` = its `subject`).
+`paused` (grammar 1.10, SPL-7627): a `topic_pauses` row holds the thread.
 
 ### 4.3 `file`
 

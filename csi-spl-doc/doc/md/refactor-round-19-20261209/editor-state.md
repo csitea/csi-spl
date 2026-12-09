@@ -8,14 +8,15 @@ Editor c-187 (claude), issue SPL-7614, task `dispatch-refactor-20261209`, round 
 - It is on `wip/c-187-r19-plan`, not `review/c001-refactor-round-19-20261209-planner`: c-001 note b5bb56c0 (20:35Z) said no pre-push gate on this box, wip/ pushes only. The review/ push's gate was stopped with `do_stop_pre_push`, so that push was refused and nothing reached review/ or master.
 - Sent the dispatch holder (c-003, task `dispatch-refactor-20261209`, msg 195e7a46, 20:36Z) the sha, the rows, the R3 checks, and the ask for one agy panel seat on `8b46ce23c8`.
 
+- Panel a-270@<box2> (agy) on `8b46ce23c8`: FAIL, W1-W4 (holder send-back, c-003@sat msg ece2b52c). Rulings: row 06 stays; one batched guide edit. v0.2 folds W1-W4 in: 8 rows, 2 waves, row 04 dropped (plan section 8).
+
 ## Waiting on
 
-- The agy panel seat's verdict, and its review line passing `do_spl_review_line_check` (rc 0).
+- a-270@<box2> re-signing v0.2, and its review line passing `do_spl_review_line_check` (rc 0).
 - c-001 lifting the gate hold (b5bb56c0). Then push the plan to `review/c001-refactor-round-19-20261209-planner` and, after the GO, ask c-001 for a land slot.
 
 ## Next
 
-- Fold the panel's notes into v1.0. Write the row briefs `brief-r19-01.md` .. `brief-r19-09.md` in this directory. In plan 1.1, note that `wip/c-187-r19-plan` now matches the remote-heads glob: it was created after that read, and round 19's prune removes it.
-- After rows 01 and 06 land: one developer-guide edit (plan section 3).
+- v1.0 after the re-sign. Write the row briefs `brief-r19-01.md` .. `brief-r19-09.md` (no 04) in this directory. - After rows 01 and 06 land: one developer-guide edit (plan section 3).
 - When every row is served: the close record, with `Closes: SPL-7614` in its last paragraph, and the retro.
 - Exit only on a message on the task whose body starts with ACCEPTED.

@@ -81,17 +81,18 @@ describe('first-screen graph', () => {
     /* OperatorPane.vue built each vendor label as a prefix plus the vendor, so the prefix rule
        kept all 34 tenant_settings.split_* keys (the Agent split page's texts) in core */
     const { AGENT_CAP_VENDORS, AGENT_CAP_VENDOR_LABELS } = await import('../../src/utils/agent-caps.mjs')
-    /* SPL-7577: OperatorPane.vue itself is on demand now; agent-caps.mjs, which names the labels, is still reached */
-    assert.ok(reached.has('utils/agent-caps.mjs'))
+    /* SPL-7577: OperatorPane.vue itself is on demand; SPL-7606: agent-caps.mjs, which names the labels,
+       is reached no more (the rail store reads operator-probe-core.mjs, spool-client-lazy.mjs is on
+       demand), so the labels left core as well */
+    assert.ok(!reached.has('utils/agent-caps.mjs'))
     const leaves = new Set(leafKeys(en))
     for (const v of AGENT_CAP_VENDORS) {
       const k = AGENT_CAP_VENDOR_LABELS[v]
       assert.equal(k, `tenant_settings.split_${v}`)
       assert.ok(leaves.has(k), k)
-      assert.equal(keep.has(k), true, k)
     }
     const inCore = [...leaves].filter((k) => k.startsWith('tenant_settings.split_') && keep.has(k))
-    assert.equal(inCore.length, AGENT_CAP_VENDORS.length, inCore.join(' '))
+    assert.deepEqual(inCore, [])
     assert.equal(keep.has('tenant_settings.split_kinds_title'), false)
   })
 })
@@ -156,6 +157,17 @@ describe('split', () => {
   it('keeps the local dev toolbar out of core: a deployed page never downloads its text (spec 148 B7)', () => {
     assert.ok(![...keep].some((k) => k.startsWith('dev_toolbar.')), [...keep].filter((k) => k.startsWith('dev_toolbar.')).join(' '))
   })
+  it('keeps the admin, monitoring, event log, checkout and contact words out of core: mocks and three on-demand hub clients (SPL-7606)', () => {
+    /* in core they kept ~220 keys (1387 -> 1165) and ~3 KB gzip on ci_home_gzip_kb */
+    for (const m of ['utils/spool-client-mock.mjs', 'utils/tenant-users-mock.mjs', 'utils/tenant-settings-mock.mjs', 'utils/spool-client-lazy.mjs', 'utils/checkout-client.ts', 'utils/contacts-client.mjs']) {
+      assert.ok(!reached.has(m), m)
+    }
+    for (const ns of ['monitoring.', 'events.kind.', 'events.level.', 'events.col_', 'contacts.error_', 'contacts.import.', 'checkout.error', 'box_lock.err_']) {
+      assert.ok(![...keep].some((k) => k.startsWith(ns)), `${ns}: ${[...keep].filter((k) => k.startsWith(ns)).join(' ')}`)
+    }
+    /* the first screen's own words stay: the composer still sends, the sidebar still lists */
+    assert.ok(reached.has('utils/spool-client.mjs'))
+  })
   it('writes the rest as compiled messages (runtime-only vue-i18n has no compiler)', () => {
     const code = compiledModule({ x: { y: 'Hello', z: 'Hi {name}' } }, 'x.mjs')
     assert.match(code, /"z": \{"t":0,"b":\{"t":2/)
@@ -173,7 +185,7 @@ describe('loader gates', () => {
     assert.ok(!isFirstScreenRoute({ name: undefined }))
   })
   it('the Settings modal is mounted only on ?settings=, which the loader awaits', () => {
-    assert.deepEqual(Object.keys(ON_DEMAND_COMPONENTS), ['components/SettingsDialog.vue', 'components/ChannelWorkspaceMoveDialog.vue', 'components/ChannelPropertiesDialog.vue', 'components/OperatorPane.vue', 'components/ReleaseNotesDialog.vue', 'components/StatusPicker.vue', 'components/ComposerStatusLine.vue', 'components/DemoIntro.vue', 'components/AttachmentRemoveX.vue', 'components/PollBody.vue', 'components/PollForm.vue', 'components/TopicTagsBar.vue', 'components/SearchErrorNotice.vue', 'components/PlainErrorNotice.vue', 'components/AwaitReply.vue', 'components/FeedEmpty.vue', 'components/ComposerDraftState.vue', 'components/TabletStrip.vue', 'components/OfflineBanner.vue', 'components/DevToolbar.vue', 'utils/topic-lane.mjs', 'components/TopicCloseConfirm.vue', 'utils/topic-free-notice.mjs', 'utils/topic-free.mjs', 'components/ScheduledTasksDialog.vue', 'components/TopicLoopDeleteConfirm.vue', 'components/DotDiagram.vue'])
+    assert.deepEqual(Object.keys(ON_DEMAND_COMPONENTS), ['components/SettingsDialog.vue', 'components/ChannelWorkspaceMoveDialog.vue', 'components/ChannelPropertiesDialog.vue', 'components/OperatorPane.vue', 'components/ReleaseNotesDialog.vue', 'components/StatusPicker.vue', 'components/ComposerStatusLine.vue', 'components/DemoIntro.vue', 'components/AttachmentRemoveX.vue', 'components/PollBody.vue', 'components/PollForm.vue', 'components/TopicTagsBar.vue', 'components/SearchErrorNotice.vue', 'components/PlainErrorNotice.vue', 'components/AwaitReply.vue', 'components/FeedEmpty.vue', 'components/ComposerDraftState.vue', 'components/TabletStrip.vue', 'components/OfflineBanner.vue', 'components/DevToolbar.vue', 'utils/topic-lane.mjs', 'components/TopicCloseConfirm.vue', 'utils/topic-free-notice.mjs', 'utils/topic-free.mjs', 'components/ScheduledTasksDialog.vue', 'components/TopicLoopDeleteConfirm.vue', 'components/DotDiagram.vue', 'utils/spool-client-lazy.mjs', 'utils/checkout-client.ts', 'utils/contacts-client.mjs'])
     /* spec 182 "On a phone" (SPL-7622): a loop's delete confirm opens only once its strings are merged */
     assert.match(read('src/components/TopicLoopDeleteConfirm.vue'), /const ready = computed\(\(\) => te\('feed\.loop_delete\.title'\)\)/)
     assert.equal(keep.has('feed.loop_delete.title'), false)

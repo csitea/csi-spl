@@ -4,15 +4,17 @@
  * right-click menu (SidebarRowMenu, MessageMenu), an issue's and an epic's
  * menu (useIssueCtxMenu menuItemsFor) and the open issue's header buttons
  * (IssueDetailActions, which only emits, so pages/issues.vue needs no
- * wiring). Every entry calls open(scope); the dialog lists that object's
- * tasks and its "New task" binds the scope (bindTaskScope).
+ * wiring). Every entry calls open(scope), an issue or an epic openIssue(row);
+ * the dialog lists that object's tasks and its "New task" binds the scope
+ * (bindTaskScope).
  *
- * In the shape of useAddToNote.ts: the dialog's chunk is fetched on the
- * first open and mounted once, into its own node with the app's context,
- * so the first screen pays nothing for it.
+ * The first screen holds only this: the dialog is mounted by
+ * utils/scheduled-tasks-mount.ts, fetched on the first open. That lazy
+ * module carries the dialog's own import and its preload list, which here
+ * would cost the home set ~0.5 KB gzip (R7 W1, ci_home_gzip_kb).
  */
-import { h, render } from 'vue'
 import type { TaskScope } from '~/utils/scheduled-tasks'
+import { issueTaskScope } from '~/utils/task-scope.mjs'
 
 type TasksDialog = { show(scope: TaskScope): void }
 
@@ -23,16 +25,14 @@ export function useScheduledTasksDialog() {
 
   function open(scope: TaskScope | null) {
     if (!import.meta.client || !scope || !scope.id) return
-    dialog ||= import('~/components/ScheduledTasksDialog.vue').then((m) => {
-      const host = document.createElement('div')
-      document.body.appendChild(host)
-      const vnode = h(m.default)
-      vnode.appContext = nuxt.vueApp._context
-      render(vnode, host)
-      return vnode.component!.exposed as unknown as TasksDialog
-    })
+    dialog ||= import('~/utils/scheduled-tasks-mount').then((m) => m.mountTasksDialog(nuxt.vueApp._context))
     void dialog.then((d) => d.show(scope)).catch(() => { dialog = null })
   }
 
-  return { open }
+  /** an issue or an epic row (6.2, D23): a level-1 row binds epic:<KEY>, any other key:<KEY> */
+  function openIssue(issue: { key?: string, level?: number, top?: boolean } | null | undefined) {
+    open(issueTaskScope(issue))
+  }
+
+  return { open, openIssue }
 }

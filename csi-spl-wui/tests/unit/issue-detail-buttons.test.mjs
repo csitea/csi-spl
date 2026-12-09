@@ -18,14 +18,14 @@ const comp = src('src/components/IssueDetailActions.vue')
 const ctxMenu = src('src/composables/useIssueCtxMenu.ts')
 const tmpl = page.slice(0, page.indexOf('<script'))
 
-describe('IssueDetailActions: Copy link, Add to note, Scheduled tasks, Archive, Delete, in that order', () => {
+describe('IssueDetailActions: Copy link, Scheduled tasks, Add to note, Archive, Delete, in that order', () => {
   it('draws the buttons with the menu labels as tooltip and aria-label (spec 155 B8: Add to note before Archive)', () => {
     const ids = [...comp.matchAll(/\{ id: '(\w+)', icon: '(\w+)', labelKey: '([\w.]+)'/g)].map((m) => [m[1], m[2], m[3]])
     assert.deepEqual(ids, [
       ['copy', 'copy', 'issues_menu.copy_link'],
-      ['note', 'notes', 'issues_menu.add_to_note'],
-      /* spec 187 6.2 (D23, row S8): the one Scheduled tasks dialog, after Add to note */
+      /* spec 187 6.2 (D23, row S8): the one Scheduled tasks dialog, after Copy link; Add to note stays right before Archive (C27) */
       ['tasks', 'calendar', 'tasks.menu'],
+      ['note', 'notes', 'issues_menu.add_to_note'],
       ['archive', 'archive', 'issues_menu.archive'],
       ['delete', 'delete', 'issues_menu.delete'],
     ])

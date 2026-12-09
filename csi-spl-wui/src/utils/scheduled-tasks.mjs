@@ -15,6 +15,10 @@
  */
 import { cronNextTimes, parseCron, zoneCivil, zoneInstant } from './task-cron.mjs'
 
+/** The editor's form, which its When and What steps inject (R7 W1: no defineModel, whose useModel
+    would join the shared vue chunk every page preloads). */
+export const SCHED_TASK_FORM = 'sched-task-form'
+
 /** @typedef {import('./scheduled-tasks').TaskForm} TaskForm */
 /** @typedef {import('./scheduled-tasks').TaskScope} TaskScope */
 /** @typedef {import('./scheduled-tasks').TaskSummaryPart} TaskSummaryPart */
@@ -335,18 +339,8 @@ export function taskScopeLeaf(scope) {
   return { topic: `topic:${scope.id}`, issue: `key:${scope.id}`, epic: `epic:${scope.id}` }[scope.kind] || ''
 }
 
-/**
- * The "Scheduled tasks" scope of an issue or an epic row: a level-1 row
- * (epic or feature) binds `epic:<KEY>`, any other `key:<KEY>` (6.2, D23).
- * @param {{ key?: string, level?: number, top?: boolean } | null | undefined} issue
- * @returns {TaskScope | null}
- */
-export function issueTaskScope(issue) {
-  const key = String((issue && issue.key) || '')
-  if (!key) return null
-  const top = issue.top === true || Number(issue.level) === 1
-  return { kind: top ? 'epic' : 'issue', id: key, title: key }
-}
+/** An issue's or an epic's scope (6.2, D23): its own module, the first screen runs it (R7 W1). */
+export { issueTaskScope } from './task-scope.mjs'
 
 /**
  * What the viewer may do with a listed task (D3, D17): an admin (a holder

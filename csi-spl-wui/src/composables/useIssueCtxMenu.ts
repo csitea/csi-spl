@@ -11,7 +11,6 @@ import { issueTarget } from '~/composables/useIssueActConfirm'
 import type { IssueMenuItem } from '~/components/IssueRowMenu.vue'
 import type { IssuesApi } from '~/composables/issuesPageTypes'
 import { useScheduledTasksDialog } from '~/composables/useScheduledTasksDialog'
-import { issueTaskScope } from '~/utils/scheduled-tasks.mjs'
 
 /**
  * SPL-1226: the right-click / long-press context menu of a row, a card, the
@@ -184,7 +183,7 @@ function useRunIssueItem(o: IssueCtxMenuOpts, closeCtxMenu: () => void, editTarg
   const tasksDialog = useScheduledTasksDialog()
   return function runIssueItem(id: string, tg: IssueMenuTarget, pt: { x: number, y: number }) {
     if (id === 'edit') { void editTarget(tg); return }
-    if (id === 'tasks') { closeCtxMenu(); tasksDialog.open(issueTaskScope(tg)); return }
+    if (id === 'tasks') { closeCtxMenu(); tasksDialog.openIssue(tg); return }
     if (id === 'parent') { closeCtxMenu(); void o.openIssueKey(tg.parent || ''); return }
     if (id === 'copy') { void o.copyText(issueLinkFor(tg), tg.key); return }
     if (id === 'hold') { closeCtxMenu(); void o.save(tg.key, { status: 'onhold' }); return }

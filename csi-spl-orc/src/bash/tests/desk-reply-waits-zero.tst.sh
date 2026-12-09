@@ -46,7 +46,7 @@ cat >"$T/card" <<'STUB'
 echo "$* CARD_FETCH=${CARD_FETCH:-unset}" >>"$CARD_DIR/card-calls"
 printf '## %s\n' "${*: -1}"
 if [ -f "$CARD_DIR/waits" ]; then printf '\n**Waits**: %s.\n' "$(cat "$CARD_DIR/waits")"
-else echo "2026-12-10T00:00:00Z INFO the dispatch lease is held on sat, this box is tnk: the cards are kept there"; fi
+else echo "2026-12-10T00:00:00Z INFO the dispatch lease is held on box-a, this box is box-b: the cards are kept there"; fi
 exit "$(cat "$CARD_DIR/card-rc" 2>/dev/null || echo 0)"
 STUB
 chmod +x "$T/card"
@@ -126,7 +126,7 @@ post "${M[0]}" note 0 DESK_WAITS_LEASE_CONF="$T/none.conf"
 sent && warned && pass "no lease.conf: sent with one WARN" || fail "no lease.conf was not sent unchecked: $(why)"
 rm -f "$T/waits"
 post "${M[0]}"
-sent && warned && grep -q 'held on sat' "$T/e" && pass "off the lease box (no Waits line): sent, the WARN quotes the print" ||
+sent && warned && grep -q 'held on box-a' "$T/e" && pass "off the lease box (no Waits line): sent, the WARN quotes the print" ||
   fail "off the lease box was not sent: $(why)"
 waits 0 0 1 0; echo 1 >"$T/card-rc"
 post "${M[0]}"

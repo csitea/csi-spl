@@ -81,11 +81,51 @@ function resolveImport(from, spec) {
   return null
 }
 
+// SPL-7606, `staticOnly`: a static import, never a dynamic one; a tag or a
+// call names an auto-import only when the file binds no such name itself
+// (`const TopicPane = defineAsyncComponent(...)`, `const { mockMe } = await
+// import(...)`, an imported name).
+const STATIC_IMPORT_RE = /(?:\bfrom\s*|\bimport\s+)["'`]([^"'`]+)["'`]/g
+const LOCAL_RE = /\b(?:const|let|var|function|class)\s+([A-Za-z_$][\w$]*)/g
+const LOCAL_LIST_RE = /\b(?:const|let|var|import)\s*(?:type\s+)?\{([^}]*)\}/g
+
+/** The names a file binds itself (declared, destructured or imported). */
+function localNames(src) {
+  const out = new Set()
+  for (const m of src.matchAll(LOCAL_RE)) out.add(m[1])
+  for (const m of src.matchAll(LOCAL_LIST_RE)) {
+    for (const part of m[1].split(",")) {
+      const name = part.split(/\bas\b|:/).pop().trim()
+      if (name) out.add(name)
+    }
+  }
+  return out
+}
+
+/** The files one file reaches: imports, rendered components, auto-imports. */
+function fileEdges(f, src, { comps, autos, staticOnly }) {
+  const local = staticOnly ? localNames(src) : new Set()
+  const free = (name) => !local.has(name)
+  const next = []
+  for (const m of src.replace(TYPE_IMPORT_RE, '').matchAll(staticOnly ? STATIC_IMPORT_RE : IMPORT_RE)) next.push(resolveImport(f, m[1]))
+  const tags = staticOnly ? /<(?!Lazy|lazy-)([A-Za-z][\w-]*)/g : /<(?:Lazy|lazy-)?([A-Za-z][\w-]*)/g
+  for (const m of src.matchAll(tags)) if (free(m[1])) next.push(comps.get(m[1]))
+  const resolved = staticOnly ? /resolveComponent\(\s*["'](?!Lazy)([\w-]+)["']/g : /resolveComponent\(\s*["'](?:Lazy)?([\w-]+)["']/g
+  for (const m of src.matchAll(resolved)) next.push(comps.get(m[1]))
+  for (const m of src.matchAll(/\b([A-Za-z_$][\w$]{3,})\s*\(/g)) if (free(m[1])) next.push(autos.get(m[1]))
+  return next
+}
+
 /**
  * Every source file the first screen can execute or render.
+ * `pages`: the first-screen pages to start from (default every one).
+ * `staticOnly` (SPL-7606): only what loads with the first download, the
+ * static closure: no dynamic import(), no <Lazy...> or async component, and
+ * the on-demand components count (they are statically imported all the same).
+ * @param {{ pages?: string[], staticOnly?: boolean }} [opts]
  * @returns {Set<string>} absolute paths
  */
-export function firstScreenFiles() {
+export function firstScreenFiles({ pages: startPages = Object.values(FIRST_SCREEN_PAGES), staticOnly = false } = {}) {
   const all = walk(SRC)
   const text = new Map(all.map((f) => [f, readFileSync(f, "utf8")]))
   const pages = all.filter((f) => f.startsWith(join(SRC, "pages") + "/"))
@@ -103,24 +143,18 @@ export function firstScreenFiles() {
     for (const m of text.get(f).matchAll(EXPORT_RE)) if (m[1].length > 3) autos.set(m[1], f)
   }
   const entries = [
-    ...Object.values(FIRST_SCREEN_PAGES).map((p) => join(SRC, p)),
+    ...startPages.map((p) => join(SRC, p)),
     ...all.filter((f) => /^(app\.vue|error\.vue|(layouts|plugins|middleware|app)\/)/.test(relative(SRC, f))),
   ]
   // Mounted only behind a gate the runtime loader awaits (i18n-first-screen.mjs).
-  const onDemand = new Set(Object.keys(ON_DEMAND_COMPONENTS).map((p) => join(SRC, p)))
+  const onDemand = staticOnly ? new Set() : new Set(Object.keys(ON_DEMAND_COMPONENTS).map((p) => join(SRC, p)))
   const seen = new Set()
   const queue = [...entries]
   while (queue.length) {
     const f = queue.pop()
     if (seen.has(f) || !text.has(f)) continue
     seen.add(f)
-    const src = text.get(f)
-    const next = []
-    for (const m of src.replace(TYPE_IMPORT_RE, '').matchAll(IMPORT_RE)) next.push(resolveImport(f, m[1]))
-    for (const m of src.matchAll(/<(?:Lazy|lazy-)?([A-Za-z][\w-]*)/g)) next.push(comps.get(m[1]))
-    for (const m of src.matchAll(/resolveComponent\(\s*["'](?:Lazy)?([\w-]+)["']/g)) next.push(comps.get(m[1]))
-    for (const m of src.matchAll(/\b([A-Za-z_$][\w$]{3,})\s*\(/g)) next.push(autos.get(m[1]))
-    for (const n of next) {
+    for (const n of fileEdges(f, text.get(f), { comps, autos, staticOnly })) {
       // Another page is reached through the router, never by the first screen.
       if (n && !seen.has(n) && !onDemand.has(n) && !(pages.includes(n) && !entries.includes(n))) queue.push(n)
     }

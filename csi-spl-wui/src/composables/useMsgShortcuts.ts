@@ -19,6 +19,7 @@
 import { useSessionStore } from '~/stores/session'
 import { useTopicStore } from '~/stores/topic'
 import { usePhone } from '~/composables/useTouchUi'
+import { useMsgShortcutsHelp } from '~/composables/useMsgShortcutsHelp'
 import { offeredItems, shortcutFor, shortcutsOn } from '~/utils/msg-shortcuts.mjs'
 import { cardEnterAction, shortcutAction, wantsPanelCard } from '~/utils/msg-shortcuts-dispatch.mjs'
 import { OVERLAY_OPEN, PANEL, TOPIC_PANE, backToPane, holdPanelFocus, intoPane, jumpInTopic, stepFeedSelection } from '~/utils/msg-shortcuts-dom.mjs'
@@ -39,8 +40,8 @@ type CardEntry = {
 }
 
 const cards = new Map<HTMLElement, CardEntry>()
-/** Shift + ? : the list of every key (MsgShortcutsHelp in the layout) */
-const helpOpen = ref(false)
+/** Shift + ? : the list of every key (MsgShortcutsHelp in the layout; useMsgShortcutsHelp.ts) */
+const helpOpen = useMsgShortcutsHelp()
 let listening: ((ev: KeyboardEvent) => void) | null = null
 
 /** Is the switch on (Settings -> Behaviour; never picked = on)? */
@@ -48,10 +49,6 @@ export function useMsgShortcutsOn() {
   const session = useSessionStore()
   const phone = usePhone()
   return computed(() => shortcutsOn(session.claims?.keyboard_shortcuts) && !phone.value)
-}
-
-export function useMsgShortcutsHelp() {
-  return helpOpen
 }
 
 /** The card the keys act on: the focused one, else (focus on <body>) the selected one. */

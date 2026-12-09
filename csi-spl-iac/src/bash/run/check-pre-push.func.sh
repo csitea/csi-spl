@@ -82,6 +82,10 @@
 # @param PRE_PUSH_PASS (optional) - whole-tree pass record, default pre-push.tree.pass beside PRE_PUSH_CACHE
 # @param PRE_PUSH_SKIP_PASSED (optional) - 1 = return PASS at once when this exact clean tree, parts set,
 # @param        tier, merge-base and gate code already passed whole (the pre-push hook sets it)
+# @param PRE_PUSH_CARRY_PARTS (optional) - parts whose green verdict carries (SPL-7579): the pre-push hook sets it
+# @param        only on do_spl_push_master's own marked push after a gate that PASSED lost the push to a master
+# @param        move on paths disjoint from the lane's; of them, the slot parts (PRE_PUSH_SLOT_PARTS) read
+# @param        PASS-carried and do not run, every other part runs; such a run never writes the tree-pass record
 # @param PRE_PUSH_NO_CACHE (optional) - 1 = ignore the green cache and the tree-pass record (always run)
 # @param PRE_PUSH_PART_TIMEOUT (optional) - seconds per part, every part on both tiers, unless that
 # @param        part's own variable is set: PRE_PUSH_{API,IAC,ORC}_FULL_TIMEOUT (full tier),
@@ -404,7 +408,7 @@ _pp_tree_pass_has() {  # <key>
 }
 # Would this run, if green, vouch for the whole tree? (see the record above)
 _pp_tree_pass_eligible() {  # <only>
-  [[ -z "$1" && "${PRE_PUSH_LINT:-1}" != 0 && -z "${PRE_PUSH_LINT_ONLY:-}" ]]
+  [[ -z "$1" && "${PRE_PUSH_LINT:-1}" != 0 && -z "${PRE_PUSH_LINT_ONLY:-}" && -z "${_PP_CARRY:-}" ]]
 }
 _pp_tree_pass_add() {  # <key>
   [[ -n "$1" ]] || return 0
@@ -1123,10 +1127,23 @@ _pp_run() {  # <label> <fn> <tree> <base> [<part>]
       return 0
     fi
   fi
+  _pp_carried "$label" "$part" && return 0
   # the part's time starts once it holds its slot: a queue wait is no part time
   _pp_slot_take "$part" "$tree"
   _pp_run_exec "$label" "$fn" "$tree" "$base" "$part" "$key" "$SECONDS"
   _pp_slot_drop
+}
+# The fast path's carry (SPL-7579, do_spl_push_master): 0 (and a PASS-carried
+# verdict) when <part> is in _PP_CARRY and takes a gate slot. Only the heavy
+# parts carry; a cheap one (hygiene, stale-tree, commit-links, lint-*) always
+# runs, as it reads the commit range or the base that the rebase changed.
+_pp_carried() {  # <label> <part>
+  [[ -n "$2" && -n "${_PP_CARRY:-}" && " $_PP_CARRY " == *" $2 "* ]] || return 1
+  [[ " ${PRE_PUSH_SLOT_PARTS-$_PP_SLOT_PARTS} " == *" $2 "* ]] || return 1
+  _pp_record "$1 (carried: green on the lane's gated tree; master moved on disjoint paths)" "PASS" 0
+  _pp_verdict "$2" PASS-carried 0 "fast-path=SPL-7579"
+  do_log "INFO pre-push: PASS $1 (carried: it passed on the lane's gated tree, and master moved only on paths the lane does not change)"
+  return 0
 }
 # The part itself, after _pp_run's cache and tool checks: the run, and on a
 # failure the re-check of the same part on the base ref (under the same slot).
@@ -1572,7 +1589,9 @@ do_check_pre_push() {
   local _PP_PASS="${PRE_PUSH_PASS:-$(dirname "$_PP_CACHE")/pre-push.tree.pass}" _PP_SKIP="${PRE_PUSH_SKIP_PASSED:-0}"
   # Not inherited by the parts: the iac suite's own tests run this gate on
   # throwaway trees, and must neither skip on nor write to the caller's record.
-  export -n PRE_PUSH_SKIP_PASSED PRE_PUSH_PASS 2>/dev/null || true
+  # Nor the carry (SPL-7579): a part's own gate runs carry nothing.
+  local _PP_CARRY="${PRE_PUSH_CARRY_PARTS:-}"
+  export -n PRE_PUSH_SKIP_PASSED PRE_PUSH_PASS PRE_PUSH_CARRY_PARTS 2>/dev/null || true
   local _PP_TOP="$tree" _PP_HEAD
   _PP_HEAD="$(git -C "$tree" rev-parse --short HEAD 2>/dev/null || echo '?')"
 

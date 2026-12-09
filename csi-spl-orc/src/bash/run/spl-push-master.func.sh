@@ -22,6 +22,9 @@
 # @description c-462's tree mid-push: HEAD was origin's head, read PUSHED; SPL-2574);
 # @description a push refused because the branch moved is retried
 # @description up to PUSH_RETRIES times. It ends by writing ONE status file:
+# @description THE FAST PATH (SPL-7579, the comment above _spl_push_master_gate_passed): after a try whose gate
+# @description PASSED lost the push to a master move, a rebase over master paths DISJOINT from the lane's
+# @description pushes with <state>/carry: the gate re-runs its cheap parts and marks its slot parts PASS-carried.
 # @description `PUSHED <sha>` only when <sha> is on <remote>/<branch> after a fresh
 # @description fetch (+ `landed_rc=` of `git-fetch-fresh.sh --landed`), else GAVE-UP;
 # @description a HEAD that moved during the push is logged whatever the verdict;
@@ -55,6 +58,7 @@
 # @param PUSH_REMOTE (optional) - default origin
 # @param PUSH_BRANCH (optional) - default master; a review/* branch skips the R7 review-line check only; unset or master is refused when the AGENT_ID's brief says "to the branch `review/<x>` only"
 # @param PUSH_RETRIES (optional) - pushes refused because the branch moved, retried; default 4
+# @param PUSH_FAST_RETRIES (optional) - fast-path tries (SPL-7579) after a gate that passed lost the push to a master move on disjoint paths; default 3, 0 = off
 # @param PUSH_GIT_NAME, PUSH_GIT_EMAIL (optional) - the identity for the rebase and the check; default HEAD's author
 # @example AGENT_ID=c-050 ./run -a do_spl_push_master
 # @example AGENT_ID=c-050 PUSH_CMD=status ./run -a do_spl_push_master
@@ -380,13 +384,26 @@ _spl_push_master_marked() {
 # long as the push. <sha> defaults to HEAD only for callers that test the hook.
 # The destination is a full refname: git refuses a sha pushed to a short name
 # that is not on the remote yet ("not a full refname", SPL-4317).
+# [<carry parts>]: the fast path's <state>/carry (`parts=<list>`), which the
+# hook reads only on this marked push and only while it runs (SPL-7579).
 _spl_push_master_git_push() {
   local tok rc
   tok="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
   printf '%s\n' "$tok" >"$PUSH_STATE/push.token"
+  rm -f "$PUSH_STATE/carry"
+  [[ -n "${5:-}" ]] && printf 'parts=%s\n' "$5" >"$PUSH_STATE/carry"
   SPL_PUSH_MASTER_TOKEN="$tok" SPL_PUSH_MASTER_STATE="$PUSH_STATE" git push "$1" "${4:-HEAD}:refs/heads/${2#refs/heads/}" >"$3" 2>&1; rc=$?
-  rm -f "$PUSH_STATE/push.token"
+  rm -f "$PUSH_STATE/push.token" "$PUSH_STATE/carry"
   return "$rc"
+}
+
+# _spl_push_master_carry - prints the carried parts of the worker's own push:
+# the `parts=` line of <SPL_PUSH_MASTER_STATE>/carry, only when the push is
+# marked (_spl_push_master_marked); nothing otherwise. The pre-push hook
+# hands it to the gate as PRE_PUSH_CARRY_PARTS (SPL-7579).
+_spl_push_master_carry() {
+  _spl_push_master_marked || return 0
+  sed -n '/^parts=/{s/^parts=//p;q}' "$SPL_PUSH_MASTER_STATE/carry" 2>/dev/null | tr -cd 'a-z0-9 -'
 }
 
 # _spl_push_master_head_moved <sha> - 0 (and logs it) when HEAD is no longer
@@ -416,72 +433,161 @@ _spl_push_master_fetch() {
   bash "$PUSH_FETCH" -C "$PUSH_WT" --remote "$remote" --branch "$branch" "$@" >&2
 }
 
+# THE FAST PATH (SPL-7579). On a busy night a box's 2 gate slots had 8..13
+# lanes in line: the gate inside `git push` took 1..2 h, master moved
+# meanwhile, the push was refused, and the full re-gate on the rebased tree
+# lost again (48 h to 2026-12-09: 27 such tries on one box, 26.6 h of gate;
+# 13 and 10.9 h on the other; c-748 re-ran orc + orc-features 6 times). The
+# heavy parts' green cache is keyed on a whole dir (all of csi-spl-orc), so
+# any master commit there missed it. So: once a try's gate PASSED on the lane's
+# tree and the push was refused only because master moved, the worker keeps
+# that try as its ANCHOR (sha, base, planned parts). On the next try, after a
+# clean rebase, it compares the paths the lane changes (anchor base...anchor
+# sha) with the paths master gained (anchor base..new base). DISJOINT, the
+# lane's own diff unchanged by the rebase, and no gate code among master's
+# paths: it pushes with <state>/carry naming the anchor's parts; the hook
+# reads that file on the worker's own marked push only, and the gate marks
+# those of them that take a gate slot PASS-carried, re-running every cheap
+# part (hygiene, stale-tree, owner-orders, commit-links, lint-*, release
+# note). At most PUSH_FAST_RETRIES such tries, each on top of the full
+# tries. Overlap, a gate code change, or the budget spent: the full re-gate,
+# as before. A gate that FAILED never makes an anchor.
+
+# _spl_push_master_gate_passed <push output> - 0 when the gate ran in this
+# push and its last verdict was a pass (_spl_push_master_failed's rule) and a
+# PRE_PUSH_PLAN line names its parts.
+_spl_push_master_gate_passed() {
+  local passed refused
+  passed="$(_spl_push_master_last_line 'pre-push: (all parts PASSED|PASS -- this exact tree)' "$1")"
+  refused="$(_spl_push_master_last_line '^pre-push: REFUSED' "$1")"
+  (( passed > 0 && passed > refused )) && grep -q '^PRE_PUSH_PLAN .*parts=' "$1"
+}
+
+# _spl_push_master_plan_parts <push output> - the parts of the FIRST
+# PRE_PUSH_PLAN line: the hook's gate prints it before any part runs, and a
+# part's own tests (the iac suite runs this gate) print theirs after it.
+_spl_push_master_plan_parts() {
+  grep -m 1 '^PRE_PUSH_PLAN .*parts=' "$1" | sed 's/.*parts=//'
+}
+
+# _spl_push_master_fast_ok <anchor base> <anchor sha> <new base> - 0 when the
+# fast path may push the rebased HEAD (see above); logs the paths compared
+# and the decision either way.
+_spl_push_master_fast_ok() {
+  # Master paths that change the gate itself: a move that touches one re-gates
+  # fully. Local, not a top-level constant: the run.sh index keeps this file lazy.
+  local gate_rx='^(csi-spl-iac/src/bash/run/(check-pre-push|check-release-note)[^/]*|csi-spl-iac/lib/bash/funcs/gate-slot[^/]*|csi-spl-orc/src/bash/features/spawn-agents/hooks/pre-push|csi-spl-orc/src/bash/run/spl-push-master\.func\.sh)$'
+  local lane now mast both gate
+  lane="$(git diff --name-only --no-renames "$1...$2" 2>/dev/null | sort -u)"
+  now="$(git diff --name-only --no-renames "$3...HEAD" 2>/dev/null | sort -u)"
+  mast="$(git diff --name-only --no-renames "$1" "$3" 2>/dev/null | sort -u)"
+  echo "$(date -u +%TZ) fast path: lane paths $(grep -c . <<<"$lane") (${2:0:12} vs ${1:0:12}), master gained $(grep -c . <<<"$mast") (${1:0:12}..${3:0:12})"
+  [[ -n "$lane" && "$lane" == "$now" ]] ||
+    { echo "$(date -u +%TZ) fast path: NO, the lane's paths after the rebase differ from the gated tree's: full re-gate"; return 1; }
+  both="$(comm -12 <(printf '%s\n' "$lane") <(printf '%s\n' "$mast") | grep .)" &&
+    { echo "$(date -u +%TZ) fast path: NO, overlap on $(head -n 5 <<<"$both" | paste -sd' ' -): full re-gate"; return 1; }
+  gate="$(grep -E "$gate_rx" <<<"$mast")" &&
+    { echo "$(date -u +%TZ) fast path: NO, master changed the gate ($(head -n 3 <<<"$gate" | paste -sd' ' -)): full re-gate"; return 1; }
+  echo "$(date -u +%TZ) fast path: YES, disjoint: lane $(head -n 5 <<<"$lane" | paste -sd' ' -) | master $(head -n 5 <<<"$mast" | paste -sd' ' -)"
+  return 0
+}
+
+# _spl_push_master_prepare <onto> - the checks of the rebased HEAD before a
+# push: the identity, the R7 review line, 0 commits ahead. 0 = push it; any
+# other code has written the verdict (1 REFUSED, 5 NOTHING-TO-PUSH).
+_spl_push_master_prepare() {
+  local onto="$1" bad
+  bad="$(git log --no-mailmap --format='%h %ae %ce' "$onto..HEAD" | awk -v e="$PUSH_EMAIL" '$2 != e || $3 != e')"
+  if [[ -n "$bad" ]]; then
+    printf '%s\n' "$bad" >"$out"
+    _spl_push_master_end "REFUSED WRONG-IDENTITY-DO-NOT-PUSH (want $PUSH_EMAIL as author and committer)" "$out"; return 1
+  fi
+  # A review/ branch is where the R7 review happens: no line can exist yet (SPL-4570).
+  bad=""; [[ "$branch" == review/* ]] || bad="$(_spl_push_master_unreviewed "$onto..HEAD" "$remote")"
+  if [[ -n "$bad" ]]; then
+    printf '%s\n' "$bad" >"$out"
+    _spl_push_master_end "REFUSED round row $(head -n 1 <<<"$bad")" "$out"; return 1
+  fi
+  if [[ "$(git rev-list --count "$onto..HEAD")" == 0 ]]; then
+    _spl_push_master_end "NOTHING-TO-PUSH $(git rev-parse HEAD)
+0 commits ahead of $onto after the rebase: nothing landed (SPL-2312). Are your commits on this branch, in this worktree?"; return 5
+  fi
+  return 0
+}
+
+# _spl_push_master_landed <base> <sha> <try> <fast tries> - after a push that
+# exited 0: PUSHED only when <sha> is on <remote>/<branch> after a fresh fetch.
+_spl_push_master_landed() {
+  local moved="" landed_rc
+  _spl_push_master_follow
+  cat "$out"
+  _spl_push_master_head_moved "$2" && moved=" (HEAD moved during the push)"
+  bash "$PUSH_FETCH" -C "$PUSH_WT" --remote "$remote" --branch "$branch" --landed; landed_rc=$?
+  if ! git merge-base --is-ancestor "$2" "$remote/$branch" 2>/dev/null; then
+    _spl_push_master_end "GAVE-UP the push exited 0 but $2 is not on $remote/$branch after a fresh fetch$moved
+landed_rc=$landed_rc" "$out"; return 1
+  fi
+  _spl_push_master_record "$1" "$2"
+  _spl_push_master_end "PUSHED $2
+landed_rc=$landed_rc
+tries=$3
+fast_tries=$4"; return 0
+}
+
 _spl_push_master_worker() {
   local remote="${PUSH_REMOTE:-origin}" branch="${PUSH_BRANCH:-master}" max="${PUSH_RETRIES:-4}"
-  local try=0 out="$PUSH_STATE/push.out" sha base bad landed_rc moved onto rc
+  local fmax="${PUSH_FAST_RETRIES:-3}" fast=0 a_sha="" a_base="" a_parts="" carry
+  local try=0 out="$PUSH_STATE/push.out" sha base onto rc
   local -a G=(-c "user.name=$PUSH_NAME" -c "user.email=$PUSH_EMAIL") force
+  [[ "$fmax" =~ ^[0-9]{1,2}$ ]] || fmax=3
   # The hook must see the env of a hand push: no override, and no AGENT_ID
   # (SPL-1583: the lane's id leaked into the orc tests the hook runs). The
   # caller already picked the state dir from AGENT_ID. Nor the PUSH_* knobs,
   # read above or by the caller: a PUSH_BRANCH=review/<x> push sent the orc
   # tests in the hook to review/<x> on their temp origins (12 FAILs), and a
   # PUSH_GIT_EMAIL reached their identity check (29 FAILs, SPL-4437).
-  unset SPL_PREPUSH_OVERRIDE AGENT_ID PUSH_REMOTE PUSH_BRANCH PUSH_RETRIES \
+  unset SPL_PREPUSH_OVERRIDE AGENT_ID PUSH_REMOTE PUSH_BRANCH PUSH_RETRIES PUSH_FAST_RETRIES \
     PUSH_CMD PUSH_WORKTREE PUSH_STATE_DIR PUSH_GIT_NAME PUSH_GIT_EMAIL PUSH_FETCH_SCRIPT
   exec 9>"$PUSH_STATE/lock"
   flock -n 9 || { echo "another worker holds the lock"; return 0; }
   exec 8<"$PUSH_STATE"
   cd "$PUSH_WT" || { _spl_push_master_end "REFUSED cannot enter $PUSH_WT"; return 1; }
-  while (( try < max )); do
+  # a fast try adds one to the budget: at most max full + fmax fast tries
+  while (( try < max + fast )); do
     try=$((try + 1)); force=(); _spl_push_master_follow
     (( try > 1 )) && force=(--force)
-    echo "$(date -u +%TZ) try $try/$max: fetch"
+    echo "$(date -u +%TZ) try $try/$((max + fast)): fetch"
     if ! onto="$(_spl_push_master_fetch "$remote" "$branch" "${force[@]}")"; then
       _spl_push_master_end "GAVE-UP the fetch of ${onto:-$remote/$branch} failed"; return 1
     fi
-    echo "$(date -u +%TZ) try $try/$max: rebase onto $onto"
+    echo "$(date -u +%TZ) try $try/$((max + fast)): rebase onto $onto"
     if ! git "${G[@]}" rebase "$onto" >"$out" 2>&1; then
       git rebase --abort >/dev/null 2>&1
       _spl_push_master_end "REFUSED rebase onto $onto conflicts (aborted; resolve by hand)" "$out"; return 1
     fi
-    bad="$(git log --no-mailmap --format='%h %ae %ce' "$onto..HEAD" | awk -v e="$PUSH_EMAIL" '$2 != e || $3 != e')"
-    if [[ -n "$bad" ]]; then
-      printf '%s\n' "$bad" >"$out"
-      _spl_push_master_end "REFUSED WRONG-IDENTITY-DO-NOT-PUSH (want $PUSH_EMAIL as author and committer)" "$out"; return 1
+    rc=0; _spl_push_master_prepare "$onto" || rc=$?
+    (( rc == 0 )) || { (( rc == 5 )) && return 0; return 1; }
+    sha="$(git rev-parse HEAD)" base="$(git rev-parse "$onto")" carry=""
+    if [[ -n "$a_sha" ]] && (( fast < fmax )) && _spl_push_master_fast_ok "$a_base" "$a_sha" "$base"; then
+      fast=$((fast + 1)) carry="$a_parts"
+      echo "$(date -u +%TZ) fast path $fast/$fmax: the gate re-runs its cheap parts, carries the slot parts of: $carry"
+    elif [[ -n "$a_sha" ]]; then
+      (( fast < fmax )) || echo "$(date -u +%TZ) fast path: NO, $fast of $fmax fast tries spent: full re-gate"
+      a_sha=""
     fi
-    # A review/ branch is where the R7 review happens: no line can exist yet (SPL-4570).
-    bad=""; [[ "$branch" == review/* ]] || bad="$(_spl_push_master_unreviewed "$onto..HEAD" "$remote")"
-    if [[ -n "$bad" ]]; then
-      printf '%s\n' "$bad" >"$out"
-      _spl_push_master_end "REFUSED round row $(head -n 1 <<<"$bad")" "$out"; return 1
-    fi
-    sha="$(git rev-parse HEAD)"
-    if [[ "$(git rev-list --count "$onto..HEAD")" == 0 ]]; then
-      _spl_push_master_end "NOTHING-TO-PUSH $sha
-0 commits ahead of $onto after the rebase: nothing landed (SPL-2312). Are your commits on this branch, in this worktree?"; return 0
-    fi
-    echo "$(date -u +%TZ) try $try/$max: push $sha -> $remote $branch"
-    base="$(git rev-parse "$onto")"
-    rc=0; _spl_push_master_git_push "$remote" "$branch" "$out" "$sha" || rc=$?
-    if (( rc == 0 )); then
-      _spl_push_master_follow
-      cat "$out"
-      moved=""; _spl_push_master_head_moved "$sha" && moved=" (HEAD moved during the push)"
-      bash "$PUSH_FETCH" -C "$PUSH_WT" --remote "$remote" --branch "$branch" --landed; landed_rc=$?
-      if ! git merge-base --is-ancestor "$sha" "$remote/$branch" 2>/dev/null; then
-        _spl_push_master_end "GAVE-UP the push exited 0 but $sha is not on $remote/$branch after a fresh fetch$moved
-landed_rc=$landed_rc" "$out"; return 1
-      fi
-      _spl_push_master_record "$base" "$sha"
-      _spl_push_master_end "PUSHED $sha
-landed_rc=$landed_rc
-tries=$try"; return 0
-    fi
+    echo "$(date -u +%TZ) try $try/$((max + fast)): push $sha -> $remote $branch"
+    rc=0; _spl_push_master_git_push "$remote" "$branch" "$out" "$sha" "$carry" || rc=$?
+    (( rc == 0 )) && { _spl_push_master_landed "$base" "$sha" "$try" "$fast"; return; }
     _spl_push_master_follow
     cat "$out"
     _spl_push_master_head_moved "$sha"
     _spl_push_master_moved "$out" || { _spl_push_master_end "$(_spl_push_master_failed "$sha" "$rc" "$out")" "$out"; return 1; }
-    echo "$(date -u +%TZ) try $try/$max: $remote/$branch moved during the push; rebase and retry"
+    # a full gate that passed on this tree anchors the fast path; a carried try never does
+    if [[ -z "$carry" ]] && _spl_push_master_gate_passed "$out"; then
+      a_sha="$sha" a_base="$base" a_parts="$(_spl_push_master_plan_parts "$out")"
+      echo "$(date -u +%TZ) fast path: anchor ${sha:0:12} on ${base:0:12}, gated parts: $a_parts"
+    fi
+    echo "$(date -u +%TZ) try $try/$((max + fast)): $remote/$branch moved during the push; rebase and retry"
   done
-  _spl_push_master_end "GAVE-UP $remote/$branch moved during each of $max pushes" "$out"; return 1
+  _spl_push_master_end "GAVE-UP $remote/$branch moved during each of $try pushes" "$out"; return 1
 }

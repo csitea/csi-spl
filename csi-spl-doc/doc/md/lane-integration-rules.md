@@ -153,6 +153,54 @@ retry pays the hook again, so a busy master turns a 6-min hook into a call
 past 15 min. The verdict cache (`pre-push-gate.md` 1.1) is content-keyed and
 does not help: the rebase makes a new tree.
 
+#### 3.3.1 The fast path after a lost race (SPL-7579)
+
+On busy nights a box's 2 gate slots (SPL-7125) had 8 to 13 lanes in line,
+so the gate inside `git push` took 1 to 2 h; master moved meanwhile, the push
+was refused, and the full re-gate of the rebased tree lost again. Measured
+from the push worker logs (`<spool root>/**/lifetime/push-master/log`, a try
+whose push was refused with `moved during the push`; lost = push start to
+that refusal), 48 h to 2026-12-09 ~07:15Z: sat 27 tries over 19 lanes,
+95 896 s (26.6 h); the other box 13 tries over 7 lanes, 39 115 s (10.9 h).
+Both counts are floors: a worker log holds only the last start of its lane.
+c-748 re-ran its orc + orc-features parts 6 times, 1 to 2 h each, because a
+heavy part's green verdict is keyed on its whole dir and almost every master
+commit touches `csi-spl-orc`.
+
+So the worker keeps the try whose gate PASSED and lost only to a master move
+as its anchor: the sha, its base and the parts the gate planned
+(`PRE_PUSH_PLAN`). After the next clean rebase it compares the paths the lane
+changes (anchor base...anchor sha) with the paths master gained (anchor
+base..new base). The fast path is taken only when:
+
+- the two sets are disjoint;
+- the lane's paths after the rebase are the gated tree's;
+- master changed none of the gate's own code (the `check-pre-push*`,
+  `check-release-note` and `gate-slot` files, the pre-push hook, the push
+  action itself);
+- fewer than `PUSH_FAST_RETRIES` (default 3; 0 turns it off) fast tries were
+  spent. Each fast try adds one try to the `PUSH_RETRIES` budget.
+
+The worker then pushes with `<state>/carry` naming the anchor's parts. The
+hook reads that file only on the worker's own marked push
+(`_spl_push_master_carry`) and hands it to the gate as `PRE_PUSH_CARRY_PARTS`.
+The gate logs the parts that take a gate slot as `PASS-carried` and runs
+every other part: hygiene, stale-tree, owner-orders, commit-links, the lint
+parts, the release note. Every guard of the worker (identity, R7 review line,
+0 commits ahead) and of the hook (non-fast-forward, owner orders, hand push,
+commit-message hygiene, developer-guide ack) runs on every try. A gate whose
+last verdict was REFUSED never makes an anchor. An overlap, a gate change or
+a spent budget drops the anchor, and the try is the full re-gate as before.
+The worker log says each decision (`fast path: YES|NO ...`), with the paths
+it compared. The status file of a landed push says `fast_tries=<n>`.
+
+What it trades: a heavy part is not re-run against master's new commits when
+those touch only other files. Two disjoint changes that break each other
+inside one part's tests then reach trunk, and CI workflow 10 (the full suites
+on every push) is the net that catches them. Tests:
+`csi-spl-orc/src/bash/tests/spl-push-master.tst.sh` case 22 (the worker) and
+`csi-spl-iac/src/bash/tests/check-pre-push-carry.tst.sh` (the gate).
+
 <a id="ws-doc-642ef755-72a7-427e-a9b1-bff8249747bb"></a>
 ## 4. Refresh the main source (rule 5)
 

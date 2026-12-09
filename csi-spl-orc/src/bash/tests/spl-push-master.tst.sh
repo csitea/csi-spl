@@ -115,6 +115,19 @@
 #      PUSHED on that ref, master unmoved; a planner brief ("never master
 #      before the GO") and a row lane brief ("never master ... You LAND only
 #      after the R7 PASS") with PUSH_BRANCH unset -> PUSHED on master
+#  22. the fast path (SPL-7579): a gate that PASSED lost the push to a master
+#      move; a stub hook plays the gate (a PRE_PUSH_PLAN line, then its PASS)
+#      and moves master once, recording the carry it reads through the tree's
+#      own _spl_push_master_carry. (i) master moved on paths disjoint from the
+#      lane's -> the next push carries the gated parts: PUSHED, tries=2,
+#      fast_tries=1, the log says `fast path: YES`; (ii) master moved on the
+#      lane's own file (clean rebase) -> no carry, the full re-gate:
+#      fast_tries=0, `overlap on shared.txt`; (iii) the gate's last verdict
+#      was REFUSED -> no anchor, no carry; PUSH_FAST_RETRIES=0 -> no carry;
+#      (iv) the guards hold: a wrong identity on the retried tree -> REFUSED
+#      WRONG-IDENTITY, no second push; a carry file on an unmarked push (no
+#      worker lock) reads empty. Red before the fix: no fast_tries line, every
+#      carry empty
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -586,6 +599,81 @@ for c in "plan21|$PLAN21" "row21|$ROW21"; do
     && pass "21. control: a ${c%%|*} brief that names a review/ branch, PUSH_BRANCH unset -> PUSHED on master" \
     || fail "21. ${c%%|*} (rc $vrc: $v)"
 done
+
+# 22 the fast path (SPL-7579)
+FPW="$T/lane-wt/fp"; FPS="$T/fp-state"
+cat >"$T/fp-hook.sh" <<'FPEOF'
+#!/bin/bash
+mode="$1"; T=@T@; O=@O@; FPW=@FPW@
+# git exports GIT_DIR to a linked worktree's hook: the clone $O must not see it
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR GIT_PREFIX GIT_QUARANTINE_PATH
+. @ORC@/src/bash/run/spl-push-master.func.sh
+echo "carry=$(_spl_push_master_carry 2>/dev/null)" >>"$T/fp.carry"
+n=$(( $(cat "$T/fp.n" 2>/dev/null || echo 0) + 1 )); echo "$n" >"$T/fp.n"
+echo "PRE_PUSH_PLAN mode=fast tier=fast parts=hygiene stale-tree orc orc-features"
+# a part's own test prints a gate plan of its own after the real one (the anchor takes the first)
+echo "PRE_PUSH_PLAN mode=fast tier=fast parts=nested-test-plan"
+if [ "$mode" = fp-fail ] && [ "$n" = 1 ]; then echo "pre-push: REFUSED -- the deploy-gate failed above."
+else echo "INFO pre-push: all parts PASSED -- safe to push"; fi
+[ "$n" = 1 ] || exit 0
+git -C "$O" pull -q --rebase origin master 2>/dev/null
+if [ "$mode" = fp-overlap ]; then sed -i '5s/.*/master-5/' "$O/shared.txt"; git -C "$O" add shared.txt
+else f="o-fp-$(date +%s%N).txt"; echo x >"$O/$f"; git -C "$O" add "$f"; fi
+git -C "$O" -c user.name=lane -c user.email=lane@example.com commit -qm "other fp $mode"
+git -C "$O" push -q origin HEAD:master || { echo "STUB: the other push failed"; exit 1; }
+[ "$mode" = fp-guard ] && git -C "$FPW" -c user.name=x -c user.email=wrong@example.com commit -q --amend --no-edit --reset-author
+exit 0
+FPEOF
+sed -i "s|@T@|$T|; s|@O@|$O|; s|@FPW@|$FPW|; s|@ORC@|$(cd "$TEST_DIR/../../.." && pwd)|" "$T/fp-hook.sh"; chmod +x "$T/fp-hook.sh"
+sed -i 's|^esac$|  fp-*) exec "'"$T"'/fp-hook.sh" "$mode" ;;\nesac|' "$T/hooks/pre-push"
+git -C "$O" switch -q master; git -C "$O" pull -q --rebase origin master 2>/dev/null
+printf 'l1\nl2\nl3\nl4\nl5\n' >"$O/shared.txt"; git -C "$O" add shared.txt && git -C "$O" "${G[@]}" commit -qm shared && git -C "$O" push -q origin HEAD:master
+git -C "$L" fetch -q origin && git -C "$L" worktree add -q -b fp-lane "$FPW" origin/master 2>/dev/null
+fp() {  # <mode> <commit name> [env...] - one fast-path push from $FPW; sets v vrc sha
+  local mode="$1" name="$2"; shift 2
+  git -C "$FPW" fetch -q origin && git -C "$FPW" reset -q --hard origin/master
+  if [ "$name" = shared ]; then sed -i '1s/.*/lane-1/' "$FPW/shared.txt"; git -C "$FPW" add shared.txt
+  else printf '%s\n' "$name" >"$FPW/$name.txt"; git -C "$FPW" add "$name.txt"; fi
+  git -C "$FPW" "${G[@]}" commit -qm "docs(x): $name"
+  echo "$mode" >"$T/hook.mode"; rm -f "$T/fp.n" "$T/fp.carry" "$FPS/status"
+  sha="$(git -C "$FPW" rev-parse HEAD)"
+  run PUSH_WORKTREE="$FPW" PUSH_STATE_DIR="$FPS" PUSH_GIT_EMAIL="$EM" "$@" >/dev/null
+  v="$(PUSH_STATE_DIR="$FPS" run PUSH_WORKTREE="$FPW" PUSH_STATE_DIR="$FPS" PUSH_CMD=status)"; vrc=$?
+  for _ in $(seq 1 60); do [ "$vrc" -ne 3 ] && break; sleep 0.5; v="$(run PUSH_WORKTREE="$FPW" PUSH_STATE_DIR="$FPS" PUSH_CMD=status)"; vrc=$?; done
+}
+carry2() { sed -n 2p "$T/fp.carry" 2>/dev/null; }
+head_on() { git --git-dir="$B" merge-base --is-ancestor "$(git -C "$FPW" rev-parse HEAD)" master 2>/dev/null; }
+# (i)
+fp fp-disjoint fp1
+[ "$vrc" -eq 0 ] && grep -q '^PUSHED ' <<<"$v" && grep -qx 'tries=2' <<<"$v" && grep -qx 'fast_tries=1' <<<"$v" && head_on \
+  && [ "$(sed -n 1p "$T/fp.carry")" = "carry=" ] && [ "$(carry2)" = "carry=hygiene stale-tree orc orc-features" ] \
+  && grep -q 'fast path: YES, disjoint: lane fp1.txt' "$FPS/log" \
+  && pass "22. (i) master moved on disjoint paths after a PASS -> the retry carries the gated parts, PUSHED, fast_tries=1" \
+  || fail "22. (i) disjoint (rc $vrc: $v | log: $(tail -n 12 "$FPS/log") | carry: $(cat "$T/fp.carry" 2>/dev/null) | $(grep 'fast path' "$FPS/log"))"
+# (ii)
+fp fp-overlap shared
+[ "$vrc" -eq 0 ] && grep -q '^PUSHED ' <<<"$v" && grep -qx 'tries=2' <<<"$v" && grep -qx 'fast_tries=0' <<<"$v" && head_on \
+  && [ "$(carry2)" = "carry=" ] && grep -q 'fast path: NO, overlap on shared.txt' "$FPS/log" \
+  && pass "22. (ii) master moved on the lane's own file -> no carry, the full re-gate, PUSHED, fast_tries=0" \
+  || fail "22. (ii) overlap (rc $vrc: $v | carry: $(cat "$T/fp.carry" 2>/dev/null) | $(grep 'fast path' "$FPS/log"))"
+# (iii)
+fp fp-fail fp3
+[ "$vrc" -eq 0 ] && grep -qx 'fast_tries=0' <<<"$v" && [ "$(carry2)" = "carry=" ] && ! grep -q 'fast path: anchor' "$FPS/log" \
+  && pass "22. (iii) the gate's last verdict was REFUSED -> no anchor, the retry carries nothing" \
+  || fail "22. (iii) fail (rc $vrc: $v | carry: $(cat "$T/fp.carry" 2>/dev/null))"
+fp fp-disjoint fp3b PUSH_FAST_RETRIES=0
+[ "$vrc" -eq 0 ] && grep -qx 'fast_tries=0' <<<"$v" && [ "$(carry2)" = "carry=" ] && grep -q 'fast path: NO, 0 of 0 fast tries spent' "$FPS/log" \
+  && pass "22. (iii) PUSH_FAST_RETRIES=0 -> the full re-gate, no carry" \
+  || fail "22. (iii) budget 0 (rc $vrc: $v | carry: $(cat "$T/fp.carry" 2>/dev/null))"
+# (iv)
+fp fp-guard fp4
+[ "$vrc" -eq 1 ] && grep -q '^REFUSED WRONG-IDENTITY-DO-NOT-PUSH' <<<"$v" && [ "$(cat "$T/fp.n")" = 1 ] && ! head_on \
+  && pass "22. (iv) a wrong identity on the retried tree -> REFUSED before a carried push" \
+  || fail "22. (iv) guard (rc $vrc: $v | hook calls $(cat "$T/fp.n" 2>/dev/null))"
+mkdir -p "$T/fp-unmarked"; echo tok >"$T/fp-unmarked/push.token"; echo 'parts=orc orc-features' >"$T/fp-unmarked/carry"
+got="$(SPL_PUSH_MASTER_TOKEN=tok SPL_PUSH_MASTER_STATE="$T/fp-unmarked" bash -c '. "$1"; _spl_push_master_carry' _ "$TEST_DIR/../run/spl-push-master.func.sh")"
+[ -z "$got" ] && pass "22. (iv) a carry file on an unmarked push (no worker lock) reads empty" || fail "22. (iv) unmarked carry read '$got'"
+git -C "$O" pull -q --rebase origin master 2>/dev/null
 
 echo "spl-push-master: $fails failure(s)"
 [ "$fails" -eq 0 ]

@@ -33,6 +33,12 @@ header says `# pre-push-tier: slow` (terraform validate, tpl-gen renders).
 - **Scope** is this push's own commits: `origin/master...HEAD` (from the
   merge-base), plus the working tree. Commits other lanes landed on trunk
   never select a part, before or after the rebase.
+- **A carried verdict** (SPL-7579): on `do_spl_push_master`'s own push
+  after a gate that passed lost the push to a master move on paths disjoint
+  from the lane's, the hook sets `PRE_PUSH_CARRY_PARTS`. The parts of it that
+  take a gate slot log `PASS-carried` and do not run, every other part runs,
+  and the run writes no tree-pass record. The rule and its numbers:
+  [lane integration rules](lane-integration-rules.md) section 3.3.1.
 - **The blog part** (spec 111 4.4) runs when the push touches
   `csi-spl-doc/blog/` or the check itself: `do_spl_blog_check` (csi-spl-orc)
   on the post files this push adds or changes, plus the commit shape of

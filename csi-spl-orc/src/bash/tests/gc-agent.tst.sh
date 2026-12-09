@@ -22,7 +22,8 @@
 #  10. scan: this box's agents only, an ACCEPTED lane hinted done
 #  11. gc-session.sh: which CLIs exist is probed as the agent user (bare
 #      *_BIN names count); grok missing on the box = the cnf fallback (claude),
-#      bypass flags, the fixed prompt file
+#      bypass flags, the fixed prompt file; the prompt judges a seat's
+#      permission mode from its process args, never a pane footer (SPL-7566)
 #  13. agy (SPL-2443): heartbeat progress unknown (`-`). Moved since the poke
 #      (pane changed, a post) = no restart; truly frozen = today's restart;
 #      an id with two panes is judged in the one its live harness (env
@@ -351,6 +352,7 @@ check "12. a bare-name CLAUDE_BIN on the agent PATH starts claude (sat 22:00Z)" 
 out3="$(SPOOL_VENDOR_CLIS_CMD="echo mistral" CLAUDE_BIN=claude GROK_BIN=grok GC_SESSION_PRINT=1 timeout 1 bash "$PROJ_ROOT/src/bash/features/gc/gc-session.sh" claude grok 20261013T2200Z-gc-box-a "$T" 2>&1)"
 check "12. neither CLI on the agent PATH = no GC this slot" 'grep -q "no grok CLI either" <<<"$out3"'
 check "12. the session reads the fixed prompt file" 'grep -q "features/gc/gc-prompt.md" <<<"$out" && [ -s "$PROJ_ROOT/src/bash/features/gc/gc-prompt.md" ]'
+check "12. the prompt judges a permission mode from the process args, never a pane footer (SPL-7566)" 'grep -q "permission mode is judged only from its process args" "$PROJ_ROOT/src/bash/features/gc/gc-prompt.md" && grep -q "is never evidence" "$PROJ_ROOT/src/bash/features/gc/gc-prompt.md"'
 check "12. no ERR trap fired in any run" '! grep -q ERRTRAP "$T/all.out"'
 
 # --- 13. agy: progress unknown, and the live pane ---------------------------------------

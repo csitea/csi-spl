@@ -44,6 +44,12 @@ another box).
      that never came.
    - **done and idle**: its result sent and `ACCEPTED` received
      (`hint=accepted`), or it says it is done and waits for nothing.
+   A seat's permission mode is judged only from its process args (`ps -o
+   args= -p <pid>`): claude carries `--dangerously-skip-permissions` and no
+   `--permission-mode <auto|default|acceptEdits|plan|dontAsk>`; agy carries
+   `--dangerously-skip-permissions`. A pane footer ("auto mode", "auto ·")
+   is never evidence: agy shows it under that flag too. The rule's one home:
+   csi-spl-doc/doc/md/fleet-rules-index.md, row 1.1 part `07`.
    A role seat (001..003) or a human hold is scanned only: the actions refuse
    it. Do not argue with a refusal.
 3. Act once:

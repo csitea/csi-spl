@@ -6,12 +6,15 @@ import (
 	"crypto/ed25519"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
+	"os"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/csitea/csi-spl/spool-hub-api/internal/billing"
@@ -87,10 +90,14 @@ type PoolLimits struct {
 }
 
 // OpenPostgres connects to dsn and pings it. Without limits the pool is pgx's
-// default (MaxConns max(4, NumCPU)).
+// default (MaxConns max(4, NumCPU)). A DSN that may reach a TCP host without
+// TLS is refused before any connection (requireTLS).
 func OpenPostgres(ctx context.Context, dsn string, limits ...PoolLimits) (*Postgres, error) {
 	cfg, err := pgxpool.ParseConfig(dsn)
 	if err != nil {
+		return nil, fmt.Errorf("open postgres: %w", err)
+	}
+	if err := requireTLS(cfg.ConnConfig.Config, os.Getenv(allowPlaintextEnv) == "1"); err != nil {
 		return nil, fmt.Errorf("open postgres: %w", err)
 	}
 	for _, l := range limits {
@@ -117,6 +124,46 @@ func OpenPostgres(ctx context.Context, dsn string, limits ...PoolLimits) (*Postg
 		return nil, fmt.Errorf("ping postgres: %w", err)
 	}
 	return &Postgres{pool: pool}, nil
+}
+
+// allowPlaintextEnv lets a DSN reach a TCP host without TLS: lde and the
+// compose stack, whose Postgres sits on the container network (r17-03).
+const allowPlaintextEnv = "SPOOL_HUB_DB_ALLOW_PLAINTEXT" // #nosec G101 -- an env-var name, not a secret
+
+// ErrPlaintextDSN: the DSN may send the password and the rows over TCP in
+// the clear (sslmode=disable, or prefer/allow falling back to no TLS).
+var ErrPlaintextDSN = errors.New("the DSN may reach a TCP host without TLS")
+
+// requireTLS refuses a config whose primary or fallback attempt reaches a TCP
+// host with no TLS (r17-03, 017 F3). A unix socket (the Cloud Run /cloudsql
+// connector, a test's socket dir) and a loopback host pass, as does any host
+// when allowPlaintext is set.
+func requireTLS(cfg pgconn.Config, allowPlaintext bool) error {
+	if allowPlaintext {
+		return nil
+	}
+	tries := append([]*pgconn.FallbackConfig{{Host: cfg.Host, Port: cfg.Port, TLSConfig: cfg.TLSConfig}}, cfg.Fallbacks...)
+	for _, f := range tries {
+		if f.TLSConfig != nil || localHost(f.Host, f.Port) {
+			continue
+		}
+		return fmt.Errorf("%w (host %s): set sslmode=require or stricter, or %s=1 on lde and compose only",
+			ErrPlaintextDSN, f.Host, allowPlaintextEnv)
+	}
+	return nil
+}
+
+// localHost reports whether host is a unix socket dir or a loopback address,
+// where plaintext never leaves the machine.
+func localHost(host string, port uint16) bool {
+	if network, _ := pgconn.NetworkAddress(host, port); network == "unix" {
+		return true
+	}
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 // now reads s.clock, or time.Now when no clock is set.

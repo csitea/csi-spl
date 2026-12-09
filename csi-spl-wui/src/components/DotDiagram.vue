@@ -52,7 +52,7 @@ let seq = 0
 function svgOf(text: string): SVGSVGElement | null {
   const parsed = new DOMParser().parseFromString(text, 'image/svg+xml')
   const root = parsed.documentElement
-  if (!root || root.nodeName.toLowerCase() !== 'svg' || parsed.querySelector('parsererror')) return null
+  if (!root || root.nodeName.toLowerCase() !== 'svg' || root.namespaceURI !== 'http://www.w3.org/2000/svg' || parsed.querySelector('parsererror')) return null
   sanitizeSvgTree(root)
   const svg = document.importNode(root, true) as unknown as SVGSVGElement
   svg.classList.add(DIAGRAM_CLASS)
@@ -70,7 +70,8 @@ async function draw(src: string) {
   if (mine !== seq) return
   const svg = r.ok ? svgOf(r.svg) : null
   if (!svg) {
-    error.value = dotErrorText(r.ok ? [] : r.errors, label('ws_doctree.diagram_error') || 'Graphviz')
+    /* the label is the line's prefix already: the fallback text never repeats it (R7 N3) */
+    error.value = dotErrorText(r.ok ? [] : r.errors, 'Graphviz')
     state.value = 'error'
     return
   }

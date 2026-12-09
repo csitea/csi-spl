@@ -103,6 +103,16 @@ export const ON_DEMAND_COMPONENTS = {
   // card's menu open it); it renders once its own title key holds, so its
   // list, editor and history text stays off ci_home_gzip_kb
   "components/ScheduledTasksDialog.vue": "idle",
+  // SPL-7606 (spec 027 lazy-load Batch 1 C1a): three hub clients the first
+  // screen reaches only through a dynamic import() or a search, whose words
+  // show only on another page or after a click and the hub's answer: the
+  // admin, monitoring, event log and reporting calls (spool-client.mjs
+  // imports them on their first use), the workspace checkout (Buy a
+  // workspace imports it on a click) and the contact search results. A line
+  // shown before the idle merge re-renders once it lands (SPL-4356).
+  "utils/spool-client-lazy.mjs": "idle",
+  "utils/checkout-client.ts": "idle",
+  "utils/contacts-client.mjs": "idle",
 }
 
 /** True when the route renders a first-screen page (its strings are all in core). */

@@ -1,4 +1,5 @@
 #!/bin/bash
+#------------------------------------------------------------------------------
 # @description Record one ask to the orchestrator by hand (CLE-77929;
 # @description SPEC-spool-fleet-roles.md 4.3): the journal first
 # @description (<spool root>/asks/<id>.json, never lost to a hub outage), then
@@ -18,6 +19,7 @@
 # @param ASK_DISCUSSION (optional) - the owner topic the ask works for, a lowercase UUID (spec 150 row B10b: the queue ranks by its priority); unset, the hub resolves a topic dispatch-<topic8>
 # @param ASKS_FLEET ASKS_ENV ASKS_TENANT ASKS_DESK_BOX ASKS_HUB_CMD (optional) - as do_spl_asks_open
 # @example ASK_ID=39451306-8830-4e8e-878c-eb29f2803839 ASK_KIND=escalation ASK_FROM=CLE-002 ASK_TOPIC=692aefe8 ASK_SUMMARY='no lane for 6 h' ./run -a do_spl_ask_put
+#------------------------------------------------------------------------------
 
 do_spl_ask_put() {
   [[ "${ASK_ID:-}" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] || { do_log "FATAL ASK_ID must be the carrying msg_id (a lowercase UUID)"; return 1; }

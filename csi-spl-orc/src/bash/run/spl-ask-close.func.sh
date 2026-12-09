@@ -1,4 +1,5 @@
 #!/bin/bash
+#------------------------------------------------------------------------------
 # @description Close one ask to the orchestrator (CLE-77929;
 # @description SPEC-spool-fleet-roles.md 4.3): done, or declined with a reason.
 # @description The ask leaves do_spl_asks_open and the re-raise, and its
@@ -14,6 +15,7 @@
 # @param ASKS_FLEET ASKS_ENV ASKS_TENANT ASKS_DESK_BOX ASKS_HUB_CMD (optional) - as do_spl_asks_open
 # @example ASK_ID=39451306 ASK_REASON='given to CLE-77915, 50-commit target' ./run -a do_spl_ask_close
 # @example ASK_ID=7b7f6e64 ASK_STATE=declined ASK_REASON='duplicate of 39451306' ./run -a do_spl_ask_close
+#------------------------------------------------------------------------------
 
 do_spl_ask_close() {
   local state="${ASK_STATE:-"done"}" reason

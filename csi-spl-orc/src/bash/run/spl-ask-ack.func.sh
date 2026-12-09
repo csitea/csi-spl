@@ -1,4 +1,5 @@
 #!/bin/bash
+#------------------------------------------------------------------------------
 # @description Ack one ask to the orchestrator: "in progress, mine"
 # @description (CLE-77929; SPEC-spool-fleet-roles.md 4.3). An acked ask is no
 # @description longer re-raised by the lease tick (unless its deadline passes);
@@ -9,6 +10,7 @@
 # @param ASK_BY (optional) - the acting agent, <ID>@<box>; default this machine's orchestrator (LEASE_ORCH) at its box
 # @param ASKS_FLEET ASKS_ENV ASKS_TENANT ASKS_DESK_BOX ASKS_HUB_CMD (optional) - as do_spl_asks_open
 # @example ASK_ID=39451306 ./run -a do_spl_ask_ack
+#------------------------------------------------------------------------------
 
 do_spl_ask_ack() {
   spl_ask_update ack acked ""

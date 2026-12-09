@@ -1,4 +1,5 @@
 #!/bin/bash
+#------------------------------------------------------------------------------
 # @description Write one agent's row of the fleet-wide lane map on the hub
 # @description (CLE-77920, specs/058 G4; read it with do_spl_lane_map). The spawn
 # @description path calls it with LANE_STATE=live, exit-clean with LANE_STATE=done.
@@ -20,6 +21,7 @@
 # @param LANE_FLEET LANE_ENV LANE_TENANT LANE_DESK_BOX LANE_HUB_CMD (optional) - as do_spl_lane_map
 # @example LANE_AGENT=CLE-77920 LANE_REPO=csi-spl LANE_BRANCH=CLE-77920-lane-map LANE_SCOPE='fleet lane map' LANE_FILES=csi-spl-orc/src/bash/run/spl-lane-map.func.sh ./run -a do_spl_lane_put
 # @example LANE_AGENT=CLE-77920 LANE_STATE=done ./run -a do_spl_lane_put
+#------------------------------------------------------------------------------
 
 declare -F spl_lane_init >/dev/null ||
   source "$(dirname "${BASH_SOURCE[0]}")/spl-lane-map.func.sh"

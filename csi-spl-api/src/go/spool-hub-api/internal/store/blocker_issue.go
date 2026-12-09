@@ -310,7 +310,7 @@ func (s *Postgres) BlockerAnswer(ctx context.Context, tenant string, q AnswerQue
 	id := bareID(q.ID)
 	err = s.queryTenant(ctx, tenant, `SELECT msg_id::text, from_id, from_box, body, received_at FROM messages
 		WHERE tenant_id = $1 AND task_id = $2 AND received_at > $3
-		  AND (from_id = $4 OR from_id LIKE $4 || '@%' OR starts_with(body, $5))
+		  AND (from_id = $4 OR starts_with(from_id, $4 || '@') OR starts_with(body, $5))
 		ORDER BY received_at, msg_id LIMIT $6`,
 		[]any{tenant, q.Task, q.At, id, spool.FromAgentPrefix + id + "@", answerScan}, func(rows pgx.Rows) error {
 			var c TopicPost

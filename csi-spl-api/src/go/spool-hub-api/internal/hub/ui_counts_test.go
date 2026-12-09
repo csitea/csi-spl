@@ -144,3 +144,54 @@ func TestUICountsAdminRead(t *testing.T) {
 		}
 	}
 }
+
+// A burst past uiCountsPerMin (20) POSTs a minute per (tenant, member) gets
+// 429 rate_limited with Retry-After, before the body is read; another member
+// of the same workspace is not slowed. The opens of the accepted POSTs, all
+// one key, stay one stored row for the day (the store UPSERTs).
+func TestUICountsRateLimit(t *testing.T) {
+	e, tid, dev := perfEnv(t, nil)
+	other := seat(t, e, tid, rbac.Developer)
+	for i := 0; i < 20; i++ {
+		if code := postUICounts(t, e, tid, dev, counts("route:home", 1)); code != http.StatusAccepted {
+			t.Fatalf("CONTROL: post %d under the rate = %d", i, code)
+		}
+	}
+	for name, body := range map[string]any{"good body": counts("route:home", 1), "refused body": counts("dialog:nope", 1)} {
+		raw, _ := json.Marshal(body)
+		req, _ := http.NewRequest(http.MethodPost, e.url(tid)+"/v1/perf/ui-counts", bytes.NewReader(raw))
+		req.Header.Set("Content-Type", "text/plain;charset=UTF-8")
+		req.Header.Set(memberHeader, dev)
+		resp, err := e.client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out map[string]any
+		json.NewDecoder(resp.Body).Decode(&out) //nolint:errcheck
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusTooManyRequests || out["error"] != "rate_limited" || resp.Header.Get("Retry-After") == "" {
+			t.Errorf("%s past the rate: %d %v Retry-After=%q, want 429 rate_limited", name, resp.StatusCode, out, resp.Header.Get("Retry-After"))
+		}
+	}
+	if code := postUICounts(t, e, tid, other, counts("route:home", 1)); code != http.StatusAccepted {
+		t.Fatalf("another member = %d, want 202", code)
+	}
+	if rows := uiCountsStored(t, e, tid, 21); len(rows) != 1 || rows[0].Days != 1 {
+		t.Fatalf("21 posts of one key on one day: rows %+v, want one key on one day", rows)
+	}
+}
+
+// A demo visitor's POST is refused (403): strangers' clicks are not the
+// demo workspace's use.
+func TestUICountsDemoVisitorRefused(t *testing.T) {
+	e, demo := demoEnv(t)
+	visitor := seat(t, e, demo, rbac.DemoUser)
+	if code := postUICounts(t, e, demo, visitor, counts("route:home", 1)); code != http.StatusForbidden {
+		t.Fatalf("demo visitor = %d, want 403", code)
+	}
+	dev := seat(t, e, demo, rbac.Developer)
+	if code := postUICounts(t, e, demo, dev, counts("route:home", 1)); code != http.StatusAccepted {
+		t.Fatalf("CONTROL: a developer of the demo workspace = %d, want 202", code)
+	}
+	uiCountsStored(t, e, demo, 1)
+}

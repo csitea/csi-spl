@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"math"
 	"net/http"
 	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/csitea/csi-spl/spool-hub-api/internal/edge"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/rbac"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/store"
 )
@@ -29,7 +31,12 @@ import (
 // The tenant is the session's and the day is the hub's UTC date.
 //
 // Answers: 202 when queued, 204 when dropped or when the store keeps no
-// counts, 400 on a refused body.
+// counts, 400 on a refused body, 403 to a demo visitor (the open demo
+// workspace's counts would be strangers' clicks, not the workspace's use),
+// 429 rate_limited with Retry-After past uiCountsPerMin POSTs a minute per
+// (tenant, member), counted before the body is read. The WUI sends one POST
+// a minute per tab, so 20 is many tabs. Rows: the store adds a batch into
+// one row per (tenant, day, key) (an UPSERT), never a row per POST.
 //
 // GET /v1/admin/perf/ui-counts?days=: tenant.settings, the caller's
 // workspace only. days is 1..90 (empty = 14); rows are the window's counts
@@ -44,6 +51,7 @@ const (
 	uiCountsDaysDefault   = 14
 	uiCountsDaysMax       = 90 // store.UIFeatureCountRetention
 	uiCountsDropLogEvery  = time.Minute
+	uiCountsPerMin        = 20 // POSTs per (tenant, member) per minute
 )
 
 type uiCountsJob struct {
@@ -58,6 +66,7 @@ type uiCounts struct {
 	st    store.UIFeatureCounts // nil = the store keeps none: every POST drops
 	queue chan uiCountsJob
 	start sync.Once
+	rate  *edge.Window // POSTs per (tenant, member), uiCountsPerMin
 
 	mu       sync.Mutex
 	winStart time.Time
@@ -69,7 +78,8 @@ type uiCounts struct {
 
 // routeUICounts mounts both routes. One call from server.go.
 func (s *Server) routeUICounts(mux *http.ServeMux) {
-	uc := &uiCounts{s: s, queue: make(chan uiCountsJob, uiCountsQueueCap), perHuman: map[string]int{}}
+	uc := &uiCounts{s: s, queue: make(chan uiCountsJob, uiCountsQueueCap), perHuman: map[string]int{},
+		rate: edge.NewWindow(time.Minute, s.o.Now)}
 	uc.st, _ = s.o.Store.(store.UIFeatureCounts)
 	mux.HandleFunc("POST /v1/perf/ui-counts", uc.handle)
 	mux.HandleFunc("OPTIONS /v1/perf/ui-counts", s.perfPreflight)
@@ -90,6 +100,16 @@ func (uc *uiCounts) handle(w http.ResponseWriter, r *http.Request) {
 	}
 	if hum == "" {
 		writeForbidden(w, rbac.TopicsRead, "ui counts need a signed-in member session")
+		return
+	}
+	if ok, retry := uc.rate.Allow(t.ID+"|"+hum, uiCountsPerMin); !ok {
+		w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(retry.Seconds()))))
+		w.Header().Set("Access-Control-Expose-Headers", "Retry-After")
+		writeErr(w, http.StatusTooManyRequests, "rate_limited", "too many ui count posts; retry later")
+		return
+	}
+	if s.isDemoVisitor(r.Context(), t.ID, hum) {
+		writeErr(w, http.StatusForbidden, "demo_read_only", "a demo visit is not counted")
 		return
 	}
 	counts, why := decodeUICounts(w, r)

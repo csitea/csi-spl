@@ -19443,7 +19443,10 @@
             "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
-            "$ref": "#/components/responses/Forbidden"
+            "description": "Forbidden: no member session, or a demo visitor (a demo visit is not counted)"
+          },
+          "429": {
+            "description": "rate_limited: more than 20 POSTs this minute from this member of this workspace; Retry-After says when to retry"
           }
         },
         "summary": "Add allow-listed web UI open counts (SPL-7607): {counts: {key: n}}",

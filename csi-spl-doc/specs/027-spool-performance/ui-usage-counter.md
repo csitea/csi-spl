@@ -54,6 +54,12 @@ also fails when a listed marker is no longer on any template.
   each batch (`INSERT .. ON CONFLICT DO UPDATE`). A full queue, a member
   over 5000 opens an hour or a store error drops the batch (204 or a log
   line), never a 5xx. The per-member hourly cap is kept in memory only.
+  Before the body is read, more than 20 POSTs a minute from one member of
+  one workspace get `429 rate_limited` with `Retry-After` (the web UI sends
+  one a minute per tab). A demo visitor gets 403: strangers' clicks in the
+  open demo workspace are not its use. Opens add into one row per
+  (workspace, day, key), never a row per POST, so a workspace has at most
+  one row per listed key a day.
 - **Store**: `wui_ui_feature_counts (tenant_id, day, feature_key, opens)`,
   rdb `0365`, with tenant RLS and a `feature_key` shape CHECK. The retention
   sweep deletes days older than 90 (`store.UIFeatureCountRetention`).

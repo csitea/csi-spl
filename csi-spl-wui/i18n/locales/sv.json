@@ -1167,6 +1167,11 @@
       "window_row_hours": "endast {from}–{to} ({tz})",
       "window_row_days": "endast vardagar ({tz})",
       "err_window": "Ange Från och Till som HH:MM, med Från före Till samma dag."
+    },
+    "loop_delete": {
+      "title": "Ta bort den här slingan?",
+      "body": "Slingan slutar köras och tas bort från den här diskussionen.",
+      "busy": "Raderar…"
     }
   },
   "topic": {

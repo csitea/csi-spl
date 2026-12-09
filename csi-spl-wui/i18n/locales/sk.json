@@ -1167,6 +1167,11 @@
       "window_row_hours": "iba {from}–{to} ({tz})",
       "window_row_days": "iba pracovné dni ({tz})",
       "err_window": "Zadajte čas Od a Do vo formáte HH:MM, pričom Od musí byť pred Do v ten istý deň."
+    },
+    "loop_delete": {
+      "title": "Odstrániť túto slučku?",
+      "body": "Slučka sa zastaví a je odstránená z tejto diskusie.",
+      "busy": "Odstraňuje sa…"
     }
   },
   "topic": {

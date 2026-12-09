@@ -1167,6 +1167,11 @@
       "window_row_hours": "tik {from}–{to} ({tz})",
       "window_row_days": "tik darbo dienomis ({tz})",
       "err_window": "Įveskite pradžios ir pabaigos laiką VV:MM formatu; pradžia turi būti prieš pabaigą tą pačią dieną."
+    },
+    "loop_delete": {
+      "title": "Ištrinti šį ciklą?",
+      "body": "Ciklas nustoja veikti ir yra pašalinamas iš šios diskusijos.",
+      "busy": "Trinama…"
     }
   },
   "topic": {

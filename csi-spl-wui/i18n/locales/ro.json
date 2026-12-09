@@ -1167,6 +1167,11 @@
       "window_row_hours": "doar {from}–{to} ({tz})",
       "window_row_days": "doar zile lucrătoare ({tz})",
       "err_window": "Introduceți De la și Până la ca HH:MM, cu De la înainte de Până la în aceeași zi."
+    },
+    "loop_delete": {
+      "title": "Ștergeți această buclă?",
+      "body": "Bucla se oprește din rulare și este eliminată din această discuție.",
+      "busy": "Se șterge…"
     }
   },
   "topic": {

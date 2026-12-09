@@ -1167,6 +1167,11 @@
       "window_row_hours": "alleen {from}–{to} ({tz})",
       "window_row_days": "alleen werkdagen ({tz})",
       "err_window": "Vul Van en Tot in als UU:MM, met Van vóór Tot op dezelfde dag."
+    },
+    "loop_delete": {
+      "title": "Verwijder deze lus?",
+      "body": "De lus stopt met draaien en wordt uit deze discussie verwijderd.",
+      "busy": "Verwijderen…"
     }
   },
   "topic": {

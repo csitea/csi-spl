@@ -2256,4 +2256,40 @@ git grep -n -E '^func \(s \*Server\) (handleMergeTopic|mergeTopic|unmergeTopic)\
 git grep -n -E 'openChannelMenu|SidebarRowMenu|showProperties|deletableChannel|topicLoops:|channelDeleted:|topic_loops|CREATE INDEX.*topic_head_parts_channel|ChannelPropertiesDialog' origin/master -- csi-spl-wui/src/components/ChannelSidebar.vue csi-spl-wui/src/composables/useSidebarChannelAdmin.ts csi-spl-wui/src/utils/live-ws.mjs csi-spl-api/src/go/spool-hub-api/internal/channelmove/catalogue.go csi-spl-api/src/go/spool-hub-api/internal/store/rls_test.go csi-spl-rdb/src/sql/postgres/spool-hub/0144_topic_heads.sql csi-spl-rdb/src/sql/postgres/spool-hub/0301_topic_loops.sql
 ```
 
+
+## 10. On a phone (SPL-7622)
+
+Owner HUM-10, t1 `6b17215e`, msg `6b65f239`: "Create the mobile interface
+for setting up the loops." Before it, the topic card's **Discussion loops…**
+entry was desktop only (`csi-spl-wui/src/utils/msg-menu.mjs`, `if (!touch)`):
+the phone's card sheet is measured to fit whole down to 360 x 640
+(`tests/e2e/phone-card-menu.test.mjs`) and has no free slot, so it stays as it
+is.
+
+1. **Entry.** On a phone (`usePhone`, 820 px and below) the open topic's
+   header carries a 44 px **Discussion loops…** icon button on its second
+   row, after the priority (`csi-spl-wui/src/components/TopicLoopsEntry.vue`,
+   mounted lazily by `TopicPane.vue` and `LiveTopicPane.vue`). It shows for
+   whom the card menu's entry would be enabled: `mayArchiveTopic` on the
+   opening card (answer 5 A). A desktop mounts none of it.
+2. **Sheet.** Below 600 px `TopicLoopsDialog.vue` is the full-screen sheet of
+   `UiDialog` (Back closes it). Every tap target is 44 px (grip, Edit,
+   Pause / Resume, Delete, the trigger buttons, the fields); the triggers are
+   one column; nothing is wider than 390 px. Save / Cancel on the form and
+   Add loop on the list are docked at the sheet's bottom, above the
+   on-screen keyboard (`--kb-inset` on iOS; Android shrinks the page,
+   `interactive-widget=resizes-content`). The grip reorders by touch as
+   before.
+3. **Delete asks first on a phone** (`UiConfirm`: the loop's title, one
+   sentence, Cancel / Delete); a desktop deletes at once, as before.
+4. **Channel loops** (section 9) get their phone entry with row C3, which is
+   not built (no channel loops route or WUI on `origin/master` `afdce0d49e`:
+   `git grep -n "channel_loops\|ChannelLoop" origin/master -- csi-spl-api/src/go/spool-hub-api/internal/hub/ csi-spl-wui/src | wc -l` -> 0).
+   C3 also gives **Channel loops…** a phone entry where the channel's menu
+   opens on a phone, and reuses this sheet.
+5. **Test:** `csi-spl-wui/tests/e2e/topic-loops-phone.test.mjs` (390 x 844,
+   `isMobile` + `hasTouch`, touchscreen taps: open the entry, add a loop, edit
+   its prompt, reorder two by a touch drag, pause, delete with confirm; the
+   desktop unchanged at 1440 px).
+
 <!-- version: 0.11 · updated: 2026-11-26 · last-edit: 2026-11-26T13:30:00Z -->

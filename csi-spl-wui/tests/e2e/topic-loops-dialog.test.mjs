@@ -39,9 +39,10 @@
 //      (R7 W1, a 2560x1600 display = a 1280 x 800 CSS window): the form fits
 //      with no scroll, and at 1280 x 707 (the browser's own bars off) Save
 //      and Cancel stay in view in the left column
-//   6  a 390 px window: no break (desktop only, msg 5c03fa45): full width,
-//      no page x-scroll, the trigger buttons are there and wrap; the work
-//      window under the triggers, Save under it
+//   6  a 390 px window: no break: full width, no page x-scroll, the
+//      trigger buttons are there and wrap; the work window under the
+//      triggers, Save after it in the form and docked in view (spec 182
+//      "On a phone", SPL-7622: topic-loops-phone.test.mjs drives the rest)
 //
 // Run:
 //   node tests/e2e/topic-loops-dialog.test.mjs
@@ -486,9 +487,8 @@ try {
   await sleep(100)
 
   /* ---- 6. 390 px: no break ----------------------------------------------- */
-  /* the open dialog in a window narrowed to 390 px: the phone layout's card
-     sheet has no Discussion loops entry (msg-menu.mjs, `if (!touch)`), so
-     this is the only way the dialog meets a phone width today */
+  /* the open dialog in a window narrowed to 390 px; a phone reaches it from
+     the topic header (SPL-7622, topic-loops-phone.test.mjs) */
   await p.setViewport({ width: 390, height: 844 })
   await sleep(500)
   const pbox = await rect(p, DLG)
@@ -506,9 +506,11 @@ try {
   const col = await p.evaluate(() => {
     const r = (s) => document.querySelector(s)?.getBoundingClientRect()
     const w = r('[data-testid=topic-loops-window]'), g = r('[data-testid=topic-loops-trigger-group]'), sv = r('[data-testid=topic-loops-save]')
-    return w && g && sv ? { winTop: w.top, groupBottom: g.bottom, saveTop: sv.top, winBottom: w.bottom } : null
+    const after = document.querySelector('[data-testid=topic-loops-window]').compareDocumentPosition(document.querySelector('[data-testid=topic-loops-save]')) & Node.DOCUMENT_POSITION_FOLLOWING
+    return w && g && sv ? { winTop: w.top, groupBottom: g.bottom, saveTop: sv.top, saveBottom: sv.bottom, after: Boolean(after) } : null
   })
-  ok('6 390 px: the work window sits under the triggers, Save under it', col && col.winTop >= col.groupBottom && col.saveTop >= col.winBottom, col)
+  /* SPL-7622: Save is docked at the sheet's bottom, so it stays in view however long the form */
+  ok('6 390 px: the work window sits under the triggers, Save after it and in view', col && col.winTop >= col.groupBottom && col.after && col.saveBottom <= 844 && col.saveTop >= 0, col)
   await clickTrigger(p, 'daily_at')
   await sleep(100)
   ok('6 390 px: a button still picks', (await pressed()).join() === 'daily_at' && /^every day at/i.test((await text(p, '[data-testid=topic-loops-form-title]')) ?? ''))

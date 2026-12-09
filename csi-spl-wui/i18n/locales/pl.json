@@ -1167,6 +1167,11 @@
       "window_row_hours": "tylko {from}–{to} ({tz})",
       "window_row_days": "tylko dni robocze ({tz})",
       "err_window": "Wpisz godziny Od i Do w formacie GG:MM, przy czym Od musi być przed Do tego samego dnia."
+    },
+    "loop_delete": {
+      "title": "Usunąć tę pętlę?",
+      "body": "Pętla przestaje działać i zostaje usunięta z tej dyskusji.",
+      "busy": "Usuwanie…"
     }
   },
   "topic": {

@@ -1167,6 +1167,11 @@
       "window_row_hours": "tikai {from}–{to} ({tz})",
       "window_row_days": "tikai darba dienās ({tz})",
       "err_window": "Ievadiet sākuma un beigu laiku formātā SS:MM; sākumam jābūt pirms beigām tajā pašā dienā."
+    },
+    "loop_delete": {
+      "title": "Vai dzēst šo ciklu?",
+      "body": "Cikls pārstāj darboties un tiek noņemts no šīs diskusijas.",
+      "busy": "Dzēš…"
     }
   },
   "topic": {

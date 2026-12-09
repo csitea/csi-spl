@@ -38,6 +38,8 @@
       <div class="topic-head__row2" data-test="topic-head-row2">
         <div v-if="tagRow && te('topic_tags.placeholder')" class="tags-slot" data-test="topic-head-tags"><LazyTopicTagsBar :task-id="pane.taskId" :editable="tagsEditable" /></div>
         <div v-if="pane.taskId" class="prio-slot"><LazyTopicPriorityChooser :task-id="pane.taskId" /></div>
+        <!-- spec 182 "On a phone" (SPL-7622): Discussion loops… on a phone, where the card sheet has no slot -->
+        <LazyTopicLoopsEntry v-if="phone && pane.taskId" :task-id="pane.taskId" :card="openingCard" />
         <span class="clip-slot"><LazyCardClipControl pane="thread" /></span>
       </div>
     </header>

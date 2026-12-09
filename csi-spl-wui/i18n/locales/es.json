@@ -1167,6 +1167,11 @@
       "window_row_hours": "solo {from}–{to} ({tz})",
       "window_row_days": "solo días laborables ({tz})",
       "err_window": "Introduce Desde y Hasta como HH:MM, con Desde antes que Hasta en el mismo día."
+    },
+    "loop_delete": {
+      "title": "¿Eliminar este bucle?",
+      "body": "El bucle deja de ejecutarse y se elimina de esta discusión.",
+      "busy": "Eliminando…"
     }
   },
   "topic": {

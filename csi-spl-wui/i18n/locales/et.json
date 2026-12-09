@@ -1167,6 +1167,11 @@
       "window_row_hours": "ainult {from}–{to} ({tz})",
       "window_row_days": "ainult tööpäeviti ({tz})",
       "err_window": "Sisesta algus- ja lõppaeg kujul TT:MM, nii et algus on samal päeval enne lõppu."
+    },
+    "loop_delete": {
+      "title": "Kas kustutada see tsükkel?",
+      "body": "Tsükkel peatub ja eemaldatakse arutelust.",
+      "busy": "Kustutamine…"
     }
   },
   "topic": {

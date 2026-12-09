@@ -1167,6 +1167,11 @@
       "window_row_hours": "yalnızca {from}–{to} ({tz})",
       "window_row_days": "yalnızca iş günleri ({tz})",
       "err_window": "Başlangıç ve bitişi SS:DD olarak girin; başlangıç aynı gün bitişten önce olmalıdır."
+    },
+    "loop_delete": {
+      "title": "Bu döngü silinsin mi?",
+      "body": "Döngü çalışmayı durdurur ve bu tartışmadan kaldırılır.",
+      "busy": "Siliniyor…"
     }
   },
   "topic": {

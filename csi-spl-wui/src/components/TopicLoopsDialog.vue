@@ -218,7 +218,7 @@
                 <button type="button" class="icon-btn" data-testid="topic-loops-pause" :disabled="!writable" :aria-label="pauseLabel(l)" :title="lockTitle || pauseLabel(l)" @click="toggle(l)">
                   <UiIcon :name="l.state === 'paused' ? 'play' : 'pause'" :size="16" />
                 </button>
-                <button type="button" class="icon-btn" data-testid="topic-loops-delete" :disabled="!writable" :aria-label="t('feed.topic_loops.delete')" :title="lockTitle || t('feed.topic_loops.delete')" @click="remove(l)">
+                <button type="button" class="icon-btn" data-testid="topic-loops-delete" :disabled="!writable" :aria-label="t('feed.topic_loops.delete')" :title="lockTitle || t('feed.topic_loops.delete')" @click="askRemove(l)">
                   <UiIcon name="trash" :size="16" />
                 </button>
               </div>
@@ -232,6 +232,14 @@
         </div>
       </template>
     </div>
+    <!-- spec 182 "On a phone" (SPL-7622): a tap on the trash asks first on a phone; a desktop deletes at once, as before -->
+    <LazyTopicLoopDeleteConfirm
+      v-if="confirmLoop"
+      :name="loopTitle(confirmLoop, t, locale)"
+      :busy="busy"
+      @cancel="confirmLoop = null"
+      @confirm="confirmRemove"
+    />
   </UiDialog>
 </template>
 
@@ -240,6 +248,7 @@ import { useSpoolApi } from '~/composables/useSpoolApi'
 import { useHumanNames } from '~/composables/useHumanNames'
 import { useLive } from '~/composables/useLive'
 import { useDragReorder } from '~/composables/useDragReorder'
+import { usePhone } from '~/composables/useTouchUi'
 import { moveBy } from '~/utils/rail-order'
 import { createLatest } from '~/utils/latest-only.mjs'
 import { browserTimeZone, isoClock, knownTimeZones } from '~/utils/date-iso.mjs'
@@ -377,6 +386,21 @@ function remove(l: TopicLoop) {
   void run(() => api.deleteTopicLoop(props.taskId, l.loop_id))
 }
 
+/* spec 182 "On a phone" (SPL-7622): a finger on a small screen hits the trash
+   by mistake more often than a mouse, so a phone confirms first */
+const phone = usePhone()
+const confirmLoop = ref<TopicLoop | null>(null)
+function askRemove(l: TopicLoop) {
+  if (phone.value) confirmLoop.value = l
+  else remove(l)
+}
+async function confirmRemove() {
+  const l = confirmLoop.value
+  if (!l) return
+  const id = l.loop_id
+  if (await run(() => api.deleteTopicLoop(props.taskId, id))) confirmLoop.value = null
+}
+
 /* v0.11 change 8 (SPL-6587): the order is the hub's (PUT .../loops/order).
    The list shows the new order at once; a refused write reads it back. */
 const listEl = ref<HTMLElement | null>(null)
@@ -495,4 +519,32 @@ onUnmounted(() => offFrame())
 /* R7 a-099 N2: a locked or busy row's icon buttons look disabled */
 .topic-loops__row-actions .icon-btn:disabled { opacity: 0.4; cursor: default; }
 .topic-loops__row-actions, .topic-loops__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+/* spec 182 "On a phone" (SPL-7622): below 600 px UiDialog is a full-screen
+   sheet; here every tap target is 44 px, the triggers are one column, nothing
+   is wider than the screen, and Save / Cancel (and Add loop) stay docked at
+   the sheet's bottom, above the on-screen keyboard: --kb-inset is its height
+   on iOS (useKeyboardInset); Android shrinks the page itself
+   (interactive-widget=resizes-content), so the dock follows it */
+@media (max-width: 600px) {
+  .topic-loops { padding: 12px 12px 0; }
+  .topic-loops__field textarea { height: 22vh; }
+  .topic-loops__trigger-group { grid-template-columns: minmax(0, 1fr); }
+  .topic-loops__trigger-btn { min-height: var(--tap, 44px); }
+  .topic-loops :is(input, textarea) { min-height: var(--tap, 44px); box-sizing: border-box; max-width: 100%; }
+  .topic-loops__window > label, .topic-loops__window .topic-loops__trigger label { min-height: var(--tap, 44px); }
+  .topic-loops__grip { min-width: var(--tap, 44px); min-height: var(--tap, 44px); }
+  .topic-loops__row { padding-inline-end: 8px; }
+  .topic-loops__row-actions { gap: 4px; }
+  .topic-loops__row-actions .icon-btn { min-width: var(--tap, 44px); min-height: var(--tap, 44px); }
+  .topic-loops__actions {
+    position: sticky;
+    bottom: var(--kb-inset, 0px);
+    z-index: 1;
+    margin-inline: -12px;
+    padding: 8px 12px max(8px, env(safe-area-inset-bottom));
+    background: var(--color-surface);
+    border-top: 1px solid var(--color-border);
+  }
+  .topic-loops__actions .btn { min-height: var(--tap, 44px); flex: 1 1 0; }
+}
 </style>

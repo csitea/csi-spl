@@ -103,6 +103,10 @@ export const ON_DEMAND_COMPONENTS = {
   // card's menu open it); it renders once its own title key holds, so its
   // list, editor and history text stays off ci_home_gzip_kb
   "components/ScheduledTasksDialog.vue": "idle",
+  // spec 182 "On a phone" (SPL-7622): a loop's delete confirm on a phone; it
+  // opens once te() of its own title key holds, so its text stays off
+  // ci_home_gzip_kb
+  "components/TopicLoopDeleteConfirm.vue": "idle",
 }
 
 /** True when the route renders a first-screen page (its strings are all in core). */

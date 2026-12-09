@@ -1167,6 +1167,11 @@
       "window_row_hours": "only {from}–{to} ({tz})",
       "window_row_days": "working days only ({tz})",
       "err_window": "Enter From and To as HH:MM, with From before To on the same day."
+    },
+    "loop_delete": {
+      "title": "Delete this loop?",
+      "body": "The loop stops running and is removed from this discussion.",
+      "busy": "Deleting…"
     }
   },
   "topic": {

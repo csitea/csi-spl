@@ -1167,6 +1167,11 @@
       "window_row_hours": "vain {from}–{to} ({tz})",
       "window_row_days": "vain arkipäivisin ({tz})",
       "err_window": "Anna alku- ja loppuaika muodossa HH:MM, alkuaika ennen loppuaikaa samana päivänä."
+    },
+    "loop_delete": {
+      "title": "Poistetaanko tämä silmukka?",
+      "body": "Silmukka pysähtyy ja poistetaan tästä keskustelusta.",
+      "busy": "Poistetaan…"
     }
   },
   "topic": {

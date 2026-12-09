@@ -147,7 +147,14 @@ export function firstScreenFiles({ pages: startPages = Object.values(FIRST_SCREE
     ...all.filter((f) => /^(app\.vue|error\.vue|(layouts|plugins|middleware|app)\/)/.test(relative(SRC, f))),
   ]
   // Mounted only behind a gate the runtime loader awaits (i18n-first-screen.mjs).
-  const onDemand = staticOnly ? new Set() : new Set(Object.keys(ON_DEMAND_COMPONENTS).map((p) => join(SRC, p)))
+  // SPL-7606: a *-mock.mjs file runs only while the hub client is in mock mode
+  // (local dev, the CI e2e build), never in a deployed one, so the words it
+  // names wait in the second catalogue. The static closure keeps it: a mock
+  // build downloads it all the same.
+  const onDemand = staticOnly ? new Set() : new Set([
+    ...Object.keys(ON_DEMAND_COMPONENTS).map((p) => join(SRC, p)),
+    ...all.filter((f) => f.endsWith("-mock.mjs")),
+  ])
   const seen = new Set()
   const queue = [...entries]
   while (queue.length) {

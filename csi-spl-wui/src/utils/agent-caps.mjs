@@ -18,8 +18,8 @@ import { OPERATOR_MOCK_KEY, OPERATOR_WS_ID_RE, browserStore, opError } from './o
 /** The five vendors, in the order the forms show them (spec 147 P1). */
 export const AGENT_CAP_VENDORS = Object.freeze(['claude', 'grok', 'agy', 'mistral', 'qwen', 'codex'])
 /**
- * The label key of each vendor, written out in full: OperatorPane.vue is on
- * the first screen, and a key built from the split_ prefix plus v would keep all
+ * The label key of each vendor, written out in full: this file is on the
+ * first screen (spool-client-lazy.mjs imports it), and a key built from the split_ prefix plus v would keep all
  * 34 split_* keys in the core catalogue (src/node/i18n/split-catalogue.mjs).
  * @type {Readonly<Record<string, string>>}
  */

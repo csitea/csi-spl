@@ -247,8 +247,10 @@ const emit = defineEmits<{ 'update:open': [boolean] }>()
 
 const { t, te } = useI18n({ useScope: 'global' })
 /* SPL-7577: its words are in the second catalogue (i18n-first-screen
-   ON_DEMAND_COMPONENTS); an open before they are merged shows once they are */
-const ready = computed(() => te('release_notes.col_time'))
+   ON_DEMAND_COMPONENTS); an open before they are merged shows once they are merged. The key is one no
+   first-screen file quotes, or it would sit in the core catalogue and hold
+   at first paint. */
+const ready = computed(() => te('release_notes.col_seq'))
 const api = useSpoolApi()
 const config = useRuntimeConfig()
 const localePath = useLocalePath()

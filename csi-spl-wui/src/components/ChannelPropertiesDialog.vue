@@ -2,7 +2,7 @@
      Tabs, in order: About, People, Agents, Settings. Opens on People.
      UiDialog owns focus, Escape and the backdrop. -->
 <template>
-  <UiDialog :open="open" :title="t('sidebar.row_menu.properties')" size="md" @update:open="emit('update:open', $event)">
+  <UiDialog :open="open && ready" :title="t('sidebar.row_menu.properties')" size="md" @update:open="emit('update:open', $event)">
     <div ref="root" class="channel-properties" data-testid="channel-properties">
       <div class="channel-properties__tabs" role="tablist">
         <button
@@ -462,7 +462,12 @@ const live = useLive()
 const access = useAccessStore()
 const roster = useRosterStore()
 const people = useHumanNames()
-const { t } = useI18n({ useScope: 'global' })
+const { t, te } = useI18n({ useScope: 'global' })
+/* SPL-7577: its words are in the second catalogue (i18n-first-screen
+   ON_DEMAND_COMPONENTS); an open before they are merged shows once they are merged. The key is one no
+   first-screen file quotes, or it would sit in the core catalogue and hold
+   at first paint. */
+const ready = computed(() => te('channels.properties.about_tab'))
 const tab = ref<(typeof tabs)[number]['id']>('people')
 const busy = ref(false)
 const loaded = ref(false)

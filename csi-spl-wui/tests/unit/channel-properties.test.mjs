@@ -199,8 +199,7 @@ describe('the Properties dialog', () => {
   // mount, so it MUST be immediate or People stays on "Loading…" and nobody can
   // be invited. This test pins both halves together so neither can drift back.
   it('mounts already-open (sidebar v-if) so the member-load watcher is immediate', () => {
-    /* SPL-7577: and once its strings are merged (te(), i18n-first-screen ON_DEMAND_COMPONENTS) */
-    assert.match(sidebar, /<ChannelPropertiesDialog\s+v-if="propertiesChannel\.channel_id && te\('channels\.properties\.people_tab'\)"/)
+    assert.match(sidebar, /<ChannelPropertiesDialog\s+v-if="propertiesChannel\.channel_id"/)
     assert.match(
       dialog,
       /watch\(\(\) => props\.open, async[\s\S]*?api\.listChannelMembers\(props\.channelId\)[\s\S]*?\}, \{ immediate: true \}\)/,

@@ -107,8 +107,8 @@
         <LiveTopicPane v-if="section === LIVE" />
         <TopicPane v-else-if="section === CHANNEL" />
         <!-- spec 074 T008: the operator console, the third kind of the one section;
-             SPL-7577: it mounts once its words are merged (te(), ON_DEMAND_COMPONENTS) -->
-        <OperatorPane v-else-if="section === OPERATOR && te('operator.search')" />
+             SPL-7577: its words wait in the second catalogue, the pane renders once they are merged -->
+        <OperatorPane v-else-if="section === OPERATOR" />
       </div>
       <!-- CLE-77888 (owner, t1 topic 1701ae89): on a phone, the desktop
            footer's dot, bell, note and version as a ~5 mm strip at the very
@@ -244,7 +244,6 @@ import { CHANNEL, LIVE, NONE, OPERATOR, closes, operatorCloses, topicSection } f
 import { useOperatorPane } from '~/stores/operator-pane'
 /* spec 074 T008: the operator console's chunk loads on its first open only */
 const OperatorPane = defineAsyncComponent(() => import('@/components/OperatorPane.vue'))
-const { te } = useI18n({ useScope: 'global' })
 /* perf round 6 row 02 (SPL-2363): the two topic panes load on their first
    open too. Auto-imported they rode index.html's modulepreload set (~43 KB
    gzip of home JS) for a reader who never opens a topic. SPL-2817: on a

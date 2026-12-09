@@ -27,16 +27,17 @@ export const ON_DEMAND_COMPONENTS = {
   // it once te('channel_move.title') holds, after the targets probe answered,
   // so its ~0.8 KB of text stays off ci_home_gzip_kb
   "components/ChannelWorkspaceMoveDialog.vue": "idle",
-  // SPL-7577: a channel row's Properties dialog; ChannelSidebar mounts it
-  // once te('channels.properties.people_tab') holds, so its tabs, agent
-  // and people pickers' text stays off ci_home_gzip_kb
+  // SPL-7577: three that open only on a click, so their text stays off
+  // ci_home_gzip_kb. Each opens itself once te() of a key only it quotes
+  // holds. Never write such a key here or in another first-screen file
+  // (comments too: keysNamedBy reads every quoted key), or it stays in the
+  // core catalogue and the gate holds before the words arrive.
+  // A channel row's Properties dialog (its row menu).
   "components/ChannelPropertiesDialog.vue": "idle",
-  // SPL-7577: the operator console; the layout mounts it once
-  // te('operator.search') holds (the rail toggle is its only way in)
+  // The operator console (the rail toggle is its only way in).
   "components/OperatorPane.vue": "idle",
-  // SPL-7577: the release notes modal opens on a click (version card) or on
-  // /releases/<ref>, which the loader awaits; it shows once
-  // te('release_notes.col_time') holds
+  // The release notes modal (the version card, or /releases/<ref>, which
+  // the loader awaits).
   "components/ReleaseNotesDialog.vue": "idle",
   // spec 096: both render once the second catalogue is merged (te() of their keys)
   "components/StatusPicker.vue": "idle",

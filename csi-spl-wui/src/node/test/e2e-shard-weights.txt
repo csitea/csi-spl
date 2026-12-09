@@ -15,6 +15,8 @@
 # A file whose test changed inside the window takes the runs whose head
 # contains that change only: invited-inactive-member (8de44d393, 4 -> 8 s)
 # from 44274958796 (n=1; the held-out run also took 8 s).
+# on-demand-words-wait (SPL-7577) is new: 14 s, its one runner line on a
+# generated mock bundle (n=1, 2026-12-09, the pre-push e2e part), until a refresh measures CI.
 # pause-stop-setting (spec 179 3.3.2 step 5, SPL-7187) is new: 13 s, its one runner line on a
 # generated mock bundle (n=1, 2026-12-03), until a refresh measures CI.
 # monitoring-landing (spec 153 3.35, SPL-6995) is new: 15 s, its one runner line on a
@@ -192,6 +194,7 @@ tests/e2e/attachment-remove.test.mjs 17
 tests/e2e/avatars-visible.test.mjs 21
 tests/e2e/await-reply.test.mjs 65
 tests/e2e/blocker-issue-setting.test.mjs 25
+tests/e2e/on-demand-words-wait.test.mjs 14
 tests/e2e/pause-stop-setting.test.mjs 13
 tests/e2e/blog-lightbox.test.mjs 15
 tests/e2e/blog-share.test.mjs 4

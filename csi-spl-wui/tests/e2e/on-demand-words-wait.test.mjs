@@ -1,0 +1,177 @@
+// SPL-7577: the channel Properties dialog, the operator console and the
+// release notes keep their words in the second catalogue
+// (src/utils/i18n-first-screen.mjs ON_DEMAND_COMPONENTS), so each must wait
+// for it before it shows. Each gates on te() of a key only it quotes: a key a
+// first-screen file names stays in the core catalogue and holds at first
+// paint, and the view opens on raw keys (g-029 R7 on 2341534169, en + fi).
+//
+// With the second catalogue HELD (its chunks paused, never answered), in en
+// and fi:
+//   1 the first screen shows no key (control: the hold bit, a chunk is held)
+//   2 the release notes opened from the version card show no key
+//   3 the channel Properties opened from a row menu show no key
+//   4 the operator console opened from the rail shows no key
+// Then the held chunks are released:
+//   5 the operator console renders, with no key
+//
+// Run:
+//   BASE_URL=<generated bundle> node tests/e2e/on-demand-words-wait.test.mjs
+// A build without the split (`nuxt dev`) has nothing to hold: it is skipped.
+import { createRequire } from 'node:module'
+import { existsSync, readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { startServer } from './lib/server.mjs'
+import { CHROME_LAUNCH_ARGS } from './lib/viewport.mjs'
+import { OPERATOR_MOCK_KEY } from '../../src/utils/operator-console.mjs'
+
+const WUI = join(dirname(fileURLToPath(import.meta.url)), '../..')
+const NAV_TIMEOUT = Number(process.env.NAV_TIMEOUT ?? 60000)
+const LOCALES = ['en', 'fi']
+const results = []
+const ok = (name, pass, ev) => {
+  results.push({ name, ok: pass })
+  console.log(`  ${pass ? 'OK  ' : 'FAIL'} ${name}${ev === undefined ? '' : ' ' + JSON.stringify(ev)}`)
+}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+
+async function launch() {
+  const require = createRequire(import.meta.url)
+  for (const spec of [process.env.PUPPETEER_CORE, 'puppeteer-core'].filter(Boolean)) {
+    try {
+      const href = spec.startsWith('/') ? pathToFileURL(spec).href : pathToFileURL(require.resolve(spec)).href
+      const mod = await import(href)
+      const puppeteer = mod.default ?? mod
+      return puppeteer.launch({
+        executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome',
+        headless: true,
+        defaultViewport: null,
+        args: CHROME_LAUNCH_ARGS,
+      })
+    } catch { /* try the next spec */ }
+  }
+  throw new Error('puppeteer-core not resolvable: set PUPPETEER_CORE')
+}
+
+/* the second catalogue's chunks: they hold two namespaces core has none of (as tests/e2e/i18n-split.test.mjs) */
+const catalogue = JSON.parse(readFileSync(join(WUI, 'i18n/locales/en.json'), 'utf8'))
+const NAMESPACES = Object.keys(catalogue)
+const SPLIT = join(WUI, 'i18n/.split')
+const split = existsSync(join(SPLIT, 'en.json'))
+const nested = new Set()
+const walkKeys = (o) => { for (const [k, v] of Object.entries(o)) if (v && typeof v === 'object') { for (const c of Object.keys(v)) nested.add(c); walkKeys(v) } }
+walkKeys(catalogue)
+const coreNs = split ? Object.keys(JSON.parse(readFileSync(join(SPLIT, 'en.json'), 'utf8'))) : []
+const markerNs = NAMESPACES.filter((n) => !coreNs.includes(n) && !nested.has(n) && /^[a-z_]+$/.test(n))
+const isMoreChunk = (body) => markerNs.filter((n) => new RegExp(`(?:^|[{,])["']?${n}["']?:\\{`).test(body)).length >= 2
+
+/** Key-shaped strings in the page's visible text and its labels. */
+const keysShown = (p) => p.evaluate((namespaces) => {
+  const re = new RegExp(`(?:^|[^\\w./-])((?:${namespaces.join('|')})\\.[a-z0-9_]+(?:\\.[a-z0-9_]+)*)(?![\\w/-])`, 'g')
+  const texts = [document.body.innerText]
+  for (const el of document.querySelectorAll('[aria-label],[title],[placeholder]')) {
+    for (const a of ['aria-label', 'title', 'placeholder']) {
+      const v = el.getAttribute(a)
+      if (v) texts.push(v)
+    }
+  }
+  const found = new Set()
+  for (const t of texts) for (const m of t.matchAll(re)) found.add(m[1])
+  return [...found].slice(0, 12)
+}, NAMESPACES)
+
+const click = (p, sel) => p.evaluate((sel) => {
+  const e = [...document.querySelectorAll(sel)].find((x) => x.getBoundingClientRect().width > 0)
+  if (!e) return false
+  e.click()
+  return true
+}, sel)
+const shown = (p, sel, timeout = 5000) => p.waitForSelector(sel, { visible: true, timeout }).then(() => true, () => false)
+const prefix = (code) => (code === 'en' ? '' : `/${code}`)
+
+/** A page whose second-catalogue chunks are paused until release(). */
+async function heldPage(browser) {
+  const ctx = await browser.createBrowserContext()
+  const p = await ctx.newPage()
+  const s = await p.createCDPSession()
+  const held = []
+  let releasing = false
+  await s.send('Fetch.enable', { patterns: [{ urlPattern: '*/_nuxt/*.js', requestStage: 'Response' }] })
+  s.on('Fetch.requestPaused', async (e) => {
+    try {
+      const { body, base64Encoded } = await s.send('Fetch.getResponseBody', { requestId: e.requestId })
+      const text = base64Encoded ? Buffer.from(body, 'base64').toString('utf8') : body
+      if (!releasing && isMoreChunk(text)) held.push(e.requestId)
+      else await s.send('Fetch.continueRequest', { requestId: e.requestId })
+    } catch {
+      await s.send('Fetch.continueRequest', { requestId: e.requestId }).catch(() => {})
+    }
+  })
+  const release = async () => {
+    releasing = true
+    for (const id of held.splice(0)) await s.send('Fetch.continueRequest', { requestId: id }).catch(() => {})
+  }
+  await p.setViewport({ width: 1440, height: 900 })
+  return { p, ctx, held, release }
+}
+
+const server = await startServer()
+const browser = await launch()
+try {
+  if (!split) console.log('-- not a split build (i18n/.split absent): nothing to hold, skipped')
+  for (const code of split ? LOCALES : []) {
+    console.log(`-- ${code}, second catalogue held`)
+    const { p, ctx, held, release } = await heldPage(browser)
+    try {
+      await p.goto(server.base + prefix(code) + '/lobby', { waitUntil: 'domcontentloaded', timeout: NAV_TIMEOUT })
+      await p.evaluate((opKey) => {
+        localStorage.setItem('spool.mock.session', JSON.stringify({ hum: 'HUM-1', name: 'Admin', email: 'admin@example.com', t: 'mock' }))
+        localStorage.setItem(opKey, '1')
+      }, OPERATOR_MOCK_KEY)
+      await p.reload({ waitUntil: 'domcontentloaded', timeout: NAV_TIMEOUT })
+      const up = await shown(p, '[data-testid=operator-console-open]', NAV_TIMEOUT)
+      for (let i = 0; i < 40 && !held.length; i++) await sleep(250) // the idle load asked, and is held
+      ok(`${code} 1 the first screen shows no key while the second catalogue is held`, up && held.length > 0 && !(await keysShown(p)).length, { up, held: held.length, keys: await keysShown(p) })
+
+      await click(p, '[data-test=app-version-wrap]')
+      await shown(p, '[data-test=app-version-notes]', 3000)
+      await click(p, '[data-test=app-version-notes]')
+      await sleep(1000)
+      ok(`${code} 2 the release notes show no key before their words arrive`, !(await keysShown(p)).length, await keysShown(p))
+      await p.keyboard.press('Escape')
+
+      const made = await p.evaluate(async (name) => {
+        const ch = document.querySelector('#__nuxt')?.__vue_app__?.config?.globalProperties?.$pinia?._s.get('channel')
+        const row = ch ? await ch.createChannel(name) : null
+        return String(row?.channel_id || '')
+      }, `spl-7577-${code}`)
+      await click(p, '[data-testid=sidebar-tab-channels]')
+      await shown(p, `[data-testid=sidebar-row-menu][data-menu-id="ch:${made}"]`)
+      await click(p, `[data-testid=sidebar-row-menu][data-menu-id="ch:${made}"]`)
+      const item = await shown(p, '[data-testid=sidebar-row-menu-properties]')
+      await click(p, '[data-testid=sidebar-row-menu-properties]')
+      await sleep(1000)
+      ok(`${code} 3 the channel Properties show no key before their words arrive`, Boolean(made) && item && !(await keysShown(p)).length, { made, item, keys: await keysShown(p) })
+
+      await click(p, '[data-testid=operator-console-open]')
+      await sleep(1000)
+      ok(`${code} 4 the operator console shows no key before its words arrive`, !(await keysShown(p)).length, await keysShown(p))
+
+      await release()
+      const pane = await shown(p, '[data-section=operator] [data-test=operator-heading]', 15000)
+      await sleep(500)
+      ok(`${code} 5 released: the operator console renders, with no key`, pane && !(await keysShown(p)).length, { pane, keys: await keysShown(p) })
+    } catch (e) {
+      ok(`${code}: the steps ran to the end`, false, String(e.message).slice(0, 200))
+    } finally {
+      await ctx.close()
+    }
+  }
+} finally {
+  await browser.close()
+  await server.stop()
+}
+
+const failed = results.filter((r) => !r.ok).length
+console.log(failed ? `on-demand-words-wait: ${failed} FAILED` : `on-demand-words-wait: all ${results.length} passed`)
+process.exit(failed ? 1 : 0)

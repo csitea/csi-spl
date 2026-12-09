@@ -163,8 +163,7 @@ describe('CLE-3429 — exactly one topic section (1..1)', () => {
     assert.deepEqual(operatorCloses(CHANNEL, { operatorOpen: false }), [])
     const tpl = template(read('src/layouts/default.vue'))
     assert.equal(mounts(tpl, 'OperatorPane').length, 1, 'OperatorPane is mounted once')
-    /* SPL-7577: the same branch also waits for its strings (te('operator.search')) */
-    assert.ok(tpl.indexOf('v-else-if="section === OPERATOR && te(') > tpl.indexOf('v-else-if="section === CHANNEL"'), 'it continues the same chain')
+    assert.ok(tpl.indexOf('v-else-if="section === OPERATOR"') > tpl.indexOf('v-else-if="section === CHANNEL"'), 'it continues the same chain')
   })
 
   it('both panes carry the same data-test hook, so a DOM count cannot miss one', () => {

@@ -10,6 +10,7 @@
      unlimited, 0 = blocked), GET / PUT /v1/operator/workspaces/{id}/agent-caps. -->
 <template>
   <aside
+    v-if="ready"
     class="topic operator-pane"
     data-pane="topic"
     data-test="topic-section"
@@ -222,6 +223,11 @@ type OperatorApi = {
 }
 
 const { t, te } = useI18n({ useScope: 'global' })
+/* SPL-7577: its words are in the second catalogue (i18n-first-screen
+   ON_DEMAND_COMPONENTS); the pane renders once they are merged. The key is one no
+   first-screen file quotes, or it would sit in the core catalogue and hold
+   at first paint. */
+const ready = computed(() => te('operator.title'))
 const pane = useOperatorPane()
 const api = useSpoolApi() as unknown as OperatorApi
 

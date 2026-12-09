@@ -37,7 +37,7 @@
 # @description removes its files older than BOX_PROC_KEEP_DAYS; the dry run
 # @description prints the rows it would write. The first run only seeds state.
 # @param BOX_PROC_CMD (optional) - sample (default) | report | install | check | remove
-# @param BOX_PROC_DIR (optional) - default /var/<org>/<org>-<app>/box-proc
+# @param BOX_PROC_DIR (optional) - default <SPL_VAR_APP_DIR>/box-proc (spl_run_paths)
 # @param BOX_PROC_HOURS (optional) - report window in hours, default 24
 # @param BOX_PROC_TOP_CPU (optional) - proc rows kept by CPU per sample, default 25
 # @param BOX_PROC_TOP_MEM (optional) - proc rows kept by RSS + swap, default 15
@@ -50,13 +50,14 @@
 # @param BOX_PROC_NOW (optional) - epoch seconds override (tests)
 # @param BOX_PROC_CRONTAB (optional) - the crontab binary (tests), default crontab
 # @param BOX_PROC_DESK_SRC (optional) - the self-updating checkout the cron
-# @param   runs, default /opt/<org>/<org>-<app>-desk-cron
+# @param   runs, default SPL_DESK_DIR (<main checkout>-desk-cron, spl_run_paths)
 # @param DRY_RUN (optional) - 1 (default) prints only; 0 writes the files / crontab
 # @example ./run -a do_box_proc_sample
 # @example DRY_RUN=0 ./run -a do_box_proc_sample
 # @example BOX_PROC_CMD=report BOX_PROC_HOURS=24 ./run -a do_box_proc_sample
 # @example BOX_PROC_CMD=install DRY_RUN=0 ./run -a do_box_proc_sample
 #------------------------------------------------------------------------------
+declare -F spl_run_paths >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/../../../../csi-spl-orc/lib/bash/funcs/spl-run-paths.func.sh"
 type do_log &>/dev/null || do_log() { echo "$*"; }
 
 # spl_box_name: the box name from the config, never the hostname (SPL-4201)
@@ -300,7 +301,9 @@ box_proc_cron() {
   local desk tag line cur have next
   [[ "$every" =~ ^[0-9]+$ ]] && ((every >= 1 && every <= 59)) || { do_log "FATAL BOX_PROC_EVERY must be 1..59 minutes, got: '$every'"; return 1; }
   command -v "$cron" >/dev/null 2>&1 || { do_log "FATAL $cron is not on PATH"; return 1; }
-  desk="${BOX_PROC_DESK_SRC:-/opt/$org/$app-desk-cron}"; tag="$app:box-proc-sample"
+  desk="${BOX_PROC_DESK_SRC:-}"; [[ -n "$desk" ]] || { spl_run_paths && desk="${SPL_DESK_DIR:-}"; }
+  [[ -n "$desk" ]] || { do_log "FATAL cannot derive the desk checkout (spl_run_paths): set BOX_PROC_DESK_SRC"; return 1; }
+  tag="$app:box-proc-sample"
   line="*/$every * * * * cd $desk/$app-utl && flock -n $dir/cron.lock env DRY_RUN=0 ./run -a do_box_proc_sample >> $dir/cron.out 2>&1 # $tag"
   cur="$("$cron" -l 2>/dev/null || true)"
   have="$(awk -v t=" # $tag" 'length($0) >= length(t) && substr($0, length($0) - length(t) + 1) == t { print; exit }' <<<"$cur")"
@@ -331,7 +334,7 @@ do_box_proc_sample() {
   case "$cmd" in sample|report|install|check|remove) ;; *) do_log "FATAL BOX_PROC_CMD must be sample, report, install, check or remove, got: '$cmd'"; return 1 ;; esac
   [[ "${DRY_RUN:-1}" == 0 || "${DRY_RUN:-1}" == 1 ]] || { do_log "FATAL DRY_RUN must be 0 or 1"; return 1; }
   app="$(basename "$PROJ_PATH")"; app="${app%-utl}"; org="${app%%-*}"
-  dir="${BOX_PROC_DIR:-/var/$org/$app/box-proc}"
+  dir="${BOX_PROC_DIR:-}"; [[ -n "$dir" ]] || spl_var_app_subdir dir box-proc || { do_log "FATAL cannot derive the var dir (spl_run_paths): set BOX_PROC_DIR"; return 1; }
   case "$cmd" in
     sample) box_proc_sample "$dir" ;;
     report) box_proc_report "$dir" ;;

@@ -97,7 +97,7 @@ D=/opt/csi/csi-spl-desk-cron V=/var/csi/csi-spl
 printf '%s\n' \
   "7-59/15 * * * * cd $D && git fetch -q origin master && git checkout -q --detach origin/master; DRY_RUN=0 $D/csi-spl-orc/src/bash/scripts/check-disk-headroom.sh >> $V/disk-headroom/cron.out 2>&1 # csi-spl:disk-headroom" \
   "11-59/15 * * * * DRY_RUN=0 BOX_SWEEP_GATE=1 BOX_SWEEP_LOCK=$V/box-disk-sweep/box-disk-sweep.lock bash /opt/csi/csi-spl/csi-spl-orc/src/bash/scripts/box-disk-sweep.sh >> $V/box-disk-sweep/box-disk-sweep.log 2>&1 # csi-spl:box-disk-sweep" >"$CT"
-out="$(inst DISK_GUARD_CHECK=true DISK_GUARD_SRC= DISK_GUARD_VAR=)"; rc=$?
+out="$(inst DISK_GUARD_CHECK=true DISK_GUARD_SRC= DISK_GUARD_VAR= APP_PATH=/opt/csi/csi-spl SPL_VAR_APP_DIR=)"; rc=$?
 grep -q '^differs   csi-spl:disk-headroom' <<<"$out" && grep -q '^installed csi-spl:box-disk-sweep' <<<"$out" && grep -q '^missing   csi-spl:disk-growth' <<<"$out" \
   && pass "1. the boxes' SPL-2053 lines: box-disk-sweep installed, the unlocked disk-headroom differs (defaults)" || fail "1. live form: $out"
 out="$(inst DISK_GUARD_ACTION=bogus)"; rc=$?

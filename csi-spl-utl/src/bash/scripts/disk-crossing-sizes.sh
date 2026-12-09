@@ -29,7 +29,7 @@
 #   DISK_CROSSING_CHILDREN    biggest children recorded per top dir, default 10
 #   DISK_CROSSING_KEEP_LINES  the record keeps its newest lines, default 20000
 #   DISK_CROSSING_TRIGGER     what asked for it (the headroom key), default manual
-#   DISK_CROSSING_TSV         default /var/<org>/<org>-<app>/disk-crossing-sizes/sizes.tsv
+#   DISK_CROSSING_TSV         default <SPL_VAR_APP_DIR>/disk-crossing-sizes/sizes.tsv
 #   DISK_CROSSING_BOX         default the configured box name (spl_box_name)
 #   DISK_CROSSING_DU          the du to run (tests), default du
 #   DISK_CROSSING_STAT        the stat to run (tests), default stat
@@ -43,6 +43,7 @@ set -uo pipefail
 SELF="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 UTL="$(cd "$SELF/../../.." && pwd)"
 oa="$(basename "$UTL")"; oa="${oa%-utl}"
+declare -F spl_run_paths >/dev/null || source "$UTL/../${oa}-orc/lib/bash/funcs/spl-run-paths.func.sh"
 
 say() { printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"; }
 
@@ -52,7 +53,8 @@ budget="${DISK_CROSSING_BUDGET_S:-60}"
 children="${DISK_CROSSING_CHILDREN:-10}"
 keep="${DISK_CROSSING_KEEP_LINES:-20000}"
 trigger="${DISK_CROSSING_TRIGGER:-manual}"
-tsv="${DISK_CROSSING_TSV:-/var/${oa%%-*}/$oa/disk-crossing-sizes/sizes.tsv}"
+tsv="${DISK_CROSSING_TSV:-}"; [[ -n "$tsv" ]] || spl_var_app_subdir tsv disk-crossing-sizes/sizes.tsv ||
+  { echo "FATAL cannot derive the var dir (spl_run_paths): set DISK_CROSSING_TSV" >&2; exit 2; }
 du_bin="${DISK_CROSSING_DU:-du}"
 stat_bin="${DISK_CROSSING_STAT:-stat}"
 find_bin="${DISK_CROSSING_FIND:-find}"

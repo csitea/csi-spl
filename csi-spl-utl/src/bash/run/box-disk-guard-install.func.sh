@@ -24,9 +24,9 @@
 # @description and exits 1 unless all three are installed. Dry run unless DRY_RUN=0.
 # @arg --check DISK_GUARD_CHECK
 # @param DISK_GUARD_ACTION (optional) - install (default) | check | remove
-# @param DISK_GUARD_SRC (optional) - the main checkout, default /opt/<org>/<org>-<app>
+# @param DISK_GUARD_SRC (optional) - the main checkout, default spl_main_checkout (spl_run_paths)
 # @param DISK_GUARD_DESK_SRC (optional) - the self-updating checkout, default <src>-desk-cron
-# @param DISK_GUARD_VAR (optional) - the state dir, default /var/<org>/<org>-<app>
+# @param DISK_GUARD_VAR (optional) - the state dir, default SPL_VAR_APP_DIR (<var>/<org>/<org>-<app>, spl_run_paths)
 # @param DESK_CRON_TRUNK (optional) - the trunk the desk checkout follows, default master
 # @param DISK_GUARD_CRONTAB (optional) - the crontab binary (tests), default crontab
 # @param DRY_RUN (optional) - 1 (default) or 0
@@ -40,6 +40,7 @@ declare -F spl_desk_cron_update_pre >/dev/null || {
   source "${_dg_utl%-utl}-orc/lib/bash/funcs/spl-desk-cron-lock.func.sh"
   unset _dg_utl
 }
+declare -F spl_run_paths >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/../../../../csi-spl-orc/lib/bash/funcs/spl-run-paths.func.sh"
 
 # disk_guard_journal_max <crontab> <tag> - "BOX_SWEEP_JOURNAL_MAX=<size> " from
 # the tagged line, empty when it has none
@@ -111,9 +112,10 @@ do_box_disk_guard_install() {
 
   local app org src desk var
   app="$(basename "$PROJ_PATH")"; app="${app%-utl}"; org="${app%%-*}"
-  src="${DISK_GUARD_SRC:-/opt/$org/$app}"
+  src="${DISK_GUARD_SRC:-}"; [[ -n "$src" ]] || src="$(spl_main_checkout)" || { do_log "FATAL cannot derive the main checkout (spl_main_checkout): set DISK_GUARD_SRC"; return 1; }
   desk="${DISK_GUARD_DESK_SRC:-$src-desk-cron}"
-  var="${DISK_GUARD_VAR:-/var/$org/$app}"
+  var="${DISK_GUARD_VAR:-}"; [[ -n "$var" ]] || { spl_run_paths && var="${SPL_VAR_APP_DIR:-}"; }
+  [[ -n "$var" ]] || { do_log "FATAL cannot derive the var dir (spl_run_paths): set DISK_GUARD_VAR"; return 1; }
   local trunk="${DESK_CRON_TRUNK:-master}"
   [[ "$trunk" =~ ^[A-Za-z0-9._/-]+$ ]] || { do_log "FATAL DESK_CRON_TRUNK is not a branch name: '$trunk'"; return 1; }
 

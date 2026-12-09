@@ -13,7 +13,7 @@
 #
 #   DISK_INV_ROWS        default <utl>/cnf/disk-inventory.rows
 #   DISK_INV_GROWTH      0 (default) | 1  append to the growth record
-#   DISK_INV_GROWTH_TSV  default /var/<org>/<org>-<app>/box-disk-sweep/growth.tsv
+#   DISK_INV_GROWTH_TSV  default <SPL_VAR_APP_DIR>/box-disk-sweep/growth.tsv
 #   DISK_INV_REPORT      also write the table to this file (mode 0644)
 #   DISK_INV_BOX         the box name in the table and the record, default the configured box name (spl_box_name)
 #   DISK_INV_SUDO        auto (default: sudo -n when it works) | 0 | 1
@@ -30,10 +30,12 @@ PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin${PATH:+:$PATH
 SELF="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 UTL="$(cd "$SELF/../../.." && pwd)"
 oa="$(basename "$UTL")"; oa="${oa%-utl}"
+declare -F spl_run_paths >/dev/null || source "$UTL/../${oa}-orc/lib/bash/funcs/spl-run-paths.func.sh"
 
 rows_file="${DISK_INV_ROWS:-$UTL/cnf/disk-inventory.rows}"
 growth="${DISK_INV_GROWTH:-0}"
-tsv="${DISK_INV_GROWTH_TSV:-/var/${oa%%-*}/$oa/box-disk-sweep/growth.tsv}"
+tsv="${DISK_INV_GROWTH_TSV:-}"; [[ -n "$tsv" ]] || spl_var_app_subdir tsv box-disk-sweep/growth.tsv ||
+  { echo "FATAL cannot derive the var dir (spl_run_paths): set DISK_INV_GROWTH_TSV" >&2; exit 2; }
 box="${DISK_INV_BOX:-$(spl_box_name)}"
 tmo="${DISK_INV_TIMEOUT:-600}"
 day="${DISK_INV_DAY:-$(date -u +%F)}"

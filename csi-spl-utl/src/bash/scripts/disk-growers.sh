@@ -8,7 +8,7 @@
 # or "no growth record (<path>)" / "no row grew in 7d (<n> days recorded)".
 # The headroom alert (csi-spl-orc check-disk-headroom.sh) appends this line.
 #
-#   DISK_GROWERS_TSV   default /var/<org>/<org>-<app>/box-disk-sweep/growth.tsv
+#   DISK_GROWERS_TSV   default <SPL_VAR_APP_DIR>/box-disk-sweep/growth.tsv
 #   DISK_GROWERS_BOX   default the configured box name (spl_box_name)
 #   DISK_GROWERS_DAYS  the window, default 7
 #   DISK_GROWERS_TOP   how many, default 3
@@ -22,8 +22,10 @@ declare -F spl_box_name >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/../
 SELF="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 UTL="$(cd "$SELF/../../.." && pwd)"
 oa="$(basename "$UTL")"; oa="${oa%-utl}"
+declare -F spl_run_paths >/dev/null || source "$UTL/../${oa}-orc/lib/bash/funcs/spl-run-paths.func.sh"
 
-tsv="${DISK_GROWERS_TSV:-/var/${oa%%-*}/$oa/box-disk-sweep/growth.tsv}"
+tsv="${DISK_GROWERS_TSV:-}"; [[ -n "$tsv" ]] || spl_var_app_subdir tsv box-disk-sweep/growth.tsv ||
+  { echo "FATAL cannot derive the var dir (spl_run_paths): set DISK_GROWERS_TSV" >&2; exit 2; }
 box="${DISK_GROWERS_BOX:-$(spl_box_name)}"
 days="${DISK_GROWERS_DAYS:-7}"
 top="${DISK_GROWERS_TOP:-3}"

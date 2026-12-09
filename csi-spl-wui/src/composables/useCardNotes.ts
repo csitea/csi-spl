@@ -10,7 +10,7 @@ import { useChannelStore } from '~/stores/channel'
 import type { CardClipMode } from '~/composables/useCardClip'
 import type { SpoolMessage } from '~/types/spool'
 
-export function useCardNotes(props: { msg: SpoolMessage, clipMode?: CardClipMode }) {
+export function useCardNotes(props: { msg: SpoolMessage, clipMode?: CardClipMode, alwaysTopic?: boolean }) {
   const { t } = useI18n({ useScope: 'global' })
   /* "moved from #x" on a card, "moved from <topic>" on a reply */
   const channelStore = useChannelStore()
@@ -19,10 +19,13 @@ export function useCardNotes(props: { msg: SpoolMessage, clipMode?: CardClipMode
     const n = movedInfo.value
     return n ? (n.kind === 'channel' ? n.channel : n.task) : undefined
   })
-  /* SPL-7586 (owner msg fada09c3): a titles-only list shows no "moved from" line */
+  /* SPL-7586 (owner msg fada09c3): a titles-only topic list of channel topics
+     (alwaysTopic: the channel list, the /tag page) shows no "moved from" line;
+     the open thread keeps it in every mode. */
+  const listTitles = computed(() => props.clipMode === 'titles' && Boolean(props.alwaysTopic) && Boolean(props.msg.channel))
   const movedText = computed(() => {
     const n = movedInfo.value
-    if (!n || props.clipMode === 'titles') return ''
+    if (!n || listTitles.value) return ''
     if (n.kind === 'channel') return t('feed.move.from_channel', { channel: n.channel })
     const home = channelStore.messages.find((r) => String(r.task_id || '') === n.task && r.is_parent !== 0)
     const name = home ? cardTitle(String(home.body || '')) : ''

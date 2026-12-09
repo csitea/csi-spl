@@ -7,6 +7,11 @@
 // topic". In the titles mode none of them shows the note; in 5 rows and in
 // full every one still does.
 //
+// The open thread keeps the note in every mode (a-066 W1 on 7e19f30528): a
+// moved topic with a moved reply, opened on the right, its own (thread)
+// clip set to titles, shows both notes while the channel list, in titles,
+// shows none.
+//
 // Run:
 //   pnpm run test:e2e titles-no-moved-note
 //   BASE_URL=<generated bundle> pnpm run test:e2e titles-no-moved-note   # what CI does
@@ -135,6 +140,51 @@ async function modeCase(browser, vp, tag) {
   await p.close()
 }
 
+/* The open thread: a topic moved from #elsewhere with a reply moved from the
+   home topic, seeded before the page loads so the mock's topic read holds it. */
+async function threadCase(browser, vp, tag) {
+  const { p, errors } = await open(browser, vp)
+  const ids = await p.evaluate(() => {
+    const now = new Date().toISOString()
+    const home = crypto.randomUUID()
+    const root = crypto.randomUUID()
+    const base = { v: 1, ts: now, from: 'CLE-07', to: '@channel', kind: 'note', files: [], channel: 'alerts' }
+    const rows = [
+      { ...base, msg_id: home, task_id: home, body: 'SPL-7586 thread home topic', parent_task_id: null, is_parent: 1 },
+      { ...base, msg_id: root, task_id: root, body: 'SPL-7586 thread moved topic', parent_task_id: null, is_parent: 1, moved_at: now, moved_from_channel: 'elsewhere-7586' },
+      { ...base, msg_id: crypto.randomUUID(), task_id: root, body: 'SPL-7586 thread moved reply', parent_task_id: root, is_parent: 0, moved_at: now, moved_from_task: home },
+    ]
+    localStorage.setItem('spool.mock.extra-messages', JSON.stringify(rows))
+    return { root, reply: rows[2].msg_id }
+  })
+  await p.reload({ waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
+  const mid = `.spool-main article.msg[data-msg-id="${ids.root}"]`
+  const paneRoot = `aside[data-pane="topic"] article.msg[data-msg-id="${ids.root}"]`
+  const paneReply = `aside[data-pane="topic"] article.msg[data-msg-id="${ids.reply}"]`
+  await p.waitForSelector(mid, { timeout: NAV_TIMEOUT })
+  const listSet = await setMode(p, 'titles')
+  let opened = false
+  for (let i = 0; i < 3 && !opened; i++) {
+    await p.evaluate((sel) => document.querySelector(sel)?.click(), `${mid} .msg-meta .msg-time`)
+    opened = await p.waitForSelector(paneReply, { timeout: 5000 }).then(() => true, () => false)
+  }
+  ok(`${tag}: the moved topic opens on the right with its moved reply`, opened)
+  await p.evaluate(() => document.querySelector('[data-clip-pane="thread"] [data-testid=card-clip-titles]')?.click())
+  const threadSet = await until(p, () => document.querySelector('[data-clip-pane="thread"]')?.getAttribute('data-mode') === 'titles', undefined, 5000)
+  const seen = await until(p, ({ mid, paneRoot, paneReply }) => {
+    const note = (sel) => document.querySelector(`${sel} [data-testid=msg-moved]`)?.textContent.trim() || ''
+    const r = { list: note(mid), root: note(paneRoot), reply: note(paneReply) }
+    return r.root && r.reply && !r.list ? r : null
+  }, { mid, paneRoot, paneReply }, 5000) || await p.evaluate(({ mid, paneRoot, paneReply }) => {
+    const note = (sel) => document.querySelector(`${sel} [data-testid=msg-moved]`)?.textContent.trim() || ''
+    return { list: note(mid), root: note(paneRoot), reply: note(paneReply) }
+  }, { mid, paneRoot, paneReply })
+  ok(`${tag}: list and thread both in titles, the thread keeps both "moved from" lines, the list shows none`,
+    listSet && threadSet && seen.root.includes('#elsewhere-7586') && seen.reply.includes('SPL-7586 thread home topic') && !seen.list, seen)
+  ok(`${tag}: thread case, no page error`, errors.length === 0, errors)
+  await p.close()
+}
+
 const PHONE = { width: 390, height: 844, isMobile: true, hasTouch: true }
 const DESKTOP = { width: 1440, height: 900 }
 const server = await startServer()
@@ -142,6 +192,7 @@ const browser = await launch()
 try {
   await modeCase(browser, DESKTOP, '1440px')
   await modeCase(browser, PHONE, '390px')
+  await threadCase(browser, DESKTOP, '1440px thread')
 } finally {
   await browser.close()
   await server.stop()

@@ -188,7 +188,7 @@ A PATCH also takes `cascade: true`, the confirmation of an epic close (§9);
 ## 4. List filters
 
 `status`, `priority`, `level`, `assignee`, `reviewer`, `label` take comma lists (any-of);
-`assignee` also takes `me` and `none`, `reviewer` takes `none` (no reviewer, SPL-7177). `deadline_before` / `deadline_after`
+`assignee` also takes `me` and `none`; a bare agent id matches it on any box (`<id>@<box>`), and `<id>@<box>` also matches the bare-stored `<id>` (SPL-7275); `reviewer` takes `none` (no reviewer, SPL-7177). `deadline_before` / `deadline_after`
 (RFC 3339; an issue without a deadline never matches). `sort`: `priority`
 (default), `level`, `deadline`, `updated`, `created`, `number` (spec FR-003).
 `epic` takes epic keys (any-of: their issues), `kind` is `epic` or `issue`.

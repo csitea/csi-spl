@@ -162,15 +162,8 @@ const LAZY_METHODS = [
   'linkIssueDiscussion',
   'unlinkIssueDiscussion',
   'createIssueLabel',
-  /* spec 187 S8: scheduled tasks and the topic / message labels */
-  'listTasks',
-  'saveTask',
-  'deleteTask',
-  'runTaskNow',
-  'listTaskRuns',
-  'previewTask',
-  'instanceTasks',
-  'setObjectLabel',
+  /* spec 187 S8: scheduled tasks and the topic / message labels, one name for its eight calls (R7 W1: each name costs the entry chunk) */
+  'tasks',
   'listFlow',
   'markFlow',
   'listPins',

@@ -2093,6 +2093,19 @@ async function setObjectLabel(ctx, kind, id, labelId, on) {
   return ctx.live(`/v1/${seg}/${encodeURIComponent(String(id || ''))}/labels/${encodeURIComponent(String(labelId || ''))}`, { method: on ? 'PUT' : 'DELETE' })
 }
 
+/**
+ * The eight task calls behind ONE client method, tasks(op, ...args): every
+ * name in LAZY_METHODS sits in the entry chunk, and eight of them put
+ * scheduled tasks over the first screen's budget (R7 g-885 W1, ci_initial
+ * and ci_home_gzip_kb).
+ */
+const TASK_OPS = { list: listTasks, save: saveTask, delete: deleteTask, run: runTaskNow, runs: listTaskRuns, preview: previewTask, instance: instanceTasks, label: setObjectLabel }
+async function tasks(ctx, op, ...args) {
+  const fn = Object.hasOwn(TASK_OPS, op) ? TASK_OPS[op] : null
+  if (!fn) throw Object.assign(new Error(`unknown task op ${op}`), { status: 400, token: 'bad_json' })
+  return fn(ctx, ...args)
+}
+
 /** The client's lazy half by method name (spool-client.mjs LAZY_METHODS names the same set). */
 /* spec 062 (Flow per user): the mock's marks - f:seen and the entries opened */
 function mockFlowMarks(state) {
@@ -3135,14 +3148,7 @@ export const lazySpoolMethods = {
   linkIssueDiscussion,
   unlinkIssueDiscussion,
   createIssueLabel,
-  listTasks,
-  saveTask,
-  deleteTask,
-  runTaskNow,
-  listTaskRuns,
-  previewTask,
-  instanceTasks,
-  setObjectLabel,
+  tasks,
   listPins,
   getChannelBoxPins,
   setChannelBoxPins,

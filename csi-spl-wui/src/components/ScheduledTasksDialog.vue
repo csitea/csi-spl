@@ -3,7 +3,7 @@
      that object's tasks (GET /v1/tasks?channel=|topic=|issue=|epic=) with the
      workspace list's rows and actions under D3's rights, and its "New task"
      opens the editor with the scope bound to that object (D24). Mounted once
-     by useScheduledTasksDialog, which calls show(scope). Its strings are in
+     by useScheduledTasksDialog (composables/useAddToNote.ts), which calls show(scope). Its strings are in
      the second catalogue (i18n-first-screen.mjs ON_DEMAND_COMPONENTS, idle):
      it renders once te('tasks.title') holds. -->
 <template>

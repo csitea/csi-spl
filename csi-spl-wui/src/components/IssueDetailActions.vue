@@ -33,9 +33,8 @@
 <script setup lang="ts">
 import type { UiIconName } from '@/utils/uiIcons'
 import { playTapAnim } from '~/composables/useTapAnim'
-import { useAddToNote } from '~/composables/useAddToNote'
+import { useAddToNote, useScheduledTasksDialog } from '~/composables/useAddToNote'
 import { issueNoteLink } from '~/utils/add-to-note.mjs'
-import { useScheduledTasksDialog } from '~/composables/useScheduledTasksDialog'
 
 const props = defineProps<{
   /** the phone's top bar: 44 px tap targets */

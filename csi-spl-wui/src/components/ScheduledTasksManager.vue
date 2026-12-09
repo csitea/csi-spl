@@ -110,7 +110,7 @@ const me = computed(() => ({ humanId: access.me?.humanId || null, admin: isAdmin
 async function load() {
   error.value = ''
   try {
-    const out = props.instance ? await api.instanceTasks('tasks') : await api.listTasks(taskListFilter(props.scope))
+    const out = props.instance ? await api.tasks('instance', 'tasks') : await api.tasks('list', taskListFilter(props.scope))
     tasks.value = Array.isArray(out?.tasks) ? out.tasks : []
     void loadOutcomes()
   } catch (e) {
@@ -126,7 +126,7 @@ async function loadOutcomes() {
   const next: Record<string, string> = {}
   await Promise.all(tasks.value.map(async (task) => {
     try {
-      const r = await api.listTaskRuns(task.task_id)
+      const r = await api.tasks('runs', task.task_id)
       next[task.task_id] = r?.runs?.[0]?.outcome || ''
     } catch { next[task.task_id] = '' }
   }))
@@ -193,7 +193,7 @@ async function call<T>(fn: () => Promise<T>, onErr: (key: string) => void): Prom
 
 /* a workspace task's PUT / POST, or the instance's (5.1) */
 function writeTask(id: string, body: Record<string, unknown>): Promise<unknown> {
-  return props.instance ? api.instanceTasks('save', id, body) : api.saveTask(id, body)
+  return props.instance ? api.tasks('instance', 'save', id, body) : api.tasks('save', id, body)
 }
 
 async function save(f: TaskForm) {
@@ -215,7 +215,7 @@ async function toggle(task: ScheduledTask) {
 
 async function remove(task: ScheduledTask) {
   if (!window.confirm(t('tasks.delete_confirm', { name: task.name }))) return
-  await call((): Promise<unknown> => (props.instance ? api.instanceTasks('delete', task.task_id) : api.deleteTask(task.task_id)), (k) => { error.value = k })
+  await call((): Promise<unknown> => (props.instance ? api.tasks('instance', 'delete', task.task_id) : api.tasks('delete', task.task_id)), (k) => { error.value = k })
   await load()
 }
 
@@ -225,7 +225,7 @@ function act(id: RowAction['id'], task: ScheduledTask) {
   if (id === 'history') { historyOf.value = task; return }
   if (id === 'toggle') { void toggle(task); return }
   if (id === 'delete') { void remove(task); return }
-  void call(() => api.runTaskNow(task.task_id), (k) => { error.value = k }).then(() => load())
+  void call(() => api.tasks('run', task.task_id), (k) => { error.value = k }).then(() => load())
 }
 </script>
 

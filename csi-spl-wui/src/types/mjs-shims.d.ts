@@ -287,18 +287,18 @@ declare module '~/utils/spool-client.mjs' {
     linkIssueDiscussion(ref: string, discussion: string): Promise<{ issue: import('~/utils/issues.mjs').Issue }>
     unlinkIssueDiscussion(ref: string, taskId: string): Promise<{ issue: import('~/utils/issues.mjs').Issue }>
     createIssueLabel(opts: { name: string, color?: string }): Promise<{ label: import('~/utils/issues.mjs').IssueLabel }>
-    /** spec 187 S8 (9.1.5): the workspace's scheduled tasks, filtered to one object's */
-    listTasks(filter?: import('~/utils/scheduled-tasks').TaskListFilter): Promise<{ tasks: import('~/utils/scheduled-tasks').ScheduledTask[] }>
+    /** spec 187 S8 (9.1.5): the workspace's scheduled tasks, filtered to one object's; the eight task calls are one method (R7 W1, the entry chunk) */
+    tasks(op: 'list', filter?: import('~/utils/scheduled-tasks').TaskListFilter): Promise<{ tasks: import('~/utils/scheduled-tasks').ScheduledTask[] }>
     /** POST /v1/tasks (id '') or PUT /v1/tasks/{id} */
-    saveTask(id: string, body: Record<string, unknown>): Promise<import('~/utils/scheduled-tasks').ScheduledTask>
-    deleteTask(id: string): Promise<unknown>
-    runTaskNow(id: string): Promise<unknown>
-    listTaskRuns(id: string): Promise<{ task_id: string, runs: import('~/utils/scheduled-tasks').TaskRun[] }>
-    previewTask(opts: { object: string, where?: string[], q?: string }): Promise<{ count: number, more: boolean }>
+    tasks(op: 'save', id: string, body: Record<string, unknown>): Promise<import('~/utils/scheduled-tasks').ScheduledTask>
+    /** DELETE /v1/tasks/{id}; POST /v1/tasks/{id}/run */
+    tasks(op: 'delete' | 'run', id: string): Promise<unknown>
+    tasks(op: 'runs', id: string): Promise<{ task_id: string, runs: import('~/utils/scheduled-tasks').TaskRun[] }>
+    tasks(op: 'preview', opts: { object: string, where?: string[], q?: string }): Promise<{ count: number, more: boolean }>
     /** spec 187 5.1 (D10): the instance level, 403 not_allowed to all but the instance-admin workspace's admins */
-    instanceTasks(op: 'settings' | 'put-settings' | 'tasks' | 'save' | 'delete' | 'runs', a?: unknown, b?: unknown): Promise<{ settings?: Record<string, unknown>, tasks?: import('~/utils/scheduled-tasks').ScheduledTask[], runs?: import('~/utils/scheduled-tasks').TaskRun[] } | null>
+    tasks(op: 'instance', iop: 'settings' | 'put-settings' | 'tasks' | 'save' | 'delete' | 'runs', a?: unknown, b?: unknown): Promise<{ settings?: Record<string, unknown>, tasks?: import('~/utils/scheduled-tasks').ScheduledTask[], runs?: import('~/utils/scheduled-tasks').TaskRun[] } | null>
     /** spec 187 4.3.1 (D19): add (on) or remove a catalogue label on a topic or a message */
-    setObjectLabel(kind: 'topic' | 'message', id: string, labelId: string, on: boolean): Promise<unknown>
+    tasks(op: 'label', kind: 'topic' | 'message', id: string, labelId: string, on: boolean): Promise<unknown>
     /** spec 062 §4.2: the viewer's flow events (a page, or the counts alone). */
     listFlow(opts?: { limit?: number, before?: string, kind?: string, countsOnly?: boolean, self?: string, member?: string, fold?: boolean }): Promise<{
       events: Array<Record<string, unknown>>

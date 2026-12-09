@@ -45,6 +45,9 @@
 #  10. no boot.q/<id> under set -u: the attempt prints new and the pass starts
 #      the agent; control: the old locals (no values) die on b: unbound
 #      variable and give an empty state
+#  13. a lane its work window closed (work-window-held, SPL-7327) is left
+#      alone by the boot pass ("work window: held by ..."), not refused,
+#      given up and counted failed; control: the check cut out -> failed=1
 #  11. BOOT_CRON_LOG_DIR unset: the install-cron's @reboot line and the
 #      watchdog's retired marker both take <SPL_VAR_APP_DIR>/agent-boot-restore
 #      (spl_run_paths), not a dir rebuilt from the app name
@@ -415,6 +418,45 @@ out="$(notree bash -c '
   source "$ORC/src/bash/run/spl-watchdog.func.sh"
   spl_wd_boot_retired; echo "rc=$?"' 2>&1)"
 [[ "$out" == "rc=0" ]] && pass "spl_wd_boot_retired, no tree: rc 0, prints nothing" || fail "spl_wd_boot_retired no tree: '$out'"
+
+# ---- 13. a lane its work window closed (SPL-7327) ----------------------------
+echo "=== 13. a work-window-held lane: left alone by the boot pass, never failed"
+# the restart as do_spl_agent_restart's gate answers it: a held lane is
+# REFUSED by spl_wd_skip ("work window: ..."), any other starts
+cat > "$T/bin/takeover13" <<EOF13
+#!/usr/bin/env bash
+if [ -f "$S/\$ID/lifetime/work-window-held" ]; then echo "REFUSED \$ID: work window: held"; exit 4; fi
+echo "takeover \$ID cause=\$CAUSE" >> "$T/takeovers"
+EOF13
+chmod +x "$T/bin/takeover13"
+wd_env0=("${wd_env[@]}")
+wd_env+=(WD_TAKEOVER_CMD="$T/bin/takeover13" BOOT_CRON_LOG_DIR="$T/log13")
+# held13: c-101 closed by the refactor window 10 min before the boot, opens
+# at 18:00Z; the label as spl_ww_label writes it (class and window)
+held13() {
+  box "$BT"; mkdir -p "$T/log13"; echo "x retired" > "$T/log13/retired"
+  printf 'class=refactor\nlabel=work window refactor (08-20 Mon-Fri Europe/Berlin)\nheld_at=%s\nopens_at=%s\npane=%%9\npid=1\ntries=0\n' \
+    $(( BT - 600 )) $(( BT + 36000 )) > "$S/c-101/lifetime/work-window-held"
+}
+# run13 [WD_EXTRA]: the boot's ticks; c-102 back after its start
+run13() {
+  local k
+  wd $(( BT + 60 ))
+  for k in 1 2 3 4 5 6; do
+    WD_EXTRA="${1:-}" wd $(( BT + 270 + 30 * k )); settle 1
+    [[ $k == 1 ]] && back c-102 7102
+    (( k < 2 )) || wait_event 10 env_idle "SPOOL_ROOT=$S"
+  done
+}
+held13; run13
+H13='c-101 left alone: work window: held by its work window refactor (08-20 Mon-Fri Europe/Berlin) since 2027-01-15T07:50Z, restored at 2027-01-15T18:00Z'
+grep -qF "$H13" "$D/wd.log" && pass "c-101 held: wd.log names the class, the window and the open edge: '$H13'" || fail "c-101 lines: $(grep 'BOOT.*c-101' "$D/wd.log" | tail -3)"
+[[ "$(ids)" == "c-102" ]] && ! grep -q 'BOOT .* c-101 \(refused\|given up\|failed\)' "$D/wd.log" && pass "c-101 never started, refused or given up; c-102 restarted" || fail "started: '$(ids)'; $(grep 'BOOT.*c-101' "$D/wd.log" | tail -3)"
+[[ "$(cat "$W/boot.result" 2>/dev/null)" == "$BT back=1 failed=0" && -e "$T/log13/retired" ]] && pass "boot.result '$BT back=1 failed=0', the retired marker kept" || fail "result: '$(cat "$W/boot.result" 2>/dev/null)'; marker: $(ls "$T/log13")"
+held13; run13 "$(mutant spl_wd_boot_why 's/spl_work_window_lane_why "\$id"/false/')"
+[[ "$(cat "$W/boot.result" 2>/dev/null)" == "$BT back=1 failed=1 c-101" ]] && grep -q 'BOOT .* c-101 given up' "$D/wd.log" && [[ ! -e "$T/log13/retired" ]] &&
+  pass "red: without the check c-101 is refused, given up, boot.result failed=1 c-101, marker removed" || fail "control result: '$(cat "$W/boot.result" 2>/dev/null)'; $(grep 'BOOT.*c-101' "$D/wd.log" | tail -4)"
+wd_env=("${wd_env0[@]}")
 
 echo
 if (( fails == 0 )); then echo "wd-reboot: all passed"; else echo "wd-reboot: $fails failed"; fi

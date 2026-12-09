@@ -712,6 +712,10 @@ spl_wd_boot_why() {
   start="$(cat "$ctx/session_start" 2>/dev/null || true)"; [[ "$start" =~ ^[0-9]+$ ]] || start=0
   if [[ -s "$ctx/done" ]] && (( $(cat "$ctx/done") >= start )); then echo "done: lifetime/done is newer than the session start"; return 0; fi
   if [[ -e "$SPOOL_ROOT/$id/lifetime/heldout" ]]; then echo "held out until the admin clears it"; return 0; fi
+  # closed by its work window (spec 166 B10, SPL-7327): the restart's gate
+  # refuses it (spl_wd_skip), so a start here was refused, retried and given
+  # up as failed; do_spl_work_window_lanes restores it at the open edge
+  if m="$(spl_work_window_lane_why "$id")"; then echo "work window: $m"; return 0; fi
   rb="$(spl_wd_boot_running_box "$id")"
   if [[ -n "$rb" && "$rb" != "$ROTATE_BOX" && "$rb" != "${SPOOL_BOX_TAG:-}" ]]; then echo "running_box is $rb, not this box"; return 0; fi
   m="$(awk -v i="$id" '$2 == i {print $1; exit}' "$snap")"

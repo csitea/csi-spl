@@ -28,7 +28,7 @@
 # @param HUB_LEG, BOX_LEG, BKP_LEG (optional) - 1 (default) or 0
 # @param FILE_ERASE_ROOTS (optional) - colon list of roots to search, replacing
 #   the default (every real home, /root, /var/spool-hub, /var/tmp, /tmp,
-#   /var/csi, /opt)
+#   the org's var dir and the parent of the org dir, both from spl_run_paths)
 # @param FILE_ERASE_SUDO (optional) - prefix for find/rm; default `sudo -n`
 #   unless root, so other users' 0700 homes are searched too
 # @param DRY_RUN (optional) - 1 (default) plan only; 0 erase
@@ -108,16 +108,21 @@ spl_file_erase_sudo() {
 
 # spl_file_erase_roots -> the search roots, one per line: FILE_ERASE_ROOTS, else
 # every real home (passwd + the /home and /mnt/data/home dirs) and the shared
-# spool/tmp/work trees.
+# spool/tmp/work trees; the org's var dir (SPL_VAR_ORG_DIR) and the dir above
+# the org dir (SPL_ORG_DIR's parent) come from spl_run_paths, never a literal.
 spl_file_erase_roots() {
   if [[ -n "${FILE_ERASE_ROOTS:-}" ]]; then
     tr ':' '\n' <<<"$FILE_ERASE_ROOTS" | sed '/^$/d'
     return 0
   fi
+  declare -F spl_run_paths >/dev/null || source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../../lib/bash/funcs/spl-run-paths.func.sh"
+  spl_run_paths || echo "WARN no tree for spl_run_paths: the org's var and work roots are not searched (set FILE_ERASE_ROOTS)" >&2
   {
     getent passwd 2>/dev/null | awk -F: '$3 == 0 || $3 >= 1000 { print $6 }'
     ls -d /home/* /mnt/data/home/* 2>/dev/null
-    printf '%s\n' /root /var/spool-hub /var/tmp /tmp /var/csi /opt
+    printf '%s\n' /root /var/spool-hub /var/tmp /tmp
+    [[ -n "${SPL_VAR_ORG_DIR:-}" ]] && printf '%s\n' "$SPL_VAR_ORG_DIR"
+    [[ -n "${SPL_ORG_DIR:-}" ]] && printf '%s\n' "${SPL_ORG_DIR%/*}"
   } | sort -u | while read -r d; do [[ -d "$d" && "$d" != / ]] && echo "$d"; done
 }
 

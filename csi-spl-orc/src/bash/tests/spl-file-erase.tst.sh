@@ -12,6 +12,10 @@
 #   5. CONTROL: an object still present after the delete fails the hub leg
 #   6. backup leg reports, never deletes: no rm against the bkp bucket
 #   7. every gcloud call carries --account
+#   8. the default roots (no FILE_ERASE_ROOTS) take the org's var dir and the
+#      dir above the org dir from spl_run_paths: a fake <b>/opt/acme/acme-app
+#      tree gets <b>/var/acme and <b>/opt, never this box's own; no tree: a
+#      WARN on stderr and the fixed roots still listed
 # All ids are synthetic; no gcloud, curl or rm leaves the stubs.
 #------------------------------------------------------------------------------
 set -uo pipefail
@@ -117,6 +121,18 @@ plant; erase DRY_RUN=0 >/dev/null 2>&1
 unpinned=$(grep '^gcloud ' "$T/calls.log" | grep -vc -- '--account=tester@example.com')
 (( unpinned == 0 )) && pass "every gcloud call carries --account" || fail "$unpinned gcloud call(s) without --account"
 grep -q "^gcloud storage objects describe" "$T/calls.log" && pass "CONTROL: the stub log records gcloud calls" || fail "CONTROL: no gcloud call recorded"
+
+# --- 8. default roots derived from the tree (spl_run_paths, r18-05) ------------------------------
+B="$T/b"; mkdir -p "$B/opt/acme/acme-app" "$B/var/acme"
+roots() { SNIPPET='spl_file_erase_roots' in_orc FILE_ERASE_ROOTS= SPL_ORG_DIR= SPL_VAR_ORG_DIR= SPL_VAR_APP_DIR= "$@"; }
+o=$(roots APP_PATH="$B/opt/acme/acme-app" 2>&1)
+grep -qx "$B/var/acme" <<<"$o" && grep -qx "$B/opt" <<<"$o" && pass "8. a fake tree's roots: $B/var/acme and $B/opt" || fail "8. fake tree roots: $o"
+[[ -z "$(grep -vE "^($B/|/home/|/mnt/data/home/|/root$|/var/spool-hub$|/var/tmp$|/tmp$)" <<<"$o")" ]] && pass "8. no other var or work root (none of this box's own)" || fail "8. extra roots: $(grep -vE "^($B/|/home/|/mnt/data/home/|/root$|/var/spool-hub$|/var/tmp$|/tmp$)" <<<"$o")"
+mkdir -p "$B/alt"
+o=$(roots APP_PATH="$B/opt/acme/acme-app" SPL_VAR_ORG_DIR="$B/alt" 2>&1)
+grep -qx "$B/alt" <<<"$o" && ! grep -qx "$B/var/acme" <<<"$o" && pass "8. an env SPL_VAR_ORG_DIR wins" || fail "8. env SPL_VAR_ORG_DIR: $o"
+o=$(SNIPPET='APP_PATH= PROJ_PATH= SPL_RUN_PATHS_TOP= spl_file_erase_roots' in_orc FILE_ERASE_ROOTS= SPL_ORG_DIR= SPL_VAR_ORG_DIR= SPL_VAR_APP_DIR= 2>&1)
+grep -q 'WARN no tree for spl_run_paths' <<<"$o" && grep -qx /tmp <<<"$o" && pass "8. no tree: WARN, the fixed roots still listed" || fail "8. no tree: $o"
 
 (( fails == 0 )) || { echo "FAILED: $fails"; exit 1; }
 echo "ALL PASS"

@@ -14,10 +14,14 @@ import (
 //     re-read shows it; null resets the kind to the default;
 //   - agy codes: a PATCH with agy in a coding kind (agy 20, agy the backup)
 //     is stored;
-//   - CONTROL: a PATCH with agy > 0 (or agy the backup) in secret or
+//   - agy takes secret-class work (owner HUM-10, t1 bc110159, msgs
+//     6bc5e849, b846aec4, SPL-7604): agy the backup of secret and of
+//     orchestration, and agy 10 in each, is stored (red while
+//     store.splitSecretVendors lacks agy; rdb 0364 widens the Postgres CHECK);
+//   - CONTROL: a PATCH with qwen > 0 (or qwen the backup) in secret or
 //     orchestration is refused 400 bad_split naming the data rule, and
-//     nothing is written, not even a good kind beside it (drop agy's absence
-//     from store.splitSecretVendors and this goes red; rdb 0178's
+//     nothing is written, not even a good kind beside it (add qwen to
+//     store.splitSecretVendors and this goes red; rdb 0364's
 //     tenant_agent_split_kind_secret_vendors refuses it on Postgres);
 //   - the other section 2 rules are refused the same way;
 //   - a member without tenant.settings is 403;
@@ -142,19 +146,36 @@ func TestAgentSplitKinds(t *testing.T) {
 		t.Fatalf("reset complex_coding: %d %v", code, body)
 	}
 
-	// CONTROL: agy in a secret-class kind is refused and nothing is written,
+	// agy takes secret-class work, as a weight and as the backup (owner msgs
+	// 6bc5e849, b846aec4).
+	code, body = call(t, e, tid, http.MethodPatch, "/v1/agent-split", admin, map[string]any{"kinds": map[string]any{
+		"secret":        map[string]any{"weights": map[string]int{"claude": 90, "agy": 10}, "backup": "agy"},
+		"orchestration": map[string]any{"weights": map[string]int{"claude": 100}, "backup": "agy"},
+	}})
+	if code != 200 {
+		t.Fatalf("patch agy secret: %d %v", code, body)
+	}
+	ks = splitKinds(t, body)
+	assertKind(t, ks["secret"], "claude", "agy", true, map[string]float64{"claude": 90, "agy": 10})
+	assertKind(t, ks["orchestration"], "claude", "agy", true, map[string]float64{"claude": 100})
+	code, body = call(t, e, tid, http.MethodPatch, "/v1/agent-split", admin, map[string]any{"kinds": map[string]any{"secret": nil, "orchestration": nil}})
+	if code != 200 {
+		t.Fatalf("reset agy secret: %d %v", code, body)
+	}
+
+	// CONTROL: qwen in a secret-class kind is refused and nothing is written,
 	// not even the good kind beside it.
 	for name, kinds := range map[string]map[string]any{
-		"secret agy 10":        {"secret": map[string]any{"weights": map[string]int{"claude": 90, "agy": 10}, "backup": "grok"}},
-		"orchestration agy 10": {"orchestration": map[string]any{"weights": map[string]int{"claude": 90, "agy": 10}, "backup": "grok"}},
+		"secret qwen 10":        {"secret": map[string]any{"weights": map[string]int{"claude": 90, "qwen": 10}, "backup": "grok"}},
+		"orchestration qwen 10": {"orchestration": map[string]any{"weights": map[string]int{"claude": 90, "qwen": 10}, "backup": "agy"}},
 		"mixed": {
 			"i18n":          map[string]any{"weights": map[string]int{"agy": 90, "claude": 10}, "backup": "claude"},
-			"orchestration": map[string]any{"weights": map[string]int{"claude": 60, "agy": 40}, "backup": "grok"},
+			"orchestration": map[string]any{"weights": map[string]int{"claude": 60, "qwen": 40}, "backup": "grok"},
 		},
 	} {
 		code, body = call(t, e, tid, http.MethodPatch, "/v1/agent-split", admin, map[string]any{"kinds": kinds})
 		msg, _ := body["detail"].(string)
-		if code != http.StatusBadRequest || body["error"] != "bad_split" || !strings.Contains(msg, "only claude, grok and mistral") {
+		if code != http.StatusBadRequest || body["error"] != "bad_split" || !strings.Contains(msg, "only claude, grok, mistral and agy") {
 			t.Errorf("CONTROL %s: %d %v, want 400 bad_split naming the data rule", name, code, body)
 		}
 	}
@@ -175,11 +196,11 @@ func TestAgentSplitKinds(t *testing.T) {
 		"tie":            {map[string]any{"complex_coding": map[string]any{"weights": map[string]int{"claude": 50, "mistral": 50}, "backup": "mistral"}}, "tie"},
 		"backup is main": {map[string]any{"tests": map[string]any{"weights": map[string]int{"claude": 70, "mistral": 30}, "backup": "claude"}}, "the backup is the main"},
 		"no backup":      {map[string]any{"tests": map[string]any{"weights": map[string]int{"claude": 70, "mistral": 30}}}, "backup"},
-		"secret agy":     {map[string]any{"secret": map[string]any{"weights": map[string]int{"claude": 90, "agy": 10}, "backup": "mistral"}}, "only claude, grok and mistral"},
-		"secret qwen":    {map[string]any{"secret": map[string]any{"weights": map[string]int{"claude": 90, "qwen": 10}, "backup": "mistral"}}, "only claude, grok and mistral"},
-		"secret backup":  {map[string]any{"secret": map[string]any{"weights": map[string]int{"claude": 100}, "backup": "agy"}}, "claude, grok or mistral"},
-		"orch agy":       {map[string]any{"orchestration": map[string]any{"weights": map[string]int{"claude": 90, "agy": 10}, "backup": "grok"}}, "orchestration: only claude, grok and mistral"},
-		"orch backup":    {map[string]any{"orchestration": map[string]any{"weights": map[string]int{"claude": 100}, "backup": "qwen"}}, "claude, grok or mistral"},
+		"secret codex":   {map[string]any{"secret": map[string]any{"weights": map[string]int{"claude": 90, "codex": 10}, "backup": "mistral"}}, "only claude, grok, mistral and agy"},
+		"secret qwen":    {map[string]any{"secret": map[string]any{"weights": map[string]int{"claude": 90, "qwen": 10}, "backup": "mistral"}}, "only claude, grok, mistral and agy"},
+		"secret backup":  {map[string]any{"secret": map[string]any{"weights": map[string]int{"claude": 100}, "backup": "qwen"}}, "claude, grok, mistral or agy"},
+		"orch codex":     {map[string]any{"orchestration": map[string]any{"weights": map[string]int{"claude": 90, "codex": 10}, "backup": "grok"}}, "orchestration: only claude, grok, mistral and agy"},
+		"orch backup":    {map[string]any{"orchestration": map[string]any{"weights": map[string]int{"claude": 100}, "backup": "qwen"}}, "claude, grok, mistral or agy"},
 		"alias kind":     {map[string]any{"hard": map[string]any{"weights": map[string]int{"claude": 100}, "backup": "mistral"}}, "not one of"},
 		"bad vendor":     {map[string]any{"tests": map[string]any{"weights": map[string]int{"claude": 70, "opus": 30}, "backup": "mistral"}}, "not one of"},
 		"range":          {map[string]any{"tests": map[string]any{"weights": map[string]int{"claude": 101, "mistral": -1}, "backup": "mistral"}}, "0..100"},

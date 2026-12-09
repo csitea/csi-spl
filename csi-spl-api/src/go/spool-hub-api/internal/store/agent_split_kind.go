@@ -42,10 +42,12 @@ const SplitReviewKind = "code_review"
 // splitSecretKinds are the secret-class kinds: secret, and orchestration
 // (dispatching and orchestrating sees every lane's data). They may weigh or
 // name as the backup only splitSecretVendors (the data rule, owner msgs
-// 803c3b38, 26117740, 474f32a0; orchestration a1e5c678, ff1baf01).
+// 803c3b38, 26117740, 474f32a0; orchestration a1e5c678, ff1baf01; agy
+// HUM-10 t1 bc110159, msgs 6bc5e849, b846aec4, rdb 0364). qwen and codex
+// never.
 var (
 	splitSecretKinds   = []string{"secret", "orchestration"}
-	splitSecretVendors = []string{"claude", "grok", "mistral"}
+	splitSecretVendors = []string{"claude", "grok", "mistral", "agy"}
 )
 
 // SplitKind is one task kind's row.
@@ -117,9 +119,9 @@ func badSplitKind(format string, a ...any) error {
 
 // CheckSplitKind applies the rdb 0163 rules to one row: a known kind and
 // known vendors, every weight 0..100 summing to 100, one strict main, a
-// backup that is a vendor other than the main, and only claude, grok or
-// mistral in a secret-class kind. agy may code (owner HUM-10 msg dc673043,
-// rdb 0262).
+// backup that is a vendor other than the main, and only claude, grok,
+// mistral or agy in a secret-class kind. agy may code (owner HUM-10 msg
+// dc673043, rdb 0262) and take secrets (msgs 6bc5e849, b846aec4, rdb 0364).
 func CheckSplitKind(k SplitKind) error {
 	if !slices.Contains(SplitTaskKinds, k.Kind) {
 		return badSplitKind("kind %q is not one of %s", k.Kind, strings.Join(SplitTaskKinds, ", "))
@@ -153,11 +155,11 @@ func CheckSplitKind(k SplitKind) error {
 	if slices.Contains(splitSecretKinds, k.Kind) {
 		for v, w := range k.Weights {
 			if w > 0 && !slices.Contains(splitSecretVendors, v) {
-				return badSplitKind("%s: only claude, grok and mistral take secret-class work, %s is %d", k.Kind, v, w)
+				return badSplitKind("%s: only claude, grok, mistral and agy take secret-class work, %s is %d", k.Kind, v, w)
 			}
 		}
 		if !slices.Contains(splitSecretVendors, k.Backup) {
-			return badSplitKind("%s: the backup must be claude, grok or mistral, not %s", k.Kind, k.Backup)
+			return badSplitKind("%s: the backup must be claude, grok, mistral or agy, not %s", k.Kind, k.Backup)
 		}
 	}
 	return nil

@@ -31,8 +31,9 @@ import (
 // A kind in the PATCH replaces that kind's row whole (a vendor left out is
 // 0); null drops the workspace's row, so the kind reads as the spec 115
 // section 2 default again. A row outside the section 2 rules (sum 100, one
-// main, the backup not the main, agy 0 in a coding kind, secret on claude or
-// mistral only) is 400 bad_split naming the rule, and nothing is written.
+// main, the backup not the main, secret-class kinds on claude, grok,
+// mistral or agy only) is 400 bad_split naming the rule, and nothing is
+// written.
 
 type splitKindJSON struct {
 	Kind      string         `json:"kind"`

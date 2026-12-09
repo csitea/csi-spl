@@ -8,8 +8,7 @@
 // names and that topic's channel.
 import type { Ref } from 'vue'
 import { useSidePane } from '~/composables/useSidePane'
-import { closeOpenFence } from '~/utils/code-blocks.mjs'
-import { sendLimitError } from '~/utils/code-view.mjs'
+import { closeOpenFence, sendLimitError } from '~/utils/code-fence-core.mjs'
 import { perfSendStart } from '~/utils/perf-mark.mjs'
 import { parseOmnibox } from '~/utils/feed.mjs'
 import { switchPaneOf } from '~/utils/sidebar-tabs.mjs'

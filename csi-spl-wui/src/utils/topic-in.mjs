@@ -11,7 +11,7 @@
  * nothing is left in the body and the send stays a new message.
  */
 
-import { fenceStateAt } from './code-blocks.mjs'
+import { fenceStateAt } from './code-fence-core.mjs'
 
 const IN_AT_CARET = /(^|\s)in:\s*([\s\S]*)$/i
 const TITLE_MAX = 140

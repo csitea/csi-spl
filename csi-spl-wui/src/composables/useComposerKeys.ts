@@ -6,7 +6,7 @@
 // @ and `in:` pickers, then Enter, which sends when the reader's Enter mode
 // (SPL-976, useSubmitKey) says so.
 import type { Ref } from 'vue'
-import { exitFence, fenceStateAt } from '~/utils/code-blocks.mjs'
+import { exitFence, fenceStateAt } from '~/utils/code-fence-core.mjs'
 import { perfKeydown } from '~/utils/perf-mark.mjs'
 import type { ComposerProps } from '~/composables/composerProps'
 

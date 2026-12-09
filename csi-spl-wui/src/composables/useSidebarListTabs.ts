@@ -1,5 +1,5 @@
 import type { Ref } from 'vue'
-import { LIST_TABS, listTabOf } from '~/utils/list-tabs.mjs'
+import { LIST_TABS, listTabOf, restoresListTab } from '~/utils/list-tabs.mjs'
 import { productPath } from '~/utils/signed-out-redirect.mjs'
 
 /*
@@ -7,7 +7,7 @@ import { productPath } from '~/utils/signed-out-redirect.mjs'
  * panel's three list tabs, "Channels | Tags | Recent", the Channels
  * section's sub-panels. The tab last picked is remembered per user and
  * workspace (the hub's list_tab preference) and opens again on the next
- * load, unless the page names its own place (a /tag/ page).
+ * load, unless the page names its own place (a /channel/ or /tag/ page).
  */
 export type ChannelsSub = 'channels' | 'tags' | 'recent'
 
@@ -29,6 +29,9 @@ export function useSidebarListTabs(o: Opts) {
   const auth = useAuthClient()
   const route = useRoute()
 
+  /* the remembered tab is restored once, when the session's claims arrive */
+  let restored = false
+
   const listTabs = (LIST_TABS as readonly ChannelsSub[]).map((id) => ({ id, labelKey: LABELS[id] }))
 
   function remember(id: ChannelsSub) {
@@ -38,6 +41,8 @@ export function useSidebarListTabs(o: Opts) {
   }
 
   async function pickListTab(id: ChannelsSub) {
+    /* a click before the claims arrive is never overwritten by the restore (a-135 R7 W3) */
+    restored = true
     remember(id)
     if (o.tab.value !== 'channels') await o.railClick('channels')
     o.channelsSub.value = id
@@ -57,14 +62,11 @@ export function useSidebarListTabs(o: Opts) {
     void pickListTab(to).then(() => nextTick(() => document.getElementById('channels-subtab-' + to)?.focus()))
   }
 
-  /* the remembered tab, once, when the session's claims arrive */
-  let restored = false
   watch(() => session.claims?.list_tab, (v) => {
     const pick = listTabOf(v) as ChannelsSub | null
     if (restored || !pick) return
     restored = true
-    const p = productPath(route.path)
-    if (p === '/tag' || p.startsWith('/tag/')) return
+    if (!restoresListTab(productPath(route.path))) return
     o.channelsSub.value = pick
   }, { immediate: true })
 

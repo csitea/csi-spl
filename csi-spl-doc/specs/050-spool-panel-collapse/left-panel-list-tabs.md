@@ -25,7 +25,8 @@ Channels is the one selected first:
 - The Direct messages list stays its own rail section, with no tab strip.
 - The tab last picked is remembered per user and per workspace, on the hub
   (section 2.1), so it follows the reader to another device. A page that names
-  its place (a channel, a tag) still opens its own tab.
+  its place (a channel, a tag) still opens its own tab; a tab the reader
+  clicks before the preference arrives is kept.
 - Recent: each row is a topic title and how often it was opened; a click
   opens the topic. A topic the reader may no longer read is left out.
 - WAI-ARIA tabs, roving tabindex: Left / Right move between the tabs, Home /
@@ -50,7 +51,9 @@ member, task uuid, time), with the 0098 RLS shape. A write deletes that
 member's rows older than 24 hours, so the table keeps one day of opens.
 
 - `POST /v1/me/visits {"task_id": "<topic uuid>"}` records one open; a
-  task_id that is not a uuid is `400 bad_task_id`.
+  task_id that is not a uuid is `400 bad_task_id`. One member records at
+  most 600 opens an hour in a workspace; past that the answer is
+  `429 rate_limited` with `Retry-After`, and nothing is stored.
 - `GET /v1/me/visits` answers the member's topics of the last 24 hours.
 - Both answer `{"topics": [{"task_id", "visits", "last_at"}]}`: at most 20,
   most opens first, then the latest open, then the task id.
@@ -77,7 +80,10 @@ Tests: `TestRecentTopicsLast24Hours` (memory and Postgres),
   words (`recent_tab.*`) and its hover help (`SidebarRecentTip.vue`) wait
   for the on-demand catalogue (`ON_DEMAND_COMPONENTS` in
   `src/utils/i18n-first-screen.mjs`), with a short "Loading" in the panel
-  until they are in; the stores load the visit hook
+  until they are in. Each of the two gates on a key only it quotes; the
+  sidebar names no `recent_tab.*` key, since a key named there would be put
+  in the home page's catalogue (`tests/unit/i18n-split.test.mjs`). The help
+  is built on the tab's first hover or focus; the stores load the visit hook
   (`src/utils/topic-visit.ts`) with `import()`.
 - Tests: `tests/unit/recent-topics.test.mjs`; e2e
   `tests/e2e/left-panel-list-tabs.test.mjs` (1440 px and a 390 px phone: the

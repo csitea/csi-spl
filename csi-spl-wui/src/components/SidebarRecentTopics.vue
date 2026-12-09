@@ -12,9 +12,12 @@
     aria-labelledby="channels-subtab-recent"
     data-testid="channels-subpanel-recent"
   >
-    <p v-if="shown.length === 0 && settled" class="muted recent-topics-empty" data-testid="recent-topics-empty">{{ t('recent_tab.empty') }}</p>
+    <!-- a-135 R7 W1: its words wait in the second catalogue (ON_DEMAND_COMPONENTS);
+         until they are merged the panel says the core "Loading" -->
+    <p v-if="!ready" class="muted recent-topics-loading" aria-busy="true" data-testid="recent-topics-loading">{{ t('common.loading') }}</p>
+    <p v-else-if="shown.length === 0 && settled" class="muted recent-topics-empty" data-testid="recent-topics-empty">{{ t('recent_tab.empty') }}</p>
     <NuxtLink
-      v-for="row in shown"
+      v-for="row in (ready ? shown : [])"
       :key="row.task_id"
       class="nav-item recent-topic-row"
       draggable="false"
@@ -37,7 +40,9 @@
 <script setup lang="ts">
 import { useTopicStore } from '~/stores/topic'
 
-const { t } = useI18n({ useScope: 'global' })
+const { t, te } = useI18n({ useScope: 'global' })
+/* the gate key is quoted only here, so it waits in the second catalogue with the rest */
+const ready = computed(() => te('recent_tab.visits'))
 const localePath = useLocalePath()
 const route = useRoute()
 const topic = useTopicStore()
@@ -60,7 +65,7 @@ async function fetchTitles(ids: string[]) {
     const got = new Map((out?.previews || []).filter((p) => p.kind === 'topic').map((p) => [String(p.task_id), String(p.title || '')]))
     for (const id of missing) titles[id] = got.has(id) ? (got.get(id) || id.slice(0, 8)) : null
   } catch {
-    /* no cards: show the ids rather than nothing, and ask again on the next change */
+    /* no cards: show the ids rather than nothing; they stay until the panel is built again (a-135 R7 N2) */
     for (const id of missing) if (!(id in titles)) titles[id] = id.slice(0, 8)
   } finally {
     titling.value = false
@@ -95,5 +100,6 @@ onMounted(() => { void load() })
   font-size: 0.75rem;
   line-height: 1.5;
 }
-.recent-topics-empty { padding: 8px 12px; font-size: 0.875rem; }
+.recent-topics-empty,
+.recent-topics-loading { padding: 8px 12px; font-size: 0.875rem; }
 </style>

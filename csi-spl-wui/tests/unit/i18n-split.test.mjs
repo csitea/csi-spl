@@ -146,6 +146,12 @@ describe('split', () => {
     for (const k of ['channels.properties.about_tab', 'operator.title', 'release_notes.col_seq']) assert.equal(keep.has(k), false, k)
     assert.equal(keep.has('sidebar.row_menu.properties'), true)
   })
+  it('keeps every Recent tab word out of core, its gate keys too (SPL-7385, a-135 R7 W1)', () => {
+    /* a gate key in core holds at first paint, so the panel and its help would render raw keys */
+    for (const p of ['components/SidebarRecentTopics.vue', 'components/SidebarRecentTip.vue']) assert.ok(!reached.has(p), p)
+    const inCore = leafKeys(en).filter((k) => k.startsWith('recent_tab.') && keep.has(k))
+    assert.deepEqual(inCore, [])
+  })
   it('keeps the local dev toolbar out of core: a deployed page never downloads its text (spec 148 B7)', () => {
     assert.ok(![...keep].some((k) => k.startsWith('dev_toolbar.')), [...keep].filter((k) => k.startsWith('dev_toolbar.')).join(' '))
   })
@@ -180,8 +186,14 @@ describe('loader gates', () => {
     assert.match(read('src/components/ReleaseNotesDialog.vue'), /<UiDialog :open="open && ready"/)
     assert.match(read('src/components/ReleaseNotesDialog.vue'), /const ready = computed\(\(\) => te\('release_notes\.col_seq'\)\)/)
     /* SPL-7385 (owner form 90ead457 B): the Recent panel and its help mount only once their strings are merged */
-    assert.match(read('src/components/ChannelSidebar.vue'), /<LazySidebarRecentTopics v-if="recentSubBuilt && te\('recent_tab\.visits'\)"/)
-    assert.match(read('src/components/ChannelSidebar.vue'), /<LazySidebarRecentTip v-if="te\('recent_tab\.visits'\)"/)
+    /* a-135 R7 W1: each gates on a key only it quotes; the sidebar names none (it would put it in core) */
+    assert.match(read('src/components/ChannelSidebar.vue'), /<LazySidebarRecentTopics v-if="recentSubBuilt"/)
+    assert.match(read('src/components/ChannelSidebar.vue'), /<LazySidebarRecentTip v-if="recentTipBuilt"/)
+    assert.doesNotMatch(read('src/components/ChannelSidebar.vue'), /recent_tab\./)
+    assert.match(read('src/components/SidebarRecentTopics.vue'), /const ready = computed\(\(\) => te\('recent_tab\.visits'\)\)/)
+    assert.match(read('src/components/SidebarRecentTopics.vue'), /<p v-if="!ready"[^>]*data-testid="recent-topics-loading"/)
+    assert.match(read('src/components/SidebarRecentTip.vue'), /<span v-if="ready" id="sidebar-help-recent-tip"/)
+    assert.match(read('src/components/SidebarRecentTip.vue'), /const ready = computed\(\(\) => te\('recent_tab\.help'\)\)/)
     /* SPL-2149: the offline strip renders only once its strings are merged */
     assert.match(read('src/components/OfflineBanner.vue'), /const ready = computed\(\(\) => te\('offline\.banner\.title'\)\)/)
     /* SPL-2145: the tablet strip's expand button says the core "Channels" until its own string is merged */

@@ -104,9 +104,9 @@ export const ON_DEMAND_COMPONENTS = {
   // list, editor and history text stays off ci_home_gzip_kb
   "components/ScheduledTasksDialog.vue": "idle",
   // SPL-7385 (owner form 90ead457 answer B): the left panel's Recent tab and
-  // its hover help; ChannelSidebar mounts each once te('recent_tab.visits')
-  // holds (a short "Loading" in the panel until then), so their words stay off
-  // ci_home_gzip_kb
+  // its hover help; ChannelSidebar builds each on demand and each renders
+  // once te() of a key only it quotes holds (the panel says "Loading" until
+  // then), so their words stay off ci_home_gzip_kb
   "components/SidebarRecentTopics.vue": "idle",
   "components/SidebarRecentTip.vue": "idle",
 }

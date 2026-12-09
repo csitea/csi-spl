@@ -36,7 +36,7 @@ Spool supports a robust search grammar combining free text keywords with structu
 | **`to:`** | `to:HUM-bob` or `to:@channel` | Messages addressed to a specific recipient or broadcast to a channel. |
 | **`in:`** | `in:lobby` or `in:feature-auth` | Messages posted within a specific channel or topic. |
 | **`in:contacts`** | `/s in:contacts FirstName` | Only your own contacts. `in:#contacts` is the channel named contacts. |
-| **`in:archive`** | `/s in:archive release plan` | Only archived topics: their messages, titles and files, each marked "archived". A search without it never shows an archived topic. You see only the archived topics you could read when they were live. `in:#archive` is the channel named archive. |
+| **`in:archive`** | `/s in:archive release plan` | Only archived topics: their messages, titles and files, each marked "archived". A search without it never shows an archived topic. You see only the archived topics you could read when they were live. `in:#archive` is the channel named archive. `is:archived` and `is:archive` mean the same as `in:archive`. |
 | **`type:calendar`** | `/s type:calendar SQ323` or `type:cal SQ323` | Calendar entries whose title, description or place holds the words; a hit opens the entry in the calendar. You see the entries the calendar shows you (private ones only when they are yours or name you). `type:event` stays the event log. |
 | **`kind:`** | `kind:task`, `kind:result`, `kind:reject` | Messages of a specific category (e.g. only completed results). |
 | **`has:file`** | `has:file` or `has:file error log` | Restricts search to messages containing file attachments. |

@@ -33,6 +33,7 @@ const (
 // operator parses one op:value term; a bad value answers a *Error pointing
 // at the term.
 func (p *parser) operator(t *token, name, val string, phrase, neg bool) (*Node, error) {
+	name, val = archiveAlias(name, val)
 	o := opByName[name]
 	term := &Term{Op: o.Name, Value: val, Phrase: phrase, Pos: t.pos, Raw: t.raw}
 	if detail := p.value(term, o, strings.TrimSpace(val), neg); detail != "" {
@@ -171,7 +172,7 @@ func channelValue(term *Term, lv string, neg bool) string {
 // (attachment is file).
 func enumValue(term *Term, o *Operator, lv string) string {
 	if _, ok := o.Enum[lv]; !ok {
-		return o.Name + ": must be one of " + enumList(o)
+		return o.Name + ": must be one of " + enumList(o) + enumHint(o, lv)
 	}
 	term.Enum = lv
 	if lv == "attachment" {

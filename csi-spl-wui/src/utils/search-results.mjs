@@ -392,6 +392,8 @@ export function mockSearch(messages, q, channels = [], archived = []) {
   for (const raw of String(q || '').match(/"[^"]*"|\S+/g) || []) {
     const m = raw.match(/^([a-z]+):(.*)$/i)
     if (m && ['in', 'channel'].includes(m[1].toLowerCase()) && m[2].toLowerCase() === 'archive') inArchive = true
+    /* SPL-7592, as the hub: is:archived and is:archive are in:archive */
+    else if (m && m[1].toLowerCase() === 'is' && ['archived', 'archive'].includes(m[2].toLowerCase())) inArchive = true
     else if (m && ['from', 'to', 'in', 'is'].includes(m[1].toLowerCase())) filters.push([m[1].toLowerCase(), m[2].toLowerCase()])
     else if (m && SEARCH_OPERATORS.some((o) => o.op === m[1].toLowerCase() + ':')) warnings.push({ token: raw, detail: 'lde mock: operator ignored' })
     else words.push(raw.replace(/^"|"$/g, '').toLowerCase())

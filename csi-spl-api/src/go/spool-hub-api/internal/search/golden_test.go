@@ -49,6 +49,8 @@ var goldenQueries = []string{
 	// in:archive (SPL-7280): a scope off the tree; #archive is the channel
 	"in:archive token", "in:ARCHIVE x", "in:#archive x", "in:archive in:#lobby x", "in:archive type:topic x",
 	"in:archive", "-in:archive x", "x OR in:archive", "(in:archive x)", "in:archive type:user", "in:archive in:contacts",
+	// is:archived / is:archive are in:archive (SPL-7592); an unknown is: value names the closest filter
+	"wf-14 is:archived type:message", "is:archive x", "-is:archived x", "x OR is:archived", "is:archve x", "is:tas",
 	// empty values
 	"from:", `title:""`, "in: x",
 }

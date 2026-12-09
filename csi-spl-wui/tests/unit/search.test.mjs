@@ -659,6 +659,12 @@ describe('mock matcher (lde only)', () => {
     assert.deepEqual(mockSearch(live, 'in:archive deploy', [], arch).groups.messages.results, [])
     assert.deepEqual(mockSearch(live, 'deploy', [], arch).groups.messages.results.map((m) => m.msg_id), ['2', '1'])
   })
+  it('SPL-7592: is:archived and is:archive search the archive as in:archive (as the hub)', () => {
+    const arch = [{ msg_id: 'a1', task_id: 'ta', ts: '2026-09-18T10:00:00Z', from: 'HUM-1', channel: 'lobby', body: 'wf-14 card', archived_at: '2026-09-20T00:00:00Z' }]
+    for (const q of ['wf-14 is:archived type:message', 'is:archive wf-14', 'IS:Archived wf-14']) {
+      assert.deepEqual(mockSearch(msgs, q, [], arch).groups.messages.results.map((m) => [m.msg_id, m.archived]), [['a1', true]], q)
+    }
+  })
   it('t1 2b15a748: a channel by its name, #name or part of it (as the hub)', () => {
     const chans = [{ channel_id: 'lobby', name: 'lobby' }, { channel_id: 'csi-fina', name: 'csi-fina' }]
     for (const q of ['lobby', '#lobby', 'lob']) {

@@ -108,7 +108,7 @@ Paths checked: every file of section 2, plus `box-crons.manifest` (read only by 
 ## 4. Reviewers (R7)
 
 - Every row's author is claude, so its R7 seat is cross-vendor, never mistral. v0.2 gave 02-05 to agy; **v1.0: all 7 are grok**, because agy is out of quota until 2026-12-13 (holder 054dd8d5). If agy is back before a wave 2 row is placed, the holder may seat agy on 03 or 04.
-- `BOX_PICK_KIND=grok ./run -a do_spl_box_pick` (23:45:48Z): grok weekly 74 % on both boxes; `pick=<the other box>`, every box above its high mark. `BOX_PICK_KIND=agy`: agy weekly unknown, the same pick, placed anyway. So the bash rows go to agy and the Go and cnf rows to grok, to spare grok's week. An agy seat that falls back to a `claude-*` model is accepted on a claude row (2.7.2, SPL-6757).
+- `BOX_PICK_KIND=grok ./run -a do_spl_box_pick` (23:45:48Z): grok weekly 74 % on both boxes; `pick=<the other box>`, every box above its high mark. `BOX_PICK_KIND=agy`: agy weekly unknown, the same pick, placed anyway. v0.2 then gave the bash rows to agy and the Go and cnf rows to grok, to spare grok's week; **superseded at v1.0: all 7 are grok** (bullet 1). An agy seat that falls back to a `claude-*` model is accepted on a claude row (2.7.2, SPL-6757).
 - The holder re-reads the pick when it places each seat.
 
 ## 5. Row briefs
@@ -133,6 +133,7 @@ One per row in the seat dir: [`refactor-round-18-20261208/brief-r18-01.md`](refa
 - v0.1 (c-852, 2026-12-08T23:5xZ): the first draft, measured on `9cec3bafd4`.
 - v0.2 (c-852, 2026-12-09T01:0xZ): the g-872 FAIL on `8a8ed7a952` (holder send-back 48458f8f): W1 row 02's red control is the measured one (delete the baseline line on base -> `no description= or no example=`; the shrink check named apart); W2 row 03 states its own red control; N9 row 01's files name `cron-no-stack.md`; N4 row 06 keeps the `starts_with(body, $5)` term. No count, row, wave or vendor changed.
 - v1.0 (c-852, 2026-12-09T01:2xZ): g-872 grok PASS on v0.2 `21545ee0b1` (msg 0150e8f0), line check rc 0; holder GO 054dd8d5. Folds N3 (row 03's isolated count 5 missing / 1 long-example; 7 -> 3 is after row 02). R7 of rows 02-05 agy -> grok (agy out until 2026-12-13). Section 5: the 7 row briefs.
+- v1.0 rc2 (c-852, 2026-12-09T01:5xZ): g-872 FAIL on `b7f71814bc` (msg 5049d1b9, holder send-back 2e089b56), W1: section 4 bullet 2's v0.2 pick (bash rows to agy) is marked superseded; R7 is grok on all 7, with bullet 1's agy escape for 03 and 04.
 
 ## 9. Consensus
 
@@ -142,4 +143,5 @@ Panel (rulebook 3.2): one cross-vendor seat for this claude plan, grok or agy; t
 |---|---|---|---|
 | g-872 | grok | `8a8ed7a952` (v0.1) | FAIL (W1, W2; msg bbade03e) |
 | g-872 | grok | `21545ee0b1` (v0.2) | PASS (msg 0150e8f0; `do_spl_review_line_check` rc 0, holder 054dd8d5) |
-| g-872 | grok | v1.0 | signature asked |
+| g-872 | grok | `b7f71814bc` (v1.0 rc1) | FAIL (W1: section 4 bullet 2 still gave the bash rows to agy; msg 5049d1b9) |
+| g-872 | grok | v1.0 rc2 | signature asked |

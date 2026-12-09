@@ -741,7 +741,7 @@ func (f issueFilter) match(i store.Issue, get issueGetter) bool {
 		}
 	}
 	if !allows(f.parent, i.Parent) || !f.matchStatus(i) || !allows(f.priority, i.Priority) ||
-		!allows(f.level, i.Level) || !allows(f.assignee, i.Assignee) || !allows(f.reviewer, i.Reviewer) ||
+		!allows(f.level, i.Level) || !assigneeAllows(f.assignee, i.Assignee) || !allows(f.reviewer, i.Reviewer) ||
 		!f.labelsMatch(i.Labels) {
 		return false
 	}
@@ -773,6 +773,25 @@ func (f issueFilter) matchStatus(i store.Issue) bool {
 
 // allows: an empty filter set allows every value, a non-empty one only its own.
 func allows[K comparable](set map[K]bool, v K) bool { return len(set) == 0 || set[v] }
+
+// assigneeAllows is allows for the assignee (SPL-7275): an agent id is stored
+// bare (c-198) or box-qualified (c-198@sat), so a bare filter matches the id
+// on any box, and a qualified filter also matches the bare-stored id; it never
+// matches the same id on another box.
+func assigneeAllows(set map[string]bool, v string) bool {
+	if allows(set, v) {
+		return true
+	}
+	if bare, _, qualified := strings.Cut(v, "@"); qualified {
+		return set[bare]
+	}
+	for a := range set {
+		if bare, _, ok := strings.Cut(a, "@"); ok && v != "" && bare == v {
+			return true
+		}
+	}
+	return false
+}
 
 // allowsAny: an empty set allows everything, a non-empty one needs one of vs in it.
 func allowsAny[K comparable](set map[K]bool, vs []K) bool {

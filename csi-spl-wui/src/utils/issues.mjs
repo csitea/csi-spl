@@ -184,6 +184,21 @@ function matchStatus(issue, f) {
 }
 
 /**
+ * SPL-7275: an agent id is stored bare (c-198) or box-qualified (c-198@sat).
+ * A bare filter matches the id on any box; a qualified filter matches that
+ * box and the bare-stored id, never the same id on another box.
+ * @param {string} want
+ * @param {string} got
+ */
+function assigneeMatches(want, got) {
+  const w = String(want ?? ''), g = String(got ?? '')
+  if (w === g) return true
+  if (!w || !g) return false
+  const [wb, wbox] = w.split('@'), [gb, gbox] = g.split('@')
+  return wb === gb && (!wbox || !gbox)
+}
+
+/**
  * Filters on every attribute (issues-v1 §4). Each set is any-of; an empty
  * set matches everything. assignee accepts 'me' (with `me`) and 'none';
  * reviewer accepts 'none'.
@@ -204,7 +219,7 @@ export function matchIssue(issue, f = {}, me = '') {
   if (has(f.level) && !f.level.map(Number).includes(Number(issue.level))) return false
   if (has(f.assignee)) {
     const want = f.assignee.map((a) => (a === 'me' ? me : a === 'none' ? '' : a))
-    if (!want.includes(issue.assignee)) return false
+    if (!want.some((a) => assigneeMatches(a, issue.assignee))) return false
   }
   if (has(f.reviewer) && !f.reviewer.map((a) => (a === 'none' ? '' : a)).includes(issue.reviewer || '')) return false
   if (has(f.label) && !issue.labels.some((l) => f.label.includes(l))) return false

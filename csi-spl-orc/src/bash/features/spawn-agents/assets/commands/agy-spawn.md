@@ -52,6 +52,14 @@ branch slug.
 SPOOL_ROOT={{SPOOL_ROOT}} SPOOL_ORCHESTRATOR_ID={{ORCHESTRATOR_ID}} bash {{HARNESS_DIR}}/scripts/spawn-window.sh agy auto <repo-dir> <brief-file> <short-slug>
 ```
 
+A pre-numbered seat (spec 061 section 8): `SPAWN_ID_FIXED=a-333` in front, or a
+line `Agent-Id: a-333` in the brief (a queued row needs nothing else, a
+`hand-<box>-` pin included), starts THAT id instead of the next free one. It is
+refused (exit 3) while it is live on any box, with the box named, and when
+this box retired it in the last 7 days or a dead one left its spool dir here,
+unless the line says `Agent-Id: a-333 reuse` (or `SPAWN_ID_REUSE=1`). The
+ids in cnf `env.box.fixed_agent_ids` are never handed out as a next free id.
+
 `SPAWN_DRY_RUN=1` in front prints the plan and changes nothing. A working dir
 that is not a git checkout runs in place, with no worktree.
 

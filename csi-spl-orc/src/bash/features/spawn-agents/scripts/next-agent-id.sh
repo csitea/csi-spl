@@ -26,9 +26,13 @@
 #      hold: see below;
 #   6. a row of the box's workdir table (workdirs.tsv, column 3) names it: its
 #      finished lane's worktree still waits for the disk sweep, and a new lane
-#      of that id would reuse the old worktree and its branch.
-# Rules 1-4 and 6 are hard. Rule 5 only orders: when the walk finds no number
-# free of all six, the quarantined numbers no hard rule holds are tried in
+#      of that id would reuse the old worktree and its branch;
+#   7. it is a pre-numbered (fixed) id: cnf env.box.fixed_agent_ids, or
+#      SPOOL_FIXED_AGENT_IDS (SPL-7593, lib/fixed-agent-id.inc.sh). It starts
+#      only by name (spawn-window.sh SPAWN_ID_FIXED / a brief's Agent-Id line,
+#      or --claim), never as the next free number.
+# Rules 1-4, 6 and 7 are hard. Rule 5 only orders: when the walk finds no number
+# free of all seven, the quarantined numbers no hard rule holds are tried in
 # retire order, oldest first (a tie in walk order), and the one taken is
 # printed as a WARN line with its retire time (SPL-2646: a reap retires every
 # dead id at once, which held a whole line full for 24 h).
@@ -182,7 +186,7 @@ if [ "$ID_COUNTER" = machine ]; then SCOPE=acgmoq; CURSOR="${SPOOL_ROOT}/agent-i
 else SCOPE="$LETTER"; CURSOR="${SPOOL_ROOT}/agent-id.${LETTER}.cursor"; fi
 ID_TOK="[${SCOPE}]-[0-9]{3}"
 
-# ---- the held numbers: the 6 skip rules ------------------------------------
+# ---- the held numbers: the 7 skip rules ------------------------------------
 declare -A HELD=() QUAR=()
 _hold() {  # WHY — ids on stdin, one per line (anything else is ignored)
   local id n
@@ -231,6 +235,9 @@ if [ -r "${SPOOL_ROOT}/registry.retired.tsv" ]; then
 fi
 _wd="${WORKDIR_TABLE:-${SPOOL_ROOT}/workdirs.tsv}"
 [ -r "$_wd" ] && _hold "6:workdir" < <(awk -F'\t' '!/^#/ && NF { print $3 }' "$_wd")
+# shellcheck source=../lib/fixed-agent-id.inc.sh
+. "$_here/../lib/fixed-agent-id.inc.sh"
+_hold "7:fixed" < <(fai_reserved)
 if [ -n "$ALSO_REG" ]; then
   _hold "2:also-registry" < <(_reg_ids "${ALSO_REG}/registry.tsv")
   _hold "1:also-registry" < <(_dir_ids "$ALSO_REG")
@@ -286,11 +293,11 @@ for ((i = 0; i < span; i++)); do
   fi
   _take "$n" || true
 done
-# No number free of all six rules: the quarantined ones, retired longest ago first.
+# No number free of all seven rules: the quarantined ones, retired longest ago first.
 if [ "${#QORDER[@]}" -gt 0 ]; then
   while read -r _rt _ n; do
     ID="$(printf '%s-%03d' "$LETTER" "$n")"
-    _take "$n" "reusing quarantined ${ID} (${QUAR[$n]#* } retired ${_rt}, under ${QUAR_H} h ago): no number on the ${LETTER}- line is free of all 6 rules" || true
+    _take "$n" "reusing quarantined ${ID} (${QUAR[$n]#* } retired ${_rt}, under ${QUAR_H} h ago): no number on the ${LETTER}- line is free of all 7 rules" || true
   done < <(printf '%s\n' "${QORDER[@]}" | sort -k1,1 -k2,2n)
 fi
 echo "ERROR: the ${LETTER}- line $(printf %03d "$LO")-${HI} is full on this machine (${SPOOL_ROOT}; counter ${ID_COUNTER}, ${#HELD[@]} held, ${#QUAR[@]} quarantined)" >&2

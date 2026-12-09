@@ -6,6 +6,8 @@
 #   TITLE "auto" allocates (and claims) the next free id with next-agent-id.sh;
 #   an explicit TITLE is validated and claimed as-is (exit 3 when taken, unless
 #   SPAWN_REUSE_ID=1, which respawns an id whose spool dir already exists).
+#   SPAWN_ID_FIXED=c-333, or the brief's `Agent-Id: c-333` line, turns auto
+#   into that pre-numbered id (FIXED ID below, SPL-7593).
 #   stdout: "<ID> <PANE>" — the agent id and its pane id (%NN). Capture the pane
 #   id, never a window index: indices move when the window bar is re-sorted.
 #
@@ -470,6 +472,68 @@ place_box() {
   fi
   sw_place_by_busy "$here"
 }
+# FIXED ID (SPL-7593, spec 061 section 8): SPAWN_ID_FIXED=c-333, or the
+# brief's `Agent-Id: c-333` line (the queue placer and spawn-remote.sh carry
+# the brief), turns TITLE auto into that id. It then starts like a named TITLE:
+# here, or on SPAWN_BOX (a hand-<box>- pin), never moved by the load pick.
+# Refused (exit 3, nothing claimed) while it is live on ANY box: a live lane
+# row or a live pane in the fleet lane map, or a window here; a map not read
+# from the hub in a fleet cannot prove that, so it refuses too. Refused (exit
+# 3) when this box retired it less than SPAWN_ID_REUSE_DAYS (7) days ago, or
+# a dead one left its spool dir here, unless "reuse" (`Agent-Id: c-333
+# reuse`, SPAWN_ID_REUSE=1): then that dir is kept, mail and all, and not
+# claimed again. A respawn (SPAWN_REUSE_ID=1: restart, rotation) keeps its id
+# and skips all of it. Auto-numbering never hands a fixed id out
+# (next-agent-id.sh rule 7, cnf env.box.fixed_agent_ids).
+# shellcheck source=../lib/fixed-agent-id.inc.sh
+. "$HERE/../lib/fixed-agent-id.inc.sh"
+SW_FIXED="" SW_FIXED_REUSE=0 SW_FIXED_KEPT=0
+sw_fixed_resolve() {  # BRIEF
+  local want id box
+  [ "${SPAWN_REUSE_ID:-0}" != 1 ] || return 0
+  want="$(fai_wanted "${1:-}")" || return 2
+  [ -n "$want" ] || return 0
+  id="${want%% *}"; [ "$want" = "$id" ] || SW_FIXED_REUSE=1
+  if [ "$TITLE" != auto ] && [ "$TITLE" != "$id" ]; then
+    echo "spawn-window: REFUSED ${TITLE}: the fixed id asked for is ${id} (SPAWN_ID_FIXED or the brief's Agent-Id line); nothing was spawned" >&2
+    return 2
+  fi
+  TITLE="$id" SW_FIXED="$id"
+  spool_tmux_argv
+  if "${SPOOL_TM[@]}" list-windows -a -F '#{window_name}' 2>/dev/null | grep -E "(^|[^a-z0-9])${id}([^0-9]|\$)" >/dev/null; then
+    box="$(spool_fleet_box)"
+  else
+    sw_load_map
+    box="$(fai_live_box "$id" "${SW_MAP:-}")"
+    if [ -z "$box" ] && [ -n "${LANE_FLEET:-$(_spool_fleet_conf LEASE_FLEET)}" ] && ! fai_map_ok "${SW_MAP:-}"; then
+      echo "spawn-window: REFUSED ${id}: the fleet lane map did not come from the hub, so nothing proves ${id} is live on no other box; try again; nothing was spawned" >&2
+      return 3
+    fi
+  fi
+  if [ -n "$box" ]; then
+    echo "spawn-window: REFUSED ${id}: it is live on ${box} (a fixed id runs once in the fleet: send to ${id}@${box%%,*}, or retire it there first); nothing was spawned" >&2
+    return 3
+  fi
+  local note=""; [ "$SW_FIXED_REUSE" != 1 ] || note=" (reuse allowed)"
+  echo "spawn-window: fixed id ${id}${note}: live on no box" >&2
+}
+# 0 claim it as usual; 1 reuse the spool dir it left here (no claim);
+# 3 refused (one REFUSED line). Only for a fixed id, on the box that starts it.
+sw_fixed_local() {
+  local at
+  at="$(fai_retired_recent "$SW_FIXED")"
+  if [ -n "$at" ] && [ "$SW_FIXED_REUSE" != 1 ]; then
+    echo "spawn-window: REFUSED ${SW_FIXED}: retired on $(spool_fleet_box) at ${at}, under ${SPAWN_ID_REUSE_DAYS:-7} days ago; to start it again say so: 'Agent-Id: ${SW_FIXED} reuse' in the brief, or SPAWN_ID_REUSE=1; nothing was spawned" >&2
+    return 3
+  fi
+  [ -e "${SPOOL_ROOT}/${SW_FIXED}" ] || [ -L "${SPOOL_ROOT}/${SW_FIXED}" ] || return 0
+  if [ "$SW_FIXED_REUSE" != 1 ]; then
+    echo "spawn-window: REFUSED ${SW_FIXED}: a dead ${SW_FIXED} left its spool dir ${SPOOL_ROOT}/${SW_FIXED} on $(spool_fleet_box); to reuse it (its mail stays) say so: 'Agent-Id: ${SW_FIXED} reuse' in the brief, or SPAWN_ID_REUSE=1; nothing was spawned" >&2
+    return 3
+  fi
+  return 1
+}
+sw_fixed_resolve "${4:-}" || exit $?
 TARGET="$(place_box)" || exit $?
 # codex: its own check below (CODEX OFF) names it, login included.
 if [ -z "$TARGET" ] && [ "$KIND" != codex ] && sw_lacks_kind "$(spool_fleet_box)"; then
@@ -568,7 +632,17 @@ else
   [ "$(spl_kind_of_agent_id "$TITLE")" = "$KIND" ] ||
     { [ "${SPAWN_REUSE_ID:-0}" = 1 ] && spool_spawn_is_seat "$TITLE"; } ||
     { echo "spawn-window: ${TITLE} is not a ${KIND} id" >&2; exit 2; }
-  if [ "${SPAWN_REUSE_ID:-0}" != 1 ]; then
+  fixed_rc=0; [ -z "$SW_FIXED" ] || sw_fixed_local || fixed_rc=$?
+  [ "$fixed_rc" != 3 ] || exit 3
+  if [ "$fixed_rc" = 1 ]; then
+    if [ "$DRY" = 1 ]; then
+      printf 'PLAN %-10s %s\n' fixed "reuse ${SPOOL_ROOT}/${TITLE} (no claim; its mail stays)"
+    else
+      mkdir -p "${SPOOL_ROOT}/${TITLE}/inbox" "${SPOOL_ROOT}/${TITLE}/outbox" "${SPOOL_ROOT}/${TITLE}/archive"
+      SW_FIXED_KEPT=1
+      echo "spawn-window: fixed id ${TITLE}: reusing its spool dir ${SPOOL_ROOT}/${TITLE} (no claim)" >&2
+    fi
+  elif [ "${SPAWN_REUSE_ID:-0}" != 1 ]; then
     if [ "$DRY" = 1 ]; then
       [ ! -e "${SPOOL_ROOT}/${TITLE}" ] || { echo "spawn-window: ${TITLE} is taken (${SPOOL_ROOT}/${TITLE})" >&2; exit 3; }
     else
@@ -629,7 +703,7 @@ sw_issue() {  # WORKDIR BRIEF
 # A refused issue releases the id this call just claimed (empty spool dirs,
 # and the notice strip's .pokes of a window that died in the start check).
 sw_release_claim() {
-  [ "$DRY" = 1 ] || [ "${SPAWN_REUSE_ID:-0}" = 1 ] && return 0
+  [ "$DRY" = 1 ] || [ "${SPAWN_REUSE_ID:-0}" = 1 ] || [ "$SW_FIXED_KEPT" = 1 ] && return 0
   rm -f "${SPOOL_ROOT}/${TITLE}/lifetime/issue" 2>/dev/null
   rm -rf "${SPOOL_ROOT:?}/${TITLE:?}/.pokes" 2>/dev/null
   rmdir "${SPOOL_ROOT}/${TITLE}/inbox" "${SPOOL_ROOT}/${TITLE}/outbox" "${SPOOL_ROOT}/${TITLE}/archive" \

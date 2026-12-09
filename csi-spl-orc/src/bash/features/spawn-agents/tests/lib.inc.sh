@@ -62,6 +62,11 @@ t_sandbox() {
   # under test would read the REAL agy quota and print its decision first.
   # An absent cnf keeps it off; test-agy-fallback.sh sets its own.
   export SPOOL_AGY_FALLBACK_CNF="$T_TMP/no-agy-fallback.yaml"
+  # SPL-7593: the cnf reserves pre-numbered ids (env.box.fixed_agent_ids,
+  # next-agent-id.sh rule 7); a walk under test must not skip the real list.
+  # test-spawn-fixed-id.sh sets its own.
+  export SPOOL_FIXED_ID_CNF="$T_TMP/no-fixed-ids.yaml"
+  unset SPOOL_FIXED_AGENT_IDS SPAWN_ID_FIXED SPAWN_ID_REUSE
   mkdir -p "$SPOOL_ROOT"
   trap 't_cleanup' EXIT
 }

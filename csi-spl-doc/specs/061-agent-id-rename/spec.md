@@ -137,6 +137,8 @@ week one.
   3. `$SPOOL_ROOT/agents/<id>.json` exists (`SPEC-agent-identity-map.md`);
   4. a tmux window carries it;
   5. its retirement is younger than the **quarantine** of 24 h (`SPOOL_ID_QUARANTINE_H`, default 24).
+  6. a row of `workdirs.tsv` names it: its lane's worktree still waits for the disk sweep;
+  7. it is a pre-numbered (fixed) id of cnf `env.box.fixed_agent_ids` (section 8.3).
 - The claim is still `mkdir` without `-p`, under the flock `agent-id.claim.lock`: the lock names the winner, not mkdir's exit code, which is 0 on a lost race under uutils mkdir (Ubuntu 26.04, SPL-4671).
 - A full line (every number `004-999` skipped) is exit 1, as today.
 
@@ -311,3 +313,55 @@ global `~/.claude/CLAUDE.md`, and the seed prompts of live agents.
 | Q5 | `@CLE-001` mentions inside OLD message bodies: render them as plain text after the deadline, or rewrite them through the alias table at render time, forever? | plain text; the stored body is history |
 | Q6 | Is a 24 h quarantine before an id is reused (section 3.5 rule 5) acceptable? | yes; at 142 spawns a day it holds about 142 of each machine's 996 ids |
 | Q7 | The alias CUTOFF is automatic at `2026-10-03T20:59:59Z` (the constant). Deleting the alias code and converting about 500 test files (L9) lands on 2026-10-04, with the clock pinned so CI stays green meanwhile. Accept? | yes |
+
+## 8. Pre-numbered agent seats (SPL-7593)
+
+Owner (HUM-10, #laskut 76bdacd9, msg 08c78210): "add also pre-numbered
+agents, they should be spawned if they do not exist - starting with
+c-333@<box>" (the box name withheld here). The first one, `c-333`, is the
+seat of a channel, pinned to one box.
+
+### 8.1 Asking for one
+
+A spawn names the id in one of two ways; the id keeps the grammar of
+section 2 (a vendor letter, a dash, three digits) and its letter must match
+the vendor that starts it.
+
+| where | form |
+|---|---|
+| the launcher's env | `SPAWN_ID_FIXED=c-333 spawn-window.sh claude auto <repo> <brief> <slug>` |
+| the brief | a line `Agent-Id: c-333` (the queue placer and `spawn-remote.sh` carry the brief, so a queued row and a `hand-<box>-` pin need nothing else) |
+
+`spawn-window.sh` then uses that id in place of the next free number. It
+starts like a named TITLE: on this box, or on `SPAWN_BOX` (the `hand-<box>-`
+pin of a queued row), never moved by the load pick. A different TITLE, a
+malformed id, an env id that disagrees with the brief, or a vendor whose
+letter is not the id's: exit 2.
+
+### 8.2 When it is refused (exit 3, nothing claimed)
+
+1. It is live on ANY box: a live lane row of the fleet lane map, a live pane
+   in a box's load row (busy, seat or clean ids), or a window here. The
+   message names the box. In a fleet, a lane map the hub did not answer
+   cannot prove the id is free, so that refuses too.
+2. This box retired it less than `SPAWN_ID_REUSE_DAYS` (default 7) days ago
+   (`registry.retired.tsv`, column 6).
+3. A dead holder left its spool dir on this box.
+
+`Agent-Id: c-333 reuse` (or `SPAWN_ID_REUSE=1`) lifts 2 and 3. For 3 the
+spool dir is kept as it is, mail and all, and not claimed again; a failed
+start never removes it.
+
+### 8.3 Reserved, restarted, rotated
+
+- Auto-numbering never hands a fixed id out: cnf
+  `env.box.fixed_agent_ids` (and `SPOOL_FIXED_AGENT_IDS`) is rule 7 of
+  `next-agent-id.sh` (section 3.5), a hard hold. With the machine counter
+  (section 3.2) it holds the number for every letter. `--claim` still takes
+  it by name.
+- A respawn (`SPAWN_REUSE_ID=1`: the watchdog restart, the rotation) keeps its
+  id and skips every check above, so a live seat is restarted on its own id.
+
+Code: `csi-spl-orc/src/bash/features/spawn-agents/lib/fixed-agent-id.inc.sh`,
+`spawn-window.sh` (FIXED ID), `next-agent-id.sh` (rule 7). Test:
+`spawn-agents/tests/test-spawn-fixed-id.sh`.

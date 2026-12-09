@@ -23,9 +23,10 @@ export const FIRST_SCREEN_PAGES = {
 export const ON_DEMAND_COMPONENTS = {
   // app.vue mounts it once ?settings=<section> is in the address.
   "components/SettingsDialog.vue": "settings",
-  // SPL-7236: a channel row's Move to workspace dialog; ChannelSidebar mounts
-  // it once te('channel_move.title') holds, after the targets probe answered,
-  // so its ~0.8 KB of text stays off ci_home_gzip_kb
+  // SPL-7236: a channel row's Move to workspace dialog, mounted after the
+  // targets probe answered; SPL-7598: it opens itself once te() of a key only
+  // it quotes holds (see SPL-7577 below), so its ~0.8 KB of text stays off
+  // ci_home_gzip_kb
   "components/ChannelWorkspaceMoveDialog.vue": "idle",
   // SPL-7577: three that open only on a click, so their text stays off
   // ci_home_gzip_kb. Each opens itself once te() of a key only it quotes

@@ -45,12 +45,12 @@
 #  10. no boot.q/<id> under set -u: the attempt prints new and the pass starts
 #      the agent; control: the old locals (no values) die on b: unbound
 #      variable and give an empty state
-#  13. a lane its work window closed (work-window-held, SPL-7327) is left
-#      alone by the boot pass ("work window: held by ..."), not refused,
-#      given up and counted failed; control: the check cut out -> failed=1
 #  11. BOOT_CRON_LOG_DIR unset: the install-cron's @reboot line and the
 #      watchdog's retired marker both take <SPL_VAR_APP_DIR>/agent-boot-restore
 #      (spl_run_paths), not a dir rebuilt from the app name
+#  13. a lane its work window closed (work-window-held, SPL-7327) is left
+#      alone by the boot pass ("work window: held by ..."), not refused,
+#      given up and counted failed; control: the check cut out -> failed=1
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)

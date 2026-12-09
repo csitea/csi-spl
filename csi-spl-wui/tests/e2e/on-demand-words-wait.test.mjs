@@ -4,15 +4,19 @@
 // for it before it shows. Each gates on te() of a key only it quotes: a key a
 // first-screen file names stays in the core catalogue and holds at first
 // paint, and the view opens on raw keys (g-029 R7 on 2341534169, en + fi).
+// SPL-7598: the Move to workspace dialog the same way (its gate was a key
+// ChannelSidebar quoted, so it stayed in core).
 //
 // With the second catalogue HELD (its chunks paused, never answered), in en
 // and fi:
 //   1 the first screen shows no key (control: the hold bit, a chunk is held)
 //   2 the release notes opened from the version card show no key
 //   3 the channel Properties opened from a row menu show no key
-//   4 the operator console opened from the rail shows no key
+//   4 the Move to workspace dialog opened from a row menu shows no key
+//   5 the operator console opened from the rail shows no key
 // Then the held chunks are released:
-//   5 the operator console renders, with no key
+//   6 the operator console renders, with no key
+//   7 the Move to workspace dialog renders its plan, with no key
 //
 // Run:
 //   BASE_URL=<generated bundle> node tests/e2e/on-demand-words-wait.test.mjs
@@ -24,6 +28,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { startServer } from './lib/server.mjs'
 import { CHROME_LAUNCH_ARGS } from './lib/viewport.mjs'
 import { OPERATOR_MOCK_KEY } from '../../src/utils/operator-console.mjs'
+import { MOVE_MOCK_KEY } from '../../src/utils/channel-workspace-move.mjs'
 
 const WUI = join(dirname(fileURLToPath(import.meta.url)), '../..')
 const NAV_TIMEOUT = Number(process.env.NAV_TIMEOUT ?? 60000)
@@ -88,6 +93,11 @@ const click = (p, sel) => p.evaluate((sel) => {
 }, sel)
 const shown = (p, sel, timeout = 5000) => p.waitForSelector(sel, { visible: true, timeout }).then(() => true, () => false)
 const prefix = (code) => (code === 'en' ? '' : `/${code}`)
+/* the hub's answers for the Move to workspace probe and plan (as tests/e2e/channel-workspace-move.test.mjs) */
+const MOVE_FIXTURE = JSON.stringify({
+  targets: [{ slug: 'beta', name: 'Beta' }],
+  plan: { counts: { messages: 3 }, seats: [], mentions: [], members_lost: [], kept: [], refuse: [], shared_files: [], blocked: [] },
+})
 
 /** A page whose second-catalogue chunks are paused until release(). */
 async function heldPage(browser) {
@@ -124,10 +134,11 @@ try {
     const { p, ctx, held, release } = await heldPage(browser)
     try {
       await p.goto(server.base + prefix(code) + '/lobby', { waitUntil: 'domcontentloaded', timeout: NAV_TIMEOUT })
-      await p.evaluate((opKey) => {
+      await p.evaluate((opKey, moveKey, move) => {
         localStorage.setItem('spool.mock.session', JSON.stringify({ hum: 'HUM-1', name: 'Admin', email: 'admin@example.com', t: 'mock' }))
         localStorage.setItem(opKey, '1')
-      }, OPERATOR_MOCK_KEY)
+        localStorage.setItem(moveKey, move)
+      }, OPERATOR_MOCK_KEY, MOVE_MOCK_KEY, MOVE_FIXTURE)
       await p.reload({ waitUntil: 'domcontentloaded', timeout: NAV_TIMEOUT })
       const up = await shown(p, '[data-testid=operator-console-open]', NAV_TIMEOUT)
       for (let i = 0; i < 40 && !held.length; i++) await sleep(250) // the idle load asked, and is held
@@ -152,15 +163,24 @@ try {
       await click(p, '[data-testid=sidebar-row-menu-properties]')
       await sleep(1000)
       ok(`${code} 3 the channel Properties show no key before their words arrive`, Boolean(made) && item && !(await keysShown(p)).length, { made, item, keys: await keysShown(p) })
+      await p.keyboard.press('Escape')
+
+      await click(p, `[data-testid=sidebar-row-menu][data-menu-id="ch:${made}"]`)
+      const move = await shown(p, '[data-testid=sidebar-row-menu-move-workspace]')
+      await click(p, '[data-testid=sidebar-row-menu-move-workspace]')
+      await sleep(1000)
+      ok(`${code} 4 the Move to workspace dialog shows no key before its words arrive`, move && !(await keysShown(p)).length, { move, keys: await keysShown(p) })
 
       await click(p, '[data-testid=operator-console-open]')
       await sleep(1000)
-      ok(`${code} 4 the operator console shows no key before its words arrive`, !(await keysShown(p)).length, await keysShown(p))
+      ok(`${code} 5 the operator console shows no key before its words arrive`, !(await keysShown(p)).length, await keysShown(p))
 
       await release()
       const pane = await shown(p, '[data-section=operator] [data-test=operator-heading]', 15000)
       await sleep(500)
-      ok(`${code} 5 released: the operator console renders, with no key`, pane && !(await keysShown(p)).length, { pane, keys: await keysShown(p) })
+      ok(`${code} 6 released: the operator console renders, with no key`, pane && !(await keysShown(p)).length, { pane, keys: await keysShown(p) })
+      const plan = await shown(p, '[data-testid=channel-move-plan]', 15000)
+      ok(`${code} 7 released: the Move to workspace dialog renders its plan, with no key`, plan && !(await keysShown(p)).length, { plan, keys: await keysShown(p) })
     } catch (e) {
       ok(`${code}: the steps ran to the end`, false, String(e.message).slice(0, 200))
     } finally {

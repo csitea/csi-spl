@@ -122,7 +122,7 @@ describe('the client calls (T14, T15, T17 routes)', () => {
 
   it('the dialog is lazy, mounted on the menu\'s target, and the item is on', () => {
     const side = src('src/components/ChannelSidebar.vue')
-    assert.match(side, /<LazyChannelWorkspaceMoveDialog\s+v-if="workspaceMoveTarget\.channel_id && te\('channel_move\.title'\)"/)
+    assert.match(side, /<LazyChannelWorkspaceMoveDialog\s+v-if="workspaceMoveTarget\.channel_id"/)
     assert.equal(/import ChannelWorkspaceMoveDialog/.test(side), false)
     assert.match(src('src/utils/sidebar-row-menu.mjs'), /export const WORKSPACE_MOVE_BUILT = true/)
   })

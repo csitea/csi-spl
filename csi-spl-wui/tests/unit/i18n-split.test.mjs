@@ -146,6 +146,13 @@ describe('split', () => {
     for (const k of ['channels.properties.about_tab', 'operator.title', 'release_notes.col_seq']) assert.equal(keep.has(k), false, k)
     assert.equal(keep.has('sidebar.row_menu.properties'), true)
   })
+  it('keeps the Move to workspace dialog and its gate key out of core (SPL-7598)', () => {
+    /* a first-screen file quoting the gate key would keep it in core: the gate would hold at
+       first paint and the dialog would open on raw keys */
+    assert.ok(!reached.has('components/ChannelWorkspaceMoveDialog.vue'))
+    assert.deepEqual(leafKeys(en).filter((k) => k.startsWith('channel_move.') && keep.has(k)), [])
+    assert.equal(keep.has('channel_move.target'), false)
+  })
   it('keeps the local dev toolbar out of core: a deployed page never downloads its text (spec 148 B7)', () => {
     assert.ok(![...keep].some((k) => k.startsWith('dev_toolbar.')), [...keep].filter((k) => k.startsWith('dev_toolbar.')).join(' '))
   })
@@ -169,8 +176,9 @@ describe('loader gates', () => {
     assert.deepEqual(Object.keys(ON_DEMAND_COMPONENTS), ['components/SettingsDialog.vue', 'components/ChannelWorkspaceMoveDialog.vue', 'components/ChannelPropertiesDialog.vue', 'components/OperatorPane.vue', 'components/ReleaseNotesDialog.vue', 'components/StatusPicker.vue', 'components/ComposerStatusLine.vue', 'components/DemoIntro.vue', 'components/AttachmentRemoveX.vue', 'components/PollBody.vue', 'components/PollForm.vue', 'components/TopicTagsBar.vue', 'components/SearchErrorNotice.vue', 'components/PlainErrorNotice.vue', 'components/AwaitReply.vue', 'components/FeedEmpty.vue', 'components/ComposerDraftState.vue', 'components/TabletStrip.vue', 'components/OfflineBanner.vue', 'components/DevToolbar.vue', 'utils/topic-lane.mjs', 'components/TopicCloseConfirm.vue', 'utils/topic-free-notice.mjs', 'utils/topic-free.mjs', 'components/ScheduledTasksDialog.vue'])
     /* spec 187 S8: the Scheduled tasks dialog renders only once its strings are merged */
     assert.match(read('src/components/ScheduledTasksDialog.vue'), /const ready = computed\(\(\) => te\('tasks\.title'\)\)/)
-    /* SPL-7236: a channel row's Move to workspace dialog mounts only once its strings are merged */
-    assert.match(read('src/components/ChannelSidebar.vue'), /<LazyChannelWorkspaceMoveDialog\s+v-if="[^"]*&& te\('channel_move\.title'\)"/)
+    /* SPL-7598: a channel row's Move to workspace dialog opens only once its strings are merged */
+    assert.match(read('src/components/ChannelWorkspaceMoveDialog.vue'), /<UiDialog :open="open && ready"/)
+    assert.match(read('src/components/ChannelWorkspaceMoveDialog.vue'), /const ready = computed\(\(\) => te\('channel_move\.target'\)\)/)
     /* SPL-7577: the channel Properties dialog and the release notes modal open, and the
        operator console renders, only once their strings are merged; each gates on its own key */
     assert.match(read('src/components/ChannelPropertiesDialog.vue'), /<UiDialog :open="open && ready"/)

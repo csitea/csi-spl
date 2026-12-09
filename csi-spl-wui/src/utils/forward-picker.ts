@@ -123,3 +123,19 @@ export function forwardErrorKey(e: unknown): 'feed.forward.error_not_found' | 'f
   if (token === 'forward_no_topic') return 'feed.forward.error_no_topic'
   return 'feed.forward.error'
 }
+
+/** The 7.1.1 forward: the target topic and the source; no body, files, `to`, `to_box` or `mc_id`. */
+export type ForwardFrame = { task_id: string, forward_of: string, is_parent: 0, channel?: string, msg_id?: string }
+type ForwardSocket = { send(frame: ForwardFrame): Promise<unknown> }
+type ForwardApi = { sendMessage(opts: ForwardFrame & { text: string }): Promise<unknown> }
+
+/**
+ * Send one forward. On a live tenant it goes over the WUI socket
+ * (`live.ensure()`), as every other live send does; the api's own live send
+ * needs a sender nobody sets, and refuses `no_socket`. Without a socket (the
+ * mock client) the api's sendMessage stores the copy.
+ */
+export function forwardSend(sock: ForwardSocket | null | undefined, api: ForwardApi, frame: ForwardFrame): Promise<unknown> {
+  if (sock) return sock.send(frame)
+  return api.sendMessage({ text: '', ...frame })
+}

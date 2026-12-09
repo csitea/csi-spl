@@ -2,10 +2,12 @@
 // Run: node --test tests/unit/forward-picker.test.mjs
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { importTs } from './lib/load-ts.mjs'
 import { mockForward } from '../../src/utils/spool-client-mock.mjs'
+import { createLiveClient } from '../../src/utils/live-ws.mjs'
 
-const { forwardErrorKey, forwardPeerOf, forwardRows, forwardSourcePlace, forwardWidensAudience } = await importTs('src/utils/forward-picker.ts')
+const { forwardErrorKey, forwardPeerOf, forwardRows, forwardSend, forwardSourcePlace, forwardWidensAudience } = await importTs('src/utils/forward-picker.ts')
 
 const ME = 'HUM-10@box-wui'
 const CHANNELS = [{ channel_id: 'ops' }, { channel_id: 'public' }, { channel_id: 'lobby' }, { channel_id: 'issues' }, { channel_id: 'secret' }]
@@ -126,5 +128,73 @@ describe('mockForward (spec 185 7.1.1 - 7.1.3, the mock hub)', () => {
     assert.equal(code({ forward_of: '22222222-2222-4222-8222-222222222222', task_id: 'tgt-task' }), '404 forward_not_found')
     assert.equal(code({ forward_of: SRC, task_id: 'no-such-task' }), '404 forward_no_topic')
     assert.equal(code({ forward_of: SRC, task_id: 'tgt-task' }), 'ok', 'CONTROL')
+  })
+})
+
+/* A WebSocket that keeps every frame the client writes, as JSON. */
+function fakeSocket() {
+  const sockets = []
+  class FakeWS {
+    constructor(url) { this.url = url; this.sent = []; sockets.push(this) }
+    send(s) { this.sent.push(JSON.parse(s)) }
+    close() { this.onclose && this.onclose() }
+    open() { this.onopen && this.onopen() }
+    recv(obj) { this.onmessage && this.onmessage({ data: JSON.stringify(obj) }) }
+  }
+  return { FakeWS, sockets }
+}
+
+describe('forwardSend: the live path (W1, W2)', () => {
+  const SRC = '11111111-1111-4111-8111-111111111111'
+  const noApi = { sendMessage: () => { throw new Error('a live forward must not use api.sendMessage') } }
+
+  it('a live forward goes over the WUI socket as the 7.1.1 frame: forward_of, is_parent 0, channel; no body, files, kind, to, to_box, mc_id', async () => {
+    const { FakeWS, sockets } = fakeSocket()
+    const sock = createLiveClient({ url: 'ws://x', WebSocketImpl: FakeWS })
+    sock.connect(); sockets[0].open(); sockets[0].recv({ type: 'welcome' })
+    const p = forwardSend(sock, noApi, { task_id: 't-ops-1', forward_of: SRC, is_parent: 0, channel: 'ops', msg_id: 'm-fwd-1' })
+    const sent = sockets[0].sent.filter((f) => f.type === 'send')
+    assert.equal(sent.length, 1)
+    assert.deepEqual(sent[0], { type: 'send', msg_id: 'm-fwd-1', task_id: 't-ops-1', forward_of: SRC, is_parent: 0, channel: 'ops' })
+    sockets[0].recv({ type: 'ack', msg_id: 'm-fwd-1', task_id: 't-ops-1' })
+    assert.equal((await p).msg_id, 'm-fwd-1')
+  })
+
+  it('a live forward into a DM topic has no channel, and the socket mints the msg_id', async () => {
+    const { FakeWS, sockets } = fakeSocket()
+    const sock = createLiveClient({ url: 'ws://x', WebSocketImpl: FakeWS })
+    sock.connect(); sockets[0].open(); sockets[0].recv({ type: 'welcome' })
+    const p = forwardSend(sock, noApi, { task_id: 't-dm-1', forward_of: SRC, is_parent: 0 })
+    const [frame] = sockets[0].sent.filter((f) => f.type === 'send')
+    assert.deepEqual(Object.keys(frame).sort(), ['forward_of', 'is_parent', 'msg_id', 'task_id', 'type'])
+    assert.ok(frame.msg_id)
+    sockets[0].recv({ type: 'ack', msg_id: frame.msg_id })
+    await p
+  })
+
+  it('a live forward is never a plain note: even with body, files and to passed, the frame drops them', async () => {
+    const { FakeWS, sockets } = fakeSocket()
+    const sock = createLiveClient({ url: 'ws://x', WebSocketImpl: FakeWS })
+    sock.connect(); sockets[0].open(); sockets[0].recv({ type: 'welcome' })
+    const p = sock.send({ task_id: 'T', forward_of: SRC, body: 'x', files: [{ file_id: 'f' }], to: 'HUM-2', to_box: 'b', mc_id: 'mc', kind: 'note', msg_id: 'm2' })
+    const [frame] = sockets[0].sent.filter((f) => f.type === 'send')
+    assert.deepEqual(frame, { type: 'send', msg_id: 'm2', task_id: 'T', forward_of: SRC, is_parent: 0 })
+    sockets[0].recv({ type: 'ack', msg_id: 'm2' })
+    await p
+  })
+
+  it('without a socket (the mock client) the forward is the api send, with an empty text', async () => {
+    const calls = []
+    const api = { sendMessage: async (o) => { calls.push(o); return { msg_id: 'x' } } }
+    await forwardSend(null, api, { task_id: 't1', forward_of: SRC, is_parent: 0, channel: 'ops' })
+    assert.deepEqual(calls, [{ text: '', task_id: 't1', forward_of: SRC, is_parent: 0, channel: 'ops' }])
+  })
+})
+
+describe('ForwardPickerDialog.vue sends through the live socket (W1)', () => {
+  const src = readFileSync(new URL('../../src/components/ForwardPickerDialog.vue', import.meta.url), 'utf8')
+  it('the dialog forwards with forwardSend(live.ensure(), api, ...), never api.sendMessage directly', () => {
+    assert.match(src, /forwardSend\(live\.ensure\(\), api, \{/)
+    assert.doesNotMatch(src, /api\.sendMessage\(/)
   })
 })

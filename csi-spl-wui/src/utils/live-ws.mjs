@@ -674,8 +674,11 @@ function redialForToken(c) {
  * the box of `to`: CLE-001..003 run on every box, and a bare id announced
  * on two boxes is refused as ambiguous_to_box.
  */
-function send(c, { task_id, kind = 'note', body = '', files = [], to, to_box, channel, parent_task_id, is_parent, mc_id, msg_id: givenId } = {}) {
+function send(c, { task_id, kind = 'note', body = '', files = [], to, to_box, channel, parent_task_id, is_parent, mc_id, forward_of, msg_id: givenId } = {}) {
   const msg_id = givenId ? String(givenId) : newId()
+  /* spec 185 7.1.1: a forward names its source and the target topic only;
+     the hub copies body and files, and refuses a forward frame that has any */
+  if (forward_of) return sendFrame(c, forwardFrame(msg_id, task_id, forward_of, channel))
   const frame = { type: FRAMES.send, msg_id, task_id: String(task_id || ''), kind, body: String(body), files }
   if (to) frame.to = to
   if (to && to_box) frame.to_box = String(to_box)
@@ -684,6 +687,19 @@ function send(c, { task_id, kind = 'note', body = '', files = [], to, to_box, ch
   if (is_parent === 0 || is_parent === 1) frame.is_parent = is_parent
   /* spec 186 7.1.1: a multicast copy carries the shared mc_id */
   if (mc_id) frame.mc_id = String(mc_id)
+  return sendFrame(c, frame)
+}
+
+/** Spec 185 7.1.1: `{ type, msg_id, task_id, forward_of, is_parent: 0, channel? }`, nothing else. */
+function forwardFrame(msg_id, task_id, forward_of, channel) {
+  const frame = { type: FRAMES.send, msg_id, task_id: String(task_id || ''), forward_of: String(forward_of), is_parent: 0 }
+  if (channel) frame.channel = String(channel)
+  return frame
+}
+
+/** Resolves with the ack of `frame`; it waits in the queue until welcome. */
+function sendFrame(c, frame) {
+  const { msg_id } = frame
   return new Promise((resolve, reject) => {
     const timer = c.o.setTimer(() => ackTimedOut(c, msg_id, reject), c.o.ackTimeoutMs)
     c.pending.set(msg_id, { resolve, reject, timer })

@@ -63,7 +63,7 @@ import { useChannelStore } from '~/stores/channel'
 import { withSessionRetry } from '~/utils/live-follow.mjs'
 import { moveChannelTargets } from '~/utils/move-apply.mjs'
 import { topicOpening } from '~/utils/view-api.mjs'
-import { forwardErrorKey, forwardRows, forwardSourcePlace, forwardWidensAudience, type ForwardRow } from '~/utils/forward-picker'
+import { forwardErrorKey, forwardRows, forwardSend, forwardSourcePlace, forwardWidensAudience, type ForwardRow } from '~/utils/forward-picker'
 import type { SpoolMessage } from '~/types/spool'
 
 type TopicRow = { task_id: string, channel?: string | null, subject?: string, last_ts?: string, participants?: string[] }
@@ -143,15 +143,15 @@ function pick(row: ForwardRow) {
   else void send(row)
 }
 
-/* 7.1.1: the frame names the target topic and the source; no body, files or `to` */
+/* 7.1.1: the frame names the target topic and the source; no body, files or `to`.
+   Live: over the WUI socket; mock: the client's sendMessage (forwardSend). */
 async function send(row: ForwardRow) {
   if (busy.value) return
   busy.value = true
   error.value = ''
   if (!sendIds.has(row.id)) sendIds.set(row.id, mintId() || '')
   try {
-    await api.sendMessage({
-      text: '',
+    await forwardSend(live.ensure(), api, {
       task_id: row.id,
       forward_of: String(props.msg.msg_id || ''),
       is_parent: 0,

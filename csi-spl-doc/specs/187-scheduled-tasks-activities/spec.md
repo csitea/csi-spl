@@ -426,6 +426,10 @@ topics and messages. The store change, built by row S11:
   permission that edits an issue's labels, `rdb/0223_tenant_role_grants.sql:46`)
   and the object's read right. The web UI shows a topic's and a message's
   labels as the issue chips do; the chips and their i18n keys are row S8's.
+  It reads the stored ones with `GET /v1/topics/{task_id}/labels` and
+  `GET /v1/messages/{msg_id}/labels` (SPL-7560): a member session and the
+  object's read door, no `issues.edit`; `200 {"labels": [...]}`, the
+  label ids sorted, `[]` for none, `404` as for a missing id otherwise.
 - **Channel move or copy** (spec 169): both tables are listed in
   `api/channelmove/catalogue.go`; a label missing in the target catalogue is
   created there by the move.
@@ -568,7 +572,11 @@ as its default. `PUT /v1/operator/task-settings` takes `{"settings": {key:
 value | null}}`, checks every value before it writes any, and writes the
 default for `null`. The routes, each behind either door: `GET` / `PUT
 /v1/operator/task-settings`, `GET` / `POST /v1/operator/tasks`, `PUT` /
-`DELETE /v1/operator/tasks/{id}`, `GET /v1/operator/task-runs`.
+`DELETE /v1/operator/tasks/{id}`, `GET /v1/operator/task-runs`, and the
+Instance list's usage read (6.2, SPL-7560), `GET /v1/operator/task-usage`:
+per live workspace its task count, runs today (UTC) and AI tokens this
+month next to its effective caps (5.3), and the instance tasks' own row
+(D16).
 
 ### 5.2 The workspace level
 

@@ -21,6 +21,8 @@ import (
 //	DELETE /v1/topics/{task_id}/labels/{label_id}
 //	PUT    /v1/messages/{msg_id}/labels/{label_id}
 //	DELETE /v1/messages/{msg_id}/labels/{label_id}
+//	GET    /v1/topics/{task_id}/labels       the labels it carries (SPL-7560)
+//	GET    /v1/messages/{msg_id}/labels      the same for a message
 //
 // In order: a member session, billing, a demo visitor never (403), the
 // issues.edit permit (the permission that edits an issue's labels, rdb
@@ -28,6 +30,10 @@ import (
 // then the store: 204 on success, 400 bad_label for a label not in the
 // catalogue or the 21st on one object. A PUT of a label the object carries
 // and a DELETE of one it does not carry are 204 too (idempotent).
+//
+// A GET needs only a member session and the object's read door (a demo
+// visitor and a role without issues.edit read too): 200 {"labels": [...]},
+// the label_ids sorted, [] for none; 404 as for a missing id otherwise.
 
 func (s *Server) routeObjectLabels(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /v1/topics/{task_id}/labels/{label_id}", s.handleTopicLabel)
@@ -36,6 +42,21 @@ func (s *Server) routeObjectLabels(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /v1/messages/{msg_id}/labels/{label_id}", s.handleMessageLabel)
 	mux.HandleFunc("DELETE /v1/messages/{msg_id}/labels/{label_id}", s.handleMessageLabel)
 	mux.HandleFunc("OPTIONS /v1/messages/{msg_id}/labels/{label_id}", s.reactionPreflight)
+	mux.HandleFunc("GET /v1/topics/{task_id}/labels", s.handleTopicLabelsGet)
+	mux.HandleFunc("GET /v1/messages/{msg_id}/labels", s.handleMessageLabelsGet)
+	mux.HandleFunc("OPTIONS /v1/topics/{task_id}/labels", s.labelsReadPreflight)
+	mux.HandleFunc("OPTIONS /v1/messages/{msg_id}/labels", s.labelsReadPreflight)
+}
+
+// labelsReadPreflight is the CORS preflight of the two label reads.
+func (s *Server) labelsReadPreflight(w http.ResponseWriter, r *http.Request) {
+	if s.allowOrigin(w, r) {
+		h := w.Header()
+		h.Set("Access-Control-Allow-Methods", "GET")
+		h.Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Locale")
+		h.Set("Access-Control-Max-Age", corsMaxAge)
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // objLabelReq is one resolved label call: who asks and what.
@@ -82,6 +103,86 @@ func (s *Server) handleMessageLabel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.storeObjectLabel(w, r, q, "message")
+}
+
+// labelReader is who may read a label: a member session (no session reads
+// as a missing object, 404). false has answered.
+func (s *Server) labelReader(w http.ResponseWriter, r *http.Request) (string, string, bool) {
+	s.allowOrigin(w, r)
+	w.Header().Set("Cache-Control", "no-store")
+	t, hum, ok := s.humanTenant(w, r)
+	if !ok {
+		return "", "", false
+	}
+	if hum == "" {
+		writeErr(w, http.StatusNotFound, "not_found", "no such object")
+		return "", "", false
+	}
+	return t.ID, hum, true
+}
+
+// GET /v1/topics/{task_id}/labels: the topic's labels, behind its read door.
+func (s *Server) handleTopicLabelsGet(w http.ResponseWriter, r *http.Request) {
+	tenant, hum, ok := s.labelReader(w, r)
+	if !ok {
+		return
+	}
+	id := strings.ToLower(r.PathValue("task_id"))
+	may, found, err := false, false, error(nil)
+	if uuidRe.MatchString(id) {
+		may, found, err = s.canReadTopic(r.Context(), tenant, id, hum)
+	}
+	switch {
+	case err != nil:
+		s.o.Log.Error().Err(err).Str("task", id).Msg("topic labels door")
+		writeErr(w, http.StatusInternalServerError, "internal", "topic unavailable")
+		return
+	case !found || !may:
+		writeErr(w, http.StatusNotFound, "not_found", "no such topic")
+		return
+	}
+	s.writeObjectLabels(w, r, tenant, "topic", id)
+}
+
+// GET /v1/messages/{msg_id}/labels: the message's labels, behind its door.
+func (s *Server) handleMessageLabelsGet(w http.ResponseWriter, r *http.Request) {
+	tenant, _, ok := s.labelReader(w, r)
+	if !ok {
+		return
+	}
+	id := strings.ToLower(r.PathValue("msg_id"))
+	if !uuidRe.MatchString(id) {
+		writeErr(w, http.StatusNotFound, "not_found", "no such message")
+		return
+	}
+	if _, ok := s.reactionTarget(w, r, tenant, id, s.o.Now()); !ok { // the message, then its door
+		return
+	}
+	s.writeObjectLabels(w, r, tenant, "message", id)
+}
+
+// writeObjectLabels answers 200 {"labels": [...]} for one object of kind.
+func (s *Server) writeObjectLabels(w http.ResponseWriter, r *http.Request, tenant, kind, id string) {
+	ls, ok := s.o.Store.(store.ObjectLabelStore)
+	if !ok {
+		writeErr(w, http.StatusInternalServerError, "internal", "labels not stored")
+		return
+	}
+	read := ls.TopicLabels
+	if kind == "message" {
+		read = ls.MessageLabels
+	}
+	got, err := read(r.Context(), tenant, []string{id})
+	if err != nil {
+		s.o.Log.Error().Err(err).Str(kind, id).Msg("object labels read")
+		writeErr(w, http.StatusInternalServerError, "internal", "labels unavailable")
+		return
+	}
+	labels := got[id]
+	if labels == nil {
+		labels = []string{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"labels": labels})
 }
 
 // labelCaller is who may change a label: the member session, billing, not a

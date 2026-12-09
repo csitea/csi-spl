@@ -124,3 +124,60 @@ func TestObjectLabelRoutesRefused(t *testing.T) {
 		t.Fatalf("CONTROL: the DM's end: %d %v", code, out)
 	}
 }
+
+// TestObjectLabelRead (SPL-7560): GET /v1/{topics,messages}/{id}/labels
+// answers the labels a topic or a message carries, sorted, [] for none,
+// to anyone who may read the object (HUM-7 holds no issues.edit and still
+// reads); a topic or message the caller cannot read, an unknown id, an id
+// that is no uuid and no member session are 404.
+// RED CONTROL: answer an empty list in writeObjectLabels and the first
+// DeepEqual fails.
+func TestObjectLabelRead(t *testing.T) {
+	e, tid := labelEnv(t)
+	now := time.Now().UTC()
+	task, bare := uuidV4(), uuidV4()
+	msg := putCard(t, e, tid, task, "", "HUM-1", hub.WUIBox, 1, now)
+	bareMsg := putCard(t, e, tid, bare, "", "HUM-1", hub.WUIBox, 1, now)
+	for _, c := range []struct{ kind, id string }{{"topics", task}, {"messages", msg}} {
+		for _, l := range []string{"urgent", "bug"} {
+			if code, out := call(t, e, tid, http.MethodPut, labelPath(c.kind, c.id, l), "HUM-1", nil); code != http.StatusNoContent {
+				t.Fatalf("PUT %s %s: %d %v", c.kind, l, code, out)
+			}
+		}
+	}
+	for _, c := range []struct {
+		kind, id, as string
+		want         []any
+	}{
+		{"topics", task, "HUM-1", []any{"bug", "urgent"}},
+		{"messages", msg, "HUM-1", []any{"bug", "urgent"}},
+		{"topics", task, "HUM-7", []any{"bug", "urgent"}},
+		{"messages", msg, "HUM-7", []any{"bug", "urgent"}},
+		{"topics", bare, "HUM-1", []any{}},
+		{"messages", bareMsg, "HUM-1", []any{}},
+	} {
+		code, out := call(t, e, tid, http.MethodGet, "/v1/"+c.kind+"/"+c.id+"/labels", c.as, nil)
+		if code != http.StatusOK || !reflect.DeepEqual(out["labels"], c.want) {
+			t.Errorf("GET %s %s as %s: %d %v, want 200 labels %v", c.kind, c.id, c.as, code, out, c.want)
+		}
+	}
+	dm, dmMsg := uuidV4(), uuidV4()
+	m := store.Message{TenantID: tid, MsgID: dmMsg, TaskID: dm, IsParent: 1, TS: now, FromBox: hub.WUIBox, FromID: "HUM-1",
+		ToBox: "box-b", ToID: "CLE-07", Kind: "note", Body: "a DM " + dmMsg, Files: []byte(`[]`), Msg: []byte(`{"v":1}`),
+		Env: []byte(`{"id":"` + dmMsg + `"}`), ReceivedAt: now, ExpiresAt: now.Add(30 * 24 * time.Hour)}
+	if _, err := e.st.InsertMessage(context.Background(), m); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ kind, id, as string }{
+		{"topics", dm, "HUM-2"}, {"messages", dmMsg, "HUM-9"}, {"topics", task, ""}, {"messages", msg, ""},
+		{"topics", uuidV4(), "HUM-1"}, {"messages", uuidV4(), "HUM-1"}, {"topics", "not-a-uuid", "HUM-1"}, {"messages", "not-a-uuid", "HUM-1"},
+	} {
+		if code, out := call(t, e, tid, http.MethodGet, "/v1/"+c.kind+"/"+c.id+"/labels", c.as, nil); code != http.StatusNotFound {
+			t.Errorf("GET %s %s as %q: %d %v, want 404", c.kind, c.id, c.as, code, out)
+		}
+	}
+	// CONTROL: the DM's end reads it.
+	if code, out := call(t, e, tid, http.MethodGet, "/v1/topics/"+dm+"/labels", "HUM-1", nil); code != http.StatusOK {
+		t.Fatalf("CONTROL: the DM's end: %d %v", code, out)
+	}
+}

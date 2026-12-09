@@ -27,6 +27,7 @@ import (
 //	PUT    /v1/operator/tasks/{id}      edit, pause, resume
 //	DELETE /v1/operator/tasks/{id}      soft delete (4.4)
 //	GET    /v1/operator/task-runs       instance runs, newest first (?task=&limit=)
+//	GET    /v1/operator/task-usage      per workspace: tasks, runs today, tokens this month, caps (operator_task_usage.go)
 //
 // Two doors reach the same handlers (5.1): the env's service account, a
 // Bearer Google id token checked as operatorAuth checks it (the
@@ -124,10 +125,12 @@ func (s *Server) routeOperatorTasks(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /v1/operator/tasks/{id}", s.handleInstanceTaskUpdate)
 	mux.HandleFunc("DELETE /v1/operator/tasks/{id}", s.handleInstanceTaskDelete)
 	mux.HandleFunc("GET /v1/operator/task-runs", s.handleInstanceTaskRuns)
+	mux.HandleFunc("GET /v1/operator/task-usage", s.handleInstanceTaskUsage)
 	mux.HandleFunc("OPTIONS /v1/operator/task-settings", s.tasksPreflight)
 	mux.HandleFunc("OPTIONS /v1/operator/tasks", s.tasksPreflight)
 	mux.HandleFunc("OPTIONS /v1/operator/tasks/{id}", s.tasksPreflight)
 	mux.HandleFunc("OPTIONS /v1/operator/task-runs", s.tasksPreflight)
+	mux.HandleFunc("OPTIONS /v1/operator/task-usage", s.tasksPreflight)
 }
 
 // ---- settings (5.1) ----------------------------------------------------------

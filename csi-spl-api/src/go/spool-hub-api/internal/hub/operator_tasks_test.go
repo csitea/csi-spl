@@ -169,7 +169,7 @@ func TestInstanceRoutesD10Door(t *testing.T) {
 		{"nobody", r.tid, "", "", 403},
 	}
 	for _, c := range cases {
-		for _, path := range []string{"/v1/operator/task-settings", "/v1/operator/tasks", "/v1/operator/task-runs"} {
+		for _, path := range []string{"/v1/operator/task-settings", "/v1/operator/tasks", "/v1/operator/task-runs", "/v1/operator/task-usage"} {
 			if code, body := r.in(t, c.tenant, c.member, c.tok, "GET", path, nil); code != c.want {
 				t.Errorf("%s GET %s: %d %v, want %d", c.name, path, code, body, c.want)
 			}
@@ -410,5 +410,71 @@ func TestInstanceSettingsPutChecks(t *testing.T) {
 	}
 	if lim, _ := r.s.taskEffective(context.Background(), ""); !lim.Enabled {
 		t.Fatal("a refused PUT switched the instance off")
+	}
+}
+
+// usageRow is the task-usage row of tenant ("" = the instance's), or nil.
+func usageRow(body map[string]any, tenant string) map[string]any {
+	if tenant == "" {
+		m, _ := body["instance"].(map[string]any)
+		return m
+	}
+	rows, _ := body["workspaces"].([]any)
+	for _, x := range rows {
+		if m, _ := x.(map[string]any); m["tenant"] == tenant {
+			return m
+		}
+	}
+	return nil
+}
+
+// SPL-7560 (spec 187 6.2 Instance): GET /v1/operator/task-usage answers,
+// per live workspace, its task count, runs today and AI tokens this month
+// next to its effective caps, and the instance's own (D16). The rig's
+// workspace has one task that ran once, under its own lowered cap of 7;
+// other has none, under an instance override of 3 runs and 900 tokens.
+// RED CONTROL: in taskUsageOf, count runs from month instead of day and
+// the "a day later" check reads 1 run today; read taskEffective(ctx, "")
+// instead of tenant and both rows read the instance's 50 runs.
+func TestInstanceTaskUsage(t *testing.T) {
+	r := newS6Rig(t)
+	ctx := context.Background()
+	if _, err := r.st.(store.TenantKV).SetTenantSettings(ctx, r.tid, store.TenantSettingsPatch{Set: map[string]any{taskWSKeyRuns: 7}}); err != nil {
+		t.Fatal(err)
+	}
+	r.instanceSet(t, taskKeyOverrides, `{"`+r.other+`": {"runs_per_day": 3, "tokens_per_month": 900}}`)
+	tk := r.task(t, "HUM-1", "topic", []string{"ops"}, "", "notify", store.TaskActionSpec{Mention: []string{"HUM-2"}})
+	r.dropTask(t, tk)
+	if run := r.run(tk); run.Outcome != "ok" {
+		t.Fatalf("the workspace's one run: %+v", run)
+	}
+	code, body := r.call(t, "HUM-1", "GET", "/v1/operator/task-usage", nil)
+	if code != 200 {
+		t.Fatalf("GET task-usage: %d %v", code, body)
+	}
+	for _, c := range []struct {
+		tenant                      string
+		tasks, runs, cap, tokensCap float64
+	}{
+		{r.tid, 1, 1, 7, 500000},
+		{r.other, 0, 0, 3, 900},
+	} {
+		row := usageRow(body, c.tenant)
+		if row == nil || row["tasks"] != c.tasks || row["runs_today"] != c.runs || row["runs_per_day"] != c.cap ||
+			row["tokens_month"] != float64(0) || row["tokens_per_month"] != c.tokensCap || row["max_tasks"] != float64(100) || row["enabled"] != true {
+			t.Errorf("%s: %v, want %v tasks, %v runs of %v, 0 tokens of %v", c.tenant, row, c.tasks, c.runs, c.cap, c.tokensCap)
+		}
+	}
+	inst := usageRow(body, "")
+	if inst == nil || inst["runs_per_day"] != float64(50) || inst["tokens_per_month"] != float64(500000) {
+		t.Errorf("instance: %v, want the D16 caps 50 and 500000", inst)
+	}
+	if body["day_start"] == nil || body["month_start"] == nil {
+		t.Errorf("no window starts: %v", body)
+	}
+	// The run of yesterday is not today's.
+	r.advance(24 * time.Hour)
+	if _, body = r.call(t, "HUM-1", "GET", "/v1/operator/task-usage", nil); usageRow(body, r.tid)["runs_today"] != float64(0) {
+		t.Errorf("a day later: %v, want 0 runs today", usageRow(body, r.tid))
 	}
 }

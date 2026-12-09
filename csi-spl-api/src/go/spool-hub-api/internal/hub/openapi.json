@@ -1204,6 +1204,55 @@
         },
         "type": "object"
       },
+      "ScheduledTaskUsage": {
+        "description": "One row of GET /v1/operator/task-usage (spec 187 6.2 Instance, SPL-7560): the counts the runner checks at claim next to the effective limits of 5.3.",
+        "properties": {
+          "enabled": {
+            "description": "tasks run here (the instance's switch and the workspace's)",
+            "type": "boolean"
+          },
+          "max_tasks": {
+            "description": "tasks.max_per_workspace",
+            "type": "integer"
+          },
+          "runs_per_day": {
+            "description": "the effective run cap",
+            "type": "integer"
+          },
+          "runs_today": {
+            "description": "runs since midnight UTC, chain-refused ones not counted",
+            "type": "integer"
+          },
+          "tasks": {
+            "description": "tasks stored, deleted ones not counted",
+            "type": "integer"
+          },
+          "tenant": {
+            "description": "the workspace; absent on the instance's own row",
+            "type": "string"
+          },
+          "tokens_month": {
+            "description": "AI tokens of this month's (UTC) agent runs; 0 on a store that keeps no agent runs",
+            "format": "int64",
+            "type": "integer"
+          },
+          "tokens_per_month": {
+            "description": "the effective AI-token cap",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "enabled",
+          "tasks",
+          "max_tasks",
+          "runs_today",
+          "runs_per_day",
+          "tokens_month",
+          "tokens_per_month"
+        ],
+        "type": "object"
+      },
       "TeamHours": {
         "description": "Every member's approved entries and period states of one workspace period; never a raw minute, a rejected row or a suggestion (spec 1.7). Contract: csi-spl-doc/specs/107-hours-tracking/spec.md §4.3, §4.4, §6.3.",
         "properties": {
@@ -12591,6 +12640,60 @@
         ]
       }
     },
+    "/v1/messages/{msg_id}/labels": {
+      "get": {
+        "description": "A member session and the message's read door; no issues.edit needed (a role that cannot change a label still reads it). 404 as for a missing id when there is no member session or the caller cannot read the message. Contract: csi-spl-doc/specs/187-scheduled-tasks-activities/spec.md §4.3.1 (SPL-7560).",
+        "operationId": "getMessagesByMsgIdLabels",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantHeader"
+          },
+          {
+            "in": "path",
+            "name": "msg_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "labels": {
+                      "description": "label_ids of the workspace's label catalogue (the issue labels), sorted; [] for none",
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "labels"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "summary": "The labels a message carries",
+        "tags": [
+          "messages"
+        ]
+      }
+    },
     "/v1/messages/{msg_id}/labels/{label_id}": {
       "delete": {
         "description": "Needs issues.edit and the message's read door (404 when the caller cannot read it). Contract: csi-spl-doc/specs/187-scheduled-tasks-activities/spec.md §4.3.1, §9.1.5.",
@@ -18160,6 +18263,63 @@
         "x-role": "operator"
       }
     },
+    "/v1/operator/task-usage": {
+      "get": {
+        "operationId": "getOperatorTaskUsage",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantHeader"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "day_start": {
+                      "description": "midnight UTC, the start of runs_today",
+                      "format": "date-time",
+                      "type": "string"
+                    },
+                    "instance": {
+                      "$ref": "#/components/schemas/ScheduledTaskUsage"
+                    },
+                    "month_start": {
+                      "description": "the month's start (UTC), the start of tokens_month",
+                      "format": "date-time",
+                      "type": "string"
+                    },
+                    "workspaces": {
+                      "items": {
+                        "$ref": "#/components/schemas/ScheduledTaskUsage"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "501": {
+            "description": "Not implemented: the hub's store keeps no scheduled tasks"
+          }
+        },
+        "summary": "Per live workspace: its task count, runs today and AI tokens this month next to its caps, and the instance tasks' own (D16). Either door (spec 187 5.1, D10): the env's service account (Bearer id token) or a session of an admin of the instance-admin workspace (t1 by default); anyone else 403 not_allowed.",
+        "tags": [
+          "operator"
+        ],
+        "x-role": "operator"
+      }
+    },
     "/v1/operator/tasks": {
       "get": {
         "operationId": "getOperatorTasks",
@@ -23549,6 +23709,60 @@
           }
         },
         "summary": "Free up resources or Close lane on a discussion: the pause's doors (lobby 409, read door 404, the workspace's \"Who can archive topics\" policy 403 not_allowed, archived 409), then 409 topic_paused; stores the request and posts one notice in the topic",
+        "tags": [
+          "topics"
+        ]
+      }
+    },
+    "/v1/topics/{task_id}/labels": {
+      "get": {
+        "description": "A member session and the topic's read door; no issues.edit needed (a role that cannot change a label still reads it). 404 as for a missing id when there is no member session or the caller cannot read the topic. Contract: csi-spl-doc/specs/187-scheduled-tasks-activities/spec.md §4.3.1 (SPL-7560).",
+        "operationId": "getTopicsByTaskIdLabels",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantHeader"
+          },
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "labels": {
+                      "description": "label_ids of the workspace's label catalogue (the issue labels), sorted; [] for none",
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "labels"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "summary": "The labels a topic carries",
         "tags": [
           "topics"
         ]

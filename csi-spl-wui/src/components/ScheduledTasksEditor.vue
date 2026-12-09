@@ -48,8 +48,8 @@
           <input v-model="f.tenants" type="text" :placeholder="t('tasks.editor.tenants_hint')" data-test="sched-editor-tenants">
         </label>
       </fieldset>
-      <ScheduledTasksWhen v-model:form="formRef" :floor="floor || TASK_INTERVAL_FLOOR" />
-      <ScheduledTasksAction v-model:form="formRef" :labels="labels" :agents="agents" />
+      <ScheduledTasksWhen :floor="floor || TASK_INTERVAL_FLOOR" />
+      <ScheduledTasksAction :labels="labels" :agents="agents" />
       <p class="sched-ed__summary" data-test="sched-editor-summary">{{ summary }}</p>
       <ul v-if="shownErrors.length" class="sched-ed__errors" data-test="sched-editor-errors">
         <li v-for="[field, key] in shownErrors" :key="field" :data-field="field">{{ t(key) }}</li>
@@ -69,7 +69,7 @@ import { isAgentId } from '~/utils/agent-id.mjs'
 import { createLatest } from '~/utils/latest-only.mjs'
 import { isoDateTimeIn } from '~/utils/date-iso-zone.mjs'
 import {
-  TASK_INTERVAL_FLOOR, TASK_MAX_OBJECTS, TASK_NAME_MAX, TASK_OBJECTS, splitList, taskFormErrors, taskScopeLeaf, taskSummaryParts,
+  SCHED_TASK_FORM, TASK_INTERVAL_FLOOR, TASK_MAX_OBJECTS, TASK_NAME_MAX, TASK_OBJECTS, splitList, taskFormErrors, taskScopeLeaf, taskSummaryParts,
 } from '~/utils/scheduled-tasks.mjs'
 import type { TaskForm, TaskScope, TaskSummaryPart } from '~/utils/scheduled-tasks'
 import type { IssueLabel } from '~/utils/issues.mjs'
@@ -92,9 +92,15 @@ const { t } = useI18n({ useScope: 'global' })
 const api = useSpoolApi()
 const roster = useRosterStore()
 
-const f = reactive<TaskForm>(structuredClone(toRaw(props.form)))
+/* a JSON copy, not structuredClone(toRaw()): TaskForm is plain data, and toRaw
+   (as defineModel's useModel) is used nowhere else, so it would join the
+   shared vue chunk every page preloads (R7 W1, ci_initial / ci_home) */
+const f = reactive<TaskForm>(cloneForm(props.form))
 /* the When and What-it-does steps edit the same form object */
 const formRef = computed({ get: () => f, set: (v: TaskForm) => Object.assign(f, v) })
+/* the When and the What steps edit this form through inject (SCHED_TASK_FORM), not defineModel (W1) */
+provide(SCHED_TASK_FORM, formRef)
+function cloneForm(v: TaskForm): TaskForm { return JSON.parse(JSON.stringify(v)) as TaskForm }
 const tried = ref(false)
 const labels = ref<IssueLabel[]>([])
 const count = ref<{ count: number, more: boolean } | null>(null)
@@ -170,7 +176,7 @@ onMounted(() => {
 function submit() {
   tried.value = true
   if (errors.value.length) return
-  emit('save', structuredClone(toRaw(f)))
+  emit('save', cloneForm(f))
 }
 </script>
 

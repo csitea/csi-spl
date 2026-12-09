@@ -6,7 +6,8 @@
      Spec 155 B8 (SPL-4578): Add to note, right before Archive, when the page
      hands the issue in (`note`) and the person's notes are on. It opens the
      note picker itself (composables/useAddToNote.ts); the page sees nothing.
-     Spec 187 6.2 (D23, row S8): Scheduled tasks, after Add to note: the one
+     Spec 187 6.2 (D23, row S8): Scheduled tasks, after Copy link (Add to note
+     stays right before Archive, add-to-note.test.mjs C27): the one
      dialog through useScheduledTasksDialog, so the page wires nothing; an
      epic or feature (level 1) binds epic:<KEY>, an issue key:<KEY>. -->
 <template>
@@ -35,7 +36,6 @@ import { playTapAnim } from '~/composables/useTapAnim'
 import { useAddToNote } from '~/composables/useAddToNote'
 import { issueNoteLink } from '~/utils/add-to-note.mjs'
 import { useScheduledTasksDialog } from '~/composables/useScheduledTasksDialog'
-import { issueTaskScope } from '~/utils/scheduled-tasks.mjs'
 
 const props = defineProps<{
   /** the phone's top bar: 44 px tap targets */
@@ -53,8 +53,8 @@ const { t } = useI18n({ useScope: 'global' })
 type ActionButton = { id: 'copy' | 'note' | 'tasks' | 'archive' | 'delete', icon: UiIconName, labelKey: string, danger?: boolean }
 const ALL: ActionButton[] = [
   { id: 'copy', icon: 'copy', labelKey: 'issues_menu.copy_link' },
-  { id: 'note', icon: 'notes', labelKey: 'issues_menu.add_to_note' },
   { id: 'tasks', icon: 'calendar', labelKey: 'tasks.menu' },
+  { id: 'note', icon: 'notes', labelKey: 'issues_menu.add_to_note' },
   { id: 'archive', icon: 'archive', labelKey: 'issues_menu.archive' },
   { id: 'delete', icon: 'delete', labelKey: 'issues_menu.delete', danger: true },
 ]
@@ -67,7 +67,7 @@ const buttons = computed(() => ALL.filter((b) => {
 const tasksDialog = useScheduledTasksDialog()
 function onClick(id: ActionButton['id']) {
   if (id === 'note') note.open(issueNoteLink(props.note, note.workspace()))
-  else if (id === 'tasks') tasksDialog.open(issueTaskScope(props.note))
+  else if (id === 'tasks') tasksDialog.openIssue(props.note)
   else emit(id)
 }
 function label(b: ActionButton) {

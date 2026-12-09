@@ -76,10 +76,13 @@ import { knownTimeZones } from '~/utils/date-iso.mjs'
 import { CRON_MAX, cronNextTimes, parseCron } from '~/utils/task-cron.mjs'
 import { isoDateTimeIn } from '~/utils/date-iso-zone.mjs'
 import { TASK_INTERVAL_MAX, TASK_TRIGGERS, taskEventsFor } from '~/utils/scheduled-tasks.mjs'
+import type { WritableComputedRef } from 'vue'
 import type { TaskForm } from '~/utils/scheduled-tasks'
+import { SCHED_TASK_FORM } from '~/utils/scheduled-tasks.mjs'
 
 defineProps<{ floor: number }>()
-const form = defineModel<TaskForm>('form', { required: true })
+/* the editor's form (ScheduledTasksEditor provides it; R7 W1: no defineModel) */
+const form = inject(SCHED_TASK_FORM) as WritableComputedRef<TaskForm>
 const { t } = useI18n({ useScope: 'global' })
 
 const DAYS = ['', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun']

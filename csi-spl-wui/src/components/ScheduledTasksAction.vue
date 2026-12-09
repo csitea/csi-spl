@@ -59,11 +59,14 @@
 
 <script setup lang="ts">
 import { TASK_PROMPT_MAX, taskActionsFor } from '~/utils/scheduled-tasks.mjs'
+import type { WritableComputedRef } from 'vue'
 import type { TaskForm } from '~/utils/scheduled-tasks'
+import { SCHED_TASK_FORM } from '~/utils/scheduled-tasks.mjs'
 import type { IssueLabel } from '~/utils/issues.mjs'
 
 const props = defineProps<{ labels: IssueLabel[], agents: string[] }>()
-const form = defineModel<TaskForm>('form', { required: true })
+/* the editor's form (ScheduledTasksEditor provides it; R7 W1: no defineModel) */
+const form = inject(SCHED_TASK_FORM) as WritableComputedRef<TaskForm>
 const { t } = useI18n({ useScope: 'global' })
 
 const actions = computed(() => taskActionsFor(form.value.object))

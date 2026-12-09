@@ -190,8 +190,12 @@ describe('the dialog: one per channel, topic, issue and epic (D21, D23)', () => 
   it('the issue and epic menu and the issue header open the one dialog', () => {
     const ctx = src('src/composables/useIssueCtxMenu.ts')
     assert.match(ctx, /items\.push\(\{ id: 'tasks', icon: 'calendar', labelKey: 'tasks\.menu' \}\)/)
-    assert.match(ctx, /if \(id === 'tasks'\) \{ closeCtxMenu\(\); tasksDialog\.open\(issueTaskScope\(tg\)\); return \}/)
-    assert.match(src('src/components/IssueDetailActions.vue'), /tasksDialog\.open\(issueTaskScope\(props\.note\)\)/)
+    assert.match(ctx, /if \(id === 'tasks'\) \{ closeCtxMenu\(\); tasksDialog\.openIssue\(tg\); return \}/)
+    assert.match(src('src/components/IssueDetailActions.vue'), /tasksDialog\.openIssue\(props\.note\)/)
+    /* R7 W1: the composable maps the row (issueTaskScope) and mounts the dialog through a lazy module */
+    const dlg = src('src/composables/useScheduledTasksDialog.ts')
+    assert.match(dlg, /open\(issueTaskScope\(issue\)\)/)
+    assert.match(dlg, /import\('~\/utils\/scheduled-tasks-mount'\)/)
     assert.match(src('src/components/SidebarRowMenu.vue'), /tasksDialog\.open\(\{ kind: 'channel', id: channelId\.value/)
     assert.match(src('src/components/MessageMenu.vue'), /tasksDialog\.open\(\{ kind: 'topic', id/)
   })

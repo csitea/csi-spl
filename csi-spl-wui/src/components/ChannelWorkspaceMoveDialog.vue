@@ -12,7 +12,7 @@
      No copy, no new name, no retry, no cancel (8.5.1, 8.5.6). Loaded lazily
      (LazyChannelWorkspaceMoveDialog), so it stays off the initial script. -->
 <template>
-  <UiDialog :open="open" :title="t('channel_move.title', { name })" size="md" @update:open="emit('update:open', $event)">
+  <UiDialog :open="open && ready" :title="t('channel_move.title', { name })" size="md" @update:open="emit('update:open', $event)">
     <div class="cwm" data-testid="channel-move" :data-screen="screen">
       <section v-if="screen === 'plan'" data-testid="channel-move-plan">
         <label class="cwm__field">
@@ -114,7 +114,12 @@ type Screen = 'plan' | 'blocked' | 'confirm' | 'status'
 
 const props = defineProps<{ open: boolean, channelId: string, name: string, targets: { slug: string, name: string }[] }>()
 const emit = defineEmits<{ 'update:open': [boolean] }>()
-const { t } = useI18n({ useScope: 'global' })
+const { t, te } = useI18n({ useScope: 'global' })
+/* SPL-7598: its words are in the second catalogue (i18n-first-screen
+   ON_DEMAND_COMPONENTS); an open before they are merged shows once they are
+   merged. The key is one no first-screen file quotes, or it would sit in the
+   core catalogue and hold at first paint. */
+const ready = computed(() => te('channel_move.target'))
 const api = useSpoolApi()
 
 /* a confirmed move per channel, for this page: reopening the dialog reads

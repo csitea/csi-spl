@@ -510,9 +510,10 @@
       @done="onChannelArchived"
     />
     <!-- spec 169 8.5.4 (row T19): Move to workspace, lazy like the confirms above;
-         it mounts once its words are merged (te(), ON_DEMAND_COMPONENTS) -->
+         SPL-7598: its words wait in the second catalogue; the dialog itself
+         opens once they are merged -->
     <LazyChannelWorkspaceMoveDialog
-      v-if="workspaceMoveTarget.channel_id && te('channel_move.title')"
+      v-if="workspaceMoveTarget.channel_id"
       v-model:open="workspaceMoveOpen"
       :channel-id="workspaceMoveTarget.channel_id"
       :name="workspaceMoveTarget.name"

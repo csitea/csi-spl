@@ -1,0 +1,11 @@
+{
+  "_doc": "Gate B allow-list (SPL-7623, tests/unit/i18n-no-raw-text.test.mjs): a hard-coded text under src/ is NOT counted when it is a key here. Only commands, env var names, formats, and product, file, channel or branch names: text that reads the same in every language. Every entry carries its reason. Words a user reads go into the translation set, never here.",
+  "/search:": "command a user types in the composer, a code",
+  "SPOOL_TENANT_ROOT_KEY": "env var name, a code",
+  "YYYY-MM-DD HH:MM": "date and time format, a code",
+  "spool-hub": "product name",
+  "Csitea": "organisation name",
+  "strategy.md": "file name",
+  "#lobby": "channel name, a code",
+  "release-train": "branch name, a code"
+}

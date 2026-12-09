@@ -817,6 +817,7 @@
       "no_lane": "Brak linii dla tego tematu",
       "edit": "Edytuj",
       "copy_link": "Kopiuj link",
+      "forward": "Przekaż dalej…",
       "delete": "Usuń",
       "merge_prev": "Scal z poprzednią wiadomością",
       "merge_next": "Scal z następną wiadomością",
@@ -1033,6 +1034,16 @@
       "not_allowed": "niedozwolone",
       "handle_channel": "Przeciągnij, aby przenieść temat do kanału",
       "handle_topic": "Przeciągnij, aby przenieść wiadomość do tematu"
+    },
+    "forward": {
+      "title": "Przekaż dalej do tematu",
+      "widen": "Osoby, które nie widzą oryginału, zobaczą tę kartę.",
+      "done": "Przekazano do {topic}",
+      "none": "Brak tematu, w którym możesz pisać",
+      "confirm": "Przekaż dalej",
+      "error_not_found": "Tej karty już nie ma albo nie możesz jej przeczytać.",
+      "error_no_topic": "Ten temat nie jest dla ciebie otwarty.",
+      "error": "Nie udało się przekazać dalej. Spróbuj ponownie."
     },
     "promote": {
       "done": "Nowy temat utworzony",

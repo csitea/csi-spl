@@ -211,6 +211,7 @@ function mockChannelBoxRefusal(channel, box) {
  * (to, toBox, kind, body); `uuid` is the client's id maker.
  */
 export function mockSendMessage(state, p, uuid) {
+  if (p && p.forward_of) return mockForward(state, p, uuid)
   const { channel, task_id, parent_task_id, is_parent, files, msg_id, mc_id, to, toBox, kind, body } = p
   /* 080 T006: the hub de-dupes by msg_id, so a resend of a held send
      (same msg_id) stores nothing new - the mock does the same */
@@ -259,6 +260,54 @@ export function mockSendMessage(state, p, uuid) {
   /* 7.1.3: the hub keeps mc_id in a column, on neither the row nor the frame */
   if (mc_id) (state.multicast ||= {})[row.msg_id] = String(mc_id)
   mockNoteNonMembers(state, row)
+  return row
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+/** The hub's refusal of a send frame: `token` with its HTTP status. */
+function sendRefusal(status, token) {
+  return Object.assign(new Error(`spool ${status} ${token}`), { status, token })
+}
+
+/**
+ * Spec 185 7.1.1 (row F3), the mock twin of the hub's forward: a plain copy
+ * (Q1) of the source card's body and files, from the forwarder, into the
+ * EXISTING topic `task_id`. 400 bad_json on a non-UUID `forward_of` or with a
+ * body, files, `to`, `to_box`, `mc_id` or `is_parent: 1`; 404
+ * forward_not_found when the source is not held; 404 forward_no_topic when
+ * `task_id` holds no topic. The ROOT card's id (7.1.2: the source's own root
+ * when it is a forward) is kept off the row, in `state.forwards`, as the hub
+ * keeps `fwd_of` in a column on neither the view row nor the frame.
+ */
+export function mockForward(state, p, uuid) {
+  const { forward_of, task_id, msg_id, channel } = p
+  const extra = p.body || (Array.isArray(p.files) && p.files.length) || p.to || p.toBox || p.to_box || p.mc_id || p.is_parent === 1
+  if (!UUID_RE.test(String(forward_of || '')) || extra) throw sendRefusal(400, 'bad_json')
+  const dup = msg_id ? state.messages.find((m) => m.msg_id === msg_id) : null
+  if (dup) return dup
+  const source = state.messages.find((m) => m.msg_id === forward_of)
+  if (!source) throw sendRefusal(404, 'forward_not_found')
+  const target = task_id ? state.messages.find((m) => m.task_id === task_id) : null
+  if (!target) throw sendRefusal(404, 'forward_no_topic')
+  const row = {
+    v: 1,
+    msg_id: msg_id || uuid(),
+    task_id,
+    ts: new Date().toISOString(),
+    from: state.me.id,
+    from_box: state.me.box,
+    to: 'ALL-0',
+    kind: 'note',
+    body: String(source.body || ''),
+    files: Array.isArray(source.files) ? source.files.slice() : [],
+    channel: channel || target.channel || null,
+    parent_task_id: null,
+    is_parent: 0,
+  }
+  state.messages.push(row)
+  const forwards = (state.forwards ||= {})
+  forwards[row.msg_id] = forwards[source.msg_id] || source.msg_id
   return row
 }
 

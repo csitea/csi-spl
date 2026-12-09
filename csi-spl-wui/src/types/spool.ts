@@ -196,4 +196,6 @@ export interface SendFrame {
   msg_id?: string
   /** spec 186 7.1.1: the multicast id shared by every copy of one multicast */
   mc_id?: string
+  /** spec 185 7.1.1: the msg_id this send forwards (no body, files, to or to_box; is_parent 0) */
+  forward_of?: string
 }

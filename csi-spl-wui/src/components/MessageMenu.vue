@@ -74,6 +74,10 @@ const props = defineProps<{
   hide?: boolean
   /** SPL-5888 (spec 005 FR-020): offer Export to PDF (desktop menu only) */
   pdf?: boolean
+  /** spec 185 F3: offer Forward… (desktop menu only, every card) */
+  forward?: boolean
+  /** spec 185 F3 (plan H1 A): why Forward… is disabled ('' = offered) */
+  forwardLock?: string
   /** SPL-6205: a topic card of a channel / lobby feed: Export topic to PDF (the whole topic), after Export to PDF */
   topicPdf?: boolean
   /** spec 186 4.6 (H4): a topic card the select phase may tick: "Select" heads the menu */
@@ -119,6 +123,7 @@ const emit = defineEmits<{
   'make-issue': []
   'hide-flow': []
   'export-pdf': []
+  forward: []
   'export-topic-pdf': []
   'topic-loops': []
   'edit-tags': []
@@ -207,12 +212,13 @@ const topicItems = computed(() => withFreeItems(msgMenuItems({
   hide: props.hide,
   note: note.offered.value,
   pdf: props.pdf,
+  forward: props.forward,
   topicPdf: props.topicPdf,
   loops: props.loops,
   tasks: props.tasks,
   editTags: props.editTags,
   pause: props.pause,
-  locks: props.locks,
+  locks: props.forwardLock ? { ...props.locks, forward: props.forwardLock } : props.locks,
 }), te(FREE_READY_KEY) ? props.pause : undefined))
 function withKeys<T extends { id: string }>(list: T[]): (T & { keyHint?: string })[] {
   return keysOn.value ? list.map((it) => ({ ...it, keyHint: shortcutHint(it.id) || undefined })) : list
@@ -241,6 +247,7 @@ function choose(id: string) {
   else if (id === 'make-issue') emit('make-issue')
   else if (id === 'hide-flow') emit('hide-flow')
   else if (id === 'export-pdf') emit('export-pdf')
+  else if (id === 'forward') emit('forward')
   else if (id === 'export-topic-pdf') emit('export-topic-pdf')
   else if (id === 'topic-loops') emit('topic-loops')
   else if (id === 'edit-tags') emit('edit-tags')

@@ -817,6 +817,7 @@
       "no_lane": "Šiai temai linijos nėra",
       "edit": "Redaguoti",
       "copy_link": "Kopijuoti nuorodą",
+      "forward": "Persiųsti…",
       "delete": "Ištrinti",
       "merge_prev": "Sujungti su ankstesne žinute",
       "merge_next": "Sujungti su kita žinute",
@@ -1033,6 +1034,16 @@
       "not_allowed": "neleidžiama",
       "handle_channel": "Vilkite, kad perkeltumėte temą į kanalą",
       "handle_topic": "Vilkite, kad perkeltumėte žinutę į temą"
+    },
+    "forward": {
+      "title": "Persiųsti į temą",
+      "widen": "Žmonės, kurie nemato originalo, matys šią kortelę.",
+      "done": "Persiųsta į {topic}",
+      "none": "Nėra temos, kurioje galite rašyti",
+      "confirm": "Persiųsti",
+      "error_not_found": "Šios kortelės nebėra arba negalite jos skaityti.",
+      "error_no_topic": "Ši tema jums neatvira.",
+      "error": "Nepavyko persiųsti. Bandykite dar kartą."
     },
     "promote": {
       "done": "Nauja tema sukurta",

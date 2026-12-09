@@ -817,6 +817,7 @@
       "no_lane": "Šai tēmai nav līnijas",
       "edit": "Rediģēt",
       "copy_link": "Kopēt saiti",
+      "forward": "Pārsūtīt…",
       "delete": "Dzēst",
       "merge_prev": "Apvienot ar iepriekšējo ziņu",
       "merge_next": "Apvienot ar nākamo ziņu",
@@ -1033,6 +1034,16 @@
       "not_allowed": "nav atļauts",
       "handle_channel": "Velciet, lai pārvietotu tēmu uz kanālu",
       "handle_topic": "Velciet, lai pārvietotu ziņu uz tēmu"
+    },
+    "forward": {
+      "title": "Pārsūtīt uz tematu",
+      "widen": "Cilvēki, kuri neredz oriģinālu, redzēs šo kartīti.",
+      "done": "Pārsūtīts uz {topic}",
+      "none": "Nav temata, kurā varat rakstīt",
+      "confirm": "Pārsūtīt",
+      "error_not_found": "Šīs kartītes vairs nav, vai jūs to nevarat lasīt.",
+      "error_no_topic": "Šis temats jums nav atvērts.",
+      "error": "Neizdevās pārsūtīt. Mēģiniet vēlreiz."
     },
     "promote": {
       "done": "Jauna tēma izveidota",

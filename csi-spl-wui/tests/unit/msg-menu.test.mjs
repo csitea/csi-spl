@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { readFileSync, readdirSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { joinBodies, messageLink, msgMenuItems, threadLineLink, threadNeighbor, topicPaneLink } from '../../src/utils/msg-menu.mjs'
+import { forwardLockKey, joinBodies, messageLink, msgMenuItems, threadLineLink, threadNeighbor, topicPaneLink } from '../../src/utils/msg-menu.mjs'
 import { messageCardSrc } from './lib/message-card-src.mjs'
 
 const WUI = join(dirname(fileURLToPath(import.meta.url)), '../..')
@@ -13,6 +13,33 @@ const src = (rel) => readFileSync(join(WUI, rel), 'utf8')
 const pathFor = (p) => '/fi' + p
 
 describe('msgMenuItems', () => {
+  it('spec 185 F3: Forward… sits right after Copy link on every desktop card, never on the phone sheet', () => {
+    const want = { id: 'forward', icon: 'forward', labelKey: 'feed.msg_menu.forward' }
+    const shapes = [{}, { editable: true }, { topic: true, note: true, pdf: true }, { hide: true, note: true, pdf: true, parent: true }, { moveChannel: true, mergeTopic: true, topicPdf: true, pdf: true }]
+    for (const o of shapes) {
+      const items = msgMenuItems({ ...o, forward: true })
+      const ids = items.map((i) => i.id)
+      assert.equal(ids[ids.indexOf('copy') + 1], 'forward', JSON.stringify(o))
+      assert.deepEqual(items.find((i) => i.id === 'forward'), want)
+      assert.equal(msgMenuItems({ ...o, forward: true, touch: true }).some((i) => i.id === 'forward'), false, 'Q7: the phone sheet has no Forward')
+      assert.equal(msgMenuItems(o).some((i) => i.id === 'forward'), false, 'CONTROL: no forward opt, no entry')
+    }
+    assert.deepEqual(msgMenuItems({ forward: true, hide: true, note: true, pdf: true }).map((i) => i.id), ['open', 'copy', 'forward', 'hide-flow', 'add-to-note', 'export-pdf'], 'before Hide from flow, Add to note, Export to PDF')
+  })
+  it('spec 185 F3 (plan H1 A): locks.forward shows Forward… disabled with its reason', () => {
+    const off = msgMenuItems({ forward: true, locks: { forward: 'feed.forward.none' } }).find((i) => i.id === 'forward')
+    assert.deepEqual(off, { id: 'forward', icon: 'forward', labelKey: 'feed.msg_menu.forward', disabled: true, hintKey: 'feed.forward.none' })
+    assert.equal(msgMenuItems({ forward: true, touch: true, locks: { forward: 'feed.forward.none' } }).some((i) => i.id === 'forward'), false, 'locked or not, never on a phone')
+    assert.equal(msgMenuItems({ locks: { forward: 'feed.forward.none' } }).some((i) => i.id === 'forward'), false, 'a lock alone offers nothing')
+  })
+  it('spec 185 F3 (plan H1 A): forwardLockKey - disabled without notes.send, or with no channel to post in and no DM peer', () => {
+    const chans = [{ channel_id: 'lobby' }, { channel_id: 'issues' }]
+    assert.equal(forwardLockKey(true, [...chans, { channel_id: 'ops' }], 0), '')
+    assert.equal(forwardLockKey(true, chans, 1), '', 'a DM peer is somewhere to post')
+    assert.equal(forwardLockKey(true, chans, 0), 'feed.forward.none', 'the lobby and issues take no forward')
+    assert.equal(forwardLockKey(true, [], 0), 'feed.forward.none')
+    assert.equal(forwardLockKey(false, [{ channel_id: 'ops' }], 3), 'feed.forward.none', 'no notes.send, nothing to post')
+  })
   it('spec 155 C26 (B8): Add to note when notes are on: after Copy link on desktop, after Archive on a phone', () => {
     const want = { id: 'add-to-note', icon: 'notes', labelKey: 'feed.msg_menu.add_to_note' }
     assert.deepEqual(msgMenuItems({ note: true, editable: true }).map((i) => i.id), ['open', 'copy', 'add-to-note', 'edit', 'delete'])
@@ -210,7 +237,7 @@ describe('every locale names the message actions', () => {
     const dir = join(WUI, 'i18n/locales')
     const en = JSON.parse(readFileSync(join(dir, 'en.json'), 'utf8')).feed.msg_menu
     assert.equal(en.hide_flow, 'Hide from flow')
-    assert.deepEqual(Object.keys(en).sort(), ['add_to_note', 'ai', 'ai_prompt_missing', 'archive', 'copy_link', 'copy_text', 'delete', 'edit', 'edit_tags', 'export_pdf', 'hide_flow', 'jump_lane', 'kind', 'label', 'make_issue', 'make_issue_failed', 'make_task', 'merge_next', 'merge_prev', 'merge_topic', 'move_channel', 'move_topic', 'no_lane', 'open', 'open_in_channels', 'open_in_dm', 'open_parent', 'promote_topic', 'reply', 'topic_loops', 'unarchive', 'why'])
+    assert.deepEqual(Object.keys(en).sort(), ['add_to_note', 'ai', 'ai_prompt_missing', 'archive', 'copy_link', 'copy_text', 'delete', 'edit', 'edit_tags', 'export_pdf', 'forward', 'hide_flow', 'jump_lane', 'kind', 'label', 'make_issue', 'make_issue_failed', 'make_task', 'merge_next', 'merge_prev', 'merge_topic', 'move_channel', 'move_topic', 'no_lane', 'open', 'open_in_channels', 'open_in_dm', 'open_parent', 'promote_topic', 'reply', 'topic_loops', 'unarchive', 'why'])
     const codes = readdirSync(dir).filter((f) => f.endsWith('.json') && f !== 'en.json').map((f) => f.replace(/\.json$/, ''))
     assert.ok(codes.length >= 18)
     for (const code of codes) {
@@ -239,6 +266,7 @@ describe('every locale names the message actions', () => {
       assert.notEqual(row.hide_flow, en.hide_flow, code)
       assert.notEqual(row.export_pdf, en.export_pdf, code) // SPL-5888
       assert.notEqual(row.topic_loops, en.topic_loops, code) // spec 182 L3
+      assert.notEqual(row.forward, en.forward, code) // spec 185 F3
     }
   })
 })

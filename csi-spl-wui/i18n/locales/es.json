@@ -817,6 +817,7 @@
       "no_lane": "No hay línea para este tema",
       "edit": "Editar",
       "copy_link": "Copiar enlace",
+      "forward": "Reenviar…",
       "delete": "Eliminar",
       "merge_prev": "Fusionar con el mensaje anterior",
       "merge_next": "Fusionar con el mensaje siguiente",
@@ -1033,6 +1034,16 @@
       "not_allowed": "no permitido",
       "handle_channel": "Arrastra para mover este tema a un canal",
       "handle_topic": "Arrastra para mover este mensaje a un tema"
+    },
+    "forward": {
+      "title": "Reenviar a un tema",
+      "widen": "Personas que no pueden ver el original verán esta tarjeta.",
+      "done": "Reenviado a {topic}",
+      "none": "No hay ningún tema en el que puedas publicar",
+      "confirm": "Reenviar",
+      "error_not_found": "Esa tarjeta ya no existe o no puedes leerla.",
+      "error_no_topic": "Ese tema no está abierto para ti.",
+      "error": "No se pudo reenviar. Inténtalo de nuevo."
     },
     "promote": {
       "done": "Nuevo tema creado",

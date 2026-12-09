@@ -817,6 +817,7 @@
       "no_lane": "Geen baan voor dit onderwerp",
       "edit": "Bewerken",
       "copy_link": "Link kopiëren",
+      "forward": "Doorsturen…",
       "delete": "Verwijderen",
       "merge_prev": "Samenvoegen met vorige bericht",
       "merge_next": "Samenvoegen met volgende bericht",
@@ -1033,6 +1034,16 @@
       "not_allowed": "niet toegestaan",
       "handle_channel": "Sleep om dit onderwerp naar een kanaal te verplaatsen",
       "handle_topic": "Sleep om dit bericht naar een onderwerp te verplaatsen"
+    },
+    "forward": {
+      "title": "Doorsturen naar een onderwerp",
+      "widen": "Mensen die het origineel niet kunnen zien, zien deze kaart.",
+      "done": "Doorgestuurd naar {topic}",
+      "none": "Geen onderwerp waarin je kunt posten",
+      "confirm": "Doorsturen",
+      "error_not_found": "Die kaart bestaat niet meer, of je kunt hem niet lezen.",
+      "error_no_topic": "Dat onderwerp is niet voor jou open.",
+      "error": "Doorsturen mislukt. Probeer het opnieuw."
     },
     "promote": {
       "done": "Nieuw onderwerp aangemaakt",

@@ -246,6 +246,8 @@ export const UI_ICON_PATHS = {
   ],
   // SPL-991 long-press sheet: Reply (lucide reply) and Kind (lucide tag).
   reply: ["M20 18v-2a4 4 0 0 0-4-4H4", "m9 17-5-5 5-5"],
+  // Spec 185 F3: Forward… on the card menu (lucide forward, the mirror of reply).
+  forward: ["M4 18v-2a4 4 0 0 1 4-4h12", "m15 17 5-5-5-5"],
   tag: [
     "M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z",
     { d: "M7.5 6.4a1.1 1.1 0 1 1 0 2.2 1.1 1.1 0 1 1 0-2.2z", fill: true },

@@ -817,6 +817,7 @@
       "no_lane": "Ingen bana för det här ämnet",
       "edit": "Redigera",
       "copy_link": "Kopiera länk",
+      "forward": "Vidarebefordra…",
       "delete": "Ta bort",
       "merge_prev": "Slå ihop med föregående meddelande",
       "merge_next": "Slå ihop med nästa meddelande",
@@ -1033,6 +1034,16 @@
       "not_allowed": "inte tillåtet",
       "handle_channel": "Dra för att flytta ämnet till en kanal",
       "handle_topic": "Dra för att flytta meddelandet till ett ämne"
+    },
+    "forward": {
+      "title": "Vidarebefordra till ett ämne",
+      "widen": "Personer som inte kan se originalet kommer att se det här kortet.",
+      "done": "Vidarebefordrat till {topic}",
+      "none": "Inget ämne där du kan skriva",
+      "confirm": "Vidarebefordra",
+      "error_not_found": "Det kortet finns inte längre, eller så kan du inte läsa det.",
+      "error_no_topic": "Det ämnet är inte öppet för dig.",
+      "error": "Det gick inte att vidarebefordra. Försök igen."
     },
     "promote": {
       "done": "Nytt ämne skapat",

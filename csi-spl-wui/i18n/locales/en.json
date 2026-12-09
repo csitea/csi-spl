@@ -817,6 +817,7 @@
       "no_lane": "No lane for this topic",
       "edit": "Edit",
       "copy_link": "Copy link",
+      "forward": "Forward…",
       "delete": "Delete",
       "merge_prev": "Merge with previous message",
       "merge_next": "Merge with next message",
@@ -1033,6 +1034,16 @@
       "not_allowed": "not allowed",
       "handle_channel": "Drag to move this topic to a channel",
       "handle_topic": "Drag to move this message to a topic"
+    },
+    "forward": {
+      "title": "Forward to a topic",
+      "widen": "People who cannot see the original will see this card.",
+      "done": "Forwarded to {topic}",
+      "none": "No topic you can post in",
+      "confirm": "Forward",
+      "error_not_found": "That card is not there any more, or you cannot read it.",
+      "error_no_topic": "That topic is not open to you.",
+      "error": "Could not forward it. Try again."
     },
     "promote": {
       "done": "New topic created",

@@ -817,6 +817,7 @@
       "no_lane": "Nicio linie pentru acest subiect",
       "edit": "Editează",
       "copy_link": "Copiază linkul",
+      "forward": "Redirecționează…",
       "delete": "Șterge",
       "merge_prev": "Unește cu mesajul anterior",
       "merge_next": "Unește cu mesajul următor",
@@ -1033,6 +1034,16 @@
       "not_allowed": "nepermis",
       "handle_channel": "Trage pentru a muta subiectul într-un canal",
       "handle_topic": "Trage pentru a muta mesajul într-un subiect"
+    },
+    "forward": {
+      "title": "Redirecționează către un subiect",
+      "widen": "Persoanele care nu pot vedea originalul vor vedea acest card.",
+      "done": "Redirecționat către {topic}",
+      "none": "Niciun subiect în care poți posta",
+      "confirm": "Redirecționează",
+      "error_not_found": "Acel card nu mai există sau nu îl poți citi.",
+      "error_no_topic": "Acel subiect nu îți este deschis.",
+      "error": "Nu s-a putut redirecționa. Încearcă din nou."
     },
     "promote": {
       "done": "Subiect nou creat",

@@ -817,6 +817,7 @@
       "no_lane": "Pre túto tému nie je linka",
       "edit": "Upraviť",
       "copy_link": "Kopírovať odkaz",
+      "forward": "Preposlať…",
       "delete": "Odstrániť",
       "merge_prev": "Zlúčiť s predchádzajúcou správou",
       "merge_next": "Zlúčiť s nasledujúcou správou",
@@ -1033,6 +1034,16 @@
       "not_allowed": "nie je povolené",
       "handle_channel": "Potiahnutím presuniete tému do kanála",
       "handle_topic": "Potiahnutím presuniete správu do témy"
+    },
+    "forward": {
+      "title": "Preposlať do témy",
+      "widen": "Ľudia, ktorí nevidia originál, uvidia túto kartu.",
+      "done": "Preposlané do {topic}",
+      "none": "Žiadna téma, do ktorej môžete písať",
+      "confirm": "Preposlať",
+      "error_not_found": "Táto karta už neexistuje alebo ju nemôžete čítať.",
+      "error_no_topic": "Táto téma vám nie je otvorená.",
+      "error": "Preposlanie sa nepodarilo. Skúste to znova."
     },
     "promote": {
       "done": "Nová téma bola vytvorená",

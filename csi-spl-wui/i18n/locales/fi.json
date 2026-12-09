@@ -817,6 +817,7 @@
       "no_lane": "Tällä aiheella ei ole kaistaa",
       "edit": "Muokkaa",
       "copy_link": "Kopioi linkki",
+      "forward": "Välitä…",
       "delete": "Poista",
       "merge_prev": "Yhdistä edelliseen viestiin",
       "merge_next": "Yhdistä seuraavaan viestiin",
@@ -1033,6 +1034,16 @@
       "not_allowed": "ei sallittu",
       "handle_channel": "Vedä siirtääksesi aiheen kanavalle",
       "handle_topic": "Vedä siirtääksesi viestin aiheeseen"
+    },
+    "forward": {
+      "title": "Välitä aiheeseen",
+      "widen": "Ihmiset, jotka eivät näe alkuperäistä, näkevät tämän kortin.",
+      "done": "Välitetty aiheeseen {topic}",
+      "none": "Ei aihetta, johon voit kirjoittaa",
+      "confirm": "Välitä",
+      "error_not_found": "Korttia ei ole enää tai et voi lukea sitä.",
+      "error_no_topic": "Tämä aihe ei ole sinulle avoin.",
+      "error": "Välitys epäonnistui. Yritä uudelleen."
     },
     "promote": {
       "done": "Uusi aihe luotu",

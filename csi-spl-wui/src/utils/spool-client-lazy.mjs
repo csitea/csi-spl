@@ -2925,8 +2925,9 @@ function uuid() {
  * `send` frame via the injected sender; resolves with the
  * flat message plus the ack's cursor / received_at.
  */
-async function sendMessage(ctx, { channel, peer, text, task_id, parent_task_id, is_parent, files, from, msg_id, mc_id } = {}) {
+async function sendMessage(ctx, { channel, peer, text, task_id, parent_task_id, is_parent, files, from, msg_id, mc_id, forward_of } = {}) {
   const { mock, conn } = ctx
+  if (forward_of) return forwardMessage(ctx, { channel, task_id, msg_id, forward_of, from })
   const parsed = parseMention(text)
   const peerId = peer ? String(peer).split('@')[0] : ''
   const to = peer ? peerId : parsed.to
@@ -2966,6 +2967,43 @@ async function sendMessage(ctx, { channel, peer, text, task_id, parent_task_id, 
     channel: frame.channel || null,
     parent_task_id: frame.parent_task_id || null,
     ...(frame.is_parent === 0 || frame.is_parent === 1 ? { is_parent: frame.is_parent } : {}),
+    cursor: ack.cursor,
+    received_at: ack.received_at,
+  }
+}
+
+/**
+ * Spec 185 7.1.1 (row F3): forward the card `forward_of` into the EXISTING
+ * topic `task_id`. The frame carries no body, files, `to`, `to_box` or
+ * `mc_id`: the hub copies the source's body and files and routes the reply
+ * as any reply in that topic. `channel` is the target topic's (absent for a
+ * DM topic). Resolves with the stored copy (mock) or the ack's row (live).
+ */
+async function forwardMessage(ctx, { channel, task_id, msg_id, forward_of, from }) {
+  const { mock, conn } = ctx
+  const frame = { task_id: String(task_id || ''), forward_of: String(forward_of), is_parent: 0 }
+  if (msg_id) frame.msg_id = String(msg_id)
+  if (channel) frame.channel = String(channel)
+  if (mock) return (await ctx.answers()).mockSendMessage(ctx.state, { ...frame, msg_id: frame.msg_id, kind: 'note' }, uuid)
+  if (typeof conn.send !== 'function') {
+    throw Object.assign(new Error('live send needs the WUI socket (setSender)'), { status: 0, token: 'no_socket' })
+  }
+  const ack = (await conn.send(frame)) || {}
+  return {
+    v: 1,
+    msg_id: ack.msg_id || frame.msg_id || '',
+    task_id: ack.task_id || frame.task_id,
+    ts: ack.received_at || new Date().toISOString(),
+    from: from || '',
+    from_box: 'box-wui',
+    to: 'ALL-0',
+    to_box: 'box-wui',
+    kind: 'note',
+    body: '',
+    files: [],
+    channel: frame.channel || null,
+    parent_task_id: null,
+    is_parent: 0,
     cursor: ack.cursor,
     received_at: ack.received_at,
   }

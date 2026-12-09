@@ -1,5 +1,6 @@
 import { queryWithTopic, topicTargetFor } from './topic-open.mjs'
 import { pauseMenuItem } from './topic-pause.mjs'
+import { moveBlocked } from './move.mjs'
 
 /**
  * Right-click menu on a message. Same shape as the left-pane row menu:
@@ -109,8 +110,13 @@ import { pauseMenuItem } from './topic-pause.mjs'
  * (poll e659ae15 A), so `locks.tags` is only the place (a DM, the lobby, an
  * issue discussion, an archived topic): there it is shown disabled.
  *
- * @param {{ editable?: boolean, mergePrev?: boolean, mergeNext?: boolean, parent?: boolean, parentKind?: 'dm' | 'channel' | 'issue' | '', topic?: boolean, topicArchive?: boolean, topicDelete?: boolean, touch?: boolean, kind?: boolean, moveChannel?: boolean, moveTopic?: boolean, mergeTopic?: boolean, promoteTopic?: boolean, makeIssue?: boolean, toTask?: boolean, paneArchive?: boolean, hide?: boolean, note?: boolean, pdf?: boolean, topicPdf?: boolean, loops?: boolean, tasks?: boolean, editTags?: boolean, pause?: { paused: boolean, allowed: boolean }, locks?: { edit?: string, move?: string, merge?: string, archive?: string, delete?: string, loops?: string, tags?: string } }} [opts]
- * @returns {{ id: 'reply' | 'react' | 'open' | 'parent' | 'edit' | 'copy' | 'copy-text' | 'kind' | 'merge-prev' | 'merge-next' | 'move-channel' | 'move-topic' | 'merge-topic' | 'promote-topic' | 'edit-tags' | 'make-task' | 'make-issue' | 'hide-flow' | 'add-to-note' | 'export-pdf' | 'export-topic-pdf' | 'topic-pause' | 'topic-resume' | 'topic-loops' | 'topic-tasks' | 'delete' | 'archive' | 'delete-topic', icon: 'reply' | 'smile' | 'open' | 'parent' | 'pencil' | 'copy' | 'tag' | 'issues' | 'merge' | 'move' | 'trash' | 'archive' | 'delete' | 'eye-off' | 'notes' | 'file-text' | 'refresh' | 'pause' | 'play' | 'calendar', labelKey: string, disabled?: boolean, hintKey?: string }[]}
+ * Spec 185 row F3 (SPL-7610, owner t1 82dc7a90 Q4 and Q7): `forward` adds
+ * Forward… on every card of the DESKTOP menu, right after Copy link (never
+ * on the phone sheet). `locks.forward` (forwardLockKey) shows it disabled
+ * with the reason when the viewer has no topic to post in (plan H1 A).
+ *
+ * @param {{ editable?: boolean, mergePrev?: boolean, mergeNext?: boolean, parent?: boolean, parentKind?: 'dm' | 'channel' | 'issue' | '', topic?: boolean, topicArchive?: boolean, topicDelete?: boolean, touch?: boolean, kind?: boolean, moveChannel?: boolean, moveTopic?: boolean, mergeTopic?: boolean, promoteTopic?: boolean, makeIssue?: boolean, toTask?: boolean, paneArchive?: boolean, hide?: boolean, note?: boolean, pdf?: boolean, topicPdf?: boolean, loops?: boolean, tasks?: boolean, editTags?: boolean, forward?: boolean, pause?: { paused: boolean, allowed: boolean }, locks?: { forward?: string, edit?: string, move?: string, merge?: string, archive?: string, delete?: string, loops?: string, tags?: string } }} [opts]
+ * @returns {{ id: 'reply' | 'react' | 'open' | 'parent' | 'edit' | 'copy' | 'forward' | 'copy-text' | 'kind' | 'merge-prev' | 'merge-next' | 'move-channel' | 'move-topic' | 'merge-topic' | 'promote-topic' | 'edit-tags' | 'make-task' | 'make-issue' | 'hide-flow' | 'add-to-note' | 'export-pdf' | 'export-topic-pdf' | 'topic-pause' | 'topic-resume' | 'topic-loops' | 'topic-tasks' | 'delete' | 'archive' | 'delete-topic', icon: 'reply' | 'smile' | 'open' | 'parent' | 'pencil' | 'copy' | 'forward' | 'tag' | 'issues' | 'merge' | 'move' | 'trash' | 'archive' | 'delete' | 'eye-off' | 'notes' | 'file-text' | 'refresh' | 'pause' | 'play' | 'calendar', labelKey: string, disabled?: boolean, hintKey?: string }[]}
  */
 /** HUM-10 (topic c15b557e): the parent item's words per place */
 const PARENT_LABEL = { dm: 'feed.msg_menu.open_in_dm', channel: 'feed.msg_menu.open_in_channels' }
@@ -118,6 +124,17 @@ const PARENT_LABEL = { dm: 'feed.msg_menu.open_in_dm', channel: 'feed.msg_menu.o
 /** The parent item's label key for a place kind (parent-section.mjs parentKindOf); a Flow line's menu names it the same (SPL-6781). */
 export function parentLabelKey(kind) {
   return PARENT_LABEL[kind] || 'feed.msg_menu.open_parent'
+}
+
+/**
+ * Spec 185 F3 (plan H1 A): the reason Forward… is disabled, or '' when it is
+ * offered: the viewer may not post (`notes.send`), or has neither a channel to
+ * post in (the lobby and `issues` left out, as moveChannelTargets) nor a DM peer.
+ */
+export function forwardLockKey(canSend, channels, dmPeers = 0) {
+  if (!canSend) return 'feed.forward.none'
+  const postable = (Array.isArray(channels) ? channels : []).some((c) => !moveBlocked(c && (c.channel_id || c.channel)))
+  return postable || Number(dmPeers) > 0 ? '' : 'feed.forward.none'
 }
 
 export function msgMenuItems(opts = {}) {
@@ -145,6 +162,8 @@ export function msgMenuItems(opts = {}) {
   if (o.parent) items.push({ id: 'parent', icon: 'parent', labelKey: parentLabelKey(o.parentKind) })
   if (touch) items.push({ id: 'copy-text', icon: 'copy', labelKey: 'feed.msg_menu.copy_text' })
   items.push(copy)
+  /* spec 185 7.1.4: desktop only (Q7), right after Copy link */
+  if (!touch) gated(o.forward && !locks.forward, { id: 'forward', icon: 'forward', labelKey: 'feed.msg_menu.forward' }, o.forward && locks.forward)
   if (o.hide) items.push({ id: 'hide-flow', icon: 'eye-off', labelKey: 'feed.msg_menu.hide_flow' })
   const note = () => { if (o.note) items.push({ id: 'add-to-note', icon: 'notes', labelKey: 'feed.msg_menu.add_to_note' }) }
   if (!touch) note()

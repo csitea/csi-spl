@@ -817,6 +817,7 @@
       "no_lane": "Sellel teemal pole rada",
       "edit": "Muuda",
       "copy_link": "Kopeeri link",
+      "forward": "Edasta…",
       "delete": "Kustuta",
       "merge_prev": "Ühenda eelmise sõnumiga",
       "merge_next": "Ühenda järgmise sõnumiga",
@@ -1033,6 +1034,16 @@
       "not_allowed": "pole lubatud",
       "handle_channel": "Lohista, et teema kanalisse viia",
       "handle_topic": "Lohista, et sõnum teemasse viia"
+    },
+    "forward": {
+      "title": "Edasta teemasse",
+      "widen": "Inimesed, kes originaali ei näe, näevad seda kaarti.",
+      "done": "Edastatud teemasse {topic}",
+      "none": "Pole teemat, kuhu saaksid postitada",
+      "confirm": "Edasta",
+      "error_not_found": "Seda kaarti pole enam või sa ei saa seda lugeda.",
+      "error_no_topic": "See teema ei ole sulle avatud.",
+      "error": "Edastamine ebaõnnestus. Proovi uuesti."
     },
     "promote": {
       "done": "Uus teema loodud",

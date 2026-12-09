@@ -504,6 +504,8 @@
       :to-task="canMakeTask"
       :hide="menuHide"
       pdf
+      forward
+      :forward-lock="forwardLock"
       :topic-pdf="topicPdf"
       :loops="showTopicLoops"
       :tasks="showTopicTasks"
@@ -536,6 +538,7 @@
       @make-issue="onMakeIssue"
       @hide-flow="onMenuHide"
       @export-pdf="onExportPdf"
+      @forward="forwardOpen = true"
       @export-topic-pdf="onExportTopicPdf"
       @topic-loops="loopsOpen = true"
       @edit-tags="onMenuEditTags"
@@ -562,6 +565,8 @@
       :topic-task="moveCtx?.topic || ''"
       @update:open="(v: boolean) => { if (!v) movePicker = '' }"
     />
+    <!-- spec 185 F3: Forward…, mounted when picked (its code is not in the initial JS) -->
+    <LazyForwardPickerDialog v-if="forwardOpen" v-model:open="forwardOpen" :msg="msg" />
     <!-- SPL-983: mounted when Delete is picked on a topic card, not before.
          CLE-77840: eager code (not Lazy), as the Delete KEY opens it: a lazy
          chunk is gone on a tab older than the last deploy and the chunk-reload
@@ -599,6 +604,7 @@ import { formatIsoTs, formatMsgListTs, formatTopicTs, headerRecipientOf, phoneCa
 import { useMobileStack } from '~/composables/useMobileStack'
 import { useHumanNames } from '~/composables/useHumanNames'
 import { activityOf } from '~/utils/feed.mjs'
+import { forwardLockKey } from '~/utils/msg-menu.mjs'
 import { topicCounts } from '~/utils/topic-counts.mjs'
 import { isEdited } from '~/utils/msg-edit.mjs'
 import { useMessageEdit } from '~/composables/useMessageEdit'
@@ -856,6 +862,9 @@ const paneArchiveReply = computed(() => inPane.value && !props.topicMenu && show
 const topicPdf = computed(() => Boolean(props.topicMenu) && !inPane.value && Boolean(props.msg.task_id))
 const showTopicLoops = computed(() => Boolean(props.topicMenu) && mayArchiveTopic(props.msg, editorId.value, access.me))
 const loopsOpen = ref(false)
+/* spec 185 F3 (plan H1 A): Forward… on every desktop card; disabled with the reason when there is nowhere to post */
+const forwardOpen = ref(false)
+const forwardLock = computed(() => forwardLockKey(access.can('notes.send'), prioChannel.channels, Object.keys(prioChannel.dmAt).length))
 /* spec 187 6.2 (D21): a channel topic card's Scheduled tasks, for every member */
 const showTopicTasks = computed(() => Boolean(props.topicMenu) && Boolean(props.msg.task_id) && Boolean(props.msg.channel))
 const kindSettable = computed(() => canSetKind(props.msg, editorId.value, access.me?.role ?? null))

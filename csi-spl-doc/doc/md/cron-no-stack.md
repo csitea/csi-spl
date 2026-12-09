@@ -209,6 +209,20 @@ last line `STUCK bash held 18299 s by pid 2859970`).
   to the holder, and waits up to `CRON_NO_STACK_RECLAIM_WAIT_S` (10 s) for
   the lock; still held, KILL and the same wait. With the lock it sends one
   spool note (the STUCK note's sender and recipient) and runs its own job.
+- Once the checks pass, the signal counts as sent whatever it finds (R7 W1
+  of b927c2461b): a holder that the TERM already ended fails the CONT with
+  ESRCH, and the flock wait decides, not that CONT.
+- The signals go through a pidfd (R7 W2): `python3`'s `os.pidfd_open` pins
+  the pid FIRST, then the start time, argv and flock are checked on it and
+  every signal to the holder goes through `signal.pidfd_send_signal`, so a
+  pid reused between the check and the signal is never signalled. The holder
+  is stopped (SIGSTOP) before its job group is signalled: a stopped holder
+  cannot reap the group's leader, so the group id cannot be reused meanwhile.
+  Where there is no `python3` with `os.pidfd_open` (Python before 3.9, Linux
+  before 5.3), or `CRON_NO_STACK_PYTHON=none`, the wrapper falls back to a
+  start time check then `kill`: the window between the two, a pid reused in
+  between, stays open there (g-958 widened it to 2 s in a private pid
+  namespace to hit it, n=1).
 - A pid that fails a check is never signalled: one WARN, STUCK, rc 3. That
   covers a stale or rewritten record naming another process with the lock
   path in its argv (a `cat <lock>`, a `flock <lock> ...`), a process shaped
@@ -237,3 +251,10 @@ names an innocent `bash` with the lock path in its argv (A2), a `flock
 and no flock, the holder with a wrong `st=` (a reused pid), or the holder
 with no `st=`. Each is STUCK, rc 3, and every process lives. Against the
 wrapper of a6522cf0e4 (the reclaim before W1): 6 FAILED.
+
+Case 12 (R7 W1 of b927c2461b): a holder past the cap is reclaimed while
+`CRON_NO_STACK_TEST_CONT_DELAY_S=0.5` holds the CONT back until the TERM
+has ended it: the new start runs, rc 0, no STUCK; once through the pidfd and
+once through `kill` (`CRON_NO_STACK_PYTHON=none`). The wrapper of b927c2461b
+returned the CONT's ESRCH: STUCK, rc 3 (g-958: 2 of 2 uninjected runs red,
+and every run with a 100 ms delay after the TERM).

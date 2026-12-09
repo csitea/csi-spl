@@ -147,18 +147,86 @@ holds_lock() {
   return 1
 }
 
-# signal_holder <sig>: rc 1, nothing signalled, when the holder pid's start
-# time is not the record's st= (it ended, the pid was reused). Else the
-# holder's own job group (when the record names one whose leader is still the
-# holder's child), then the holder; CONT after each, so a stopped process
-# takes the signal. Never any other pid.
+# pidfd_py: signal_holder through a pidfd (R7 W2): the pid is pinned by the
+# pidfd FIRST, then its start time, argv and flock are checked on it, so a pid
+# reused between the check and the signal is never signalled. The holder is
+# stopped before its job group is signalled: a stopped holder cannot reap the
+# group's leader, so the group id cannot be reused meanwhile. Prints one line
+# per note; rc 0 signalled (a pid gone after the check is success: the lock
+# frees), 1 nothing signalled, 4 no pidfd here.
+# shellcheck disable=SC2016
+pidfd_py='
+import os, signal, sys, time
+pid, st, pgid, sig, lock, delay = int(sys.argv[1]), sys.argv[2], sys.argv[3], getattr(signal, "SIG" + sys.argv[4]), sys.argv[5], float(sys.argv[6] or 0)
+if not hasattr(os, "pidfd_open"): sys.exit(4)
+def fields(p):
+    s = open("/proc/%s/stat" % p).read()
+    return s[s.rindex(")") + 2:].split()
+def send(s):
+    try: signal.pidfd_send_signal(fd, s)
+    except ProcessLookupError: pass
+def holds():
+    a = open("/proc/%d/cmdline" % pid, "rb").read().split(b"\0")
+    if not any(os.path.basename(a[i]) == b"cron-no-stack.sh" and a[i + 1] == os.fsencode(lock) for i in (0, 1) if i + 1 < len(a)): return False
+    if not os.path.samefile("/proc/%d/fd/9" % pid, lock): return False
+    ino = str(os.stat(lock).st_ino)
+    return any("FLOCK" in l and (":" + ino + " ") in l for l in open("/proc/%d/fdinfo/9" % pid) if l.startswith("lock:"))
+try:
+    fd = os.pidfd_open(pid)
+except OSError:
+    print("WARN pid %d is no longer the holder of the record (start time gone, record %s): not signalled" % (pid, st)); sys.exit(1)
+try:
+    cur = fields(pid)[19]
+    if cur != st:
+        print("WARN pid %d is no longer the holder of the record (start time %s, record %s): not signalled" % (pid, cur, st)); sys.exit(1)
+    if not holds():
+        print("WARN pid %d does not run cron-no-stack.sh on %s holding its flock (pidfd check): not signalled" % (pid, lock)); sys.exit(1)
+except OSError:
+    print("WARN pid %d is no longer the holder of the record (start time gone, record %s): not signalled" % (pid, st)); sys.exit(1)
+send(signal.SIGSTOP)
+stopped = False
+for _ in range(200):
+    try: stopped = fields(pid)[0] in ("T", "t")
+    except OSError: sys.exit(0)
+    if stopped: break
+    time.sleep(0.01)
+if pgid.isdigit():
+    if not stopped:
+        print("WARN pid %d did not stop in 2 s: its job group %s not signalled" % (pid, pgid))
+    else:
+        try:
+            g = fields(pgid)
+            if g[1] == str(pid) and g[2] == pgid:
+                os.killpg(int(pgid), sig); os.killpg(int(pgid), signal.SIGCONT)
+        except (OSError, IndexError): pass
+send(sig); time.sleep(delay); send(signal.SIGCONT)
+'
+
+# signal_holder <sig>: rc 1, nothing signalled, when the holder pid is not the
+# process the record names (start time st=, argv, flock: it ended, the pid was
+# reused). Else the holder's own job group (when the record names one whose
+# leader is still the holder's child), then the holder; CONT after each, so a
+# stopped process takes the signal. Never any other pid. rc 0 once the checks
+# passed, whatever the signals find (R7 W1): a holder that TERM already ended
+# fails the CONT with ESRCH, and the flock wait decides. Through a pidfd
+# (pidfd_py) when python3 has one, else a start time check then kill(1), whose
+# window between the two is the one pidfd closes (cron-no-stack.md section 5).
 signal_holder() {
-  local st
+  local st l rc py="${CRON_NO_STACK_PYTHON:-python3}" delay="${CRON_NO_STACK_TEST_CONT_DELAY_S:-}"
+  if [ "$py" != none ] && command -v "$py" >/dev/null 2>&1; then
+    { "$py" -I -c "$pidfd_py" "$hpid" "$hst" "${hpgid:-}" "$1" "$lock" "$delay" 2>&1; echo "rc=$?"; } |
+      while IFS= read -r l; do case "$l" in rc=*) exit "${l#rc=}" ;; *) say "$l" ;; esac; done
+    rc=$?
+    [ "$rc" = 4 ] || return "$(( rc != 0 ))"
+  fi
   proc_st "$hpid" && [ "$st" = "$hst" ] || { say "WARN pid $hpid is no longer the holder of the record (start time ${st:-gone}, record $hst): not signalled"; return 1; }
   if [[ "$hpgid" =~ ^[0-9]+$ ]] && [ "$(stat_pp "$hpgid")" = "$hpid $hpgid" ]; then
     kill -s "$1" -- "-$hpgid" 2>/dev/null; kill -s CONT -- "-$hpgid" 2>/dev/null
   fi
-  kill -s "$1" "$hpid" 2>/dev/null; kill -s CONT "$hpid" 2>/dev/null
+  kill -s "$1" "$hpid" 2>/dev/null
+  [ -z "$delay" ] || sleep "$delay"
+  kill -s CONT "$hpid" 2>/dev/null
+  return 0
 }
 
 # reclaim_holder: end a holder past its reclaim cap and take its lock (fd 9).

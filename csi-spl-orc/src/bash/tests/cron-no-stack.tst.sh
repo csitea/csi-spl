@@ -33,6 +33,9 @@
 #      start runs, one note; red control: a pid that does not run this wrapper
 #      on this lock is never signalled; CRON_NO_STACK_RECLAIM_X=0 only alerts.
 #      RED on master (the wrapper before SPL-7576 exits 3 past the cap).
+#  11. the reclaim signals only the holder its record names (argv, flock, st=)
+#  12. a CONT that finds the holder TERM ended is no failure: the new start
+#      runs, through the pidfd and through kill(1)
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -338,6 +341,26 @@ out="$("$W" "$T/w.lock" echo ran 2>&1)"; rc=$?
 kill "$ipid" "$fpid" "$apid" "$wpid" 2>/dev/null; wait "$ipid" "$fpid" "$apid" "$wpid" 2>/dev/null
 kill "$jpid" 2>/dev/null
 unset CRON_NO_STACK_MAX_S CRON_NO_STACK_RECLAIM_WAIT_S
+
+# 12. a holder that TERM already ended is reclaimed (R7 W1): the CONT after the
+# TERM finds the pid gone (ESRCH) and the new start still waits on the flock
+# and runs. CRON_NO_STACK_TEST_CONT_DELAY_S holds the CONT back until the
+# holder has gone; through the pidfd and through kill(1) (CRON_NO_STACK_PYTHON=none).
+# b927c2461b returned the CONT's ESRCH as the signal's status: STUCK rc 3 (R7).
+for py in python3 none; do
+  rm -f "$T/c.lock" "$T/c.lock.stuck" "$T/frozen3.pid"
+  printf '#!/bin/sh\necho $$ >%q\nexec sleep 60\n' "$T/frozen3.pid" >"$T/frozen-job3.sh"
+  "$W" "$T/c.lock" /bin/sh "$T/frozen-job3.sh" >"$T/c.out" 2>&1 & wpid=$!
+  wait_event 5 test -s "$T/frozen3.pid" || fail "12. $py: the frozen job never started"
+  jpid="$(cat "$T/frozen3.pid")"
+  age_lock "$T/c.lock" 1000
+  out="$(CRON_NO_STACK_MAX_S=100 CRON_NO_STACK_PYTHON=$py CRON_NO_STACK_TEST_CONT_DELAY_S=0.5 "$W" "$T/c.lock" echo ran 2>&1)"; rc=$?
+  [[ $rc -eq 0 && "$out" == *RECLAIM* && "$out" == *$'\nran'* && "$out" != *STUCK* ]] &&
+    pass "12. $py: the CONT finds the holder TERM ended: the new start runs, rc 0" || fail "12. $py: rc=$rc out=$out"
+  wait_event 5 pid_gone "$jpid" && wait_event 5 pid_gone "$wpid" &&
+    pass "12. $py: ...the job and its holder ended" || fail "12. $py: still alive: job $jpid wrapper $wpid"
+  kill "$jpid" 2>/dev/null; wait "$wpid" 2>/dev/null
+done
 
 echo
 if [ "$fails" -eq 0 ]; then echo "cron-no-stack: all passed"; exit 0; fi

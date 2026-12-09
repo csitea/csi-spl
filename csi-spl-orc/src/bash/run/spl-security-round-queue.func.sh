@@ -7,7 +7,7 @@
 # @description   1. VENDORS - do_spl_lane_mix, kind secret (the data rule:
 # @description      claude, grok, mistral or agy only). Seat 1 takes its pick; seat 2
 # @description      a different vendor when one is available (the row's backup
-# @description      first, then claude, grok, mistral), else the same one.
+# @description      first, then claude, grok, agy, mistral), else the same one.
 # @description      A seat is a review: mistral sits on neither while cnf
 # @description      env.box.agent_split.mistral_review_allowed is not true
 # @description      (owner HUM-10, t1 91992830, msgs 65a45673 and 591ca574)

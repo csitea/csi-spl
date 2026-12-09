@@ -328,7 +328,7 @@ spl_orch_rotate_standby_due() {
 # over ROTATE_MIX_JOURNAL (the role rotations only, registry rows, so the
 # split is measured over role seats, not lanes); lane-mix already moves a
 # vendor with no CLI or auth to the backup, then claude, and names why. No
-# pick (hold, no answer) or a vendor outside claude/grok/mistral = claude.
+# pick (hold, no answer) or a vendor outside claude/grok/agy/mistral = claude.
 # A non-claude pick the fleet lease would not count as the holder
 # (spl_rotate_lease_sees) = claude: the role would lose its lease.
 # ROTATE_ROLE_VENDOR, when set, decides first (spl_rotate_role_vendor); a

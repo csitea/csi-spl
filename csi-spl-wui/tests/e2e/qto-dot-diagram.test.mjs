@@ -1,0 +1,229 @@
+// SPL-7596 (spec 190 section 10): a ```dot / ```graphviz block of a Qto doc
+// renders as an SVG in the read view, through Graphviz (@viz-js/viz, WASM)
+// in a dedicated worker; a broken block shows its source and the error.
+//
+// The bundle is served here with the headers of the Hosting render
+// (render-wui-firebase-json.sh), each rule applied to the paths its glob
+// matches, the later rule winning, as Firebase Hosting does. So the pages
+// run under the deployed CSP, which has no 'wasm-unsafe-eval', and only the
+// worker's script gets it (dispatch c-003, msg eeffb898).
+//
+// Checks:
+// - a doc with no diagram starts no Graphviz worker (the engine is lazy);
+// - a valid block draws an svg.qto-diagram with a viewBox and its nodes,
+//   no script, no foreignObject, no external href;
+// - a broken block shows "could not be drawn", Graphviz's error text and the
+//   source, never a blank;
+// - no CSP violation on the page.
+// - CONTROL: the same bundle with the worker rule left out (the worker under
+//   the pages' policy): the valid block cannot be drawn (WebAssembly refused)
+//   and shows its source and an error, so the worker's own policy is what
+//   makes it draw, and the pages' policy blocks WebAssembly.
+// Red on master 6b2ec9690: no block is drawn (no [data-test=qto-dot]).
+//
+//   PUBLIC_DIR=<generated mock bundle> node tests/e2e/qto-dot-diagram.test.mjs
+//   (default .output/public; BASE_URL is not used: the test serves the bundle
+//   itself to apply the per-path headers)
+import { createRequire } from 'node:module'
+import { spawnSync } from 'node:child_process'
+import { createServer } from 'node:http'
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, extname, join, normalize } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { CHROME_LAUNCH_ARGS } from './lib/viewport.mjs'
+
+const WUI = join(dirname(fileURLToPath(import.meta.url)), '../..')
+const REPO = join(WUI, '..')
+const PUBLIC_DIR = process.env.PUBLIC_DIR ?? join(WUI, '.output/public')
+const CSP_ENV = process.env.CSP_ENV ?? 'dev'
+const NAV_TIMEOUT = Number(process.env.NAV_TIMEOUT ?? 60000)
+const STEP = 30000
+const WORKER_GLOB = '**/_nuxt/graphviz-worker-*.js'
+const results = []
+const ok = (name, pass, ev) => {
+  results.push({ name, ok: Boolean(pass) })
+  console.log(`  ${pass ? 'OK  ' : 'FAIL'} ${name}${pass || ev === undefined ? '' : ' ' + JSON.stringify(ev)}`)
+}
+
+const VALID = 'digraph G {\n  plan -> build -> ship\n  build -> test\n}'
+const BROKEN = 'digraph G {\n  a -> -> b\n'
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css',
+  '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon',
+  '.woff2': 'font/woff2', '.txt': 'text/plain', '.webmanifest': 'application/manifest+json',
+}
+
+/** the Hosting render's header rules for this bundle */
+function renderedRules() {
+  const dir = mkdtempSync(join(tmpdir(), 'qto-dot-'))
+  try {
+    const out = join(dir, 'firebase.json')
+    const r = spawnSync('bash', [join(REPO, 'csi-spl-orc/src/bash/scripts/render-wui-firebase-json.sh')], {
+      env: { ...process.env, ENV: CSP_ENV, OUT: out, PUBLIC_DIR }, encoding: 'utf8',
+    })
+    if (r.status !== 0) throw new Error(`render failed: ${r.stderr}`)
+    return JSON.parse(readFileSync(out, 'utf8')).hosting.headers
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+/** a Firebase glob (**, *, @(a|b)) as a RegExp on the URL path */
+function globRx(glob) {
+  let s = ''
+  for (let i = 0; i < glob.length; i++) {
+    const c = glob[i]
+    if (c === '*' && glob[i + 1] === '*') { s += '.*'; i++; if (glob[i + 1] === '/') { s += '/?'; i++ } }
+    else if (c === '*') s += '[^/]*'
+    else if (c === '@' && glob[i + 1] === '(') { const j = glob.indexOf(')', i); s += `(?:${glob.slice(i + 2, j)})`; i = j }
+    else s += c.replace(/[.+?^${}()|[\]\\]/g, '\\$&')
+  }
+  return new RegExp(`^/?${s}$`)
+}
+
+/** headers of a path: every matching rule in order, a later key replaces an earlier one */
+function headersFor(rules, path) {
+  const out = {}
+  for (const rule of rules) if (globRx(rule.source).test(path)) for (const h of rule.headers) out[h.key] = h.value
+  return out
+}
+
+function serve(rules) {
+  const file = (p) => existsSync(p) && statSync(p).isFile()
+  const server = createServer((req, res) => {
+    const path = normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname)).replace(/^(\.\.[/\\])+/, '')
+    const base = join(PUBLIC_DIR, path)
+    const hit = [base, `${base}.html`, join(base, 'index.html')].find(file) ?? join(PUBLIC_DIR, '200.html')
+    res.writeHead(200, { ...headersFor(rules, path), 'Content-Type': MIME[extname(hit)] ?? 'application/octet-stream' })
+    res.end(readFileSync(hit))
+  })
+  return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server)))
+}
+
+async function launch() {
+  const require = createRequire(import.meta.url)
+  for (const spec of [process.env.PUPPETEER_CORE, 'puppeteer-core'].filter(Boolean)) {
+    try {
+      const href = spec.startsWith('/') ? pathToFileURL(spec).href : pathToFileURL(require.resolve(spec)).href
+      const mod = await import(href)
+      const puppeteer = mod.default ?? mod
+      return puppeteer.launch({
+        executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome',
+        headless: true,
+        defaultViewport: { width: 1280, height: 900 },
+        args: CHROME_LAUNCH_ARGS,
+      })
+    } catch { /* next */ }
+  }
+  throw new Error('puppeteer-core not resolvable: set PUPPETEER_CORE')
+}
+
+async function page(browser, base) {
+  const p = await browser.newPage()
+  const workers = []
+  p.on('request', (r) => { if (/graphviz-worker/.test(r.url())) workers.push(r.url()) })
+  await p.evaluateOnNewDocument(() => {
+    try { localStorage.setItem('spool.mock.session', JSON.stringify({ hum: 'HUM-1', email: 'owner@example.com', name: 'FirstName LastName', t: 't1' })) } catch { /* private mode */ }
+    window.__cspViolations = []
+    document.addEventListener('securitypolicyviolation', (e) => {
+      window.__cspViolations.push(`${e.violatedDirective} blocked ${e.blockedURI || 'inline'}`)
+    })
+  })
+  await p.goto(`${base}/workspace/docs`, { waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
+  await p.waitForFunction(() => typeof window.__wsDocTreeCall === 'function', { timeout: NAV_TIMEOUT })
+  return { p, workers }
+}
+
+/** a doc whose two sections hold `bodies`, opened in the read view */
+async function openDoc(p, base, title, bodies) {
+  const id = await p.evaluate(async (title, bodies) => {
+    const call = window.__wsDocTreeCall
+    const doc = await call('POST', '', { title })
+    let rev = doc.rev
+    let anchor = doc.root
+    let where = 'child'
+    for (const [i, body] of bodies.entries()) {
+      const s = await call('POST', `/${doc.id}/items`, { rev, anchor, where, ord: 0, title: `Section ${i + 1}`, body: '' })
+      rev = s.rev
+      await call('PATCH', `/${doc.id}/items/${s.item}`, { field: 'body', value: body, rev: 1 })
+      anchor = s.item
+      where = 'sibling'
+    }
+    return doc.id
+  }, title, bodies)
+  await p.goto(`${base}/workspace/docs?doc=${id}&view=doc`, { waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
+  await p.waitForSelector('[data-test=ws-doc-row]', { visible: true, timeout: STEP })
+}
+
+const settled = (p, n) => p.waitForFunction((n) => {
+  const all = [...document.querySelectorAll('[data-test=qto-dot]')]
+  return all.length >= n && all.every((e) => e.dataset.state !== 'loading')
+}, { timeout: STEP }, n).then(() => true, () => false)
+
+const dots = (p) => p.$$eval('[data-test=qto-dot]', (els) => els.map((e) => {
+  const svg = e.querySelector('svg')
+  return {
+    state: e.dataset.state,
+    cls: svg?.getAttribute('class') ?? '',
+    viewBox: svg?.getAttribute('viewBox') ?? '',
+    nodes: [...(svg?.querySelectorAll('g.node title') ?? [])].map((t) => t.textContent),
+    unsafe: svg ? svg.querySelectorAll('script, foreignObject, image, use, [onload], [onclick]').length : 0,
+    externalHref: svg ? [...svg.querySelectorAll('[href], [*|href]')].map((a) => a.getAttribute('href') || a.getAttribute('xlink:href') || '').filter((h) => !h.startsWith('#')).length : 0,
+    error: e.querySelector('[data-test=qto-dot-error-text]')?.textContent?.trim() ?? '',
+    errorShown: Boolean(e.querySelector('[data-test=qto-dot-error]')),
+    src: e.querySelector('[data-test=qto-dot-src]')?.textContent ?? '',
+  }
+}))
+
+if (!existsSync(join(PUBLIC_DIR, '200.html'))) throw new Error(`no bundle at ${PUBLIC_DIR}: run nuxt generate first`)
+const rules = renderedRules()
+const workerRules = rules.filter((r) => r.source === WORKER_GLOB)
+ok('the Hosting render has the Graphviz worker rule', workerRules.length === 1, rules.map((r) => r.source))
+const server = await serve(rules)
+const control = await serve(rules.filter((r) => r.source !== WORKER_GLOB))
+const base = `http://127.0.0.1:${server.address().port}`
+const controlBase = `http://127.0.0.1:${control.address().port}`
+const browser = await launch()
+try {
+  {
+    const { p, workers } = await page(browser, base)
+    await openDoc(p, base, 'E2E no diagram', ['```bash\necho hi\n```', 'Plain text'])
+    await p.waitForFunction(() => document.querySelectorAll('[data-test=ws-doc-para] [data-rendered=true]').length >= 2, { timeout: STEP }).catch(() => {})
+    ok('a doc with no dot block draws nothing and starts no Graphviz worker',
+      (await p.$$('[data-test=qto-dot]')).length === 0 && workers.length === 0, workers)
+
+    await openDoc(p, base, 'E2E diagrams', ['Flow:\n\n```dot\n' + VALID + '\n```', '```graphviz\n' + BROKEN + '\n```'])
+    ok('both blocks settle (drawn or failed)', await settled(p, 2))
+    const [good, bad] = await dots(p)
+    ok('a valid dot block is drawn as svg.qto-diagram with a viewBox',
+      good?.state === 'ok' && /\bqto-diagram\b/.test(good.cls) && /^[\d.\s-]+$/.test(good.viewBox), good)
+    ok('the drawing holds the graph\'s nodes', ['plan', 'build', 'ship', 'test'].every((n) => good?.nodes.includes(n)), good?.nodes)
+    ok('the drawn SVG has no script, foreignObject, handler or external href', good?.unsafe === 0 && good?.externalHref === 0, good)
+    ok('a broken block shows the error and its text, never a blank',
+      bad?.state === 'error' && bad.errorShown && bad.error.length > 0, bad)
+    ok('a broken block shows its source', bad?.src.includes('a -> -> b'), bad?.src)
+    ok('the worker was fetched once', workers.length === 1, workers)
+    const violations = await p.evaluate(() => window.__cspViolations)
+    ok('no CSP violation on the page', violations.length === 0, violations)
+    await p.close()
+  }
+  {
+    const { p } = await page(browser, controlBase)
+    await openDoc(p, controlBase, 'E2E control', ['```dot\n' + VALID + '\n```'])
+    ok('CONTROL: the block settles', await settled(p, 1))
+    const [c] = await dots(p)
+    ok('CONTROL: under the pages\' policy the worker cannot compile WebAssembly: source + error shown, nothing drawn',
+      c?.state === 'error' && c.errorShown && c.src.includes('plan -> build') && !c.cls, c)
+    await p.close()
+  }
+} finally {
+  await browser.close()
+  server.close()
+  control.close()
+}
+
+const failed = results.filter((r) => !r.ok)
+console.log(`\n${results.length - failed.length}/${results.length} passed`)
+process.exit(failed.length ? 1 : 0)

@@ -932,3 +932,91 @@ Lane `c-910` (SPL-6152), row X2, landed in `2b1bb9fe9`.
   - the language check is Google Cloud Translation, not an agy review: the
     fleet language rule changed on 2026-11-21 (owner msg `36b3ff7f`); the
     code review (R7) was claude, c-767.
+
+## 10. Diagrams: ```dot and ```graphviz blocks (SPL-7596)
+
+Owner HUM-10, msg `687168d8-2254-4c76-9d2b-8f650ac9dca4`: "do we have a
+dot renderer also in the qto ?! , if not let's build one from an open
+source library". There was none (no graphviz, viz.js or mermaid in
+`csi-spl-wui`). Lane `c-055`, issue SPL-7596, epic SPL-2403.
+
+### 10.1 What it does
+
+- A fenced block tagged `dot` or `graphviz` (any case) in a section's text
+  renders, in the doc's read view, as an SVG drawn by Graphviz. The editor
+  is unchanged: the text stays the source.
+- A block Graphviz refuses shows "The diagram could not be drawn:",
+  Graphviz's own error text and the source, never a blank. The same holds
+  when the engine cannot load.
+- Only the Qto doc view draws diagrams: it passes `diagrams` to
+  `MarkdownBlock`. Messages, the repo docs and help pages keep a ```dot
+  block as code.
+- The SVG carries the class `qto-diagram` and keeps its `viewBox`, so the
+  enlarge viewer (SPL-7594, lane `c-051`) can target it. No viewer here.
+- Not built: **Print document** and **Export to Markdown** keep the block as
+  its source text; a section code block (`attrs.src`, the section's **Code**)
+  tagged `dot` stays code.
+
+### 10.2 The library and its licence
+
+| item | value |
+|---|---|
+| package | `@viz-js/viz`, pinned exactly `3.31.0` (`csi-spl-wui/package.json`) |
+| what it is | Graphviz compiled to WebAssembly with a small JS wrapper |
+| wrapper licence | MIT (`npm view @viz-js/viz@3.31.0 license` -> `MIT`) |
+| Graphviz licence | Eclipse Public License 1.0, the Graphviz inside the WASM, used unmodified |
+| why it fits | both are used unmodified, as a separate file the browser downloads; EPL-1.0 asks that the source of the EPL part stays available (graphviz.org) and of a modified copy, and we change nothing |
+
+### 10.3 How it loads (the home page does not grow)
+
+- `MarkdownBlock.vue` loads `DotDiagram.vue` with `defineAsyncComponent`,
+  only when a Qto doc holds such a block.
+- `DotDiagram.vue` asks `src/workers/graphviz-client.ts`, which starts one
+  dedicated worker per page (`src/workers/graphviz-worker.ts`, built as
+  `/_nuxt/graphviz-worker-<hash>.js`) on the first diagram. The worker gets
+  the dot text and answers SVG text or Graphviz's errors.
+- Measured on the mock bundle of this lane (`pnpm run generate`, box node):
+  the worker is 1 406 200 bytes raw, 489 820 gzip (the WASM is inside it);
+  the diagram component chunk is prefetched only (not in the home set).
+  The home set (`node src/node/test/bundle-size.mjs`) is in section 10.6.
+
+### 10.4 CSP: only the worker may compile WebAssembly
+
+Compiling WebAssembly needs the CSP source `'wasm-unsafe-eval'`. The
+pages' policy does not get it (dispatch `c-003`, msg `eeffb898`: no
+site-wide relaxation for a feature only some docs use). A dedicated worker
+runs under the policy delivered with its own script, so
+`csi-spl-orc/src/bash/scripts/render-wui-firebase-json.sh` adds one header
+rule after `**`, for `**/_nuxt/graphviz-worker-*.js` only:
+
+`default-src 'none'; script-src 'self' 'wasm-unsafe-eval'`
+
+The later matching rule wins for that key, so the worker gets this policy
+and every page keeps its own. `tests/unit/csp-policy.test.mjs` asserts the
+pages' policy names neither `'wasm-unsafe-eval'` nor `'unsafe-eval'`, and
+that the worker glob is the only rule that does.
+
+### 10.5 The SVG is sanitised
+
+The page parses the worker's SVG text with `DOMParser`, then
+`sanitizeSvgTree` (`csi-spl-wui/src/utils/dot-diagram.ts`) keeps only the
+elements and attributes Graphviz draws with: no `script`, `foreignObject`,
+`style`, `image`, `use` or animation element, no `on*` handler or `style`
+attribute, no `javascript:` / `data:` value or `url()` to another document,
+and no link that is not an in-page `#fragment`. The node is attached with
+DOM calls, never `v-html`.
+
+### 10.6 Tests
+
+- `csi-spl-wui/tests/unit/dot-diagram.test.mjs`: the fence tag, the block
+  detection on `markdown.mjs`'s tree, the sanitiser, the error text, the
+  wiring (lazy component, Graphviz only in the worker).
+- `csi-spl-wui/tests/unit/csp-policy.test.mjs`: the worker-only rule.
+- `csi-spl-wui/tests/e2e/qto-dot-diagram.test.mjs` on the generated bundle,
+  served with the Hosting render's headers applied per path: a doc without
+  a block starts no worker; a valid block draws `svg.qto-diagram` with its
+  nodes and nothing unsafe; a broken block shows the error and the source;
+  no CSP violation. Control: with the worker rule left out, the worker runs
+  under the pages' policy, WebAssembly is refused, and the block shows its
+  source and an error.
+

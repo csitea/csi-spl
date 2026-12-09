@@ -3684,6 +3684,8 @@
     "err_media_type": "Súbor bol odmietnutý: jeho obsah nie je typu, za ktorý sa vydáva.",
     "err_media_size": "Súbor je príliš veľký: obrázok má najviac 5 MB a video, zvuk alebo iný súbor musí mať menej ako 32 MB.",
     "media_gone": "Tento súbor už nie je k dispozícii.",
+    "diagram_label": "Diagram",
+    "diagram_error": "Diagram sa nepodarilo nakresliť:",
     "file_type": "Súbor {ext}",
     "file_download": "Stiahnuť",
     "file_download_failed": "Sťahovanie sa nepodarilo spustiť. Skúste to znova.",

@@ -3684,6 +3684,8 @@
     "err_media_type": "Dat bestand is geweigerd: de inhoud is niet van het type dat het opgeeft.",
     "err_media_size": "Dat bestand is te groot: een afbeelding is maximaal 5 MB, en een video-, audio- of ander bestand moet kleiner zijn dan 32 MB.",
     "media_gone": "Dit bestand is niet langer beschikbaar.",
+    "diagram_label": "Diagram",
+    "diagram_error": "Het diagram kon niet worden getekend:",
     "file_type": "{ext}-bestand",
     "file_download": "Downloaden",
     "file_download_failed": "De download kon niet starten. Probeer het opnieuw.",

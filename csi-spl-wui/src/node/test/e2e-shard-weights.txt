@@ -155,6 +155,8 @@
 # on a generated mock bundle (n=2, 2026-12-03), until a refresh measures CI.
 # qto-doc-title (SPL-7215) is new: 40 s, its one runner line on a generated mock bundle
 # (n=1, 2026-12-03), until a refresh measures CI.
+# qto-dot-diagram (SPL-7596) is new: 31 s, its one local run on a generated mock bundle
+# (`date +%s` around it, n=1, 2026-12-09), until a refresh measures CI.
 # qto-grid-alternating-rows (SPL-7507) is new: 43 s, its one local run on a generated
 # mock bundle (`date +%s` around it, n=1, 2026-12-08), until a refresh measures CI.
 # qto-grid-column-filters (SPL-7509) is new: 12 s, its one local run on a generated
@@ -499,6 +501,7 @@ tests/e2e/qto-doc-background.test.mjs 10
 tests/e2e/qto-doc-mobile-layout.test.mjs 18
 tests/e2e/qto-doc-sheet.test.mjs 23
 tests/e2e/qto-doc-title.test.mjs 40
+tests/e2e/qto-dot-diagram.test.mjs 31
 tests/e2e/qto-grid-alternating-rows.test.mjs 43
 tests/e2e/qto-grid-column-filters.test.mjs 12
 tests/e2e/qto-grid-meta-edit.test.mjs 19

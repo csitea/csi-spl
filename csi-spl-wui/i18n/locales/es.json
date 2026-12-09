@@ -3684,6 +3684,8 @@
     "err_media_type": "Se rechazó el archivo: su contenido no es del tipo que indica.",
     "err_media_size": "El archivo es demasiado grande: una imagen tiene como máximo 5 MB, y un vídeo, audio u otro archivo debe ocupar menos de 32 MB.",
     "media_gone": "Este archivo ya no está disponible.",
+    "diagram_label": "Diagrama",
+    "diagram_error": "No se pudo dibujar el diagrama:",
     "file_type": "Archivo {ext}",
     "file_download": "Descargar",
     "file_download_failed": "No se pudo iniciar la descarga. Inténtalo de nuevo.",

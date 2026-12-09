@@ -459,7 +459,7 @@ const MdRun = defineComponent({
     const on = ref(false)
     return () => h('div', { class: ['wsdoc__run', { 'wsdoc__run--plain': !on.value }], 'data-test': 'ws-doc-md' }, [
       on.value ? null : p.text,
-      h(MarkdownBlock, { text: p.text, bare: true, onRendered: (v: boolean) => { on.value = v } }),
+      h(MarkdownBlock, { text: p.text, bare: true, diagrams: true, onRendered: (v: boolean) => { on.value = v } }),
     ])
   },
 })

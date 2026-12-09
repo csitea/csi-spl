@@ -3684,6 +3684,8 @@
     "err_media_type": "Tiedosto hylättiin: sen sisältö ei ole sitä tyyppiä, jota se väittää olevansa.",
     "err_media_size": "Tiedosto on liian suuri: kuva saa olla enintään 5 Mt, ja videon, äänen tai muun tiedoston on oltava alle 32 Mt.",
     "media_gone": "Tämä tiedosto ei ole enää saatavilla.",
+    "diagram_label": "Kaavio",
+    "diagram_error": "Kaaviota ei voitu piirtää:",
     "file_type": "{ext}-tiedosto",
     "file_download": "Lataa",
     "file_download_failed": "Lataus ei käynnistynyt. Yritä uudelleen.",

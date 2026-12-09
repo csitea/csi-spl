@@ -3684,6 +3684,8 @@
     "err_media_type": "Plik został odrzucony: jego zawartość nie jest typu, za który się podaje.",
     "err_media_size": "Plik jest za duży: obraz może mieć najwyżej 5 MB, a plik wideo, audio lub inny musi mieć mniej niż 32 MB.",
     "media_gone": "Ten plik nie jest już dostępny.",
+    "diagram_label": "Diagram",
+    "diagram_error": "Nie udało się narysować diagramu:",
     "file_type": "Plik {ext}",
     "file_download": "Pobierz",
     "file_download_failed": "Nie udało się rozpocząć pobierania. Spróbuj ponownie.",

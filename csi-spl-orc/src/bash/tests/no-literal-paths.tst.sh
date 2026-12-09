@@ -15,6 +15,8 @@
 #   with fewer lines than it says FAILs too (lower the number: the list only
 #   shrinks). Round 2 removes the rest (/var/spool-hub, the spool root, is an
 #   owner decision and not scanned).
+#   An empty baseline (no file left) passes on a clean tree; a grep error
+#   still FAILs.
 #   Red controls on a fixture git tree: a new file with a literal, a new
 #   scripts/*.sh with one, a listed file that grew, a stale (too high) entry
 #   each FAIL; the ${SPL_*} token form, /opt/<other> paths and a literal in a
@@ -47,7 +49,7 @@ nlp_counts() {
   local root="$1" rx="$2"
   { git -C "$root" ls-files -z -- 'csi-spl-cnf/*.yaml' 'csi-spl-cnf/*.yml' 'csi-spl-cnf/*.json' '*.func.sh'
     git -C "$root" ls-files -z -- '*.sh' ':!:*/tests/*' ':!:tests/*'; } | sort -zu |
-    (cd "$root" && xargs -0 -r grep -cE "$rx" 2>/dev/null) |
+    (cd "$root" && xargs -0 -r sh -c 'grep -cE "$0" "$@"; [ $? -le 1 ]' "$rx" 2>/dev/null) |
     awk -F: '$NF > 0 { n = $NF; sub(/:[0-9]+$/, ""); print n " " $0 }' | sort -k2
 }
 
@@ -101,6 +103,15 @@ out="$(nlp_check "$F" "$T/base")"
 git -C "$F" rm -q -f acme-app-orc/src/bash/scripts/x.sh
 printf 'd=/var/acme/acme-app/fx\n' >"$F/acme-app-orc/src/bash/tests/x.tst.sh"; git -C "$F" add -A
 out="$(nlp_check "$F" "$T/base")" && pass "fixture: a literal under a tests/ dir passes (fixtures stay out)" || fail "fixture tests dir: $out"
+# an empty baseline (every file cleaned, r18-05): grep -c finding no line
+# anywhere exits 1, which is a pass, not a failure; a grep error (rc 2, a
+# tracked file gone from disk) still FAILs
+E="$T/fe"; mkdir -p "$E/acme-app-orc/src/bash/run"; git -C "$E" init -q
+printf 'a() { :; }\n' >"$E/acme-app-orc/src/bash/run/a.func.sh"; git -C "$E" add -A
+printf '# lines file\n' >"$T/ebase"
+out="$(nlp_check "$E" "$T/ebase")" && pass "fixture: an empty baseline on a clean tree passes" || fail "fixture empty baseline: $out"
+rm -f "$E/acme-app-orc/src/bash/run/a.func.sh"
+out="$(nlp_check "$E" "$T/ebase")" && fail "red control: a grep error (tracked file gone) passes" || pass "red control: a grep error (tracked file gone) FAILs"
 
 # --- red controls of the spelled ratchet on a second fixture tree ------------
 S="$T/fs"; R="acme-app-orc/src/bash/run"; mkdir -p "$S/$R" "$S/acme-app-orc/src/bash/tests"

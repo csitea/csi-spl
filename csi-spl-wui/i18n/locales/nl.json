@@ -1353,6 +1353,7 @@
     "results_label": "Resultaten voor {q}",
     "load_more": "Meer laden",
     "archived": "gearchiveerd",
+    "paused": "gepauzeerd",
     "in_dm": "direct bericht",
     "count_messages": "{n} bericht | {n} berichten",
     "revoked": "ingetrokken",

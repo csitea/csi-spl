@@ -1353,6 +1353,7 @@
     "results_label": "Tulemused päringule {q}",
     "load_more": "Laadi veel",
     "archived": "arhiveeritud",
+    "paused": "peatatud",
     "in_dm": "otsesõnum",
     "count_messages": "{n} sõnum | {n} sõnumit",
     "revoked": "tühistatud",

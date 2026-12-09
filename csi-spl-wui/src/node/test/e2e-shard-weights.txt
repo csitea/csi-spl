@@ -25,6 +25,8 @@
 # generated mock bundle (n=1, 2026-12-03), until a refresh measures CI.
 # search-is-archived (SPL-7592) is new: 23 s, its one local run on a generated mock
 # bundle (wall time incl. the mock serve start, n=1, 2026-12-09), until a refresh measures CI.
+# search-is-paused (SPL-7627) is new: 11 s, its one runner line on a generated mock
+# bundle (n=1, 2026-12-10), until a refresh measures CI.
 # search-archive-panel (spec 022 section 12, SPL-7280) is new: 15 s, NOT measured on a bundle:
 # search-panel's weight (the same panel, fewer steps), until a refresh measures CI.
 # ai-vendors (spec 192 row L6, SPL-7060) is new: 13 s, its one runner line on a
@@ -538,6 +540,7 @@ tests/e2e/search-channel-name.test.mjs 10
 tests/e2e/search-help-start.test.mjs 3
 tests/e2e/search-in-contacts.test.mjs 9
 tests/e2e/search-is-archived.test.mjs 23
+tests/e2e/search-is-paused.test.mjs 11
 tests/e2e/search-type-calendar.test.mjs 9
 tests/e2e/search-left.test.mjs 6
 tests/e2e/search-original.test.mjs 7

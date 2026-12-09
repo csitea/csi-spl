@@ -60,7 +60,7 @@ export const SEARCH_OPERATORS = [
   { op: 'to:', example: 'to:HUM-1' },
   { op: 'in:', example: 'in:#lobby', values: IN_VALUES },
   { op: 'channel:', example: 'channel:#lobby', values: IN_VALUES },
-  { op: 'is:', values: ['task', 'note', 'result', 'reject', 'blocker', 'msg', 'feature', 'bug', 'alert', 'question', 'idea', 'decision', 'docs', 'relay', 'root', 'online', 'offline', 'revoked'] },
+  { op: 'is:', values: ['task', 'note', 'result', 'reject', 'blocker', 'msg', 'feature', 'bug', 'alert', 'question', 'idea', 'decision', 'docs', 'relay', 'root', 'paused', 'online', 'offline', 'revoked'] },
   { op: 'has:', values: ['file', 'attachment', 'code'] },
   { op: 'type:', values: TYPE_VALUES },
   { op: 'kind:', example: 'kind:message', values: TYPE_VALUES },

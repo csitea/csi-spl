@@ -1353,6 +1353,7 @@
     "results_label": "Rezultate pentru {q}",
     "load_more": "Încarcă mai multe",
     "archived": "arhivat",
+    "paused": "întrerupt",
     "in_dm": "mesaj direct",
     "count_messages": "{n} mesaj | {n} mesaje",
     "revoked": "revocat",

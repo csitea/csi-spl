@@ -1353,6 +1353,7 @@
     "results_label": "Resultat för {q}",
     "load_more": "Ladda fler",
     "archived": "arkiverad",
+    "paused": "pausad",
     "in_dm": "direktmeddelande",
     "count_messages": "{n} meddelande | {n} meddelanden",
     "revoked": "återkallad",

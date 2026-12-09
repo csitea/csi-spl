@@ -1353,6 +1353,7 @@
     "results_label": "Tulokset haulle {q}",
     "load_more": "Lataa lisää",
     "archived": "arkistoitu",
+    "paused": "keskeytetty",
     "in_dm": "yksityisviesti",
     "count_messages": "{n} viesti | {n} viestiä",
     "revoked": "peruttu",

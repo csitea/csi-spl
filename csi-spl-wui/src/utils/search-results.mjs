@@ -458,10 +458,46 @@ async function mockSearchFault() {
   })
 }
 
-/** The mock tenant's search answer: its messages and channels (in:archive: its archived topics only, SPL-7280), its Qto documents (spec 100 section 14) and, for in:contacts, its contacts (spec 154 2.3). */
+/** The free words of q, lower case: what narrows a mock section (operators left out). */
+function mockWords(q) {
+  return (String(q || '').match(/"[^"]*"|\S+/g) || []).filter((w) => !/^-?[a-z]+:/i.test(w)).map((w) => w.replace(/^"|"$/g, '').toLowerCase())
+}
+
+/**
+ * SPL-7627, as the hub: is:paused answers the mock tenant's paused topics and
+ * its on-hold issues, each marked paused; the free words narrow both, and
+ * type:topic / type:issue keeps one section.
+ */
+async function mockPausedGroups(mk, q) {
+  const words = mockWords(q)
+  const has = (text) => words.every((w) => String(text || '').toLowerCase().includes(w))
+  const type = (String(q).match(/(?:^|\s)(?:type|kind):(\S+)/i) || [])[1] || ''
+  const paused = new Set((await mk.answers()).mockPausedTaskIds(mk.state))
+  const topics = []
+  for (const id of paused) {
+    const rows = (mk.state.messages || []).filter((m) => m && m.task_id === id).sort((a, b) => String(a.ts).localeCompare(String(b.ts)))
+    const title = rows.length ? String(rows[0].body || '').split('\n')[0].trim().slice(0, 140) : ''
+    if (!rows.length || !has(title)) continue
+    topics.push({ task_id: id, parent_task_id: rows[0].parent_task_id || null, channel: rows[0].channel || null, title: { text: title, highlights: [] },
+      first_ts: rows[0].ts, last_ts: rows[rows.length - 1].ts, count: rows.length, archived: false, paused: true })
+  }
+  topics.sort((a, b) => String(b.last_ts).localeCompare(String(a.last_ts)))
+  const { createMockIssues } = await import('./issues.mjs')
+  const all = (await mk.issuesMock((me) => createMockIssues({ me })).list('')).issues || []
+  const issues = all.filter((it) => it.status === 'onhold' && has(`${it.key} ${it.title}`)).map((it) => ({ key: it.key, number: it.number,
+    title: { text: it.title, highlights: [] }, status: it.status, priority: it.priority, assignee: it.assignee || null, labels: it.labels || [],
+    task_id: it.task_id || null, updated_at: it.updated_at, paused: true }))
+  return {
+    ...(/^issues?$/i.test(type) ? {} : { topics: { results: topics, next: null } }),
+    ...(/^(topics?|threads?)$/i.test(type) ? {} : { issues: { results: issues, next: null } }),
+  }
+}
+
+/** The mock tenant's search answer: its messages and channels (in:archive: its archived topics only, SPL-7280; is:paused: its paused topics and on-hold issues, SPL-7627), its Qto documents (spec 100 section 14) and, for in:contacts, its contacts (spec 154 2.3). */
 async function mockSearchAnswer(mk, q) {
   await mockSearchFault()
   const res = mockSearch(mk.state.messages, q, mk.state.channels, mk.state.archived)
+  if (/(^|\s)is:paused(\s|$)/i.test(q)) Object.assign(res.groups, await mockPausedGroups(mk, q))
   try {
     const { mockSearchDocs } = await import('../components/workspace-docs/-doctree-mock')
     const docs = mockSearchDocs(q)

@@ -1353,6 +1353,7 @@
     "results_label": "{q} için sonuçlar",
     "load_more": "Daha fazla yükle",
     "archived": "arşivlendi",
+    "paused": "duraklatıldı",
     "in_dm": "doğrudan mesaj",
     "count_messages": "{n} mesaj | {n} mesaj",
     "revoked": "iptal edildi",

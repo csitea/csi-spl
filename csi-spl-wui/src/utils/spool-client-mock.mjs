@@ -33,6 +33,11 @@ function mockPauses(state) {
   return { ...(seeded && typeof seeded === 'object' ? seeded : {}), ...(state.pauses || {}) }
 }
 
+/** SPL-7627: the mock's paused task ids, what its search answers to is:paused. */
+export function mockPausedTaskIds(state) {
+  return Object.entries(mockPauses(state)).filter(([, p]) => p).map(([id]) => id)
+}
+
 /** A topic's pause fields as the hub's read and list row carry them (spec 179 6.1). */
 function mockPauseFields(state, id) {
   const p = mockPauses(state)[id]

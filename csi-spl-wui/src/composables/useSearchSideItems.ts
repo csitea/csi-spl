@@ -47,6 +47,11 @@ function withArchived(c: SearchSideItemsOpts, r: Record<string, unknown>, where:
   return r.archived === true ? [where, c.t('search.archived')].filter(Boolean).join(' · ') : where
 }
 
+/** SPL-7627: a paused topic or an on-hold issue (the hub marks it paused): its place says so. */
+function withPaused(c: SearchSideItemsOpts, r: Record<string, unknown>, where: string): string {
+  return r.paused === true ? [where, c.t('search.paused')].filter(Boolean).join(' · ') : where
+}
+
 /** The meta of a non-posted hit, as the search page wrote it. */
 function metaOf(c: SearchSideItemsOpts, row: SearchRow): string {
   const { t, te } = c
@@ -76,7 +81,7 @@ function itemOf(c: SearchSideItemsOpts, row: SearchRow): SideHitItem {
     case 'messages':
       return { ...base, badge: badgeOf(r), who: r.from ? { id: String(r.from), box: r.from_box ? String(r.from_box) : '' } : undefined, where: withArchived(c, r, place(c, r.channel)), when: when(r.received_at || r.created_at) }
     case 'topics':
-      return { ...base, badge: badgeOf(r), where: withArchived(c, r, [place(c, r.channel), c.t('search.count_messages', { n: Number(r.count) || 0 }, Number(r.count) || 0)].join(' · ')), when: when(r.last_ts) }
+      return { ...base, badge: badgeOf(r), where: withPaused(c, r, withArchived(c, r, [place(c, r.channel), c.t('search.count_messages', { n: Number(r.count) || 0 }, Number(r.count) || 0)].join(' · '))), when: when(r.last_ts) }
     case 'files':
       return { ...base, badge: '📎', where: withArchived(c, r, label(c, r.from, r.from_box)), when: when(r.received_at) }
     case 'users': {
@@ -103,6 +108,8 @@ function itemOf(c: SearchSideItemsOpts, row: SearchRow): SideHitItem {
       const dt = r.doc_title && typeof r.doc_title === 'object' ? String((r.doc_title as { text?: unknown }).text ?? '') : ''
       return { ...base, badge: '📄', where: r.top || !dt ? c.t('search.group.docs') : dt, when: when(r.updated_at) }
     }
+    case 'issues':
+      return { ...base, where: withPaused(c, r, metaOf(c, row)) }
     default:
       return { ...base, where: metaOf(c, row) }
   }

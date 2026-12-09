@@ -1353,6 +1353,7 @@
     "results_label": "Rezultāti vaicājumam {q}",
     "load_more": "Ielādēt vairāk",
     "archived": "arhivēts",
+    "paused": "apturēts",
     "in_dm": "tiešā ziņa",
     "count_messages": "{n} ziņa | {n} ziņas",
     "revoked": "atsaukts",

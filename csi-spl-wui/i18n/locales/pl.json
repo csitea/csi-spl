@@ -1353,6 +1353,7 @@
     "results_label": "Wyniki dla {q}",
     "load_more": "Wczytaj więcej",
     "archived": "zarchiwizowane",
+    "paused": "wstrzymane",
     "in_dm": "wiadomość prywatna",
     "count_messages": "{n} wiadomość | {n} wiadomości",
     "revoked": "unieważniony",

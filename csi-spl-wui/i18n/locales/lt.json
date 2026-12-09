@@ -1353,6 +1353,7 @@
     "results_label": "Rezultatai: {q}",
     "load_more": "Įkelti daugiau",
     "archived": "archyvuota",
+    "paused": "pristabdyta",
     "in_dm": "asmeninė žinutė",
     "count_messages": "{n} žinutė | {n} žinutės",
     "revoked": "atšauktas",

@@ -24,6 +24,7 @@ import {
 } from '../../src/utils/search.mjs'
 import {
   SEARCH_GROUPS,
+  clientSearch,
   flattenGroups,
   highlightSegments,
   mergeSearchPage,
@@ -665,6 +666,32 @@ describe('mock matcher (lde only)', () => {
       assert.deepEqual(mockSearch(msgs, q, [], arch).groups.messages.results.map((m) => [m.msg_id, m.archived]), [['a1', true]], q)
     }
   })
+  it('SPL-7627: is:paused answers the paused topics and the on-hold issues, marked (as the hub)', async () => {
+    const tp = 'f7627000-0000-4000-8000-000000000001'
+    const tl = 'f7627000-0000-4000-8000-000000000002'
+    const live = [...msgs,
+      { msg_id: 'p1', task_id: tp, ts: '2026-09-18T10:00:00Z', from: 'HUM-1', channel: 'lobby', body: 'dingo plan\nmore' },
+      { msg_id: 'p2', task_id: tp, ts: '2026-09-18T10:05:00Z', from: 'HUM-1', channel: 'lobby', body: 'dingo reply' },
+      { msg_id: 'l1', task_id: tl, ts: '2026-09-18T11:00:00Z', from: 'HUM-1', channel: 'lobby', body: 'dingo live' }]
+    const issues = [{ key: 'SPL-2', number: 2, title: 'dingo on hold', status: 'onhold' }, { key: 'SPL-3', number: 3, title: 'dingo in flight', status: 'wip' }]
+    const mk = { state: { messages: live, channels: [], archived: [] },
+      answers: async () => ({ mockPausedTaskIds: () => [tp] }),
+      issuesMock: () => ({ list: async () => ({ issues }) }) }
+    const groups = async (q) => Object.fromEntries((await clientSearch({ mock: true, mk }, { q })).groups.map((g) => [g.type, g.items.map((r) => [r.issue_key || (g.type === 'topics' ? r.task_id : r.msg_id), r.paused])]))
+    for (const q of ['is:paused', 'IS:paused dingo', 'is:paused plan']) {
+      const g = await groups(q)
+      assert.deepEqual(g.topics, [[tp, true]], q)
+      assert.deepEqual(g.issues, q.endsWith('plan') ? undefined : [['SPL-2', true]], q)
+      assert.equal(g.messages, undefined, q)
+    }
+    assert.deepEqual(Object.keys(await groups('is:paused type:issue')), ['issues'])
+    assert.deepEqual(Object.keys(await groups('type:topic is:paused')), ['topics'])
+    assert.deepEqual(await groups('dingo'), { messages: [['l1', undefined], ['p2', undefined], ['p1', undefined]] }, 'CONTROL: without it, no paused sections')
+  })
+  it('SPL-7627: the is: suggestions offer paused', () => {
+    assert.ok(SEARCH_OPERATORS.find((o) => o.op === 'is:').values.includes('paused'))
+    assert.deepEqual(completeOperators('is:pau').map((c) => c.insert), ['is:paused '])
+  })
   it('t1 2b15a748: a channel by its name, #name or part of it (as the hub)', () => {
     const chans = [{ channel_id: 'lobby', name: 'lobby' }, { channel_id: 'csi-fina', name: 'csi-fina' }]
     for (const q of ['lobby', '#lobby', 'lob']) {
@@ -886,6 +913,18 @@ describe('file stream lines (spec 160 3.6, SPL-3888)', () => {
     assert.match(read('src/composables/useSearchSideItems.ts'), /r\.archived === true \? \[where, c\.t\('search\.archived'\)\]/)
     for (const f of readdirSync(join(WUI, 'i18n/locales')).filter((x) => x.endsWith('.json'))) {
       const v = JSON.parse(read('i18n/locales/' + f)).search.archived
+      assert.ok(typeof v === 'string' && v.trim(), f)
+    }
+  })
+  it('SPL-7627: a paused hit keeps the flag, and its place says paused in every locale', () => {
+    const g = normalizeSearchResponse({ groups: { issues: { results: [{ key: 'SPL-2', title: { text: 'held', highlights: [] }, status: 'onhold', paused: true }] } } }).groups[0]
+    assert.equal(g.items[0].paused, true)
+    const src = read('src/composables/useSearchSideItems.ts')
+    assert.match(src, /r\.paused === true \? \[where, c\.t\('search\.paused'\)\]/)
+    assert.match(src, /case 'topics':\s*return [^\n]*withPaused\(/)
+    assert.match(src, /case 'issues':\s*return \{ \.\.\.base, where: withPaused\(c, r, metaOf\(c, row\)\) \}/)
+    for (const f of readdirSync(join(WUI, 'i18n/locales')).filter((x) => x.endsWith('.json'))) {
+      const v = JSON.parse(read('i18n/locales/' + f)).search.paused
       assert.ok(typeof v === 'string' && v.trim(), f)
     }
   })

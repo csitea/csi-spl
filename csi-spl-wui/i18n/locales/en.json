@@ -1353,6 +1353,7 @@
     "results_label": "Results for {q}",
     "load_more": "Load more",
     "archived": "archived",
+    "paused": "paused",
     "in_dm": "direct message",
     "count_messages": "{n} message | {n} messages",
     "revoked": "revoked",

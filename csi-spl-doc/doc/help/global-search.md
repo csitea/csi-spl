@@ -48,6 +48,7 @@ Spool supports a robust search grammar combining free text keywords with structu
 | **`has:file`** | `has:file` or `has:file error log` | Restricts search to messages containing file attachments. |
 | **`is:edited`** | `is:edited` | Restricts search to messages that have been modified after sending. |
 | **`is:relay`** | `is:relay` | Agent-to-agent mail: direct messages between two agents. |
+| **`is:paused`** | `/s is:paused` or `/s is:paused release` | Paused topics and on-hold issues, each marked "paused". Words narrow both; `type:issue` or `type:topic` keeps one of them. |
 
 <a id="ws-doc-b05ce7cf-5b4e-4cb9-9245-80180f5b0426"></a>
 ### Agent-to-agent mail is left out

@@ -1353,6 +1353,7 @@
     "results_label": "תוצאות עבור {q}",
     "load_more": "טען עוד",
     "archived": "הועבר לארכיון",
+    "paused": "מושהה",
     "in_dm": "הודעה ישירה",
     "count_messages": "הודעה אחת | {n} הודעות",
     "revoked": "בוטל",

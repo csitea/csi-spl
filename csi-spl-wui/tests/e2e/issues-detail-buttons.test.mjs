@@ -23,7 +23,8 @@ import { CHROME_LAUNCH_ARGS, setPageViewport, applyViewport } from './lib/viewpo
 
 const NAV_TIMEOUT = Number(process.env.NAV_TIMEOUT ?? 60000)
 const WIDTHS = [1440, 390]
-const BUTTONS = ['issues-detail-copy', 'issues-detail-note', 'issues-detail-archive', 'issues-detail-delete']
+/* spec 187 S8 (SPL-7559): Scheduled tasks sits after Copy link; Add to note stays right before Archive */
+const BUTTONS = ['issues-detail-copy', 'issues-detail-tasks', 'issues-detail-note', 'issues-detail-archive', 'issues-detail-delete']
 const results = []
 const ok = (name, pass, ev) => {
   results.push({ name, ok: pass })
@@ -217,7 +218,7 @@ try {
     ok(`1 ${W}: Copy link / Add to note / Archive / Delete are header buttons, in order, at the end; no ☰ menu; no x-scroll`,
       Boolean(h) && JSON.stringify(h.ids) === JSON.stringify(BUTTONS) && h.inHeader && h.atEnd && !h.hamburger && !h.xScroll && h.allVisible, h)
     ok(`2 ${W}: each button has a tooltip and an aria-label`,
-      Boolean(h) && JSON.stringify(h.labels.map(([l, t]) => l === t && l.length > 0)) === '[true,true,true,true]', h && h.labels)
+      Boolean(h) && JSON.stringify(h.labels.map(([l, t]) => l === t && l.length > 0)) === JSON.stringify(BUTTONS.map(() => true)), h && h.labels)
 
     // 3) Copy link copies the issue's link and says so (a check + "Copied")
     await p.evaluate(() => {

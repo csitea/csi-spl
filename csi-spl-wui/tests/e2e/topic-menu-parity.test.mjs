@@ -105,7 +105,8 @@ async function withPolicy(p, policy, path, role = 'developer') {
 /* spec 179 B6: Pause agents sits between Merge and Discussion loops */
 /* spec 196 T6 (SPL-7138): Edit tags right after Merge, enabled for every member (poll e659ae15 A) */
 /* spec 179 (SPL-7064): Free up resources, Close lanes, Close and Discard follow Pause agents */
-const SHAPE = ['msg-menu-topic-select', 'msg-menu-open', 'msg-menu-copy', 'msg-menu-add-to-note', 'msg-menu-export-pdf', 'msg-menu-export-topic-pdf', 'msg-menu-edit', 'msg-menu-move-channel', 'msg-menu-merge-topic', 'msg-menu-edit-tags', 'msg-menu-topic-pause', 'msg-menu-topic-free', 'msg-menu-topic-close-lanes', 'msg-menu-topic-close', 'msg-menu-topic-discard', 'msg-menu-topic-loops', 'msg-menu-archive', 'msg-menu-delete-topic']
+/* spec 187 S8 (SPL-7559): Scheduled tasks follows Discussion loops, right before Archive */
+const SHAPE = ['msg-menu-topic-select', 'msg-menu-open', 'msg-menu-copy', 'msg-menu-add-to-note', 'msg-menu-export-pdf', 'msg-menu-export-topic-pdf', 'msg-menu-edit', 'msg-menu-move-channel', 'msg-menu-merge-topic', 'msg-menu-edit-tags', 'msg-menu-topic-pause', 'msg-menu-topic-free', 'msg-menu-topic-close-lanes', 'msg-menu-topic-close', 'msg-menu-topic-discard', 'msg-menu-topic-loops', 'msg-menu-topic-tasks', 'msg-menu-archive', 'msg-menu-delete-topic']
 /* t1 b6c742f0: a PERSON's card also ends with the AI actions group (never an
    agent's, by the owner's order) - the topic entries are what stays the same */
 /* SPL-7228: Jump to lane is listed once the second catalogue is merged, usable

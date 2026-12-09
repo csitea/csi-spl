@@ -13,6 +13,9 @@ export const ZOOM_PAD = Object.freeze({ top: 56, side: 16, bottom: 16 })
 /** what a click may enlarge: a picture, a video, a diagram (SPL-7596 draws it as svg.qto-diagram), a code block's lines */
 export const ZOOM_TARGETS = 'img, video, svg.qto-diagram, .code-block pre'
 
+/** an enlarge button: a click on it enlarges its figure's video, the one way that works on a phone or a short video */
+export const ZOOM_BUTTON = '[data-doc-zoom]'
+
 /** a click on one of these stays theirs: a caption, a button, a link, a field */
 export const ZOOM_SKIP = 'button, a, input, textarea, select, figcaption, label'
 

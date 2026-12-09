@@ -18,6 +18,7 @@
 import { defineComponent, h, onBeforeUnmount, onMounted, ref, type PropType } from 'vue'
 import { DocTreeError, type DocSession } from './-doctree-api'
 import type { DocMediaShown } from './-doc-pics'
+import UiIcon from '~/components/UiIcon.vue'
 
 /** how long before its expiry a signed URL is replaced (C8) */
 export const DOC_MEDIA_RENEW_MS = 60_000
@@ -48,6 +49,8 @@ export const DocMediaFigure = defineComponent({
     caption: { type: String, default: '' },
     /* the "no longer available" line, in the reader's language */
     gone: { type: String, required: true },
+    /* the video's enlarge button label, in the reader's language (round 2 W1 of the SPL-7594 review) */
+    zoom: { type: String, default: '' },
   },
   setup(p) {
     const src = ref('')
@@ -108,10 +111,13 @@ export const DocMediaFigure = defineComponent({
       if (p.shown === 'image') return h('img', { ...common, alt: p.caption, loading: 'lazy', onLoad: onLoaded })
       return h(p.shown, { ...common, controls: true, preload: 'metadata', 'aria-label': p.caption || undefined, onLoadedmetadata: onLoaded })
     }
+    /* Chrome's own controls take every tap on a phone and every click on a short video: this button is the way that
+       always works (keyboard too). Its click bubbles to the read paragraph, which enlarges the figure's video (useDocZoom) */
+    const zoomButton = () => h('button', { type: 'button', class: 'wsdoc__media-zoom', 'data-test': 'ws-doc-media-zoom', 'data-doc-zoom': '', 'aria-label': p.zoom || undefined, title: p.zoom || undefined }, [h(UiIcon, { name: 'open', size: 16 })])
     return () => h('figure', { class: 'wsdoc__pic wsdoc__media', 'data-test': 'ws-doc-media', 'data-name': p.name, 'data-state': state.value }, [
       state.value === 'gone'
         ? h('p', { class: 'wsdoc__media-gone', 'data-test': 'ws-doc-media-gone' }, p.gone)
-        : (src.value ? player() : null),
+        : (src.value ? (p.shown === 'video' ? h('span', { class: 'wsdoc__media-box' }, [player(), zoomButton()]) : player()) : null),
       p.caption ? h('figcaption', { class: 'wsdoc__figcap' }, p.caption) : null,
     ])
   },

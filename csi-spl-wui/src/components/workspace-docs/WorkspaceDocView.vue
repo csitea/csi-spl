@@ -162,7 +162,7 @@
                 <figcaption v-if="r.caption" class="wsdoc__figcap">{{ r.caption }}</figcaption>
               </figure>
               <!-- a video, audio file or picture of the media route: a signed URL from the hub, renewed while shown (spec 190 W2) -->
-              <DocMediaFigure v-else-if="r.kind === 'media'" :session="session" :name="r.name" :shown="r.shown" :caption="r.caption" :gone="t('ws_doctree.media_gone')" />
+              <DocMediaFigure v-else-if="r.kind === 'media'" :session="session" :name="r.name" :shown="r.shown" :caption="r.caption" :gone="t('ws_doctree.media_gone')" :zoom="t('ws_doctree.expand')" />
               <!-- any other file of the media route: a download card, never shown inline; a click asks for a fresh URL (spec 190 W4, C10) -->
               <DocFileCard v-else-if="r.kind === 'file'" :session="session" :name="r.name" :ext="r.ext" :caption="r.caption" :text="fileCardText(r.ext)" />
               <figure v-else class="wsdoc__pic" data-test="ws-doc-pic">
@@ -911,6 +911,11 @@ defineExpose({ exportDoc, empty, say })
 .wsdoc__media :deep(img), .wsdoc__media :deep(video) { display: block; max-width: 100%; height: auto; margin-bottom: 4px; }
 .wsdoc__media :deep(audio) { display: block; width: min(100%, 480px); margin-bottom: 4px; }
 .wsdoc__media :deep(.wsdoc__figcap) { display: flex; align-items: center; gap: 4px; }
+.wsdoc__media :deep(.wsdoc__media-box) { position: relative; display: inline-block; max-width: 100%; vertical-align: top; }
+.wsdoc__media :deep(.wsdoc__media-zoom) { position: absolute; top: 4px; right: 4px; display: inline-flex; align-items: center; justify-content: center; min-width: 32px; min-height: 32px; padding: 0; border: 1px solid var(--color-border-strong); border-radius: var(--radius-sm); background: var(--color-surface, Canvas); color: inherit; cursor: zoom-in; opacity: .85; }
+.wsdoc__media :deep(.wsdoc__media-zoom:hover), .wsdoc__media :deep(.wsdoc__media-zoom:focus-visible) { opacity: 1; }
+@media (pointer: coarse) { .wsdoc__media :deep(.wsdoc__media-zoom) { min-width: 44px; min-height: 44px; } }
+@media print { .wsdoc__media :deep(.wsdoc__media-zoom) { display: none; } }
 .wsdoc__media :deep(.wsdoc__media-gone) { margin: 0; font-style: italic; }
 /* a file's download card (DocFileCard, spec 190 W4): its own elements, so :deep */
 .wsdoc__para :deep(.wsdoc__file) { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; max-width: 480px; margin: 8px 0 12px; padding: 8px 12px; border: 1px solid var(--color-border); border-radius: var(--radius-md); cursor: default; }

@@ -4,7 +4,7 @@
    The press is caught before it focuses the read paragraph, so the click
    enlarges instead of turning the paragraph into its editor; Enter, Tab and
    the viewer's Edit button still edit. */
-import { ZOOM_SKIP, ZOOM_TARGETS } from '~/utils/doc-zoom.mjs'
+import { ZOOM_BUTTON, ZOOM_SKIP, ZOOM_TARGETS } from '~/utils/doc-zoom.mjs'
 import { codeSourceOf } from '~/utils/code-source.mjs'
 
 export type DocZoomCode = { text: string, lang: string, edit?: () => void }
@@ -17,7 +17,11 @@ export type DocZoomItem =
 /** the element a click on `t` enlarges, else null */
 function zoomTargetOf(t: EventTarget | null): Element | null {
   const el = t as Element | null
-  if (!el?.closest || el.closest(ZOOM_SKIP)) return null
+  if (!el?.closest) return null
+  /* a media figure's enlarge button stands for its figure's video (a tap on the video itself goes to Chrome's controls) */
+  const btn = el.closest(ZOOM_BUTTON)
+  if (btn) return btn.closest('figure')?.querySelector('video') ?? null
+  if (el.closest(ZOOM_SKIP)) return null
   return el.closest(ZOOM_TARGETS)
 }
 
@@ -54,8 +58,9 @@ export function useDocZoom() {
   const item = shallowRef<DocZoomItem | null>(null)
   let from: HTMLElement | SVGElement | null = null
 
-  function open(el: Element, it: DocZoomItem) {
-    from = el as HTMLElement | SVGElement
+  /* `back` takes focus on close: what was clicked (a video's enlarge button, else the element itself) */
+  function open(el: Element, it: DocZoomItem, back: Element = el) {
+    from = back as HTMLElement | SVGElement
     /* the page's own player stands still while the viewer plays the same file from where it was */
     if (el instanceof HTMLVideoElement) el.pause()
     item.value = it
@@ -103,7 +108,7 @@ export function useDocZoom() {
     if (!el) return false
     e.preventDefault()
     const it = el.tagName === 'PRE' ? null : zoomMediaOf(el, label)
-    open(el, it ?? { kind: 'code', ...code(el) })
+    open(el, it ?? { kind: 'code', ...code(el) }, (e.target as Element).closest(ZOOM_BUTTON) ?? el)
     return true
   }
   return { item, open, close, edit, down, click }

@@ -21,6 +21,10 @@
 // video also at phone width; in a paragraph with an empty fence, a quoted
 // fence and CRLF line ends each code block shows its own whole source; Enter
 // right after Esc on a code block opens the editor.
+// Round 2 (a-098 W1, N1): a video's enlarge button opens the viewer at the
+// video's own 64x48 (Chrome's controls keep every press on its surface), by
+// Enter too; on a touch phone (hasTouch, isMobile) a tap on the button and on
+// a picture opens it; the clip is served as a blob: URL, not data:.
 // Control: on master 6b2ec9690 a click opens no viewer (the paragraph turns
 // into its editor), so every viewer check FAILS.
 //
@@ -95,7 +99,9 @@ async function seed(p) {
 /* the media route's signed URLs, answered in the page (the mock's test hook): the clip and a 300x100 picture as data: URLs */
 const MEDIA_SIGN = (clip, video) => {
   window.__wsDocMediaSign = (_doc, name) => {
-    let url = 'data:video/webm;base64,' + clip
+    /* a blob: URL, not data: (N1 of round 2): nuxi dev's CSP lists blob: in media-src, not data:, and the generated bundle takes both */
+    if (!window.__e2eClip) window.__e2eClip = URL.createObjectURL(new Blob([Uint8Array.from(atob(clip), (c) => c.charCodeAt(0))], { type: 'video/webm' }))
+    let url = window.__e2eClip
     if (name !== video) {
       const c = document.createElement('canvas')
       c.width = 300
@@ -180,10 +186,16 @@ const ratioOk = (s, want) => s.h > 0 && Math.abs(s.w / s.h - want) / want < 0.01
    the viewer opened). A doc video is drawn at a real size, so the test draws the clip at 320 px wide, its 4:3 kept */
 const drawVideo = (p, sel) => p.$eval(sel, (v) => { v.style.width = '320px'; v.style.height = 'auto' }).catch(() => null)
 
-/** click `sel`, read the viewer, Esc, read where focus went */
-async function clickZoomEsc(p, sel) {
+/** press `sel` (a mouse click; 'tap': a touch tap at its centre; 'key': focus it, then Enter), read the viewer, Esc, read where focus went */
+async function clickZoomEsc(p, sel, how = 'click') {
   await p.$eval(sel, (el) => el.scrollIntoView({ block: 'center' })).catch(() => null)
-  await p.click(sel)
+  if (how === 'tap') {
+    const b = await p.$eval(sel, (el) => { const r = el.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } }).catch(() => null)
+    if (b) await p.touchscreen.tap(b.x, b.y)
+  } else if (how === 'key') {
+    await p.focus(sel).catch(() => null)
+    await p.keyboard.press('Enter')
+  } else await p.click(sel).catch(() => null)
   await p.waitForSelector('[data-test=doc-zoom-box]', { visible: true, timeout: STEP }).catch(() => null)
   await p.waitForFunction(() => {
     const b = document.querySelector('[data-test=doc-zoom-box]')
@@ -277,6 +289,17 @@ try {
   ok('the video fills the viewport as far as it fits, inside it, its 64x48 ratio within 1%', vid.open && inside(vid) && fills(vid) && ratioOk(vid, 64 / 48), vid)
   ok('the page\'s own video stands paused while the viewer shows it', vid.open && vid.paused, vid)
   ok('Esc closes it, focus is back on the video, the paragraph stays read', vid.closed && vid.back && !vid.editing, vid)
+  /* round 2 W1: a video drawn at its own 64x48 takes no click on its surface (Chrome's controls keep it); its enlarge button does */
+  const mz = `[data-id="${D.media}"] [data-test=ws-doc-media-zoom]`
+  await p.$eval(mv, (v) => { v.style.width = ''; v.style.height = '' }).catch(() => null)
+  const small = await p.$eval(mv, (v) => { const r = v.getBoundingClientRect(); return { w: r.width, h: r.height } }).catch(() => null)
+  const btn = await clickZoomEsc(p, mz)
+  ok('a 64x48 video\'s enlarge button opens the viewer on the video, as large as fits, 4:3 within 1%', small && small.h < 60 && btn.open && btn.kind === 'video' && inside(btn) && fills(btn) && ratioOk(btn, 64 / 48), { small, ...btn })
+  ok('Esc closes it, focus is back on the button, the paragraph stays read', btn.closed && btn.back && !btn.editing, btn)
+  const key = await clickZoomEsc(p, mz, 'key')
+  ok('Enter on the focused enlarge button opens the viewer too, the paragraph stays read', key.open && key.kind === 'video' && key.closed && !key.editing, key)
+  const zl = await p.$eval(mz, (b) => b.getAttribute('aria-label') || '').catch(() => '')
+  ok('the enlarge button has its label (ws_doctree.expand)', zl.length > 0, { zl })
   const mpic = await clickZoomEsc(p, mi)
   ok('a click on a media picture opens the viewer, as large as fits, inside, 3:1 within 1%', mpic.open && mpic.kind === 'img' && inside(mpic) && fills(mpic) && ratioOk(mpic, 3), mpic)
   ok('Esc closes it, focus is back on the picture, the paragraph stays read', mpic.closed && mpic.back && !mpic.editing, mpic)
@@ -303,14 +326,20 @@ try {
 
   console.log('-- phone width 390x844')
   /* a fresh page opened at phone width: the mock doc lives in the page */
-  const { p: q, D: E } = await docPage({ width: 390, height: 844 })
-  const phone = await clickZoomEsc(q, `[data-id="${E.pic}"] [data-test=ws-doc-img]`)
+  /* a touch phone: Chrome gives a tap on <video controls> to its controls at any size, never a click (round 2 W1) */
+  const { p: q, D: E } = await docPage({ width: 390, height: 844, isMobile: true, hasTouch: true })
+  const touch = await q.evaluate(() => navigator.maxTouchPoints > 0 && matchMedia('(pointer: coarse)').matches)
+  ok('the phone page is a touch page (maxTouchPoints, pointer: coarse)', touch, { touch })
+  const phone = await clickZoomEsc(q, `[data-id="${E.pic}"] [data-test=ws-doc-img]`, 'tap')
   ok('on a phone the picture fills the width less the 16px gutter, ratio kept, inside', phone.open && Math.abs(phone.x - 16) < 1 && inside(phone) && ratioOk(phone, 3), phone)
   const qv = `[data-id="${E.media}"] video[data-test=ws-doc-media-video]`
   await q.waitForFunction((v) => document.querySelector(v)?.videoWidth > 0, { timeout: STEP }, qv).catch(() => null)
-  await drawVideo(q, qv)
-  const qvid = await clickZoomEsc(q, qv)
-  ok('on a phone the video fills the width less the 16px gutter, its 64x48 ratio within 1%, inside', qvid.open && qvid.kind === 'video' && Math.abs(qvid.x - 16) < 1 && inside(qvid) && ratioOk(qvid, 64 / 48), qvid)
+  const mpTap = await clickZoomEsc(q, `[data-id="${E.media}"] img[data-test=ws-doc-media-img]`, 'tap')
+  ok('a tap on a media picture opens the viewer, inside, 3:1 within 1%', mpTap.open && mpTap.kind === 'img' && inside(mpTap) && ratioOk(mpTap, 3), mpTap)
+  const tapTarget = await q.$eval(`[data-id="${E.media}"] [data-test=ws-doc-media-zoom]`, (b) => { const r = b.getBoundingClientRect(); return { w: r.width, h: r.height } }).catch(() => null)
+  ok('the enlarge button is a 44px tap target on a touch phone', tapTarget && tapTarget.w >= 44 && tapTarget.h >= 44, { tapTarget })
+  const qvid = await clickZoomEsc(q, `[data-id="${E.media}"] [data-test=ws-doc-media-zoom]`, 'tap')
+  ok('a tap on the video\'s enlarge button opens it; the video fills the width less the 16px gutter, its 64x48 ratio within 1%, inside', qvid.open && qvid.kind === 'video' && Math.abs(qvid.x - 16) < 1 && inside(qvid) && ratioOk(qvid, 64 / 48), qvid)
 } finally {
   await browser.close()
   await server.stop()

@@ -53,6 +53,8 @@ long block scrolls down inside the view.
   view, or press Enter on the block. A click on the block's top bar (its
   language) also opens its editor.
 - **A video** pauses on the page while it is enlarged; the enlarged one starts where it was.
+  A video also has its own enlarge button in its top right corner: on a phone a tap on the
+  video only works its controls, and so does a click on a small video, so use the button there.
   An audio file is not enlarged: a click on it only works its controls.
 - To edit the text around a picture, click the text, not the picture.
 

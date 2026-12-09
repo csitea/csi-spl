@@ -86,6 +86,10 @@
 # @param        only on do_spl_push_master's own marked push after a gate that PASSED lost the push to a master
 # @param        move on paths disjoint from the lane's; of them, the slot parts (PRE_PUSH_SLOT_PARTS) read
 # @param        PASS-carried and do not run, every other part runs; such a run never writes the tree-pass record
+# @param PRE_PUSH_CARRY_RUN (optional) - the push run id of do_spl_push_master's marked push (the hook sets it):
+# @param        a whole pass records each part under it and the lane's patch-ids; a carried part with no such
+# @param        record runs (SPL-7579)
+# @param PRE_PUSH_CARRY_PASS (optional) - that record, default pre-push.carry.pass beside PRE_PUSH_PASS
 # @param PRE_PUSH_NO_CACHE (optional) - 1 = ignore the green cache and the tree-pass record (always run)
 # @param PRE_PUSH_PART_TIMEOUT (optional) - seconds per part, every part on both tiers, unless that
 # @param        part's own variable is set: PRE_PUSH_{API,IAC,ORC}_FULL_TIMEOUT (full tier),
@@ -377,12 +381,11 @@ _pp_cache_add() {  # <key>
 # Written only by a run with no FAIL and no WARN-pre-existing, never by an
 # override, a lint-only run, PRE_PUSH_LINT=0 / PRE_PUSH_LINT_ONLY (fewer parts
 # than the hook would run), and only when the key still holds at the end.
+# The gate's own code (its files beside this one): the tree-pass key hashes
+# them, and the fast path's list of gate inputs (_pp_gate_reads) names them.
+_PP_GATE_FILES="check-pre-push.func.sh check-pre-push-lint.func.sh check-release-note.func.sh check-pre-push-stale-tree.func.sh check-pre-push-e2e.func.sh check-pre-push-features.func.sh check-pre-push-cross.func.sh check-pre-push-lang-review.func.sh"
 _pp_gate_id() {
-  cat "$_PP_SELF_DIR/check-pre-push.func.sh" "$_PP_SELF_DIR/check-pre-push-lint.func.sh" \
-    "$_PP_SELF_DIR/check-release-note.func.sh" "$_PP_SELF_DIR/check-pre-push-stale-tree.func.sh" \
-    "$_PP_SELF_DIR/check-pre-push-e2e.func.sh" "$_PP_SELF_DIR/check-pre-push-features.func.sh" \
-    "$_PP_SELF_DIR/check-pre-push-cross.func.sh" "$_PP_SELF_DIR/check-pre-push-lang-review.func.sh" \
-    2>/dev/null | sha1sum | cut -c1-40
+  local f; for f in $_PP_GATE_FILES; do cat "$_PP_SELF_DIR/$f"; done 2>/dev/null | sha1sum | cut -c1-40
 }
 _pp_tree_key() {  # <tree> <tier> <parts> <base>
   local tree="$1" tier="$2" parts="$3" base="$4" st t mb ids=""
@@ -1145,6 +1148,71 @@ _pp_carried() {  # <label> <part>
   do_log "INFO pre-push: PASS $1 (carried: it passed on the lane's gated tree, and master moved only on paths the lane does not change)"
   return 0
 }
+# THE CARRY'S BINDING (SPL-7579 W1, W2). A carry is no claim the gate takes on
+# trust: a part carries only when THIS gate recorded a pass of it under the
+# same push run id (PRE_PUSH_CARRY_RUN: the worker's in-memory nonce, handed
+# to its own marked pushes through their env, never a file) on the same lane
+# patch-ids (git patch-id --stable of each outgoing commit) with the same gate
+# code (_pp_gate_id). Only the gate's own success path writes the record
+# (_pp_carry_record); _pp_carry_check drops every carried part without one
+# and says so. A planted carry, a run id with no gate pass, or a rebase that
+# changed the lane's bytes: that part runs.
+_pp_lane_pids() {  # <tree> <base> - the outgoing commits' patch-ids, oldest first
+  local mb
+  mb="$(git -C "$1" merge-base "$2" HEAD 2>/dev/null)" || return 0
+  git -C "$1" -c diff.noprefix=false log --reverse --no-color --no-ext-diff --no-renames -p "$mb..HEAD" 2>/dev/null \
+    | git patch-id --stable 2>/dev/null | cut -d' ' -f1 | paste -sd' ' -
+}
+_pp_carry_key() {  # <pids> <tier> <part>
+  printf '%s' "carry-pass v1 gate=$(_pp_gate_id) tier=$2 run=$_PP_RUN pids=$1 part=$3" | sha1sum | cut -c1-40
+}
+_pp_carry_record() {  # <tree> <base> <parts> - after the gate PASSED whole
+  [[ -n "${_PP_RUN:-}" && -z "${_PP_CARRY:-}" ]] || return 0
+  local pids p _PP_CACHE="$_PP_CARRY_PASS"
+  pids="$(_pp_lane_pids "$1" "$2")"; [[ -n "$pids" ]] || return 0
+  for p in $3; do _pp_cache_add "$(_pp_carry_key "$pids" "$_PP_TIER" "$p")"; done
+}
+_pp_carry_check() {  # <tree> <base> - narrows _PP_CARRY to the parts with a recorded pass
+  [[ -n "${_PP_CARRY:-}" ]] || return 0
+  local pids="" p ok="" no=""
+  [[ -n "${_PP_RUN:-}" ]] && pids="$(_pp_lane_pids "$1" "$2")"
+  for p in $_PP_CARRY; do
+    if [[ -n "$pids" && -f "$_PP_CARRY_PASS" ]] && grep -qxF "$(_pp_carry_key "$pids" "$_PP_TIER" "$p")" "$_PP_CARRY_PASS"; then
+      ok+="${ok:+ }$p"
+    else no+="${no:+ }$p"; fi
+  done
+  [[ -n "$no" ]] && do_log "WARN pre-push: carry REFUSED for $no: no pass of this gate recorded for this push run on these lane patch-ids (${pids:0:24}${pids:+...}); they run"
+  _PP_CARRY="$ok"
+}
+
+# The paths the gate READS as a checker, not as a lane's product (SPL-7579 W3):
+# a master move that touches one leaves a green verdict on the lane's tree
+# stale even when the lane's own paths are disjoint, so do_spl_push_master's
+# fast path re-gates fully. Paths on stdin; prints those that are gate inputs.
+# From the gate's own tables: its code (_PP_GATE_FILES), each lint scanner's
+# definition (_ppl_own), the iac part's inputs outside csi-spl-iac (cnf,
+# .github, the root scanner configs: _pp_paths iac); every path outside a
+# csi-spl-* module, every dotfile (lint configs), the modules' manifests. And
+# for each carried slot part (<parts>), the tests it runs: a path under that
+# part's inputs (_pp_paths) in a test dir or named as a test.
+_pp_gate_reads() {  # <tree> <carried parts>
+  local _PP_TOP="$1" f p sc d test_rx shared="" tdirs=""
+  test_rx='(^|/)(tests?|__tests__|testdata|e2e|fixtures)/|\.tst\.sh$|_test\.go$|\.(test|spec)\.[a-z]+$'
+  for f in $_PP_GATE_FILES; do shared+=" csi-spl-iac/src/bash/run/$f"; done
+  for sc in $_PPL_FAST $_PPL_SLOW; do shared+=" $(_ppl_own "$sc")"; done
+  for d in $(_pp_paths iac); do [[ "$d" == csi-spl-iac ]] || shared+=" $d"; done
+  shared+=" csi-spl-iac/lib/bash/funcs csi-spl-orc/src/bash/features/spawn-agents/hooks/pre-push csi-spl-orc/src/bash/run/spl-push-master.func.sh"
+  for p in $2; do [[ " ${PRE_PUSH_SLOT_PARTS-$_PP_SLOT_PARTS} " == *" $p "* ]] && tdirs+=" $(_pp_paths "$p")"; done
+  while IFS= read -r f; do
+    [[ -n "$f" ]] || continue
+    if [[ "$f" != csi-spl-*/* || "${f##*/}" == .* ]] \
+       || [[ "${f##*/}" =~ ^(package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|go\.mod|go\.sum|requirements[^/]*\.txt)$ ]] \
+       || _pp_touches "$f" $shared || { [[ "$f" =~ $test_rx ]] && _pp_touches "$f" $tdirs; }; then
+      echo "$f"
+    fi
+  done
+}
+
 # The part itself, after _pp_run's cache and tool checks: the run, and on a
 # failure the re-check of the same part on the base ref (under the same slot).
 _pp_run_exec() {  # <label> <fn> <tree> <base> <part> <cache key> <start>
@@ -1589,9 +1657,9 @@ do_check_pre_push() {
   local _PP_PASS="${PRE_PUSH_PASS:-$(dirname "$_PP_CACHE")/pre-push.tree.pass}" _PP_SKIP="${PRE_PUSH_SKIP_PASSED:-0}"
   # Not inherited by the parts: the iac suite's own tests run this gate on
   # throwaway trees, and must neither skip on nor write to the caller's record.
-  # Nor the carry (SPL-7579): a part's own gate runs carry nothing.
-  local _PP_CARRY="${PRE_PUSH_CARRY_PARTS:-}"
-  export -n PRE_PUSH_SKIP_PASSED PRE_PUSH_PASS PRE_PUSH_CARRY_PARTS 2>/dev/null || true
+  # Nor the carry, its run id or its record (SPL-7579): a part's own gate runs carry nothing.
+  local _PP_CARRY="${PRE_PUSH_CARRY_PARTS:-}" _PP_RUN="${PRE_PUSH_CARRY_RUN:-}" _PP_CARRY_PASS="${PRE_PUSH_CARRY_PASS:-$(dirname "$_PP_PASS")/pre-push.carry.pass}"
+  export -n PRE_PUSH_SKIP_PASSED PRE_PUSH_PASS PRE_PUSH_CARRY_PARTS PRE_PUSH_CARRY_RUN PRE_PUSH_CARRY_PASS 2>/dev/null || true
   local _PP_TOP="$tree" _PP_HEAD
   _PP_HEAD="$(git -C "$tree" rev-parse --short HEAD 2>/dev/null || echo '?')"
 
@@ -1610,12 +1678,12 @@ do_check_pre_push() {
   fi
 
   # The hook's second run on a tree this gate already passed whole: skip it.
-  local tkey=""
+  local tkey=""; _pp_carry_check "$tree" "$base"
   _pp_tree_pass_eligible "$only" && tkey="$(_pp_tree_key "$tree" "$_PP_TIER" "$parts" "$base")"
   if [[ "$_PP_SKIP" == 1 ]] && _pp_tree_pass_has "$tkey"; then
     _pp_verdict tree PASS-tree 0 "key=${tkey:0:12} parts=${parts// /,}"
     do_log "INFO pre-push: PASS -- this exact tree ($(git -C "$tree" rev-parse --short 'HEAD^{tree}' 2>/dev/null)) already passed every part above (key ${tkey:0:12}); nothing re-run"
-    return 0
+    _pp_carry_record "$tree" "$base" "$parts"; return 0
   fi
 
   do_log "INFO pre-push: mode=$mode tier=$_PP_TIER base=$base parts: $parts"
@@ -1634,7 +1702,7 @@ do_check_pre_push() {
   # the plan (a part such as cnf can rewrite it).
   if [[ -n "$tkey" && "$_PP_PREEXIST" -eq 0 ]] \
      && [[ "$(_pp_tree_key "$tree" "$_PP_TIER" "$parts" "$base")" == "$tkey" ]]; then
-    _pp_tree_pass_add "$tkey"
+    _pp_tree_pass_add "$tkey"; _pp_carry_record "$tree" "$base" "$parts"
   fi
   do_log "INFO pre-push: all parts PASSED -- safe to push"
   return 0

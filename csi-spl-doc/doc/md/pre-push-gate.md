@@ -35,7 +35,11 @@ header says `# pre-push-tier: slow` (terraform validate, tpl-gen renders).
   never select a part, before or after the rebase.
 - **A carried verdict** (SPL-7579): on `do_spl_push_master`'s own push
   after a gate that passed lost the push to a master move on paths disjoint
-  from the lane's, the hook sets `PRE_PUSH_CARRY_PARTS`. The parts of it that
+  from the lane's, the hook sets `PRE_PUSH_CARRY_PARTS`, and on every push of
+  that worker `PRE_PUSH_CARRY_RUN`, its run id. A part carries only when this
+  gate recorded a whole pass of it under that run id on the same lane
+  patch-ids and gate code (`pre-push.carry.pass` beside the tree-pass record);
+  otherwise it runs and the log says `carry REFUSED`. The carried parts that
   take a gate slot log `PASS-carried` and do not run, every other part runs,
   and the run writes no tree-pass record. The rule and its numbers:
   [lane integration rules](lane-integration-rules.md) section 3.3.1.

@@ -93,22 +93,29 @@ _ppl_under() {  # <file> <dirs...>
   return 1
 }
 
+# A scanner's own definition: its action, its baseline or config, its
+# workflow. A change to one re-scans everything (ALL, below), and do_spl_push_
+# master's fast path re-gates fully on it (_pp_gate_reads, SPL-7579).
+_ppl_own() {  # <scanner>
+  case "$1" in
+    lint-shellcheck) echo csi-spl-iac/src/bash/run/sec-shellcheck.func.sh .shellcheck-warning-baseline.txt .github/workflows/67_shellcheck.yml ;;
+    lint-actionlint) echo csi-spl-iac/src/bash/run/sec-actionlint.func.sh .github/actionlint.yaml .github/actionlint.yml ;;
+    lint-hadolint)   echo csi-spl-iac/src/bash/run/sec-hadolint.func.sh .hadolint.yaml .github/workflows/66_hadolint.yml ;;
+    lint-eslint)     echo csi-spl-iac/src/bash/run/sec-eslint.func.sh .eslint-security.config.mjs .eslint-security-baseline.txt .github/workflows/63_eslint-security.yml ;;
+    lint-semgrep)    echo csi-spl-iac/src/bash/run/sec-semgrep.func.sh .semgrep-baseline.txt .github/workflows/61_semgrep.yml ;;
+    lint-checkov)    echo csi-spl-iac/src/bash/run/sec-checkov.func.sh .github/workflows/65_iac-checkov.yml ;;
+    lint-tmp-path)   echo csi-spl-iac/src/bash/scripts/tmp-path-lint.py .tmp-path-baseline.txt ;;
+    lint-gosec)      echo csi-spl-iac/src/bash/run/sec-gosec.func.sh .gosec-baseline.txt .github/workflows/62_gosec.yml ;;
+  esac
+}
+
 # The files of <changed> one scanner looks at (root-relative, present in the
 # tree), or the word ALL when the scanner's own definition changed.
 _ppl_select() {  # <scanner> <changed> <tree>
   local sc="$1" changed="$2" tree="$3" f b
   local -a own=() sc_dirs
   read -r -a sc_dirs <<<"$_PPL_SC_DIRS"
-  case "$sc" in
-    lint-shellcheck) own=(csi-spl-iac/src/bash/run/sec-shellcheck.func.sh .shellcheck-warning-baseline.txt .github/workflows/67_shellcheck.yml) ;;
-    lint-actionlint) own=(csi-spl-iac/src/bash/run/sec-actionlint.func.sh .github/actionlint.yaml .github/actionlint.yml) ;;
-    lint-hadolint)   own=(csi-spl-iac/src/bash/run/sec-hadolint.func.sh .hadolint.yaml .github/workflows/66_hadolint.yml) ;;
-    lint-eslint)     own=(csi-spl-iac/src/bash/run/sec-eslint.func.sh .eslint-security.config.mjs .eslint-security-baseline.txt .github/workflows/63_eslint-security.yml) ;;
-    lint-semgrep)    own=(csi-spl-iac/src/bash/run/sec-semgrep.func.sh .semgrep-baseline.txt .github/workflows/61_semgrep.yml) ;;
-    lint-checkov)    own=(csi-spl-iac/src/bash/run/sec-checkov.func.sh .github/workflows/65_iac-checkov.yml) ;;
-    lint-tmp-path)   own=(csi-spl-iac/src/bash/scripts/tmp-path-lint.py .tmp-path-baseline.txt) ;;
-    lint-gosec)      own=(csi-spl-iac/src/bash/run/sec-gosec.func.sh .gosec-baseline.txt .github/workflows/62_gosec.yml) ;;
-  esac
+  read -r -a own <<<"$(_ppl_own "$sc")"
   while IFS= read -r f; do
     [[ -z "$f" ]] && continue
     for b in "${own[@]}"; do [[ "$f" == "$b" ]] && { echo ALL; return 0; }; done

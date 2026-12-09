@@ -18,8 +18,8 @@ its own:
 ```
 
 - The wrapper takes `flock -n` on the lock and writes the holder into it
-  (`pid=<p> start=<epoch> job=<job> pgid=<g>`, `pgid` the job's own
-  process group, section 5). While an earlier run of the same line
+  (`pid=<p> start=<epoch> job=<job> pgid=<g> st=<t>`, `pgid` the job's own
+  process group, `st` the holder's start time, section 5). While an earlier run of the same line
   still holds it, the new start exits 0 at once and writes one line to the
   line's own log: `SKIP an earlier run of <holder job> (pid <p>) still holds
   <lock>`.
@@ -189,7 +189,8 @@ guard refuses an agent's kill of a cron job (c-001 msg 9ce1361e; the log's
 last line `STUCK bash held 18299 s by pid 2859970`).
 
 - The job runs in its own session (`setsid`). Before it starts, the child
-  rewrites the record with `pgid=<its pid>`, the new group id, so a declared
+  rewrites the record with `pgid=<its pid>`, the new group id, and
+  `st=<t>`, the wrapper's start time (field 22 of `/proc/<p>/stat`), so a declared
   `max=` (section 1) lands after it. A signal to the wrapper (TERM, HUP,
   INT) is passed to that group.
 - The reclaim cap is the holder's max (section 1) times
@@ -197,21 +198,31 @@ last line `STUCK bash held 18299 s by pid 2859970`).
   default max. Between the max and the cap a start is STUCK, rc 3, as
   before; the holder is not touched.
 - Past the cap the start writes `RECLAIM <job> held <n> s by pid <p> on
-  <box>, past its cap <c> s (max <m> s x <x>): <lock>; ...`. It checks that
-  pid `<p>` still runs this wrapper on this lock (`/proc/<p>/cmdline`) and
-  that the leader of group `<g>` is its child (`/proc/<g>/stat`); then it
-  sends TERM and CONT (a stopped process takes the signal) to that group and
+  <box>, past its cap <c> s (max <m> s x <x>): <lock>; ...`. It signals pid
+  `<p>` only when all three hold (R7 W1): its argv is this wrapper on this
+  lock (`argv[0]` or `argv[1]` is `cron-no-stack.sh`, the next one the lock,
+  `/proc/<p>/cmdline`); its fd 9 is the lock file and holds its flock (a
+  `FLOCK` line on that inode in `/proc/<p>/fdinfo/9`); its start time is the
+  record's `st=`, read again right before each signal. The group `<g>` is
+  signalled only while its leader is `<p>`'s child (`/proc/<g>/stat`). Then
+  it sends TERM and CONT (a stopped process takes the signal) to that group and
   to the holder, and waits up to `CRON_NO_STACK_RECLAIM_WAIT_S` (10 s) for
   the lock; still held, KILL and the same wait. With the lock it sends one
   spool note (the STUCK note's sender and recipient) and runs its own job.
-- A pid that no longer runs this wrapper on this lock (a stale record, a
-  reused pid) is never signalled: one WARN, STUCK, rc 3. A record with no
-  `pgid=` (a wrapper from before this change) ends the holder pid alone.
+- A pid that fails a check is never signalled: one WARN, STUCK, rc 3. That
+  covers a stale or rewritten record naming another process with the lock
+  path in its argv (a `cat <lock>`, a `flock <lock> ...`), a process shaped
+  like the wrapper that holds no flock, and a reused pid (another start
+  time). A record with no `st=` (a wrapper from before this check) is never
+  reclaimed: STUCK, as before SPL-7576.
 - No pid list is built: the one group and the one pid the record names, from
   the wrapper's own code; the kill guard judges agents' commands, not this
   script.
-- A child that left the job's group (GNU `timeout` starts its own) outlives
-  the reclaim, but holds no lock: the lock's fd is closed in the job.
+- GNU `timeout` as the job itself is the group's leader and ends with the
+  group (g-958, n=1). A `timeout` deeper in the job (`bash -c 'timeout 30
+  sleep 31; :'`) makes its own group (`ps -o pgid`: its group is its own
+  pid, not the job's), so it and its child outlive the reclaim until its own
+  timeout; they hold no lock, since the lock's fd is closed in the job.
 
 Test: `cron-no-stack.tst.sh` case 10. A real wrapper over a job that sleeps,
 its record aged in place: between the max and the cap STUCK, the job alive;
@@ -219,3 +230,10 @@ its record aged in place: between the max and the cap STUCK, the job alive;
 aged past the cap: RECLAIM, the new start runs (rc 0), the job and the
 holder end, one note; a holder that is not this wrapper on this lock is
 never signalled. Against the wrapper before SPL-7576: 5 FAILED.
+
+Case 11 (R7 W1): a real wrapper holds the lock; each record, past the cap,
+names an innocent `bash` with the lock path in its argv (A2), a `flock
+<lock>` holder (A1), a fake `cron-no-stack.sh <lock>` with fd 9 on the lock
+and no flock, the holder with a wrong `st=` (a reused pid), or the holder
+with no `st=`. Each is STUCK, rc 3, and every process lives. Against the
+wrapper of a6522cf0e4 (the reclaim before W1): 6 FAILED.

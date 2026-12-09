@@ -253,12 +253,14 @@ age_lock() {
   printf '%s\n' "${rec/start=[0-9]*([0-9]) / start=$(( $(date +%s) - $2 )) }" >"$1"
 }
 shopt -s extglob
+# st_of <pid>: its start time, field 22 of /proc/<pid>/stat
+st_of() { local s f; read -r s <"/proc/$1/stat"; read -r -a f <<<"${s##*) }"; printf %s "${f[19]}"; }
 printf '#!/bin/sh\necho $$ >%q\nexec sleep 60\n' "$T/frozen.pid" >"$T/frozen-job.sh"
 "$W" "$T/r.lock" /bin/sh "$T/frozen-job.sh" >"$T/r.out" 2>&1 & wpid=$!
 wait_event 5 test -s "$T/frozen.pid" || fail "10. the frozen job never started"
 jpid="$(cat "$T/frozen.pid")"
-[[ "$(cat "$T/r.lock")" == "pid=$wpid start="*" job=sh pgid=$jpid" ]] &&
-  pass "10. the record names the holder and the job's own group (pgid=$jpid)" || fail "10. record: $(cat "$T/r.lock") (job $jpid)"
+[[ "$(cat "$T/r.lock")" == "pid=$wpid start="*" job=sh pgid=$jpid st=$(st_of "$wpid")" ]] &&
+  pass "10. the record names the holder, the job's own group (pgid=$jpid) and the holder's start time" || fail "10. record: $(cat "$T/r.lock") (job $jpid)"
 export CRON_NO_STACK_MAX_S=100; : >"$T/alerts"
 age_lock "$T/r.lock" 200
 out="$("$W" "$T/r.lock" echo ran 2>&1)"; rc=$?
@@ -281,12 +283,61 @@ kill -CONT "$jpid" 2>/dev/null; kill "$jpid" 2>/dev/null; wait "$wpid" 2>/dev/nu
   pass "10. ...one spool note for the reclaim" || fail "10. alerts: $(cat "$T/alerts")"
 : >"$T/alerts"
 hold_lock "$T/o.lock" 10000 sh 30
+rec="$(cat "$T/o.lock")"; printf '%s st=%s\n' "$rec" "$(st_of "$holder")" >"$T/o.lock"
 out="$("$W" "$T/o.lock" echo ran 2>&1)"; rc=$?
 [[ $rc -eq 3 && "$out" == *"does not run cron-no-stack.sh on $T/o.lock"* && "$out" != *$'\nran'* ]] && kill -0 "$holder" 2>/dev/null &&
   pass "10. red control: a holder pid that does not run this wrapper on the lock is never signalled, rc 3" ||
   fail "10. foreign holder: rc=$rc out=$out"
 kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null
-unset CRON_NO_STACK_MAX_S
+
+# 11. the reclaim signals only the holder its record names (R7 W1). A real
+# wrapper holds $T/w.lock over a frozen job; each case rewrites the record,
+# past the cap, to name another pid (with that pid's own start time) or the
+# holder with a wrong start time, as a stale or forged record would.
+# name_pid <lock> <pid> [st]: a record 1000 s old naming <pid>, no job group
+name_pid() { printf 'pid=%s start=%s job=sh%s\n' "$2" "$(( $(date +%s) - 1000 ))" "${3:+ st=$3}" >"$1"; }
+export CRON_NO_STACK_RECLAIM_WAIT_S=1
+printf '#!/bin/sh\necho $$ >%q\nexec sleep 60\n' "$T/frozen2.pid" >"$T/frozen-job2.sh"
+"$W" "$T/w.lock" /bin/sh "$T/frozen-job2.sh" >"$T/w.out" 2>&1 & wpid=$!
+wait_event 5 test -s "$T/frozen2.pid" || fail "11. the frozen job never started"
+jpid="$(cat "$T/frozen2.pid")"
+bash -c 'sleep 60; :' _ "$T/w.lock" & ipid=$!
+mkdir -p "$T/fake"; printf 'exec 9>>"$1"\nsleep 60\n:\n' >"$T/fake/cron-no-stack.sh"
+bash "$T/fake/cron-no-stack.sh" "$T/w.lock" & fpid=$!
+flock "$T/a1.lock" sleep 60 & apid=$!
+wait_event 5 test -e "/proc/$fpid/fd/9" || fail "11. the fake wrapper never opened the lock"
+alive() { local p; for p in "$@"; do kill -0 "$p" 2>/dev/null || return 1; done; }
+name_pid "$T/w.lock" "$ipid" "$(st_of "$ipid")"
+out="$("$W" "$T/w.lock" echo ran 2>&1)"; rc=$?
+[[ $rc -eq 3 && "$out" == *"does not run cron-no-stack.sh on $T/w.lock"* && "$out" != *$'\nran'* ]] && alive "$ipid" "$wpid" "$jpid" &&
+  pass "11. A2: a record naming an innocent process with the lock path in its argv: it, the real holder and its job live, rc 3" ||
+  fail "11. A2: rc=$rc out=$out"
+rm -f "$T/w.lock.stuck"
+name_pid "$T/a1.lock" "$apid" "$(st_of "$apid")"
+out="$("$W" "$T/a1.lock" echo ran 2>&1)"; rc=$?
+[[ $rc -eq 3 && "$out" == *"does not run cron-no-stack.sh on $T/a1.lock"* ]] && alive "$apid" &&
+  pass "11. A1: a flock holder that is not this wrapper, the lock path in its argv, is never signalled, rc 3" ||
+  fail "11. A1: rc=$rc out=$out"
+name_pid "$T/w.lock" "$fpid" "$(st_of "$fpid")"
+out="$("$W" "$T/w.lock" echo ran 2>&1)"; rc=$?
+[[ $rc -eq 3 && "$out" == *"pid $fpid does not hold the flock of $T/w.lock"* ]] && alive "$fpid" "$wpid" "$jpid" &&
+  pass "11. a process shaped like this wrapper on the lock (argv, fd 9) that holds no flock is never signalled, rc 3" ||
+  fail "11. fake wrapper: rc=$rc out=$out"
+rm -f "$T/w.lock.stuck"
+name_pid "$T/w.lock" "$wpid" "$(( $(st_of "$wpid") + 1 ))"
+out="$("$W" "$T/w.lock" echo ran 2>&1)"; rc=$?
+[[ $rc -eq 3 && "$out" == *"pid $wpid is no longer the holder of the record"* ]] && alive "$wpid" "$jpid" &&
+  pass "11. a record whose start time is not its pid's (a reused pid): nothing signalled, rc 3" ||
+  fail "11. reused pid: rc=$rc out=$out"
+rm -f "$T/w.lock.stuck"
+name_pid "$T/w.lock" "$wpid"
+out="$("$W" "$T/w.lock" echo ran 2>&1)"; rc=$?
+[[ $rc -eq 3 && "$out" == *"names no pid or no start time st="* ]] && alive "$wpid" "$jpid" &&
+  pass "11. a record with no st= (an older wrapper): nothing signalled, rc 3" ||
+  fail "11. no st=: rc=$rc out=$out"
+kill "$ipid" "$fpid" "$apid" "$wpid" 2>/dev/null; wait "$ipid" "$fpid" "$apid" "$wpid" 2>/dev/null
+kill "$jpid" 2>/dev/null
+unset CRON_NO_STACK_MAX_S CRON_NO_STACK_RECLAIM_WAIT_S
 
 echo
 if [ "$fails" -eq 0 ]; then echo "cron-no-stack: all passed"; exit 0; fi

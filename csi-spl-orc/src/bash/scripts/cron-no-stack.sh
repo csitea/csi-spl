@@ -25,11 +25,17 @@
 # done-claim-check holder froze in its box's dark window, its `timeout 600` child
 # 5 h past its own timeout, and every start for 5 h exited 3: nothing could
 # unlock it, since the kill guard refuses an agent's kill of a cron job. The
-# job runs in its own session (setsid), its group id `pgid=` in the record;
-# the reclaim checks the holder pid still runs this wrapper on this lock and
-# the group's leader is its child, then sends TERM and CONT to that group and
+# job runs in its own session (setsid), its group id `pgid=` in the record,
+# the holder's start time `st=` (field 22 of /proc/<pid>/stat) beside it. The
+# reclaim signals only a pid that passes all three checks (R7 W1, SPL-7576):
+# its argv is this wrapper on this lock (argv[0] or [1] is cron-no-stack.sh,
+# the next one the lock), its fd 9 is the lock file and holds the flock (the
+# fdinfo lock line), and its start time is the record's st= (checked again
+# right before each signal: a reused pid is never signalled). Then it sends
+# TERM and CONT to the job group (when its leader is the holder's child) and
 # the holder (a stopped holder dies too), takes the lock, writes one RECLAIM
-# line and sends one spool note. A holder under the cap is never touched.
+# line and sends one spool note. A failed check signals nothing: STUCK, exit
+# 3. A holder under the cap is never touched.
 #
 # Why: on 2026-10-31 a slow box stacked 111 copies of the every-minute runner
 # CPU budget line, 75 seat alarms, 25 box stats and 13 lane rotations (load
@@ -119,10 +125,36 @@ stat_pp() {
   printf '%s %s' "${f[1]}" "${f[2]}"
 }
 
-# signal_holder <sig>: the holder's own job group (when the record names one
-# whose leader is still the holder's child), then the holder; CONT after each,
-# so a stopped process takes the signal. Never any other pid.
+# proc_st <pid>: the process's start time, field 22 of /proc/<pid>/stat (clock
+# ticks since boot), into $st; rc 1 when the pid is gone. No fork.
+proc_st() {
+  local s f; st=
+  read -r s <"/proc/$1/stat" 2>/dev/null || return 1
+  read -r -a f <<<"${s##*) }"; st="${f[19]}"
+}
+
+# holds_lock <pid>: rc 0 when the pid's fd 9 is $lock and holds a flock on it
+# (the fdinfo of fd 9 has a FLOCK line on its own inode).
+holds_lock() {
+  local l ino=
+  [ "/proc/$1/fd/9" -ef "$lock" ] || return 1
+  while IFS= read -r l; do
+    case "$l" in
+      ino:*) ino="${l#ino:}"; ino="${ino//[[:space:]]/}" ;;
+      lock:*FLOCK*) [ -n "$ino" ] && [[ "$l" == *":$ino "* ]] && return 0 ;;
+    esac
+  done <"/proc/$1/fdinfo/9" 2>/dev/null
+  return 1
+}
+
+# signal_holder <sig>: rc 1, nothing signalled, when the holder pid's start
+# time is not the record's st= (it ended, the pid was reused). Else the
+# holder's own job group (when the record names one whose leader is still the
+# holder's child), then the holder; CONT after each, so a stopped process
+# takes the signal. Never any other pid.
 signal_holder() {
+  local st
+  proc_st "$hpid" && [ "$st" = "$hst" ] || { say "WARN pid $hpid is no longer the holder of the record (start time ${st:-gone}, record $hst): not signalled"; return 1; }
   if [[ "$hpgid" =~ ^[0-9]+$ ]] && [ "$(stat_pp "$hpgid")" = "$hpid $hpgid" ]; then
     kill -s "$1" -- "-$hpgid" 2>/dev/null; kill -s CONT -- "-$hpgid" 2>/dev/null
   fi
@@ -130,19 +162,25 @@ signal_holder() {
 }
 
 # reclaim_holder: end a holder past its reclaim cap and take its lock (fd 9).
-# rc 1, nothing signalled, when the pid no longer runs this wrapper on $lock
-# (its record is stale or the pid was reused); rc 1 when the lock stays held.
+# rc 1, nothing signalled, when the record has no st= (an older wrapper), the
+# pid does not run this wrapper on $lock, does not hold its flock, or is not
+# the process the record names (a stale record, a reused pid); rc 1 when the
+# lock stays held.
 reclaim_holder() {
-  local a args=() own=0 w="${CRON_NO_STACK_RECLAIM_WAIT_S:-10}"
+  local args=() own=0 i w="${CRON_NO_STACK_RECLAIM_WAIT_S:-10}"
   [[ "$w" =~ ^[0-9]{1,4}$ ]] || w=10
-  [[ "$hpid" =~ ^[0-9]+$ ]] && mapfile -d '' args <"/proc/$hpid/cmdline" 2>/dev/null
-  for a in "${args[@]}"; do [ "$a" = "$lock" ] && own=1; done
-  [ "$own" = 1 ] || { say "WARN pid ${hpid:-?} does not run cron-no-stack.sh on $lock: nothing reclaimed"; return 1; }
-  [[ "$hpgid" =~ ^[0-9]+$ ]] || say "INFO the record names no job group (an older wrapper): ending pid $hpid alone"
-  signal_holder TERM
+  [[ "$hpid" =~ ^[0-9]+$ && "$hst" =~ ^[0-9]+$ ]] || { say "WARN the record of $lock names no pid or no start time st= (an older wrapper): nothing reclaimed"; return 1; }
+  mapfile -d '' args <"/proc/$hpid/cmdline" 2>/dev/null
+  for i in 0 1; do
+    [ "${args[i]-}" ] && [ "${args[i]##*/}" = cron-no-stack.sh ] && [ "${args[i+1]-}" = "$lock" ] && own=1
+  done
+  [ "$own" = 1 ] || { say "WARN pid $hpid does not run cron-no-stack.sh on $lock: nothing reclaimed"; return 1; }
+  holds_lock "$hpid" || { say "WARN pid $hpid does not hold the flock of $lock: nothing reclaimed"; return 1; }
+  [[ "$hpgid" =~ ^[0-9]+$ ]] || say "INFO the record names no job group: ending pid $hpid alone"
+  signal_holder TERM || return 1
   flock -w "$w" 9 && return 0
   say "WARN the holder kept $lock $w s after TERM: KILL"
-  signal_holder KILL
+  signal_holder KILL || return 1
   flock -w "$w" 9
 }
 
@@ -169,6 +207,7 @@ if ! flock -n 9; then
   hstart="$(sed -n 's/.*start=\([0-9]*\).*/\1/p' <<<"$rec")"
   hjob="$(sed -n 's/.*job=\([^ ]*\).*/\1/p' <<<"$rec")"
   hpgid="$(sed -n 's/.* pgid=\([0-9]*\).*/\1/p' <<<"$rec")"
+  hst="$(sed -n 's/.* st=\([0-9]*\).*/\1/p' <<<"$rec")"
   max="$(sed -n 's/.* max=\([0-9][0-9]*\).*/\1/p' <<<"$rec")"
   # a max test(1) cannot compare (empty, not digits, over 9 digits) falls back
   # to the default, a bad default to 1800: a hung holder always alerts
@@ -205,11 +244,12 @@ if ! flock -n 9; then
 fi
 [ ! -e "$lock.stuck" ] || rm -f "$lock.stuck"
 job="${1##*/}"
-printf 'pid=%s start=%s job=%s\n' "$$" "$EPOCHSECONDS" "$job" >"$lock"
+proc_st "$$"
+printf 'pid=%s start=%s job=%s st=%s\n' "$$" "$EPOCHSECONDS" "$job" "$st" >"$lock"
 # The job in its own session, so a reclaim ends its group and nothing else:
 # the child adds its pid, the new group id, to the record before it execs
 # setsid (no fork: the child is no group leader), and the job runs from there.
-{ printf 'pid=%s start=%s job=%s pgid=%s\n' "$$" "$EPOCHSECONDS" "$job" "$BASHPID" >"$lock"
+{ printf 'pid=%s start=%s job=%s pgid=%s st=%s\n' "$$" "$EPOCHSECONDS" "$job" "$BASHPID" "$st" >"$lock"
   CRON_NO_STACK_LOCK="$lock" exec setsid "$@"; } 9>&- &
 cpid=$!
 # A signal to this wrapper (cron's group stopped, a reclaim) reaches the job.

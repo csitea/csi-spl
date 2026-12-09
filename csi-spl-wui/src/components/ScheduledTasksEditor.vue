@@ -160,7 +160,7 @@ function recount() {
   countTimer = setTimeout(() => {
     if (props.instance) return
     const tok = latest.next()
-    void api.previewTask({ object: f.object, where: f.where, q: f.query })
+    void api.tasks('preview', { object: f.object, where: f.where, q: f.query })
       .then((r) => { if (latest.isLatest(tok)) count.value = r })
       .catch(() => { if (latest.isLatest(tok)) count.value = null })
   }, 400)

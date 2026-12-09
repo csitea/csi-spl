@@ -82,9 +82,8 @@ import { nextMenuIndex } from '~/utils/user-menu'
 import { applyPopover, focusWithoutScroll, readViewport } from '~/utils/place-popover'
 import { usePhone } from '~/composables/useTouchUi'
 import type { UiIconName } from '~/utils/uiIcons'
-import { useAddToNote } from '~/composables/useAddToNote'
+import { useAddToNote, useScheduledTasksDialog } from '~/composables/useAddToNote'
 import { ADD_TO_NOTE_ID, channelNoteLink } from '~/utils/add-to-note.mjs'
-import { useScheduledTasksDialog } from '~/composables/useScheduledTasksDialog'
 
 const props = defineProps<{
   menuId: string

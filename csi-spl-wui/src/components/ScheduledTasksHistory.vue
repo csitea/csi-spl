@@ -50,7 +50,7 @@ const error = ref('')
 
 onMounted(async () => {
   try {
-    const out = props.instance ? await api.instanceTasks('runs', props.task.task_id) : await api.listTaskRuns(props.task.task_id)
+    const out = props.instance ? await api.tasks('instance', 'runs', props.task.task_id) : await api.tasks('runs', props.task.task_id)
     runs.value = Array.isArray(out?.runs) ? out.runs : []
   } catch (e) {
     error.value = taskErrorKey(e)

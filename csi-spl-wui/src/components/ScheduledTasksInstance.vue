@@ -79,7 +79,7 @@ function apply(settings: Record<string, unknown>) {
 
 onMounted(async () => {
   try {
-    const out = await api.instanceTasks('settings')
+    const out = await api.tasks('instance', 'settings')
     shown.value = instanceSectionShown(out)
     if (shown.value && out?.settings) apply(out.settings)
   } catch {
@@ -105,7 +105,7 @@ async function save() {
   const settings: Record<string, unknown> = { 'tasks.enabled': Boolean(vals['tasks.enabled']), 'tasks.allowed_actions': actions.value, 'tasks.overrides': overridesValue() }
   for (const k of NUMBER_KEYS) settings[k] = Number(vals[k])
   try {
-    const out = await api.instanceTasks('put-settings', settings)
+    const out = await api.tasks('instance', 'put-settings', settings)
     if (out?.settings) apply(out.settings)
   } catch (e) {
     error.value = taskErrorKey(e)

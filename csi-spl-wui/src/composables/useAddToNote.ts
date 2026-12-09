@@ -22,6 +22,7 @@ import { h, render } from 'vue'
 import type { NoteLinkIn } from '~/stores/notes'
 import { hostTenant, useSpoolApi } from '~/composables/useSpoolApi'
 import { useSessionStore } from '~/stores/session'
+import type { TaskScope } from '~/utils/scheduled-tasks'
 
 type Picker = { show(link: NoteLinkIn): void }
 type NotesState = 'unknown' | 'on' | 'off'
@@ -78,4 +79,34 @@ export function useAddToNote() {
   }
 
   return { offered, probe, open, workspace }
+}
+
+/*
+ * Spec 187 6.2 (D21, D23; row S8, SPL-7559): the ONE "Scheduled tasks"
+ * dialog, opened from a channel row's and a topic card's menu
+ * (SidebarRowMenu, MessageMenu), an issue's and an epic's menu
+ * (useIssueCtxMenu) and the open issue's buttons (IssueDetailActions).
+ * open(scope) lists that object's tasks; openIssue(row) binds epic:<KEY> for
+ * a level-1 row, key:<KEY> for any other (task-scope.mjs, applied in the
+ * lazy mount module, so the first screen carries no mapping).
+ *
+ * It lives in this module, not its own: every place that offers it already
+ * loads this one on the first screen, and a module of its own was a home
+ * chunk of 0.4 KB gzip (R7 g-885 W1, ci_home_gzip_kb). The dialog is mounted
+ * by utils/scheduled-tasks-mount.ts, fetched on the first open, which holds
+ * the dialog's import and its preload list.
+ */
+type TaskIssue = { key?: string, level?: number, top?: boolean } | null | undefined
+let tasksDialog: Promise<{ show(scope: TaskScope | null, issue?: TaskIssue): void }> | null = null
+
+export function useScheduledTasksDialog() {
+  const nuxt = useNuxtApp()
+
+  function open(scope: TaskScope | null, issue?: TaskIssue) {
+    if (!import.meta.client) return
+    tasksDialog ||= import('~/utils/scheduled-tasks-mount').then((m) => m.mountTasksDialog(nuxt.vueApp._context))
+    void tasksDialog.then((d) => d.show(scope, issue)).catch(() => { tasksDialog = null })
+  }
+
+  return { open, openIssue: (issue: TaskIssue) => open(null, issue) }
 }

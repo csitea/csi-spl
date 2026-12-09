@@ -10,7 +10,7 @@ import { useIssueMenu, type IssueMenuTarget } from '~/composables/useIssueMenu'
 import { issueTarget } from '~/composables/useIssueActConfirm'
 import type { IssueMenuItem } from '~/components/IssueRowMenu.vue'
 import type { IssuesApi } from '~/composables/issuesPageTypes'
-import { useScheduledTasksDialog } from '~/composables/useScheduledTasksDialog'
+import { useScheduledTasksDialog } from '~/composables/useAddToNote'
 
 /**
  * SPL-1226: the right-click / long-press context menu of a row, a card, the

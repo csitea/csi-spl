@@ -119,7 +119,7 @@ ok('CONTROL: mock refuses to archive the operator workspace (409 self)', self &&
 
 /* the pane is the third kind of the ONE right-pane section, and lazy */
 const layout = readFileSync(new URL('../../src/layouts/default.vue', import.meta.url), 'utf8')
-ok('the layout mounts OperatorPane in the one section chain', /<OperatorPane v-else-if="section === OPERATOR"/.test(layout))
+ok('the layout mounts OperatorPane in the one section chain', /<OperatorPane v-else-if="section === OPERATOR && te\('operator\.search'\)"/.test(layout))
 ok('the layout loads OperatorPane lazily', /defineAsyncComponent\(\(\) => import\('@\/components\/OperatorPane\.vue'\)\)/.test(layout))
 const sidebar = readFileSync(new URL('../../src/components/ChannelSidebar.vue', import.meta.url), 'utf8')
 ok('the rail button shows only when the pane store says visible', /v-if="operatorPane\.visible"[\s\S]{0,200}data-testid="operator-console-open"/.test(sidebar))

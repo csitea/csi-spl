@@ -81,7 +81,8 @@ describe('first-screen graph', () => {
     /* OperatorPane.vue built each vendor label as a prefix plus the vendor, so the prefix rule
        kept all 34 tenant_settings.split_* keys (the Agent split page's texts) in core */
     const { AGENT_CAP_VENDORS, AGENT_CAP_VENDOR_LABELS } = await import('../../src/utils/agent-caps.mjs')
-    assert.ok(reached.has('components/OperatorPane.vue'))
+    /* SPL-7577: OperatorPane.vue itself is on demand now; agent-caps.mjs, which names the labels, is still reached */
+    assert.ok(reached.has('utils/agent-caps.mjs'))
     const leaves = new Set(leafKeys(en))
     for (const v of AGENT_CAP_VENDORS) {
       const k = AGENT_CAP_VENDOR_LABELS[v]
@@ -125,6 +126,23 @@ describe('split', () => {
       assert.ok(c.every((k) => keep.has(k)) && m.every((k) => !keep.has(k)), f)
     }
   })
+  it('keeps the channel Properties dialog, the operator console and the release notes out of core: only their gate keys stay (SPL-7577)', () => {
+    /* in core their 153 keys put about 1.5 KB on ci_home_gzip_kb; the row menu's Properties
+       label is the dialog title and stays */
+    for (const p of ['components/ChannelPropertiesDialog.vue', 'components/OperatorPane.vue', 'components/ReleaseNotesDialog.vue']) {
+      assert.ok(!reached.has(p), p)
+    }
+    /* the console's own form, list and confirm texts; the rail button label and the readiness
+       lines (utils/operator-console.mjs, reached through stores/operator-pane) stay */
+    for (const k of ['operator.title', 'operator.create', 'operator.status_all']) assert.equal(keep.has(k), false, k)
+    assert.equal(keep.has('operator.open'), true)
+    assert.equal(keep.has('release_notes.title'), false)
+    assert.equal(keep.has('release_notes.open'), true)
+    /* boxes_error.* stays: utils/tenant-settings.mjs, which the first screen reaches, builds those keys */
+    const inCore = leafKeys(en).filter((k) => k.startsWith('channels.properties.') && !k.startsWith('channels.properties.boxes_error.') && keep.has(k))
+    assert.deepEqual(inCore, ['channels.properties.people_tab'])
+    assert.equal(keep.has('sidebar.row_menu.properties'), true)
+  })
   it('keeps the local dev toolbar out of core: a deployed page never downloads its text (spec 148 B7)', () => {
     assert.ok(![...keep].some((k) => k.startsWith('dev_toolbar.')), [...keep].filter((k) => k.startsWith('dev_toolbar.')).join(' '))
   })
@@ -145,9 +163,15 @@ describe('loader gates', () => {
     assert.ok(!isFirstScreenRoute({ name: undefined }))
   })
   it('the Settings modal is mounted only on ?settings=, which the loader awaits', () => {
-    assert.deepEqual(Object.keys(ON_DEMAND_COMPONENTS), ['components/SettingsDialog.vue', 'components/ChannelWorkspaceMoveDialog.vue', 'components/StatusPicker.vue', 'components/ComposerStatusLine.vue', 'components/DemoIntro.vue', 'components/AttachmentRemoveX.vue', 'components/PollBody.vue', 'components/PollForm.vue', 'components/TopicTagsBar.vue', 'components/SearchErrorNotice.vue', 'components/PlainErrorNotice.vue', 'components/AwaitReply.vue', 'components/FeedEmpty.vue', 'components/ComposerDraftState.vue', 'components/TabletStrip.vue', 'components/OfflineBanner.vue', 'components/DevToolbar.vue', 'utils/topic-lane.mjs', 'components/TopicCloseConfirm.vue', 'utils/topic-free-notice.mjs', 'utils/topic-free.mjs'])
+    assert.deepEqual(Object.keys(ON_DEMAND_COMPONENTS), ['components/SettingsDialog.vue', 'components/ChannelWorkspaceMoveDialog.vue', 'components/ChannelPropertiesDialog.vue', 'components/OperatorPane.vue', 'components/ReleaseNotesDialog.vue', 'components/StatusPicker.vue', 'components/ComposerStatusLine.vue', 'components/DemoIntro.vue', 'components/AttachmentRemoveX.vue', 'components/PollBody.vue', 'components/PollForm.vue', 'components/TopicTagsBar.vue', 'components/SearchErrorNotice.vue', 'components/PlainErrorNotice.vue', 'components/AwaitReply.vue', 'components/FeedEmpty.vue', 'components/ComposerDraftState.vue', 'components/TabletStrip.vue', 'components/OfflineBanner.vue', 'components/DevToolbar.vue', 'utils/topic-lane.mjs', 'components/TopicCloseConfirm.vue', 'utils/topic-free-notice.mjs', 'utils/topic-free.mjs'])
     /* SPL-7236: a channel row's Move to workspace dialog mounts only once its strings are merged */
     assert.match(read('src/components/ChannelSidebar.vue'), /<LazyChannelWorkspaceMoveDialog\s+v-if="[^"]*&& te\('channel_move\.title'\)"/)
+    /* SPL-7577: a channel row's Properties dialog mounts only once its strings are merged */
+    assert.match(read('src/components/ChannelSidebar.vue'), /<ChannelPropertiesDialog\s+v-if="[^"]*&& te\('channels\.properties\.people_tab'\)"/)
+    /* SPL-7577: the operator console mounts, and the release notes modal opens, only once their strings are merged */
+    assert.match(read('src/layouts/default.vue'), /<OperatorPane v-else-if="section === OPERATOR && te\('operator\.search'\)" \/>/)
+    assert.match(read('src/components/ReleaseNotesDialog.vue'), /<UiDialog :open="open && ready"/)
+    assert.match(read('src/components/ReleaseNotesDialog.vue'), /const ready = computed\(\(\) => te\('release_notes\.col_time'\)\)/)
     /* SPL-2149: the offline strip renders only once its strings are merged */
     assert.match(read('src/components/OfflineBanner.vue'), /const ready = computed\(\(\) => te\('offline\.banner\.title'\)\)/)
     /* SPL-2145: the tablet strip's expand button says the core "Channels" until its own string is merged */

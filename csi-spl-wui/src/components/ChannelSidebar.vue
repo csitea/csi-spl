@@ -677,9 +677,10 @@
     <!-- SPL-1204: like LazyChannelConfirmDialog above, gate on the target so the
          async chunk loads on the first Properties open, not on every sidebar
          mount; it stays mounted after (channel_id persists) so the close
-         animation still plays. -->
+         animation still plays. SPL-7577: it mounts once its words are merged
+         (te(), ON_DEMAND_COMPONENTS) -->
     <ChannelPropertiesDialog
-      v-if="propertiesChannel.channel_id"
+      v-if="propertiesChannel.channel_id && te('channels.properties.people_tab')"
       v-model:open="propertiesOpen"
       :channel-id="propertiesChannel.channel_id"
       :name="propertiesChannel.name"

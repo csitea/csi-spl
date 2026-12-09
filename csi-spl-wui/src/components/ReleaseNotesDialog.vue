@@ -58,7 +58,7 @@
      list, Escape in the list closes the dialog as before. Kept in this
      dialog's own handler (spec 103 may fold it into the app-wide keys). -->
 <template>
-  <UiDialog :open="open" :title="t('release_notes.title')" size="xl" @update:open="onOpen">
+  <UiDialog :open="open && ready" :title="t('release_notes.title')" size="xl" @update:open="onOpen">
     <div ref="rootEl" class="rn" :class="{ 'rn--phone': narrow, 'rn--back': note || openedVersion }" data-test="release-notes">
       <template v-if="note">
         <button type="button" class="rn__back" data-test="release-note-back" @click="showList">
@@ -245,7 +245,10 @@ const props = withDefaults(defineProps<{
 }>(), { initialRef: '' })
 const emit = defineEmits<{ 'update:open': [boolean] }>()
 
-const { t } = useI18n({ useScope: 'global' })
+const { t, te } = useI18n({ useScope: 'global' })
+/* SPL-7577: its words are in the second catalogue (i18n-first-screen
+   ON_DEMAND_COMPONENTS); an open before they are merged shows once they are */
+const ready = computed(() => te('release_notes.col_time'))
 const api = useSpoolApi()
 const config = useRuntimeConfig()
 const localePath = useLocalePath()

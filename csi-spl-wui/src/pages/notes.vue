@@ -165,7 +165,6 @@
 </template>
 
 <script setup lang="ts">
-import { topicPlaceHref } from '~/utils/topic-place-href.mjs'
 import { filterNotes, useNotesStore } from '~/stores/notes'
 import type { NoteSummary } from '~/stores/notes'
 import { movePlacement, dropPlacement, drawnAbove, notePriority } from '~/utils/note-order.mjs'
@@ -290,7 +289,7 @@ function onContextMenu(id: string, e: MouseEvent) {
 /* 2.10 (SPL-5255): Archive and Delete act at once, no confirm, then the Undo
    snackbar; D2: Undo of a Delete sends nothing, its DELETE goes when the
    snackbar ends. Turn into a discussion: its snackbar's Open goes to the topic. */
-const acts = useNoteActions({ onOpenTopic: (taskId) => { void router.push(topicPlaceHref(taskId, {}, localePath)) } })
+const acts = useNoteActions({ onOpenTopic: (taskId) => { void router.push(localePath('/m/' + encodeURIComponent(taskId))) } })
 const toastView = computed(() => (acts.toast.value ? noteToastView(acts.toast.value) : noteToastView({ kind: 'failed', id: '', seq: 0 })))
 function onDelete(id: string | string[]) {
   const ids = typeof id === 'string' ? [id] : id

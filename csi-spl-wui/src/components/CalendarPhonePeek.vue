@@ -140,7 +140,6 @@
 </template>
 
 <script setup lang="ts">
-import { topicPlaceHref } from '~/utils/topic-place-href.mjs'
 import { useSpoolApi } from '~/composables/useSpoolApi'
 import type { CalendarItem } from '~/utils/calendar-mock.mjs'
 import { calAddDays } from '~/utils/calendar-year.mjs'
@@ -191,7 +190,7 @@ const issueTo = computed(() => localePath(issuePageHref(props.event?.issue_key |
 const topicTo = computed(() => {
   const id = calDiscussionRef(props.event?.topic_id)
   /* SPL-7357 (owner msg 5416648d: "just an extra step"): straight to the topic's split view */
-  return id ? topicPlaceHref(id, {}, localePath) : ''
+  return id ? localePath('/m/' + encodeURIComponent(id)) : ''
 })
 const issueLinks = computed(() => {
   const keys = Array.isArray(props.event?.issue_keys) ? props.event.issue_keys : []

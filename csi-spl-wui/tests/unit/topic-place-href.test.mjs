@@ -32,6 +32,7 @@ test('no in-app caller of the brief links a topic to /t/ any more', () => {
   for (const f of files) {
     const text = readFileSync(new URL('../../' + f, import.meta.url), 'utf8')
     assert.doesNotMatch(text, /['"`]\/t\/['"`$]|`\/t\/\$\{/, f + ' still builds a /t/ link')
-    assert.match(text, /topicPlaceHref\(/, f + ' does not use topicPlaceHref')
+    /* topicPlaceHref, or (no channel known) the /m/<id> it gives, written out: initial-JS budget */
+    assert.match(text, /topicPlaceHref\(|['`]\/m\/(['`]|\$\{)/, f + ' links neither topicPlaceHref nor /m/<id>')
   }
 })

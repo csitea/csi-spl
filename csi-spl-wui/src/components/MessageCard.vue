@@ -341,7 +341,7 @@
         class="msg-moved msg-dm-ref"
         data-testid="msg-dm-ref"
         :data-ref-task-id="msg.ref_task_id"
-      ><NuxtLink :to="topicPlaceHref(String(msg.ref_task_id || ''), {}, localePath)" :title="dmRefTip" @click.stop>{{ dmRefText }}</NuxtLink></p>
+      ><NuxtLink :to="localePath('/m/' + encodeURIComponent(String(msg.ref_task_id || '')))" :title="dmRefTip" @click.stop>{{ dmRefText }}</NuxtLink></p>
       <!-- dc6d5e3f: a channel line between the reader and this DM's agent, shown
            here as a pointer - one stored reply, opened in its topic -->
       <p
@@ -600,7 +600,6 @@
 <script setup lang="ts">
 /* r13-01: each part of the card is a composable (src/composables/useCard*.ts);
    the header and the menu flags stay here; r19-04: pointer / click routing is useCardPointer.ts. */
-import { topicPlaceHref } from '~/utils/topic-place-href.mjs'
 import { formatIsoTs, formatMsgListTs, formatTopicTs, headerRecipientOf, phoneCardTime, shownPerson } from '~/utils/channel-feed.mjs'
 import { useMobileStack } from '~/composables/useMobileStack'
 import { useHumanNames } from '~/composables/useHumanNames'

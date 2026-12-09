@@ -6,7 +6,6 @@
 // deleted one opens the "no longer exists" page (msg 28b479fd).
 
 import { tenantUrl } from './tenant-host.mjs'
-import { topicPlaceHref } from './topic-place-href.mjs'
 
 /** a topic id */
 const TOPIC_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
@@ -65,11 +64,16 @@ export function shortTopic(id) {
 /**
  * Where a link opens: the topic in its channel's split view (SPL-7357: the
  * /t/ page is gone as a destination). A deleted discussion opens no page:
- * the panel says it no longer exists, in place.
+ * the panel says it no longer exists, in place. topicPlaceHref's output
+ * (utils/topic-place-href.mjs), written out, so that helper has one importer
+ * and is no shared chunk the entry lists (initial-JS budget, SPL-7357).
  * @param {{ task_id: string, channel?: string }} d
  */
 export function discussionPath(d) {
-  return topicPlaceHref(d.task_id, { channel: d.channel || '' })
+  const task = String(d.task_id || '').trim()
+  const channel = String(d.channel || '').trim()
+  if (!task) return ''
+  return channel ? `/channel/${encodeURIComponent(channel)}?topic=${encodeURIComponent(task)}` : `/m/${encodeURIComponent(task)}`
 }
 
 /**

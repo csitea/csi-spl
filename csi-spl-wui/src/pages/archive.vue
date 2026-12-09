@@ -67,7 +67,6 @@ import { archivedRow, topicErrorKey, topicFrameDrops, withoutCards } from '~/uti
 import { isoDateTime } from '~/utils/date-iso.mjs'
 import { withSessionRetry } from '~/utils/live-follow.mjs'
 import { createLatest } from '~/utils/latest-only.mjs'
-import { topicPlaceHref } from '~/utils/topic-place-href.mjs'
 
 type Row = ReturnType<typeof archivedRow>
 
@@ -118,7 +117,7 @@ function topicIdOf(r: Row) {
 
 function openPath(r: Row) {
   /* SPL-7357: a new tab opens it in its channel's split view, not the old /t/ page */
-  return topicPlaceHref(topicIdOf(r), {}, localePath)
+  return localePath('/m/' + encodeURIComponent(topicIdOf(r)))
 }
 
 /* TopicPane's mock path reads the channel store, not its own fetch.

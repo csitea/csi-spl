@@ -12,6 +12,10 @@
 //
 // /t/<task_id> stays only as the landing of old links (pages/t/[task_id].vue
 // redirects the same way). Pure, so the unit suite runs it.
+//
+// Only the palette imports this; every other caller writes the same path
+// itself (/m/<id>, or the issue discussions' channel link), so this is no
+// shared chunk the entry has to list (initial-JS budget, SPL-7357).
 
 /**
  * @param {string} taskId the topic

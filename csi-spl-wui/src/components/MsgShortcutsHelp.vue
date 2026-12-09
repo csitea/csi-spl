@@ -35,7 +35,7 @@
 <script setup lang="ts">
 import UiDialog from '~/components/UiDialog.vue'
 import { FLOW_SHORTCUTS, ISSUE_SHORTCUTS, MSG_SHORTCUTS, NAV_SHORTCUTS } from '~/utils/msg-shortcuts.mjs'
-import { useMsgShortcutsHelp } from '~/composables/useMsgShortcuts'
+import { useMsgShortcutsHelp } from '~/composables/useMsgShortcutsHelp'
 
 const { t } = useI18n({ useScope: 'global' })
 const open = useMsgShortcutsHelp()

@@ -21,7 +21,7 @@
 // message actions' (Shift + H, Shift + K, Shift + L ...), so h j k l match
 // only without Shift. ArrowLeft / ArrowRight are not mapped: they step table
 // columns and resize dividers today (spec 103 section 5).
-import { inTypingOrOverlay, shortcutsOn } from './msg-shortcuts.mjs'
+import { inTypingOrOverlay, shortcutsOn } from './msg-shortcuts-core.mjs'
 
 /** How long the first `g` of `g g` waits for the second, in ms. */
 export const VIM_GG_MS = 500

@@ -38,6 +38,11 @@
 // The key map and the matching rules live here so node can test them; the
 // listener is composables/useMsgShortcuts.ts.
 import { msgMenuItems } from './msg-menu.mjs'
+import { inTypingOrOverlay } from './msg-shortcuts-core.mjs'
+
+// SPL-7606: the switch and the field check live in msg-shortcuts-core.mjs
+// (first-screen code reads them there); named here too for every other importer.
+export { inTypingOrOverlay, shortcutsOn } from './msg-shortcuts-core.mjs'
 
 /**
  * The keys, in the order the help list shows them. `items` are the menu item
@@ -80,21 +85,6 @@ const BY_ITEM = new Map(MSG_SHORTCUTS.flatMap((s) => s.items.map((id) => [id, s.
 export function shortcutHint(itemId) {
   const k = BY_ITEM.get(String(itemId || ''))
   return k ? `⇧${k}` : ''
-}
-
-/** The `keyboard_shortcuts` session claim: only a literal false turns them off (null = never picked = on). */
-export function shortcutsOn(claim) {
-  return claim !== false
-}
-
-const TYPING = 'input, textarea, select, [contenteditable=""], [contenteditable="true"], [contenteditable="plaintext-only"], [role="textbox"], [role="combobox"]'
-const OVERLAY = '[role="menu"], [role="dialog"], [role="alertdialog"], [role="listbox"], dialog'
-
-/** Is the caret in a text field (or inside an open menu / dialog)? */
-export function inTypingOrOverlay(el) {
-  if (!el || typeof el.closest !== 'function') return false
-  if (el.isContentEditable) return true
-  return Boolean(el.closest(TYPING) || el.closest(OVERLAY))
 }
 
 /** The Latin letter a Shift + key press names, '' when none (layout-independent fallback on `code`). */

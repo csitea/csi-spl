@@ -3,7 +3,7 @@ import type { RouteLocationNormalizedLoaded } from 'vue-router'
 import type { Issue } from '~/utils/issues.mjs'
 import { tabForPath } from '~/utils/sidebar-tabs.mjs'
 import { issueShortcutFor } from '~/utils/msg-shortcuts.mjs'
-import { useMsgShortcutsHelp } from '~/composables/useMsgShortcuts'
+import { useMsgShortcutsHelp } from '~/composables/useMsgShortcutsHelp'
 import type { IssuePickerMenu } from '~/composables/issuesPageTypes'
 
 /**

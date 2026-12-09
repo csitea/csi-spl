@@ -95,7 +95,7 @@ class AgentModelTest(unittest.TestCase):
         self.assertRed(block, "unknown vendor 'cursor'")
 
     def test_an_unverified_vendor_with_a_model_is_red(self):
-        for vendor in ("qwen", "codex"):
+        for vendor in ("qwen",):
             block = copy.deepcopy(EMPTY)
             block["default"][vendor] = "some-model"
             with self.subTest(vendor=vendor, where="default"):
@@ -109,6 +109,13 @@ class AgentModelTest(unittest.TestCase):
         block = copy.deepcopy(EMPTY)
         block["default"]["agy"] = "gemini-4-neon-high"
         self.assertEqual(self.assertGreen(block).default["agy"], "gemini-4-neon-high")
+
+    def test_codex_takes_a_model(self):
+        block = copy.deepcopy(EMPTY)
+        block["by_kind"] = {"tests": {"codex": "gpt-6-luna"}}
+        self.assertEqual(
+            self.assertGreen(block).by_kind["tests"]["codex"], "gpt-6-luna"
+        )
 
     def test_an_unknown_key_is_red(self):
         block = copy.deepcopy(EMPTY)

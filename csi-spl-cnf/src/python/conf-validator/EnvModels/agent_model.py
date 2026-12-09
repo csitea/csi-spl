@@ -29,8 +29,9 @@ KINDS = (
 # spec 184 7.1.2: anything else never reaches a command line
 MODEL_RX = re.compile(r"^[A-Za-z0-9._:/-]{1,80}$")
 # spec 184 7.1.3: no measured model words yet (row M0 fills them); such a
-# vendor holds only "". agy is measured (10.1 item 2: --model '<id>').
-UNVERIFIED_VENDORS = ("qwen", "codex")
+# vendor holds only "". agy is measured (10.1 item 2: --model '<id>'), codex
+# too (its -m/--model, codex 0.172.0, SPL-7545).
+UNVERIFIED_VENDORS = ("qwen",)
 
 
 def check_model(vendor, model, where):

@@ -112,10 +112,10 @@ run out spool_model_args mistral mistral-large
 eq "7c. mistral, the env assignment" "VIBE_ACTIVE_MODEL='mistral-large'" "$out"
 run out spool_model_args agy gemini-4-neon-high
 eq "7c2. agy, measured (spec 184 10.1)" "--model 'gemini-4-neon-high'" "$out"
-for v in qwen codex; do
-  run out spool_model_args "$v" some-model
-  eq "7d. $v (UNVERIFIED until M0): nothing, exit 0" "0:" "$RC:$out"
-done
+run out spool_model_args codex gpt-6-luna
+eq "7c3. codex, its -m/--model (SPL-7545)" "--model 'gpt-6-luna'" "$out"
+run out spool_model_args qwen some-model
+eq "7d. qwen (UNVERIFIED until M0): nothing, exit 0" "0:" "$RC:$out"
 for v in $SPOOL_SPAWN_KINDS; do
   run out spool_model_args "$v" ""
   eq "7e. $v, empty model: nothing, exit 0" "0:" "$RC:$out"

@@ -116,13 +116,13 @@ try {
   const grok = await cellState(p, cell('tests', 'grok'))
   const claude = await cellState(p, cell('tests', 'claude'))
   const grokLine = await text(p, '[data-test=agent-model-reading-grok]')
-  const codexLine = await text(p, '[data-test=agent-model-reading-codex]')
-  const codex = await cellState(p, cell('tests', 'codex'))
+  const qwenLine = await text(p, '[data-test=agent-model-reading-qwen]')
+  const qwen = await cellState(p, cell('tests', 'qwen'))
   const lists = await p.$$eval('datalist, [list]', (es) => es.length)
-  ok('2 grok offers its newest reading (box-b, 2026-11-27 18:02 UTC, CLI 1.0.92) after the empty option; codex has none yet; no datalist',
-    grok.options.join() === ',grok-4.7,grok-4.6' && claude.options.join() === ',fable,opus,sonnet' && codex.options.join() === '' &&
+  ok('2 grok offers its newest reading (box-b, 2026-11-27 18:02 UTC, CLI 1.0.92) after the empty option; qwen has none yet; no datalist',
+    grok.options.join() === ',grok-4.7,grok-4.6' && claude.options.join() === ',fable,opus,sonnet' && qwen.options.join() === '' &&
     lists === 0 && grokLine === 'Grok: models read 2026-11-27 18:02 UTC on box-b, CLI 1.0.92' &&
-    codexLine === 'Codex: no box has read its models yet', { grok: grok.options, claude: claude.options, codex: codex.options, lists, grokLine, codexLine })
+    qwenLine === 'Qwen: no box has read its models yet', { grok: grok.options, claude: claude.options, qwen: qwen.options, lists, grokLine, qwenLine })
 
   // 2b. SPL-7447 (owner HUM-10, t1 bec13d31): every vendor with a list source shows its models in every kind's
   // select: claude (Anthropic aliases), grok, mistral and agy (Google Antigravity: Google and Anthropic ids)
@@ -131,6 +131,8 @@ try {
     grok: ',grok-4.7,grok-4.6',
     mistral: ',mistral-large-latest,mistral-large,mistral-vibe-cli-latest,mistral-medium-3.5',
     agy: ',gemini-4-neon-high,gemini-4-carbon-medium,gemini-pro-orchestrator,claude-opus-5-5-high,claude-sonnet-5-5-medium',
+    /* SPL-7545 (owner HUM-10, t1 bec13d31 msg 21cb084d): Codex offered only "CLI default"; its box reading now fills it */
+    codex: ',gpt-6-luna,gpt-5.6-luna',
   }
   for (const [v, opts] of Object.entries(want)) {
     const got = []
@@ -178,17 +180,17 @@ try {
   const cleared = { v: await value(p, cell('tests', 'grok')), ph: (await cellState(p, cell('tests', 'grok'))).emptyLabel, cc: await value(p, cell('complex_coding', 'claude')) }
   ok('6 an emptied cell saves as the CLI default, the others stay', cleared.v === '' && cleared.ph === en.models_cli_default && cleared.cc === 'opus', cleared)
 
-  // 6b. a stored model no reading holds (codex has none) is still the selected option after the page reloads its cells:
+  // 6b. a stored model no reading holds (qwen has none) is still the selected option after the page reloads its cells:
   //     opening the page never drops or changes it, and Save stays off
-  await chooseUnread(p, cell('complex_coding', 'codex'), 'legacy-model-1')
+  await chooseUnread(p, cell('complex_coding', 'qwen'), 'legacy-model-1')
   await p.click('[data-test=agent-models-save]')
   await p.waitForFunction(() => document.querySelector('[data-test=agent-models-save]')?.disabled === true, { timeout: 5000 }).catch(() => null)
   await p.click('[data-test=tenant-settings-nav-channels]')
   await p.waitForSelector('[data-test=tenant-channel-row]', { visible: true, timeout: 10000 })
   await p.click('[data-test=tenant-settings-nav-split]')
-  await p.waitForSelector(cell('complex_coding', 'codex'), { visible: true, timeout: 10000 })
-  await p.waitForFunction((s) => document.querySelector(s)?.value === 'legacy-model-1', { timeout: 5000 }, cell('complex_coding', 'codex')).catch(() => null)
-  const kept = await cellState(p, cell('complex_coding', 'codex'))
+  await p.waitForSelector(cell('complex_coding', 'qwen'), { visible: true, timeout: 10000 })
+  await p.waitForFunction((s) => document.querySelector(s)?.value === 'legacy-model-1', { timeout: 5000 }, cell('complex_coding', 'qwen')).catch(() => null)
+  const kept = await cellState(p, cell('complex_coding', 'qwen'))
   const keptOff = await saveOff(p)
   ok('6b a stored model missing from the reading is still the selected option, and Save stays off',
     kept.tag === 'SELECT' && kept.selected === 'legacy-model-1' && kept.options.join() === ',legacy-model-1' && keptOff === true, { ...kept, keptOff })

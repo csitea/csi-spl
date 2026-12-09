@@ -6,7 +6,7 @@
 # @description (no paid call; as the agent user, SPOOL_AGENT_USER of box.env,
 # @description through `sudo -n -u` when it is not the running user), then
 # @description spool_agent_models_report sends the box's PUT on its own upload
-# @description token. qwen and codex have no list source (exit 4): SKIP.
+# @description token. qwen has no list source (exit 4): SKIP.
 # @description The hub settings are the token burn's push.env
 # @description (do_spl_token_burn_push_env): SPOOL_HUB_URL, SPOOL_BOX_ID,
 # @description SPOOL_TENANT, the desk's spool root, keys and spool binary.
@@ -155,21 +155,24 @@ _agent_models_report_home() {
 }
 
 # _agent_models_report_fp -> one line that changes when a CLI is updated: per
-# CLI its resolved binary and mtime, the hash of the model ids in grok's cache
-# and the mtime of mistral's config (an unreadable one reads as empty, the
+# CLI its resolved binary and mtime, the hash of the model ids in grok's and
+# codex's caches and the mtime of mistral's config (an unreadable one reads as empty, the
 # same every minute). Grok's cache by its ids, never its mtime: grok rewrites
 # it (fetched_at) at every start, so its mtime made the report due every
-# 2-4 minutes on a box with grok seats (SPL-7447).
+# 2-4 minutes on a box with grok seats (SPL-7447). Codex rewrites its cache
+# (fetched_at, etag) the same way, so it too counts by its listed ids.
 _agent_models_report_fp() {
   local home c b
   _agent_models_report_init || return 1
   home="$(_agent_models_report_home)"
-  for c in CLAUDE_BIN:claude GROK_BIN:grok MISTRAL_BIN:vibe AGY_BIN:agy; do
+  for c in CLAUDE_BIN:claude GROK_BIN:grok MISTRAL_BIN:vibe AGY_BIN:agy CODEX_BIN:codex; do
     b="$(SPOOL_AGENT_HOME="$home" _agent_models_bin "${c%%:*}" "${c#*:}")" && b="$(readlink -f "$(command -v "$b")")"
     printf '%s@%s ' "$b" "$(stat -c %Y "$b" 2>/dev/null)"
   done
   printf 'grok-ids@%s ' "$(jq -r '.models | if type == "object" then keys[] else empty end' \
     "$home/.grok/models_cache.json" 2>/dev/null | md5sum | cut -c1-12)"
+  printf 'codex-ids@%s ' "$(jq -r '.models | if type == "array" then .[] | select(.visibility? == "list") | .slug | strings else empty end' \
+    "$home/.codex/models_cache.json" 2>/dev/null | md5sum | cut -c1-12)"
   stat -c %Y "$home/.vibe/config.toml" 2>/dev/null | tr '\n' ' '
 }
 

@@ -3,9 +3,11 @@
 # Purpose: the box reports its live model lists to the hub (spec 184 7.1.5,
 #          SPL-7284). The token burn cron, which runs every minute on every
 #          box, calls do_spl_agent_models_report when it is due; the action
-#          hands each vendor with a list (claude, grok, mistral) to
+#          hands each vendor with a list (claude, grok, mistral, codex) to
 #          `spool agent-models report` with the hub settings of push.env, and
-#          skips agy, qwen and codex (exit 4). Due: no stamp, a CLI changed,
+#          skips agy and qwen (exit 4) here: no agy stub. SPL-7545: codex's
+#          listed slugs are sent, and a codex cache rewrite with the same
+#          ids does not make the report due. Due: no stamp, a CLI changed,
 #          a day since the last report, an hour since a failed one. Stub
 #          CLIs, a stub spool, fixture homes: no network, no paid call.
 #          Red controls: AGENT_MODELS_CRON names a copy of the cron with the
@@ -30,7 +32,7 @@ pass() { echo "PASS: $1"; }
 fail() { echo "FAIL: $1"; fails=$((fails + 1)); }
 
 H="$T/home" S="$T/state"
-mkdir -p "$H/.local/bin" "$H/.grok" "$H/.vibe" "$S" "$T/bin" "$T/spool" "$T/keys"
+mkdir -p "$H/.local/bin" "$H/.grok" "$H/.vibe" "$H/.codex" "$S" "$T/bin" "$T/spool" "$T/keys"
 cat >"$H/.local/bin/claude" <<'EOF'
 #!/usr/bin/env bash
 case "$1" in
@@ -40,8 +42,10 @@ esac
 EOF
 printf '#!/usr/bin/env bash\n[[ "$1" == --version ]] && echo "grok 1.0.92"\nexit 0\n' >"$H/.local/bin/grok"
 printf '#!/usr/bin/env bash\n[[ "$1" == --version ]] && echo "vibe 2.26.0"\nexit 0\n' >"$H/.local/bin/vibe"
+printf '#!/usr/bin/env bash\n[[ "$1" == --version ]] && echo "codex-cli 0.172.0"\nexit 0\n' >"$H/.local/bin/codex"
 chmod +x "$H/.local/bin/"*
 echo '{"models": {"grok-4.7": {}, "grok-4.6": {}}}' >"$H/.grok/models_cache.json"
+echo '{"fetched_at": "t0", "models": [{"slug": "gpt-6-luna", "visibility": "list"}, {"slug": "gpt-reserve", "visibility": "hide"}]}' >"$H/.codex/models_cache.json"
 printf '[[models]]\nname = "mistral-large-latest"\nalias = "mistral-large"\n' >"$H/.vibe/config.toml"
 # the stub spool logs one line per call: its env, argv and stdin
 cat >"$T/bin/spool" <<'EOF'
@@ -55,7 +59,7 @@ printf 'SPOOL_ROOT=%s\nSPOOL_KEYS_DIR=%s\nSPOOL_BOX_ID=box-a\nSPOOL_HUB_URL=http
   "$T/spool" "$T/keys" "$T/bin/spool" >"$S/push.env"
 
 # every run reads the fixture home as the running user, never the box's
-ENVS=(-u CLAUDE_BIN -u GROK_BIN -u MISTRAL_BIN -u DRY_RUN -u AGENT_MODELS_REPORT
+ENVS=(-u CLAUDE_BIN -u GROK_BIN -u MISTRAL_BIN -u AGY_BIN -u CODEX_BIN -u DRY_RUN -u AGENT_MODELS_REPORT
   SPOOL_AGENT_USER="$(id -un)" SPOOL_AGENT_HOME="$H" SPOOL_BOX_ENV="$T/no-box.env" STUB_DIR="$T"
   TOKEN_BURN_STATE_DIR="$S" PATH="/usr/bin:/bin")
 act() {  # [ENV=...]... -> $T/out, $rc
@@ -71,11 +75,11 @@ bash -n "$FUNC" && bash -n "$CRON" && pass "0. action and cron parse" || fail "0
 act DRY_RUN=0
 h="http://127.0.0.1:9|box-a|t1|agent-models report --vendor"
 want="$(printf '%s\n' "$h claude --cli-version 2.1.323|fable opus sonnet " "$h grok --cli-version 1.0.92|grok-4.7 grok-4.6 " \
-  "$h mistral --cli-version 2.26.0|mistral-large-latest mistral-large ")"
+  "$h mistral --cli-version 2.26.0|mistral-large-latest mistral-large " "$h codex --cli-version 0.172.0|gpt-6-luna ")"
 [[ $rc -eq 0 && "$(cat "$T/spool.log" 2>/dev/null)" == "$want" ]] &&
-  pass "1. claude, grok, mistral reported with vendor, cli version, models and the push.env hub" ||
+  pass "1. claude, grok, mistral, codex reported with vendor, cli version, models and the push.env hub" ||
   fail "1. rc=$rc log=[$(cat "$T/spool.log" 2>/dev/null)] out=[$(cat "$T/out")]"
-for v in agy qwen codex; do
+for v in agy qwen; do
   grep -qx "SKIP $v: no list source (exit 4)" "$T/out" && pass "1. $v skipped (exit 4)" || fail "1. $v: $(cat "$T/out")"
 done
 [[ "$(cut -f2 "$S/agent-models.stamp")" == ok ]] && pass "1. a sent report writes an ok stamp" || fail "1. stamp: $(cat "$S/agent-models.stamp")"
@@ -118,8 +122,8 @@ cron() {
 }
 out="$(cron)"; rc=$?
 n="$(grep -c 'agent-models report --vendor' "$T/spool.log" 2>/dev/null)"
-[[ $rc -eq 0 && "$n" == 3 ]] && grep -q 'agent-models report rc=0' <<<"$out" &&
-  pass "4. the cron reports claude, grok, mistral when due (3 calls)" || fail "4. cron: rc=$rc calls=${n:-0} $out"
+[[ $rc -eq 0 && "$n" == 4 ]] && grep -q 'agent-models report rc=0' <<<"$out" &&
+  pass "4. the cron reports claude, grok, mistral, codex when due (4 calls)" || fail "4. cron: rc=$rc calls=${n:-0} $out"
 rm -f "$T/spool.log"; out="$(cron)"
 [[ ! -e "$T/spool.log" ]] && pass "4. the next minute it is not due: no call" || fail "4. reported again: $(cat "$T/spool.log")"
 rm -f "$S/agent-models.stamp"; out="$(cron AGENT_MODELS_REPORT=0)"
@@ -151,6 +155,12 @@ due && fail "6. grok rewrote its cache with the same ids (a seat start): due (re
   pass "6. grok rewrote its cache with the same ids (a seat start): not due"
 echo '{"models": {"grok-4.8": {}, "grok-4.7": {}, "grok-4.6": {}}}' >"$H/.grok/models_cache.json"
 due && pass "6. grok's cache names a new model: due" || fail "6. a new grok model: not due"
+stamp "$now" ok
+echo '{"fetched_at": "t1", "etag": "W/new", "models": [{"slug": "gpt-6-luna", "visibility": "list", "priority": 2}, {"slug": "gpt-reserve", "visibility": "hide"}]}' >"$H/.codex/models_cache.json"
+touch -d '+2 minutes' "$H/.codex/models_cache.json"
+due && fail "6. codex rewrote its cache with the same listed ids: due" || pass "6. codex rewrote its cache with the same listed ids: not due"
+echo '{"models": [{"slug": "gpt-7-new", "visibility": "list"}, {"slug": "gpt-6-luna", "visibility": "list"}]}' >"$H/.codex/models_cache.json"
+due && pass "6. codex's cache lists a new model: due" || fail "6. a new codex model: not due"
 
 # --- 7. a run that cannot read the desk's keys says so, sends nothing --------
 chmod 000 "$T/keys"

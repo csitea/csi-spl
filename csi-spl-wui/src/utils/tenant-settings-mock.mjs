@@ -120,6 +120,8 @@ function mockAgentModels() {
     /* SPL-7447: every vendor with a list source has a reading; agy's (Google Antigravity) holds Google and Anthropic ids */
     { box: 'box-a', vendor: 'mistral', cli_version: '2.26.0', models: ['mistral-large-latest', 'mistral-large', 'mistral-vibe-cli-latest', 'mistral-medium-3.5'], read_at: '2026-11-27T17:32:00Z' },
     { box: 'box-a', vendor: 'agy', cli_version: '1.5.25', models: ['gemini-4-neon-high', 'gemini-4-carbon-medium', 'gemini-pro-orchestrator', 'claude-opus-5-5-high', 'claude-sonnet-5-5-medium'], read_at: '2026-11-27T17:33:00Z' },
+    /* SPL-7545: codex's reading is the listed slugs of its models cache; qwen alone has no list source */
+    { box: 'box-a', vendor: 'codex', cli_version: '0.172.0', models: ['gpt-6-luna', 'gpt-5.6-luna'], read_at: '2026-11-27T17:34:00Z' },
   ]
   return {
     agentModels: () => Object.keys(cells).sort().map((key) => {

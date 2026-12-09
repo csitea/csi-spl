@@ -35,10 +35,16 @@
 #           same in both pools: a list call, not a model call). Bounded by
 #           SPOOL_AGENT_MODELS_AGY_TIMEOUT_S (default 20): a stalled read
 #           ends as exit 4 and never holds a spawn
-#   qwen, codex  no free list source (row M0): exit 4
+#   codex   the CLI's own cache <agent home>/.codex/models_cache.json: the
+#           "slug" (the id --model takes) of each model whose "visibility"
+#           is "list", the ones codex's own /model picker offers; "hide"
+#           ones (internal reviewers, reserves) are left out (codex 0.172.0,
+#           2026-12-09, SPL-7545: 5 models, 2 listed). No codex command but
+#           --version is run
+#   qwen    no free list source (row M0): exit 4
 #
 # Env: SPOOL_AGENT_HOME (default the home of SPOOL_AGENT_USER, else $HOME);
-# CLAUDE_BIN GROK_BIN MISTRAL_BIN AGY_BIN (default <agent home>/.local/bin/<cli> when
+# CLAUDE_BIN GROK_BIN MISTRAL_BIN AGY_BIN CODEX_BIN (default <agent home>/.local/bin/<cli> when
 # it exists, else the bare name), as spool_resolve_bins in spool-env.inc.sh.
 
 # A model as contract 7.1.2 allows it on a command line; anything else a CLI
@@ -125,11 +131,21 @@ _agent_models_agy() {
   echo "cli=$(_agent_models_version "$bin")" >&2
 }
 
+_agent_models_codex() {
+  local bin cache
+  bin="$(_agent_models_bin CODEX_BIN codex)" || return 4
+  cache="$(_agent_models_home)/.codex/models_cache.json"
+  [ -r "$cache" ] || return 4
+  jq -r '.models | if type == "array" then .[] | select(type == "object" and .visibility == "list") | .slug | strings else empty end' \
+    "$cache" 2>/dev/null || return 4
+  echo "cli=$(_agent_models_version "$bin")" >&2
+}
+
 spool_agent_models() {
   local vendor="${1:-}" out
   case "$vendor" in
-    claude | grok | mistral | agy) ;;
-    qwen | codex) return 4 ;;
+    claude | grok | mistral | agy | codex) ;;
+    qwen) return 4 ;;
     *) echo "spool_agent_models: unknown vendor '$vendor'" >&2; return 2 ;;
   esac
   out="$("_agent_models_$vendor")" || return 4

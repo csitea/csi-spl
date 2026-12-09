@@ -60,7 +60,8 @@ like any cnf change:
 2. The conf-validator
    (`csi-spl-cnf/src/python/conf-validator/EnvModels/agent_model.py`) refuses
    a model outside the syntax, an unknown vendor or task kind, and any
-   non-empty model for agy, qwen or codex (its `UNVERIFIED_VENDORS`).
+   non-empty model for qwen (its `UNVERIFIED_VENDORS`; codex left it with
+   SPL-7545).
 3. A launcher reads the `all.env.yaml` of the checkout it runs from
    (`SPOOL_AGENT_MODEL_CNF` overrides it), so a landed change takes effect on
    a box once that checkout is on the new master. It needs `yq`: without it
@@ -68,11 +69,12 @@ like any cnf change:
    default.
 
 Which vendors a model reaches: `spool_model_args` (`lib/spool-env.inc.sh`)
-adds `--model '<m>'` for claude and grok, and `VIBE_ACTIVE_MODEL='<m>'` in
+adds `--model '<m>'` for claude, grok, agy and codex (codex's `-m/--model`
+is a global flag, so a restore's `resume` keeps it; SPL-7545), and `VIBE_ACTIVE_MODEL='<m>'` in
 the `env` prefix for mistral (it beats the `active_model` of the agent's
 `~/.vibe/config.toml`, which the install pins from cnf
-`env.box.mistral_vibe.model`). For agy, qwen and codex it adds nothing yet,
-even when the workspace override names a model. agy's own Gemini-quota
+`env.box.mistral_vibe.model`). For qwen it adds nothing yet, even when the
+workspace override names a model. agy's own Gemini-quota
 fallback (spec 184 section 10) passes its `--model` separately.
 
 ### 1.3 The workspace override: the WUI
@@ -112,7 +114,8 @@ moment it is needed (Q3). `spool_agent_models VENDOR`
 | grok | the CLI's own cache `<agent home>/.grok/models_cache.json` (`grok models` is not run: whether it is a free call is unverified) | 0 |
 | mistral | the `[[models]]` `name` and `alias` of `<agent home>/.vibe/config.toml` | 0 |
 | agy | column 1 of `agy models` (`<id> TAB <display name>`), the id `--model` takes; a list call, not a model call (measured on 1.5.25, SPL-7375: agy's quota the same before and after); bounded by `SPOOL_AGENT_MODELS_AGY_TIMEOUT_S` (default 20 s), a failed or stalled read exits 4 | 0 |
-| qwen, codex | no source | 4 |
+| codex | the `slug` of each model whose `visibility` is `list` in the CLI's own cache `<agent home>/.codex/models_cache.json`: the ones codex's own `/model` picker offers (`hide` ones, such as internal reviewers, are left out); only `codex --version` is run (codex 0.172.0, SPL-7545: 5 models, 2 listed) | 0 |
+| qwen | no source | 4 |
 
 Print what this box offers, by hand:
 
@@ -158,9 +161,10 @@ The action reads each vendor's list as the agent user (`SPOOL_AGENT_USER`
 of `box.env`, through `sudo -n -u` when the cron runs as another user: the
 mistral config is readable by the agent user alone; the due check reads the
 same `box.env` user, never the cron user, or the two would never agree and
-the report would be due every minute), sends claude, grok, mistral
-and agy, and skips qwen and codex (exit 4); an agy update makes it due as
-a claude, grok or vibe update does. Its last run is in
+the report would be due every minute), sends claude, grok, mistral, agy
+and codex, and skips qwen (exit 4); an agy or codex update makes it due as
+a claude, grok or vibe update does. Codex's cache counts by its listed ids,
+as grok's does: codex rewrites it (`fetched_at`, `etag`) on its own. Its last run is in
 `<var>/token-burn/agent-models.stamp` and one `agent-models report rc=` line
 of `<var>/token-burn/cron.log`. `AGENT_MODELS_REPORT=0` turns the hook off.
 

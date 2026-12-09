@@ -4,7 +4,8 @@
 #          CLI's live list from stub CLIs and fixture homes: claude's --help
 #          aliases, grok's models cache, vibe's [[models]] names and aliases,
 #          column 1 of `agy models` (SPL-7375; a failed or stalled agy read
-#          exits 4). qwen, codex and a vendor with no source exit 4, an unknown
+#          exits 4), the listed slugs of codex's models cache (SPL-7545: a
+#          "hide" model is left out). qwen and a vendor with no source exit 4, an unknown
 #          vendor exits 2, "cli=<version>" goes to stderr. The read never
 #          writes the cnf or the home and never runs `grok models`. A model
 #          added to the stub's output is in the list (red control: plant a
@@ -29,7 +30,7 @@ fail() { echo "FAIL: $1"; fails=$((fails + 1)); }
 command -v jq >/dev/null || { echo "FAIL: no jq"; exit 1; }
 
 H="$T/home"
-mkdir -p "$H/.local/bin" "$H/.grok" "$H/.vibe" "$T/empty"
+mkdir -p "$H/.local/bin" "$H/.grok" "$H/.vibe" "$H/.codex" "$T/empty"
 cat >"$H/.local/bin/claude" <<'EOF'
 #!/usr/bin/env bash
 echo "claude $*" >>"$STUB_LOG"
@@ -77,7 +78,19 @@ case "$1" in
 esac
 exit 0
 EOF
+cat >"$H/.local/bin/codex" <<'EOF2'
+#!/usr/bin/env bash
+echo "codex $*" >>"$STUB_LOG"
+[[ "$1" == --version ]] && echo "codex-cli 0.172.0"
+exit 0
+EOF2
 chmod +x "$H/.local/bin/"*
+cat >"$H/.codex/models_cache.json" <<'EOF2'
+{"client_version": "0.172.0", "etag": "W/x", "fetched_at": "2026-12-09T02:07:00Z",
+ "models": [{"slug": "gpt-reserve", "visibility": "hide"}, {"slug": "gpt-6-luna", "visibility": "list"},
+            {"slug": "gpt-5.6-terra", "visibility": "hide"}, {"slug": "gpt-5.6-luna", "visibility": "list"},
+            {"slug": "bad slug; rm", "visibility": "list"}, {"slug": "codex-auto-review", "visibility": "hide"}]}
+EOF2
 cat >"$H/.grok/models_cache.json" <<'EOF'
 {"fetched_at": "2026-11-21T13:30:13Z", "grok_version": "1.0.92",
  "models": {"grok-4.7": {"info": {}}, "grok-4.7-build-fast": {"info": {}},
@@ -103,7 +116,7 @@ EOF
 lm() {
   local v="$1"; shift
   : >"$T/calls.log"
-  env -u CLAUDE_BIN -u GROK_BIN -u MISTRAL_BIN -u AGY_BIN -u SPOOL_AGENT_USER \
+  env -u CLAUDE_BIN -u GROK_BIN -u MISTRAL_BIN -u AGY_BIN -u CODEX_BIN -u SPOOL_AGENT_USER \
     SPOOL_AGENT_HOME="$H" STUB_LOG="$T/calls.log" PATH="$T/empty:/usr/bin:/bin" "$@" \
     bash -c 'source "$1"; spool_agent_models "$2"' _ "$LIB" "$v" >"$T/out" 2>"$T/err"
   rc=$?
@@ -130,6 +143,8 @@ grep -qx 'cli=2.26.0' "$T/err" && pass "1. mistral: cli=<version> on stderr" || 
 expect "1. agy: column 1 of \`agy models\`, a bad id dropped" agy \
   gemini-4-neon-high claude-sonnet-5-5-high gpt-oss-120b-medium
 grep -qx 'cli=1.5.25' "$T/err" && pass "1. agy: cli=<version> on stderr" || fail "1. agy cli: $(cat "$T/err")"
+expect "1. codex: the listed slugs of its models cache, hidden and bad ones dropped" codex gpt-6-luna gpt-5.6-luna
+grep -qx 'cli=0.172.0' "$T/err" && pass "1. codex: cli=<version> on stderr" || fail "1. codex cli: $(cat "$T/err")"
 
 # --- 2. the done test: a model added to the stub's output is in the list ------
 jq '.models["grok-9-new"] = {"info": {}}' "$H/.grok/models_cache.json" >"$T/c.json" && cp "$T/c.json" "$H/.grok/models_cache.json"
@@ -141,15 +156,20 @@ sed -i "s/'sonnet')/'sonnet', or 'haiku')/" "$H/.local/bin/claude"
 expect "2. claude: an alias added to --help is listed" claude fable opus sonnet haiku
 LM_ENV=STUB_AGY_EXTRA=gemini-9-new expect "2. agy: a model added to \`agy models\` is listed" agy \
   gemini-4-neon-high claude-sonnet-5-5-high gemini-9-new gpt-oss-120b-medium
+jq '.models += [{"slug": "gpt-7-new", "visibility": "list"}]' "$H/.codex/models_cache.json" >"$T/c.json" && cp "$T/c.json" "$H/.codex/models_cache.json"
+expect "2. codex: a listed model added to the cache is listed" codex gpt-6-luna gpt-5.6-luna gpt-7-new
 home_before="$(cd "$H" && find . -type f -exec sha256sum {} + | sort)"
 
 # --- 3. no source, unknown vendor ---------------------------------------------
-for v in qwen codex; do
-  lm "$v"; [[ $rc -eq 4 && ! -s "$T/out" ]] && pass "3. $v: no list source, exit 4" || fail "3. $v: rc=$rc"
-done
+lm qwen; [[ $rc -eq 4 && ! -s "$T/out" ]] && pass "3. qwen: no list source, exit 4" || fail "3. qwen: rc=$rc"
 lm agy STUB_AGY_RC=1; [[ $rc -eq 4 && ! -s "$T/out" ]] && pass "3. agy: a failed \`agy models\` exits 4" || fail "3. agy failed read: rc=$rc"
 lm agy STUB_AGY_SLEEP=5 SPOOL_AGENT_MODELS_AGY_TIMEOUT_S=1; [[ $rc -eq 4 && ! -s "$T/out" ]] && pass "3. agy: a stalled read ends at the timeout, exit 4" || fail "3. agy stalled: rc=$rc"
 lm agy SPOOL_AGENT_HOME="$T/empty"; [[ $rc -eq 4 ]] && pass "3. agy not installed: exit 4" || fail "3. agy absent: rc=$rc"
+mkdir -p "$T/h3/.local/bin" && cp "$H/.local/bin/codex" "$T/h3/.local/bin/"
+lm codex SPOOL_AGENT_HOME="$T/h3"; [[ $rc -eq 4 && ! -s "$T/out" ]] && pass "3. codex with no cache: exit 4" || fail "3. codex no cache: rc=$rc"
+mkdir -p "$T/h3/.codex" && echo '{"models": [' >"$T/h3/.codex/models_cache.json"
+lm codex SPOOL_AGENT_HOME="$T/h3"; [[ $rc -eq 4 && ! -s "$T/out" ]] && pass "3. codex with a broken cache: exit 4" || fail "3. codex broken: rc=$rc"
+lm codex SPOOL_AGENT_HOME="$T/empty"; [[ $rc -eq 4 ]] && pass "3. codex not installed: exit 4" || fail "3. codex absent: rc=$rc"
 lm gemini; [[ $rc -eq 2 && ! -s "$T/out" ]] && pass "3. unknown vendor: exit 2" || fail "3. unknown: rc=$rc"
 lm ""; [[ $rc -eq 2 ]] && pass "3. empty vendor: exit 2" || fail "3. empty vendor: rc=$rc"
 lm claude SPOOL_AGENT_HOME="$T/empty"; [[ $rc -eq 4 ]] && pass "3. claude not installed: exit 4" || fail "3. claude absent: rc=$rc"
@@ -167,6 +187,9 @@ others="$(grep -E '^grok' "$T/calls.log" | grep -vx 'grok --version')"
 lm agy
 others="$(grep -E '^agy' "$T/calls.log" | grep -vxE 'agy (--version|models)')"
 [[ -z "$others" ]] && pass "4. agy: only --version and the list command run" || fail "4. agy was run with more: $others"
+lm codex
+others="$(grep -E '^codex' "$T/calls.log" | grep -vx 'codex --version')"
+[[ -z "$others" ]] && pass "4. codex: only --version run" || fail "4. codex was run with more than --version: $others"
 [[ "$(sha256sum "$CNF" 2>/dev/null)" == "$cnf_before" ]] && pass "4. the cnf is unchanged" || fail "4. the cnf changed"
 [[ "$(cd "$H" && find . -type f -exec sha256sum {} + | sort)" == "$home_before" ]] && pass "4. the agent home is unchanged" || fail "4. the home changed"
 
@@ -175,6 +198,7 @@ env SPOOL_AGENT_HOME="$H" STUB_LOG="$T/calls.log" PATH="$T/empty:/usr/bin:/bin" 
   bash -c 'source "$1"; do_spl_agent_models_list' _ "$FUNC" >"$T/out" 2>&1; rc=$?
 if [[ $rc -eq 0 ]] && grep -qx 'grok cli=1.0.92' "$T/out" && grep -qx '  grok-9-new' "$T/out" \
   && grep -qx 'agy cli=1.5.25' "$T/out" && grep -qx '  gpt-oss-120b-medium' "$T/out" \
+  && grep -qx 'codex cli=0.172.0' "$T/out" && grep -qx '  gpt-7-new' "$T/out" \
   && grep -qx 'qwen no list source (exit 4)' "$T/out" && grep -qx '  devstral-new' "$T/out"; then
   pass "5. do_spl_agent_models_list prints every vendor"
 else fail "5. action: rc=$rc $(cat "$T/out")"; fi

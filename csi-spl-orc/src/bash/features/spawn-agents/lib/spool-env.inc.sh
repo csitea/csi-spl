@@ -789,7 +789,9 @@ spool_agent_model() {  # VENDOR [TASK_KIND]
 # model, exit 0. claude and grok: --model '<m>' (after the perm flags);
 # mistral: VIBE_ACTIVE_MODEL='<m>' (for SPAWN_EXEC_PREFIX). agy: --model '<m>'
 # (spec 184 10.1 item 2, measured on 1.5.18; owner HUM-10 t1 da5f58a7, poll
-# b523f966 B). codex and qwen print nothing until row M0 measures their CLI. Exit 2 for an unknown
+# b523f966 B). codex: --model '<m>' (its -m/--model, a global flag, so it
+# also goes before `resume`; codex 0.172.0, SPL-7545). qwen prints nothing
+# until row M0 measures its CLI. Exit 2 for an unknown
 # vendor, 3 for a model that fails SPOOL_MODEL_RX.
 # Usage: w="$(spool_model_args grok grok-4.6)" || return
 # Test: tests/test-spool-agent-model.sh
@@ -799,7 +801,7 @@ spool_model_args() {  # VENDOR MODEL
   [ -n "$m" ] || return 0
   [[ "$m" =~ $SPOOL_MODEL_RX ]] || { echo "spool-env: REFUSED model for ${v}: fails ${SPOOL_MODEL_RX}" >&2; return 3; }
   case "$v" in
-    claude|grok|agy) printf "%s '%s'" --model "$m" ;;
+    claude|grok|agy|codex) printf "%s '%s'" --model "$m" ;;
     mistral)     printf "VIBE_ACTIVE_MODEL='%s'" "$m" ;;
     *) ;;
   esac

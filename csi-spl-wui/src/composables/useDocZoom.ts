@@ -65,7 +65,8 @@ export function useDocZoom() {
     if (el instanceof HTMLVideoElement) el.pause()
     item.value = it
   }
-  /* focus goes back to what was clicked; a picture is made focusable for it (tabindex -1: never a Tab stop).
+  /* focus goes back to what was clicked; a picture is made focusable for it (tabindex -1: never a Tab stop), while what
+     is already a Tab stop (a video's enlarge button, a video with controls) stays one (N1 of the round-2 review).
      A code block given focus back also takes Enter, as its block does, to open its editor (N2 of the review) */
   function close() {
     const it = item.value
@@ -73,7 +74,7 @@ export function useDocZoom() {
     const el = from
     from = null
     if (!el?.isConnected) return
-    if (!el.hasAttribute('tabindex')) el.setAttribute('tabindex', '-1')
+    if (el.tabIndex < 0) el.setAttribute('tabindex', '-1')
     el.focus({ preventScroll: true })
     if (it?.kind === 'code' && it.edit) enterEdits(el, it.edit)
   }

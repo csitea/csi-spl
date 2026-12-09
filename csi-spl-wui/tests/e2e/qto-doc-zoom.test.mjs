@@ -298,6 +298,9 @@ try {
   ok('Esc closes it, focus is back on the button, the paragraph stays read', btn.closed && btn.back && !btn.editing, btn)
   const key = await clickZoomEsc(p, mz, 'key')
   ok('Enter on the focused enlarge button opens the viewer too, the paragraph stays read', key.open && key.kind === 'video' && key.closed && !key.editing, key)
+  /* N1 of the round-2 review: after Esc the button is still a Tab stop (focus came back without tabindex=-1) */
+  const tabs = await p.$eval(`[data-id="${D.media}"] figure`, (f) => ({ button: f.querySelector('[data-doc-zoom]')?.tabIndex, video: f.querySelector('video')?.tabIndex })).catch(() => null)
+  ok('after Esc the enlarge button and the video stay in the Tab order (tabIndex 0)', tabs && tabs.button === 0 && tabs.video === 0, tabs)
   const zl = await p.$eval(mz, (b) => b.getAttribute('aria-label') || '').catch(() => '')
   ok('the enlarge button has its label (ws_doctree.expand)', zl.length > 0, { zl })
   const mpic = await clickZoomEsc(p, mi)

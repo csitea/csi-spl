@@ -6,12 +6,14 @@ import (
 	"crypto/ed25519"
 	"encoding/json"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/csitea/csi-spl/spool-hub-api/internal/store"
+	"github.com/csitea/csi-spl/spool-hub-api/internal/uid"
 )
 
 // Spec 153 section 3.17 (SPL-4778; owner HUM-10, t1 dc2d6c40): a workspace's
@@ -24,6 +26,8 @@ import (
 // the route read the operator workspace's rows alone.
 func TestWorkspaceOwnLanes(t *testing.T) {
 	r := newWSLanesRig(t)
+	r.t1 = uuidAround("c-704") // SPL-7567: a random topic id may hold a leak needle
+	lobbyTopic(t, r.e, r.w1, r.t1, "## W1 build\n\nrow B6")
 	now := time.Now()
 	mac := r.e.box(r.w1, "mbp-"+newTenantID(""))
 	r.e.pin(r.w1, mac)
@@ -99,11 +103,31 @@ func TestWorkspaceOwnLanes(t *testing.T) {
 	if !slices.Equal(mine, []string{"c-703", "c-702", "c-701"}) {
 		t.Errorf("C79 operator view, w1's own lanes %v, want [c-703 c-702 c-701]", mine)
 	}
-	for _, leak := range []string{"W1 build", "row B6", "W2 secret", "c-704", "c-705", "scope of c-70"} { // R7 W1: no w1 scope text
+	for _, leak := range []string{"W1 build", "row B6", "W2 secret", "scope of c-70"} { // R7 W1: no w1 scope text
 		if strings.Contains(string(opRaw), leak) {
 			t.Errorf("C79: %q in the operator view: %s", leak, opRaw)
 		}
 	}
+	for _, leak := range []string{"c-704", "c-705"} {
+		if hasAgentID(string(opRaw), leak) {
+			t.Errorf("C79: %q in the operator view: %s", leak, opRaw)
+		}
+	}
+}
+
+// uuidAround is a fresh topic id whose first two groups read "…c-NNNa",
+// agent "c-NNN" spanning the dash: the shape that turned C79 red at random
+// (SPL-7567, about 1 in 65k per id and needle).
+func uuidAround(agent string) string {
+	u := uid.New()
+	return u[:7] + agent + "a" + u[13:]
+}
+
+// hasAgentID reports id in raw as a whole token, not inside a longer run of
+// letters and digits: "c-704" in "c-704" or "c-704@mbp-1", never in a topic
+// id "…c-704a-…" (SPL-7567). A box id needle works the same way.
+func hasAgentID(raw, id string) bool {
+	return regexp.MustCompile(`(^|[^0-9A-Za-z])` + regexp.QuoteMeta(id) + `($|[^0-9A-Za-z])`).MatchString(raw)
 }
 
 // Spec 153 section 3.17 (SPL-4778), the roster rows: a joined box's
@@ -113,6 +137,8 @@ func TestWorkspaceOwnLanes(t *testing.T) {
 // rosterLanes): C75 fails, w1's admin reads [c-001@] only.
 func TestWorkspaceOwnRosterLanes(t *testing.T) {
 	r := newWSLanesRig(t)
+	r.t1 = uuidAround("c-706") // SPL-7567, as C79
+	lobbyTopic(t, r.e, r.w1, r.t1, "## W1 build\n\nrow B6")
 	ctx, now := context.Background(), time.Now()
 	mac := r.e.box(r.w1, "mbp-"+newTenantID(""))
 	r.e.pin(r.w1, mac)
@@ -163,7 +189,7 @@ func TestWorkspaceOwnRosterLanes(t *testing.T) {
 	// C76 c-706 (not running), C77 c-708 (box offline), C78 c-002 of the
 	// fleet box pinned in w1: absent, and the fleet box id never shows.
 	for _, leak := range []string{"c-706", "c-708", "c-002", r.opBox.id, away.id} {
-		if strings.Contains(raw, leak) {
+		if hasAgentID(raw, leak) {
 			t.Errorf("C76-C78: %q in w1's answer: %s", leak, raw)
 		}
 	}
@@ -185,7 +211,7 @@ func TestWorkspaceOwnRosterLanes(t *testing.T) {
 	}
 	opRaw, _ := json.Marshal(op)
 	for _, leak := range []string{"c-706", "c-708", "c-002", away.id} {
-		if strings.Contains(string(opRaw), leak) {
+		if hasAgentID(string(opRaw), leak) {
 			t.Errorf("C80: %q in the operator view: %s", leak, opRaw)
 		}
 	}

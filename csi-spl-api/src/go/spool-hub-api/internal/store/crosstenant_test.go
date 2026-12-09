@@ -316,6 +316,10 @@ func seedTenantAll(t *testing.T, pg *Postgres) crossSeed {
 		ValueMs: 1, Device: "phone", Outcome: "ok"}}); err != nil {
 		t.Fatal(err)
 	}
+	// wui_ui_feature_counts (rdb 0365, SPL-7607): one day's count.
+	if err := pg.AddUIFeatureCounts(ctx, s.tenant, now, map[string]int{"route:home": 1}); err != nil {
+		t.Fatal(err)
+	}
 	// box_stats (rdb 0117): one load + memory sample; box_snapshots (rdb
 	// 0317, spec 071 T10): its snapshot, one du directory.
 	if err := pg.AppendBoxStatSnapshot(ctx, s.tenant, BoxStat{Box: "sat", WriterBox: "box-seed", At: now, CPUs: 1},

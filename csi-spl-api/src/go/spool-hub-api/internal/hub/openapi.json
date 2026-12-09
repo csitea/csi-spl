@@ -1735,6 +1735,45 @@
         ]
       }
     },
+    "/v1/admin/perf/ui-counts": {
+      "get": {
+        "operationId": "getAdminPerfUICounts",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantHeader"
+          },
+          {
+            "description": "the window in days, today included: 1..90, default 14",
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "maximum": 90,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK: {days, rows: [{key, opens, days}]}, most opened first; off when the store keeps no counts"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        },
+        "summary": "Read admin web UI open counts (SPL-7607)",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/v1/agent-aliases": {
       "get": {
         "operationId": "getAgentAliases",
@@ -19377,6 +19416,37 @@
           }
         },
         "summary": "Create or act on perf samples",
+        "tags": [
+          "perf"
+        ]
+      }
+    },
+    "/v1/perf/ui-counts": {
+      "post": {
+        "operationId": "postPerfUICounts",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantHeader"
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Accepted: the counts are queued (fire-and-forget)"
+          },
+          "204": {
+            "description": "Dropped: the store keeps no counts, the member is over the hourly cap, or the queue is full"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        },
+        "summary": "Add allow-listed web UI open counts (SPL-7607): {counts: {key: n}}",
         "tags": [
           "perf"
         ]

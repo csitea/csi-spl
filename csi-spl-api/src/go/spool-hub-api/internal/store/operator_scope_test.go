@@ -53,6 +53,7 @@ var operatorCallers = map[string]string{
 	"SweepUseMinutes":            "hours-of-use retention sweep (rdb 0289, hub sweeper goroutine), global by design; no route",
 	"PruneLifecycleEvents":       "agent_lifecycle_events 90-day retention (hub sweeper goroutine, spec 063 12), global by design; no route",
 	"PrunePerfSamples":           "wui_perf_samples 30-day retention (hub sweeper goroutine, spec 066 4), global by design; no route",
+	"PruneUIFeatureCounts":       "wui_ui_feature_counts 90-day retention (hub sweeper goroutine, SPL-7607, rdb 0365), global by design; no route",
 	"PruneBoxStats":              "box_stats 30-day retention (hub sweeper goroutine, rdb 0117), global by design; no route",
 	"SweepFileStreams":           "file_stream_lines 7-day retention (hub sweeper goroutine, spec 160 3.7 row B6): reads only the ids of the workspaces that keep lines; every delete runs in that workspace's own scope; no route",
 	"PruneFileStreamGlobAudit":   "file_stream_glob_audit 365-day retention (hub sweeper goroutine, spec 160 3.8.9 row B9, rdb 0242): one delete of the rows past the retention, no row read; no route",

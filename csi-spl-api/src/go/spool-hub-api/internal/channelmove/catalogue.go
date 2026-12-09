@@ -230,6 +230,7 @@ var notChannelTables = concat(
 	notChannel("repo-doc edits name a git path and ref; T8's free-text scan (5.2) reads target_ref",
 		"repo_doc_author_notices", "repo_doc_authors", "repo_doc_edits"),
 	notChannel("browser timing samples keyed by session", "wui_perf_samples"),
+	notChannel("daily web UI open counts per allow-listed feature key (SPL-7607), names no channel", "wui_ui_feature_counts"),
 	notChannel("Netvisor finance data of the workspace's owner human (spec 125 B4), names no channel",
 		"netvisor_card_cost_lines", "netvisor_forecast_items", "netvisor_settings", "netvisor_snapshots"),
 	notChannel("the tax index of the workspace's main box (rdb 0326, spec 143 taxes-tab.md), names no channel",

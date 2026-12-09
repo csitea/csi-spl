@@ -619,6 +619,7 @@ func (s *Server) routeMessages(mux *http.ServeMux) {
 func (s *Server) routeSections(mux *http.ServeMux) {
 	s.routePerfIngest(mux)      // spec 066 L2: POST /v1/perf/samples, fire-and-forget
 	s.routePerfSummary(mux)     // spec 066 L3: GET /v1/admin/perf/summary
+	s.routeUICounts(mux)        // SPL-7607: POST /v1/perf/ui-counts + GET /v1/admin/perf/ui-counts
 	s.routeReleaseNotes(mux)    // spec 065 L4: /v1/release-notes + the operator ingest
 	s.routeDocs(mux)            // the Docs section: GET /v1/docs/{path...}
 	s.routeOpenAPI(mux)         // spec 104 §4.2: GET /v1/openapi.json
@@ -819,6 +820,7 @@ func (s *Server) RunSweeper(ctx context.Context, interval time.Duration) {
 			s.sweepUseMinutes(ctx)     // SPL-5709, rdb 0289: 400-day hours-of-use rows
 			s.sweepAgentLifecycle(ctx) // spec 063 section 12: 90-day event log
 			s.sweepPerfSamples(ctx)    // spec 066 section 4: 30-day WUI perf samples
+			s.sweepUICounts(ctx)       // SPL-7607, rdb 0365: 90-day WUI usage counts
 			s.sweepBoxStats(ctx)       // rdb 0117: 30-day box load + memory history
 			s.sweepBoxBeats(ctx)       // rdb 0147: 2-day box beats (spec 102 10.2)
 			s.sweepFleetTokens(ctx)    // spec 140 3.6, rdb 0199: 30-day minutes, 365-day rollups

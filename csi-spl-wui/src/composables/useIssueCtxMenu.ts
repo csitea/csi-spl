@@ -10,6 +10,8 @@ import { useIssueMenu, type IssueMenuTarget } from '~/composables/useIssueMenu'
 import { issueTarget } from '~/composables/useIssueActConfirm'
 import type { IssueMenuItem } from '~/components/IssueRowMenu.vue'
 import type { IssuesApi } from '~/composables/issuesPageTypes'
+import { useScheduledTasksDialog } from '~/composables/useScheduledTasksDialog'
+import { issueTaskScope } from '~/utils/scheduled-tasks.mjs'
 
 /**
  * SPL-1226: the right-click / long-press context menu of a row, a card, the
@@ -52,6 +54,8 @@ function menuItemsFor(tg: IssueMenuTarget, fromButton: boolean): IssueMenuItem[]
   if (!fromButton) items.push({ id: 'open', icon: 'open', labelKey: 'issues_menu.open' })
   if (!tg.top && tg.parent) items.push({ id: 'parent', icon: 'parent', labelKey: 'issues_menu.open_parent' })
   items.push({ id: 'copy', icon: 'copy', labelKey: 'issues_menu.copy_link' })
+  /* spec 187 6.2 (D23, row S8): the one Scheduled tasks dialog; an epic or feature (top) binds epic:<KEY>, an issue key:<KEY> */
+  items.push({ id: 'tasks', icon: 'calendar', labelKey: 'tasks.menu' })
   if (!tg.top) {
     items.push({ id: 'status', icon: 'pencil', labelKey: 'issues_menu.status' })
     /* SPL-6895 (owner msg 255b1d71): one item sets onhold; paused is its alias */
@@ -177,8 +181,10 @@ function useIssueAiGroup(o: IssueCtxMenuOpts, ctxTarget: Ref<IssueMenuTarget | n
 }
 
 function useRunIssueItem(o: IssueCtxMenuOpts, closeCtxMenu: () => void, editTarget: (tg: IssueMenuTarget) => Promise<void>) {
+  const tasksDialog = useScheduledTasksDialog()
   return function runIssueItem(id: string, tg: IssueMenuTarget, pt: { x: number, y: number }) {
     if (id === 'edit') { void editTarget(tg); return }
+    if (id === 'tasks') { closeCtxMenu(); tasksDialog.open(issueTaskScope(tg)); return }
     if (id === 'parent') { closeCtxMenu(); void o.openIssueKey(tg.parent || ''); return }
     if (id === 'copy') { void o.copyText(issueLinkFor(tg), tg.key); return }
     if (id === 'hold') { closeCtxMenu(); void o.save(tg.key, { status: 'onhold' }); return }

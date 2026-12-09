@@ -20,6 +20,7 @@ export const TENANT_SECTION_LABELS: Readonly<Record<string, string>> = {
   posts: 'tenant_settings.posts',
   hours: 'tenant_settings.hours',
   performance: 'tenant_settings.performance',
+  'scheduled-tasks': 'tenant_settings.scheduled_tasks',
   'fleet-load': 'tenant_settings.fleet_load',
   'cost-allocation': 'tenant_settings.section_cost_allocation',
 }

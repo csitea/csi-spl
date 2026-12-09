@@ -2007,6 +2007,92 @@ async function createIssueLabel(ctx, { name = '', color = '' } = {}) {
   })
 }
 
+/* ---- spec 187 row S8 (SPL-7559): scheduled tasks, 9.1.5 -------------------
+   /v1/tasks (hub/tasks_routes.go), the instance's /v1/operator/task*
+   (hub/operator_tasks.go) and the topic and message labels of 4.3.1
+   (hub/object_labels.go). The mock answers from spool-client-tasks-mock.mjs,
+   loaded only when the mock calls one. */
+const tasksMock = () => import('./spool-client-tasks-mock.mjs')
+const taskPath = (id, tail = '') => `/v1/tasks/${encodeURIComponent(String(id || ''))}${tail}`
+const jsonCall = (method, body) => ({ method, headers: JSON_HEAD, body: JSON.stringify(body) })
+
+/** GET /v1/tasks[?channel=|topic=|issue=|epic=] -> { tasks } */
+async function listTasks(ctx, filter = {}) {
+  if (ctx.mock) return (await tasksMock()).mockListTasks(ctx.state, filter)
+  const q = new URLSearchParams()
+  for (const k of ['channel', 'topic', 'issue', 'epic']) if (filter && filter[k]) q.set(k, String(filter[k]))
+  const qs = q.toString()
+  return ctx.live(`/v1/tasks${qs ? `?${qs}` : ''}`)
+}
+
+/** POST /v1/tasks -> the task; PUT /v1/tasks/{id} (with id) -> the task */
+async function saveTask(ctx, id, body) {
+  if (ctx.mock) return (await tasksMock()).mockSaveTask(ctx.state, id, body)
+  return ctx.live(id ? taskPath(id) : '/v1/tasks', jsonCall(id ? 'PUT' : 'POST', body))
+}
+
+/** DELETE /v1/tasks/{id} (soft, 4.4) */
+async function deleteTask(ctx, id) {
+  if (ctx.mock) return (await tasksMock()).mockDeleteTask(ctx.state, id)
+  return ctx.live(taskPath(id), { method: 'DELETE' })
+}
+
+/** POST /v1/tasks/{id}/run: run now */
+async function runTaskNow(ctx, id) {
+  if (ctx.mock) return (await tasksMock()).mockRunTask(ctx.state, id)
+  return ctx.live(taskPath(id, '/run'), { method: 'POST' })
+}
+
+/** GET /v1/tasks/{id}/runs -> { task_id, runs } newest first */
+async function listTaskRuns(ctx, id) {
+  if (ctx.mock) return (await tasksMock()).mockTaskRuns(ctx.state, id)
+  return ctx.live(taskPath(id, '/runs'))
+}
+
+/** GET /v1/tasks/preview?object=&where=&q= -> { count, more }: the live match count (4.3, D6) */
+async function previewTask(ctx, { object = '', where = [], q = '' } = {}) {
+  if (ctx.mock) return (await tasksMock()).mockPreviewTask(ctx.state, { object, where, q })
+  const p = new URLSearchParams({ object: String(object), q: String(q) })
+  if (where && where.length) p.set('where', where.join(','))
+  return ctx.live(`/v1/tasks/preview?${p}`)
+}
+
+/**
+ * The instance level (5.1, D10), behind instanceAdminAuth: 403 not_allowed
+ * to anyone but an admin of the instance-admin workspace (t1).
+ *   'settings'          GET  /v1/operator/task-settings -> { settings }
+ *   'put-settings', b   PUT  /v1/operator/task-settings {settings: b}
+ *   'tasks'             GET  /v1/operator/tasks -> { tasks }
+ *   'save', id, b       POST /v1/operator/tasks, or PUT .../{id}
+ *   'delete', id        DELETE /v1/operator/tasks/{id}
+ *   'runs', id          GET  /v1/operator/task-runs[?task=id] -> { runs } (each with its tenant)
+ * SPL-7560: the per-workspace usage (tasks, runs today, tokens this month)
+ * has no route yet; the section leaves its table out until it lands.
+ */
+async function instanceTasks(ctx, op, a, b) {
+  if (ctx.mock) return (await tasksMock()).mockInstanceTasks(ctx.state, op, a, b)
+  const base = '/v1/operator/task'
+  const one = (id) => `${base}s/${encodeURIComponent(String(id || ''))}`
+  if (op === 'settings') return ctx.live(`${base}-settings`)
+  if (op === 'put-settings') return ctx.live(`${base}-settings`, jsonCall('PUT', { settings: a }))
+  if (op === 'tasks') return ctx.live(`${base}s`)
+  if (op === 'save') return ctx.live(a ? one(a) : `${base}s`, jsonCall(a ? 'PUT' : 'POST', b))
+  if (op === 'delete') return ctx.live(one(a), { method: 'DELETE' })
+  if (op === 'runs') return ctx.live(`${base}-runs${a ? `?task=${encodeURIComponent(String(a))}` : ''}`)
+  throw Object.assign(new Error(`unknown instance task op ${op}`), { status: 400, token: 'bad_json' })
+}
+
+/**
+ * Spec 187 4.3.1 (D19): PUT (on) or DELETE (off) /v1/{topics|messages}/{id}/labels/{label_id}, 204.
+ * SPL-7560: no read answers a topic's or a message's stored labels yet, so
+ * the chips that show them wait for that route; this is the write half.
+ */
+async function setObjectLabel(ctx, kind, id, labelId, on) {
+  if (ctx.mock) return (await tasksMock()).mockSetObjectLabel(ctx.state, kind, id, labelId, on)
+  const seg = kind === 'message' ? 'messages' : 'topics'
+  return ctx.live(`/v1/${seg}/${encodeURIComponent(String(id || ''))}/labels/${encodeURIComponent(String(labelId || ''))}`, { method: on ? 'PUT' : 'DELETE' })
+}
+
 /** The client's lazy half by method name (spool-client.mjs LAZY_METHODS names the same set). */
 /* spec 062 (Flow per user): the mock's marks - f:seen and the entries opened */
 function mockFlowMarks(state) {
@@ -3049,6 +3135,14 @@ export const lazySpoolMethods = {
   linkIssueDiscussion,
   unlinkIssueDiscussion,
   createIssueLabel,
+  listTasks,
+  saveTask,
+  deleteTask,
+  runTaskNow,
+  listTaskRuns,
+  previewTask,
+  instanceTasks,
+  setObjectLabel,
   listPins,
   getChannelBoxPins,
   setChannelBoxPins,

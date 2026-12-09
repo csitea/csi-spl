@@ -33,6 +33,7 @@ import { useInModal } from '~/composables/useInModal'
 import { shortcutHint } from '~/utils/msg-shortcuts.mjs'
 import { useAddToNote } from '~/composables/useAddToNote'
 import { msgNoteLink } from '~/utils/add-to-note.mjs'
+import { useScheduledTasksDialog } from '~/composables/useScheduledTasksDialog'
 import { useTopicLane } from '~/composables/useTopicLane'
 import { JUMP_LANE_KEY, withJumpLane } from '~/utils/topic-lane.mjs'
 import { isTopicCard } from '~/utils/topic-archive.mjs'
@@ -80,6 +81,8 @@ const props = defineProps<{
   topicSelect?: boolean
   /** spec 182 L3: a topic card the archive setting lets the viewer set loops on (Discussion loops…) */
   loops?: boolean
+  /** spec 187 6.2 (D21): a channel topic card's Scheduled tasks (every member, desktop menu only) */
+  tasks?: boolean
   /** spec 196 T6: a topic card offers Edit tags (any member who can read a channel topic; desktop and phone) */
   editTags?: boolean
   /** spec 179 B6: a topic card's Pause / Resume agents (desktop menu only); allowed = the archive setting */
@@ -154,6 +157,13 @@ async function runAi(id: string) {
 /* spec 155 B8 (SPL-4578): Add to note while the person's notes are on; the
    menu mounts on open, so the one notes read happens here, never at boot */
 const note = useAddToNote()
+/* spec 187 6.2 (D21): the topic's Scheduled tasks; a new task binds topic:<task_id> in its channel */
+const tasksDialog = useScheduledTasksDialog()
+function openTopicTasks() {
+  const m = props.aiMsg as SpoolMessage | undefined
+  const id = String(m?.task_id || '')
+  if (id) tasksDialog.open({ kind: 'topic', id, channel: String(m?.channel || ''), title: String(m?.body || '').split('\n')[0]!.replace(/[*_`#>]/g, '').trim().slice(0, 60) || id.slice(0, 8) })
+}
 note.probe()
 /* SPL-7228: Jump to lane after Open on a topic card (its menu carries the
    topic locks), desktop only; the lanes are read on open. Its words are in
@@ -200,6 +210,7 @@ const topicItems = computed(() => withFreeItems(msgMenuItems({
   pdf: props.pdf,
   topicPdf: props.topicPdf,
   loops: props.loops,
+  tasks: props.tasks,
   editTags: props.editTags,
   pause: props.pause,
   locks: props.locks,
@@ -242,6 +253,7 @@ function choose(id: string) {
   else if (id === 'topic-discard') emit('topic-close', 'discard')
   else if (id === 'topic-select') emit('topic-select')
   /* a topic card (its menu carries the topic locks) adds its topic, any other line the message */
+  else if (id === 'topic-tasks') openTopicTasks()
   else if (id === 'add-to-note') note.open(msgNoteLink(props.aiMsg as SpoolMessage, { topic: Boolean(props.locks), workspace: note.workspace() }))
   else if (ai.more(id)) { /* the sheet now shows the seven actions */ }
   else if (id.startsWith('ai-')) void runAi(id)

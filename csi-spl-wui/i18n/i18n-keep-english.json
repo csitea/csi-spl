@@ -61,6 +61,12 @@
     "reporting.taxes.col.period": "sv spells Period like en, the correct word (spec 143 Taxes page, SPL-6438; gct review 20261125T122130Z-51559ecb)",
     "operator.ready_step_host": "et spells the readiness step Host like en, the word Cloud Translation returned (SPL-5028, gct review 20261128T230752Z-466756a4)",
     "operator.ready_step_pin": "et, nl and tr spell the readiness step Pin like en, the word Cloud Translation returned (SPL-5028, gct review 20261128T230752Z-466756a4)",
-    "topic_tags.chip_aria": "pl writes the tag chip's name 'Tag {tag}' too: 'tag' is the Polish word every pl tag key uses (sidebar.topic_tags 'Tagi', topic_tags.add 'Dodaj tag'); GCT run 20261203T084905Z-99f43f36 (SPL-7138)"
+    "topic_tags.chip_aria": "pl writes the tag chip's name 'Tag {tag}' too: 'tag' is the Polish word every pl tag key uses (sidebar.topic_tags 'Tagi', topic_tags.add 'Dodaj tag'); GCT run 20261203T084905Z-99f43f36 (SPL-7138)",
+    "tasks.editor.mention_hint": "example member ids (HUM-1, HUM-2), codes shown as is in every locale (spec 187 S8, SPL-7559)",
+    "tasks.editor.agent": "et, pl, ro, sk spell Agent like en, the correct word, as agents.kinds.agent (GCT reference, run 20261209T005918Z-7db4bb43 (spec 187 S8, SPL-7559))",
+    "tasks.run_agent": "Agent: {agent} - et, nl, pl, ro, sk, sv spell Agent like en, the correct word (GCT reference, run 20261209T005918Z-7db4bb43 (spec 187 S8, SPL-7559))",
+    "tasks.cond.status": "nl, pl, sv spell Status like en, the correct word (GCT reference, run 20261209T005918Z-7db4bb43 (spec 187 S8, SPL-7559))",
+    "tasks.cond.label": "nl spells Label like en, the correct word (GCT reference, run 20261209T005918Z-7db4bb43 (spec 187 S8, SPL-7559))",
+    "tasks.editor.label": "nl spells Label like en, the correct word, as tasks.cond.label (GCT reference, run 20261209T005918Z-7db4bb43 (spec 187 S8, SPL-7559))"
   }
 }

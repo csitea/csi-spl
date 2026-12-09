@@ -411,6 +411,15 @@ permission. Its sections are:
   beside the 50th, 75th and 95th percentile in milliseconds; the 95th shows from
   50 samples. Pick a window of 7 or 30 days, and type a second build to compare
   two versions.
+- **Scheduled tasks** (`/tenant-settings/scheduled-tasks`): every scheduled
+  task of the workspace, for its administrators: what it concerns, when it
+  runs, what it does, its next run, its last outcome and its state, with Edit,
+  Pause or Resume, Run now, History and Delete per task, and New task or From
+  a template. A member who is not an administrator reaches tasks from the
+  "Scheduled tasks" item of a channel's, a topic's, an issue's or an epic's
+  menu instead. Below it, the **Instance** section shows only to the
+  administrators of the instance's main workspace: the limits every workspace
+  works within, and the instance's own tasks.
 - **Fleet load**: the band a box's load should stay in, as a percent of its
   cores, and the order the boxes take a new agent. The section is
   `/tenant-settings/fleet-load`, and it shows only for an administrator of the

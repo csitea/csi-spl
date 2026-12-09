@@ -112,7 +112,7 @@ spl_file_erase_sudo() {
 # the org dir (SPL_ORG_DIR's parent) come from spl_run_paths, never a literal.
 spl_file_erase_roots() {
   if [[ -n "${FILE_ERASE_ROOTS:-}" ]]; then
-    tr ':' '\n' <<<"$FILE_ERASE_ROOTS" | sed '/^$/d'
+    tr ':' '\n' <<<"$FILE_ERASE_ROOTS" | while read -r d; do spl_file_erase_root_canon "$d"; done | sort -u
     return 0
   fi
   declare -F spl_run_paths >/dev/null || source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../../lib/bash/funcs/spl-run-paths.func.sh"
@@ -123,7 +123,19 @@ spl_file_erase_roots() {
     printf '%s\n' /root /var/spool-hub /var/tmp /tmp
     [[ -n "${SPL_VAR_ORG_DIR:-}" ]] && printf '%s\n' "$SPL_VAR_ORG_DIR"
     [[ -n "${SPL_ORG_DIR:-}" ]] && printf '%s\n' "${SPL_ORG_DIR%/*}"
-  } | sort -u | while read -r d; do [[ -d "$d" && "$d" != / ]] && echo "$d"; done
+  } | while read -r d; do spl_file_erase_root_canon "$d"; done | sort -u
+}
+
+# spl_file_erase_root_canon <dir> -> its canonical path, for an existing dir
+# given as an absolute path that does not resolve to /; nothing otherwise. So
+# //, a dotdot chain up to /, a symlink to / and a relative path (which would
+# follow the cwd) are never searched.
+spl_file_erase_root_canon() {
+  local c
+  [[ "$1" == /* && -d "$1" ]] || return 0
+  c="$(readlink -f -- "$1")"
+  [[ "$c" == /?* ]] && echo "$c"
+  return 0
 }
 
 # spl_file_erase_find <fid> <roots...> -> every path whose name carries fid.

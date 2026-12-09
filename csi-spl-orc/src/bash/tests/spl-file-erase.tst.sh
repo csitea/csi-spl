@@ -134,5 +134,23 @@ grep -qx "$B/alt" <<<"$o" && ! grep -qx "$B/var/acme" <<<"$o" && pass "8. an env
 o=$(SNIPPET='APP_PATH= PROJ_PATH= SPL_RUN_PATHS_TOP= spl_file_erase_roots' in_orc FILE_ERASE_ROOTS= SPL_ORG_DIR= SPL_VAR_ORG_DIR= SPL_VAR_APP_DIR= 2>&1)
 grep -q 'WARN no tree for spl_run_paths' <<<"$o" && grep -qx /tmp <<<"$o" && pass "8. no tree: WARN, the fixed roots still listed" || fail "8. no tree: $o"
 
+# --- 9. CONTROL: a root that resolves to / or follows the cwd is never searched (r18-05 W1) ---
+mkdir -p "$T/cwd/relorg" "$T/cwd/relvar"; ln -sfn / "$T/to-root"
+noroot() { ! grep -qx / <<<"$1" && ! grep -qxF -- "$2" <<<"$1"; }
+for bad in / // "$B/var/acme/../../../../../../../../.." "$T/to-root" relvar; do
+  o=$(cd "$T/cwd" && roots APP_PATH="$B/opt/acme/acme-app" SPL_VAR_ORG_DIR="$bad" 2>/dev/null)
+  noroot "$o" "$bad" && pass "9. SPL_VAR_ORG_DIR=$bad: neither it nor / is a root" || fail "9. SPL_VAR_ORG_DIR=$bad emitted: $o"
+done
+for bad in "$B/opt/acme/../../../../../../../../../x" relorg/x; do
+  o=$(cd "$T/cwd" && roots APP_PATH="$B/opt/acme/acme-app" SPL_ORG_DIR="$bad" 2>/dev/null)
+  noroot "$o" "${bad%/*}" && pass "9. SPL_ORG_DIR=$bad: neither ${bad%/*} nor / is a root" || fail "9. SPL_ORG_DIR=$bad emitted: $o"
+done
+o=$(roots APP_PATH="$B/opt/acme/acme-app" SPL_VAR_ORG_DIR="$B/alt/" 2>/dev/null)
+grep -qxF "$B/alt" <<<"$o" && ! grep -qxF "$B/alt/" <<<"$o" && pass "9. a trailing slash: the canonical $B/alt is the root" || fail "9. trailing slash: $o"
+o=$(roots APP_PATH="$B/opt/acme/acme-app" SPL_VAR_ORG_DIR= 2>/dev/null)
+grep -qxF "$B/var/acme" <<<"$o" && pass "9. an empty SPL_VAR_ORG_DIR is refilled from the tree" || fail "9. empty value: $o"
+o=$(cd "$T/cwd" && SNIPPET='spl_file_erase_roots' in_orc FILE_ERASE_ROOTS="/:$T/to-root:relvar:$B/alt/" 2>/dev/null)
+[[ "$o" == "$B/alt" ]] && pass "9. FILE_ERASE_ROOTS gets the same refusal, canonical form" || fail "9. FILE_ERASE_ROOTS: $o"
+
 (( fails == 0 )) || { echo "FAILED: $fails"; exit 1; }
 echo "ALL PASS"

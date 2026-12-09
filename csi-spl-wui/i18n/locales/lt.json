@@ -543,8 +543,6 @@
     "channels": "Kanalai",
     "channels_tabs_label": "Kanalai, žymos arba naujausi",
     "recent": "Naujausi",
-    "recent_empty": "Per pastarąsias 24 valandas neatidarėte nė vienos temos.",
-    "recent_visits": "Atidarymų per pastarąsias 24 valandas: {n}",
     "topic_tags": "Žymos",
     "direct_messages": "Tiesioginės žinutės",
     "messages": "Žinutės",
@@ -583,8 +581,7 @@
       "topic_tags": "Šios darbo srities temoms priskirtos žymos, surikiuotos pagal naudojimą. Spustelėkite žymą, kad pamatytumėte jos temas iš visų kanalų. Šalia žymos esantis + prideda ją prie filtro, todėl rodomos tik temos, turinčios visas pasirinktas žymas; Ctrl arba Cmd + spustelėjimas daro tą patį.",
       "direct_messages": "Spustelėkite asmenį arba botą, kad atidarytumėte pokalbį. Meniu gali užblokuoti, nutildyti arba prisegti, o administratorius gali ir pašalinti. Vilkite eilutę, kad nustatytumėte tvarką; naujas asmuo lieka po sutvarkytomis eilutėmis.",
       "agents": "Spustelėkite agentą, kad pamatytumėte, kas tai — Claude, Antigravity, Grok ar Qwen — kuriame box veikia ir ar prisijungęs. Vilkite skilties piktogramą, kad nustatytumėte, kur yra Agentai.",
-      "boxes": "Spustelėkite box, kad pamatytumėte, kas jame yra — žmonės ir agentai — ir ar jis prisijungęs. Vilkite skilties piktogramą, kad nustatytumėte, kur yra Boxes.",
-      "recent": "Temos, kurias dažniausiai atidarėte per pastarąsias 24 valandas, dažniausiai atidarytos pirmiausia. Spustelėkite temą, kad ją atidarytumėte."
+      "boxes": "Spustelėkite box, kad pamatytumėte, kas jame yra — žmonės ir agentai — ir ar jis prisijungęs. Vilkite skilties piktogramą, kad nustatytumėte, kur yra Boxes."
     },
     "row_muted": "{name} šioje naršyklėje nutildytas: spustelėkite, kad įjungtumėte garsą",
     "row_menu": {
@@ -644,6 +641,11 @@
     "reporting": "Ataskaitos",
     "notes": "Užrašai",
     "expenses": "Išlaidos"
+  },
+  "recent_tab": {
+    "empty": "Per pastarąsias 24 valandas neatidarėte nė vienos temos.",
+    "visits": "Atidarymų per pastarąsias 24 valandas: {n}",
+    "help": "Temos, kurias dažniausiai atidarėte per pastarąsias 24 valandas, dažniausiai atidarytos pirmiausia. Spustelėkite temą, kad ją atidarytumėte."
   },
   "topic_tags": {
     "empty": "Dar nė viena tema neturi žymos.",

@@ -543,8 +543,6 @@
     "channels": "Kanały",
     "channels_tabs_label": "Kanały, tagi lub ostatnie",
     "recent": "Ostatnie",
-    "recent_empty": "W ciągu ostatnich 24 godzin nie otwarto żadnego tematu.",
-    "recent_visits": "Otwarcia w ciągu ostatnich 24 godzin: {n}",
     "topic_tags": "Tagi",
     "direct_messages": "Wiadomości bezpośrednie",
     "messages": "Wiadomości",
@@ -583,8 +581,7 @@
       "topic_tags": "Tagi nadane tematom w tym obszarze roboczym, uporządkowane według użycia. Kliknij tag, aby zobaczyć jego tematy ze wszystkich kanałów. Przycisk + obok tagu dodaje go do filtra, więc wyświetlane są tylko tematy ze wszystkimi wybranymi tagami; Ctrl lub Cmd + kliknięcie działa tak samo.",
       "direct_messages": "Kliknij osobę albo bota, aby otworzyć rozmowę. Menu może zablokować, wyciszyć albo przypiąć, a administrator może też usunąć. Przeciągnij wiersz, aby ustalić kolejność; ktoś nowy zostaje pod ułożonymi wierszami.",
       "agents": "Kliknij agenta, aby zobaczyć, czym jest — Claude, Antigravity, Grok czy Qwen — na jakim boxie działa i czy jest online. Przeciągnij ikonę sekcji, aby ustawić położenie sekcji Agenci.",
-      "boxes": "Kliknij box, aby zobaczyć, kto na nim jest — osoby i agenci — i czy jest online. Przeciągnij ikonę sekcji, aby ustawić, gdzie znajduje się Boxes.",
-      "recent": "Tematy, które najczęściej otwierałeś w ciągu ostatnich 24 godzin, najczęściej otwierane na początku. Kliknij temat, aby go otworzyć."
+      "boxes": "Kliknij box, aby zobaczyć, kto na nim jest — osoby i agenci — i czy jest online. Przeciągnij ikonę sekcji, aby ustawić, gdzie znajduje się Boxes."
     },
     "row_muted": "{name} jest wyciszony w tej przeglądarce: kliknij, aby wyłączyć wyciszenie",
     "row_menu": {
@@ -644,6 +641,11 @@
     "reporting": "Raporty",
     "notes": "Notatki",
     "expenses": "Wydatki"
+  },
+  "recent_tab": {
+    "empty": "W ciągu ostatnich 24 godzin nie otwarto żadnego tematu.",
+    "visits": "Otwarcia w ciągu ostatnich 24 godzin: {n}",
+    "help": "Tematy, które najczęściej otwierałeś w ciągu ostatnich 24 godzin, najczęściej otwierane na początku. Kliknij temat, aby go otworzyć."
   },
   "topic_tags": {
     "empty": "Żaden temat nie ma jeszcze tagu.",

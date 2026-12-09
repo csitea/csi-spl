@@ -998,7 +998,7 @@ declare module '~/utils/move-mock.mjs' {
 declare module '~/utils/topic-menu.mjs' {
   /** CLE-77891: per topic-card entry, '' or the i18n key of why it is disabled */
   export type TopicMenuLocks = { edit: string, move: string, merge: string, archive: string, delete: string, loops: string, tags: string }
-  export function topicMenuLocks(msg: unknown, viewerId: string, me: { role?: string | null, tenantOwner?: boolean, topicArchivePolicy?: string } | null, opts?: { editable?: boolean, lobbyTaskId?: string, tagsEditable?: boolean }): TopicMenuLocks
+  export function topicMenuLocks(msg: unknown, viewerId: string, me: { role?: string | null, roles?: readonly string[] | null, tenantOwner?: boolean, topicArchivePolicy?: string } | null, opts?: { editable?: boolean, lobbyTaskId?: string, tagsEditable?: boolean }): TopicMenuLocks
 }
 
 declare module '~/utils/topic-archive.mjs' {

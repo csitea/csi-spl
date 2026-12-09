@@ -12,17 +12,18 @@ import { msgMenuItems } from '../../src/utils/msg-menu.mjs'
 import { importTs } from './lib/load-ts.mjs'
 
 /* spec 196 T6: the card passes mayEditTopicTags (useCardMove.ts) as tagsEditable */
-const { mayEditTopicTags } = await importTs('src/utils/topic-tags.ts')
+const { mayEditTopicTags, isDemoVisitor } = await importTs('src/utils/topic-tags.ts')
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const WHY = 'feed.msg_menu.why.'
 const card = { msg_id: 'm1', task_id: 't1', is_parent: 1, channel: 'dev', from: 'HUM-1', from_box: 'box-wui' }
 const member = { role: 'member', tenantOwner: false, topicArchivePolicy: 'everyone' }
 const admin = { role: 'admin', tenantOwner: false, topicArchivePolicy: 'everyone' }
+const demo = { role: 'demo_user', roles: ['demo_user'], tenantOwner: false, topicArchivePolicy: 'everyone' }
 
 /** The card menu exactly as MessageCard builds it for this viewer. */
 function menu(msg, viewer, me, { editable = viewer === msg.from, lobby = '', touch = false } = {}) {
-  const tagsEditable = mayEditTopicTags(msg, lobby)
+  const tagsEditable = mayEditTopicTags(msg, lobby, isDemoVisitor(me))
   return msgMenuItems({ ...topicCardMenuOpts(msg, viewer, me, { editable, lobbyTaskId: lobby, tagsEditable }), touch })
 }
 const ids = (items) => items.map((i) => i.id)
@@ -113,6 +114,18 @@ describe('topic card menu: one shape for every viewer (HUM-24)', () => {
       assert.equal(tags.hintKey, WHY + 'tags_place')
       assert.equal(topicMenuLocks(msg, 'HUM-1', member, { lobbyTaskId: lobby, tagsEditable: mayEditTopicTags(msg, lobby) }).tags, WHY + 'tags_place')
     }
+  })
+
+  /* SPL-7359 (spec 196 3.2): a demo visitor is not offered the tag editor, so Edit tags is HIDDEN, not locked */
+  it('Edit tags: a demo visitor does not see it, on the desktop or in the phone sheet, and Open keeps its slot', () => {
+    assert.equal(topicMenuLocks(card, 'HUM-9', demo, { tagsEditable: false }).tags, '', 'no lock, so no false place reason')
+    assert.equal(topicMenuLocks(card, 'HUM-9', { role: 'member', roles: ['demo_user'] }, { tagsEditable: false }).tags, '', 'read in the role set too')
+    const desk = ids(menu(card, 'HUM-9', demo))
+    assert.equal(desk.includes('edit-tags'), false, desk.join())
+    assert.deepEqual(desk, SHAPE.filter((id) => id !== 'edit-tags'))
+    const sheet = ids(menu(card, 'HUM-9', demo, { touch: true }))
+    assert.equal(sheet.includes('edit-tags'), false, sheet.join())
+    assert.deepEqual(sheet.slice(0, 3), ['reply', 'react', 'open'])
   })
 
   it('Edit tags is in the phone sheet too (polls df5386bf B, bdbd5ee3 #3 B), in Open\'s slot (poll 67218e08 OP): no Open, Delete last', () => {

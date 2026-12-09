@@ -25,6 +25,12 @@ import { isMovableTopic, mayMoveTopic } from './move.mjs'
 
 const WHY = 'feed.msg_menu.why.'
 
+/** A demo visitor (role demo_user, also read in the role set; utils/topic-tags.ts isDemoVisitor, which this pure .mjs cannot import). */
+function isDemoViewer(me) {
+  if (!me || typeof me !== 'object') return false
+  return me.role === 'demo_user' || (Array.isArray(me.roles) && me.roles.includes('demo_user'))
+}
+
 /** The tenant owner or an admin (`me` is utils/access.mjs normalizeMe). */
 function isModerator(me) {
   if (!me || typeof me !== 'object') return false
@@ -38,7 +44,7 @@ function isModerator(me) {
  *
  * @param {unknown} msg the topic card
  * @param {string} viewerId
- * @param {{ role?: string | null, tenantOwner?: boolean, topicArchivePolicy?: string } | null} me
+ * @param {{ role?: string | null, roles?: string[] | null, tenantOwner?: boolean, topicArchivePolicy?: string } | null} me
  * @param {{ editable?: boolean, lobbyTaskId?: string, tagsEditable?: boolean }} [opts]
  * @returns {{ edit: string, move: string, merge: string, archive: string, delete: string, loops: string, tags: string }}
  */
@@ -64,8 +70,11 @@ export function topicMenuLocks(msg, viewerId, me, { editable = false, lobbyTaskI
     out.loops = policy === 'admins' ? WHY + 'loops_admins' : WHY + 'loops_starter'
   }
   if (!mayChangeTopic(m, viewerId, me)) out.delete = WHY + 'delete'
-  /* spec 196 T6: no author or role reason (e659ae15 A), only the place */
-  if (!tagsEditable) out.tags = WHY + 'tags_place'
+  /* spec 196 T6: no author or role reason (e659ae15 A), only the place.
+     SPL-7359 (3.2): a demo visitor is not offered Edit tags at all, so no
+     lock (a lock would list it disabled with a false place reason, and on a
+     phone put it in Open's slot). */
+  if (!tagsEditable && !isDemoViewer(me)) out.tags = WHY + 'tags_place'
   return out
 }
 

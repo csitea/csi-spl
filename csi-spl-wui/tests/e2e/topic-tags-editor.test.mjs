@@ -26,6 +26,10 @@
 //             on the desktop and in the phone sheet; on the lobby task it is
 //             listed DISABLED with the place reason (one shape)
 //   phone     44 px chip, x and + Add tag (its ::before tap box); a 1rem (>= 16 px) input
+//   demo      a demo visitor (spool.mock.me demo_user, SPL-7359, spec 196 3.2):
+//             the card menu has no Edit tags, at 1440 and in the 390 sheet,
+//             where Open keeps its slot (red control: topicMenuLocks locks
+//             tags for a demo visitor -> listed disabled, Open gone -> FAILS)
 //
 //   BASE_URL=<generated mock bundle> node tests/e2e/topic-tags-editor.test.mjs
 import { createRequire } from 'node:module'
@@ -92,18 +96,19 @@ const tap = (p, sel) => p.evaluate((q) => {
   return true
 }, sel)
 
-async function open(browser, width, height, to) {
+async function open(browser, width, height, to, me = null) {
   const p = await browser.newPage()
   await p.setViewport(width < 821 ? { width, height, isMobile: true, hasTouch: true } : { width, height })
-  await p.evaluateOnNewDocument((tags, member) => {
+  await p.evaluateOnNewDocument((tags, member, me) => {
     try {
       localStorage.setItem('spool.mock.topic-tags', JSON.stringify(tags))
       localStorage.setItem('spool.mock.session', JSON.stringify(member))
       localStorage.setItem('spool.mock.role', 'developer')
       localStorage.setItem('spool.mock.archive_policy', 'everyone')
       localStorage.setItem('spool.was-signed-in', '1')
+      if (me) localStorage.setItem('spool.mock.me', JSON.stringify(me))
     } catch { /* no storage: the checks fail */ }
-  }, TAGS, MEMBER)
+  }, TAGS, MEMBER, me)
   await p.goto(server.base + to, { waitUntil: 'networkidle2', timeout: NAV })
   await p.waitForSelector('.spool-shell', { timeout: STEP }).catch(() => null)
   return p
@@ -216,6 +221,20 @@ async function lobbyLocked(p, w) {
   await p.keyboard.press('Escape')
 }
 
+/** SPL-7359: a demo visitor's card menu on #alerts lists no Edit tags; on a phone Open stays. */
+async function demoMenu(browser, width, height) {
+  const w = `${width} demo`
+  const p = await open(browser, width, height, '/channel/alerts', { role: 'demo_user', permissions: ['topics.read'] })
+  await p.waitForSelector(`.spool-main article.msg[data-msg-id="${F_MSG}"]`, { timeout: STEP }).catch(() => null)
+  const items = await menuOf(p, F_MSG)
+  const got = items.map((i) => i.id)
+  check(`${w}: the card menu opens`, items.length > 0, got)
+  check(`${w}: a demo visitor's card menu has no Edit tags (not even disabled)`, items.length > 0 && !got.includes('msg-menu-edit-tags'), items)
+  if (width < 821) check(`${w}: Open keeps its slot in the phone sheet`, got.includes('msg-menu-open'), got)
+  await p.keyboard.press('Escape')
+  await p.close()
+}
+
 async function phone(browser) {
   const p = await open(browser, 390, 844, '/channel/alerts')
   await chipsAndMember(p, '390')
@@ -257,6 +276,10 @@ try {
 
   console.log('-- 390x844 phone')
   await phone(browser)
+
+  console.log('-- demo visitor, 1440x900 and 390x844')
+  await demoMenu(browser, 1440, 900)
+  await demoMenu(browser, 390, 844)
   const benign = (e) => /Failed to fetch dynamically imported module/.test(e)
   check('no unexpected page errors', errors.filter((e) => !benign(e)).length === 0, errors)
 } finally {

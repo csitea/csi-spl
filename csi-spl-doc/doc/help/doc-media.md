@@ -90,6 +90,23 @@ the file at once:
 - **Export to Markdown** keeps each file's line as written, so the export
   holds the hub path, never a 5-minute link.
 
+## Diagrams
+
+Write a diagram in the Graphviz DOT language as a fenced block tagged `dot`
+or `graphviz`:
+
+````
+```dot
+digraph {
+  plan -> build -> ship
+}
+```
+````
+
+The doc shows the drawing; the editor keeps the text. A block Graphviz
+cannot read shows **The diagram could not be drawn:**, the error and the
+text, so you can fix it. Print and Markdown export keep the text.
+
 ## Not built yet
 
 - A file card shows no size: no answer of the hub carries it yet.

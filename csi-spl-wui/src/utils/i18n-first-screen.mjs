@@ -103,6 +103,10 @@ export const ON_DEMAND_COMPONENTS = {
   // card's menu open it); it renders once its own title key holds, so its
   // list, editor and history text stays off ci_home_gzip_kb
   "components/ScheduledTasksDialog.vue": "idle",
+  // SPL-7596: a Qto doc's ```dot diagram (MarkdownBlock's `diagrams`, the
+  // doc view only); DotDiagram shows its two labels once te() holds them, so
+  // they stay off ci_home_gzip_kb (they put home at +67 B gzip in core)
+  "components/DotDiagram.vue": "idle",
 }
 
 /** True when the route renders a first-screen page (its strings are all in core). */

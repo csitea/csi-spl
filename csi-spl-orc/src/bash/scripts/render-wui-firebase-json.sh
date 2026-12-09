@@ -257,6 +257,19 @@ csp = "; ".join([
     "form-action 'self'",
     "object-src 'none'",
 ])
+# The Graphviz worker of a Qto diagram (SPL-7596, spec 190 section 10):
+# @viz-js/viz is Graphviz compiled to WebAssembly, and compiling WebAssembly
+# needs 'wasm-unsafe-eval'. A dedicated worker runs under the CSP delivered
+# with its own script, so ONLY that script gets the source: every page keeps
+# `csp` above as it is (dispatch c-003, msg eeffb898: no site-wide
+# relaxation). Nothing else may run or load there. Its rule comes after `**`
+# in the headers list, so its Content-Security-Policy replaces that rule's
+# for this path (the later matching rule wins); the other `**` headers stay.
+GRAPHVIZ_WORKER_GLOB = "**/_nuxt/graphviz-worker-*.js"
+graphviz_worker_csp = "; ".join([
+    "default-src 'none'",
+    "script-src 'self' 'wasm-unsafe-eval'",
+])
 # One list for the media cache header and the missing-media rewrite below: a
 # type that gets the hour of caching can never be answered with the HTML page.
 MEDIA_GLOB = "**/*.@(avif|webp|png|jpg|jpeg|gif|svg|ico|woff2|webmanifest)"
@@ -306,6 +319,10 @@ doc = {
       {
         "source": "**/_nuxt/**",
         "headers": [{"key": "Cache-Control", "value": "public, max-age=31536000, immutable"}],
+      },
+      {
+        "source": GRAPHVIZ_WORKER_GLOB,
+        "headers": [{"key": "Content-Security-Policy", "value": graphviz_worker_csp}],
       },
       # Nuxt's app manifest pointer names the CURRENT build under a fixed
       # URL, so it must never be `immutable` like the rest of /_nuxt/.

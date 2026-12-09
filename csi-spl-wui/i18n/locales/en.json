@@ -3660,6 +3660,8 @@
     "err_media_type": "That file was refused: its contents are not the type it says it is.",
     "err_media_size": "That file is too large: a picture is at most 5 MB, and a video, audio or other file must be under 32 MB.",
     "media_gone": "This file is no longer available.",
+    "diagram_label": "Diagram",
+    "diagram_error": "The diagram could not be drawn:",
     "file_type": "{ext} file",
     "file_download": "Download",
     "file_download_failed": "The download could not start. Try again.",

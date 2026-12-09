@@ -115,6 +115,31 @@ want="age=600 start=$(( (UP - 600) * TCK )) up=$UP
 paren=120 short=[][] gone=[][]
 pane=%1 top=[]"
 [[ "$r" == "$want" ]] && pass "3 age, start, uptime and pane read as before" || fail "3 readings: got '$r', want '$want'"
+# the uptime of a lease uptime file as awk '{print int($1)}' read it; a file
+# that is there is the answer, only a missing one falls through to /proc/uptime
+up_old() { awk '{print int($1)}' "$T/proc/uptime" 2>/dev/null || awk '{print int($1)}' /proc/uptime; }
+up_new() { ( source "$PROJ_ROOT/src/bash/run/spl-rotate-lib.func.sh"; echo "$(spl_rotate_uptime) $(spl_rotate_age 61)" ); }
+for c in empty blank int-cr dec-crlf normal missing; do
+  case "$c" in
+    empty) : >"$T/proc/uptime" ;;
+    blank) echo >"$T/proc/uptime" ;;
+    int-cr) printf '1000\r\n' >"$T/proc/uptime" ;;
+    dec-crlf) printf '1000.50 1.00\r\n' >"$T/proc/uptime" ;;
+    normal) echo "$UP.00 0.00" >"$T/proc/uptime" ;;
+    missing) rm -f "$T/proc/uptime" ;;
+  esac
+  o="$(up_old)"; want="$o $(( o - (UP - 600) ))"
+  r="$(up_new 2>&1)"
+  if [[ "$c" == missing ]]; then
+    # the live /proc/uptime moves: the same second, or the next one
+    read -r ru ra <<<"$r"; o2="$(up_old)"
+    (( ru >= o && ru <= o2 && ra == ru - (UP - 600) )) 2>/dev/null && pass "3 uptime file missing: the live /proc/uptime ($r)" ||
+      fail "3 uptime file missing: got '$r', want the live uptime $o..$o2"
+  else
+    [[ "$r" == "$want" ]] && pass "3 uptime file $c reads as awk int did ('$r')" || fail "3 uptime file $c: got '$r', want '$want'"
+  fi
+done
+agents 1
 h="$S/c-701/.human-hold"
 r="$( source "$PROJ_ROOT/src/bash/run/spl-rotate-lib.func.sh"
   printf '%s\n\n' $(( EPOCHSECONDS + 600 )) >"$h"; echo "a=[$(spl_rotate_human_hold c-701)]"

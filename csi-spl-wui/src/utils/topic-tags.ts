@@ -192,3 +192,21 @@ function taggableTopic(opener: TagOpener | null | undefined, lobbyTaskId = ''): 
 export function mayEditTopicTags(opener: TagOpener | null | undefined, lobbyTaskId = '', demo = false): boolean {
   return !demo && taggableTopic(opener, lobbyTaskId)
 }
+
+/** The viewer's role set, as stores/access.ts holds it (normalizeMe). */
+export interface TagViewer {
+  role?: string | null
+  roles?: readonly string[] | null
+}
+
+/**
+ * SPL-7359: whether the viewer is a demo visitor (role demo_user, the hub's
+ * rbac.DemoUser; an exclusive role, so it is the primary role, also read in
+ * the role set). The `demo` answer every mayEditTopicTags caller passes, so
+ * the tag editor, + Add tag and Edit tags are not offered to a visitor the
+ * hub refuses with 403 demo_read_only (spec 196 2.5 step 4, 3.2).
+ */
+export function isDemoVisitor(me: TagViewer | null | undefined): boolean {
+  if (!me) return false
+  return me.role === 'demo_user' || (Array.isArray(me.roles) && me.roles.includes('demo_user'))
+}

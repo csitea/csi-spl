@@ -112,7 +112,8 @@ import { useMove } from '~/composables/useMove'
 import { useTopicPaneRead } from '~/composables/useTopicPaneRead'
 import { useTopicPause } from '~/composables/useTopicPause'
 import { useTopicTagsStore } from '~/stores/topic-tags'
-import { mayEditTopicTags } from '~/utils/topic-tags'
+import { isDemoVisitor, mayEditTopicTags } from '~/utils/topic-tags'
+import { useAccessStore } from '~/stores/access'
 import { POLL_ROWS } from '~/utils/poll-fence.mjs'
 import type { ReactionUpdate, SpoolMessage } from '~/types/spool'
 
@@ -145,12 +146,14 @@ const paused = computed(() => Boolean(topicPause.value))
    viewer may add one: any member who can read a channel topic (e659ae15 A) */
 const tagStore = useTopicTagsStore()
 const lobbyTask = useLive().lobbyTaskId
+/* SPL-7359: a demo visitor is not offered the editor (3.2); the hub refuses it */
+const access = useAccessStore()
 const tagsEditable = computed(() => mayEditTopicTags({
   task_id: String(topic.parentTaskId || ''),
   /* the opening card when read, else any row: every row of a topic carries its channel */
   channel: (openingCard.value || paneRows.value[0])?.channel || '',
   archived_at: archivedAt.value || '',
-}, lobbyTask.value))
+}, lobbyTask.value, isDemoVisitor(access.me)))
 const tagRow = computed(() => Boolean(topic.parentTaskId) && (tagsEditable.value || (tagStore.tagsByTask[String(topic.parentTaskId)] || []).length > 0))
 /* A reply with is_parent 0 lives in the channel store as well as here.
    Keep it on this pane after the send stops being pending. */

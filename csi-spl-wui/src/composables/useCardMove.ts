@@ -12,7 +12,7 @@ import { computed, onBeforeUnmount, ref, type Ref } from 'vue'
 import { isCardDropTarget, isMergeCardDropTarget, mayMoveMessage, mayMoveTopic, mayPromoteMessage, type MoveDrag } from '~/utils/move.mjs'
 import { createHandleDrag, type HandleDrag } from '~/utils/move-drag'
 import { topicMenuLocks } from '~/utils/topic-menu.mjs'
-import { mayEditTopicTags } from '~/utils/topic-tags'
+import { isDemoVisitor, mayEditTopicTags } from '~/utils/topic-tags'
 import { useMove } from '~/composables/useMove'
 import { useLive } from '~/composables/useLive'
 import { useMobileStack } from '~/composables/useMobileStack'
@@ -51,8 +51,9 @@ export function useCardMoveFlags(props: CardMoveProps, editing: Ref<boolean>, in
     if (inTopicPane.value) return false
     return canMoveTopic.value
   })
-  /* spec 196 T6: Edit tags, for any member who can read a channel topic (e659ae15 A) */
-  const tagsEditable = computed(() => Boolean(props.topicMenu) && mayEditTopicTags(props.msg, lobbyTask.value))
+  /* spec 196 T6: Edit tags, for any member who can read a channel topic (e659ae15 A),
+     never a demo visitor (SPL-7359, 3.2) */
+  const tagsEditable = computed(() => Boolean(props.topicMenu) && mayEditTopicTags(props.msg, lobbyTask.value, isDemoVisitor(access.me)))
   /* CLE-77891 (HUM-24): a topic card's menu has the same entries for everyone;
      what this viewer may not do is shown disabled with the reason. */
   const menuLocks = computed(() => props.topicMenu && !editing.value

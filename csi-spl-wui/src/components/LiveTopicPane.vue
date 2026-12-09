@@ -101,7 +101,8 @@ import { useTopicPause } from '~/composables/useTopicPause'
 import { useLive } from '~/composables/useLive'
 import { usePhone } from '~/composables/useTouchUi'
 import { useTopicTagsStore } from '~/stores/topic-tags'
-import { mayEditTopicTags } from '~/utils/topic-tags'
+import { isDemoVisitor, mayEditTopicTags } from '~/utils/topic-tags'
+import { useAccessStore } from '~/stores/access'
 import type { SpoolMessage } from '~/types/spool'
 
 /* Messages prepend at the top. The newest row is first; an older one sits below it. */
@@ -168,11 +169,13 @@ const paused = computed(() => Boolean(topicPause.value))
    viewer may add one: any member who can read a channel topic (e659ae15 A) */
 const tagStore = useTopicTagsStore()
 const lobbyTask = useLive().lobbyTaskId
+/* SPL-7359: a demo visitor is not offered the editor (3.2); the hub refuses it */
+const access = useAccessStore()
 const tagsEditable = computed(() => mayEditTopicTags({
   task_id: String(pane.taskId || ''),
   channel: openingCard.value?.channel || '',
   archived_at: pane.archivedAt || '',
-}, lobbyTask.value))
+}, lobbyTask.value, isDemoVisitor(access.me)))
 const tagRow = computed(() => Boolean(pane.taskId) && (tagsEditable.value || (tagStore.tagsByTask[String(pane.taskId)] || []).length > 0))
 
 /* The open topic's own title, selected at the top of this pane. */

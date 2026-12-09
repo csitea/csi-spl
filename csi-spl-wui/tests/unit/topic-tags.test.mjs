@@ -13,6 +13,7 @@
 // Run: node --test tests/unit/topic-tags.test.mjs
 import { beforeEach, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { createPinia, defineStore, setActivePinia } from 'pinia'
 import { importTs } from './lib/load-ts.mjs'
 import { importTsStubbed } from './lib/load-ts-stubbed.mjs'
@@ -115,6 +116,31 @@ describe('mayEditTopicTags: any member who can read a channel topic (poll e659ae
     assert.equal(tt.mayEditTopicTags(topic, '', true), false)
     assert.equal(tt.mayEditTopicTags(null), false)
   })
+})
+
+/* SPL-7359: the demo flag was there, but no caller passed it, so a demo
+   visitor saw + Add tag and Edit tags and got 403 demo_read_only on use */
+describe('isDemoVisitor: a demo_user viewer is never offered the tag editor (SPL-7359, 3.2)', () => {
+  const topic = { task_id: 'T1', channel: 'general', from: 'HUM-2' }
+  it('demo_user as the role or in the role set; any other member or no answer is not', () => {
+    assert.equal(tt.isDemoVisitor({ role: 'demo_user', roles: ['demo_user'] }), true)
+    assert.equal(tt.isDemoVisitor({ role: null, roles: ['demo_user'] }), true)
+    assert.equal(tt.isDemoVisitor({ role: 'developer', roles: ['developer', 'admin'] }), false)
+    assert.equal(tt.isDemoVisitor({ role: 'channel_guest', roles: [] }), false)
+    assert.equal(tt.isDemoVisitor(null), false)
+    assert.equal(tt.mayEditTopicTags(topic, '', tt.isDemoVisitor({ role: 'demo_user', roles: ['demo_user'] })), false)
+    assert.equal(tt.mayEditTopicTags(topic, '', tt.isDemoVisitor({ role: 'developer', roles: ['developer'] })), true)
+  })
+  /* the header (+ Add tag, both topic panes) and the card menu (Edit tags) */
+  for (const file of ['src/components/TopicPane.vue', 'src/components/LiveTopicPane.vue', 'src/composables/useCardMove.ts']) {
+    it(`${file} passes the viewer's demo answer to mayEditTopicTags`, () => {
+      const src = readFileSync(new URL(`../../${file}`, import.meta.url), 'utf8')
+      /* each call's argument list, from mayEditTopicTags( to the lobby task argument and what follows it */
+      const calls = src.split('mayEditTopicTags(').slice(1).map((c) => c.slice(0, c.indexOf('lobbyTask.value') + 60))
+      assert.ok(calls.length > 0, `${file}: no mayEditTopicTags call`)
+      for (const c of calls) assert.match(c, /lobbyTask\.value, isDemoVisitor\(access\.me\)\)/, `${file}: ${c}`)
+    })
+  }
 })
 
 /* three channel topics and a DM: t1 billing+q4, t2 billing, t3 q4, d1 (DM) billing */

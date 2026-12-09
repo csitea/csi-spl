@@ -113,19 +113,26 @@ class AgentSplitByKindTest(unittest.TestCase):
         rows["tests"] = {"agy": 60, "claude": 40, "backup": "claude"}
         self.assertGreen(rows)
 
-    def test_secret_outside_claude_grok_and_mistral_is_red(self):
+    def test_secret_outside_claude_grok_mistral_and_agy_is_red(self):
         rows = copy.deepcopy(ROWS)
         rows["secret"].update(claude=90, qwen=10)
         self.assertRed(rows, "secret")
         rows = copy.deepcopy(ROWS)
-        rows["secret"].update(claude=90, agy=10)
-        self.assertRed(rows, "secret")
+        rows["orchestration"].update(claude=90, codex=10)
+        self.assertRed(rows, "orchestration")
         rows = copy.deepcopy(ROWS)
         rows["secret"]["backup"] = "qwen"
         self.assertRed(rows, "secret")
         rows = copy.deepcopy(ROWS)
-        rows["secret"]["backup"] = "agy"
-        self.assertRed(rows, "secret")
+        rows["orchestration"]["backup"] = "qwen"
+        self.assertRed(rows, "orchestration")
+
+    def test_agy_in_secret_and_orchestration_is_green(self):
+        # owner HUM-10, t1 bc110159, msgs 6bc5e849, b846aec4 (SPL-7604)
+        rows = copy.deepcopy(ROWS)
+        rows["secret"] = {"claude": 90, "agy": 10, "backup": "agy"}
+        rows["orchestration"] = {"claude": 100, "backup": "agy"}
+        self.assertGreen(rows)
 
     def test_all_env_yaml_gives_codex_15_in_tests_and_simple_coding(self):
         # owner msg ea50c4b0 (spec 161 Q3 Option B), SPL-5454
@@ -155,15 +162,12 @@ class AgentSplitByKindTest(unittest.TestCase):
         rows["secret"] = {"grok": 60, "claude": 40, "backup": "claude"}
         self.assertGreen(rows)
 
-    def test_orchestration_outside_claude_grok_and_mistral_is_red(self):
-        rows = copy.deepcopy(ROWS)
-        rows["orchestration"].update(claude=90, agy=10)
-        self.assertRed(rows, "orchestration")
+    def test_orchestration_outside_claude_grok_mistral_and_agy_is_red(self):
         rows = copy.deepcopy(ROWS)
         rows["orchestration"].update(claude=90, qwen=10)
         self.assertRed(rows, "orchestration")
         rows = copy.deepcopy(ROWS)
-        rows["orchestration"]["backup"] = "agy"
+        rows["orchestration"]["backup"] = "codex"
         self.assertRed(rows, "orchestration")
 
     def test_orchestration_with_mistral_is_green_only_when_coding_is_allowed(self):

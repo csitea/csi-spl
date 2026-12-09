@@ -25,9 +25,10 @@ KINDS = (
 # 2026-11-04: lift "agy writes no code"); the data rule below still holds
 CODING_KINDS = ("tests", "simple_coding", "complex_coding")
 # the data rule, owner msgs 803c3b38, 26117740, 474f32a0: the secret-class
-# kinds (orchestration: owner msgs a1e5c678, ff1baf01) take only these
+# kinds (orchestration: owner msgs a1e5c678, ff1baf01) take only these;
+# agy since owner HUM-10, t1 bc110159, msgs 6bc5e849, b846aec4 (SPL-7604)
 SECRET_KINDS = ("secret", "orchestration")
-SECRET_VENDORS = ("claude", "grok", "mistral")
+SECRET_VENDORS = ("claude", "grok", "mistral", "agy")
 # owner HUM-10, t1 b61851fb, msg 91bf8278 (2026-10-17): "Docs and reviews
 # only, no coding": mistral is 0 and never the backup in these kinds while
 # env.box.agent_split.mistral_coding_allowed is not true
@@ -131,6 +132,6 @@ class Box(BaseModel, extra=Extra.allow):
             ]
             if others or row.backup not in SECRET_VENDORS:
                 raise ValueError(
-                    f"{kind}: only claude, grok and mistral may be non-zero or the backup"
+                    f"{kind}: only claude, grok, mistral and agy may be non-zero or the backup"
                 )
         return rows

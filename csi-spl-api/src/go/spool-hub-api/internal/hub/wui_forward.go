@@ -26,9 +26,9 @@ import (
 // or frame shows (Q1).
 
 const (
-	tokenForwardNotFound = "forward_not_found"
-	tokenForwardNoTopic  = "forward_no_topic"
-	forwardNotFoundText  = "no such message"
+	codeForwardNotFound = "forward_not_found"
+	codeForwardNoTopic  = "forward_no_topic"
+	forwardNotFoundText = "no such message"
 )
 
 // wuiSendFwd is wuiSendIDs for every send; a forward first passes its frame
@@ -84,7 +84,7 @@ func forwardFrameRefusal(f wuiIn) *frameRefusal {
 // the per-message rule, the topic door (the box owner lock counts) and the
 // demo moderation. Every miss is the one forward_not_found 404.
 func (s *Server) forwardSource(ctx context.Context, c *wuiConn, id string) (store.EditableMessage, *frameRefusal) {
-	notFound := &frameRefusal{tokenForwardNotFound, http.StatusNotFound, forwardNotFoundText}
+	notFound := &frameRefusal{codeForwardNotFound, http.StatusNotFound, forwardNotFoundText}
 	internal := &frameRefusal{"internal", http.StatusInternalServerError, "forward source lookup failed"}
 	src, err := s.o.Store.GetEditable(ctx, c.tenant, id, s.o.Now())
 	switch {
@@ -117,7 +117,7 @@ func (s *Server) forwardTarget(ctx context.Context, c *wuiConn, task string) *fr
 		return &frameRefusal{"internal", http.StatusInternalServerError, "topic lookup failed"}
 	}
 	if !found || !ok {
-		return &frameRefusal{tokenForwardNoTopic, http.StatusNotFound, noTopicDetail}
+		return &frameRefusal{codeForwardNoTopic, http.StatusNotFound, noTopicDetail}
 	}
 	return nil
 }

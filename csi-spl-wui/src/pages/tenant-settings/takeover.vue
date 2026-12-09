@@ -4,7 +4,7 @@
      takes over. Reorder with the up / down buttons, add or remove a vendor,
      set the number; Save sends the changed kinds, Reset to defaults drops
      every kind the workspace set. A row the hub would refuse (no vendor,
-     agy or qwen in Secrets, a number out of range) names the rule and blocks
+     qwen or codex in Secrets, a number out of range) names the rule and blocks
      Save. tenant.settings. -->
 <template>
   <SettingsSection id="tenant-takeover" :title="t('takeover.title')" data-test="takeover">

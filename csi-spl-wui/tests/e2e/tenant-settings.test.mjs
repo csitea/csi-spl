@@ -421,8 +421,8 @@ try {
   if (process.env.SPLIT_SHOT) await p.screenshot({ path: process.env.SPLIT_SHOT, fullPage: true })
 
   // 3c. SPL-2115 Agent takeover: per task kind the vendor order and the
-  // failures allowed. The defaults show; the Secrets row never offers agy or
-  // qwen; claude moved to the top of Simple coding with 3 failures saves, and
+  // failures allowed. The defaults show; the Secrets row offers Antigravity
+  // (owner msg bc0967de, SPL-7604) and never Qwen or Codex; claude moved to the top of Simple coding with 3 failures saves, and
   // a page reload (the mock keeps it like the hub) still shows it.
   const tkOrder = (k) => attrs(p, `[data-test=takeover-${k}-order] li`, 'data-vendor').then((a) => a.join(','))
   const tkOpen = async () => {
@@ -438,7 +438,11 @@ try {
   }
   ok('8p Agent takeover shows the owner defaults', tk0.simple === 'mistral,agy,claude' && tk0.docs === 'agy,claude' && tk0.secret === 'claude,mistral' && tk0.failures === '2' && tk0.dflt, tk0)
   const secretAdd = await p.$$eval('[data-test=takeover-secret-add] option', (os) => os.map((o) => o.value).filter(Boolean))
-  ok('8q CONTROL: the Secrets row never offers Antigravity or Qwen', secretAdd.join() === 'grok', secretAdd)
+  ok('8q the Secrets row offers Grok and Antigravity, never Qwen or Codex', secretAdd.join() === 'grok,agy', secretAdd)
+  await p.select('[data-test=takeover-secret-add]', 'agy')
+  await sleep(100)
+  const tkA = { secret: await tkOrder('secret'), rule: Boolean(await p.$('[data-test=takeover-secret-rule]')) }
+  ok('8q2 Antigravity added to Secrets shows no rule', tkA.secret === 'claude,mistral,agy' && !tkA.rule, tkA)
   await p.click('[data-test=takeover-simple_coding-up-claude]')
   await p.click('[data-test=takeover-simple_coding-up-claude]')
   await setNum('[data-test=takeover-simple_coding-failures]', '3')

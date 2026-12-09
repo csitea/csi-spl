@@ -4421,7 +4421,7 @@
     "reset_all": "Terugzetten naar standaarden",
     "rule_empty": "Geef ten minste één leverancier op.",
     "rule_vendor": "Geef elke leverancier één keer op.",
-    "rule_secret": "Antigravity en Qwen nemen nooit geheim werk aan.",
+    "rule_secret": "Qwen en Codex nemen nooit geheim werk aan.",
     "rule_failures": "Maximaal aantal mislukkingen is een geheel getal van {min} tot {max}.",
     "error_forbidden": "Alleen beheerders van de werkruimte kunnen de overnamevolgorde wijzigen.",
     "error_bad_ladder": "De hub weigerde deze overnamevolgorde.",

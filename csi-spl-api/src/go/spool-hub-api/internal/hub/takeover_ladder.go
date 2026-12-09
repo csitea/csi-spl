@@ -23,8 +23,8 @@ import (
 //
 // GET: any member (topics.read). PUT: tenant.settings. A kind in the PUT
 // replaces that kind whole; null resets it to the default; a kind left out is
-// unchanged. A bad kind, vendor, repeat, max_failures out of range or agy /
-// qwen in secret is 400 bad_ladder naming the rule, and nothing is written.
+// unchanged. A bad kind, vendor, repeat, max_failures out of range or qwen /
+// codex in secret is 400 bad_ladder naming the rule, and nothing is written.
 
 type takeoverRungJSON struct {
 	Kind        string   `json:"kind"`

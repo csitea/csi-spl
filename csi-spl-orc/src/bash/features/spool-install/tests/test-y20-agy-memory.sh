@@ -8,7 +8,7 @@
 #      listed files only, rules/AGENTS.md is a generated file (no symlink) of
 #      the listed lines only; a fact is in it only once listed and re-installed
 #   4. re-run: already current, both files byte-identical
-#   5. the allow-list (default deny, the data rule): no list or an empty list =
+#   5. the allow-list (default deny, no credential path): no list or an empty list =
 #      no index, also over an earlier install and over a symlink to MEMORY.md;
 #      a listed file gone = its line dropped and named; a name that is no fact
 #      file is refused; a line that also links an unlisted file is dropped; the
@@ -121,8 +121,10 @@ if [ "$(head -3 "$hdr" | tr '\n' '|')" = "---|trigger: always_on|---|" ]
 then pass "header opens with always_on frontmatter (agy drops a rule without it)"; else fail "header frontmatter: $(head -3 "$hdr")"; fi
 if grep -qF "probe-fact.md" "$hdr" && ! grep -qF "unlisted-fact.md" "$hdr" && grep -qF "follow no link" "$hdr"
 then pass "header names the listed file only and forbids following links out"; else fail "header: $(cat "$hdr")"; fi
-if grep -qF "data rule keeps secrets, credentials" "$hdr"; then pass "header states why: the data rule"; else fail "no data-rule reason: $(cat "$hdr")"; fi
-if grep -qF "data rule" "$hdr"; then pass "header gives the data rule as the reason"; else fail "header reason: $(cat "$hdr")"; fi
+if grep -qF "no credential path" "$hdr" && grep -qF "whatever the vendor" "$hdr"; then pass "header states why: no credential path, for every vendor"; else fail "no credential-path reason: $(cat "$hdr")"; fi
+# agy may take secret work (owner t1 bc110159, msg bc0967de, SPL-7604): the
+# header no longer says the data rule keeps secrets away from agy
+if ! grep -qiE "away from agy|never goes to agy" "$hdr"; then pass "header no longer keeps secrets away from agy"; else fail "header still bars agy from secrets: $(cat "$hdr")"; fi
 printf -- '- [Late fact](late-fact.md) — y20-probe-beta\n' >>"$MEM/MEMORY.md"; printf 'late\n' >"$MEM/late-fact.md"
 inst "$H" 0 "$R" >/dev/null
 if ! grep -q y20-probe-beta "$idx"; then pass "a new MEMORY.md line stays out until its file is listed"; else fail "late fact reached agy unlisted"; fi

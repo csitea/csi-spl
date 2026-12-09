@@ -210,6 +210,14 @@ whole index. A deny filter is refused: it cannot prove absence. The R7 review
 found this on the first shape of this step, a symlink to the whole index
 (SPL-4911, c-253); the orchestrator chose the allow-list (decision 79126d4f).
 
+**Amended 2026-12-09 (SPL-7604; owner t1 bc110159, msgs 6bc5e849 and
+bc0967de, "the same rule everywhere"; dispatch c-003 msg c2f55c5d, option A):**
+agy may now take secret and personal-data work, so the reason above no longer
+holds. The allow-list stays (default deny, hash re-pin) for the clause that
+holds for every vendor: no brief names a credential path, and a lesson can.
+A seat lists a lesson once it finds in it no secret value and no credential
+path; the Y20 header gives that reason, not "secrets away from agy".
+
 The fix, spool-install step Y20 (`steps/y20-agy-memory.sh`, `--fleet`, homes
 with `~/.gemini`), writes two rules into `~/.gemini/config/rules` and a
 snapshot beside them:

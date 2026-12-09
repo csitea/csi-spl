@@ -85,7 +85,7 @@ cat >"$T/bin/send" <<'STUB'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$SEND_LOG"
 STUB
-# The lane mix stub: the real table shape; GROK_STATUS / MISTRAL_STATUS set a vendor's status.
+# The lane mix stub: the real table shape; GROK_STATUS / AGY_STATUS / MISTRAL_STATUS set a vendor's status.
 # Its defaults are today's picker on the real cnf: backup grok, mistral out
 # by the coding rule (owner HUM-10 msg 91bf8278: docs and reviews only).
 cat >"$T/bin/mix" <<'STUB'
@@ -95,7 +95,7 @@ echo "kind=secret (LANE_MIX_KIND=secret) main=claude backup=${MIX_BACKUP:-grok} 
 echo "vendor  target effective actual count cli  status"
 echo "claude    100%      100%     0%     0 yes  under"
 echo "grok        0%        0%     0%     0 yes  ${GROK_STATUS:-ok}"
-echo "agy         0%        0%     0%     0 yes  ok"
+echo "agy         0%        0%     0%     0 yes  ${AGY_STATUS:-ok}"
 echo "mistral     0%        0%     0%     0 yes  ${MISTRAL_STATUS:-skip (mistral writes no code, kind secret (owner HUM-10 t1 b61851fb msg 91bf8278: mistral does docs and reviews only, no coding)); share to grok}"
 echo "pick=${MIX_PICK:-claude launcher=/claude-spawn kind=secret reason=main}"
 STUB
@@ -202,7 +202,7 @@ fi
 out="$(round SECURITY_ROUND_DATE=2026-11-06 MIX_BACKUP=mistral MISTRAL_STATUS='skip (no auth); share to claude')"
 grep -q 'PLAN would queue seat 2 of round 2026-11-06 as grok:' <<<"$out" &&
   pass "vendors: the backup out of quota -> seat 2 on the next free one (grok)" || fail "grok: $out"
-out="$(round SECURITY_ROUND_DATE=2026-11-06 MISTRAL_STATUS='skip (limit)' GROK_STATUS='skip (paused)')"
+out="$(round SECURITY_ROUND_DATE=2026-11-06 MISTRAL_STATUS='skip (limit)' GROK_STATUS='skip (paused)' AGY_STATUS='skip (no auth)')"
 grep -q 'PLAN would queue seat 2 of round 2026-11-06 as claude:' <<<"$out" &&
   pass "vendors: no other vendor free -> seat 2 on the same one" || fail "same: $out"
 # A seat is a review (owner HUM-10, t1 91992830, msgs 65a45673 + 591ca574):
@@ -219,6 +219,17 @@ for c in "MIX_BACKUP=mistral MISTRAL_STATUS=ok" "MIX_PICK=mistral launcher=/mist
 done
 [[ "$n" == 0 ]] && pass "vendors: 0 of 2 mixes seat mistral with mistral_review_allowed off (seat 1 claude)" || fail "review off: $n; $out"
 [[ -z "${ctl:-}" ]] && pass "vendors: control: mistral_review_allowed true seats mistral in both" || fail "review on:$ctl"
+# agy may take secret work, main or backup (owner t1 bc110159, msgs 6bc5e849,
+# bc0967de, SPL-7604); qwen never does. RED before: pick agy -> no vendor.
+out="$(round SECURITY_ROUND_DATE=2026-11-06 MIX_BACKUP=agy)"
+grep -q 'PLAN would queue seat 2 of round 2026-11-06 as agy:' <<<"$out" &&
+  pass "vendors: backup agy -> seat 2 agy (SPL-7604)" || fail "backup agy: $out"
+out="$(round SECURITY_ROUND_DATE=2026-11-06 MIX_PICK='agy launcher=/agy-spawn kind=secret reason=main')"
+grep -q 'PLAN would queue seat 1 of round 2026-11-06 as agy:' <<<"$out" && grep -q 'PLAN would queue seat 2 of round 2026-11-06 as grok:' <<<"$out" &&
+  pass "vendors: pick agy -> seat 1 agy, seat 2 the backup grok (SPL-7604)" || fail "pick agy: $out"
+out="$(round SECURITY_ROUND_DATE=2026-11-06 MIX_PICK='qwen launcher=/qwen-spawn kind=secret reason=main')"; rc=$?
+[[ $rc -ne 0 ]] && ! grep -q '^PLAN would queue' <<<"$out" &&
+  pass "vendors: CONTROL: a qwen pick seats nobody" || fail "pick qwen: $out"
 out="$(round SECURITY_ROUND_DATE=2026-11-06 MIX_PICK='hold reason=none left')"; rc=$?
 [[ $rc -ne 0 ]] && grep -q 'the lane mix holds kind secret' <<<"$out" && ! grep -q '^PLAN would queue' <<<"$out" &&
   pass "vendors: a held mix queues nothing" || fail "hold: $out"

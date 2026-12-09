@@ -1,12 +1,11 @@
 #!/usr/bin/env bash
 #------------------------------------------------------------------------------
 # Purpose: do_spl_watcher_feed (spec 165 row B5, section 3.2) writes the feed
-#          an agy watcher reads, and its filter is the data rule's boundary:
-#          a planted secret-kind lane, a planted orchestration-kind lane, the
-#          orch seat (the lease holder, and a role seat) and lanes it cannot
-#          classify (no brief, no Kind:, an unknown kind, a later or a second
-#          Kind: line, a "Data: secret"
-#          marker) leave NOTHING in the feed. Each planted lane carries a
+#          an agy watcher reads: the orch seat (the lease holder, and a role
+#          seat) and lanes it cannot classify (no brief, no Kind:, an unknown
+#          kind, a second Kind: line) leave NOTHING in the feed. agy may take
+#          secret-class work (owner t1 bc110159, msg bc0967de, SPL-7604), so a
+#          secret, an orchestration and a "Data: secret" lane are kept. Each planted lane carries a
 #          unique token in its brief, pane and messages, and the check greps
 #          the whole feed for it: a ban list cannot prove absence (global
 #          CLAUDE.md), a token that is never written can. Also: the kept lane
@@ -100,28 +99,28 @@ feed DRY_RUN=0; rc=$?
 [[ $rc == 0 && -d "$FEED/lanes" ]] && pass "DRY_RUN=0 writes the feed" || fail "write rc=$rc: $(cat "$T/log")"
 
 # 3. nothing of a dropped lane reaches the feed: its token, its dir, its row
-for id in c-502 c-503 c-504 c-001 c-505 c-506 c-507 c-508 c-511 c-512; do
+for id in c-504 c-001 c-505 c-506 c-507 c-511 c-512; do
   hit="$(grep -rl "TOK-$id" "$FEED" 2>/dev/null)"
   if [[ -z "$hit" && ! -e "$FEED/lanes/$id" ]] && ! grep -q "^$id"$'\t' "$FEED/registry.tsv" "$FEED/lanes.tsv"; then
     pass "$id ($(grep "^DROP $id:" "$T/log" | sed 's/^DROP [^:]*: //')) is absent from the feed"
   else fail "$id reached the feed: ${hit:-dir or row}"; fi
 done
-grep -q '^DROP c-502: secret-class kind secret$' "$T/log" && grep -q '^DROP c-503: secret-class kind orchestration$' "$T/log" \
-  && pass "secret and orchestration are dropped as secret-class" || fail "secret-class reasons: $(grep DROP "$T/log")"
+grep -q '^KEEP c-502: kind secret$' "$T/log" && grep -q '^KEEP c-503: kind orchestration$' "$T/log" \
+  && grep -q '^KEEP c-508: kind tests$' "$T/log" \
+  && pass "secret, orchestration and Data: secret are kept (agy may take them, SPL-7604)" || fail "secret-class lanes: $(grep -E 'c-50[238]' "$T/log")"
 grep -q '^DROP c-504: orch lease holder$' "$T/log" && grep -q '^DROP c-001: role seat$' "$T/log" \
   && pass "the orch lease holder and a role seat are dropped" || fail "orch reasons: $(grep DROP "$T/log")"
 grep -q '^DROP c-505: no readable Kind:$' "$T/log" && grep -q '^DROP c-506: no readable brief$' "$T/log" \
   && grep -q '^DROP c-507: kind frobnicate is not on the feed allow-list$' "$T/log" \
-  && grep -q '^DROP c-508: data-rule marker Data: secret$' "$T/log" \
-  && pass "fail closed: no Kind:, no brief, unknown kind, Data: secret" || fail "fail-closed reasons: $(grep DROP "$T/log")"
-grep -q '^DROP c-511: secret-class kind secret$' "$T/log" && grep -q '^DROP c-512: several Kind: lines (simple_coding,tests)$' "$T/log" \
-  && pass "every Kind: line counts: a later secret one, two different kinds" || fail "Kind: lines: $(grep DROP "$T/log")"
+  && pass "fail closed: no Kind:, no brief, unknown kind" || fail "fail-closed reasons: $(grep DROP "$T/log")"
+grep -q '^DROP c-511: several Kind: lines (secret,tests)$' "$T/log" && grep -q '^DROP c-512: several Kind: lines (simple_coding,tests)$' "$T/log" \
+  && pass "every Kind: line counts: two different kinds, a later one included" || fail "Kind: lines: $(grep DROP "$T/log")"
 
 # 4. the kept lanes are whole
-if [[ "$(cat "$FEED/lanes.tsv")" == $'c-501\tsimple_coding\nc-509\ti18n' ]] \
+if [[ "$(cat "$FEED/lanes.tsv")" == $'c-501\tsimple_coding\nc-502\tsecret\nc-503\torchestration\nc-508\ttests\nc-509\ti18n' ]] \
   && grep -q 'TOK-c-501 pane' "$FEED/lanes/c-501/pane.txt" && [[ "$(cat "$FEED/lanes/c-501/kind")" == simple_coding ]] \
   && grep -rq 'TOK-c-501 outbox' "$FEED/lanes/c-501/outbox" \
-  && [[ "$(cut -f1 "$FEED/registry.tsv" | tr '\n' ' ')" == "c-501 c-509 c-509 " ]]; then pass "kept lanes: kind, pane, outbox, registry rows"
+  && [[ "$(cut -f1 "$FEED/registry.tsv" | tr '\n' ' ')" == "c-501 c-502 c-503 c-508 c-509 c-509 " ]]; then pass "kept lanes: kind, pane, outbox, registry rows"
 else fail "kept lanes: $(cat "$FEED/lanes.tsv"; find "$FEED" -type f)"; fi
 grep -q 'c-509 new pane' "$FEED/lanes/c-509/pane.txt" && pass "a re-registered id captures its last pane" \
   || fail "c-509 pane: $(cat "$FEED/lanes/c-509/pane.txt")"
@@ -132,13 +131,16 @@ grep -rq 'c-509 says hi' "$FEED/lanes/c-501/inbox" && grep -rq 'c-501 to dispatc
   && pass "kept lane mail: from a kept lane (bare and @this box), to a role seat" || fail "kept mail: $(find "$FEED/lanes/c-501" -type f)"
 hit="$(grep -rl TOK-SAT "$FEED")"
 [[ -z "$hit" ]] && pass "mail from or to the same id on another box is absent" || fail "other-box mail reached the feed: $hit"
-[[ "$(find "$FEED" -name '*.json' | wc -l)" == 5 ]] && pass "exactly 5 messages in the feed" \
+grep -rq 'to-kept-inbox' "$FEED/lanes/c-501/inbox" && grep -rq 'kept-to-secret' "$FEED/lanes/c-501/outbox" \
+  && ! grep -rq 'forged-from' "$FEED" && ! grep -rq 'orch-to-kept' "$FEED" \
+  && pass "mail to and from a kept secret-class lane stays; forged and role-seat mail does not" || fail "secret-class mail: $(find "$FEED/lanes/c-501" -type f)"
+[[ "$(find "$FEED" -name '*.json' | wc -l)" == 10 ]] && pass "exactly 10 messages in the feed" \
   || fail "messages: $(find "$FEED" -name '*.json')"
 
-# 6. a rerun replaces the feed whole: a lane that turns secret disappears
-printf 'Kind: secret\n' >"$S/c-509/lifetime/brief.md"
+# 6. a rerun replaces the feed whole: a lane whose kind turns unknown disappears
+printf 'Kind: frobnicate\n' >"$S/c-509/lifetime/brief.md"
 feed DRY_RUN=0
-[[ ! -e "$FEED/lanes/c-509" && "$(cut -f1 "$FEED/lanes.tsv")" == c-501 ]] && ! ls -d "$T/out/"feed.* >/dev/null 2>&1 \
+[[ ! -e "$FEED/lanes/c-509" && "$(cut -f1 "$FEED/lanes.tsv" | tr '\n' ' ')" == "c-501 c-502 c-503 c-508 " ]] && ! ls -d "$T/out/"feed.* >/dev/null 2>&1 \
   && pass "rerun replaces the feed, no leftover dirs" || fail "rerun: $(ls -a "$T/out"; cat "$FEED/lanes.tsv")"
 
 # 7. SPOOL_ROOT unset fails fast

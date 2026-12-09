@@ -351,8 +351,10 @@ _spl_orch_rotate_pick() {
   out="$(env LANE_MIX_KIND=orchestration LANE_MIX_REGISTRY="$ROTATE_MIX_JOURNAL" timeout "${ROTATE_SRC_TIMEOUT:-120}" "$ROTATE_RUN" -a do_spl_lane_mix 2>&1 7>&- 8>&- 9>&-)" || true
   pick="$(grep -m1 -oE '^pick=[a-z]+' <<<"$out" | cut -d= -f2 || true)"
   why="$(grep -m1 -oE 'reason=.*' <<<"$out" | cut -c8-200 || true)"
+  # agy may take orchestration work (owner t1 bc110159, msgs 6bc5e849,
+  # bc0967de, SPL-7604); the lease check below still guards it. qwen never.
   case "$pick" in
-    claude|grok|mistral) ;;
+    claude|grok|agy|mistral) ;;
     *) ROTATE_VENDOR_WHY="lane-mix orchestration gave '${pick:-no pick}': claude"; return 0 ;;
   esac
   if [[ "$pick" == grok ]] && out="$(spl_rotate_grok_out)" && [[ -n "$out" ]]; then

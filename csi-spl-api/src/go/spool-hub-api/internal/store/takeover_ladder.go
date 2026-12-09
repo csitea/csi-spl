@@ -28,7 +28,9 @@ var TakeoverTaskKinds = []string{"specs_and_docs", "tests", "simple_coding", "co
 
 // takeoverSecretBanned never serve the secret kind (the data rule, owner
 // msgs 803c3b38, 26117740, 474f32a0; codex: owner msg 1fe6abcf, SPL-5454).
-var takeoverSecretBanned = []string{"agy", "qwen", "codex"}
+// agy may (owner t1 bc110159, msg bc0967de: "the same rule everywhere",
+// SPL-7604), as in the vendor split.
+var takeoverSecretBanned = []string{"qwen", "codex"}
 
 // The bounds of max_failures.
 const (
@@ -82,7 +84,7 @@ func ParseTakeoverOrder(s string) []string {
 }
 
 // CheckTakeoverOrder is nil when order is a valid ladder for kind: at least
-// one vendor, each of AgentKinds, none twice, and no agy, qwen or codex in secret.
+// one vendor, each of AgentKinds, none twice, and no qwen or codex in secret.
 // The error text names the rule.
 func CheckTakeoverOrder(kind string, order []string) error {
 	if len(order) == 0 {
@@ -117,7 +119,7 @@ func init() {
 func takeoverOrderHint(kind string) string {
 	h := "distinct vendors of " + strings.Join(AgentKinds, ", ") + ", comma-separated"
 	if kind == "secret" {
-		h += ", never agy or qwen"
+		h += ", never qwen or codex"
 	}
 	return h
 }

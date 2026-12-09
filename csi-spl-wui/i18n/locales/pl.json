@@ -4421,7 +4421,7 @@
     "reset_all": "Przywróć domyślne",
     "rule_empty": "Wskaż co najmniej jednego dostawcę.",
     "rule_vendor": "Wskaż każdego dostawcę tylko raz.",
-    "rule_secret": "Antigravity i Qwen nigdy nie przyjmują tajnych prac.",
+    "rule_secret": "Qwen i Codex nigdy nie przyjmują tajnych prac.",
     "rule_failures": "Maksymalna liczba niepowodzeń to liczba całkowita od {min} do {max}.",
     "error_forbidden": "Tylko administratorzy obszaru roboczego mogą zmieniać kolejność przejmowania.",
     "error_bad_ladder": "Hub odrzucił tę kolejność przejmowania.",

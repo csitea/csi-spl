@@ -4421,7 +4421,7 @@
     "reset_all": "Reset to defaults",
     "rule_empty": "Name at least one vendor.",
     "rule_vendor": "Name each vendor once.",
-    "rule_secret": "Antigravity and Qwen never take secret work.",
+    "rule_secret": "Qwen and Codex never take secret work.",
     "rule_failures": "Max failures is a whole number from {min} to {max}.",
     "error_forbidden": "Only workspace admins can change the takeover order.",
     "error_bad_ladder": "The hub refused this takeover order.",

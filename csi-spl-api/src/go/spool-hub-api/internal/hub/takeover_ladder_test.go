@@ -12,7 +12,8 @@ import (
 //   - a fresh workspace reads the owner's defaults, every kind unset;
 //   - a PUT stores a kind whole, a re-read shows it, null resets it, a kind
 //     left out is unchanged; the generic settings show the same keys;
-//   - CONTROL: agy or qwen in the secret order is 400 bad_ladder and nothing
+//   - agy may take secret work (owner t1 bc110159, msg bc0967de, SPL-7604);
+//   - CONTROL: qwen or codex in the secret order is 400 bad_ladder and nothing
 //     is written, the good kind of the same PUT included;
 //   - the other rules are refused the same way;
 //   - any member reads it; only tenant.settings writes it (developer 403);
@@ -92,14 +93,14 @@ func TestTakeoverLadder(t *testing.T) {
 		t.Fatalf("tenant settings: %d %v", code, body["settings"])
 	}
 
-	// CONTROL: agy or qwen in secret is refused, and the good kind of the
+	// CONTROL: qwen or codex in secret is refused, and the good kind of the
 	// same PUT is not written either.
 	for name, kinds := range map[string]map[string]any{
-		"secret agy":  {"secret": map[string]any{"order": []string{"claude", "agy"}, "max_failures": 2}},
-		"secret qwen": {"secret": map[string]any{"order": []string{"qwen"}, "max_failures": 2}},
+		"secret qwen":  {"secret": map[string]any{"order": []string{"qwen"}, "max_failures": 2}},
+		"secret codex": {"secret": map[string]any{"order": []string{"claude", "codex"}, "max_failures": 2}},
 		"mixed": {
 			"i18n":   map[string]any{"order": []string{"claude"}, "max_failures": 4},
-			"secret": map[string]any{"order": []string{"claude", "mistral", "agy"}, "max_failures": 2},
+			"secret": map[string]any{"order": []string{"claude", "mistral", "qwen"}, "max_failures": 2},
 		},
 	} {
 		code, body = call(t, e, tid, http.MethodPut, "/v1/takeover-ladder", admin, map[string]any{"kinds": kinds})
@@ -115,6 +116,14 @@ func TestTakeoverLadder(t *testing.T) {
 	ks = ladderKinds(t, body)
 	assertRung(t, ks["secret"], "mistral,grok,claude", 1, true)
 	assertRung(t, ks["i18n"], "agy,claude", 1, false)
+
+	// agy takes secret work too (owner t1 bc110159, msg bc0967de, SPL-7604).
+	code, body = call(t, e, tid, http.MethodPut, "/v1/takeover-ladder", admin,
+		map[string]any{"kinds": map[string]any{"secret": map[string]any{"order": []string{"claude", "agy"}, "max_failures": 2}}})
+	if code != 200 {
+		t.Fatalf("secret claude,agy: %d %v", code, body)
+	}
+	assertRung(t, ladderKinds(t, body)["secret"], "claude,agy", 2, true)
 
 	// The other rules.
 	for name, c := range map[string]struct {
@@ -145,7 +154,7 @@ func TestTakeoverLadder(t *testing.T) {
 	}
 	ks = ladderKinds(t, body)
 	assertRung(t, ks["simple_coding"], "mistral,agy,claude", 2, false)
-	assertRung(t, ks["secret"], "mistral,grok,claude", 1, true)
+	assertRung(t, ks["secret"], "claude,agy", 2, true)
 
 	// CONTROL: PUT is tenant.settings only.
 	code, body = call(t, e, tid, http.MethodPut, "/v1/takeover-ladder", dev, map[string]any{"kinds": map[string]any{"tests": nil}})

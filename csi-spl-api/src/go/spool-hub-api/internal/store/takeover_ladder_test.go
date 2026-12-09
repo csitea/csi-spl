@@ -69,16 +69,20 @@ func TestTakeoverLadderStore(t *testing.T) {
 			want(l["tests"], "claude,grok", 5, true)
 			want(l["complex_coding"], "mistral,agy,claude", 2, false)
 
+			// agy may take secret work (owner t1 bc110159, msg bc0967de, SPL-7604).
+			if _, err := TakeoverLadderPatch([]TakeoverRung{{Kind: "secret", Order: []string{"claude", "agy"}, MaxFailures: 2}}, nil); err != nil {
+				t.Fatalf("secret claude,agy refused: %v", err)
+			}
 			// CONTROL: the data rule, before any write.
-			for _, bad := range [][]string{{"claude", "agy"}, {"qwen"}, {"claude", "codex"}} {
+			for _, bad := range [][]string{{"claude", "qwen"}, {"qwen"}, {"claude", "codex"}} {
 				_, err := TakeoverLadderPatch([]TakeoverRung{{Kind: "secret", Order: bad, MaxFailures: 2}}, nil)
 				if !errors.Is(err, ErrBadTenantSetting) || !strings.Contains(err.Error(), "never takes secret work") {
 					t.Fatalf("CONTROL secret %v: %v", bad, err)
 				}
 			}
 			// The same rule binds the generic door (PATCH /v1/tenant/settings).
-			if _, err := kv.SetTenantSettings(ctx, tid, TenantSettingsPatch{Set: map[string]any{TakeoverOrderKey("secret"): "claude,agy"}}); !errors.Is(err, ErrBadTenantSetting) {
-				t.Fatalf("CONTROL generic secret agy: %v", err)
+			if _, err := kv.SetTenantSettings(ctx, tid, TenantSettingsPatch{Set: map[string]any{TakeoverOrderKey("secret"): "claude,qwen"}}); !errors.Is(err, ErrBadTenantSetting) {
+				t.Fatalf("CONTROL generic secret qwen: %v", err)
 			}
 			for name, c := range map[string]TakeoverRung{
 				"vendor": {Kind: "tests", Order: []string{"opus"}, MaxFailures: 2},

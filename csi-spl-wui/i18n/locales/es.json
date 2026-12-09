@@ -4421,7 +4421,7 @@
     "reset_all": "Restablecer a valores predeterminados",
     "rule_empty": "Indica al menos un proveedor.",
     "rule_vendor": "Indica cada proveedor solo una vez.",
-    "rule_secret": "Antigravity y Qwen nunca aceptan trabajo secreto.",
+    "rule_secret": "Qwen y Codex nunca aceptan trabajo secreto.",
     "rule_failures": "El número máximo de fallos es un número entero de {min} a {max}.",
     "error_forbidden": "Solo los administradores del espacio de trabajo pueden cambiar el orden de relevo.",
     "error_bad_ladder": "El hub rechazó este orden de relevo.",

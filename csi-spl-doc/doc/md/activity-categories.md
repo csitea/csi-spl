@@ -38,11 +38,12 @@ The placer records both on the spawn request right before the launch
 
 The placer reads one more line when it picks the vendor (SPL-3627). A
 brief whose work is under the data rule (personal data or secrets: claude,
-grok or mistral only, never agy or qwen) starts a line with:
+grok, mistral or agy, never qwen or codex; agy since SPL-7604, owner t1
+bc110159, msgs 6bc5e849 and bc0967de) starts a line with:
 
 | line | read as | stored in |
 |---|---|---|
-| `Data: secret` | the data rule: a `mistral:` row that the UI or coding rule swaps goes to claude, never to agy or qwen | nothing (`spl_spawn_place_data_rule`) |
+| `Data: secret` | the data rule: a `mistral:` row that the UI or coding rule swaps goes the same way as any other (agy for `specs_and_docs` / `i18n`, else claude), never to qwen; the spawn queue refuses a qwen or codex placement | nothing (`spl_spawn_place_data_rule`) |
 
 `Kind: secret` counts as the same marker, and so do the words `Data rule:`
 anywhere in the brief (ask c581963b carried only that prose and was launched

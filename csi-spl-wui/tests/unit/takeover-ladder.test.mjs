@@ -2,8 +2,9 @@
 // hub's), the rules the section checks before Save (the hub checks the
 // same), the reorder step, the body reader, the mock hub that keeps a set
 // kind across a reload, and the page wiring.
-//   CONTROL: agy or qwen in the secret order is refused by the rule and by
-//   the mock hub (drop the secret line in takeoverRule: red).
+//   CONTROL: qwen or codex in the secret order is refused by the rule and by
+//   the mock hub (drop the secret line in takeoverRule: red); agy is taken
+//   (owner t1 bc110159, msg bc0967de, SPL-7604).
 // Run: node tests/unit/takeover-ladder.test.mjs
 import { readFileSync } from 'node:fs'
 import {
@@ -29,7 +30,7 @@ ok('secret: claude, mistral, 2', DEFAULT_TAKEOVER.secret.order.join() === 'claud
 ok('every default passes its own rule', TAKEOVER_KINDS.every((k) => takeoverRule(k, DEFAULT_TAKEOVER[k].order, DEFAULT_TAKEOVER[k].maxFailures) === ''))
 
 // --- the rules -------------------------------------------------------------
-ok('CONTROL: agy in secret', takeoverRule('secret', ['claude', 'agy'], 2) === 'secret')
+ok('agy in secret is fine (owner msg bc0967de, SPL-7604)', takeoverRule('secret', ['claude', 'agy'], 2) === '' && takeoverAddable('secret', ['claude']).includes('agy'))
 ok('CONTROL: codex in secret (data rule, owner msg 1fe6abcf)', takeoverRule('secret', ['claude', 'codex'], 2) === 'secret' && !takeoverAddable('secret', ['claude']).includes('codex'))
 ok('CONTROL: qwen in secret', takeoverRule('secret', ['qwen'], 2) === 'secret')
 ok('agy in tests is fine (takeover, not the split)', takeoverRule('tests', ['agy', 'claude'], 2) === '')
@@ -39,7 +40,7 @@ ok('a vendor twice', takeoverRule('tests', ['claude', 'claude'], 2) === 'vendor'
 ok('0 failures', takeoverRule('tests', ['claude'], 0) === 'failures')
 ok('11 failures', takeoverRule('tests', ['claude'], 11) === 'failures')
 ok('1.5 failures', takeoverRule('tests', ['claude'], 1.5) === 'failures')
-ok('secret never offers agy or qwen to add', takeoverAddable('secret', ['claude']).join() === 'grok,mistral')
+ok('secret never offers qwen or codex to add', takeoverAddable('secret', ['claude']).join() === 'grok,agy,mistral')
 ok('tests offers the vendors not in the order', takeoverAddable('tests', ['mistral', 'agy', 'claude']).join() === 'grok,qwen,codex')
 
 // --- the reorder step ------------------------------------------------------
@@ -52,7 +53,7 @@ const fresh = normalizeTakeoverLadder({})
 ok('an empty body reads the six kinds, defaults, unset', fresh.map((r) => r.kind).join() === TAKEOVER_KINDS.join() && fresh.every((r) => !r.set))
 const read = normalizeTakeoverLadder({ kinds: [
   { kind: 'tests', order: ['claude', 'grok'], max_failures: 3, set: true },
-  { kind: 'secret', order: ['agy'], max_failures: 2, set: true },
+  { kind: 'secret', order: ['qwen'], max_failures: 2, set: true },
   { kind: 'nope', order: ['claude'], max_failures: 1 },
 ] })
 ok('a good kind reads as set', read[1].order.join() === 'claude,grok' && read[1].maxFailures === 3 && read[1].set)
@@ -66,7 +67,9 @@ const m1 = createMockTakeover(storage)
 m1.put({ simple_coding: { order: ['claude', 'mistral'], max_failures: 4 } })
 const again = normalizeTakeoverLadder(createMockTakeover(storage).get())
 ok('a new mock (a reload) reads the saved kind', again[2].order.join() === 'claude,mistral' && again[2].maxFailures === 4 && again[2].set)
-ok('CONTROL: the mock refuses agy in secret', throws(() => m1.put({ secret: { order: ['claude', 'agy'], max_failures: 2 } }), 'bad_ladder'))
+ok('CONTROL: the mock refuses qwen in secret', throws(() => m1.put({ secret: { order: ['claude', 'qwen'], max_failures: 2 } }), 'bad_ladder'))
+ok('the mock takes agy in secret', normalizeTakeoverLadder(m1.put({ secret: { order: ['claude', 'agy'], max_failures: 2 } }))[5].order.join() === 'claude,agy')
+m1.put({ secret: null })
 ok('a refused PUT writes nothing, its good kind included', throws(() => m1.put({ i18n: { order: ['claude'], max_failures: 1 }, secret: { order: ['qwen'], max_failures: 1 } }), 'bad_ladder') &&
   normalizeTakeoverLadder(m1.get())[4].order.join() === 'agy,claude')
 m1.put({ simple_coding: null })

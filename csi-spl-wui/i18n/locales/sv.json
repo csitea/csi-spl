@@ -4421,7 +4421,7 @@
     "reset_all": "Återställ till standardvärden",
     "rule_empty": "Ange minst en leverantör.",
     "rule_vendor": "Ange varje leverantör endast en gång.",
-    "rule_secret": "Antigravity och Qwen tar aldrig hemligt arbete.",
+    "rule_secret": "Qwen och Codex tar aldrig hemligt arbete.",
     "rule_failures": "Maximalt antal misslyckanden är ett heltal från {min} till {max}.",
     "error_forbidden": "Endast arbetsytans administratörer kan ändra övertagandeordningen.",
     "error_bad_ladder": "Hubben avvisade denna övertagandeordning.",

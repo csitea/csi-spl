@@ -2,8 +2,10 @@
 #------------------------------------------------------------------------------
 # spool-install step Y20: agy sessions load the fleet lessons claude keeps in
 # its auto-memory that are on the box's allow-list (SPL-4911, spec 048 section
-# 5.3); the agy twin of Y18 (grok), filtered because of the data rule: work that
-# carries secrets or personal data never goes to agy, grok may take it.
+# 5.3); the agy twin of Y18 (grok), filtered by a reviewed allow-list because a
+# lesson can name a credential path, which the data rule keeps out of every
+# brief, whatever the vendor (agy may take secret work: owner t1 bc110159,
+# msg bc0967de, SPL-7604).
 #
 #   spool_install_agy_memory <home> <dry 0|1> [repo]
 #
@@ -18,7 +20,7 @@
 # agy-allow.list, beside MEMORY.md and never in git, holds one row per lesson
 # ("#" starts a comment): <sha256 of the file> <sha256 of its index line> <file>.
 # A row goes on it only after a claude seat read that whole file and that line
-# and found no secret, credential path, customer or personal data; then
+# and found no secret value and no credential path; then
 # spool_install_agy_memory_row <memdir> <file> prints the row. A file or a line
 # that no longer matches its row is dropped and named until a seat reads it again
 # (checked at each install). Default deny: no list, an empty list or no line left = no
@@ -176,8 +178,9 @@ EOF
 
 - Before you work in an area, read the listed files its lines name.
 - Read no other file of that dir, and follow no link out of a listed file to a
-  file not listed here: the fleet's data rule keeps secrets, credentials,
-  customer and personal data away from agy sessions.
+  file not listed here: a lesson is listed only once a seat found in it
+  no credential path, which the fleet's data rule keeps out of every brief,
+  whatever the vendor.
 - A lesson can be out of date: check it against the current tree and trust
   what you measure when the two disagree.
 - These files stay on this box: never post their text in a hub topic, never

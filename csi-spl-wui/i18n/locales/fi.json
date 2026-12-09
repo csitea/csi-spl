@@ -4421,7 +4421,7 @@
     "reset_all": "Palauta oletuksiin",
     "rule_empty": "Nimeä vähintään yksi toimittaja.",
     "rule_vendor": "Nimeä kukin toimittaja vain kerran.",
-    "rule_secret": "Antigravity ja Qwen eivät koskaan ota salaista työtä.",
+    "rule_secret": "Qwen ja Codex eivät koskaan ota salaista työtä.",
     "rule_failures": "Epäonnistumisten enimmäismäärä on kokonaisluku väliltä {min}–{max}.",
     "error_forbidden": "Vain työtilan ylläpitäjät voivat muuttaa haltuunottojärjestystä.",
     "error_bad_ladder": "Hub hylkäsi tämän haltuunottojärjestyksen.",

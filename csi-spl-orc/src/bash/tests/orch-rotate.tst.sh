@@ -615,6 +615,19 @@ grep -q " SPAWN PLAN .* $T/bin/spawn claude c-900 .*does not count a grok proces
 act ROTATE_ORCH_SPLIT=1 >"$T/o" 2>&1
 grep -q " SPAWN PLAN .* $T/bin/spawn grok c-900 .*vendor: lane-mix orchestration: grok" "$T/o" &&
   pass "14. the real lease counts a grok holder (spl_lease_agent_pid, spec 134 P0): grok" || fail "14. real lease: $(grep 'SPAWN PLAN' "$T/o")"
+# agy may take orchestration work (owner t1 bc110159, msgs 6bc5e849, bc0967de,
+# SPL-7604): an agy pick is seated when the lease counts an agy holder; qwen never.
+printf 'kind=orchestration\npick=agy launcher=/agy-spawn kind=orchestration reason=main\n' >"$T/mix.out"
+act ROTATE_ORCH_SPLIT=1 ROTATE_LEASE_KINDS="claude agy" >"$T/o" 2>&1
+grep -q " SPAWN PLAN .* $T/bin/spawn agy c-900 .*vendor: lane-mix orchestration: agy" "$T/o" &&
+  pass "14. lane-mix picks agy for orchestration: the SPAWN plan names agy (SPL-7604)" || fail "14. agy plan: $(grep 'SPAWN PLAN' "$T/o")"
+act ROTATE_ORCH_SPLIT=1 ROTATE_LEASE_KINDS="claude" >"$T/o" 2>&1
+grep -q " SPAWN PLAN .* $T/bin/spawn claude c-900 .*does not count a agy process as the holder: claude" "$T/o" &&
+  pass "14. an agy pick the lease cannot count: claude" || fail "14. agy lease guard: $(grep 'SPAWN PLAN' "$T/o")"
+printf 'kind=orchestration\npick=qwen launcher=/qwen-spawn kind=orchestration reason=main\n' >"$T/mix.out"
+act ROTATE_ORCH_SPLIT=1 ROTATE_LEASE_KINDS="claude qwen" >"$T/o" 2>&1
+grep -q " SPAWN PLAN .* $T/bin/spawn claude c-900 .*lane-mix orchestration gave 'qwen': claude" "$T/o" &&
+  pass "14. CONTROL: a qwen pick for orchestration: claude" || fail "14. qwen: $(grep 'SPAWN PLAN' "$T/o")"
 echo 'pick=hold kind=orchestration reason=none left' >"$T/mix.out"
 act ROTATE_ORCH_SPLIT=1 ROTATE_LEASE_KINDS="claude grok" >"$T/o" 2>&1
 grep -q " SPAWN PLAN .* $T/bin/spawn claude c-900 .*lane-mix orchestration gave 'hold': claude" "$T/o" &&

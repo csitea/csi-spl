@@ -103,10 +103,12 @@ spl_security_round_switch() {
 }
 
 # "<seat 1 vendor> <seat 2 vendor>" from one kind-secret lane mix; nothing on
-# hold. Mistral takes no seat while the review switch is off.
+# hold. Mistral takes no seat while the review switch is off. agy may take
+# secret work (owner t1 bc110159, msgs 6bc5e849, bc0967de, SPL-7604); qwen and
+# codex never do.
 spl_security_round_vendors() {  # DAY
-  local out v1 backup v ok="claude|grok|mistral" cnf="${SECURITY_ROUND_CNF:-${APP_PATH:-}/csi-spl-cnf/csi-spl/all.env.yaml}"
-  [[ "$(yq -r '.env.box.agent_split.mistral_review_allowed' "$cnf" 2>/dev/null)" == true ]] || ok="claude|grok"
+  local out v1 backup v ok="claude|grok|agy|mistral" cnf="${SECURITY_ROUND_CNF:-${APP_PATH:-}/csi-spl-cnf/csi-spl/all.env.yaml}"
+  [[ "$(yq -r '.env.box.agent_split.mistral_review_allowed' "$cnf" 2>/dev/null)" == true ]] || ok="claude|grok|agy"
   if [[ -n "${SECURITY_ROUND_MIX_CMD:-}" ]]; then
     # shellcheck disable=SC2086 # a command line, split on purpose
     out="$(LANE_MIX_KIND=secret LANE_MIX_TASK="security-round-$1" $SECURITY_ROUND_MIX_CMD 2>&1)"
@@ -115,10 +117,10 @@ spl_security_round_vendors() {  # DAY
       timeout "${SECURITY_ROUND_TIMEOUT:-60}" bash "$PROJ_PATH/run" -a do_spl_lane_mix 2>&1)"
   fi
   v1="$(sed -nE 's/^pick=([a-z]+)( .*)?$/\1/p' <<<"$out" | tail -1)"
-  [[ "$v1" =~ ^(claude|grok|mistral)$ ]] || return 0
+  [[ "$v1" =~ ^(claude|grok|agy|mistral)$ ]] || return 0
   [[ "$v1" =~ ^($ok)$ ]] || v1=claude
   backup="$(sed -nE 's/^kind=secret .*backup=([a-z]+).*$/\1/p' <<<"$out" | tail -1)"
-  for v in $backup claude grok mistral; do
+  for v in $backup claude grok agy mistral; do
     [[ "$v" != "$v1" && "$v" =~ ^($ok)$ ]] || continue
     # its table row "<vendor> <target> <effective> <actual> <count> <cli> <status>";
     # a vendor out (no CLI, no auth, a limit verdict, paused) reads "skip (...)"

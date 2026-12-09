@@ -270,6 +270,15 @@ drop what it was told to look for, so it cannot prove absence (global
 CLAUDE.md, corollary): B5's test also plants a secret-kind lane and asserts
 nothing of it reaches the feed.
 
+**Amended 2026-12-09 (SPL-7604; owner t1 bc110159, msgs 6bc5e849, b846aec4
+and bc0967de, "the same rule everywhere")**: agy may take secret and
+orchestration work, as main or backup, so the producer no longer drops a lane
+for its secret-class kind or a data-rule marker: `secret` and `orchestration`
+are on `WATCHER_FEED_KINDS`. What stays: the orch seat and every role seat are
+dropped (Q0 = A, owner poll fda1ec04), and an unknown kind, no brief, no
+`Kind:` or two different `Kind:` lines still drop the lane (fail closed). The
+two paragraphs below describe B5 as first built.
+
 As built (B5, `csi-spl-orc/src/bash/run/spl-watcher-feed.func.sh`): the
 kind check is an allow-list (`WATCHER_FEED_KINDS`: the non-secret kinds of
 spec 115 and their aliases), so an unknown kind is dropped too; a brief with

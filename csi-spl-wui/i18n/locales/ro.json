@@ -4421,7 +4421,7 @@
     "reset_all": "Revenire la valorile implicite",
     "rule_empty": "Indică cel puțin un furnizor.",
     "rule_vendor": "Indică fiecare furnizor o singură dată.",
-    "rule_secret": "Antigravity și Qwen nu preiau niciodată sarcini secrete.",
+    "rule_secret": "Qwen și Codex nu preiau niciodată sarcini secrete.",
     "rule_failures": "Numărul maxim de eșecuri este un număr întreg de la {min} la {max}.",
     "error_forbidden": "Doar administratorii spațiului de lucru pot schimba ordinea de preluare.",
     "error_bad_ladder": "Hubul a refuzat această ordine de preluare.",

@@ -28,8 +28,10 @@ Save, by the WUI (`takeoverRule`):
 
 - known vendors, none twice, at least one;
 - `max_failures` from 1 to 10;
-- **the `secret` order never names `agy` or `qwen`** (the data rule, owner msgs
-  803c3b38, 26117740, 474f32a0). The generic settings route refuses it too.
+- **the `secret` order never names `qwen` or `codex`** (the data rule, owner msgs
+  803c3b38, 26117740, 474f32a0; codex 1fe6abcf). `agy` may take secret work
+  (owner t1 bc110159, msg bc0967de, SPL-7604), as in the vendor split. The
+  generic settings route refuses it too.
 
 ## 2. Defaults
 
@@ -102,7 +104,7 @@ member gets 403 `forbidden`. `Content-Type: application/json`.
 - A kind left out keeps its value.
 - The answer is the GET body after the write.
 - A broken rule is 400 `bad_ladder`, and its `detail` names the rule, e.g.
-  `secret: agy never takes secret work (the data rule)`. **Nothing is
+  `secret: qwen never takes secret work (the data rule)`. **Nothing is
   written**, including the valid kinds of the same PUT.
 
 The same keys can also be set through `PATCH /v1/tenant/settings

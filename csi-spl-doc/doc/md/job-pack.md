@@ -143,6 +143,7 @@ generalised by the dispatch holder (SPL-5555, msg fd94e292):
    (`vacancy/contacts.txt`, `LETTER[lang]["recipient"]`).
 
 The fleet data rule decides who may touch a pack: it carries personal data,
-so only a claude, grok or mistral seat builds it or reviews its Finnish or
-Swedish text, never agy or qwen (global `CLAUDE.md`, "Spawn an agent").
+so only a claude, grok, mistral or agy seat builds it or reviews its Finnish
+or Swedish text, never qwen or codex (global `CLAUDE.md`, "Spawn an agent";
+agy since SPL-7604, owner t1 bc110159, msgs 6bc5e849 and bc0967de).
 Nothing is sent by the action.

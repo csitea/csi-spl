@@ -8,15 +8,14 @@
 # @description the newest WATCHER_FEED_MSGS messages of its outbox/, inbox/ and
 # @description archive/; plus lanes.tsv (id, kind) and registry.tsv (the kept
 # @description rows only). The snapshot is built aside and swapped in whole.
-# @description The data rule (global CLAUDE.md, owner 2026-10-08) makes the
-# @description filter a security boundary, so it FAILS CLOSED: a lane is kept
-# @description only when its brief $SPOOL_ROOT/<ID>/lifetime/brief.md has a
-# @description "Kind:" on the allow-list WATCHER_FEED_KINDS (the non-secret
-# @description kinds of spec 115 and their aliases), no other Kind: line that
-# @description is secret-class or a different kind, and no data-rule marker
-# @description ("Data: secret", "Data rule:", spl_spawn_place_data_rule).
-# @description Dropped: secret and orchestration (the secret-class kinds,
-# @description agent_split.py SECRET_KINDS), any other or unreadable kind, no
+# @description The filter FAILS CLOSED: a lane is kept only when its brief
+# @description $SPOOL_ROOT/<ID>/lifetime/brief.md has a "Kind:" on the
+# @description allow-list WATCHER_FEED_KINDS (the kinds of spec 115 and their
+# @description aliases) and no other Kind: line of a different kind. agy may
+# @description take secret-class work (owner t1 bc110159, msgs 6bc5e849 and
+# @description bc0967de "the same rule everywhere", SPL-7604), so secret and
+# @description orchestration lanes, and briefs with a data-rule marker, are
+# @description kept. Dropped: any other or unreadable kind, no
 # @description brief, every role seat [acgmq]-00[1-3] and the orch lease holder
 # @description (lease.orch; owner poll fda1ec04 Q0 = A: the orch seat never
 # @description reaches the feed), and an id of another box. A kept lane's
@@ -40,8 +39,9 @@
 #------------------------------------------------------------------------------
 
 # The kinds a lane may carry and still reach the feed: an ALLOW-list, so a
-# secret-class kind added later stays out until someone adds it here on purpose.
-WATCHER_FEED_KINDS=(specs_and_docs tests simple_coding complex_coding i18n spec review code_review hard)
+# kind added later stays out until someone adds it here on purpose. secret and
+# orchestration are on it since agy may take them (SPL-7604).
+WATCHER_FEED_KINDS=(specs_and_docs tests simple_coding complex_coding i18n secret orchestration spec review code_review hard)
 
 do_spl_watcher_feed() {
   : "${SPOOL_ROOT:?SPOOL_ROOT must be set}"
@@ -76,9 +76,9 @@ do_spl_watcher_feed() {
 }
 
 # spl_watcher_feed_drop_why <ID> <ORCH-ID> -> why the lane stays out of the
-# feed, else nothing (kept). Fails closed: anything not proven non-secret is out.
+# feed, else nothing (kept). Fails closed: a lane of no known kind is out.
 spl_watcher_feed_drop_why() {
-  local id="$1" orch="$2" brief kind k mark why
+  local id="$1" orch="$2" brief kind k why
   spl_is_agent_id "$id" 2>/dev/null || { echo "not an agent id of this box"; return 0; }
   spl_is_role_seat "$id" && { echo "role seat"; return 0; }
   [[ -n "$orch" && "$id" == "$orch" ]] && { echo "orch lease holder"; return 0; }
@@ -90,21 +90,16 @@ spl_watcher_feed_drop_why() {
   [[ -z "$why" ]] || { echo "$why"; return 0; }
   for k in "${WATCHER_FEED_KINDS[@]}"; do [[ "$kind" == "$k" ]] && break; k=; done
   [[ -n "$k" ]] || { echo "kind $kind is not on the feed allow-list"; return 0; }
-  mark="$(spl_spawn_place_data_rule "$brief" "$kind")"
-  [[ -z "$mark" ]] || { echo "data-rule marker $mark"; return 0; }
   return 0
 }
 
 # <brief> -> why its Kind: lines keep it out, else nothing. Every Kind: line
 # counts, not only the first (spl_lane_mix_brief_kind, which the placer
-# reads): any secret-class one, or two different kinds, is not proven
-# non-secret.
+# reads): two different kinds are not one known kind.
 _spl_watcher_feed_kinds_why() {
   local all
   all="$(grep -oE 'Kind:[*_ ]*[A-Za-z0-9_]+' "$1" | sed -E 's/^Kind:[*_ ]*//' | tr '[:upper:]' '[:lower:]' | sort -u)"
-  if grep -qxE 'secret|orchestration' <<<"$all"; then
-    echo "secret-class kind $(grep -xE 'secret|orchestration' <<<"$all" | paste -sd, -)"
-  elif [[ "$(wc -l <<<"$all")" -gt 1 ]]; then
+  if [[ "$(wc -l <<<"$all")" -gt 1 ]]; then
     echo "several Kind: lines ($(paste -sd, - <<<"$all"))"
   fi
   return 0

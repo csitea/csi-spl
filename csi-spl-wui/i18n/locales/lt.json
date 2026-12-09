@@ -4421,7 +4421,7 @@
     "reset_all": "Atkurti numatytuosius",
     "rule_empty": "Nurodykite bent vieną tiekėją.",
     "rule_vendor": "Nurodykite kiekvieną tiekėją tik po vieną kartą.",
-    "rule_secret": "„Antigravity“ ir „Qwen“ niekada nesiima slapto darbo.",
+    "rule_secret": "„Qwen“ ir „Codex“ niekada nesiima slapto darbo.",
     "rule_failures": "Didžiausias nesėkmių skaičius yra sveikasis skaičius nuo {min} iki {max}.",
     "error_forbidden": "Tik darbo srities administratoriai gali keisti perėmimo tvarką.",
     "error_bad_ladder": "„Hub“ atmetė šią perėmimo tvarką.",

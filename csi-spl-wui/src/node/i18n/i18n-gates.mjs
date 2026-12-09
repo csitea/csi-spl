@@ -10,6 +10,11 @@
 // title/placeholder/aria-label/alt/label attributes, and string literals
 // passed to alert/confirm/prompt in .vue and .ts code.
 //
+// Gate B skips a hit whose text is a key of i18n/i18n-raw-text-keep.json: a
+// command, an env var name, a format, or a product, file, channel or branch
+// name, each with its reason. A separate file from Gate A's keep list, so
+// neither gate's counts move when the other's list changes.
+//
 // Each count is held by a baseline (i18n/i18n-untranslated-baseline.json,
 // i18n/i18n-raw-text-baseline.json). The unit tests fail when a count goes
 // ABOVE its baseline; lower is fine, so the translation and refactor lanes
@@ -26,6 +31,7 @@ export const LOCALES_DIR = join(WUI, 'i18n/locales')
 export const KEEP_FILE = join(WUI, 'i18n/i18n-keep-english.json')
 export const UNTRANSLATED_BASELINE = join(WUI, 'i18n/i18n-untranslated-baseline.json')
 export const RAW_TEXT_BASELINE = join(WUI, 'i18n/i18n-raw-text-baseline.json')
+export const RAW_TEXT_KEEP = join(WUI, 'i18n/i18n-raw-text-keep.json')
 export const SRC = join(WUI, 'src')
 
 const readJson = (p) => JSON.parse(readFileSync(p, 'utf8'))
@@ -129,11 +135,18 @@ export function scriptHits(code) {
   return hits
 }
 
-export function rawTextHits(file) {
+// Gate B's keep list: {"<text>": "<reason>"}; "_doc" is the file's note.
+export function rawTextKeep(file = RAW_TEXT_KEEP) {
+  const o = JSON.parse(readFileSync(file, 'utf8'))
+  return new Set(Object.keys(o).filter((k) => k !== '_doc'))
+}
+
+// The file's hits, minus the texts in keep (a Set; empty = count every hit).
+export function rawTextHits(file, keep = new Set()) {
   const src = readFileSync(file, 'utf8')
-  if (!file.endsWith('.vue')) return scriptHits(src)
+  if (!file.endsWith('.vue')) return scriptHits(src).filter((h) => !keep.has(h))
   const tpl = templateOf(src)
-  return [...templateHits(tpl), ...scriptHits(src.replace(tpl, ''))]
+  return [...templateHits(tpl), ...scriptHits(src.replace(tpl, ''))].filter((h) => !keep.has(h))
 }
 
 function walk(dir, out = []) {
@@ -145,11 +158,11 @@ function walk(dir, out = []) {
   return out
 }
 
-// {relative path: [hit, ...]} for every file with at least one hit
-export function rawTextScan(srcDir = SRC) {
+// {relative path: [hit, ...]} for every file with at least one hit not kept
+export function rawTextScan(srcDir = SRC, keep = rawTextKeep()) {
   const out = {}
   for (const f of walk(srcDir)) {
-    const hits = rawTextHits(f)
+    const hits = rawTextHits(f, keep)
     if (hits.length) out[relative(WUI, f)] = hits
   }
   return out

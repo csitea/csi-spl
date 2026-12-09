@@ -6,7 +6,7 @@
 // channel, a person's card, a settings section) keeps its own header and Back.
 import { productPath } from './signed-out-redirect.mjs'
 import { TAB_ROUTE_PATHS } from './sidebar-tabs.mjs'
-import { COSTS_PAGES, legacyCostsPath } from './reporting-costs.mjs'
+import { COSTS_PAGES, legacyCostsPath } from './reporting-costs-paths.mjs'
 
 /* SPL-3785 (owner HUM-10, t1 c3e53990: the strip must not "jump on and off
    based on the tab"): a section's own page is read off the route, never a

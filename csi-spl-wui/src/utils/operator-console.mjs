@@ -10,6 +10,12 @@
  */
 
 import { storageGetJson } from './prefs.mjs'
+import { normalizeOperatorWorkspace } from './operator-probe-core.mjs'
+
+// SPL-7606: the probe the rail store runs lives in operator-probe-core.mjs
+// (stores/operator-pane.ts imports it there, without the console); named here
+// too for every other importer.
+export { normalizeOperatorWorkspace, normalizeOperatorWorkspaces, operatorConsoleVisible } from './operator-probe-core.mjs'
 
 /** The mock plays a workspace admin; this opt-in makes it the operator admin (e2e). */
 export const OPERATOR_MOCK_KEY = 'spool.mock.operator_admin'
@@ -31,37 +37,11 @@ function str(v) {
   return typeof v === 'string' ? v : ''
 }
 
-/** One workspace row of the hub → the console's view. */
-export function normalizeOperatorWorkspace(raw) {
-  const b = raw && typeof raw === 'object' ? raw : {}
-  return {
-    id: str(b.id),
-    displayName: str(b.display_name),
-    billingStatus: str(b.billing_status),
-    planId: str(b.plan_id),
-    createdAt: str(b.created_at),
-    suspendedAt: str(b.suspended_at),
-    archivedAt: str(b.archived_at),
-    operator: b.operator === true,
-  }
-}
-
-/** GET /v1/operator/workspaces body → rows; junk rows (no id) are dropped. */
-export function normalizeOperatorWorkspaces(body) {
-  const list = body && Array.isArray(body.workspaces) ? body.workspaces : []
-  return list.map(normalizeOperatorWorkspace).filter((w) => w.id)
-}
-
 /** archived outranks suspended: DELETE sets both. */
 export function operatorWorkspaceStatus(ws) {
   if (ws && ws.archivedAt) return 'archived'
   if (ws && ws.suspendedAt) return 'suspended'
   return 'active'
-}
-
-/** Whether the console shows: the list answered and it names the operator workspace. */
-export function operatorConsoleVisible(rows) {
-  return Array.isArray(rows) && rows.some((w) => w && w.operator === true)
 }
 
 /**

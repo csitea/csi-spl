@@ -74,6 +74,9 @@ const TAP_IMPORT = { '~/composables/useTapAnim': TAP_URL }
 const NOTE_IMPORTS = {
   '~/composables/useAddToNote': stub(`import { ref } from '${VUE_URL}'; export const useAddToNote = () => ({ offered: ref(true), probe() {}, open() {}, workspace: () => 't1' })`),
   '~/utils/add-to-note.mjs': dataUrl(read('src/utils/add-to-note.mjs')),
+  /* spec 187 S8: the Scheduled tasks button opens the one dialog through its composable */
+  '~/composables/useScheduledTasksDialog': stub('export const useScheduledTasksDialog = () => ({ open() {} })'),
+  '~/utils/scheduled-tasks.mjs': stub('export const issueTaskScope = (i) => (i && i.key ? { kind: "issue", id: i.key } : null)'),
 }
 const actions = await compileSfc('src/components/IssueDetailActions.vue', { ...TAP_IMPORT, ...NOTE_IMPORTS })
 const strip = await compileSfc('src/components/MobileStatusStrip.vue', { ...STRIP_IMPORTS, ...TAP_IMPORT })

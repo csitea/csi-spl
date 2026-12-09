@@ -41,6 +41,8 @@ export const TENANT_SETTINGS_SECTIONS: TenantSection[] = [
   // spec 107 FR-41: hours.norm (the product owner) opens Hours for the average field alone
   { id: 'hours', perm: 'tenant.settings', also: ['hours.norm'] },
   { id: 'performance', perm: 'tenant.settings' },
+  // spec 187 6.2 (D23): every task of the workspace; a member reaches tasks through the dialog
+  { id: 'scheduled-tasks', perm: 'tenant.settings' },
 ]
 
 /** Shown only when the fleet-load probe succeeded. Not a me() permission. */

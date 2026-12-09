@@ -5,7 +5,10 @@
      page owns the actions; this only draws the buttons.
      Spec 155 B8 (SPL-4578): Add to note, right before Archive, when the page
      hands the issue in (`note`) and the person's notes are on. It opens the
-     note picker itself (composables/useAddToNote.ts); the page sees nothing. -->
+     note picker itself (composables/useAddToNote.ts); the page sees nothing.
+     Spec 187 6.2 (D23, row S8): Scheduled tasks, after Add to note: the one
+     dialog through useScheduledTasksDialog, so the page wires nothing; an
+     epic or feature (level 1) binds epic:<KEY>, an issue key:<KEY>. -->
 <template>
   <div class="issue-actions" data-test="issues-detail-actions" role="group" :aria-label="t('issues_menu.label')">
     <button
@@ -19,7 +22,7 @@
       :data-copied="b.id === 'copy' && copied ? 'true' : undefined"
       :aria-label="t(label(b))"
       :title="t(label(b))"
-      @click="b.id === 'note' ? addToNote() : emit(b.id)"
+      @click="onClick(b.id)"
     >
       <UiIcon :name="b.id === 'copy' && copied ? 'check' : b.icon" :size="tap ? 20 : 18" />
     </button>
@@ -31,6 +34,8 @@ import type { UiIconName } from '@/utils/uiIcons'
 import { playTapAnim } from '~/composables/useTapAnim'
 import { useAddToNote } from '~/composables/useAddToNote'
 import { issueNoteLink } from '~/utils/add-to-note.mjs'
+import { useScheduledTasksDialog } from '~/composables/useScheduledTasksDialog'
+import { issueTaskScope } from '~/utils/scheduled-tasks.mjs'
 
 const props = defineProps<{
   /** the phone's top bar: 44 px tap targets */
@@ -38,25 +43,32 @@ const props = defineProps<{
   /** the link was just copied: the copy button shows a check and says so */
   copied?: boolean
   /** spec 155 B8: the open issue, for Add to note */
-  note?: { key: string, title: string } | null
+  note?: { key: string, title: string, level?: number } | null
 }>()
 const emit = defineEmits<{ (e: 'copy' | 'archive' | 'delete'): void }>()
 const { t } = useI18n({ useScope: 'global' })
 
 /* the order the owner's menu had: Copy link, Archive, Delete (the destructive
    one last, nearest the edge) */
-type ActionButton = { id: 'copy' | 'note' | 'archive' | 'delete', icon: UiIconName, labelKey: string, danger?: boolean }
+type ActionButton = { id: 'copy' | 'note' | 'tasks' | 'archive' | 'delete', icon: UiIconName, labelKey: string, danger?: boolean }
 const ALL: ActionButton[] = [
   { id: 'copy', icon: 'copy', labelKey: 'issues_menu.copy_link' },
   { id: 'note', icon: 'notes', labelKey: 'issues_menu.add_to_note' },
+  { id: 'tasks', icon: 'calendar', labelKey: 'tasks.menu' },
   { id: 'archive', icon: 'archive', labelKey: 'issues_menu.archive' },
   { id: 'delete', icon: 'delete', labelKey: 'issues_menu.delete', danger: true },
 ]
 const note = useAddToNote()
 onMounted(() => { if (props.note) note.probe() })
-const buttons = computed(() => ALL.filter((b) => b.id !== 'note' || (Boolean(props.note?.key) && note.offered.value)))
-function addToNote() {
-  note.open(issueNoteLink(props.note, note.workspace()))
+const buttons = computed(() => ALL.filter((b) => {
+  if (b.id === 'note') return Boolean(props.note?.key) && note.offered.value
+  return b.id !== 'tasks' || Boolean(props.note?.key)
+}))
+const tasksDialog = useScheduledTasksDialog()
+function onClick(id: ActionButton['id']) {
+  if (id === 'note') note.open(issueNoteLink(props.note, note.workspace()))
+  else if (id === 'tasks') tasksDialog.open(issueTaskScope(props.note))
+  else emit(id)
 }
 function label(b: ActionButton) {
   return b.id === 'copy' && props.copied ? 'common.copied' : b.labelKey

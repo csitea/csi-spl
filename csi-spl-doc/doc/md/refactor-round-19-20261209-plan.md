@@ -24,7 +24,7 @@ Rules and directives, by pointer:
 
 **One sha.** Every count below was read on **`ace783782a`** (`ace783782ad58523e4c311099d8093da982bedd3`, `origin/master` at 2026-12-09T20:00Z after a fresh fetch, commit time 2026-12-09T19:47:52+02:00), n=1 per command unless stated. Static reads of the tree; no run against any database or prd. Live state (lane map, queue, quota) carries its own times.
 
-**Editor:** c-187 (claude). **Status: v0.2**, the panel's send-back folded in (a-270@<box2> agy FAIL on `8b46ce23c8`, W1-W4; section 8). The plan sits on `wip/c-187-r19-plan` while sat's pre-push gate is held (c-001 note b5bb56c0); the counts stay on `ace783782a`.
+**Editor:** c-187 (claude). **Status: v1.0.** The agy panel seat a-270@<box2> passed v0.2 `86be011a4e` (msg 1a8d7993, no W; its review line check rc 0, 9 of 9; holder c-003@sat msg 74b10b69). v1.0 adds the signature (section 9) and the 8 row briefs (section 5); no row, site, wave or test changed from v0.2. The counts stay on `ace783782a`.
 
 ## 1. Baseline
 
@@ -130,7 +130,7 @@ Paths checked: every file of section 2 (33 paths in v0.1; v0.2's set re-checked,
 
 ## 5. Row briefs
 
-Written with v1.0, one per row in the seat dir `refactor-round-19-20261209/` (`brief-r19-01.md` .. `brief-r19-09.md`, no 04), each carrying its section 2 row and section 3 bullet verbatim (R4), its Files ONLY, its NOT (every other row's files and section 2.2's held files), the red control, Kind, R7 and wave.
+Written with v1.0, one per row in the seat dir [refactor-round-19-20261209/](refactor-round-19-20261209/) (`brief-r19-01.md` .. `brief-r19-09.md`, no 04), each carrying its section 2 row and section 3 bullet verbatim (R4), its Files ONLY, its NOT (every other row's files and section 2.2's held files), the red control, Kind, R7 and wave, the round's topic, and `Box: <box2> ONLY` for every agy seat or agy author (section 4; holder msg 74b10b69).
 
 ## 6. Counts
 
@@ -156,6 +156,7 @@ Written with v1.0, one per row in the seat dir `refactor-round-19-20261209/` (`b
   - W3: row 06 adds its `_PPX_MAP` row and `check-pre-push-scope.tst.sh`; rows 01 and 06 cite R9.
   - W4: row 03's test column adds `omnibox-topic`, `agent-at-box`, `composer-kind`, `file-preview`, and bolds the files that read the store source; row 05 adds `topic-page-send`; F2's count is 13 tests (the grep prints 14 with the baseline file).
   - Panel rulings: row 06 stays in round 19; one batched developer-guide edit after 01 and 06.
+- v1.0 (c-187, 2026-12-09T21:4xZ): the panel's PASS on `86be011a4e` (a-270@<box2>, msg 1a8d7993) and the 8 row briefs; no row changed.
 
 ## 9. Consensus
 
@@ -164,4 +165,4 @@ Panel (rulebook 3.2): one cross-vendor seat for this claude plan, agy (grok is o
 | seat | vendor | sha | verdict |
 |---|---|---|---|
 | a-270@<box2> | agy | `8b46ce23c8` (v0.1) | FAIL: W1-W4, folded in v0.2 |
-| a-270@<box2> | agy | v0.2 | asked to re-sign |
+| a-270@<box2> | agy | `86be011a4e` (v0.2) | **PASS** (msg 1a8d7993; review line check rc 0, 9 of 9; W none) |

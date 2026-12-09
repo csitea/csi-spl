@@ -10,13 +10,15 @@ Editor c-187 (claude), issue SPL-7614, task `dispatch-refactor-20261209`, round 
 
 - Panel a-270@<box2> (agy) on `8b46ce23c8`: FAIL, W1-W4 (holder send-back, c-003@sat msg ece2b52c). Rulings: row 06 stays; one batched guide edit. v0.2 folds W1-W4 in: 8 rows, 2 waves, row 04 dropped (plan section 8).
 
+- v0.2 `86be011a4e` signed: a-270@<box2> agy PASS (msg 1a8d7993, line check 9 of 9). v1.0 adds the signature and the 8 row briefs in this directory.
+
 ## Waiting on
 
-- a-270@<box2> re-signing v0.2, and its review line passing `do_spl_review_line_check` (rc 0).
+- The holder queuing wave 1 (01, 03, 06, 07) from the briefs; the plan doc lands in a doc-only slot from c-001.
 - c-001 lifting the gate hold (b5bb56c0). Then push the plan to `review/c001-refactor-round-19-20261209-planner` and, after the GO, ask c-001 for a land slot.
 
 ## Next
 
-- v1.0 after the re-sign. Write the row briefs `brief-r19-01.md` .. `brief-r19-09.md` (no 04) in this directory. - After rows 01 and 06 land: one developer-guide edit (plan section 3).
+- Follow the rows; answer send-backs on the plan. - After rows 01 and 06 land: one developer-guide edit (plan section 3).
 - When every row is served: the close record, with `Closes: SPL-7614` in its last paragraph, and the retro.
 - Exit only on a message on the task whose body starts with ACCEPTED.

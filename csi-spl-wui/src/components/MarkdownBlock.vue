@@ -15,7 +15,9 @@
      plain body.
      `anchors` (spec 137 T018) is a document page, not a message: headings
      and footnotes get their md- ids, and a #fragment link scrolls to its
-     target inside whatever pane holds it. Task items draw their box here
+     target inside whatever pane holds it.
+     `diagrams` (SPL-7596) is a Qto doc: a ```dot / ```graphviz block is
+     drawn by DotDiagram (lazy) instead of shown as code. Task items draw their box here
      (li[data-task]); the notes close the block (ol[data-footnotes]). -->
 <template>
   <div class="md-block" :class="{ 'md-block--bare': bare }" data-testid="md-block" :data-rendered="tree ? 'true' : 'false'">
@@ -33,10 +35,11 @@
 </template>
 
 <script setup lang="ts">
-import { h, type FunctionalComponent, type VNodeChild } from 'vue'
+import { defineAsyncComponent, h, type FunctionalComponent, type VNodeChild } from 'vue'
 import type { MdNode } from '~/utils/markdown.mjs'
 import { linkOpen, messageLinkClick, messageLinkPointerCancel, messageLinkPointerDown, messageLinkPointerUp } from '~/utils/link-target.mjs'
 import { mentionParts } from '~/utils/code-blocks.mjs'
+import { dotSourceOf } from '~/utils/dot-diagram'
 import { hasBodyTime } from '~/utils/body-times.mjs'
 import { activeDocPathLinker } from '~/utils/doc-path-hook.mjs'
 import { contactHref } from '~/utils/contact-links.mjs'
@@ -46,7 +49,12 @@ import MessageRuns from '~/components/MessageRuns.vue'
 import { appLinkText, useAppLinkLabel } from '~/composables/useAppLinkLabel'
 import type MdTableComp from '~/components/MdTable.vue'
 
-const props = defineProps<{ text: string, bare?: boolean, anchors?: boolean }>()
+/* SPL-7596: `diagrams` (a Qto doc) draws a ```dot / ```graphviz block as an
+   SVG; DotDiagram and its Graphviz engine are lazy chunks, so a message or a
+   page without a diagram loads neither */
+const DotDiagram = defineAsyncComponent(() => import('~/components/DotDiagram.vue'))
+
+const props = defineProps<{ text: string, bare?: boolean, anchors?: boolean, diagrams?: boolean }>()
 const emit = defineEmits<{ rendered: [on: boolean] }>()
 const { t } = useI18n({ useScope: 'global' })
 const router = useRouter()
@@ -162,6 +170,8 @@ function text(s: string, inCode: boolean): VNodeChild {
 function node(n: MdNode, inCode = false): VNodeChild {
   if (typeof n === 'string') return text(n, inCode)
   if (props.bare && n.tag === 'pre') {
+    const dot = props.diagrams ? dotSourceOf(n) : null
+    if (dot !== null) return h(DotDiagram, { src: dot })
     const code = n.children[0]
     const src = typeof code === 'string' ? code : (code?.children || []).filter((c) => typeof c === 'string').join('')
     return h(CodeBlock, { text: src, lang: n.attrs['data-lang'] || '' })

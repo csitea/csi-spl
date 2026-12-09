@@ -3659,6 +3659,8 @@
     "err_media_type": "Dosya reddedildi: içeriği belirttiği türde değil.",
     "err_media_size": "Dosya çok büyük: bir resim en fazla 5 MB olabilir; video, ses veya başka bir dosya 32 MB'tan küçük olmalıdır.",
     "media_gone": "Bu dosya artık kullanılamıyor.",
+    "diagram_label": "Diyagram",
+    "diagram_error": "Diyagram çizilemedi:",
     "file_type": "{ext} dosyası",
     "file_download": "İndir",
     "file_download_failed": "İndirme başlatılamadı. Tekrar deneyin.",

@@ -3659,6 +3659,8 @@
     "err_media_type": "Failas atmestas: jo turinys nėra to tipo, kokiu jis save nurodo.",
     "err_media_size": "Failas per didelis: paveikslėlis gali būti ne didesnis kaip 5 MB, o vaizdo, garso ar kitas failas turi būti mažesnis nei 32 MB.",
     "media_gone": "Šis failas nebėra pasiekiamas.",
+    "diagram_label": "Diagrama",
+    "diagram_error": "Nepavyko nubraižyti diagramos:",
     "file_type": "{ext} failas",
     "file_download": "Atsisiųsti",
     "file_download_failed": "Nepavyko pradėti atsisiuntimo. Bandykite dar kartą.",

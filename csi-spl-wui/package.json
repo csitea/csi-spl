@@ -26,6 +26,7 @@
     "@headlessui/vue": "^1.7.23",
     "@nuxtjs/i18n": "10.6.0",
     "@pinia/nuxt": "^0.11.3",
+    "@viz-js/viz": "3.31.0",
     "highlight.js": "~11.12.0",
     "markdown-it": "^15.0.3",
     "nuxt": "^4.6.4",

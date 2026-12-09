@@ -3659,6 +3659,8 @@
     "err_media_type": "Fișierul a fost refuzat: conținutul său nu este de tipul pe care îl declară.",
     "err_media_size": "Fișierul este prea mare: o imagine are cel mult 5 MB, iar un fișier video, audio sau de alt tip trebuie să aibă sub 32 MB.",
     "media_gone": "Acest fișier nu mai este disponibil.",
+    "diagram_label": "Diagramă",
+    "diagram_error": "Diagrama nu a putut fi desenată:",
     "file_type": "Fișier {ext}",
     "file_download": "Descarcă",
     "file_download_failed": "Descărcarea nu a putut începe. Încercați din nou.",

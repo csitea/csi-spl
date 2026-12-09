@@ -87,6 +87,10 @@ export const ON_DEMAND_COMPONENTS = {
   // the card menu adds the four entries once te(FREE_READY_KEY) holds
   // (MessageMenu.vue); the bar's Free up menu opens only on ticked topics
   "utils/topic-free.mjs": "idle",
+  // SPL-7596: a Qto doc's ```dot diagram (MarkdownBlock's `diagrams`, the
+  // doc view only); DotDiagram shows its two labels once te() holds them, so
+  // they stay off ci_home_gzip_kb (they put home at +67 B gzip in core)
+  "components/DotDiagram.vue": "idle",
 }
 
 /** True when the route renders a first-screen page (its strings are all in core). */

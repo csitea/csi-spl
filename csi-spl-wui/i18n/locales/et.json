@@ -3659,6 +3659,8 @@
     "err_media_type": "Fail lükati tagasi: selle sisu ei ole seda tüüpi, mida see väidab.",
     "err_media_size": "Fail on liiga suur: pilt võib olla kuni 5 MB ning video, heli või muu fail peab olema alla 32 MB.",
     "media_gone": "See fail pole enam saadaval.",
+    "diagram_label": "Diagramm",
+    "diagram_error": "Diagrammi ei õnnestunud joonistada:",
     "file_type": "{ext}-fail",
     "file_download": "Laadi alla",
     "file_download_failed": "Allalaadimist ei õnnestunud alustada. Proovige uuesti.",

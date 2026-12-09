@@ -24,6 +24,7 @@
     "tail -f": "command name, a code (spec 160 file streams list, SPL-4124)"
   },
   "keys": {
+    "ws_doctree.diagram_label": "nl, pl, sk and sv spell Diagram like en, the correct word in each, as their own dictionaries do (SPL-7596; Google Cloud Translation check)",
     "boxes.live_cpu_split": "the CPU field codes usr / sys / iowait as top and mpstat print them; the word user is banned on the box UI (box-seat-counts, HUM-10 t1 58857a17) (SPL-6318)",
     "search.group.calendars": "ro spells calendar like en (Calendar), the correct word, as in calendar.title (SPL-6251)",
     "feed.kind.idea": "es and fi spell the message kind idea like en, the correct word in both (spec 033 K.6, SPL-5884; agy review pending)",

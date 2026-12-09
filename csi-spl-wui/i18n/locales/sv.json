@@ -3659,6 +3659,8 @@
     "err_media_type": "Filen avvisades: innehållet är inte av den typ som filen anger.",
     "err_media_size": "Filen är för stor: en bild får vara högst 5 MB, och en video-, ljud- eller annan fil måste vara under 32 MB.",
     "media_gone": "Den här filen är inte längre tillgänglig.",
+    "diagram_label": "Diagram",
+    "diagram_error": "Diagrammet kunde inte ritas:",
     "file_type": "{ext}-fil",
     "file_download": "Ladda ner",
     "file_download_failed": "Nedladdningen kunde inte starta. Försök igen.",

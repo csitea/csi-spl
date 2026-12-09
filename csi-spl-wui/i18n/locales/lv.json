@@ -3659,6 +3659,8 @@
     "err_media_type": "Fails tika noraidīts: tā saturs nav tāda tipa, kā norādīts.",
     "err_media_size": "Šis fails ir pārāk liels: attēla maksimālais izmērs ir 5 MB, bet video, audio vai cita faila lielumam jābūt mazākam par 32 MB.",
     "media_gone": "Šis fails vairs nav pieejams.",
+    "diagram_label": "Diagramma",
+    "diagram_error": "Diagrammu neizdevās uzzīmēt:",
     "file_type": "{ext} fails",
     "file_download": "Lejupielādēt",
     "file_download_failed": "Lejupielādi nevarēja sākt. Mēģiniet vēlreiz.",

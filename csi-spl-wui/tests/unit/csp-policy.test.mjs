@@ -318,3 +318,35 @@ describe('CSP: nuxt.config CSP_PROD (nuxt preview) matches the Hosting policy', 
     assert.equal(a.get('img-src'), "'self' data: ${MEDIA_SOURCES}")
   })
 })
+
+// SPL-7596 (spec 190 section 10): the Graphviz worker compiles WebAssembly,
+// which needs 'wasm-unsafe-eval'. Only the worker's own script carries it
+// (dispatch c-003, msg eeffb898): the pages' policy stays as it was.
+for (const env of ['dev', 'prd']) {
+  describe(`CSP (${env}): only the Graphviz worker may compile WebAssembly`, () => {
+    let doc
+    before(() => {
+      const r = render(env, bundle(PAGE))
+      assert.equal(r.status, 0, r.stderr)
+      doc = JSON.parse(readFileSync(r.out, 'utf8'))
+    })
+    const cspOf = (b) => b.headers.find((x) => x.key === 'Content-Security-Policy')?.value
+
+    it("the pages' policy names no wasm-unsafe-eval and no unsafe-eval", () => {
+      const page = cspOf(doc.hosting.headers.find((b) => b.source === '**'))
+      assert.doesNotMatch(page, /wasm-unsafe-eval|'unsafe-eval'/)
+    })
+
+    it("the worker's script, and only it, gets script-src 'self' 'wasm-unsafe-eval' and nothing else", () => {
+      const rules = doc.hosting.headers.filter((b) => /wasm-unsafe-eval/.test(cspOf(b) ?? ''))
+      assert.deepEqual(rules.map((b) => b.source), ['**/_nuxt/graphviz-worker-*.js'])
+      const p = parse(cspOf(rules[0]))
+      assert.deepEqual([...p.entries()], [['default-src', "'none'"], ['script-src', "'self' 'wasm-unsafe-eval'"]])
+    })
+
+    it('the worker rule comes after `**`, so its policy replaces that one for the worker', () => {
+      const at = (src) => doc.hosting.headers.findIndex((b) => b.source === src)
+      assert.ok(at('**/_nuxt/graphviz-worker-*.js') > at('**'))
+    })
+  })
+}

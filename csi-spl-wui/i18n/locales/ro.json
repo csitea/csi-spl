@@ -2295,7 +2295,7 @@
     "split_kind_orchestration": "Dispecerizare și orchestrare",
     "split_rule_tie": "Doi furnizori la egalitate pentru principal",
     "split_rule_backup": "Rezerva trebuie să difere de principal",
-    "split_rule_secret": "Doar Claude, Grok sau Mistral",
+    "split_rule_secret": "Doar Claude, Grok, Mistral sau Antigravity",
     "split_reviews_title": "Revizuiri de cod",
     "split_reviews_hint": "Cine revizuiește codul: recenzentul este ales după aceste cote din 100, niciodată de la furnizorul autorului. Rezerva preia o revizuire pe care niciunul dintre ei nu o poate prelua. Mistral nu face revizuiri.",
     "split_kind_code_review": "Revizuiri de cod",

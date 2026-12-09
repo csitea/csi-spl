@@ -2295,7 +2295,7 @@
     "split_kind_orchestration": "Диспечирање и оркестрација",
     "split_rule_tie": "Два добављача деле прво место",
     "split_rule_backup": "Резервни се мора разликовати од главног",
-    "split_rule_secret": "Само Claude, Grok или Мистрал",
+    "split_rule_secret": "Само Claude, Grok, Мистрал или Antigravity",
     "split_reviews_title": "Прегледи кода",
     "split_reviews_hint": "Ко прегледа код: прегледач се бира према овим уделима од 100, никада од добављача аутора. Резервни преузима преглед који нико од њих не може да преузме. Mistral не ради прегледе.",
     "split_kind_code_review": "Прегледи кода",

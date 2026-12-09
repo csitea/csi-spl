@@ -2295,7 +2295,7 @@
     "split_kind_orchestration": "Distributie en orkestratie",
     "split_rule_tie": "Twee leveranciers staan gelijk voor hoofd",
     "split_rule_backup": "De back-up moet verschillen van de hoofdleverancier",
-    "split_rule_secret": "Alleen Claude, Grok of Mistral",
+    "split_rule_secret": "Alleen Claude, Grok, Mistral of Antigravity",
     "split_reviews_title": "Codereviews",
     "split_reviews_hint": "Wie code reviewt: een reviewer wordt gekozen uit deze aandelen van 100, nooit van de eigen leverancier van de auteur. De reserve neemt een review die geen van hen kan nemen. Mistral doet geen reviews.",
     "split_kind_code_review": "Codereviews",

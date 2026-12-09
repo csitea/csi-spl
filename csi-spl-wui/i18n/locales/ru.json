@@ -2295,7 +2295,7 @@
     "split_kind_orchestration": "Диспетчеризация и оркестрация",
     "split_rule_tie": "Два вендора претендуют на звание основного",
     "split_rule_backup": "Резервный должен отличаться от основного",
-    "split_rule_secret": "Только Claude, Grok или Mistral",
+    "split_rule_secret": "Только Claude, Grok, Mistral или Antigravity",
     "split_reviews_title": "Ревью кода",
     "split_reviews_hint": "Кто проверяет код: ревьюер выбирается по этим долям из 100, никогда не от поставщика автора. Резервный берёт ревью, которое никто из них не может взять. Mistral не делает ревью.",
     "split_kind_code_review": "Ревью кода",

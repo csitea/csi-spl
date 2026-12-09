@@ -2295,7 +2295,7 @@
     "split_kind_orchestration": "Paskirstymas ir orkestravimas",
     "split_rule_tie": "Du tiekėjai turi vienodą pagrindinę dalį",
     "split_rule_backup": "Atsarginis turi skirtis nuo pagrindinio",
-    "split_rule_secret": "Tik Claude, Grok arba Mistral",
+    "split_rule_secret": "Tik Claude, Grok, Mistral arba Antigravity",
     "split_reviews_title": "Kodo peržiūros",
     "split_reviews_hint": "Kas peržiūri kodą: peržiūrėtojas parenkamas pagal šias dalis iš 100, niekada iš paties autoriaus tiekėjo. Atsarginis perima peržiūrą, kurios nė vienas iš jų negali perimti. Mistral peržiūrų neatlieka.",
     "split_kind_code_review": "Kodo peržiūros",

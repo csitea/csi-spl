@@ -2295,7 +2295,7 @@
     "split_kind_orchestration": "Κατανομή και ενορχήστρωση",
     "split_rule_tie": "Δύο πάροχοι ισοβαθμούν για τον κύριο",
     "split_rule_backup": "Ο εφεδρικός πρέπει να διαφέρει από τον κύριο",
-    "split_rule_secret": "Μόνο Claude, Grok ή Mistral",
+    "split_rule_secret": "Μόνο Claude, Grok, Mistral ή Antigravity",
     "split_reviews_title": "Έλεγχοι κώδικα",
     "split_reviews_hint": "Ποιος ελέγχει τον κώδικα: ο ελεγκτής επιλέγεται από αυτά τα μερίδια στα 100, ποτέ από τον πάροχο του συγγραφέα. Ο εφεδρικός αναλαμβάνει έναν έλεγχο που κανείς τους δεν μπορεί να αναλάβει. Ο Mistral δεν κάνει ελέγχους.",
     "split_kind_code_review": "Έλεγχοι κώδικα",

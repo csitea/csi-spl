@@ -313,7 +313,9 @@ permission. Its sections are:
   100, with a backup vendor), Codex defaults to 15 out of 100 in **Tests** and
   15 out of 100 in **Simple coding**, and never takes secrets, personal data or
   orchestration; on a box where Codex is not installed or signed in, Codex's
-  share goes to that row's backup.
+  share goes to that row's backup. The **Secrets and personal data** and
+  **Dispatching and orchestration** rows take Claude, Grok, Mistral or
+  Antigravity, as a share or as the backup; Qwen and Codex never.
 - **AI vendors** (`/tenant-settings/ai-vendors`): the sign-in of each agent
   vendor's tool on every box of the workspace, so you can log the agents in,
   out or onto another account from here instead of at a box's terminal. Only

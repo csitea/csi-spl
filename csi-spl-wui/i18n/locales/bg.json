@@ -2295,7 +2295,7 @@
     "split_kind_orchestration": "Разпределение и оркестрация",
     "split_rule_tie": "Двама доставчици са с равен резултат за основен",
     "split_rule_backup": "Резервният трябва да се различава от основния",
-    "split_rule_secret": "Само Claude, Grok или Mistral",
+    "split_rule_secret": "Само Claude, Grok, Mistral или Antigravity",
     "split_reviews_title": "Прегледи на код",
     "split_reviews_hint": "Кой преглежда кода: рецензентът се избира според тези дялове от 100, никога от доставчика на автора. Резервният поема преглед, който никой от тях не може да поеме. Mistral не прави прегледи.",
     "split_kind_code_review": "Прегледи на код",

@@ -2295,7 +2295,7 @@
     "split_kind_orchestration": "Jaotamine ja orkestreerimine",
     "split_rule_tie": "Kaks pakkujat on peamise kohal viigis",
     "split_rule_backup": "Varupakkuja peab erinema peamisest",
-    "split_rule_secret": "Ainult Claude, Grok või Mistral",
+    "split_rule_secret": "Ainult Claude, Grok, Mistral või Antigravity",
     "split_reviews_title": "Koodiülevaatused",
     "split_reviews_hint": "Kes koodi üle vaatab: ülevaataja valitakse nende 100-st osade järgi, mitte kunagi autori enda tarnijalt. Varutarnija võtab ülevaatuse, mida ükski neist võtta ei saa. Mistral ei tee ülevaatusi.",
     "split_kind_code_review": "Koodiülevaatused",

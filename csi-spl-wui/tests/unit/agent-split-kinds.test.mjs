@@ -2,7 +2,9 @@
 // the body reader, the section 2 rules the table checks before Save (the hub
 // checks the same), the mock hub, and the page wiring.
 //   agy codes (owner msg dc673043, SPL-4826): agy > 0 and agy the backup pass
-//   in the coding kinds. CONTROL: agy in orchestration is refused by the rule
+//   in the coding kinds; agy > 0 and agy the backup pass in secret and
+//   orchestration too (owner HUM-10, t1 bc110159, msgs 6bc5e849, b846aec4,
+//   SPL-7604). CONTROL: qwen or codex in orchestration is refused by the rule
 //   and by the mock hub (the data rule). Every default row equals cnf
 //   env.box.agent_split_by_kind (a WUI copy that drifts reds here).
 // Run: node tests/unit/agent-split-kinds.test.mjs
@@ -44,9 +46,12 @@ ok('agy the complex_coding main is fine', splitKindRule('complex_coding', w({ ag
 ok('agy in specs_and_docs is fine', splitKindRule('specs_and_docs', w({ agy: 60, claude: 40 }), 'claude') === '')
 ok('secret on grok is fine (the data rule)', splitKindRule('secret', w({ claude: 90, grok: 10 }), 'mistral') === '' && splitKindRule('secret', w({ claude: 100 }), 'grok') === '')
 ok('secret on qwen is refused', splitKindRule('secret', w({ claude: 90, qwen: 10 }), 'mistral') === 'secret')
-ok('secret with an agy backup is refused', splitKindRule('secret', w({ claude: 100 }), 'agy') === 'secret')
+ok('secret and orchestration take agy, as a weight and the backup (owner msgs 6bc5e849, b846aec4)', splitKindRule('secret', w({ claude: 100 }), 'agy') === '' &&
+  splitKindRule('orchestration', w({ claude: 90, agy: 10 }), 'grok') === '' && splitKindRule('orchestration', w({ claude: 100 }), 'agy') === '')
+ok('CONTROL: secret with a qwen or codex backup is refused', splitKindRule('secret', w({ claude: 100 }), 'qwen') === 'secret' &&
+  splitKindRule('orchestration', w({ claude: 100 }), 'codex') === 'secret' && splitKindRule('orchestration', w({ claude: 90, codex: 10 }), 'grok') === 'secret')
 ok('orchestration on grok and mistral is fine', splitKindRule('orchestration', w({ claude: 50, grok: 30, mistral: 20 }), 'grok') === '')
-ok('CONTROL: orchestration on agy is refused', splitKindRule('orchestration', w({ claude: 90, agy: 10 }), 'grok') === 'secret')
+ok('CONTROL: orchestration on qwen is refused', splitKindRule('orchestration', w({ claude: 90, qwen: 10 }), 'grok') === 'secret')
 ok('orchestration with a qwen backup is refused', splitKindRule('orchestration', w({ claude: 100 }), 'qwen') === 'secret')
 
 // --- the defaults are cnf ---------------------------------------------------
@@ -76,7 +81,8 @@ ok('orchestration with a qwen backup is refused', splitKindRule('orchestration',
   const after = kinds(m.patchSplitKinds({ kinds: { simple_coding: { weights: { mistral: 60, claude: 30, grok: 10 }, backup: 'claude' } } }))
   ok('mock: a PATCH updates the row', after.simple_coding.set && after.simple_coding.weights.mistral === 60 && after.simple_coding.main === 'mistral' && !after.tests.set)
   ok('mock: agy in a coding kind is stored', kinds(m.patchSplitKinds({ kinds: { complex_coding: { weights: { claude: 80, mistral: 10, agy: 10 }, backup: 'agy' } } })).complex_coding.weights.agy === 10)
-  ok('mock CONTROL: agy in orchestration is refused', throws(() => m.patchSplitKinds({ kinds: { orchestration: { weights: { claude: 90, agy: 10 }, backup: 'grok' } } }), 'bad_split'))
+  ok('mock: agy in secret and orchestration is stored', (() => { const k = kinds(m.patchSplitKinds({ kinds: { secret: { weights: { claude: 100 }, backup: 'agy' }, orchestration: { weights: { claude: 90, agy: 10 }, backup: 'agy' } } })); return k.secret.backup === 'agy' && k.orchestration.weights.agy === 10 })())
+  ok('mock CONTROL: qwen in orchestration is refused', throws(() => m.patchSplitKinds({ kinds: { orchestration: { weights: { claude: 90, qwen: 10 }, backup: 'grok' } } }), 'bad_split'))
   ok('mock: a refused PATCH writes none of its kinds', throws(() => m.patchSplitKinds({ kinds: {
     i18n: { weights: { agy: 90, claude: 10 }, backup: 'claude' },
     tests: { weights: { claude: 70, mistral: 29 }, backup: 'mistral' },

@@ -2295,7 +2295,7 @@
     "split_kind_orchestration": "Dispatching and orchestration",
     "split_rule_tie": "Two vendors tie for main",
     "split_rule_backup": "The backup must differ from the main",
-    "split_rule_secret": "Only Claude, Grok or Mistral",
+    "split_rule_secret": "Only Claude, Grok, Mistral or Antigravity",
     "split_reviews_title": "Code reviews",
     "split_reviews_hint": "Who reviews code: a reviewer is drawn from these shares out of 100, never of the author's own vendor. The backup takes a review that none of them can take. Mistral sits on no review.",
     "split_kind_code_review": "Code reviews",

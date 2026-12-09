@@ -123,9 +123,10 @@ export function marketingSaysWhy(part, err) {
 /** spec 115 (rdb 0163, 0178): the task kinds, in the order the Vendor split table lists them. */
 export const SPLIT_TASK_KINDS = Object.freeze(['specs_and_docs', 'tests', 'simple_coding', 'complex_coding', 'i18n', 'secret', 'orchestration'])
 
-/** The secret-class kinds and the only vendors they may weigh or name as the backup (the data rule). */
+/** The secret-class kinds and the only vendors they may weigh or name as the backup (the data rule;
+ * agy: owner HUM-10, t1 bc110159, msgs 6bc5e849, b846aec4, rdb 0364). */
 const SPLIT_SECRET_KINDS = Object.freeze(['secret', 'orchestration'])
-const SPLIT_SECRET_VENDORS = Object.freeze(['claude', 'grok', 'mistral'])
+const SPLIT_SECRET_VENDORS = Object.freeze(['claude', 'grok', 'mistral', 'agy'])
 
 /** spec 115 section 2: the row of a kind the workspace has not set (cnf
  * env.box.agent_split_by_kind, the one source; mistral writes no code, owner
@@ -174,9 +175,9 @@ export function splitMainOf(weights) {
  * The first spec 115 section 2 rule a row breaks, as its i18n key suffix
  * (split_rule_<x>), or '' when the hub would take it: whole numbers 0..100
  * summing to 100 ('sum'), one strict main ('tie'), a backup other than the
- * main ('backup'), only claude, grok or mistral in secret and orchestration
- * ('secret'). agy may code (owner msg dc673043, rdb 0262). The hub checks
- * the same.
+ * main ('backup'), only claude, grok, mistral or agy in secret and
+ * orchestration ('secret'). agy may code (owner msg dc673043, rdb 0262) and
+ * take secrets (msgs 6bc5e849, b846aec4, rdb 0364). The hub checks the same.
  */
 export function splitKindRule(kind, weights, backup) {
   let sum = 0

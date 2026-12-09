@@ -22,8 +22,8 @@
 //   PROVE_RED=no-archive node tests/e2e/tenant-settings.test.mjs
 // (Performance: the compare is skipped, so step 16d goes red)
 //   PROVE_RED=no-compare node tests/e2e/tenant-settings.test.mjs
-// (Vendor split per kind: agy 10 in orchestration is saved, so step 8o goes red)
-//   PROVE_RED=agy-secret node tests/e2e/tenant-settings.test.mjs
+// (Vendor split per kind: qwen 10 in orchestration is saved, so step 8o goes red)
+//   PROVE_RED=qwen-secret node tests/e2e/tenant-settings.test.mjs
 // (Code reviews: the owner's numbers are never saved, so step 8o3 goes red)
 //   PROVE_RED=review-no-save node tests/e2e/tenant-settings.test.mjs
 // (Agent takeover: the new order is never saved, so step 8s goes red)
@@ -298,10 +298,12 @@ try {
 
   // spec 115 HUB-1: the split per task kind. The table shows the section 2
   // defaults; agy codes, so agy in a coding kind passes the rules (owner msg
-  // dc673043, SPL-4826), but agy in orchestration is refused before Save
-  // (the data rule; the CONTROL: PROVE_RED=agy-secret saves it anyway and
-  // the mock hub refuses it, 8o red); new weights save and read back after
-  // a section change. The
+  // dc673043, SPL-4826), and Antigravity may be the backup of Secrets and of
+  // Orchestration (owner HUM-10, t1 bc110159, msgs 6bc5e849, b846aec4,
+  // SPL-7604: no red rule, Save on, 8n2), but qwen in orchestration is
+  // refused before Save (the data rule; the CONTROL: PROVE_RED=qwen-secret
+  // saves it anyway and the mock hub refuses it, 8o red); new weights and
+  // the agy backups save and read back after a section change. The
   // expected defaults are read from cnf env.box.agent_split_by_kind, the
   // one source (the mock hub serves DEFAULT_SPLIT_KINDS, so a WUI copy that
   // drifts from cnf reds 8m), never pinned here: two runs (38179635327,
@@ -316,22 +318,35 @@ try {
   const enLabels = createRequire(import.meta.url)('../../i18n/locales/en.json').tenant_settings
   const kinds0 = { simple: await kindRow('simple_coding'), main: await text(p, '[data-test=split-kind-simple_coding-main]'), i18n: await text(p, '[data-test=split-kind-i18n-main]') }
   ok('8m the per-kind table shows the spec 115 defaults and the main', kinds0.simple === splitRowOf(simpleDef.weights, simpleDef.backup) && kinds0.main === enLabels[`split_${simpleMain}`] && kinds0.i18n === 'Antigravity', kinds0)
-  // agy 10 taken from the orchestration main: the row still sums to 100, so
-  // the one rule it breaks is the data rule (checked on the code too).
+  // Antigravity the backup of Secrets and of Orchestration: no red rule, the
+  // main still shows, Save is on (the owner's ask, msgs 6bc5e849, b846aec4).
   const orchDef = cnfKinds.orchestration
   const orchMain = splitMainOf(orchDef.weights)
-  const agyRow = { ...orchDef.weights, [orchMain]: orchDef.weights[orchMain] - 10, agy: orchDef.weights.agy + 10 }
-  await setNum(`[data-test=split-kind-orchestration-${orchMain}]`, String(agyRow[orchMain]))
-  await setNum('[data-test=split-kind-orchestration-agy]', String(agyRow.agy))
+  const secretMain = splitMainOf(cnfKinds.secret.weights)
+  await p.select('[data-test=split-kind-secret-backup]', 'agy')
+  await p.select('[data-test=split-kind-orchestration-backup]', 'agy')
   await sleep(100)
-  const agy = { code: splitKindRule('orchestration', agyRow, orchDef.backup), rule: await text(p, '[data-test=split-kind-orchestration-main]'), disabled: await p.$eval('[data-test=split-kinds-save]', (el) => el.disabled) }
-  ok('8n CONTROL: agy 10 in orchestration names the data rule and keeps Save off', agy.code === 'secret' && agy.rule === enLabels.split_rule_secret && agy.disabled === true, agy)
-  if (RED !== 'agy-secret') {
-    await setNum('[data-test=split-kind-orchestration-agy]', String(orchDef.weights.agy))
+  const agyB = {
+    secret: await text(p, '[data-test=split-kind-secret-main]'),
+    orch: await text(p, '[data-test=split-kind-orchestration-main]'),
+    code: splitKindRule('secret', cnfKinds.secret.weights, 'agy') + splitKindRule('orchestration', orchDef.weights, 'agy'),
+    disabled: await p.$eval('[data-test=split-kinds-save]', (el) => el.disabled),
+  }
+  ok('8n2 Antigravity as the backup of Secrets and Orchestration shows no rule and leaves Save on', agyB.code === '' && agyB.secret === enLabels[`split_${secretMain}`] && agyB.orch === enLabels[`split_${orchMain}`] && agyB.disabled === false, agyB)
+  // qwen 10 taken from the orchestration main: the row still sums to 100, so
+  // the one rule it breaks is the data rule (checked on the code too).
+  const qwenRow = { ...orchDef.weights, [orchMain]: orchDef.weights[orchMain] - 10, qwen: orchDef.weights.qwen + 10 }
+  await setNum(`[data-test=split-kind-orchestration-${orchMain}]`, String(qwenRow[orchMain]))
+  await setNum('[data-test=split-kind-orchestration-qwen]', String(qwenRow.qwen))
+  await sleep(100)
+  const qwen = { code: splitKindRule('orchestration', qwenRow, 'agy'), rule: await text(p, '[data-test=split-kind-orchestration-main]'), disabled: await p.$eval('[data-test=split-kinds-save]', (el) => el.disabled) }
+  ok('8n CONTROL: qwen 10 in orchestration names the data rule and keeps Save off', qwen.code === 'secret' && qwen.rule === enLabels.split_rule_secret && qwen.disabled === true, qwen)
+  if (RED !== 'qwen-secret') {
+    await setNum('[data-test=split-kind-orchestration-qwen]', String(orchDef.weights.qwen))
     await setNum(`[data-test=split-kind-orchestration-${orchMain}]`, String(orchDef.weights[orchMain]))
     await sleep(100)
   }
-  if (RED === 'agy-secret') {
+  if (RED === 'qwen-secret') {
     await p.$eval('[data-test=split-kinds-save]', (el) => { el.disabled = false })
     await p.click('[data-test=split-kinds-save]')
     await sleep(300)
@@ -350,8 +365,9 @@ try {
   await p.click('[data-test=tenant-settings-nav-split]')
   await p.waitForSelector('[data-test=split-kind-simple_coding-mistral]', { visible: true, timeout: 10000 })
   await sleep(100)
-  const kinds1 = { simple: await kindRow('simple_coding'), reset: Boolean(await p.$('[data-test=split-kind-simple_coding-reset]')), tests: await kindRow('tests') }
-  ok('8o new per-kind weights save and read back', kinds1.simple === `claude=30 grok=10 agy=0 qwen=0 mistral=60 codex=0 backup=${simpleDef.backup}` && kinds1.reset && kinds1.tests === splitRowOf(cnfKinds.tests.weights, cnfKinds.tests.backup), kinds1)
+  const kinds1 = { simple: await kindRow('simple_coding'), reset: Boolean(await p.$('[data-test=split-kind-simple_coding-reset]')), tests: await kindRow('tests'), secret: await kindRow('secret'), orch: await kindRow('orchestration') }
+  ok('8o new per-kind weights and the agy backups save and read back', kinds1.simple === `claude=30 grok=10 agy=0 qwen=0 mistral=60 codex=0 backup=${simpleDef.backup}` && kinds1.reset && kinds1.tests === splitRowOf(cnfKinds.tests.weights, cnfKinds.tests.backup) &&
+    kinds1.secret === splitRowOf(cnfKinds.secret.weights, 'agy') && kinds1.orch === splitRowOf(orchDef.weights, 'agy'), kinds1)
 
   // spec 115 section 13 (SPL-7253): Vendor split -> Code reviews. Unset it
   // shows today's rule (owner msg 10ce89de, answer T; cnf

@@ -2295,7 +2295,7 @@
     "split_kind_orchestration": "שיגור ותזמור",
     "split_rule_tie": "שני ספקים בתיקו על הראשי",
     "split_rule_backup": "הגיבוי חייב להיות שונה מהראשי",
-    "split_rule_secret": "רק Claude, Grok או Mistral",
+    "split_rule_secret": "רק Claude, Grok, Mistral או Antigravity",
     "split_reviews_title": "סקירות קוד",
     "split_reviews_hint": "מי סוקר את הקוד: הסוקר נבחר לפי החלקים האלה מתוך 100, אף פעם לא מהספק של המחבר. הגיבוי לוקח סקירה שאף אחד מהם לא יכול לקחת. Mistral לא מבצע סקירות.",
     "split_kind_code_review": "סקירות קוד",

@@ -2295,7 +2295,7 @@
     "split_kind_orchestration": "Rozdzielanie i orkiestracja",
     "split_rule_tie": "Dwóch dostawców remisuje o pozycję główną",
     "split_rule_backup": "Zapasowy musi różnić się od głównego",
-    "split_rule_secret": "Tylko Claude, Grok lub Mistral",
+    "split_rule_secret": "Tylko Claude, Grok, Mistral lub Antigravity",
     "split_reviews_title": "Przeglądy kodu",
     "split_reviews_hint": "Kto przegląda kod: recenzent jest wybierany według tych udziałów ze 100, nigdy od dostawcy autora. Zapasowy przejmuje przegląd, którego żaden z nich nie może przejąć. Mistral nie robi przeglądów.",
     "split_kind_code_review": "Przeglądy kodu",

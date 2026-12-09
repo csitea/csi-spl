@@ -2295,7 +2295,7 @@
     "split_kind_orchestration": "Dispečing a orchestrácia",
     "split_rule_tie": "Dvaja dodávatelia zdieľajú prvé miesto",
     "split_rule_backup": "Záložný sa musí líšiť od hlavného",
-    "split_rule_secret": "Iba Claude, Grok alebo Mistral",
+    "split_rule_secret": "Iba Claude, Grok, Mistral alebo Antigravity",
     "split_reviews_title": "Revízie kódu",
     "split_reviews_hint": "Kto reviduje kód: revízor sa vyberá podľa týchto podielov zo 100, nikdy od dodávateľa autora. Záložný preberie revíziu, ktorú nemôže prevziať nikto z nich. Mistral nerobí revízie.",
     "split_kind_code_review": "Revízie kódu",

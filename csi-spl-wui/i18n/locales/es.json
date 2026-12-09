@@ -2295,7 +2295,7 @@
     "split_kind_orchestration": "Asignación y orquestación",
     "split_rule_tie": "Dos proveedores empatan como principal",
     "split_rule_backup": "El respaldo debe diferir del principal",
-    "split_rule_secret": "Solo Claude, Grok o Mistral",
+    "split_rule_secret": "Solo Claude, Grok, Mistral o Antigravity",
     "split_reviews_title": "Revisiones de código",
     "split_reviews_hint": "Quién revisa el código: el revisor se elige según estas cuotas sobre 100, nunca del proveedor del autor. El suplente asume una revisión que ninguno de ellos puede asumir. Mistral no hace revisiones.",
     "split_kind_code_review": "Revisiones de código",

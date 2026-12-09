@@ -2295,7 +2295,7 @@
     "split_kind_orchestration": "Fördelning och orkestrering",
     "split_rule_tie": "Två leverantörer hamnar på delad förstaplats",
     "split_rule_backup": "Reserven måste skilja sig från den huvudsakliga",
-    "split_rule_secret": "Endast Claude, Grok eller Mistral",
+    "split_rule_secret": "Endast Claude, Grok, Mistral eller Antigravity",
     "split_reviews_title": "Kodgranskningar",
     "split_reviews_hint": "Vem som granskar kod: en granskare väljs utifrån dessa andelar av 100, aldrig från författarens egen leverantör. Reserven tar en granskning som ingen av dem kan ta. Mistral granskar inte.",
     "split_kind_code_review": "Kodgranskningar",

@@ -2295,7 +2295,7 @@
     "split_kind_orchestration": "Dağıtım ve orkestrasyon",
     "split_rule_tie": "İki satıcı asıl için berabere",
     "split_rule_backup": "Yedek asıldan farklı olmalıdır",
-    "split_rule_secret": "Sadece Claude, Grok veya Mistral",
+    "split_rule_secret": "Sadece Claude, Grok, Mistral veya Antigravity",
     "split_reviews_title": "Kod incelemeleri",
     "split_reviews_hint": "Kodu kim inceler: inceleyici bu 100 üzerinden paylara göre seçilir, asla yazarın kendi sağlayıcısından değil. Yedek, hiçbirinin alamadığı bir incelemeyi alır. Mistral inceleme yapmaz.",
     "split_kind_code_review": "Kod incelemeleri",

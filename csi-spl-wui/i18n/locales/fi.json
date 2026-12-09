@@ -2295,7 +2295,7 @@
     "split_kind_orchestration": "Ohjaus ja orkestrointi",
     "split_rule_tie": "Kaksi toimittajaa on tasapisteissä päätoimittajaksi",
     "split_rule_backup": "Varatoimittajan on erottava päätoimittajasta",
-    "split_rule_secret": "Vain Claude, Grok tai Mistral",
+    "split_rule_secret": "Vain Claude, Grok, Mistral tai Antigravity",
     "split_reviews_title": "Koodikatselmoinnit",
     "split_reviews_hint": "Kuka katselmoi koodin: katselmoija valitaan näiden 100:n osuuksien mukaan, ei koskaan tekijän omalta toimittajalta. Varatoimittaja ottaa katselmoinnin, jota mikään niistä ei voi ottaa. Mistral ei katselmoi.",
     "split_kind_code_review": "Koodikatselmoinnit",

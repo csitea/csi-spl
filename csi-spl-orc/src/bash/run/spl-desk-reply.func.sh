@@ -72,6 +72,19 @@
 # @description "not landed" are no claim, and a **Live** post is left to rule
 # @description 16's proof (_spl_desk_reply_sha_on_master; how-to-post.md rule
 # @description 22, SPL-5994).
+# @description A body that offers an archive poll of its topic ("(A) Archive
+# @description this topic"), says the topic is resolved / nothing waits on the
+# @description person, or leads with "Resolved:" is refused (FATAL naming the
+# @description non-zero counts, nothing sent) when the topic's card print
+# @description (topic-status-card.sh --print --waits-only --topic, seam
+# @description DESK_WAITS_CMD) reads a non-zero count of open issues, live
+# @description lanes, queued asks or open forms (spl_desk_waits_zero;
+# @description runbook-dispatcher.md section 3, SPL-7621). Quoted, fenced,
+# @description negated, conditional and question text claims nothing. Checked
+# @description in the dispatch lease's tenant and env only; elsewhere, and
+# @description when the print gives no Waits line or a "?" count, it is a WARN
+# @description and the post is sent. A dry run checks it when DESK_TASK is a
+# @description full topic uuid.
 # @description A body that says released / deployed with a commit sha but no
 # @description /releases/ link for it gets a WARN per sha (spec 065 7.3, L9):
 # @description ask the lane to add the line do_release_note_link prints. A
@@ -209,6 +222,7 @@ do_spl_desk_reply() {
   d="$(spl_desk_dir "$tenant" "$box")" || [[ $? -eq 1 ]] || return 1
   spl_desk_undelivered_refuse "$d" "$box" "$tenant" "$agent" && return 1
   if (( dry )); then
+    [[ "$task" =~ $uuid_re ]] && { spl_desk_waits_zero "$body" "$task" "$tenant" "${ENV:-}" || return 1; }
     do_log "INFO DRY_RUN would: read $agent's inbox on $box and answer the newest human${to:+ $to}${task:+ in task $task} with a $kind${files[*]:+ and ${#files[@]} file(s)}; a DM about a topic is answered in that topic (spec 067)"
     [[ -d "$d/spool/$agent" ]] || do_log "INFO DRY_RUN there is no desk for $agent on $box in $tenant yet ($d): do_spl_desk_up seats one"
     do_log "OK DRY_RUN nothing was sent. Re-run with DRY_RUN=0 to answer."
@@ -219,6 +233,7 @@ do_spl_desk_reply() {
 
   local ans_to ans_task ans_msg ans_head ans_ref=""
   _spl_desk_reply_choose || return $?
+  spl_desk_waits_zero "$body" "${ans_ref:-$ans_task}" "$tenant" "${ENV:-}" || return 1
   spl_desk_lease_gate "$d" "$box" "$tenant" "$hub" "$agent" "$ans_task" || return $?
   spl_desk_second_seat_gate "$d" "$box" "$tenant" "$hub" "$agent" "$ans_task" || return $?
   spl_desk_human_gate "$d" "$box" "$tenant" "$hub" "$agent" "$ans_task" || return $?

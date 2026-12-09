@@ -73,9 +73,17 @@
 # holder told 14 topics "resolved" by hand from the issues, the lane map and
 # the polls; 5 still had spawn asks in line, and it posted 21 corrections.
 #
-# Usage: topic-status-card.sh [--once | --print [--topic <uuid>]]
+# --print takes no lock (SPL-7621 W2): it writes no card, so it never waits on
+# or is turned away by a */5 tick that holds <state>/.lock (the desk reply's
+# Waits-0 gate ran it while a tick held the lock and got no Waits line).
+# --print --waits-only --topic <uuid> (SPL-7621 W4, the desk reply's gate):
+# the Waits line and its verdict line only; no git fetch, no landed sha, no
+# deploy probe and no result post, which the four counts do not read.
+#
+# Usage: topic-status-card.sh [--once | --print [--waits-only] [--topic <uuid>]]
 #   --once   one tick (default)       --print  the cards to stdout, no hub write
 #   --topic  with --print only: that one topic, with its open forms
+#   --waits-only  with --print --topic only: the Waits line, fast
 # Env: SPOOL_ROOT, CARD_STATE_DIR (default <spool root>/topic-status-card),
 #   CARD_WINDOW_H (default 24), CARD_GIT_DIR (default this repo), CARD_FETCH
 #   (default 1: git fetch origin master first), CARD_CLOSED_MAX (default 10:
@@ -191,8 +199,11 @@ card_topic_print() {
   body="$(card_body "$1")"
   forms="$(card_open_forms "$1")" || forms='?'
   read -r iss lanes asks <<<"$(card_waits "$1" "$body")"
-  printf '## %s\n%s\n' "$1" "$body"
-  printf '| - | open forms: polls no person answered | %s | - | - | - | - | - |\n' "$forms"
+  if [ "${CARD_WAITS_ONLY:-0}" = 1 ]; then printf '## %s\n' "$1"
+  else
+    printf '## %s\n%s\n' "$1" "$body"
+    printf '| - | open forms: polls no person answered | %s | - | - | - | - | - |\n' "$forms"
+  fi
   printf '\n**Waits**: %s open issues, %s live lanes, %s queued asks, %s open forms.\n' "$iss" "$lanes" "$asks" "$forms"
   if [ "$iss$lanes$asks$forms" = 0000 ]; then
     printf 'Nothing waits here: it may be called resolved.\n'
@@ -253,7 +264,7 @@ card_ask_rows() {
     # SPL-6433: "placed" only while the lane is live (how-to-post.md rule 19):
     # the desk reply refuses every post that names an ended lane placed.
     [ "$st" = placed ] && [ "$ls" != live ] && st="lane ${ls/#-/unknown}"
-    if [[ "$key" =~ ^[A-Z]+-[0-9]+$ ]]; then
+    if [[ "$key" =~ ^[A-Z]+-[0-9]+$ ]] && [ "${CARD_WAITS_ONLY:-0}" != 1 ]; then
       sha="$(card_landed "$key")"
       [ -n "$sha" ] && { landed="\`${sha:0:12}\`"; dev="$(card_served dev "$sha")"; prd="$(card_served prd "$sha")"; }
     fi
@@ -283,10 +294,11 @@ card_landed() {
   printf '%s' "$sha"
 }
 
-# card_row KEY STATUS TITLE -> one table row of the card.
+# card_row KEY STATUS TITLE -> one table row of the card; no landed sha and
+# no deploy probe under --waits-only (CARD_WAITS_ONLY=1).
 card_row() {
-  local sha dev='-' prd='-' landed='-'
-  sha="$(card_landed "$1")"
+  local sha="" dev='-' prd='-' landed='-'
+  [ "${CARD_WAITS_ONLY:-0}" = 1 ] || sha="$(card_landed "$1")"
   if [ -n "$sha" ]; then
     landed="\`${sha:0:12}\`"; dev="$(card_served dev "$sha")"; prd="$(card_served prd "$sha")"
   fi
@@ -496,12 +508,16 @@ card_done_sync() {
 
 card_main() {
   local mode="${1:---once}" holder topic rc=0 body
-  CARD_ONLY=""
+  CARD_ONLY="" CARD_WAITS_ONLY=0
+  if [ "$mode" = --print ] && [ "${2:-}" = --waits-only ]; then
+    CARD_WAITS_ONLY=1; set -- "$1" "${@:3}"
+    [ "$#" = 3 ] || mode=bad
+  fi
   if [ "$#" -gt 1 ]; then
     [ "$mode" = --print ] && [ "$2" = --topic ] && [ "$#" = 3 ] && [[ "$3" =~ $CARD_UUID ]] || mode=bad
     CARD_ONLY="${3:-}"
   fi
-  case "$mode" in --once|--print) ;; *) echo "usage: topic-status-card.sh [--once | --print [--topic <uuid>]]" >&2; return 64 ;; esac
+  case "$mode" in --once|--print) ;; *) echo "usage: topic-status-card.sh [--once | --print [--waits-only] [--topic <uuid>]]" >&2; return 64 ;; esac
   [[ "${CARD_WINDOW_H:-24}" =~ ^[1-9][0-9]*$ ]] || { echo "topic-status-card.sh: CARD_WINDOW_H must be a whole number of hours" >&2; return 64; }
   holder="$(card_lease_holder | awk 'NF { print $1; exit }')"
   [[ "$holder" == *@* ]] || { say "WARN no dispatch lease holder read; nothing done"; return 1; }
@@ -510,15 +526,21 @@ card_main() {
     return 0
   fi
   CARD_AUTHOR="${holder%@*}"
-  mkdir -p "$CARD_DIR" || return 1
-  exec 9>"$CARD_DIR/.lock"
-  flock -n 9 || { say "INFO another tick is running"; return 0; }
-  if [ "${CARD_FETCH:-1}" = 1 ]; then
+  if [ "$mode" = --print ]; then
+    mkdir -p "$CARD_DIR" 2>/dev/null || true
+  else
+    mkdir -p "$CARD_DIR" || return 1
+    exec 9>"$CARD_DIR/.lock"
+    flock -n 9 || { say "INFO another tick is running"; return 0; }
+  fi
+  if [ "${CARD_FETCH:-1}" = 1 ] && [ "$CARD_WAITS_ONLY" = 0 ]; then
     timeout 60 git -C "$CARD_GIT" fetch -q origin master 2>/dev/null || say "WARN git fetch failed; landed shas as of the last fetch"
   fi
   card_sources || return 1
   if [ -n "$CARD_ONLY" ]; then
-    card_topic_print "$CARD_ONLY"; card_done_sync "$CARD_ONLY" --print; return 0
+    card_topic_print "$CARD_ONLY"
+    [ "$CARD_WAITS_ONLY" = 1 ] || card_done_sync "$CARD_ONLY" --print
+    return 0
   fi
   for topic in $CARD_TOPICS; do
     [[ "$topic" =~ $CARD_UUID ]] || continue

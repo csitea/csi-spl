@@ -379,6 +379,33 @@ unset CARD_TAIL_CMD
 eq "--topic needs --print" 64 "$(bash "$R" --once --topic "$T6" >/dev/null 2>&1; echo $?)"
 eq "--topic needs a uuid" 64 "$(bash "$R" --print --topic 7132e969 >/dev/null 2>&1; echo $?)"
 
+# 14b. SPL-7621, the desk reply's Waits-0 gate (a-276's R7 of 7de804e037):
+#   W2: --print takes no lock, so a */5 tick holding <state>/.lock no longer
+#   turns it away with no Waits line; --once still yields to that tick.
+#   W4: --print --waits-only --topic prints the Waits line alone and reads
+#   no landed sha and no deploy probe (SPL-31 lands here, so the full print
+#   probes dev and prd: the control).
+export CARD_TAIL_CMD="$B/tail"
+mkdir -p "$CARD_STATE_DIR"; exec 8>"$CARD_STATE_DIR/.lock"; flock -n 8
+out="$(tick --print --topic "$T6")"
+has "lock held by a tick: --print --topic still prints the Waits line" "**Waits**: 0 open issues, 0 live lanes, 1 queued asks, 0 open forms." "$out"
+hasnt "lock held by a tick: --print is not turned away" "another tick is running" "$out"
+has "control: lock held, --once yields to the tick" "another tick is running" "$(tick --once)"
+exec 8>&-
+gc "fix(orc, SPL-31): the old issue lands"; : >"$T_TMP/lag.log"
+out="$(tick --print --waits-only --topic "$T6")"; rc=$?
+eq "waits-only: exits 0" 0 "$rc"
+has "waits-only: the Waits line" "**Waits**: 0 open issues, 0 live lanes, 1 queued asks, 0 open forms." "$out"
+has "waits-only: the verdict line" "Not resolved" "$out"
+hasnt "waits-only: no card table" "| SPL-31 |" "$out"
+hasnt "waits-only: no result post section" "### result post" "$out"
+eq "waits-only: no deploy probe" "" "$(cat "$T_TMP/lag.log")"
+tick --print --topic "$T6" >/dev/null
+has "control: the full print probes the landed sha" "dev " "$(cat "$T_TMP/lag.log")"
+eq "--waits-only needs --topic" 64 "$(bash "$R" --print --waits-only >/dev/null 2>&1; echo $?)"
+eq "--waits-only needs --print" 64 "$(bash "$R" --once --waits-only --topic "$T6" >/dev/null 2>&1; echo $?)"
+unset CARD_TAIL_CMD
+
 # 15. SPL-7538, the replay of t1 topics 91992830 and 7653cb85 (12-07/08): a
 #   night-reflection lane links its issue to every origin topic of the night
 #   and ends diss; the card listed 7 such rows in 91992830, and 7653cb85,

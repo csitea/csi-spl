@@ -22,6 +22,8 @@
 #      commands: its one sample is a bash read of /proc/stat
 #  10. a tick under CPU_GUARD_MIN_GAP_S (30) after the last sample gives no
 #      verdict and keeps that sample (a hand run seconds after the cron's)
+#  11. the real manifest and cnf: every `* * * * *` row is in shed_jobs or on
+#      the test's KEEP list with its reason, never both (r18-01)
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -160,6 +162,40 @@ tick $B 10 10 "${H[@]}" >/dev/null; cp "$T/g-$B/stat" "$T/t0"
 out="$(tick $B 95 5 "${H[@]}" CPU_GUARD_MIN_GAP_S=30)"
 [[ "$out" == *"(< 30 s): no verdict this tick, it is kept"* && ! -e "$T/g-$B/shed" ]] && cmp -s "$T/g-$B/stat" "$T/t0" &&
   pass "10 a tick under 30 s after the last sample: no verdict, the sample kept" || fail "10 too soon: $out"
+
+# --- 11: every every-minute row of the manifest is shed or kept ---------------
+# The real box-crons.manifest and cnf (r18-01): a new `* * * * *` row is in
+# shed_jobs or on KEEP with its reason, else it is silently never shed. The
+# rows are read the way box_crons_read_manifest does (`|` fields, trimmed).
+declare -A KEEP=(
+  [cpu-guard-cron.sh]="the guard itself: it must run to undo the shed"
+  [uplink-probe-cron.sh]="keeps the box reachable: the uplink verdict"
+  [reverse-tunnel-cron.sh]="keeps the box reachable: the tunnel back in"
+  [rel-box-beat-cron.sh]="the box's beat: without it the box reads dead"
+)
+man="$PROJ_ROOT/cnf/box-crons/box-crons.manifest"; cnfd="$APP_ROOT/csi-spl-cnf/csi-spl"
+for e in dev prd; do
+  # shellcheck disable=SC2016 # yq's own $i
+  mapfile -t SJ < <(yq ea -r '. as $i ireduce ({}; . * $i) | .env.box.cpu_guard.shed_jobs // [] | .[]' \
+    "$cnfd/all.env.yaml" "$cnfd/$e.env.yaml" 2>/dev/null)
+  declare -A SHED=(); for j in "${SJ[@]}"; do SHED[$j]=1; done
+  miss=(); both=(); ns=0; nk=0; seen=()
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    [[ "$line" =~ ^[[:space:]]*(#|$) ]] && continue
+    IFS='|' read -r name sched script _ <<<"$line"
+    read -r -a f <<<"$sched"; [[ "${f[*]}" == "* * * * *" ]] || continue
+    read -r name <<<"$name"; read -r script <<<"$script"; j="${script##*/}"; seen+=("$j")
+    if [[ -n "${SHED[$j]:-}" && -n "${KEEP[$j]:-}" ]]; then both+=("$name ($j)")
+    elif [[ -n "${SHED[$j]:-}" ]]; then ns=$((ns + 1))
+    elif [[ -n "${KEEP[$j]:-}" ]]; then nk=$((nk + 1))
+    else miss+=("$name ($j)"); fi
+  done <"$man"
+  stale=(); for j in "${!KEEP[@]}"; do [[ " ${seen[*]} " == *" $j "* ]] || stale+=("$j"); done
+  [[ ${#SJ[@]} -gt 0 && ${#miss[@]} == 0 && ${#both[@]} == 0 && ${#stale[@]} == 0 ]] &&
+    pass "11 $e: each of the ${#seen[@]} every-minute rows is shed ($ns) or kept with its reason ($nk)" ||
+    fail "11 $e: in neither shed_jobs nor KEEP: ${miss[*]:-none}; in both: ${both[*]:-none}; KEEP not an every-minute row: ${stale[*]:-none}; shed_jobs read: ${#SJ[@]}"
+  unset SHED
+done
 
 [[ $fails -eq 0 ]] && echo "PASS: all cpu-guard.tst.sh assertions" || echo "FAIL: $fails cpu-guard.tst.sh assertion(s)"
 exit $((fails > 0))

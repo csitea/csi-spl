@@ -37,6 +37,8 @@ set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
 source "$TEST_DIR/test-lib.inc.sh"
 unset BOX_CRONS_SKIP
+# cases 1..11 run on a box that holds every role of the manifest (SPL-7525; case 12 drops them)
+export BOX_CRONS_ROLES=home,finance,tunnel,cpu-guard
 fails=0
 
 E=/opt/box-user/ysg-box
@@ -204,7 +206,7 @@ mkdir -p "$T/roots/du/desk/t1/boxa" "$T/roots/du/desk/t1/boxa-rsp" "$T/roots/me"
 touch "$T/roots/du/desk/t1/boxa/pinned" "$T/roots/du/desk/t1/boxa-rsp/pinned"
 printf '#!/bin/sh\nshift 2; exec "$@"\n' >"$T/fake-sudo"; chmod +x "$T/fake-sudo"
 export BOX_CRONS_SUDO="$T/fake-sudo" BOX_CRONS_DESK_ROOTS="$me=$T/roots/me $DU=$T/roots/du"
-ndesk="$(grep -cE '\| desk(:rsp)?$' "$O/cnf/box-crons/box-crons.manifest")"; nall="$(grep -cvE '^[[:space:]]*(#|$)' "$O/cnf/box-crons/box-crons.manifest")"
+ndesk="$(awk -F'|' '!/^[[:space:]]*(#|$)/ { a=$6; gsub(/[[:space:]]/, "", a); if (a ~ /^desk(:rsp)?$/) n++ } END { print n+0 }' "$O/cnf/box-crons/box-crons.manifest")"; nall="$(grep -cvE '^[[:space:]]*(#|$)' "$O/cnf/box-crons/box-crons.manifest")"
 cp "$T/crontab.orig" "$CT"; inst DRY_RUN=0 >/dev/null   # today: every row in the box user's crontab
 grep -q ' # csi-spl:box-cron:issue-close-landed$' "$CT" && pass "8. before: the box user's crontab carries issue-close-landed" || fail "8. setup ($(cat "$CT"))"
 dinst() { inst SPOOL_BOX_ENV="$T/box.env" BOX_CRONS_DESK_CRONTAB="$T/fake-desk-crontab" "$@"; }
@@ -366,6 +368,44 @@ want_11h=$'desk#1|a # b|tag#1|desk#1|a # b|desk#1|paused-seats-free|\ndesk#1|a #
 [ "$out" = "$want_11h" ] \
   && pass "11h. spl_box_key preserves quoted/non-space '#' and strips only outside-quote ' #' (matches _spool_box_env_load)" \
   || fail "11h. spl_box_key hash/comment parsing (got: [$out], want: [$want_11h])"
+
+# 12. SPL-7525: a row with `roles` is only for a box whose BOX_CRONS_ROLES names
+# one of them. On a box with none (the real manifest): a plain install plans
+# none of the role rows and says SKIP for each, keeps a line of one already
+# there, and check does not call them missing; BOX_CRONS_ONLY still installs
+# cpu-guard (SPL-7524); box.env BOX_CRONS_ROLES=finance takes tax-sync only.
+ROLE_ROWS="graft-index-refresh graft-index-final box-state-backup topic-prio-sync issue-key-rate reverse-tunnel tax-sync outlook-import cpu-guard agent-steps-log evlog-read"
+cp "$T/crontab.orig" "$CT"
+out="$(inst BOX_CRONS_ROLES=)"; rc=$?
+bad=""; for r in $ROLE_ROWS; do
+  grep -q "^  +.* # csi-spl:box-cron:$r\$" <<<"$out" && bad+=" planned:$r"
+  grep -q "^SKIP box-cron:$r (roles [a-z-]*; this box's BOX_CRONS_ROLES: none): not this box's row" <<<"$out" || bad+=" noskip:$r"
+done
+[ "$rc" -eq 0 ] && [ -z "$bad" ] && grep -q '^  +.* # csi-spl:box-cron:ci-red-note$' <<<"$out" \
+  && pass "12a. a box with no roles: a plain install plans none of the 11 role rows (one SKIP each), the plain rows still" \
+  || fail "12a. roles install (rc $rc:$bad)"
+cp "$T/crontab.orig" "$CT"; echo "43 5 * * 3 /bin/bash '/x/tax-sync-cron.sh' >> '/x/cron.log' 2>&1 # csi-spl:box-cron:tax-sync" >>"$CT"
+out="$(inst BOX_CRONS_ROLES= DRY_RUN=0)"; rc=$?
+[ "$rc" -eq 0 ] && grep -qxF "43 5 * * 3 /bin/bash '/x/tax-sync-cron.sh' >> '/x/cron.log' 2>&1 # csi-spl:box-cron:tax-sync" "$CT" \
+  && [ "$(grep -c ' # csi-spl:box-cron:reverse-tunnel$' "$CT")" = 0 ] \
+  && pass "12b. DRY_RUN=0 on a box with no roles keeps a tax-sync line already there and adds no role row" \
+  || fail "12b. keep line (rc $rc: $(grep box-cron:tax-sync "$CT"))"
+out="$(inst BOX_CRONS_ROLES= BOX_CRONS_ACTION=check)"; rc=$?
+[ "$rc" -eq 0 ] && ! grep -q '^MISSING' <<<"$out" \
+  && pass "12c. check on that box: the role rows are not missing (rc 0)" || fail "12c. check roles (rc $rc: $out)"
+out="$(inst BOX_CRONS_ROLES= BOX_CRONS_ONLY=cpu-guard)"; rc=$?
+[ "$rc" -eq 0 ] && grep -q '^  +.* # csi-spl:box-cron:cpu-guard$' <<<"$out" && ! grep -q '^SKIP' <<<"$out" \
+  && pass "12d. BOX_CRONS_ONLY=cpu-guard installs it on a box without the role" || fail "12d. only (rc $rc: $out)"
+printf 'BOX_CRONS_ROLES=finance # box-local\n' >"$T/box12.env"
+cp "$T/crontab.orig" "$CT"
+out="$(unset BOX_CRONS_ROLES; inst SPOOL_BOX_ENV="$T/box12.env")"; rc=$?
+[ "$rc" -eq 0 ] && grep -q '^  +.* # csi-spl:box-cron:tax-sync$' <<<"$out" && grep -q '^  +.* # csi-spl:box-cron:outlook-import$' <<<"$out" \
+  && grep -q '^SKIP box-cron:reverse-tunnel (roles tunnel; this box.s BOX_CRONS_ROLES: finance)' <<<"$out" \
+  && pass "12e. box.env BOX_CRONS_ROLES=finance: tax-sync and outlook-import planned, reverse-tunnel SKIP" || fail "12e. box.env roles (rc $rc: $out)"
+printf 'x | * * * * * | src/bash/scripts/gc-cron.sh | x.log | | | Bad_Role\n' >"$T/bad12.manifest"
+out="$(inst BOX_CRONS_MANIFEST="$T/bad12.manifest")"; rc=$?
+[ "$rc" -ne 0 ] && grep -q 'FATAL manifest line 1: roles must be' <<<"$out" \
+  && pass "12f. a malformed roles field refuses the manifest" || fail "12f. bad roles (rc $rc: $out)"
 
 echo "install-box-crons: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

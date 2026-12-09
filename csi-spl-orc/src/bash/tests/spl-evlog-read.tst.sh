@@ -168,7 +168,7 @@ out=$(run_read EVLOG_MAX_WINDOW_H=25); rc=$?
 # --- cron: the row, the cnf, the switch ------------------------------------------
 MAN="$PROJ_ROOT/cnf/box-crons/box-crons.manifest"
 row=$(grep -E '^evlog-read +\|' "$MAN")
-IFS='|' read -r _ sched script _ _ as <<<"$row"
+IFS='|' read -r _ sched script _ _ as _ <<<"$row"
 read -r m h dom mon dow <<<"$sched"; script="${script// /}" as="${as// /}"
 iv=$(yq -r '.env.box.evlog_reader.interval_min' "$CNF_DIR/all.env.yaml")
 [[ "$script" == src/bash/scripts/evlog-read-cron.sh && -x "$CRON" && "$as" == desk && "$(yq -r '.env.box.evlog_reader.run_as' "$CNF_DIR/all.env.yaml")" == desk ]] \

@@ -44,6 +44,9 @@
 #   It also checks csi-spl-orc/cnf/box-crons/box-crons.manifest (SPL-7068):
 #   every manifest row must have an active `# csi-spl:box-cron:<name>` line in
 #   the running user's or desk user's crontab; a missing row is MISSING (alerted).
+#   A row with `roles` (7th field, SPL-7525) that names none of this box's
+#   BOX_CRONS_ROLES is not this box's: missing, it is SKIPPED (reason=roles),
+#   never MISSING.
 #
 # Exit: 0 nothing silent/missing, 1 a SILENT/MISSING line or no cron daemon, 2 no crontab.
 #
@@ -57,6 +60,8 @@
 #   CRON_HB_MANIFEST_SKIP: comma/space-separated manifest row names intentionally
 #     not installed on this box (beats BOX_CRONS_SKIP; default BOX_CRONS_SKIP
 #     from env or ${SPOOL_LIVE_ROOT:-$SPOOL_ROOT}/box.env via spl_box_key).
+#   CRON_HB_BOX_ROLES: comma/space-separated roles of this box (beats
+#     BOX_CRONS_ROLES; default BOX_CRONS_ROLES from env or box.env, as the skip).
 #   CRON_HB_STATE_DIR: state dir (default $SPL_STATE_DIR or ~/.local/state/csi-spl).
 #   CRON_HB_DIR: beat dir (default $CRON_HB_STATE_DIR/heartbeat).
 #   CRON_HB_GRACE_MIN_S: smallest grace in seconds (default 300, so a 1 min job
@@ -433,11 +438,37 @@ _chs_manifest_skip() {
   fi
 }
 
+# _chs_box_roles: this box's roles for the manifest's `roles` field
+# (CRON_HB_BOX_ROLES, else BOX_CRONS_ROLES env, else BOX_CRONS_ROLES in
+# box.env via spl_box_key), the same lookup as _chs_manifest_skip.
+_chs_box_roles() {
+  if [[ -n "${CRON_HB_BOX_ROLES+x}" ]]; then
+    printf '%s' "$CRON_HB_BOX_ROLES"
+  elif [[ -n "${BOX_CRONS_ROLES+x}" ]]; then
+    printf '%s' "$BOX_CRONS_ROLES"
+  elif [[ -n "${SPOOL_BOX_ENV:-}" || -z "${CRON_HB_CRONTAB_FILE:-}" ]]; then
+    local cnf_lib
+    cnf_lib="$(dirname "${BASH_SOURCE[0]}")/../../../../csi-spl-orc/lib/bash/funcs/spl-cloud-cnf.func.sh"
+    # shellcheck disable=SC1090
+    declare -F spl_box_key >/dev/null || { [[ -r "$cnf_lib" ]] && source "$cnf_lib"; } || return 0
+    SPOOL_LIVE_ROOT="${SPOOL_LIVE_ROOT:-${SPOOL_ROOT:-/var/spool-hub}}" spl_box_key BOX_CRONS_ROLES
+  fi
+}
+
+# _chs_not_this_box <roles field> <" box roles ">: true when the row names
+# roles and none of them is this box's
+_chs_not_this_box() {
+  local rl="${1//[[:space:]]/}" r
+  [[ -n "$rl" ]] || return 1
+  for r in ${rl//,/ }; do [[ "$2" == *" $r "* ]] && return 1; done
+  return 0
+}
+
 # _chs_missing_manifest: check box-crons.manifest rows against the installed
 # crontabs (running user + desk user), honoring per-box BOX_CRONS_SKIP. Fills
 # caller's count[MISSING], missing and missing_lines (SPL-7068).
 _chs_missing_manifest() {
-  local man="${CRON_HB_MANIFEST:-}" line name t raw_skip
+  local man="${CRON_HB_MANIFEST:-}" line name t raw_skip rl box_roles
   if [[ -z "$man" && -z "${CRON_HB_CRONTAB_FILE:-}" ]]; then
     man="$(dirname "${BASH_SOURCE[0]}")/../../../../csi-spl-orc/cnf/box-crons/box-crons.manifest"
   fi
@@ -447,6 +478,7 @@ _chs_missing_manifest() {
   while IFS= read -r t; do [[ -n "$t" ]] && have[$t]=1; done < <(_chs_desk_tags)
   raw_skip="$(_chs_manifest_skip)"
   for t in ${raw_skip//,/ }; do [[ -n "$t" ]] && skip[$t]=1; done
+  box_roles="$(_chs_box_roles)"; box_roles=" ${box_roles//,/ } "
   while IFS= read -r line || [[ -n "$line" ]]; do
     [[ "$line" =~ ^[[:space:]]*(#|$) ]] && continue
     name="${line%%|*}"
@@ -455,6 +487,11 @@ _chs_missing_manifest() {
     [[ -n "${have[box-cron:$name]:-}" ]] && continue
     if [[ -n "${skip[$name]:-}" ]]; then
       printf '%-9s %-40s reason=BOX_CRONS_SKIP\n' "SKIPPED" "box-cron:$name"
+      continue
+    fi
+    IFS='|' read -r _ _ _ _ _ _ rl _ <<<"$line"
+    if _chs_not_this_box "$rl" "$box_roles"; then
+      printf '%-9s %-40s reason=roles:%s\n' "SKIPPED" "box-cron:$name" "${rl//[[:space:]]/}"
       continue
     fi
     count[MISSING]=$(( ${count[MISSING]:-0} + 1 ))

@@ -22,14 +22,28 @@
 #              reads no one desk (the roots only), stays where it is.
 #              tests/box-crons-desk-reach.py measures the marked set from the
 #              code; install-box-crons.tst.sh fails when a mark disagrees.
+#   roles    - empty: every box. Else comma-separated roles ([a-z0-9-]+): the
+#              row is only for a box whose box.env BOX_CRONS_ROLES names one
+#              of them (SPL-7525; a box name never goes in this public repo).
+#              Elsewhere do_install_box_crons and its check skip it with one
+#              SKIP line (a line of it already there is kept) and the cron
+#              snitch does not call it missing; BOX_CRONS_ONLY naming the
+#              row installs it anyway. The roles:
+#                home    - the owner's home box: graft index, box state
+#                          backup, discussion priorities, issue key rate,
+#                          agent steps logs, Cloud Logging reader
+#                finance - the owner's finance keys live there only (tax
+#                          index, Outlook calendar)
+#                tunnel  - keeps the box's recorded reverse ssh tunnels up
+#                cpu-guard - a CPU band is set for the box (SPL-7524)
 #
-# name              | schedule        | script                                                  | log                   | replaces | as
+# name              | schedule        | script                                                  | log                   | replaces | as | roles
 box-save-sessions   | * * * * *       | src/bash/features/box-sessions/scripts/save-sessions.sh | box-sessions/save.log | ysg-box-orc/src/bash/features/claude-sessions/scripts/claude-save-sessions.sh,src/bash/scripts/agent-save-sessions.sh
 box-sessions-boot   | @reboot         | src/bash/features/box-sessions/scripts/sessions-boot.sh | box-sessions/boot.log | ysg-box-orc/src/bash/features/claude-sessions/scripts/claude-sessions-boot.sh,src/bash/scripts/agent-tmux-boot.sh
-graft-index-refresh | */15 8-19 * * * | src/bash/features/graft/scripts/graft-cron.sh           | graft/cron.log        | ysg-box-orc/src/bash/features/graft/scripts/graft-cron.sh
-graft-index-final   | 0 20 * * *      | src/bash/features/graft/scripts/graft-cron.sh           | graft/cron.log        | ysg-box-orc/src/bash/features/graft/scripts/graft-cron.sh
+graft-index-refresh | */15 8-19 * * * | src/bash/features/graft/scripts/graft-cron.sh           | graft/cron.log        | ysg-box-orc/src/bash/features/graft/scripts/graft-cron.sh | | home
+graft-index-final   | 0 20 * * *      | src/bash/features/graft/scripts/graft-cron.sh           | graft/cron.log        | ysg-box-orc/src/bash/features/graft/scripts/graft-cron.sh | | home
 msg-unreadable      | 17 7 * * *      | src/bash/scripts/msg-unreadable-cron.sh                 | msg-unreadable/cron.log |
-box-state-backup    | 41 2 * * *      | src/bash/scripts/box-state-backup-cron.sh               | box-state/backup.log  |
+box-state-backup    | 41 2 * * *      | src/bash/scripts/box-state-backup-cron.sh               | box-state/backup.log  | | | home
 ci-red-note       | */10 * * * *    | src/bash/scripts/ci-red-note-cron.sh                    | ci-red-note/cron.log  |
 agent-login-check | * * * * *       | src/bash/scripts/agent-login-check-cron.sh               | agent-login-check/cron.log | | desk:any
 lane-rotate       | * * * * *       | src/bash/scripts/lane-rotate-cron.sh                    | lane-rotate/cron.log  | | desk:any
@@ -38,21 +52,21 @@ qas-ci-accept     | 23 * * * *      | src/bash/scripts/qas-ci-accept-cron.sh    
 owner-digest      | 7 * * * *       | src/bash/scripts/owner-digest-cron.sh                   | owner-digest/cron.log | | desk
 issue-close-landed | */5 * * * *     | src/bash/scripts/issue-close-landed-cron.sh             | issue-close-landed/cron.log | | desk:rsp
 # spec 150 3.4 item 4 (SPL-4813): the discussions' priorities reach their issues and lanes; acts on the dispatch holder's box
-topic-prio-sync   | */5 * * * *     | src/bash/scripts/topic-prio-sync-cron.sh                | topic-prio-sync/cron.log | | desk
+topic-prio-sync   | */5 * * * *     | src/bash/scripts/topic-prio-sync-cron.sh                | topic-prio-sync/cron.log | | desk | home
 done-claim-check  | */5 * * * *     | src/bash/scripts/done-claim-check-cron.sh               | done-claim-check/cron.log |
 archived-seats-free | */5 * * * *   | src/bash/scripts/archived-seats-free-cron.sh            | archived-seats-free/cron.log | | desk
 # spec 179 row B5: a paused discussion's lanes end at a safe point (no need to stand by); its Resume re-enqueues them
 paused-seats-free | * * * * *       | src/bash/scripts/paused-seats-free-cron.sh              | paused-seats-free/cron.log | | desk
 # spec 179 lane-self-check.md (SPL-7331): an agent whose lane row is done gets one WRAP-UP note; frozen 5 min later: the freeze is ON since the owner's go d76783b9 (SPL-7339); kill switch LANE_SELF_CHECK_FREEZE=0 in the crontab
 lane-self-check   | */2 * * * *     | src/bash/scripts/lane-self-check-cron.sh                | lane-self-check/cron.log | | desk
-issue-key-rate    | 53 6 * * 1      | src/bash/scripts/issue-key-rate-cron.sh                 | issue-key-rate/cron.log |
+issue-key-rate    | 53 6 * * 1      | src/bash/scripts/issue-key-rate-cron.sh                 | issue-key-rate/cron.log | | | home
 gc                | * * * * *       | src/bash/scripts/gc-cron.sh                             | gc/cron.log           |
-reverse-tunnel    | * * * * *       | src/bash/scripts/reverse-tunnel-cron.sh                 | reverse-tunnel/cron.log |
+reverse-tunnel    | * * * * *       | src/bash/scripts/reverse-tunnel-cron.sh                 | reverse-tunnel/cron.log | | | tunnel
 token-burn        | * * * * *       | src/bash/scripts/token-burn-collect-cron.sh             | token-burn/cron.log   | | desk
 topic-status-card | */5 * * * *    | src/bash/scripts/topic-status-card-cron.sh             | topic-status-card/cron.log | | desk
 fx-rates-fetch    | 37 16 * * *     | src/bash/scripts/fx-rates-fetch-cron.sh                 | fx-rates-fetch/cron.log |
 # spec 143 taxes-tab.md S5 (SPL-6899): the weekly tax index sync, Wednesday early, the night after the Tuesday 15:30 Helsinki tax check; SKIPs on a box with no tax index
-tax-sync          | 43 5 * * 3      | src/bash/scripts/tax-sync-cron.sh                       | tax-sync/cron.log     |
+tax-sync          | 43 5 * * 3      | src/bash/scripts/tax-sync-cron.sh                       | tax-sync/cron.log     | | | finance
 push-orphan-check | * * * * *       | src/bash/scripts/push-orphan-check-cron.sh              | push-orphan-check/cron.log |
 restore-drill-red-note | 7,37 * * * *  | src/bash/scripts/restore-drill-red-note-cron.sh         | restore-drill-red-note/cron.log |
 login2-sync       | */5 * * * *     | src/bash/scripts/login2-sync-cron.sh                    | login2-sync/cron.log  |
@@ -63,7 +77,7 @@ fleet-stopped-alarm | */5 * * * *   | src/bash/scripts/fleet-stopped-alarm-cron.
 # SPL-4816: a box relay link stuck > 7 min alerts the box topic's seat (owner msg 7e8d02b4)
 box-link-watch      | * * * * *       | src/bash/scripts/box-link-watch-cron.sh                   | box-link-watch/cron.log | | desk
 # spec 180 FR-10 (SPL-5784): the Outlook calendar sync tick; the action keeps the 06:30-20:30 Europe/Helsinki Mon-Fri window
-outlook-import      | 0,30 * * * *    | src/bash/scripts/outlook-import-cron.sh                   | outlook-import/cron.log |
+outlook-import      | 0,30 * * * *    | src/bash/scripts/outlook-import-cron.sh                   | outlook-import/cron.log | | | finance
 # spec 166 row B6: the night zombie-topic sweep; acts once a night on the dispatch holder's box
 zombie-topics     | */15 * * * *    | src/bash/scripts/zombie-topics-cron.sh                  | zombie-topics/cron.log | | desk
 # spec 166 row B8: the night's reflection, gathered and queued once a night on the dispatch holder's box
@@ -72,7 +86,7 @@ reflection        | */15 * * * *    | src/bash/scripts/reflection-cron.sh       
 release-notes-lag-alarm | */15 * * * * | src/bash/scripts/release-notes-lag-alarm-cron.sh | release-notes-lag-alarm/cron.log | | desk
 # SPL-7426 (owner HUM-10 2026-12-08: a box must not overreach its CPU band): over its band high the every-minute crons of
 # cnf env.box.cpu_guard.shed_jobs skip (the switch cron-no-stack.sh reads), the box is cordoned, one note; undone below
-cpu-guard           | * * * * *          | src/bash/scripts/cpu-guard-cron.sh | cpu-guard/cron.log |
+cpu-guard           | * * * * *          | src/bash/scripts/cpu-guard-cron.sh | cpu-guard/cron.log | | | cpu-guard
 # reliability round (spec 146, SPL-4064): one row per box check; row 10 runs
 # in workflow 45_db-backup.yml. Cadences: csi-spl-doc/specs/146-reliability-round/tasks.md section 4.
 rel-systemd-unit    | */5 * * * *        | src/bash/scripts/rel-systemd-unit-cron.sh | rel/systemd-unit.log |
@@ -90,9 +104,9 @@ rel-box-beat        | * * * * *          | src/bash/scripts/rel-box-beat-cron.sh
 rel-box-os          | 23 5 * * *         | src/bash/scripts/rel-box-os-cron.sh | rel/box-os.log |
 vendor-terms-check | 17 4 1 * *         | src/bash/scripts/vendor-terms-check-cron.sh | vendor-terms-check/cron.log | | desk
 # spec 160 3.9 (SPL-4693): the steps files of the agents box.env AGENT_STEPS_LOG_AGENTS names (none = a no-op)
-agent-steps-log    | * * * * *          | src/bash/scripts/agent-steps-log-cron.sh | agent-steps-log/cron.log |
+agent-steps-log    | * * * * *          | src/bash/scripts/agent-steps-log-cron.sh | agent-steps-log/cron.log | | | home
 # spec 162 10.4.3 row T7 (SPL-5882): the hourly box reader of the hub's Cloud Logging errors; off until cnf env.box.evlog_reader.enabled and on its boxes only
-evlog-read         | 43 * * * *         | src/bash/scripts/evlog-read-cron.sh | evlog-read/cron.log | | desk
+evlog-read         | 43 * * * *         | src/bash/scripts/evlog-read-cron.sh | evlog-read/cron.log | | desk | home
 # TEMPORARY (SPL-7089, owner t1 a344d18a msg 3cb3d632): every 2 h the orch lease holder's box sends the Qto prompt doc
 # "Orchestrator: 2-hourly spawn-queue review" to the holder; replaced by spec 187 scheduled tasks firing a prompt (SPL-2398)
 orch-prompt-tick   | 13 */2 * * *       | src/bash/scripts/orch-prompt-tick-cron.sh | orch-prompt-tick/cron.log | | desk

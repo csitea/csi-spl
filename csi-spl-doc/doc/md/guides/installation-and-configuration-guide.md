@@ -422,6 +422,8 @@ One tagged line each in `<OWNER_USER>`'s crontab, matched by the tag at the end 
 | `box-cron:*` | sessions save, graft index, box-state backup, CI red note, agent login check, lane rotate, reverse tunnel, the topic status card every 5 min (acts on the dispatch lease holder's box only) (`csi-spl-orc/cnf/box-crons/box-crons.manifest`) | `do_install_box_crons` |
 | `box-update` | the box and both envs to trunk twice a day | `do_spl_box_update_install_cron` |
 
+A `box-cron:*` row with a `roles` field (the manifest's last column: `home`, `finance`, `tunnel`, `cpu-guard`) belongs only on a box whose `box.env` `BOX_CRONS_ROLES` names one of its roles (SPL-7525). Elsewhere `do_install_box_crons` and its check skip it with one `SKIP` line, keep a line of it already there, and the cron snitch reports it `SKIPPED reason=roles`, never missing; `BOX_CRONS_ONLY=<row>` still installs it. Set the roles box-locally, e.g. `BOX_CRONS_ROLES=home,finance,tunnel` on the owner's home box: a box name never goes into the repo.
+
 <a id="ws-doc-784280d0-92b3-4293-897b-6a56381184d4"></a>
 ## 9.4 Crons installed on their own
 

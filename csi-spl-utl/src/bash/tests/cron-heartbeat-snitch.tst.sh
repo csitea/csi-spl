@@ -73,7 +73,7 @@ export CRON_HB_PIDFILE="$T/crond.pid"
 export CRON_HB_PROC_DIR="$T/proc"
 export CRON_HB_NOW=$NOW
 export DEV_BOX="PC"
-unset SPOOL_AGENT_ID CRON_HB_ALERT_FROM CRON_HB_DIR CRON_HB_PERIOD_OVERRIDES SPL_STATE_DIR BOX_CRONS_SKIP CRON_HB_MANIFEST_SKIP
+unset SPOOL_AGENT_ID CRON_HB_ALERT_FROM CRON_HB_DIR CRON_HB_PERIOD_OVERRIDES SPL_STATE_DIR BOX_CRONS_SKIP CRON_HB_MANIFEST_SKIP BOX_CRONS_ROLES CRON_HB_BOX_ROLES
 
 # beat <tag> <age_s> [rc]: a beat file aged <age_s> before NOW
 beat() {
@@ -435,6 +435,35 @@ if [[ "$out" == "paused-seats-free" ]]; then
   pass "20h. _chs_manifest_skip prefers SPOOL_LIVE_ROOT over SPOOL_ROOT (matches spl_box_key)"
 else
   fail "20h. live root base (got=$out)"
+fi
+
+# 21. SPL-7525: a row of the real manifest with `roles` (tax-sync: finance,
+# reverse-tunnel: tunnel, cpu-guard: cpu-guard) is not this box's when its
+# BOX_CRONS_ROLES names none of them: missing, it is SKIPPED (reason=roles),
+# never MISSING; a row with no roles (gc's sibling ci-red-note) still is.
+MAN21="$(dirname "$FUNC_SH")/../../../../csi-spl-orc/cnf/box-crons/box-crons.manifest"
+fresh_all
+out=$(CRON_HB_MANIFEST="$MAN21" CRON_HB_BOX_ROLES="" run_check 1 2>&1); rc=$?
+if [[ $rc -eq 1 && "$out" != *"MISSING   box-cron:tax-sync "* && "$out" != *"MISSING   box-cron:reverse-tunnel "* \
+   && "$out" != *"MISSING   box-cron:cpu-guard "* && "$out" == *"SKIPPED   box-cron:tax-sync"*"reason=roles:finance"* \
+   && "$out" == *"MISSING   box-cron:ci-red-note "* ]]; then
+  pass "21a. box with no roles: the role rows are SKIPPED (reason=roles), a plain row still MISSING"
+else
+  fail "21a. roles skip (rc=$rc, out=$out)"
+fi
+out=$(CRON_HB_MANIFEST="$MAN21" CRON_HB_BOX_ROLES="tunnel, finance" run_check 1 2>&1); rc=$?
+if [[ $rc -eq 1 && "$out" == *"MISSING   box-cron:tax-sync "* && "$out" == *"MISSING   box-cron:reverse-tunnel "* \
+   && "$out" == *"SKIPPED   box-cron:cpu-guard"*"reason=roles:cpu-guard"* ]]; then
+  pass "21b. RED CONTROL: a box with roles finance+tunnel still calls tax-sync and reverse-tunnel MISSING"
+else
+  fail "21b. roles red control (rc=$rc, out=$out)"
+fi
+printf 'BOX_CRONS_ROLES=finance # box-local\n' > "$T/box21.env"
+out=$(CRON_HB_MANIFEST="$MAN21" SPOOL_BOX_ENV="$T/box21.env" run_check 1 2>&1); rc=$?
+if [[ "$out" == *"MISSING   box-cron:tax-sync "* && "$out" == *"SKIPPED   box-cron:reverse-tunnel"*"reason=roles:tunnel"* ]]; then
+  pass "21c. BOX_CRONS_ROLES from box.env decides the rows (finance: tax-sync MISSING, reverse-tunnel SKIPPED)"
+else
+  fail "21c. box.env roles (rc=$rc, out=$out)"
 fi
 
 echo "=========================================="

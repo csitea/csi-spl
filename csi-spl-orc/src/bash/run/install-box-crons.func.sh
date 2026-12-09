@@ -28,6 +28,10 @@
 # @description row stays in the crontab that holds it (a WARN names it). No
 # @description desk user, or the running user is it: one crontab, as before.
 # @description The desk user's crontab is written first.
+# @description A row with `roles` (SPL-7525) is for the boxes whose box.env
+# @description BOX_CRONS_ROLES names one of them: elsewhere install and check
+# @description skip it (one SKIP line) and keep a line of it already there;
+# @description BOX_CRONS_ONLY naming it installs it anyway. remove acts on all.
 # @description Dry run unless DRY_RUN=0 (prints the crontab diff).
 # @param BOX_CRONS_ACTION (optional) - install (default) | check (fails 1 when any manifest row has no crontab line) | remove (drops the
 # @param   tagged lines only; it never puts an engine line back)
@@ -37,6 +41,9 @@
 # @param   every row (and any stale `csi-spl:box-cron:` line is dropped)
 # @param BOX_CRONS_STATE_DIR (optional) - the logs' root, default SPL_VAR_APP_DIR
 # @param   (<var>/<org>/<app>, spl_run_paths); refused when neither is known
+# @param BOX_CRONS_ROLES (optional) - space/comma-separated roles of this box
+# @param   (default BOX_CRONS_ROLES in ${SPOOL_LIVE_ROOT:-$SPOOL_ROOT}/box.env; none:
+# @param   only the rows with no roles are this box's)
 # @param BOX_CRONS_MANIFEST (optional) - default cnf/box-crons/box-crons.manifest
 # @param BOX_CRONS_DESK_USER (optional) - the desk user, default spl_desk_user
 # @param BOX_CRONS_DESK_CRONTAB (optional) - default `sudo -n crontab -u <desk user>`
@@ -53,7 +60,7 @@ do_install_box_crons() {
   local dry="${DRY_RUN:-1}" act="${BOX_CRONS_ACTION:-install}" only="${BOX_CRONS_ONLY:-}"
   local state="${BOX_CRONS_STATE_DIR:-}" ct="${BOX_CRONS_CRONTAB:-crontab}"
   local man="${BOX_CRONS_MANIFEST:-$PROJ_PATH/cnf/box-crons/box-crons.manifest}"
-  local -a names=() scheds=() scripts=() logs=() repls=() ases=() sel=() bsel=() dsel=()
+  local -a names=() scheds=() scripts=() logs=() repls=() ases=() roles=() sel=() oos=() bsel=() dsel=()
   local i missing="" du dct
   [[ "$dry" == 0 || "$dry" == 1 ]] || { do_log "FATAL DRY_RUN must be 0 or 1, got: '$dry'"; return 1; }
   case "$act" in install|check|remove) ;; *) do_log "FATAL BOX_CRONS_ACTION must be install, check or remove, got: '$act'"; return 1 ;; esac
@@ -91,6 +98,20 @@ do_install_box_crons() {
   box_crons_apply "$ct" "${du:+ ($(id -un))}" "${bsel[@]}" || return 1
   [[ "$dry" == 1 ]] && { do_log "OK DRY_RUN nothing was touched. Re-run with DRY_RUN=0."; return 0; }
   do_log "OK the box crons are $([[ "$act" == install ]] && echo "installed (${#sel[@]} row(s)${du:+, ${#dsel[@]} as $du})" || echo removed)"
+}
+
+# box_crons_box_roles - this box's roles, one per line: BOX_CRONS_ROLES when
+# set (even empty), else BOX_CRONS_ROLES of box.env (spl_box_key)
+box_crons_box_roles() {
+  local raw r
+  if [[ -n "${BOX_CRONS_ROLES+x}" ]]; then
+    raw="$BOX_CRONS_ROLES"
+  else
+    declare -F spl_box_key >/dev/null ||
+      source "$(dirname "${BASH_SOURCE[0]}")/../../../lib/bash/funcs/spl-cloud-cnf.func.sh"
+    raw="$(SPOOL_LIVE_ROOT="${SPOOL_LIVE_ROOT:-${SPOOL_ROOT:-/var/spool-hub}}" spl_box_key BOX_CRONS_ROLES)"
+  fi
+  for r in ${raw//,/ }; do [[ -n "$r" ]] && printf '%s\n' "$r"; done
 }
 
 # box_crons_check <crontab cmd> - read-only parity check (SPL-7068): fails
@@ -260,14 +281,17 @@ box_crons_line() {
 # box_crons_read_manifest <file> - fills names/scheds/scripts/logs/repls/ases
 # of the caller; one malformed row refuses the whole manifest
 box_crons_read_manifest() {
-  local f="$1" line n=0 name sched script log repl as j
+  local f="$1" line n=0 name sched script log repl as rl extra j
   [[ -r "$f" ]] || { do_log "FATAL cannot read the manifest $f"; return 1; }
   while IFS= read -r line || [[ -n "$line" ]]; do
     n=$((n + 1))
     [[ "$line" =~ ^[[:space:]]*(#|$) ]] && continue
-    IFS='|' read -r name sched script log repl as <<<"$line"
+    IFS='|' read -r name sched script log repl as rl extra <<<"$line"
     name="$(box_crons_trim "$name")"; sched="$(box_crons_trim "$sched")"; script="$(box_crons_trim "$script")"
     log="$(box_crons_trim "$log")"; repl="$(box_crons_trim "$repl")"; as="$(box_crons_trim "$as")"
+    rl="${rl//[[:space:]]/}"
+    [[ -z "$extra" ]] || { do_log "FATAL manifest line $n: more than 7 fields"; return 1; }
+    [[ -z "$rl" || "$rl" =~ ^[a-z0-9-]+(,[a-z0-9-]+)*$ ]] || { do_log "FATAL manifest line $n: roles must be comma-separated [a-z0-9-]+, got '$rl'"; return 1; }
     [[ -z "$as" || "$as" =~ ^desk(:rsp|:any)?$ ]] || { do_log "FATAL manifest line $n: as must be empty, desk, desk:rsp or desk:any, got '$as'"; return 1; }
     [[ "$name" =~ ^[a-z0-9-]+$ ]] || { do_log "FATAL manifest line $n: bad name '$name'"; return 1; }
     [[ "$sched" == @reboot || "$sched" =~ ^[^[:space:]]+([[:space:]]+[^[:space:]]+){4}$ ]] \
@@ -277,17 +301,30 @@ box_crons_read_manifest() {
         || { do_log "FATAL manifest line $n: '$j' must be a relative path with no blank, quote or .."; return 1; }
     done
     for j in "${names[@]}"; do [[ "$j" == "$name" ]] && { do_log "FATAL manifest line $n: duplicate name $name"; return 1; }; done
-    names+=("$name"); scheds+=("$sched"); scripts+=("$script"); logs+=("$log"); repls+=("$repl"); ases+=("$as")
+    names+=("$name"); scheds+=("$sched"); scripts+=("$script"); logs+=("$log"); repls+=("$repl"); ases+=("$as"); roles+=("$rl")
   done <"$f"
   (( ${#names[@]} )) || { do_log "FATAL the manifest $f has no row"; return 1; }
 }
 
 box_crons_trim() { local s="$1"; s="${s#"${s%%[![:space:]]*}"}"; printf '%s' "${s%"${s##*[![:space:]]}"}"; }
 
-# box_crons_select <only> - fills sel with the manifest indexes to act on
+# box_crons_select <only> - fills sel with the manifest indexes to act on. No
+# only: install and check take the rows of this box's roles (box_crons_box_roles)
+# and list the others in oos, one SKIP line each (SPL-7525); remove takes all
 box_crons_select() {
-  local w i hit
-  if [[ -z "$1" ]]; then sel=("${!names[@]}"); return 0; fi
+  local w i hit r have
+  if [[ -z "$1" ]]; then
+    [[ "$act" == remove ]] && { sel=("${!names[@]}"); return 0; }
+    have=" $(box_crons_box_roles | tr '\n' ' ')"
+    for i in "${!names[@]}"; do
+      hit="${roles[$i]:-}"
+      [[ -z "$hit" ]] && { sel+=("$i"); continue; }
+      for r in ${hit//,/ }; do [[ "$have" == *" $r "* ]] && { sel+=("$i"); continue 2; }; done
+      oos+=("$i")
+      echo "SKIP box-cron:${names[$i]} (roles $hit; this box's BOX_CRONS_ROLES:${have% }$([[ "$have" == " " ]] && echo " none")): not this box's row, a line of it already there is kept"
+    done
+    return 0
+  fi
   for w in ${1//,/ }; do
     hit=""
     for i in "${!names[@]}"; do [[ "${names[$i]}" == "$w" ]] && hit="$i"; done
@@ -315,6 +352,7 @@ box_crons_filter() {
       for p in "$@"; do
         [[ "$line" == "$p" && -z "${seen[$tag]:-}" ]] && { seen[$tag]=1; printf '%s\n' "$line"; continue 2; }
       done
+      for i in "${oos[@]}"; do [[ "${names[$i]}" == "$tag" ]] && { printf '%s\n' "$line"; continue 2; }; done
       [[ -z "$only" ]] && continue
       for i in "${sel[@]}"; do [[ "${names[$i]}" == "$tag" ]] && continue 2; done
     else

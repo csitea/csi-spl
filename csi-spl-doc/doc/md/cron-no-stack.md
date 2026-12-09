@@ -218,11 +218,14 @@ last line `STUCK bash held 18299 s by pid 2859970`).
   pid reused between the check and the signal is never signalled. The holder
   is stopped (SIGSTOP) before its job group is signalled: a stopped holder
   cannot reap the group's leader, so the group id cannot be reused meanwhile.
-  Where there is no `python3` with `os.pidfd_open` (Python before 3.9, Linux
-  before 5.3), or `CRON_NO_STACK_PYTHON=none`, the wrapper falls back to a
-  start time check then `kill`: the window between the two, a pid reused in
+  Where there is no `python3`, its `os` has no `pidfd_open` (Python before
+  3.9), or `CRON_NO_STACK_PYTHON=none`, the wrapper falls back to a start
+  time check then `kill`: the window between the two, a pid reused in
   between, stays open there (g-958 widened it to 2 s in a private pid
-  namespace to hit it, n=1).
+  namespace to hit it, n=1). A Python that has `os.pidfd_open` on a kernel
+  without the call (Linux before 5.3) does NOT fall back: the `OSError` from
+  `pidfd_open` refuses the signal like a gone holder (one WARN, STUCK, rc 3),
+  so on such a kernel a frozen holder is never reclaimed (R7 N2).
 - A pid that fails a check is never signalled: one WARN, STUCK, rc 3. That
   covers a stale or rewritten record naming another process with the lock
   path in its argv (a `cat <lock>`, a `flock <lock> ...`), a process shaped

@@ -951,11 +951,17 @@ spl_rotate_stat() {
 }
 
 # spl_rotate_now_up: ROTATE_NOW_UP = whole seconds since boot (<proc>/uptime,
-# else /proc/uptime), read in this shell; empty when neither reads.
+# else /proc/uptime), read in this shell; empty when neither reads. As the
+# awk '{print int($1)}' it replaced: a readable <proc>/uptime is the answer
+# even when empty (no line: empty; a blank line: 0), and the leading digits
+# are the value, so a fraction or a CR goes (SPL-7556 R7 W1).
 spl_rotate_now_up() {
-  local up=""
-  { read -r up _ < "${LEASE_PROC_ROOT:-/proc}/uptime"; } 2>/dev/null || { read -r up _ < /proc/uptime; } 2>/dev/null || true
-  ROTATE_NOW_UP="${up%%.*}"
+  local up="" f="${LEASE_PROC_ROOT:-/proc}/uptime"
+  ROTATE_NOW_UP=""
+  [[ -r "$f" ]] || f=/proc/uptime
+  { read -r up _ < "$f" || [[ -n "$up" ]]; } 2>/dev/null || return 0
+  up="${up%%[!0-9]*}"
+  ROTATE_NOW_UP="${up:-0}"
 }
 
 # spl_rotate_clk_tck: ROTATE_CLK_TCK, getconf CLK_TCK once per shell.

@@ -11,7 +11,7 @@
  * Returns [{ text, kind? }], kind 'inline' | 'block'. Pure: node tests import it.
  * Loaded only with ComposerCodeMarks.vue, a lazy chunk.
  */
-import { tokenize } from '~/utils/code-blocks.mjs'
+import { tokenize } from '~/utils/code-fence-core.mjs'
 
 function ticksAt(s: string, i: number): number {
   let n = 0

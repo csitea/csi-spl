@@ -31,6 +31,8 @@ describe('first screen static closure (SPL-7606)', () => {
     ['utils/msg-shortcuts.mjs', 'the layout needs only the Shift + ? flag (useMsgShortcutsHelp.ts) and the switch (msg-shortcuts-core.mjs)'],
     ['utils/msg-menu.mjs', 'reached only through msg-shortcuts.mjs'],
     ['composables/useMsgShortcuts.ts', 'the layout needs only the Shift + ? flag'],
+    ['utils/code-blocks.mjs', 'the composer and the message edit need only the fence helpers (code-fence-core.mjs), not the body renderer'],
+    ['utils/code-view.mjs', 'the composer needs only the send limit (code-fence-core.mjs), not the highlighter tokens'],
   ]) {
     it(`keeps ${mod} off the first download: ${why}`, () => {
       assert.ok(!home.has(mod), `${mod} is back in the static closure of /`)

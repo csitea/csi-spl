@@ -20,26 +20,12 @@
  * (013 FR-010, 4c204d0).
  */
 
-import { normalizeNewlines, parseBody } from './code-blocks.mjs'
+import { normalizeNewlines } from './code-fence-core.mjs'
 
-/* ---------- the size of a page ---------- */
-
-/**
- * One A4 page of monospace source, printed: 50 lines of up to ~60 effective
- * columns. Deliberately a round, explainable pair rather than a typographic
- * calculation — the user-facing promise is "about three printed pages", and
- * whichever of the two runs out first ends the page.
- */
-export const A4_PAGE = Object.freeze({ lines: 50, chars: 3000 })
-
-/** The owner's cut: a snippet bigger than this is a file, not a message. */
-export const MAX_SEND_PAGES = 3
-
-/** The send limit in the units a message is measured in. */
-export const SEND_LIMIT = Object.freeze({
-  lines: A4_PAGE.lines * MAX_SEND_PAGES,
-  chars: A4_PAGE.chars * MAX_SEND_PAGES,
-})
+// SPL-7606: the page size and the send limit live in code-fence-core.mjs (the
+// composer imports them there, without the body renderer); named here too for
+// every other importer.
+export { A4_PAGE, MAX_SEND_PAGES, SEND_LIMIT, countLines, measureCode, overSendLimit, oversizeBlocks, sendLimitError } from './code-fence-core.mjs'
 
 /**
  * The bounded preview shown inside a message card. A card is a glance, not a
@@ -47,75 +33,6 @@ export const SEND_LIMIT = Object.freeze({
  * rest is one click away in the dialog.
  */
 export const PREVIEW_LIMIT = Object.freeze({ lines: 20, chars: 1200 })
-
-/* ---------- measuring ---------- */
-
-/** Lines in `text` (a trailing newline does not open a new line). */
-export function countLines(text) {
-  const s = normalizeNewlines(text)
-  if (s === '') return 0
-  const body = s.endsWith('\n') ? s.slice(0, -1) : s
-  return body.split('\n').length
-}
-
-/**
- * How big a snippet is: `{ lines, chars, pages }`.
- * `pages` is the worse of the two ratios, so 300 short lines and one
- * 9000-character line both read as three pages.
- */
-export function measureCode(text) {
-  const s = normalizeNewlines(text)
-  const lines = countLines(s)
-  const chars = s.length
-  const pages = Math.max(lines / A4_PAGE.lines, chars / A4_PAGE.chars)
-  return { lines, chars, pages }
-}
-
-/** Is this snippet past the send limit? (exactly at the limit is allowed) */
-export function overSendLimit(text) {
-  const m = measureCode(text)
-  return m.lines > SEND_LIMIT.lines || m.chars > SEND_LIMIT.chars
-}
-
-/**
- * The fenced code blocks of a body that are too big to send.
- * Returns `[{ index, lang, lines, chars, pages }]`, `index` counting code
- * blocks (not all blocks), so a caller can name "the 2nd code block".
- */
-export function oversizeBlocks(body) {
-  const out = []
-  let i = 0
-  for (const b of parseBody(body)) {
-    if (b.type !== 'code') continue
-    i += 1
-    if (!overSendLimit(b.text)) continue
-    const m = measureCode(b.text)
-    out.push({ index: i, lang: b.lang, lines: m.lines, chars: m.chars, pages: m.pages })
-  }
-  return out
-}
-
-/**
- * The refusal a composer shows instead of sending, or null when the body is
- * fine. i18n-ready by construction: a key plus its parameters, never a
- * sentence — the 19 catalogues own the wording.
- */
-export function sendLimitError(body) {
-  const over = oversizeBlocks(body)
-  if (over.length === 0) return null
-  const worst = over.reduce((a, b) => (b.pages > a.pages ? b : a))
-  return {
-    key: 'code.too_big',
-    params: {
-      pages: MAX_SEND_PAGES,
-      lines: SEND_LIMIT.lines,
-      chars: SEND_LIMIT.chars,
-      actual_lines: worst.lines,
-      actual_chars: worst.chars,
-    },
-    blocks: over,
-  }
-}
 
 /* ---------- the bounded preview ---------- */
 

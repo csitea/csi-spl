@@ -15,7 +15,7 @@ SPL-6067.
 | T006 | S6 two levels (`t1` admins, default caps) | T001, T003 | `complex_coding` | done (SPL-7515) |
 | T007 | S7 workspace routes | T001, T003 | `simple_coding` | done (SPL-7344) |
 | T008 | S8 wui (then agy for the locales) | T007, T011, T012 | `simple_coding`, `i18n` | in review (SPL-7559; locales by GCT; stored topic/message labels and the per-workspace usage wait on SPL-7560) |
-| T009 | S9 e2e | T008 | `tests` | not started |
+| T009 | S9 e2e | T008 | `tests` | in review (SPL-7603; `csi-spl-wui/tests/e2e/scheduled-tasks.test.mjs`, 45 checks on the mock bundle) |
 | T010 | S10 docs | T003-T008, T011, T012 | `specs_and_docs` | not started |
 | T011 | S11 labels on topics and messages | T002 | `complex_coding` | done (SPL-7443; grammar 1.9, rdb 0361) |
 | T012 | S12 cron trigger | parser: —; store and runner part: T003 | `simple_coding` | done (parser 4fc040744, SPL-6571; store and runner part S12b, SPL-7343) |

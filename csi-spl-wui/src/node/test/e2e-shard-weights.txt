@@ -175,6 +175,8 @@
 # generated mock bundle (n=1, 2026-12-03), until a refresh measures CI.
 # topic-free (spec 186 7.1.9, SPL-7064) is new: 22 s, its one local run on a generated
 # mock bundle (`date +%s` around it, n=1, 2026-12-02), until a refresh measures CI.
+# titles-no-moved-note (SPL-7586) is new: 11 s, its one runner line on a generated
+# mock bundle (n=1, 2026-12-09), until a refresh measures CI.
 tests/e2e/about-page.test.mjs 7
 tests/e2e/act-as.test.mjs 13
 tests/e2e/add-to-note.test.mjs 138
@@ -579,6 +581,7 @@ tests/e2e/thread-arrow-autoscroll.test.mjs 20
 tests/e2e/thread-dock-target.test.mjs 21
 tests/e2e/thread-jump-edit.test.mjs 3
 tests/e2e/thread-jump.test.mjs 7
+tests/e2e/titles-no-moved-note.test.mjs 11
 tests/e2e/top-bar-mobile.test.mjs 14
 tests/e2e/top-bar-tenant.test.mjs 11
 tests/e2e/topic-archive-any-message.test.mjs 21

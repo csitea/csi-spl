@@ -7,9 +7,10 @@ import { movedNote } from '~/utils/move.mjs'
 import { cardTitle } from '~/utils/card-clip.mjs'
 import { useDmRef } from '~/composables/useDmRef'
 import { useChannelStore } from '~/stores/channel'
+import type { CardClipMode } from '~/composables/useCardClip'
 import type { SpoolMessage } from '~/types/spool'
 
-export function useCardNotes(props: { msg: SpoolMessage }) {
+export function useCardNotes(props: { msg: SpoolMessage, clipMode?: CardClipMode }) {
   const { t } = useI18n({ useScope: 'global' })
   /* "moved from #x" on a card, "moved from <topic>" on a reply */
   const channelStore = useChannelStore()
@@ -18,9 +19,10 @@ export function useCardNotes(props: { msg: SpoolMessage }) {
     const n = movedInfo.value
     return n ? (n.kind === 'channel' ? n.channel : n.task) : undefined
   })
+  /* SPL-7586 (owner msg fada09c3): a titles-only list shows no "moved from" line */
   const movedText = computed(() => {
     const n = movedInfo.value
-    if (!n) return ''
+    if (!n || props.clipMode === 'titles') return ''
     if (n.kind === 'channel') return t('feed.move.from_channel', { channel: n.channel })
     const home = channelStore.messages.find((r) => String(r.task_id || '') === n.task && r.is_parent !== 0)
     const name = home ? cardTitle(String(home.body || '')) : ''

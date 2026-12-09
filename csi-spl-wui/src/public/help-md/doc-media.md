@@ -40,6 +40,20 @@ A section's **Add image** takes a picture only (PNG, JPEG, GIF or WebP).
 - SVG and HTML files are never shown as pictures; they are stored as plain
   files.
 
+## Enlarge a picture, video, diagram or code block
+
+Click a picture, a video, a diagram or a code block in a doc to see it on
+the whole screen. A picture, video or diagram is drawn as large as the
+screen allows without changing its shape. A code block keeps its lines,
+wraps long ones instead of scrolling sideways and uses a larger font; a
+long block scrolls down inside the view.
+
+- **Close**: press Esc, click the dark area around it or click the X.
+- **Edit a code block**: click **Edit the code block** in the enlarged
+  view, or press Enter on the block. A click on the block's top bar (its
+  language) also opens its editor.
+- To edit the text around a picture, click the text, not the picture.
+
 ## Who can open the files
 
 Whoever can read the doc can open its files; nobody else can. The check is

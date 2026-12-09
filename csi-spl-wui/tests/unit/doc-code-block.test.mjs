@@ -30,9 +30,10 @@ describe('Qto doc view code block wiring', () => {
     assert.match(view, /<CodeBlock\s+:text="attr\(it,\s*'src'\)"\s+:lang="attr\(it,\s*'lang'\)"\s*\/>/)
   })
 
+  /* SPL-7594: a click on the code's lines (or a picture) opens the viewer first; a tool button or any other spot keeps its old meaning */
   it('clicking CodeBlock tool buttons in read mode does not switch paragraph or section code into edit mode', () => {
-    assert.match(view, /data-test="ws-doc-para"[\s\S]*?@click="onCodeTool\(\$event\) \|\| editPara\(it\.id\)"/)
-    assert.match(view, /data-test="ws-doc-src-view"[\s\S]*?@click="onCodeTool\(\$event\) \|\| editCode\(it\.id\)"/)
+    assert.match(view, /data-test="ws-doc-para"[\s\S]*?@click="zoomPara\(\$event, it\) \|\| onCodeTool\(\$event\) \|\| editPara\(it\.id\)"/)
+    assert.match(view, /data-test="ws-doc-src-view"[\s\S]*?@click="zoomCode\(\$event, it\) \|\| onCodeTool\(\$event\) \|\| editCode\(it\.id\)"/)
     assert.match(view, /data-test="ws-doc-src"[\s\S]*?@blur="leaveCode\(it,\s*\(\$event\.target as HTMLTextAreaElement\)\.value\)"/)
     assert.match(insert, /const codeEditing = reactive\(new Set<string>\(\)\)/)
   })

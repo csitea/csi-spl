@@ -140,7 +140,8 @@
               @blur="commit(it, 'title', ($event.target as HTMLTextAreaElement).value.replace(/\s+/g, ' ').trim())"
             />
           </h3>
-          <!-- a paragraph with text, read: its text runs rendered as markdown and its figures; a click, Enter or focus edits the raw text -->
+          <!-- a paragraph with text, read: its text runs rendered as markdown and its figures; a click, Enter or focus edits the raw text,
+               a click on a picture, video, diagram or code block enlarges it (SPL-7594, DocZoom) -->
           <div
             v-if="paras.get(it.id) && !paraEditing.has(it.id)"
             class="wsdoc__para"
@@ -148,7 +149,8 @@
             tabindex="0"
             role="group"
             :aria-label="t('ws_doctree.edit_body') + ' ' + it.outline"
-            @click="onCodeTool($event) || editPara(it.id)"
+            @mousedown="zoomer.down"
+            @click="zoomPara($event, it) || onCodeTool($event) || editPara(it.id)"
             @keydown.enter.self.prevent="editPara(it.id)"
             @focus.self="editPara(it.id)"
           >
@@ -237,7 +239,8 @@
           <p v-if="links(it.body).length" class="wsdoc__links" data-test="ws-doc-links">
             <a v-for="(u, i) in links(it.body)" :key="i" :href="u" target="_blank" rel="noopener noreferrer">{{ u }}</a>
           </p>
-          <!-- a section code block (attrs.src), read: CodeBlock with copy and syntax highlighting; click, Enter or focus edits -->
+          <!-- a section code block (attrs.src), read: CodeBlock with copy and syntax highlighting; a click on its lines
+               enlarges it (SPL-7594), a click on its head, Enter, focus or the viewer's Edit edits -->
           <div
             v-if="attr(it, 'src') && !codeEditing.has(it.id)"
             class="wsdoc__src-view"
@@ -245,7 +248,8 @@
             tabindex="0"
             role="group"
             :aria-label="t('ws_doctree.edit_code') + ' ' + it.outline"
-            @click="onCodeTool($event) || editCode(it.id)"
+            @mousedown="zoomer.down"
+            @click="zoomCode($event, it) || onCodeTool($event) || editCode(it.id)"
             @keydown.enter.self.prevent="editCode(it.id)"
             @focus.self="editCode(it.id)"
           >
@@ -264,7 +268,7 @@
             @keydown.esc.prevent="revert($event.target as HTMLTextAreaElement, attr(it, 'src'))"
             @blur="leaveCode(it, ($event.target as HTMLTextAreaElement).value)"
           />
-          <figure v-if="attr(it, 'img_http_path')" class="wsdoc__fig" data-test="ws-doc-fig">
+          <figure v-if="attr(it, 'img_http_path')" class="wsdoc__fig" data-test="ws-doc-fig" @click="zoomPara($event, it)">
             <img v-if="imgUrl[attr(it, 'img_http_path')]" loading="lazy" data-test="ws-doc-img" :src="imgUrl[attr(it, 'img_http_path')]" :alt="attr(it, 'img_name') || it.title">
             <figcaption class="wsdoc__figcap">
               <span class="wsdoc__fignum" data-test="ws-doc-fig-num">{{ t('ws_doctree.figure', { n: figs.get(it.id)?.image ?? 0 }) }}</span>
@@ -314,6 +318,8 @@
       </nav>
     </div>
 
+    <!-- SPL-7594: the full-screen viewer, a lazy chunk loaded on the first click -->
+    <DocZoom v-if="zoomItem" :item="zoomItem" :title="title" @close="zoomer.close" @edit="zoomer.edit" />
     <input
       ref="fileEl"
       type="file"
@@ -355,7 +361,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, defineComponent, h, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, triggerRef, watch } from 'vue'
+import { computed, defineAsyncComponent, defineComponent, h, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, triggerRef, watch } from 'vue'
 import CodeBlock from '~/components/CodeBlock.vue'
 import MarkdownBlock from '~/components/MarkdownBlock.vue'
 import UiPointMenu from '~/components/UiPointMenu.vue'
@@ -379,6 +385,7 @@ import { useDocPictures } from '~/composables/useDocPictures'
 import { useDocLanding } from '~/composables/useDocLanding'
 import { useDocPermalink } from '~/composables/useDocPermalink'
 import { useDocItemMenu } from '~/composables/useDocItemMenu'
+import { fenceOf, useDocZoom } from '~/composables/useDocZoom'
 
 /* changed: the page counts a structural change made elsewhere (the tree's section drag, SPL-1892); each one reads the document again */
 const props = defineProps<{ session: DocSession, root: string, title: string, docs: DocHead[], changed?: number, background?: DocBg }>()
@@ -409,6 +416,14 @@ const menu = ref<{ x: number, y: number, item: DocItem } | null>(null)
 const paraFocus = ref('')
 const { fieldSizing, paraOpen, codeOpen, paraEditing, codeEditing, grow, growAll, textOf, revert, editPara, editCode, openField, insertTable, insertQuote } = useDocInsert(rootEl)
 const doomed = ref<DocItem | null>(null)
+/* SPL-7594 (owner msg 36181bd7): a click on a picture, video, diagram or code block opens it full screen */
+const DocZoom = defineAsyncComponent(() => import('./DocZoom.vue'))
+const zoomer = useDocZoom()
+const zoomItem = zoomer.item
+const zoomPara = (e: MouseEvent, it: DocItem) =>
+  zoomer.click(e, it.title || props.title, (el) => ({ ...fenceOf(el, it.body), edit: () => editPara(it.id) }))
+const zoomCode = (e: MouseEvent, it: DocItem) =>
+  zoomer.click(e, it.title || props.title, () => ({ text: attr(it, 'src'), lang: attr(it, 'lang'), edit: () => editCode(it.id) }))
 /* the bar's one status line: an unknown anchor, a copied link */
 const status = ref('')
 let statusTimer: ReturnType<typeof setTimeout> | undefined

@@ -742,13 +742,16 @@ try {
   }), titleSel('2'))
   ok('SPL-6785: section code block renders with syntax highlighting and copy button without switching to edit mode',
     srcView.read && !srcView.box && srcView.hljs > 0 && srcView.copied[0] === 'for f in *.log; do echo "$f"; done' && /copied/i.test(srcView.aria), srcView)
+  /* SPL-7594: a click on the code's lines opens the full-screen viewer; its Edit opens the editor */
   await p.click(`${titleSel('2')} [data-test=ws-doc-src-view] pre`)
+  const zoomed = await p.waitForSelector('[data-test=doc-zoom-edit]', { visible: true, timeout: STEP }).then(Boolean, () => false)
+  await p.click('[data-test=doc-zoom-edit]').catch(() => null)
   await p.waitForFunction((sel) => document.activeElement === document.querySelector(`${sel} [data-test=ws-doc-src]`), { timeout: STEP }, titleSel('2')).catch(() => null)
   const srcEditFocused = await p.evaluate((sel) => document.activeElement === document.querySelector(`${sel} [data-test=ws-doc-src]`), titleSel('2'))
   await p.evaluate(() => document.activeElement?.blur())
   await p.waitForSelector(`${titleSel('2')} [data-test=ws-doc-src-view]`, { visible: true, timeout: STEP }).catch(() => null)
-  ok('SPL-6785: clicking section code block body edits it in textarea and blur restores read view',
-    srcEditFocused && Boolean(await p.$(`${titleSel('2')} [data-test=ws-doc-src-view]`)), { srcEditFocused })
+  ok('SPL-6785 + SPL-7594: a click on the section code block opens the viewer, its Edit edits it in the textarea, blur restores read view',
+    zoomed && srcEditFocused && Boolean(await p.$(`${titleSel('2')} [data-test=ws-doc-src-view]`)), { zoomed, srcEditFocused })
   await p.click(`${titleSel('2')} [data-test=ws-doc-title]`, { button: 'right' })
   await p.waitForSelector('[data-testid="ws-doc-menu-delete"]', { visible: true, timeout: STEP }).catch(() => null)
   const opsWithCode = await opsOf()

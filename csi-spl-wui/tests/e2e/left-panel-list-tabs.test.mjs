@@ -70,9 +70,9 @@ const selected = (p) => p.$$eval(TABS, (els) => els.filter((el) => el.getAttribu
 const recentRows = (p) => p.$$eval('[data-testid=recent-topic-row]', (els) => els.filter((el) => el.getClientRects().length)
   .map((el) => [el.dataset.task, el.querySelector('[data-testid=recent-topic-count] [aria-hidden=true]')?.textContent.trim()])).catch(() => [])
 const path = (p) => p.evaluate(() => decodeURIComponent(location.pathname))
-/* the Recent panel's own markers: its template's test ids and its en words
-   (not recent_tab.visits: the sidebar's te() gate names it, so it is core) */
-const RECENT_MARKERS = ['recent-topic-row', 'recent-topics-empty', 'No topic opened in the last 24 hours', 'most opened first. Click one to open it']
+/* the Recent panel's own markers: its template's test ids and its en words,
+   its gate word recent_tab.visits too (a-135 R7 W1: no sidebar file names it) */
+const RECENT_MARKERS = ['recent-topic-row', 'recent-topics-empty', 'No topic opened in the last 24 hours', 'most opened first. Click one to open it', 'Opens in the last 24 hours']
 
 /* perf-budget.py's first screen of a document: <script src=> and <link rel=modulepreload> */
 async function firstScreenChunks(doc) {
@@ -161,6 +161,12 @@ async function run(browser, width, height) {
   /* the visit hook loads with import() (form 90ead457 B), so the count lands a moment after the route */
   const after = await until(() => p.evaluate((a) => JSON.parse(localStorage.getItem('spool.mock.visits') || '[]').filter((o) => o.task_id === a).length, A), (n) => n === 2)
   check(`${width}: that open counts (A: 1 -> 2 opens)`, after === 2, after)
+
+  /* a page that names its place opens its own tab, not the remembered Recent (a-135 R7 W3) */
+  await p.goto(server.base + '/channel/general', { waitUntil: 'networkidle2', timeout: NAV })
+  await p.waitForSelector('[data-testid=channels-subtabs]', { visible: true, timeout: STEP }).catch(() => null)
+  await sleep(500)
+  check(`${width}: a cold load of /channel/general opens Channels, not the remembered Recent`, (await selected(p)).join() === 'channels-subtab-channels', await selected(p))
 
   if (process.env.SHOT_DIR) await p.screenshot({ path: `${process.env.SHOT_DIR}/left-panel-list-tabs-${width}.png` })
   await p.close()

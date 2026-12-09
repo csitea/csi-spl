@@ -12,3 +12,15 @@ export const LIST_TABS = Object.freeze(['channels', 'tags', 'recent'])
 export function listTabOf(v) {
   return LIST_TABS.includes(v) ? v : null
 }
+
+/**
+ * Whether a cold load of this product path (no locale prefix) opens the
+ * remembered list tab. A page that names its place (a channel, a tag)
+ * opens its own tab (spec 050 left-panel-list-tabs.md); the front door
+ * (/, /lobby) and every other page take the remembered one.
+ */
+export function restoresListTab(p) {
+  const path = String(p || '')
+  for (const own of ['/channel', '/tag']) if (path === own || path.startsWith(own + '/')) return false
+  return true
+}

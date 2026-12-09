@@ -11,7 +11,7 @@ import {
   MOCK_VISITS_KEY, RECENT_MAX, RECENT_WINDOW_MS,
   mockRecentVisits, mockRecordVisit, rankRecentOpens, recentRowsOf, visitTaskId,
 } from '../../src/utils/recent-topics.mjs'
-import { LIST_TABS, listTabOf } from '../../src/utils/list-tabs.mjs'
+import { LIST_TABS, listTabOf, restoresListTab } from '../../src/utils/list-tabs.mjs'
 
 const A = 'aaaaaaaa-0000-4000-8000-000000000001'
 const B = 'bbbbbbbb-0000-4000-8000-000000000002'
@@ -26,6 +26,10 @@ describe('the left panel list tabs', () => {
     assert.equal(listTabOf('dm'), null)
     assert.equal(listTabOf('discussions'), null)
     assert.equal(listTabOf(null), null)
+  })
+  it('a page that names its place opens its own tab, not the remembered one (a-135 R7 W3)', () => {
+    for (const p of ['/', '/lobby', '/t/abc', '/issues']) assert.equal(restoresListTab(p), true, p)
+    for (const p of ['/channel', '/channel/general', '/tag', '/tag/ops']) assert.equal(restoresListTab(p), false, p)
   })
 })
 

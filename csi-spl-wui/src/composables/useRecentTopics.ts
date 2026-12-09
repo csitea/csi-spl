@@ -23,7 +23,7 @@ watch(visitAnswer, (d) => { if (d) take(d) })
 export function useRecentTopics() {
   async function load() {
     try {
-      take(await useSpoolApi().recentTopics())
+      take(await useSpoolApi().tasks('recent'))
     } catch {
       loaded.value = true
     }

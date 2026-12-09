@@ -5,7 +5,7 @@ import { shallowRef } from 'vue'
  * that open topics are on the home page, so they load this module with
  * import() (owner form 90ead457 answer B) and hand it their spool client,
  * resolved before the await, where the Nuxt context still holds. The call goes
- * through the spool client's lazy half (recordTopicVisit, which also drops
+ * through the spool client's lazy half (tasks('visit'), which also drops
  * an id that is not a topic uuid), and the hub's answer, the fresh Recent
  * list, waits here for the lazy Recent panel (useRecentTopics) to read it
  * (perf-budgets.json ci_home_gzip_kb).
@@ -15,7 +15,7 @@ export const visitAnswer = shallowRef<unknown>(null)
 /* the same topic opened again within this window is one open (a re-render, a reconnect) */
 let last = { id: '', at: 0 }
 
-type VisitApi = { recordTopicVisit(taskId: string): Promise<unknown> }
+type VisitApi = { tasks(op: 'visit', taskId: string): Promise<unknown> }
 
 /** A pane opened this topic: count one open for the reader (never throws). */
 export function noteTopicVisit(taskId: string, api: VisitApi): void {
@@ -23,5 +23,5 @@ export function noteTopicVisit(taskId: string, api: VisitApi): void {
   const now = Date.now()
   if (last.id === taskId && now - last.at < 2000) return
   last = { id: taskId, at: now }
-  api.recordTopicVisit(taskId).then((d) => { if (d) visitAnswer.value = d }, () => null)
+  api.tasks('visit', taskId).then((d) => { if (d) visitAnswer.value = d }, () => null)
 }

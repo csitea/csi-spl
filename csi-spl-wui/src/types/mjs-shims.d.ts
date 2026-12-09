@@ -299,6 +299,10 @@ declare module '~/utils/spool-client.mjs' {
     tasks(op: 'instance', iop: 'settings' | 'put-settings' | 'tasks' | 'save' | 'delete' | 'runs', a?: unknown, b?: unknown): Promise<{ settings?: Record<string, unknown>, tasks?: import('~/utils/scheduled-tasks').ScheduledTask[], runs?: import('~/utils/scheduled-tasks').TaskRun[] } | null>
     /** spec 187 4.3.1 (D19): add (on) or remove a catalogue label on a topic or a message */
     tasks(op: 'label', kind: 'topic' | 'message', id: string, labelId: string, on: boolean): Promise<unknown>
+    /** SPL-7385: one topic open (POST /v1/me/visits); answers the Recent list. */
+    tasks(op: 'visit', taskId: string): Promise<unknown>
+    /** SPL-7385: the reader's topics opened most in the last 24 hours (GET /v1/me/visits). */
+    tasks(op: 'recent'): Promise<unknown>
     /** spec 062 §4.2: the viewer's flow events (a page, or the counts alone). */
     listFlow(opts?: { limit?: number, before?: string, kind?: string, countsOnly?: boolean, self?: string, member?: string, fold?: boolean }): Promise<{
       events: Array<Record<string, unknown>>
@@ -311,10 +315,6 @@ declare module '~/utils/spool-client.mjs' {
     }>
     /** spec 062 §2.4: write f:seen / f:<msg_id> read marks. */
     markFlow(marks: Record<string, { ts: string, id?: string }>): Promise<unknown>
-    /** SPL-7385: one topic open (POST /v1/me/visits); answers the Recent list. */
-    recordTopicVisit(taskId: string): Promise<unknown>
-    /** SPL-7385: the reader's topics opened most in the last 24 hours (GET /v1/me/visits). */
-    recentTopics(): Promise<unknown>
   }
 }
 

@@ -162,13 +162,11 @@ const LAZY_METHODS = [
   'linkIssueDiscussion',
   'unlinkIssueDiscussion',
   'createIssueLabel',
-  /* spec 187 S8: scheduled tasks and the topic / message labels, one name for its eight calls (R7 W1: each name costs the entry chunk) */
+  /* spec 187 S8: scheduled tasks and the topic / message labels, one name for its eight calls (R7 W1: each name costs the entry chunk);
+     SPL-7385: and the Recent tab's topic opens (ops visit, recent) */
   'tasks',
   'listFlow',
   'markFlow',
-  /* SPL-7385: the left panel's Recent tab (GET/POST /v1/me/visits) */
-  'recordTopicVisit',
-  'recentTopics',
   'listPins',
   'getChannelBoxPins',
   'setChannelBoxPins',

@@ -2100,7 +2100,7 @@ async function setObjectLabel(ctx, kind, id, labelId, on) {
  * scheduled tasks over the first screen's budget (R7 g-885 W1, ci_initial
  * and ci_home_gzip_kb).
  */
-const TASK_OPS = { list: listTasks, save: saveTask, delete: deleteTask, run: runTaskNow, runs: listTaskRuns, preview: previewTask, instance: instanceTasks, label: setObjectLabel }
+const TASK_OPS = { list: listTasks, save: saveTask, delete: deleteTask, run: runTaskNow, runs: listTaskRuns, preview: previewTask, instance: instanceTasks, label: setObjectLabel, visit: recordTopicVisit, recent: recentTopics }
 async function tasks(ctx, op, ...args) {
   const fn = Object.hasOwn(TASK_OPS, op) ? TASK_OPS[op] : null
   if (!fn) throw Object.assign(new Error(`unknown task op ${op}`), { status: 400, token: 'bad_json' })
@@ -3036,8 +3036,6 @@ export const lazySpoolMethods = {
   previewLinks,
   listFlow,
   markFlow,
-  recordTopicVisit,
-  recentTopics,
   setChannelOrder,
   removeMember,
   listTenantUsers,

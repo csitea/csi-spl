@@ -52,6 +52,8 @@ long block scrolls down inside the view.
 - **Edit a code block**: click **Edit the code block** in the enlarged
   view, or press Enter on the block. A click on the block's top bar (its
   language) also opens its editor.
+- **A video** pauses on the page while it is enlarged; the enlarged one starts where it was.
+  An audio file is not enlarged: a click on it only works its controls.
 - To edit the text around a picture, click the text, not the picture.
 
 ## Who can open the files

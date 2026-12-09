@@ -4,7 +4,8 @@
    The press is caught before it focuses the read paragraph, so the click
    enlarges instead of turning the paragraph into its editor; Enter, Tab and
    the viewer's Edit button still edit. */
-import { ZOOM_SKIP, ZOOM_TARGETS, nthFence } from '~/utils/doc-zoom.mjs'
+import { ZOOM_SKIP, ZOOM_TARGETS } from '~/utils/doc-zoom.mjs'
+import { codeSourceOf } from '~/utils/code-source.mjs'
 
 export type DocZoomCode = { text: string, lang: string, edit?: () => void }
 export type DocZoomItem =
@@ -44,11 +45,9 @@ function zoomMediaOf(el: Element, label: string): DocZoomItem | null {
   return null
 }
 
-/** the source of the fence `el` (a CodeBlock's <pre>) of a read paragraph whose text is `body`: the whole of it, from the text (the card shows only a preview) */
-export function fenceOf(el: Element, body: string): { text: string, lang: string } {
-  const blocks = [...(el.closest('[data-test=ws-doc-para]')?.querySelectorAll('.code-block') ?? [])]
-  const f = nthFence(body, blocks.indexOf(el.closest('.code-block') as Element))
-  return f ?? { text: (el as HTMLElement).innerText, lang: el.getAttribute('data-lang') || '' }
+/** the source of the fence `el` (a CodeBlock's <pre>): the whole of it, as the block was given it (the card shows only a preview) */
+export function fenceOf(el: Element): { text: string, lang: string } {
+  return codeSourceOf(el.closest('.code-block')) ?? { text: (el as HTMLElement).innerText, lang: el.getAttribute('data-lang') || '' }
 }
 
 export function useDocZoom() {
@@ -57,16 +56,36 @@ export function useDocZoom() {
 
   function open(el: Element, it: DocZoomItem) {
     from = el as HTMLElement | SVGElement
+    /* the page's own player stands still while the viewer plays the same file from where it was */
+    if (el instanceof HTMLVideoElement) el.pause()
     item.value = it
   }
-  /* focus goes back to what was clicked; a picture is made focusable for it (tabindex -1: never a Tab stop) */
+  /* focus goes back to what was clicked; a picture is made focusable for it (tabindex -1: never a Tab stop).
+     A code block given focus back also takes Enter, as its block does, to open its editor (N2 of the review) */
   function close() {
+    const it = item.value
     item.value = null
     const el = from
     from = null
     if (!el?.isConnected) return
     if (!el.hasAttribute('tabindex')) el.setAttribute('tabindex', '-1')
     el.focus({ preventScroll: true })
+    if (it?.kind === 'code' && it.edit) enterEdits(el, it.edit)
+  }
+  /* Enter on the block that got focus back edits it, until focus leaves it */
+  function enterEdits(el: HTMLElement | SVGElement, edit: () => void) {
+    const done = () => {
+      el.removeEventListener('keydown', onKey as EventListener)
+      el.removeEventListener('blur', done)
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Enter') return
+      e.preventDefault()
+      done()
+      edit()
+    }
+    el.addEventListener('keydown', onKey as EventListener)
+    el.addEventListener('blur', done)
   }
   /** the viewer's Edit: close it, then the code's own editor */
   function edit() {

@@ -1,10 +1,11 @@
 // SPL-7594: the Qto doc viewer's fit keeps the content's width/height ratio
-// and stays inside the viewport less its pads; a paragraph fence's whole
-// source is found by its index.
+// and stays inside the viewport less its pads; a code block's whole source
+// is the one the block was given (code-source.mjs).
 //   node --test tests/unit/doc-zoom.test.mjs
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { ZOOM_PAD, nthFence, zoomFit } from '../../src/utils/doc-zoom.mjs'
+import { ZOOM_PAD, zoomFit } from '../../src/utils/doc-zoom.mjs'
+import { codeSourceOf, setCodeSource } from '../../src/utils/code-source.mjs'
 
 const AW = (vw) => vw - 2 * ZOOM_PAD.side
 const AH = (vh) => vh - ZOOM_PAD.top - ZOOM_PAD.bottom
@@ -27,16 +28,19 @@ describe('zoomFit', () => {
   it('the phone gutter is 16px', () => assert.equal(ZOOM_PAD.side, 16))
 })
 
-describe('nthFence', () => {
-  const body = 'Run it.\n\n```bash\necho one\necho two\n```\n\ntext\n\n~~~dot\ndigraph { a -> b }\n~~~\n\n```\nplain\n```\n'
-  it('finds each fence, its language and its whole source', () => {
-    assert.deepEqual(nthFence(body, 0), { text: 'echo one\necho two', lang: 'bash' })
-    assert.deepEqual(nthFence(body, 1), { text: 'digraph { a -> b }', lang: 'dot' })
-    assert.deepEqual(nthFence(body, 2), { text: 'plain', lang: '' })
+describe('code-source', () => {
+  /* W2 of the a-098 review: the viewer reads the block's own source, so nothing is counted in the text */
+  it('gives back the whole source and language a block was given, the last one set', () => {
+    const block = {}
+    setCodeSource(block, 'a\nb', 'bash')
+    assert.deepEqual(codeSourceOf(block), { text: 'a\nb', lang: 'bash' })
+    setCodeSource(block, '', undefined)
+    assert.deepEqual(codeSourceOf(block), { text: '', lang: '' }, 'an empty fence is a source, not a miss')
   })
-  it('past the last, a negative index or no text is null', () => {
-    assert.equal(nthFence(body, 3), null)
-    assert.equal(nthFence(body, -1), null)
-    assert.equal(nthFence('', 0), null)
+  it('an unknown block, null or undefined is undefined (the caller falls back to the card text)', () => {
+    assert.equal(codeSourceOf({}), undefined)
+    assert.equal(codeSourceOf(null), undefined)
+    assert.equal(codeSourceOf(undefined), undefined)
+    setCodeSource(null, 'x', 'y')
   })
 })

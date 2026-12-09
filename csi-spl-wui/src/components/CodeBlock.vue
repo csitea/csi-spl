@@ -10,6 +10,7 @@
      an explicit labelled button under it. Both open the same UiDialog. -->
 <template>
   <figure
+    ref="rootEl"
     class="code-block"
     :aria-label="lang ? t('code.block_label_lang', { lang }) : t('code.block_label')"
   >
@@ -63,11 +64,15 @@
 
 <script setup lang="ts">
 import { previewOf } from '~/utils/code-view.mjs'
+import { setCodeSource } from '~/utils/code-source.mjs'
 
 const props = defineProps<{ text: string; lang: string }>()
 const { t } = useI18n({ useScope: 'global' })
 
 const dialogOpen = ref(false)
+/* the whole source, for a viewer that enlarges this block (SPL-7594, useDocZoom) */
+const rootEl = ref<HTMLElement | null>(null)
+watchEffect(() => setCodeSource(rootEl.value, props.text, props.lang), { flush: 'post' })
 const preview = computed(() => previewOf(props.text))
 const previewText = computed(() => preview.value.text)
 const lang = computed(() => props.lang)

@@ -16,6 +16,11 @@
 //   a click on the backdrop closes it; the paragraph stays read (no editor);
 // - the viewer's Edit opens the section code's editor;
 // - on a page opened at phone width (390x844) the picture keeps the 16px gutter.
+// Send-back of the a-098 review (W1, W2, N2): a media-route video (64x48) and
+// picture (300x100, DocMediaFigure) enlarge too, the page's video paused, the
+// video also at phone width; in a paragraph with an empty fence, a quoted
+// fence and CRLF line ends each code block shows its own whole source; Enter
+// right after Esc on a code block opens the editor.
 // Control: on master 6b2ec9690 a click opens no viewer (the paragraph turns
 // into its editor), so every viewer check FAILS.
 //
@@ -27,6 +32,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { startServer } from './lib/server.mjs'
 import { CHROME_LAUNCH_ARGS, applyViewport } from './lib/viewport.mjs'
+import { CLIP } from './lib/media-clip.mjs'
 
 const NAV_TIMEOUT = Number(process.env.NAV_TIMEOUT ?? 60000)
 const STEP = 15000
@@ -56,10 +62,18 @@ async function launch() {
 
 const FENCE_LINES = Array.from({ length: 30 }, (_, i) => `echo line-${i + 1}`)
 const SECTION_SRC = 'for f in *.log; do\n  gzip "$f"\ndone'
+/* W2 of the a-098 review: an empty fence, a quoted fence and CRLF line ends, then a 25-line fence and a last one;
+   each rendered block must show its own source, never its neighbour's or the 20-line card preview */
+const LONG_LINES = Array.from({ length: 25 }, (_, i) => `printf long-${i + 1}`)
+const DRIFT_BODY = ['Empty:', '', '```bash', '```', '', '> quoted:', '>', '> ```', '> quoted-1', '> ```', '',
+  'Long:', '', '```bash', ...LONG_LINES, '```', '', 'Last:', '', '```sh', 'last-1', '```'].join('\r\n')
+/* W1 of the a-098 review: a media-route video (8 s VP8 WebM, 64x48) and picture (300x100) of DocMediaFigure */
+const MEDIA_VIDEO = 'a'.repeat(64) + '.webm'
+const MEDIA_PIC = 'b'.repeat(64) + '.png'
 
-/** the doc: three sections, the last with a section code block (attrs.src) */
+/** the doc: five sections, the third with a section code block (attrs.src) */
 async function seed(p) {
-  return p.evaluate(async (fence, src) => {
+  return p.evaluate(async (fence, src, drift, video, mpic) => {
     const call = window.__wsDocTreeCall
     const d = await call('POST', '', { title: 'E2E zoom' })
     let rev = d.rev
@@ -72,8 +86,27 @@ async function seed(p) {
     const dia = await add(2, 'Diagram', 'The flow:')
     const code = await add(3, 'Code', 'Run it:\n\n```bash\n' + fence.join('\n') + '\n```\n\nDone.')
     await call('PATCH', `/${d.id}/items/${code}`, { field: 'attrs', value: JSON.stringify({ kind: 'code', src, lang: 'bash' }), rev: 1 })
-    return { doc: d.id, pic, dia, code }
-  }, FENCE_LINES, SECTION_SRC)
+    const drifts = await add(4, 'Fences', drift)
+    const media = await add(5, 'Media', `A clip:\n\n![Clip](/v1/workspace/doctree/${d.id}/media/${video})\n\n![Banner](/v1/workspace/doctree/${d.id}/media/${mpic})`)
+    return { doc: d.id, pic, dia, code, drifts, media }
+  }, FENCE_LINES, SECTION_SRC, DRIFT_BODY, MEDIA_VIDEO, MEDIA_PIC)
+}
+
+/* the media route's signed URLs, answered in the page (the mock's test hook): the clip and a 300x100 picture as data: URLs */
+const MEDIA_SIGN = (clip, video) => {
+  window.__wsDocMediaSign = (_doc, name) => {
+    let url = 'data:video/webm;base64,' + clip
+    if (name !== video) {
+      const c = document.createElement('canvas')
+      c.width = 300
+      c.height = 100
+      const g = c.getContext('2d')
+      g.fillStyle = '#26a'
+      g.fillRect(0, 0, 300, 100)
+      url = c.toDataURL('image/png')
+    }
+    return { status: 200, body: { url, expires_at: new Date(Date.now() + 300000).toISOString() } }
+  }
 }
 
 /** a 600x200 PNG drawn by the page's canvas, written to a temp file for the file picker */
@@ -132,6 +165,8 @@ const viewer = (p) => p.evaluate(() => {
     x: r.left, y: r.top, w: r.width, h: r.height, vw: innerWidth, vh: innerHeight,
     text: pre ? pre.innerText.replace(/\n+$/, '') : '', font: pre ? parseFloat(getComputedStyle(pre).fontSize) : 0,
     sideways: pre ? b.scrollWidth > b.clientWidth + 1 : false, focusIn: v.contains(document.activeElement),
+    /* the page's own players stand still while the viewer shows one */
+    paused: [...document.querySelectorAll('[data-test=ws-doc-media-video]')].every((m) => m.paused),
   }
 })
 
@@ -139,6 +174,11 @@ const inside = (s) => s.x >= 0 && s.y >= 0 && s.x + s.w <= s.vw + 0.5 && s.y + s
 /* as large as fits: it reaches the 16px gutter on the sides or the top bar + bottom pad */
 const fills = (s) => Math.abs(s.w - (s.vw - 32)) < 1.5 || Math.abs(s.h - (s.vh - 72)) < 1.5
 const ratioOk = (s, want) => s.h > 0 && Math.abs(s.w / s.h - want) / want < 0.01
+
+/* Chrome's own controls take every press on a video drawn as small as the 64x48 clip (measured 12-09 on the satellite box, n=1 each:
+   at 64x48 not even a document capture listener saw the click; drawn at 320x240 the click reached the paragraph and
+   the viewer opened). A doc video is drawn at a real size, so the test draws the clip at 320 px wide, its 4:3 kept */
+const drawVideo = (p, sel) => p.$eval(sel, (v) => { v.style.width = '320px'; v.style.height = 'auto' }).catch(() => null)
 
 /** click `sel`, read the viewer, Esc, read where focus went */
 async function clickZoomEsc(p, sel) {
@@ -167,6 +207,7 @@ async function clickZoomEsc(p, sel) {
 async function docPage(vp) {
   const p = await browser.newPage()
   await p.setViewport(vp)
+  await p.evaluateOnNewDocument(MEDIA_SIGN, CLIP.toString('base64'), MEDIA_VIDEO)
   await p.goto(server.base + '/workspace/docs', { waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
   await p.waitForFunction(() => typeof window.__wsDocTreeCall === 'function', { timeout: NAV_TIMEOUT })
   const D = await seed(p)
@@ -206,7 +247,7 @@ try {
   const fence = await clickZoomEsc(p, `[data-id="${D.code}"] [data-test=ws-doc-para] .code-block pre`)
   ok('a click on a fenced code block opens the viewer, inside the viewport', fence.open && fence.kind === 'code' && inside(fence), fence)
   ok('it shows the whole source with its line breaks (30 lines; the card shows 20), wrapped, no sideways scroll',
-    fence.text === FENCE_LINES.join('\n') && !fence.sideways, { lines: fence.text.split('\n').length, sideways: fence.sideways })
+    fence.text === FENCE_LINES.join('\n') && !fence.sideways, { lines: (fence.text || '').split('\n').length, sideways: fence.sideways })
   ok('at a larger font than the card', fence.font > cardFont, { card: cardFont, viewer: fence.font })
   ok('Esc closes it, focus is back on the block, the paragraph stays read', fence.closed && fence.back && !fence.editing, fence)
 
@@ -225,11 +266,51 @@ try {
   ok('the viewer\'s Edit closes it and opens the section code\'s editor', edited && !(await viewer(p)).open)
   await p.evaluate(() => document.activeElement?.blur())
 
+  console.log('-- media of the media route (DocMediaFigure, spec 190): a video and a picture')
+  const mv = `[data-id="${D.media}"] video[data-test=ws-doc-media-video]`
+  const mi = `[data-id="${D.media}"] img[data-test=ws-doc-media-img]`
+  await p.waitForFunction((v, i) => document.querySelector(v)?.videoWidth > 0 && document.querySelector(i)?.naturalWidth === 300, { timeout: STEP }, mv, mi).catch(() => null)
+  await p.$eval(mv, (v) => { v.muted = true; return v.play().then(() => true, () => false) }).catch(() => null)
+  await drawVideo(p, mv)
+  const vid = await clickZoomEsc(p, mv)
+  ok('a click on a media video opens the viewer', vid.open && vid.kind === 'video' && vid.modal, vid)
+  ok('the video fills the viewport as far as it fits, inside it, its 64x48 ratio within 1%', vid.open && inside(vid) && fills(vid) && ratioOk(vid, 64 / 48), vid)
+  ok('the page\'s own video stands paused while the viewer shows it', vid.open && vid.paused, vid)
+  ok('Esc closes it, focus is back on the video, the paragraph stays read', vid.closed && vid.back && !vid.editing, vid)
+  const mpic = await clickZoomEsc(p, mi)
+  ok('a click on a media picture opens the viewer, as large as fits, inside, 3:1 within 1%', mpic.open && mpic.kind === 'img' && inside(mpic) && fills(mpic) && ratioOk(mpic, 3), mpic)
+  ok('Esc closes it, focus is back on the picture, the paragraph stays read', mpic.closed && mpic.back && !mpic.editing, mpic)
+
+  console.log('-- fences a count over the text misreads: empty, quoted, CRLF line ends')
+  const nBlocks = await p.evaluate((id) => {
+    const pres = [...document.querySelectorAll(`[data-id="${id}"] [data-test=ws-doc-para] .code-block pre`)]
+    pres.forEach((el, i) => el.setAttribute('data-e2e-n', String(i)))
+    return pres.length
+  }, D.drifts)
+  ok('the section draws 4 code blocks: empty, quoted, 25 lines, last', nBlocks === 4, { nBlocks })
+  const nth = (i) => `[data-id="${D.drifts}"] [data-e2e-n="${i}"]`
+  const quoted = await clickZoomEsc(p, nth(1))
+  ok('the quoted fence shows its own line', quoted.open && quoted.text === 'quoted-1', { text: quoted.text })
+  const long = await clickZoomEsc(p, nth(2))
+  ok('after an empty fence, the 25-line fence shows all its 25 lines (not the 20-line card)', long.open && long.text === LONG_LINES.join('\n'), { lines: (long.text || '').split('\n').length, first: (long.text || '').slice(0, 40) })
+  const last = await clickZoomEsc(p, nth(3))
+  ok('the last fence shows its own source', last.open && last.text === 'last-1', { text: last.text })
+  await p.keyboard.press('Enter')
+  const enterEdits = await p.waitForFunction((id) => Boolean(document.querySelector(`[data-id="${id}"] [data-test=ws-doc-text]`)), { timeout: STEP }, D.drifts).then(() => true, () => false)
+  ok('Enter right after Esc on a code block opens the paragraph\'s editor', last.back && enterEdits, { back: last.back, enterEdits })
+  await p.keyboard.press('Escape')
+  await p.evaluate(() => document.activeElement?.blur())
+
   console.log('-- phone width 390x844')
   /* a fresh page opened at phone width: the mock doc lives in the page */
   const { p: q, D: E } = await docPage({ width: 390, height: 844 })
   const phone = await clickZoomEsc(q, `[data-id="${E.pic}"] [data-test=ws-doc-img]`)
   ok('on a phone the picture fills the width less the 16px gutter, ratio kept, inside', phone.open && Math.abs(phone.x - 16) < 1 && inside(phone) && ratioOk(phone, 3), phone)
+  const qv = `[data-id="${E.media}"] video[data-test=ws-doc-media-video]`
+  await q.waitForFunction((v) => document.querySelector(v)?.videoWidth > 0, { timeout: STEP }, qv).catch(() => null)
+  await drawVideo(q, qv)
+  const qvid = await clickZoomEsc(q, qv)
+  ok('on a phone the video fills the width less the 16px gutter, its 64x48 ratio within 1%, inside', qvid.open && qvid.kind === 'video' && Math.abs(qvid.x - 16) < 1 && inside(qvid) && ratioOk(qvid, 64 / 48), qvid)
 } finally {
   await browser.close()
   await server.stop()

@@ -30,22 +30,3 @@ export function zoomFit(w, h, vw, vh) {
   const k = Math.min(aw / w, ah / h)
   return { width: w * k, height: h * k }
 }
-
-const FENCE = /^ {0,3}(`{3,}|~{3,})[ \t]*([^\s`~]*)[^\n]*\n([\s\S]*?)\n {0,3}\1[`~]*[ \t]*$/gm
-
-/**
- * The `n`-th (0-based) fenced code block of a markdown text, as written:
- * its source and its language ('' = none); null when there is no such block.
- * A read paragraph draws every fence as a CodeBlock whose card holds only a
- * preview (20 lines), so the viewer takes the whole source from here.
- * @param {string} body @param {number} n
- * @returns {{ text: string, lang: string } | null}
- */
-export function nthFence(body, n) {
-  if (!(n >= 0)) return null
-  let i = 0
-  for (const m of String(body || '').matchAll(FENCE)) {
-    if (i++ === n) return { text: m[3] ?? '', lang: m[2] ?? '' }
-  }
-  return null
-}

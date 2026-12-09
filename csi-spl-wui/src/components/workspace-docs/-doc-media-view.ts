@@ -100,10 +100,11 @@ export const DocMediaFigure = defineComponent({
       clearTimeout(timer)
     })
 
-    /* a click on the player's controls must not open the paragraph's text */
+    /* a click on an audio player's controls must not open the paragraph's text; a picture's or a video's click
+       goes on to the read paragraph, which enlarges it (SPL-7594, useDocZoom) */
     const stop = (e: Event) => e.stopPropagation()
     function player() {
-      const common = { key: gen.value, ref: el, src: src.value, 'data-test': `ws-doc-media-${p.shown === 'image' ? 'img' : p.shown}`, onError, onClick: stop }
+      const common = { key: gen.value, ref: el, src: src.value, 'data-test': `ws-doc-media-${p.shown === 'image' ? 'img' : p.shown}`, onError, ...(p.shown === 'audio' ? { onClick: stop } : {}) }
       if (p.shown === 'image') return h('img', { ...common, alt: p.caption, loading: 'lazy', onLoad: onLoaded })
       return h(p.shown, { ...common, controls: true, preload: 'metadata', 'aria-label': p.caption || undefined, onLoadedmetadata: onLoaded })
     }

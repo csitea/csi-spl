@@ -421,7 +421,7 @@ const DocZoom = defineAsyncComponent(() => import('./DocZoom.vue'))
 const zoomer = useDocZoom()
 const zoomItem = zoomer.item
 const zoomPara = (e: MouseEvent, it: DocItem) =>
-  zoomer.click(e, it.title || props.title, (el) => ({ ...fenceOf(el, it.body), edit: () => editPara(it.id) }))
+  zoomer.click(e, it.title || props.title, (el) => ({ ...fenceOf(el), edit: () => editPara(it.id) }))
 const zoomCode = (e: MouseEvent, it: DocItem) =>
   zoomer.click(e, it.title || props.title, () => ({ text: attr(it, 'src'), lang: attr(it, 'lang'), edit: () => editCode(it.id) }))
 /* the bar's one status line: an unknown anchor, a copied link */

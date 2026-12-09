@@ -14,9 +14,12 @@ import { storageGetJson, storageSetJson } from './prefs.mjs'
  * A Channels row offers Move to workspace (spec 169 8.5.1) only when its
  * probe said so (workspaceMoveMenu).
  *
- * @param {{ person?: boolean, admin?: boolean, blocked?: boolean, muted?: boolean, pinned?: boolean, channel?: boolean, properties?: boolean, deletable?: boolean, archivable?: boolean, moveUp?: boolean, moveDown?: boolean, workspaceMove?: boolean }} [opts]
+ * Spec 187 6.2 (D21, row S8): a Channels row offers Scheduled tasks to every
+ * member (`tasks`): the one dialog, listing that channel's tasks.
+ *
+ * @param {{ person?: boolean, admin?: boolean, blocked?: boolean, muted?: boolean, pinned?: boolean, channel?: boolean, properties?: boolean, deletable?: boolean, archivable?: boolean, moveUp?: boolean, moveDown?: boolean, workspaceMove?: boolean, tasks?: boolean }} [opts]
  */
-/** @returns {{ id: string, icon: 'open' | 'copy' | 'check' | 'ban' | 'user-check' | 'bell' | 'bell-off' | 'pin' | 'x' | 'trash' | 'settings' | 'archive' | 'chevron-up' | 'chevron-down' | 'move', labelKey: string }[]} */
+/** @returns {{ id: string, icon: 'open' | 'copy' | 'check' | 'ban' | 'user-check' | 'bell' | 'bell-off' | 'pin' | 'x' | 'trash' | 'settings' | 'archive' | 'chevron-up' | 'chevron-down' | 'move' | 'calendar', labelKey: string }[]} */
 export function rowMenuItems(unread, opts = {}) {
   const o = opts && typeof opts === 'object' ? opts : {}
   const items = [
@@ -33,6 +36,7 @@ export function rowMenuItems(unread, opts = {}) {
     if (o.moveUp) items.push({ id: 'move-up', icon: 'chevron-up', labelKey: 'sidebar.row_menu.move_up' })
     if (o.moveDown) items.push({ id: 'move-down', icon: 'chevron-down', labelKey: 'sidebar.row_menu.move_down' })
     if (o.properties) items.push({ id: 'properties', icon: 'settings', labelKey: 'sidebar.row_menu.properties' })
+    if (o.tasks) items.push({ id: 'scheduled-tasks', icon: 'calendar', labelKey: 'tasks.menu' })
     /* spec 169 8.5.1: the operator workspace's biz owner only, as the hub's probe answered */
     if (o.workspaceMove) items.push({ id: 'move-workspace', icon: 'move', labelKey: 'sidebar.row_menu.move_to_workspace' })
     /* rdb 0092: its creator only (canDeleteChannel); a confirm, then hide + reserve */

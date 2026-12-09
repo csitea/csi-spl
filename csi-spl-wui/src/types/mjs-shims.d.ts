@@ -287,6 +287,18 @@ declare module '~/utils/spool-client.mjs' {
     linkIssueDiscussion(ref: string, discussion: string): Promise<{ issue: import('~/utils/issues.mjs').Issue }>
     unlinkIssueDiscussion(ref: string, taskId: string): Promise<{ issue: import('~/utils/issues.mjs').Issue }>
     createIssueLabel(opts: { name: string, color?: string }): Promise<{ label: import('~/utils/issues.mjs').IssueLabel }>
+    /** spec 187 S8 (9.1.5): the workspace's scheduled tasks, filtered to one object's */
+    listTasks(filter?: import('~/utils/scheduled-tasks').TaskListFilter): Promise<{ tasks: import('~/utils/scheduled-tasks').ScheduledTask[] }>
+    /** POST /v1/tasks (id '') or PUT /v1/tasks/{id} */
+    saveTask(id: string, body: Record<string, unknown>): Promise<import('~/utils/scheduled-tasks').ScheduledTask>
+    deleteTask(id: string): Promise<unknown>
+    runTaskNow(id: string): Promise<unknown>
+    listTaskRuns(id: string): Promise<{ task_id: string, runs: import('~/utils/scheduled-tasks').TaskRun[] }>
+    previewTask(opts: { object: string, where?: string[], q?: string }): Promise<{ count: number, more: boolean }>
+    /** spec 187 5.1 (D10): the instance level, 403 not_allowed to all but the instance-admin workspace's admins */
+    instanceTasks(op: 'settings' | 'put-settings' | 'tasks' | 'save' | 'delete' | 'runs', a?: unknown, b?: unknown): Promise<{ settings?: Record<string, unknown>, tasks?: import('~/utils/scheduled-tasks').ScheduledTask[], runs?: import('~/utils/scheduled-tasks').TaskRun[] } | null>
+    /** spec 187 4.3.1 (D19): add (on) or remove a catalogue label on a topic or a message */
+    setObjectLabel(kind: 'topic' | 'message', id: string, labelId: string, on: boolean): Promise<unknown>
     /** spec 062 §4.2: the viewer's flow events (a page, or the counts alone). */
     listFlow(opts?: { limit?: number, before?: string, kind?: string, countsOnly?: boolean, self?: string, member?: string, fold?: boolean }): Promise<{
       events: Array<Record<string, unknown>>
@@ -914,7 +926,7 @@ declare module '~/utils/msg-ai-actions.mjs' {
 }
 
 declare module '~/utils/msg-menu.mjs' {
-  export function msgMenuItems(opts?: { editable?: boolean, mergePrev?: boolean, mergeNext?: boolean, parent?: boolean, parentKind?: 'dm' | 'channel' | 'issue' | '', topic?: boolean, topicArchive?: boolean, topicDelete?: boolean, touch?: boolean, kind?: boolean, moveChannel?: boolean, moveTopic?: boolean, mergeTopic?: boolean, promoteTopic?: boolean, makeIssue?: boolean, toTask?: boolean, paneArchive?: boolean, hide?: boolean, note?: boolean, pdf?: boolean, topicPdf?: boolean, loops?: boolean, editTags?: boolean, pause?: { paused: boolean, allowed: boolean }, locks?: Partial<import('~/utils/topic-menu.mjs').TopicMenuLocks> }): { id: 'reply' | 'react' | 'open' | 'parent' | 'edit' | 'copy' | 'copy-text' | 'kind' | 'merge-prev' | 'merge-next' | 'move-channel' | 'move-topic' | 'merge-topic' | 'promote-topic' | 'edit-tags' | 'make-task' | 'make-issue' | 'hide-flow' | 'add-to-note' | 'export-pdf' | 'export-topic-pdf' | 'topic-pause' | 'topic-resume' | 'topic-loops' | 'delete' | 'archive' | 'delete-topic', icon: 'reply' | 'smile' | 'open' | 'parent' | 'pencil' | 'copy' | 'tag' | 'issues' | 'merge' | 'move' | 'trash' | 'archive' | 'delete' | 'eye-off' | 'notes' | 'file-text' | 'refresh' | 'pause' | 'play', labelKey: string, disabled?: boolean, hintKey?: string }[]
+  export function msgMenuItems(opts?: { editable?: boolean, mergePrev?: boolean, mergeNext?: boolean, parent?: boolean, parentKind?: 'dm' | 'channel' | 'issue' | '', topic?: boolean, topicArchive?: boolean, topicDelete?: boolean, touch?: boolean, kind?: boolean, moveChannel?: boolean, moveTopic?: boolean, mergeTopic?: boolean, promoteTopic?: boolean, makeIssue?: boolean, toTask?: boolean, paneArchive?: boolean, hide?: boolean, note?: boolean, pdf?: boolean, topicPdf?: boolean, loops?: boolean, tasks?: boolean, editTags?: boolean, pause?: { paused: boolean, allowed: boolean }, locks?: Partial<import('~/utils/topic-menu.mjs').TopicMenuLocks> }): { id: 'reply' | 'react' | 'open' | 'parent' | 'edit' | 'copy' | 'copy-text' | 'kind' | 'merge-prev' | 'merge-next' | 'move-channel' | 'move-topic' | 'merge-topic' | 'promote-topic' | 'edit-tags' | 'make-task' | 'make-issue' | 'hide-flow' | 'add-to-note' | 'export-pdf' | 'export-topic-pdf' | 'topic-pause' | 'topic-resume' | 'topic-loops' | 'topic-tasks' | 'delete' | 'archive' | 'delete-topic', icon: 'reply' | 'smile' | 'open' | 'parent' | 'pencil' | 'copy' | 'tag' | 'issues' | 'merge' | 'move' | 'trash' | 'archive' | 'delete' | 'eye-off' | 'notes' | 'file-text' | 'refresh' | 'pause' | 'play' | 'calendar', labelKey: string, disabled?: boolean, hintKey?: string }[]
   export function parentLabelKey(kind: string | null | undefined): string
   export function messageLink(msg: unknown, pathFor: (path: string) => string): string
   export function topicPaneLink(msg: unknown, where?: { path?: string, query?: Record<string, unknown>, currentTaskId?: string }): string

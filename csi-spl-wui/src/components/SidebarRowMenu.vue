@@ -84,6 +84,7 @@ import { usePhone } from '~/composables/useTouchUi'
 import type { UiIconName } from '~/utils/uiIcons'
 import { useAddToNote } from '~/composables/useAddToNote'
 import { ADD_TO_NOTE_ID, channelNoteLink } from '~/utils/add-to-note.mjs'
+import { useScheduledTasksDialog } from '~/composables/useScheduledTasksDialog'
 
 const props = defineProps<{
   menuId: string
@@ -151,10 +152,13 @@ const baseItems = computed(() => rowMenuItems(!!props.unread, {
   moveUp: props.moveUp,
   moveDown: props.moveDown,
   workspaceMove: move.value.allowed,
+  /* spec 187 D21: every member; the dialog lists this channel's tasks */
+  tasks: Boolean(channelId.value),
 }))
 type RowItem = { id: string, icon: UiIconName, labelKey: string, groupKey?: string }
 /* spec 155 B8: the row's channel id is its menu id after 'ch:' (ChannelSidebar) */
 const note = useAddToNote()
+const tasksDialog = useScheduledTasksDialog()
 const channelId = computed(() => (props.channel && props.menuId.startsWith('ch:') ? props.menuId.slice(3) : ''))
 const items = computed<RowItem[]>(() => {
   const list: RowItem[] = [...baseItems.value]
@@ -295,6 +299,8 @@ function choose(id: string) {
     emit('moveUp')
   } else if (id === 'move-down') {
     emit('moveDown')
+  } else if (id === 'scheduled-tasks') {
+    tasksDialog.open({ kind: 'channel', id: channelId.value, title: props.name })
   } else if (id === ADD_TO_NOTE_ID) {
     note.open(channelNoteLink({ id: channelId.value, name: props.name }, note.workspace()))
   } else {

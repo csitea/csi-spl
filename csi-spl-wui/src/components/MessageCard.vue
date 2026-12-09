@@ -506,6 +506,7 @@
       pdf
       :topic-pdf="topicPdf"
       :loops="showTopicLoops"
+      :tasks="showTopicTasks"
       :edit-tags="tagsEditable"
       :pause="menuPause"
       :topic-select="topicSelect"
@@ -855,6 +856,8 @@ const paneArchiveReply = computed(() => inPane.value && !props.topicMenu && show
 const topicPdf = computed(() => Boolean(props.topicMenu) && !inPane.value && Boolean(props.msg.task_id))
 const showTopicLoops = computed(() => Boolean(props.topicMenu) && mayArchiveTopic(props.msg, editorId.value, access.me))
 const loopsOpen = ref(false)
+/* spec 187 6.2 (D21): a channel topic card's Scheduled tasks, for every member */
+const showTopicTasks = computed(() => Boolean(props.topicMenu) && Boolean(props.msg.task_id) && Boolean(props.msg.channel))
 const kindSettable = computed(() => canSetKind(props.msg, editorId.value, access.me?.role ?? null))
 /* t1 5ea2e615 (owner db5ed497): a workspace owner makes an issue of a blocker */
 const canMakeIssue = computed(() => ownerAllows(access.me) && String(props.msg.kind || '') === 'blocker')

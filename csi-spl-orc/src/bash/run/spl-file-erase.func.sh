@@ -110,31 +110,40 @@ spl_file_erase_sudo() {
 # every real home (passwd + the /home and /mnt/data/home dirs) and the shared
 # spool/tmp/work trees; the org's var dir (SPL_VAR_ORG_DIR) and the dir above
 # the org dir (SPL_ORG_DIR's parent) come from spl_run_paths, never a literal.
+# Candidates travel NUL-delimited, so a newline in a value or a dir name never
+# splits one candidate into several roots.
 spl_file_erase_roots() {
   if [[ -n "${FILE_ERASE_ROOTS:-}" ]]; then
-    tr ':' '\n' <<<"$FILE_ERASE_ROOTS" | while read -r d; do spl_file_erase_root_canon "$d"; done | sort -u
+    printf '%s:' "$FILE_ERASE_ROOTS" | tr ':' '\0' | spl_file_erase_root_canon_all
     return 0
   fi
   declare -F spl_run_paths >/dev/null || source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../../lib/bash/funcs/spl-run-paths.func.sh"
   spl_run_paths || echo "WARN no tree for spl_run_paths: the org's var and work roots are not searched (set FILE_ERASE_ROOTS)" >&2
   {
-    getent passwd 2>/dev/null | awk -F: '$3 == 0 || $3 >= 1000 { print $6 }'
-    ls -d /home/* /mnt/data/home/* 2>/dev/null
-    printf '%s\n' /root /var/spool-hub /var/tmp /tmp
-    [[ -n "${SPL_VAR_ORG_DIR:-}" ]] && printf '%s\n' "$SPL_VAR_ORG_DIR"
-    [[ -n "${SPL_ORG_DIR:-}" ]] && printf '%s\n' "${SPL_ORG_DIR%/*}"
-  } | while read -r d; do spl_file_erase_root_canon "$d"; done | sort -u
+    getent passwd 2>/dev/null | awk -F: '$3 == 0 || $3 >= 1000 { print $6 }' | tr '\n' '\0'
+    printf '%s\0' /home/* /mnt/data/home/* /root /var/spool-hub /var/tmp /tmp
+    [[ -n "${SPL_VAR_ORG_DIR:-}" ]] && printf '%s\0' "$SPL_VAR_ORG_DIR"
+    [[ -n "${SPL_ORG_DIR:-}" ]] && printf '%s\0' "${SPL_ORG_DIR%/*}"
+  } | spl_file_erase_root_canon_all
+}
+
+# spl_file_erase_root_canon_all <NUL-delimited candidates on stdin> -> the
+# canonical roots, one per line, sorted and unique.
+spl_file_erase_root_canon_all() {
+  local d
+  while IFS= read -r -d '' d; do spl_file_erase_root_canon "$d"; done | sort -u
 }
 
 # spl_file_erase_root_canon <dir> -> its canonical path, for an existing dir
 # given as an absolute path that does not resolve to /; nothing otherwise. So
 # //, a dotdot chain up to /, a symlink to / and a relative path (which would
-# follow the cwd) are never searched.
+# follow the cwd) are never searched, nor a path with a newline in it (given
+# or resolved), which the one-per-line root list would split.
 spl_file_erase_root_canon() {
   local c
-  [[ "$1" == /* && -d "$1" ]] || return 0
+  [[ "$1" == /* && "$1" != *$'\n'* && -d "$1" ]] || return 0
   c="$(readlink -f -- "$1")"
-  [[ "$c" == /?* ]] && echo "$c"
+  [[ "$c" == /?* && "$c" != *$'\n'* ]] && printf '%s\n' "$c"
   return 0
 }
 

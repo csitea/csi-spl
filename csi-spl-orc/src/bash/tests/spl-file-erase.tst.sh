@@ -16,6 +16,11 @@
 #      dir above the org dir from spl_run_paths: a fake <b>/opt/acme/acme-app
 #      tree gets <b>/var/acme and <b>/opt, never this box's own; no tree: a
 #      WARN on stderr and the fixed roots still listed
+#   9. CONTROL: a root that resolves to /, or a relative one (it would follow
+#      the cwd), is never a root; a trailing slash gives the canonical form
+#  10. CONTROL: a newline (in FILE_ERASE_ROOTS, SPL_VAR_ORG_DIR, SPL_ORG_DIR or
+#      a symlink's canonical target) never splits one candidate into several
+#      roots, and leading blanks are not stripped into an absolute path
 # All ids are synthetic; no gcloud, curl or rm leaves the stubs.
 #------------------------------------------------------------------------------
 set -uo pipefail
@@ -136,7 +141,7 @@ grep -q 'WARN no tree for spl_run_paths' <<<"$o" && grep -qx /tmp <<<"$o" && pas
 
 # --- 9. CONTROL: a root that resolves to / or follows the cwd is never searched (r18-05 W1) ---
 mkdir -p "$T/cwd/relorg" "$T/cwd/relvar"; ln -sfn / "$T/to-root"
-noroot() { ! grep -qx / <<<"$1" && ! grep -qxF -- "$2" <<<"$1"; }
+noroot() { ! grep -qx / <<<"$1" && ! grep -qxF -- "$2" <<<"$1" && ! grep -qF -- "$T/cwd" <<<"$1"; }
 for bad in / // "$B/var/acme/../../../../../../../../.." "$T/to-root" relvar; do
   o=$(cd "$T/cwd" && roots APP_PATH="$B/opt/acme/acme-app" SPL_VAR_ORG_DIR="$bad" 2>/dev/null)
   noroot "$o" "$bad" && pass "9. SPL_VAR_ORG_DIR=$bad: neither it nor / is a root" || fail "9. SPL_VAR_ORG_DIR=$bad emitted: $o"
@@ -151,6 +156,23 @@ o=$(roots APP_PATH="$B/opt/acme/acme-app" SPL_VAR_ORG_DIR= 2>/dev/null)
 grep -qxF "$B/var/acme" <<<"$o" && pass "9. an empty SPL_VAR_ORG_DIR is refilled from the tree" || fail "9. empty value: $o"
 o=$(cd "$T/cwd" && SNIPPET='spl_file_erase_roots' in_orc FILE_ERASE_ROOTS="/:$T/to-root:relvar:$B/alt/" 2>/dev/null)
 [[ "$o" == "$B/alt" ]] && pass "9. FILE_ERASE_ROOTS gets the same refusal, canonical form" || fail "9. FILE_ERASE_ROOTS: $o"
+
+# --- 10. CONTROL: a newline never splits one candidate into several roots (r18-05 W1, a-228) ---
+NL="$T/nl"$'\n'"/"$'\n'"y"; NE="$T/ne"$'\n'"/etc"
+mkdir -p "$NL" "$NE" "$T/cwd/y" "$B/spaced "; ln -sfn "$NL" "$T/link-nl"; ln -sfn "$NE" "$T/link-ne"
+safe() { ! grep -qx / <<<"$1" && ! grep -qx y <<<"$1" && ! grep -qx /etc <<<"$1" && ! grep -qF -- "$T/nl" <<<"$1" && ! grep -qF -- "$T/ne" <<<"$1"; }
+for v in "$T/link-nl" "$T/link-ne" $'/nonexistent\n/etc' $'/nonexistent\n/\ny'; do
+  o=$(cd "$T/cwd" && SNIPPET='spl_file_erase_roots' in_orc FILE_ERASE_ROOTS="$v" 2>/dev/null)
+  [[ -z "$o" ]] && pass "10. FILE_ERASE_ROOTS=${v//$'\n'/\\n}: no root" || fail "10. FILE_ERASE_ROOTS=${v//$'\n'/\\n} emitted: $o"
+  o=$(cd "$T/cwd" && roots APP_PATH="$B/opt/acme/acme-app" SPL_VAR_ORG_DIR="$v" 2>/dev/null)
+  safe "$o" && pass "10. SPL_VAR_ORG_DIR=${v//$'\n'/\\n}: no /, y or /etc" || fail "10. SPL_VAR_ORG_DIR=${v//$'\n'/\\n} emitted: $o"
+done
+o=$(cd "$T/cwd" && roots APP_PATH="$B/opt/acme/acme-app" SPL_ORG_DIR=$'/nonexistent\n/etc/sub' 2>/dev/null)
+safe "$o" && pass "10. SPL_ORG_DIR with a newline: no /etc" || fail "10. SPL_ORG_DIR newline emitted: $o"
+o=$(roots APP_PATH="$B/opt/acme/acme-app" SPL_VAR_ORG_DIR=" /etc" 2>/dev/null)
+! grep -qx /etc <<<"$o" && pass "10. SPL_VAR_ORG_DIR=' /etc' (leading blank): not /etc" || fail "10. leading blank stripped: $o"
+o=$(SNIPPET='spl_file_erase_roots' in_orc FILE_ERASE_ROOTS="$B/spaced " 2>/dev/null)
+[[ "$o" == "$B/spaced " ]] && pass "10. a dir ending in a blank is kept as is" || fail "10. trailing-blank dir: '$o'"
 
 (( fails == 0 )) || { echo "FAILED: $fails"; exit 1; }
 echo "ALL PASS"

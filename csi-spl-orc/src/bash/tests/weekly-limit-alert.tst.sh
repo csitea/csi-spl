@@ -20,6 +20,8 @@
 #      under it contradicts posts ONE alarm naming both, until they agree
 #  12. (SPL-5604) the disagree and lapse alarms hold a kind with its own weekly
 #      mark to that mark, a kind with none to weekly_max_pct
+#  13. (SPL-7587) a kind in vendor_no_weekly_limit (grok) ends "no weekly hold",
+#      never "skip a box"; a limited kind keeps the skip line
 #   RED CONTROL: the same "90 again" tick with the state file gone posts a
 #   second line, so case 1's "nothing" is the state's doing.
 #------------------------------------------------------------------------------
@@ -222,6 +224,23 @@ lap12() {  # KIND KEPT_PCT -> the lapse posts for KIND, kept 12 h ago, nothing r
 [ "$(lap12 grok 92)" = 0 ] && pass "12. RED CONTROL N2: grok kept 92 under its own 95 mark lapses -> no lapse alarm (it held nothing)" || fail "12. lapse grok 92: $(cat "$T/posts")"
 [ "$(lap12 grok 96)" = 1 ] && pass "12. grok kept 96 at its 95 mark lapses -> the lapse alarm" || fail "12. lapse grok 96: $(cat "$T/posts")"
 [ "$(lap12 mistral 92)" = 1 ] && pass "12. CONTROL a kind with no own mark: kept 92 lapses -> the lapse alarm" || fail "12. lapse mistral 92: $(cat "$T/posts")"
+
+# 13. (SPL-7587) a kind the cnf lists in env.box.quota.vendor_no_weekly_limit
+# (the repo cnf: grok, SPL-7137) has no weekly hold: its line still posts the
+# %, then says so, never "skip a box". A limited kind (claude) keeps the line.
+: >"$T/posts"; rm -f "$T/st.tsv"
+tick "grok:95" WEEKLY_ALERT_KINDS=grok >/dev/null
+want="**WEEKLY LIMIT** grok on box-a: 95% of its weekly limit used (crossed 95%), reset time unknown. No weekly hold on new grok lanes (env.box.quota.vendor_no_weekly_limit)."
+[ "$(n)" = 1 ] && grep -qF "$want" "$T/posts" && ! grep -q 'skip a box' "$T/posts" &&
+  pass "13. RED (skip a box before SPL-7587) grok in vendor_no_weekly_limit -> the % and no weekly hold" || fail "13. grok tail ($(n): $(cat "$T/posts"))"
+: >"$T/posts"; rm -f "$T/st.tsv"
+tick "claude:95@$FUT" WEEKLY_ALERT_KINDS=claude >/dev/null
+[ "$(n)" = 1 ] && grep -qE '\. New claude lanes skip a box at [0-9]+%\+ \(env\.box\.quota\.[a-z_.]+\)\.$' "$T/posts" && ! grep -q 'no weekly hold' "$T/posts" &&
+  pass "13. CONTROL a limited kind (claude) keeps the skip line" || fail "13. claude tail ($(n): $(cat "$T/posts"))"
+: >"$T/posts"; rm -f "$T/st.tsv"; printf 'env:\n  box:\n    quota:\n      vendor_no_weekly_limit: [mistral]\n' >"$T/cnf13.yaml"
+tick "grok:95" WEEKLY_ALERT_KINDS=grok SPL_CNF="$T/cnf13.yaml" >/dev/null
+[ "$(n)" = 1 ] && grep -qF '. New grok lanes skip a box at ' "$T/posts" && ! grep -q 'no weekly hold' "$T/posts" &&
+  pass "13. RED CONTROL a cnf that does not list grok -> grok keeps the skip line (SPL_CNF wins)" || fail "13. unlisted grok ($(n): $(cat "$T/posts"))"
 
 # 8. the cron row
 grep -qE "^weekly-limit-alert +\| \*/5 \* \* \* \* +\| src/bash/scripts/weekly-limit-alert-cron.sh +\| weekly-limit-alert/cron.log" "$PROJ_ROOT/cnf/box-crons/box-crons.manifest" \

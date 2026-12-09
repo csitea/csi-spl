@@ -857,7 +857,11 @@ non-intelligence alert to warn when the weekly limit approaches 90% , 95% and
   capture each pass, and a static banner rolled it forward.
 - **One line per crossing**, kind `note` in `#alerts` (as the asks timer
   posts): `**WEEKLY LIMIT** <kind> on <box>: <pct>% of its weekly limit used
-  (crossed <threshold>%), resets <UTC time>` (or `reset time unknown`). A jump
+  (crossed <threshold>%), resets <UTC time>` (or `reset time unknown`), then
+  `New <kind> lanes skip a box at <N>%+ (env.box.quota.<key>)`. A kind in
+  `env.box.quota.vendor_no_weekly_limit` (grok, SPL-7137) is never held by the
+  box pick, so its line still names the % but ends `No weekly hold on new
+  <kind> lanes (env.box.quota.vendor_no_weekly_limit)` (SPL-7587). A jump
   over two thresholds posts one line, for the higher.
 - **Once per threshold per kind per box per reset week**: the state file
   (`$XDG_STATE_HOME/csi-spl/weekly-limit-alert.tsv`, default

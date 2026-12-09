@@ -72,7 +72,15 @@ run 14 days on prd, before the next lazy-load round is planned.
 
 ## 5. Cost on the first screen
 
-Measured on one box, A/B on the same tree (`nuxt generate` in the
-`wui-generate` env of `.github/workflows/10_ci-quality.yml`, node v22.23.5,
-`perf-budget.py bundle`, n=1 per arm): see the commit body of the web UI
-half for the numbers.
+Measured on one box, A/B (`nuxt generate` in the `wui-generate` env of
+`.github/workflows/10_ci-quality.yml`, node v22.23.5, `perf-budget.py
+bundle`, n=1 per arm; A = master `84594500`, B = A + the web UI half):
+
+| set | A | B | delta |
+|---|---:|---:|---:|
+| `200.html` (`ci_initial_gzip_kb`), 3 chunks | 444,831 B raw, 154.0 KB gz | 444,831 B raw, 154.0 KB gz | +0 B raw (gzip -3 B, chunk-name noise) |
+| `index.html` (`ci_home_gzip_kb`), 110 chunks | 965,948 B raw, 347.4 KB gz | 965,948 B raw, 347.4 KB gz | +0 B raw (gzip -3 B) |
+| the counter chunk | - | 4,574 B raw, 1,944 B gz, named by no HTML document | loaded on demand |
+| the RUM collector chunk (`prefetch`, outside both sets) | 9,019 B raw | 9,377 B raw | +358 B raw |
+
+`chunk-cycles.mjs`: 0 cycles in both arms.

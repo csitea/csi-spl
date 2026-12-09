@@ -33,6 +33,7 @@
 
 import { MOBILE_STACK_QUERY } from './mobile-stack.mjs'
 import { afterPaint, perfAttach, perfMark, perfMarkReset } from './perf-mark.mjs'
+import { perfWhenIdle } from './perf-idle.mjs'
 
 export { perfMark }
 
@@ -365,6 +366,25 @@ export function createPerfCollector(opts) {
 }
 
 /**
+ * The usage counter (SPL-7607) rides on the collector's start, in one more
+ * idle slot and its own chunk, so it adds nothing to the first screen. It
+ * counts every tab, whatever the timing sample rate; once per tab.
+ * @param {string} url the samples URL; the counter posts beside it
+ * @param {{ credentials?: 'include'|'omit'|(() => string), ready?: () => boolean, win?: any }} opts
+ */
+function startUiUsageIdle(url, opts) {
+  if (usageStarted) return
+  usageStarted = true
+  const usageUrl = url.replace(/\/samples$/, '/ui-counts')
+  perfWhenIdle(() => {
+    void import('./ui-usage-counter.mjs').then(({ startUiUsage }) => {
+      startUiUsage({ url: usageUrl, credentials: opts.credentials, ready: opts.ready, win: opts.win })
+    }).catch(() => { /* no usage counter for this tab */ })
+  }, { win: opts.win })
+}
+let usageStarted = false
+
+/**
  * Start the tab's collector and wire its page events. One per tab; a second
  * call answers the first. Never throws: null when it does not start.
  * @param {{ url: string, credentials?: 'include'|'omit'|(() => string), build?: string, sampleRate?: number|string, ready?: () => boolean, random?: () => number, win?: any }} opts
@@ -374,6 +394,7 @@ export function startPerfRum(opts) {
     if (active) return active
     const url = String((opts && opts.url) || '')
     if (!/^https?:\/\//.test(url)) return null
+    startUiUsageIdle(url, opts)
     const raw = opts.sampleRate
     const rate = raw === undefined || raw === null || raw === '' ? 1 : Number(raw)
     if (!(rate > 0) || (opts.random || Math.random)() >= rate) return null

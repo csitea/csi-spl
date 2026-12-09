@@ -18,6 +18,12 @@
 #      contiguous in the record, and both pokes rang (rc 0)
 #   2. the pane's lock held by another process past SPOOL_NOTIFY_LOCK_WAIT:
 #      rc 6, a HELD line, and no keystroke at all
+#   3. a desk sidecar (SPOOL_ROOT = its desk spool, SPOOL_FLEET_ROOT = the
+#      box's spool root) racing a local spool-send (SPOOL_ROOT = the box's
+#      spool root): one lock file, under the fleet root, and no interleave
+#      (R7 a-220 W1: the lock came from SPOOL_ROOT, two files, interleaved)
+#   4. a lock dir and file made under umask 077 are still group rw, so
+#      another poker user can open them without a default ACL (R7 N1)
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.inc.sh"
 # shellcheck source=../../../tests/wait-event.inc.sh
@@ -89,5 +95,30 @@ has "2. ... and says it HELD" "poke: HELD - c-900 pane %77: another poke held it
 eq "2. ... and typed nothing into the pane" "" "$(cat "$LOG")"
 : >"$T_TMP/release"
 wait_event 10 pid_gone "$ph"
+
+# --- 3 ------------------------------------------------------------------------------
+: >"$LOG"
+FLEET="$T_TMP/fleet"; DESK="$T_TMP/desk/spool"
+mkdir -p "$FLEET/c-900/inbox" "$DESK/c-900/inbox"
+( SPOOL_ROOT="$DESK" SPOOL_FLEET_ROOT="$FLEET" poke A ) & pa=$!
+( SPOOL_ROOT="$FLEET"; unset SPOOL_FLEET_ROOT; poke B ) & pb=$!
+wait_event 15 pid_gone "$pa"; wait_event 15 pid_gone "$pb"
+wait "$pa" "$pb" 2>/dev/null
+eq "3. the sidecar poker rang (rc 0)" 0 "$(cat "$T_TMP/rc.A" 2>/dev/null)"
+eq "3. the local poker rang (rc 0)" 0 "$(cat "$T_TMP/rc.B" 2>/dev/null)"
+seq_got="$(tr '\n' ' ' <"$LOG")"
+case "$seq_got" in
+  "A -l A Enter B -l B Enter "|"B -l B Enter A -l A Enter ") ok "3. sidecar + local: each -l + Enter contiguous ($seq_got)" ;;
+  *) nok "3. sidecar + local: each -l + Enter contiguous (got: $seq_got)" ;;
+esac
+eq "3. ... one lock file, under the fleet root" "$FLEET/.poke-lock/pane-_77.lock" \
+  "$(find "$FLEET" "$DESK" -name 'pane-_77.lock' 2>/dev/null | tr '\n' ' ' | sed 's/ $//')"
+
+# --- 4 ------------------------------------------------------------------------------
+R4="$T_TMP/r4"; mkdir -p "$R4"
+( umask 077; SPOOL_ROOT="$R4"; unset SPOOL_FLEET_ROOT
+  spool_notify_ring_locked c-900 '%88' "x" >/dev/null 2>&1 )
+eq "4. a lock dir made under umask 077 is group rwx, others none" 770 "$(stat -c %a "$R4/.poke-lock" 2>/dev/null)"
+eq "4. a lock file made under umask 077 is group rw, others none" 660 "$(stat -c %a "$R4/.poke-lock/pane-_88.lock" 2>/dev/null)"
 
 t_done

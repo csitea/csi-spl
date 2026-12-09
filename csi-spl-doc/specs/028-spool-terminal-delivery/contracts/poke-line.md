@@ -118,7 +118,7 @@ case for the one- and two-line messages agents actually send.
 |---|---|---|
 | `0` | typed into the pane | delivered and visible |
 | `5` | no live window carries `<TO>` | delivered; read on the next `spool recv` |
-| `6` | REFUSED: the pane holds unsent typed text, or HELD: its poke lock stayed busy (§3.1) | delivered; never clobbered; the line is queued for a retry |
+| `6` | REFUSED: the pane holds unsent typed text, or HELD: its poke lock stayed busy (§3.1) | delivered; never clobbered; it waits in the inbox. `spool-notify.sh` (the desk sidecar) and `spool-poke-retry.sh` queue the line for a retry; `spool-send.sh` does not, it logs `refused-<kind>` in `lifetime/input.log` and exits 6 |
 | `7` | the pane runs only shells (the agent has exited) | delivered |
 
 Every one of them means the file was written: the notification is the second
@@ -127,8 +127,8 @@ leg, and 002 keeps the file as the record.
 ### 3.1 One poke at a time per pane (SPL-7370)
 
 The composer check, the typing and the `Enter` run under one `flock` per tmux
-pane id, `<SPOOL_ROOT>/.poke-lock/pane-<id>.lock` (the spool root's group ACL
-lets every poker user open it), in `spool_notify_ring_locked`, the one step
+pane id, `<fleet root>/.poke-lock/pane-<id>.lock`, in
+`spool_notify_ring_locked`, the one step
 every poke path goes through. Without it two pokers ringing one pane at once
 (the desk sidecar's post poke and a local `spool-send`) both saw an empty
 composer and dribbled their `send-keys -l` characters into it together; the
@@ -137,7 +137,16 @@ the watchdog took over (c-365 2026-12-05, g-223 2026-11-15). A poke that
 cannot take the lock within `SPOOL_NOTIFY_LOCK_WAIT` seconds (default 5), or
 cannot open it, types nothing: it prints `poke: HELD - …`, returns `6`, and
 the message waits in the inbox. The lock lives in a subshell, so no fd of it
-reaches a daemon the notifier starts. Test:
+reaches a daemon the notifier starts.
+
+The lock root is the box's spool root, from `spool_notify_fleet_root_var`:
+`SPOOL_FLEET_ROOT` when set (a desk sidecar runs with its own desk spool as
+`SPOOL_ROOT` and the box's root there), else `SPOOL_ROOT`, else
+`/var/spool-hub`. So the sidecar and a local `spool-send` take the same lock
+file; built from `SPOOL_ROOT` they took two and still interleaved (R7 a-220
+W1). The dir and the file are made under `umask 007`: group rwx / rw, others
+nothing, so another poker user of the group can open them even on a root
+with no default ACL (R7 N1). Test:
 `csi-spl-orc/src/bash/features/spawn-agents/tests/test-poke-pane-lock.sh`.
 
 ## 4. What it must never do
@@ -171,4 +180,4 @@ reaches a daemon the notifier starts. Test:
   through them and the CLI runs on its own pty.
 - Send more than one line, or a line whose inertness depends on the body.
 
-<!-- version: 1.3.0 · updated: 2026-12-06 · last-edit: 2026-12-06T17:00:00Z -->
+<!-- version: 1.3.1 · updated: 2026-12-09 · last-edit: 2026-12-09T19:05:00Z -->

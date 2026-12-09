@@ -963,14 +963,20 @@ spool_notify_poke_ring() {  # TO LINE [BODY] [FROM]
 # unsent text and every later poke was REFUSED until the watchdog took over
 # (c-365 2026-12-05, g-223 2026-11-15). So the composer check, the
 # typing and the Enter run under ONE flock per tmux pane id, in
-# <SPOOL_ROOT>/.poke-lock/ (the spool root's group ACL lets every poker user
-# open it). A lock still busy after SPOOL_NOTIFY_LOCK_WAIT seconds (default 5)
+# <fleet root>/.poke-lock/: the box's spool root, SPOOL_FLEET_ROOT for a desk
+# sidecar (its SPOOL_ROOT is its own desk spool), else SPOOL_ROOT, so the
+# sidecar and a local spool-send take the SAME lock file (R7 a-220 W1). The
+# dir and the file are made under umask 007, so every poker user of the
+# group can open them even on a root without a default ACL (R7 N1).
+# A lock still busy after SPOOL_NOTIFY_LOCK_WAIT seconds (default 5)
 # types nothing: the message stays in the inbox, the line is printed HELD.
 # The lock lives in a subshell, so no fd of it reaches a daemon the notifier
 # starts later (the retry daemon, the fallback forward).
 spool_notify_pane_lock_var() {  # VAR PANE
-  local __lv="$1" key="${2//[^A-Za-z0-9._-]/_}" d="${SPOOL_ROOT:-/var/spool-hub}/.poke-lock"
-  [ -d "$d" ] || mkdir -p "$d" 2>/dev/null
+  local __lv="$1" key="${2//[^A-Za-z0-9._-]/_}" root="" d
+  spool_notify_fleet_root_var root
+  d="${root:-/var/spool-hub}/.poke-lock"
+  [ -d "$d" ] || ( umask 007; mkdir -p "$d" ) 2>/dev/null || :
   printf -v "$__lv" '%s/pane-%s.lock' "$d" "${key:-none}"
 }
 
@@ -980,7 +986,7 @@ spool_notify_pane_lock_var() {  # VAR PANE
 spool_notify_ring_locked() {  # TO PANE LINE
   local to="$1" pane="$2" line="$3" f rc
   spool_notify_pane_lock_var f "$pane"
-  if ! { : >>"$f"; } 2>/dev/null; then
+  if ! ( umask 007; : >>"$f" ) 2>/dev/null; then
     echo "poke: HELD - ${to} pane ${pane}: its poke lock ${f} cannot be opened; nothing typed, the message waits in its inbox"
     return 1
   fi

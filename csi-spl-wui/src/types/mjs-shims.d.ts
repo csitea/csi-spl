@@ -755,7 +755,7 @@ declare module '~/utils/auth-client.mjs' {
     saveTheme(theme: string): Promise<NativeResult>
     saveSubmitKey(key: string): Promise<NativeResult>
     saveRailOrder(order: string[] | null): Promise<NativeResult>
-    saveViewPref(key: 'message_order' | 'composer_position' | 'issues_view' | 'close_buttons' | 'email_client' | 'phone_app', value: string | null): Promise<NativeResult>
+    saveViewPref(key: 'message_order' | 'composer_position' | 'issues_view' | 'close_buttons' | 'email_client' | 'phone_app' | 'list_tab', value: string | null): Promise<NativeResult>
     saveIssueColumns(cols: Record<string, number> | null, opts?: { keepalive?: boolean }): Promise<NativeResult>
     switchTenant(tenant: string): Promise<NativeResult>
     providers(): Promise<string[]>
@@ -794,7 +794,7 @@ declare module '~/utils/auth-client-core.mjs' {
     saveTheme(theme: string): Promise<NativeResult>
     saveSubmitKey(key: string): Promise<NativeResult>
     saveRailOrder(order: string[] | null): Promise<NativeResult>
-    saveViewPref(key: 'message_order' | 'composer_position' | 'issues_view' | 'close_buttons' | 'email_client' | 'phone_app', value: string | null): Promise<NativeResult>
+    saveViewPref(key: 'message_order' | 'composer_position' | 'issues_view' | 'close_buttons' | 'email_client' | 'phone_app' | 'list_tab', value: string | null): Promise<NativeResult>
     saveIssueColumns(cols: Record<string, number> | null, opts?: { keepalive?: boolean }): Promise<NativeResult>
     switchTenant(tenant: string): Promise<NativeResult>
     providers(): Promise<string[]>

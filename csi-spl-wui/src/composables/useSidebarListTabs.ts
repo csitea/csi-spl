@@ -28,16 +28,24 @@ export function useSidebarListTabs(o: Opts) {
   const session = useSessionStore()
   const auth = useAuthClient()
   const route = useRoute()
+  const mock = String(useRuntimeConfig().public.useMock) !== '0'
 
   /* the remembered tab is restored once, when the session's claims arrive */
   let restored = false
 
   const listTabs = (LIST_TABS as readonly ChannelsSub[]).map((id) => ({ id, labelKey: LABELS[id] }))
 
+  /* The save lives here, in the sidebar's chunk, not in the auth client or
+     the session store: both are on the first screen, whose budget has no
+     room (ci_initial_gzip_kb). saveViewPref PUTs any one preference key;
+     the e2e mock keeps the pick in its session claims, so a reload reads it. */
   function remember(id: ChannelsSub) {
-    if ((session.claims?.list_tab ?? null) === id) return
-    session.setListTab(id)
-    void auth.saveListTab(id).catch(() => null)
+    if (!session.claims || session.claims.list_tab === id) return
+    session.claims = { ...session.claims, list_tab: id }
+    const saved = mock
+      ? import('~/utils/act-as-mock.mjs').then((m) => m.mockSaveClaims({ list_tab: id }))
+      : auth.saveViewPref('list_tab', id)
+    void saved.catch(() => null)
   }
 
   async function pickListTab(id: ChannelsSub) {

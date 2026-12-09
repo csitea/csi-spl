@@ -543,8 +543,6 @@
     "channels": "Kanalid",
     "channels_tabs_label": "Kanalid, sildid või hiljutised",
     "recent": "Hiljutised",
-    "recent_empty": "Viimase 24 tunni jooksul pole ühtegi teemat avatud.",
-    "recent_visits": "Avamisi viimase 24 tunni jooksul: {n}",
     "topic_tags": "Sildid",
     "direct_messages": "Otsesõnumid",
     "messages": "Sõnumid",
@@ -583,8 +581,7 @@
       "topic_tags": "Selle tööruumi teemadele lisatud sildid, järjestatud kasutuse järgi. Klõpsa sildil, et näha selle teemasid kõigist kanalitest. Sildi kõrval olev + lisab selle filtrisse, nii et kuvatakse ainult teemad, millel on kõik valitud sildid; Ctrl või Cmd + klõps teeb sama.",
       "direct_messages": "Klõpsake inimest või botti, et avada vestlus. Menüü saab blokeerida, vaigistada või kinnitada, ja administraator saab ka eemaldada. Lohistage rida, et seada järjekord; uus inimene jääb seatud ridade alla.",
       "agents": "Klõpsa agendil, et näha, mis see on — Claude, Antigravity, Grok või Qwen — millisel boxil see töötab ja kas on võrgus. Lohista sektsiooni ikooni, et määrata, kus Agendid asub.",
-      "boxes": "Klõpsake boxi, et näha, kes sellel on — inimesed ja agendid — ja kas see on võrgus. Lohistage sektsiooni ikooni, et määrata, kus Boxes asub.",
-      "recent": "Teemad, mida avasid viimase 24 tunni jooksul kõige sagedamini, enim avatud eespool. Klõpsa teemal, et see avada."
+      "boxes": "Klõpsake boxi, et näha, kes sellel on — inimesed ja agendid — ja kas see on võrgus. Lohistage sektsiooni ikooni, et määrata, kus Boxes asub."
     },
     "row_muted": "{name} on selles brauseris vaigistatud: klõpsa, et heli sisse lülitada",
     "row_menu": {
@@ -644,6 +641,11 @@
     "reporting": "Aruanded",
     "notes": "Märkmed",
     "expenses": "Kulud"
+  },
+  "recent_tab": {
+    "empty": "Viimase 24 tunni jooksul pole ühtegi teemat avatud.",
+    "visits": "Avamisi viimase 24 tunni jooksul: {n}",
+    "help": "Teemad, mida avasid viimase 24 tunni jooksul kõige sagedamini, enim avatud eespool. Klõpsa teemal, et see avada."
   },
   "topic_tags": {
     "empty": "Ühelgi teemal pole veel silti.",

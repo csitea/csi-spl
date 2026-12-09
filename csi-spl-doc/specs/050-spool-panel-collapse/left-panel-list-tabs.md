@@ -72,8 +72,16 @@ Tests: `TestRecentTopicsLast24Hours` (memory and Postgres),
   names and the mock's ranking `src/utils/recent-topics.mjs`.
 - Recent: `src/components/SidebarRecentTopics.vue`, mounted the first time
   the tab opens (as Tags); its rows `src/composables/useRecentTopics.ts`.
+- Recent loads only when its tab is first clicked (owner form 90ead457,
+  answer B): its chunk is prefetched at idle, never modulepreloaded; its
+  words (`recent_tab.*`) and its hover help (`SidebarRecentTip.vue`) wait
+  for the on-demand catalogue (`ON_DEMAND_COMPONENTS` in
+  `src/utils/i18n-first-screen.mjs`), with a short "Loading" in the panel
+  until they are in; the stores load the visit hook
+  (`src/utils/topic-visit.ts`) with `import()`.
 - Tests: `tests/unit/recent-topics.test.mjs`; e2e
   `tests/e2e/left-panel-list-tabs.test.mjs` (1440 px and a 390 px phone: the
   three tabs in order, Recent's ranking and its 24 hour cut, a row opens its
-  topic and counts, the picked tab survives a reload) and
+  topic and counts, the picked tab survives a reload, and no first-screen
+  chunk of `/` or `/200.html` holds Recent's code or words) and
   `tests/e2e/topic-tags-sidebar.test.mjs` (the strip's keys).

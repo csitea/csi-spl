@@ -322,7 +322,8 @@
         </div>
         <span id="sidebar-help-channels-tip" class="sidebar-help__tip" role="tooltip">{{ t('sidebar.help.channels') }}</span>
         <span id="sidebar-help-tags-tip" class="sidebar-help__tip" role="tooltip">{{ t('sidebar.help.topic_tags') }}</span>
-        <span id="sidebar-help-recent-tip" class="sidebar-help__tip" role="tooltip">{{ t('sidebar.help.recent') }}</span>
+        <!-- SPL-7385: Recent's help, on demand with its words (form 90ead457 B) -->
+        <LazySidebarRecentTip v-if="te('recent_tab.visits')" />
       </div>
       <!-- tags are made on a topic (form dece6b4a #3A), never here -->
       <button
@@ -413,8 +414,20 @@
     </div>
     <!-- spec 196 3.1: lazy, so / and /lobby load no tag code (built on first open, then kept) -->
     <LazySidebarTopicTags v-if="tagsSubBuilt" v-show="channelsSub === 'tags'" />
-    <!-- SPL-7385: Recent, lazy as Tags (built on first open, then kept) -->
-    <LazySidebarRecentTopics v-if="recentSubBuilt" v-show="channelsSub === 'recent'" />
+    <!-- SPL-7385 (owner form 90ead457 answer B): Recent loads only when its tab
+         is first clicked: its chunk (prefetch only, never modulepreload) and
+         its words (ON_DEMAND_COMPONENTS), with a short "Loading" until both are in -->
+    <LazySidebarRecentTopics v-if="recentSubBuilt && te('recent_tab.visits')" v-show="channelsSub === 'recent'" />
+    <p
+      v-else-if="recentSubBuilt"
+      v-show="channelsSub === 'recent'"
+      id="channels-subpanel-recent"
+      class="muted recent-topics-loading"
+      role="tabpanel"
+      aria-labelledby="channels-subtab-recent"
+      aria-busy="true"
+      data-testid="recent-topics-loading"
+    >{{ t('common.loading') }}</p>
     <!-- The new-channel dialog: title + description, one place, nothing in the
          list until it is created (013 FR-017 - UiDialog owns focus trap,
          Escape, backdrop and restored focus; this owns only the fields). -->

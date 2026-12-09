@@ -99,6 +99,12 @@ export const ON_DEMAND_COMPONENTS = {
   // the card menu adds the four entries once te(FREE_READY_KEY) holds
   // (MessageMenu.vue); the bar's Free up menu opens only on ticked topics
   "utils/topic-free.mjs": "idle",
+  // SPL-7385 (owner form 90ead457 answer B): the left panel's Recent tab and
+  // its hover help; ChannelSidebar mounts each once te('recent_tab.visits')
+  // holds (a short "Loading" in the panel until then), so their words stay off
+  // ci_home_gzip_kb
+  "components/SidebarRecentTopics.vue": "idle",
+  "components/SidebarRecentTip.vue": "idle",
 }
 
 /** True when the route renders a first-screen page (its strings are all in core). */

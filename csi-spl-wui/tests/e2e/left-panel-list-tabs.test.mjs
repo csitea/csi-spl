@@ -12,8 +12,14 @@
 //   open     a Recent row opens /t/<topic>, and that open counts (A 1 -> 2)
 //   remember the tab picked survives the next load of / (the list_tab
 //            preference, kept in the opt-in mock session as the hub keeps it)
+//   lazy     owner form 90ead457 answer B, "Make the Recent tab load only when
+//            clicked": no chunk the prerendered / or the SPA fallback names
+//            with src= or modulepreload (perf-budget.py's first screen) holds
+//            the Recent panel's code or its words (prefetch at idle is fine),
+//            and the panel is not in the page until Recent is clicked
 //
-// Control: on master there is no Recent tab, so tabs / recent / remember FAIL.
+// Control: on master there is no Recent tab, so tabs / recent / remember FAIL;
+// with Recent mounted eagerly, or its strings back under sidebar.*, lazy FAILS.
 //
 //   BASE_URL=<generated mock bundle> node tests/e2e/left-panel-list-tabs.test.mjs
 import { createRequire } from 'node:module'
@@ -64,6 +70,32 @@ const selected = (p) => p.$$eval(TABS, (els) => els.filter((el) => el.getAttribu
 const recentRows = (p) => p.$$eval('[data-testid=recent-topic-row]', (els) => els.filter((el) => el.getClientRects().length)
   .map((el) => [el.dataset.task, el.querySelector('[data-testid=recent-topic-count] [aria-hidden=true]')?.textContent.trim()])).catch(() => [])
 const path = (p) => p.evaluate(() => decodeURIComponent(location.pathname))
+/* the Recent panel's own markers: its template's test ids and its en words
+   (not recent_tab.visits: the sidebar's te() gate names it, so it is core) */
+const RECENT_MARKERS = ['recent-topic-row', 'recent-topics-empty', 'No topic opened in the last 24 hours', 'most opened first. Click one to open it']
+
+/* perf-budget.py's first screen of a document: <script src=> and <link rel=modulepreload> */
+async function firstScreenChunks(doc) {
+  const html = await (await fetch(server.base + doc)).text()
+  return [...new Set([
+    ...[...html.matchAll(/<script\b[^>]*\bsrc="(\/_nuxt\/[A-Za-z0-9._-]+\.js)"/g)].map((m) => m[1]),
+    ...[...html.matchAll(/<link\b[^>]*>/g)].map((m) => m[0]).filter((tag) => /\brel="modulepreload"/.test(tag))
+      .map((tag) => (tag.match(/\bhref="(\/_nuxt\/[A-Za-z0-9._-]+\.js)"/) || [])[1]).filter(Boolean),
+  ])]
+}
+
+async function lazyRecent() {
+  for (const doc of ['/index.html', '/200.html']) {
+    const chunks = await firstScreenChunks(doc)
+    const hits = []
+    for (const src of chunks) {
+      const body = await (await fetch(server.base + src)).text()
+      for (const mk of RECENT_MARKERS) if (body.includes(mk)) hits.push(`${src}: ${mk}`)
+    }
+    check(`${doc} names its first-screen chunks`, chunks.length > 0, chunks.length)
+    check(`${doc}: no Recent code or words on the first screen (B: load on click)`, hits.length === 0, hits)
+  }
+}
 
 /* the opens, seeded once per page (a reload keeps what the page recorded since) */
 function opensSeed(now) {
@@ -108,6 +140,7 @@ async function run(browser, width, height) {
     check('390: the three tabs are 44 px targets', heights.length === 3 && heights.every((h) => h >= 44), heights)
   }
 
+  check(`${width}: the Recent panel is not built before its tab is clicked`, !(await p.$('[data-testid=channels-subpanel-recent], [data-testid=recent-topics-loading]')))
   await press('[data-testid=channels-subtab-recent]').catch(() => null)
   check(`${width}: Recent selected after a ${phone ? 'tap' : 'click'}`, (await until(() => selected(p), (s) => s.join() === 'channels-subtab-recent')).join() === 'channels-subtab-recent')
   const rows = await until(() => recentRows(p), (r) => r.length === 3)
@@ -125,7 +158,8 @@ async function run(browser, width, height) {
   await until(() => recentRows(p), (r) => r.length === 3)
   await press(`[data-testid=recent-topic-row][data-task="${A}"]`).catch(() => null)
   check(`${width}: a Recent row opens /t/<topic>`, (await until(() => path(p), (v) => v.endsWith('/t/' + A))).endsWith('/t/' + A), await path(p))
-  const after = await p.evaluate((a) => JSON.parse(localStorage.getItem('spool.mock.visits') || '[]').filter((o) => o.task_id === a).length, A)
+  /* the visit hook loads with import() (form 90ead457 B), so the count lands a moment after the route */
+  const after = await until(() => p.evaluate((a) => JSON.parse(localStorage.getItem('spool.mock.visits') || '[]').filter((o) => o.task_id === a).length, A), (n) => n === 2)
   check(`${width}: that open counts (A: 1 -> 2 opens)`, after === 2, after)
 
   if (process.env.SHOT_DIR) await p.screenshot({ path: `${process.env.SHOT_DIR}/left-panel-list-tabs-${width}.png` })
@@ -135,6 +169,8 @@ async function run(browser, width, height) {
 const server = await startServer()
 const browser = await launch()
 try {
+  console.log('-- first screen')
+  await lazyRecent()
   console.log('-- 1440x900')
   await run(browser, 1440, 900)
   console.log('-- 390x740 phone')

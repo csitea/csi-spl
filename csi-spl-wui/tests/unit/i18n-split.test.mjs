@@ -166,7 +166,7 @@ describe('loader gates', () => {
     assert.ok(!isFirstScreenRoute({ name: undefined }))
   })
   it('the Settings modal is mounted only on ?settings=, which the loader awaits', () => {
-    assert.deepEqual(Object.keys(ON_DEMAND_COMPONENTS), ['components/SettingsDialog.vue', 'components/ChannelWorkspaceMoveDialog.vue', 'components/ChannelPropertiesDialog.vue', 'components/OperatorPane.vue', 'components/ReleaseNotesDialog.vue', 'components/StatusPicker.vue', 'components/ComposerStatusLine.vue', 'components/DemoIntro.vue', 'components/AttachmentRemoveX.vue', 'components/PollBody.vue', 'components/PollForm.vue', 'components/TopicTagsBar.vue', 'components/SearchErrorNotice.vue', 'components/PlainErrorNotice.vue', 'components/AwaitReply.vue', 'components/FeedEmpty.vue', 'components/ComposerDraftState.vue', 'components/TabletStrip.vue', 'components/OfflineBanner.vue', 'components/DevToolbar.vue', 'utils/topic-lane.mjs', 'components/TopicCloseConfirm.vue', 'utils/topic-free-notice.mjs', 'utils/topic-free.mjs'])
+    assert.deepEqual(Object.keys(ON_DEMAND_COMPONENTS), ['components/SettingsDialog.vue', 'components/ChannelWorkspaceMoveDialog.vue', 'components/ChannelPropertiesDialog.vue', 'components/OperatorPane.vue', 'components/ReleaseNotesDialog.vue', 'components/StatusPicker.vue', 'components/ComposerStatusLine.vue', 'components/DemoIntro.vue', 'components/AttachmentRemoveX.vue', 'components/PollBody.vue', 'components/PollForm.vue', 'components/TopicTagsBar.vue', 'components/SearchErrorNotice.vue', 'components/PlainErrorNotice.vue', 'components/AwaitReply.vue', 'components/FeedEmpty.vue', 'components/ComposerDraftState.vue', 'components/TabletStrip.vue', 'components/OfflineBanner.vue', 'components/DevToolbar.vue', 'utils/topic-lane.mjs', 'components/TopicCloseConfirm.vue', 'utils/topic-free-notice.mjs', 'utils/topic-free.mjs', 'components/SidebarRecentTopics.vue', 'components/SidebarRecentTip.vue'])
     /* SPL-7236: a channel row's Move to workspace dialog mounts only once its strings are merged */
     assert.match(read('src/components/ChannelSidebar.vue'), /<LazyChannelWorkspaceMoveDialog\s+v-if="[^"]*&& te\('channel_move\.title'\)"/)
     /* SPL-7577: the channel Properties dialog and the release notes modal open, and the
@@ -177,6 +177,9 @@ describe('loader gates', () => {
     assert.match(read('src/components/OperatorPane.vue'), /const ready = computed\(\(\) => te\('operator\.title'\)\)/)
     assert.match(read('src/components/ReleaseNotesDialog.vue'), /<UiDialog :open="open && ready"/)
     assert.match(read('src/components/ReleaseNotesDialog.vue'), /const ready = computed\(\(\) => te\('release_notes\.col_seq'\)\)/)
+    /* SPL-7385 (owner form 90ead457 B): the Recent panel and its help mount only once their strings are merged */
+    assert.match(read('src/components/ChannelSidebar.vue'), /<LazySidebarRecentTopics v-if="recentSubBuilt && te\('recent_tab\.visits'\)"/)
+    assert.match(read('src/components/ChannelSidebar.vue'), /<LazySidebarRecentTip v-if="te\('recent_tab\.visits'\)"/)
     /* SPL-2149: the offline strip renders only once its strings are merged */
     assert.match(read('src/components/OfflineBanner.vue'), /const ready = computed\(\(\) => te\('offline\.banner\.title'\)\)/)
     /* SPL-2145: the tablet strip's expand button says the core "Channels" until its own string is merged */

@@ -12,7 +12,7 @@
     aria-labelledby="channels-subtab-recent"
     data-testid="channels-subpanel-recent"
   >
-    <p v-if="shown.length === 0 && settled" class="muted recent-topics-empty" data-testid="recent-topics-empty">{{ t('sidebar.recent_empty') }}</p>
+    <p v-if="shown.length === 0 && settled" class="muted recent-topics-empty" data-testid="recent-topics-empty">{{ t('recent_tab.empty') }}</p>
     <NuxtLink
       v-for="row in shown"
       :key="row.task_id"
@@ -28,7 +28,7 @@
       <span class="label">{{ row.title }}</span>
       <span class="recent-topic-count" data-testid="recent-topic-count">
         <span aria-hidden="true">{{ row.visits }}</span>
-        <span class="sr-only">{{ t('sidebar.recent_visits', { n: row.visits }) }}</span>
+        <span class="sr-only">{{ t('recent_tab.visits', { n: row.visits }) }}</span>
       </span>
     </NuxtLink>
   </div>

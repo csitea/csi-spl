@@ -934,7 +934,8 @@ try {
   ok('grid shows a Level column (the outline depth) and a Meta column (the item\'s attrs as key: value)',
     lv.length > 1 && lv.every((r) => r.level === String(r.outline.split('.').length)) && lv.some((r) => r.level === '2')
     && deltaRow?.meta === 'src: for f in *.log; do echo "$f"; done' && lv.filter((r) => r.id !== delta).every((r) => r.meta === '')
-    && heads.includes('Level') && heads.includes('Meta'), { lv, heads })
+    // the Meta head also holds its key sort select (SPL-7584), so its text starts with the name
+    && heads.includes('Level') && heads.some((h) => h.startsWith('Meta')), { lv, heads })
   await p.click('[data-test=ws-grid-sort-level]')
   await p.click('[data-test=ws-grid-sort-level]')
   await p.waitForFunction(() => document.querySelector('[data-test=ws-grid-row] [data-test=ws-grid-level]')?.textContent?.trim() !== '1', { timeout: STEP }).catch(() => null)

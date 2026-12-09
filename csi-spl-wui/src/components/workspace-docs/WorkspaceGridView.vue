@@ -15,7 +15,12 @@
      value select per Meta key status, category and tag, offered only while
      the document holds values for it (the hub's facets). The hub narrows
      (f.<col>, level, a.<key>); on a phone SheetPhoneBar's Filters sheet holds
-     the same fields. -->
+     the same fields.
+     SPL-7584 (owner HUM-10, csitea #laskut a221b6c4, msg 47b589aa): the Meta
+     column sorts by one key, picked among the keys the rows hold; the hub
+     reads the rows in document order and -grid-meta-sort.ts sorts them here
+     (numbers as numbers, rows without the key last). The filters still narrow
+     on the hub, and the shades follow the sorted rows. -->
 <template>
   <div class="wsgrid" data-test="ws-grid-view">
     <div class="wsgrid__tools">
@@ -62,7 +67,18 @@
                 <UiIcon v-if="sort === c" :name="desc ? 'chevron-down' : 'chevron-up'" :size="14" />
               </button>
             </th>
-            <th scope="col" class="wsgrid__metacol" data-test="ws-grid-col-meta"><span class="wsgrid__head">{{ t('ws_doctree.col_meta') }}</span></th>
+            <th scope="col" class="wsgrid__metacol" data-test="ws-grid-col-meta" :aria-sort="sort === 'meta' ? (desc ? 'descending' : 'ascending') : 'none'">
+              <span class="wsgrid__metasort">
+                <button type="button" class="wsgrid__sort" data-test="ws-grid-sort-meta" :disabled="!metaKey" :aria-label="t('ws_doctree.sort_by', { col: t('ws_doctree.col_meta') })" @click="sortBy('meta')">
+                  <span>{{ t('ws_doctree.col_meta') }}</span>
+                  <UiIcon v-if="sort === 'meta'" :name="desc ? 'chevron-down' : 'chevron-up'" :size="14" />
+                </button>
+                <select v-model="metaKey" class="wsgrid__metakey" data-test="ws-grid-sort-meta-key" :aria-label="t('ws_doctree.sort_by', { col: t('ws_doctree.col_meta') })" @change="pickMetaKey">
+                  <option value="">—</option>
+                  <option v-for="k in keyChoices" :key="k" :value="k">{{ k }}</option>
+                </select>
+              </span>
+            </th>
             <th scope="col"><span class="sr-only">{{ t('ws_doctree.actions') }}</span></th>
           </tr>
           <tr v-if="!phone" class="wsgrid__frow" data-test="ws-grid-filters">
@@ -192,6 +208,7 @@ import {
   type DocItem, type DocMenuId, type DocSession, type DocShape,
 } from './-doctree-api'
 import { metaEdits, metaText } from './-grid-meta'
+import { metaKeys, sortByMeta } from './-grid-meta-sort'
 
 const COLS = ['outline', 'level', 'title', 'body'] as const
 const FIELDS = ['title', 'body'] as const
@@ -213,7 +230,10 @@ const whole = ref<DocItem[]>([])
 const state = ref<'loading' | 'ready' | 'failed'>('loading')
 /* Qto's "open as list": the doc view opens the grid on one branch's number */
 const filter = ref(props.filter ?? '')
-const sort = ref<Col>('outline')
+/* 'meta' = by the Meta key metaKey, sorted here (SPL-7584) */
+type SortCol = Col | 'meta'
+const sort = ref<SortCol>('outline')
+const metaKey = ref('')
 const desc = ref(false)
 const busy = ref(false)
 /* a cell edited in place: a text field, or the meta lines (SPL-7512) */
@@ -233,6 +253,11 @@ let filterTimer: ReturnType<typeof setTimeout> | undefined
 const filtersOn = computed(() => [filter.value, ...Object.values(cols.value), ...Object.values(picks.value)].some((v) => v.trim()))
 const plain = () => !filtersOn.value && sort.value === 'outline' && !desc.value
 
+/* the Meta keys to sort by: those the rows hold, and the one picked */
+const keyChoices = computed(() => {
+  const keys = metaKeys(rows.value)
+  return metaKey.value && !keys.includes(metaKey.value) ? [...keys, metaKey.value].sort((a, b) => a.localeCompare(b)) : keys
+})
 const choices = (k: string) => (facets.value[k] ?? []).map((v) => ({ value: v, label: v }))
 /* the filter row, one cell per column in the table's order */
 const colFilters = computed<SheetHeadColumn[]>(() => [
@@ -270,10 +295,12 @@ async function load(): Promise<boolean> {
   const s = props.session
   const mine = ++seq
   const f = { cols: cols.value, picks: picks.value, facets: FACETS }
-  const r = await s.run(() => s.client.grid(s.doc, filter.value, sort.value === 'level' ? 'depth' : sort.value, desc.value, f))
+  const byMeta = sort.value === 'meta'
+  const col = byMeta ? 'outline' : sort.value === 'level' ? 'depth' : sort.value
+  const r = await s.run(() => s.client.grid(s.doc, filter.value, col, !byMeta && desc.value, f))
   if (mine !== seq) return true
   if (!r) return false
-  rows.value = r.items
+  rows.value = byMeta ? sortByMeta(r.items, metaKey.value, desc.value) : r.items
   if (r.facets) facets.value = r.facets
   if (plain()) whole.value = r.items
   s.rev.value = r.rev
@@ -293,12 +320,19 @@ async function shapeOf(it: DocItem): Promise<DocShape | null> {
   return { prev: i > 0 ? sib[i - 1] : undefined, parent: whole.value.find((x) => x.id === it.parent), count: sib.length }
 }
 
-function sortBy(c: Col) {
+function sortBy(c: SortCol) {
   if (sort.value === c) desc.value = !desc.value
   else {
     sort.value = c
     desc.value = false
   }
+  void load()
+}
+
+/* a key picked sorts by it, ascending; the empty choice goes back to document order */
+function pickMetaKey() {
+  sort.value = metaKey.value ? 'meta' : 'outline'
+  desc.value = false
   void load()
 }
 
@@ -442,6 +476,9 @@ onBeforeUnmount(() => clearTimeout(filterTimer))
   .wsgrid__table th:nth-child(2) { width: 3.25rem; }
 }
 .wsgrid__head { display: inline-block; padding: 6px 4px; font-weight: 600; }
+.wsgrid__metasort { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; }
+.wsgrid__metakey { min-width: 0; max-width: 9rem; font: inherit; font-size: 0.8125rem; }
+.wsgrid__sort:disabled { cursor: default; }
 .wsgrid__sort { display: inline-flex; align-items: center; gap: 4px; background: none; border: 0; padding: 6px 4px; font: inherit; font-weight: 600; color: var(--color-fg); cursor: pointer; }
 .wsgrid__num { color: var(--color-muted); font-variant-numeric: tabular-nums; padding-top: 8px !important; }
 .wsgrid__text {

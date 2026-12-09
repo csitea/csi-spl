@@ -26,6 +26,13 @@
 #      declared max it is a SKIP; past run_s + margin it is STUCK again;
 #      a max test(1) cannot compare (20 digits) is STUCK at the default; the
 #      declare refuses a max that is not 1..6 digits; a run_s of 0900 is 900
+#  10. a frozen holder past its reclaim cap (max x CRON_NO_STACK_RECLAIM_X) is
+#      reclaimed (SPL-7576): the record names the job's own group (pgid=); a
+#      holder between max and the cap is STUCK as before, untouched; a stopped
+#      job past the cap: RECLAIM line, its group and the holder end, the new
+#      start runs, one note; red control: a pid that does not run this wrapper
+#      on this lock is never signalled; CRON_NO_STACK_RECLAIM_X=0 only alerts.
+#      RED on master (the wrapper before SPL-7576 exits 3 past the cap).
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -237,6 +244,49 @@ max="$(sed -n 's/.* max=\([0-9]*\)$/\1/p' "$T/oct.lock")"
 [[ $rc -eq 0 && "$max" == 1500 ]] &&
   pass "9. FILE_STREAMS_RUN_S=0900 declares max 1500 (decimal, not octal)" || fail "9. 0900: rc=$rc $(cat "$T/oct.lock")"
 kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null
+
+# 10. the reclaim of a frozen holder. A real wrapper holds $T/r.lock over a
+# job that writes its pid and sleeps (a fixture: the frozen job); age_lock
+# rewrites the record's start= in place (same inode: the flock stays on it).
+age_lock() {
+  local rec; rec="$(cat "$1")"
+  printf '%s\n' "${rec/start=[0-9]*([0-9]) / start=$(( $(date +%s) - $2 )) }" >"$1"
+}
+shopt -s extglob
+printf '#!/bin/sh\necho $$ >%q\nexec sleep 60\n' "$T/frozen.pid" >"$T/frozen-job.sh"
+"$W" "$T/r.lock" /bin/sh "$T/frozen-job.sh" >"$T/r.out" 2>&1 & wpid=$!
+wait_event 5 test -s "$T/frozen.pid" || fail "10. the frozen job never started"
+jpid="$(cat "$T/frozen.pid")"
+[[ "$(cat "$T/r.lock")" == "pid=$wpid start="*" job=sh pgid=$jpid" ]] &&
+  pass "10. the record names the holder and the job's own group (pgid=$jpid)" || fail "10. record: $(cat "$T/r.lock") (job $jpid)"
+export CRON_NO_STACK_MAX_S=100; : >"$T/alerts"
+age_lock "$T/r.lock" 200
+out="$("$W" "$T/r.lock" echo ran 2>&1)"; rc=$?
+[[ $rc -eq 3 && "$out" == *"STUCK sh held 20"?" s by pid $wpid"* && "$out" != *ran* ]] && kill -0 "$jpid" 2>/dev/null &&
+  pass "10. a holder past its max, under its cap (3 x max): STUCK, rc 3, the job untouched" || fail "10. under the cap: rc=$rc out=$out"
+rm -f "$T/r.lock.stuck"
+age_lock "$T/r.lock" 1000
+out="$(CRON_NO_STACK_RECLAIM_X=0 "$W" "$T/r.lock" echo ran 2>&1)"; rc=$?
+[[ $rc -eq 3 && "$out" == *STUCK* && "$out" != *RECLAIM* ]] && kill -0 "$jpid" 2>/dev/null &&
+  pass "10. CRON_NO_STACK_RECLAIM_X=0: past 3 x max only STUCK, the job untouched" || fail "10. x0: rc=$rc out=$out"
+rm -f "$T/r.lock.stuck"; : >"$T/alerts"
+kill -STOP "$jpid"
+out="$("$W" "$T/r.lock" echo ran 2>&1)"; rc=$?
+[[ $rc -eq 0 && "$out" == *"RECLAIM sh held 100"?" s by pid $wpid"*"past its cap 300 s (max 100 s x 3)"* && "$out" == *$'\nran'* ]] &&
+  pass "10. a stopped job past its cap: RECLAIM line, the new start runs, rc 0" || fail "10. reclaim: rc=$rc out=$out"
+wait_event 5 pid_gone "$jpid" && wait_event 5 pid_gone "$wpid" &&
+  pass "10. ...the frozen job's group and its holder ended" || fail "10. still alive: job $jpid wrapper $wpid"
+kill -CONT "$jpid" 2>/dev/null; kill "$jpid" 2>/dev/null; wait "$wpid" 2>/dev/null
+[[ "$(grep -c -- '--kind note --task cron-no-stack --body RECLAIM sh' "$T/alerts")" -eq 1 && ! -e "$T/r.lock.stuck" ]] &&
+  pass "10. ...one spool note for the reclaim" || fail "10. alerts: $(cat "$T/alerts")"
+: >"$T/alerts"
+hold_lock "$T/o.lock" 10000 sh 30
+out="$("$W" "$T/o.lock" echo ran 2>&1)"; rc=$?
+[[ $rc -eq 3 && "$out" == *"does not run cron-no-stack.sh on $T/o.lock"* && "$out" != *$'\nran'* ]] && kill -0 "$holder" 2>/dev/null &&
+  pass "10. red control: a holder pid that does not run this wrapper on the lock is never signalled, rc 3" ||
+  fail "10. foreign holder: rc=$rc out=$out"
+kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null
+unset CRON_NO_STACK_MAX_S
 
 echo
 if [ "$fails" -eq 0 ]; then echo "cron-no-stack: all passed"; exit 0; fi

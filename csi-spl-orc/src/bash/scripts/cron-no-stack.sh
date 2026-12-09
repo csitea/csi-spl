@@ -20,6 +20,17 @@
 # spl_cron_no_stack_declare_max, which rewrites the record of the lock this
 # wrapper names to the job in CRON_NO_STACK_LOCK (SPL-4768).
 #
+# A holder past its reclaim cap (its max x CRON_NO_STACK_RECLAIM_X) is frozen,
+# not slow: the start ends THAT holder and runs (SPL-7576). On 2026-12-07 a
+# done-claim-check holder froze in its box's dark window, its `timeout 600` child
+# 5 h past its own timeout, and every start for 5 h exited 3: nothing could
+# unlock it, since the kill guard refuses an agent's kill of a cron job. The
+# job runs in its own session (setsid), its group id `pgid=` in the record;
+# the reclaim checks the holder pid still runs this wrapper on this lock and
+# the group's leader is its child, then sends TERM and CONT to that group and
+# the holder (a stopped holder dies too), takes the lock, writes one RECLAIM
+# line and sends one spool note. A holder under the cap is never touched.
+#
 # Why: on 2026-10-31 a slow box stacked 111 copies of the every-minute runner
 # CPU budget line, 75 seat alarms, 25 box stats and 13 lane rotations (load
 # 467 on 16 cores): a job that lasts longer than its period piles up.
@@ -27,6 +38,10 @@
 # Env:
 #   CRON_NO_STACK_MAX_S: holder age that counts as stuck (default 1800), for
 #     a holder whose record carries no max= of its own.
+#   CRON_NO_STACK_RECLAIM_X: the reclaim cap as a multiple of the max
+#     (default 3); 0 never reclaims (a stuck holder only alerts).
+#   CRON_NO_STACK_RECLAIM_WAIT_S: how long a reclaim waits for the lock after
+#     each signal round, TERM then KILL (default 10).
 #   CRON_NO_STACK_ALERT_TO: spool recipient (default "orchestrator").
 #   CRON_NO_STACK_ALERT_FROM: spool sender, an agent id (default $SPOOL_AGENT_ID,
 #     else LEASE_ORCH of $SPOOL_ROOT/dispatch/lease.conf).
@@ -41,7 +56,7 @@
 #     No file: one test, no fork.
 #
 # Exit: <command>'s code, 0 on a skip or a shed, 2 usage (no lock or command, no flock,
-# the lock file cannot be opened), 3 the holder is stuck.
+# the lock file cannot be opened), 3 the holder is stuck (or a reclaim failed).
 set -uo pipefail
 
 # spl_box_name: the box name from the config, never the hostname (SPL-4201)
@@ -70,24 +85,65 @@ alert_from() {
   return 1
 }
 
-# alert_stuck <body>: one spool note per stuck holder; the marker
-# <lock>.stuck keeps the holder record it was sent for.
-alert_stuck() {
-  local rec="$1" body="$2" marker="$lock.stuck"
-  [ "$(cat "$marker" 2>/dev/null)" = "$rec" ] && { say "INFO the alert for this stuck holder was sent already ($marker)"; return 0; }
+# send_note <what> <body>: one spool note; rc 1 when it was not sent.
+send_note() {
+  local what="$1" body="$2"
   local send="${CRON_NO_STACK_ALERT_SEND_BIN:-$_here/../features/spawn-agents/scripts/spool-send.sh}"
-  [ "$send" = none ] && return 0
-  [ -f "$send" ] || { say "WARN no spool-send.sh at $send: stuck alert not sent"; return 0; }
-  local from; from="$(alert_from)" || { say "WARN no agent id to send the stuck alert from (CRON_NO_STACK_ALERT_FROM, SPOOL_AGENT_ID, LEASE_ORCH of $SPOOL_ROOT/dispatch/lease.conf): not sent"; return 0; }
+  [ "$send" = none ] && return 1
+  [ -f "$send" ] || { say "WARN no spool-send.sh at $send: $what alert not sent"; return 1; }
+  local from; from="$(alert_from)" || { say "WARN no agent id to send the $what alert from (CRON_NO_STACK_ALERT_FROM, SPOOL_AGENT_ID, LEASE_ORCH of $SPOOL_ROOT/dispatch/lease.conf): not sent"; return 1; }
   if bash "$send" \
     --from "$from" \
     --to "${CRON_NO_STACK_ALERT_TO:-orchestrator}" --kind note \
     --task "${CRON_NO_STACK_ALERT_TASK:-cron-no-stack}" --body "$body" >/dev/null 2>&1; then
-    printf '%s\n' "$rec" >"$marker"
-    say "INFO stuck alert sent"
+    say "INFO $what alert sent"
   else
-    say "WARN the stuck alert failed to send via $send"
+    say "WARN the $what alert failed to send via $send"; return 1
   fi
+}
+
+# alert_stuck <rec> <body>: one spool note per stuck holder; the marker
+# <lock>.stuck keeps the holder record it was sent for.
+alert_stuck() {
+  local rec="$1" body="$2" marker="$lock.stuck"
+  [ "$(cat "$marker" 2>/dev/null)" = "$rec" ] && { say "INFO the alert for this stuck holder was sent already ($marker)"; return 0; }
+  send_note stuck "$body" && printf '%s\n' "$rec" >"$marker"
+  return 0
+}
+
+# stat_pp <pid>: "<ppid> <pgrp>" of a live process, from /proc (no fork)
+stat_pp() {
+  local s f
+  s="$(<"/proc/$1/stat")" 2>/dev/null || return 1
+  read -r -a f <<<"${s##*) }"
+  printf '%s %s' "${f[1]}" "${f[2]}"
+}
+
+# signal_holder <sig>: the holder's own job group (when the record names one
+# whose leader is still the holder's child), then the holder; CONT after each,
+# so a stopped process takes the signal. Never any other pid.
+signal_holder() {
+  if [[ "$hpgid" =~ ^[0-9]+$ ]] && [ "$(stat_pp "$hpgid")" = "$hpid $hpgid" ]; then
+    kill -s "$1" -- "-$hpgid" 2>/dev/null; kill -s CONT -- "-$hpgid" 2>/dev/null
+  fi
+  kill -s "$1" "$hpid" 2>/dev/null; kill -s CONT "$hpid" 2>/dev/null
+}
+
+# reclaim_holder: end a holder past its reclaim cap and take its lock (fd 9).
+# rc 1, nothing signalled, when the pid no longer runs this wrapper on $lock
+# (its record is stale or the pid was reused); rc 1 when the lock stays held.
+reclaim_holder() {
+  local a args=() own=0 w="${CRON_NO_STACK_RECLAIM_WAIT_S:-10}"
+  [[ "$w" =~ ^[0-9]{1,4}$ ]] || w=10
+  [[ "$hpid" =~ ^[0-9]+$ ]] && mapfile -d '' args <"/proc/$hpid/cmdline" 2>/dev/null
+  for a in "${args[@]}"; do [ "$a" = "$lock" ] && own=1; done
+  [ "$own" = 1 ] || { say "WARN pid ${hpid:-?} does not run cron-no-stack.sh on $lock: nothing reclaimed"; return 1; }
+  [[ "$hpgid" =~ ^[0-9]+$ ]] || say "INFO the record names no job group (an older wrapper): ending pid $hpid alone"
+  signal_holder TERM
+  flock -w "$w" 9 && return 0
+  say "WARN the holder kept $lock $w s after TERM: KILL"
+  signal_holder KILL
+  flock -w "$w" 9
 }
 
 [ "$#" -ge 2 ] || { say "FATAL usage: cron-no-stack.sh <lock file> <command> [args...]"; exit 2; }
@@ -112,6 +168,7 @@ if ! flock -n 9; then
   hpid="$(sed -n 's/.*pid=\([0-9]*\).*/\1/p' <<<"$rec")"
   hstart="$(sed -n 's/.*start=\([0-9]*\).*/\1/p' <<<"$rec")"
   hjob="$(sed -n 's/.*job=\([^ ]*\).*/\1/p' <<<"$rec")"
+  hpgid="$(sed -n 's/.* pgid=\([0-9]*\).*/\1/p' <<<"$rec")"
   max="$(sed -n 's/.* max=\([0-9][0-9]*\).*/\1/p' <<<"$rec")"
   # a max test(1) cannot compare (empty, not digits, over 9 digits) falls back
   # to the default, a bad default to 1800: a hung holder always alerts
@@ -120,16 +177,43 @@ if ! flock -n 9; then
   max=$(( 10#$max ))
   if [[ "$hstart" =~ ^[0-9]+$ ]]; then
     age=$(( EPOCHSECONDS - hstart ))
-    if [ "$age" -gt "$max" ]; then
+    rx="${CRON_NO_STACK_RECLAIM_X:-3}"
+    [[ "$rx" =~ ^[0-9]{1,3}$ ]] || rx=3
+    cap=$(( max * 10#$rx ))
+    if [ "$cap" -gt 0 ] && [ "$age" -gt "$cap" ]; then
+      msg="RECLAIM ${hjob:-?} held $age s by pid ${hpid:-?} on $(box), past its cap $cap s (max $max s x $rx): $lock; this start ends that holder and runs ${1##*/}"
+      say "$msg"
+      if reclaim_holder; then
+        send_note reclaim "$msg"
+        reclaimed=1
+      else
+        say "STUCK the reclaim of $lock failed: this start of ${1##*/} exits 3"
+        alert_stuck "$rec" "STUCK ${hjob:-?} held $age s by pid ${hpid:-?} on $(box): the reclaim failed: $lock"
+        exit 3
+      fi
+    elif [ "$age" -gt "$max" ]; then
       msg="STUCK ${hjob:-?} held $age s by pid ${hpid:-?} on $(box) (max $max s): $lock; this start of ${1##*/} exits 3"
       say "$msg"
       alert_stuck "$rec" "$msg"
       exit 3
     fi
   fi
-  say "SKIP an earlier run of ${hjob:-${1##*/}} (pid ${hpid:-?}) still holds $lock: this start exits"
-  exit 0
+  if [ "${reclaimed:-0}" != 1 ]; then
+    say "SKIP an earlier run of ${hjob:-${1##*/}} (pid ${hpid:-?}) still holds $lock: this start exits"
+    exit 0
+  fi
 fi
 [ ! -e "$lock.stuck" ] || rm -f "$lock.stuck"
-printf 'pid=%s start=%s job=%s\n' "$$" "$EPOCHSECONDS" "${1##*/}" >"$lock"
-CRON_NO_STACK_LOCK="$lock" "$@" 9>&-
+job="${1##*/}"
+printf 'pid=%s start=%s job=%s\n' "$$" "$EPOCHSECONDS" "$job" >"$lock"
+# The job in its own session, so a reclaim ends its group and nothing else:
+# the child adds its pid, the new group id, to the record before it execs
+# setsid (no fork: the child is no group leader), and the job runs from there.
+{ printf 'pid=%s start=%s job=%s pgid=%s\n' "$$" "$EPOCHSECONDS" "$job" "$BASHPID" >"$lock"
+  CRON_NO_STACK_LOCK="$lock" exec setsid "$@"; } 9>&- &
+cpid=$!
+# A signal to this wrapper (cron's group stopped, a reclaim) reaches the job.
+trap 'kill -s TERM -- "-$cpid" 2>/dev/null' TERM HUP INT
+wait "$cpid"; rc=$?
+while kill -0 "$cpid" 2>/dev/null; do wait "$cpid"; rc=$?; done
+exit "$rc"

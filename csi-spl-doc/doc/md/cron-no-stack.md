@@ -18,7 +18,8 @@ its own:
 ```
 
 - The wrapper takes `flock -n` on the lock and writes the holder into it
-  (`pid=<p> start=<epoch> job=<job>`). While an earlier run of the same line
+  (`pid=<p> start=<epoch> job=<job> pgid=<g>`, `pgid` the job's own
+  process group, section 5). While an earlier run of the same line
   still holds it, the new start exits 0 at once and writes one line to the
   line's own log: `SKIP an earlier run of <holder job> (pid <p>) still holds
   <lock>`.
@@ -35,8 +36,8 @@ its own:
   line keeps the log fresh for the heartbeat snitch.
   The `<lock>.stuck` mark keeps it to one note per stuck holder; the next run
   that gets the lock clears it. Why: a SKIP line keeps the log fresh, so the
-  cron heartbeat snitch (log age) would read a hung job as healthy. The
-  wrapper kills nothing: the box owner decides about the stuck pid.
+  cron heartbeat snitch (log age) would read a hung job as healthy. Under
+  its reclaim cap the wrapper kills nothing; past it, section 5.
 - A job that runs longer than 1800 s by design declares its own max
   (SPL-4768): the wrapper gives the job `CRON_NO_STACK_LOCK=<lock>`, and the
   job's `spl_cron_no_stack_declare_max <s>`
@@ -176,3 +177,45 @@ tick that execs nothing. `run-fork-budget.tst.sh`: counting shims on PATH, a
 warm `./run` of orc, iac and utl execs no tee, no date, no hostname, no
 mkdir, at most 2 sed, and (orc) no dirname. Both were red on the tree before
 SPL-7426.
+
+## 5. A frozen holder is reclaimed past its cap (SPL-7576)
+
+On 2026-12-07 the done-claim-check holder on one box froze in the box's dark
+window: pid 2859970 stayed in state S for 5 h, its child
+`timeout 600 ./run -a do_spl_done_claim_check` 5 h past its own timeout.
+Every start wrote STUCK and exited 3, the check did not run from about
+03:35Z, and nothing could unlock it: the wrapper killed nothing, and the kill
+guard refuses an agent's kill of a cron job (c-001 msg 9ce1361e; the log's
+last line `STUCK bash held 18299 s by pid 2859970`).
+
+- The job runs in its own session (`setsid`). Before it starts, the child
+  rewrites the record with `pgid=<its pid>`, the new group id, so a declared
+  `max=` (section 1) lands after it. A signal to the wrapper (TERM, HUP,
+  INT) is passed to that group.
+- The reclaim cap is the holder's max (section 1) times
+  `CRON_NO_STACK_RECLAIM_X` (default 3; 0 never reclaims): 5400 s at the
+  default max. Between the max and the cap a start is STUCK, rc 3, as
+  before; the holder is not touched.
+- Past the cap the start writes `RECLAIM <job> held <n> s by pid <p> on
+  <box>, past its cap <c> s (max <m> s x <x>): <lock>; ...`. It checks that
+  pid `<p>` still runs this wrapper on this lock (`/proc/<p>/cmdline`) and
+  that the leader of group `<g>` is its child (`/proc/<g>/stat`); then it
+  sends TERM and CONT (a stopped process takes the signal) to that group and
+  to the holder, and waits up to `CRON_NO_STACK_RECLAIM_WAIT_S` (10 s) for
+  the lock; still held, KILL and the same wait. With the lock it sends one
+  spool note (the STUCK note's sender and recipient) and runs its own job.
+- A pid that no longer runs this wrapper on this lock (a stale record, a
+  reused pid) is never signalled: one WARN, STUCK, rc 3. A record with no
+  `pgid=` (a wrapper from before this change) ends the holder pid alone.
+- No pid list is built: the one group and the one pid the record names, from
+  the wrapper's own code; the kill guard judges agents' commands, not this
+  script.
+- A child that left the job's group (GNU `timeout` starts its own) outlives
+  the reclaim, but holds no lock: the lock's fd is closed in the job.
+
+Test: `cron-no-stack.tst.sh` case 10. A real wrapper over a job that sleeps,
+its record aged in place: between the max and the cap STUCK, the job alive;
+`CRON_NO_STACK_RECLAIM_X=0` STUCK; the job stopped (SIGSTOP, as frozen) and
+aged past the cap: RECLAIM, the new start runs (rc 0), the job and the
+holder end, one note; a holder that is not this wrapper on this lock is
+never signalled. Against the wrapper before SPL-7576: 5 FAILED.

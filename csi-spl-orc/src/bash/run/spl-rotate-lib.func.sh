@@ -31,6 +31,7 @@
 #   spl_rotate_spawn ID SEED                rename the old window, spawn under the same id, adopt it in the map (FR-006, FR-007, FR-013)
 #   spl_rotate_start_check PANE             a known dialog on the new pane fails the start at once (ROTATE_ERR names it)
 #   spl_rotate_login_race PANE              its 'auth/login' met the shared-credential refresh gap and healed: one respawn (SPL-6615)
+#   spl_rotate_login_gate                   a claude start while the box's login probe says expired: the why, rc 0; the caller defers (SPL-7548)
 #   spl_rotate_restore ID OLD_PANE NEW_PANE the failure path: new closed, old name and map entry back (FR-013, FR-014, FR-027)
 #   spl_rotate_retire PANE PID              /exit-clean, /exit once its turn ends, wait, TERM, wait, KILL (FR-015)
 #   spl_rotate_ack_wait ID RID TIMEOUT      the new session's result on task <role>-rotate-<rid> in <ID>/outbox (FR-041)
@@ -1727,8 +1728,9 @@ spl_rotate_cred() {
 }
 
 # spl_rotate_login_race PANE [PHASE]: 0 when PANE's 'auth/login' dialog met the
-# login gap and the credential healed: on disk it has the wiped shape
-# (expiresAt 0) or was written under ROTATE_LOGIN_RACE_AGE (90) s ago, and
+# login gap and the credential healed: on disk it was written under
+# ROTATE_LOGIN_RACE_AGE (90) s ago, the wiped shape (expiresAt 0) included
+# (an older wiped one is a dead login, not the gap: SPL-7548 gap C), and
 # within ROTATE_LOGIN_RACE_WAIT (90 s: one login-check tick plus a margin)
 # a credential with an expiry probes ok (each new one probed once). Else 1:
 # not the gap, or it stayed wiped; the start FAILs as before. Logs each step
@@ -1740,7 +1742,7 @@ spl_rotate_login_race() {
     spl_rotate_log "${ROTATE_RID:--}" "$ph" WAIT "$pane: auth/login, no credential to read (${sha:-none}): not the login gap"; return 1
   fi
   ago=$(( $(date +%s) - mt ))
-  if (( exp != 0 && ago > fresh )); then
+  if (( ago > fresh )); then
     spl_rotate_log "${ROTATE_RID:--}" "$ph" WAIT "$pane: auth/login, credential $sha expiresAt $exp written ${ago}s ago: not the login gap"; return 1
   fi
   spl_rotate_log "${ROTATE_RID:--}" "$ph" WAIT "$pane: auth/login in the login gap (credential $sha expiresAt $exp, written ${ago}s ago); up to ${wait}s for one that probes ok"
@@ -1759,6 +1761,23 @@ spl_rotate_login_race() {
   done
   spl_rotate_log "${ROTATE_RID:--}" "$ph" WAIT "$pane: no credential probed ok within ${wait}s (now ${sha:-none} expiresAt ${exp:-0}${v:+, probe: ${v:0:80}}): the start fails"
   return 1
+}
+
+# spl_rotate_login_gate: why a claude start (ROTATE_KIND) on the box's own
+# login (no ROTATE_CLAUDE_CONFIG_DIR: the second login has its own
+# credential) is deferred: login-check's probe says expired and is fresh
+# (spl_lc_login_expired_why, LOGIN_GATE_FRESH). rc 0 + the why; 1 = start.
+# The start would open on the auth/login dialog, fail and alert, once per
+# start while login-check already knows (SPL-7548, both boxes 2026-12-08
+# 11:22..11:51Z): the restart and the lane and standby rotations ask it
+# first and try again next tick (the spawn queue reads
+# spl_lc_login_expired_why itself; the role failover never starts claude on
+# this login: its guard takes grok, agy and claude2).
+spl_rotate_login_gate() {
+  [[ "${ROTATE_KIND:-claude}" == claude && -z "${ROTATE_CLAUDE_CONFIG_DIR:-}" ]] || return 1
+  declare -F spl_lc_login_expired_why >/dev/null ||
+    source "$(dirname "${BASH_SOURCE[0]}")/spl-agent-login-check.func.sh"
+  spl_lc_login_expired_why
 }
 
 # spl_rotate_drop_new: the new session parked on a dialog goes before a

@@ -762,6 +762,8 @@ spl_lane_rotate_one() {
   [[ -z "$(spl_lane_rotate_recent "$id")" ]] || { spl_rotate_log "$rid" GATE SKIP "$(spl_lane_rotate_recent "$id")"; return 0; }
   why="$(spl_lane_rotate_limit "$id" "$ROTATE_KIND")"
   [[ -z "$why" ]] || { spl_rotate_log "$rid" GATE SKIP "$why"; return 0; }
+  # SPL-7548: a dead box login, the next tick asks again
+  if why="$(spl_rotate_login_gate)"; then spl_rotate_log "$rid" GATE SKIP "$why: no rotation, no alert"; return 0; fi
   pane="$(spl_rotate_pane_of_pid "$pid")"
   [[ -n "$pane" ]] || { spl_rotate_log "$rid" GATE SKIP "pid $pid is in no tmux pane"; return 0; }
   if spl_lane_rotate_brief_is_seed "$id"; then

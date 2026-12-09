@@ -28,7 +28,9 @@
 # @description      work there, or one with the same expiry, is reported
 # @description      only. It pulls because the refresher can ssh its peers,
 # @description      a peer may not reach it (NAT). Limited = no copy, alert
-# @description      only.
+# @description      only. The same expired credential on both boxes: nothing
+# @description      to pull, the alert says a person must run /login on the
+# @description      box (SPL-7548).
 # @description   4. repair, only while the probe says ok: stop each stuck
 # @description      agent - its pane (and the wrapper that would relaunch
 # @description      claude in it), then ITS OWN claude pid (TERM, KILL after
@@ -260,6 +262,22 @@ spl_lc_login_ok_after() {
   (( at > t && at <= now && now - at <= ${WD_LOGIN_HEAL_GRACE:-900} ))
 }
 
+# spl_lc_login_expired_why [NOW]: "box login expired: login-check restores
+# it (probe <n>s old)", rc 0, when this box's probe (<state>/probe) says
+# expired and was taken at most LOGIN_GATE_FRESH s (300) before NOW. Every
+# start path reads it before it starts a claude session (SPL-7548, both
+# boxes 2026-12-08 11:22..11:51Z, probe=expired on 28 of 28 ticks: each
+# restart, rotation, failover and queued spawn opened on the login dialog
+# and alerted). 1 otherwise: no probe, a stale one, any other verdict.
+spl_lc_login_expired_why() {
+  local now="${1:-$(date +%s)}" fresh="${LOGIN_GATE_FRESH:-300}" at="" verdict="" d
+  d="$(_lc_state_dir 2>/dev/null)" || return 1
+  read -r at verdict _ 2>/dev/null <"$d/probe" || return 1
+  [[ "$at" =~ ^[0-9]+$ && "$now" =~ ^[0-9]+$ && "$fresh" =~ ^[0-9]+$ && "$verdict" == expired ]] || return 1
+  (( at <= now && now - at <= fresh )) || return 1
+  echo "box login expired: login-check restores it (probe $(( now - at ))s old)"
+}
+
 # One credential op on box DEST ("" = this box): stat | probe | get | put.
 _lc_cred_at() {
   local dest="$1" op="$2" script
@@ -302,7 +320,12 @@ _lc_peer_one() {
   if [[ ! "$lsha" =~ ^[0-9a-f]{12}$ || ! "$psha" =~ ^[0-9a-f]{12}$ ]]; then
     LC_WARN+=("peer $tag: no credential to compare (here ${lsha:-none}, there ${psha:-unreachable})"); LC_WKEY+=" peer-nocred:$tag"; return 1
   fi
-  [[ "$lsha" == "$psha" ]] && return 0
+  if [[ "$lsha" == "$psha" ]]; then
+    [[ "${_pv%% *}" == expired ]] || return 0
+    # SPL-7548 gap A: the same dead credential on both boxes, nothing to pull
+    LC_WARN+=("peer $tag holds the same credential $lsha, expired on both boxes: no live copy to pull; a person must run \`/login\` on the box (claude /login as the agent user)")
+    LC_WKEY+=" same-dead:$lsha"; return 1
+  fi
   if [[ "${_pv%% *}" == expired ]]; then why="own probe expired"
   elif [[ "${_pv%% *}" == ok ]] && (( pexp > lexp )); then why="the peer's is newer"; fi
   if [[ -n "$why" && "$LC_PULLED" == 0 ]]; then _lc_pull "$tag" "$dest" "$vname" "$lsha" "$psha" "$why" && return 0; fi

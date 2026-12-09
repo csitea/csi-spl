@@ -117,6 +117,9 @@
 #      lane journal; control: no model on the line = one start, no WARN.
 #      Red control: drop the category.json read of spawn-window.sh sw_category
 #      -> the launch carries --model 'sonnet' and 37a fails.
+#  38. SPL-7548: a claude lane under an expired box login probe -> GATE SKIP
+#      box login expired, no spawn, stop or note; controls: a mistral lane,
+#      the probe ok -> rotated
 #------------------------------------------------------------------------------
 # shellcheck disable=SC2034 # rc and M are read inside the check strings (eval)
 set -uo pipefail
@@ -307,7 +310,7 @@ export PROJ_PATH="$PROJ_ROOT" SPOOL_ROOT="$S" SPOOL_BOX_ENV="$S/box.env" SPOOL_T
   ROTATE_SEND="$T/bin/send" ROTATE_AI="$T/bin/ai" ROTATE_HOLD_DIR="$T/hold" ROTATE_MEMORY_DIR="$T/mem" ROTATE_TRANSCRIPT="$T/none.jsonl" \
   ROTATE_AS_AGENT_DIRECT=1 ROTATE_POLL=1 ROTATE_IDLE_SEC=0 ROTATE_IDLE_GRACE=2 ROTATE_ESC_WAIT=2 ROTATE_START_WAIT=4 \
   ROTATE_LANE_ACK_TIMEOUT=8 ROTATE_LANE_EXIT_WAIT=2 ROTATE_TERM_WAIT=2 ROTATE_NEW_EXIT_WAIT=2 ROTATE_START_CHECK_WAIT=2 \
-  ROTATE_LANE_SYNC=1 ROTATE_LANE_PROBE_CMD="echo ok probe fine" ROTATE_LANE_LOGIN_CACHE="$T/no-cache" ROTATE_BOOT_GRACE=0
+  ROTATE_LANE_SYNC=1 ROTATE_LANE_PROBE_CMD="echo ok probe fine" ROTATE_LANE_LOGIN_CACHE="$T/no-cache" ROTATE_BOOT_GRACE=0 LOGIN_STATE_DIR="$T/lc"
 unset SPOOL_AGENT_ID MCP_BOT_AGENT_ID TMUX TMUX_PANE
 tick() { DRY_RUN="${DRY:-0}" "$T/bin/act" >>"$T/tick.out" 2>&1; }
 n() { if [ -f "$1" ]; then grep -c -- "${2:-.}" "$1" || true; else echo 0; fi; }
@@ -981,6 +984,27 @@ rm -rf "$L5"
 L5_CNF=/dev/null PROJ_PATH="$PROJ_ROOT" "$T/bin/l5" "$L5" quit >"$T/l5.out" 2>&1
 check "37c. CONTROL: no model on the line: one start, no WARN, no journal" '[ "$(paste -sd"|" "$L5/ml/launches")" = "cli-default 1" ] && ! grep -q "WARN model" "$T/l5.out" && [ ! -e "$L5/ml/spool/c-951/lifetime/journal.log" ]'
 rm -rf "$L5"
+
+# --- 38. SPL-7548: the box login expired = GATE SKIP, never a failure ---------------------------
+# both boxes 2026-12-08 11:22..11:51Z: lane-rotate started 3 claude sessions
+# into the dead login (box 1 %169, box 2 %3900, %3901), each on the auth/login
+# dialog and alerted. login-check's probe expired and fresh: the worker
+# logs GATE SKIP box login expired, stops, spawns and sends nothing; the
+# next tick asks again. Controls: the probe ok -> rotated; a mistral lane
+# under the same probe -> rotated (the gate is claude's). Red control
+# (origin/master): the claude lane under an expired probe was rotated.
+mkdir -p "$T/lc"
+reset; lane c-991 50; echo "$(( $(date +%s) - 30 )) expired Failed to authenticate" >"$T/lc/probe"
+DRY_RUN=0 ROTATE_CMD=one ID=c-991 "$T/bin/act" >"$T/one.out" 2>&1
+check "38. claude lane, the box login probe expired: GATE SKIP box login expired, no rotation, no alert" 'grep -q "lane-c-991 GATE SKIP box login expired: login-check restores it (probe [0-9]*s old): no rotation, no alert" "$D/rotate.log"'
+check "38. ...0 spawns, 0 stops, 0 notes, no FAIL" '[ "$(n "$T/spawn.log")" = 0 ] && [ "$(n "$T/kill.log")" = 0 ] && [ "$(n "$T/send.log")" = 0 ] && ! grep -q "lane-c-991 .*FAIL" "$D/rotate.log"'
+reset; lane m-992 50 mistral; echo "$(( $(date +%s) - 30 )) expired Failed to authenticate" >"$T/lc/probe"
+DRY_RUN=0 ROTATE_CMD=one ID=m-992 LANE_ROTATE_KIND=mistral "$T/bin/act" >"$T/one.out" 2>&1
+check "38. control: a mistral lane under the same expired probe: rotated" 'grep -q "lane-m-992 DONE OK" "$D/rotate.log"'
+reset; lane c-993 50; echo "$(( $(date +%s) - 30 )) ok probe" >"$T/lc/probe"
+DRY_RUN=0 ROTATE_CMD=one ID=c-993 "$T/bin/act" >"$T/one.out" 2>&1
+check "38. control: the probe ok: the claude lane rotated" 'grep -q "lane-c-993 DONE OK" "$D/rotate.log" && ! grep -q "box login expired" "$D/rotate.log"'
+rm -f "$T/lc/probe"
 
 # --- 12. the cron row ----------------------------------------------------------------------------
 M="$PROJ_ROOT/cnf/box-crons/box-crons.manifest"

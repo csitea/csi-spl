@@ -59,6 +59,10 @@
 #  23. r90-01: with only this action's file and spool-env.inc.sh sourced and
 #      LEASE_ORCH=c-007, _lc_alert_from prints c-007 (the guard loads
 #      spl_owner_digest_lease_conf)
+#  24. SPL-7548 gap A: the same dead credential on both boxes -> no copy, one
+#      alert that names /login; control: the same live one is silent
+#  25. spl_lc_login_expired_why: expired and fresh -> the why; ok, stale,
+#      limited, unknown, no probe -> nothing; LOGIN_GATE_FRESH widens it
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -449,6 +453,45 @@ reset; echo "LEASE_ORCH=c-007" >"$T/spool/dispatch/lease.conf"
 out="$(SNIPPET='source "$PROJ_PATH/src/bash/features/spawn-agents/lib/spool-env.inc.sh"; _lc_alert_from' \
   IN_ORC_RUN=spl-agent-login-check in_orc SPOOL_ROOT="$T/spool" LOGIN_FROM= 2>&1)"
 [ "$out" = c-007 ] && pass "23. this file sourced alone, LEASE_ORCH=c-007 -> _lc_alert_from prints c-007" || fail "23. sourced alone ($out)"
+
+# 24. SPL-7548 gap A: the same dead credential on both boxes (sha 698f371e9352
+# on both boxes, 2026-12-08 11:23..11:51Z): there is nothing to pull, and
+# the alert says a person must run /login on the box. Red control
+# (origin/master): _lc_peer_one returned 0 on the equal sha, no such line.
+reset; cred "$T/here/cred.json" DEAD 0; cp -p "$T/here/cred.json" "$T/peer/cred.json"
+echo "OAuth session expired and could not be refreshed" >"$T/peer/probe"; stuck_login %11 999999701
+dsha="$(sha256sum "$T/here/cred.json" | cut -c1-12)"
+out="$(tick)"
+grep -qF -- "- peer sat holds the same credential $dsha, expired on both boxes: no live copy to pull; a person must run \`/login\` on the box" "$T/calls" \
+  && ! grep -qE '^(kill|restore)|peer [^ ]+ (get|put)' "$T/calls" && grep -q 'probe=expired .*copied=0 stopped=0 .*alerted=1' <<<"$out" \
+  && pass "24. the same dead credential on both boxes: no copy, no stop, the alert names /login" || fail "24. same dead ($out; $(cat "$T/calls"))"
+out="$(tick)"
+[ "$(grep -c '^send ' "$T/calls")" = 1 ] && grep -q 'alerted=0' <<<"$out" \
+  && pass "24. ...the same state next tick sends nothing" || fail "24. dedup ($out; $(cat "$T/calls"))"
+reset; cp -p "$T/here/cred.json" "$T/peer/cred.json"
+out="$(tick)"
+! grep -q 'same credential' "$T/calls" && [ "$(acts)" = 0 ] && grep -q 'alerted=0' <<<"$out" \
+  && pass "24. control: the same LIVE credential on both boxes: silent, as before" || fail "24. same live ($out; $(cat "$T/calls"))"
+
+# 25. SPL-7548: spl_lc_login_expired_why, the gate every start path reads:
+# <state>/probe "<epoch> <verdict> ..." expired and fresh (LOGIN_GATE_FRESH,
+# 300 s) -> the why, rc 0; ok, stale, missing or unknown -> rc 1, nothing
+gate25() {  # gate25 <age s> <verdict|-> [fresh]: rc and stdout of the gate
+  rm -rf "$T/state"; mkdir -p "$T/state"
+  [ "$2" = - ] || echo "$(( $(date +%s) - $1 )) $2 Failed to authenticate" >"$T/state/probe"
+  SNIPPET='spl_lc_login_expired_why; echo "rc=$?"' IN_ORC_RUN=spl-agent-login-check in_orc LOGIN_STATE_DIR="$T/state" LOGIN_GATE_FRESH="${3:-300}" 2>&1
+}
+o25="$(gate25 60 expired)"
+grep -q '^box login expired: login-check restores it (probe 6[0-9]s old)$' <<<"$o25" && grep -qx 'rc=0' <<<"$o25" \
+  && pass "25. an expired probe 60 s old: the why, rc 0" || fail "25. expired ($o25)"
+bad=""
+for c in "60 ok" "400 expired" "60 limited" "60 unknown" "0 -" "400 expired 600:0"; do
+  set -- $c; f="${3:-}"
+  if [ "$f" = 600:0 ]; then o25="$(gate25 "$1" "$2" 600)"; [ "$(tail -1 <<<"$o25")" = rc=0 ] || bad+=" fresh600:$o25"; continue; fi
+  o25="$(gate25 "$1" "$2")"
+  [ "$o25" = rc=1 ] || bad+=" [$c]:$o25"
+done
+[ -z "$bad" ] && pass "25. ok, stale (400 s), limited, unknown, no probe -> rc 1, nothing; LOGIN_GATE_FRESH=600 takes the 400 s one" || fail "25. controls:$bad"
 
 echo "spl-agent-login-check: $fails failed"
 exit $(( fails > 0 ))

@@ -571,6 +571,38 @@ after the unfence held c-423 at 12 until an admin cleared it by hand.
 | "no tokens left" pressed | - | the id stays held out; a lane's wip ref is pushed (seats: none); the orchestrator gets one line; no switch of login or harness (W6) |
 | "login reset" pressed | - | the hub writes a `login-reset` event for that OS user and box; that box's watchdog restarts every held-out agent of that OS user and harness, cause `login-reset` (6.1's exception applies) |
 
+### 7.1 The box login gate (SPL-7548)
+
+While login-check's probe on this box (`<login state>/probe`, the file
+`spl_lc_login_ok_after` reads) says `expired` and is at most
+`LOGIN_GATE_FRESH` s old (300), no start path starts a claude session on the
+box's own login: each would open on the `auth/login` dialog, fail and alert
+once per start, while login-check already knows (both boxes 2026-12-08
+11:22..11:51Z, `probe=expired` on 28 of 28 ticks). Each one defers, spawns
+nothing, adds to no counter and raises no alert; the next tick asks again.
+
+| start path | what it logs | where |
+|---|---|---|
+| the restart (4.1, lane and seat) | `RS-GATE SKIP box login expired: login-check restores it`, exit 4 | `spl_ars_login_gate` (`spl-agent-restart.func.sh`) |
+| the lane rotation | `GATE SKIP box login expired ...` | `spl_lane_rotate_one` |
+| the standby refresh | `STANDBY SKIP ... and box login expired ...: no refresh` | `spl_disp_standby_refresh_one` |
+| the spawn queue | the ask back at position 1, the why in `.place.wait` | `spl_spawn_place_login_hold` |
+
+The one reader is `spl_lc_login_expired_why` (`spl-agent-login-check.func.sh`),
+through `spl_rotate_login_gate` (`spl-rotate-lib.func.sh`), which leaves
+grok, agy and the second login (`ROTATE_CLAUDE_CONFIG_DIR`) alone. The role
+failover needs no gate: its guard never starts claude on this login (grok,
+agy, claude2). A probe that says ok keeps the `RS-SPAWN` auth/login alert:
+then the dialog is a real anomaly. Two related fixes:
+
+- The same dead credential on both boxes: login-check's alert says a person
+  must run `/login` on the box (nothing to pull; before, the peer step was
+  silent).
+- The login gap of `spl_rotate_login_race` (SPL-6615) is a credential
+  written under `ROTATE_LOGIN_RACE_AGE` (90) s ago; a wiped one
+  (`expiresAt 0`) older than that is a dead login, not the gap, and the
+  start fails at once instead of waiting.
+
 ## 8. Generic stuck detection (G1, R13)
 
 ### 8.1 The rule: what is absent, never what text is present

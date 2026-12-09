@@ -2228,7 +2228,7 @@ spl_spawn_place_brief_r() {  # SLUG
 # same way, its reason in .place.wait (SPL-5397): no gap slot, no blocker.
 spl_spawn_place_launch() {  # HOLDER ROW VENDOR SLUG BRIEF [PIN]
   local holder="$1" id out err rc=0 agent why seat=0 ovf="${BOX_PICK_OVERFLOW:-}"
-  id="$(jq -r '.ask_id' <<<"$2")"
+  id="$(jq -r '.ask_id' <<<"$2")"; spl_spawn_place_login_hold "$holder" "$id" "$3" || return 10
   err="$(mktemp)" || return 1
   if [[ "$(spl_spawn_place_seats "[$2]")" != '[]' ]]; then
     if spl_spawn_place_seat_pass "$5"; then
@@ -2300,6 +2300,22 @@ spl_spawn_place_launch() {  # HOLDER ROW VENDOR SLUG BRIEF [PIN]
   fi
   do_log "WARN ask ${id:0:8}: the launch of $3:$4 failed (exit $rc): back in line"
   spl_spawn_q_send "$holder" "$holder" blocker spawn-queue "**SPAWN QUEUE: the launch of ask ${id:0:8} ($3:$4) failed** (spawn-window exit $rc); it is back at position 1 and the placer retries it in ${SPAWN_PLACE_GAP_MIN:-10} min. Last lines: $(tail -3 <<<"$out" | tr '\n' ' ' | cut -c1-400)" || true
+}
+
+# spl_spawn_place_login_hold HOLDER ASK_ID VENDOR: 1 when VENDOR is claude
+# and this box's login probe says expired (spl_lc_login_expired_why,
+# SPL-7548: 2026-12-08 each queued claude spawn opened on the login dialog
+# and alerted). The ask goes back in line with the why in .place.wait, as a
+# launcher HOLD: no launch, no gap slot, no blocker. 0 = launch.
+spl_spawn_place_login_hold() {  # HOLDER ASK_ID VENDOR
+  local why
+  [[ "$3" == claude ]] || return 0
+  declare -F spl_lc_login_expired_why >/dev/null || source "$PROJ_PATH/src/bash/run/spl-agent-login-check.func.sh"
+  why="$(spl_lc_login_expired_why)" || return 0
+  spl_spawn_q_op queue "$2" "$1" >/dev/null
+  spl_spawn_place_wait "$2" "$why"
+  do_log "INFO hold: ask ${2:0:8}: $why; it stays queued"
+  return 1
 }
 
 # 4a, exit 0 and no id: the launcher printed no agent id the placer reads. A zero

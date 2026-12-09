@@ -183,6 +183,9 @@
 #      language -review seat writes nothing; 45g the live write is bounded
 #      (rc 124 on every one of 40 quick timeouts, its children gone), a call
 #      in time keeps its output and rc, and so under the caller's set -e
+#  7b. SPL-7548: the box login probe expired -> a claude head is not launched,
+#      back at position 1, the why in .place.wait, no blocker; control: the
+#      probe ok -> the launcher is called
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -366,7 +369,7 @@ menv() {
     "SPAWN_SHARE_LANES_CMD=$T/bin/lanes" "SPAWN_SHARE_DISPATCH=c-002@box-desk" \
     "SPAWN_SHARE_BANDS={\"refactor\": [20, 30], \"bug\": [20, 30], \"feature\": [40, 100]}" "RHYTHM_NOW=2026-01-15T12:00Z" \
     "TOKEN_BURN_STATE_DIR=$T/burn" "SPAWN_PLACE_BURN_CMD=$T/bin/burn" "BURN_JSON=$T/burn.json" \
-    "SPAWN_PLACE_ARCHIVED_CMD=$T/bin/archived-live" "SPAWN_PLACE_PAUSED_CMD=$T/bin/archived-live"
+    "SPAWN_PLACE_ARCHIVED_CMD=$T/bin/archived-live" "SPAWN_PLACE_PAUSED_CMD=$T/bin/archived-live" "LOGIN_STATE_DIR=$T/lc"
 }
 on() {  # <machine> <action> [env...]
   local m="$1" a="$2"; shift 2
@@ -616,6 +619,28 @@ r4="$(listrow "$A4")"
 [[ "$(jq -r .state <<<"$r4")" == queued && "$(jq -r .position <<<"$r4")" == 1 ]] &&
   grep -q "launcher says HOLD (waiting: claude weekly >= 90% on box-a, box-b): back in line" <<<"$out" &&
   pass "spawn-window HOLD (exit 10): back in line at position 1, its reason logged" || fail "launcher hold: $out | $r4"
+
+# 7b. SPL-7548: the box login expired: a claude head stays in line ----------------
+# both boxes 2026-12-08 11:22..11:51Z: the queue launched 3 claude lanes into
+# the dead login (box 1 %170, %175, %184), each on the auth/login dialog and
+# a blocker. login-check's probe expired and fresh: no launch, back at
+# position 1 with the why in .place.wait, no blocker. Control: the probe ok
+# -> the launcher is called (it HOLDs here, so the row stays for 8).
+# Red control (origin/master): the launcher was called under the expired probe.
+mkdir -p "$T/lc"; echo "$(( $(date +%s) - 30 )) expired Failed to authenticate" >"$T/lc/probe"
+: >"$T/launch.log"; : >"$T/send.log"
+out="$(on pc do_spl_spawn_place 2>&1)"
+r4="$(listrow "$A4")"
+[[ "$(jq -r .state <<<"$r4")" == queued && "$(jq -r .position <<<"$r4")" == 1 && ! -s "$T/launch.log" ]] &&
+  grep -q "hold: ask ${A4:0:8}: box login expired: login-check restores it (probe [0-9]*s old); it stays queued" <<<"$out" &&
+  grep -rqs "box login expired" "$T/pc/spool" --include=.place.wait && ! grep -q ' blocker ' "$T/send.log" &&
+  pass "7b. SPL-7548: the box login probe expired: the claude head is not launched, back in line at 1, the why in .place.wait, no blocker" ||
+  fail "7b. login expired: $out | $r4 | launch: $(cat "$T/launch.log") | $(sends)"
+echo "$(( $(date +%s) - 30 )) ok probe" >"$T/lc/probe"
+out="$(on pc do_spl_spawn_place LAUNCH_RC=10 "LAUNCH_ERR=spawn-window: HOLD auto: waiting: claude weekly >= 90% on box-a, box-b: queue the lane, spawn nothing. Queue it; nothing was spawned." 2>&1)"
+[[ "$(jq -r .state <<<"$(listrow "$A4")")" == queued ]] && grep -q "hub-pg-split" "$T/launch.log" && ! grep -q "box login expired" <<<"$out" &&
+  pass "7b. control: the probe ok -> the launcher is called" || fail "7b. control: $out | launch: $(cat "$T/launch.log")"
+rm -f "$T/lc/probe"
 
 # 8. the queue view --------------------------------------------------------------------
 out="$(on pc do_spl_spawn_queue 2>&1)"

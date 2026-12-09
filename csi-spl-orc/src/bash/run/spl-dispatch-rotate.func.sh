@@ -462,6 +462,11 @@ spl_disp_standby_refresh_one() {
   was="$(spl_disp_seat_vendor "$id")"
   ROTATE_VENDOR_AT="$(date +%s)"
   spl_disp_vendor "$id"
+  # SPL-7548: a claude successor on the box's dead login waits for the next pass
+  if rec="$(spl_rotate_login_gate)"; then
+    spl_disp_standby_say "$rid" "$id ($was) is due at ${age}s, but its successor would be claude, and $rec: no refresh"
+    return 0
+  fi
   if [[ "$ROTATE_KIND" != "$was" ]]; then
     spl_disp_standby_one "$rid" "$role" "$id" "$pid" "due at ${age}s, and the guard gives $ROTATE_KIND, not $was ($ROTATE_VENDOR_WHY)" 1
     return $?

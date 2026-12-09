@@ -13,6 +13,9 @@
 # @description              ones at hard-end, R3), held out = refused (the hold
 # @description              never expires), the vendor at its usage limit =
 # @description              refused (RS-GATE SKIP vendor limit, SPL-2900),
+# @description              a claude seat while the box's login probe says
+# @description              expired = refused (RS-GATE SKIP box login
+# @description              expired, SPL-7548),
 # @description              the limits of 6 (ONE counter
 # @description              lifetime/restarts, RESTART_MAX_PER_HOUR; the task
 # @description              caps REBIRTH_MAX / TASK_RESTART_MAX), and for a
@@ -224,6 +227,7 @@ spl_ars_gate() {
       { spl_ars_refuse "$id" 4 "a windowless seat starts only as the agent user its box config names: none"; return; }
   fi
   spl_ars_vendor_gate "$id" "$4" || return
+  spl_ars_login_gate "$id" "$4" || return
   spl_ars_limits "$id" "$now" || return
   return 0
 }
@@ -258,6 +262,20 @@ spl_ars_vendor_gate() {
   [[ -n "$why" ]] || return 0
   spl_peer_rlog "$2" RS-GATE SKIP "vendor limit: $PEER_HARNESS cannot act ($why): not restarted, the role failover's job, no alert"
   spl_ars_refuse "$1" 4 "vendor limit: $PEER_HARNESS cannot act ($why)"
+}
+
+# spl_ars_login_gate ID RID: a claude seat is not restarted while this box's
+# login probe says expired (spl_rotate_login_gate, SPL-7548): the new session
+# would open on the auth/login dialog, RS-SPAWN FAIL and an alert, once per
+# restart while login-check already knows. Before the counters: nothing
+# spawned, counted or alerted; a refusal (exit 4), so the next tick asks
+# again. A probe that says ok keeps the RS-SPAWN auth/login alert: a real
+# anomaly then.
+spl_ars_login_gate() {
+  local why
+  why="$(ROTATE_KIND="$PEER_HARNESS" ROTATE_CLAUDE_CONFIG_DIR="" spl_rotate_login_gate)" || return 0
+  spl_peer_rlog "$2" RS-GATE SKIP "$why: not restarted, no alert"
+  spl_ars_refuse "$1" 4 "$why"
 }
 
 # spl_ars_box_limit WHY: 0 when spl_rotate_claude_out's answer WHY is a

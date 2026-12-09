@@ -138,6 +138,10 @@
 #      flight (a note, then the ACK) -> CONTINUE (origin/master: FINISH); a
 #      rotated lane with an unanswered blocker -> WAIT (the rotation note and
 #      the ACK's inbox copy answer nothing; origin/master: FINISH)
+#  26. SPL-7548: the box's login probe expired and fresh -> RS-GATE SKIP box
+#      login expired, exit 4, nothing spawned, counted or alerted; controls:
+#      the probe ok, the probe stale (400 s) -> restarted. 13c gap C: a
+#      wiped credential written an hour ago is no login gap (no wait)
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -562,6 +566,16 @@ rc="$(go ID=c-953 CAUSE=rebirth DRY_RUN=0 ROTATE_LOGIN_CRED_CMD="$T/bin/cred")"
   grep -q "RS-SPAWN FAIL the new session in %3953 is stopped on a 'auth/login' dialog" "$D/rotate.log" &&
   pass "13c. control: auth/login on an hour-old live credential: no wait, no respawn, RS-SPAWN FAIL" || fail "13c. control rc=$rc $(grep -a c-953 "$D/rotate.log" | tail -5)"
 ! grep -q ERRTRAP "$T/o" && pass "13c. control: no stray failing command under the ERR trap" || fail "13c. ERRTRAP: $(grep ERRTRAP "$T/o")"
+# SPL-7548 gap C: a wiped credential (expiresAt 0) written an hour ago is a
+# dead login, not the gap: FAIL at once, no wait, no probe. Red control
+# (origin/master): it waited ROTATE_LOGIN_RACE_WAIT and logged "in the login gap"
+login_gap c-954 "dddddddddddd 0 $(( now - 3600 ))"
+rc="$(go ID=c-954 CAUSE=rebirth DRY_RUN=0 ROTATE_LOGIN_CRED_CMD="$T/bin/cred" ROTATE_LOGIN_RACE_WAIT=30)"
+[[ "$rc" == 1 && "$(grep -c '^spawn claude c-954 ' "$T/spawn.log")" == 1 && ! -e "$T/cred.log" ]] &&
+  grep -q "RS-SPAWN WAIT %3954: auth/login, credential dddddddddddd expiresAt 0 written 36[0-9][0-9]s ago: not the login gap" "$D/rotate.log" &&
+  ! grep -q "in the login gap" "$D/rotate.log" &&
+  grep -q "RS-SPAWN FAIL the new session in %3954 is stopped on a 'auth/login' dialog" "$D/rotate.log" &&
+  pass "13c. SPL-7548 gap C: a wiped credential written an hour ago is no gap: no wait, RS-SPAWN FAIL" || fail "13c. gap C rc=$rc $(grep -a c-954 "$D/rotate.log" | tail -5)"
 rm -f "$T/cred."*
 
 # --- 14. recovered ------------------------------------------------------------------------------
@@ -993,6 +1007,43 @@ brief18 c-961 '# Lane brief: bug - a blocked lane\n\nWork.'
 rc="$(go ID=c-961 CAUSE=rebirth DRY_RUN=0)"; sd="$(seed17 c-961)"
 [[ "$rc" == 0 ]] && grep -q '^4\. Then WAIT: your brief is blocked' <<<"$sd" && grep -q 'the blocker text' <<<"$sd" &&
   pass "25. a rotated lane with an unanswered blocker -> WAIT, the rotation answers nothing" || fail "25. lane blocked rc=$rc: $(step18 "$sd")"
+
+# --- 26. the box login expired: no restart (SPL-7548) ----------------------------------------
+# both boxes 2026-12-08 11:22..11:51Z, probe=expired on 28 of 28 ticks: every
+# watchdog restart opened on the auth/login dialog, RS-SPAWN FAIL + an alert.
+# login-check's probe (<state>/probe "<epoch> <verdict> ...") says expired and
+# is fresh -> RS-GATE SKIP box login expired, exit 4, nothing spawned, counted
+# or alerted. Controls: the probe ok, and an expired probe past
+# LOGIN_GATE_FRESH (300 s) -> restarted. Red control (origin/master): the
+# expired case spawned (RS-GATE OK).
+for v in expired ok stale; do
+  n=$(( 988 + $([[ $v == expired ]] && echo 0 || ([[ $v == ok ]] && echo 1 || echo 2)) ))
+  world; rm -f "$T/run.log"; lane "c-$n" "%$(( n - 900 ))" -; reborn "c-$n"
+  mkdir -p "$T/lc"
+  case "$v" in
+    expired) echo "$(( $(date +%s) - 60 )) expired Failed to authenticate: OAuth session expired" > "$T/lc/probe" ;;
+    ok) echo "$(( $(date +%s) - 60 )) ok probe" > "$T/lc/probe" ;;
+    stale) echo "$(( $(date +%s) - 400 )) expired Failed to authenticate" > "$T/lc/probe" ;;
+  esac
+  rc="$(go ID="c-$n" CAUSE=rebirth DRY_RUN=0 ROTATE_CLAUDE_BIN="$T/bin/claude")"
+  if [[ "$v" == expired ]]; then
+    bad=""
+    [[ "$rc" == 4 ]] || bad+=" rc=$rc"
+    grep -q "RS-GATE SKIP box login expired: login-check restores it (probe [0-9]*s old): not restarted, no alert" "$D/rotate.log" 2>/dev/null || bad+=" no-skip-line"
+    [[ ! -s "$T/spawn.log" ]] || bad+=" spawned"
+    grep -q 'RS-SPAWN' "$D/rotate.log" 2>/dev/null && bad+=" rs-spawn"
+    grep -q '^do_spl_ask_put\|^do_spl_fleet_notice' "$T/run.log" 2>/dev/null && bad+=" alert"
+    [[ ! -s "$S/c-$n/lifetime/restarts" ]] || bad+=" counted"
+    [[ -e "$S/c-$n/lifetime/rebirth" ]] || bad+=" marker-consumed"
+    grep -q ERRTRAP "$T/o" && bad+=" errtrap"
+    [[ -z "$bad" ]] && pass "26. SPL-7548: the box login probe expired (60 s old): RS-GATE SKIP box login expired, exit 4, nothing spawned, counted or alerted" ||
+      fail "26. login expired:$bad -- $(tail -3 "$T/o") $(grep -a "c-$n" "$D/rotate.log" 2>/dev/null | cut -d' ' -f3- | tr '\n' ';')"
+  else
+    [[ "$rc" == 0 ]] && grep -q "^spawn claude c-$n " "$T/spawn.log" && ! grep -q 'RS-GATE SKIP' "$D/rotate.log" &&
+      pass "26. SPL-7548 control: the probe $v -> restarted to DONE OK" || fail "26. probe $v rc=$rc $(tail -3 "$T/o")"
+  fi
+  rm -f "$T/lc/probe"
+done
 
 echo "agent-restart: $fails failure(s)"
 exit $(( fails > 0 ))

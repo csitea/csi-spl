@@ -127,6 +127,8 @@
 #      limit menu records it (lane-rotate/limit.claude): the failover logs
 #      STANDBY SKIP, no spawn, no second ask. Controls: a spent record names
 #      nothing and goes; a Settings Warning records nothing, F is refreshed
+#  34. SPL-7548: the box login probe expired -> both standby seats STANDBY
+#      SKIP, nothing spawned, no ask; control: the probe ok -> refreshed
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -329,7 +331,7 @@ do_spl_dispatch_rotate
 EOF
 chmod +x "$T/bin/"*
 
-export T UP TCK PROJ_PATH="$PROJ_ROOT" SPOOL_ROOT="$S" SPL_STATE_DIR="$T/state" SPOOL_BOX_ENV="$S/box.env" SPOOL_TEST=1 SPOOL_DESK_BOX=box-desk \
+export T UP TCK PROJ_PATH="$PROJ_ROOT" SPOOL_ROOT="$S" SPL_STATE_DIR="$T/state" LOGIN_STATE_DIR="$T/lc" SPOOL_BOX_ENV="$S/box.env" SPOOL_TEST=1 SPOOL_DESK_BOX=box-desk \
   LANE_QUOTA_CMD=true \
   LEASE_PROC_ROOT="$T/proc" LEASE_PANE_CMD="$T/bin/footer" ROTATE_TMUX="$T/bin/tmux" ROTATE_SPAWN="$T/bin/spawn" ROTATE_RUN="$T/bin/run" \
   ROTATE_KILL="$T/bin/kill" ROTATE_SEND="$T/bin/send" ROTATE_AI="$T/bin/ai" ROTATE_HOLD_DIR="$T/hold" ROTATE_MEMORY_DIR="$T/mem" \
@@ -1572,6 +1574,28 @@ act DRY_RUN=0 >"$T/o" 2>&1; rc=$?
   fail "33. control rc=$rc: $(cat "$T/o")"
 rm -rf "$D/lane-rotate"
 ! grep -q ERRTRAP "$T/o" && pass "33. no stray failing command under the ERR trap" || fail "33. ERRTRAP: $(grep ERRTRAP "$T/o")"
+
+# --- 34. SPL-7548: the box login expired, a standby refresh waits ------------------------------
+# both boxes 2026-12-08 11:22..11:51Z, probe=expired on 28 of 28 ticks:
+# every new claude session opened on the auth/login dialog and alerted.
+# login-check's probe expired and fresh: both seats STANDBY SKIP, no spawn,
+# no ask, the old sessions kept; the next pass asks again. Control: the
+# probe ok -> both refreshed. Red control (origin/master): both spawned.
+mkdir -p "$T/lc"
+sbr; echo "$(( $(date +%s) - 30 )) expired Failed to authenticate" >"$T/lc/probe"
+act DRY_RUN=0 >"$T/o" 2>&1; rc=$?
+[[ $rc -eq 0 && ! -s "$T/spawn.log" && -d "$T/proc/102" && -d "$T/proc/103" ]] &&
+  grep -q -- "-master STANDBY SKIP c-902 (claude) is due at 7200s, but its successor would be claude, and box login expired: login-check restores it (probe [0-9]*s old): no refresh" "$D/rotate.log" &&
+  grep -q -- "-failover STANDBY SKIP c-903 (claude) is due at 7200s, but its successor would be claude, and box login expired" "$D/rotate.log" &&
+  ! grep -q '^do_spl_ask_put' "$T/run.log" 2>/dev/null && ! grep -q ' FAIL ' "$D/rotate.log" &&
+  pass "34. the box login probe expired: both standby seats STANDBY SKIP, nothing spawned, no ask" ||
+  fail "34. expired rc=$rc: $(cat "$T/o") $(cat "$D/rotate.log" 2>&1)"
+sbr; echo "$(( $(date +%s) - 30 )) ok probe" >"$T/lc/probe"
+act DRY_RUN=0 >"$T/o" 2>&1; rc=$?
+[[ $rc -eq 0 ]] && grep -q "^spawn claude c-902 " "$T/spawn.log" && grep -q "^spawn claude c-903 " "$T/spawn.log" && ! grep -q 'box login expired' "$D/rotate.log" &&
+  pass "34. control: the probe ok -> both standby seats refreshed" || fail "34. ok rc=$rc: $(cat "$T/o")"
+rm -f "$T/lc/probe"
+! grep -q ERRTRAP "$T/o" && pass "34. no stray failing command under the ERR trap" || fail "34. ERRTRAP: $(grep ERRTRAP "$T/o")"
 
 echo
 (( fails == 0 )) && { echo "dispatch-rotate: all passed"; exit 0; }

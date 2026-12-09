@@ -221,6 +221,9 @@ type Options struct {
 	// EventsWriteLimit is the per-human hourly ceiling on event-log writes
 	// (specs/005 events-v1); 0 = eventsWritesPerHour.
 	EventsWriteLimit int
+	// TopicVisitsWriteLimit is the per-(tenant, member) hourly ceiling on
+	// POST /v1/me/visits (SPL-7385, topic_visits.go); 0 = topicVisitsPerHour.
+	TopicVisitsWriteLimit int
 	// FileUsageTTL: how long a tenant's listed file bytes are trusted by the
 	// upload quota (fileusage.go); 0 = defaultFileUsageTTL. Code only.
 	FileUsageTTL time.Duration
@@ -408,6 +411,7 @@ type Server struct {
 	calWebLim    *edge.Window // calendar_web.go, per-address signed-out reads
 
 	searchRate *edge.Window // search.go, per (tenant, reader)
+	visitsLim  *edge.Window // topic_visits.go, per (tenant, member) opens recorded
 	fileUsage  *fileUsage   // fileusage.go, per-tenant stored file bytes
 
 	backfilling sync.Map // backfill.go: [4]string seat -> in flight
@@ -492,6 +496,7 @@ func New(o Options) (*Server, error) {
 		boxes: map[[2]string]*session{}, left: map[[2]string]time.Time{}, sessions: map[*session]struct{}{},
 		tokens: map[string]uploadToken{}, wui: map[*wuiConn]struct{}{}, online: map[[2]string]int{},
 		edge: edge.NewGuard(o.Edge, o.Log, o.Now), searchRate: edge.NewWindow(time.Minute, o.Now),
+		visitsLim: edge.NewWindow(time.Hour, o.Now),
 		fileUsage: newFileUsage(o.FileUsageTTL), heads: newHeadShadow(o.TopicHeads, o.TopicHeadsSample),
 	}
 	s.routedAt.Store(o.Now().UnixNano()) // ws_unrouted.go: the watch counts from the start

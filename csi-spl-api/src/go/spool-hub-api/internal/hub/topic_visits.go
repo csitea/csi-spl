@@ -2,6 +2,7 @@ package hub
 
 import (
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/csitea/csi-spl/spool-hub-api/internal/rbac"
@@ -17,6 +18,13 @@ import (
 // fresh list without a second call. Only the member's own rows, in the
 // session's tenant; the titles come from POST /v1/view/previews, whose door
 // leaves out a topic the reader may no longer read.
+
+// topicVisitsPerHour caps the opens one member records per hour in a
+// tenant (a-135 R7 W2): topic_visits keeps one row per open and POST is open
+// to demo visitors, so without it a loop could grow the table without bound
+// inside the 24 h window. One open every 6 s, held for an hour, is far past
+// a person reading; the 24 h prune keeps a member under 24 x this many rows.
+const topicVisitsPerHour = 600
 
 // recentTopicsMax is the rows Recent shows (POST /v1/view/previews takes 20).
 const recentTopicsMax = 20
@@ -64,6 +72,9 @@ func (s *Server) handleTopicVisits(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusBadRequest, "bad_task_id", "task_id must be a topic uuid")
 			return
 		}
+		if !s.topicVisitWrite(w, t.ID, hum) {
+			return
+		}
 		if err := tv.RecordTopicVisit(r.Context(), t.ID, hum, id, now); err != nil {
 			s.o.Log.Error().Err(err).Str("tenant", t.ID).Msg("topic visit write")
 			writeErr(w, http.StatusInternalServerError, "internal", "topic visit not stored")
@@ -78,6 +89,22 @@ func (s *Server) handleTopicVisits(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, map[string]any{"topics": wireTopicVisits(rows)})
+}
+
+// topicVisitWrite applies the per-(tenant, member) hourly window; false = 429 answered.
+func (s *Server) topicVisitWrite(w http.ResponseWriter, tenant, hum string) bool {
+	max := s.o.TopicVisitsWriteLimit
+	if max <= 0 {
+		max = topicVisitsPerHour
+	}
+	ok, retry := s.visitsLim.Allow(tenant+"\x00"+hum, max)
+	if ok {
+		return true
+	}
+	w.Header().Set("Retry-After", strconv.Itoa(int(retry.Seconds())+1))
+	writeErr(w, http.StatusTooManyRequests, "rate_limited", "too many topic opens recorded")
+	s.o.Log.Warn().Str("tenant", tenant).Str("human_id", hum).Msg("topic_visits.rate_limited")
+	return false
 }
 
 // topicVisitsPreflight: GET/POST with the headers every browser route allows.

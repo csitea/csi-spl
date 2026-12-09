@@ -11084,6 +11084,9 @@
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "description": "rate_limited: this member recorded too many topic opens in this tenant this hour (600 by default); nothing was stored; Retry-After says when to try again"
           }
         },
         "summary": "Count a topic open",

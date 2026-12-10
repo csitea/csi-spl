@@ -58,7 +58,12 @@
 #      are not
 #  37-39. Opt-in kill (SPL-7680): ORPHAN_PROCESS_KILL=1 lists under DRY_RUN=1,
 #      signals by pid under DRY_RUN=0 only when the start time still matches,
-#      never without the flag, and refuses the real kill on a fixture procfs
+#      never without the flag, and refuses the real kill on a fixture procfs;
+#      38b: a start time that changed between the scan and the kill is skipped
+#  40-43. R7 send-back (SPL-7680): an unreadable or missing environ fails
+#      closed (W1); an environ naming an active seat is skipped by every
+#      provenance and never killed (W2); whole-id tokens with o-/u- prefixes
+#      (W3); a root or unknown-uid process is never signalled (W4)
 #------------------------------------------------------------------------------
 set -uo pipefail
 
@@ -159,6 +164,7 @@ plant_proc() {
   echo "$comm" > "$pdir/comm"
   printf '%s\0' "$cmdline" > "$pdir/cmdline"
   echo "$pid ($comm) S $ppid 0 0 0 0" > "$pdir/stat"
+  printf 'Name:\t%s\nUid:\t1000\t1000\t1000\t1000\n' "$comm" > "$pdir/status"
   if [[ -n "$agent" ]]; then
     printf 'AGENT_ID=%s\0PATH=/bin\0' "$agent" > "$pdir/environ"
   else
@@ -779,6 +785,23 @@ else
   fail "38. Kill (rc=$rc rc2=$rc2 kills=$kills note=$note note2=$note2 out=$out out2=$out2)"
 fi
 
+# 38b: the start time changed between the scan and the kill (a reused pid)
+: >"$KILL_LOG"; rm -f "$STAMP"
+out=$(
+  # shellcheck disable=SC1090
+  source "$FUNC_SH"
+  eval "orig_$(declare -f orphan_process_report)"
+  # shellcheck disable=SC2317  # called by do_fleet_orphan_process_reap
+  orphan_process_report() { orig_orphan_process_report "$@"; plant_started 1101 "node" "2026-10-02T11:30:00Z"; }
+  ORPHAN_PROCESS_KILL=1 ORPHAN_PROCESS_KILL_CMD="$BIN/kill-stub" DRY_RUN=0 do_fleet_orphan_process_reap 2>&1
+); rc=$?
+plant_started 1101 "node" "2026-10-02T11:00:00Z"
+if ((rc == 1)) && [[ "$out" == *"skip kill pid=1101: no start time, or it changed"* && ! -s "$KILL_LOG" ]]; then
+  pass "38b. A start time changed since the scan: the pid is not signalled"
+else
+  fail "38b. Changed start time (rc=$rc kills=$(cat "$KILL_LOG") out=$out)"
+fi
+
 # 39: the real kill is refused on a fixture procfs (no ORPHAN_PROCESS_KILL_CMD)
 : >"$KILL_LOG"; rm -f "$STAMP"
 out=$(ORPHAN_PROCESS_KILL=1 ORPHAN_PROCESS_KILL_CMD="" run_check 0 2>&1); rc=$?
@@ -786,6 +809,78 @@ if ((rc == 1)) && [[ "$out" == *"ORPHAN_PROCESS_KILL refused"* && ! -s "$KILL_LO
   pass "39. The real kill is refused when ORPHAN_PROC_DIR is not /proc"
 else
   fail "39. Kill refusal (rc=$rc out=$out)"
+fi
+rm -f "$STAMP"
+
+# ---- 40. W1: an environ that cannot be read fails closed ---------------------
+clear_procs
+plant_spool_proc 1201 "node" "node serve.js" "/tmp/r7-c-004-review" "a-779" 1
+chmod 000 "$PROC/1201/environ"
+plant_proc 1202 "node" "node serve.js" "" "/tmp/r7-c-004-review" 1
+rm -f "$PROC/1202/environ"
+: >"$KILL_LOG"
+out=$(ORPHAN_PROCESS_KILL=1 ORPHAN_PROCESS_KILL_CMD="$BIN/kill-stub" run_check 0 2>&1); rc=$?
+chmod 644 "$PROC/1201/environ"
+if ((rc == 0)) && [[ "$out" == *"orphan-process OK: 0 orphan processes found"* && ! -s "$KILL_LOG" ]]; then
+  pass "40. Unreadable or missing environ in a retired id's tmp clone: not flagged, not killed"
+else
+  fail "40. W1 environ fail-closed (rc=$rc kills=$(cat "$KILL_LOG") out=$out)"
+fi
+
+# ---- 41. W2: an active seat's environ is skipped by every provenance ---------
+clear_procs
+# c-500 is active here (test 19 rewrote the a-779 row)
+plant_spool_proc 1301 "node" "node serve.js" "/tmp/mytest/wt/demo (deleted)" "c-500" 1
+plant_spool_proc 1302 "node" "node serve.js" "/opt/csi/csi-spl-wt/c-004" "c-500" 1
+plant_spool_proc 1303 "node" "node serve.js" "/opt/csi/csi-spl-wt/m-200 (deleted)" "c-500" 1
+plant_proc 1304 "node" "node serve.js" "" "/tmp/r7-c-004-review" 1
+printf 'AGENT_ID=c-004\0SPOOL_AGENT_ID=c-500\0PATH=/bin\0' >"$PROC/1304/environ"
+: >"$KILL_LOG"; rm -f "$STAMP"
+out=$(ORPHAN_PROCESS_KILL=1 ORPHAN_PROCESS_KILL_CMD="$BIN/kill-stub" run_check 0 2>&1); rc=$?
+if ((rc == 0)) && [[ "$out" == *"orphan-process OK: 0 orphan processes found"* && ! -s "$KILL_LOG" ]]; then
+  pass "41. Environ names an active seat: deleted-worktree, retired-worktree, retired-agent and tmp-clone all skip it, no kill"
+else
+  fail "41. W2 active environ (rc=$rc kills=$(cat "$KILL_LOG") out=$out)"
+fi
+
+# ---- 42. W3: whole-id tokens, o-/u- prefixes, no synthetic boundary ----------
+printf 'o-123\tcodex\t%%9\t/opt/csi/csi-spl-wt/o-123\t20261018T000000Z\n' >>"$ACTIVE_TSV"
+printf 'o-777\tcodex\t%%9\t/opt/csi/csi-spl-wt/o-777\t20261002T080000Z\t20261002T120000Z\n' >>"$RETIRED_TSV"
+printf 'u-555\tseat\t%%9\t/opt/csi/csi-spl-wt/u-555\t20261002T080000Z\t20261002T120000Z\n' >>"$RETIRED_TSV"
+echo "u-555" >"$TMUX_WINDOWS"
+clear_procs
+plant_proc 1401 "node" "node serve.js" "" "/tmp/r7-c-004-o-123" 1
+plant_proc 1402 "node" "node serve.js" "" "/tmp/FOOc-004-review" 1
+plant_proc 1403 "node" "node serve.js" "" "/tmp/r7-c-004x-review" 1
+plant_proc 1404 "node" "node serve.js" "" "/tmp/c-999a-100" 1
+plant_proc 1405 "node" "node serve.js" "" "/tmp/r7-u-555-review" 1
+out=$(run_check 1 2>&1); rc=$?
+plant_proc 1406 "node" "node serve.js" "" "/tmp/r7-o-777-review" 1
+out2=$(ORPHAN_TMP_ROOTS="/tmp/ /var/tmp/" run_check 1 2>&1); rc2=$?
+sed -i -e '/^o-123/d' "$ACTIVE_TSV"; sed -i -e '/^o-777/d' -e '/^u-555/d' "$RETIRED_TSV"; : >"$TMUX_WINDOWS"
+if ((rc == 0 && rc2 == 1)) && [[ "$out" == *"orphan-process OK: 0 orphan processes found"* ]] &&
+  [[ "$out2" == *"orphan pid=1406"*"agent=o-777"* && "$out2" != *"orphan pid=140"[1-5]* ]]; then
+  pass "42. Active o- id beside a retired one, letter-glued ids, a cut-made boundary and an active u- tmux window: not flagged; a retired o- clone (roots with a trailing slash): flagged"
+else
+  fail "42. W3 id tokens (rc=$rc rc2=$rc2 out=$out out2=$out2)"
+fi
+
+# ---- 43. W4: a root or unknown-uid process is never signalled ----------------
+clear_procs
+plant_proc 1501 "find" "find /" "" "/tmp/r7-c-004-review" 1
+plant_started 1501 "find" "2026-10-02T11:00:00Z"
+printf 'Name:\tfind\nUid:\t0\t0\t0\t0\n' >"$PROC/1501/status"
+plant_proc 1502 "node" "node serve.js" "" "/tmp/r7-c-004-review" 1
+plant_started 1502 "node" "2026-10-02T11:00:00Z"
+rm -f "$PROC/1502/status"
+plant_proc 1503 "node" "node serve.js" "" "/tmp/r7-c-004-review" 1
+plant_started 1503 "node" "2026-10-02T11:00:00Z"
+: >"$KILL_LOG"; rm -f "$STAMP"
+out=$(ORPHAN_PROCESS_KILL=1 ORPHAN_PROCESS_KILL_CMD="$BIN/kill-stub" run_check 0 2>&1); rc=$?
+if ((rc == 1)) && [[ "$(cat "$KILL_LOG")" == "KILL 1503" && "$out" == *"skip kill pid=1501: uid '0'"* && "$out" == *"skip kill pid=1502: uid 'unknown'"* ]]; then
+  pass "43. Uid 0 and an unreadable status are never signalled; the user process is"
+else
+  fail "43. W4 root guard (rc=$rc kills=$(cat "$KILL_LOG") out=$out)"
 fi
 rm -f "$STAMP"; unset KILL_LOG_FILE
 

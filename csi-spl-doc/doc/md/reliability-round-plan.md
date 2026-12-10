@@ -158,12 +158,12 @@ Every proposal is a permanent software or monitoring solution in `csi-spl-utl`, 
 
 ### Row 06: `feat(rel-06-orphan-process-advisory)` - Orphaned process & detached worker advisory
 - **What:** Implement `do_fleet_orphan_process_reap` in `csi-spl-utl`:
-  - Operates in **report-only advisory mode** by default; it signals only with the opt-in `ORPHAN_PROCESS_KILL=1` (SPL-7680): `DRY_RUN=1` lists `PLAN kill -TERM <pid>`, `DRY_RUN=0` sends SIGTERM to each orphan by its own pid after re-reading the pid's start time (a pid reused since the scan is skipped), and only on the real `/proc`.
+  - Operates in **report-only advisory mode** by default; it signals only with the opt-in `ORPHAN_PROCESS_KILL=1` (SPL-7680): `DRY_RUN=1` lists `PLAN kill -TERM <pid>`, `DRY_RUN=0` sends SIGTERM to each orphan by its own pid after re-reading the pid's start time (a pid reused since the scan is skipped), never to a root process or one whose uid cannot be read, and only on the real `/proc`. A pid whose environ names an active seat is never flagged by any rule.
   - Identifies detached runner processes using **positive provenance**:
     1. Process environment contains `AGENT_ID` or `SPOOL_AGENT_ID` (the variable the lane launcher exports) that is present in `registry.retired.tsv`, OR
     2. Process working directory (`/proc/<pid>/cwd`) points to a removed worktree (`(deleted)`), OR
        into the kept worktree `<worktree root>/<id>/...` of a retired, not active id, the process started before that id's latest retire (SPL-7124: the disk guard keeps a retired worktree 24 h, so a detached `nuxt dev` there was missed), OR
-       under a `/tmp` or `/var/tmp` clone (`ORPHAN_TMP_ROOTS`) whose top dir name carries a retired, not active id and no active one (`r7-c-004-review`, `m-200-e2e`), removed or not; an id in its environ must be that retired one, and it started before the retire (SPL-7680: a headless Chrome of an e2e clone and two lint gates of a removed r7 tree ran 20 to 49 h unseen), AND
+       under a `/tmp` or `/var/tmp` clone (`ORPHAN_TMP_ROOTS`) whose top dir name carries a retired, not active id and no active one (`r7-c-004-review`, `m-200-e2e`), removed or not; an id in its environ must be that retired one, an environ that cannot be read is not flagged, ids are whole tokens with the prefixes `[acgmoqu]`, and it started before the retire (SPL-7680: a headless Chrome of an e2e clone and two lint gates of a removed r7 tree ran 20 to 49 h unseen), AND
     3. Process is NOT on the explicit never-list (`tmux`, `systemd`, `do_spl_watchdog`, runner listeners).
   - Reports findings to the orchestrator; without the kill flag, leaves termination to lane lifecycle and harness exit traps.
 - **Why:** 64 PPID 1 processes found on sat; leaked test tmux servers (`/tmp/ppf.*`) and detached badge loops push load average to 21.40. Signals do not reap zombies (`wait(2)`).

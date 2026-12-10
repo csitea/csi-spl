@@ -26,8 +26,11 @@
 # @description   2c. It points under a /tmp or /var/tmp clone (ORPHAN_TMP_ROOTS)
 # @description      whose top dir name carries a retired, not active id
 # @description      (r7-c-004-review, m-200-e2e) and no active id, removed or
-# @description      not; an id in its environ must be that retired one, and it
-# @description      did not start after that id's latest retire (SPL-7680), AND
+# @description      not; an id in its environ must be that retired one (an
+# @description      environ that cannot be read is not flagged), and it did
+# @description      not start after that id's latest retire (SPL-7680), AND
+# @description   An environ whose AGENT_ID or SPOOL_AGENT_ID names an active
+# @description   id keeps the pid out of every provenance (SPL-7680), AND
 # @description   3. Process is NOT on the explicit never-list:
 # @description      - tmux (server daemon and client panes, matched on comm/argv0)
 # @description      - systemd (system and user daemons, sd-pam)
@@ -39,7 +42,9 @@
 # @description   With it, DRY_RUN=1 lists `PLAN kill -TERM <pid>`; DRY_RUN=0
 # @description   sends SIGTERM to each orphan by its own pid, after re-reading
 # @description   the pid's start time (a pid reused since the scan, or one with
-# @description   no start time, is skipped). The real kill runs only on /proc.
+# @description   no start time, is skipped). A root process (Uid 0) or one whose
+# @description   uid cannot be read is never signalled. The real kill runs
+# @description   only on /proc.
 # @description
 # @description ALERTING:
 # @description   DRY_RUN=1 (default) logs findings and prints the PLAN note.
@@ -202,7 +207,7 @@ orphan_process_active_ids() {
     local w_name
     while IFS= read -r w_name; do
       [[ -z "$w_name" ]] && continue
-      if [[ "$w_name" =~ (^|[^a-zA-Z0-9_-])([acgmq]-[0-9]+) ]]; then
+      if [[ "$w_name" =~ (^|[^a-zA-Z0-9_-])([acgmoqu]-[0-9]+) ]]; then
         active_agents["${BASH_REMATCH[2]}"]=1
       fi
     done < <("${tmux_cmd[@]}" list-windows -a -F '#{window_name}' 2>/dev/null || true)
@@ -261,7 +266,8 @@ orphan_process_started_after_retire() {
 
 # Provenance 1: Process environ contains AGENT_ID or SPOOL_AGENT_ID (the lane
 # launcher exports only the latter, SPL-7124) in registry.retired.tsv (and not active)
-# Reads the p_dirs, boot_s, clk_tck of orphan_process_dirs; fills candidate_provenance / candidate_agent.
+# Reads the p_dirs, boot_s, clk_tck of orphan_process_dirs; fills candidate_provenance / candidate_agent,
+# and active_env_pids: a pid whose environ names an active id, which no provenance may flag (SPL-7680).
 orphan_process_environ_candidates() {
   local env_line p_file p_pid a_id a_clean
   while IFS= read -r env_line; do
@@ -273,13 +279,16 @@ orphan_process_environ_candidates() {
     p_pid="${p_file%/environ}"
     p_pid="${p_pid##*/}"
     [[ "$p_pid" =~ ^[0-9]+$ ]] || continue
-    # One id per pid: AGENT_ID and SPOOL_AGENT_ID name the same lane
-    [[ -n "${candidate_agent[$p_pid]:-}" ]] && continue
     a_clean="${a_id%@*}"
     # AGENT_ID= with no value, or only "@box": no id, and no empty key (SPL-7262)
     [[ -n "$a_clean" ]] || continue
-    # Skip if this agent ID belongs to a currently active lane
-    [[ -n "${active_agents[$a_clean]:-}" ]] && continue
+    # An active id in either variable protects the pid from every provenance
+    if [[ -n "${active_agents[$a_clean]:-}" ]]; then
+      active_env_pids["$p_pid"]=1
+      continue
+    fi
+    # One id per pid: AGENT_ID and SPOOL_AGENT_ID name the same lane
+    [[ -n "${candidate_agent[$p_pid]:-}" ]] && continue
 
     if [[ -n "${retired_agents[$a_clean]:-}" ]]; then
       orphan_process_started_after_retire "$p_pid" "${retired_agents[$a_clean]}" && continue
@@ -314,28 +323,34 @@ orphan_process_retired_wt_candidate() {
 # (SPL-7680): r7-* review trees and *-e2e clones are no worktree, so neither 2
 # nor 2b sees a runner left in one. The clone's top dir name must carry a
 # retired, not active id and no active id; an id in the environ must be that
-# retired one, so a live seat working in such a clone is never flagged.
+# retired one, so a live seat working in such a clone is never flagged, and an
+# environ that cannot be read fails closed: not flagged.
 # Reads tmp_roots, active_agents, retired_agents, proc_dir; fills candidate_*.
 orphan_process_tmp_clone_candidate() {
-  local c_pid="$1" c_path="$2" c_target="$3" root top="" rest t_id hit="" env_ids e_id
+  local c_pid="$1" c_path="$2" c_target="$3" root top="" rest t_id hit="" env_raw e_id
   for root in "${tmp_roots[@]}"; do
-    [[ "$c_path" == "$root"/?* ]] || continue
+    root="${root%/}"
+    [[ -n "$root" && "$c_path" == "$root"/?* ]] || continue
     top="${c_path#"$root"/}"; top="${top%%/*}"
     break
   done
   [[ -n "$top" ]] || return 0
   rest="$top"
-  while [[ "$rest" =~ (^|[^a-z0-9])([acgmq]-[0-9]{3,})([^0-9]|$) ]]; do
+  # A token is a whole id: no letter or digit on either side. The cut keeps the
+  # matched text's end, so the next match never gets a boundary the name lacks.
+  while [[ "$rest" =~ (^|[^a-zA-Z0-9])([acgmoqu]-[0-9]{3,})([^a-zA-Z0-9]|$) ]]; do
     t_id="${BASH_REMATCH[2]}"
     [[ -n "${active_agents[$t_id]:-}" ]] && return 0
     [[ -z "$hit" && -n "${retired_agents[$t_id]:-}" ]] && hit="$t_id"
-    rest="${rest#*"$t_id"}"
+    rest="${rest#*"${BASH_REMATCH[1]}$t_id"}"
   done
   [[ -n "$hit" ]] || return 0
-  env_ids="$(tr '\0' '\n' <"$proc_dir/$c_pid/environ" 2>/dev/null | sed -n -E 's/^(SPOOL_)?AGENT_ID=([^@]*).*/\2/p')"
-  for e_id in $env_ids; do
-    [[ "$e_id" == "$hit" ]] || return 0
-  done
+  [[ -r "$proc_dir/$c_pid/environ" ]] || return 0
+  env_raw="$(tr '\0' '\n' <"$proc_dir/$c_pid/environ" 2>/dev/null)" || return 0
+  while IFS= read -r e_id; do
+    [[ "$e_id" =~ ^(SPOOL_)?AGENT_ID=([^@]*) ]] || continue
+    [[ -z "${BASH_REMATCH[2]}" || "${BASH_REMATCH[2]}" == "$hit" ]] || return 0
+  done <<<"$env_raw"
   orphan_process_started_after_retire "$c_pid" "${retired_agents[$hit]}" && return 0
   candidate_cwd["$c_pid"]="$c_target"
   [[ -n "${candidate_agent[$c_pid]:-}" ]] || candidate_agent["$c_pid"]="$hit"
@@ -414,6 +429,11 @@ orphan_process_dirs() {
     orphan_process_environ_candidates
     orphan_process_cwd_candidates "$wt_root"
   fi
+  # The start time is read with the provenance, so the kill's recheck spans the whole run
+  local c_pid
+  for c_pid in "${!candidate_provenance[@]}"; do
+    orphan_start["$c_pid"]="$(orphan_process_start_ticks "$proc_dir" "$c_pid")"
+  done
 }
 
 # 4. Filter candidates through active agent preservation, never-list, and self protection
@@ -424,6 +444,8 @@ orphan_process_filter() {
   for cand_pid in "${!candidate_provenance[@]}"; do
     # Self-protection
     [[ "$cand_pid" == "$$" || "$cand_pid" == "${BASHPID:-$$}" ]] && continue
+    # Its own environ names an active seat: never an orphan, whatever its cwd (SPL-7680)
+    [[ -n "${active_env_pids[$cand_pid]:-}" ]] && continue
 
     p_comm=""
     if [[ -r "$proc_dir/$cand_pid/comm" ]]; then
@@ -472,16 +494,26 @@ orphan_process_filter() {
     orphan_cmdline["$cand_pid"]="${p_cmdline:0:80}"
     orphan_ppid["$cand_pid"]="$p_ppid"
     orphan_prov["$cand_pid"]="${candidate_provenance[$cand_pid]}"
-    orphan_start["$cand_pid"]="$(orphan_process_start_ticks "$proc_dir" "$cand_pid")"
   done
 }
 
 # Opt-in kill (SPL-7680): ORPHAN_PROCESS_KILL=1 signals each orphan by its own
 # pid, never a pattern. DRY_RUN=1 lists; DRY_RUN=0 re-reads the start time
 # first, so a pid that ended or was reused since the scan is skipped. A fixture
-# procfs never reaches the real kill. Sets ORPHAN_PROCESS_KILL_NOTE for the alert.
+# procfs never reaches the real kill. A root process, or one whose Uid cannot be
+# read, is never signalled. Sets ORPHAN_PROCESS_KILL_NOTE for the alert.
+# orphan_process_uid <proc dir> <pid>: the real uid from status, empty when unknown.
+orphan_process_uid() {
+  local line
+  [[ -r "$1/$2/status" ]] || return 0
+  while IFS= read -r line; do
+    [[ "$line" =~ ^Uid:[[:space:]]+([0-9]+) ]] && { printf '%s' "${BASH_REMATCH[1]}"; return 0; }
+  done <"$1/$2/status" 2>/dev/null
+  return 0
+}
+
 orphan_process_kill() {
-  local dry="$1" proc_dir="$2" opid now_start sent=0
+  local dry="$1" proc_dir="$2" opid now_start uid sent=0
   local -a kill_cmd
   [[ "${ORPHAN_PROCESS_KILL:-0}" == 1 ]] || return 0
   read -ra kill_cmd <<<"${ORPHAN_PROCESS_KILL_CMD:-}"
@@ -492,6 +524,11 @@ orphan_process_kill() {
   for opid in "${orphan_pids[@]}"; do
     if [[ "$dry" != 0 ]]; then
       do_log "INFO PLAN kill -TERM $opid (${orphan_comm[$opid]}, ${orphan_prov[$opid]})"
+      continue
+    fi
+    uid="$(orphan_process_uid "$proc_dir" "$opid")"
+    if [[ ! "$uid" =~ ^[0-9]+$ || "$uid" == 0 ]]; then
+      do_log "WARN skip kill pid=$opid: uid '${uid:-unknown}' (root or unreadable)"
       continue
     fi
     now_start="$(orphan_process_start_ticks "$proc_dir" "$opid")"
@@ -505,7 +542,10 @@ orphan_process_kill() {
       do_log "WARN kill -TERM $opid failed"
     fi
   done
-  [[ "$dry" != 0 ]] && return 0
+  if [[ "$dry" != 0 ]]; then
+    ORPHAN_PROCESS_KILL_NOTE="Opt-in kill (ORPHAN_PROCESS_KILL=1) under DRY_RUN=1: would SIGTERM ${#orphan_pids[@]} by pid."
+    return 0
+  fi
   ORPHAN_PROCESS_KILL_NOTE="Opt-in kill (ORPHAN_PROCESS_KILL=1): SIGTERM sent to $sent of ${#orphan_pids[@]} by pid."
   do_log "INFO orphan-process: SIGTERM sent to $sent of ${#orphan_pids[@]} orphan(s)"
 }
@@ -601,10 +641,11 @@ do_fleet_orphan_process_reap() {
   # Shared state, filled by the orphan_process_* steps through bash dynamic scope:
   #   active_agents, retired_agents     agent id sets (steps 1, 2)
   #   candidate_provenance / _agent / _cwd   per-pid candidates (step 3, read by 4)
+  #   active_env_pids                   pids whose environ names an active id (step 3)
   #   orphan_pids, orphan_comm / _cmdline / _ppid / _prov / _start   the kept orphans (step 4)
   #   scanned_pids                      the pid count (step 3)
   local -A active_agents=() retired_agents=()
-  local -A candidate_provenance=() candidate_agent=() candidate_cwd=()
+  local -A candidate_provenance=() candidate_agent=() candidate_cwd=() active_env_pids=()
   local -a orphan_pids=()
   local -A orphan_comm=() orphan_cmdline=() orphan_ppid=() orphan_prov=() orphan_start=()
 

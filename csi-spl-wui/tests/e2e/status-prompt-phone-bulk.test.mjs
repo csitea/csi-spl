@@ -136,17 +136,19 @@ async function selectAllAndRunStatus(p, count) {
   return selected
 }
 
-async function topicReplies(p, taskId) {
-  return p.evaluate(async (id) => {
+async function topicReplies(p, taskId, minCount = 1) {
+  await p.evaluate((id) => {
     const app = document.querySelector('#__nuxt').__vue_app__
-    const topic = app.config.globalProperties.$pinia._s.get('topic')
-    await topic.openTopic(id)
-    await new Promise((r) => setTimeout(r, 300))
-    const texts = [...document.querySelectorAll('.topic article.msg')].map((e) => e.textContent || '')
-    topic.close?.()
-    await new Promise((r) => setTimeout(r, 150))
-    return texts
+    app.config.globalProperties.$pinia._s.get('topic').openTopic(id)
   }, taskId)
+  await until(p, (n) => document.querySelectorAll('.topic article.msg').length >= n, minCount, 8000)
+  const texts = await p.evaluate(() => [...document.querySelectorAll('.topic article.msg')].map((e) => e.textContent || ''))
+  await p.evaluate(() => {
+    const app = document.querySelector('#__nuxt').__vue_app__
+    app.config.globalProperties.$pinia._s.get('topic').close?.()
+  })
+  await until(p, () => document.querySelectorAll('.topic article.msg').length === 0, null, 4000)
+  return texts
 }
 
 const srv = await startServer()
@@ -164,8 +166,8 @@ try {
     const toastOk = await waitToast(p, 'Done: 8 of 8.')
     const toast = await toastText(p)
     ok('A phone csitea (operator fallback): selection clears and snackbar reads "Done: 8 of 8."', cleared && toastOk, { cleared, toast })
-    const first = await topicReplies(p, ts[0].task_id)
-    const last = await topicReplies(p, ts[7].task_id)
+    const first = await topicReplies(p, ts[0].task_id, 2)
+    const last = await topicReplies(p, ts[7].task_id, 2)
     const check = (rows) => rows.some((t) => t.includes('AI action: Check report status') && t.includes('instance admin Qto doc') && t.includes(opFallback.text) && t.includes(OP_DOC) && t.includes('rev 22'))
     ok('A phone csitea: posts carry operator fallback text, doc id and rev', check(first) && check(last), { first: first.length, last: last.length })
     ok('A phone csitea: no page errors', errors.length === 0, errors)
@@ -182,7 +184,7 @@ try {
     const toastOk = await waitToast(p, 'Done: 2 of 2.')
     const toast = await toastText(p)
     ok('B phone csitea (built-in fallback): selection clears and snackbar reads "Done: 2 of 2."', cleared && toastOk, { cleared, toast })
-    const rows = await topicReplies(p, ts[0].task_id)
+    const rows = await topicReplies(p, ts[0].task_id, 2)
     const hasBuiltIn = rows.some((t) => t.includes('AI action: Check report status') && /built-in/i.test(t))
     ok('B phone csitea: post names "built-in" source', hasBuiltIn, rows)
     ok('B phone csitea: no page errors', errors.length === 0, errors)
@@ -197,7 +199,7 @@ try {
     await p.waitForSelector(card(ts[1].msg_id), { visible: true, timeout: 10000 })
     await selectAllAndRunStatus(p, 2)
     const cleared = await until(p, () => !document.querySelector('[data-test=topic-select-bar]'), null, 10000)
-    const rows = await topicReplies(p, ts[0].task_id)
+    const rows = await topicReplies(p, ts[0].task_id, 2)
     const hasOwn = rows.some((t) => t.includes('csitea own prompt text') && t.includes(OWN_DOC) && t.includes('rev 7'))
     ok('C phone csitea (own doc wins): posts own doc text, id and rev', cleared && hasOwn, { cleared, hasOwn })
     ok('C phone csitea: no page errors', errors.length === 0, errors)

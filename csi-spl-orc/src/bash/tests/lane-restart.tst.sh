@@ -45,6 +45,9 @@
 #      without it (one WARN); the shipped empty cnf adds nothing (case 3).
 #      Red control: drop the category.json read -> the launch carries
 #      --model 'sonnet' and 9a fails.
+#  10. SPL-7686: the seat's recorded extra flags (lifetime/launch/extra-flags,
+#      the box user's) follow the perm flags; a planted (group-writable)
+#      record fails the restart: SPAWN FAIL, no respawn.
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -408,6 +411,19 @@ act DRY_RUN=0 SPOOL_AGENT_MODEL_CNF="$T/model.yaml" >"$T/o" 2>&1; rc=$?
 [[ "$(grep -c '^respawn ' "$T/tmux/log")" == 2 ]] && grep -q 'FALLBACK' "$T/o" &&
   pass "9c. it fails on the default too: no third respawn, the ordinary seat_fail_action" || fail "9c. twice: respawns=$(grep -c '^respawn ' "$T/tmux/log") $(cat "$T/o")"
 rm -f "$S/c-900/lifetime/category.json"
+
+# --- 10. SPL-7686 extra flags -------------------------------------------------
+XF="$S/c-900/lifetime/launch/extra-flags"
+world; mkdir -p "${XF%/*}"; chmod 0755 "${XF%/*}"; echo '--mcp-config /x/m.json' >"$XF"; chmod 0644 "$XF"
+act DRY_RUN=0 SPOOL_BOX_USER="$(id -un)" >"$T/o" 2>&1; rc=$?
+l="$(launch9)"
+[[ $rc -eq 0 && "$l" == *"--dangerously-skip-permissions --mcp-config /x/m.json \"Read $DIST"* ]] &&
+  pass "10. the recorded extra flags follow the perm flags" || fail "10. rc=$rc launch: $l | $(cat "$T/o")"
+world; chmod 0664 "$XF"
+act DRY_RUN=0 SPOOL_BOX_USER="$(id -un)" >"$T/o" 2>&1; rc=$?
+! grep -q "^respawn " "$T/tmux/log" 2>/dev/null && grep -q 'SPAWN FAIL the recorded extra flags of c-900 are refused' "$T/o" &&
+  pass "10. a group-writable record: SPAWN FAIL, no respawn" || fail "10. planted: rc=$rc $(cat "$T/tmux/log" 2>/dev/null) $(cat "$T/o")"
+rm -rf "${XF%/*}"
 
 echo
 [[ $fails -eq 0 ]] && { echo "lane-restart: all passed"; exit 0; } || { echo "lane-restart: $fails failed"; exit 1; }

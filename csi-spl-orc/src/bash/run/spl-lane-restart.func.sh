@@ -200,8 +200,14 @@ spl_lane_restart_spawn() {
 # with the reason in LANE_SPAWN_ERR.
 spl_lane_restart_respawn() {
   local rid="$1" pane="$2" t0 p
-  LANE_NEW_PID="" LANE_SPAWN_ERR=""
+  LANE_NEW_PID="" LANE_SPAWN_ERR="" LANE_RESTART_EXTRA=""
   spl_lane_restart_model "$rid"
+  # the seat's recorded extra flags (SPL-7686), checked; a refused record fails
+  if declare -F spool_extra_flags_read >/dev/null && ! LANE_RESTART_EXTRA="$(spool_extra_flags_read "$ID" 2>&1)"; then
+    LANE_SPAWN_ERR="the recorded extra flags of $ID are refused: $LANE_RESTART_EXTRA"
+    spl_lane_restart_log "$rid" SPAWN FAIL "$LANE_SPAWN_ERR"
+    return 1
+  fi
   if ! spl_rotate_tmux respawn-pane -k -t "$pane" -c "$LANE_RESTART_WT" "$(spl_lane_restart_pane_cmd)" 2>/dev/null; then
     LANE_SPAWN_ERR="tmux refused respawn-pane on $pane"
     spl_lane_restart_log "$rid" SPAWN FAIL "$LANE_SPAWN_ERR"
@@ -321,6 +327,7 @@ spl_lane_restart_pane_cmd() {
   local bin flags esc launch b64
   bin="$(spl_lane_restart_bin)"
   if declare -F spool_claude_perm_flags >/dev/null; then flags="$(spool_claude_perm_flags)"; else flags="--dangerously-skip-permissions"; fi
+  flags="$flags${LANE_RESTART_EXTRA:+ $LANE_RESTART_EXTRA}"
   # spec 184 row L5: the model spl_lane_restart_model resolved, after the perm flags
   [[ -z "${LANE_RESTART_MODEL:-}" ]] || flags="$flags $(spool_model_args claude "$LANE_RESTART_MODEL")"
   spool_dq_escape esc "$(spl_lane_restart_seed)"

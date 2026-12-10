@@ -740,30 +740,69 @@ spool_claude_perm_flags() {  # [KIND]   default claude
 
 # A claude seat's extra launch flags (SPL-7686), e.g. an owner-Chrome seat's
 # --mcp-config <file>: given once at the spawn (SPAWN_CLAUDE_EXTRA_FLAGS),
-# recorded in <spool root>/<id>/lifetime/extra-flags, and read back by the
-# rotation (a SPAWN_REUSE_ID=1 spawn) and by restore-claude*.sh, so the seat
-# comes back with them. They go after the permission flags and are split into
-# words by the launch shell: only plain words pass (no quote, $, `, ;, |, &),
-# and never a permission flag (the fleet's one mode is spool_claude_perm_flags').
-SPOOL_EXTRA_FLAGS_RX='^[A-Za-z0-9 ._/=:,@+-]{0,400}$'
-spool_extra_flags_ok() {  # FLAGS -> 0 ok, 1 refused (the reason on stderr)
-  [[ "$1" =~ $SPOOL_EXTRA_FLAGS_RX ]] || { echo "spool-env: extra flags '${1}' hold a character other than [A-Za-z0-9 ._/=:,@+-] (or are over 400)" >&2; return 1; }
-  case " $1 " in *" --permission-mode"*|*" --dangerously"*|*" --allow-dangerously"*)
-    echo "spool-env: extra flags '${1}' carry a permission flag: the fleet's only mode is $(spool_claude_perm_flags claude)" >&2; return 1 ;;
-  esac
+# recorded in <spool root>/<id>/lifetime/launch/extra-flags, and read back by the
+# rotation (a SPAWN_REUSE_ID=1 spawn), restore-claude*.sh and the lane
+# restart, so the seat comes back with them. They go after the permission
+# flags and are split into words by the launch shell, so only an ALLOW-LIST
+# passes, token by token: --mcp-config <absolute file> (or =<file>) and
+# --strict-mcp-config. Anything else (--settings, --restricted, --bare, a
+# permission flag, a bare --) could change the fleet's one permission mode
+# (spool_claude_perm_flags) or skip its hooks: refused (R7 a-824 W2).
+SPOOL_EXTRA_FLAGS_RX='^[A-Za-z0-9 ._/=@+-]{0,400}$'
+SPOOL_EXTRA_FLAGS_PATH_RX='^/[A-Za-z0-9._/@+-]{1,300}$'
+
+# spool_extra_flags_clean FLAGS: the allowed flags, one space between words
+# (blank = nothing); exit 1, the reason on stderr, for anything else.
+spool_extra_flags_clean() {  # FLAGS
+  local -a w=()
+  local i=0 t p
+  [[ "$1" =~ $SPOOL_EXTRA_FLAGS_RX ]] || { echo "spool-env: extra flags '${1}' hold a character other than [A-Za-z0-9 ._/=@+-] (or are over 400)" >&2; return 1; }
+  read -r -a w <<<"$1"
+  while (( i < ${#w[@]} )); do
+    t="${w[i]}" p=""
+    case "$t" in
+      --strict-mcp-config) ;;
+      --mcp-config) i=$((i + 1)); p="${w[i]:-}" ;;
+      --mcp-config=*) p="${t#--mcp-config=}" ;;
+      *) echo "spool-env: extra flag '${t}' is not allowed: only --mcp-config <absolute file> and --strict-mcp-config (SPL-7686)" >&2; return 1 ;;
+    esac
+    if [ "$t" != --strict-mcp-config ] && [[ ! "$p" =~ $SPOOL_EXTRA_FLAGS_PATH_RX || "/$p/" == */../* ]]; then
+      echo "spool-env: --mcp-config needs an absolute file path, got '${p}'" >&2; return 1
+    fi
+    i=$((i + 1))
+  done
+  printf '%s' "${w[*]}"
 }
 
-spool_extra_flags_file() { printf '%s' "${SPOOL_ROOT}/$1/lifetime/extra-flags"; }  # ID
+# The record lives in its own dir, lifetime/launch (0755, the box user's):
+# lifetime/ itself is group-writable for the agents, so a record there could
+# be replaced by any agent user.
+spool_extra_flags_file() { printf '%s' "${SPOOL_ROOT}/$1/lifetime/launch/extra-flags"; }  # ID
 
-# spool_extra_flags_read ID: the recorded flags (one line), or nothing; exit 1
-# when the record exists but fails spool_extra_flags_ok.
+# _spool_extra_flags_path_ok PATH KIND: PATH (file or dir) is no symlink, is
+# owned by the box user or root, and is not group- or world-writable.
+_spool_extra_flags_path_ok() {  # PATH KIND
+  local own mode bu="${SPOOL_BOX_USER:-$(id -un)}"
+  [ ! -L "$1" ] || { echo "spool-env: ${1} is a symlink" >&2; return 1; }
+  own="$(stat -c %U "$1" 2>/dev/null)" mode="$(stat -c %a "$1" 2>/dev/null)"
+  [ "$own" = "$bu" ] || [ "$own" = root ] || { echo "spool-env: ${1} is owned by '${own}', not the box user ${bu}" >&2; return 1; }
+  [[ "$mode" =~ ^[0-7]+$ ]] && (( (8#$mode & 8#022) == 0 )) || { echo "spool-env: the ${2} ${1} is group- or world-writable (${mode})" >&2; return 1; }
+}
+
+# spool_extra_flags_read ID: the recorded flags, or nothing when there is no
+# record. It counts only when the file and its dir pass
+# _spool_extra_flags_path_ok and the file is a readable regular file of one
+# line; else exit 1, the reason on stderr (R7 a-824 W1, W4): fail closed,
+# never a start on a planted or half-read record. In a test the box user is
+# the runner (tests/lib.inc.sh t_sandbox), so no carve-out is needed.
 spool_extra_flags_read() {  # ID
-  local f v
+  local f
   f="$(spool_extra_flags_file "$1")"
-  [ -s "$f" ] || return 0
-  v="$(head -n1 "$f" 2>/dev/null)"
-  spool_extra_flags_ok "$v" || return 1
-  printf '%s' "$v"
+  [ -e "$f" ] || [ -L "$f" ] || return 0
+  _spool_extra_flags_path_ok "${f%/*}" dir && _spool_extra_flags_path_ok "$f" file || return 1
+  { [ -f "$f" ] && [ -r "$f" ]; } || { echo "spool-env: ${f} is not a readable regular file" >&2; return 1; }
+  [ "$(wc -l < "$f")" -le 1 ] || { echo "spool-env: ${f} holds more than one line" >&2; return 1; }
+  spool_extra_flags_clean "$(cat "$f")"
 }
 
 # The model syntax of spec 184 7.1.2: anything else never reaches a command

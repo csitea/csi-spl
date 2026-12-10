@@ -50,7 +50,7 @@
 #   SPAWN_EXTRA_FLAGS_VAR the env a caller gives a seat's own extra flags in
 #                        (claude: SPAWN_CLAUDE_EXTRA_FLAGS, e.g. --mcp-config
 #                        <file>, SPL-7686); they become SPAWN_EXTRA_FLAGS, are
-#                        recorded in lifetime/extra-flags, and a respawn
+#                        recorded in lifetime/launch/extra-flags, and a respawn
 #                        (SPAWN_REUSE_ID=1: a rotation) given none reads them back
 #   SPAWN_UMASK          the CLI's umask (spool-harness --umask, and the restore
 #                        stub), or unset for the harness's 0002 (qwen: 077)
@@ -736,29 +736,34 @@ _spawn_model_record() {
 
 # The seat's own extra flags (SPAWN_EXTRA_FLAGS_VAR, SPL-7686): the caller's,
 # else on a respawn (SPAWN_REUSE_ID=1, a rotation) the recorded ones, so a
-# rotated seat keeps e.g. its --mcp-config. A refused value fails the start:
-# starting without them is the defect this fixes. No var: nothing changes.
+# rotated seat keeps e.g. its --mcp-config. Both pass the allow-list of
+# spool_extra_flags_clean; a refused value fails the start: starting without
+# them is the defect this fixes. No var: nothing changes. An inherited
+# SPAWN_EXTRA_FLAGS never reaches such a kind: it is overwritten here.
 _spawn_extra_flags() {
   local v
   [ -n "${SPAWN_EXTRA_FLAGS_VAR:-}" ] || return 0
   v="${!SPAWN_EXTRA_FLAGS_VAR:-}"
-  if [ -z "$v" ] && [ "${SPAWN_REUSE_ID:-0}" = 1 ]; then
+  if [ -z "${v// /}" ] && [ "${SPAWN_REUSE_ID:-0}" = 1 ]; then
     v="$(spool_extra_flags_read "$TITLE")" || _sp_fail "the recorded extra flags of ${TITLE} ($(spool_extra_flags_file "$TITLE")) are refused (above)"
   fi
-  spool_extra_flags_ok "$v" || _sp_fail "${SPAWN_EXTRA_FLAGS_VAR} refused (above)"
-  SPAWN_EXTRA_FLAGS="$v"
+  SPAWN_EXTRA_FLAGS="$(spool_extra_flags_clean "$v")" || _sp_fail "${SPAWN_EXTRA_FLAGS_VAR} refused (above)"
 }
 
-# lifetime/extra-flags: the flags this start used, or no file when none. A
+# lifetime/launch/extra-flags: the flags this start used, or no file when
+# none. The dir is the box user's, 0755, and the file 0644, written fresh
+# (rm first), so spool_extra_flags_read accepts only what a spawn wrote. A
 # failed write is one WARN, never a failed spawn.
 _spawn_extra_flags_record() {
-  local f
+  local f d
   [ -n "${SPAWN_EXTRA_FLAGS_VAR:-}" ] || return 0
-  f="$(spool_extra_flags_file "$TITLE")"
+  f="$(spool_extra_flags_file "$TITLE")" d=""
+  d="${f%/*}"
   _sp_plan extraflags "${SPAWN_EXTRA_FLAGS:-<none>} -> ${f}"
   _sp_live || return 0
-  if [ -z "${SPAWN_EXTRA_FLAGS:-}" ]; then rm -f "$f" 2>/dev/null || true; return 0; fi
-  { mkdir -p "${f%/*}" && printf '%s\n' "$SPAWN_EXTRA_FLAGS" >"$f" && chmod 0664 "$f"; } 2>/dev/null ||
+  rm -f "$f" 2>/dev/null || true
+  [ -n "${SPAWN_EXTRA_FLAGS:-}" ] || return 0
+  { mkdir -p "$d" && chmod 0755 "$d" && printf '%s\n' "$SPAWN_EXTRA_FLAGS" >"$f" && chmod 0644 "$f"; } 2>/dev/null ||
     echo "WARN: ${TITLE}: ${f} not written (extra flags ${SPAWN_EXTRA_FLAGS})" >&2
 }
 

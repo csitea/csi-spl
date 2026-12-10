@@ -34,8 +34,8 @@
 #   RESTORE_EXEC_PREFIX words before spool-harness and the CLI, as spawn's
 #                       SPAWN_EXEC_PREFIX (mistral: env -u MISTRAL_API_KEY ...)
 #   RESTORE_EXTRA_FLAGS flags after the permission flags (mistral: --max-price N)
-#   RESTORE_EXTRA_FLAGS_KEEP 1: an unset RESTORE_EXTRA_FLAGS is read from the
-#                       seat's record <spool root>/<id>/lifetime/extra-flags,
+#   RESTORE_EXTRA_FLAGS_KEEP 1: RESTORE_EXTRA_FLAGS is ONLY the (checked)
+#                       seat's record <spool root>/<id>/lifetime/launch/extra-flags,
 #                       which its spawn wrote (claude: --mcp-config <file>, SPL-7686)
 #   RESTORE_UMASK       the CLI's umask, passed as spool-harness --umask (qwen: 077)
 #   RESTORE_NOBRIEF_CLAUSE the brief sentence of a brief-mode kick given no
@@ -166,10 +166,12 @@ _rs_write_model() {  # ID
   printf '%s\n' "${RS_MODEL:-cli-default}" 2>/dev/null > "$SPOOL_ROOT/$1/lifetime/model.txt" || true
 }
 
-# _rs_extra_flags ID: RESTORE_EXTRA_FLAGS_KEEP=1 and none set: the seat's
-# recorded extra flags (lifetime/extra-flags, SPL-7686); a refused record fails.
+# _rs_extra_flags ID: RESTORE_EXTRA_FLAGS_KEEP=1: the extra flags are the
+# seat's record (lifetime/launch/extra-flags, SPL-7686) and nothing else; an
+# inherited RESTORE_EXTRA_FLAGS is dropped, never trusted (R7 a-824 W3). A
+# refused record fails the restore.
 _rs_extra_flags() {  # ID
-  [ "${RESTORE_EXTRA_FLAGS_KEEP:-0}" = 1 ] && [ -z "${RESTORE_EXTRA_FLAGS:-}" ] || return 0
+  [ "${RESTORE_EXTRA_FLAGS_KEEP:-0}" = 1 ] || return 0
   RESTORE_EXTRA_FLAGS="$(spool_extra_flags_read "$1")" || _rs_fail "the recorded extra flags of $1 ($(spool_extra_flags_file "$1")) are refused (above)"
 }
 

@@ -63,7 +63,15 @@ spl_brief_header_kinds() {  # CNF
 # The value after the first `<NAME>:` header line of BRIEF (bare, bold or a
 # list item), trimmed of markdown marks; empty when there is no such line.
 spl_brief_header_value() {  # BRIEF NAME
-  sed -nE "s/^[-*_ >]*$2[*_ ]*:[*_\` ]*(.*)\$/\1/p" "$1" 2>/dev/null | sed -n 1p | sed -E 's/[*_` ]+$//'
+  local l v re="^[-*_ >]*$2[*_ ]*:[*_\` ]*(.*)\$"
+  [[ -r "$1" ]] || return 0
+  # bash's own regex, no process (SPL-7428: a sed|sed|sed per field)
+  while IFS= read -r l || [[ -n "$l" ]]; do
+    [[ "$l" =~ $re ]] || continue
+    v="${BASH_REMATCH[1]}"
+    while [[ "$v" == *[*_\`\ ] ]]; do v="${v%?}"; done
+    printf '%s\n' "$v"; return 0
+  done <"$1"
 }
 
 # One field's verdict line: "<Field>: malformed '<v>' (<want>)" when the line

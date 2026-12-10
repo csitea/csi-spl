@@ -13,12 +13,12 @@
 # @description seat 001..003, an id lease.conf names, a desk seat that answers a
 # @description whole workspace (not a lane's own one desk mailbox), a brief that
 # @description opens `# Seat brief`). no (exit 3): its open row is paused, or
-# @description its only rows are done (closed or retired) and the seat was
-# @description placed before them. unknown (exit 1): a done row older than the
+# @description its newest row on this box is done (closed or retired) and the
+# @description seat was placed before it. unknown (exit 1): a done row older than the
 # @description seat's placement or a placement inside LANE_HAVE_PLACE_GRACE_S
 # @description (a reused id whose new row is not written yet, SPL-7695),
-# @description no fleet, the hub did not answer, its open row is another
-# @description box's, or the hub holds no row at all for
+# @description no fleet, the hub did not answer, its open or done row is
+# @description another box's, or the hub holds no row at all for
 # @description <id> (never written, or a refused put: SPL-7331 measured one).
 # @description Unknown is never read as no. Usage error: exit 2.
 # @param AGENT_ID (required) - the agent id to check, e.g. c-123
@@ -67,12 +67,16 @@ spl_lane_have_eval() {
     if [[ "$st" == paused ]]; then printf 'LANE %s no paused its discussion is paused (lane state paused)\n' "$id"; return 3; fi
     printf 'LANE %s yes %s an open lane row on %s\n' "$id" "$st" "$box"; return 0
   fi
-  closed="$(jq -r --arg a "$id" '[.lanes[] | select(.agent_id == $a and .state == "done")] | sort_by(.updated_at // "")
-    | last // empty | .updated_at // "?"' <<<"$json")"
+  # The newest done row ON THIS BOX: ids are per box (rdb 0102 key), so
+  # another box's done row is that box's lane, never this seat's (SPL-7695 R7 W1).
+  closed="$(jq -r --arg a "$id" --arg b "$LANE_BOX" '[.lanes[] | select(.agent_id == $a and .state == "done" and .agent_box == $b)]
+    | sort_by(.updated_at // "") | last // empty | .updated_at // "?"' <<<"$json")"
   if [[ -n "$closed" ]]; then
     why="$(spl_lane_have_placed_after "$root" "$id" "$closed")" && { printf 'LANE %s unknown - %s\n' "$id" "$why"; return 1; }
     printf 'LANE %s no done its lane row was closed (done, %s)\n' "$id" "$closed"; return 3
   fi
+  box="$(jq -r --arg a "$id" '[.lanes[] | select(.agent_id == $a and .state == "done")][0].agent_box // empty' <<<"$json")"
+  if [[ -n "$box" ]]; then printf 'LANE %s unknown - its only done row is on box %s, not %s\n' "$id" "$box" "$LANE_BOX"; return 1; fi
   printf 'LANE %s unknown - the hub holds no row for it (never written, or a refused put)\n' "$id"; return 1
 }
 

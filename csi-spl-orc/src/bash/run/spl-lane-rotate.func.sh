@@ -832,7 +832,8 @@ spl_lane_rotate_brief_back() {
   local b="$SPOOL_ROOT/$1/lifetime/brief.md" k="$ROTATE_STATE_DIR/brief.keep.md"
   [[ -s "$k" ]] || return 0
   cmp -s "$k" "$b" && return 0
-  cp -f "$k" "$b" 2>/dev/null && chmod 0664 "$b" 2>/dev/null
+  # -p: the mtime is the lane's placement stamp (spl_lane_have_placed_after, SPL-7695)
+  cp -fp "$k" "$b" 2>/dev/null && chmod 0664 "$b" 2>/dev/null
   spl_rotate_log "$ROTATE_RID" SPAWN WAIT "the spawn rewrote $b: the task brief put back"
   return 0
 }

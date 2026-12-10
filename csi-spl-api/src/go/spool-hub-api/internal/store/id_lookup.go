@@ -66,7 +66,9 @@ func (s *Memory) LookupIDs(_ context.Context, tenant string, full, short []strin
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	live := s.liveLocked(tenant, now)
+	live := slices.DeleteFunc(s.liveLocked(tenant, now), func(m *Message) bool {
+		return m.LoopID != "" // spec 182 5.2: a loop row resolves to nothing
+	})
 	want := map[string]bool{}
 	for _, id := range full {
 		want[id] = true
@@ -211,6 +213,7 @@ func dedupSorted(in []string) []string {
 // the range [<tok>-0000-..., <tok>-ffff-...]). t aggregates the topics on
 // messages_topic_access; the second half is the messages that are not
 // topics. The archived tests are topicArchivedSQL's and archivedHideSQL's.
+// No read takes a loop row (spec 182 5.2): its id resolves to nothing.
 const lookupIDsSQL = `WITH s AS (SELECT
 		(x || '-0000-0000-0000-000000000000')::uuid AS lo,
 		(x || '-ffff-ffff-ffff-ffffffffffff')::uuid AS hi
@@ -218,25 +221,25 @@ const lookupIDsSQL = `WITH s AS (SELECT
 	cand AS (
 		SELECT x::uuid AS id FROM unnest($2::text[]) x
 		UNION SELECT c.task_id FROM s CROSS JOIN LATERAL (SELECT DISTINCT m.task_id FROM messages m
-			WHERE m.tenant_id = $1 AND m.task_id BETWEEN s.lo AND s.hi AND m.expires_at > $3 LIMIT 2) c
+			WHERE m.tenant_id = $1 AND m.task_id BETWEEN s.lo AND s.hi AND m.expires_at > $3 AND m.loop_id IS NULL LIMIT 2) c
 		UNION SELECT c.msg_id FROM s CROSS JOIN LATERAL (SELECT m.msg_id FROM messages m
-			WHERE m.tenant_id = $1 AND m.msg_id BETWEEN s.lo AND s.hi AND m.expires_at > $3 LIMIT 2) c),
+			WHERE m.tenant_id = $1 AND m.msg_id BETWEEN s.lo AND s.hi AND m.expires_at > $3 AND m.loop_id IS NULL LIMIT 2) c),
 	t AS (SELECT m.task_id AS id,
 		array_agg(DISTINCT COALESCE(m.channel, '')) AS chans,
 		COALESCE(array_agg(DISTINCT m.from_id) FILTER (WHERE m.channel IS NULL), '{}')
 			|| COALESCE(array_agg(DISTINCT m.to_id) FILTER (WHERE m.channel IS NULL), '{}') AS parties
 		FROM messages m JOIN cand ON m.task_id = cand.id
-		WHERE m.tenant_id = $1 AND m.expires_at > $3
+		WHERE m.tenant_id = $1 AND m.expires_at > $3 AND m.loop_id IS NULL
 		GROUP BY m.task_id)
 SELECT 'topic', t.id::text, t.id::text, '', COALESCE(f.channel, ''), t.chans, t.parties, COALESCE(d.ends, '{}'),
 	EXISTS (SELECT 1 FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL
 		AND (z.msg_id = t.id OR (z.task_id = t.id AND t.id::text <> $4::text)))
 FROM t
 LEFT JOIN LATERAL (SELECT m.channel FROM messages m
-	WHERE m.tenant_id = $1 AND m.task_id = t.id AND m.channel IS NOT NULL AND m.expires_at > $3
+	WHERE m.tenant_id = $1 AND m.task_id = t.id AND m.channel IS NOT NULL AND m.expires_at > $3 AND m.loop_id IS NULL
 	ORDER BY m.is_parent DESC, m.received_at, m.msg_id LIMIT 1) f ON true
 LEFT JOIN LATERAL (SELECT ` + endsSQL + ` AS ends FROM messages m
-	WHERE m.tenant_id = $1 AND m.task_id = t.id AND m.channel IS NULL AND m.expires_at > $3
+	WHERE m.tenant_id = $1 AND m.task_id = t.id AND m.channel IS NULL AND m.expires_at > $3 AND m.loop_id IS NULL
 	ORDER BY m.received_at, m.msg_id LIMIT 1) d ON true
 UNION ALL
 SELECT 'message', m.msg_id::text, COALESCE(m.parent_task_id, m.task_id)::text, m.msg_id::text,
@@ -248,7 +251,7 @@ SELECT 'message', m.msg_id::text, COALESCE(m.parent_task_id, m.task_id)::text, m
 			OR (z.task_id = m.task_id AND m.task_id::text <> $4::text)
 			OR (z.task_id = m.parent_task_id AND m.parent_task_id::text <> $4::text)))
 FROM messages m JOIN cand ON m.msg_id = cand.id
-WHERE m.tenant_id = $1 AND m.expires_at > $3 AND NOT EXISTS (SELECT 1 FROM t WHERE t.id = m.msg_id)`
+WHERE m.tenant_id = $1 AND m.expires_at > $3 AND m.loop_id IS NULL AND NOT EXISTS (SELECT 1 FROM t WHERE t.id = m.msg_id)`
 
 // endsSQL is sidebarEnd of row m's two ends.
 const endsSQL = `ARRAY[m.from_id || CASE WHEN m.from_box <> '' THEN '@' || m.from_box ELSE '' END,

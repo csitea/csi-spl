@@ -39,10 +39,12 @@
 # @description blocker, SPL-5646; not a uuid = FATAL, nothing gathered or
 # @description queued; it is the backlog topic, the placer's fallback only),
 # @description its origin topics (the live topics of section 4 other than the
-# @description backlog, which the lane links and each proposed row names on
-# @description its own Discussion: line: the commit-links gate refuses an
-# @description issue linking only the backlog, SPL-5829), and asks for the day's Qto
-# @description page plus at most 3 proposed rows. The ask goes through
+# @description backlog, which the page names as links and each proposed row
+# @description names on its own Topic: and Discussion: lines: the commit-links
+# @description gate refuses an issue linking only the backlog, SPL-5829; the
+# @description lane's own issue never links them, it links only the night's
+# @description own reflection topic the lane opens, SPL-7694), and asks for the
+# @description day's Qto page plus at most 3 proposed rows. The ask goes through
 # @description do_spl_spawn_enqueue and its gates. A source that cannot be read
 # @description is one "(not read: <its last stderr line>)" line, never a stop. Nothing is written
 # @description to git. The vendor is do_spl_lane_mix with LANE_MIX_SENSITIVE=1:
@@ -138,8 +140,9 @@ spl_reflection_discussion() {
 }
 
 # spl_reflection_origin_topics <gather file> <backlog topic>: the topics of the
-# night's owner messages (section 4), newest first, that a lane's issue may
-# link as the discussion it came from (SPL-5829): the commit-links gate passes
+# night's owner messages (section 4), newest first, that a proposed row names
+# as the discussion it came from (SPL-5829; the reflection lane's own issue
+# never links them, owner msg 8eb8b0e9, SPL-7694): the commit-links gate passes
 # a commit only when its issue links a discussion other than the workspace's
 # backlog topic (owner HUM-10, t1 ef94396b msg 61bf7791), and cnf
 # reflection_discussion IS that topic, so a row lane filed on it alone failed

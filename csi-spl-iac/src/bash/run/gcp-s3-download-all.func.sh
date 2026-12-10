@@ -3,13 +3,15 @@
 # @description download all GCS buckets from a GCP project to local /var/ storage
 # @param ENV (required) - target environment (dev, tst, prd, all)
 # @param GCP_PROJECT - GCP project override (default: {ORG}-{APP}-{ENV})
-# @param TARGET_BASE - base directory override (default: /var/{ORG}/{ORG}-{APP})
+# @param TARGET_BASE - base directory override (default: <var>/<org>/<app>, SPL_VAR_APP_DIR of spl-run-paths)
 # @param SKIP_EMPTY - skip empty buckets (default: true)
 # @example ENV=prd ./run -a do_gcp_s3_download_all
 # @example ENV=dev GCP_PROJECT=custom-project-id ./run -a do_gcp_s3_download_all
 #------------------------------------------------------------------------------
 # shellcheck source=../../../lib/bash/funcs/gcp-temp-sdk-config.func.sh
 declare -F spl_gcp_temp_sdk_config >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/../../../lib/bash/funcs/gcp-temp-sdk-config.func.sh"
+# shellcheck source=../../../../csi-spl-orc/lib/bash/funcs/spl-run-paths.func.sh
+declare -F spl_run_paths >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/../../../../csi-spl-orc/lib/bash/funcs/spl-run-paths.func.sh"
 
 do_gcp_s3_download_all() {
   local _spl_sdk_saved _spl_sdk_dir
@@ -21,7 +23,9 @@ do_gcp_s3_download_all() {
   do_require_var ENV ${ENV:-}
 
   local GCP_PROJECT="${GCP_PROJECT:-${ORG}-${APP}-${ENV}}"
-  local TARGET_BASE="${TARGET_BASE:-/var/${ORG}/${ORG}-${APP}}"
+  local TARGET_BASE="${TARGET_BASE:-}"
+  [[ -n "$TARGET_BASE" ]] || { spl_run_paths && TARGET_BASE="${SPL_VAR_APP_DIR:-}"; }
+  [[ -n "$TARGET_BASE" ]] || { do_log "FATAL cannot derive the target dir: set TARGET_BASE"; return 1; }
   local SKIP_EMPTY="${SKIP_EMPTY:-true}"
   local GCLOUD="/opt/google-cloud-sdk/bin/gcloud"
   local GSUTIL="/opt/google-cloud-sdk/bin/gsutil"

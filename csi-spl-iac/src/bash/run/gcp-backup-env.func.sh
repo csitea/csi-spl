@@ -18,7 +18,8 @@
 # @description of that LOCAL postgres container, compares row counts, and
 # @description drops the scratch DB; the container's own data is not touched.
 # @param ENV (required) - dev or prd
-# @param BACKUP_ROOT (optional) - default /var/<org>/<org>-<app>/backup; the run
+# @param BACKUP_ROOT (optional) - default <var>/<org>/<app>/backup (spl_var_app_subdir,
+# @param   spl-run-paths); the run
 # @param   writes <BACKUP_ROOT>/<env>/<utc-ts>/
 # @param RESTORE_CHECK_PG_CONTAINER (optional) - local postgres container name
 # @param RESTORE_CHECK_PG_USER (optional) - its superuser, default spool
@@ -28,6 +29,8 @@
 #------------------------------------------------------------------------------
 # shellcheck source=../../../lib/bash/funcs/gcp-temp-sdk-config.func.sh
 declare -F spl_gcp_temp_sdk_config >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/../../../lib/bash/funcs/gcp-temp-sdk-config.func.sh"
+# shellcheck source=../../../../csi-spl-orc/lib/bash/funcs/spl-run-paths.func.sh
+declare -F spl_run_paths >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/../../../../csi-spl-orc/lib/bash/funcs/spl-run-paths.func.sh"
 do_gcp_backup_env() {
   local _spl_sdk_saved _spl_sdk_dir
   spl_gcp_temp_sdk_config || return 1
@@ -51,8 +54,9 @@ do_gcp_backup_env() {
   do_gcp_pin_account || return 1
   local sa="$GCP_ACCOUNT"
 
-  local out
-  out="${BACKUP_ROOT:-/var/$ORG/$ORG-$APP/backup}/$ENV/$(date -u +%Y%m%dT%H%M%SZ)"
+  local root="${BACKUP_ROOT:-}" out
+  [[ -n "$root" ]] || spl_var_app_subdir root backup || { do_log "FATAL cannot derive the backup dir: set BACKUP_ROOT"; return 1; }
+  out="$root/$ENV/$(date -u +%Y%m%dT%H%M%SZ)"
   (umask 077 && mkdir -p "$out"/{state,secrets,buckets,sql}) && chmod 700 "$out" || { do_log "FATAL cannot create $out"; return 1; }
   _bklog() { do_log "$*"; echo "$*" >>"$out/backup.log"; }
   _bklog "INFO backup $p as $sa -> $out"

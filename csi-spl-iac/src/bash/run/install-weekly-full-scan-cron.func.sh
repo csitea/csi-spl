@@ -14,7 +14,7 @@
 # @param WEEKLY_SCAN_CRON_SRC (optional) - the checkout the line runs from, default
 # @param        <shared checkout>-desk-cron (the desk reconcile's self-updating one)
 # @param WEEKLY_SCAN_CRON_TRUNK (optional) - default master
-# @param WEEKLY_SCAN_LOG_DIR (optional) - default /var/<org>/<app>/weekly-scan
+# @param WEEKLY_SCAN_LOG_DIR (optional) - default <var>/<org>/<app>/weekly-scan (spl_var_app_subdir, spl-run-paths)
 # @param WEEKLY_SCAN_CRONTAB (optional, tests) - a crontab FILE to edit instead of `crontab`
 # @param DRY_RUN (optional) - 1 (default) or 0
 # @example ./run -a do_install_weekly_full_scan_cron
@@ -24,6 +24,8 @@
 
 declare -F spl_desk_cron_update_pre >/dev/null ||
   source "$(dirname "${BASH_SOURCE[0]}")/../../../../csi-spl-orc/lib/bash/funcs/spl-desk-cron-lock.func.sh"
+# shellcheck source=../../../../csi-spl-orc/lib/bash/funcs/spl-run-paths.func.sh
+declare -F spl_run_paths >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/../../../../csi-spl-orc/lib/bash/funcs/spl-run-paths.func.sh"
 
 _iwfs_read() {
   if [[ -n "${WEEKLY_SCAN_CRONTAB:-}" ]]; then cat "$WEEKLY_SCAN_CRONTAB" 2>/dev/null || true
@@ -39,13 +41,14 @@ do_install_weekly_full_scan_cron() {
   case "$act" in install|remove) ;; *) do_log "FATAL WEEKLY_SCAN_CRON_ACTION must be install or remove, got '$act'"; return 1 ;; esac
   [[ -n "${WEEKLY_SCAN_CRONTAB:-}" ]] || command -v crontab >/dev/null 2>&1 || { do_log "FATAL crontab not found"; return 1; }
 
-  local common repo app org src logdir tag line
+  local common repo app src logdir tag line
   common="$(git -C "$APP_PATH" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" \
     || { do_log "FATAL $APP_PATH is not in a git checkout"; return 1; }
-  repo="$(dirname "$common")"; app="$(basename "$repo")"; org="${app%%-*}"
+  repo="$(dirname "$common")"; app="$(basename "$repo")"
   src="${WEEKLY_SCAN_CRON_SRC:-$repo-desk-cron}"
   case "$src" in */*-wt/*) do_log "FATAL $src is an agent worktree: it is deleted when its agent finishes, and the job would stop silently"; return 1 ;; esac
-  logdir="${WEEKLY_SCAN_LOG_DIR:-/var/$org/$app/weekly-scan}"
+  logdir="${WEEKLY_SCAN_LOG_DIR:-}"
+  [[ -n "$logdir" ]] || spl_var_app_subdir logdir weekly-scan || { do_log "FATAL cannot derive the log dir: set WEEKLY_SCAN_LOG_DIR"; return 1; }
   tag="# $app:weekly-full-scan"
   line="0 21 * * 5 $(spl_desk_cron_update_pre "$src" "$trunk")DRY_RUN=0 $src/csi-spl-iac/src/bash/scripts/weekly-full-scan-cron.sh >> $logdir/cron.out 2>&1 $tag"
 

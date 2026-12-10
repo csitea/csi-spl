@@ -31,12 +31,28 @@ WR_TENANT_RE='[a-z0-9][a-z0-9-]{0,62}'
 # wr_map -> the map file's path.
 wr_map() { printf '%s' "${SPOOL_WORKSPACE_REPOS_MAP:-${SPOOL_ROOT:-/var/spool-hub}/workspace-repos.tsv}"; }
 
+# wr_first_capture FILE ERE -> group 1 of the first line of FILE that matches
+# ERE; rc 1 when no line does or that group is empty. Bash's own regex, no
+# process (SPL-7428: a sed|sed|grep pipeline per header was ~18% of the
+# execs of spl-spawn-queue.tst.sh); the same POSIX ERE sed -E reads.
+wr_first_capture() {
+  local l
+  [ -r "${1:-}" ] || return 1
+  while IFS= read -r l || [[ -n "$l" ]]; do
+    if [[ "$l" =~ $2 ]]; then
+      [[ -n "${BASH_REMATCH[1]}" ]] || return 1
+      printf '%s\n' "${BASH_REMATCH[1]}"; return 0
+    fi
+  done <"$1"
+  return 1
+}
+
 # wr_tenant_of_brief BRIEF -> the tenant on the brief's first `Workspace:`
 # line; nothing (rc 1) for none, or for t1, the fleet's own workspace.
 wr_tenant_of_brief() {
   local t
   [ -r "${1:-}" ] || return 1
-  t="$(sed -nE "s/^[-*_ >]*Workspace[*_ ]*:[*_\` ]*(${WR_TENANT_RE})[*_\` ]*([[:space:]].*)?\$/\1/p" "$1" | sed -n 1p)"
+  t="$(wr_first_capture "$1" "^[-*_ >]*Workspace[*_ ]*:[*_\` ]*(${WR_TENANT_RE})[*_\` ]*([[:space:]].*)?\$")"
   [ -n "$t" ] && [ "$t" != t1 ] || return 1
   printf '%s\n' "$t"
 }

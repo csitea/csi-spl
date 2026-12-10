@@ -35,7 +35,7 @@ LI_KEY_RE='[A-Z][A-Z0-9]{0,9}-[1-9][0-9]*'
 # li_key_from_brief FILE -> the key on the brief's first `Issue: <KEY>` line.
 li_key_from_brief() {
   [ -r "${1:-}" ] || return 1
-  sed -nE "s/^[-*_ >]*Issue[*_ ]*:[*_\` ]*(${LI_KEY_RE})([^0-9].*)?\$/\1/p" "$1" | sed -n 1p | grep . || return 1
+  wr_first_capture "$1" "^[-*_ >]*Issue[*_ ]*:[*_\` ]*(${LI_KEY_RE})([^0-9].*)?\$"
 }
 
 # li_discussion_from_brief FILE -> the discussion the brief names (spec 153
@@ -121,7 +121,7 @@ LI_SPEC_REPO_DEFAULT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../../.." 2>/de
 # li_epic_from_brief FILE -> the key on the brief's first `Epic: <KEY>` line.
 li_epic_from_brief() {
   [ -r "${1:-}" ] || return 1
-  sed -nE "s/^[-*_ >]*Epic[*_ ]*:[*_\` ]*(${LI_KEY_RE})([^0-9].*)?\$/\1/p" "$1" | sed -n 1p | grep . || return 1
+  wr_first_capture "$1" "^[-*_ >]*Epic[*_ ]*:[*_\` ]*(${LI_KEY_RE})([^0-9].*)?\$"
 }
 
 # li_spec_from_file FILE -> the spec folder it names: a `Spec:` line first,
@@ -130,9 +130,25 @@ li_epic_from_brief() {
 li_spec_from_file() {
   local s
   [ -r "${1:-}" ] || return 1
-  s="$(grep -m1 -iE '^[-*_ >]*Spec[*_ ]*:' "$1" | grep -oE "$LI_SPEC_RE" | sed -n 1p)"
-  [ -n "$s" ] || s="$(grep -oE "$LI_SPEC_RE" "$1" | sed -n 1p)"
+  s="$(li_spec_scan "$1")"
   [ -n "$s" ] && printf '%s\n' "$s"
+}
+
+# li_spec_scan FILE -> li_spec_from_file's answer in one pass, no process
+# (SPL-7428): the first LI_SPEC_RE match on the first `Spec:` line (any case),
+# else the first match anywhere in the file (leftmost-longest, as grep -o).
+li_spec_scan() {
+  local l hdr='^[-*_ >]*[Ss][Pp][Ee][Cc][*_ ]*:' first="" seen=0
+  while IFS= read -r l || [[ -n "$l" ]]; do
+    if (( ! seen )) && [[ "$l" =~ $hdr ]]; then
+      seen=1
+      [[ "$l" =~ $LI_SPEC_RE ]] && { printf '%s\n' "${BASH_REMATCH[0]}"; return 0; }
+      [[ -z "$first" ]] || { printf '%s\n' "$first"; return 0; }
+    fi
+    [[ -z "$first" && "$l" =~ $LI_SPEC_RE ]] && { first="${BASH_REMATCH[0]}"; (( seen )) && { printf '%s\n' "$first"; return 0; }; }
+  done <"$1"
+  [[ -n "$first" ]] && printf '%s\n' "$first"
+  return 0
 }
 
 # li_spec_on_master SPEC -> 0 when the folder is a tree on the specs repo's

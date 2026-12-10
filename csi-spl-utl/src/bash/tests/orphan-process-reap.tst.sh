@@ -63,7 +63,8 @@
 #  40-43. R7 send-back (SPL-7680): an unreadable or missing environ fails
 #      closed (W1); an environ naming an active seat is skipped by every
 #      provenance and never killed (W2); whole-id tokens with o-/u- prefixes
-#      (W3); a root or unknown-uid process is never signalled (W4)
+#      (W3); a root (real or effective uid 0) or unknown-uid process is
+#      never signalled (W4)
 #------------------------------------------------------------------------------
 set -uo pipefail
 
@@ -875,10 +876,13 @@ plant_started 1502 "node" "2026-10-02T11:00:00Z"
 rm -f "$PROC/1502/status"
 plant_proc 1503 "node" "node serve.js" "" "/tmp/r7-c-004-review" 1
 plant_started 1503 "node" "2026-10-02T11:00:00Z"
+plant_proc 1504 "su" "su -c x" "" "/tmp/r7-c-004-review" 1
+plant_started 1504 "su" "2026-10-02T11:00:00Z"
+printf 'Name:\tsu\nUid:\t1000\t0\t0\t0\n' >"$PROC/1504/status"
 : >"$KILL_LOG"; rm -f "$STAMP"
 out=$(ORPHAN_PROCESS_KILL=1 ORPHAN_PROCESS_KILL_CMD="$BIN/kill-stub" run_check 0 2>&1); rc=$?
-if ((rc == 1)) && [[ "$(cat "$KILL_LOG")" == "KILL 1503" && "$out" == *"skip kill pid=1501: uid '0'"* && "$out" == *"skip kill pid=1502: uid 'unknown'"* ]]; then
-  pass "43. Uid 0 and an unreadable status are never signalled; the user process is"
+if ((rc == 1)) && [[ "$(cat "$KILL_LOG")" == "KILL 1503" && "$out" == *"skip kill pid=1501: uid '0'"* && "$out" == *"skip kill pid=1502: uid 'unknown'"* && "$out" == *"skip kill pid=1504: uid '0'"* ]]; then
+  pass "43. Real or effective Uid 0 and an unreadable status are never signalled; the user process is"
 else
   fail "43. W4 root guard (rc=$rc kills=$(cat "$KILL_LOG") out=$out)"
 fi

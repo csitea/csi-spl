@@ -502,12 +502,15 @@ orphan_process_filter() {
 # first, so a pid that ended or was reused since the scan is skipped. A fixture
 # procfs never reaches the real kill. A root process, or one whose Uid cannot be
 # read, is never signalled. Sets ORPHAN_PROCESS_KILL_NOTE for the alert.
-# orphan_process_uid <proc dir> <pid>: the real uid from status, empty when unknown.
+# orphan_process_uid <proc dir> <pid>: the real uid from status, 0 when the real
+# or the effective uid is 0 (a setuid-root process), empty when unknown.
 orphan_process_uid() {
   local line
   [[ -r "$1/$2/status" ]] || return 0
   while IFS= read -r line; do
-    [[ "$line" =~ ^Uid:[[:space:]]+([0-9]+) ]] && { printf '%s' "${BASH_REMATCH[1]}"; return 0; }
+    [[ "$line" =~ ^Uid:[[:space:]]+([0-9]+)[[:space:]]+([0-9]+) ]] || continue
+    [[ "${BASH_REMATCH[2]}" == 0 ]] && { printf '0'; return 0; }
+    printf '%s' "${BASH_REMATCH[1]}"; return 0
   done <"$1/$2/status" 2>/dev/null
   return 0
 }

@@ -29578,6 +29578,116 @@
         ]
       }
     },
+    "/v1/workspace/doctree/{doc}/prompt": {
+      "get": {
+        "description": "The single code block inside the document's single non-root Prompt section (OQ1=A), read as an agent would read it: never through the caller's human, so a document locked to one person is 404 to everyone and 403 prompt_doc_restricted to that person only. A document of another workspace, also one shared with this workspace, is 404 prompt_doc_not_found, the same as a uuid that never existed. Answers carry Cache-Control: no-store. 422 tokens: prompt_missing_heading, prompt_ambiguous_heading, prompt_missing_block, prompt_multiple_blocks, prompt_unclosed_fence, prompt_empty, prompt_too_long. fs=repo is 400 prompt_doc_invalid_link.",
+        "operationId": "getWorkspaceDoctreePrompt",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantHeader"
+          },
+          {
+            "description": "the document id, or a Qto doc link (URL-encoded); the link's host is never read",
+            "in": "path",
+            "name": "doc",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "the field's character cap, 1..20000 (default 8000); the UTF-8 byte cap is always 60416",
+            "in": "query",
+            "name": "max_chars",
+            "required": false,
+            "schema": {
+              "maximum": 20000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "bytes": {
+                      "type": "integer"
+                    },
+                    "chars": {
+                      "type": "integer"
+                    },
+                    "content_sha": {
+                      "description": "the first 12 hex characters of SHA-256(text)",
+                      "type": "string"
+                    },
+                    "doc": {
+                      "description": "the lowercase document uuid",
+                      "type": "string"
+                    },
+                    "item_id": {
+                      "description": "the Prompt section item",
+                      "type": "string"
+                    },
+                    "item_rev": {
+                      "description": "the Prompt item's rev (bumped by every text edit)",
+                      "type": "integer"
+                    },
+                    "rev": {
+                      "description": "the document's structural rev (a text edit does not bump it)",
+                      "type": "integer"
+                    },
+                    "text": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "doc",
+                    "title",
+                    "rev",
+                    "item_id",
+                    "item_rev",
+                    "content_sha",
+                    "text",
+                    "chars",
+                    "bytes"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "the prompt and its provenance: doc:<doc>@r<rev>/<content_sha>"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "413": {
+            "description": "prompt_doc_too_large: the document has more than 20000 items"
+          },
+          "422": {
+            "description": "the document has no usable Prompt block, or its text is over a cap (a prompt_* token)"
+          }
+        },
+        "summary": "Read a Qto document as a prompt: the one code block of its Prompt section, with its provenance (spec 204 QL-2)",
+        "tags": [
+          "workspace"
+        ]
+      }
+    },
     "/v1/workspace/doctree/{doc}/subtree": {
       "get": {
         "operationId": "getWorkspaceDoctreeSubtree",

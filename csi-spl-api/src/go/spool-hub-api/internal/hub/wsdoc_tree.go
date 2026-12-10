@@ -134,6 +134,7 @@ func (s *Server) routeDocTree(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/workspace/doctree/{doc}/children", s.handleDocTreeChildren)
 	mux.HandleFunc("GET /v1/workspace/doctree/{doc}/subtree", s.handleDocTreeSubtree)
 	mux.HandleFunc("GET /v1/workspace/doctree/{doc}/grid", s.handleDocTreeGrid)
+	mux.HandleFunc("GET /v1/workspace/doctree/{doc}/prompt", s.handleDocTreePrompt) // spec 204 QL-2, prompt_doc.go
 	mux.HandleFunc("POST /v1/workspace/doctree/{doc}/items", s.handleDocTreeAdd)
 	mux.HandleFunc("POST /v1/workspace/doctree/{doc}/items/{item}/move", s.handleDocTreeMove)
 	mux.HandleFunc("DELETE /v1/workspace/doctree/{doc}/items/{item}", s.handleDocTreeDelete)

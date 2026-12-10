@@ -262,20 +262,43 @@ try {
   ok('the post names its source message', Boolean(post && post.text.includes('reply with the risks of this message') && post.text.includes(HUMAN)), post)
   ok('no AI action error shows', !(await p.$('[data-testid=msg-ai-error]')))
 
-  /* HUM-10 274e8b18: Check report status reads its Qto doc at the pick. The
-     mock's seed has no such doc: the refusal shows and nothing is posted. */
+  /* HUM-10 274e8b18 & SPL-7642: Check report status reads its Qto doc at the
+     pick. With no such doc (the mock's seed), it falls back to built-in; with
+     two copies in one workspace, it refuses and posts nothing; with one own
+     copy, it posts the doc's text. */
   const statusLabel = (await menuItems(p, `${card(HUMAN)} .msg-body`)) && await p.$eval('[data-testid=msg-menu-ai-status]', (el) => el.textContent.trim()).catch(() => '')
   ok('the status action reads Check report status', statusLabel === 'Check report status', statusLabel)
   await p.click('[data-testid=msg-menu-ai-status]').catch(() => {})
-  const refused = await until(p, () => /status check prompt could not be read/i.test(document.querySelector('[data-testid=msg-ai-error]')?.textContent || ''), null, 8000)
-  ok('no status check Qto doc: the refusal shows', refused)
-  await sleep(800)
-  const statusPosts = () => [...document.querySelectorAll('article.msg')].filter((e) => /AI action: Check report status/.test(e.textContent)).length
-  ok('no status check Qto doc: nothing is posted', (await p.evaluate(statusPosts)) === 0)
+  const builtInPosted = await until(p, () => [...document.querySelectorAll('article.msg')].some((e) => e.getClientRects().length
+    && /AI action: Check report status/.test(e.textContent) && /built-in/i.test(e.textContent) && /Export the weekly report as PDF/.test(e.textContent)), null, 8000)
+  ok('no status check Qto doc: falls back to built-in and posts quoting the message', builtInPosted)
+  ok('no AI action error shows on built-in fallback', !(await p.$('[data-testid=msg-ai-error]')))
 
-  /* the doc in this tab's mock doctree (its sessionStorage copy, -doctree-mock.ts restore): the post carries its text */
+  /* two copies of the status check doc in one workspace: refused and nothing posted */
+  const DUP_STATE = {
+    ...STATUS_DOC_STATE,
+    place: [['dn-' + STATUS_DOC, 1], ['dn-5a7c0c1e-0000-4000-8000-000000000009', 2]],
+    docs: [STATUS_DOC_STATE.docs[0], { ...STATUS_DOC_STATE.docs[0], id: '5a7c0c1e-0000-4000-8000-000000000009' }],
+  }
+  await p.evaluate((state) => { try { sessionStorage.setItem('spool.mock.doctree', JSON.stringify(state)) } catch { /* */ } }, DUP_STATE)
+  await p.reload({ waitUntil: 'domcontentloaded' })
+  await p.waitForSelector('.spool-shell', { timeout: NAV_TIMEOUT })
+  await p.waitForSelector(card(HUMAN), { visible: true, timeout: 15000 })
+  await sleep(400)
+  const beforeDup = await p.evaluate(() => [...document.querySelectorAll('article.msg')].filter((e) => /AI action: Check report status/.test(e.textContent)).length)
+  await menuItems(p, `${card(HUMAN)} .msg-body`)
+  await p.click('[data-testid=msg-menu-ai-status]').catch(() => {})
+  const refused = await until(p, () => /status check prompt could not be read/i.test(document.querySelector('[data-testid=msg-ai-error]')?.textContent || ''), null, 8000)
+  ok('two status check Qto docs: the refusal shows', refused)
+  await sleep(800)
+  const afterDup = await p.evaluate(() => [...document.querySelectorAll('article.msg')].filter((e) => /AI action: Check report status/.test(e.textContent)).length)
+  ok('two status check Qto docs: nothing new is posted', afterDup === beforeDup)
+
+  /* one doc in this tab's mock doctree (its sessionStorage copy, -doctree-mock.ts restore): the post carries its text */
   await p.evaluate((state) => { try { sessionStorage.setItem('spool.mock.doctree', JSON.stringify(state)) } catch { /* */ } }, STATUS_DOC_STATE)
-  ok('the topic view opens again', await openTopic(p))
+  await p.reload({ waitUntil: 'domcontentloaded' })
+  await p.waitForSelector('.spool-shell', { timeout: NAV_TIMEOUT })
+  ok('the topic view opens again', await p.waitForSelector(card(HUMAN), { visible: true, timeout: 15000 }).then(() => true, () => false))
   await sleep(400)
   await menuItems(p, `${card(HUMAN)} .msg-body`)
   await p.click('[data-testid=msg-menu-ai-status]').catch(() => {})

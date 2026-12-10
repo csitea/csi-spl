@@ -1292,5 +1292,28 @@ run DRY_RUN=0 DONE_CLAIM_TO=c-009 DONE_CLAIM_STATE_DIR="$T/st31"; rc=$?
 [ "$rc" = 0 ] && ! grep -q '^SEND' "$T/calls.log" && [ "$(v31)" = "a31=pending c31=pending n31= f31= " ] &&
   pass "31d. after a rotation re-registers the lanes, the judged results are not judged again (no second note) and the pending ones stay pending" ||
   fail "31d. after rotation (rc $rc) got '$(v31)': $(cat "$T/o") // $(cat "$T/calls.log")"
+# (e) c-003@sat msg a41ae508 (c-295's f2c3f856d8, 9e59d68acd and a-358's
+# e6f8865008 on origin/wip/<id>-...): a sha that is only on a wip branch of a
+# live lane, pushed from another clone after the check's clone last fetched,
+# is pending: the check fetches origin's heads, wip/* too. Control: with
+# DONE_CLAIM_FETCH=0 the same sha is no object in the clone and alerts.
+git clone -q "$T/spl.git" "$T/spl31e" 2>/dev/null
+for i in $(seq 1 50); do
+  rg spl31e commit -q --allow-empty -m "lane c-985 wip $i"
+  E31=$(rg spl31e rev-parse HEAD)
+  [[ "${E31:0:9}" =~ [a-f] ]] && break
+done
+rg spl31e push -q origin HEAD:refs/heads/wip/c-985-c002-spl9035-thing
+reg31 "$(date -u -d "@$NOW" +%Y%m%dT%H%M%SZ)" c-985 >>"$SP/registry.tsv"
+msg c-002/archive e31 c-985 c-002 30 "pushed ${E31:0:9} (wip, not landed)"
+rg spl cat-file -e "$E31^{object}" 2>/dev/null && fail "31e. control: the check's clone already holds ${E31:0:9}"
+run DONE_CLAIM_STATE_DIR="$T/st31e" DONE_CLAIM_FETCH=0; rc=$?
+[ "$rc" = 0 ] && [ "$(verdict e31)" = would-alert ] &&
+  pass "31e. control: unfetched (DONE_CLAIM_FETCH=0), a sha only on origin's wip/<id>- branch is no object here and would alert" ||
+  fail "31e. control (rc $rc) got '$(verdict e31)': $(cat "$T/o")"
+run DONE_CLAIM_STATE_DIR="$T/st31e"; rc=$?
+[ "$rc" = 0 ] && [ "$(verdict e31)" = pending ] && rg spl cat-file -e "$E31^{object}" 2>/dev/null &&
+  pass "31e. the check fetches origin's wip/* heads: a live lane's sha only on origin/wip/<id>-..., unfetched before the run, is pending" ||
+  fail "31e. wip fetch (rc $rc) got '$(verdict e31)': $(cat "$T/o")"
 
 exit "$fails"

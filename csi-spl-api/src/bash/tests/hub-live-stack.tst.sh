@@ -34,6 +34,32 @@ grep -qx 'AFTER rc=2' <<<"$out" && ! grep -qE '^skip|temp Postgres' <<<"$out" \
   || { echo "FAIL - b07-02a sourcing hub-pg.tst.sh: want 'AFTER rc=2' and no suite run, got: $out"; exit 1; }
 echo "ok   - b07-02a hub-pg.tst.sh refuses being sourced (return 2) and the caller's shell lives on"
 
+# SPL-7664: under a pty, `docker exec -i` in psql_su read the caller's
+# terminal from a background process group (timeout): SIGTTIN stopped the
+# whole gate (STAT T) until its timeout. A stub docker records the stdin of
+# each `docker exec -i ... -c` call while the caller's stdin is a readable
+# file: each must be /dev/null. HUB_LIVE_BIN=/bin/false stops the stack at
+# migrate, after the -c calls, so no Postgres is needed.
+mkdir -p "$WORK/stub"
+cat >"$WORK/stub/docker" <<'STUB'
+#!/usr/bin/env bash
+case "$1" in
+  port) echo "127.0.0.1:5999" ;;
+  exec) [ "$2" = -i ] && printf '%s %s\n' "$(readlink "/proc/$$/fd/0")" "${*: -1}" >>"$DOCKER_STDIN_LOG" ;;
+esac
+exit 0
+STUB
+chmod +x "$WORK/stub/docker"
+echo "SELECT 1;" >"$WORK/caller-stdin"
+rc=0
+DOCKER_STDIN_LOG="$WORK/stdin.log" PATH="$WORK/stub:$PATH" PG_BIN=/nonexistent HUB_LIVE_BIN=/bin/false \
+  bash "$STACK" true <"$WORK/caller-stdin" >"$WORK/stdin.out" 2>&1 || rc=$?
+n_c="$(grep -c -e ' CREATE ' -e ' GRANT ' "$WORK/stdin.log" 2>/dev/null || true)"
+n_bad="$(grep -vc '^/dev/null ' "$WORK/stdin.log" 2>/dev/null || true)"
+[ "$rc" -eq 70 ] && [ "${n_c:-0}" -eq 3 ] && [ "${n_bad:-0}" -eq 0 ] \
+  || { echo "FAIL - SPL-7664 psql_su -c calls read the caller's stdin (rc $rc, want 70; ${n_c:-0} -c call(s), want 3; ${n_bad:-0} not /dev/null): $(cat "$WORK/stdin.log" 2>/dev/null; tail -3 "$WORK/stdin.out")"; exit 1; }
+echo "ok   - SPL-7664 psql_su's -c calls (create role, grant, create database) take stdin from /dev/null, never the caller's"
+
 PG_BIN_HERE="${PG_BIN:-$(ls -d /usr/lib/postgresql/*/bin 2>/dev/null | sort -V | tail -1 || true)}"
 if [ "${SPL_API_TEST_TIER:-full}" = fast ]; then
   echo "skip - b07-02b SPOOL_TEST_PG_DSN: fast tier (a full stack build + migrate); the full tier runs it"

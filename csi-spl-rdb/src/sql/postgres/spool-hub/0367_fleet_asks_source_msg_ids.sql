@@ -7,8 +7,13 @@
 --                  Source-Msg: bind by topic only).
 --
 -- Constant default, so Postgres 16 adds the column metadata-only without a
--- table rewrite. The partial GIN index lets the hub walker (spec 195 6.1 a)
--- match `source_msg_ids @> ARRAY[$1::uuid]` without scanning empty rows.
+-- table rewrite. The partial GIN index skips rows with empty source_msg_ids
+-- only when the query includes `AND cardinality(source_msg_ids) > 0` (Postgres
+-- does not infer that predicate from `@>` alone); under forced RLS as
+-- spool_app, `@>` (`arraycontains`, non-leakproof) remains a Filter above the
+-- tenant policy quals rather than an index condition. Built without
+-- CONCURRENTLY because migrate.go runs pending migrations in a single
+-- transaction (fleet_asks is pruned by AskClosedTTL).
 -- No personal data, no secret.
 ALTER TABLE fleet_asks ADD COLUMN IF NOT EXISTS source_msg_ids uuid[] NOT NULL DEFAULT '{}';
 

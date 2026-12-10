@@ -12,6 +12,7 @@
 <template>
   <nav
     v-if="shown"
+    ref="navEl"
     class="topic-issue-groups"
     data-test="topic-issue-chips"
     :aria-label="t('topic.issue_chips_label')"
@@ -63,6 +64,7 @@
   <div
     v-if="shown && openGroup && activeItems.length"
     :id="panelId"
+    ref="panelEl"
     class="topic-issue-panel"
     data-test="topic-issue-panel"
     :data-group="openGroup"
@@ -116,6 +118,8 @@ const ensureMock = () => (mockBound ||= api.mock
 
 const items = ref<TopicLinkedIssue[]>([])
 const openGroup = ref<GroupKind | null>(null)
+const navEl = ref<HTMLElement | null>(null)
+const panelEl = ref<HTMLElement | null>(null)
 const doneBtn = ref<HTMLButtonElement | null>(null)
 const notDoneBtn = ref<HTMLButtonElement | null>(null)
 
@@ -153,9 +157,11 @@ watch(openGroup, (next) => {
   if (!next || !import.meta.client) return
   escCtl = new AbortController()
   window.addEventListener('keydown', (e) => {
-    if (e.key !== 'Escape') return
+    if (e.key !== 'Escape' || e.defaultPrevented) return
+    const active = document.activeElement
+    const inside = Boolean(active && (navEl.value?.contains(active) || panelEl.value?.contains(active)))
     e.stopPropagation()
-    close(true)
+    close(inside)
   }, { signal: escCtl.signal })
 })
 onUnmounted(stopEscListener)
@@ -203,10 +209,11 @@ watch(() => props.taskId, (id) => { void load(id) }, { immediate: true })
 }
 .topic-issue-btn {
   position: relative;
+  box-sizing: border-box;
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  min-height: 1.125rem;
+  height: 18px;
   padding: 0 6px;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-pill);
@@ -234,17 +241,18 @@ watch(() => props.taskId, (id) => { void load(id) }, { immediate: true })
 }
 .topic-issue-chip {
   position: relative;
+  box-sizing: border-box;
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  min-height: 1.125rem;
+  height: 18px;
   padding: 0 7px;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-pill);
   background: var(--color-bg);
   color: var(--color-fg);
   font-size: 0.75rem;
-  line-height: 1.2;
+  line-height: 1;
   text-decoration: none;
   white-space: nowrap;
 }
@@ -317,6 +325,7 @@ watch(() => props.taskId, (id) => { void load(id) }, { immediate: true })
 @media (max-width: 820px) {
   .topic-issue-btn,
   .topic-issue-chip {
+    height: 32px;
     min-height: 32px;
     padding: 0 8px;
     font-size: 0.8125rem;

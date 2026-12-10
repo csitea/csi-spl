@@ -19,7 +19,10 @@
 #      back whole, URL-encoded, JSON-escaped, as a prefix, in base64 or split
 #      over two lines leave 0 key-derived bytes: no run of 6 key characters in
 #      the output nor in the base64 decode of any of its tokens (CONTROL: the
-#      raw stub output fails that check). Second layer: the runner alone cuts
+#      raw stub output fails that check). A CLI exit 3 with a text starting
+#      "precondition" (base64 + hex of the key) is not the action's own
+#      precondition: "crashed (rc 1)", 0 key-derived bytes (hex decode too).
+#      Second layer: the runner alone cuts
 #      every run of 8 key characters (CONTROL: the raw stub output has them)
 #   6. the key is in opencode's env only: env probes on timeout and rm (the
 #      runner's cleanup) see no key (CONTROL: the probe sees a planted one)
@@ -63,6 +66,8 @@ case "\$(cat "$T/mode")" in
   split) echo "ok (token \${AWS_BEARER_TOKEN_BEDROCK:0:15}"; echo "\${AWS_BEARER_TOKEN_BEDROCK:15})" ;;
   throttle) echo "Error: 429 ThrottlingException: Too many requests, token \$(printf %s "\$AWS_BEARER_TOKEN_BEDROCK" | base64 -w0)"; exit 1 ;;
   weird) echo "panic: bad token +403/\$(printf %s "\$AWS_BEARER_TOKEN_BEDROCK" | base64 -w0)"; exit 2 ;;
+  precond) echo "precondition \$(printf %s "\$AWS_BEARER_TOKEN_BEDROCK" | base64 -w0) hex=\$(printf %s "\$AWS_BEARER_TOKEN_BEDROCK" | od -An -tx1 | tr -d ' \\n')"; exit 3 ;;
+  precondraw) echo "precondition \$AWS_BEARER_TOKEN_BEDROCK"; exit 3 ;;
   slow) sleep 5; echo ok ;;
   mute) echo "I cannot comply." ;;
   crash) echo "Error: 500 InternalServerException"; exit 1 ;;
@@ -143,19 +148,21 @@ allowed() {
 }
 # leak6 <file>: 0 when a run of 6 key characters is in the file or in the base64
 # decode of one of its tokens, decoded from each of its first 4 offsets (a copy
-# glued to other base64-alphabet characters, e.g. "+403/<base64>")
+# glued to other base64-alphabet characters, e.g. "+403/<base64>"), or in the
+# hex decode of a hex token
 leak6() {
   local t i o
   { cat "$1"; tr -c 'A-Za-z0-9+/=' '\n' <"$1" | while read -r t; do
       for o in 0 1 2 3; do (( ${#t} - o >= 8 )) && printf '%s' "${t:o}" | base64 -d 2>/dev/null; echo; done
-    done; } >"$T/dec"
+    done
+    grep -oE '[0-9a-fA-F]{12,}' "$1" | while read -r t; do printf '%s' "${t:0:$(( ${#t} / 2 * 2 ))}" | perl -ne 'print pack("H*", $_)'; echo; done; } >"$T/dec"
   for ((i = 0; i + 6 <= ${#KEY}; i++)); do grep -aqF -- "${KEY:i:6}" "$T/dec" && return 0; done; return 1
 }
 # raw <mode>: the stub's own output for a mode, the key in its env
 raw() { echo "$1" >"$T/mode"; AWS_BEARER_TOKEN_BEDROCK="$KEY" STUB_LOG=/dev/null HOME="$H" "$H/.local/bin/opencode" run x >"$T/raw" 2>&1; }
 declare -A want=([echo-key]='answer: ok' [urlenc]='answer: ok' [json]='answer: ok' [prefix]='answer: ok' [base64]='answer: ok' [split]='answer: ok'
-  [throttle]='error: ThrottlingException (http 429)' [weird]='crashed (rc 2)')
-for m in echo-key urlenc json prefix base64 split throttle weird; do
+  [throttle]='error: ThrottlingException (http 429)' [weird]='crashed (rc 2)' [precond]='crashed (rc 1)' [precondraw]='crashed (rc 1)')
+for m in echo-key urlenc json prefix base64 split throttle weird precond precondraw; do
   echo "$m" >"$T/mode"; oc do_smoke_ergo; rc=$?; cp "$T/o" "$T/o.4.$m"; outs+=("$T/o.4.$m")
   [[ "${want[$m]}" == 'answer: ok' ]] && w=0 || w=1
   [[ $rc -eq $w ]] && grep -qxF "${want[$m]}" "$T/o" && allowed "$T/o" && ! leak6 "$T/o" &&
@@ -167,6 +174,8 @@ echo slow >"$T/mode"; oc do_smoke_ergo ERGO_SMOKE_TIMEOUT=1; rc=$?
 : >"$T/mode"
 { cat "$T/o.1"; echo "x ${KEY:3:7}"; } >"$T/o.planted"
 ! allowed "$T/o.planted" && leak6 "$T/o.planted" && pass "4: CONTROL: the checks catch a planted line with 7 key characters" || fail "4: CONTROL: the planted line was NOT caught"
+printf 'x hex=%s\n' "$(printf %s "$KEY" | od -An -tx1 | tr -d ' \n')" >"$T/o.hex"
+leak6 "$T/o.hex" && pass "4: CONTROL: the check catches a hex-only copy of the key" || fail "4: CONTROL: a hex copy was NOT caught"
 hits() { cat "$@" | grep -cF -e "$KEY" -e "${KEY:0:12}"; }
 [[ "$(hits "${outs[@]}")" == 0 ]] && pass "4: a grep for the fed key (whole, head) in all smoke output finds 0 (n=${#outs[@]} runs)" ||
   fail "4: leaked: $(hits "${outs[@]}") lines"

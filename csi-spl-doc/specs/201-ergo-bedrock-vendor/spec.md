@@ -415,7 +415,9 @@ line (which B6 also uses).
 **Built** (SPL-7629, `csi-spl-orc/src/bash/run/smoke-ergo.func.sh`): before
 the call it checks the binary, that the config's `model` is the cnf
 `<provider_id>/<model>`, and the key file of 7.1 (each missing one: exit 3,
-naming the action that makes it; so does a key file with no key line). The
+naming the action that makes it; so does a key file with no key line, as a
+fixed line: the runner exits 3 only for that, and an OpenCode exit 3 becomes 1,
+so a CLI text starting with `precondition` cannot reach the pane). The
 shell that `timeout` starts reads that file and exports the key, then execs
 OpenCode: the key is in OpenCode's env only (not in the env of `timeout` or
 of the cleanup), never in argv. The output is an allow-list, never the CLI's

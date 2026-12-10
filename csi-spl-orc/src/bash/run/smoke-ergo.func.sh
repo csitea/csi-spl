@@ -13,7 +13,8 @@
 # @description ValidationException, ... from a fixed list), "error: http
 # @description <code>", "timed out" or "crashed (rc N)" (exit 1); exit 3 when a
 # @description precondition is missing (binary, config, key file, a key file
-# @description with no key line); exit 2 on a bad cnf marker or
+# @description with no key line; a fixed line, never the CLI's text, and an
+# @description OpenCode exit 3 counts as 1); exit 2 on a bad cnf marker or
 # @description ERGO_SMOKE_TIMEOUT. The key file of do_set_ergo_key is read by
 # @description the shell that `timeout` starts and exported there only, so it
 # @description is in OpenCode's env alone (not timeout's, not the cleanup's),
@@ -52,8 +53,8 @@ spl_ergo_smoke_main() {
   echo "model: $oc_pid/$oc_model"
   out="$(_spl_agent_cli_exec "$agent" "$home" -- bash -c "$(spl_ergo_smoke_script)" smoke-ergo \
     "$home/.local/bin/opencode" "$home/$marker" "$oc_key" "$to")" || rc=$?
-  if (( rc == 3 )) && [[ "$out" == "precondition "* ]]; then
-    do_log "FAIL ${out#precondition }"; return 3
+  if (( rc == 3 )); then
+    do_log "FAIL the key file $home/$marker holds no $oc_key= line: ./run -a do_set_ergo_key"; return 3
   fi
   spl_ergo_smoke_judge "$rc" "$out"
 }
@@ -108,16 +109,18 @@ spl_ergo_smoke_judge() {
 # it (export is a builtin: no argv). This shell keeps it unexported, to cut
 # the whole key and every 8-character run of it out of the output (the second
 # layer behind the judge's allow-list); a key file
-# with no key line exits 3 ("precondition ..."); else opencode's exit.
+# with no key line exits 3, and only that: an opencode exit 3 becomes 1, so
+# the action's fixed precondition line is never taken for the CLI's text.
 spl_ergo_smoke_script() {
   cat <<'SCRIPT'
 set +x; umask 077
 k="$(sed -n "s/^$3=//p" "$2" | tail -n1)"
-[ -n "$k" ] || { echo "precondition the key file $2 holds no $3= line: ./run -a do_set_ergo_key"; exit 3; }
+[ -n "$k" ] || exit 3
 d="$(mktemp -d)" || { echo "error no scratch dir"; exit 1; }
 cd "$d" || exit 1
 o="$(OPENCODE_DISABLE_CLAUDE_CODE=1 timeout "$4" bash -c 'export "$2=$(sed -n "s/^$2=//p" "$1" | tail -n1)"; exec "$3" run "Reply with the single word: ok"' \
   smoke-ergo-run "$2" "$3" "$1" </dev/null 2>&1)"; rc=$?
+(( rc == 3 )) && rc=1
 cd / && rm -rf "$d"
 o="${o//"$k"/<key>}"
 i=0; while (( i + 8 <= ${#k} )); do o="${o//"${k:i:8}"/<key>}"; i=$((i + 1)); done

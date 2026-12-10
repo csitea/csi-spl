@@ -1185,6 +1185,12 @@
     "replies_label": "Reacties, nieuwste eerst",
     "issue_chips_label": "Gekoppelde issues",
     "issue_chip_aria": "Gekoppelde issue {key}: {status}",
+    "issue_groups": {
+      "done_label": "Voltooide gekoppelde issues ({n})",
+      "done_hint": "Voltooide gekoppelde issues tonen of verbergen ({n})",
+      "not_done_label": "Niet-voltooide gekoppelde issues ({n})",
+      "not_done_hint": "Niet-voltooide gekoppelde issues tonen of verbergen ({n})"
+    },
     "load_failed": "onderwerp laden mislukt",
     "no_replies": "Nog geen antwoorden — schrijf het eerste.",
     "list_title": "Onderwerp: {text}",

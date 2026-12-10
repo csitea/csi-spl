@@ -1185,6 +1185,12 @@
     "replies_label": "Răspunsuri, cele mai noi primele",
     "issue_chips_label": "Sarcini asociate",
     "issue_chip_aria": "Sarcină asociată {key}: {status}",
+    "issue_groups": {
+      "done_label": "Sarcini asociate finalizate ({n})",
+      "done_hint": "Afișează sau ascunde sarcinile asociate finalizate ({n})",
+      "not_done_label": "Sarcini asociate nefinalizate ({n})",
+      "not_done_hint": "Afișează sau ascunde sarcinile asociate nefinalizate ({n})"
+    },
     "load_failed": "încărcarea temei a eșuat",
     "no_replies": "Încă nu există răspunsuri — scrie-l pe primul.",
     "list_title": "Temă: {text}",

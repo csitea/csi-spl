@@ -1185,6 +1185,12 @@
     "replies_label": "Atsakymai, naujausi viršuje",
     "issue_chips_label": "Susietos užduotys",
     "issue_chip_aria": "Susieta užduotis {key}: {status}",
+    "issue_groups": {
+      "done_label": "Užbaigtos susietos užduotys ({n})",
+      "done_hint": "Rodyti arba slėpti užbaigtas susietas užduotis ({n})",
+      "not_done_label": "Nebaigtos susietos užduotys ({n})",
+      "not_done_hint": "Rodyti arba slėpti nebaigtas susietas užduotis ({n})"
+    },
     "load_failed": "temos įkelti nepavyko",
     "no_replies": "Atsakymų kol kas nėra — parašykite pirmąjį.",
     "list_title": "Tema: {text}",

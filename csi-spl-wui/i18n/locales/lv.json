@@ -1185,6 +1185,12 @@
     "replies_label": "Atbildes, jaunākās vispirms",
     "issue_chips_label": "Saistītie uzdevumi",
     "issue_chip_aria": "Saistītais uzdevums {key}: {status}",
+    "issue_groups": {
+      "done_label": "Pabeigtie saistītie uzdevumi ({n})",
+      "done_hint": "Rādīt vai paslēpt pabeigtos saistītos uzdevumus ({n})",
+      "not_done_label": "Nepabeigtie saistītie uzdevumi ({n})",
+      "not_done_hint": "Rādīt vai paslēpt nepabeigtos saistītos uzdevumus ({n})"
+    },
     "load_failed": "tēmas ielāde neizdevās",
     "no_replies": "Atbilžu vēl nav — uzrakstiet pirmo.",
     "list_title": "Tēma: {text}",

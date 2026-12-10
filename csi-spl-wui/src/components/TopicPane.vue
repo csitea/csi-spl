@@ -39,13 +39,13 @@
       <div class="topic-head__row2" data-test="topic-head-row2">
         <div v-if="tagRow && te('topic_tags.placeholder')" class="tags-slot" data-test="topic-head-tags"><LazyTopicTagsBar :task-id="String(topic.parentTaskId || '')" :editable="tagsEditable" /></div>
         <div v-if="topic.parentTaskId" class="prio-slot"><LazyTopicPriorityChooser :task-id="topic.parentTaskId" /></div>
+        <!-- SPL-7662: linked issues as OK / not-OK accordion controls right of prio; lazy + on-demand i18n -->
+        <div v-if="topic.parentTaskId" class="issues-slot"><LazyTopicIssueChips :task-id="String(topic.parentTaskId)" /></div>
         <!-- spec 182 "On a phone" (SPL-7622): Discussion loops… on a phone, where the card sheet has no slot -->
         <LazyTopicLoopsEntry v-if="phone && topic.parentTaskId" :task-id="String(topic.parentTaskId)" :card="loopsCard" />
         <span class="clip-slot"><LazyCardClipControl pane="thread" /></span>
       </div>
     </header>
-    <!-- SPL-7357 (owner HUM-10, t1 9b4d1dd4): the topic's issues as chips, above the head as on the old /t/ page (order: -1); lazy, so the initial chunk does not grow -->
-    <LazyTopicIssueChips :task-id="String(topic.parentTaskId || '')" />
     <!-- Topic c6994436: newest last puts the new-topic cards under the feed,
          at the newest end of the pane. -->
     <BornTopics v-if="!newestLast" />
@@ -322,6 +322,7 @@ if (import.meta.client && !api.mock) {
 }
 /* SPL-7386: the lazy tag bar's holder adds no box of its own; its +T button
    sits at the left of row 2 and its chips/input wrap under row 2 only when opened. */
-.tags-slot { display: contents; }
+.tags-slot,
+.issues-slot { display: contents; }
 </style>
 

@@ -1185,6 +1185,12 @@
     "replies_label": "Odpovede, najnovšie prvé",
     "issue_chips_label": "Prepojené úlohy",
     "issue_chip_aria": "Prepojená úloha {key}: {status}",
+    "issue_groups": {
+      "done_label": "Dokončené prepojené úlohy ({n})",
+      "done_hint": "Zobraziť alebo skryť dokončené prepojené úlohy ({n})",
+      "not_done_label": "Nedokončené prepojené úlohy ({n})",
+      "not_done_hint": "Zobraziť alebo skryť nedokončené prepojené úlohy ({n})"
+    },
     "load_failed": "načítanie témy zlyhalo",
     "no_replies": "Zatiaľ žiadne odpovede — napíšte prvú.",
     "list_title": "Téma: {text}",

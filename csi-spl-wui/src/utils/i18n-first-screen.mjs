@@ -112,6 +112,9 @@ export const ON_DEMAND_COMPONENTS = {
   // doc view only); DotDiagram shows its two labels once te() holds them, so
   // they stay off ci_home_gzip_kb (they put home at +67 B gzip in core)
   "components/DotDiagram.vue": "idle",
+  // SPL-7662: topic header linked-issue accordion controls; renders once
+  // te() of its own label key holds, keeping 0 B on the first screen
+  "components/TopicIssueChips.vue": "idle",
 }
 
 /** True when the route renders a first-screen page (its strings are all in core). */

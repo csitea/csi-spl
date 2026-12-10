@@ -163,13 +163,17 @@ try {
     const landed = await p.evaluate((sel) => {
       const row = document.querySelector(sel)
       const pane = row && row.closest('[data-test=topic-section]')
-      const head = pane && pane.querySelector('[data-test=topic-heading]')
-      const above = Boolean(row && head && row.getBoundingClientRect().bottom <= head.getBoundingClientRect().top + 1)
-      return { path: location.pathname, topic: new URLSearchParams(location.search).get('topic'), inPane: Boolean(pane), above,
+      const row2 = pane && pane.querySelector('[data-test=topic-head-row2]')
+      const prio = row2 && row2.querySelector('[data-testid=topic-priority]')
+      const rr = row?.getBoundingClientRect()
+      const pr = prio?.getBoundingClientRect()
+      const inRow2 = Boolean(row && row2 && row2.contains(row))
+      const afterPrio = Boolean(rr && pr && (rr.left >= pr.right + 10 || rr.top >= pr.bottom - 1))
+      return { path: location.pathname, topic: new URLSearchParams(location.search).get('topic'), inPane: Boolean(pane), inRow2, afterPrio,
         page: Boolean(document.querySelector('[data-test=topic-browse]')), back: history.length }
     }, CHIPS)
-    ok(`8 ${W}: /t/<id> lands in the channel's split view, the chips in that pane above the title`,
-      /^\/channel\/[^/]+$/.test(landed.path) && landed.topic === LIVE && landed.inPane && landed.above && !landed.page, landed)
+    ok(`8 ${W}: /t/<id> lands in the channel's split view, the issue controls in header row 2 right of prio`,
+      /^\/channel\/[^/]+$/.test(landed.path) && landed.topic === LIVE && landed.inPane && landed.inRow2 && landed.afterPrio && !landed.page, landed)
 
     await p.goto(`${server.base}/t/${UNLINKED}`, { waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
     const shown = await p.waitForFunction(() => document.querySelector('[data-test=topic-section]'), { timeout: NAV_TIMEOUT }).then(() => true).catch(() => false)

@@ -22,6 +22,7 @@ Editor c-187 (claude), issue SPL-7614, task `dispatch-refactor-20261209`, round 
 - The 02:04Z editor state LANDED on master as `44f6c7a4db` (slot from c-001 msg a9f382e6, pushed 02:37:42Z after a 20 min wait for a box gate slot); CI green (wf 10, 16, 32). At the 03:05Z rotation no new round 19 commit is on master.
 - The 03:05Z editor state LANDED on master as `2d425ff31e` (slot from c-001 msg e97d2953, pushed 04:03:36Z after a 26 min wait for a box gate slot); CI green. Row 01 LANDED on master as `aae9bdd3cb` (SPL-7623, 04:11Z). At the 05:08Z rotation row 06 has its test commit `412daa987c` only; its lane has not reported it served.
 - The 05:08Z editor state LANDED on master as `d27cbcfeb3` (slot from c-001 msg d57e5665, pushed 05:00:26Z); CI green (wf 10, 16, 32). At the 06:11Z rotation no new round 19 row is on master (8 commits since, none a round 19 row); row 03 still HELD, row 06 not reported served.
+- The 06:11Z editor state LANDED on master as `13dd355341` (slot from c-001 msg 67776a48, pushed 05:59:18Z); wf 16 and 32 green, its wf 10 run cancelled with 0 jobs when the next push's started. That next wf 10 run (`46a2da80f5`, SPL-7593) failed on a runner-speed red in csi-spl-api (`TestWorkspaceDocProperty/seeds/3`: 0 of the 500 minimum ops in budget), not on a doc change; re-runs on `46a2da80f5` and `00f8f325b5` in progress, c-001 told. At the 07:13Z rotation no new round 19 row is on master (3 commits since, none a round 19 row; `00f8f325b5` is r18-03).
 
 ## Waiting on
 

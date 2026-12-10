@@ -31,8 +31,8 @@ Ctrl+Z it."
    | `LANE <id> yes live <why>` | 0 | an open row of `<id>` on this box whose stored state (`lane_state`) is `live` |
    | `LANE <id> yes exempt <why>` | 0 | a seat with a standing role (11.5) |
    | `LANE <id> no paused <why>` | 3 | its open row is `paused` (3.4) |
-   | `LANE <id> no done <why>` | 3 | no open row, and a `done` row newer than the seat's placement: the lane was closed or its id retired |
-   | `LANE <id> unknown - <why>` | 1 | no fleet; the hub did not answer; its open row is another box's; the hub holds no row at all for `<id>`; its newest `done` row predates the seat's placement, or the seat was placed inside the grace (7 below) |
+   | `LANE <id> no done <why>` | 3 | no open row, and a `done` row on this box newer than the seat's placement: the lane was closed or its id retired |
+   | `LANE <id> unknown - <why>` | 1 | no fleet; the hub did not answer; its open row, or its only `done` row, is another box's; the hub holds no row at all for `<id>`; its newest `done` row on this box predates the seat's placement, or the seat was placed inside the grace (7 below) |
    | (a FATAL log line) | 2 | `AGENT_ID` is not an agent id |
 
 4. **"Has a lane"**, precisely: `<id>` has a row in `fleet_lanes` (the
@@ -51,12 +51,15 @@ Ctrl+Z it."
    until the new placement's put lands the row is the id's former lane.
    Measured 2026-12-10: c-645 was placed 20:44:16Z and got a WRAP-UP at
    20:44:17Z from its old row, closed 2026-12-08 18:16Z. So a `done` row is
-   `no` only when it is the id's newest row (the latest `updated_at`) and the
+   `no` only when it is the id's newest row on this box (the latest
+   `updated_at` among this box's rows: ids are per box, so another box's
+   `done` row is that box's lane and reads `unknown` here) and the
    seat's placement, the mtime of `<spool root>/<id>/lifetime/brief.md`
    (written by every spawn), is older than it and older than
    `LANE_HAVE_PLACE_GRACE_S` (default 300 s, covering a slow put and a clock
    skew between the box and the hub). Otherwise it is `unknown`. A seat with
-   no brief file keeps the old reading.
+   no brief file keeps the old reading. A rotation that puts the brief back
+   (`spl_lane_rotate_brief_back`) keeps its mtime (`cp -p`).
 
 ## 11.3 The 2-minute caller: `do_spl_lane_self_check`
 
@@ -167,8 +170,9 @@ clock are stubs; the processes are a fake `/proc`. It covers yes, no (done),
 no (paused), unknown (no row, another box's row, hub down), the exempt seats,
 a lane with one desk mailbox (not exempt: `no` with a done row, `unknown`
 with no row; SPL-7371), a reused id placed after its old done row and a
-seat placed inside the grace (`unknown`, no WRAP-UP), and two done rows
-(the newest one decides; SPL-7695),
+seat placed inside the grace (`unknown`, no WRAP-UP), three done rows on
+this box out of time order (the newest one decides) and a done row on
+another box only (`unknown`, no WRAP-UP; SPL-7695),
 the dry run, one WRAP-UP only, no freeze at 120 s or 299 s, the freeze off by
 default (WOULD once), `SIGTSTP` then `SIGSTOP`, a push in flight, a reused
 pid, `SIGCONT` when the lane is back, the switches' range checks, and the
@@ -176,4 +180,4 @@ cron script passing the freeze on (1 with no env, 0 with the kill switch).
 Each guard has a red control: the test cuts the guard out of a copy of the
 action file (or of the cron script) and the case that holds it must fail.
 
-<!-- version: 0.3.0 · updated: 2026-12-07 · last-edit: 2026-12-07T01:25:00Z -->
+<!-- version: 0.3.1 · updated: 2026-12-10 · last-edit: 2026-12-10T22:14:36Z -->

@@ -399,7 +399,7 @@ claude mcp remove playwright-extension
 ```
 
 ```bash
-claude mcp add --scope user --env PLAYWRIGHT_MCP_EXTENSION_TOKEN=<YOUR_TOKEN> playwright-extension -- npx @playwright/mcp@latest --extension
+claude mcp add --scope user --env PLAYWRIGHT_MCP_EXTENSION_TOKEN=<YOUR_TOKEN> --transport stdio playwright-extension -- npx @playwright/mcp@latest --extension
 ```
 
 Token on kuin selaimesi salasana. Kuka tahansa, jolla se on, voi yhdistää
@@ -427,7 +427,7 @@ versionhallintaan.
 | `node` tai `npx` ei löydy | Asenna Node.js (3.1 tai 3.2) ja avaa **uusi** pääte. Linuxissa nvm:n kanssa suorita ensin `\. "$HOME/.nvm/nvm.sh"`. |
 | Node.js on vanhempi kuin 20 | `@playwright/mcp` vaatii Node.js 20:n tai uudemman. Asenna LTS (3.1 tai 3.2). |
 | Claude Desktop ei näytä palvelinta | Tarkista JSON (pilkut, sulkeet). Sulje sovellus kokonaan ja käynnistä se uudelleen. Lue lokit (alla). |
-| `claude mcp list` sanoo `Failed to connect` | Suorita samassa päätteessä `npx @playwright/mcp@latest --version` nähdäksesi, voiko npx käynnistää sen **(`--version`-lippu: tarkistamaton)**. |
+| `claude mcp list` sanoo `Failed to connect` | Suorita samassa päätteessä `npx @playwright/mcp@latest --version` nähdäksesi, voiko npx käynnistää sen. |
 | Windowsissa (ilman WSL:ää) Claude Code ei pysty käynnistämään `npx`:ää | Kokeile `cmd /c` komennon eteen: `claude mcp add --scope user playwright-extension -- cmd /c npx @playwright/mcp@latest --extension` **(tarkistamaton: ei löytynyt Claude Coden nykyisestä dokumentaatiosta)**. |
 | Chromeen ei avaudu hyväksyntäsivua | Chromen on oltava käynnissä, Playwright Extension päällä, siinä profiilissa, johon palvelin yhdistää (`Default`, ellei `--profile-dir-name` ole asetettu). |
 | Sivua ei voi ohjata | Chrome ei voi debugata sivua, jossa on kehys rajoitetulla osoitteella (`chrome://`, `chrome-extension://` tai oma skeema). Syynä voi olla toinen laajennus, joka lisää kehyksiä jokaiselle sivulle: poista se käytöstä sivustolla tai käytä profiilia ilman sitä. |

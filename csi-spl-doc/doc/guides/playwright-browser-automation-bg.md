@@ -395,7 +395,7 @@ claude mcp remove playwright-extension
 ```
 
 ```bash
-claude mcp add --scope user --env PLAYWRIGHT_MCP_EXTENSION_TOKEN=<YOUR_TOKEN> playwright-extension -- npx @playwright/mcp@latest --extension
+claude mcp add --scope user --env PLAYWRIGHT_MCP_EXTENSION_TOKEN=<YOUR_TOKEN> --transport stdio playwright-extension -- npx @playwright/mcp@latest --extension
 ```
 
 Токенът е парола за вашия браузър. Всеки, който го има, може да свърже
@@ -422,7 +422,7 @@ claude mcp add --scope user --env PLAYWRIGHT_MCP_EXTENSION_TOKEN=<YOUR_TOKEN> pl
 | `node` или `npx` не се намира | Инсталирайте Node.js (3.1 или 3.2) и отворете **нов** терминал. На Linux с nvm първо изпълнете `\. "$HOME/.nvm/nvm.sh"`. |
 | Node.js е по-стар от 20 | `@playwright/mcp` изисква Node.js 20 или по-нов. Инсталирайте LTS версията (3.1 или 3.2). |
 | Claude Desktop не показва сървъра | Проверете JSON (запетаи, скоби). Излезте напълно от приложението и го стартирайте отново. Прочетете журналите (по-долу). |
-| `claude mcp list` казва `Failed to connect` | Изпълнете `npx @playwright/mcp@latest --version` в същия терминал, за да видите дали npx може да го стартира **(флагът `--version`: непроверено)**. |
+| `claude mcp list` казва `Failed to connect` | Изпълнете `npx @playwright/mcp@latest --version` в същия терминал, за да видите дали npx може да го стартира. |
 | На Windows (без WSL) Claude Code не може да стартира `npx` | Опитайте `cmd /c` пред командата: `claude mcp add --scope user playwright-extension -- cmd /c npx @playwright/mcp@latest --extension` **(непроверено: не е намерено в текущата документация на Claude Code)**. |
 | В Chrome не се отваря страница за одобрение | Chrome трябва да работи, с включено Playwright Extension, в профила, с който се свързва сървърът (`Default`, освен ако е зададено `--profile-dir-name`). |
 | Страница не може да бъде управлявана | Chrome не може да отстранява грешки в страница, която съдържа рамка с ограничен адрес (`chrome://`, `chrome-extension://` или собствена схема). Причина може да е друго разширение, което добавя рамки във всяка страница: изключете го за сайта или използвайте профил без него. |

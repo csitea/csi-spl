@@ -376,7 +376,7 @@ claude mcp remove playwright-extension
 ```
 
 ```bash
-claude mcp add --scope user --env PLAYWRIGHT_MCP_EXTENSION_TOKEN=<YOUR_TOKEN> playwright-extension -- npx @playwright/mcp@latest --extension
+claude mcp add --scope user --env PLAYWRIGHT_MCP_EXTENSION_TOKEN=<YOUR_TOKEN> --transport stdio playwright-extension -- npx @playwright/mcp@latest --extension
 ```
 
 The token is a password to your browser. Anyone who has it can connect a
@@ -403,7 +403,7 @@ a project's `.mcp.json` that goes into version control.
 | `node` or `npx` is not found | Install Node.js (3.1 or 3.2) and open a **new** terminal. On Linux with nvm, run `\. "$HOME/.nvm/nvm.sh"` first. |
 | Node.js is older than 20 | `@playwright/mcp` needs Node.js 20 or newer. Install the LTS (3.1 or 3.2). |
 | Claude Desktop does not show the server | Check the JSON (commas, brackets). Quit the app completely and start it again. Read the logs (below). |
-| `claude mcp list` says `Failed to connect` | Run `npx @playwright/mcp@latest --version` in the same terminal to see whether npx can start it **(the `--version` flag: unverified)**. |
+| `claude mcp list` says `Failed to connect` | Run `npx @playwright/mcp@latest --version` in the same terminal to see whether npx can start it. |
 | On native Windows, Claude Code cannot start `npx` | Try `cmd /c` before the command: `claude mcp add --scope user playwright-extension -- cmd /c npx @playwright/mcp@latest --extension` **(unverified: not found in the current Claude Code docs)**. |
 | No approval page opens in Chrome | Chrome must be running, with the Playwright Extension on, in the profile the server connects to (`Default` unless `--profile-dir-name` is set). |
 | A page cannot be controlled | Chrome cannot debug a page that holds a frame with a restricted address (`chrome://`, `chrome-extension://` or a custom scheme). Another extension that adds frames to every page can cause it: turn that extension off for the site, or use a profile without it. |

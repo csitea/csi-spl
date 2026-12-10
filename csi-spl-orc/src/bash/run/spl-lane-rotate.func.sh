@@ -29,8 +29,9 @@
 # @description     so the cap never pushes a session past 60 min;
 # @description   except mid-gate (SPL-4820): a pre-push or push gate under it
 # @description     (ROTATE_LANE_GATE_RE) is never cut, DEFER gate each tick,
-# @description     and it is rotated on the first tick after the gate ends, or
-# @description     once the gate itself is ROTATE_LANE_GATE_MAX_AGE (2 h) old;
+# @description     and it is rotated on the first tick after the gate ends, at
+# @description     any age (SPL-7618: no cap by default; ROTATE_LANE_GATE_MAX_AGE
+# @description     > 0 brings one back, then a gate that old is cut);
 # @description   at most ROTATE_LANE_CAP (3) rotations run at once on a box,
 # @description     each in its own worker, each seat stopped and restored on
 # @description     its own; a seat rotated < 1 h ago (or failed < RETRY ago)
@@ -67,7 +68,7 @@
 # @param ROTATE_LANE_TMUX_TIMEOUT (optional) - seconds each tmux call of RETIRE may take, default 15 (0 = no bound)
 # @param ROTATE_LANE_LIMIT_PROOF (optional) - seconds a seat started after a recorded limit dialog must run clean to lift it, default 300
 # @param ROTATE_LANE_RUN_PROC (optional) - the proc root the run files are checked against, default /proc
-# @param ROTATE_LANE_GATE_MAX_AGE (optional) - seconds a gate may run before the deadline cuts it anyway, default 7200
+# @param ROTATE_LANE_GATE_MAX_AGE (optional) - seconds a gate may run before the deadline cuts it anyway, default 0 (never: the gate always ends first)
 # @param ROTATE_LANE_GATE_RE (optional) - the gate commands the deadline waits for, default do_check_pre_push and git push
 # @example ./run -a do_spl_lane_rotate
 # @example DRY_RUN=0 ./run -a do_spl_lane_rotate
@@ -98,7 +99,7 @@ spl_lane_rotate_conf() {
   : "${ROTATE_LANE:=1}" "${ROTATE_LANE_CAP:=3}" "${ROTATE_LANE_WARN_AGE:=2700}" "${ROTATE_LANE_MAX_AGE:=3600}"
   : "${ROTATE_LANE_SLOT:=300}" "${ROTATE_LANE_RETRY:=900}" "${ROTATE_LANE_REPORT_AGE:=3900}"
   : "${ROTATE_LANE_ACK_TIMEOUT:=600}" "${ROTATE_LANE_EXIT_WAIT:=120}" "${ROTATE_LANE_PROBE_MAX_AGE:=600}" "${ROTATE_LANE_REPORT_GRACE:=900}"
-  : "${ROTATE_LANE_TMUX_TIMEOUT:=15}" "${ROTATE_LANE_LIMIT_PROOF:=300}" "${ROTATE_LANE_GATE_MAX_AGE:=7200}"
+  : "${ROTATE_LANE_TMUX_TIMEOUT:=15}" "${ROTATE_LANE_LIMIT_PROOF:=300}" "${ROTATE_LANE_GATE_MAX_AGE:=0}"
   for k in ROTATE_LANE ROTATE_LANE_CAP ROTATE_LANE_WARN_AGE ROTATE_LANE_MAX_AGE ROTATE_LANE_SLOT ROTATE_LANE_RETRY \
            ROTATE_LANE_REPORT_AGE ROTATE_LANE_ACK_TIMEOUT ROTATE_LANE_EXIT_WAIT ROTATE_LANE_PROBE_MAX_AGE ROTATE_LANE_REPORT_GRACE \
            ROTATE_LANE_TMUX_TIMEOUT ROTATE_LANE_LIMIT_PROOF ROTATE_LANE_GATE_MAX_AGE; do
@@ -553,15 +554,17 @@ spl_lane_rotate_busy() {
 }
 
 # spl_lane_rotate_gate PID: why the deadline waits, nothing when it does not.
-# A pre-push or push gate (ROTATE_LANE_GATE_RE) under PID is never cut while
-# it is younger than ROTATE_LANE_GATE_MAX_AGE: c-850 lost two
+# A pre-push or push gate (ROTATE_LANE_GATE_RE) under PID is never cut: the
+# lane is rotated on the first tick after it ends. c-850 lost two
 # PRE_PUSH_TIER=full runs on 2026-11-04, ~60 min in with 0 FAIL, to the
-# deadline. The youngest match decides, so an old hung push never hides a
-# live gate (R7 N2); past the cap it prints "past running '<cmd>' (...)" and
-# the lane is rotated. The full tier's wall on the home box, pre-push.log
-# 2026-10-28..11-04, PART lines with tier=full grouped per tree+HEAD, runs of
-# 35 distinct parts with no FAIL: p50 ~1535 s, p90 ~3750 s, max 4815 s
-# (n=94; 12 over 3600 s).
+# deadline (SPL-4820); the 2 h cap that fix kept then cut c-049's full gate on
+# 2026-12-09 at 120 min (SPL-7618; the issue records it ~1 min before its
+# verdict, the SPL-7644 panels 30 gate kills in 14 days): a gate's wall grows
+# with the box's load, so no fixed cap fits. The youngest match decides, so an old hung push never hides a live
+# gate (R7 N2). ROTATE_LANE_GATE_MAX_AGE > 0 brings a cap back (an operator's
+# choice in rotate.conf): past it this prints "past running '<cmd>' (...)" and
+# the lane is rotated. A gate that hangs for good keeps its lane, and
+# do_spl_agent_age_check reports the session past ROTATE_LANE_REPORT_AGE.
 spl_lane_rotate_gate() {
   local l m a best="" ba=-1
   while IFS= read -r l; do
@@ -570,9 +573,13 @@ spl_lane_rotate_gate() {
     (( ba < 0 || a < ba )) && { ba="$a"; best="$m"; }
   done < <(spl_lane_rotate_child_match "$1" "$ROTATE_LANE_GATE_RE" all)
   [[ -n "$best" ]] || return 0
-  (( ba < ROTATE_LANE_GATE_MAX_AGE )) ||
-    { echo "past running '$best' (gate past ROTATE_LANE_GATE_MAX_AGE, $((ba / 60)) min)"; return 0; }
-  echo "running '$best' for $((ba / 60)) min (never cut: rotated when it ends, or at $((ROTATE_LANE_GATE_MAX_AGE / 60)) min of it)"
+  if (( ROTATE_LANE_GATE_MAX_AGE > 0 )); then
+    (( ba < ROTATE_LANE_GATE_MAX_AGE )) ||
+      { echo "past running '$best' (gate past ROTATE_LANE_GATE_MAX_AGE, $((ba / 60)) min)"; return 0; }
+    echo "running '$best' for $((ba / 60)) min (never cut: rotated when it ends, or at $((ROTATE_LANE_GATE_MAX_AGE / 60)) min of it)"
+    return 0
+  fi
+  echo "running '$best' for $((ba / 60)) min (never cut: rotated when it ends)"
 }
 
 # The first descendant of PID whose command line matches ROTATE_LANE_BUSY_RE.

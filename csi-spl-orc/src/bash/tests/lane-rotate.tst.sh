@@ -69,8 +69,9 @@
 #      Red control (origin/master): two spawns.
 #  29. SPL-4820: a pre-push / push gate under the lane is never cut at the
 #      deadline: DEFER gate at 58 and at 70 min, one line naming the gate;
-#      the gate gone = rotated on the next tick; a gate older than
-#      ROTATE_LANE_GATE_MAX_AGE = rotated anyway, the handoff naming it;
+#      the gate gone = rotated on the next tick; with a cap set
+#      (ROTATE_LANE_GATE_MAX_AGE=7200, off by default since SPL-7618), a gate
+#      older than it = rotated anyway, the handoff naming it;
 #      the youngest gate decides (an old hung push never hides a live gate)
 #      and past the cap the handoff names the gate, not an older busy match;
 #      c-294's live gate is a grandchild, so a first-match BFS meets the hung
@@ -117,6 +118,15 @@
 #      lane journal; control: no model on the line = one start, no WARN.
 #      Red control: drop the category.json read of spawn-window.sh sw_category
 #      -> the launch carries --model 'sonnet' and 37a fails.
+#  38. SPL-7618: c-049's full gate (18:34Z) was cut at 20:34Z by the 2 h cap,
+#      1 min before its verdict. With the default config a live gate is never
+#      cut at any age: the claude Bash tool's shape (bash -c 'source <snapshot>
+#      ... PRE_PUSH_TIER=full ./run -a do_check_pre_push') and the hook's shape
+#      (git push -> .git/hooks/pre-push -> do_check_pre_push), both 121 min
+#      old in a 125 min session: DEFER gate, 0 spawns, 0 stops; the gate gone,
+#      rotated on the next tick. Control: an idle lane in the same ticks
+#      rotates on time. Red control (origin/master + this case): c-381 and
+#      c-382 rotated mid-gate ("gate past ROTATE_LANE_GATE_MAX_AGE").
 #------------------------------------------------------------------------------
 # shellcheck disable=SC2034 # rc and M are read inside the check strings (eval)
 set -uo pipefail
@@ -764,8 +774,8 @@ tick
 check "29. the gate gone: rotated on the next tick" 'grep -q "lane-c-291 DONE OK" "$D/rotate.log" && ! grep -q "lane-c-292 " "$D/rotate.log"'
 reset; lane c-293 70
 "$T/bin/proc" 4293 7300 c-293 bash 2293 "bash ./run -a do_check_pre_push"
-tick
-check "29. a gate past ROTATE_LANE_GATE_MAX_AGE (7200 s): rotated anyway" 'grep -q "lane-c-293 DONE OK" "$D/rotate.log"'
+ROTATE_LANE_GATE_MAX_AGE=7200 tick
+check "29. a cap set (ROTATE_LANE_GATE_MAX_AGE=7200), a gate past it: rotated anyway" 'grep -q "lane-c-293 DONE OK" "$D/rotate.log"'
 check "29. the handoff names the gate it cut" 'grep -q "deadline while: running .bash ./run -a do_check_pre_push" "$D/handoff/"*-lane-c-293.md'
 # R7 N2: an old hung push (past the cap) never hides a younger live gate
 reset; lane c-294 70
@@ -778,13 +788,13 @@ check "29. N2 the youngest gate decides: an old hung push does not cut a live ga
 reset; lane c-295 70
 "$T/bin/proc" 4295 7400 c-295 go 2295 "go test ./..."
 "$T/bin/proc" 4395 7300 c-295 bash 2295 "bash ./run -a do_check_pre_push"
-tick
+ROTATE_LANE_GATE_MAX_AGE=7200 tick
 check "29. N3 a gate past the cap: rotated, the handoff names the gate" 'grep -q "lane-c-295 DONE OK" "$D/rotate.log" && grep -q "deadline while: running .bash ./run -a do_check_pre_push . (gate past ROTATE_LANE_GATE_MAX_AGE" "$D/handoff/"*-lane-c-295.md'
 # R7 W1 (c-162): a gate's own bash subshell (same command line, younger) does not reset its age
 reset; lane c-296 70
 "$T/bin/proc" 4296 7300 c-296 bash 2296 "bash ./run -a do_check_pre_push"
 "$T/bin/proc" 4396 1000 c-296 bash 4296 "bash ./run -a do_check_pre_push"
-tick
+ROTATE_LANE_GATE_MAX_AGE=7200 tick
 check "29. a gate past the cap with a younger subshell of its own: rotated, the handoff names it" 'grep -q "lane-c-296 DONE OK" "$D/rotate.log" && grep -q "deadline while: running .bash ./run -a do_check_pre_push . (gate past ROTATE_LANE_GATE_MAX_AGE, 121 min" "$D/handoff/"*-lane-c-296.md'
 check "29. no ERR trap" '! grep -q ERRTRAP "$T/tick.out"'
 
@@ -981,6 +991,21 @@ rm -rf "$L5"
 L5_CNF=/dev/null PROJ_PATH="$PROJ_ROOT" "$T/bin/l5" "$L5" quit >"$T/l5.out" 2>&1
 check "37c. CONTROL: no model on the line: one start, no WARN, no journal" '[ "$(paste -sd"|" "$L5/ml/launches")" = "cli-default 1" ] && ! grep -q "WARN model" "$T/l5.out" && [ ! -e "$L5/ml/spool/c-951/lifetime/journal.log" ]'
 rm -rf "$L5"
+
+# --- 38. a live gate is never cut, at any age (SPL-7618) ---------------------------------------
+reset; lane c-381 125; lane c-382 125; lane c-383 70
+"$T/bin/proc" 4381 7260 c-381 bash 2381 "/bin/bash -c source /tmp/snapshot-bash-1.sh 2>/dev/null || true && cd csi-spl-iac && PRE_PUSH_TIER=full ./run -a do_check_pre_push"
+"$T/bin/proc" 4382 7260 c-382 git 2382 "git push origin HEAD:master"
+"$T/bin/proc" 4482 7250 c-382 bash 4382 "bash .git/hooks/pre-push origin"
+"$T/bin/proc" 4582 7240 c-382 bash 4482 "bash ./run -a do_check_pre_push"
+tick; tick
+check "38. a 121-min gate (Bash tool shape, hook shape): 0 spawns, 0 stops for them" '! grep -qE "^spawn [a-z]+ c-38[12]" "$T/spawn.log" && ! grep -qE "lane-c-38[12] " "$D/rotate.log"'
+check "38. DEFER gate names each gate, never cut, no cap" '[ "$(n "$T/tick.out" "c-381 DEFER gate: running ./bin/bash -c source .* for 121 min (never cut: rotated when it ends)")" = 1 ] && [ "$(n "$T/tick.out" "c-382 DEFER gate: running .git push origin HEAD:master.* for 121 min (never cut: rotated when it ends)")" = 1 ]'
+check "38. CONTROL: the idle lane rotates on time in the same ticks" 'grep -q "^spawn claude c-383" "$T/spawn.log" && grep -q "lane-c-383 DONE OK" "$D/rotate.log"'
+rm -rf "$T/proc/4381"
+tick
+check "38. the gate gone: rotated on the next tick" 'grep -q "lane-c-381 DONE OK" "$D/rotate.log" && ! grep -q "lane-c-382 " "$D/rotate.log"'
+check "38. no ERR trap" '! grep -q ERRTRAP "$T/tick.out"'
 
 # --- 12. the cron row ----------------------------------------------------------------------------
 M="$PROJ_ROOT/cnf/box-crons/box-crons.manifest"

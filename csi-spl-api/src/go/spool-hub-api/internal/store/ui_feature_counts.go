@@ -124,6 +124,8 @@ var (
 	memUICounts = map[*Memory]map[string]map[time.Time]map[string]int64{}
 )
 
+// AddUIFeatureCounts adds the batch to the tenant's counts for the day of
+// day, the in-memory twin of the Postgres upsert.
 func (s *Memory) AddUIFeatureCounts(_ context.Context, tenant string, day time.Time, counts map[string]int) error {
 	memUIMu.Lock()
 	defer memUIMu.Unlock()
@@ -145,6 +147,8 @@ func (s *Memory) AddUIFeatureCounts(_ context.Context, tenant string, day time.T
 	return nil
 }
 
+// ListUIFeatureCounts sums one tenant's opens per feature key from the
+// day of since on, in the same order as the Postgres store.
 func (s *Memory) ListUIFeatureCounts(_ context.Context, tenant string, since time.Time) ([]UIFeatureCount, error) {
 	memUIMu.Lock()
 	defer memUIMu.Unlock()
@@ -170,6 +174,8 @@ func (s *Memory) ListUIFeatureCounts(_ context.Context, tenant string, since tim
 	return out, nil
 }
 
+// PruneUIFeatureCounts drops every tenant's days before the day of before
+// and returns how many (day, key) counts it removed.
 func (s *Memory) PruneUIFeatureCounts(_ context.Context, before time.Time) (int, error) {
 	memUIMu.Lock()
 	defer memUIMu.Unlock()

@@ -47,6 +47,8 @@ func (s *Postgres) AddUIFeatureCounts(ctx context.Context, tenant string, day ti
 	})
 }
 
+// ListUIFeatureCounts sums one tenant's opens per feature key from the
+// day of since on, most opened first, ties by key in byte order.
 func (s *Postgres) ListUIFeatureCounts(ctx context.Context, tenant string, since time.Time) ([]UIFeatureCount, error) {
 	out := []UIFeatureCount{}
 	err := s.inTenant(ctx, tenant, func(tx pgx.Tx) error {
@@ -71,6 +73,8 @@ func (s *Postgres) ListUIFeatureCounts(ctx context.Context, tenant string, since
 	return out, err
 }
 
+// PruneUIFeatureCounts deletes every tenant's rows older than the day of
+// before, as the operator role, and returns how many rows it removed.
 func (s *Postgres) PruneUIFeatureCounts(ctx context.Context, before time.Time) (int, error) {
 	n := 0
 	err := s.asOperator(ctx, func(tx pgx.Tx) error {

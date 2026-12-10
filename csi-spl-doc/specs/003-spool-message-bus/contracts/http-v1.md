@@ -182,7 +182,9 @@ from non-privileged viewers; a revoke is final (no unrevoke, spec 195 D2).
   `{"scope": "card"|"topic", "reason": "<1..200 chars>"}`.
   `reason` is required (trimmed, 1..200 characters). Mints one `revoke_id`
   (UUID), appends one row to `message_revocations` (`scope`, `root_msg_id`,
-  `n_rows`, `by`, `at`, `reason`, `effects jsonb`), and marks the target row
+  `n_rows`, `by`, `at`, `reason`, `effects jsonb`; only `effects` is updated
+  later as asynchronous box-side reports arrive, spec 195 §6.1 part b), and
+  marks the target row
   (`scope: "card"`) or the full
   [topic-archive-v1](../../041-spool-topic-archive-delete/contracts/topic-archive-v1.md)
   topic set (`scope: "topic"`, skipping cards already revoked on their own so
@@ -220,10 +222,11 @@ from non-privileged viewers; a revoke is final (no unrevoke, spec 195 D2).
     `404 not_found` (no existence oracle).
   - **Card revoke**: the card's author for an own browser-sent card when
     `tenants.message_revoke_policy` is `authors_and_admins` (default; narrowed
-    when set to `admins`), or the tenant owner / `admin` (`biz_owner`, `admin`)
-    for any card, box-signed agent cards included.
+    when set to `admins`), or the tenant owner, role `admin`, and `biz_owner`
+    (plan N3) for any card, box-signed agent cards included.
   - **Topic revoke**: `mayChangeTopic` (the opening card's author, the tenant
-    owner, or `admin` / `biz_owner`).
+    owner, or role `admin`) plus `biz_owner` (plan N3; the archive door stays
+    unchanged).
   - **Archived topic**: revoke is allowed on an archived topic (not refused as
     `topic_archived`).
 - **Errors**:

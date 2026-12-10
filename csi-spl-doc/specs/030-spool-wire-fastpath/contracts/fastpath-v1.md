@@ -1,6 +1,6 @@
 # fastpath-v1 — hello capability negotiation and the paths it enables
 
-**Version**: 0.1.0 · spec `030-spool-wire-fastpath` · extends 003
+**Version**: 0.2.0 · spec `030-spool-wire-fastpath` · extends 003
 `contracts/http-v1.md` §2.2 (hello) and §2.3 (welcome).
 
 > **STATUS: `caps` is DEFINED HERE BUT NOT YET CARRIED ON THE WIRE.**
@@ -20,9 +20,11 @@
 > [Spec 195](../../195-message-revoke/spec.md) (build rows T5 and T4) is the
 > first planned consumer, introducing token `revoke` (§3, §3.1).
 
-This contract adds **one optional, unsigned field** to two existing frames. It
-adds no new message semantics: every capability here is permission to reach the
-same stored message over a cheaper path.
+This contract adds **one optional, unsigned field** (`caps`) to `hello` and
+`welcome` for capability negotiation. Fast-path capabilities add no new message
+semantics (they change only how or when a stored message is carried); §3.1 adds
+two cap-gated box frames (`revoke`, `revoke_ack`) that carry local revocation
+effects.
 
 ## 1. The field
 

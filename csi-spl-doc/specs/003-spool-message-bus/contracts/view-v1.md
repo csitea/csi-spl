@@ -319,8 +319,8 @@ Ordered by `last_ts` descending; `before` pages to older threads.
   archived) and carries `"revoked_at": "<RFC3339 UTC>"` (omitted when not
   revoked), joined from the opening card's `messages.revoked_at` (`topic_heads`
   holds no body). For viewers without the right to see the original text
-  (anyone other than the author, the revoker, the tenant owner, and `admin` /
-  `biz_owner`), `subject` is blanked (the WUI draws "Revoked topic").
+  (anyone other than the author, the revoker, the tenant owner, role `admin`,
+  and `biz_owner`), `subject` is blanked (the WUI draws "Revoked topic").
 
 #### 4.3.1 Reconnect delta (`GET /v1/view/topics?since=<cursor>[&rx=<msg_id>~<n>...]`)
 
@@ -334,9 +334,10 @@ plus `delta: true`, a hub-clock `sync` cursor, `gone_tasks` (archived topics),
 and `gone_msgs` (archived lobby cards or rows moved out of the channel);
 otherwise it falls back to the full first page with `delta: false`.
 
-- **`ViewChanges` kinds**: `new`, `edit`, `kind`, `move`, `archive`, `reaction`,
-  and **Planned `revoke`** ([spec 195](../../195-message-revoke/spec.md) §4.3,
-  read from `message_revocations`). A `revoke` change marks the affected topic
+- **`ViewChanges` kinds**: `new`, `edit`, `kind`, `move`, `archive`, `react`,
+  `priority`, `tags` (`internal/store/view_changes.go`), and **Planned
+  `revoke`** ([spec 195](../../195-message-revoke/spec.md) §4.3, read from
+  `message_revocations`). A `revoke` change marks the affected topic
   as changed so the reconnecting tab re-reads its row and cards; unlike
   `archive`, a revoked topic stays in lists and is not listed in `gone_tasks`
   or `gone_msgs`.
@@ -388,7 +389,7 @@ otherwise it falls back to the full first page with `delta: false`.
   `revoked` is omitted when the row is not revoked. **People-facing blanking**:
   the hub sends `env.msg.body` and `env.msg.files` only to viewers allowed to
   inspect the original text (the card's author, the revoker, the tenant owner,
-  and `admin` / `biz_owner`); for every other viewer the hub returns
+  role `admin`, and `biz_owner`); for every other viewer the hub returns
   `env.msg.body: ""` and `env.msg.files: []`. The same blanking applies to
   inline `per_topic=N` rows (§4.3) and to every other people-facing reader:
   search ([search-v1.md](./search-v1.md)), link previews (§4.7), issue

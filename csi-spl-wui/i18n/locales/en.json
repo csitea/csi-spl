@@ -1202,6 +1202,12 @@
     "replies_label": "Replies, newest first",
     "issue_chips_label": "Linked issues",
     "issue_chip_aria": "Linked issue {key}: {status}",
+    "issue_groups": {
+      "done_label": "Completed linked issues ({n})",
+      "done_hint": "Show or hide completed linked issues ({n})",
+      "not_done_label": "Unfinished linked issues ({n})",
+      "not_done_hint": "Show or hide unfinished linked issues ({n})"
+    },
     "load_failed": "topic load failed",
     "no_replies": "No replies yet — write the first one.",
     "list_title": "Topic: {text}",

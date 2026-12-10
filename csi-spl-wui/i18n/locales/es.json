@@ -1202,6 +1202,12 @@
     "replies_label": "Respuestas, las más recientes primero",
     "issue_chips_label": "Incidencias vinculadas",
     "issue_chip_aria": "Incidencia vinculada {key}: {status}",
+    "issue_groups": {
+      "done_label": "Incidencias vinculadas completadas ({n})",
+      "done_hint": "Mostrar u ocultar las incidencias vinculadas completadas ({n})",
+      "not_done_label": "Incidencias vinculadas sin terminar ({n})",
+      "not_done_hint": "Mostrar u ocultar las incidencias vinculadas sin terminar ({n})"
+    },
     "load_failed": "error al cargar el tema",
     "no_replies": "Aún no hay respuestas: escribe la primera.",
     "list_title": "Tema: {text}",

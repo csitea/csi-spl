@@ -35,6 +35,8 @@
       <div class="topic-head__row2" data-test="topic-head-row2">
         <div v-if="tagRow && te('topic_tags.placeholder')" class="tags-slot" data-test="topic-head-tags"><LazyTopicTagsBar :task-id="pane.taskId" :editable="tagsEditable" /></div>
         <div v-if="pane.taskId" class="prio-slot"><LazyTopicPriorityChooser :task-id="pane.taskId" /></div>
+        <!-- SPL-7662: linked issues as OK / not-OK accordion controls right of prio; lazy + on-demand i18n -->
+        <div v-if="pane.taskId" class="issues-slot"><LazyTopicIssueChips :task-id="pane.taskId" /></div>
         <!-- SPL-7707: on a phone Pause agents sits here, the slot Discussion loops left (SPL-7643) -->
         <TopicPauseControl v-if="phone && pane.taskId && !paused" :task-id="pane.taskId" :card="openingCard" :archived-at="pane.archivedAt" />
         <span class="clip-slot"><LazyCardClipControl pane="thread" /></span>
@@ -210,6 +212,7 @@ function close() {
 <style scoped>
 /* SPL-7386: the lazy tag bar's holder adds no box of its own; its +T button
    sits at the left of row 2 and its chips/input wrap under row 2 only when opened. */
-.tags-slot { display: contents; }
+.tags-slot,
+.issues-slot { display: contents; }
 </style>
 

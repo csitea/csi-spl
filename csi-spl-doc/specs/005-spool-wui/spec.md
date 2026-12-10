@@ -461,6 +461,35 @@ opening it.
      (M10) via a "Send to several topics" switch reusing the selection and pattern
      field.
   Check (planned): spec 186 rows M3, M11, M7 (`tests/e2e/multicast-prompt.test.mjs`).
+- **FR-023** — Implemented (SPL-7662; owner HUM-10, t1 topic `8c4ce6ab`, msgs
+  `2bae893f`, `702d6801`, `b101d58e`; evolves spec 153 row B5b / SPL-7357):
+  **Topic header linked-issue accordion groups** in both `TopicPane.vue` and
+  `LiveTopicPane.vue` (`TopicIssueChips.vue`, grouping helper `utils/topic-issues.ts`).
+  1. **Placement and spacing.** Replaces the chip row above the title. Sits inside
+     `.topic-head__row2` directly after the priority control (`.prio-slot`), separated
+     by roughly 5 mm (~17–19 px via `--spacing-sm` plus the row's flex column-gap).
+  2. **Grouping rule.** Reads `GET /v1/view/issues?discussion=<task_id>` unchanged.
+     Terminal / closed statuses (`done`, `diss`, plus legacy `canceled`) belong to
+     the **OK** group (`kind-result` icon + count); every open status (`eval`, `todo`,
+     `wip`, `blocked`, `onhold`, `qas`, or any unknown status) belongs to the
+     **not-OK** group (`kind-reject` icon + count).
+  3. **Zero-count and single not-done rules.** A topic with no linked issue renders
+     no control. A group with 0 issues is hidden (not shown). When there is exactly
+     **one** not-done issue, that issue is also rendered as a direct link chip
+     (`SPL-n <status>` to `/issues?issue=<KEY>`) **between** the OK and not-OK icons.
+  4. **Accordion and phone.** Clicking an OK or not-OK button toggles a scrollable
+     accordion panel under row 2 listing each issue's key, title, and status as a link
+     to `/issues?issue=<KEY>`. Clicking again collapses it; only one group is open at
+     a time. Supports keyboard activation (`Enter` / `Space`), `Escape` to close and
+     return focus, and `aria-expanded` / `aria-controls`. Capped `max-height` with
+     vertical scrolling ensures expanding a large list on phone (390×844) never pushes
+     the composer off screen.
+  5. **Performance budget.** `LazyTopicIssueChips` stays lazy-mounted, binds the mock
+     store dynamically on mock builds only, and is listed in `ON_DEMAND_COMPONENTS`
+     (`utils/i18n-first-screen.mjs`, gated on `te('topic.issue_groups.done_label')`),
+     keeping 0 B added to the first-screen bundle.
+  Check: `tests/unit/topic-issues.test.mjs`, `tests/unit/issue-discussions.test.mjs`,
+  `tests/e2e/topic-issue-groups.test.mjs`, `tests/e2e/issue-discussions.test.mjs`.
 
 ## 3. Success criteria
 
@@ -535,4 +564,4 @@ Named here, not specified.
   `localStorage` (aligns with 003 OQ-CH2 (a) client-held); **(b)** hub-synced
   per-human cursors (needs HUMANS 0006; later).
 
-<!-- version: 1.16.0 · updated: 2026-12-06 · last-edit: 2026-12-06T04:10:00Z -->
+<!-- version: 1.17.0 · updated: 2026-12-10 · last-edit: 2026-12-10T22:25:00Z -->

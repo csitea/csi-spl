@@ -1202,6 +1202,12 @@
     "replies_label": "Svar, nyaste först",
     "issue_chips_label": "Länkade ärenden",
     "issue_chip_aria": "Länkat ärende {key}: {status}",
+    "issue_groups": {
+      "done_label": "Slutförda länkade ärenden ({n})",
+      "done_hint": "Visa eller dölj slutförda länkade ärenden ({n})",
+      "not_done_label": "Oavslutade länkade ärenden ({n})",
+      "not_done_hint": "Visa eller dölj oavslutade länkade ärenden ({n})"
+    },
     "load_failed": "kunde inte läsa in ämnet",
     "no_replies": "Inga svar än — skriv det första.",
     "list_title": "Ämne: {text}",

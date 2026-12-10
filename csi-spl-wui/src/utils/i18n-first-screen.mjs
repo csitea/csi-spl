@@ -122,6 +122,9 @@ export const ON_DEMAND_COMPONENTS = {
   // their strings add 0 B to ci_home_gzip_kb (never name a key literal here)
   "components/PromptSourceField.vue": "idle",
   "utils/prompt-doc.mjs": "idle",
+  // SPL-7662: topic header linked-issue accordion controls; renders once
+  // te() of its own label key holds, keeping 0 B on the first screen
+  "components/TopicIssueChips.vue": "idle",
 }
 
 /** True when the route renders a first-screen page (its strings are all in core). */

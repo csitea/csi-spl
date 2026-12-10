@@ -120,13 +120,14 @@ describe('topic issue chips (spec 153 B5b)', () => {
   })
   /* SPL-7357 (owner HUM-10, t1 9b4d1dd4): the channel split view shows them; the
      /t/ page only redirects, and a placeless topic there draws TopicPane, so once */
-  it('the split pane (TopicPane) mounts the chips lazily, no :style, and the keys exist', () => {
-    assert.match(src('src/components/TopicPane.vue'), /<LazyTopicIssueChips :task-id="String\(topic\.parentTaskId \|\| ''\)" \/>/)
+  it('both topic panes mount TopicIssueChips lazily in row 2, no :style, and the keys exist', () => {
+    assert.match(src('src/components/TopicPane.vue'), /<LazyTopicIssueChips :task-id="String\(topic\.parentTaskId\)" \/>/)
+    assert.match(src('src/components/LiveTopicPane.vue'), /<LazyTopicIssueChips :task-id="pane\.taskId" \/>/)
     assert.doesNotMatch(src('src/pages/t/[task_id].vue'), /<LazyTopicIssueChips/)
     const chips = src('src/components/TopicIssueChips.vue')
     assert.doesNotMatch(chips, /:style=/)
     assert.match(chips, /filter: \{ discussion: id \}/)
-    assert.match(chips, /t\('topic\.issue_chip_aria', \{ key: c\.key, status: c\.status \}\)/)
+    assert.match(chips, /t\('topic\.issue_chip_aria',/)
     const en = JSON.parse(src('i18n/locales/en.json'))
     assert.equal(en.topic.issue_chip_aria, 'Linked issue {key}: {status}')
     assert.ok(en.topic.issue_chips_label)

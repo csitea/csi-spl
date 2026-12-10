@@ -1202,6 +1202,12 @@
     "replies_label": "Vastaukset, uusimmat ensin",
     "issue_chips_label": "Linkitetyt tiketit",
     "issue_chip_aria": "Linkitetty tiketti {key}: {status}",
+    "issue_groups": {
+      "done_label": "Valmiit linkitetyt tiketit ({n})",
+      "done_hint": "Näytä tai piilota valmiit linkitetyt tiketit ({n})",
+      "not_done_label": "Keskeneräiset linkitetyt tiketit ({n})",
+      "not_done_hint": "Näytä tai piilota keskeneräiset linkitetyt tiketit ({n})"
+    },
     "load_failed": "aiheen lataus epäonnistui",
     "no_replies": "Ei vielä vastauksia — kirjoita ensimmäinen.",
     "list_title": "Aihe: {text}",

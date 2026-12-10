@@ -1202,6 +1202,12 @@
     "replies_label": "Yanıtlar, en yeniler önce",
     "issue_chips_label": "Bağlı iş kayıtları",
     "issue_chip_aria": "Bağlı iş kaydı {key}: {status}",
+    "issue_groups": {
+      "done_label": "Tamamlanan bağlı iş kayıtları ({n})",
+      "done_hint": "Tamamlanan bağlı iş kayıtlarını göster veya gizle ({n})",
+      "not_done_label": "Tamamlanmamış bağlı iş kayıtları ({n})",
+      "not_done_hint": "Tamamlanmamış bağlı iş kayıtlarını göster veya gizle ({n})"
+    },
     "load_failed": "konu yüklenemedi",
     "no_replies": "Henüz yanıt yok — ilkini siz yazın.",
     "list_title": "Konu: {text}",

@@ -653,3 +653,4 @@ tests/e2e/workspace-doc-media-view.test.mjs 2
 tests/e2e/workspace-doc-preamble.test.mjs 2
 tests/e2e/workspace-doctree.test.mjs 87
 tests/e2e/workspace-link-names.test.mjs 2
+tests/e2e/topic-issue-groups.test.mjs 31

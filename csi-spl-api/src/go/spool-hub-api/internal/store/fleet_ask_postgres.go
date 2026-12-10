@@ -18,7 +18,7 @@ const askCols = `ask_id, role, kind, from_agent, topic, summary, state, deadline
 	class, flag, flag_msg, flag_by, flag_at,
 	lock_until, lease_s, gen, dedupe_key, issue_key, vendor_allow, needs, not_by, COALESCE(discussion::text, ''),
 	COALESCE(priority, 0), COALESCE(priority_by, ''), priority_at, COALESCE(queue_rank, 0), COALESCE(rank_by, ''), rank_at,
-	COALESCE(hold_reason, '')`
+	COALESCE(hold_reason, ''), source_msg_ids::text[]`
 
 func scanAsk(row pgx.Row, fleet string, now time.Time) (FleetAsk, error) {
 	a := FleetAsk{Fleet: fleet}
@@ -27,11 +27,14 @@ func scanAsk(row pgx.Row, fleet string, now time.Time) (FleetAsk, error) {
 		&a.Reason, &a.RaisedN, &raised, &escalated, &a.WriterBox, &a.CreatedAt, &a.UpdatedAt, &enqueued, &a.Placement,
 		&a.Class, &a.Flag, &a.FlagMsg, &a.FlagBy, &flagAt,
 		&lockUntil, &a.LeaseS, &a.Gen, &a.DedupeKey, &a.IssueKey, &a.VendorAllow, &a.Needs, &a.NotBy, &a.Discussion,
-		&a.OwnPriority, &a.PriorityBy, &prioAt, &a.QueueRank, &a.RankBy, &rankAt, &a.HoldReason); err != nil {
+		&a.OwnPriority, &a.PriorityBy, &prioAt, &a.QueueRank, &a.RankBy, &rankAt, &a.HoldReason, &a.SourceMsgIDs); err != nil {
 		return a, err
 	}
 	if a.NotBy == nil {
 		a.NotBy = []string{}
+	}
+	if a.SourceMsgIDs == nil {
+		a.SourceMsgIDs = []string{}
 	}
 	for _, p := range []struct {
 		src *time.Time
@@ -56,11 +59,12 @@ func (s *Postgres) PutFleetAsk(ctx context.Context, tenant string, a FleetAsk, b
 			AND state IN ('done', 'declined', 'dead') AND updated_at < $3`, tenant, a.Fleet, now.Add(-AskClosedTTL)); err != nil {
 			return err
 		}
+		src := cleanSourceMsgIDs(a.SourceMsgIDs)
 		tag, err := tx.Exec(ctx, `INSERT INTO fleet_asks
-			(tenant_id, fleet, ask_id, role, kind, from_agent, topic, summary, state, deadline_at, writer_box, created_at, updated_at, discussion)
-			VALUES ($1, $2, $3, $11, $4, $5, $6, $7, 'open', $8, $9, $10, $10, NULLIF($12, '')::uuid)
+			(tenant_id, fleet, ask_id, role, kind, from_agent, topic, summary, state, deadline_at, writer_box, created_at, updated_at, discussion, source_msg_ids)
+			VALUES ($1, $2, $3, $11, $4, $5, $6, $7, 'open', $8, $9, $10, $10, NULLIF($12, '')::uuid, $13::uuid[])
 			ON CONFLICT (tenant_id, fleet, ask_id) DO NOTHING`,
-			tenant, a.Fleet, a.AskID, a.Kind, a.From, a.Topic, a.Summary, nullTime(a.DeadlineAt), box, now, a.Role, a.Discussion)
+			tenant, a.Fleet, a.AskID, a.Kind, a.From, a.Topic, a.Summary, nullTime(a.DeadlineAt), box, now, a.Role, a.Discussion, src)
 		if err != nil {
 			return err
 		}
@@ -68,6 +72,12 @@ func (s *Postgres) PutFleetAsk(ctx context.Context, tenant string, a FleetAsk, b
 		if !created && a.Discussion != "" { // spec 150 B10b: the ask predates its discussion; only this column, never overwritten
 			if _, err := tx.Exec(ctx, `UPDATE fleet_asks SET discussion = $4::uuid
 				WHERE tenant_id = $1 AND fleet = $2 AND ask_id = $3 AND discussion IS NULL`, tenant, a.Fleet, a.AskID, a.Discussion); err != nil {
+				return err
+			}
+		}
+		if !created && len(src) > 0 { // spec 195 G8: fill when empty on replay, never overwrite
+			if _, err := tx.Exec(ctx, `UPDATE fleet_asks SET source_msg_ids = $4::uuid[]
+				WHERE tenant_id = $1 AND fleet = $2 AND ask_id = $3 AND cardinality(source_msg_ids) = 0`, tenant, a.Fleet, a.AskID, src); err != nil {
 				return err
 			}
 		}

@@ -1476,13 +1476,37 @@ spl_spawn_place_drop_archived() {  # HOLDER ROW
 
 # Writes the row's topic into BRIEF as its one `Ask-Topic:` line, the lane's
 # binding when its discussion is archived (do_spl_archived_seats_free): it
-# travels with the brief to another box and to lifetime/brief.md. A brief that
-# cannot be written is one WARN line: the lane falls back to its own lines.
-spl_spawn_place_ask_topic() {  # BRIEF TOPIC
-  [[ -n "$2" ]] || return 0
+# travels with the brief to another box and to lifetime/brief.md. When ROW is
+# passed, also writes one `Source-Msg: <uuid>` line per source message id next
+# to it (spec 195 section 5.3 G8). A brief that cannot be written is one WARN
+# line: the lane falls back to its own lines.
+spl_spawn_place_ask_topic() {  # BRIEF TOPIC [ROW]
   local body
-  if ! { [[ -w "$1" ]] && body="$(grep -v '^Ask-Topic:' "$1")" && printf '%s\n\nAsk-Topic: %s\n' "$body" "$2" >"$1"; } 2>/dev/null; then
-    do_log "WARN brief $1 takes no Ask-Topic line: its lane binds by its own lines only" >&2
+  if [[ -n "$2" ]]; then
+    if ! { [[ -w "$1" ]] && body="$(grep -v '^Ask-Topic:' "$1")" && printf '%s\n\nAsk-Topic: %s\n' "$body" "$2" >"$1"; } 2>/dev/null; then
+      do_log "WARN brief $1 takes no Ask-Topic line: its lane binds by its own lines only" >&2
+    fi
+  fi
+  [[ -z "${3:-}" ]] || spl_spawn_place_source_msgs "$1" "$3"
+  return 0
+}
+
+# Writes one `Source-Msg: <uuid>` line per source message id on ROW (spec 195
+# section 5.3 G8) into BRIEF, preserving any existing `Source-Msg:` lines
+# without duplicating them. A row with no source_msg_ids leaves BRIEF untouched.
+spl_spawn_place_source_msgs() {  # BRIEF ROW
+  local id add="" seen=" " sep=""
+  while IFS= read -r id; do
+    [[ "$id" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] || continue
+    [[ "$seen" == *" $id "* ]] && continue
+    seen+="$id "
+    grep -qiE "^[[:space:]]*(\*\*)?Source-Msg(\*\*)?:(\*\*)?[[:space:]]*(\*\*)?${id}(\*\*)?([[:space:]]|\$)" "$1" 2>/dev/null && continue
+    add+="${add:+$'\n'}Source-Msg: $id"
+  done < <(jq -r '(.source_msg_ids // [])[] | select(type == "string") | ascii_downcase' <<<"$2" 2>/dev/null)
+  [[ -n "$add" ]] || return 0
+  [[ -s "$1" ]] && ! grep -q '^Ask-Topic:' "$1" 2>/dev/null && sep=$'\n'
+  if ! { [[ -w "$1" ]] && printf '%s%s\n' "$sep" "$add" >>"$1"; } 2>/dev/null; then
+    do_log "WARN brief $1 takes no Source-Msg line: its lane binds by topic only" >&2
   fi
   return 0
 }
@@ -2252,7 +2276,7 @@ spl_spawn_place_launch() {  # HOLDER ROW VENDOR SLUG BRIEF [PIN]
   elif [[ "$ask_disc" =~ ^[0-9a-f]{8}((-[0-9a-f]{4}){3}-[0-9a-f]{12})?$ ]]; then
     local -x SPAWN_LANE_TOPIC="${BASH_REMATCH[0]}"
   fi
-  spl_spawn_place_ask_topic "$5" "${SPAWN_LANE_TOPIC:-}"
+  spl_spawn_place_ask_topic "$5" "${SPAWN_LANE_TOPIC:-}" "$2"
   # stdout is the launcher's "<ID>[@<box>] <PANE>"; its stderr names other ids
   if [[ -n "${SPAWN_PLACE_LAUNCH_CMD:-}" ]]; then
     # shellcheck disable=SC2086 # a command line, split on purpose

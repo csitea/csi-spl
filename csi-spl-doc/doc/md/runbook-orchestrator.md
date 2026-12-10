@@ -272,7 +272,12 @@ No line means no live hang. `ScheduleWakeup` is a wait the seat asked for, so it
    Read every new pane at +2 min for a login screen, a usage-limit menu, a
    trust prompt or a vendor quota error. A grok or agy seat at quota 0 is
    dead on arrival: if it is, do the job yourself or pick another vendor the
-   data rule allows.
+   data rule allows. The placer holds agy rows, and keeps a review seat's
+   fall-over off, on a box whose agy quota record
+   (`dispatch/vendor-probe/agy-quota.tsv`, written at each agy start) reads
+   gemini-weekly or gemini-5h 0 with its reset ahead, for as long as that
+   reset is ahead, unless the fallback model has room (SPL-7619; before, the
+   record counted for 5 min only, and a-202 and a-620 started dead on sat).
 
 **Check load before placement.** Before each spawn, measure the target box
 with `uptime`, `nproc` and `cat /proc/pressure/cpu` (over ssh for another

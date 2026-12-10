@@ -1812,19 +1812,24 @@ spl_spawn_place_agy_out() {
 # stopped at once, 0 rows in agy-limit-seen.tsv), but the start's quota
 # reading stays: <probe-dir>/agy-quota.tsv, "<bucket> TAB <fraction> TAB
 # <reset>", the fallback lib's own (spool_agy_quota). It is read from that
-# cache only (SPAWN_DRY_RUN=1, a command that never runs): no probe starts
-# here, and a file older than the lib's cache_s, or unreadable, is no
-# evidence. Out when a Gemini bucket the default launch draws on
-# (gemini-weekly, gemini-5h) reads 0 with its reset ahead, and the reading is
-# newer than SINCE (agy.ok, as for the records above); not out when the lib's
-# own rule (spool_agy_fallback_decide) would start the seat on another model.
+# file only: no probe starts here, and an unreadable file is no evidence.
+# Out when a Gemini bucket the default launch draws on (gemini-weekly,
+# gemini-5h) reads 0 with its reset ahead, and the reading is newer than
+# SINCE (agy.ok, as for the records above); not out when the lib's own rule
+# (spool_agy_fallback_decide) would start the seat on another model, judged
+# on that same reading. A 0 holds until its reset, whatever the file's age
+# (SPL-7619): the reading is only refreshed when an agy seat starts, and
+# before, a file older than the lib's cache_s (300 s) read as no evidence,
+# so 5 min after a start sat's agy read in again with gemini-weekly 0 until
+# 12-13, and the fall-over placed a-202 (12-09) and a-620 (12-10) into it.
+# The lib's cache_s stays its own rule: when to ask agy again at a start.
 # That rule is asked for a review seat, which no Kind: bars: the hold is per
 # box, not per row, so a row whose kind is not in agy_fallback.kinds is not
 # told apart.
 spl_spawn_place_agy_probe() {  # SINCE NOW
-  local dir="${SPAWN_PLACE_PROBE_DIR:-$SPOOL_ROOT/dispatch/vendor-probe}" q b fr rs t at best=0 ev="" model
+  local dir="${SPAWN_PLACE_PROBE_DIR:-$SPOOL_ROOT/dispatch/vendor-probe}" q b fr rs t at best=0 ev="" model fresh f
   declare -F spool_agy_quota >/dev/null || source "$PROJ_PATH/src/bash/features/spawn-agents/lib/agy-fallback.inc.sh" || return 0
-  q="$(SPOOL_AGY_PROBE_DIR="$dir" SPOOL_AGY_QUOTA_CMD=false SPAWN_DRY_RUN=1 spool_agy_quota 2>/dev/null)" || return 0
+  q="$(cat -- "$dir/agy-quota.tsv" 2>/dev/null)" && [[ -n "$q" ]] || return 0
   at="$(stat -c %Y "$dir/agy-quota.tsv" 2>/dev/null || echo 0)"
   (( at > $1 )) || return 0
   while IFS=$'\t' read -r b fr rs; do
@@ -1834,8 +1839,14 @@ spl_spawn_place_agy_probe() {  # SINCE NOW
     (( t > $2 && t > best )) && best="$t" ev="quota probe $b $fr until $rs"
   done <<<"$q"
   (( best > 0 )) || return 0
-  model="$(SPOOL_AGY_PROBE_DIR="$dir" SPOOL_AGY_QUOTA_CMD=false SPOOL_AGY_MODELS_CMD=false SPAWN_DRY_RUN=1 \
+  # the lib decides on this reading as if fresh: copies, touched, in a temp dir
+  fresh="$(mktemp -d 2>/dev/null)" || return 0
+  for f in agy-quota.tsv agy-models.tsv; do
+    [[ -s "$dir/$f" ]] && cp -- "$dir/$f" "$fresh/$f" 2>/dev/null && touch -- "$fresh/$f"
+  done
+  model="$(SPOOL_AGY_PROBE_DIR="$fresh" SPOOL_AGY_QUOTA_CMD=false SPOOL_AGY_MODELS_CMD=false SPAWN_DRY_RUN=1 \
     spool_agy_fallback_decide placer-review-seat 2>/dev/null; echo "${AGY_FB_MODEL:-}")"
+  rm -rf -- "$fresh"
   [[ -z "$model" ]] || return 0
   printf '%s\t%s\t%s\n' "$best" "$ev" "$at"
 }

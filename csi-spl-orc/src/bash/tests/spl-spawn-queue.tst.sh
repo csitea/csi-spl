@@ -1366,8 +1366,10 @@ rm -rf "$WD13" "$AR" "$T/pc/spool/dispatch/vendor-probe"
 # a-902 stopped at once on "Individual quota reached"; each was closed, which
 # dropped the only live record, while agy-quota.tsv (the fallback lib's
 # reading) still said gemini-weekly 0.000000 until 12-03. The probe is read
-# from its cache only: stale = no evidence, and nothing is re-probed. The
-# fallback lib's own rule wins: a listed model with room = agy is in.
+# from its file only, and nothing is re-probed. The fallback lib's own rule
+# wins: a listed model with room = agy is in. SPL-7619: a 0 holds until its
+# reset whatever the file's age (a-202 12-09, a-620 12-10: the reading was
+# past cache_s, sat's agy read in, the fall-over placed both into it).
 VP="$T/pc/spool/dispatch/vendor-probe"; mkdir -p "$VP"
 printf 'env:\n  box:\n    agent_split:\n      agy_fallback:\n        enabled: true\n        weekly_min: 0.05\n        five_hour_min: 0.05\n        alt_min: 0.10\n        models: [claude-sonnet-5-5-high]\n        kinds: [simple_coding]\n        cache_s: 300\n' >"$T/agyfb.yaml"
 sed 's/enabled: true/enabled: false/' "$T/agyfb.yaml" >"$T/agyfb-off.yaml"
@@ -1384,7 +1386,12 @@ out="$(agyq)"
 [[ -z "$out" ]] && pass "SPL-6891: probe 0 with its reset past: agy in" || fail "probe past: $out"
 quota 0.000000 "$RS"; touch -d '10 minutes ago' "$VP/agy-quota.tsv"
 out="$(agyq)"; m="$(stat -c %Y "$VP/agy-quota.tsv")"
-[[ -z "$out" && "$m" -lt "$(( $(date +%s) - 500 ))" ]] && pass "SPL-6891: a probe older than cache_s is no evidence, and is not re-probed" || fail "probe stale: $out (mtime $m)"
+grep -qF "agy is out of quota until $RS (quota probe gemini-weekly 0.000000 until $RS, read 10m ago)" <<<"$out" && [[ "$m" -lt "$(( $(date +%s) - 500 ))" ]] &&
+  pass "SPL-7619 RED CONTROL: a probe older than cache_s with gemini-weekly 0 and its reset ahead still holds agy out, and is not re-probed (FAILs before: nothing, agy in)" || fail "probe stale: $out (mtime $m)"
+quota 0.000000 "$RS" 0.500000; touch -d '10 minutes ago' "$VP/agy-quota.tsv" "$VP/agy-models.tsv"
+out="$(agyq)"
+[[ -z "$out" ]] && pass "SPL-7619: the same stale reading whose 3p pool has room: the launch switches, agy in" || fail "probe stale fallback: $out"
+touch "$VP/agy-models.tsv"
 quota 0.000000 "$RS" 0.500000
 out="$(agyq)"
 [[ -z "$out" ]] && pass "SPL-6891: fallback on and claude-sonnet-5-5-high's 3p pool has room: the launch switches, agy in" || fail "probe fallback: $out"

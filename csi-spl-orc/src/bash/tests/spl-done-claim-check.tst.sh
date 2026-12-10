@@ -1229,4 +1229,68 @@ run DRY_RUN=0 DONE_CLAIM_TO=c-009 DONE_CLAIM_STATE_DIR="$T/st30b"; rc=$?
   pass "30. every repo fetched, no list: the same sha alerts 'not an object in any repository' as before" ||
   fail "30. fetched alert (rc $rc): $(cat "$T/o") // $(cat "$T/calls.log")"
 
+# 31. SPL-7639 (c-001 msg a8136956, n=4 notes at 02:42-02:46Z 12-10:
+# c-845, c-763, c-156, c-161, each sha on that live lane's origin/review/...
+# branch; cron.log: the 02:40:01Z run flipped all 16 pending results to alert
+# while agent-id-retire.sh rewrote registry.tsv in place, under
+# registry.tsv.lock, at 02:40:20Z and 02:40:37Z; synthetic here). Fixtures:
+# (a) a live lane re-registered by a rotation after its result, (b) the
+# registry mid-rewrite (truncated, the lock held), (c) a review/<topic> branch
+# with no id sent by that lane (c-845's review/r17-03), (d) an already-judged
+# result seen again after a rotation. (b) is the 02:40Z shape: the check read
+# the empty file and judged every live lane retired.
+SP="$T/spool31"
+mkdir -p "$SP"
+A31=$(park "lane c-981 work" review/c-981-c002-spl9031-thing)
+C31=$(park "lane c-982 topic" review/r17-31)
+F31=$(park "finished lane c-984" review/c-984-c002-spl9034-done)
+for i in $(seq 1 50); do
+  N31=$(rg spl commit-tree -p origin/master -m "c-983 on no branch $i" "origin/master^{tree}")
+  [[ "${N31:0:9}" =~ [a-f] ]] && break
+done
+rg spl fetch -q origin
+# reg31 <spawned utc> [lane...]: registry rows of the lanes, default the three live ones
+reg31() {
+  local l t="$1"
+  shift
+  (( $# )) || set -- c-981 c-982 c-983
+  for l in "$@"; do printf '%s\tclaude\t%%9\t%s\t%s\n' "$l" "$T/wt/c-563" "$t"; done
+}
+reg31 "$(date -u -d "@$((NOW - 7 * 3600))" +%Y%m%dT%H%M%SZ)" >"$SP/registry.tsv"
+msg c-002/archive a31 c-981 c-002 420 "review request: ${A31:0:9}"
+msg c-002/archive c31 c-982 c-002 420 "- sha: ${C31:0:9} on review/r17-31"
+msg c-002/archive n31 c-983 c-002 420 "done ${N31:0:9}"
+msg c-002/archive f31 c-984 c-002 420 "review request: ${F31:0:9}"
+# (a) a rotation re-registers c-981 and c-982 minutes ago, 7 h after the results
+reg31 "$(date -u -d "@$((NOW - 120))" +%Y%m%dT%H%M%SZ)" c-981 c-982 >>"$SP/registry.tsv"
+v31() { for k in a31 c31 n31 f31; do printf '%s=%s ' "$k" "$(verdict $k)"; done; }
+run DONE_CLAIM_STATE_DIR="$T/st31"; rc=$?
+[ "$rc" = 0 ] && [ "$(v31)" = "a31=pending c31=pending n31=would-alert f31=would-alert " ] &&
+  pass "31a/c. a live lane re-registered by a rotation after its result, and one whose sha sits on review/<topic> with no id, are pending; a sha on no branch and a finished lane's review sha still alert" ||
+  fail "31a/c (rc $rc) got '$(v31)': $(cat "$T/o")"
+# (b) a retire mid-rewrite: registry.tsv truncated while its lock is held
+cp "$SP/registry.tsv" "$T/reg31.full"
+exec {LK31}>>"$SP/registry.tsv.lock"
+flock -x "$LK31"
+: >"$SP/registry.tsv"
+run DRY_RUN=0 DONE_CLAIM_TO=c-009 DONE_CLAIM_STATE_DIR="$T/st31" DONE_CLAIM_REG_WAIT=1; rc=$?
+cp "$T/reg31.full" "$SP/registry.tsv"
+flock -u "$LK31"; exec {LK31}>&-
+[ "$rc" != 0 ] && ! grep -q '^SEND' "$T/calls.log" && [ ! -s "$T/st31/seen.tsv" ] &&
+  grep -q 'registry.tsv.lock' "$T/o" && [ "$(v31)" = "a31= c31= n31= f31= " ] &&
+  pass "31b. registry.tsv mid-rewrite (truncated, its lock held past DONE_CLAIM_REG_WAIT): nothing judged, no note, no ledger row" ||
+  fail "31b. mid-rewrite (rc $rc) got '$(v31)': $(cat "$T/o") // $(cat "$T/calls.log")"
+# (d) judged once; a rotation re-registers every lane; nothing is judged again
+run DRY_RUN=0 DONE_CLAIM_TO=c-009 DONE_CLAIM_STATE_DIR="$T/st31"; rc=$?
+[ "$rc" = 0 ] && [ "$(grep -c '^SEND' "$T/calls.log")" = 2 ] && grep -q 'c-983 result n31 ' "$T/calls.log" &&
+  grep -q "c-984 result f31 .*: sha ${F31:0:9} on review branch origin/review/c-984-c002-spl9034-done, not on master$" "$T/calls.log" &&
+  ! grep -qE '^(a31|c31)	' "$T/st31/seen.tsv" &&
+  pass "31d. a real run: the sha on no branch and the finished lane's review sha note once; the pending ones go to no ledger" ||
+  fail "31d. first real run (rc $rc): $(cat "$T/o") // $(cat "$T/calls.log")"
+reg31 "$(date -u -d "@$NOW" +%Y%m%dT%H%M%SZ)" >>"$SP/registry.tsv"
+run DRY_RUN=0 DONE_CLAIM_TO=c-009 DONE_CLAIM_STATE_DIR="$T/st31"; rc=$?
+[ "$rc" = 0 ] && ! grep -q '^SEND' "$T/calls.log" && [ "$(v31)" = "a31=pending c31=pending n31= f31= " ] &&
+  pass "31d. after a rotation re-registers the lanes, the judged results are not judged again (no second note) and the pending ones stay pending" ||
+  fail "31d. after rotation (rc $rc) got '$(v31)': $(cat "$T/o") // $(cat "$T/calls.log")"
+
 exit "$fails"

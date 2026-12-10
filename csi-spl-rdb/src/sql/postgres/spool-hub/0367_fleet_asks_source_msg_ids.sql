@@ -12,7 +12,7 @@
 -- does not infer that predicate from `@>` alone); under forced RLS as
 -- spool_app, `@>` (`arraycontains`, non-leakproof) remains a Filter above the
 -- tenant policy quals rather than an index condition. Built without
--- CONCURRENTLY because migrate.go runs pending migrations in a single
+-- CONCURRENTLY because migrate.go runs each migration file in its own
 -- transaction (fleet_asks is pruned by AskClosedTTL).
 -- No personal data, no secret.
 ALTER TABLE fleet_asks ADD COLUMN IF NOT EXISTS source_msg_ids uuid[] NOT NULL DEFAULT '{}';

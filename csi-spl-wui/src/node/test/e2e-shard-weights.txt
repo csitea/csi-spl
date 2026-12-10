@@ -537,7 +537,7 @@ tests/e2e/responsible-seat.test.mjs 9
 tests/e2e/roadmap-goals.test.mjs 28
 tests/e2e/roadmap.test.mjs 7
 tests/e2e/row-muted-mark.test.mjs 5
-tests/e2e/scheduled-tasks-usage.test.mjs 12
+tests/e2e/scheduled-tasks-usage.test.mjs 15
 tests/e2e/search-archive-panel.test.mjs 15
 tests/e2e/search-budget-message.test.mjs 8
 tests/e2e/search-channel-name.test.mjs 10

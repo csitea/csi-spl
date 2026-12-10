@@ -96,6 +96,14 @@ describe('the mock twin of the two reads', () => {
     assert.deepEqual(rows[1].runs, { n: 1, cap: 7, full: false })
     assert.deepEqual(rows[1].tokens, { n: 0, cap: 500000, full: false })
   })
+  it('usage: an instance override may RAISE a workspace cap above the default, as the hub\'s caps() does', () => {
+    store.set('spool.mock.instance-admin', 'true')
+    const state = { me: { id: 'HUM-1' }, messages: [] }
+    mockInstanceTasks(state, 'put-settings', { 'tasks.overrides': { mock: { runs_per_day: 80, tokens_per_month: 900000 } } })
+    const rows = taskUsageRows(mockInstanceTasks(state, 'usage'))
+    assert.equal(rows[1].runs.cap, 80)
+    assert.equal(rows[1].tokens.cap, 900000)
+  })
   it('usage: the e2e fail hook makes the read fail', () => {
     store.set('spool.mock.instance-admin', 'true')
     store.set('spool.mock.task-usage-fail', 'true')

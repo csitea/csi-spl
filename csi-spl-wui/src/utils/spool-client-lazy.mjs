@@ -2102,7 +2102,7 @@ async function getObjectLabels(ctx, kind, id) {
 }
 
 /**
- * The eight task calls behind ONE client method, tasks(op, ...args): every
+ * The nine task calls behind ONE client method, tasks(op, ...args): every
  * name in LAZY_METHODS sits in the entry chunk, and eight of them put
  * scheduled tasks over the first screen's budget (R7 g-885 W1, ci_initial
  * and ci_home_gzip_kb).

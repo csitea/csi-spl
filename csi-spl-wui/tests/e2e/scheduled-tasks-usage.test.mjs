@@ -51,6 +51,14 @@ async function open(p, hooks) {
     for (const [k, v] of Object.entries(h)) localStorage.setItem(k, JSON.stringify(v))
   }, hooks)
   await p.goto(server.base + '/tenant-settings/scheduled-tasks', { waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
+  // Only a t1 admin gets the usage table; for any other admin wait for the
+  // workspace's own task list and the instance read's settle instead, so the
+  // step 6 control never sits out two NAV_TIMEOUTs on a table that is absent.
+  if (hooks['spool.mock.instance-admin'] !== true) {
+    await p.waitForSelector('[data-test=sched-tasks]', { visible: true, timeout: NAV_TIMEOUT }).catch(() => null)
+    await p.waitForNetworkIdle({ idleTime: 300, timeout: NAV_TIMEOUT }).catch(() => null)
+    return
+  }
   await p.waitForSelector('[data-test=sched-usage]', { visible: true, timeout: NAV_TIMEOUT }).catch(() => null)
   await p.waitForFunction(() => document.querySelector('[data-test=sched-usage]')?.getAttribute('aria-busy') === 'false', { timeout: NAV_TIMEOUT }).catch(() => null)
 }
@@ -88,7 +96,7 @@ try {
 
   const r = await browser.newPage()
   await open(r, {})
-  ok('6 CONTROL: an admin outside t1 sees no Instance section and no usage', !(await r.$('[data-test=sched-instance]')) && !(await r.$('[data-test=sched-usage]')))
+  ok('6 CONTROL: an admin outside t1 sees the workspace\'s tasks, no Instance section and no usage', Boolean(await r.$('[data-test=sched-tasks]')) && !(await r.$('[data-test=sched-instance]')) && !(await r.$('[data-test=sched-usage]')))
   ok('7 no page error', errors.length === 0, errors)
 } finally {
   await browser.close()

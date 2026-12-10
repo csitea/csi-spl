@@ -219,6 +219,11 @@ env:
         ergo: <relative path of the key file, chosen in B3>
 ```
 
+The auth marker is set: `ergo: .config/opencode/ergo-bedrock.env` (SPL-7629,
+with `do_set_ergo_key`, 7.1). The `opencode` block landed with B3 under
+`env.box.opencode` (version, schema, `bedrock.{provider_id, region,
+base_url, model, key_env}`), not under `env.box.ergo`.
+
 ---
 
 ## 4. Launcher, restore adapter, skill
@@ -317,6 +322,16 @@ Touch list (the spec 161 section 3.2 list, letter `e`, kind `ergo`):
 - Entry: `do_set_ergo_key` (twin of `do_set_codex_key` /
   `do_set_mistral_key`): reads the key with `read -s` or from stdin, writes
   the file 0600, prints only its length and mode.
+  **Built** (SPL-7629, `csi-spl-orc/src/bash/run/set-ergo-key.func.sh`):
+  the file is `<agent home>/.config/opencode/ergo-bedrock.env`, the cnf
+  marker `env.box.agent_split.auth_marker.ergo` (3.4), one line
+  `AWS_BEARER_TOKEN_BEDROCK=<key>`, 600 in a 700 dir, written atomically as
+  the agent user. The key comes from the hidden prompt (refused in a fleet
+  agent tmux window) or `ERGO_KEY_STDIN=1`; the output names the length,
+  path, mode and owner, no byte of the key. Test:
+  `csi-spl-orc/src/bash/tests/set-ergo-key.tst.sh`. The launcher (B4) and
+  `do_check_opencode_ready`, which today looks for the variable in the
+  agent's login env, do not read this file yet.
 - The launch exports the variable only into the CLI's own environment. B3
   also tests the `{file:<path>}` form of 3.2 (documented on
   [config](https://opencode.ai/docs/config/)): with it the key need not be in
@@ -393,6 +408,16 @@ cd csi-spl-orc && ./run -a do_smoke_ergo
 in a scratch dir and checks the answer; exit 0 pass, else the CLI's error
 line (which B6 also uses).
 
+**Built** (SPL-7629, `csi-spl-orc/src/bash/run/smoke-ergo.func.sh`): before
+the call it checks the binary, that the config's `model` is the cnf
+`<provider_id>/<model>`, and the key file of 7.1 (each missing one: exit 3,
+naming the action that makes it). The key goes from that file into
+OpenCode's env only, never its argv; every printed line has the key value cut
+out. It prints `model <provider>/<model>` and `answer <first line>` (exit 0
+when the answer says ok), else `error <the CLI's error lines>` (exit 1,
+`ERGO_SMOKE_TIMEOUT`, default 180 s). Test, with an OpenCode stub:
+`csi-spl-orc/src/bash/tests/smoke-ergo.tst.sh` (a wrong model id fails it).
+
 ---
 
 ## 10. Build rows (each one small lane)
@@ -406,7 +431,7 @@ line (which B6 also uses).
 | B5 | orc | `/ergo-spawn` asset, `/spawn-an-agent`, `harness-parity.tsv`, global CLAUDE.md source (`20-spawn-an-agent.md`) vendor table and data rule line | a parity row missing fails | `check-fleet-rules-drift.tst.sh` |
 | B6 | orc | watchdog: `opencode` comm, captured Bedrock banners, `spl-session-prune.sh` paths | an unmatched banner gives no S2 | situation test on captured pane text |
 | B7 | orc + cnf | lane-mix: `ergo` 0 everywhere, out without CLI/marker, data rule | `LANE_MIX_SENSITIVE=1` picking `ergo` fails | `spl-lane-mix.tst.sh` |
-| B8 | orc | `do_smoke_ergo` (9.2) | a wrong model id fails it | its test with a stub CLI |
+| B8 | orc | `do_smoke_ergo` (9.2); **built**, SPL-7629 | a wrong model id fails it | its test with a stub CLI |
 | B9 | wui | kind label, split and fleet-load inputs, mention grammar, locales + `do_spl_lang_review_gct` | a split sum without `ergo` refused | `pnpm run typecheck`, unit tests |
 | B10 | ops | pilot: one `e-NNN` lane on a box with the key, a small docs task, landed, messaged, retired | a leaked key or a stuck permission prompt fails it | the owner's read of the lane |
 

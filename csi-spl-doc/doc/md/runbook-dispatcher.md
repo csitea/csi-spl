@@ -136,6 +136,12 @@ words a post may use for a commit, and their checks, are [how-to-post.md](../hel
 | the release note | `SHA=<sha> ENV=<env> ./run -a do_release_note_link` | |
 | a test proves the fix | the lane shows the test RED on the old code and GREEN on the new (a control) | a test that passes on both: it asserts nothing |
 
+A post that says a UI control is Live says where it is, on the phone and on
+the desktop, as the owner would look for it: "phone: long-press a topic ->
+Loops", "desktop: topic header -> Loops icon". Read that place in the served
+build, not in the code (owner msg 86eab853: the post named no place, and the
+owner looked in the long-press menu while the control sat in the topic header).
+
 To accept, send the lane a message whose body STARTS with `ACCEPTED`
 (`ACCEPTED: <id>, <sha> ... Run /exit-clean.`): lane seeds exit only on that
 first word. To refuse, send it back with the exact missing proof. An unproven

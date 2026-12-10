@@ -142,6 +142,7 @@ has() { grep -qE -- "$1" "${OUT:-$T/out}"; }
 # each to its own output ($T/out.<tag>); CONTROL_JOBS (default 4) at once.
 cn=0 cpids=()
 declare -A bgpid
+[[ "${CONTROL_JOBS:-4}" =~ ^[1-9][0-9]*$ ]] || { echo "CONTROL_JOBS must be a positive integer (got '${CONTROL_JOBS}')" >&2; exit 2; }
 # control_slot: return once fewer than CONTROL_JOBS controls run (wait -n on
 # the event of one ending, never a nap; the in-use holders never end)
 control_slot() {
@@ -152,15 +153,21 @@ control_slot() {
     wait -n
   done
 }
-# bg_run <tag> [VAR=value...]: one dry run in the background into $T/out.<tag>
+# bg_run <tag> [VAR=value...]: one dry run in the background into $T/out.<tag>;
+# $T/rc.<tag> appears only once it has ended
 bg_run() {
   local tag="$1"; shift
   control_slot
-  ( OUT="$T/out.$tag" run "$@" ) &
+  ( OUT="$T/out.$tag" run "$@"; echo $? >"$T/rc.$tag" ) &
   cpids+=("$!"); bgpid[$tag]=$!
 }
-# bg_out <tag>: wait for that run, then print its output file's path
-bg_out() { wait "${bgpid[$1]}" 2>/dev/null; echo "$T/out.$1"; }
+# bg_wait <tag>: wait for that run IN THIS SHELL (a wait inside $(...) is a
+# subshell's, which cannot wait for this shell's child and returns at once:
+# R7 a-365 W1 on SPL-7637), set o to its output file; fail if it has not ended
+bg_wait() {
+  wait "${bgpid[$1]}" 2>/dev/null; o="$T/out.$1"
+  [[ -f "$T/rc.$1" ]] || { fail "4. $1: its output was read before its dry run ended"; return 1; }
+}
 
 run DRY_RUN=2; [[ $? == 2 ]] && has REFUSE && pass "1. a bad DRY_RUN is refused" || fail "1. DRY_RUN=2 ($(cat "$T/out"))"
 run HOME_SCRATCH_AGE_H=0; [[ $? == 2 ]] && has REFUSE && pass "1. a bad HOME_SCRATCH_AGE_H is refused" || fail "1. AGE_H=0 ($(cat "$T/out"))"
@@ -207,12 +214,10 @@ has "DONE would-remove=19 " && pass "2. the dry run counts 19" || fail "2. count
 [[ -d "$H/rv-c100" && -d "$H/review-wt" ]] && pass "2. the dry run removed nothing" || fail "2. the dry run removed something"
 run; has "KEEP recent [0-9]+MB $H/rv-c100$" && fail "2. the dry run left a fresh mtime in rv-c100" || pass "2. a second dry run still plans rv-c100 (no mtime left behind)"
 
-o="$(bg_out nogit)"
-OUT="$o" has "PLAN remove [0-9]+MB $H/rv-nogit kind=nogit proof=- wt=0$" && pass "4. HOME_SCRATCH_NOGIT=1 plans a dir with no git repo" || fail "4. nogit ($(grep rv-nogit "$o"))"
+bg_wait nogit && { OUT="$o" has "PLAN remove [0-9]+MB $H/rv-nogit kind=nogit proof=- wt=0$" && pass "4. HOME_SCRATCH_NOGIT=1 plans a dir with no git repo" || fail "4. nogit ($(grep rv-nogit "$o"))"; }
 # SPL-7288: an explicit HOME_SCRATCH_LINK_ROOTS wins over the default (c-014's probe: the borrower is not seen)
-o="$(bg_out link-roots)"
-OUT="$o" has "PLAN remove [0-9]+MB $H/rev-lender-tmp kind=git:1 proof=on-origin wt=0$" && OUT="$o" has " START .* link_roots=$H age_h=" &&
-  pass "4. SPL-7288 an explicit HOME_SCRATCH_LINK_ROOTS wins: the home alone does not see the temp-dir borrower" || fail "4. link roots override ($(grep -E 'START|rev-lender-tmp' "$o"))"
+bg_wait link-roots && { OUT="$o" has "PLAN remove [0-9]+MB $H/rev-lender-tmp kind=git:1 proof=on-origin wt=0$" && OUT="$o" has " START .* link_roots=$H age_h=" &&
+  pass "4. SPL-7288 an explicit HOME_SCRATCH_LINK_ROOTS wins: the home alone does not see the temp-dir borrower" || fail "4. link roots override ($(grep -E 'START|rev-lender-tmp' "$o"))"; }
 # W1 (R7 c-849 of SPL-7288): a link root nested under another but on its own
 # device (a mount the outer -xdev find never enters) stays a find start; the
 # control puts back 7b190cb3a's dedup (any nested root dropped). Needs a real
@@ -226,12 +231,18 @@ if [[ -d /dev/shm && "$(stat -c %d /dev)" != "$(stat -c %d /dev/shm)" ]]; then
     has " START .* link_roots=/dev $H age_h=" && pass "5. control: without the W1 device check, /dev/shm is dropped: link_roots=/dev $H" || fail "5. control w1-nested-mount ($(grep START "$T/out"))"; fi
 else echo "SKIP 4. W1 nested mount root: /dev/shm shares /dev's device on this box"; fi
 # W5: roots with a trailing slash, and under a symlinked ancestor, are canonical
-o="$(bg_out w5-slash)"
-grep -v ' START ' "$o" | grep -E " $H/scratch( |$)" >/dev/null && fail "4. W5 a root with a trailing slash got a line" || pass "4. W5 a root with a trailing slash is never a candidate"
-o="$(bg_out w5-symlink)"
-OUT="$o" has "KEEP in-use [0-9]+MB $H/tmp/rv-held2$" && pass "4. W5 a root under a symlink: paths are canonical, the held dir is in-use" || fail "4. W5 symlinked root ($(grep rv-held2 "$o"))"
-o="$(bg_out hub-down)"
-OUT="$o" has "DONE would-remove=0 " && OUT="$o" has "KEEP owner-unknown [0-9]+MB $H/rv-c100$" && pass "4. hub silent: every dir is kept (owner-unknown)" || fail "4. hub down ($(grep -E 'rv-c100|DONE' "$o"))"
+# a DONE line first: an empty or cut output must not pass the "no line" check
+bg_wait w5-slash && { OUT="$o" has "DONE would-remove=" && ! grep -v ' START ' "$o" | grep -E " $H/scratch( |$)" >/dev/null &&
+  pass "4. W5 a root with a trailing slash is never a candidate" || fail "4. W5 trailing slash ($(grep -E "DONE| $H/scratch( |$)" "$o"))"; }
+bg_wait w5-symlink && { OUT="$o" has "KEEP in-use [0-9]+MB $H/tmp/rv-held2$" && pass "4. W5 a root under a symlink: paths are canonical, the held dir is in-use" || fail "4. W5 symlinked root ($(grep rv-held2 "$o"))"; }
+bg_wait hub-down && { OUT="$o" has "DONE would-remove=0 " && OUT="$o" has "KEEP owner-unknown [0-9]+MB $H/rv-c100$" && pass "4. hub silent: every dir is kept (owner-unknown)" || fail "4. hub down ($(grep -E 'rv-c100|DONE' "$o"))"; }
+# W1 red control (R7 a-365, SPL-7637): a slow background run read through the
+# old form, a wait inside $(...), is read before it ends; bg_wait waits for it
+( sleep 2; echo "DONE slow" >"$T/out.slow"; echo 0 >"$T/rc.slow" ) & bgpid[slow]=$!
+o="$(wait "${bgpid[slow]}" 2>/dev/null; echo "$T/out.slow")"
+[[ -f "$T/rc.slow" ]] && fail "5. control bg-subshell-wait: the wait inside \$(...) waited (the control proves nothing)" ||
+  pass "5. control: a wait inside \$(...) returns before a slow run ends, its output not there yet"
+bg_wait slow && { OUT="$o" has "DONE slow" && pass "4. W1 bg_wait waits in this shell for a slow run, its output complete" || fail "4. W1 bg_wait read the slow run early"; }
 
 # control <label> <sed -E script> <dir> [ERE]: with that check cut from a
 # copy of the script, the guarded dir is planned (or shows the ERE).
@@ -289,11 +300,12 @@ control f4-deleted 's/grep -qvE .\^\( D\|D \) . <<<"\$st" && /true \&\& /' rv-de
 control f4-deleted-only 's/grep -qvE .\^\( D\|D \) . <<<"\$st" && /false \&\& /' rv-dirty
 control f5-differs 's/tree_proof "\$r" \|\| why="git-broken-differs\$at"/true/' rv-brokenwt2
 control f6-freed 's/mb="\$\(freed_mb "\$p"\)"/mb="$(du -sm -- "$p" | cut -f1)"/' rv-hl "PLAN remove [6-9]MB $H/rv-hl "
+
+controls_wait
+# after controls_wait (R7 a-365 N1): at most CONTROL_JOBS sweeps share $H at once
 sed -E 's/^      while IFS= read -r -d .. c; do settle "\$c" 1; done.*/      :/' "$SCRIPT" >"$T/ctl.sh"
 if cmp -s "$SCRIPT" "$T/ctl.sh"; then fail "5. control f1-container: pattern matched nothing"
 else S="$T/ctl.sh" run; has "KEEP loose-files [0-9]+MB $H/rv-box$" && ! has "$H/rv-box/" && pass "5. control: without the F1 descent, rv-box is kept whole, rv-box/clean gets no line" || fail "5. control f1-container ($(grep rv-box "$T/out"))"; fi
-
-controls_wait
 run DRY_RUN=0; rc=$?
 [[ $rc == 0 ]] && pass "6. real run exits 0" || fail "6. real run rc=$rc ($(tail -3 "$T/out"))"
 gone=1; for d in rv-relwt review-ro scratch/rv-s1 rv-from-main rv-c100 rev-patch review-wt g-600-gocache tmp/g-700-review \

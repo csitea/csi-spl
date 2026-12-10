@@ -65,6 +65,11 @@ for ((i = 0; i < ${#pool[@]}; i++)); do
 done
 wait; flush
 for ((i = ${#pool[@]}; i < n; i++)); do start "$i"; wait; flush; done
+# a file whose runner died before its .rc (R7 a-365 N3) stops flush: fail closed
+if (( next < n )); then
+  echo "FAIL: utl $(basename "${files[$next]}") and $((n - next - 1)) after it left no exit code"
+  fails=$((fails + n - next))
+fi
 
 echo "utl-suite: $n file(s), $fails failure(s), $njobs at a time"
 [[ "$fails" -eq 0 ]]

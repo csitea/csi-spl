@@ -1210,7 +1210,7 @@ _pp_trunk_slow() {  # <tree-out> <base-out> <tree-sig>
     cap="$(awk -v f="$f" 'index($0, "TIMED OUT (>") == 1 && substr($0, index($0, "killed: ") + 8) == f {
       s = substr($0, 13); sub(/s\).*/, "", s); v = s } END { print v }' "$1")"
     secs="$(awk -v f="--- $f took " 'index($0, f) == 1 { s = substr($0, length(f) + 1); sub(/s$/, "", s); v = s } END { print v }' "$2")"
-    [[ "$cap" =~ ^[0-9]+$ && "$secs" =~ ^[0-9]+$ ]] && (( secs * 10 > cap * 9 )) || return 1
+    [[ "$cap" =~ ^[0-9]+$ && "$secs" =~ ^[0-9]+$ ]] && (( cap > 0 && secs * 10 > cap * 9 )) || return 1
     out+="${out:+; }$f tree>${cap}s trunk=${secs}s/${cap}s"
   done <<<"$3"
   printf '%s' "$out"

@@ -325,6 +325,14 @@ Approved on the daily box report (owner poll `5a4af031`, msg `1078769b`):
   `tmpfiles.d` rule (`e /mnt/data/tmp - - - mM:3d`, age configurable via
   `FLEET_LOGROTATE_DATA_TMP_AGE_D`) to `/etc/tmpfiles.d/csi-spl.conf` only
   where `/mnt/data` exists. Test: `csi-spl-utl/src/bash/tests/fleet-logrotate.tst.sh`.
+- **Guarded swap reset (D)**: `cd csi-spl-utl && ./run -a do_box_swap_reset`
+  (`csi-spl-utl/src/bash/run/box-swap-reset.func.sh`) runs `swapoff -a && swapon -a`
+  only when `available RAM > used swap + BOX_SWAP_RESET_MARGIN_GB` (default 4 GB)
+  and `load1 < nproc`. `DRY_RUN=1` by default prints the measured numbers and
+  plan; any failed guard refuses (exit 1) with the reason. Preserves encrypted
+  dm-crypt swap mappings from `do_box_swap_encrypted` (never stops
+  `systemd-cryptsetup`, and refuses if an active `CRYPT-*` swap lacks an auto
+  `/etc/fstab` entry). Test: `csi-spl-utl/src/bash/tests/box-swap-reset.tst.sh`.
 
 ## 6. Lanes
 

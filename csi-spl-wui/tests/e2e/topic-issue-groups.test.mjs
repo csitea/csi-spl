@@ -250,15 +250,45 @@ try {
       ariaAfterNok[0] === 'false' && ariaAfterNok[1] === 'true',
       { donePanel, ariaAfterOk, nokPanel, ariaAfterNok })
 
-    /* Keyboard: Escape closes; Enter/Space toggle */
+    /* Keyboard: Escape closes; Enter/Space toggle; composer Escape (R7 N1) does not steal focus */
     await p.keyboard.press('Escape')
     const escClosed = await p.waitForSelector(PANEL, { hidden: true, timeout: 5000 }).then(() => true).catch(() => false)
     await p.focus(OK_BTN)
     await p.keyboard.press('Enter')
     const enterOpened = await p.waitForSelector(PANEL, { visible: true, timeout: 5000 }).then(() => true).catch(() => false)
+    /* Escape inside panel closes and restores focus to toggle button */
+    await p.focus(PANEL_ITEM)
+    await p.keyboard.press('Escape')
+    const panelEscClosed = await p.waitForSelector(PANEL, { hidden: true, timeout: 5000 }).then(() => true).catch(() => false)
+    const refocusedOk = await p.evaluate((sel) => document.activeElement === document.querySelector(sel), OK_BTN)
+    /* Re-open via Enter; real Escape in global composer (useComposerKeys.ts calls
+       preventDefault without stopPropagation) leaves panel open & keeps focus;
+       unhandled Escape outside nav/panel closes panel without stealing focus. */
+    await p.keyboard.press('Enter')
+    await p.waitForSelector(PANEL, { visible: true, timeout: 5000 })
+    await p.focus('.composer textarea')
+    await p.keyboard.press('Escape')
+    await sleep(100)
+    const compState = await p.evaluate((panSel) => {
+      const ta = document.querySelector('.composer textarea')
+      return {
+        open: Boolean(document.querySelector(panSel)),
+        focusKept: Boolean(ta && document.activeElement === ta),
+      }
+    }, PANEL)
+    await p.focus('[data-testid=topic-priority-select]')
+    await p.keyboard.press('Escape')
+    const outsideEscClosed = await p.waitForSelector(PANEL, { hidden: true, timeout: 5000 }).then(() => true).catch(() => false)
+    const outsideFocusKept = await p.evaluate(() => document.activeElement === document.querySelector('[data-testid=topic-priority-select]'))
+    await p.focus(OK_BTN)
+    await p.keyboard.press('Enter')
+    await p.waitForSelector(PANEL, { visible: true, timeout: 5000 })
     await p.keyboard.press('Space')
     const spaceClosed = await p.waitForSelector(PANEL, { hidden: true, timeout: 5000 }).then(() => true).catch(() => false)
-    ok(`3c ${W}: keyboard Escape closes, Enter opens, Space toggles closed`, escClosed && enterOpened && spaceClosed, { escClosed, enterOpened, spaceClosed })
+    ok(`3c ${W}: keyboard Escape closes, Enter/Space toggle, composer Escape never steals focus`,
+      escClosed && enterOpened && panelEscClosed && refocusedOk &&
+      compState.open && compState.focusKept && outsideEscClosed && outsideFocusKept && spaceClosed,
+      { escClosed, enterOpened, panelEscClosed, refocusedOk, compState, outsideEscClosed, outsideFocusKept, spaceClosed })
 
     /* 4. Add a 2nd not-done issue => single chip disappears, NOK shows 2; link navigates */
     const seededOpen = await seedViaIssuesPage(p, phone, [

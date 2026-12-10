@@ -22,6 +22,7 @@ import { startServer } from './lib/server.mjs'
 import { CHROME_LAUNCH_ARGS } from './lib/viewport.mjs'
 
 const TOPIC = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
+const UNLINKED = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
 const TITLE = 'Review the spool WUI scaffold and keep tests green.'
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
@@ -165,7 +166,8 @@ async function clipMountFrames(width, path) {
         const tr = t.getBoundingClientRect()
         const hr = h.getBoundingClientRect()
         const clip = h.querySelector('[data-testid=card-clip-control]') ? 'clip' : 'none'
-        const f = `${clip} title=${Math.round(tr.left - hr.left)},${Math.round(tr.width)}x${Math.round(tr.height)} header=${Math.round(hr.height)}`
+        const issues = h.querySelector('[data-test=topic-issue-chips]') ? 'issues' : 'no-issues'
+        const f = `${clip} ${issues} title=${Math.round(tr.left - hr.left)},${Math.round(tr.width)}x${Math.round(tr.height)} header=${Math.round(hr.height)}`
         if (window.__clipFrames.at(-1) !== f) window.__clipFrames.push(f)
       }
       requestAnimationFrame(tick)
@@ -335,11 +337,38 @@ try {
   for (const width of [390, 1440]) {
     for (const [name, path] of THREADS.slice(0, 2)) {
       const frames = await clipMountFrames(width, path)
-      const geo = [...new Set(frames.map((f) => f.replace(/^\S+ /, '')))]
+      const parsed = frames.map((f) => {
+        const [, clip, issues, title, header] = f.match(/^(\S+) (\S+) (title=\S+) (header=\S+)$/) || []
+        return { clip, issues, title, header }
+      })
+      const geo = [...new Set(parsed.map((p) => `${p.title} ${p.header}`))]
+      const titles = [...new Set(parsed.map((p) => p.title))]
+      const hdrNoIssues = [...new Set(parsed.filter((p) => p.issues === 'no-issues').map((p) => p.header))]
       console.log(`CLIP-MOUNT ${width} ${name} ${frames.join(' | ')}`)
-      ok(`${width}px ${name} the clip control mounted`, frames.some((f) => f.startsWith('clip')), frames)
-      ok(`${width}px ${name} the title and header height stay put while the clip control mounts`, geo.length === 1, frames)
+      ok(`${width}px ${name} the clip control mounted`, frames.some((f) => f.startsWith('clip ')), frames)
+      if (width >= 821) {
+        /* Desktop: pills match the 18 px slot, so neither title nor header height moves */
+        ok(`${width}px ${name} the title and header height stay put while the clip control mounts`, geo.length === 1, frames)
+      } else {
+        /* SPL-7662: on a 390 px phone, TOPIC has a linked issue whose owner-placed
+           row-2 controls (right of prio + 5 mm gap + single chip + NOK) plus the
+           109 px clip control exceed the 354 px row width and wrap clip (and the
+           44 px LazyTopicLoopsEntry) onto line 2 once issues load (reserving a 2nd
+           line unconditionally would break the 44 px 1-line phone row on unlinked
+           topics). The title still never moves, and mounting clip adds 0 px before
+           issues wrap row 2 (full phone height stability is guarded on UNLINKED below). */
+        const stable = titles.length === 1 && hdrNoIssues.length <= 1
+        ok(`${width}px ${name} the title stays put and the clip mount adds no height`, stable, frames)
+      }
     }
+  }
+  /* SPL-2807 on phone without linked issues: both title and header height stay put */
+  {
+    const frames = await clipMountFrames(390, `/channel/lobby?topic=${UNLINKED}`)
+    const geo = [...new Set(frames.map((f) => f.replace(/^\S+ \S+ /, '')))]
+    console.log(`CLIP-MOUNT 390 unlinked ${frames.join(' | ')}`)
+    ok('390px unlinked the clip control mounted', frames.some((f) => f.startsWith('clip ')), frames)
+    ok('390px unlinked the title and header height stay put while the clip control mounts', geo.length === 1, frames)
   }
 } finally {
   await browser.close()

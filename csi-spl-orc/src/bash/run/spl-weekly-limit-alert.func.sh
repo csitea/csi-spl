@@ -112,12 +112,12 @@ spl_weekly_alert_due() {  # PCT FIRED PCTS
 # The one #alerts line. A kind with no weekly limit (spl_box_quota_unlimited,
 # SPL-7137: grok) still names its %, but the box pick never holds it, so the
 # line ends "no weekly hold", never the skip mark (SPL-7587). With no SPL_CNF
-# (a box in local lane mode) it reads the cnf the box pick reads.
+# (a box in local lane mode) it reads the cnf the box pick reads
+# (spl_box_quota_cnf).
 spl_weekly_alert_text() {  # KIND PCT THRESHOLD RESET_EPOCH
-  local when="reset time unknown" cnf="${SPL_CNF:-}"
+  local when="reset time unknown" cnf
   [[ "$4" =~ ^[0-9]+$ ]] && when="resets $(date -u -d "@$4" +%Y-%m-%dT%H:%MZ)"
-  [[ -n "$cnf" || ! "$(basename "${PROJ_PATH:-}")" =~ ^([a-z]+-[a-z]+)-orc$ ]] ||
-    cnf="${APP_PATH:-}/${BASH_REMATCH[1]}-cnf/${BASH_REMATCH[1]}/all.env.yaml"
+  cnf="$(spl_box_quota_cnf)"
   if spl_box_quota_unlimited "$cnf" "$1"; then
     printf '**WEEKLY LIMIT** %s on %s: %s%% of its weekly limit used (crossed %s%%), %s. No weekly hold on new %s lanes (env.box.quota.vendor_no_weekly_limit).' \
       "$1" "$LANE_BOX" "$2" "$3" "$when" "$1"
@@ -130,12 +130,16 @@ spl_weekly_alert_text() {  # KIND PCT THRESHOLD RESET_EPOCH
 }
 
 # The disagree alarm: one post per kind and kept %, again only after the two
-# readings agreed. A post that fails is not recorded: retried next tick.
+# readings agreed. A post that fails is not recorded: retried next tick. A kind
+# with no weekly limit (spl_box_quota_unlimited, SPL-7666: grok) is held by no
+# reading, so it never posts.
 spl_weekly_alert_disagree() {  # STATE_FILE DRY NOW
-  local k p src at lp lsrc lat keep="" was="" out
+  local k p src at lp lsrc lat keep="" was="" out cnf
   was="$(cat "$1" 2>/dev/null)"
+  cnf="$(spl_box_quota_cnf)"
   while IFS=$'\t' read -r k p src at lp lsrc lat; do
     [[ -n "$k" ]] || continue
+    spl_box_quota_unlimited "$cnf" "$k" && continue
     if grep -qxF "$k"$'\t'"$p" <<<"$was"; then keep+="$k"$'\t'"$p"$'\n'; continue; fi
     out="$(printf '**WEEKLY READINGS DISAGREE** %s on %s: the hold reads %s%% (%s read %s ago), a newer reading says %s%% (%s read %s ago). New %s lanes stay held on the %s%% until it is re-read or it lapses at %s; if the limit moved, check the login.' \
       "$k" "$LANE_BOX" "$p" "$src" "$(spl_box_quota_ago "$at" "$3")" "$lp" "$lsrc" "$(spl_box_quota_ago "$lat" "$3")" "$k" "$p" \
@@ -156,14 +160,18 @@ spl_weekly_alert_disagree() {  # STATE_FILE DRY NOW
 # The lapse alarm: one post per hold that lapsed (spl_box_quota_note_lapsed).
 # A post that fails stays in the file: retried next tick.
 # One lapse noted with different current %: the highest stands, an empty one last.
+# A kind with no weekly limit (spl_box_quota_unlimited, SPL-7666: grok) held
+# nothing: a row of it (noted before SPL-7666) is dropped, never posted.
 spl_weekly_alert_lapsed() {  # DRY NOW
-  local f claim k p src at cur said out left=""
+  local f claim k p src at cur said out left="" cnf
+  cnf="$(spl_box_quota_cnf)"
   f="$(spl_box_quota_keep_file)"
   [[ -n "$f" && -s "$f.lapsed" ]] || return 0
   claim="$f.lapsed"
   if [[ "$1" != 1 ]]; then claim="$f.lapsed.$$"; mv -f "$f.lapsed" "$claim" 2>/dev/null || return 0; fi
   while IFS=$'\t' read -r k p src at cur; do
     [[ -n "$k" ]] || continue
+    spl_box_quota_unlimited "$cnf" "$k" && continue
     said="nothing re-read it, so this box takes"; [[ -z "$cur" ]] || said="this box now reads $cur%, so it takes"
     out="$(printf '**WEEKLY HOLD LAPSED** %s on %s: the hold read %s%% (%s read %s ago) and %s new %s lanes again. If the limit is real they burn what is left of the week; check the login.' \
       "$k" "$LANE_BOX" "$p" "$src" "$(spl_box_quota_ago "$at" "$2")" "$said" "$k")"

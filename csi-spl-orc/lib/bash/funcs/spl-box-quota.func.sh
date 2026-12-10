@@ -695,13 +695,18 @@ spl_box_quota_lapse_s() {
 # it at once and quietly (SPL-5257): the redirect would fail before awk reads,
 # and a feeding printf still writing then hits a closed pipe ("write error:
 # Broken pipe" when SIGPIPE is ignored, as under CI), so each feeder is
-# silenced too.
+# silenced too. A kind with no weekly limit (spl_box_quota_unlimited, SPL-7666:
+# grok) held nothing, so its lapse is never noted.
 spl_box_quota_note_lapsed() {
-  local lapse
+  local lapse k cnf skip="$5"
   lapse="$(spl_box_quota_lapse_s)"
   (( lapse > 0 )) || return 0
   { : >>"$1.lapsed"; } 2>/dev/null || return 0
-  awk -F'\t' -v OFS='\t' -v max="$(spl_box_quota_max "${SPL_CNF:-}")" -v now="$4" -v lapse="$lapse" -v lifted=",$5," \
+  cnf="$(spl_box_quota_cnf)"
+  for k in $(cut -f1 <<<"$2" 2>/dev/null | sort -u); do
+    spl_box_quota_unlimited "$cnf" "$k" && skip+="${skip:+,}$k"
+  done
+  awk -F'\t' -v OFS='\t' -v max="$(spl_box_quota_max "${SPL_CNF:-}")" -v now="$4" -v lapse="$lapse" -v lifted=",$skip," \
     -v marks="$(spl_box_quota_marks "${SPL_CNF:-}" "$(cut -f1 <<<"$2" 2>/dev/null)")" "$(spl_box_quota_marks_awk)"'
     FNR == NR { if (NF) cur[$1] = $2; next }
     { mx = ($1 in m) ? m[$1] : max }
@@ -894,6 +899,16 @@ spl_box_quota_vendor_max() {
 spl_box_quota_unlimited() {
   [[ "${2:-}" =~ ^[a-z]+$ && -r "${1:-}" ]] && command -v yq >/dev/null || return 1
   [[ "$(yq "[.env.box.quota.vendor_no_weekly_limit // [] | .[] | select(. == \"$2\")] | length > 0" "$1" 2>/dev/null)" == true ]]
+}
+
+# spl_box_quota_cnf: the cnf the weekly alarms read for vendor_no_weekly_limit:
+# SPL_CNF, else (a box in local lane mode) the one the box pick reads, from
+# PROJ_PATH <org>-<app>-orc and APP_PATH. Nothing when neither names one.
+spl_box_quota_cnf() {
+  local cnf="${SPL_CNF:-}"
+  [[ -n "$cnf" || ! "$(basename "${PROJ_PATH:-}")" =~ ^([a-z]+-[a-z]+)-orc$ ]] ||
+    cnf="${APP_PATH:-}/${BASH_REMATCH[1]}-cnf/${BASH_REMATCH[1]}/all.env.yaml"
+  printf '%s' "$cnf"
 }
 
 # spl_box_quota_marks CNF KINDS: "kind=mark ..." for each of KINDS (whitespace

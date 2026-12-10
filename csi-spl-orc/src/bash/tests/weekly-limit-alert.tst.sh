@@ -19,7 +19,8 @@
 #  10. (SPL-4965) a kept reading at or over the threshold that a newer reading
 #      under it contradicts posts ONE alarm naming both, until they agree
 #  12. (SPL-5604) the disagree and lapse alarms hold a kind with its own weekly
-#      mark to that mark, a kind with none to weekly_max_pct
+#      mark to that mark, a kind with none to weekly_max_pct; (SPL-7666) a kind
+#      in vendor_no_weekly_limit (grok) posts neither alarm, claude still does
 #  13. (SPL-7587) a kind in vendor_no_weekly_limit (grok) ends "no weekly hold",
 #      never "skip a box"; a limited kind keeps the skip line
 #   RED CONTROL: the same "90 again" tick with the state file gone posts a
@@ -207,23 +208,48 @@ lapn11 9 40; [ "$(nlap)" = 1 ] && grep -qF "this box now reads 40%" "$T/posts" &
 # 12. (SPL-5604, review N2 of SPL-5432) the disagree and lapse alarms hold a
 # kind with its own weekly mark (BOX_QUOTA_WEEKLY_MAX_PCT_GROK=95) to that mark,
 # not to weekly_max_pct 90, as the pick does; a kind with none stays on the 90.
+# The own-mark cases run on a cnf that does not list grok in
+# vendor_no_weekly_limit (cnf12); on the repo cnf grok is listed and posts
+# neither alarm (SPL-7666).
+printf 'env:\n  box:\n    quota:\n      vendor_no_weekly_limit: [mistral]\n' >"$T/cnf12.yaml"
 kg() {  # KIND PCT AGE_S: one kept row
   printf '%s\t%s\t%s\t%s\t\tbanner\n' "$1" "$2" "$FUT" "$(( NOW - $3 ))" >"$KP"; }
-dis12() {  # KIND KEPT_PCT -> the disagree posts for KIND, a newer 50 under it
-  : >"$T/posts"; rm -f "$T/st.tsv" "$T/st.tsv.disagree" "$KP.lapsed"; kg "$1" "$2" 8100
-  tick "$1:50@$FUT~banner~$(( NOW - 120 ))" LANE_QUOTA_STATE="$KP" LANE_QUOTA_CLAUDE_JSON=/dev/null \
-    BOX_QUOTA_WEEKLY_MAX_PCT_GROK=95 WEEKLY_ALERT_KINDS="$1" >/dev/null
-  grep -c "WEEKLY READINGS DISAGREE\*\* $1 " "$T/posts"; }
-[ "$(dis12 grok 92)" = 0 ] && pass "12. RED CONTROL N2: grok kept 92 under its own 95 mark, a newer 50 -> no disagree alarm" || fail "12. grok 92: $(cat "$T/posts")"
-[ "$(dis12 grok 96)" = 1 ] && pass "12. grok kept 96 at its 95 mark, a newer 50 -> the disagree alarm" || fail "12. grok 96: $(cat "$T/posts")"
+dis12() {  # KIND KEPT_PCT [VAR=VALUE ...] -> the disagree posts for KIND, a newer 50 under it
+  local k="$1" p="$2"; shift 2
+  : >"$T/posts"; rm -f "$T/st.tsv" "$T/st.tsv.disagree" "$KP.lapsed"; kg "$k" "$p" 8100
+  tick "$k:50@$FUT~banner~$(( NOW - 120 ))" LANE_QUOTA_STATE="$KP" LANE_QUOTA_CLAUDE_JSON=/dev/null \
+    BOX_QUOTA_WEEKLY_MAX_PCT_GROK=95 WEEKLY_ALERT_KINDS="$k" "$@" >/dev/null
+  grep -c "WEEKLY READINGS DISAGREE\*\* $k " "$T/posts"; }
+[ "$(dis12 grok 92 SPL_CNF="$T/cnf12.yaml")" = 0 ] && pass "12. RED CONTROL N2: grok kept 92 under its own 95 mark, a newer 50 -> no disagree alarm" || fail "12. grok 92: $(cat "$T/posts")"
+[ "$(dis12 grok 96 SPL_CNF="$T/cnf12.yaml")" = 1 ] && pass "12. grok kept 96 at its 95 mark (a cnf not listing grok), a newer 50 -> the disagree alarm" || fail "12. grok 96: $(cat "$T/posts")"
 [ "$(dis12 mistral 92)" = 1 ] && pass "12. CONTROL a kind with no own mark: kept 92 over 90, a newer 50 -> the disagree alarm" || fail "12. mistral 92: $(cat "$T/posts")"
-lap12() {  # KIND KEPT_PCT -> the lapse posts for KIND, kept 12 h ago, nothing re-read
-  : >"$T/posts"; rm -f "$T/st.tsv" "$T/st.tsv.disagree" "$KP.lapsed"; kg "$1" "$2" 43200
-  tick "" LANE_QUOTA_STATE="$KP" LANE_QUOTA_CLAUDE_JSON=/dev/null BOX_QUOTA_WEEKLY_MAX_PCT_GROK=95 WEEKLY_ALERT_KINDS="$1" >/dev/null
-  grep -c "WEEKLY HOLD LAPSED\*\* $1 " "$T/posts"; }
-[ "$(lap12 grok 92)" = 0 ] && pass "12. RED CONTROL N2: grok kept 92 under its own 95 mark lapses -> no lapse alarm (it held nothing)" || fail "12. lapse grok 92: $(cat "$T/posts")"
-[ "$(lap12 grok 96)" = 1 ] && pass "12. grok kept 96 at its 95 mark lapses -> the lapse alarm" || fail "12. lapse grok 96: $(cat "$T/posts")"
+[ "$(dis12 grok 96)" = 0 ] && pass "12. RED (1 before SPL-7666) grok in the repo cnf's vendor_no_weekly_limit: kept 96, a newer 50 -> no disagree alarm" || fail "12. unlimited grok disagree: $(cat "$T/posts")"
+[ "$(dis12 claude 100)" = 1 ] && pass "12. CONTROL a limited kind (claude) on the repo cnf: kept 100, a newer 50 -> the disagree alarm" || fail "12. claude disagree: $(cat "$T/posts")"
+lap12() {  # KIND KEPT_PCT [VAR=VALUE ...] -> the lapse posts for KIND, kept 12 h ago, nothing re-read
+  local k="$1" p="$2"; shift 2
+  : >"$T/posts"; rm -f "$T/st.tsv" "$T/st.tsv.disagree" "$KP.lapsed"; kg "$k" "$p" 43200
+  tick "" LANE_QUOTA_STATE="$KP" LANE_QUOTA_CLAUDE_JSON=/dev/null BOX_QUOTA_WEEKLY_MAX_PCT_GROK=95 WEEKLY_ALERT_KINDS="$k" "$@" >/dev/null
+  grep -c "WEEKLY HOLD LAPSED\*\* $k " "$T/posts"; }
+[ "$(lap12 grok 92 SPL_CNF="$T/cnf12.yaml")" = 0 ] && pass "12. RED CONTROL N2: grok kept 92 under its own 95 mark lapses -> no lapse alarm (it held nothing)" || fail "12. lapse grok 92: $(cat "$T/posts")"
+[ "$(lap12 grok 96 SPL_CNF="$T/cnf12.yaml")" = 1 ] && pass "12. grok kept 96 at its 95 mark (a cnf not listing grok) lapses -> the lapse alarm" || fail "12. lapse grok 96: $(cat "$T/posts")"
 [ "$(lap12 mistral 92)" = 1 ] && pass "12. CONTROL a kind with no own mark: kept 92 lapses -> the lapse alarm" || fail "12. lapse mistral 92: $(cat "$T/posts")"
+[ "$(lap12 grok 96)" = 0 ] && [ ! -s "$KP.lapsed" ] && pass "12. RED (1 before SPL-7666) grok in the repo cnf's vendor_no_weekly_limit: kept 96 lapses -> no lapse alarm, no .lapsed row" || fail "12. unlimited grok lapse: $(cat "$T/posts"; cat "$KP.lapsed" 2>/dev/null)"
+: >"$T/posts"; rm -f "$KP"; printf 'grok\t96\tbanner\t%s\t\nclaude\t97\tcache\t%s\t\n' "$(( NOW - 43200 ))" "$(( NOW - 43200 ))" >"$KP.lapsed"
+tick "" LANE_QUOTA_STATE="$KP" LANE_QUOTA_CLAUDE_JSON=/dev/null >/dev/null
+[ "$(grep -c 'WEEKLY HOLD LAPSED\*\* grok ' "$T/posts")" = 0 ] && [ "$(grep -c 'WEEKLY HOLD LAPSED\*\* claude ' "$T/posts")" = 1 ] && [ ! -s "$KP.lapsed" ] \
+  && pass "12. RED (posted before SPL-7666) a grok row already in .lapsed is dropped unposted, the claude row beside it posts" || fail "12. old grok row: $(cat "$T/posts"; cat "$KP.lapsed" 2>/dev/null)"
+
+# 12. (SPL-7666) at the source: spl_box_quota_note_lapsed notes no grok row on
+# the repo cnf (vendor_no_weekly_limit), the claude row beside it is noted; on
+# cnf12 (grok not listed) the grok row is noted too.
+note12() {  # [VAR=VALUE ...] -> the kinds noted in .lapsed, one line
+  rm -f "$T/n12.tsv.lapsed"
+  SNIPPET='o="$(printf "grok\t96\t%s\t%s\t\tbanner\nclaude\t100\t%s\t%s\t\tlog\n" "$FUT" "$OLD" "$FUT" "$OLD")"
+    spl_box_quota_note_lapsed "$T12" "$o" "" "$NOW" ""' in_orc FUT="$FUT" OLD="$(( NOW - 43200 ))" NOW="$NOW" T12="$T/n12.tsv" \
+    BOX_QUOTA_WEEKLY_MAX_PCT=90 BOX_QUOTA_WEEKLY_MAX_PCT_GROK=95 "$@" >/dev/null 2>&1
+  cut -f1 "$T/n12.tsv.lapsed" 2>/dev/null | sort | tr '\n' ' '; }
+[ "$(note12)" = "claude " ] && pass "12. RED (grok noted before SPL-7666) note_lapsed on the repo cnf: claude noted, grok not" || fail "12. note_lapsed repo cnf: '$(note12)'"
+[ "$(note12 SPL_CNF="$T/cnf12.yaml")" = "claude grok " ] && pass "12. CONTROL note_lapsed on a cnf not listing grok: claude and grok noted" || fail "12. note_lapsed cnf12: '$(note12 SPL_CNF="$T/cnf12.yaml")'"
 
 # 13. (SPL-7587) a kind the cnf lists in env.box.quota.vendor_no_weekly_limit
 # (the repo cnf: grok, SPL-7137) has no weekly hold: its line still posts the

@@ -851,7 +851,11 @@ non-intelligence alert to warn when the weekly limit approaches 90% , 95% and
   cache read 2h15m ago; b 96% source not stated]`). A kept reading at or over
   the threshold that a NEWER reading under it contradicts posts one
   `WEEKLY READINGS DISAGREE` line in #alerts until they agree
-  (`do_spl_weekly_limit_alert`): usage only climbs inside a week. agy's "until"
+  (`do_spl_weekly_limit_alert`): usage only climbs inside a week. A kind in
+  `env.box.quota.vendor_no_weekly_limit` (grok) holds no lane, so it posts
+  neither a `WEEKLY HOLD LAPSED` nor a `WEEKLY READINGS DISAGREE` line: its
+  lapse is never noted in `<kept file>.lapsed`, and a row of it noted before
+  is dropped unposted (SPL-7666). agy's "until"
   counts from a record's first sighting
   (`<probe dir>/agy-limit-seen.tsv`): the watchdog rewrites its
   capture each pass, and a static banner rolled it forward.

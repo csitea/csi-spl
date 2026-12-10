@@ -346,12 +346,15 @@ tbl="$(env PROJ_PATH="$PROJ_ROOT" ENV=prd BOX_WUI_PUBKEY="$HUB_B64" PINS_ROWS_FI
 # real post-pin unsigned human post alongside one still alerts as a GAP.
 psql_owner <<'PSQL' >/dev/null || fail "seed SPL-7656 tenants"
 INSERT INTO tenants (tenant_id, root_pubkey) VALUES ('zf', decode(repeat('e1', 32), 'hex')),
-  ('zg', decode(repeat('e2', 32), 'hex'));
+  ('zg', decode(repeat('e2', 32), 'hex')), ('zh', decode(repeat('e3', 32), 'hex')),
+  ('zi', decode(repeat('e4', 32), 'hex'));
 INSERT INTO channels (tenant_id, channel_id, name, created_by) VALUES ('zf', 'ops', 'ops', 'HUM-1'),
-  ('zg', 'ops', 'ops', 'HUM-1');
+  ('zg', 'ops', 'ops', 'HUM-1'), ('zh', 'ops', 'ops', 'HUM-1'), ('zi', 'ops', 'ops', 'HUM-1');
 INSERT INTO pins (tenant_id, box_id, pubkey, updated_at) VALUES
   ('zf', 'box-wui', decode(repeat('01', 32), 'hex'), now() - interval '30 minutes'),
-  ('zg', 'box-wui', decode(repeat('01', 32), 'hex'), now() - interval '30 minutes');
+  ('zg', 'box-wui', decode(repeat('01', 32), 'hex'), now() - interval '30 minutes'),
+  ('zh', 'box-wui', decode(repeat('01', 32), 'hex'), now() - interval '30 minutes'),
+  ('zi', 'box-wui', decode(repeat('01', 32), 'hex'), now() - interval '30 minutes');
 PSQL
 FN_TAIL='Running agents save their work and stop; one still running after 15 minutes is closed. Nothing restarts them.'
 FN_FREE="Resources of this discussion freed by @HUM-10 (2026-12-10 09:18 UTC). $FN_TAIL"
@@ -363,6 +366,11 @@ pn zf "$FN_FREE" 20; pn zf "$FN_LANES" 18; pn zf "$FN_CLOSE" 16; pn zf "$FN_DISC
 # zg (control): d250b963 freed notice + 1 real unsigned human post after the pin
 pn zg "$FN_FREE" 20
 m zg ops HUM-10 '' 10
+# zh (control qa, R7 W1): unsigned post by HUM-10 starting with notice prefix + own question
+pn zh 'Resources of this discussion freed by @HUM-10 (2026-12-10 09:18 UTC). Why? Please restart c-003 now.' 10
+# zi (control qb, R7 W1): unsigned post by HUM-11 naming @HUM-10 with non-timestamp + own text
+m zi ops HUM-11 '' 10
+psql_owner -c "UPDATE messages SET body = 'Discussion closed (archived) by @HUM-10 (now UTC) - no, reopen it please' WHERE msg_id = '$LAST_ID'" >/dev/null || fail "seed qb"
 
 h="$(read_hum zf | grep '^hum|')"
 [[ "$h" == 'hum|0|0' ]] && pass "11a. free/close/discard notices only: hum|0|0" || fail "11a. zf: $h"
@@ -372,6 +380,14 @@ h="$(read_hum zg | grep '^hum|')"
 [[ "$h" == 'hum|1|1' ]] && pass "11b. zg control: freed notice skipped, real post-pin unsigned post is hum|1|1" || fail "11b. zg: $h"
 o="$(inbound zg "$h")"
 [[ "$o" == *"UNSIGNED zg 1 of 1 human posts"* ]] && pass "11b. zg inbound control: real post-pin unsigned post alerts UNSIGNED" || fail "11b. zg inbound: $o"
+h="$(read_hum zh | grep '^hum|')"
+[[ "$h" == 'hum|1|1' ]] && pass "11e. zh control (qa): notice prefix + own question still counts hum|1|1" || fail "11e. zh: $h"
+o="$(inbound zh "$h")"
+[[ "$o" == *"UNSIGNED zh 1 of 1 human posts"* ]] && pass "11e. zh inbound control (qa): alerts UNSIGNED" || fail "11e. zh inbound: $o"
+h="$(read_hum zi | grep '^hum|')"
+[[ "$h" == 'hum|1|1' ]] && pass "11f. zi control (qb): HUM-11 naming @HUM-10 still counts hum|1|1" || fail "11f. zi: $h"
+o="$(inbound zi "$h")"
+[[ "$o" == *"UNSIGNED zi 1 of 1 human posts"* ]] && pass "11f. zi inbound control (qb): alerts UNSIGNED" || fail "11f. zi inbound: $o"
 
 env PROJ_PATH="$PROJ_ROOT" SPL_PROXY_DSN="$RT_DSN" OUT="$T/pins11.rows" bash -c '
   set -uo pipefail
@@ -379,11 +395,15 @@ env PROJ_PATH="$PROJ_ROOT" SPL_PROXY_DSN="$RT_DSN" OUT="$T/pins11.rows" bash -c 
   source "$PROJ_PATH/lib/bash/funcs/spl-cloud-cnf.func.sh"
   source "$PROJ_PATH/src/bash/run/spl-check-box-wui-pins.func.sh"
   _spl_box_wui_pins_read "$OUT"' 2>&1 || fail "11c. _spl_box_wui_pins_read failed"
-grep -E '^(zf|zg)\|' "$T/pins11.rows" >"$T/pins11.z"
+grep -E '^(zf|zg|zh|zi)\|' "$T/pins11.rows" >"$T/pins11.z"
 [[ "$(grep '^zf|' "$T/pins11.z")" == "zf|$HUB_B64||0|0" ]] &&
   pass "11c. pin check DB read: zf has 0 unsigned (free/close/discard notices excluded)" || fail "11c. zf row: $(grep '^zf|' "$T/pins11.z")"
 [[ "$(grep '^zg|' "$T/pins11.z")" == "zg|$HUB_B64||1|1" ]] &&
   pass "11c. pin check DB read control: zg has 1 unsigned, 1 after-pin" || fail "11c. zg row: $(grep '^zg|' "$T/pins11.z")"
+[[ "$(grep '^zh|' "$T/pins11.z")" == "zh|$HUB_B64||1|1" ]] &&
+  pass "11c. pin check DB read control (qa): zh has 1 unsigned, 1 after-pin" || fail "11c. zh row: $(grep '^zh|' "$T/pins11.z")"
+[[ "$(grep '^zi|' "$T/pins11.z")" == "zi|$HUB_B64||1|1" ]] &&
+  pass "11c. pin check DB read control (qb): zi has 1 unsigned, 1 after-pin" || fail "11c. zi row: $(grep '^zi|' "$T/pins11.z")"
 tbl11="$(env PROJ_PATH="$PROJ_ROOT" ENV=prd BOX_WUI_PUBKEY="$HUB_B64" PINS_ROWS_FILE="$T/pins11.z" bash -c '
   set -uo pipefail
   do_log() { echo "$*"; }
@@ -392,7 +412,9 @@ tbl11="$(env PROJ_PATH="$PROJ_ROOT" ENV=prd BOX_WUI_PUBKEY="$HUB_B64" PINS_ROWS_
 [[ $trc11 -eq 1 ]] &&
   grep -qE '^\| zf \| .* \| 0 \| ok \|$' <<<"$tbl11" &&
   grep -qE '^\| zg \| .* \| 1 \| GAP 1 unsigned post\(s\) after the pin \|$' <<<"$tbl11" &&
-  pass "11d. pin check table: zf ok, zg control post-pin GAP 1 (rc 1)" || fail "11d. rc=$trc11 $tbl11"
+  grep -qE '^\| zh \| .* \| 1 \| GAP 1 unsigned post\(s\) after the pin \|$' <<<"$tbl11" &&
+  grep -qE '^\| zi \| .* \| 1 \| GAP 1 unsigned post\(s\) after the pin \|$' <<<"$tbl11" &&
+  pass "11d. pin check table: zf ok, zg/zh/zi controls post-pin GAP 1 (rc 1)" || fail "11d. rc=$trc11 $tbl11"
 
 echo "---"; (( fails == 0 )) && { echo "PASS: all $(basename "$0") assertions"; exit 0; }
 echo "FAIL: $fails assertion(s) in $(basename "$0")"; exit 1

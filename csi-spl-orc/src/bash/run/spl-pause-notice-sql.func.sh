@@ -14,13 +14,14 @@
 # free-up/close/discard notice.
 spl_pause_notice_sql() {
   local a="$1"
+  local free_tail=' (____-__-__ __:__ UTC). Running agents save their work and stop; one still running after 15 minutes is closed. Nothing restarts them.'
   printf "(%s.env_sig = '' AND %s.kind = 'note' AND %s.from_box = 'box-wui' AND %s.to_id = 'ALL-0' AND (" \
     "$a" "$a" "$a" "$a"
   printf "%s.body LIKE 'Agents paused on this discussion by @%% (%% UTC)%%'" "$a"
   printf " OR %s.body LIKE 'Agents resumed on this discussion by @%% (%% UTC).'" "$a"
-  printf " OR %s.body LIKE 'Resources of this discussion freed by @%% (%% UTC)%%'" "$a"
-  printf " OR %s.body LIKE 'Lanes of this discussion closed by @%% (%% UTC)%%'" "$a"
-  printf " OR %s.body LIKE 'Discussion closed (archived) by @%% (%% UTC)%%'" "$a"
-  printf " OR %s.body LIKE 'Discussion discarded (its open and queued spawn requests declined, archived) by @%% (%% UTC)%%'" "$a"
+  printf " OR %s.body LIKE 'Resources of this discussion freed by @' || %s.from_id || '%s'" "$a" "$a" "$free_tail"
+  printf " OR %s.body LIKE 'Lanes of this discussion closed by @' || %s.from_id || '%s'" "$a" "$a" "$free_tail"
+  printf " OR %s.body LIKE 'Discussion closed (archived) by @' || %s.from_id || '%s'" "$a" "$a" "$free_tail"
+  printf " OR %s.body LIKE 'Discussion discarded (its open and queued spawn requests declined, archived) by @' || %s.from_id || '%s'" "$a" "$a" "$free_tail"
   printf "))"
 }

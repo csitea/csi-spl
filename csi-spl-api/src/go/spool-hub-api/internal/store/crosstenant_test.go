@@ -785,6 +785,20 @@ func seedTenantAll(t *testing.T, pg *Postgres) crossSeed {
 		StartedAt: now}); err != nil {
 		t.Fatal(err)
 	}
+	// message_revocations, box_revokes (rdb 0366, spec 195 T1, SPL-7646):
+	// one revoke audit row and one queued box revoke row; no store API yet (T2, T4).
+	if err := pg.inTenant(ctx, s.tenant, func(tx pgx.Tx) error {
+		revID := uuid4()
+		if _, err := tx.Exec(ctx, `INSERT INTO message_revocations (tenant_id, revoke_id, scope, root_msg_id, n_rows, by, at, reason)
+			VALUES ($1, $2, 'card', $3, 1, $4, $5, 'seed revoke')`, s.tenant, revID, s.msgID, hum, now); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `INSERT INTO box_revokes (tenant_id, revoke_id, to_box, state, created_at)
+			VALUES ($1, $2, 'box-a', 'queued', $3)`, s.tenant, revID, now)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
 	return s
 }
 
@@ -992,7 +1006,8 @@ var systemReadTables = map[string]bool{"workspace_doc": true, "workspace_doc_ite
 // prune (rdb 0215 hours_changes).
 var appendOnlyTables = map[string]bool{"demo_post_audit": true, "usage_events": true, "workspace_vendor_key_audit": true,
 	"marketing_post_events": true, "sql_query_audit": true, "hours_changes": true,
-	"marketing_metric_samples": true, "marketing_metric_definitions": true, "workspace_vendor_login_audit": true}
+	"marketing_metric_samples": true, "marketing_metric_definitions": true, "workspace_vendor_login_audit": true,
+	"message_revocations": true}
 
 // tenantReadOnlyTables are read in a tenant's scope and written only in the
 // operator scope: their tenant_scope policy is FOR SELECT (rdb 0212

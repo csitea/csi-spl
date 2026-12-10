@@ -117,6 +117,46 @@ for b in "${P[@]}"; do
   sent && [[ ! -e "$T/card-calls" ]] && pass "P$n is sent, no card print: '$(tr '\n' ' ' <<<"${b:0:30}")'" || fail "P$n was not sent unchecked: '$b': $(why)"
 done
 
+# --- 2b. a-312's R7 of 0f4f4989b7 (msg 20a5ee29), verbatim: 11 ordinary, sent --
+# (W2 a leading `KEY` / "title", W3 a fence info string with a dash)
+O=("\`SPL-7617\` resolved — \`SPL-7618\` is still queued at 2/4."
+  "\`7de804e037\` resolved: now verifying \`SPL-7618\` on dev."
+  "\"Fix X\" resolved - 1 ask is still queued."
+  $'`SPL-7617` resolved.\nSPL-7618 is still wip.'
+  "${F}shell-session"$'\n$ echo "nothing waits on you"\nnothing waits on you\n'"$F"$'\n1 ask is still queued.'
+  "Status update: SPL-7617 landed, 1 open issue remains; once SPL-7621 lands, nothing waits on you."
+  "Wait — is this topic resolved, or does SPL-7621 still have a queued ask?"
+  "We have not resolved the lock collision yet; nothing is ready to archive."
+  "After the review passes, we can archive this topic; right now c-228 is still working."
+  "SPL-7617 was resolved in afdce0d49e; SPL-7621 is still in progress."
+  $'Can we archive the old logs?\n'"${F}poll"$'\nArchive the old logs?\n(A) Archive\n(B) Keep\n'"$F")
+n=0
+for b in "${O[@]}"; do
+  n=$((n + 1)); k=note; [[ $n == 7 || $n == 11 ]] && k=blocker
+  post "$b$CHK" "$k"
+  sent && [[ ! -e "$T/card-calls" ]] && pass "N_ORD$n is sent, no card print: '$(tr '\n' ' ' <<<"${b:0:30}")'" || fail "N_ORD$n was not sent unchecked: '$b': $(why)"
+done
+
+# --- 2c. a-312's 9 adversarial bodies, verbatim: each refused -----------------------
+# (W3 fence inversion, W4 poll.mjs forms, N2 the conditional tail and "Resolved.")
+A=("${F}poll"$'\nArchive this topic?\n\n(A) Archive\n(B) Keep\n'"$F"
+  "${F}poll"$'\nArchive this topic?\n(A) Archive (recommended)\n(B) Keep\n'"$F"
+  "${F}poll"$'\nAll issues on this topic are done.\nWhat next?\n(A) Archive\n(B) Keep\n'"$F"
+  "${F}shell-session"$'\n$ ./run -a do_check\n'"$F"$'\nNothing waits on you.'
+  "Nothing waits on you, if you need anything else just reply."
+  "This topic is now resolved after SPL-7186 landed."
+  "@HUM-10 **Resolved.** Everything landed on dev and prd."
+  "@HUM-10, @HUM-2: **Resolved**: everything landed."
+  "${F}poll"$'\nWhat next?\n* (A) Archive this topic\n* (B) Keep\n'"$F")
+n=0
+for b in "${A[@]}"; do
+  n=$((n + 1)); post "$b$CHK"
+  refused && grep -q '1 queued asks' "$T/e" && pass "ADV$n is refused: '$(tr '\n' ' ' <<<"${b:0:30}")'" || fail "ADV$n was not refused: '$b': $(why)"
+done
+# a conditional right after the phrase still skips it (N2 keeps P8's sense)
+post "Nothing waits on you once SPL-7618 lands; 1 ask is queued now.$CHK"
+sent && [[ ! -e "$T/card-calls" ]] && pass "a conditional right after the phrase is no claim" || fail "a trailing 'once' was claimed: $(why)"
+
 # --- 3. W1: out of the card's scope, or the print cannot tell -> WARN, sent -------
 post "${M[0]}" note 0 TENANT_ID=csitea
 sent && warned && [[ ! -e "$T/card-calls" ]] && pass "csitea: sent with one WARN, no print" || fail "csitea was not sent unchecked: $(why)"

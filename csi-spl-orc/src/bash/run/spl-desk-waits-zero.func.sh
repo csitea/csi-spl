@@ -48,43 +48,54 @@ spl_desk_waits_claim() {
 import re, sys
 body = sys.argv[1].replace("\r", "")
 lines = body.split("\n")
-# 1. the poll fence: an option that archives THIS topic
-q, infence, prose = "", None, []
+# 1. any CommonMark fence, closed by its char at least as long (W3); a ```poll
+# fence (info exactly poll) read like poll.mjs: blank lines, long questions (W4)
+fence, q, prose, opts = None, "", [], False
 for l in lines:
-    m = re.match(r"^\s*(`{3,}|~{3,})\s*(\w*)\s*$", l)
-    if infence is None and m:
-        infence = m.group(2).lower() or "code"
-        continue
-    if infence is not None and re.match(r"^\s*(`{3,}|~{3,})\s*$", l):
-        infence = None
-        continue
-    if infence == "poll":
-        o = re.match(r"^\s*(?:-\s+)?(?:\[ \]\s+)?[(\[][A-Za-z0-9]{1,8}[)\]]\s*(.*)$", l)
-        if not o:
-            q = l
+    if fence is None:
+        m = re.match(r"^ {0,3}(`{3,}|~{3,})\s*([^\s`]*)", l)
+        if m:
+            fence = (m.group(1)[0], len(m.group(1)), m.group(2) == "poll")
+            q, opts = "", False
             continue
+    else:
+        c = re.match(r"^ {0,3}(`{3,}|~{3,})\s*$", l)
+        if c and c.group(1)[0] == fence[0] and len(c.group(1)) >= fence[1]:
+            fence = None
+            continue
+    if fence is not None and fence[2]:
+        if not l.strip():
+            continue
+        o = re.match(r"^\s*(?:[-*]\s+)?(?:\[[ xX]?\]\s+)?[(\[]\s*[A-Za-z0-9]{1,8}\s*[)\]]\s+(.*)$", l)
+        if not o:
+            q = l if opts or not q else q + " " + l
+            opts = False
+            continue
+        opts = True
         t = re.sub(r"[*_]", "", o.group(1)).strip()
         if re.match(r"archive\s+(?:this|the)\s+(?:topic|discussion|thread)\b", t, re.I) or \
-           (re.match(r"archive(?:\s+it)?\s*[.!]?\s*$", t, re.I) and re.search(r"\b(?:topic|discussion|thread)\b", q, re.I)):
+           (re.match(r"archive(?:\s+it)?\s*(?:[.!]|\(.*\)|[-:\u2014\u2013]\s.*)?\s*$", t, re.I) and re.search(r"\b(?:topic|discussion|thread)\b", q, re.I)):
             print("an archive poll option: " + l.strip())
             sys.exit(0)
         continue
-    if infence is not None:
+    if fence is not None:
         continue
     s = l.lstrip()
     if s.startswith(">") or s.startswith("|"):
         continue
     prose.append(l)
 text = "\n".join(prose)
-text = re.sub(r"`[^`\n]*`", " ", text)
-text = re.sub(r"\"[^\"\n]*\"|\u201c[^\u201d\n]*\u201d|\u2018[^\u2019\n]*\u2019", " ", text)
-text = re.sub(r"(?<![\w])\x27[^\x27\n]+?\x27(?![\w])", " ", text)
+# a quoted span becomes a token, so a leading `KEY` never leaves "resolved" first (W2)
+Q = " \u00a7 "
+text = re.sub(r"`[^`\n]*`", Q, text)
+text = re.sub(r"\"[^\"\n]*\"|\u201c[^\u201d\n]*\u201d|\u2018[^\u2019\n]*\u2019", Q, text)
+text = re.sub(r"(?<![\w])\x27[^\x27\n]+?\x27(?![\w])", Q, text)
 # 2. the status lead of the first line, its @<id> mentions dropped
 first = next((l for l in text.split("\n") if l.strip()), "")
 first = re.sub(r"^\s*(?:@[A-Za-z0-9_.-]+[\s,:]*)+", "", first)
 lead = re.sub(r"[*_]", "", first).strip()
 lead = re.sub(r"^#+\s*", "", lead)
-if re.match(r"resolved\s*(?::|\u2014|\u2013|-\s|\.?\s*$)", lead, re.I):
+if re.match(r"resolved\s*(?::|\u2014|\u2013|-\s|\.(?:\s|$)|$)", lead, re.I):
     print("Resolved (the status lead)")
     sys.exit(0)
 # 3. the phrases, per sentence: not in a question, a conditional or after a negation
@@ -93,14 +104,15 @@ pats = [r"\bnothing\s+(?:else\s+)?(?:waits|is\s+waiting|is\s+left)\s+(?:on|for)\
         r"\b(?:the|this)\s+topic\s+is\s+(?:now\s+)?resolved\b"]
 neg = re.compile(r"\b(?:not|never|no\s+longer|cannot|until)\b|n\x27t\b", re.I)
 cond = re.compile(r"^\W*(?:once|when|whenever|if|after|as\s+soon\s+as|until|unless)\b", re.I)
-condafter = re.compile(r"\b(?:once|when|if|after|as\s+soon\s+as|until|unless)\b", re.I)
+# a conditional right after the phrase only (N2): "Nothing waits on you once X lands"
+condafter = re.compile(r"^\s+(?:once|when|whenever|if|as\s+soon\s+as|until|unless)\b", re.I)
 for sent in re.split(r"(?<=[.;!?])\s+|\n", text):
     if not sent.strip() or sent.rstrip().endswith("?") or cond.match(sent):
         continue
     for p in pats:
         for m in re.finditer(p, sent, re.I):
             clause = re.split(r"[,:\u2014\u2013]", sent[:m.start()])[-1]
-            if neg.search(clause) or condafter.search(sent[m.end():]):
+            if neg.search(clause) or condafter.match(sent[m.end():]):
                 continue
             print(" ".join(m.group(0).split()))
             sys.exit(0)

@@ -1172,6 +1172,22 @@
       "title": "Kas kustutada see tsükkel?",
       "body": "Tsükkel peatub ja eemaldatakse arutelust.",
       "busy": "Kustutamine…"
+    },
+    "loop_silent": {
+      "silent": "Vaikne: postita ainult tõrke korral",
+      "silent_badge": "Vaikne",
+      "runs": "Viimased käivitused",
+      "runs_title": "Viimased vaiksed käivitused",
+      "runs_back": "Tagasi",
+      "runs_empty": "Vaikseid käivitusi veel pole.",
+      "runs_details": "Viip ja vastus",
+      "runs_reply": "Vastus",
+      "runs_no_reply_text": "Vastust ei salvestatud.",
+      "runs_shown": "Kuvatud teemas",
+      "run_outcome_ok": "Korras",
+      "run_outcome_failed": "Ebaõnnestus",
+      "run_outcome_running": "Töötab",
+      "run_outcome_no_reply": "Vastus puudub"
     }
   },
   "topic": {

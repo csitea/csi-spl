@@ -1172,6 +1172,22 @@
       "title": "¿Eliminar este bucle?",
       "body": "El bucle deja de ejecutarse y se elimina de esta discusión.",
       "busy": "Eliminando…"
+    },
+    "loop_silent": {
+      "silent": "Silencioso: publicar solo si falla una ejecución",
+      "silent_badge": "Silencioso",
+      "runs": "Últimas ejecuciones",
+      "runs_title": "Últimas ejecuciones silenciosas",
+      "runs_back": "Volver",
+      "runs_empty": "Aún no hay ejecuciones silenciosas.",
+      "runs_details": "Instrucción y respuesta",
+      "runs_reply": "Respuesta",
+      "runs_no_reply_text": "No se registró ninguna respuesta.",
+      "runs_shown": "Mostrado en el tema",
+      "run_outcome_ok": "Correcto",
+      "run_outcome_failed": "Falló",
+      "run_outcome_running": "En curso",
+      "run_outcome_no_reply": "Sin respuesta"
     }
   },
   "topic": {

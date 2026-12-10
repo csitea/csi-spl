@@ -1172,6 +1172,22 @@
       "title": "Ștergeți această buclă?",
       "body": "Bucla se oprește din rulare și este eliminată din această discuție.",
       "busy": "Se șterge…"
+    },
+    "loop_silent": {
+      "silent": "Silențios: postează doar când o rulare eșuează",
+      "silent_badge": "Silențios",
+      "runs": "Ultimele rulări",
+      "runs_title": "Ultimele rulări silențioase",
+      "runs_back": "Înapoi",
+      "runs_empty": "Încă nu există rulări silențioase.",
+      "runs_details": "Instrucțiune și răspuns",
+      "runs_reply": "Răspuns",
+      "runs_no_reply_text": "Niciun răspuns înregistrat.",
+      "runs_shown": "Afișat în discuție",
+      "run_outcome_ok": "Reușit",
+      "run_outcome_failed": "Eșuat",
+      "run_outcome_running": "În curs",
+      "run_outcome_no_reply": "Fără răspuns"
     }
   },
   "topic": {

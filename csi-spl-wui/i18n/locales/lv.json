@@ -1172,6 +1172,22 @@
       "title": "Vai dzēst šo ciklu?",
       "body": "Cikls pārstāj darboties un tiek noņemts no šīs diskusijas.",
       "busy": "Dzēš…"
+    },
+    "loop_silent": {
+      "silent": "Klusais režīms: publicēt tikai kļūmes gadījumā",
+      "silent_badge": "Kluss",
+      "runs": "Pēdējie izpildes gadījumi",
+      "runs_title": "Pēdējie klusie izpildes gadījumi",
+      "runs_back": "Atpakaļ",
+      "runs_empty": "Vēl nav klusu izpildes gadījumu.",
+      "runs_details": "Uzvedne un atbilde",
+      "runs_reply": "Atbilde",
+      "runs_no_reply_text": "Atbilde nav ierakstīta.",
+      "runs_shown": "Parādīts tēmā",
+      "run_outcome_ok": "Veiksmīgi",
+      "run_outcome_failed": "Neizdevās",
+      "run_outcome_running": "Darbojas",
+      "run_outcome_no_reply": "Nav atbildes"
     }
   },
   "topic": {

@@ -1341,6 +1341,14 @@ async function orderTopicLoops(ctx, taskId, loopIds) {
   return ctx.live(path, { method: 'PUT', headers: JSON_HEAD, body: JSON.stringify({ loop_ids: loopIds }) })
 }
 
+/** GET .../loops/{loop_id}/runs (spec 182 v0.18, SPL-7654): recent silent runs, newest first. */
+async function listTopicLoopRuns(ctx, taskId, loopId, limit) {
+  const qs = limit ? `?limit=${encodeURIComponent(String(limit))}` : ''
+  const path = `${loopsPath(taskId, loopId)}/runs${qs}`
+  if (ctx.mock) return (await ctx.answers()).mockTopicLoopRuns(ctx.state, String(taskId), String(loopId), limit)
+  return ctx.live(path)
+}
+
 /** MOCK ONLY: the other tabs' `topic_loops` frames; the live ones ride useLive().onTopic. Returns the off switch. */
 async function onMockTopicLoops(ctx, fn) {
   if (!ctx.mock) return () => {}
@@ -3144,6 +3152,7 @@ export const lazySpoolMethods = {
   editTopicLoop,
   deleteTopicLoop,
   orderTopicLoops,
+  listTopicLoopRuns,
   onMockTopicLoops,
   listTopicTags,
   addTopicTag,

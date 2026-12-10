@@ -108,6 +108,11 @@ export const ON_DEMAND_COMPONENTS = {
   // opens once te() of its own title key holds, so its text stays off
   // ci_home_gzip_kb
   "components/TopicLoopDeleteConfirm.vue": "idle",
+  // spec 182 v0.18 (SPL-7654): Discussion loops dialog + silent last-runs
+  // view open only on a user click; gating on te() keeps their keys off
+  // ci_home_gzip_kb (0 B on the first screen)
+  "components/TopicLoopsDialog.vue": "idle",
+  "components/TopicLoopRuns.vue": "idle",
   // SPL-7596: a Qto doc's ```dot diagram (MarkdownBlock's `diagrams`, the
   // doc view only); DotDiagram shows its two labels once te() holds them, so
   // they stay off ci_home_gzip_kb (they put home at +67 B gzip in core)

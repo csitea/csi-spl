@@ -43,8 +43,10 @@ func (s *Server) routeTopicLoops(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /v1/topics/{task_id}/loops/{loop_id}", s.handleTopicLoopEdit)
 	mux.HandleFunc("PUT /v1/topics/{task_id}/loops/order", s.handleTopicLoopOrder)
 	mux.HandleFunc("DELETE /v1/topics/{task_id}/loops/{loop_id}", s.handleTopicLoopDelete)
+	mux.HandleFunc("GET /v1/topics/{task_id}/loops/{loop_id}/runs", s.handleTopicLoopRunsGet)
 	mux.HandleFunc("OPTIONS /v1/topics/{task_id}/loops", s.topicLoopsPreflight)
 	mux.HandleFunc("OPTIONS /v1/topics/{task_id}/loops/{loop_id}", s.topicLoopsPreflight)
+	mux.HandleFunc("OPTIONS /v1/topics/{task_id}/loops/{loop_id}/runs", s.topicLoopsPreflight)
 }
 
 func (s *Server) topicLoopsPreflight(w http.ResponseWriter, r *http.Request) {
@@ -214,6 +216,9 @@ func loopJSONv04(out map[string]any, l store.TopicLoop) {
 	if l.WorkdaysOnly {
 		out["workdays_only"], out["daily_tz"] = true, tz
 	}
+	if l.Silent {
+		out["silent"] = true
+	}
 }
 
 // loopsJSON is the list of loops.
@@ -261,7 +266,7 @@ func (s *Server) handleTopicLoopsGet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	change := s.mayChangeTopic(r.Context(), t.ID, hum, from, q.card.FromID)
-	may := from != "" && s.mayArchiveByPolicy(r.Context(), t.ID, hum, s.archivePolicy(t), change)
+	may := from != "" && !s.isDemoVisitor(r.Context(), t.ID, hum) && s.mayArchiveByPolicy(r.Context(), t.ID, hum, s.archivePolicy(t), change)
 	writeJSON(w, http.StatusOK, map[string]any{"task_id": q.task, "may_edit": may, "loops": s.loopsJSON(r.Context(), loops, &q.card)})
 }
 
@@ -298,6 +303,7 @@ type loopBody struct {
 	WindowFrom   *string `json:"window_from"`
 	WindowTo     *string `json:"window_to"`
 	WorkdaysOnly *bool   `json:"workdays_only"`
+	Silent       *bool   `json:"silent"` // v0.18 (SPL-7654)
 }
 
 // readLoopBody decodes the body; false has answered 400.
@@ -306,7 +312,7 @@ func readLoopBody(w http.ResponseWriter, r *http.Request) (loopBody, bool) {
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&b); err != nil {
-		writeErr(w, http.StatusBadRequest, "bad_loop", "body must be {\"prompt\", \"triggers\", \"interval_min\", \"keyword\", \"idle_min\", \"daily_at\", \"daily_tz\", \"window_from\", \"window_to\", \"workdays_only\", \"state\"}")
+		writeErr(w, http.StatusBadRequest, "bad_loop", "body must be {\"prompt\", \"triggers\", \"interval_min\", \"keyword\", \"idle_min\", \"daily_at\", \"daily_tz\", \"window_from\", \"window_to\", \"workdays_only\", \"silent\", \"state\"}")
 		return b, false
 	}
 	// One trigger per loop (spec 182 v0.11, HUM-10 t1 6e8c1cdb msg febf1db4,
@@ -398,6 +404,7 @@ func (s *Server) handleTopicLoopAdd(w http.ResponseWriter, r *http.Request) {
 	l.IntervalMin, l.IdleMin = derefInt(b.IntervalMin), derefInt(b.IdleMin)
 	l.Keyword, l.DailyAt, l.DailyTZ = derefStr(b.Keyword), derefStr(b.DailyAt), derefStr(b.DailyTZ)
 	l.WindowFrom, l.WindowTo, l.WorkdaysOnly = derefStr(b.WindowFrom), derefStr(b.WindowTo), b.WorkdaysOnly != nil && *b.WorkdaysOnly
+	l.Silent = b.Silent != nil && *b.Silent
 	got, err := ls.AddTopicLoop(r.Context(), q.t.ID, l)
 	if !s.loopWriteErr(w, q, err) {
 		return
@@ -424,7 +431,7 @@ func (s *Server) handleTopicLoopEdit(w http.ResponseWriter, r *http.Request) {
 	}
 	e := store.TopicLoopEdit{Prompt: b.Prompt, Triggers: b.Triggers, Interval: b.IntervalMin, State: b.State,
 		Keyword: b.Keyword, IdleMin: b.IdleMin, DailyAt: b.DailyAt, DailyTZ: b.DailyTZ,
-		WindowFrom: b.WindowFrom, WindowTo: b.WindowTo, WorkdaysOnly: b.WorkdaysOnly, By: q.hum, At: s.o.Now().UTC()}
+		WindowFrom: b.WindowFrom, WindowTo: b.WindowTo, WorkdaysOnly: b.WorkdaysOnly, Silent: b.Silent, By: q.hum, At: s.o.Now().UTC()}
 	got, err := ls.EditTopicLoop(r.Context(), q.t.ID, q.task, r.PathValue("loop_id"), e)
 	if !s.loopWriteErr(w, q, err) {
 		return

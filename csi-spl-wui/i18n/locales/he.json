@@ -1172,6 +1172,22 @@
       "title": "למחוק את הלולאה הזו?",
       "body": "הלולאה מפסיקה לפעול ומוסרת מדיון זה.",
       "busy": "מוחק…"
+    },
+    "loop_silent": {
+      "silent": "שקט: פרסם רק כאשר הרצה נכשלת",
+      "silent_badge": "שקט",
+      "runs": "הרצות אחרונות",
+      "runs_title": "הרצות שקטות אחרונות",
+      "runs_back": "חזרה",
+      "runs_empty": "אין עדיין הרצות שקטות.",
+      "runs_details": "הנחיה ותשובה",
+      "runs_reply": "תשובה",
+      "runs_no_reply_text": "לא נרשמה תשובה.",
+      "runs_shown": "הוצג בנושא",
+      "run_outcome_ok": "תקין",
+      "run_outcome_failed": "נכשל",
+      "run_outcome_running": "פועל",
+      "run_outcome_no_reply": "אין תשובה"
     }
   },
   "topic": {

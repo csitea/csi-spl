@@ -1172,6 +1172,22 @@
       "title": "Verwijder deze lus?",
       "body": "De lus stopt met draaien en wordt uit deze discussie verwijderd.",
       "busy": "Verwijderen…"
+    },
+    "loop_silent": {
+      "silent": "Stil: alleen plaatsen wanneer een uitvoering mislukt",
+      "silent_badge": "Stil",
+      "runs": "Laatste uitvoeringen",
+      "runs_title": "Laatste stille uitvoeringen",
+      "runs_back": "Terug",
+      "runs_empty": "Nog geen stille uitvoeringen.",
+      "runs_details": "Opdracht en antwoord",
+      "runs_reply": "Antwoord",
+      "runs_no_reply_text": "Geen antwoord vastgelegd.",
+      "runs_shown": "Getoond in onderwerp",
+      "run_outcome_ok": "Geslaagd",
+      "run_outcome_failed": "Mislukt",
+      "run_outcome_running": "Bezig",
+      "run_outcome_no_reply": "Geen antwoord"
     }
   },
   "topic": {

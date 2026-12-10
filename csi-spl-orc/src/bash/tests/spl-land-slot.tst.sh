@@ -1,0 +1,169 @@
+#!/usr/bin/env bash
+#------------------------------------------------------------------------------
+# Purpose: the land slot (SPL-7602, csi-spl-doc/specs/016-spool-testability/
+# land-slot-2026-12-10.md): do_spl_land_slot and do_spl_push_master's worker on
+# a temp bare origin, two lane clones and a stub pre-push hook whose mode a
+# file per lane selects (it lets a land-slot-only push through, as the real
+# hook does, test-pre-push-hook.sh 16q-s).
+#   1. the schedule: start = max(at, end before), end = cap or done; holder,
+#      queued, ended; a claim released while queued is ended
+#   2. two lanes racing: lane A loses 2 tries to a moved master, claims the
+#      slot, its 3rd gate holds; lane B's push waits ("waiting for the land
+#      slot"), its hook never runs meanwhile; A lands, releases (why: pushed),
+#      then B lands: master is A then B
+#   3. a cap that expires: a claim given by hand and never released; lane B
+#      waits, then lands after the claim's cap
+#   4. a crashed holder: lane A's worker claims, its gate holds, the worker
+#      and its hook are killed; lane B lands after A's cap
+#   5. LAND_SLOT=0 and a review/ branch: no wait while a claim is live
+#   6. do_spl_land_slot: show lists the holder and the queue; claim and
+#      release are dry runs unless DRY_RUN=0; release writes <NNNNNN>-done
+#------------------------------------------------------------------------------
+set -uo pipefail
+TEST_DIR=$(cd "$(dirname "$0")" && pwd)
+source "$TEST_DIR/test-lib.inc.sh"
+fails=0
+unset AGENT_ID PUSH_REMOTE PUSH_BRANCH PUSH_RETRIES PUSH_CMD PUSH_WORKTREE PUSH_STATE_DIR \
+  PUSH_GIT_NAME PUSH_GIT_EMAIL PUSH_FETCH_SCRIPT LAND_SLOT LAND_SLOT_AFTER LAND_SLOT_CAP_S \
+  LAND_SLOT_CAP_MIN LAND_SLOT_POLL_S LAND_SLOT_WAIT_MAX_S LAND_SLOT_NOW LAND_SLOT_CMD \
+  LAND_SLOT_AGENT LAND_SLOT_SEQ LAND_SLOT_REMOTE
+export IN_ORC_RUN="spl-push-master spl-land-slot"
+
+B="$T/origin.git" O="$T/other"
+EM=lane@example.com
+G=(-c user.name=lane -c "user.email=$EM" -c init.defaultBranch=master -c advice.detachedHead=false)
+git "${G[@]}" init -q --bare "$B"
+git "${G[@]}" clone -q "$B" "$T/seed" 2>/dev/null
+printf 'base\n' >"$T/seed/base.txt"
+git -C "$T/seed" add base.txt && git -C "$T/seed" "${G[@]}" commit -qm base && git -C "$T/seed" push -q origin HEAD:master
+for r in lane-a lane-b other; do
+  git "${G[@]}" clone -q "$B" "$T/$r" 2>/dev/null
+  git -C "$T/$r" config user.name lane; git -C "$T/$r" config user.email "$EM"
+done
+for r in lane-a lane-b; do git -C "$T/$r" switch -q -c "$r-branch"; done
+mkdir -p "$T/hooks"
+# mode.<lane>: ok | raceN (master moves under this lane's next N gates, then
+# then.<lane>, else ok) | hold (writes worker.<lane> = the push worker's pid, then holds until
+# release.<lane>, 90 s cap). A push of land-slot refs only goes through.
+cat >"$T/hooks/pre-push" <<EOF
+#!/bin/bash
+refs="\$(cat)"
+grep -qv ' refs/land-slot/' <<<"\$refs" || exit 0
+lane="\$(basename "\$PWD")"
+echo "\$lane \$(date +%s)" >>"$T/hook.calls"
+mode="\$(cat "$T/mode.\$lane" 2>/dev/null || echo ok)"
+case "\$mode" in
+  race[1-9])
+    n="\${mode#race}"; n=\$((n - 1)); if [ "\$n" -gt 0 ]; then echo "race\$n" >"$T/mode.\$lane"; else cat "$T/then.\$lane" 2>/dev/null >"$T/mode.\$lane" || echo ok >"$T/mode.\$lane"; fi
+    s=\$(date +%s%N); echo "\$s" >"$O/o-\$s.txt"
+    git -C "$O" add "o-\$s.txt" && git -C "$O" ${G[*]} commit -qm "other \$s" && git -C "$O" pull -q --rebase origin master 2>/dev/null
+    git -C "$O" push -q origin HEAD:master || { echo "STUB: the other push failed"; exit 1; } ;;
+  hold)
+    ps -o ppid= -p "\$PPID" | tr -d ' ' >"$T/worker.\$lane"
+    for _ in \$(seq 1 900); do [ -e "$T/release.\$lane" ] && break; sleep 0.1; done ;;
+esac
+exit 0
+EOF
+chmod +x "$T/hooks/pre-push"
+for r in lane-a lane-b other; do git -C "$T/$r" config core.hooksPath "$T/hooks"; done
+
+commit() { printf '%s\n' "$2" >"$T/$1/$2.txt"; git -C "$T/$1" add "$2.txt" && git -C "$T/$1" "${G[@]}" commit -qm "$2"; }
+# run <lane> [VAR=value]... - do_spl_push_master as that lane (AGENT_ID <lane>, box tb)
+run() {
+  local l="$1"; shift
+  SNIPPET='do_spl_push_master' in_orc PUSH_WORKTREE="$T/$l" PUSH_STATE_DIR="$T/state-$l" FETCH_FRESH_MAX_AGE=0 \
+    SPOOL_ROOT="$T/spool" AGENT_ID="$l" SPOOL_BOX_TAG=tb LAND_SLOT_POLL_S=1 "$@" 2>&1
+}
+slot() { SNIPPET='cd "$WT" && do_spl_land_slot' in_orc WT="$T/seed" SPOOL_BOX_TAG=tb "$@" 2>&1; }
+st() { run "$1" PUSH_CMD=status >/dev/null; [ "$?" -ne 3 ]; }
+verdict() { wait_event "${2:-90}" st "$1"; run "$1" PUSH_CMD=status; }
+on_origin() { git --git-dir="$B" merge-base --is-ancestor "$1" master 2>/dev/null; }
+logged() { grep -q "$2" "$T/state-$1/log" 2>/dev/null; }
+ref_on_origin() { git --git-dir="$B" rev-parse -q --verify "$1" >/dev/null; }
+msg_of() { git --git-dir="$B" log -1 --format=%B "$1" 2>/dev/null; }
+top_claim() { git --git-dir="$B" for-each-ref --format='%(refname:lstrip=2)' refs/land-slot/ | awk '/^[0-9]{6}$/ && $0 > t { t = $0 } END { print t }'; }
+
+# 1. the schedule
+out="$(printf '%s\n' '000001 100 50 a@x -' '000002 110 50 b@x 170' '000003 120 50 c@x -' '000004 130 50 d@x 140' |
+  SNIPPET='_spl_land_slot_schedule 160' in_orc)"
+want='000001 100 150 a@x ended
+000002 150 170 b@x holder
+000003 170 220 c@x queued
+000004 220 220 d@x ended'
+[ "$out" = "$want" ] && pass "1. the schedule: start/end/holder/queued/ended, a claim released while queued is ended" || fail "1. schedule: $out"
+out="$(printf '%s\n' '000001 100 50 a@x -' | SNIPPET='_spl_land_slot_schedule 149' in_orc)"
+[ "$out" = "000001 100 150 a@x holder" ] && pass "1. a claim holds until its cap" || fail "1. cap: $out"
+
+# 2. two lanes racing
+echo race2 >"$T/mode.lane-a"; echo hold >"$T/then.lane-a"; : >"$T/hook.calls"; commit lane-a a1
+run lane-a LAND_SLOT_AFTER=2 >/dev/null
+wait_event 90 test -s "$T/worker.lane-a"
+seq2="$(top_claim)"
+[ -n "$seq2" ] && grep -qx 'agent: lane-a@tb' <<<"$(msg_of "refs/land-slot/$seq2")" \
+  && pass "2. lane A claimed the slot after 2 refusals by a moved master ($seq2, agent lane-a@tb)" || fail "2. claim ($seq2): $(tail -n 5 "$T/state-lane-a/log")"
+commit lane-b b1
+run lane-b >/dev/null
+wait_event 60 logged lane-b "waiting for the land slot $seq2 (lane-a@tb" && ! grep -q '^lane-b ' "$T/hook.calls" \
+  && pass "2. lane B waits while A holds the slot; its gate never started" || fail "2. B wait: $(cat "$T/state-lane-b/log")"
+touch "$T/release.lane-a"
+va="$(verdict lane-a)"; vb="$(verdict lane-b)"
+sha_a="$(git -C "$T/lane-a" rev-parse HEAD)"
+grep -qx "PUSHED $sha_a" <<<"$va" && grep -qx 'tries=3' <<<"$va" && on_origin "$sha_a" && pass "2. A lands on its 3rd gate, inside its slot" || fail "2. A verdict: $va"
+ref_on_origin "refs/land-slot/$seq2-done" && grep -qx 'why: pushed' <<<"$(msg_of "refs/land-slot/$seq2-done")" \
+  && pass "2. A released the slot on PUSHED" || fail "2. release: $(tail -n 5 "$T/state-lane-a/log")"
+sha_b="$(git -C "$T/lane-b" rev-parse HEAD)"
+order="$(git --git-dir="$B" log --format=%s master | grep -E '^(a1|b1)$' | tr '\n' ' ')"
+grep -qx "PUSHED $sha_b" <<<"$vb" && [ "$order" = "b1 a1 " ] && grep -qx 'tries=1' <<<"$vb" \
+  && pass "2. then B lands, on its first gate: master is A then B" || fail "2. B verdict ($order): $vb"
+rm -f "$T/worker.lane-a" "$T/release.lane-a" "$T/then.lane-a"; echo hold >"$T/then.lane-a"
+
+# 3. a cap that expires: a hand claim for a lane that never pushes
+slot LAND_SLOT_CMD=claim LAND_SLOT_AGENT=ghost@tb LAND_SLOT_CAP_S=6 DRY_RUN=0 >/dev/null
+seq3="$(top_claim)"; at3="$(msg_of "refs/land-slot/$seq3" | sed -n 's/^at: //p')"
+echo ok >"$T/mode.lane-b"; commit lane-b b2
+run lane-b >/dev/null
+wait_event 30 logged lane-b "waiting for the land slot $seq3 (ghost@tb" && pass "3. B waits for the hand claim $seq3" || fail "3. wait: $(cat "$T/state-lane-b/log")"
+vb="$(verdict lane-b)"; t3="$(awk '$1 == "lane-b" { t = $2 } END { print t }' "$T/hook.calls")"
+grep -q '^PUSHED ' <<<"$vb" && [ "$t3" -ge $((at3 + 6)) ] && ! ref_on_origin "refs/land-slot/$seq3-done" \
+  && pass "3. the claim was never released; B's gate ran at its cap (at $at3 + 6 <= $t3) and B landed" || fail "3. cap ($at3 / $t3): $vb"
+
+# 4. a crashed holder
+git -C "$T/lane-a" fetch -q origin && git -C "$T/lane-a" "${G[@]}" rebase -q origin/master
+echo race1 >"$T/mode.lane-a"; commit lane-a a2
+run lane-a LAND_SLOT_AFTER=1 LAND_SLOT_CAP_S=8 >/dev/null
+wait_event 90 test -s "$T/worker.lane-a"
+seq4="$(top_claim)"; at4="$(msg_of "refs/land-slot/$seq4" | sed -n 's/^at: //p')"
+wpid="$(cat "$T/worker.lane-a")"; hpid="$(pgrep -P "$(pgrep -P "$wpid" git | head -n 1)" 2>/dev/null | head -n 1)" # sigpipe-ok: small lists
+kill -9 "$wpid" 2>/dev/null; [ -n "$hpid" ] && kill "$hpid" 2>/dev/null
+wait_event 10 bash -c "! kill -0 $wpid 2>/dev/null"
+commit lane-b b3
+run lane-b >/dev/null
+wait_event 30 logged lane-b "waiting for the land slot $seq4 (lane-a@tb" && pass "4. B waits for crashed A's claim $seq4" || fail "4. wait: $(cat "$T/state-lane-b/log")"
+vb="$(verdict lane-b)"; t4="$(awk '$1 == "lane-b" { t = $2 } END { print t }' "$T/hook.calls")"
+grep -q '^PUSHED ' <<<"$vb" && grep -qx 'agent: lane-a@tb' <<<"$(msg_of "refs/land-slot/$seq4")" && [ "$seq4" != "$seq3" ] \
+  && [ "${at4:-0}" -gt 0 ] && [ "$t4" -ge $((at4 + 8)) ] && ! ref_on_origin "refs/land-slot/$seq4-done" \
+  && pass "4. A's worker died without a release; B's gate ran at A's cap and B landed" || fail "4. crash ($at4 / $t4): $vb"
+touch "$T/release.lane-a"
+
+# 5. LAND_SLOT=0 and a review/ branch never wait
+slot LAND_SLOT_CMD=claim LAND_SLOT_AGENT=ghost@tb LAND_SLOT_CAP_S=600 DRY_RUN=0 >/dev/null; seq5="$(top_claim)"
+commit lane-b b4
+run lane-b LAND_SLOT=0 >/dev/null; vb="$(verdict lane-b 30)"
+grep -q '^PUSHED ' <<<"$vb" && ! logged lane-b 'waiting for the land slot' && pass "5. LAND_SLOT=0: no wait while $seq5 is live" || fail "5. off: $vb"
+commit lane-b b5
+run lane-b PUSH_BRANCH=review/x >/dev/null; vb="$(verdict lane-b 30)"
+grep -q '^PUSHED ' <<<"$vb" && ! logged lane-b 'waiting for the land slot' && pass "5. a review/ branch: no wait" || fail "5. review: $vb"
+
+# 6. do_spl_land_slot
+out="$(slot)"
+grep -q "^land slot $seq5 holder ghost@tb from " <<<"$out" && pass "6. show names the holder" || fail "6. show: $out"
+out="$(slot LAND_SLOT_CMD=release LAND_SLOT_SEQ="$seq5")"
+grep -q '^DRY_RUN would release' <<<"$out" && ! ref_on_origin "refs/land-slot/$seq5-done" && pass "6. release is a dry run by default" || fail "6. dry: $out"
+out="$(slot LAND_SLOT_CMD=release LAND_SLOT_SEQ="$seq5" DRY_RUN=0)"
+ref_on_origin "refs/land-slot/$seq5-done" && grep -qx 'why: hand' <<<"$(msg_of "refs/land-slot/$seq5-done")" && [ "$(slot)" = "land slot: free" ] \
+  && pass "6. release DRY_RUN=0 writes $seq5-done (why: hand); the slot is free" || fail "6. release: $out | $(slot)"
+out="$(slot LAND_SLOT_CMD=claim LAND_SLOT_AGENT=x@tb)"
+grep -q '^DRY_RUN would claim' <<<"$out" && [ "$(top_claim)" = "$seq5" ] && pass "6. claim is a dry run by default" || fail "6. claim dry: $out"
+
+echo "-- spl-land-slot.tst.sh: $fails failed"
+[ "$fails" -eq 0 ]

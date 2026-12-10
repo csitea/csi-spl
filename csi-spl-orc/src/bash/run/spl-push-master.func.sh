@@ -47,6 +47,9 @@
 # @description Its push is MARKED (SPL-2211: a one-push token while the worker holds the lock):
 # @description the pre-push hook refuses a lane's unmarked hand push to master before the gate.
 # @description The why: csi-spl-doc/doc/md/lane-integration-rules.md section 3.3.
+# @description A push to master also waits for the land slot (SPL-7602, do_spl_land_slot): before each try
+# @description while another lane holds it; after LAND_SLOT_AFTER (2) refusals by a moved master it claims it
+# @description and releases it at its verdict (LAND_SLOT=0: off). spec 016 land-slot-2026-12-10.md.
 # @description status exit: 0 PUSHED, 1 REFUSED / GAVE-UP / DIED, 3 RUNNING, 4 none, 5 NOTHING-TO-PUSH.
 # @param PUSH_CMD (optional) - start (default) or status
 # @param PUSH_WORKTREE (optional) - the lane's checkout; default the current dir; held to the AGENT_ID worktree rule too
@@ -115,7 +118,7 @@ _spl_push_master_start() {
   # No redirect on that loop: bash saves fd 2 to a high fd for a `2>/dev/null`,
   # the loop closed that copy and fd 2 stayed on /dev/null, so no stderr line
   # ever reached the log (SPL-4437). Closing a closed fd prints nothing.
-  PUSH_WT="$wt" PUSH_STATE="$state" PUSH_NAME="$name" PUSH_EMAIL="$email" \
+  PUSH_WT="$wt" PUSH_STATE="$state" PUSH_NAME="$name" PUSH_EMAIL="$email" PUSH_LANE="$(_spl_push_master_slot_lib && _spl_land_slot_me)" \
     PUSH_FETCH="${PUSH_FETCH_SCRIPT:-$(dirname "$self")/../features/spawn-agents/scripts/git-fetch-fresh.sh}" \
     setsid -f bash -c '
       for fd in /proc/$$/fd/*; do fd="${fd##*/}"; [[ "$fd" -gt 2 ]] && eval "exec $fd>&-"; done
@@ -248,6 +251,7 @@ _spl_push_master_follow() {
 # file, in the state dir where it is now (_spl_push_master_follow).
 _spl_push_master_end() {
   _spl_push_master_follow
+  _spl_push_master_slot_release "$1"
   [[ -z "${2:-}" || -e "$2" ]] || set -- "$1" "$PUSH_STATE/${2##*/}"
   {
     echo "$1"
@@ -434,6 +438,7 @@ _spl_push_master_worker() {
   cd "$PUSH_WT" || { _spl_push_master_end "REFUSED cannot enter $PUSH_WT"; return 1; }
   while (( try < max )); do
     try=$((try + 1)); force=(); _spl_push_master_follow
+    _spl_push_master_slot_wait "$remote" "$branch"
     (( try > 1 )) && force=(--force)
     echo "$(date -u +%TZ) try $try/$max: fetch"
     if ! onto="$(_spl_push_master_fetch "$remote" "$branch" "${force[@]}")"; then
@@ -482,6 +487,64 @@ tries=$try"; return 0
     _spl_push_master_head_moved "$sha"
     _spl_push_master_moved "$out" || { _spl_push_master_end "$(_spl_push_master_failed "$sha" "$rc" "$out")" "$out"; return 1; }
     echo "$(date -u +%TZ) try $try/$max: $remote/$branch moved during the push; rebase and retry"
+    _spl_push_master_slot_moved "$remote" "$branch" "$sha" && max=$((max + PUSH_SLOT_AFTER))
   done
   _spl_push_master_end "GAVE-UP $remote/$branch moved during each of $max pushes" "$out"; return 1
+}
+
+# The land slot (SPL-7602, csi-spl-doc/specs/016-spool-testability/land-slot-2026-12-10.md):
+# a push to master waits before each try while another lane holds the slot,
+# claims it after LAND_SLOT_AFTER (2) refusals by a moved master, and releases
+# it at its verdict. LAND_SLOT=0 turns it off; any other branch never waits.
+
+# _spl_push_master_slot_lib - sources do_spl_land_slot's helpers once.
+_spl_push_master_slot_lib() {
+  declare -F _spl_land_slot_wait >/dev/null && return 0
+  # shellcheck source=/dev/null
+  source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/spl-land-slot.func.sh"
+}
+
+# _spl_push_master_slot_on <branch> - 0 when the slot applies to this push.
+_spl_push_master_slot_on() {
+  [[ "$1" == master && "${LAND_SLOT:-1}" != 0 && -n "${PUSH_LANE:-}" ]] && _spl_push_master_slot_lib
+}
+
+# _spl_push_master_slot_wait <remote> <branch> - waits while another lane holds the slot.
+_spl_push_master_slot_wait() {
+  _spl_push_master_slot_on "$2" || return 0
+  PUSH_SLOT_REMOTE="$1"
+  _spl_land_slot_wait "$PUSH_WT" "$1" "$PUSH_LANE"
+}
+
+# _spl_push_master_slot_moved <remote> <branch> <sha> - counts a refusal by a
+# moved master; at LAND_SLOT_AFTER of them, with no live claim of this lane,
+# claims the slot and returns 0 (the caller grants PUSH_SLOT_AFTER more tries).
+# A claim that reached its cap is released and claimed anew at the back, at
+# most twice per run.
+_spl_push_master_slot_moved() {
+  PUSH_SLOT_AFTER="${LAND_SLOT_AFTER:-2}"; [[ "$PUSH_SLOT_AFTER" =~ ^[1-9][0-9]?$ ]] || PUSH_SLOT_AFTER=2
+  PUSH_SLOT_MOVED=$(( ${PUSH_SLOT_MOVED:-0} + 1 ))
+  _spl_push_master_slot_on "$2" || return 1
+  (( PUSH_SLOT_MOVED >= PUSH_SLOT_AFTER && ${PUSH_SLOT_CLAIMS:-0} < 2 )) || return 1
+  _spl_land_slot_fetch "$PUSH_WT" "$1"
+  [[ -z "$(_spl_land_slot_mine "$PUSH_WT" "$PUSH_LANE" "$(_spl_land_slot_now)")" ]] || return 1
+  [[ -n "${PUSH_SLOT_SEQ:-}" ]] && _spl_push_master_slot_release "capped"
+  PUSH_SLOT_SEQ="$(_spl_land_slot_claim "$PUSH_WT" "$1" "$PUSH_LANE" "$3")" || { PUSH_SLOT_SEQ=""; return 1; }
+  PUSH_SLOT_REMOTE="$1" PUSH_SLOT_CLAIMS=$(( ${PUSH_SLOT_CLAIMS:-0} + 1 ))
+  echo "$(date -u +%TZ) claimed the land slot $PUSH_SLOT_SEQ after $PUSH_SLOT_MOVED refusals by a moved master"
+}
+
+# _spl_push_master_slot_release <verdict> - releases this run's claim, or a
+# live claim given to this lane by hand (do_spl_land_slot LAND_SLOT_CMD=claim).
+_spl_push_master_slot_release() {
+  local seq="${PUSH_SLOT_SEQ:-}" why
+  [[ -n "${PUSH_SLOT_REMOTE:-}" ]] || return 0
+  if [[ -z "$seq" ]]; then
+    _spl_land_slot_fetch "$PUSH_WT" "$PUSH_SLOT_REMOTE"
+    seq="$(_spl_land_slot_mine "$PUSH_WT" "$PUSH_LANE" "$(_spl_land_slot_now)")"
+  fi
+  [[ -n "$seq" ]] || return 0
+  why="$(awk '{print tolower($1); exit}' <<<"$1")"
+  _spl_land_slot_release "$PUSH_WT" "$PUSH_SLOT_REMOTE" "$seq" "${why:-end}" | sed "s/^/$(date -u +%TZ) /"
+  PUSH_SLOT_SEQ=""
 }

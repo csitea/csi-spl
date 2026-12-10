@@ -1,0 +1,210 @@
+#!/bin/bash
+#------------------------------------------------------------------------------
+# @description The land slot (SPL-7602, spec 016 land-slot-2026-12-10.md): a lane
+# @description whose push to master was refused by a moved master LAND_SLOT_AFTER
+# @description times claims the slot, and every other do_spl_push_master worker
+# @description waits before its next try until that lane landed, released, or its
+# @description claim reached its cap. Measured before it (one box, 2 days, n=55
+# @description PUSHED runs): 16 full gates lost to a moved master, 31,829 s.
+# @description The lock is the remote, as in do_rdb_migration_next: a claim is
+# @description refs/land-slot/<NNNNNN> (an empty-tree commit naming agent, sha,
+# @description cap, at), a release is refs/land-slot/<NNNNNN>-done; both are
+# @description created once, never moved or forced. The order is computed by
+# @description every reader from the claims: start = max(at, end of the claim
+# @description before), end = start + cap, or the done time when released. No
+# @description gate part is skipped: the slot only stops others moving master.
+# @description LAND_SLOT_CMD=show (default) prints the holder and the queue;
+# @description claim gives LAND_SLOT_AGENT a slot by hand (the orch); release
+# @description ends LAND_SLOT_SEQ. claim and release are dry runs unless DRY_RUN=0.
+# @param LAND_SLOT_CMD (optional) - show (default) | claim | release
+# @param LAND_SLOT_AGENT (optional) - claim: the lane, <id>@<box>; default AGENT_ID@<this box>
+# @param LAND_SLOT_SEQ (optional) - release: the claim number, NNNNNN
+# @param LAND_SLOT_REMOTE (optional) - default origin
+# @param LAND_SLOT_CAP_MIN (optional) - a claim's cap in minutes, default 60 (LAND_SLOT_CAP_S wins)
+# @param DRY_RUN (optional) - 1 (default) or 0, for claim and release
+# @example ./run -a do_spl_land_slot
+# @example LAND_SLOT_CMD=claim LAND_SLOT_AGENT=c-123@box1 DRY_RUN=0 ./run -a do_spl_land_slot
+#------------------------------------------------------------------------------
+
+do_spl_land_slot() {
+  local cmd="${LAND_SLOT_CMD:-show}" remote="${LAND_SLOT_REMOTE:-origin}" dir seq dry=1
+  dir="$(git rev-parse --show-toplevel 2>/dev/null)" || { echo "FATAL LAND-SLOT: not in a git checkout"; return 1; }
+  if [[ "${DRY_RUN:-1}" == 0 ]]; then dry=0; fi
+  _spl_land_slot_fetch "$dir" "$remote" || { echo "FATAL LAND-SLOT: cannot fetch refs/land-slot/* from $remote"; return 1; }
+  case "$cmd" in
+    show) _spl_land_slot_show "$dir" ;;
+    claim)
+      local who="${LAND_SLOT_AGENT:-$(_spl_land_slot_me)}"
+      ((dry)) && { echo "DRY_RUN would claim the land slot for $who on $remote (cap $(_spl_land_slot_cap) s); DRY_RUN=0 to claim"; return 0; }
+      seq="$(_spl_land_slot_claim "$dir" "$remote" "$who" "$(git -C "$dir" rev-parse HEAD)")" || return 1
+      echo "OK claimed land slot $seq for $who on $remote"; _spl_land_slot_show "$dir" ;;
+    release)
+      [[ "${LAND_SLOT_SEQ:-}" =~ ^[0-9]{6}$ ]] || { echo "FATAL LAND-SLOT: LAND_SLOT_SEQ must be NNNNNN"; return 1; }
+      ((dry)) && { echo "DRY_RUN would release land slot $LAND_SLOT_SEQ on $remote; DRY_RUN=0 to release"; return 0; }
+      _spl_land_slot_release "$dir" "$remote" "$LAND_SLOT_SEQ" hand ;;
+    *) echo "FATAL LAND-SLOT: LAND_SLOT_CMD must be show, claim or release, got '$cmd'"; return 1 ;;
+  esac
+}
+
+# _spl_land_slot_me - this lane as a slot owner: <AGENT_ID or user>@<box tag or host>.
+_spl_land_slot_me() {
+  echo "${AGENT_ID:-$(id -un 2>/dev/null)}@${SPOOL_BOX_TAG:-$(hostname -s 2>/dev/null)}"
+}
+
+# _spl_land_slot_cap - a claim's cap in seconds: LAND_SLOT_CAP_S, else LAND_SLOT_CAP_MIN x 60, else 3600.
+_spl_land_slot_cap() {
+  local s="${LAND_SLOT_CAP_S:-}" m="${LAND_SLOT_CAP_MIN:-60}"
+  [[ "$s" =~ ^[1-9][0-9]*$ ]] && { echo "$s"; return 0; }
+  [[ "$m" =~ ^[1-9][0-9]*$ ]] || m=60
+  echo $((m * 60))
+}
+
+_spl_land_slot_now() { echo "${LAND_SLOT_NOW:-$(date +%s)}"; }
+
+# _spl_land_slot_fetch <dir> <remote> - mirrors the remote's refs/land-slot/* locally (pruned).
+_spl_land_slot_fetch() {
+  git -C "$1" fetch -q --prune "$2" '+refs/land-slot/*:refs/land-slot/*' 2>/dev/null
+}
+
+# _spl_land_slot_field <dir> <ref> <key> - the `<key>: <value>` of the ref's commit message.
+_spl_land_slot_field() {
+  local msg
+  msg="$(git -C "$1" log -1 --format=%B "$2" 2>/dev/null)" || return 0
+  awk -v k="$3: " 'index($0, k) == 1 && !seen { print substr($0, length(k) + 1); seen = 1 }' <<<"$msg"
+}
+
+# _spl_land_slot_rows <dir> - one line per claim, in number order:
+# `<seq> <at> <cap> <agent> <done at or ->`.
+_spl_land_slot_rows() {
+  local ref seq d at cap who
+  while IFS= read -r ref; do
+    seq="${ref##*/}"
+    [[ "$seq" =~ ^[0-9]{6}$ ]] || continue
+    at="$(_spl_land_slot_field "$1" "$ref" at)"; cap="$(_spl_land_slot_field "$1" "$ref" cap)"
+    who="$(_spl_land_slot_field "$1" "$ref" agent)"
+    [[ "$at" =~ ^[0-9]+$ && "$cap" =~ ^[0-9]+$ ]] || continue
+    d=-
+    if git -C "$1" rev-parse -q --verify "$ref-done^{commit}" >/dev/null; then
+      d="$(_spl_land_slot_field "$1" "$ref-done" at)"; [[ "$d" =~ ^[0-9]+$ ]] || d="$at"
+    fi
+    echo "$seq $at $cap ${who:--} $d"
+  done < <(git -C "$1" for-each-ref --format='%(refname)' 'refs/land-slot/' | sort)
+}
+
+# _spl_land_slot_schedule <now> - stdin: _spl_land_slot_rows; stdout per claim
+# `<seq> <start> <end> <agent> <state>`, state holder | queued | ended.
+_spl_land_slot_schedule() {
+  awk -v now="$1" '
+    { at = $2; cap = $3; d = $5
+      start = (NR == 1 || at > prev) ? at : prev
+      end = start + cap
+      if (d != "-") { end = (d < end) ? d : end; if (end < start) end = start }
+      prev = end
+      st = (end <= now || (d != "-" && d <= now)) ? "ended" : (start <= now ? "holder" : "queued")
+      print $1, start, end, $4, st }'
+}
+
+# _spl_land_slot_ahead <dir> <me> <now> - prints `<seq> <agent> <end>` of the
+# first live claim that is not <me>'s and comes before <me>'s own live claim
+# (every live claim when <me> has none); nothing when <me> may go now.
+_spl_land_slot_ahead() {
+  _spl_land_slot_rows "$1" | _spl_land_slot_schedule "$3" | awk -v me="$2" '
+    done || $5 == "ended" { next }
+    $4 == me { done = 1; next }
+    { print $1, $4, $3; done = 1 }'
+}
+
+# _spl_land_slot_mine <dir> <me> <now> - the number of <me>'s live claim, if any.
+_spl_land_slot_mine() {
+  _spl_land_slot_rows "$1" | _spl_land_slot_schedule "$3" | awk -v me="$2" '$4 == me && $5 != "ended" && !n { print $1; n = 1 }'
+}
+
+# _spl_land_slot_show <dir> - the holder and the queue, human-readable.
+_spl_land_slot_show() {
+  local now rows; now="$(_spl_land_slot_now)"
+  rows="$(_spl_land_slot_rows "$1" | _spl_land_slot_schedule "$now" | awk '$5 != "ended"')"
+  [[ -n "$rows" ]] || { echo "land slot: free"; return 0; }
+  local seq start end who st
+  while read -r seq start end who st; do
+    echo "land slot $seq $st $who from $(date -u -d "@$start" +%TZ) until $(date -u -d "@$end" +%TZ)"
+  done <<<"$rows"
+}
+
+# _spl_land_slot_commit <dir> <title> <body> - an empty-tree commit, printed.
+_spl_land_slot_commit() {
+  local tree
+  tree="$(git -C "$1" mktree </dev/null)" || return 1
+  git -C "$1" -c user.name="${PUSH_NAME:-land-slot}" -c user.email="${PUSH_EMAIL:-land-slot@localhost}" \
+    commit-tree "$tree" -m "$2" -m "$3"
+}
+
+# _spl_land_slot_claim <dir> <remote> <agent> <sha> - claims the next number;
+# prints it. A lost race (the number was taken meanwhile) takes the next one.
+_spl_land_slot_claim() {
+  local dir="$1" remote="$2" try top seq obj
+  for ((try = 1; try <= 20; try++)); do
+    _spl_land_slot_fetch "$dir" "$remote" || { echo "FATAL LAND-SLOT: cannot fetch refs/land-slot/* from $remote" >&2; return 1; }
+    top="$(git -C "$dir" for-each-ref --format='%(refname:lstrip=2)' 'refs/land-slot/' | awk '/^[0-9]{6}$/ && $0 > t { t = $0 } END { print t }')"
+    seq="$(printf '%06d' $((10#${top:-0} + 1)))"
+    obj="$(_spl_land_slot_commit "$dir" "land-slot $seq" "agent: $3
+sha: $4
+cap: $(_spl_land_slot_cap)
+at: $(_spl_land_slot_now)
+nonce: $$-$RANDOM$RANDOM")" || { echo "FATAL LAND-SLOT: cannot make the claim commit" >&2; return 1; }
+    if git -C "$dir" push -q "$remote" "$obj:refs/land-slot/$seq" >/dev/null 2>&1; then
+      git -C "$dir" update-ref "refs/land-slot/$seq" "$obj"; echo "$seq"; return 0
+    fi
+  done
+  echo "FATAL LAND-SLOT: no claim after 20 lost races" >&2
+  return 1
+}
+
+# _spl_land_slot_release <dir> <remote> <seq> <why> - writes <seq>-done once,
+# then deletes pairs older than 24 h below the highest claim.
+_spl_land_slot_release() {
+  local dir="$1" remote="$2" seq="$3" obj
+  obj="$(_spl_land_slot_commit "$dir" "land-slot $seq done" "why: $4
+at: $(_spl_land_slot_now)
+nonce: $$-$RANDOM$RANDOM")" || { echo "WARN LAND-SLOT: cannot make the release of $seq; it ends at its cap"; return 1; }
+  if ! git -C "$dir" push -q "$remote" "$obj:refs/land-slot/$seq-done" >/dev/null 2>&1; then
+    echo "WARN LAND-SLOT: the release of $seq was refused (already released?); it ends at its cap at the latest"; return 1
+  fi
+  echo "OK released land slot $seq ($4)"
+  _spl_land_slot_prune "$dir" "$remote"
+  return 0
+}
+
+# _spl_land_slot_prune <dir> <remote> - deletes claim + done pairs whose done
+# is older than 24 h, never the highest claim (the next number counts from it).
+_spl_land_slot_prune() {
+  local dir="$1" remote="$2" now top seq at d
+  now="$(_spl_land_slot_now)"
+  _spl_land_slot_fetch "$dir" "$remote" || return 0
+  top="$(_spl_land_slot_rows "$dir" | awk 'END { print $1 }')"
+  while read -r seq at _ _ d; do
+    [[ "$seq" != "$top" && "$d" != - ]] && (( now - d > 86400 )) || continue
+    git -C "$dir" push -q "$remote" ":refs/land-slot/$seq-done" ":refs/land-slot/$seq" >/dev/null 2>&1 || true
+  done < <(_spl_land_slot_rows "$dir")
+  return 0
+}
+
+# _spl_land_slot_wait <dir> <remote> <me> - returns when no claim of another
+# lane is live ahead of <me> (see _spl_land_slot_ahead), polling every
+# LAND_SLOT_POLL_S (20); after LAND_SLOT_WAIT_MAX_S (14400) it goes on with a WARN.
+_spl_land_slot_wait() {
+  local dir="$1" remote="$2" me="$3" poll="${LAND_SLOT_POLL_S:-20}" max="${LAND_SLOT_WAIT_MAX_S:-14400}"
+  local t0 ahead last="" s a e
+  t0="$(date +%s)"
+  while :; do
+    _spl_land_slot_fetch "$dir" "$remote" || { echo "$(date -u +%TZ) WARN land slot: cannot fetch refs/land-slot/*; going on"; return 0; }
+    ahead="$(_spl_land_slot_ahead "$dir" "$me" "$(_spl_land_slot_now)")"
+    [[ -z "$ahead" ]] && return 0
+    if [[ "$ahead" != "$last" ]]; then
+      read -r s a e <<<"$ahead"
+      echo "$(date -u +%TZ) waiting for the land slot $s ($a, until $(date -u -d "@$e" +%TZ))"
+      last="$ahead"
+    fi
+    if (( $(date +%s) - t0 >= max )); then echo "$(date -u +%TZ) WARN land slot: waited ${max} s, going on"; return 0; fi
+    sleep "$poll"
+  done
+}

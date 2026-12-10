@@ -18,6 +18,7 @@
 #        gated, the ref lines are logged; mixed, master and malformed stay gated;
 #        the non-ff, R7 and owner-order guards still come first (red controls)
 #        16n-p. SPL-5515: a refs/rdb-claims/NNNN-only push is not gated; mixed or misnamed is
+#        16q-s. SPL-7602: a refs/land-slot/NNNNNN[-done]-only push is not gated; mixed or misnamed is
 #   INSTALLER
 #     6. installs core.hooksPath for ONE worktree only, others untouched
 #     7. idempotent (second run still 0)
@@ -323,6 +324,15 @@ L="$ROOT/l16o"; push16 "$HOOK" "$L" "$K16:refs/rdb-claims/0043" "$C16:refs/heads
 eq "16o. ... GATED" gated "$(gated16 "$L")"
 L="$ROOT/l16p"; push16 "$HOOK" "$L" "$K16:refs/rdb-claims/x"; eq "16p. a claim ref not named NNNN -> pushed" 0 "$?"
 eq "16p. ... GATED" gated "$(gated16 "$L")"
+# 16q. a land slot claim and its release (do_spl_land_slot, SPL-7602) are
+# not gated; a land-slot ref beside a lane ref, or misnamed, is
+J16="$(git -C "$R16/c" commit-tree "$(git -C "$R16/c" mktree </dev/null)" -m "land-slot 000007")"
+L="$ROOT/l16q"; push16 "$HOOK" "$L" "$J16:refs/land-slot/000007" "$K16:refs/land-slot/000007-done"; eq "16q. claim + release push -> pushed" 0 "$?"
+eq "16q. ... not gated" no "$(gated16 "$L")"; eq "16q. ... SKIP-WIP" 1 "$(logged16 "$L" ' SKIP-WIP ')"
+L="$ROOT/l16r"; push16 "$HOOK" "$L" "$J16:refs/land-slot/000008" "$C16:refs/heads/lane16r"; eq "16r. land slot + lane ref -> pushed" 0 "$?"
+eq "16r. ... GATED" gated "$(gated16 "$L")"
+L="$ROOT/l16s"; push16 "$HOOK" "$L" "$J16:refs/land-slot/7"; eq "16s. a land-slot ref not named NNNNNN -> pushed" 0 "$?"
+eq "16s. ... GATED" gated "$(gated16 "$L")"
 
 # The rest by hand on the hook's stdin; the guards are stubbed in the pushing
 # tree's own files, as the hook sources them.

@@ -500,6 +500,16 @@ one such run waited 79 min behind a land gate. A test that sets its own
 `csi-spl-iac/src/bash/tests/gate-slot-test-sandbox.tst.sh`.
 
 <a id="ws-doc-2a614fe9-783d-4d85-bc3f-8d6843822bcf"></a>
+The land slot (SPL-7602) is the same idea one level up, across boxes: a lane
+whose `do_spl_push_master` push was refused twice by a moved master claims the
+slot (`refs/land-slot/<NNNNNN>` on origin), and every other push to master
+waits before its next try until that lane landed, released, or reached the
+60 min cap. No gate part is skipped; the slot only stops others moving master
+under a running gate. Hand claims, the queue and the cap: `cd csi-spl-orc &&
+./run -a do_spl_land_slot`; design and measurement:
+[land slot](../../specs/016-spool-testability/land-slot-2026-12-10.md). Test:
+`csi-spl-orc/src/bash/tests/spl-land-slot.tst.sh`.
+
 ## 2. Lint parts
 
 **Lint parts** (CLE-77829, owner 2026-10-01: "why cannot they be ran via

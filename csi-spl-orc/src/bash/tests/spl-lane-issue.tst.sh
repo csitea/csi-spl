@@ -1014,5 +1014,34 @@ run AGENT_ID=g-777 LANE_ISSUE_KEY=SPL-77 ISSUE_GET="$GETD" DRY_RUN=0
   pass "... control: a shared row lane with no review heading still sets wip and assigns the lane" || fail "b40-02 shared row control (rc=$rc): $(cat "$T/calls.log")"
 rm -rf "$S/g-777"
 
+# Spec 195 section 5.3 (G8, row T9, SPL-7648): Source-Msg: lines on the brief
+# are recorded under ## Source both when filing a new issue and when placing a
+# lane on an existing one; a brief without Source-Msg: binds by topic only.
+SM1=19501111-1111-4111-8111-111111111111
+SM2=19502222-2222-4222-8222-222222222222
+{ cat "$T/brief.md"; printf '\nSource-Msg: %s\n**Source-Msg:** %s\nSource-Msg: %s\n' "$SM1" "${SM2^^}" "$SM1"; } >"$T/sm-new.md"
+run AGENT_ID=c-123 BRIEF="$T/sm-new.md" DESC_COPY="$T/sm1.md" LANE_ISSUE_POST=0 DRY_RUN=0
+if [[ $rc -eq 0 && "$(sed -n 1,4p "$T/sm1.md.create")" == $'## Source\n/t/5ea2e615-ca23-451f-9fea-e1b87c369476\nSource-Msg: '"$SM1"$'\nSource-Msg: '"$SM2" ]]; then
+  pass "spec 195 T9: filed issue records deduplicated Source-Msg: lines under ## Source, keeping /t/<topic> on line 2"
+else
+  fail "spec 195 T9 new issue (rc=$rc): $(head -6 "$T/sm1.md.create" 2>&1)"
+fi
+# Existing issue placement: adds missing Source-Msg: lines without duplicating existing ones.
+{ echo '# Brief: source msg on existing issue'; echo; echo 'Issue: SPL-55'; echo "Source-Msg: $SM1"; echo "Source-Msg: $SM2"; } >"$T/sm-key.md"
+GETSM='{"result":{"issue":{"key":"SPL-55","description":"## Source\n/t/5ea2e615-ca23-451f-9fea-e1b87c369476\nSource-Msg: '"$SM1"'\n\n## Restart\n- key: SPL-55","discussions":[]}}}'
+run AGENT_ID=c-123 BRIEF="$T/sm-key.md" DESC_COPY="$T/sm2.md" ISSUE_GET="$GETSM" DRY_RUN=0
+if [[ $rc -eq 0 && "$(grep -c "^Source-Msg: $SM1\$" "$T/sm2.md.update" 2>/dev/null)" == 1 && "$(grep -c "^Source-Msg: $SM2\$" "$T/sm2.md.update" 2>/dev/null)" == 1 ]]; then
+  pass "spec 195 T9: existing issue gains only the missing Source-Msg: line under ## Source"
+else
+  fail "spec 195 T9 existing issue (rc=$rc): $(cat "$T/sm2.md.update" 2>&1)"
+fi
+# CONTROL: a brief without Source-Msg: writes no Source-Msg: line on the issue.
+run AGENT_ID=c-123 BRIEF="$T/brief.md" DESC_COPY="$T/sm3.md" LANE_ISSUE_POST=0 DRY_RUN=0
+if [[ $rc -eq 0 ]] && ! grep -q '^Source-Msg:' "$T/sm3.md.create"; then
+  pass "spec 195 T9 CONTROL: brief without Source-Msg: writes no Source-Msg: line (binds by topic only)"
+else
+  fail "spec 195 T9 control (rc=$rc): $(head -6 "$T/sm3.md.create" 2>&1)"
+fi
+
 echo "spl-lane-issue: $fails failure(s)"
 exit "$fails"

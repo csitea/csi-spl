@@ -37,30 +37,31 @@ import (
 // RaisedAt, both on the hub's clock, so the machines' clocks never have to
 // agree on when an ask is overdue for a re-raise.
 type FleetAsk struct {
-	Fleet       string
-	AskID       string
-	Role        string // the recipient role, the log's topic: orch (default) | dispatch | ...
-	Kind        string // blocker | task | escalation; role od: route_post | spawn | lane_verify | box_op
-	From        string // <ID> or <ID>@<box>
-	Topic       string
-	Discussion  string // the owner topic (a uuid) it works for, "" = none known (rdb 0241): the hub's put sets it, a later put fills it only while "" and never overwrites (spec 150 B10b)
-	Summary     string
-	State       string // open | acked | queued | needs_owner | done | declined | dead
-	DeadlineAt  time.Time
-	AckedBy     string
-	ClosedBy    string
-	Reason      string
-	RaisedN     int
-	RaisedAt    time.Time
-	EscalatedAt time.Time
-	EnqueuedAt  time.Time // set once by the first AskQueue: a stalled placement keeps its place
-	Placement   string    // "<vendor>:<slug>" the placer launches; "" = the orchestrator decides
-	Class       string    // ci | refactor | bug | feature (rdb 0195); "" = never queued
-	Flag        string    // "" | urgent (a bug over its band) | bypass (a feature outside the bands, the owner's ask)
-	FlagMsg     string    // bypass: the owner message id that asked for it
-	FlagBy      string    // who set Flag
-	FlagAt      time.Time // when Flag was set
-	Priority    int       // the effective priority 1..5 (filled by ListFleetAsks, askFillPriorities)
+	Fleet        string
+	AskID        string
+	Role         string // the recipient role, the log's topic: orch (default) | dispatch | ...
+	Kind         string // blocker | task | escalation; role od: route_post | spawn | lane_verify | box_op
+	From         string // <ID> or <ID>@<box>
+	Topic        string
+	Discussion   string   // the owner topic (a uuid) it works for, "" = none known (rdb 0241): the hub's put sets it, a later put fills it only while "" and never overwrites (spec 150 B10b)
+	SourceMsgIDs []string // source message uuids the ask acts on (spec 195 section 5.3 G8); empty = none named
+	Summary      string
+	State        string // open | acked | queued | needs_owner | done | declined | dead
+	DeadlineAt   time.Time
+	AckedBy      string
+	ClosedBy     string
+	Reason       string
+	RaisedN      int
+	RaisedAt     time.Time
+	EscalatedAt  time.Time
+	EnqueuedAt   time.Time // set once by the first AskQueue: a stalled placement keeps its place
+	Placement    string    // "<vendor>:<slug>" the placer launches; "" = the orchestrator decides
+	Class        string    // ci | refactor | bug | feature (rdb 0195); "" = never queued
+	Flag         string    // "" | urgent (a bug over its band) | bypass (a feature outside the bands, the owner's ask)
+	FlagMsg      string    // bypass: the owner message id that asked for it
+	FlagBy       string    // who set Flag
+	FlagAt       time.Time // when Flag was set
+	Priority     int       // the effective priority 1..5 (filled by ListFleetAsks, askFillPriorities)
 	// PrioritySource is where Priority came from: own | discussion | default.
 	PrioritySource string
 	// The ask's own priority and its dragged place (rdb 0323, spec 153
@@ -225,8 +226,11 @@ func AskAtBox(ref, box string) string {
 	return ref + "@" + box
 }
 
-// Ask field limits (0097).
-const AskTextMax = 500
+// Ask field limits (0097, spec 195 G8).
+const (
+	AskTextMax      = 500
+	AskSourceMsgMax = 64
+)
 
 // FleetAsks is the ask half of the store contract.
 type FleetAsks interface {
@@ -406,7 +410,33 @@ func CheckFleetAsk(a FleetAsk) string {
 	case len(a.Summary) > AskTextMax || hasControl(a.Summary):
 		return "summary must be one line of up to 500 bytes"
 	}
+	return CheckSourceMsgIDs(a.SourceMsgIDs)
+}
+
+// CheckSourceMsgIDs names the first thing wrong with source_msg_ids ("" = fine).
+func CheckSourceMsgIDs(ids []string) string {
+	if len(ids) > AskSourceMsgMax {
+		return "source_msg_ids takes at most 64 message ids"
+	}
+	for _, id := range ids {
+		if !canonUUIDRe.MatchString(id) {
+			return "source_msg_ids must contain lowercase uuids"
+		}
+	}
 	return ""
+}
+
+// cleanSourceMsgIDs returns a fresh, non-nil, deduplicated copy of ids in order.
+func cleanSourceMsgIDs(ids []string) []string {
+	out := make([]string, 0, len(ids))
+	seen := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	return out
 }
 
 // CheckFleetAskOp names the first thing wrong with an update ("" = fine).
@@ -490,6 +520,7 @@ func applyAskOp(a *FleetAsk, u AskUpdate, box string, now time.Time) {
 
 func (s *Memory) PutFleetAsk(_ context.Context, tenant string, a FleetAsk, box string, now time.Time) (FleetAsk, bool, error) {
 	a.From = AskAtBox(a.From, box)
+	a.SourceMsgIDs = cleanSourceMsgIDs(a.SourceMsgIDs)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.asks == nil {
@@ -502,10 +533,17 @@ func (s *Memory) PutFleetAsk(_ context.Context, tenant string, a FleetAsk, box s
 	}
 	k := [3]string{tenant, a.Fleet, a.AskID}
 	if cur, ok := s.asks[k]; ok {
+		changed := false
 		if cur.Discussion == "" && a.Discussion != "" {
-			cur.Discussion = a.Discussion
+			cur.Discussion, changed = a.Discussion, true
+		}
+		if len(cur.SourceMsgIDs) == 0 && len(a.SourceMsgIDs) > 0 {
+			cur.SourceMsgIDs, changed = cleanSourceMsgIDs(a.SourceMsgIDs), true
+		}
+		if changed {
 			s.asks[k] = cur
 		}
+		cur.SourceMsgIDs = cleanSourceMsgIDs(cur.SourceMsgIDs)
 		askTimes(&cur, now)
 		return cur, false, nil
 	}
@@ -515,6 +553,7 @@ func (s *Memory) PutFleetAsk(_ context.Context, tenant string, a FleetAsk, box s
 	a.OwnPriority, a.PriorityBy, a.PriorityAt, a.QueueRank, a.RankBy, a.RankAt = 0, "", time.Time{}, 0, "", time.Time{}
 	a.WriterBox, a.CreatedAt, a.UpdatedAt = box, now, now
 	s.asks[k] = a
+	a.SourceMsgIDs = cleanSourceMsgIDs(a.SourceMsgIDs)
 	askTimes(&a, now)
 	return a, true, nil
 }
@@ -538,6 +577,7 @@ func (s *Memory) UpdateFleetAsk(_ context.Context, tenant string, u AskUpdate, b
 	}
 	applyAskOp(&a, u, box, now)
 	s.asks[k] = a
+	a.SourceMsgIDs = cleanSourceMsgIDs(a.SourceMsgIDs)
 	askTimes(&a, now)
 	return a, nil
 }
@@ -548,6 +588,7 @@ func (s *Memory) ListFleetAsks(_ context.Context, tenant, fleet, role string, al
 	out := []FleetAsk{}
 	for k, r := range s.asks {
 		if k[0] == tenant && k[1] == fleet && (role == "" || r.Role == role) && (all || r.Open()) {
+			r.SourceMsgIDs = cleanSourceMsgIDs(r.SourceMsgIDs)
 			askTimes(&r, now)
 			out = append(out, r)
 		}

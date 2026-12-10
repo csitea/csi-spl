@@ -72,6 +72,8 @@ type AskArgs struct {
 	CategoryPath string
 	// put (spec 150 row B10b, rdb 0241): the owner topic uuid it works for; "" = the hub resolves it from Topic
 	Discussion string
+	// put (spec 195 section 5.3 G8): the source message uuids the ask acts on
+	SourceMsgIDs []string
 	// holds (spec 153 3.22.8): ask id -> the reason the placer passed it over; empty = every row waits for room
 	Holds map[string]string
 	Hub   *hubclient.Client // nil = hubclient.New(cfg)
@@ -106,6 +108,9 @@ func Ask(ctx context.Context, cfg *config.Config, in AskArgs) (json.RawMessage, 
 
 // askBody checks the op and builds its ask object.
 func askBody(in AskArgs) (json.RawMessage, error) {
+	if len(in.SourceMsgIDs) > 0 && in.Op != "put" {
+		return nil, fmt.Errorf("ask: --source-msg goes with put only")
+	}
 	var v any
 	switch in.Op {
 	case "list":
@@ -168,7 +173,7 @@ func askPutBody(in AskArgs) (map[string]any, error) {
 	if in.Role == "" {
 		in.Role = "orch"
 	}
-	a := store.FleetAsk{Fleet: in.Fleet, AskID: in.AskID, Role: in.Role, Kind: in.Kind, From: in.From, Topic: in.Topic, Summary: in.Summary, Discussion: in.Discussion}
+	a := store.FleetAsk{Fleet: in.Fleet, AskID: in.AskID, Role: in.Role, Kind: in.Kind, From: in.From, Topic: in.Topic, Summary: in.Summary, Discussion: in.Discussion, SourceMsgIDs: in.SourceMsgIDs}
 	if why := store.CheckFleetAsk(a); why != "" {
 		return nil, fmt.Errorf("ask: %s", why)
 	}
@@ -181,6 +186,9 @@ func askPutBody(in AskArgs) (map[string]any, error) {
 		"summary": a.Summary, "deadline_at": in.Deadline}
 	if a.Discussion != "" {
 		m["discussion"] = a.Discussion
+	}
+	if len(a.SourceMsgIDs) > 0 {
+		m["source_msg_ids"] = a.SourceMsgIDs
 	}
 	return m, nil
 }

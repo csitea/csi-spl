@@ -92,12 +92,17 @@ box's `hello.caps` (D4).
 - A box whose session did not announce `"revoke"` gets no frame; its
   `box_revokes` rows stay `queued` until it reconnects with the cap, and the
   revoke walker flags its copies as `box sidecar too old`.
-- The box sidecar handles `revoke` directly in `readLoop` (never forwarding it
-  to `s.replies`), moves every local file of each listed `msg_id` across
-  `inbox`, `archive`, `outbox`, and `FleetRoot` to
-  `<root>/<id>/revoked/<subdir>/<file>` (spec 195 D5), and then replies
-  `revoke_ack`. Local readers (`spool recv`, `spool tail`, the agent hook,
-  `agent-inbox.sh`) skip `revoked/`.
+- `readLoop` never forwards `revoke` to `s.replies`; instead it enqueues the
+  frame for a per-session worker (`drainRevokes`, FIFO, off `readLoop` so
+  keepalive pongs are never stalled by disk scans). The worker moves every
+  local file of each listed `msg_id` across `inbox`, `archive`, `outbox`,
+  `FleetRoot`, and `.retired/` to `<root>/<id>/revoked/<subdir>/<file>` (or
+  `<root>/.retired/<entry>/revoked/<subdir>/<file>`, spec 195 D5), and sends
+  `revoke_ack` only after the move succeeds on a live session. Because the
+  move runs off `readLoop`, there is a short window — the duration of the
+  scan — in which a subsequent `REVOKED` notice can land in an agent's inbox
+  before the move ends. Local readers (`spool recv`, `spool tail`, the agent
+  hook, `agent-inbox.sh`) skip `revoked/`.
 
 **Box → hub (`revoke_ack`):**
 

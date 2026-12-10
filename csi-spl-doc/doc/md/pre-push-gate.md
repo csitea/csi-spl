@@ -16,12 +16,12 @@ pushes race-lost trunk for hours). It runs only the parts the push touches
 (`origin/master...HEAD`), re-uses a part's green verdict while the paths that
 part reads are unchanged (a rebase over other lanes' commits re-runs
 nothing), FAILS on a missing tool instead of WARNing, and writes one
-`PART <part> PASS|PASS-cached|WARN-pre-existing trunk=<sha>|FAIL|SKIP-untouched <secs>`
+`PART <part> PASS|PASS-cached|WARN-pre-existing trunk=<sha>|WARN-trunk-slow|FAIL|SKIP-untouched <secs>`
 line per part to `~/.cache/csi-spl/pre-push.log`. A run that passed every
 part on a clean tree records it in `pre-push.tree.pass` (key: `HEAD^{tree}`,
 parts, tier, merge-base, the gate's own code); the hook then logs
 `PART tree PASS-tree` and re-runs nothing on that tree. An override, a
-lint-only run or a WARN-pre-existing pass never records one. Moved to CI only, because
+lint-only run or a WARN-pre-existing or WARN-trunk-slow pass never records one. Moved to CI only, because
 each costs minutes and workflow 10 (and the 20 deploy gate) already runs it
 on every push and fails on a skip: api `go test -race` (plain `go test`
 stays), `build-stripped`, `hub-pg` (~384 s), `hub-gcs`; iac tests whose
@@ -400,6 +400,20 @@ real red beside it is still compared with trunk. The red hub-pg group says
 `FAIL - store group a after <n> s: go test TIMED OUT (-timeout 20m; raise it with SPOOL_TEST_GO_TIMEOUT)`,
 and the note names each such group, its seconds and `SPOOL_TEST_GO_TIMEOUT`
 (`_pp_go_timeout`; test `check-pre-push-go-timeout.tst.sh`).
+A test FILE the iac runner kills on its own cap (`TIMED OUT (>Cs), killed:
+<file>`) is no part timeout: the part exits 1 and the file is re-run alone
+on trunk. When the tree's only failures are such files and trunk's re-run
+passes them but takes more than 90% of the same cap (`--- <file> took Ns`),
+the verdict is `WARN-trunk-slow` with both timings, e.g. `utl-suite.tst.sh
+tree>300s trunk=276s/300s`, and the push goes on (SPL-7637, `_pp_trunk_slow`;
+test `check-pre-push-trunk-slow.tst.sh`). Before it, that read "a NEW failure
+your commits introduce": c-230's gate killed `utl-suite.tst.sh` at 300 s at
+load1 27..52 on 16 cores while trunk re-ran it in 276 s. A trunk run at 90%
+or less of the cap, or any other failure beside the killed file, is still
+FAIL (NEW). `utl-suite.tst.sh` itself runs the csi-spl-utl test files
+`UTL_TEST_JOBS` at a time (default 4; a file whose first 40 lines carry
+`# serial` runs alone, after the pool), and each `PASS:` / `FAIL:` line
+carries the file's seconds.
 Before SPL-5588, only a green trunk got the timed-out verdict; on a red trunk the cut-off
 run went to the signature compare, and one HEAD (5b647ab99, box sat,
 2026-11-14) read `WARN-pre-existing` once and `new=1` 20 min later (n=2).

@@ -1176,8 +1176,16 @@ _pp_run_exec() {  # <label> <fn> <tree> <base> <part> <cache key> <start>
   else
     do_log "WARN pre-push: could not build a $base baseline for $label -- treating the failure as NEW"
   fi
+  local slow=""
+  [[ "$brc" -eq 0 && -n "$bout" ]] && slow="$(_pp_trunk_slow "$out" "$bout" "$tsig")"
   rm -f "$out" ${bout:+"$bout"}
   el=$((SECONDS - start))
+  if [[ -n "$slow" ]]; then
+    _pp_record "$label (TRUNK SLOW: $slow)" "WARN" "$el"; _PP_PREEXIST=$((${_PP_PREEXIST:-0} + 1))
+    [[ -n "$part" ]] && _pp_verdict "$part" WARN-trunk-slow "$el" "$note trunk=$bsha-slow $slow"
+    do_log "WARN pre-push: $label ($note) -- only files killed on their cap, and $base $bsha took over 90% of that cap on them too ($slow): box load or a slow test, not your break -- NOT blocking your push"
+    return 0
+  fi
   if [[ "$brc" -eq 0 ]]; then
     _pp_record "$label" "FAIL" "$el"; _PP_FAILED=$((_PP_FAILED + 1))
     [[ -n "$part" ]] && _pp_verdict "$part" FAIL "$el" "$note trunk=$bsha-green $(_pp_sig_names "$tsig")"
@@ -1185,6 +1193,27 @@ _pp_run_exec() {  # <label> <fn> <tree> <base> <part> <cache key> <start>
     return 0
   fi
   _pp_compare "$label" "$part" "$el" "$note" "$base" "$bsha" "$tsig" "$bsig"
+}
+
+# TRUNK SLOW (SPL-7637): the tree's only failures are files the iac runner
+# killed on their cap (`timeout <file>` items, 'TIMED OUT (>Cs), killed: f'),
+# and trunk's re-run of those files passed but took over 90% of that cap
+# ('--- f took Ns'). That read "a NEW failure your commits introduce" (c-230:
+# utl-suite killed at 300 s, trunk 276 s, load1 27..52 on 16 cores); it is a
+# WARN with both timings. Prints "f tree>Cs trunk=Ns/Cs[; ...]"; 1 = not that.
+_pp_trunk_slow() {  # <tree-out> <base-out> <tree-sig>
+  local item f cap secs out=""
+  [[ -n "$3" && -s "$2" ]] || return 1
+  while IFS= read -r item; do
+    [[ "$item" == "timeout "* ]] || return 1
+    f="${item#timeout }"
+    cap="$(awk -v f="$f" 'index($0, "TIMED OUT (>") == 1 && substr($0, index($0, "killed: ") + 8) == f {
+      s = substr($0, 13); sub(/s\).*/, "", s); v = s } END { print v }' "$1")"
+    secs="$(awk -v f="--- $f took " 'index($0, f) == 1 { s = substr($0, length(f) + 1); sub(/s$/, "", s); v = s } END { print v }' "$2")"
+    [[ "$cap" =~ ^[0-9]+$ && "$secs" =~ ^[0-9]+$ ]] && (( secs * 10 > cap * 9 )) || return 1
+    out+="${out:+; }$f tree>${cap}s trunk=${secs}s/${cap}s"
+  done <<<"$3"
+  printf '%s' "$out"
 }
 
 # A go test that hits its -timeout panics "panic: test timed out after <d>"

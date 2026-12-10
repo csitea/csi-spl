@@ -328,7 +328,9 @@ Touch list (the spec 161 section 3.2 list, letter `e`, kind `ergo`):
   `AWS_BEARER_TOKEN_BEDROCK=<key>`, 600 in a 700 dir, written atomically as
   the agent user. The key comes from the hidden prompt or `ERGO_KEY_STDIN=1`
   on a piped or redirected stdin (a tty is refused: it echoes); both are
-  refused in a fleet agent tmux window. The output names the length, path,
+  refused in a fleet agent tmux window. The help and the prompt say to paste
+  the key only after the prompt shows (keys typed before it are echoed by
+  the terminal, as with any `read -s`). The output names the length, path,
   mode and owner, no byte of the key. Exit 2 on a bad cnf marker, else 1 on
   any refusal. Test:
   `csi-spl-orc/src/bash/tests/set-ergo-key.tst.sh`. The launcher (B4) and
@@ -407,7 +409,7 @@ cd csi-spl-orc && ./run -a do_smoke_ergo
 ```
 
 (B8) runs `opencode run "Reply with the single word: ok"` as the agent user
-in a scratch dir and checks the answer; exit 0 pass, else the CLI's error
+in a scratch dir and checks the answer; exit 0 pass, else a fixed error
 line (which B6 also uses).
 
 **Built** (SPL-7629, `csi-spl-orc/src/bash/run/smoke-ergo.func.sh`): before
@@ -416,11 +418,19 @@ the call it checks the binary, that the config's `model` is the cnf
 naming the action that makes it; so does a key file with no key line). The
 shell that `timeout` starts reads that file and exports the key, then execs
 OpenCode: the key is in OpenCode's env only (not in the env of `timeout` or
-of the cleanup), never in argv. Every printed line has the whole key and any
-run of 8 or more of its characters cut out (a URL-encoded, JSON-escaped or
-cut copy); a bad cnf marker or `ERGO_SMOKE_TIMEOUT` exits 2. It prints `model <provider>/<model>` and `answer <first line>` (exit 0
-when the answer says ok), else `error <the CLI's error lines>` (exit 1,
-`ERGO_SMOKE_TIMEOUT`, default 180 s). Test, with an OpenCode stub:
+of the cleanup), never in argv. The output is an allow-list, never the CLI's
+text: `model: <provider>/<model>`, then `answer: ok` (exit 0; the answer
+itself is not printed), or one of `answer: not ok`,
+`error: <AWS error class> (http <code>)` (the class from a fixed list:
+AccessDeniedException, ThrottlingException, ValidationException, ...),
+`error: http <code>`, `timed out`, `crashed (rc N)` (exit 1). A cut can only
+remove the copies guessed in advance (a base64 copy passed it whole), so the
+cut is now the second layer: the runner still removes the whole key and any
+run of 8 or more of its characters before the judge reads the text. A bad cnf
+marker or `ERGO_SMOKE_TIMEOUT` exits 2 (the timeout: `ERGO_SMOKE_TIMEOUT`,
+default 180 s). Test, with an OpenCode stub
+that prints the key back whole, encoded, in base64 or split over two lines
+(0 key-derived bytes left, base64 decode included):
 `csi-spl-orc/src/bash/tests/smoke-ergo.tst.sh` (a wrong model id fails it).
 
 ---

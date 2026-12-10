@@ -14,7 +14,9 @@
 # @description two Ergo inference profiles and foundation-model/amazon.ergo-1.0;
 # @description a LONG-TERM Bedrock API key with a short expiry; an AWS Budgets
 # @description alarm. Then this action, as the box's own user, in a plain ssh
-# @description session, typing or pasting at the hidden prompt.
+# @description session, typing or pasting at the hidden prompt. Paste the key
+# @description only after the prompt shows: keys typed before it are echoed
+# @description by the terminal.
 # @description The key comes from ONE of:
 # @description   1. the terminal (default): read -s, never echoed. Refused when
 # @description      stdin is not a tty
@@ -82,7 +84,7 @@ spl_sek_read_key() {
     key="$(spl_sek_parse)"; return 0
   fi
   [[ -t 0 ]] || { do_log "FATAL stdin is not a terminal: type the key at the prompt, or give ERGO_KEY_STDIN=1"; return 1; }
-  IFS= read -r -s -p "Amazon Bedrock API key (not echoed): " key; echo >&2
+  IFS= read -r -s -p "Amazon Bedrock API key (not echoed; paste it only now that this prompt shows): " key; echo >&2
   key="$(spl_sek_parse <<<"$key")"
 }
 

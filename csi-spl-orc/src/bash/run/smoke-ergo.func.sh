@@ -5,18 +5,21 @@
 # @description `opencode run "Reply with the single word: ok"` as the AGENT user
 # @description in a scratch dir, with the model of its opencode.json, which
 # @description must be the cnf env.box.opencode.bedrock provider_id/model
-# @description (global.amazon.ergo-1.0, spec section 2). Prints the model and a
-# @description short answer; exit 0 only when the answer says ok. Else the
-# @description CLI's error lines (e.g. the AWS ThrottlingException,
-# @description AccessDeniedException or a 400) and exit 1; exit 3 when a
+# @description (global.amazon.ergo-1.0, spec section 2). Prints ONLY fixed
+# @description lines, never the CLI's text: "model: <provider>/<model>", then
+# @description "answer: ok" (exit 0; the answer itself is not printed),
+# @description "answer: not ok", "error: <AWS error class>[ (http <code>)]"
+# @description (AccessDeniedException, ThrottlingException,
+# @description ValidationException, ... from a fixed list), "error: http
+# @description <code>", "timed out" or "crashed (rc N)" (exit 1); exit 3 when a
 # @description precondition is missing (binary, config, key file, a key file
 # @description with no key line); exit 2 on a bad cnf marker or
 # @description ERGO_SMOKE_TIMEOUT. The key file of do_set_ergo_key is read by
 # @description the shell that `timeout` starts and exported there only, so it
 # @description is in OpenCode's env alone (not timeout's, not the cleanup's),
-# @description never in argv; every line printed has the key cut out: the
-# @description whole key and any run of 8 or more of its characters (an
-# @description URL-encoded, JSON-escaped or cut copy). One Bedrock call.
+# @description never in argv. A second layer: the runner cuts the whole key
+# @description and any run of 8 or more of its characters out of the CLI text
+# @description before the judge reads it. One Bedrock call.
 # @description PRECONDITION: the owner's AWS steps (spec 201 section 8: account,
 # @description Ergo access in us-west-2, the IAM invoke policy, a long-term
 # @description Bedrock API key, a budget alarm), DRY_RUN=0 ./run -a
@@ -46,7 +49,7 @@ spl_ergo_smoke_main() {
   marker="$(spl_ergo_key_marker)" || return 2
   [[ "$to" =~ ^[1-9][0-9]{0,3}$ ]] || { do_log "FATAL ERGO_SMOKE_TIMEOUT must be 1..9999 seconds, got '$to'"; return 2; }
   spl_ergo_smoke_ready || return 3
-  echo "model $oc_pid/$oc_model"
+  echo "model: $oc_pid/$oc_model"
   out="$(_spl_agent_cli_exec "$agent" "$home" -- bash -c "$(spl_ergo_smoke_script)" smoke-ergo \
     "$home/.local/bin/opencode" "$home/$marker" "$oc_key" "$to")" || rc=$?
   if (( rc == 3 )) && [[ "$out" == "precondition "* ]]; then
@@ -68,18 +71,33 @@ spl_ergo_smoke_ready() {
     { do_log "FAIL no key on this box yet ($home/$marker): the owner runs ./run -a do_set_ergo_key"; return 3; }
 }
 
-# spl_ergo_smoke_judge <rc> <runner output>: pass on exit 0 and an answer with the
-# word ok; else the CLI's error lines (or its last lines), exit 1.
+# spl_ergo_smoke_judge <rc> <runner output>: an allow-list verdict. Pass on exit
+# 0 and an answer with the word ok ("answer: ok"); else one fixed line: the
+# first known AWS error class and HTTP code, "timed out", "answer: not ok" or
+# "crashed (rc N)", exit 1. Only the fixed words above and 3 digits are printed;
+# the code counts only as a word of its own (space, "(" or ":" around it), so
+# no digits are taken from inside a token such as a base64 copy of the key.
+# The error list: the AWS error classes the judge may name (Bedrock runtime and
+# the AWS auth errors); a local, so sourcing this file runs nothing (eager).
 spl_ergo_smoke_judge() {
-  local rc="$1" out="$2" ans errs
-  ans="$(sed -n '/[^[:space:]]/{p;q}' <<<"$out" | cut -c1-200)"
+  local rc="$1" out="$2" cls="" code="" c
+  local -a aws_errors=(AccessDeniedException ThrottlingException ValidationException
+    ResourceNotFoundException ServiceQuotaExceededException ServiceUnavailableException
+    InternalServerException ModelTimeoutException ModelNotReadyException ModelErrorException
+    ModelStreamErrorException UnrecognizedClientException ExpiredTokenException)
   if (( rc == 0 )) && grep -qiE '(^|[^a-z])ok([^a-z]|$)' <<<"$out"; then
-    echo "answer $ans"; do_log "OK Ergo answered through OpenCode ($oc_pid/$oc_model)"; return 0
+    echo "answer: ok"; do_log "OK Ergo answered through OpenCode ($oc_pid/$oc_model)"; return 0
   fi
-  errs="$(grep -iE 'error|exception|denied|throttl|unauthori|forbidden|invalid|(^|[^0-9])(4[0-9][0-9]|5[0-9][0-9])([^0-9]|$)' <<<"$out" | sed -n 1,5p | cut -c1-300)"
-  [[ -n "$errs" ]] || errs="$(grep -v '^[[:space:]]*$' <<<"$out" | tail -n3 | cut -c1-300)"
-  (( rc == 124 )) && errs="timed out after ${to}s${errs:+; $errs}"
-  printf 'error %s\n' "${errs:-opencode exit $rc, no output}"
+  for c in "${aws_errors[@]}"; do
+    grep -qw -- "$c" <<<"$out" && { cls="$c"; break; }
+  done
+  code="$(grep -oE '(^|[[:space:](:])[45][0-9][0-9]([[:space:]):,]|$)' <<<"$out" | grep -oE '[45][0-9][0-9]' | sed -n 1p)"
+  if (( rc == 124 )); then echo "timed out"
+  elif [[ -n "$cls" ]]; then echo "error: $cls${code:+ (http $code)}"
+  elif [[ -n "$code" ]]; then echo "error: http $code"
+  elif (( rc == 0 )); then echo "answer: not ok"
+  else echo "crashed (rc $rc)"
+  fi
   do_log "FAIL Ergo smoke test: opencode exit $rc$( (( rc == 0 )) && printf ', no ok in the answer')"
   return 1
 }
@@ -88,7 +106,8 @@ spl_ergo_smoke_judge() {
 # file, $3 the var name, $4 the timeout. The shell that timeout starts reads
 # the file and exports the key, then execs opencode: only opencode's env holds
 # it (export is a builtin: no argv). This shell keeps it unexported, to cut
-# the whole key and every 8-character run of it out of the output; a key file
+# the whole key and every 8-character run of it out of the output (the second
+# layer behind the judge's allow-list); a key file
 # with no key line exits 3 ("precondition ..."); else opencode's exit.
 spl_ergo_smoke_script() {
   cat <<'SCRIPT'

@@ -303,6 +303,9 @@ func (s *Server) askPut(ctx context.Context, x *session, f wire.Frame) (askAnswe
 	return askAnswer{Fleet: f.Fleet, Created: created, Asks: []AskRow{askRow(got)}}, nil
 }
 
+// normSourceMsgIDs normalises wire input (trim + lowercase, mirroring
+// Discussion above) before store.CheckFleetAsk; store API callers and the
+// shell validate lowercase UUIDs directly.
 func normSourceMsgIDs(ids []string) []string {
 	if len(ids) == 0 {
 		return nil

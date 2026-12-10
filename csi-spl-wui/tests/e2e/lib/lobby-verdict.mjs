@@ -5,8 +5,8 @@
 // empty. The page is judged against what the hub serves the same member:
 //   hub >= 1 live row  -> the page must show >= 1 card (a WUI that hides
 //                          existing cards fails)
-//   hub 0 rows         -> the page must show the empty state: no card, no
-//                          error notice, the empty line rendered
+//   hub 0 rows, or rows -> the page must show the empty state: no card, no
+//   but 0 cards            error notice, the empty line rendered
 //   hub unreadable     -> as before SPL-5736: the page must show >= 1 card
 //
 // The hub's count is the two reads /lobby itself makes (src/pages/lobby.vue
@@ -41,8 +41,11 @@ export const LOBBY_WINDOW = 50
 //   -> { name, ok, ev }   (the step's name, its verdict and its evidence)
 export function lobbyVerdict({ hub = { status: 0, rows: -1 }, cards = 0, error = false, empty = false } = {}) {
   const known = hub.status === 200 && Number.isInteger(hub.rows) && hub.rows >= 0
-  if (known && hub.rows === 0) {
-    return { name: 'empty on the hub, empty state shown', ok: cards === 0 && !error && empty, ev: { hub: 0, cards, error, empty } }
+  // SPL-7700: hub rows that make no card (a #lobby of replies only, every row
+  // is_parent 0, no starter) are the empty case too: /lobby shows its empty
+  // state (wf30 run 48653608222: hub 1, want 0, cards 0 failed).
+  if (known && (hub.rows === 0 || (Number.isInteger(hub.cards) && hub.cards === 0))) {
+    return { name: 'empty on the hub, empty state shown', ok: cards === 0 && !error && empty, ev: { hub: hub.rows, cards, error, empty } }
   }
   const want = known && Number.isInteger(hub.cards) && hub.cards >= 0 ? Math.min(hub.cards, LOBBY_WINDOW) : 1
   const ev = known && Number.isInteger(hub.cards) ? { hub: hub.rows, want, cards } : { hub: known ? hub.rows : hub.status, cards }

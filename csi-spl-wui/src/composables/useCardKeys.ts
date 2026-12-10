@@ -14,6 +14,7 @@ import type { useDeleteUndo } from '~/composables/useDeleteUndo'
 import type { SpoolMessage } from '~/types/spool'
 import { useAddToNote } from '~/composables/useAddToNote'
 import { msgNoteLink } from '~/utils/add-to-note.mjs'
+import { isMoreReady } from '~/utils/i18n-more-boot.mjs'
 
 type KeyProps = { msg: SpoolMessage, editable?: boolean, clickable?: boolean }
 type KeyEmit = ((e: 'open-topic', msg: SpoolMessage) => void) & ((e: 'deleted', msg: SpoolMessage) => void)
@@ -86,14 +87,27 @@ function openMenuFromShortcutOf(rowEl: Ref<HTMLElement | null>, openMenuAt: (x: 
   }
 }
 
+/** Menu flags snapshot for Shift + letter shortcuts (SPL-7655: pause waits for the second catalogue). */
+function shortcutFlagsOf(props: KeyProps, editing: Ref<boolean>, f: CardKeyFlags, note: ReturnType<typeof useAddToNote>, locale: Ref<string>) {
+  const {
+    showParent, parentKind, showTopicArchive, paneArchiveReply, showTopicDelete, kindSettable,
+    canMoveTopic, canMoveMsg, canPromoteMsg, menuHide, menuLocks, canMakeTask, showTopicLoops, menuPause,
+  } = f
+  return () => ({
+    editable: !!props.editable && !editing.value, parent: showParent.value, parentKind: parentKind.value,
+    topicArchive: showTopicArchive.value, paneArchive: paneArchiveReply.value, topicDelete: showTopicDelete.value, kind: kindSettable.value,
+    moveChannel: canMoveTopic.value, mergeTopic: canMoveTopic.value, moveTopic: canMoveMsg.value,
+    promoteTopic: canPromoteMsg.value, hide: menuHide.value, locks: menuLocks.value, toTask: canMakeTask.value,
+    note: note.offered.value, loops: showTopicLoops.value,
+    pause: isMoreReady(locale.value) ? menuPause.value : undefined,
+  })
+}
+
 /** Registers the card's Shift + letter shortcuts (call once, in setup) and
     returns `onKey`, the row's own keydown handler. */
 export function useCardKeys(deps: CardKeyDeps) {
   const { props, emit, rowEl, editing, removing, startEdit, canEdit, msgDeleteOpen, deleteUndo, actions } = deps
-  const {
-    showParent, parentKind, showTopicArchive, paneArchiveReply, showTopicDelete, kindSettable,
-    canMoveTopic, canMoveMsg, canPromoteMsg, menuHide, menuLocks, canMakeTask, showTopicLoops, menuPause,
-  } = deps.flags
+  const { showTopicDelete, menuLocks } = deps.flags
 
   /* Delete / Backspace on the selected row. A topic-level message
      (is_parent 1) asks first, with the same confirm as the menu; a reply goes
@@ -143,6 +157,7 @@ export function useCardKeys(deps: CardKeyDeps) {
     emit('open-topic', props.msg)
   }
 
+  const { locale } = useI18n({ useScope: 'global' })
   const note = useAddToNote()
   const shortcutRun: Record<string, () => unknown> = { ...shortcutRunOf(actions), 'add-to-note': noteRunOf(props, menuLocks, note) }
   useMsgShortcuts({
@@ -150,13 +165,7 @@ export function useCardKeys(deps: CardKeyDeps) {
     busy: () => editing.value || removing.value,
     run: (id) => shortcutRun[id]?.(),
     openMenu: openMenuFromShortcutOf(rowEl, deps.openMenuAt),
-    flags: () => ({
-      editable: !!props.editable && !editing.value, parent: showParent.value, parentKind: parentKind.value,
-      topicArchive: showTopicArchive.value, paneArchive: paneArchiveReply.value, topicDelete: showTopicDelete.value, kind: kindSettable.value,
-      moveChannel: canMoveTopic.value, mergeTopic: canMoveTopic.value, moveTopic: canMoveMsg.value,
-      promoteTopic: canPromoteMsg.value, hide: menuHide.value, locks: menuLocks.value, toTask: canMakeTask.value,
-      note: note.offered.value, loops: showTopicLoops.value, pause: menuPause.value,
-    }),
+    flags: shortcutFlagsOf(props, editing, deps.flags, note, locale),
   })
 
   return { onKey }

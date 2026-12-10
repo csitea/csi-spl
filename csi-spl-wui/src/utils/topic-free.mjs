@@ -90,9 +90,9 @@ export function closeMenuItems(allowed) {
  * Free up resources and Close lanes, none while paused, then Close and
  * Discard, offered while paused too. Only a desktop topic card's menu has
  * that entry (msgMenuItems `pause`), so a list without it is returned as
- * is. MessageMenu.vue adds them here, not msg-menu.mjs: the shortcuts and
- * the palette never offer them, and this file stays off the first
- * download (ci_home_gzip_kb).
+ * is. MessageMenu.vue adds them here, not msg-menu.mjs: the palette never
+ * offers them (Shift + F maps only `topic-free` through `topic-pause`'s
+ * gate), and this file stays off the first download (ci_home_gzip_kb).
  *
  * @template {{ id: string }} T
  * @param {T[]} items msgMenuItems(...)

@@ -39,3 +39,36 @@ export function boundedWait(p, ms = MORE_WAIT_MS, { set = setTimeout, clear = cl
     Promise.resolve(p).then(settle, settle)
   })
 }
+
+/* SPL-7655: whether the second i18n catalogue has been merged for a locale.
+   First-screen callers (e.g. Shift + F in useCardKeys.ts) can match a menu's
+   te(...) gate without quoting an on-demand key in a first-screen file.
+   Un-split builds (lde, NUXT_I18N_SPLIT=0) keep `split` false and answer true. */
+const merged = new Set()
+let split = false
+
+/**
+ * Tell callers whether this build splits locale catalogues.
+ * @param {boolean} on
+ */
+export function setMoreSplit(on) {
+  split = Boolean(on)
+  merged.clear()
+}
+
+/**
+ * Record that `code`'s second catalogue has been merged into vue-i18n.
+ * @param {string} code
+ */
+export function markMoreReady(code) {
+  if (code) merged.add(String(code))
+}
+
+/**
+ * True once the second catalogue is present for `code` (always true when not split).
+ * @param {string} code
+ * @returns {boolean}
+ */
+export function isMoreReady(code) {
+  return !split || merged.has(String(code || ''))
+}

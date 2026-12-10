@@ -25,9 +25,24 @@
 // Run:
 //   BASE_URL=<generated bundle> node tests/e2e/msg-shortcuts.test.mjs
 import { createRequire } from 'node:module'
-import { pathToFileURL } from 'node:url'
+import { existsSync, readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { startServer } from './lib/server.mjs'
 import { CHROME_LAUNCH_ARGS } from './lib/viewport.mjs'
+
+const WUI = join(dirname(fileURLToPath(import.meta.url)), '../..')
+/* second-catalogue chunk matcher (same rule as tests/e2e/i18n-split.test.mjs and on-demand-words-wait.test.mjs) */
+const catalogue = JSON.parse(readFileSync(join(WUI, 'i18n/locales/en.json'), 'utf8'))
+const NAMESPACES = Object.keys(catalogue)
+const SPLIT = join(WUI, 'i18n/.split')
+const split = existsSync(join(SPLIT, 'en.json'))
+const nested = new Set()
+const walkKeys = (o) => { for (const [, v] of Object.entries(o)) if (v && typeof v === 'object') { for (const c of Object.keys(v)) nested.add(c); walkKeys(v) } }
+walkKeys(catalogue)
+const coreNs = split ? Object.keys(JSON.parse(readFileSync(join(SPLIT, 'en.json'), 'utf8'))) : []
+const markerNs = NAMESPACES.filter((n) => !coreNs.includes(n) && !nested.has(n) && /^[a-z_]+$/.test(n))
+const isMoreChunk = (body) => markerNs.filter((n) => new RegExp(`(?:^|[{,])["']?${n}["']?:\\{`).test(body)).length >= 2
 
 const NAV_TIMEOUT = Number(process.env.NAV_TIMEOUT ?? 60000)
 const TASK = 'ae2e5093-e878-4b8f-bfba-52e153b30a01'
@@ -99,10 +114,13 @@ const visible = (sel) => Boolean([...document.querySelectorAll(sel)].find((e) =>
 const has = (p, sel) => p.evaluate(visible, sel)
 const activeId = (p) => p.evaluate(() => document.activeElement?.closest?.('article.msg')?.getAttribute('data-msg-id') || '')
 
-/** Select a card the way a click does: the row takes the focus (no topic opens for a thread row). */
+/** Select a card the way a click does: end any earlier shortcut's panel-focus hold, then focus the row. */
 const select = (p, sel) => p.evaluate((sel) => {
   const el = document.querySelector(sel)
   if (!el) return false
+  /* msg-shortcuts-dom.mjs holdPanelFocus listens on document pointerdown (capture);
+     dispatching on document ends a prior hold without triggering a card's pointer handler */
+  document.dispatchEvent(new Event('pointerdown'))
   el.scrollIntoView({ block: 'center' })
   el.focus({ preventScroll: true })
   return document.activeElement === el
@@ -305,18 +323,23 @@ try {
   await shiftKey(p, 'L')
   ok('Shift + L opens Discussion loops… for that topic', await until(p, visible, '[data-testid=topic-loops]', 5000))
   await p.keyboard.press('Escape')
-  ok('Esc closes it', await until(p, (s) => !document.querySelector(s), '[data-testid=topic-loops]', 4000))
+  ok('Esc closes it', await until(p, () => !document.querySelector('[data-testid=topic-loops]') && !document.querySelector('[role=dialog][aria-modal=true]'), null, 4000))
 
   /* ---- SPL-7655: Shift + F runs Free up resources on a live topic card, nothing on a reply ---- */
-  await select(p, card(R1))
+  ok('the reply is selected before Shift + F', await select(p, card(R1)))
+  await sleep(120)
+  ok('focus stays on the reply before Shift + F', await until(p, (s) => document.activeElement === document.querySelector(s), card(R1), 2000), await activeId(p))
   await shiftKey(p, 'F')
   await sleep(400)
   ok('Shift + F on a reply card does nothing', !(await has(p, '[data-testid=topic-bulk-toast-text]')))
-  await select(p, midCard(T2))
+  /* free TASK (not T2, which Shift + A archives next) and dismiss its toast before archiving */
+  ok('the live topic card is selected before Shift + F', await select(p, midCard(TASK)))
   await shiftKey(p, 'F')
   ok('Shift + F on a live topic card frees its resources (snackbar reads "Resources freed")',
     await until(p, () => /^Resources freed/.test(document.querySelector('[data-testid=topic-bulk-toast-text]')?.textContent?.trim() || ''), null, 6000),
     await p.evaluate(() => document.querySelector('[data-testid=topic-bulk-toast-text]')?.textContent?.trim() || ''))
+  await p.click('[data-testid=topic-bulk-toast-close]').catch(() => {})
+  ok('the free-up toast is dismissed before Shift + A', await until(p, (s) => !document.querySelector(s), '[data-testid=topic-bulk-toast]', 5000))
 
   /* ---- Shift + A archives the selected middle card ---- */
   ok('the middle card to archive is there', await until(p, visible, midCard(T2), 6000))
@@ -375,6 +398,65 @@ try {
   await sleep(500)
   ok('Shift + F for a viewer without the right does nothing (menu item is disabled)', freeDisabled && !(await has(locked, '[data-testid=topic-bulk-toast-text]')), { freeDisabled })
   await locked.close()
+
+  /* ---- SPL-7655 W2: before the second catalogue merges, Shift + F does nothing (same moment the menu offers it) ---- */
+  if (split) {
+    const ctx = await browser.createBrowserContext()
+    const hp = await ctx.newPage()
+    hp.on('pageerror', (e) => errors.push(String(e).slice(0, 200)))
+    hp.setDefaultNavigationTimeout(NAV_TIMEOUT)
+    const cdp = await hp.createCDPSession()
+    const held = []
+    let releasing = false
+    await cdp.send('Fetch.enable', { patterns: [{ urlPattern: '*/_nuxt/*.js', requestStage: 'Response' }] })
+    cdp.on('Fetch.requestPaused', async (e) => {
+      try {
+        const { body, base64Encoded } = await cdp.send('Fetch.getResponseBody', { requestId: e.requestId })
+        const text = base64Encoded ? Buffer.from(body, 'base64').toString('utf8') : body
+        if (!releasing && isMoreChunk(text)) held.push(e.requestId)
+        else await cdp.send('Fetch.continueRequest', { requestId: e.requestId })
+      } catch {
+        await cdp.send('Fetch.continueRequest', { requestId: e.requestId }).catch(() => {})
+      }
+    })
+    const release = async () => {
+      releasing = true
+      for (const id of held.splice(0)) await cdp.send('Fetch.continueRequest', { requestId: id }).catch(() => {})
+    }
+    try {
+      await hp.evaluateOnNewDocument((extra) => {
+        try {
+          localStorage.setItem('spool.mock.session', JSON.stringify({ hum: 'HUM-1', email: 'owner@example.com', name: 'FirstName LastName', t: 't1' }))
+          localStorage.setItem('spool.mock.extra-messages', JSON.stringify(extra))
+        } catch { /* private mode */ }
+      }, EXTRA)
+      await hp.setViewport({ width: 1280, height: 800, isMobile: false, hasTouch: false, deviceScaleFactor: 1 })
+      await hp.goto(`${srv.base}/channel/alerts`, { waitUntil: 'domcontentloaded' })
+      await hp.waitForSelector(midCard(T2), { visible: true, timeout: 15000 })
+      for (let i = 0; i < 40 && !held.length; i++) await sleep(250)
+      const teBefore = await hp.evaluate(() => Boolean(document.querySelector('#__nuxt')?.__vue_app__?.config?.globalProperties?.$te?.('topic.free.free_up')))
+      await rightClick(hp, `${midCard(T2)} .msg-body`)
+      await hp.waitForSelector('[data-testid=msg-menu]', { visible: true, timeout: 5000 })
+      const menuBefore = await has(hp, '[data-testid=msg-menu-topic-free]')
+      await hp.keyboard.press('Escape')
+      await hp.waitForSelector('[data-testid=msg-menu]', { hidden: true, timeout: 5000 })
+      ok('before second catalogue merges: chunk is held and menu hides Free up resources', held.length > 0 && !teBefore && !menuBefore, { held: held.length, teBefore, menuBefore })
+      ok('before second catalogue merges: topic card is selected', await select(hp, midCard(T2)))
+      await shiftKey(hp, 'F')
+      await sleep(500)
+      ok('before second catalogue merges: Shift + F does nothing (no request, no raw-key toast)', !(await has(hp, '[data-testid=topic-bulk-toast-text]')))
+      await release()
+      await hp.waitForFunction(() => document.querySelector('#__nuxt')?.__vue_app__?.config?.globalProperties?.$te?.('topic.free.free_up'), { timeout: 15000 })
+      ok('after second catalogue merges: topic card is selected', await select(hp, midCard(T2)))
+      await shiftKey(hp, 'F')
+      ok('after second catalogue merges: Shift + F frees resources ("Resources freed")',
+        await until(hp, () => /^Resources freed/.test(document.querySelector('[data-testid=topic-bulk-toast-text]')?.textContent?.trim() || ''), null, 6000),
+        await hp.evaluate(() => document.querySelector('[data-testid=topic-bulk-toast-text]')?.textContent?.trim() || ''))
+    } finally {
+      await release()
+      await ctx.close()
+    }
+  }
 
   const benign = (e) => /Failed to fetch dynamically imported module/.test(e)
   ok('no unexpected page errors', errors.filter((e) => !benign(e)).length === 0, errors)

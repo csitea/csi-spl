@@ -17,7 +17,7 @@
 // once kept a cold /issues load on the bare shell for 33 s; past the bound
 // the page renders and the catalogue merges whenever it lands.
 import { isFirstScreenRoute } from '~/utils/i18n-first-screen.mjs'
-import { boundedWait } from '~/utils/i18n-more-boot.mjs'
+import { boundedWait, markMoreReady, setMoreSplit } from '~/utils/i18n-more-boot.mjs'
 import { settingsQuerySection } from '~/utils/settings-nav.mjs'
 
 type Catalogue = Record<string, unknown>
@@ -40,6 +40,7 @@ export default defineNuxtPlugin({
   dependsOn: ['i18n:plugin'],
   async setup(nuxtApp) {
     if (import.meta.dev) return
+    setMoreSplit(Object.keys(MORE).length > 0)
     const i18n = nuxtApp.$i18n as {
       locale: { value: string }
       mergeLocaleMessage: (locale: string, messages: Catalogue) => void
@@ -67,13 +68,14 @@ export default defineNuxtPlugin({
               // the locale's root again (a new top object over the same tree)
               // is a tracked write every t() of this locale read (SPL-4356).
               i18n.setLocaleMessage(code, { ...i18n.getLocaleMessage(code) })
+              markMoreReady(code)
             } catch (e) {
               // a failed chunk is retried on the next need; keys show meanwhile
               loads.delete(code)
               console.error('[i18n-more] load failed', code, e)
             }
           })()
-        : Promise.resolve()
+        : (markMoreReady(code), Promise.resolve())
       loads.set(code, p)
       return p
     }

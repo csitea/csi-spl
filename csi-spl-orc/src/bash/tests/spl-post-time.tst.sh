@@ -17,6 +17,10 @@
 #   5. a time in `code` or a fenced block, a port, a sha -> sent unchanged
 #   6. do_spl_desk_post: the same refusal and expansion on a channel post
 #   7. do_spl_post_time: the stamps, a draft filled in, a refused draft rc 1
+#   8. SPL-7687: an ETA given only as a length ("ready in about 20 minutes",
+#      "ETA: about 1 to 1.5 hours") is refused; with a clock time in the same
+#      sentence, a relative age, or in `code` it is sent. RED CONTROL: with
+#      the ETA step taken out (the old check), the two refused posts are sent
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -112,6 +116,29 @@ SNIPPET=do_spl_post_time in_orc SPL_POST_TIME_EPOCH=$EPOCH POST_TIME_BODY='at {{
 SNIPPET=do_spl_post_time in_orc POST_TIME_BODY='at 3pm' >"$T/o" 2>&1; rc=$?
 [[ $rc != 0 ]] && grep -q 'colloquial time "3pm"' "$T/o" && ! grep -qx 'at 3pm' "$T/o" &&
   pass "7. a refused draft: rc $rc, the FATAL, no body" || fail "7. refused draft (rc $rc): $(cat "$T/o")"
+
+# --- 8. SPL-7687: an ETA is a clock time, a length alone is refused -------------------------
+send do_spl_desk_reply 'Export to PDF: ready in about 20 minutes.'; rc=$?
+refused "8. 'ready in about 20 minutes' is refused, nothing sent" \
+  'ETA as a length only "ready in about 20 minutes" - add the clock time, e.g. about 20:15Z'
+send do_spl_desk_reply $'Status: CI then deploy.\nETA: about 1 to 1.5 hours.'; rc=$?
+refused "8. 'about 1 to 1.5 hours' after ETA is refused" 'ETA as a length only "ETA: about 1 to 1.5 hours"'
+B='Export to PDF: expected by 20:15Z (about 1 h); ready in about 20 minutes, by 19:55Z.'
+send do_spl_desk_reply "$B"; rc=$?
+sent "8. a length with a clock time in the same sentence is sent" "$B"
+B='Built 7s ago, took 2h 3m; ran 457 s; n=10, 09:42Z to 09:44Z.'
+send do_spl_desk_reply "$B"; rc=$?
+sent "8. relative ages are sent" "$B"
+B='The old text said `ready in about 20 minutes`.'
+send do_spl_desk_reply "$B"; rc=$?
+sent "8. an ETA inside code is sent" "$B"
+OLD="$STUBS"
+STUBS="$OLD"$'\n''spl_post_time_eta() { :; }'
+send do_spl_desk_reply 'Export to PDF: ready in about 20 minutes.'; rc=$?
+sent "8. RED CONTROL: the old check sends 'ready in about 20 minutes'" 'Export to PDF: ready in about 20 minutes.'
+send do_spl_desk_reply 'ETA: about 1 to 1.5 hours.'; rc=$?
+sent "8. RED CONTROL: the old check sends 'ETA: about 1 to 1.5 hours'" 'ETA: about 1 to 1.5 hours.'
+STUBS="$OLD"
 
 echo "spl-post-time: $fails failure(s)"
 ((fails == 0))

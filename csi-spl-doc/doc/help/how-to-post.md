@@ -35,7 +35,9 @@ comments and issue descriptions.
    day of the post. Never write a bare `18:46` or a zone-less
    `2026-10-01 18:46`: nobody can tell which zone it meant, so it is shown
    exactly as written and reads hours off for a reader in another zone.
-   Relative ages (`7s ago`, `2h 3m`) are fine as they are.
+   Relative ages (`7s ago`, `2h 3m`) are fine as they are. An ETA is a
+   clock time (`20:15Z`); a length alone ("ready in about 20 minutes") is
+   refused (SPL-7687).
 7. Every post a human reads (a channel, a topic, a DM) adds value: a result,
    a question, a decision or a blocker. A post that is ONLY an
    acknowledgement or filler ("ack", "received", "noted", "on it", "routing

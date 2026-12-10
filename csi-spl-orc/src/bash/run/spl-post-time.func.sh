@@ -14,8 +14,12 @@
 # @description 10:45Z, 10:4xZ, 10:15-10:17Z, 09:53Z..10:23Z) or an ISO 8601
 # @description date-time with a zone (Z or +03:00). A colloquial time (3pm,
 # @description 10:45 with no zone, 13:45 EEST) is refused, never converted:
-# @description guessing the zone is the error class this removes. Text inside
-# @description `code` or a fenced block is not read (it stays as written).
+# @description guessing the zone is the error class this removes. An ETA given
+# @description only as a length ("ready in about 20 minutes", "ETA about 1 to
+# @description 1.5 hours") is refused too, unless its sentence also holds one
+# @description of those clock times (SPL-7687): a promise is a clock time.
+# @description Relative ages (7s ago, 2h 3m) pass. Text inside `code` or a
+# @description fenced block is not read (it stays as written).
 # @description do_spl_desk_reply and do_spl_desk_post run the same filter
 # @description (spl_post_time_apply) before every other check: FATAL, nothing
 # @description sent. This action runs it on a draft and prints the result.
@@ -101,6 +105,8 @@ spl_post_time_check() {
     < <(grep -oE '\{\{(NOW|TODAY)[A-Z_]*\}\}' <<<"$prose" | sort -u)
   while IFS= read -r line; do [[ -n "$line" ]] && bad+=("colloquial time \"$line\""); done \
     < <(spl_post_time_loose "$prose")
+  while IFS= read -r line; do [[ -n "$line" ]] && bad+=("ETA as a length only \"$line\" - add the clock time, e.g. about 20:15Z"); done \
+    < <(spl_post_time_eta "$1")
   (( ${#bad[@]} == 0 )) && return 0
   for line in "${bad[@]}"; do do_log "FATAL post time: $line"; done
   do_log "FATAL nothing was sent: write a time the reader's clock can show - {{NOW_UTC}}, {{TODAY_UTC}} or {{NOW_ISO}} (the machine fills it in), a short UTC time (10:45Z, 07:05:30Z, 10:4xZ, 10:15-10:17Z, 09:53Z..10:23Z) or an ISO date-time with a zone (2026-10-25T10:15:30Z, +03:00); never a local hour. Not a clock time? Put it in \`code\` (how-to-post.md section 4, spec 157 Rule 6)"
@@ -115,6 +121,22 @@ spl_post_time_prose() {
   awk '/^[[:space:]]*(```|~~~)/ { fence = !fence; next } !fence' <<<"$1" |
     sed -E 's/`[^`]*`//g' |
     sed -E "s/${iso}//g; s/${t}Z?(-|\.\.)${t}Z//g; s/${t}Z//g"
+}
+
+# spl_post_time_eta <body>: each ETA given only as a length, one per line
+# (SPL-7687). Per sentence of the prose (fences and `code` skipped): an ETA
+# cue (ETA, ready in, done in, live in, in about, within, takes about), then a
+# length (20 min, 1 to 1.5 hours, 2-3 h), and no clock time in the same
+# sentence (a short UTC time, an ISO date-time with a zone, a {{NOW_*}} token).
+spl_post_time_eta() {
+  local cue='\b(ETA|ready in|done in|live in|in about|within|takes about)\b'
+  local n='[0-9]+([.,][0-9]+)?'
+  local len="${n}([[:space:]]*(to|-)[[:space:]]*${n})?[[:space:]]*(min|mins|minutes?|h|hrs?|hours?)\b"
+  local clock='[0-9]{1,2}:[0-5][0-9x](:[0-5][0-9](\.[0-9]+)?)?(Z|[+-][0-9]{2}:?[0-9]{2})|\{\{(NOW|TODAY)_[A-Z]+\}\}'
+  awk '/^[[:space:]]*(```|~~~)/ { fence = !fence; next } !fence' <<<"$1" |
+    sed -E 's/`[^`]*`//g; s/([.!?;])([[:space:]]|$)/\1\n/g' |
+    grep -iE "${cue}.*${len}" | grep -vE "$clock" | grep -oiE "${cue}.*${len}"
+  return 0
 }
 
 # spl_post_time_loose <prose>: each colloquial time left in it, one per line:

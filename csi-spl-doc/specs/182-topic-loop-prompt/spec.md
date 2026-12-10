@@ -2278,10 +2278,14 @@ is.
    one column; nothing is wider than 390 px. Save / Cancel on the form and
    Add loop on the list are docked at the sheet's bottom, above the
    on-screen keyboard (`--kb-inset` on iOS; Android shrinks the page,
-   `interactive-widget=resizes-content`). The grip reorders by touch as
-   before.
+   `interactive-widget=resizes-content`). On iOS the sheet also pads its
+   bottom by `--kb-inset`, so its last fields (`daily_at`, the work window)
+   scroll above the keyboard and the docked Save. The grip reorders by touch
+   as before.
 3. **Delete asks first on a phone** (`UiConfirm`: the loop's title, one
-   sentence, Cancel / Delete); a desktop deletes at once, as before.
+   sentence, Cancel / Delete); a desktop deletes at once, as before. A refused
+   delete says why inside the confirm (it covers the sheet's error line);
+   Cancel, and the next ask, clear it.
 4. **Channel loops** (section 9) get their phone entry with row C3, which is
    not built (no channel loops route or WUI on `origin/master` `afdce0d49e`:
    `git grep -n "channel_loops\|ChannelLoop" origin/master -- csi-spl-api/src/go/spool-hub-api/internal/hub/ csi-spl-wui/src | wc -l` -> 0).
@@ -2289,7 +2293,9 @@ is.
    opens on a phone, and reuses this sheet.
 5. **Test:** `csi-spl-wui/tests/e2e/topic-loops-phone.test.mjs` (390 x 844,
    `isMobile` + `hasTouch`, touchscreen taps: open the entry, add a loop, edit
-   its prompt, reorder two by a touch drag, pause, delete with confirm; the
-   desktop unchanged at 1440 px).
+   its prompt, reorder two by a touch drag, pause, delete with confirm, a
+   refused delete's error in the confirm; the last fields above the iOS
+   keyboard at 390 x 844 and 360 x 780; no entry for a viewer who may not
+   change loops; the desktop unchanged at 1440 px).
 
 <!-- version: 0.11 · updated: 2026-11-26 · last-edit: 2026-11-26T13:30:00Z -->

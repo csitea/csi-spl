@@ -19,6 +19,11 @@
 //   8  every row button and grip is a 44 px target
 //   9  the desktop is unchanged: no header button at 1440 px, the card menu
 //      still opens the dialog, and its Delete removes at once (no confirm)
+//  10  a viewer who may not change loops (policy admins, a developer, not
+//      the starter) gets no header button
+// R7 a-341: 3 also scrolls the sheet's last fields (daily_at, the work
+// window) above the iOS keyboard and Save at 390 x 844 and 360 x 780; 7 also
+// shows a refused delete's error in the confirm, cleared on the next ask.
 //
 // Run:
 //   node tests/e2e/topic-loops-phone.test.mjs
@@ -111,21 +116,37 @@ async function touchDrag(p, from, to, steps = 10) {
   await cdp.detach()
 }
 
-async function openPage(browser, width, height, phone) {
+async function openPage(browser, width, height, phone, policy = 'everyone') {
   const p = await browser.newPage()
   const errors = []
   p.on('pageerror', (e) => errors.push(String(e).slice(0, 200)))
   await p.setViewport({ width, height, isMobile: phone, hasTouch: phone })
-  await p.evaluateOnNewDocument((claims) => {
+  await p.evaluateOnNewDocument((claims, policy) => {
     try {
       localStorage.setItem('spool.mock.session', JSON.stringify(claims))
-      localStorage.setItem('spool.mock.archive_policy', 'everyone')
+      localStorage.setItem('spool.mock.archive_policy', policy)
       localStorage.setItem('spool.mock.role', 'developer')
     } catch { /* about:blank */ }
-  }, CLAIMS)
+  }, CLAIMS, policy)
   await p.goto(`${srv.base}/`, { waitUntil: 'load', timeout: NAV })
   await p.waitForSelector('[data-testid=sidebar-rail]', { timeout: NAV })
   return { p, errors }
+}
+
+/** iOS keyboard (--kb-inset 320 px), the sheet scrolled to its end: the last fields and Save */
+async function bottomFields(p) {
+  await p.evaluate(() => document.documentElement.style.setProperty('--kb-inset', '320px'))
+  await sleep(150)
+  const r = await p.evaluate(() => {
+    for (const b of document.querySelectorAll('[data-testid=ui-dialog-body]')) b.scrollTop = b.scrollHeight
+    const at = (id) => {
+      const e = document.querySelector(`[data-testid=${id}]`)?.getBoundingClientRect()
+      return e ? { top: Math.round(e.top), bottom: Math.round(e.bottom) } : null
+    }
+    return { daily: at('topic-loops-daily-at'), from: at('topic-loops-window-from'), tz: at('topic-loops-window-tz'), save: at('topic-loops-save') }
+  })
+  await p.evaluate(() => document.documentElement.style.setProperty('--kb-inset', '0px'))
+  return r
 }
 
 const push = (p, to) => p.evaluate(async (to) => {
@@ -199,6 +220,21 @@ try {
     await sleep(150)
     const kb = await rect(p, '[data-testid=topic-loops-save]')
     ok('3 iOS keyboard (--kb-inset 320 px): Save sits above it', kb && kb.bottom <= H - 320 + 1 && kb.top >= 0, kb)
+    /* R7 a-341 W1: the last fields (daily_at, the work window) scroll above
+       the keyboard and the docked Save, at 390 x 844 and at 360 x 780 */
+    await tap(p, '[data-testid=topic-loops-trigger-every_n_minutes]')
+    await tap(p, '[data-testid=topic-loops-window-on]')
+    for (const [w, h] of [[W, H], [360, 780]]) {
+      await p.setViewport({ width: w, height: h, isMobile: true, hasTouch: true })
+      await sleep(400)
+      const low = await bottomFields(p)
+      ok(`3 iOS keyboard at ${w} x ${h}: scrolled down, daily_at and the work window sit above Save`,
+        low && low.save && ['daily', 'from', 'tz'].every((k) => low[k] && low[k].bottom <= low.save.top + 1 && low[k].bottom <= h - 320 + 1), low)
+    }
+    await p.setViewport({ width: W, height: H, isMobile: true, hasTouch: true })
+    await sleep(400)
+    await tap(p, '[data-testid=topic-loops-window-on]')
+    await tap(p, '[data-testid=topic-loops-trigger-after_human_reply]')
     await p.evaluate(() => document.documentElement.style.setProperty('--kb-inset', '0px'))
     /* Android: the page itself ends at the keyboard (resizes-content) */
     await p.setViewport({ width: W, height: 480, isMobile: true, hasTouch: true })
@@ -252,11 +288,21 @@ try {
     ok('7 Delete asks first on a phone', asked && (await prompts(p)).length === 2, { asked, rows: await prompts(p) })
     if (asked) {
       await shot(p, 'confirm')
+      /* R7 a-341 W2: a refused delete says why in the confirm; Cancel clears it */
+      await p.evaluate(() => localStorage.setItem('spool.mock.loops-fault', JSON.stringify('not_allowed')))
+      await tap(p, '[data-testid=topic-loops-delete-confirm-confirm]')
+      await sleep(400)
+      const refused = await text(p, '[data-testid=topic-loops-delete-confirm-error]')
+      await p.evaluate(() => localStorage.removeItem('spool.mock.loops-fault'))
+      ok('7 a refused delete shows its error in the confirm and keeps the loop',
+        Boolean(refused) && !refused.includes('feed.') && (await prompts(p)).length === 2, { refused, rows: await prompts(p) })
       await tap(p, '[data-testid=topic-loops-delete-confirm-cancel]')
       await sleep(300)
       ok('7 Cancel keeps the loop and the sheet', (await prompts(p)).length === 2 && Boolean(await rect(p, '[data-testid=topic-loops-list]')), await prompts(p))
       await tap(p, '[data-testid=topic-loops-delete]', 0)
       await p.waitForSelector('[data-testid=topic-loops-delete-confirm-confirm]', { timeout: 4000 })
+      ok('7 asked again, the confirm carries no stale error', (await p.$('[data-testid=topic-loops-delete-confirm-error]')) === null
+        && (await p.$('[data-testid=topic-loops-error]')) === null)
       await tap(p, '[data-testid=topic-loops-delete-confirm-confirm]')
       await sleep(600)
       ok('7 Delete removes that loop', (await prompts(p)).join('|') === 'first loop, edited', await prompts(p))
@@ -285,6 +331,15 @@ try {
   const benign = (e) => /Failed to fetch dynamically imported module/.test(e)
   ok('phone: no unexpected page errors', errors.filter((e) => !benign(e)).length === 0, errors)
   await p.close()
+
+  /* ---- 10. R7 a-341 N2: a viewer who may not change loops gets no button
+     (archive policy admins, a developer, not the topic's starter) -------- */
+  const no = await openPage(browser, W, H, true, 'admins')
+  await push(no.p, `/lobby?topic=${LIVE}`)
+  await no.p.waitForSelector('[data-test=topic-section] [data-test=topic-head-row2]', { timeout: 15000 })
+  await sleep(800)
+  ok('10 a phone viewer without the right gets no Discussion loops… button', (await no.p.$(ENTRY)) === null)
+  await no.p.close()
 
   /* ---- 9. the desktop is unchanged ------------------------------------ */
   const d = await openPage(browser, 1440, 900, false)

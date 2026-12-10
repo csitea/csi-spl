@@ -13,6 +13,7 @@
     :confirm-label="t('feed.topic_loops.delete')"
     :busy-label="t('feed.loop_delete.busy')"
     :busy="busy"
+    :error="error"
     @update:open="(v: boolean) => { if (!v) emit('cancel') }"
     @confirm="emit('confirm')"
   >
@@ -24,7 +25,7 @@
 <script setup lang="ts">
 import UiConfirm from '~/components/UiConfirm.vue'
 
-defineProps<{ name: string, busy?: boolean }>()
+defineProps<{ name: string, busy?: boolean, error?: string }>()
 const emit = defineEmits<{ cancel: [], confirm: [] }>()
 const { t, te } = useI18n({ useScope: 'global' })
 const ready = computed(() => te('feed.loop_delete.title'))

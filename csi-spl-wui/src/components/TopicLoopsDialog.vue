@@ -237,7 +237,8 @@
       v-if="confirmLoop"
       :name="loopTitle(confirmLoop, t, locale)"
       :busy="busy"
-      @cancel="confirmLoop = null"
+      :error="error ? t(error) : ''"
+      @cancel="cancelRemove"
       @confirm="confirmRemove"
     />
   </UiDialog>
@@ -391,8 +392,15 @@ function remove(l: TopicLoop) {
 const phone = usePhone()
 const confirmLoop = ref<TopicLoop | null>(null)
 function askRemove(l: TopicLoop) {
-  if (phone.value) confirmLoop.value = l
-  else remove(l)
+  if (!phone.value) return remove(l)
+  error.value = ''
+  confirmLoop.value = l
+}
+/* R7 a-341 W2: a refused delete says why inside the confirm, which covers the
+   sheet (and its error line); Cancel clears it */
+function cancelRemove() {
+  error.value = ''
+  confirmLoop.value = null
 }
 async function confirmRemove() {
   const l = confirmLoop.value
@@ -441,7 +449,10 @@ function onFrame(f: unknown) {
   if (next && !busy.value) loops.value = next as TopicLoop[]
 }
 
-watch(() => [props.open, props.taskId], ([open]) => { if (open) void load() })
+watch(() => [props.open, props.taskId], ([open]) => {
+  confirmLoop.value = null
+  if (open) void load()
+})
 onMounted(() => { if (props.open) void load() })
 let offFrame: () => void = () => {}
 if (import.meta.client) {
@@ -526,7 +537,10 @@ onUnmounted(() => offFrame())
    on iOS (useKeyboardInset); Android shrinks the page itself
    (interactive-widget=resizes-content), so the dock follows it */
 @media (max-width: 600px) {
-  .topic-loops { padding: 12px 12px 0; }
+  /* R7 a-341 W1: on iOS the keyboard covers the sheet's bottom without
+     shrinking it; the padding lets the last fields (daily_at, the work
+     window) scroll above it and the docked Save (Android: 0, as before) */
+  .topic-loops { padding: 12px 12px var(--kb-inset, 0px); }
   .topic-loops__field textarea { height: 22vh; }
   .topic-loops__trigger-group { grid-template-columns: minmax(0, 1fr); }
   .topic-loops__trigger-btn { min-height: var(--tap, 44px); }

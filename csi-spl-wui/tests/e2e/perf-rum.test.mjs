@@ -23,6 +23,12 @@
 //   type_next_paint, inp, scroll_jank, with the right device; a sample has
 //   only the allowed fields, and no batch carries a message id, a task id, an
 //   agent id or any text that was typed or received.
+//   The usage counter (SPL-7607, spec 027 ui-usage-counter.md section 2) rides
+//   on the collector's start and beacons to its own endpoint,
+//   /v1/perf/ui-counts, on pagehide: the samples shape is checked on the
+//   samples endpoint only; any other beacon must be that counter, its body
+//   {"counts": {"<key>": <n>}} and nothing else; the no-id-or-text check
+//   reads every body, the counter's included.
 //   The phone opens /channel/alerts on the feed with the section strip (the
 //   rail) on top (SPL-3785), so load_rail is timed there too, and on / where
 //   the phone opens on the full rail.
@@ -39,6 +45,8 @@ const PATH = '/channel/alerts'
 const SWITCH_TO = '/lobby'
 const TYPED = 'perf-typed-secret-7'
 const OTHER = 'perf-other-secret-9'
+const SAMPLES_PATH = '/v1/perf/samples'
+const COUNTS_PATH = '/v1/perf/ui-counts'
 const FIELDS = new Set(['session_id', 'metric', 'value_ms', 'device', 'outcome', 'build', 'view', 'cache', 'hidden_s', 'net', 'ratio', 'clock_err_ms'])
 
 const results = []
@@ -69,7 +77,7 @@ async function launch() {
 function pageShims() {
   const T = { beacons: [] }
   window.__perfT = T
-  navigator.sendBeacon = (_url, body) => { T.beacons.push(String(body)); return true }
+  navigator.sendBeacon = (url, body) => { T.beacons.push({ url: String(url), body: String(body) }); return true }
   const st = window.setTimeout.bind(window)
   window.setTimeout = (fn, ms, ...a) => st(fn, ms === 30000 ? 400 : ms, ...a)
 }
@@ -130,23 +138,42 @@ async function untilPosted(page, want, max = 8000) {
   while (Date.now() < end && !want.every((m) => posted(page).has(m))) await sleep(100)
 }
 
-/** pagehide (the final beacon), then every sample the page sent, and whether every body had the wire shape. */
+/** The usage counter's body (spec 027 ui-usage-counter.md section 2): {"counts": {"<key>": 1..1000}} and nothing else. */
+function countsBodyOk(body) {
+  try {
+    const j = JSON.parse(body)
+    const keys = Object.keys(j)
+    if (keys.length !== 1 || keys[0] !== 'counts' || !j.counts || typeof j.counts !== 'object' || Array.isArray(j.counts)) return false
+    return Object.values(j.counts).every((n) => Number.isInteger(n) && n >= 1 && n <= 1000)
+  } catch { return false }
+}
+
+const pathOf = (url) => new URL(url, 'http://beacon.invalid').pathname
+
+/**
+ * pagehide (the final beacons), then every sample the page sent, whether every
+ * samples body had the wire shape, and the beacons that are neither samples
+ * nor the usage counter's (its own endpoint and body). `bodies` is every body.
+ */
 async function collect(page) {
   await page.p.evaluate(() => window.dispatchEvent(new Event('pagehide')))
   await sleep(300)
   const beacons = await page.p.evaluate(() => window.__perfT.beacons)
-  const bodies = [...page.posts, ...beacons]
+  const toSamples = beacons.filter((b) => pathOf(b.url) === SAMPLES_PATH).map((b) => b.body)
+  const others = beacons.filter((b) => pathOf(b.url) !== SAMPLES_PATH)
+  const strangers = others.filter((b) => pathOf(b.url) !== COUNTS_PATH || !countsBodyOk(b.body))
+  const rumBodies = [...page.posts, ...toSamples]
   const samples = []
   let shapeOk = true
-  for (const b of bodies) {
+  for (const b of rumBodies) {
     try {
       const j = JSON.parse(b)
       if (Object.keys(j).some((k) => k !== 'samples' && k !== 'dropped')) shapeOk = false
       for (const s of j.samples || []) samples.push(s)
     } catch { shapeOk = false }
   }
-  console.log(`  ${page.tag}: ${page.posts.length} POST + ${beacons.length} beacon, ${samples.length} samples: ${[...new Set(samples.map((s) => s.metric))].join(' ')}`)
-  return { bodies, samples, shapeOk }
+  console.log(`  ${page.tag}: ${page.posts.length} POST + ${toSamples.length} samples beacon + ${others.length} other beacon, ${samples.length} samples: ${[...new Set(samples.map((s) => s.metric))].join(' ')}`)
+  return { bodies: [...rumBodies, ...others.map((b) => b.body)], samples, shapeOk, strangers }
 }
 
 async function run(browser, base, phone) {
@@ -217,7 +244,7 @@ async function run(browser, base, phone) {
     }
     return ids.filter((x) => x.length >= 8)
   })
-  const { bodies, samples, shapeOk } = await collect(page)
+  const { bodies, samples, shapeOk, strangers } = await collect(page)
   await page.ctx.close()
 
   const by = (m) => samples.filter((s) => s.metric === m)
@@ -233,6 +260,7 @@ async function run(browser, base, phone) {
   ok(`${tag}: deliver_visible carries its clock error bound`, dv.length > 0 && dv.every((s) => Number.isInteger(s.clock_err_ms) && s.clock_err_ms <= 250), dv)
   const extra = samples.filter((s) => Object.keys(s).some((k) => !FIELDS.has(k)))
   ok(`${tag}: every sample has only the allowed fields; bodies are {samples, dropped}`, shapeOk && extra.length === 0, extra.slice(0, 2))
+  ok(`${tag}: every other beacon is the usage counter's: ${COUNTS_PATH}, body {counts} only`, strangers.length === 0, strangers.slice(0, 2))
   const all = bodies.join('\n')
   const leaked = [TYPED, OTHER, 'HUM-', 'alerts', 'lobby', '/channel', ...secrets].filter((x) => all.includes(x))
   ok(`${tag}: no id or text in any batch (${secrets.length} store ids checked)`, leaked.length === 0 && secrets.length > 0, leaked.slice(0, 3))
@@ -244,10 +272,11 @@ async function railRun(browser, base) {
   const page = await openPage(browser, base, true, '/')
   await page.p.waitForSelector('[data-testid=sidebar-tab-flow]', { visible: true, timeout: NAV_TIMEOUT })
   await untilPosted(page, ['load_rail'])
-  const { samples } = await collect(page)
+  const { samples, strangers } = await collect(page)
   await page.ctx.close()
   const rail = samples.filter((s) => s.metric === 'load_rail')
   ok('phone on /: load_rail in a captured batch, device=phone, with its cache', rail.length === 1 && rail[0].device === 'phone' && ['cold', 'warm'].includes(rail[0].cache), rail)
+  ok(`phone on /: every other beacon is the usage counter's: ${COUNTS_PATH}, body {counts} only`, strangers.length === 0, strangers.slice(0, 2))
   ok('phone on /: no page error', page.errors.length === 0, page.errors.slice(0, 3))
 }
 

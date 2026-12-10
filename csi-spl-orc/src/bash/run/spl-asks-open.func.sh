@@ -112,14 +112,20 @@ spl_asks_discussion_ok() {
     { do_log "FATAL ASK_DISCUSSION must be the owner topic id (a full lowercase UUID), got '$ASK_DISCUSSION'" >&2; return 1; }
 }
 
-# `spool ask put` of one journal record, the hub's answer on stdout. No
-# discussion sends no flag: a box whose spool binary predates it keeps syncing.
+# `spool ask put` of one journal record, the hub's answer on stdout. Empty
+# discussion or source_msg_ids sends no flag: a box whose spool binary predates
+# it keeps syncing.
 spl_asks_put_rec() {  # RECORD-JSON
-  local disc
+  local disc sm
+  local -a extra=()
   disc="$(jq -r '.discussion // ""' <<<"$1")"
+  [[ -n "$disc" ]] && extra+=(--discussion "$disc")
+  while IFS= read -r sm; do
+    [[ -n "$sm" ]] && extra+=(--source-msg "$sm")
+  done < <(jq -r 'if (.source_msg_ids | type) == "array" then .source_msg_ids[] else empty end' <<<"$1")
   spl_asks_hub put --fleet "$LANE_FLEET" --id "$(jq -r '.ask_id' <<<"$1")" --kind "$(jq -r '.kind' <<<"$1")" \
     --role "$(jq -r '.role // "orch"' <<<"$1")" --from "$(jq -r '.from' <<<"$1")" --topic "$(jq -r '.topic' <<<"$1")" \
-    --summary "$(jq -r '.summary' <<<"$1")" --deadline "$(jq -r '.deadline_at // ""' <<<"$1")" ${disc:+--discussion "$disc"}
+    --summary "$(jq -r '.summary' <<<"$1")" --deadline "$(jq -r '.deadline_at // ""' <<<"$1")" "${extra[@]}"
 }
 
 # The hub's own words for a refusal: its last non-empty output line, one line.
@@ -211,12 +217,12 @@ spl_asks_mirror() {
     printf '%s\n' "$rec" | _spool_ask_write "$id" &&
       _spool_ask_log mirror "$id" hub "$(jq -r '.state' <<<"$rec")"
   done < <(jq -r --slurpfile loc <(spool_ask_journal_list) '
-    # the hub omits empty fields: compare them as "" so an unchanged row is not rewritten
-    def key: [.state, (.raised_n // 0), (.acked_by // ""), (.closed_by // ""), (.escalated_at // ""), (.discussion // "")];
+    # the hub omits empty fields: compare them as "" / [] so an unchanged row is not rewritten
+    def key: [.state, (.raised_n // 0), (.acked_by // ""), (.closed_by // ""), (.escalated_at // ""), (.discussion // ""), (.source_msg_ids // [])];
     ($loc | map(select(type == "object" and (.ask_id | type) == "string") | {key: .ask_id, value: .}) | from_entries) as $j
     | .[] | select((.ask_id | type) == "string") | . as $row | $j[$row.ask_id] as $cur
     | select($cur == null or ($cur.synced != false and ($cur | key) != ($row | key)))
-    | "\($row.ask_id) \($row | {ask_id, role: (.role // "orch"), kind, from, to: "", topic, summary, deadline_at: (.deadline_at // ""), discussion: (.discussion // ""), state,
+    | "\($row.ask_id) \($row | {ask_id, role: (.role // "orch"), kind, from, to: "", topic, summary, deadline_at: (.deadline_at // ""), discussion: (.discussion // ""), source_msg_ids: (.source_msg_ids // []), state,
             acked_by: (.acked_by // ""), closed_by: (.closed_by // ""), reason: (.reason // ""),
             raised_n, raised_at: (.raised_at // ""), escalated_at: (.escalated_at // ""),
             created_at, updated_at, synced: true} | tojson)"' <<<"$1")

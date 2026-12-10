@@ -134,7 +134,7 @@ spool_ask_source_msgs_json() {  # LIST
 }
 
 spool_ask_journal_open() {  # ID KIND FROM TO TOPIC SUMMARY [DEADLINE] [DISCUSSION] [SOURCE_MSGS]
-  local id="$1" f now src_raw="${9:-${SPOOL_ASK_SOURCE_MSGS:-}}" src_json
+  local id="$1" f now src_raw="${9:-}" src_json
   [[ "$id" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] || { echo "spool-asks: bad ask id '$id'" >&2; return 2; }
   spool_ask_topic_ok "$5" || return 2
   spool_ask_source_msgs_ok "$src_raw" || return 2

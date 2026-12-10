@@ -67,9 +67,12 @@
 #      and kept for the retry; spool-send.sh refuses a 65-char ask topic
 #      before anything is sent, a 64-char one goes; do_spl_ask_put refuses
 #      it too; a note on that topic is no ask and still goes
-#  19. spec 195 G8 (SPL-7648): spool_ask_journal_open records source_msg_ids
-#      from its 9th arg or SPOOL_ASK_SOURCE_MSGS (deduped in order), defaults
-#      to [], and refuses a bad source msg id before writing the journal
+#  19. spec 195 G8 (SPL-7648): ASK_SOURCE_MSGS / SPOOL_ASK_SOURCE_MSGS on
+#      do_spl_ask_put reaches the journal and `spool ask put --source-msg`
+#      (also after hub-down replay and on another machine's mirror); empty
+#      sends no --source-msg flag (CONTROL, older spool binaries keep syncing);
+#      spool_ask_journal_open takes arg 9 only (ignores ambient env, N1) and
+#      refuses a bad source msg id before writing the journal
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -93,9 +96,10 @@ import json, os, re, sys, time
 if os.environ.get("HUB_DOWN") == "1":
     print("dial: connection refused", file=sys.stderr); sys.exit(1)
 a = sys.argv[1:]
-assert a[0] == "ask"; op = a[1]; kv = {}; i = 2
+assert a[0] == "ask"; op = a[1]; kv = {}; sms = []; i = 2
 while i < len(a):
     if a[i] == "--all": kv["all"] = True; i += 1
+    elif a[i] == "--source-msg": sms.append(a[i + 1]); i += 2
     else: kv[a[i][2:]] = a[i + 1]; i += 2
 path = os.path.join(os.environ["HUB_DIR"], kv["fleet"] + ".json")
 rows = json.load(open(path)) if os.path.exists(path) else []
@@ -107,6 +111,7 @@ def out(r):
     for k in ("c", "u", "r", "e"): o.pop(k, None)
     for k in ("deadline_at", "acked_by", "closed_by", "reason", "raised_at", "escalated_at", "discussion"):  # the hub's omitempty
         if o.get(k) == "": o.pop(k)
+    if not o.get("source_msg_ids"): o.pop("source_msg_ids", None)
     return o
 def save(): json.dump(rows, open(path, "w"))
 box = os.environ.get("SPOOL_DESK_BOX", "box-desk")
@@ -120,10 +125,13 @@ if op == "put":
         print("hub refused: bad_frame (400): topic must be a task id ([A-Za-z0-9_-], up to 64)", file=sys.stderr); sys.exit(1)
     for r in rows:
         if r["ask_id"] == kv["id"]:
-            if kv.get("discussion") and not r.get("discussion"): r["discussion"] = kv["discussion"]; save()  # fills NULL, never overwrites (spec 150 B10b)
+            changed = False
+            if kv.get("discussion") and not r.get("discussion"): r["discussion"] = kv["discussion"]; changed = True  # fills NULL, never overwrites (spec 150 B10b)
+            if sms and not r.get("source_msg_ids"): r["source_msg_ids"] = list(dict.fromkeys(sms)); changed = True  # fills empty, never overwrites (spec 195 G8)
+            if changed: save()
             print(json.dumps({"fleet": kv["fleet"], "created": False, "asks": [out(r)]})); sys.exit(0)
     r = {"ask_id": kv["id"], "role": kv.get("role") or "orch", "kind": kv["kind"], "from": kv["from"], "topic": kv.get("topic", ""), "summary": kv.get("summary", ""),
-         "deadline_at": kv.get("deadline", ""), "discussion": kv.get("discussion", ""), "state": "open", "acked_by": "", "closed_by": "", "reason": "",
+         "deadline_at": kv.get("deadline", ""), "discussion": kv.get("discussion", ""), "source_msg_ids": list(dict.fromkeys(sms)), "state": "open", "acked_by": "", "closed_by": "", "reason": "",
          "raised_n": 0, "writer_box": box, "c": now, "u": now}
     rows.append(r); save()
     print(json.dumps({"fleet": kv["fleet"], "created": True, "asks": [out(r)]})); sys.exit(0)
@@ -885,41 +893,82 @@ rc=0; out="$(on tr do_spl_ask_put ASK_ID=7536aaaa-0000-4000-8000-000000000002 AS
 [[ $rc != 0 && "$out" == *"is 65 chars"* && -z "$(jrn tr 7536aaaa-0000-4000-8000-000000000002)" ]] &&
   pass "18. do_spl_ask_put refuses a 65-char topic before the journal" || fail "18. ask_put long topic: rc $rc: $out"
 
-# 19. spec 195 G8 (SPL-7648): source_msg_ids in the local ask journal ----------
-mkdir -p "$T/sm/spool/dispatch"
-printf 'LEASE_ORCH=c-001\nLEASE_FLEET=smsg\n' >"$T/sm/spool/dispatch/lease.conf"
+# 19. spec 195 G8 (SPL-7648): source_msg_ids through journal, sync and mirror ---
+for m in sm sn; do
+  mkdir -p "$T/$m/spool/dispatch"
+  printf 'LEASE_ORCH=c-001\nLEASE_FLEET=smsg\n' >"$T/$m/spool/dispatch/lease.conf"
+done
 SM1=19500001-0000-4000-8000-000000000001
 SM2=19500002-0000-4000-8000-000000000002
 SA1=1950aaaa-0000-4000-8000-000000000001
 SA2=1950aaaa-0000-4000-8000-000000000002
 SA3=1950aaaa-0000-4000-8000-000000000003
 SA4=1950aaaa-0000-4000-8000-000000000004
-on sm 'source "'"$PROJ_ROOT"'/src/bash/features/spawn-agents/lib/spool-asks.inc.sh"
-  spool_ask_journal_open "'"$SA1"'" task c-003@box-desk c-001 dispatch-s195 "with sources" "" "" "'"$SM1,$SM2,$SM1"'"' >/dev/null 2>&1
-got="$(jrn sm "$SA1" | jq -c .source_msg_ids 2>/dev/null)"
-[[ "$got" == "[\"$SM1\",\"$SM2\"]" ]] &&
-  pass "19. spool_ask_journal_open records deduplicated source_msg_ids in order from arg 9" ||
-  fail "19. arg 9 source_msg_ids: $got (rec: $(jrn sm "$SA1"))"
+SA5=1950aaaa-0000-4000-8000-000000000005
+SA6=1950aaaa-0000-4000-8000-000000000006
+SA7=1950aaaa-0000-4000-8000-000000000007
+smsg_row() { jq -c --arg i "$1" '.[] | select(.ask_id == $i) | (.source_msg_ids // [])' "$T/hub/smsg.json" 2>/dev/null; }
 
-on sm 'source "'"$PROJ_ROOT"'/src/bash/features/spawn-agents/lib/spool-asks.inc.sh"
-  SPOOL_ASK_SOURCE_MSGS="'"$SM2 $SM1"'" spool_ask_journal_open "'"$SA2"'" task c-003@box-desk c-001 dispatch-s195 "env sources"' >/dev/null 2>&1
-got="$(jrn sm "$SA2" | jq -c .source_msg_ids 2>/dev/null)"
-[[ "$got" == "[\"$SM2\",\"$SM1\"]" ]] &&
-  pass "19. SPOOL_ASK_SOURCE_MSGS env var reaches the journal record in order" ||
-  fail "19. env source_msg_ids: $got"
+on sm do_spl_ask_put ASK_ID="$SA1" ASK_KIND=task ASK_FROM=c-003 ASK_TOPIC=dispatch-s195 ASK_SUMMARY="with sources" ASK_SOURCE_MSGS="$SM1,$SM2,$SM1" >/dev/null 2>&1
+if [[ "$(jrn sm "$SA1" | jq -c .source_msg_ids 2>/dev/null)" == "[\"$SM1\",\"$SM2\"]" &&
+      "$(smsg_row "$SA1")" == "[\"$SM1\",\"$SM2\"]" &&
+      "$(dputs "$SA1")" == *"--source-msg $SM1 --source-msg $SM2"* ]]; then
+  pass "19. ASK_SOURCE_MSGS reaches the journal and hub via put --source-msg (deduped in order)"
+else
+  fail "19. ASK_SOURCE_MSGS sync: journal $(jrn sm "$SA1") hub $(smsg_row "$SA1") args $(dputs "$SA1")"
+fi
 
-on sm 'source "'"$PROJ_ROOT"'/src/bash/features/spawn-agents/lib/spool-asks.inc.sh"
-  spool_ask_journal_open "'"$SA3"'" task c-003@box-desk c-001 dispatch-s195 "no sources"' >/dev/null 2>&1
-got="$(jrn sm "$SA3" | jq -c .source_msg_ids 2>/dev/null)"
-[[ "$got" == "[]" ]] &&
-  pass "19. CONTROL: no source msgs writes source_msg_ids []" ||
-  fail "19. default source_msg_ids: $got"
+on sm do_spl_ask_put ASK_ID="$SA2" ASK_KIND=task ASK_FROM=c-003 ASK_TOPIC=dispatch-s195 ASK_SUMMARY="env sources" SPOOL_ASK_SOURCE_MSGS="$SM2 $SM1" >/dev/null 2>&1
+if [[ "$(jrn sm "$SA2" | jq -c .source_msg_ids 2>/dev/null)" == "[\"$SM2\",\"$SM1\"]" &&
+      "$(smsg_row "$SA2")" == "[\"$SM2\",\"$SM1\"]" &&
+      "$(dputs "$SA2")" == *"--source-msg $SM2 --source-msg $SM1"* ]]; then
+  pass "19. SPOOL_ASK_SOURCE_MSGS in do_spl_ask_put reaches the journal and hub in order"
+else
+  fail "19. SPOOL_ASK_SOURCE_MSGS sync: journal $(jrn sm "$SA2") hub $(smsg_row "$SA2") args $(dputs "$SA2")"
+fi
+
+on sm do_spl_ask_put ASK_ID="$SA3" ASK_KIND=task ASK_FROM=c-003 ASK_TOPIC=dispatch-s195 ASK_SUMMARY="no sources" >/dev/null 2>&1
+if [[ -n "$(dputs "$SA3")" && "$(dputs "$SA3")" != *--source-msg* && "$(jrn sm "$SA3" | jq -c .source_msg_ids 2>/dev/null)" == "[]" ]]; then
+  pass "19. CONTROL: no source msgs sends no --source-msg flag (older spool binaries keep syncing)"
+else
+  fail "19. empty source_msg_ids: args $(dputs "$SA3") journal $(jrn sm "$SA3")"
+fi
+
+on sm do_spl_ask_put ASK_ID="$SA5" ASK_KIND=task ASK_FROM=c-003 ASK_TOPIC=dispatch-s195 ASK_SUMMARY="hub down" ASK_SOURCE_MSGS="$SM1,$SM2" HUB_DOWN=1 >/dev/null 2>&1
+held="$(jrn sm "$SA5" | jq -c '[.source_msg_ids, .synced]')"
+on sm do_spl_asks_sync >/dev/null 2>&1
+if [[ "$held" == "[[\"$SM1\",\"$SM2\"],false]" && "$(smsg_row "$SA5")" == "[\"$SM1\",\"$SM2\"]" && "$(jrn sm "$SA5" | jq -r .synced)" == true ]]; then
+  pass "19. hub down at put: journal holds source_msg_ids, next sync pushes --source-msg to the hub"
+else
+  fail "19. hub-down replay: held $held hub $(smsg_row "$SA5") journal $(jrn sm "$SA5")"
+fi
+
+on sn do_spl_asks_open >/dev/null 2>&1
+if [[ "$(jrn sn "$SA1" | jq -c .source_msg_ids 2>/dev/null)" == "[\"$SM1\",\"$SM2\"]" && "$(jrn sn "$SA3" | jq -c .source_msg_ids 2>/dev/null)" == "[]" ]]; then
+  pass "19. another machine's mirror keeps the hub's source_msg_ids"
+else
+  fail "19. mirror: sn SA1=$(jrn sn "$SA1") SA3=$(jrn sn "$SA3")"
+fi
+
+# N1: library ignores ambient SPOOL_ASK_SOURCE_MSGS so a stray env var never breaks spool-send.sh
+rc=0; on sm 'source "'"$PROJ_ROOT"'/src/bash/features/spawn-agents/lib/spool-asks.inc.sh"
+  SPOOL_ASK_SOURCE_MSGS=junk spool_ask_journal_open "'"$SA6"'" task c-003@box-desk c-001 dispatch-s195 "stray env"' >/dev/null 2>&1 || rc=$?
+if [[ $rc == 0 && "$(jrn sm "$SA6" | jq -c .source_msg_ids 2>/dev/null)" == "[]" ]]; then
+  pass "19. N1: spool_ask_journal_open ignores ambient SPOOL_ASK_SOURCE_MSGS (arg 9 only)"
+else
+  fail "19. N1 stray env: rc=$rc jrn=$(jrn sm "$SA6")"
+fi
 
 rc=0; out="$(on sm 'source "'"$PROJ_ROOT"'/src/bash/features/spawn-agents/lib/spool-asks.inc.sh"
   spool_ask_journal_open "'"$SA4"'" task c-003@box-desk c-001 dispatch-s195 "bad source" "" "" "not-a-uuid"' 2>&1)" || rc=$?
 [[ $rc == 2 && "$out" == *"bad source msg id"* && -z "$(jrn sm "$SA4")" ]] &&
-  pass "19. bad source msg id is refused (exit 2) before writing the journal" ||
-  fail "19. bad source msg id: rc=$rc out=$out jrn=$(jrn sm "$SA4")"
+  pass "19. bad source msg id on spool_ask_journal_open is refused (exit 2) before writing the journal" ||
+  fail "19. bad source msg id (lib): rc=$rc out=$out jrn=$(jrn sm "$SA4")"
+
+rc=0; out="$(on sm do_spl_ask_put ASK_ID="$SA7" ASK_KIND=task ASK_FROM=c-003 ASK_TOPIC=dispatch-s195 ASK_SUMMARY="bad" ASK_SOURCE_MSGS="not-a-uuid" 2>&1)" || rc=$?
+[[ $rc != 0 && "$out" == *"ASK_SOURCE_MSGS must be"* && -z "$(jrn sm "$SA7")" ]] &&
+  pass "19. bad ASK_SOURCE_MSGS on do_spl_ask_put is refused before writing the journal" ||
+  fail "19. bad source msg id (action): rc=$rc out=$out jrn=$(jrn sm "$SA7")"
 
 echo
 if (( fails > 0 )); then echo "asks.tst.sh: $fails FAILED"; exit 1; fi

@@ -21,6 +21,13 @@
 #   c-952 done row, ONE mailbox on its workspace's desk of box-a (every plain
 #     lane has it) -> no: not a desk seat (SPL-7371)
 #   c-953 no row, the same one mailbox -> unknown, not exempt (SPL-7371)
+#   c-960 done row, placed AFTER it (a reused id, new row not written yet)
+#     -> unknown: no WRAP-UP (SPL-7695, c-645 2026-12-10)
+#   c-961 done row 30 s old, placed 60 s ago -> unknown: inside the grace
+#   c-962 two done rows, the older one last, placed between them -> no:
+#     the NEWEST row is the verdict
+# Every lane's placement stamp (lifetime/brief.md mtime) is 2026-12-01, before
+# its done row (2026-12-05): the real no stays a no (the control).
 # RED CONTROLS: each guard is cut out of a copy of the action file (sed) and
 # the case that holds it must then fail (section 9); the cut that a case does
 # not notice fails this test.
@@ -32,14 +39,16 @@ fails=0
 
 SP="$T/spool"
 LOG="$T/calls.log"
-T0=1764950400
+T0=1796515200  # 2026-12-06T00:00Z, after every fixture row
+PLACED=2026-12-01T00:00:00Z
 mkdir -p "$T/bin" "$T/proc"
 
 proc() {  # PID START [STATE]: one fake /proc/<pid>/stat (a comm with a space and a paren; START is field 22, as in proc(5))
   mkdir -p "$T/proc/$1"
   printf '%s (cl aude) %s 1 %s %s 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 %s 0 0\n' "$1" "${3:-S}" "$1" "$1" "$2" >"$T/proc/$1/stat"
 }
-row() { jq -nc --arg a "$1" --arg b "$2" --arg s "$3" --arg l "$4" '{agent_id: $a, agent_box: $b, state: $s, lane_state: $l, updated_at: "2026-12-05T10:00:00Z", topic: "", files: []}'; }
+row() { jq -nc --arg a "$1" --arg b "$2" --arg s "$3" --arg l "$4" --arg u "${5:-2026-12-05T10:00:00Z}" '{agent_id: $a, agent_box: $b, state: $s, lane_state: $l, updated_at: $u, topic: "", files: []}'; }
+iso() { date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ; }
 
 # fresh: every fixture back to its start (each case and each red control starts here)
 fresh() {
@@ -48,13 +57,21 @@ fresh() {
   printf 'LEASE_ORCH=c-001\nLEASE_MASTER=c-002\nLEASE_FLEET=main\n' >"$SP/dispatch/lease.conf"
   for id in c-901 c-902 c-903 c-904 c-905 c-906 c-907 c-001 c-950 c-952 c-953; do
     mkdir -p "$SP/$id/lifetime"; printf '# Lane brief: x\n\nTopic: none\n' >"$SP/$id/lifetime/brief.md"
+    touch -d "$PLACED" "$SP/$id/lifetime/brief.md"
   done
   mkdir -p "$SP/c-951/lifetime"; printf '# Seat brief: c-951, workspace t1\n' >"$SP/c-951/lifetime/brief.md"
+  for id in c-960 c-961 c-962; do mkdir -p "$SP/$id/lifetime"; printf '# Lane brief: x\n' >"$SP/$id/lifetime/brief.md"; done
+  touch -d "@$(( T0 - 3600 ))" "$SP/c-960/lifetime/brief.md"
+  touch -d "@$(( T0 - 60 ))" "$SP/c-961/lifetime/brief.md"
+  touch -d 2026-12-03T00:00:00Z "$SP/c-962/lifetime/brief.md"
   {
     row c-901 box-a "done" "done"; row c-902 box-a live live; row c-903 box-a live paused
     row c-905 box-a "done" "done"; row c-906 box-a "done" "done"; row c-907 box-b live live
     row c-001 box-a "done" "done"; row c-950 box-a "done" "done"; row c-951 box-a "done" "done"
     row c-952 box-a "done" "done"
+    row c-960 box-a "done" "done" 2026-12-04T18:16:00Z
+    row c-961 box-a "done" "done" "$(iso $(( T0 - 30 )))"
+    row c-962 box-a "done" "done"; row c-962 box-b "done" "done" 2026-11-30T10:00:00Z
     row c-999 box-b live live
   } | jq -s -c '{fleet: "main", lanes: .}' >"$T/hub.json"
   printf '%s\n' c-901 c-902 c-903 c-904 c-905 c-906 c-907 c-001 c-950 c-951 >"$T/windows"
@@ -122,6 +139,15 @@ g_unknown_never_no() {  # no row, another box, a hub that did not answer: never 
   [[ " $s " != *" c-904 "* && " $s " != *" c-907 "* ]] || return 1
   fresh; touch "$T/hubfail"; at 0 >/dev/null; [[ -z "$(sends)" ]]
 }
+g_reused_id_no_wrapup() {  # c-960: placed after its only (done) row: no WRAP-UP; c-901 (placed before) still gets its own
+  fresh; printf 'c-960\n' >>"$T/windows"; proc 5060 160; at 0 >/dev/null; local s; s=" $(sends) "; [[ "$s" != *" c-960 "* && "$s" == *" c-901 "* ]]
+}
+g_grace_no_wrapup() {  # c-961: placed 60 s ago, its done row is newer still: inside the grace, no WRAP-UP
+  fresh; printf 'c-961\n' >>"$T/windows"; proc 5061 161; at 0 >/dev/null; [[ " $(sends) " != *" c-961 "* ]]
+}
+g_newest_row() {  # c-962: rows 12-05 and 11-30 (listed last), placed 12-03: the newest row says no
+  fresh; local out; out="$(have c-962)"; [[ "$out" == *"LANE c-962 no done its lane row was closed (done, 2026-12-05T10:00:00Z)"* ]]
+}
 g_paused_untouched() { fresh; at 0 >/dev/null; [[ " $(sends) " != *" c-903 "* && ! -e "$SP/c-903/lifetime/lane-self-check" ]]; }
 g_desk_lane_noted() {  # c-952, a lane with one desk mailbox and a done row: its WRAP-UP; c-950 none (SPL-7371)
   fresh; echo c-952 >>"$T/windows"; proc 5052 152; at 0 >/dev/null; local s; s=" $(sends) "; [[ "$s" == *" c-952 "* && "$s" != *" c-950 "* ]]
@@ -136,8 +162,8 @@ g_busy_waits() { fresh; at 0 >/dev/null; at 300 LANE_SELF_CHECK_FREEZE=1 >/dev/n
 
 # 1. do_spl_lane_have: one line, exit 0 yes / 3 no / 1 unknown / 2 usage
 fresh
-chk_have() {  # ID RC PREFIX
-  local out rc=0; out="$(have "$1")" || rc=$?
+chk_have() {  # ID RC PREFIX [VAR=value]..
+  local out rc=0; out="$(have "$1" "${@:4}")" || rc=$?
   if [[ $rc -eq $2 && "$(grep '^LANE ' <<<"$out")" == "$3"* ]]; then pass "1 have $1: rc $2, '$3...'"; else fail "1 have $1: rc $rc (want $2): $out"; fi
 }
 chk_have c-902 0 "LANE c-902 yes live an open lane row on box-a"
@@ -151,6 +177,9 @@ chk_have c-950 0 "LANE c-950 yes exempt a desk seat"
 chk_have c-952 3 "LANE c-952 no done its lane row was closed"
 chk_have c-953 1 "LANE c-953 unknown - the hub holds no row for it"
 chk_have c-951 0 "LANE c-951 yes exempt a standing seat"
+chk_have c-960 1 "LANE c-960 unknown - its only row (done, 2026-12-04T18:16:00Z) predates its placement (2026-12-05T23:00:00Z)"
+chk_have c-961 1 "LANE c-961 unknown - placed 60 s ago (lifetime/brief.md), inside the 300 s grace" LANE_SELF_CHECK_NOW=$T0
+chk_have c-962 3 "LANE c-962 no done its lane row was closed (done, 2026-12-05T10:00:00Z)"
 touch "$T/hubfail"; chk_have c-902 1 "LANE c-902 unknown - the hub did not answer"; rm -f "$T/hubfail"
 out="$(have nobody)"; rc=$?
 [[ $rc -eq 2 ]] && pass "1 have: a bad AGENT_ID is a usage error (rc 2)" || fail "1 bad id: rc $rc $out"
@@ -174,6 +203,9 @@ grep -q '^send --from c-001 --to c-901 --kind note --task lane-check-c-901$' "$L
 g_unknown_never_no && pass "3 unknown (no row, another box's row, hub down): never a WRAP-UP" || fail "3 unknown: $(cat "$LOG")"
 g_paused_untouched && pass "3 paused: the pause path owns it, untouched" || fail "3 paused: $(cat "$LOG")"
 g_exempt && pass "3 exempt seats (role, desk, # Seat brief): untouched" || fail "3 exempt: $(cat "$LOG")"
+g_reused_id_no_wrapup && pass "3 a reused id placed after its old done row (c-645, SPL-7695): no WRAP-UP; a real no still gets one" || fail "3 reused id: $(cat "$LOG")"
+g_grace_no_wrapup && pass "3 a seat placed inside the grace: no WRAP-UP from a done row" || fail "3 grace: $(cat "$LOG")"
+g_newest_row && pass "3 two done rows: the newest is the verdict" || fail "3 newest row: $(have c-962)"
 g_desk_lane_noted && pass "3 a lane's own desk mailbox is no desk seat: c-952 gets its WRAP-UP" || fail "3 desk lane: $(cat "$LOG")"
 
 # 4. no freeze before 5 min; the freeze off (default) is a WOULD line, once
@@ -220,6 +252,9 @@ red() {  # NAME GUARD FILE SED
   MUT=""
 }
 red no-row-is-unknown g_unknown_never_no spl-lane-have.func.sh 's/(holds no row for it.*); return 1$/\1; return 3/'
+red placed-after-row g_reused_id_no_wrapup spl-lane-have.func.sh 's/\(\( placed > c \)\) \|\| return 1/return 1/'
+red place-grace g_grace_no_wrapup spl-lane-have.func.sh 's/if \(\( now - placed < grace \)\)/if false/'
+red newest-row g_newest_row spl-lane-have.func.sh 's/ \| sort_by\(\.updated_at \/\/ ""\)$//'
 red paused-skipped g_paused_untouched spl-lane-self-check.func.sh 's/if \[\[ "\$st" == paused \]\]/if false/'
 red exempt-seats g_exempt spl-lane-have.func.sh 's/if why="\$\(spl_lane_have_exempt "\$root" "\$id"\)"/if false/'
 red desk-seat-is-wide g_desk_lane_noted spl-lane-have.func.sh 's/if spl_archived_seat_workspace_wide "\$\(spl_archived_seat_desks "\$id" 2>\/dev\/null\)"/if [[ -n "$(spl_archived_seat_desks "$id" 2>\/dev\/null | sed -n 1p)" ]]/'

@@ -976,15 +976,18 @@ list of all of the links whhich were selected into the clipboard" (msg
   the check report status action", msg `3edb96f3` "add also the same action
   into the actions of the multicast selection board", msg `4fe9c3fe` "uder
   the AI actions button"). It replaces Analyse in `AI_ACTIONS`, so in every
-  card menu and in this menu. Its instruction is not in code: at the pick it
-  reads the reader's workspace's Qto doc titled `Status check prompt -
-  spool-hub (generic)` (`STATUS_PROMPT_DOC_TITLE`, one doc of that title;
-  `msg-ai-run.ts` `readPromptDoc`, `ai-prompt-doc.ts` `readStatusPromptDoc`, the doctree list and subtree routes) and
-  posts the doc's current text as markdown, naming the doc and its rev; an
-  edit of the doc changes the prompt with no deploy. No such doc, two of
-  them, no access or an empty doc (a new doc's blank starter headings
-  included) posts nothing and shows "The status check prompt could not be
-  read from its Qto doc. Nothing was posted."
+  card menu and in this menu. Its instruction is read at the pick via `GET /v1/workspace/doctree/status-prompt`
+  (`msg-ai-run.ts` `readPromptDoc`, `ai-prompt-doc.ts` `readStatusPromptDoc`,
+  SPL-7642): first the reader's own workspace's Qto doc titled `Status check
+  prompt - spool-hub (generic)` (`STATUS_PROMPT_DOC_TITLE`, under tenant RLS
+  and `human_lock`); if none exists there, the instance admin workspace's
+  unlocked copy (read server-side under operator scope); if that is missing
+  too, a built-in default text. The post names the doc id and rev, or
+  `"built-in"` for the built-in default; an edit of the doc changes the prompt
+  with no deploy. Two copies in one workspace (`409 prompt_ambiguous`), no
+  access or an empty own doc (`422 prompt_empty`) still post nothing and show
+  "The status check prompt could not be read from its Qto doc. Nothing was
+  posted."
   (`feed.msg_menu.ai_prompt_missing`, beside the `feed.msg_menu.ai.*`
   labels so the first screen's core catalogue leaves it to the second one:
   ci_home_gzip_kb stays at 352.1). The bar reads the doc once per run;

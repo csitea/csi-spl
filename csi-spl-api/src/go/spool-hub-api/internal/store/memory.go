@@ -129,6 +129,8 @@ type Memory struct {
 	operatorTenant string
 	// join_tokens.go (rdb 0119): agent join tokens by hash, guarded by mu
 	joins map[string]*JoinToken
+	// wsdoc_status_prompt.go (SPL-7642): seeded prompt docs by tenant, guarded by mu
+	promptDocs map[string][]memPromptDoc
 	// clock is the wall clock MemberRole checks access_until against; nil =
 	// time.Now. Tests set it to step across an instant without sleeping.
 	clock func() time.Time

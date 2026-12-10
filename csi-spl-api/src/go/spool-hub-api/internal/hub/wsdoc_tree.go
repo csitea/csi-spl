@@ -123,6 +123,7 @@ func (s *Server) routeDocTree(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/workspace/doctree", s.handleDocTreeList)
 	mux.HandleFunc("POST /v1/workspace/doctree", s.handleDocTreeCreate)
 	mux.HandleFunc("GET /v1/workspace/doctree/search", s.handleDocTreeSearch)
+	mux.HandleFunc("GET /v1/workspace/doctree/status-prompt", s.handleDocTreeStatusPrompt)
 	mux.HandleFunc("GET /v1/workspace/doctree/nodes", s.handleDocTreeNodes)
 	mux.HandleFunc("POST /v1/workspace/doctree/folders", s.handleDocTreeFolderCreate)
 	mux.HandleFunc("POST /v1/workspace/doctree/nodes/{node}/move", s.handleDocTreeNodeMove)

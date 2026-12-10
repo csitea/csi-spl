@@ -17,6 +17,7 @@ import {
 } from '../../src/utils/msg-ai-actions.mjs'
 import { setTimeZoneSource } from '../../src/utils/date-iso.mjs'
 import { calEventDay } from '../../src/utils/calendar-drag.mjs'
+import { importTs } from './lib/load-ts.mjs'
 
 const WUI = join(dirname(fileURLToPath(import.meta.url)), '../..')
 const src = (rel) => readFileSync(join(WUI, rel), 'utf8')
@@ -144,7 +145,7 @@ describe('Check report status (HUM-10 274e8b18)', () => {
     assert.doesNotMatch(reader, /function readPromptDoc\(/)
     /* a new doc's empty starter headings are no prompt (R7 N1) */
     assert.match(reader, /if \(!r\.items\.some\(\(it\) => it\.title\.trim\(\) \|\| it\.body\.trim\(\) \|\| it\.attrs\?\.src\)\) throw missing\(\)/)
-    assert.match(reader, /pickPromptDoc\(\(await docGet<\{ docs: Head\[\] \}>\(api, ''\)\)\.docs\)/)
+    assert.match(reader, /docGet<StatusPromptReply>\(api, '\/status-prompt'\)/)
     /* never -doctree-api: its ws_doctree.* keys would join the first screen's catalogue (ci_home_gzip_kb) */
     assert.doesNotMatch(reader + run, /['"][^'"\n]*-doctree-api['"]/)
     assert.match(run, /if \(!text\) throw Object\.assign\(new Error\('nothing to post'\)/)
@@ -335,5 +336,93 @@ describe('every card with a right-click menu, one adapter per kind (HUM-10 643c3
     assert.match(issues, /useAiMenuGroup\(/)
     assert.match(issues, /aiSubject\('issue'/)
     assert.match(src('src/composables/useAiListRun.ts'), /async function runTopic\(/)
+  })
+})
+
+describe('Check report status fallback (SPL-7642)', () => {
+  it('names "built-in" when the prompt came from the built-in default, and doc id + rev for operator fallback', () => {
+    const builtIn = aiActionPost(person, 'ai-status', where, {
+      doc: '', title: STATUS_PROMPT_DOC_TITLE, rev: 0, text: 'Default check text', source: 'built-in',
+    })
+    assert.match(builtIn, /built-in/i)
+    assert.doesNotMatch(builtIn, /doc ``/)
+    assert.match(builtIn, /Default check text/)
+
+    const op = aiActionPost(person, 'ai-status', where, {
+      doc: 'op-doc-1', title: STATUS_PROMPT_DOC_TITLE, rev: 15, text: 'Operator check text', source: 'operator',
+    })
+    assert.match(op, /doc `op-doc-1`, rev 15/)
+    assert.match(op, /Operator check text/)
+  })
+
+  it('readStatusPromptDoc reads GET /v1/workspace/doctree/status-prompt: own wins, no doc falls back (operator or built-in), two refused', async () => {
+    const { readStatusPromptDoc } = await importTs('src/utils/ai-prompt-doc.ts')
+    const api = { mock: false, base: 'https://hub.example.com', token: 'tok', credentials: 'include' }
+    const seen = []
+    const prev = globalThis.fetch
+    let reply = null
+    globalThis.fetch = async (url, init) => {
+      seen.push({ url: String(url), init })
+      return reply(String(url))
+    }
+    try {
+      // 1. No own doc -> hub returns operator fallback
+      reply = () => ({
+        ok: true, status: 200,
+        json: async () => ({ source: 'operator', doc: 'op-1', title: STATUS_PROMPT_DOC_TITLE, rev: 12, text: 'Operator prompt' }),
+      })
+      const op = await readStatusPromptDoc(api)
+      assert.equal(op.source, 'operator')
+      assert.equal(op.doc, 'op-1')
+      assert.equal(op.rev, 12)
+      assert.equal(op.text, 'Operator prompt')
+      assert.equal(seen[0].url, 'https://hub.example.com/v1/workspace/doctree/status-prompt')
+      assert.equal(seen[0].init.headers.authorization, 'Bearer tok')
+
+      // 2. No doc anywhere -> hub returns built-in default
+      reply = () => ({
+        ok: true, status: 200,
+        json: async () => ({ source: 'built-in', doc: '', title: STATUS_PROMPT_DOC_TITLE, rev: 0, text: 'Built-in prompt' }),
+      })
+      const bi = await readStatusPromptDoc(api)
+      assert.equal(bi.source, 'built-in')
+      assert.equal(bi.doc, '')
+      assert.equal(bi.text, 'Built-in prompt')
+
+      // 3. Own doc -> hub returns workspace copy
+      reply = () => ({
+        ok: true, status: 200,
+        json: async () => ({ source: 'workspace', doc: 'own-1', title: STATUS_PROMPT_DOC_TITLE, rev: 4, text: 'Own prompt' }),
+      })
+      const own = await readStatusPromptDoc(api)
+      assert.equal(own.source, 'workspace')
+      assert.equal(own.doc, 'own-1')
+      assert.equal(own.text, 'Own prompt')
+
+      // 4. Two copies (409) -> refused with token prompt_missing
+      reply = () => ({ ok: false, status: 409, json: async () => ({ error: 'prompt_ambiguous' }) })
+      await assert.rejects(() => readStatusPromptDoc(api), (e) => e && e.token === 'prompt_missing')
+
+      // 5. Empty own doc (422) -> refused with token prompt_missing
+      reply = () => ({ ok: false, status: 422, json: async () => ({ error: 'prompt_empty' }) })
+      await assert.rejects(() => readStatusPromptDoc(api), (e) => e && e.token === 'prompt_missing')
+
+      // 6. Legacy hub (404 on /status-prompt) with 0 own docs -> built-in default; 2 own docs -> refused
+      reply = (u) => {
+        if (u.endsWith('/status-prompt')) return { ok: false, status: 404, json: async () => ({ error: 'not_found' }) }
+        return { ok: true, status: 200, json: async () => ({ docs: [{ id: 'other', title: 'Handbook', rev: 1 }] }) }
+      }
+      const legacyBuiltIn = await readStatusPromptDoc(api)
+      assert.equal(legacyBuiltIn.source, 'built-in')
+      assert.ok(legacyBuiltIn.text.length > 0)
+
+      reply = (u) => {
+        if (u.endsWith('/status-prompt')) return { ok: false, status: 404, json: async () => ({ error: 'not_found' }) }
+        return { ok: true, status: 200, json: async () => ({ docs: [{ id: 'a', title: STATUS_PROMPT_DOC_TITLE, rev: 1 }, { id: 'b', title: STATUS_PROMPT_DOC_TITLE, rev: 1 }] }) }
+      }
+      await assert.rejects(() => readStatusPromptDoc(api), (e) => e && e.token === 'prompt_missing')
+    } finally {
+      globalThis.fetch = prev
+    }
   })
 })

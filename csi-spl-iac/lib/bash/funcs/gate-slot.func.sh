@@ -30,6 +30,16 @@
 # exports SPL_GATE_SLOT_HELD=capped so the suite it starts does not queue
 # again inside the part's own timeout (SPL-7338); its release unsets it.
 #
+# A test never queues in the box's real slots (SPL-7635): measured before it
+# (c-001, 2026-12-09, n=1), a run of check-pre-push-scope.tst.sh took 79 min,
+# its stub part waiting in the real queue behind a land gate; 9 iac test files
+# reach the slot code through do_check_pre_push and none set SPL_GATE_SLOTS.
+# So when the slot dir is the box's real one (SPL_GATE_SLOT_DIR unset or equal
+# to SPL_GATE_SLOT_REAL_DIR) and this process or an ancestor is a test script
+# (*.tst.sh, test-*.sh, _gs_in_test), the run goes on without a slot. A test
+# that points SPL_GATE_SLOT_DIR at its own dir still queues there. Guard:
+# tests/gate-slot-test-sandbox.tst.sh.
+#
 # Callers: gate_slot_acquire <label>; ...; gate_slot_release. After the take
 # GATE_SLOT_WAITED holds the seconds spent waiting.
 
@@ -81,6 +91,24 @@ _gs_take() {
   _gs_who_write "$1" "$who" || true
   GATE_SLOT_FD="$2" GATE_SLOT_FILE="$1"
   export SPL_GATE_SLOT_HELD="$1"
+}
+
+# rc 0 when this shell or one of its ancestors runs a test script: an argv
+# word (the first three) whose basename is *.tst.sh or test-*.sh. Builtins
+# only, /proc is world-readable; no /proc (not Linux) reads as no test.
+_gs_in_test() {
+  local p="$BASHPID" a k v hops=0 argv=()
+  while [[ "$p" =~ ^[0-9]+$ ]] && (( p > 1 && hops++ < 64 )); do
+    mapfile -d '' -t argv 2>/dev/null <"/proc/$p/cmdline" || return 1
+    for a in "${argv[@]:0:3}"; do
+      case "${a##*/}" in *.tst.sh | test-*.sh) return 0 ;; esac
+    done
+    k="" v=""
+    while read -r k v; do [[ "$k" == PPid: ]] && break; done 2>/dev/null <"/proc/$p/status"
+    [[ "$k" == PPid: ]] || return 1
+    p="$v"
+  done
+  return 1
 }
 
 # One pass over the slots, under the guard. rc 0 when one is taken.
@@ -161,12 +189,14 @@ _gs_poll() {  # <dir> <n>; reads and sets the caller's tk, place
 
 gate_slot_acquire() {  # <label>
   GATE_SLOT_FD="" GATE_SLOT_FILE="" GATE_SLOT_WAITED=0
-  local _GS_LABEL="${1:-gate}" n dir g t t0="$SECONDS" said=-1 max tk="" place="0 0"
+  local _GS_LABEL="${1:-gate}" n dir real g t t0="$SECONDS" said=-1 max tk="" place="0 0"
   [[ -n "${SPL_GATE_SLOT_HELD:-}" ]] && return 0
   [[ "${GITHUB_ACTIONS:-}" == true ]] && return 0
   n="$(gate_slot_count)"; [[ "$n" -gt 0 ]] || return 0
   command -v flock >/dev/null 2>&1 || { echo "gate-slot: WARN no flock -- running without a slot"; return 0; }
-  dir="${SPL_GATE_SLOT_DIR:-/var/tmp/csi-spl-gate-slots}"
+  real="${SPL_GATE_SLOT_REAL_DIR:-/var/tmp/csi-spl-gate-slots}"
+  dir="${SPL_GATE_SLOT_DIR:-$real}"
+  [[ "${dir%/}" == "${real%/}" || "$dir" -ef "$real" ]] && _gs_in_test && return 0
   [[ -d "$dir" ]] || { mkdir -p "${dir%/*}" 2>/dev/null; mkdir -m 0777 "$dir" 2>/dev/null; } || true
   if [[ ! -e "$dir/.guard" ]]; then t="$(_gs_new_file "$dir/.guard")" && mv -n "$t" "$dir/.guard"; rm -f "${t:-}"; fi
   exec {g}<"$dir/.guard" 2>/dev/null || { echo "gate-slot: WARN cannot open $dir/.guard -- running without a slot"; return 0; }

@@ -469,6 +469,15 @@ heavy parts): 3 or more at once in 33% of the busy minutes, peak 11; the orc
 part's median was 158 s alone and 540 s beside two others. Test:
 `csi-spl-iac/src/bash/tests/gate-slot.tst.sh`.
 
+A test never takes one of those real slots (SPL-7635): when the slot dir is
+the box's real one and the run or one of its ancestors is a test script
+(`*.tst.sh`, `test-*.sh`), it goes on without a slot. Before it, 9 iac test
+files reached the real queue through `do_check_pre_push` (97 slot calls in
+one full iac suite run, 77 of them from `check-pre-push-scope.tst.sh`), and
+one such run waited 79 min behind a land gate. A test that sets its own
+`SPL_GATE_SLOT_DIR` still queues there; real gates queue as before. Test:
+`csi-spl-iac/src/bash/tests/gate-slot-test-sandbox.tst.sh`.
+
 <a id="ws-doc-2a614fe9-783d-4d85-bc3f-8d6843822bcf"></a>
 ## 2. Lint parts
 

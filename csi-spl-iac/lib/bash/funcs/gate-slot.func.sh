@@ -96,9 +96,10 @@ _gs_take() {
 # <argv word>... -> rc 0 when that process runs a test script: argv[0]'s
 # basename is *.tst.sh or test-*.sh, or argv[0] is a shell and its SCRIPT
 # operand (the first word after the options) is. A shell's -c string and
-# the positional args of any script are never read: "bash -c '... foo.tst.sh'"
-# or "bash wrapper.sh foo.tst.sh" is not a test (R7 a-334, W1); the test such
-# a string starts runs as its own child and is matched there.
+# the positional args of any script are never read: a bash -c string that
+# names a test, or a wrapper script given a test file as its argument, is
+# not a test (R7 a-334, W1); the test such a string starts runs as its own
+# child and is matched there.
 _gs_argv_test() {
   local i=1 a
   case "${1##*/}" in *.tst.sh | test-*.sh) return 0 ;; esac

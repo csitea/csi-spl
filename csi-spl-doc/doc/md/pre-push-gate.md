@@ -471,7 +471,9 @@ part's median was 158 s alone and 540 s beside two others. Test:
 
 A test never takes one of those real slots (SPL-7635): when the slot dir is
 the box's real one and the run or one of its ancestors is a test script
-(`*.tst.sh`, `test-*.sh`), it goes on without a slot. Before it, 9 iac test
+(`*.tst.sh`, `test-*.sh`) run as the program or as a shell's script
+operand, it goes on without a slot. A test name that is only an argument
+(a `bash -c` string, a wrapper's parameter, a comment) never counts. Before it, 9 iac test
 files reached the real queue through `do_check_pre_push` (97 slot calls in
 one full iac suite run, 77 of them from `check-pre-push-scope.tst.sh`), and
 one such run waited 79 min behind a land gate. A test that sets its own

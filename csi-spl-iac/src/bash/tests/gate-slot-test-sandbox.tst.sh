@@ -18,10 +18,17 @@
 #   3. an explicit SPL_GATE_SLOT_DIR (gate-slot.tst.sh's own dir) still queues
 #      under a test
 #   4. _gs_in_test: true here, false for a process reparented away from it
+#   5. (R7 a-334, W1) a REAL run never reads as a test because a test name
+#      is only an argument: "bash -c '<gate> && true x.tst.sh'", the same
+#      ending in test-x.sh or in a "# see x.tst.sh" comment, and
+#      "bash wrapper.sh x.tst.sh" each still take slot-1 of the real dir;
+#      N1: "bash -euo pipefail x.tst.sh" (the script after options) IS a
+#      test and takes none
+#   6. (N2) the ancestry walk holds under the caller's IFS=$'\n'
 #   RED CONTROL: GATE_SLOT_LIB=<a copy whose _gs_in_test returns 1> (the lib
 #   before SPL-7635 behaves so) -> case 1 FAILS: slot-1 lands in the real dir.
 #------------------------------------------------------------------------------
-# test-timeout: 120
+# test-timeout: 180
 unset SPL_GATE_SLOT_HELD SPL_GATE_SLOTS GITHUB_ACTIONS SPL_GATE_SLOT_CNF SPL_GATE_SLOT_WAIT_MAX SPL_GATE_SLOT_DIR
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
 source "$TEST_DIR/test-lib.inc.sh"
@@ -44,7 +51,7 @@ real_files() { find "$T/real" -maxdepth 1 \( -name 'slot-*' -o -name 'q-*' \) 2>
 # real gate started from an agent's shell is. Its pid lands in $T/<name>.pid.
 orphan() {
   local name="$1" cmd="$2"
-  ( LIB="$LIB" FUNC="$FUNC" D="$T" N="$name" setsid bash -c "echo \$\$ >\"\$D/\$N.pid\"; $cmd" \
+  ( LIB="$LIB" FUNC="$FUNC" D="$T" N="$name" setsid bash -c "echo \$\$ >\"\$D/\$N.pid.tmp\" && mv \"\$D/\$N.pid.tmp\" \"\$D/\$N.pid\"; $cmd" \
       </dev/null >"$T/$name.log" 2>&1 & )
   wait_event 20 has "$name.pid" || fail "$name: the orphan never started"
   pids+=("$(cat "$T/$name.pid" 2>/dev/null)")
@@ -83,6 +90,34 @@ grep -q "^held=$T/own/slot-1$" "$T/c3.log" && pass "3: a test's own SPL_GATE_SLO
 # 4. the detector
 bash -c '. "$0"; _gs_in_test' "$LIB" && pass "4: _gs_in_test is true under this test" \
   || fail "4: _gs_in_test is false under this test"
+
+# 5. a test name as a mere argument is not a test; a script after options is
+# real <name> <cmd...>: an orphan running <cmd...> (its argv as given), whose
+# command takes and releases a slot in the real dir; its log holds held=<slot>
+ACQ='. "$LIB"; gate_slot_acquire "pre-push iac $N"; echo "held=${SPL_GATE_SLOT_HELD:-none}"; gate_slot_release'
+real() {
+  local name="$1"; shift
+  rm -rf "$T/real"
+  ( LIB="$LIB" D="$T" N="$name" setsid "$@" </dev/null >"$T/$name.log" 2>&1 & )
+  wait_event 20 grep -q '^held=' "$T/$name.log" || fail "5: $name never got past its acquire: $(cat "$T/$name.log")"
+}
+real w1a bash -c "$ACQ && true csi-spl-iac/src/bash/tests/gate-slot.tst.sh"
+real w1b bash -c "$ACQ && true csi-spl-orc/src/bash/tests/test-foo.sh"
+real w1c bash -c "$ACQ # see foo.tst.sh"
+printf '%s\n' "$ACQ" >"$T/wrapper.sh"
+real w1d bash "$T/wrapper.sh" foo.tst.sh
+for n in w1a w1b w1c w1d; do
+  grep -q "^held=$T/real/slot-1$" "$T/$n.log" && pass "5: real run $n (a test name only as an argument) still takes slot-1" \
+    || fail "5: real run $n skipped the real slot: $(cat "$T/$n.log")"
+done
+printf '%s\n' "$ACQ" >"$T/sample.tst.sh"
+real n1 bash -euo pipefail "$T/sample.tst.sh"
+grep -q '^held=none$' "$T/n1.log" && [[ -z "$(real_files)" ]] && pass "5: N1 bash -euo pipefail x.tst.sh is a test: no slot" \
+  || fail "5: N1 took a real slot: $(cat "$T/n1.log") $(real_files)"
+
+# 6. N2: the caller's IFS does not break the PPid read
+IFS=$'\n' bash -c 'IFS=$'"'"'\n'"'"'; . "$0"; _gs_in_test' "$LIB" && pass "6: _gs_in_test holds under IFS=newline" \
+  || fail "6: _gs_in_test is false under IFS=newline"
 
 [[ "$fails" -eq 0 ]] || { echo "gate-slot-test-sandbox: $fails failure(s)"; exit 1; }
 echo "gate-slot-test-sandbox: all passed"

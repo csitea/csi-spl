@@ -93,18 +93,44 @@ _gs_take() {
   export SPL_GATE_SLOT_HELD="$1"
 }
 
-# rc 0 when this shell or one of its ancestors runs a test script: an argv
-# word (the first three) whose basename is *.tst.sh or test-*.sh. Builtins
-# only, /proc is world-readable; no /proc (not Linux) reads as no test.
+# <argv word>... -> rc 0 when that process runs a test script: argv[0]'s
+# basename is *.tst.sh or test-*.sh, or argv[0] is a shell and its SCRIPT
+# operand (the first word after the options) is. A shell's -c string and
+# the positional args of any script are never read: "bash -c '... foo.tst.sh'"
+# or "bash wrapper.sh foo.tst.sh" is not a test (R7 a-334, W1); the test such
+# a string starts runs as its own child and is matched there.
+_gs_argv_test() {
+  local i=1 a
+  case "${1##*/}" in *.tst.sh | test-*.sh) return 0 ;; esac
+  case "${1##*/}" in sh | bash | dash | ksh | zsh | -sh | -bash | -dash | -ksh | -zsh) ;; *) return 1 ;; esac
+  while (( ++i <= $# )); do
+    a="${!i}"
+    case "$a" in
+      --) i=$((i + 1)); break ;;
+      --rcfile | --init-file) i=$((i + 1)) ;;
+      --*) ;;
+      -c | -[!-]*c* | +[!+]*c*) return 1 ;;
+      -o | +o | -[!-]*o | +[!+]*o | -O | +O | -[!-]*O | +[!+]*O) i=$((i + 1)) ;;
+      [-+]*) ;;
+      *) break ;;
+    esac
+  done
+  (( i <= $# )) || return 1
+  a="${!i}"
+  case "${a##*/}" in *.tst.sh | test-*.sh) return 0 ;; esac
+  return 1
+}
+
+# rc 0 when this shell or one of its ancestors runs a test script
+# (_gs_argv_test on its /proc cmdline). Builtins only, /proc is
+# world-readable; no /proc (not Linux) reads as no test.
 _gs_in_test() {
-  local p="$BASHPID" a k v hops=0 argv=()
+  local p="$BASHPID" k v hops=0 argv=()
   while [[ "$p" =~ ^[0-9]+$ ]] && (( p > 1 && hops++ < 64 )); do
     mapfile -d '' -t argv 2>/dev/null <"/proc/$p/cmdline" || return 1
-    for a in "${argv[@]:0:3}"; do
-      case "${a##*/}" in *.tst.sh | test-*.sh) return 0 ;; esac
-    done
+    (( ${#argv[@]} )) && _gs_argv_test "${argv[@]}" && return 0
     k="" v=""
-    while read -r k v; do [[ "$k" == PPid: ]] && break; done 2>/dev/null <"/proc/$p/status"
+    while IFS=$' \t' read -r k v; do [[ "$k" == PPid: ]] && break; done 2>/dev/null <"/proc/$p/status"
     [[ "$k" == PPid: ]] || return 1
     p="$v"
   done

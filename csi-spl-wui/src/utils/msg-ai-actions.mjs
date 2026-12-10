@@ -240,7 +240,7 @@ export function aiActionPost(msg, actionId, where = {}, prompt = null) {
   const doc = String(prompt.doc || '').trim()
   const from = prompt.source === 'built-in' || !doc
     ? 'built-in default prompt'
-    : `Qto doc "${String(prompt.title || '')}" (doc \`${doc}\`, rev ${Number(prompt.rev) || 0})`
+    : `${prompt.source === 'operator' ? 'instance admin ' : ''}Qto doc "${String(prompt.title || '')}" (doc \`${doc}\`, rev ${Number(prompt.rev) || 0})`
   return [`**AI action: ${a.name}** (ai-action=${a.key}): follow the prompt below, read from ${from}.`, text, sourceLine(m, where), quoted(m.body)].filter(Boolean).join('\n\n')
 }
 

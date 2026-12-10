@@ -17,9 +17,9 @@ import (
 //     store.StatusPromptDocTitle -> source "workspace" (422 prompt_empty if
 //     blank; 409 prompt_ambiguous if >=2 docs with that title).
 //  2. Instance admin (operator) workspace fallback (only when reader's
-//     workspace has 0 copies): read server-side under operator scope,
-//     restricted_to_human IS NULL only -> source "operator" (409
-//     prompt_ambiguous if >=2 copies).
+//     workspace has 0 copies and is not the demo workspace): read server-side
+//     under operator scope, restricted_to_human IS NULL only -> source
+//     "operator" (409 prompt_ambiguous if >=2 copies).
 //  3. Built-in default text when neither workspace has a usable copy ->
 //     source "built-in" (doc "", rev 0).
 const (
@@ -105,8 +105,15 @@ func (s *Server) serveOwnStatusPrompt(w http.ResponseWriter, r *http.Request, st
 }
 
 func (s *Server) serveOperatorStatusPrompt(w http.ResponseWriter, r *http.Request, st store.StatusPromptStore, tenant string) bool {
+	if s.o.DemoWorkspace != "" && tenant == s.o.DemoWorkspace {
+		return false
+	}
 	op, err := s.operatorTenant(r.Context())
-	if err != nil || op == "" || op == tenant {
+	if err != nil {
+		s.o.Log.Warn().Err(err).Str("tenant", tenant).Msg("status prompt: operator tenant lookup failed, using built-in")
+		return false
+	}
+	if op == "" || op == tenant {
 		return false
 	}
 	head, items, n, err := st.OperatorStatusPromptDoc(r.Context(), op)

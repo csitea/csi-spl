@@ -980,9 +980,10 @@ list of all of the links whhich were selected into the clipboard" (msg
   (`msg-ai-run.ts` `readPromptDoc`, `ai-prompt-doc.ts` `readStatusPromptDoc`,
   SPL-7642): first the reader's own workspace's Qto doc titled `Status check
   prompt - spool-hub (generic)` (`STATUS_PROMPT_DOC_TITLE`, under tenant RLS
-  and `human_lock`); if none exists there, the instance admin workspace's
-  unlocked copy (read server-side under operator scope); if that is missing
-  too, a built-in default text. The post names the doc id and rev, or
+  and `human_lock`); if none exists there (and the workspace is not the demo workspace), the
+  instance admin workspace's unlocked copy (read server-side under operator
+  scope); if that is missing too, a built-in default text. The post names
+  the doc id and rev (as `instance admin Qto doc` on operator fallback), or
   `"built-in"` for the built-in default; an edit of the doc changes the prompt
   with no deploy. Two copies in one workspace (`409 prompt_ambiguous`), no
   access or an empty own doc (`422 prompt_empty`) still post nothing and show

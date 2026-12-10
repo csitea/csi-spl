@@ -242,6 +242,9 @@ type memFlowEvent struct {
 // flowWriteLocked is the memory twin of flowInsertCTE. Caller holds s.mu and
 // just stored m.
 func (s *Memory) flowWriteLocked(m Message) {
+	if m.LoopID != "" {
+		return // spec 182 5.2: a topic loop's row is no one's flow line, and adds no watch
+	}
 	if s.flowWatches == nil {
 		s.flowWatches, s.flowEvents = map[[3]string]time.Time{}, map[[3]string]memFlowEvent{}
 	}
@@ -391,9 +394,12 @@ func (s *Memory) flowEventLocked(k [3]string, e memFlowEvent, now time.Time, lob
 
 // flowDoorLocked is flowDoorSQL: a DM by its two ends (an agent end as
 // <id>@<box>), a created channel by its (unarchived) member list, a public
-// channel for every member.
+// channel for every member. A topic loop's row is shut for every member
+// (spec 182 5.2, SPL-7689), as flowDoorSQL.
 func (s *Memory) flowDoorLocked(tenant, member string, m *Message) bool {
 	switch {
+	case m.LoopID != "":
+		return false
 	case m.Channel == "":
 		return slices.Contains([]string{m.ToID, m.FromID, m.ToID + "@" + m.ToBox, m.FromID + "@" + m.FromBox}, member)
 	case !ChannelPublic(m.Channel):

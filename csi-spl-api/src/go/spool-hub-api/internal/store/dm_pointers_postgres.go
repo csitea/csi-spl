@@ -28,7 +28,7 @@ import (
 // and $10 the reader's created channels.
 func dmPointersSQL(door bool) string {
 	boxes := `(CASE WHEN $5::text = '' THEN ARRAY(SELECT p.box_id FROM pins p WHERE p.tenant_id = $1) ELSE ARRAY[$5::text] END)`
-	both := " AND m.expires_at > $2 AND m.channel IS NOT NULL"
+	both := " AND m.expires_at > $2 AND m.channel IS NOT NULL AND m.loop_id IS NULL" // spec 182 5.2
 	if door {
 		both += " AND (m.channel = ANY($9::text[]) OR m.channel = ANY($10::text[]))"
 	}

@@ -168,7 +168,7 @@ SELECT msg_id::text, received_at, env, edited_at, edited_by,
 				OR (dp.from_id = da.b_id AND dp.from_box = da.b_box AND dp.to_id = da.a_id AND dp.to_box = da.a_box))))))
 			ORDER BY received_at DESC, msg_id::text DESC
 			LIMIT $6
--- @@stmt flow_counts sha256=48ca3180d96942c4a852fb039cce1f16a708c838d777631337b934e4a3ee2f7c scope=tenant exec=:'t',:'r',now(),:'pub',:'lobby'
+-- @@stmt flow_counts sha256=27c72e497c01c1eba086027bc7978f1a28d856dc4c9067c237bdfc78ae4dec35 scope=tenant exec=:'t',:'r',now(),:'pub',:'lobby'
 -- @@scope SELECT set_config('app.tenant_id', $1, true)
 SELECT q.cm, q.cr, q.cd, q.cc, q.cdm, q.um, q.ur, q.ud, q.uc, q.udm, q.rel,
 			(SELECT coalesce(jsonb_object_agg(k.key, k.n), '{}'::jsonb) FROM (SELECT x.key, sum(x.n)::int AS n FROM (
@@ -176,20 +176,20 @@ SELECT q.cm, q.cr, q.cd, q.cc, q.cdm, q.um, q.ur, q.ud, q.uc, q.udm, q.rel,
 				UNION ALL SELECT x.key, 1 FROM (SELECT 'ch:' || lc.channel AS place_key, 't:' || lc.task_id::text AS topic_key FROM (SELECT lx.* FROM (
 			WITH RECURSIVE cl(ch) AS (SELECT (SELECT min(y.channel) FROM messages y WHERE y.tenant_id = $1 AND y.channel IS NOT NULL) WHERE $2::text ~ '^(HUM|GST)-[0-9]+$'
 				UNION ALL SELECT (SELECT min(y.channel) FROM messages y WHERE y.tenant_id = $1 AND y.channel > cl.ch) FROM cl WHERE cl.ch IS NOT NULL)
-			SELECT x.msg_id, x.channel, x.task_id, x.parent_task_id, x.from_id, x.from_box, x.to_id, x.to_box, x.typed_by, x.received_at FROM cl
+			SELECT x.msg_id, x.channel, x.task_id, x.parent_task_id, x.from_id, x.from_box, x.to_id, x.to_box, x.typed_by, x.received_at, x.loop_id FROM cl
 				CROSS JOIN LATERAL (SELECT coalesce(max(r.at), '-infinity'::timestamptz) AS at FROM read_marks r
 					WHERE r.tenant_id = $1 AND r.member_id = $2 AND r.mark_key = 'ch:' || cl.ch) cb
-				CROSS JOIN LATERAL (SELECT x.msg_id, x.channel, x.task_id, x.parent_task_id, x.from_id, x.from_box, x.to_id, x.to_box, x.typed_by, x.received_at FROM messages x WHERE x.tenant_id = $1 AND x.channel = cl.ch
+				CROSS JOIN LATERAL (SELECT x.msg_id, x.channel, x.task_id, x.parent_task_id, x.from_id, x.from_box, x.to_id, x.to_box, x.typed_by, x.received_at, x.loop_id FROM messages x WHERE x.tenant_id = $1 AND x.channel = cl.ch
 					AND x.received_at >= cb.at AND x.expires_at > $3 OFFSET 0) x
 				WHERE cl.ch IS NOT NULL AND cl.ch NOT IN ('issues', 'tasks') AND (cl.ch = ANY($4::text[])
 					OR EXISTS (SELECT 1 FROM channel_humans h WHERE h.tenant_id = $1 AND h.channel_id = cl.ch AND h.human_id = $2)
 					AND NOT EXISTS (SELECT 1 FROM channels dc WHERE dc.tenant_id = $1 AND dc.channel_id = cl.ch AND dc.archived_at IS NOT NULL))
-			UNION ALL SELECT x.msg_id, x.channel, x.task_id, x.parent_task_id, x.from_id, x.from_box, x.to_id, x.to_box, x.typed_by, x.received_at FROM read_marks tm
+			UNION ALL SELECT x.msg_id, x.channel, x.task_id, x.parent_task_id, x.from_id, x.from_box, x.to_id, x.to_box, x.typed_by, x.received_at, x.loop_id FROM read_marks tm
 			CROSS JOIN LATERAL (SELECT CASE WHEN substr(tm.mark_key, 3) ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN substr(tm.mark_key, 3)::uuid END AS task OFFSET 0) k
 			JOIN LATERAL (SELECT 1 WHERE tm.tenant_id = $1 AND tm.member_id = $2 AND tm.mark_key LIKE 't:%' AND k.task IS NOT NULL
 				AND EXISTS (SELECT 1 FROM messages y WHERE y.tenant_id = $1 AND y.task_id = k.task AND y.received_at >= tm.at)
 				AND NOT EXISTS (SELECT 1 FROM messages z WHERE z.tenant_id = $1 AND z.task_id = k.task AND z.archived_at IS NOT NULL AND k.task::text <> $5::text)) live ON true
-				CROSS JOIN LATERAL (SELECT x.msg_id, x.channel, x.task_id, x.parent_task_id, x.from_id, x.from_box, x.to_id, x.to_box, x.typed_by, x.received_at FROM messages x WHERE x.tenant_id = $1 AND x.task_id = k.task
+				CROSS JOIN LATERAL (SELECT x.msg_id, x.channel, x.task_id, x.parent_task_id, x.from_id, x.from_box, x.to_id, x.to_box, x.typed_by, x.received_at, x.loop_id FROM messages x WHERE x.tenant_id = $1 AND x.task_id = k.task
 					AND x.received_at >= tm.at AND x.channel IS NOT NULL AND x.expires_at > $3 OFFSET 0) x
 				WHERE $2::text ~ '^(HUM|GST)-[0-9]+$' AND x.channel NOT IN ('issues', 'tasks') AND x.received_at < (SELECT max(r.at) FROM read_marks r
 					WHERE r.tenant_id = $1 AND r.member_id = $2 AND r.mark_key = 'ch:' || x.channel)) lx
@@ -199,7 +199,7 @@ SELECT q.cm, q.cr, q.cd, q.cc, q.cdm, q.um, q.ur, q.ud, q.uc, q.udm, q.rel,
 					AND r.mark_key = 't:' || lx.task_id::text AND (lx.received_at, lx.msg_id::text) <= (r.at, r.msg_id)) IS NULL
 			OFFSET 0) lc
 		CROSS JOIN LATERAL (SELECT $1 AS tenant_id, $2::text AS member_id, lc.msg_id) le
-		WHERE true AND CASE WHEN lc.channel IS NULL THEN le.member_id IN (lc.to_id, lc.from_id,
+		WHERE true AND lc.loop_id IS NULL AND CASE WHEN lc.channel IS NULL THEN le.member_id IN (lc.to_id, lc.from_id,
 			lc.to_id || '@' || lc.to_box, lc.from_id || '@' || lc.from_box)
 		WHEN lc.channel = ANY($4::text[]) THEN true
 		ELSE (EXISTS (SELECT 1 FROM channel_humans h WHERE h.tenant_id = le.tenant_id AND h.channel_id = lc.channel AND h.human_id = le.member_id)
@@ -248,8 +248,8 @@ SELECT q.cm, q.cr, q.cd, q.cc, q.cdm, q.um, q.ur, q.ud, q.uc, q.udm, q.rel,
 				't:' || fm.task_id::text AS topic_key,
 				fe.at > coalesce((SELECT s.at FROM read_marks s
 				WHERE s.tenant_id = $1 AND s.member_id = $2 AND s.mark_key = 'f:seen'), '-infinity'::timestamptz) AS unseen
-			FROM ft fe CROSS JOIN LATERAL (SELECT fm.channel, fm.from_box, fm.from_id, fm.to_box, fm.to_id, fm.task_id, fm.parent_task_id, fm.msg_id, fm.received_at, fm.expires_at FROM messages fm WHERE fm.tenant_id = fe.tenant_id AND fm.msg_id = fe.msg_id LIMIT 1) fm
-			WHERE fe.expires_at > $3 AND fm.expires_at > $3 AND CASE WHEN fm.channel IS NULL THEN fe.member_id IN (fm.to_id, fm.from_id,
+			FROM ft fe CROSS JOIN LATERAL (SELECT fm.channel, fm.from_box, fm.from_id, fm.to_box, fm.to_id, fm.task_id, fm.parent_task_id, fm.msg_id, fm.received_at, fm.expires_at, fm.loop_id FROM messages fm WHERE fm.tenant_id = fe.tenant_id AND fm.msg_id = fe.msg_id LIMIT 1) fm
+			WHERE fe.expires_at > $3 AND fm.expires_at > $3 AND fm.loop_id IS NULL AND CASE WHEN fm.channel IS NULL THEN fe.member_id IN (fm.to_id, fm.from_id,
 			fm.to_id || '@' || fm.to_box, fm.from_id || '@' || fm.from_box)
 		WHEN fm.channel = ANY($4::text[]) THEN true
 		ELSE (EXISTS (SELECT 1 FROM channel_humans h WHERE h.tenant_id = fe.tenant_id AND h.channel_id = fm.channel AND h.human_id = fe.member_id)

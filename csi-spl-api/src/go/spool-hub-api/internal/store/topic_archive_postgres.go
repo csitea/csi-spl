@@ -196,7 +196,7 @@ func (s *Postgres) ArchivedCards(ctx context.Context, tenant string, q ArchivedQ
 	err := s.queryTenant(ctx, tenant, `SELECT m.msg_id::text, m.task_id::text, COALESCE(m.channel, ''), m.from_id,
 			m.received_at, m.env, m.edited_at, m.edited_by, m.is_parent, m.typed_by, m.archived_at, m.archived_by
 		FROM messages m
-		WHERE m.tenant_id = $1 AND m.archived_at IS NOT NULL AND m.expires_at > $2
+		WHERE m.tenant_id = $1 AND m.archived_at IS NOT NULL AND m.expires_at > $2 AND m.loop_id IS NULL
 			AND ($3::timestamptz IS NULL OR (m.archived_at, m.msg_id::text) < ($3::timestamptz, $4::text))
 			AND `+door+`
 		ORDER BY m.archived_at DESC, m.msg_id::text DESC

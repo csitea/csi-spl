@@ -261,12 +261,12 @@ func (s *Memory) FlowFoldRead(_ context.Context, q FlowQuery) (FlowFold, error) 
 	return f, err
 }
 
-// flowTopicLocked is a topic's title (its first message's body) and issue
-// number (0 = none).
+// flowTopicLocked is a topic's title (its first message's body, a topic
+// loop's row left out: spec 182 5.2) and issue number (0 = none).
 func (s *Memory) flowTopicLocked(tenant, task string) (string, int) {
 	var first *Message
 	for k, m := range s.messages {
-		if k[0] == tenant && m.TaskID == task && (first == nil || newer(first.ReceivedAt, first.MsgID, m.ReceivedAt, m.MsgID)) {
+		if k[0] == tenant && m.TaskID == task && m.LoopID == "" && (first == nil || newer(first.ReceivedAt, first.MsgID, m.ReceivedAt, m.MsgID)) {
 			first = m
 		}
 	}
@@ -308,7 +308,7 @@ func (s *Memory) flowReleases(tenant string, from, to time.Time) []flowRelease {
 
 // flowFoldSQL is the window: the member's newest events past the cursor
 // ($6, $7) of kind $8 whose message the member may read, $5 of them, each with
-// its topic's title (its first message) and issue number, looked up once per
+// its topic's title (its first message that is not a topic loop's row) and issue number, looked up once per
 // topic of the window.
 //
 // The page is cut on flow_events alone first (perf round 5, P5-11): ev is the
@@ -344,7 +344,7 @@ func flowFoldHideSQL(hide string) string {
 				ORDER BY at DESC, msg_id DESC LIMIT $5) e
 			JOIN messages m ON m.tenant_id = e.tenant_id AND m.msg_id = e.msg_id),
 		tt AS (SELECT d.task_id,
-				coalesce((SELECT left(r.body, 400) FROM messages r WHERE r.tenant_id = $1 AND r.task_id = d.task_id::uuid
+				coalesce((SELECT left(r.body, 400) FROM messages r WHERE r.tenant_id = $1 AND r.task_id = d.task_id::uuid AND r.loop_id IS NULL
 					ORDER BY r.received_at, r.msg_id LIMIT 1), '') AS title,
 				coalesce((SELECT i.number FROM issues i WHERE i.tenant_id = $1 AND i.task_id = d.task_id::uuid), 0) AS issue
 			FROM (SELECT DISTINCT task_id FROM raw) d)

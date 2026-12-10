@@ -199,7 +199,7 @@ func (s *Memory) DiscussionStates(_ context.Context, tenant string, tasks []stri
 			if !m.ArchivedAt.IsZero() {
 				st.State = DiscussionArchived
 			}
-			if m.TaskID == task && (first == nil || m.TS.Before(first.TS)) {
+			if m.TaskID == task && m.LoopID == "" && (first == nil || m.TS.Before(first.TS)) {
 				first = m
 			}
 		}
@@ -373,7 +373,9 @@ func (s *Postgres) IssueDiscussionLinks(ctx context.Context, tenant string, numb
 }
 
 // discussionStatesSQL: per task, whether a message is left, whether one of
-// them is archived, and the opening message's channel and body.
+// them is archived, and the opening message's channel and body. The opening
+// message is the first that is not a topic loop's row (spec 182 5.2,
+// SPL-7689): a loop-first topic is titled by its first post, not the prompt.
 const discussionStatesSQL = `SELECT t.task::text,
 		EXISTS (SELECT 1 FROM messages m WHERE m.tenant_id = $1 AND (m.task_id = t.task OR m.msg_id = t.task)),
 		EXISTS (SELECT 1 FROM messages z WHERE z.tenant_id = $1 AND z.archived_at IS NOT NULL
@@ -381,7 +383,7 @@ const discussionStatesSQL = `SELECT t.task::text,
 		COALESCE(f.channel, ''), COALESCE(f.body, '')
 	FROM unnest($2::uuid[]) AS t (task)
 	LEFT JOIN LATERAL (SELECT m.channel, left(m.body, 2000) AS body FROM messages m
-		WHERE m.tenant_id = $1 AND m.task_id = t.task ORDER BY m.ts, m.msg_id LIMIT 1) f ON true`
+		WHERE m.tenant_id = $1 AND m.task_id = t.task AND m.loop_id IS NULL ORDER BY m.ts, m.msg_id LIMIT 1) f ON true`
 
 // DiscussionStates reports, per topic id, whether the discussion still exists and is open (on Postgres).
 func (s *Postgres) DiscussionStates(ctx context.Context, tenant string, tasks []string) (map[string]DiscussionState, error) {

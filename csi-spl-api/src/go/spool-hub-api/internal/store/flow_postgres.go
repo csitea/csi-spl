@@ -35,7 +35,8 @@ import (
 // section 4). An agent (<id>@<box>, spec 130 section 5) takes rank 1 of a
 // channel line, behind its channel_subscriptions door, and a DM to it that
 // carries accepts (`ready`), and never watches: its inbox already delivers
-// DMs and replies.
+// DMs and replies. A topic loop's row ($24 loop_id set, spec 182 5.2,
+// SPL-7689) writes no watch and no event: its prompt is no one's flow line.
 func flowInsertCTE(n int) string {
 	p := func(i int, typ string) string { return fmt.Sprintf("$%d::%s", n+i, typ) }
 	a, ms, pk, pub := p(0, "text"), p(1, "text[]"), p(2, "uuid"), p(3, "bool")
@@ -63,12 +64,12 @@ func flowInsertCTE(n int) string {
 	flow_w AS (INSERT INTO flow_watches (tenant_id, task_id, member_id, since)
 		SELECT $1, $3, x.member_id, $16 FROM (SELECT ` + a + ` AS member_id WHERE ` + a + ` <> ''
 			UNION SELECT member_id FROM flow_cand WHERE rnk < 4 AND member_id ~ '^(HUM|GST)-[0-9]+$') x
-		WHERE EXISTS (SELECT 1 FROM ins)
+		WHERE EXISTS (SELECT 1 FROM ins) AND $24::uuid IS NULL
 		ON CONFLICT DO NOTHING),
 	flow_e AS (INSERT INTO flow_events (tenant_id, member_id, msg_id, task_id, kind, at, expires_at, place_key, cov_at)
 		SELECT $1, f.member_id, $2, $3, coalesce(` + lbl + `, (ARRAY['mention', 'poke', 'dm', 'reply'])[f.rnk]), $16, $17,
 			spool_flow_place_key($4::text, $7::text, $6::text), $16 FROM flow_cand f
-		WHERE EXISTS (SELECT 1 FROM ins) AND NOT (f.rnk = 2 AND EXISTS (SELECT 1 FROM flow_events x
+		WHERE EXISTS (SELECT 1 FROM ins) AND $24::uuid IS NULL AND NOT (f.rnk = 2 AND EXISTS (SELECT 1 FROM flow_events x
 			WHERE x.tenant_id = $1 AND x.member_id = f.member_id AND x.task_id = ` + fold + ` AND x.kind = 'mention'))
 		ON CONFLICT DO NOTHING)`
 }
@@ -92,9 +93,11 @@ func flowInsertArgs(m Message) []any {
 // flowDoorSQL is the read door on event e of message m for e's member:
 // a DM by its two ends (an agent end as <id>@<box>), a created channel by its (unarchived) member list
 // (an agent <id>@<box> by its channel_subscriptions row), a public channel
-// ($pub text[]) for every member.
+// ($pub text[]) for every member. A topic loop's row (loop_id set) is shut
+// for every member (spec 182 5.2, SPL-7689): an event an older hub wrote for
+// one is neither listed, counted nor pushed.
 func flowDoorSQL(e, m, pub string) string {
-	return ` AND CASE WHEN ` + m + `.channel IS NULL THEN ` + e + `.member_id IN (` + m + `.to_id, ` + m + `.from_id,
+	return ` AND ` + m + `.loop_id IS NULL AND CASE WHEN ` + m + `.channel IS NULL THEN ` + e + `.member_id IN (` + m + `.to_id, ` + m + `.from_id,
 			` + m + `.to_id || '@' || ` + m + `.to_box, ` + m + `.from_id || '@' || ` + m + `.from_box)
 		WHEN ` + m + `.channel = ANY(` + pub + `) THEN true
 		ELSE (EXISTS (SELECT 1 FROM channel_humans h WHERE h.tenant_id = ` + e + `.tenant_id AND h.channel_id = ` + m + `.channel AND h.human_id = ` + e + `.member_id)
@@ -214,7 +217,7 @@ func flowCountsHideSQL(tenant, member, now, pub, lobby, hide string) string {
 // tenant's messages. The t: test is flowCoveredSQL's own arm, so the result
 // is the same. The issues and tasks boards are not channels (ChannelHidden).
 func flowChannelKeysSQL(tenant, member, now, pub, lobby, hide string) string {
-	cols := `x.msg_id, x.channel, x.task_id, x.parent_task_id, x.from_id, x.from_box, x.to_id, x.to_box, x.typed_by, x.received_at`
+	cols := `x.msg_id, x.channel, x.task_id, x.parent_task_id, x.from_id, x.from_box, x.to_id, x.to_box, x.typed_by, x.received_at, x.loop_id`
 	shown := ` NOT IN ('` + ChannelIssues + `', '` + ChannelTasks + `')`
 	human := member + `::text ~ '^(HUM|GST)-[0-9]+$'`
 	return `SELECT 'ch:' || lc.channel AS place_key, 't:' || lc.task_id::text AS topic_key FROM (SELECT lx.* FROM (
@@ -288,7 +291,7 @@ func flowEventCountsHideSQL(tenant, member, now, pub, lobby, hide string) string
 				't:' || fm.task_id::text AS topic_key,
 				fe.at > coalesce((SELECT s.at FROM read_marks s
 				WHERE s.tenant_id = ` + tenant + ` AND s.member_id = ` + member + ` AND s.mark_key = 'f:seen'), '-infinity'::timestamptz) AS unseen
-			FROM ft fe CROSS JOIN LATERAL (SELECT fm.channel, fm.from_box, fm.from_id, fm.to_box, fm.to_id, fm.task_id, fm.parent_task_id, fm.msg_id, fm.received_at, fm.expires_at FROM messages fm WHERE fm.tenant_id = fe.tenant_id AND fm.msg_id = fe.msg_id LIMIT 1) fm
+			FROM ft fe CROSS JOIN LATERAL (SELECT fm.channel, fm.from_box, fm.from_id, fm.to_box, fm.to_id, fm.task_id, fm.parent_task_id, fm.msg_id, fm.received_at, fm.expires_at, fm.loop_id FROM messages fm WHERE fm.tenant_id = fe.tenant_id AND fm.msg_id = fe.msg_id LIMIT 1) fm
 			WHERE fe.expires_at > ` + now + ` AND fm.expires_at > ` + now +
 		flowDoorSQL("fe", "fm", pub) + flowHideSQL("fm", hide) + ` AND NOT ` + flowCoveredSQL("fe", "fm", now, lobby) + `)
 		SELECT count(*) FILTER (WHERE fc.unseen AND fc.kind IN ('mention', 'poke', 'blocked', 'ready')),

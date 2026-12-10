@@ -267,7 +267,7 @@ func (s *Memory) ArchivedCards(_ context.Context, tenant string, q ArchivedQuery
 	defer s.mu.Unlock()
 	var out []ArchivedCard
 	for _, m := range s.liveLocked(tenant, q.Now) {
-		if m.ArchivedAt.IsZero() {
+		if m.ArchivedAt.IsZero() || m.LoopID != "" { // spec 182 5.2: never a loop row
 			continue
 		}
 		if q.Reader != "" && !readableBy(m.Channel, m.FromID, m.ToID, q.Reader, q.ReaderChannels) {

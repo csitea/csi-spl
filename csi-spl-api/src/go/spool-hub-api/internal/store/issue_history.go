@@ -16,6 +16,7 @@ import (
 // issue_events, written by a trigger on issues; comments are the messages of
 // the issue's topic, read here, never copied; so is each comment edit
 // (SPL-6480: message_revisions past the first, who and when, no old text).
+// A topic loop's row (loop_id set) is no comment (spec 182 5.2, SPL-7689).
 
 // The events of an issue's history.
 const (
@@ -64,11 +65,11 @@ var issueHistorySQL = `
 	SELECT m.ts, coalesce(nullif(m.typed_by, ''), m.from_id), 'commented', '', NULL, left(m.body, ` + strconv.Itoa(issueCommentExcerpt) + `),
 		m.msg_id::text, 2, 0
 	FROM messages m
-	WHERE m.tenant_id = $1 AND m.task_id = $3 AND m.archived_at IS NULL
+	WHERE m.tenant_id = $1 AND m.task_id = $3 AND m.archived_at IS NULL AND m.loop_id IS NULL
 	UNION ALL
 	SELECT r.edited_at, r.edited_by, 'comment_edited', '', NULL, NULL, r.msg_id::text, 3, r.revision
 	FROM message_revisions r JOIN messages m ON m.tenant_id = r.tenant_id AND m.msg_id = r.msg_id
-	WHERE r.tenant_id = $1 AND m.task_id = $3 AND m.archived_at IS NULL AND r.revision > 1
+	WHERE r.tenant_id = $1 AND m.task_id = $3 AND m.archived_at IS NULL AND m.loop_id IS NULL AND r.revision > 1
 	ORDER BY 1, 8, 9
 	LIMIT ` + strconv.Itoa(IssueHistoryCap)
 
@@ -184,7 +185,7 @@ func (s *Memory) IssueHistory(_ context.Context, tenant string, number int) ([]I
 	}
 	out := append([]IssueEvent{}, s.iss.history[tenant][number]...)
 	for _, m := range s.messages {
-		if m.TenantID != tenant || m.TaskID != row.TaskID || !m.ArchivedAt.IsZero() {
+		if m.TenantID != tenant || m.TaskID != row.TaskID || !m.ArchivedAt.IsZero() || m.LoopID != "" {
 			continue
 		}
 		by := m.FromID

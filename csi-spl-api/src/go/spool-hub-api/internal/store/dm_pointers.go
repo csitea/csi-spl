@@ -54,7 +54,7 @@ func dmPointerLimit(n int) int {
 // the agent to the viewer. A tag from the browser is stored to box-wui or to
 // the agent's box; the agent's line comes from its box.
 func dmPointerPair(m *Message, q DMPointerQuery) bool {
-	if m.Channel == "" || q.Viewer == "" || q.Agent == "" {
+	if m.Channel == "" || m.LoopID != "" || q.Viewer == "" || q.Agent == "" { // spec 182 5.2: never a loop row
 		return false
 	}
 	if m.FromID == q.Viewer && m.ToID == q.Agent {

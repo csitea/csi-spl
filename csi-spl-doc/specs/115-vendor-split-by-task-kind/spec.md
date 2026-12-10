@@ -94,7 +94,7 @@ Rules on the table, enforced by the cnf validator and the hub PATCH:
 - In the secret-class kinds, `secret` and `orchestration`, only claude, grok,
   mistral and agy may be non-zero or the backup (the data rule; grok added
   2026-10-11, owner msgs 26117740, 474f32a0; agy added 2026-12-09, owner
-  HUM-10, t1 bc110159, msgs 6bc5e849, b846aec4, SPL-7604: rdb 0369, hub
+  HUM-10, t1 bc110159, msgs 6bc5e849, b846aec4, SPL-7604: rdb 0366, hub
   `store.splitSecretVendors`, WUI `splitKindRule`, conf-validator
   `SECRET_VENDORS`, `do_spl_lane_mix`, `do_spl_spawn_enqueue`). qwen and
   codex never. The defaults do not move: both rows stay claude 100, backup

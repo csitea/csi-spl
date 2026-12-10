@@ -1,4 +1,4 @@
--- 0369_agent_split_kind_agy_secret.sql - agy takes secret-class work, as
+-- 0366_agent_split_kind_agy_secret.sql - agy takes secret-class work, as
 -- main or backup (owner HUM-10, t1 bc110159, msgs 6bc5e849, b846aec4,
 -- 0e7b7586: "add also antigravity for this one", "and to this one too";
 -- SPL-7604). Forward-only; 0178 is not edited, this file supersedes one of

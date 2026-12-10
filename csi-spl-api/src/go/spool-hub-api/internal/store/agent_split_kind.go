@@ -43,7 +43,7 @@ const SplitReviewKind = "code_review"
 // (dispatching and orchestrating sees every lane's data). They may weigh or
 // name as the backup only splitSecretVendors (the data rule, owner msgs
 // 803c3b38, 26117740, 474f32a0; orchestration a1e5c678, ff1baf01; agy
-// HUM-10 t1 bc110159, msgs 6bc5e849, b846aec4, rdb 0369). qwen and codex
+// HUM-10 t1 bc110159, msgs 6bc5e849, b846aec4, rdb 0366). qwen and codex
 // never.
 var (
 	splitSecretKinds   = []string{"secret", "orchestration"}
@@ -121,7 +121,7 @@ func badSplitKind(format string, a ...any) error {
 // known vendors, every weight 0..100 summing to 100, one strict main, a
 // backup that is a vendor other than the main, and only claude, grok,
 // mistral or agy in a secret-class kind. agy may code (owner HUM-10 msg
-// dc673043, rdb 0262) and take secrets (msgs 6bc5e849, b846aec4, rdb 0369).
+// dc673043, rdb 0262) and take secrets (msgs 6bc5e849, b846aec4, rdb 0366).
 func CheckSplitKind(k SplitKind) error {
 	if !slices.Contains(SplitTaskKinds, k.Kind) {
 		return badSplitKind("kind %q is not one of %s", k.Kind, strings.Join(SplitTaskKinds, ", "))

@@ -15,7 +15,7 @@ import (
 // agy takes coding work (owner HUM-10 msg dc673043, SPL-4826): agy 20 and
 // agy the backup store in the coding kinds on both drivers (rdb 0262 drops
 // 0163's no-agy-coding CHECK). agy takes secret-class work (owner HUM-10,
-// t1 bc110159, msgs 6bc5e849, b846aec4, SPL-7604, rdb 0369): agy the backup
+// t1 bc110159, msgs 6bc5e849, b846aec4, SPL-7604, rdb 0366): agy the backup
 // in secret and agy 10 in orchestration store on both drivers. CONTROL:
 // qwen in orchestration beside a good i18n is refused and writes neither
 // kind. reporting (spec 177 B1, rdb 0344)
@@ -86,7 +86,7 @@ func TestSplitKinds(t *testing.T) {
 			}}, now); err != nil {
 				t.Fatalf("secret on grok: %v", err)
 			}
-			// agy takes secret-class work too (owner msgs 6bc5e849, b846aec4, rdb 0369)
+			// agy takes secret-class work too (owner msgs 6bc5e849, b846aec4, rdb 0366)
 			if err := sk.SetSplitKinds(ctx, other, SplitKindPatch{By: "HUM-1", Set: []SplitKind{
 				{Kind: "secret", Weights: map[string]int{"claude": 100}, Backup: "agy"},
 				{Kind: "orchestration", Weights: map[string]int{"claude": 90, "agy": 10}, Backup: "grok"},

@@ -93,7 +93,13 @@
 #      topics of section 4 newest first, once each, without the backlog
 #      (cnf) topic, an archived one, one whose archive state is unread and a
 #      relay hash; it binds each proposed row to a Discussion: line of its
-#      own, never the backlog alone, and the lane to link its origin topics.
+#      own, never the backlog alone.
+#  17e. the lane's own issue links only the night's own reflection topic,
+#      never an origin topic (SPL-7694, owner msg 8eb8b0e9: "the reflection
+#      links only its own page, never the topics it read"): the rendered
+#      brief opens that topic, links it, names origin topics on the page as
+#      links only, and asks no origin link. Red control: master's step 0
+#      ("Link your own issue to every origin topic above") fails the check.
 #      An archive state not read is one (not read line, whatever is listed;
 #      REFLECTION_ORIGIN_MAX caps the reads (R7 c-168 W2, N1). The brief's row
 #      lines (Topic: and Discussion:) put on a row brief set its issue topic
@@ -539,8 +545,37 @@ B="$T/briefs/$SLUG.md"
   pass "17. the backlog and a relay hash are not even read for their archive state" || fail "17. archive reads: $(gather_reads)"
 grep -qx "(not read: 1 topic(s) whose archive state was not read (no answer, or past the cap of 20 reads): left out)" "$B" &&
   pass "17. an unread archive state is one (not read line even when topics are listed (R7 c-168 W2)" || fail "17. unread line: $(sed -n '/^## Origin topics$/,/^## Do$/p' "$B" 2>/dev/null)"
-grep -q "Never \`$DISC\` alone" "$B" && grep -q 'spool issue link --ref <your key> --discussion <topic>' "$B" &&
-  pass "17. the brief binds each row to its own topic, never the backlog alone, and the lane to link its origin topics" || fail "17. row rule missing"
+grep -q "Never \`$DISC\` alone" "$B" &&
+  pass "17. the brief binds each row to its own topic, never the backlog alone" || fail "17. row rule missing"
+# 17e (SPL-7694): own_link_ok BRIEF: step 0 opens the night's own reflection
+# topic in #spool-hub-ops and links the lane's issue to it alone; the origin
+# topics are named on the page as links only; no line asks an origin link.
+own_link_ok() {
+  local d0
+  d0="$(sed -n '/^0\. /,/^1\. /p' "$1")"
+  grep -q "DESK_CHANNEL=spool-hub-ops" <<<"$d0" && grep -q "^ *DESK_BODY=.\*\*Reflection $NIGHT\*\*" <<<"$d0" &&
+    grep -q 'spool issue link --ref <your key> --discussion <that topic>' <<<"$d0" && grep -q 'Never link' <<<"$d0" &&
+    grep -q 'as a link$' "$1" && grep -q 'Your own$' "$1" &&
+    ! grep -qiE 'link your (own )?issue to (every|each|the) origin topic' "$1" &&
+    ! grep -q -- '--discussion <topic>' "$1"
+}
+own_link_ok "$B" && pass "17e. the lane's issue links only its own reflection topic, opened in step 0; origin topics are page links only (SPL-7694)" ||
+  fail "17e. own topic: $(sed -n '/^0\. /,/^1\. /p' "$B")"
+# red control: master's step 0 (8718b4168..7f0c93aa3) linked every origin topic
+python3 - "$TPL" "$T/m7694.tpl.md" <<'PY'
+import re, sys
+s = open(sys.argv[1], encoding="utf-8").read()
+old0 = ("0. Link your own issue to every origin topic above, as the discussions it\n"
+        "   came from: `spool issue link --ref <your key> --discussion <topic>` (it\n"
+        "   posts nothing in the topic). With none, your issue keeps the fallback\n"
+        "   only; nothing of yours lands, so no gate reads it.\n")
+s = re.sub(r"(?ms)^0\. .*?(?=^1\. )", lambda m: old0, s, count=1)
+open(sys.argv[2], "w", encoding="utf-8").write(s)
+PY
+reset; run "$NIGHT_NOW" DRY_RUN=0 SPAWN_PLACE_ARCHIVED_CMD="$T/bin/archived" REFLECTION_TPL="$T/m7694.tpl.md"
+grep -q 'Link your own issue to every origin topic above' "$T/briefs/$SLUG.md" && ! own_link_ok "$T/briefs/$SLUG.md" &&
+  pass "17e. red control: master's step 0 (link every origin topic) fails the own-topic check" ||
+  fail "17e. red control did not go red: $(sed -n '/^0\. /,/^1\. /p' "$T/briefs/$SLUG.md" 2>/dev/null)"
 # W1 (R7 c-168): the row lines the brief asks for set the row lane's issue
 # topic (spl_lane_issue_topic, the placer's issue step) and its lane-map
 # discussion (li_discussion_from_brief). row_brief LINES: a holder-placed

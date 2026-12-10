@@ -12,7 +12,8 @@ Queued by `do_spl_reflection_gather` (spec 166 row B8, section 3.3), placement
 slug `reflection-{NIGHT}`. Window: {SINCE} .. {UNTIL}, the last 24 h. Report
 to the CURRENT dispatch lease holder (`cd csi-spl-orc && LEASE_CMD=show ./run
 -a do_spl_dispatch_lease`) on task `dispatch-reflection-{NIGHT}`, kind result.
-Never post in an owner topic or a channel.
+Never post in an owner topic or a channel, except your own reflection topic
+(step 0): its one opening note and the reply naming the page.
 
 <a id="ws-doc-ba8e3f78-6d5e-4e23-af77-5282b5dbd573"></a>
 ## Why
@@ -27,20 +28,30 @@ the morning owner digest; never git, the repo is public".
 
 The live topics of the night's owner messages (section 4 of the gathered
 file), newest first, without the backlog topic, relay hashes and archived
-topics. `Discussion: {DISCUSSION}` above is only the placer's fallback: it is
-the workspace's backlog topic, and the commit-links gate refuses a commit
-whose issue links nothing else (owner HUM-10, t1 ef94396b msg 61bf7791;
-SPL-5829).
+topics. They are for the page and the rows only: name them on the page as
+links, and on a proposed row's `Topic:` and `Discussion:` lines. Your own
+issue never links them (owner HUM-10, t1 8bdf63d0 msg 8eb8b0e9, SPL-7694:
+"the reflection links only its own page, never the topics it read").
+`Discussion: {DISCUSSION}` above is only the placer's fallback: it is the
+workspace's backlog topic, and the commit-links gate refuses a commit whose
+issue links nothing else (owner HUM-10, t1 ef94396b msg 61bf7791; SPL-5829).
 
 {ORIGIN_TOPICS}
 
 <a id="ws-doc-44037f87-1cf8-4db4-b807-55e25b144998"></a>
 ## Do
 
-0. Link your own issue to every origin topic above, as the discussions it
-   came from: `spool issue link --ref <your key> --discussion <topic>` (it
-   posts nothing in the topic). With none, your issue keeps the fallback
-   only; nothing of yours lands, so no gate reads it.
+0. Open the night's own reflection topic and link your issue to it, and to
+   nothing else: ONE note in `#spool-hub-ops`,
+   `ENV=prd TENANT_ID=t1 DESK_AGENT=<you> DESK_CHANNEL=spool-hub-ops
+   DESK_BODY='**Reflection {NIGHT}**: the night's review page, linked here
+   once written.' DRY_RUN=0 ./run -a do_spl_desk_post` (its printed send
+   result's `task_id` is the topic), then
+   `spool issue link --ref <your key> --discussion <that topic>`. Never link
+   an origin topic: an issue linked there shows on that topic's issue list
+   and status card as unrelated work. No seat of your own: both commands go
+   first in the command list for the dispatch holder (step 2). Nothing of
+   yours lands, so the commit-links gate never reads your issue.
 1. Read the gathered file below (also on the queuing box at `{GATHER_FILE}`).
    For each owner message id in its section 4, read the message
    (`spool tail --task <topic>` on the hub) and mark the **corrections**: the
@@ -61,7 +72,9 @@ SPL-5829).
    fleet to change, the class share and the zombie count, the stalled wip
    issues (its section 7: each key, its title and its last commit; nobody
    carries them, so the owner should not have to ask for their status), and
-   at most 3 proposed rows.
+   at most 3 proposed rows. An origin topic is named on the page as a link
+   (`/t/<uuid>`) only. Once written, reply in your reflection topic (step 0)
+   with the page's doc id (`do_spl_desk_reply DESK_TASK=<that topic>`).
 3. Each proposed row is refactor or bug, one small task, with its own
    `Class:`, `Epic: SPL-<n>` and `Spec: <spec folder on origin/master>` lines,
    and these two lines right after its heading, both naming the live topic it

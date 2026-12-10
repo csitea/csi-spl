@@ -75,8 +75,12 @@ fi
 # the Cloud SQL hub shape. The bootstrap role above is a superuser, and a
 # superuser skips every row level security policy (rdb 0014).
 APP_ROLE=spool_app
+# SPL-7670 (as SPL-7664 in hub-live-stack.sh): a -c call reads no stdin.
+# docker exec -i forwards the caller's terminal; read from a background
+# process group (a gate under a pty) it raises SIGTTIN and stops the whole
+# gate (STAT T). Only the piped own_sql call below keeps its stdin.
 su_sql() {
-  if [ -n "$PG_CTR" ]; then docker exec -i "$PG_CTR" psql -q -v ON_ERROR_STOP=1 -U spool -d spool_hub -c "$1"
+  if [ -n "$PG_CTR" ]; then docker exec -i "$PG_CTR" psql -q -v ON_ERROR_STOP=1 -U spool -d spool_hub -c "$1" </dev/null
   else "$PG_BIN/psql" -q -v ON_ERROR_STOP=1 -h "$WORK" -p "$PGPORT" -U spool -d spool_hub -c "$1"; fi
 }
 # CREATEROLE like the Cloud SQL API user that owns the schema there (017
@@ -104,7 +108,7 @@ BIN="$WORK/spool"
 # SPL-2166: --dry-run on the empty database lists every file as pending and
 # creates nothing, not even the ledger table.
 app_q() { # <db> <sql>: one value
-  if [ -n "$PG_CTR" ]; then docker exec -i "$PG_CTR" psql -X -tA -U spool -d "$1" -c "$2"
+  if [ -n "$PG_CTR" ]; then docker exec -i "$PG_CTR" psql -X -tA -U spool -d "$1" -c "$2" </dev/null
   else "$PG_BIN/psql" -X -tA -h "$WORK" -p "$PGPORT" -U spool -d "$1" -c "$2"; fi
 }
 nsql="$(ls "$SQL_DIR"/*.sql | wc -l | tr -d ' ')"

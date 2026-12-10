@@ -179,6 +179,9 @@ bash "$HERE/hub-pg-pool.tst.sh"
 
 echo "== throwaway live hub stack: no hub is a failure, never a skip (SPL-2167; the full stack is wf 10 hub-live) =="
 bash "$HERE/hub-live-stack.tst.sh"
+
+echo "== an interactive docker exec reads /dev/null or a pipe, never the caller's terminal (SPL-7670, no docker) =="
+bash "$HERE/docker-exec-stdin.tst.sh"
 fi
 
 if want pg; then

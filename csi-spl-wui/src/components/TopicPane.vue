@@ -39,8 +39,6 @@
       <div class="topic-head__row2" data-test="topic-head-row2">
         <div v-if="tagRow && te('topic_tags.placeholder')" class="tags-slot" data-test="topic-head-tags"><LazyTopicTagsBar :task-id="String(topic.parentTaskId || '')" :editable="tagsEditable" /></div>
         <div v-if="topic.parentTaskId" class="prio-slot"><LazyTopicPriorityChooser :task-id="topic.parentTaskId" /></div>
-        <!-- spec 182 "On a phone" (SPL-7622): Discussion loops… on a phone, where the card sheet has no slot -->
-        <LazyTopicLoopsEntry v-if="phone && topic.parentTaskId" :task-id="String(topic.parentTaskId)" :card="loopsCard" />
         <span class="clip-slot"><LazyCardClipControl pane="thread" /></span>
       </div>
     </header>
@@ -104,7 +102,7 @@ import { rowsForRightPane } from '~/utils/channel-feed.mjs'
 import { topicTitleFromRows } from '~/utils/view-api.mjs'
 import { plainText } from '~/utils/plain-text.mjs'
 import { topicKey } from '~/utils/read-cursor.mjs'
-import { latestMessageId, openingCardId } from '~/utils/topic-archive.mjs'
+import { latestMessageId } from '~/utils/topic-archive.mjs'
 import { applyEdit } from '~/utils/msg-edit.mjs'
 import { applyReactions as patchReactions } from '~/utils/emoji.mjs'
 import { useMessageEdit } from '~/composables/useMessageEdit'
@@ -173,14 +171,6 @@ const titleText = computed(() => {
   const rows = (api.mock ? topic.messages : liveRows.value) as SpoolMessage[]
   const subject = topicTitleFromRows(oldestRow.value ? [oldestRow.value, ...rows] : rows, topic.rootMsg)
   return plainText(subject)
-})
-/* spec 182 "On a phone" (SPL-7622): the header's loops button decides on the opening card; before
-   this pane's read names it (and on the mock, whose read names none) the oldest card on the pane */
-const loopsCard = computed(() => {
-  if (openingCard.value) return openingCard.value
-  const rows = [...paneRows.value].sort((a, b) => String(a.ts || '').localeCompare(String(b.ts || '')))
-  const id = openingCardId(rows, '')
-  return rows.find((m) => m.msg_id === id) || null
 })
 const heading = computed(() => (titleText.value ? t('topic.list_title', { text: titleText.value }) : t('topic.title')))
 /* SPL-7320: the phone's 3-line title shown whole after a tap; cut again for the next topic */

@@ -88,12 +88,15 @@ import { moveBlocked } from './move.mjs'
  * fit whole, it takes that entry's place. It prints every post of the
  * topic, first to last, read from the hub (utils/msg-print.ts).
  *
- * Spec 182 row L3 (HUM-10, t1 f08c0c58 msg 19acb8f9): `loops` adds
- * Discussion loops… on a topic card, desktop only (the phone sheet's rows are
- * measured to fit, as for Export to PDF), right before Archive: it lists,
- * adds, edits, pauses and deletes the topic's loops (TopicLoopsDialog.vue).
- * Who may is the archive setting (answer 5 A), so a viewer it does not allow
- * sees it disabled with `locks.loops` as the reason.
+ * Spec 182 row L3 (HUM-10, t1 f08c0c58 msg 19acb8f9) and section 10
+ * (SPL-7643, HUM-10 t1 6b17215e msg 73e2b4d0): `loops` adds Discussion loops…
+ * on a topic card, desktop AND phone, right before Archive on desktop and
+ * before Delete (and AI actions) on the phone sheet: it lists, adds, edits,
+ * pauses and deletes the topic's loops (TopicLoopsDialog.vue). Who may is the
+ * archive setting (answer 5 A), so a viewer it does not allow sees it disabled
+ * with `locks.loops` as the reason. On a phone topic card it takes Copy text's
+ * slot so the sheet keeps its 360x640 budget (phone-card-menu.test.mjs;
+ * card text is natively selectable, HUM-10 86698d8a, and replies keep Copy text).
  *
  * Spec 179 row B6 (SPL-6969): `pause` = { paused, allowed } adds Pause agents
  * (Resume agents while paused) on a topic card, desktop only (the phone sheet
@@ -160,7 +163,8 @@ export function msgMenuItems(opts = {}) {
   if (tagsForOpen) gated(o.editTags, tags, locks.tags)
   else items.push({ id: 'open', icon: 'open', labelKey: 'feed.msg_menu.open' })
   if (o.parent) items.push({ id: 'parent', icon: 'parent', labelKey: parentLabelKey(o.parentKind) })
-  if (touch) items.push({ id: 'copy-text', icon: 'copy', labelKey: 'feed.msg_menu.copy_text' })
+  /* SPL-7643: on a phone topic card Discussion loops… takes Copy text's slot (replies keep it) */
+  if (touch && !(o.loops || locks.loops)) items.push({ id: 'copy-text', icon: 'copy', labelKey: 'feed.msg_menu.copy_text' })
   items.push(copy)
   /* spec 185 7.1.4: desktop only (Q7), right after Copy link */
   if (!touch) gated(o.forward && !locks.forward, { id: 'forward', icon: 'forward', labelKey: 'feed.msg_menu.forward' }, o.forward && locks.forward)
@@ -198,8 +202,8 @@ export function msgMenuItems(opts = {}) {
   if (o.promoteTopic) items.push({ id: 'promote-topic', icon: 'move', labelKey: 'feed.msg_menu.promote_topic' })
   if (!tagsForOpen) gated(o.editTags, tags, locks.tags)
   if (!touch && o.pause && typeof o.pause === 'object') items.push(pauseMenuItem(Boolean(o.pause.paused), Boolean(o.pause.allowed)))
-  if (!touch) gated(o.loops, { id: 'topic-loops', icon: 'refresh', labelKey: 'feed.msg_menu.topic_loops' }, locks.loops)
-  /* spec 187 6.2 (D21, row S8): a topic card's Scheduled tasks, every member, desktop only as topic-loops (the phone sheet's height budget) */
+  gated(o.loops, { id: 'topic-loops', icon: 'refresh', labelKey: 'feed.msg_menu.topic_loops' }, locks.loops)
+  /* spec 187 6.2 (D21, row S8): a topic card's Scheduled tasks, every member, desktop only (the phone sheet's height budget) */
   if (!touch && o.tasks) items.push({ id: 'topic-tasks', icon: 'calendar', labelKey: 'tasks.menu' })
   if (!touch) archive()
   if (wantDelete || locks.delete) gated(wantDelete, { id: 'delete-topic', icon: 'delete', labelKey: 'feed.msg_menu.delete' }, locks.delete)

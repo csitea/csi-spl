@@ -2264,21 +2264,26 @@ git grep -n -E 'openChannelMenu|SidebarRowMenu|showProperties|deletableChannel|t
 ```
 
 
-## 10. On a phone (SPL-7622)
+## 10. On a phone (SPL-7622; updated SPL-7643)
 
 Owner HUM-10, t1 `6b17215e`, msg `6b65f239`: "Create the mobile interface
-for setting up the loops." Before it, the topic card's **Discussion loops…**
-entry was desktop only (`csi-spl-wui/src/utils/msg-menu.mjs`, `if (!touch)`):
-the phone's card sheet is measured to fit whole down to 360 x 640
-(`tests/e2e/phone-card-menu.test.mjs`) and has no free slot, so it stays as it
-is.
+for setting up the loops." SPL-7622 put a 44 px button in the open topic's
+header; owner HUM-10, msg `73e2b4d0`, moved it into the menu: "Ok it works
+from there, but it should be on the menu, as it is not that often used."
 
-1. **Entry.** On a phone (`usePhone`, 820 px and below) the open topic's
-   header carries a 44 px **Discussion loops…** icon button on its second
-   row, after the priority (`csi-spl-wui/src/components/TopicLoopsEntry.vue`,
-   mounted lazily by `TopicPane.vue` and `LiveTopicPane.vue`). It shows for
-   whom the card menu's entry would be enabled: `mayArchiveTopic` on the
-   opening card (answer 5 A). A desktop mounts none of it.
+1. **Entry.** On a phone (`usePhone`, 820 px and below) a topic card's
+   long-press sheet (`csi-spl-wui/src/utils/msg-menu.mjs`) carries
+   **Discussion loops…** with the same permission gate as desktop
+   (`mayArchiveTopic`, answer 5 A: enabled when allowed, shown disabled with
+   `locks.loops` as its reason when not), opening `TopicLoopsDialog.vue` as
+   the full-screen sheet below. To keep the phone card sheet fitting whole
+   down to 360 x 640 with its 44 px dimmed close strip
+   (`tests/e2e/phone-card-menu.test.mjs`), **Discussion loops…** takes **Copy
+   text**'s slot on a phone topic card (card body text is natively selectable
+   on a phone, HUM-10 `86698d8a`, and replies keep **Copy text**); Open, Reply
+   and Archive stay. The open topic's header carries no loops button
+   (`TopicLoopsEntry.vue` removed from `TopicPane.vue` and
+   `LiveTopicPane.vue`), keeping row 2 for frequent actions.
 2. **Sheet.** Below 600 px `TopicLoopsDialog.vue` is the full-screen sheet of
    `UiDialog` (Back closes it). Every tap target is 44 px (grip, Edit,
    Pause / Resume, Delete, the trigger buttons, the fields); the triggers are
@@ -2299,10 +2304,15 @@ is.
    C3 also gives **Channel loops…** a phone entry where the channel's menu
    opens on a phone, and reuses this sheet.
 5. **Test:** `csi-spl-wui/tests/e2e/topic-loops-phone.test.mjs` (390 x 844,
-   `isMobile` + `hasTouch`, touchscreen taps: open the entry, add a loop, edit
+   `isMobile` + `hasTouch`, long-press + touchscreen taps: long-press a topic
+   card -> **Discussion loops…** opens the full-screen sheet; add a loop, edit
    its prompt, reorder two by a touch drag, pause, delete with confirm, a
    refused delete's error in the confirm; the last fields above the iOS
-   keyboard at 390 x 844 and 360 x 780; no entry for a viewer who may not
-   change loops; the desktop unchanged at 1440 px).
+   keyboard at 390 x 844 and 360 x 780; no loops button in the open topic's
+   header in either pane; `/t/<id>` opening card's long-press sheet opens the
+   same loops; a viewer who may not change loops sees the entry disabled with
+   its reason and tapping it opens nothing; the desktop unchanged at 1440 px)
+   and `csi-spl-wui/tests/e2e/phone-card-menu.test.mjs` (the sheet carries
+   **Discussion loops…** and still fits whole down to 360 x 640).
 
 <!-- version: 0.11 · updated: 2026-11-26 · last-edit: 2026-11-26T13:30:00Z -->

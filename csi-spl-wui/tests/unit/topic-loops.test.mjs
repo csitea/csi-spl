@@ -6,7 +6,7 @@
 // Run: node tests/unit/topic-loops.test.mjs
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { topicCardMenuOpts, topicMenuLocks } from '../../src/utils/topic-menu.mjs'
@@ -44,10 +44,33 @@ describe('the Discussion loops… entry and its lock (answer 5 A)', () => {
     assert.equal(topicMenuLocks(card, 'HUM-1', starter).loops, '', 'the starter may')
   })
 
-  it('a reply, the phone sheet and a menu without the flag have no entry', () => {
+  it('a phone topic card lists Discussion loops… with the same permission gate, taking Copy text\'s slot (SPL-7643)', () => {
+    const own = msgMenuItems({ ...topicCardMenuOpts(card, 'HUM-1', member), touch: true })
+    const ownIds = own.map((i) => i.id)
+    assert.ok(ownIds.includes('topic-loops'), ownIds.join(','))
+    assert.equal(loopsItem(own).disabled, undefined)
+    assert.equal(ownIds.includes('copy-text'), false, 'Copy text gives way on a phone topic card so the sheet still fits at 360x640')
+    assert.equal(ownIds.at(-1), 'delete-topic')
+    const locked = msgMenuItems({ ...topicCardMenuOpts(card, 'HUM-2', { ...member, topicArchivePolicy: 'admins' }), touch: true })
+    const lockedItem = loopsItem(locked)
+    assert.equal(lockedItem.disabled, true)
+    assert.equal(lockedItem.hintKey, WHY + 'loops_admins')
+    assert.equal(locked.some((i) => i.id === 'copy-text'), false)
+  })
+
+  it('a reply and a menu without the flag have no entry (and a phone reply keeps Copy text)', () => {
     assert.equal(topicMenuLocks({ ...card, is_parent: 0 }, 'HUM-2', member).loops, '')
     assert.equal(loopsItem(msgMenuItems({ editable: true })), undefined)
-    assert.equal(loopsItem(msgMenuItems({ ...topicCardMenuOpts(card, 'HUM-1', member), touch: true })), undefined)
+    const replyPhone = msgMenuItems({ editable: true, touch: true })
+    assert.equal(loopsItem(replyPhone), undefined)
+    assert.ok(replyPhone.some((i) => i.id === 'copy-text'), 'phone replies keep Copy text')
+  })
+
+  it('the phone topic header button is gone: TopicLoopsEntry removed (SPL-7643)', () => {
+    assert.equal(existsSync(join(root, 'src/components/TopicLoopsEntry.vue')), false)
+    for (const f of ['src/components/TopicPane.vue', 'src/components/LiveTopicPane.vue']) {
+      assert.doesNotMatch(readFileSync(join(root, f), 'utf8'), /TopicLoopsEntry|loopsCard/, f)
+    }
   })
 
   it('the menu emits it and the card mounts the dialog on it', () => {

@@ -1,13 +1,13 @@
-// Spec 182 "On a phone" (SPL-7622; owner HUM-10, t1 6b17215e msg 6b65f239:
-// "Create the mobile interface for setting up the loops"). A topic's
-// Discussion loops, set up from a phone, in Chrome on the mock tenant at
-// 390 x 844 with touch (isMobile, hasTouch) and every action a
-// touchscreen tap:
+// Spec 182 "On a phone" (SPL-7622, SPL-7643; owner HUM-10, t1 6b17215e msgs
+// 6b65f239 and 73e2b4d0: "it should be on the menu, as it is not that often
+// used"). A topic's Discussion loops, set up from a phone, in Chrome on the
+// mock tenant at 390 x 844 with touch (isMobile, hasTouch) and every action a
+// real touch gesture (long-press / touchscreen tap):
 //
-//   1  the open topic's header carries a Discussion loops… button on its
-//      second row: a 44 px target, the row stays one line, no sideways
-//      scroll; in both panes (the channel's topic pane and /t/<id>)
-//   2  a tap opens the dialog as a full-screen sheet (390 x 844)
+//   1  long-pressing a topic card opens its sheet with Discussion loops…
+//      (a >= 44 px target), and the open topic header shows NO loops button
+//      (in both the channel's topic pane and /t/<id>)
+//   2  tapping Discussion loops… opens the dialog as a full-screen sheet (390 x 844)
 //   3  Add loop: the form fits 390 px (no x-scroll), one column of
 //      triggers each >= 44 px high, the prompt takes 8000 characters;
 //      Save is docked in view, and stays above the on-screen keyboard
@@ -19,8 +19,9 @@
 //   8  every row button and grip is a 44 px target
 //   9  the desktop is unchanged: no header button at 1440 px, the card menu
 //      still opens the dialog, and its Delete removes at once (no confirm)
-//  10  a viewer who may not change loops (policy admins, a developer, not
-//      the starter) gets no header button
+//  10  a viewer who may not change loops (policy admins, a developer) sees
+//      Discussion loops… disabled with its reason in the sheet (same gate as
+//      desktop), tapping it opens nothing, and no header button exists
 // R7 a-341: 3 also scrolls the sheet's last fields (daily_at, the work
 // window) above the iOS keyboard and Save at 390 x 844 and 360 x 780; 7 also
 // shows a refused delete's error in the confirm, cleared on the next ask.
@@ -37,11 +38,13 @@ import { CHROME_LAUNCH_ARGS } from './lib/viewport.mjs'
 const NAV = Number(process.env.NAV_TIMEOUT ?? 90000)
 const OUT = process.env.OUT || ''
 const LIVE = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+const LIVE_MSG = '11111111-1111-4111-8111-111111111111'
 const CLAIMS = { hum: 'HUM-1', email: 'dev@example.com', name: 'FirstName LastName', t: 't1' }
 const W = 390
 const H = 844
 const TAP = 44
-const ENTRY = '[data-test=topic-section] [data-testid=topic-loops-entry-btn]'
+const HEADER_BTN = '[data-test=topic-section] [data-testid=topic-loops-entry-btn]'
+const MENU_LOOPS = '[data-testid=msg-menu] [data-testid=msg-menu-topic-loops]'
 const DLG = '[data-testid=ui-dialog]'
 if (OUT) mkdirSync(OUT, { recursive: true })
 
@@ -101,6 +104,31 @@ async function tap(p, sel, nth = 0) {
   }, sel, nth)
   await p.touchscreen.tap(r.x, r.y)
   await sleep(250)
+}
+
+/** Long-press a card's header (.msg-meta) to open its phone menu sheet. */
+async function longPressCard(p, sel) {
+  await p.waitForSelector(sel, { timeout: 15000 })
+  await sleep(300)
+  const pt = await p.evaluate((sel) => {
+    const row = document.querySelector(sel)
+    if (!row) return null
+    row.scrollIntoView({ block: 'center' })
+    const r = row.getBoundingClientRect()
+    const meta = row.querySelector('.msg-meta')?.getBoundingClientRect()
+    return { x: Math.round(r.left + r.width / 2), y: Math.round(meta ? meta.top + meta.height / 2 : r.top + Math.min(r.height / 2, 40)) }
+  }, sel)
+  if (!pt) throw new Error(`longPressCard: no ${sel}`)
+  await p.touchscreen.touchStart(pt.x, pt.y)
+  await sleep(750)
+  await p.touchscreen.touchEnd()
+  try {
+    await p.waitForSelector('[data-testid=msg-menu] [role=menuitem]', { timeout: 6000 })
+    await sleep(400) /* the sheet's slide-up animation */
+    return true
+  } catch {
+    return false
+  }
 }
 
 /** A touch drag from one point to another (CDP touch events, as a finger does). */
@@ -171,27 +199,22 @@ const browser = await launch()
 try {
   const { p, errors } = await openPage(browser, W, H, true)
 
-  /* ---- 1. the header button, in the channel's topic pane --------------- */
-  await push(p, `/lobby?topic=${LIVE}`)
-  let entry = null
-  try {
-    await p.waitForSelector(ENTRY, { timeout: 15000 })
-    entry = await rect(p, ENTRY)
-  } catch { /* no entry: the checks below say so */ }
-  ok('1 a phone topic header carries Discussion loops…', Boolean(entry), entry)
-  const head = await p.evaluate(() => {
-    const row = document.querySelector('[data-test=topic-section] [data-test=topic-head-row2]')
-    const btn = row?.querySelector('[data-testid=topic-loops-entry-btn]')
-    return row && { rowH: row.getBoundingClientRect().height, inRow: Boolean(btn), label: btn?.getAttribute('aria-label') }
-  })
-  ok('1 it sits on row 2 and is labelled', head?.inRow && head.label === 'Discussion loops…', head)
-  ok('1 its target is at least 44 x 44 px', entry && entry.width >= TAP - 0.5 && entry.height >= TAP - 0.5, entry)
-  ok('1 row 2 stays one line (<= 52 px)', head && head.rowH <= 52, head)
+  /* ---- 1. long-press a topic card -> Discussion loops… in the sheet ---- */
+  await push(p, '/lobby')
+  const cardSel = `.spool-main article.msg[data-msg-id="${LIVE_MSG}"]`
+  const menuOpened = await longPressCard(p, cardSel)
+  const entry = menuOpened ? await rect(p, MENU_LOOPS) : null
+  const entryMeta = await p.evaluate((sel) => {
+    const btn = document.querySelector(sel)
+    return btn ? { text: btn.textContent?.trim() || '', disabled: btn.getAttribute('aria-disabled') } : null
+  }, MENU_LOOPS)
+  ok('1 long-pressing a topic card opens its sheet with Discussion loops…', Boolean(entry) && entryMeta?.text === 'Discussion loops…' && entryMeta.disabled !== 'true', { menuOpened, entry, entryMeta })
+  ok('1 its target is at least 44 px high', entry && entry.height >= TAP - 0.5, entry)
   ok('1 no sideways scroll', !(await xScroll(p)))
-  await shot(p, 'header')
+  await shot(p, 'menu')
 
   /* ---- 2. a tap opens the full-screen sheet ---------------------------- */
-  if (entry) await tap(p, ENTRY)
+  if (entry) await tap(p, MENU_LOOPS)
   let sheet = null
   try {
     await p.waitForSelector('[data-testid=topic-loops-add]:not([disabled])', { timeout: 8000 })
@@ -311,34 +334,52 @@ try {
     await sleep(300)
   }
 
-  /* ---- 1b. the same button on /t/<id> (TopicPane) ---------------------- */
+  /* ---- 1b. open topic headers show NO loops button; /t/<id> card sheet opens it ---- */
+  await push(p, `/lobby?topic=${LIVE}`)
+  await p.waitForSelector('[data-test=topic-section] [data-test=topic-head-row2]', { timeout: 15000 })
+  await sleep(600)
+  ok('1b open topic header (LiveTopicPane) shows no loops button', (await p.$(HEADER_BTN)) === null)
+
   await push(p, `/t/${LIVE}`)
-  let t2 = null
-  try {
-    await p.waitForSelector(ENTRY, { timeout: 15000 })
-    t2 = await rect(p, ENTRY)
-  } catch { /* none */ }
-  ok('1b /t/<id> on a phone carries the same button', Boolean(t2) && t2.width >= TAP - 0.5, t2)
+  await p.waitForSelector('[data-test=topic-section] [data-test=topic-head-row2]', { timeout: 15000 })
+  await sleep(600)
+  ok('1b open topic header (/t/<id> TopicPane) shows no loops button', (await p.$(HEADER_BTN)) === null)
+
+  const paneCard = `[data-test=topic-root] article.msg[data-msg-id="${LIVE_MSG}"]`
+  const t2Menu = await longPressCard(p, paneCard)
+  const t2 = t2Menu ? await rect(p, MENU_LOOPS) : null
+  ok('1b /t/<id> opening card long-press sheet offers Discussion loops…', Boolean(t2) && t2.height >= TAP - 0.5, t2)
   if (t2) {
-    await tap(p, ENTRY)
+    await tap(p, MENU_LOOPS)
     let rows = null
     try {
       await p.waitForSelector('[data-testid=topic-loops-row]', { timeout: 8000 })
       rows = await prompts(p)
     } catch { /* none */ }
     ok('1b it opens the same topic\'s loops', rows && rows.join('|') === 'first loop, edited', rows)
+    await tap(p, '[data-testid=ui-dialog-back]')
+    await sleep(300)
   }
   const benign = (e) => /Failed to fetch dynamically imported module/.test(e)
   ok('phone: no unexpected page errors', errors.filter((e) => !benign(e)).length === 0, errors)
   await p.close()
 
-  /* ---- 10. R7 a-341 N2: a viewer who may not change loops gets no button
-     (archive policy admins, a developer, not the topic's starter) -------- */
+  /* ---- 10. permission gate parity: archive policy admins, developer ->
+     Discussion loops… is disabled with its reason in the sheet, opens nothing ---- */
   const no = await openPage(browser, W, H, true, 'admins')
-  await push(no.p, `/lobby?topic=${LIVE}`)
-  await no.p.waitForSelector('[data-test=topic-section] [data-test=topic-head-row2]', { timeout: 15000 })
-  await sleep(800)
-  ok('10 a phone viewer without the right gets no Discussion loops… button', (await no.p.$(ENTRY)) === null)
+  await push(no.p, '/lobby')
+  const noMenu = await longPressCard(no.p, `.spool-main article.msg[data-msg-id="${LIVE_MSG}"]`)
+  const locked = noMenu ? await no.p.evaluate((sel) => {
+    const btn = document.querySelector(sel)
+    return btn ? { disabled: btn.getAttribute('aria-disabled'), why: btn.querySelector('[data-testid=msg-menu-why]')?.textContent?.trim() || '' } : null
+  }, MENU_LOOPS) : null
+  ok('10 a phone viewer without the right sees Discussion loops… disabled with its reason',
+    Boolean(locked) && locked.disabled === 'true' && Boolean(locked.why), { noMenu, locked })
+  if (locked) {
+    await tap(no.p, MENU_LOOPS)
+    await sleep(400)
+    ok('10 tapping the disabled item does not open the loops sheet', (await no.p.$(DLG)) === null)
+  }
   await no.p.close()
 
   /* ---- 9. the desktop is unchanged ------------------------------------ */
@@ -346,7 +387,7 @@ try {
   await push(d.p, `/lobby?topic=${LIVE}`)
   await d.p.waitForSelector('[data-test=topic-section] [data-test=topic-head-row2]', { timeout: 15000 })
   await sleep(800)
-  ok('9 1440 px: no header loops button', (await d.p.$(ENTRY)) === null)
+  ok('9 1440 px: no header loops button', (await d.p.$(HEADER_BTN)) === null)
   let opened = false
   for (let i = 0; i < 3 && !opened; i++) {
     await d.p.evaluate(() => document.querySelector('[data-test=topic-section] article.msg [data-testid=msg-menu-btn]')?.click())

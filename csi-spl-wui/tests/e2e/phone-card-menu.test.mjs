@@ -14,6 +14,8 @@
 //
 // Spec 196 row T6: both menus carry Edit tags (the owner's "Phone menu too")
 // and still fit whole, down to 360x640.
+// Spec 182 section 10 (SPL-7643): both menus also carry Discussion loops…
+// (taking Copy text's slot on a topic card) and still fit whole, down to 360x640.
 //
 // Run:
 //   node tests/e2e/phone-card-menu.test.mjs
@@ -141,6 +143,8 @@ function check(tag, m, { archiveMax }) {
   ok(`${tag}: Archive at index <= ${archiveMax} (moved up)`, ai >= 0 && ai <= archiveMax, { ai, ids })
   /* spec 196 T6 (owner polls df5386bf B, bdbd5ee3 #3 B): Edit tags is in the phone sheet too, and the sheet still fits */
   ok(`${tag}: Edit tags is in the sheet`, ids.includes('edit-tags'), ids)
+  /* spec 182 section 10 (SPL-7643): Discussion loops… is in the phone sheet too, and the sheet still fits */
+  ok(`${tag}: Discussion loops… is in the sheet`, ids.includes('topic-loops'), ids)
 }
 
 const srv = await startServer()

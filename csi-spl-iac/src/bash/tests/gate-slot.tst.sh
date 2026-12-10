@@ -23,6 +23,9 @@
 #      release drops that marker
 #  10. pre-push: a part that waited past its own budget for the slot still
 #      runs (the budget starts once the slot is held)
+#  11. SPL-7428: SPL_GATE_SLOT_ON_MAX=refuse at the cap returns 3, takes no
+#      slot, exports no marker and drops its ticket; the holder keeps its
+#      slot (CONTROL: case 9, the default, runs without a slot)
 #   RED CONTROL: GATE_SLOT_LIB=<a copy whose take skips the flock> -> case 1
 #   reads both gates in at once, FAIL. GATE_SLOT_LIB=<the lib before
 #   SPL-7338> -> 7 and 9 FAIL (no queue order; a nested wait after the cap).
@@ -214,5 +217,17 @@ w="$(sed -n 's/^waited=//p' "$T/part.log")"
 [[ "${w:-0}" -ge 2 ]] || fail "10: control: the part waited ${w:-?}s, not past its 2 s budget: $(cat "$T/part.log")"
 logs part 'part-ran' && pass "10: a part that waited ${w}s for its slot still runs inside a 2 s budget" \
   || fail "10: the part did not run after its wait: $(cat "$T/part.log")"
+# 11. refuse at the cap (SPL-7428): rc 3, no slot, no marker, no ticket left
+gate rf SPL_GATE_SLOTS=1
+wait_event 20 has rf.in || fail "11: the holder never got the slot"
+SPL_GATE_SLOTS=1 SPL_GATE_SLOT_WAIT_MAX=2 SPL_GATE_SLOT_ON_MAX=refuse LIB="$LIB" bash -c '
+  . "$LIB"; gate_slot_acquire refusee; rc=$?
+  echo "rc=$rc held=${SPL_GATE_SLOT_HELD:-unset} fd=${GATE_SLOT_FD:-none}"' >"$T/refuse.log" 2>&1
+logs refuse 'rc=3 held=unset fd=none' && pass "11: refuse at the cap: rc 3, no slot, no marker" \
+  || fail "11: refuse at the cap: $(cat "$T/refuse.log")"
+logs refuse 'REFUSED refusee waited' && logs refuse 'slot 1: x-rf' && pass "11: the refusal names the wait and the holder" \
+  || fail "11: the refusal line: $(cat "$T/refuse.log")"
+wait_event 5 noq && pass "11: the refused waiter's ticket was dropped" || fail "11: tickets left: $(ls "$T/slots")"
+touch "$T/rf.go"; wait_event 20 has rf.out || fail "11: the holder never ended"
 [[ "$fails" -eq 0 ]] || { echo "gate-slot: $fails failure(s)"; exit 1; }
 echo "gate-slot: all passed"

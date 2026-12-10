@@ -105,6 +105,10 @@
 # @param PRE_PUSH_PIDFILE (optional) - where the run records its pid for do_stop_pre_push, default ~/.cache/csi-spl/pre-push.<tree-hash>.pid
 # @param PRE_PUSH_EXTRA_PATH (optional) - dirs appended to PATH before the tool check, default /usr/local/bin:/usr/bin:/bin:~/.local/bin
 # @param SPL_GATE_SLOTS (optional) - heavy test runs at once on this box (SPL-7125), default cnf env.prepush.gate_slots (2); 0 = no cap
+# @param PRE_PUSH_SLOT_ON_MAX (optional) - refuse (default): a part that waited SPL_GATE_SLOT_WAIT_MAX (3600 s) for its
+# @param        gate slot FAILs as SLOT-BUSY, never runs without one (SPL-7428); run = the old unslotted run
+# @param PRE_PUSH_RUN_BUDGET (optional) - seconds of part time a whole run may spend (queue waits not counted); every
+# @param        part's timeout is cut to what is left; default cnf env.prepush.run_budget_s.<tier>; 0 = none
 # @param PRE_PUSH_SLOT_PARTS (optional) - the parts that take a gate slot, default api iac iac-cross orc orc-features wui wui-e2e lint-gosec
 # @example ./run -a do_check_pre_push
 # @example PRE_PUSH_MODE=full PRE_PUSH_TIER=full ./run -a do_check_pre_push
@@ -430,16 +434,25 @@ _pp_verdict() {  # <part> <VERDICT> <secs> [detail]
 # on a box, across every tree and user; the rest wait, and a waiting run names
 # the holders. The cheap parts (hygiene, the lint scanners but gosec) never
 # wait. The wait is not part time: the PART line carries it as slot-wait=<s>.
+# A part never runs without its slot (SPL-7428): past SPL_GATE_SLOT_WAIT_MAX
+# the take is refused (rc 3, PRE_PUSH_SLOT_ON_MAX=run restores the old
+# unslotted run) and _pp_run FAILs the part as SLOT-BUSY; every later slot
+# part of the same run is refused at once instead of waiting again.
 _PP_SLOT_PARTS="api iac iac-cross orc orc-features wui wui-e2e lint-gosec"
-_pp_slot_take() {  # <part> <tree>
+_pp_slot_take() {  # <part> <tree>; rc 3 = refused, no slot, do not run
+  local rc=0
   _PP_SLOT_WAIT=0
   [[ -n "$1" && " ${PRE_PUSH_SLOT_PARTS-$_PP_SLOT_PARTS} " == *" $1 "* ]] || return 0
+  [[ -n "${_PP_SLOT_REFUSED:-}" ]] && return 3
   if ! declare -F gate_slot_acquire >/dev/null; then
     # shellcheck source=../../../lib/bash/funcs/gate-slot.func.sh
     . "$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && cd ../../.. && pwd)/lib/bash/funcs/gate-slot.func.sh"
   fi
-  gate_slot_acquire "pre-push $1 ${2##*/}"
+  SPL_GATE_SLOT_ON_MAX="${PRE_PUSH_SLOT_ON_MAX:-refuse}" gate_slot_acquire "pre-push $1 ${2##*/}" || rc=$?
   _PP_SLOT_WAIT="${GATE_SLOT_WAITED:-0}"
+  _PP_WAIT_SUM=$(( ${_PP_WAIT_SUM:-0} + _PP_SLOT_WAIT ))
+  [[ "$rc" -eq 3 ]] && { _PP_SLOT_REFUSED=1; return 3; }
+  return 0
 }
 _pp_slot_drop() {
   declare -F gate_slot_release >/dev/null && gate_slot_release
@@ -604,11 +617,11 @@ _pp_budget_cnf() {
 }
 # <yaml> -> "<row> <seconds>" lines of env.prepush.part_budget_s (awk: no yq
 # needed in a git hook; the guard compares it with yq).
-_pp_budget_table() {
-  awk '
+_pp_budget_table() {  # <yaml> [<key under env.prepush>, default part_budget_s]
+  awk -v key="${2:-part_budget_s}" '
     /^[^ #]/ { e = ($0 ~ /^env:/); p = 0; t = 0; next }
     e && /^  [^ #]/ { p = ($0 ~ /^  prepush:/); t = 0; next }
-    p && /^    [^ #]/ { t = ($0 ~ /^    part_budget_s:/); next }
+    p && /^    [^ #]/ { t = ($0 ~ "^    " key ":"); next }
     t && /^      [a-z0-9_]+:[ ]*[0-9]+[ ]*(#.*)?$/ { k = $1; sub(/:$/, "", k); print k, $2 }
   ' "$1" 2>/dev/null
 }
@@ -619,6 +632,11 @@ _pp_budgets_load() {
     [[ "$row" =~ ^[a-z0-9_]+$ && "$s" =~ ^[1-9][0-9]*$ ]] || continue
     v="_pp_b_$row"; [[ -n "${!v:-}" ]] || printf -v "$v" '%s' "$s"
   done < <(_pp_budget_table "$(_pp_budget_cnf)")
+  # the run budget per tier (SPL-7428), the same reader on its own key
+  while read -r row s; do
+    [[ "$row" =~ ^(fast|full)$ && "$s" =~ ^[0-9]+$ ]] || continue
+    v="_pp_rb_$row"; [[ -n "${!v:-}" ]] || printf -v "$v" '%s' "$s"
+  done < <(_pp_budget_table "$(_pp_budget_cnf)" run_budget_s)
   _PP_BUDGETS_LOADED=1
 }
 _pp_budget_row() {  # <part-fn> -> its table row on this tier; rc 1 when the table has none
@@ -651,6 +669,12 @@ _pp_part_var() {  # <part-fn> -> the variable that sets this part's budget on th
 # part, so lanes whose api (900 s) or wui (420 s) budget ran out raised the
 # wrong number (c-448, c-464, c-465, 2026-10-07).
 _pp_budget() {  # <part-fn>
+  # never past what the run budget left at the part's start (SPL-7428)
+  local b; b="$(_pp_budget_part "$1")" || return 1
+  if [[ -n "${_PP_RUN_LEFT:-}" && "$_PP_RUN_LEFT" -gt 0 && "$_PP_RUN_LEFT" -lt "$b" ]]; then b="$_PP_RUN_LEFT"; fi
+  echo "$b"
+}
+_pp_budget_part() {  # <part-fn> -> the part's own budget, before the run budget
   local var row base cap
   var="$(_pp_part_var "$1")"
   if [[ -n "$var" && -n "${!var:-}" ]]; then echo "${!var}"; return 0; fi
@@ -686,7 +710,11 @@ _pp_load_scaled() {  # <base s> <cap s> -> base x max(1, load1/nproc), rounded u
     print x }'
 }
 _pp_budget_why() {  # <part-fn> -> where its budget came from, and the variable that raises it
-  local own row base cap
+  local own row base cap b
+  b="$(_pp_budget_part "$1" 2>/dev/null)"
+  if [[ -n "${_PP_RUN_LEFT:-}" && "$_PP_RUN_LEFT" -gt 0 && "$_PP_RUN_LEFT" -lt "${b:-0}" ]]; then
+    echo "the run budget's ${_PP_RUN_LEFT}s left of $(_pp_run_budget)s, below the part's ${b}s; raise it with PRE_PUSH_RUN_BUDGET"; return 0
+  fi
   own="$(_pp_part_var "$1")"
   if [[ -n "$own" && -n "${!own:-}" ]]; then echo "$own"; return 0; fi
   if [[ -n "${PRE_PUSH_PART_TIMEOUT:-}" ]]; then echo "PRE_PUSH_PART_TIMEOUT"; return 0; fi
@@ -1124,9 +1152,48 @@ _pp_run() {  # <label> <fn> <tree> <base> [<part>]
     fi
   fi
   # the part's time starts once it holds its slot: a queue wait is no part time
-  _pp_slot_take "$part" "$tree"
+  if ! _pp_slot_take "$part" "$tree"; then
+    _pp_refused "$label" "$part" SLOT-BUSY "slot-wait=${_PP_SLOT_WAIT}s" \
+      "no gate slot of this box after ${_PP_SLOT_WAIT}s (SPL_GATE_SLOT_WAIT_MAX), not run: box load, not your break -- re-run the gate"
+    return 0
+  fi
+  _PP_RUN_LEFT="$(_pp_run_left)"
+  if [[ -n "$_PP_RUN_LEFT" && "$_PP_RUN_LEFT" -le 0 ]]; then
+    _pp_slot_drop
+    _pp_refused "$label" "$part" RUN-BUDGET "run-budget=$(_pp_run_budget)s" \
+      "this run spent its $(_pp_run_budget)s run budget (PRE_PUSH_RUN_BUDGET, cnf env.prepush.run_budget_s.${_PP_TIER:-fast}), not run -- re-run the gate"
+    return 0
+  fi
   _pp_run_exec "$label" "$fn" "$tree" "$base" "$part" "$key" "$SECONDS"
   _pp_slot_drop
+  _PP_RUN_LEFT=""
+}
+# A part the run did not start (SPL-7428): FAIL, never cached, never compared
+# with trunk.
+_pp_refused() {  # <label> <part> <VERDICT> <detail> <why>
+  _pp_record "$1 ($3)" "FAIL" 0
+  _PP_FAILED=$((_PP_FAILED + 1))
+  [[ -n "$2" ]] && _pp_verdict "$2" "$3" 0 "$4"
+  do_log "FATAL pre-push: $3 $1 -- $5"
+}
+# The run budget (SPL-7428): the seconds of PART time a whole gate run may
+# spend, queue waits not counted. PRE_PUSH_RUN_BUDGET wins, else cnf
+# env.prepush.run_budget_s.<tier>; 0 or none = no run budget.
+_pp_run_budget() {
+  local b="${PRE_PUSH_RUN_BUDGET:-}" v
+  if [[ -z "$b" ]]; then
+    _pp_budgets_load
+    v="_pp_rb_${_PP_TIER:-fast}"; b="${!v:-0}"
+  fi
+  [[ "$b" =~ ^[0-9]+$ ]] || b=0
+  echo "$b"
+}
+# <- the seconds left of the run budget now; empty when there is none or no
+# run started (_pp_run called alone, as the part tests do)
+_pp_run_left() {
+  local b; b="$(_pp_run_budget)"
+  [[ "$b" -gt 0 && -n "${_PP_T0:-}" ]] || return 0
+  echo $(( b - (SECONDS - _PP_T0 - ${_PP_WAIT_SUM:-0}) ))
 }
 # The part itself, after _pp_run's cache and tool checks: the run, and on a
 # failure the re-check of the same part on the base ref (under the same slot).
@@ -1164,7 +1231,11 @@ _pp_run_exec() {  # <label> <fn> <tree> <base> <part> <cache key> <start>
   local bwt="" brc=0 bsha bout="" tsig bsig=""
   bsha="$(git -C "$tree" rev-parse --short "$base" 2>/dev/null || echo '?')"
   tsig="$(_pp_sig "$out" "$tree")"
-  if _pp_baseline_tree "$tree" "$base"; then
+  # the trunk re-check runs inside what is left of the run budget (SPL-7428)
+  [[ -n "${_PP_RUN_LEFT:-}" ]] && _PP_RUN_LEFT="$(_pp_run_left)"
+  if [[ -n "${_PP_RUN_LEFT:-}" && "$_PP_RUN_LEFT" -le 0 ]]; then
+    do_log "WARN pre-push: the run budget is spent -- no re-check of $label on $base; treating the failure as NEW"
+  elif _pp_baseline_tree "$tree" "$base"; then
     bwt="$_PP_BASE_WT"
     bout="$(mktemp "${TMPDIR:-/tmp}/csi-spl-pre-push-out.XXXXXX")"
     do_log "INFO pre-push: $label failed ($note) -- re-checking it on $base ($bsha) to see if it is your break or trunk's"
@@ -1496,7 +1567,7 @@ _pp_run_parts() {  # <tree> <base> <only> <changed>
   # a kill mid-run must not leave the baseline worktree (or the pidfile)
   # behind, nor end the run with no verdict (_pp_interrupted)
   local _pp_old_traps; _pp_old_traps="$(trap -p INT TERM HUP)"
-  local _PP_CUR="" _PP_CUR_T0="$SECONDS" _PP_T0="$SECONDS"
+  local _PP_CUR="" _PP_CUR_T0="$SECONDS" _PP_T0="$SECONDS" _PP_WAIT_SUM=0 _PP_SLOT_REFUSED="" _PP_RUN_LEFT=""
   # shellcheck disable=SC2064
   trap "_pp_interrupted INT 130 '$tree'" INT
   # shellcheck disable=SC2064

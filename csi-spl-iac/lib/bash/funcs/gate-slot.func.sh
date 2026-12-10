@@ -29,6 +29,13 @@
 # SPL_GATE_SLOT_WAIT_MAX seconds goes ahead without a slot, with a WARN, and
 # exports SPL_GATE_SLOT_HELD=capped so the suite it starts does not queue
 # again inside the part's own timeout (SPL-7338); its release unsets it.
+# That unslotted run broke the cap (SPL-7428): on one box, 2026-12-07..12-10
+# (n=1154 heavy parts), 3 or more heavy parts ran at once in 4.1 h, and 95%
+# of that time (473 of 496 30-s samples) held a part that had waited the
+# 3600 s and gone on without a slot. So a caller may set
+# SPL_GATE_SLOT_ON_MAX=refuse: at the cap it takes no slot, runs nothing,
+# drops its ticket and returns 3 (do_check_pre_push does, its parts FAIL as
+# SLOT-BUSY). The default stays run, for a direct run-all-tests.sh.
 #
 # A test never queues in the box's real slots (SPL-7635): measured before it
 # (c-001, 2026-12-09, n=1), a run of check-pre-push-scope.tst.sh took 79 min,
@@ -234,6 +241,12 @@ gate_slot_acquire() {  # <label>
     if (( SECONDS - t0 >= max )); then
       [[ -n "$tk" ]] && rm -f "$tk"
       exec {g}<&-
+      GATE_SLOT_WAITED=$((SECONDS - t0))
+      if [[ "${SPL_GATE_SLOT_ON_MAX:-run}" == refuse ]]; then
+        echo "gate-slot: REFUSED $_GS_LABEL waited ${GATE_SLOT_WAITED}s for one of $n gate slots (SPL_GATE_SLOT_WAIT_MAX) -- not run; re-run it when a slot is free. Holders:"
+        _gs_holders "$dir" "$n"
+        return 3
+      fi
       echo "gate-slot: WARN waited $((SECONDS - t0))s for one of $n gate slots (SPL_GATE_SLOT_WAIT_MAX) -- running without a slot"
       GATE_SLOT_WAITED=$((SECONDS - t0)) _GS_CAPPED=1
       export SPL_GATE_SLOT_HELD=capped

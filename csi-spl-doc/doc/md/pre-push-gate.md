@@ -463,11 +463,29 @@ second one, and the wait is not part time: the PART line carries it as
 `slot-wait=<s>`. A slot whose holder died or released while a process it
 started still holds the lock is reclaimed and logged. `SPL_GATE_SLOTS=<n>`
 sets the count for one run, `0` turns it off; CI (`GITHUB_ACTIONS=true`)
-never waits; a run that waited `SPL_GATE_SLOT_WAIT_MAX` seconds (3600) goes
-on without a slot. Measured before it on one box (2026-11-27..12-04, n=1676
+never waits. A pre-push part that waited `SPL_GATE_SLOT_WAIT_MAX` seconds
+(3600) is not run without a slot: it FAILs as `SLOT-BUSY` (box load, not
+your break; re-run the gate), and every later slot part of the same run is
+refused at once (SPL-7428; `PRE_PUSH_SLOT_ON_MAX=run` brings back the old
+unslotted run). A direct `run-all-tests.sh` still goes on without a slot
+after the wait. Measured before it on one box (2026-11-27..12-04, n=1676
 heavy parts): 3 or more at once in 33% of the busy minutes, peak 11; the orc
-part's median was 158 s alone and 540 s beside two others. Test:
+part's median was 158 s alone and 540 s beside two others. Then, with the
+slots (2026-12-07..12-10, n=1154 heavy parts): 3 or more at once in 4.1 h,
+and 95% of that time (473 of 496 30-second samples) held a part that had
+waited the 3600 s and run without a slot. Test:
 `csi-spl-iac/src/bash/tests/gate-slot.tst.sh`.
+
+Every gate run also has a run budget (SPL-7428): the seconds of part time
+it may spend, queue waits not counted, cnf `env.prepush.run_budget_s`
+(fast 5400, full 10800; `PRE_PUSH_RUN_BUDGET` wins, `0` = none). Each
+part's `timeout` is cut to what is left of it, and its TIMED OUT note then
+names the run budget; a part that starts with nothing left FAILs as
+`RUN-BUDGET`, and a failed part's trunk re-check also runs inside it. Part
+time per run on one box, 2026-12-07..12-10: fast n=534, p99 3265 s, max
+5269 s; full n=85, p95 7591 s, p99 13419 s. Before it a load-scaled orc
+full part alone could run 13830 s. Test:
+`csi-spl-iac/src/bash/tests/check-pre-push-run-cap.tst.sh`.
 
 A test never takes one of those real slots (SPL-7635): when the slot dir is
 the box's real one and the run or one of its ancestors is a test script

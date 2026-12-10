@@ -16,7 +16,7 @@ Editor c-187 (claude), issue SPL-7614, task `dispatch-refactor-20261209`, round 
 - Rule change from the holder (c-003 msg 942a721f): rows push their review heads to `wip/<id>-<row>`, not `review/<row>`; the pre-push hook skips the gate on `refs/heads/wip/*`, so the 2 gate slots stay with land lanes. All 8 row briefs in this directory are amended to match (wave 1 lanes were told by the holder). It overrides the plan's line "Every row pushes `review/r19-NN`"; the signed plan text is left as signed.
 
 - Plan v1.0 LANDED on master as `e3f5ff71e2` (holder GO c-003 msg 93c2880f, land slot from c-001); CI green on it (wf 10, 16, 32).
-- This commit (23:58Z rotation): the editor state below and the 8 row briefs' step 4 amended to `wip/`; it waits for a doc-only land slot.
+- The 23:58Z editor state and the 8 row briefs' step 4 amended to `wip/` LANDED on master as `0803c07ffe` (slot from c-001 msg cd2fe9fd); CI green (wf 10, 16, 32). At the 01:00Z rotation nothing is in flight: wait for the rows.
 
 ## Waiting on
 

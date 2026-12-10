@@ -494,6 +494,38 @@ ctx s6g; hb idle 900; echo ">" > "$C/input"; echo 34000 > "$C/input_age"
 nohit "S6 a bare prompt glyph '>' is an empty box" s6
 echo "> fix the wui" > "$C/input"
 hit "S6 control: text after the glyph is text" s6
+# SPL-7645: a composer holding ONLY "[Pasted text #N +k lines]" (or #N) from OUR
+# own poke (matched against per-pane last_poke) is poke=1; any human paste or
+# mixed draft stays poke=0 and is never cleared.
+ctx s6fp; hb idle 900 "| .turn_since = \"$(iso $((T0 - 400)))\""
+echo '[Pasted text #1 +2 lines]' > "$C/input"; echo 150 > "$C/input_age"
+printf '%s\t%s\t%s\t%s\t%s\n' "$((T0 - 160))" c-900 %9 240 keys > "$C/last_poke"
+grep -q '^HIT S6 poke=1 ' <<<"$(run_s s6)" && pass "S6 SPL-7645: folded paste matching our last_poke is poke=1" || fail "S6 folded poke=1: $(run_s s6)"
+echo '[Pasted text #2 +1 line]' > "$C/input"
+grep -q '^HIT S6 poke=1 ' <<<"$(run_s s6)" && pass "S6 SPL-7645: singular '+1 line' placeholder is poke=1" || fail "S6 +1 line: $(run_s s6)"
+echo '[Pasted text #9]' > "$C/input"
+grep -q '^HIT S6 poke=1 ' <<<"$(run_s s6)" && pass "S6 SPL-7645: bare '[Pasted text #N]' placeholder is poke=1" || fail "S6 bare #N: $(run_s s6)"
+echo '[Pasted text #1 +2 lines] plus my own note' > "$C/input"
+grep -q '^HIT S6 poke=0 ' <<<"$(run_s s6)" && pass "S6 SPL-7645 control: placeholder plus human text is poke=0" || fail "S6 mixed text: $(run_s s6)"
+printf '[Pasted text #1 +2 lines]\nmy second line\n' > "$C/input"
+grep -q '^HIT S6 poke=0 ' <<<"$(run_s s6)" && pass "S6 SPL-7645 control: placeholder plus second line is poke=0" || fail "S6 multiline: $(run_s s6)"
+echo '[Pasted text #1 +2 lines]' > "$C/input"
+rm -f "$C/last_poke"
+grep -q '^HIT S6 poke=0 ' <<<"$(run_s s6)" && pass "S6 SPL-7645 control: folded paste with no last_poke (human) is poke=0" || fail "S6 no last_poke: $(run_s s6)"
+printf '%s\t%s\t%s\t%s\t%s\n' "$((T0 - 600))" c-900 %9 240 keys > "$C/last_poke"
+grep -q '^HIT S6 poke=0 ' <<<"$(run_s s6)" && pass "S6 SPL-7645 control: stale last_poke (outside window) is poke=0" || fail "S6 stale last_poke: $(run_s s6)"
+printf '%s\t%s\t%s\t%s\t%s\n' "$((T0 - 160))" c-901 %9 240 keys > "$C/last_poke"
+grep -q '^HIT S6 poke=0 ' <<<"$(run_s s6)" && pass "S6 SPL-7645 control: last_poke for another id is poke=0" || fail "S6 wrong id: $(run_s s6)"
+printf '%s\t%s\t%s\t%s\t%s\n' "$((T0 - 160))" c-900 %8 240 keys > "$C/last_poke"
+grep -q '^HIT S6 poke=0 ' <<<"$(run_s s6)" && pass "S6 SPL-7645 control: last_poke for another pane is poke=0" || fail "S6 wrong pane: $(run_s s6)"
+printf '%s\t%s\t%s\t%s\t%s\n' "$((T0 - 160))" c-900 %9 240 keys > "$C/last_poke"
+hb idle 900 "| .turn_since = \"$(iso $((T0 - 155)))\""
+grep -q '^HIT S6 poke=0 ' <<<"$(run_s s6)" && pass "S6 SPL-7645 control: a turn started after last_poke (submitted) is poke=0" || fail "S6 turn after poke: $(run_s s6)"
+hb idle 900 "| .turn_since = \"$(iso $((T0 - 400)))\""
+echo 155 > "$C/client_age"
+grep -q '^HIT S6 poke=0 ' <<<"$(run_s s6)" && pass "S6 SPL-7645 control: human client active at/after last_poke is poke=0" || fail "S6 client active: $(run_s s6)"
+echo 600 > "$C/client_age"
+grep -q '^HIT S6 poke=1 ' <<<"$(run_s s6)" && pass "S6 SPL-7645 control: human client idle long before last_poke is poke=1" || fail "S6 client old: $(run_s s6)"
 
 # S7: a modal dialog
 ctx s7; cp "$FX/modal-auto-mode.pane" "$C/pane"
@@ -1529,6 +1561,30 @@ lprobe $((T0 - 30)) limited
 [[ "$(lease_limit)" == "$LR13"$'\n'"rc=0" ]] && pass "13 (d) control: the lease reads the stamp as a limit while the probe says limited" || fail "13 (d) control: $(lease_limit)"
 lprobe $((T0 - 30)) ok
 [[ "$(lease_limit)" == "rc=1" ]] && pass "13 (d) the probe ok since the stamp: the lease reads no limit (no handoff, no NO-LOCAL on it)" || fail "13 (d): $(lease_limit)"
+
+# 14. SPL-7645: S6 clears a folded "[Pasted text #1 +2 lines]" from OUR own
+# poke (matched via .poke-lock/pane-<key>.last) and re-pokes; never clears a
+# human paste with no matching last_poke.
+reset_box; rm -rf "$S/.poke-lock" "$T/tmux/input."*
+agent c-991 %1 4091 claude 3600 "$FX/idle.pane"
+jq -n --arg p "$(iso $((T0 - 400)))" '{v: 1, id: "c-991", pid: 4091, harness: "claude", state: "idle", ts: $p, progress_ts: $p, turn_since: $p, calls: []}' > "$S/c-991/heartbeat.json"
+echo '[Pasted text #1 +2 lines]' > "$T/tmux/input.%1"
+mkdir -p "$S/.poke-lock"
+printf '%s\t%s\t%s\t%s\t%s\n' "$((T0 - 10))" c-991 %1 240 keys > "$S/.poke-lock/pane-_1.last"
+at "$T0" >/dev/null
+out="$(at $((T0 + 150)))"
+grep -q '^c-991 HIT S6 poke=1 .*-> repoke$' <<<"$out" && grep -qx 'keys %1 C-c' "$T/tmux/log" && [[ "$(wakes c-991)" == 1 ]] &&
+  pass "14 SPL-7645: S6 clears our folded paste (C-c) and re-pokes" || fail "14 folded repoke: $out / $(cat "$T/tmux/log" 2>/dev/null) / $(cat "$T/sent" 2>/dev/null)"
+# Control: identical folded paste with NO matching last_poke (human) is left alone.
+reset_box; rm -rf "$S/.poke-lock" "$T/tmux/input."*
+agent c-992 %2 4092 claude 3600 "$FX/idle.pane"
+jq -n --arg p "$(iso $((T0 - 400)))" '{v: 1, id: "c-992", pid: 4092, harness: "claude", state: "idle", ts: $p, progress_ts: $p, turn_since: $p, calls: []}' > "$S/c-992/heartbeat.json"
+echo '[Pasted text #1 +2 lines]' > "$T/tmux/input.%2"
+at "$T0" >/dev/null
+out="$(at $((T0 + 150)))"
+grep -q '^c-992 HIT S6 poke=0 .*-> not poke-shaped: left alone$' <<<"$out" && ! grep -q 'keys %2 C-c' "$T/tmux/log" 2>/dev/null && [[ "$(wakes c-992)" == 0 ]] &&
+  pass "14 SPL-7645 control: human folded paste (no last_poke) is left alone, no C-c, no wake" || fail "14 human folded: $out / $(cat "$T/tmux/log" 2>/dev/null)"
+rm -rf "$S/.poke-lock" "$T/tmux/input."*
 
 grep -q ERR-TRAP "$T/all.out" && fail "no tick may fire ./run's ERR trap: $(grep -m3 ERR-TRAP "$T/all.out")" || pass "no tick fired ./run's ERR trap"
 

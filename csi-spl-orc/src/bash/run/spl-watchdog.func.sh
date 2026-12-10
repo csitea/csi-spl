@@ -992,6 +992,8 @@ spl_wd_gather() {
   # shellcheck disable=SC2317 # called by spl_rotate_input
   ( spl_rotate_tmux() { spl_wd_tmux "$@"; }; spl_rotate_input "$pane" ) > "$ctx/input" 2>/dev/null || : > "$ctx/input"
   spl_wd_since "$id" input "$(cat "$ctx/input")" "$now" "$ctx/input_age"
+  # S6 (SPL-7645): per-pane last-poke stamp so s6.sh can prove a folded paste is ours
+  cp "$SPOOL_ROOT/.poke-lock/pane-${pane//[^A-Za-z0-9._-]/_}.last" "$ctx/last_poke" 2>/dev/null || true
   return 0
 }
 

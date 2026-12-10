@@ -424,6 +424,70 @@ rec="$(cat "$TR/"* 2>/dev/null)"; rm -rf "$TR"
 has "SPL-4737: CONTROL: a short post is still typed verbatim" '"line":"[channel post from HUM-9, topic '"$DMT"', msg bbbbbbbb-x] short words zz98"' "$rec"
 rm -f "$DESK/mirror-to" "$DESK/operator"
 
+# ---- SPL-7645: one-line poke guarantee & per-pane last-poke record ---------
+# A multi-line poke line (e.g. direct spool_notify_poke or multi-line .poke
+# queue entry) must fold CR/LF to spaces before pasting or send-keys -l, so
+# Claude Code never folds it into "[Pasted text #N +k lines]". And each real
+# ring records <epoch>\t<to>\t<pane>\t<chars>\t<mode> under
+# <fleet root>/.poke-lock/pane-<key>.last (mode 660), never overwritten on a
+# refusal (rc 6), so watchdog S6 can prove a folded paste came from our poke.
+fp_tm() {
+  case "$1" in
+    list-panes) printf '%s\t/dev/pts/99\tclaude\tCLE-88\n' '%88' ;;
+    display-message)
+      case "$*" in *'#{alternate_on}'*) echo 1 ;; *) echo '/dev/pts/99' ;; esac ;;
+    capture-pane) printf '%s\n' "$FP_SCREEN" ;;
+    load-buffer) cat > "$T_TMP/fp.buf" ;;
+    paste-buffer) echo "paste" >> "$T_TMP/fp.ops" ;;
+    delete-buffer) ;;
+    send-keys)
+      shift
+      while [ $# -gt 0 ]; do
+        case "$1" in
+          -t) shift 2 ;;
+          -l) printf '%s' "$2" > "$T_TMP/fp.keys"; echo "keys" >> "$T_TMP/fp.ops"; shift 2 ;;
+          *)  echo "key:$1" >> "$T_TMP/fp.ops"; shift ;;
+        esac
+      done ;;
+  esac
+}
+FP_SCREEN=$'──────\n❯ \n──────'
+rm -f "$T_TMP/fp.buf" "$T_TMP/fp.keys" "$T_TMP/fp.ops" "$SPOOL_ROOT/.poke-lock/pane-_88.last"
+fp_run() {  # NOW LINE
+  (
+    # shellcheck disable=SC2034 # read by spool-notify.inc.sh
+    spool_tmux_argv() { SPOOL_TM=(fp_tm); }
+    # shellcheck disable=SC2034 # read by spool-notify.inc.sh
+    spool_pane_of_var() { printf -v "$1" '%s' '%88'; SPOOL_PANE_TTY=""; SPOOL_PANE_CMD=claude; }
+    spool_notify_pane_dead() { return 1; }
+    SPOOL_NOTIFY_ENTER_DELAY=0 SPOOL_NOTIFY_NOW="$1" spool_notify_poke CLE-88 "$2" >/dev/null
+  )
+}
+fp_run 1800000100 $'first line\nsecond line\r\nthird line'
+eq "SPL-7645: multi-line non-SPOOL poke is folded to ONE line before paste" \
+  "first line second line third line" "$(cat "$T_TMP/fp.buf" 2>/dev/null)"
+check "SPL-7645: ...zero newlines in pasted buffer" \
+  test "$(printf '%s' "$(cat "$T_TMP/fp.buf" 2>/dev/null)" | wc -l)" -eq 0
+eq "SPL-7645: last-poke record written per pane for paste" \
+  $'1800000100\tCLE-88\t%88\t33\tpaste' "$(cat "$SPOOL_ROOT/.poke-lock/pane-_88.last" 2>/dev/null)"
+
+rm -f "$T_TMP/fp.keys" "$T_TMP/fp.ops"
+( umask 077; fp_run 1800000200 $': \x27SPOOL CLE-88: note from c-001 :: row 1\nrow 2\nrow 3 :: run: spool recv --as CLE-88\x27' )
+check "SPL-7645: multi-line SPOOL poke is folded to ONE line before send-keys -l" \
+  test "$(printf '%s' "$(cat "$T_TMP/fp.keys" 2>/dev/null)" | wc -l)" -eq 0
+has "SPL-7645: ...keeping all three rows joined by spaces" "row 1 row 2 row 3" "$(cat "$T_TMP/fp.keys" 2>/dev/null)"
+eq "SPL-7645: last-poke record mode is group-readable (660) even under umask 077" \
+  660 "$(stat -c %a "$SPOOL_ROOT/.poke-lock/pane-_88.last" 2>/dev/null)"
+has "SPL-7645: last-poke record updated on send-keys ring" \
+  $'1800000200\tCLE-88\t%88\t' "$(cat "$SPOOL_ROOT/.poke-lock/pane-_88.last" 2>/dev/null)"
+
+# Refused poke (rc 6, folded paste sitting in composer) must NOT overwrite last-poke.
+FP_SCREEN=$'──────\n❯ [Pasted text #1 +2 lines]\n──────'
+fp_run 1800000999 ": 'SPOOL CLE-88: note from c-001 :: later :: run: spool recv --as CLE-88'"
+eq "SPL-7645: folded paste in composer still refuses a later poke (rc 6)" 6 "$?"
+has "SPL-7645: refused poke does NOT overwrite the pane's last-poke timestamp" \
+  $'1800000200\tCLE-88\t%88\t' "$(cat "$SPOOL_ROOT/.poke-lock/pane-_88.last" 2>/dev/null)"
+
 # ---- usage ----------------------------------------------------------------
 bash "$SN" --body x >/dev/null 2>&1;             eq "no --to: exit 2" 2 "$?"
 bash "$SN" --to BOX-1 --body x >/dev/null 2>&1;  eq "BOX recipient: exit 2" 2 "$?"

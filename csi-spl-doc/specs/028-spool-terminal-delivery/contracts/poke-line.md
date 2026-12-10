@@ -77,6 +77,14 @@ if its Enter is lost, and its `spool recv` tail reads the whole body, which
 the paste used to cut at 4000. The poke says so: `poke: <pane> (<TO>) - long
 post (<n> chars): the poke line, read in full with spool recv`.
 
+**Every poke is strictly ONE line before typing or pasting** (SPL-7645). Even
+when a caller passes a multi-line line directly to `spool_notify_poke` or
+`spool_notify_paste` (bypassing `spool_notify_render` / `spool_notify_clean`),
+`spool_notify_one_line_var` folds every `\r\n`, `\n` and `\r` to a single space
+before `SPOOL_POKE_LINE` is stored, pasted (`paste-buffer -p`) or typed
+(`send-keys -l`). A multi-line poke can therefore never reach the CLI composer
+and trigger a `[Pasted text #N +k lines]` fold.
+
 The body is still made single-line-safe (§2 steps 1, 2, 4 and a
 `SPOOL_NOTIFY_PROMPT_MAX` bound, default 4000). Step 3 — `'` becomes `"` —
 is **not** applied: it exists to keep the body inside a single-quoted shell
@@ -149,6 +157,34 @@ nothing, so another poker user of the group can open them even on a root
 with no default ACL (R7 N1). Test:
 `csi-spl-orc/src/bash/features/spawn-agents/tests/test-poke-pane-lock.sh`.
 
+### 3.2 Per-pane last-poke record and watchdog S6 (SPL-7645)
+
+Inside the same per-pane `flock`, `spool_notify_type_line` writes
+`<fleet root>/.poke-lock/pane-<key>.last` atomically (mode `660` under
+`umask 007`) with `<epoch>\t<to>\t<pane>\t<chars>\t<mode>` (`paste` or `keys`)
+whenever a poke actually reaches the pane. A refusal (code `6`) or a busy lock
+never overwrites it, so it keeps the timestamp of the poke that typed.
+
+If a CLI still folds our own poke into a placeholder (such as
+`[Pasted text #1 +2 lines]`, `[Pasted text #2 +1 line]` or `[Pasted text #9]`)
+and leaves it unsent, watchdog S6 (`s6.sh`, reading `$ctx/last_poke` copied by
+`spl_wd_gather`) marks it `poke=1` (so `spl_wd_repoke` clears it with `C-c` on
+a raw tty and re-pokes) **only** when all of these hold:
+
+1. the composer holds ONLY that single placeholder (no extra words, no second
+   line);
+2. `last_poke` names this agent id and this pane;
+3. its epoch matches when the placeholder first appeared (`since = now -
+   input_age`, within `WD_S6_POKE_WINDOW` s before `since`, default `120`, and
+   `WD_S6_POKE_SKEW` s after, default `10`);
+4. no new turn started after that poke (`heartbeat.turn_since <= last_poke_ts`);
+5. no human client was active in that window at or after that poke
+   (`now - client_age < last_poke_ts - WD_S6_CLIENT_SLACK`, default `5`).
+
+A human paste with no matching `last_poke`, a stale record, text beside the
+placeholder, or human client activity at paste time stays `poke=0` and is never
+cleared.
+
 ## 4. What it must never do
 
 - Resolve a target by window **index**. Indices renumber; `spool_pane_of`
@@ -180,4 +216,4 @@ with no default ACL (R7 N1). Test:
   through them and the CLI runs on its own pty.
 - Send more than one line, or a line whose inertness depends on the body.
 
-<!-- version: 1.3.1 · updated: 2026-12-09 · last-edit: 2026-12-09T19:05:00Z -->
+<!-- version: 1.3.2 · updated: 2026-12-10 · last-edit: 2026-12-10T07:15:00Z -->

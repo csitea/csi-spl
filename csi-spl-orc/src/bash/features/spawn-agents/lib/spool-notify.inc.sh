@@ -946,6 +946,8 @@ spool_notify_poke_ring() {  # TO LINE [BODY] [FROM]
   spool_notify_pane_dead "$to" "$pane" && return 7
 
   spool_notify_pick_line line "$pane" "$body" "$from"
+  spool_notify_one_line_var line "$line"
+  SPOOL_POKE_LINE="$line"
 
   # Check, type and Enter under the pane's lock (SPL-7370): rc 6 = unsent
   # text in the composer, or the lock stayed busy; either way the message
@@ -980,6 +982,44 @@ spool_notify_pane_lock_var() {  # VAR PANE
   printf -v "$__lv" '%s/pane-%s.lock' "$d" "${key:-none}"
 }
 
+# One line only (SPL-7645, poke-line.md): fold any CR/LF to a space before
+# typing or pasting, so a direct or queued poke carrying newlines can never
+# be folded by the CLI into "[Pasted text #N +k lines]". Pure bash: zero forks.
+spool_notify_one_line_var() {  # VAR TEXT
+  local __ol="${2:-}"
+  __ol="${__ol//$'\r\n'/ }"
+  __ol="${__ol//$'\n'/ }"
+  __ol="${__ol//$'\r'/ }"
+  printf -v "$1" '%s' "$__ol"
+}
+
+# Per-pane record of the last poke this ring actually typed (SPL-7645):
+# "<epoch>\t<to>\t<pane>\t<chars>\t<mode>" (mode: paste | keys), written
+# atomically under the pane's flock by spool_notify_type_line, never on a
+# refusal (rc 6) or a busy lock. S6 reads it to prove that a composer holding
+# only "[Pasted text #N ...]" came from our own poke rather than a human.
+spool_notify_last_poke_var() {  # VAR PANE
+  local __lp="$1" key="${2//[^A-Za-z0-9._-]/_}" root="" d
+  spool_notify_fleet_root_var root
+  d="${root:-/var/spool-hub}/.poke-lock"
+  printf -v "$__lp" '%s/pane-%s.last' "$d" "${key:-none}"
+}
+
+spool_notify_record_last_poke() {  # TO PANE LINE MODE
+  local to="$1" pane="$2" line="$3" mode="${4:-keys}" f ts tmp
+  spool_notify_last_poke_var f "$pane"
+  printf -v ts '%(%s)T' -1
+  if [ -n "${SPOOL_NOTIFY_NOW:-}" ] && [[ "${SPOOL_NOTIFY_NOW}" =~ ^[0-9]+$ ]]; then
+    ts="$SPOOL_NOTIFY_NOW"
+  fi
+  tmp="${f}.tmp.$$"
+  ( umask 007
+    [ -d "${f%/*}" ] || mkdir -p "${f%/*}"
+    printf '%s\t%s\t%s\t%s\t%s\n' "$ts" "$to" "$pane" "${#line}" "$mode" >"$tmp" && mv -f "$tmp" "$f"
+  ) 2>/dev/null || rm -f "$tmp" 2>/dev/null || :
+  return 0
+}
+
 # rc 0 when LINE was typed and entered (a keystroke tmux refused is not
 # checked, as before), 1 when nothing was typed: the composer held unsent
 # text (that refusal printed) or the pane's lock was not had (HELD printed).
@@ -1003,6 +1043,7 @@ spool_notify_ring_locked() {  # TO PANE LINE
 # Type LINE into TO's PANE and Enter it. Called only under the pane's lock.
 spool_notify_type_line() {  # TO PANE LINE
   local to="$1" pane="$2" line="$3"
+  spool_notify_one_line_var line "$line"
   # The message is already on the box websocket. A human body is pasted as
   # one bracketed paste and Enter is sent immediately: there is no notice-file
   # wait and no 0.3s debounce in front of it. send-keys -l dribbles characters
@@ -1018,15 +1059,19 @@ spool_notify_type_line() {  # TO PANE LINE
     # and the next message is refused as unsent text. Wait until the words
     # are visible, then Enter. While the agent is in a turn, that Enter queues
     # the follow-up instead of sending it now.
-    spool_notify_paste "$pane" "$line" \
-      && spool_notify_trace notify_visible \
-      && spool_notify_wait_composer "$pane" "$line" \
-      && "${SPOOL_TM[@]}" send-keys -t "$pane" Enter
+    if spool_notify_paste "$pane" "$line"; then
+      spool_notify_record_last_poke "$to" "$pane" "$line" paste
+      spool_notify_trace notify_visible \
+        && spool_notify_wait_composer "$pane" "$line" \
+        && "${SPOOL_TM[@]}" send-keys -t "$pane" Enter
+    fi
   else
-    "${SPOOL_TM[@]}" send-keys -t "$pane" -l "$line" \
-      && spool_notify_trace notify_visible \
-      && sleep "${SPOOL_NOTIFY_ENTER_DELAY:-0.3}" \
-      && "${SPOOL_TM[@]}" send-keys -t "$pane" Enter
+    if "${SPOOL_TM[@]}" send-keys -t "$pane" -l "$line"; then
+      spool_notify_record_last_poke "$to" "$pane" "$line" keys
+      spool_notify_trace notify_visible \
+        && sleep "${SPOOL_NOTIFY_ENTER_DELAY:-0.3}" \
+        && "${SPOOL_TM[@]}" send-keys -t "$pane" Enter
+    fi
   fi
   return 0
 }
@@ -1120,6 +1165,7 @@ spool_notify_wait_composer() {  # PANE TEXT
 # Paste TEXT into PANE as one bracketed paste. 0 when tmux accepted it.
 spool_notify_paste() {  # PANE TEXT
   local pane="$1" text="$2" buf="spool-poke-$$" rc
+  spool_notify_one_line_var text "$text"
   printf '%s' "$text" | "${SPOOL_TM[@]}" load-buffer -b "$buf" - || return 1
   "${SPOOL_TM[@]}" paste-buffer -p -b "$buf" -t "$pane"
   rc=$?

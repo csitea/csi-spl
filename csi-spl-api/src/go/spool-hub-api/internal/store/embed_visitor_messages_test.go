@@ -89,6 +89,58 @@ func TestEmbedVisitorPostAndRead(t *testing.T) {
 	}
 }
 
+// TestEmbedVisitorMessagesHidesLoopRows (SPL-7659, spec 182 5.2): a hidden
+// loop prompt row (loop_id IS NOT NULL) in a visitor channel is never returned
+// by EmbedVisitorMessages (including when it is the newest row under limit=1),
+// while normal visitor and staff posts stay visible and the member views
+// (ViewTopic, ViewChannels) are unchanged. CONTROL: FanoutRow still reads the
+// stored loop rows with their LoopID, proving they exist in the channel.
+func TestEmbedVisitorMessagesHidesLoopRows(t *testing.T) {
+	pg := rlsStore(t)
+	rt, _ := runtimeStore(t)
+	ctx, now := context.Background(), time.Now().UTC().Truncate(time.Microsecond)
+	a := newTenant(t, pg)
+	embed := seedEmbedCustomer(t, pg, a, true)
+	va, _ := mintVisitor(t, rt, a, embed, now)
+
+	mine := visitorPost(va, "visitor question", now)
+	if err := rt.PostEmbedVisitorMessage(ctx, va, mine); err != nil {
+		t.Fatal(err)
+	}
+	loop1 := channelRow(va, va.ChannelID, "HUM-staff", "Loop prompt (background; set by @HUM-staff, after_human_reply)\n\ninternal prompt 1", now.Add(time.Second))
+	loop1.Kind, loop1.ToID, loop1.LoopID = "task", "a-001", uuid4()
+	staff := channelRow(va, va.ChannelID, "HUM-staff", "staff answer", now.Add(2*time.Second))
+	loop2 := channelRow(va, va.ChannelID, "HUM-staff", "Loop prompt (background; set by @HUM-staff, daily)\n\ninternal prompt 2", now.Add(3*time.Second))
+	loop2.Kind, loop2.ToID, loop2.LoopID = "task", "a-001", uuid4()
+	for _, m := range []Message{loop1, staff, loop2} {
+		if ok, err := pg.InsertMessage(ctx, m); err != nil || !ok {
+			t.Fatalf("insert %s: %v %v", m.MsgID, ok, err)
+		}
+	}
+	for _, l := range []Message{loop1, loop2} {
+		if r, err := pg.FanoutRow(ctx, a, l.MsgID); err != nil || r.LoopID != l.LoopID {
+			t.Fatalf("CONTROL: FanoutRow loop_id %q (%v), want %q", r.LoopID, err, l.LoopID)
+		}
+	}
+
+	got, err := rt.EmbedVisitorMessages(ctx, va, 50)
+	if err != nil || len(got) != 2 || got[0].MsgID != mine.MsgID || !got[0].Mine || got[1].MsgID != staff.MsgID || got[1].Mine {
+		t.Fatalf("visitor reads %+v (%v), want only [mine, staff] (loop rows must stay hidden)", got, err)
+	}
+	if last, err := rt.EmbedVisitorMessages(ctx, va, 1); err != nil || len(last) != 1 || last[0].MsgID != staff.MsgID {
+		t.Fatalf("limit 1 reads %+v (%v), want newest non-loop line %s", last, err, staff.MsgID)
+	}
+	checkAt := now.Add(4 * time.Second)
+	vm, err := pg.ViewTopic(ctx, a, TopicMsgQuery{TaskID: va.VisitorID, Now: checkAt, Limit: 50})
+	if err != nil || len(vm) != 2 || vm[0].MsgID != mine.MsgID || vm[1].MsgID != staff.MsgID {
+		t.Fatalf("member ViewTopic = %+v (%v), want [mine, staff] unchanged", vm, err)
+	}
+	ch, err := pg.ViewChannels(ctx, a, checkAt)
+	if err != nil || len(ch) != 1 || ch[0].Channel != va.ChannelID || ch[0].Count != 2 {
+		t.Fatalf("member ViewChannels = %+v (%v), want channel %s count 2 unchanged", ch, err, va.ChannelID)
+	}
+}
+
 // TestEmbedVisitorErase: the erasure removes A's messages, channel,
 // channel_humans row, visitor row (so the token), channel_guest membership
 // and HUM row; erasing again is a no-op. CONTROL: visitor B, erased by

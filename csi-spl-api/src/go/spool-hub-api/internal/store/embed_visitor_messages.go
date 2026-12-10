@@ -39,14 +39,15 @@ type EmbedMessage struct {
 }
 
 // EmbedVisitorMessages is the newest limit lines of v's channel, oldest
-// first, unexpired. The WHERE names the channel, and the channel scope would
-// hide every other channel's row even if it did not.
+// first, unexpired, less hidden loop prompt rows (rdb 0301, spec 182 5.2).
+// The WHERE names the channel, and the channel scope would hide every other
+// channel's row even if it did not.
 func (s *Postgres) EmbedVisitorMessages(ctx context.Context, v EmbedVisitor, limit int) ([]EmbedMessage, error) {
 	out := []EmbedMessage{}
 	err := s.inChannel(ctx, v.TenantID, v.ChannelID, func(tx pgx.Tx) error {
 		return eachRow(ctx, tx, `SELECT msg_id::text, body, from_id = $3, received_at FROM (
 				SELECT msg_id, body, from_id, received_at FROM messages
-				WHERE tenant_id = $1 AND channel = $2 AND expires_at > now()
+				WHERE tenant_id = $1 AND channel = $2 AND expires_at > now() AND loop_id IS NULL
 				ORDER BY received_at DESC, msg_id DESC LIMIT $4) newest
 			ORDER BY received_at, msg_id`, []any{v.TenantID, v.ChannelID, v.HumanID, limit}, func(r pgx.Rows) error {
 			var m EmbedMessage

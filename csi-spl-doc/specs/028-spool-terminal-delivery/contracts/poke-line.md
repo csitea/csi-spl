@@ -183,7 +183,8 @@ a raw tty and re-pokes) **only** when all of these hold:
 
 A human paste with no matching `last_poke`, a stale record, text beside the
 placeholder, or human client activity at paste time stays `poke=0` and is never
-cleared.
+cleared. By design, "human" means an attached client: a paste typed by a process
+(with no attached client active) within the window counts as ours.
 
 ## 4. What it must never do
 

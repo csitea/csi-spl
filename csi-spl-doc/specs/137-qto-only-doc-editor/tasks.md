@@ -126,7 +126,7 @@ Owner HUM-10, t1 topic `acc0c5d3-ec8f-4968-9ed9-f25e99d16e0e`: order msgs `b0c3b
 
 ## 9. The doc view header (SPL-6083)
 
-Owner HUM-10, t1 topic `60bf4e56-7c44-494a-9562-dee06438c759`: msg `5e671975` ("refactor the qto doc view"), msg `ce88082a` (the picker, the `Documents` label and the `+` go; the menu stays, with the contents icon; the contents toggle gets another icon), msg `55440858` (Outline and Grid move into that menu). Msg `06a6925f`, a PDF export of the current document as one more menu entry: T082.
+Owner HUM-10, t1 topic `60bf4e56-7c44-494a-9562-dee06438c759`: msg `5e671975` ("refactor the qto doc view"), msg `ce88082a` (the picker, the `Documents` label and the `+` go; the menu stays, with the contents icon; the contents toggle gets another icon), msg `55440858` (Outline and Grid move into that menu). Msg `06a6925f`, a PDF export of the current document as one more menu entry: T085.
 
 | ID | Status | Area | Lane | Summary & Gate |
 |---|---|---|---|---|

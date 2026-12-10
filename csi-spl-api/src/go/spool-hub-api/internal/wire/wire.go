@@ -309,6 +309,11 @@ type Frame struct {
 	// i.e. every pre-020 box, and the hub then never pushes it a v:2.
 	MsgVersions []int `json:"msg_versions,omitempty"`
 
+	// hello (spec 195 4.3, D4): capabilities this box announces beyond the
+	// base protocol (e.g. CapRevoke). Not signed (HelloPayload is unchanged);
+	// absent = none, and the hub sends no cap-gated frame (such as revoke).
+	Caps []string `json:"caps,omitempty"`
+
 	// hello (SPL-987): what this box's client understands beyond the base
 	// protocol. Not signed; absent = none, and the hub then sends it no frame
 	// that needs one. FeatureBackfill = recv frames carrying Backfill, and
@@ -550,6 +555,13 @@ type Frame struct {
 	// carried FeatureLiveAck.
 	Agent   string `json:"agent,omitempty"`
 	Outcome string `json:"outcome,omitempty"`
+
+	// revoke / revoke_ack (spec 195 4.3, D4): TRevoke carries RevokeID,
+	// MsgIDs and TaskIDs; TRevokeAck carries RevokeID alone. Sent only to a
+	// box whose hello announced CapRevoke in Caps.
+	RevokeID string   `json:"revoke_id,omitempty"`
+	MsgIDs   []string `json:"msg_ids,omitempty"`
+	TaskIDs  []string `json:"task_ids,omitempty"`
 
 	// error
 	Error  string `json:"error,omitempty"`

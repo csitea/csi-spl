@@ -151,6 +151,20 @@ one exception is the R7 review line of rule 1 (SPL-2916):
    hold a sha back. The lane map is not read: it exits 4 whenever a lane
    recorded no files.
 
+   SPL-7639 (c-001 msg a8136956, 12-10): at 02:40Z one run turned all
+   16 `pending` results into alerts at once, among them c-845's sha on
+   `origin/review/r17-03`. `agent-id-retire.sh` rewrote `registry.tsv` in
+   place (truncate, then write, under `registry.tsv.lock`) at 02:40:20Z and
+   02:40:37Z, and the check read the file without the lock: it saw it empty,
+   so every live lane read as retired. Now the check reads `registry.tsv`
+   once per run, under a shared lock on `registry.tsv.lock`, and uses that
+   copy for every registry question (the live ids, the lane's worktree, its
+   spawn time, the topic lanes). A lock held longer than
+   `DONE_CLAIM_REG_WAIT` (30) seconds stops the run: nothing is judged, no
+   note is sent, no ledger row is written, and the next run judges again. A
+   result judged once stays in the ledger, so a later rotation that
+   re-registers the lane never judges it again.
+
 ### 1.2 A sha that is no object in any repository (SPL-2327)
 
 A lane that rebased in its own tree reports its pre-rebase sha; that object
@@ -367,3 +381,10 @@ GitHub (<owner>/<repo>), on review/<branch>, not on master", and for a
 box-side row "in a workspace repo on GitHub" with no repo name; a sha in no
 repo still alerts "not an object in any repository" (red on the code
 before: the review-head sha alerted "not an object in any repository").
+SPL-7639 (case 31): a live lane re-registered by a rotation after its result,
+and a live lane's sha on `review/<topic>` with no id, are `pending`;
+`registry.tsv` truncated while a test holds its lock (the 02:40Z shape)
+judges nothing, with no note and no ledger row (red on the code before: all
+four results alerted, the two live lanes' too); after a real run a rotation
+re-registers the lanes and the judged results are not judged again; a sha on
+no branch and a finished lane's review sha still alert.

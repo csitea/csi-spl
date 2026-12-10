@@ -180,6 +180,13 @@
 # @description     source, no commit) is verdict doc: ledger, no note. Free
 # @description     prose never decides it; a doc label beside a sha leaves
 # @description     the sha judged as before
+# @description   - SPL-7639 (c-001 msg a8136956: at 02:40Z 12-10 every pending
+# @description     result alerted at once, c-845's on review/r17-03 among them,
+# @description     while agent-id-retire.sh rewrote registry.tsv in place): the
+# @description     registry is read once per run, under a shared lock on
+# @description     registry.tsv.lock (the one its rewriters hold), never mid-
+# @description     rewrite; a lock held past DONE_CLAIM_REG_WAIT seconds judges
+# @description     nothing this run (FATAL, no note, no ledger)
 # @description Standing: the box cron done-claim-check (every 5 min). Prints one
 # @description TSV row per decided message (msg_id, lane, landed | rewritten |
 # @description seat | pending | unchecked | review | doc | alert | would-alert, shas or no-sha). DRY_RUN=1 (default) reads and
@@ -196,14 +203,15 @@
 # @param DONE_CLAIM_FROM (optional) - the sender id, default role seat 1 in its live vendor letter (spl_role_seat 1)
 # @param DONE_CLAIM_SEND (optional) - the sender script (the tests stub it), default spool-send.sh
 # @param DONE_CLAIM_NOW (optional) - an epoch for the clock (tests)
+# @param DONE_CLAIM_REG_WAIT (optional) - seconds to wait for registry.tsv.lock before the run judges nothing, default 30
 # @example DRY_RUN=1 ./run -a do_spl_done_claim_check
 #------------------------------------------------------------------------------
 # spl_role_seat: the role seat ids in their live vendor letter (SPL-1695)
 declare -F spl_role_seat >/dev/null || source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../features/spawn-agents/lib/spool-env.inc.sh"
 do_spl_done_claim_check() {
   local v age="${DONE_CLAIM_AGE_MIN:-15}" hours="${DONE_CLAIM_DAYS_H:-24}" now dry="${DRY_RUN:-1}"
-  for v in "$age" "$hours"; do
-    [[ "$v" =~ ^[0-9]+$ ]] || { do_log "FATAL DONE_CLAIM_AGE_MIN and DONE_CLAIM_DAYS_H must be whole numbers"; return 1; }
+  for v in "$age" "$hours" "${DONE_CLAIM_REG_WAIT:-30}"; do
+    [[ "$v" =~ ^[0-9]+$ ]] || { do_log "FATAL DONE_CLAIM_AGE_MIN, DONE_CLAIM_DAYS_H and DONE_CLAIM_REG_WAIT must be whole numbers"; return 1; }
   done
   [[ "$dry" == 0 || "$dry" == 1 ]] || { do_log "FATAL DRY_RUN must be 0 or 1"; return 1; }
   now="${DONE_CLAIM_NOW:-$(date +%s)}"
@@ -217,16 +225,17 @@ do_spl_done_claim_check() {
   if [[ ! -s "$tmp/due" ]]; then
     echo "OK done-claim-check: no lane result older than $age min left to judge"; rm -rf "$tmp"; return 0
   fi
+  spl_done_claim_registry "$root" "$tmp/reg" || { rm -rf "$tmp"; return 1; }
   : >"$tmp/unchk"
   spl_done_claim_repos "$tmp/unchk" >"$tmp/repos" || { rm -rf "$tmp"; return 1; }
   spl_done_claim_gh_repos "$tmp/unchk" >"$tmp/gh"
   spl_done_claim_listed "${DONE_CLAIM_LOCAL_REPOS:-$root/done-claim-local-repos.txt}" "$tmp/repos" "$tmp/gh" >"$tmp/listed"
   cat "$tmp/listed" >>"$tmp/repos"
-  spl_done_claim_lane_repos "$root" "$tmp/due" "$tmp/repos" "$tmp/unchk" "$tmp/gh" >"$tmp/stale"
+  spl_done_claim_lane_repos "$tmp/reg" "$tmp/due" "$tmp/repos" "$tmp/unchk" "$tmp/gh" >"$tmp/stale"
   local to=""
   if [[ "$dry" == 0 ]]; then to="$(spl_done_claim_to)" || { rm -rf "$tmp"; return 1; }; fi
   spl_done_claim_seats "$root" "$tmp/repos" >"$tmp/seats"
-  awk -F'\t' '$1 ~ /^[cmagq]-[0-9]+$/ { print $1 }' "$root/registry.tsv" 2>/dev/null >"$tmp/live"
+  awk -F'\t' '$1 ~ /^[cmagq]-[0-9]+$/ { print $1 }' "$tmp/reg/registry.tsv" 2>/dev/null >"$tmp/live"
   local id from ts task body shas bad unchk rv verdict stale n_alert=0 n_ok=0 n_seat=0 n_wait=0 n_rew=0 n_unchk=0 n_rev=0 n_doc=0
   while IFS=$'\t' read -r id from ts task body; do
     spl_done_claim_named "$body" "$tmp/repos" "$tmp/gh" >"$tmp/named"
@@ -240,12 +249,12 @@ do_spl_done_claim_check() {
     elif bad="$(spl_done_claim_missing "$tmp/r" "$shas" "$tmp/gh" "$tmp/unchk" "$tmp/ghseen")" && [[ -n "$shas" && -z "$bad" ]]; then
       verdict=landed; n_ok=$((n_ok + 1))
     elif [[ -n "$bad" && "$(spl_done_claim_unknown "$tmp/r" "$bad" "$tmp/ghseen")" == "$bad" ]] &&
-      spl_done_claim_rewrite "$tmp/r" "$body" "$(spl_done_claim_since "$root" "${from%@*}" "$now")"; then
+      spl_done_claim_rewrite "$tmp/r" "$body" "$(spl_done_claim_since "$tmp/reg" "${from%@*}" "$now")"; then
       verdict=rewritten; n_rew=$((n_rew + 1))
     elif unchk="$(spl_done_claim_unchecked "$tmp/r" "$tmp/unchk" "${from%@*}" "$bad" "$tmp/nofetch")" &&
       bad="$(spl_done_claim_minus "$bad" "$unchk")" && [[ -n "$unchk" && -z "$bad" ]]; then
       verdict=unchecked; n_unchk=$((n_unchk + 1))
-    elif [[ -n "$bad" && -z "$(spl_done_claim_unparked "$tmp/r" "$tmp/live" "$bad" "${from%@*}" "$root")" ]]; then
+    elif [[ -n "$bad" && -z "$(spl_done_claim_unparked "$tmp/r" "$tmp/live" "$bad" "${from%@*}" "$tmp/reg")" ]]; then
       verdict=pending; n_wait=$((n_wait + 1))
     elif rv="$(spl_done_claim_on_review "$tmp/r" "$bad")" && [[ -n "$rv" && "$(cut -f1 <<<"$rv" | xargs)" == "$bad" ]] &&
       spl_done_claim_unlanded "$body"; then
@@ -273,6 +282,29 @@ do_spl_done_claim_check() {
   fi
   rm -rf "$tmp"
   return $rc
+}
+
+# spl_done_claim_registry <root> <dir>: SPL-7639. <dir> becomes a registry
+# root: a copy of <root>/registry.tsv taken under a shared lock on
+# <root>/registry.tsv.lock, which agent-id-retire.sh, agent-id-rename.sh and
+# role-seat-switch.sh hold while they truncate and rewrite the file in place
+# (an unlocked read at 02:40Z 12-10 saw it empty: every live lane read as
+# retired and every pending result alerted), and a link to its workdirs.tsv.
+# A lock held past DONE_CLAIM_REG_WAIT (30) seconds is a FATAL: judge nothing.
+# A lock file this user cannot open is a WARN and the copy is unlocked.
+spl_done_claim_registry() {
+  local w="${DONE_CLAIM_REG_WAIT:-30}" lk="$1/registry.tsv.lock"
+  mkdir -p "$2" || return 1
+  [[ -e "$1/workdirs.tsv" ]] && ln -s "$1/workdirs.tsv" "$2/workdirs.tsv"
+  [[ -f "$1/registry.tsv" ]] || return 0
+  if ! { [[ -e "$lk" && -w "$lk" ]] || [[ ! -e "$lk" && -w "$1" ]]; }; then
+    do_log "WARN cannot open $lk: registry.tsv read unlocked" >&2
+    cp "$1/registry.tsv" "$2/registry.tsv"; return
+  fi
+  {
+    flock -s -w "$w" 9 || { do_log "FATAL $lk held over ${w}s (registry.tsv being rewritten): nothing judged this run" >&2; return 1; }
+    cp "$1/registry.tsv" "$2/registry.tsv"
+  } 9>>"$lk"
 }
 
 # spl_done_claim_results <root> <from-epoch> <before-epoch> <box> <seen>: one

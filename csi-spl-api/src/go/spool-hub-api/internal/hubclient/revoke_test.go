@@ -231,3 +231,76 @@ func TestRevokeCapMovesAndAcks(t *testing.T) {
 	<-sess.Done()
 	sess.revokeAck("rev-after-close")
 }
+
+// TestRevokeDoesNotBlockReadLoopOrKeepalive (spec 195 T5, R7 W1): a slow local
+// revoke scan runs off readLoop, so keepalive pings continue receiving pongs
+// and subsequent hub frames (e.g. TQueueEnd) are processed immediately while
+// the scan is still in progress.
+func TestRevokeDoesNotBlockReadLoopOrKeepalive(t *testing.T) {
+	url, hellos, push, acks := revokeHub(t)
+	c := testClient(t)
+	c.Cfg.HubURL, c.Cfg.Tenant = url, "t1"
+	c.ReadyTimeout = 10 * time.Second
+	c.KeepAlive = 40 * time.Millisecond
+	c.KeepAliveTimeout = 120 * time.Millisecond
+
+	st := spool.New(c.Cfg)
+	m, err := st.Compose("c-001", "c-002", "55555555-5555-4555-8555-555555555555", "note", "slow scan secret", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Deliver(m); err != nil {
+		t.Fatal(err)
+	}
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	c.revokeRun = func(ctx context.Context, msgIDs []string) (int, error) {
+		close(started)
+		select {
+		case <-release:
+		case <-ctx.Done():
+			return 0, ctx.Err()
+		}
+		return spool.New(c.Cfg).RevokeContext(ctx, msgIDs)
+	}
+
+	sess, err := c.Dial(context.Background(), wire.RoleBox)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sess.Close()
+	<-hellos
+
+	push <- wire.RevokeFrame("rev-slow", []string{m.MsgID}, nil)
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for revoke worker to start")
+	}
+
+	// While revoke is blocked, readLoop must still deliver other frames immediately.
+	push <- wire.Frame{Type: wire.TQueueEnd, Count: 7}
+	qctx, qcancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer qcancel()
+	if n, err := sess.WaitQueueEnd(qctx); err != nil || n != 7 {
+		t.Fatalf("WaitQueueEnd while revoke blocked = (%d, %v), want (7, nil)", n, err)
+	}
+
+	// Wait longer than 2x KeepAliveTimeout: keepalive must stay alive because
+	// readLoop is reading pongs concurrently.
+	select {
+	case <-sess.Done():
+		t.Fatalf("session closed during slow revoke (keepalive starved): closeCode=%v", sess.CloseCode())
+	case <-time.After(260 * time.Millisecond):
+	}
+
+	close(release)
+	if a := waitAck(t, acks); a.RevokeID != "rev-slow" {
+		t.Fatalf("ack revoke_id = %q, want rev-slow", a.RevokeID)
+	}
+	dst := filepath.Join(c.Cfg.SpoolRoot, "c-002", "revoked", "inbox", msg.Filename(m))
+	if _, err := os.Stat(dst); err != nil {
+		t.Fatalf("missing revoked copy %s: %v", dst, err)
+	}
+}

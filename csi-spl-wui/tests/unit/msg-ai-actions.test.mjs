@@ -351,8 +351,29 @@ describe('Check report status fallback (SPL-7642)', () => {
     const op = aiActionPost(person, 'ai-status', where, {
       doc: 'op-doc-1', title: STATUS_PROMPT_DOC_TITLE, rev: 15, text: 'Operator check text', source: 'operator',
     })
-    assert.match(op, /doc `op-doc-1`, rev 15/)
+    assert.match(op, /instance admin Qto doc "Status check prompt - spool-hub \(generic\)" \(doc `op-doc-1`, rev 15\)/)
     assert.match(op, /Operator check text/)
+  })
+
+  it('built-in default prompt text matches the hub constant StatusPromptDefaultText', async () => {
+    const goPath = join(WUI, '../csi-spl-api/src/go/spool-hub-api/internal/hub/wsdoc_status_prompt.go')
+    const goSrc = readFileSync(goPath, 'utf8')
+    const m = goSrc.match(/const StatusPromptDefaultText = ([\s\S]*?)\n\n/)
+    assert.ok(m, 'StatusPromptDefaultText constant found in hub')
+    const goText = [...m[1].matchAll(/"((?:\\.|[^"\\])*)"/g)].map((x) => JSON.parse(`"${x[1]}"`)).join('')
+    const { readStatusPromptDoc } = await importTs('src/utils/ai-prompt-doc.ts')
+    const prev = globalThis.fetch
+    globalThis.fetch = async (url) => {
+      if (String(url).endsWith('/status-prompt')) return { ok: false, status: 404, json: async () => ({}) }
+      return { ok: true, status: 200, json: async () => ({ docs: [] }) }
+    }
+    try {
+      const bi = await readStatusPromptDoc({ mock: false, base: 'https://hub.example.com', token: 't', credentials: 'include' })
+      assert.equal(bi.source, 'built-in')
+      assert.equal(bi.text, goText)
+    } finally {
+      globalThis.fetch = prev
+    }
   })
 
   it('readStatusPromptDoc reads GET /v1/workspace/doctree/status-prompt: own wins, no doc falls back (operator or built-in), two refused', async () => {

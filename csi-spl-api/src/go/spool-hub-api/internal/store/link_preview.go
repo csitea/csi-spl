@@ -67,6 +67,9 @@ func (s *Memory) PreviewRows(_ context.Context, tenant string, tasks, msgs []str
 	starters, messages := map[string]PreviewRow{}, map[string]PreviewRow{}
 	first := map[string]*Message{}
 	for _, m := range s.liveLocked(tenant, now) {
+		if m.LoopID != "" { // spec 182 5.2: a loop row is never previewed
+			continue
+		}
 		if wantTask[m.TaskID] {
 			if f := first[m.TaskID]; f == nil || newer(f.ReceivedAt, f.MsgID, m.ReceivedAt, m.MsgID) {
 				first[m.TaskID] = m
@@ -87,18 +90,20 @@ func (s *Memory) PreviewRows(_ context.Context, tenant string, tasks, msgs []str
 // previewRowsSQL: $1 tenant, $2 task uuids, $3 now, $4 msg uuids, $5 the
 // body cut. The starter is each topic's earliest live row on its
 // messages_task range (the topic list's first_msg order); the second half is
-// the asked messages by primary key.
+// the asked messages by primary key. Neither reads a loop row (spec 182 5.2),
+// so a topic whose first live row is a loop row previews from its first
+// other row.
 const previewRowsSQL = `SELECT 's', f.task_id::text, f.msg_id::text, COALESCE(f.channel, ''), f.from_id, f.from_box, f.to_id,
 	f.received_at, left(f.body, $5)
 FROM unnest($2::uuid[]) AS t (id) CROSS JOIN LATERAL (
 	SELECT m.task_id, m.msg_id, m.channel, m.from_id, m.from_box, m.to_id, m.received_at, m.body FROM messages m
-	WHERE m.tenant_id = $1 AND m.task_id = t.id AND m.expires_at > $3
+	WHERE m.tenant_id = $1 AND m.task_id = t.id AND m.expires_at > $3 AND m.loop_id IS NULL
 	ORDER BY m.received_at, m.msg_id::text LIMIT 1) f
 UNION ALL
 SELECT 'm', m.task_id::text, m.msg_id::text, COALESCE(m.channel, ''), m.from_id, m.from_box, m.to_id,
 	m.received_at, left(m.body, $5)
 FROM messages m
-WHERE m.tenant_id = $1 AND m.msg_id = ANY($4::uuid[]) AND m.expires_at > $3`
+WHERE m.tenant_id = $1 AND m.msg_id = ANY($4::uuid[]) AND m.expires_at > $3 AND m.loop_id IS NULL`
 
 func (s *Postgres) PreviewRows(ctx context.Context, tenant string, tasks, msgs []string, now time.Time) (map[string]PreviewRow, map[string]PreviewRow, error) {
 	if err := checkTenant(tenant); err != nil {

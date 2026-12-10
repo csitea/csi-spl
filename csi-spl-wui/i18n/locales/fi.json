@@ -5542,5 +5542,44 @@
         "tasks_history_days": "Säilytettävän historian päivät"
       }
     }
+  },
+  "prompt_doc": {
+    "source_label": "Kehotteen lähde",
+    "mode_text": "Kirjoita kehote",
+    "mode_link": "Qto-dokumenttilinkki",
+    "text_placeholder": "Kirjoita kehotteen teksti",
+    "link_placeholder": "Liitä Qto-dokumentin linkki (/workspace/docs?doc=…)",
+    "char_count": "{count} / {max} merkkiä",
+    "chars_only": "{count} merkkiä",
+    "paste_hint": "Käytä Qto-dokumenttilinkkinä",
+    "loading": "Tarkistetaan asiakirjaa…",
+    "linked_badge": "Linkitetty kohteeseen {title} · versio {rev} ({sha})",
+    "badge_tooltip": "Dokumentti {doc} · versio {rev} · osion versio {itemRev} · tiiviste {sha}",
+    "preview_toggle": "Esikatsele kehote",
+    "unlink": "Poista linkitys",
+    "open_doc": "Avaa dokumentti uudessa välilehdessä",
+    "row_broken": "Kehotedokumentti ei ole saatavilla: {reason}",
+    "row_paused": "Automaattinen keskeytys toistuvien asiakirjavirheiden jälkeen: {reason}",
+    "ns2_gate_notice": "Qto-dokumenttilinkit eivät ole käytettävissä tälle asetukselle, ennen kuin dokumentin kirjoitusoikeudet on lisätty.",
+    "multicast_toggle": "Käytä Qto-dokumenttilinkkiä",
+    "err": {
+      "invalid_link": "Anna kelvollinen Qto-dokumentin linkki tai koko dokumentin tunnus.",
+      "not_found": "Dokumenttia ei löytynyt tästä työtilasta.",
+      "restricted": "Tämä dokumentti on lukittu yhdelle henkilölle. Avaa lukitus ennen sen käyttöä kehotteena.",
+      "too_large": "Tämä dokumentti on liian suuri luettavaksi kehotteena.",
+      "writers_too_wide": "Useampi henkilö voi muokata tätä dokumenttia kuin tämä asetus sallii.",
+      "audience_too_wide": "Tämä kohde sisältää lukijat, jotka eivät voi käyttää työtilan asiakirjoja.",
+      "empty": "Kehotedokumentin Prompt-lohkossa ei ole tekstiä.",
+      "too_long": "Poimittu kehote ylittää enimmäispituuden ({max} merkkiä).",
+      "missing_heading": "Dokumentissa ei ole Prompt-osiota. Lisää Prompt-niminen otsikko ja yksi koodilohko.",
+      "ambiguous_heading": "Dokumentissa on useampi kuin yksi Prompt-osio. Säilytä vain yksi.",
+      "missing_block": "Prompt-osiossa ei ole koodilohkoa. Aseta kehote yhteen rajattuun koodilohkoon.",
+      "multiple_blocks": "Prompt-osiossa on useita koodilohkoja. Säilytä vain yksi.",
+      "unclosed_fence": "Prompt-osiossa on sulkematon koodilohko.",
+      "author_no_docs_read": "Asetuksen tekijällä ei ole enää oikeutta lukea työtilan asiakirjoja.",
+      "demo_excluded": "Linkitetyt kehotedokumentit on poistettu käytöstä demotyötilassa.",
+      "forbidden": "Sinulla ei ole oikeutta lukea tätä dokumenttia.",
+      "load_failed": "Kehotedokumenttia ei voitu ladata. Yritä uudelleen."
+    }
   }
 }

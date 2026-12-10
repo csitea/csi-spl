@@ -5542,5 +5542,44 @@
         "tasks_history_days": "Dni uchovávania histórie"
       }
     }
+  },
+  "prompt_doc": {
+    "source_label": "Zdroj pokynu",
+    "mode_text": "Napísať pokyn",
+    "mode_link": "Odkaz na dokument Qto",
+    "text_placeholder": "Napíšte text pokynu",
+    "link_placeholder": "Vložte odkaz na dokument Qto (/workspace/docs?doc=…)",
+    "char_count": "{count} / {max} znakov",
+    "chars_only": "{count} znakov",
+    "paste_hint": "Použiť ako odkaz na dokument Qto",
+    "loading": "Kontrola dokumentu…",
+    "linked_badge": "Prepojené s {title} · rev. {rev} ({sha})",
+    "badge_tooltip": "Dokument {doc} · rev. {rev} · rev. sekcie {itemRev} · hash {sha}",
+    "preview_toggle": "Náhľad pokynu",
+    "unlink": "Odpojiť",
+    "open_doc": "Otvoriť dokument na novej karte",
+    "row_broken": "Dokument s pokynom nie je dostupný: {reason}",
+    "row_paused": "Automaticky pozastavené po opakovaných chybách v dokumente: {reason}",
+    "ns2_gate_notice": "Odkazy na dokumenty Qto nie sú pre toto nastavenie k dispozícii, kým nie sú pridané oprávnenia na zápis do dokumentov.",
+    "multicast_toggle": "Použiť odkaz na dokument Qto",
+    "err": {
+      "invalid_link": "Zadajte platný odkaz na dokument Qto alebo celé ID dokumentu.",
+      "not_found": "Dokument sa v tomto pracovnom priestore nenašiel.",
+      "restricted": "Tento dokument je zamknutý pre jednu osobu. Pred použitím ako pokyn ho odomknite.",
+      "too_large": "Tento dokument je príliš veľký na prečítanie ako pokyn.",
+      "writers_too_wide": "Tento dokument môže upravovať viac ľudí, ako toto nastavenie umožňuje.",
+      "audience_too_wide": "Tento cieľ zahŕňa čitateľov, ktorí nemajú prístup k dokumentom pracovného priestoru.",
+      "empty": "Dokument s pokynom nemá v bloku Prompt žiadny text.",
+      "too_long": "Extrahovaný pokyn presahuje maximálnu dĺžku ({max} znakov).",
+      "missing_heading": "Dokument nemá sekciu Prompt. Pridajte nadpis s názvom Prompt a jeden blok kódu.",
+      "ambiguous_heading": "Dokument má viac ako jednu sekciu Prompt. Ponechajte iba jednu.",
+      "missing_block": "Sekcia Prompt neobsahuje blok kódu. Vložte pokyn do jedného ohraničeného bloku kódu.",
+      "multiple_blocks": "Sekcia Prompt obsahuje viacero blokov kódu. Ponechajte iba jeden.",
+      "unclosed_fence": "Sekcia Prompt obsahuje neuzavretý blok kódu.",
+      "author_no_docs_read": "Autor nastavenia už nemá povolenie na čítanie dokumentov pracovného priestoru.",
+      "demo_excluded": "Prepojené dokumenty s pokynom sú v demo pracovnom priestore zakázané.",
+      "forbidden": "Nemáte povolenie na čítanie tohto dokumentu.",
+      "load_failed": "Nepodarilo sa načítať dokument s pokynom. Skúste to znova."
+    }
   }
 }

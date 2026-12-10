@@ -5542,5 +5542,44 @@
         "tasks_history_days": "Geçmişin saklanacağı gün sayısı"
       }
     }
+  },
+  "prompt_doc": {
+    "source_label": "İstem kaynağı",
+    "mode_text": "İstem yaz",
+    "mode_link": "Qto belge bağlantısı",
+    "text_placeholder": "İstem metnini yazın",
+    "link_placeholder": "Bir Qto belge bağlantısı yapıştırın (/workspace/docs?doc=…)",
+    "char_count": "{count} / {max} karakter",
+    "chars_only": "{count} karakter",
+    "paste_hint": "Qto belge bağlantısı olarak kullan",
+    "loading": "Belge kontrol ediliyor…",
+    "linked_badge": "{title} belgesine bağlı · sürüm {rev} ({sha})",
+    "badge_tooltip": "Belge {doc} · sürüm {rev} · bölüm sürümü {itemRev} · özet {sha}",
+    "preview_toggle": "İstemi önizle",
+    "unlink": "Bağlantıyı kaldır",
+    "open_doc": "Belgeyi yeni sekmede aç",
+    "row_broken": "İstem belgesi kullanılamıyor: {reason}",
+    "row_paused": "Tekrarlanan belge hataları sonrasında otomatik olarak duraklatıldı: {reason}",
+    "ns2_gate_notice": "Bu ayar için Qto belge bağlantıları, belge yazma izinleri eklenene kadar kullanılamaz.",
+    "multicast_toggle": "Qto belge bağlantısı kullan",
+    "err": {
+      "invalid_link": "Geçerli bir Qto belge bağlantısı veya tam belge kimliği girin.",
+      "not_found": "Bu çalışma alanında belge bulunamadı.",
+      "restricted": "Bu belge tek bir kişiye kilitlidir. İstem olarak kullanmadan önce kilidini açın.",
+      "too_large": "Bu belge istem olarak okunmak için çok büyük.",
+      "writers_too_wide": "Bu belge, bu ayarın izin verdiğinden daha fazla kişi tarafından düzenlenebilir.",
+      "audience_too_wide": "Bu hedef kitle, çalışma alanı belgelerine erişemeyen okuyucuları da içermektedir.",
+      "empty": "İstem belgesinin Prompt bloğunda metin yok.",
+      "too_long": "Çıkarılan istem maksimum uzunluğu aşıyor ({max} karakter).",
+      "missing_heading": "Belgede Prompt bölümü yok. Bir kod bloğu içeren Prompt adlı bir başlık ekleyin.",
+      "ambiguous_heading": "Belgede birden fazla Prompt bölümü var. Yalnızca bir tane bırakın.",
+      "missing_block": "Prompt bölümünde kod bloğu yok. İstemi tek bir sınırlı kod bloğuna koyun.",
+      "multiple_blocks": "Prompt bölümünde birden fazla kod bloğu var. Yalnızca bir tane bırakın.",
+      "unclosed_fence": "Prompt bölümünde kapatılmamış bir kod bloğu var.",
+      "author_no_docs_read": "Ayarları yazan kişinin artık çalışma alanı belgelerini okuma izni yok.",
+      "demo_excluded": "Bağlı istem belgeleri demo çalışma alanında devre dışıdır.",
+      "forbidden": "Bu belgeyi okuma izniniz yok.",
+      "load_failed": "İstem belgesi yüklenemedi. Tekrar deneyin."
+    }
   }
 }

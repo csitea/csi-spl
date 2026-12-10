@@ -5542,5 +5542,44 @@
         "tasks_history_days": "Dni przechowywania historii"
       }
     }
+  },
+  "prompt_doc": {
+    "source_label": "Źródło polecenia",
+    "mode_text": "Napisz polecenie",
+    "mode_link": "Link do dokumentu Qto",
+    "text_placeholder": "Wpisz treść polecenia",
+    "link_placeholder": "Wklej link do dokumentu Qto (/workspace/docs?doc=…)",
+    "char_count": "{count} / {max} znaków",
+    "chars_only": "{count} znaków",
+    "paste_hint": "Użyj jako linku do dokumentu Qto",
+    "loading": "Sprawdzanie dokumentu…",
+    "linked_badge": "Połączono z {title} · wer. {rev} ({sha})",
+    "badge_tooltip": "Dokument {doc} · wer. {rev} · wer. sekcji {itemRev} · skrót {sha}",
+    "preview_toggle": "Podgląd polecenia",
+    "unlink": "Odłącz",
+    "open_doc": "Otwórz dokument w nowej karcie",
+    "row_broken": "Dokument polecenia niedostępny: {reason}",
+    "row_paused": "Automatyczne wstrzymanie po powtarzających się błędach dokumentu: {reason}",
+    "ns2_gate_notice": "Linki do dokumentów Qto będą niedostępne dla tego ustawienia, dopóki nie zostaną dodane uprawnienia do zapisu dokumentu.",
+    "multicast_toggle": "Użyj linku do dokumentu Qto",
+    "err": {
+      "invalid_link": "Wprowadź prawidłowy link do dokumentu Qto lub pełny identyfikator dokumentu.",
+      "not_found": "Nie znaleziono dokumentu w tym obszarze roboczym.",
+      "restricted": "Ten dokument jest zablokowany dla jednej osoby. Odblokuj go przed użyciem jako polecenia.",
+      "too_large": "Ten dokument jest za duży, aby odczytać go jako polecenie.",
+      "writers_too_wide": "Ten dokument może być edytowany przez większą liczbę osób, niż pozwala na to to ustawienie.",
+      "audience_too_wide": "Grupa docelowa obejmuje czytelników, którzy nie mają dostępu do dokumentów obszaru roboczego.",
+      "empty": "Dokument polecenia nie zawiera tekstu w bloku Prompt.",
+      "too_long": "Wyodrębnione polecenie przekracza maksymalną długość ({max} znaków).",
+      "missing_heading": "Dokument nie ma sekcji Prompt. Dodaj nagłówek o nazwie Prompt z jednym blokiem kodu.",
+      "ambiguous_heading": "Dokument ma więcej niż jedną sekcję Prompt. Zachowaj tylko jedną.",
+      "missing_block": "Sekcja Prompt nie zawiera bloku kodu. Umieść polecenie w jednym wydzielonym bloku kodu.",
+      "multiple_blocks": "Sekcja Prompt ma wiele bloków kodu. Zachowaj tylko jeden.",
+      "unclosed_fence": "Sekcja Prompt ma niezamknięty blok kodu.",
+      "author_no_docs_read": "Autor ustawień nie ma już uprawnień do odczytu dokumentów obszaru roboczego.",
+      "demo_excluded": "Połączone dokumenty poleceń są wyłączone w przestrzeni demonstracyjnej.",
+      "forbidden": "Nie masz uprawnień do przeczytania tego dokumentu.",
+      "load_failed": "Nie udało się wczytać dokumentu polecenia. Spróbuj ponownie."
+    }
   }
 }

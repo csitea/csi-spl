@@ -5542,5 +5542,44 @@
         "tasks_history_days": "Días de conservación del historial"
       }
     }
+  },
+  "prompt_doc": {
+    "source_label": "Origen de la instrucción",
+    "mode_text": "Escribir instrucción",
+    "mode_link": "Enlace de documento Qto",
+    "text_placeholder": "Escribe el texto de la instrucción",
+    "link_placeholder": "Pega un enlace de documento Qto (/workspace/docs?doc=…)",
+    "char_count": "{count} / {max} caracteres",
+    "chars_only": "{count} caracteres",
+    "paste_hint": "Usar como enlace de documento Qto",
+    "loading": "Comprobando el documento…",
+    "linked_badge": "Vinculado a {title} · rev. {rev} ({sha})",
+    "badge_tooltip": "Documento {doc} · rev. {rev} · rev. de sección {itemRev} · hash {sha}",
+    "preview_toggle": "Vista previa de la instrucción",
+    "unlink": "Desvincular",
+    "open_doc": "Abrir documento en una pestaña nueva",
+    "row_broken": "Documento de instrucción no disponible: {reason}",
+    "row_paused": "Se pausó automáticamente después de repetidos errores en el documento: {reason}",
+    "ns2_gate_notice": "Los enlaces a documentos de Qto no estarán disponibles para esta configuración hasta que se agreguen permisos de escritura al documento.",
+    "multicast_toggle": "Usar enlace de documento Qto",
+    "err": {
+      "invalid_link": "Introduzca un enlace válido al documento Qto o el ID completo del documento.",
+      "not_found": "No se encontró el documento en este espacio de trabajo.",
+      "restricted": "Este documento está bloqueado para una sola persona. Desbloquéalo antes de usarlo como instrucción.",
+      "too_large": "Este documento es demasiado grande para leerlo como instrucción.",
+      "writers_too_wide": "Este documento puede ser editado por más personas de las que permite esta configuración.",
+      "audience_too_wide": "Este público objetivo incluye a los lectores que no pueden acceder a los documentos del espacio de trabajo.",
+      "empty": "El documento de instrucción no tiene texto en su bloque Prompt.",
+      "too_long": "La instrucción extraída supera la longitud máxima ({max} caracteres).",
+      "missing_heading": "El documento no tiene una sección Prompt. Añade un encabezado llamado Prompt con un bloque de código.",
+      "ambiguous_heading": "El documento tiene más de una sección Prompt. Deja solo una.",
+      "missing_block": "La sección Prompt no tiene ningún bloque de código. Coloca la instrucción en un bloque de código delimitado.",
+      "multiple_blocks": "La sección Prompt tiene varios bloques de código. Deja solo uno.",
+      "unclosed_fence": "La sección Prompt tiene un bloque de código sin cerrar.",
+      "author_no_docs_read": "El autor de la configuración ya no tiene permiso para leer los documentos del espacio de trabajo.",
+      "demo_excluded": "Los documentos de instrucción vinculados están desactivados en el espacio de trabajo de demostración.",
+      "forbidden": "No tienes permiso para leer este documento.",
+      "load_failed": "No se pudo cargar el documento de instrucción. Inténtalo de nuevo."
+    }
   }
 }

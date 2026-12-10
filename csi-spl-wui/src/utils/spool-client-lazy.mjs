@@ -2094,12 +2094,24 @@ async function setObjectLabel(ctx, kind, id, labelId, on) {
 }
 
 /**
- * The eight task calls behind ONE client method, tasks(op, ...args): every
- * name in LAZY_METHODS sits in the entry chunk, and eight of them put
- * scheduled tasks over the first screen's budget (R7 g-885 W1, ci_initial
- * and ci_home_gzip_kb).
+ * Spec 204 §2.4 (row QL-3, SPL-7651): GET /v1/workspace/doctree/{doc}/prompt.
+ * Rides the existing `tasks` lazy slot so 0 B is added to LAZY_METHODS / the
+ * first-screen entry chunk.
  */
-const TASK_OPS = { list: listTasks, save: saveTask, delete: deleteTask, run: runTaskNow, runs: listTaskRuns, preview: previewTask, instance: instanceTasks, label: setObjectLabel }
+async function readPromptDoc(ctx, docId, opts) {
+  const id = String(docId || '').trim().toLowerCase()
+  if (!id) throw Object.assign(new Error('invalid prompt doc link'), { status: 400, token: 'prompt_doc_invalid_link' })
+  if (ctx.mock) return (await ctx.answers()).mockReadPromptDoc(ctx.state, id)
+  return ctx.live(`/v1/workspace/doctree/${encodeURIComponent(id)}/prompt`, { cache: 'no-store', ...opts })
+}
+
+/**
+ * The task calls (plus Spec 204 promptDoc) behind ONE client method,
+ * tasks(op, ...args): every name in LAZY_METHODS sits in the entry chunk, and
+ * extra names put the first screen over budget (R7 g-885 W1, ci_initial and
+ * ci_home_gzip_kb).
+ */
+const TASK_OPS = { list: listTasks, save: saveTask, delete: deleteTask, run: runTaskNow, runs: listTaskRuns, preview: previewTask, instance: instanceTasks, label: setObjectLabel, promptDoc: readPromptDoc }
 async function tasks(ctx, op, ...args) {
   const fn = Object.hasOwn(TASK_OPS, op) ? TASK_OPS[op] : null
   if (!fn) throw Object.assign(new Error(`unknown task op ${op}`), { status: 400, token: 'bad_json' })

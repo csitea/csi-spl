@@ -771,3 +771,70 @@ export function mockMulticastCheck(state, { req_id, task_ids = [] } = {}, refuse
   })
   return answer(targets.every((t) => t.ok), targets)
 }
+
+/** Spec 204 row QL-3 e2e hook: `spool.mock.prompt-docs` = { "<uuid>": { title, rev, item_id, item_rev, text } | { error, status?, detail? } }. */
+const PROMPT_DOCS_MOCK_KEY = 'spool.mock.prompt-docs'
+const PROMPT_DOC_MOCK_MAX_BYTES = 59 * 1024
+
+const PROMPT_DOC_ERR_STATUS = {
+  prompt_doc_invalid_link: 400,
+  prompt_doc_not_found: 404,
+  prompt_doc_restricted: 403,
+  prompt_doc_writers_too_wide: 403,
+  prompt_doc_audience_too_wide: 403,
+  author_no_docs_read: 403,
+  demo_excluded: 403,
+  forbidden: 403,
+  prompt_doc_too_large: 413,
+  prompt_empty: 422,
+  prompt_too_long: 422,
+  prompt_missing_heading: 422,
+  prompt_ambiguous_heading: 422,
+  prompt_missing_block: 422,
+  prompt_multiple_blocks: 422,
+  prompt_unclosed_fence: 422,
+}
+
+async function promptDocSha12(text) {
+  const bytes = new TextEncoder().encode(text)
+  const digest = await globalThis.crypto.subtle.digest('SHA-256', bytes)
+  return [...new Uint8Array(digest).slice(0, 6)].map((b) => b.toString(16).padStart(2, '0')).join('')
+}
+
+/**
+ * Spec 204 §2.4 (row QL-3): mock twin of GET /v1/workspace/doctree/{doc}/prompt.
+ * Reads fixtures from `state.promptDocs` merged with localStorage
+ * `spool.mock.prompt-docs` (keyed by lowercase UUID).
+ */
+export async function mockReadPromptDoc(state, docId, seeded = storageGetJson(PROMPT_DOCS_MOCK_KEY, null)) {
+  const id = String(docId || '').trim().toLowerCase()
+  if (!UUID_RE.test(id)) throw sendRefusal(400, 'prompt_doc_invalid_link')
+  const map = {
+    ...(state && state.promptDocs && typeof state.promptDocs === 'object' ? state.promptDocs : {}),
+    ...(seeded && typeof seeded === 'object' ? seeded : {}),
+  }
+  const entry = map[id]
+  if (!entry || typeof entry !== 'object') throw sendRefusal(404, 'prompt_doc_not_found')
+  if (entry.error) {
+    const token = String(entry.error)
+    const status = Number(entry.status) || PROMPT_DOC_ERR_STATUS[token] || 400
+    const detail = String(entry.detail || token)
+    throw Object.assign(new Error(detail), { status, token, detail })
+  }
+  const text = String(entry.text ?? '')
+  if (!text.trim()) throw sendRefusal(422, 'prompt_empty')
+  const bytes = new TextEncoder().encode(text).length
+  if (bytes > PROMPT_DOC_MOCK_MAX_BYTES) throw sendRefusal(422, 'prompt_too_long')
+  const sha = entry.content_sha ? String(entry.content_sha).toLowerCase() : await promptDocSha12(text)
+  return {
+    doc: id,
+    title: String(entry.title || 'Untitled'),
+    rev: Number(entry.rev) || 1,
+    item_id: String(entry.item_id || id).toLowerCase(),
+    item_rev: Number(entry.item_rev) || 1,
+    content_sha: sha,
+    text,
+    chars: [...text].length,
+    bytes,
+  }
+}

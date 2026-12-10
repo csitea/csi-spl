@@ -5542,5 +5542,44 @@
         "tasks_history_days": "Days of history kept"
       }
     }
+  },
+  "prompt_doc": {
+    "source_label": "Prompt source",
+    "mode_text": "Write prompt",
+    "mode_link": "Qto doc link",
+    "text_placeholder": "Write the prompt text",
+    "link_placeholder": "Paste a Qto document link (/workspace/docs?doc=…)",
+    "char_count": "{count} / {max} characters",
+    "chars_only": "{count} characters",
+    "paste_hint": "Use as Qto doc link",
+    "loading": "Checking document…",
+    "linked_badge": "Linked to {title} · rev {rev} ({sha})",
+    "badge_tooltip": "Document {doc} · rev {rev} · section rev {itemRev} · hash {sha}",
+    "preview_toggle": "Preview prompt",
+    "unlink": "Unlink",
+    "open_doc": "Open document in new tab",
+    "row_broken": "Prompt document unavailable: {reason}",
+    "row_paused": "Auto-paused after repeated document errors: {reason}",
+    "ns2_gate_notice": "Qto document links are unavailable for this setting until document write permissions are added.",
+    "multicast_toggle": "Use Qto document link",
+    "err": {
+      "invalid_link": "Enter a valid Qto document link or full document ID.",
+      "not_found": "Document not found in this workspace.",
+      "restricted": "This document is locked to one person. Unlock it before using it as a prompt.",
+      "too_large": "This document is too large to read as a prompt.",
+      "writers_too_wide": "This document can be edited by more people than this setting allows.",
+      "audience_too_wide": "This target includes readers who cannot access workspace documents.",
+      "empty": "Prompt document has no text in its Prompt block.",
+      "too_long": "Extracted prompt exceeds the maximum length ({max} characters).",
+      "missing_heading": "Document has no Prompt section. Add a heading named Prompt with one code block.",
+      "ambiguous_heading": "Document has more than one Prompt section. Keep only one.",
+      "missing_block": "The Prompt section has no code block. Put the prompt in one fenced code block.",
+      "multiple_blocks": "The Prompt section has multiple code blocks. Keep only one.",
+      "unclosed_fence": "The Prompt section has an unclosed code block.",
+      "author_no_docs_read": "The setting author no longer has permission to read workspace documents.",
+      "demo_excluded": "Linked prompt documents are disabled in the demo workspace.",
+      "forbidden": "You do not have permission to read this document.",
+      "load_failed": "Could not load the prompt document. Try again."
+    }
   }
 }

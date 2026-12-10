@@ -5542,5 +5542,44 @@
         "tasks_history_days": "Ajaloo säilitamise päevad"
       }
     }
+  },
+  "prompt_doc": {
+    "source_label": "Viiba allikas",
+    "mode_text": "Kirjuta viip",
+    "mode_link": "Qto dokumendi link",
+    "text_placeholder": "Kirjuta viiba tekst",
+    "link_placeholder": "Kleebi Qto dokumendi link (/workspace/docs?doc=…)",
+    "char_count": "{count} / {max} tähemärki",
+    "chars_only": "{count} tähemärki",
+    "paste_hint": "Kasuta Qto dokumendi lingina",
+    "loading": "Dokumendi kontrollimine…",
+    "linked_badge": "Lingitud dokumendiga {title} · vers. {rev} ({sha})",
+    "badge_tooltip": "Dokument {doc} · vers. {rev} · jaotise vers. {itemRev} · räsi {sha}",
+    "preview_toggle": "Viiba eelvaade",
+    "unlink": "Eemalda link",
+    "open_doc": "Ava dokument uuel vahelehel",
+    "row_broken": "Viiba dokument pole saadaval: {reason}",
+    "row_paused": "Automaatne peatamine pärast korduvaid dokumendivigu: {reason}",
+    "ns2_gate_notice": "Qto dokumentide lingid pole selle seadistuse jaoks saadaval enne, kui dokumendile on lisatud kirjutamisõigused.",
+    "multicast_toggle": "Kasuta Qto dokumendi linki",
+    "err": {
+      "invalid_link": "Sisestage kehtiv Qto dokumendi link või täielik dokumendi ID.",
+      "not_found": "Dokumenti sellest tööruumist ei leitud.",
+      "restricted": "See dokument on lukustatud ühele inimesele. Ava lukustus enne selle viibana kasutamist.",
+      "too_large": "See dokument on viibana lugemiseks liiga suur.",
+      "writers_too_wide": "Seda dokumenti saab muuta rohkem inimesi, kui see säte lubab.",
+      "audience_too_wide": "See sihtrühm hõlmab lugejaid, kellel pole juurdepääsu tööruumi dokumentidele.",
+      "empty": "Viiba dokumendi plokis Prompt puudub tekst.",
+      "too_long": "Eraldatud viip ületab maksimaalse pikkuse ({max} tähemärki).",
+      "missing_heading": "Dokumendis puudub jaotis Prompt. Lisa pealkiri nimega Prompt ühe koodiplokiga.",
+      "ambiguous_heading": "Dokumendis on rohkem kui üks jaotis Prompt. Jäta alles ainult üks.",
+      "missing_block": "Jaotises Prompt puudub koodiplokk. Paiguta viip ühte piiritletud koodiplokki.",
+      "multiple_blocks": "Jaotises Prompt on mitu koodiplokki. Jäta alles ainult üks.",
+      "unclosed_fence": "Jaotises Prompt on sulgemata koodiplokk.",
+      "author_no_docs_read": "Seade autoril pole enam õigust tööruumi dokumente lugeda.",
+      "demo_excluded": "Lingitud viibadokumendid on demotööruumis keelatud.",
+      "forbidden": "Teil pole selle dokumendi lugemiseks luba.",
+      "load_failed": "Viiba dokumenti ei õnnestunud laadida. Proovi uuesti."
+    }
   }
 }

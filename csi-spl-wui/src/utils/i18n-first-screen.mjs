@@ -112,6 +112,11 @@ export const ON_DEMAND_COMPONENTS = {
   // doc view only); DotDiagram shows its two labels once te() holds them, so
   // they stay off ci_home_gzip_kb (they put home at +67 B gzip in core)
   "components/DotDiagram.vue": "idle",
+  // spec 204 row QL-3 (SPL-7651): shared prompt source field and its pure
+  // helper wait for the second catalogue (te() gate in the component), so
+  // their strings add 0 B to ci_home_gzip_kb (never name a key literal here)
+  "components/PromptSourceField.vue": "idle",
+  "utils/prompt-doc.mjs": "idle",
 }
 
 /** True when the route renders a first-screen page (its strings are all in core). */

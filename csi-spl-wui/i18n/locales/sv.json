@@ -5542,5 +5542,44 @@
         "tasks_history_days": "Antal dagar historik sparas"
       }
     }
+  },
+  "prompt_doc": {
+    "source_label": "Instruktionskälla",
+    "mode_text": "Skriv instruktion",
+    "mode_link": "Qto-dokumentlänk",
+    "text_placeholder": "Skriv instruktionstexten",
+    "link_placeholder": "Klistra in en Qto-dokumentlänk (/workspace/docs?doc=…)",
+    "char_count": "{count} / {max} tecken",
+    "chars_only": "{count} tecken",
+    "paste_hint": "Använd som Qto-dokumentlänk",
+    "loading": "Kontrollerar dokument…",
+    "linked_badge": "Länkad till {title} · rev {rev} ({sha})",
+    "badge_tooltip": "Dokument {doc} · rev {rev} · avsnitt rev {itemRev} · hash {sha}",
+    "preview_toggle": "Förhandsgranska instruktion",
+    "unlink": "Ta bort länk",
+    "open_doc": "Öppna dokumentet i ny flik",
+    "row_broken": "Instruktionsdokument otillgängligt: {reason}",
+    "row_paused": "Automatisk paus efter upprepade dokumentfel: {reason}",
+    "ns2_gate_notice": "Länkar till Qto-dokument är inte tillgängliga för den här inställningen förrän skrivbehörigheter till dokument har lagts till.",
+    "multicast_toggle": "Använd Qto-dokumentlänk",
+    "err": {
+      "invalid_link": "Ange en giltig Qto-dokumentlänk eller ett fullständigt dokument-ID.",
+      "not_found": "Dokumentet hittades inte i den här arbetsytan.",
+      "restricted": "Det här dokumentet är låst för en person. Lås upp det innan du använder det som instruktion.",
+      "too_large": "Det här dokumentet är för stort för att läsas som instruktion.",
+      "writers_too_wide": "Det här dokumentet kan redigeras av fler personer än vad som tillåts med den här inställningen.",
+      "audience_too_wide": "Detta mål inkluderar läsare som inte kan komma åt arbetsytedokument.",
+      "empty": "Instruktionsdokumentet har ingen text i sitt Prompt-block.",
+      "too_long": "Den extraherade instruktionen överskrider maxlängden ({max} tecken).",
+      "missing_heading": "Dokumentet saknar ett Prompt-avsnitt. Lägg till en rubrik med namnet Prompt och ett kodblock.",
+      "ambiguous_heading": "Dokumentet har fler än ett Prompt-avsnitt. Behåll bara ett.",
+      "missing_block": "Prompt-avsnittet har inget kodblock. Placera instruktionen i ett avgränsat kodblock.",
+      "multiple_blocks": "Prompt-avsnittet har flera kodblock. Behåll bara ett.",
+      "unclosed_fence": "Prompt-avsnittet har ett oavslutat kodblock.",
+      "author_no_docs_read": "Inställningsförfattaren har inte längre behörighet att läsa arbetsytedokument.",
+      "demo_excluded": "Länkade instruktionsdokument är inaktiverade i demoarbetsytan.",
+      "forbidden": "Du har inte behörighet att läsa det här dokumentet.",
+      "load_failed": "Kunde inte läsa in instruktionsdokumentet. Försök igen."
+    }
   }
 }

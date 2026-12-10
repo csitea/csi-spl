@@ -5542,5 +5542,44 @@
         "tasks_history_days": "Aantal dagen dat geschiedenis bewaard blijft"
       }
     }
+  },
+  "prompt_doc": {
+    "source_label": "Bron van opdracht",
+    "mode_text": "Opdracht schrijven",
+    "mode_link": "Qto-documentlink",
+    "text_placeholder": "Schrijf de tekst van de opdracht",
+    "link_placeholder": "Plak een Qto-documentlink (/workspace/docs?doc=…)",
+    "char_count": "{count} / {max} tekens",
+    "chars_only": "{count} tekens",
+    "paste_hint": "Gebruiken als Qto-documentlink",
+    "loading": "Document controleren…",
+    "linked_badge": "Gekoppeld aan {title} · rev. {rev} ({sha})",
+    "badge_tooltip": "Document {doc} · rev. {rev} · sectie rev. {itemRev} · hash {sha}",
+    "preview_toggle": "Opdracht voorvertonen",
+    "unlink": "Ontkoppelen",
+    "open_doc": "Open het document in een nieuw tabblad.",
+    "row_broken": "Opdrachtdocument niet beschikbaar: {reason}",
+    "row_paused": "Automatisch gepauzeerd na herhaalde documentfouten: {reason}",
+    "ns2_gate_notice": "Qto-documentlinks zijn voor deze instelling niet beschikbaar totdat schrijfrechten voor het document zijn toegevoegd.",
+    "multicast_toggle": "Qto-documentlink gebruiken",
+    "err": {
+      "invalid_link": "Voer een geldige Qto-documentlink of het volledige document-ID in.",
+      "not_found": "Document niet gevonden in deze werkruimte.",
+      "restricted": "Dit document is vergrendeld voor één persoon. Ontgrendel het voordat u het als opdracht gebruikt.",
+      "too_large": "Dit document is te groot om als opdracht te lezen.",
+      "writers_too_wide": "Dit document kan door meer mensen worden bewerkt dan deze instelling toestaat.",
+      "audience_too_wide": "Deze doelgroep omvat lezers die geen toegang hebben tot documenten in de werkruimte.",
+      "empty": "Het opdrachtdocument bevat geen tekst in het blok Prompt.",
+      "too_long": "De opgehaalde opdracht overschrijdt de maximale lengte ({max} tekens).",
+      "missing_heading": "Het document heeft geen Prompt-sectie. Voeg een kop met de naam Prompt en één codeblok toe.",
+      "ambiguous_heading": "Het document heeft meer dan één Prompt-sectie. Behoud er slechts één.",
+      "missing_block": "De sectie Prompt heeft geen codeblok. Plaats de opdracht in één omheind codeblok.",
+      "multiple_blocks": "De Prompt-sectie heeft meerdere codeblokken. Behoud er slechts één.",
+      "unclosed_fence": "De Prompt-sectie heeft een niet-gesloten codeblok.",
+      "author_no_docs_read": "De auteur van de instellingen heeft geen toestemming meer om werkruimtedocumenten te lezen.",
+      "demo_excluded": "Gekoppelde opdrachtdocumenten zijn uitgeschakeld in de demowerkruimte.",
+      "forbidden": "U hebt geen toestemming om dit document te lezen.",
+      "load_failed": "Kon het opdrachtdocument niet laden. Probeer het opnieuw."
+    }
   }
 }

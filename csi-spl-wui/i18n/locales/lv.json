@@ -5542,5 +5542,44 @@
         "tasks_history_days": "Vēstures glabāšanas dienas"
       }
     }
+  },
+  "prompt_doc": {
+    "source_label": "Uzvednes avots",
+    "mode_text": "Rakstīt uzvedni",
+    "mode_link": "Qto dokumenta saite",
+    "text_placeholder": "Uzrakstiet uzvednes tekstu",
+    "link_placeholder": "Ielīmējiet Qto dokumenta saiti (/workspace/docs?doc=…)",
+    "char_count": "{count} / {max} rakstzīmes",
+    "chars_only": "{count} rakstzīmes",
+    "paste_hint": "Izmantot kā Qto dokumenta saiti",
+    "loading": "Notiek dokumenta pārbaude…",
+    "linked_badge": "Saistīts ar {title} · red. {rev} ({sha})",
+    "badge_tooltip": "Dokuments {doc} · red. {rev} · sadaļas red. {itemRev} · jaucējkods {sha}",
+    "preview_toggle": "Priekšskatīt uzvedni",
+    "unlink": "Atsaistīt",
+    "open_doc": "Atvērt dokumentu jaunā cilnē",
+    "row_broken": "Uzvednes dokuments nav pieejams: {reason}",
+    "row_paused": "Automātiska pauze pēc atkārtotām dokumenta kļūdām: {reason}",
+    "ns2_gate_notice": "Qto dokumentu saites šim iestatījumam nav pieejamas, kamēr nav pievienotas dokumentu rakstīšanas atļaujas.",
+    "multicast_toggle": "Izmantot Qto dokumenta saiti",
+    "err": {
+      "invalid_link": "Ievadiet derīgu Qto dokumenta saiti vai pilnu dokumenta ID.",
+      "not_found": "Dokuments šajā darbvietā nav atrasts.",
+      "restricted": "Šis dokuments ir bloķēts vienai personai. Atbloķējiet to pirms izmantošanas kā uzvedni.",
+      "too_large": "Šis dokuments ir pārāk liels, lai to lasītu kā uzvedni.",
+      "writers_too_wide": "Šo dokumentu var rediģēt vairāk cilvēku, nekā atļauj šis iestatījums.",
+      "audience_too_wide": "Šajā mērķauditorijā ir iekļauti lasītāji, kuri nevar piekļūt darbvietas dokumentiem.",
+      "empty": "Uzvednes dokumenta blokā Prompt nav teksta.",
+      "too_long": "Izgūtā uzvedne pārsniedz maksimālo garumu ({max} rakstzīmes).",
+      "missing_heading": "Dokumentā nav sadaļas Prompt. Pievienojiet virsrakstu ar nosaukumu Prompt un vienu koda bloku.",
+      "ambiguous_heading": "Dokumentā ir vairāk nekā viena sadaļa Prompt. Atstājiet tikai vienu.",
+      "missing_block": "Sadaļā Prompt nav koda bloka. Ievietojiet uzvedni vienā norobežotā koda blokā.",
+      "multiple_blocks": "Sadaļā Prompt ir vairāki koda bloki. Atstājiet tikai vienu.",
+      "unclosed_fence": "Sadaļā Prompt ir neaizvērts koda bloks.",
+      "author_no_docs_read": "Iestatījuma autoram vairs nav atļaujas lasīt darbvietas dokumentus.",
+      "demo_excluded": "Saistītie uzvedņu dokumenti demonstrācijas darbvietā ir atspējoti.",
+      "forbidden": "Jums nav atļaujas lasīt šo dokumentu.",
+      "load_failed": "Neizdevās ielādēt uzvednes dokumentu. Mēģiniet vēlreiz."
+    }
   }
 }

@@ -5542,5 +5542,44 @@
         "tasks_history_days": "Zile de păstrare a istoricului"
       }
     }
+  },
+  "prompt_doc": {
+    "source_label": "Sursa instrucțiunii",
+    "mode_text": "Scrie instrucțiune",
+    "mode_link": "Link document Qto",
+    "text_placeholder": "Scrie textul instrucțiunii",
+    "link_placeholder": "Lipește un link de document Qto (/workspace/docs?doc=…)",
+    "char_count": "{count} / {max} caractere",
+    "chars_only": "{count} caractere",
+    "paste_hint": "Folosește ca link de document Qto",
+    "loading": "Se verifică documentul…",
+    "linked_badge": "Legat de {title} · rev. {rev} ({sha})",
+    "badge_tooltip": "Document {doc} · rev. {rev} · rev. secțiune {itemRev} · hash {sha}",
+    "preview_toggle": "Previzualizează instrucțiunea",
+    "unlink": "Deconectează",
+    "open_doc": "Deschideți documentul într-o filă nouă",
+    "row_broken": "Documentul de instrucțiune nu este disponibil: {reason}",
+    "row_paused": "Întrerupere automată după erori repetate ale documentului: {reason}",
+    "ns2_gate_notice": "Linkurile către documentele Qto nu sunt disponibile pentru această setare până când nu se adaugă permisiuni de scriere la documente.",
+    "multicast_toggle": "Folosește link de document Qto",
+    "err": {
+      "invalid_link": "Introduceți un link valid către un document Qto sau un ID complet al documentului.",
+      "not_found": "Documentul nu a fost găsit în acest spațiu de lucru.",
+      "restricted": "Acest document este blocat pentru o singură persoană. Deblochează-l înainte de a-l folosi ca instrucțiune.",
+      "too_large": "Acest document este prea mare pentru a fi citit ca instrucțiune.",
+      "writers_too_wide": "Acest document poate fi editat de mai multe persoane decât permite această setare.",
+      "audience_too_wide": "Această țintă include cititorii care nu pot accesa documentele din spațiul de lucru.",
+      "empty": "Documentul de instrucțiune nu conține text în blocul Prompt.",
+      "too_long": "Instrucțiunea extrasă depășește lungimea maximă ({max} caractere).",
+      "missing_heading": "Documentul nu are o secțiune Prompt. Adaugă un titlu numit Prompt cu un singur bloc de cod.",
+      "ambiguous_heading": "Documentul are mai mult de o secțiune Prompt. Păstrează doar una.",
+      "missing_block": "Secțiunea Prompt nu are niciun bloc de cod. Pune instrucțiunea într-un singur bloc de cod delimitat.",
+      "multiple_blocks": "Secțiunea Prompt are mai multe blocuri de cod. Păstrează doar unul.",
+      "unclosed_fence": "Secțiunea Prompt are un bloc de cod neînchis.",
+      "author_no_docs_read": "Autorul setării nu mai are permisiunea de a citi documentele din spațiul de lucru.",
+      "demo_excluded": "Documentele de instrucțiuni legate sunt dezactivate în spațiul de lucru demo.",
+      "forbidden": "Nu aveți permisiunea de a citi acest document.",
+      "load_failed": "Documentul de instrucțiune nu a putut fi încărcat. Încearcă din nou."
+    }
   }
 }

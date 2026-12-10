@@ -5542,5 +5542,44 @@
         "tasks_history_days": "Istorijos saugojimo dienos"
       }
     }
+  },
+  "prompt_doc": {
+    "source_label": "Užklausos šaltinis",
+    "mode_text": "Rašyti užklausą",
+    "mode_link": "Qto dokumento nuoroda",
+    "text_placeholder": "Parašykite užklausos tekstą",
+    "link_placeholder": "Įklijuokite Qto dokumento nuorodą (/workspace/docs?doc=…)",
+    "char_count": "{count} / {max} simboliai",
+    "chars_only": "{count} simboliai",
+    "paste_hint": "Naudoti kaip Qto dokumento nuorodą",
+    "loading": "Tikrinamas dokumentas…",
+    "linked_badge": "Susieta su {title} · red. {rev} ({sha})",
+    "badge_tooltip": "Dokumentas {doc} · red. {rev} · skilties red. {itemRev} · maiša {sha}",
+    "preview_toggle": "Užklausos peržiūra",
+    "unlink": "Atsieti",
+    "open_doc": "Atidaryti dokumentą naujame skirtuke",
+    "row_broken": "Užklausos dokumentas nepasiekiamas: {reason}",
+    "row_paused": "Automatiškai pristabdyta po pakartotinių dokumento klaidų: {reason}",
+    "ns2_gate_notice": "Šiam nustatymui Qto dokumentų nuorodos nepasiekiamos, kol nebus pridėtos dokumentų rašymo teisės.",
+    "multicast_toggle": "Naudoti Qto dokumento nuorodą",
+    "err": {
+      "invalid_link": "Įveskite galiojančią Qto dokumento nuorodą arba visą dokumento ID.",
+      "not_found": "Šioje darbo srityje dokumentas nerastas.",
+      "restricted": "Šis dokumentas užrakintas vienam asmeniui. Atrakinkite jį prieš naudodami kaip užklausą.",
+      "too_large": "Šis dokumentas per didelis, kad būtų skaitomas kaip užklausa.",
+      "writers_too_wide": "Šį dokumentą gali redaguoti daugiau žmonių, nei leidžia šis nustatymas.",
+      "audience_too_wide": "Ši tikslinė grupė apima skaitytojus, kurie negali pasiekti darbo srities dokumentų.",
+      "empty": "Užklausos dokumento bloke Prompt nėra teksto.",
+      "too_long": "Išgauta užklausa viršija didžiausią ilgį ({max} simbolių).",
+      "missing_heading": "Dokumente nėra skilties Prompt. Pridėkite antraštę pavadinimu Prompt su vienu kodo bloku.",
+      "ambiguous_heading": "Dokumente yra daugiau nei viena skiltis Prompt. Palikite tik vieną.",
+      "missing_block": "Skiltyje Prompt nėra kodo bloko. Įdėkite užklausą į vieną atskirtą kodo bloką.",
+      "multiple_blocks": "Skiltyje Prompt yra keli kodo blokai. Palikite tik vieną.",
+      "unclosed_fence": "Skiltyje Prompt yra neuždarytas kodo blokas.",
+      "author_no_docs_read": "Nustatymų autorius nebeturi leidimo skaityti darbo srities dokumentų.",
+      "demo_excluded": "Susieti užklausų dokumentai demonstracinėje darbo srityje išjungti.",
+      "forbidden": "Jūs neturite leidimo skaityti šio dokumento.",
+      "load_failed": "Nepavyko įkelti užklausos dokumento. Bandykite dar kartą."
+    }
   }
 }

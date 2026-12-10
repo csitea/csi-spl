@@ -1071,7 +1071,8 @@
       "close_pane": "סגור את החלונית השמאלית ביותר",
       "menu_hint": "קיצור: {key}",
       "issue_rows": "שורות משימות",
-      "flow_lines": "שורות זרם"
+      "flow_lines": "שורות זרם",
+      "free_up": "שחרור משאבים"
     },
     "first_post": {
       "title": "זו ההתחלה של {channel}.",

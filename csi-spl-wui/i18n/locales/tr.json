@@ -1071,7 +1071,8 @@
       "close_pane": "En sağdaki paneli kapat",
       "menu_hint": "Kısayol: {key}",
       "issue_rows": "İş satırları",
-      "flow_lines": "Akış satırları"
+      "flow_lines": "Akış satırları",
+      "free_up": "Kaynakları serbest bırak"
     },
     "first_post": {
       "title": "Bu, {channel} kanalının başlangıcıdır.",

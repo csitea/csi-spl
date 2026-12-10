@@ -1071,7 +1071,8 @@
       "close_pane": "Zavrieť panel úplne vpravo",
       "menu_hint": "Skratka: {key}",
       "issue_rows": "Riadky úloh",
-      "flow_lines": "Riadky toku"
+      "flow_lines": "Riadky toku",
+      "free_up": "Uvoľniť zdroje"
     },
     "first_post": {
       "title": "Toto je začiatok {channel}.",

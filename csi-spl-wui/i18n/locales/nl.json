@@ -1071,7 +1071,8 @@
       "close_pane": "Het meest rechtse paneel sluiten",
       "menu_hint": "Sneltoets: {key}",
       "issue_rows": "Issuerijen",
-      "flow_lines": "Flowregels"
+      "flow_lines": "Flowregels",
+      "free_up": "Middelen vrijmaken"
     },
     "first_post": {
       "title": "Dit is het begin van {channel}.",

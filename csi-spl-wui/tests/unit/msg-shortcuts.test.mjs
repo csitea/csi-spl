@@ -157,6 +157,39 @@ describe('Shift + L is Discussion loops, Shift + C is Copy link (SPL-6590)', () 
   })
 })
 
+/* SPL-7655 (HUM-10 t1 1d86cdd8, msg 0e42a9f1; spec 186 7.1.9): Shift + F runs
+   Free up resources on a live topic card the viewer may archive, nothing else */
+describe('Shift + F is Free up resources (SPL-7655)', () => {
+  it('Shift + F runs topic-free on a live allowed topic card, nothing when locked, paused or on a reply', () => {
+    assert.deepEqual(shortcutFor(shift('F')), { type: 'action', key: 'F' })
+    assert.equal(shortcutItem('F', offeredItems({ pause: { paused: false, allowed: true } })), 'topic-free')
+    assert.equal(shortcutItem('F', offeredItems({ pause: { paused: false, allowed: false } })), '',
+      'locked: the menu shows it disabled, the key does nothing')
+    assert.equal(shortcutItem('F', offeredItems({ pause: { paused: true, allowed: true } })), '',
+      'paused: the menu hides Free up resources while paused, the key does nothing')
+    assert.equal(shortcutItem('F', offeredItems({ editable: true })), '', 'a reply card has no pause flag')
+    assert.equal(shortcutItem('F', offeredItems({})), '')
+  })
+
+  it('the menu hint is ⇧F on topic-free only; Close lanes, Close and Discard keep no key', () => {
+    assert.equal(shortcutHint('topic-free'), '⇧F')
+    assert.equal(shortcutHint('topic-close-lanes'), '')
+    assert.equal(shortcutHint('topic-close'), '')
+    assert.equal(shortcutHint('topic-discard'), '')
+  })
+
+  it('follows the typing, overlay, phone, setting and modifier guards; Issue and Flow do not map F', () => {
+    assert.equal(shortcutFor(shift('F'), { enabled: false }), null)
+    assert.equal(shortcutFor(shift('F'), { phone: true }), null)
+    assert.equal(shortcutFor(shift('F'), { overlayOpen: true }), null)
+    assert.equal(shortcutFor(shift('F', { target: el('textarea') })), null)
+    assert.equal(shortcutFor(shift('F', { ctrlKey: true })), null)
+    assert.equal(shortcutFor(key('f')), null, 'plain f is no shortcut')
+    assert.equal(issueShortcutFor(shift('F')), null)
+    assert.equal(flowShortcutFor(shift('F')), null)
+  })
+})
+
 describe('hints, the setting, the catalogue', () => {
   it('a menu item shows ⇧ + its letter, an item with no key shows nothing', () => {
     assert.equal(shortcutHint('hide-flow'), '⇧H')

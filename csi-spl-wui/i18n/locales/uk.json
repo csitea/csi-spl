@@ -1071,7 +1071,8 @@
       "close_pane": "Закрити крайню праву панель",
       "menu_hint": "Скорочення: {key}",
       "issue_rows": "Рядки задач",
-      "flow_lines": "Рядки потоку"
+      "flow_lines": "Рядки потоку",
+      "free_up": "Звільнити ресурси"
     },
     "first_post": {
       "title": "Це початок {channel}.",

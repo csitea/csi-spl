@@ -1088,7 +1088,9 @@ answer to form `2aa904ee` (msg `be784a9c`).
    A store error before the archive answers 500 and archives nothing.
 
 - **Menu**: a topic card, desktop, after Pause agents: **Free up
-  resources** and **Close lanes**, disabled with the pause's reason for a
+  resources** (shortcut `Shift + F` on a focused/selected live topic card,
+  `⇧F` hint in the menu and listed in the keyboard shortcuts help,
+  SPL-7655) and **Close lanes**, disabled with the pause's reason for a
   viewer the archive setting does not allow, absent while the topic is
   paused (the pause already frees it); then **Close** and **Discard**,
   offered while paused too (`topic-free.mjs` `freeMenuItems`,
@@ -1096,8 +1098,10 @@ answer to form `2aa904ee` (msg `be784a9c`).
 - **First download**: none of it adds to ci_home_gzip_kb past the bar's
   button label. `MessageMenu.vue` adds the four entries (`withFreeItems`)
   once their strings are merged (`FREE_READY_KEY`, the second catalogue,
-  in place a few seconds after load), not `msg-menu.mjs`, so the
-  shortcuts and the palette never offer them; `topic-free.mjs`, the done
+  in place a few seconds after load), not `msg-menu.mjs`, so
+  the palette never offers them; `msg-shortcuts.mjs` gates `Shift + F`
+  (`topic-free`) on `topic-pause` being offered (same live/allowed gate)
+  without importing `topic-free.mjs`, so `topic-free.mjs`, the done
   and refusal lines (`topic-free-notice.mjs`) and the confirm are on
   demand (`i18n-first-screen.mjs`); the card or the bar that asks mounts
   the confirm, not the shell. Measured on a mock generate (box node
@@ -1182,6 +1186,7 @@ the shared part; the priority action, its route and its tests are 153's.
 | v0.10 | SPL-7064 | 7.1.9: Free up resources, Close lane, Close and Discard, one topic and bulk (msgs `2f513dab`, `cc8d190f`; form `2aa904ee`, answer `be784a9c`) |
 | v0.11 | SPL-7064 | 7.1.9: Discard declines the operator workspace's asks only for its own topic or its owner (R7 W1, a-144) |
 | v0.12 | SPL-7064 | 7.1.9: Discard declines a paused ask too (the queued ask its topic's pause or archive parks since rdb 0346, SPL-7075) |
+| v0.13 | SPL-7655 | 7.1.9: `Shift + F` runs Free up resources on the focused/selected live topic card (owner t1 `1d86cdd8` msg `0e42a9f1`), with `⇧F` menu hint and help list entry; `topic-free.mjs` stays off the first download |
 
 ### 10.1 Changes in v0.6
 

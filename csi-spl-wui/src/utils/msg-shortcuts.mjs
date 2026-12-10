@@ -34,6 +34,10 @@
 // is reserved for something else, it should be deprived from it". So Copy
 // text (the phone sheet's) has no key; issue rows and Flow lines follow.
 //
+// Shift + F (SPL-7655, HUM-10 t1 1d86cdd8, msg 0e42a9f1; spec 186 7.1.9)
+// runs Free up resources on a live topic card the viewer may archive, using
+// topic-pause's gate so topic-free.mjs stays off the first screen.
+//
 // ArrowUp / ArrowDown and j / k move the selection; Shift + ? lists the keys.
 // The key map and the matching rules live here so node can test them; the
 // listener is composables/useMsgShortcuts.ts.
@@ -56,6 +60,7 @@ export const MSG_SHORTCUTS = Object.freeze([
   { key: 'U', items: [], labelKey: 'feed.shortcuts.back_to_reply' },
   { key: 'C', items: ['copy'], labelKey: 'feed.msg_menu.copy_link' },
   { key: 'L', items: ['topic-loops'], labelKey: 'feed.msg_menu.topic_loops' },
+  { key: 'F', items: ['topic-free'], labelKey: 'feed.shortcuts.free_up' },
   { key: 'N', items: ['add-to-note'], labelKey: 'feed.msg_menu.add_to_note' },
   { key: 'K', items: ['kind'], labelKey: 'feed.msg_menu.kind' },
   { key: 'X', items: ['make-task'], labelKey: 'feed.msg_menu.make_task' },
@@ -145,6 +150,9 @@ export function offeredItems(flags) {
   for (const touch of [false, true]) {
     for (const it of msgMenuItems({ ...f, touch })) if (!it.disabled) ids.add(it.id)
   }
+  /* SPL-7655 (spec 186 7.1.9): Free up resources shares topic-pause's exact gate
+     (desktop live allowed topic card) without pulling topic-free.mjs into core. */
+  if (ids.has('topic-pause')) ids.add('topic-free')
   return ids
 }
 

@@ -1071,7 +1071,8 @@
       "close_pane": "Uždaryti dešiniausią skydelį",
       "menu_hint": "Spartusis klavišas: {key}",
       "issue_rows": "Užduočių eilutės",
-      "flow_lines": "Srauto eilutės"
+      "flow_lines": "Srauto eilutės",
+      "free_up": "Atlaisvinti išteklius"
     },
     "first_post": {
       "title": "Tai yra {channel} pradžia.",

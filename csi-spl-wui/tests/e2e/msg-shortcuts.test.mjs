@@ -234,6 +234,8 @@ try {
   ok('Shift + ? opens msg-shortcuts-help', await until(p, visible, help, 4000))
   const helpH = await p.$eval('[data-testid=msg-shortcuts-help-H]', (e) => e.textContent.trim()).catch(() => '')
   ok('the list names H Hide from flow', helpH === 'Hide from flow', helpH)
+  const helpF = await p.$eval('[data-testid=msg-shortcuts-help-F]', (e) => e.textContent.trim()).catch(() => '')
+  ok('the list names F Free up resources', helpF === 'Free up resources', helpF)
   await p.keyboard.press('Escape')
   ok('Esc closes the list', await until(p, (s) => !document.querySelector(s), help, 4000))
 
@@ -287,18 +289,34 @@ try {
     await shiftKey(p, 'E')
     const val = await p.evaluate(() => document.activeElement?.value ?? '')
     ok('Shift + E in a text field types E and opens no editor', /E$/.test(val) && !(await has(p, '.msg-edit textarea, [data-testid=msg-edit]')), val)
+    await shiftKey(p, 'F')
+    const valF = await p.evaluate(() => document.activeElement?.value ?? '')
+    await sleep(300)
+    ok('Shift + F in the composer types F and triggers no free-up toast', /F$/.test(valF) && !(await has(p, '[data-testid=topic-bulk-toast-text]')), valF)
     await p.evaluate(() => { const b = document.activeElement; if (b && 'value' in b) { b.value = ''; b.dispatchEvent(new Event('input', { bubbles: true })) } b?.blur() })
   }
 
-  /* ---- SPL-6590: Shift + L opens Discussion loops… on the selected topic card ---- */
+  /* ---- SPL-6590 & SPL-7655: topic card menu hints (⇧L, ⇧F, ⇧C) ---- */
   ok('the middle card for the loops is there', await until(p, visible, midCard(T2), 6000))
+  await p.waitForFunction(() => document.querySelector('#__nuxt')?.__vue_app__?.config?.globalProperties?.$te?.('topic.free.free_up'), { timeout: 15000 })
   const topicKeys = await menuKeys(p, midCard(T2))
-  ok('a topic card\'s menu shows ⇧L on Discussion loops… and ⇧C on Copy link', topicKeys && topicKeys['msg-menu-key-topic-loops'] === '⇧L' && topicKeys['msg-menu-key-copy'] === '⇧C', topicKeys)
+  ok('a topic card\'s menu shows ⇧L on Discussion loops…, ⇧F on Free up resources and ⇧C on Copy link', topicKeys && topicKeys['msg-menu-key-topic-loops'] === '⇧L' && topicKeys['msg-menu-key-topic-free'] === '⇧F' && topicKeys['msg-menu-key-copy'] === '⇧C', topicKeys)
   await select(p, midCard(T2))
   await shiftKey(p, 'L')
   ok('Shift + L opens Discussion loops… for that topic', await until(p, visible, '[data-testid=topic-loops]', 5000))
   await p.keyboard.press('Escape')
   ok('Esc closes it', await until(p, (s) => !document.querySelector(s), '[data-testid=topic-loops]', 4000))
+
+  /* ---- SPL-7655: Shift + F runs Free up resources on a live topic card, nothing on a reply ---- */
+  await select(p, card(R1))
+  await shiftKey(p, 'F')
+  await sleep(400)
+  ok('Shift + F on a reply card does nothing', !(await has(p, '[data-testid=topic-bulk-toast-text]')))
+  await select(p, midCard(T2))
+  await shiftKey(p, 'F')
+  ok('Shift + F on a live topic card frees its resources (snackbar reads "Resources freed")',
+    await until(p, () => /^Resources freed/.test(document.querySelector('[data-testid=topic-bulk-toast-text]')?.textContent?.trim() || ''), null, 6000),
+    await p.evaluate(() => document.querySelector('[data-testid=topic-bulk-toast-text]')?.textContent?.trim() || ''))
 
   /* ---- Shift + A archives the selected middle card ---- */
   ok('the middle card to archive is there', await until(p, visible, midCard(T2), 6000))
@@ -330,6 +348,33 @@ try {
   ok('off: Shift + ? opens no list', !(await has(p, help)))
   const offKeys = await menuKeys(p, card(R1))
   ok('off: the menu shows no key hints', offKeys && Object.keys(offKeys).filter((k) => k.startsWith('msg-menu-key-')).length === 0, offKeys)
+
+  /* ---- SPL-7655: viewer without archive/free right gets nothing on Shift + F ---- */
+  const locked = await browser.newPage()
+  locked.on('pageerror', (e) => errors.push(String(e).slice(0, 200)))
+  locked.setDefaultNavigationTimeout(NAV_TIMEOUT)
+  await locked.evaluateOnNewDocument((extra) => {
+    try {
+      localStorage.setItem('spool.mock.session', JSON.stringify({ hum: 'HUM-1', email: 'member@example.com', name: 'FirstName LastName', t: 't1' }))
+      localStorage.setItem('spool.mock.archive_policy', 'admins')
+      localStorage.setItem('spool.mock.role', 'developer')
+      localStorage.setItem('spool.mock.extra-messages', JSON.stringify(extra))
+    } catch { /* private mode */ }
+  }, EXTRA)
+  await locked.setViewport({ width: 1280, height: 800, isMobile: false, hasTouch: false, deviceScaleFactor: 1 })
+  await locked.goto(`${srv.base}/channel/alerts`, { waitUntil: 'networkidle2' })
+  await locked.waitForSelector(midCard(T2), { visible: true, timeout: 15000 })
+  await locked.waitForFunction(() => document.querySelector('#__nuxt')?.__vue_app__?.config?.globalProperties?.$te?.('topic.free.free_up'), { timeout: 15000 })
+  await rightClick(locked, `${midCard(T2)} .msg-body`)
+  await locked.waitForSelector('[data-testid=msg-menu-topic-free]', { visible: true, timeout: 5000 })
+  const freeDisabled = await locked.$eval('[data-testid=msg-menu-topic-free]', (e) => e.getAttribute('aria-disabled') === 'true')
+  await locked.keyboard.press('Escape')
+  await locked.waitForSelector('[data-testid=msg-menu]', { hidden: true, timeout: 5000 })
+  await select(locked, midCard(T2))
+  await shiftKey(locked, 'F')
+  await sleep(500)
+  ok('Shift + F for a viewer without the right does nothing (menu item is disabled)', freeDisabled && !(await has(locked, '[data-testid=topic-bulk-toast-text]')), { freeDisabled })
+  await locked.close()
 
   const benign = (e) => /Failed to fetch dynamically imported module/.test(e)
   ok('no unexpected page errors', errors.filter((e) => !benign(e)).length === 0, errors)

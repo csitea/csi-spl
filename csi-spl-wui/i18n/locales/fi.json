@@ -1071,7 +1071,8 @@
       "close_pane": "Sulje oikeanpuoleisin paneeli",
       "menu_hint": "Pikanäppäin: {key}",
       "issue_rows": "Tehtävärivit",
-      "flow_lines": "Virran rivit"
+      "flow_lines": "Virran rivit",
+      "free_up": "Vapauta resurssit"
     },
     "first_post": {
       "title": "Tästä alkaa {channel}.",

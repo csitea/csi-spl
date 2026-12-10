@@ -1071,7 +1071,8 @@
       "close_pane": "Sulge kõige parempoolsem paneel",
       "menu_hint": "Kiirklahv: {key}",
       "issue_rows": "Ülesannete read",
-      "flow_lines": "Voo read"
+      "flow_lines": "Voo read",
+      "free_up": "Vabasta ressursid"
     },
     "first_post": {
       "title": "See on {channel} algus.",

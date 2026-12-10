@@ -1071,7 +1071,8 @@
       "close_pane": "Затвори крајњи десни панел",
       "menu_hint": "Пречица: {key}",
       "issue_rows": "Редови задатака",
-      "flow_lines": "Редови тока"
+      "flow_lines": "Редови тока",
+      "free_up": "Ослободи ресурсе"
     },
     "first_post": {
       "title": "Ово је почетак {channel}.",

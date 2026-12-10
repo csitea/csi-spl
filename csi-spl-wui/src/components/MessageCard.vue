@@ -934,10 +934,12 @@ const { onKey } = useCardKeys({
     onMenuArchive, onMenuDelete, onMenuDeleteTopic, openMovePicker, onPromote, onMenuHide, onMakeTask,
     /* SPL-6590: Shift + L opens Discussion loops… as the menu item does */
     onMenuLoops: () => { loopsOpen.value = true },
+    /* SPL-7655: Shift + F runs Free up resources as the menu item does */
+    onTopicFree: () => cardFree.run('all'),
   },
   flags: {
     showParent, parentKind, showTopicArchive, paneArchiveReply, showTopicDelete, kindSettable,
-    canMoveTopic, canMoveMsg, canPromoteMsg, menuHide, menuLocks, canMakeTask, showTopicLoops,
+    canMoveTopic, canMoveMsg, canPromoteMsg, menuHide, menuLocks, canMakeTask, showTopicLoops, menuPause,
   },
 })
 

@@ -1071,7 +1071,8 @@
       "close_pane": "Zamknij panel najbardziej po prawej",
       "menu_hint": "Skrót: {key}",
       "issue_rows": "Wiersze zgłoszeń",
-      "flow_lines": "Wiersze przepływu"
+      "flow_lines": "Wiersze przepływu",
+      "free_up": "Zwolnij zasoby"
     },
     "first_post": {
       "title": "To jest początek {channel}.",

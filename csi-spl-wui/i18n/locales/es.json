@@ -1071,7 +1071,8 @@
       "close_pane": "Cerrar el panel de más a la derecha",
       "menu_hint": "Atajo: {key}",
       "issue_rows": "Filas de incidencias",
-      "flow_lines": "Líneas del flujo"
+      "flow_lines": "Líneas del flujo",
+      "free_up": "Liberar recursos"
     },
     "first_post": {
       "title": "Este es el comienzo de {channel}.",

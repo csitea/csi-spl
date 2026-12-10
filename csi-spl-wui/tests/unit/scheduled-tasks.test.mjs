@@ -235,7 +235,6 @@ describe('the Instance section: only for the instance-admin workspace\'s admins 
     assert.match(src('src/components/ScheduledTasksInstance.vue'), /SPL-7560/)
     assert.match(src('src/pages/tenant-settings/scheduled-tasks.vue'), /<ScheduledTasksInstance \/>/)
   })
-  it.todo('SPL-7560: the per-workspace usage table (task count, runs today, tokens this month) once the hub answers it')
   it.todo('SPL-7560: the topic and message label chips show the stored labels once a hub read answers them')
 })
 

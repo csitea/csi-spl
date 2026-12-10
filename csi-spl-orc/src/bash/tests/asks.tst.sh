@@ -970,6 +970,22 @@ rc=0; out="$(on sm do_spl_ask_put ASK_ID="$SA7" ASK_KIND=task ASK_FROM=c-003 ASK
   pass "19. bad ASK_SOURCE_MSGS on do_spl_ask_put is refused before writing the journal" ||
   fail "19. bad source msg id (action): rc=$rc out=$out jrn=$(jrn sm "$SA7")"
 
+# c-519 N1: shell enforces the same 64-id cap as store.AskSourceMsgMax
+SA8=1950aaaa-0000-4000-8000-000000000008
+IDS64="$(for i in $(seq 1 64); do printf '19500064-0000-4000-8000-%012d ' "$i"; done)"
+IDS65="${IDS64}19500064-0000-4000-8000-000000000065"
+rc=0; out="$(on sm 'source "'"$PROJ_ROOT"'/src/bash/features/spawn-agents/lib/spool-asks.inc.sh"
+  spool_ask_source_msgs_ok "'"$IDS64"'"' 2>&1)" || rc=$?
+[[ $rc == 0 ]] &&
+  pass "19. N1: 64 unique source msg ids are accepted by spool_ask_source_msgs_ok" ||
+  fail "19. N1 64 ids: rc=$rc out=$out"
+
+rc=0; out="$(on sm 'source "'"$PROJ_ROOT"'/src/bash/features/spawn-agents/lib/spool-asks.inc.sh"
+  spool_ask_journal_open "'"$SA8"'" task c-003@box-desk c-001 dispatch-s195 "too many sources" "" "" "'"$IDS65"'"' 2>&1)" || rc=$?
+[[ $rc == 2 && "$out" == *"too many source msg ids (max 64)"* && -z "$(jrn sm "$SA8")" ]] &&
+  pass "19. N1: 65 unique source msg ids are refused (exit 2) before writing the journal" ||
+  fail "19. N1 65 ids: rc=$rc out=$out jrn=$(jrn sm "$SA8")"
+
 echo
 if (( fails > 0 )); then echo "asks.tst.sh: $fails FAILED"; exit 1; fi
 echo "asks.tst.sh: all passed"

@@ -44,8 +44,8 @@ issue links nothing else (owner HUM-10, t1 ef94396b msg 61bf7791; SPL-5829).
 0. Open the night's own reflection topic and link your issue to it, and to
    nothing else: ONE note in `#spool-hub-ops`,
    `ENV=prd TENANT_ID=t1 DESK_AGENT=<you> DESK_CHANNEL=spool-hub-ops
-   DESK_BODY='**Reflection {NIGHT}**: the night's review page, linked here
-   once written.' DRY_RUN=0 ./run -a do_spl_desk_post` (its printed send
+   DESK_BODY='**Reflection {NIGHT}**: the review page of the night, linked
+   here once written.' DRY_RUN=0 ./run -a do_spl_desk_post` (its printed send
    result's `task_id` is the topic), then
    `spool issue link --ref <your key> --discussion <that topic>`. Never link
    an origin topic: an issue linked there shows on that topic's issue list
@@ -74,7 +74,9 @@ issue links nothing else (owner HUM-10, t1 ef94396b msg 61bf7791; SPL-5829).
    carries them, so the owner should not have to ask for their status), and
    at most 3 proposed rows. An origin topic is named on the page as a link
    (`/t/<uuid>`) only. Once written, reply in your reflection topic (step 0)
-   with the page's doc id (`do_spl_desk_reply DESK_TASK=<that topic>`).
+   with the page's doc id (`do_spl_desk_reply DESK_TASK=<that topic> DESK_TO=HUM-10`: the topic
+   holds no human post, so name the human; with no seat, it joins the
+   command list).
 3. Each proposed row is refactor or bug, one small task, with its own
    `Class:`, `Epic: SPL-<n>` and `Spec: <spec folder on origin/master>` lines,
    and these two lines right after its heading, both naming the live topic it

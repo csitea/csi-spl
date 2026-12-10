@@ -245,6 +245,8 @@ var notChannelTables = concat(
 		"workspace_cancellations"),
 	notChannel("tombstones of deleted Qto docs for the media sweep (rdb 0306, spec 190); the Qto part of a move drops the ones its <SRC> doc delete writes",
 		"workspace_doc_gone"),
+	notChannel("spec 195 T1 (rdb 0366): append-only message/topic revoke audit log and per-box revoke frame queue; names no channel",
+		"message_revocations", "box_revokes"),
 )
 
 // notChannel returns NotChannel entries that share one reason.

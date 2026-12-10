@@ -36,9 +36,11 @@ claim() {
   curl "${j[@]}" -o /dev/null -w '%{http_code}' -X POST "$BASE/api/v1/auth/login" \
     -d "{\"email\":\"$e\",\"password\":\"$pw\",\"tenant\":\"${SPOOL_TENANT:-main}\"}"
 }
+# SPL-7670: compose exec forwards stdin even with -T (-T only drops the pty);
+# run from a background group on a pty the read stops it (SIGTTIN), so </dev/null.
 role_of() {
   dc exec -T pg psql -U postgres -d "${SPOOL_DB_NAME:-spool_hub}" -tAc \
-    "SELECT m.role FROM tenant_memberships m JOIN human_identities i ON i.human_id = m.human_id WHERE i.subject = '$1'" 2>/dev/null
+    "SELECT m.role FROM tenant_memberships m JOIN human_identities i ON i.human_id = m.human_id WHERE i.subject = '$1'" 2>/dev/null </dev/null
 }
 
 export SPOOL_PUBLIC_URL="$PUBLIC"

@@ -15,7 +15,7 @@
 #      preserves mapping (no systemctl/cryptsetup, crypttab/fstab untouched)
 #   7. Encrypted swap absent from /etc/fstab or marked noauto -> refused (rc 1)
 #   8. Swap used == 0 -> idempotent OK (no swap calls); swap total == 0 -> rc 1
-#   9. swapoff -a failure stops before swapon -a; swapon -a failure reports rc 1
+#   9. swapoff -a / swapon -a failure runs recovery swapon -a once and prints FATAL with /proc/swaps
 #  10. Bad DRY_RUN / margin refused (rc 2); ./run -a do_box_swap_reset harness
 #------------------------------------------------------------------------------
 set -uo pipefail
@@ -187,16 +187,33 @@ else
   fail "8. zero swap (rc_z=$rc_z rc_0=$rc_0): z=$out_z | 0=$out_0 | calls=$(cat "$CALLS")"
 fi
 
-# 9. swapoff failure stops before swapon; swapon failure returns rc 1 loudly
+# 9. swapoff / swapon failures run recovery swapon -a once and print FATAL with /proc/swaps (W3)
 R=$(new_root 9); : >"$CALLS"
+printf '/dev/dm-0 partition 8388604 0 -2\n' >>"$R/proc/swaps"
 out_off=$(run_reset DRY_RUN=0 BOX_SWAP_RESET_ROOT="$R" MEM_AVAIL_B="$(gib 49)" SWAP_TOTAL_B="$(gib 7)" SWAP_USED_B="$(gib 7)" LOAD1_VAL=4.10 NPROC_VAL=16 STUB_RC_SWAPOFF=1 2>&1); rc_off=$?
 calls_off="$(cat "$CALLS")"; : >"$CALLS"
-out_on=$(run_reset DRY_RUN=0 BOX_SWAP_RESET_ROOT="$R" MEM_AVAIL_B="$(gib 49)" SWAP_TOTAL_B="$(gib 7)" SWAP_USED_B="$(gib 7)" LOAD1_VAL=4.10 NPROC_VAL=16 STUB_RC_SWAPON=1 2>&1); rc_on=$?
-if [[ $rc_off -eq 1 && "$calls_off" == "swapoff -a" && "$out_off" == *"swapoff -a failed"* \
-  && $rc_on -eq 1 && "$(cat "$CALLS")" == $'swapoff -a\nswapon -a' && "$out_on" == *"swapon -a failed"* ]]; then
-  pass "9. swapoff failure stops before swapon; swapon failure reports rc 1 loudly"
+if [[ $rc_off -eq 1 && "$calls_off" == $'swapoff -a\nswapon -a' \
+  && "$out_off" == *"FATAL swapoff -a failed (rc=1); recovery swapon -a succeeded (rc=0, swap restored); /proc/swaps: /dev/dm-0(partition,0/8388604)"* ]]; then
+  pass "9a. swapoff -a failure runs recovery swapon -a once and prints FATAL with /proc/swaps state"
 else
-  fail "9. swap errors (rc_off=$rc_off rc_on=$rc_on): off=$out_off ($calls_off) | on=$out_on ($(cat "$CALLS"))"
+  fail "9a. swapoff failure (rc=$rc_off): $out_off | calls=$calls_off"
+fi
+R9b=$(new_root 9b); : >"$CALLS"
+out_on=$(run_reset DRY_RUN=0 BOX_SWAP_RESET_ROOT="$R9b" MEM_AVAIL_B="$(gib 49)" SWAP_TOTAL_B="$(gib 7)" SWAP_USED_B="$(gib 7)" LOAD1_VAL=4.10 NPROC_VAL=16 STUB_RC_SWAPON=1 2>&1); rc_on=$?
+calls_on="$(cat "$CALLS")"; : >"$CALLS"
+if [[ $rc_on -eq 1 && "$calls_on" == $'swapoff -a\nswapon -a\nswapon -a' \
+  && "$out_on" == *"FATAL swapon -a failed (rc=1); recovery swapon -a failed (rc=1, swap may be off); /proc/swaps: none active"* ]]; then
+  pass "9b. swapon -a failure retries swapon -a once and prints FATAL with /proc/swaps post-state"
+else
+  fail "9b. swapon failure (rc=$rc_on): $out_on | calls=$calls_on"
+fi
+out_both=$(run_reset DRY_RUN=0 BOX_SWAP_RESET_ROOT="$R9b" MEM_AVAIL_B="$(gib 49)" SWAP_TOTAL_B="$(gib 7)" SWAP_USED_B="$(gib 7)" LOAD1_VAL=4.10 NPROC_VAL=16 STUB_RC_SWAPOFF=1 STUB_RC_SWAPON=1 2>&1); rc_both=$?
+calls_both="$(cat "$CALLS")"
+if [[ $rc_both -eq 1 && "$calls_both" == $'swapoff -a\nswapon -a' \
+  && "$out_both" == *"FATAL swapoff -a failed (rc=1); recovery swapon -a failed (rc=1, swap may be off); /proc/swaps: none active"* ]]; then
+  pass "9c. swapoff -a + recovery swapon -a both failing prints FATAL with /proc/swaps post-state"
+else
+  fail "9c. both failing (rc=$rc_both): $out_both | calls=$calls_both"
 fi
 
 # 10. Invalid params (rc 2) and ./run harness (dry run)

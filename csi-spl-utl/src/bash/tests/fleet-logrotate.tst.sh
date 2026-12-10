@@ -256,40 +256,61 @@ else
   fail "18. absent /mnt/data (rc=$rc): $(cat "$CTF" 2>&1) | $out"
 fi
 
-# 19. red control: plant 5-day-old and 1-day-old entries; config without the rule leaves old ones alone
-mkdir -p "$C/mnt/data/tmp/olddir" "$C/mnt/data/tmp/newdir"
-echo old >"$C/mnt/data/tmp/old.tmp"; touch -d '5 days ago' "$C/mnt/data/tmp/old.tmp"
-echo old2 >"$C/mnt/data/tmp/olddir/nested.tmp"; touch -d '5 days ago' "$C/mnt/data/tmp/olddir/nested.tmp" "$C/mnt/data/tmp/olddir"
-echo fresh >"$C/mnt/data/tmp/fresh.tmp"; touch -d '1 day ago' "$C/mnt/data/tmp/fresh.tmp"
+# 19. red control: tar-extracted entry with 30-day-old archive mtime would be removed by mM:3d;
+#     without the /mnt/data/tmp rule in $CTF, planted entries stay
+mkdir -p "$C/src/lane-x-node/pkg" "$C/mnt/data/tmp/olddir"
+echo bin >"$C/src/lane-x-node/pkg/bin.js"
+touch -d '30 days ago' "$C/src/lane-x-node/pkg/bin.js" "$C/src/lane-x-node/pkg" "$C/src/lane-x-node"
+tar -cf "$C/pkg.tar" -C "$C/src" lane-x-node
+tar -xf "$C/pkg.tar" -C "$C/mnt/data/tmp"
+echo old >"$C/mnt/data/tmp/old.tmp"
+echo old2 >"$C/mnt/data/tmp/olddir/nested.tmp"
 if [[ -n "$TMPFILES" ]]; then
+  printf 'e %s/mnt/data/tmp - - - mM:3d\n' "$C" >"$C/red-mM.conf"
+  red_mm="$("$TMPFILES" --clean --dry-run "$C/red-mM.conf" 2>&1)"
   "$TMPFILES" --clean "$CTF" >/dev/null 2>&1
-  if [[ -f "$C/mnt/data/tmp/old.tmp" && -f "$C/mnt/data/tmp/olddir/nested.tmp" && -f "$C/mnt/data/tmp/fresh.tmp" ]]; then
-    pass "19. red: without /mnt/data/tmp rule, 5-day-old scratch stays"
+  if [[ "$red_mm" == *"Would remove"*lane-x-node/pkg/bin.js* \
+    && -f "$C/mnt/data/tmp/old.tmp" && -f "$C/mnt/data/tmp/olddir/nested.tmp" \
+    && -f "$C/mnt/data/tmp/lane-x-node/pkg/bin.js" ]]; then
+    pass "19. red: mM:3d would delete freshly tar-extracted scratch; config without /mnt/data/tmp rule leaves entries"
   else
-    fail "19. red control unexpectedly removed files"
+    fail "19. red control: mm=$red_mm"
   fi
 else
   fail "19. no systemd-tmpfiles on this box"
 fi
 
-# 20. green: /mnt/data exists -> rule rendered; --clean --dry-run plans removal without deleting; --clean removes >3d only
+# 20. green: /mnt/data exists -> default abcmABM rule (3d) rendered; spares freshly tar-extracted
+#     entry with 30-day-old mtime; ages out entries whose abcmABM timestamps actually exceed the age
 out=$(run_c DRY_RUN=0 2>&1); rc=$?
-if [[ $rc -eq 0 ]] && grep -qx "e $C/mnt/data/tmp - - - mM:3d" "$CTF"; then
-  if [[ -n "$TMPFILES" ]] && grep -q -- '--dry-run' <<<"$("$TMPFILES" --help 2>&1)"; then
-    dry_out=$("$TMPFILES" --clean --dry-run "$CTF" 2>&1); dry_rc=$?
-    if [[ $dry_rc -eq 0 && "$dry_out" == *"Would remove"*old.tmp* && "$dry_out" == *"Would remove"*olddir*       && "$dry_out" != *fresh.tmp* && -f "$C/mnt/data/tmp/old.tmp" && -f "$C/mnt/data/tmp/fresh.tmp" ]]; then
-      pass "20a. systemd-tmpfiles --clean --dry-run plans removing >3d entries, spares 1d entry, deletes nothing"
+if [[ $rc -eq 0 ]] && grep -qx "e $C/mnt/data/tmp - - - 3d" "$CTF"; then
+  tar_dry="$("$TMPFILES" --clean --dry-run "$CTF" 2>&1)"; tar_drc=$?
+  "$TMPFILES" --clean "$CTF" >/dev/null 2>&1; tar_crc=$?
+  if [[ $tar_drc -eq 0 && $tar_crc -eq 0 && "$tar_dry" != *lane-x-node* && -f "$C/mnt/data/tmp/lane-x-node/pkg/bin.js" ]]; then
+    pass "20a. green: rendered 3d (abcmABM) rule spares freshly tar-extracted entry with 30-day-old mtime"
+  else
+    fail "20a. tar-extracted scratch (drc=$tar_drc crc=$tar_crc): $tar_dry"
+  fi
+  sleep 2
+  echo fresh >"$C/mnt/data/tmp/fresh.tmp"
+  sed 's/ - - - 3d$/ - - - 1s/' "$CTF" >"$C/1s.conf"
+  if grep -q -- '--dry-run' <<<"$("$TMPFILES" --help 2>&1)"; then
+    dry_out=$("$TMPFILES" --clean --dry-run "$C/1s.conf" 2>&1); dry_rc=$?
+    if [[ $dry_rc -eq 0 && "$dry_out" == *"Would remove"*old.tmp* && "$dry_out" == *"Would remove"*olddir* \
+      && "$dry_out" != *fresh.tmp* && -f "$C/mnt/data/tmp/old.tmp" && -f "$C/mnt/data/tmp/fresh.tmp" ]]; then
+      pass "20b. systemd-tmpfiles --clean --dry-run plans removing aged entries, spares fresh entry, deletes nothing"
     else
-      fail "20a. tmpfiles --dry-run (rc=$dry_rc): $dry_out"
+      fail "20b. tmpfiles --dry-run (rc=$dry_rc): $dry_out"
     fi
   else
-    pass "20a. systemd-tmpfiles --dry-run not supported on this systemd; verified by --clean below"
+    pass "20b. systemd-tmpfiles --dry-run not supported on this systemd; verified by --clean below"
   fi
-  "$TMPFILES" --clean "$CTF" >/dev/null 2>&1; cl_rc=$?
-  if [[ $cl_rc -eq 0 && ! -e "$C/mnt/data/tmp/old.tmp" && ! -e "$C/mnt/data/tmp/olddir"     && -f "$C/mnt/data/tmp/fresh.tmp" && -d "$C/mnt/data/tmp" ]]; then
-    pass "20b. green: tmpfiles rule ages out 5-day-old file & dir in /mnt/data/tmp, keeps 1-day-old file"
+  "$TMPFILES" --clean "$C/1s.conf" >/dev/null 2>&1; cl_rc=$?
+  if [[ $cl_rc -eq 0 && ! -e "$C/mnt/data/tmp/old.tmp" && ! -e "$C/mnt/data/tmp/olddir" \
+    && -f "$C/mnt/data/tmp/fresh.tmp" && -d "$C/mnt/data/tmp" ]]; then
+    pass "20c. green: tmpfiles rule ages out truly expired file & dir in /mnt/data/tmp, keeps fresh file and /mnt/data/tmp"
   else
-    fail "20b. tmpfiles --clean (rc=$cl_rc): $(find "$C/mnt/data/tmp" | sort | tr '\n' ' ')"
+    fail "20c. tmpfiles --clean (rc=$cl_rc): $(find "$C/mnt/data/tmp" | sort | tr '\n' ' ')"
   fi
 else
   fail "20. rendered rule missing (rc=$rc): $(cat "$CTF" 2>&1) | $out"
@@ -297,8 +318,8 @@ fi
 
 # 21. FLEET_LOGROTATE_DATA_TMP_AGE_D override and invalid age refused
 out=$(run_c DRY_RUN=1 FLEET_LOGROTATE_DATA_TMP_AGE_D=7 2>&1); rc=$?
-if [[ $rc -eq 0 ]] && grep -qx "  | e $C/mnt/data/tmp - - - mM:7d" <<<"$out"; then
-  pass "21a. FLEET_LOGROTATE_DATA_TMP_AGE_D=7 overrides the age to mM:7d"
+if [[ $rc -eq 0 ]] && grep -qx "  | e $C/mnt/data/tmp - - - 7d" <<<"$out"; then
+  pass "21a. FLEET_LOGROTATE_DATA_TMP_AGE_D=7 overrides the age to 7d"
 else
   fail "21a. age override (rc=$rc): $out"
 fi

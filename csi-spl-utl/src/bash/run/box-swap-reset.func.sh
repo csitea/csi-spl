@@ -10,7 +10,9 @@
 # @description (box-swap-encrypted.func.sh): never stops or closes any dm-crypt
 # @description mapping or systemd-cryptsetup unit, and verifies before swapoff
 # @description that every active CRYPT-* dm-crypt swap has an auto swap entry
-# @description in /etc/fstab so `swapon -a` re-enables it cleanly.
+# @description in /etc/fstab so `swapon -a` re-enables it cleanly. If either
+# @description swapoff -a or swapon -a fails, runs swapon -a once to restore
+# @description swap and prints FATAL with the post-state from /proc/swaps.
 # @param DRY_RUN (optional) - 1 (default, prints plan and numbers) or 0 (runs swapoff -a && swapon -a)
 # @param BOX_SWAP_RESET_MARGIN_GB (optional) - RAM headroom needed above used swap in GB, default 4
 # @param BOX_SWAP_RESET_ROOT (optional) - alternate root for /proc/swaps, /sys/block, /dev/mapper and /etc/fstab (tests), default /
@@ -118,6 +120,31 @@ box_swap_reset_guards() {
   return "$bad"
 }
 
+# box_swap_reset_swaps_state <root> - one-line summary of active swaps in <root>/proc/swaps
+box_swap_reset_swaps_state() {
+  local f="$1/proc/swaps" out
+  [[ -r "$f" ]] || { echo "unreadable ($f)"; return 0; }
+  out="$(awk 'NR > 1 && NF { printf "%s%s(%s,%s/%s)", (n++ ? ", " : ""), $1, $2, $4, $3 }' "$f")"
+  echo "${out:-none active}"
+}
+
+# box_swap_reset_recover <root> <what> <rc> [priv...] - after a swapoff or
+# swapon failure, run swapon -a once to restore swap and print FATAL with
+# the post-state from <root>/proc/swaps.
+box_swap_reset_recover() {
+  local root="$1" what="$2" rc="$3" rrc=0 state status
+  shift 3
+  "$@" swapon -a || rrc=$?
+  state="$(box_swap_reset_swaps_state "$root")"
+  if (( rrc == 0 )); then
+    status="recovery swapon -a succeeded (rc=0, swap restored)"
+  else
+    status="recovery swapon -a failed (rc=$rrc, swap may be off)"
+  fi
+  echo "FATAL $what failed (rc=$rc); $status; /proc/swaps: $state"
+  return 1
+}
+
 do_box_swap_reset() {
   local dry="${DRY_RUN:-1}" margin="${BOX_SWAP_RESET_MARGIN_GB:-4}" root="${BOX_SWAP_RESET_ROOT:-/}"
   local need_b grc=0 rc=0
@@ -142,8 +169,8 @@ do_box_swap_reset() {
   fi
   [[ -z "$root" && "$(id -u)" != 0 ]] && priv=(sudo -n)
   echo "RUN ${priv[*]:+${priv[*]} }swapoff -a && ${priv[*]:+${priv[*]} }swapon -a"
-  "${priv[@]}" swapoff -a || { rc=$?; echo "FAIL swapoff -a failed (rc=$rc)"; return 1; }
-  "${priv[@]}" swapon -a || { rc=$?; echo "FAIL swapon -a failed (rc=$rc): swap may be off"; return 1; }
+  "${priv[@]}" swapoff -a || { rc=$?; box_swap_reset_recover "$root" "swapoff -a" "$rc" "${priv[@]}"; return 1; }
+  "${priv[@]}" swapon -a || { rc=$?; box_swap_reset_recover "$root" "swapon -a" "$rc" "${priv[@]}"; return 1; }
   box_swap_reset_read_mem >/dev/null 2>&1 || true
   echo "OK swap reset complete: swap_used=$(box_swap_reset_gb "$BSR_SWAP_USED_B"), avail_ram=$(box_swap_reset_gb "$BSR_AVAIL_B")"
   return 0

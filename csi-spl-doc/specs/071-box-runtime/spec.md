@@ -314,17 +314,21 @@ cd csi-spl-utl && BOX_SWAP_CMD=remove DRY_RUN=0 ./run -a do_box_swap_encrypted
 Approved on the daily box report (owner poll `5a4af031`, msg `1078769b`):
 
 - **Per-core lane cap (A)**: `do_spl_box_pick` (`csi-spl-orc/src/bash/run/spl-box-pick.func.sh`)
-  holds a NEW lane on a box once its live lanes in the hub registry reach
-  `floor(env.box.lanes_per_core * cpus)` (cnf `csi-spl-cnf/csi-spl/all.env.yaml`,
-  default `1.0`; `BOX_PICK_LANES_PER_CORE=0` disables). Every box at cap emits
-  `pick=hold` naming each box's `live/cap` count. Logged review seats keep
-  their bypass (`BOX_PICK_REVIEW_SEAT=1` / `env.box.fleet_load.review_seat_overflow_pct`
+  holds a NEW lane on a box once its live task lanes in the hub registry
+  (excluding `BOX-0`, role seats `001..003`, and standing `Seat brief:` /
+  `role` / `seat` scopes) reach `floor(env.box.lanes_per_core * cpus)` (cnf
+  `csi-spl-cnf/csi-spl/all.env.yaml`, default `1.0`; `BOX_PICK_LANES_PER_CORE=0`
+  disables). Every box at cap emits `pick=hold` naming each box's `live/cap`
+  count (and any box also past CPU overflow). Logged review seats keep their
+  bypass (`BOX_PICK_REVIEW_SEAT=1` / `env.box.fleet_load.review_seat_overflow_pct`
   in `spl-spawn-place.func.sh`). Test: `csi-spl-orc/src/bash/tests/spl-box-pick-lanes-per-core.tst.sh`.
 - **`/mnt/data/tmp` age-out (C)**: `do_fleet_logrotate_install`
   (`csi-spl-utl/src/bash/run/fleet-logrotate-install.func.sh`) appends a
-  `tmpfiles.d` rule (`e /mnt/data/tmp - - - mM:3d`, age configurable via
-  `FLEET_LOGROTATE_DATA_TMP_AGE_D`) to `/etc/tmpfiles.d/csi-spl.conf` only
-  where `/mnt/data` exists. Test: `csi-spl-utl/src/bash/tests/fleet-logrotate.tst.sh`.
+  `tmpfiles.d` rule (`e /mnt/data/tmp - - - 3d`, default `abcmABM` age-by so
+  freshly extracted `tar`/`npm`/`corepack` scratch with old archive mtimes is
+  spared; age configurable via `FLEET_LOGROTATE_DATA_TMP_AGE_D`) to
+  `/etc/tmpfiles.d/csi-spl.conf` only where `/mnt/data` exists. Test:
+  `csi-spl-utl/src/bash/tests/fleet-logrotate.tst.sh`.
 - **Guarded swap reset (D)**: `cd csi-spl-utl && ./run -a do_box_swap_reset`
   (`csi-spl-utl/src/bash/run/box-swap-reset.func.sh`) runs `swapoff -a && swapon -a`
   only when `available RAM > used swap + BOX_SWAP_RESET_MARGIN_GB` (default 4 GB)
@@ -332,7 +336,9 @@ Approved on the daily box report (owner poll `5a4af031`, msg `1078769b`):
   plan; any failed guard refuses (exit 1) with the reason. Preserves encrypted
   dm-crypt swap mappings from `do_box_swap_encrypted` (never stops
   `systemd-cryptsetup`, and refuses if an active `CRYPT-*` swap lacks an auto
-  `/etc/fstab` entry). Test: `csi-spl-utl/src/bash/tests/box-swap-reset.tst.sh`.
+  `/etc/fstab` entry). If `swapoff -a` or `swapon -a` fails, runs `swapon -a`
+  once to restore swap and prints `FATAL` with the `/proc/swaps` post-state.
+  Test: `csi-spl-utl/src/bash/tests/box-swap-reset.tst.sh`.
 
 ## 6. Lanes
 

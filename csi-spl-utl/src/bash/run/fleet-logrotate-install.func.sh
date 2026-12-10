@@ -28,7 +28,9 @@
 # @description config it rejects is never written.
 # @description SPL-7641: where /mnt/data exists, /etc/tmpfiles.d/csi-spl.conf
 # @description also ages out /mnt/data/tmp entries (files and subdirectories)
-# @description older than FLEET_LOGROTATE_DATA_TMP_AGE_D days (default 3) by mtime.
+# @description older than FLEET_LOGROTATE_DATA_TMP_AGE_D days (default 3) using
+# @description tmpfiles.d's default abcmABM age-by (sparing freshly extracted
+# @description tar/npm/corepack scratch that carries old archive mtimes).
 # @param DRY_RUN (optional) - 1 (default) or 0
 # @param FLEET_LOGROTATE_ROOT (optional) - prefix for the two /etc files (tests), default none
 # @param FLEET_LOGROTATE_OWNER_USER (optional) - default cnf box_owner_user, else $USER
@@ -141,14 +143,16 @@ _fleet_logrotate_auth_stanza() {
 
 # The dir holds only csi-spl-orc.<date>.log; `e` ages every file in it by mtime.
 # SPL-7641: when /mnt/data exists, also age out /mnt/data/tmp entries (files
-# and subdirectories) older than FL_DATA_TMP_AGE days by mtime.
+# and subdirectories) older than FL_DATA_TMP_AGE days using tmpfiles.d's
+# default abcmABM age-by (never mM alone: tar/npm/corepack preserve old
+# archive mtimes on freshly extracted scratch).
 _fleet_tmpfiles_render() {
   printf '%s\n' "# csi-spl-orc dated logs: remove after $FL_AGE days (file mtime)." \
     "# Written by csi-spl-utl ./run -a do_fleet_logrotate_install; change it there." \
     "e $FL_VAR/csi-spl-desk-cron/csi-spl-orc/dat/log/bash - - - m:${FL_AGE}d"
   if [[ -n "$FL_DATA_DIR" && -d "$FL_DATA_DIR" ]]; then
-    printf '%s\n' "# Scratch under $FL_DATA_DIR/tmp: remove entries older than $FL_DATA_TMP_AGE days (file and dir mtime, SPL-7641)." \
-      "e $FL_DATA_DIR/tmp - - - mM:${FL_DATA_TMP_AGE}d"
+    printf '%s\n' "# Scratch under $FL_DATA_DIR/tmp: remove entries older than $FL_DATA_TMP_AGE days (default abcmABM age-by, SPL-7641)." \
+      "e $FL_DATA_DIR/tmp - - - ${FL_DATA_TMP_AGE}d"
   fi
 }
 

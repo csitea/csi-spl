@@ -98,17 +98,23 @@ run_pick() {
 }
 pick_of() { grep '^pick=' <<<"$1" | sed 's/^pick=\([^ ]*\).*/\1/'; }
 
-# 1. Under cap (3/4 on box-a, plus done, BOX-0, duplicate id and stale live rows) -> box-a
+# 1. Under cap (3/4 task lanes on box-a, plus role seats c-001/c-003/g-002, standing Seat brief seats,
+#    BOX-0, duplicate id, done and stale live rows) -> box-a (none of those inflate the lane cap)
 make_stats 1.0 4 1.0 8
 make_lanes 3 0 '[
   {"agent_id":"BOX-0","agent_box":"box-a","state":"live","age_s":10,"scope":"mem_kb=1"},
-  {"agent_id":"c-101","agent_box":"box-a","state":"live","age_s":30},
-  {"agent_id":"c-190","agent_box":"box-a","state":"done","age_s":10},
-  {"agent_id":"c-191","agent_box":"box-a","state":"live","age_s":9000}
+  {"agent_id":"c-001","agent_box":"box-a","state":"live","age_s":20,"scope":"role c-001 (rotation 1)"},
+  {"agent_id":"c-003","agent_box":"box-a","state":"live","age_s":20,"scope":"seat c-003 (restart 1)"},
+  {"agent_id":"g-002","agent_box":"box-a","state":"live","age_s":20,"scope":""},
+  {"agent_id":"c-028","agent_box":"box-a","state":"live","age_s":20,"scope":"Seat brief: standing topic seat"},
+  {"agent_id":"c-040","agent_box":"box-a","state":"live","age_s":20,"scope":"seat c-040 (restart 2)"},
+  {"agent_id":"c-101","agent_box":"box-a","state":"live","age_s":30,"scope":"Lane brief: duplicate"},
+  {"agent_id":"c-190","agent_box":"box-a","state":"done","age_s":10,"scope":"Lane brief: done"},
+  {"agent_id":"c-191","agent_box":"box-a","state":"live","age_s":9000,"scope":"Lane brief: stale"}
 ]'
 out="$(run_pick)"
 if [[ "$(pick_of "$out")" == box-a ]] && ! grep -q 'AT LANE CAP' <<<"$out"; then
-  pass "1. box-a at 3/4 live lanes (ignoring BOX-0, dup, done, stale) -> pick=box-a"
+  pass "1. box-a at 3/4 task lanes (ignoring role seats, Seat brief standing seats, BOX-0, dup, done, stale) -> pick=box-a"
 else
   fail "1. under cap: $out"
 fi
@@ -195,16 +201,27 @@ else
   fail "6b. review overflow: 200=$out200 | 300=$out300"
 fi
 
-# 7. Mixed hold: box-a at lane cap (low CPU), box-b under lane cap (past CPU overflow)
+# 7. Mixed holds:
+# 7a. box-a at lane cap (low CPU), box-b under lane cap (past CPU overflow)
 make_stats 1.0 4 12.8 8  # box-a 25%, box-b 160% (>= 150% overflow)
 make_lanes 4 2
 out="$(run_pick)"
 if [[ "$(pick_of "$out")" == hold ]] \
   && grep -q 'overflow mark (200% of its high)' <<<"$out" \
   && grep -q 'per-core lane cap (box-a 4/4)' <<<"$out"; then
-  pass "7. mixed hold (box-a 4/4 lane cap, box-b past CPU overflow) names both overflow and box-a 4/4"
+  pass "7a. mixed hold (box-a 4/4 lane cap, box-b past CPU overflow) names both overflow and box-a 4/4"
 else
-  fail "7. mixed hold: $out"
+  fail "7a. mixed hold: $out"
+fi
+# 7b. every box at lane cap AND box-b also past CPU overflow -> hold reason names BOTH (W2)
+make_stats 1.0 4 16.0 8  # box-a 25%, box-b 200% (>= 150% overflow)
+make_lanes 4 8
+out="$(run_pick)"
+if [[ "$(pick_of "$out")" == hold ]] \
+  && grep -q 'per-core lane cap (box-a 4/4, box-b 8/8; lanes_per_core 1\.0); also past overflow mark (200% of high): box-b 200% >= 150%' <<<"$out"; then
+  pass "7b. all boxes at lane cap with box-b also past CPU overflow names both lane cap and box-b 200% >= 150%"
+else
+  fail "7b. all-capped + overflow: $out"
 fi
 
 # 8. spl-spawn-place integration (pin_full, seat_past, hold_class)

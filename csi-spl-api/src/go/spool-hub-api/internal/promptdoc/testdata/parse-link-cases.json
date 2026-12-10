@@ -1,0 +1,410 @@
+{
+  "description": "Shared Spec 204 §2.2 ParseLink / parsePromptDocLink parity table executed by both Go internal/promptdoc and WUI utils/prompt-doc.mjs.",
+  "cases": [
+    {
+      "name": "1_full_qto_copy_link",
+      "in": "https://example.com/workspace/docs?doc=be6e6b23-420f-4866-b83a-8f3b9d6743c5&view=doc",
+      "want": "be6e6b23-420f-4866-b83a-8f3b9d6743c5"
+    },
+    {
+      "name": "2_grid_view_reordered_params_upper_uuid",
+      "in": "https://example.com/workspace/docs?view=grid&in=root&doc=BE6E6B23-420F-4866-B83A-8F3B9D6743C5&q=ops",
+      "want": "be6e6b23-420f-4866-b83a-8f3b9d6743c5"
+    },
+    {
+      "name": "3a_section_anchored_form_a",
+      "in": "https://example.com/workspace/docs?doc=be6e6b23-420f-4866-b83a-8f3b9d6743c5&view=doc#ws-doc-11111111-2222-4333-8444-555555555555",
+      "want": "be6e6b23-420f-4866-b83a-8f3b9d6743c5"
+    },
+    {
+      "name": "3b_section_anchored_form_d",
+      "in": "https://example.com/workspace/docs?doc=be6e6b23-420f-4866-b83a-8f3b9d6743c5#1.2-prompt~3f2a91c0",
+      "want": "be6e6b23-420f-4866-b83a-8f3b9d6743c5"
+    },
+    {
+      "name": "4a_locale_prefixed_https",
+      "in": "https://example.com/fi/workspace/docs?doc=be6e6b23-420f-4866-b83a-8f3b9d6743c5&view=doc",
+      "want": "be6e6b23-420f-4866-b83a-8f3b9d6743c5"
+    },
+    {
+      "name": "4b_locale_prefixed_http_localhost",
+      "in": "http://localhost:3000/bg/workspace/docs?doc=be6e6b23-420f-4866-b83a-8f3b9d6743c5",
+      "want": "be6e6b23-420f-4866-b83a-8f3b9d6743c5"
+    },
+    {
+      "name": "4c_region_locale_prefix",
+      "in": "https://example.com/pt-BR/workspace/docs?doc=be6e6b23-420f-4866-b83a-8f3b9d6743c5",
+      "want": "be6e6b23-420f-4866-b83a-8f3b9d6743c5"
+    },
+    {
+      "name": "5a_namespaced_link_https",
+      "in": "https://example.com/workspace/docs/prompts?doc=be6e6b23-420f-4866-b83a-8f3b9d6743c5",
+      "want": "be6e6b23-420f-4866-b83a-8f3b9d6743c5"
+    },
+    {
+      "name": "5b_locale_and_nested_namespace_relative",
+      "in": "/en/workspace/docs/prompts/ops?doc=be6e6b23-420f-4866-b83a-8f3b9d6743c5&view=doc",
+      "want": "be6e6b23-420f-4866-b83a-8f3b9d6743c5"
+    },
+    {
+      "name": "5c_max_7_namespace_segments",
+      "in": "/workspace/docs/a/b/c/d/e/f/g?doc=be6e6b23-420f-4866-b83a-8f3b9d6743c5",
+      "want": "be6e6b23-420f-4866-b83a-8f3b9d6743c5"
+    },
+    {
+      "name": "6a_relative_path",
+      "in": "/workspace/docs?doc=be6e6b23-420f-4866-b83a-8f3b9d6743c5",
+      "want": "be6e6b23-420f-4866-b83a-8f3b9d6743c5"
+    },
+    {
+      "name": "6b_relative_namespaced_trailing_slash_and_fs_workspace",
+      "in": "/workspace/docs/prompts/?doc=be6e6b23-420f-4866-b83a-8f3b9d6743c5&fs=workspace",
+      "want": "be6e6b23-420f-4866-b83a-8f3b9d6743c5"
+    },
+    {
+      "name": "7a_bare_uuid_lowercase",
+      "in": "be6e6b23-420f-4866-b83a-8f3b9d6743c5",
+      "want": "be6e6b23-420f-4866-b83a-8f3b9d6743c5"
+    },
+    {
+      "name": "7b_bare_uuid_uppercase_trimmed",
+      "in": "  BE6E6B23-420F-4866-B83A-8F3B9D6743C5  ",
+      "want": "be6e6b23-420f-4866-b83a-8f3b9d6743c5"
+    },
+    {
+      "name": "w1_non_utf8_escape_other_query_value",
+      "in": "/workspace/docs?doc=be6e6b23-420f-4866-b83a-8f3b9d6743c5&other=%FF",
+      "want": "be6e6b23-420f-4866-b83a-8f3b9d6743c5"
+    },
+    {
+      "name": "w1_non_utf8_escape_other_query_key",
+      "in": "/workspace/docs?%FF=1&doc=be6e6b23-420f-4866-b83a-8f3b9d6743c5",
+      "want": "be6e6b23-420f-4866-b83a-8f3b9d6743c5"
+    },
+    {
+      "name": "w1_leading_nel_bare_uuid",
+      "in": "\u0085be6e6b23-420f-4866-b83a-8f3b9d6743c5",
+      "want": "be6e6b23-420f-4866-b83a-8f3b9d6743c5"
+    },
+    {
+      "name": "w1_port_99999",
+      "in": "https://example.com:99999/workspace/docs?doc=be6e6b23-420f-4866-b83a-8f3b9d6743c5",
+      "want": "be6e6b23-420f-4866-b83a-8f3b9d6743c5"
+    },
+    {
+      "name": "edge_empty_port",
+      "in": "https://example.com:/workspace/docs?doc=be6e6b23-420f-4866-b83a-8f3b9d6743c5",
+      "want": "be6e6b23-420f-4866-b83a-8f3b9d6743c5"
+    },
+    {
+      "name": "edge_ipv6_host_with_port",
+      "in": "https://[::1]:8080/workspace/docs?doc=be6e6b23-420f-4866-b83a-8f3b9d6743c5",
+      "want": "be6e6b23-420f-4866-b83a-8f3b9d6743c5"
+    },
+    {
+      "name": "edge_ipv6_zone_host",
+      "in": "https://[fe80::1%25eth0]/workspace/docs?doc=be6e6b23-420f-4866-b83a-8f3b9d6743c5",
+      "want": "be6e6b23-420f-4866-b83a-8f3b9d6743c5"
+    },
+    {
+      "name": "edge_non_utf8_escape_in_fragment",
+      "in": "https://example.com/workspace/docs?doc=be6e6b23-420f-4866-b83a-8f3b9d6743c5#%FF",
+      "want": "be6e6b23-420f-4866-b83a-8f3b9d6743c5"
+    },
+    {
+      "name": "edge_encoded_doc_key_and_val",
+      "in": "/workspace/docs?%64oc=%62e6e6b23-420f-4866-b83a-8f3b9d6743c5",
+      "want": "be6e6b23-420f-4866-b83a-8f3b9d6743c5"
+    },
+    {
+      "name": "edge_fs_empty_and_upper_workspace",
+      "in": "/workspace/docs?doc=be6e6b23-420f-4866-b83a-8f3b9d6743c5&fs=&fs=WORKSPACE",
+      "want": "be6e6b23-420f-4866-b83a-8f3b9d6743c5"
+    },
+    {
+      "name": "blank",
+      "in": "",
+      "want": ""
+    },
+    {
+      "name": "spaces_only",
+      "in": "   \t  ",
+      "want": ""
+    },
+    {
+      "name": "short_8hex_bare",
+      "in": "be6e6b23",
+      "want": ""
+    },
+    {
+      "name": "short_8hex_in_url",
+      "in": "https://example.com/workspace/docs?doc=be6e6b23",
+      "want": ""
+    },
+    {
+      "name": "dashless_32hex",
+      "in": "be6e6b23420f4866b83a8f3b9d6743c5",
+      "want": ""
+    },
+    {
+      "name": "urn_uuid",
+      "in": "urn:uuid:be6e6b23-420f-4866-b83a-8f3b9d6743c5",
+      "want": ""
+    },
+    {
+      "name": "non_uuid_doc_param",
+      "in": "/workspace/docs?doc=not-a-uuid",
+      "want": ""
+    },
+    {
+      "name": "empty_doc_param",
+      "in": "/workspace/docs?doc=",
+      "want": ""
+    },
+    {
+      "name": "missing_doc_param",
+      "in": "/workspace/docs?view=doc",
+      "want": ""
+    },
+    {
+      "name": "multiple_doc_params",
+      "in": "/workspace/docs?doc=be6e6b23-420f-4866-b83a-8f3b9d6743c5&doc=11111111-1111-1111-1111-111111111111",
+      "want": ""
+    },
+    {
+      "name": "empty_path",
+      "in": "https://example.com?doc=be6e6b23-420f-4866-b83a-8f3b9d6743c5",
+      "want": ""
+    },
+    {
+      "name": "userinfo_in_url",
+      "in": "https://user:pass@example.com/workspace/docs?doc=be6e6b23-420f-4866-b83a-8f3b9d6743c5",
+      "want": ""
+    },
+    {
+      "name": "empty_userinfo_at",
+      "in": "https://@example.com/workspace/docs?doc=be6e6b23-420f-4866-b83a-8f3b9d6743c5",
+      "want": ""
+    },
+    {
+      "name": "topic_path",
+      "in": "https://example.com/t/be6e6b23-420f-4866-b83a-8f3b9d6743c5",
+      "want": ""
+    },
+    {
+      "name": "message_path",
+      "in": "/m/be6e6b23-420f-4866-b83a-8f3b9d6743c5",
+      "want": ""
+    },
+    {
+      "name": "issues_path",
+      "in": "/issues?doc=be6e6b23-420f-4866-b83a-8f3b9d6743c5",
+      "want": ""
+    },
+    {
+      "name": "short_docs_path",
+      "in": "/docs?doc=be6e6b23-420f-4866-b83a-8f3b9d6743c5",
+      "want": ""
+    },
+    {
+      "name": "api_v1_path",
+      "in": "/v1/workspace/docs?doc=be6e6b23-420f-4866-b83a-8f3b9d6743c5",
+      "want": ""
+    },
+    {
+      "name": "non_locale_prefix",
+      "in": "/foo/workspace/docs?doc=be6e6b23-420f-4866-b83a-8f3b9d6743c5",
+      "want": ""
+    },
+    {
+      "name": "two_prefixes",
+      "in": "/en/fi/workspace/docs?doc=be6e6b23-420f-4866-b83a-8f3b9d6743c5",
+      "want": ""
+    },
+    {
+      "name": "repo_namespace_path",
+      "in": "/workspace/docs/repo?doc=be6e6b23-420f-4866-b83a-8f3b9d6743c5",
+      "want": ""
+    },
+    {
+      "name": "repo_nested_namespace_path",
+      "in": "https://example.com/workspace/docs/repo/sys?doc=be6e6b23-420f-4866-b83a-8f3b9d6743c5",
+      "want": ""
+    },
+    {
+      "name": "locale_repo_namespace_path",
+      "in": "/en/workspace/docs/repo?doc=be6e6b23-420f-4866-b83a-8f3b9d6743c5",
+      "want": ""
+    },
+    {
+      "name": "fs_repo_query",
+      "in": "/workspace/docs?doc=be6e6b23-420f-4866-b83a-8f3b9d6743c5&fs=repo",
+      "want": ""
+    },
+    {
+      "name": "fs_repo_upper_query",
+      "in": "https://example.com/workspace/docs/prompts?doc=be6e6b23-420f-4866-b83a-8f3b9d6743c5&fs=REPO",
+      "want": ""
+    },
+    {
+      "name": "fs_unknown_query",
+      "in": "/workspace/docs?doc=be6e6b23-420f-4866-b83a-8f3b9d6743c5&fs=other",
+      "want": ""
+    },
+    {
+      "name": "encoded_repo_segment",
+      "in": "/workspace/docs/%72epo?doc=be6e6b23-420f-4866-b83a-8f3b9d6743c5",
+      "want": ""
+    },
+    {
+      "name": "encoded_slash_segment",
+      "in": "/workspace/docs/a%2Fb?doc=be6e6b23-420f-4866-b83a-8f3b9d6743c5",
+      "want": ""
+    },
+    {
+      "name": "dotdot_segment",
+      "in": "/workspace/docs/../t?doc=be6e6b23-420f-4866-b83a-8f3b9d6743c5",
+      "want": ""
+    },
+    {
+      "name": "file_extension_segment",
+      "in": "/workspace/docs/notes.md?doc=be6e6b23-420f-4866-b83a-8f3b9d6743c5",
+      "want": ""
+    },
+    {
+      "name": "double_slash_namespace",
+      "in": "/workspace/docs//prompts?doc=be6e6b23-420f-4866-b83a-8f3b9d6743c5",
+      "want": ""
+    },
+    {
+      "name": "too_many_namespace_segments",
+      "in": "/workspace/docs/a/b/c/d/e/f/g/h?doc=be6e6b23-420f-4866-b83a-8f3b9d6743c5",
+      "want": ""
+    },
+    {
+      "name": "javascript_scheme",
+      "in": "javascript:alert(1)",
+      "want": ""
+    },
+    {
+      "name": "data_scheme",
+      "in": "data:text/plain,/workspace/docs?doc=be6e6b23-420f-4866-b83a-8f3b9d6743c5",
+      "want": ""
+    },
+    {
+      "name": "ftp_scheme",
+      "in": "ftp://example.com/workspace/docs?doc=be6e6b23-420f-4866-b83a-8f3b9d6743c5",
+      "want": ""
+    },
+    {
+      "name": "file_scheme",
+      "in": "file:///workspace/docs?doc=be6e6b23-420f-4866-b83a-8f3b9d6743c5",
+      "want": ""
+    },
+    {
+      "name": "opaque_http_without_slashes",
+      "in": "http:workspace/docs?doc=be6e6b23-420f-4866-b83a-8f3b9d6743c5",
+      "want": ""
+    },
+    {
+      "name": "protocol_relative",
+      "in": "//example.com/workspace/docs?doc=be6e6b23-420f-4866-b83a-8f3b9d6743c5",
+      "want": ""
+    },
+    {
+      "name": "https_empty_host",
+      "in": "https:///workspace/docs?doc=be6e6b23-420f-4866-b83a-8f3b9d6743c5",
+      "want": ""
+    },
+    {
+      "name": "relative_without_leading_slash",
+      "in": "workspace/docs?doc=be6e6b23-420f-4866-b83a-8f3b9d6743c5",
+      "want": ""
+    },
+    {
+      "name": "multiline_prose_before",
+      "in": "Use this prompt:\nhttps://example.com/workspace/docs?doc=be6e6b23-420f-4866-b83a-8f3b9d6743c5",
+      "want": ""
+    },
+    {
+      "name": "multiline_prose_after",
+      "in": "https://example.com/workspace/docs?doc=be6e6b23-420f-4866-b83a-8f3b9d6743c5\nExtra line",
+      "want": ""
+    },
+    {
+      "name": "single_line_prose",
+      "in": "See https://example.com/workspace/docs?doc=be6e6b23-420f-4866-b83a-8f3b9d6743c5",
+      "want": ""
+    },
+    {
+      "name": "invalid_query_escape",
+      "in": "/workspace/docs?doc=%ZZ",
+      "want": ""
+    },
+    {
+      "name": "control_char",
+      "in": "/workspace/docs?doc=be6e6b23-420f-4866-b83a-8f3b9d6743c5\u0000",
+      "want": ""
+    },
+    {
+      "name": "w1_docs_path_only_in_fragment",
+      "in": "https://example.com#/workspace/docs?doc=be6e6b23-420f-4866-b83a-8f3b9d6743c5",
+      "want": ""
+    },
+    {
+      "name": "w1_docs_path_only_in_query",
+      "in": "https://example.com?x=/workspace/docs?doc=be6e6b23-420f-4866-b83a-8f3b9d6743c5",
+      "want": ""
+    },
+    {
+      "name": "w1_semicolon_in_query_after_doc",
+      "in": "/workspace/docs?doc=be6e6b23-420f-4866-b83a-8f3b9d6743c5;view=doc",
+      "want": ""
+    },
+    {
+      "name": "w1_semicolon_in_query_other_param",
+      "in": "/workspace/docs?a=1;b=2&doc=be6e6b23-420f-4866-b83a-8f3b9d6743c5",
+      "want": ""
+    },
+    {
+      "name": "w1_leading_bom_bare_uuid",
+      "in": "\ufeffbe6e6b23-420f-4866-b83a-8f3b9d6743c5",
+      "want": ""
+    },
+    {
+      "name": "w1_percent_encoded_ascii_host",
+      "in": "https://exa%41mple.com/workspace/docs?doc=be6e6b23-420f-4866-b83a-8f3b9d6743c5",
+      "want": ""
+    },
+    {
+      "name": "w1_backslash_after_host",
+      "in": "https://example.com\\workspace/docs?doc=be6e6b23-420f-4866-b83a-8f3b9d6743c5",
+      "want": ""
+    },
+    {
+      "name": "w1_backslash_slash_after_host",
+      "in": "https://example.com\\/workspace/docs?doc=be6e6b23-420f-4866-b83a-8f3b9d6743c5",
+      "want": ""
+    },
+    {
+      "name": "edge_invalid_escape_in_fragment",
+      "in": "https://example.com/workspace/docs?doc=be6e6b23-420f-4866-b83a-8f3b9d6743c5#%ZZ",
+      "want": ""
+    },
+    {
+      "name": "edge_bad_port_alpha",
+      "in": "https://example.com:abc/workspace/docs?doc=be6e6b23-420f-4866-b83a-8f3b9d6743c5",
+      "want": ""
+    },
+    {
+      "name": "edge_double_colon_port",
+      "in": "https://example.com:80:90/workspace/docs?doc=be6e6b23-420f-4866-b83a-8f3b9d6743c5",
+      "want": ""
+    },
+    {
+      "name": "edge_ipv4_in_brackets_refused",
+      "in": "https://[127.0.0.1]/workspace/docs?doc=be6e6b23-420f-4866-b83a-8f3b9d6743c5",
+      "want": ""
+    }
+  ]
+}

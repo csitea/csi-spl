@@ -5,11 +5,34 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"os"
 	"strings"
 	"testing"
 )
 
-const testDocUUID = "be6e6b23-420f-4866-b83a-8f3b9d6743c5"
+type parseLinkCase struct {
+	Name string `json:"name"`
+	In   string `json:"in"`
+	Want string `json:"want"`
+}
+
+func loadParseLinkCases(t *testing.T) []parseLinkCase {
+	t.Helper()
+	raw, err := os.ReadFile("testdata/parse-link-cases.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var f struct {
+		Cases []parseLinkCase `json:"cases"`
+	}
+	if err := json.Unmarshal(raw, &f); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.Cases) < 67 {
+		t.Fatalf("parse-link-cases.json holds %d cases, want >= 67", len(f.Cases))
+	}
+	return f.Cases
+}
 
 func assertErrCode(t *testing.T, err error, wantCode string) *Error {
 	t.Helper()
@@ -40,145 +63,31 @@ func TestErrorFormattingWithoutMessage(t *testing.T) {
 }
 
 func TestParseLinkValidForms(t *testing.T) {
-	upper := strings.ToUpper(testDocUUID)
-	cases := []struct {
-		name string
-		in   string
-		want string
-	}{
-		{
-			name: "1_full_qto_copy_link",
-			in:   "https://example.com/workspace/docs?doc=" + testDocUUID + "&view=doc",
-			want: testDocUUID,
-		},
-		{
-			name: "2_grid_view_reordered_params_upper_uuid",
-			in:   "https://example.com/workspace/docs?view=grid&in=root&doc=" + upper + "&q=ops",
-			want: testDocUUID,
-		},
-		{
-			name: "3a_section_anchored_form_a",
-			in:   "https://example.com/workspace/docs?doc=" + testDocUUID + "&view=doc#ws-doc-11111111-2222-4333-8444-555555555555",
-			want: testDocUUID,
-		},
-		{
-			name: "3b_section_anchored_form_d",
-			in:   "https://example.com/workspace/docs?doc=" + testDocUUID + "#1.2-prompt~3f2a91c0",
-			want: testDocUUID,
-		},
-		{
-			name: "4a_locale_prefixed_https",
-			in:   "https://example.com/fi/workspace/docs?doc=" + testDocUUID + "&view=doc",
-			want: testDocUUID,
-		},
-		{
-			name: "4b_locale_prefixed_http_localhost",
-			in:   "http://localhost:3000/bg/workspace/docs?doc=" + testDocUUID,
-			want: testDocUUID,
-		},
-		{
-			name: "5a_namespaced_link_https",
-			in:   "https://example.com/workspace/docs/prompts?doc=" + testDocUUID,
-			want: testDocUUID,
-		},
-		{
-			name: "5b_locale_and_nested_namespace_relative",
-			in:   "/en/workspace/docs/prompts/ops?doc=" + testDocUUID + "&view=doc",
-			want: testDocUUID,
-		},
-		{
-			name: "5c_max_7_namespace_segments",
-			in:   "/workspace/docs/a/b/c/d/e/f/g?doc=" + testDocUUID,
-			want: testDocUUID,
-		},
-		{
-			name: "6a_relative_path",
-			in:   "/workspace/docs?doc=" + testDocUUID,
-			want: testDocUUID,
-		},
-		{
-			name: "6b_relative_namespaced_trailing_slash_and_fs_workspace",
-			in:   "/workspace/docs/prompts/?doc=" + testDocUUID + "&fs=workspace",
-			want: testDocUUID,
-		},
-		{
-			name: "7a_bare_uuid_lowercase",
-			in:   testDocUUID,
-			want: testDocUUID,
-		},
-		{
-			name: "7b_bare_uuid_uppercase_trimmed",
-			in:   "  " + upper + "  ",
-			want: testDocUUID,
-		},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			got, err := ParseLink(tc.in)
+	for _, tc := range loadParseLinkCases(t) {
+		if tc.Want == "" {
+			continue
+		}
+		t.Run(tc.Name, func(t *testing.T) {
+			got, err := ParseLink(tc.In)
 			if err != nil {
-				t.Fatalf("ParseLink(%q) unexpected error: %v", tc.in, err)
+				t.Fatalf("ParseLink(%q) unexpected error: %v", tc.In, err)
 			}
-			if got != tc.want {
-				t.Fatalf("ParseLink(%q) = %q, want %q", tc.in, got, tc.want)
+			if got != tc.Want {
+				t.Fatalf("ParseLink(%q) = %q, want %q", tc.In, got, tc.Want)
 			}
 		})
 	}
 }
 
 func TestParseLinkRefusals(t *testing.T) {
-	cases := []struct {
-		name string
-		in   string
-	}{
-		{"blank", ""},
-		{"spaces_only", "   \t  "},
-		{"short_8hex_bare", "be6e6b23"},
-		{"short_8hex_in_url", "https://example.com/workspace/docs?doc=be6e6b23"},
-		{"dashless_32hex", "be6e6b23420f4866b83a8f3b9d6743c5"},
-		{"urn_uuid", "urn:uuid:" + testDocUUID},
-		{"non_uuid_doc_param", "/workspace/docs?doc=not-a-uuid"},
-		{"empty_doc_param", "/workspace/docs?doc="},
-		{"missing_doc_param", "/workspace/docs?view=doc"},
-		{"multiple_doc_params", "/workspace/docs?doc=" + testDocUUID + "&doc=11111111-1111-1111-1111-111111111111"},
-		{"empty_path", "https://example.com?doc=" + testDocUUID},
-		{"userinfo_in_url", "https://user:pass@example.com/workspace/docs?doc=" + testDocUUID},
-		{"topic_path", "https://example.com/t/" + testDocUUID},
-		{"message_path", "/m/" + testDocUUID},
-		{"issues_path", "/issues?doc=" + testDocUUID},
-		{"short_docs_path", "/docs?doc=" + testDocUUID},
-		{"api_v1_path", "/v1/workspace/docs?doc=" + testDocUUID},
-		{"non_locale_prefix", "/foo/workspace/docs?doc=" + testDocUUID},
-		{"two_prefixes", "/en/fi/workspace/docs?doc=" + testDocUUID},
-		{"repo_namespace_path", "/workspace/docs/repo?doc=" + testDocUUID},
-		{"repo_nested_namespace_path", "https://example.com/workspace/docs/repo/sys?doc=" + testDocUUID},
-		{"locale_repo_namespace_path", "/en/workspace/docs/repo?doc=" + testDocUUID},
-		{"fs_repo_query", "/workspace/docs?doc=" + testDocUUID + "&fs=repo"},
-		{"fs_repo_upper_query", "https://example.com/workspace/docs/prompts?doc=" + testDocUUID + "&fs=REPO"},
-		{"fs_unknown_query", "/workspace/docs?doc=" + testDocUUID + "&fs=other"},
-		{"encoded_repo_segment", "/workspace/docs/%72epo?doc=" + testDocUUID},
-		{"encoded_slash_segment", "/workspace/docs/a%2Fb?doc=" + testDocUUID},
-		{"dotdot_segment", "/workspace/docs/../t?doc=" + testDocUUID},
-		{"file_extension_segment", "/workspace/docs/notes.md?doc=" + testDocUUID},
-		{"double_slash_namespace", "/workspace/docs//prompts?doc=" + testDocUUID},
-		{"too_many_namespace_segments", "/workspace/docs/a/b/c/d/e/f/g/h?doc=" + testDocUUID},
-		{"javascript_scheme", "javascript:alert(1)"},
-		{"data_scheme", "data:text/plain,/workspace/docs?doc=" + testDocUUID},
-		{"ftp_scheme", "ftp://example.com/workspace/docs?doc=" + testDocUUID},
-		{"file_scheme", "file:///workspace/docs?doc=" + testDocUUID},
-		{"protocol_relative", "//example.com/workspace/docs?doc=" + testDocUUID},
-		{"https_empty_host", "https:///workspace/docs?doc=" + testDocUUID},
-		{"relative_without_leading_slash", "workspace/docs?doc=" + testDocUUID},
-		{"multiline_prose_before", "Use this prompt:\nhttps://example.com/workspace/docs?doc=" + testDocUUID},
-		{"multiline_prose_after", "https://example.com/workspace/docs?doc=" + testDocUUID + "\nExtra line"},
-		{"single_line_prose", "See https://example.com/workspace/docs?doc=" + testDocUUID},
-		{"invalid_query_escape", "/workspace/docs?doc=%ZZ"},
-		{"control_char", "/workspace/docs?doc=" + testDocUUID + "\x00"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			got, err := ParseLink(tc.in)
+	for _, tc := range loadParseLinkCases(t) {
+		if tc.Want != "" {
+			continue
+		}
+		t.Run(tc.Name, func(t *testing.T) {
+			got, err := ParseLink(tc.In)
 			if got != "" {
-				t.Fatalf("ParseLink(%q) returned docID %q on refusal", tc.in, got)
+				t.Fatalf("ParseLink(%q) returned docID %q on refusal", tc.In, got)
 			}
 			assertErrCode(t, err, CodeInvalidLink)
 		})

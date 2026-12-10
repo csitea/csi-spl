@@ -38,71 +38,34 @@ const DOC_ID = 'be6e6b23-420f-4866-b83a-8f3b9d6743c5'
 const DOC_ID_UPPER = DOC_ID.toUpperCase()
 const ITEM_ID = '9a1f2b3c-1111-4222-8333-444455556666'
 
-describe('parsePromptDocLink: Go promptdoc.ParseLink parity (Spec 204 §2.2)', () => {
-  const validCases = [
-    ['full Qto Copy Link', `https://example.com/workspace/docs?doc=${DOC_ID}&view=doc`],
-    ['uppercase UUID in URL', `https://example.com/workspace/docs?doc=${DOC_ID_UPPER}&view=doc`],
-    ['http scheme with port', `http://127.0.0.1:3000/workspace/docs?doc=${DOC_ID}`],
-    ['grid view + reordered query params', `https://example.com/workspace/docs?view=grid&doc=${DOC_ID}&q=test`],
-    ['section-anchored Copy Link (spec 138)', `https://example.com/workspace/docs?doc=${DOC_ID}&view=doc#ws-doc-${ITEM_ID}`],
-    ['slug anchor with 8-hex', `https://example.com/workspace/docs?doc=${DOC_ID}#prompt~1a2b3c4d`],
-    ['locale-prefixed link (spec 202)', `https://example.com/fi/workspace/docs?doc=${DOC_ID}&view=doc`],
-    ['region locale prefix', `https://example.com/pt-BR/workspace/docs?doc=${DOC_ID}`],
-    ['namespaced link (spec 137)', `https://example.com/workspace/docs/prompts?doc=${DOC_ID}`],
-    ['locale + nested namespace', `/en/workspace/docs/prompts/ops?doc=${DOC_ID}`],
-    ['max 7 namespace depth', `/workspace/docs/a/b/c/d/e/f/g?doc=${DOC_ID}`],
-    ['relative path', `/workspace/docs?doc=${DOC_ID}`],
-    ['trailing slash on path', `/workspace/docs/?doc=${DOC_ID}`],
-    ['explicit fs=workspace', `/workspace/docs?doc=${DOC_ID}&fs=workspace`],
-    ['bare lowercase UUID', DOC_ID],
-    ['bare uppercase UUID with surrounding whitespace', `  ${DOC_ID_UPPER}  `],
-  ]
+const SHARED_CASES_PATH = join(WUI, '../csi-spl-api/src/go/spool-hub-api/internal/promptdoc/testdata/parse-link-cases.json')
+const SHARED_CASES = JSON.parse(readFileSync(SHARED_CASES_PATH, 'utf8')).cases
 
-  for (const [label, input] of validCases) {
-    it(`accepts ${label}`, () => {
-      assert.deepEqual(parsePromptDocLink(input), { ok: true, docId: DOC_ID, error: '' })
-      assert.equal(isSinglePromptDocLink(input), true)
-    })
+describe('parsePromptDocLink: Go promptdoc.ParseLink shared-table parity (Spec 204 §2.2)', () => {
+  it('loads the shared Go+WUI parity fixture (>= 67 cases)', () => {
+    assert.ok(Array.isArray(SHARED_CASES) && SHARED_CASES.length >= 67, `expected >= 67 shared cases, got ${SHARED_CASES?.length}`)
+  })
+
+  for (const tc of SHARED_CASES) {
+    if (tc.want) {
+      it(`accepts ${tc.name}`, () => {
+        assert.deepEqual(parsePromptDocLink(tc.in), { ok: true, docId: tc.want, error: '' })
+        assert.equal(isSinglePromptDocLink(tc.in), true)
+      })
+    } else {
+      it(`refuses ${tc.name} with prompt_doc_invalid_link`, () => {
+        const res = parsePromptDocLink(tc.in)
+        assert.equal(res.ok, false)
+        assert.equal(res.docId, '')
+        assert.equal(res.error, PROMPT_DOC_ERRORS.INVALID_LINK)
+        assert.equal(isSinglePromptDocLink(tc.in), false)
+      })
+    }
   }
 
-  const invalidCases = [
-    ['empty string', ''],
-    ['whitespace only', '   \t\n '],
-    ['null', null],
-    ['short 8-hex id', 'be6e6b23'],
-    ['non-UUID doc param', 'https://example.com/workspace/docs?doc=not-a-uuid'],
-    ['missing doc param', 'https://example.com/workspace/docs?view=doc'],
-    ['duplicate doc param', `https://example.com/workspace/docs?doc=${DOC_ID}&doc=${ITEM_ID}`],
-    ['topic URL (/t/)', `https://example.com/t/${DOC_ID}`],
-    ['message URL (/m/)', `https://example.com/m/${DOC_ID}`],
-    ['issues URL', `https://example.com/issues?doc=${DOC_ID}`],
-    ['repo doc namespace', `https://example.com/workspace/docs/repo?doc=${DOC_ID}`],
-    ['locale + repo doc namespace', `/en/workspace/docs/repo?doc=${DOC_ID}`],
-    ['repo doc fs=repo query', `/workspace/docs?doc=${DOC_ID}&fs=repo`],
-    ['unknown fs=other query', `/workspace/docs?doc=${DOC_ID}&fs=other`],
-    ['javascript scheme', `javascript:alert(1)//workspace/docs?doc=${DOC_ID}`],
-    ['data scheme', `data:text/plain,/workspace/docs?doc=${DOC_ID}`],
-    ['ftp scheme', `ftp://example.com/workspace/docs?doc=${DOC_ID}`],
-    ['protocol-relative URL', `//example.com/workspace/docs?doc=${DOC_ID}`],
-    ['opaque http without slashes', `http:workspace/docs?doc=${DOC_ID}`],
-    ['userinfo in URL', `https://user:pass@example.com/workspace/docs?doc=${DOC_ID}`],
-    ['empty userinfo @ in URL', `https://@example.com/workspace/docs?doc=${DOC_ID}`],
-    ['path traversal ..', `https://example.com/workspace/docs/../workspace/docs?doc=${DOC_ID}`],
-    ['percent-encoded path', `/workspace/%64ocs?doc=${DOC_ID}`],
-    ['namespace deeper than 7', `/workspace/docs/a/b/c/d/e/f/g/h?doc=${DOC_ID}`],
-    ['invalid namespace slug (uppercase)', `/workspace/docs/Prompts?doc=${DOC_ID}`],
-    ['invalid namespace slug (underscore)', `/workspace/docs/my_ns?doc=${DOC_ID}`],
-    ['multi-line prose containing link', `Use this:\nhttps://example.com/workspace/docs?doc=${DOC_ID}`],
-    ['single-line prose containing link', `See https://example.com/workspace/docs?doc=${DOC_ID}`],
-    ['malformed percent escape in query', `/workspace/docs?doc=%ZZ`],
-  ]
-
-  for (const [label, input] of invalidCases) {
-    it(`refuses ${label} with prompt_doc_invalid_link`, () => {
-      const res = parsePromptDocLink(input)
-      assert.equal(res.ok, false)
-      assert.equal(res.docId, '')
-      assert.equal(res.error, PROMPT_DOC_ERRORS.INVALID_LINK)
+  for (const [label, input] of [['null', null], ['undefined', undefined], ['number', 42]]) {
+    it(`refuses non-string ${label} with prompt_doc_invalid_link`, () => {
+      assert.deepEqual(parsePromptDocLink(input), { ok: false, docId: '', error: PROMPT_DOC_ERRORS.INVALID_LINK })
       assert.equal(isSinglePromptDocLink(input), false)
     })
   }

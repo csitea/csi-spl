@@ -48,6 +48,13 @@ const UUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0
 const LOCALE_RE = /^[a-z]{2}(?:-[a-zA-Z]{2,4})?$/
 const NS_SLUG_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/
 const HTTP_SCHEME_RE = /^https?:\/\//i
+/** Exact Go unicode.IsSpace set (includes U+0085 NEL; excludes U+FEFF BOM). */
+const GO_TRIM_RE = /^[\t\n\v\f\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+|[\t\n\v\f\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+$/g
+const HEX_PAIR_RE = /^[0-9a-fA-F]{2}$/
+const OPT_PORT_RE = /^(?::[0-9]*)?$/
+const INVALID_HOST_ASCII_RE = /[\\^`{|}]/
+const IPV4_OCTET_RE = /^(?:0|[1-9][0-9]{0,2})$/
+const IPV6_HEX_RE = /^[0-9a-fA-F]{1,4}$/
 
 const INVALID = Object.freeze({ ok: false, docId: '', error: PROMPT_DOC_ERRORS.INVALID_LINK })
 
@@ -58,6 +65,104 @@ function hasBadChar(s) {
     if (c <= 0x20 || c === 0x7f) return true
   }
   return false
+}
+
+/** Validate %XX hex escapes (matches Go url.unescape for fragments: raw bytes allowed). */
+function hasValidEscapes(s) {
+  for (let i = 0; i < s.length; i++) {
+    if (s.charCodeAt(i) === 0x25) {
+      if (i + 2 >= s.length || !HEX_PAIR_RE.test(s.slice(i + 1, i + 3))) return false
+      i += 2
+    }
+  }
+  return true
+}
+
+/** Validate host/zone escapes & chars matching Go net/url unescape(encodeHost/encodeZone). */
+function validHostUnescape(s, isZone) {
+  let out = ''
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i]
+    if (ch === '%') {
+      const hex = s.slice(i + 1, i + 3)
+      if (!HEX_PAIR_RE.test(hex)) return null
+      const b = parseInt(hex, 16)
+      if (!isZone) {
+        if (b < 0x80 && b !== 0x25) return null
+      } else if (b !== 0x25 && b !== 0x20 && b < 0x80) {
+        const c = String.fromCharCode(b)
+        if (b <= 0x20 || b === 0x7f || INVALID_HOST_ASCII_RE.test(c) || '/?#@:[]'.includes(c)) return null
+      }
+      out += String.fromCharCode(b)
+      i += 2
+    } else {
+      if (ch.charCodeAt(0) < 0x80 && INVALID_HOST_ASCII_RE.test(ch)) return null
+      out += ch
+    }
+  }
+  return out
+}
+
+/** True when s is a valid dotted-quad IPv4 address (no leading zeros, matches netip.ParseAddr). */
+function isValidIPv4(s) {
+  const parts = s.split('.')
+  if (parts.length !== 4) return false
+  return parts.every((p) => IPV4_OCTET_RE.test(p) && Number(p) <= 255)
+}
+
+/** True when s is a valid IPv6 address (with optional embedded IPv4; matches netip.ParseAddr). */
+function isValidIPv6Addr(s) {
+  if (!s.includes(':')) return false
+  const dc = s.indexOf('::')
+  if (dc >= 0 && s.indexOf('::', dc + 2) >= 0) return false
+  const halves = dc >= 0 ? [s.slice(0, dc), s.slice(dc + 2)] : [s]
+  let groups = 0
+  for (let h = 0; h < halves.length; h++) {
+    const part = halves[h]
+    if (!part) continue
+    const segs = part.split(':')
+    for (let i = 0; i < segs.length; i++) {
+      const seg = segs[i]
+      if (i === segs.length - 1 && h === halves.length - 1 && seg.includes('.')) {
+        if (!isValidIPv4(seg)) return false
+        groups += 2
+      } else if (IPV6_HEX_RE.test(seg)) {
+        groups += 1
+      } else {
+        return false
+      }
+    }
+  }
+  return dc >= 0 ? groups < 8 : groups === 8
+}
+
+/** Validate bracketed IPv6 literal + optional %25 zone + optional :port (matches Go parseHost). */
+function validBracketedHost(host) {
+  if (host.lastIndexOf('[') !== 0) return false
+  const close = host.lastIndexOf(']')
+  if (close <= 1) return false
+  if (!OPT_PORT_RE.test(host.slice(close + 1))) return false
+  const inner = host.slice(1, close)
+  const zoneIdx = inner.indexOf('%25')
+  let addrPart
+  if (zoneIdx >= 0) {
+    addrPart = validHostUnescape(inner.slice(0, zoneIdx), false)
+    const zonePart = validHostUnescape(inner.slice(zoneIdx), true)
+    if (addrPart === null || zonePart === null || zonePart.length <= 1) return false
+  } else {
+    addrPart = validHostUnescape(inner, false)
+    if (addrPart === null) return false
+  }
+  return isValidIPv6Addr(addrPart)
+}
+
+/** Validate http(s) authority matching Go net/url parseAuthority + parseHost. */
+function validHttpAuthority(authority) {
+  if (!authority || authority.includes('@')) return false
+  if (authority.includes('[')) return validBracketedHost(authority)
+  const colon = authority.indexOf(':')
+  if (colon >= 0 && !OPT_PORT_RE.test(authority.slice(colon))) return false
+  return validHostUnescape(authority, false) !== null
 }
 
 /** Validate raw un-decoded path segments against /[<locale>/]workspace/docs[/<ns>...]. */
@@ -75,24 +180,34 @@ function validDocPath(rawPath) {
   return ns.every((seg) => NS_SLUG_RE.test(seg))
 }
 
-/** Decode a single form-urlencoded query key or value (matches Go url.ParseQuery). */
-function decodeQueryPart(raw) {
-  try {
-    return decodeURIComponent(raw.replace(/\+/g, ' '))
-  } catch {
-    return null
+/** Decode a single form-urlencoded query key or value as raw bytes (matches Go url.QueryUnescape). */
+function unescapeQuery(raw) {
+  let out = ''
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i]
+    if (ch === '+') {
+      out += ' '
+    } else if (ch === '%') {
+      const hex = raw.slice(i + 1, i + 3)
+      if (!HEX_PAIR_RE.test(hex)) return null
+      out += String.fromCharCode(parseInt(hex, 16))
+      i += 2
+    } else {
+      out += ch
+    }
   }
+  return out
 }
 
-/** Extract single canonical doc UUID from raw query string; rejects fs!=workspace or duplicate doc=. */
+/** Extract single canonical doc UUID from raw query string (matches Go promptdoc.parseDocQuery). */
 function parseDocQuery(rawQuery) {
-  if (!rawQuery) return INVALID
+  if (!rawQuery || rawQuery.includes(';')) return INVALID
   const docs = []
   for (const pair of rawQuery.split('&')) {
     if (!pair) continue
     const eq = pair.indexOf('=')
-    const k = decodeQueryPart(eq < 0 ? pair : pair.slice(0, eq))
-    const v = decodeQueryPart(eq < 0 ? '' : pair.slice(eq + 1))
+    const k = unescapeQuery(eq < 0 ? pair : pair.slice(0, eq))
+    const v = unescapeQuery(eq < 0 ? '' : pair.slice(eq + 1))
     if (k === null || v === null) return INVALID
     if (k === 'fs' && v !== '' && v.toLowerCase() !== 'workspace') return INVALID
     if (k === 'doc') docs.push(v)
@@ -101,31 +216,24 @@ function parseDocQuery(rawQuery) {
   return { ok: true, docId: docs[0].toLowerCase(), error: '' }
 }
 
-/** Split path?query#fragment into { rawPath, rawQuery } without normalizing `..` or `%xx`. */
-function splitRawPathQuery(tail) {
-  const hash = tail.indexOf('#')
-  const noFrag = hash < 0 ? tail : tail.slice(0, hash)
-  const q = noFrag.indexOf('?')
-  return q < 0
-    ? { rawPath: noFrag, rawQuery: '' }
-    : { rawPath: noFrag.slice(0, q), rawQuery: noFrag.slice(q + 1) }
-}
-
-/** Extract raw path and query from an http(s):// URL while rejecting userinfo and bad hosts. */
-function parseHttpParts(s) {
-  if (!HTTP_SCHEME_RE.test(s)) return null
-  let u
-  try {
-    u = new URL(s)
-  } catch {
-    return null
+/** Split #fragment (validated) then ?query before extracting authority and path (matches Go url.Parse). */
+function parseLinkParts(s) {
+  const hash = s.indexOf('#')
+  const beforeFrag = hash < 0 ? s : s.slice(0, hash)
+  if (hash >= 0 && !hasValidEscapes(s.slice(hash + 1))) return null
+  const q = beforeFrag.indexOf('?')
+  const base = q < 0 ? beforeFrag : beforeFrag.slice(0, q)
+  const rawQuery = q < 0 ? '' : beforeFrag.slice(q + 1)
+  if (base.startsWith('/')) {
+    if (base.startsWith('//')) return null
+    return { rawPath: base, rawQuery }
   }
-  if ((u.protocol !== 'http:' && u.protocol !== 'https:') || !u.host || u.username || u.password) return null
-  const afterScheme = s.slice(s.indexOf('://') + 3)
+  if (!HTTP_SCHEME_RE.test(base)) return null
+  const afterScheme = base.slice(base.indexOf('://') + 3)
   const slash = afterScheme.indexOf('/')
   if (slash <= 0) return null
-  if (afterScheme.slice(0, slash).includes('@')) return null
-  return splitRawPathQuery(afterScheme.slice(slash))
+  if (!validHttpAuthority(afterScheme.slice(0, slash))) return null
+  return { rawPath: afterScheme.slice(slash), rawQuery }
 }
 
 /**
@@ -137,12 +245,10 @@ function parseHttpParts(s) {
  */
 export function parsePromptDocLink(raw) {
   if (typeof raw !== 'string') return INVALID
-  const s = raw.trim()
+  const s = raw.replace(GO_TRIM_RE, '')
   if (!s || hasBadChar(s)) return INVALID
   if (UUID_RE.test(s)) return { ok: true, docId: s.toLowerCase(), error: '' }
-  const parts = s.startsWith('/')
-    ? (s.startsWith('//') ? null : splitRawPathQuery(s))
-    : parseHttpParts(s)
+  const parts = parseLinkParts(s)
   if (!parts || !validDocPath(parts.rawPath)) return INVALID
   return parseDocQuery(parts.rawQuery)
 }

@@ -44,6 +44,7 @@ cat >"$T_TMP/spawn-window-stub" <<EOF
 printf '%s\n' "\$*" >>"$T_TMP/spawn.calls"
 printf 'topic=%s|scope=%s|files=%s\n' "\${SPAWN_LANE_TOPIC-<unset>}" "\${SPAWN_LANE_SCOPE-<unset>}" "\${SPAWN_LANE_FILES-<unset>}" >"$T_TMP/spawn.env"
 printf 'ask=%s|by=%s\n' "\${SPAWN_ASK_ID-<unset>}" "\${SPAWN_ASK_BY-<unset>}" >"$T_TMP/spawn.ask"
+printf 'claim=%s\n' "\${SPAWN_ASK_CLAIM-<unset>}" >"$T_TMP/spawn.claim"
 [ -z "\${FAKE_REFUSE16:-}" ] || { echo "spawn-window: REFUSED ask-slug: ask 9123e196 is already being placed by c-001@home: not starting a second seat (hub claim, SPL-7233); nothing was spawned" >&2; exit 16; }
 [ -z "\${FAKE_UNLINKED:-}" ] || { mkdir -p "\$SPOOL_ROOT/c-009"; echo "WARN: LANE ROW REFUSED: c-009 has no discussion (topic): fake" >>"\$SPOOL_ROOT/c-009/lane-unlinked.log"; }
 [ -n "\${4:-}" ] && cp "\$4" "$T_TMP/spawn.brief" && stat -c %a "\$4" >"$T_TMP/spawn.brief.mode" \\
@@ -59,7 +60,7 @@ on() {  # ROOT BOX CMD...
 }
 # The receiver is another machine: a lane variable set for the sender's side of
 # a test must not reach it through this shell, or a dropped field reads as carried.
-far_box() { ( unset SPAWN_LANE_TOPIC SPAWN_LANE_SCOPE SPAWN_LANE_FILES LANE_ISSUE_TOPIC; on "$A" home "$@" 2>>"$T_TMP/serve.err" ); }
+far_box() { ( unset SPAWN_LANE_TOPIC SPAWN_LANE_SCOPE SPAWN_LANE_FILES LANE_ISSUE_TOPIC SPAWN_ASK_CLAIM; on "$A" home "$@" 2>>"$T_TMP/serve.err" ); }
 serve_a() { far_box bash "$SR" --serve; }
 calls() { [ -f "$T_TMP/spawn.calls" ] && wc -l <"$T_TMP/spawn.calls" || echo 0; }
 # A request from B in the background; A's receiver ticks until it is answered.
@@ -239,6 +240,21 @@ has "18. ... with the far box's REFUSED line" "refused by home: spawn-window rc=
 out="$(on "$B" sat env SPAWN_ASK_ID=9123e196 bash "$SR" --box home claude auto "$WORK" 2>&1)"; rc=$?
 eq "18. a SPAWN_ASK_ID that is not a full ask uuid: exit 2, nothing sent" 2 "$rc"
 has "18. ... and says why" "bad ask '9123e196'" "$out"
+# ---- 18b. SPAWN_ASK_CLAIM=0 crosses the boxes (SPL-7619) ----------------------
+# 2026-12-10: a-620@sat died; its re-seat, placed with SPAWN_ASK_CLAIM=0 on sat
+# and served on tnk, was refused there twice by a-620's "placed:" ask.
+SPAWN_ASK_CLAIM=0 SPAWN_ASK_ID="$AK" req_b "$T_TMP/r18d" claude auto "$WORK" "$T_TMP/nolink.md" ask-slug
+eq "18b. a request with SPAWN_ASK_CLAIM=0: exit 0" 0 "$(cat "$T_TMP/r18d.rc")"
+eq "18b. RED CONTROL the far launcher skips the claim too (FAILs before: <unset>, it claims and refuses)" "claim=0" "$(cat "$T_TMP/spawn.claim")"
+req_b "$T_TMP/r18e" claude auto "$WORK" "$T_TMP/nolink.md" ask-slug
+eq "18b. CONTROL without it: nothing set, the far launcher claims" "claim=<unset>" "$(cat "$T_TMP/spawn.claim")"
+SPAWN_ASK_CLAIM=1 req_b "$T_TMP/r18f" claude auto "$WORK" "$T_TMP/nolink.md" ask-slug
+eq "18b. CONTROL SPAWN_ASK_CLAIM=1 sends no line" "claim=<unset>" "$(cat "$T_TMP/spawn.claim")"
+before="$(calls)"
+body="$(printf 'spawn-request v1\nkind: claude\ntitle: auto\nworkdir: %s\nslug: claim-bad\nclaim: yes\n---\n' "$WORK")"
+on "$B" sat bash "$T_SCRIPTS/spool-send.sh" --from c-001 --to c-001@home --kind task --no-ask --no-poke --body "$body" >/dev/null 2>&1
+serve_a
+eq "18b. a claim line other than 0 is refused: nothing started" "$before" "$(calls)"
 
 SPAWN_LANE_SCOPE=$'one\nslug: evil\n---\nkind: grok' SPAWN_LANE_FILES=$'a/b.sh\nkind: grok' req_b "$T_TMP/r10e" claude auto "$WORK" "$T_TMP/nolink.md" row-flat
 eq "10. a scope with newlines stays on its one header line" "topic=<unset>|scope=one slug: evil --- kind: grok|files=a/b.sh kind: grok" "$(cat "$T_TMP/spawn.env")"

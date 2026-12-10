@@ -183,6 +183,8 @@
 # id; no slug and no SPAWN_ASK_ID, or a hub that cannot judge (a WARN),
 # launches unclaimed. SPAWN_ASK_CLAIM=0 skips it. Seam: SPAWN_ASK_CLAIM_CMD
 # replaces the action (it gets ASK_ID, CLAIM_SLUG, ASK_BY, CLAIM_RELEASE).
+# An ask placed to a seat that closed since claims nothing and launches, one
+# line saying so (do_spl_spawn_claim, SPL-7619).
 set -uo pipefail
 
 HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
@@ -266,6 +268,7 @@ sw_ask_claim() {
       # held by this process from the queue: back in line if the spawn fails
       [ "$prior" = acked ] || [ -n "$SW_ASK_HELD" ] || SW_ASK_HELD="$id $by"
       echo "spawn-window: ask ${id:0:8} claimed by $by (was $prior)" >&2 ;;
+    0:"claim none "*"its claim is released"*) echo "spawn-window: ${line#claim none } (SPL-7619)" >&2 ;;
     0:"claim none "*) ;;
     3:"claim refused "*)
       echo "spawn-window: REFUSED ${SW_SLUG:-$TITLE}: ${line#claim refused } (hub claim, SPL-7233); nothing was spawned" >&2

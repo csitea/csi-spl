@@ -22,6 +22,13 @@
 # @description a spawn that did not start: "claim released <ask>".
 # @description The refusal reads the spool CLI's "hub refused: <token> (<detail>)"
 # @description (hubclient.HubError) and names the detail whole.
+# @description A seat that closed releases its claim (SPL-7619): an ask closed
+# @description "placed: <ID>@<box>" whose seat closed after that placement (this
+# @description box's retire record, else the hub's lane row of <ID>@<box> done
+# @description since) refuses no re-seat: "claim none". On 2026-12-10 a-620@sat
+# @description died at once on agy's quota, was closed and retired 5 min after
+# @description its placement, and its re-seat was refused twice by its ask.
+# @description A hub that does not answer the lane read proves nothing: refused.
 # @description Exit: 0 ok, none or released; 3 refused; 1 the hub could not judge.
 # @param ASK_ID (optional) - the ask id, or its first 8 hex digits
 # @param CLAIM_SLUG (optional) - the placement slug to find the ask by, when ASK_ID is unset
@@ -41,6 +48,7 @@ do_spl_spawn_claim() {
   if [[ -n "${ASK_ID:-}" ]]; then
     id="$(jq -r --arg w "$ASK_ID" '[.[] | select(.ask_id | startswith($w)) | .ask_id] | unique | if length == 1 then .[0] else "" end' <<<"$rows")"
     [[ -n "$id" ]] || { echo "claim none no single ask $ASK_ID on the hub"; return 0; }
+    spl_spawn_claim_seat_gone "$(jq -c --arg i "$id" '.[] | select(.ask_id == $i)' <<<"$rows")" && return 0
   else
     id="$(spl_spawn_claim_by_slug "$rows" "$CLAIM_SLUG")" || { local rc=$?; printf '%s\n' "$id"; return "$rc"; }
     [[ "$id" =~ ^[0-9a-f-]{36}$ ]] || { printf '%s\n' "$id"; return 0; }
@@ -68,11 +76,14 @@ spl_spawn_claim_by_slug() {  # ROWS SLUG
     0) ;;
     *) echo "claim none several open asks carry slug $2 ($(cut -c1-8 <<<"$open" | tr '\n' ' ')): pass SPAWN_ASK_ID to claim one"; return 0 ;;
   esac
-  recent="$(jq -r --arg s "$2" --argjson since "$(( $(date -u +%s) - mins * 60 ))" "$sel"' |
+  local last
+  last="$(jq -c --arg s "$2" --argjson since "$(( $(date -u +%s) - mins * 60 ))" "$sel"' |
     map(select(.state == "done" and ((.reason // "") | startswith("placed: "))
       and ((.updated_at // "" | sub("\\.[0-9]+"; "") | try fromdateiso8601 catch 0) >= $since)))
-    | sort_by(.updated_at) | last // empty | "\(.ask_id[0:8]) was already \(.reason) (closed by \(.closed_by // "?") at \(.updated_at))"' <<<"$1")"
-  if [[ -n "$recent" ]]; then
+    | sort_by(.updated_at) | last // empty' <<<"$1")"
+  [[ -z "$last" ]] || ! spl_spawn_claim_seat_gone "$last" || return 0
+  if [[ -n "$last" ]]; then
+    recent="$(jq -r '"\(.ask_id[0:8]) was already \(.reason) (closed by \(.closed_by // "?") at \(.updated_at))"' <<<"$last")"
     echo "claim refused ask $recent: not starting a second seat for slug $2 (a re-seat of a seat that died: SPAWN_ASK_CLAIM=0)"
     return 3
   fi
@@ -118,4 +129,35 @@ spl_spawn_claim_release() {  # ID BY ROW
   fi
   spl_spawn_q_op queue "$1" "$2" >/dev/null || return 1
   echo "claim released $1"
+}
+
+# ROW (an ask) closed "placed: <ID>@<box>" whose seat closed after it was
+# placed (SPL-7619): one "claim none" line and rc 0; else nothing and rc 1.
+# Evidence: this box's retire record of <ID> (registry.retired.tsv, column 6)
+# at or after the ask's updated_at, when <box> is this box; else the hub's
+# lane rows: one of <ID>@<box> done, updated at or after it, and none live.
+spl_spawn_claim_seat_gone() {  # ROW
+  local seat id box at ret ev="" lanes
+  [[ "$(jq -r '.state // ""' <<<"$1" 2>/dev/null)" == "done" ]] || return 1
+  seat="$(jq -r '.reason // ""' <<<"$1" | sed -n 's/^placed: \([a-z]-[0-9][0-9]*\)@\([a-z0-9][a-z0-9-]*\)\b.*$/\1@\2/p')"
+  [[ -n "$seat" ]] || return 1
+  id="${seat%@*}" box="${seat#*@}"
+  at="$(jq -r '.updated_at // "" | sub("\\.[0-9]+"; "") | try fromdateiso8601 catch 0' <<<"$1")"
+  [[ "$at" =~ ^[0-9]+$ ]] && (( at > 0 )) || return 1
+  if [[ "$box" == "${ASKS_BOX:-}" ]]; then
+    ret="$(awk -F'\t' -v i="$id" '$1 == i && $6 ~ /^[0-9]{8}T[0-9]{6}Z$/ { print $6 }' "$SPOOL_ROOT/registry.retired.tsv" 2>/dev/null | sort | tail -1)"
+    if [[ -n "$ret" ]]; then
+      ret="$(date -u -d "$(sed -E 's/^(....)(..)(..)T(..)(..)(..)Z$/\1-\2-\3T\4:\5:\6Z/' <<<"$ret")" +%s 2>/dev/null || echo 0)"
+      (( ret >= at )) && ev="retired at $(date -u -d "@$ret" +%FT%TZ) on this box"
+    fi
+  fi
+  if [[ -z "$ev" ]] && lanes="$(spl_lane_hub --fleet "$LANE_FLEET" 2>/dev/null)"; then
+    ev="$(jq -r --arg i "$id" --arg b "$box" --argjson at "$at" '
+      [.lanes[]? | select(.agent_id == $i and .agent_box == $b)] as $r
+      | if any($r[]; .state != "done") then empty else
+        ($r | map(select(.state == "done" and ((.updated_at // "" | sub("\\.[0-9]+"; "") | try fromdateiso8601 catch 0) >= $at)))
+        | sort_by(.updated_at) | last // empty | "its hub lane row is done since \(.updated_at)") end' <<<"$lanes" 2>/dev/null)"
+  fi
+  [[ -n "$ev" ]] || return 1
+  echo "claim none ask $(jq -r '.ask_id[0:8]' <<<"$1") placed $seat, which closed since ($ev): its claim is released, the re-seat goes on"
 }

@@ -25,6 +25,11 @@
 #      read it too
 #   9. a refusal on the far box (spawn-remote exit 16) is exit 16 here: no
 #      exit 8, no start here instead, so no caller retries it (R7 W3)
+#  10. SPL-7619: a seat that closed releases its claim: an ask placed to a
+#      seat retired since (this box's record) or whose hub lane row is done
+#      since lets its re-seat start, by slug and by id (RED before: refused,
+#      a-620@sat 2026-12-10); a seat still live, a row done BEFORE the
+#      placement, or a hub that does not answer still refuses
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.inc.sh"
 t_sandbox
@@ -44,6 +49,10 @@ cat >"$T_TMP/hub.py" <<'STUB'
 #!/usr/bin/env python3
 import json, os, sys, time
 a = sys.argv[1:]; op = a[1]; kv = {}; i = 2
+if a[0] == "lane":
+    lf = os.environ.get("LANE_FILE", "")
+    if os.environ.get("LANE_DOWN"): print("hub down", file=sys.stderr); sys.exit(1)
+    print(open(lf).read() if lf and os.path.exists(lf) else '{"fleet":"main","lanes":[]}'); sys.exit(0)
 while i < len(a):
     if a[i] == "--all": kv["all"] = True; i += 1
     else: kv[a[i][2:]] = a[i + 1]; i += 2
@@ -182,5 +191,46 @@ sw auto seat-four SPOOL_AGENT_ID=c-001 SPAWN_ASK_BY=c-001@box-a SPAWN_BOX= SPAWN
   SPAWN_BOX_PICK_CMD="echo pick=box-b reason=stub" SPAWN_REMOTE_CMD="$T_TMP/remote16"
 eq "9. a picked box refused it: exit 16" 16 "$RC"
 check "9. ... and it is not started here instead" bash -c '! grep -qE "^[a-z]-[0-9]+ %" "$1" && ! grep -q "starting here instead" "$1"' _ "$T_TMP/o"
+
+# ---- 10. a seat that closed releases its claim (SPL-7619) --------------------------
+# 2026-12-10: a-620@sat died on agy's quota at once; c-001 closed and retired it
+# 5 min after its placement, and its re-seat was refused twice by its ask.
+export LANE_FILE="$T_TMP/hub/lanes.json"
+placed() {  # ASK SLUG SEAT [UPDATED_AT]
+  hub_reset "$(row "$1" "agy:$2" "done")"
+  jq --arg r "placed: $3" --arg u "${4:-$(date -u -d '-10 minutes' +%FT%TZ)}" '.[0].closed_by = "c-001@box-a" | .[0].reason = $r | .[0].updated_at = $u' \
+    "$HUB_FILE" >"$HUB_FILE.new" && mv "$HUB_FILE.new" "$HUB_FILE"
+}
+lanes() { printf '{"fleet":"main","lanes":[%s]}\n' "$(IFS=,; echo "$*")" >"$LANE_FILE"; }
+lane() { printf '{"agent_id":"%s","agent_box":"%s","state":"%s","updated_at":"%s"}' "$1" "$2" "$3" "$4"; }
+NOW5="$(date -u -d '-5 minutes' +%FT%TZ)"
+placed "$A1" seat-dead a-620@box-b; lanes "$(lane a-620 box-b live "$NOW5")"
+sw c-361 seat-dead SPOOL_AGENT_ID=c-001 SPAWN_ASK_BY=c-001@box-a
+eq "10. CONTROL the placed seat is live (hub lane row live): still refused, exit 16" 16 "$RC"
+check "10. ... no seat" no_seat c-361
+lanes "$(lane a-620 box-b "done" "$NOW5")"
+sw c-362 seat-dead SPOOL_AGENT_ID=c-001 SPAWN_ASK_BY=c-001@box-a
+eq "10. RED CONTROL its hub lane row is done since the placement: the re-seat by slug starts, exit 0 (FAILs before: 16)" 0 "$RC"
+check "10. ... c-362 started" started c-362
+has "10. ... saying why" "spawn-window: ask 11111111 placed a-620@box-b, which closed since (its hub lane row is done since $NOW5)" "$(cat "$T_TMP/o")"
+placed "$A1" seat-dead a-620@box-b; lanes "$(lane a-620 box-b "done" "$NOW5")"
+sw c-363 "" SPOOL_AGENT_ID=c-001 SPAWN_ASK_BY=c-001@box-b SPAWN_ASK_ID="$A1"
+eq "10. RED CONTROL ... and by its ask id (the far box's serve): exit 0 (FAILs before: 16, ask_closed)" 0 "$RC"
+check "10. ... c-363 started" started c-363
+lanes "$(lane a-620 box-b "done" "$(date -u -d '-1 hour' +%FT%TZ)")"
+sw c-364 seat-dead SPOOL_AGENT_ID=c-001 SPAWN_ASK_BY=c-001@box-a
+eq "10. CONTROL a done row from BEFORE the placement (an older seat of that id): refused, exit 16" 16 "$RC"
+lanes "$(lane a-620 box-b "done" "$NOW5")"
+LANE_DOWN=1 sw c-365 seat-dead SPOOL_AGENT_ID=c-001 SPAWN_ASK_BY=c-001@box-a
+eq "10. CONTROL the hub does not answer the lane read: refused, exit 16" 16 "$RC"
+lanes
+placed "$A1" seat-dead a-621@box-a
+sw c-366 seat-dead SPOOL_AGENT_ID=c-001 SPAWN_ASK_BY=c-001@box-a
+eq "10. CONTROL a seat of this box with no retire record and no hub row: refused, exit 16" 16 "$RC"
+printf 'a-621\tagy\t%%9\t/x/a-621\t%s\t%s\tc-001\n' "$(date -u -d '-20 minutes' +%Y%m%dT%H%M%SZ)" "$(date -u -d '-5 minutes' +%Y%m%dT%H%M%SZ)" >>"$SPOOL_ROOT/registry.retired.tsv"
+sw c-367 seat-dead SPOOL_AGENT_ID=c-001 SPAWN_ASK_BY=c-001@box-a
+eq "10. RED CONTROL this box retired the seat since its placement: the re-seat starts, exit 0 (FAILs before: 16)" 0 "$RC"
+has "10. ... saying why" "which closed since (retired at" "$(cat "$T_TMP/o")"
+unset LANE_FILE
 
 t_done

@@ -34,6 +34,11 @@
 #   holds or already placed starts nothing there (exit 16, a failed reply
 #   "reason: spawn-window rc=16: ..."), and this request exits 16 too, so no
 #   caller retries it or starts it elsewhere (R7 W3).
+#   "claim: 0" carries SPAWN_ASK_CLAIM=0 (SPL-7619): the far spawn-window
+#   skips the claim too. Before, a re-seat of a seat that died, placed with
+#   SPAWN_ASK_CLAIM=0 on sat and served on tnk, was refused there by the
+#   dead seat's "placed:" ask (2026-12-10, a-620's ask 29ead68b, twice).
+#   Only the value 0 is sent and honoured; any other value is refused.
 #
 # SERVE (the receiver, one tick; the box user's crontab runs it every minute,
 # installed by do_spl_spawn_remote_install_cron):
@@ -152,6 +157,9 @@ valid_lane_fields() {  # TOPIC SCOPE FILES ; the reason on stderr
 valid_ask() {  # ASK ; the reason on stderr
   [[ -z "$1" || "$1" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] || { say "bad ask '$1' (a full ask uuid)"; return 1; }
 }
+valid_claim() {  # CLAIM ; the reason on stderr: empty, or 0 (skip the claim)
+  [[ -z "$1" || "$1" == 0 ]] || { say "bad claim '$1' (only 0)"; return 1; }
+}
 one_line() { printf '%s' "$1" | tr '\t\r\n' '   ' | tr -d '\000-\037\177'; }
 # Bytes, in any locale, and never half a character: the JSON step turns a broken
 # byte into 3 bytes of U+FFFD, which would put the scope back over the limit.
@@ -184,8 +192,9 @@ request() {
   scope="$(one_line "${SPAWN_LANE_SCOPE:-}" | cut_bytes 500)"
   files="$(one_line "${SPAWN_LANE_FILES:-}")"
   valid_lane_fields "$topic" "$scope" "$files" || exit 2
-  local ask="${SPAWN_ASK_ID:-}"
+  local ask="${SPAWN_ASK_ID:-}" claim=""
   valid_ask "$ask" || exit 2
+  [ "${SPAWN_ASK_CLAIM:-1}" != 0 ] || claim=0
   if [ -n "$brief" ]; then
     [ -r "$brief" ] || { say "cannot read brief $brief"; exit 2; }
   fi
@@ -198,7 +207,7 @@ request() {
     printf '%s\n' "$MAGIC_REQ" \
       "(For spawn-remote.sh --serve on this machine, not for the agent reading it: do not act on it, ack it.)" \
       "kind: $kind" "title: $title" "workdir: $workdir" "slug: $slug" ${expires:+"$expires"} \
-      ${topic:+"topic: $topic"} ${scope:+"scope: $scope"} ${files:+"files: $files"} ${ask:+"ask: $ask"} "---"
+      ${topic:+"topic: $topic"} ${scope:+"scope: $scope"} ${files:+"files: $files"} ${ask:+"ask: $ask"} ${claim:+"claim: $claim"} "---"
     if [ -n "$brief" ]; then cat -- "$brief"; fi
   } >"$tmp"
   task="$(python3 -c 'import uuid; print(uuid.uuid4())')" || { rm -f "$tmp"; exit 3; }
@@ -306,7 +315,7 @@ read_msg_fields() {  # INBOX_ID FILE
 
 handle() {  # INBOX_ID FILE
   local me="$1" f="$2" msg from task body holder kind title workdir slug brief out rc id pane reason requester expires retry
-  local topic scope files ask started warn lane _M_MSG _M_FROM _M_TASK _M_BODY
+  local topic scope files ask claim started warn lane _M_MSG _M_FROM _M_TASK _M_BODY
   read_msg_fields "$me" "$f" || return 0
   msg="$_M_MSG" from="$_M_FROM" task="$_M_TASK" body="$_M_BODY"
   grep -qxF -- "$msg" "$STATE/seen" 2>/dev/null && return 0
@@ -321,8 +330,8 @@ handle() {  # INBOX_ID FILE
   kind="$(req_field "$body" kind)" title="$(req_field "$body" title)"
   workdir="$(req_field "$body" workdir)" slug="$(req_field "$body" slug)"
   topic="$(req_field "$body" topic)" scope="$(req_field "$body" scope)" files="$(req_field "$body" files)"
-  ask="$(req_field "$body" ask)"
-  if ! reason="$({ valid_args "$kind" "$title" "$workdir" "$slug" && valid_lane_fields "$topic" "$scope" "$files" && valid_ask "$ask"; } 2>&1)" || [ ! -d "$workdir" ]; then
+  ask="$(req_field "$body" ask)" claim="$(req_field "$body" claim)"
+  if ! reason="$({ valid_args "$kind" "$title" "$workdir" "$slug" && valid_lane_fields "$topic" "$scope" "$files" && valid_ask "$ask" && valid_claim "$claim"; } 2>&1)" || [ ! -d "$workdir" ]; then
     reason="${reason:-workdir $workdir is not a directory on this machine}"
     log_line REJECTED "$msg" "$from" "$reason"
     reply "$me" "$from" "$task" refused "reason: ${reason#spawn-remote: }"
@@ -359,7 +368,7 @@ handle() {  # INBOX_ID FILE
     return 0
   fi
   lane=("SPAWN_REQUESTER=$requester" ${topic:+"SPAWN_LANE_TOPIC=$topic"} ${scope:+"SPAWN_LANE_SCOPE=$scope"} ${files:+"SPAWN_LANE_FILES=$files"}
-    "SPAWN_ASK_BY=$(qualify "$from")" ${ask:+"SPAWN_ASK_ID=$ask"})
+    "SPAWN_ASK_BY=$(qualify "$from")" ${ask:+"SPAWN_ASK_ID=$ask"} ${claim:+"SPAWN_ASK_CLAIM=$claim"})
   started="$(date +%s)"
   if [ -n "${SPAWN_REMOTE_WINDOW_CMD:-}" ]; then
     # shellcheck disable=SC2086 # a command line, split on purpose

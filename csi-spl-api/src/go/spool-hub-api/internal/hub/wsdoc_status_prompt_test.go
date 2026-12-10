@@ -35,6 +35,9 @@ func seedPromptDoc(t *testing.T, e *env, tid, actor, restricted, title, heading,
 		if err != nil {
 			t.Fatalf("DocCreate(%s): %v", tid, err)
 		}
+		t.Cleanup(func() {
+			_, _ = pg.DocDelete(ctx, tid, docID, 0)
+		})
 		rev := int64(1)
 		if heading != "" || body != "" || codeSrc != "" {
 			attrs := ""
@@ -74,11 +77,21 @@ func seedPromptDoc(t *testing.T, e *env, tid, actor, restricted, title, heading,
 	return docID, rev
 }
 
-func statusPromptEnv(t *testing.T) (e *env, op, ws, other string, opDev, wsDev, wsDev2, otherDev string) {
+type statusPromptFixture struct {
+	e                                       *env
+	op, ws, other, demo                     string
+	opDev, wsDev, wsDev2, otherDev          string
+	demoVisitor, demoOutside, demoDeveloper string
+}
+
+func statusPromptEnv(t *testing.T) statusPromptFixture {
 	t.Helper()
-	op, ws, other = newTenantID("op"), newTenantID("ws"), newTenantID("ot")
-	e = rbacEnv(t, func(o *hub.Options) { o.OperatorTenant = op })
-	for _, id := range []string{op, ws, other} {
+	op, ws, other, demo := newTenantID("op"), newTenantID("ws"), newTenantID("ot"), newTenantID("dm")
+	e := rbacEnv(t, func(o *hub.Options) {
+		o.OperatorTenant = op
+		o.DemoWorkspace = demo
+	})
+	for _, id := range []string{op, ws, other, demo} {
 		pub, _, _ := ed25519.GenerateKey(nil)
 		if err := e.st.CreateTenant(context.Background(), store.Tenant{ID: id, RootPubKey: pub}); err != nil {
 			t.Fatal(err)
@@ -95,22 +108,44 @@ func statusPromptEnv(t *testing.T) (e *env, op, ws, other string, opDev, wsDev, 
 			op = cur
 		}
 	}
-	opDev = seat(t, e, op, rbac.Developer)
-	wsDev = seat(t, e, ws, rbac.Developer)
-	wsDev2 = seat(t, e, ws, rbac.Developer)
-	otherDev = seat(t, e, other, rbac.Developer)
-	return
+	return statusPromptFixture{
+		e:             e,
+		op:            op,
+		ws:            ws,
+		other:         other,
+		demo:          demo,
+		opDev:         seat(t, e, op, rbac.Developer),
+		wsDev:         seat(t, e, ws, rbac.Developer),
+		wsDev2:        seat(t, e, ws, rbac.Developer),
+		otherDev:      seat(t, e, other, rbac.Developer),
+		demoVisitor:   seat(t, e, demo, rbac.DemoUser),
+		demoOutside:   seat(t, e, ws, rbac.DemoUser),
+		demoDeveloper: seat(t, e, demo, rbac.Developer),
+	}
+}
+
+func assertDemoBuiltInOnly(t *testing.T, f statusPromptFixture, label string) {
+	t.Helper()
+	code, out := call(t, f.e, f.demo, http.MethodGet, statusPromptAPI, f.demoVisitor, nil)
+	if code != http.StatusOK || dtStr(out, "source") != "built-in" || dtStr(out, "doc") != "" || dtStr(out, "text") != hub.StatusPromptDefaultText {
+		t.Fatalf("demo visitor (%s): %d %v, want 200 built-in (never operator copy)", label, code, out)
+	}
+	if code, _ := call(t, f.e, f.ws, http.MethodGet, statusPromptAPI, f.demoOutside, nil); code != http.StatusForbidden {
+		t.Fatalf("demo visitor outside demo workspace (%s): %d, want 403", label, code)
+	}
 }
 
 // TestStatusPromptResolution exercises GET /v1/workspace/doctree/status-prompt
 // on both store.Memory and store.Postgres: built-in fallback, operator
-// workspace fallback, own workspace wins, two copies refused, empty own doc
-// refused, RLS / human_lock isolation, and read-only behaviour.
+// workspace fallback, demo workspace isolation (never reads operator copy),
+// own workspace wins, two copies refused, empty own doc refused, RLS /
+// human_lock isolation, and read-only behaviour.
 func TestStatusPromptResolution(t *testing.T) {
-	e, op, ws, other, opDev, wsDev, wsDev2, otherDev := statusPromptEnv(t)
+	f := statusPromptEnv(t)
+	e, op, ws, other := f.e, f.op, f.ws, f.other
+	opDev, wsDev, wsDev2, otherDev := f.opDev, f.wsDev, f.wsDev2, f.otherDev
 
-	// Guard: if the shared Postgres DB already has a status prompt in op from another test,
-	// we only run the empty-operator built-in assertion when op has 0 copies.
+	// No status prompt doc in ws or op -> built-in default.
 	code0, out0 := call(t, e, ws, http.MethodGet, statusPromptAPI, wsDev, nil)
 	if code0 != http.StatusOK || dtStr(out0, "source") != "built-in" || dtStr(out0, "doc") != "" || dtStr(out0, "text") != hub.StatusPromptDefaultText {
 		t.Fatalf("no doc anywhere: %d %v, want 200 built-in", code0, out0)
@@ -144,6 +179,10 @@ func TestStatusPromptResolution(t *testing.T) {
 	if text := dtStr(out, "text"); !strings.Contains(text, "Check operator status.") || !strings.Contains(text, "```text\necho ok\n```") {
 		t.Fatalf("operator fallback text = %q", text)
 	}
+
+	// W1: a demo visitor in the demo workspace NEVER reads the operator workspace's copy
+	// (built-in only when the demo workspace has no copy of its own).
+	assertDemoBuiltInOnly(t, f, "1 operator doc")
 
 	// Read-only check: ws still has 0 docs of its own.
 	if st, ok := e.st.(store.StatusPromptStore); ok {
@@ -207,5 +246,14 @@ func TestStatusPromptResolution(t *testing.T) {
 	code, out = call(t, e, wsOpDup, http.MethodGet, statusPromptAPI, odDev, nil)
 	if code != http.StatusConflict || dtStr(out, "error") != "prompt_ambiguous" {
 		t.Fatalf("two unlocked copies in operator: %d %v, want 409 prompt_ambiguous", code, out)
+	}
+
+	// Demo workspace stays on built-in even when operator has 2 copies (never probes operator),
+	// and still sees its own copy if the demo workspace defines one.
+	assertDemoBuiltInOnly(t, f, "2 operator docs")
+	demoDoc, demoRev := seedPromptDoc(t, e, f.demo, f.demoDeveloper, "", store.StatusPromptDocTitle, "Demo", "Demo workspace own prompt.\n", "")
+	code, out = call(t, e, f.demo, http.MethodGet, statusPromptAPI, f.demoVisitor, nil)
+	if code != http.StatusOK || dtStr(out, "source") != "workspace" || dtStr(out, "doc") != demoDoc || dtNum(out, "rev") != demoRev {
+		t.Fatalf("demo own doc: %d %v, want 200 workspace doc=%s rev=%d", code, out, demoDoc, demoRev)
 	}
 }

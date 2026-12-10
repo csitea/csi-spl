@@ -9,6 +9,8 @@ RESTORE_KIND=claude
 RESTORE_ID_PREFIX=CLE
 RESTORE_BIN_VAR=CLAUDE_BIN
 RESTORE_KICK_FLAG=
+# shellcheck disable=SC2034  # read by restore-core.inc.sh: lifetime/extra-flags (SPL-7686)
+RESTORE_EXTRA_FLAGS_KEEP=1
 RESTORE_KICK_MODE=prompt
 restore_args() { printf "%s" "--resume $1"; }
 RESTORE_ARGS=restore_args

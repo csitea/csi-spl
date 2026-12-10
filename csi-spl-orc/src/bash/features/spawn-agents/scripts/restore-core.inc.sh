@@ -34,6 +34,9 @@
 #   RESTORE_EXEC_PREFIX words before spool-harness and the CLI, as spawn's
 #                       SPAWN_EXEC_PREFIX (mistral: env -u MISTRAL_API_KEY ...)
 #   RESTORE_EXTRA_FLAGS flags after the permission flags (mistral: --max-price N)
+#   RESTORE_EXTRA_FLAGS_KEEP 1: an unset RESTORE_EXTRA_FLAGS is read from the
+#                       seat's record <spool root>/<id>/lifetime/extra-flags,
+#                       which its spawn wrote (claude: --mcp-config <file>, SPL-7686)
 #   RESTORE_UMASK       the CLI's umask, passed as spool-harness --umask (qwen: 077)
 #   RESTORE_NOBRIEF_CLAUSE the brief sentence of a brief-mode kick given no
 #                       brief file (mistral: re-read the session's first message)
@@ -163,6 +166,13 @@ _rs_write_model() {  # ID
   printf '%s\n' "${RS_MODEL:-cli-default}" 2>/dev/null > "$SPOOL_ROOT/$1/lifetime/model.txt" || true
 }
 
+# _rs_extra_flags ID: RESTORE_EXTRA_FLAGS_KEEP=1 and none set: the seat's
+# recorded extra flags (lifetime/extra-flags, SPL-7686); a refused record fails.
+_rs_extra_flags() {  # ID
+  [ "${RESTORE_EXTRA_FLAGS_KEEP:-0}" = 1 ] && [ -z "${RESTORE_EXTRA_FLAGS:-}" ] || return 0
+  RESTORE_EXTRA_FLAGS="$(spool_extra_flags_read "$1")" || _rs_fail "the recorded extra flags of $1 ($(spool_extra_flags_file "$1")) are refused (above)"
+}
+
 restore_main() {
   local title="${1:-}" rundir="${2:-}" sid="${3:-}" arg4="${4:-}" bin_var bin branch kick="" kick_esc kick_file display cur args cmd stub pane sock pane_env fresh=""
   SPOOL_ENV_NO_BINS=0 spool_env_resolve
@@ -171,6 +181,7 @@ restore_main() {
   [ "$sid" = - ] && [ "${RESTORE_SID_FRESH:-0}" = 1 ] && { sid=""; fresh=1; }
   [ "$sid" = - ] && [ "${RESTORE_SID_OPTIONAL:-0}" = 1 ] && sid=""
   [ -n "$sid" ] || [ "${RESTORE_SID_OPTIONAL:-0}" = 1 ] || [ -n "$fresh" ] || _rs_fail "a session id is required"
+  _rs_extra_flags "$title"
   pane_env="${RESTORE_ID_PREFIX:-${RESTORE_KIND^^}}"
   bin_var="$RESTORE_BIN_VAR"; bin="${!bin_var:-$RESTORE_KIND}"
   branch="$(git -C "$rundir" rev-parse --abbrev-ref HEAD 2>/dev/null || true)"

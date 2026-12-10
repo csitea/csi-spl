@@ -738,6 +738,34 @@ spool_claude_perm_flags() {  # [KIND]   default claude
   esac
 }
 
+# A claude seat's extra launch flags (SPL-7686), e.g. an owner-Chrome seat's
+# --mcp-config <file>: given once at the spawn (SPAWN_CLAUDE_EXTRA_FLAGS),
+# recorded in <spool root>/<id>/lifetime/extra-flags, and read back by the
+# rotation (a SPAWN_REUSE_ID=1 spawn) and by restore-claude*.sh, so the seat
+# comes back with them. They go after the permission flags and are split into
+# words by the launch shell: only plain words pass (no quote, $, `, ;, |, &),
+# and never a permission flag (the fleet's one mode is spool_claude_perm_flags').
+SPOOL_EXTRA_FLAGS_RX='^[A-Za-z0-9 ._/=:,@+-]{0,400}$'
+spool_extra_flags_ok() {  # FLAGS -> 0 ok, 1 refused (the reason on stderr)
+  [[ "$1" =~ $SPOOL_EXTRA_FLAGS_RX ]] || { echo "spool-env: extra flags '${1}' hold a character other than [A-Za-z0-9 ._/=:,@+-] (or are over 400)" >&2; return 1; }
+  case " $1 " in *" --permission-mode"*|*" --dangerously"*|*" --allow-dangerously"*)
+    echo "spool-env: extra flags '${1}' carry a permission flag: the fleet's only mode is $(spool_claude_perm_flags claude)" >&2; return 1 ;;
+  esac
+}
+
+spool_extra_flags_file() { printf '%s' "${SPOOL_ROOT}/$1/lifetime/extra-flags"; }  # ID
+
+# spool_extra_flags_read ID: the recorded flags (one line), or nothing; exit 1
+# when the record exists but fails spool_extra_flags_ok.
+spool_extra_flags_read() {  # ID
+  local f v
+  f="$(spool_extra_flags_file "$1")"
+  [ -s "$f" ] || return 0
+  v="$(head -n1 "$f" 2>/dev/null)"
+  spool_extra_flags_ok "$v" || return 1
+  printf '%s' "$v"
+}
+
 # The model syntax of spec 184 7.1.2: anything else never reaches a command
 # line (no quote, no space, so the single quotes of spool_model_args hold).
 SPOOL_MODEL_RX='^[A-Za-z0-9._:/-]{1,80}$'

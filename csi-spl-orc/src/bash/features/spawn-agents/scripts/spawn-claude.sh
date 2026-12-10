@@ -8,9 +8,13 @@
 # Usage: spawn-claude.sh <TITLE> <WORKDIR> [BRIEF_FILE] [SLUG]
 #   TITLE is a spool agent id with the CLE- prefix, e.g. CLE-07.
 #   SPAWN_DRY_RUN=1 prints the plan instead of launching.
+#   SPAWN_CLAUDE_EXTRA_FLAGS='--mcp-config <file>' adds the seat's own flags
+#   after the permission flag; a rotation and a restore keep them (SPL-7686).
 set -uo pipefail
 SPAWN_ADAPTER="${BASH_SOURCE[0]}"
 SPAWN_KIND=claude
+# shellcheck disable=SC2034  # read by spawn-core.inc.sh
+SPAWN_EXTRA_FLAGS_VAR=SPAWN_CLAUDE_EXTRA_FLAGS
 SPAWN_ID_PREFIX=CLE
 SPAWN_BIN_VAR=CLAUDE_BIN
 SPAWN_NAME_FLAG=--name

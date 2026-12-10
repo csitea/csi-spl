@@ -47,6 +47,11 @@
 #                        (so the harness still sees the CLI as its command), and
 #                        in the resume stub (mistral: env -u MISTRAL_API_KEY ...)
 #   SPAWN_EXTRA_FLAGS    flags after the permission flags (mistral: --max-price N)
+#   SPAWN_EXTRA_FLAGS_VAR the env a caller gives a seat's own extra flags in
+#                        (claude: SPAWN_CLAUDE_EXTRA_FLAGS, e.g. --mcp-config
+#                        <file>, SPL-7686); they become SPAWN_EXTRA_FLAGS, are
+#                        recorded in lifetime/extra-flags, and a respawn
+#                        (SPAWN_REUSE_ID=1: a rotation) given none reads them back
 #   SPAWN_UMASK          the CLI's umask (spool-harness --umask, and the restore
 #                        stub), or unset for the harness's 0002 (qwen: 077)
 #   spawn_teardown_how   function: closing step (8) of the seed, in place of
@@ -729,6 +734,34 @@ _spawn_model_record() {
   _sp_plan model "${m} -> ${f}"
 }
 
+# The seat's own extra flags (SPAWN_EXTRA_FLAGS_VAR, SPL-7686): the caller's,
+# else on a respawn (SPAWN_REUSE_ID=1, a rotation) the recorded ones, so a
+# rotated seat keeps e.g. its --mcp-config. A refused value fails the start:
+# starting without them is the defect this fixes. No var: nothing changes.
+_spawn_extra_flags() {
+  local v
+  [ -n "${SPAWN_EXTRA_FLAGS_VAR:-}" ] || return 0
+  v="${!SPAWN_EXTRA_FLAGS_VAR:-}"
+  if [ -z "$v" ] && [ "${SPAWN_REUSE_ID:-0}" = 1 ]; then
+    v="$(spool_extra_flags_read "$TITLE")" || _sp_fail "the recorded extra flags of ${TITLE} ($(spool_extra_flags_file "$TITLE")) are refused (above)"
+  fi
+  spool_extra_flags_ok "$v" || _sp_fail "${SPAWN_EXTRA_FLAGS_VAR} refused (above)"
+  SPAWN_EXTRA_FLAGS="$v"
+}
+
+# lifetime/extra-flags: the flags this start used, or no file when none. A
+# failed write is one WARN, never a failed spawn.
+_spawn_extra_flags_record() {
+  local f
+  [ -n "${SPAWN_EXTRA_FLAGS_VAR:-}" ] || return 0
+  f="$(spool_extra_flags_file "$TITLE")"
+  _sp_plan extraflags "${SPAWN_EXTRA_FLAGS:-<none>} -> ${f}"
+  _sp_live || return 0
+  if [ -z "${SPAWN_EXTRA_FLAGS:-}" ]; then rm -f "$f" 2>/dev/null || true; return 0; fi
+  { mkdir -p "${f%/*}" && printf '%s\n' "$SPAWN_EXTRA_FLAGS" >"$f" && chmod 0664 "$f"; } 2>/dev/null ||
+    echo "WARN: ${TITLE}: ${f} not written (extra flags ${SPAWN_EXTRA_FLAGS})" >&2
+}
+
 # Step 1 of spawn_main: refuse a test sandbox, resolve the spool env, the
 # permission flags and the identity, and validate TITLE and WORKDIR.
 spawn_guards_env() {
@@ -772,6 +805,7 @@ spawn_guards_env() {
     SPAWN_REQUESTER="$(spool_spawn_gate)" || exit $?
   fi
 
+  _spawn_extra_flags
   _spawn_model_words
   _sp_plan adapter "kind=${SPAWN_KIND} prefix=${SPAWN_ID_PREFIX:-<none>} bin=${SPAWN_BIN} name-flag=${SPAWN_NAME_FLAG:-<none>} prompt-flag=${SPAWN_PROMPT_FLAG:-<positional>} resume=${SPAWN_RESUME_FLAG} <${SPAWN_RESUME_ID}> continue=${SPAWN_CONTINUE_FLAG} perm=${SPAWN_PERM_FLAGS}${SPAWN_EXTRA_FLAGS:+ extra=${SPAWN_EXTRA_FLAGS}}${SPAWN_EXEC_PREFIX:+ exec-prefix=${SPAWN_EXEC_PREFIX}} model=${SPAWN_MODEL_USED:-cli-default}"
   _sp_plan run-as "$(spool_agent_cmd_text) (SPOOL_RUN_AS_AGENT=${SPOOL_RUN_AS_AGENT})"
@@ -916,6 +950,7 @@ spawn_launch_session() {
   LAUNCH="export ${_sp_pane_env}_TMUX_PANE='${PANE}' ${_sp_pane_env}_TMUX_SOCK='${SOCK}' SPOOL_ROOT='${SPOOL_ROOT}' SPOOL_AGENT_ID='${TITLE}' ${SPOOL_CLI_ENV}${_sp_cfg_env}; cd '${RUNDIR}' && exec ${SPAWN_EXEC_PREFIX:+${SPAWN_EXEC_PREFIX} }bash '${SPAWN_SCRIPTS_DIR}/spool-harness.sh' --as '${TITLE}' --mirror ${SPAWN_UMASK:+--umask '${SPAWN_UMASK}' }-- '${SPAWN_BIN}' ${_sp_name_args}${SPAWN_PERM_FLAGS}${SPAWN_EXTRA_FLAGS:+ ${SPAWN_EXTRA_FLAGS}}${SPAWN_MODEL_FLAGS}${_sp_prompt_args}"
 
   _spawn_model_record
+  _spawn_extra_flags_record
 
   if ! _sp_live; then
     _sp_plan launch "$(spool_agent_cmd_text) -c \"${LAUNCH}\""

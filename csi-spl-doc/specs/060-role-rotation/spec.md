@@ -2,7 +2,7 @@
 
 Status: **specified** (2026-10-02, CLE-77941). Being built in two lanes:
 orchestrator rotation CLE-77939, dispatcher rotation CLE-77940.
-Version: 1.3 (change log: section 11).
+Version: 1.4 (change log: section 11).
 Plan: [plan.md](plan.md). Tasks: [tasks.md](tasks.md).
 Related: [SPEC-spool-fleet-roles.md](../../doc/md/SPEC-spool-fleet-roles.md)
 (the roles, the leases, the ask book), [058 the fleet on many machines](../058-multi-machine-fleet/spec.md)
@@ -600,6 +600,17 @@ is never rewritten to swap `LEASE_MASTER` and `LEASE_FAILOVER`:
 - **FR-063** `do_spl_rotate_status` shows the flags the live role sessions
   actually carry (from `/proc/<pid>/cmdline`), so anyone can see whether R4
   is in force.
+- **FR-064** (SPL-7686) A claude seat's own extra flags, e.g. an
+  owner-Chrome seat's `--mcp-config <file>`, are given once at the spawn:
+  `SPAWN_CLAUDE_EXTRA_FLAGS='--mcp-config <file>'` to `spawn-window.sh claude`
+  (or `spawn-claude.sh`). The spawn puts them after the permission flag and
+  records them in `<spool root>/<id>/lifetime/extra-flags`; a rotation (a
+  `SPAWN_REUSE_ID=1` spawn given none) and `restore-claude.sh` /
+  `restore-claude-plain.sh` read that record back, so the seat keeps them.
+  Only plain words pass (`[A-Za-z0-9 ._/=:,@+-]`), never a permission flag:
+  the permission flag stays FR-061's alone. A seat started by hand before
+  this has no record: write the one line to its `lifetime/extra-flags`
+  before its next rotation or restore. Test: `test-spawn-extra-flags.sh`.
 
 ### 4.8 Mechanical, observable, alerting
 
@@ -977,5 +988,6 @@ seconds as SPAWN.
 | 1.1 | 2026-11-04 | R8, FR-047 (SPL-4807): a standby machine's orchestrator is refreshed in place once it is 2 h old; FR-010 gate 3, FR-044 and FR-053 follow |
 | 1.2 | 2026-11-05 | FR-047 (SPL-4878): the standby keys are kept in the orch ctx, so a resumed refresh or re-seat logs no `lease-moved`; case 25 tests the failover branch of the standby gate |
 | 1.3 | 2026-11-27 | FR-013a (SPL-6615): the start check written down; an `auth/login` start in the shared-credential refresh gap waits for the healed credential and respawns once; the dialog FAIL logs the screen |
+| 1.4 | 2026-12-10 | FR-064 (SPL-7686): a claude seat's extra launch flags (`--mcp-config`) are recorded at the spawn and kept by the rotation and the restore |
 
 <!-- last-edit: 2026-10-02T04:40:00Z — CLE-77941 -->

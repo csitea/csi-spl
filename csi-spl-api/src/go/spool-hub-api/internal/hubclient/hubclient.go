@@ -189,6 +189,11 @@ type Client struct {
 	SigninRelay SigninRelayer
 	signinSeen  signinSeen
 
+	// revokeMu serialises local revoke scans across socket rolls on this
+	// Client; revokeRun (tests only) overrides spool.Store.RevokeContext.
+	revokeMu  sync.Mutex
+	revokeRun func(ctx context.Context, msgIDs []string) (int, error)
+
 	dropMu    sync.Mutex
 	stopSince map[string]time.Time // agent -> first report that it does not run
 
@@ -402,6 +407,12 @@ type Session struct {
 	// concurrently (submit.go). Held across the write AND the wait, which is
 	// what makes the reply a caller gets the reply it asked for.
 	smu sync.Mutex
+
+	// revokeMu guards the per-session FIFO queue of TRevoke frames drained off
+	// readLoop (revoke.go), keeping the websocket reader free for keepalive pongs.
+	revokeMu    sync.Mutex
+	revokeQueue []wire.Frame
+	revokeBusy  bool
 }
 
 // Dial connects, answers the hub's challenge and waits for welcome. For

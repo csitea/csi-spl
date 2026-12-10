@@ -5,6 +5,7 @@
 package spool
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -36,6 +37,9 @@ type Store struct {
 	clock   func() time.Time
 	warn    io.Writer
 	fromBox string
+	// onRevokeRead, when set (tests), is called before Revoke reads a message
+	// file from disk to inspect its msg_id.
+	onRevokeRead func(path string)
 }
 
 // now reads s.clock, or time.Now when no clock is set.
@@ -70,6 +74,9 @@ const (
 	// boxRevoked holds retracted local copies under <root>/<id>/revoked/<subdir>/
 	// (spec 195 D5). Kept out of allBoxes so Recv and Tail never read it.
 	boxRevoked = "revoked"
+	// retiredDir holds retired agent trees (<root>/.retired/<id>.<utc>/) whose
+	// boxes Revoke also retracts so no local copy remains outside revoked/.
+	retiredDir = ".retired"
 )
 
 var allBoxes = []string{boxInbox, boxOutbox, boxArchive}
@@ -643,17 +650,24 @@ func hasRevokedCopy(root, id, name string) bool {
 }
 
 // Revoke moves every local copy of each message id in msgIDs under SpoolRoot
-// and (when set and distinct) FleetRoot from <root>/<agent>/<subdir>/<file>
-// into <root>/<agent>/revoked/<subdir>/<file>, where <subdir> is inbox,
-// outbox or archive (spec 195 D5). Already-moved copies are skipped.
+// and (when set and distinct) FleetRoot — including <root>/.retired/<entry>/ —
+// from <agentDir>/<subdir>/<file> into <agentDir>/revoked/<subdir>/<file>,
+// where <subdir> is inbox, outbox or archive (spec 195 D5). Already-moved
+// copies are skipped.
 func (s *Store) Revoke(msgIDs []string) (int, error) {
-	want := revokeIDSet(msgIDs)
-	if len(want) == 0 {
+	return s.RevokeContext(context.Background(), msgIDs)
+}
+
+// RevokeContext is Revoke bound to ctx: stops between directories when ctx is
+// cancelled so a closing session does not linger on a large spool tree.
+func (s *Store) RevokeContext(ctx context.Context, msgIDs []string) (int, error) {
+	want := buildRevokeTargets(msgIDs)
+	if len(want.ids) == 0 {
 		return 0, nil
 	}
 	moved := 0
 	for _, root := range s.revokeRoots() {
-		n, err := s.revokeInRoot(root, want)
+		n, err := s.revokeInRoot(ctx, root, want)
 		moved += n
 		if err != nil {
 			return moved, err
@@ -662,14 +676,57 @@ func (s *Store) Revoke(msgIDs []string) (int, error) {
 	return moved, nil
 }
 
-func revokeIDSet(ids []string) map[string]bool {
-	want := make(map[string]bool, len(ids))
+type revokeTargets struct {
+	ids   map[string]bool
+	frags map[string]bool
+}
+
+func buildRevokeTargets(ids []string) revokeTargets {
+	t := revokeTargets{
+		ids:   make(map[string]bool, len(ids)),
+		frags: make(map[string]bool, len(ids)),
+	}
 	for _, id := range ids {
-		if id != "" {
-			want[id] = true
+		if id == "" {
+			continue
+		}
+		t.ids[id] = true
+		frag := id
+		if len(frag) > 8 {
+			frag = frag[:8]
+		}
+		t.frags[frag] = true
+	}
+	return t
+}
+
+// jsonNameHexFrag extracts the 8-hex-char msg_id prefix from a standard
+// msg.Filename ("...-<8hex>.json"). Non-standard .json names (or .md files)
+// return ("", false) so Revoke falls back to reading them from disk.
+func jsonNameHexFrag(name string) (string, bool) {
+	const suffixLen = 1 + 8 + len(".json")
+	if len(name) <= suffixLen || !strings.HasSuffix(name, ".json") {
+		return "", false
+	}
+	dash := len(name) - suffixLen
+	if name[dash] != '-' {
+		return "", false
+	}
+	frag := name[dash+1 : dash+9]
+	for i := 0; i < 8; i++ {
+		c := frag[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return "", false
 		}
 	}
-	return want
+	return frag, true
+}
+
+// retiredDirID maps a <root>/.retired entry ("<ID>.<utc>[.<n>]" or
+// "<ID>@<box>.<utc>[.<n>]") to the agent id it belonged to.
+func retiredDirID(name string) (string, bool) {
+	head, _, _ := strings.Cut(name, ".")
+	return AgentDirID(head)
 }
 
 func (s *Store) revokeRoots() []string {
@@ -680,7 +737,10 @@ func (s *Store) revokeRoots() []string {
 	return roots
 }
 
-func (s *Store) revokeInRoot(root string, want map[string]bool) (int, error) {
+func (s *Store) revokeInRoot(ctx context.Context, root string, want revokeTargets) (int, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
 	agents, err := os.ReadDir(root)
 	if errors.Is(err, fs.ErrNotExist) {
 		return 0, nil
@@ -694,7 +754,39 @@ func (s *Store) revokeInRoot(root string, want map[string]bool) (int, error) {
 		if !ok || !a.IsDir() {
 			continue
 		}
-		n, err := s.revokeAgent(filepath.Join(root, a.Name()), id, want)
+		n, err := s.revokeAgent(ctx, filepath.Join(root, a.Name()), id, want)
+		moved += n
+		if err != nil {
+			return moved, err
+		}
+	}
+	n, err := s.revokeRetired(ctx, filepath.Join(root, retiredDir), want)
+	moved += n
+	return moved, err
+}
+
+func (s *Store) revokeRetired(ctx context.Context, dir string, want revokeTargets) (int, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return 0, nil
+	}
+	if errors.Is(err, fs.ErrPermission) {
+		fmt.Fprintf(s.warnOut(), "spool revoke: skipping unreadable dir %s: %v\n", dir, err)
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	moved := 0
+	for _, e := range entries {
+		id, ok := retiredDirID(e.Name())
+		if !ok || !e.IsDir() {
+			continue
+		}
+		n, err := s.revokeAgent(ctx, filepath.Join(dir, e.Name()), id, want)
 		moved += n
 		if err != nil {
 			return moved, err
@@ -703,9 +795,12 @@ func (s *Store) revokeInRoot(root string, want map[string]bool) (int, error) {
 	return moved, nil
 }
 
-func (s *Store) revokeAgent(agentDir, owner string, want map[string]bool) (int, error) {
+func (s *Store) revokeAgent(ctx context.Context, agentDir, owner string, want revokeTargets) (int, error) {
 	moved := 0
 	for _, box := range allBoxes {
+		if err := ctx.Err(); err != nil {
+			return moved, err
+		}
 		n, err := s.revokeBox(agentDir, owner, box, want)
 		moved += n
 		if err != nil {
@@ -715,10 +810,14 @@ func (s *Store) revokeAgent(agentDir, owner string, want map[string]bool) (int, 
 	return moved, nil
 }
 
-func (s *Store) revokeBox(agentDir, owner, box string, want map[string]bool) (int, error) {
+func (s *Store) revokeBox(agentDir, owner, box string, want revokeTargets) (int, error) {
 	srcDir := filepath.Join(agentDir, box)
 	entries, err := os.ReadDir(srcDir)
 	if errors.Is(err, fs.ErrNotExist) {
+		return 0, nil
+	}
+	if errors.Is(err, fs.ErrPermission) {
+		fmt.Fprintf(s.warnOut(), "spool revoke: skipping unreadable dir %s: %v\n", srcDir, err)
 		return 0, nil
 	}
 	if err != nil {
@@ -729,12 +828,16 @@ func (s *Store) revokeBox(agentDir, owner, box string, want map[string]bool) (in
 		if !isMessageFile(e) {
 			continue
 		}
-		src := filepath.Join(srcDir, e.Name())
-		id, ok := s.fileMsgID(src, owner)
-		if !ok || !want[id] {
+		name := e.Name()
+		if frag, ok := jsonNameHexFrag(name); ok && !want.frags[frag] {
 			continue
 		}
-		dst := filepath.Join(agentDir, boxRevoked, box, e.Name())
+		src := filepath.Join(srcDir, name)
+		id, ok := s.fileMsgID(src, owner)
+		if !ok || !want.ids[id] {
+			continue
+		}
+		dst := filepath.Join(agentDir, boxRevoked, box, name)
 		if err := atomicMove(src, dst); err != nil {
 			if errors.Is(err, fs.ErrNotExist) {
 				continue
@@ -749,6 +852,9 @@ func (s *Store) revokeBox(agentDir, owner, box string, want map[string]bool) (in
 // fileMsgID reads the msg_id of a stored message file (v:1/v:2/v:3 JSON or
 // legacy .md) without requiring full strict validation.
 func (s *Store) fileMsgID(path, owner string) (string, bool) {
+	if s.onRevokeRead != nil {
+		s.onRevokeRead(path)
+	}
 	if filepath.Ext(path) == ".md" {
 		m, err := s.readLegacyMD(path, owner)
 		if err != nil {

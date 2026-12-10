@@ -45,7 +45,7 @@ set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SCRIPT="$HERE/../scripts/home-review-scratch-sweep.sh"
 T="$(mktemp -d)"
-trap 'kill "${hp:-}" "${hp2:-}" 2>/dev/null; chmod -R u+rwx "$T" 2>/dev/null; rm -rf "$T"' EXIT
+trap 'kill "${hp:-}" "${hp2:-}" ${cpids[*]:-} 2>/dev/null; chmod -R u+rwx "$T" 2>/dev/null; rm -rf "$T"' EXIT
 fails=0
 pass() { echo "PASS $1"; }
 fail() { echo "FAIL $1"; fails=$((fails + 1)); }
@@ -136,8 +136,31 @@ done
 
 # the link-root default's temp dirs and lane worktree root are the sandbox's (never the box's /tmp)
 run() { env HOME_SCRATCH_SUDO=0 HOME_SCRATCH_REPO="$M" HOME_SCRATCH_ROOTS="$H $H/tmp $H/scratch" HOME_SCRATCH_LANES="${LANES:-$T/lanes.json}" \
-  HOME_SCRATCH_TMP_ROOTS="$T/systmp $T/nope" SPL_WT_ROOT="$T/wt" SPOOL_ROOT="$T/spool" "$@" bash "${S:-$SCRIPT}" >"$T/out" 2>&1; }
-has() { grep -qE -- "$1" "$T/out"; }
+  HOME_SCRATCH_TMP_ROOTS="$T/systmp $T/nope" SPL_WT_ROOT="$T/wt" SPOOL_ROOT="$T/spool" "$@" bash "${S:-$SCRIPT}" >"${OUT:-$T/out}" 2>&1; }
+has() { grep -qE -- "$1" "${OUT:-$T/out}"; }
+# SPL-7637: the dry runs that need no other run first go in the background,
+# each to its own output ($T/out.<tag>); CONTROL_JOBS (default 4) at once.
+cn=0 cpids=()
+declare -A bgpid
+# control_slot: return once fewer than CONTROL_JOBS controls run (wait -n on
+# the event of one ending, never a nap; the in-use holders never end)
+control_slot() {
+  local p live
+  while :; do
+    live=0; for p in "${cpids[@]}"; do kill -0 "$p" 2>/dev/null && live=$((live + 1)); done
+    (( live < ${CONTROL_JOBS:-4} )) && return 0
+    wait -n
+  done
+}
+# bg_run <tag> [VAR=value...]: one dry run in the background into $T/out.<tag>
+bg_run() {
+  local tag="$1"; shift
+  control_slot
+  ( OUT="$T/out.$tag" run "$@" ) &
+  cpids+=("$!"); bgpid[$tag]=$!
+}
+# bg_out <tag>: wait for that run, then print its output file's path
+bg_out() { wait "${bgpid[$1]}" 2>/dev/null; echo "$T/out.$1"; }
 
 run DRY_RUN=2; [[ $? == 2 ]] && has REFUSE && pass "1. a bad DRY_RUN is refused" || fail "1. DRY_RUN=2 ($(cat "$T/out"))"
 run HOME_SCRATCH_AGE_H=0; [[ $? == 2 ]] && has REFUSE && pass "1. a bad HOME_SCRATCH_AGE_H is refused" || fail "1. AGE_H=0 ($(cat "$T/out"))"
@@ -147,6 +170,11 @@ git clone -q "$T/origin.git" "$T/broken" 2>/dev/null; q "$T/broken" remote set-u
 run HOME_SCRATCH_REPO="$T/broken"
 [[ $? == 2 ]] && has "REFUSE cannot read origin's branches" && pass "1. an origin that cannot be read is refused" || fail "1. ls-remote ($(cat "$T/out"))"
 
+bg_run nogit HOME_SCRATCH_NOGIT=1
+bg_run link-roots HOME_SCRATCH_LINK_ROOTS="$H"
+bg_run w5-slash HOME_SCRATCH_ROOTS="$H/ $H/scratch/"
+bg_run w5-symlink HOME_SCRATCH_ROOTS="$T/homelink/tmp"
+LANES="$T/lanes-down.json" bg_run hub-down
 run; rc=$?
 [[ $rc == 0 ]] && pass "2. dry run exits 0" || fail "2. dry run rc=$rc ($(tail -3 "$T/out"))"
 for e in "rv-from-main kind=git:1 proof=on-origin wt=0" "rv-c100 kind=git:1 proof=on-origin wt=0" "rev-patch kind=git:1 proof=patch-equal:1 wt=0" \
@@ -179,12 +207,12 @@ has "DONE would-remove=19 " && pass "2. the dry run counts 19" || fail "2. count
 [[ -d "$H/rv-c100" && -d "$H/review-wt" ]] && pass "2. the dry run removed nothing" || fail "2. the dry run removed something"
 run; has "KEEP recent [0-9]+MB $H/rv-c100$" && fail "2. the dry run left a fresh mtime in rv-c100" || pass "2. a second dry run still plans rv-c100 (no mtime left behind)"
 
-run HOME_SCRATCH_NOGIT=1
-has "PLAN remove [0-9]+MB $H/rv-nogit kind=nogit proof=- wt=0$" && pass "4. HOME_SCRATCH_NOGIT=1 plans a dir with no git repo" || fail "4. nogit ($(grep rv-nogit "$T/out"))"
+o="$(bg_out nogit)"
+OUT="$o" has "PLAN remove [0-9]+MB $H/rv-nogit kind=nogit proof=- wt=0$" && pass "4. HOME_SCRATCH_NOGIT=1 plans a dir with no git repo" || fail "4. nogit ($(grep rv-nogit "$o"))"
 # SPL-7288: an explicit HOME_SCRATCH_LINK_ROOTS wins over the default (c-014's probe: the borrower is not seen)
-run HOME_SCRATCH_LINK_ROOTS="$H"
-has "PLAN remove [0-9]+MB $H/rev-lender-tmp kind=git:1 proof=on-origin wt=0$" && has " START .* link_roots=$H age_h=" &&
-  pass "4. SPL-7288 an explicit HOME_SCRATCH_LINK_ROOTS wins: the home alone does not see the temp-dir borrower" || fail "4. link roots override ($(grep -E 'START|rev-lender-tmp' "$T/out"))"
+o="$(bg_out link-roots)"
+OUT="$o" has "PLAN remove [0-9]+MB $H/rev-lender-tmp kind=git:1 proof=on-origin wt=0$" && OUT="$o" has " START .* link_roots=$H age_h=" &&
+  pass "4. SPL-7288 an explicit HOME_SCRATCH_LINK_ROOTS wins: the home alone does not see the temp-dir borrower" || fail "4. link roots override ($(grep -E 'START|rev-lender-tmp' "$o"))"
 # W1 (R7 c-849 of SPL-7288): a link root nested under another but on its own
 # device (a mount the outer -xdev find never enters) stays a find start; the
 # control puts back 7b190cb3a's dedup (any nested root dropped). Needs a real
@@ -198,22 +226,38 @@ if [[ -d /dev/shm && "$(stat -c %d /dev)" != "$(stat -c %d /dev/shm)" ]]; then
     has " START .* link_roots=/dev $H age_h=" && pass "5. control: without the W1 device check, /dev/shm is dropped: link_roots=/dev $H" || fail "5. control w1-nested-mount ($(grep START "$T/out"))"; fi
 else echo "SKIP 4. W1 nested mount root: /dev/shm shares /dev's device on this box"; fi
 # W5: roots with a trailing slash, and under a symlinked ancestor, are canonical
-run HOME_SCRATCH_ROOTS="$H/ $H/scratch/"
-grep -v ' START ' "$T/out" | grep -E " $H/scratch( |$)" >/dev/null && fail "4. W5 a root with a trailing slash got a line" || pass "4. W5 a root with a trailing slash is never a candidate"
-run HOME_SCRATCH_ROOTS="$T/homelink/tmp"
-has "KEEP in-use [0-9]+MB $H/tmp/rv-held2$" && pass "4. W5 a root under a symlink: paths are canonical, the held dir is in-use" || fail "4. W5 symlinked root ($(grep rv-held2 "$T/out"))"
-LANES="$T/lanes-down.json" run
-has "DONE would-remove=0 " && has "KEEP owner-unknown [0-9]+MB $H/rv-c100$" && pass "4. hub silent: every dir is kept (owner-unknown)" || fail "4. hub down ($(grep -E 'rv-c100|DONE' "$T/out"))"
+o="$(bg_out w5-slash)"
+grep -v ' START ' "$o" | grep -E " $H/scratch( |$)" >/dev/null && fail "4. W5 a root with a trailing slash got a line" || pass "4. W5 a root with a trailing slash is never a candidate"
+o="$(bg_out w5-symlink)"
+OUT="$o" has "KEEP in-use [0-9]+MB $H/tmp/rv-held2$" && pass "4. W5 a root under a symlink: paths are canonical, the held dir is in-use" || fail "4. W5 symlinked root ($(grep rv-held2 "$o"))"
+o="$(bg_out hub-down)"
+OUT="$o" has "DONE would-remove=0 " && OUT="$o" has "KEEP owner-unknown [0-9]+MB $H/rv-c100$" && pass "4. hub silent: every dir is kept (owner-unknown)" || fail "4. hub down ($(grep -E 'rv-c100|DONE' "$o"))"
 
 # control <label> <sed -E script> <dir> [ERE]: with that check cut from a
-# copy of the script, the guarded dir is planned (or shows the ERE)
+# copy of the script, the guarded dir is planned (or shows the ERE).
+# SPL-7637: each control is a dry run on its own copy and its own output, so
+# CONTROL_JOBS (default 4) of them run at once; one at a time they took 182 s
+# of this file's 270 s at load1 ~30 on 16 cores (n=1). controls_wait prints
+# their verdicts in order and counts the failures; the real run waits for it.
 control() {
-  local want="${4:-PLAN remove [0-9]+MB $H/$3 }"
-  sed -E "$2" "$SCRIPT" >"$T/ctl.sh"
-  if cmp -s "$SCRIPT" "$T/ctl.sh"; then fail "5. control $1: pattern matched nothing"; return; fi
+  local want="${4:-PLAN remove [0-9]+MB $H/$3 }" i=$((++cn))
+  sed -E "$2" "$SCRIPT" >"$T/ctl.$i.sh"
+  if cmp -s "$SCRIPT" "$T/ctl.$i.sh"; then echo "FAIL 5. control $1: pattern matched nothing" >"$T/res.$i"; return; fi
+  control_slot
   # shellcheck disable=SC2086 # CTL_ENV is a list of VAR=value words
-  S="$T/ctl.sh" run ${CTL_ENV:-}
-  has "$want" && pass "5. control: without the $1 check, $3: $want" || fail "5. control $1 ($(grep "$3" "$T/out"))"
+  ( OUT="$T/out.$i"; S="$T/ctl.$i.sh" run ${CTL_ENV:-}
+    if has "$want"; then echo "PASS 5. control: without the $1 check, $3: $want"
+    else echo "FAIL 5. control $1 ($(grep "$3" "$OUT"))"; fi >"$T/res.$i.tmp"; mv "$T/res.$i.tmp" "$T/res.$i" ) &
+  cpids+=("$!")
+}
+controls_wait() {
+  local i
+  (( ${#cpids[@]} )) && wait "${cpids[@]}"
+  for ((i = 1; i <= cn; i++)); do
+    if [[ ! -f "$T/res.$i" ]]; then fail "5. control #$i left no verdict"
+    elif grep -q '^PASS ' "$T/res.$i"; then cat "$T/res.$i"
+    else cat "$T/res.$i"; fails=$((fails + 1)); fi
+  done
 }
 control unpushed 's/\[\[ -n "\$pid" && -n "\$\{twin\[\$pid\]:-\}" \]\] \|\|/true ||/' rv-unpushed
 control dirty '/why="dirty\$at"/d' rv-dirty
@@ -249,6 +293,7 @@ sed -E 's/^      while IFS= read -r -d .. c; do settle "\$c" 1; done.*/      :/'
 if cmp -s "$SCRIPT" "$T/ctl.sh"; then fail "5. control f1-container: pattern matched nothing"
 else S="$T/ctl.sh" run; has "KEEP loose-files [0-9]+MB $H/rv-box$" && ! has "$H/rv-box/" && pass "5. control: without the F1 descent, rv-box is kept whole, rv-box/clean gets no line" || fail "5. control f1-container ($(grep rv-box "$T/out"))"; fi
 
+controls_wait
 run DRY_RUN=0; rc=$?
 [[ $rc == 0 ]] && pass "6. real run exits 0" || fail "6. real run rc=$rc ($(tail -3 "$T/out"))"
 gone=1; for d in rv-relwt review-ro scratch/rv-s1 rv-from-main rv-c100 rev-patch review-wt g-600-gocache tmp/g-700-review \

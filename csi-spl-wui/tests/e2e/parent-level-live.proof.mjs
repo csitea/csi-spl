@@ -29,10 +29,12 @@
 // Surface `home`: `/` lands on #lobby and shows no Topics rows (owner t1
 // e4bfddb1 removed the Topics view, 0f89c5bb0). It posts nothing: the lobby
 // surface already proves the levels there.
-// Surface `t` (T014, FR-ML-011): L1 on the channel, then /t/<task> (left
-// open: its thread is the page), send L2 -> it shows in the page's thread in
-// the main column, no other right pane, hub is_parent 0 on the same task, and
-// back on the channel there is still one card for the task and it reads L1.
+// Surface `t` (T014, FR-ML-011; SPL-7357): L1 on the channel, then the old
+// /t/<task> URL, which redirects to the channel split view
+// /channel/<channel>?topic=<task> with the topic open in the right pane; send
+// L2 -> it shows in that right pane, not as a middle card, hub is_parent 0 on
+// the same task, and back on the channel there is still one card for the task
+// and it reads L1.
 //
 // The middle pane is `.feed-col` outside the right `aside.live-pane`; the
 // right pane's own messages exclude the born-topics stack.
@@ -94,11 +96,8 @@ const SNAPSHOT = () => {
       right.push({ task: el.getAttribute('data-task-id') || '', text: text(el) })
     }
   }
-  /* /t/<task>: the topic page's own thread (a TopicPane in the main column) */
-  const thread = document.querySelector('[data-test=topic-browse-thread]')
-  const page = thread ? [...thread.querySelectorAll('article.msg')].map((el) => ({ task: el.getAttribute('data-task-id') || '', text: text(el) })) : []
   const tab = document.querySelector('.sidebar-tab[aria-selected="true"]')
-  return { paneOpen: !!pane, paneIsPage: !!pane && !!thread && thread.contains(pane), middle, right, page, tab: tab ? tab.id : '', url: location.pathname + location.search }
+  return { paneOpen: !!pane, middle, right, tab: tab ? tab.id : '', url: location.pathname + location.search }
 }
 
 /* Two tabs share one headless browser: the one not in front is throttled
@@ -449,8 +448,9 @@ async function homeRun(p) {
   step('home: no Topics rows', at.rows === 0, { rows: at.rows })
 }
 
-/* T014: /t/<task> is the topic in the main column; a line sent there is
-   level 2 of that topic and adds no card on the channel feed. */
+/* T014 (SPL-7357): the old /t/<task> URL lands in the channel split view
+   with that topic open on the right; a line sent there is level 2 of that
+   topic and adds no card on the channel feed. */
 async function topicPageRun(p) {
   const L1 = `${PROBE_MARK} L1 t ${run}`
   const L2 = `${PROBE_MARK} L2 t ${run}`
@@ -471,19 +471,19 @@ async function topicPageRun(p) {
 
   await p.goto(BASE + '/t/' + encodeURIComponent(task), { waitUntil: 'networkidle2' })
   await sleep(1500)
-  /* no closePane here: on /t the thread IS the page, and its X leaves for
-     the front door (0f89c5bb0), so L2 would go out as a new #lobby topic */
-  const onPage = new URL(p.url()).pathname.endsWith('/t/' + task)
-  step(tag('2 the topic page stays open'), onPage, { url: p.url() })
-  if (!onPage) return
+  const u = new URL(p.url())
+  const landed = u.pathname.replace(/\/$/, '') === pathFor('channel') && u.searchParams.get('topic') === task
+  step(tag('2 /t/<task> redirects to the channel split view of the topic'), landed, { url: p.url() })
+  if (!landed) return
+  s = await waitFor(p, (x) => x.paneOpen, 10000)
+  step(tag('2 the topic is open in the right pane'), s.paneOpen, { paneOpen: s.paneOpen })
+  if (!s.paneOpen) return
   await send(p, L2)
-  s = await waitFor(p, (x) => has(x.page, L2))
+  s = await waitFor(p, (x) => has(x.right, L2) || has(x.middle, L2))
   await sleep(2500) /* let the echo and any re-read land before judging */
   s = await snap(p)
-  /* since 0f89c5bb0 the page's thread is a TopicPane in the main column, so
-     the only pane there may be is the page's own */
-  step(tag('2 L2 is in the topic, in the main column'), has(s.page, L2), { page: s.page.length })
-  step(tag('2 no right pane beside the topic page'), !s.paneOpen || s.paneIsPage, { paneOpen: s.paneOpen, paneIsPage: s.paneIsPage })
+  step(tag('2 L2 is in the right pane'), has(s.right, L2), { right: s.right.length })
+  step(tag('2 L2 is not a middle card'), !has(s.middle, L2), { middle: s.middle.filter((m) => m.text.includes(L2)).length })
   const hub = res.apiRoot ? await hubRows(p, res.apiRoot, task) : { status: 0 }
   const h2 = (hub.rows || []).find((r) => r.body.includes(L2))
   step(tag('2 hub stores L2 on the same task with is_parent 0'), !!h2 && h2.is_parent === 0,

@@ -5539,6 +5539,19 @@
         "tasks_agent_run_timeout_min": "Agendi käivituse maksimaalne kestus minutites",
         "tasks_history_days": "Ajaloo säilitamise päevad"
       }
+    },
+    "usage": {
+      "title": "Kasutus piirangute suhtes",
+      "workspace": "Tööruum",
+      "tasks": "Ülesanded",
+      "runs_today": "Käivitusi täna",
+      "tokens_month": "AI tokeneid sel kuul",
+      "off": "ülesanded välja lülitatud",
+      "of": "{n} / {cap}",
+      "at_cap": "piir täis",
+      "empty": "Kasutust pole veel näidata.",
+      "failed": "Kasutust ei õnnestunud lugeda. Laadi leht uuesti, et uuesti proovida.",
+      "instance_row": "Instantsi ülesanded"
     }
   }
 }

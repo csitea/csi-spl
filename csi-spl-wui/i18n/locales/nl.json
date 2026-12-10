@@ -5539,6 +5539,19 @@
         "tasks_agent_run_timeout_min": "Maximaal aantal minuten per agentuitvoering",
         "tasks_history_days": "Aantal dagen dat geschiedenis bewaard blijft"
       }
+    },
+    "usage": {
+      "title": "Gebruik ten opzichte van de limieten",
+      "workspace": "Werkruimte",
+      "tasks": "Taken",
+      "runs_today": "Uitvoeringen vandaag",
+      "tokens_month": "AI-tokens deze maand",
+      "off": "taken uitgeschakeld",
+      "of": "{n} van {cap}",
+      "at_cap": "op de limiet",
+      "empty": "Nog geen gebruik om te tonen.",
+      "failed": "Het gebruik kon niet worden gelezen. Laad de pagina opnieuw om het nog eens te proberen.",
+      "instance_row": "Instantietaken"
     }
   }
 }

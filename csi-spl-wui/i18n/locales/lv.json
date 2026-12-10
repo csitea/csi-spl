@@ -5539,6 +5539,19 @@
         "tasks_agent_run_timeout_min": "Maksimālais aģenta izpildes ilgums minūtēs",
         "tasks_history_days": "Vēstures glabāšanas dienas"
       }
+    },
+    "usage": {
+      "title": "Lietojums pret ierobežojumiem",
+      "workspace": "Darbvieta",
+      "tasks": "Uzdevumi",
+      "runs_today": "Izpildes šodien",
+      "tokens_month": "MI tokeni šomēnes",
+      "off": "uzdevumi izslēgti",
+      "of": "{n} no {cap}",
+      "at_cap": "pie ierobežojuma",
+      "empty": "Vēl nav lietojuma, ko parādīt.",
+      "failed": "Lietojumu neizdevās nolasīt. Pārlādējiet lapu, lai mēģinātu vēlreiz.",
+      "instance_row": "Eksemplāra uzdevumi"
     }
   }
 }

@@ -2066,8 +2066,7 @@ async function previewTask(ctx, { object = '', where = [], q = '' } = {}) {
  *   'save', id, b       POST /v1/operator/tasks, or PUT .../{id}
  *   'delete', id        DELETE /v1/operator/tasks/{id}
  *   'runs', id          GET  /v1/operator/task-runs[?task=id] -> { runs } (each with its tenant)
- * SPL-7560: the per-workspace usage (tasks, runs today, tokens this month)
- * has no route yet; the section leaves its table out until it lands.
+ *   'usage'             GET  /v1/operator/task-usage -> { day_start, month_start, instance, workspaces } (SPL-7560)
  */
 async function instanceTasks(ctx, op, a, b) {
   if (ctx.mock) return (await tasksMock()).mockInstanceTasks(ctx.state, op, a, b)
@@ -2079,18 +2078,27 @@ async function instanceTasks(ctx, op, a, b) {
   if (op === 'save') return ctx.live(a ? one(a) : `${base}s`, jsonCall(a ? 'PUT' : 'POST', b))
   if (op === 'delete') return ctx.live(one(a), { method: 'DELETE' })
   if (op === 'runs') return ctx.live(`${base}-runs${a ? `?task=${encodeURIComponent(String(a))}` : ''}`)
+  if (op === 'usage') return ctx.live(`${base}-usage`)
   throw Object.assign(new Error(`unknown instance task op ${op}`), { status: 400, token: 'bad_json' })
 }
 
-/**
- * Spec 187 4.3.1 (D19): PUT (on) or DELETE (off) /v1/{topics|messages}/{id}/labels/{label_id}, 204.
- * SPL-7560: no read answers a topic's or a message's stored labels yet, so
- * the chips that show them wait for that route; this is the write half.
- */
+const labelsPath = (kind, id) => `/v1/${kind === 'message' ? 'messages' : 'topics'}/${encodeURIComponent(String(id || ''))}/labels`
+
+/** Spec 187 4.3.1 (D19): PUT (on) or DELETE (off) /v1/{topics|messages}/{id}/labels/{label_id}, 204. */
 async function setObjectLabel(ctx, kind, id, labelId, on) {
   if (ctx.mock) return (await tasksMock()).mockSetObjectLabel(ctx.state, kind, id, labelId, on)
-  const seg = kind === 'message' ? 'messages' : 'topics'
-  return ctx.live(`/v1/${seg}/${encodeURIComponent(String(id || ''))}/labels/${encodeURIComponent(String(labelId || ''))}`, { method: on ? 'PUT' : 'DELETE' })
+  return ctx.live(`${labelsPath(kind, id)}/${encodeURIComponent(String(labelId || ''))}`, { method: on ? 'PUT' : 'DELETE' })
+}
+
+/**
+ * The stored labels of a topic or a message (SPL-7560): GET
+ * /v1/{topics|messages}/{id}/labels -> {labels}, the label ids sorted, []
+ * for none; 404 as for a missing id. A chip UI loads it when it opens and
+ * again after a PUT or DELETE, so add and remove start from the truth.
+ */
+async function getObjectLabels(ctx, kind, id) {
+  if (ctx.mock) return (await tasksMock()).mockObjectLabels(ctx.state, kind, id)
+  return ctx.live(labelsPath(kind, id))
 }
 
 /**
@@ -2099,7 +2107,7 @@ async function setObjectLabel(ctx, kind, id, labelId, on) {
  * scheduled tasks over the first screen's budget (R7 g-885 W1, ci_initial
  * and ci_home_gzip_kb).
  */
-const TASK_OPS = { list: listTasks, save: saveTask, delete: deleteTask, run: runTaskNow, runs: listTaskRuns, preview: previewTask, instance: instanceTasks, label: setObjectLabel }
+const TASK_OPS = { list: listTasks, save: saveTask, delete: deleteTask, run: runTaskNow, runs: listTaskRuns, preview: previewTask, instance: instanceTasks, label: setObjectLabel, labels: getObjectLabels }
 async function tasks(ctx, op, ...args) {
   const fn = Object.hasOwn(TASK_OPS, op) ? TASK_OPS[op] : null
   if (!fn) throw Object.assign(new Error(`unknown task op ${op}`), { status: 400, token: 'bad_json' })

@@ -5539,6 +5539,19 @@
         "tasks_agent_run_timeout_min": "Minutes an agent run may take",
         "tasks_history_days": "Days of history kept"
       }
+    },
+    "usage": {
+      "title": "Usage against the caps",
+      "workspace": "Workspace",
+      "tasks": "Tasks",
+      "runs_today": "Runs today",
+      "tokens_month": "AI tokens this month",
+      "off": "tasks off",
+      "of": "{n} of {cap}",
+      "at_cap": "at the cap",
+      "empty": "No usage to show yet.",
+      "failed": "The usage could not be read. Reload the page to try again.",
+      "instance_row": "Instance tasks"
     }
   }
 }

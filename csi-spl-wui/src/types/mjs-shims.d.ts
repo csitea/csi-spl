@@ -299,8 +299,12 @@ declare module '~/utils/spool-client.mjs' {
     tasks(op: 'preview', opts: { object: string, where?: string[], q?: string }): Promise<{ count: number, more: boolean }>
     /** spec 187 5.1 (D10): the instance level, 403 not_allowed to all but the instance-admin workspace's admins */
     tasks(op: 'instance', iop: 'settings' | 'put-settings' | 'tasks' | 'save' | 'delete' | 'runs', a?: unknown, b?: unknown): Promise<{ settings?: Record<string, unknown>, tasks?: import('~/utils/scheduled-tasks').ScheduledTask[], runs?: import('~/utils/scheduled-tasks').TaskRun[] } | null>
+    /** SPL-7560: per workspace its task count, runs today and tokens this month next to its caps (taskUsageRows maps it) */
+    tasks(op: 'instance', iop: 'usage'): Promise<unknown>
     /** spec 187 4.3.1 (D19): add (on) or remove a catalogue label on a topic or a message */
     tasks(op: 'label', kind: 'topic' | 'message', id: string, labelId: string, on: boolean): Promise<unknown>
+    /** SPL-7560: the stored labels of a topic or a message, {labels} (objectLabelIds maps it) */
+    tasks(op: 'labels', kind: 'topic' | 'message', id: string): Promise<{ labels: string[] }>
     /** spec 062 §4.2: the viewer's flow events (a page, or the counts alone). */
     listFlow(opts?: { limit?: number, before?: string, kind?: string, countsOnly?: boolean, self?: string, member?: string, fold?: boolean }): Promise<{
       events: Array<Record<string, unknown>>

@@ -9,7 +9,9 @@
 # non-empty file; a seat on another channel, or with no Channel: line, gets
 # no change; a failed and an empty export are FATAL and write no seed; an
 # export that fails once is retried and passes, one that always fails names
-# its last error line in the FATAL (SPL-5545; delays 0 here); a
+# its last error line in the FATAL (SPL-5545; delays 0 here), a FATAL the
+# export printed on stdout included (SPL-7663); the desk-backed export runs
+# as the user whose desk root seats the desk agent (SPL-7663); a
 # rotation seed (a BRIEF with no Channel: line) still gets it from the
 # recorded task brief. Control: spawn-core without the CHANNEL_RULES slot ->
 # the line is missing.
@@ -98,6 +100,51 @@ hasnt "rotation seed of a seat with no channel: no rules line" "CHANNEL RULES" "
 # A dry run without a plan dir exports nothing and names the live path.
 out="$(CHANNEL_RULES_EXPORT_CMD='exit 7' bash "$T_SCRIPTS/spawn-claude.sh" c-909 "$T_TMP/plain" "$T_TMP/ops.md" rules 2>&1)"
 has "dry run, no plan dir: the line names the live file" "read $SPOOL_ROOT/c-909/lifetime/channel-rules.md" "$out"
+
+# SPL-7663 (b): do_log writes an action's FATAL to stdout. A failed export
+# whose only line is a FATAL on stdout is named by it, not "none"; and a
+# non-zero export is a failure even when it printed markdown.
+s="$(CHANNEL_RULES_EXPORT_CMD="echo 'INFO reading'; echo 'FATAL c-900 has no seat in the box-x desk of acme (ENV=prd)'; exit 1" seed "$T_SCRIPTS" c-913 "$T_TMP/ops.md" "$T_TMP/p13")"
+eq "export FATAL on stdout: the spawn fails" 1 "$(cat "$T_TMP/rc")"
+has "... the FATAL names the stdout FATAL line, not none" "after 3 tries, last error: FATAL c-900 has no seat in the box-x desk of acme (ENV=prd)" "$(cat "$T_TMP/p13/out")"
+s="$(CHANNEL_RULES_EXPORT_CMD="printf '# 1 Rules\n\n- half a doc\n'; exit 1" seed "$T_SCRIPTS" c-914 "$T_TMP/ops.md" "$T_TMP/p14")"
+eq "non-zero export with markdown on stdout: the spawn fails" 1 "$(cat "$T_TMP/rc")"
+check "... and writes no rules file" test ! -e "$T_TMP/p14/channel-rules.md"
+
+# SPL-7663 (a): the desk-backed export (no CHANNEL_RULES_EXPORT_CMD) runs as
+# the user whose desk root seats the desk agent, not as the spawner. A
+# sandbox orc (CR_ORC) whose ./run logs who called it; spl_desk_roots and
+# spl_desk_box_default stubbed over two sandbox roots; the hop is a stub
+# (SPL_DESK_AS_CMD) that logs its arguments and runs the rest as the caller.
+CRO="$T_TMP/cr-orc"; mkdir -p "$CRO"
+cat > "$CRO/run" <<EOF
+#!/usr/bin/env bash
+echo "RUN hopped=\${SPL_DESK_HOPPED:-} env=\$ENV tenant=\$TENANT_ID agent=\$DESK_AGENT args=\$DOCTREE_ARGS \$*" >> "\$CR_RUN_LOG"
+printf '# 1 Rules\n\n- rule from the desk\n'
+EOF
+printf '#!/usr/bin/env bash\necho "AS $*" >> "$CR_AS_LOG"\nshift 2\nexec "$@"\n' > "$T_TMP/cr-as"
+chmod +x "$CRO/run" "$T_TMP/cr-as"
+cr_run() {  # CASE -> cr_export over $T_TMP/<CASE>/{me,desk} roots; rc in $T_TMP/<CASE>/rc
+  local c="$T_TMP/$1"
+  env -u CHANNEL_RULES_EXPORT_CMD CR_ORC="$CRO" SPL_DESK_AS_CMD="$T_TMP/cr-as" \
+    CR_RUN_LOG="$c/run.log" CR_AS_LOG="$c/as.log" ROOT_ME="$c/me" ROOT_DESK="$c/desk" bash -c '
+      . "$1"
+      spl_desk_box_default() { printf box-x; }
+      spl_desk_roots() { printf "%s\t%s\n" "$(id -un)" "$ROOT_ME"; printf "t-desk-user\t%s\n" "$ROOT_DESK"; }
+      cr_export acme "$2" prd c-900 "$3"' _ "$T_FEAT/lib/channel-rules.inc.sh" "$DOC" "$c/rules.md" >"$c/out" 2>&1
+  echo $? > "$c/rc"
+}
+mkdir -p "$T_TMP/ca/me/desk/acme/box-x" "$T_TMP/ca/desk/desk/acme/box-x/spool/c-900"
+cr_run ca
+eq "desk seated under another user's root: the export passes" 0 "$(cat "$T_TMP/ca/rc")"
+has "... it runs as that user (the hop names it)" "AS t-desk-user -- env" "$(cat "$T_TMP/ca/as.log" 2>/dev/null)"
+has "... once, marked hopped, with the desk inputs" "RUN hopped=$(id -un) env=prd tenant=acme agent=c-900 args=export $DOC -a do_spl_desk_doctree" "$(cat "$T_TMP/ca/run.log" 2>/dev/null)"
+has "... and the rules file holds the export" "rule from the desk" "$(cat "$T_TMP/ca/rules.md" 2>/dev/null)"
+mkdir -p "$T_TMP/cb/me/desk/acme/box-x/spool/c-900" "$T_TMP/cb/desk/desk/acme/box-x/spool/c-900"
+cr_run cb
+eq "desk seated under the caller's own root: the export passes" 0 "$(cat "$T_TMP/cb/rc")"
+check "... with no hop" test ! -s "$T_TMP/cb/as.log"
+has "... run here, not hopped" "RUN hopped= env=prd" "$(cat "$T_TMP/cb/run.log" 2>/dev/null)"
 
 CTL="$T_TMP/ctl/spawn-agents"; mkdir -p "$CTL"
 cp -r "$T_FEAT/scripts" "$T_FEAT/lib" "$T_FEAT/assets" "$CTL/" 2>/dev/null

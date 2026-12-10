@@ -28,6 +28,8 @@
 #
 # Seam: CHANNEL_RULES_EXPORT_CMD, a command run with CR_ENV, CR_TENANT,
 # CR_DOC and CR_AGENT set that prints the doc's markdown (tests).
+# CR_ORC (the orc whose ./run exports) and SPL_DESK_AS_CMD (the hop to the
+# desk's user, default `sudo -n -u`; tests).
 # Guard: tests/test-seed-channel-rules.sh.
 
 CR_TENANT_RX='[a-z0-9][a-z0-9-]{0,31}'
@@ -122,11 +124,57 @@ cr_no_auto_post() {
   return 2
 }
 
-# The export through the desk (do_spl_desk_doctree, a read). The caller is the
-# desk's box user, as the seed generator is.
+# _cr_desk_user: the OS user whose desk root seats CR_AGENT in the
+# CR_TENANT desk of CR_ENV, when that is not the caller; nothing when the
+# caller's own root seats it, no root does, or the roots cannot be read (the
+# export then runs as the caller, and its own FATAL says why). The roots are
+# spl_desk_roots (the ./run side's one answer: the caller's, the desk user's,
+# the agent user's, the box user's) and the desk is spl_desk_box_default's,
+# as do_spl_desk_doctree reads them. A root the caller cannot enter is asked
+# with `<SPL_DESK_AS_CMD, default sudo -n -u> <user> -- test -d`. One hop
+# (SPL_DESK_HOPPED); under SPOOL_TEST=1 only a test's own SPL_DESK_AS_CMD.
+# Why (SPL-7663): rotations spawned as the agent user exported through
+# a desk seated under the box user's root: "no seat", and every spawn FATAL.
+_cr_desk_user() {
+  local orc="${CR_ORC:-${CR_LIB_DIR}/../../../../..}" me u r p box
+  local -a as=()
+  [ -z "${SPL_DESK_HOPPED:-}" ] || return 0
+  [ "${SPOOL_TEST:-}" != 1 ] || [ -n "${SPL_DESK_AS_CMD:-}" ] || return 0
+  if ! declare -F spl_desk_roots >/dev/null || ! declare -F spl_desk_box_default >/dev/null; then
+    # shellcheck source=../../../../../lib/bash/funcs/spl-cloud-cnf.func.sh
+    . "$orc/lib/bash/funcs/spl-cloud-cnf.func.sh" 2>/dev/null || return 0
+    # shellcheck source=../../../../../lib/bash/funcs/spl-desk-box.func.sh
+    . "$orc/lib/bash/funcs/spl-desk-box.func.sh" 2>/dev/null || return 0
+  fi
+  read -r -a as <<<"${SPL_DESK_AS_CMD:-sudo -n -u}"
+  me="$(id -un)" box="$(spl_desk_box_default)"
+  while IFS=$'\t' read -r u r; do
+    [ -n "$r" ] || continue
+    p="$r/desk/$CR_TENANT/$box/spool/$CR_AGENT"
+    if [ "$u" = "$me" ]; then [ -d "$p" ] && return 0; continue; fi
+    if [ -d "$p" ] || "${as[@]}" "$u" -- test -d "$p" 2>/dev/null </dev/null; then printf '%s' "$u"; return 0; fi
+  done < <(PROJ_PATH="${PROJ_PATH:-$(cd "$orc" && pwd)}" spl_desk_roots "$CR_ENV" 2>/dev/null)
+  return 0
+}
+
+# The export through the desk (do_spl_desk_doctree, a read), run as the user
+# whose root seats the desk agent (_cr_desk_user), the way spl_desk_action_hop
+# re-runs a desk action: `<as> <user> -- env HOME=<its home> ... ./run`.
 _cr_export_desk() {
-  ( cd "${CR_LIB_DIR}/../../../../.." && ENV="$CR_ENV" TENANT_ID="$CR_TENANT" DESK_AGENT="$CR_AGENT" \
-      DOCTREE_ARGS="export $CR_DOC" ./run -a do_spl_desk_doctree ) </dev/null
+  local orc u
+  orc="$(cd "${CR_ORC:-${CR_LIB_DIR}/../../../../..}" && pwd)" || return 1
+  u="$(_cr_desk_user)"
+  if [ -z "$u" ]; then
+    ( cd "$orc" && ENV="$CR_ENV" TENANT_ID="$CR_TENANT" DESK_AGENT="$CR_AGENT" \
+        DOCTREE_ARGS="export $CR_DOC" ./run -a do_spl_desk_doctree ) </dev/null
+    return
+  fi
+  local -a as=()
+  read -r -a as <<<"${SPL_DESK_AS_CMD:-sudo -n -u}"
+  echo "INFO channel rules: the $CR_TENANT desk (ENV=$CR_ENV) seats $CR_AGENT under $u's root: the export runs as $u" >&2
+  "${as[@]}" "$u" -- env HOME="$(getent passwd "$u" | cut -d: -f6)" ENV="$CR_ENV" TENANT_ID="$CR_TENANT" \
+    DESK_AGENT="$CR_AGENT" DOCTREE_ARGS="export $CR_DOC" SPOOL_BOX_ENV="${SPOOL_BOX_ENV:-}" \
+    SPL_DESK_HOPPED="$(id -un)" "$orc/run" -a do_spl_desk_doctree </dev/null
 }
 
 # _cr_export_once TMP ERR: one export try, its stdout to TMP, stderr to ERR.
@@ -138,9 +186,21 @@ _cr_export_once() {
   fi
 }
 
+# _cr_last_error OUT ERR: the line a failed try is named by: the last
+# FATAL / ERROR / FAIL line of stderr, else of stdout (do_log writes an
+# action's FATAL to stdout: SPL-7663 read "last error: none"), else the last
+# non-blank stderr line; at most 300 characters. Nothing when all are empty.
+_cr_last_error() {
+  local rx='(^|[^A-Za-z])(FATAL|ERROR|FAIL)([^A-Za-z]|$)' l
+  l="$(grep -hE "$rx" "$2" 2>/dev/null | tail -n 1)"
+  [ -n "$l" ] || l="$(grep -hE "$rx" "$1" 2>/dev/null | tail -n 1)"
+  [ -n "$l" ] || l="$(grep '[^[:space:]]' "$2" 2>/dev/null | tail -n 1)"
+  printf '%s' "${l:0:300}"
+}
+
 # cr_export TENANT DOC ENV AGENT OUT: the doc's markdown into OUT (0664),
 # replaced only by a non-empty export. 1 and a FATAL on stderr otherwise, the
-# FATAL naming the last stderr line of the last try. A failed or empty export
+# FATAL naming the last error line of the last try (_cr_last_error). A failed or empty export
 # is tried again (SPL-5545: one transient box->hub dial timeout failed whole
 # seat spawns): CHANNEL_RULES_TRIES tries in all (default 3), sleeping the
 # next word of CHANNEL_RULES_RETRY_DELAYS seconds before each retry (default
@@ -154,7 +214,7 @@ cr_export() {
     rc=0
     _cr_export_once "$tmp" "$err" || rc=$?
     if [ "$rc" -eq 0 ] && grep -q '[^[:space:]]' "$tmp" 2>/dev/null; then break; fi
-    last="$(grep '[^[:space:]]' "$err" 2>/dev/null | tail -n 1)"
+    last="$(_cr_last_error "$tmp" "$err")"
     if [ "$try" -ge "$tries" ]; then
       rm -f "$tmp" "$err"
       echo "FATAL channel rules: the export of qto doc $2 ($1, ENV=$3, as $4) failed (exit $rc) or is empty after $try tries, last error: ${last:-none}; no seed names an empty rules file" >&2

@@ -428,9 +428,15 @@ is never rewritten to swap `LEASE_MASTER` and `LEASE_FAILOVER`:
     rotations); `do_spl_lane_restart` for its distil. The channel is read
     from the BRIEF, else from `lifetime/brief.md` before spawn-core records a
     rotation seed over it.
+  - The export runs as the user whose desk root seats the row's desk agent
+    (`spl_desk_roots`, the `sudo -n -u` hop of `spl_desk_action_hop`), not
+    as whoever spawns: a rotation spawned as the agent user while the desk
+    sits under the box user's root read "no seat" (SPL-7663).
   - No `Channel:` line, or no map row for it: no change. A failed or empty
     export, or a malformed row, is a FATAL: no seed and no distil are
-    written, never one naming an empty file.
+    written, never one naming an empty file. The FATAL names the last
+    FATAL / ERROR line of the export from stderr or stdout, where `do_log`
+    writes it (SPL-7663: it read "last error: none").
   - The lib: `spawn-agents/lib/channel-rules.inc.sh`. Tests:
     `spawn-agents/tests/test-seed-channel-rules.sh`,
     `csi-spl-orc/src/bash/tests/lane-restart.tst.sh` case 8.

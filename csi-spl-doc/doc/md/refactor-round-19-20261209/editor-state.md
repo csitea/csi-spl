@@ -21,6 +21,7 @@ Editor c-187 (claude), issue SPL-7614, task `dispatch-refactor-20261209`, round 
 - On master at the 02:04Z rotation: row 07 `8414faa60a` (SPL-7626) and row 06's test commit `412daa987c` (SPL-7625). Nothing of the editor's is in flight.
 - The 02:04Z editor state LANDED on master as `44f6c7a4db` (slot from c-001 msg a9f382e6, pushed 02:37:42Z after a 20 min wait for a box gate slot); CI green (wf 10, 16, 32). At the 03:05Z rotation no new round 19 commit is on master.
 - The 03:05Z editor state LANDED on master as `2d425ff31e` (slot from c-001 msg e97d2953, pushed 04:03:36Z after a 26 min wait for a box gate slot); CI green. Row 01 LANDED on master as `aae9bdd3cb` (SPL-7623, 04:11Z). At the 05:08Z rotation row 06 has its test commit `412daa987c` only; its lane has not reported it served.
+- The 05:08Z editor state LANDED on master as `d27cbcfeb3` (slot from c-001 msg d57e5665, pushed 05:00:26Z); CI green (wf 10, 16, 32). At the 06:11Z rotation no new round 19 row is on master (8 commits since, none a round 19 row); row 03 still HELD, row 06 not reported served.
 
 ## Waiting on
 

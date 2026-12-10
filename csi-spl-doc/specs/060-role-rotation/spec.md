@@ -263,7 +263,12 @@ it cannot act during the overlap.
   `do_spl_lane_put` "done" step does nothing for a role id: role ids have no
   lane row.
 - **FR-017** CLOSE: if the retiring window is still open (the deferred close
-  did not run), the script closes it by pane id, never by name. It then
+  did not run), the script closes it by its window id, never by name. A lane
+  rotation reads that id (`ROTATE_OLD_WIN`) from the old pane at GATE and
+  keeps it in its ctx, because an agy pane closes with its CLI at RETIRE
+  while the window's notice strip (`spool-notice-pane.sh`) keeps the window
+  up (SPL-7665). It never kills the new pane's window, and CLOSE logs FAIL
+  when the old window is still in the window list after the kill. It then
   checks three things:
   - one live process carries the id;
   - `lease.orch` names `<ID>@<box>`, and the fleet renew follows the new

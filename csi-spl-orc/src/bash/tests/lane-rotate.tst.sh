@@ -190,20 +190,26 @@ printf '%s\0' $6 >"$d/cmdline"
 echo "$1 ($4) S $5 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 $(( (UP - $2) * TCK ))" >"$d/stat"
 printf 'Uid:\t%s\t%s\n' "$(id -u)" "$(id -u)" >"$d/status"
 EOF
-# tmux: panes "<pane>\t<pid>\t<session>\t<name>"; Enter on /exit ends the pid;
+# tmux: panes "<pane>\t<pid>\t<session>\t<name>[\t<window>]" (no window = a
+# window of its own, @<pane number>); kill-window kills every pane of the
+# window; exitclose.<pane>: the pane closes when its CLI ends (an agy pane,
+# SPL-7665); Enter on /exit ends the pid;
 # bgtasks.<pane>: /exit opens the "Background work is running" picker and only
 # an Enter on it (1. Exit and stop tasks) ends the pid
 cat >"$T/bin/tmux" <<'EOF'
 #!/usr/bin/env bash
 P="$T/tmux/panes"; L="$T/tmux/log"
 cmd="$1"; shift
-tgt="" lit=0 esc=0 args=()
-while [ $# -gt 0 ]; do case "$1" in -t) tgt="$2"; shift 2 ;; -l) lit=1; shift ;; -a|-p|-J) shift ;; -e) esc=1; shift ;; -F|-S) shift 2 ;; *) args+=("$1"); shift ;; esac; done
+tgt="" lit=0 esc=0 fmt="" args=()
+while [ $# -gt 0 ]; do case "$1" in -t) tgt="$2"; shift 2 ;; -l) lit=1; shift ;; -a|-p|-J) shift ;; -e) esc=1; shift ;; -F) fmt="$2"; shift 2 ;; -S) shift 2 ;; *) args+=("$1"); shift ;; esac; done
 field() { awk -F'\t' -v p="$tgt" -v f="$1" '$1 == p {print $f}' "$P"; }
+# panes "<pane> <window>", the window defaulted
+wins() { awk -F'\t' '{w = $5; if (w == "") {w = $1; sub(/^%/, "@", w)} print $1" "w}' "$P"; }
 # hang.<pane>: a capture or a keypress into it never returns (SPL-3982)
 case "$cmd" in capture-pane|send-keys) [ -f "$T/tmux/hang.$tgt" ] && exec sleep 60 ;; esac
 case "$cmd" in
-  list-panes) awk -F'\t' '{print $2" "$1}' "$P" ;;
+  list-panes) case "$fmt" in *window_id*) wins ;; *) awk -F'\t' '{print $2" "$1}' "$P" ;; esac ;;
+  list-windows) wins | awk '{print $2}' | sort -u ;;
   display-message) grep -q "^$tgt	" "$P" || exit 1
     case "${args[0]}" in *window_name*) field 4 ;; *session_id*) field 3 ;; *pane_pid*) field 2 ;; *pane_id*) echo "$tgt" ;; esac ;;
   capture-pane) grep -q "^$tgt	" "$P" || exit 1
@@ -227,10 +233,13 @@ case "$cmd" in
       if [ -f "$T/tmux/picker.$tgt" ]; then echo "picker $tgt" >>"$L"; rm -rf "$T/proc/$(field 2)"
       elif [ "$b" = /exit ] && [ -f "$T/tmux/bgtasks.$tgt" ]; then touch "$T/tmux/picker.$tgt"
         printf 'Background work is running\n❯ 1. Exit and stop tasks\n  2. Move to background and exit\n  3. Stay\n' >"$T/tmux/screen.$tgt"
-      elif [ "$b" = /exit ]; then rm -rf "$T/proc/$(field 2)"; fi
+      elif [ "$b" = /exit ]; then rm -rf "$T/proc/$(field 2)"
+        [ -f "$T/tmux/exitclose.$tgt" ] && { awk -F'\t' -v p="$tgt" '$1 != p' "$P" >"$P.new" && mv "$P.new" "$P"; }; fi
       : >"$T/tmux/typed.$tgt"
     fi ;;
-  kill-window) awk -F'\t' -v p="$tgt" '$1 != p' "$P" >"$P.new" && mv "$P.new" "$P"; echo "kill $tgt" >>"$L" ;;
+  kill-window) [ -f "$T/tmux/nokill.$tgt" ] && exit 0; w="$tgt"; [ "${tgt#@}" = "$tgt" ] && { w="$(wins | awk -v p="$tgt" '$1 == p {print $2}')"; [ -n "$w" ] || exit 1; }
+    gone="$(wins | awk -v w="$w" '$2 == w {print $1}')"; [ -n "$gone" ] || exit 1
+    awk -F'\t' 'NR == FNR {g[$1]; next} !($1 in g)' <(echo "$gone") "$P" >"$P.new" && mv "$P.new" "$P"; echo "kill $tgt" >>"$L" ;;
   *) echo "tmux stub: $cmd" >&2; exit 1 ;;
 esac
 EOF
@@ -1006,6 +1015,28 @@ rm -rf "$T/proc/4381"
 tick
 check "38. the gate gone: rotated on the next tick" 'grep -q "lane-c-381 DONE OK" "$D/rotate.log" && ! grep -q "lane-c-382 " "$D/rotate.log"'
 check "38. no ERR trap" '! grep -q ERRTRAP "$T/tick.out"'
+
+# --- 39. SPL-7665: an agy pane closes with its CLI, the notice strip keeps the window -----------
+# one box, 2026-12-10 (orchestrator msg 7a6855c6, n=7: a-358 .. a-611): CLOSE OK, yet
+# the old window "<id>-<hhmm>Z-retiring" lived on, running only the notice
+# strip (spool-notice-pane.sh), and counted toward the 40-window ceiling.
+strip() { printf '%s\t%s\t$0\t%s@box\t%s\n' "$1" "$2" "$3" "$4" >>"$T/tmux/panes"; }
+reset; lane a-391 70 agy; awk -F'\t' -v OFS='\t' '$1 == "%391" {$5 = "@391"} {print}' "$T/tmux/panes" >"$T/p" && mv "$T/p" "$T/tmux/panes"
+strip %8391 8391 a-391 @391; touch "$T/tmux/exitclose.%391"
+tick
+check "39. agy pane gone with its CLI: the whole old window (its notice strip too) is closed" '! grep -q "@391$" "$T/tmux/panes" && grep -q "^kill @391$" "$T/tmux/log" && grep -q "^%3000	" "$T/tmux/panes"'
+check "39. ...CLOSE OK names the closed window, DONE" 'grep -q "lane-a-391 CLOSE OK old window closed; checks: one process, map -> %3000, window @391 gone" "$D/rotate.log" && grep -q "lane-a-391 DONE OK" "$D/rotate.log"'
+reset; lane c-392 70; awk -F'\t' -v OFS='\t' '$1 == "%392" {$5 = "@392"} {print}' "$T/tmux/panes" >"$T/p" && mv "$T/p" "$T/tmux/panes"
+strip %8392 8392 c-392 @392
+tick
+check "39. control: the pane still up (claude): the window with its strip is closed as before" '! grep -q "@392$" "$T/tmux/panes" && grep -q "lane-c-392 CLOSE OK old window closed; checks: one process, map -> %3000, window @392 gone" "$D/rotate.log"'
+# the check tests the window: a kill-window that leaves the window up FAILs CLOSE
+reset; lane a-393 70 agy; awk -F'\t' -v OFS='\t' '$1 == "%393" {$5 = "@393"} {print}' "$T/tmux/panes" >"$T/p" && mv "$T/p" "$T/tmux/panes"
+strip %8393 8393 a-393 @393; touch "$T/tmux/exitclose.%393" "$T/tmux/nokill.@393"
+tick
+check "39. a window that survives the kill: CLOSE FAIL names it, not OK" 'grep -q "lane-a-393 CLOSE FAIL old window @393 still up" "$D/rotate.log" && ! grep -q "lane-a-393 CLOSE OK" "$D/rotate.log"'
+check "39. never the new window: %3000 untouched in every case" 'grep -q "^%3000	" "$T/tmux/panes" && ! grep -q "^kill %3000$" "$T/tmux/log" && ! grep -q "^kill @3000$" "$T/tmux/log"'
+check "39. no ERR trap" '! grep -q ERRTRAP "$T/tick.out"'
 
 # --- 12. the cron row ----------------------------------------------------------------------------
 M="$PROJ_ROOT/cnf/box-crons/box-crons.manifest"

@@ -778,6 +778,7 @@ spl_lane_rotate_one() {
   ROTATE_RID="$rid" ROTATE_OLD_PID="$pid" ROTATE_OLD_PANE="$pane" ROTATE_NEW_PID="" ROTATE_NEW_PANE="" ROTATE_QUIESCE="" ROTATE_SWITCH_FROM=""
   # shellcheck disable=SC2034 # read by spl_rotate_spawn / spl_rotate_restore
   ROTATE_OLD_NAME="$(spl_rotate_tmux display-message -p -t "$pane" '#{window_name}' 2>/dev/null || true)"
+  ROTATE_OLD_WIN="$(spl_rotate_window_of_pane "$pane")"
   ROTATE_HANDOFF="$ROTATE_HANDOFF_DIR/$rid.md"
   ROTATE_ACK_TIMEOUT="$ROTATE_LANE_ACK_TIMEOUT"
   spl_lane_rotate_step GATE OK "$ROTATE_KIND pid $pid, $((age / 60)) min old, pane $pane$([[ "${LANE_ROTATE_FORCED:-0}" == 1 ]] && echo "; deadline, in flight: ${LANE_ROTATE_WHY:-}")"
@@ -898,21 +899,44 @@ spl_lane_rotate_retire_extra() {
   return 0
 }
 
-# CLOSE: the old window by pane id, any other session of the id, the checks, DONE.
+# CLOSE: the old window by its id, any other session of the id, the checks, DONE.
+# The window, not the pane (SPL-7665): an agy pane closes with its CLI at
+# RETIRE, and the notice strip (spool-notice-pane.sh) kept the window up.
 spl_lane_rotate_close() {
-  local id="$1" n mp warn=""
-  if spl_rotate_tmux display-message -p -t "$ROTATE_OLD_PANE" '#{pane_id}' >/dev/null 2>&1; then
-    spl_rotate_tmux kill-window -t "$ROTATE_OLD_PANE" 2>/dev/null || true
-  fi
+  local id="$1" n mp warn="" win st=OK
+  win="$(spl_lane_rotate_close_window)"
   spl_lane_rotate_retire_extra "$id"
   n="$(spl_rotate_pids "$id" | grep -c . || true)"
   [[ "$n" == 1 ]] || warn+=" processes=$n"
   mp="$(spl_rotate_ai pane-of "$id" 2>/dev/null || true)"
   [[ "$mp" == "$ROTATE_NEW_PANE" ]] || warn+=" map=${mp:-none}"
-  spl_lane_rotate_step CLOSE "$([[ -z "$warn" ]] && echo OK || echo WAIT)" "old window closed; checks:${warn:- one process, map -> $ROTATE_NEW_PANE}"
+  [[ -z "$warn" ]] || st=WAIT
+  if [[ "$win" == up:* ]]; then
+    spl_lane_rotate_step CLOSE FAIL "old window ${win#up:} still up; checks:${warn:- one process, map -> $ROTATE_NEW_PANE}"
+  else
+    spl_lane_rotate_step CLOSE "$st" "old window closed; checks:${warn:- one process, map -> $ROTATE_NEW_PANE}${win:+, window $win gone}"
+  fi
   spl_lane_rotate_step DONE OK "$id@$ROTATE_BOX is $ROTATE_KIND pid $ROTATE_NEW_PID in $ROTATE_NEW_PANE (was pid $ROTATE_OLD_PID)"
   spl_lane_rotate_last DONE
   return 0
+}
+
+# spl_lane_rotate_close_window: kill the old window by its id (GATE's
+# ROTATE_OLD_WIN, else the old pane's), never the new pane's. Prints the id
+# when it is gone, up:<id> when it survived, nothing when no id resolved (a
+# ctx from before SPL-7665: then by the old pane id while that pane is up).
+spl_lane_rotate_close_window() {
+  local win="${ROTATE_OLD_WIN:-}" new
+  [[ -n "$win" ]] || win="$(spl_rotate_window_of_pane "$ROTATE_OLD_PANE")"
+  if [[ ! "$win" =~ ^@[0-9]+$ ]]; then
+    spl_rotate_tmux display-message -p -t "$ROTATE_OLD_PANE" '#{pane_id}' >/dev/null 2>&1 &&
+      { spl_rotate_tmux kill-window -t "$ROTATE_OLD_PANE" 2>/dev/null || true; }
+    return 0
+  fi
+  new="$(spl_rotate_window_of_pane "$ROTATE_NEW_PANE")"
+  if [[ -n "$new" && "$new" == "$win" ]]; then echo "up:$win"; return 0; fi
+  spl_rotate_window_up "$win" && { spl_rotate_tmux kill-window -t "$win" 2>/dev/null || true; }
+  if spl_rotate_window_up "$win"; then echo "up:$win"; else echo "$win"; fi
 }
 
 spl_lane_rotate_last() { echo "$(date +%s) $ROTATE_RID $1" > "$ROTATE_STATE_DIR/rotate.lane.last" 2>/dev/null || true; }

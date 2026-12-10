@@ -766,8 +766,11 @@ spl_rotate_ctx_keys() {  # FAMILY -> ROTATE_CTX_KEYS_OF
   # (spec 060 R8), so a resumed CLOSE reads it; the dispatch family keeps its
   # own ROTATE_STANDBY in the run only (spl_disp_run_all), never in its ctx
   local ROTATE_CTX_KEYS_ORCH=(ROTATE_STANDBY ROTATE_STANDBY_REFRESH)
+  # the lane family keeps the old window's id (SPL-7665): its CLOSE finds the
+  # window after the old pane closed with its CLI (an agy pane)
   ROTATE_CTX_KEYS_OF=("${ROTATE_CTX_KEYS[@]}")
   [[ "$1" == orch ]] && ROTATE_CTX_KEYS_OF+=("${ROTATE_CTX_KEYS_ORCH[@]}")
+  [[ "$1" == lane ]] && ROTATE_CTX_KEYS_OF+=(ROTATE_OLD_WIN)
   return 0
 }
 spl_rotate_ctx_save() {  # FAMILY
@@ -983,6 +986,21 @@ spl_rotate_pane_of_pid() {
     [[ "$p" =~ ^[0-9]+$ ]] && (( p > 1 )) || return 0
   done
   return 0
+}
+
+# spl_rotate_window_of_pane PANE: its window id (@N), read from the real pane
+# list by exact match (a display-message on a gone target can print the
+# current window's fields); empty when the pane is gone.
+spl_rotate_window_of_pane() {
+  [[ "${1:-}" =~ ^%[0-9]+$ ]] || return 0
+  spl_rotate_tmux list-panes -a -F '#{pane_id} #{window_id}' 2>/dev/null |
+    awk -v p="$1" '$1 == p && $2 ~ /^@[0-9]+$/ {print $2; exit}' || true
+}
+
+# spl_rotate_window_up WIN: 0 while the window id WIN is in the window list.
+spl_rotate_window_up() {
+  [[ "${1:-}" =~ ^@[0-9]+$ ]] || return 1
+  spl_rotate_tmux list-windows -a -F '#{window_id}' 2>/dev/null | grep -xF -- "$1" >/dev/null
 }
 
 # spl_rotate_claude_ancestor: the nearest claude process above this shell

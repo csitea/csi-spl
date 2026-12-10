@@ -314,6 +314,32 @@ Ordered by `last_ts` descending; `before` pages to older threads.
   Without `per_topic` the shape is unchanged; `0`, `>50` or a non-number →
   `400 bad_json`. Oracle: `TestViewTopicsPerTopicMatchesTopicReads` (memory and
   Postgres). Also accepted on §4.5 `/children`.
+- **Revoked topics** (Planned, [spec 195](../../195-message-revoke/spec.md) §4.2,
+  §4.3): a topic whose opening card is revoked stays in topic lists (it is not
+  archived) and carries `"revoked_at": "<RFC3339 UTC>"` (omitted when not
+  revoked), joined from the opening card's `messages.revoked_at` (`topic_heads`
+  holds no body). For viewers without the right to see the original text
+  (anyone other than the author, the revoker, the tenant owner, and `admin` /
+  `biz_owner`), `subject` is blanked (the WUI draws "Revoked topic").
+
+#### 4.3.1 Reconnect delta (`GET /v1/view/topics?since=<cursor>[&rx=<msg_id>~<n>...]`)
+
+Implemented in `internal/hub/view_delta.go` and
+`internal/store/view_changes_postgres.go`. A reconnecting tab passes `since=`
+(the cursor of the newest message it holds, plus optional `rx=<msg_id>~<n>`
+counts for held reactions; incompatible with `before=` → `400 bad_cursor`).
+When the gap is within 24 h and below the change cap, the hub queries
+`ViewChanges` and answers only the changed topics (with their `per_topic` page)
+plus `delta: true`, a hub-clock `sync` cursor, `gone_tasks` (archived topics),
+and `gone_msgs` (archived lobby cards or rows moved out of the channel);
+otherwise it falls back to the full first page with `delta: false`.
+
+- **`ViewChanges` kinds**: `new`, `edit`, `kind`, `move`, `archive`, `reaction`,
+  and **Planned `revoke`** ([spec 195](../../195-message-revoke/spec.md) §4.3,
+  read from `message_revocations`). A `revoke` change marks the affected topic
+  as changed so the reconnecting tab re-reads its row and cards; unlike
+  `archive`, a revoked topic stays in lists and is not listed in `gone_tasks`
+  or `gone_msgs`.
 
 ### 4.4 `GET /v1/view/topics/{task_id}?limit=&after=` | `?order=desc&limit=&before=`
 
@@ -348,10 +374,27 @@ Ordered by `last_ts` descending; `before` pages to older threads.
   else `400 bad_json`. `after=` is **asc only** (reconnect catch-up) and
   `before=` is **desc only**; the wrong pairing is `400 bad_json`
   (`TestViewTopicDescWindows`, `TestViewReads`).
-- **Live updates**: the browser socket is `/v1/wui/ws` (`./wui-live-ws.md`;
+- **Live updates**: the browser socket is `/v1/wui/ws` ([wui-live-ws.md](./wui-live-ws.md);
   `command grep -n "WS_PATH" csi-spl-wui/src/utils/live-ws.mjs` →
   `export const WS_PATH = '/v1/wui/ws'`). Reconnect catch-up may poll this
-  section with `after=<last cursor>`.
+  section with `after=<last cursor>` or `GET /v1/view/topics?since=` (§4.3.1).
+- **Revoked message rows** (Planned, [spec 195](../../195-message-revoke/spec.md)
+  §4.2, §4.3): a revoked card stays in place in `messages[]` and carries:
+
+  ```json
+  "revoked": { "at": "2026-12-10T08:00:00Z", "by": "HUM-1", "reason": "<1..200 chars>" }
+  ```
+
+  `revoked` is omitted when the row is not revoked. **People-facing blanking**:
+  the hub sends `env.msg.body` and `env.msg.files` only to viewers allowed to
+  inspect the original text (the card's author, the revoker, the tenant owner,
+  and `admin` / `biz_owner`); for every other viewer the hub returns
+  `env.msg.body: ""` and `env.msg.files: []`. The same blanking applies to
+  inline `per_topic=N` rows (§4.3) and to every other people-facing reader:
+  search ([search-v1.md](./search-v1.md)), link previews (§4.7), issue
+  discussions (`DiscussionStates`), and embed visitors
+  (`EmbedVisitorMessages`). See [http-v1.md](./http-v1.md) §1b for the revoke
+  endpoints and errors.
 
 ### 4.5 `GET /v1/view/topics/{task_id}/children?limit=&before=`
 
@@ -418,6 +461,9 @@ token, anything else, or more than 20 is `400 bad_id` / `400 too_many`.
   lines. Code-fence marker lines are skipped; a line is cut at 160 chars.
 - Two statements per call whatever the id count
   (`TestNPlus1RoundTripsViewPreviews`).
+- **Revoked rows** (Planned, [spec 195](../../195-message-revoke/spec.md) §4.3):
+  `PreviewRows` blanks revoked message bodies for viewers who may not inspect
+  the original text so no revoked text leaks into `title` or `excerpt`.
 
 ## 5. Hygiene and limits
 
@@ -443,4 +489,4 @@ Live reads go to `/v1/view/*`. Live send / channel-create still throw
 `ReadOnlyError` (005 phase-3 / A1). The pre-`src/` path
 `csi-spl-wui/utils/spool-client.mjs` does not exist.
 
-<!-- version: 0.8.0 · updated: 2026-10-06 · last-edit: 2026-10-06T20:00:00Z -->
+<!-- version: 0.9.0 · updated: 2026-12-10 · last-edit: 2026-12-10T08:30:00Z -->

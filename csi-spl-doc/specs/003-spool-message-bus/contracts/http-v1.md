@@ -95,6 +95,8 @@ POST   /v1/channels/{channel}/agents              seat an agent → ./channels-v
 DELETE /v1/channels/{channel}/agents/{box}/{id}   take an agent out → ./channels-v1.md §7.4        003
 PATCH  /v1/messages/{msg_id}                      edit                                             032
 DELETE /v1/messages/{msg_id}                      delete                                           032
+PUT    /v1/messages/{msg_id}/revoke               revoke a card or topic (Planned) → §1b           195 §4.3
+GET    /v1/messages/{msg_id}/revoke/effects       dry plan of hub-traced effects (Planned) → §1b   195 §4.3, §6.1
 PUT    /v1/messages/{msg_id}/reactions            add an emoji → §1a                               003 FR-033 (owner: Q3)
 DELETE /v1/messages/{msg_id}/reactions            remove an emoji → §1a                            003 FR-033 (owner: Q3)
 GET    /v1/members                                tenant members                                   025
@@ -144,8 +146,9 @@ an old copy:
 | `POST /v1/recv` | same; 006 T008–T010 are rewritten to WS |
 | `GET /v1/events` (SSE) | live tail is frames on the existing WS (OQ-04) |
 
-`PATCH` / `DELETE /v1/messages/{msg_id}` (032) and the reaction routes (§1a)
-act on a stored message; they do not revive `POST /v1/messages`.
+`PATCH` / `DELETE /v1/messages/{msg_id}` (032), the reaction routes (§1a) and
+the revoke routes (§1b, [spec 195](../../195-message-revoke/spec.md)) act on a
+stored message; they do not revive `POST /v1/messages`.
 
 ## 1a. Reactions (FR-033, contract note, sync 2026-09-25)
 
@@ -168,6 +171,72 @@ the owning spec is owner question Q3 in `../spec.md`.
 - Check: `cd csi-spl-api/src/go/spool-hub-api && go test -count=1 -run 'TestReactionOnOpeningAndReply|TestValidEmoji' ./internal/hub`
   → PASS (n=1, memory store, 2026-09-25, tree `bbe04d26`).
 
+## 1b. Message and topic revoke (Planned, [spec 195](../../195-message-revoke/spec.md) §4.1, §4.3, §6.1)
+
+Documents the Planned HTTP contract for revoking a single card or a whole topic
+(build rows T2, T4, T6; not yet mounted on trunk). A revoke keeps the stored row
+visible in the UI marked as revoked while withdrawing its text from agents and
+from non-privileged viewers; a revoke is final (no unrevoke, spec 195 D2).
+
+- **`PUT /v1/messages/{msg_id}/revoke`**: body
+  `{"scope": "card"|"topic", "reason": "<1..200 chars>"}`.
+  `reason` is required (trimmed, 1..200 characters). Mints one `revoke_id`
+  (UUID), appends one row to `message_revocations` (`scope`, `root_msg_id`,
+  `n_rows`, `by`, `at`, `reason`, `effects jsonb`), and marks the target row
+  (`scope: "card"`) or the full
+  [topic-archive-v1](../../041-spool-topic-archive-delete/contracts/topic-archive-v1.md)
+  topic set (`scope: "topic"`, skipping cards already revoked on their own so
+  each keeps its first revoke, D6) with `revoked_at`, `revoked_by`, and
+  `revoke_id`. Also revokes the same-act set under the same `revoke_id`:
+  `copied_from` copies, `mirror_of` DM mirrors, `fwd_of` forwards (one hop by
+  the column), and answers to a revoked poll. Sets queued `deliveries` of the
+  revoked rows to `expired`, queues `box_revokes` rows (`state: "queued"`) for
+  every box holding a delivery or acting as `from_box` / `to_box` (drained via
+  box frame `revoke`, §2.1), pushes `message_revoked` / `topic_revoked` to
+  browsers ([wui-live-ws.md](./wui-live-ws.md) §3.2), records a `revoke` entry
+  for `ViewChanges` ([view-v1.md](./view-v1.md) §4.3.1), and stores a v:1
+  `note` notice (`REVOKED <msg_id>` or `REVOKED-TOPIC <task_id>`, never quoting
+  the revoked text) on the task.
+- **`DELETE /v1/messages/{msg_id}/revoke`**: forbidden — a revoke is final (no
+  unrevoke, spec 195 D2). Answers `405 method_not_allowed`.
+- **`GET /v1/messages/{msg_id}/revoke/effects?scope=card|topic`** (default
+  `card`): read-only dry plan for the confirm dialog (spec 195 §6.1 part a).
+  Returns what hub Postgres can trace synchronously (replies, mirrors, copies,
+  forwards, poll answers, asks and queued spawns via `fleet_asks.source_msg_ids`
+  and `topic`, hub lane rows, linked issues, agent replies, commits and release
+  tags). Box-side effects (briefs, unlaunched briefs, owner orders, terraform
+  applies) are checked asynchronously on each box after the revoke.
+- **CORS preflights**: `OPTIONS /v1/messages/{msg_id}/revoke`
+  (`Access-Control-Allow-Methods: PUT`) and
+  `OPTIONS /v1/messages/{msg_id}/revoke/effects`
+  (`Access-Control-Allow-Methods: GET`), using the same allow-listed origins,
+  credentials mode, and headers (`Authorization, Content-Type, X-Locale`) as the
+  edit and archive preflights.
+- **Door and workspace policy** (spec 195 §4.1):
+  - Signed-in member session only (an agent or box may not revoke); tenant from
+    the member session (`humanTenant`, spec 026). Billing write check applies to
+    `PUT`.
+  - Read door runs first: a missing or unreadable `msg_id` answers
+    `404 not_found` (no existence oracle).
+  - **Card revoke**: the card's author for an own browser-sent card when
+    `tenants.message_revoke_policy` is `authors_and_admins` (default; narrowed
+    when set to `admins`), or the tenant owner / `admin` (`biz_owner`, `admin`)
+    for any card, box-signed agent cards included.
+  - **Topic revoke**: `mayChangeTopic` (the opening card's author, the tenant
+    owner, or `admin` / `biz_owner`).
+  - **Archived topic**: revoke is allowed on an archived topic (not refused as
+    `topic_archived`).
+- **Errors**:
+  - `404 not_found` — missing `msg_id` or unreadable by the caller.
+  - `403 not_allowed` — caller fails the revoke door or `message_revoke_policy`.
+  - `409 already_revoked` — card or topic is already revoked (including a card
+    inside an already-revoked topic).
+  - `409 not_a_card` — `scope: "topic"` on a non-opening message row.
+  - `400 bad_scope` — `scope` is neither `card` nor `topic`.
+  - `400 reason_required` — `reason` is missing, empty, or blank after trimming.
+  - `400 reason_too_long` — trimmed `reason` exceeds 200 characters.
+  - `405 method_not_allowed` — `DELETE /v1/messages/{msg_id}/revoke`.
+
 ## 2. WS `/v1/ws`
 
 Every frame is one JSON text message with a `type` discriminator. Unknown
@@ -178,7 +247,7 @@ Every frame is one JSON text message with a `type` discriminator. Unknown
 | # | Direction | `type` | Fields | Hub rule |
 |---|---|---|---|---|
 | 1 | hub → box | `challenge` | `nonce` | sent once, immediately after the upgrade. `nonce` = 32 random bytes, base64. Single use, bound to this socket |
-| 2 | box → hub | `hello` | `box_id`, `ts`, `nonce`, `sig`, `role`, `agents`, `channels?` | first frame, within 10 s, else close `4408`. See §2.2 |
+| 2 | box → hub | `hello` | `box_id`, `ts`, `nonce`, `sig`, `role`, `agents`, `channels?`, `caps?` | first frame, within 10 s, else close `4408`. `caps` (Planned, [fastpath-v1.md](../../030-spool-wire-fastpath/contracts/fastpath-v1.md)): optional unsigned capability list (e.g. `["revoke"]`). See §2.2 |
 | 3 | hub → box | `welcome` | `box_id`, `upload_token`, `upload_token_expires_at`, `roster` | hello accepted. `roster` = tenant roster (§2.3) |
 | 4 | box → hub | `announce` | `agents`, `channels?` | `role=box` only. Replaces this box's announced set (and, M3, its channel subscriptions: `./channels-v1.md` §3). Duplicate id in the list → `announce_error` `roster_duplicate` (409), frame 15 |
 | 5 | hub → box | `roster` | `roster` | pushed to every `role=box` socket of the tenant when any box's set changes |
@@ -193,6 +262,8 @@ Every frame is one JSON text message with a `type` discriminator. Unknown
 | 13 | hub → box | `token` | `upload_token`, `upload_token_expires_at` | |
 | 14 | hub → box | `error` | `error`, `status`, `detail`, `msg_id?` | stable token per `./error-envelope.md` |
 | 15 | hub → box | `announce_error` | `error`, `status`, `detail` | the refusal of an `announce` (frame 4), which no request waits for: `roster_duplicate` 409, `quota` 402 (bot seat cap), `internal` 500 (roster or subscriptions not stored), `bad_frame` 400 (not `role=box`). Never an `error` frame: a box takes an `error` with no `msg_id` as the answer of its request in flight (SPL-5735). A box logs it (`hubclient` `AnnounceRefusals`) and also treats an older hub's `msg_id`-less `error` naming a roster write as one (`wire.IsAnnounceRefusal`) |
+| 16 | hub → box | `revoke` | `revoke_id`, `msg_ids`, `task_ids` | Planned ([spec 195](../../195-message-revoke/spec.md) §4.3, D4; [fastpath-v1.md](../../030-spool-wire-fastpath/contracts/fastpath-v1.md) §3.1): sent only to a `role=box` session whose `hello` announced `"revoke"` in `caps`. Carries the revoked `msg_ids[]` and `task_ids[]` of one `revoke_id`; persisted in `box_revokes` (`queued`) and drained oldest-first on `hello` after queued `recv` frames. The box moves every local copy to `<root>/<id>/revoked/<subdir>/<file>` and sends `revoke_ack` |
+| 17 | box → hub | `revoke_ack` | `revoke_id` | Planned ([spec 195](../../195-message-revoke/spec.md) §4.3): sent after the box finishes moving local copies for `revoke_id`; the hub marks that box's `box_revokes` row `sent` |
 
 Liveness uses WebSocket ping/pong control frames, not JSON frames.
 
@@ -225,7 +296,12 @@ Liveness uses WebSocket ping/pong control frames, not JSON frames.
     would evict the box daemon under last-hello-wins.)*
 - On accept the hub updates `boxes.last_hello_at`, replies `welcome`, then
   (for `role=box`) pushes every queued `recv` frame for this box, oldest
-  first, followed by `queue_end`.
+  first, followed by `queue_end`. When `hello.caps` announces `"revoke"`
+  (Planned, [spec 195](../../195-message-revoke/spec.md) §4.3, D4;
+  [fastpath-v1.md](../../030-spool-wire-fastpath/contracts/fastpath-v1.md)), the
+  hub also drains this box's `queued` `box_revokes` rows as `revoke` frames,
+  oldest first, after `QueuedFor`; a box that did not announce `"revoke"` gets
+  no `revoke` frame and its rows stay `queued`.
 
 ### 2.3 Roster
 
@@ -412,4 +488,4 @@ the default; Windows = right), and asks before it calls this.
 - The only browser-facing surface is `./view-v1.md` (read-only). It never
   reintroduces the removed REST send/recv rows of §1.
 
-<!-- version: 0.7.1 · updated: 2026-10-14 · last-edit: 2026-10-14T08:49:30Z -->
+<!-- version: 0.8.0 · updated: 2026-12-10 · last-edit: 2026-12-10T08:30:00Z -->

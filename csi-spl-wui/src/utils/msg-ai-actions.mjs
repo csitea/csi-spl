@@ -227,7 +227,7 @@ export function aiPostTarget(msg) {
  * @param {unknown} msg
  * @param {string} actionId
  * @param {{ workspace?: string, link?: string }} [where]
- * @param {{ doc: string, title: string, rev: number, text: string } | null} [prompt]
+ * @param {{ doc: string, title: string, rev: number, text: string, source?: 'workspace' | 'operator' | 'built-in' } | null} [prompt]
  * @returns {string} '' for an unknown or non-post action, or a promptDoc action with no prompt text
  */
 export function aiActionPost(msg, actionId, where = {}, prompt = null) {
@@ -237,7 +237,10 @@ export function aiActionPost(msg, actionId, where = {}, prompt = null) {
   if (!a.promptDoc) return [`**AI action: ${a.name}** (ai-action=${a.key}): ${a.instruction}.`, sourceLine(m, where), quoted(m.body)].filter(Boolean).join('\n\n')
   const text = String((prompt && prompt.text) || '').trim()
   if (!text) return ''
-  const from = `Qto doc "${String(prompt.title || '')}" (doc \`${String(prompt.doc || '')}\`, rev ${Number(prompt.rev) || 0})`
+  const doc = String(prompt.doc || '').trim()
+  const from = prompt.source === 'built-in' || !doc
+    ? 'built-in default prompt'
+    : `Qto doc "${String(prompt.title || '')}" (doc \`${doc}\`, rev ${Number(prompt.rev) || 0})`
   return [`**AI action: ${a.name}** (ai-action=${a.key}): follow the prompt below, read from ${from}.`, text, sourceLine(m, where), quoted(m.body)].filter(Boolean).join('\n\n')
 }
 

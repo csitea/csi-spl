@@ -237,7 +237,16 @@ async function runLong(vp, tag) {
   const lay = await p.evaluate(() => {
     const art = document.querySelector('[data-test=ws-doc-print]')
     const st = (e) => { const c = getComputedStyle(e); return `${c.height}/${c.maxHeight}/${c.overflow}` }
-    return { items: document.querySelectorAll('[data-test=ws-doc-print-item]').length, artPx: art ? art.getBoundingClientRect().height : 0, html: st(document.documentElement), body: st(document.body) }
+    /* SPL-7692: the block's height at the PDF's own line width (A4 less the 1.6 cm margins, 96 px per
+       inch), not at the phone's 390 px, which wraps more and over-counts the pages the PDF needs */
+    const artPx = (() => {
+      if (!art) return 0
+      art.style.width = `${(21 - 3.2) / 2.54 * 96}px`
+      const px = art.getBoundingClientRect().height
+      art.style.width = ''
+      return px
+    })()
+    return { items: document.querySelectorAll('[data-test=ws-doc-print-item]').length, artPx, html: st(document.documentElement), body: st(document.body) }
   })
   const bytes = Buffer.from(await p.pdf({ format: 'A4', printBackground: true }))
   if (process.env.SHOT_DIR) writeFileSync(`${process.env.SHOT_DIR}/qto-doc-export-pdf-${tag}-long.pdf`, bytes)

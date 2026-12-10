@@ -181,6 +181,8 @@
 # mock bundle (`date +%s` around it, n=1, 2026-12-02), until a refresh measures CI.
 # titles-no-moved-note (SPL-7586) is new: 11 s, its one runner line on a generated
 # mock bundle (n=1, 2026-12-09), until a refresh measures CI.
+# qto-doc-export-pdf-markdown (SPL-7692) is new: 16 s, its one local run on a generated
+# mock bundle (`date +%s` around it, n=1, 2026-12-10), until a refresh measures CI.
 tests/e2e/about-page.test.mjs 7
 tests/e2e/act-as.test.mjs 13
 tests/e2e/add-to-note.test.mjs 138
@@ -498,6 +500,7 @@ tests/e2e/public-calendar.test.mjs 6
 tests/e2e/pwa-resume-reload.test.mjs 6
 tests/e2e/qto-copy-text-md.test.mjs 10
 tests/e2e/qto-doc-background.test.mjs 10
+tests/e2e/qto-doc-export-pdf-markdown.test.mjs 16
 tests/e2e/qto-doc-export-pdf.test.mjs 11
 tests/e2e/qto-doc-mobile-layout.test.mjs 18
 tests/e2e/qto-doc-sheet.test.mjs 23

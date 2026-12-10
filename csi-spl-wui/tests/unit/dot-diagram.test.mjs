@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url'
 import { markdownTree } from '../../src/utils/markdown.mjs'
 import { importTs } from './lib/load-ts.mjs'
 
-const { DIAGRAM_CLASS, dotErrorText, dotSourceOf, hasDotBlock, isDotLang, sanitizeSvgTree } = await importTs('src/utils/dot-diagram.ts')
+const { DIAGRAM_CLASS, dotBlockCount, dotErrorText, dotSourceOf, hasDotBlock, isDotLang, sanitizeSvgTree } = await importTs('src/utils/dot-diagram.ts')
 const client = await importTs('src/workers/graphviz-client.ts')
 
 const WUI = join(dirname(fileURLToPath(import.meta.url)), '../..')
@@ -57,6 +57,12 @@ describe('dot block detection', () => {
     assert.equal(hasDotBlock('```bash\ndot -Tsvg\n```'), false)
     assert.equal(hasDotBlock('the word dot in text'), false)
     assert.equal(hasDotBlock(''), false)
+  })
+
+  it('dotBlockCount counts the dot / graphviz fences a text opens (SPL-7692: the diagrams a print waits for)', () => {
+    assert.equal(dotBlockCount('```dot\na->b\n```\ntext\n~~~graphviz\ng{}\n~~~\n```bash\nls\n```'), 2)
+    assert.equal(dotBlockCount('no fence'), 0)
+    assert.equal(dotBlockCount(undefined), 0)
   })
 })
 
@@ -250,12 +256,17 @@ describe('home bundle', () => {
 describe('wiring', () => {
   const md = read('src/components/MarkdownBlock.vue')
   const view = read('src/components/workspace-docs/WorkspaceDocView.vue')
+  /* SPL-7692: the doc view's text run (MdRun) lives in -doc-md-run.ts, shared with the print */
+  const run = read('src/components/workspace-docs/-doc-md-run.ts')
+  const print = read('src/components/workspace-docs/WorkspaceDocPrint.vue')
   const comp = read('src/components/DotDiagram.vue')
   const client = read('src/workers/graphviz-client.ts')
   const worker = read('src/workers/graphviz-worker.ts')
 
   it('only the Qto doc view asks MarkdownBlock for diagrams', () => {
-    assert.match(view, /h\(MarkdownBlock,\s*\{[^}]*diagrams:\s*true/)
+    assert.match(run, /h\(MarkdownBlock,\s*\{[^}]*diagrams:\s*true/)
+    assert.match(view, /import \{ MdRun \} from '\.\/-doc-md-run'/)
+    assert.match(print, /import \{ MdRun \} from '\.\/-doc-md-run'/)
     assert.match(md, /const dot = props\.diagrams \? dotSourceOf\(n\) : null/)
   })
 

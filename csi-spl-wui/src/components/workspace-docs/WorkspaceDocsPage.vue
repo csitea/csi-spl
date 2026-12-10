@@ -104,8 +104,8 @@ import { DOC_BG_DEFAULT, readDocBg, writeDocBg, type DocBg } from './-doc-backgr
 import type { PointMenuItem } from '~/components/UiPointMenu.vue'
 import QtoFileTree from './QtoFileTree.vue'
 import { createDocSession, DocTreeError, seedStarterDoc, useDocTree, useQtoFolder, type DocHead, type DocItem, type DocSession } from './-doctree-api'
-import { picPaths } from './-doc-pics'
-import { resolvePrintMedia, type PrintMedia } from './-doc-print-media'
+import { printImagePaths, printSettled, resolvePrintMedia, type PrintMedia } from './-doc-print-media'
+import { dotBlockCount } from '~/utils/dot-diagram'
 import { docFileItems } from './-doc-file-items'
 import { useSpoolApi } from '~/composables/useSpoolApi'
 import { useMobileStack } from '~/composables/useMobileStack'
@@ -386,15 +386,18 @@ function armAfterPrint() {
  * SPL-7119 `pdf`: Export to PDF, the same print engine as the feed's (spec 005
  * FR-020): the print block alone, never the explorer tree, the contents pane or
  * the header, with no contents list, and the page titled with the file name
- * Save as PDF offers (utils/msg-print printFileName of the document's title)
+ * Save as PDF offers (utils/msg-print printFileName of the document's title).
+ * SPL-7692: the bodies print through the read view's markdown (MdRun), and
+ * the browser's print waits until that markdown, every diagram and every
+ * picture is in.
  */
 async function printBranch(item: DocItem | null, o: { pdf?: boolean } = {}) {
   const s = session.value
   if (!s) return
   const r = await s.run(() => client.subtree(s.doc, item?.id))
   if (!r) return
-  const paths = [...new Set(r.items.flatMap((it) => [
-    typeof it.attrs?.img_http_path === 'string' ? it.attrs.img_http_path : '', ...picPaths(it.body, s.doc)]).filter(Boolean))]
+  /* SPL-7692: the md page's pictures too (the assets route), as the read view shows them */
+  const paths = printImagePaths(r.items, s.doc)
   const [srcs, media] = await Promise.all([
     Promise.all(paths.map(async (p) => [p, await client.imageSrc(p)])), resolvePrintMedia(client, s.doc, r.items)])
   afterPrint()
@@ -408,6 +411,8 @@ async function printBranch(item: DocItem | null, o: { pdf?: boolean } = {}) {
     document.title = printFileName(docTitle.value || t('ws_doctree.untitled'))
   }
   await nextTick()
+  /* SPL-7692: the print waits for its markdown, its Graphviz diagrams and its pictures, as the read view shows them (bounded) */
+  await printSettled(document.querySelector('[data-test=ws-doc-print]'), r.items.reduce((n, it) => n + dotBlockCount(it.body), 0))
   document.documentElement.classList.add('ws-doc-printing')
   armAfterPrint()
   window.print()

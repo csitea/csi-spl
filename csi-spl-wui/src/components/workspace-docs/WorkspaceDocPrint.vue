@@ -11,7 +11,12 @@
      download card (caption, type, length), never a player (-doc-print-media).
      SPL-7119: Export to PDF prints with toc=false: the title and the
      document, no contents list and no page break before it. Either print
-     runs past page 1 and prints white in the dark theme too. -->
+     runs past page 1 and prints white in the dark theme too.
+     SPL-7692 (owner HUM-10, msgs c6c5b46d + ebfb39d2): a body prints as the
+     doc view reads it: its text runs through the read view's MdRun (the same
+     markdown: bold, lists, tables, code, links, Graphviz diagrams), the md
+     page's pictures inline, in the app's font as on screen; the theme's
+     colours are reset to the print's black on white below. -->
 <template>
   <Teleport to="body">
     <article v-if="items.length" class="ws-doc-print" data-test="ws-doc-print">
@@ -37,7 +42,7 @@
           <span class="ws-doc-print__num">{{ it.outline }}</span> {{ it.title }}
         </p>
         <div v-if="it.body" class="ws-doc-print__body">
-          <DocPrintBody :runs="runsOf(it)" :srcs="srcs" :media="media" :labels="labels" />
+          <DocPrintBody :runs="runsOf(it)" :srcs="srcs" :media="media" :labels="labels" :text-run="MdRun" />
         </div>
         <pre v-if="typeof it.attrs?.src === 'string' && it.attrs.src" class="ws-doc-print__src">{{ it.attrs.src }}</pre>
         <figure v-if="imgOf(it)" class="ws-doc-print__fig" data-test="ws-doc-print-img">
@@ -54,6 +59,7 @@ import { computed } from 'vue'
 import type { DocItem } from './-doctree-api'
 import { figureNumbers } from './-doc-pics'
 import { DocPrintBody, printRuns, type PrintLabels, type PrintMedia } from './-doc-print-media'
+import { MdRun } from './-doc-md-run'
 
 /* doc: whose picture tokens count; srcs: an image's hub path -> the URL the <img> shows;
    media: a media file's name -> what the page found for it at print time (spec 190 W3) */
@@ -82,7 +88,7 @@ const labels = computed<PrintLabels>(() => ({
   /* a named page: this print's A4 and margins never reach another print of the WUI */
   @page ws-doc-print { margin: 1.6cm; size: A4; }
   html.ws-doc-printing body > *:not(.ws-doc-print) { display: none !important; }
-  html.ws-doc-printing .ws-doc-print { display: block; page: ws-doc-print; color: black; background: white; font: 11pt/1.45 serif; }
+  html.ws-doc-printing .ws-doc-print { display: block; page: ws-doc-print; color: black; background: white; font: 11pt/1.45 var(--font-stack, sans-serif); }
   /* SPL-7119 (R7 W2): the page and its margins are white in either theme, as
      the feed's export (MessagePrint): the dark theme's color-scheme and body
      canvas never reach the print */
@@ -102,10 +108,43 @@ const labels = computed<PrintLabels>(() => ({
   .ws-doc-print__toc { list-style: none; margin: 0; padding: 0; }
   .ws-doc-print__toc li { margin-inline-start: calc(var(--ws-print-depth, 0) * 12pt); line-height: 1.5; }
   .ws-doc-print__break { break-after: page; }
-  .ws-doc-print__item { break-inside: avoid-page; }
+  /* SPL-7692: a section with tables, diagrams and pictures is often taller than a page: it may
+     split (a whole-section avoid left page 1 blank); its heading stays with its first lines */
+  .ws-doc-print__head { break-after: avoid; }
   .ws-doc-print__head { font-weight: 700; margin: 10pt 0 3pt; }
   .ws-doc-print__num { font-variant-numeric: tabular-nums; }
-  .ws-doc-print__body { margin: 0 0 6pt; white-space: pre-wrap; }
+  .ws-doc-print__body { margin: 0 0 6pt; }
+  /* SPL-7692: a run is its text as written until its markdown renders (the read view's .wsdoc__run--plain) */
+  .ws-doc-print .wsdoc__run { overflow-wrap: anywhere; }
+  .ws-doc-print .wsdoc__run--plain { white-space: pre-wrap; }
+  /* SPL-7692: the rendered markdown, code blocks, tables and diagrams take the
+     app theme's colours (MarkdownBlock, CodeBlock, DotDiagram): in the print
+     they are the print's, black on white, in every theme */
+  html.ws-doc-printing .ws-doc-print {
+    --color-fg: #000;
+    --color-heading: #000;
+    --color-muted: #333;
+    --color-accent: #0645ad;
+    --color-accent-pressed: #0645ad;
+    --color-danger: #a00;
+    --color-border: #999;
+    --color-border-strong: #666;
+    --color-bg-2: #f2f2f2;
+    --color-bg-3: #e6e6e6;
+    --color-surface: #fff;
+    --color-surface-hover: #fff;
+    --color-row-alt: rgba(0, 0, 0, 0.04);
+    --color-code-inline-fg: #000;
+    --color-code-inline-bg: #f2f2f2;
+    --color-code-inline-edge: #ccc;
+  }
+  /* a table or a diagram prints whole, never cut to a scroll box */
+  .ws-doc-print .md-table, .ws-doc-print .dot-diagram__svg { overflow: visible !important; }
+  .ws-doc-print .dot-diagram, .ws-doc-print table, .ws-doc-print pre { break-inside: avoid; }
+  /* a diagram is drawn to the column's width on screen; on paper at most 12 cm tall, never a page of its own */
+  .ws-doc-print svg.qto-diagram { max-height: 12cm; }
+  /* a code block's open and copy controls are the screen's, not the paper's */
+  .ws-doc-print .code-block button { display: none !important; }
   .ws-doc-print__fig { margin: 6pt 0; break-inside: avoid; }
   .ws-doc-print__fig img { display: block; max-width: 100%; height: auto; }
   .ws-doc-print__fig figcaption { font-size: 9pt; font-weight: 700; margin-top: 2pt; }

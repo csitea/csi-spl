@@ -19,13 +19,16 @@ const read = (p) => readFileSync(join(WUI, p), 'utf8')
 
 describe('Qto doc view code block wiring', () => {
   const view = read('src/components/workspace-docs/WorkspaceDocView.vue')
+  /* SPL-7692: the paragraph's text run (MdRun) lives in -doc-md-run.ts, shared with the print */
+  const run = read('src/components/workspace-docs/-doc-md-run.ts')
   const insert = read('src/composables/useDocInsert.ts')
   const mdBlock = read('src/components/MarkdownBlock.vue')
   const docsWs = read('src/components/DocsWorkspaceDoc.vue')
   const bgCss = read('src/components/workspace-docs/-doc-background.css')
 
   it('WorkspaceDocView renders paragraph markdown in bare mode and section attrs.src with CodeBlock', () => {
-    assert.match(view, /h\(MarkdownBlock,\s*\{[^}]*bare:\s*true/)
+    assert.match(run, /h\(MarkdownBlock,\s*\{[^}]*bare:\s*true/)
+    assert.match(view, /<MdRun v-if="r\.kind === 'text'" :text="r\.text" \/>/)
     assert.match(view, /data-test="ws-doc-src-view"/)
     assert.match(view, /<CodeBlock\s+:text="attr\(it,\s*'src'\)"\s+:lang="attr\(it,\s*'lang'\)"\s*\/>/)
   })

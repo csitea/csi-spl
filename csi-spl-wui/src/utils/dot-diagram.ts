@@ -26,11 +26,15 @@ export function dotSourceOf(n: MdNode | null | undefined): string | null {
   return (code?.children || []).filter((c): c is string => typeof c === 'string').join('')
 }
 
+/** How many ```dot / ```graphviz fences does a markdown text open? (SPL-7692: the diagrams a print waits for) */
+export function dotBlockCount(text: string | null | undefined): number {
+  const fence = /^[ \t]{0,3}(`{3,}|~{3,})[ \t]*([^\s`]*)[^\n]*$/gm
+  return [...String(text ?? '').matchAll(fence)].filter((m) => isDotLang(m[2])).length
+}
+
 /** Does a markdown text hold at least one ```dot / ```graphviz fence? */
 export function hasDotBlock(text: string | null | undefined): boolean {
-  const fence = /^[ \t]{0,3}(`{3,}|~{3,})[ \t]*([^\s`]*)[^\n]*$/gm
-  for (const m of String(text ?? '').matchAll(fence)) if (isDotLang(m[2])) return true
-  return false
+  return dotBlockCount(text) > 0
 }
 
 /* What Graphviz's SVG output uses, nothing more: shapes, text, groups,

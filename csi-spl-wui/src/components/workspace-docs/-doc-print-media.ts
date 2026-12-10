@@ -14,17 +14,27 @@
      available". A signed URL is never written into the text, the export or
      the print's words: it is only the src of a printed <img>, dropped after
      printing.
+   SPL-7692 (owner HUM-10, csitea 55725d89, msgs c6c5b46d + ebfb39d2: the
+   PDF printed "**bold**" as written; "ensure that the pictures are also
+   exported"): a paragraph is split by the read view's own splitter
+   (paraRuns), so a picture an md page brought in (kind 'asset') prints too,
+   and its text runs are rendered by the component the page passes as
+   `textRun`, the read view's MdRun (-doc-md-run): the same markdown, tables
+   and Graphviz diagrams. printSettled holds the print until that markdown,
+   every diagram and every picture is in (bounded).
    No import but vue, -doc-pics and -doc-file-card, so the unit test renders
-   it with Vue's server renderer. The `-` prefix keeps Nuxt from registering
+   it with Vue's server renderer (text runs as plain spans, no textRun). The `-` prefix keeps Nuxt from registering
    this file as a component. */
-import { defineComponent, h, type PropType, type VNode } from 'vue'
+import { defineComponent, h, type Component, type PropType, type VNode } from 'vue'
 import type { DocItem, DocMediaUrl } from './-doctree-api'
-import { mediaRuns, picRuns, type DocMediaShown } from './-doc-pics'
+import { assetRoute, imagePaths, paraRuns, type DocMediaShown } from './-doc-pics'
 import { DocFileCard } from './-doc-file-card'
 
-/** one run of a printed paragraph: its text, a numbered picture of the images route, or a file of the media route */
+/** one run of a printed paragraph: its text, a numbered picture of the images route, a picture an md page
+    brought in (`path` = its hub route), or a file of the media route */
 export type PrintRun = { kind: 'text', text: string }
   | { kind: 'pic', caption: string, path: string, n: number }
+  | { kind: 'asset', caption: string, path: string }
   | { kind: 'media', caption: string, name: string, ext: string, shown: DocMediaShown }
   | { kind: 'file', caption: string, name: string, ext: string }
 
@@ -39,17 +49,26 @@ export type PrintLabels = {
 
 const extOf = (name: string) => name.slice(name.lastIndexOf('.') + 1)
 
-/** a paragraph as it prints: text, this doc's numbered pictures (from `first`), its media files */
+/** a paragraph as it prints, split as the read view splits it (paraRuns): text, this doc's numbered
+    pictures (from `first`), the pictures an md page brought in, its media files */
 export function printRuns(body: string, doc: string, first = 1): PrintRun[] {
-  let n = first
-  return picRuns(body, doc).flatMap((r): PrintRun[] => {
-    if (r.kind === 'pic') return [{ ...r, n: n++ }]
-    return mediaRuns(r.text, doc).flatMap((m): PrintRun[] => {
-      if (m.kind === 'media') return [{ kind: 'media', caption: m.caption, name: m.name, ext: extOf(m.name), shown: m.shown }]
-      if (m.kind === 'file') return [{ kind: 'file', caption: m.caption, name: m.name, ext: m.ext }]
-      return m.kind === 'text' ? [m] : []
-    })
+  return (paraRuns(body, doc, first) ?? []).map((r): PrintRun => {
+    if (r.kind === 'pic') return { kind: 'pic', caption: r.caption, path: r.path, n: r.n }
+    if (r.kind === 'asset') return { kind: 'asset', caption: r.caption, path: assetRoute(doc, r.path) }
+    if (r.kind === 'media') return { kind: 'media', caption: r.caption, name: r.name, ext: extOf(r.name), shown: r.shown }
+    if (r.kind === 'file') return { kind: 'file', caption: r.caption, name: r.name, ext: r.ext }
+    return r
   })
+}
+
+/** every picture the print reads from the hub images and assets routes: each section image, each paragraph's figures and md-page pictures, once */
+export function printImagePaths(items: DocItem[], doc: string): string[] {
+  const out = new Set<string>()
+  for (const it of items) {
+    if (typeof it.attrs?.img_http_path === 'string' && it.attrs.img_http_path) out.add(it.attrs.img_http_path)
+    for (const p of imagePaths(it.body, doc)) out.add(p)
+  }
+  return [...out]
 }
 
 /** the media files a print must ask for: each name once, with how it is shown */
@@ -144,10 +163,18 @@ export const DocPrintBody = defineComponent({
     /* a media file's name -> what the print found for it */
     media: { type: Object as PropType<Record<string, PrintMedia>>, required: true },
     labels: { type: Object as PropType<PrintLabels>, required: true },
+    /* SPL-7692: renders a text run (the read view's MdRun, prop `text`); without it the run is its plain text */
+    textRun: { type: Object as PropType<Component>, default: null },
   },
   setup(p) {
     return () => p.runs.map((r) => {
-      if (r.kind === 'text') return h('span', r.text)
+      if (r.kind === 'text') return p.textRun ? h(p.textRun, { text: r.text }) : h('span', r.text)
+      if (r.kind === 'asset') {
+        return h('figure', { class: 'ws-doc-print__fig', 'data-test': 'ws-doc-print-asset' }, [
+          p.srcs[r.path] ? h('img', { src: p.srcs[r.path], alt: r.caption }) : null,
+          r.caption ? h('figcaption', r.caption) : null,
+        ])
+      }
       if (r.kind === 'pic') {
         return h('figure', { class: 'ws-doc-print__fig', 'data-test': 'ws-doc-print-pic' }, [
           p.srcs[r.path] ? h('img', { src: p.srcs[r.path], alt: r.caption }) : null,
@@ -158,3 +185,21 @@ export const DocPrintBody = defineComponent({
     })
   },
 })
+
+/** is the print block laid out as the doc view shows it (`dots` = the diagrams its text holds, utils/dot-diagram dotBlockCount): every markdown run rendered, every diagram drawn (or failed), every picture loaded (or failed) */
+export function printReady(root: ParentNode, dots: number): boolean {
+  if (root.querySelector('[data-testid=md-block][data-rendered=false]')) return false
+  const drawn = root.querySelectorAll('[data-test=qto-dot]')
+  if (drawn.length < dots || root.querySelector('[data-test=qto-dot][data-state=loading]')) return false
+  return [...root.querySelectorAll('img')].every((img) => img.complete)
+}
+
+/** SPL-7692: waits (at most `ms`) until the print block is ready (printReady); a part that never settles prints as it is */
+export async function printSettled(root: ParentNode | null, dots: number, ms = 15000): Promise<boolean> {
+  const until = Date.now() + ms
+  while (root && !printReady(root, dots)) {
+    if (Date.now() >= until) return false
+    await new Promise((r) => setTimeout(r, 50))
+  }
+  return true
+}

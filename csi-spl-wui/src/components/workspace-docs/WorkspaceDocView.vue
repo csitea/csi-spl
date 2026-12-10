@@ -355,9 +355,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, defineComponent, h, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, triggerRef, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, triggerRef, watch } from 'vue'
 import CodeBlock from '~/components/CodeBlock.vue'
-import MarkdownBlock from '~/components/MarkdownBlock.vue'
 import UiPointMenu from '~/components/UiPointMenu.vue'
 import UiConfirm from '~/components/UiConfirm.vue'
 import { useEditModeStore } from '~/stores/editMode'
@@ -367,6 +366,7 @@ import {
 } from './-doctree-api'
 import { assetRoute, figureNumbers, paraRuns, type ParaRun } from './-doc-pics'
 import { DocMediaFigure } from './-doc-media-view'
+import { MdRun } from './-doc-md-run'
 import { DocFileCard, type DocFileCardText } from './-doc-file-card'
 import { previewLinks } from './-doc-blocks'
 import { branchOf as branchIn } from './-doc-outline'
@@ -449,19 +449,6 @@ const fileCardText = (ext: string): DocFileCardText => ({
   download: t('ws_doctree.file_download'),
   gone: t('ws_doctree.media_gone'),
   failed: t('ws_doctree.file_download_failed'),
-})
-
-/* one text run of a read paragraph: MarkdownBlock's h() tree (never v-html);
-   the plain text until the lazy markdown chunk has rendered it */
-const MdRun = defineComponent({
-  props: { text: { type: String, required: true } },
-  setup(p) {
-    const on = ref(false)
-    return () => h('div', { class: ['wsdoc__run', { 'wsdoc__run--plain': !on.value }], 'data-test': 'ws-doc-md' }, [
-      on.value ? null : p.text,
-      h(MarkdownBlock, { text: p.text, bare: true, diagrams: true, onRendered: (v: boolean) => { on.value = v } }),
-    ])
-  },
 })
 
 const branchItem = computed(() => (branch.value ? byId.value.get(branch.value) : undefined))

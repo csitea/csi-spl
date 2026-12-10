@@ -121,7 +121,7 @@ describe('print: what the page asks for at print time', () => {
   it('the page passes the media it found to the print', () => {
     assert.match(read(`${DIR}/WorkspaceDocsPage.vue`), /<WorkspaceDocPrint [^>]*:media="printMedia"/)
     assert.match(read(`${DIR}/WorkspaceDocsPage.vue`), /resolvePrintMedia\(client, s\.doc, r\.items\)/)
-    assert.match(read(`${DIR}/WorkspaceDocPrint.vue`), /<DocPrintBody :runs="runsOf\(it\)" :srcs="srcs" :media="media" :labels="labels" \/>/)
+    assert.match(read(`${DIR}/WorkspaceDocPrint.vue`), /<DocPrintBody :runs="runsOf\(it\)" :srcs="srcs" :media="media" :labels="labels" :text-run="MdRun" \/>/)
   })
 })
 

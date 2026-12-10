@@ -14,7 +14,7 @@ SPL-6067.
 | T005 | S5 agent action + caps | T003 | `complex_coding` | done (SPL-7446; store `TaskAgentRuns`, 9.1.1) |
 | T006 | S6 two levels (`t1` admins, default caps) | T001, T003 | `complex_coding` | done (SPL-7515) |
 | T007 | S7 workspace routes | T001, T003 | `simple_coding` | done (SPL-7344) |
-| T008 | S8 wui (then agy for the locales) | T007, T011, T012 | `simple_coding`, `i18n` | in review (SPL-7559; locales by GCT; stored topic/message labels and the per-workspace usage wait on SPL-7560) |
+| T008 | S8 wui (then agy for the locales) | T007, T011, T012 | `simple_coding`, `i18n` | in review (SPL-7559; locales by GCT; S8b, SPL-7668: the SPL-7560 reads are wired: the Instance view's per-workspace usage table, and the client read of a topic's or a message's stored labels, `tasks('labels', kind, id)`. Open follow-up: label chips UI on topic/message: not built; client read ready) |
 | T009 | S9 e2e | T008 | `tests` | not started |
 | T010 | S10 docs | T003-T008, T011, T012 | `specs_and_docs` | not started |
 | T011 | S11 labels on topics and messages | T002 | `complex_coding` | done (SPL-7443; grammar 1.9, rdb 0361) |

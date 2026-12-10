@@ -5541,6 +5541,19 @@
         "tasks_agent_run_timeout_min": "Maximálne trvanie spustenia agenta v minútach",
         "tasks_history_days": "Dni uchovávania histórie"
       }
+    },
+    "usage": {
+      "title": "Využitie voči limitom",
+      "workspace": "Pracovný priestor",
+      "tasks": "Úlohy",
+      "runs_today": "Spustenia dnes",
+      "tokens_month": "AI tokeny tento mesiac",
+      "off": "úlohy vypnuté",
+      "of": "{n} z {cap}",
+      "at_cap": "na limite",
+      "empty": "Zatiaľ nie je čo zobraziť.",
+      "failed": "Využitie sa nepodarilo načítať. Obnovte stránku a skúste to znova.",
+      "instance_row": "Úlohy inštancie"
     }
   },
   "prompt_doc": {

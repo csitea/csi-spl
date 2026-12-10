@@ -673,7 +673,13 @@ only: an instance task obeys the instance's settings (5.3 items 1 and 6).
 - **Instance (D10)**: in `t1`'s Settings, an "Instance" section shown only to
   `t1` admins: the 5.1 settings, the instance tasks, and per workspace its
   task count, runs today and tokens this month against its caps (the 5.1
-  routes).
+  routes). The table (`wui/components/ScheduledTasksUsage.vue`, row S8b,
+  SPL-7668) reads `GET /v1/operator/task-usage` (SPL-7560): the instance
+  tasks' own row first (D16), then each live workspace; each cell is
+  "n of cap", marked "at the cap" when n >= cap (the runner's test, 5.3).
+  It reads again after the settings are saved. An empty answer shows "No
+  usage to show yet.", a failed read "The usage could not be read.", never
+  a blank table.
 - **The "Scheduled tasks" dialog (D21, D23)**: ONE dialog
   (`wui/components/ScheduledTasksDialog.vue`, row S8), the same for every
   object it is opened from; it lists that object's tasks with the

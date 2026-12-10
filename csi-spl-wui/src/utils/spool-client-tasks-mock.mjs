@@ -185,7 +185,41 @@ export function mockInstanceTasks(state, op, a, b) {
   if (op === 'save') return instanceSave(state, a, b)
   if (op === 'delete') { inst.tasks = inst.tasks.filter((t) => t.task_id !== a); return null }
   if (op === 'runs') return { runs: [] }
+  if (op === 'usage') return mockTaskUsage(state, inst.settings)
   throw refuse(400, 'bad_json')
+}
+
+const MOCK_TENANT = 'mock'
+
+/**
+ * GET /v1/operator/task-usage (SPL-7560): the instance tasks' own row and the
+ * mock workspace's, counted from the mock's tasks and today's runs (UTC), its
+ * caps the 5.1 defaults lowered by its tasks.overrides row, as the hub's
+ * taskEffective does. Tokens: the mock keeps no agent runs, so 0 (as the
+ * hub on a store without them). e2e hook `spool.mock.task-usage-fail` true:
+ * the read fails (500), so the view's "could not be read" line shows.
+ */
+function mockTaskUsage(state, st) {
+  if (storageGetJson('spool.mock.task-usage-fail', false) === true) throw refuse(500, 'internal')
+  const day = new Date().toISOString().slice(0, 10)
+  const tasks = tasksOf(state)
+  const runsToday = tasks.reduce((n, t) => n + runsOf(state, t.task_id).filter((r) => String(r.started_at || '').slice(0, 10) === day).length, 0)
+  const ov = (st['tasks.overrides'] || {})[MOCK_TENANT] || {}
+  const low = (def, o) => (typeof o === 'number' ? Math.min(def, o) : def)
+  const enabled = st['tasks.enabled'] === true
+  const ws = {
+    tenant: MOCK_TENANT, enabled, tasks: tasks.length, max_tasks: st['tasks.max_per_workspace'], runs_today: runsToday,
+    runs_per_day: low(st['tasks.runs_per_day.default'], ov.runs_per_day), tokens_month: 0, tokens_per_month: low(st['tasks.tokens_per_month.default'], ov.tokens_per_month),
+  }
+  const inst = {
+    enabled, tasks: instanceState(state).tasks.length, max_tasks: st['tasks.max_per_workspace'], runs_today: 0,
+    runs_per_day: st['tasks.instance.runs_per_day'], tokens_month: 0, tokens_per_month: st['tasks.instance.tokens_per_month'],
+  }
+  const now = new Date()
+  return {
+    day_start: `${day}T00:00:00Z`, month_start: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString(),
+    instance: inst, workspaces: [ws],
+  }
 }
 
 /** PUT / DELETE /v1/{topics|messages}/{id}/labels/{label_id}: 204, idempotent */
@@ -198,4 +232,10 @@ export function mockSetObjectLabel(state, kind, id, labelId, on) {
   if (set.size > 20) throw refuse(400, 'bad_label')
   state.objectLabels[key] = [...set]
   return null
+}
+
+/** GET /v1/{topics|messages}/{id}/labels (SPL-7560): {labels} sorted, [] for none */
+export function mockObjectLabels(state, kind, id) {
+  const got = (state.objectLabels || {})[`${kind}:${id}`] || []
+  return { labels: [...got].sort() }
 }

@@ -7,8 +7,8 @@
      per-workspace cap overrides (tasks.overrides, replaced whole) and the
      instance tasks (ScheduledTasksManager `instance`).
      SPL-7560: the per-workspace table (task count, runs today, tokens this
-     month against the caps) waits for its hub route; nothing here makes
-     those numbers up. -->
+     month against the caps) is ScheduledTasksUsage, read again after a
+     save, since the caps may have changed. -->
 <template>
   <section v-if="shown" class="sched-inst" data-test="sched-instance">
     <h3 class="sched-inst__title">{{ t('tasks.instance.title') }}</h3>
@@ -45,6 +45,7 @@
         <button type="submit" class="btn primary" :disabled="busy" data-test="sched-instance-save">{{ t('tasks.instance.save') }}</button>
       </div>
     </form>
+    <ScheduledTasksUsage ref="usage" />
     <h4 class="sched-inst__sub">{{ t('tasks.instance.tasks') }}</h4>
     <ScheduledTasksManager instance :floor="Number(vals['tasks.min_interval_min']) || undefined" />
   </section>
@@ -54,6 +55,7 @@
 import { useSpoolApi } from '~/composables/useSpoolApi'
 import { TASK_ACTIONS, instanceSectionShown, taskErrorKey } from '~/utils/scheduled-tasks.mjs'
 import ScheduledTasksManager from '~/components/ScheduledTasksManager.vue'
+import ScheduledTasksUsage from '~/components/ScheduledTasksUsage.vue'
 
 const NUMBER_KEYS = [
   'tasks.runs_per_day.default', 'tasks.tokens_per_month.default', 'tasks.instance.runs_per_day', 'tasks.instance.tokens_per_month',
@@ -69,6 +71,7 @@ const error = ref('')
 const vals = reactive<Record<string, unknown>>({})
 const actions = ref<string[]>([])
 const overrides = ref<Override[]>([])
+const usage = ref<{ load: () => Promise<void> } | null>(null)
 
 function apply(settings: Record<string, unknown>) {
   Object.assign(vals, settings)
@@ -102,11 +105,13 @@ function overridesValue() {
 async function save() {
   error.value = ''
   busy.value = true
-  const settings: Record<string, unknown> = { 'tasks.enabled': Boolean(vals['tasks.enabled']), 'tasks.allowed_actions': actions.value, 'tasks.overrides': overridesValue() }
+  // a plain copy: the reactive array is a Proxy, which structuredClone (the mock's answer) refuses
+  const settings: Record<string, unknown> = { 'tasks.enabled': Boolean(vals['tasks.enabled']), 'tasks.allowed_actions': [...actions.value], 'tasks.overrides': overridesValue() }
   for (const k of NUMBER_KEYS) settings[k] = Number(vals[k])
   try {
     const out = await api.tasks('instance', 'put-settings', settings)
     if (out?.settings) apply(out.settings)
+    void usage.value?.load()
   } catch (e) {
     error.value = taskErrorKey(e)
   } finally {

@@ -5541,6 +5541,19 @@
         "tasks_agent_run_timeout_min": "Maximal tid i minuter för en agentkörning",
         "tasks_history_days": "Antal dagar historik sparas"
       }
+    },
+    "usage": {
+      "title": "Användning mot gränserna",
+      "workspace": "Arbetsyta",
+      "tasks": "Uppgifter",
+      "runs_today": "Körningar i dag",
+      "tokens_month": "AI-token denna månad",
+      "off": "uppgifter av",
+      "of": "{n} av {cap}",
+      "at_cap": "gränsen nådd",
+      "empty": "Ingen användning att visa än.",
+      "failed": "Användningen kunde inte läsas. Läs in sidan igen för att försöka på nytt.",
+      "instance_row": "Instansuppgifter"
     }
   },
   "prompt_doc": {

@@ -408,3 +408,44 @@ export function instanceSectionShown(answer) {
   const a = answer && typeof answer === 'object' ? /** @type {{ settings?: unknown }} */ (answer) : null
   return Boolean(a && a.settings && typeof a.settings === 'object' && !Array.isArray(a.settings))
 }
+
+const usageNum = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0)
+const usageCell = (n, cap) => ({ n: usageNum(n), cap: usageNum(cap), full: usageNum(n) >= usageNum(cap) })
+
+/**
+ * The Instance view's usage table (6.2, SPL-7560): GET
+ * /v1/operator/task-usage as rows, the instance tasks' own first (D16,
+ * tenant ''), then each live workspace in the hub's order. Each count sits
+ * next to its cap; `full` is the runner's own test at claim (5.3: n >= cap).
+ * null when the answer is not a usage answer, so the view shows its
+ * "could not be read" line instead of a blank or made-up numbers.
+ * @param {unknown} answer the read's body, or null when it failed
+ * @returns {Array<{ tenant: string, instance: boolean, enabled: boolean, tasks: { n: number, cap: number, full: boolean }, runs: { n: number, cap: number, full: boolean }, tokens: { n: number, cap: number, full: boolean } }> | null}
+ */
+export function taskUsageRows(answer) {
+  const a = answer && typeof answer === 'object' ? /** @type {{ instance?: unknown, workspaces?: unknown }} */ (answer) : null
+  if (!a || !Array.isArray(a.workspaces)) return null
+  const row = (r, instance) => {
+    const u = r && typeof r === 'object' ? /** @type {Record<string, unknown>} */ (r) : {}
+    return {
+      tenant: instance ? '' : String(u.tenant || ''), instance, enabled: u.enabled === true,
+      tasks: usageCell(u.tasks, u.max_tasks), runs: usageCell(u.runs_today, u.runs_per_day), tokens: usageCell(u.tokens_month, u.tokens_per_month),
+    }
+  }
+  const out = a.instance && typeof a.instance === 'object' ? [row(a.instance, true)] : []
+  for (const w of a.workspaces) if (w && typeof w === 'object' && /** @type {{ tenant?: unknown }} */ (w).tenant) out.push(row(w, false))
+  return out
+}
+
+/**
+ * A topic's or a message's stored labels (4.3.1, SPL-7560): GET
+ * /v1/{topics|messages}/{id}/labels -> {"labels": [...]} as the label ids,
+ * unique and sorted; [] for none or an answer of another shape.
+ * @param {unknown} answer
+ * @returns {string[]}
+ */
+export function objectLabelIds(answer) {
+  const a = answer && typeof answer === 'object' ? /** @type {{ labels?: unknown }} */ (answer) : null
+  const ids = a && Array.isArray(a.labels) ? a.labels.filter((x) => typeof x === 'string' && x) : []
+  return [...new Set(ids)].sort()
+}

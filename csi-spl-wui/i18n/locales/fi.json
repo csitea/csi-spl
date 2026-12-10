@@ -5541,6 +5541,19 @@
         "tasks_agent_run_timeout_min": "Agenttisuorituksen enimmäiskesto minuutteina",
         "tasks_history_days": "Säilytettävän historian päivät"
       }
+    },
+    "usage": {
+      "title": "Käyttö suhteessa rajoihin",
+      "workspace": "Työtila",
+      "tasks": "Tehtävät",
+      "runs_today": "Suorituksia tänään",
+      "tokens_month": "AI-tokeneita tässä kuussa",
+      "off": "tehtävät pois päältä",
+      "of": "{n} / {cap}",
+      "at_cap": "raja täynnä",
+      "empty": "Käyttöä ei ole vielä näytettävänä.",
+      "failed": "Käyttöä ei voitu lukea. Lataa sivu uudelleen yrittääksesi uudelleen.",
+      "instance_row": "Instanssitehtävät"
     }
   },
   "prompt_doc": {

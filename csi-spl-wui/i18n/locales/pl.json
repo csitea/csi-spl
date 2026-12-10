@@ -5541,6 +5541,19 @@
         "tasks_agent_run_timeout_min": "Maksymalny czas uruchomienia agenta w minutach",
         "tasks_history_days": "Dni przechowywania historii"
       }
+    },
+    "usage": {
+      "title": "Użycie względem limitów",
+      "workspace": "Obszar roboczy",
+      "tasks": "Zadania",
+      "runs_today": "Uruchomienia dziś",
+      "tokens_month": "Tokeny AI w tym miesiącu",
+      "off": "zadania wyłączone",
+      "of": "{n} z {cap}",
+      "at_cap": "na limicie",
+      "empty": "Nie ma jeszcze użycia do pokazania.",
+      "failed": "Nie udało się odczytać użycia. Odśwież stronę, aby spróbować ponownie.",
+      "instance_row": "Zadania instancji"
     }
   },
   "prompt_doc": {

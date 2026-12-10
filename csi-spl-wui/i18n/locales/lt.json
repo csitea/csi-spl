@@ -5541,6 +5541,19 @@
         "tasks_agent_run_timeout_min": "Maksimali agento paleidimo trukmė minutėmis",
         "tasks_history_days": "Istorijos saugojimo dienos"
       }
+    },
+    "usage": {
+      "title": "Naudojimas pagal ribas",
+      "workspace": "Darbo sritis",
+      "tasks": "Užduotys",
+      "runs_today": "Vykdymai šiandien",
+      "tokens_month": "DI žetonai šį mėnesį",
+      "off": "užduotys išjungtos",
+      "of": "{n} iš {cap}",
+      "at_cap": "pasiekta riba",
+      "empty": "Kol kas nėra ką rodyti.",
+      "failed": "Nepavyko nuskaityti naudojimo. Įkelkite puslapį iš naujo ir bandykite dar kartą.",
+      "instance_row": "Instancijos užduotys"
     }
   },
   "prompt_doc": {

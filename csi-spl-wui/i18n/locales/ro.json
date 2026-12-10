@@ -5541,6 +5541,19 @@
         "tasks_agent_run_timeout_min": "Minute maxime pentru o rulare de agent",
         "tasks_history_days": "Zile de păstrare a istoricului"
       }
+    },
+    "usage": {
+      "title": "Utilizare față de limite",
+      "workspace": "Spațiu de lucru",
+      "tasks": "Sarcini",
+      "runs_today": "Rulări astăzi",
+      "tokens_month": "Tokeni AI luna aceasta",
+      "off": "sarcini oprite",
+      "of": "{n} din {cap}",
+      "at_cap": "la limită",
+      "empty": "Încă nu există utilizare de afișat.",
+      "failed": "Utilizarea nu a putut fi citită. Reîncărcați pagina pentru a încerca din nou.",
+      "instance_row": "Sarcinile instanței"
     }
   },
   "prompt_doc": {

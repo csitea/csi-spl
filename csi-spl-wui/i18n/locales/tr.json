@@ -5541,6 +5541,19 @@
         "tasks_agent_run_timeout_min": "Bir ajan çalıştırmasının en fazla dakika süresi",
         "tasks_history_days": "Geçmişin saklanacağı gün sayısı"
       }
+    },
+    "usage": {
+      "title": "Sınırlara göre kullanım",
+      "workspace": "Çalışma alanı",
+      "tasks": "Görevler",
+      "runs_today": "Bugünkü çalıştırmalar",
+      "tokens_month": "Bu ayki yapay zekâ belirteçleri",
+      "off": "görevler kapalı",
+      "of": "{n} / {cap}",
+      "at_cap": "sınıra ulaşıldı",
+      "empty": "Henüz gösterilecek kullanım verisi yok.",
+      "failed": "Kullanım okunamadı. Yeniden denemek için sayfayı yenileyin.",
+      "instance_row": "Sunucu görevleri"
     }
   },
   "prompt_doc": {

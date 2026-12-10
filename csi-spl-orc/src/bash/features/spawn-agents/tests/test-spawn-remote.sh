@@ -241,8 +241,8 @@ out="$(on "$B" sat env SPAWN_ASK_ID=9123e196 bash "$SR" --box home claude auto "
 eq "18. a SPAWN_ASK_ID that is not a full ask uuid: exit 2, nothing sent" 2 "$rc"
 has "18. ... and says why" "bad ask '9123e196'" "$out"
 # ---- 18b. SPAWN_ASK_CLAIM=0 crosses the boxes (SPL-7619) ----------------------
-# 2026-12-10: a-620@sat died; its re-seat, placed with SPAWN_ASK_CLAIM=0 on sat
-# and served on tnk, was refused there twice by a-620's "placed:" ask.
+# 2026-12-10: a-620 died; its re-seat, placed with SPAWN_ASK_CLAIM=0 on its box
+# and served on the other box, was refused there twice by a-620's "placed:" ask.
 SPAWN_ASK_CLAIM=0 SPAWN_ASK_ID="$AK" req_b "$T_TMP/r18d" claude auto "$WORK" "$T_TMP/nolink.md" ask-slug
 eq "18b. a request with SPAWN_ASK_CLAIM=0: exit 0" 0 "$(cat "$T_TMP/r18d.rc")"
 eq "18b. RED CONTROL the far launcher skips the claim too (FAILs before: <unset>, it claims and refuses)" "claim=0" "$(cat "$T_TMP/spawn.claim")"

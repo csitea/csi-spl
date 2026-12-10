@@ -36,7 +36,7 @@
 #   caller retries it or starts it elsewhere (R7 W3).
 #   "claim: 0" carries SPAWN_ASK_CLAIM=0 (SPL-7619): the far spawn-window
 #   skips the claim too. Before, a re-seat of a seat that died, placed with
-#   SPAWN_ASK_CLAIM=0 on sat and served on tnk, was refused there by the
+#   SPAWN_ASK_CLAIM=0 on one box and served on the other box, was refused there by the
 #   dead seat's "placed:" ask (2026-12-10, a-620's ask 29ead68b, twice).
 #   Only the value 0 is sent and honoured; any other value is refused.
 #

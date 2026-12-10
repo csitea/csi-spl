@@ -48,7 +48,7 @@ do_spl_spawn_claim() {
   if [[ -n "${ASK_ID:-}" ]]; then
     id="$(jq -r --arg w "$ASK_ID" '[.[] | select(.ask_id | startswith($w)) | .ask_id] | unique | if length == 1 then .[0] else "" end' <<<"$rows")"
     [[ -n "$id" ]] || { echo "claim none no single ask $ASK_ID on the hub"; return 0; }
-    spl_spawn_claim_seat_gone "$(jq -c --arg i "$id" '.[] | select(.ask_id == $i)' <<<"$rows")" && return 0
+    [[ "${CLAIM_RELEASE:-0}" == 1 ]] || ! spl_spawn_claim_seat_gone "$(jq -c --arg i "$id" '.[] | select(.ask_id == $i)' <<<"$rows")" || return 0
   else
     id="$(spl_spawn_claim_by_slug "$rows" "$CLAIM_SLUG")" || { local rc=$?; printf '%s\n' "$id"; return "$rc"; }
     [[ "$id" =~ ^[0-9a-f-]{36}$ ]] || { printf '%s\n' "$id"; return 0; }

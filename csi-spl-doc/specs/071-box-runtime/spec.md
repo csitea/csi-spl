@@ -320,6 +320,11 @@ Approved on the daily box report (owner poll `5a4af031`, msg `1078769b`):
   `pick=hold` naming each box's `live/cap` count. Logged review seats keep
   their bypass (`BOX_PICK_REVIEW_SEAT=1` / `env.box.fleet_load.review_seat_overflow_pct`
   in `spl-spawn-place.func.sh`). Test: `csi-spl-orc/src/bash/tests/spl-box-pick-lanes-per-core.tst.sh`.
+- **`/mnt/data/tmp` age-out (C)**: `do_fleet_logrotate_install`
+  (`csi-spl-utl/src/bash/run/fleet-logrotate-install.func.sh`) appends a
+  `tmpfiles.d` rule (`e /mnt/data/tmp - - - mM:3d`, age configurable via
+  `FLEET_LOGROTATE_DATA_TMP_AGE_D`) to `/etc/tmpfiles.d/csi-spl.conf` only
+  where `/mnt/data` exists. Test: `csi-spl-utl/src/bash/tests/fleet-logrotate.tst.sh`.
 
 ## 6. Lanes
 

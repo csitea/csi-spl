@@ -28,6 +28,12 @@
 #  16. A fake auth.log past maxsize is rotated by size alone, then (-f) the
 #      old copy is compressed; rotated once per run, the postrotate ran
 #  17. A rendered config logrotate -d rejects is not written (DRY_RUN=0)
+#  18. /mnt/data/tmp rule (SPL-7641): absent when /mnt/data does not exist
+#  19. Red control: without the /mnt/data/tmp rule, 5-day-old entries stay
+#  20. Green: when /mnt/data exists, rendered tmpfiles.d rule ages out
+#      /mnt/data/tmp > 3d; verified with systemd-tmpfiles --clean --dry-run
+#      (when supported) and --clean on a temp root
+#  21. FLEET_LOGROTATE_DATA_TMP_AGE_D override and invalid value refused
 #------------------------------------------------------------------------------
 set -uo pipefail
 
@@ -236,6 +242,72 @@ rm -f "$ALR"
 out=$(run_auth DRY_RUN=0 FLEET_LOGROTATE_AUTH_MAXSIZE=not-a-size 2>&1); rc=$?
 [[ $rc -ne 0 && ! -e "$ALR" ]] && grep -q "rejects the rendered config: nothing written" <<<"$out" \
   && pass "17. logrotate -d rejects the config: nothing written, rc=$rc" || fail "17. rejected config (rc=$rc): $out"
+
+# 18-21: /mnt/data/tmp 3-day age-out rule (SPL-7641), in a third temp root
+C="$T/c"; CTF="$C/etc/tmpfiles.d/csi-spl.conf"
+mkdir -p "$C/etc/logrotate.d" "$C/etc/tmpfiles.d"
+run_c() { run_it FLEET_LOGROTATE_ROOT="$C" "$@"; }
+
+# 18. absent when /mnt/data does not exist under root $C
+out=$(run_c DRY_RUN=0 2>&1); rc=$?
+if [[ $rc -eq 0 && -f "$CTF" ]] && ! grep -q '/mnt/data/tmp' "$CTF"; then
+  pass "18. no /mnt/data under root -> no /mnt/data/tmp line in tmpfiles.d"
+else
+  fail "18. absent /mnt/data (rc=$rc): $(cat "$CTF" 2>&1) | $out"
+fi
+
+# 19. red control: plant 5-day-old and 1-day-old entries; config without the rule leaves old ones alone
+mkdir -p "$C/mnt/data/tmp/olddir" "$C/mnt/data/tmp/newdir"
+echo old >"$C/mnt/data/tmp/old.tmp"; touch -d '5 days ago' "$C/mnt/data/tmp/old.tmp"
+echo old2 >"$C/mnt/data/tmp/olddir/nested.tmp"; touch -d '5 days ago' "$C/mnt/data/tmp/olddir/nested.tmp" "$C/mnt/data/tmp/olddir"
+echo fresh >"$C/mnt/data/tmp/fresh.tmp"; touch -d '1 day ago' "$C/mnt/data/tmp/fresh.tmp"
+if [[ -n "$TMPFILES" ]]; then
+  "$TMPFILES" --clean "$CTF" >/dev/null 2>&1
+  if [[ -f "$C/mnt/data/tmp/old.tmp" && -f "$C/mnt/data/tmp/olddir/nested.tmp" && -f "$C/mnt/data/tmp/fresh.tmp" ]]; then
+    pass "19. red: without /mnt/data/tmp rule, 5-day-old scratch stays"
+  else
+    fail "19. red control unexpectedly removed files"
+  fi
+else
+  fail "19. no systemd-tmpfiles on this box"
+fi
+
+# 20. green: /mnt/data exists -> rule rendered; --clean --dry-run plans removal without deleting; --clean removes >3d only
+out=$(run_c DRY_RUN=0 2>&1); rc=$?
+if [[ $rc -eq 0 ]] && grep -qx "e $C/mnt/data/tmp - - - mM:3d" "$CTF"; then
+  if [[ -n "$TMPFILES" ]] && grep -q -- '--dry-run' <<<"$("$TMPFILES" --help 2>&1)"; then
+    dry_out=$("$TMPFILES" --clean --dry-run "$CTF" 2>&1); dry_rc=$?
+    if [[ $dry_rc -eq 0 && "$dry_out" == *"Would remove"*old.tmp* && "$dry_out" == *"Would remove"*olddir*       && "$dry_out" != *fresh.tmp* && -f "$C/mnt/data/tmp/old.tmp" && -f "$C/mnt/data/tmp/fresh.tmp" ]]; then
+      pass "20a. systemd-tmpfiles --clean --dry-run plans removing >3d entries, spares 1d entry, deletes nothing"
+    else
+      fail "20a. tmpfiles --dry-run (rc=$dry_rc): $dry_out"
+    fi
+  else
+    pass "20a. systemd-tmpfiles --dry-run not supported on this systemd; verified by --clean below"
+  fi
+  "$TMPFILES" --clean "$CTF" >/dev/null 2>&1; cl_rc=$?
+  if [[ $cl_rc -eq 0 && ! -e "$C/mnt/data/tmp/old.tmp" && ! -e "$C/mnt/data/tmp/olddir"     && -f "$C/mnt/data/tmp/fresh.tmp" && -d "$C/mnt/data/tmp" ]]; then
+    pass "20b. green: tmpfiles rule ages out 5-day-old file & dir in /mnt/data/tmp, keeps 1-day-old file"
+  else
+    fail "20b. tmpfiles --clean (rc=$cl_rc): $(find "$C/mnt/data/tmp" | sort | tr '\n' ' ')"
+  fi
+else
+  fail "20. rendered rule missing (rc=$rc): $(cat "$CTF" 2>&1) | $out"
+fi
+
+# 21. FLEET_LOGROTATE_DATA_TMP_AGE_D override and invalid age refused
+out=$(run_c DRY_RUN=1 FLEET_LOGROTATE_DATA_TMP_AGE_D=7 2>&1); rc=$?
+if [[ $rc -eq 0 ]] && grep -qx "  | e $C/mnt/data/tmp - - - mM:7d" <<<"$out"; then
+  pass "21a. FLEET_LOGROTATE_DATA_TMP_AGE_D=7 overrides the age to mM:7d"
+else
+  fail "21a. age override (rc=$rc): $out"
+fi
+out=$(run_c DRY_RUN=0 FLEET_LOGROTATE_DATA_TMP_AGE_D=0 2>&1); rc=$?
+if [[ $rc -ne 0 ]] && grep -q "FLEET_LOGROTATE_DATA_TMP_AGE_D" <<<"$out"; then
+  pass "21b. invalid FLEET_LOGROTATE_DATA_TMP_AGE_D=0 refused (rc=$rc)"
+else
+  fail "21b. invalid age (rc=$rc): $out"
+fi
 
 echo "fleet-logrotate: $fails failure(s)"
 [[ "$fails" -eq 0 ]]

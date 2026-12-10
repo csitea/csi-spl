@@ -26,6 +26,9 @@
 # @description stays untouched. Auth logging itself stays on. `logrotate -d` checks
 # @description the rendered file together with the box's rsyslog file, and a
 # @description config it rejects is never written.
+# @description SPL-7641: where /mnt/data exists, /etc/tmpfiles.d/csi-spl.conf
+# @description also ages out /mnt/data/tmp entries (files and subdirectories)
+# @description older than FLEET_LOGROTATE_DATA_TMP_AGE_D days (default 3) by mtime.
 # @param DRY_RUN (optional) - 1 (default) or 0
 # @param FLEET_LOGROTATE_ROOT (optional) - prefix for the two /etc files (tests), default none
 # @param FLEET_LOGROTATE_OWNER_USER (optional) - default cnf box_owner_user, else $USER
@@ -38,6 +41,8 @@
 # @param FLEET_LOGROTATE_AUTH_LOG (optional) - the auth log to rotate, default /var/log/auth.log
 # @param FLEET_LOGROTATE_AUTH_MAXSIZE (optional) - rotate the auth log past this size, default 200M
 # @param FLEET_LOGROTATE_AUTH_POSTROTATE (optional) - default /usr/lib/rsyslog/rsyslog-rotate
+# @param FLEET_LOGROTATE_DATA_DIR (optional) - data mount whose tmp/ subdir is aged out when it exists, default <FLEET_LOGROTATE_ROOT>/mnt/data (/mnt/data on a real box)
+# @param FLEET_LOGROTATE_DATA_TMP_AGE_D (optional) - /mnt/data/tmp entry age in days, default 3
 # @example ./run -a do_fleet_logrotate_install
 # @example sudo DRY_RUN=0 ./run -a do_fleet_logrotate_install
 #------------------------------------------------------------------------------
@@ -96,6 +101,9 @@ _fleet_logrotate_resolve() {
   FL_AUTH="${FLEET_LOGROTATE_AUTH_LOG:-/var/log/auth.log}"
   FL_AUTH_MAX="${FLEET_LOGROTATE_AUTH_MAXSIZE:-200M}"
   FL_AUTH_POST="${FLEET_LOGROTATE_AUTH_POSTROTATE:-/usr/lib/rsyslog/rsyslog-rotate}"
+  FL_DATA_DIR="${FLEET_LOGROTATE_DATA_DIR:-${FLEET_LOGROTATE_ROOT:-}/mnt/data}"
+  FL_DATA_TMP_AGE="${FLEET_LOGROTATE_DATA_TMP_AGE_D:-3}"
+  [[ "$FL_DATA_TMP_AGE" =~ ^[1-9][0-9]*$ ]] || { do_log "ERROR FLEET_LOGROTATE_DATA_TMP_AGE_D must be a positive whole number of days, got '$FL_DATA_TMP_AGE'"; return 1; }
 }
 
 # _fleet_logrotate_stanza <su-user> <su-group> <path>...: one rotation block.
@@ -132,10 +140,16 @@ _fleet_logrotate_auth_stanza() {
 }
 
 # The dir holds only csi-spl-orc.<date>.log; `e` ages every file in it by mtime.
+# SPL-7641: when /mnt/data exists, also age out /mnt/data/tmp entries (files
+# and subdirectories) older than FL_DATA_TMP_AGE days by mtime.
 _fleet_tmpfiles_render() {
   printf '%s\n' "# csi-spl-orc dated logs: remove after $FL_AGE days (file mtime)." \
     "# Written by csi-spl-utl ./run -a do_fleet_logrotate_install; change it there." \
     "e $FL_VAR/csi-spl-desk-cron/csi-spl-orc/dat/log/bash - - - m:${FL_AGE}d"
+  if [[ -n "$FL_DATA_DIR" && -d "$FL_DATA_DIR" ]]; then
+    printf '%s\n' "# Scratch under $FL_DATA_DIR/tmp: remove entries older than $FL_DATA_TMP_AGE days (file and dir mtime, SPL-7641)." \
+      "e $FL_DATA_DIR/tmp - - - mM:${FL_DATA_TMP_AGE}d"
+  fi
 }
 
 # _fleet_logrotate_debug <dir> <rsyslog conf>: `logrotate -d` on the rendered

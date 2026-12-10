@@ -9,7 +9,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-// rdb 0163 + 0178 + 0262 + 0364 (specs/115 RDB-1, spec sections 2 and 3.2): the vendor split
+// rdb 0163 + 0178 + 0262 + 0369 (specs/115 RDB-1, spec sections 2 and 3.2): the vendor split
 // per task kind, tenant_agent_split_kind. Postgres only; the database is
 // migrated through 0262 and the catalogue gate (TestRLS) covers its RLS shape.
 //
@@ -21,7 +21,7 @@ import (
 //   - agy codes (n=4, rdb 0262): agy > 0 and agy the backup in the coding
 //     kinds store (owner HUM-10 msg dc673043, SPL-4826; red while 0163's
 //     tenant_agent_split_kind_no_agy_coding stands).
-//   - agy secret (n=2, rdb 0364): agy > 0 in orchestration and agy the
+//   - agy secret (n=2, rdb 0369): agy > 0 in orchestration and agy the
 //     backup in secret store (owner HUM-10, t1 bc110159, msgs 6bc5e849,
 //     b846aec4, SPL-7604; red while 0178's CHECK stands).
 //   - refused (n=11): a secret or orchestration vendor or backup outside
@@ -143,7 +143,7 @@ func TestTenantAgentSplitKind0163(t *testing.T) {
 		}
 	}
 
-	// 0364: agy takes secret-class work, as a weight and as the backup.
+	// 0369: agy takes secret-class work, as a weight and as the backup.
 	for _, r := range []splitRow{
 		{"secret", map[string]int{"claude": 100}, "agy"},
 		{"orchestration", map[string]int{"claude": 90, "agy": 10}, "grok"},

@@ -17,11 +17,11 @@ import (
 //   - agy takes secret-class work (owner HUM-10, t1 bc110159, msgs
 //     6bc5e849, b846aec4, SPL-7604): agy the backup of secret and of
 //     orchestration, and agy 10 in each, is stored (red while
-//     store.splitSecretVendors lacks agy; rdb 0364 widens the Postgres CHECK);
+//     store.splitSecretVendors lacks agy; rdb 0369 widens the Postgres CHECK);
 //   - CONTROL: a PATCH with qwen > 0 (or qwen the backup) in secret or
 //     orchestration is refused 400 bad_split naming the data rule, and
 //     nothing is written, not even a good kind beside it (add qwen to
-//     store.splitSecretVendors and this goes red; rdb 0364's
+//     store.splitSecretVendors and this goes red; rdb 0369's
 //     tenant_agent_split_kind_secret_vendors refuses it on Postgres);
 //   - the other section 2 rules are refused the same way;
 //   - a member without tenant.settings is 403;

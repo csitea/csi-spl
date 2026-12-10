@@ -22,16 +22,24 @@
 # @description      removed worktree (<worktree root>/* (deleted)), OR
 # @description   2b. It points into the kept worktree <worktree root>/<id>/... of a
 # @description      retired, not active id (the disk guard keeps it 24 h), and the
-# @description      process did not start after that id's latest retire (SPL-7124), AND
+# @description      process did not start after that id's latest retire (SPL-7124), OR
+# @description   2c. It points under a /tmp or /var/tmp clone (ORPHAN_TMP_ROOTS)
+# @description      whose top dir name carries a retired, not active id
+# @description      (r7-c-004-review, m-200-e2e) and no active id, removed or
+# @description      not; an id in its environ must be that retired one, and it
+# @description      did not start after that id's latest retire (SPL-7680), AND
 # @description   3. Process is NOT on the explicit never-list:
 # @description      - tmux (server daemon and client panes, matched on comm/argv0)
 # @description      - systemd (system and user daemons, sd-pam)
 # @description      - do_spl_watchdog (box watchdog daemon)
 # @description      - runner listeners (GitHub Actions Runner.Listener / Runner.Worker)
 # @description
-# @description REPORT-ONLY ADVISORY (DRY_RUN=1 permanent):
-# @description   It NEVER terminates, kills, signals, or reaps any process.
-# @description   Leaves termination to lane lifecycle and harness exit traps.
+# @description REPORT-ONLY BY DEFAULT; KILL IS OPT-IN (SPL-7680):
+# @description   Without ORPHAN_PROCESS_KILL=1 it never signals any process.
+# @description   With it, DRY_RUN=1 lists `PLAN kill -TERM <pid>`; DRY_RUN=0
+# @description   sends SIGTERM to each orphan by its own pid, after re-reading
+# @description   the pid's start time (a pid reused since the scan, or one with
+# @description   no start time, is skipped). The real kill runs only on /proc.
 # @description
 # @description ALERTING:
 # @description   DRY_RUN=1 (default) logs findings and prints the PLAN note.
@@ -44,16 +52,20 @@
 # @param ORPHAN_ACTIVE_REGISTRY (optional) - default $SPOOL_ROOT/registry.tsv
 # @param ORPHAN_RETIRED_REGISTRY (optional) - default $SPOOL_ROOT/registry.retired.tsv
 # @param ORPHAN_WT_ROOT (optional) - worktree root, default SPOOL_WT_ROOT, else SPL_WT_ROOT (<main checkout>-wt, spl_run_paths)
+# @param ORPHAN_TMP_ROOTS (optional) - space list of clone roots, default "/tmp /var/tmp"
+# @param ORPHAN_PROCESS_KILL (optional) - 1 signals the orphans (SIGTERM by pid) under DRY_RUN=0; default 0
+# @param ORPHAN_PROCESS_KILL_CMD (optional) - kill override for tests, default kill -TERM (only with ORPHAN_PROC_DIR=/proc)
 # @param ORPHAN_PROCESS_STATE_DIR (optional) - default <SPL_STATE_DIR or
 # @param   $HOME/.local/state/csi-spl>/orphan-process
 # @param ORPHAN_PROCESS_THROTTLE_S (optional) - default 1800
 # @param ORPHAN_PROCESS_SEND_CMD (optional) - sender override for tests
 # @param ORPHAN_PROCESS_SEND_TIMEOUT (optional) - default 20
 # @param ORPHAN_PROCESS_ALERT_TO / _FROM / _TASK (optional) - alert routing
-# @param DRY_RUN (optional) - 1 (default) plans the alert; 0 sends it
+# @param DRY_RUN (optional) - 1 (default) plans the alert (and the kill); 0 sends it (and kills with ORPHAN_PROCESS_KILL=1)
 # @example cd csi-spl-utl && ./run -a do_fleet_orphan_process_reap
 # @example cd csi-spl-utl && ./run -a do_orphan_process_reap
 # @example DRY_RUN=0 cd csi-spl-utl && ./run -a do_fleet_orphan_process_reap
+# @example cd csi-spl-utl && ORPHAN_PROCESS_KILL=1 ./run -a do_fleet_orphan_process_reap
 #------------------------------------------------------------------------------
 type do_log &>/dev/null || do_log() { echo "$*"; }
 
@@ -135,7 +147,7 @@ orphan_process_alert() {
     return 0
   fi
 
-  body="orphan-process ADVISORY on $box: $orphan_count orphaned runner process(es) detected: $orphan_summary. Advisory only (DRY_RUN=1 permanent): termination left to lane lifecycle and harness exit traps."
+  body="orphan-process ADVISORY on $box: $orphan_count orphaned runner process(es) detected: $orphan_summary. ${ORPHAN_PROCESS_KILL_NOTE:-Advisory only (no ORPHAN_PROCESS_KILL=1): termination left to lane lifecycle and harness exit traps.}"
 
   if [[ "$dry" != 0 ]]; then
     do_log "INFO PLAN note to $to on task $task: $body"
@@ -219,19 +231,28 @@ orphan_process_retired_ids() {
   fi
 }
 
+# orphan_process_start_ticks <proc dir> <pid>: the pid's starttime (stat field
+# 22) in clock ticks, empty when unknown.
+orphan_process_start_ticks() {
+  local stat_content
+  local -a stat_fields
+  [[ -r "$1/$2/stat" ]] || return 0
+  stat_content="$(<"$1/$2/stat")" 2>/dev/null || return 0
+  # After the comm's closing paren the state is field 3, so starttime (22) is index 19
+  read -ra stat_fields <<<"${stat_content##*)}"
+  [[ "${stat_fields[19]:-}" =~ ^[0-9]+$ ]] && printf '%s' "${stat_fields[19]}"
+  return 0
+}
+
 # True when the pid started after the retire: it cannot be that retired lane's
 # process, it is a new spawn of the reused id that has no registry row yet.
 # Unknown start or retire time -> false, so the process stays flagged.
 # Reads proc_dir, boot_s, clk_tck; caches in the caller's retired_epoch.
 orphan_process_started_after_retire() {
-  local pid="$1" r_ts="$2" stat_content start_ticks
-  local -a stat_fields
-  [[ "$boot_s" =~ ^[0-9]+$ && "$r_ts" != 0 && -r "$proc_dir/$pid/stat" ]] || return 1
-  stat_content="$(<"$proc_dir/$pid/stat")" 2>/dev/null || return 1
-  # After the comm's closing paren the state is field 3, so starttime (22) is index 19
-  read -ra stat_fields <<<"${stat_content##*)}"
-  start_ticks="${stat_fields[19]:-}"
-  [[ "$start_ticks" =~ ^[0-9]+$ ]] || return 1
+  local pid="$1" r_ts="$2" start_ticks
+  [[ "$boot_s" =~ ^[0-9]+$ && "$r_ts" != 0 ]] || return 1
+  start_ticks="$(orphan_process_start_ticks "$proc_dir" "$pid")"
+  [[ -n "$start_ticks" ]] || return 1
   if [[ -z "${retired_epoch[$r_ts]:-}" ]]; then
     retired_epoch["$r_ts"]="$(date -u -d "${r_ts:0:4}-${r_ts:4:2}-${r_ts:6:2}T${r_ts:9:2}:${r_ts:11:2}:${r_ts:13:2}Z" +%s 2>/dev/null)" || return 1
   fi
@@ -289,8 +310,44 @@ orphan_process_retired_wt_candidate() {
   fi
 }
 
+# Provenance 2c: cwd under a /tmp or /var/tmp clone named by a retired id
+# (SPL-7680): r7-* review trees and *-e2e clones are no worktree, so neither 2
+# nor 2b sees a runner left in one. The clone's top dir name must carry a
+# retired, not active id and no active id; an id in the environ must be that
+# retired one, so a live seat working in such a clone is never flagged.
+# Reads tmp_roots, active_agents, retired_agents, proc_dir; fills candidate_*.
+orphan_process_tmp_clone_candidate() {
+  local c_pid="$1" c_path="$2" c_target="$3" root top="" rest t_id hit="" env_ids e_id
+  for root in "${tmp_roots[@]}"; do
+    [[ "$c_path" == "$root"/?* ]] || continue
+    top="${c_path#"$root"/}"; top="${top%%/*}"
+    break
+  done
+  [[ -n "$top" ]] || return 0
+  rest="$top"
+  while [[ "$rest" =~ (^|[^a-z0-9])([acgmq]-[0-9]{3,})([^0-9]|$) ]]; do
+    t_id="${BASH_REMATCH[2]}"
+    [[ -n "${active_agents[$t_id]:-}" ]] && return 0
+    [[ -z "$hit" && -n "${retired_agents[$t_id]:-}" ]] && hit="$t_id"
+    rest="${rest#*"$t_id"}"
+  done
+  [[ -n "$hit" ]] || return 0
+  env_ids="$(tr '\0' '\n' <"$proc_dir/$c_pid/environ" 2>/dev/null | sed -n -E 's/^(SPOOL_)?AGENT_ID=([^@]*).*/\2/p')"
+  for e_id in $env_ids; do
+    [[ "$e_id" == "$hit" ]] || return 0
+  done
+  orphan_process_started_after_retire "$c_pid" "${retired_agents[$hit]}" && return 0
+  candidate_cwd["$c_pid"]="$c_target"
+  [[ -n "${candidate_agent[$c_pid]:-}" ]] || candidate_agent["$c_pid"]="$hit"
+  if [[ -n "${candidate_provenance[$c_pid]:-}" ]]; then
+    candidate_provenance["$c_pid"]+=",retired-tmp-clone:$c_target"
+  else
+    candidate_provenance["$c_pid"]="retired-tmp-clone:$c_target"
+  fi
+}
+
 # Provenance 2: Process working directory points to a removed worktree ((deleted)),
-# or (2b) into a retired id's kept worktree.
+# or (2b) into a retired id's kept worktree, or (2c) into a retired id's tmp clone.
 # Reads the p_dirs of orphan_process_dirs; fills candidate_cwd / candidate_provenance.
 orphan_process_cwd_candidates() {
   local wt_root="$1"
@@ -306,6 +363,7 @@ orphan_process_cwd_candidates() {
     c_pid="${link_path%/cwd}"
     c_pid="${c_pid##*/}"
     [[ "$c_pid" =~ ^[0-9]+$ ]] || continue
+    orphan_process_tmp_clone_candidate "$c_pid" "$c_clean" "$c_target"
 
     if [[ "$cwd_line" != *" (deleted)"* ]]; then
       orphan_process_retired_wt_candidate "$c_pid" "$c_target" "$wt_root"
@@ -346,6 +404,8 @@ orphan_process_dirs() {
   # Start-time state of orphan_process_started_after_retire, shared by both scans
   local boot_s clk_tck
   local -A retired_epoch=()
+  local -a tmp_roots
+  read -ra tmp_roots <<<"${ORPHAN_TMP_ROOTS:-/tmp /var/tmp}"
   boot_s="$(awk '$1 == "btime" { print $2; exit }' "$proc_dir/stat" 2>/dev/null)"
   clk_tck="$(getconf CLK_TCK 2>/dev/null)"
   [[ "$clk_tck" =~ ^[1-9][0-9]*$ ]] || clk_tck=100
@@ -412,7 +472,42 @@ orphan_process_filter() {
     orphan_cmdline["$cand_pid"]="${p_cmdline:0:80}"
     orphan_ppid["$cand_pid"]="$p_ppid"
     orphan_prov["$cand_pid"]="${candidate_provenance[$cand_pid]}"
+    orphan_start["$cand_pid"]="$(orphan_process_start_ticks "$proc_dir" "$cand_pid")"
   done
+}
+
+# Opt-in kill (SPL-7680): ORPHAN_PROCESS_KILL=1 signals each orphan by its own
+# pid, never a pattern. DRY_RUN=1 lists; DRY_RUN=0 re-reads the start time
+# first, so a pid that ended or was reused since the scan is skipped. A fixture
+# procfs never reaches the real kill. Sets ORPHAN_PROCESS_KILL_NOTE for the alert.
+orphan_process_kill() {
+  local dry="$1" proc_dir="$2" opid now_start sent=0
+  local -a kill_cmd
+  [[ "${ORPHAN_PROCESS_KILL:-0}" == 1 ]] || return 0
+  read -ra kill_cmd <<<"${ORPHAN_PROCESS_KILL_CMD:-}"
+  if ! ((${#kill_cmd[@]})); then
+    [[ "$proc_dir" == /proc ]] || { do_log "WARN ORPHAN_PROCESS_KILL refused: ORPHAN_PROC_DIR=$proc_dir is not /proc"; return 0; }
+    kill_cmd=(kill -TERM)
+  fi
+  for opid in "${orphan_pids[@]}"; do
+    if [[ "$dry" != 0 ]]; then
+      do_log "INFO PLAN kill -TERM $opid (${orphan_comm[$opid]}, ${orphan_prov[$opid]})"
+      continue
+    fi
+    now_start="$(orphan_process_start_ticks "$proc_dir" "$opid")"
+    if [[ -z "$now_start" || "$now_start" != "${orphan_start[$opid]:-}" ]]; then
+      do_log "WARN skip kill pid=$opid: no start time, or it changed since the scan"
+      continue
+    fi
+    if "${kill_cmd[@]}" "$opid" 2>/dev/null; then
+      sent=$((sent + 1)); do_log "INFO SIGTERM sent to orphan pid=$opid"
+    else
+      do_log "WARN kill -TERM $opid failed"
+    fi
+  done
+  [[ "$dry" != 0 ]] && return 0
+  ORPHAN_PROCESS_KILL_NOTE="Opt-in kill (ORPHAN_PROCESS_KILL=1): SIGTERM sent to $sent of ${#orphan_pids[@]} by pid."
+  do_log "INFO orphan-process: SIGTERM sent to $sent of ${#orphan_pids[@]} orphan(s)"
 }
 
 # --json: print the orphans as one JSON array (reads orphan_pids and the maps)
@@ -462,7 +557,7 @@ orphan_process_summary_alert() {
 # Print the result (--json, the OK line, or the report + alert).
 # Exit 0 when 0 orphans found, 1 when orphans detected.
 orphan_process_emit() {
-  local json_mode="$1" dry="$2" scanned_pids="$3" ms="$4"
+  local json_mode="$1" dry="$2" scanned_pids="$3" ms="$4" proc_dir="$5"
   local orphan_count=${#orphan_pids[@]}
 
   if ((json_mode)); then
@@ -477,6 +572,7 @@ orphan_process_emit() {
   fi
 
   orphan_process_report "$orphan_count" "$scanned_pids" "$ms"
+  orphan_process_kill "$dry" "$proc_dir"
   orphan_process_summary_alert "$orphan_count" "$dry"
   return 1
 }
@@ -505,12 +601,12 @@ do_fleet_orphan_process_reap() {
   # Shared state, filled by the orphan_process_* steps through bash dynamic scope:
   #   active_agents, retired_agents     agent id sets (steps 1, 2)
   #   candidate_provenance / _agent / _cwd   per-pid candidates (step 3, read by 4)
-  #   orphan_pids, orphan_comm / _cmdline / _ppid / _prov   the kept orphans (step 4)
+  #   orphan_pids, orphan_comm / _cmdline / _ppid / _prov / _start   the kept orphans (step 4)
   #   scanned_pids                      the pid count (step 3)
   local -A active_agents=() retired_agents=()
   local -A candidate_provenance=() candidate_agent=() candidate_cwd=()
   local -a orphan_pids=()
-  local -A orphan_comm=() orphan_cmdline=() orphan_ppid=() orphan_prov=()
+  local -A orphan_comm=() orphan_cmdline=() orphan_ppid=() orphan_prov=() orphan_start=()
 
   orphan_process_active_ids "$active_tsv"
   orphan_process_retired_ids "$retired_tsv"
@@ -518,7 +614,8 @@ do_fleet_orphan_process_reap() {
   orphan_process_filter "$proc_dir"
 
   ms=$(($(orphan_process_ms) - t0))
-  orphan_process_emit "$json_mode" "$dry" "$scanned_pids" "$ms"
+  local ORPHAN_PROCESS_KILL_NOTE=""
+  orphan_process_emit "$json_mode" "$dry" "$scanned_pids" "$ms" "$proc_dir"
 }
 
 # do_orphan_process_reap - the filename's own action name (same guard)

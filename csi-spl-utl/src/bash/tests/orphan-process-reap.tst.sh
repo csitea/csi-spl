@@ -51,6 +51,14 @@
 #  33. Empty ids (SPL-7262): AGENT_ID= / SPOOL_AGENT_ID=@box in environ, an
 #      "@box" row in both registries, a cwd of the bare worktree root -> no
 #      "bad array subscript", and a real orphan beside them is still flagged
+#  34-36. /tmp and /var/tmp clones (SPL-7680): a runner whose cwd is under a
+#      clone named by a retired id is flagged (deleted or not); a clone named
+#      by a live seat, by both a retired and a live id, by an unknown id, a
+#      live seat's environ in a retired clone, and a reused id's new process
+#      are not
+#  37-39. Opt-in kill (SPL-7680): ORPHAN_PROCESS_KILL=1 lists under DRY_RUN=1,
+#      signals by pid under DRY_RUN=0 only when the start time still matches,
+#      never without the flag, and refuses the real kill on a fixture procfs
 #------------------------------------------------------------------------------
 set -uo pipefail
 
@@ -89,6 +97,12 @@ export T LIVE_LOG
 cat >"$BIN/send-stub" <<'SEOF'
 #!/bin/bash
 printf 'SEND %s\n' "$*" >>"${SENT_LOG_FILE:-/dev/null}"
+exit 0
+SEOF
+
+cat >"$BIN/kill-stub" <<'SEOF'
+#!/bin/bash
+printf 'KILL %s\n' "$*" >>"${KILL_LOG_FILE:-/dev/null}"
 exit 0
 SEOF
 
@@ -690,6 +704,90 @@ if ((rc == 1)) && [[ "$out" != *"bad array subscript"* && "$out" == *"orphan pid
 else
   fail "33. Empty ids (rc=$rc out=$out)"
 fi
+
+# ---- 34-36. /tmp and /var/tmp clones of retired agents (SPL-7680) -----------
+# A lint gate left in a removed /tmp review tree and a headless Chrome in an
+# e2e clone ran for a day on one box: their cwd is no worktree and their
+# environ carries no id, so only the clone's name ties them to the lane.
+
+# 34: no id in environ, cwd in /tmp/r7-c-004-review (kept) -> flagged
+clear_procs
+plant_proc 1001 "bash" "bash ./run -a do_check_pre_push_lint" "" "/tmp/r7-c-004-review/csi-spl-iac" 1
+out=$(run_check 1 2>&1); rc=$?
+if ((rc == 1)) && [[ "$out" == *"orphan pid=1001"*"agent=c-004"*"provenance=retired-tmp-clone:/tmp/r7-c-004-review/csi-spl-iac"* ]]; then
+  pass "34. Runner in a /tmp clone named by a retired id: flagged by retired-tmp-clone"
+else
+  fail "34. /tmp clone of a retired id (rc=$rc out=$out)"
+fi
+
+# 35: a removed /var/tmp e2e clone of m-200, process older than the retire -> flagged
+clear_procs
+plant_proc 1002 "chrome" "/opt/google/chrome/chrome --headless" "" "/var/tmp/m-200-e2e/csi-spl-wui (deleted)" 1
+plant_started 1002 "chrome" "2026-10-12T10:00:00Z"
+out=$(run_check 1 2>&1); rc=$?
+if ((rc == 1)) && [[ "$out" == *"orphan pid=1002"*"agent=m-200"*"retired-tmp-clone:/var/tmp/m-200-e2e/csi-spl-wui (deleted)"* ]]; then
+  pass "35. Runner in a removed /var/tmp clone of a retired id: flagged"
+else
+  fail "35. /var/tmp removed clone (rc=$rc out=$out)"
+fi
+
+# 36: live seats and near misses are left alone
+clear_procs
+plant_proc 1003 "bash" "bash ./run" "" "/tmp/r7-c-500-review" 1
+plant_proc 1004 "bash" "bash ./run" "" "/tmp/c-004-r7-c-500/csi-spl-iac" 1
+plant_spool_proc 1005 "node" "node serve.js" "/tmp/r7-c-004-review" "a-779" 1
+plant_proc 1006 "node" "node serve.js" "" "/var/tmp/q-123-e2e" 1
+plant_proc 1007 "node" "node serve.js" "" "/tmp/xc-0041/csi-spl-wui" 1
+plant_proc 1008 "node" "node serve.js" "" "/tmp/c-004-e2e" 1
+plant_started 1008 "node" "2026-10-02T13:00:00Z"
+plant_proc 1009 "node" "node serve.js" "" "/srv/c-004-e2e" 1
+plant_proc 1010 "node" "node serve.js" "test-lane-999" "/tmp/r7-c-004-review" 1
+out=$(run_check 1 2>&1); rc=$?
+if ((rc == 0)) && [[ "$out" == *"orphan-process OK: 0 orphan processes found"* ]]; then
+  pass "36. Live seat's clone, live id beside a retired one, live environ, unknown id, no id token, reused id, other root, unretired environ id: not flagged"
+else
+  fail "36. Live and near-miss clones (rc=$rc out=$out)"
+fi
+
+# ---- 37-39. Opt-in kill by pid (SPL-7680) -----------------------------------
+KILL_LOG="$T/kill.log"; : >"$KILL_LOG"
+export KILL_LOG_FILE="$KILL_LOG"
+
+# 37: DRY_RUN=1 with the flag lists the pids, signals none
+clear_procs
+plant_proc 1101 "node" "node serve.js" "" "/tmp/r7-c-004-review" 1
+plant_started 1101 "node" "2026-10-02T11:00:00Z"
+out=$(ORPHAN_PROCESS_KILL=1 ORPHAN_PROCESS_KILL_CMD="$BIN/kill-stub" run_check 1 2>&1); rc=$?
+if ((rc == 1)) && [[ "$out" == *"PLAN kill -TERM 1101"* && ! -s "$KILL_LOG" ]]; then
+  pass "37. ORPHAN_PROCESS_KILL=1 under DRY_RUN=1: lists the pid, signals nothing"
+else
+  fail "37. Kill dry run (rc=$rc kills=$(cat "$KILL_LOG") out=$out)"
+fi
+
+# 38: DRY_RUN=0: the flag signals by pid; no start time -> skipped; no flag -> nothing
+plant_proc 1102 "node" "node serve.js" "" "/tmp/r7-c-004-review" 1
+: >"$KILL_LOG"; : >"$SENT"; rm -f "$STAMP"
+out=$(ORPHAN_PROCESS_KILL=1 ORPHAN_PROCESS_KILL_CMD="$BIN/kill-stub" run_check 0 2>&1); rc=$?
+kills=$(cat "$KILL_LOG"); note=$(cat "$SENT")
+: >"$KILL_LOG"; : >"$SENT"; rm -f "$STAMP"
+out2=$(ORPHAN_PROCESS_KILL_CMD="$BIN/kill-stub" run_check 0 2>&1); rc2=$?
+note2=$(cat "$SENT")
+if ((rc == 1 && rc2 == 1)) && [[ "$kills" == "KILL 1101" && "$out" == *"skip kill pid=1102"* && ! -s "$KILL_LOG" ]] &&
+  [[ "$note" == *"SIGTERM sent to 1 of 2 by pid"* && "$note2" == *"Advisory only"* ]]; then
+  pass "38. DRY_RUN=0: signals the pid whose start time matches, skips the unknown one, nothing without the flag"
+else
+  fail "38. Kill (rc=$rc rc2=$rc2 kills=$kills note=$note note2=$note2 out=$out out2=$out2)"
+fi
+
+# 39: the real kill is refused on a fixture procfs (no ORPHAN_PROCESS_KILL_CMD)
+: >"$KILL_LOG"; rm -f "$STAMP"
+out=$(ORPHAN_PROCESS_KILL=1 ORPHAN_PROCESS_KILL_CMD="" run_check 0 2>&1); rc=$?
+if ((rc == 1)) && [[ "$out" == *"ORPHAN_PROCESS_KILL refused"* && ! -s "$KILL_LOG" ]]; then
+  pass "39. The real kill is refused when ORPHAN_PROC_DIR is not /proc"
+else
+  fail "39. Kill refusal (rc=$rc out=$out)"
+fi
+rm -f "$STAMP"; unset KILL_LOG_FILE
 
 echo "=========================================="
 echo "orphan-process-reap: $fails failure(s)"

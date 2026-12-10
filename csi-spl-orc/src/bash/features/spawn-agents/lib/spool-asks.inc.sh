@@ -110,13 +110,22 @@ spool_ask_topic_ok() {  # TOPIC
 }
 
 # Source message ids (spec 195 section 5.3 G8): comma- or whitespace-separated
-# lowercase uuids. Empty input is valid (binds by topic only).
+# lowercase uuids, up to 64 unique ids (matches store.AskSourceMsgMax). Empty
+# input is valid (binds by topic only).
+SPOOL_ASK_SOURCE_MSG_MAX=64
 spool_ask_source_msgs_ok() {  # LIST
-  local raw="${1//,/ }" tok
+  local raw="${1//,/ }" tok seen=" " n=0
   for tok in $raw; do
-    [[ "$tok" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] && continue
-    echo "spool-asks: bad source msg id '$tok': must be a lowercase uuid" >&2
-    return 1
+    [[ "$tok" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] || {
+      echo "spool-asks: bad source msg id '$tok': must be a lowercase uuid" >&2
+      return 1
+    }
+    [[ "$seen" == *" $tok "* ]] && continue
+    seen+="$tok "; n=$((n + 1))
+    if (( n > SPOOL_ASK_SOURCE_MSG_MAX )); then
+      echo "spool-asks: too many source msg ids (max $SPOOL_ASK_SOURCE_MSG_MAX)" >&2
+      return 1
+    fi
   done
   return 0
 }

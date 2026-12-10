@@ -5,6 +5,7 @@
 package spool
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -66,6 +67,9 @@ const (
 	boxInbox   = "inbox"
 	boxOutbox  = "outbox"
 	boxArchive = "archive"
+	// boxRevoked holds retracted local copies under <root>/<id>/revoked/<subdir>/
+	// (spec 195 D5). Kept out of allBoxes so Recv and Tail never read it.
+	boxRevoked = "revoked"
 )
 
 var allBoxes = []string{boxInbox, boxOutbox, boxArchive}
@@ -312,6 +316,9 @@ func (s *Store) deliverTo(m *msg.Message, id string, ring bool) (bool, error) {
 	dm := id == m.To
 	id = liveRoleSeat(s.cfg.SpoolRoot, id)
 	name := msg.Filename(m)
+	if hasRevokedCopy(s.cfg.SpoolRoot, id, name) {
+		return false, nil
+	}
 	for _, box := range []string{boxInbox, boxArchive} {
 		if _, err := os.Stat(filepath.Join(s.dir(id, box), name)); err == nil {
 			// a redelivery: the fleet copy may be the half that failed
@@ -393,6 +400,9 @@ func (s *Store) bridgeFleet(m *msg.Message, id string, dm bool) error {
 		return nil
 	}
 	name := msg.Filename(m)
+	if hasRevokedCopy(root, id, name) {
+		return nil
+	}
 	for _, box := range []string{boxInbox, boxArchive} {
 		if _, err := os.Stat(filepath.Join(root, id, box, name)); err == nil {
 			return nil
@@ -619,6 +629,144 @@ func (s *Store) tailBox(dir, owner, taskID string, seen map[string]*tailEntry) {
 func isMessageFile(e fs.DirEntry) bool {
 	ext := filepath.Ext(e.Name())
 	return !e.IsDir() && (ext == ".json" || ext == ".md")
+}
+
+// hasRevokedCopy reports whether name was already retracted into
+// <root>/<id>/revoked/{inbox,archive}/ (spec 195 D5).
+func hasRevokedCopy(root, id, name string) bool {
+	for _, box := range []string{boxInbox, boxArchive} {
+		if _, err := os.Stat(filepath.Join(root, id, boxRevoked, box, name)); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
+// Revoke moves every local copy of each message id in msgIDs under SpoolRoot
+// and (when set and distinct) FleetRoot from <root>/<agent>/<subdir>/<file>
+// into <root>/<agent>/revoked/<subdir>/<file>, where <subdir> is inbox,
+// outbox or archive (spec 195 D5). Already-moved copies are skipped.
+func (s *Store) Revoke(msgIDs []string) (int, error) {
+	want := revokeIDSet(msgIDs)
+	if len(want) == 0 {
+		return 0, nil
+	}
+	moved := 0
+	for _, root := range s.revokeRoots() {
+		n, err := s.revokeInRoot(root, want)
+		moved += n
+		if err != nil {
+			return moved, err
+		}
+	}
+	return moved, nil
+}
+
+func revokeIDSet(ids []string) map[string]bool {
+	want := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if id != "" {
+			want[id] = true
+		}
+	}
+	return want
+}
+
+func (s *Store) revokeRoots() []string {
+	roots := []string{s.cfg.SpoolRoot}
+	if f := s.cfg.FleetRoot; f != "" && filepath.Clean(f) != filepath.Clean(s.cfg.SpoolRoot) {
+		roots = append(roots, f)
+	}
+	return roots
+}
+
+func (s *Store) revokeInRoot(root string, want map[string]bool) (int, error) {
+	agents, err := os.ReadDir(root)
+	if errors.Is(err, fs.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	moved := 0
+	for _, a := range agents {
+		id, ok := AgentDirID(a.Name())
+		if !ok || !a.IsDir() {
+			continue
+		}
+		n, err := s.revokeAgent(filepath.Join(root, a.Name()), id, want)
+		moved += n
+		if err != nil {
+			return moved, err
+		}
+	}
+	return moved, nil
+}
+
+func (s *Store) revokeAgent(agentDir, owner string, want map[string]bool) (int, error) {
+	moved := 0
+	for _, box := range allBoxes {
+		n, err := s.revokeBox(agentDir, owner, box, want)
+		moved += n
+		if err != nil {
+			return moved, err
+		}
+	}
+	return moved, nil
+}
+
+func (s *Store) revokeBox(agentDir, owner, box string, want map[string]bool) (int, error) {
+	srcDir := filepath.Join(agentDir, box)
+	entries, err := os.ReadDir(srcDir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	moved := 0
+	for _, e := range entries {
+		if !isMessageFile(e) {
+			continue
+		}
+		src := filepath.Join(srcDir, e.Name())
+		id, ok := s.fileMsgID(src, owner)
+		if !ok || !want[id] {
+			continue
+		}
+		dst := filepath.Join(agentDir, boxRevoked, box, e.Name())
+		if err := atomicMove(src, dst); err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			return moved, err
+		}
+		moved++
+	}
+	return moved, nil
+}
+
+// fileMsgID reads the msg_id of a stored message file (v:1/v:2/v:3 JSON or
+// legacy .md) without requiring full strict validation.
+func (s *Store) fileMsgID(path, owner string) (string, bool) {
+	if filepath.Ext(path) == ".md" {
+		m, err := s.readLegacyMD(path, owner)
+		if err != nil {
+			return "", false
+		}
+		return m.MsgID, true
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return "", false
+	}
+	var hdr struct {
+		MsgID string `json:"msg_id"`
+	}
+	if err := json.Unmarshal(raw, &hdr); err != nil || hdr.MsgID == "" {
+		return "", false
+	}
+	return hdr.MsgID, true
 }
 
 // parseMessageFile reads one box file: a legacy .md through the bridge, a

@@ -17,8 +17,9 @@
 #               StopFailure instead (2.1.292, once registered), and every
 #               UserPromptSubmit reads the transcript's last assistant entry,
 #               so the next poke sets api_error from an isApiErrorMessage one.
-#   inject      (claude) inbox files newer than <id>/.hook-seen, oldest first,
-#               at most 3 messages and 12 KB per injection, a body cut at 4 KB,
+#   inject      (claude) regular inbox/*.json files (never <id>/revoked/, spec
+#               195 D5) newer than <id>/.hook-seen, oldest first, at most 3
+#               messages and 12 KB per injection, a body cut at 4 KB,
 #               returned as additionalContext on SessionStart (every unread
 #               file), UserPromptSubmit, PreToolUse, PostToolUse and Stop. It
 #               never archives and never accepts. A stub is an inbox object
@@ -481,7 +482,9 @@ def h(*parts):
     return "%08x" % zlib.crc32(dumps(parts).encode())
 
 def inbox(all_unread):
-    """Inbox (mtime_ns, name) keys newer than the marker, oldest first."""
+    """Inbox (mtime_ns, name) keys newer than the marker, oldest first.
+    Reads only regular .json files directly in <id>/inbox (never revoked/,
+    spec 195 D5)."""
     seen = ("", "")
     try:
         a, _, b = open(os.path.join(d, ".hook-seen")).read().strip().partition(" ")
@@ -498,9 +501,12 @@ def inbox(all_unread):
         if not n.endswith(".json"):
             continue
         try:
-            k = ("%020d" % os.stat(os.path.join(ib, n)).st_mtime_ns, n)
+            st = os.stat(os.path.join(ib, n))
         except OSError:
             continue
+        if (st.st_mode & 0o170000) != 0o100000:
+            continue
+        k = ("%020d" % st.st_mtime_ns, n)
         if all_unread or k > seen:
             out.append(k)
     out.sort()

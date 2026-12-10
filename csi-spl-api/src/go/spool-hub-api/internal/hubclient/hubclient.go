@@ -521,6 +521,8 @@ func (c *Client) hello(role, box string, priv ed25519.PrivateKey, nonce string, 
 	// the agent hook, SPL-6517)
 	hello.Features = []string{wire.FeatureBackfill, wire.FeatureFallback, wire.FeatureCommit, wire.FeatureKinds13,
 		wire.FeatureBoxSample, wire.FeatureBoxLiveV2, wire.FeatureLiveAck}
+	// spec 195 4.3 (D4): announce revoke capability so the hub sends TRevoke frames.
+	hello.Caps = []string{wire.CapRevoke}
 	if c.SigninRelay != nil { // spec 181 B11: only a box that runs the relay is asked
 		hello.Features = append(hello.Features, wire.FeatureSigninRelay)
 	}
@@ -696,6 +698,8 @@ func (s *Session) readLoop() {
 			s.boxSampleFrame(f)
 		case wire.TSigninRelay:
 			s.signinRelayFrame(f)
+		case wire.TRevoke:
+			s.revokeFrame(f)
 		case wire.TQueueEnd:
 			select {
 			case s.queueEnd <- f.Count:

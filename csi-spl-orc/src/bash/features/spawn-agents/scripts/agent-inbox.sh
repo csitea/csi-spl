@@ -37,6 +37,7 @@ done
 [ -n "$AS" ] || usage
 spool_valid_id "$AS" || exit 2
 [[ "$FIRST" =~ ^[0-9]+$ ]] || usage
+# Scans only regular *.json directly in inbox/ (never revoked/, spec 195 D5).
 INBOX="$SPOOL_ROOT/$AS/inbox"
 [ -d "$INBOX" ] || { echo "agent-inbox: no spool mailbox $INBOX" >&2; exit 3; }
 MARK="${SPOOL_AGENT_INBOX_MARK:-$SPOOL_ROOT/$AS/.agent-inbox-seen}"

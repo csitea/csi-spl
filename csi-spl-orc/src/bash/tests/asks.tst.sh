@@ -67,6 +67,9 @@
 #      and kept for the retry; spool-send.sh refuses a 65-char ask topic
 #      before anything is sent, a 64-char one goes; do_spl_ask_put refuses
 #      it too; a note on that topic is no ask and still goes
+#  19. spec 195 G8 (SPL-7648): spool_ask_journal_open records source_msg_ids
+#      from its 9th arg or SPOOL_ASK_SOURCE_MSGS (deduped in order), defaults
+#      to [], and refuses a bad source msg id before writing the journal
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -881,6 +884,42 @@ rc=0; out="$(send tr --from c-929 --to orchestrator --kind note --task "$T65" --
 rc=0; out="$(on tr do_spl_ask_put ASK_ID=7536aaaa-0000-4000-8000-000000000002 ASK_KIND=task ASK_FROM=c-929 ASK_TOPIC="$T65" ASK_SUMMARY=x 2>&1)" || rc=$?
 [[ $rc != 0 && "$out" == *"is 65 chars"* && -z "$(jrn tr 7536aaaa-0000-4000-8000-000000000002)" ]] &&
   pass "18. do_spl_ask_put refuses a 65-char topic before the journal" || fail "18. ask_put long topic: rc $rc: $out"
+
+# 19. spec 195 G8 (SPL-7648): source_msg_ids in the local ask journal ----------
+mkdir -p "$T/sm/spool/dispatch"
+printf 'LEASE_ORCH=c-001\nLEASE_FLEET=smsg\n' >"$T/sm/spool/dispatch/lease.conf"
+SM1=19500001-0000-4000-8000-000000000001
+SM2=19500002-0000-4000-8000-000000000002
+SA1=1950aaaa-0000-4000-8000-000000000001
+SA2=1950aaaa-0000-4000-8000-000000000002
+SA3=1950aaaa-0000-4000-8000-000000000003
+SA4=1950aaaa-0000-4000-8000-000000000004
+on sm 'source "'"$PROJ_ROOT"'/src/bash/features/spawn-agents/lib/spool-asks.inc.sh"
+  spool_ask_journal_open "'"$SA1"'" task c-003@box-desk c-001 dispatch-s195 "with sources" "" "" "'"$SM1,$SM2,$SM1"'"' >/dev/null 2>&1
+got="$(jrn sm "$SA1" | jq -c .source_msg_ids 2>/dev/null)"
+[[ "$got" == "[\"$SM1\",\"$SM2\"]" ]] &&
+  pass "19. spool_ask_journal_open records deduplicated source_msg_ids in order from arg 9" ||
+  fail "19. arg 9 source_msg_ids: $got (rec: $(jrn sm "$SA1"))"
+
+on sm 'source "'"$PROJ_ROOT"'/src/bash/features/spawn-agents/lib/spool-asks.inc.sh"
+  SPOOL_ASK_SOURCE_MSGS="'"$SM2 $SM1"'" spool_ask_journal_open "'"$SA2"'" task c-003@box-desk c-001 dispatch-s195 "env sources"' >/dev/null 2>&1
+got="$(jrn sm "$SA2" | jq -c .source_msg_ids 2>/dev/null)"
+[[ "$got" == "[\"$SM2\",\"$SM1\"]" ]] &&
+  pass "19. SPOOL_ASK_SOURCE_MSGS env var reaches the journal record in order" ||
+  fail "19. env source_msg_ids: $got"
+
+on sm 'source "'"$PROJ_ROOT"'/src/bash/features/spawn-agents/lib/spool-asks.inc.sh"
+  spool_ask_journal_open "'"$SA3"'" task c-003@box-desk c-001 dispatch-s195 "no sources"' >/dev/null 2>&1
+got="$(jrn sm "$SA3" | jq -c .source_msg_ids 2>/dev/null)"
+[[ "$got" == "[]" ]] &&
+  pass "19. CONTROL: no source msgs writes source_msg_ids []" ||
+  fail "19. default source_msg_ids: $got"
+
+rc=0; out="$(on sm 'source "'"$PROJ_ROOT"'/src/bash/features/spawn-agents/lib/spool-asks.inc.sh"
+  spool_ask_journal_open "'"$SA4"'" task c-003@box-desk c-001 dispatch-s195 "bad source" "" "" "not-a-uuid"' 2>&1)" || rc=$?
+[[ $rc == 2 && "$out" == *"bad source msg id"* && -z "$(jrn sm "$SA4")" ]] &&
+  pass "19. bad source msg id is refused (exit 2) before writing the journal" ||
+  fail "19. bad source msg id: rc=$rc out=$out jrn=$(jrn sm "$SA4")"
 
 echo
 if (( fails > 0 )); then echo "asks.tst.sh: $fails FAILED"; exit 1; fi

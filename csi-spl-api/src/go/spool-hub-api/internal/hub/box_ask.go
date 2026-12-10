@@ -74,29 +74,30 @@ import (
 
 // AskRow is one ask on the wire, in both directions.
 type AskRow struct {
-	AskID       string `json:"ask_id"`
-	Role        string `json:"role"`
-	Kind        string `json:"kind"`
-	From        string `json:"from"`
-	Topic       string `json:"topic"`
-	Discussion  string `json:"discussion,omitempty"` // rdb 0241: the owner topic uuid it works for
-	Summary     string `json:"summary"`
-	State       string `json:"state,omitempty"`
-	DeadlineAt  string `json:"deadline_at,omitempty"`
-	AckedBy     string `json:"acked_by,omitempty"`
-	ClosedBy    string `json:"closed_by,omitempty"`
-	Reason      string `json:"reason,omitempty"`
-	RaisedN     int    `json:"raised_n"`
-	RaisedAt    string `json:"raised_at,omitempty"`
-	EscalatedAt string `json:"escalated_at,omitempty"`
-	EnqueuedAt  string `json:"enqueued_at,omitempty"`
-	Placement   string `json:"placement,omitempty"`
-	Class       string `json:"class,omitempty"`
-	Flag        string `json:"flag,omitempty"`
-	FlagMsg     string `json:"flag_msg,omitempty"`
-	FlagBy      string `json:"flag_by,omitempty"`
-	FlagAt      string `json:"flag_at,omitempty"`
-	Priority    int    `json:"priority,omitempty"` // list: the effective priority 1..5 (spec 153 3.22.6)
+	AskID        string   `json:"ask_id"`
+	Role         string   `json:"role"`
+	Kind         string   `json:"kind"`
+	From         string   `json:"from"`
+	Topic        string   `json:"topic"`
+	Discussion   string   `json:"discussion,omitempty"`     // rdb 0241: the owner topic uuid it works for
+	SourceMsgIDs []string `json:"source_msg_ids,omitempty"` // spec 195 G8: source message uuids the ask acts on
+	Summary      string   `json:"summary"`
+	State        string   `json:"state,omitempty"`
+	DeadlineAt   string   `json:"deadline_at,omitempty"`
+	AckedBy      string   `json:"acked_by,omitempty"`
+	ClosedBy     string   `json:"closed_by,omitempty"`
+	Reason       string   `json:"reason,omitempty"`
+	RaisedN      int      `json:"raised_n"`
+	RaisedAt     string   `json:"raised_at,omitempty"`
+	EscalatedAt  string   `json:"escalated_at,omitempty"`
+	EnqueuedAt   string   `json:"enqueued_at,omitempty"`
+	Placement    string   `json:"placement,omitempty"`
+	Class        string   `json:"class,omitempty"`
+	Flag         string   `json:"flag,omitempty"`
+	FlagMsg      string   `json:"flag_msg,omitempty"`
+	FlagBy       string   `json:"flag_by,omitempty"`
+	FlagAt       string   `json:"flag_at,omitempty"`
+	Priority     int      `json:"priority,omitempty"` // list: the effective priority 1..5 (spec 153 3.22.6)
 	// spec 153 3.22.6-3.22.7 (rdb 0323): own | discussion | default; who set
 	// the ask's own priority; its dragged rank (absent = none) and who dragged it
 	PrioritySource string `json:"priority_source,omitempty"`
@@ -192,7 +193,7 @@ func askTime(t time.Time) string {
 }
 
 func askRow(a store.FleetAsk) AskRow {
-	return AskRow{AskID: a.AskID, Role: a.Role, Kind: a.Kind, From: a.From, Topic: a.Topic, Discussion: a.Discussion, Summary: a.Summary, State: a.State,
+	return AskRow{AskID: a.AskID, Role: a.Role, Kind: a.Kind, From: a.From, Topic: a.Topic, Discussion: a.Discussion, SourceMsgIDs: a.SourceMsgIDs, Summary: a.Summary, State: a.State,
 		DeadlineAt: askTime(a.DeadlineAt), AckedBy: a.AckedBy, ClosedBy: a.ClosedBy, Reason: a.Reason,
 		RaisedN: a.RaisedN, RaisedAt: askTime(a.RaisedAt), EscalatedAt: askTime(a.EscalatedAt),
 		EnqueuedAt: askTime(a.EnqueuedAt), Placement: a.Placement,
@@ -278,7 +279,7 @@ func (s *Server) askPut(ctx context.Context, x *session, f wire.Frame) (askAnswe
 		return askAnswer{}, ae
 	}
 	a := store.FleetAsk{Fleet: f.Fleet, AskID: in.AskID, Role: in.Role, Kind: in.Kind, From: in.From, Topic: in.Topic, Summary: in.Summary,
-		Discussion: strings.ToLower(strings.TrimSpace(in.Discussion))}
+		Discussion: strings.ToLower(strings.TrimSpace(in.Discussion)), SourceMsgIDs: normSourceMsgIDs(in.SourceMsgIDs)}
 	if a.Discussion == "" {
 		a.Discussion = s.askDiscussion(ctx, x.tenant, in.Topic)
 	}
@@ -300,6 +301,17 @@ func (s *Server) askPut(ctx context.Context, x *session, f wire.Frame) (askAnswe
 	s.o.Log.Info().Str("tenant", x.tenant).Str("box", x.box).Str("fleet", f.Fleet).Str("ask", got.AskID).
 		Str("kind", got.Kind).Str("from", got.From).Bool("created", created).Msg("fleet ask put")
 	return askAnswer{Fleet: f.Fleet, Created: created, Asks: []AskRow{askRow(got)}}, nil
+}
+
+func normSourceMsgIDs(ids []string) []string {
+	if len(ids) == 0 {
+		return nil
+	}
+	out := make([]string, len(ids))
+	for i, id := range ids {
+		out[i] = strings.ToLower(strings.TrimSpace(id))
+	}
+	return out
 }
 
 // askDispatchTopicRe is a dispatcher's task id for an owner topic,

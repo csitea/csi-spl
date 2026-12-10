@@ -426,7 +426,7 @@ spl_lane_issue_place() {
       spl_lane_issue_assign update --ref "$key" --status wip >/dev/null || return 1
       spl_lane_issue_hub comment --ref "$key" --body "Lane $id placed on $key, status wip.${topic:+ Topic: $(spl_lane_issue_link "$topic")}" >/dev/null || return 1
     fi
-    spl_lane_issue_source_links "$key" "$topic"
+    spl_lane_issue_source_links "$key" "$topic" "$brief"
   else
     [[ -r "$brief" ]] || { do_log "FATAL no issue key and no readable brief to file one from ($brief): pass LANE_ISSUE_KEY=<KEY> or BRIEF=<file>"; return 1; }
     if [[ -n "${SLI_WS:-}" ]]; then
@@ -1022,19 +1022,35 @@ spl_lane_issue_origin_line() {
   printf 'origin issue: %s/issues?issue=%s' "${SPL_WUI_URL:-}" "$1"
 }
 
-# spl_lane_issue_source_links KEY TOPIC: a lane placed on an existing issue:
-# the issue's `## Source` gains the discussion and the origin issue it lacks
-# (spec 153 3.12). An 8-hex topic goes in only as the full uuid the issue links;
-# the issue's own key is no origin of itself. Best effort: a placement never
-# fails on it.
+# spl_lane_issue_source_msgs BRIEF -> one lowercase uuid per Source-Msg: line
+# in BRIEF (spec 195 section 5.3 G8), deduplicated in order; nothing if none.
+spl_lane_issue_source_msgs() {
+  [[ -r "${1:-}" ]] || return 0
+  awk '
+    /^[[:space:]]*(\*\*)?[Ss][Oo][Uu][Rr][Cc][Ee]-[Mm][Ss][Gg](\*\*)?:(\*\*)?[[:space:]]*/ {
+      s = tolower($0)
+      sub(/^[[:space:]]*(\*\*)?source-msg(\*\*)?:(\*\*)?[[:space:]]*(\*\*)?/, "", s)
+      sub(/[[:space:]].*$/, "", s)
+      gsub(/^\*\*|\*\*$/, "", s)
+      if (s ~ /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/ && !seen[s]++) print s
+    }
+  ' "$1"
+}
+
+# spl_lane_issue_source_links KEY TOPIC [BRIEF]: a lane placed on an existing
+# issue: the issue's `## Source` gains the discussion, origin issue (spec 153
+# 3.12) and source message ids (spec 195 G8) it lacks. An 8-hex topic goes in
+# only as the full uuid the issue links; the issue's own key is no origin of
+# itself. Best effort: a placement never fails on it.
 spl_lane_issue_source_links() {
   (( SLI_DRY )) && return 0
-  local line="" desc rc=0
+  local line="" smsgs="" desc rc=0
   [[ -n "$SLI_ORIGIN" && "$SLI_ORIGIN" != "$1" ]] && line="$(spl_lane_issue_origin_line "$SLI_ORIGIN")"
+  smsgs="$(spl_lane_issue_source_msgs "${3:-}")"
   desc="$(mktemp)"
   RUN_STDOUT_IS_DATA=1 spl_lane_issue_hub get --ref "$1" 2>/dev/null | python3 -c '
 import json, re, sys
-topic, line = sys.argv[1], sys.argv[2]
+topic, line, smsgs = sys.argv[1], sys.argv[2], [x for x in sys.argv[3].splitlines() if x]
 j = [l for l in sys.stdin.read().splitlines() if l.startswith("{")]
 r = (json.loads(j[-1]).get("result") or {}) if j else {}
 r = r.get("issue", r) if isinstance(r, dict) else {}
@@ -1049,13 +1065,17 @@ if topic and "/t/" + topic not in d:
     add.append("/t/" + topic)
 if line and line not in d:
     add.append(line)
+for sm in smsgs:
+    sline = "Source-Msg: " + sm
+    if sline not in d:
+        add.append(sline)
 if not add:
     sys.exit(3)
 if re.search(r"^## Source$", d, re.M):
     print(re.sub(r"^## Source\n", lambda m: m.group(0) + "\n".join(add) + "\n", d, count=1, flags=re.M))
 else:
     print("## Source\n" + "\n".join(add) + "\n\n" + d)
-' "$2" "$line" >"$desc" || rc=$?
+' "$2" "$line" "$smsgs" >"$desc" || rc=$?
   if (( rc == 0 )); then
     RUN_STDOUT_IS_DATA=1 spl_lane_issue_hub update --ref "$1" --description-file "$desc" >/dev/null 2>&1 ||
       do_log "WARN $1: its description did not take the discussion and origin links" >&2
@@ -1077,6 +1097,10 @@ spl_lane_issue_card() {
   fi
   printf '## Source\n%s\n' "$([[ -n "$2" ]] && echo "/t/$2" || echo none)"
   [[ -z "${SLI_ORIGIN:-}" ]] || printf '%s\n' "$(spl_lane_issue_origin_line "$SLI_ORIGIN")"
+  local sm
+  while IFS= read -r sm; do
+    [[ -n "$sm" ]] && printf 'Source-Msg: %s\n' "$sm"
+  done < <(spl_lane_issue_source_msgs "$3")
   printf '\n## Restart\n'
   spec="${spec:-${SLI_SPEC:-}}"
   printf -- '- key: %s\n- spec: %s\n- scope: %s\n- must not touch: %s\n' "$1" "${spec:-none}" "$scope" "${avoid:-see the brief}"

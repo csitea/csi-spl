@@ -11,10 +11,10 @@
 # system half, one JSON file per ask under <spool root>/asks/:
 #
 #   <spool root>/asks/<ask id>.json   the record: ask_id role kind from to topic
-#                                     summary deadline_at discussion state acked_by
-#                                     closed_by reason raised_n created_at
-#                                     updated_at synced (false = the hub has
-#                                     not got this version yet)
+#                                     summary deadline_at discussion source_msg_ids
+#                                     state acked_by closed_by reason raised_n
+#                                     created_at updated_at synced (false = the hub
+#                                     has not got this version yet)
 #   <spool root>/asks/journal.log     one append-only line per event:
 #                                     <utc> <op> <ask id> <by> <state>
 #
@@ -31,7 +31,10 @@
 #   spool_ask_summary <body>          the body's first line, cleaned, <= 200 bytes
 #   spool_ask_topic_ok <topic>        exit 0 when the hub takes it as an ask
 #                                     topic; else says why on stderr, exit 1
-#   spool_ask_journal_open <id> <kind> <from> <to> <topic> <summary> [<deadline>] [<discussion>]
+#   spool_ask_source_msgs_ok <list>   exit 0 when every comma/space-separated id is
+#                                     a lowercase uuid; else stderr, exit 1
+#   spool_ask_source_msgs_json <list> prints a deduplicated JSON array of those uuids
+#   spool_ask_journal_open <id> <kind> <from> <to> <topic> <summary> [<deadline>] [<discussion>] [<source_msgs>]
 #                                     record a NEW open ask (an existing id is
 #                                     left alone: a replay changes nothing); a
 #                                     topic the hub would refuse is exit 2
@@ -106,18 +109,44 @@ spool_ask_topic_ok() {  # TOPIC
   return 1
 }
 
-spool_ask_journal_open() {  # ID KIND FROM TO TOPIC SUMMARY [DEADLINE] [DISCUSSION]
-  local id="$1" f now
+# Source message ids (spec 195 section 5.3 G8): comma- or whitespace-separated
+# lowercase uuids. Empty input is valid (binds by topic only).
+spool_ask_source_msgs_ok() {  # LIST
+  local raw="${1//,/ }" tok
+  for tok in $raw; do
+    [[ "$tok" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] && continue
+    echo "spool-asks: bad source msg id '$tok': must be a lowercase uuid" >&2
+    return 1
+  done
+  return 0
+}
+
+spool_ask_source_msgs_json() {  # LIST
+  spool_ask_source_msgs_ok "$1" || return 1
+  local raw="${1//,/ }" tok seen=" "
+  local -a ids=()
+  for tok in $raw; do
+    [[ "$seen" == *" $tok "* ]] && continue
+    seen+="$tok "; ids+=("$tok")
+  done
+  if (( ${#ids[@]} == 0 )); then printf '[]'; return 0; fi
+  printf '%s\n' "${ids[@]}" | jq -R -s -c 'split("\n") | map(select(length > 0))'
+}
+
+spool_ask_journal_open() {  # ID KIND FROM TO TOPIC SUMMARY [DEADLINE] [DISCUSSION] [SOURCE_MSGS]
+  local id="$1" f now src_raw="${9:-${SPOOL_ASK_SOURCE_MSGS:-}}" src_json
   [[ "$id" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] || { echo "spool-asks: bad ask id '$id'" >&2; return 2; }
   spool_ask_topic_ok "$5" || return 2
+  spool_ask_source_msgs_ok "$src_raw" || return 2
   command -v jq >/dev/null || { echo "spool-asks: jq is missing; ask $id not journaled" >&2; return 3; }
+  src_json="$(spool_ask_source_msgs_json "$src_raw")" || return 2
   spool_asks_dir >/dev/null || { echo "spool-asks: cannot make the journal dir" >&2; return 3; }
   f="$(_spool_ask_file "$id")"
   [ -e "$f" ] && return 0
   now="$(spool_asks_now)"
   jq -n -c --arg id "$id" --arg k "$2" --arg f "$3" --arg to "$4" --arg t "$5" --arg s "$6" --arg d "${7:-}" --arg disc "${8:-}" --arg now "$now" \
-    --arg r "${SPOOL_ASK_ROLE:-orch}" '{ask_id:$id, role:$r, kind:$k, from:$f, to:$to, topic:$t, summary:$s, deadline_at:$d, discussion:$disc, state:"open",
-      acked_by:"", closed_by:"", reason:"", raised_n:0, created_at:$now, updated_at:$now, synced:false}' |
+    --arg r "${SPOOL_ASK_ROLE:-orch}" --argjson sm "$src_json" '{ask_id:$id, role:$r, kind:$k, from:$f, to:$to, topic:$t, summary:$s, deadline_at:$d,
+      discussion:$disc, source_msg_ids:$sm, state:"open", acked_by:"", closed_by:"", reason:"", raised_n:0, created_at:$now, updated_at:$now, synced:false}' |
     _spool_ask_write "$id" || return 3
   _spool_ask_log open "$id" "$3" open
 }

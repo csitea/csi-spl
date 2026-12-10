@@ -9,7 +9,9 @@
 #      key: a grep for the fed key in all output finds 0 (CONTROL: the check
 #      catches a planted echo)
 #   3. CONTROLS: a non-tty stdin without ERGO_KEY_STDIN, a short key, a key
-#      with a blank, an absent or '..' auth marker are refused, nothing written
+#      with a blank, an absent or '..' auth marker are refused, nothing written;
+#      ERGO_KEY_STDIN=1 on a tty (it would echo) and inside a fleet agent tmux
+#      window (a tmux stub) are refused too, an own shell window is not
 #   4. the help names the owner's AWS steps (spec 201 section 8)
 #   5. the real cnf: auth_marker.ergo is a relative path outside the repo
 #------------------------------------------------------------------------------
@@ -22,7 +24,7 @@ command -v yq >/dev/null || { echo "SKIP: no yq"; exit 0; }
 export IN_ORC_RUN="install-agy-cli install-opencode set-ergo-key"
 
 ME="$(id -un)"
-unset AWS_BEARER_TOKEN_BEDROCK
+unset AWS_BEARER_TOKEN_BEDROCK TMUX
 KEY="ABSKcanaryErg0${RANDOM}${RANDOM}+/Zq="
 OLD="ABSKoldErg0${RANDOM}${RANDOM}Zqq"
 MARK=".config/opencode/ergo-bedrock.env"
@@ -78,6 +80,24 @@ for m in '' '../outside.env' '.config/../../x.env' 'flat.env' '/abs/key.env'; do
     pass "3: CONTROL: auth marker '$m' refused (exit 2), nothing written" || fail "3: marker '$m' (rc=$rc): $(cat "$T/o")"
 done
 cnf
+# W3: ERGO_KEY_STDIN=1 with a terminal on stdin (a pty through script) is refused before any read
+export -f in_orc; export T PROJ_ROOT APP_ROOT H ME IN_ORC_RUN
+SHELL=/bin/bash timeout 20 script -qec 'PATH="/usr/local/bin:/usr/bin:/bin" in_orc SPOOL_ROOT="$T/spool" SPOOL_AGENT_USER="$ME" \
+  OPENCODE_AGENT_HOME="$H" OPENCODE_CNF="$T/cnf.yaml" SNIPPET="[[ -t 0 ]] && echo stdin-is-tty; do_set_ergo_key" ERGO_KEY_STDIN=1 >"$T/o" 2>&1' \
+  /dev/null </dev/null >/dev/null 2>&1
+[[ ! -e "$f" ]] && grep -q stdin-is-tty "$T/o" && grep -q 'ERGO_KEY_STDIN=1 wants the key piped or redirected' "$T/o" &&
+  pass "3: CONTROL: ERGO_KEY_STDIN=1 on a tty is refused (a terminal echoes), nothing written" || fail "3: tty stdin: $(cat "$T/o")"
+# W3: the stdin path inside a fleet agent tmux window; a tmux stub names the window ($T/win, FAIL = tmux fails)
+mkdir -p "$T/stub"
+printf '#!/bin/sh\nw="$(cat "%s/win")"\n[ "$w" = FAIL ] && exit 1\necho "$w"\n' "$T" >"$T/stub/tmux"; chmod +x "$T/stub/tmux"
+for w in 'sat: c-279 review' 'c-001' 'FAIL'; do
+  echo "$w" >"$T/win"; sk ERGO_KEY_STDIN=1 TMUX="$T/tmux-stub,1,0"; rc=$?
+  [[ $rc -ne 0 && ! -e "$f" ]] && grep -q 'fleet agent tmux window' "$T/o" &&
+    pass "3: CONTROL: ERGO_KEY_STDIN=1 in tmux window '$w' is refused, nothing written" || fail "3: fleet window '$w' (rc=$rc): $(cat "$T/o")"
+done
+echo 'my-own-shell' >"$T/win"; sk ERGO_KEY_STDIN=1 TMUX="$T/tmux-stub,1,0"; rc=$?
+[[ $rc -eq 0 && -s "$f" ]] && pass "3: ERGO_KEY_STDIN=1 in an own tmux window 'my-own-shell' writes the key" || fail "3: own window (rc=$rc): $(cat "$T/o")"
+rm -rf "$H/.config"
 
 # --- 4. the help -----------------------------------------------------------------------------------
 src="$PROJ_ROOT/src/bash/run/set-ergo-key.func.sh"

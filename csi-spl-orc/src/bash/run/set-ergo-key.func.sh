@@ -17,12 +17,17 @@
 # @description session, typing or pasting at the hidden prompt.
 # @description The key comes from ONE of:
 # @description   1. the terminal (default): read -s, never echoed. Refused when
-# @description      stdin is not a tty, and inside a fleet agent tmux window
-# @description      (its scrollback is read by agents)
-# @description   2. ERGO_KEY_STDIN=1: <key_env>=<key> or the bare key, on stdin
+# @description      stdin is not a tty
+# @description   2. ERGO_KEY_STDIN=1: <key_env>=<key> or the bare key, on a
+# @description      piped or redirected stdin. Refused when stdin is a tty (a
+# @description      terminal echoes what is typed): use 1 to type it
+# @description Both are refused inside a fleet agent tmux window (its
+# @description scrollback is read by agents).
 # @description It never travels in argv, an exported env var or a log: the
 # @description writer gets it on stdin. Prints only the key's length and the
 # @description file's path, mode and owner, never a byte of the key.
+# @description Exit 0 written; 2 the cnf auth marker is not a relative path;
+# @description 1 any other refusal or failure, nothing written.
 # @param ERGO_KEY_STDIN (optional) - 1 reads the key from a non-tty stdin
 # @param SPOOL_AGENT_USER (optional) - the agent user, default from $SPOOL_ROOT/box.env
 # @param OPENCODE_AGENT_HOME (optional) - the agent home, default its passwd entry
@@ -68,12 +73,15 @@ spl_ergo_key_marker() {
 
 # spl_sek_read_key: sets the caller's $key from stdin or the terminal.
 spl_sek_read_key() {
-  if [[ "${ERGO_KEY_STDIN:-0}" == 1 ]]; then key="$(spl_sek_parse)"; return 0; fi
-  [[ -t 0 ]] || { do_log "FATAL stdin is not a terminal: type the key at the prompt, or give ERGO_KEY_STDIN=1"; return 1; }
   if spl_sek_in_fleet_pane; then
     do_log "FATAL this is a fleet agent tmux window: its scrollback is read by agents. Run it in a plain ssh session (no tmux)"
     return 1
   fi
+  if [[ "${ERGO_KEY_STDIN:-0}" == 1 ]]; then
+    [[ -t 0 ]] && { do_log "FATAL ERGO_KEY_STDIN=1 wants the key piped or redirected, not typed: a terminal echoes it. Leave ERGO_KEY_STDIN unset to type it at the hidden prompt"; return 1; }
+    key="$(spl_sek_parse)"; return 0
+  fi
+  [[ -t 0 ]] || { do_log "FATAL stdin is not a terminal: type the key at the prompt, or give ERGO_KEY_STDIN=1"; return 1; }
   IFS= read -r -s -p "Amazon Bedrock API key (not echoed): " key; echo >&2
   key="$(spl_sek_parse <<<"$key")"
 }

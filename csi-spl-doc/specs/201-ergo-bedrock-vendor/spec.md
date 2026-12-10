@@ -326,9 +326,11 @@ Touch list (the spec 161 section 3.2 list, letter `e`, kind `ergo`):
   the file is `<agent home>/.config/opencode/ergo-bedrock.env`, the cnf
   marker `env.box.agent_split.auth_marker.ergo` (3.4), one line
   `AWS_BEARER_TOKEN_BEDROCK=<key>`, 600 in a 700 dir, written atomically as
-  the agent user. The key comes from the hidden prompt (refused in a fleet
-  agent tmux window) or `ERGO_KEY_STDIN=1`; the output names the length,
-  path, mode and owner, no byte of the key. Test:
+  the agent user. The key comes from the hidden prompt or `ERGO_KEY_STDIN=1`
+  on a piped or redirected stdin (a tty is refused: it echoes); both are
+  refused in a fleet agent tmux window. The output names the length, path,
+  mode and owner, no byte of the key. Exit 2 on a bad cnf marker, else 1 on
+  any refusal. Test:
   `csi-spl-orc/src/bash/tests/set-ergo-key.tst.sh`. The launcher (B4) and
   `do_check_opencode_ready`, which today looks for the variable in the
   agent's login env, do not read this file yet.
@@ -411,9 +413,12 @@ line (which B6 also uses).
 **Built** (SPL-7629, `csi-spl-orc/src/bash/run/smoke-ergo.func.sh`): before
 the call it checks the binary, that the config's `model` is the cnf
 `<provider_id>/<model>`, and the key file of 7.1 (each missing one: exit 3,
-naming the action that makes it). The key goes from that file into
-OpenCode's env only, never its argv; every printed line has the key value cut
-out. It prints `model <provider>/<model>` and `answer <first line>` (exit 0
+naming the action that makes it; so does a key file with no key line). The
+shell that `timeout` starts reads that file and exports the key, then execs
+OpenCode: the key is in OpenCode's env only (not in the env of `timeout` or
+of the cleanup), never in argv. Every printed line has the whole key and any
+run of 8 or more of its characters cut out (a URL-encoded, JSON-escaped or
+cut copy); a bad cnf marker or `ERGO_SMOKE_TIMEOUT` exits 2. It prints `model <provider>/<model>` and `answer <first line>` (exit 0
 when the answer says ok), else `error <the CLI's error lines>` (exit 1,
 `ERGO_SMOKE_TIMEOUT`, default 180 s). Test, with an OpenCode stub:
 `csi-spl-orc/src/bash/tests/smoke-ergo.tst.sh` (a wrong model id fails it).

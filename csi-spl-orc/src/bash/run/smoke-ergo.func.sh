@@ -9,9 +9,14 @@
 # @description short answer; exit 0 only when the answer says ok. Else the
 # @description CLI's error lines (e.g. the AWS ThrottlingException,
 # @description AccessDeniedException or a 400) and exit 1; exit 3 when a
-# @description precondition is missing. The key file of do_set_ergo_key is put
-# @description into OpenCode's own env only, never in argv; every line printed
-# @description has the key value cut out. One Bedrock call, a few tokens.
+# @description precondition is missing (binary, config, key file, a key file
+# @description with no key line); exit 2 on a bad cnf marker or
+# @description ERGO_SMOKE_TIMEOUT. The key file of do_set_ergo_key is read by
+# @description the shell that `timeout` starts and exported there only, so it
+# @description is in OpenCode's env alone (not timeout's, not the cleanup's),
+# @description never in argv; every line printed has the key cut out: the
+# @description whole key and any run of 8 or more of its characters (an
+# @description URL-encoded, JSON-escaped or cut copy). One Bedrock call.
 # @description PRECONDITION: the owner's AWS steps (spec 201 section 8: account,
 # @description Ergo access in us-west-2, the IAM invoke policy, a long-term
 # @description Bedrock API key, a budget alarm), DRY_RUN=0 ./run -a
@@ -44,6 +49,9 @@ spl_ergo_smoke_main() {
   echo "model $oc_pid/$oc_model"
   out="$(_spl_agent_cli_exec "$agent" "$home" -- bash -c "$(spl_ergo_smoke_script)" smoke-ergo \
     "$home/.local/bin/opencode" "$home/$marker" "$oc_key" "$to")" || rc=$?
+  if (( rc == 3 )) && [[ "$out" == "precondition "* ]]; then
+    do_log "FAIL ${out#precondition }"; return 3
+  fi
   spl_ergo_smoke_judge "$rc" "$out"
 }
 
@@ -77,20 +85,26 @@ spl_ergo_smoke_judge() {
 }
 
 # The runner, as the agent user in its own $HOME: $1 opencode, $2 the key
-# file, $3 the var name, $4 the timeout. The key goes from the file into
-# opencode's env (export is a builtin: no argv), the output comes back with
-# the key value cut out; the runner's exit is opencode's.
+# file, $3 the var name, $4 the timeout. The shell that timeout starts reads
+# the file and exports the key, then execs opencode: only opencode's env holds
+# it (export is a builtin: no argv). This shell keeps it unexported, to cut
+# the whole key and every 8-character run of it out of the output; a key file
+# with no key line exits 3 ("precondition ..."); else opencode's exit.
 spl_ergo_smoke_script() {
   cat <<'SCRIPT'
 set +x; umask 077
 k="$(sed -n "s/^$3=//p" "$2" | tail -n1)"
-[ -n "$k" ] || { echo "error the key file $2 holds no $3= line: ./run -a do_set_ergo_key"; exit 3; }
+[ -n "$k" ] || { echo "precondition the key file $2 holds no $3= line: ./run -a do_set_ergo_key"; exit 3; }
 d="$(mktemp -d)" || { echo "error no scratch dir"; exit 1; }
 cd "$d" || exit 1
-export "$3=$k" OPENCODE_DISABLE_CLAUDE_CODE=1
-o="$(timeout "$4" "$1" run "Reply with the single word: ok" </dev/null 2>&1)"; rc=$?
+o="$(OPENCODE_DISABLE_CLAUDE_CODE=1 timeout "$4" bash -c 'export "$2=$(sed -n "s/^$2=//p" "$1" | tail -n1)"; exec "$3" run "Reply with the single word: ok"' \
+  smoke-ergo-run "$2" "$3" "$1" </dev/null 2>&1)"; rc=$?
 cd / && rm -rf "$d"
-printf '%s\n' "${o//"$k"/<key>}"
+o="${o//"$k"/<key>}"
+i=0; while (( i + 8 <= ${#k} )); do o="${o//"${k:i:8}"/<key>}"; i=$((i + 1)); done
+while [[ "$o" == *"<key><key>"* ]]; do o="${o//"<key><key>"/<key>}"; done
+unset k
+printf '%s\n' "$o"
 exit "$rc"
 SCRIPT
 }

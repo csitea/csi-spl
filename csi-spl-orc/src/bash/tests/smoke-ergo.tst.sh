@@ -12,8 +12,13 @@
 #      before any call (exit 3)
 #   3. CONTROLS: no key file, no binary: exit 3, named, no call; an answer
 #      without ok and a CLI exit != 0: exit 1
+#   3b. CONTROL: a key file with no key line: exit 3, no call
 #   4. the key value is in no output; a stub that echoes the key back has it
-#      cut out (CONTROL: the check catches a planted echo)
+#      cut out (CONTROL: the check catches a planted echo); so do stubs that
+#      print it URL-encoded, JSON-escaped or as a 20-character prefix: no run
+#      of 8 key characters is left (CONTROL: the raw stub output has them)
+#   6. the key is in opencode's env only: env probes on timeout and rm (the
+#      runner's cleanup) see no key (CONTROL: the probe sees a planted one)
 #   5. the help names the owner's AWS steps (spec 201 section 8)
 #------------------------------------------------------------------------------
 set -uo pipefail
@@ -45,6 +50,9 @@ m="\$(yq -r .model "\$HOME/.config/opencode/opencode.json")"
 [[ "\$m" == "amazon-ergo/$MODEL" ]] || { echo "Error: 400 ValidationException: The provided model identifier is invalid."; exit 1; }
 case "\$(cat "$T/mode")" in
   echo-key) echo "ok (token \$AWS_BEARER_TOKEN_BEDROCK)" ;;
+  urlenc) echo "ok (token \$(printf %s "\$AWS_BEARER_TOKEN_BEDROCK" | sed 's,+,%2B,g; s,/,%2F,g; s,=,%3D,g'))" ;;
+  json) echo "ok {token: \$(printf %s "\$AWS_BEARER_TOKEN_BEDROCK" | sed 's,/,\\\\/,g')}" ;;
+  prefix) echo "ok (token \${AWS_BEARER_TOKEN_BEDROCK:0:20}...)" ;;
   mute) echo "I cannot comply." ;;
   crash) echo "Error: 500 InternalServerException"; exit 1 ;;
   *) echo "ok" ;;
@@ -57,6 +65,12 @@ if [[ "\$1 \$2" == "install --prefix" && "\$4 \$5" == "-g @opencode/cli@"* ]]; t
 fi
 EOF
 chmod +x "$B/npm"
+# env probes: timeout and rm log whether the key is in their env, then run the real one
+mkdir -p "$T/stub"
+for b in timeout rm; do
+  printf '#!/bin/bash\necho "envprobe %s key=${AWS_BEARER_TOKEN_BEDROCK:+yes}" >>"$STUB_LOG"\nexec /usr/bin/%s "$@"\n' "$b" "$b" >"$T/stub/$b"
+  chmod +x "$T/stub/$b"
+done
 # cnf [model]
 cnf() {
   printf 'env:\n  box:\n    opencode:\n      version: 2.4.5\n      schema: https://opencode.ai/config.json\n      bedrock:\n        provider_id: amazon-ergo\n        region: us-west-2\n        base_url: https://bedrock-runtime.us-west-2.amazonaws.com/openai/v1\n        model: %s\n        key_env: AWS_BEARER_TOKEN_BEDROCK\n    agent_split:\n      auth_marker:\n        ergo: %s\n' \
@@ -101,6 +115,10 @@ mv "$H/$MARK" "$T/keyfile.bak"; n0="$(runs)"; oc do_smoke_ergo; rc=$?
 mv "$T/keyfile.bak" "$H/$MARK"; mv "$H/.local/bin/opencode" "$T/oc.bak"; oc do_smoke_ergo; rc=$?
 [[ $rc -eq 3 ]] && grep -q 'no opencode for' "$T/o" && pass "3: CONTROL: no binary: exit 3, named" || fail "3: no bin (rc=$rc): $(cat "$T/o")"
 mv "$T/oc.bak" "$H/.local/bin/opencode"
+cp "$H/$MARK" "$T/keyfile.bak"; echo "OTHER_VAR=x" >"$H/$MARK"; n0="$(runs)"; oc do_smoke_ergo; rc=$?
+[[ $rc -eq 3 && "$(runs)" == "$n0" ]] && grep -q 'holds no AWS_BEARER_TOKEN_BEDROCK= line' "$T/o" && grep -q do_set_ergo_key "$T/o" &&
+  pass "3: CONTROL: a key file with no key line: exit 3 (a precondition), named, no call" || fail "3: no key line (rc=$rc): $(cat "$T/o")"
+mv "$T/keyfile.bak" "$H/$MARK"
 echo mute >"$T/mode"; oc do_smoke_ergo; rc=$?
 [[ $rc -eq 1 ]] && grep -q 'no ok in the answer' "$T/o" && pass "3: CONTROL: an answer without ok fails (exit 1)" || fail "3: mute (rc=$rc): $(cat "$T/o")"
 echo crash >"$T/mode"; oc do_smoke_ergo; rc=$?
@@ -116,10 +134,28 @@ hits() { cat "$@" | grep -cF -e "$KEY" -e "${KEY:0:12}"; }
   fail "4: leaked: $(hits "${outs[@]}") lines"
 { cat "$T/o.1"; echo "x ${KEY:0:12}"; } >"$T/o.planted"
 [[ "$(hits "$T/o.planted")" != 0 ]] && pass "4: CONTROL: the grep catches a planted key prefix" || fail "4: CONTROL: the planted prefix was NOT caught"
+# run8 <file>...: 0 when some run of 8 key characters is in the files
+run8() { local i; for ((i = 0; i + 8 <= ${#KEY}; i++)); do grep -qF -- "${KEY:i:8}" "$@" && return 0; done; return 1; }
+for m in urlenc json prefix; do
+  echo "$m" >"$T/mode"; oc do_smoke_ergo; rc=$?
+  echo "$m" >"$T/mode"; AWS_BEARER_TOKEN_BEDROCK="$KEY" STUB_LOG=/dev/null HOME="$H" "$H/.local/bin/opencode" run x >"$T/raw" 2>&1
+  [[ $rc -eq 0 ]] && grep -q '^answer ok .*<key>' "$T/o" && ! run8 "$T/o" &&
+    pass "4: a CLI that prints the key $m has every run of 8 key characters cut out" || fail "4: $m (rc=$rc): $(cat "$T/o")"
+  run8 "$T/raw" && pass "4: CONTROL: the raw $m stub output has runs of 8 key characters" || fail "4: CONTROL: raw $m has none: $(cat "$T/raw")"
+done
+: >"$T/mode"
 
 # --- 5. the help --------------------------------------------------------------------------------------
 src="$PROJ_ROOT/src/bash/run/smoke-ergo.func.sh"
 grep -q "PRECONDITION: the owner's AWS steps (spec 201 section 8" "$src" && grep -q 'IAM invoke policy' "$src" &&
   pass "5: the action help names the owner's AWS steps of spec 201 section 8" || fail "5: help"
+
+# --- 6. the key in opencode's env only ------------------------------------------------------------------
+: >"$T/calls.log"; oc do_smoke_ergo; rc=$?
+[[ $rc -eq 0 ]] && grep -q 'key-in-env=yes' "$T/calls.log" && grep -qx 'envprobe timeout key=' "$T/calls.log" &&
+  grep -qx 'envprobe rm key=' "$T/calls.log" && ! grep -q '^envprobe .*key=yes' "$T/calls.log" &&
+  pass "6: the key is in opencode's env, not in the env of timeout or the cleanup rm" || fail "6: env (rc=$rc): $(grep -E '^(envprobe|opencode run)' "$T/calls.log")"
+AWS_BEARER_TOKEN_BEDROCK=planted STUB_LOG="$T/probe.log" "$T/stub/timeout" 5 true
+grep -qx 'envprobe timeout key=yes' "$T/probe.log" && pass "6: CONTROL: the probe sees a key planted in the env" || fail "6: CONTROL: probe blind"
 
 echo "---"; [[ $fails -eq 0 ]] && { echo "ALL PASS"; exit 0; } || { echo "$fails FAILED"; exit 1; }

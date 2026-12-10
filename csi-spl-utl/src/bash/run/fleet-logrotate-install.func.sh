@@ -16,6 +16,16 @@
 # @description else $USER. Dry run unless DRY_RUN=0: prints each file it would
 # @description write, its diff against the box and `logrotate -d` on it. The
 # @description real write needs root.
+# @description SPL-7633: the same file also rotates the box's /var/log/auth.log
+# @description (every fleet `sudo -u` logs pam session lines there, ~0.5 GB a
+# @description day): daily or past 200M, compress, delaycompress, 7 copies, the
+# @description distro's rsyslog-rotate HUP. The distro's /etc/logrotate.d/rsyslog
+# @description names auth.log too, and logrotate refuses a log named twice; the
+# @description stanza carries `ignoreduplicates` and csi-spl sorts before rsyslog,
+# @description so the rsyslog entry is skipped with no error and the distro file
+# @description stays untouched. Auth logging itself stays on. `logrotate -d` checks
+# @description the rendered file together with the box's rsyslog file, and a
+# @description config it rejects is never written.
 # @param DRY_RUN (optional) - 1 (default) or 0
 # @param FLEET_LOGROTATE_ROOT (optional) - prefix for the two /etc files (tests), default none
 # @param FLEET_LOGROTATE_OWNER_USER (optional) - default cnf box_owner_user, else $USER
@@ -25,6 +35,9 @@
 # @param FLEET_LOGROTATE_MAXSIZE (optional) - default 50M
 # @param FLEET_LOGROTATE_MAX_AGE_D (optional) - dated log age in days, default 14
 # @param FLEET_LOGROTATE_BIN (optional) - default logrotate on PATH, else /usr/sbin/logrotate
+# @param FLEET_LOGROTATE_AUTH_LOG (optional) - the auth log to rotate, default /var/log/auth.log
+# @param FLEET_LOGROTATE_AUTH_MAXSIZE (optional) - rotate the auth log past this size, default 200M
+# @param FLEET_LOGROTATE_AUTH_POSTROTATE (optional) - default /usr/lib/rsyslog/rsyslog-rotate
 # @example ./run -a do_fleet_logrotate_install
 # @example sudo DRY_RUN=0 ./run -a do_fleet_logrotate_install
 #------------------------------------------------------------------------------
@@ -40,7 +53,11 @@ do_fleet_logrotate_install() {
   tmp=$(mktemp -d) || return 1
   _fleet_logrotate_render >"$tmp/csi-spl"
   _fleet_tmpfiles_render >"$tmp/csi-spl.conf"
-  _fleet_logrotate_debug "$tmp" || rc=1
+  if ! _fleet_logrotate_debug "$tmp" "$root/etc/logrotate.d/rsyslog"; then
+    do_log "ERROR logrotate -d rejects the rendered config: nothing written"
+    rm -rf "$tmp"
+    return 1
+  fi
   _fleet_logrotate_put "$dry" "$tmp/csi-spl" "$lr_conf" || rc=1
   _fleet_logrotate_put "$dry" "$tmp/csi-spl.conf" "$tf_conf" || rc=1
   rm -rf "$tmp"
@@ -76,6 +93,9 @@ _fleet_logrotate_resolve() {
   fi
   FL_MAX="${FLEET_LOGROTATE_MAXSIZE:-50M}"
   FL_AGE="${FLEET_LOGROTATE_MAX_AGE_D:-14}"
+  FL_AUTH="${FLEET_LOGROTATE_AUTH_LOG:-/var/log/auth.log}"
+  FL_AUTH_MAX="${FLEET_LOGROTATE_AUTH_MAXSIZE:-200M}"
+  FL_AUTH_POST="${FLEET_LOGROTATE_AUTH_POSTROTATE:-/usr/lib/rsyslog/rsyslog-rotate}"
 }
 
 # _fleet_logrotate_stanza <su-user> <su-group> <path>...: one rotation block.
@@ -93,6 +113,22 @@ _fleet_logrotate_render() {
   _fleet_logrotate_stanza "$FL_AGENT" "$FL_AGENT_GRP" "$FL_AGENT_HOME/.cache/csi-spl/tmp-scratch-sweep.log"
   _fleet_logrotate_stanza "$FL_OWNER" "$FL_OWNER_GRP" \
     "$FL_VAR/csi-spl/desk-reconcile/cron-prd.out" "$FL_VAR/csi-spl/box-disk-sweep/box-disk-sweep.log"
+  _fleet_logrotate_auth_stanza
+}
+
+# The box's auth log (SPL-7633), as root like the distro's rsyslog stanza.
+# `ignoreduplicates` makes logrotate skip the later rsyslog entry for the
+# same file instead of refusing it; it only works because this file sorts
+# before /etc/logrotate.d/rsyslog. No `create` line: the global one in
+# logrotate.conf recreates it with the old mode and owner (root:adm 0640).
+_fleet_logrotate_auth_stanza() {
+  printf '%s\n' "# The box's auth log: daily or past $FL_AUTH_MAX, 7 compressed copies (SPL-7633)." \
+    "# It takes the file from the distro's rsyslog stanza (ignoreduplicates; csi-spl sorts first)."
+  printf '%s {\n' "$FL_AUTH"
+  printf '    %s\n' ignoreduplicates daily "maxsize $FL_AUTH_MAX" "rotate 7" compress delaycompress missingok notifempty postrotate
+  printf '        %s\n' "$FL_AUTH_POST"
+  printf '    %s\n' endscript
+  printf '}\n'
 }
 
 # The dir holds only csi-spl-orc.<date>.log; `e` ages every file in it by mtime.
@@ -102,19 +138,25 @@ _fleet_tmpfiles_render() {
     "e $FL_VAR/csi-spl-desk-cron/csi-spl-orc/dat/log/bash - - - m:${FL_AGE}d"
 }
 
-# _fleet_logrotate_debug <dir>: `logrotate -d` on the rendered file, with a
-# throwaway state file so the box's state is never read or written. Only root
-# may switch to another user, so a non-root run checks a copy without the
-# `su` lines and says so.
+# _fleet_logrotate_debug <dir> <rsyslog conf>: `logrotate -d` on the rendered
+# file, read as the box's /etc/logrotate.d is (csi-spl, then the distro's
+# rsyslog file when there is one), so a duplicate auth.log entry shows as an
+# error here. A throwaway state file: the box's state is never read or
+# written. Only root may switch to another user, so a non-root run checks a
+# copy without the `su` lines and says so.
 _fleet_logrotate_debug() {
-  local bin="${FLEET_LOGROTATE_BIN:-$(command -v logrotate || echo /usr/sbin/logrotate)}" out rc chk="$1/csi-spl" what=
+  local bin="${FLEET_LOGROTATE_BIN:-$(command -v logrotate || echo /usr/sbin/logrotate)}" out rc what=
   [[ -x "$bin" ]] || { do_log "WARN no logrotate binary ($bin): config not checked"; return 0; }
+  mkdir -p "$1/d" || return 1
   if [[ "$(id -u)" != "0" ]]; then
-    chk="$1/csi-spl.nosu"; what=" (su lines left out: not root)"
-    grep -v '^    su ' "$1/csi-spl" >"$chk"
+    what=" (su lines left out: not root)"
+    grep -v '^    su ' "$1/csi-spl" >"$1/d/csi-spl"
+  else
+    cp "$1/csi-spl" "$1/d/csi-spl"
   fi
-  out=$("$bin" -d -s "$1/state" "$chk" 2>&1); rc=$?
-  printf '%s\n' "$out" | grep -E '^(error|rotating pattern|considering log|  log )' | sed 's/^/  logrotate -d: /'
+  if [[ -r "$2" ]]; then cp "$2" "$1/d/rsyslog" && what="$what (with $2)"; fi
+  out=$("$bin" -d -s "$1/state" "$1/d" 2>&1); rc=$?
+  printf '%s\n' "$out" | grep -E '^(error|rotating pattern|considering log|  log )|duplicate' | sed 's/^/  logrotate -d: /'
   do_log "INFO logrotate -d on the rendered config$what: rc=$rc"
   return "$rc"
 }

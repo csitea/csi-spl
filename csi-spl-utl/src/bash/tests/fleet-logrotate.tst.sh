@@ -19,6 +19,15 @@
 #  11. ./run -a do_fleet_logrotate_install runs through the harness
 #  12. With no FLEET_LOGROTATE_VAR_DIR the var root is SPL_VAR_ORG_DIR
 #      (spl_run_paths); with no tree at all the run is refused, rc 1
+#  13. The auth.log rule (SPL-7633): ignoreduplicates, daily, maxsize 200M,
+#      rotate 7, compress, delaycompress, the rsyslog-rotate postrotate, no su
+#  14. Red control: the same rule without ignoreduplicates, next to a
+#      distro-style rsyslog file naming auth.log, is a duplicate error, rc 1
+#  15. logrotate -d on a temp root (csi-spl + that rsyslog file): no
+#      duplicate error, rc 0; the action's own check reads the rsyslog file
+#  16. A fake auth.log past maxsize is rotated by size alone, then (-f) the
+#      old copy is compressed; rotated once per run, the postrotate ran
+#  17. A rendered config logrotate -d rejects is not written (DRY_RUN=0)
 #------------------------------------------------------------------------------
 set -uo pipefail
 
@@ -51,6 +60,7 @@ run_it() {
   (
     export FLEET_LOGROTATE_ROOT="$T" FLEET_LOGROTATE_VAR_DIR="$VAR" FLEET_LOGROTATE_AGENT_HOME="$HOMEDIR"
     export FLEET_LOGROTATE_OWNER_USER="$ME" FLEET_LOGROTATE_AGENT_USER="$ME" FLEET_LOGROTATE_CNF=/nonexistent
+    export FLEET_LOGROTATE_AUTH_LOG="$T/log/auth.log" FLEET_LOGROTATE_AUTH_POSTROTATE="touch $T/log/post-hup"
     for kv in "$@"; do export "${kv?}"; done
     do_log() { echo "$*"; }
     # shellcheck source=/dev/null
@@ -62,8 +72,11 @@ LR="$T/etc/logrotate.d/csi-spl" TF="$T/etc/tmpfiles.d/csi-spl.conf"
 size() { stat -c %s "$1" 2>/dev/null || echo missing; }
 has_directives() {
   local d
-  for d in copytruncate "maxsize 50M" "rotate 7" compress missingok; do
+  for d in copytruncate "maxsize 50M"; do
     [[ $(grep -cx "    $d" "$LR") -eq 2 ]] || return 1
+  done
+  for d in "rotate 7" compress missingok; do
+    [[ $(grep -cx "    $d" "$LR") -eq 3 ]] || return 1
   done
 }
 
@@ -164,6 +177,65 @@ out=$(run_it FLEET_LOGROTATE_VAR_DIR= SPL_VAR_ORG_DIR="$T/v" 2>&1); rc=$?
 out=$(run_it FLEET_LOGROTATE_VAR_DIR= SPL_RUN_PATHS_TOP= APP_PATH= PROJ_PATH= SPL_VAR_ORG_DIR= 2>&1); rc=$?
 [[ $rc -eq 1 ]] && grep -q "ERROR cannot derive the var dir" <<<"$out" \
   && pass "12. no tree and no FLEET_LOGROTATE_VAR_DIR: refused, rc 1" || fail "12. no tree (rc=$rc): $out"
+
+# 13-17: the box's auth.log (SPL-7633), in a second temp root
+A="$T/a"; AUTH="$A/log/auth.log" RS="$A/etc/logrotate.d/rsyslog" ALR="$A/etc/logrotate.d/csi-spl"
+mkdir -p "$A/etc/logrotate.d" "$A/log"
+run_auth() {
+  run_it FLEET_LOGROTATE_ROOT="$A" FLEET_LOGROTATE_AUTH_LOG="$AUTH" FLEET_LOGROTATE_AUTH_MAXSIZE=1M \
+    FLEET_LOGROTATE_AUTH_POSTROTATE="touch $A/log/post-hup" "$@"
+}
+# auth_stanza <file>: the auth.log block of a rendered config, one line each
+auth_stanza() { sed -n "\|^$AUTH {|,/^}/p" "$1"; }
+
+# 13. the rule
+run_auth DRY_RUN=0 >/dev/null 2>&1
+want=$(printf '%s\n' "$AUTH {" "    ignoreduplicates" "    daily" "    maxsize 1M" "    rotate 7" "    compress" "    delaycompress" \
+  "    missingok" "    notifempty" "    postrotate" "        touch $A/log/post-hup" "    endscript" "}")
+got=$(auth_stanza "$ALR")
+def=$(run_it FLEET_LOGROTATE_AUTH_LOG= FLEET_LOGROTATE_AUTH_POSTROTATE= 2>&1)
+[[ "$got" == "$want" ]] && grep -qx '  |     maxsize 200M' <<<"$def" && grep -qx '  | /var/log/auth.log {' <<<"$def" \
+  && grep -qx '  |         /usr/lib/rsyslog/rsyslog-rotate' <<<"$def" \
+  && pass "13. auth.log rule: ignoreduplicates daily maxsize rotate 7 compress delaycompress, rsyslog-rotate; defaults /var/log/auth.log, 200M" \
+  || fail "13. auth rule: got=[$got] default=[$def]"
+
+# a distro-style rsyslog stanza that also names the auth log (sorts after csi-spl)
+printf '%s\n' "$A/log/syslog" "$AUTH" "{" "	rotate 4" "	weekly" "	missingok" "	notifempty" "	compress" \
+  "	delaycompress" "	sharedscripts" "	postrotate" "		touch $A/log/rsyslog-hup" "	endscript" "}" >"$RS"
+chmod 0644 "$RS" "$ALR"
+
+# 14. red control: without ignoreduplicates the rsyslog file is a duplicate
+mkdir -p "$A/red"; grep -v '^    ignoreduplicates$' "$ALR" >"$A/red/csi-spl"; cp "$RS" "$A/red/rsyslog"; chmod 0644 "$A/red/"*
+out=$("$LOGROTATE" -d -s "$A/red-state" "$A/red" 2>&1); rc=$?
+[[ $rc -ne 0 ]] && grep -q "rsyslog:1 duplicate log entry for $AUTH" <<<"$out" \
+  && pass "14. red: without ignoreduplicates logrotate -d says 'duplicate log entry', rc=$rc" || fail "14. red control (rc=$rc): $out"
+
+# 15. green: no duplicate error, through logrotate and through the action
+out=$("$LOGROTATE" -d -s "$A/d-state" "$A/etc/logrotate.d" 2>&1); rc=$?
+act=$(run_auth 2>&1); arc=$?
+[[ $rc -eq 0 ]] && ! grep -q 'error' <<<"$out" && grep -q "rsyslog:1 ignore duplicate log entry for $AUTH" <<<"$out" \
+  && [[ $arc -eq 0 ]] && grep -q "rendered config.*(with $RS): rc=0" <<<"$act" \
+  && pass "15. logrotate -d on the temp root: no duplicate error, rc 0; the action checks with the rsyslog file" \
+  || fail "15. green -d (rc=$rc arc=$arc): $out $act"
+
+# 16. rotation: 3 MB > maxsize 1M rotates by size, then -f compresses it
+head -c 3M /dev/urandom >"$AUTH"; echo s >"$A/log/syslog"
+"$LOGROTATE" -s "$A/state" "$A/etc/logrotate.d" >/dev/null 2>&1; r1=$?
+s1="rc=$r1 auth=$(size "$AUTH") .1=$(size "$AUTH.1") hup=$(ls "$A/log/post-hup" 2>/dev/null | wc -l)"
+head -c 2M /dev/urandom >"$AUTH"; rm -f "$A/log/post-hup"
+"$LOGROTATE" -f -s "$A/state" "$A/etc/logrotate.d" >/dev/null 2>&1; r2=$?
+s2="rc=$r2 .1=$(size "$AUTH.1") .2.gz=$(gzip -dc "$AUTH.2.gz" 2>/dev/null | wc -c) .3=$(ls "$AUTH".3* 2>/dev/null | wc -l) hup=$(ls "$A/log/post-hup" 2>/dev/null | wc -l)"
+echo "  auth.log run 1 (by size): $s1"
+echo "  auth.log run 2 (-f): $s2"
+[[ "$s1" == "rc=0 auth=missing .1=3145728 hup=1" && "$s2" == "rc=0 .1=2097152 .2.gz=3145728 .3=0 hup=1" ]] \
+  && pass "16. a 3 MB auth.log past maxsize rotates by size; next run compresses it (.2.gz), once per run, postrotate ran" \
+  || fail "16. rotation: $s1 | $s2"
+
+# 17. a config logrotate -d rejects is not written
+rm -f "$ALR"
+out=$(run_auth DRY_RUN=0 FLEET_LOGROTATE_AUTH_MAXSIZE=not-a-size 2>&1); rc=$?
+[[ $rc -ne 0 && ! -e "$ALR" ]] && grep -q "rejects the rendered config: nothing written" <<<"$out" \
+  && pass "17. logrotate -d rejects the config: nothing written, rc=$rc" || fail "17. rejected config (rc=$rc): $out"
 
 echo "fleet-logrotate: $fails failure(s)"
 [[ "$fails" -eq 0 ]]

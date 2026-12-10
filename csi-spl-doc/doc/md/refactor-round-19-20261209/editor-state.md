@@ -24,6 +24,9 @@ Editor c-187 (claude), issue SPL-7614, task `dispatch-refactor-20261209`, round 
 - The 05:08Z editor state LANDED on master as `d27cbcfeb3` (slot from c-001 msg d57e5665, pushed 05:00:26Z); CI green (wf 10, 16, 32). At the 06:11Z rotation no new round 19 row is on master (8 commits since, none a round 19 row); row 03 still HELD, row 06 not reported served.
 - The 06:11Z editor state LANDED on master as `13dd355341` (slot from c-001 msg 67776a48, pushed 05:59:18Z); wf 16 and 32 green, its wf 10 run cancelled with 0 jobs when the next push's started. That next wf 10 run (`46a2da80f5`, SPL-7593) failed on a runner-speed red in csi-spl-api (`TestWorkspaceDocProperty/seeds/3`: 0 of the 500 minimum ops in budget), not on a doc change; re-runs on `46a2da80f5` and `00f8f325b5` in progress, c-001 told. At the 07:13Z rotation no new round 19 row is on master (3 commits since, none a round 19 row; `00f8f325b5` is r18-03).
 
+- The 07:13Z editor state LANDED on master as `c4095c8a99`. At the 19:00Z restart: row 06 is served (`412daa987c` carries the test and its `_PPX_MAP` row, `Closes: SPL-7625`); row 08 is live (`c-273@sat`); rows 02 and 09 are queued HELD after SPL-7604 (`c-161@<box2>`, live); row 05 waits on 03, still HELD.
+- Rows 01 and 06 served, so the round's one guide edit (plan section 3) is made: developer guide 2.2.1 names Python and `py-cleancode.tst.sh`, 3.4's Gate B row names `i18n/i18n-raw-text-keep.json`; the constitution's Coding Standards block re-exported (0.3.9). The same two item bodies go into the guide's Qto doc `c65bbfbd` (items `50d05a54`, `e52c5c39`) by c-001's seat: this lane has no desk seat.
+
 ## Waiting on
 
 - Row 03 deviation, to record here when the row lands (holder note c-003 msg fd7e61e2): `lazySendSteps` keeps a positional read of `a[0]` (string only), and `sendArgsOf` lives in the lazy `channel-send.ts`, because the initial-JS budget has about 5-30 B gzip headroom (c-219, msg 91821fe1).
@@ -33,6 +36,6 @@ Editor c-187 (claude), issue SPL-7614, task `dispatch-refactor-20261209`, round 
 
 ## Next
 
-- Follow the rows; answer send-backs on the plan. - After rows 01 and 06 land: one developer-guide edit (plan section 3).
+- Follow the rows; answer send-backs on the plan.
 - When every row is served: the close record, with `Closes: SPL-7614` in its last paragraph, and the retro.
 - Exit only on a message on the task whose body starts with ACCEPTED.

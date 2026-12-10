@@ -114,13 +114,14 @@ Enforced by: review only.
 <a id="ws-doc-50d05a54-fd19-4488-bb86-2f0db161ee34"></a>
 #### 2.2.1 Small functions: 75 lines
 
-A function is at most 75 lines in Go, TypeScript / Vue and Bash. A function
+A function is at most 75 lines in Go, TypeScript / Vue, Bash and Python. A function
 already over it is listed with its ceiling in the gate's own list, which may
 only shrink; a new long one fails.
 
 Enforced by: `csi-spl-api/src/go/spool-hub-api/internal/cleancode/cleancode_test.go`
 (`maxFuncLines`), `csi-spl-wui/tests/unit/cleancode.test.mjs` (`MAX_LINES`),
-`csi-spl-iac/src/bash/tests/bash-cleancode.tst.sh` (`MAX_LINES`, `LONG`).
+`csi-spl-iac/src/bash/tests/bash-cleancode.tst.sh` (`MAX_LINES`, `LONG`),
+`csi-spl-iac/src/bash/tests/py-cleancode.tst.sh` (`MAX_LINES`, `LONG`).
 
 <a id="ws-doc-86d17eb3-3950-48f6-96e7-b98d77bf5b78"></a>
 #### 2.2.2 Nesting depth and parameters
@@ -709,6 +710,6 @@ date, and a re-run of `/speckit-analyze` on every in-flight spec. Complexity
 that deviates from a principle must be justified inline (`# WHY:`) and
 acknowledged in the spec's Clarifications section.
 
-**Version**: 0.3.8 | **Ratified**: 2026-09-18 | **Last Amended**: 2026-11-16 (Coding Standards exported from developer-guide.md)
+**Version**: 0.3.9 | **Ratified**: 2026-09-18 | **Last Amended**: 2026-12-10 (Coding Standards exported from developer-guide.md)
 
-<!-- version: 0.3.8 · updated: 2026-11-16 · last-edit: 2026-11-16T07:54:54Z -->
+<!-- version: 0.3.9 · updated: 2026-12-10 · last-edit: 2026-12-10T19:02:58Z -->

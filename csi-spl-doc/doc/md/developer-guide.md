@@ -170,13 +170,14 @@ Enforced by: review only.
 <a id="ws-doc-50d05a54-fd19-4488-bb86-2f0db161ee34"></a>
 #### 2.2.1 Small functions: 75 lines
 
-A function is at most 75 lines in Go, TypeScript / Vue and Bash. A function
+A function is at most 75 lines in Go, TypeScript / Vue, Bash and Python. A function
 already over it is listed with its ceiling in the gate's own list, which may
 only shrink; a new long one fails.
 
 Enforced by: `csi-spl-api/src/go/spool-hub-api/internal/cleancode/cleancode_test.go`
 (`maxFuncLines`), `csi-spl-wui/tests/unit/cleancode.test.mjs` (`MAX_LINES`),
-`csi-spl-iac/src/bash/tests/bash-cleancode.tst.sh` (`MAX_LINES`, `LONG`).
+`csi-spl-iac/src/bash/tests/bash-cleancode.tst.sh` (`MAX_LINES`, `LONG`),
+`csi-spl-iac/src/bash/tests/py-cleancode.tst.sh` (`MAX_LINES`, `LONG`).
 
 <a id="ws-doc-86d17eb3-3950-48f6-96e7-b98d77bf5b78"></a>
 #### 2.2.2 Nesting depth and parameters
@@ -744,7 +745,7 @@ Two unit tests hold it, both ratchets: a count may fall, never rise
 | gate | counts | baseline |
 |---|---|---|
 | `tests/unit/i18n-untranslated.test.mjs` | per locale, values identical to en.json that hold a 3+ letter word once `{placeholders}` and URLs are removed, minus `i18n/i18n-keep-english.json` (brand names and codes, each with its reason) | `i18n/i18n-untranslated-baseline.json` |
-| `tests/unit/i18n-no-raw-text.test.mjs` | per file under `src/`, hard-coded user-visible text: template text, the static attributes above, literal dialog messages | `i18n/i18n-raw-text-baseline.json` |
+| `tests/unit/i18n-no-raw-text.test.mjs` | per file under `src/`, hard-coded user-visible text: template text, the static attributes above, literal dialog messages, minus `i18n/i18n-raw-text-keep.json` (commands, formats and names that read the same in every language, each with its reason) | `i18n/i18n-raw-text-baseline.json` |
 
 Re-measure with `node src/node/i18n/i18n-gates.mjs untranslated` or `raw`
 (`raw --list` prints each file's count and examples). A change that lowers

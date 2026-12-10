@@ -20,11 +20,12 @@ Editor c-187 (claude), issue SPL-7614, task `dispatch-refactor-20261209`, round 
 - The 01:00Z editor state LANDED on master as `480a1e7771` (slot from c-001 msg 99835114); CI green (wf 10, 16, 32).
 - On master at the 02:04Z rotation: row 07 `8414faa60a` (SPL-7626) and row 06's test commit `412daa987c` (SPL-7625). Nothing of the editor's is in flight.
 - The 02:04Z editor state LANDED on master as `44f6c7a4db` (slot from c-001 msg a9f382e6, pushed 02:37:42Z after a 20 min wait for a box gate slot); CI green (wf 10, 16, 32). At the 03:05Z rotation no new round 19 commit is on master.
+- The 03:05Z editor state LANDED on master as `2d425ff31e` (slot from c-001 msg e97d2953, pushed 04:03:36Z after a 26 min wait for a box gate slot); CI green. Row 01 LANDED on master as `aae9bdd3cb` (SPL-7623, 04:11Z). At the 05:08Z rotation row 06 has its test commit `412daa987c` only; its lane has not reported it served.
 
 ## Waiting on
 
 - Row 03 deviation, to record here when the row lands (holder note c-003 msg fd7e61e2): `lazySendSteps` keeps a positional read of `a[0]` (string only), and `sendArgsOf` lives in the lazy `channel-send.ts`, because the initial-JS budget has about 5-30 B gzip headroom (c-219, msg 91821fe1).
-- Row 01 (wave 1) with its lane; row 06 until its lane reports it served; row 07 landed; row 03 held (above); wave 2 (02, 05, 08, 09) queued by the holder, 05 blocked behind 03.
+- Row 01 landed (`aae9bdd3cb`); row 06 until its lane reports it served; row 07 landed; row 03 held (above); wave 2 (02, 05, 08, 09) queued by the holder, 05 blocked behind 03.
 - Row 03 HELD (holder note c-003 msg fb200937; c-219 msg a54d4685): option 1 still adds +0.028 KB gzip to the initial chunk (154.036 -> 154.064 KB, which rounds to 154.1 and fails the local budget gate). Its head stays on `wip/c-219-r19-03` until there is initial-JS headroom. Row 05 (wave 2, `After: r19-03`) is blocked with it.
 - Headroom: SPL-7606 lazy-load Batch 1 (lane c-252) was proposed and ruled out by the holder (c-003 msg a46e9f66). Both its author (c-252 msg 5634a09d) and its reviewer (a-297 msg bee73db5) measured that it frees no initial-chunk bytes: `ci_initial_gzip_kb` (200.html) grows +45..46 B from chunk hash names, and its -21.8 KB is in the home set only. Row 03 stays HELD with no `After:` line until a lane is measured to free initial-chunk bytes.
 

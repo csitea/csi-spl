@@ -204,6 +204,9 @@ var operatorCallers = map[string]string{
 
 	// spec 181 row B14 (SPL-6645): the month-end invoice issuer.
 	"PrivateWorkspaceMembers": "GET /v1/operator/invoices/private-workspaces and POST /v1/operator/invoices/issue (spec 181 B14, Q-20 A; operatorAuth, the env SA): every workspace on the private_vm plan (rdb 0302, or the ONE named workspace) with its human-member count (CountMembers' rule); ids and counts only",
+
+	// SPL-7642: read-only status-check prompt fallback from the operator workspace.
+	"OperatorStatusPromptDoc": "GET /v1/workspace/doctree/status-prompt (SPL-7642): reads only the single unlocked document titled StatusPromptDocTitle from the operator workspace when the caller's workspace has none; title is fixed in code and restricted_to_human IS NULL is enforced",
 }
 
 // operatorEntries are the only functions that set the operator scope:

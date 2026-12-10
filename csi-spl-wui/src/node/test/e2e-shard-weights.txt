@@ -200,8 +200,6 @@ tests/e2e/attachment-remove.test.mjs 17
 tests/e2e/avatars-visible.test.mjs 21
 tests/e2e/await-reply.test.mjs 65
 tests/e2e/blocker-issue-setting.test.mjs 25
-tests/e2e/on-demand-words-wait.test.mjs 14
-tests/e2e/pause-stop-setting.test.mjs 13
 tests/e2e/blog-lightbox.test.mjs 15
 tests/e2e/blog-share.test.mjs 4
 tests/e2e/blog.test.mjs 12
@@ -419,10 +417,10 @@ tests/e2e/msg-edit-empty.test.mjs 2
 tests/e2e/msg-edit.test.mjs 12
 tests/e2e/msg-shortcuts.test.mjs 16
 tests/e2e/multicast-composer-order.test.mjs 21
-tests/e2e/multicast-prompt.test.mjs 27
+tests/e2e/multicast-draft.test.mjs 16
 tests/e2e/multicast-omnibox.test.mjs 17
 tests/e2e/multicast-phone.test.mjs 10
-tests/e2e/multicast-draft.test.mjs 16
+tests/e2e/multicast-prompt.test.mjs 27
 tests/e2e/names-not-ids.test.mjs 7
 tests/e2e/no-x-scroll.test.mjs 50
 tests/e2e/note-to-self.test.mjs 6
@@ -449,6 +447,7 @@ tests/e2e/omnibox-grip.test.mjs 27
 tests/e2e/omnibox-multiline.test.mjs 12
 tests/e2e/omnibox-phone-zoom.test.mjs 14
 tests/e2e/omnibox-resize-align.test.mjs 14
+tests/e2e/on-demand-words-wait.test.mjs 14
 tests/e2e/open-channel-prompt.test.mjs 6
 tests/e2e/open-in-channels-from-flow.test.mjs 9
 tests/e2e/open-in-dm-view.test.mjs 11
@@ -461,8 +460,8 @@ tests/e2e/page-size.test.mjs 13
 tests/e2e/palette-contacts.test.mjs 14
 tests/e2e/pane-keys.test.mjs 9
 tests/e2e/pane-width-per-section.test.mjs 16
-tests/e2e/right-pane-open-collapsed.test.mjs 33
 tests/e2e/panel-collapse.test.mjs 18
+tests/e2e/pause-stop-setting.test.mjs 13
 tests/e2e/people-contacts.test.mjs 28
 tests/e2e/people-email.test.mjs 6
 tests/e2e/people-remove.test.mjs 4
@@ -531,6 +530,7 @@ tests/e2e/reporting-costs-project.test.mjs 45
 tests/e2e/reporting-costs-taxes.test.mjs 19
 tests/e2e/reporting.test.mjs 75
 tests/e2e/responsible-seat.test.mjs 9
+tests/e2e/right-pane-open-collapsed.test.mjs 33
 tests/e2e/roadmap-goals.test.mjs 28
 tests/e2e/roadmap.test.mjs 7
 tests/e2e/row-muted-mark.test.mjs 5
@@ -541,10 +541,10 @@ tests/e2e/search-help-start.test.mjs 3
 tests/e2e/search-in-contacts.test.mjs 9
 tests/e2e/search-is-archived.test.mjs 23
 tests/e2e/search-is-paused.test.mjs 11
-tests/e2e/search-type-calendar.test.mjs 9
 tests/e2e/search-left.test.mjs 6
 tests/e2e/search-original.test.mjs 7
 tests/e2e/search-panel.test.mjs 15
+tests/e2e/search-type-calendar.test.mjs 9
 tests/e2e/section-closes-pane.test.mjs 15
 tests/e2e/section-exit.test.mjs 21
 tests/e2e/section-search.test.mjs 17
@@ -568,6 +568,7 @@ tests/e2e/shift-r-menu.test.mjs 5
 tests/e2e/sidebar-footer.test.mjs 16
 tests/e2e/signed-out-member-pages.test.mjs 24
 tests/e2e/snackbar-top-mobile.test.mjs 5
+tests/e2e/status-prompt-phone-bulk.test.mjs 37
 tests/e2e/submit-key-default.test.mjs 15
 tests/e2e/swipe-archive.test.mjs 19
 tests/e2e/swipe-hide.test.mjs 10
@@ -636,10 +637,10 @@ tests/e2e/version-pop.test.mjs 11
 tests/e2e/version-v-prefix.test.mjs 2
 tests/e2e/workspace-doc-author-outline.test.mjs 2
 tests/e2e/workspace-doc-file-card.test.mjs 4
-tests/e2e/workspace-doc-media.test.mjs 3
 tests/e2e/workspace-doc-media-access.test.mjs 1
 tests/e2e/workspace-doc-media-print.test.mjs 5
 tests/e2e/workspace-doc-media-view.test.mjs 2
+tests/e2e/workspace-doc-media.test.mjs 3
 tests/e2e/workspace-doc-preamble.test.mjs 2
 tests/e2e/workspace-doctree.test.mjs 87
 tests/e2e/workspace-link-names.test.mjs 2

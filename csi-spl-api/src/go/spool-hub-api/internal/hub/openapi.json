@@ -28407,6 +28407,37 @@
         ]
       }
     },
+    "/v1/workspace/doctree/status-prompt": {
+      "get": {
+        "operationId": "getWorkspaceDoctreeStatusPrompt",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantHeader"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Resolved status check prompt text and source (workspace, operator, or built-in)"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "description": "Workspace status check prompt document has no text"
+          }
+        },
+        "summary": "Read the status check prompt for the workspace, falling back to the operator workspace or built-in default (SPL-7642)",
+        "tags": [
+          "workspace"
+        ]
+      }
+    },
     "/v1/workspace/doctree/{doc}": {
       "delete": {
         "operationId": "deleteWorkspaceDoctreeByDoc",

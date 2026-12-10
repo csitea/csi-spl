@@ -742,7 +742,7 @@ spl_spawn_place_seat_overflow() {
 # agy out).
 spl_spawn_place_seat_past() {  # PLACEMENT WHY [BOX]
   local brief ovf pick why box="${3:-}" vendor=""
-  [[ "$2" == "the fleet load target says hold"*"overflow mark"* ]] || return 1
+  [[ "$2" == "the fleet load target says hold"*"overflow mark"* || "$2" == "the fleet load target says hold"*"per-core lane cap"* ]] || return 1
   spl_spawn_place_brief_r "${1#*:}"; brief="$REPLY"
   [[ -n "$brief" ]] && spl_spawn_place_seat_pass "$brief" || return 1
   ovf="$(spl_spawn_place_seat_overflow)" || return 1
@@ -768,7 +768,7 @@ spl_spawn_place_seat_past() {  # PLACEMENT WHY [BOX]
 # its quota). PICK_OUT: do_spl_box_pick's output when the caller read it.
 spl_spawn_place_pin_seat_full() {  # BOX VENDOR OVF [PICK_OUT]
   local kind="$2" seat=1 out="${4-}"
-  [[ "$kind" != agy ]] || { kind=""; seat=0; }
+  [[ "$kind" != agy ]] || kind=""
   [[ -n "$out" ]] || out="$(BOX_PICK_KIND="$kind" BOX_PICK_REVIEW_SEAT="$seat" spl_spawn_place_pick_out)"
   BOX_PICK_OVERFLOW="$3" spl_spawn_place_pin_full "$1" "$out"
 }
@@ -839,7 +839,9 @@ spl_spawn_place_seat_take() {  # HOLDER ROWS WHY
   [[ -n "$box" ]] || box="$(spl_spawn_place_slug "$(jq -r '.placement // "" | sub("^[^:]*:"; "")' <<<"$seat")" | sed -n 1p)"
   pick="$(spl_spawn_place_seat_past "$(jq -r '.placement' <<<"$seat")" "$3" "$box")" || return 1
   [[ -z "$box" ]] || seat="$(jq -c --arg b "$pick" '._b = $b' <<<"$seat")"
-  do_log "INFO review seat past the CPU overflow hold: ask $(jq -r '.ask_id[0:8]' <<<"$seat") launches on the review seats' overflow mark $(spl_spawn_place_seat_overflow)% (pick $pick); every other row holds: $3"
+  local what="CPU overflow"
+  [[ "$3" == *"per-core lane cap"* && "$3" != *"overflow mark"* ]] && what="per-core lane cap"
+  do_log "INFO review seat past the $what hold: ask $(jq -r '.ask_id[0:8]' <<<"$seat") launches on the review seats' overflow mark $(spl_spawn_place_seat_overflow)% (pick $pick); every other row holds: $3"
   spl_spawn_place_take "$1" "$(jq -c 'del(._l, ._h)' <<<"$seat")" || :
   return 0
 }
@@ -858,6 +860,7 @@ spl_spawn_place_hold_class() {  # WHY
     *"disk headroom"*|*DISK*) echo "disk" ;;
     *DEGRADED*|*RECOVERING*|*"recovering hold"*) echo "box health" ;;
     *"overflow mark"*|*"load mark"*) echo "CPU overflow" ;;
+    *"per-core lane cap"*|*"AT LANE CAP"*) echo "lane cap" ;;
     *"CI-busy"*) echo "CI cap" ;;
     *) echo "other" ;;
   esac
@@ -1130,6 +1133,7 @@ spl_spawn_place_pin_full() {  # BOX [PICK_OUT]
     if (match($0, /RECOVERING \([^)]*\)/)) { printf "box %s is %s: no new lanes until its hold ends", b, substr($0, RSTART, RLENGTH); exit 0 }
     if (match($0, /DISK [^ ]+ [0-9]+% >= [0-9]+%: not picked/)) { printf "box %s %s", b, substr($0, RSTART, RLENGTH); exit 0 }
     if (match($0, /[a-z0-9_-]+ weekly (unknown, its own mark [0-9]+%|[0-9]+% >= [0-9]+%): not picked/)) { printf "box %s %s", b, substr($0, RSTART, RLENGTH); exit 0 }
+    if (match($0, /lanes [0-9]+\/[0-9]+ \([^)]*\), AT LANE CAP: not picked/)) { printf "box %s %s", b, substr($0, RSTART, RLENGTH); exit 0 }
     if (/AT CAP/) { printf "box %s is at its CI-busy agent cap", b; exit 0 }
     if (seen && hi > 0 && p >= hi * over / 100) { printf "box %s at %d%% is past its overflow mark (%d%%, %d%% of its high %d%%)", b, p, hi * over / 100, over, hi; exit 0 }
     exit 1 }' <<<"$line"
@@ -2091,7 +2095,7 @@ spl_spawn_place_pin_hold() {  # MARKED ROWS
       seat=1; ovf="$(spl_spawn_place_seat_overflow)" && rseat=1
     fi
     [[ -n "$ovf" ]] || ovf="${BOX_PICK_OVERFLOW:-200}"
-    kind="$vendor"; [[ "$kind" == agy ]] && { kind=""; seat=0; }
+    kind="$vendor"; [[ "$kind" == agy ]] && kind=""
     key="$kind:$seat"
     [[ -v "outs[$key]" ]] || outs[$key]="$(BOX_PICK_KIND="$kind" BOX_PICK_REVIEW_SEAT="$seat" spl_spawn_place_pick_out)"
     why="$(BOX_PICK_OVERFLOW="$ovf" spl_spawn_place_pin_full "$box" "${outs[$key]}")" || continue

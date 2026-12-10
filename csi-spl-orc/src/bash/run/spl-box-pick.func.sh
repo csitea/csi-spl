@@ -106,7 +106,14 @@
 # @description it -> pick=hold. A sample without that mount is unknown: the box
 # @description is judged as before.
 # @param BOX_PICK_SINCE (optional) - the sample window, default 15m (3 lane-map ticks)
+# @description A box whose live lanes in the hub registry reach
+# @description floor(env.box.lanes_per_core * cpus) (cnf, default 1.0; 0 = off;
+# @description SPL-7641) is not picked for a NEW lane: its line says
+# @description "lanes N/M (cap <lpc>/core), AT LANE CAP: not picked", and every
+# @description box at cap -> pick=hold naming each box's count. Review seats
+# @description (BOX_PICK_REVIEW_SEAT=1) keep their bypass.
 # @param BOX_PICK_OVERFLOW (optional) - the overflow mark as % of each box's high mark, default 200 (100 = hold at high)
+# @param BOX_PICK_LANES_PER_CORE (optional) - overrides cnf env.box.lanes_per_core (default 1.0; 0 disables the per-core lane cap)
 # @param BOX_PICK_KIND (optional) - claude|grok|agy|qwen|mistral: leave out the boxes measured without its CLI or at its weekly limit
 # @param BOX_QUOTA_WEEKLY_MAX_PCT (optional) - overrides cnf env.box.quota.weekly_max_pct, default 90
 # @param BOX_QUOTA_WEEKLY_MAX_PCT_<KIND> (optional) - overrides cnf env.box.quota.vendor_weekly_max_pct.<kind> (e.g. _GROK); set = no placement on an unknown reading
@@ -140,7 +147,7 @@ declare -F spl_box_disk_from_stats >/dev/null ||
 
 do_spl_box_pick() {
   do_require_bin yq || return 1
-  local since="${BOX_PICK_SINCE:-15m}" overflow="${BOX_PICK_OVERFLOW:-200}" org_app cnf target stats seed health cicnf ci rows
+  local since="${BOX_PICK_SINCE:-15m}" overflow="${BOX_PICK_OVERFLOW:-200}" org_app cnf target stats seed health cicnf ci rows lcap
   [[ "$since" =~ ^[0-9]+[smhd]$ ]] || { do_log "FATAL BOX_PICK_SINCE must be a duration (15m, 1h), got '$since'"; return 1; }
   [[ "$overflow" =~ ^[0-9]+$ ]] && ((overflow >= 100)) ||
     { do_log "FATAL BOX_PICK_OVERFLOW must be a whole % of the high mark, at least 100, got '$overflow'"; return 1; }
@@ -171,13 +178,35 @@ do_spl_box_pick() {
   rows="$(spl_lane_hub --fleet "$LANE_FLEET" 2>/dev/null)"
   ci="$(spl_box_ci_from_rows "$rows" "$LANE_BOX_ROW_ID" \
     "$(jq -r .max_age_s <<<"$cicnf")" "$LANE_BOX" "$(spl_box_ci_jobs)")"
+  lcap="$(spl_box_pick_lane_cap "$cnf" "$rows")" || return 1
   spl_box_pick_decide "$target" "$stats" "$seed" "$since" "$overflow" "$health" "$ci" "$cicnf" \
     "$(spl_box_pick_nokind "$rows" "${BOX_PICK_KIND:-}")" "${BOX_PICK_KIND:-}" \
     "$(spl_box_pick_quota "$rows" "${BOX_PICK_KIND:-}")" \
     "$(if spl_box_quota_unlimited "$cnf" "${BOX_PICK_KIND:-}"; then echo null; else spl_box_pick_wkmax "$cnf" "${BOX_PICK_KIND:-}"; fi)" "$(spl_box_cordon_active)" \
     "$(spl_box_disk_from_stats "$stats")" "$(spl_box_disk_marks | cut -d' ' -f1)" \
     "$(spl_box_pick_quota_why "$rows" "${BOX_PICK_KIND:-}")" \
-    "$([[ -n "$(spl_box_quota_vendor_max "$cnf" "${BOX_PICK_KIND:-}")" ]] && echo true || echo false)"
+    "$([[ -n "$(spl_box_quota_vendor_max "$cnf" "${BOX_PICK_KIND:-}")" ]] && echo true || echo false)" "$lcap"
+}
+
+# spl_box_pick_lane_cap CNF ROWS -> {"lpc": N, "lpc_str": "...", "seat": bool,
+# "counts": {"<box>": live_lanes}} for the per-core lane cap (SPL-7641).
+# BOX_PICK_LANES_PER_CORE overrides cnf env.box.lanes_per_core (default 1.0;
+# 0 = off). Live lanes come from the hub registry ROWS (excluding BOX-0, done
+# rows and rows aged >= LANE_RECENT_S). BOX_PICK_REVIEW_SEAT=1 bypasses the cap.
+spl_box_pick_lane_cap() {
+  local lpc="${BOX_PICK_LANES_PER_CORE-}" seat=false counts
+  [[ -n "$lpc" ]] || lpc="$(yq -r '.env.box.lanes_per_core // ""' "$1" 2>/dev/null)"
+  [[ -n "$lpc" ]] || lpc="1.0"
+  [[ "$lpc" =~ ^[0-9]+(\.[0-9]+)?$ ]] || { do_log "FATAL BOX_PICK_LANES_PER_CORE / env.box.lanes_per_core must be a non-negative number, got '$lpc'" >&2; return 1; }
+  [[ "${BOX_PICK_REVIEW_SEAT:-0}" == 1 ]] && seat=true
+  counts="$(jq -c --arg id "$LANE_BOX_ROW_ID" --argjson max "${LANE_RECENT_S:-7200}" '
+    [(.lanes // [])[]
+      | select(.agent_id != $id and .state == "live" and (.agent_id // "") != "" and (.agent_box // "") != ""
+        and ((.age_s == null) or (.age_s >= 0 and .age_s < $max)))]
+    | group_by(.agent_box)
+    | map({key: .[0].agent_box, value: ([.[].agent_id] | unique | length)})
+    | from_entries' <<<"${2:-{\}}" 2>/dev/null || echo '{}')"
+  jq -nc --argjson lpc "$lpc" --arg lpc_str "$lpc" --argjson seat "$seat" --argjson counts "$counts"     '{lpc: $lpc, lpc_str: $lpc_str, seat: $seat, counts: $counts}'
 }
 
 # spl_box_pick_wkmax CNF [KIND] -> this pick's weekly mark: the review seats' for a
@@ -273,52 +302,46 @@ spl_box_pick_nokind() {
 # unknown never places a lane past the stop the owner set. WKMAX null (KIND
 # has no weekly limit, spl_box_quota_unlimited, SPL-7137): no weekly hold.
 spl_box_pick_decide() {
-  jq -r --argjson seed "$3" --arg since "$4" --argjson over "${5:-200}" --argjson hl "${6:-{\}}" \
-    --argjson ci "${7:-{\}}" --argjson cc "${8:-{\"max_agents\":12,\"low\":25,\"high\":50\}}" \
-    --argjson nk "${9:-[]}" --arg kind "${10:-}" --argjson wq "${11:-{\}}" --argjson wmax "${12:-90}" \
-    --argjson cd "${13:-{\}}" --argjson dk "${14:-{\}}" --argjson dmax "${15:-$SPL_BOX_DISK_HIGH_PCT}" \
-    --argjson wy "${16:-{\}}" --argjson ws "${17:-false}" --slurpfile st <(printf '%s' "$2") '
+  local lc="${18:-}"; [[ -n "$lc" ]] || lc='{"lpc":0,"lpc_str":"0","seat":false,"counts":{}}'
+  jq -r --argjson seed "$3" --arg since "$4" --argjson over "${5:-200}" --argjson hl "${6:-{\}}" --argjson ci "${7:-{\}}" \
+    --argjson cc "${8:-{\"max_agents\":12,\"low\":25,\"high\":50\}}" --argjson nk "${9:-[]}" --arg kind "${10:-}" \
+    --argjson wq "${11:-{\}}" --argjson wmax "${12:-90}" --argjson cd "${13:-{\}}" --argjson dk "${14:-{\}}" \
+    --argjson dmax "${15:-$SPL_BOX_DISK_HIGH_PCT}" --argjson wy "${16:-{\}}" --argjson ws "${17:-false}" \
+    --argjson lc "$lc" --slurpfile st <(printf '%s' "$2") '
     def unk($b): if $wy[$b].until != null then "unknown: usage endpoint throttled until \($wy[$b].until | todate)" else "unknown" end;
-    def ago: (now - .) | floor | if . < 0 then 0 else . end
-      | if . >= 3600 then "\(. / 3600 | floor)h\(. % 3600 / 60 | floor)m" else "\(. / 60 | floor)m" end;
+    def ago: (now - .) | floor | if . < 0 then 0 else . end | if . >= 3600 then "\(. / 3600 | floor)h\(. % 3600 / 60 | floor)m" else "\(. / 60 | floor)m" end;
     . as $t
     | (if ($t.box_order | length) > 0 then {o: $t.box_order, src: "hub"} else {o: $seed, src: "cnf seed"} end) as $ord
     | ($st[0].rows | group_by(.box) | map(max_by(.at)) | map({key: .box, value: .}) | from_entries) as $last
     | ($ord.o + (($last | keys) - $ord.o | sort)) as $boxes
-    | [$boxes[] as $b | ($last[$b]) as $r
-        | (($t.boxes // {})[$b]) as $own
+    | [$boxes[] as $b | ($last[$b]) as $r | (($t.boxes // {})[$b]) as $own
         | (if $own != null then {low: $own.low, high: $own.high, aim: (if ($own.aim // 0) > 0 then $own.aim else $own.high end), src: "box"}
            else {low: $t.low, high: $t.high, aim: $t.high, src: "fleet"} end) as $b0
         | ($ci[$b] // 0) as $jobs
-        | (if $jobs > 0 then ({low: ([$b0.low, $cc.low] | min), high: ([$b0.high, $cc.high] | min), src: "\($b0.src), ci busy"}
-             | . + {aim: ([([$b0.aim, .high] | min), .low] | max)}) else $b0 end) as $band
+        | (if $jobs > 0 then ({low: ([$b0.low, $cc.low] | min), high: ([$b0.high, $cc.high] | min), src: "\($b0.src), ci busy"} | . + {aim: ([([$b0.aim, .high] | min), .low] | max)}) else $b0 end) as $band
         | if $r == null or ($r.cpus // 0) < 1 then {box: $b, miss: true}
-          else ($r.load5 * 100 / $r.cpus) as $p
+          else ($r.load5 * 100 / $r.cpus) as $p | ($lc.counts[$b] // 0) as $ln
+          | (if $lc.lpc > 0 then (($lc.lpc * $r.cpus) | floor | if . < 1 then 1 else . end) else 0 end) as $lcap
           | {box: $b, load5: $r.load5, cpus: $r.cpus, pct: $p, at: $r.at, band: $band,
              state: (if $p >= $band.high then "full" elif $p >= $band.low then "in band" else "under" end),
-             cord: ($cd[$b] != null), until: $cd[$b],
-             disk: $dk[$b], dfull: ($dk[$b] != null and $dk[$b].pct >= $dmax),
-             down: ($hl[$b].state == "degraded"), sick: ($hl[$b].state == "degraded" or $hl[$b].state == "recovering"),
-             why: ($hl[$b].why // ""),
+             cord: ($cd[$b] != null), until: $cd[$b], disk: $dk[$b], dfull: ($dk[$b] != null and $dk[$b].pct >= $dmax),
+             down: ($hl[$b].state == "degraded"), sick: ($hl[$b].state == "degraded" or $hl[$b].state == "recovering"), why: ($hl[$b].why // ""),
              jobs: $jobs, agents: $r.agents_live, capped: ($jobs > 0 and ($r.agents_live // 0) >= $cc.max_agents),
+             lanes: $ln, lcap: $lcap, lcapped: ($lc.lpc > 0 and ($lc.seat | not) and $ln >= $lcap),
              nokind: ($nk | index($b) != null), wk: $wq[$b],
              wkover: ($kind != "" and $wmax != null and (if $wq[$b] == null then $ws else $wq[$b] >= $wmax end))}
           end] as $rows
-    | ([$rows[] | select(.miss | not)]) as $all
-    | [$all[] | select(.cord | not)] as $uncord
-    | [$uncord[] | select(.dfull | not)] as $open
+    | ([$rows[] | select(.miss | not)]) as $all | [$all[] | select(.cord | not)] as $uncord | [$uncord[] | select(.dfull | not)] as $open
     | ([$open[] | select(.sick | not)] | if length == 0 then [$open[] | select(.down | not)] else . end | if length == 0 then $open else . end | map(select(.capped | not))) as $seen0
-    | [$seen0[] | select(.nokind | not)] as $kinded
-    | [$kinded[] | select(.wkover | not)] as $seen
-    | ((first($seen[] | select(.pct < .band.low)) | . + {why: "low"})
-       // (first($seen[] | select(.pct < .band.aim)) | . + {why: (if .band.aim < .band.high then "aim" else "high" end)})
-       // (first($seen[] | select(.pct < .band.high)) | . + {why: "high"})
-       // ([$seen[] | select(.pct < .band.high * $over / 100)] | min_by(.pct / .band.high) | if . == null then null else . + {why: "over"} end)
-       // null) as $pick
-    | [$open[] | select(.sick and (.down | not) and (.capped | not) and (.nokind | not) and (.wkover | not) and .pct < .band.high * $over / 100)] as $benched
+    | [$seen0[] | select(.nokind | not)] as $kinded | [$kinded[] | select(.wkover | not)] as $seen | [$seen[] | select(.lcapped | not)] as $pickable
+    | ((first($pickable[] | select(.pct < .band.low)) | . + {why: "low"})
+       // (first($pickable[] | select(.pct < .band.aim)) | . + {why: (if .band.aim < .band.high then "aim" else "high" end)})
+       // (first($pickable[] | select(.pct < .band.high)) | . + {why: "high"})
+       // ([$pickable[] | select(.pct < .band.high * $over / 100)] | min_by(.pct / .band.high) | if . == null then null else . + {why: "over"} end) // null) as $pick
+    | [$open[] | select(.sick and (.down | not) and (.capped | not) and (.nokind | not) and (.wkover | not) and (.lcapped | not) and .pct < .band.high * $over / 100)] as $benched
     | "fleet load target: \($t.low)..\($t.high) % of cores (source \($t.source // "hub")), \(($t.boxes // {}) | length) per-box band(s), order \($boxes | join(" ")) (\($ord.src)), samples \($since)\(if ($t.slot // "") != "" then ", time slot \($t.slot) (UTC, the hub clock)" else "" end)",
       ($rows[] | if .miss then "WARN box \(.box): no load sample in the last \($since), skipped"
-        else "BOX \(.box)  load5 \(.load5)  cpus \(.cpus)  \(.pct | floor)%  \(.state)  band \(.band.low)..\(.band.high)\(if .band.aim < .band.high then " aim \(.band.aim)" else "" end) (\(.band.src))\(if .cord then "  CORDONED (until \(.until | todate))" else "" end)\(if .dfull then "  DISK \(.disk.mount) \(.disk.pct)% >= \($dmax)%: not picked" else "" end)\(if .down then "  DEGRADED (\(.why))" elif .sick then "  RECOVERING (\(.why))" else "" end)\(if .jobs > 0 then "  ci busy: \(.jobs) jobs, cap \($cc.max_agents) (agents \(.agents // "?"))\(if .capped then ", AT CAP: not picked" else "" end)" else "" end)\(if .nokind then "  no \($kind) CLI: not picked" else "" end)\(
+        else "BOX \(.box)  load5 \(.load5)  cpus \(.cpus)  \(.pct | floor)%  \(.state)  band \(.band.low)..\(.band.high)\(if .band.aim < .band.high then " aim \(.band.aim)" else "" end) (\(.band.src))\(if .cord then "  CORDONED (until \(.until | todate))" else "" end)\(if .dfull then "  DISK \(.disk.mount) \(.disk.pct)% >= \($dmax)%: not picked" else "" end)\(if .down then "  DEGRADED (\(.why))" elif .sick then "  RECOVERING (\(.why))" else "" end)\(if .jobs > 0 then "  ci busy: \(.jobs) jobs, cap \($cc.max_agents) (agents \(.agents // "?"))\(if .capped then ", AT CAP: not picked" else "" end)" else "" end)\(if .lcapped then "  lanes \(.lanes)/\(.lcap) (cap \($lc.lpc_str)/core), AT LANE CAP: not picked" else "" end)\(if .nokind then "  no \($kind) CLI: not picked" else "" end)\(
           if $kind == "" or .nokind then "" elif $wmax == null then "  \($kind) weekly \(if .wk == null then "unknown" else "\(.wk)%" end), no weekly limit" elif .wk == null and $ws then "  \($kind) weekly \(unk(.box)), its own mark \($wmax)%: not picked" elif .wk == null then "  \($kind) weekly \(unk(.box))" elif .wkover then "  \($kind) weekly \(.wk)% >= \($wmax)%: not picked" else "  \($kind) weekly \(.wk)%" end)\(if $pick != null and .box == $pick.box then "  <- pick" else "" end)" end),
       (if ($open | length) > 0 and all($open[]; .sick) then "WARN every box with a load sample is degraded or recovering: the pick ignores the bench" else empty end),
       (if $pick != null and $kind != "" and $wmax != null and $pick.wk == null then "INFO \($pick.box): \($kind) weekly usage unknown (never measured, its reset passed, it lapsed with no re-read, or its BOX-0 row is an hour old): placed anyway" else empty end),
@@ -332,8 +355,10 @@ spl_box_pick_decide() {
          "pick=nokind reason=no box with room has a \($kind) CLI for the agent user (measured without it: \($nk | join(" "))): spawn nothing"
        elif $pick == null and ($kinded | length) > 0 and ($seen | length) == 0 then
          "pick=hold reason=waiting: \($kind) weekly >= \($wmax)%\(if $ws and any($kinded[]; .wk == null) then " or unknown" else "" end) on \([$kinded[].box] | join(", ")) [\([$kinded[] | "\(.box) \(if .wk == null and $wy[.box].until != null then "\($kind) weekly \(unk(.box))" elif .wk == null then "unknown (no reading)" else "\(.wk)% \(if $wy[.box] != null then "\($wy[.box].src) read \($wy[.box].at | ago) ago" else "source not stated" end)" end)"] | join("; "))]: queue the lane, spawn nothing"
+       elif $pick == null and ($seen | length) > 0 and ($pickable | length) == 0 then
+         "pick=hold reason=every box with a sample is at its per-core lane cap (\([$seen[] | "\(.box) \(.lanes)/\(.lcap)"] | join(", ")); lanes_per_core \($lc.lpc_str)): queue the lane, spawn nothing"
        elif $pick == null then
-         "pick=hold reason=no box with a sample is below its overflow mark (\($over)% of its high)\(if any($all[]; .capped) then " or under its CI-busy agent cap" else "" end): queue the lane, spawn nothing"
+         "pick=hold reason=no box with a sample is below its overflow mark (\($over)% of its high)\(if any($all[]; .capped) then " or under its CI-busy agent cap" else "" end)\(if any($seen[]; .lcapped) then " or under its per-core lane cap (\([$seen[] | select(.lcapped) | "\(.box) \(.lanes)/\(.lcap)"] | join(", ")))" else "" end): queue the lane, spawn nothing"
        elif $pick.why == "over" then
          "pick=\($pick.box) reason=every box is at or above its high mark; \($pick.box) is the least past its band (\($pick.pct | floor)% on high \($pick.band.high)%, overflow \($pick.band.high * $over / 100 | floor)%)"
        elif $pick.why == "aim" then

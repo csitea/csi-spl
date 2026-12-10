@@ -309,6 +309,18 @@ cd csi-spl-utl && BOX_SWAP_CMD=remove DRY_RUN=0 ./run -a do_box_swap_encrypted
   `csi-spl-utl/src/bash/tests/box-swap-encrypted.tst.sh` (a fake root; plain
   swap present is its red control).
 
+### 5.5 Box upkeep actions (SPL-7641)
+
+Approved on the daily box report (owner poll `5a4af031`, msg `1078769b`):
+
+- **Per-core lane cap (A)**: `do_spl_box_pick` (`csi-spl-orc/src/bash/run/spl-box-pick.func.sh`)
+  holds a NEW lane on a box once its live lanes in the hub registry reach
+  `floor(env.box.lanes_per_core * cpus)` (cnf `csi-spl-cnf/csi-spl/all.env.yaml`,
+  default `1.0`; `BOX_PICK_LANES_PER_CORE=0` disables). Every box at cap emits
+  `pick=hold` naming each box's `live/cap` count. Logged review seats keep
+  their bypass (`BOX_PICK_REVIEW_SEAT=1` / `env.box.fleet_load.review_seat_overflow_pct`
+  in `spl-spawn-place.func.sh`). Test: `csi-spl-orc/src/bash/tests/spl-box-pick-lanes-per-core.tst.sh`.
+
 ## 6. Lanes
 
 | lane | owns | done when |

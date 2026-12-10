@@ -561,6 +561,38 @@ own_link_ok() {
 }
 own_link_ok "$B" && pass "17e. the lane's issue links only its own reflection topic, opened in step 0; origin topics are page links only (SPL-7694)" ||
   fail "17e. own topic: $(sed -n '/^0\. /,/^1\. /p' "$B")"
+# 17f (SPL-7694, R7 a-795 W2/W3): cmd_blocks_ok BRIEF: every inline command of
+# the brief (a backtick span naming './run -a' or 'spool ', joined across its
+# line wraps, each '<placeholder>' read as a word) passes 'bash -n', and step
+# 2's reply in the own topic names the human (DESK_TO=): desk_post opens that
+# topic with no human post, so a DESK_TASK-only desk_reply exits 5.
+cmd_blocks_ok() {
+  local n=0 c
+  while IFS= read -r -d '' c; do
+    n=$((n + 1))
+    bash -n <<<"$(sed -E 's/<[^>]*>/X/g' <<<"$c")" 2>/dev/null || { echo "bash -n: $c"; return 1; }
+  done < <(python3 -c 'import re,sys
+s=open(sys.argv[1],encoding="utf-8").read()
+for m in re.findall(r"`([^`]+)`",s):
+    c=re.sub(r"\s*\n\s*"," ",m)
+    if "./run -a" in c or c.startswith("spool "): sys.stdout.write(c+"\0")' "$1")
+  [[ "$n" -ge 3 ]] && grep -q 'do_spl_desk_reply DESK_TASK=<that topic> DESK_TO=' "$1"
+}
+cmd_blocks_ok "$B" && pass "17f. every command of the brief passes bash -n, and step 2's reply names DESK_TO (SPL-7694 W2/W3)" ||
+  fail "17f. commands: $(cmd_blocks_ok "$B")"
+# red control: 3fc42089ba's step 0 body (an apostrophe in single quotes) and
+# its step 2 reply (no DESK_TO)
+sed -e "s/the review page of the night, linked/the night's review page, linked/" \
+  -e 's/DESK_TASK=<that topic> DESK_TO=HUM-10`/DESK_TASK=<that topic>`/' "$TPL" >"$T/w7694.tpl.md"
+reset; run "$NIGHT_NOW" DRY_RUN=0 SPAWN_PLACE_ARCHIVED_CMD="$T/bin/archived" REFLECTION_TPL="$T/w7694.tpl.md"
+grep -q "the night's review page" "$T/briefs/$SLUG.md" && ! cmd_blocks_ok "$T/briefs/$SLUG.md" >/dev/null &&
+  pass "17f. red control: 3fc42089ba's step 0 quoting fails the bash -n check" ||
+  fail "17f. red control did not go red"
+sed -e "s/the review page of the night, linked/the night's review page, linked/" "$TPL" >"$T/w2.tpl.md"
+sed -e 's/DESK_TASK=<that topic> DESK_TO=HUM-10`/DESK_TASK=<that topic>`/' "$TPL" >"$T/w3.tpl.md"
+! cmd_blocks_ok "$T/w2.tpl.md" >/dev/null && ! cmd_blocks_ok "$T/w3.tpl.md" >/dev/null && cmd_blocks_ok "$TPL" >/dev/null &&
+  pass "17f. red controls: the apostrophe alone and the missing DESK_TO alone each go red" ||
+  fail "17f. a single-defect red control did not go red"
 # red control: master's step 0 (8718b4168..7f0c93aa3) linked every origin topic
 python3 - "$TPL" "$T/m7694.tpl.md" <<'PY'
 import re, sys

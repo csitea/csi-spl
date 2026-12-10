@@ -98,6 +98,8 @@ Any suite that cannot run (missing terraform, missing `HUB_URL`, missing tpl-gen
 - **FR-010** — Implemented (007 T070): `tf-steps-render-and-validate.tst.sh` fails when tpl-gen or terraform is missing, unless `SPL_TF_ALLOW_SKIP=1`. **Not** in CI (blocked on FR-003).
 - **FR-011** — **Reversed 2026-10-09.** Was: spawn-agents tests stay out of the gate (they need tmux). Two of them then stayed red on master unnoticed (fixed `9fb5f0a54`, `2645bc5de`). Now every `features/*/tests/test-*.sh` runs in job `orc-features` (`csi-spl-orc/src/bash/features/run-ci-tests.sh`, skips by name in `features/ci-skip.txt`); the runner has tmux and each test uses a private tmux server and a throwaway `SPOOL_ROOT`.
 
+- **FR-012** — Implemented (SPL-7602): a lane whose full gate keeps losing the race to master gets a capped land slot; the others wait instead of moving master under it, and no gate part is skipped. Design, measurement (16 gates lost on one box in 2 days, 31,829 s) and tests: [land-slot-2026-12-10.md](land-slot-2026-12-10.md).
+
 ---
 
 ## 3. Success criteria
@@ -120,4 +122,4 @@ Rewriting 002 tests. Terraform apply in CI. Live Google/Meta IdP. The M2 checkou
 - **OQ-016-1** — Answered (T003, `5cf1a56`). IAC validate runs on the GitHub runner: terraform 1.9.8 and tpl-gen at `cnf/tpl-gen.ref`, `SPL_TF_ALLOW_SKIP` unset. The 2026-09-19 recommendation was the path that shipped.
 - **OQ-016-2** — Answered for the browser scripts (T021, `05aaaa7`): `wui-e2e` runs them and a missing Chrome fails the job. Live-interop is fail-closed under `CI` (T006) and is still not a job, because it needs a hub.
 
-<!-- version: 0.3.0 · updated: 2026-09-25 · last-edit: 2026-09-25T18:18:58Z -->
+<!-- version: 0.4.0 · updated: 2026-12-10 · last-edit: 2026-12-10T20:00:00Z -->

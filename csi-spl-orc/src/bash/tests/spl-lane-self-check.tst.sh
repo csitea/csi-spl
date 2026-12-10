@@ -24,8 +24,10 @@
 #   c-960 done row, placed AFTER it (a reused id, new row not written yet)
 #     -> unknown: no WRAP-UP (SPL-7695, c-645 2026-12-10)
 #   c-961 done row 30 s old, placed 60 s ago -> unknown: inside the grace
-#   c-962 two done rows, the older one last, placed between them -> no:
-#     the NEWEST row is the verdict
+#   c-962 three done rows on box-a, [older, newest, oldest], placed before
+#     all -> no: the NEWEST row is the verdict (neither the first nor the last)
+#   c-963 no row on box-a, a done row on box-b newer than its placement ->
+#     unknown: another box's lane, no WRAP-UP (SPL-7695 R7 W1)
 # Every lane's placement stamp (lifetime/brief.md mtime) is 2026-12-01, before
 # its done row (2026-12-05): the real no stays a no (the control).
 # RED CONTROLS: each guard is cut out of a copy of the action file (sed) and
@@ -60,10 +62,10 @@ fresh() {
     touch -d "$PLACED" "$SP/$id/lifetime/brief.md"
   done
   mkdir -p "$SP/c-951/lifetime"; printf '# Seat brief: c-951, workspace t1\n' >"$SP/c-951/lifetime/brief.md"
-  for id in c-960 c-961 c-962; do mkdir -p "$SP/$id/lifetime"; printf '# Lane brief: x\n' >"$SP/$id/lifetime/brief.md"; done
+  for id in c-960 c-961 c-962 c-963; do mkdir -p "$SP/$id/lifetime"; printf '# Lane brief: x\n' >"$SP/$id/lifetime/brief.md"; done
   touch -d "@$(( T0 - 3600 ))" "$SP/c-960/lifetime/brief.md"
   touch -d "@$(( T0 - 60 ))" "$SP/c-961/lifetime/brief.md"
-  touch -d 2026-12-03T00:00:00Z "$SP/c-962/lifetime/brief.md"
+  touch -d "$PLACED" "$SP/c-962/lifetime/brief.md" "$SP/c-963/lifetime/brief.md"
   {
     row c-901 box-a "done" "done"; row c-902 box-a live live; row c-903 box-a live paused
     row c-905 box-a "done" "done"; row c-906 box-a "done" "done"; row c-907 box-b live live
@@ -71,7 +73,8 @@ fresh() {
     row c-952 box-a "done" "done"
     row c-960 box-a "done" "done" 2026-12-04T18:16:00Z
     row c-961 box-a "done" "done" "$(iso $(( T0 - 30 )))"
-    row c-962 box-a "done" "done"; row c-962 box-b "done" "done" 2026-11-30T10:00:00Z
+    row c-962 box-a "done" "done" 2026-12-02T10:00:00Z; row c-962 box-a "done" "done"; row c-962 box-a "done" "done" 2026-11-28T10:00:00Z
+    row c-963 box-b "done" "done"
     row c-999 box-b live live
   } | jq -s -c '{fleet: "main", lanes: .}' >"$T/hub.json"
   printf '%s\n' c-901 c-902 c-903 c-904 c-905 c-906 c-907 c-001 c-950 c-951 >"$T/windows"
@@ -145,7 +148,10 @@ g_reused_id_no_wrapup() {  # c-960: placed after its only (done) row: no WRAP-UP
 g_grace_no_wrapup() {  # c-961: placed 60 s ago, its done row is newer still: inside the grace, no WRAP-UP
   fresh; printf 'c-961\n' >>"$T/windows"; proc 5061 161; at 0 >/dev/null; [[ " $(sends) " != *" c-961 "* ]]
 }
-g_newest_row() {  # c-962: rows 12-05 and 11-30 (listed last), placed 12-03: the newest row says no
+g_cross_box() {  # c-963: its only done row is box-b's: unknown here, no WRAP-UP; c-901 still gets its own
+  fresh; printf 'c-963\n' >>"$T/windows"; proc 5063 163; at 0 >/dev/null; local s; s=" $(sends) "; [[ "$s" != *" c-963 "* && "$s" == *" c-901 "* ]]
+}
+g_newest_row() {  # c-962: box-a rows 12-02, 12-05, 11-28 in that order, placed 12-01: the newest (12-05) says no
   fresh; local out; out="$(have c-962)"; [[ "$out" == *"LANE c-962 no done its lane row was closed (done, 2026-12-05T10:00:00Z)"* ]]
 }
 g_paused_untouched() { fresh; at 0 >/dev/null; [[ " $(sends) " != *" c-903 "* && ! -e "$SP/c-903/lifetime/lane-self-check" ]]; }
@@ -180,6 +186,7 @@ chk_have c-951 0 "LANE c-951 yes exempt a standing seat"
 chk_have c-960 1 "LANE c-960 unknown - its only row (done, 2026-12-04T18:16:00Z) predates its placement (2026-12-05T23:00:00Z)"
 chk_have c-961 1 "LANE c-961 unknown - placed 60 s ago (lifetime/brief.md), inside the 300 s grace" LANE_SELF_CHECK_NOW=$T0
 chk_have c-962 3 "LANE c-962 no done its lane row was closed (done, 2026-12-05T10:00:00Z)"
+chk_have c-963 1 "LANE c-963 unknown - its only done row is on box box-b, not box-a"
 touch "$T/hubfail"; chk_have c-902 1 "LANE c-902 unknown - the hub did not answer"; rm -f "$T/hubfail"
 out="$(have nobody)"; rc=$?
 [[ $rc -eq 2 ]] && pass "1 have: a bad AGENT_ID is a usage error (rc 2)" || fail "1 bad id: rc $rc $out"
@@ -205,7 +212,8 @@ g_paused_untouched && pass "3 paused: the pause path owns it, untouched" || fail
 g_exempt && pass "3 exempt seats (role, desk, # Seat brief): untouched" || fail "3 exempt: $(cat "$LOG")"
 g_reused_id_no_wrapup && pass "3 a reused id placed after its old done row (c-645, SPL-7695): no WRAP-UP; a real no still gets one" || fail "3 reused id: $(cat "$LOG")"
 g_grace_no_wrapup && pass "3 a seat placed inside the grace: no WRAP-UP from a done row" || fail "3 grace: $(cat "$LOG")"
-g_newest_row && pass "3 two done rows: the newest is the verdict" || fail "3 newest row: $(have c-962)"
+g_cross_box && pass "3 a done row on another box only: unknown here, no WRAP-UP" || fail "3 cross box: $(cat "$LOG")"
+g_newest_row && pass "3 three done rows on this box: the newest is the verdict" || fail "3 newest row: $(have c-962)"
 g_desk_lane_noted && pass "3 a lane's own desk mailbox is no desk seat: c-952 gets its WRAP-UP" || fail "3 desk lane: $(cat "$LOG")"
 
 # 4. no freeze before 5 min; the freeze off (default) is a WOULD line, once
@@ -254,7 +262,8 @@ red() {  # NAME GUARD FILE SED
 red no-row-is-unknown g_unknown_never_no spl-lane-have.func.sh 's/(holds no row for it.*); return 1$/\1; return 3/'
 red placed-after-row g_reused_id_no_wrapup spl-lane-have.func.sh 's/\(\( placed > c \)\) \|\| return 1/return 1/'
 red place-grace g_grace_no_wrapup spl-lane-have.func.sh 's/if \(\( now - placed < grace \)\)/if false/'
-red newest-row g_newest_row spl-lane-have.func.sh 's/ \| sort_by\(\.updated_at \/\/ ""\)$//'
+red newest-row g_newest_row spl-lane-have.func.sh 's/\| sort_by\(\.updated_at \/\/ ""\) //'
+red done-this-box g_cross_box spl-lane-have.func.sh 's/ and \.agent_box == \$b\)\]$/)]/'
 red paused-skipped g_paused_untouched spl-lane-self-check.func.sh 's/if \[\[ "\$st" == paused \]\]/if false/'
 red exempt-seats g_exempt spl-lane-have.func.sh 's/if why="\$\(spl_lane_have_exempt "\$root" "\$id"\)"/if false/'
 red desk-seat-is-wide g_desk_lane_noted spl-lane-have.func.sh 's/if spl_archived_seat_workspace_wide "\$\(spl_archived_seat_desks "\$id" 2>\/dev\/null\)"/if [[ -n "$(spl_archived_seat_desks "$id" 2>\/dev\/null | sed -n 1p)" ]]/'

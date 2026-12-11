@@ -1188,7 +1188,8 @@
       "run_outcome_ok": "OK",
       "run_outcome_failed": "Failed",
       "run_outcome_running": "Running",
-      "run_outcome_no_reply": "No reply"
+      "run_outcome_no_reply": "No reply",
+      "run_outcome_no_target": "No seat online"
     }
   },
   "topic": {

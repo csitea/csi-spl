@@ -29,7 +29,7 @@
           <span class="loop-runs__badge" :class="'loop-runs__badge--' + r.outcome" data-testid="topic-loops-run-outcome">
             {{ t(outcomeKey(r.outcome)) }}
           </span>
-          <span class="muted">{{ r.agent_id }}</span>
+          <span v-if="r.agent_id" class="muted">{{ r.agent_id }}</span>
           <span v-if="r.shown" class="loop-runs__shown" data-testid="topic-loops-run-shown">{{ t('feed.loop_silent.runs_shown') }}</span>
         </div>
         <details class="loop-runs__details" data-testid="topic-loops-run-details">
@@ -63,7 +63,7 @@ const loading = ref(true)
 const error = ref('')
 const latest = createLatest()
 function outcomeKey(o: string): string {
-  return o === 'ok' || o === 'failed' || o === 'running' || o === 'no_reply' ? `feed.loop_silent.run_outcome_${o}` : 'feed.loop_silent.run_outcome_running'
+  return o === 'ok' || o === 'failed' || o === 'running' || o === 'no_reply' || o === 'no_target' ? `feed.loop_silent.run_outcome_${o}` : 'feed.loop_silent.run_outcome_running'
 }
 
 async function load() {
@@ -97,7 +97,7 @@ onMounted(() => { void load() })
 .loop-runs__meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
 .loop-runs__time { font-variant-numeric: tabular-nums; font-weight: 600; }
 .loop-runs__badge { padding: 1px 6px; border-radius: var(--radius-sm); border: 1px solid var(--color-border); font-weight: 600; }
-.loop-runs__badge--failed { color: var(--color-danger); border-color: var(--color-danger); }
+.loop-runs__badge--failed, .loop-runs__badge--no_target { color: var(--color-danger); border-color: var(--color-danger); }
 .loop-runs__badge--ok { color: var(--color-success, var(--color-fg)); }
 .loop-runs__shown { color: var(--color-muted); }
 .loop-runs__details summary { cursor: pointer; color: var(--color-accent); }

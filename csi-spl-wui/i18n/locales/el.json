@@ -1188,7 +1188,8 @@
       "run_outcome_ok": "Επιτυχία",
       "run_outcome_failed": "Απέτυχε",
       "run_outcome_running": "Σε εξέλιξη",
-      "run_outcome_no_reply": "Χωρίς απάντηση"
+      "run_outcome_no_reply": "Χωρίς απάντηση",
+      "run_outcome_no_target": "Κανένας πράκτορας συνδεδεμένος"
     }
   },
   "topic": {

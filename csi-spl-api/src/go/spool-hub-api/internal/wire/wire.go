@@ -372,6 +372,12 @@ type Frame struct {
 	// topic, and never puts it on a frame to a box.
 	RefTaskID string `json:"ref_task_id,omitempty"`
 
+	// send (spec 182 v0.19 section 11): the msg_id this post replies to
+	// (used by silent discussion loops to match a seat's reply to a specific
+	// loop prompt without hiding unrelated posts by the same seat). Outside
+	// the signed envelope like TypedBy/RefTaskID; never sent on recv frames.
+	ReplyTo string `json:"reply_to,omitempty"`
+
 	// recv / send (specs/121 section 7, T302): the hub-dispatched turn. On a
 	// recv frame the hub names the turn the delivery starts, the delivered
 	// message's msg_id; on a send frame the replying seat names the turn its

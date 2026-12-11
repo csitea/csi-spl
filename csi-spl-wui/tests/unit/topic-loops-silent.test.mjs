@@ -40,9 +40,9 @@ describe('silent loop form and request body (SPL-7654)', () => {
     assert.equal(loopBody(f).silent, false)
   })
 
-  it('all four silent run outcome keys exist in en.json under feed.loop_silent', () => {
+  it('all five silent run outcome keys exist in en.json under feed.loop_silent', () => {
     const en = JSON.parse(readFileSync(join(LOCALES_DIR, 'en.json'), 'utf8'))
-    for (const o of ['ok', 'failed', 'running', 'no_reply']) {
+    for (const o of ['ok', 'failed', 'running', 'no_reply', 'no_target']) {
       assert.equal(typeof en.feed.loop_silent['run_outcome_' + o], 'string', o)
     }
   })

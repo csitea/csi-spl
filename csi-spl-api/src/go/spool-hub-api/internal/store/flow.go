@@ -242,6 +242,9 @@ type memFlowEvent struct {
 // flowWriteLocked is the memory twin of flowInsertCTE. Caller holds s.mu and
 // just stored m.
 func (s *Memory) flowWriteLocked(m Message) {
+	if m.LoopID != "" {
+		return
+	}
 	if s.flowWatches == nil {
 		s.flowWatches, s.flowEvents = map[[3]string]time.Time{}, map[[3]string]memFlowEvent{}
 	}
@@ -508,7 +511,7 @@ func (s *Memory) flowChannelKeysLocked(tenant, member string, keys map[string]in
 		return
 	}
 	for k, m := range s.messages {
-		if k[0] != tenant || m.Channel == "" || ChannelHidden(m.Channel) || !now.Before(m.ExpiresAt) || m.FromID == member || m.TypedBy == member ||
+		if k[0] != tenant || m.Channel == "" || ChannelHidden(m.Channel) || !now.Before(m.ExpiresAt) || m.LoopID != "" || m.FromID == member || m.TypedBy == member ||
 			flowHidden(hidden, m.FromBox, m.ToBox) {
 			continue
 		}

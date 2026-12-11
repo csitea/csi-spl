@@ -64,7 +64,7 @@ const KEY = 'feed.topic_loops.'
  * browser's, 4.1 step 2).
  */
 export function emptyLoopForm(tz = 'UTC') {
-  return { prompt: '', trigger: '', others: [], interval: 30, keyword: '', idle: 30, dailyAt: '09:00', dailyTz: String(tz || 'UTC'), ...emptyWindow() }
+  return { prompt: '', trigger: '', others: [], interval: 30, keyword: '', idle: 30, dailyAt: '09:00', dailyTz: String(tz || 'UTC'), ...emptyWindow(), silent: false, hadSilent: false }
 }
 
 /**
@@ -107,6 +107,8 @@ export function loopForm(loop, tz = 'UTC') {
     dailyAt: String(l.daily_at || '09:00'),
     dailyTz: String(l.daily_tz || tz || 'UTC'),
     ...windowForm(l),
+    silent: l.silent === true,
+    hadSilent: l.silent === true,
   }
 }
 
@@ -185,6 +187,8 @@ export function loopBody(form) {
     body.daily_tz = String(f.dailyTz || 'UTC')
   }
   windowBody(body, f, triggers)
+  if (f.silent) body.silent = true
+  else if (f.hadSilent) body.silent = false
   return body
 }
 

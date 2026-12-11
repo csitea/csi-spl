@@ -116,6 +116,9 @@ type TopicLoop struct {
 	WindowFrom   string // "hh:mm", the first minute a fire may be due; "" = all day
 	WindowTo     string // "hh:mm", the last (inclusive); set exactly with WindowFrom, after it
 	WorkdaysOnly bool   // Monday to Friday only (no public holidays)
+	// v0.18 (rdb 0368, SPL-7654): hide both prompt and non-blocker reply;
+	// on a blocker reply (failure), reveal the prompt and show the reply.
+	Silent bool
 }
 
 // Has reports a checked trigger.
@@ -147,6 +150,7 @@ type TopicLoopEdit struct {
 	WindowFrom   *string
 	WindowTo     *string
 	WorkdaysOnly *bool
+	Silent       *bool // v0.18 (SPL-7654); nil: keep
 	By           string
 	At           time.Time
 }
@@ -509,7 +513,7 @@ func newTopicLoop(tenant string, l TopicLoop) (TopicLoop, error) {
 	row := TopicLoop{TenantID: tenant, LoopID: l.LoopID, TaskID: task, Prompt: l.Prompt, Triggers: l.Triggers,
 		SetBy: l.SetBy, SetAt: followAt(l.SetAt), State: TopicLoopOn, IntervalMin: l.IntervalMin,
 		Keyword: l.Keyword, IdleMin: l.IdleMin, DailyAt: l.DailyAt, DailyTZ: l.DailyTZ,
-		WindowFrom: l.WindowFrom, WindowTo: l.WindowTo, WorkdaysOnly: l.WorkdaysOnly}
+		WindowFrom: l.WindowFrom, WindowTo: l.WindowTo, WorkdaysOnly: l.WorkdaysOnly, Silent: l.Silent}
 	if row, err = normTopicLoop(row); err != nil {
 		return TopicLoop{}, err
 	}
@@ -549,9 +553,12 @@ func applyTopicLoopEdit(old TopicLoop, e TopicLoopEdit) (TopicLoop, error) {
 	if e.WorkdaysOnly != nil {
 		l.WorkdaysOnly = *e.WorkdaysOnly
 	}
+	if e.Silent != nil {
+		l.Silent = *e.Silent
+	}
 	window := e.WindowFrom != nil || e.WindowTo != nil || e.WorkdaysOnly != nil
 	sends := e.Prompt != nil || e.Triggers != nil || e.Interval != nil || e.Keyword != nil ||
-		e.IdleMin != nil || e.DailyAt != nil || e.DailyTZ != nil || window
+		e.IdleMin != nil || e.DailyAt != nil || e.DailyTZ != nil || window || e.Silent != nil
 	if sends {
 		l.SetBy, l.SetAt = e.By, at
 	}

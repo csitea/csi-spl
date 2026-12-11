@@ -434,6 +434,9 @@ func (s *Server) loopSend(ctx context.Context, ls store.TopicLoopStore, l store.
 	}
 	s.o.Log.Info().Str("tenant", l.TenantID).Str("task_id", l.TaskID).Str("loop_id", l.LoopID).Str("to", tg.agent).
 		Str("msg_id", m.MsgID).Str("event", ev.kind).Msg("topic loop: fired")
+	if l.Silent {
+		s.loopSilentRecordStart(ctx, l, m, tg.agent, now)
+	}
 	if err := ls.SetTopicLoopAwaiting(ctx, l.TenantID, l.LoopID, tg.agent, now.Add(topicLoopAwait)); err != nil {
 		s.o.Log.Error().Err(err).Str("loop_id", l.LoopID).Msg("topic loop: awaiting not set")
 	}
@@ -520,6 +523,9 @@ func (s *Server) loopMessage(l store.TopicLoop, c loopFireCause, agent string, n
 		head += ": " + title
 	}
 	body := head + "\n\n" + l.Prompt + "\n\n" + quoteBlock(c.quote)
+	if l.Silent {
+		body = head + "\n" + topicLoopSilentHint + "\n\n" + l.Prompt + "\n\n" + quoteBlock(c.quote)
+	}
 	return &msg.Message{V: s.writeVersion(), MsgID: loopPromptID(l, c), TaskID: l.TaskID,
 		TS: now.Format(time.RFC3339), From: from, To: agent, Kind: "task", Body: body, Files: []msg.Attachment{}}
 }

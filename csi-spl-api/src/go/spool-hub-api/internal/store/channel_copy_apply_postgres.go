@@ -74,6 +74,7 @@ var cpCarried = map[string]bool{
 	"usage_events":  false, "token_budgets": false, "workspace_events": false, "operator_audit": false,
 	"demo_post_audit": false, "sql_query_audit": false,
 	"topic_loops":         false, // spec 182: a snapshot does not start firing a topic's loops
+	"topic_loop_runs":     false, // spec 182 v0.18: nor carry its silent run history
 	"channel_loops":       false, // spec 182 9.5: nor a channel's loops
 	"channel_loop_state":  false, // spec 182 9.5: nor carry their per-topic runtime
 	"topic_free_requests": false, // spec 186 7.1.9: a snapshot does not free the copy's agents

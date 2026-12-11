@@ -2,7 +2,7 @@
 
 Status: **specified** (2026-10-02, CLE-77941). Being built in two lanes:
 orchestrator rotation CLE-77939, dispatcher rotation CLE-77940.
-Version: 1.5 (change log: section 11).
+Version: 1.6 (change log: section 11).
 Plan: [plan.md](plan.md). Tasks: [tasks.md](tasks.md).
 Related: [SPEC-spool-fleet-roles.md](../../doc/md/SPEC-spool-fleet-roles.md)
 (the roles, the leases, the ask book), [058 the fleet on many machines](../058-multi-machine-fleet/spec.md)
@@ -618,12 +618,18 @@ is never rewritten to swap `LEASE_MASTER` and `LEASE_FAILOVER`:
     a regular, readable, one-line file of the same owner and mode, no
     symlink; anything else fails the rotation or restore (fail closed);
   - a claude restore takes its extra flags from the record only, never
-    from an inherited `RESTORE_EXTRA_FLAGS`.
+    from an inherited `RESTORE_EXTRA_FLAGS`;
+  - (SPL-7718) claude reads `--mcp-config <configs...>` as a list: every
+    word up to the next one starting with `-` is a config file. A positional
+    seed right after the flag is read as a second file ("MCP config file not
+    found") and claude exits, so a spawn or lane restart with extra flags
+    ends its options with `--` before the seed. A restore puts `--resume`
+    there and needs none.
 
   A seat started by hand before this has no record: the box user writes
   the one line to its `lifetime/launch/extra-flags` (dir 0755, file 0644)
   before its next rotation or restore. Tests: `test-spawn-extra-flags.sh`,
-  `lane-restart.tst.sh` case 10.
+  `lane-restart.tst.sh` case 10 (10b: SPL-7718).
 
 ### 4.8 Mechanical, observable, alerting
 
@@ -1003,5 +1009,6 @@ seconds as SPAWN.
 | 1.3 | 2026-11-27 | FR-013a (SPL-6615): the start check written down; an `auth/login` start in the shared-credential refresh gap waits for the healed credential and respawns once; the dialog FAIL logs the screen |
 | 1.4 | 2026-12-10 | FR-064 (SPL-7686): a claude seat's extra launch flags (`--mcp-config`) are recorded at the spawn and kept by the rotation and the restore |
 | 1.5 | 2026-12-10 | FR-064 (SPL-7686, R7 a-824): an allow-list of extra flags, the record in a box-user-only `launch/` dir and checked (owner, mode, symlink, one line), a restore never trusts an inherited `RESTORE_EXTRA_FLAGS`, the lane restart keeps the flags too |
+| 1.6 | 2026-12-11 | FR-064 (SPL-7718): `--` before the seed when extra flags are set; the variadic `--mcp-config` swallowed the seed and the c-715 lane restart started no claude |
 
 <!-- last-edit: 2026-10-02T04:40:00Z — CLE-77941 -->

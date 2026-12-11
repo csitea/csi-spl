@@ -417,8 +417,27 @@ XF="$S/c-900/lifetime/launch/extra-flags"
 world; mkdir -p "${XF%/*}"; chmod 0755 "${XF%/*}"; echo '--mcp-config /x/m.json' >"$XF"; chmod 0644 "$XF"
 act DRY_RUN=0 SPOOL_BOX_USER="$(id -un)" >"$T/o" 2>&1; rc=$?
 l="$(launch9)"
-[[ $rc -eq 0 && "$l" == *"--dangerously-skip-permissions --mcp-config /x/m.json \"Read $DIST"* ]] &&
-  pass "10. the recorded extra flags follow the perm flags" || fail "10. rc=$rc launch: $l | $(cat "$T/o")"
+[[ $rc -eq 0 && "$l" == *"--dangerously-skip-permissions --mcp-config /x/m.json -- \"Read $DIST"* ]] &&
+  pass "10. the recorded extra flags follow the perm flags, then -- before the seed" || fail "10. rc=$rc launch: $l | $(cat "$T/o")"
+# SPL-7718: claude reads --mcp-config <configs...> as commander does: every
+# word up to the next one starting with - is a config. The seed claude sees:
+seed_claude_sees() {
+  local a cfg=0
+  while (($#)); do
+    a="$1"; shift
+    case "$a" in
+      --) printf '%s' "${1:-}"; return ;;
+      --mcp-config) cfg=1 ;;
+      --name|--model|--resume) cfg=0; shift ;;
+      -*) cfg=0 ;;
+      *) ((cfg)) || { printf '%s' "$a"; return; } ;;
+    esac
+  done
+}
+argv="${l#*--mirror -- }"; eval "set -- $argv"; shift
+[[ "$(seed_claude_sees "$@")" == "Read $DIST, then continue the task" ]] &&
+  pass "10b. SPL-7718: claude gets the seed as its prompt, not as a second --mcp-config file" ||
+  fail "10b. SPL-7718: claude sees seed '$(seed_claude_sees "$@")' in: $argv"
 world; chmod 0664 "$XF"
 act DRY_RUN=0 SPOOL_BOX_USER="$(id -un)" >"$T/o" 2>&1; rc=$?
 ! grep -q "^respawn " "$T/tmux/log" 2>/dev/null && grep -q 'SPAWN FAIL the recorded extra flags of c-900 are refused' "$T/o" &&

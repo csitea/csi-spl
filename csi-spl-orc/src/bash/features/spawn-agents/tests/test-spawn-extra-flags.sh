@@ -18,6 +18,9 @@
 #   W3 an inherited RESTORE_EXTRA_FLAGS never reaches a claude restore
 #   W4 a multi-line, unreadable or non-regular record is refused
 #   N1 blank flags are nothing: no record, no stray spaces
+# SPL-7718:
+#   S1 with --mcp-config (variadic) the line ends its options with -- so the
+#      seed stays claude's prompt; without extra flags the line is as today
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.inc.sh"
 t_sandbox
@@ -150,4 +153,30 @@ has "N1: blank flags plan no record" "extraflags <none> ->" "$out"
 has "N1: ... and the line is as today" "--dangerously-skip-permissions" "$out"
 hasnt "N1: ... no doubled space after the perm flag" "--dangerously-skip-permissions  " "$(cat "$T_TMP/plan/launch.cmd")"
 eq "N1: words are joined by one space" "$FL" "$(xclean "  --mcp-config    /x/chrome-owner.mcp.json ")"
+
+# --- S1 SPL-7718: the seed is not eaten by --mcp-config <configs...> ----------
+# claude reads --mcp-config as commander does: every word up to the next one
+# starting with - is a config file; a seed right after it is a second config
+# ("MCP config file not found: <cwd>/Read and follow ...") and claude exits.
+seed_claude_sees() {
+  local a cfg=0
+  while (($#)); do
+    a="$1"; shift
+    case "$a" in
+      --) printf '%s' "${1:-}"; return ;;
+      --mcp-config) cfg=1 ;;
+      --name|--model|--resume) cfg=0; shift ;;
+      -*) cfg=0 ;;
+      *) ((cfg)) || { printf '%s' "$a"; return; } ;;
+    esac
+  done
+}
+argv_of() { local l; l="$(cat "$T_TMP/plan/launch.cmd")"; l="${l#*--mirror -- }"; eval "set -- $l"; shift; seed_claude_sees "$@"; }
+launch claude c-795 SPAWN_CLAUDE_EXTRA_FLAGS="$FL" >/dev/null
+eq "S1: a spawn with --mcp-config: claude gets the seed as its prompt" "Read and follow your seed: $T_TMP/plan/prompt.txt" "$(argv_of)"
+record c-796 "$FL"; launch claude c-796 SPAWN_REUSE_ID=1 >/dev/null
+eq "S1: ... and so does a rotation from the record" "Read and follow your seed: $T_TMP/plan/prompt.txt" "$(argv_of)"
+launch claude c-797 >/dev/null
+hasnt "S1: no extra flags: no -- on the line (as today)" " -- \"Read" "$(cat "$T_TMP/plan/launch.cmd")"
+eq "S1: ... and the seed is still the prompt" "Read and follow your seed: $T_TMP/plan/prompt.txt" "$(argv_of)"
 t_done

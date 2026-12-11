@@ -740,14 +740,20 @@ _spawn_model_record() {
 # spool_extra_flags_clean; a refused value fails the start: starting without
 # them is the defect this fixes. No var: nothing changes. An inherited
 # SPAWN_EXTRA_FLAGS never reaches such a kind: it is overwritten here.
+# SPL-7718: claude's --mcp-config takes <configs...>, so a positional seed
+# right after it is read as a second config file ("MCP config file not
+# found: <cwd>/Read and follow ...") and claude exits; with extra flags the
+# launch line ends its options with -- before the seed (SPAWN_EXTRA_END).
 _spawn_extra_flags() {
   local v
+  SPAWN_EXTRA_END=""
   [ -n "${SPAWN_EXTRA_FLAGS_VAR:-}" ] || return 0
   v="${!SPAWN_EXTRA_FLAGS_VAR:-}"
   if [ -z "${v// /}" ] && [ "${SPAWN_REUSE_ID:-0}" = 1 ]; then
     v="$(spool_extra_flags_read "$TITLE")" || _sp_fail "the recorded extra flags of ${TITLE} ($(spool_extra_flags_file "$TITLE")) are refused (above)"
   fi
   SPAWN_EXTRA_FLAGS="$(spool_extra_flags_clean "$v")" || _sp_fail "${SPAWN_EXTRA_FLAGS_VAR} refused (above)"
+  [ -z "$SPAWN_EXTRA_FLAGS" ] || [ -n "${SPAWN_PROMPT_FLAG:-}" ] || SPAWN_EXTRA_END=" --"
 }
 
 # lifetime/launch/extra-flags: the flags this start used, or no file when
@@ -952,7 +958,7 @@ spawn_launch_session() {
   fi
   _sp_cfg_env=""
   [ "$SPAWN_KIND" = claude ] && [ -n "${SPAWN_CLAUDE_CONFIG_DIR:-}" ] && _sp_cfg_env=" CLAUDE_CONFIG_DIR='${SPAWN_CLAUDE_CONFIG_DIR}'"
-  LAUNCH="export ${_sp_pane_env}_TMUX_PANE='${PANE}' ${_sp_pane_env}_TMUX_SOCK='${SOCK}' SPOOL_ROOT='${SPOOL_ROOT}' SPOOL_AGENT_ID='${TITLE}' ${SPOOL_CLI_ENV}${_sp_cfg_env}; cd '${RUNDIR}' && exec ${SPAWN_EXEC_PREFIX:+${SPAWN_EXEC_PREFIX} }bash '${SPAWN_SCRIPTS_DIR}/spool-harness.sh' --as '${TITLE}' --mirror ${SPAWN_UMASK:+--umask '${SPAWN_UMASK}' }-- '${SPAWN_BIN}' ${_sp_name_args}${SPAWN_PERM_FLAGS}${SPAWN_EXTRA_FLAGS:+ ${SPAWN_EXTRA_FLAGS}}${SPAWN_MODEL_FLAGS}${_sp_prompt_args}"
+  LAUNCH="export ${_sp_pane_env}_TMUX_PANE='${PANE}' ${_sp_pane_env}_TMUX_SOCK='${SOCK}' SPOOL_ROOT='${SPOOL_ROOT}' SPOOL_AGENT_ID='${TITLE}' ${SPOOL_CLI_ENV}${_sp_cfg_env}; cd '${RUNDIR}' && exec ${SPAWN_EXEC_PREFIX:+${SPAWN_EXEC_PREFIX} }bash '${SPAWN_SCRIPTS_DIR}/spool-harness.sh' --as '${TITLE}' --mirror ${SPAWN_UMASK:+--umask '${SPAWN_UMASK}' }-- '${SPAWN_BIN}' ${_sp_name_args}${SPAWN_PERM_FLAGS}${SPAWN_EXTRA_FLAGS:+ ${SPAWN_EXTRA_FLAGS}}${SPAWN_MODEL_FLAGS}${_sp_prompt_args:+${SPAWN_EXTRA_END:-}}${_sp_prompt_args}"
 
   _spawn_model_record
   _spawn_extra_flags_record

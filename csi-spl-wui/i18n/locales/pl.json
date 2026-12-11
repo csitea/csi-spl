@@ -1173,6 +1173,22 @@
       "title": "Usunąć tę pętlę?",
       "body": "Pętla przestaje działać i zostaje usunięta z tej dyskusji.",
       "busy": "Usuwanie…"
+    },
+    "loop_silent": {
+      "silent": "Tryb cichy: publikuj tylko w razie błędu",
+      "silent_badge": "Cichy",
+      "runs": "Ostatnie uruchomienia",
+      "runs_title": "Ostatnie ciche uruchomienia",
+      "runs_back": "Wstecz",
+      "runs_empty": "Brak cichych uruchomień.",
+      "runs_details": "Polecenie i odpowiedź",
+      "runs_reply": "Odpowiedź",
+      "runs_no_reply_text": "Nie zapisano odpowiedzi.",
+      "runs_shown": "Pokazano w wątku",
+      "run_outcome_ok": "Powodzenie",
+      "run_outcome_failed": "Błąd",
+      "run_outcome_running": "W trakcie",
+      "run_outcome_no_reply": "Brak odpowiedzi"
     }
   },
   "topic": {

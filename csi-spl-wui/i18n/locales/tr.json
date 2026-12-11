@@ -1173,6 +1173,22 @@
       "title": "Bu döngü silinsin mi?",
       "body": "Döngü çalışmayı durdurur ve bu tartışmadan kaldırılır.",
       "busy": "Siliniyor…"
+    },
+    "loop_silent": {
+      "silent": "Sessiz: yalnızca bir çalıştırma başarısız olduğunda gönder",
+      "silent_badge": "Sessiz",
+      "runs": "Son çalıştırmalar",
+      "runs_title": "Son sessiz çalıştırmalar",
+      "runs_back": "Geri",
+      "runs_empty": "Henüz sessiz çalıştırma yok.",
+      "runs_details": "İstem ve yanıt",
+      "runs_reply": "Yanıt",
+      "runs_no_reply_text": "Kaydedilmiş yanıt yok.",
+      "runs_shown": "Konuda gösterildi",
+      "run_outcome_ok": "Başarılı",
+      "run_outcome_failed": "Başarısız",
+      "run_outcome_running": "Çalışıyor",
+      "run_outcome_no_reply": "Yanıt yok"
     }
   },
   "topic": {

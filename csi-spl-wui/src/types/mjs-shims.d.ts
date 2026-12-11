@@ -249,6 +249,8 @@ declare module '~/utils/spool-client.mjs' {
     deleteTopicLoop(taskId: string, loopId: string): Promise<{ loop_id: string, deleted: boolean }>
     /** spec 182 v0.11 change 8: PUT .../loops/order, the topic's every loop id once each; the list in its new order */
     orderTopicLoops(taskId: string, loopIds: string[]): Promise<{ task_id: string, loops: import('~/utils/topic-loops').TopicLoop[] }>
+    /** spec 182 v0.18: recent silent runs of a loop, newest first */
+    listTopicLoopRuns(taskId: string, loopId: string, limit?: number): Promise<{ task_id: string, loop_id: string, runs: import('~/utils/topic-loops').TopicLoopRun[] }>
     /** spec 182: the mock's other-tab `topic_loops` frames (live frames ride useLive().onTopic); the off switch */
     onMockTopicLoops(fn: (frame: Record<string, unknown>) => void): Promise<() => void>
     /** SPL-983: the confirm dialog's reply count and what the caller may do. */

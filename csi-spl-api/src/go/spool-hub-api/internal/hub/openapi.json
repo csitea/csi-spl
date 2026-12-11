@@ -1429,6 +1429,10 @@
           "set_by": {
             "type": "string"
           },
+          "silent": {
+            "description": "spec 182 v0.18 (SPL-7654): when true, hide both prompt and non-blocker reply from the topic feed and unread counts; on a blocker reply (failure), reveal the prompt and show the reply.",
+            "type": "boolean"
+          },
           "state": {
             "enum": [
               "on",
@@ -1485,6 +1489,73 @@
           "set_at",
           "fires_in_hour",
           "idle"
+        ],
+        "type": "object"
+      },
+      "TopicLoopRun": {
+        "description": "One silent discussion loop run (spec 182 v0.18 section 11.5).",
+        "properties": {
+          "agent_id": {
+            "type": "string"
+          },
+          "finished_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "loop_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "outcome": {
+            "enum": [
+              "running",
+              "ok",
+              "failed",
+              "no_reply"
+            ],
+            "type": "string"
+          },
+          "prompt_msg_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "prompt_text": {
+            "type": "string"
+          },
+          "reply_msg_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "reply_text": {
+            "type": "string"
+          },
+          "run_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "shown": {
+            "type": "boolean"
+          },
+          "started_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "task_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "loop_id",
+          "task_id",
+          "agent_id",
+          "prompt_msg_id",
+          "started_at",
+          "outcome",
+          "shown",
+          "prompt_text",
+          "reply_text"
         ],
         "type": "object"
       },
@@ -23978,6 +24049,10 @@
                     "maxLength": 8000,
                     "type": "string"
                   },
+                  "silent": {
+                    "description": "spec 182 v0.18 (SPL-7654): when true, hide both prompt and non-blocker reply from the topic feed and unread counts; on a blocker reply (failure), reveal the prompt and show the reply.",
+                    "type": "boolean"
+                  },
                   "triggers": {
                     "description": "One trigger per loop (spec 182 v0.11): an add, and an edit that sends triggers, carry exactly one; a loop stored before v0.11 may still answer several.",
                     "items": {
@@ -24273,6 +24348,10 @@
                     "maxLength": 8000,
                     "type": "string"
                   },
+                  "silent": {
+                    "description": "spec 182 v0.18 (SPL-7654): when true, hide both prompt and non-blocker reply from the topic feed and unread counts; on a blocker reply (failure), reveal the prompt and show the reply.",
+                    "type": "boolean"
+                  },
                   "state": {
                     "enum": [
                       "on",
@@ -24354,6 +24433,89 @@
           }
         },
         "summary": "Edit, pause or resume a loop; the editor becomes its author; a new prompt or new triggers reset the hour count",
+        "tags": [
+          "topics"
+        ]
+      }
+    },
+    "/v1/topics/{task_id}/loops/{loop_id}/runs": {
+      "get": {
+        "operationId": "getTopicsByTaskIdLoopsByLoopIdRuns",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantHeader"
+          },
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "loop_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Max runs to return (default 20, max 50, newest first).",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "maximum": 50,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "loop_id": {
+                      "format": "uuid",
+                      "type": "string"
+                    },
+                    "runs": {
+                      "items": {
+                        "$ref": "#/components/schemas/TopicLoopRun"
+                      },
+                      "type": "array"
+                    },
+                    "task_id": {
+                      "format": "uuid",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "task_id",
+                    "loop_id",
+                    "runs"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK: newest silent runs first"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "501": {
+            "description": "Not implemented: the hub's store keeps no loop run history"
+          }
+        },
+        "summary": "List recent silent runs of a discussion loop (spec 182 v0.18); gated by the topic's read door",
         "tags": [
           "topics"
         ]

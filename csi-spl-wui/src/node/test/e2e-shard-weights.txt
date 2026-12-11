@@ -606,6 +606,7 @@ tests/e2e/topic-list-control.test.mjs 14
 tests/e2e/topic-list-new-end.test.mjs 20
 tests/e2e/topic-loops-dialog.test.mjs 10
 tests/e2e/topic-loops-phone.test.mjs 12
+tests/e2e/topic-loops-silent.test.mjs 10
 tests/e2e/topic-menu-jump-lane.test.mjs 4
 tests/e2e/topic-menu-open-pane.test.mjs 7
 tests/e2e/topic-menu-parity.test.mjs 15

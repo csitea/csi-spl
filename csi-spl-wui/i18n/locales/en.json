@@ -1173,6 +1173,22 @@
       "title": "Delete this loop?",
       "body": "The loop stops running and is removed from this discussion.",
       "busy": "Deleting…"
+    },
+    "loop_silent": {
+      "silent": "Silent: post only when a run fails",
+      "silent_badge": "Silent",
+      "runs": "Last runs",
+      "runs_title": "Last silent runs",
+      "runs_back": "Back",
+      "runs_empty": "No silent runs yet.",
+      "runs_details": "Prompt and reply",
+      "runs_reply": "Reply",
+      "runs_no_reply_text": "No reply recorded.",
+      "runs_shown": "Shown in topic",
+      "run_outcome_ok": "OK",
+      "run_outcome_failed": "Failed",
+      "run_outcome_running": "Running",
+      "run_outcome_no_reply": "No reply"
     }
   },
   "topic": {

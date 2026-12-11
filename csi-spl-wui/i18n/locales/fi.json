@@ -1173,6 +1173,22 @@
       "title": "Poistetaanko tämä silmukka?",
       "body": "Silmukka pysähtyy ja poistetaan tästä keskustelusta.",
       "busy": "Poistetaan…"
+    },
+    "loop_silent": {
+      "silent": "Hiljainen: julkaise vain virhetilanteessa",
+      "silent_badge": "Hiljainen",
+      "runs": "Viimeiset ajot",
+      "runs_title": "Viimeiset hiljaiset ajot",
+      "runs_back": "Takaisin",
+      "runs_empty": "Ei vielä hiljaisia ajoja.",
+      "runs_details": "Kehote ja vastaus",
+      "runs_reply": "Vastaus",
+      "runs_no_reply_text": "Vastausta ei tallennettu.",
+      "runs_shown": "Näytetty aiheessa",
+      "run_outcome_ok": "Onnistui",
+      "run_outcome_failed": "Epäonnistui",
+      "run_outcome_running": "Käynnissä",
+      "run_outcome_no_reply": "Ei vastausta"
     }
   },
   "topic": {

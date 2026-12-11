@@ -23,7 +23,7 @@ import (
 // reply is stored visibly as usual (one post each).
 
 func topicLoopSilentHint(promptMsgID string) string {
-	return "Silent loop: pass --reply-to " + promptMsgID + " on your reply (normal kind stays hidden; kind blocker reveals both this prompt and your reply in the topic)."
+	return "Silent loop (prompt " + promptMsgID + "): your next reply in this topic stays hidden unless you send kind blocker, which reveals both this prompt and your reply in the topic."
 }
 
 // loopRunStore returns the store's TopicLoopRunStore, or nil when unsupported.
@@ -80,20 +80,40 @@ func silentReplyTarget(f wire.Frame) string {
 }
 
 // topicLoopSilentPrepare inspects an incoming box send BEFORE commitRowTyped
-// (read-only; zero store probes when reply_to/turn_id is empty or the tenant
-// has no loops). Matches ONLY when reply_to equals the prompt_msg_id of the
-// newest running run of a silent loop for m.From on m.TaskID (even past the
-// 30 min await window: spec 182 v0.19 W2/W3/N1). Unrelated posts stay visible.
+// (read-only; zero store probes when the tenant has no loops).
+//
+// Matching order (spec 182 v0.20 W5/W6/W2/W3/N1):
+//  1. Bonus explicit match: when the send frame carries reply_to (or turn_id),
+//     match via FindRunningTopicLoopRun on prompt_msg_id == reply_to for
+//     (tenant, task_id, agent_id = m.From). A non-matching explicit reply_to
+//     stays visible and does not hide the post.
+//  2. Default unmarked match (empty reply_to/turn_id): match the silent `on`
+//     loop of m.TaskID awaiting m.From (l.Awaiting == m.From, inside or past
+//     the 30 min await window for W2 late replies) whose newest run is still
+//     `running` for m.From (earliest started run first when multiple silent
+//     loops await the same seat). Because the first reply clears l.Awaiting,
+//     later posts by m.From in the topic stay visible (W3).
 func (s *Server) topicLoopSilentPrepare(ctx context.Context, tenant string, f wire.Frame, env *wire.Envelope, m *msg.Message) (context.Context, silentReplyMatch) {
 	ls, rs := s.loopStore(), s.loopRunStore()
-	replyTo := silentReplyTarget(f)
-	if ls == nil || rs == nil || !isAgentReply(env, m) || !uuidRe.MatchString(m.TaskID) || !uuidRe.MatchString(replyTo) || !s.topicLoopsMaybe(ctx, ls, tenant) {
+	if ls == nil || rs == nil || !isAgentReply(env, m) || !uuidRe.MatchString(m.TaskID) || !s.topicLoopsMaybe(ctx, ls, tenant) {
 		return ctx, silentReplyMatch{}
 	}
-	run, ok, err := rs.FindRunningTopicLoopRun(ctx, tenant, m.TaskID, replyTo, m.From)
-	if err != nil {
-		s.o.Log.Error().Err(err).Str("tenant", tenant).Str("task_id", m.TaskID).Str("reply_to", replyTo).Msg("topic loop: silent prepare read")
-		return ctx, silentReplyMatch{}
+	var (
+		run store.TopicLoopRun
+		ok  bool
+	)
+	if replyTo := silentReplyTarget(f); replyTo != "" {
+		if !uuidRe.MatchString(replyTo) {
+			return ctx, silentReplyMatch{}
+		}
+		var err error
+		run, ok, err = rs.FindRunningTopicLoopRun(ctx, tenant, m.TaskID, replyTo, m.From)
+		if err != nil {
+			s.o.Log.Error().Err(err).Str("tenant", tenant).Str("task_id", m.TaskID).Str("reply_to", replyTo).Msg("topic loop: silent prepare read")
+			return ctx, silentReplyMatch{}
+		}
+	} else {
+		run, ok = s.findAwaitedSilentRun(ctx, ls, rs, tenant, m.TaskID, m.From)
 	}
 	if !ok {
 		return ctx, silentReplyMatch{}
@@ -103,6 +123,33 @@ func (s *Server) topicLoopSilentPrepare(ctx context.Context, tenant string, f wi
 		ctx = withLoopID(ctx, run.LoopID)
 	}
 	return ctx, silentReplyMatch{run: run, failed: failed}
+}
+
+func (s *Server) findAwaitedSilentRun(ctx context.Context, ls store.TopicLoopStore, rs store.TopicLoopRunStore, tenant, taskID, agentID string) (store.TopicLoopRun, bool) {
+	loops, err := ls.TopicLoopsOn(ctx, tenant, taskID)
+	if err != nil {
+		s.o.Log.Error().Err(err).Str("tenant", tenant).Str("task_id", taskID).Msg("topic loop: silent awaited read")
+		return store.TopicLoopRun{}, false
+	}
+	var best store.TopicLoopRun
+	found := false
+	for _, l := range loops {
+		if !l.Silent || l.Awaiting != agentID {
+			continue
+		}
+		runs, err := rs.ListTopicLoopRuns(ctx, tenant, taskID, l.LoopID, 1)
+		if err != nil {
+			s.o.Log.Error().Err(err).Str("tenant", tenant).Str("loop_id", l.LoopID).Msg("topic loop: silent run peek")
+			continue
+		}
+		if len(runs) == 0 || runs[0].Outcome != store.LoopRunRunning || runs[0].AgentID != agentID {
+			continue
+		}
+		if r := runs[0]; !found || r.StartedAt.Before(best.StartedAt) || (r.StartedAt.Equal(best.StartedAt) && r.RunID < best.RunID) {
+			best, found = r, true
+		}
+	}
+	return best, found
 }
 
 // topicLoopSilentFinish runs after commitRowTyped inserts the seat's reply.

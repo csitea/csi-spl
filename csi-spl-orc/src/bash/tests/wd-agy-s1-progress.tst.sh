@@ -18,6 +18,8 @@
 #   5. CONTROL: a claude pid in the same cwd keeps its claude transcript; a
 #      claude seat with the same unread job still hits
 #   6. an agy log's last turn stays unknown (no false "ok"/"error")
+#   7. a MODEL step with status ERROR (a failed call) is no progress: a seat
+#      looping on failed calls hits; a DONE step among them still counts
 # Nothing real is touched: a fake /proc (LEASE_PROC_ROOT), a fake HOME, the
 # clock is the context's `now`.
 #------------------------------------------------------------------------------
@@ -36,9 +38,9 @@ seat() { local p="$1" c="$2"; shift 2; mkdir -p "$G/proc/$p"; echo "$c" >"$G/pro
   { printf '%s\0' "$c"; for a in "$@"; do printf '%s\0' "$a"; done; } >"$G/proc/$p/cmdline"; }
 seat 400 agy; seat 401 agy --conversation "$C2"; seat 402 claude
 jq -n --arg w "$G/wt" --arg c "$C1" '{($w): $c}' >"$G/home/.gemini/antigravity-cli/cache/last_conversations.json"
-# step <ago> <source> <type>: one agy brain-log line
-step() { jq -cn --arg t "$(date -u -d @$((N - $1)) +%Y-%m-%dT%H:%M:%SZ)" --arg s "$2" --arg y "$3" \
-  '{step_index: 0, source: $s, type: $y, status: "DONE", created_at: $t}'; }
+# step <ago> <source> <type> [status]: one agy brain-log line
+step() { jq -cn --arg t "$(date -u -d @$((N - $1)) +%Y-%m-%dT%H:%M:%SZ)" --arg s "$2" --arg y "$3" --arg st "${4:-DONE}" \
+  '{step_index: 0, source: $s, type: $y, status: $st, created_at: $t}'; }
 # brain <conv>: the log file of <conv> (stdin)
 brain() { mkdir -p "$G/home/.gemini/antigravity-cli/brain/$1/.system_generated/logs"
   cat >"$G/home/.gemini/antigravity-cli/brain/$1/.system_generated/logs/transcript.jsonl"; }
@@ -83,5 +85,14 @@ got="$(env PROJ_PATH="$PROJ_ROOT" LEASE_TRANSCRIPT_CMD= LEASE_PROC_ROOT="$G/proc
   do_log() { :; }; source "$PROJ_PATH/src/bash/run/spl-dispatch-lease.func.sh"; spl_lease_last_turn 400' 2>/dev/null)"
 x="$G/ctx.400"; got2="$(WD_CTX="$x" bash -c 'source "$1/src/bash/features/watchdog/situations/lib.inc.sh" a-992 400 -; wd_last_turn' _ "$PROJ_ROOT")"
 [[ -z "$got" && -z "$got2" ]] && pass "6. an agy log's last turn is unknown (lease and watchdog)" || fail "6. last turn: '$got' / '$got2'"
+# 7. failed MODEL calls after the job are no progress
+{ step 3600 MODEL PLANNER_RESPONSE; step 250 USER_EXPLICIT USER_INPUT; step 240 MODEL PLANNER_RESPONSE ERROR
+  step 100 MODEL GENERIC ERROR; step 30 MODEL PLANNER_RESPONSE ERROR; } | brain "$C1"
+got="$(s1 400 a-992)"
+[[ "$got" == "HIT S1 age=300 inbox 1800000000-c-001-aaaaaaaa.json task c-001 unread 300s, last progress 3600s ago" ]] &&
+  pass "7. an agy seat looping on failed calls hits ($got)" || fail "7. failed calls: '$got'"
+{ step 200 MODEL PLANNER_RESPONSE; step 100 MODEL GENERIC ERROR; } | brain "$C1"
+got="$(s1 400 a-992)"
+[[ -z "$got" ]] && pass "7. CONTROL: a DONE step after the job still counts beside a failed one" || fail "7. done + failed: '$got'"
 (( fails == 0 )) || { echo "FAILED: $fails"; exit 1; }
 echo "ALL PASS"

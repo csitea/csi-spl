@@ -46,9 +46,12 @@ do_spl_land_slot() {
   esac
 }
 
-# _spl_land_slot_me - this lane as a slot owner: <AGENT_ID or user>@<box tag or host>.
+# spl_box_name: the box name from the config, never the hostname (SPL-4201)
+declare -F spl_box_name >/dev/null || source "${BASH_SOURCE[0]%/*}/../../../lib/bash/funcs/spl-desk-box.func.sh"
+
+# _spl_land_slot_me - this lane as a slot owner: <AGENT_ID or user>@<box name>.
 _spl_land_slot_me() {
-  echo "${AGENT_ID:-$(id -un 2>/dev/null)}@${SPOOL_BOX_TAG:-$(hostname -s 2>/dev/null)}"
+  echo "${AGENT_ID:-$(id -un 2>/dev/null)}@$(spl_box_name)"
 }
 
 # _spl_land_slot_cap - a claim's cap in seconds: LAND_SLOT_CAP_S, else LAND_SLOT_CAP_MIN x 60, else 3600.

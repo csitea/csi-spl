@@ -58,7 +58,10 @@
 #       e4cc37b8 shape of 2026-12-10): a topic seen, then forgotten, with a
 #       9-day-old opener and a fresh agent reply files nothing; a relay whose
 #       subject is its "from_agent: " header is skipped; a topic seen 10 days
-#       ago is still seen (14 d, past the hub's 168 h #alerts retention).
+#       ago is still seen (14 d, past the hub's 168 h #alerts retention);
+#       an agent opener with no usable ts fails closed (unread, skipped),
+#       an offset ts (+02:00) is parsed, and an undated copy never masks
+#       the dated opener (R7 W1, N1, N2).
 #       Control: a new alert opened in the window still files.
 #------------------------------------------------------------------------------
 set -uo pipefail
@@ -591,6 +594,36 @@ p15="$(python3 "$PROJ_ROOT/src/bash/scripts/alert-issue-fold.py" plan "$F" "$F/n
 o15="$(python3 "$PROJ_ROOT/src/bash/scripts/alert-issue-fold.py" topics "$F" "$F/none.json")"
 [[ "$o15" == "$OLDT" ]] && pass "15. the old topic's posts are still read (its last_ts is in the window), the relay's are not" ||
   fail "15. topics: $o15"
+# an agent opener with no usable ts (missing, junk, no zone) fails closed:
+# unread and skipped, never dated by the reply's last_ts (R7 W1)
+cp "$F/opener/$OLDT.ndjson" "$F/old.keep"
+for bad in '' 'not-a-ts' '2026-10-24T14:11:00'; do
+  printf '%s\n' "{\"from\":\"c-001\",\"ts\":\"$bad\",\"body\":\"**ALERT** fleet token surge: a-475 used 9M tokens in 1 h\"}" \
+    '{"from":"c-003","ts":"2026-11-02T11:58:00Z","body":"status: the lane of this alert is done"}' >"$F/opener/$OLDT.ndjson"
+  p15="$(python3 "$PROJ_ROOT/src/bash/scripts/alert-issue-fold.py" plan "$F" "$F/none.json" "$NOW" "$F/issues.json")"
+  [[ "$(jq '.actions | length' <<<"$p15")" == 0 && "$(jq -r '.skipped[0].topic' <<<"$p15")" == "$OLDT" ]] &&
+    pass "15. an agent opener with ts '$bad': 0 actions, skipped as not read (fails closed)" || fail "15. ts '$bad': $p15"
+done
+grep -q "no sender or ts, read again next tick" <<<"$p15" && pass "15. the skip names it: no sender or ts" || fail "15. skip why: $p15"
+# a valid offset ts is parsed: the 9-day-old opener at +02:00 dates it (0 actions, 0 skipped)
+sed 's/"ts":"2026-10-24T14:11:00Z"/"ts":"2026-10-24T16:11:00+02:00"/' "$F/old.keep" >"$F/opener/$OLDT.ndjson"
+p15="$(python3 "$PROJ_ROOT/src/bash/scripts/alert-issue-fold.py" plan "$F" "$F/none.json" "$NOW" "$F/issues.json")"
+[[ "$(jq '.actions | length' <<<"$p15")" == 0 && "$(jq '.skipped | length' <<<"$p15")" == 0 ]] &&
+  pass "15. an opener ts with a +02:00 offset is parsed: dated 9 days back, 0 actions, 0 skipped" || fail "15. offset ts: $p15"
+F2="$T/fold15b"; mkdir -p "$F2/opener"; echo '{}' >"$F2/issues.json"; echo $((NOW - 300)) >"$F2/since"
+jq --arg o "$OLDT" '.topics |= map(select(.task_id == $o))' "$F/alerts.json" >"$F2/alerts.json"
+printf '%s
+' '{"from":"c-001","ts":"2026-11-02T13:57:00+02:00","body":"**ALERT** fleet token surge: a-475 used 9M tokens in 1 h"}' >"$F2/opener/$OLDT.ndjson"
+p15="$(python3 "$PROJ_ROOT/src/bash/scripts/alert-issue-fold.py" plan "$F2" "$F2/none.json" "$NOW" "$F2/issues.json")"
+[[ "$(jq -c '[.actions[] | .op]' <<<"$p15")" == '["file"]' && "$(jq --arg o "alerts:$OLDT" '.state.seen[$o]' <<<"$p15")" == $((NOW - 180)) ]] &&
+  pass "15. a fresh opener at +02:00 (11:57Z) files, dated NOW-180" || fail "15. fresh offset: $p15"
+# an undated copy of the opener never masks the dated one (R7 N1)
+{ printf '%s\n' '{"from":"c-001","body":"**ALERT** fleet token surge: a-475 used 9M tokens in 1 h"}'; cat "$F/old.keep"; } >"$F/opener/$OLDT.ndjson"
+p15="$(python3 "$PROJ_ROOT/src/bash/scripts/alert-issue-fold.py" plan "$F" "$F/none.json" "$NOW" "$F/issues.json")"
+[[ "$(jq '.actions | length' <<<"$p15")" == 0 && "$(jq '.skipped | length' <<<"$p15")" == 0 ]] &&
+  pass "15. an undated copy of the opener sorts last: the 9-day-old dated opener still dates it (0 actions, 0 skipped)" ||
+  fail "15. undated copy: $p15"
+mv "$F/old.keep" "$F/opener/$OLDT.ndjson"
 # the control: a genuinely new alert, opened in the window, still files
 jq --arg n "$NEWT" '.topics += [{task_id: $n, subject: "**ALERT** deploy lag prd: v1.4.312 is 47 min behind master", last_ts: "2026-11-02T11:59:00Z"}]' \
   "$F/alerts.json" >"$F/a.json" && mv "$F/a.json" "$F/alerts.json"

@@ -127,7 +127,11 @@ def epoch(ts):
             )
         except ValueError:
             continue
-    raise ValueError("not a UTC time: %r" % ts)
+    # an RFC 3339 offset ("+02:00", the hub checks only that a ts is set)
+    d = datetime.fromisoformat(ts)
+    if d.tzinfo is None:
+        raise ValueError("no zone: %r" % ts)
+    return int(d.timestamp())
 
 
 def read(path):
@@ -159,7 +163,8 @@ def opener(src_dir, task_id, subject):
             continue
         if isinstance(m, dict):
             posts.append(m)
-    for m in sorted(posts, key=lambda m: str(m.get("ts", ""))):
+    # a post with no ts sorts last: it never masks a dated opener
+    for m in sorted(posts, key=lambda m: (not m.get("ts"), str(m.get("ts") or ""))):
         first = squash(str(m.get("body") or "").split("\n")[0])
         if want and first.startswith(want):
             return str(m.get("from") or ""), str(m.get("ts") or "")
@@ -194,9 +199,11 @@ def alerts_topics(raw, src_dir=None):
         if src_dir is not None:
             who, ts = opener(src_dir, t["task_id"], subj)
             try:
-                a["at"] = epoch(ts) if who else a["at"]
+                a["at"] = epoch(ts)
             except ValueError:
-                pass
+                # no opener, or one with no usable ts: never dated by last_ts,
+                # which a reply moved (fails closed, read again next tick)
+                who = ""
             if not who:
                 a["no"] = "unread"
             elif MEMBER.match(who):
@@ -407,7 +414,7 @@ def plan(src_dir, state_path, now, issues_path):
     skipped = []
     for a in no:
         if a["no"] == "unread":
-            why = "its opening post was not read: no sender, read again next tick"
+            why = "its opening post was not read: no sender or ts, read again next tick"
         else:
             # a member's post never turns into an alert: seen, not read again
             st["seen"][a["ref"]] = a["at"]

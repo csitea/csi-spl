@@ -128,7 +128,9 @@ of `ALERT_ISSUE_GCP_ENVS` runs by its own project key (SPL-5164):
   tick. Replies never count: the subject is always the opener's, and the
   alert is dated by the opener's post, never by the topic's `last_ts`,
   which any reply moves (SPL-7699: a status note in SPL-7195's 9-day-old
-  topic re-filed it as SPL-7699 on 2026-12-10). Each
+  topic re-filed it as SPL-7699 on 2026-12-10); an opener with no
+  usable ts (missing, junk, no zone; an RFC 3339 offset is read) counts as
+  not read. Each
   skipped topic is one `INFO #alerts topic <id> skipped: <why>` line. Why: on
   2026-12-05 the owner's "close any lane ... archive it" post in #alerts was
   filed as a prio 1 alert issue with a lane (SPL-7316, topic b622b060).

@@ -19,6 +19,8 @@
 #       per line) does not offer WANT: the wanted id, the list, what to do.
 #   spool_model_alert LINE FROM [TASK]
 #       one alert line (a blocker to the orchestrator), best effort.
+#   spool_agent_account_hash VENDOR
+#       the CLI login's account as sha256/8 of its address; exit 4 unread.
 #
 # Why: on 2026-12-11 one box's agy was signed in to an account that offers no
 # Neon; agy failed to resolve `--model gemini-4-neon-high` and ran its saved
@@ -115,4 +117,33 @@ spool_model_alert() {  # LINE FROM [TASK]
   local send
   send="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../scripts/spool-send.sh"
   bash "$send" --from "$2" --to orchestrator --kind blocker ${3:+--task "$3"} --body "$1" >/dev/null 2>&1 || true
+}
+
+# The signed-in account of VENDOR's CLI for the agent user, as the first 8
+# hex of the sha256 of its address (lower case, no newline): never the
+# address itself. agy: the "applyAuthResult: email=" line of its newest
+# started cli log that has one (the line c-001 hashed, msg 6123a7c7); claude:
+# .oauthAccount.emailAddress of <agent home>/.claude.json, read as the agent
+# user when the caller is not (the file is 0600). Exit 4: no reading (no
+# log line, no file, another vendor).
+spool_agent_account_hash() {  # VENDOR
+  local home a="" f
+  home="$(_mg_home)"
+  case "${1:-}" in
+    agy)
+      # newest START first, by name (cli-<yyyymmdd_hhmmss>.log): a seat
+      # started before a re-login still writes its old log, so mtime misleads
+      f="$(printf '%s\n' "$home/.gemini/antigravity-cli/log"/cli-*.log | sort -r | while read -r f; do
+             grep -q 'applyAuthResult: email=' "$f" 2>/dev/null && { echo "$f"; break; }; done)"
+      [ -n "$f" ] && a="$(grep -o 'applyAuthResult: email=[^ ,"]*' "$f" | tail -n1 | sed 's/.*email=//')" ;;
+    claude)
+      if [ -n "${SPOOL_AGENT_USER:-}" ] && [ "$SPOOL_AGENT_USER" != "$(id -un)" ] && declare -F spool_agent_exec >/dev/null; then
+        a="$(spool_agent_exec "jq -r '.oauthAccount.emailAddress // empty' $(printf '%q' "$home/.claude.json") 2>/dev/null")"
+      else
+        a="$(jq -r '.oauthAccount.emailAddress // empty' "$home/.claude.json" 2>/dev/null)"
+      fi ;;
+    *) return 4 ;;
+  esac
+  [ -n "$a" ] || return 4
+  printf '%s' "${a,,}" | sha256sum | cut -c1-8
 }

@@ -19,6 +19,10 @@
 #      the line recorded, one alert; CONTROL: Neon passes, nothing stopped; no
 #      call within the bound stops nothing; WANT "-" reads model.txt; a
 #      resumed log's calls before SINCE do not count
+#   7  the account hash: sha256/8 of the lower-cased address of the NEWEST
+#      START's cli log (by name: an older seat's log written later does not
+#      count), never the address; the agy model-list cache is thrown away
+#      when the hash changes, reused while it holds
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.inc.sh"
 t_sandbox
@@ -141,5 +145,27 @@ out="$(watch a-139 gemini-4-neon-high MODEL_WATCH_SINCE="$(date -d '2026-12-11T2
 eq "6. a resumed log: only the calls after SINCE count (exit 0)" "0 0" "$rc $(n stops)"
 out="$(watch a-139 gemini-4-neon-high)"; rc=$?
 eq "6. ...CONTROL: from 0 the old Hydrogen call decides (exit 3)" 3 "$rc"
+
+# --- 7. the account hash and the cache ---------------------------------------------
+LG="$H/.gemini/antigravity-cli/log"; mkdir -p "$LG"
+hash8() { printf '%s' "$1" | sha256sum | cut -c1-8; }
+printf 'x applyAuthResult: email=Old@Example.com, tier=a\n' >"$LG/cli-20261211_100000.log"
+printf 'x applyAuthResult: email=new@example.com, tier=a\n' >"$LG/cli-20261211_204300.log"
+touch -d '2026-12-11 20:00' "$LG/cli-20261211_204300.log"; touch "$LG/cli-20261211_100000.log"
+eq "7. the newest START's account, not the newest written log" "$(hash8 new@example.com)" "$(SPOOL_AGENT_HOME="$H" spool_agent_account_hash agy)"
+hasnt "7. ...never the address" "example.com" "$(SPOOL_AGENT_HOME="$H" spool_agent_account_hash agy)"
+SPOOL_AGENT_HOME="$T_TMP/nohome" spool_agent_account_hash agy >/dev/null; rc=$?
+eq "7. no log: rc 4" 4 "$rc"
+. "$T_FEAT/lib/agy-fallback.inc.sh"
+P="$T_TMP/probe"; mkdir -p "$P"
+printf '#!/usr/bin/env bash\necho x >>"%s"; printf "gemini-4-neon-high\\tN\\n"\n' "$T_TMP/mcalls" >"$T_TMP/bin/models"; chmod +x "$T_TMP/bin/models"
+mc() { [ -s "$T_TMP/mcalls" ] && wc -l <"$T_TMP/mcalls" | tr -d ' ' || echo 0; }
+rd() { SPOOL_AGENT_HOME="$H" SPOOL_AGY_PROBE_DIR="$P" SPOOL_AGY_MODELS_CMD="$T_TMP/bin/models" spool_agy_model_ids >/dev/null; }
+rd; rd
+eq "7. the list is read once, then reused under the same account" 1 "$(mc)"
+eq "7. ...its account is kept beside it" "$(hash8 new@example.com)" "$(cat "$P/agy-models.tsv.account")"
+printf 'x applyAuthResult: email=third@example.com\n' >"$LG/cli-20261211_220000.log"
+rd
+eq "7. another account: the cached list is thrown away and read again" 2 "$(mc)"
 
 t_done

@@ -835,3 +835,31 @@ Code: `lib/model-guard.inc.sh`, `scripts/model-call-watch.sh`,
 `scripts/restore-core.inc.sh`. Tests: `tests/test-model-guard.sh` (recorded
 transcripts in `tests/fixtures/model-guard`, no live CLI call) and
 `tests/test-spawn-window-model-fallback.sh`.
+
+### 11.3 A login that changes account, and the daily audit
+
+c-003 (msg `c982eabd`): an account change of a vendor login on a box is
+itself an alert, and a cached model list is thrown away when it happens.
+
+- `spool_agent_account_hash <vendor>` (`lib/model-guard.inc.sh`) reads the
+  signed-in account as the first 8 hex of the sha256 of its lower-cased
+  address, never the address. For agy it reads the `applyAuthResult:
+  email=` line of the newest **started** cli log, ordered by name: a seat
+  started before a re-login keeps writing its old log, so the newest
+  written log can name the old account. For claude it reads
+  `.oauthAccount.emailAddress` of the agent user's `.claude.json`. Other
+  vendors have no reader yet (exit 4).
+- agy's model-list and quota caches (`vendor-probe/agy-models.tsv`,
+  `agy-quota.tsv`) keep the hash they were read under in `<file>.account`.
+  A reading under another account is read again (`lib/agy-fallback.inc.sh`).
+- `cd csi-spl-orc && DRY_RUN=0 ./run -a do_spl_agent_model_audit`, daily
+  from cron (manifest row `agent-model-audit`, 06:17 box time), posts one
+  #alerts line when a login's account hash changed since the last run, or
+  when a seat's session log of the last 24 h holds calls of a model the cnf
+  does not name. The cnf names the `agent_model` default, every `by_kind`
+  cell and, for agy, the `agy_fallback` models. The calls are counted by
+  `scripts/model-audit.py`. Test: `csi-spl-orc/src/bash/tests/agent-model-audit.tst.sh`.
+
+Not yet covered (outside this lane, to file separately): the WUI's per-kind
+model values reaching a launch on the same path as the cnf (section 3.4,
+"not yet wired"), and a first-call reader for grok, mistral, qwen and codex.

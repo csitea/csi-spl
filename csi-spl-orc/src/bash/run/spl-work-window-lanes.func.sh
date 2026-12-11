@@ -35,6 +35,11 @@
 # @description             failed restore keeps the record, its tries
 # @description             counted; the 3rd failure sends ONE blocker to the
 # @description             orchestrator, and it is tried again each tick.
+# @description   OPEN    - a lane whose brief says `Blocker: <why>`
+# @description             (spl_ww_blocker, SPL-7709; owner msg 6ab8dfbf
+# @description             "The rule should be for non-blockers only") is
+# @description             never closed; a held one marked later is
+# @description             restored at the next tick.
 # @description   PAUSED  - a lane whose topic the owner paused (spec 179,
 # @description             spl_paused_lane_why) belongs to the pause: never
 # @description             closed here; its record is dropped unrestored.
@@ -127,6 +132,10 @@ spl_wwl_close_all() {  # NOW
     [[ -f "$SPOOL_ROOT/$id/lifetime/brief.md" ]] || continue
     c="$(spl_ww_class "$SPOOL_ROOT/$id/lifetime/brief.md" "" "")"
     [[ -n "$c" ]] && spl_ww_in "$c" "$1" || continue
+    if spl_ww_blocker "$SPOOL_ROOT/$id/lifetime/brief.md"; then
+      spl_wwl_log "$id" OPEN "blocker: class $c held by the $(spl_ww_label "$c"), not closed: its brief says Blocker: ${REPLY:0:200} (SPL-7709)"
+      continue
+    fi
     spl_wwl_close "$id" "$pid" "$pane" "$c" "$1"
   done < <(awk '!s[$1]++' <<<"$scan")
   return 0
@@ -177,7 +186,7 @@ spl_wwl_restore_all() {  # NOW
   while IFS= read -r id; do
     [[ -n "$id" ]] || continue
     c="$(spl_ww_rec "$SPOOL_ROOT/$id/lifetime/work-window-held" class)"
-    if [[ -z "$WWL_UNREAD" && -n "$c" ]] && spl_ww_in "$c" "$1"; then continue; fi
+    if [[ -z "$WWL_UNREAD" && -n "$c" ]] && spl_ww_in "$c" "$1" && ! spl_ww_blocker "$SPOOL_ROOT/$id/lifetime/brief.md"; then continue; fi
     spl_wwl_restore "$id" "$c" "$1"
   done < <(spl_wwl_records)
   return 0

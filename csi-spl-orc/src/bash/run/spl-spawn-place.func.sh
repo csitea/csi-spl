@@ -210,6 +210,13 @@
 # @description         of a held class are closed and restored on their own
 # @description         box (do_spl_work_window_lanes). The hourly refactor
 # @description         supply blocker is silent while refactor is held.
+# @description      BLOCKERS (SPL-7709; owner HUM-10, csitea 50e26cfe, msgs
+# @description         6ab8dfbf "The rule should be for non-blockers only" and
+# @description         ae03e77c "it gets prioritized"): a row whose brief says
+# @description         `Blocker: <why>` (spl_ww_blocker, marked _k) is never
+# @description         held by a work window ("OPEN blocker") and is picked
+# @description         ahead of the bands (3b, before the review seats; one
+# @description         bypass log line, WHY blocker).
 # @description      CATEGORY (spec 143 4.4, SPL-2790): before a launch (4a) the
 # @description         brief's "Kind:" and "Category: <path>" are recorded on
 # @description         the request (fleet_asks work_kind, category_path) for
@@ -424,7 +431,7 @@ spl_spawn_place_take_next() {  # HOLDER HEAD LINE
   local head="$2" rows="$3" n=1 rc
   while :; do
     rc=0
-    spl_spawn_place_take "$1" "$(jq -c 'del(._l, ._h)' <<<"$head")" || rc=$?
+    spl_spawn_place_take "$1" "$(jq -c 'del(._l, ._h, ._k)' <<<"$head")" || rc=$?
     (( rc == 10 && n < ${SPAWN_PLACE_HOLD_TRIES:-5} )) || return 0
     rows="$(jq -c --arg i "$(jq -r '.ask_id' <<<"$head")" '[.[] | select(._l and .ask_id != $i)]' <<<"$rows")"
     rows="$(spl_spawn_place_dark_hold "$rows")"
@@ -436,20 +443,23 @@ spl_spawn_place_take_next() {  # HOLDER HEAD LINE
 }
 
 # 2. Marks each row: _l = the placer can launch it (a placement and its brief
-# file here), _h = it was handed to the holder (<asks dir>/.place.handed, one
+# file here), _k = that brief marks a blocker (spl_ww_blocker), _h = it was handed to the holder (<asks dir>/.place.handed, one
 # ask_id per line, pruned to the rows still in line). The .place.wait lines of
 # asks no longer in the queue are pruned too (SPL-3138).
 spl_spawn_place_mark() {  # ROWS
-  local f id slug launchable=() handed=()
+  local f id slug launchable=() handed=() blockers=()
   spl_spawn_place_wait_keep queued "$(jq -r '.[].ask_id' <<<"$1")"
   f="$(spool_asks_dir)/.place.handed"
   while IFS=$'\t' read -r id slug; do
-    spl_spawn_place_brief_r "$slug"; [[ -n "$REPLY" ]] && launchable+=("$id")
+    spl_spawn_place_brief_r "$slug"; [[ -n "$REPLY" ]] || continue
+    launchable+=("$id")
+    spl_ww_blocker "$REPLY" && blockers+=("$id")
   done < <(jq -r '.[] | select((.placement // "") != "") | "\(.ask_id)\t\(.placement | sub("^[^:]*:"; ""))"' <<<"$1")
   [[ -r "$f" ]] && mapfile -t handed < <(grep -xF -f <(jq -r '.[].ask_id' <<<"$1") "$f" | sort -u)
   if { (( ${#handed[@]} == 0 )) || printf '%s\n' "${handed[@]}"; } >"$f.$$"; then mv -f "$f.$$" "$f"; else rm -f "$f.$$"; fi
   jq -c --argjson l "$(spl_spawn_place_json_ids "${launchable[@]}")" --argjson h "$(spl_spawn_place_json_ids "${handed[@]}")" \
-    '[.[] | .ask_id as $i | . + {_l: ($l | index($i) != null), _h: ($h | index($i) != null)}]' <<<"$1"
+    --argjson k "$(spl_spawn_place_json_ids "${blockers[@]}")" \
+    '[.[] | .ask_id as $i | . + {_l: ($l | index($i) != null), _h: ($h | index($i) != null), _k: ($k | index($i) != null)}]' <<<"$1"
 }
 
 # The arguments as a JSON array of strings.
@@ -600,8 +610,9 @@ spl_spawn_place_dispatch() {
 # 3b. The row the bands pick: a ci row, wherever it stands (the first queued
 # one of ROWS by position the placer can launch, SPL-1817), HEAD when it is ci
 # or flagged, at priority 1 (its own or its discussion's, SPL-5524) or dragged
-# (a rank_by, spec 153 3.22.8), a review seat on the owner's review-seat GO
-# next, or HEAD when the share cannot be read (the hub's order holds). The hub
+# (a rank_by, spec 153 3.22.8), a blocker (its brief's `Blocker: <why>`,
+# _k, SPL-7709: "it gets prioritized") next, a review seat on the owner's
+# review-seat GO next, or HEAD when the share cannot be read (the hub's order holds). The hub
 # orders by priority first, so a ci row on an unset discussion sits behind
 # every priority 1 or 2 row. The share goes to jq as a file, never argv: its
 # bypass list is over one argument's 128 KiB (171 KB on sat 2026-10-29,
@@ -624,6 +635,12 @@ spl_spawn_place_band() {  # HEAD ROWS [HOLDER]
     do_log "INFO dragged head: ask $(jq -r '"\(.ask_id[0:8]) (\(.class // "") \(.placement // ""), dragged by \(.rank_by))"' <<<"$1") is placed first, ahead of the bands (spec 153 3.22.8)" >&2
     spl_spawn_place_bypass_note "drag:$(jq -r '.rank_by' <<<"$1")" "$1" "${3:-}"
     printf '%s' "$1"; return 0
+  fi
+  pick="$(jq -c '[.[] | select(.state == "queued" and ._k == true and ._l != false)] | sort_by(.position) | .[0] // empty' <<<"$2")"
+  if [[ -n "$pick" ]]; then
+    do_log "INFO blocker pick: ask $(jq -r '"\(.ask_id[0:8]) (\(.class // "")+blocker \(.placement // ""), queue position \(.position))"' <<<"$pick") is placed first, ahead of the bands (SPL-7709)" >&2
+    spl_spawn_place_bypass_note blocker "$pick" "${3:-}"
+    printf '%s' "$pick"; return 0
   fi
   pick="$(spl_spawn_place_seat "$2")"
   if [[ -n "$pick" ]]; then
@@ -840,7 +857,7 @@ spl_spawn_place_seat_take() {  # HOLDER ROWS WHY
   pick="$(spl_spawn_place_seat_past "$(jq -r '.placement' <<<"$seat")" "$3" "$box")" || return 1
   [[ -z "$box" ]] || seat="$(jq -c --arg b "$pick" '._b = $b' <<<"$seat")"
   do_log "INFO review seat past the CPU overflow hold: ask $(jq -r '.ask_id[0:8]' <<<"$seat") launches on the review seats' overflow mark $(spl_spawn_place_seat_overflow)% (pick $pick); every other row holds: $3"
-  spl_spawn_place_take "$1" "$(jq -c 'del(._l, ._h)' <<<"$seat")" || :
+  spl_spawn_place_take "$1" "$(jq -c 'del(._l, ._h, ._k)' <<<"$seat")" || :
   return 0
 }
 

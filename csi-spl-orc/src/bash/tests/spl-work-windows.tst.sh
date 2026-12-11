@@ -63,6 +63,17 @@
 #   6. a new session's seed (rotation and restart) of a lane of a held class
 #      carries the held note; none at 20:00, on Sat or for bug / feature; an
 #      unreadable table: none and ONE WARN; RED CONTROL: the hook dropped
+#   7. blockers (SPL-7709; owner HUM-10, csitea 50e26cfe, msgs bef455a4,
+#      6ab8dfbf "The rule should be for non-blockers only", ae03e77c "it gets
+#      prioritized"): at Tue 08:00 a refactor lane whose brief says
+#      `Blocker: <why>` stays open ("OPEN blocker" in lanes.log), the same
+#      lane without it is closed (control); a held lane marked a blocker
+#      later is restored inside the window; the placer's line keeps a
+#      queued Blocker: refactor row at 08:00 while the plain refactor row
+#      holds; the band pick takes the Blocker: refactor row (queue
+#      position 3) first, Sat and Tue 08:00, one bypass log line (WHY
+#      blocker); without the line the band takes the bug row (control); a
+#      blocker lane's new session gets no held note
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -499,6 +510,43 @@ for k in rotate restart; do
   [[ "$(noted "$s")" == 0 && "$w" == 1 ]] && pass "6 $k seed, a table that cannot be read: no note (fail-open) and ONE WARN" ||
     fail "6 $k seed unreadable: $(noted "$s") note(s), $w WARN(s): $(cat "$T/sd/err")"
 done
+
+# 7. blockers (SPL-7709) ---------------------------------------------------------------------
+reset_l
+lane c-110 "the lane cap (SPL-7641)" refactor; printf 'Blocker: SPL-7641 lane cap holds every lane\n\n## Do\n' >>"$L/spool/c-110/lifetime/brief.md"
+lane c-111 "the lane cap (SPL-7641)" refactor
+printf 'c-110 claude 1110 4000 %%110\nc-111 claude 1111 4000 %%111\n' >"$L/scan-b"
+out="$(tick 2026-12-01T07:00Z WORK_WINDOW_LANES_SCAN_CMD="cat $L/scan-b")"
+if [[ "$(held c-110 c-111)" == c-111 ]] && ! grep -q '^c-110 ' "$L/stop.log" &&
+   grep -q "c-110 OPEN blocker: class refactor held by the $LR, not closed: its brief says Blocker: SPL-7641 lane cap holds every lane (SPL-7709)" "$L/spool/dispatch/work-window/lanes.log"; then
+  pass "7 Tue 08:00: the refactor lane with Blocker: stays open (OPEN blocker logged), the same lane without it is closed (control)"
+else fail "7 blocker lane: held '$(held c-110 c-111)', stops '$(cat "$L/stop.log" 2>/dev/null)': $out"; fi
+printf 'Blocker: marked by the owner after the close\n' >>"$L/spool/c-111/lifetime/brief.md"
+out="$(tick 2026-12-01T08:00Z WORK_WINDOW_LANES_SCAN_CMD="cat $L/scan-b")"
+[[ -z "$(held c-110 c-111)" && "$(cat "$L/restore.log" 2>/dev/null)" == c-111 ]] &&
+  pass "7 Tue 09:00: the held lane marked a blocker later is restored inside its window" || fail "7 restore marked: held '$(held c-110 c-111)', restores '$(cat "$L/restore.log" 2>/dev/null)': $out"
+a="$(noted "$(seed rotate 2026-12-01T13:47Z "x" $'refactor\nBlocker: SPL-7641 lane cap')")"
+b="$(noted "$(seed restart 2026-12-01T13:47Z "x" $'refactor\nBlocker: SPL-7641 lane cap')")"
+[[ "$a$b" == 00 ]] && pass "7 Tue 14:47 CET: a blocker lane's rotation and restart seeds carry no held note" || fail "7 blocker seeds: $a $b note(s)"
+printf '# Lane brief: lane cap\nClass: refactor\nBlocker: SPL-7641 lane cap holds every lane\n' >"$T/briefs/c002-blk-refactor.md"
+printf '# Lane brief: lane cap\nClass: refactor\n' >"$T/briefs/c002-plain-refactor.md"
+jq -n -c '[{ask_id: "f1", state: "queued", class: "feature", position: 1, queue_len: 3},
+           {ask_id: "r1", state: "queued", class: "bug", placement: "claude:c002-bug-perf-round-counters", position: 2, queue_len: 3},
+           {ask_id: "k1", state: "queued", class: "refactor", placement: "claude:c002-blk-refactor", position: 3, queue_len: 3}]' >"$T/rows-k.json"
+jq '.[2].placement = "claude:c002-plain-refactor"' "$T/rows-k.json" >"$T/rows-p.json"
+jq -n -c '[{ask_id: "r0", state: "queued", class: "refactor", placement: "claude:c002-plain-refactor", position: 1},
+           {ask_id: "k1", state: "queued", class: "refactor", placement: "claude:c002-blk-refactor", position: 2},
+           {ask_id: "b1", state: "queued", class: "bug", position: 3}]' >"$T/rows-h.json"
+got="$(line 2026-12-01T07:00Z ROWS="$T/rows-h.json")"
+[[ "$got" == "k1 b1" && -z "$(waitline k1)" && -n "$(waitline r0)" ]] && grep -q "OPEN blocker: ask k1 (refactor) is not held by the $LR" "$T/asks/log" &&
+  pass "7 Tue 08:00: the placer keeps the queued Blocker: refactor row in line (OPEN blocker), the plain refactor row holds" || fail "7 hold: line '$got', log $(cat "$T/asks/log")"
+band() { run "$1" 'r="$(spl_spawn_place_mark "$(cat "$ROWS")" 2>/dev/null)"; r="$(spl_spawn_place_work_window_hold "$r" 2>/dev/null)"
+  spl_spawn_place_band "$(jq -c ".[0]" <<<"$r")" "$r" c-002@sat 2>"$SPOOL_ASKS_DIR/log" | jq -r .ask_id' "${@:2}"; }
+rm -f "$T/asks/bypass.tsv"
+a="$(band 2026-12-05T11:00Z ROWS="$T/rows-k.json")"; b="$(band 2026-12-01T07:00Z ROWS="$T/rows-k.json")"; c="$(band 2026-12-05T11:00Z ROWS="$T/rows-p.json")"
+if [[ "$a $b $c" == "k1 k1 r1" ]] && [[ "$(awk -F'\t' '$2 == "k1" && $3 == "blocker"' "$T/asks/bypass.tsv" | wc -l)" == 1 ]]; then
+  pass "7 the band pick takes the Blocker: refactor row (position 3) first on Sat and at Tue 08:00, one bypass log line (blocker); without the line the band takes the bug row (control)"
+else fail "7 band: Sat '$a', Tue 08:00 '$b', control '$c', bypass $(cat "$T/asks/bypass.tsv" 2>/dev/null)"; fi
 
 echo
 ((fails == 0)) && { echo "spl-work-windows: all passed"; exit 0; }

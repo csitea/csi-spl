@@ -22,6 +22,9 @@
 #      9af22344e baseline (a golden sha256); the 3rd arg [window start]
 #      keeps only lanes in [S, E)
 #      and prints window_start; a start after the end is refused
+#  10. Blocker: (SPL-7709): `Blocker: <why>` and bold `**Blocker:** <why>`
+#      pass; an empty `Blocker:` is refused and named; a Blocker: line below
+#      the first "## " heading is not a header line (passes)
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -161,6 +164,20 @@ out="$(SPAWN_DIR="$T/spawn" python3 -I "$T/j/join.py" "$T/raw" 2026-11-24T11:25:
   pass "9. join.py [S, E): 2 lanes of 4, window_start printed, labels skipped" || fail "9. 3-arg rc $rc" "$out"
 out="$(SPAWN_DIR="$T/spawn" python3 -I "$T/j/join.py" "$T/raw" 2026-11-24T11:25:00Z 2026-12-01 2>&1)"; rc=$?
 [[ $rc != 0 ]] && has "9. a start after the end is refused" "window start must be ISO UTC" "$out" || fail "9. bad start rc $rc" "$out"
+
+# 10. Blocker: (SPL-7709)
+brief blk "$FULL"$'\nBlocker: SPL-7641 lane cap holds every lane'
+out="$(run_chk BRIEF_FILE="$T/briefs/blk.md")"; rc=$?
+[[ $rc == 0 ]] && has "10. Blocker: <why> passes" "OK brief" "$out" || fail "10. Blocker: <why> rc $rc" "$out"
+brief blkb "$(sed 's/^Kind: alpha$/Kind: alpha\n**Blocker:** throughput/' <<<"$FULL")"
+out="$(run_chk BRIEF_FILE="$T/briefs/blkb.md")"; rc=$?
+[[ $rc == 0 ]] && has "10. bold **Blocker:** <why> passes" "OK brief" "$out" || fail "10. bold Blocker rc $rc" "$out"
+brief blke "$(sed 's/^Kind: alpha$/Kind: alpha\nBlocker:  /' <<<"$FULL")"
+out="$(run_chk BRIEF_FILE="$T/briefs/blke.md")"; rc=$?
+[[ $rc == 1 ]] && has "10. an empty Blocker: is refused" "Blocker: empty (want 'Blocker: <why>'" "$out" || fail "10. empty Blocker rc $rc" "$out"
+brief blkd "$FULL"$'\n\n## Notes\nBlocker:'
+out="$(run_chk BRIEF_FILE="$T/briefs/blkd.md")"; rc=$?
+[[ $rc == 0 ]] && has "10. an empty Blocker: below the first ## heading is no header line" "OK brief" "$out" || fail "10. body Blocker rc $rc" "$out"
 
 echo
 [ "$fails" -eq 0 ] && { echo "ALL PASS"; exit 0; } || { echo "$fails FAILED"; exit 1; }

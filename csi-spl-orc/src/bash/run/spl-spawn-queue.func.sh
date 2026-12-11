@@ -15,7 +15,8 @@
 # @description the placer took it), PRIO (the priority 1..5 of the discussion
 # @description it works for, 3 without one; spec 150 B9, "-" from a hub that
 # @description sends none), its CLASS (rdb 0195, SPL-1817; "+urgent" /
-# @description "+bypass" when flagged), the ask, the sender, its age, how long
+# @description "+bypass" when flagged, "+blocker" when its brief says
+# @description `Blocker: <why>`, SPL-7709), the ask, the sender, its age, how long
 # @description it has been in line, the placement and the summary; then one
 # @description line with the live share per class against the bands
 # @description (do_spl_spawn_share; the rule: fleet-rules-index.md). A queued
@@ -63,13 +64,14 @@ do_spl_spawn_queue() {
   fi
   # -c 1000: util-linux 2.39 column (ubuntu-latest) drops every column past
   # 80 characters when stdout is no tty, so a pipe or a CI log lost SUMMARY.
-  jq -r '
+  jq -r --argjson k "$(spl_spawn_q_blockers "$rows")" '
     def cut($n): if length > $n then .[0:$n-1] + "~" else . end;
     def dur: if . == null then "-" elif . < 3600 then "\(. / 60 | floor)m" elif . < 172800 then "\(. / 3600 | floor)h" else "\(. / 86400 | floor)d" end;
     (["POS", "PRIO", "CLASS", "ASK", "FROM", "AGE", "IN LINE", "PLACEMENT", "TOPIC", "SUMMARY"] | @tsv),
     (.[] | [ (if .state == "acked" then "placing" else "\(.position)/\(.queue_len)" end),
              (.priority // null | if type == "number" and . >= 1 and . <= 5 then tostring else "-" end),
-             ((.class // "" | if . == "" then "?" else . end) + (if (.flag // "") != "" then "+" + .flag else "" end)), .ask_id[0:8], .from,
+             ((.class // "" | if . == "" then "?" else . end) + (if (.flag // "") != "" then "+" + .flag else "" end)
+              + (.ask_id as $i | if $k | index($i) then "+blocker" else "" end)), .ask_id[0:8], .from,
              (.age_s | dur), (.wait_s | dur), (.placement // "" | if . == "" then "-" else . end),
              (.topic | cut(12)), (.summary | cut(70)) ] | @tsv)' <<<"$rows" | column -t -s $'\t' -c 1000
   spl_spawn_q_waits "$rows"
@@ -83,6 +85,19 @@ do_spl_spawn_queue() {
     else do_log "WARN the live share could not be read (hub or lane map)"
     fi
   fi
+}
+
+# The ask ids of ROWS whose placement brief says `Blocker: <why>`
+# (spl_ww_blocker, SPL-7709), a JSON array; [] when none can be read.
+spl_spawn_q_blockers() {  # ROWS
+  local id slug ids=()
+  declare -F spl_spawn_place_brief_r >/dev/null || source "$PROJ_PATH/src/bash/run/spl-spawn-place.func.sh"
+  while IFS=$'\t' read -r id slug; do
+    spl_spawn_place_brief_r "$slug"
+    [[ -n "$REPLY" ]] && spl_ww_blocker "$REPLY" && ids+=("$id")
+  done < <(jq -r '.[] | select((.placement // "") != "") | "\(.ask_id)\t\(.placement | sub("^[^:]*:"; ""))"' <<<"$1")
+  (( ${#ids[@]} )) || { printf '[]'; return 0; }
+  printf '%s\n' "${ids[@]}" | jq -R -s -c 'split("\n") | map(select(. != ""))'
 }
 
 # One "WAIT <ask8> <why> (as of HH:MMZ, held Nm ago)" line per queued ask in

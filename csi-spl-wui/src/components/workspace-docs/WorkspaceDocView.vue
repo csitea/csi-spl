@@ -140,7 +140,8 @@
               @blur="commit(it, 'title', ($event.target as HTMLTextAreaElement).value.replace(/\s+/g, ' ').trim())"
             />
           </h3>
-          <!-- a paragraph with text, read: its text runs rendered as markdown and its figures; a click, Enter or focus edits the raw text -->
+          <!-- a paragraph with text, read: its text runs rendered as markdown and its figures; a click, Enter or focus edits the raw text
+               (on a phone a double tap: one tap reads, SPL-7706) -->
           <div
             v-if="paras.get(it.id) && !paraEditing.has(it.id)"
             class="wsdoc__para"
@@ -148,9 +149,10 @@
             tabindex="0"
             role="group"
             :aria-label="t('ws_doctree.edit_body') + ' ' + it.outline"
-            @click="onCodeTool($event) || editPara(it.id)"
+            @pointerdown="tapEdit.down"
+            @click="onCodeTool($event) || (tapEdit.clickEdits($event, it.id) && editPara(it.id))"
             @keydown.enter.self.prevent="editPara(it.id)"
-            @focus.self="editPara(it.id)"
+            @focus.self="tapEdit.focusEdits() && editPara(it.id)"
           >
             <template v-for="(r, i) in paras.get(it.id)" :key="i">
               <MdRun v-if="r.kind === 'text'" :text="r.text" />
@@ -237,7 +239,7 @@
           <p v-if="links(it.body).length" class="wsdoc__links" data-test="ws-doc-links">
             <a v-for="(u, i) in links(it.body)" :key="i" :href="u" target="_blank" rel="noopener noreferrer">{{ u }}</a>
           </p>
-          <!-- a section code block (attrs.src), read: CodeBlock with copy and syntax highlighting; click, Enter or focus edits -->
+          <!-- a section code block (attrs.src), read: CodeBlock with copy and syntax highlighting; click, Enter or focus edits (a phone: double tap) -->
           <div
             v-if="attr(it, 'src') && !codeEditing.has(it.id)"
             class="wsdoc__src-view"
@@ -245,9 +247,10 @@
             tabindex="0"
             role="group"
             :aria-label="t('ws_doctree.edit_code') + ' ' + it.outline"
-            @click="onCodeTool($event) || editCode(it.id)"
+            @pointerdown="tapEdit.down"
+            @click="onCodeTool($event) || (tapEdit.clickEdits($event, it.id) && editCode(it.id))"
             @keydown.enter.self.prevent="editCode(it.id)"
-            @focus.self="editCode(it.id)"
+            @focus.self="tapEdit.focusEdits() && editCode(it.id)"
           >
             <CodeBlock :text="attr(it, 'src')" :lang="attr(it, 'lang')" />
           </div>
@@ -373,6 +376,7 @@ import { branchOf as branchIn } from './-doc-outline'
 import type { DocBg } from './-doc-background'
 import { anchorOf } from './-doc-anchor'
 import { onCodeTool, scrollToNextStep } from './-doc-next-step'
+import { useTapToEdit } from './-doc-tap-edit'
 import { useDocHeadBar } from './-doc-headbar'
 import { useDocInsert } from '~/composables/useDocInsert'
 import { useDocPictures } from '~/composables/useDocPictures'
@@ -408,6 +412,8 @@ const menu = ref<{ x: number, y: number, item: DocItem } | null>(null)
 /* the paragraph in focus (its Insert picture control shows) */
 const paraFocus = ref('')
 const { fieldSizing, paraOpen, codeOpen, paraEditing, codeEditing, grow, growAll, textOf, revert, editPara, editCode, openField, insertTable, insertQuote } = useDocInsert(rootEl)
+/* a finger reads a paragraph or code block; a double tap edits it (SPL-7706) */
+const tapEdit = useTapToEdit()
 const doomed = ref<DocItem | null>(null)
 /* the bar's one status line: an unknown anchor, a copied link */
 const status = ref('')
@@ -899,6 +905,8 @@ defineExpose({ exportDoc, empty, say })
 @media (pointer: coarse) {
   .wsdoc__tool--label { height: var(--tap); }
   .wsdoc__pic .wsdoc__caption { min-height: var(--tap); }
+  /* the double tap that edits never zooms (SPL-7706) */
+  .wsdoc__para, .wsdoc__src-view { touch-action: manipulation; }
 }
 .wsdoc__doctitle[contenteditable]:focus { outline: 1px solid var(--color-border-strong); outline-offset: 2px; border-radius: var(--radius-sm); }
 

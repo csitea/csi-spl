@@ -15,6 +15,11 @@
 // - a broken block shows "could not be drawn", Graphviz's error text and the
 //   source, never a blank;
 // - no CSP violation on the page.
+// - SPL-7706 (owner HUM-10, msg 8ef72b3c, "Does not work on mobile"): at
+//   390x844 with touch the read view draws the diagram too, one tap on it
+//   leaves it drawn (no editor, no source box) and a double tap edits; on
+//   desktop a mouse click still edits at once.
+//   Red on master 7084255f9: one tap opens the source box.
 // - CONTROL: the same bundle with the worker rule left out (the worker under
 //   the pages' policy): the valid block cannot be drawn (WebAssembly refused)
 //   and shows its source and an error, so the worker's own policy is what
@@ -31,7 +36,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs
 import { tmpdir } from 'node:os'
 import { dirname, extname, join, normalize } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { CHROME_LAUNCH_ARGS } from './lib/viewport.mjs'
+import { CHROME_LAUNCH_ARGS, applyViewport } from './lib/viewport.mjs'
 
 const WUI = join(dirname(fileURLToPath(import.meta.url)), '../..')
 const REPO = join(WUI, '..')
@@ -48,6 +53,7 @@ const ok = (name, pass, ev) => {
 
 const VALID = 'digraph G {\n  plan -> build -> ship\n  build -> test\n}'
 const BROKEN = 'digraph G {\n  a -> -> b\n'
+const PHONE = { width: 390, height: 844, isMobile: true, hasTouch: true }
 
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css',
@@ -120,8 +126,9 @@ async function launch() {
   throw new Error('puppeteer-core not resolvable: set PUPPETEER_CORE')
 }
 
-async function page(browser, base) {
+async function page(browser, base, vp) {
   const p = await browser.newPage()
+  if (vp) await p.setViewport({ ...vp, deviceScaleFactor: 1 })
   const workers = []
   p.on('request', (r) => { if (/graphviz-worker/.test(r.url())) workers.push(r.url()) })
   await p.evaluateOnNewDocument(() => {
@@ -133,6 +140,7 @@ async function page(browser, base) {
   })
   await p.goto(`${base}/workspace/docs`, { waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
   await p.waitForFunction(() => typeof window.__wsDocTreeCall === 'function', { timeout: NAV_TIMEOUT })
+  if (vp) await applyViewport(p, vp)
   return { p, workers }
 }
 
@@ -161,6 +169,15 @@ const settled = (p, n) => p.waitForFunction((n) => {
   const all = [...document.querySelectorAll('[data-test=qto-dot]')]
   return all.length >= n && all.every((e) => e.dataset.state !== 'loading')
 }, { timeout: STEP }, n).then(() => true, () => false)
+
+/* the click handler and its nextTick have run: two frames after the input */
+const frames = (p) => p.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
+/* the section's read paragraph is shown (not its source box) with a drawn diagram */
+const readDrawn = (p) => p.evaluate(() => ({
+  read: Boolean(document.querySelector('[data-test=ws-doc-para] [data-test=qto-dot] svg')),
+  editing: Boolean(document.querySelector('[data-test=ws-doc-text]:not(.wsdoc__body--closed)')),
+  focus: document.activeElement?.getAttribute('data-test') ?? '',
+}))
 
 const dots = (p) => p.$$eval('[data-test=qto-dot]', (els) => els.map((e) => {
   const svg = e.querySelector('svg')
@@ -220,6 +237,34 @@ try {
     ok('the worker was fetched once', workers.length === 1, workers)
     const violations = await p.evaluate(() => window.__cspViolations)
     ok('no CSP violation on the page', violations.length === 0, violations)
+    await p.click('[data-test=ws-doc-para] [data-test=qto-dot] svg')
+    await p.waitForSelector('[data-test=ws-doc-text]:focus', { timeout: STEP }).catch(() => {})
+    const desk = await readDrawn(p)
+    ok('desktop: a mouse click on the diagram still opens its text for editing', desk.focus === 'ws-doc-text' && !desk.read, desk)
+    await p.close()
+  }
+  {
+    const { p, workers } = await page(browser, base, PHONE)
+    await openDoc(p, base, 'E2E phone diagram', ['Flow:\n\n```dot\n' + VALID + '\n```'])
+    ok('phone 390x844: the block settles', await settled(p, 1))
+    const [d] = await dots(p)
+    ok('phone 390x844: the read view draws the diagram as on desktop',
+      d?.state === 'ok' && /\bqto-diagram\b/.test(d.cls) && ['plan', 'build', 'ship', 'test'].every((n) => d.nodes.includes(n)), d)
+    ok('phone 390x844: the Graphviz worker was fetched once', workers.length === 1, workers)
+    const box = await (await p.$('[data-test=ws-doc-para] [data-test=qto-dot] svg')).boundingBox()
+    const tap = () => p.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2)
+    await tap()
+    await frames(p)
+    const one = await readDrawn(p)
+    ok('phone 390x844: one tap on the diagram leaves it drawn (no editor, no source box)', one.read && !one.editing && one.focus !== 'ws-doc-text', one)
+    /* two quick taps on the same spot: a double tap, whether the first pairs with the tap above or not */
+    if (one.read) {
+      await tap()
+      await tap()
+    }
+    await p.waitForSelector('[data-test=ws-doc-text]:focus', { timeout: STEP }).catch(() => {})
+    const two = await readDrawn(p)
+    ok('phone 390x844: a double tap opens the text for editing', two.focus === 'ws-doc-text' && !two.read, two)
     await p.close()
   }
   {

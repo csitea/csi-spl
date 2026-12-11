@@ -34,8 +34,8 @@ describe('Qto doc view code block wiring', () => {
   })
 
   it('clicking CodeBlock tool buttons in read mode does not switch paragraph or section code into edit mode', () => {
-    assert.match(view, /data-test="ws-doc-para"[\s\S]*?@click="onCodeTool\(\$event\) \|\| editPara\(it\.id\)"/)
-    assert.match(view, /data-test="ws-doc-src-view"[\s\S]*?@click="onCodeTool\(\$event\) \|\| editCode\(it\.id\)"/)
+    assert.match(view, /data-test="ws-doc-para"[\s\S]*?@click="onCodeTool\(\$event\) \|\| \(tapEdit\.clickEdits\(\$event, it\.id\) && editPara\(it\.id\)\)"/)
+    assert.match(view, /data-test="ws-doc-src-view"[\s\S]*?@click="onCodeTool\(\$event\) \|\| \(tapEdit\.clickEdits\(\$event, it\.id\) && editCode\(it\.id\)\)"/)
     assert.match(view, /data-test="ws-doc-src"[\s\S]*?@blur="leaveCode\(it,\s*\(\$event\.target as HTMLTextAreaElement\)\.value\)"/)
     assert.match(insert, /const codeEditing = reactive\(new Set<string>\(\)\)/)
   })

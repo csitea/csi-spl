@@ -6,7 +6,8 @@
 # @description csi-spl-doc/doc/md/lane-issue-and-docs.md.
 # @description   LANE_ISSUE_OP=place (the spawn path, spawn-core.inc.sh): link the
 # @description     brief's `Issue: <KEY>` (or LANE_ISSUE_KEY) to the lane: status
-# @description     wip, assignee the lane, a comment; no key: create the issue,
+# @description     wip, assignee the lane (kept when the brief says Issue-Role: shared
+# @description     or another live agent holds it, SPL-7723), a comment; no key: create the issue,
 # @description     title = the brief's heading, description = its text up to
 # @description     the first `## ` + the topic link, under the spec 135 section
 # @description     7.1 card (`## Source` + `## Restart`, owner Q4A); the key is

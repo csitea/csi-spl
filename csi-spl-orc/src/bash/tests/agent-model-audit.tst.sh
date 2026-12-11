@@ -1,0 +1,93 @@
+#!/usr/bin/env bash
+#------------------------------------------------------------------------------
+# Purpose: do_spl_agent_model_audit (spec 184 section 11, SPL-7759) on RECORDED
+# agy transcripts (spawn-agents/tests/fixtures/model-guard) and fake cli logs
+# under a fixture agent home, with a stub #alerts post (MODEL_AUDIT_CMD
+# appends the text to a file). No agy, no claude, no hub:
+#   1. a seat whose log ran Hydrogen while the cnf names Neon: ONE post naming
+#      the seat, the model and the calls; the Neon seat is not named
+#   2. DRY_RUN=1 (the default) prints the line, posts nothing, writes no state
+#   3. the agy login: the first run records the account hash, a changed
+#      account posts one line with both hashes (never the address), the same
+#      account again posts nothing
+#   4. a cnf that names no agy model checks no calls
+#   5. the agy_fallback models count as named (a fallback seat is no alarm)
+#   6. the manifest row agent-model-audit runs the cron script once a day
+#   RED CONTROL: case 1 with the cnf naming Hydrogen names the Neon seat and
+#   not the Hydrogen one, so the seat line is the cnf comparison's doing.
+#------------------------------------------------------------------------------
+set -uo pipefail
+TEST_DIR=$(cd "$(dirname "$0")" && pwd)
+source "$TEST_DIR/test-lib.inc.sh"
+fails=0
+FX="$PROJ_ROOT/src/bash/features/spawn-agents/tests/fixtures/model-guard"
+H="$T/home"; B="$H/.gemini/antigravity-cli/brain"; LOGS="$H/.gemini/antigravity-cli/log"
+mkdir -p "$T/spool" "$LOGS"
+for c in 136 137; do mkdir -p "$B/conv-$c/.system_generated/logs"; done
+cp "$FX/agy-hydrogen.transcript.jsonl" "$B/conv-136/.system_generated/logs/transcript.jsonl"
+cp "$FX/agy-neon.transcript.jsonl" "$B/conv-137/.system_generated/logs/transcript.jsonl"
+printf '#!/bin/sh\ncat >>%q\necho >>%q\n' "$T/posts" "$T/posts" >"$T/post-ok"; chmod +x "$T/post-ok"
+cnf() {  # AGY-DEFAULT [FALLBACK-MODEL]
+  printf 'env:\n  box:\n    agent_model:\n      default: { claude: "", agy: "%s" }\n      by_kind: {}\n    agent_split:\n      agy_fallback:\n        models: [%s]\n' \
+    "$1" "${2:-}" >"$T/cnf.yaml"
+}
+login() {  # ADDRESS STAMP: a cli log of a start at STAMP whose auth names ADDRESS
+  printf 'I1211 20:43:40.1 1 auth.go:1] applyAuthResult: email=%s, tier=x\n' "$1" >"$LOGS/cli-$2.log"
+}
+hash8() { printf '%s' "$1" | sha256sum | cut -c1-8; }
+run() {
+  SNIPPET='do_spl_agent_model_audit' IN_ORC_RUN='spl-agent-model-audit' in_orc SPOOL_ROOT="$T/spool" SPOOL_LIVE_OK=1 \
+    SPOOL_AGENT_USER="$(id -un)" SPOOL_AGENT_HOME="$H" SPOOL_AGENT_MODEL_CNF="$T/cnf.yaml" SPOOL_BOX_TAG=box-a \
+    MODEL_AUDIT_CMD="$T/post-ok" MODEL_AUDIT_STATE="$T/st.tsv" MODEL_AUDIT_VENDORS=agy MODEL_AUDIT_HOURS=9999 "$@" 2>&1
+}
+n() { [ -s "$T/posts" ] && grep -c 'ran ' "$T/posts" || echo 0; }
+
+# 1
+cnf gemini-4-neon-high
+out="$(run DRY_RUN=0)"
+grep -q 'a-136 (agy) ran gemini-4-hydrogen-high x2; the cnf names gemini-4-neon-high' "$T/posts" 2>/dev/null &&
+  pass "1. the Hydrogen seat is named, with its calls" || fail "1. Hydrogen seat ($out; $(cat "$T/posts" 2>/dev/null))"
+! grep -q 'a-137' "$T/posts" 2>/dev/null && pass "1. the Neon seat is not named" || fail "1. a-137 named"
+[ "$(n)" = 1 ] && pass "1. one seat line" || fail "1. seat lines: $(n)"
+# RED CONTROL
+: >"$T/posts"; cnf gemini-4-hydrogen-high
+out="$(run DRY_RUN=0)"
+! grep -q 'a-136' "$T/posts" && grep -q 'a-137 (agy) ran gemini-4-neon-high' "$T/posts" &&
+  pass "RED CONTROL: the cnf naming Hydrogen: a-136 is not named, a-137 is" || fail "RED CONTROL ($(cat "$T/posts"))"
+
+# 2
+: >"$T/posts"; rm -f "$T/st.tsv"; cnf gemini-4-neon-high
+out="$(run)"
+grep -q '^PLAN post in #alerts: a-136 (agy) ran gemini-4-hydrogen-high x2' <<<"$out" && [ ! -s "$T/posts" ] && [ ! -e "$T/st.tsv" ] &&
+  pass "2. a dry run prints, posts nothing, writes no state" || fail "2. dry run ($out)"
+
+# 3
+rm -rf "$B"; mkdir -p "$B"; : >"$T/posts"
+login First.User@example.com 20261211_100000
+out="$(run DRY_RUN=0)"
+grep -qx "agy	$(hash8 first.user@example.com)" "$T/st.tsv" 2>/dev/null && [ ! -s "$T/posts" ] &&
+  pass "3. the first run records the account hash (lower-cased), posts nothing" || fail "3. first run ($out; $(cat "$T/st.tsv" 2>/dev/null))"
+login other@example.com 20261211_204300
+out="$(run DRY_RUN=0)"
+grep -q "box-a: the agy login changed account ($(hash8 first.user@example.com) -> $(hash8 other@example.com), sha256/8)" "$T/posts" 2>/dev/null &&
+  ! grep -q '@example.com' "$T/posts" && pass "3. an account change posts both hashes, never the address" || fail "3. change ($out; $(cat "$T/posts" 2>/dev/null))"
+: >"$T/posts"; out="$(run DRY_RUN=0)"
+[ ! -s "$T/posts" ] && pass "3. the same account again posts nothing" || fail "3. repeat ($(cat "$T/posts"))"
+
+# 4 + 5
+mkdir -p "$B/conv-136/.system_generated/logs"
+cp "$FX/agy-hydrogen.transcript.jsonl" "$B/conv-136/.system_generated/logs/transcript.jsonl"
+: >"$T/posts"; cnf ""
+out="$(run DRY_RUN=0)"
+[ "$(n)" = 0 ] && pass "4. a cnf naming no agy model checks no calls" || fail "4. ($(cat "$T/posts"))"
+cnf gemini-4-neon-high gemini-4-hydrogen-high
+out="$(run DRY_RUN=0)"
+[ "$(n)" = 0 ] && pass "5. an agy_fallback model counts as named" || fail "5. ($(cat "$T/posts"))"
+
+# 6
+grep -qE '^agent-model-audit +\| 17 6 \* \* \* +\| src/bash/scripts/agent-model-audit-cron.sh +\| agent-model-audit/cron.log \| +\| desk$' "$PROJ_ROOT/cnf/box-crons/box-crons.manifest" &&
+  [ -x "$PROJ_ROOT/src/bash/scripts/agent-model-audit-cron.sh" ] &&
+  pass "6. the manifest row runs the cron script daily" || fail "6. manifest row"
+
+echo "agent-model-audit: $fails failure(s)"
+[ "$fails" -eq 0 ]

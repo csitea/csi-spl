@@ -41,6 +41,8 @@
 # rc 0: a failed read never stops a start.
 
 _AGY_FB_LIB_DIR="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
+# shellcheck source=model-guard.inc.sh
+declare -F spool_agent_account_hash >/dev/null || . "$_AGY_FB_LIB_DIR/model-guard.inc.sh"
 
 # One key of env.box.agent_split.agy_fallback, a list as one id per line;
 # nothing when the file, yq or the key is missing.
@@ -51,18 +53,25 @@ spool_agy_fallback_cnf() {  # KEY
 }
 
 # A reading, reused for cache_s seconds: CACHE-FILE then the command to run.
+# Both readings belong to the signed-in account: <file>.account keeps the
+# account hash it was read under (spool_agent_account_hash), and a reading
+# under another account is thrown away (SPL-7759: the model list cached at
+# 20:30Z still listed Neon after the 20:42Z re-login removed it).
 _spool_agy_fb_cached() {  # NAME CMD
-  local dir="${SPOOL_AGY_PROBE_DIR:-${SPOOL_ROOT:-/nonexistent}/dispatch/vendor-probe}" ttl f out
+  local dir="${SPOOL_AGY_PROBE_DIR:-${SPOOL_ROOT:-/nonexistent}/dispatch/vendor-probe}" ttl f out acct
   ttl="$(spool_agy_fallback_cnf cache_s)"; [[ "$ttl" =~ ^[0-9]+$ ]] || ttl=300
   f="$dir/$1"
-  if [ -s "$f" ] && (( $(date +%s) - $(stat -c %Y "$f" 2>/dev/null || echo 0) < ttl )); then
+  acct="$(spool_agent_account_hash agy 2>/dev/null)" || acct=""
+  if [ -s "$f" ] && (( $(date +%s) - $(stat -c %Y "$f" 2>/dev/null || echo 0) < ttl )) &&
+     [ "$acct" = "$(cat "$f.account" 2>/dev/null)" ]; then
     cat "$f"; return 0
   fi
   [ "${SPAWN_DRY_RUN:-0}" != 1 ] || return 4
   # shellcheck disable=SC2086 # a command line, split on purpose
   out="$(eval "$2" 2>/dev/null)" || return 4
   [ -n "$out" ] || return 4
-  mkdir -p "$dir" 2>/dev/null && printf '%s\n' "$out" >"$f.$$" 2>/dev/null && mv -f "$f.$$" "$f" 2>/dev/null
+  mkdir -p "$dir" 2>/dev/null && printf '%s\n' "$out" >"$f.$$" 2>/dev/null && mv -f "$f.$$" "$f" 2>/dev/null &&
+    printf '%s\n' "$acct" >"$f.account" 2>/dev/null
   printf '%s\n' "$out"
 }
 

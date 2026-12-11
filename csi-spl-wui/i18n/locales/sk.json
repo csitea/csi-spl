@@ -1188,7 +1188,8 @@
       "run_outcome_ok": "Úspešné",
       "run_outcome_failed": "Zlyhalo",
       "run_outcome_running": "Prebieha",
-      "run_outcome_no_reply": "Bez odpovede"
+      "run_outcome_no_reply": "Bez odpovede",
+      "run_outcome_no_target": "Žiadny agent online"
     }
   },
   "topic": {

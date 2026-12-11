@@ -65,11 +65,11 @@ export interface TopicLoopRun {
   loop_id: string
   task_id: string
   agent_id: string
-  prompt_msg_id: string
+  prompt_msg_id?: string
   reply_msg_id?: string
   started_at: string
   finished_at?: string
-  outcome: 'running' | 'ok' | 'failed' | 'no_reply'
+  outcome: 'running' | 'ok' | 'failed' | 'no_reply' | 'no_target'
   shown: boolean
   prompt_text: string
   reply_text: string

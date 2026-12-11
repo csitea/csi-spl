@@ -13,9 +13,10 @@ import (
 // (hidden) or failed (prompt revealed + reply visible).
 
 const (
-	LoopRunRunning = "running"
-	LoopRunOK      = "ok"
-	LoopRunFailed  = "failed"
+	LoopRunRunning  = "running"
+	LoopRunOK       = "ok"
+	LoopRunFailed   = "failed"
+	LoopRunNoTarget = "no_target"
 
 	LoopRunPromptMax     = 2000 // runes stored in prompt_text
 	LoopRunReplyMax      = 2000 // runes stored in reply_text
@@ -43,8 +44,10 @@ type TopicLoopRun struct {
 	ReplyText   string
 }
 
-// TopicLoopRunFinish closes the newest running silent run of (LoopID, AgentID).
+// TopicLoopRunFinish closes a running silent run of (LoopID, AgentID) —
+// specifically RunID when set, else the newest running run.
 type TopicLoopRunFinish struct {
+	RunID      string // optional uuid; when set, close this exact run
 	LoopID     string
 	AgentID    string
 	Outcome    string // LoopRunOK | LoopRunFailed
@@ -59,7 +62,12 @@ type TopicLoopRunFinish struct {
 type TopicLoopRunStore interface {
 	// AddTopicLoopRun records a newly fired silent run (idempotent on RunID).
 	AddTopicLoopRun(ctx context.Context, tenant string, r TopicLoopRun) (TopicLoopRun, error)
-	// FinishTopicLoopRun updates the newest running run for (LoopID, AgentID).
+	// FindRunningTopicLoopRun looks up the running silent run on taskID whose
+	// prompt_msg_id == promptMsgID and agent_id == agentID, returning true only
+	// when its loop is silent and it is the newest running run of that loop
+	// (regardless of the 30 min await window: spec 182 v0.19 W2/W3).
+	FindRunningTopicLoopRun(ctx context.Context, tenant, taskID, promptMsgID, agentID string) (TopicLoopRun, bool, error)
+	// FinishTopicLoopRun updates the targeted (or newest) running run for (LoopID, AgentID).
 	// Returns (row, true, nil) when a running run was closed, else (zero, false, nil).
 	FinishTopicLoopRun(ctx context.Context, tenant string, f TopicLoopRunFinish) (TopicLoopRun, bool, error)
 	// ListTopicLoopRuns returns up to limit runs of (taskID, loopID), newest first.
@@ -96,20 +104,29 @@ func normTopicLoopRun(tenant string, r TopicLoopRun) (TopicLoopRun, error) {
 	if err := checkTenant(tenant); err != nil {
 		return TopicLoopRun{}, err
 	}
-	if !isUUID(r.LoopID) || !isUUID(r.TaskID) || !isUUID(r.PromptMsgID) {
-		return TopicLoopRun{}, ErrBadTopicLoopRun
-	}
-	if r.RunID == "" {
-		r.RunID = r.PromptMsgID
-	}
-	if !isUUID(r.RunID) || r.AgentID == "" || len(r.AgentID) > 64 {
+	if !isUUID(r.LoopID) || !isUUID(r.TaskID) {
 		return TopicLoopRun{}, ErrBadTopicLoopRun
 	}
 	if r.Outcome == "" {
 		r.Outcome = LoopRunRunning
 	}
-	if r.Outcome != LoopRunRunning && r.Outcome != LoopRunOK && r.Outcome != LoopRunFailed {
+	if r.Outcome != LoopRunRunning && r.Outcome != LoopRunOK && r.Outcome != LoopRunFailed && r.Outcome != LoopRunNoTarget {
 		return TopicLoopRun{}, ErrBadTopicLoopRun
+	}
+	if r.Outcome == LoopRunNoTarget {
+		if (r.PromptMsgID != "" && !isUUID(r.PromptMsgID)) || !isUUID(r.RunID) || len(r.AgentID) > 64 {
+			return TopicLoopRun{}, ErrBadTopicLoopRun
+		}
+	} else {
+		if !isUUID(r.PromptMsgID) {
+			return TopicLoopRun{}, ErrBadTopicLoopRun
+		}
+		if r.RunID == "" {
+			r.RunID = r.PromptMsgID
+		}
+		if !isUUID(r.RunID) || r.AgentID == "" || len(r.AgentID) > 64 {
+			return TopicLoopRun{}, ErrBadTopicLoopRun
+		}
 	}
 	if r.ReplyMsgID != "" && !isUUID(r.ReplyMsgID) {
 		return TopicLoopRun{}, ErrBadTopicLoopRun
@@ -133,7 +150,7 @@ func normTopicLoopRunFinish(tenant string, f TopicLoopRunFinish) (TopicLoopRunFi
 	if err := checkTenant(tenant); err != nil {
 		return TopicLoopRunFinish{}, err
 	}
-	if !isUUID(f.LoopID) || f.AgentID == "" || len(f.AgentID) > 64 {
+	if !isUUID(f.LoopID) || f.AgentID == "" || len(f.AgentID) > 64 || (f.RunID != "" && !isUUID(f.RunID)) {
 		return TopicLoopRunFinish{}, ErrBadTopicLoopRun
 	}
 	if f.Outcome != LoopRunOK && f.Outcome != LoopRunFailed {
@@ -142,6 +159,7 @@ func normTopicLoopRunFinish(tenant string, f TopicLoopRunFinish) (TopicLoopRunFi
 	if f.ReplyMsgID != "" && !isUUID(f.ReplyMsgID) {
 		return TopicLoopRunFinish{}, ErrBadTopicLoopRun
 	}
+	f.RunID = strings.ToLower(f.RunID)
 	f.LoopID = strings.ToLower(f.LoopID)
 	f.ReplyMsgID = strings.ToLower(f.ReplyMsgID)
 	f.ReplyText = clipLoopRunText(f.ReplyText, LoopRunReplyMax)

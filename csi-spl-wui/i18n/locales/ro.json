@@ -1188,7 +1188,8 @@
       "run_outcome_ok": "Reușit",
       "run_outcome_failed": "Eșuat",
       "run_outcome_running": "În curs",
-      "run_outcome_no_reply": "Fără răspuns"
+      "run_outcome_no_reply": "Fără răspuns",
+      "run_outcome_no_target": "Niciun agent online"
     }
   },
   "topic": {

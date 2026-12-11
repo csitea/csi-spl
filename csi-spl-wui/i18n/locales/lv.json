@@ -1188,7 +1188,8 @@
       "run_outcome_ok": "Veiksmīgi",
       "run_outcome_failed": "Neizdevās",
       "run_outcome_running": "Darbojas",
-      "run_outcome_no_reply": "Nav atbildes"
+      "run_outcome_no_reply": "Nav atbildes",
+      "run_outcome_no_target": "Nav tiešsaistes aģenta"
     }
   },
   "topic": {

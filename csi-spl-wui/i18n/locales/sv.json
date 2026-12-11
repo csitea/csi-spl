@@ -1188,7 +1188,8 @@
       "run_outcome_ok": "Lyckades",
       "run_outcome_failed": "Misslyckades",
       "run_outcome_running": "Körs",
-      "run_outcome_no_reply": "Inget svar"
+      "run_outcome_no_reply": "Inget svar",
+      "run_outcome_no_target": "Ingen agent online"
     }
   },
   "topic": {

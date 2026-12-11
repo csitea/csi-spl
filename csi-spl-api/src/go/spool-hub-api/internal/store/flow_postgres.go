@@ -53,7 +53,7 @@ func flowInsertCTE(n int) string {
 			UNION ALL SELECT ` + to + `, CASE WHEN ` + to + ` = ANY(` + ms + `) THEN 1 WHEN ` + pk + ` IS NOT NULL OR ` + ipx + ` IS NOT NULL THEN 2 ELSE 3 END WHERE $4::text IS NULL
 			UNION ALL SELECT w.member_id, 4 FROM flow_watches w WHERE w.tenant_id = $1 AND w.task_id = $3 AND $4::text IS NOT NULL
 		) c
-		WHERE c.member_id <> ` + a + ` AND c.member_id <> ` + snd + ` AND (c.member_id ~ '^(HUM|GST)-[0-9]+$'
+		WHERE $24::uuid IS NULL AND c.member_id <> ` + a + ` AND c.member_id <> ` + snd + ` AND (c.member_id ~ '^(HUM|GST)-[0-9]+$'
 			OR (c.rnk = 1 AND $4::text IS NOT NULL OR $4::text IS NULL AND ` + lbl + ` = 'ready') AND ` + agent + `)
 		  AND ($4::text IS NULL OR ` + pub + ` OR (
 			(EXISTS (SELECT 1 FROM channel_humans h WHERE h.tenant_id = $1 AND h.channel_id = $4 AND h.human_id = c.member_id)
@@ -227,13 +227,13 @@ func flowChannelKeysSQL(tenant, member, now, pub, lobby, hide string) string {
 				CROSS JOIN LATERAL (SELECT coalesce(max(r.at), '-infinity'::timestamptz) AS at FROM read_marks r
 					WHERE r.tenant_id = ` + tenant + ` AND r.member_id = ` + member + ` AND r.mark_key = 'ch:' || cl.ch) cb
 				CROSS JOIN LATERAL (SELECT ` + cols + ` FROM messages x WHERE x.tenant_id = ` + tenant + ` AND x.channel = cl.ch
-					AND x.received_at >= cb.at AND x.expires_at > ` + now + ` OFFSET 0) x
+					AND x.received_at >= cb.at AND x.expires_at > ` + now + ` AND x.loop_id IS NULL OFFSET 0) x
 				WHERE cl.ch IS NOT NULL AND cl.ch` + shown + ` AND (cl.ch = ANY(` + pub + `)
 					OR EXISTS (SELECT 1 FROM channel_humans h WHERE h.tenant_id = ` + tenant + ` AND h.channel_id = cl.ch AND h.human_id = ` + member + `)
 					AND NOT EXISTS (SELECT 1 FROM channels dc WHERE dc.tenant_id = ` + tenant + ` AND dc.channel_id = cl.ch AND dc.archived_at IS NOT NULL))
 			UNION ALL SELECT ` + cols + ` FROM ` + threadMarksSQL(tenant, member, lobby) + `
 				CROSS JOIN LATERAL (SELECT ` + cols + ` FROM messages x WHERE x.tenant_id = ` + tenant + ` AND x.task_id = k.task
-					AND x.received_at >= tm.at AND x.channel IS NOT NULL AND x.expires_at > ` + now + ` OFFSET 0) x
+					AND x.received_at >= tm.at AND x.channel IS NOT NULL AND x.expires_at > ` + now + ` AND x.loop_id IS NULL OFFSET 0) x
 				WHERE ` + human + ` AND x.channel` + shown + ` AND x.received_at < (SELECT max(r.at) FROM read_marks r
 					WHERE r.tenant_id = ` + tenant + ` AND r.member_id = ` + member + ` AND r.mark_key = 'ch:' || x.channel)) lx
 			WHERE lx.from_id IS DISTINCT FROM ` + member + ` AND lx.typed_by IS DISTINCT FROM ` + member + `

@@ -87,6 +87,8 @@ exit 0
 EOF
 chmod +x "$T/hooks/pre-push"
 for r in seed lane-a lane-b other; do git -C "$T/$r" config core.hooksPath "$T/hooks"; done
+# The seed makes claims by hand (cases 7, 10): its own identity, no global gitconfig needed (CI).
+git -C "$T/seed" config user.name lane; git -C "$T/seed" config user.email "$EM"
 TB="box-$(printf tb | sha256sum | cut -c1-8)"
 
 commit() { printf '%s\n' "$2" >"$T/$1/$2.txt"; git -C "$T/$1" add "$2.txt" && git -C "$T/$1" "${G[@]}" commit -qm "$2"; }
@@ -208,7 +210,7 @@ msg_hyg "$(git --git-dir="$B" rev-parse "refs/land-slot/$seq7")"; rc=$?
 [ "$rc" -eq 0 ] && pass "7. the claim passes the real commit-message hygiene sweep" || fail "7. sweep (rc $rc): $(cat "$T/hyg.out")"
 red="$(git -C "$T/seed" commit-tree "$(git -C "$T/seed" mktree </dev/null)" -m "land-slot 999999" -m "agent: $ME@$BX")"
 msg_hyg "$red"; rc=$?
-[ "$rc" -ne 0 ] && grep -q 'literal OS user / box / AD id' "$T/hyg.out" \
+[ -n "$red" ] && [ "$rc" -ne 0 ] && grep -q 'literal OS user / box / AD id' "$T/hyg.out" \
   && pass "7. red control: the old agent: <user>@<box> line fails the sweep" || fail "7. red control (rc $rc): $(cat "$T/hyg.out")"
 
 # 8. a refused claim fails at once; a lost race takes the next number
@@ -249,6 +251,7 @@ sha: 0
 cap: 60
 at: $old")"
 git -C "$T/seed" push -q origin "$obj:refs/land-slot/000000"
+[ -n "$obj" ] && ref_on_origin refs/land-slot/000000 && pass "10. setup: the capped claim 000000 is on origin" || fail "10. setup: no claim 000000 (obj '$obj')"
 slot LAND_SLOT_CMD=claim LAND_SLOT_AGENT=p@tb LAND_SLOT_CAP_S=1 DRY_RUN=0 >/dev/null; seq10="$(top_claim)"
 slot LAND_SLOT_CMD=release LAND_SLOT_SEQ="$seq10" DRY_RUN=0 >/dev/null
 ! ref_on_origin refs/land-slot/000000 && ref_on_origin "refs/land-slot/$seq10" \

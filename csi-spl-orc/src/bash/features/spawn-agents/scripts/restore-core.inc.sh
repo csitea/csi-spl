@@ -44,8 +44,8 @@
 # The model (spec 184 row L3, owner Q4 "rot"): every restore re-resolves it
 # from the setting in force (spool_agent_model; the task kind from
 # SPAWN_TASK_KIND, else lifetime/category.json), never from lifetime/model.txt,
-# which it rewrites as a record. The live check (spool_agent_models) drops a
-# model the CLI does not list, with one WARN. The words (spool_model_args) go
+# which it rewrites as a record. The live check (spool_agent_models) refuses
+# a model the CLI does not list, with one alert (spec 184 section 11). The words (spool_model_args) go
 # after the extra flags, mistral's VIBE_ACTIVE_MODEL into RESTORE_EXEC_PREFIX.
 # No model set: nothing added, the line stays byte-identical.
 #
@@ -59,6 +59,8 @@ _RS_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 . "$_RS_DIR/../lib/agent-state.inc.sh"
 # shellcheck source=../lib/agent-models.inc.sh
 . "$_RS_DIR/../lib/agent-models.inc.sh"
+# shellcheck source=../lib/model-guard.inc.sh
+. "$_RS_DIR/../lib/model-guard.inc.sh"
 
 _rs_fail() { echo "ERROR: $*" >&2; [ "${RESTORE_PRINT:-0}" = 1 ] && exit 1; exec env HISTSIZE=-1 HISTFILESIZE=-1 BASHOPTS=histappend bash --norc; }
 
@@ -128,8 +130,9 @@ _rs_write_kick() {  # FILE KICK
 # in force (spec 184 row L3, owner Q4 "rot"): spool_agent_model with the task
 # kind of SPAWN_TASK_KIND, else lifetime/category.json .work_kind. Never read
 # from lifetime/model.txt, a record only (7.1.4). Live check (Q3 "liv", 4 step
-# 3): a model the CLI's list (spool_agent_models) does not hold starts on the
-# CLI default with one WARN; a vendor with no list (exit 4) skips the check; a
+# 3): a model the CLI's list (spool_agent_models) does not hold REFUSES the
+# restore with one alert (spec 184 section 11, SPL-7759: it replaces "starts
+# on the CLI default"); a vendor with no list (exit 4) skips the check; a
 # full claude name passes on syntax alone (G8). Sets RS_MODEL (model or "")
 # and RS_MODEL_FLAGS (spool_model_args, after the extra flags); mistral's
 # VIBE_ACTIVE_MODEL goes onto RESTORE_EXEC_PREFIX instead.
@@ -146,17 +149,38 @@ _rs_model() {  # ID
 }
 
 _rs_model_pick() {  # ID -> RS_MODEL
-  local k="${SPAWN_TASK_KIND:-}" m list
+  local k="${SPAWN_TASK_KIND:-}" m list line
   RS_MODEL=""
   [ -n "$k" ] || k="$(jq -r '.work_kind // empty' "$SPOOL_ROOT/$1/lifetime/category.json" 2>/dev/null || true)"
   m="$(spool_agent_model "$RESTORE_KIND" "$k")" || m=""
   [ -n "$m" ] || return 0
-  if list="$(spool_agent_models "$RESTORE_KIND" 2>/dev/null)" && ! grep -qxF -- "$m" <<<"$list" \
-    && ! { [ "$RESTORE_KIND" = claude ] && [[ "$m" == claude-* ]]; }; then
-    echo "WARN model ${m} refused by ${RESTORE_KIND}, started on the CLI default (not in its live list)" >&2
-    return 0
+  if list="$(spool_agent_models "$RESTORE_KIND" 2>/dev/null)"; then
+    if ! grep -qxF -- "$m" <<<"$list" && ! { [ "$RESTORE_KIND" = claude ] && [[ "$m" == claude-* ]]; }; then
+      # spec 184 section 11 (SPL-7759, owner 5d24fb2f): refused, never the CLI default
+      line="$(spool_model_refusal "$RESTORE_KIND" "$m" "$list")"
+      [ "${RESTORE_PRINT:-0}" = 1 ] || spool_model_alert "$1: $line" "$1"
+      _rs_fail "$line"
+    fi
+  else
+    echo "WARN the ${RESTORE_KIND} live model list is unread: ${m} is not checked before the start" >&2
   fi
   RS_MODEL="$m"
+}
+
+# _rs_model_watch ID PANE: spec 184 section 11 (SPL-7759): a detached
+# model-call-watch.sh stops the restored seat at its first model call that
+# does not run the model of this start (RS_MODEL, else agy's fallback
+# --model in the extra flags). agy and claude only; SPAWN_MODEL_WATCH=0, no
+# pane or no model: nothing.
+_rs_model_watch() {  # ID PANE
+  local m="${RS_MODEL:-}"
+  case "$RESTORE_KIND" in agy|claude) ;; *) return 0 ;; esac
+  [ "${SPAWN_MODEL_WATCH:-1}" != 0 ] && [ -n "${2:-}" ] || return 0
+  [ -n "$m" ] || m="$(sed -nE "s/.*--model '([^']+)'.*/\1/p" <<<"${RESTORE_EXTRA_FLAGS:-}")"
+  [ -n "$m" ] || return 0
+  mkdir -p "$SPOOL_ROOT/$1/lifetime" 2>/dev/null
+  MODEL_WATCH_SINCE="$(( $(date +%s) - 5 ))" setsid -f bash "$_RS_DIR/model-call-watch.sh" "$1" "$RESTORE_KIND" "$m" "$2" \
+    </dev/null >>"$SPOOL_ROOT/$1/lifetime/model-watch.log" 2>&1 || true
 }
 
 # _rs_write_model ID: lifetime/model.txt, the model this restore started on or
@@ -227,6 +251,7 @@ restore_main() {
 
   _rs_clear_hold "$title"
   _rs_write_model "$title"
+  _rs_model_watch "$title" "$pane"
   if [ -n "$kick" ] && ! _rs_write_kick "$kick_file" "$kick"; then
     echo "WARN ${title}: cannot write the kick to ${kick_file}; restoring without it" >&2
     kick=""

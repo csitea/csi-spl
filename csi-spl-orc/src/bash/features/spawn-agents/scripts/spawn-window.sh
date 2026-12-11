@@ -57,7 +57,8 @@
 # 15 the owner-order ledger refused, or the brief its orders go into is not
 # writable (OWNER ORDERS below), 16 another placer holds or already placed
 # this spawn request (ASK CLAIM below), here or on the box the spawn went to
-# (spawn-remote exit 16: no exit 8 and no start here instead).
+# (spawn-remote exit 16: no exit 8 and no start here instead), 17 the
+# CLI does not take the cnf model (MODEL REFUSED, spec 184 section 11).
 # Only c-001, c-002 and c-003 (any box), or a
 # shell with no agent id, may spawn. The id is the caller's SPOOL_AGENT_ID
 # or MCP_BOT_AGENT_ID, else the window or registry row of $TMUX_PANE, else
@@ -853,62 +854,59 @@ sw_category() {  # WORKDIR BRIEF
 }
 sw_category "$@"
 
-# spec 184 row L4 (owner Q5 "fb", 4 steps 3 and 6): a model the CLI refuses
-# starts once more on the CLI's own default. Two ways it is refused:
-#   - the CLI's live list (spool_agent_models, 7.1.6) does not hold it: the
-#     launch goes without it at once (a vendor with no list, exit 4, skips
-#     this; a full claude-* name passes on syntax alone, G8);
+# spec 184 section 11 (SPL-7759; owner 5d24fb2f "this should not repeat",
+# relayed by c-003 msg 662833b8; it replaces row L4, Q5 "fb", which started a
+# refused model once more on the CLI default): a model the CLI refuses is a
+# REFUSED START, never a start on the CLI default. On 2026-12-11 that default
+# was the model the owner had chosen against (agy Hydrogen) and spent a week
+# of quota in 16 minutes. Two ways the CLI refuses it:
+#   - its live list (spool_agent_models, read as the agent user) does not
+#     hold it: refused before a window exists (a vendor with no list, exit 4,
+#     skips this; a full claude-* name passes on syntax alone, G8);
 #   - the start check sees the CLI quit with the model on its line (the
-#     "session ended" banner, rc 3, or the pane ended, rc 5): the pane is
-#     respawned ONCE with no model; a second quit is an ordinary failed start.
-# "No model" is no setting in force: SPAWN_MODEL and SPAWN_MODEL_MAP unset,
-# SPOOL_AGENT_MODEL_CNF=/dev/null, so spool_agent_model prints nothing and
-# the launcher records cli-default in lifetime/model.txt. Each fallback is one
-# WARN on stderr (the spawn log) and one line in the lane journal,
-# <spool root>/<id>/lifetime/journal.log (a dry run writes no file).
+#     "session ended" banner, rc 3, or the pane ended, rc 5): the window is
+#     killed.
+# Either way: the line of spool_model_refusal (the wanted id, the live list,
+# what to do) on stderr and in the lane journal, <spool root>/<id>/lifetime/
+# journal.log, one alert (spool_model_alert), the claim released, exit 17.
+# A dry run prints the line and alerts no one.
 # Test: tests/test-spawn-window-model-fallback.sh
-SW_MODEL_OFF=0
-sw_model_warn() {  # MODEL WHY
-  local l="WARN model $1 refused by ${KIND}, started on the CLI default ($2)" j="${SPOOL_ROOT}/${TITLE}/lifetime/journal.log"
-  echo "spawn-window: ${TITLE}: ${l}" >&2
-  [ "$DRY" != 1 ] || return 0
-  { mkdir -p "${j%/*}" && printf '%s spawn-window %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$l" >>"$j"; } 2>/dev/null ||
+# shellcheck source=../lib/model-guard.inc.sh
+. "$HERE/../lib/model-guard.inc.sh"
+sw_model_refuse() {  # LINE
+  local j="${SPOOL_ROOT}/${TITLE}/lifetime/journal.log"
+  echo "spawn-window: ${TITLE}: $1" >&2
+  [ "$DRY" != 1 ] || exit 17
+  { mkdir -p "${j%/*}" && printf '%s spawn-window %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" >>"$j"; } 2>/dev/null ||
     echo "spawn-window: WARN ${TITLE}: ${j} not written" >&2
-}
-sw_model_off() {
-  SW_MODEL_OFF=1
-  unset SPAWN_MODEL SPAWN_MODEL_MAP
-  export SPOOL_AGENT_MODEL_CNF=/dev/null
+  spool_model_alert "${TITLE}: $1" "$TITLE" "${SPAWN_LANE_TOPIC:-}"
+  sw_release_claim
+  exit 17
 }
 sw_model_live() {
   local m list
   m="$(spool_agent_model "$KIND" 2>/dev/null)" && [ -n "$m" ] || return 0
   # shellcheck source=../lib/agent-models.inc.sh
   . "$HERE/../lib/agent-models.inc.sh" 2>/dev/null || return 0
-  list="$(spool_agent_models "$KIND" 2>/dev/null)" || return 0
+  list="$(spool_agent_models "$KIND" 2>/dev/null)" || {
+    echo "spawn-window: WARN ${TITLE}: the ${KIND} live model list is unread: ${m} is not checked before the start" >&2; return 0; }
   grep -qxF -- "$m" <<<"$list" && return 0
   { [ "$KIND" = claude ] && [[ "$m" == claude-* ]]; } && return 0
-  sw_model_warn "$m" "not in its live list"
-  sw_model_off
+  sw_model_refuse "$(spool_model_refusal "$KIND" "$m" "$list")"
 }
 sw_model_live
 
-# sw_model_quit RC WHY ARGS...: 0 when the start check saw the CLI quit with a
-# model this start recorded (lifetime/model.txt, written by the launcher at
-# or after SW_START), and the pane was respawned on the CLI default (once:
-# SW_MODEL_OFF). 1 otherwise: nothing done.
+# sw_model_quit RC WHY: the start check saw the CLI quit with a model this
+# start recorded (lifetime/model.txt, written by the launcher at or after
+# SW_START): the window is killed and the start refused (sw_model_refuse,
+# exit 17). Returns 1 otherwise: nothing done.
 sw_model_quit() {
   local rc="$1" why="$2" f="${SPOOL_ROOT}/${TITLE}/lifetime/model.txt" m t
-  shift 2
-  [ "$SW_MODEL_OFF" = 0 ] || return 1
   { [ "$rc" -eq 5 ] || { [ "$rc" -eq 3 ] && [ "$why" = "session ended" ]; }; } || return 1
   m="$(head -n1 "$f" 2>/dev/null)"; t="$(stat -c %Y "$f" 2>/dev/null || echo 0)"
   [ -n "$m" ] && [ "$m" != cli-default ] && [ "$t" -ge "$SW_START" ] || return 1
-  sw_model_warn "$m" "the CLI quit at start"
-  sw_model_off
-  SPAWN_REUSE_ID=1 sw_pane_cmd "$@"
-  "${SPOOL_TM[@]}" respawn-pane -k -t "$pane" "$cmd" 2>/dev/null || {
-    echo "spawn-window: WARN ${TITLE} ${pane}: respawn-pane on the CLI default failed" >&2; return 1; }
+  "${SPOOL_TM[@]}" kill-window -t "$pane" 2>/dev/null || true
+  sw_model_refuse "${KIND} model refused: wanted ${m}, the CLI quit at start with it on its line. The start is refused, not run on the CLI default (owner 5d24fb2f, SPL-7759). Fix: set cnf env.box.agent_model to a model the ${KIND} CLI takes."
 }
 
 if [ "$DRY" = 1 ]; then
@@ -1006,9 +1004,8 @@ if { [ "$KIND" = claude ] || [ "$KIND" = codex ]; } && [ "${SPAWN_START_CHECK:-1
   sw_gone() { [ "$("${SPOOL_TM[@]}" display-message -p -t "$1" '#{pane_dead}' 2>/dev/null || echo 1)" = 1 ]; }
   why="$(spool_start_check "$pane" "${SPAWN_START_CHECK_WAIT:-45}" sw_capture sw_gone)"; rc=$?
   # spec 184 row L4: the CLI quit with a model on its line -> once more without.
-  if sw_model_quit "$rc" "$why" "$@"; then
-    why="$(spool_start_check "$pane" "${SPAWN_START_CHECK_WAIT:-45}" sw_capture sw_gone)"; rc=$?
-  fi
+  # spec 184 section 11: the CLI quit with a model on its line -> refused.
+  sw_model_quit "$rc" "$why"
   # The pane ended or tmux went away: no session will ever ack, a failed
   # spawn like the pane gone before its seed. Its dead window goes with the
   # claim; a server that is gone took it already.
@@ -1034,6 +1031,16 @@ if [ "$rc" -eq 3 ] && [ -n "${SPAWN_ASK_ID:-}" ]; then
 fi
 
 printf '%s %s\n' "$TITLE" "$pane"
+
+# spec 184 section 11 (SPL-7759): the first model call must run the model this
+# start recorded; model-call-watch.sh stops the seat at the first one that
+# does not (agy and claude: the CLIs whose session log it reads). Detached: it
+# outlives this run. SPAWN_MODEL_WATCH=0 skips it.
+case "$KIND" in
+  agy|claude) [ "${SPAWN_MODEL_WATCH:-1}" = 0 ] || { mkdir -p "${SPOOL_ROOT}/${TITLE}/lifetime" 2>/dev/null
+    MODEL_WATCH_SINCE="$SW_START" setsid -f bash "$HERE/model-call-watch.sh" "$TITLE" "$KIND" - "$pane" "${SPAWN_LANE_TOPIC:-}" \
+      </dev/null >>"${SPOOL_ROOT}/${TITLE}/lifetime/model-watch.log" 2>&1 || true; } ;;
+esac
 
 case "$rc" in
   0) ;;

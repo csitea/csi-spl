@@ -126,7 +126,15 @@ _agent_models_agy() {
   local bin t="${SPOOL_AGENT_MODELS_AGY_TIMEOUT_S:-20}" out
   bin="$(_agent_models_bin AGY_BIN agy)" || return 4
   [[ "$t" =~ ^[0-9]+$ ]] && ((t >= 1)) || t=20
-  out="$(timeout -k 5 "$t" "$bin" models </dev/null 2>/dev/null)" || return 4
+  # The list is the signed-in account's (SPL-7759): read it as the agent
+  # user, whose login the seats use. The box user's agy is not signed in
+  # ("Please sign in", rc 1), so a read as the caller was always unread and
+  # every spawn skipped the check.
+  if [ -n "${SPOOL_AGENT_USER:-}" ] && [ "$SPOOL_AGENT_USER" != "$(id -un)" ] && declare -F spool_agent_exec >/dev/null; then
+    out="$(spool_agent_exec "timeout -k 5 $t $(printf '%q' "$bin") models </dev/null 2>/dev/null")" || return 4
+  else
+    out="$(timeout -k 5 "$t" "$bin" models </dev/null 2>/dev/null)" || return 4
+  fi
   awk -F'\t' 'NF >= 2 { print $1 }' <<<"$out"
   echo "cli=$(_agent_models_version "$bin")" >&2
 }

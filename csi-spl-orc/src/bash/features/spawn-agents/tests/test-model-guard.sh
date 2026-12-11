@@ -1,0 +1,145 @@
+#!/usr/bin/env bash
+# spec 184 section 11 (SPL-7759): a seat must run the cnf model, checked
+# against RECORDED session logs (fixtures/model-guard, trimmed from the agy
+# 1.5.29 transcripts of 2026-12-11) and stub CLIs: no live agy or claude call.
+#   1  agy first-call check: a Hydrogen log is caught with the one line
+#      "agy model mismatch: wanted gemini-4-neon-high, got gemini-4-hydrogen-high";
+#      CONTROL: a Neon log passes; a log with no model call yet is rc 4; a
+#      line cut by a live write is skipped
+#   2  claude: a cnf alias (opus) matches its full id, another alias does
+#      not; the <synthetic> entry is no model call
+#   3  the seat's own log: found by its seed line under the agent home,
+#      never another seat's; SINCE drops an older one
+#   4  the agy live list is read as the AGENT user (spool_agent_exec): the
+#      box user's agy is not signed in (2026-12-11, the cause no spawn ever
+#      checked an agy model)
+#   5  restore refuses a model the live list does not hold (wanted id, the
+#      list, the fix) and starts nothing; CONTROL: a listed one starts with it
+#   6  model-call-watch.sh: a seat whose first call ran Hydrogen is stopped,
+#      the line recorded, one alert; CONTROL: Neon passes, nothing stopped; no
+#      call within the bound stops nothing; WANT "-" reads model.txt; a
+#      resumed log's calls before SINCE do not count
+set -uo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib.inc.sh"
+t_sandbox
+. "$T_FEAT/lib/model-guard.inc.sh"
+FX="$(cd "$(dirname "${BASH_SOURCE[0]}")/fixtures/model-guard" && pwd)"
+
+# --- 1. agy ----------------------------------------------------------------------
+out="$(spool_model_call_check agy gemini-4-neon-high "$FX/agy-hydrogen.transcript.jsonl")"; rc=$?
+eq "1. a Hydrogen log is caught (rc 3)" 3 "$rc"
+eq "...with the one line" "agy model mismatch: wanted gemini-4-neon-high, got gemini-4-hydrogen-high" "$out"
+out="$(spool_model_call_check agy gemini-4-neon-high "$FX/agy-neon.transcript.jsonl")"; rc=$?
+eq "1. CONTROL: a Neon log passes (rc 0)" 0 "$rc"
+eq "...and prints nothing" "" "$out"
+spool_model_call_check agy gemini-4-neon-high "$FX/agy-no-call.transcript.jsonl" >/dev/null; rc=$?
+eq "1. no model call yet: rc 4" 4 "$rc"
+spool_model_call_check agy gemini-4-neon-high "$T_TMP/none.jsonl" >/dev/null; rc=$?
+eq "1. no log: rc 4" 4 "$rc"
+{ head -c 200 "$FX/agy-neon.transcript.jsonl"; echo; cat "$FX/agy-hydrogen.transcript.jsonl"; } >"$T_TMP/cut.jsonl"
+eq "1. a cut line is skipped, the next call counts" gemini-4-hydrogen-high "$(spool_model_log_first agy "$T_TMP/cut.jsonl")"
+spool_model_call_check grok grok-4 "$FX/agy-neon.transcript.jsonl" >/dev/null; rc=$?
+eq "1. a vendor with no log reader: rc 2" 2 "$rc"
+
+# --- 2. claude -------------------------------------------------------------------
+spool_model_call_check claude opus "$FX/claude-opus.session.jsonl" >/dev/null; rc=$?
+eq "2. claude: the alias opus matches claude-opus-5-5" 0 "$rc"
+eq "...the <synthetic> entry is skipped" claude-opus-5-5 "$(spool_model_log_first claude "$FX/claude-opus.session.jsonl")"
+out="$(spool_model_call_check claude sonnet "$FX/claude-opus.session.jsonl")"; rc=$?
+eq "2. claude: sonnet wanted, opus ran: rc 3" 3 "$rc"
+eq "...named" "claude model mismatch: wanted sonnet, got claude-opus-5-5" "$out"
+
+# --- 3. the seat's own log -------------------------------------------------------
+H="$T_TMP/agent-home"; B="$H/.gemini/antigravity-cli/brain"
+for c in conv-136 conv-137; do mkdir -p "$B/$c/.system_generated/logs"; done
+cp "$FX/agy-hydrogen.transcript.jsonl" "$B/conv-136/.system_generated/logs/transcript.jsonl"
+cp "$FX/agy-neon.transcript.jsonl" "$B/conv-137/.system_generated/logs/transcript.jsonl"
+touch -d '2026-12-11 20:50:00' "$B/conv-136/.system_generated/logs/transcript.jsonl"
+eq "3. a-136's log is its own" "$B/conv-136/.system_generated/logs/transcript.jsonl" "$(SPOOL_AGENT_HOME="$H" spool_model_seat_log agy a-136)"
+eq "3. a-137's log is its own" "$B/conv-137/.system_generated/logs/transcript.jsonl" "$(SPOOL_AGENT_HOME="$H" spool_model_seat_log agy a-137)"
+SPOOL_AGENT_HOME="$H" spool_model_seat_log agy a-136 "$(date -d '2026-12-11 21:00:00' +%s)" >/dev/null; rc=$?
+eq "3. SINCE after a-136's log: none (rc 4)" 4 "$rc"
+SPOOL_AGENT_HOME="$H" spool_model_seat_log agy a-999 >/dev/null; rc=$?
+eq "3. a seat with no log: rc 4" 4 "$rc"
+
+# --- 4. the agy list, read as the agent user -------------------------------------
+. "$T_FEAT/lib/agent-models.inc.sh"
+mkdir -p "$T_TMP/bin"
+cat >"$T_TMP/bin/agy" <<'EOS'
+#!/usr/bin/env bash
+case "${1:-}" in
+  --version) echo 1.5.29 ;;
+  models) [ "${T_AS_AGENT:-0}" = 1 ] || { echo "Error: Please sign in to view available models." >&2; exit 1; }
+          printf 'gemini-4-neon-high\tGemini 4 Neon (High)\ngemini-4-hydrogen-high\tGemini 4 Hydrogen (High)\n' ;;
+esac
+EOS
+chmod +x "$T_TMP/bin/agy"
+spool_agent_exec() { T_AS_AGENT=1 bash -c "$1"; }
+out="$(SPOOL_AGENT_USER=t-agent-user AGY_BIN="$T_TMP/bin/agy" spool_agent_models agy 2>/dev/null)"; rc=$?
+eq "4. the box user reads the agent user's list (rc 0)" 0 "$rc"
+eq "...the ids" "gemini-4-neon-high gemini-4-hydrogen-high" "$(paste -sd' ' <<<"$out")"
+SPOOL_AGENT_USER="$(id -un)" AGY_BIN="$T_TMP/bin/agy" spool_agent_models agy >/dev/null 2>&1; rc=$?
+eq "4. CONTROL: run as the agent user itself, no hop (the stub's unsigned read: rc 4)" 4 "$rc"
+unset -f spool_agent_exec
+
+# --- 5. restore refuses an unlisted model ----------------------------------------
+cat >"$T_TMP/bin/agy" <<'EOS'
+#!/usr/bin/env bash
+case "${1:-}" in
+  --version) echo 1.5.29 ;;
+  models) printf 'gemini-4-hydrogen-high\tGemini 4 Hydrogen (High)\ngemini-4-hydrogen-low\tGemini 4 Hydrogen (Low)\n' ;;
+esac
+EOS
+printf 'env:\n  box:\n    agent_model:\n      default: { agy: "%s" }\n      by_kind: {}\n' gemini-4-neon-high >"$T_TMP/model.yaml"
+WD="$T_TMP/wd"; mkdir -p "$WD"
+out="$(SPOOL_AGENT_MODEL_CNF="$T_TMP/model.yaml" RESTORE_PRINT=1 AGY_BIN="$T_TMP/bin/agy" bash "$T_SCRIPTS/restore-agy.sh" a-506 "$WD" c-9 hi 2>&1)"; rc=$?
+eq "5. restore of a seat whose model the list lacks: refused (rc 1)" 1 "$rc"
+has "...the wanted id and the live list" "agy model refused: wanted gemini-4-neon-high, its live list offers: gemini-4-hydrogen-high gemini-4-hydrogen-low." "$out"
+has "...the fix" "Fix: sign the agy CLI of the agent user in to the account that offers gemini-4-neon-high" "$out"
+hasnt "...nothing started on the CLI default" "--conversation c-9" "$out"
+printf 'env:\n  box:\n    agent_model:\n      default: { agy: "%s" }\n      by_kind: {}\n' gemini-4-hydrogen-low >"$T_TMP/model.yaml"
+out="$(SPOOL_AGENT_MODEL_CNF="$T_TMP/model.yaml" RESTORE_PRINT=1 AGY_BIN="$T_TMP/bin/agy" bash "$T_SCRIPTS/restore-agy.sh" a-506 "$WD" c-9 hi 2>&1)"; rc=$?
+eq "5. CONTROL: a listed model restores (rc 0)" 0 "$rc"
+has "...with it on the line" "--model 'gemini-4-hydrogen-low' --conversation c-9" "$out"
+
+# --- 6. the watcher ----------------------------------------------------------------
+W="$T_SCRIPTS/model-call-watch.sh"
+printf '#!/usr/bin/env bash\necho "$*" >>"%s"\n' "$T_TMP/stops" >"$T_TMP/bin/stop"
+printf '#!/usr/bin/env bash\ncat >>"%s"\n' "$T_TMP/alerts" >"$T_TMP/bin/alert"
+chmod +x "$T_TMP/bin/stop" "$T_TMP/bin/alert"
+n() { [ -s "$T_TMP/$1" ] && wc -l <"$T_TMP/$1" | tr -d ' ' || echo 0; }
+watch() {  # SEAT WANT [ENV...]
+  local seat="$1" want="$2"; shift 2
+  : >"$T_TMP/stops"; : >"$T_TMP/alerts"
+  env SPOOL_AGENT_HOME="$H" MODEL_WATCH_STOP_CMD="$T_TMP/bin/stop" SPOOL_MODEL_ALERT_CMD="$T_TMP/bin/alert" \
+    MODEL_WATCH_SINCE=0 MODEL_WATCH_WAIT_S=2 MODEL_WATCH_POLL_S=0.2 "$@" bash "$W" "$seat" agy "$want" %9 task-x 2>&1
+}
+out="$(watch a-136 gemini-4-neon-high)"; rc=$?
+eq "6. a seat whose first call ran Hydrogen: stopped (exit 3)" 3 "$rc"
+eq "...the stop got its pane and the line" "%9 agy model mismatch: wanted gemini-4-neon-high, got gemini-4-hydrogen-high" "$(cat "$T_TMP/stops")"
+has "...model-check.txt holds the line" "agy model mismatch: wanted gemini-4-neon-high, got gemini-4-hydrogen-high" "$(cat "$SPOOL_ROOT/a-136/lifetime/model-check.txt")"
+eq "...one journal line" 1 "$(grep -c 'model-call-watch agy model mismatch' "$SPOOL_ROOT/a-136/lifetime/journal.log")"
+eq "...one alert" 1 "$(n alerts)"
+out="$(watch a-137 gemini-4-neon-high)"; rc=$?
+eq "6. CONTROL: a Neon seat passes (exit 0)" 0 "$rc"
+eq "...nothing stopped" 0 "$(n stops)"
+eq "...no alert" 0 "$(n alerts)"
+has "...recorded ok" "ok gemini-4-neon-high" "$(cat "$SPOOL_ROOT/a-137/lifetime/model-check.txt")"
+out="$(watch a-999 gemini-4-neon-high)"; rc=$?
+eq "6. no call within the bound: exit 4, nothing stopped" "4 0" "$rc $(n stops)"
+mkdir -p "$SPOOL_ROOT/a-136/lifetime"; echo gemini-4-neon-high >"$SPOOL_ROOT/a-136/lifetime/model.txt"
+out="$(watch a-136 -)"; rc=$?
+eq "6. WANT - reads model.txt: the Hydrogen seat is stopped" "3 1" "$rc $(n stops)"
+echo cli-default >"$SPOOL_ROOT/a-136/lifetime/model.txt"
+out="$(watch a-136 -)"; rc=$?
+eq "6. WANT - and cli-default recorded: nothing to check (exit 0)" "0 0" "$rc $(n stops)"
+# a resumed session: its old Hydrogen calls, then the new start's Neon call
+R="$B/conv-139/.system_generated/logs"; mkdir -p "$R"
+{ sed 's/a-136/a-139/g' "$FX/agy-hydrogen.transcript.jsonl"
+  sed -n 2p "$FX/agy-neon.transcript.jsonl" | sed 's/2026-12-11T20:50:33Z/2026-12-11T21:00:01Z/'; } >"$R/transcript.jsonl"
+out="$(watch a-139 gemini-4-neon-high MODEL_WATCH_SINCE="$(date -d '2026-12-11T21:00:00Z' +%s)")"; rc=$?
+eq "6. a resumed log: only the calls after SINCE count (exit 0)" "0 0" "$rc $(n stops)"
+out="$(watch a-139 gemini-4-neon-high)"; rc=$?
+eq "6. ...CONTROL: from 0 the old Hydrogen call decides (exit 3)" 3 "$rc"
+
+t_done

@@ -36,6 +36,7 @@
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.inc.sh"
 t_sandbox
+t_agy_stub
 LIB="$T_SCRIPTS/../lib/agy-fallback.inc.sh"
 if [ "${AGY_FB_RED:-0}" = 1 ]; then
   sed 's/^  ! _spool_agy_fb_is_review "\$@" || return 0$/  ! _spool_agy_fb_is_review "$@" || { echo "a review seat: no fallback"; return 0; }/' "$LIB" >"$T_TMP/red.inc.sh"

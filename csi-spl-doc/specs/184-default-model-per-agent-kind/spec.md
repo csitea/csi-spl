@@ -16,7 +16,9 @@ Q5 `fb`; v0.3 folds the R7 review notes N1 and N2 (a-069, agy PASS on
 (row M0, lane `c-888`); v0.5 records the reading route's auth and the
 built shapes of 7.1.5 and proposes row H2 (row H1, lane `c-894`); v0.6
 adds section 10, the agy alternative-model fallback (lane `c-738`,
-SPL-6661); v0.7 is row D1's status and docs. Every change is in section 9.
+SPL-6661); v0.7 is row D1's status and docs; v0.8 adds section 11, the
+model that ran must be the cnf model (SPL-7759; it replaces row L4, Q5
+`fb`). Every change is in section 9 or 11.
 Epic: **SPL-2398**. Issue: **SPL-6036**. Class: `feature`. Kind: `specs_and_docs`.
 Discussion: `topic:815215f5-2d1b-47df-b465-b4ea0ee5d991` (`t1`).
 Builds on: [115 vendor split by task kind](../115-vendor-split-by-task-kind/spec.md)
@@ -765,3 +767,65 @@ No prompt was sent and no model was called in any of these.
 | F3 | the placer launches a doc or coding row placed as agy while Gemini is out, when F2 would pick an alternative | `csi-spl-orc/src/bash/run/spl-spawn-place.func.sh` and its test | proposed |
 | F4 | the owner's ruling on review seats: ANY (msg `d3d760e2`); review seats fall back, the fallback seat's same-vendor review is accepted | `lib/agy-fallback.inc.sh`, `tests/test-agy-fallback.sh` (cases 7, 7b, 12, 16, 17), `spl-review-line-check.func.sh`, `spl-review-line-check.tst.sh` case 8b, `csi-spl-orc/src/bash/tests/spl-review-go.tst.sh` case 38, rounds rulebook 2.7.2 | done (SPL-6757); red control `AGY_FB_RED=1` (the old review exclusion planted back) -> 17 checks of cases 7-17 fail |
 | F5 | switch it on | cnf `enabled: true`, the `{dev,prd}.env.json` render | done (owner msg `511002e0`, SPL-6757); case 19; red control `AGY_FB_RED=cnf` (a copy set `false`) -> case 19 fails |
+
+## 11. The model that ran must be the cnf model (SPL-7759)
+
+### 11.1 What happened, measured (one box, 2026-12-11, agy 1.5.29)
+
+Three agy seats (a-136, a-140, a-141) were launched with
+`--model gemini-4-neon-high` and ran `gemini-4-hydrogen-high` on every call
+(34, 27 and 32 calls in their `transcript.jsonl`), spending the Gemini week
+in 16 minutes. Two causes, both proven from recorded logs:
+
+1. **The agy login changed account.** At 20:42:42Z an interactive agy start
+   logged out and signed in again (consumer OAuth, 20:43:40Z). The account
+   (compared by the first 8 hex of the sha256 of its address, never the
+   address) went from `bada3287` to `45bff7b3`, which offers only the four
+   Hydrogen models. agy's cli log then shows `Failed to resolve model flag
+   gemini-4-neon-high`, and agy ran its saved `settings.json` `.model`, a
+   display-name alias that this account maps to Hydrogen High. agy does not
+   refuse and does not warn.
+2. **Our live check never read agy's list.** spawn-window's live check ran
+   `agy models` as the box user, whose agy is not signed in ("Please sign
+   in", rc 1). An unread list skipped the check, so no agy spawn was ever
+   checked; section 9.7's "as the agent user" held only when the caller
+   already was that user.
+
+What agy obeys: `--model <id>`, for a new and a resumed (`--conversation`)
+session, when the signed-in account's model list holds the id. Otherwise
+it silently uses `settings.json .model`. `jetski_state.pbtxt` holds no
+model. Since when: per seat and day, every seat on both boxes ran its cnf
+model from 2026-12-02 (the Neon default, `58fc56689`) until the three seats
+above.
+
+### 11.2 The rule: refused, never the CLI default
+
+Owner HUM-10, msg `5d24fb2f` ("this should not repeat"), relayed by
+c-003 (msg `662833b8`): a model the CLI does not take **refuses the
+start**, for every vendor. It **replaces row L4 (Q5 `fb`)**, under which a
+refused model started once more on the CLI default. On 2026-12-11 that
+default was the model the owner had chosen against.
+
+- **Before the start** (spawn-window, restore): the live list is read as
+  the agent user (`spool_agent_models`, `spool_agent_exec`). A model it
+  lacks is refused with one line, `<vendor> model refused: wanted <id>, its
+  live list offers: <ids>. ... Fix: ...`, written to the spawn log and the
+  lane journal, with one alert (a blocker to the orchestrator,
+  `spool_model_alert`). spawn-window exits 17. An unread list is one WARN,
+  and the first-call check below still guards the seat.
+- **At the start**: a CLI that quits with the model on its line is refused
+  the same way (no relaunch on the default).
+- **After the start** (agy and claude): `model-call-watch.sh`, detached,
+  reads the seat's own session log (agy `transcript.jsonl`, claude
+  `<session>.jsonl`; only calls at or after the start count, so a resumed
+  log's old calls do not). At the first call whose id differs, it stops the
+  pane and writes `agy model mismatch: wanted <id>, got <id>` to
+  `lifetime/model-check.txt` and the journal, with one alert. A seat costs
+  at most that one call. grok, mistral, qwen and codex have no log reader
+  yet: the list check is their guard.
+
+Code: `lib/model-guard.inc.sh`, `scripts/model-call-watch.sh`,
+`lib/agent-models.inc.sh`, `scripts/spawn-window.sh`,
+`scripts/restore-core.inc.sh`. Tests: `tests/test-model-guard.sh` (recorded
+transcripts in `tests/fixtures/model-guard`, no live CLI call) and
+`tests/test-spawn-window-model-fallback.sh`.

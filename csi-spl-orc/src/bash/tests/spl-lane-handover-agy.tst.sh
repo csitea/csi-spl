@@ -141,9 +141,14 @@ calls() { cat "$T/calls.log" 2>/dev/null; }
 # SPAWN_DRY_RUN) the line it would exec; true when that line starts agy for ID
 # with --conversation CONV in the skip-permissions mode, on the cnf default
 # model (one --model, SPL-7081)
+# A stub agy first on PATH: `agy models` lists the cnf default, so the launch
+# line never depends on the box's real agy login (SPL-7759).
+mkdir -p "$T/agybin"
+printf '#!/bin/sh\n[ "$1" = models ] && printf "gemini-4-neon-high\\tGemini 4 Neon (High)\\n"\nexit 0\n' >"$T/agybin/agy"
+chmod +x "$T/agybin/agy"
 launch_resumes() {
   local id="$1" c="$2" line; shift 2
-  line="$(env -u SPOOL_AGENT_ID HOME="$REAL_HOME" SPOOL_ROOT="$T/lspool" AGY_BIN=agy RESTORE_PRINT=1 SPAWN_DRY_RUN=1 SPAWN_TEST_SANDBOX=1 \
+  line="$(env -u SPOOL_AGENT_ID HOME="$REAL_HOME" PATH="$T/agybin:$PATH" SPOOL_ROOT="$T/lspool" AGY_BIN=agy RESTORE_PRINT=1 SPAWN_DRY_RUN=1 SPAWN_TEST_SANDBOX=1 \
     bash "$@" 2>&1 | sed -n "s/^PLAN launch *//; /spool-harness.sh' --as '$id'/p" | sed -n 1p)"
   echo "$line" >"$T/launch"
   [[ "$line" == *"'agy' --dangerously-skip-permissions --model 'gemini-4-neon-high' --conversation $c "* ]] &&

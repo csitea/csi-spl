@@ -1,0 +1,118 @@
+# shellcheck shell=bash
+# model-guard.inc.sh: did a seat's session really run the model its start
+# asked for? (SPL-7759, spec 184 section 11). Sourced, not executed.
+#
+#   spool_model_log_first VENDOR LOG [SINCE]
+#       the model id of the first model call recorded in LOG (at or after
+#       SINCE, an epoch: a resumed session's log holds its old calls too);
+#       exit 4 when none yet (or LOG is unreadable), 2 no reader for VENDOR.
+#   spool_model_call_check VENDOR WANT LOG [SINCE]
+#       exit 0 the first call ran WANT; 3 it ran another model, the line
+#       "<vendor> model mismatch: wanted <WANT>, got <id>" on stdout; 4 no
+#       call yet; 2 no reader for VENDOR.
+#   spool_model_seat_log VENDOR SEAT [SINCE]
+#       the session log of SEAT (the newest one whose head names
+#       /<SEAT>/lifetime/, its seed line, changed at or after SINCE, an
+#       epoch); exit 4 when none, 2 when VENDOR has no reader.
+#   spool_model_refusal VENDOR WANT LIST
+#       the one line a start prints when the CLI's live list (LIST, one id
+#       per line) does not offer WANT: the wanted id, the list, what to do.
+#   spool_model_alert LINE FROM [TASK]
+#       one alert line (a blocker to the orchestrator), best effort.
+#
+# Why: on 2026-12-11 one box's agy was signed in to an account that offers no
+# Neon; agy failed to resolve `--model gemini-4-neon-high` and ran its saved
+# settings.json alias, remapped to gemini-4-hydrogen-high, on every call of
+# three seats, without a word ("Failed to resolve model flag", cli log). The
+# launch line and model.txt said Neon; only the session log said what ran.
+#
+# The logs, measured on agy 1.5.29 and claude 2.1.3xx (2026-12-11):
+#   agy     <agent home>/.gemini/antigravity-cli/brain/<conversation>/
+#           .system_generated/logs/transcript.jsonl, one JSON object per
+#           step; a model call is a step with "source":"MODEL" and a "model"
+#           id; the first step is the USER_INPUT holding the seed line
+#   claude  <agent home>/.claude/projects/<slug>/<session>.jsonl; a model
+#           call is "type":"assistant" with .message.model; cnf may name an
+#           alias (opus), which matches any id that holds it
+#   grok, mistral, qwen, codex: no reader yet (exit 2): the start-time list
+#           check is their only guard
+#
+# Env: SPOOL_AGENT_HOME (default the home of SPOOL_AGENT_USER, else $HOME).
+# Test: tests/test-model-guard.sh
+
+_mg_home() {
+  if [ -n "${SPOOL_AGENT_HOME:-}" ]; then printf '%s' "$SPOOL_AGENT_HOME"; return 0; fi
+  local h=""
+  [ -n "${SPOOL_AGENT_USER:-}" ] && h="$(getent passwd "$SPOOL_AGENT_USER" 2>/dev/null | cut -d: -f6)"
+  printf '%s' "${h:-$HOME}"
+}
+
+spool_model_log_first() {  # VENDOR LOG [SINCE]
+  local q s
+  case "${1:-}" in
+    agy)    q='select(.source == "MODEL" and (.model | type) == "string" and .model != "" and ((.created_at // "") >= $s)) | .model' ;;
+    claude) q='select(.type == "assistant" and (.message.model | type) == "string" and ((.timestamp // "") >= $s)) | .message.model | select(. != "<synthetic>")' ;;
+    *) return 2 ;;
+  esac
+  [ -r "${2:-}" ] || return 4
+  s="$(date -u -d "@${3:-0}" +%Y-%m-%dT%H:%M:%S 2>/dev/null)" || s=""
+  [ "${3:-0}" != 0 ] || s=""
+  # a line cut by a live write is skipped, never fatal (-R + fromjson?)
+  jq -R -r --arg s "$s" "fromjson? | $q" "$2" 2>/dev/null | awk 'NF && !f { print; f = 1 } END { exit !f }' || return 4
+}
+
+# 0 when GOT is the model WANT names: the same id, or for claude an alias
+# (no dash) that the id holds.
+_mg_same() {  # VENDOR WANT GOT
+  [ "$2" = "$3" ] && return 0
+  [ "$1" = claude ] && [[ "$2" != *-* ]] && [[ "$3" == *"$2"* ]]
+}
+
+spool_model_call_check() {  # VENDOR WANT LOG [SINCE]
+  local got rc
+  got="$(spool_model_log_first "$1" "$3" "${4:-0}")"; rc=$?
+  [ "$rc" -eq 0 ] || return "$rc"
+  _mg_same "$1" "$2" "$got" && return 0
+  printf '%s model mismatch: wanted %s, got %s\n' "$1" "$2" "$got"
+  return 3
+}
+
+spool_model_seat_log() {  # VENDOR SEAT [SINCE]
+  local home pat f t since="${3:-0}" best="" bt=0
+  home="$(_mg_home)"
+  case "${1:-}" in
+    agy)    pat="$home/.gemini/antigravity-cli/brain/*/.system_generated/logs/transcript.jsonl" ;;
+    claude) pat="$home/.claude/projects/*/*.jsonl" ;;
+    *) return 2 ;;
+  esac
+  for f in $pat; do
+    [ -r "$f" ] || continue
+    t="$(stat -c %Y "$f" 2>/dev/null)" || continue
+    (( t >= since && t >= bt )) || continue
+    head -c 65536 "$f" 2>/dev/null | grep -qF -- "/${2}/lifetime/" || continue
+    best="$f" bt="$t"
+  done
+  [ -n "$best" ] || return 4
+  printf '%s\n' "$best"
+}
+
+spool_model_refusal() {  # VENDOR WANT LIST
+  local l
+  l="$(printf '%s\n' "${3:-}" | awk 'NF' | paste -sd' ' -)"
+  printf '%s model refused: wanted %s, its live list offers: %s. The start is refused, not run on the CLI default (owner 5d24fb2f, SPL-7759). Fix: sign the %s CLI of the agent user in to the account that offers %s, or set cnf env.box.agent_model to a listed id.\n' \
+    "$1" "$2" "${l:-nothing}" "$1" "$2"
+}
+
+# One alert for a refused start or a mismatch (c-003 msg 662833b8: "raise one
+# alert, so a lane does not just vanish"): SPOOL_MODEL_ALERT_CMD (tests: the
+# line on stdin), else a blocker to the orchestrator from FROM. Best effort.
+spool_model_alert() {  # LINE FROM [TASK]
+  if [ -n "${SPOOL_MODEL_ALERT_CMD:-}" ]; then
+    # shellcheck disable=SC2086 # a command line, split on purpose
+    $SPOOL_MODEL_ALERT_CMD <<<"$1" >/dev/null 2>&1
+    return 0
+  fi
+  local send
+  send="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../scripts/spool-send.sh"
+  bash "$send" --from "$2" --to orchestrator --kind blocker ${3:+--task "$3"} --body "$1" >/dev/null 2>&1 || true
+}

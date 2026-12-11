@@ -17,6 +17,7 @@
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.inc.sh"
 t_sandbox
+t_agy_stub
 unset TMUX TMUX_PANE
 export RESTORE_PRINT=1 CLAUDE_BIN=claude GROK_BIN=grok AGY_BIN=agy QWEN_BIN=qwen MISTRAL_BIN=vibe
 r() { bash "$T_SCRIPTS/restore-$1.sh" "${@:2}" 2>&1; }

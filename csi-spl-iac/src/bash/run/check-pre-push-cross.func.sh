@@ -39,6 +39,7 @@ _PPX_MAP=(
   "gate-slot.tst.sh csi-spl-orc/src/bash/tests/wait-event.inc.sh"
   "gate-slot-test-sandbox.tst.sh csi-spl-orc/src/bash/tests/wait-event.inc.sh"
   "check-pre-push-run-cap.tst.sh csi-spl-orc/src/bash/tests/wait-event.inc.sh"
+  "check-pre-push-slot-skip.tst.sh csi-spl-orc/src/bash/tests/wait-event.inc.sh"
   "gcp-sa-key-email.tst.sh csi-spl-orc/lib/bash/funcs csi-spl-orc/src/bash/run/box-copy-gcp-key.func.sh"
   "satellite-ansible.tst.sh csi-spl-orc/src/bash csi-spl-api/src/go/spool-hub-api/go.mod"
   "customer-box-role-set.tst.sh csi-spl-orc/lib/bash/funcs csi-spl-orc/src/bash/run/spl-box-workspace-setup.func.sh csi-spl-orc/src/bash/run/run.sh"

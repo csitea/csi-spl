@@ -476,6 +476,20 @@ and 95% of that time (473 of 496 30-second samples) held a part that had
 waited the 3600 s and run without a slot. Test:
 `csi-spl-iac/src/bash/tests/gate-slot.tst.sh`.
 
+A short part takes no slot (SPL-7705): a slot part whose p50 run time in
+the box user's gate log (`~/.cache/csi-spl/pre-push.log`, its last
+`last_n` PASS or FAIL lines, at least `min_n` of them) is under
+`p50_s` runs at once, cnf `env.prepush.slot_skip` (p50_s 30, min_n 5,
+last_n 50; `PRE_PUSH_SLOT_SKIP_P50` wins, `0` = every slot part queues).
+It prints `pre-push: <part> takes no gate slot`, its PART line carries
+`slot=skip-p50`, and the suite it starts (`iac-cross` runs the iac
+`run-all-tests.sh`) takes no slot either. Measured before it on one box,
+2026-12-01..12-11: `iac-cross` ran p50 5 s (n=1275) and waited 439970 s
+for a slot in all, more than any heavy part; it costs ~20 CPU-seconds a
+run (user 13.6 s + sys 6.9 s, n=3, load1 ~44 on 16 cpus). The heavy parts'
+p50 there is 145..1212 s, so they still queue. Test:
+`csi-spl-iac/src/bash/tests/check-pre-push-slot-skip.tst.sh`.
+
 Every gate run also has a run budget (SPL-7428): the seconds of part time
 it may spend, queue waits not counted, cnf `env.prepush.run_budget_s`
 (fast 5400, full 10800; `PRE_PUSH_RUN_BUDGET` wins, `0` = none). Each

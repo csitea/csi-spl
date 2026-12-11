@@ -76,8 +76,10 @@ _inner() {
   gate_slot_acquire "inner suite"
   echo "INNER-WAIT=$((SECONDS - t0)) INNER-FD=${GATE_SLOT_FD:-}"
   # a heavy run the suite starts in turn: it must queue (refused at the cap)
+  local n0; n0="$(ms)"
   LIB="$LIB" SPL_GATE_SLOT_WAIT_MAX=1 SPL_GATE_SLOT_ON_MAX=refuse bash -c \
     '. "$LIB"; gate_slot_acquire nested >/dev/null; echo "NESTED-RC=$?"'
+  echo "NESTED-MS=$(($(ms) - n0))"
   gate_slot_release
   touch "$T/ran.$1"
 }
@@ -85,15 +87,23 @@ _p_short() { _inner short; }; _p_long() { _inner long; }; _p_few() { _inner few;
 _p_off() { _inner off; }; _p_short6() { _inner short6; }
 _p_failfast() { _inner failfast; }; _p_tiered() { _inner tiered; }
 
-# run <label> <fn> <part> -> its log, then "RESULT <failed>|<stat>|<secs>" and
+# run <label> <fn> <part> -> its log, then "RESULT <failed>|<stat>|<ms>" and
 # the slot marker left behind
 run() {
-  local -a _PP_NAMES=() _PP_STAT=() _PP_SECS=(); local _PP_FAILED=0 _PP_BASE_WT="" t0="$SECONDS"
+  local -a _PP_NAMES=() _PP_STAT=() _PP_SECS=(); local _PP_FAILED=0 _PP_BASE_WT="" t0; t0="$(ms)"
   _pp_run "$1" "$2" "$T/tree" nobase "$3" 2>&1
-  echo "RESULT $_PP_FAILED|${_PP_STAT[0]:-}|$((SECONDS - t0))"
+  echo "RESULT $_PP_FAILED|${_PP_STAT[0]:-}|$(($(ms) - t0))"
   echo "AFTER-HELD=${SPL_GATE_SLOT_HELD:-}"
 }
-secs() { sed -n 's/^RESULT .*|//p' <<<"$1"; }
+# wall clock in ms: $SECONDS is whole seconds, too coarse for a 2 s bound
+ms() { local t="${EPOCHREALTIME/[.,]/}"; echo "${t:0:-3}"; }
+# the part's own ms, without the nested refusal its suite waits out on purpose
+own_ms() {
+  local all nested
+  all="$(sed -n 's/^RESULT .*|//p' <<<"$1")"
+  nested="$(sed -n 's/^NESTED-MS=//p' <<<"$1")"
+  echo "$((${all:-99999} - ${nested:-0}))"
+}
 mkdir -p "$T/tree"
 plant short 5 10
 plant long 500 10
@@ -115,8 +125,9 @@ wait_event 20 has h.in || fail "setup: the holder never got the slot"
 out="$(_PP_T0="$SECONDS" _PP_WAIT_SUM=0 _PP_SLOT_REFUSED="" run short _p_short short)"
 [[ -e "$T/ran.short" ]] && pass "1: the short part ran with the only slot held" || fail "1: it did not run: $out"
 check "1: it PASSes" "RESULT 0|PASS" "$out"
-s1="$(secs "$out")"
-[[ "${s1:-99}" -lt 2 ]] && pass "1: at once (${s1}s), it never queued" || fail "1: took ${s1:-?}s (queued for the slot)"
+# a queued part waits out SPL_GATE_SLOT_WAIT_MAX=2 s, so 1500 ms separates the two
+s1="$(own_ms "$out")"
+[[ "$s1" -lt 1500 ]] && pass "1: at once (${s1}ms), it never queued" || fail "1: took ${s1}ms (queued for the slot)"
 l1="$(grep ' PART short PASS ' "$T/pre-push.log" | grep -v 'HEAD=cafe')"
 [[ "$l1" == *"slot=skip-p50"* ]] && pass "1: its PART line carries slot=skip-p50" || fail "1: PART line: ${l1:-<none>}"
 [[ -n "$l1" && "$l1" != *slot-wait=* ]] && pass "1: and no slot-wait=" || fail "1: slot-wait= in: ${l1:-<none>}"

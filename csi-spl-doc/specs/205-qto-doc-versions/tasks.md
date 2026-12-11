@@ -1,7 +1,7 @@
 # Spec 205: Qto Document Version Control Page — Build Tasks
 
 Authority for what is built; [spec.md](spec.md) holds the behaviour and contracts.
-Version **v0.2** (2026-12-11), matching `spec.md` v0.2 (cross-vendor review `c-899` W1–W5, N1–N8 folded). Epic: **SPL-2403**. Issue: **SPL-7671**.
+Version **v0.3** (2026-12-11), matching `spec.md` v0.3 (cross-vendor review `c-899` W1–W7, N1–N8, delta N1–N2 folded). Epic: **SPL-2403**. Issue: **SPL-7671**.
 Status vocabulary (`../README.md` §2.3): `[x]` Implemented · `[~]` Partial · `[ ]` Planned.
 
 Every build row is one lane with **disjoint file ownership**. A row starts only after every row in its `Depends` list has landed on `origin/master` (and for DDL row `V1`, applied on dev and prd via wf 20 before `V2` rolls). Fleet `Kind:` follows `20-spawn-an-agent.md` (`complex_coding`, `simple_coding`, `tests`, `specs_and_docs`).
@@ -17,10 +17,10 @@ Paths below: `api/` = `csi-spl-api/src/go/spool-hub-api/`, `rdb/` = `csi-spl-rdb
 
 | row | title | kind | depends | status |
 |---|---|---|---|---|
-| **V1** | RDB migration, deferred-seal CHECK, RLS policies, immutability trigger, runtime grants | `complex_coding` | — | `[ ]` Planned |
+| **V1** | RDB migration, `workspace_doc_content_sha`, deferred-seal CHECK, RLS, immutability trigger, runtime grants | `complex_coding` | — | `[ ]` Planned |
 | **V2** | Store: deferred-seal session recording (incl. `DocItemUpdateField`), lazy baseline, compare, whole-doc & section restore, concurrency & timing proofs | `complex_coding` | V1 | `[ ]` Planned |
 | **V3** | Hub HTTP API routes, `WithDocActor`, cnf idle timeout, OpenAPI, Postgres hub tests | `complex_coding` | V2 | `[ ]` Planned |
-| **V4** | Cross-cutting registries: RLS tests, channel move/copy, purge, `do_spl_doc_tree_repair` repair version, lock-205 orphan snap GC | `simple_coding` | V2 | `[ ]` Planned |
+| **V4** | Cross-cutting registries: RLS tests, channel move/copy, purge, `do_spl_doc_tree_repair` repair version, background idle sealer, lock-205 orphan snap GC | `simple_coding` | V2 | `[ ]` Planned |
 | **V5** | WUI: pure diff engine, lazy Version Control page (list, side-by-side compare, restore), desktop-only menu hooks, mock, 19 locales + GCT check | `complex_coding` | V3 | `[ ]` Planned |
 | **V6** | CLI `spool doctree versions / version-show / version-restore` + `do_spl_desk_doctree` | `simple_coding` | V3 | `[ ]` Planned |
 | **V7** | Chrome E2E verification (`qto-doc-versions.test.mjs`, desktop + phone, light/dark themes) | `tests` | V5 | `[ ]` Planned |
@@ -40,32 +40,32 @@ Paths below: `api/` = `csi-spl-api/src/go/spool-hub-api/`, `rdb/` = `csi-spl-rdb
     - `csi-spl-rdb/src/sql/postgres/spool-hub-roles/runtime-grants.sql`
     - `orc/src/bash/tests/workspace-doc-versions-migration.tst.sh` (*new*)
   - **Scope:**
-    - Create `workspace_doc_item_snap` and `workspace_doc_version` (`kind IN ('baseline','create','edit','restore_doc','restore_section','repair')`; no `'import'` until an importer exists; `workspace_doc_version_open_closed` CHECK enforcing `(closed_at IS NULL AND tree IS NULL) OR (closed_at IS NOT NULL AND tree IS NOT NULL AND jsonb_typeof(tree) = 'object')`; no FK on `restored_from_version`) with composite tenant FKs, `workspace_doc_version_one_open` partial unique index, list/named indexes, `ENABLE` + `FORCE` RLS (`tenant_scope`, `operator_scope`, `doc_version_select_repo`, `doc_item_snap_select_repo`, `human_lock AS RESTRICTIVE`).
+    - Create `workspace_doc_content_sha(title, body, attrs)` (built-in `sha256(bytea)`, `E'\\x00'::bytea` separator, no `pgcrypto`), `workspace_doc_item_snap`, and `workspace_doc_version` (`kind IN ('baseline','create','edit','restore_doc','restore_section','repair')`; no `'import'` until an importer exists; `workspace_doc_version_open_closed` CHECK enforcing `(closed_at IS NULL AND tree IS NULL) OR (closed_at IS NOT NULL AND tree IS NOT NULL AND jsonb_typeof(tree) = 'object')`; no FK on `restored_from_version`) with composite tenant FKs, `workspace_doc_version_one_open` partial unique index, list/named indexes, `ENABLE` + `FORCE` RLS (`tenant_scope`, `operator_scope`, `doc_version_select_repo`, `doc_item_snap_select_repo`, `human_lock AS RESTRICTIVE`).
     - Add `BEFORE UPDATE` immutability trigger (`workspace_doc_version_immutable`) permitting the one-time seal (`OLD.closed_at IS NULL -> NEW.closed_at IS NOT NULL`) and refusing any change to non-`label` columns once `OLD.closed_at IS NOT NULL`.
     - Revoke `UPDATE` on `workspace_doc_item_snap` and `DELETE` on `workspace_doc_version` from `:"runtime_role"` in `runtime-grants.sql`.
     - Under `SET LOCAL lock_timeout = '5s'`, idempotent, forward-only.
   - **Done & RED/GREEN controls:**
     - `PRE_PUSH_TIER=full ./run -a do_check_pre_push` green; `workspace-doc-versions-migration.tst.sh` passes on Postgres 16 as non-superuser runtime & owner roles.
-    - **RED controls:** (1) dropping `human_lock` leaks a restricted doc's version to another human; (2) dropping the immutability trigger permits mutating a closed version's `tree`; (3) runtime role `DELETE` on `workspace_doc_version` and `UPDATE` on `workspace_doc_item_snap` are refused with `permission denied`; (4) inserting a closed version with `tree IS NULL` or open version with non-NULL `tree` is refused; (5) cross-tenant `(tenant_id, doc_id)` insert is refused by the composite FK.
+    - **RED controls:** (1) dropping `human_lock` leaks a restricted doc's version to another human; (2) dropping the immutability trigger permits mutating a closed version's `tree`; (3) runtime role `DELETE` on `workspace_doc_version` and `UPDATE` on `workspace_doc_item_snap` are refused with `permission denied`; (4) inserting a closed version with `tree IS NULL` or open version with non-NULL `tree` is refused; (5) cross-tenant `(tenant_id, doc_id)` insert is refused by the composite FK; (6) `workspace_doc_content_sha` returns identical 64-hex digests for reordered nested/Unicode JSONB attrs.
 
 - [ ] **V2 — Store: deferred-seal sessions, `DocItemUpdateField` recording, lazy baseline, compare & restore** (`spec.md` §2.3.1, §2.4, §3, §5, §7 T2)
   - **Kind:** `complex_coding`
   - **Depends:** `V1`
   - **Owns:**
-    - `api/internal/store/workspace_doc_versions.go` (*new*: `WithDocActor`, `DocActorOf`, `docOperationalRootAttrs = {topic_id, assets, goal}`, `DocVersionsList`, `DocVersionGet`, `DocVersionCompare`, `DocVersionRestore`, `DocVersionSetLabel`, `wsDocVersionRecord`, `wsDocVersionSeal`, `wsDocVersionEnsureBaseline`, canonical SHA-256 helper)
+    - `api/internal/store/workspace_doc_versions.go` (*new*: `WithDocActor`, `DocActorOf`, `docOperationalRootAttrs = {topic_id, assets, goal}`, `DocVersionsList`, `DocVersionGet`, `DocVersionCompare`, `DocVersionRestore`, `DocVersionSetLabel`, `wsDocVersionRecord`, `wsDocVersionSeal`, `wsDocVersionEnsureBaseline`, calls SQL `workspace_doc_content_sha`)
     - `api/internal/store/workspace_doc_versions_test.go` (*new*, Postgres)
     - `api/internal/store/workspace_docs.go` (wire `DocCreate` v1 open session)
     - `api/internal/store/workspace_docs_ops.go` (record versions directly inside `DocItemUpdateField` using `DocActorOf(ctx)` -> `HumanOf(ctx)` -> `"hub"` so zero drift occurs between V2 and V3; wire `add`, `move`, `deleteSubtree`; exempt root `attrs` writes whose stripped `docOperationalRootAttrs` did not change)
     - `api/internal/store/workspace_docs_kinds.go` (wire `rename` into session recording)
   - **Scope:**
-    - Implement deferred-seal session state machine (§3.1: `tree = NULL` while open -> O(1) fold; materialize `tree`, `summary`, and missing `item_snap` once on seal) under deadlock-free lock order (`lock(113)` -> row locks -> `lock(205)`).
+    - Implement deferred-seal session state machine (§3.1: `tree = NULL` while open -> O(1) fold; materialize `tree`, `summary`, and missing `item_snap` once on seal via `workspace_doc_content_sha`) under deadlock-free lock order (§3.3); emit structured `doc.version.seal` log `{doc_id, version_no, items, seal_ms, trigger}` on every seal.
     - Implement lazy baseline snapshot (`kind = 'baseline'`, `closed_at = greatest(doc.updated_at, max(item.updated_at))`) on first content write to pre-existing docs (§2.4).
     - Implement `DocVersionCompare` (supports comparing against live open `tree = NULL` session via `workspace_doc_item`, section alignment by `item.id`, authoritative outline derivation via `outlineOf`/`authorOutline`, 6-state classification, batched `item_snap` fetch only for changed sections when `unchanged=false`).
     - Implement `DocVersionSetLabel` acquiring `lock(113, shared)` -> `lock(205, exclusive)` when sealing an open version (else `lock(205, exclusive)`), ensuring concurrent folds cleanly open `v + 1`.
     - Implement conflict-free whole-doc restore (§5.2) and single-section restore (§5.3: preamble, live item, deleted subtree re-insertion + nearest surviving ancestor fallback, `422 item_not_in_version`), `head_token` optimistic concurrency (`412 ErrDocStale` on both structural and text edits), preserving live `restricted_to_human`, `namespace_id`, and `docOperationalRootAttrs` (`topic_id`, `assets`, `goal`).
   - **Done & RED/GREEN controls:**
-    - `PRE_PUSH_TIER=full ./run -a do_check_pre_push` green; `go test -race ./internal/store -run 'WorkspaceDoc'` passes on testkit Postgres; `SPOOL_TEST_WSDOC_TIMING_GATE=1 go test ./internal/store -run TestWorkspaceDocTiming` stays green under spec 113's 50 ms ceiling at 11,111 items.
-    - **RED controls:** (1) latest version tree (materialized on seal and read live) == live `workspace_doc_item` after a text edit via `DocItemUpdateField` (disabling `DocItemUpdateField` recording turns test red); (2) disabling `head_token` `edit_count` check lets a restore silently overwrite a concurrent text-only edit (test fails); (3) removing `goal` from `docOperationalRootAttrs` fails the goal-binding exemption & restore-preservation case; (4) 8-writer concurrent test mixing adds/moves/deletes/text edits/restores/label-seals proves `deadlocks == 0`, `lock_waits > 0`, and reconstructed latest version == live `workspace_doc_item`; (5) post-restore tree passes spec 113 I1–I6 check.
+    - `PRE_PUSH_TIER=full ./run -a do_check_pre_push` green; `go test -race ./internal/store -run 'WorkspaceDoc'` passes on testkit Postgres; `SPOOL_TEST_WSDOC_TIMING_GATE=1 go test ./internal/store -run 'TestWorkspaceDocTiming|TestWorkspaceDocVersionSealTiming'` stays green: spec 113's 50 ms ceiling at 11,111 items, **enforced 500-item seal `< 50 ms` median**, and printed-only 11,111-item seal.
+    - **RED controls:** (1) latest version tree (materialized on seal and read live) == live `workspace_doc_item` after a text edit via `DocItemUpdateField` (disabling `DocItemUpdateField` recording turns test red); (2) disabling `head_token` `edit_count` check lets a restore silently overwrite a concurrent text-only edit (test fails); (3) removing `goal` from `docOperationalRootAttrs` fails the goal-binding exemption & restore-preservation case; (4) 8-writer concurrent test mixing adds/moves/deletes/text edits/restores/label-seals proves `deadlocks == 0`, `lock_waits > 0`, and reconstructed latest version == live `workspace_doc_item`; (5) post-restore tree passes spec 113 I1–I6 check; (6) Go store seal and direct SQL `workspace_doc_content_sha` produce byte-identical shas on nested/Unicode attrs.
 
 - [ ] **V3 — Hub HTTP API, `WithDocActor`, cnf idle timeout & OpenAPI** (`spec.md` §3.1, §5.5, §6.1, §7 T4)
   - **Kind:** `complex_coding`
@@ -97,11 +97,11 @@ Paths below: `api/` = `csi-spl-api/src/go/spool-hub-api/`, `rdb/` = `csi-spl-rdb
     - `orc/src/bash/run/spl-doc-tree-repair.func.sh`, `orc/src/bash/tests/spl-doc-tree-repair.tst.sh`
   - **Scope:**
     - Register `workspace_doc_version` and `workspace_doc_item_snap` in all tenant RLS, cross-tenant, system-tenant, channel move (`Moved`), channel copy (`cpCarried: false`), and purge checks.
-    - Update `spl-doc-tree-repair.func.sh` to snapshot pre-repair items before step 1 and, when `:changed` is true, acquire lock 205, seal any open version from pre-repair items, and insert a sealed `kind = 'repair'` version matching the repaired live tree (no-op on `DRY_RUN=1`).
-    - Add lock-205-serialized per-doc orphan `workspace_doc_item_snap` GC pass (1 h grace, skips busy doc via `pg_try_advisory_xact_lock`).
+    - Update `spl-doc-tree-repair.func.sh` to snapshot pre-repair items before step 1 and, ONLY **after** steps 1–2 item updates finish when `:changed` is true (preserving `item row -> 205` lock order, §3.3 item 5), acquire lock 205, seal any open version from pre-repair items, and insert a sealed `kind = 'repair'` version using `workspace_doc_content_sha(...)` (0 spurious content diffs; no-op on `DRY_RUN=1`).
+    - Add background idle sealer pass (`lock(113, shared) -> lock(205, exclusive)`, up to 50 idle open docs/tick, `trigger = "bg_idle"`) and lock-205-serialized per-doc orphan `workspace_doc_item_snap` GC pass (1 h grace, skips busy doc via `pg_try_advisory_xact_lock`).
   - **Done & RED/GREEN controls:**
     - `PRE_PUSH_TIER=full ./run -a do_check_pre_push` green; `spl-workspace-docs-purge.tst.sh`, `spl-doc-tree-repair.tst.sh`, `workspace_doc_versions_gc_test.go`, and `TestRLSCoversEveryTenantTable` pass.
-    - **RED controls:** (1) omitting either table from `rlsTables` or `catalogue.go` fails registry tests; (2) planted GC race (writer reverting to an > 1 h-old unreferenced snap via `ON CONFLICT DO NOTHING` racing GC with lock 205 skipped) produces a dangling `content_sha` (red), passes with lock 205 (green); (3) skipping the `repair` version in `spl-doc-tree-repair.func.sh` leaves latest version tree != repaired live tree (red).
+    - **RED controls:** (1) omitting either table from `rlsTables` or `catalogue.go` fails registry tests; (2) planted GC race (writer reverting to an > 1 h-old unreferenced snap via `ON CONFLICT DO NOTHING` racing GC with lock 205 skipped) produces a dangling `content_sha` (red), passes with lock 205 (green); (3) skipping the `repair` version in `spl-doc-tree-repair.func.sh` leaves latest version tree != repaired live tree (red); repair on a doc with unchanged content produces 0 new `item_snap` rows and 0 content diffs; background idle sealer seals an open version older than `idle_window` and logs `doc.version.seal` with `trigger=bg_idle`.
 
 - [ ] **V5 — WUI: diff engine, lazy Version Control page, desktop-only entry points, mock & 19 locales** (`spec.md` §4, §6.2, §6.3, §6.4, §7 T5)
   - **Kind:** `complex_coding`
@@ -163,4 +163,4 @@ Paths below: `api/` = `csi-spl-api/src/go/spool-hub-api/`, `rdb/` = `csi-spl-rdb
     - `csi-spl-doc/specs/205-qto-doc-versions/spec.md` + `tasks.md` (mark build rows `[x]` with landing shas)
   - **Done:** `cd csi-spl-iac && ./run -a do_check_dist_hygiene` green; `cd csi-spl-orc && ./run -a do_check_fleet_rules_drift` green; relative links verified.
 
-<!-- version: 0.2.0 · updated: 2026-12-11 · last-edit: 2026-12-11T01:56:00Z -->
+<!-- version: 0.3.0 · updated: 2026-12-11 · last-edit: 2026-12-11T02:02:00Z -->

@@ -76,6 +76,15 @@
 #      heading marks, the k-th heading outside fences the k-th level; a
 #      heading past the list, a doc without the list and a list with a level
 #      outside 1..6 export as before. Red on the old compose: one level down
+#  24. SPL-7774: a wiki macro the import keeps on the root
+#      (attrs.wiki.wiki_macros, {"at": k, "storage": "<ac:structured-macro
+#      ...>"}, k = the headings before it) is written back as its one storage
+#      line, at the end of section k (0 = after the preamble), so the wiki
+#      writer turns it back into the macro: a page that holds only a children
+#      macro exports that line, not an empty body. A k past the last section
+#      lands at the end; a line the export already has is not doubled; an
+#      entry that is not one single-line ac:structured-macro, or has no
+#      whole k >= 0, is skipped. Red on the old compose: the line is missing
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -754,5 +763,53 @@ printf '%s\n' '# Wiki page' '## Alpha' '# not a heading' '### Beta' '#### Gamma'
 cmp -s "$T/heads23.none" "$T/want23.none" && cmp -s "$T/out23.none.md" "$T/out23.bad.md" &&
   pass "CSI-152: a doc without the levels, or with a level outside 1..6, exports as before (one level down)" ||
   fail "CSI-152 no levels: $(diff "$T/want23.none" "$T/heads23.none"; diff "$T/out23.none.md" "$T/out23.bad.md")"
+
+# --- 24. SPL-7774: a kept wiki macro is written back as its storage line ----------------------------
+# a root with attrs.wiki.wiki_macros: each entry's storage line lands at the
+# end of section "at" (0 = after the preamble), so the wiki writer turns it
+# back into the macro
+M24='<ac:structured-macro ac:name="children" ac:schema-version="2"><ac:parameter ac:name="all">true</ac:parameter></ac:structured-macro>'
+P24='<ac:structured-macro ac:name="pagetree" ac:schema-version="1"/>'
+read24() { # <file> <attrs json>: a root with those attrs over the sections of export23.md
+  python3 -c 'import json,sys; json.dump({"items": [{"id": "r", "attrs": json.loads(sys.argv[2])}] + [{"id": i, "parent": "r", "title": t, "attrs": {"numbered": False}} for i, t in (("a", "Alpha"), ("b", "Beta"), ("g", "Gamma"), ("d", "Delta"), ("l", "Added later"))]}, open(sys.argv[1], "w"))' "$1" "$2"
+}
+macros24() { # <at> <storage> [<at> <storage> ...]: the root attrs holding those macros
+  python3 -c 'import json,sys; a = sys.argv[1:]; print(json.dumps({"wiki": {"wiki_macros": [{"at": int(a[i]), "storage": a[i + 1]} for i in range(0, len(a), 2)]}}))' "$@"
+}
+compose24() { # <read> <export> <out>
+  python3 "$PROJ_ROOT/src/bash/run/spl-doctree-md.py" compose "$T/head23.json" "$1" "$2" d1 t1 >"$3" 2>&1
+}
+# a macro-only page: no section, an empty export
+: >"$T/export24.only.md"
+python3 -c 'import json,sys; json.dump({"items": [{"id": "r", "attrs": json.loads(sys.argv[2])}]}, open(sys.argv[1], "w"))' \
+  "$T/read24.only.json" "$(macros24 0 "$M24")"
+compose24 "$T/read24.only.json" "$T/export24.only.md" "$T/out24.only.md"
+printf '%s\n' '# Wiki page' '' '> Generated from qto doc `d1`; edit it there. Workspace `t1`. This file is its export: `cd csi-spl-orc && ./run -a do_spl_doctree_export_md` rewrites it.' '' "$M24" >"$T/want24.only.md"
+cmp -s "$T/out24.only.md" "$T/want24.only.md" &&
+  pass "SPL-7774: a page that holds only a children macro exports its storage line, not an empty body" ||
+  fail "SPL-7774 macro-only: $(diff "$T/want24.only.md" "$T/out24.only.md")"
+# placement: at 0 after the preamble, at 2 before the third heading's anchor, at 9 at the end
+read24 "$T/read24.at.json" "$(macros24 0 "$M24" 2 "$P24" 9 "$M24")"
+compose24 "$T/read24.at.json" "$T/export23.md" "$T/out24.at.md"
+ln24() { grep -nxF -e "$1" "$T/out24.at.md" | cut -d: -f1 | tr '\n' ' '; }
+read -r m0 m9 _ <<<"$(ln24 "$M24")"
+p2=$(ln24 "$P24") pre=$(ln24 'Before the sections.') beta=$(ln24 '### Beta') anchor=$(ln24 '<a id="ws-doc-g"></a>') ad=$(ln24 '## Added later')
+[[ -n "${m9:-}" && -n "$p2" ]] && (( pre < m0 && m0 < beta && beta < p2 && p2 < anchor && ad < m9 )) &&
+  [[ "$(sed -n "$((p2 + 1))p" "$T/out24.at.md")" == "" ]] &&
+  pass "SPL-7774: a macro lands at the end of its section (0 = after the preamble, past the last = at the end)" ||
+  fail "SPL-7774 placement: $(cat "$T/out24.at.md")"
+# a line the export already has is not doubled
+printf 'Before the sections.\n\n%s\n\n# Alpha\n\nText.\n' "$M24" >"$T/export24.dup.md"
+read24 "$T/read24.dup.json" "$(macros24 0 "$M24")"
+compose24 "$T/read24.dup.json" "$T/export24.dup.md" "$T/out24.dup.md"
+[[ "$(grep -cxF "$M24" "$T/out24.dup.md")" == 1 ]] &&
+  pass "SPL-7774: a macro line the export already holds is not written twice" ||
+  fail "SPL-7774 dup: $(cat "$T/out24.dup.md")"
+# a bad entry is skipped: the page exports as with no macro
+read24 "$T/read24.bad.json" '{"wiki": {"wiki_macros": [{"at": 0, "storage": "<script>x</script>"}, {"at": -1, "storage": "<ac:structured-macro ac:name=\"toc\"/>"}, {"at": "1", "storage": "<ac:structured-macro ac:name=\"toc\"/>"}, {"at": 1, "storage": "<ac:structured-macro ac:name=\"toc\">\n</ac:structured-macro>"}, {"at": true, "storage": "<ac:structured-macro ac:name=\"toc\"/>"}, {"at": 1, "storage": "<ac:structured-macro ac:name=\"toc\"/><p>x</p>"}, "x"]}}'
+compose24 "$T/read24.bad.json" "$T/export23.md" "$T/out24.bad.md"
+cmp -s "$T/out24.bad.md" "$T/out23.none.md" &&
+  pass "SPL-7774: an entry that is not one single-line ac:structured-macro at a whole k >= 0 is skipped" ||
+  fail "SPL-7774 bad entries: $(diff "$T/out23.none.md" "$T/out24.bad.md")"
 
 [[ $fails -eq 0 ]] && echo "ALL PASS" || { echo "$fails FAILED"; exit 1; }

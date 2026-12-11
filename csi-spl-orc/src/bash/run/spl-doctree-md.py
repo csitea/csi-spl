@@ -54,7 +54,14 @@ never by hand. Five verbs:
       levels 1..6, CSI-152) gets its wiki heading levels back instead: the
       k-th heading outside fences is written with the k-th level's '#'s; a
       heading past the list, or a root without a valid list, is shifted as
-      above. It ends as
+      above. A wiki macro the import kept on the root
+      (attrs.wiki.wiki_macros, each {"at": k, "storage": "<ac:structured-macro
+      ...>"}, k = the wiki headings before it, SPL-7774) is written back as
+      its one storage line at the end of section k (0 = after the preamble, a
+      k past the last section = at the end), so the wiki writer turns it back
+      into the macro; a line the export already has is not written twice, and
+      an entry that is not one single-line ac:structured-macro at a whole
+      k >= 0 is skipped. It ends as
       the md did (SPL-1900): the last section's trailing blank lines, or
       no final newline (attrs.tight_end), come from the read, since the
       export reaches compose with its trailing newlines cut; one newline
@@ -91,6 +98,8 @@ import re
 import sys
 
 HEAD = re.compile(r"^(#{1,6}) (.*)$")
+# a kept wiki macro's storage XHTML (SPL-7774): one ac:structured-macro, one line
+MACRO = re.compile(r"^<ac:structured-macro\b[^\n]*?(?:/>|</ac:structured-macro>)$")
 NUM = re.compile(r"^(\d+(?:\.\d+)*)(\.?) +(.+)$")
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 FM_END = ("---", "...")
@@ -366,6 +375,50 @@ def wiki_levels(root):
     return got if ok else []
 
 
+def wiki_macros(root):
+    """The wiki macros an imported wiki page keeps on its root
+    (attrs.wiki.wiki_macros, SPL-7774): {k: [storage line, ...]}, k the
+    section they end (0 = the preamble); a bad entry is left out."""
+    wiki = (root.get("attrs") or {}).get("wiki")
+    got = wiki.get("wiki_macros") if isinstance(wiki, dict) else None
+    out = {}
+    for m in got if isinstance(got, list) else []:
+        at, line = (
+            (m.get("at"), m.get("storage")) if isinstance(m, dict) else (None, None)
+        )
+        if (
+            type(at) is int
+            and at >= 0
+            and isinstance(line, str)
+            and MACRO.match(line)
+            and line.count("<ac:structured-macro")
+            == line.count("</ac:structured-macro>") + line.endswith("/>")
+        ):
+            out.setdefault(at, []).append(line)
+    return out
+
+
+def with_macros(lines, macros, have):
+    """lines with each section k's macros (k >= 1) after its last line, before
+    the next heading (outside fences); a k past the last section at the end.
+    A line in have is not written again."""
+    out, fences, k = [], Fences(), 0
+
+    def put(keys):
+        for line in [m for key in keys for m in macros.get(key, []) if m not in have]:
+            if out and out[-1] != "":
+                out.append("")
+            out.extend([line, ""])
+
+    for line in lines:
+        if not fences.inside(line) and HEAD.match(line):
+            put([k] if k else [])
+            k += 1
+        out.append(line)
+    put(sorted(key for key in macros if key >= max(k, 1)))
+    return out
+
+
 def compose(head_path, root_path, export_path, doc, workspace):
     head = json.load(open(head_path, encoding="utf-8"))
     items = json.load(open(root_path, encoding="utf-8")).get("items") or []
@@ -383,10 +436,14 @@ def compose(head_path, root_path, export_path, doc, workspace):
                 cut = i
                 break
     pre = "\n".join(lines[:cut]).strip() or (root.get("body") or "").strip()
+    macros, have = wiki_macros(root), set(lines)
+    pre = "\n\n".join(
+        [pre] * bool(pre) + [m for m in macros.pop(0, []) if m not in have]
+    )
     out, fences = [], Fences()
     keep = (root.get("attrs") or {}).get("h1_sections") is True
     levels, k = wiki_levels(root), 0
-    for line in anchored(lines[cut:], items):
+    for line in anchored(with_macros(lines[cut:], macros, have), items):
         m = None if fences.inside(line) else HEAD.match(line)
         if m and k < len(levels):
             out.append("#" * levels[k] + " " + m.group(2))

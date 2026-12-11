@@ -184,10 +184,12 @@ _rs_model_watch() {  # ID PANE
 }
 
 # _rs_write_model ID: lifetime/model.txt, the model this restore started on or
-# cli-default (spec 184 7.1.4). Non-fatal.
-_rs_write_model() {  # ID
+# cli-default (spec 184 7.1.4). Non-fatal. With PANE it also starts the
+# first-call watcher (_rs_model_watch).
+_rs_write_model() {  # ID [PANE]
   mkdir -p "$SPOOL_ROOT/$1/lifetime" 2>/dev/null || true
   printf '%s\n' "${RS_MODEL:-cli-default}" 2>/dev/null > "$SPOOL_ROOT/$1/lifetime/model.txt" || true
+  [ -z "${2:-}" ] || _rs_model_watch "$1" "$2"
 }
 
 # _rs_extra_flags ID: RESTORE_EXTRA_FLAGS_KEEP=1: the extra flags are the
@@ -250,8 +252,7 @@ restore_main() {
   fi
 
   _rs_clear_hold "$title"
-  _rs_write_model "$title"
-  _rs_model_watch "$title" "$pane"
+  _rs_write_model "$title" "$pane"
   if [ -n "$kick" ] && ! _rs_write_kick "$kick_file" "$kick"; then
     echo "WARN ${title}: cannot write the kick to ${kick_file}; restoring without it" >&2
     kick=""

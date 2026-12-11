@@ -6,6 +6,7 @@
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.inc.sh"
 t_sandbox
+t_agy_stub
 export SPAWN_DRY_RUN=1 SPOOL_BIN=/opt/x/spool MISTRAL_BIN=/opt/x/vibe
 printf '# Brief: hidden marker\nBRIEF-BODY-MARKER-77\n' > "$T_TMP/brief.md"
 git init -q --bare "$T_TMP/origin.git"

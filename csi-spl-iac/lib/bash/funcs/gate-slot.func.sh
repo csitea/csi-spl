@@ -22,6 +22,18 @@
 # slots. A ticket whose waiter is gone (pid or start time differ) is dropped
 # by the next waiter that reads the line, so a dead waiter never blocks it.
 #
+# Land turn first (SPL-7731): the lane holding the land SLOT queued its
+# orc-features part 11th of 12 behind pre-gates of lanes that land later, and
+# nothing landed for 2.5 h (c-001 msg 575af304, n=1). So a land waiter's
+# ticket is q-<seq>-land and goes ahead of every other waiting ticket; land
+# tickets keep arrival order among themselves, the others stay FIFO behind
+# them. A land waiter is the pre-push hook of a do_spl_push_master push to
+# master: that worker sets SPL_GATE_SLOT_PRIO=land, and the mark counts only
+# with its live push token (SPL_PUSH_MASTER_TOKEN = the worker's push.token),
+# so a hand pre-gate that sets the variable still queues FIFO. One class, no
+# general priority; a slot already held is never taken back. A tree on the box
+# with the lib before it reads q-<seq>-land as an ordinary ticket.
+#
 # Re-entrant: a holder exports SPL_GATE_SLOT_HELD, and a run started under it
 # (the orc part runs orc's run-all-tests.sh) takes no second slot.
 # Off: SPL_GATE_SLOTS=0, or CI (GITHUB_ACTIONS=true), or no flock / no slot
@@ -168,6 +180,13 @@ _gs_try() {  # <dir> <n>
   return 1
 }
 
+# rc 0 when this waiter is the land turn (see "Land turn first" above)
+_gs_is_land() {
+  [[ "${SPL_GATE_SLOT_PRIO:-}" == land ]] || return 1
+  local tok="${SPL_PUSH_MASTER_TOKEN:-}" st="${SPL_PUSH_MASTER_STATE:-}"
+  [[ -n "$tok" && -n "$st" && "$(cat "$st/push.token" 2>/dev/null)" == "$tok" ]]
+}
+
 _gs_holders() {  # <dir> <n> -> one "slot <i>: <agent> ... held <s>s" line each
   local i pid st user agent since label now; now="$(date +%s)"
   for ((i = 1; i <= $2; i++)); do
@@ -179,26 +198,35 @@ _gs_holders() {  # <dir> <n> -> one "slot <i>: <agent> ... held <s>s" line each
 
 # The waiting line, under the guard. Each ticket q-<seq> holds the who-line
 # of its waiter; seq comes from .seq, so the names sort in arrival order.
-_gs_q_join() {  # <dir> <waiter pid> -> the ticket path on stdout
-  local seq tmp me="$2"
+# A land waiter's ticket is q-<seq>-land.
+_gs_q_join() {  # <dir> <waiter pid> <land 0|1> -> the ticket path on stdout
+  local seq tmp tk me="$2" sfx=""
+  (( ${3:-0} )) && sfx=-land
   seq="$(cat "$1/.seq" 2>/dev/null)"; [[ "$seq" =~ ^[0-9]+$ ]] || seq=0
   seq=$((seq + 1))
   tmp="$(_gs_new_file "$1/.seq")" || return 1
   echo "$seq" >"$tmp"; mv -f "$tmp" "$1/.seq"
   tmp="$(_gs_new_file "$1/q")" || return 1
   echo "$me $(_gs_starttime "$me") ${SPOOL_AGENT_ID:-${AGENT_ID:--}} $_GS_LABEL" >"$tmp"
-  mv -f "$tmp" "$1/q-$(printf '%012d' "$seq")" && echo "$1/q-$(printf '%012d' "$seq")"
+  tk="$1/q-$(printf '%012d' "$seq")$sfx"
+  mv -f "$tmp" "$tk" && echo "$tk"
 }
-# <dir> <my ticket or ""> -> "<ahead> <total>": live tickets older than mine
-# and all live ones; drops the dead ones (their waiter is gone)
+# <dir> <my ticket or ""> <land 0|1> -> "<ahead> <total>": the live tickets
+# served before mine (a land waiter: the older land tickets; any other: every
+# land ticket and the older others) and all live ones; drops the dead ones
+# (their waiter is gone)
 _gs_q_place() {
-  local f ahead=0 total=0 mine=0
+  local f ahead=0 total=0 mine=0 land="${3:-0}"
   for f in "$1"/q-[0-9]*; do
     [[ -e "$f" ]] || continue
     if [[ "$f" != "$2" ]] && ! _gs_holder_live "$(cat "$f" 2>/dev/null)"; then rm -f "$f"; continue; fi
     total=$((total + 1))
-    [[ "$f" == "$2" ]] && mine=1
-    (( mine )) || ahead=$((ahead + 1))
+    if [[ "$f" == "$2" ]]; then mine=1; continue; fi
+    if [[ "$f" == *-land ]]; then
+      (( land && mine )) || ahead=$((ahead + 1))
+    elif (( !land && !mine )); then
+      ahead=$((ahead + 1))
+    fi
   done
   echo "$ahead $total"
 }
@@ -206,8 +234,8 @@ _gs_q_place() {
 # One poll under the guard: rc 0 when this waiter took a slot. Only the head
 # of the line (no live ticket ahead) tries; a newcomer with nobody waiting
 # tries before it takes a ticket, so a free box costs no ticket.
-_gs_poll() {  # <dir> <n>; reads and sets the caller's tk, place
-  place="$(_gs_q_place "$1" "$tk")"
+_gs_poll() {  # <dir> <n>; reads the caller's land, reads and sets its tk, place
+  place="$(_gs_q_place "$1" "$tk" "$land")"
   if [[ "${place%% *}" == 0 ]] && _gs_try "$1" "$2"; then
     [[ -n "$tk" ]] && rm -f "$tk"; return 0
   fi
@@ -215,15 +243,15 @@ _gs_poll() {  # <dir> <n>; reads and sets the caller's tk, place
     # $BASHPID read out here: inside $(...), even as an argument, it is the
     # subshell's, which is gone at once
     local me="$BASHPID"
-    tk="$(_gs_q_join "$1" "$me")" || tk=""
-    place="$(_gs_q_place "$1" "$tk")"
+    tk="$(_gs_q_join "$1" "$me" "$land")" || tk=""
+    place="$(_gs_q_place "$1" "$tk" "$land")"
   fi
   return 1
 }
 
 gate_slot_acquire() {  # <label>
   GATE_SLOT_FD="" GATE_SLOT_FILE="" GATE_SLOT_WAITED=0
-  local _GS_LABEL="${1:-gate}" n dir real g t t0="$SECONDS" said=-1 max tk="" place="0 0"
+  local _GS_LABEL="${1:-gate}" n dir real g t t0="$SECONDS" said=-1 max tk="" place="0 0" land=0
   [[ -n "${SPL_GATE_SLOT_HELD:-}" ]] && return 0
   [[ "${GITHUB_ACTIONS:-}" == true ]] && return 0
   n="$(gate_slot_count)"; [[ "$n" -gt 0 ]] || return 0
@@ -235,6 +263,7 @@ gate_slot_acquire() {  # <label>
   if [[ ! -e "$dir/.guard" ]]; then t="$(_gs_new_file "$dir/.guard")" && mv -n "$t" "$dir/.guard"; rm -f "${t:-}"; fi
   exec {g}<"$dir/.guard" 2>/dev/null || { echo "gate-slot: WARN cannot open $dir/.guard -- running without a slot"; return 0; }
   max="${SPL_GATE_SLOT_WAIT_MAX:-3600}"
+  if _gs_is_land; then land=1 _GS_LABEL+=" [land turn]"; fi
   while :; do
     flock "$g"
     if _gs_poll "$dir" "$n"; then exec {g}<&-; break; fi

@@ -388,14 +388,20 @@ _spl_push_master_marked() {
 # long as the push. <sha> defaults to HEAD only for callers that test the hook.
 # The destination is a full refname: git refuses a sha pushed to a short name
 # that is not on the remote yet ("not a full refname", SPL-4317).
+# A push to master is the land turn: SPL_GATE_SLOT_PRIO=land puts the hook's
+# gate-slot tickets ahead of every pre-gate waiting on the box (SPL-7731,
+# csi-spl-iac/lib/bash/funcs/gate-slot.func.sh); any other branch clears it.
+# The worker's own gate before the push (_spl_push_master_pregate_run) carries
+# the same mark under its own token.
 _spl_push_master_git_push() {
-  local tok rc
+  local tok rc prio=""
+  [[ "${2#refs/heads/}" == master ]] && prio=land
   tok="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
   printf '%s\n' "$tok" >"$PUSH_STATE/push.token"
   # The land-slot knobs stay with the worker: the hook's orc tests never see them (R7 N1).
   env -u LAND_SLOT -u LAND_SLOT_AFTER -u LAND_SLOT_CAP_S -u LAND_SLOT_CAP_MIN -u LAND_SLOT_POLL_S \
     -u LAND_SLOT_WAIT_MAX_S -u LAND_SLOT_FETCH_FAILS -u LAND_SLOT_NOW -u PUSH_LANE \
-    SPL_PUSH_MASTER_TOKEN="$tok" SPL_PUSH_MASTER_STATE="$PUSH_STATE" git push "$1" "${4:-HEAD}:refs/heads/${2#refs/heads/}" >"$3" 2>&1; rc=$?
+    SPL_GATE_SLOT_PRIO="$prio" SPL_PUSH_MASTER_TOKEN="$tok" SPL_PUSH_MASTER_STATE="$PUSH_STATE" git push "$1" "${4:-HEAD}:refs/heads/${2#refs/heads/}" >"$3" 2>&1; rc=$?
   rm -f "$PUSH_STATE/push.token"
   return "$rc"
 }
@@ -442,11 +448,19 @@ _spl_push_master_pregate_run() {
   [[ "$1" != wip/* && -x "$PUSH_WT/csi-spl-iac/run" ]] || { : >"$2"; return 0; }
   echo "$(date -u +%TZ) pre-push gate on $(git rev-parse --short HEAD) before the push (SPL-7697)"
   mkdir -p "$dir" 2>/dev/null
-  ( cd "$PUSH_WT/csi-spl-iac" && env -u GIT_DIR -u GIT_INDEX_FILE -u GIT_WORK_TREE -u GIT_OBJECT_DIRECTORY \
+  # The land turn (SPL-7731): this gate's slot tickets go ahead of every other
+  # pre-gate on the box; the mark counts only with a live worker token.
+  local tok rc=0 prio=""
+  [[ "$1" == master ]] && prio=land
+  tok="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+  printf '%s\n' "$tok" >"$PUSH_STATE/push.token"
+  ( cd "$PUSH_WT/csi-spl-iac" && SPL_GATE_SLOT_PRIO="$prio" SPL_PUSH_MASTER_TOKEN="$tok" SPL_PUSH_MASTER_STATE="$PUSH_STATE" env -u GIT_DIR -u GIT_INDEX_FILE -u GIT_WORK_TREE -u GIT_OBJECT_DIRECTORY \
       -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_QUARANTINE_PATH -u GIT_COMMON_DIR -u GIT_PREFIX \
       PRE_PUSH_ONLY="" PRE_PUSH_MODE="${SPL_PREPUSH_MODE:-fast}" PRE_PUSH_TIER="${SPL_PREPUSH_TIER:-fast}" \
       PRE_PUSH_LOG="$dir/pre-push.log" PRE_PUSH_CACHE="$dir/pre-push.parts.green" \
-      PRE_PUSH_PASS="$dir/pre-push.tree.pass" PRE_PUSH_SKIP_PASSED=1 ./run -a do_check_pre_push ) </dev/null >"$2" 2>&1
+      PRE_PUSH_PASS="$dir/pre-push.tree.pass" PRE_PUSH_SKIP_PASSED=1 ./run -a do_check_pre_push ) </dev/null >"$2" 2>&1 || rc=$?
+  rm -f "$PUSH_STATE/push.token"
+  return "$rc"
 }
 
 # _spl_push_master_pregate <branch> <sha> - the worker's step before the push

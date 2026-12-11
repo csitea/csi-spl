@@ -224,6 +224,9 @@ _gs_poll() {  # <dir> <n>; reads and sets the caller's tk, place
 gate_slot_acquire() {  # <label>
   GATE_SLOT_FD="" GATE_SLOT_FILE="" GATE_SLOT_WAITED=0
   local _GS_LABEL="${1:-gate}" n dir real g t t0="$SECONDS" said=-1 max tk="" place="0 0"
+  # a short pre-push part skipped its slot (SPL-7705): its own suite takes
+  # none, and the marker ends here, so a run that suite starts queues again
+  [[ "${SPL_GATE_SLOT_HELD:-}" == skip ]] && { unset SPL_GATE_SLOT_HELD; return 0; }
   [[ -n "${SPL_GATE_SLOT_HELD:-}" ]] && return 0
   [[ "${GITHUB_ACTIONS:-}" == true ]] && return 0
   n="$(gate_slot_count)"; [[ "$n" -gt 0 ]] || return 0

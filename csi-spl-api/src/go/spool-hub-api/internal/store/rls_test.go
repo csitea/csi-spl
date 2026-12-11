@@ -110,6 +110,8 @@ var rlsTables = []string{
 	"topic_free_requests",
 	// rdb 0361, spec 187 S11 (SPL-7443): labels on topics and messages
 	"topic_labels", "message_labels",
+	// rdb 0372, spec 205 V1 (SPL-7671): a Qto doc's versions and their section snapshots
+	"workspace_doc_version", "workspace_doc_item_snap",
 }
 
 // TestRLSCoversEveryTenantTable: a table that gains a tenant_id column must

@@ -13,9 +13,11 @@ import (
 //
 //  1. every row is stashed;
 //  2. the workspace_doc rows are deleted, and the FK cascades take the items,
-//     rev log, node, ACL and media index (rdb 0306) with them, and <SRC>'s
+//     rev log, node, ACL, media index (rdb 0306), version history and its
+//     section snapshots (rdb 0372) with them, and <SRC>'s
 //     gone marks the delete trigger wrote are dropped. The cascade is the only way to remove
-//     a rev log row: the runtime login has no DELETE on it (rdb 0157);
+//     a rev log or version row: the runtime login has no DELETE on either
+//     (rdb 0157, 0372);
 //  3. <SRC>'s tree closes the gap each doc node left;
 //  4. the rows are inserted under <DST>, in its default namespace (rdb 0349),
 //     each doc node appended to a folder named for the channel (the same
@@ -27,7 +29,8 @@ import (
 // follow by their own triggers.
 func init() {
 	mvParts["workspace_doc"] = mvPart{copy: mvCopyDocs, del: mvNothing}
-	for _, t := range []string{"workspace_doc_item", "workspace_doc_node", "workspace_doc_acl", "workspace_doc_rev_log", "workspace_doc_media"} {
+	for _, t := range []string{"workspace_doc_item", "workspace_doc_node", "workspace_doc_acl", "workspace_doc_rev_log", "workspace_doc_media",
+		"workspace_doc_item_snap", "workspace_doc_version"} {
 		mvParts[t] = mvPart{copy: mvNothing, del: mvNothing}
 	}
 }
@@ -55,6 +58,8 @@ func mvCopyDocs(m *pgMove, _ MoveTable) error {
 		{"workspace_doc_rev_log", `doc_id = ANY($2::uuid[])`},
 		{"workspace_doc_acl", `node_id = ANY($2::uuid[])`},
 		{"workspace_doc_media", `doc_id = ANY($2::uuid[])`},
+		{"workspace_doc_item_snap", `doc_id = ANY($2::uuid[])`},
+		{"workspace_doc_version", `doc_id = ANY($2::uuid[])`},
 	} {
 		arg := docs
 		if t.table == "workspace_doc_acl" {
@@ -75,7 +80,8 @@ func mvCopyDocs(m *pgMove, _ MoveTable) error {
 	if _, err := m.exec(`UPDATE `+stashes["workspace_doc"]+` SET namespace_id = $1::uuid`, dstNS); err != nil {
 		return err
 	}
-	for _, t := range []string{"workspace_doc", "workspace_doc_item", "workspace_doc_rev_log", "workspace_doc_media"} {
+	for _, t := range []string{"workspace_doc", "workspace_doc_item", "workspace_doc_rev_log", "workspace_doc_media",
+		"workspace_doc_item_snap", "workspace_doc_version"} {
 		if m.req.skipCopy[t] {
 			continue
 		}

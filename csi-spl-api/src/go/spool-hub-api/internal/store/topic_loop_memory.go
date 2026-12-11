@@ -181,6 +181,7 @@ func (s *Memory) DeleteTopicLoop(_ context.Context, tenant, taskID, loopID strin
 		return false, nil
 	}
 	delete(tl, k)
+	s.deleteTopicLoopRunsByLoopLocked(tenant, k[1])
 	return true, nil
 }
 
@@ -196,6 +197,7 @@ func (s *Memory) DeleteTopicLoops(_ context.Context, tenant, taskID string) (int
 	for k, l := range tl {
 		if k[0] == tenant && l.TaskID == key {
 			delete(tl, k)
+			s.deleteTopicLoopRunsByLoopLocked(tenant, k[1])
 			n++
 		}
 	}

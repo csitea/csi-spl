@@ -1173,6 +1173,22 @@
       "title": "Odstrániť túto slučku?",
       "body": "Slučka sa zastaví a je odstránená z tejto diskusie.",
       "busy": "Odstraňuje sa…"
+    },
+    "loop_silent": {
+      "silent": "Tichý režim: zverejniť len pri zlyhaní spustenia",
+      "silent_badge": "Tichý",
+      "runs": "Posledné spustenia",
+      "runs_title": "Posledné tiché spustenia",
+      "runs_back": "Späť",
+      "runs_empty": "Zatiaľ žiadne tiché spustenia.",
+      "runs_details": "Pokyn a odpoveď",
+      "runs_reply": "Odpoveď",
+      "runs_no_reply_text": "Nebola zaznamenaná žiadna odpoveď.",
+      "runs_shown": "Zobrazené v téme",
+      "run_outcome_ok": "Úspešné",
+      "run_outcome_failed": "Zlyhalo",
+      "run_outcome_running": "Prebieha",
+      "run_outcome_no_reply": "Bez odpovede"
     }
   },
   "topic": {

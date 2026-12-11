@@ -446,9 +446,15 @@ func seedTenantAll(t *testing.T, pg *Postgres) crossSeed {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// topic_loops (rdb 0301, spec 182 row L1): one loop on the seeded topic.
-	if _, err := pg.AddTopicLoop(ctx, s.tenant, TopicLoop{TaskID: s.taskID, Prompt: "p", Triggers: []string{LoopAfterAgentReply},
-		SetBy: hum, SetAt: now}); err != nil {
+	// topic_loops (rdb 0301, spec 182 row L1) and topic_loop_runs (rdb 0368, spec 182 v0.18):
+	// one silent loop and one silent run on the seeded topic.
+	tloop, err := pg.AddTopicLoop(ctx, s.tenant, TopicLoop{TaskID: s.taskID, Prompt: "p", Triggers: []string{LoopAfterAgentReply},
+		Silent: true, SetBy: hum, SetAt: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pg.AddTopicLoopRun(ctx, s.tenant, TopicLoopRun{LoopID: tloop.LoopID, TaskID: s.taskID,
+		AgentID: "c-9", PromptMsgID: uuid4(), StartedAt: now, PromptText: "p"}); err != nil {
 		t.Fatal(err)
 	}
 	// channel_loops, channel_loop_state (rdb 0338, spec 182 row C1): one

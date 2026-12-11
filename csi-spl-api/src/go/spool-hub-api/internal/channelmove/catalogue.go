@@ -98,6 +98,8 @@ var movedTables = []Entry{
 		Reason: "spec 187 4.3.1 (rdb 0361): a message's labels go with it, after messages (FK); missing labels as topic_labels"},
 	{Table: "topic_free_requests", Class: Moved, Set: `task_id = ANY(@tasks)`, Reason: "spec 186 7.1.9 (rdb 0356): a topic's last free-up request moves with it (inert after the hub's window)"},
 	{Table: "topic_loops", Class: Moved, Set: `task_id = ANY(@tasks)`, Reason: "M6; spec 182 5.1 (rdb 0301): a topic's loops go with it"},
+	{Table: "topic_loop_runs", Class: Moved, Set: `task_id = ANY(@tasks)`,
+		Reason: "spec 182 v0.18 (rdb 0368): child of topic_loops (FK, cascade), after it: silent run history goes with its topics"},
 	{Table: "channel_loops", Class: Moved, Set: `channel_id = @channel`, Reason: "spec 182 9.5 (rdb 0338): a channel's loops go with it"},
 	{Table: "channel_loop_state", Class: Moved, Set: `task_id = ANY(@tasks)`,
 		Reason: "spec 182 9.5: child of channel_loops (FK, cascade), after it: a loop's per-topic runtime goes with its topics"},

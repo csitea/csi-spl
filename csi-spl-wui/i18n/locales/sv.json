@@ -1173,6 +1173,22 @@
       "title": "Ta bort den här slingan?",
       "body": "Slingan slutar köras och tas bort från den här diskussionen.",
       "busy": "Raderar…"
+    },
+    "loop_silent": {
+      "silent": "Tyst: posta endast när en körning misslyckas",
+      "silent_badge": "Tyst",
+      "runs": "Senaste körningar",
+      "runs_title": "Senaste tysta körningar",
+      "runs_back": "Tillbaka",
+      "runs_empty": "Inga tysta körningar ännu.",
+      "runs_details": "Prompt och svar",
+      "runs_reply": "Svar",
+      "runs_no_reply_text": "Inget svar registrerat.",
+      "runs_shown": "Visad i ämnet",
+      "run_outcome_ok": "Lyckades",
+      "run_outcome_failed": "Misslyckades",
+      "run_outcome_running": "Körs",
+      "run_outcome_no_reply": "Inget svar"
     }
   },
   "topic": {

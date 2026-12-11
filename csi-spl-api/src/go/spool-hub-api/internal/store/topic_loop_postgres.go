@@ -22,14 +22,14 @@ const topicLoopCols = `tenant_id, loop_id::text, task_id::text, prompt, triggers
 	hour_start, fires_in_hour, fires_total, last_fired_at, coalesce(interval_min, 0), next_due_at, awaiting, awaiting_until,
 	coalesce(keyword, ''), coalesce(idle_min, 0), idle_due_at, coalesce(idle_post::text, ''),
 	coalesce(to_char(daily_at, 'HH24:MI'), ''), daily_tz, daily_due_at, position,
-	coalesce(to_char(window_from, 'HH24:MI'), ''), coalesce(to_char(window_to, 'HH24:MI'), ''), workdays_only`
+	coalesce(to_char(window_from, 'HH24:MI'), ''), coalesce(to_char(window_to, 'HH24:MI'), ''), workdays_only, silent`
 
 // topicLoopRowCols are the table columns topicLoopCols reads, by name: what an
 // UPDATE ... RETURNING hands on to a SELECT of topicLoopCols.
 const topicLoopRowCols = `tenant_id, loop_id, task_id, prompt, triggers, set_by, set_at, state,
 	hour_start, fires_in_hour, fires_total, last_fired_at, interval_min, next_due_at, awaiting, awaiting_until,
 	keyword, idle_min, idle_due_at, idle_post, daily_at, daily_tz, daily_due_at, position,
-	window_from, window_to, workdays_only`
+	window_from, window_to, workdays_only, silent`
 
 // scanTopicLoop reads one topicLoopCols row, after any lead columns.
 func scanTopicLoop(row pgx.Row, lead ...any) (TopicLoop, error) {
@@ -38,7 +38,7 @@ func scanTopicLoop(row pgx.Row, lead ...any) (TopicLoop, error) {
 	if err := row.Scan(append(lead, &l.TenantID, &l.LoopID, &l.TaskID, &l.Prompt, &l.Triggers, &l.SetBy, &l.SetAt, &l.State,
 		&hour, &l.FiresInHour, &l.FiresTotal, &last, &l.IntervalMin, &due, &l.Awaiting, &until,
 		&l.Keyword, &l.IdleMin, &idle, &l.IdlePost, &l.DailyAt, &l.DailyTZ, &daily, &l.Position,
-		&l.WindowFrom, &l.WindowTo, &l.WorkdaysOnly)...); err != nil {
+		&l.WindowFrom, &l.WindowTo, &l.WorkdaysOnly, &l.Silent)...); err != nil {
 		return TopicLoop{}, err
 	}
 	l.SetAt = l.SetAt.UTC()
@@ -60,12 +60,12 @@ func nullInterval(n int) any {
 func topicLoopFieldArgs(l TopicLoop) []any {
 	return []any{nullInterval(l.IntervalMin), nullTime(l.NextDueAt), nullText(l.Keyword), nullInterval(l.IdleMin),
 		nullTime(l.IdleDueAt), nullText(l.IdlePost), nullText(l.DailyAt), l.DailyTZ, nullTime(l.DailyDueAt),
-		nullText(l.WindowFrom), nullText(l.WindowTo), l.WorkdaysOnly}
+		nullText(l.WindowFrom), nullText(l.WindowTo), l.WorkdaysOnly, l.Silent}
 }
 
 // topicLoopFieldCols are topicLoopFieldArgs' columns (v0.12: the window's three last).
 const topicLoopFieldCols = `interval_min, next_due_at, keyword, idle_min, idle_due_at, idle_post, daily_at, daily_tz, daily_due_at,
-	window_from, window_to, workdays_only`
+	window_from, window_to, workdays_only, silent`
 
 // TopicLoops implements TopicLoopStore.
 func (s *Postgres) TopicLoops(ctx context.Context, tenant, taskID string) ([]TopicLoop, error) {
@@ -108,7 +108,7 @@ func (s *Postgres) AddTopicLoop(ctx context.Context, tenant string, l TopicLoop)
 		out, err = scanTopicLoop(tx.QueryRow(ctx, `INSERT INTO topic_loops
 				(tenant_id, loop_id, task_id, prompt, triggers, set_by, set_at, state, `+topicLoopFieldCols+`, position)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::uuid, $15::time, $16, $17,
-				$18::time, $19::time, $20,
+				$18::time, $19::time, $20, $21,
 				(SELECT coalesce(max(position) + 1, 0) FROM topic_loops WHERE tenant_id = $1 AND task_id = $3))
 			RETURNING `+topicLoopCols,
 			append([]any{tenant, row.LoopID, row.TaskID, row.Prompt, row.Triggers, row.SetBy, row.SetAt, row.State},
@@ -145,7 +145,7 @@ func (s *Postgres) EditTopicLoop(ctx context.Context, tenant, taskID, loopID str
 		}
 		out, err = scanTopicLoop(tx.QueryRow(ctx, `UPDATE topic_loops SET prompt = $3, triggers = $4, set_by = $5, set_at = $6,
 				state = $7, hour_start = $8, fires_in_hour = $9, (`+topicLoopFieldCols+`) =
-				ROW($10, $11, $12, $13, $14, $15::uuid, $16::time, $17, $18, $19::time, $20::time, $21)
+				ROW($10, $11, $12, $13, $14, $15::uuid, $16::time, $17, $18, $19::time, $20::time, $21, $22)
 			WHERE tenant_id = $1 AND loop_id = $2 RETURNING `+topicLoopCols,
 			append([]any{tenant, l.LoopID, l.Prompt, l.Triggers, l.SetBy, l.SetAt, l.State, nullTime(l.HourStart), l.FiresInHour},
 				topicLoopFieldArgs(l)...)...))
@@ -322,7 +322,7 @@ const topicLoopColsT = `t.tenant_id, t.loop_id::text, t.task_id::text, t.prompt,
 	t.hour_start, t.fires_in_hour, t.fires_total, t.last_fired_at, coalesce(t.interval_min, 0), t.next_due_at, t.awaiting, t.awaiting_until,
 	coalesce(t.keyword, ''), coalesce(t.idle_min, 0), t.idle_due_at, coalesce(t.idle_post::text, ''),
 	coalesce(to_char(t.daily_at, 'HH24:MI'), ''), t.daily_tz, t.daily_due_at, t.position,
-	coalesce(to_char(t.window_from, 'HH24:MI'), ''), coalesce(to_char(t.window_to, 'HH24:MI'), ''), t.workdays_only`
+	coalesce(to_char(t.window_from, 'HH24:MI'), ''), coalesce(to_char(t.window_to, 'HH24:MI'), ''), t.workdays_only, t.silent`
 
 // ClaimDueTopicLoops implements TopicLoopStore, in the operator scope: the
 // ticker serves every workspace.

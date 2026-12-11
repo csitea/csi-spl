@@ -561,6 +561,7 @@ function mockLoopForm(body, old = {}) {
     // v0.12 (SPL-6744): the work window, '' / false clears it
     windowOn: Boolean(pick('window_from')), windowFrom: pick('window_from') || '', windowTo: pick('window_to') || '',
     workdays: pick('workdays_only') === true, hadWindow: false,
+    silent: pick('silent') === true, hadSilent: false,
   }
 }
 
@@ -573,7 +574,7 @@ function mockNextDaily(hhmm) {
   return d.toISOString()
 }
 
-const MOCK_LOOP_FIELDS = ['interval_min', 'next_due_at', 'keyword', 'idle_min', 'daily_at', 'daily_tz', 'daily_due_at', 'window_from', 'window_to', 'workdays_only']
+const MOCK_LOOP_FIELDS = ['interval_min', 'next_due_at', 'keyword', 'idle_min', 'daily_at', 'daily_tz', 'daily_due_at', 'window_from', 'window_to', 'workdays_only', 'silent']
 
 /** The loop JSON of 7.1.2 from a checked form and the row it replaces: each field only with its box. */
 function mockLoopRow(form, old) {
@@ -587,6 +588,7 @@ function mockLoopRow(form, old) {
   for (const k of ['interval_min', 'keyword', 'idle_min', 'daily_at', 'daily_tz']) if (body[k] !== undefined) row[k] = body[k]
   if (body.window_from) [row.window_from, row.window_to] = [body.window_from, body.window_to]
   if (body.workdays_only === true) row.workdays_only = true
+  if (body.silent === true) row.silent = true
   if (body.daily_at && row.state !== 'paused') row.daily_due_at = mockNextDaily(body.daily_at)
   const every = body.interval_min || (body.triggers.includes('every_hour') ? 60 : 0)
   if (every && row.state !== 'paused') row.next_due_at = new Date(Date.now() + Math.min(every, 60) * 60000).toISOString()
@@ -664,6 +666,17 @@ export function mockOrderTopicLoops(state, taskId, loopIds) {
   list.splice(0, list.length, ...ids.map((id) => byId.get(id)))
   mockLoopTell(taskId, list.slice())
   return { task_id: taskId, loops: list.slice() }
+}
+
+/** GET .../loops/{loop_id}/runs (v0.18, SPL-7654): recent silent runs for a loop in mock mode. */
+export function mockTopicLoopRuns(state, taskId, loopId, limit = 20) {
+  const list = mockLoopsOf(state, taskId)
+  if (!list.some((l) => l.loop_id === loopId)) throw Object.assign(new Error('no such loop'), { status: 404, token: 'not_found' })
+  const seeded = storageGetJson('spool.mock.loop-runs', null)
+  const raw = (seeded && (seeded[loopId] || seeded['*'])) || (state.loopRuns && state.loopRuns[loopId]) || []
+  const max = Math.min(50, Math.max(1, Number(limit) || 20))
+  const runs = Array.isArray(raw) ? raw.slice(0, max).map((r) => ({ task_id: taskId, loop_id: loopId, ...r })) : []
+  return { task_id: taskId, loop_id: loopId, runs }
 }
 
 /** The receiving side: fn(frame) for each `topic_loops` frame another tab sends; returns the off switch. */

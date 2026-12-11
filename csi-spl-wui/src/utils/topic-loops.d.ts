@@ -22,6 +22,7 @@ export interface TopicLoop {
   window_from?: string // v0.12: hh:mm, the work window's first minute
   window_to?: string // v0.12: hh:mm, its last (inclusive)
   workdays_only?: boolean // v0.12: Monday to Friday only
+  silent?: boolean // v0.18 (SPL-7654): post only when a run fails
 }
 
 /** POST / PUT body: each field only with its trigger. */
@@ -36,6 +37,7 @@ export interface TopicLoopBody {
   window_from?: string
   window_to?: string
   workdays_only?: boolean
+  silent?: boolean
 }
 
 /** The dialog's form (emptyLoopForm, loopForm): one trigger (v0.11); `others` the rest of a loop stored with several. */
@@ -53,4 +55,22 @@ export interface TopicLoopForm {
   windowFrom: string
   windowTo: string
   hadWindow: boolean
+  silent: boolean // v0.18
+  hadSilent: boolean
+}
+
+/** One silent discussion loop run (spec 182 v0.18 section 11.5). */
+export interface TopicLoopRun {
+  run_id: string
+  loop_id: string
+  task_id: string
+  agent_id: string
+  prompt_msg_id: string
+  reply_msg_id?: string
+  started_at: string
+  finished_at?: string
+  outcome: 'running' | 'ok' | 'failed' | 'no_reply'
+  shown: boolean
+  prompt_text: string
+  reply_text: string
 }

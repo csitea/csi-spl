@@ -1173,6 +1173,22 @@
       "title": "Ištrinti šį ciklą?",
       "body": "Ciklas nustoja veikti ir yra pašalinamas iš šios diskusijos.",
       "busy": "Trinama…"
+    },
+    "loop_silent": {
+      "silent": "Tylusis režimas: skelbti tik nepavykus paleidimui",
+      "silent_badge": "Tylus",
+      "runs": "Paskutiniai paleidimai",
+      "runs_title": "Paskutiniai tylūs paleidimai",
+      "runs_back": "Atgal",
+      "runs_empty": "Tylių paleidimų dar nėra.",
+      "runs_details": "Užklausa ir atsakymas",
+      "runs_reply": "Atsakymas",
+      "runs_no_reply_text": "Atsakymas neįrašytas.",
+      "runs_shown": "Parodyta temoje",
+      "run_outcome_ok": "Gerai",
+      "run_outcome_failed": "Nepavyko",
+      "run_outcome_running": "Vykdoma",
+      "run_outcome_no_reply": "Nėra atsakymo"
     }
   },
   "topic": {

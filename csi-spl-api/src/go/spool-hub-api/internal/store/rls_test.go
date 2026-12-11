@@ -88,8 +88,8 @@ var rlsTables = []string{
 	"member_hourly_prices", "commit_human_time",
 	// rdb 0297, spec 179 B1 (SPL-5980): a paused topic, the issues it holds
 	"topic_pauses", "topic_pause_issues",
-	// rdb 0301, spec 182 L1: a discussion's loops
-	"topic_loops",
+	// rdb 0301, spec 182 L1: a discussion's loops; rdb 0368, spec 182 v0.18: silent loop runs
+	"topic_loops", "topic_loop_runs",
 	// rdb 0309, spec 184 H1: a workspace's model per agent kind, its boxes' readings
 	"tenant_agent_model", "agent_model_reading",
 	// rdb 0317, spec 071 8.6.2 T10 (SPL-6318): a box's newest snapshot

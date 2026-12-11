@@ -2,7 +2,7 @@
 
 Status: **specified** (2026-10-02, CLE-77941). Being built in two lanes:
 orchestrator rotation CLE-77939, dispatcher rotation CLE-77940.
-Version: 1.6 (change log: section 11).
+Version: 1.7 (change log: section 11).
 Plan: [plan.md](plan.md). Tasks: [tasks.md](tasks.md).
 Related: [SPEC-spool-fleet-roles.md](../../doc/md/SPEC-spool-fleet-roles.md)
 (the roles, the leases, the ask book), [058 the fleet on many machines](../058-multi-machine-fleet/spec.md)
@@ -623,8 +623,9 @@ is never rewritten to swap `LEASE_MASTER` and `LEASE_FAILOVER`:
     word up to the next one starting with `-` is a config file. A positional
     seed right after the flag is read as a second file ("MCP config file not
     found") and claude exits, so a spawn or lane restart with extra flags
-    ends its options with `--` before the seed. A restore puts `--resume`
-    there and needs none.
+    ends its options with `--` before the seed. A restore with a session
+    id puts `--resume <sid>` there and needs none; a fresh restore (sid
+    `-`, no `--resume`) puts `--` before its kick.
 
   A seat started by hand before this has no record: the box user writes
   the one line to its `lifetime/launch/extra-flags` (dir 0755, file 0644)
@@ -1010,5 +1011,6 @@ seconds as SPAWN.
 | 1.4 | 2026-12-10 | FR-064 (SPL-7686): a claude seat's extra launch flags (`--mcp-config`) are recorded at the spawn and kept by the rotation and the restore |
 | 1.5 | 2026-12-10 | FR-064 (SPL-7686, R7 a-824): an allow-list of extra flags, the record in a box-user-only `launch/` dir and checked (owner, mode, symlink, one line), a restore never trusts an inherited `RESTORE_EXTRA_FLAGS`, the lane restart keeps the flags too |
 | 1.6 | 2026-12-11 | FR-064 (SPL-7718): `--` before the seed when extra flags are set; the variadic `--mcp-config` swallowed the seed and the c-715 lane restart started no claude |
+| 1.7 | 2026-12-11 | FR-064 (SPL-7718, R7 a-992 W2): a fresh claude restore (sid `-`) with extra flags puts `--` before its kick; "a restore needs none" held only with `--resume` |
 
 <!-- last-edit: 2026-10-02T04:40:00Z — CLE-77941 -->

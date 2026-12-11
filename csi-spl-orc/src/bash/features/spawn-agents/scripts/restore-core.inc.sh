@@ -176,7 +176,7 @@ _rs_extra_flags() {  # ID
 }
 
 restore_main() {
-  local title="${1:-}" rundir="${2:-}" sid="${3:-}" arg4="${4:-}" bin_var bin branch kick="" kick_esc kick_file display cur args cmd stub pane sock pane_env fresh=""
+  local title="${1:-}" rundir="${2:-}" sid="${3:-}" arg4="${4:-}" bin_var bin branch kick="" kick_esc kick_file display cur args cmd stub pane sock pane_env fresh="" kick_flag
   SPOOL_ENV_NO_BINS=0 spool_env_resolve
   spool_valid_id "$title" 2>/dev/null || _rs_fail "TITLE '${title}' is not an agent id (e.g. ${RESTORE_ID_PREFIX:-${RESTORE_KIND:0:1}}-07)"
   [ -n "$rundir" ] && [ -d "$rundir" ] || _rs_fail "RUNDIR '${rundir}' does not exist - the session cannot be restored in place; spawn it again"
@@ -208,9 +208,14 @@ restore_main() {
   cmd="export ${pane_env}_TMUX_PANE='${pane}' ${pane_env}_TMUX_SOCK='${sock}' SPOOL_ROOT='${SPOOL_ROOT}' SPOOL_AGENT_ID='${title}' MCP_BOT_AGENT_ID='${title}' ${SPOOL_CLI_ENV}; cd '${rundir}' && exec ${RESTORE_EXEC_PREFIX:+${RESTORE_EXEC_PREFIX} }bash '${_RS_DIR}/spool-harness.sh' --as '${title}' --mirror ${RESTORE_UMASK:+--umask '${RESTORE_UMASK}' }-- '${bin}' ${args}"
   stub="$(spool_agent_cmd_text) -c 'cd \"${rundir}\" ; ${RESTORE_UMASK:+umask ${RESTORE_UMASK} ; }${RESTORE_EXEC_PREFIX:+${RESTORE_EXEC_PREFIX} }${bin##*/} ${args}'"
   kick_file="${SPOOL_ROOT}/${title}/lifetime/kick.txt"
+  # claude's --mcp-config is variadic: with recorded extra flags and no
+  # --resume after them (a fresh seat, sid '-'), the kick would be read as one
+  # more config file and claude exits; '--' ends the options (SPL-7718).
+  kick_flag="${RESTORE_KICK_FLAG:-}"
+  [ -z "$kick_flag" ] && [ "$RESTORE_KIND" = claude ] && [ -n "${RESTORE_EXTRA_FLAGS:-}" ] && [ -z "$sid" ] && kick_flag="--"
   if [ -n "$kick" ]; then spool_dq_escape kick_esc "Read and follow your restore note: ${kick_file}"; fi
   if [ "${RESTORE_PRINT:-0}" = 1 ]; then
-    printf '%s\n' "${cmd}${kick:+ ${RESTORE_KICK_FLAG:+${RESTORE_KICK_FLAG} }\"${kick_esc}\"}"
+    printf '%s\n' "${cmd}${kick:+ ${kick_flag:+${kick_flag} }\"${kick_esc}\"}"
     [ -n "$kick" ] && printf 'KICK-BEGIN %s\n%s\nKICK-END\n' "$kick_file" "$kick"
     return 0
   fi
@@ -233,7 +238,7 @@ restore_main() {
   # build refuses the kick together with a resume, come back without it rather
   # than let the window die.
   if [ -n "$kick" ]; then
-    spool_agent_exec "${cmd} ${RESTORE_KICK_FLAG:+${RESTORE_KICK_FLAG} }\"${kick_esc}\"" || spool_agent_exec "$cmd"
+    spool_agent_exec "${cmd} ${kick_flag:+${kick_flag} }\"${kick_esc}\"" || spool_agent_exec "$cmd"
   else
     spool_agent_exec "$cmd"
   fi

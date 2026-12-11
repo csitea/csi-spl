@@ -60,6 +60,7 @@ hasnt "E2: a fresh spawn of the id does not read an old record" "--mcp-config" "
 record c-783 "$FL"
 has "E3: restore-claude keeps the recorded flags" "'claude' --name 'c-783' --dangerously-skip-permissions $FL --resume sid-a" "$(r claude c-783 "$WD" sid-a)"
 has "E3: restore-claude-plain keeps them" "'claude' --name 'c-783' --dangerously-skip-permissions $FL --resume sid-b" "$(r claude-plain c-783 "$WD" sid-b)"
+has "E3: a fresh restore (sid -) ends the options with -- before the kick (SPL-7718)" " -- \"Read and follow" "$(r claude c-783 "$WD" -)"
 
 # --- E4 control: no extra flags ------------------------------------------------
 out="$(launch claude c-784)"
@@ -171,6 +172,7 @@ seed_claude_sees() {
     esac
   done
 }
+# shellcheck disable=SC2120  # argv_of reads the words it sets with its own set --
 argv_of() { local l; l="$(cat "$T_TMP/plan/launch.cmd")"; l="${l#*--mirror -- }"; eval "set -- $l"; shift; seed_claude_sees "$@"; }
 launch claude c-795 SPAWN_CLAUDE_EXTRA_FLAGS="$FL" >/dev/null
 eq "S1: a spawn with --mcp-config: claude gets the seed as its prompt" "Read and follow your seed: $T_TMP/plan/prompt.txt" "$(argv_of)"

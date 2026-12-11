@@ -327,19 +327,63 @@ spl_lane_issue_assign() {
 # call. Still not announced: one INFO line, the file kept, rc 0. Assigned:
 # the file removed. do_spl_desk_up runs it after it seats an agent.
 spl_lane_issue_assign_pending() {
-  local p="$SLI_LIFE/issue-assignee-pending" key ten env out rc=0
+  local p="$SLI_LIFE/issue-assignee-pending" key ten env out rc=0 keep
   [[ -s "$p" ]] || { do_log "OK $2 has no pending assignee"; return 0; }
   IFS=$'\t' read -r key ten env <"$p"
   [[ "$key" =~ ^${LI_KEY_RE}$ ]] || { do_log "FATAL $p holds no issue key: '$key'"; return 1; }
   [[ "$ten" == "$TENANT_ID" && "$env" == "$ENV" ]] || { do_log "OK $key of $2 is in $ten ($env), not $TENANT_ID ($ENV): nothing assigned here"; return 0; }
   SLI_DRY="$3"
-  (( SLI_DRY )) && { spl_lane_issue_hub update --ref "$key" --assignee "$2"; return 0; }
+  if keep="$(spl_lane_issue_keeper "$1" "$key" "$2" "$SLI_LIFE/brief.md")"; then
+    spl_lane_issue_hub comment --ref "$key" --body "Lane $2 is seated on $key; the assignee is left as it is: $keep." >/dev/null || return 1
+    (( SLI_DRY )) || rm -f "$p"
+    do_log "OK $key is not assigned to $2: $keep (SPL-7723)"; return 0
+  fi
+  (( SLI_DRY )) &&{ spl_lane_issue_hub update --ref "$key" --assignee "$2"; return 0; }
   out="$(RUN_STDOUT_IS_DATA=1 spl_lane_issue_hub update --ref "$key" --assignee "$2" 2>&1)" || rc=$?
   if (( rc != 0 )) && [[ "$out" == *bad_assignee* ]]; then
     do_log "INFO the hub's roster does not announce $2 yet: $key stays unassigned, $p kept"; return 0
   fi
   (( rc == 0 )) || { do_log "FATAL spool issue update --ref $key --assignee $2: $out"; return 1; }
   rm -f "$p"; do_log "OK $key is assigned to $2"
+}
+
+# spl_lane_issue_keeper ROOT KEY ID BRIEF -> why the placed key KEY keeps its
+# assignee, rc 0; rc 1: lane ID may take it (SPL-7723: SPL-7711 went c-039 ->
+# c-055 at a desk up and -> c-060 at an R7 seat's placement, SPL-7712 c-047 ->
+# c-049). Kept: BRIEF says `Issue-Role: shared` (the lane works on another
+# lane's issue), or the hub names another agent as the assignee and that agent
+# is live (spl_lane_issue_holder_live). Taken: no assignee, the lane itself, a
+# member (HUM-*), a gone agent, or an unreadable issue. A dry run reads nothing.
+spl_lane_issue_keeper() {
+  local a
+  if grep -qiE '^[-*_ >]*Issue[- ]Role[*_ ]*:[*_` ]*shared([^A-Za-z]|$)' "$4" 2>/dev/null; then
+    printf '%s\n' 'the brief says Issue-Role: shared'; return 0
+  fi
+  (( SLI_DRY )) && return 1
+  a="$(RUN_STDOUT_IS_DATA=1 spl_desk_issue_run get --ref "$2" 2>/dev/null | python3 -c '
+import json, sys
+j = [l for l in sys.stdin.read().splitlines() if l.startswith("{")]
+try:
+    r = json.loads(j[-1]).get("result") or {}
+    print((r.get("issue", r) or {}).get("assignee") or "")
+except Exception:
+    pass' 2>/dev/null)"
+  [[ -n "$a" && "${a%%@*}" != "$3" && "$a" != HUM-* ]] || return 1
+  spl_lane_issue_holder_live "$1" "$a" || return 1
+  printf '%s\n' "$a holds it, a live agent"
+}
+
+# spl_lane_issue_holder_live ROOT ASSIGNEE: rc 1 only when this box proves the
+# agent gone: ASSIGNEE (<id> or <id>@<box>) is on this desk's box and its desk
+# sidecar does not announce it (spl_lane_issue_announced: a fresh run report
+# without it). An agent of another box, or no fresh report, counts as live:
+# keeping a stale assignee costs a comment, taking a live one's issue costs it
+# its lane.
+spl_lane_issue_holder_live() {
+  local id="${2%%@*}" box=""
+  [[ "$2" == *@* ]] && box="${2#*@}"
+  [[ -z "$box" || "$box" == "${SLI_BOX:-}" ]] || return 0
+  spl_lane_issue_announced "$1" "${SLI_BOX:-}" "$id"
 }
 
 # spl_lane_issue_reviews ID KEY BRIEF (SPL-6294, b40-02): rc 0 when the lane
@@ -363,7 +407,7 @@ spl_lane_issue_reviews() {
 }
 
 spl_lane_issue_place() {
-  local root="$1" id="$2" life="$1/$2/lifetime" brief key topic topic0 title desc out rc=0 st=wip
+  local root="$1" id="$2" life="$1/$2/lifetime" brief key topic topic0 title desc out rc=0 st=wip keep
   SLI_DRY="$3"
   rm -f "$life/issue-assignee-pending.new"
   brief="${BRIEF:-$life/brief.md}"
@@ -374,6 +418,9 @@ spl_lane_issue_place() {
     [[ "$key" =~ ^${LI_KEY_RE}$ ]] || { do_log "FATAL LANE_ISSUE_KEY must be an issue key like SPL-12, got: '$key'"; return 1; }
     if spl_lane_issue_reviews "$id" "$key" "$brief"; then st='status and assignee left as they are'
       spl_lane_issue_hub comment --ref "$key" --body "Review lane $id placed on $key, $st.${topic:+ Topic: $(spl_lane_issue_link "$topic")}" >/dev/null || return 1
+    elif keep="$(spl_lane_issue_keeper "$root" "$key" "$id" "$brief")"; then st="wip, assignee kept: $keep"
+      spl_lane_issue_hub update --ref "$key" --status wip >/dev/null || return 1
+      spl_lane_issue_hub comment --ref "$key" --body "Lane $id placed on $key, status wip; the assignee is left as it is: $keep.${topic:+ Topic: $(spl_lane_issue_link "$topic")}" >/dev/null || return 1
     else
       spl_lane_issue_assign update --ref "$key" --status wip >/dev/null || return 1
       spl_lane_issue_hub comment --ref "$key" --body "Lane $id placed on $key, status wip.${topic:+ Topic: $(spl_lane_issue_link "$topic")}" >/dev/null || return 1

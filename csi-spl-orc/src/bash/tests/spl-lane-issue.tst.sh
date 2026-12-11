@@ -184,6 +184,56 @@ run AGENT_ID=c-123 BRIEF="$T/brief.md" LANE_ISSUE_KEY=SPL-7 DRY_RUN=0
 [[ $rc -eq 0 && ! -e "$PEND" ]] && grep -qx 'update|--ref|SPL-7|--status|wip|--assignee|c-123|' "$T/calls.log" &&
   pass "a placement the hub assigns removes a stale pending file" || fail "stale pending (rc=$rc): $(cat "$T/calls.log")"
 
+# SPL-7723: a lane placed on a key another LIVE agent holds, or with a brief
+# saying Issue-Role: shared, never takes the assignee, at the placement and at
+# the pending apply; the lane is named in a comment instead (red on a169b38428:
+# SPL-7711 c-039 -> c-055 at a desk up and -> c-060 at an R7 placement,
+# SPL-7712 c-047 -> c-049). Live = this box's fresh run report runs it, or
+# another box's agent (not provable here).
+RUNREP="$S/dispatch/agent-run.tsv"
+runrep() { printf '# agent-run v1 %s\n' "$(date +%s)" >"$RUNREP"; printf '%s\trun\n' c-002 "$@" >>"$RUNREP"; }
+held() { printf '{"result":{"issue":{"key":"SPL-7","status":"wip","assignee":"%s","description":"","discussions":[]}}}' "$1"; }
+no_assignee_write() { ! grep -q -- '--assignee' "$T/calls.log"; }
+runrep c-039
+run AGENT_ID=c-123 BRIEF="$T/brief.md" LANE_ISSUE_KEY=SPL-7 ISSUE_GET="$(held c-039@box-a)" DRY_RUN=0
+[[ $rc -eq 0 ]] && grep -qx 'update|--ref|SPL-7|--status|wip|' "$T/calls.log" && no_assignee_write &&
+  grep -q '^comment|--ref|SPL-7|--body|Lane c-123 placed on SPL-7, status wip; the assignee is left as it is: c-039@box-a holds it, a live agent.' "$T/calls.log" &&
+  [[ "$(cat "$S/c-123/lifetime/issue")" == SPL-7 && ! -e "$PEND" ]] &&
+  pass "SPL-7723 placement: a key a live agent (c-039@box-a) holds: wip, no --assignee, the lane named in a comment" ||
+  fail "7723 live holder (rc=$rc): $(cat "$T/calls.log") / $(cat "$T/o")"
+run AGENT_ID=c-123 BRIEF="$T/brief.md" LANE_ISSUE_KEY=SPL-7 ISSUE_GET="$(held c-039@box-z)" ROSTER=0 DRY_RUN=0
+[[ $rc -eq 0 ]] && grep -qx 'update|--ref|SPL-7|--status|wip|' "$T/calls.log" && no_assignee_write && [[ ! -e "$PEND" ]] &&
+  pass "... a holder on another box counts as live: kept, and no pending file for a later desk up" ||
+  fail "7723 other box (rc=$rc): $(cat "$T/calls.log") / $(cat "$PEND" 2>/dev/null)"
+{ cat "$T/brief.md"; printf '%s\n' 'Issue-Role: shared'; } >"$T/brief-shared.md"
+run AGENT_ID=c-123 BRIEF="$T/brief-shared.md" LANE_ISSUE_KEY=SPL-7 DRY_RUN=0
+[[ $rc -eq 0 ]] && grep -qx 'update|--ref|SPL-7|--status|wip|' "$T/calls.log" && no_assignee_write &&
+  grep -q '^comment|--ref|SPL-7|--body|Lane c-123 placed on SPL-7, status wip; the assignee is left as it is: the brief says Issue-Role: shared.' "$T/calls.log" &&
+  pass "SPL-7723 placement: an Issue-Role: shared brief: wip, no --assignee, the lane named in a comment" ||
+  fail "7723 shared (rc=$rc): $(cat "$T/calls.log") / $(cat "$T/o")"
+printf 'SPL-7\tt1\tdev\n' >"$PEND"
+run AGENT_ID=c-123 LANE_ISSUE_OP=assign ISSUE_GET="$(held c-039@box-a)" DRY_RUN=0
+[[ $rc -eq 0 && ! -e "$PEND" ]] && no_assignee_write && grep -q 'OK SPL-7 is not assigned to c-123: c-039@box-a holds it' "$T/o" &&
+  grep -q '^comment|--ref|SPL-7|--body|Lane c-123 is seated on SPL-7; the assignee is left as it is: c-039@box-a holds it, a live agent.' "$T/calls.log" &&
+  pass "SPL-7723 pending apply (desk up): a key a live agent holds is not assigned, a comment, the pending file dropped" ||
+  fail "7723 pending (rc=$rc): $(cat "$T/calls.log") / $(cat "$T/o") / $(cat "$PEND" 2>/dev/null)"
+# Controls: a gone holder (a fresh report without it), the lane itself and a
+# member are taken as before; the pending apply assigns a gone holder's key.
+runrep
+run AGENT_ID=c-123 BRIEF="$T/brief.md" LANE_ISSUE_KEY=SPL-7 ISSUE_GET="$(held c-039@box-a)" DRY_RUN=0
+[[ $rc -eq 0 ]] && grep -qx 'update|--ref|SPL-7|--status|wip|--assignee|c-123|' "$T/calls.log" &&
+  pass "control: a holder this box's fresh run report does not run (gone): the lane assigned" || fail "7723 gone (rc=$rc): $(cat "$T/calls.log") / $(cat "$T/o")"
+for h in c-123@box-a HUM-10; do
+  run AGENT_ID=c-123 BRIEF="$T/brief.md" LANE_ISSUE_KEY=SPL-7 ISSUE_GET="$(held "$h")" DRY_RUN=0
+  [[ $rc -eq 0 ]] && grep -qx 'update|--ref|SPL-7|--status|wip|--assignee|c-123|' "$T/calls.log" &&
+    pass "control: assignee $h: the lane assigned" || fail "7723 $h (rc=$rc): $(cat "$T/calls.log")"
+done
+printf 'SPL-7\tt1\tdev\n' >"$PEND"
+run AGENT_ID=c-123 LANE_ISSUE_OP=assign ISSUE_GET="$(held c-039@box-a)" DRY_RUN=0
+[[ $rc -eq 0 && ! -e "$PEND" ]] && grep -qx 'update|--ref|SPL-7|--assignee|c-123|' "$T/calls.log" &&
+  pass "control: the pending apply assigns a gone holder's key" || fail "7723 pending gone (rc=$rc): $(cat "$T/calls.log") / $(cat "$T/o")"
+rm -f "$RUNREP" "$PEND"
+
 # do_spl_desk_up's seat runs the assign for the seated agent, in the seat's
 # tenant and env only; a failed assign is a WARN, never a failed seat.
 seated() {  # PENDING-LINE ASSIGN-RC [VAR=value...]
@@ -1005,13 +1055,13 @@ run AGENT_ID=g-777 LANE_ISSUE_KEY=SPL-77 ISSUE_GET="$GETD" DRY_RUN=0
 [[ $rc -eq 0 ]] && ! grep -q '^update|--ref|SPL-77|--status|' "$T/calls.log" && ! grep -q -- '--assignee' "$T/calls.log" &&
   grep -q '^comment|--ref|SPL-77|--body|Review lane g-777 placed on SPL-77' "$T/calls.log" &&
   pass "... an R7 brief with Issue-Role: shared is still a reviewer: no status write, no assignee" || fail "b40-02 shared R7 (rc=$rc): $(cat "$T/calls.log")"
-# Control: a shared ROW lane (no review heading, SPL-6152) is placed as
-# before: wip and the lane assigned.
+# Control: a shared ROW lane (no review heading, SPL-6152) still sets wip,
+# but takes no assignee (SPL-7723: a shared key keeps its own).
 printf '%s\n' '# Lane brief: row T3 of the shared work (one lane)' '' 'Issue: SPL-77' 'Issue-Role: shared' 'Spec: csi-spl-doc/specs/135-work-process' 'Epic: SPL-1' \
   'Author: c-253@box-a (the planner)' >"$S/g-777/lifetime/brief.md"
 run AGENT_ID=g-777 LANE_ISSUE_KEY=SPL-77 ISSUE_GET="$GETD" DRY_RUN=0
-[[ $rc -eq 0 ]] && grep -qx 'update|--ref|SPL-77|--status|wip|--assignee|g-777|' "$T/calls.log" &&
-  pass "... control: a shared row lane with no review heading still sets wip and assigns the lane" || fail "b40-02 shared row control (rc=$rc): $(cat "$T/calls.log")"
+[[ $rc -eq 0 ]] && grep -qx 'update|--ref|SPL-77|--status|wip|' "$T/calls.log" && ! grep -q -- '--assignee' "$T/calls.log" &&
+  pass "... control: a shared row lane with no review heading still sets wip, no assignee (SPL-7723)" || fail "b40-02 shared row control (rc=$rc): $(cat "$T/calls.log")"
 rm -rf "$S/g-777"
 
 echo "spl-lane-issue: $fails failure(s)"

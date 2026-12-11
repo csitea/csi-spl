@@ -1188,7 +1188,8 @@
       "run_outcome_ok": "תקין",
       "run_outcome_failed": "נכשל",
       "run_outcome_running": "פועל",
-      "run_outcome_no_reply": "אין תשובה"
+      "run_outcome_no_reply": "אין תשובה",
+      "run_outcome_no_target": "אין סוכן מחובר"
     }
   },
   "topic": {

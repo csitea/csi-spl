@@ -1188,7 +1188,8 @@
       "run_outcome_ok": "Powodzenie",
       "run_outcome_failed": "Błąd",
       "run_outcome_running": "W trakcie",
-      "run_outcome_no_reply": "Brak odpowiedzi"
+      "run_outcome_no_reply": "Brak odpowiedzi",
+      "run_outcome_no_target": "Brak agenta online"
     }
   },
   "topic": {

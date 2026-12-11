@@ -1188,7 +1188,8 @@
       "run_outcome_ok": "Correcto",
       "run_outcome_failed": "Falló",
       "run_outcome_running": "En curso",
-      "run_outcome_no_reply": "Sin respuesta"
+      "run_outcome_no_reply": "Sin respuesta",
+      "run_outcome_no_target": "Ningún agente en línea"
     }
   },
   "topic": {

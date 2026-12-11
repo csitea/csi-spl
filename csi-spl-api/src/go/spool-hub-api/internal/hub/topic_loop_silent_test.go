@@ -14,10 +14,13 @@ import (
 	"github.com/csitea/csi-spl/spool-hub-api/internal/wire"
 )
 
-// Spec 182 v0.18 (SPL-7654): silent loops hide prompt and non-blocker reply
-// (0 visible posts, 0 unread), record runs in GET .../runs, and on a blocker
-// reply reveal the prompt + show the reply (2 visible posts). Non-silent loops
-// stay unchanged. Runs on store.Memory and, under SPOOL_TEST_PG_DSN, Postgres.
+// Spec 182 v0.18-v0.19 (SPL-7654): silent loops hide prompt and non-blocker
+// reply (0 visible posts, 0 unread, 0 Flow events/keys, 0 tail fan-out), match
+// strictly on reply_to == prompt_msg_id (keeping unrelated seat posts visible,
+// W3), hide late replies after 30 min (W2), record no_target when no seat is
+// online (W4), disambiguate two silent loops awaiting the same seat (N1), and
+// on a blocker reply reveal the prompt + show the reply (2 visible posts).
+// Runs on store.Memory and, under SPOOL_TEST_PG_DSN, Postgres.
 
 func (r *realLoopRig) visibleRows(t *testing.T) []store.ViewMsg {
 	t.Helper()
@@ -45,15 +48,60 @@ func (r *realLoopRig) lobbyTotal(t *testing.T) int {
 	return 0
 }
 
-func (r *realLoopRig) agentSendKind(t *testing.T, kind, to, body string) string {
+func (r *realLoopRig) agentSendReply(t *testing.T, kind, to, body, replyTo string) string {
 	t.Helper()
 	res, err := action.SendCtx(context.Background(), r.a.cfg, action.SendArgs{
-		From: "CLE-07", To: to, TaskID: r.task, Kind: kind, Body: body, ToBox: hub.WUIBox, Hub: r.a.c,
+		From: "CLE-07", To: to, TaskID: r.task, Kind: kind, Body: body, ToBox: hub.WUIBox, ReplyTo: replyTo, Hub: r.a.c,
 	})
 	if err != nil {
 		t.Fatalf("agent send (%s): %v", kind, err)
 	}
 	return res.MsgID
+}
+
+func (r *realLoopRig) flowOf(t *testing.T, member string) store.FlowPage {
+	t.Helper()
+	fe, ok := r.st.(store.FlowEvents)
+	if !ok {
+		t.Fatalf("%T does not implement store.FlowEvents", r.st)
+	}
+	p, err := fe.FlowRead(context.Background(), store.FlowQuery{
+		Tenant: r.tid, Member: member, Limit: 50, Now: time.Now().Add(time.Duration(r.skew.Load())),
+	})
+	if err != nil {
+		t.Fatalf("FlowRead(%s): %v", member, err)
+	}
+	return p
+}
+
+func (r *realLoopRig) newestRunPrompt(t *testing.T, loopID string) string {
+	t.Helper()
+	code, out := call(t, r.e, r.tid, http.MethodGet, "/v1/topics/"+r.task+"/loops/"+loopID+"/runs", "HUM-1", nil)
+	runs, _ := out["runs"].([]any)
+	if code != http.StatusOK || len(runs) == 0 {
+		t.Fatalf("GET runs for prompt id: %d %v", code, out)
+	}
+	pid, _ := runs[0].(map[string]any)["prompt_msg_id"].(string)
+	if pid == "" {
+		t.Fatalf("newest run missing prompt_msg_id: %v", runs[0])
+	}
+	return pid
+}
+
+func assertFlowUnchanged(t *testing.T, label, member string, before, after store.FlowPage, hiddenMsgID, taskID string) {
+	t.Helper()
+	for _, ev := range after.Events {
+		if ev.MsgID == hiddenMsgID {
+			t.Fatalf("%s: W1 leak: hidden reply %s in %s FlowEvents: %+v", label, hiddenMsgID, member, ev)
+		}
+	}
+	if len(after.Events) != len(before.Events) || after.Unread != before.Unread || after.Counts != before.Counts {
+		t.Fatalf("%s: W1 leak for %s: events %d->%d unread %+v->%+v counts %+v->%+v",
+			label, member, len(before.Events), len(after.Events), before.Unread, after.Unread, before.Counts, after.Counts)
+	}
+	if after.Keys["t:"+taskID] != before.Keys["t:"+taskID] || after.Keys["ch:lobby"] != before.Keys["ch:lobby"] {
+		t.Fatalf("%s: W1 keys leak for %s: before=%v after=%v", label, member, before.Keys, after.Keys)
+	}
 }
 
 func viewMsgBody(t *testing.T, v store.ViewMsg) string {
@@ -71,6 +119,7 @@ func viewMsgBody(t *testing.T, v store.ViewMsg) string {
 
 func TestTopicLoopSilentFlow(t *testing.T) {
 	r := newRealLoopRig(t)
+	r.a.c.Now = func() time.Time { return time.Now().Add(time.Duration(r.skew.Load())) }
 	r.lobbyTopic(t)
 	w := dialMember(t, r.e, r.tid, "Owner", "HUM-1")
 
@@ -85,39 +134,58 @@ func TestTopicLoopSilentFlow(t *testing.T) {
 		t.Fatalf("GET loops silent: %d %v", code, out)
 	}
 
-	// 1. Fire #1: human post triggers silent loop; seat replies kind "result"
-	//    -> 0 extra visible posts beyond the human post, 0 unread change, run recorded as ok.
+	// 1. Fire #1 + W3 (unrelated seat posts stay visible) + W1 (zero Flow leak on silent ok reply).
 	r.wuiPost(t, w, uuidV4(), "", "trigger 1")
 	r.wuiBarrier(t, w)
+	prompt1 := r.newestRunPrompt(t, loopID)
 	afterTrigger1 := len(r.visibleRows(t))
-	totalAfterTrigger1 := r.lobbyTotal(t)
 
-	okReplyID := r.agentSendKind(t, "result", "ALL-0", "keep-alive ok 200")
+	// W3: unrelated real work (no reply_to, and wrong reply_to) stays VISIBLE and leaves run running.
+	unrel1 := r.agentSendReply(t, "result", "ALL-0", "unrelated work without reply_to", "")
+	unrel2 := r.agentSendReply(t, "result", "ALL-0", "unrelated work with other reply_to", uuidV4())
 	r.barrier(t)
-	if got := len(r.visibleRows(t)); got != afterTrigger1 {
-		t.Fatalf("after silent ok reply: visible=%d, want %d (hidden)", got, afterTrigger1)
-	}
-	if got := r.lobbyTotal(t); got != totalAfterTrigger1 {
-		t.Fatalf("after silent ok reply: channel total=%d, want %d (no unread/count change)", got, totalAfterTrigger1)
+	if got := len(r.visibleRows(t)); got != afterTrigger1+2 {
+		t.Fatalf("W3 unrelated seat posts: visible=%d, want %d (unrel=%s,%s)", got, afterTrigger1+2, unrel1, unrel2)
 	}
 	code, runsOut := call(t, r.e, r.tid, http.MethodGet, "/v1/topics/"+r.task+"/loops/"+loopID+"/runs", "HUM-1", nil)
+	if code != http.StatusOK || runsOut["runs"].([]any)[0].(map[string]any)["outcome"] != "running" {
+		t.Fatalf("W3 unrelated post finished silent run: %d %v", code, runsOut)
+	}
+
+	// Now send the actual silent ok reply matching reply_to = prompt1, addressing HUM-1 and @mentioning HUM-2.
+	visBeforeOK := len(r.visibleRows(t))
+	totBeforeOK := r.lobbyTotal(t)
+	flow1Before, flow2Before := r.flowOf(t, "HUM-1"), r.flowOf(t, "HUM-2")
+
+	okReplyID := r.agentSendReply(t, "result", "HUM-1", "keep-alive ok 200 @HUM-2", prompt1)
+	assertFlowUnchanged(t, "silent ok to HUM-1 + @HUM-2", "HUM-1", flow1Before, r.flowOf(t, "HUM-1"), okReplyID, r.task)
+	assertFlowUnchanged(t, "silent ok to HUM-1 + @HUM-2", "HUM-2", flow2Before, r.flowOf(t, "HUM-2"), okReplyID, r.task)
+	r.barrier(t)
+	if got := len(r.visibleRows(t)); got != visBeforeOK {
+		t.Fatalf("after silent ok reply: visible=%d, want %d (hidden)", got, visBeforeOK)
+	}
+	if got := r.lobbyTotal(t); got != totBeforeOK {
+		t.Fatalf("after silent ok reply: channel total=%d, want %d (no unread/count change)", got, totBeforeOK)
+	}
+
+	code, runsOut = call(t, r.e, r.tid, http.MethodGet, "/v1/topics/"+r.task+"/loops/"+loopID+"/runs", "HUM-1", nil)
 	runs, _ := runsOut["runs"].([]any)
 	if code != http.StatusOK || len(runs) != 1 {
 		t.Fatalf("GET runs after ok: %d %v", code, runsOut)
 	}
 	run1 := runs[0].(map[string]any)
-	if run1["outcome"] != "ok" || run1["shown"] != false || run1["reply_msg_id"] != okReplyID || run1["reply_text"] != "keep-alive ok 200" {
+	if run1["outcome"] != "ok" || run1["shown"] != false || run1["reply_msg_id"] != okReplyID || run1["reply_text"] != "keep-alive ok 200 @HUM-2" {
 		t.Fatalf("run 1 mismatch: %v", run1)
 	}
 
-	// 2. Fire #2: human post triggers silent loop; seat replies kind "blocker"
-	//    -> stored prompt revealed + blocker reply visible (+2 visible posts), run recorded as failed/shown.
+	// 2. Fire #2: blocker reply with reply_to = prompt2 -> reveals prompt + shows blocker (+2 visible).
 	r.wuiPost(t, w, uuidV4(), "", "trigger 2")
 	r.wuiBarrier(t, w)
+	prompt2 := r.newestRunPrompt(t, loopID)
 	afterTrigger2 := len(r.visibleRows(t))
 	totalAfterTrigger2 := r.lobbyTotal(t)
 
-	failReplyID := r.agentSendKind(t, "blocker", "ALL-0", "keep-alive failed: 503 upstream")
+	failReplyID := r.agentSendReply(t, "blocker", "ALL-0", "keep-alive failed: 503 upstream", prompt2)
 	r.barrier(t)
 	rows := r.visibleRows(t)
 	if len(rows) != afterTrigger2+2 {
@@ -140,18 +208,106 @@ func TestTopicLoopSilentFlow(t *testing.T) {
 		t.Fatalf("run 2 mismatch: %v", run2)
 	}
 
-	// 3. Fire #3: no reply past 30 min -> reported as no_reply, 0 extra visible posts.
+	// 3. Fire #3 + W2: after 30 min window, reported as no_reply; then a late ok reply
+	//    answering prompt3 is STILL hidden (0 visible, 0 Flow) and finishes the run as ok.
 	r.wuiPost(t, w, uuidV4(), "", "trigger 3")
 	r.wuiBarrier(t, w)
+	prompt3 := r.newestRunPrompt(t, loopID)
 	afterTrigger3 := len(r.visibleRows(t))
 	r.skew.Store(int64(31 * time.Minute))
-	if got := len(r.visibleRows(t)); got != afterTrigger3 {
-		t.Fatalf("after silent timeout: visible=%d, want %d", got, afterTrigger3)
-	}
 	code, runsOut = call(t, r.e, r.tid, http.MethodGet, "/v1/topics/"+r.task+"/loops/"+loopID+"/runs", "HUM-1", nil)
 	runs, _ = runsOut["runs"].([]any)
 	if code != http.StatusOK || len(runs) != 3 || runs[0].(map[string]any)["outcome"] != "no_reply" {
 		t.Fatalf("GET runs after timeout: %d %v", code, runsOut)
+	}
+	flow1Late := r.flowOf(t, "HUM-1")
+	lateOKID := r.agentSendReply(t, "result", "ALL-0", "late keep-alive ok 200", prompt3)
+	assertFlowUnchanged(t, "W2 late silent ok", "HUM-1", flow1Late, r.flowOf(t, "HUM-1"), lateOKID, r.task)
+	r.barrier(t)
+	if got := len(r.visibleRows(t)); got != afterTrigger3 {
+		t.Fatalf("W2 late ok reply leaked: visible=%d, want %d", got, afterTrigger3)
+	}
+	code, runsOut = call(t, r.e, r.tid, http.MethodGet, "/v1/topics/"+r.task+"/loops/"+loopID+"/runs", "HUM-1", nil)
+	run3 := runsOut["runs"].([]any)[0].(map[string]any)
+	if run3["outcome"] != "ok" || run3["shown"] != false || run3["reply_msg_id"] != lateOKID {
+		t.Fatalf("W2 late run not finished ok: %v", run3)
+	}
+}
+
+func TestTopicLoopSilentNoTarget(t *testing.T) {
+	r := newRealLoopRig(t)
+	// Open a lobby topic with NO agent post and NO announced agent in the topic.
+	w := dialMember(t, r.e, r.tid, "Owner", "HUM-1")
+	r.task = uuidV4()
+	putCard(t, r.e, r.tid, r.task, "", "HUM-1", hub.WUIBox, 1, time.Now().UTC().Add(-time.Minute))
+
+	loopID := r.addLoop(t, map[string]any{
+		"prompt":   "silent check without seat",
+		"triggers": []string{store.LoopAfterHumanReply},
+		"silent":   true,
+	})
+	r.wuiPost(t, w, uuidV4(), "", "trigger with no target seat")
+	r.wuiBarrier(t, w)
+
+	code, runsOut := call(t, r.e, r.tid, http.MethodGet, "/v1/topics/"+r.task+"/loops/"+loopID+"/runs", "HUM-1", nil)
+	runs, _ := runsOut["runs"].([]any)
+	if code != http.StatusOK || len(runs) != 1 {
+		t.Fatalf("W4 no_target runs: %d %v, want 1 run", code, runsOut)
+	}
+	nt := runs[0].(map[string]any)
+	if nt["outcome"] != "no_target" || nt["shown"] != false || nt["agent_id"] != "" || nt["prompt_text"] != "silent check without seat" {
+		t.Fatalf("W4 no_target run mismatch: %v", nt)
+	}
+	if _, hasPrompt := nt["prompt_msg_id"]; hasPrompt {
+		t.Fatalf("W4 no_target run should omit prompt_msg_id: %v", nt)
+	}
+}
+
+func TestTopicLoopSilentTwoLoops(t *testing.T) {
+	r := newRealLoopRig(t)
+	r.lobbyTopic(t)
+	w := dialMember(t, r.e, r.tid, "Owner", "HUM-1")
+
+	l1 := r.addLoop(t, map[string]any{
+		"prompt":   "silent loop one",
+		"triggers": []string{store.LoopAfterHumanReply},
+		"silent":   true,
+	})
+	l2 := r.addLoop(t, map[string]any{
+		"prompt":   "silent loop two",
+		"triggers": []string{store.LoopAfterHumanReply},
+		"silent":   true,
+	})
+	r.wuiPost(t, w, uuidV4(), "", "trigger both")
+	r.wuiBarrier(t, w)
+	p1, p2 := r.newestRunPrompt(t, l1), r.newestRunPrompt(t, l2)
+	vis := len(r.visibleRows(t))
+
+	// N1: reply to P1 finishes ONLY L1 (hidden); L2 stays running.
+	ok1 := r.agentSendReply(t, "result", "ALL-0", "loop one ok", p1)
+	r.barrier(t)
+	if got := len(r.visibleRows(t)); got != vis {
+		t.Fatalf("N1 reply to P1 visible=%d, want %d", got, vis)
+	}
+	_, out1 := call(t, r.e, r.tid, http.MethodGet, "/v1/topics/"+r.task+"/loops/"+l1+"/runs", "HUM-1", nil)
+	_, out2 := call(t, r.e, r.tid, http.MethodGet, "/v1/topics/"+r.task+"/loops/"+l2+"/runs", "HUM-1", nil)
+	if out1["runs"].([]any)[0].(map[string]any)["outcome"] != "ok" || out1["runs"].([]any)[0].(map[string]any)["reply_msg_id"] != ok1 {
+		t.Fatalf("N1 loop 1 not finished ok: %v", out1)
+	}
+	if out2["runs"].([]any)[0].(map[string]any)["outcome"] != "running" {
+		t.Fatalf("N1 loop 2 wrongly finished by P1 reply: %v", out2)
+	}
+
+	// Reply blocker to P2 reveals ONLY P2 + blocker; L1 stays ok/hidden.
+	fail2 := r.agentSendReply(t, "blocker", "ALL-0", "loop two failed", p2)
+	r.barrier(t)
+	rows := r.visibleRows(t)
+	if len(rows) != vis+2 || rows[len(rows)-2].MsgID != p2 || rows[len(rows)-1].MsgID != fail2 {
+		t.Fatalf("N1 blocker on P2 revealed wrong rows: len=%d want %d", len(rows), vis+2)
+	}
+	_, out2 = call(t, r.e, r.tid, http.MethodGet, "/v1/topics/"+r.task+"/loops/"+l2+"/runs", "HUM-1", nil)
+	if out2["runs"].([]any)[0].(map[string]any)["outcome"] != "failed" || out2["runs"].([]any)[0].(map[string]any)["shown"] != true {
+		t.Fatalf("N1 loop 2 not finished failed: %v", out2)
 	}
 }
 
@@ -168,7 +324,7 @@ func TestTopicLoopNonSilentUnchanged(t *testing.T) {
 	r.wuiBarrier(t, w)
 	afterTrigger := len(r.visibleRows(t))
 
-	r.agentSendKind(t, "result", "ALL-0", "all green")
+	r.agentSendReply(t, "result", "ALL-0", "all green", "")
 	r.barrier(t)
 	// Non-silent loop: reply IS shown (+1), prompt stays hidden.
 	if got := len(r.visibleRows(t)); got != afterTrigger+1 {

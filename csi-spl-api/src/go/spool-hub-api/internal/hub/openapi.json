@@ -1493,7 +1493,7 @@
         "type": "object"
       },
       "TopicLoopRun": {
-        "description": "One silent discussion loop run (spec 182 v0.18 section 11.5).",
+        "description": "One silent discussion loop run (spec 182 v0.19 section 11.5).",
         "properties": {
           "agent_id": {
             "type": "string"
@@ -1511,7 +1511,8 @@
               "running",
               "ok",
               "failed",
-              "no_reply"
+              "no_reply",
+              "no_target"
             ],
             "type": "string"
           },
@@ -1550,7 +1551,6 @@
           "loop_id",
           "task_id",
           "agent_id",
-          "prompt_msg_id",
           "started_at",
           "outcome",
           "shown",

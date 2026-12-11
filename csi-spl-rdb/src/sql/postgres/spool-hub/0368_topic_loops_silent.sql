@@ -33,16 +33,17 @@ CREATE TABLE IF NOT EXISTS topic_loop_runs (
     run_id        uuid        NOT NULL,
     loop_id       uuid        NOT NULL,
     task_id       uuid        NOT NULL,
-    agent_id      text        NOT NULL CHECK (agent_id <> '' AND length(agent_id) <= 64),
-    prompt_msg_id uuid        NOT NULL,
+    agent_id      text        NOT NULL DEFAULT '' CHECK (length(agent_id) <= 64 AND (outcome = 'no_target' OR agent_id <> '')),
+    prompt_msg_id uuid,
     reply_msg_id  uuid,
     started_at    timestamptz NOT NULL,
     finished_at   timestamptz,
-    outcome       text        NOT NULL DEFAULT 'running' CHECK (outcome IN ('running', 'ok', 'failed')),
+    outcome       text        NOT NULL DEFAULT 'running' CHECK (outcome IN ('running', 'ok', 'failed', 'no_target')),
     shown         boolean     NOT NULL DEFAULT false,
     prompt_text   text        NOT NULL DEFAULT '' CHECK (length(prompt_text) <= 8500),
     reply_text    text        NOT NULL DEFAULT '' CHECK (length(reply_text) <= 4000),
     PRIMARY KEY (tenant_id, run_id),
+    CHECK (outcome = 'no_target' OR prompt_msg_id IS NOT NULL),
     FOREIGN KEY (tenant_id, loop_id) REFERENCES topic_loops (tenant_id, loop_id) ON DELETE CASCADE
 );
 

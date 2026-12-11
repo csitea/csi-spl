@@ -95,7 +95,8 @@ type loopEvent struct {
 	routed bool
 	// answer: the post is the awaited answer to a loop of the topic, so
 	// after_agent_reply fits no loop (N4 B).
-	answer bool
+	answer       bool
+	silentLoopID string // non-empty when the post matched this silent loop via reply_to
 	arm    bool   // a human post: arm no_reply_after_human
 	clear  bool   // an agent reply: clear no_reply_after_human
 	cause  string // the id seed after "topic-loop:<loop>:" when post is nil
@@ -238,13 +239,13 @@ func (s *Server) topicLoopBeforeAgent(ctx context.Context, tenant string, rt wui
 // topicLoopAgent is the box send hook (onSend, after the sent frame): an
 // agent reply, or an agent-to-agent blocker (4.2 step 10). The target is
 // the agent that posted.
-func (s *Server) topicLoopAgent(ctx context.Context, tenant string, env *wire.Envelope, m *msg.Message) {
+func (s *Server) topicLoopAgent(ctx context.Context, tenant string, env *wire.Envelope, m *msg.Message, silentLoopID string) {
 	reply := isAgentReply(env, m)
 	if !reply && (m.Kind != blockerKind || !isAgent(m.From)) {
 		return
 	}
 	s.topicLoopFire(ctx, tenant, m.TaskID, loopEvent{kind: loopEventPost, post: m, reply: reply, clear: reply,
-		agent: m.From, box: env.FromBox})
+		agent: m.From, box: env.FromBox, silentLoopID: silentLoopID})
 }
 
 // topicLoopKindBlocker is the hook of a post marked a blocker afterwards
@@ -365,10 +366,14 @@ func (s *Server) loopIdleTimer(ctx context.Context, ls store.TopicLoopStore, ten
 // match), so it clears the wait and does not fire l; topicLoopFireIf then
 // drops after_agent_reply for every loop of the topic (N4 B).
 func (s *Server) loopAwaited(ctx context.Context, ls store.TopicLoopStore, l store.TopicLoop, ev loopEvent) bool {
-	if ev.kind != loopEventPost || l.Awaiting == "" || l.Awaiting != ev.post.From {
+	if ev.kind != loopEventPost {
 		return false
 	}
-	if !s.o.Now().Before(l.AwaitUntil) {
+	if l.Silent {
+		if ev.silentLoopID != l.LoopID {
+			return false
+		}
+	} else if l.Awaiting == "" || l.Awaiting != ev.post.From || !s.o.Now().Before(l.AwaitUntil) {
 		return false
 	}
 	if err := ls.SetTopicLoopAwaiting(ctx, l.TenantID, l.LoopID, "", time.Time{}); err != nil {
@@ -413,6 +418,9 @@ func (s *Server) loopSend(ctx context.Context, ls store.TopicLoopStore, l store.
 	tg, ok := s.loopTarget(ctx, l, ev, envs)
 	if !ok {
 		s.loopSkip(l.TenantID, l.TaskID, l.LoopID, "no announced agent in the topic")
+		if l.Silent {
+			s.loopSilentRecordNoTarget(ctx, l, ev, s.o.Now().UTC())
+		}
 		return
 	}
 	now := s.o.Now().UTC()
@@ -522,11 +530,12 @@ func (s *Server) loopMessage(l store.TopicLoop, c loopFireCause, agent string, n
 	if title := loopTitle(l); title != "" {
 		head += ": " + title
 	}
+	id := loopPromptID(l, c)
 	body := head + "\n\n" + l.Prompt + "\n\n" + quoteBlock(c.quote)
 	if l.Silent {
-		body = head + "\n" + topicLoopSilentHint + "\n\n" + l.Prompt + "\n\n" + quoteBlock(c.quote)
+		body = head + "\n" + topicLoopSilentHint(id) + "\n\n" + l.Prompt + "\n\n" + quoteBlock(c.quote)
 	}
-	return &msg.Message{V: s.writeVersion(), MsgID: loopPromptID(l, c), TaskID: l.TaskID,
+	return &msg.Message{V: s.writeVersion(), MsgID: id, TaskID: l.TaskID,
 		TS: now.Format(time.RFC3339), From: from, To: agent, Kind: "task", Body: body, Files: []msg.Attachment{}}
 }
 

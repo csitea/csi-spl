@@ -1188,7 +1188,8 @@
       "run_outcome_ok": "Gerai",
       "run_outcome_failed": "Nepavyko",
       "run_outcome_running": "Vykdoma",
-      "run_outcome_no_reply": "Nėra atsakymo"
+      "run_outcome_no_reply": "Nėra atsakymo",
+      "run_outcome_no_target": "Nėra prisijungusio agento"
     }
   },
   "topic": {

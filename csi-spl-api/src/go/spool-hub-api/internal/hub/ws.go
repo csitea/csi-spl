@@ -722,7 +722,7 @@ func (s *Server) onSend(ctx context.Context, x *session, f wire.Frame) {
 		x.fail(ctx, id, rf.token, rf.status, rf.detail)
 		return
 	}
-	commitCtx, silent := s.topicLoopSilentPrepare(ctx, x.tenant, env, m) // spec 182 v0.18: hide non-blocker silent replies
+	commitCtx, silent := s.topicLoopSilentPrepare(ctx, x.tenant, f, env, m) // spec 182 v0.19: hide non-blocker silent replies matched on reply_to
 	r, err := s.commitRowTyped(commitCtx, x.tenant, env, m, level, f.TypedBy)
 	if err != nil {
 		s.onSendCommitErr(ctx, x, id, undo, err)
@@ -732,7 +732,7 @@ func (s *Server) onSend(ctx context.Context, x *session, f wire.Frame) {
 	s.meterTurn(ctx, x.tenant, env.Channel, m.From, id, f)
 	x.write(ctx, wire.Frame{Type: wire.TSent, MsgID: id, TaskID: m.TaskID, TS: m.TS, ToBox: env.ToBox, Delivery: r.delivery}) //nolint:errcheck
 	if r.inserted && !s.topicLoopSilentFinish(ctx, x.tenant, silent, m) {                                                     // spec 182 4.2 steps 2 and 4, after the sent frame
-		s.boxSendStored(ctx, x.tenant, env, m, level)
+		s.boxSendStored(ctx, x.tenant, env, m, level, silent.run.LoopID)
 	}
 }
 
@@ -750,9 +750,9 @@ func (s *Server) onSendCommitErr(ctx context.Context, x *session, id string, und
 
 // boxSendStored is a stored box send's event hooks, one call per feature
 // (spec 187 D9): the loops of spec 182, then the event tasks of spec 187.
-func (s *Server) boxSendStored(ctx context.Context, tenant string, env *wire.Envelope, m *msg.Message, level int) {
-	s.topicLoopAgent(ctx, tenant, env, m)  // spec 182 4.2 steps 2 and 4, topic_loop_fire.go
-	s.taskEventPost(ctx, tenant, m, level) // spec 187 4.2, scheduled_task_events.go
+func (s *Server) boxSendStored(ctx context.Context, tenant string, env *wire.Envelope, m *msg.Message, level int, silentLoopID string) {
+	s.topicLoopAgent(ctx, tenant, env, m, silentLoopID) // spec 182 4.2 steps 2 and 4, topic_loop_fire.go
+	s.taskEventPost(ctx, tenant, m, level)              // spec 187 4.2, scheduled_task_events.go
 }
 
 // frameRefusal is an error frame's token, status and detail.
@@ -1099,9 +1099,13 @@ func (s *Server) commitRowTyped(ctx context.Context, tenant string, env *wire.En
 	// that only inherited its topic's channel carries no tag, and a member box
 	// refuses a channel delivery without one (channels-v1 §4.5). A browser
 	// reply signs the inherited channel (wuiSend), so it routes as tagged.
-	s.routeChannel(ctx, tenant, s.tagChannel(env.Channel, m.TaskID), env, m, canon)
-	if inserted { // after routing: a channel post's deliveries rows now exist
-		s.notifyTail(ctx, tenant, m.TaskID, m.MsgID, env.FromBox, env.ToBox, canon)
+	// Spec 182 §5.2 / §11 (N3): hidden loop rows (prompts and silent ok replies)
+	// never fan out to member boxes or tail followers.
+	if row.LoopID == "" {
+		s.routeChannel(ctx, tenant, s.tagChannel(env.Channel, m.TaskID), env, m, canon)
+		if inserted { // after routing: a channel post's deliveries rows now exist
+			s.notifyTail(ctx, tenant, m.TaskID, m.MsgID, env.FromBox, env.ToBox, canon)
+		}
 	}
 	if inserted && isParent == 1 && !browserSendOf(ctx) { // spec 150 v1.8 B18: a box, agent or embed topic opens (a thread-only reply never does); a browser one waits for wuiAfterStore
 		s.channelDefaultNewTopic(ctx, tenant, row.Channel, m.TaskID, m.MsgID)

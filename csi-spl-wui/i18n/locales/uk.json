@@ -1188,7 +1188,8 @@
       "run_outcome_ok": "Успішно",
       "run_outcome_failed": "Помилка",
       "run_outcome_running": "Виконується",
-      "run_outcome_no_reply": "Немає відповіді"
+      "run_outcome_no_reply": "Немає відповіді",
+      "run_outcome_no_target": "Немає агента в мережі"
     }
   },
   "topic": {

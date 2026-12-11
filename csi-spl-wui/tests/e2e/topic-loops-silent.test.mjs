@@ -87,6 +87,16 @@ const SEEDED_RUNS = {
       prompt_text: 'Keep-alive check every 30 min',
       reply_text: 'Status 200 OK',
     },
+    {
+      run_id: '11111111-1111-4111-8111-111111111110',
+      agent_id: '',
+      started_at: '2026-12-10T10:30:00Z',
+      finished_at: '2026-12-10T10:30:00Z',
+      outcome: 'no_target',
+      shown: false,
+      prompt_text: 'Keep-alive check every 30 min',
+      reply_text: '',
+    },
   ],
 }
 
@@ -171,8 +181,8 @@ try {
     label: li.querySelector('[data-testid=topic-loops-run-outcome]')?.textContent?.trim(),
     shown: Boolean(li.querySelector('[data-testid=topic-loops-run-shown]')),
   })))
-  ok('2 desktop: Last runs lists failed (shown) and ok (hidden) runs with outcomes',
-    runSummary.length === 2 && runSummary[0].outcome === 'failed' && runSummary[0].shown && runSummary[1].outcome === 'ok' && !runSummary[1].shown, runSummary)
+  ok('2 desktop: Last runs lists failed (shown), ok (hidden), and no_target runs with outcomes',
+    runSummary.length === 3 && runSummary[0].outcome === 'failed' && runSummary[0].shown && runSummary[1].outcome === 'ok' && !runSummary[1].shown && runSummary[2].outcome === 'no_target' && runSummary[2].label === 'No seat online', runSummary)
 
   // Expand first run details
   await p.click('[data-testid=topic-loops-run-details] summary')

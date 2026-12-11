@@ -1188,7 +1188,8 @@
       "run_outcome_ok": "Успешно",
       "run_outcome_failed": "Неуспешно",
       "run_outcome_running": "У току",
-      "run_outcome_no_reply": "Нема одговора"
+      "run_outcome_no_reply": "Нема одговора",
+      "run_outcome_no_target": "Нема агента на мрежи"
     }
   },
   "topic": {

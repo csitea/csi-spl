@@ -1188,7 +1188,8 @@
       "run_outcome_ok": "Onnistui",
       "run_outcome_failed": "Epäonnistui",
       "run_outcome_running": "Käynnissä",
-      "run_outcome_no_reply": "Ei vastausta"
+      "run_outcome_no_reply": "Ei vastausta",
+      "run_outcome_no_target": "Ei aktiivista agenttia"
     }
   },
   "topic": {

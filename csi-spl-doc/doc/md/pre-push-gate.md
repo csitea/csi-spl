@@ -523,7 +523,13 @@ keep arrival order among themselves, and every other waiter stays FIFO
 behind them. The mark counts only with that push's live token, so a hand
 pre-gate that sets the variable still queues in arrival order; a push to any
 other branch clears it. A slot already held is never taken back: the land
-waits for the first part to end. Before it, the lane holding the land SLOT
+waits for the first part to end. A waiter from a tree that still has the old
+`gate-slot.func.sh` and is already at the head of the queue does not yield:
+it is still served before the land turn. Several land tickets can wait at
+once, so a non-land waiter's wait is bounded only by
+`SPL_GATE_SLOT_WAIT_MAX` (3600 s), after which the rule above applies
+(`SLOT-BUSY` for a pre-push part, no slot for a direct suite run). Before
+SPL-7731, the lane holding the land SLOT
 queued its `orc-features` part 11th of 12 behind pre-gates of lanes that
 land later, and nothing landed for 2.5 h (2026-12-11, n=1). The waiting line
 reads `[land turn]` after the part. Test:

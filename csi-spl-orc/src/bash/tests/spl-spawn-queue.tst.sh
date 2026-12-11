@@ -32,6 +32,7 @@
 #      closes it and tells the sender
 #   7. the launcher's HOLD (exit 10) puts it back at position 1
 #   8. do_spl_spawn_queue lists POS, PRIO, sender and summary
+#      (SPL-7709: a row whose brief says Blocker: shows <class>+blocker)
 #  SPL-4955: a row of an archived topic is declined, not placed (near the end)
 #  SPL-5671: the enqueue refuses an ask whose topic or ASK_DISCUSSION is
 #      archived (FATAL, no queue row), queues a live one, and queues on a
@@ -639,6 +640,14 @@ grep -qE "^WAIT ${A4:0:8} no box to start claude on: .* \(as of [0-9]{2}:[0-9]{2
 mv -f "$W7096.keep" "$W7096"
 [[ "$(on pc do_spl_spawn_queue SPAWN_QUEUE_FORMAT=json 2>/dev/null | jq -r '.queue[0].position')" == 1 ]] &&
   pass "do_spl_spawn_queue json" || fail "queue json"
+# SPL-7709: a row whose brief says `Blocker: <why>` shows <class>+blocker;
+# CONTROL: the same row without the line shows its class alone (above)
+cp "$T/briefs/hub-pg-split.md" "$T/briefs/hub-pg-split.md.keep"
+sed '1a Blocker: SPL-7641 lane cap holds every lane' "$T/briefs/hub-pg-split.md.keep" >"$T/briefs/hub-pg-split.md"
+out="$(on pc do_spl_spawn_queue SPAWN_QUEUE_SHARE=0 2>&1)"
+grep -qE "^1/1 +3 +bug\+blocker +${A4:0:8} " <<<"$out" &&
+  pass "SPL-7709: do_spl_spawn_queue shows a Blocker: row as bug+blocker" || fail "queue blocker: $out"
+mv -f "$T/briefs/hub-pg-split.md.keep" "$T/briefs/hub-pg-split.md"
 
 # 10. SPL-1817: classes, bands, supply, the share report ---------------------------
 HUB_DIR="$T/hub" "$T/bin/hub" ask "done" --fleet main --id "$A4" --by c-001@box-desk --reason "placed: c-283@box-desk" >/dev/null

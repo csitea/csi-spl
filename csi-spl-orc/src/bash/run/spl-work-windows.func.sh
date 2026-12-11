@@ -195,6 +195,32 @@ spl_ww_class_r() {  # BRIEF PRIMARY FALLBACK
   else REPLY="$c"; fi
 }
 
+# A blocker (SPL-7709; owner HUM-10, csitea 50e26cfe, msg 6ab8dfbf: "The
+# rule should be for non-blockers only", msg ae03e77c: "it gets
+# prioritized"): BRIEF's `Blocker: <why>` header line, bare or bold, in the
+# lines before the first "## " heading. REPLY = <why> trimmed of markdown
+# marks ("" for an empty line); rc 1 and REPLY "" when there is no such line.
+# A blocker lane is never closed or held by a work window and its queued row
+# places ahead of the bands; do_spl_brief_header_check refuses an empty one.
+spl_ww_blocker_r() {  # BRIEF
+  local l rx='^[-*_ >]*Blocker[*_ ]*:[*_` ]*(.*)$' tr='^(.*[^*_` ])[*_` ]*$'
+  REPLY=""
+  [[ -f "$1" && -r "$1" ]] || return 1
+  while IFS= read -r l || [[ -n "$l" ]]; do
+    [[ "$l" == '## '* ]] && return 1
+    [[ "$l" =~ $rx ]] || continue
+    l="${BASH_REMATCH[1]}"
+    [[ "$l" =~ $tr ]] && REPLY="${BASH_REMATCH[1]}"
+    return 0
+  done <"$1"
+  return 1
+}
+
+# 0 when BRIEF marks a blocker with a reason (spl_ww_blocker_r), REPLY = it.
+spl_ww_blocker() {  # BRIEF
+  spl_ww_blocker_r "$1" && [[ -n "$REPLY" ]]
+}
+
 # SPL_WW_HELD = " <class> ... " held at RHYTHM_NOW, read once per tick
 # (SPL_WW_NOW its epoch). A table that cannot be read holds nothing, ONE
 # WARN: rows are placed as before rather than held forever by a typo
@@ -235,8 +261,10 @@ spl_ww_wait_text() {  # CLASS
 # the row's own (its ask), else its brief's Class: line; an R7 review or
 # panel seat (queued as feature + bypass, SPL-5638) takes its seat brief's
 # Class: line first, as the share counts it (SPL-6221); perf from the brief's
-# heading (spl_ww_class). Outside the window the lines go and the rows are
-# placed in queue order. Prints ROWS minus the held ones.
+# heading (spl_ww_class). A row whose brief says `Blocker: <why>`
+# (spl_ww_blocker, SPL-7709) is never held: one "OPEN blocker" line. Outside
+# the window the lines go and the rows are placed in queue order. Prints
+# ROWS minus the held ones.
 spl_spawn_place_work_window_hold() {  # MARKED ROWS
   local id cls slug f c seats held=()
   local -A cnt=() ids=()
@@ -249,6 +277,10 @@ spl_spawn_place_work_window_hold() {  # MARKED ROWS
       if [[ "$seats" == *" $id "* ]]; then spl_ww_class_r "$f" "" "$cls"; else spl_ww_class_r "$f" "$cls" ""; fi
       c="$REPLY"
       spl_ww_held "$c" || continue
+      if spl_ww_blocker "$f"; then
+        do_log "INFO OPEN blocker: ask ${id:0:8} ($c) is not held by the $(spl_ww_label "$c"): its brief says Blocker: ${REPLY:0:120} (SPL-7709)" >&2
+        continue
+      fi
       held+=("$id"); cnt[$c]=$(( ${cnt[$c]:-0} + 1 )); ids[$c]+="${ids[$c]:+ }${id:0:8}"
       spl_spawn_place_wait "$id" "$(spl_ww_wait_text "$c")"
     done < <(jq -r '.[] | select(.state == "queued") | [.ask_id, (.class // ""), (.placement // "" | sub("^[^:]*:"; ""))] | @tsv' <<<"$1")
@@ -298,6 +330,7 @@ spl_work_window_seed_line() {  # ID [BRIEF]
   [[ -f "$brief" ]] || return 0
   c="$(spl_ww_class "$brief" "" "")"
   [[ -n "$c" && "$c" != bug ]] || return 0
+  ! spl_ww_blocker "$brief" || return 0
   spl_ww_state 2>/dev/null
   [[ -z "$SPL_WW_UNREAD" ]] ||
     do_log "WARN the work windows could not be read: $1's new session starts with no hold note (fail-open, spec 166 B10)" >&2

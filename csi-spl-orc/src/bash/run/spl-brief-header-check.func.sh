@@ -11,6 +11,9 @@
 # @description            (read from the cnf on each run, never a fixed list)
 # @description   Topic:   `Topic:` or `Discussion:` naming a full uuid, its
 # @description            8 hex, `topic <uuid>` or a `dispatch-<topic8>` task
+# @description   Blocker: optional; when there, `Blocker: <why>` with a reason
+# @description            (SPL-7709: a blocker lane is never held by a work
+# @description            window and places first); an empty one is refused
 # @description Anything else is refused: rc 1 and one FATAL line per brief that
 # @description names every missing or malformed field. Read-only: it writes
 # @description nothing. BRIEF_HEADER_QUEUE=1 runs the check over the briefs of
@@ -102,6 +105,10 @@ spl_brief_header_missing() {  # BRIEF CNF
   v="$(spl_brief_header_value "$b" Topic)"; [[ -n "$v" ]] || v="$(spl_brief_header_value "$b" Discussion)"
   [[ "$v" =~ ^(topic[[:space:]]+|dispatch-|/t/)?$topic([^0-9a-f-]|$) ]] ||
     { spl_brief_header_bad Topic "$v" "a uuid, its 8 hex or dispatch-<topic8>" "a 'Topic:' or 'Discussion:' line"; n=$((n + 1)); }
+  declare -F spl_ww_blocker_r >/dev/null || source "$PROJ_PATH/src/bash/run/spl-work-windows.func.sh"
+  if spl_ww_blocker_r "$b" && [[ -z "$REPLY" ]]; then
+    echo "Blocker: empty (want 'Blocker: <why>', a one-line reason, or no Blocker: line)"; n=$((n + 1))
+  fi
   (( n == 0 ))
 }
 

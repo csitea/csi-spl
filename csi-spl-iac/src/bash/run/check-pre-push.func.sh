@@ -1151,18 +1151,23 @@ _pp_run() {  # <label> <fn> <tree> <base> [<part>]
       return 0
     fi
   fi
+  # a spent run budget refuses before the slot queue, never after a wait
+  _PP_RUN_LEFT="$(_pp_run_left)"
+  if [[ -n "$_PP_RUN_LEFT" && "$_PP_RUN_LEFT" -le 0 ]]; then
+    _pp_refused_budget "$label" "$part"; return 0
+  fi
   # the part's time starts once it holds its slot: a queue wait is no part time
   if ! _pp_slot_take "$part" "$tree"; then
-    _pp_refused "$label" "$part" SLOT-BUSY "slot-wait=${_PP_SLOT_WAIT}s" \
-      "no gate slot of this box after ${_PP_SLOT_WAIT}s (SPL_GATE_SLOT_WAIT_MAX), not run: box load, not your break -- re-run the gate"
+    local why="no gate slot of this box after ${_PP_SLOT_WAIT}s (SPL_GATE_SLOT_WAIT_MAX)"
+    [[ "${_PP_SLOT_WAIT:-0}" -gt 0 ]] || why="an earlier part of this run got no gate slot of this box (SPL_GATE_SLOT_WAIT_MAX)"
+    _pp_refused "$label" "$part" SLOT-BUSY "" "$why, not run: box load, not your break -- re-run the gate"
+    _PP_SLOT_WAIT=0
     return 0
   fi
   _PP_RUN_LEFT="$(_pp_run_left)"
   if [[ -n "$_PP_RUN_LEFT" && "$_PP_RUN_LEFT" -le 0 ]]; then
     _pp_slot_drop
-    _pp_refused "$label" "$part" RUN-BUDGET "run-budget=$(_pp_run_budget)s" \
-      "this run spent its $(_pp_run_budget)s run budget (PRE_PUSH_RUN_BUDGET, cnf env.prepush.run_budget_s.${_PP_TIER:-fast}), not run -- re-run the gate"
-    return 0
+    _pp_refused_budget "$label" "$part"; return 0
   fi
   _pp_run_exec "$label" "$fn" "$tree" "$base" "$part" "$key" "$SECONDS"
   _pp_slot_drop
@@ -1175,6 +1180,10 @@ _pp_refused() {  # <label> <part> <VERDICT> <detail> <why>
   _PP_FAILED=$((_PP_FAILED + 1))
   [[ -n "$2" ]] && _pp_verdict "$2" "$3" 0 "$4"
   do_log "FATAL pre-push: $3 $1 -- $5"
+}
+_pp_refused_budget() {  # <label> <part>
+  _pp_refused "$1" "$2" RUN-BUDGET "run-budget=$(_pp_run_budget)s" \
+    "this run spent its $(_pp_run_budget)s run budget (PRE_PUSH_RUN_BUDGET, cnf env.prepush.run_budget_s.${_PP_TIER:-fast}), not run -- re-run the gate"
 }
 # The run budget (SPL-7428): the seconds of PART time a whole gate run may
 # spend, queue waits not counted. PRE_PUSH_RUN_BUDGET wins, else cnf

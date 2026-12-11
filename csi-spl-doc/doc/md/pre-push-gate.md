@@ -481,7 +481,8 @@ it may spend, queue waits not counted, cnf `env.prepush.run_budget_s`
 (fast 5400, full 10800; `PRE_PUSH_RUN_BUDGET` wins, `0` = none). Each
 part's `timeout` is cut to what is left of it, and its TIMED OUT note then
 names the run budget; a part that starts with nothing left FAILs as
-`RUN-BUDGET`, and a failed part's trunk re-check also runs inside it. Part
+`RUN-BUDGET` at once, before it would queue for a slot, and a failed
+part's trunk re-check also runs inside it. Part
 time per run on one box, 2026-12-07..12-10: fast n=534, p99 3265 s, max
 5269 s; full n=85, p95 7591 s, p99 13419 s. Before it a load-scaled orc
 full part alone could run 13830 s. Test:

@@ -97,10 +97,10 @@ type loopEvent struct {
 	// after_agent_reply fits no loop (N4 B).
 	answer       bool
 	silentLoopID string // non-empty when the post matched this silent loop (awaited or reply_to)
-	arm    bool   // a human post: arm no_reply_after_human
-	clear  bool   // an agent reply: clear no_reply_after_human
-	cause  string // the id seed after "topic-loop:<loop>:" when post is nil
-	quote  string // what an issue fire quotes
+	arm          bool   // a human post: arm no_reply_after_human
+	clear        bool   // an agent reply: clear no_reply_after_human
+	cause        string // the id seed after "topic-loop:<loop>:" when post is nil
+	quote        string // what an issue fire quotes
 }
 
 // matches: one of l's checked boxes fits ev.

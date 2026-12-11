@@ -46,7 +46,27 @@ func sysDocPG(t *testing.T) sysDocFix {
 		return doc
 	}
 	f.doc1, f.doc2, f.docSys = mk(f.t1, "one"), mk(f.t2, "two"), mk(SystemTenant, "repo "+f.t1)
+	for tenant, doc := range map[string]string{f.t1: f.doc1, f.t2: f.doc2, SystemTenant: f.docSys} {
+		if err := pg.inTenant(ctx, tenant, func(tx pgx.Tx) error { return seedDocVersion(ctx, tx, tenant, doc) }); err != nil {
+			t.Fatalf("version in %s: %v", tenant, err)
+		}
+	}
 	return f
+}
+
+// seedDocVersion writes one section snapshot of doc and one sealed version
+// whose tree points at it, as raw rows in tx's tenant scope (rdb 0372, spec
+// 205 V1: no store API until row V2).
+func seedDocVersion(ctx context.Context, tx pgx.Tx, tenant, doc string) error {
+	if _, err := tx.Exec(ctx, `INSERT INTO workspace_doc_item_snap (tenant_id, doc_id, content_sha, title)
+		VALUES ($1, $2, workspace_doc_content_sha('seed', '', '{}'), 'seed')`, tenant, doc); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, `INSERT INTO workspace_doc_version (tenant_id, doc_id, version_no, actor, kind,
+		start_doc_rev, end_doc_rev, doc_title, closed_at, tree)
+		VALUES ($1, $2, 1, 'seed', 'baseline', 0, 0, 'seed', now(),
+		        jsonb_build_object('root', jsonb_build_object('p', '', 'o', 1, 's', workspace_doc_content_sha('seed', '', '{}'))))`, tenant, doc)
+	return err
 }
 
 // countIn is one count(*) in tenant's scope.
@@ -69,6 +89,9 @@ func TestSystemTenantRLS(t *testing.T) {
 		"workspace_doc_item":    `SELECT count(*) FROM workspace_doc_item WHERE tenant_id = $1`,
 		"workspace_doc_node":    `SELECT count(*) FROM workspace_doc_node WHERE tenant_id = $1`,
 		"workspace_doc_rev_log": `SELECT count(*) FROM workspace_doc_rev_log WHERE tenant_id = $1`,
+		// rdb 0372, spec 205 V1
+		"workspace_doc_version":   `SELECT count(*) FROM workspace_doc_version WHERE tenant_id = $1`,
+		"workspace_doc_item_snap": `SELECT count(*) FROM workspace_doc_item_snap WHERE tenant_id = $1`,
 	}
 	for name, q := range tables {
 		if n := countIn(t, f.pg, f.t2, q, f.t1); n != 0 {
@@ -98,6 +121,9 @@ func TestSystemTenantRLS(t *testing.T) {
 		`UPDATE workspace_doc_node SET title = title WHERE tenant_id = $1`,
 		`DELETE FROM workspace_doc_item WHERE tenant_id = $1 AND parent_id IS NOT NULL`,
 		`DELETE FROM workspace_doc_rev_log WHERE tenant_id = $1`,
+		`UPDATE workspace_doc_version SET label = 'x', label_by = 'x', label_at = now() WHERE tenant_id = $1`,
+		`DELETE FROM workspace_doc_version WHERE tenant_id = $1`,
+		`DELETE FROM workspace_doc_item_snap WHERE tenant_id = $1`,
 		`DELETE FROM workspace_doc WHERE tenant_id = $1`,
 	} {
 		err := f.pg.inTenant(ctx, f.t2, func(tx pgx.Tx) error {

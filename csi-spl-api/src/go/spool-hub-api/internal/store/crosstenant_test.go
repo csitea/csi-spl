@@ -577,6 +577,12 @@ func seedTenantAll(t *testing.T, pg *Postgres) crossSeed {
 		if _, err := tx.Exec(ctx, `INSERT INTO workspace_doc_gone (tenant_id, doc_id) VALUES ($1, gen_random_uuid())`, s.tenant); err != nil {
 			return err
 		}
+		// workspace_doc_item_snap, workspace_doc_version (rdb 0372, spec 205
+		// V1): one section snapshot and one sealed version pointing at it.
+		// No store API yet (V2), so raw rows.
+		if err := seedDocVersion(ctx, tx, s.tenant, doc); err != nil {
+			return err
+		}
 		// workspace_doc_namespace (rdb 0349, spec 137 namespaces.md): the doc
 		// insert above made the default namespace; one old-slug redirect to it.
 		_, err := tx.Exec(ctx, `INSERT INTO workspace_doc_namespace_alias (tenant_id, old_path, namespace_id)
@@ -982,7 +988,8 @@ func countOf(t *testing.T, pg *Postgres, tb, tenant string) int {
 // as another tenant's. Writes stay scoped: the write census covers them.
 var systemReadTables = map[string]bool{"workspace_doc": true, "workspace_doc_item": true, "workspace_doc_node": true,
 	"workspace_doc_rev_log": true, "workspace_doc_acl": true,
-	"workspace_doc_namespace": true, "workspace_doc_namespace_alias": true} // rdb 0349
+	"workspace_doc_namespace": true, "workspace_doc_namespace_alias": true, // rdb 0349
+	"workspace_doc_version": true, "workspace_doc_item_snap": true} // rdb 0372
 
 // appendOnlyTables refuse every UPDATE and DELETE outside their purge
 // (rdb 0131 demo_post_audit), a tenant delete (rdb 0171 usage_events,

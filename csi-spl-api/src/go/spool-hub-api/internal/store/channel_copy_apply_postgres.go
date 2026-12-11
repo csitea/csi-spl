@@ -78,6 +78,8 @@ var cpCarried = map[string]bool{
 	"channel_loop_state":  false, // spec 182 9.5: nor carry their per-topic runtime
 	"topic_free_requests": false, // spec 186 7.1.9: a snapshot does not free the copy's agents
 	"workspace_doc_media": false, // spec 190: the bytes sit under qto-media/<doc>/ of the source; a copied doc has a new id and none
+	// spec 205 2.6 (rdb 0372): a copy gets new doc and item ids, so its history starts fresh at v1
+	"workspace_doc_version": false, "workspace_doc_item_snap": false,
 }
 
 func cpCheckRequest(req ChannelCopyRequest) error {

@@ -112,6 +112,19 @@ func (p *pipeStore) NackedPosts(ctx context.Context, tenant string, since, until
 // one committing box each.
 func newPipeRelay(t *testing.T, tenants int, err error) (*pipeStore, *flakyRelay) {
 	t.Helper()
+	p, f, pass := newPipeRelayCtx(t, tenants, err)
+	f.tick = func(n int, step time.Duration) {
+		for range n {
+			pass(context.Background(), step)
+		}
+	}
+	return p, f
+}
+
+// newPipeRelayCtx is newPipeRelay, plus pass: move the hub clock by step and
+// run one relay pass under ctx.
+func newPipeRelayCtx(t *testing.T, tenants int, err error) (*pipeStore, *flakyRelay, func(context.Context, time.Duration)) {
+	t.Helper()
 	_, key, _ := ed25519.GenerateKey(nil)
 	p := &pipeStore{Memory: store.NewMemory(), once: map[string]int{}, calls: map[string]int{}, err: err}
 	f := &flakyRelay{log: &syncWriter{w: &bytes.Buffer{}}}
@@ -129,13 +142,10 @@ func newPipeRelay(t *testing.T, tenants int, err error) (*pipeStore, *flakyRelay
 		e.pin(tid, b)
 		e.commitBox(tid, b, "CLE-13", true)
 	}
-	f.tick = func(n int, step time.Duration) {
-		for range n {
-			clock.Add(int64(step))
-			e.srv.Relay(context.Background())
-		}
+	return p, f, func(ctx context.Context, step time.Duration) {
+		clock.Add(int64(step))
+		e.srv.Relay(ctx)
 	}
-	return p, f
 }
 
 // A read that failed before the send is retried once and works: no line, and
@@ -188,6 +198,47 @@ func TestRelayLoopAllWorkspacesFailingLogsOneLinePerPass(t *testing.T) {
 	}
 	if n := countField(f, "workspaces", 3); n != 2*len(relayLoopSites) {
 		t.Errorf("%d summary lines carry workspaces=3, want %d", n, 2*len(relayLoopSites))
+	}
+}
+
+// b55-01 (SPL-7720): a relay pass cut by the hub's own shutdown (SIGTERM
+// cancels the loops' ctx; every read returns context.Canceled) logs no ERROR
+// and no WARN, for 1 workspace (the per-workspace line) and 3 (the all_failed
+// summary). prd 2026-12-02..10: 945 of 952 relay ERROR lines were that.
+// CONTROL: a pass whose reads time out (context.DeadlineExceeded) still logs
+// 1 ERROR per site, so only the shutdown is dropped, not every ctx error.
+// RED before the fix: map[error:1] for each of the 6 sites, both counts.
+func TestRelayLoopShutdownCancelLogsNoError(t *testing.T) {
+	cases := []struct {
+		name string
+		err  error
+		ctx  func() (context.Context, context.CancelFunc)
+		want int // ERROR lines per site
+	}{
+		{"canceled", context.Canceled, func() (context.Context, context.CancelFunc) {
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			return ctx, cancel
+		}, 0},
+		{"deadline", context.DeadlineExceeded, func() (context.Context, context.CancelFunc) {
+			return context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+		}, 1},
+	}
+	for _, c := range cases {
+		for _, n := range []int{1, 3} {
+			p, f, pass := newPipeRelayCtx(t, n, c.err)
+			pass(context.Background(), 16*time.Second) // a working pass
+			p.down.Store(true)
+			ctx, cancel := c.ctx()
+			pass(ctx, 16*time.Second)
+			cancel()
+			got := f.levels(t)
+			for _, site := range relayLoopSites {
+				if got[site]["error"] != c.want || got[site]["warn"] != 0 {
+					t.Errorf("%s workspaces=%d %q: %v, want %d ERROR and no WARN", c.name, n, site, got[site], c.want)
+				}
+			}
+		}
 	}
 }
 

@@ -1,6 +1,8 @@
 package hub
 
 import (
+	"context"
+	"errors"
 	"sort"
 	"sync"
 
@@ -63,7 +65,22 @@ func (r *relayLoops) begin() {
 }
 
 // fail is loopLog.fail, held until the pass ends.
+//
+// A failure whose error is context.Canceled is dropped here: not held, not
+// logged, not counted as a call or a failure in a row (b55-01, SPL-7720).
+// The loops run under the hub's root context, which only the hub's own
+// shutdown cancels (SIGTERM); every read of a pass already running then
+// returns context.Canceled. On prd 945 of 952 relay ERROR lines in 9 days
+// (2026-12-02..10) were that, each burst the same second as `hub draining`.
+// A shutdown is no loop failure. The drop sits here, not in loopLog.fail,
+// because end hands an all-failed site to summary, which logs without
+// loopLog.fail. context.DeadlineExceeded and every other error keep ERROR
+// once, WARN after, INFO on recovery: a read that timed out is a slow or
+// stuck DB, which this log exists to show.
 func (r *relayLoops) fail(log *zerolog.Logger, site, tenant, box string, err error) {
+	if errors.Is(err, context.Canceled) {
+		return
+	}
 	if r.note(site, &loopFail{tenant: tenant, box: box, err: err}) {
 		return
 	}

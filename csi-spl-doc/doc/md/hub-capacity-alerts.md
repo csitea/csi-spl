@@ -140,10 +140,19 @@ burst on 2026-10-22T22:38Z where every loop logged once per workspace, and
   site (`all_failed`, `workspaces`, `calls`): ERROR the first pass, WARN
   while it keeps failing. A pass where only some fail still logs each one,
   with the ERROR once, WARN, recovered INFO of SPL-3194.
+- A pass cut by the hub's own shutdown logs nothing (b55-01, SPL-7720):
+  SIGTERM cancels the loops' context, so every read of a running pass
+  returns `context canceled`, and `relayLoops.fail` drops that error (not
+  logged, not counted). On prd 945 of 952 relay ERROR lines of
+  2026-12-02..10 were these, each burst the same second as `hub draining`.
+  The pending back-fills loop shares `relayLoops.fail`, so its shutdown
+  pass is quiet too. A read that timed out (`context deadline exceeded`)
+  and every other error still log ERROR once, WARN, recovered INFO.
 - Code: `csi-spl-api/src/go/spool-hub-api/internal/hub/relay_loops.go`.
   Test: `internal/hub/relay_retry_test.go` (a safe broken pipe is retried
   once and logs nothing; an unsafe one is read once; 3 failing workspaces
-  log 1 line per site per pass).
+  log 1 line per site per pass; a shutdown pass logs no ERROR or WARN for
+  1 and 3 workspaces, a timed-out one still 1 ERROR per site).
 
 ## 7. Every box of a fleet silent (SPL-4632)
 

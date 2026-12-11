@@ -1413,6 +1413,43 @@ out="$(agyq)"
 [[ -z "$out" ]] && pass "SPL-6891: an agy probe that answered after the reading drops it" || fail "probe agy.ok: $out"
 rm -rf "$VP" "$T/agyfb.yaml" "$T/agyfb-off.yaml"
 
+# 13b2b2. SPL-7769: the fallback lib's fresh quota read writes agy.ok. On
+# 2026-12-11 agy's login was renewed at 20:43Z and agy-quota-read.py answered
+# gemini-weekly 1.000 at 20:46Z, while a-449's old banner, judged S2
+# kind=limit since 20:35Z, refused every agy restart until 02:35Z: the placer
+# drops a record not newer than agy.ok, but nothing wrote agy.ok.
+VP="$T/pc/spool/dispatch/vendor-probe"; mkdir -p "$VP" "$WD13/ctx.1/a-665"
+printf 'env:\n  box:\n    agent_split:\n      agy_fallback:\n        enabled: true\n        weekly_min: 0.05\n        five_hour_min: 0.05\n        alt_min: 0.10\n        models: [claude-sonnet-5-5-high]\n        kinds: [simple_coding]\n        cache_s: 300\n' >"$T/agyfb.yaml"
+printf '#!/usr/bin/env bash\ncat -- "$AGYQ_OUT"\n' >"$T/bin/agyq"; chmod +x "$T/bin/agyq"
+agyread() {  # WEEKLY 5H [CMD]: one fresh read through the lib, its cache dropped first
+  printf 'gemini-weekly\t%s\t-\ngemini-5h\t%s\t-\n3p-weekly\t0.000000\t-\n3p-5h\t0.000000\t-\n' "$1" "$2" >"$T/agyq.out"
+  rm -f "$VP/agy-quota.tsv"
+  on pc 'source "$PROJ_PATH/src/bash/features/spawn-agents/lib/agy-fallback.inc.sh"; spool_agy_quota >/dev/null' \
+    SPOOL_AGY_FALLBACK_CNF="$T/agyfb.yaml" SPOOL_AGY_PROBE_DIR="$VP" SPOOL_AGY_QUOTA_CMD="${3:-$T/bin/agyq}" AGYQ_OUT="$T/agyq.out" >/dev/null 2>&1
+}
+runrep "c-001 a-665"
+echo 'HIT S2 kind=limit pane: quota' >"$WD13/ctx.1/a-665/out.s2"; touch -d '1 hour ago' "$WD13/ctx.1/a-665/out.s2"
+out="$(agyq)"
+grep -q "(a-665 S2 kind=limit" <<<"$out" && pass "SPL-7769 control: a stale S2 on a live a- lane, no probe yet: agy out" || fail "stale S2 before: $out"
+agyread 0.000000 0.000000
+[[ ! -e "$VP/agy.ok" ]] && grep -q "(a-665 S2 kind=limit" <<<"$(agyq)" &&
+  pass "SPL-7769: a read with every bucket at 0 writes no agy.ok, the S2 still holds" || fail "zero read: $(ls "$VP")"
+agyread 1.000000 0.000000
+[[ ! -e "$VP/agy.ok" ]] && pass "SPL-7769: gemini-weekly 1 but gemini-5h 0 writes no agy.ok (it would drop that reading)" || fail "half read: $(ls "$VP")"
+agyread 1.000000 1.000000 false
+[[ ! -e "$VP/agy.ok" ]] && grep -q "(a-665 S2 kind=limit" <<<"$(agyq)" &&
+  pass "SPL-7769: a failed read writes no agy.ok, the S2 still holds" || fail "failed read: $(ls "$VP")"
+agyread 1.000000 1.000000
+out="$(agyq)"
+[[ -e "$VP/agy.ok" && -z "$out" ]] &&
+  pass "SPL-7769 RED CONTROL: a stale S2, then a read with Gemini at 1: agy.ok written, the S2 dropped, agy in (FAILs before: no writer, out for 6 h)" || fail "good read: $out | $(ls "$VP")"
+touch -d '2 minutes ago' "$VP/agy.ok"
+rm -rf "$WD13/ctx.1/a-665"; agyq >/dev/null; mkdir -p "$WD13/ctx.1/a-666"; runrep "c-001 a-666"
+echo 'HIT S2 kind=limit pane: quota' >"$WD13/ctx.1/a-666/out.s2"
+out="$(agyq)"
+grep -q "(a-666 S2 kind=limit" <<<"$out" && pass "SPL-7769 control: a limit first seen after the good read still holds" || fail "new S2 after ok: $out"
+rm -rf "$WD13" "$AR" "$VP" "$T/agyfb.yaml" "$T/agyq.out" "$T/bin/agyq"
+
 # 13b2c. SPL-7241: the S2 verdict's 6 h window is the fallback when no reset is
 # known. On 2026-12-03 agy's banner and its quota probe both said ~22:44Z, and
 # the S2 window held every agy row until 04:3xZ; each new a- lane's verdict

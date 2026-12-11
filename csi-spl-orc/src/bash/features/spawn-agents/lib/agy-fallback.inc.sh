@@ -63,7 +63,27 @@ _spool_agy_fb_cached() {  # NAME CMD
   out="$(eval "$2" 2>/dev/null)" || return 4
   [ -n "$out" ] || return 4
   mkdir -p "$dir" 2>/dev/null && printf '%s\n' "$out" >"$f.$$" 2>/dev/null && mv -f "$f.$$" "$f" 2>/dev/null
+  [ "$1" != agy-quota.tsv ] || _spool_agy_fb_mark_ok "$dir" "$out"
   printf '%s\n' "$out"
+}
+
+# agy answered (SPL-7769): touch DIR/agy.ok when a fresh quota read QUOTA has
+# both Gemini windows above 0 and at or above their marks (weekly_min,
+# five_hour_min), the pool a default launch draws on. The placer
+# (spl_spawn_place_agy_out) drops every limit record not newer than agy.ok;
+# before, nothing wrote it, so a stale banner held every agy restart for
+# LANE_MIX_LIMIT_FRESH after agy was back (2026-12-11). A failed, empty or low
+# read writes nothing: a Gemini window at 0 would otherwise drop this very
+# reading. Best effort.
+_spool_agy_fb_mark_ok() {  # DIR QUOTA
+  local wk fh wmin fmin
+  wk="$(_spool_agy_fb_frac "$2" gemini-weekly)" fh="$(_spool_agy_fb_frac "$2" gemini-5h)"
+  wmin="$(spool_agy_fallback_cnf weekly_min)" fmin="$(spool_agy_fallback_cnf five_hour_min)"
+  [[ "$wmin" =~ ^[0-9.]+$ ]] || wmin=0.05
+  [[ "$fmin" =~ ^[0-9.]+$ ]] || fmin=0.05
+  [ -n "$wk" ] && [ -n "$fh" ] && _spool_agy_fb_lt 0 "$wk" && _spool_agy_fb_lt 0 "$fh" || return 0
+  ! _spool_agy_fb_lt "$wk" "$wmin" && ! _spool_agy_fb_lt "$fh" "$fmin" || return 0
+  touch -- "$1/agy.ok" 2>/dev/null || true
 }
 
 # The read budget in seconds (SPOOL_AGY_READ_BUDGET_S, at least 20).

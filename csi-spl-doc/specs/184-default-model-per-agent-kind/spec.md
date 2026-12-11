@@ -710,6 +710,12 @@ No prompt was sent and no model was called in any of these.
   not). `SPAWN_DRY_RUN=1` starts no agy
   and writes nothing: only a fresh cached reading decides, else the
   reading counts as unread.
+- **agy answered** (SPL-7769): a fresh quota read (not a cache hit) with
+  `gemini-weekly` and `gemini-5h` both above 0 and at or above their marks
+  touches `vendor-probe/agy.ok` (`_spool_agy_fb_mark_ok`, best effort). The
+  placer (`spl_spawn_place_agy_out`) drops every limit record not newer than
+  that file, so a stale banner stops holding agy restarts once agy answers.
+  A failed, empty or low read writes nothing.
 - **Review seats** (owner HUM-10, t1 `6a27166d`, poll `ae919276`, msg
   `d3d760e2`: "ANY — Yes, always, and accept a same-vendor review";
   SPL-6757): a review seat falls back like a doc or coding seat, on every

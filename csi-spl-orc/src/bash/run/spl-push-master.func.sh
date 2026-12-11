@@ -388,7 +388,10 @@ _spl_push_master_git_push() {
   local tok rc
   tok="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
   printf '%s\n' "$tok" >"$PUSH_STATE/push.token"
-  SPL_PUSH_MASTER_TOKEN="$tok" SPL_PUSH_MASTER_STATE="$PUSH_STATE" git push "$1" "${4:-HEAD}:refs/heads/${2#refs/heads/}" >"$3" 2>&1; rc=$?
+  # The land-slot knobs stay with the worker: the hook's orc tests never see them (R7 N1).
+  env -u LAND_SLOT -u LAND_SLOT_AFTER -u LAND_SLOT_CAP_S -u LAND_SLOT_CAP_MIN -u LAND_SLOT_POLL_S \
+    -u LAND_SLOT_WAIT_MAX_S -u LAND_SLOT_FETCH_FAILS -u LAND_SLOT_NOW -u PUSH_LANE \
+    SPL_PUSH_MASTER_TOKEN="$tok" SPL_PUSH_MASTER_STATE="$PUSH_STATE" git push "$1" "${4:-HEAD}:refs/heads/${2#refs/heads/}" >"$3" 2>&1; rc=$?
   rm -f "$PUSH_STATE/push.token"
   return "$rc"
 }
@@ -438,7 +441,9 @@ _spl_push_master_worker() {
   cd "$PUSH_WT" || { _spl_push_master_end "REFUSED cannot enter $PUSH_WT"; return 1; }
   while (( try < max )); do
     try=$((try + 1)); force=(); _spl_push_master_follow
-    _spl_push_master_slot_wait "$remote" "$branch"
+    if ! _spl_push_master_slot_wait "$remote" "$branch"; then
+      _spl_push_master_end "GAVE-UP the land slot: refs/land-slot/* unreadable on $remote; nothing pushed (it fails closed, SPL-7602)"; return 1
+    fi
     (( try > 1 )) && force=(--force)
     echo "$(date -u +%TZ) try $try/$max: fetch"
     if ! onto="$(_spl_push_master_fetch "$remote" "$branch" "${force[@]}")"; then

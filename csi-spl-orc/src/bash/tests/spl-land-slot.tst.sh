@@ -18,6 +18,15 @@
 #   5. LAND_SLOT=0 and a review/ branch: no wait while a claim is live
 #   6. do_spl_land_slot: show lists the holder and the queue; claim and
 #      release are dry runs unless DRY_RUN=0; release writes <NNNNNN>-done
+#   7. hygiene (R7 a-992 W1): a claim made on a box the sweep bans, with
+#      AGENT_ID unset, names neither box nor OS user and passes the real
+#      do_check_commit_msg_hygiene; red control: the old <id>@<box> fails it
+#   8. a claim push refused by the hook fails at once with its error (one
+#      push, no "20 lost races"); a lost race (ls-remote shows the number)
+#      takes the next number
+#   9. the wait (R7 a-992 W2): fetch blips while a claim is live keep the
+#      push waiting; LAND_SLOT_FETCH_FAILS failures in a row return 1
+#  10. prune: a claim capped (never released) over 24 h ago is deleted
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -48,7 +57,19 @@ mkdir -p "$T/hooks"
 cat >"$T/hooks/pre-push" <<EOF
 #!/bin/bash
 refs="\$(cat)"
-grep -qv ' refs/land-slot/' <<<"\$refs" || exit 0
+if ! grep -qv ' refs/land-slot/' <<<"\$refs"; then
+  echo slot >>"$T/slot.calls"
+  [ -e "$T/slot.refuse" ] && { echo "STUB: pre-push REFUSED this land-slot push" >&2; exit 1; }
+  if [ -e "$T/slot.race" ]; then
+    rm -f "$T/slot.race"; ref="\$(awk 'NR == 1 { print \$3 }' <<<"\$refs")"
+    obj="\$(git -C "$O" commit-tree "\$(git -C "$O" mktree </dev/null)" -m "land-slot racer" -m "agent: racer@box-00000000
+sha: 0
+cap: 1
+at: \$(date +%s)")"
+    git -C "$O" push -q origin "\$obj:\$ref" || { echo "STUB: the racer push failed" >&2; exit 1; }
+  fi
+  exit 0
+fi
 lane="\$(basename "\$PWD")"
 echo "\$lane \$(date +%s)" >>"$T/hook.calls"
 mode="\$(cat "$T/mode.\$lane" 2>/dev/null || echo ok)"
@@ -65,7 +86,8 @@ esac
 exit 0
 EOF
 chmod +x "$T/hooks/pre-push"
-for r in lane-a lane-b other; do git -C "$T/$r" config core.hooksPath "$T/hooks"; done
+for r in seed lane-a lane-b other; do git -C "$T/$r" config core.hooksPath "$T/hooks"; done
+TB="box-$(printf tb | sha256sum | cut -c1-8)"
 
 commit() { printf '%s\n' "$2" >"$T/$1/$2.txt"; git -C "$T/$1" add "$2.txt" && git -C "$T/$1" "${G[@]}" commit -qm "$2"; }
 # run <lane> [VAR=value]... - do_spl_push_master as that lane (AGENT_ID <lane>, box tb)
@@ -93,14 +115,16 @@ want='000001 100 150 a@x ended
 [ "$out" = "$want" ] && pass "1. the schedule: start/end/holder/queued/ended, a claim released while queued is ended" || fail "1. schedule: $out"
 out="$(printf '%s\n' '000001 100 50 a@x -' | SNIPPET='_spl_land_slot_schedule 149' in_orc)"
 [ "$out" = "000001 100 150 a@x holder" ] && pass "1. a claim holds until its cap" || fail "1. cap: $out"
+out="$(printf '%s\n' '000001 100 50 a@x -' '000002 110 50 b@x 140' | SNIPPET='_spl_land_slot_schedule 135' in_orc | tail -n 1)"
+[ "$out" = "000002 150 150 b@x ended" ] && pass "1. a claim released while queued is ended even before its done time (clock skew, R7 N3)" || fail "1. skew: $out"
 
 # 2. two lanes racing
 echo race2 >"$T/mode.lane-a"; echo hold >"$T/then.lane-a"; : >"$T/hook.calls"; commit lane-a a1
 run lane-a LAND_SLOT_AFTER=2 >/dev/null
 wait_event 90 test -s "$T/worker.lane-a"
 seq2="$(top_claim)"
-[ -n "$seq2" ] && grep -qx 'agent: lane-a@tb' <<<"$(msg_of "refs/land-slot/$seq2")" \
-  && pass "2. lane A claimed the slot after 2 refusals by a moved master ($seq2, agent lane-a@tb)" || fail "2. claim ($seq2): $(tail -n 5 "$T/state-lane-a/log")"
+[ -n "$seq2" ] && grep -qx "agent: lane-a@$TB" <<<"$(msg_of "refs/land-slot/$seq2")" \
+  && pass "2. lane A claimed the slot after 2 refusals by a moved master ($seq2, agent lane-a@$TB)" || fail "2. claim ($seq2): $(tail -n 5 "$T/state-lane-a/log")"
 commit lane-b b1
 run lane-b >/dev/null
 wait_event 60 logged lane-b "waiting for the land slot $seq2 (lane-a@tb" && ! grep -q '^lane-b ' "$T/hook.calls" \
@@ -140,7 +164,7 @@ commit lane-b b3
 run lane-b >/dev/null
 wait_event 30 logged lane-b "waiting for the land slot $seq4 (lane-a@tb" && pass "4. B waits for crashed A's claim $seq4" || fail "4. wait: $(cat "$T/state-lane-b/log")"
 vb="$(verdict lane-b)"; t4="$(awk '$1 == "lane-b" { t = $2 } END { print t }' "$T/hook.calls")"
-grep -q '^PUSHED ' <<<"$vb" && grep -qx 'agent: lane-a@tb' <<<"$(msg_of "refs/land-slot/$seq4")" && [ "$seq4" != "$seq3" ] \
+grep -q '^PUSHED ' <<<"$vb" && grep -qx "agent: lane-a@$TB" <<<"$(msg_of "refs/land-slot/$seq4")" && [ "$seq4" != "$seq3" ] \
   && [ "${at4:-0}" -gt 0 ] && [ "$t4" -ge $((at4 + 8)) ] && ! ref_on_origin "refs/land-slot/$seq4-done" \
   && pass "4. A's worker died without a release; B's gate ran at A's cap and B landed" || fail "4. crash ($at4 / $t4): $vb"
 touch "$T/release.lane-a"
@@ -164,6 +188,71 @@ ref_on_origin "refs/land-slot/$seq5-done" && grep -qx 'why: hand' <<<"$(msg_of "
   && pass "6. release DRY_RUN=0 writes $seq5-done (why: hand); the slot is free" || fail "6. release: $out | $(slot)"
 out="$(slot LAND_SLOT_CMD=claim LAND_SLOT_AGENT=x@tb)"
 grep -q '^DRY_RUN would claim' <<<"$out" && [ "$(top_claim)" = "$seq5" ] && pass "6. claim is a dry run by default" || fail "6. claim dry: $out"
+
+# 7. hygiene: a claim on a banned box with AGENT_ID unset
+BX="t""nk"; ME="$(id -un)"
+IAC="$APP_ROOT/csi-spl-iac/src/bash/run"
+msg_hyg() {  # <rev> -> rc of the real do_check_commit_msg_hygiene over that commit of $T/seed
+  env HYGIENE_TREE="$T/seed" HYGIENE_MSG_RANGES="$1" HYGIENE_WORKFLOW="$APP_ROOT/.github/workflows/10_ci-quality.yml" APP_PATH="$T/seed" bash -c '
+    do_log() { echo "$*"; }
+    source "'"$IAC"'/check-dist-hygiene.func.sh"; source "'"$IAC"'/check-commit-msg-hygiene.func.sh"
+    do_check_commit_msg_hygiene' >"$T/hyg.out" 2>&1
+}
+before="$(top_claim)"
+out="$(SNIPPET='cd "$WT" && do_spl_land_slot' in_orc WT="$T/seed" SPOOL_BOX_TAG="$BX" LAND_SLOT_CMD=claim LAND_SLOT_CAP_S=1 DRY_RUN=0 2>&1)"
+seq7="$(top_claim)"; m7="$(msg_of "refs/land-slot/$seq7")"
+TX="box-$(printf '%s' "$BX" | sha256sum | cut -c1-8)"
+[ "$seq7" != "$before" ] && grep -qx "agent: unknown@$TX" <<<"$m7" && ! grep -qF "$BX" <<<"$m7" && ! grep -qwF "$ME" <<<"$m7" \
+  && pass "7. the claim names unknown@$TX: no box name, no OS user" || fail "7. claim ($seq7): $out | $m7"
+msg_hyg "$(git --git-dir="$B" rev-parse "refs/land-slot/$seq7")"; rc=$?
+[ "$rc" -eq 0 ] && pass "7. the claim passes the real commit-message hygiene sweep" || fail "7. sweep (rc $rc): $(cat "$T/hyg.out")"
+red="$(git -C "$T/seed" commit-tree "$(git -C "$T/seed" mktree </dev/null)" -m "land-slot 999999" -m "agent: $ME@$BX")"
+msg_hyg "$red"; rc=$?
+[ "$rc" -ne 0 ] && grep -q 'literal OS user / box / AD id' "$T/hyg.out" \
+  && pass "7. red control: the old agent: <user>@<box> line fails the sweep" || fail "7. red control (rc $rc): $(cat "$T/hyg.out")"
+
+# 8. a refused claim fails at once; a lost race takes the next number
+: >"$T/slot.calls"; touch "$T/slot.refuse"; before="$(top_claim)"
+out="$(slot LAND_SLOT_CMD=claim LAND_SLOT_AGENT=r@tb DRY_RUN=0)"; rc=$?
+rm -f "$T/slot.refuse"
+[ "$rc" -ne 0 ] && grep -q 'refused, not a lost race' <<<"$out" && grep -q 'STUB: pre-push REFUSED' <<<"$out" \
+  && ! grep -q 'lost races' <<<"$out" && [ "$(wc -l <"$T/slot.calls")" -eq 1 ] && [ "$(top_claim)" = "$before" ] \
+  && pass "8. a hook refusal fails the claim at once, with the hook's error, after 1 push" || fail "8. refuse (rc $rc, $(wc -l <"$T/slot.calls") pushes): $out"
+touch "$T/slot.race"
+out="$(slot LAND_SLOT_CMD=claim LAND_SLOT_AGENT=w@tb LAND_SLOT_CAP_S=1 DRY_RUN=0)"; rc=$?
+n1="$(printf '%06d' $((10#$before + 1)))"; n2="$(printf '%06d' $((10#$before + 2)))"
+[ "$rc" -eq 0 ] && grep -qx 'agent: racer@box-00000000' <<<"$(msg_of "refs/land-slot/$n1")" \
+  && grep -qx "agent: w@$TB" <<<"$(msg_of "refs/land-slot/$n2")" && grep -q "^OK claimed land slot $n2 " <<<"$out" \
+  && pass "8. a lost race ($n1 taken meanwhile) takes the next number $n2" || fail "8. race (rc $rc): $out"
+
+# 9. the wait: fetch blips while a claim is live
+wait9() {  # <fetch fails on these calls, e.g. ",2,3,"> <claim ahead until call N> -> output, rc
+  SNIPPET='
+    n=0
+    _spl_land_slot_fetch() { n=$((n + 1)); echo "$n" >"$CNT"; [[ "$FAILS" != *",$n,"* ]]; }
+    _spl_land_slot_ahead() { (( n < AHEAD )) && echo "000042 ghost@box-00000000 9999999999"; return 0; }
+    _spl_land_slot_wait /nowhere origin me@box-11111111' in_orc CNT="$T/wait9.n" FAILS="$1" AHEAD="$2" LAND_SLOT_POLL_S=0 "${@:3}" 2>&1
+}
+out="$(wait9 ,2,3, 6)"; rc=$?
+[ "$rc" -eq 0 ] && [ "$(cat "$T/wait9.n")" -eq 6 ] && [ "$(grep -c 'cannot fetch' <<<"$out")" -eq 2 ] \
+  && pass "9. 2 fetch blips while a claim is live: still waits, goes on only when the claim is gone (6 fetches)" || fail "9. blips (rc $rc, $(cat "$T/wait9.n")): $out"
+out="$(wait9 ,1,2,3,4,5,6,7,8,9, 99)"; rc=$?
+[ "$rc" -eq 1 ] && [ "$(cat "$T/wait9.n")" -eq 5 ] && grep -q '5 fetches failed in a row; not pushing' <<<"$out" \
+  && pass "9. 5 failed fetches in a row: rc 1, fail closed" || fail "9. closed (rc $rc): $out"
+out="$(wait9 ,1,3,5,7, 9 LAND_SLOT_FETCH_FAILS=2)"; rc=$?
+[ "$rc" -eq 0 ] && [ "$(cat "$T/wait9.n")" -eq 9 ] && pass "9. a good fetch resets the count (LAND_SLOT_FETCH_FAILS=2, 4 single blips)" || fail "9. reset (rc $rc): $out"
+
+# 10. prune deletes a claim capped (never released) over 24 h ago
+old=$(( $(date +%s) - 90000 ))
+obj="$(git -C "$T/seed" commit-tree "$(git -C "$T/seed" mktree </dev/null)" -m "land-slot 000000" -m "agent: old@$TB
+sha: 0
+cap: 60
+at: $old")"
+git -C "$T/seed" push -q origin "$obj:refs/land-slot/000000"
+slot LAND_SLOT_CMD=claim LAND_SLOT_AGENT=p@tb LAND_SLOT_CAP_S=1 DRY_RUN=0 >/dev/null; seq10="$(top_claim)"
+slot LAND_SLOT_CMD=release LAND_SLOT_SEQ="$seq10" DRY_RUN=0 >/dev/null
+! ref_on_origin refs/land-slot/000000 && ref_on_origin "refs/land-slot/$seq10" \
+  && pass "10. the release pruned the capped claim 000000 (ended > 24 h ago), kept the highest $seq10" || fail "10. prune: $(git --git-dir="$B" for-each-ref refs/land-slot/)"
 
 echo "-- spl-land-slot.tst.sh: $fails failed"
 [ "$fails" -eq 0 ]

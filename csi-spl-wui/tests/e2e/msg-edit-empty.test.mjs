@@ -54,6 +54,46 @@ async function until(read, want, ms = 5000) {
   return v
 }
 
+/**
+ * SPL-7710: press a control where it IS, once it has stopped moving. Emptying
+ * the box changes the card's height; the card's ResizeObserver and the pane's
+ * scroll clamp settle on a later frame (the pane scrolled 175 -> 78 px about
+ * 44 ms after the Backspace, measured), and under CPU load that frame came
+ * after page.click() had taken its point: the press missed Cancel and focus
+ * left the box (wf 10 run 48732257827, shard 4/8). So wait for the same box on
+ * two frames in a row with the control on top at its centre, then press there.
+ */
+async function clickSteady(p, sel, ms = 10000) {
+  const t0 = Date.now()
+  let at = null
+  while (!at && Date.now() - t0 < ms) {
+    at = await p.evaluate((sel) => new Promise((done) => {
+      const rect = () => {
+        const el = document.querySelector(sel)
+        if (!el) return ''
+        const r = el.getBoundingClientRect()
+        return [r.x, r.y, r.width, r.height].map((n) => Math.round(n)).join()
+      }
+      requestAnimationFrame(() => {
+        const a = rect()
+        requestAnimationFrame(() => {
+          const el = document.querySelector(sel)
+          if (!el || !a || a !== rect()) return done(null)
+          const r = el.getBoundingClientRect()
+          const x = r.x + r.width / 2
+          const y = r.y + r.height / 2
+          const hit = document.elementFromPoint(x, y)
+          if (hit && el.contains(hit)) return done({ x, y })
+          if (y < 0 || y > innerHeight || x < 0 || x > innerWidth) el.scrollIntoView({ block: 'nearest' })
+          done(null)
+        })
+      })
+    }), sel)
+  }
+  if (!at) throw new Error(`${sel} did not hold still under the pointer in ${ms} ms`)
+  await p.mouse.click(at.x, at.y)
+}
+
 async function launch() {
   const require = createRequire(import.meta.url)
   const mod = await import(pathToFileURL(process.env.PUPPETEER_CORE || require.resolve('puppeteer-core')).href)
@@ -82,11 +122,30 @@ const read = (p) => p.evaluate((ROW, BOX, CANCEL, SAVE, DIALOG) => {
   }
 }, ROW, BOX, CANCEL, SAVE, DIALOG)
 
+/**
+ * SPL-7710: the E key on the focused row opens its editor. Under load the
+ * first press after a reload sometimes opened nothing within 5 s (n=40, CPU
+ * throttle 4: 1 run; earlier at throttle 20: 2/12, on the unchanged test too).
+ * A person whose key did nothing presses it again, so press again only while
+ * no editor has appeared, up to the page cap. The editor still has to open.
+ */
+async function openEditor(p) {
+  const t0 = Date.now()
+  for (;;) {
+    await p.evaluate((ROW) => document.querySelector(ROW)?.focus(), ROW)
+    if (!(await p.$(BOX))) await p.keyboard.press('e')
+    try {
+      await p.waitForSelector(BOX, { timeout: 3000 })
+      return
+    } catch (e) {
+      if (Date.now() - t0 > NAV_TIMEOUT) throw e
+    }
+  }
+}
+
 /** Open the editor on the reply and take all its text out, as a person would. */
 async function openAndEmpty(p) {
-  await p.evaluate((ROW) => document.querySelector(ROW)?.focus(), ROW)
-  await p.keyboard.press('e')
-  await p.waitForSelector(BOX, { timeout: 5000 })
+  await openEditor(p)
   await p.focus(BOX)
   await p.keyboard.down('Control')
   await p.keyboard.press('a')
@@ -116,9 +175,7 @@ async function proveIconButtons(p, vp) {
   /* a change of isMobile reloads the page: wait for the row to come back */
   await p.waitForSelector(ROW, { timeout: NAV_TIMEOUT })
   await p.evaluate((ROW) => document.querySelector(ROW)?.scrollIntoView({ block: 'center' }), ROW)
-  await p.evaluate((ROW) => document.querySelector(ROW)?.focus(), ROW)
-  await p.keyboard.press('e')
-  await p.waitForSelector(SAVE, { timeout: 5000 })
+  await openEditor(p)
   const [c, v] = await readButtons(p)
   const tag = `${vp.width}:`
   ok(`${tag} Cancel and Save are shown`, Boolean(c && v), { c, v })
@@ -170,7 +227,7 @@ try {
   s = await openAndEmpty(page)
   ok('an emptied box shows a Cancel button', s.cancel, s)
   if (s.cancel) {
-    await page.click(CANCEL)
+    await clickSteady(page, CANCEL)
     s = await until(() => read(page), (v) => !v.editing)
     ok('Cancel closes the box', !s.editing, s)
     ok('Cancel keeps the original text', s.body.includes(ORIGINAL), { body: s.body })
@@ -194,8 +251,9 @@ try {
     await page.focus(BOX)
     await page.keyboard.press('Enter')
     await until(() => read(page), (v) => v.dialog)
-    await page.click(DIALOG)
-    s = await until(() => read(page), (v) => !v.row)
+    await clickSteady(page, DIALOG)
+    /* the delete is a request to the hub: its cap is the page's, not 5 s */
+    s = await until(() => read(page), (v) => !v.row, NAV_TIMEOUT)
     ok('confirming deletes the message', !s.row, s)
   }
 } catch (e) {

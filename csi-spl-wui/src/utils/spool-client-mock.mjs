@@ -117,9 +117,34 @@ export function mockRemoveTopicTag(state, taskId, slug) {
   return { ...mockTagWrite(state, taskId, slug, (tags, s) => tags.filter((t) => t !== s)), removed: String(slug) }
 }
 
+/* SPL-7710: the hook rows (`spool.mock.extra-messages`) each mock state has
+   already held. A row joins the feed ONCE: the delete takes it out of
+   state.messages, and a read after that must not bring it back (it did: a
+   refresh racing the confirm left msg-edit-empty's deleted row on screen). */
+const extraSeen = new WeakMap()
+
+/** Remember the hook rows the feed holds; with `add`, also add the ones it never held. */
+function holdExtraMessages(state, add) {
+  const extra = storageGetJson('spool.mock.extra-messages', [])
+  if (!Array.isArray(extra) || !extra.length) return
+  let seen = extraSeen.get(state)
+  if (!seen) extraSeen.set(state, (seen = new Set()))
+  const held = new Set(state.messages.map((m) => m.msg_id))
+  for (const m of extra) {
+    /* an archived card (archived_at) was filed under state.archived at boot */
+    if (!m || !m.msg_id || m.archived_at || seen.has(m.msg_id)) continue
+    if (held.has(m.msg_id)) seen.add(m.msg_id)
+    else if (add) {
+      seen.add(m.msg_id)
+      state.messages.push(m)
+    }
+  }
+}
+
 /** view-v1 §4.4 over the mock messages, `order: 'desc'` paged by `before`. */
 export function mockGetTopic(state, id, { limit = 200, after, order, before, viewToken } = {}) {
   mockReadFault('topic') // SPL-1839 e2e hook: `spool.mock.read-fault`
+  holdExtraMessages(state, false)
   /* e2e hook (topic-view-door): `spool.mock.view-door` = { detail } stands in
      for a hub whose door this session does not open (view-v1 section 2): a
      401 view_door until a view token is set */
@@ -154,12 +179,7 @@ export function mockListMessages(state, { channel, peer, limit = 50, since } = {
   mockReadFault('list') // SPL-1839 e2e hook: `spool.mock.read-fault`
   /* the same test hook, read again: a line an e2e adds after boot is
      held as the hub would hold a reply its socket just delivered */
-  const extra = storageGetJson('spool.mock.extra-messages', [])
-  if (Array.isArray(extra)) {
-    const held = new Set(state.messages.map((m) => m.msg_id))
-    /* an archived card (archived_at) was filed under state.archived at boot */
-    state.messages.push(...extra.filter((m) => m && m.msg_id && !m.archived_at && !held.has(m.msg_id)))
-  }
+  holdExtraMessages(state, true)
   let rows = state.messages.slice()
   if (channel) rows = rows.filter((m) => m.channel === channel)
   /* specs/058: a DM is per <ID>@<box>, as the hub's peer filter is */

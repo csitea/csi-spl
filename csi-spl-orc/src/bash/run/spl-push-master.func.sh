@@ -50,6 +50,9 @@
 # @description A push to master also waits for the land slot (SPL-7602, do_spl_land_slot): before each try
 # @description while another lane holds it; after LAND_SLOT_AFTER (2) refusals by a moved master it claims it
 # @description and releases it at its verdict (LAND_SLOT=0: off). spec 016 land-slot-2026-12-10.md.
+# @description Before each push it runs the deploy-gate itself, with the hook's env (SPL-7697): the gate-slot wait
+# @description happens with no connection open (GitHub closed an idle one at ~311 s, git died 141 after a green
+# @description gate) and the hook finds the tree passed; a red gate is REFUSED before the push; wip/* skips it.
 # @description status exit: 0 PUSHED, 1 REFUSED / GAVE-UP / DIED, 3 RUNNING, 4 none, 5 NOTHING-TO-PUSH.
 # @param PUSH_CMD (optional) - start (default) or status
 # @param PUSH_WORKTREE (optional) - the lane's checkout; default the current dir; held to the AGENT_ID worktree rule too
@@ -423,6 +426,28 @@ _spl_push_master_fetch() {
   bash "$PUSH_FETCH" -C "$PUSH_WT" --remote "$remote" --branch "$branch" "$@" >&2
 }
 
+# _spl_push_master_pregate <branch> <out> - runs the deploy-gate on this tree
+# BEFORE `git push` opens its connection (SPL-7697). The hook ran it inside
+# the push: a gate that waited > 300 s for a box gate slot held the SSH
+# connection idle, GitHub closed it at ~311 s and git died 141 after a green
+# gate (a-611, n=2). This run takes the slot and writes the gate's
+# tree-pass record with the hook's own env (hooks/pre-push _pp_gate: the same
+# PRE_PUSH_* names and paths), so the hook's run finds this exact tree passed
+# and returns at once. 0 = passed or not asked (a wip/* ref, which the hook
+# never gates; a tree without csi-spl-iac/run, which the hook lets through);
+# 1 = the gate failed, nothing is pushed.
+_spl_push_master_pregate() {
+  local dir="${SPL_PREPUSH_LOG_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/csi-spl}"
+  [[ "$1" != wip/* && -x "$PUSH_WT/csi-spl-iac/run" ]] || return 0
+  echo "$(date -u +%TZ) pre-push gate on $(git rev-parse --short HEAD) before the push (SPL-7697)"
+  mkdir -p "$dir" 2>/dev/null
+  ( cd "$PUSH_WT/csi-spl-iac" && env -u GIT_DIR -u GIT_INDEX_FILE -u GIT_WORK_TREE -u GIT_OBJECT_DIRECTORY \
+      -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_QUARANTINE_PATH -u GIT_COMMON_DIR -u GIT_PREFIX \
+      PRE_PUSH_ONLY="" PRE_PUSH_MODE="${SPL_PREPUSH_MODE:-fast}" PRE_PUSH_TIER="${SPL_PREPUSH_TIER:-fast}" \
+      PRE_PUSH_LOG="$dir/pre-push.log" PRE_PUSH_CACHE="$dir/pre-push.parts.green" \
+      PRE_PUSH_PASS="$dir/pre-push.tree.pass" PRE_PUSH_SKIP_PASSED=1 ./run -a do_check_pre_push ) </dev/null >"$2" 2>&1
+}
+
 _spl_push_master_worker() {
   local remote="${PUSH_REMOTE:-origin}" branch="${PUSH_BRANCH:-master}" max="${PUSH_RETRIES:-4}"
   local try=0 out="$PUSH_STATE/push.out" sha base bad landed_rc moved onto rc
@@ -470,6 +495,7 @@ _spl_push_master_worker() {
       _spl_push_master_end "NOTHING-TO-PUSH $sha
 0 commits ahead of $onto after the rebase: nothing landed (SPL-2312). Are your commits on this branch, in this worktree?"; return 0
     fi
+    _spl_push_master_pregate "$branch" "$out" || { _spl_push_master_end "REFUSED the pre-push gate failed on $sha, before the push (SPL-7697)" "$out"; return 1; }
     echo "$(date -u +%TZ) try $try/$max: push $sha -> $remote $branch"
     base="$(git rev-parse "$onto")"
     rc=0; _spl_push_master_git_push "$remote" "$branch" "$out" "$sha" || rc=$?

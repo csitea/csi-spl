@@ -123,7 +123,13 @@ never a foreground `git push origin HEAD:master` and never a foreground loop
 around one. The action checks the tree, detaches one worker (setsid, its log
 and ONE status file under `<spool root>/<id>/lifetime/push-master/`) and
 returns at once. The worker runs FETCH, the rebase with the lane's identity,
-the `%ae %ce` check of rule (6), then the push; a push refused because master
+the `%ae %ce` check of rule (6), then the deploy-gate on the rebased tree
+(`do_check_pre_push` with the hook's own env, SPL-7697), then the push: the
+gate's wait for a box gate slot never holds the push's SSH connection idle
+(GitHub closed it at ~311 s and git died 141 after a green gate), and the
+hook finds this exact tree passed (`PART tree PASS-tree`). A red gate ends
+`REFUSED the pre-push gate failed on <sha>, before the push`; a `wip/*` ref,
+which the hook never gates, skips it. A push refused because master
 moved while the hook ran is rebased and retried (`PUSH_RETRIES`, default 4).
 It ends with `PUSHED <sha>` plus the `FETCH --landed` exit code, `REFUSED
 <reason>` with the hook's tail, or `GAVE-UP`. `PUSH_CMD=status` prints it and

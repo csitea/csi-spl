@@ -95,7 +95,11 @@ posted back only in a named topic, never in the default one. Every further
 `Topic: <full uuid>` line of the brief is linked to the issue too
 (`spool issue link`, SPL-6096), so a row taken from an owner topic reaches it;
 best effort: a refused link is one WARN line, never a failed placement, and a
-dry run prints the call.
+dry run prints the call. A link does not reopen a closed issue: when the hub's
+answer says the issue is `diss` or `done` (archiving a topic it links
+can dismiss it, SPL-5284), `do_spl_issue_link` logs one `WARN <KEY> is <status>`
+line with the `do_spl_issue_update ISSUE_STATUS=wip` command that reopens it,
+and changes nothing (SPL-7753).
 
 <a id="ws-doc-95b49ee8-d0f1-44d4-9ece-f6d87fa89181"></a>
 ### 0.3 No issue without an epic and a git spec (SPL-2355)

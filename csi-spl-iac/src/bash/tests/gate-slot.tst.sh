@@ -33,6 +33,8 @@
 # test-timeout: 300
 set -uo pipefail
 unset SPL_GATE_SLOT_HELD SPL_GATE_SLOTS GITHUB_ACTIONS SPL_GATE_SLOT_CNF SPL_GATE_SLOT_WAIT_MAX
+# a land's own gate runs this suite with its land mark and live token (SPL-7731)
+unset SPL_GATE_SLOT_PRIO SPL_PUSH_MASTER_TOKEN SPL_PUSH_MASTER_STATE
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
 source "$TEST_DIR/test-lib.inc.sh"
 source "$APP_ROOT/csi-spl-orc/src/bash/tests/wait-event.inc.sh"

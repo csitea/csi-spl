@@ -34,10 +34,15 @@
 #  11. every curl call starts with -q (no .curlrc); a page header holding
 #      ", curl rc " is no curl failure. CONTROL for each (red)
 #  12. a page whose first answer fails on any trigger (5xx, curl rc 6..56) and
-#      then answers right is green, asked 2 times. CONTROL: a copy without the
+#      then answers right is green, asked 3 times. CONTROL: a copy without the
 #      retry reds every row (red)
 #  13. a local stub server and real curl: wrong once then right is green,
 #      always wrong is red. CONTROL: a copy without the retry is red
+#  14. a URL right only with the cache-busting query (the CDN keeps a wrong
+#      answer for readers) is red: picture, page and index, stubbed and on the
+#      local server. CONTROL: a copy that skips the ask without the query
+#      greens all four (red). A 404 index seen only on a retry is red.
+#      CONTROL: a copy that takes it as "no blog" is green (red)
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -53,7 +58,8 @@ mkdir -p "$T/stub" "$T/body"
 
 # stub curl: the last argument is the URL, read without its cache-busting
 # query (spl_cb=); its $MAP line "<url> <code> <type> [body]" answers, or from
-# its 2nd ask on its "$MAP.then" line if it has one.
+# its 2nd ask on its "$MAP.then" line if it has one; an ask with the query is
+# answered by its "$MAP.busted" line first, if it has one.
 # -w prints "<code> <type>" after the -D headers ($MAP.node "<url> <node>"), and
 # the body goes to -o, and curl exits with its "$MAP.crc" line "<url> <rc>"
 # (only on an answer from $MAP, never from $MAP.then);
@@ -62,7 +68,8 @@ mkdir -p "$T/stub" "$T/body"
 cat >"$T/stub/curl" <<'SH'
 #!/bin/bash
 echo "curl $*" >>"$STUB_LOG"
-url="${!#}" w=0 out="" prev="" then=0
+url="${!#}" w=0 out="" prev="" then=0 busted=0
+[[ "$url" == *spl_cb=* ]] && busted=1
 url="${url%%[?&]spl_cb=*}"
 for a in "$@"; do
   [[ "$a" == -w ]] && w=1
@@ -74,6 +81,10 @@ asks="$(awk -v u="$url" '{ x = $NF; sub(/[?&]spl_cb=.*/, "", x) } x == u { n++ }
 if ((asks > 1)) && [[ -f "$MAP.then" ]]; then
   then_line="$(awk -v u="$url" '$1 == u { print; exit }' "$MAP.then")"
   [[ -n "$then_line" ]] && line="$then_line" then=1
+fi
+if ((busted)) && [[ -f "$MAP.busted" ]]; then
+  b_line="$(awk -v u="$url" '$1 == u { print; exit }' "$MAP.busted")"
+  [[ -n "$b_line" ]] && line="$b_line" then=1
 fi
 [[ -n "$line" ]] || line="- 200 text/html;charset=utf-8"
 read -r _ code type body <<<"$line"
@@ -102,7 +113,7 @@ site() {
   echo "{\"locales\":{\"en\":[{\"id\":\"$ID\",\"image\":\"$ID.webp\"}]}}" >"$T/body/index"
   if [[ "$og" == - ]]; then echo '<html><head><title>t</title></head></html>' >"$T/body/page"
   else echo "<html><head><meta property=\"og:image\" content=\"$og\"></head></html>" >"$T/body/page"; fi
-  rm -f "$MAP.then" "$MAP.node" "$MAP.crc"
+  rm -f "$MAP.then" "$MAP.busted" "$MAP.node" "$MAP.crc"
   cat >"$MAP" <<EOF2
 $SITE/blog-md/index.json 200 application/json index
 $SITE/blog/$ID 200 text/html page
@@ -169,13 +180,14 @@ site "$OG" 200 image/webp 200 'text/html;charset=utf-8'
 echo "$OG 200 image/webp" >"$MAP.then"; echo "$OG cache-test-1-HEL" >"$MAP.node"; cs
 grep -E "INFO first answer wrong, to retry: $ID: $OG answers 200 text/html;charset=utf-8 \(at [0-9-]+T[0-9:]+Z, host site.example.com, node cache-test-1-HEL, x-cache MISS\), not an image" "$T/o" >/dev/null &&
   pass "a wrong first answer logs its UTC time, host, CDN node and x-cache" || fail "evidence: $(cat "$T/o")"
-grep -qF "INFO retry 1 of 5 (after 5 s): $OG right: 200 image/webp" "$T/o" && [[ "$(asks "$OG")" == 2 && "$(sleeps)" == 5 ]] &&
-  pass "wrong once: retried once after 5 s, its answer logged, no further round" || fail "retry once: asks $(asks "$OG") sleeps '$(sleeps)' $(cat "$T/o")"
+grep -qF "INFO retry 1 of 5 (after 5 s): $OG right: 200 image/webp" "$T/o" && [[ "$(asks "$OG")" == 3 && "$(sleeps)" == 5 ]] &&
+  pass "wrong once: one retry after 5 s (with the query, then without), its answer logged, no further round" || fail "retry once: asks $(asks "$OG") sleeps '$(sleeps)' $(cat "$T/o")"
 ((rc == 0)) && grep -q "OK 2 blog picture URL.*; 1 right only on a retry" "$T/o" && ! grep -q FATAL "$T/o" &&
   pass "wrong once, then right: rc 0, the retry named in the OK line" || fail "cleared: rc=$rc $(cat "$T/o")"
-first="$(grep "^curl .*$OG" "$T/calls.log" | sed -n 1p)" second="$(grep "^curl .*$OG" "$T/calls.log" | sed -n 2p)"
-[[ "$first" == *"$OG" && "$second" =~ $OG\?spl_cb=1-[0-9]+$ ]] && pass "the first ask has no query, the retry carries ?spl_cb=1-<epoch>" ||
-  fail "cache-bust: '$first' / '$second'"
+first="$(grep "^curl .*$OG" "$T/calls.log" | sed -n 1p)" second="$(grep "^curl .*$OG" "$T/calls.log" | sed -n 2p)" third="$(grep "^curl .*$OG" "$T/calls.log" | sed -n 3p)"
+[[ "$first" == *"$OG" && "$second" =~ $OG\?spl_cb=1-[0-9]+$ && "$third" == *"$OG" ]] && grep -qF "INFO retry 1: $OG is right with ${second##*\?}, asked again without it" "$T/o" &&
+  pass "the first ask has no query, the retry asks with ?spl_cb=1-<epoch> (logged), then without" ||
+  fail "cache-bust: '$first' / '$second' / '$third' $(cat "$T/o")"
 grep -E "FATAL|retry" "$T/o" | sed 's/^/  | /'
 no_retry "$T/m-noretry.sh"
 if cmp -s "$ACTION" "$T/m-noretry.sh"; then fail "CONTROL no retry: the sed changed nothing"; else
@@ -200,10 +212,10 @@ site - 200 image/webp 200 image/webp
 echo "<html><head><meta property=\"og:image\" content=\"$OG\"></head></html>" >"$T/body/page2"
 echo "$SITE/blog/$ID 200 text/html page2" >"$MAP.then"; cs
 ((rc == 0)) && grep -qF "INFO retry 1 of 5 (after 5 s): $SITE/blog/$ID right: $OG, page 200 text/html (at " "$T/o" &&
-  grep -qF "INFO retry 1 of 5: its og:image $OG right: 200 image/webp" "$T/o" && [[ "$(page_asks)" == 2 && "$(asks "$OG")" == 1 ]] &&
+  grep -qF "INFO retry 1 of 5: its og:image $OG right: 200 image/webp" "$T/o" && [[ "$(page_asks)" == 3 && "$(asks "$OG")" == 2 ]] &&
   pass "a page with no og:image that clears on retry 1: its og:image asked then, rc 0" || fail "page cleared: rc=$rc asks $(page_asks) $(cat "$T/o")"
 site - 200 image/webp 200 'text/html;charset=utf-8'; echo "$SITE/blog/$ID 200 text/html page2" >"$MAP.then"; cs
-((rc == 1)) && grep -q "FATAL blog picture not served: $ID: $OG answers 200 text/html" "$T/o" && [[ "$(page_asks)" == 2 && "$(asks "$OG")" == 5 ]] &&
+((rc == 1)) && grep -q "FATAL blog picture not served: $ID: $OG answers 200 text/html" "$T/o" && [[ "$(page_asks)" == 3 && "$(asks "$OG")" == 5 ]] &&
   pass "a page that clears whose og:image stays HTML: rc 1, the og:image retried in the rounds left" || fail "page cleared, og wrong: rc=$rc page $(page_asks) og $(asks "$OG") $(cat "$T/o")"
 
 # --- 7. a page cut off mid-body; the retry cap ---------------------------------
@@ -324,8 +336,8 @@ fi
 no_retry "$T/m-idxretry.sh"
 for first in "503 text/html" "200 text/html page"; do
   index_site "$first"; echo "$IDX 200 application/json index" >"$MAP.then"; cs
-  ((rc == 0)) && [[ "$(asks "$IDX")" == 2 ]] && grep -qF "INFO the index $IDX is right on retry 1" "$T/o" &&
-    pass "an index answering '$first' first and the index right after: rc 0, asked 2 times" || fail "index '$first' then index: rc=$rc asks $(asks "$IDX") $(cat "$T/o")"
+  ((rc == 0)) && [[ "$(asks "$IDX")" == 3 ]] && grep -qF "INFO the index $IDX is right on retry 1" "$T/o" &&
+    pass "an index answering '$first' first and the index right after: rc 0, asked 3 times" || fail "index '$first' then index: rc=$rc asks $(asks "$IDX") $(cat "$T/o")"
   index_site "$first"; echo "$IDX 200 application/json index" >"$MAP.then"; cs "$T/m-idxretry.sh"
   ((rc == 1)) && pass "CONTROL: a copy without the index retry reds that site (red)" || fail "CONTROL index retry '$first': still rc=$rc"
 done
@@ -363,7 +375,7 @@ page_rows() { # <action>: prints "<first answer>|<crc>|<rc>|<page asks>"
 }
 page_rows "$ACTION" >"$T/page.head"
 while IFS='|' read -r ans crc got n; do
-  ((got == 0 && n == 2)) && pass "a page answering '${ans%% page}'${crc:+, curl rc $crc} first and 200 after: rc 0, asked 2 times" ||
+  ((got == 0 && n == 3)) && pass "a page answering '${ans%% page}'${crc:+, curl rc $crc} first and 200 after: rc 0, asked 3 times" ||
     fail "page '$ans' crc '$crc': rc=$got asks $n"
 done <"$T/page.head"
 page_rows "$T/m-noretry.sh" >"$T/page.m"
@@ -373,7 +385,8 @@ reds=$(awk -F'|' '$3 == 1' "$T/page.m" | wc -l)
 # --- 13. a real stub server, real curl (SPL-7737) -----------------------------
 # A local HTTP server plays the site: "once" answers each picture with the SPA
 # HTML on its first ask and the picture after (a CDN not yet holding the new
-# release); "always" answers the HTML every time. Its log shows each path as
+# release); "always" answers the HTML every time; "canon" answers the picture
+# only to an ask with the cache-busting query (a wrong answer the CDN keeps). Its log shows each path as
 # asked, with the cache-busting query.
 cat >"$T/srv.py" <<'PY'
 import http.server, sys, collections
@@ -391,7 +404,7 @@ class H(http.server.BaseHTTPRequestHandler):
             body, ctype = b'{"locales":{"en":[{"id":"p1","image":"p1.webp"}]}}', "application/json"
         elif path == "/blog/p1":
             body = ('<html><head><meta property="og:image" content="http://127.0.0.1:%d/blog/img/p1-og.webp"></head></html>' % port).encode()
-        elif path.startswith("/blog/img/") and not (mode == "always" or asked[path] == 1):
+        elif path.startswith("/blog/img/") and not (mode == "always" or asked[path] == 1 or (mode == "canon" and "spl_cb=" not in self.path)):
             body, ctype = b"RIFF0000WEBP", "image/webp"
         self.send_response(200)
         self.send_header("Content-Type", ctype)
@@ -407,7 +420,7 @@ import os
 os.rename(portfile + ".tmp", portfile)
 srv.serve_forever()
 PY
-# serve <once|always> <action>: runs the action against a fresh server; rc in $rc
+# serve <once|always|canon> <action>: runs the action against a fresh server; rc in $rc
 serve() {
   local pid port
   rm -f "$T/srv.port" "$T/srv.log"
@@ -422,9 +435,9 @@ serve() {
 srv_asks() { grep -c "^$1\(?spl_cb=[0-9]*-[0-9]*\)\?$" "$T/srv.log"; }
 if command -v python3 >/dev/null; then
   serve once "$ACTION"
-  ((rc == 0)) && [[ "$(srv_asks /blog/img/p1.webp)" == 2 && "$(srv_asks /blog/img/p1-og.webp)" == 2 ]] &&
+  ((rc == 0)) && [[ "$(srv_asks /blog/img/p1.webp)" == 3 && "$(srv_asks /blog/img/p1-og.webp)" == 3 ]] &&
     grep -q '^/blog/img/p1.webp?spl_cb=1-[0-9]*$' "$T/srv.log" && grep -q "OK 2 blog picture URL.*; 2 right only on a retry" "$T/o" &&
-    pass "stub server, wrong once then right: rc 0, each picture asked 2 times, the retry cache-busted" ||
+    pass "stub server, wrong once then right: rc 0, each picture asked 3 times, the retry with the query and without" ||
     fail "server once: rc=$rc $(tr '\n' ' ' <"$T/srv.log") $(cat "$T/o")"
   serve always "$ACTION"
   ((rc == 1)) && [[ "$(srv_asks /blog/img/p1.webp)" == 6 && "$(srv_asks /blog/img/p1-og.webp)" == 6 ]] && grep -q "FATAL 2 of the blog's pictures" "$T/o" &&
@@ -432,6 +445,40 @@ if command -v python3 >/dev/null; then
   serve once "$T/m-noretry.sh"
   ((rc == 1)) && pass "CONTROL: stub server, wrong once, a copy without the retry: rc 1 (red)" || fail "server once, no retry: rc=$rc"
 else fail "python3 is required for the stub server"; fi
+
+# --- 14. right only with the cache-busting query: what readers get is wrong ---
+sed '/^    got="$("spl_blog_served_$1" "$2")"; rc=$?$/d' "$ACTION" >"$T/m-canon.sh"
+cmp -s "$ACTION" "$T/m-canon.sh" && fail "CONTROL canon: the sed changed nothing"
+canon_site() { # <picture|page|index>: its URL is right only with the query; sets $u
+  site "$OG" 200 image/webp 200 image/webp
+  case "$1" in
+    picture) u="$SITE/blog/img/$ID.webp"; echo "$u 200 image/webp" ;;
+    page) u="$SITE/blog/$ID"; echo "$u 200 text/html page" ;;
+    index) u="$IDX"; echo "$u 200 application/json index" ;;
+  esac >"$MAP.busted"
+  sed -i "s|^$u .*|$u 200 text/html spa|" "$MAP"
+}
+echo '<html>spa</html>' >"$T/body/spa"
+for what in picture page index; do
+  canon_site "$what"; cs
+  ((rc == 1)) && grep -q "FATAL .*$u .*200 text/html" "$T/o" && [[ "$(asks "$u")" == 11 ]] &&
+    grep -qE "INFO retry 5: $u is right with spl_cb=5-[0-9]+, asked again without it" "$T/o" &&
+    pass "$what right only with the cache-busting query: rc 1 after 5 retries, both answers logged" || fail "canon $what: rc=$rc asks $(asks "$u") $(cat "$T/o")"
+  canon_site "$what"; cs "$T/m-canon.sh"
+  ((rc == 0)) && pass "CONTROL: a copy that skips the ask without the query greens that $what (red)" || fail "CONTROL canon $what: still rc=$rc"
+done
+serve canon "$ACTION"
+((rc == 1)) && grep -q "FATAL 2 of the blog's pictures" "$T/o" && pass "stub server, pictures right only with the query: rc 1" || fail "server canon: rc=$rc $(cat "$T/o")"
+serve canon "$T/m-canon.sh"
+((rc == 0)) && pass "CONTROL: stub server, a copy that skips the ask without the query: rc 0 (red)" || fail "CONTROL server canon: still rc=$rc"
+
+sed '/^    ((rc == 2)) && rc=1$/d' "$ACTION" >"$T/m-late404.sh"
+cmp -s "$ACTION" "$T/m-late404.sh" && fail "CONTROL late 404: the sed changed nothing"
+index_site "503 text/html"; echo "$IDX 404 text/html" >"$MAP.then"; cs
+((rc == 1)) && grep -qE "$NB 404 text/html" "$T/o" && [[ "$(asks "$IDX")" == 6 ]] &&
+  pass "an index answering 503 first and 404 on every retry: rc 1, not 'no blog'" || fail "late 404: rc=$rc asks $(asks "$IDX") $(cat "$T/o")"
+: >"$T/calls.log"; cs "$T/m-late404.sh"
+((rc == 0)) && pass "CONTROL: a copy that takes a late 404 as 'no blog' is green (red)" || fail "CONTROL late 404: still rc=$rc"
 
 # --- 5. wf 30 wiring ----------------------------------------------------------
 if command -v yq >/dev/null; then

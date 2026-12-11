@@ -504,14 +504,23 @@ page with a `<script` in a post body, an `on*=` attribute or a
   prd site: 5 of 70 picture asks timed out (curl rc 28), each right when asked
   again; none answered the wrong content. So every wrong answer (the index,
   a page, a picture) is retried up to 5 rounds, round r after 5 x r s
-  (5+10+15+20+25 s), each retry with a cache-busting `?spl_cb=<round>-<epoch>`
-  query (the CDN keys on it; the site serves the same bytes, checked on prd
-  with md5). Each answer is logged with the evidence above. The check fails
+  (5+10+15+20+25 s). A retry asks with a cache-busting
+  `?spl_cb=<round>-<epoch>` query (the CDN keys on it; the site serves the same
+  bytes, checked on prd with md5) and, when that is right, again without it.
+  The URL is right only when both are: the CDN can keep a wrong answer at the
+  URL readers and link previews ask for (pictures carry `max-age=3600`), and
+  the query alone would hide it. Each answer is logged with the evidence above,
+  and each retry with its `spl_cb` value. The check fails
   only on a URL still wrong after the last round, and the OK line names how
   many were right only on a retry. What counts as right does not change.
   Only the first 12 wrong URLs (`BLOG_SERVED_REASK_URLS`) are retried, and the
-  rest stay wrong, so a broken release fails within the waits plus 5 x 12 x
-  the 20 s request limit. A 404 or 410 index is still "no blog", asked once.
+  rest stay wrong, so the wait is bounded. A URL that stays wrong costs at most
+  10 asks, and a page that turns right adds 2 for its `og:image`: at the very
+  most the 75 s of waits plus 12 x 12 asks of up to 20 s each, and before that,
+  for the index, 75 s plus 11 asks. Only a CDN that answers every ask just
+  under the limit comes near it; wrong answers that come at once end in about
+  the waits. A 404 or 410 index is still "no blog" when it is the first answer,
+  asked once; one seen only on a retry is a wrong answer.
   An index body that is empty or has no `.locales` object is "not the blog
   index" (plain `jq` read an empty body as a valid index with no posts).
 - **A missing picture is a 404** (SPL-5012). A path that ends in a media type

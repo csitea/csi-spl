@@ -22,10 +22,12 @@
 # @description index: an empty body, no .locales object) is wrong (SPL-6620,
 # @description SPL-7737). Reads only; changes nothing.
 # @description A wrong answer is retried (SPL-7737): BLOG_SERVED_RETRIES rounds,
-# @description round r after BLOG_SERVED_RETRY_WAIT x r seconds, each retry with
-# @description a cache-busting query (?spl_cb=<round>-<epoch>), each answer
-# @description logged. The check fails only on a URL still wrong after the last
-# @description round; what counts as right never changes. Why: wf 30 run
+# @description round r after BLOG_SERVED_RETRY_WAIT x r seconds. A retry asks
+# @description with a cache-busting query (?spl_cb=<round>-<epoch>) and, when
+# @description that is right, again without it: the URL is right only when both
+# @description are, so a wrong answer the CDN keeps for readers stays wrong. Each
+# @description answer is logged. The check fails only on a URL still wrong after
+# @description the last round; what counts as right never changes. Why: wf 30 run
 # @description 48779144605 read the index 1.4 s after the release went live and
 # @description got no index, and from a box 5 of 70 picture asks timed out on a
 # @description stable site, each right when asked again.
@@ -79,13 +81,29 @@ spl_blog_served_why() {
   if [[ "$k" == og ]]; then echo "$id: $u names no og:image, answers $got"; else echo "$id: $u answers $got, not an image"; fi
 }
 
-# spl_blog_served_bust <url> [round]: the URL with a cache-busting query on a
-# retry round (the CDN keys on the query; the site serves the same object).
+# spl_blog_served_bust <url> [<round>-<epoch>]: the URL, with that cache-busting
+# query when given (the CDN keys on the query; the site serves the same object).
 spl_blog_served_bust() {
   [[ -n "${2:-}" ]] || { echo "$1"; return 0; }
   local sep='?'
   [[ "$1" == *\?* ]] && sep='&'
-  echo "$1${sep}spl_cb=$2-$(date +%s)"
+  echo "$1${sep}spl_cb=$2"
+}
+
+# spl_blog_served_again <index|og|image> <url> <round>: one retry. Asks with a
+# cache-busting query, then, when that is right, the URL itself, the one readers
+# and link previews get. Prints the last answer and returns its rc: 0 only when
+# both are right. Logs the spl_cb value asked, to find it in the CDN's log.
+spl_blog_served_again() {
+  local got rc cb
+  cb="$3-$(date +%s)"
+  got="$("spl_blog_served_$1" "$2" "$cb")"; rc=$?
+  if ((rc == 0)); then
+    do_log "INFO retry $3: $2 is right with spl_cb=$cb, asked again without it" >&2
+    got="$("spl_blog_served_$1" "$2")"; rc=$?
+  else do_log "INFO retry $3: $2 is wrong with spl_cb=$cb" >&2; fi
+  echo "$got"
+  return "$rc"
 }
 
 # spl_blog_served_wait <round>: sleeps BLOG_SERVED_RETRY_WAIT x round seconds;
@@ -97,22 +115,24 @@ spl_blog_served_wait() {
 }
 
 # spl_blog_served_index_tries <url>: the index, retried while wrong. rc 0 and
-# its "<id> TAB <image>" rows; rc 2 and the answer on a 404 or 410 (no blog,
-# never retried); else rc 1 and the last answer.
+# its "<id> TAB <image>" rows; rc 2 and the answer when the first ask is a 404
+# or 410 (no blog, never retried); else rc 1 and the last answer. A 404 or 410
+# seen only on a retry is a wrong answer: the site did not say "no blog" at first.
 spl_blog_served_index_tries() {
   local got rc r s tries="${BLOG_SERVED_RETRIES:-5}"
   got="$(spl_blog_served_index "$1")"; rc=$?
   for ((r = 1; r <= tries && rc == 1; r++)); do
     s="$(spl_blog_served_wait "$r")"
     do_log "INFO retry $r of $tries (after $s s) of the index $1, it answered $got" >&2
-    got="$(spl_blog_served_index "$1" "$r")"; rc=$?
+    got="$(spl_blog_served_again index "$1" "$r")"; rc=$?
+    ((rc == 2)) && rc=1
   done
   ((rc == 0 && r > 1)) && do_log "INFO the index $1 is right on retry $((r - 1))" >&2
   echo "$got"
   return "$rc"
 }
 
-# spl_blog_served_index <url> [round]: asks once. rc 0 and the rows of a 200
+# spl_blog_served_index <url> [cb]: asks once. rc 0 and the rows of a 200
 # answer curl read whole that is the blog index; rc 2 and the answer on a 404
 # or 410, the site has no blog; else rc 1 and the answer. A timeout or a 5xx is
 # not "no blog" (SPL-6620).
@@ -154,7 +174,7 @@ spl_blog_served_answer() {
   printf '%s\n%s\n' "$crc" "$(tail -n 1 <<<"$raw") (at $at, host $host$extra)"
 }
 
-# spl_blog_served_og <page url> [round]: rc 0 and "<og:image URL>, page
+# spl_blog_served_og <page url> [cb]: rc 0 and "<og:image URL>, page
 # <answer>"; else rc 1 and the page's answer. A page curl failed on is no page,
 # even with the og:image in the part that arrived.
 spl_blog_served_og() {
@@ -169,7 +189,7 @@ spl_blog_served_og() {
   return 1
 }
 
-# spl_blog_served_image <url> [round]: prints its answer; rc 0 when that is
+# spl_blog_served_image <url> [cb]: prints its answer; rc 0 when that is
 # 200 image/*.
 spl_blog_served_image() {
   local got
@@ -185,7 +205,7 @@ spl_blog_served_image() {
 # page that turns right has its og:image asked in the same round. Sets
 # SPL_BLOG_LEFT to the entries still wrong after the last round, and to the
 # ones past BLOG_SERVED_REASK_URLS, never retried. Longest: the waits (75 s by
-# default) + the rounds x the URLs x MAX_TIME.
+# default) + (rounds + 1) x the URLs x 2 asks x MAX_TIME.
 spl_blog_served_retry() {
   local tries="${BLOG_SERVED_RETRIES:-5}" max="${BLOG_SERVED_REASK_URLS:-12}" r s e k id u got og
   local -a left=("$@") next=()
@@ -198,14 +218,14 @@ spl_blog_served_retry() {
     s="$(spl_blog_served_wait "$r")" next=()
     for e in "${left[@]}"; do
       IFS=$'\t' read -r k id u _ <<<"$e"
-      if ! got="$("spl_blog_served_$k" "$u" "$r")"; then
+      if ! got="$(spl_blog_served_again "$k" "$u" "$r")"; then
         do_log "INFO retry $r of $tries (after $s s): $u still wrong: $got"
         next+=("$k"$'\t'"$id"$'\t'"$u"$'\t'"$got"); continue
       fi
       do_log "INFO retry $r of $tries (after $s s): $u right: $got"
       [[ "$k" == og ]] || continue
       og="${got%, page *}"
-      if got="$(spl_blog_served_image "$og" "$r")"; then do_log "INFO retry $r of $tries: its og:image $og right: $got"
+      if got="$(spl_blog_served_again image "$og" "$r")"; then do_log "INFO retry $r of $tries: its og:image $og right: $got"
       else do_log "INFO retry $r of $tries: its og:image $og wrong: $got"; next+=("image"$'\t'"$id"$'\t'"$og"$'\t'"$got"); fi
     done
     left=("${next[@]}")

@@ -361,6 +361,17 @@ eq "E6 an Issue: key (an existing issue, none filed): passes" 0 "$RC"
 # 97039c74, the reprice brief e20fb61e). Control: the -m1 -o code (27af8c2b1).
 M1="$T_TMP/m1-lane-issue.inc.sh"
 sed '/LI_SPEC_RE\|Epic:?\[\[:space:\]\]/ { s/ | sed -n 1p//; s/grep -oE/grep -m1 -oE/; }' "$LIB" >"$M1"
+# li_spec_from_file no longer pipes grep (SPL-7428 reads it in bash), so the sed
+# above cannot reach it: append the 27af8c2b1 -m1 -o body, which wins on source.
+cat >>"$M1" <<'EOF'
+li_spec_from_file() {
+  local s
+  [ -r "${1:-}" ] || return 1
+  s="$(grep -m1 -iE '^[-*_ >]*Spec[*_ ]*:' "$1" | grep -m1 -oE "$LI_SPEC_RE")"
+  [ -n "$s" ] || s="$(grep -m1 -oE "$LI_SPEC_RE" "$1")"
+  [ -n "$s" ] && printf '%s\n' "$s"
+}
+EOF
 TWICE='Spec: csi-spl-doc/specs/135-work-process (see csi-spl-doc/specs/135-work-process/plan.md)'
 es "$LIB" "$TWICE" 'Epic: SPL-1'
 eq "E7 a Spec: line naming the same folder twice: accepted" 0 "$RC"

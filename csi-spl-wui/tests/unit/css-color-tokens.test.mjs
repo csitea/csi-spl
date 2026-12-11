@@ -19,6 +19,7 @@ const ALLOWED = {
   'src/components/ChannelSidebar.vue': '#000 is the darkening operand of color-mix',
   'src/components/MessageComposer.vue': 'file-kind colours: move to --color-file-* once CLE-77917 lands',
   'src/components/workspace-docs/WorkspaceDocBackgroundDialog.vue': 'SPL-6139: each swatch previews a doc page theme, not the current app theme',
+  'src/components/workspace-docs/WorkspaceDocPrint.vue': 'SPL-7692: the print resets the theme tokens to paper black on white, the same in every theme, so it cannot read the current one',
 }
 
 function walk(dir, out = []) {

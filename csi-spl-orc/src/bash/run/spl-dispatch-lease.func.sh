@@ -2357,7 +2357,7 @@ spl_lease_activity() {
 # unknown here: a banner over a grok pane is judged as before.
 spl_lease_last_turn() {
   spl_lease_transcript_tail "$1" | jq -Rrn '
-    [inputs | fromjson? // empty | select(type == "object" and .type == "assistant" and .grok == null)] | last
+    [inputs | fromjson? // empty | select(type == "object" and .type == "assistant" and .grok == null and .agy == null)] | last
     | if . == null then empty elif .isApiErrorMessage == true then "error" else "ok" end' 2>/dev/null
 }
 
@@ -2371,8 +2371,15 @@ spl_lease_last_turn() {
 # Its lines come out in the claude shape the readers know: a message, thought
 # or tool call is an "assistant" entry, a finished tool call a "user"
 # tool_result, a prompt a "user" text, the rest "system". Read through the
-# owner when it is another user's. LEASE_TRANSCRIPT_CMD (called with the pid)
-# replaces it in the tests.
+# owner when it is another user's. An agy pid (comm agy, SPL-7732) reads its
+# conversation's brain log instead: <HOME>/.gemini/antigravity-cli/brain/<conv>/
+# .system_generated/logs/transcript.jsonl (else brain/<conv>/transcript.jsonl),
+# conv from its `--conversation <id>` (a restore), else the cwd's row of
+# cache/last_conversations.json. A MODEL step (a reply, a tool call, a tool's
+# output or error) is an "assistant" entry, a USER_INPUT (a poke) a "user"
+# text, the rest "system"; each carries `agy` (its step type), so the last-turn
+# readers leave it unknown, as grok's. LEASE_TRANSCRIPT_CMD (called with the
+# pid) replaces it in the tests.
 spl_lease_transcript_tail() {
   local pid="$1" root="${LEASE_PROC_ROOT:-/proc}" n="${LEASE_TRANSCRIPT_TAIL:-400}" home cwd comm
   # shellcheck disable=SC2086 # a command line, split on purpose
@@ -2384,8 +2391,29 @@ spl_lease_transcript_tail() {
   [[ -z "$cwd" ]] && cwd="$(spool_proc_as_owner "$root" "$pid" readlink "$root/$pid/cwd")"
   [[ -n "$home" && -n "$cwd" ]] || return 0
   comm="$(cat "$root/$pid/comm" 2>/dev/null)"
+  local conv=""
+  if [[ "$comm" == agy ]]; then
+    conv="$(tr '\0' '\n' < "$root/$pid/cmdline" 2>/dev/null | sed -n '/^--conversation$/{n;p;q}')"
+    [[ "$conv" =~ ^[A-Za-z0-9_-]+$ ]] || conv=""
+  fi
   # shellcheck disable=SC2016 # expanded by the inner shell
   local -a q=(bash -c '
+    if [ "$5" = agy ]; then
+      g="$1/.gemini/antigravity-cli" c="$6" f=""
+      [ -n "$c" ] || c="$(jq -r --arg w "$2" ".[\$w] // empty" "$g/cache/last_conversations.json" 2>/dev/null)"
+      case "$c" in ""|*/*|.*) exit 0 ;; esac
+      for f in "$g/brain/$c/.system_generated/logs/transcript.jsonl" "$g/brain/$c/transcript.jsonl" ""; do
+        [ -f "$f" ] && break
+      done
+      [ -n "$f" ] || exit 0
+      tail -n "$4" "$f" | jq -Rc "
+        fromjson? // empty | select(type == \"object\" and (.created_at | type) == \"string\")
+        | {timestamp: .created_at, agy: (.type // \"\")} + (
+            if .source == \"MODEL\" then {type: \"assistant\"}
+            elif .type == \"USER_INPUT\" then {type: \"user\", message: {content: \"\"}}
+            else {type: \"system\"} end)" 2>/dev/null
+      exit 0
+    fi
     if [ "$5" = grok ]; then
       g="$1/.grok" cwd="$2" sid="" f=""
       if [ -r "$g/active_sessions.json" ]; then
@@ -2416,7 +2444,7 @@ spl_lease_transcript_tail() {
     d="$1/.claude/projects/$(printf "%s" "$cwd" | sed "s/[^A-Za-z0-9]/-/g")"
     [ -n "$sid" ] && [ -f "$d/$sid.jsonl" ] && f="$d/$sid.jsonl"
     [ -n "$f" ] || f="$(find "$d" -maxdepth 1 -name "*.jsonl" -printf "%T@ %p\n" 2>/dev/null | sort -n | tail -1 | cut -d" " -f2-)"
-    [ -n "$f" ] && tail -n "$4" "$f"' _ "$home" "$cwd" "$pid" "$n" "$comm")
+    [ -n "$f" ] && tail -n "$4" "$f"' _ "$home" "$cwd" "$pid" "$n" "$comm" "$conv")
   # the agent user's projects and sessions are its own (0700): nothing read
   # directly is read through the owner
   local out

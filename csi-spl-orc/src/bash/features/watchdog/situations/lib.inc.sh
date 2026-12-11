@@ -146,7 +146,7 @@ wd_last_turn() {
   wd_has transcript || return 0
   jq -Rrn '
     [inputs | fromjson? // empty | select(type == "object")
-      | select((.type == "assistant" and .grok == null) or (.type == "attachment" and .attachment.hookEvent? == "SessionStart"))]
+      | select((.type == "assistant" and .grok == null and .agy == null) or (.type == "attachment" and .attachment.hookEvent? == "SessionStart"))]
     | (map(.type == "assistant") | rindex(true)) as $a
     | (map(.type == "attachment") | rindex(true)) as $s
     | if $a == null then empty

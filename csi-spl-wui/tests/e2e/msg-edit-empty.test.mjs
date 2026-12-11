@@ -54,6 +54,46 @@ async function until(read, want, ms = 5000) {
   return v
 }
 
+/**
+ * SPL-7710: press a control where it IS, once it has stopped moving. Emptying
+ * the box changes the card's height; the card's ResizeObserver and the pane's
+ * scroll clamp settle on a later frame (the pane scrolled 175 -> 78 px about
+ * 44 ms after the Backspace, measured), and under CPU load that frame came
+ * after page.click() had taken its point: the press missed Cancel and focus
+ * left the box (wf 10 run 48732257827, shard 4/8). So wait for the same box on
+ * two frames in a row with the control on top at its centre, then press there.
+ */
+async function clickSteady(p, sel, ms = 10000) {
+  const t0 = Date.now()
+  let at = null
+  while (!at && Date.now() - t0 < ms) {
+    at = await p.evaluate((sel) => new Promise((done) => {
+      const rect = () => {
+        const el = document.querySelector(sel)
+        if (!el) return ''
+        const r = el.getBoundingClientRect()
+        return [r.x, r.y, r.width, r.height].map((n) => Math.round(n)).join()
+      }
+      requestAnimationFrame(() => {
+        const a = rect()
+        requestAnimationFrame(() => {
+          const el = document.querySelector(sel)
+          if (!el || !a || a !== rect()) return done(null)
+          const r = el.getBoundingClientRect()
+          const x = r.x + r.width / 2
+          const y = r.y + r.height / 2
+          const hit = document.elementFromPoint(x, y)
+          if (hit && el.contains(hit)) return done({ x, y })
+          if (y < 0 || y > innerHeight || x < 0 || x > innerWidth) el.scrollIntoView({ block: 'nearest' })
+          done(null)
+        })
+      })
+    }), sel)
+  }
+  if (!at) throw new Error(`${sel} did not hold still under the pointer in ${ms} ms`)
+  await p.mouse.click(at.x, at.y)
+}
+
 async function launch() {
   const require = createRequire(import.meta.url)
   const mod = await import(pathToFileURL(process.env.PUPPETEER_CORE || require.resolve('puppeteer-core')).href)
@@ -170,7 +210,7 @@ try {
   s = await openAndEmpty(page)
   ok('an emptied box shows a Cancel button', s.cancel, s)
   if (s.cancel) {
-    await page.click(CANCEL)
+    await clickSteady(page, CANCEL)
     s = await until(() => read(page), (v) => !v.editing)
     ok('Cancel closes the box', !s.editing, s)
     ok('Cancel keeps the original text', s.body.includes(ORIGINAL), { body: s.body })
@@ -194,8 +234,9 @@ try {
     await page.focus(BOX)
     await page.keyboard.press('Enter')
     await until(() => read(page), (v) => v.dialog)
-    await page.click(DIALOG)
-    s = await until(() => read(page), (v) => !v.row)
+    await clickSteady(page, DIALOG)
+    /* the delete is a request to the hub: its cap is the page's, not 5 s */
+    s = await until(() => read(page), (v) => !v.row, NAV_TIMEOUT)
     ok('confirming deletes the message', !s.row, s)
   }
 } catch (e) {

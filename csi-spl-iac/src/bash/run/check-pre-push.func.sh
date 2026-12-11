@@ -110,6 +110,8 @@
 # @param PRE_PUSH_RUN_BUDGET (optional) - seconds of part time a whole run may spend (queue waits not counted); every
 # @param        part's timeout is cut to what is left; default cnf env.prepush.run_budget_s.<tier>; 0 = none
 # @param PRE_PUSH_SLOT_PARTS (optional) - the parts that take a gate slot, default api iac iac-cross orc orc-features wui wui-e2e lint-gosec
+# @param PRE_PUSH_SLOT_SKIP_P50 (optional) - seconds: a slot part whose p50 run time in this box's gate log is under it
+# @param        takes no slot (SPL-7705); default cnf env.prepush.slot_skip.p50_s (30); 0 = every slot part queues
 # @example ./run -a do_check_pre_push
 # @example PRE_PUSH_MODE=full PRE_PUSH_TIER=full ./run -a do_check_pre_push
 # @example PRE_PUSH_PLAN=1 ./run -a do_check_pre_push
@@ -426,6 +428,7 @@ _pp_verdict() {  # <part> <VERDICT> <secs> [detail]
   TZ=UTC printf -v now '%(%FT%TZ)T' -1
   [[ -z "$dir" || "$dir" == "$_PP_LOG" || -d "$dir" ]] || mkdir -p "$dir" 2>/dev/null || true
   local sw=""; [[ "${_PP_SLOT_WAIT:-0}" -gt 0 ]] && sw=" slot-wait=${_PP_SLOT_WAIT}s"
+  [[ -n "${_PP_SLOT_SKIP:-}" ]] && sw+=" slot=skip-p50"
   printf '%s\n' "$now $who PART $1 $2 ${3}s tree=$_PP_TOP HEAD=$_PP_HEAD tier=${_PP_TIER:-fast}${4:+ $4}$sw" >>"$_PP_LOG" 2>/dev/null || true
 }
 
@@ -443,6 +446,7 @@ _pp_slot_take() {  # <part> <tree>; rc 3 = refused, no slot, do not run
   local rc=0
   _PP_SLOT_WAIT=0
   [[ -n "$1" && " ${PRE_PUSH_SLOT_PARTS-$_PP_SLOT_PARTS} " == *" $1 "* ]] || return 0
+  _pp_slot_skip "$1" && return 0
   [[ -n "${_PP_SLOT_REFUSED:-}" ]] && return 3
   if ! declare -F gate_slot_acquire >/dev/null; then
     # shellcheck source=../../../lib/bash/funcs/gate-slot.func.sh
@@ -457,6 +461,39 @@ _pp_slot_take() {  # <part> <tree>; rc 3 = refused, no slot, do not run
 _pp_slot_drop() {
   declare -F gate_slot_release >/dev/null && gate_slot_release
   _PP_SLOT_WAIT=0
+  [[ -n "${_PP_SLOT_SKIP:-}" ]] && unset SPL_GATE_SLOT_HELD
+  _PP_SLOT_SKIP=""
+}
+# A short part takes no slot (SPL-7705): a slot part whose p50 run time in
+# this box user's gate log (_PP_LOG, its last slot_skip.last_n PASS / FAIL
+# lines, at least slot_skip.min_n of them) is under slot_skip.p50_s runs at
+# once. Measured before it on one box, 2026-12-01..12-11: iac-cross ran p50
+# 5 s (n=1275) and waited 439970 s for a slot in all, more than any heavy
+# part; its CPU is ~20 s a run (user 13.6 + sys 6.9, n=3, load1 ~44 on 16
+# cpus). The cnf is env.prepush.slot_skip; PRE_PUSH_SLOT_SKIP_P50 wins, 0 =
+# every slot part queues. The PART line carries slot=skip-p50. It exports
+# SPL_GATE_SLOT_HELD=skip, so the suite the part starts (iac-cross runs the
+# iac run-all-tests.sh) does not queue inside it; _pp_slot_drop unsets it.
+_pp_slot_skip() {  # <part> -> rc 0 when it runs without a slot
+  local k v max=0 min=5 last=50 p50 n
+  [[ -z "${SPL_GATE_SLOT_HELD:-}" ]] || return 1  # an outer holder: no queue anyway
+  while read -r k v; do
+    case "$k" in p50_s) max="$v" ;; min_n) min="$v" ;; last_n) last="$v" ;; esac
+  done < <(_pp_budget_table "$(_pp_budget_cnf)" slot_skip)
+  max="${PRE_PUSH_SLOT_SKIP_P50:-$max}"
+  [[ "$max" =~ ^[1-9][0-9]*$ && "$min" =~ ^[1-9][0-9]*$ && "$last" =~ ^[1-9][0-9]*$ ]] || return 1
+  read -r p50 n < <(_pp_part_p50 "$1" "$last")
+  [[ "${n:-}" =~ ^[0-9]+$ && "$n" -ge "$min" && "$p50" -lt "$max" ]] || return 1
+  _PP_SLOT_SKIP=1
+  export SPL_GATE_SLOT_HELD=skip
+  echo "pre-push: $1 takes no gate slot: its p50 here is ${p50}s over its last $n runs, under ${max}s (cnf env.prepush.slot_skip.p50_s)"
+}
+_pp_part_p50() {  # <part> <last n> -> "<p50 s> <n>" of its PASS / FAIL lines in _PP_LOG
+  [[ -r "${_PP_LOG:-}" ]] || return 1
+  tail -n 20000 "$_PP_LOG" 2>/dev/null | awk -v p="$1" -v w="$2" '
+    $3 == "PART" && $4 == p && ($5 == "PASS" || $5 == "FAIL") && $6 ~ /^[0-9]+s$/ { a[n++ % w] = $6 + 0 }
+    END { m = n < w ? n : w; for (i = 0; i < m; i++) print a[i] }' \
+    | sort -n | awk '{ v[NR] = $1 } END { if (NR) print v[int((NR + 1) / 2)], NR }'
 }
 
 # pnpm is often a user-local install (~/.local/bin) not on the minimal PATH a

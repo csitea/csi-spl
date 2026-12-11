@@ -257,8 +257,15 @@ try {
     await frames(p)
     const one = await readDrawn(p)
     ok('phone 390x844: one tap on the diagram leaves it drawn (no editor, no source box)', one.read && !one.editing && one.focus !== 'ws-doc-text', one)
-    /* two quick taps on the same spot: a double tap, whether the first pairs with the tap above or not */
-    if (one.read) {
+    /* a second tap after the double tap window is one more single tap: still read */
+    await new Promise((r) => setTimeout(r, 500))
+    await tap()
+    await frames(p)
+    const slow = await readDrawn(p)
+    ok('phone 390x844: a second tap 500 ms later still leaves it drawn', slow.read && !slow.editing && slow.focus !== 'ws-doc-text', slow)
+    /* two quick taps on the same spot, well after the taps above: a double tap */
+    await new Promise((r) => setTimeout(r, 500))
+    if (slow.read) {
       await tap()
       await tap()
     }

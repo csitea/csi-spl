@@ -150,7 +150,9 @@
             role="group"
             :aria-label="t('ws_doctree.edit_body') + ' ' + it.outline"
             @pointerdown="tapEdit.down"
-            @click="onCodeTool($event) || (tapEdit.clickEdits($event, it.id) && editPara(it.id))"
+            @pointerup="tapEdit.up"
+            @pointercancel="tapEdit.up"
+            @click="onCodeTool($event) || (tapEdit.clickEdits($event, 'p:' + it.id) && editPara(it.id))"
             @keydown.enter.self.prevent="editPara(it.id)"
             @focus.self="tapEdit.focusEdits() && editPara(it.id)"
           >
@@ -248,7 +250,9 @@
             role="group"
             :aria-label="t('ws_doctree.edit_code') + ' ' + it.outline"
             @pointerdown="tapEdit.down"
-            @click="onCodeTool($event) || (tapEdit.clickEdits($event, it.id) && editCode(it.id))"
+            @pointerup="tapEdit.up"
+            @pointercancel="tapEdit.up"
+            @click="onCodeTool($event) || (tapEdit.clickEdits($event, 'c:' + it.id) && editCode(it.id))"
             @keydown.enter.self.prevent="editCode(it.id)"
             @focus.self="tapEdit.focusEdits() && editCode(it.id)"
           >
@@ -905,7 +909,9 @@ defineExpose({ exportDoc, empty, say })
 @media (pointer: coarse) {
   .wsdoc__tool--label { height: var(--tap); }
   .wsdoc__pic .wsdoc__caption { min-height: var(--tap); }
-  /* the double tap that edits never zooms (SPL-7706) */
+}
+/* the double tap that edits never zooms, also on a touch laptop or tablet with a mouse (SPL-7706) */
+@media (any-pointer: coarse) {
   .wsdoc__para, .wsdoc__src-view { touch-action: manipulation; }
 }
 .wsdoc__doctitle[contenteditable]:focus { outline: 1px solid var(--color-border-strong); outline-offset: 2px; border-radius: var(--radius-sm); }

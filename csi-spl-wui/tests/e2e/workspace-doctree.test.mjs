@@ -121,15 +121,17 @@ async function menu(p, v, title, op, how = v === 'doc' ? 'right' : 'dots') {
 }
 
 /** a section body opened for editing (owner HUM-10, t1 09a69b01): a body
-    with text reads as rendered markdown, a click (tap) on it opens its
-    textarea; an empty body is the textarea already */
+    with text reads as rendered markdown, a click (on a phone a double tap,
+    SPL-7706) on it opens its textarea; an empty body is the textarea already */
 async function editBody(q, row, tap = false) {
   const read = `${row} [data-test=ws-doc-para]`
   const box = `${row} [data-test=ws-doc-text]`
   const run = `${read} .wsdoc__run`
   const at = (await q.$(run)) ? run : (await q.$(read)) ? read : box
-  if (tap) await q.tap(at).catch(() => null)
-  else await q.click(at).catch(() => null)
+  if (tap) {
+    await q.tap(at).catch(() => null)
+    await q.tap(at).catch(() => null)
+  } else await q.click(at).catch(() => null)
   await q.waitForFunction((sel) => document.activeElement === document.querySelector(sel), { timeout: STEP }, box).catch(() => null)
 }
 
@@ -1071,8 +1073,16 @@ try {
   await mCapsAre(id111, ['Phone rollback'])
   const mRecap = await mCaps(id111)
   ok('phone: a figure caption is edited by touch, its token rewritten', JSON.stringify(mRecap) === JSON.stringify(['Phone rollback']), mRecap)
-  /* phone, the Qto doc's markdown (t1 09a69b01): a tap on a body with a picture
-     opens its raw markdown; a list and bold typed there render after blur, the figure kept */
+  /* phone, the Qto doc's markdown (t1 09a69b01): one tap on a body only reads it
+     (SPL-7706); a double tap on a body with a picture opens its raw markdown; a list
+     and bold typed there render after blur, the figure kept */
+  await m.tap(`${titleSel('1.1')} [data-test=ws-doc-para]`).catch(() => null)
+  await new Promise((r) => setTimeout(r, 500))
+  const mOne = await m.evaluate((row) => ({
+    read: Boolean(document.querySelector(`${row} [data-test=ws-doc-para]`)),
+    editing: Boolean(document.querySelector(`${row} [data-test=ws-doc-text]`)),
+  }), titleSel('1.1'))
+  ok('phone: one tap on a body keeps it read, no editor', mOne.read && !mOne.editing, mOne)
   await editBody(m, titleSel('1.1'), true)
   const mRaw = await m.$eval(mText('1.1'), (e) => e.value).catch(() => null)
   await m.keyboard.down('Control')
@@ -1091,7 +1101,7 @@ try {
     }
   }, titleSel('1.1'))
   await shoot(m, 'phone-md-read')
-  ok('phone: a tap opens the raw markdown; a list with bold renders after blur, the figure kept',
+  ok('phone: a double tap opens the raw markdown; a list with bold renders after blur, the figure kept',
     typeof mRaw === 'string' && mRaw.includes('![Phone pic one](') && mMd.li === 'phone bold item' && mMd.strong === 'bold' && mMd.pics === 1 && mMd.fits, { mRaw, mMd })
   await view(m, 'grid')
   await m.waitForSelector('[data-test=ws-grid-row]', { visible: true, timeout: STEP }).catch(() => null)

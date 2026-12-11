@@ -38,6 +38,12 @@ REVOKE INSERT, UPDATE, DELETE ON spool_schema_migrations FROM :"runtime_role";
 -- spec 113 D-Q1 (rdb 0157): the doc revision log is append-only; a doc
 -- delete still removes its entries through the FK cascade (run as the owner).
 REVOKE UPDATE, DELETE ON workspace_doc_rev_log FROM :"runtime_role";
+-- spec 205 V1 (rdb 0372): a snapshot is content-addressed, so it is written
+-- once (INSERT ... ON CONFLICT DO NOTHING) and never changed; a version is
+-- never deleted by the hub (Q1 A, keep forever): both go only with their
+-- document, through the FK cascade (run as the owner). No purger role.
+REVOKE UPDATE ON workspace_doc_item_snap FROM :"runtime_role";
+REVOKE DELETE ON workspace_doc_version FROM :"runtime_role";
 
 -- spec 119 7.5 (rdb 0168): the personal realm, named grants only and no
 -- default privileges in `personal`, so a later realm table is invisible to

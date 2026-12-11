@@ -483,13 +483,10 @@ page with a `<script` in a post body, an `on*=` attribute or a
   `200 text/html` for 2 pictures both releases held, cause unproven. So each
   failing line now carries the answer's UTC time, host, CDN node
   (`x-served-by`), `x-cache` and `last-modified`, and the first 6 failing URLs
-  are re-asked 2 times, 10 s apart, each answer logged. **The re-asks never
-  change the verdict: the check fails even when every one answers right.** It
-  adds at most 260 s (2 waits + 2 rounds x 6 URLs x the 20 s request limit),
-  which only a failing run pays. The check cannot read the `release complete`
-  time; that line is earlier in the same job log. A failing curl's rc is logged
-  too (`curl rc <n>`), and a page curl failed on stays a failure even when its
-  `og:image` arrived before the cut.
+  are re-asked 2 times, 10 s apart, each answer logged. The re-asks then
+  never changed the verdict; SPL-7737 below replaces that rule. A failing
+  curl's rc is logged too (`curl rc <n>`), and a page curl failed on stays a
+  failure even when its `og:image` arrived before the cut.
 - **A failed read of the index is red** (SPL-6620, 2026-11-26). Only a
   404 or 410 for `blog-md/index.json` means the site has no blog: an INFO and
   rc 0 (measured: a site without the SPA catch-all answers 404 `text/html`).
@@ -499,6 +496,24 @@ page with a `<script` in a post body, an `on*=` attribute or a
   the index (the SPA catch-all) stays red as before. Every ask runs `curl -q`,
   so no `.curlrc` changes it, and the curl rc is read apart from the logged
   headers, so a header holding `, curl rc ` is no failure.
+- **A wrong answer is retried; only a still-wrong one fails** (SPL-7737,
+  2026-12-11). wf 30 run 48779144605 (prd) read the index 1.4 s after the
+  release went live (its `last-modified` 12:13:36, the read 12:13:37) and got
+  no index (`is not the blog index`); 35 min later 8 of 8 reads were the
+  index, 200 `application/json`. Measured from a box on the deployed, unchanged
+  prd site: 5 of 70 picture asks timed out (curl rc 28), each right when asked
+  again; none answered the wrong content. So every wrong answer (the index,
+  a page, a picture) is retried up to 5 rounds, round r after 5 x r s
+  (5+10+15+20+25 s), each retry with a cache-busting `?spl_cb=<round>-<epoch>`
+  query (the CDN keys on it; the site serves the same bytes, checked on prd
+  with md5). Each answer is logged with the evidence above. The check fails
+  only on a URL still wrong after the last round, and the OK line names how
+  many were right only on a retry. What counts as right does not change.
+  Only the first 12 wrong URLs (`BLOG_SERVED_REASK_URLS`) are retried, and the
+  rest stay wrong, so a broken release fails within the waits plus 5 x 12 x
+  the 20 s request limit. A 404 or 410 index is still "no blog", asked once.
+  An index body that is empty or has no `.locales` object is "not the blog
+  index" (plain `jq` read an empty body as a valid index with no posts).
 - **A missing picture is a 404** (SPL-5012). A path that ends in a media type
   of the hosting cache rule (`MEDIA_GLOB` in `render-wui-firebase-json.sh`) and
   matches no file answers 404, by a rewrite to a file that does not exist,

@@ -20,7 +20,10 @@
 #   8. SPL-7687: an ETA given only as a length ("ready in about 20 minutes",
 #      "ETA: about 1 to 1.5 hours") is refused; with a clock time in the same
 #      sentence, a relative age, or in `code` it is sent. RED CONTROL: with
-#      the ETA step taken out (the old check), the two refused posts are sent
+#      the ETA step taken out (the old check), the two refused posts are sent.
+#      Only a connector and hedges may stand between the cue and the length:
+#      "live in prd, built 2h 3m ago" and a table row "| live in dev | 12 min |"
+#      are sent (R7 W1); "take about 20 minutes" is refused (R7 W2)
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -132,6 +135,19 @@ sent "8. relative ages are sent" "$B"
 B='The old text said `ready in about 20 minutes`.'
 send do_spl_desk_reply "$B"; rc=$?
 sent "8. an ETA inside code is sent" "$B"
+send do_spl_desk_reply 'Rebuild should take about 20 minutes.'; rc=$?
+refused "8. future 'take about 20 minutes' is refused (R7 W2)" 'ETA as a length only "take about 20 minutes"'
+send do_spl_desk_reply 'ETA: approx. 20 minutes.'; rc=$?
+refused "8. 'ETA: approx. 20 minutes' is refused, approx. ends no sentence (R7 N1)" 'ETA as a length only "ETA: approx 20 minutes"'
+# R7 W1 (review of 25418d573c): ordinary status lines were refused; each is sent now
+for B in 'Fix is live in prd, built 2h 3m ago.' 'The fix is live in dev, took 20 min to build.' \
+  'Work is done in csi-spl-orc, ran 10 min.' '| SPL-7687 | live in dev | 12 min |' \
+  'All seats within quota (5h at 94%).' 'Bug sits within the auth layer, which took 20 minutes to trace.' \
+  'All checks within v2h.' 'It took about 20 minutes.'; do
+  B="$B"$'\n''checked: `git ls-remote` shows the sha' # rule 22 (SPL-5518) wants it on a live/done claim
+  send do_spl_desk_reply "$B"; rc=$?
+  sent "8. not an ETA, sent: ${B%%$'\n'*}" "$B"
+done
 OLD="$STUBS"
 STUBS="$OLD"$'\n''spl_post_time_eta() { :; }'
 send do_spl_desk_reply 'Export to PDF: ready in about 20 minutes.'; rc=$?

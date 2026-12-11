@@ -384,7 +384,9 @@ not a form of this section. Do not type the clock: write `{{NOW_UTC}}`
 the machine's UTC clock. Refused: an am/pm time (`3pm`), a clock time with
 no zone (`10:45`), one with a named zone (`13:45 EEST`), an ISO date-time
 with no `Z` or offset (`2026-10-29T13:00`), and any other `{{NOW_...}}` or
-`{{TODAY_...}}` token. Allowed: the short UTC forms above (`10:45Z`, a range
+`{{TODAY_...}}` token, and an ETA given only as a length ("ready in
+about 20 minutes", "ETA: about 1 to 1.5 hours"; SPL-7687): write the clock
+time it ends (`about 20:15Z`). Allowed: the short UTC forms above (`10:45Z`, a range
 `11:00-11:30Z`), an ISO date-time with `Z` or an offset
 (`2026-10-29T13:00+02:00`), and anything inside `code` or a code block,
 which is not read. Try a draft first (in `csi-spl-orc`):

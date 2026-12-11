@@ -125,17 +125,22 @@ spl_post_time_prose() {
 
 # spl_post_time_eta <body>: each ETA given only as a length, one per line
 # (SPL-7687). Per sentence of the prose (fences and `code` skipped): an ETA
-# cue (ETA, ready in, done in, live in, in about, within, takes about), then a
-# length (20 min, 1 to 1.5 hours, 2-3 h), and no clock time in the same
-# sentence (a short UTC time, an ISO date-time with a zone, a {{NOW_*}} token).
+# cue (ETA, ready in, done in, live in, in about, within, take(s) about), then
+# a length (20 min, 1 to 1.5 hours, 2-3 h) with only a connector (`:`, `is`,
+# `of`, `in`) and hedges (about, approx., ~, under, ...) between them - never
+# another word or a table `|`, so "live in prd, built 2h 3m ago" is sent - and
+# no clock time in the same sentence (a short UTC time, an ISO date-time with
+# a zone, a {{NOW_*}} token). "approx." and "est." do not end a sentence.
 spl_post_time_eta() {
-  local cue='\b(ETA|ready in|done in|live in|in about|within|takes about)\b'
-  local n='[0-9]+([.,][0-9]+)?'
+  local cue='\b(ETA|ready in|done in|live in|in about|within|takes? about)'
+  local hedge='(about|approx\.?|est\.?|roughly|around|under|less than|up to|at most)[[:space:]]+|~[[:space:]]*'
+  local gap="[[:space:]]*:?[[:space:]]*((is|of|in)[[:space:]]+)?(${hedge})*"
+  local n='\b[0-9]+([.,][0-9]+)?'
   local len="${n}([[:space:]]*(to|-)[[:space:]]*${n})?[[:space:]]*(min|mins|minutes?|h|hrs?|hours?)\b"
-  local clock='[0-9]{1,2}:[0-5][0-9x](:[0-5][0-9](\.[0-9]+)?)?(Z|[+-][0-9]{2}:?[0-9]{2})|\{\{(NOW|TODAY)_[A-Z]+\}\}'
+  local clock='[0-9]{1,2}:[0-5][0-9x](:[0-5][0-9](\.[0-9]+)?)?(Z|[+-][0-9]{2}:?[0-9]{2})|\{\{NOW_[A-Z]+\}\}'
   awk '/^[[:space:]]*(```|~~~)/ { fence = !fence; next } !fence' <<<"$1" |
-    sed -E 's/`[^`]*`//g; s/([.!?;])([[:space:]]|$)/\1\n/g' |
-    grep -iE "${cue}.*${len}" | grep -vE "$clock" | grep -oiE "${cue}.*${len}"
+    sed -E 's/`[^`]*`//g; s/\b(approx|est)\.([[:space:]])/\1\2/gI; s/([.!?;])([[:space:]]|$)/\1\n/g' |
+    grep -iE "${cue}${gap}${len}" | grep -vE "$clock" | grep -oiE "${cue}${gap}${len}"
   return 0
 }
 

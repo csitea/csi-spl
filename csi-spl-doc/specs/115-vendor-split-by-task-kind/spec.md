@@ -416,6 +416,19 @@ weekliy limit". Built 2026-11-13.
   limit". `BOX_QUOTA_WEEKLY_MAX_PCT_GROK` therefore no longer changes the
   grok pick. The 95 above still feeds the rotation, gc and weekly-limit alert
   readers.
+- **Except at 100%** (SPL-7780): a reading of 100% is the limit hit, so it
+  holds that vendor on that box all the same, with or without a configured
+  mark, review seats (`BOX_PICK_REVIEW_SEAT=1`) too. Its box line says
+  "grok weekly 100% >= 100%: not picked (no weekly limit set, but 100% is its
+  limit hit)"; every box like that -> `pick=hold reason=waiting: grok weekly
+  >= 100% on <boxes>`. Seen 2026-12-11 (n=3): g-165 and g-191 on one box,
+  g-050 on the other, were placed as grok review seats while the pick printed
+  "grok weekly 100%, no weekly limit" for both boxes, and each hit "You hit
+  your weekly limit" on its first prompt. Every placer path (the seat's
+  launch re-pick in `spawn-window.sh`, a pinned seat's
+  `spl_spawn_place_pin_seat_full`) runs the pick with `BOX_PICK_KIND=grok`;
+  the hole was the pick's own `wkover`, false for every reading of a vendor
+  with no weekly limit.
 - **Both env knobs reach the placer.** `spawn-window.sh` runs the pick as the
   desk user through the pick hop (`sudo -n -u <desk user> env ...`), which
   passes only what it names. It names `BOX_QUOTA_WEEKLY_MAX_PCT` and every

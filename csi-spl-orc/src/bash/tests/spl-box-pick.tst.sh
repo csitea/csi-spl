@@ -1307,13 +1307,30 @@ out="$(g21 BOX_PICK_REVIEW_SEAT=1 BOX_QUOTA_REVIEW_SEAT_MAX_PCT=91)"
 
 # 21b. grok has no weekly limit (SPL-7137, owner HUM-10 msg cbe8d766: "it
 #      does not have weekly limit"): env.box.quota.vendor_no_weekly_limit lists grok,
-#      so a grok reading never holds a grok lane, an unknown one neither.
+#      so a grok reading below 100% never holds a grok lane, an unknown one neither.
 #      2026-12-03: both boxes read grok 100% and every grok lane held.
+#      SPL-7780 (2026-12-11, n=3): g-165, g-050 and g-191 were placed on
+#      "grok weekly 100%, no weekly limit" and each hit "You hit your weekly
+#      limit" on its first prompt: 100% is the limit hit, so it holds, review
+#      seats too, with or without a configured mark.
 CNF21B="$PROJ_ROOT/../csi-spl-cnf/csi-spl/all.env.yaml"
+wk "box-a:grok=99:60" "box-b:grok=99:60"
+out="$(g21 BOX_PICK_CNF="$CNF21B")"
+[[ "$(pick "$out")" == box-a ]] && grep -q '^BOX box-a .*  grok weekly 99%, no weekly limit  <- pick$' <<<"$out" &&
+  pass "21b. the repo cnf: grok 99% on both boxes -> box-a, no weekly limit" || fail "21b. cnf grok 99: $out"
 wk "box-a:grok=100:60" "box-b:grok=100:60"
 out="$(g21 BOX_PICK_CNF="$CNF21B")"
-[[ "$(pick "$out")" == box-a ]] && grep -q '^BOX box-a .*  grok weekly 100%, no weekly limit  <- pick$' <<<"$out" &&
-  pass "21b. RED (holds on 8f7db3371d) the repo cnf: grok 100% on both boxes -> box-a, no weekly limit" || fail "21b. cnf grok 100: $out"
+[[ "$(pick "$out")" == hold ]] && grep -q '^pick=hold reason=waiting: grok weekly >= 100% on box-a, box-b' <<<"$out" &&
+  grep -q '^BOX box-a .*  grok weekly 100% >= 100%: not picked (no weekly limit set, but 100% is its limit hit)$' <<<"$out" &&
+  pass "21b. SPL-7780 RED on 41df07714a: the repo cnf, grok 100% on both boxes -> hold, the line names it" || fail "21b. cnf grok 100: $out"
+out="$(g21 BOX_PICK_CNF="$CNF21B" BOX_PICK_REVIEW_SEAT=1)"
+[[ "$(pick "$out")" == hold ]] && grep -q '^pick=hold reason=waiting: grok weekly >= 100% on' <<<"$out" &&
+  pass "21b. SPL-7780 RED on 41df07714a: a review seat (BOX_PICK_REVIEW_SEAT=1) holds at grok 100% too" || fail "21b. seat grok 100: $out"
+wk "box-a:grok=100:60" "box-b:grok=40:60"
+out="$(g21 BOX_PICK_CNF="$CNF21B" BOX_PICK_REVIEW_SEAT=1)"
+[[ "$(pick "$out")" == box-b ]] && grep -q '^BOX box-a .*  grok weekly 100% >= 100%: not picked' <<<"$out" &&
+  pass "21b. SPL-7780 RED on 41df07714a: grok 100% on box-a only -> the review seat goes to box-b" || fail "21b. one box 100: $out"
+wk "box-a:grok=96:60" "box-b:grok=96:60"
 cp "$T/cnf21.yaml" "$T/cnf21b.yaml"
 printf '      vendor_no_weekly_limit: [grok]\n' >>"$T/cnf21b.yaml"
 out="$(g21 BOX_PICK_CNF="$T/cnf21b.yaml")"

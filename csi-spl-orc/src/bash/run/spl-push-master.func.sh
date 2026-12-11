@@ -380,11 +380,15 @@ _spl_push_master_marked() {
 # long as the push. <sha> defaults to HEAD only for callers that test the hook.
 # The destination is a full refname: git refuses a sha pushed to a short name
 # that is not on the remote yet ("not a full refname", SPL-4317).
+# A push to master is the land turn: SPL_GATE_SLOT_PRIO=land puts the hook's
+# gate-slot tickets ahead of every pre-gate waiting on the box (SPL-7731,
+# csi-spl-iac/lib/bash/funcs/gate-slot.func.sh); any other branch clears it.
 _spl_push_master_git_push() {
-  local tok rc
+  local tok rc prio=""
+  [[ "${2#refs/heads/}" == master ]] && prio=land
   tok="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
   printf '%s\n' "$tok" >"$PUSH_STATE/push.token"
-  SPL_PUSH_MASTER_TOKEN="$tok" SPL_PUSH_MASTER_STATE="$PUSH_STATE" git push "$1" "${4:-HEAD}:refs/heads/${2#refs/heads/}" >"$3" 2>&1; rc=$?
+  SPL_GATE_SLOT_PRIO="$prio" SPL_PUSH_MASTER_TOKEN="$tok" SPL_PUSH_MASTER_STATE="$PUSH_STATE" git push "$1" "${4:-HEAD}:refs/heads/${2#refs/heads/}" >"$3" 2>&1; rc=$?
   rm -f "$PUSH_STATE/push.token"
   return "$rc"
 }

@@ -2,7 +2,8 @@
 # agent-id-reap.sh (specs/061 §3.6): an agent dead past SPOOL_ID_REAP_H is
 # retired the way agent-id-retire.sh does it; one alive, or dead for less, is
 # left alone; the dry run retires nothing; a blind view or a gap in the ticks
-# decides nothing. A private tmux server; the live box is never touched.
+# decides nothing; a work-window-held or human-held id is skipped (SPL-7739).
+# A private tmux server; the live box is never touched.
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.inc.sh"
 t_sandbox
@@ -97,6 +98,35 @@ out="$(reap 2026-10-03T03:40:00Z --apply)"
 hasnt "the responder's desk id, dead 26 h by its record, is not a candidate" "$SPL_RSP_AGENT" "$out"
 check "...untouched" test -d "$R/$SPL_RSP_AGENT/inbox"
 has "CONTROL an ordinary id dead as long is reaped" "REAP c-688: dead 26 h" "$out"
+
+# --- a deliberate hold keeps a dead id (SPL-7739) ------------------------------------
+# 2026-12-11: the work window closed c-187, c-273, c-691, c-852 and c-911 at
+# 07:00Z (lifetime/work-window-held), the reaper retired all five ~6 h later and
+# the 19:00Z restore had nothing left to restore.
+agent c-187; rec c-187 false 2026-10-02T20:40:00Z   # dead 7 h at 03:50, window-held
+mkdir -p "$R/c-187/lifetime"; printf 'class=refactor\nlabel=work window refactor\ntries=0\n' >"$R/c-187/lifetime/work-window-held"
+mkdir -p "$R/c-273@tbox/inbox" "$R/c-273@tbox/lifetime"; ln -s "c-273@tbox" "$R/c-273"   # the <id> -> <id>@<box> symlink
+rec c-273 false 2026-10-02T20:40:00Z
+printf 'class=perf\n' >"$R/c-273@tbox/lifetime/work-window-held"
+agent c-189; rec c-189 false 2026-10-02T20:40:00Z   # a human holds it until 05:00
+date -u -d 2026-10-03T05:00:00Z +%s >"$R/c-189/.human-hold"
+agent c-190; rec c-190 false 2026-10-02T20:40:00Z   # a human hold that ended at 03:00
+date -u -d 2026-10-03T03:00:00Z +%s >"$R/c-190/.human-hold"
+agent c-191; rec c-191 false 2026-10-02T20:40:00Z   # no hold: truly dead
+out="$(reap 2026-10-03T03:50:00Z --apply)"
+has "a work-window-held lane dead 7 h is skipped, with its reason" "SKIP c-187: dead 7 h, but its work window holds it ($R/c-187/lifetime/work-window-held)" "$out"
+hasnt "...not reaped" "REAP c-187" "$out"
+check "...its spool dir and record stay for the open-edge restore" test -f "$R/c-187/lifetime/work-window-held" -a -e "$R/agents/c-187.json"
+has "a record under <id>@<box> holds it too" "SKIP c-273: dead 7 h, but its work window holds it" "$out"
+check "...untouched" test -f "$R/c-273@tbox/lifetime/work-window-held" -a -e "$R/agents/c-273.json"
+has "a live human hold keeps it" "SKIP c-189: dead 7 h, but a human holds it until 2026-10-03T05:00:00Z" "$out"
+check "...untouched" test -d "$R/c-189/inbox"
+has "an expired human hold keeps nothing" "REAP c-190: dead 7 h" "$out"
+has "CONTROL a dead lane with no hold is still reaped" "REAP c-191: dead 7 h" "$out"
+check "...and retired" test ! -e "$R/c-191"
+rm -f "$R/c-187/lifetime/work-window-held"
+out="$(reap 2026-10-03T03:55:00Z --apply)"
+has "once its record is gone (restored, or dropped) the reaper reaps it again" "REAP c-187: dead 7 h" "$out"
 
 # --- usage ---------------------------------------------------------------------
 SPOOL_ID_REAP_H=0 bash "$REAP" >/dev/null 2>&1; eq "SPOOL_ID_REAP_H=0 is refused (2)" 2 "$?"

@@ -18,8 +18,13 @@
 #   reaped  dead for SPOOL_ID_REAP_H hours or more: agent-id-retire.sh <ID>
 #           (with --apply only under --apply / DRY_RUN=0).
 #   skipped an id the watchdog holds out (<spool root>/dispatch/wd/<ID>.heldout:
-#           its restarts wait for the admin, spec 102 6.1), or whose id lock
-#           (spec 102 4.2) another actor holds. The reaper holds each id lock
+#           its restarts wait for the admin, spec 102 6.1), one its work window
+#           closed (<spool root>/<ID>[@<box>]/lifetime/work-window-held, spec
+#           166 B10: restored at the open edge, SPL-7739), one a human holds
+#           (<spool root>/<ID>/.human-hold, do_spl_wd_hold, until its epoch), or
+#           whose id lock (spec 102 4.2) another actor holds. An owner Pause
+#           (spec 179) needs no skip: it retires the seat itself and resumes
+#           with a new spawn from dispatch/paused-lanes.tsv. The reaper holds each id lock
 #           it retires under until it exits; a retire is one rotate.log line
 #           (run id <ts>-reap-<ID>).
 #
@@ -195,6 +200,19 @@ elif [ -r "$STAMPS" ]; then
   while IFS=$'\t' read -r k v; do [ -n "$k" ] && seen[$k]="$v"; done <"$STAMPS"
 fi
 
+# reap_hold_why ID: why a deliberate hold keeps a dead id (SPL-7739), else
+# nothing. The work window's record, under the plain dir or <ID>@<box>; a
+# human hold whose epoch is still ahead (an expired or garbage one is none).
+reap_hold_why() {
+  local f h
+  for f in "$R/$1/lifetime/work-window-held" "$R/$1"@*/lifetime/work-window-held; do
+    [ -f "$f" ] && { printf 'its work window holds it (%s): restored at the open edge' "$f"; return 0; }
+  done
+  h="$(cat "$R/$1/.human-hold" 2>/dev/null)"
+  [[ "$h" =~ ^[0-9]+$ ]] && [ "$h" -gt "$now_s" ] && printf 'a human holds it until %s (%s)' "$(date -u -d "@$h" +%FT%TZ)" "$R/$1/.human-hold"
+  return 0
+}
+
 # ---- the candidates ----------------------------------------------------------
 declare -A cand=()
 for p in "$R"/*; do
@@ -242,6 +260,11 @@ for id in $(printf '%s\n' "${!cand[@]}" | sort); do
   fi
   if [ -e "$HELD/$id.heldout" ]; then
     say "SKIP ${id}: dead $((age / 3600)) h, but the watchdog holds it out ($HELD/$id.heldout)"
+    continue
+  fi
+  hold="$(reap_hold_why "$id")"
+  if [ -n "$hold" ]; then
+    say "SKIP ${id}: dead $((age / 3600)) h, but ${hold}"
     continue
   fi
   # the id lock: a dry run takes it only where a lifetime dir exists (any

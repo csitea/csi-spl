@@ -17,7 +17,9 @@
 # @description      tagged ` spl-peer:<peer>`; the old line of that peer is
 # @description      replaced, every other line kept, a backup written first.
 # @description      The gate (src/bash/scripts/peer-ssh-gate.sh) runs only its
-# @description      allowed verbs (ping, lease).
+# @description      allowed verbs (ping, lease, and SPL-7751 state <id> / relay <id> for
+# @description      the seats listed in <spool root>/dispatch/peer-gate.allow; none
+# @description      listed = every id refused).
 # @description Prints the key's fingerprint, never a private key. Idempotent.
 # @description Dry run unless DRY_RUN=0; from a linked worktree DRY_RUN=0 is
 # @description refused (the gate path would vanish with it).

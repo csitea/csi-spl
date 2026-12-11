@@ -14,6 +14,8 @@
 #      other lines kept, a backup, idempotent; the peer gets its key + Host
 #      block; no private key in any output
 #   8. the gate runs ping and lease, refuses anything else (exit 3)
+#  8b. SPL-7751: state <id> / relay <id> for allow-listed seats only, one line,
+#      no URL or token; bad ids, unlisted ids and extra words refused (exit 3)
 #   9. the cron row reverse-tunnel; its script is a no-op with nothing recorded
 #  10. CONTROL: a tunnel started through the stub IS recorded in the stub log
 #  11. SPL-1802: a refused forward (stale listener on the other box) = STUCK:
@@ -150,6 +152,46 @@ for bad in "" "bash" "ping; id" "cat /etc/shadow" "lease && rm -rf /"; do
   gate "$bad"; rc=$?
   check "8. refused (exit 3): '$bad'" '[[ $rc == 3 ]] && grep -q refused "$T/o"'
 done
+
+# --- 8b. SPL-7751: state <id> and relay <id>, allow-listed, one line each -----------------------
+# a fake seat: a parent shell (the heartbeat pid) whose child is a "node" running as an extension
+# relay that listens on a free port (python3 named node through a symlink, so comm is node)
+mkdir -p "$T/fake-bin" "$T/spool/c-715" "$T/spool/c-014"
+ln -sf "$(command -v python3)" "$T/fake-bin/node"
+bash -c '"$1" -c "import socket,time; s=socket.socket(); s.bind((\"127.0.0.1\",0)); s.listen(); open(\"$2\",\"w\").write(str(s.getsockname()[1])); time.sleep(120)" playwright-mcp --extension & wait' _ "$T/fake-bin/node" "$T/relay.port" &
+SEAT=$!
+for _ in $(seq 1 50); do [[ -s "$T/relay.port" ]] && break; sleep 0.1; done
+RPORT="$(cat "$T/relay.port" 2>/dev/null)"
+printf '{"pid": %s, "state": "working", "tool": "Bash", "progress_ts": "%s"}\n' "$SEAT" "$(date -u +%FT%TZ)" >"$T/spool/c-715/heartbeat.json"
+printf '{"pid": %s, "state": "idle"}\n' "$SEAT" >"$T/spool/c-014/heartbeat.json"
+gate8() { env SPOOL_ROOT="$T/spool" PEER_GATE_SS=ss SSH_ORIGINAL_COMMAND="$1" bash "$GATE" sat >"$T/o" 2>&1; }
+gate8 "state c-715"; rc=$?
+check "8b. no allow-list file: state of any id refused (exit 3)" '[[ $rc == 3 ]] && grep -q "id not allowed" "$T/o"'
+printf '# seats sat may read\nc-715\n' >"$T/spool/dispatch/peer-gate.allow"
+gate8 "state c-715"; rc=$?
+check "8b. state of a listed seat: one line, alive, working, its tool" '[[ $rc == 0 && $(wc -l <"$T/o") == 1 ]] && grep -qE "^state c-715 alive=1 state=working tool=Bash since_output_s=[0-9]+$" "$T/o"'
+gate8 "relay c-715"; rc=$?
+check "8b. relay of a listed seat: its port, start, 0 connections" '[[ $rc == 0 && -n "$RPORT" ]] && grep -qE "^relay c-715 pid=[0-9]+ port=$RPORT started=20[0-9-]+T[0-9:]+Z connections=0$" "$T/o"'
+python3 -c "import socket,sys,time; c=socket.create_connection(('127.0.0.1',int(sys.argv[1]))); time.sleep(5)" "$RPORT" &
+CONN=$!; sleep 0.5
+gate8 "relay c-715"
+check "8b. relay counts an established connection" 'grep -qE "connections=1$" "$T/o"'
+kill "$CONN" 2>/dev/null
+check "8b. no output carries a URL or a token" '! grep -qiE "://|token" "$T/o"'
+for bad in "state c-014" "relay c-014"; do
+  gate8 "$bad"; rc=$?
+  check "8b. refused (exit 3), not on the allow-list: '$bad'" '[[ $rc == 3 ]] && grep -q "id not allowed" "$T/o" && ! grep -q "^state\|^relay" "$T/o"'
+done
+for bad in "state" "relay " "state c-71" "state C-715" "relay ../c-715" "state c-715 x" "relay c-715;id" "state c-715 && id"; do
+  gate8 "$bad"; rc=$?
+  check "8b. refused (exit 3), bad form: '$bad'" '[[ $rc == 3 ]] && grep -q refused "$T/o"'
+done
+printf '{"pid": 999999999, "state": "idle"}\n' >"$T/spool/c-715/heartbeat.json"
+gate8 "state c-715"
+check "8b. a dead seat pid: alive=0" 'grep -q "^state c-715 alive=0 " "$T/o"'
+gate8 "relay c-715"
+check "8b. no relay under a dead seat: none" 'grep -qx "relay c-715 none" "$T/o"'
+pkill -P "$SEAT" 2>/dev/null; kill "$SEAT" 2>/dev/null
 
 # --- 9. cron ----------------------------------------------------------------------------------
 M="$PROJ_ROOT/cnf/box-crons/box-crons.manifest"

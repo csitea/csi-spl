@@ -17,12 +17,19 @@
 #   5. a run that spent its budget starts no part: verdict RUN-BUDGET
 #   6. queue waits do not count against the run budget
 #   7. CONTROL: PRE_PUSH_RUN_BUDGET=0 = no run budget, the part runs whole
+#   9. the real _pp_verdict log (R7 W2): the SLOT-BUSY line carries ONE
+#      slot-wait=, and a SKIP-untouched line after it carries none; the
+#      second refused part's note says an earlier part got no slot, not
+#      "after 0s"
+#  10. a spent run budget refuses BEFORE the slot queue (R7 W3): with the
+#      slot held it is RUN-BUDGET at once, never a wait then SLOT-BUSY
 #   8. the cnf: env.prepush.run_budget_s reads fast 5400 and full 10800; a
 #      yaml without the key reads 0 (no run budget); a part called with no
 #      gate run around it (_PP_T0 unset, the part tests) has none either
 #   RED CONTROL: run against the gate before SPL-7428 (PP_ROOT=<a tree of
 #   origin/master's csi-spl-iac>), cases 1, 2, 4, 5 and the 3 cnf reads of 8
 #   FAIL (17 checks, f36ae60246); 3, 6 and 7 are controls and pass on both.
+#   Against d657b9972c (before the R7 fixes) cases 9 and 10 FAIL (6 checks).
 #------------------------------------------------------------------------------
 # test-timeout: 120
 set -uo pipefail
@@ -51,7 +58,9 @@ do_log() { echo "LOG $*"; }
 _pp_cache_has() { return 1; }; _pp_cache_add() { echo "CACHED $*" >>"$T/cache"; }
 _pp_missing_tools() { :; }; _pp_key() { echo k; }; _pp_paths() { echo x; }
 _pp_baseline_tree() { return 1; }
-_pp_verdict() { echo "VERDICT $*"; }
+eval "$(declare -f _pp_verdict | sed '1s/^_pp_verdict/_pp_verdict_real/')"
+_pp_verdict() { echo "VERDICT $*"; _pp_verdict_real "$@"; }
+_PP_LOG="$T/pre-push.log" _PP_TOP="$T/tree" _PP_HEAD=deadbeef
 export PRE_PUSH_SLOT_PARTS="stub stub2"
 _PP_TIER=fast
 
@@ -80,18 +89,34 @@ wait_event 20 has h.in || fail "setup: the holder never got the slot"
 out="$(
   _PP_T0="$SECONDS" _PP_WAIT_SUM=0 _PP_SLOT_REFUSED=""
   export SPL_GATE_SLOT_WAIT_MAX=2  # read by gate_slot_acquire
-  run stub _pm1 stub; run stub2 _pm2 stub2
+  run stub _pm1 stub
+  _pp_verdict untouched SKIP-untouched 0 >/dev/null  # an untouched part after the refusal
+  run stub2 _pm2 stub2
 )"
 p1="$(sed -n '1,/^RESULT/p' <<<"$out")"; p2="$(sed -n '/^RESULT/,$p' <<<"$out" | sed 1d)"
 [[ ! -e "$T/ran.1" ]] && pass "1: the part was not run without its slot" || fail "1: the part ran without its slot: $p1"
 check "1: it FAILs" "RESULT 1|FAIL" "$p1"
-check "1: verdict SLOT-BUSY" "VERDICT stub SLOT-BUSY 0 slot-wait=" "$p1"
+check "1: verdict SLOT-BUSY" "VERDICT stub SLOT-BUSY 0" "$p1"
 check "1: the log says box load, not your break" "box load, not your break" "$p1"
 [[ ! -e "$T/cache" ]] && pass "1: nothing cached" || fail "1: cached: $(cat "$T/cache")"
 [[ ! -e "$T/ran.2" ]] && pass "2: the next slot part was not run" || fail "2: it ran: $p2"
 check "2: refused too" "VERDICT stub2 SLOT-BUSY" "$p2"
 s2="$(sed -n 's/^RESULT .*|//p' <<<"$p2")"
 [[ "${s2:-99}" -lt 2 ]] && pass "2: refused at once (${s2}s), no second wait" || fail "2: it waited ${s2:-?}s again"
+check "9: the second refusal names the earlier part" "an earlier part of this run got no gate slot" "$p2"
+[[ "$p2" != *"after 0s"* ]] && pass "9: no 'after 0s' note" || fail "9: 'after 0s' in: $p2"
+l1="$(grep ' PART stub SLOT-BUSY ' "$T/pre-push.log")"
+n1="$(grep -o 'slot-wait=' <<<"$l1" | wc -l)"
+[[ "$n1" -eq 1 ]] && pass "9: one slot-wait= on the SLOT-BUSY line" || fail "9: $n1 slot-wait= in: $l1"
+lu="$(grep ' PART untouched SKIP-untouched ' "$T/pre-push.log")"
+[[ -n "$lu" && "$lu" != *slot-wait=* ]] && pass "9: no slot-wait= leaks onto SKIP-untouched" || fail "9: leaked: ${lu:-<no line>}"
+
+# 10. a spent run budget, the slot still held: refused at once, no queue
+out="$(_PP_T0=$((SECONDS - 10)) _PP_SLOT_REFUSED="" PRE_PUSH_RUN_BUDGET=5 SPL_GATE_SLOT_WAIT_MAX=3 run stub _pm5 stub)"
+check "10: verdict RUN-BUDGET, not SLOT-BUSY" "VERDICT stub RUN-BUDGET 0 run-budget=5s" "$out"
+s10="$(sed -n 's/^RESULT .*|//p' <<<"$out")"
+[[ "${s10:-99}" -lt 2 ]] && pass "10: refused in ${s10}s, it never queued" || fail "10: took ${s10:-?}s (queued for the slot)"
+[[ ! -e "$T/ran.5" ]] && pass "10: not run" || fail "10: it ran: $out"
 
 # 3. CONTROL: the old behaviour on request
 out="$(_PP_T0="$SECONDS" SPL_GATE_SLOT_WAIT_MAX=1 PRE_PUSH_SLOT_ON_MAX=run run stub _pm3 stub)"

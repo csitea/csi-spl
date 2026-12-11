@@ -66,31 +66,40 @@ async function until(read, want, ms = 5000) {
 async function clickSteady(p, sel, ms = 10000) {
   const t0 = Date.now()
   let at = null
+  let why = 'no frame ran'
+  let tries = 0
   while (!at && Date.now() - t0 < ms) {
-    at = await p.evaluate((sel) => new Promise((done) => {
+    tries += 1
+    const got = await p.evaluate((sel) => new Promise((done) => {
       const rect = () => {
         const el = document.querySelector(sel)
         if (!el) return ''
         const r = el.getBoundingClientRect()
         return [r.x, r.y, r.width, r.height].map((n) => Math.round(n)).join()
       }
+      const name = (n) => (n ? `${n.tagName.toLowerCase()}.${String(n.className?.baseVal ?? n.className ?? '').trim().split(/\s+/).slice(0, 3).join('.')}[${n.getAttribute?.('data-test') || ''}]` : 'null')
       requestAnimationFrame(() => {
         const a = rect()
         requestAnimationFrame(() => {
           const el = document.querySelector(sel)
-          if (!el || !a || a !== rect()) return done(null)
+          const b = rect()
+          if (!el || !a) return done({ why: `absent a=${a} b=${b}` })
+          if (a !== b) return done({ why: `moved ${a} -> ${b}` })
           const r = el.getBoundingClientRect()
           const x = r.x + r.width / 2
           const y = r.y + r.height / 2
           const hit = document.elementFromPoint(x, y)
-          if (hit && el.contains(hit)) return done({ x, y })
-          if (y < 0 || y > innerHeight || x < 0 || x > innerWidth) el.scrollIntoView({ block: 'nearest' })
-          done(null)
+          if (hit && el.contains(hit)) return done({ at: { x, y } })
+          const off = y < 0 || y > innerHeight || x < 0 || x > innerWidth
+          if (off) el.scrollIntoView({ block: 'nearest' })
+          done({ why: `centre ${Math.round(x)},${Math.round(y)} of ${b} in ${innerWidth}x${innerHeight} hits ${name(hit)}${off ? ' (off screen, scrolled)' : ''}` })
         })
       })
     }), sel)
+    if (got.at) at = got.at
+    else why = got.why
   }
-  if (!at) throw new Error(`${sel} did not hold still under the pointer in ${ms} ms`)
+  if (!at) throw new Error(`${sel} did not hold still under the pointer in ${ms} ms (${tries} tries; last: ${why})`)
   await p.mouse.click(at.x, at.y)
 }
 
@@ -257,7 +266,7 @@ try {
     ok('confirming deletes the message', !s.row, s)
   }
 } catch (e) {
-  ok('the proof ran to the end', false, String(e).slice(0, 300))
+  ok('the proof ran to the end', false, String(e).slice(0, 600))
 } finally {
   await browser.close()
   await srv.stop()

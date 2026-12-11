@@ -116,7 +116,8 @@ of `ALERT_ISSUE_GCP_ENVS` runs by its own project key (SPL-5164):
   `[fp:<8 hex>]`. A recovery notice ("back after", "recovered", "cleared",
   `ALERT_ISSUE_IGNORE_RX`) is not an alert and files nothing; nor is a post
   whose subject opens with an issue key (`SPL-6707: ...`, optionally bold), a
-  dispatcher's relink and never an alert (SPL-7218).
+  dispatcher's relink and never an alert (SPL-7218), nor a relay whose
+  subject is its `from_agent: <id>@<box>` header line (SPL-7699).
 - **Only an agent's post is an alert** (SPL-7365): the topics page carries
   no sender, so the tick reads each fresh #alerts topic with `spool hub-tail`
   (at most `ALERT_ISSUE_OPENER_MAX`, 20, a tick) and the fold finds its
@@ -124,7 +125,10 @@ of `ALERT_ISSUE_GCP_ENVS` runs by its own project key (SPL-5164):
   (`HUM-*`) post there is no alert: no issue, no lane, and it is not read
   again. A topic whose opening post was not read (the hub no longer serves it
   to this box, only replies came back) files nothing and is read again next
-  tick. Replies never count: the subject is always the opener's. Each
+  tick. Replies never count: the subject is always the opener's, and the
+  alert is dated by the opener's post, never by the topic's `last_ts`,
+  which any reply moves (SPL-7699: a status note in SPL-7195's 9-day-old
+  topic re-filed it as SPL-7699 on 2026-12-10). Each
   skipped topic is one `INFO #alerts topic <id> skipped: <why>` line. Why: on
   2026-12-05 the owner's "close any lane ... archive it" post in #alerts was
   filed as a prio 1 alert issue with a lane (SPL-7316, topic b622b060).
@@ -186,7 +190,7 @@ of `ALERT_ISSUE_GCP_ENVS` runs by its own project key (SPL-5164):
 - **State**: one file, `jq . /var/spool-hub/dispatch/alert-issue/state.json`
   (a dry run keeps `state.dry.json`): per fingerprint its key, count, first
   and last alert, last lane; the lanes of the last 24 h; the alert refs seen
-  (7 days). A holder that moves to another box starts with an empty or stale
+  (14 days, twice the hub's 168 h #alerts retention, SPL-7699). A holder that moves to another box starts with an empty or stale
   file there (last tick older than 2 x `ALERT_ISSUE_EVERY_S`): it reads back
   `ALERT_ISSUE_FIRST_SINCE_S` at most, and the hub's prio 1 `[fp:<hash>]`
   issues of every status, so an open one gets the comment, a done one the
@@ -194,9 +198,8 @@ of `ALERT_ISSUE_GCP_ENVS` runs by its own project key (SPL-5164):
   description of an issue filed or reopened with a lane) count toward both
   caps, fleet-wide. A failed write leaves its alerts unseen and the
   read window unmoved, so the next tick retries. A re-fire posted as a
-  reply in an #alerts topic already seen (within the 7 days of its ref) is
-  not counted again; a reply after those 7 days counts once under the old
-  fingerprint, within both caps.
+  reply in an existing #alerts topic is not counted again: the topic is
+  dated by its opener, and its ref stays seen for 14 days.
 - **Limit**: it sees only the alerts that get posted (the all-boxes-silent
   gap is SPL-4632).
 

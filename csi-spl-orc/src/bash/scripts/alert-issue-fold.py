@@ -12,14 +12,17 @@ SRC_DIR  the sources one tick read, each file optional:
          alerts.json  `spool topics --channel alerts --json`: {"topics": [
                       {"task_id", "subject", "last_ts"}]}; a recovery notice
                       (ALERT_ISSUE_IGNORE_RX, default RECOVERY) and the
-                      tick's own fresh-topic post (OWN_POST) and a post
+                      tick's own fresh-topic post (OWN_POST), a post
                       whose subject opens with an issue key (ISSUE_POST)
-                      are skipped
+                      and a relay whose subject is its "from_agent: "
+                      header (RELAY) are skipped
          opener/<task_id>.ndjson  `spool hub-tail --task <id> --json` of
                       each topic `topics` printed: a topic is an alert only
                       when its opening post (the one whose first line is the
                       subject) is there and an agent's, never a member's
-                      (HUM-*): the topics page carries no sender (SPL-7365)
+                      (HUM-*): the topics page carries no sender (SPL-7365);
+                      the alert is dated by that post's ts, never by the
+                      topic's last_ts, which any reply moves (SPL-7699)
          disk.ndjson  `spool tail --task disk-headroom --json`: v:1 notes
          gcp.txt      `do_gcp_list_alert_incidents` output ("== <env> (..)",
                       then "<start> .. <end>  <policy>  peak=<v>  <res>")
@@ -62,7 +65,10 @@ import re
 import sys
 from datetime import datetime, timezone
 
-SEEN_KEEP_S = 7 * 86400
+# a seen #alerts topic is kept 14 d: twice the hub's 168 h #alerts retention
+# (SPOOL_HUB_RETENTION_ALERTS), so a topic whose opener the hub dropped is
+# still known when a reply comes (SPL-7699)
+SEEN_KEEP_S = 14 * 86400
 DAY_S = 86400
 OPEN = {"eval", "todo", "wip", "blocked", "onhold", "qas"}
 
@@ -86,6 +92,10 @@ MEMBER = re.compile(r"^HUM-")
 # key may be bold, alone or with the subject ("**SPL-6707**: ...",
 # "**SPL-6707:** ...", "**SPL-6707: ...**")
 ISSUE_POST = re.compile(r"^\**[A-Z]+-\d+\**:\** ")
+# a relayed post opens with its "from_agent: <id>@<box>" header line, which
+# the hub takes as the subject once the topic's older posts are gone: never an
+# alert (SPL-7699, the e4cc37b8 shape of 2026-12-10)
+RELAY = re.compile(r"^from_agent: ")
 GCP_ENV = re.compile(r"^== (\S+) \((\S+)\)$")
 GCP_ROW = re.compile(
     r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}Z) \.\. \S+\s+(.+?)\s+peak=\S+\s*(.*)$"
@@ -133,13 +143,13 @@ def squash(text):
 
 
 def opener(src_dir, task_id, subject):
-    """The sender of the topic's opening post in its hub-tail read
+    """The sender and ts of the topic's opening post in its hub-tail read
     (SRC_DIR/opener/<task_id>.ndjson): the first post whose first line is the
-    subject (the hub's subject is that line, cut at 140 characters). "" when
-    the read is missing or holds no such post (one the hub no longer serves
-    to this box)."""
+    subject (the hub's subject is that line, cut at 140 characters). ("", "")
+    when the read is missing or holds no such post (one the hub no longer
+    serves to this box)."""
     if not UUID.fullmatch(task_id or ""):
-        return ""
+        return "", ""
     want = squash(subject)[:60]
     posts = []
     for line in read(os.path.join(src_dir, "opener", task_id + ".ndjson")).splitlines():
@@ -152,14 +162,16 @@ def opener(src_dir, task_id, subject):
     for m in sorted(posts, key=lambda m: str(m.get("ts", ""))):
         first = squash(str(m.get("body") or "").split("\n")[0])
         if want and first.startswith(want):
-            return str(m.get("from") or "")
-    return ""
+            return str(m.get("from") or ""), str(m.get("ts") or "")
+    return "", ""
 
 
 def alerts_topics(raw, src_dir=None):
     """The #alerts topics that are alerts. With SRC_DIR, each carries its
     opener's verdict in "no": "" for an agent's post; a member's post in
-    #alerts (HUM-*), or one whose opener was not read, is no alert (SPL-7365)."""
+    #alerts (HUM-*), or one whose opener was not read, is no alert (SPL-7365).
+    The opener's post dates the alert ("at"), not the topic's last_ts: a
+    reply in an old topic is no new alert (SPL-7699)."""
     try:
         page = json.loads(raw) if raw.strip() else {}
     except ValueError:
@@ -168,7 +180,7 @@ def alerts_topics(raw, src_dir=None):
     skip = re.compile(os.environ.get("ALERT_ISSUE_IGNORE_RX") or RECOVERY, re.I)
     for t in page.get("topics") or []:
         subj = t.get("subject") or ""
-        if skip.search(subj) or OWN_POST.search(subj) or ISSUE_POST.search(subj):
+        if any(rx.search(subj) for rx in (skip, OWN_POST, ISSUE_POST, RELAY)):
             continue
         a = {
             "src": "alerts",
@@ -180,7 +192,11 @@ def alerts_topics(raw, src_dir=None):
             "no": "",
         }
         if src_dir is not None:
-            who = opener(src_dir, t["task_id"], subj)
+            who, ts = opener(src_dir, t["task_id"], subj)
+            try:
+                a["at"] = epoch(ts) if who else a["at"]
+            except ValueError:
+                pass
             if not who:
                 a["no"] = "unread"
             elif MEMBER.match(who):

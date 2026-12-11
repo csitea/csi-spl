@@ -54,6 +54,12 @@
 #       (only replies came back) files nothing and is read again; a real
 #       alert of the same tick still files. RED CONTROL: the same subject
 #       with an agent's opener files.
+#   15. a reply in an old #alerts topic is no new alert (SPL-7699, the
+#       e4cc37b8 shape of 2026-12-10): a topic seen, then forgotten, with a
+#       9-day-old opener and a fresh agent reply files nothing; a relay whose
+#       subject is its "from_agent: " header is skipped; a topic seen 10 days
+#       ago is still seen (14 d, past the hub's 168 h #alerts retention).
+#       Control: a new alert opened in the window still files.
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -561,5 +567,41 @@ p14="$(python3 "$PROJ_ROOT/src/bash/scripts/alert-issue-fold.py" plan "$F" "$F/n
 [[ "$(jq '.actions | length' <<<"$p14")" == 0 && "$(jq -r '.skipped[0].topic' <<<"$p14")" == "$HUMT" ]] &&
   pass "14. the fold alone: a HUM-10 opener, 0 actions, the topic in skipped" || fail "14. fold: $p14"
 rm -f "$T"/hum.* "$T"/reply.*; cp "$T/alerts.keep" "$S/alerts.json"; cp "$T/disk.keep" "$S/disk.ndjson"
+
+# 15: a reply in an old #alerts topic is no new alert (SPL-7699, the e4cc37b8
+# shape of 2026-12-10): the opener's post dates the alert, not the topic's
+# last_ts; a relay whose subject is its "from_agent: " header is skipped; a
+# seen topic is kept past the hub's 168 h #alerts retention.
+OLDT=e4cc37b8-c04a-4d6f-a48a-027fc61b4e6f RELT=e4cc37b8-c04a-4d6f-a48a-027fc61b4e70 NEWT=e4cc37b8-c04a-4d6f-a48a-027fc61b4e71
+F="$T/fold15"; mkdir -p "$F/opener"; echo '{}' >"$F/issues.json"; echo $((NOW - 300)) >"$F/since"
+jq -n --arg o "$OLDT" --arg r "$RELT" '{topics: [
+  {task_id: $o, subject: "**ALERT** fleet token surge: a-475 used 9M tokens in 1 h", last_ts: "2026-11-02T11:58:00Z"},
+  {task_id: $r, subject: "from_agent: c-705@box-a", last_ts: "2026-11-02T11:58:30Z"}]}' >"$F/alerts.json"
+# the old topic: its opener 9 days back, a fresh agent reply (a status note)
+printf '%s\n' '{"from":"c-001","ts":"2026-10-24T14:11:00Z","body":"**ALERT** fleet token surge: a-475 used 9M tokens in 1 h\n\ndetail"}' \
+  '{"from":"c-003","ts":"2026-11-02T11:58:00Z","body":"status: the lane of this alert is done"}' >"$F/opener/$OLDT.ndjson"
+printf '%s\n' '{"from":"c-001","ts":"2026-11-02T11:58:30Z","body":"from_agent: c-705@box-a\nRESULT SPL-7229 done"}' >"$F/opener/$RELT.ndjson"
+p15="$(python3 "$PROJ_ROOT/src/bash/scripts/alert-issue-fold.py" plan "$F" "$F/none.json" "$NOW" "$F/issues.json")"
+[[ "$(jq '.actions | length' <<<"$p15")" == 0 ]] &&
+  pass "15. an expired-seen topic whose opener is 9 days old and a fresh agent reply: 0 actions (dated by its opener)" ||
+  fail "15. old opener + reply: $(jq -c '[.actions[] | {op, topic, text}]' <<<"$p15")"
+[[ "$(jq --arg r "$RELT" '[.actions[] | select(.topic == $r)] | length' <<<"$p15")" == 0 &&
+   "$(jq --arg r "alerts:$RELT" '.state.seen | has($r)' <<<"$p15")" == false && "$(jq '.skipped | length' <<<"$p15")" == 0 ]] &&
+  pass "15. a 'from_agent: ' relay subject is no alert: skipped before any read, never filed" || fail "15. relay: $p15"
+o15="$(python3 "$PROJ_ROOT/src/bash/scripts/alert-issue-fold.py" topics "$F" "$F/none.json")"
+[[ "$o15" == "$OLDT" ]] && pass "15. the old topic's posts are still read (its last_ts is in the window), the relay's are not" ||
+  fail "15. topics: $o15"
+# the control: a genuinely new alert, opened in the window, still files
+jq --arg n "$NEWT" '.topics += [{task_id: $n, subject: "**ALERT** deploy lag prd: v1.4.312 is 47 min behind master", last_ts: "2026-11-02T11:59:00Z"}]' \
+  "$F/alerts.json" >"$F/a.json" && mv "$F/a.json" "$F/alerts.json"
+printf '%s\n' '{"from":"c-001","ts":"2026-11-02T11:57:00Z","body":"**ALERT** deploy lag prd: v1.4.312 is 47 min behind master"}' >"$F/opener/$NEWT.ndjson"
+p15="$(python3 "$PROJ_ROOT/src/bash/scripts/alert-issue-fold.py" plan "$F" "$F/none.json" "$NOW" "$F/issues.json")"
+[[ "$(jq -c '[.actions[] | {op, topic}]' <<<"$p15")" == "[{\"op\":\"file\",\"topic\":\"$NEWT\"}]" ]] &&
+  pass "15. the control: a new alert opened in the window files (1 file, its own topic)" || fail "15. control: $(jq -c .actions <<<"$p15")"
+# a topic seen 10 days ago is still seen: kept past the 168 h retention
+jq -n --arg o "alerts:$OLDT" --argjson t $((NOW - 10 * 86400)) '{v: 1, seen: {($o): $t}, fps: {}, lanes: []}' >"$F/state.json"
+p15="$(python3 "$PROJ_ROOT/src/bash/scripts/alert-issue-fold.py" plan "$F" "$F/state.json" "$NOW" "$F/issues.json")"
+[[ "$(jq --arg o "alerts:$OLDT" '.state.seen | has($o)' <<<"$p15")" == true ]] &&
+  pass "15. a topic seen 10 days ago is still seen (kept 14 d, past the hub's 168 h)" || fail "15. seen: $(jq -c .state.seen <<<"$p15")"
 
 [[ $fails -eq 0 ]] && echo "ALL PASS" || { echo "FAILURES: $fails"; exit 1; }

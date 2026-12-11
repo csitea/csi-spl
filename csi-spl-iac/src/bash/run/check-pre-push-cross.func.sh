@@ -37,6 +37,7 @@ _PPX_MAP=(
   "gcp-owner-login-bootstrap-only.tst.sh csi-spl-orc/src/bash/run csi-spl-orc/lib"
   "gcloud-account-pinned.tst.sh ."
   "gate-slot.tst.sh csi-spl-orc/src/bash/tests/wait-event.inc.sh"
+  "gate-slot-land-prio.tst.sh csi-spl-orc/src/bash/tests/wait-event.inc.sh csi-spl-orc/src/bash/run/spl-push-master.func.sh"
   "gate-slot-test-sandbox.tst.sh csi-spl-orc/src/bash/tests/wait-event.inc.sh"
   "check-pre-push-run-cap.tst.sh csi-spl-orc/src/bash/tests/wait-event.inc.sh"
   "check-pre-push-slot-skip.tst.sh csi-spl-orc/src/bash/tests/wait-event.inc.sh"

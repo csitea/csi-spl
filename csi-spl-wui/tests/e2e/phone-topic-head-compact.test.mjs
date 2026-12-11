@@ -15,10 +15,12 @@
 //                   (always at 360) a tap shows it whole, a second cuts it;
 //                   a keyboard focuses it (a button, aria-expanded), Enter
 //                   shows it whole and Space cuts it (R7 W1);
-//                   the Pause button shows no text
-//                   (its name stays "Pause agents"); the tag adder reads "T"
+//                   the title row's button shows no text: Archive since
+//                   SPL-7707 (owner, t1 1ac0a6c0: Archive in Pause's place,
+//                   Pause on row 2), its name stays "Archive"; Pause sits on
+//                   row 2, no text, named "Pause agents"; the tag adder reads "T"
 //                   and keeps "Add tag" as its name; no sideways scroll
-//   desktop 1440    the title whole and no tab stop, Pause agents with its text (unchanged);
+//   desktop 1440    the title whole and no tab stop, Archive with its text (Pause agents in the card menu);
 //                   in a channel (/channel/lobby, where the + shows) the tag
 //                   adder has the new-topic (+) button's fill, text colour,
 //                   shadow and round ends, and is less tall than it
@@ -89,7 +91,7 @@ async function openLong(browser, base, width, height, path = `/lobby?topic=${LON
   }, path)
   await p.waitForSelector(`${PANE} [data-test=topic-head-row2]`, { timeout: 15000 })
   await until(p, (t) => (document.querySelector('[data-test=topic-section] [data-test=topic-heading] .topic-heading__text')?.textContent || '').startsWith(t), 15000, TITLE.slice(0, 60))
-  await until(p, (pause) => Boolean((!pause || document.querySelector('[data-test=topic-section] [data-testid=topic-pause-btn]'))
+  await until(p, (pause) => Boolean((!pause || (document.querySelector('[data-test=topic-section] [data-testid=topic-archive-btn]') && (window.innerWidth > 820 || document.querySelector('[data-test=topic-section] [data-testid=topic-pause-btn]'))))
     && document.querySelector('[data-test=topic-section] [data-testid=topic-tag-add-btn]')?.getAttribute('aria-label') === 'Add tag'
     && document.querySelector('[data-test=topic-section] [data-testid=card-clip-control]')), 15000, !path.startsWith('/channel/'))
   await sleep(300)
@@ -106,7 +108,9 @@ const read = () => {
   const pane = document.querySelector('[data-test=topic-section]')
   const head = pane.querySelector(':scope > header')
   const title = head.querySelector('[data-test=topic-heading]')
-  const btn = head.querySelector('[data-testid=topic-pause-btn]')
+  /* SPL-7707: the title row's button is Archive (Pause's old place); Pause is on row 2 on a phone */
+  const btn = head.querySelector('[data-testid=topic-archive-btn]')
+  const pauseBtn = head.querySelector('[data-testid=topic-pause-btn]')
   const add = head.querySelector('[data-testid=topic-tag-add-btn]')
   const prioLabel = head.querySelector('[data-testid=topic-priority] [id$=-label]')
   const prioSelect = head.querySelector('[data-testid=topic-priority-select]')
@@ -137,6 +141,9 @@ const read = () => {
     headPadR: parseFloat(hs.paddingRight),
     pauseText: visibleText(btn),
     pauseName: btn ? btn.getAttribute('aria-label') || '' : '',
+    pause2: R(pauseBtn),
+    pause2Text: visibleText(pauseBtn),
+    pause2Name: pauseBtn ? pauseBtn.getAttribute('aria-label') || '' : '',
     add: R(add),
     addText: visibleText(add),
     addName: add ? add.getAttribute('aria-label') || '' : '',
@@ -168,11 +175,13 @@ async function phone(browser, base, width, height) {
   /* 100 characters run to 4 lines at 360 (3 or 4 at 390, by the Pause icon's room): cut there */
   const cuts = s.titleCut
   check(`${tag}: the title is at most 3 lines${width < 390 ? ', cut' : ''}`, s.titleLines <= 3 && (width >= 390 || cuts), { cut: s.titleCut, lines: s.titleLines })
-  check(`${tag}: the Pause button shows no text, its name stays "Pause agents"`, s.pause && s.pauseText === '' && s.pauseName === 'Pause agents', { text: s.pauseText, name: s.pauseName })
-  check(`${tag}: the Pause button sits on the title's row`, s.pause && s.pause.t < s.title.b && s.pause.b > s.title.t, { pause: s.pause, title: s.title })
-  /* SPL-7386: Pause horizontal whitespace halved on mobile (was padX 12, titlePadR+gap 16, headPadR 8 = 36 px; now <= 18 px) */
+  check(`${tag}: the title row's Archive button shows no text, its name stays "Archive" (SPL-7707)`, s.pause && s.pauseText === '' && s.pauseName === 'Archive', { text: s.pauseText, name: s.pauseName })
+  check(`${tag}: the Archive button sits on the title's row`, s.pause && s.pause.t < s.title.b && s.pause.b > s.title.t, { pause: s.pause, title: s.title })
+  check(`${tag}: the Pause button sits on row 2, shows no text, its name stays "Pause agents" (SPL-7707)`,
+    s.pause2 && s.pause2.t >= s.row2.t - 1 && s.pause2.b <= s.row2.b + 1 && s.pause2Text === '' && s.pause2Name === 'Pause agents', { pause2: s.pause2, row2: s.row2, text: s.pause2Text, name: s.pause2Name })
+  /* SPL-7386: the title row button's (Pause then, Archive since SPL-7707) horizontal whitespace halved on mobile (was padX 12, titlePadR+gap 16, headPadR 8 = 36 px; now <= 18 px) */
   const pauseWs = (s.titlePadR || 0) + (s.headGapX || 0) + (s.pausePadX || 0) + (s.headPadR || 0)
-  check(`${tag}: Pause horizontal white space is at most half the old 36 px (<= 18 px, padX <= 6, title-to-pause <= 8)`,
+  check(`${tag}: Archive horizontal white space is at most half the old 36 px (<= 18 px, padX <= 6, title-to-pause <= 8)`,
     s.pause && s.pausePadX <= 6.5 && (s.titlePadR + s.headGapX) <= 8.5 && pauseWs <= 18.5,
     { pausePadX: s.pausePadX, titlePadR: s.titlePadR, headGapX: s.headGapX, headPadR: s.headPadR, pauseWs })
   check(`${tag}: the tag adder reads "T", its name stays "Add tag"`, s.addText === 'T' && s.addName === 'Add tag', { text: s.addText, name: s.addName })
@@ -212,7 +221,7 @@ async function desktop(browser, base) {
   const s = await p.evaluate(read)
   await shot(p, 1440)
   check(`${tag}: the title is shown whole`, !s.titleCut, { lines: s.titleLines })
-  check(`${tag}: Pause agents keeps its text`, s.pauseText === 'Pause agents', s.pauseText)
+  check(`${tag}: Archive keeps its text, Pause agents is not in the header (SPL-7707: card menu)`, s.pauseText === 'Archive' && !s.pause2, { text: s.pauseText, pause2: s.pause2 })
   const hd = await p.$eval(`${PANE} [data-test=topic-heading]`, (e) => ({ tabindex: e.getAttribute('tabindex'), role: e.getAttribute('role') }))
   check(`${tag}: the title is no tab stop and no button (nothing to toggle)`, hd.tabindex === null && hd.role === null, hd)
   check(`${tag}: the tag adder reads "T", its name stays "Add tag"`, s.addText === 'T' && s.addName === 'Add tag', { text: s.addText, name: s.addName })

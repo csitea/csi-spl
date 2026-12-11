@@ -841,6 +841,8 @@ html.pane-dragging * {
   }
 }
 .topic-head__row2 > .prio-slot { order: 1; display: flex; align-items: center; min-width: 0; }
+/* SPL-7707: on a phone Pause agents follows the priority on row 2 */
+.topic-head__row2 > .topic-pause { order: 1; flex-shrink: 0; }
 /* spec 179 B6: the topic pane's inline notice while its agents are paused
    (TopicPane, LiveTopicPane) */
 .topic-pause-notice {

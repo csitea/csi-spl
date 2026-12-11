@@ -4,7 +4,8 @@
 // lobby task itself, which the hub refuses) open in the topic pane, phone 390
 // then desktop 1440:
 //
-//   P1 header     the topic header offers "Pause agents"; one tap
+//   P1 header     (phone; SPL-7707: on row 2, Archive took its place after
+//                 the title) the topic header offers "Pause agents"; one tap
 //                 pauses: the header shows "Agents paused" with "by <who>",
 //                 the pane shows the inline notice, the button is gone
 //   P2 live       a second tab on the same topic follows from the
@@ -13,6 +14,8 @@
 //                 tap resumes, both tabs drop the mark and the notice
 //   P4 tap        on a phone the button's and the badge's tap area is 44 px
 //   P5 refusal    the mock answers 403 not_allowed: the line names it
+//   P1 desktop    SPL-7707 (owner, t1 1ac0a6c0 msg 02af97e3): the header
+//                 offers Archive, no Pause agents (it is in the card menu, P6)
 //   P6 card menu  (desktop) the lobby card's menu: Pause agents, then the
 //                 card's own badge and Resume agents
 //   P7 locked     policy "admins", a plain member, the topic already paused:
@@ -131,6 +134,13 @@ async function menuItems(p, mid = MID) {
 const closeMenu = (p) => p.keyboard.press('Escape')
 
 async function headerFlow(browser, base, width, tag) {
+  if (width >= 600) {
+    const d = await openTab(browser, base, width)
+    const arch = await until(d, has, 8000, `${PANE} header [data-testid=topic-archive-btn]`)
+    check(`${tag}: P1 the header offers Archive and no Pause agents (SPL-7707)`, arch && await d.evaluate(gone, BTN), { arch })
+    await d.close()
+    return
+  }
   const a = await openTab(browser, base, width)
   const b = await openTab(browser, base, width)
   const ready = await until(a, has, 8000, BTN)

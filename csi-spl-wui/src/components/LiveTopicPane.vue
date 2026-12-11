@@ -25,11 +25,8 @@
       <ArchivedBadge v-if="pane.archivedAt" :at="pane.archivedAt" :show-when="true" :task-id="pane.taskId || ''" @unarchived="pane.archivedAt = ''" />
       <!-- spec 179 B6: "Agents paused by <who>"; a one-tap Resume for a viewer who may -->
       <LazyPausedBadge v-if="pane.taskId && paused" header :task-id="pane.taskId" :card="openingCard" />
-      <!-- spec 179 B6 (6.3 step 2): Pause agents, for a viewer who may, while the topic is live (not archived, not the lobby task: R7 W1, W2). In
-           the badge's place, not on row 2: at 360-390 px row 2 has no room left beside the
-           priority bar (topic-priority-phone.test.mjs). Eager, not Lazy: it paints with the
-           title, so the title does not narrow when it mounts (phone-topic-header-width) -->
-      <TopicPauseControl v-if="pane.taskId && !paused" :task-id="pane.taskId" :card="openingCard" :archived-at="pane.archivedAt" />
+      <!-- SPL-7707 (owner HUM-10, t1 1ac0a6c0 msgs 66be9522, 02af97e3): Archive takes Pause's place here, after the title (eager: it paints with the title, so the title does not narrow when it mounts). Pause agents (spec 179 B6) goes to row 2 on a phone, and on a desktop is in the card menu (⋯) only -->
+      <TopicArchiveButton v-if="pane.taskId" :task-id="String(pane.taskId)" :card="openingCard" :archived-at="pane.archivedAt" />
       <UiCloseButton side="end" class="icon-btn topic-close" data-test="live-topic-close" @click="close()" />
       <!-- SPL-5349 / SPL-7386: ONE control row under the title: left to right,
            the +T tags toggle/save button, the prio label + dropdown, and the
@@ -38,6 +35,8 @@
       <div class="topic-head__row2" data-test="topic-head-row2">
         <div v-if="tagRow && te('topic_tags.placeholder')" class="tags-slot" data-test="topic-head-tags"><LazyTopicTagsBar :task-id="pane.taskId" :editable="tagsEditable" /></div>
         <div v-if="pane.taskId" class="prio-slot"><LazyTopicPriorityChooser :task-id="pane.taskId" /></div>
+        <!-- SPL-7707: on a phone Pause agents sits here, the slot Discussion loops left (SPL-7643) -->
+        <TopicPauseControl v-if="phone && pane.taskId && !paused" :task-id="pane.taskId" :card="openingCard" :archived-at="pane.archivedAt" />
         <span class="clip-slot"><LazyCardClipControl pane="thread" /></span>
       </div>
     </header>

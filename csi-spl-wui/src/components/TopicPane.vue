@@ -26,11 +26,8 @@
       <ArchivedBadge v-if="archivedAt" :at="archivedAt" :show-when="true" :task-id="topic.parentTaskId || ''" @unarchived="archivedAt = ''" />
       <!-- spec 179 B6: "Agents paused by <who>"; a one-tap Resume for a viewer who may -->
       <LazyPausedBadge v-if="topic.parentTaskId && paused" header :task-id="topic.parentTaskId" :card="openingCard" />
-      <!-- spec 179 B6 (6.3 step 2): Pause agents, for a viewer who may, while the topic is live (not archived, not the lobby task: R7 W1, W2). In
-           the badge's place, not on row 2: at 360-390 px row 2 has no room left beside the
-           priority bar (topic-priority-phone.test.mjs). Eager, not Lazy: it paints with the
-           title, so the title does not narrow when it mounts (phone-topic-header-width) -->
-      <TopicPauseControl v-if="topic.parentTaskId && !paused" :task-id="topic.parentTaskId" :card="openingCard" :archived-at="archivedAt" />
+      <!-- SPL-7707 (owner HUM-10, t1 1ac0a6c0 msgs 66be9522, 02af97e3): Archive takes Pause's place here, after the title (eager: it paints with the title, so the title does not narrow when it mounts). Pause agents (spec 179 B6) goes to row 2 on a phone, and on a desktop is in the card menu (⋯) only -->
+      <TopicArchiveButton v-if="topic.parentTaskId" :task-id="String(topic.parentTaskId)" :card="headCard" :archived-at="archivedAt" />
       <UiCloseButton side="end" class="icon-btn topic-close" data-test="topic-pane-close" @click="topic.close()" />
       <!-- SPL-5349 / SPL-7386: ONE control row under the title: left to right,
            the +T tags toggle/save button, the prio label + dropdown, and the
@@ -39,6 +36,8 @@
       <div class="topic-head__row2" data-test="topic-head-row2">
         <div v-if="tagRow && te('topic_tags.placeholder')" class="tags-slot" data-test="topic-head-tags"><LazyTopicTagsBar :task-id="String(topic.parentTaskId || '')" :editable="tagsEditable" /></div>
         <div v-if="topic.parentTaskId" class="prio-slot"><LazyTopicPriorityChooser :task-id="topic.parentTaskId" /></div>
+        <!-- SPL-7707: on a phone Pause agents sits here, the slot Discussion loops left (SPL-7643) -->
+        <TopicPauseControl v-if="phone && topic.parentTaskId && !paused" :task-id="topic.parentTaskId" :card="openingCard" :archived-at="archivedAt" />
         <span class="clip-slot"><LazyCardClipControl pane="thread" /></span>
       </div>
     </header>
@@ -102,7 +101,7 @@ import { rowsForRightPane } from '~/utils/channel-feed.mjs'
 import { topicTitleFromRows } from '~/utils/view-api.mjs'
 import { plainText } from '~/utils/plain-text.mjs'
 import { topicKey } from '~/utils/read-cursor.mjs'
-import { latestMessageId } from '~/utils/topic-archive.mjs'
+import { latestMessageId, openingCardId } from '~/utils/topic-archive.mjs'
 import { applyEdit } from '~/utils/msg-edit.mjs'
 import { applyReactions as patchReactions } from '~/utils/emoji.mjs'
 import { useMessageEdit } from '~/composables/useMessageEdit'
@@ -171,6 +170,14 @@ const titleText = computed(() => {
   const rows = (api.mock ? topic.messages : liveRows.value) as SpoolMessage[]
   const subject = topicTitleFromRows(oldestRow.value ? [oldestRow.value, ...rows] : rows, topic.rootMsg)
   return plainText(subject)
+})
+/* SPL-7707: the card the header's Archive acts for: the opening card, else (a /t/ page before the
+   opener is read) the earliest level-1 row of the pane, as the card menu resolves it */
+const headCard = computed(() => {
+  if (openingCard.value) return openingCard.value
+  const rows = [...paneRows.value].sort((a, b) => String(a.ts || '').localeCompare(String(b.ts || '')))
+  const id = openingCardId(rows, '')
+  return rows.find((m) => m.msg_id === id) || null
 })
 const heading = computed(() => (titleText.value ? t('topic.list_title', { text: titleText.value }) : t('topic.title')))
 /* SPL-7320: the phone's 3-line title shown whole after a tap; cut again for the next topic */

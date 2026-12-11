@@ -287,6 +287,12 @@
 #        line naming POSTLAND whose action is not `refused` -> no verdict;
 #        N2 a FAIL hold binds by sha12 to its one land: the other author's
 #        land is still raised
+#    49. C4 reads a fenced test outside a dropped section (b55-02): a test
+#        named only in a fenced block under Do / Test / a verbatim plan
+#        row, and a fenced do_check_pre_push -> rc 1 naming it; CONTROLS a
+#        fence under Evidence or Never -> dropped with its section, a fenced
+#        test in ran: or read: NOT RUN -> covered, a sibling row's
+#        rc<NN>-<round>.sh in a fence -> skipped, an inline test -> rc 1
 #   REVIEW_GO_FUNC points the test at another copy of the action: the red
 #   controls run it against a mutant (see the commit that added this file).
 #------------------------------------------------------------------------------
@@ -2159,6 +2165,28 @@ run REVIEW_GO_NOW=2026-10-28T13:31:00Z; rc=$?
 if (( rc == 0 )) && [[ $(overdue) == 1 && $(holds) == 1 ]] && grep -qxE "OVERDUE [^ ]+ 48000000-0000-4000-8000-000000000001 $TASK c-333 $D48 $M48" "$LOG"; then
   pass "48. N2 a FAIL hold for c-222's sha12: c-222's land has its verdict, c-333's other land is still raised"
 else fail "48. N2 rc=$rc overdue=$(overdue) log=$(cat "$LOG")"; fi
+
+# --- 49. C4 reads a fenced test outside a dropped section (b55-02) -----------------------------------------
+# The probes are rc02-b55.sh's (bug-round-55-plan.md section 4.2): a test the
+# brief names only in a fenced block under Do / Test / a verbatim plan row,
+# and a fenced do_check_pre_push, gave rc 0 on 05da63571b (never required,
+# so a review line that skipped it got its GO); the 6 controls keep their rc.
+# c49 <name> <want rc> <ran:> <read:> <brief body> [token]: r37 c4 with its own line
+c49() {
+  L37="review: a-000@x agy PASS 0123456789abcdef0123456789abcdef01234567 ran: $3 | read: $4 | log: a-000@x:/nonexistent"
+  r37 c4 "$1" "$2" $'# Lane brief: b55-02-orc-x\n\n'"$5" "${6:-}"
+}
+R37_CASE=49
+c49 red_fence_do 1 'bash own.tst.sh' ok $'## Do\n1. Run the tests:\n```bash\nbash csi-spl-orc/src/bash/tests/foo.tst.sh\n```' foo.tst.sh
+c49 red_tilde_test 1 'bash own.tst.sh' ok $'## Test\n~~~\nnode --test csi-spl-wui/tests/unit/bar.test.mjs\n~~~' bar.test.mjs
+c49 red_fence_pre_push 1 'bash own.tst.sh' ok $'## Do\n```\ncd csi-spl-iac && ./run -a do_check_pre_push\n```' do_check_pre_push
+c49 red_fence_plan_row 1 'bash own.tst.sh' ok $'## Plan row (verbatim)\n```\n| 02 | b55-02 | ... | `bash csi-spl-orc/src/bash/tests/foo.tst.sh` | ... |\n```' foo.tst.sh
+c49 ctrl_fence_in_evidence 0 'bash own.tst.sh' ok $'## Evidence\n```\nbash foo.tst.sh -> 3 FAIL\n```\n## Do\n1. Run `bash own.tst.sh`.'
+c49 ctrl_fence_in_never 0 'bash own.tst.sh' ok $'## Never\n```\nbash foo.tst.sh on the live spool root\n```\n## Do\n1. Run `bash own.tst.sh`.'
+c49 ctrl_fence_in_ran 0 'bash own.tst.sh' ok $'## Do\n```\nbash csi-spl-orc/src/bash/tests/own.tst.sh\n```'
+c49 ctrl_fence_not_run 0 'bash own.tst.sh' 'NOT RUN foo.tst.sh: needs the hub' $'## Do\n```\nbash foo.tst.sh\n```'
+c49 ctrl_fence_sibling_rc 0 'bash own.tst.sh; bash rc02-b55.sh <sha>' ok $'## Do\n```\nbash rc02-b55.sh <sha>\nbash rc01-b55.sh <sha>\n```'
+c49 ctrl_inline_holds 1 'bash own.tst.sh' ok $'## Do\n1. Run `bash foo.tst.sh`.' foo.tst.sh
 
 echo "spl-review-go: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

@@ -76,7 +76,8 @@
 # @description       ran:, or in read: as `NOT RUN <item>: <why>` (rulebook
 # @description       C4, b52-02); not read from a Why / Never / Files you
 # @description       must NOT touch / At brief time / Lane-map clearance
-# @description       section, a `>` quote, a fenced block, a NOT / never /
+# @description       section (a fenced block in it too; elsewhere a fenced
+# @description       block is read, b55-02), a `>` quote, a NOT / never /
 # @description       except / excluding / stay off name or name run, nor
 # @description       the ( ) or : list after its object (`NOT row 02's
 # @description       files (`a.test.mjs`, ...)`, SPL-6838), an If / When /
@@ -1408,6 +1409,9 @@ _spl_review_go_postland_pass() {
 # standalone if / when / unless, not one inside `when-ready` or
 # `--only-if-changed` (SPL-6857). The
 # narrative and never sections it skips are the same as _spl_review_go_instr's.
+# A fenced block is dropped only with the section it stands in; elsewhere its
+# lines are read like prose (b55-02, as b54-02 made it for owner-go: a test
+# the brief names only in a fenced block under `## Do` is required).
 _spl_review_go_c4_missing() {
   python3 - "$1" "$2" <<'EOF_PY'
 import re, sys
@@ -1453,7 +1457,7 @@ for l in lines:
         skip = len(h.group(1)) if NARR.match(h.group(2).strip()) or NEVER.match(h.group(2).strip()) else 0
         if skip:
             continue
-    elif fence or skip or re.match(r"\s*>", l):
+    elif skip or re.match(r"\s*>", l):
         continue
     l = NOT_LIST.sub("", NOT_OBJ.sub("", re.sub(r"\([^()]*\)", COND, l)))
     out.append(re.sub(r"(?i)\b(?:sibling|other row|another row)\b[^.;\n]*\brc[0-9]{2}[A-Za-z0-9._-]*\.sh\b", "", l))

@@ -86,7 +86,8 @@ spl_lane_have_eval() {
 # the row is the id's OLD lane, closed days ago. c-645, placed 20:44:16Z
 # 2026-12-10, got a WRAP-UP at 20:44:17Z from its old row (closed 12-08).
 # 5 min covers a slow put and a clock skew between the box and the hub.
-LANE_HAVE_PLACE_GRACE_S_DEFAULT=300
+# The default lives inside the function: a top-level assignment would make
+# this file eager in the ./run index (run-eager-files.tst.sh, at most 88).
 
 # spl_lane_have_placed_after ROOT ID CLOSED -> why the done row (updated_at
 # CLOSED) is not this seat's verdict, rc 0: the seat's newest placement (the
@@ -94,11 +95,11 @@ LANE_HAVE_PLACE_GRACE_S_DEFAULT=300
 # than the grace, or newer than the row (the row is a former lane of the id).
 # rc 1 (a real no) when there is no placement stamp or it is older than both.
 spl_lane_have_placed_after() {
-  local root="$1" id="$2" closed="$3" placed now grace c
+  local root="$1" id="$2" closed="$3" placed now grace c dflt=300
   placed="$(stat -c %Y "$root/$id/lifetime/brief.md" 2>/dev/null)"
   [[ "$placed" =~ ^[0-9]+$ ]] || return 1
-  now="${LANE_SELF_CHECK_NOW:-$(date +%s)}" grace="${LANE_HAVE_PLACE_GRACE_S:-$LANE_HAVE_PLACE_GRACE_S_DEFAULT}"
-  [[ "$grace" =~ ^[0-9]+$ ]] || grace="$LANE_HAVE_PLACE_GRACE_S_DEFAULT"
+  now="${LANE_SELF_CHECK_NOW:-$(date +%s)}" grace="${LANE_HAVE_PLACE_GRACE_S:-$dflt}"
+  [[ "$grace" =~ ^[0-9]+$ ]] || grace="$dflt"
   if (( now - placed < grace )); then
     echo "placed $(( now - placed )) s ago (lifetime/brief.md), inside the ${grace} s grace: its done row (${closed}) may be a former lane of the id"
     return 0
